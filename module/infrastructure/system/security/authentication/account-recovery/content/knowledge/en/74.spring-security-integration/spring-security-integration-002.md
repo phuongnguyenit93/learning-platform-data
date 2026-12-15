@@ -1,152 +1,152 @@
-# SecurityContext sau khi khôi phục tài khoản
+# SecurityContext After Account Recovery
 
-## 1. Recovery thành công phải dẫn đến trạng thái xác thực nào?
+## 1. What Authentication State Should Successful Recovery Lead To?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc người dùng đặt lại được mật khẩu, thay MFA hoặc đăng ký lại passkey mới chỉ giải quyết một phần của quá trình lấy lại quyền kiểm soát tài khoản. Hệ thống còn phải quyết định những phiên nào tiếp tục được dùng, bằng chứng nào đã hết hiệu lực và request kế tiếp được nhìn nhận là ai.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, letting a user reset a password, replace MFA, or re-register a passkey solves only part of regaining account control. The system must also decide which sessions may continue to be used, which proofs are now invalid, and who the next request is recognized as.
 
-Hãy xét tình huống một người dùng mất điện thoại và khôi phục tài khoản từ laptop công cộng. Trước recovery, trình duyệt có thể đang giữ một session ẩn danh, một session của chính người đó hoặc thậm chí một session của người khác. Trong khi đó, điện thoại bị mất vẫn có refresh token; một trình duyệt của kẻ tấn công vẫn có session đã xác thực. Chỉ cập nhật mật khẩu rồi trả về thông báo thành công không xử lý được các trạng thái này.
+Consider a user who loses their phone and recovers their account from a public laptop. Before recovery, the browser might hold an anonymous session, a session belonging to that same user, or even a session belonging to someone else. Meanwhile, the lost phone still holds a refresh token; an attacker's browser still holds an authenticated session. Merely updating the password and returning a success message does not address any of those states.
 
-`SecurityContext` là điểm nối giữa kết quả xác minh và cơ chế phân quyền của Spring Security. Bài học này tập trung vào cách xử lý điểm nối đó trong ứng dụng Servlet: xóa ngữ cảnh hiện tại, ngăn khôi phục lại ngữ cảnh cũ, thiết lập ngữ cảnh mới khi đủ điều kiện và phối hợp với việc thu hồi các phiên còn lại.
+`SecurityContext` is the junction between verification outcomes and Spring Security's authorization mechanism. This lesson focuses on how to handle that junction in a Servlet application: clearing the current context, preventing old contexts from being restored, establishing a new context when eligible, and coordinating revocation of remaining sessions.
 
-Sau bài học, bạn cần giải thích và thiết kế được bốn điều:
+After this lesson, you should be able to explain and design four things:
 
-- Recovery proof cho phép thao tác gì, có đủ để đăng nhập hay chưa.
-- Ngữ cảnh của request hiện tại và trạng thái xác thực của request sau được quản lý ở đâu.
-- Khi credential thay đổi, session và token cũ bị từ chối bằng cơ chế nào.
-- Một request mới chỉ nhận quyền phù hợp với yếu tố xác thực thực sự đã hoàn thành.
+- What operations a recovery proof authorizes, and whether it is sufficient for sign-in.
+- Where the current request's context and subsequent requests' authentication state are managed.
+- Through what mechanism old sessions and tokens are rejected when credentials change.
+- How a new request receives only the authorities matching the authentication factors actually completed.
 
-Các ví dụ Java sử dụng mô hình Servlet với `jakarta.servlet` và cách tích hợp explicit save được mô tả trong tài liệu Spring Security 6.5. Đây là ví dụ về ranh giới tích hợp, không phải toàn bộ ứng dụng recovery. Những thành phần như xác minh token, lưu credential, MFA và thu hồi token phải được ứng dụng triển khai theo chính sách của mình.
+The Java examples use the Servlet model with `jakarta.servlet` and the explicit-save integration approach described in Spring Security 6.5 documentation. These are integration-boundary examples, not a complete recovery application. Components such as token verification, credential storage, MFA, and token revocation must be implemented by the application according to its policy.
 
-## 2. Tách bốn loại trạng thái trước khi viết code
+## 2. Separate Four Kinds of State Before Writing Code
 
-### 2.1. Ngữ cảnh đang được sử dụng trong request
+### 2.1. The Context Currently Used in the Request
 
-`SecurityContextHolder` cung cấp `SecurityContext`; context chứa `Authentication`, còn authentication mang principal và authorities. Với cấu hình Servlet thông thường, holder gắn với thread xử lý. Khi đặt một authentication vào đây, code phía sau có thể dùng nó cho quyết định phân quyền. Vì vậy, thao tác gán context là một hành động trao quyền, không chỉ là cập nhật dữ liệu hiển thị. Xem [kiến trúc xác thực Servlet của Spring Security](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
+`SecurityContextHolder` provides the `SecurityContext`; the context holds an `Authentication`, and the authentication carries the principal and authorities. In typical Servlet configurations, the holder is bound to the processing thread. When an authentication is placed here, downstream code may use it for authorization decisions. Assigning the context is therefore a privilege-granting action, not merely updating display data. See [Spring Security Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
 
-Ví dụ, một service có kiểm tra quyền sẽ quan sát ngữ cảnh đã được thiết lập trước lúc gọi service đó. Nếu controller recovery tự cấp `ROLE_USER` chỉ vì đã nhận được mã email, mọi kiểm tra chỉ yêu cầu role này có thể cho người đang recovery truy cập tài nguyên nghiệp vụ.
+For example, a service enforcing permission checks observes the context established prior to calling that service. If a recovery controller grants `ROLE_USER` merely because an email code was received, any check requiring only that role may allow the recovering user to access business resources.
 
-### 2.2. Nguồn khôi phục context cho request tiếp theo
+### 2.2. The Source for Restoring Context on the Next Request
 
-Ngữ cảnh trong holder không phải là cơ sở dữ liệu session. `SecurityContextRepository` đảm nhiệm việc lưu và khôi phục context theo cơ chế đã chọn. Với ứng dụng dùng HTTP session, repository thường liên kết context với session; một request sau có thể nạp lại authentication từ đó.
+The context in the holder is not the session database. `SecurityContextRepository` is responsible for saving and restoring the context according to the chosen mechanism. In applications using HTTP sessions, the repository usually associates the context with the session; a subsequent request can reload authentication from it.
 
-Hệ quả quan trọng: xóa holder hiện tại chưa chứng minh rằng request sau sẽ trở thành ẩn danh. Nếu bản đã lưu vẫn tồn tại, request sau có thể nạp nó trở lại. Chiều ngược lại cũng đúng: đặt một context mới trong holder chưa chứng minh rằng request sau đã đăng nhập. Khi cơ chế yêu cầu explicit save, ứng dụng phải lưu context nếu muốn duy trì nó qua request. Xem [Persisting Authentication, Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html).
+An important consequence: clearing the current holder does not prove the next request will be anonymous. If the persisted copy still exists, the next request can reload it. The converse is also true: setting a new context in the holder does not prove the next request is logged in. When the mechanism requires explicit save, the application must save the context if it wants it persisted across requests. See [Persisting Authentication, Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html).
 
-### 2.3. Trạng thái an ninh bền vững của tài khoản
+### 2.3. Durable Account Security State
 
-Một tài khoản còn có password hash, credential đang hoạt động, trạng thái khóa, yêu cầu MFA, các session đang tồn tại và phiên bản an ninh của tài khoản. Các dữ liệu này không tự biến mất khi gọi `SecurityContextHolder.clearContext()`.
+An account also has a password hash, active credentials, lock status, MFA requirements, existing sessions, and an account security version. None of this data disappears when calling `SecurityContextHolder.clearContext()`.
 
-Một thiết kế có thể lưu `securityVersion` của tài khoản. Session hoặc token được cấp tại phiên bản 12 chỉ được chấp nhận khi phiên bản hiện tại vẫn là 12. Sau recovery, tăng lên 13 khiến bằng chứng của phiên bản 12 bị từ chối tại nơi thực thi kiểm tra phiên bản. Đây là cơ chế do ứng dụng thiết kế; Spring Security không tự thêm phép so sánh này chỉ vì có field trong principal.
+A design may store an account's `securityVersion`. A session or token issued at version 12 is accepted only while the current version remains 12. After recovery, incrementing it to 13 causes proofs from version 12 to be rejected wherever version checks are enforced. This is an application-designed mechanism; Spring Security does not automatically perform this comparison just because a field exists on the principal.
 
-### 2.4. Trạng thái của giao dịch recovery
+### 2.4. Recovery Transaction State
 
-Recovery thường có các trạng thái như đã gửi challenge, đã xác minh bằng chứng, chờ thay credential, chờ đăng ký MFA mới và hoàn thành. Đây là trạng thái của quy trình nghiệp vụ bảo mật.
+Recovery typically has states such as challenge sent, proof verified, awaiting credential replacement, awaiting new MFA enrollment, and completed. This is the state of the security business workflow.
 
-Không nên suy diễn toàn bộ quy trình từ việc `Authentication` có tồn tại hay không. Một người có thể đã chứng minh quyền đặt lại mật khẩu nhưng chưa đủ điều kiện thực hiện chuyển tiền. Một người đã đăng nhập cũng có thể đang bị yêu cầu tái xác thực trước khi đổi passkey.
+Do not infer the entire workflow solely from whether an `Authentication` exists. Someone may have proven the right to reset a password without being eligible to transfer funds. Someone already logged in may also be required to re-authenticate before replacing a passkey.
 
-| Loại trạng thái | Ví dụ | Phạm vi cần xử lý sau recovery |
+| State Type | Example | Scope to Handle Post-Recovery |
 |---|---|---|
-| Context hiện tại | Authentication mà request đang dùng | Xóa hoặc thay thế có kiểm soát |
-| Context đã lưu | Authentication liên kết với HTTP session | Xóa, vô hiệu hóa hoặc lưu phiên mới |
-| Trạng thái tài khoản | Credential, trạng thái MFA, securityVersion | Cập nhật bền vững và dùng để chặn bằng chứng cũ |
-| Giao dịch recovery | Challenge đã dùng, bước tiếp theo, hạn dùng | Kết thúc hoặc chuyển đúng trạng thái |
+| Current context | Authentication used by the in-flight request | Clear or replace in a controlled manner |
+| Persisted context | Authentication bound to the HTTP session | Clear, invalidate, or save the new session |
+| Account state | Credentials, MFA state, securityVersion | Update durably and use to block old proofs |
+| Recovery transaction | Used challenge, next step, expiration | Finalize or transition to the right state |
 
-## 3. Xây dựng chính sách hậu recovery trước khi chọn API
+## 3. Define Post-Recovery Policy Before Choosing APIs
 
-### 3.1. Luồng cơ sở: hoàn tất recovery rồi đăng nhập lại
+### 3.1. Baseline Flow: Complete Recovery Then Sign In Again
 
-Với luồng đặt lại mật khẩu, chính sách dễ kiểm soát là hoàn tất thay đổi, thu hồi quyền truy cập cũ theo phạm vi đã chọn, xóa trạng thái xác thực của trình duyệt hiện tại và yêu cầu đăng nhập qua cơ chế thông thường. OWASP cũng khuyến nghị không tự động đăng nhập sau khi đặt lại mật khẩu để tránh tăng độ phức tạp của xác thực và quản lý session. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+For password reset flows, an easily controlled policy is to complete the change, revoke old access according to the chosen scope, clear the current browser's authentication state, and require sign-in through the normal mechanism. OWASP also recommends not automatically logging users in after a password reset to avoid increasing authentication and session management complexity. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Đăng nhập lại có ý nghĩa cụ thể: người dùng sử dụng credential hiện còn hợp lệ, hoàn thành MFA nếu tài khoản yêu cầu, qua kiểm tra rủi ro và được cấp phiên theo chính sách hiện tại. Luồng recovery không phải tự tái tạo tất cả hành vi này trong một controller riêng.
+Signing in again has a specific meaning: the user uses currently valid credentials, completes MFA if required by the account, passes risk checks, and is issued a session under current policy. The recovery flow does not have to re-implement all of those behaviors inside a separate controller.
 
-### 3.2. Luồng tiếp tục hạn chế
+### 3.2. Restricted Continuation Flow
 
-Nếu người dùng khôi phục MFA hoặc passkey, ứng dụng có thể cần một bước trung gian để đăng ký yếu tố mới. Quyền tiếp tục đó cần giới hạn vào giao dịch recovery đã xác minh: đúng tài khoản, đúng tenant, đúng mục đích, đúng thời hạn và đúng số lần sử dụng.
+If a user is recovering MFA or a passkey, the application may need an intermediate step to register a new factor. That continuation privilege must be restricted to the verified recovery transaction: right account, right tenant, right purpose, within lifetime, and within usage count.
 
-Một lựa chọn là giữ context nghiệp vụ ở trạng thái ẩn danh, còn quyền tiếp tục được xác minh bằng một recovery grant lưu phía server. Endpoint đăng ký yếu tố mới kiểm tra grant này trực tiếp. Một lựa chọn khác là dùng authentication riêng cho recovery, nhưng mọi vùng nghiệp vụ phải kiểm tra mức bảo đảm tương ứng và từ chối authentication này.
+One option is to keep the business context anonymous while verifying continuation permission via a server-stored recovery grant. The factor registration endpoint checks this grant directly. Another option is to use a dedicated authentication for recovery, but every business area must check the corresponding assurance level and reject this authentication.
 
-Không được coi `.authenticated()` là hàng rào đủ mạnh giữa recovery và đăng nhập đầy đủ nếu chính ứng dụng đã tạo một authentication recovery có cờ authenticated. Cờ kỹ thuật này không tự mô tả việc MFA đã hoàn thành hay chưa.
+Do not treat `.authenticated()` as a strong enough barrier between recovery and full sign-in if the application itself constructs a recovery authentication with its authenticated flag set. That technical flag does not indicate whether MFA has been completed.
 
-### 3.3. Luồng tạo phiên mới sau recovery
+### 3.3. Flow Issuing a New Session After Recovery
 
-Một sản phẩm có thể chủ động thiết kế việc cấp phiên mới ngay sau một quá trình recovery đáp ứng đầy đủ chính sách xác thực. Khi đó, thiết kế phải chứng minh đủ điều kiện đăng nhập, thay vì dùng kết quả “reset thành công” làm bằng chứng duy nhất.
+A product may intentionally design a flow that issues a new session immediately after a recovery process that satisfies the full authentication policy. In that case, the design must prove full sign-in eligibility rather than treating a "reset succeeded" outcome as the sole proof.
 
-Ví dụ, tài khoản quản trị yêu cầu hai yếu tố độc lập. Một mã gửi qua email cho phép thay mật khẩu nhưng không nhất thiết đáp ứng yêu cầu thứ hai. Nếu passkey đã mất là yếu tố còn lại, tài khoản cần đi qua quy trình phục hồi và đăng ký lại theo chính sách; không được gắn nhãn “MFA complete” vào phiên mới chỉ để giao diện tiếp tục hoạt động.
+For example, an administrative account requires two independent factors. An email code allows changing the password but does not necessarily satisfy the second requirement. If a lost passkey was the remaining factor, the account must go through the recovery and re-enrollment workflow per policy; never attach an "MFA complete" label to the new session merely to keep the UI flowing.
 
-| Kết quả đã đạt | Trạng thái phù hợp của quyền truy cập | Hành động tiếp theo |
+| Achieved Outcome | Appropriate Access Privilege State | Next Action |
 |---|---|---|
-| Challenge chưa được xác minh | Không có quyền tài khoản | Tiếp tục xác minh với giới hạn thử |
-| Được phép thay mật khẩu | Chỉ được thực hiện thao tác reset tương ứng | Tiêu thụ grant và cập nhật credential |
-| Mật khẩu đã thay, chưa đăng nhập lại | Context nghiệp vụ trống | Đăng nhập bằng credential còn hợp lệ |
-| MFA mới đang đăng ký | Chỉ được tiếp tục enrollment đã cho phép | Chứng minh possession và hoàn tất binding |
-| Đã đủ mọi điều kiện đăng nhập | Có thể tạo phiên mới | Áp dụng session strategy và lưu context |
-| Tài khoản bị đình chỉ bởi chính sách rủi ro | Không cấp phiên nghiệp vụ | Đi qua quy trình xử lý phù hợp |
+| Challenge not yet verified | No account privileges | Continue verification with attempt limits |
+| Authorized to replace password | Only permitted to perform the corresponding reset | Consume grant and update credential |
+| Password changed, not yet signed in | Empty business context | Sign in with currently valid credentials |
+| New MFA being enrolled | Only permitted to continue authorized enrollment | Prove possession and complete binding |
+| All sign-in conditions satisfied | May create a new session | Apply session strategy and save context |
+| Account suspended by risk policy | Do not issue business session | Route through appropriate remediation workflow |
 
-## 4. Luồng xử lý khuyến nghị và ranh giới commit
+## 4. Recommended Processing Flow and Commit Boundary
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant C as Recovery controller
     participant R as Recovery service
-    participant D as Kho trạng thái an ninh
-    participant L as Dọn trạng thái trình duyệt
-    B->>C: POST complete với recovery proof
-    C->>R: Hoàn tất giao dịch được xác minh
-    R->>D: Tiêu thụ proof và cập nhật credential
-    R->>D: Tăng securityVersion, ghi trạng thái thu hồi
-    D-->>R: Commit thành công
-    R-->>C: Kết quả đã commit
-    C->>L: Dọn context và session hiện tại
-    L-->>C: Hoàn tất cleanup cục bộ
-    C-->>B: Yêu cầu đăng nhập lại
-    B->>C: Đăng nhập theo chính sách hiện tại
+    participant D as Security state store
+    participant L as Browser state cleanup
+    B->>C: POST complete with recovery proof
+    C->>R: Complete verified transaction
+    R->>D: Consume proof and update credential
+    R->>D: Increment securityVersion, record revocation state
+    D-->>R: Commit succeeded
+    R-->>C: Committed outcome
+    C->>L: Clear current context and session
+    L-->>C: Local cleanup complete
+    C-->>B: Require re-authentication
+    B->>C: Sign in under current policy
 ```
 
-Sơ đồ mô tả một thiết kế trong đó credential, token recovery và phiên bản an ninh nằm trong cùng miền giao dịch. Nếu chúng ở các hệ thống khác nhau, cần xác định rõ nguồn trạng thái quyết định việc chấp nhận truy cập, cơ chế retry và khoảng trễ thu hồi; không thể coi các thao tác mạng rời rạc là một transaction nguyên tử.
+The diagram depicts a design where credentials, recovery tokens, and the security version live in the same transactional domain. If they reside in separate systems, clearly define the authoritative state source governing access acceptance, retry mechanisms, and revocation propagation delay; disjoint network calls cannot be treated as a single atomic transaction.
 
-Một service hoàn tất recovery nên chịu trách nhiệm cho các bất biến nghiệp vụ sau:
+A recovery completion service should be responsible for the following domain invariants:
 
-1. Xác định tài khoản đích từ bằng chứng đã được xác minh phía server.
-2. Kiểm tra mục đích, thời hạn, tenant, trạng thái và điều kiện sử dụng proof.
-3. Ngăn hai request cùng tiêu thụ thành công một proof bằng cập nhật có điều kiện hoặc khóa phù hợp.
-4. Ghi credential mới và vô hiệu hóa credential thuộc phạm vi recovery đã quyết định.
-5. Cập nhật trạng thái thu hồi hoặc phiên bản dùng để từ chối bằng chứng cũ.
-6. Ghi sự kiện an ninh bền vững cần thiết mà không lưu secret trong log.
+1. Identify the target account from server-verified proof.
+2. Check purpose, expiration, tenant, state, and proof usage conditions.
+3. Prevent two requests from both successfully consuming the same proof using conditional updates or appropriate locking.
+4. Persist the new credential and disable credentials within the decided recovery scope.
+5. Update revocation state or version used to reject old proofs.
+6. Record required durable security events without storing secrets in logs.
 
-Controller xử lý các tác động gắn với request và response sau khi service trả về kết quả đã commit. Nếu phương thức controller vẫn nằm trong transaction chưa commit, việc xóa session rồi trả response “thành công” trước khi database commit sẽ tạo thứ tự sai.
+The controller handles request- and response-bound side effects after the service returns a committed result. If the controller method itself remains inside an uncommitted transaction, clearing the session and returning a "success" response before the database commits creates the wrong ordering.
 
-Không giữ một database transaction mở trong khi gửi email, gọi hàng loạt thiết bị hoặc chờ xóa session ở nhiều node. Có thể ghi outbox trong transaction để xử lý các tác động phụ. Tuy vậy, nếu thu hồi session chỉ dựa vào consumer bất đồng bộ, thiết kế phải thừa nhận khoảng trễ đó. Một kiểm tra phiên bản an ninh tại request có thể làm hàng rào trước khi cleanup vật lý hoàn tất.
+Do not hold a database transaction open while sending emails, calling batches of devices, or waiting for session deletion across multiple nodes. An outbox record can be written inside the transaction to handle side effects. However, if session revocation relies solely on an asynchronous consumer, the design must acknowledge that delay window. Checking the security version on incoming requests can act as a barrier before physical cleanup finishes.
 
-## 5. Vì sao chỉ clearContext() chưa đủ?
+## 5. Why `clearContext()` Alone Is Not Enough
 
-Đoạn code sau chỉ thể hiện việc xóa context gắn với holder hiện tại:
+The following snippet only represents clearing the context bound to the current holder:
 
 ```java
 SecurityContextHolder.clearContext();
 ```
 
-Nó không diễn đạt việc thu hồi toàn bộ session của tài khoản, xóa refresh token, vô hiệu hóa remember-me, kết thúc session tại nhà cung cấp danh tính hoặc hủy một request đã chạy ở thread khác.
+It does not express revoking all account sessions, deleting refresh tokens, invalidating remember-me tokens, terminating sessions at an identity provider, or cancelling an in-flight request on another thread.
 
-Một lỗi thực tế có thể diễn ra như sau:
+A real failure can unfold like this:
 
 ```text
-Request 1 nạp context C từ session S.
-Recovery hoàn tất và xóa holder của Request 1.
-Session S vẫn giữ bản context đã lưu.
-Request 2 gửi lại cookie của S.
-Repository nạp lại context từ S.
-Người dùng vẫn có quyền truy cập.
+Request 1 loads context C from session S.
+Recovery completes and clears Request 1's holder.
+Session S still retains the persisted context.
+Request 2 sends S's cookie again.
+The repository reloads context from S.
+The user still has access.
 ```
 
-Ở chiều khác, chỉ gọi `session.invalidate()` rồi tiếp tục chạy logic nhạy cảm trong cùng request cũng không phải cách diễn đạt đầy đủ: code đang xử lý có thể vẫn quan sát authentication đã được nạp. Hãy dùng cơ chế cleanup nhất quán với repository và holder của ứng dụng, đồng thời kết thúc luồng xử lý nghiệp vụ sau kết quả recovery.
+On the other hand, merely calling `session.invalidate()` and continuing to run sensitive logic within the same request is also insufficient: running code may still observe the already-loaded authentication. Use a cleanup mechanism consistent with the application's repository and holder, and terminate the business processing flow after the recovery result.
 
-`SecurityContextLogoutHandler` là thành phần Spring Security dùng để xử lý context và HTTP session của request. Trong một endpoint tùy biến cần kết thúc trạng thái xác thực, nó là điểm tích hợp quan trọng. Các tác vụ như remember-me, CSRF và thu hồi toàn bộ tài khoản vẫn phải được phối hợp theo cấu hình thực tế. Xem [Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html).
+`SecurityContextLogoutHandler` is the Spring Security component used to handle the request's context and HTTP session. In a custom endpoint that needs to terminate authentication state, it is an important integration point. Concerns like remember-me, CSRF, and account-wide revocation must still be coordinated according to the actual configuration. See [Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html).
 
-## 6. Tích hợp cleanup vào ứng dụng dùng HTTP session
+## 6. Integrating Cleanup into an HTTP Session Application
 
-### 6.1. Dùng chung repository cho nạp, lưu và xóa
+### 6.1. Share the Same Repository for Loading, Saving, and Clearing
 
-Ví dụ sau khai báo các thành phần dùng trong một ứng dụng Servlet có session. Ứng dụng này không sử dụng remember-me; nếu hệ thống thực tế có remember-me, phải bổ sung handler và cơ chế thu hồi tương ứng như mục 10.
+The following example declares components for a session-backed Servlet application. This application does not use remember-me; if the real system uses remember-me, add the corresponding handler and revocation mechanism as described in section 10.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -195,7 +195,7 @@ class RecoveryContextComponents {
 }
 ```
 
-Trong `SecurityFilterChain` hiện có, dùng chính các repository này. Đoạn dưới là phần cấu hình cần ghép vào chain của ứng dụng, không khai báo một chain thay thế bỏ qua các quy tắc MFA hoặc phân quyền sẵn có:
+In the existing `SecurityFilterChain`, use these exact repositories. The snippet below is configuration to merge into the application's chain, not a replacement chain that bypasses existing MFA or authorization rules:
 
 ```java
 http.securityContext(context -> context
@@ -206,13 +206,13 @@ http.csrf(csrf -> csrf
         .csrfTokenRepository(csrfRepository));
 ```
 
-Nếu ứng dụng dùng `SecurityContextHolderStrategy` tùy biến, handler và các thành phần xử lý xác thực cũng phải dùng strategy tương ứng. Với nhiều chain, cần kiểm tra chain nào bắt endpoint recovery, login và tài nguyên nghiệp vụ. Một bean repository tồn tại chưa có nghĩa mọi chain đã sử dụng nó.
+If the application uses a custom `SecurityContextHolderStrategy`, the handler and authentication components must use the corresponding strategy as well. With multiple chains, verify which chain catches recovery endpoints, login, and business resources. The mere existence of a repository bean does not mean every chain is using it.
 
-Các ví dụ chủ động chọn `HttpSessionCsrfTokenRepository`. Không thay nó bằng cookie repository trong một vị trí mà quên đổi phần cấu hình còn lại. Nguồn nạp, nguồn kiểm tra và nơi cleanup của cùng loại trạng thái phải khớp nhau.
+The examples deliberately choose `HttpSessionCsrfTokenRepository`. Do not swap it for a cookie repository in one place while forgetting to update the rest of the configuration. The loading source, verification source, and cleanup target for the same type of state must match.
 
-### 6.2. Controller chỉ thực hiện nhánh hậu commit
+### 6.2. The Controller Only Executes the Post-Commit Branch
 
-Trong ví dụ dưới, `RecoveryApplicationService` là thành phần ứng dụng, không phải API có sẵn của Spring. Hợp đồng của `complete` yêu cầu xác minh proof, xử lý thay đổi an ninh và chỉ trả về sau commit thành công. `RecoveryCommand` phải được thiết kế để không đưa proof hoặc mật khẩu vào `toString()`, tracing hay request-body logging.
+In the example below, `RecoveryApplicationService` is an application component, not a built-in Spring API. The `complete` contract requires verifying proof, processing security changes, and returning only after a successful commit. `RecoveryCommand` must be designed so it does not expose proofs or passwords in `toString()`, tracing, or request-body logging.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -245,7 +245,7 @@ final class RecoveryCompletionController {
             HttpServletRequest request,
             HttpServletResponse response) {
 
-        // Xác minh command và commit thay đổi trước khi trả về.
+        // Verify the command and commit changes before returning.
         recoveryService.complete(command);
 
         Authentication browserAuthentication =
@@ -264,32 +264,32 @@ final class RecoveryCompletionController {
 }
 ```
 
-Authentication lấy trong controller chỉ dùng để dọn trạng thái của trình duyệt hiện tại. Tài khoản đích của recovery phải do service xác định từ proof và trạng thái phía server. Không truyền `browserAuthentication.getName()` làm tài khoản cần reset chỉ vì trình duyệt tình cờ đang đăng nhập.
+The authentication retrieved in the controller is only used to clean up the current browser's state. The target account for recovery must be determined by the service from the proof and server-side state. Never pass `browserAuthentication.getName()` as the account to reset simply because the browser happens to be signed in.
 
-Nếu trình duyệt đang đăng nhập tài khoản A nhưng proof thuộc tài khoản B, hệ thống cần chính sách rõ ràng. Ví dụ trên chủ động kết thúc phiên trình duyệt sau recovery và yêu cầu đăng nhập lại, kể cả khi phiên đó thuộc A. Giao diện phải thông báo hành vi này trước bước xác nhận; hệ thống không được âm thầm đổi principal A thành B. Việc thu hồi truy cập toàn tài khoản vẫn nhắm B dựa trên kết quả xác minh, không dựa trên session A.
+If the browser is signed into account A while the proof belongs to account B, the system needs an explicit policy. The example above deliberately terminates the browser session after recovery and requires signing in again, even when that session belonged to A. The UI must inform the user of this behavior before confirmation; the system must never silently switch principal A to B. Account-wide access revocation still targets B based on verification results, not based on session A.
 
-Đây không phải endpoint đăng nhập. Nó không tạo authentication mới, không lấy authorities từ client và không đưa recovery proof vào session nghiệp vụ. Trong ứng dụng dùng cookie, endpoint vẫn đi qua CSRF protection phù hợp. `permitAll` cho một endpoint recovery không thay thế việc xác minh proof trong service.
+This is not a login endpoint. It does not create a new authentication, does not accept authorities from the client, and does not place recovery proof into a business session. In cookie-based applications, the endpoint still goes through appropriate CSRF protection. `permitAll` on a recovery endpoint does not replace proof verification inside the service.
 
-## 7. Khi nào cần tạo và lưu SecurityContext mới?
+## 7. When Should a New SecurityContext Be Created and Saved?
 
-### 7.1. Gán holder và lưu repository là hai việc khác nhau
+### 7.1. Setting the Holder and Saving to the Repository Are Two Different Things
 
-Khi dùng `SecurityContextHolderFilter` cùng explicit save, filter nạp context nhưng không tự lưu mọi thay đổi mà controller thực hiện. Vì vậy, custom authentication flow cần xác định rõ thời điểm gọi `saveContext` nếu muốn tạo phiên duy trì qua request.
+When using `SecurityContextHolderFilter` with explicit save, the filter loads the context but does not automatically save every mutation a controller performs. Therefore, a custom authentication flow must explicitly determine when to call `saveContext` if it wants to create a session that persists across requests.
 
-Điều đó không có nghĩa mọi controller recovery đều cần `saveContext` để đăng nhập. Nhánh yêu cầu đăng nhập lại ở mục 6 kết thúc context hiện tại. Nhánh tạo phiên mới chỉ xuất hiện sau khi cơ chế xác thực đã trả về kết quả đáp ứng đầy đủ chính sách.
+That does not mean every recovery controller needs `saveContext` to log the user in. The re-authentication branch in section 6 terminates the current context. A new-session branch only appears after the authentication mechanism returns an outcome satisfying the full policy.
 
-### 7.2. Thứ tự cho một cơ chế đăng nhập tùy biến
+### 7.2. Ordering for a Custom Login Mechanism
 
-Ví dụ sau minh họa thứ tự xử lý ở nhánh hậu xác thực của ứng dụng. Các biến như `fullLoginPolicy`, `sessionStrategy`, `authenticationManager`, `successHandler` và `contextLogout` là những thành phần đã cấu hình tương thích với chain. Đoạn này không phải endpoint nhận một đối tượng `Authentication` do client gửi lên.
+The following example illustrates the processing order in an application's post-authentication branch. Variables such as `fullLoginPolicy`, `sessionStrategy`, `authenticationManager`, `successHandler`, and `contextLogout` are components configured to match the chain. This snippet is not an endpoint accepting a client-submitted `Authentication` object.
 
 ```java
 Authentication verified = authenticationManager.authenticate(loginRequest);
 
-// Chính sách ứng dụng: đúng subject, tenant, trạng thái tài khoản,
-// securityVersion hiện tại và đủ mọi yếu tố yêu cầu.
+// Application policy: right subject, tenant, account status,
+// current securityVersion, and all required factors.
 fullLoginPolicy.requireCompleteAuthentication(verified);
 
-// Strategy phải được cấp cho cơ chế tùy biến này một cách tường minh.
+// The strategy must be invoked explicitly for this custom mechanism.
 sessionStrategy.onAuthentication(verified, request, response);
 
 SecurityContext freshContext = SecurityContextHolder.createEmptyContext();
@@ -306,18 +306,18 @@ try {
 successHandler.onAuthenticationSuccess(request, response, verified);
 ```
 
-`fullLoginPolicy` không thể chỉ kiểm tra `verified.isAuthenticated()`. Nó cần phân biệt kết quả đăng nhập đầy đủ với anonymous, remember-me hoặc authentication phục vụ bước trung gian theo mô hình của ứng dụng. Nếu `AuthenticationManager` hiện tại chỉ kiểm tra mật khẩu, kết quả của nó không chứng minh MFA đã hoàn thành.
+`fullLoginPolicy` cannot merely check `verified.isAuthenticated()`. It must distinguish a full login result from anonymous, remember-me, or intermediate-step authentications according to the application's model. If the current `AuthenticationManager` only verifies a password, its result does not prove MFA has been completed.
 
-Trong ví dụ, `contextLogout` là handler đã trỏ đến đúng repository. Nhánh lỗi minh họa việc bỏ trạng thái vừa thiết lập khi lưu thất bại; hệ thống thực tế còn phải xử lý lỗi cleanup và không trả response đăng nhập thành công nếu chưa xác định được kết quả.
+In the example, `contextLogout` is a handler pointing to the correct repository. The error branch illustrates discarding the newly set state if saving fails; a real system must also handle cleanup failures and avoid returning a login success response if the save outcome is undetermined.
 
-Tạo một `SecurityContext` mới giúp tránh việc sửa trực tiếp một context đang được nhiều request cùng quan sát. Các cập nhật credential, authority hoặc yếu tố xác thực cũng không nên được thực hiện bằng cách sửa một principal mutable dùng chung trong các session.
+Creating a fresh `SecurityContext` avoids mutating a context concurrently observed by multiple requests. Updates to credentials, authorities, or authentication factors also must not be performed by mutating a shared mutable principal across sessions.
 
-### 7.3. Không chuyển recovery token thành login token
+### 7.3. Do Not Turn a Recovery Token into a Login Token
 
-Đoạn sau là ví dụ sai về ranh giới tin cậy:
+The following is an incorrect trust-boundary example:
 
 ```java
-// Sai: quyền được tạo từ dữ liệu chưa qua cơ chế đăng nhập đầy đủ.
+// Wrong: authorities fabricated from data that bypassed full login.
 Authentication elevated =
         UsernamePasswordAuthenticationToken.authenticated(
                 requestEmail,
@@ -325,248 +325,248 @@ Authentication elevated =
                 List.of(new SimpleGrantedAuthority("ROLE_USER")));
 ```
 
-Hàm tạo hoặc factory tạo authentication đã xác thực không tự kiểm tra mật khẩu, MFA, token một lần hay quyền sở hữu email. Nếu code ứng dụng tự gọi nó, ứng dụng đang chịu trách nhiệm chứng minh mọi điều kiện cần thiết.
+A constructor or factory creating an authenticated token does not itself verify passwords, MFA, single-use tokens, or email ownership. If application code invokes it directly, the application assumes full responsibility for proving all required conditions.
 
-Recovery token cũng không nên trở thành `credentials` của authentication được lưu lâu dài. Principal của phiên mới nên chứa định danh ổn định và thông tin cần cho kiểm tra quyền; secret phải được xử lý và loại bỏ theo vòng đời của cơ chế xác thực.
+A recovery token also must not become the `credentials` of a long-lived authentication. The new session's principal should hold stable identifiers and information needed for authorization checks; secrets must be handled and cleared according to the authentication mechanism's lifecycle.
 
-## 8. Session fixation và các chiến lược xác thực phiên
+## 8. Session Fixation and Session Authentication Strategies
 
-Tạo phiên mới sau khi đủ điều kiện xác thực phải đi qua cơ chế bảo vệ session tương ứng. Đổi session ID hoặc tạo phiên mới giúp ngăn việc một session ID đã biết trước trở thành phiên đăng nhập có quyền.
+Creating a new session after meeting authentication conditions must go through the corresponding session protection mechanism. Rotating the session ID or creating a new session prevents a previously known session ID from becoming a privileged logged-in session.
 
-Đối với cơ chế xác thực tùy biến, không được giả định việc chỉ gán holder sẽ khiến một filter khác tự gọi `SessionAuthenticationStrategy`. Tài liệu Spring Security 6 mô tả cơ chế xác thực phải chủ động gọi strategy trong mô hình mặc định mới. Xem [Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
+For custom authentication mechanisms, do not assume merely setting the holder will cause another filter to automatically invoke `SessionAuthenticationStrategy`. Spring Security 6 documentation explains that the authentication mechanism itself must proactively invoke the strategy under the new default model. See [Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
 
-Một strategy thực tế có thể cần phối hợp các thành phần về chống fixation, giới hạn số phiên, đăng ký session và làm mới trạng thái CSRF. Thứ tự và thành phần phải phù hợp với cấu hình ứng dụng. Chỉ gọi `request.changeSessionId()` không tự thực hiện tất cả các trách nhiệm đó.
+A real strategy may need to coordinate anti-fixation, concurrent session limits, session registration, and CSRF state refresh. The ordering and components must match the application configuration. Simply calling `request.changeSessionId()` does not automatically perform all of those responsibilities.
 
-Ví dụ về một luồng không đạt yêu cầu:
-
-```text
-Trình duyệt có session S trước recovery.
-Controller gắn ROLE_USER vào context đã nạp từ S.
-Controller không gọi session strategy.
-Controller trả redirect thành công.
-S trở thành session có quyền mà không qua ranh giới tạo phiên đã thiết kế.
-```
-
-Trong luồng yêu cầu đăng nhập lại, session recovery cũ được kết thúc; cơ chế login thông thường chịu trách nhiệm tạo hoặc chuyển session đúng cách. Trong luồng tiếp tục hạn chế, trạng thái cần thiết phải được lưu có chủ đích. Không sao chép toàn bộ attributes từ session cũ sang session mới chỉ để giữ giao diện thuận tiện: các giá trị như account đang recovery, saved request hoặc cờ “đã MFA” có thể đã không còn hợp lệ.
-
-## 9. Thu hồi phiên toàn tài khoản và xử lý request đồng thời
-
-### 9.1. Cleanup trình duyệt không đại diện cho mọi thiết bị
-
-`SecurityContextLogoutHandler` nhận request hiện tại. Nó không tự liệt kê mọi browser, mobile app hay refresh-token family của tài khoản. Phạm vi thu hồi toàn tài khoản cần được triển khai bằng các kho session và token tương ứng.
-
-Với session server-side, có thể tra theo account ID để xóa hoặc đánh dấu session không còn hợp lệ. Nếu session ở nhiều node, kho chỉ nằm trong bộ nhớ một JVM không cung cấp cái nhìn đầy đủ. Nếu dùng một session registry, phải hiểu việc đánh dấu hết hạn được thực thi tại đâu; không giả định một flag trong registry luôn xóa ngay dữ liệu ở mọi node.
-
-Với refresh token, cần thu hồi các token hoặc family thuộc phạm vi đã chọn. Với credential bị mất, phải vô hiệu hóa credential đó ở nguồn xác thực. Việc xóa session không thay thế việc tắt passkey hoặc authenticator đã được xác định là bị chiếm quyền.
-
-### 9.2. Cửa sổ giữa thay credential và thu hồi vật lý
-
-Giả sử tài khoản đang có `securityVersion = 21`:
+Example of an unsatisfactory flow:
 
 ```text
-T0: Request A nạp context của phiên bản 21.
-T1: Recovery B commit credential mới và securityVersion = 22.
-T2: Tác vụ cleanup bắt đầu xóa các session cũ.
-T3: Request A cố thực hiện một thao tác nhạy cảm.
+Browser has session S prior to recovery.
+Controller attaches ROLE_USER to the context loaded from S.
+Controller does not call the session strategy.
+Controller returns a success redirect.
+S becomes a privileged session without crossing the designed session-creation boundary.
 ```
 
-Nếu chỉ dựa vào cleanup ở T2, request A có thể đã giữ authentication cũ từ T0. Xóa dữ liệu session không thể quay ngược thời gian để gỡ mọi quyết định mà thread khác đã thực hiện.
+In a re-authentication flow, the old recovery session is terminated; the standard login mechanism is responsible for creating or rotating the session properly. In a restricted continuation flow, required state must be stored intentionally. Do not copy all attributes from the old session to the new session purely for UI convenience: values such as the account being recovered, saved requests, or an "MFA passed" flag may no longer be valid.
 
-Một thiết kế có hàng rào phiên bản đặt điều kiện sau ở vị trí thực thi truy cập:
+## 9. Account-Wide Session Revocation and Concurrent Requests
+
+### 9.1. Browser Cleanup Does Not Represent All Devices
+
+`SecurityContextLogoutHandler` acts on the current request. It does not enumerate all browsers, mobile apps, or refresh-token families belonging to the account. Account-wide revocation scope must be implemented using the corresponding session and token stores.
+
+For server-side sessions, you can look up by account ID to delete or mark sessions invalid. When sessions span multiple nodes, a single-JVM in-memory store does not provide a complete view. When using a session registry, understand where expiration marking is enforced; never assume a flag in the registry immediately purges data on every node.
+
+For refresh tokens, revoke the tokens or families within the chosen scope. For a lost credential, disable that credential at the authentication source. Deleting sessions does not replace disabling a passkey or authenticator known to be compromised.
+
+### 9.2. The Window Between Credential Replacement and Physical Revocation
+
+Suppose an account currently has `securityVersion = 21`:
 
 ```text
-session.accountId phải đúng đối tượng được truy cập
-session.tenantId phải đúng tenant của thao tác
-session.securityVersion phải bằng account.securityVersion hiện tại
-account phải đang ở trạng thái cho phép truy cập
+T0: Request A loads context for version 21.
+T1: Recovery B commits new credential and securityVersion = 22.
+T2: Cleanup job begins deleting old sessions.
+T3: Request A attempts to perform a sensitive operation.
 ```
 
-Với thao tác có hậu quả lớn, có thể kiểm tra lại phiên bản trong transaction nghiệp vụ hoặc dùng cập nhật có điều kiện gắn với phiên bản. Nếu cần bảo đảm thứ tự chặt giữa recovery và hành động nhạy cảm, cả hai luồng phải phối hợp bằng khóa hoặc điều kiện transaction thích hợp. Một phép đọc kiểm tra trước đó rất lâu không loại bỏ được race.
+If relying only on cleanup at T2, Request A may already hold the old authentication from T0. Deleting session data cannot turn back time to undo decisions another thread has already made.
 
-Cache ảnh hưởng trực tiếp đến mức bảo đảm. Nếu node còn tin phiên bản 21 trong 30 giây, tuyên bố “mọi phiên cũ mất quyền ngay khi recovery commit” là không chính xác. Cần quyết định rõ độ trễ chấp nhận được, đường kiểm tra authoritative cho thao tác nhạy cảm và hành vi khi nguồn trạng thái không truy cập được.
+A design with a version barrier enforces the following conditions at access enforcement points:
 
-### 9.3. Race khi lưu context trở lại
+```text
+session.accountId must match the accessed target
+session.tenantId must match the operation's tenant
+session.securityVersion must equal current account.securityVersion
+account must be in a state allowing access
+```
 
-Một request khác có thể đã nạp context trước recovery rồi thực hiện một nhánh lưu context sau đó. Khả năng cụ thể phụ thuộc repository, filter và ứng dụng, nhưng về thiết kế cần ngăn việc bản cũ được chấp nhận chỉ vì nó vừa được lưu lại.
+For high-consequence operations, re-check the version inside the business transaction or use a version-conditioned update. If strict ordering is required between recovery and sensitive actions, both flows must coordinate using appropriate locking or transaction conditions. A check read much earlier does not eliminate the race.
 
-Gắn phiên bản an ninh vào authentication không tự giải quyết vấn đề. Nơi nạp hoặc nơi kiểm tra quyền phải từ chối phiên bản cũ, và nhánh cấp phiên mới phải đọc trạng thái tài khoản hiện tại. Nếu có một service tự tạo context bằng bản user cache trước recovery, chính service đó cũng cần chịu ràng buộc này.
+Caches directly affect the guarantee level. If a node trusts version 21 for 30 seconds, claiming "all old sessions lose privileges the instant recovery commits" is inaccurate. Explicitly decide on acceptable lag, authoritative check paths for sensitive operations, and behavior when the state source is unreachable.
 
-Cleanup vật lý giúp giảm rác và ngăn tái sử dụng session; kiểm tra hợp lệ tại điểm sử dụng quyết định quyền thực tế. Hai việc bổ sung cho nhau.
+### 9.3. Race When Saving the Context Back
 
-## 10. Remember-me, CSRF, cookie và saved request
+Another request may have loaded a context before recovery and then executed a branch saving the context back afterward. Specific possibilities depend on the repository, filters, and application, but by design you must prevent an old copy from being accepted simply because it was just saved back.
 
-### 10.1. Remember-me có thể khôi phục quyền sau khi session bị xóa
+Attaching a security version to the authentication does not solve this alone. Loading or permission-checking points must reject the old version, and the branch issuing new sessions must read current account state. If a service creates a context from a user object cached before recovery, that service is also subject to this constraint.
 
-Một cookie remember-me hợp lệ có thể khiến request mới được xác thực lại bằng cơ chế remember-me. Do đó, một bài kiểm tra chỉ xác nhận “session cũ đã bị invalidated” chưa đủ cho ứng dụng có tính năng này.
+Physical cleanup reduces clutter and prevents session reuse; validity checks at the point of use decide actual access. The two complement each other.
 
-Cần phân biệt cleanup cookie ở trình duyệt đang recovery và thu hồi remember-me ở cấp tài khoản. Trình duyệt bị mất hoặc bị chiếm quyền không nhận được lệnh xóa cookie từ response hiện tại. Persistent remember-me cần cơ chế thu hồi token phía server. Với token tự chứa, cần kiểm tra cách token được xác minh và bằng chứng nào làm nó không còn hợp lệ sau recovery.
+## 10. Remember-Me, CSRF, Cookies, and Saved Requests
 
-Không mặc định việc đổi password hash luôn vô hiệu hóa mọi triển khai remember-me. Điều này phụ thuộc cơ chế cụ thể. Nếu thêm remember-me vào ví dụ mục 6, hãy phối hợp handler của cơ chế đó trong cleanup cục bộ và thu hồi thông tin tương ứng tại service an ninh.
+### 10.1. Remember-Me Can Restore Privileges After Session Deletion
 
-### 10.2. CSRF vẫn cần được xử lý ở endpoint công khai
+A valid remember-me cookie can cause a new request to be re-authenticated via the remember-me mechanism. Therefore, a test asserting only that "the old session was invalidated" is insufficient for applications with this feature.
 
-Một endpoint cho phép người chưa đăng nhập truy cập vẫn có thể nhận cookie trình duyệt và thay đổi trạng thái. `permitAll` là quyết định phân quyền của endpoint, không phải bằng chứng request do người dùng chủ động gửi.
+Distinguish cookie cleanup on the recovering browser from account-level remember-me revocation. A lost or compromised browser will not receive a cookie-deletion header from the current response. Persistent remember-me requires a server-side token revocation mechanism. With self-contained tokens, verify how tokens are validated and what evidence invalidates them after recovery.
 
-Trong ứng dụng dùng session cookie, giữ bảo vệ CSRF phù hợp cho thao tác hoàn tất recovery. Recovery proof có mục đích chứng minh quyền recovery; CSRF token bảo vệ một ranh giới khác. Không tắt CSRF toàn ứng dụng chỉ vì frontend vừa gặp lỗi 403 sau khi session cũ bị kết thúc.
+Do not assume changing the password hash always invalidates every remember-me implementation. That depends on the specific mechanism. If adding remember-me to the section 6 example, coordinate that mechanism's handler in local cleanup and revoke the corresponding state in the security service.
 
-Khi authentication hoặc logout làm mất CSRF token cũ, frontend cần lấy token mới trước request thay đổi trạng thái tiếp theo. Cách lấy token phụ thuộc repository và request handler được dùng, đặc biệt với SPA. Xem [CSRF trong Spring Security](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
+### 10.2. CSRF Still Needs Handling on Public Endpoints
 
-### 10.3. Cookie trình duyệt và hiệu lực server-side
+An endpoint accessible to unauthenticated users can still receive browser cookies and mutate state. `permitAll` is an authorization decision for the endpoint, not proof that the user intentionally submitted the request.
 
-Xóa cookie ở response phải khớp tên, domain và path của cookie được cấp. Tên cookie session có thể là `JSESSIONID`, `SESSION` hoặc tên riêng tùy hạ tầng; không hardcode một tên rồi suy ra toàn bộ session đã bị thu hồi.
+In session-cookie applications, keep appropriate CSRF protection for the recovery completion action. A recovery proof proves recovery authority; a CSRF token protects a different boundary. Do not disable CSRF application-wide simply because the frontend hit a 403 after the old session ended.
 
-Cookie bị xóa ở trình duyệt hiện tại không chứng minh rằng một bản sao đã đánh cắp không còn được chấp nhận. Chiều quyết định là server từ chối session/token cũ. Các cookie phiên cần được cấu hình các thuộc tính bảo vệ theo ngữ cảnh triển khai, và thông tin session hoặc recovery proof không được đưa vào URL chuyển tiếp.
+When authentication or logout invalidates the old CSRF token, the frontend must obtain a fresh token before the next state-changing request. How the token is obtained depends on the repository and request handler used, especially with SPAs. See [CSRF in Spring Security](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
-### 10.4. Saved request không phải đích chuyển tiếp luôn an toàn
+### 10.3. Browser Cookies and Server-Side Validity
 
-Trước recovery, người dùng có thể đã yêu cầu một trang nhạy cảm rồi bị chuyển sang login. Nếu tiếp tục dùng saved request cũ sau một luồng thay đổi danh tính, ứng dụng có thể điều hướng sai ngữ cảnh hoặc tạo trải nghiệm khó hiểu về quyền hiện tại.
+Deleting cookies on a response must match the name, domain, and path of the issued cookie. Session cookie names may be `JSESSIONID`, `SESSION`, or a custom name depending on infrastructure; do not hardcode one name and assume all sessions were revoked.
 
-Chính sách có thể chuyển tới một trang hoàn tất cố định hoặc trang đăng nhập cố định. Nếu cho phép return URL, cần xác thực đích theo chính sách chống open redirect. Với nhánh session mới, chỉ giữ những giá trị chuyển tiếp đã kiểm tra; không dùng một URL client gửi làm cơ sở trao thêm quyền.
+A cookie deleted in the current browser does not prove a stolen copy will no longer be accepted. The decisive boundary is the server rejecting old sessions/tokens. Session cookies should be configured with protective attributes appropriate to the deployment context, and session information or recovery proofs must never be placed in redirect URLs.
 
-## 11. MFA, passkey và thời điểm quyền mới có hiệu lực
+### 10.4. A Saved Request Is Not Always a Safe Redirect Target
 
-### 11.1. Không tái sử dụng dấu vết MFA của phiên trước
+Before recovery, the user might have requested a sensitive page and been redirected to login. Continuing to use that old saved request after an identity-changing flow can route the user into the wrong context or create a confusing experience regarding current privileges.
 
-Một context cũ có thể chứa authorities, thời điểm đăng nhập hoặc bằng chứng xác thực liên quan đến thiết bị vừa bị mất. Sao chép authentication cũ sau recovery có nguy cơ giữ lại kết luận đã hết căn cứ.
+Policy may redirect to a fixed completion page or a fixed login page. If a return URL is allowed, validate the target under open-redirect prevention policy. In the new-session branch, retain only verified redirect targets; never use a client-submitted URL as a basis for granting extra privileges.
 
-Ví dụ, người dùng mất điện thoại TOTP. Quy trình cho phép người dùng dùng recovery code để bắt đầu đăng ký TOTP mới. Nếu hệ thống giữ cờ “MFA đã hoàn thành” từ session cũ rồi cho đổi địa chỉ nhận recovery, kẻ có session cũ có thể đi qua một chuỗi thao tác không còn được chính sách cho phép.
+## 11. MFA, Passkeys, and When New Privileges Take Effect
 
-Khi thiết lập phiên mới, nguồn của mỗi khẳng định phải rõ ràng: yếu tố nào vừa được chứng minh, thời điểm nào, bằng phương thức nào và còn hiệu lực cho thao tác nào. Không đặt `auth_time` hoặc dữ liệu tương đương thành “bây giờ” chỉ vì database vừa được cập nhật; nó phải phản ánh sự kiện xác thực có thật theo mô hình của hệ thống.
+### 11.1. Do Not Reuse MFA Artifacts from the Previous Session
 
-### 11.2. Enrollment không đồng nghĩa có quyền nghiệp vụ
+An old context may hold authorities, authentication timestamps, or authentication evidence tied to the device that was just lost. Copying the old authentication after recovery risks preserving conclusions whose basis is gone.
 
-Một recovery grant cho phép thêm passkey cần ràng buộc với challenge đăng ký, tài khoản, tenant và phiên giao dịch recovery. Thành công của bước thêm passkey phải được xác minh phía server theo giao thức và chính sách đã chọn.
+For example, a user loses a TOTP phone. The workflow allows using a recovery code to start enrolling a new TOTP device. If the system preserves an "MFA completed" flag from the old session and then allows changing recovery contact addresses, someone holding the old session could traverse a sequence of actions no longer permitted by policy.
 
-Trong khoảng chờ hoàn tất, chặn những thao tác không thuộc recovery như truy xuất dữ liệu riêng tư, đổi quyền, tạo API key hoặc thay toàn bộ địa chỉ liên hệ. Nếu dùng authentication trung gian, các resource chỉ kiểm tra “đã authenticated” là những điểm cần thiết kế lại để không nhận nhầm loại authentication đó.
+When establishing a new session, the provenance of each claim must be explicit: which factor was just proven, when, by what method, and for which actions it remains valid. Do not set `auth_time` or equivalent fields to "now" simply because the database was updated; it must reflect a real authentication event under the system's model.
 
-### 11.3. Principal và authorities phải được tạo từ trạng thái hiện tại
+### 11.2. Enrollment Does Not Imply Business Privileges
 
-Quyền trong session cũ có thể không còn đúng sau khi tài khoản bị đình chỉ, đổi tenant, thay role hoặc áp dụng hạn chế hậu recovery. Nhánh tạo phiên mới cần lấy thông tin từ nguồn hiện tại và thực thi chính sách tương ứng.
+A recovery grant allowing passkey enrollment must be bound to the registration challenge, account, tenant, and recovery transaction. Completion of the passkey addition step must be verified server-side according to the chosen protocol and policy.
 
-Không nhận `accountId`, `tenantId`, danh sách role hay “MFA passed” do client khai báo để xây dựng authentication. Nếu token recovery có claim, claim vẫn phải được kiểm tra theo định dạng, chữ ký nếu có, mục đích và trạng thái server-side của quy trình. Một token có cấu trúc hợp lệ không tự chứng minh rằng nó chưa bị dùng hoặc chưa bị thu hồi.
+While waiting for completion, block non-recovery actions such as reading private data, changing roles, creating API keys, or replacing all contact addresses. If an intermediate authentication is used, resources checking only "authenticated" must be redesigned so they do not misinterpret that authentication type.
 
-## 12. Ứng dụng stateless, JWT và nhà cung cấp danh tính
+### 11.3. Principals and Authorities Must Be Built from Current State
 
-Trong resource server xác thực bằng bearer token, authentication có thể được xây dựng lại ở mỗi request từ token. Spring Security có cơ chế xác minh JWT và chuyển kết quả thành authentication; đây là một đường xác thực riêng với HTTP session. Xem [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
+Privileges from an old session may no longer be accurate after an account is suspended, switches tenants, changes roles, or receives post-recovery restrictions. The new-session branch must load information from current authoritative sources and enforce the corresponding policy.
 
-Do đó, xóa holder ở request recovery hoặc invalidating một HTTP session không làm một JWT đã phát hành tự mất chữ ký hợp lệ. Nếu hệ thống chỉ kiểm tra chữ ký và thời hạn, access token cũ có thể tiếp tục được chấp nhận cho tới hết hạn.
+Do not accept client-declared `accountId`, `tenantId`, role lists, or "MFA passed" flags to construct authentication. If a recovery token carries claims, those claims must still be checked for format, signature if applicable, purpose, and server-side workflow state. A structurally valid token does not by itself prove it has not been used or revoked.
 
-Các lựa chọn thiết kế gồm access token sống ngắn, kiểm tra phiên bản an ninh, denylist, introspection hoặc kiểm tra trạng thái phiên tại một thành phần có thẩm quyền. Phải chọn theo yêu cầu thu hồi và đặc tính vận hành; không trình bày một danh sách token bị thu hồi ở authorization server như thể mọi resource server đã tự động biết.
+## 12. Stateless Applications, JWTs, and Identity Providers
 
-Refresh token cần được thu hồi ở nơi phát hành. Nếu có token rotation, phải xác định phạm vi family và cách xử lý reuse. Thay mật khẩu trong service local không tự chứng minh rằng authorization server đã thu hồi token, nhất là khi hai hệ thống có nguồn danh tính độc lập.
+In a resource server authenticating via bearer tokens, authentication may be reconstructed on every request from the token. Spring Security provides mechanisms to verify JWTs and convert the result into an authentication; this is a separate authentication path from HTTP sessions. See [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
-Với OIDC hoặc SAML, logout local và session tại identity provider là hai phạm vi khác nhau. Một phiên local bị xóa có thể được tạo lại nếu người dùng vẫn có session SSO hợp lệ và chính sách cho phép. Khi recovery xử lý nguy cơ chiếm đoạt tài khoản, cần phối hợp với nguồn danh tính đang thực sự kiểm soát credential và mức bảo đảm đăng nhập.
+Consequently, clearing the holder in a recovery request or invalidating an HTTP session does not automatically invalidate the signature of an issued JWT. If the system checks only signature and expiration, old access tokens can continue to be accepted until expiry.
 
-Không chọn `SessionCreationPolicy.STATELESS` chỉ để tránh phải xử lý cleanup session trong một ứng dụng vẫn xác thực bằng cookie session. Chính sách lưu context phải phù hợp với cơ chế xác thực, còn yêu cầu thu hồi vẫn tồn tại ở cấp token hoặc phiên của hệ thống.
+Design options include short-lived access tokens, security version checks, denylists, introspection, or session-state checks at an authoritative component. Choose based on revocation requirements and operational characteristics; do not describe a revoked-token list on an authorization server as if every resource server automatically knows about it.
 
-## 13. Xử lý lỗi để không khôi phục quyền bằng dữ liệu cũ
+Refresh tokens must be revoked where they are issued. If token rotation is used, define family scope and reuse handling. Changing a password in a local service does not by itself prove the authorization server revoked tokens, especially when the two systems have independent identity sources.
 
-### 13.1. Recovery chưa commit
+With OIDC or SAML, local logout and identity provider sessions are separate scopes. A cleared local session can be recreated if the user still has a valid SSO session and policy permits it. When recovery addresses account compromise risk, coordinate with the identity source that actually controls credentials and sign-in assurance.
 
-Nếu proof hết hạn, đã dùng hoặc không đủ điều kiện, service không được trả kết quả hoàn tất. Controller không tạo context của tài khoản mà client khai báo. Chính sách đối với session trình duyệt đang có cần rõ ràng: có thể giữ phiên hiện tại khi một nỗ lực recovery không hợp lệ, nhưng tuyệt đối không nâng quyền vì nỗ lực đó.
+Do not choose `SessionCreationPolicy.STATELESS` just to avoid handling session cleanup in an application that still authenticates via session cookies. Context persistence policy must match the authentication mechanism, while revocation requirements remain at the system's token or session layer.
 
-### 13.2. Recovery đã commit nhưng cleanup cục bộ lỗi
+## 13. Error Handling So Old Data Never Restores Privileges
 
-Đây là hai kết quả khác nhau: credential có thể đã đổi thành công, còn cleanup của response hoặc kho session gặp sự cố. Không hoàn tác credential bằng cách ghi lại password hash cũ từ controller. Cần giữ trạng thái đã commit làm nguồn chuẩn và bảo đảm các session cũ bị chặn bởi cơ chế thu hồi đã thiết kế.
+### 13.1. Recovery Not Yet Committed
 
-Response và giao diện cần diễn đạt khả năng trạng thái đã thay đổi mà người dùng chưa thấy kết quả. Một luồng tra cứu hoặc tiếp tục an toàn có thể yêu cầu bằng chứng phù hợp mà không phát sinh thêm quyền. Không đưa token đã tiêu thụ trở lại trạng thái dùng được chỉ để request retry “thành công”.
+If the proof is expired, already used, or ineligible, the service must not return a completion result. The controller must not create a context for a client-declared account. Policy toward any existing browser session must be explicit: the existing session may be kept when a recovery attempt is invalid, but privileges must never be elevated because of that attempt.
 
-### 13.3. Lưu context mới thất bại
+### 13.2. Recovery Committed but Local Cleanup Failed
 
-Nếu nhánh đăng nhập mới không lưu được context, không trả về “đã đăng nhập” rồi hy vọng request sau sửa được. Dọn context của request và trạng thái session vừa tạo theo khả năng của hạ tầng. Việc không xác định được kết quả lưu cần được phản ánh thành thất bại cấp phiên, còn kết quả recovery trước đó vẫn được xử lý theo trạng thái đã commit.
+These are two distinct outcomes: the credential may have been successfully rotated while response or session-store cleanup failed. Do not revert the credential by writing the old password hash back from the controller. Keep the committed state as the source of truth and ensure old sessions are blocked by the designed revocation mechanism.
 
-### 13.4. Timeout không chứng minh transaction thất bại
+The response and UI should communicate the possibility that state changed even though the user did not receive confirmation. A safe status-check or continuation flow may require appropriate proof without granting additional privileges. Do not put a consumed token back into a usable state just so a retry request "succeeds."
 
-Client mất kết nối có thể xảy ra sau commit. Idempotency hoặc trạng thái operation phía server giúp phân biệt retry với một yêu cầu recovery mới. Cơ chế này phải giới hạn chủ thể và dữ liệu được trả lại, không biến operation ID thành một cách công khai tra cứu tài khoản.
+### 13.3. Saving the New Context Failed
 
-Trong mọi nhánh lỗi, tránh dùng khối `finally` để lưu lại context đã nạp đầu request. Một mẫu “luôn restore authentication cũ cho chắc” có thể hoàn tác chính quyết định thu hồi mà luồng recovery vừa thực hiện.
+If the new-login branch fails to persist the context, do not return "logged in" and hope the next request fixes it. Clean up the request context and newly created session state as far as infrastructure allows. Failure to determine the save outcome must surface as a session-level failure, while the earlier recovery outcome continues to be governed by its committed state.
 
-## 14. Async và công việc chạy nền
+### 13.4. A Timeout Does Not Prove the Transaction Failed
 
-Context gắn với thread không tự có cùng vòng đời với mọi công việc bất đồng bộ. Spring Security cung cấp các wrapper như `DelegatingSecurityContextRunnable` để truyền context và dọn sau khi chạy; việc truyền context phải có chủ đích. Xem [Concurrency Support](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html).
+Client disconnection can occur after commit. Idempotency or server-side operation status helps distinguish a retry from a new recovery request. This mechanism must restrict subjects and returned data, never turning an operation ID into a public account lookup mechanism.
 
-Trong recovery, tác vụ gửi thông báo thường chỉ cần một sự kiện với account ID nội bộ, operation ID và loại thay đổi. Nó không cần mang theo toàn bộ authentication của người đang recovery hoặc recovery token còn hiệu lực.
+In all error branches, avoid using a `finally` block to save back the context loaded at the start of the request. A "always restore the old authentication just in case" pattern can undo the very revocation decision the recovery flow just committed.
 
-Đối với công việc thực hiện hành động nhạy cảm sau đó, một context được chụp trước recovery không tự trở thành bằng chứng còn hợp lệ lúc tác vụ chạy. Tác vụ cần kiểm tra lại trạng thái tài khoản, phiên bản và quyền phù hợp tại thời điểm thực thi, hoặc hoạt động dưới một danh tính service với quyền được thiết kế riêng.
+## 14. Async and Background Work
 
-Không dùng `MODE_INHERITABLETHREADLOCAL` như cách giải quyết chung cho executor pool. Thread có thể được tái sử dụng và thời điểm thừa kế không tương ứng từng request. Nếu có wrapper truyền context, kiểm tra cả nguồn context lẫn việc cleanup và nhu cầu nghiệp vụ thực tế.
+Thread-bound contexts do not automatically share the lifecycle of all asynchronous work. Spring Security provides wrappers such as `DelegatingSecurityContextRunnable` to propagate and clear context after execution; propagating context must be deliberate. See [Concurrency Support](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html).
 
-## 15. Thiết kế kiểm thử dựa trên request tiếp theo
+In recovery, a notification task typically only needs an event containing the internal account ID, operation ID, and change type. It does not need to carry the recovering user's full authentication or a valid recovery token.
 
-Một unit test kiểm tra `clearContext()` được gọi chỉ chứng minh một lời gọi kỹ thuật. Bằng chứng quan trọng là hệ thống xử lý thế nào với session, cookie hoặc token cũ sau khi recovery hoàn tất.
+For jobs performing sensitive follow-up actions, a context captured prior to recovery does not automatically remain valid proof at execution time. The job must re-check account state, version, and appropriate permissions at execution time, or run under a service identity with specifically scoped permissions.
 
-Các kịch bản dưới đây là tiêu chí kiểm thử cho ứng dụng triển khai bài học; chúng không có nghĩa mọi cơ chế đã được cài đặt chỉ từ các đoạn code minh họa.
+Do not use `MODE_INHERITABLETHREADLOCAL` as a general solution for executor pools. Threads can be reused and inheritance timing does not align per request. When using context-propagating wrappers, verify context provenance, cleanup, and actual business necessity.
 
-| Kịch bản | Điều cần quan sát |
+## 15. Designing Tests Based on Subsequent Requests
+
+A unit test verifying `clearContext()` was called only proves a technical call happened. The critical evidence is how the system handles old sessions, cookies, or tokens after recovery completes.
+
+The scenarios below are test criteria for an application implementing this lesson; they do not mean every mechanism is already implemented by the illustrative snippets alone.
+
+| Scenario | What to Observe |
 |---|---|
-| Hoàn tất reset bằng proof hợp lệ | Credential được cập nhật và proof không dùng lại được |
-| Truy cập tài nguyên bằng cookie phiên cũ | Không tiếp tục được chấp nhận như phiên còn hợp lệ |
-| Trình duyệt đang có session của tài khoản khác | Không tự đổi principal sang tài khoản recovery |
-| Nhánh yêu cầu đăng nhập lại | Response hoàn tất không cấp authentication nghiệp vụ mới |
-| Có remember-me cũ | Không tự khôi phục quyền trái chính sách thu hồi |
-| Session trên thiết bị khác | Bị từ chối theo phạm vi và thời hạn thu hồi đã cam kết |
-| JWT cũ còn hạn | Kết quả khớp chính sách thu hồi thực sự ở resource server |
-| MFA chưa hoàn thành | Không truy cập được vùng yêu cầu mức bảo đảm đầy đủ |
-| Tạo phiên mới bằng custom flow | Session strategy chạy và context được lưu trước response thành công |
-| Thiếu hoặc sai CSRF token trong luồng cookie | Request thay đổi trạng thái bị chặn đúng cấu hình |
-| Hai request đồng thời dùng cùng proof | Chỉ một request thực hiện thay đổi được phép |
-| Request cũ chạy song song recovery | Không vượt qua hàng rào phiên bản tại thao tác được bảo vệ |
-| Kho session hoặc nguồn trạng thái bị lỗi | Không cấp quyền từ một giả định chưa xác minh |
-| Async task giữ context trước recovery | Không thực hiện hành động nhạy cảm bằng quyền đã thu hồi |
+| Complete reset with valid proof | Credential is updated and proof cannot be reused |
+| Access resource with old session cookie | No longer accepted as a valid session |
+| Browser holds another account's session | Principal does not switch to the recovered account |
+| Re-authentication branch | Completion response does not grant new business authentication |
+| Old remember-me present | Does not restore privileges contrary to revocation policy |
+| Session on another device | Rejected according to committed revocation scope and latency |
+| Old unexpired JWT | Outcome matches actual resource server revocation policy |
+| MFA not completed | Cannot access areas requiring full assurance |
+| New session created via custom flow | Session strategy runs and context is saved before success response |
+| Missing or invalid CSRF token in cookie flow | State-changing request is blocked per configuration |
+| Two concurrent requests using same proof | Only one request performs the permitted change |
+| Old request running concurrently with recovery | Does not bypass version barrier on protected operations |
+| Session store or state source failure | Does not grant access from an unverified assumption |
+| Async task holding pre-recovery context | Cannot perform sensitive action using revoked authority |
 
-Một luồng kiểm thử tích hợp nên đi qua filter chain thật:
+An integration test flow should traverse the real filter chain:
 
 ```text
-1. Đăng nhập theo cơ chế thật của ứng dụng, nhận session hoặc token cũ.
-2. Gọi một tài nguyên được bảo vệ để chứng minh bằng chứng cũ hoạt động.
-3. Thực hiện recovery bằng proof hợp lệ và CSRF token nếu cần.
-4. Gửi request độc lập bằng cookie/token cũ.
-5. Kiểm tra server từ chối hoặc yêu cầu xác thực lại theo chính sách.
-6. Đăng nhập lại bằng credential hiện tại và hoàn thành MFA cần thiết.
-7. Kiểm tra quyền của phiên mới và sự từ chối credential đã vô hiệu hóa.
+1. Sign in via the application's real mechanism and obtain an old session or token.
+2. Call a protected resource to prove the old proof works.
+3. Perform recovery with valid proof and CSRF token if required.
+4. Send an independent request using the old cookie/token.
+5. Verify the server rejects it or requires re-authentication per policy.
+6. Sign in again using current credentials and complete required MFA.
+7. Verify new session privileges and rejection of invalidated credentials.
 ```
 
-Khi dùng MockMvc, không gắn `.with(user(...))` vào request ở bước 4: thao tác đó có thể tiêm authentication mới và che mất lỗi nạp lại session. Không khẳng định một mã HTTP duy nhất cho mọi ứng dụng; browser có thể nhận redirect tới login, còn API có thể nhận 401 hoặc 403 tùy cơ chế và lý do từ chối. Điều cần chứng minh là bằng chứng cũ không còn thực hiện được thao tác được bảo vệ.
+When using MockMvc, do not attach `.with(user(...))` to the request in step 4: that can inject a new authentication and mask session-reloading bugs. Do not assert a single HTTP code for every application; browsers may receive a login redirect, while APIs may receive 401 or 403 depending on mechanism and rejection reason. What must be proven is that the old proof can no longer execute protected operations.
 
-Nếu dùng mock session đã invalidated, kiểm thử có thể dừng ngay trong mock trước khi đi qua hành vi container thực tế. Cần lựa chọn mức kiểm thử phù hợp: kiểm tra repository và filter chain, hoặc chạy qua HTTP với cookie cũ trong môi trường tích hợp. Không biến lỗi của đối tượng test thành bằng chứng rằng server đã thu hồi mọi phiên.
+If using a mock invalidated session, the test may stop inside the mock before exercising real container behavior. Choose the appropriate test level: test the repository and filter chain, or run over HTTP with old cookies in an integration environment. Do not turn a test-double error into proof that the server revoked all sessions.
 
-## 16. Quan sát vận hành và ví dụ xuyên suốt
+## 16. Operational Observability and End-to-End Example
 
-### 16.1. Ghi được quyết định mà không ghi secret
+### 16.1. Log Decisions Without Logging Secrets
 
-Một sự kiện hậu recovery có thể gồm operation ID, định danh tài khoản nội bộ theo chính sách log, loại credential thay đổi, phiên bản an ninh trước/sau, phạm vi thu hồi, kết quả cleanup cục bộ và quyết định `SIGN_IN_REQUIRED` hoặc `ENROLLMENT_REQUIRED`.
+A post-recovery event may include operation ID, internal account identifier per logging policy, credential type changed, before/after security version, revocation scope, local cleanup result, and the decision `SIGN_IN_REQUIRED` or `ENROLLMENT_REQUIRED`.
 
-Không ghi recovery token, recovery code, mật khẩu, session ID nguyên vẹn, bearer token hoặc cookie vào log. Kết quả “cleanup đã gửi” cần phân biệt với “nguồn thực thi đã chặn truy cập”. Nếu tác vụ xóa session còn retry nhưng kiểm tra phiên bản đã ngăn quyền cũ, hệ thống nên quan sát được hai trạng thái đó riêng biệt.
+Do not log recovery tokens, recovery codes, passwords, full session IDs, bearer tokens, or cookies. Distinguish "cleanup dispatched" from "enforcement source blocked access." If a session deletion job is still retrying while version checks already block old privileges, the system should observe those two states separately.
 
-Những tín hiệu có ích gồm số lần proof bị reuse, số phiên bản cũ bị từ chối, độ trễ thu hồi, lỗi lưu context và lỗi cleanup. Các metric không nên dùng account ID làm nhãn có độ phân mảnh cao; dữ liệu truy vết theo tài khoản cần cơ chế riêng được kiểm soát.
+Useful signals include proof reuse attempts, old-version rejections, revocation latency, context save failures, and cleanup errors. Metrics must not use account ID as a high-cardinality label; account-level tracing requires dedicated access-controlled mechanisms.
 
-### 16.2. Người dùng mất điện thoại chứa passkey
+### 16.2. User Loses Phone Holding a Passkey
 
-Giả sử tài khoản U thuộc tenant T có session S1 ở laptop, refresh-token family F1 ở điện thoại và passkey P1 được xác định đã mất quyền kiểm soát. Chính sách yêu cầu thu hồi các phiên cũ sau khi hoàn tất recovery.
+Suppose account U in tenant T has session S1 on a laptop, refresh-token family F1 on a phone, and passkey P1 determined to be lost. Policy requires revoking old sessions after recovery completes.
 
-Quá trình được thiết kế như sau:
+The flow is designed as follows:
 
-1. Người dùng hoàn thành bằng chứng recovery được chấp nhận. Kết quả chỉ cho phép tiếp tục giao dịch phục hồi của U trong T.
-2. Hệ thống vô hiệu hóa P1, cập nhật trạng thái recovery và tăng phiên bản an ninh. Những thay đổi cần cùng bất biến được commit theo ranh giới giao dịch đã định.
-3. Refresh-token family F1 được thu hồi ở nơi phát hành; các resource dùng access token thực thi chính sách thu hồi đã chọn.
-4. Các session cũ như S1 bị từ chối theo hàng rào hợp lệ, rồi được cleanup trong kho tương ứng.
-5. Trình duyệt recovery kết thúc context cũ hoặc chỉ giữ grant enrollment có phạm vi hẹp. Nó chưa được cấp quyền nghiệp vụ đầy đủ.
-6. Người dùng đăng ký và chứng minh sử dụng passkey mới theo quy trình. Hệ thống chỉ cấp phiên nghiệp vụ khi đủ chính sách xác thực hiện tại.
-7. Các request sau kiểm tra account, tenant, phiên bản và mức bảo đảm phù hợp. Không phục hồi authentication từ bản sao trước recovery.
+1. The user completes accepted recovery proof. The outcome only authorizes continuing the recovery transaction for U in T.
+2. The system disables P1, updates recovery state, and increments the security version. Changes requiring a shared invariant are committed within the defined transaction boundary.
+3. Refresh-token family F1 is revoked at the issuer; resources using access tokens enforce the chosen revocation policy.
+4. Old sessions such as S1 are rejected by the validity barrier and cleaned up in their corresponding store.
+5. The recovery browser terminates its old context or keeps only a narrowly scoped enrollment grant. It does not yet receive full business privileges.
+6. The user registers and proves possession of a new passkey according to the workflow. The system grants a business session only once current authentication policy is satisfied.
+7. Subsequent requests verify account, tenant, version, and appropriate assurance level. Never restore authentication from a pre-recovery copy.
 
-Nếu người dùng chỉ cần reset mật khẩu và mọi yếu tố khác vẫn hợp lệ, bước tiếp theo có thể đơn giản là đăng nhập lại theo cơ chế thông thường. Chính sách thay đổi theo loại sự cố, nhưng ranh giới giữa quyền recovery và quyền nghiệp vụ vẫn phải rõ ràng.
+If the user only needed a password reset and all other factors remain valid, the next step may simply be signing in again via the normal mechanism. Policy varies by incident type, but the boundary between recovery privileges and business privileges must stay explicit.
 
-## 17. Các câu hỏi cần trả lời khi triển khai
+## 17. Questions to Answer During Implementation
 
-- Bằng chứng recovery hiện cho phép thao tác nào, và điểm nào mới xác nhận đủ điều kiện đăng nhập?
-- Context của request hiện tại được dọn bằng thành phần nào; repository nào có thể nạp lại context ở request sau?
-- Endpoint recovery và login có chạy qua chain dùng đúng repository, CSRF và session strategy không?
-- Tài khoản đích có được suy ra từ proof đã xác minh thay vì session hoặc account ID do client khai báo không?
-- Session, remember-me và refresh token ở thiết bị khác bị từ chối ở thành phần nào?
-- JWT còn hạn và session SSO có thể tạo lại quyền truy cập bằng con đường nào?
-- Điều gì chặn request cũ đang chạy hoặc context cũ bị lưu lại sau recovery?
-- Phiên mới phản ánh yếu tố xác thực vừa hoàn thành hay vô tình giữ bằng chứng của thiết bị bị mất?
-- Nếu commit thành công nhưng response hoặc cleanup thất bại, người dùng tiếp tục an toàn bằng cách nào?
-- Kiểm thử đã gửi request độc lập bằng bằng chứng cũ, thay vì chỉ quan sát holder trong cùng thread, hay chưa?
+- What operations does the current recovery proof allow, and where is full sign-in eligibility actually confirmed?
+- Which component clears the current request's context; which repository could reload context on the next request?
+- Do recovery and login endpoints run through chains using the right repository, CSRF, and session strategy?
+- Is the target account derived from verified proof rather than a session or client-declared account ID?
+- Where are sessions, remember-me tokens, and refresh tokens on other devices rejected?
+- Through what paths could unexpired JWTs and SSO sessions recreate access?
+- What blocks concurrent in-flight requests or stale contexts from being saved back after recovery?
+- Does the new session reflect the authentication factors just completed, or could it accidentally retain proof from a lost device?
+- If commit succeeds but response or cleanup fails, how does the user continue safely?
+- Have tests sent independent requests with old proof rather than only inspecting the holder in the same thread?
 
-Thiết kế đạt yêu cầu khi mọi đường khôi phục authentication đều chịu cùng quyết định an ninh hậu recovery. Khi đó, xóa context, lưu context mới và thu hồi các phiên khác trở thành những thao tác có mục đích rõ ràng trong một luồng kiểm soát quyền nhất quán.
+A design meets requirements when every authentication recovery path is governed by the same post-recovery security decision. Clearing context, saving new context, and revoking other sessions then become purposeful actions within a consistent access-control flow.

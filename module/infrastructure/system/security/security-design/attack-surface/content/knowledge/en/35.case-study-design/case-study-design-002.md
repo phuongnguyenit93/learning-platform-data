@@ -1,283 +1,283 @@
-# Lập inventory cho REST API
+# Building a REST API Inventory
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao REST API là một phần quan trọng của bề mặt tấn công ứng dụng.
-- Xác định phạm vi, nguồn dữ liệu và phương pháp khám phá REST API có kiểm soát.
-- Chuẩn hóa API theo host, version, resource, path, method và operation.
-- Ghi nhận authentication, authorization, input, output, dữ liệu nhạy cảm và dependency.
-- Phân biệt API đang hoạt động, API legacy, endpoint ẩn, endpoint trùng và endpoint chưa xác minh.
-- Thiết kế inventory có owner, bằng chứng, trạng thái, mức exposure và mức độ tin cậy.
-- Dùng inventory để ưu tiên kiểm thử, phát hiện khoảng trống và quản lý thay đổi API.
+- Explain why REST APIs are a critical part of an application's attack surface.
+- Define scope, data sources, and controlled discovery methods for REST APIs.
+- Normalize APIs by host, version, resource, path, method, and operation.
+- Document authentication, authorization, inputs, outputs, sensitive data, and dependencies.
+- Distinguish active APIs, legacy APIs, hidden endpoints, duplicate endpoints, and unverified endpoints.
+- Design an inventory with owners, evidence, lifecycle status, exposure levels, and confidence levels.
+- Use the inventory to prioritize testing, uncover gaps, and manage API changes.
 
-## 1. Bối cảnh: vì sao cần inventory REST API?
+## 1. Context: Why Do We Need a REST API Inventory?
 
-REST API cho phép ứng dụng, dịch vụ và đối tác trao đổi dữ liệu thông qua các resource và HTTP method. Một sản phẩm có thể có API public cho khách hàng, API nội bộ giữa microservice, API quản trị, API dành cho mobile client và API tích hợp với vendor. Các endpoint này có thể được triển khai trên nhiều host, gateway, version và môi trường.
+REST APIs allow applications, services, and partners to exchange data via resources and HTTP methods. A single product may have public APIs for customers, internal APIs between microservices, administrative APIs, APIs for mobile clients, and vendor integration APIs. These endpoints may be deployed across multiple hosts, gateways, versions, and environments.
 
-Nếu chỉ kiểm kê website hoặc domain, tổ chức chưa có bức tranh đầy đủ về các thao tác mà hệ thống thực hiện. Một API có thể đọc hồ sơ, thay đổi trạng thái đơn hàng, tạo giao dịch, tải file, cấp quyền, gửi webhook hoặc truy cập dữ liệu phía sau. Mỗi operation là một điểm tương tác cần được hiểu về danh tính, quyền, dữ liệu và dependency.
+If an organization only inventories websites or domains, it lacks a complete picture of the operations the system performs. An API can read profiles, change order states, create transactions, upload files, grant permissions, send webhooks, or access backend data. Every operation is an interaction point that must be understood in terms of identity, permissions, data, and dependencies.
 
-**REST API inventory** là danh mục có cấu trúc về các API mà tổ chức sở hữu hoặc được phép quản lý, bao gồm endpoint, method, mục đích, chủ sở hữu, môi trường, authentication, authorization, dữ liệu, dependency, exposure, trạng thái và bằng chứng xác minh.
+A **REST API inventory** is a structured catalog of APIs owned or authorized for management by the organization, including endpoints, methods, purposes, owners, environments, authentication, authorization, data, dependencies, exposure, status, and verification evidence.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, inventory REST API hỗ trợ:
+In module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, a REST API inventory supports:
 
-- Xác định điểm vào và bề mặt tương tác thực tế của ứng dụng.
-- Phân loại API public, partner, internal và management.
-- Tìm endpoint thiếu tài liệu, version cũ và API không còn owner.
-- Nối operation với dữ liệu, identity, service và trust boundary.
-- Ưu tiên kiểm thử theo exposure, quyền, dữ liệu và business impact.
-- Theo dõi API mới hoặc thay đổi sau mỗi lần release.
+- Identifying the application's actual entry points and interaction surface.
+- Classifying public, partner, internal, and management APIs.
+- Finding undocumented endpoints, old versions, and orphaned APIs without owners.
+- Linking operations to data, identities, services, and trust boundaries.
+- Prioritizing testing by exposure, privileges, data sensitivity, and business impact.
+- Tracking new or modified APIs after every release.
 
-Inventory có giá trị khi có thể trả lời endpoint nào tồn tại, ai chịu trách nhiệm, ai được gọi, dữ liệu nào đi qua và bằng chứng nào chứng minh thông tin đó.
+An inventory has value when it can answer which endpoints exist, who is responsible, who can invoke them, what data passes through, and what evidence proves that information.
 
-## 2. REST API và các thành phần cần kiểm kê
+## 2. REST APIs and Components to Inventory
 
-REST (Representational State Transfer) là phong cách kiến trúc sử dụng các resource, representation và giao thức HTTP. Trong thực tế, nhiều API được gọi là REST dù chỉ áp dụng một phần các ràng buộc REST. Khi lập inventory, tập trung vào giao diện HTTP và hành vi thực tế thay vì chỉ dựa vào nhãn sản phẩm.
+REST (Representational State Transfer) is an architectural style using resources, representations, and the HTTP protocol. In practice, many APIs are called REST even when they only adopt part of the REST constraints. When building an inventory, focus on the HTTP interface and actual behavior rather than product labels alone.
 
-### 2.1 API, resource, endpoint và operation
+### 2.1 API, Resource, Endpoint, and Operation
 
-- **API:** giao diện cho phép client hoặc service tương tác với một hệ thống.
-- **Resource:** đối tượng hoặc tập đối tượng được API quản lý, ví dụ customer, order, invoice hoặc payment.
-- **Endpoint:** địa chỉ và đường dẫn dùng để truy cập một resource hoặc chức năng.
-- **HTTP method:** hành động được yêu cầu trên endpoint, ví dụ GET, POST, PUT, PATCH hoặc DELETE.
-- **Operation:** một tổ hợp cụ thể của host, path, method, version và hành vi nghiệp vụ.
+- **API:** an interface allowing a client or service to interact with a system.
+- **Resource:** an object or collection of objects managed by the API, such as customer, order, invoice, or payment.
+- **Endpoint:** the address and path used to access a resource or function.
+- **HTTP method:** the requested action on an endpoint, such as GET, POST, PUT, PATCH, or DELETE.
+- **Operation:** a specific combination of host, path, method, version, and business behavior.
 
-Một path có thể hỗ trợ nhiều method với quyền và tác động khác nhau. Ví dụ, GET /orders/{orderId} đọc đơn hàng, PATCH /orders/{orderId} cập nhật một số trường, còn DELETE /orders/{orderId} có thể hủy hoặc xóa đơn theo policy. Inventory phải tách từng operation để đánh giá chính xác.
+One path may support multiple methods with different permissions and impacts. For example, GET /orders/{orderId} reads an order, PATCH /orders/{orderId} updates certain fields, while DELETE /orders/{orderId} may cancel or delete an order according to policy. The inventory must separate each operation for accurate assessment.
 
-### 2.2 Các trường nhận diện API
+### 2.2 API Identification Fields
 
-| Thành phần | Ví dụ | Câu hỏi cần ghi nhận |
+| Component | Example | Question to Document |
 |---|---|---|
-| Scheme/host | https://api.example.test | Host có thuộc tổ chức và scope không? |
-| Base path | /v1 | API version được xác định ở đâu? |
-| Resource path | /orders/{orderId} | Resource và định danh được biểu diễn thế nào? |
-| Method | GET, POST, PATCH | Operation thực hiện hành động gì? |
-| Content type | application/json | API nhận và trả representation nào? |
-| Authentication | OAuth access token | Caller được xác thực ra sao? |
-| Authorization | order:read, tenant ownership | Caller được phép thao tác trên resource nào? |
-| Schema | Request/response fields | Input và output chứa dữ liệu gì? |
-| Dependency | Order service, database | API gọi hoặc gửi dữ liệu tới đâu? |
-| Exposure | Public, partner, internal | Những vùng mạng hoặc principal nào có thể truy cập? |
+| Scheme/host | https://api.example.test | Does the host belong to the organization and scope? |
+| Base path | /v1 | Where is the API version specified? |
+| Resource path | /orders/{orderId} | How are resources and identifiers represented? |
+| Method | GET, POST, PATCH | What action does the operation perform? |
+| Content type | application/json | What representations does the API accept and return? |
+| Authentication | OAuth access token | How is the caller authenticated? |
+| Authorization | order:read, tenant ownership | Which resources is the caller allowed to act on? |
+| Schema | Request/response fields | What data do inputs and outputs contain? |
+| Dependency | Order service, database | Where does the API call or send data? |
+| Exposure | Public, partner, internal | Which network zones or principals can access it? |
 
-## 3. Xác định phạm vi inventory
+## 3. Defining Inventory Scope
 
-Trước khi thu thập, thống nhất inventory cần bao phủ những API nào và quyền thu thập đến đâu.
+Before collecting data, agree on which APIs the inventory should cover and how far collection authorization extends.
 
-### 3.1 Phân loại phạm vi
+### 3.1 Scope Classification
 
-- **Public API:** được công bố cho người dùng hoặc ứng dụng bên ngoài.
-- **Partner API:** chỉ dành cho đối tác hoặc nhà cung cấp đã tích hợp.
-- **Internal API:** phục vụ giao tiếp giữa các dịch vụ hoặc ứng dụng nội bộ.
-- **Management API:** dùng để quản trị, cấu hình, vận hành hoặc điều khiển nền tảng.
-- **Mobile/backend API:** được ứng dụng mobile hoặc desktop client sử dụng.
-- **Legacy API:** phiên bản cũ còn được duy trì hoặc có consumer chưa chuyển đổi.
-- **Third-party API:** API do nhà cung cấp vận hành; cần ghi nhận dependency và điều kiện hợp đồng.
+- **Public API:** exposed to external users or applications.
+- **Partner API:** intended solely for integrated partners or providers.
+- **Internal API:** serves communication between internal services or applications.
+- **Management API:** used for platform administration, configuration, operations, or control.
+- **Mobile/backend API:** used by mobile apps or desktop clients.
+- **Legacy API:** older versions still maintained or having consumers not yet migrated.
+- **Third-party API:** API operated by a vendor; document dependencies and contractual terms.
 
-### 3.2 Xác định ranh giới
+### 3.2 Defining Boundaries
 
-Ghi rõ:
+Explicitly state:
 
-1. Domain, hostname, IP, API gateway và load balancer thuộc scope.
-2. Account, project, subscription, cluster hoặc environment liên quan.
-3. API version và service owner.
-4. Consumer nội bộ, client bên ngoài và đối tác.
-5. Tài sản bên thứ ba, SaaS hoặc vendor không được phép kiểm thử.
-6. Các operation có side effect cần loại trừ hoặc chỉ thực hiện trong môi trường thử nghiệm.
+1. Domains, hostnames, IPs, API gateways, and load balancers in scope.
+2. Relevant accounts, projects, subscriptions, clusters, or environments.
+3. API versions and service owners.
+4. Internal consumers, external clients, and partners.
+5. Third-party, SaaS, or vendor assets not authorized for testing.
+6. Operations with side effects that must be excluded or performed only in test environments.
 
-Không tự động đưa API của vendor vào phạm vi kiểm thử chỉ vì API đó xuất hiện trong cấu hình ứng dụng. Với API bên ngoài, có thể ghi nhận tên, host, mục đích, dữ liệu trao đổi và owner nội bộ; mọi tương tác chủ động phải tuân thủ quyền và điều khoản của nhà cung cấp.
+Do not automatically bring vendor APIs into testing scope simply because they appear in application configuration. For external APIs, record the name, host, purpose, exchanged data, and internal owner; any active interaction must comply with granted permissions and provider terms.
 
-## 4. Nguồn dữ liệu để khám phá REST API
+## 4. Data Sources for REST API Discovery
 
-Inventory tốt được xây dựng từ nhiều nguồn. Mỗi nguồn có độ bao phủ và giới hạn khác nhau.
+A solid inventory is built from multiple sources. Each source has different coverage and limitations.
 
-### 4.1 API specification
+### 4.1 API Specifications
 
-OpenAPI/Swagger thường mô tả server, path, method, parameter, request body, response, schema, security scheme và tag. Đây là nguồn tốt để hiểu thiết kế dự kiến và tạo baseline.
+OpenAPI/Swagger typically describes servers, paths, methods, parameters, request bodies, responses, schemas, security schemes, and tags. This is a good source to understand intended design and establish a baseline.
 
-Tuy nhiên, spec có thể thiếu endpoint mới, chưa xóa route cũ hoặc khác với runtime. Ghi lại phiên bản, thời điểm cập nhật và repository sở hữu spec. Không coi mọi operation trong tài liệu là đang hoạt động.
+However, specs may omit new endpoints, retain deleted old routes, or differ from runtime. Record the version, update timestamp, and owning repository. Do not treat every documented operation as active.
 
-### 4.2 API gateway và reverse proxy
+### 4.2 API Gateways and Reverse Proxies
 
-Gateway configuration có thể cung cấp hostname, route, method, backend service, authentication policy, quota, rate limit và transformation. Access log giúp xác định operation được sử dụng và tần suất quan sát.
+Gateway configuration can provide hostnames, routes, methods, backend services, authentication policies, quotas, rate limits, and transformations. Access logs help identify used operations and observed frequency.
 
-Log có thể không bao phủ traffic đi thẳng tới service, traffic nội bộ hoặc request bị xử lý ở lớp khác. Cần ghi rõ gateway nào được quan sát và thời gian dữ liệu.
+Logs may miss direct-to-service traffic, internal traffic, or requests handled at another layer. Clearly record which gateway was observed and the data timeframe.
 
-### 4.3 Application code và route configuration
+### 4.3 Application Code and Route Configuration
 
-Route registration, controller, router, middleware và schema trong source code có thể chỉ ra endpoint được triển khai. Đối chiếu branch/release với phiên bản thực tế đang chạy. Code có thể chứa route không được deploy hoặc feature flag chưa bật.
+Route registrations, controllers, routers, middleware, and schemas in source code can indicate implemented endpoints. Cross-check branches/releases against what is actually running. Code may contain undeployed routes or disabled feature flags.
 
-### 4.4 Browser, mobile client và integration
+### 4.4 Browsers, Mobile Clients, and Integrations
 
-Luồng thao tác bằng tài khoản test có thể phát hiện API mà người dùng thực sự gọi. Mobile app, desktop client, webhook và service integration có thể sử dụng endpoint không xuất hiện trong web frontend.
+Walkthroughs using test accounts can uncover APIs that users actually invoke. Mobile apps, desktop clients, webhooks, and service integrations may use endpoints absent from the web frontend.
 
-Chỉ phân tích client và host thuộc phạm vi được phép. Không gửi request tới endpoint vendor hoặc endpoint chưa xác nhận scope.
+Only analyze clients and hosts within authorized scope. Do not send requests to vendor endpoints or endpoints without confirmed scope.
 
-### 4.5 DNS, certificate và service catalog
+### 4.5 DNS, Certificates, and Service Catalogs
 
-DNS và certificate giúp xác định host/API domain; service catalog cung cấp owner, purpose, criticality và dependency. Những nguồn này hỗ trợ nối host với dịch vụ nhưng không tự chứng minh endpoint đang hoạt động.
+DNS and certificates help identify hosts/API domains; the service catalog provides owners, purposes, criticality, and dependencies. These sources help link hosts to services, though they do not by themselves prove an endpoint is active.
 
-### 4.6 Runtime telemetry
+### 4.6 Runtime Telemetry
 
-Access log, tracing, WAF log, service mesh telemetry và application metrics giúp xác minh operation thực tế. Cần kiểm soát quyền truy cập, che dữ liệu nhạy cảm và xác định cửa sổ quan sát.
+Access logs, tracing, WAF logs, service mesh telemetry, and application metrics help verify actual operations. Control access, mask sensitive data, and define the observation window.
 
-### 4.7 Cloud và container configuration
+### 4.7 Cloud and Container Configuration
 
-Load balancer, ingress, API gateway, service mesh, Kubernetes Service và deployment manifest có thể cho biết cách API được công bố và backend được định tuyến. Đối chiếu cấu hình khai báo với trạng thái runtime để phát hiện drift.
+Load balancers, ingress, API gateways, service meshes, Kubernetes Services, and deployment manifests can show how APIs are exposed and backends routed. Compare declarative configuration against runtime state to detect drift.
 
-## 5. Quy trình lập inventory REST API
+## 5. REST API Inventory Workflow
 
-1. **Xác định scope:** liệt kê host, service, environment, account, version và ngoại lệ.
-2. **Thu thập nguồn:** lấy spec, route code, gateway configuration, log, service catalog và client traffic được phép.
-3. **Chuẩn hóa:** thống nhất host, base path, version, path template, method và content type.
-4. **Tách operation:** mỗi tổ hợp method/path/version có bản ghi riêng nếu hành vi hoặc policy khác nhau.
-5. **Mô tả mục đích:** xác định resource, business action, consumer và owner.
-6. **Phân loại truy cập:** ghi authentication, role, scope, tenant và object-level authorization.
-7. **Phân loại dữ liệu:** ghi input, output, data classification và nơi dữ liệu tiếp tục đi tới.
-8. **Nối dependency:** xác định gateway, service, database, queue, storage và vendor liên quan.
-9. **Xác minh runtime:** kiểm tra endpoint trong môi trường và thời gian được phép.
-10. **Đánh dấu lifecycle:** active, deprecated, inactive candidate, unknown hoặc out of scope.
-11. **Đánh giá exposure và rủi ro:** ưu tiên API public, quyền cao, dữ liệu nhạy cảm và operation có side effect.
-12. **Lưu bằng chứng và owner:** ghi source, timestamp, confidence và người chịu trách nhiệm.
-13. **Đối soát định kỳ:** cập nhật inventory sau release, thay đổi gateway, migration và decommission.
+1. **Define scope:** list hosts, services, environments, accounts, versions, and exceptions.
+2. **Collect sources:** gather specs, route code, gateway configurations, logs, service catalogs, and authorized client traffic.
+3. **Normalize:** standardize hosts, base paths, versions, path templates, methods, and content types.
+4. **Separate operations:** each method/path/version combination gets its own record if behavior or policy differs.
+5. **Describe purpose:** identify resource, business action, consumers, and owner.
+6. **Classify access:** record authentication, roles, scopes, tenant, and object-level authorization.
+7. **Classify data:** record inputs, outputs, data classification, and downstream destinations.
+8. **Map dependencies:** identify related gateways, services, databases, queues, storage, and vendors.
+9. **Verify runtime:** check endpoints in approved environments and timeframes.
+10. **Mark lifecycle:** active, deprecated, inactive candidate, unknown, or out of scope.
+11. **Assess exposure and risk:** prioritize public APIs, high privileges, sensitive data, and operations with side effects.
+12. **Store evidence and owner:** record source, timestamp, confidence, and responsible owner.
+13. **Reconcile periodically:** update the inventory after releases, gateway changes, migrations, and decommissions.
 
 ~~~mermaid
 flowchart TD
-    A[Scope và owner] --> B[Spec / Code / Gateway / Client / Logs]
-    B --> C[Chuẩn hóa host, version, path, method]
-    C --> D[Tách operation và gắn resource]
-    D --> E[Authn, authz và data classification]
-    E --> F[Dependency và exposure]
+    A[Scope and owner] --> B[Spec / Code / Gateway / Client / Logs]
+    B --> C[Normalize host, version, path, method]
+    C --> D[Separate operations and attach resource]
+    D --> E[AuthN, AuthZ, and data classification]
+    E --> F[Dependencies and exposure]
     F --> G[Runtime verification]
-    G --> H[Inventory có evidence và lifecycle]
-    H --> I[Review, ưu tiên và theo dõi drift]
+    G --> H[Inventory with evidence and lifecycle]
+    H --> I[Review, prioritize, and track drift]
 ~~~
 
-## 6. Chuẩn hóa định danh API
+## 6. Normalizing API Identifiers
 
-Nếu không có quy tắc định danh, cùng một operation có thể xuất hiện thành nhiều bản ghi hoặc các API khác nhau bị gộp nhầm.
+Without identification rules, the same operation may appear as multiple records or distinct APIs may be mistakenly merged.
 
-### 6.1 Khóa định danh gợi ý
+### 6.1 Suggested Identification Key
 
-Một định danh operation có thể dựa trên:
+An operation identifier can be based on:
 
 - API/service ID.
 - Environment.
-- Host hoặc gateway identity.
+- Host or gateway identity.
 - API version.
 - HTTP method.
 - Path template.
 
-Ví dụ khóa logic:
+Example logical key:
 
 ~~~text
 orders-api | production | api.example.test | v1 | GET | /orders/{orderId}
 ~~~
 
-Không dùng giá trị cụ thể như order ID hoặc customer ID làm định danh endpoint. Path template giúp gom các request tới cùng một route mà không lưu dữ liệu nghiệp vụ.
+Do not use concrete values like a specific order ID or customer ID as the endpoint identifier. Path templates group requests to the same route without storing business data.
 
-### 6.2 Chuẩn hóa path và parameter
+### 6.2 Normalizing Paths and Parameters
 
-- Chuẩn hóa dấu slash, casing và cách biểu diễn path theo quy tắc của hệ thống.
-- Thay giá trị định danh động bằng placeholder, ví dụ /customers/{customerId}.
-- Giữ nguyên method vì cùng path có thể thực hiện các hành động khác nhau.
-- Ghi query parameter theo tên, kiểu, required/optional và mục đích.
-- Không lưu giá trị token, session, email hoặc dữ liệu cá nhân vào inventory.
-- Ghi version trong URL, header hoặc gateway mapping.
-- Phân biệt endpoint redirect, alias và canonical route.
+- Standardize slashes, casing, and path representation according to system conventions.
+- Replace dynamic identifier values with placeholders, e.g., /customers/{customerId}.
+- Preserve the method because the same path can perform different actions.
+- Document query parameters by name, type, required/optional, and purpose.
+- Do not store token values, sessions, emails, or personal data in the inventory.
+- Record versions in URLs, headers, or gateway mappings.
+- Distinguish redirect endpoints, aliases, and canonical routes.
 
-### 6.3 API version
+### 6.3 API Versions
 
-Version có thể xuất hiện trong path (/v1), header, media type hoặc cấu hình gateway. Ghi rõ cách version được chọn, thời điểm phát hành, trạng thái hỗ trợ và ngày dự kiến ngừng.
+Versions may appear in paths (/v1), headers, media types, or gateway configurations. Clearly document how versions are selected, release dates, support status, and planned retirement dates.
 
-API version cũ có thể vẫn được mobile client, đối tác hoặc batch job sử dụng. Trước khi đánh dấu deprecated hoặc xóa, xác minh consumer, traffic, owner và kế hoạch migration.
+Old API versions may still be used by mobile clients, partners, or batch jobs. Before marking deprecated or removing, verify consumers, traffic, owner, and migration plans.
 
-## 7. Ghi nhận HTTP method và tác động nghiệp vụ
+## 7. Documenting HTTP Methods and Business Impact
 
-| Method | Ngữ nghĩa thường gặp | Điểm cần inventory |
+| Method | Common Semantics | Inventory Focus |
 |---|---|---|
-| GET | Đọc representation của resource. | Dữ liệu trả về, lọc, phân trang và authorization. |
-| POST | Tạo resource hoặc thực hiện action. | Side effect, idempotency, validation và quyền tạo. |
-| PUT | Thay thế representation của resource. | Phạm vi trường bị thay thế và quyền cập nhật. |
-| PATCH | Cập nhật một phần resource. | Field-level authorization và mass assignment. |
-| DELETE | Xóa hoặc đánh dấu xóa resource. | Khả năng khôi phục, cascade và quyền xóa. |
-| HEAD | Lấy metadata tương tự GET, không có response body. | Thông tin metadata bị lộ và policy truy cập. |
-| OPTIONS | Công bố method hoặc capability theo cấu hình. | CORS và method được phép. |
+| GET | Read resource representation. | Returned data, filtering, pagination, and authorization. |
+| POST | Create resource or perform action. | Side effects, idempotency, validation, and creation permissions. |
+| PUT | Replace resource representation. | Scope of replaced fields and update permissions. |
+| PATCH | Partially update a resource. | Field-level authorization and mass assignment. |
+| DELETE | Delete or mark resource as deleted. | Recoverability, cascading effects, and deletion permissions. |
+| HEAD | Fetch metadata similar to GET, without response body. | Exposed metadata and access policy. |
+| OPTIONS | Advertise supported methods or capabilities per config. | CORS and permitted methods. |
 
-Method không tự quyết định mức rủi ro. GET có thể lộ dữ liệu nhạy cảm; POST có thể tạo giao dịch; PATCH có thể thay đổi trường quản trị; DELETE có thể ảnh hưởng nhiều bản ghi qua cascade. Inventory phải ghi hành vi nghiệp vụ và side effect, không chỉ tên method.
+The method alone does not determine risk level. GET can expose sensitive data; POST can create transactions; PATCH can alter administrative fields; DELETE can impact multiple records via cascade. The inventory must document business behavior and side effects, not just the method name.
 
-## 8. Authentication và authorization
+## 8. Authentication and Authorization
 
 ### 8.1 Authentication
 
-Ghi nhận cách API xác định caller:
+Document how the API identifies callers:
 
 - Anonymous/public access.
 - Session cookie.
-- OAuth 2.0 hoặc OpenID Connect access token.
+- OAuth 2.0 or OpenID Connect access token.
 - API key.
 - Mutual TLS.
-- Service identity hoặc workload identity.
-- Cơ chế xác thực riêng của hệ thống.
+- Service identity or workload identity.
+- Custom system authentication mechanism.
 
-Với token, ghi loại token, issuer, audience, scope, expiry và cơ chế thu hồi ở mức mô tả. Không ghi giá trị token hoặc secret vào inventory.
+For tokens, document token type, issuer, audience, scopes, expiry, and revocation mechanism at a descriptive level. Do not put token values or secrets in the inventory.
 
 ### 8.2 Authorization
 
-Ghi nhận quyền được kiểm tra ở các cấp:
+Document permissions enforced at each level:
 
-- **Function-level:** caller có được phép thực hiện chức năng không?
-- **Object-level:** caller có được phép thao tác trên resource cụ thể không?
-- **Field-level:** caller có được đọc hoặc sửa từng trường không?
-- **Tenant-level:** caller có bị giới hạn trong tenant của mình không?
-- **Property/state-level:** thao tác có phù hợp trạng thái hiện tại của resource không?
+- **Function-level:** is the caller allowed to perform the function?
+- **Object-level:** is the caller allowed to act on the specific resource?
+- **Field-level:** is the caller allowed to read or modify individual fields?
+- **Tenant-level:** is the caller restricted to their own tenant?
+- **Property/state-level:** is the operation valid for the resource's current state?
 
-API có authentication vẫn có thể thiếu authorization. Ví dụ, một user đã đăng nhập có thể thay orderId trong path để xem đơn hàng của người khác nếu server chỉ kiểm tra token mà không kiểm tra quyền sở hữu.
+An authenticated API can still lack authorization. For example, a logged-in user might change orderId in the path to view someone else's order if the server only validates the token without checking ownership.
 
-### 8.3 Ma trận quyền
+### 8.3 Permission Matrix
 
 | Operation | Anonymous | Customer | Support | Admin |
 |---|---|---|---|---|
-| GET /products | Có | Có | Có | Có |
-| GET /orders/{orderId} | Không | Đơn của mình | Theo policy | Theo policy |
-| POST /orders | Không | Có | Theo workflow | Có |
-| PATCH /orders/{orderId} | Không | Trường được phép | Theo policy | Theo policy |
-| GET /admin/audit-events | Không | Không | Giới hạn | Có |
+| GET /products | Yes | Yes | Yes | Yes |
+| GET /orders/{orderId} | No | Own orders | Per policy | Per policy |
+| POST /orders | No | Yes | Per workflow | Yes |
+| PATCH /orders/{orderId} | No | Allowed fields | Per policy | Per policy |
+| GET /admin/audit-events | No | No | Restricted | Yes |
 
-Đây là ví dụ minh họa. Owner phải xác nhận ma trận thực tế, kể cả trường hợp service-to-service và quyền hỗ trợ. Không mặc định admin được đọc mọi dữ liệu hoặc support được vượt mọi tenant boundary.
+This is an illustrative example. Owners must confirm the actual matrix, including service-to-service and support access cases. Do not assume admin can read all data or support can cross all tenant boundaries.
 
-## 9. Inventory input, output và data classification
+## 9. Inventorying Inputs, Outputs, and Data Classification
 
-Mỗi operation cần ghi loại dữ liệu đi vào và đi ra:
+Each operation should record the types of data entering and leaving:
 
-| Vị trí | Thông tin cần mô tả | Rủi ro cần xem xét |
+| Location | Information to Describe | Risks to Consider |
 |---|---|---|
 | Path parameter | Resource ID, tenant ID, slug. | IDOR/BOLA, tenant confusion, enumeration. |
 | Query parameter | Search, filter, sort, pagination. | Injection, excessive data exposure, resource exhaustion. |
-| Header | Authorization, tenant context, trace ID. | Trusting header do client kiểm soát, token leakage. |
-| Cookie | Session và preference. | Session theft, CSRF, scope sai. |
-| Request body | JSON/XML/form và field. | Validation, mass assignment, business rule bypass. |
-| File | Upload/import và metadata. | File parsing, malware, storage exposure. |
+| Header | Authorization, tenant context, trace ID. | Trusting client-controlled headers, token leakage. |
+| Cookie | Session and preferences. | Session theft, CSRF, misconfigured scope. |
+| Request body | JSON/XML/form and fields. | Validation, mass assignment, business rule bypass. |
+| File | Upload/import and metadata. | File parsing, malware, storage exposure. |
 | Response body | PII, financial, internal metadata. | Excessive data exposure, cross-tenant disclosure. |
-| Error response | Error code, stack trace, internal detail. | Information disclosure. |
+| Error response | Error codes, stack traces, internal details. | Information disclosure. |
 
-Phân loại dữ liệu theo policy của tổ chức, ví dụ public, internal, confidential, restricted hoặc các mức tương đương. Ghi loại dữ liệu và mục đích xử lý, không sao chép payload thật nếu không cần.
+Classify data according to organizational policy, e.g., public, internal, confidential, restricted, or equivalent levels. Record data types and processing purposes; do not copy real payloads unless required.
 
-Đặc biệt chú ý API trả nhiều trường hơn giao diện sử dụng. Client ẩn một field không có nghĩa server đã bảo vệ field đó.
+Pay special attention to APIs returning more fields than the UI displays. A client hiding a field does not mean the server protected that field.
 
-## 10. Xác định dependency và trust boundary
+## 10. Identifying Dependencies and Trust Boundaries
 
-Một REST API thường là lớp trung gian giữa client và các dịch vụ khác. Ghi lại:
+A REST API is often an intermediary layer between clients and other services. Document:
 
-- API gateway hoặc reverse proxy.
-- Identity provider và token validation service.
-- Application service và service identity.
-- Database, cache, search index và object storage.
-- Message broker, event bus và background worker.
-- Webhook, callback và vendor API.
-- Logging, monitoring và analytics.
+- API gateways or reverse proxies.
+- Identity providers and token validation services.
+- Application services and service identities.
+- Databases, caches, search indexes, and object storage.
+- Message brokers, event buses, and background workers.
+- Webhooks, callbacks, and vendor APIs.
+- Logging, monitoring, and analytics.
 
-Với mỗi quan hệ, ghi source, destination, protocol, identity, loại dữ liệu, mục đích và ranh giới tin cậy. Xác định nơi xác thực token, kiểm tra quyền, validate input, mã hóa dữ liệu và ghi audit.
+For each relationship, record source, destination, protocol, identity, data type, purpose, and trust boundary. Identify where tokens are validated, permissions checked, inputs validated, data encrypted, and audits logged.
 
 ~~~mermaid
 flowchart LR
@@ -292,100 +292,100 @@ flowchart LR
     W --> V[Email/SMS Provider]
 ~~~
 
-Sơ đồ là mô hình tham khảo. Khi lập inventory thực tế, xác minh từng kết nối bằng API spec, cấu hình, service catalog, trace hoặc bằng chứng runtime. Không suy ra quyền truy cập chỉ từ sơ đồ kiến trúc.
+The diagram is a reference model. When building an actual inventory, verify each connection using API specs, configurations, service catalogs, traces, or runtime evidence. Do not infer access rights solely from an architecture diagram.
 
-## 11. Case study: lập inventory cho REST API quản lý đơn hàng
+## 11. Case Study: Inventorying an Order Management REST API
 
-### 11.1 Bối cảnh
+### 11.1 Context
 
-Một doanh nghiệp có ứng dụng quản lý đơn hàng cho khách hàng và nhân viên hỗ trợ. Frontend gọi REST API qua API gateway. Backend gồm Order Service, Customer Service, Payment Service và Notification Worker.
+An enterprise has an order management application for customers and support staff. The frontend calls a REST API via an API gateway. The backend consists of Order Service, Customer Service, Payment Service, and Notification Worker.
 
-Thông tin do owner cung cấp:
+Information provided by the owner:
 
-- API public: api.shop.example.test.
-- API quản trị nội bộ: admin-api.shop.internal.
-- API version hiện tại: v1.
-- Môi trường: production và staging.
-- Consumer: web frontend, mobile app, support console và một số job nội bộ.
-- Dữ liệu: customer profile, địa chỉ giao hàng, đơn hàng, giao dịch và audit event.
-- Tài khoản kiểm thử: hai customer test và một support test trong staging.
+- Public API: api.shop.example.test.
+- Internal admin API: admin-api.shop.internal.
+- Current API version: v1.
+- Environments: production and staging.
+- Consumers: web frontend, mobile app, support console, and internal jobs.
+- Data: customer profiles, shipping addresses, orders, transactions, and audit events.
+- Test accounts: two test customers and one test support user in staging.
 
-Phạm vi inventory là hai API do doanh nghiệp quản lý. Payment provider và email/SMS provider chỉ được ghi nhận như dependency; không kiểm thử trực tiếp các endpoint của họ.
+Inventory scope covers the two APIs managed by the enterprise. The payment provider and email/SMS provider are recorded only as dependencies; their endpoints are not directly tested.
 
-### 11.2 Thu thập nguồn
+### 11.2 Collecting Sources
 
-Nhóm thực hiện:
+The team performs:
 
-1. Lấy OpenAPI spec từ repository được owner xác nhận.
-2. Lấy route mapping và gateway configuration cho staging.
-3. Dùng tài khoản customer test để duyệt luồng xem sản phẩm, tạo đơn và xem trạng thái.
-4. Dùng support test để duyệt chức năng tra cứu và cập nhật theo policy.
-5. Đối chiếu access log staging trong cửa sổ kiểm thử.
-6. Nối operation với service, database và provider qua service catalog.
-7. Ghi lại khác biệt giữa spec, route code và runtime.
+1. Pulls the OpenAPI spec from the owner-confirmed repository.
+2. Pulls route mappings and gateway configurations for staging.
+3. Uses test customer accounts to walk through browsing products, placing orders, and viewing status.
+4. Uses the test support account to walk through lookup and policy-permitted updates.
+5. Cross-checks staging access logs within the test window.
+6. Maps operations to services, databases, and providers via the service catalog.
+7. Records differences between spec, route code, and runtime.
 
-Không gửi request tới production trong bài tập này; mọi kiểm tra chủ động diễn ra trên staging theo scope được phê duyệt.
+Do not send requests to production in this exercise; all active checks occur in staging under approved scope.
 
-### 11.3 Danh mục operation mẫu
+### 11.3 Sample Operation Catalog
 
-| ID | Method và path | Mục đích | AuthN/AuthZ | Dữ liệu chính | Owner/service |
+| ID | Method and Path | Purpose | AuthN/AuthZ | Core Data | Owner/Service |
 |---|---|---|---|---|---|
-| API-001 | GET /v1/products | Danh sách sản phẩm | Public; dữ liệu công khai | Product metadata | Catalog Service |
-| API-002 | GET /v1/products/{productId} | Chi tiết sản phẩm | Public; dữ liệu công khai | Product detail | Catalog Service |
-| API-003 | POST /v1/orders | Tạo đơn hàng | Customer token; customer context | Địa chỉ, item, đơn hàng | Order Service |
-| API-004 | GET /v1/orders | Liệt kê đơn của caller | Customer token; tenant/owner filter | Order summary | Order Service |
-| API-005 | GET /v1/orders/{orderId} | Xem một đơn hàng | Customer token; object ownership | Order detail | Order Service |
-| API-006 | PATCH /v1/orders/{orderId} | Cập nhật thông tin được phép | Customer token; state/field policy | Địa chỉ, ghi chú | Order Service |
-| API-007 | POST /v1/orders/{orderId}/cancel | Hủy đơn | Customer token; state policy | Order state | Order Service |
-| API-008 | GET /v1/orders/{orderId}/invoice | Tải hóa đơn | Customer token; ownership | Invoice file | Document Service |
-| API-009 | GET /v1/support/orders/{orderId} | Tra cứu cho support | Support token; case assignment | Order và customer metadata | Support API |
-| API-010 | GET /v1/admin/audit-events | Xem audit event | Admin role; privileged scope | Audit metadata | Admin API |
+| API-001 | GET /v1/products | Product listing | Public; public data | Product metadata | Catalog Service |
+| API-002 | GET /v1/products/{productId} | Product details | Public; public data | Product detail | Catalog Service |
+| API-003 | POST /v1/orders | Create order | Customer token; customer context | Address, items, order | Order Service |
+| API-004 | GET /v1/orders | List caller's orders | Customer token; tenant/owner filter | Order summary | Order Service |
+| API-005 | GET /v1/orders/{orderId} | View an order | Customer token; object ownership | Order detail | Order Service |
+| API-006 | PATCH /v1/orders/{orderId} | Update allowed info | Customer token; state/field policy | Address, notes | Order Service |
+| API-007 | POST /v1/orders/{orderId}/cancel | Cancel order | Customer token; state policy | Order state | Order Service |
+| API-008 | GET /v1/orders/{orderId}/invoice | Download invoice | Customer token; ownership | Invoice file | Document Service |
+| API-009 | GET /v1/support/orders/{orderId} | Support lookup | Support token; case assignment | Order and customer metadata | Support API |
+| API-010 | GET /v1/admin/audit-events | View audit events | Admin role; privileged scope | Audit metadata | Admin API |
 
-Bảng là inventory minh họa, không phải danh sách endpoint của một hệ thống thật. Khi áp dụng, thay thế bằng dữ liệu có bằng chứng từ ứng dụng thuộc scope.
+The table is an illustrative inventory, not an endpoint list from a real system. When applying this, replace with evidence-backed data from the in-scope application.
 
-### 11.4 Mô tả chi tiết một operation
+### 11.4 Detailed Description of One Operation
 
-Ví dụ API-005:
+Example API-005:
 
-| Trường | Giá trị mẫu |
+| Field | Sample Value |
 |---|---|
 | Operation ID | API-005 |
 | Service | Order Service |
 | Environment | Staging |
 | Host | api-staging.shop.example.test |
 | Method/path | GET /v1/orders/{orderId} |
-| Purpose | Trả chi tiết đơn hàng |
+| Purpose | Return order details |
 | Consumer | Web frontend, mobile app |
 | Authentication | OAuth access token |
-| Authorization | Customer chỉ đọc đơn thuộc mình; support theo case assignment |
-| Input | orderId trong path |
-| Output | Order summary, line items, trạng thái và địa chỉ đã mask theo policy |
+| Authorization | Customer reads only own orders; support per case assignment |
+| Input | orderId in path |
+| Output | Order summary, line items, status, and masked address per policy |
 | Data classification | Confidential |
 | Dependency | Order DB, Customer Service |
-| Exposure | Public qua API gateway |
-| Logging | Request ID, principal ID, result code; không log access token |
+| Exposure | Public via API gateway |
+| Logging | Request ID, principal ID, result code; access token not logged |
 | Owner | Order Service team |
-| Evidence | OpenAPI spec, gateway route, staging request test và access log |
+| Evidence | OpenAPI spec, gateway route, staging test request, and access log |
 | Lifecycle | Active |
 | Confidence | Confirmed |
 
-### 11.5 Xác minh authorization bằng dữ liệu giả
+### 11.5 Verifying Authorization with Synthetic Data
 
-Owner tạo hai customer test A và B, mỗi người có một order giả. Trong staging:
+The owner creates two test customers A and B, each with a synthetic order. In staging:
 
-1. Customer A đăng nhập và đọc order của A; request phải thành công.
-2. Customer A thử đọc order test của B theo test case đã được phê duyệt; server phải từ chối hoặc không tiết lộ dữ liệu.
-3. Support test chỉ đọc order được gán trong case assignment.
-4. Kiểm tra response không chứa field nội bộ hoặc dữ liệu của tenant khác.
-5. Ghi request ID, status code và kết quả đã khử nhạy cảm.
+1. Customer A logs in and reads A's order; the request must succeed.
+2. Customer A attempts to read B's test order per the approved test case; the server must deny or not disclose data.
+3. The test support user reads only orders assigned in case assignment.
+4. Check that responses contain no internal fields or other tenants' data.
+5. Record request IDs, status codes, and sanitized results.
 
-Không enumerate ID ngẫu nhiên, không truy cập order thật và không mở rộng sang production. Mục tiêu là xác minh policy trên hai tài nguyên test được cấp.
+Do not enumerate random IDs, do not access real orders, and do not expand into production. The goal is to verify policy on the two provided test resources.
 
-## 12. Thiết kế schema inventory REST API
+## 12. Designing a REST API Inventory Schema
 
-Một schema thống nhất giúp tự động đối soát và truy vấn. Ví dụ các nhóm trường:
+A consistent schema enables automated reconciliation and querying. Example field groups:
 
-| Nhóm | Trường gợi ý |
+| Group | Suggested Fields |
 |---|---|
 | Identity | api_id, operation_id, service_id, owner_team |
 | Location | host, base_path, version, environment, gateway |
@@ -398,173 +398,173 @@ Một schema thống nhất giúp tự động đối soát và truy vấn. Ví 
 | Lifecycle | status, first_seen, last_seen, deprecated_at, review_date |
 | Evidence | source, observed_at, request_id, spec_version, confidence |
 
-Không đưa secret, token, password, private key hoặc payload chứa dữ liệu cá nhân vào inventory. Lưu tham chiếu tới kho bằng chứng được kiểm soát thay vì sao chép nội dung nhạy cảm.
+Do not place secrets, tokens, passwords, private keys, or personal data payloads into the inventory. Store references to a controlled evidence repository rather than copying sensitive content.
 
-### Trạng thái lifecycle
+### Lifecycle States
 
-- **Active:** được owner xác nhận và có bằng chứng runtime hoặc deployment hiện hành.
-- **Documented:** có trong tài liệu nhưng chưa xác minh runtime.
-- **Deprecated:** có kế hoạch hoặc thông báo ngừng, nhưng còn cần kiểm tra consumer.
-- **Inactive candidate:** chưa thấy hoạt động trong cửa sổ quan sát.
-- **Unknown:** chưa xác định owner, mục đích hoặc trạng thái.
-- **Removed:** có bằng chứng đã gỡ khỏi route, gateway và runtime.
-- **Out of scope:** nằm ngoài phạm vi quản lý hoặc kiểm thử đã xác nhận.
+- **Active:** confirmed by owner with current runtime or deployment evidence.
+- **Documented:** present in documentation but not yet verified in runtime.
+- **Deprecated:** scheduled or announced for retirement, still requires consumer checks.
+- **Inactive candidate:** no activity observed within the observation window.
+- **Unknown:** owner, purpose, or status not yet determined.
+- **Removed:** evidence shows removal from routes, gateway, and runtime.
+- **Out of scope:** confirmed outside management or testing scope.
 
-Không chuyển API sang Removed chỉ vì không có request trong một khoảng thời gian. Job theo lịch, consumer ít dùng hoặc đối tác có thể vẫn phụ thuộc endpoint.
+Do not move an API to Removed simply because there were no requests for a period. Scheduled jobs, infrequent consumers, or partners may still depend on the endpoint.
 
-## 13. Đánh giá mức exposure và ưu tiên
+## 13. Assessing Exposure and Prioritization
 
-Inventory nên giúp xác định API cần review trước. Một mô hình ưu tiên có thể xem xét:
+The inventory should help determine which APIs to review first. A prioritization model may consider:
 
-- Exposure: public, partner, internal hoặc management.
-- Authentication: anonymous, token, mutual TLS hoặc service identity.
-- Privilege: quyền user, support, admin hoặc workload.
-- Data classification: public, internal, confidential hoặc restricted.
-- Operation impact: read, create, update, delete, transfer hoặc privileged action.
-- Blast radius: một user, một tenant, nhiều tenant hoặc control plane.
-- Dependency: downstream service, database, storage và vendor.
-- Evidence: mức độ chắc chắn về trạng thái và điều kiện truy cập.
+- Exposure: public, partner, internal, or management.
+- Authentication: anonymous, token, mutual TLS, or service identity.
+- Privilege: user, support, admin, or workload privileges.
+- Data classification: public, internal, confidential, or restricted.
+- Operation impact: read, create, update, delete, transfer, or privileged action.
+- Blast radius: single user, single tenant, multi-tenant, or control plane.
+- Dependency: downstream services, databases, storage, and vendors.
+- Evidence: level of certainty about status and access conditions.
 
-### Ma trận ưu tiên tham khảo
+### Reference Prioritization Matrix
 
-| Tình trạng API | Hướng review |
+| API Condition | Review Direction |
 |---|---|
-| Public, không auth, trả dữ liệu nhạy cảm | Ưu tiên cao; xác minh data exposure và rate limit. |
-| Public, có auth, thao tác trên object/tenant | Ưu tiên kiểm tra BOLA/authorization. |
-| Admin API có quyền thay đổi cấu hình | Ưu tiên cao; xác minh exposure, identity và audit. |
-| Internal API dùng service identity rộng | Rà soát least privilege và network trust boundary. |
-| API legacy còn public | Xác định consumer, hỗ trợ, lộ trình deprecation và parity policy. |
-| API vendor | Ghi dependency, dữ liệu và hợp đồng; kiểm thử chỉ khi được ủy quyền. |
+| Public, unauthenticated, returns sensitive data | High priority; verify data exposure and rate limits. |
+| Public, authenticated, operates on objects/tenants | Prioritize BOLA/authorization testing. |
+| Admin API with configuration modification privileges | High priority; verify exposure, identity, and auditing. |
+| Internal API using broad service identity | Review least privilege and network trust boundaries. |
+| Legacy API still public | Identify consumers, support, deprecation roadmap, and policy parity. |
+| Vendor API | Record dependencies, data, and contracts; test only when authorized. |
 
-Không dùng điểm số duy nhất để thay thế phân tích. Kết hợp exposure, khả năng khai thác, dữ liệu, business impact và kiểm soát hiện có.
+Do not let a single numerical score replace analysis. Combine exposure, exploitability, data, business impact, and existing controls.
 
-## 14. Phát hiện khoảng trống và API bất thường
+## 14. Detecting Gaps and Anomalous APIs
 
-Các dấu hiệu cần điều tra:
+Signals requiring investigation:
 
-- Endpoint runtime không có trong OpenAPI hoặc service catalog.
-- Endpoint trong spec không còn tồn tại hoặc trỏ sai backend.
-- API version cũ vẫn được gateway route.
-- Admin/debug endpoint được công bố qua public gateway.
-- Operation có method hoặc schema khác với tài liệu.
-- Endpoint không có owner hoặc owner đã thay đổi.
-- API trả nhiều field hơn mục đích nghiệp vụ.
-- API nhận tenant ID từ client nhưng không kiểm tra quyền ở server.
-- API gọi downstream bằng service identity có quyền rộng.
-- API mới xuất hiện sau deployment không có change record.
+- Runtime endpoint absent from OpenAPI or the service catalog.
+- Endpoint in spec that no longer exists or points to the wrong backend.
+- Old API version still routed by the gateway.
+- Admin/debug endpoint exposed through a public gateway.
+- Operation with method or schema differing from documentation.
+- Endpoint with no owner or changed owner.
+- API returning more fields than needed for the business purpose.
+- API accepting tenant ID from the client without server-side permission checks.
+- API calling downstream services using an overly broad service identity.
+- New API appearing after deployment without a change record.
 
-Phân loại trước khi xử lý: thay đổi hợp lệ, tài liệu lỗi thời, route chưa đăng ký, cấu hình sai, API legacy hoặc thay đổi đáng ngờ. Lưu bằng chứng và chuyển owner xác minh; không tự xóa route hoặc chặn traffic production khi chưa có quy trình.
+Classify before acting: valid change, outdated documentation, unregistered route, misconfiguration, legacy API, or suspicious change. Preserve evidence and escalate to the owner for verification; do not delete routes or block production traffic without following change procedures.
 
-## 15. Quản lý thay đổi và drift
+## 15. Managing Change and Drift
 
-REST API thay đổi theo release, migration, tích hợp và điều chỉnh nghiệp vụ. Inventory cần cập nhật theo sự kiện và đối soát định kỳ.
+REST APIs evolve with releases, migrations, integrations, and business adjustments. The inventory needs event-driven updates and periodic reconciliation.
 
-- Yêu cầu API owner cập nhật spec khi thêm hoặc đổi operation.
-- Kiểm tra diff OpenAPI trong pull request hoặc pipeline.
-- So sánh gateway route và deployment manifest với inventory.
-- Phát hiện host, version, method hoặc schema mới.
-- Theo dõi thay đổi authentication, scope, role và authorization policy.
-- Rà soát API deprecated theo consumer và traffic.
-- Cập nhật data classification khi response hoặc workflow thay đổi.
-- Ghi nhận owner, thời điểm và lý do thay đổi.
-- Khi decommission, xác minh gateway, runtime, DNS, client và consumer đều đã được xử lý.
+- Require API owners to update specs when adding or modifying operations.
+- Check OpenAPI diffs in pull requests or pipelines.
+- Compare gateway routes and deployment manifests against the inventory.
+- Detect new hosts, versions, methods, or schemas.
+- Track changes to authentication, scopes, roles, and authorization policies.
+- Review deprecated APIs by consumers and traffic.
+- Update data classifications when responses or workflows change.
+- Record owner, timestamp, and reason for changes.
+- Upon decommission, verify gateway, runtime, DNS, clients, and consumers have all been handled.
 
-Tự động hóa có thể phát hiện schema diff nhưng cần review ngữ nghĩa. Một field mới có thể chứa dữ liệu nhạy cảm; một thay đổi scope có thể mở rộng quyền; một endpoint mới có thể tạo side effect hoặc dependency mới.
+Automation can detect schema diffs, yet semantic review is still required. A new field may carry sensitive data; a scope change may widen privileges; a new endpoint may introduce new side effects or dependencies.
 
-## 16. Kiểm thử chất lượng inventory
+## 16. Testing Inventory Quality
 
-| Ca kiểm thử | Mục tiêu | Kết quả mong đợi |
+| Test Case | Objective | Expected Outcome |
 |---|---|---|
-| Spec-to-runtime comparison | Đối chiếu operation trong spec và runtime. | Chênh lệch được phân loại và có owner. |
-| Runtime-to-inventory | So sánh gateway route/log với inventory. | Endpoint mới hoặc thiếu được phát hiện. |
-| Method separation | Cùng path có nhiều method. | Mỗi operation có policy và record riêng. |
-| Version coverage | Kiểm tra các API version đang được route. | Version active/deprecated có owner và consumer. |
-| AuthN coverage | Xác minh endpoint có yêu cầu danh tính đúng. | Public và authenticated operation được phân loại rõ. |
-| AuthZ matrix | Kiểm tra role/tenant test với tài nguyên giả. | Positive và negative access đúng policy. |
-| Data classification | Review request/response schema. | Trường nhạy cảm được phân loại và bảo vệ. |
-| Dependency mapping | Đối chiếu service trace và kiến trúc. | Downstream và trust boundary được ghi nhận. |
-| Owner coverage | Kiểm tra bản ghi thiếu owner. | Có quy trình gán owner và thời hạn xác minh. |
-| Drift detection | Thêm route test trong staging. | Inventory pipeline phát hiện và ghi bằng chứng. |
+| Spec-to-runtime comparison | Compare operations in spec and runtime. | Discrepancies are classified and assigned an owner. |
+| Runtime-to-inventory | Compare gateway routes/logs against inventory. | New or missing endpoints are detected. |
+| Method separation | Same path with multiple methods. | Each operation has its own policy and record. |
+| Version coverage | Check routed API versions. | Active/deprecated versions have owners and consumers. |
+| AuthN coverage | Verify endpoints require proper identity. | Public and authenticated operations are clearly classified. |
+| AuthZ matrix | Test roles/tenants using synthetic resources. | Positive and negative access follow policy. |
+| Data classification | Review request/response schemas. | Sensitive fields are classified and protected. |
+| Dependency mapping | Cross-check service traces and architecture. | Downstream targets and trust boundaries are recorded. |
+| Owner coverage | Check records lacking an owner. | Process exists to assign owner and verification deadline. |
+| Drift detection | Add a test route in staging. | Inventory pipeline detects and records evidence. |
 
-Các ca kiểm thử phải dùng môi trường, tài khoản và dữ liệu được phê duyệt. Không gọi operation có side effect trên production chỉ để xác nhận inventory.
+Test cases must use approved environments, accounts, and data. Do not invoke operations with side effects in production merely to confirm the inventory.
 
-## 17. Bằng chứng và báo cáo
+## 17. Evidence and Reporting
 
-Mỗi operation nên có evidence có thể truy vết:
+Each operation should have traceable evidence:
 
-- Source: OpenAPI, code, gateway, browser, log, trace hoặc cloud config.
-- Timestamp và environment.
-- API host, version, method và path template.
-- Request ID hoặc deployment/release ID.
-- Owner và người xác nhận.
-- Authentication/authorization requirement.
-- Data classification và dependency.
-- Trạng thái lifecycle và confidence.
-- Chênh lệch, giới hạn quan sát và hành động tiếp theo.
+- Source: OpenAPI, code, gateway, browser, logs, traces, or cloud config.
+- Timestamp and environment.
+- API host, version, method, and path template.
+- Request ID or deployment/release ID.
+- Owner and confirmer.
+- Authentication/authorization requirements.
+- Data classification and dependencies.
+- Lifecycle status and confidence.
+- Discrepancies, observation limits, and next actions.
 
-Che token, cookie, API key, dữ liệu cá nhân, payment data và secret. Nếu cần lưu request/response, dùng fixture test và loại bỏ trường không cần thiết.
+Mask tokens, cookies, API keys, personal data, payment data, and secrets. If storing sample requests/responses is required, use test fixtures and strip unnecessary fields.
 
-### Chỉ số inventory
+### Inventory Metrics
 
-- API host coverage: tỷ lệ host trong scope đã có bản ghi.
-- Operation coverage: tỷ lệ operation đã xác minh so với tập tham chiếu.
-- Specification gap: số operation runtime thiếu trong spec.
-- Documentation drift: số khác biệt giữa spec và runtime.
-- Owner coverage: tỷ lệ operation có owner xác nhận.
-- AuthZ coverage: tỷ lệ operation có policy quyền được mô tả.
-- Data classification coverage: tỷ lệ operation có phân loại input/output.
-- Lifecycle freshness: tỷ lệ bản ghi được review trong thời hạn.
-- Unknown/legacy rate: tỷ lệ operation chưa rõ owner hoặc trạng thái.
+- API host coverage: ratio of in-scope hosts with inventory records.
+- Operation coverage: ratio of verified operations against a reference set.
+- Specification gap: count of runtime operations missing from spec.
+- Documentation drift: count of differences between spec and runtime.
+- Owner coverage: ratio of operations with a confirmed owner.
+- AuthZ coverage: ratio of operations with a documented permission policy.
+- Data classification coverage: ratio of operations with input/output classification.
+- Lifecycle freshness: ratio of records reviewed within the SLA window.
+- Unknown/legacy rate: ratio of operations with unknown owner or status.
 
-Mỗi chỉ số cần ghi mẫu số, scope, nguồn tham chiếu và thời điểm. Không báo cáo “100% API coverage” nếu chỉ mới đối chiếu một gateway hoặc một môi trường.
+Each metric must state the denominator, scope, reference source, and timestamp. Do not report "100% API coverage" if only a single gateway or environment was reconciled.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why It Is Dangerous | How to Improve |
 |---|---|---|
-| Chỉ lấy OpenAPI làm inventory | Spec có thể thiếu hoặc cũ. | Đối chiếu code, gateway, client và runtime telemetry. |
-| Chỉ ghi path, không ghi method | Cùng path có thể có hành vi và quyền khác nhau. | Tách record theo method và operation. |
-| Không ghi version | Bỏ sót API cũ vẫn được sử dụng. | Theo dõi version, consumer và lifecycle. |
-| Chỉ ghi authentication | Token hợp lệ không bảo đảm quyền trên object/tenant. | Ghi function, object, field và tenant authorization. |
-| Bỏ qua dữ liệu response | API có thể trả field nhạy cảm ngoài nhu cầu. | Review schema và data classification hai chiều. |
-| Không nối dependency | Không thấy đường tới database, storage hoặc vendor. | Ghi upstream/downstream và trust boundary. |
-| Lưu token hoặc payload thật | Inventory trở thành nguồn rò rỉ. | Chỉ lưu metadata và evidence đã khử nhạy cảm. |
-| Xóa API ít traffic | Consumer theo lịch hoặc đối tác có thể vẫn cần. | Xác minh owner, consumer, log và kế hoạch deprecation. |
-| Đánh giá API nội bộ là an toàn mặc định | Internal network hoặc service identity có thể bị xâm nhập. | Áp dụng least privilege, segmentation và workload identity. |
+| Using only OpenAPI for the inventory | Specs can be incomplete or outdated. | Cross-check code, gateways, clients, and runtime telemetry. |
+| Recording paths without methods | The same path can have different behaviors and permissions. | Separate records by method and operation. |
+| Omitting versions | Misses old APIs still in use. | Track versions, consumers, and lifecycle. |
+| Recording only authentication | A valid token does not guarantee object/tenant permissions. | Record function, object, field, and tenant authorization. |
+| Ignoring response data | APIs may return sensitive fields beyond actual needs. | Review schemas and data classifications bidirectionally. |
+| Not mapping dependencies | Misses paths to databases, storage, or vendors. | Record upstream/downstream and trust boundaries. |
+| Storing real tokens or payloads | The inventory becomes a leakage source. | Store only metadata and sanitized evidence. |
+| Deleting low-traffic APIs | Scheduled consumers or partners may still rely on them. | Verify owner, consumers, logs, and deprecation plans. |
+| Treating internal APIs as safe by default | Internal networks or service identities can be compromised. | Apply least privilege, segmentation, and workload identity. |
 
-## 19. Checklist lập inventory REST API
+## 19. REST API Inventory Checklist
 
-- [ ] Scope, host, environment, API version và owner đã được xác nhận.
-- [ ] Public, partner, internal, management và third-party API được phân loại.
-- [ ] Spec, code, gateway, client, DNS, service catalog và telemetry được đối chiếu.
-- [ ] Mỗi operation có method, path template, version và purpose.
-- [ ] Input/output, schema, content type và data classification được ghi nhận.
-- [ ] Authentication, issuer, audience, scope và authorization policy được mô tả.
-- [ ] Quyền object, field, tenant và state transition được xem xét.
-- [ ] Side effect, rate limit, quota, idempotency và export được ghi nhận khi áp dụng.
-- [ ] Dependency, data flow, identity và trust boundary được nối với operation.
-- [ ] Endpoint có owner, lifecycle, evidence, timestamp và confidence.
-- [ ] API legacy, unknown, undocumented và endpoint mới có quy trình xác minh.
-- [ ] Secret, token, cookie và dữ liệu nhạy cảm không bị lưu trong inventory.
-- [ ] Runtime validation tuân thủ scope, test account và giới hạn tác động.
-- [ ] Drift được theo dõi sau release, gateway change và decommission.
+- [ ] Scope, hosts, environments, API versions, and owners are confirmed.
+- [ ] Public, partner, internal, management, and third-party APIs are classified.
+- [ ] Specs, code, gateways, clients, DNS, service catalogs, and telemetry are cross-checked.
+- [ ] Each operation has a method, path template, version, and purpose.
+- [ ] Inputs/outputs, schemas, content types, and data classifications are documented.
+- [ ] Authentication, issuer, audience, scopes, and authorization policies are described.
+- [ ] Object, field, tenant, and state-transition permissions are reviewed.
+- [ ] Side effects, rate limits, quotas, idempotency, and exports are documented where applicable.
+- [ ] Dependencies, data flows, identities, and trust boundaries are linked to operations.
+- [ ] Endpoints have owners, lifecycle, evidence, timestamps, and confidence.
+- [ ] Legacy, unknown, undocumented APIs, and new endpoints have verification workflows.
+- [ ] Secrets, tokens, cookies, and sensitive data are not stored in the inventory.
+- [ ] Runtime validation obeys scope, test accounts, and impact limits.
+- [ ] Drift is tracked after releases, gateway changes, and decommissions.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-**Tình huống 1:** OpenAPI có operation GET /v1/customers/{customerId}, nhưng không ghi authorization. Có thể giả định mọi user đã đăng nhập đều được đọc không?
+**Scenario 1:** OpenAPI lists operation GET /v1/customers/{customerId}, but does not specify authorization. Can we assume any logged-in user can read it?
 
-**Gợi ý trả lời:** Không. Cần xác minh policy object và tenant ở server, role của consumer và dữ liệu trả về. Authentication chỉ xác định caller; authorization quyết định caller được đọc customer nào.
+**Suggested Answer:** No. You must verify server-side object and tenant policies, consumer roles, and returned data. Authentication only identifies the caller; authorization decides which customers the caller may read.
 
-**Tình huống 2:** Gateway không ghi nhận traffic tới /v1/reports trong 60 ngày. Có thể xóa endpoint khỏi inventory không?
+**Scenario 2:** The gateway recorded no traffic to /v1/reports for 60 days. Can we remove the endpoint from the inventory?
 
-**Gợi ý trả lời:** Chưa. Xác minh owner, consumer, batch schedule, mobile client, đối tác và cửa sổ quan sát. Có thể đánh dấu inactive candidate và lên lịch deprecation sau khi xác nhận dependency.
+**Suggested Answer:** Not yet. Verify owner, consumers, batch schedules, mobile clients, partners, and the observation window. You can mark it as an inactive candidate and schedule deprecation after confirming dependencies.
 
-**Tình huống 3:** Một endpoint mới xuất hiện trong runtime nhưng không có trong spec. Cần làm gì?
+**Scenario 3:** A new endpoint appears in runtime but is missing from the spec. What should be done?
 
-**Gợi ý trả lời:** Ghi source và timestamp, xác định host, method, owner, release và exposure; đối chiếu change record. Phân loại endpoint hợp lệ nhưng thiếu tài liệu, cấu hình ngoài quy trình hoặc thay đổi đáng ngờ rồi chuyển owner xử lý.
+**Suggested Answer:** Record source and timestamp; identify host, method, owner, release, and exposure; cross-check change records. Classify it as a valid undocumented endpoint, out-of-process configuration, or suspicious change, then route to the owner for resolution.
 
-**Bài tập áp dụng:** Chọn một REST API staging do tổ chức quản lý. Thu thập OpenAPI spec, gateway route và request phát sinh từ hai tài khoản test. Lập inventory tối thiểu 12 operation với host, version, method, path, purpose, authN, authZ, input/output, data classification, dependency, owner, lifecycle và evidence. Đánh dấu ít nhất ba khoảng trống giữa spec và runtime; thiết kế kiểm thử authorization bằng tài nguyên giả và đề xuất cách theo dõi drift sau release.
+**Applied Exercise:** Select a staging REST API managed by your organization. Collect the OpenAPI spec, gateway routes, and requests generated from two test accounts. Build an inventory of at least 12 operations with host, version, method, path, purpose, authN, authZ, input/output, data classification, dependencies, owner, lifecycle, and evidence. Highlight at least three gaps between spec and runtime; design authorization tests using synthetic resources, and propose how to track drift after releases.
 
-## Kết luận
+## Conclusion
 
-Lập inventory cho REST API biến các route và operation rời rạc thành bản đồ có thể quản lý của bề mặt ứng dụng. Cần kết hợp spec, source code, gateway, client traffic và runtime telemetry; tách từng method/version; ghi authentication, authorization, dữ liệu, dependency, owner và trạng thái. Inventory có bằng chứng và lịch sử thay đổi giúp phát hiện API bị bỏ sót, quyền quá rộng, dữ liệu lộ, endpoint legacy và trust boundary chưa được mô tả. Việc rà soát phải lặp lại theo vòng đời API và luôn tuân thủ phạm vi được phép.
+Building a REST API inventory turns scattered routes and operations into a manageable map of the application's surface. Combine specs, source code, gateways, client traffic, and runtime telemetry; separate each method/version; and document authentication, authorization, data, dependencies, owners, and status. An inventory backed by evidence and change history uncovers missed APIs, overly broad permissions, exposed data, legacy endpoints, and undocumented trust boundaries. Reviews must repeat across the API lifecycle and always stay within authorized scope.

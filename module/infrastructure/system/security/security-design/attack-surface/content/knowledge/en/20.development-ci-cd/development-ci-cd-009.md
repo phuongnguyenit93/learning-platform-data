@@ -1,51 +1,51 @@
 # Container build
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích container build và xác định các thành phần tạo nên attack surface của quá trình build image.
-- Kiểm kê Dockerfile, build context, base image, package, build tool, plugin, cache, runner và registry.
-- Giảm nguy cơ đưa secret, source file nhạy cảm hoặc artifact không cần thiết vào image layer.
-- Chọn base image và dependency có nguồn gốc, phiên bản và vòng đời hỗ trợ rõ ràng.
-- Thiết kế multi-stage build, non-root runtime và build runner có quyền tối thiểu.
-- Bảo vệ build argument, environment, build secret, cache và network access.
-- Kiểm soát pipeline khi xử lý pull request hoặc source không đáng tin cậy.
-- Tạo artifact có thể truy vết bằng digest, SBOM, provenance và chữ ký.
-- Áp dụng kiểm tra image, policy gate, promotion và release verification.
-- Kiểm thử container build trong phạm vi được phê duyệt và điều tra khi artifact có dấu hiệu bị can thiệp.
+- Explain container builds and identify the components forming the build process attack surface.
+- Inventory Dockerfiles, build contexts, base images, packages, build tools, plugins, caches, runners, and registries.
+- Reduce the risk of embedding secrets, sensitive source files, or unnecessary artifacts into image layers.
+- Select base images and dependencies with clear provenance, versions, and support lifecycles.
+- Design multi-stage builds, non-root runtimes, and least-privilege build runners.
+- Protect build arguments, environments, build secrets, caches, and network access.
+- Control pipelines when processing pull requests or untrusted sources.
+- Produce traceable artifacts using digests, SBOMs, provenance, and signatures.
+- Apply image checks, policy gates, promotions, and release verification.
+- Test container builds within an approved scope and investigate when artifacts show signs of tampering.
 
-## 1. Container build là gì?
+## 1. What is a container build?
 
-**Container build** là quá trình biến source code, dependency, cấu hình build và base image thành một container image có thể chạy trên container runtime. Quá trình thường được định nghĩa bằng Dockerfile hoặc build specification khác, thực thi bởi Docker BuildKit, Buildah, Kaniko, Podman/Buildah, Buildpacks hoặc dịch vụ build của nền tảng.
+A **container build** is the process of transforming source code, dependencies, build configurations, and base images into a container image capable of running on a container runtime. The process is typically defined by a Dockerfile or other build specification and executed by Docker BuildKit, Buildah, Kaniko, Podman/Buildah, Buildpacks, or platform build services.
 
-Image được tạo có thể chứa application binary, runtime, thư viện hệ thống, package, script và metadata. Sau đó image được đẩy tới registry, quét, ký, promote qua môi trường và triển khai lên máy chủ hoặc Kubernetes.
+Generated images may contain application binaries, runtimes, system libraries, packages, scripts, and metadata. Images are then pushed to registries, scanned, signed, promoted across environments, and deployed to servers or Kubernetes.
 
-Container build là một phần quan trọng của **development và CI/CD attack surface**. Build system thường truy cập source repository, package registry, signing service, cloud identity và artifact registry. Nếu Dockerfile, dependency, build runner hoặc pipeline bị kiểm soát, attacker có thể chèn mã vào image và phát tán tới nhiều môi trường.
+Container builds are a critical part of the **development and CI/CD attack surface**. Build systems typically access source repositories, package registries, signing services, cloud identities, and artifact registries. If Dockerfiles, dependencies, build runners, or pipelines are controlled, attackers can inject code into images and distribute it across multiple environments.
 
-### 1.1. Vì sao build pipeline là mục tiêu?
+### 1.1. Why are build pipelines targets?
 
-Một image được tin cậy có thể chạy với quyền và network access đáng kể trong production. Kẻ tấn công không nhất thiết phải xâm nhập production trực tiếp; chúng có thể tìm cách thay đổi source, dependency, build script, base image, cache hoặc artifact trước khi image được phát hành.
+A trusted image can run with substantial privileges and network access in production. Attackers do not necessarily need to breach production directly; they can seek to alter source, dependencies, build scripts, base images, caches, or artifacts before the image is released.
 
-Rủi ro thường gồm:
+Common risks include:
 
-- Secret bị đưa vào image layer hoặc build log.
-- Dependency hoặc base image bị thay thế.
-- Build cache bị nhiễm hoặc dùng chéo giữa pipeline không tin cậy.
-- Build runner bị chiếm quyền và dùng làm bàn đạp.
-- Artifact bị thay đổi sau khi kiểm thử.
-- Image chứa công cụ, package hoặc file không cần thiết.
-- Image được build từ source chưa review hoặc pull request không tin cậy.
-- Registry cho phép push/overwrite tag ngoài policy.
-- Release pipeline triển khai image khác với image đã kiểm tra.
+- Secrets embedded into image layers or build logs.
+- Dependencies or base images substituted.
+- Build caches poisoned or shared across untrusted pipelines.
+- Build runners compromised and used as stepping stones.
+- Artifacts tampered with after testing.
+- Images containing unnecessary tools, packages, or files.
+- Images built from unreviewed sources or untrusted pull requests.
+- Registries allowing tag pushes/overwrites outside policy.
+- Release pipelines deploying an image different from the tested image.
 
-### 1.2. Build artifact là một ranh giới tin cậy
+### 1.2. Build artifacts are trust boundaries
 
-Container image không chỉ là file đầu ra. Nó là artifact mang theo code, dependency và cấu hình vào runtime. Cần truy vết image tới source commit, build process, builder identity, base image, dependency và kết quả kiểm tra.
+A container image is not merely an output file. It is an artifact carrying code, dependencies, and configurations into runtime. Images must trace back to source commits, build processes, builder identities, base images, dependencies, and check results.
 
-## 2. Container build flow và trust boundary
+## 2. Container build flow and trust boundaries
 
-Luồng build thường có các thành phần:
+A build flow typically involves these components:
 
 ~~~text
 Developer / Pull request
@@ -79,88 +79,88 @@ Trusted container registry
 Deployment pipeline / runtime
 ~~~
 
-### 2.1. Trust boundary cần xác định
+### 2.1. Trust boundaries to identify
 
-- Developer workstation và source repository.
-- Pull request từ contributor nội bộ hoặc bên ngoài.
-- Branch protection, reviewer và CI workflow.
-- Build runner và container builder.
-- Base image registry và package registry.
-- Secret manager và signing service.
-- Build cache và intermediate layer.
-- Artifact registry và image promotion.
-- Deployment pipeline và runtime cluster.
+- Developer workstations and source repositories.
+- Pull requests from internal or external contributors.
+- Branch protections, reviewers, and CI workflows.
+- Build runners and container builders.
+- Base image registries and package registries.
+- Secret managers and signing services.
+- Build caches and intermediate layers.
+- Artifact registries and image promotion.
+- Deployment pipelines and runtime clusters.
 
-### 2.2. Câu hỏi threat modeling
+### 2.2. Threat modeling questions
 
-- Ai có thể thay Dockerfile, build script hoặc pipeline?
-- Build có chạy với secret hoặc cloud credential nào?
-- Runner có quyền truy cập Docker socket, host filesystem hoặc metadata endpoint không?
-- Build context có chứa .env, key, credential hoặc file local không cần thiết không?
-- Base image và package được lấy từ nguồn nào?
-- Cache có được chia sẻ giữa branch/repository/tenant không?
-- Artifact có được gắn digest và provenance không?
-- Tag có thể bị ghi đè sau khi scan không?
-- Production deploy có xác minh đúng digest đã được phê duyệt không?
+- Who can modify Dockerfiles, build scripts, or pipelines?
+- With which secrets or cloud credentials does the build run?
+- Do runners have access to Docker sockets, host filesystems, or metadata endpoints?
+- Does the build context contain `.env`, keys, credentials, or unnecessary local files?
+- Where are base images and packages fetched from?
+- Are caches shared across branches/repositories/tenants?
+- Are artifacts bound to digests and provenance?
+- Can tags be overwritten after scanning?
+- Do production deployments verify the exact approved digest?
 
-## 3. Inventory build system và dependency
+## 3. Inventorying build systems and dependencies
 
-Bảo vệ container build bắt đầu từ việc biết những thành phần nào có thể ảnh hưởng image.
+Securing container builds begins with knowing which components can influence images.
 
-### 3.1. Thành phần cần kiểm kê
+### 3.1. Components to inventory
 
-- Dockerfile và build specification.
-- Build context và .dockerignore.
-- Base image và image digest.
-- OS package manager và package source.
-- Language runtime và dependency manager.
-- Compiler, linker, build tool và plugin.
-- BuildKit/Buildah/Kaniko hoặc builder khác.
-- CI runner, agent và runner image.
-- Build cache và intermediate artifact.
-- Secret provider và workload identity.
-- Image registry, signing key và attestation service.
-- SBOM, vulnerability scanner và policy gate.
+- Dockerfiles and build specifications.
+- Build contexts and `.dockerignore`.
+- Base images and image digests.
+- OS package managers and package sources.
+- Language runtimes and dependency managers.
+- Compilers, linkers, build tools, and plugins.
+- BuildKit/Buildah/Kaniko or other builders.
+- CI runners, agents, and runner images.
+- Build caches and intermediate artifacts.
+- Secret providers and workload identities.
+- Image registries, signing keys, and attestation services.
+- SBOMs, vulnerability scanners, and policy gates.
 
-### 3.2. Inventory tối thiểu
+### 3.2. Minimum inventory
 
-Với mỗi build pipeline, ghi:
+For each build pipeline, record:
 
-- Repository, owner và branch/environment.
-- Build workflow và Dockerfile path.
-- Builder/tool version.
-- Runner type, isolation mode và privilege.
-- Base image name, version và digest.
-- Dependency lockfile và package registry.
-- Secret/identity được cấp và scope.
-- Cache backend và sharing policy.
-- Output image name, tag và digest.
+- Repository, owner, and branch/environment.
+- Build workflow and Dockerfile path.
+- Builder/tool versions.
+- Runner type, isolation mode, and privileges.
+- Base image name, version, and digest.
+- Dependency lockfiles and package registries.
+- Granted secrets/identities and scopes.
+- Cache backend and sharing policy.
+- Output image name, tags, and digests.
 - Scan/SBOM/provenance/signature status.
-- Registry destination và promotion policy.
-- Deployment consumer và runtime environment.
+- Registry destination and promotion policy.
+- Deployment consumers and runtime environments.
 
-### 3.3. Không bỏ quên build ngoài CI chính
+### 3.3. Do not overlook builds outside primary CI
 
-Một số image được tạo trên laptop, runner tự quản lý, release script, notebook hoặc hệ thống vendor. Nếu artifact đó được đưa vào production, nó thuộc cùng supply chain và cần được inventory. Không cho phép đường build ngoài quy trình mà không có owner và bằng chứng tương đương.
+Some images are created on laptops, self-managed runners, release scripts, notebooks, or vendor systems. If such artifacts reach production, they belong to the same supply chain and must be inventoried. Prohibit out-of-process build paths lacking owners and equivalent evidence.
 
-## 4. Build context và .dockerignore
+## 4. Build contexts and `.dockerignore`
 
-Build context là tập file mà builder có thể truy cập trong quá trình build. Context quá rộng có thể gửi dữ liệu nhạy cảm lên builder, tăng rủi ro lộ secret và làm build khó tái lập.
+The build context is the set of files accessible to the builder during a build. Overly broad contexts can send sensitive data to the builder, raise secret exposure risk, and hinder build reproducibility.
 
-### 4.1. Giới hạn context
+### 4.1. Limiting the context
 
-Chỉ đưa file cần cho build. Loại bỏ:
+Include only files needed for building. Exclude:
 
-- .env và file cấu hình local.
-- Private key, certificate private material và credential.
-- .git nếu không cần cho build.
-- Log, dump, backup và file tạm.
-- Local cache, dependency cache không cần thiết.
-- Test data có PII hoặc dữ liệu production.
-- Artifact đã build từ máy developer.
-- File editor/OS không liên quan.
+- `.env` and local configuration files.
+- Private keys, certificate private material, and credentials.
+- `.git` if not needed for building.
+- Logs, dumps, backups, and temporary files.
+- Unnecessary local caches and dependency caches.
+- Test data containing PII or production data.
+- Artifacts built locally on developer machines.
+- Unrelated editor/OS files.
 
-Ví dụ .dockerignore:
+Example `.dockerignore`:
 
 ~~~text
 .git
@@ -180,125 +180,125 @@ node_modules/
 __pycache__/
 ~~~
 
-Danh sách cần điều chỉnh theo dự án. Không loại bỏ lockfile hoặc source cần thiết chỉ để giảm context.
+Adjust the list per project. Do not exclude lockfiles or required source solely to shrink the context.
 
-### 4.2. Build context từ repository
+### 4.2. Build contexts from repositories
 
-Ưu tiên context được checkout sạch từ commit đã xác định. Không build từ toàn bộ thư mục workstation có thể chứa secret hoặc file không được review.
+Prefer cleanly checked-out contexts from identified commits. Avoid building from full workstation directories that may hold secrets or unreviewed files.
 
-### 4.3. Remote build context
+### 4.3. Remote build contexts
 
-Nếu builder lấy source từ URL hoặc repository từ xa, xác minh repository, ref/commit và nguồn truy cập. Không để request hoặc parameter không tin cậy quyết định context tùy ý.
+If the builder fetches source from remote URLs or repositories, verify the repository, ref/commit, and access source. Do not let untrusted requests or parameters dictate arbitrary contexts.
 
-### 4.4. Kiểm tra context
+### 4.4. Inspecting the context
 
-CI có thể kiểm tra danh sách file trong context và chặn pattern nhạy cảm. Secret scanning nên chạy trước build và cả trên artifact khi phù hợp. .dockerignore là lớp giảm thiểu, không thay thế kiểm soát secret tại source và pipeline.
+CI can inspect the list of files in the build context and block sensitive patterns. Secret scanning should run prior to building as well as on artifacts where appropriate. `.dockerignore` is a mitigation layer, not a substitute for secret controls at source and pipelines.
 
-## 5. Dockerfile và build instruction
+## 5. Dockerfiles and build instructions
 
-Dockerfile là code thực thi trong quá trình build. Một instruction có thể tải file, chạy shell, cài package, ghi artifact hoặc truy cập network.
+A Dockerfile is code executed during building. An instruction can download files, run shells, install packages, write artifacts, or access networks.
 
-### 5.1. Review từng instruction
+### 5.1. Reviewing each instruction
 
-Kiểm tra:
+Inspect:
 
-- **FROM:** nguồn và digest của base image.
-- **COPY/ADD:** file nào được đưa vào layer.
-- **RUN:** command, script và package source.
-- **ARG/ENV:** giá trị có thể bị lưu hoặc lộ.
-- **USER:** quyền của process trong build/runtime.
-- **WORKDIR:** path và quyền filesystem.
-- **EXPOSE:** metadata về port, không phải firewall.
-- **ENTRYPOINT/CMD:** executable và argument runtime.
-- **ONBUILD:** instruction có thể chạy trong image downstream.
+- **FROM:** base image origin and digest.
+- **COPY/ADD:** which files enter layers.
+- **RUN:** commands, scripts, and package sources.
+- **ARG/ENV:** values that may persist or leak.
+- **USER:** process privileges during build/runtime.
+- **WORKDIR:** paths and filesystem permissions.
+- **EXPOSE:** port metadata, not a firewall.
+- **ENTRYPOINT/CMD:** runtime executables and arguments.
+- **ONBUILD:** instructions that may execute in downstream images.
 
-### 5.2. Hạn chế shell và script từ xa
+### 5.2. Restricting shells and remote scripts
 
-Tránh tải script không xác minh rồi thực thi trực tiếp. Nếu cần tải artifact, dùng nguồn được phê duyệt, pin version, xác minh checksum hoặc chữ ký và review script. Không ghép input từ pull request vào shell command.
+Avoid downloading unverified scripts and executing them directly. When downloading artifacts, use approved sources, pin versions, verify checksums or signatures, and review scripts. Never interpolate inputs from pull requests into shell commands.
 
-### 5.3. Build instruction phải có mục đích
+### 5.3. Purposeful build instructions
 
-Xóa package manager cache và file tạm trong cùng layer khi cần để giảm kích thước và dữ liệu dư. Tuy nhiên, xóa file ở layer sau không xóa được dữ liệu khỏi layer trước. Không đưa secret vào layer rồi cố xóa ở instruction tiếp theo.
+Clean up package manager caches and temporary files within the same layer when needed to reduce size and residual data. However, deleting files in a subsequent layer does not remove data from prior layers. Never place secrets into a layer and attempt to delete them in a later instruction.
 
-### 5.4. Không dùng build để sửa trạng thái production
+### 5.4. Do not use builds to mutate production state
 
-Build nên tạo artifact có thể tái lập. Không để Dockerfile thay đổi production database, cấp quyền cloud hoặc thực hiện thao tác vận hành ngoài phạm vi build. Những hành động đó cần pipeline và identity riêng.
+Builds should produce reproducible artifacts. Do not let Dockerfiles alter production databases, grant cloud permissions, or perform operational actions outside build scope. Those actions require dedicated pipelines and identities.
 
-## 6. Base image và nguồn gốc image
+## 6. Base images and image provenance
 
-Base image quyết định nhiều thành phần nền tảng của image cuối: OS package, libc, shell, runtime, certificate store và tool hệ thống.
+Base images dictate many foundational components of final images: OS packages, libc, shells, runtimes, certificate stores, and system tools.
 
-### 6.1. Chọn base image
+### 6.1. Selecting base images
 
-- Dùng image từ publisher/registry được tổ chức phê duyệt.
-- Ưu tiên image tối giản phù hợp với ứng dụng.
-- Kiểm tra vòng đời hỗ trợ và security update.
-- Tránh image không rõ owner hoặc không có lịch phát hành.
-- Không dùng tag latest làm tham chiếu production.
-- Pin digest để cố định nội dung image đầu vào.
-- Xác minh platform/architecture và variant.
+- Use images from organization-approved publishers/registries.
+- Prefer minimal images suited to the application.
+- Check support lifecycles and security update cadence.
+- Avoid images lacking clear owners or release schedules.
+- Never use the `latest` tag as a production reference.
+- Pin digests to fix input image contents.
+- Verify platform/architecture and variants.
 
-### 6.2. Tag và digest
+### 6.2. Tags and digests
 
-Tag là tên tham chiếu có thể được cập nhật. Digest định danh nội dung image cụ thể. Dùng digest giúp build và deployment tham chiếu đúng artifact đã kiểm tra.
+Tags are mutable reference names. Digests identify exact image contents. Using digests ensures builds and deployments reference the exact inspected artifact.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ~~~dockerfile
 FROM registry.example.internal/runtime:1.2@sha256:<APPROVED_DIGEST>
 ~~~
 
-Digest trong ví dụ là placeholder. Lấy digest thật từ registry đã xác minh và quy trình promotion; không sao chép giá trị minh họa vào production.
+The digest in the example is a placeholder. Obtain real digests from verified registries and promotion workflows; never copy illustrative values into production.
 
-### 6.3. Base image update
+### 6.3. Updating base images
 
-Pin digest giúp tái lập nhưng có thể giữ lại image đã lỗi thời. Theo dõi advisory và rebuild khi có bản vá. Có quy trình cập nhật base image, test compatibility và rollout.
+Digest pinning aids reproducibility but can retain outdated images. Track advisories and rebuild when patches arrive. Maintain processes to update base images, test compatibility, and roll out changes.
 
-### 6.4. Distroless và minimal image
+### 6.4. Distroless and minimal images
 
-Image tối giản giảm package và công cụ có thể bị lạm dụng, nhưng không loại bỏ lỗ hổng trong runtime hoặc application dependency. Cần bảo đảm có cách quan sát và debug an toàn mà không phải thêm shell/tool vào production image.
+Minimal images reduce unnecessary packages and tools that could be abused, yet do not eliminate vulnerabilities inside runtimes or application dependencies. Ensure safe observation and debugging mechanisms without adding shells/tools into production images.
 
-## 7. Dependency và package supply chain
+## 7. Dependencies and package supply chain
 
-Build thường tải dependency từ registry hoặc repository bên ngoài. Dependency bị thay thế hoặc package bị chiếm quyền có thể đưa mã độc vào image.
+Builds typically fetch dependencies from external registries or repositories. Substituted dependencies or hijacked packages can introduce malware into images.
 
-### 7.1. Lockfile và version pinning
+### 7.1. Lockfiles and version pinning
 
-- Dùng lockfile cho package manager hỗ trợ.
-- Review thay đổi dependency tree.
-- Pin version hoặc digest theo hệ sinh thái.
-- Tránh version range quá rộng trong build production.
-- Không dùng dependency không rõ nguồn chỉ vì tên package phù hợp.
-- Kiểm tra package typosquatting và dependency confusion.
-- Theo dõi package đã EOL hoặc bị bỏ bảo trì.
+- Use lockfiles for supported package managers.
+- Review dependency tree modifications.
+- Pin versions or digests per ecosystem.
+- Avoid overly broad version ranges in production builds.
+- Do not adopt dependencies of unclear origin solely because names look suitable.
+- Check for package typosquatting and dependency confusion.
+- Track EOL or abandoned packages.
 
-### 7.2. Package registry
+### 7.2. Package registries
 
-Ưu tiên registry nội bộ/proxy được quản lý. Kiểm soát namespace, upstream, credential và quyền publish. Hạn chế build lấy package trực tiếp từ URL không xác minh.
+Prefer managed internal registries/proxies. Control namespaces, upstreams, credentials, and publish permissions. Restrict builds from fetching packages directly from unverified URLs.
 
 ### 7.3. Integrity verification
 
-Dùng checksum, chữ ký hoặc metadata integrity do ecosystem cung cấp. Xác minh artifact được tải đúng với version đã phê duyệt. Không dùng checksum lấy từ cùng một nguồn không đáng tin làm bằng chứng độc lập.
+Use ecosystem-provided checksums, signatures, or integrity metadata. Verify downloaded artifacts match approved versions. Do not treat checksums obtained from the same untrusted source as independent proof.
 
-### 7.4. Native dependency
+### 7.4. Native dependencies
 
-Kiểm kê OS package, shared library, codec và native extension. Dependency có thể tồn tại trong image dù không xuất hiện trong manifest ngôn ngữ. SBOM và image scan cần bao phủ các thành phần này.
+Inventory OS packages, shared libraries, codecs, and native extensions. Dependencies may exist inside images even without appearing in language manifests. SBOMs and image scans must cover these components.
 
 ### 7.5. Build reproducibility
 
-Build có thể phụ thuộc thời gian, network, locale, environment hoặc mutable package. Ghi nhận builder version, dependency, base digest và build parameter để có thể tái lập và điều tra.
+Builds may depend on timestamps, networks, locales, environments, or mutable packages. Record builder versions, dependencies, base digests, and build parameters to support reproducibility and forensics.
 
-## 8. Secret trong quá trình build
+## 8. Secrets during the build process
 
-Build có thể cần credential để lấy private dependency, ký artifact hoặc push image. Secret có thể bị lưu vào layer, cache, log hoặc artifact trung gian.
+Builds may need credentials to fetch private dependencies, sign artifacts, or push images. Secrets can persist inside layers, caches, logs, or intermediate artifacts.
 
-### 8.1. Không dùng ARG hoặc ENV để truyền secret
+### 8.1. Do not use `ARG` or `ENV` to pass secrets
 
-Build argument và environment variable có thể xuất hiện trong metadata, history, log hoặc trạng thái build tùy công cụ. Không dùng chúng làm kênh truyền secret lâu dài.
+Build arguments and environment variables can appear in metadata, image history, logs, or build state depending on tooling. Never use them as channels for persistent secrets.
 
-### 8.2. BuildKit secret mount
+### 8.2. BuildKit secret mounts
 
-Với builder hỗ trợ BuildKit, có thể cấp secret tạm thời cho một instruction:
+With builders supporting BuildKit, temporary secrets can be provisioned to a single instruction:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -308,30 +308,30 @@ RUN --mount=type=secret,id=package_token \
     package-manager-command --config-auth-from /run/secrets/package_token
 ~~~
 
-Đây là mẫu minh họa; command và đường dẫn phụ thuộc package manager. Secret mount không tự bảo đảm an toàn nếu command in secret, copy secret vào layer hoặc ghi vào cache/output.
+This is an illustrative pattern; commands and paths depend on the package manager. Secret mounts do not guarantee safety if the command prints the secret, copies it into a layer, or writes it to caches/outputs.
 
-### 8.3. SSH mount
+### 8.3. SSH mounts
 
-Khi cần clone private repository, dùng SSH agent forwarding hoặc cơ chế mount credential tạm thời được builder hỗ trợ. Không COPY private key vào image hoặc context.
+When cloning private repositories is needed, use SSH agent forwarding or builder-supported temporary credential mounts. Never `COPY` private keys into images or contexts.
 
-### 8.4. Secret scope
+### 8.4. Secret scoping
 
-- Cấp secret chỉ cho job cần dùng.
-- Không cấp secret production cho pull request không tin cậy.
-- Tách credential đọc package khỏi credential push image.
-- Dùng token ngắn hạn và quyền read-only khi phù hợp.
-- Redact log và tắt shell tracing khi xử lý secret.
-- Thu hồi/rotate nếu secret có thể đã bị lộ.
+- Provision secrets only to jobs requiring them.
+- Do not grant production secrets to untrusted pull requests.
+- Separate credentials for reading packages from credentials for pushing images.
+- Use short-lived tokens and read-only permissions where appropriate.
+- Redact logs and disable shell tracing when handling secrets.
+- Revoke/rotate if secrets may have been exposed.
 
-### 8.5. Kiểm tra layer và cache
+### 8.5. Inspecting layers and caches
 
-Nếu secret từng được ghi vào layer, xóa ở layer sau không loại bỏ bản sao trước. Phát hành image mới và rotate secret. Kiểm tra build cache, intermediate image, artifact và log; xóa bản sao theo retention policy nhưng không thay thế thu hồi credential.
+If a secret was ever written to a layer, deleting it in a subsequent layer does not remove the prior copy. Publish a new image and rotate the secret. Inspect build caches, intermediate images, artifacts, and logs; purge copies per retention policies without treating cleanup as a substitute for credential revocation.
 
-## 9. Multi-stage build và image minimization
+## 9. Multi-stage builds and image minimization
 
-Multi-stage build tách môi trường compile/test khỏi runtime. Điều này giúp không đưa compiler, package manager và build credential vào image cuối nếu không cần.
+Multi-stage builds separate compile/test environments from runtime. This prevents shipping compilers, package managers, and build credentials into the final image unnecessarily.
 
-### 9.1. Ví dụ multi-stage
+### 9.1. Multi-stage example
 
 ~~~dockerfile
 FROM approved-builder@sha256:<BUILDER_DIGEST> AS build
@@ -348,377 +348,377 @@ USER 10001:10001
 ENTRYPOINT ["./dist/server"]
 ~~~
 
-Ví dụ dùng placeholder digest và lệnh minh họa. Dự án cần chọn runtime, dependency và user phù hợp. Không COPY toàn bộ thư mục build nếu chứa source, test fixture, credential hoặc artifact không cần.
+The example uses placeholder digests and illustrative commands. Projects must choose suitable runtimes, dependencies, and users. Never `COPY` entire build directories containing source, test fixtures, credentials, or unnecessary artifacts.
 
-### 9.2. Tối thiểu hóa runtime
+### 9.2. Minimizing runtime
 
-- Chỉ giữ runtime dependency cần thiết.
-- Bỏ compiler, debugger và package manager nếu không cần.
-- Không chứa test key, sample credential hoặc local config.
-- Giảm số executable và writable path.
-- Chỉ copy file cần cho ứng dụng.
-- Chạy bằng non-root user.
-- Dùng filesystem read-only khi ứng dụng hỗ trợ.
+- Retain only required runtime dependencies.
+- Omit compilers, debuggers, and package managers when unnecessary.
+- Exclude test keys, sample credentials, or local configs.
+- Minimize executables and writable paths.
+- Copy only files needed by the application.
+- Run under a non-root user.
+- Use read-only root filesystems where supported by the application.
 
 ### 9.3. Build artifact promotion
 
-Build một lần và promote cùng image digest qua staging và production. Không rebuild riêng cho production bằng dependency hoặc base image khác. Cấu hình môi trường nên được inject lúc deploy theo cơ chế quản lý, không bake secret vào image.
+Build once and promote the identical image digest through staging and production. Never rebuild separately for production using different dependencies or base images. Environment configurations should be injected at deploy time via managed mechanisms rather than baked into images.
 
-## 10. Build runner và builder isolation
+## 10. Build runners and builder isolation
 
-Build runner thực thi code từ repository, dependency và script. Vì vậy runner phải được xem như môi trường có thể bị compromise.
+Build runners execute code from repositories, dependencies, and scripts. Therefore, runners must be treated as environments susceptible to compromise.
 
-### 10.1. Runner privilege
+### 10.1. Runner privileges
 
-- Tránh privileged runner nếu không cần.
-- Không mount Docker socket của host vào job không tin cậy.
-- Không cấp host filesystem hoặc host namespace rộng.
-- Dùng rootless builder hoặc builder isolation khi phù hợp.
-- Tách runner production khỏi runner cho pull request/fork.
-- Giới hạn cloud role và registry credential.
-- Recycle runner sau job khi mô hình yêu cầu.
+- Avoid privileged runners when unnecessary.
+- Never mount the host Docker socket into untrusted jobs.
+- Avoid broad host filesystem or host namespace privileges.
+- Use rootless builders or builder isolation where appropriate.
+- Separate production runners from runners processing pull requests/forks.
+- Restrict cloud roles and registry credentials.
+- Recycle runners after jobs where required by the model.
 
 ### 10.2. Runner isolation
 
-Dùng ephemeral runner hoặc môi trường build cô lập. Không để job untrusted đọc workspace, cache, token hoặc process của job khác. Kiểm soát runner registration token và quyền sửa runner configuration.
+Use ephemeral runners or isolated build environments. Prevent untrusted jobs from reading other jobs' workspaces, caches, tokens, or processes. Control runner registration tokens and permissions to edit runner configurations.
 
-### 10.3. Build service account
+### 10.3. Build service accounts
 
-Mỗi pipeline/job có identity riêng. Build job thường chỉ cần pull dependency và push artifact vào repository cụ thể. Không cấp cluster-admin hoặc quyền production runtime chỉ vì pipeline cần build image.
+Each pipeline/job needs its own identity. Build jobs typically need only to pull dependencies and push artifacts to specific repositories. Never grant `cluster-admin` or production runtime permissions merely because a pipeline builds images.
 
-### 10.4. Metadata endpoint
+### 10.4. Metadata endpoints
 
-Runner chạy trên cloud VM có thể truy cập instance metadata. Hạn chế quyền instance role, chặn metadata access khi không cần và ưu tiên workload identity cho registry/signing. Không để build script untrusted lấy credential node.
+Runners executing on cloud VMs may reach instance metadata. Restrict instance role privileges, block unnecessary metadata access, and prefer workload identities for registries/signing. Prevent untrusted build scripts from obtaining node credentials.
 
-### 10.5. Build daemon và socket
+### 10.5. Build daemons and sockets
 
-Docker socket có thể trao quyền điều khiển daemon/host ở mức cao. Không coi socket là một file tiện ích vô hại. Nếu cần builder service, dùng endpoint và identity riêng, giới hạn quyền, network và workload được phép gửi build.
+Docker sockets can grant high-level control over the daemon/host. Do not treat sockets as harmless utility files. If a builder service is needed, use dedicated endpoints and identities, restricting privileges, networks, and workloads allowed to submit builds.
 
-## 11. Pull request và source không đáng tin
+## 11. Pull requests and untrusted sources
 
-Pull request từ fork hoặc contributor ngoài tổ chức có thể thay đổi Dockerfile, script và pipeline. Chạy chúng với secret production là rủi ro nghiêm trọng.
+Pull requests from forks or external contributors can alter Dockerfiles, scripts, and pipelines. Running them with production secrets poses severe risk.
 
-### 11.1. Tách pipeline theo trust level
+### 11.1. Separating pipelines by trust level
 
-- Pull request không tin cậy: chạy lint/test/build không có secret nhạy cảm.
-- Branch đã review: có thể dùng credential giới hạn để lấy dependency.
-- Protected branch: build artifact release theo policy.
-- Production promotion: yêu cầu approval và artifact verification.
+- Untrusted pull requests: run lint/test/build without sensitive secrets.
+- Reviewed branches: may use restricted credentials to fetch dependencies.
+- Protected branches: build release artifacts per policy.
+- Production promotion: requires approval and artifact verification.
 
-### 11.2. Workflow permission
+### 11.2. Workflow permissions
 
-Giới hạn quyền token của CI theo job. Không cấp quyền write repository, deploy hoặc secret access cho workflow chỉ cần test. Kiểm soát trigger event, reusable workflow và action/plugin được sử dụng.
+Scope CI token permissions per job. Do not grant repository write, deploy, or secret access to workflows needing only to run tests. Control trigger events, reusable workflows, and actions/plugins used.
 
-### 11.3. Pipeline definition
+### 11.3. Pipeline definitions
 
-Review thay đổi workflow, Dockerfile và script. Bảo vệ branch, CODEOWNERS hoặc cơ chế phê duyệt tương đương cho file build và release. Không để pull request tự sửa policy gate rồi chạy với quyền cao.
+Review changes to workflows, Dockerfiles, and scripts. Protect branches using CODEOWNERS or equivalent approval mechanisms for build and release files. Prevent pull requests from modifying policy gates and running with elevated privileges.
 
-### 11.4. Cache giữa các trust boundary
+### 11.4. Caches across trust boundaries
 
-Không chia sẻ writable cache giữa pull request không tin cậy và release build. Cache có thể chứa artifact bị thay thế hoặc dữ liệu nhạy cảm. Tách cache namespace, quyền ghi/đọc và lifecycle.
+Do not share writable caches between untrusted pull requests and release builds. Caches can contain substituted artifacts or sensitive data. Separate cache namespaces, read/write permissions, and lifecycles.
 
-## 12. Network access trong build
+## 12. Network access during builds
 
-Build thường cần network để tải base image, package và source. Network quá rộng làm tăng khả năng exfiltration hoặc tải dependency độc hại.
+Builds often need network access to fetch base images, packages, and source. Overly broad networks increase exfiltration risk or loading malicious dependencies.
 
-### 12.1. Egress allowlist
+### 12.1. Egress allowlists
 
-Chỉ cho phép registry, package source và service cần thiết. Dùng proxy hoặc mirror được quản lý khi phù hợp. Không để build job có thể truy cập tùy ý vào production control plane hoặc internal admin service.
+Allow only necessary registries, package sources, and services. Use managed proxies or mirrors where appropriate. Prevent build jobs from arbitrarily accessing production control planes or internal admin services.
 
-### 12.2. DNS và package source
+### 12.2. DNS and package sources
 
-Bảo vệ DNS resolver, registry endpoint và TLS validation. Không tắt certificate verification để xử lý lỗi tạm thời. Kiểm tra redirect và hostname của nguồn tải.
+Protect DNS resolvers, registry endpoints, and TLS validation. Do not disable certificate verification to work around temporary failures. Verify redirects and download hostnames.
 
-### 12.3. Không tải script tùy ý
+### 12.3. Do not download arbitrary scripts
 
-Tránh curl pipe shell hoặc tải script không pin version. Nếu cần script, lấy từ repository/registry được phê duyệt, review nội dung và xác minh integrity trước khi chạy.
+Avoid piping `curl` to shell or downloading unpinned scripts. If scripts are necessary, retrieve them from approved repositories/registries, review contents, and verify integrity prior to execution.
 
 ### 12.4. Reproducible network inputs
 
-Pin package version và base digest. Với build cần reproducibility cao, dùng dependency mirror hoặc artifact đã lưu trữ có kiểm soát thay vì phụ thuộc mutable remote source.
+Pin package versions and base digests. For builds requiring high reproducibility, use controlled dependency mirrors or archived artifacts instead of relying on mutable remote sources.
 
-## 13. Build cache và intermediate artifact
+## 13. Build caches and intermediate artifacts
 
-Build cache tăng tốc nhưng có thể lưu source, dependency, output hoặc dữ liệu nhạy cảm.
+Build caches accelerate builds, but can store source, dependencies, outputs, or sensitive data.
 
 ### 13.1. Cache poisoning
 
-Nếu pipeline không tin cậy có quyền ghi cache mà release pipeline tin cậy đọc, attacker có thể tìm cách đưa artifact sai vào build sau. Tách cache theo repository, branch và trust level; bảo vệ quyền ghi và verify nội dung khi restore.
+If an untrusted pipeline can write caches read by trusted release pipelines, attackers can try injecting bad artifacts into subsequent builds. Separate caches by repository, branch, and trust level; protect write permissions and verify contents upon restore.
 
 ### 13.2. Cache confidentiality
 
-Cache có thể chứa private package, source hoặc output trung gian. Hạn chế quyền truy cập và retention; không chia sẻ cache có secret giữa tenant/job.
+Caches can contain private packages, source, or intermediate outputs. Restrict access and retention; never share caches containing secrets across tenants/jobs.
 
-### 13.3. Intermediate image/layer
+### 13.3. Intermediate images/layers
 
-Intermediate stage có thể chứa compiler, source hoặc file nhạy cảm. Không push intermediate image công khai hoặc cấp quyền đọc rộng. Kiểm tra cleanup và retention của builder.
+Intermediate stages can hold compilers, source, or sensitive files. Never push intermediate images publicly or grant broad read access. Verify builder cleanup and retention.
 
-### 13.4. Cache busting không phải integrity
+### 13.4. Cache busting is not integrity
 
-Thay đổi cache key hoặc buộc rebuild không chứng minh dependency là đáng tin. Cần xác minh nguồn và digest của artifact được sử dụng.
+Changing cache keys or forcing rebuilds does not prove dependencies are trustworthy. Verify origins and digests of used artifacts.
 
-## 14. Non-root, filesystem và runtime boundary
+## 14. Non-root, filesystems, and runtime boundaries
 
-Container build cần tạo image có cấu hình runtime an toàn. Build-time user và runtime user có thể khác nhau.
+Container builds must produce images with secure runtime configurations. Build-time users and runtime users can differ.
 
-### 14.1. Non-root user
+### 14.1. Non-root users
 
-Dùng USER với UID/GID không đặc quyền cho tiến trình ứng dụng khi có thể. Kiểm tra file ownership và writable directory để ứng dụng vẫn hoạt động. Không dựa vào UID cố định nếu nền tảng yêu cầu arbitrary UID mà chưa test.
+Specify `USER` with an unprivileged UID/GID for application processes whenever possible. Check file ownership and writable directories so the application still operates properly. Do not rely on fixed UIDs if platforms require arbitrary UIDs without testing.
 
 ### 14.2. Filesystem permissions
 
-- Hạn chế file có quyền write.
-- Không để secret trong image filesystem.
-- Dùng thư mục tạm có quyền phù hợp.
-- Bảo vệ executable và entrypoint.
-- Không để ứng dụng tự ghi đè binary hoặc config bất biến.
-- Dùng read-only root filesystem khi hỗ trợ.
+- Restrict writable files.
+- Keep secrets out of the image filesystem.
+- Use appropriately permissioned temporary directories.
+- Protect executables and entrypoints.
+- Prevent applications from overwriting immutable binaries or configs.
+- Use read-only root filesystems where supported.
 
-### 14.3. Linux capabilities và privilege
+### 14.3. Linux capabilities and privileges
 
-Image không quyết định toàn bộ runtime privilege, nhưng có thể hỗ trợ non-root và tránh yêu cầu capability không cần. Deployment policy cần drop capability, không privileged và giới hạn host namespace.
+Images do not dictate all runtime privileges, yet can support non-root execution and avoid requesting unnecessary capabilities. Deployment policies should drop capabilities, disallow privileged mode, and restrict host namespaces.
 
-### 14.4. Healthcheck và entrypoint
+### 14.4. Healthchecks and entrypoints
 
-Review healthcheck/entrypoint để tránh lộ thông tin, chạy shell không cần thiết hoặc thực hiện side effect khi container khởi động. Không đặt credential trực tiếp trong command line.
+Review healthchecks/entrypoints to avoid leaking information, running unnecessary shells, or causing side effects on container startup. Never embed credentials directly in command lines.
 
-## 15. SBOM, provenance và image signing
+## 15. SBOMs, provenance, and image signing
 
-Image cần có bằng chứng về thành phần và nguồn gốc để xác minh trước khi phát hành.
+Images require evidence of composition and origin for pre-release verification.
 
-### 15.1. SBOM
+### 15.1. SBOMs
 
-Software Bill of Materials liệt kê package và dependency có trong image. SBOM giúp xác định image nào bị ảnh hưởng khi có advisory mới.
+Software Bill of Materials lists packages and dependencies within an image. SBOMs help identify affected images when new advisories emerge.
 
-- Tạo SBOM gắn với image digest.
-- Bao gồm OS package và application dependency.
-- Ghi format/version và tool tạo SBOM.
-- Lưu cùng release artifact hoặc hệ thống artifact metadata.
-- Cập nhật khi image được rebuild.
+- Generate SBOMs bound to image digests.
+- Cover OS packages and application dependencies.
+- Record SBOM format/version and generating tool.
+- Store alongside release artifacts or in artifact metadata systems.
+- Update when images are rebuilt.
 
-SBOM không chứng minh image an toàn; nó cung cấp inventory để quản lý rủi ro.
+SBOMs do not prove images are safe; they provide an inventory for risk management.
 
 ### 15.2. Build provenance
 
-Provenance ghi nhận source repository/commit, builder, build parameters, dependency và quy trình tạo artifact. Dùng attestation theo tiêu chuẩn phù hợp, ví dụ SLSA provenance hoặc định dạng tương đương.
+Provenance records source repository/commit, builder, build parameters, dependencies, and artifact creation processes. Use attestations conforming to appropriate standards such as SLSA provenance or equivalent formats.
 
-Bảo vệ signer và attestation identity. Không để job untrusted tự phát hành provenance được coi là trusted release.
+Protect signers and attestation identities. Never let untrusted jobs issue provenance treated as trusted releases.
 
 ### 15.3. Image signing
 
-Ký image hoặc digest bằng cơ chế được tổ chức phê duyệt. Signing key cần được bảo vệ trong KMS/HSM hoặc signing service phù hợp; pipeline chỉ được yêu cầu ký artifact đạt policy.
+Sign images or digests using organization-approved mechanisms. Signing keys must be protected in KMS/HSM or appropriate signing services; pipelines may only request signing for policy-compliant artifacts.
 
-### 15.4. Verification trước deploy
+### 15.4. Pre-deploy verification
 
-Deployment pipeline cần xác minh:
+Deployment pipelines must verify:
 
-- Image digest đúng artifact đã phê duyệt.
-- Chữ ký hợp lệ và signer được tin.
-- Provenance chỉ ra source/branch/builder được phép.
-- SBOM và vulnerability policy đáp ứng baseline.
-- Artifact chưa bị thay đổi sau khi scan/ký.
+- Image digest matches the approved artifact.
+- Signature is valid and signer is trusted.
+- Provenance indicates an allowed source/branch/builder.
+- SBOM and vulnerability policies meet baseline.
+- Artifact was not modified after scanning/signing.
 
-Không chỉ kiểm tra tag. Tag có thể được cập nhật để trỏ tới digest khác.
+Do not verify tags alone. Tags can be updated to point to different digests.
 
-## 16. Vulnerability scanning và policy gate
+## 16. Vulnerability scanning and policy gates
 
-### 16.1. Scan nhiều lớp
+### 16.1. Multi-layer scanning
 
-- Base image và OS package.
-- Application dependency.
-- Native library và runtime.
-- Secret trong layer.
-- Malware hoặc artifact bất thường theo công cụ phù hợp.
-- Dockerfile/misconfiguration.
-- SBOM và provenance.
+- Base images and OS packages.
+- Application dependencies.
+- Native libraries and runtimes.
+- Secrets inside layers.
+- Malware or anomalous artifacts using appropriate tools.
+- Dockerfiles/misconfigurations.
+- SBOMs and provenance.
 
-### 16.2. Ưu tiên finding
+### 16.2. Prioritizing findings
 
-Không chỉ dựa vào CVSS. Xem image có được deploy, package có reachable, exploit có tồn tại, service có public exposure và process có quyền cao không.
+Do not rely solely on CVSS. Assess whether the image is deployed, packages are reachable, exploits exist, services are publicly exposed, and processes hold high privileges.
 
-### 16.3. Policy gate
+### 16.3. Policy gates
 
-Định nghĩa tiêu chí chặn release, ví dụ vulnerability vượt ngưỡng, secret finding, unsigned image hoặc thiếu provenance. Exception cần owner, lý do, scope, thời hạn và biện pháp giảm thiểu.
+Define release-blocking criteria, such as vulnerabilities above threshold, secret findings, unsigned images, or missing provenance. Exceptions require owners, justifications, scopes, expiries, and mitigations.
 
-### 16.4. Scan không phải bảo đảm tuyệt đối
+### 16.4. Scans are not absolute guarantees
 
-Scanner có thể thiếu coverage hoặc false positive. Cần kết hợp inventory, patch management, code review, runtime control và verification. Không dùng scan passed làm bằng chứng duy nhất rằng image không có lỗ hổng.
+Scanners can miss coverage or yield false positives. Combine with inventories, patch management, code reviews, runtime controls, and verification. Never use "scan passed" as sole proof an image is vulnerability-free.
 
-## 17. Registry, tag và artifact promotion
+## 17. Registries, tags, and artifact promotion
 
-Registry là nơi lưu và phân phối image. Quyền push/pull và tag policy ảnh hưởng trực tiếp tới tính toàn vẹn release.
+Registries store and distribute images. Push/pull permissions and tag policies directly affect release integrity.
 
 ### 17.1. Registry access
 
-- Tách quyền push, pull, delete và admin.
-- Hạn chế repository theo team/service.
-- Bật authentication và TLS.
-- Không cho anonymous push vào repository nội bộ.
-- Bảo vệ robot account và deploy token.
-- Audit thao tác tag, manifest và delete.
+- Separate push, pull, delete, and admin permissions.
+- Restrict repositories by team/service.
+- Enable authentication and TLS.
+- Prohibit anonymous pushes to internal repositories.
+- Protect robot accounts and deploy tokens.
+- Audit tag, manifest, and delete operations.
 
-### 17.2. Immutable tag và digest
+### 17.2. Immutable tags and digests
 
-Bật tag immutability nếu registry hỗ trợ. Release deployment nên tham chiếu digest. Không dùng tag như stable hoặc latest làm bằng chứng bất biến.
+Enable tag immutability if supported by the registry. Release deployments should reference digests. Do not use tags like `stable` or `latest` as proof of immutability.
 
 ### 17.3. Promotion
 
-Promote cùng digest từ build sang staging rồi production. Mỗi môi trường có policy approval riêng nhưng artifact không bị rebuild hoặc thay đổi ngầm.
+Promote identical digests from build to staging then production. Each environment enforces its own approval policy, while the artifact is never rebuilt or silently altered.
 
-### 17.4. Retention và deletion
+### 17.4. Retention and deletion
 
-Quản lý retention theo release, rollback và compliance. Không xóa image cần thiết cho incident response hoặc rollback khi chưa có bản thay thế đã xác minh. Xóa artifact cũ cần audit và scope.
+Manage retention around releases, rollbacks, and compliance. Do not delete images needed for incident response or rollbacks until verified replacements exist. Deleting old artifacts requires auditing and scoping.
 
-## 18. Reproducibility, provenance và release governance
+## 18. Reproducibility, provenance, and release governance
 
-### 18.1. Reproducible build
+### 18.1. Reproducible builds
 
-Cố định base digest, dependency, builder version, locale, timezone và build parameter khi có thể. Hạn chế tải dependency mutable và timestamp không cần thiết. Ghi lại nguồn đầu vào.
+Fix base digests, dependencies, builder versions, locales, timezones, and build parameters where possible. Limit fetching mutable dependencies and unnecessary timestamps. Record input sources.
 
-### 18.2. Build manifest
+### 18.2. Build manifests
 
-Mỗi release nên có metadata:
+Each release should record metadata:
 
-- Source commit và repository.
+- Source commit and repository.
 - Dockerfile/build definition digest.
 - Base image digest.
 - Dependency lockfile digest.
-- Builder/tool version.
-- Build run ID và identity.
+- Builder/tool versions.
+- Build run ID and identity.
 - Output image digest.
-- SBOM, provenance và signature reference.
-- Scan/policy result.
-- Approval và promotion event.
+- SBOM, provenance, and signature references.
+- Scan/policy results.
+- Approval and promotion events.
 
-### 18.3. Release approval
+### 18.3. Release approvals
 
-Production release cần policy rõ: ai được approve, artifact nào, environment nào và thời hạn nào. Approval gắn với digest và evidence cụ thể; không phê duyệt một tag có thể thay đổi.
+Production releases require clear policies: who approves, which artifact, which environment, and what validity window. Approvals bind to exact digests and evidence; never approve a mutable tag.
 
-### 18.4. Rollback
+### 18.4. Rollbacks
 
-Giữ image digest đã biết là tốt và provenance đi kèm. Rollback phải xác minh image vẫn được tin cậy và tương thích với schema/data hiện tại. Không rollback bằng cách pull tag cũ không xác minh.
+Retain known-good image digests alongside provenance. Rollbacks must verify images remain trusted and compatible with current schemas/data. Never roll back by pulling unverified old tags.
 
-## 19. Logging, monitoring và incident response
+## 19. Logging, monitoring, and incident response
 
-### 19.1. Sự kiện cần ghi
+### 19.1. Events to record
 
-- Source commit, repository và workflow run.
-- Actor, runner identity và builder version.
-- Base image và dependency digest.
-- Secret access event (không ghi giá trị).
-- Build start/end, status và artifact digest.
-- Cache source/namespace và restore event.
-- Scan, SBOM, provenance và signature result.
-- Registry push, tag update, delete và promotion.
-- Policy exception và approval.
-- Deployment digest và runtime observation.
+- Source commit, repository, and workflow run.
+- Actor, runner identity, and builder version.
+- Base image and dependency digests.
+- Secret access events (without recording values).
+- Build start/end, status, and artifact digest.
+- Cache sources/namespaces and restore events.
+- Scan, SBOM, provenance, and signature results.
+- Registry pushes, tag updates, deletions, and promotions.
+- Policy exceptions and approvals.
+- Deployment digests and runtime observations.
 
-### 19.2. Dấu hiệu cần cảnh báo
+### 19.2. Alertable indicators
 
-- Build runner chạy privileged hoặc có Docker socket ngoài policy.
-- Pull request không tin cậy nhận secret.
-- Base image hoặc dependency source thay đổi bất thường.
-- Cache được chia sẻ giữa trust boundary.
-- Image được push bằng identity không thuộc release pipeline.
-- Tag production bị ghi đè.
-- Artifact thiếu SBOM/provenance/signature.
-- Build output chứa secret.
-- Production deploy digest khác artifact đã scan.
-- Workflow hoặc branch protection bị thay đổi.
+- Build runners running privileged or with Docker sockets outside policy.
+- Untrusted pull requests receiving secrets.
+- Unusual changes to base images or dependency sources.
+- Caches shared across trust boundaries.
+- Images pushed by identities outside release pipelines.
+- Production tags overwritten.
+- Artifacts missing SBOMs/provenance/signatures.
+- Build outputs containing secrets.
+- Production deploy digests differing from scanned artifacts.
+- Changes to workflows or branch protections.
 
-### 19.3. Ứng phó khi image bị nghi compromise
+### 19.3. Responding to suspected image compromise
 
-1. Xác định image digest, tag, repository và deployment đang sử dụng.
-2. Dừng promotion/deploy image liên quan.
-3. Bảo toàn build log đã redacted, provenance, SBOM và registry audit.
-4. Xác định source commit, workflow, runner và dependency đầu vào.
-5. Thu hồi secret/token có thể đã truy cập bởi job.
-6. Kiểm tra cache, intermediate artifact và image layer.
-7. Rebuild từ source/base/dependency đã xác minh trong runner sạch.
-8. Ký và phát hành digest mới theo policy.
-9. Xác định workload đã chạy image nghi compromise và đánh giá tác động.
-10. Thu hồi tag/digest khỏi kênh deploy theo quy trình, giữ evidence cần thiết.
-11. Sửa pipeline, runner isolation hoặc registry policy gây ra sự cố.
-12. Xác minh deployment chỉ dùng digest đã được phê duyệt.
+1. Identify image digest, tags, repository, and active deployments.
+2. Halt promotion/deployment of affected images.
+3. Preserve redacted build logs, provenance, SBOMs, and registry audits.
+4. Identify input source commit, workflow, runner, and dependencies.
+5. Revoke secrets/tokens potentially accessed by the job.
+6. Inspect caches, intermediate artifacts, and image layers.
+7. Rebuild from verified source/base/dependencies on clean runners.
+8. Sign and publish new digests per policy.
+9. Identify workloads that ran suspected images and assess impact.
+10. Revoke tags/digests from deployment channels per procedure, retaining needed evidence.
+11. Fix pipeline, runner isolation, or registry policies causing the incident.
+12. Verify deployments use only approved digests.
 
-## 20. Kiểm thử Container build có phạm vi
+## 20. Scoped container build testing
 
-Kiểm thử cần xác định repository, workflow, builder, registry, image và môi trường. Dùng secret giả và artifact thử nghiệm; không cố tình làm lộ credential production hoặc thay đổi image production ngoài kế hoạch.
+Testing must define repositories, workflows, builders, registries, images, and environments. Use mock secrets and test artifacts; never deliberately expose production credentials or alter production images out-of-plan.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Verification cases | Expected outcomes |
 |---|---|---|
-| Build context | .env, key, log hoặc file local nằm trong context | Bị loại hoặc build bị chặn |
-| Dockerfile | Instruction tải/chạy script không xác minh | Bị review hoặc policy chặn |
-| Base image | Tag mutable hoặc digest không được duyệt | Build release bị chặn |
-| Dependency | Lockfile/source package thay đổi | Diff được review và integrity xác minh |
-| Secret | Build cần private package credential | Secret mount tạm, không vào layer/log |
-| Layer | Secret giả được đưa vào layer | Scanner phát hiện; không promote |
-| Multi-stage | Compiler/test artifact không cần ở runtime | Không xuất hiện trong final image |
-| Runner | Job không tin cậy truy cập host socket/secret | Bị ngăn |
-| Pull request | Fork workflow yêu cầu production secret | Không được cấp |
-| Cache | Untrusted job ghi cache release | Bị tách hoặc từ chối |
-| Network | Build truy cập destination ngoài allowlist | Bị chặn |
-| User/permission | Runtime image chạy root ngoài policy | Policy gate cảnh báo/chặn |
-| SBOM | Image thiếu inventory dependency | Release không đạt baseline |
-| Provenance | Source/builder không thuộc trust policy | Attestation không được chấp nhận |
-| Signing | Image chưa ký hoặc signer không tin | Không được deploy |
-| Registry | Tag release bị overwrite | Bị chặn/audit cảnh báo |
-| Promotion | Staging và production dùng digest khác | Promotion bị từ chối |
-| Vulnerability | Finding vượt policy | Không promote hoặc cần exception |
-| Reproducibility | Build cùng source tạo input/output bất ngờ khác | Có bằng chứng để điều tra |
-| Incident | Image bị thu hồi | Deploy pipeline từ chối digest đó |
+| Build context | `.env`, keys, logs, or local files present in context | Excluded or build blocked |
+| Dockerfile | Instructions downloading/running unverified scripts | Flagged in review or blocked by policy |
+| Base image | Mutable tags or unapproved digests | Release build blocked |
+| Dependencies | Lockfile/package source changes | Diff reviewed and integrity verified |
+| Secrets | Build needs private package credentials | Temporarily mounted; absent from layers/logs |
+| Layers | Mock secret injected into a layer | Scanner detects; promotion blocked |
+| Multi-stage | Unneeded compilers/test artifacts at runtime | Absent from final image |
+| Runners | Untrusted job accesses host socket/secrets | Prevented |
+| Pull requests | Fork workflow requests production secrets | Denied |
+| Caches | Untrusted job writes release cache | Segregated or rejected |
+| Networking | Build contacts non-allowlisted destinations | Blocked |
+| User/permissions | Runtime image runs as root outside policy | Policy gate warns/blocks |
+| SBOMs | Image missing dependency inventory | Release fails baseline |
+| Provenance | Source/builder outside trust policy | Attestation rejected |
+| Signing | Unsigned image or untrusted signer | Deployment blocked |
+| Registry | Release tag overwritten | Blocked/audit alerted |
+| Promotion | Staging and production use different digests | Promotion rejected |
+| Vulnerabilities | Findings exceed policy | Promotion blocked or exception required |
+| Reproducibility | Builds from same source show unexpected input/output differences | Evidence available for investigation |
+| Incidents | Revoked image | Deploy pipeline rejects that digest |
 
-### 20.1. Kiểm thử sau thay đổi
+### 20.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thay Dockerfile, build context hoặc .dockerignore.
-- Thay base image, runtime, package manager hoặc builder.
-- Thay dependency lockfile hoặc registry.
-- Thay secret provider hoặc build secret mechanism.
-- Thay CI runner, workflow permission hoặc trigger.
-- Thay cache backend hoặc cache namespace.
-- Thay registry, tag policy, signing key hoặc provenance.
-- Thay scan policy hoặc deployment verification.
-- Thay platform/architecture hoặc multi-stage output.
+- Changing Dockerfiles, build contexts, or `.dockerignore`.
+- Changing base images, runtimes, package managers, or builders.
+- Changing dependency lockfiles or registries.
+- Changing secret providers or build secret mechanisms.
+- Changing CI runners, workflow permissions, or triggers.
+- Changing cache backends or cache namespaces.
+- Changing registries, tag policies, signing keys, or provenance.
+- Changing scan policies or deployment verification.
+- Changing platforms/architectures or multi-stage outputs.
 
-Mỗi phát hiện cần gắn repository, commit, workflow, runner, image digest, dependency, policy, bằng chứng và kết quả xác minh lại.
+Bind every finding to repository, commit, workflow, runner, image digest, dependencies, policy, evidence, and retest results.
 
-## 21. Ví dụ: build image cho dịch vụ API
+## 21. Example: building an API service image
 
-Một nhóm phát triển API cần build image từ repository, tải private package, chạy test và publish image để triển khai lên Kubernetes.
+An API team needs to build images from a repository, fetch private packages, run tests, and publish images for Kubernetes deployment.
 
-### 21.1. Thiết kế có rủi ro
+### 21.1. Risky design
 
-- Build context là toàn bộ thư mục workstation, có .env.
-- Dockerfile dùng base image tag mutable.
-- Private package token được truyền qua ARG.
-- Build runner dùng privileged mode và mount Docker socket host.
-- Pull request từ fork chạy workflow có quyền đọc secret.
-- Cache được dùng chung giữa PR và release.
-- Image cuối chứa compiler, source test và package manager.
-- Image được deploy bằng tag latest.
-- Không có SBOM, provenance hoặc chữ ký.
+- Build context is the entire workstation directory, including `.env`.
+- Dockerfile uses a base image with a mutable tag.
+- Private package token is passed via `ARG`.
+- Build runner uses privileged mode and mounts the host Docker socket.
+- Fork pull requests run workflows authorized to read secrets.
+- Caches are shared between PRs and releases.
+- Final image retains compilers, test source, and package managers.
+- Images deploy via the `latest` tag.
+- No SBOM, provenance, or signatures exist.
 
-Một pull request hoặc dependency bị kiểm soát có thể làm lộ token, thay image hoặc tạo artifact không đáng tin.
+A controlled pull request or dependency can expose tokens, swap images, or produce untrusted artifacts.
 
-### 21.2. Thiết kế an toàn hơn
+### 21.2. More secure design
 
-- Checkout commit đã xác định và giới hạn build context bằng .dockerignore.
-- Dùng base image đã duyệt, pin digest và cập nhật theo lịch.
-- Dùng lockfile và package registry được quản lý.
-- Cấp package token tạm qua secret mount cho đúng build step.
-- Tách workflow PR không tin cậy khỏi release workflow có secret.
-- Dùng ephemeral/rootless builder phù hợp và không mount host Docker socket.
-- Tách cache theo trust level.
-- Multi-stage build chỉ copy runtime artifact cần thiết.
-- Chạy final image bằng non-root user.
-- Tạo SBOM, provenance và ký digest.
-- Scan và policy gate trước promotion.
-- Promote cùng digest qua staging và production.
-- Deployment xác minh signature/provenance và dùng digest.
+- Check out identified commits and constrain build contexts via `.dockerignore`.
+- Use approved base images, pin digests, and update on schedule.
+- Use lockfiles and managed package registries.
+- Provision temporary package tokens via secret mounts solely for the build step.
+- Separate untrusted PR workflows from release workflows holding secrets.
+- Use appropriate ephemeral/rootless builders without mounting host Docker sockets.
+- Separate caches by trust level.
+- Multi-stage builds copy only required runtime artifacts.
+- Run final images under a non-root user.
+- Generate SBOMs, provenance, and sign digests.
+- Enforce scans and policy gates prior to promotion.
+- Promote the exact same digest across staging and production.
+- Deployments verify signatures/provenance and use digests.
 
-### 21.3. Luồng tham khảo
+### 21.3. Reference flow
 
 ~~~text
 Protected source commit
@@ -752,70 +752,69 @@ Verify + promote same digest
 Deployment
 ~~~
 
-### 21.4. Kiểm soát theo lớp
+### 21.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Source | Protected branch, review Dockerfile/workflow |
-| Context | .dockerignore, secret scan và clean checkout |
-| Dependency | Lockfile, registry và digest/integrity |
-| Secret | Ephemeral secret mount, scope và rotation |
-| Runner | Ephemeral/rootless isolation, no host socket |
-| Image | Multi-stage, minimal runtime, non-root |
-| Evidence | SBOM, provenance, signature và scan |
-| Registry | RBAC, immutable tag và audit |
-| Release | Approval, digest verification và promotion |
+| Source | Protected branches, Dockerfile/workflow reviews |
+| Context | `.dockerignore`, secret scans, and clean checkouts |
+| Dependencies | Lockfiles, registries, and digests/integrity |
+| Secrets | Ephemeral secret mounts, scoping, and rotation |
+| Runners | Ephemeral/rootless isolation, no host sockets |
+| Images | Multi-stage, minimal runtime, non-root |
+| Evidence | SBOMs, provenance, signatures, and scans |
+| Registry | RBAC, immutable tags, and auditing |
+| Release | Approvals, digest verification, and promotion |
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-- **Chỉ scan image cuối:** bỏ sót secret trong build log, cache hoặc intermediate artifact.
-- **Dùng .dockerignore như biện pháp duy nhất:** secret vẫn có thể đi vào qua source, ARG, ENV hoặc command.
-- **Truyền secret qua ARG/ENV:** có thể để lại dấu vết trong metadata hoặc layer.
-- **Xóa secret ở layer sau:** không xóa bản sao ở layer trước.
-- **Dùng latest:** nội dung base image có thể thay đổi ngoài kiểm soát.
-- **Pin digest nhưng không cập nhật:** giữ lại lỗ hổng đã biết.
-- **Build từ workstation:** context có thể chứa file local không được review.
-- **Chạy PR không tin cậy với secret:** mở đường lấy credential pipeline.
-- **Dùng Docker socket host:** trao quyền điều khiển daemon/host cho build job.
-- **Chia sẻ cache không phân biệt trust:** cho phép cache poisoning hoặc lộ dữ liệu.
-- **Build và runtime cùng một stage:** đưa tool và dependency dư vào production.
-- **Chỉ dựa vào tag registry:** tag có thể bị ghi đè sau scan.
-- **Coi SBOM là chứng nhận an toàn:** SBOM chỉ inventory thành phần.
-- **Coi scan pass là đủ:** scanner có giới hạn và không chứng minh provenance.
-- **Không xác minh image lúc deploy:** production có thể chạy digest khác artifact đã duyệt.
-- **Không bảo vệ signing key:** attacker có thể ký artifact giả.
-- **Không kiểm tra multi-architecture:** manifest có thể trỏ tới image khác theo platform.
+- **Scanning only final images:** misses secrets in build logs, caches, or intermediate artifacts.
+- **Using `.dockerignore` as the sole defense:** secrets can still enter via source, `ARG`, `ENV`, or commands.
+- **Passing secrets via `ARG`/`ENV`:** leaves traces in metadata or layers.
+- **Deleting secrets in subsequent layers:** fails to remove copies from prior layers.
+- **Using `latest`:** base image contents can change unpredictably.
+- **Pinning digests without updating:** retains known vulnerabilities.
+- **Building from workstations:** contexts can include unreviewed local files.
+- **Running untrusted PRs with secrets:** opens pipeline credential theft paths.
+- **Using host Docker sockets:** grants build jobs control over daemons/hosts.
+- **Sharing caches across trust levels:** permits cache poisoning or data leaks.
+- **Combining build and runtime in one stage:** ships excess tools and dependencies into production.
+- **Relying solely on registry tags:** tags can be overwritten after scans.
+- **Treating SBOMs as safety certifications:** SBOMs only inventory components.
+- **Treating scan passes as sufficient:** scanners have gaps and do not prove provenance.
+- **Failing to verify images at deploy time:** production may run digests different from approved artifacts.
+- **Failing to protect signing keys:** attackers can sign forged artifacts.
+- **Failing to check multi-architecture:** manifests may point to different per-platform images.
 
-## 23. Checklist rà soát Container build
+## 23. Container build review checklist
 
-- [ ] Dockerfile, build workflow, runner, builder và registry được inventory.
-- [ ] Build context chỉ chứa file cần thiết và .dockerignore được review.
-- [ ] Không có .env, private key, credential, backup hoặc dữ liệu nhạy cảm trong context.
-- [ ] Base image đến từ publisher/registry được phê duyệt và pin digest.
-- [ ] Base image có owner, version, support lifecycle và quy trình update.
-- [ ] Dependency được lock/pin và lấy từ package source được quản lý.
-- [ ] Native/OS dependency được inventory và scan.
-- [ ] Dockerfile instruction, script và remote download được review.
-- [ ] Secret không truyền qua ARG/ENV hoặc command line.
-- [ ] Build secret được cấp tạm, scope theo job và không ghi vào layer/cache/log.
-- [ ] Build runner được cô lập, ưu tiên ephemeral/rootless khi phù hợp.
-- [ ] Build job không tin cậy không có production secret hoặc privileged host access.
-- [ ] Docker socket, hostPath và metadata endpoint được bảo vệ.
-- [ ] Cache tách theo repository/branch/trust level và có access control.
-- [ ] Multi-stage build giảm compiler/tool và file không cần trong runtime image.
-- [ ] Runtime image dùng non-root user và filesystem permission phù hợp.
-- [ ] Image không chứa secret, test data, debug tool hoặc artifact dư.
-- [ ] SBOM gắn với image digest và bao phủ OS/application dependency.
-- [ ] Provenance xác định source, builder và build parameter đáng tin.
-- [ ] Image digest được ký và chữ ký được xác minh trước deploy.
-- [ ] Registry có RBAC, TLS, audit và tag immutability phù hợp.
-- [ ] Staging/production promote cùng digest đã scan và approve.
-- [ ] Policy gate có exception owner, scope và expiry.
-- [ ] Log/attestation không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Có quy trình revoke credential, quarantine image và rebuild khi compromise.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Dockerfiles, build workflows, runners, builders, and registries are inventoried.
+- [ ] Build contexts include only required files and `.dockerignore` is reviewed.
+- [ ] No `.env`, private keys, credentials, backups, or sensitive data exist in contexts.
+- [ ] Base images originate from approved publishers/registries and pin digests.
+- [ ] Base images have owners, versions, support lifecycles, and update workflows.
+- [ ] Dependencies are locked/pinned and fetched from managed package sources.
+- [ ] Native/OS dependencies are inventoried and scanned.
+- [ ] Dockerfile instructions, scripts, and remote downloads are reviewed.
+- [ ] Secrets are not passed via `ARG`/`ENV` or command lines.
+- [ ] Build secrets are temporarily provisioned, job-scoped, and absent from layers/caches/logs.
+- [ ] Build runners are isolated, preferring ephemeral/rootless where appropriate.
+- [ ] Untrusted build jobs lack production secrets or privileged host access.
+- [ ] Docker sockets, hostPath, and metadata endpoints are protected.
+- [ ] Caches are separated by repository/branch/trust level with access controls.
+- [ ] Multi-stage builds strip unnecessary compilers/tools and files from runtime images.
+- [ ] Runtime images use non-root users and appropriate filesystem permissions.
+- [ ] Images contain no secrets, test data, debug tools, or excess artifacts.
+- [ ] SBOMs bind to image digests and cover OS/application dependencies.
+- [ ] Provenance identifies trusted sources, builders, and build parameters.
+- [ ] Image digests are signed and signatures verified prior to deploy.
+- [ ] Registries enforce RBAC, TLS, auditing, and appropriate tag immutability.
+- [ ] Staging/production promote identical scanned and approved digests.
+- [ ] Policy gates enforce exception owners, scopes, and expiries.
+- [ ] Logs/attestations contain no secrets or sensitive data.
+- [ ] Procedures exist to revoke credentials, quarantine images, and rebuild upon compromise.
+- [ ] Tests run within approved scope and after modifications.
 
-## Kết luận
+## Conclusion
 
-Container build là điểm kiểm soát quan trọng của software supply chain vì nó biến source, dependency và cấu hình thành artifact sẽ chạy trong môi trường thật. Bảo vệ cần bao phủ build context, Dockerfile, base image, package registry, secret, cache, runner, artifact registry và release pipeline. Multi-stage build, non-root runtime và image tối giản giảm thành phần dư; isolation, workload identity và secret mount giảm quyền của build job; SBOM, provenance, signature và digest verification giúp truy vết và xác minh artifact. Khi cùng một image digest được kiểm tra rồi promote qua các môi trường, tổ chức giảm nguy cơ source hoặc build pipeline bị can thiệp và phát tán image không đáng tin.
-
+Container building is a critical control point in the software supply chain because it turns source, dependencies, and configurations into artifacts that run in live environments. Protections must cover build contexts, Dockerfiles, base images, package registries, secrets, caches, runners, artifact registries, and release pipelines. Multi-stage builds, non-root runtimes, and minimal images eliminate excess components; isolation, workload identities, and secret mounts constrain build job privileges; and SBOMs, provenance, signatures, and digest verification enable artifact traceability and verification. When the exact same image digest is verified and promoted across environments, organizations reduce the risk of tampered builds and untrusted images spreading.

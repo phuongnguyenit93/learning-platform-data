@@ -1,161 +1,161 @@
-# Chủ sở hữu kiểm soát (Control Owner) trong quản trị bảo mật
+# Control Owner in Security Governance
 
-## 1. Vì sao security control cần một chủ sở hữu rõ ràng?
+## 1. Why does a security control need a clear owner?
 
-Một tổ chức có thể mua công cụ bảo mật, viết chính sách, triển khai hệ thống phân quyền và cấu hình nhiều cơ chế phòng vệ. Tuy nhiên, khi cần trả lời các câu hỏi sau, việc thiếu người chịu trách nhiệm thường bộc lộ ngay:
+An organization may buy security tools, write policies, deploy authorization systems, and configure multiple layers of defense. However, when the following questions arise, the lack of clear ownership becomes immediately obvious:
 
-- Ai xác định **control phải hoạt động như thế nào** và áp dụng cho phạm vi nào?
-- Ai bảo đảm control được triển khai, vận hành và theo dõi liên tục?
-- Ai cung cấp bằng chứng cho một yêu cầu kiểm thử, đánh giá hoặc audit?
-- Ai xử lý khi control không đạt, khi có thành phần mới hoặc khi nhà cung cấp thay đổi dịch vụ?
-- Ai quyết định xử lý rủi ro còn lại nếu không thể khắc phục ngay?
+- Who defines **how the control must operate** and which scope it covers?
+- Who ensures the control is implemented, operated, and continuously monitored?
+- Who provides evidence for a test, assessment, or audit request?
+- Who handles failures when the control misses its target, when new components are added, or when a vendor changes a service?
+- Who decides how to handle residual risk if immediate remediation is not possible?
 
-**Chủ sở hữu kiểm soát (control owner)** là vai trò được giao **trách nhiệm giải trình về thiết kế, phạm vi, việc triển khai và hiệu quả vận hành của một security control**, bao gồm bảo đảm có người thực hiện, giám sát, đánh giá, báo cáo và khắc phục các thiếu sót liên quan. Control owner có thể **ủy quyền thực hiện công việc**, nhưng vẫn phải theo dõi và giải trình kết quả trong phạm vi được giao.
+A **control owner** is the role assigned **accountability for the design, scope, implementation, and operating effectiveness of a security control**, including ensuring that someone operates, monitors, evaluates, reports on, and remediates related deficiencies. A control owner may **delegate execution tasks**, but remains accountable for tracking and explaining outcomes within their assigned scope.
 
-Ở chương **Quản trị bảo mật** của module **SECURITY_SECURITY_ASSURANCE**, chủ sở hữu kiểm soát là một mắt xích thiết yếu để đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật. Mối liên kết cần tổ chức là **rủi ro → yêu cầu bảo mật → control → chủ sở hữu → hoạt động kiểm tra → bằng chứng → phát hiện → khắc phục hoặc quyết định rủi ro**. Phân công rõ ownership giúp chương trình assurance diễn ra liên tục trong phát triển và vận hành, thay vì chỉ tìm người giải trình khi đến kỳ audit.
+In the **Security Governance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the control owner is an essential link for establishing evidence-based assurance that a system meets its security objectives. The required chain is **risk → security requirement → control → owner → verification activity → evidence → finding → remediation or risk decision**. Assigning clear ownership keeps the assurance program running continuously across development and operations, rather than scrambling for someone accountable only at audit time.
 
-> Control owner trả lời câu hỏi **“Ai phải bảo đảm control này được quản lý và có bằng chứng về hiệu quả của nó?”**. Người đó không nhất thiết là người trực tiếp cấu hình công cụ hoặc thực hiện tất cả các bài kiểm thử.
+> The control owner answers the question: **"Who must ensure this control is managed and has evidence of its effectiveness?"** That person is not necessarily the one who directly configures tools or executes every test case.
 
-### Ví dụ mở đầu
+### Opening example
 
-Một công ty quy định mọi tài khoản quản trị tương tác phải sử dụng xác thực đa yếu tố (MFA). Bộ phận an ninh đã công bố chính sách; nhóm hạ tầng cấu hình nhà cung cấp danh tính; bộ phận hỗ trợ cấp tài khoản. Sáu tháng sau, một tài khoản quản trị mới không bật MFA.
+A company mandates that all interactive administrative accounts use multi-factor authentication (MFA). The security team published the policy; the infrastructure team configured the identity provider; the support desk provisions accounts. Six months later, a new administrative account is found without MFA enabled.
 
-Nếu chỉ nói “MFA là trách nhiệm của tất cả mọi người”, tổ chức khó biết ai phải xác minh tài khoản mới, ai rà soát ngoại lệ và ai cung cấp kết quả kiểm tra. Khi có **control owner** được giao rõ, người này phải duy trì phạm vi tài khoản, bảo đảm quy trình cấp quyền và kiểm tra bao phủ, thu thập bằng chứng và mở hành động sửa lỗi khi phát hiện sai lệch.
+If the organization merely states "MFA is everyone's responsibility," it is hard to tell who must verify new accounts, who reviews exceptions, and who supplies inspection results. When a **control owner** is explicitly assigned, that person must maintain the in-scope account inventory, ensure provisioning and coverage checks work, collect evidence, and open remediation actions when drift is detected.
 
-## 2. Control owner khác các vai trò liên quan thế nào?
+## 2. How does a control owner differ from related roles?
 
-Một control có thể chạy qua nhiều hệ thống, nhiều nhóm và cả nhà cung cấp. Vì vậy cần phân biệt người **chịu trách nhiệm giải trình** với người **thực hiện** và người **quyết định rủi ro**.
+A single control can span multiple systems, teams, and even vendors. Therefore, it is necessary to distinguish the person who is **accountable** from those who **operate** or **make risk decisions**.
 
-| Vai trò | Chịu trách nhiệm chính | Ví dụ với MFA tài khoản quản trị |
+| Role | Primary responsibility | Example with admin account MFA |
 | --- | --- | --- |
-| **Control owner** | Xác định phạm vi, tiêu chí đạt, trách nhiệm vận hành, evidence, kiểm tra và xử lý điểm yếu của control. | Người phụ trách dịch vụ IAM được giao ownership kiểm soát MFA. |
-| **Control operator / implementer** | Trực tiếp cấu hình, chạy quy trình, vận hành và sửa các thành phần. | Kỹ sư IAM cấu hình chính sách đăng nhập; nhóm SRE tích hợp tài khoản. |
-| **System / service owner** | Chịu trách nhiệm đối với hệ thống, ứng dụng hoặc dịch vụ cụ thể. | Người phụ trách hệ thống quản trị production phải bảo đảm tài khoản của hệ thống nằm trong phạm vi. |
-| **Asset / data owner** | Xác định nhu cầu bảo vệ, mức độ nhạy cảm, quyền sử dụng tài sản hoặc dữ liệu. | Chủ sở hữu dữ liệu khách hàng yêu cầu bảo vệ tài khoản có thể truy cập dữ liệu nhạy cảm. |
-| **Risk owner** | Chịu trách nhiệm quản lý và quyết định xử lý/chấp nhận rủi ro trong thẩm quyền được giao. | Lãnh đạo có thẩm quyền quyết định có chấp nhận ngoại lệ MFA có thời hạn hay không. |
-| **Control assessor / tester** | Kiểm tra thiết kế và hiệu quả hoạt động của control; đưa ra kết quả cùng giới hạn kiểm chứng. | Nhóm assurance kiểm tra danh sách tài khoản và thử luồng đăng nhập đại diện. |
-| **Evidence custodian / coordinator** | Lưu, bảo vệ, lập chỉ mục và cung cấp hiện vật theo quy định. | Nhóm vận hành lưu báo cáo cấu hình, truy xuất log và đường dẫn kết quả test. |
-| **Internal audit / đánh giá độc lập** | Đánh giá độc lập theo phạm vi và tiêu chí audit; báo cáo phát hiện. | Kiểm toán nội bộ xem xét hồ sơ chính sách, test, ngoại lệ và bằng chứng hoạt động. |
-| **Security governance / GRC** | Xây dựng khung chính sách, quy trình chung, theo dõi rủi ro và tình trạng controls. | Nhóm GRC duy trì danh mục controls và theo dõi phát hiện quá hạn. |
+| **Control owner** | Defines scope, pass criteria, operational responsibilities, evidence, checks, and defect remediation for the control. | The IAM service lead assigned ownership of the MFA control. |
+| **Control operator / implementer** | Directly configures, runs procedures, operates, and fixes components. | IAM engineer configures sign-in policies; SRE team onboards accounts. |
+| **System / service owner** | Accountable for a specific system, application, or service. | The production admin system owner ensures the system's accounts are in scope. |
+| **Asset / data owner** | Determines protection needs, sensitivity level, and access rights for assets or data. | Customer data owner requires protection for accounts accessing sensitive data. |
+| **Risk owner** | Accountable for managing and deciding to treat/accept risk within delegated authority. | Authorized executive decides whether to accept a time-bound MFA exception. |
+| **Control assessor / tester** | Evaluates design and operating effectiveness of the control; reports findings and verification limits. | Assurance team checks account lists and tests representative login flows. |
+| **Evidence custodian / coordinator** | Stores, protects, indexes, and supplies artifacts per policy. | Operations team stores configuration reports, log exports, and test result links. |
+| **Internal audit / independent assessment** | Independently evaluates against audit scope and criteria; reports findings. | Internal audit reviews policy records, tests, exceptions, and operating evidence. |
+| **Security governance / GRC** | Establishes policy frameworks and common processes; tracks risks and control posture. | GRC team maintains the control register and tracks overdue findings. |
 
-Các vai trò có thể trùng nhau tại tổ chức nhỏ, nhưng **quyền và quyết định** vẫn cần phân biệt. Đặc biệt:
+Roles may overlap in smaller organizations, yet **authority and decisions** must still be separated. Specifically:
 
-- **Control owner không tự động có thẩm quyền chấp nhận rủi ro.** Quyền chấp nhận thuộc người hoặc cấp quản trị được ủy quyền theo chính sách. Control owner có thể đề xuất, cung cấp bằng chứng và thực hiện biện pháp giảm thiểu.
-- **Người phát triển control không mặc nhiên là người phê duyệt kết quả đánh giá độc lập.** Với rủi ro cao, nên tách người triển khai và người xác nhận theo nguyên tắc phân tách nhiệm vụ (*segregation of duties*).
-- **CISO/nhóm security không mặc nhiên là owner của mọi control.** Nhiều control do đội sản phẩm, hạ tầng, IAM hoặc vận hành sở hữu vì họ có quyền điều phối và khả năng xử lý trực tiếp.
+- **A control owner does not automatically hold authority to accept risk.** Acceptance authority belongs to an individual or governance body delegated by policy. The control owner may propose options, supply evidence, and execute mitigations.
+- **The person who builds a control is not automatically the approver of its independent assessment.** For high-risk areas, builders and verifiers should be separated under the principle of *segregation of duties*.
+- **The CISO/security team is not automatically the owner of every control.** Many controls are owned by product, infrastructure, IAM, or operations teams because they have direct authority to coordinate and remediate.
 
-### Một control có thể có nhiều người cùng tham gia, nhưng cần rõ trách nhiệm cuối cùng
+### A control may involve multiple contributors, but final accountability must be clear
 
-Một control triển khai xuyên nhiều nhóm có thể có **một owner chịu trách nhiệm giải trình ở cấp control** và nhiều operator hoặc đầu mối chịu trách nhiệm ở từng hệ thống. Nếu không thể có một owner đủ thẩm quyền cho toàn bộ phạm vi, nên **chia control thành các phạm vi con có owner rõ ràng**, đồng thời chỉ định đầu mối điều phối và quan hệ phụ thuộc giữa các phần.
+A control spanning multiple teams can have **one accountable owner at the control level** and multiple operators or local owners per system. If no single owner has sufficient authority over the full scope, **split the control into sub-scopes with explicit owners**, while designating a coordinator and mapping cross-part dependencies.
 
-Ví dụ quy định “MFA cho mọi tài khoản quản trị” có thể tách thành:
+For example, the requirement "MFA for all administrative accounts" can be divided into:
 
-- IAM bảo đảm chính sách MFA ở nhà cung cấp danh tính.
-- Nhóm cloud bảo đảm các tài khoản quản trị cloud nằm trong chính sách và được quản lý ngoại lệ.
-- Nhóm ứng dụng bảo đảm đăng nhập quản trị cục bộ hoặc tài khoản ngoài SSO cũng được kiểm soát.
+- IAM ensures MFA policies at the identity provider.
+- Cloud team ensures cloud admin accounts fall under policy and managed exceptions.
+- Application teams ensure local admin logins or non-SSO accounts are also controlled.
 
-Không nên dùng nhãn “đồng sở hữu” khi điều đó khiến không ai chịu trách nhiệm rõ ràng cho phát hiện ở ranh giới giữa các nhóm.
+Avoid using "co-ownership" labels if they allow boundary findings between teams to fall through the cracks.
 
-## 3. Những trách nhiệm cốt lõi của control owner
+## 3. Core responsibilities of a control owner
 
-### 3.1. Định nghĩa mục tiêu, yêu cầu và ranh giới kiểm soát
+### 3.1. Define control objective, requirements, and boundaries
 
-Control owner cần hiểu **control xử lý rủi ro gì**, tiêu chí nào xác định đạt và hệ thống, môi trường, dữ liệu, vai trò nào thuộc phạm vi. Chẳng hạn, “bật log bảo mật” quá mơ hồ; cần làm rõ sự kiện nào phải ghi, nguồn nào, thời gian lưu, người được truy cập và cách xác minh log không bị mất.
+The control owner must understand **which risk the control addresses**, what criteria define effectiveness, and which systems, environments, data, and roles are in scope. For instance, "enable security logging" is too vague; it is necessary to specify which events are logged, from which sources, retention periods, access permissions, and how log integrity/completeness is verified.
 
-Nếu phạm vi hoặc yêu cầu do một bên khác quyết định, owner phải có cơ chế phối hợp, ghi nhận phê duyệt và chỉ ra những phần chưa được bao phủ.
+If scope or requirements are set by another party, the owner must coordinate, document approval, and highlight any uncovered areas.
 
-### 3.2. Bảo đảm thiết kế và triển khai phù hợp
+### 3.2. Ensure appropriate design and implementation
 
-Owner tổ chức rà soát thiết kế, xác định operator, phối hợp các bên phụ thuộc và đưa ra tiêu chí chấp nhận. Owner có trách nhiệm biết control có **đủ cơ chế để xử lý rủi ro** hay chỉ được triển khai cho có hình thức.
+The owner organizes design reviews, designates operators, coordinates dependencies, and sets acceptance criteria. The owner is responsible for knowing whether the control **actually addresses the risk mechanically** or exists only on paper.
 
-Ví dụ một chính sách rate limiting ở API gateway có thể vô hiệu nếu có đường truy cập đi thẳng vào backend. Owner phải bảo đảm thiết kế phân tích cả luồng có thể bỏ qua control.
+For example, rate limiting at an API gateway can be rendered ineffective if there is a direct network path to the backend. The owner must ensure the design analyzes potential bypass paths.
 
-### 3.3. Bảo đảm control vận hành như dự kiến
+### 3.3. Ensure the control operates as intended
 
-Sau triển khai, control có thể không còn hiệu lực do cập nhật hệ thống, thay đổi quyền, tài khoản mới, cấu hình sai, nhà cung cấp thay đổi tính năng hoặc kiểm soát bị tắt tạm rồi không bật lại. Owner cần xác định:
+After deployment, a control can degrade due to system updates, permission changes, new accounts, misconfigurations, vendor feature changes, or temporary disabling that is never re-enabled. The owner must define:
 
-- Ai vận hành định kỳ hoặc giám sát tự động.
-- Sự kiện nào kích hoạt kiểm tra hoặc điều chỉnh.
-- Dấu hiệu nào cho thấy control lỗi hoặc phạm vi bao phủ bị giảm.
-- Ai được thông báo và trong bao lâu phải phản hồi khi control không hoạt động.
+- Who performs periodic operations or automated monitoring.
+- Which events trigger checks or adjustments.
+- Which signals indicate control failure or coverage shrinkage.
+- Who is notified and within what SLA they must respond when a control fails.
 
-### 3.4. Chịu trách nhiệm về khả năng cung cấp bằng chứng
+### 3.4. Take accountability for evidence availability
 
-Trong security assurance, **một control chỉ được nhận định có hiệu quả khi có bằng chứng phù hợp**. Owner phải bảo đảm có người thu thập, bảo vệ, gắn nhãn và duy trì bằng chứng đúng phiên bản, phạm vi, thời điểm; có thể giao việc lưu trữ cho evidence custodian.
+In security assurance, **a control is only recognized as effective when backed by appropriate evidence**. The owner must ensure someone collects, protects, labels, and maintains evidence accurate to the version, scope, and timeframe; storage tasks may be delegated to an evidence custodian.
 
-Tuyên bố “mọi tài khoản quản trị có MFA” cần được hỗ trợ bằng kiểm tra phạm vi tài khoản, chính sách được áp dụng, các đường đăng nhập, ngoại lệ và kết quả test, chứ không chỉ bằng ảnh chụp trang cấu hình có nút “Enabled”.
+The claim "all admin accounts have MFA" must be backed by checks of account scope, enforced policies, login paths, exceptions, and test results—not merely a screenshot of a settings page showing an "Enabled" toggle.
 
-### 3.5. Xử lý thiếu sót và làm rõ rủi ro còn lại
+### 3.5. Address deficiencies and clarify residual risk
 
-Khi audit hoặc kiểm thử phát hiện control không đạt, owner cần phối hợp xác nhận ảnh hưởng, mở công việc khắc phục, giao người thực hiện, thống nhất hạn và yêu cầu **kiểm tra lại**. Nếu không thể khắc phục theo hạn, owner phải báo cáo và đề xuất biện pháp tạm thời để **risk owner hoặc cấp được ủy quyền** quyết định theo quy trình chấp nhận rủi ro.
+When an audit or test finds a control deficiency, the owner must coordinate impact confirmation, open remediation work, assign implementers, agree on deadlines, and require **re-testing**. If timely remediation is not possible, the owner must report it and propose interim mitigations so the **risk owner or delegated authority** can decide via the risk acceptance process.
 
-### 3.6. Duy trì trách nhiệm qua thay đổi
+### 3.6. Maintain accountability through change
 
-Control owner phải xem xét lại tính phù hợp của control khi có thay đổi quan trọng: phạm vi tài sản, kiến trúc, chính sách, rủi ro, nhà cung cấp, tổ chức nhân sự, công cụ, môi trường triển khai hoặc sự cố. Khi owner nghỉ việc/chuyển nhóm, trách nhiệm phải được **bàn giao chính thức**, không để danh mục ghi một tên không còn có khả năng hành động.
+The control owner must re-evaluate control suitability upon major changes: asset scope, architecture, policy, risk, vendors, staffing, tools, deployment environments, or incidents. When an owner leaves or switches teams, ownership must undergo a **formal handover**, never leaving a register listing a name who can no longer act.
 
-## 4. Xác định quyền hạn tương ứng với trách nhiệm
+## 4. Aligning authority with responsibility
 
-Giao tên owner trên bảng tính chưa đủ. Một người bị quy trách nhiệm cho control nhưng không có quyền xem cấu hình, đặt yêu cầu thay đổi hoặc điều phối operator sẽ khó quản lý hiệu quả.
+Putting an owner's name in a spreadsheet is not enough. Someone held accountable for a control without permission to inspect configurations, request changes, or coordinate operators cannot manage it effectively.
 
-Nhiệm vụ giao cho owner nên đi kèm:
+An owner's mandate should clarify:
 
-| Yếu tố | Câu hỏi cần làm rõ |
+| Factor | Questions to clarify |
 | --- | --- |
-| **Phạm vi và mục tiêu** | Owner chịu trách nhiệm cho control nào, trên các hệ thống nào, với tiêu chí đạt nào? |
-| **Thẩm quyền** | Có quyền yêu cầu triển khai, thay đổi cấu hình, yêu cầu kiểm tra và ưu tiên khắc phục tới mức nào? |
-| **Nguồn lực** | Ai cấp nhân sự, công cụ và ngân sách cần thiết để vận hành control? |
-| **Đầu mối liên quan** | Ai là operator, system owner, risk owner, assessor và bên phê duyệt thay đổi? |
-| **Báo cáo và leo thang** | Báo cáo phát hiện cho ai; quy định thời hạn phản hồi và đường leo thang khi quá hạn? |
-| **Bằng chứng** | Ai tạo, lưu, cấp quyền truy cập và bảo toàn hiện vật? |
-| **Kế nhiệm** | Ai thay owner khi vắng mặt; ai phê duyệt bàn giao? |
+| **Scope and objective** | Which control is the owner accountable for, on which systems, and against what pass criteria? |
+| **Authority** | To what extent can they require implementation, configuration changes, testing, and remediation prioritization? |
+| **Resources** | Who provides the headcount, tools, and budget needed to operate the control? |
+| **Key interfaces** | Who are the operators, system owners, risk owners, assessors, and change approvers? |
+| **Reporting and escalation** | Who receives findings; what are the response SLAs and overdue escalation paths? |
+| **Evidence** | Who generates, stores, grants access to, and preserves artifacts? |
+| **Succession** | Who acts as backup when the owner is absent; who approves handovers? |
 
-**Nguyên tắc thực hành:** ghi cả **vai trò/đơn vị chịu trách nhiệm** và **người được phân công hiện tại**, kèm đầu mối dự phòng. Chỉ ghi tên cá nhân mà không có vai trò tổ chức sẽ dễ mất ownership khi điều chuyển nhân sự; chỉ ghi tên nhóm mà không có người trực tiếp sẽ khó liên hệ và xử lý công việc.
+**Practical rule:** record both the **accountable role/unit** and the **current named individual**, along with a backup contact. Recording only an individual's name without an organizational role loses ownership upon turnover; recording only a team name without a named person makes coordination and follow-up difficult.
 
-### Trách nhiệm theo RACI
+### Responsibility via RACI
 
-RACI mô tả mức tham gia của từng vai trò trong một công việc:
+RACI describes each role's participation in a task:
 
-- **R – Responsible:** người trực tiếp thực hiện.
-- **A – Accountable:** người chịu trách nhiệm cuối cùng cho kết quả và quyết định được giao.
-- **C – Consulted:** người được hỏi ý kiến trước khi quyết định hoặc thực hiện.
-- **I – Informed:** người cần được thông báo.
+- **R – Responsible:** the person who directly performs the work.
+- **A – Accountable:** the person ultimately answerable for the outcome and assigned decision.
+- **C – Consulted:** those asked for input before a decision or action.
+- **I – Informed:** those kept updated on outcomes.
 
-Bảng sau là **một cách phân công minh họa** cho control MFA quản trị. Thực tế cần điều chỉnh theo thẩm quyền trong tổ chức và tránh có nhiều bên cùng mang chữ A ở một hoạt động:
+The table below shows an **illustrative assignment** for the administrative MFA control. In practice, adjust it to organizational authority and avoid assigning multiple A's to a single activity:
 
-| Hoạt động | Control owner | Operator IAM | Risk owner | Assessor độc lập |
+| Activity | Control owner | IAM Operator | Risk owner | Independent assessor |
 | --- | :---: | :---: | :---: | :---: |
-| Chốt phạm vi, tiêu chí đạt của control | **A/R** | C | C | C |
-| Cấu hình, tích hợp và vận hành MFA | **A** | **R** | I | I |
-| Tạo báo cáo cấu hình và danh sách tài khoản | **A** | **R** | I | C |
-| Đánh giá độc lập thiết kế/hoạt động | C | C | I | **A/R** |
-| Theo dõi và tổ chức khắc phục phát hiện | **A** | **R** | I | C |
-| Quyết định chấp nhận ngoại lệ rủi ro | **C** | C | **A/R** | C |
+| Finalize control scope and pass criteria | **A/R** | C | C | C |
+| Configure, integrate, and operate MFA | **A** | **R** | I | I |
+| Generate configuration reports and account lists | **A** | **R** | I | C |
+| Independently assess design/operation | C | C | I | **A/R** |
+| Track and coordinate finding remediation | **A** | **R** | I | C |
+| Decide to accept risk exceptions | **C** | C | **A/R** | C |
 
-Chữ **A** của control owner đối với hoạt động vận hành không làm thay đổi chữ **A** của risk owner đối với quyết định chấp nhận rủi ro. Đây là **hai quyết định khác nhau**. Trong một số tổ chức, quy trình ngoại lệ cần thêm phê duyệt của các cấp lãnh đạo hoặc tuân thủ; khi đó bảng RACI phải phản ánh đúng quyền phê duyệt thực tế.
+The control owner's **A** for operational execution does not alter the risk owner's **A** for risk acceptance decisions. These are **two distinct decisions**. In some organizations, the exception process requires additional executive or compliance sign-off; in that case, the RACI table must reflect actual approval authority.
 
-## 5. Hồ sơ control: owner phải quản lý những thông tin nào?
+## 5. Control records: what information must the owner manage?
 
-Để tránh ownership chỉ nằm trong lời nói, nên có **control register** hoặc hồ sơ kiểm soát tập trung. Tùy quy mô, đây có thể là GRC tool, cơ sở dữ liệu nội bộ hoặc kho cấu hình có kiểm soát phiên bản. Hồ sơ tối thiểu nên trả lời:
+To prevent ownership from existing only verbally, maintain a centralized **control register** or control repository. Depending on scale, this can be a GRC tool, an internal database, or a version-controlled configuration repository. At minimum, the record should answer:
 
-| Thành phần hồ sơ | Mục đích |
+| Record element | Purpose |
 | --- | --- |
-| **Control ID, tên và mô tả** | Định danh ổn định, tránh trùng và giúp các bên cùng hiểu nội dung. |
-| **Mục tiêu, rủi ro và yêu cầu liên kết** | Giải thích vì sao control tồn tại và điều gì phải được chứng minh. |
-| **Phạm vi, ngoại lệ và phụ thuộc** | Xác định hệ thống, môi trường, đối tượng; nhận biết phần nằm ngoài phạm vi. |
-| **Control owner, operator, risk owner, người dự phòng** | Chỉ rõ trách nhiệm và tuyến xử lý. |
-| **Tính chất và phương pháp thực hiện** | Control phòng ngừa/phát hiện/khắc phục; tự động, thủ công hay kết hợp. |
-| **Tiêu chí thiết kế và hiệu quả vận hành** | Khi nào được coi là thiết kế phù hợp; khi nào hoạt động đạt. |
-| **Lịch vận hành, kiểm chứng và thời điểm xem xét lại** | Xác định việc định kỳ và các sự kiện kích hoạt đánh giá lại. |
-| **Nguồn bằng chứng, kết quả và phiên bản** | Liên kết test, cấu hình, log, báo cáo và thời điểm thu thập. |
-| **Phát hiện, hành động khắc phục, quyết định rủi ro** | Theo dõi phần chưa đạt và kết luận có thẩm quyền. |
-| **Ngày hiệu lực/cập nhật, người duyệt** | Bảo đảm hồ sơ còn phù hợp với thực tế. |
+| **Control ID, name, and description** | Stable identifier, avoids duplication, and establishes shared understanding. |
+| **Linked objectives, risks, and requirements** | Explains why the control exists and what must be proven. |
+| **Scope, exclusions, and dependencies** | Identifies systems, environments, subjects; clarifies out-of-scope parts. |
+| **Control owner, operator, risk owner, backup** | Clarifies accountability and execution paths. |
+| **Nature and execution method** | Preventive/detective/corrective; automated, manual, or hybrid. |
+| **Design and operating effectiveness criteria** | When the design is deemed sound; when operations pass. |
+| **Schedule for operation, verification, and review** | Defines periodic tasks and event-driven reassessment triggers. |
+| **Evidence sources, results, and versions** | Links to tests, configs, logs, reports, and collection timestamps. |
+| **Findings, remediation actions, risk decisions** | Tracks deficiencies and authorized conclusions. |
+| **Effective/updated date and approver** | Ensures the record remains aligned with reality. |
 
-Ví dụ mô tả một control bằng YAML **chỉ để minh họa cho bài học**, không phải định dạng bắt buộc của hệ thống học tập:
+The following YAML control description is **for lesson illustration only**, not a mandatory format of the learning platform:
 
 ~~~yaml
 control_id: IAM-PRIV-01
-name: "MFA cho tài khoản quản trị tương tác"
-objective: "Giảm nguy cơ chiếm quyền quản trị từ thông tin đăng nhập bị lộ"
+name: "MFA for interactive administrative accounts"
+objective: "Reduce the risk of administrative takeover from compromised credentials"
 risk_ids: ["RISK-IAM-07"]
 scope:
   environments: ["production"]
@@ -168,218 +168,218 @@ accountability:
   risk_owner_role: "Infrastructure Risk Owner"
   assessor_role: "Security Assurance"
 design_criteria:
-  - "Chính sách áp dụng cho toàn bộ tài khoản quản trị thuộc phạm vi"
-  - "Đường đăng nhập thay thế và tài khoản khẩn cấp có kiểm soát riêng"
+  - "Policy applies to all in-scope administrative accounts"
+  - "Alternative login paths and emergency accounts have separate controls"
 operating_criteria:
-  - "Không có tài khoản quản trị tương tác ngoài phạm vi phê duyệt"
-  - "Sai lệch được phát hiện và đưa vào quy trình khắc phục"
+  - "No interactive administrative accounts exist outside approved scope"
+  - "Drift is detected and routed into the remediation workflow"
 evidence:
-  - "Báo cáo đối chiếu danh sách tài khoản và chính sách MFA"
-  - "Kết quả thử đăng nhập các trường hợp đại diện"
-  - "Danh sách ngoại lệ đã phê duyệt và ngày hết hạn"
+  - "Reconciliation report of account inventory and MFA policy"
+  - "Login test results across representative scenarios"
+  - "Approved exceptions list with expiration dates"
 review:
   periodicity: "Quarterly (illustrative)"
-  triggers: ["Thay đổi nhà cung cấp danh tính", "Tài khoản quản trị mới"]
+  triggers: ["Identity provider change", "New administrative account"]
 status: "Active - subject to evidence review"
 ~~~
 
-Giá trị chu kỳ trong ví dụ chỉ nhằm minh họa. Tần suất phù hợp phải dựa trên mức rủi ro, tốc độ thay đổi và yêu cầu áp dụng; control có tác động lớn có thể cần kiểm tra liên tục hoặc theo mỗi sự kiện tạo tài khoản.
+The cycle frequency in the example is illustrative only. The appropriate cadence must reflect risk level, rate of change, and applicable requirements; high-impact controls may require continuous checking or event-driven checks upon every account creation.
 
-## 6. Owner và bằng chứng: chứng minh thiết kế khác chứng minh hoạt động
+## 6. Owners and evidence: proving design vs. proving operation
 
-Một chương trình security assurance cần phân biệt ít nhất hai câu hỏi:
+A security assurance program must distinguish at least two questions:
 
-**Design effectiveness – hiệu quả thiết kế:** Nếu control được triển khai và vận hành đúng như mô tả, nó có khả năng đáp ứng mục tiêu đối với rủi ro đã xác định không?
+**Design effectiveness:** If the control is implemented and operated as described, is it capable of meeting the objective against the identified risk?
 
-**Operating effectiveness – hiệu quả vận hành:** Control có thực sự được thực hiện đúng, đủ phạm vi và đủ đều đặn trong **khoảng thời gian đang được đánh giá** không?
+**Operating effectiveness:** Is the control actually executed properly, across the full scope, and consistently throughout the **assessment period**?
 
-Ví dụ, chính sách “tài khoản đặc quyền phải dùng MFA” có thể được đánh giá thiết kế tốt; nhưng nếu 5 trong 200 tài khoản không nằm trong nhóm áp chính sách, operating effectiveness đã có vấn đề. Một ảnh chụp cấu hình tại một thời điểm có thể hỗ trợ một phần, nhưng chưa chứng minh hoạt động liên tục qua các tháng.
+For example, a policy stating "privileged accounts must use MFA" might have sound design effectiveness; however, if 5 out of 200 accounts were left out of the policy enforcement group, operating effectiveness has failed. A point-in-time configuration screenshot provides partial support, but does not prove continuous operation over months.
 
-| Cần kiểm chứng | Bằng chứng khả dĩ | Rủi ro khi đọc bằng chứng |
+| What to verify | Possible evidence | Risk when reading evidence |
 | --- | --- | --- |
-| Phạm vi xác định đúng | Asset inventory, danh sách tài khoản, sơ đồ truy cập, yêu cầu nghiệp vụ. | Inventory thiếu endpoint, tài khoản bóng hoặc hệ thống ngoài phạm vi. |
-| Thiết kế control giải quyết rủi ro | Chính sách, sơ đồ kiến trúc, tài liệu thiết kế, threat model, kết quả review. | Tài liệu mô tả dự kiến nhưng khác cấu hình triển khai. |
-| Control được triển khai | Cấu hình thực tế, mã quản lý hạ tầng, kết quả kiểm tra chính sách trên môi trường đích. | Kết quả trên staging không chứng minh trạng thái production. |
-| Control vận hành đúng | Kết quả test, log, quan sát telemetry, bằng chứng thực hiện hoạt động định kỳ. | Bài test không đủ trường hợp hoặc chỉ chạy một lần. |
-| Phát hiện được xử lý | Ticket, thông tin owner, bằng chứng sửa, retest, quyết định ngoại lệ. | Ticket “đã đóng” nhưng chưa có bằng chứng retest. |
-| Control còn phù hợp sau thay đổi | Lịch sử thay đổi, kiểm tra ảnh hưởng, kết quả đánh giá lại. | Báo cáo cũ không còn đại diện cho phiên bản đang chạy. |
+| Scope is accurately defined | Asset inventory, account lists, access diagrams, business requirements. | Inventory misses endpoints, shadow accounts, or out-of-scope systems. |
+| Control design addresses the risk | Policies, architecture diagrams, design docs, threat models, review results. | Documentation describes intended design that differs from live config. |
+| Control is implemented | Live configurations, Infrastructure-as-Code, policy check results on target environment. | Staging results do not prove production state. |
+| Control operates properly | Test results, logs, telemetry observations, records of periodic execution. | Test cases lack edge coverage or ran only once. |
+| Findings are remediated | Tickets, owner info, fix evidence, re-test results, exception decisions. | Tickets marked "closed" without re-test evidence. |
+| Control remains fit after changes | Change history, impact analysis, reassessment results. | Outdated reports no longer represent the running version. |
 
-### Một gói evidence được quản trị tốt nên có
+### A well-governed evidence package should include
 
-- **Liên kết đến claim/control ID** và tiêu chí kiểm tra cụ thể.
-- **Nguồn gốc**: hệ thống, công cụ, người thực hiện hoặc đơn vị cung cấp bằng chứng.
-- **Phạm vi**: tài sản, tài khoản, endpoint, môi trường, tenant hoặc đơn vị được xét.
-- **Thời điểm và kỳ đánh giá**, bản phát hành/cấu hình tương ứng khi có.
-- **Phương pháp và kết quả**: dữ liệu gốc hoặc bản báo cáo có thể tái hiện, bao gồm cả trường hợp không đạt.
-- **Kiểm soát truy cập và lưu trữ**: tránh làm lộ thông tin nhạy cảm trong log, ảnh cấu hình hoặc báo cáo.
-- **Giới hạn và phát hiện**: các mẫu chưa kiểm tra, giả định, kết quả chưa chắc chắn.
+- **Linkage to claim/control ID** and specific evaluation criteria.
+- **Provenance:** system, tool, executor, or unit supplying the evidence.
+- **Scope:** assets, accounts, endpoints, environments, tenants, or units examined.
+- **Timestamp and assessment period**, along with corresponding release/configuration version where applicable.
+- **Methodology and results:** raw data or reproducible reports, including failing cases.
+- **Access and retention controls:** avoiding exposure of sensitive info in logs, config snapshots, or reports.
+- **Limitations and findings:** untested samples, assumptions, and inconclusive results.
 
-Owner có trách nhiệm bảo đảm evidence tồn tại và có thể truy xuất, chứ không được thay thế evidence bằng việc tự ký xác nhận “control hoạt động tốt”. Tuyên bố tự đánh giá (*self-attestation*) có thể là một đầu vào, nhưng độ tin cậy của kết luận cần phù hợp với mức rủi ro và mức độc lập của hoạt động kiểm chứng.
+The owner is accountable for ensuring evidence exists and is retrievable, rather than substituting evidence with a self-signed statement that "the control works well." Self-attestation can be one input, but the confidence of the conclusion must match the risk level and the independence of verification.
 
-## 7. Vòng đời sở hữu control trong phát triển và vận hành
+## 7. Control ownership lifecycle across development and operations
 
-Ownership phải được duy trì từ lúc xác định nhu cầu cho đến khi control được thay thế hoặc loại bỏ.
+Ownership must be maintained from the moment a need is identified until the control is replaced or retired.
 
 ~~~mermaid
 flowchart TD
-    R["Rủi ro / mục tiêu bảo mật"] --> S["Xác định control, phạm vi, owner"]
-    S --> D["Chốt tiêu chí thiết kế, quyền hạn, operator"]
-    D --> I["Triển khai và vận hành"]
-    I --> E["Thu thập evidence, kiểm chứng định kỳ"]
-    E --> G{"Đạt tiêu chí?"}
-    G -- "Chưa" --> F["Ghi phát hiện, khắc phục hoặc trình rủi ro"]
-    F --> T["Kiểm tra lại và cập nhật kết luận"]
+    R["Risk / security objective"] --> S["Define control, scope, owner"]
+    S --> D["Finalize design criteria, authority, operators"]
+    D --> I["Implement and operate"]
+    I --> E["Collect evidence, verify periodically"]
+    E --> G{"Meets criteria?"}
+    G -- "Not yet" --> F["Log finding, remediate, or escalate risk"]
+    F --> T["Re-verify and update conclusion"]
     T --> E
-    G -- "Đạt" --> M["Theo dõi thay đổi và đánh giá lại"]
+    G -- "Yes" --> M["Monitor changes and reassess"]
     M --> E
-    M --> X{"Control còn cần thiết?"}
-    X -- "Có, nhưng đổi phạm vi/owner" --> S
-    X -- "Không" --> Z["Phê duyệt thay thế / ngừng control, cập nhật hồ sơ"]
+    M --> X{"Control still needed?"}
+    X -- "Yes, scope/owner changed" --> S
+    X -- "No" --> Z["Approve replacement / retirement, update register"]
 ~~~
 
-### Bước 1: khởi tạo và phân công
+### Step 1: initiation and assignment
 
-Từ yêu cầu bảo mật hoặc kết quả phân tích rủi ro, tổ chức lựa chọn control, xác định tiêu chí thành công, chỉ định owner có khả năng phối hợp các bên cần thiết, đặt owner dự phòng và ghi vào register. Cần làm rõ control thuộc phạm vi toàn tổ chức hay thuộc một sản phẩm để phân quyền nhất quán.
+From security requirements or risk analysis results, the organization selects a control, defines success criteria, assigns an owner capable of coordinating necessary parties, designates a backup owner, and logs it in the register. Clarify whether the control is enterprise-wide or product-specific for consistent delegation.
 
-### Bước 2: triển khai và xác nhận ban đầu
+### Step 2: implementation and initial validation
 
-Owner phối hợp với operator, system owner và các bên chuyên môn để thiết kế/triển khai. Trước khi tuyên bố control có hiệu lực, phải có kết quả đánh giá thiết kế và các phép kiểm tra hoạt động phù hợp.
+The owner coordinates with operators, system owners, and specialists on design/implementation. Before declaring a control effective, there must be design review results and appropriate operational verification checks.
 
-### Bước 3: vận hành và tái chứng minh
+### Step 3: operation and re-validation
 
-Owner theo dõi các chỉ số, xem bằng chứng định kỳ hoặc theo sự kiện, nhận phát hiện, báo cáo tình trạng và điều phối sửa. Một control tự động vẫn cần owner quản trị: tự động hóa có thể lỗi, phạm vi có thể thay đổi và cách diễn giải evidence có thể sai.
+The owner tracks metrics, reviews periodic or event-driven evidence, receives findings, reports status, and coordinates fixes. Even an automated control needs an owner to govern it: automation can fail, scope can shift, and evidence interpretation can be flawed.
 
-### Bước 4: thay đổi, bàn giao hoặc kết thúc
+### Step 4: change, handover, or retirement
 
-Khi chuyển ownership, cần bàn giao **danh sách control, rủi ro liên kết, phạm vi hiện tại, lịch kiểm tra, nguồn evidence, quyền truy cập, vấn đề tồn đọng, ngoại lệ có hạn, người liên hệ và những mốc sắp đến**. Owner mới xác nhận đã nhận và có đủ quyền/năng lực; hồ sơ cập nhật ngày hiệu lực.
+When transferring ownership, hand over the **control list, linked risks, current scope, check schedule, evidence sources, access rights, open issues, time-bound exceptions, contacts, and upcoming milestones**. The new owner confirms receipt and sufficient authority/capability; the register is updated with the effective date.
 
-Nếu control được thay thế bằng cách khác, phải xác định control mới đáp ứng cùng yêu cầu trong phạm vi nào, kiểm chứng bằng chứng trước khi loại bỏ control cũ, và được phê duyệt theo quy trình thay đổi/rủi ro. Không ngừng một control chỉ vì “không còn ai sử dụng công cụ”.
+If a control is replaced by another method, establish which requirements the new control covers and within what scope, verify evidence before retiring the old control, and obtain approval through the change/risk workflow. Never retire a control simply because "no one uses that tool anymore."
 
-## 8. Tình huống thực hành: kiểm soát cấu hình lưu trữ cloud
+## 8. Practical scenario: cloud storage configuration control
 
-Giả sử một doanh nghiệp vận hành hệ thống lưu trữ đối tượng trên cloud, chứa hồ sơ khách hàng. Rủi ro đáng kể là một bucket bị cấu hình cho phép truy cập công khai ngoài ý muốn.
+Suppose an organization operates cloud object storage holding customer records. A significant risk is a bucket inadvertently configured to allow public access.
 
-### 8.1. Bắt đầu từ mục tiêu và rủi ro
+### 8.1. Start from objective and risk
 
-**Mục tiêu:** ngăn người không được phép đọc dữ liệu trong các bucket chứa thông tin nhạy cảm.
+**Objective:** prevent unauthorized parties from reading data in buckets containing sensitive information.
 
-**Control đề xuất:** chặn truy cập công khai mặc định ở cấp tổ chức/tài khoản khi nền tảng hỗ trợ, áp dụng chính sách quyền truy cập tối thiểu; dùng kiểm tra cấu hình tự động và cảnh báo với ngoại lệ được kiểm soát.
+**Proposed control:** block public access by default at the organization/account level where supported by the platform, enforce least-privilege access policies, and use automated configuration checks and alerts with controlled exceptions.
 
-**Claim cần được chứng minh:** tất cả bucket thuộc phạm vi chứa dữ liệu nhạy cảm đều được bảo vệ bởi chính sách không công khai; các thay đổi trái chính sách được ngăn chặn hoặc phát hiện và xử lý trong thời hạn đã xác định.
+**Claim to prove:** all in-scope buckets containing sensitive data are protected by non-public policies; out-of-policy changes are prevented or detected and remediated within the defined SLA.
 
-### 8.2. Giao ownership theo khả năng thực thi
+### 8.2. Assign ownership based on execution capability
 
-| Vai trò | Phân công minh họa |
+| Role | Illustrative assignment |
 | --- | --- |
-| Control owner | Người phụ trách nền tảng cloud; chịu trách nhiệm tiêu chí, phạm vi các tài khoản và bằng chứng hoạt động. |
-| Control operator | Nhóm cloud platform; triển khai chính sách ở cấp account/organization và hệ thống phát hiện drift. |
-| System/data owner | Các nhóm sản phẩm; gắn nhãn dữ liệu và thông báo bucket/tài khoản mới thuộc phạm vi. |
-| Risk owner | Người có thẩm quyền quản lý rủi ro lộ dữ liệu; quyết định xử lý hoặc chấp nhận ngoại lệ theo chính sách. |
-| Assessor | Nhóm security assurance hoặc người đánh giá độc lập tương ứng với mức rủi ro. |
+| Control owner | Cloud platform lead; accountable for criteria, account scope, and operating evidence. |
+| Control operator | Cloud platform team; deploys account/organization-level policies and drift detection. |
+| System/data owner | Product teams; classify data and register new in-scope buckets/accounts. |
+| Risk owner | Authority accountable for data exposure risk; decides treatment or exception acceptance per policy. |
+| Assessor | Security assurance team or independent assessor commensurate with risk level. |
 
-Để tránh vùng trách nhiệm không rõ, control owner cần cơ chế đối chiếu **inventory tài khoản/bucket** với phạm vi đánh giá. Nếu một đơn vị sản phẩm tự mở tài khoản cloud không đăng ký, việc kiểm tra chỉ trên các tài khoản đã biết sẽ cho kết quả “đạt” giả tạo.
+To avoid blind spots, the control owner needs a mechanism to reconcile the **account/bucket inventory** against assessment scope. If a product unit spins up an unregistered cloud account, scanning only known accounts produces a false "pass."
 
-### 8.3. Bằng chứng phải hỗ trợ claim
+### 8.3. Evidence must support the claim
 
-Ví dụ một bộ bằng chứng:
+Example evidence set:
 
-1. **Thiết kế:** chính sách về dữ liệu nhạy cảm, phạm vi tài khoản cloud, cơ chế chặn truy cập công khai và quy tắc cho phép ngoại lệ.
-2. **Triển khai:** cấu hình chính sách thực tế trên những tài khoản nằm trong inventory; kiểm tra khả năng áp chính sách tới tài khoản mới.
-3. **Hoạt động:** kết quả quét cấu hình theo kỳ, cảnh báo drift và thử nghiệm có kiểm soát để xác nhận thay đổi công khai bị chặn hoặc phát hiện.
-4. **Quy trình:** ticket xử lý sai lệch, thời gian từ phát hiện đến sửa, người chịu trách nhiệm và kết quả retest.
-5. **Giới hạn:** các tài khoản chưa được kiểm tra, khả năng cấu hình khác biệt theo dịch vụ/vùng và trường hợp ngoại lệ được phê duyệt.
+1. **Design:** sensitive data policy, cloud account scope, public access block mechanism, and exception rules.
+2. **Implementation:** live policy configurations across inventoried accounts; verification that policies apply to newly created accounts.
+3. **Operation:** periodic configuration scan results, drift alerts, and controlled tests confirming public exposure changes are blocked or alerted.
+4. **Process:** drift remediation tickets, time from detection to fix, accountable owners, and re-test results.
+5. **Limitations:** unchecked accounts, configuration variations across services/regions, and approved exceptions.
 
-### 8.4. Phát hiện thiếu sót và quyền quyết định
+### 8.4. Deficiencies and decision authority
 
-Đánh giá phát hiện một bucket của dự án cũ có quyền đọc công khai trong 6 giờ. Control owner phải phối hợp khoanh vùng dữ liệu và xác minh tác động, kích hoạt quy trình sự cố nếu tiêu chí yêu cầu, hạn chế truy cập, phân công sửa chính sách, kiểm tra các bucket tương tự và thu evidence cho hành động đã làm.
+An assessment uncovers a legacy project bucket with public read access open for 6 hours. The control owner must coordinate data scoping and impact verification, trigger the incident response process if criteria require it, restrict access, assign policy remediation, check similar buckets, and collect evidence of actions taken.
 
-Nếu một dịch vụ cũ thực sự cần công khai tạm thời, control owner không thể một mình đánh dấu “ngoại lệ hợp lệ”. Cần hồ sơ **lý do kinh doanh, phạm vi, rủi ro, biện pháp thay thế, người có thẩm quyền phê duyệt, thời hạn hết hiệu lực và lịch đánh giá lại**. Kết luận assurance phải ghi nhận rõ ngoại lệ và rủi ro còn lại.
+If a legacy service genuinely requires temporary public access, the control owner cannot unilaterally mark it a "valid exception." A record is needed covering **business rationale, scope, risk, compensating controls, authorized approver, expiration date, and reassessment schedule**. Assurance conclusions must explicitly document the exception and residual risk.
 
-### 8.5. Vì sao chủ sở hữu là điều kiện của assurance liên tục?
+### 8.5. Why is an owner required for continuous assurance?
 
-Khi tài khoản cloud mới được tạo, ai là người cập nhật inventory, áp chính sách và đưa vào kiểm tra? Khi scanner trả lỗi, ai xử lý? Khi phát hiện trở lại, ai liên hệ và ai quyết định ưu tiên? Control owner chịu trách nhiệm **đảm bảo có câu trả lời và cơ chế hành động** cho các câu hỏi đó qua nhiều lần thay đổi.
+When a new cloud account is created, who updates the inventory, applies policies, and brings it under scanning? When a scanner flags an error, who resolves it? When a finding recurs, who escalates and prioritizes? The control owner is accountable for **ensuring answers and action mechanisms exist** for these questions across continuous change.
 
-## 9. Những tình huống ownership dễ bị bỏ sót
+## 9. Common ownership blind spots
 
-### 9.1. Control phụ thuộc nhà cung cấp hoặc mô hình shared responsibility
+### 9.1. Vendor-dependent controls or shared responsibility models
 
-Khi dùng cloud/SaaS, có control do nhà cung cấp triển khai, có control do khách hàng cấu hình, và có control cả hai bên tham gia. Không thể tự ghi “vendor là owner” rồi xem trách nhiệm của tổ chức đã kết thúc.
+When using cloud/SaaS, some controls are implemented by the vendor, some are configured by the customer, and some involve both. You cannot simply write "vendor is owner" and consider the organization's responsibility finished.
 
-Tổ chức cần chỉ định **đầu mối nội bộ chịu trách nhiệm giám sát phần control do nhà cung cấp thực hiện**: đánh giá phạm vi trách nhiệm, hợp đồng/cam kết, bằng chứng kiểm tra phù hợp, phát hiện và kế hoạch ứng phó nếu phía nhà cung cấp không đạt. Chủ sở hữu thực thi control phía nhà cung cấp và người chịu trách nhiệm kiểm soát rủi ro phía khách hàng có thể khác nhau.
+The organization must designate an **internal focal point accountable for overseeing vendor-operated controls**: evaluating responsibility boundaries, contracts/SLAs, relevant assurance reports, findings, and contingency plans if the vendor falls short. The party executing the control on the vendor side and the party accountable for controlling risk on the customer side may differ.
 
-Ví dụ nhà cung cấp vận hành an ninh vật lý trung tâm dữ liệu, nhưng tổ chức dùng dịch vụ vẫn có người chịu trách nhiệm đánh giá mức phù hợp của bằng chứng/cam kết nhà cung cấp với rủi ro cần quản lý.
+For example, a provider operates physical data center security, yet the customer organization still needs someone accountable for evaluating how well the vendor's evidence and commitments fit the risk being managed.
 
-### 9.2. Control dùng chung ở nhiều sản phẩm
+### 9.2. Shared controls across multiple products
 
-Một dịch vụ IAM cung cấp xác thực cho nhiều ứng dụng. Owner IAM quản lý thiết kế và vận hành control tập trung; các owner ứng dụng vẫn chịu trách nhiệm tích hợp đúng, không tạo đường bypass và đưa tài khoản/hệ thống vào phạm vi. Hãy lập **bản đồ phụ thuộc** giữa control chung và các kiểm tra tích hợp theo từng sản phẩm.
+A central IAM service provides authentication for multiple applications. The IAM owner manages the design and operation of the central control; application owners remain accountable for proper integration, avoiding bypass paths, and bringing accounts/systems into scope. Maintain a **dependency map** linking shared controls to per-product integration checks.
 
-### 9.3. Control thủ công
+### 9.3. Manual controls
 
-Review quyền truy cập mỗi quý là control thủ công: owner phải bảo đảm nhận đúng danh sách tài khoản, người review hiểu phạm vi, có thời hạn phản hồi và lưu bằng chứng xác nhận/thu hồi quyền. Một email “nhờ mọi người kiểm tra quyền” không đủ chứng minh cuộc review đã hoàn thành.
+Quarterly access reviews are manual controls: the owner must ensure accurate account lists are generated, reviewers understand the scope, response deadlines are enforced, and confirmation/revocation evidence is saved. An email saying "please everyone review your permissions" does not prove the review was completed.
 
-### 9.4. Control tự động
+### 9.4. Automated controls
 
-Các chính sách dưới dạng mã, scanner và CI/CD gate có thể giảm công sức, nhưng owner vẫn cần kiểm tra **độ bao phủ, chất lượng luật, đường bypass, lỗi công cụ và cách xử lý kết quả**. “Pipeline màu xanh” không có nghĩa tất cả rủi ro được kiểm soát.
+Policy-as-code, scanners, and CI/CD gates reduce effort, yet the owner still needs to verify **coverage, rule quality, bypass paths, tool failures, and result handling**. A "green pipeline" does not guarantee all risks are controlled.
 
-### 9.5. Thay đổi cơ cấu hoặc owner rời tổ chức
+### 9.5. Restructuring or owner departure
 
-Nếu owner bị chuyển nhóm, tên người mới phải được chỉ định trước khi quyền truy cập và tri thức vận hành biến mất. Những issue đang mở, ngoại lệ sắp hết hạn và các nguồn evidence phải nằm trong biên bản bàn giao. Chương trình governance nên phát hiện control bị thiếu owner hoặc owner không còn hoạt động.
+If an owner transfers teams, a successor must be named before access rights and operational knowledge disappear. Open issues, expiring exceptions, and evidence sources must be documented in handover notes. Governance programs should detect ownerless controls or inactive owners.
 
-## 10. Theo dõi chất lượng ownership bằng những chỉ số nào?
+## 10. Metrics for tracking ownership quality
 
-Các chỉ số hỗ trợ quản trị, nhưng không thể thay thế kết luận bảo mật có bằng chứng. Ví dụ:
+Metrics support governance, but cannot replace evidence-backed security conclusions. Examples:
 
-| Chỉ số | Cách sử dụng | Giới hạn cần lưu ý |
+| Metric | Usage | Limitations to keep in mind |
 | --- | --- | --- |
-| **Tỷ lệ control có owner, backup và phạm vi được phê duyệt** | Phát hiện control “mồ côi” hoặc mô tả trách nhiệm không đủ rõ. | Có tên trong register chưa bảo đảm owner thực sự có thẩm quyền. |
-| **Tỷ lệ control có evidence còn hiệu lực theo kỳ đánh giá** | Phát hiện chậm thu thập bằng chứng hoặc kiểm thử chưa chạy. | Nhiều evidence không đồng nghĩa evidence đúng và mạnh. |
-| **Tỷ lệ kết quả test đạt theo nhóm rủi ro** | Theo dõi chất lượng hoạt động và mức độ nghiêm trọng của thất bại. | Cần xem phương pháp, phạm vi và rủi ro của test. |
-| **Số phát hiện quá hạn, tuổi tồn đọng, số lần mở lại** | Kiểm tra khả năng khắc phục và hiệu quả xử lý tận gốc. | Đóng ticket không bảo đảm đã retest. |
-| **Ngoại lệ hết hạn hoặc thiếu phê duyệt** | Kiểm tra kỷ luật quản lý rủi ro và khả năng phát hiện ngoại lệ bị bỏ quên. | Ngoại lệ được phê duyệt vẫn còn rủi ro, không phải pass control. |
-| **Số thay đổi đáng kể chưa đánh giá tác động control** | Phát hiện khoảng trống khi ứng dụng/hạ tầng thay đổi nhanh. | Chỉ số phụ thuộc khả năng thu thập và phân loại thay đổi. |
+| **Percentage of controls with approved owner, backup, and scope** | Detects "orphan" controls or vague responsibility descriptions. | Having a name in the register does not guarantee the owner has real authority. |
+| **Percentage of controls with current evidence per cycle** | Detects delayed evidence collection or unexecuted checks. | High volume of evidence does not mean the evidence is accurate or strong. |
+| **Test pass rate by risk group** | Tracks operating quality and failure severity. | Must examine test methodology, scope, and underlying risk. |
+| **Overdue findings, backlog age, reopen count** | Checks remediation capability and root-cause effectiveness. | Closing a ticket does not guarantee it was re-tested. |
+| **Expired or unapproved exceptions** | Checks risk management discipline and detects forgotten exceptions. | Approved exceptions still carry residual risk; they are not passing controls. |
+| **Significant changes lacking control impact assessment** | Detects gaps when applications or infrastructure change rapidly. | Metric depends on the ability to capture and classify changes. |
 
-Một dashboard tốt nên cho phép đi từ chỉ số tổng quan xuống **control ID, owner, phạm vi, rủi ro, evidence, phát hiện và quyết định**. Báo cáo “100% controls assigned” là điểm khởi đầu quản trị, không phải kết luận hệ thống đạt 100% yêu cầu bảo mật.
+A good dashboard should allow drilling down from summary metrics to **control ID, owner, scope, risk, evidence, findings, and decisions**. Reporting "100% controls assigned" is a governance starting point, not a conclusion that the system meets 100% of security requirements.
 
-### Mẫu đánh giá định kỳ dành cho control owner
+### Periodic review template for control owners
 
-Khi thực hiện kiểm tra theo kỳ hoặc trước kỳ audit, owner có thể sử dụng chuỗi câu hỏi:
+During periodic reviews or pre-audit prep, owners can use this checklist:
 
-1. **Mục tiêu và phạm vi còn đúng không?** Có tài sản, API, tài khoản, tenant, đối tác hay môi trường mới không?
-2. **Thiết kế còn phù hợp với rủi ro không?** Có threat mới hoặc phụ thuộc đã đổi?
-3. **Operator và owner có đủ quyền, nguồn lực, người dự phòng không?**
-4. **Control có thực sự hoạt động?** Có test, telemetry hoặc mẫu giao dịch phù hợp với khoảng thời gian đánh giá?
-5. **Bằng chứng có gắn đúng phiên bản/phạm vi, có truy xuất và bảo toàn được không?**
-6. **Các phát hiện, ngoại lệ, thay đổi và sự cố đang ở trạng thái nào?** Ai giải quyết, khi nào và đã retest chưa?
-7. **Có cần báo cáo/escalate hoặc yêu cầu risk owner ra quyết định không?**
-8. **Đã cập nhật register và lịch đánh giá lại chưa?**
+1. **Are the objective and scope still accurate?** Are there new assets, APIs, accounts, tenants, partners, or environments?
+2. **Is the design still fit for the risk?** Have threats or dependencies changed?
+3. **Do operators and owners have sufficient authority, resources, and backups?**
+4. **Is the control actually operating?** Are tests, telemetry, or transaction samples available for the assessment period?
+5. **Is evidence tied to the right version/scope, retrievable, and preserved?**
+6. **What is the status of findings, exceptions, changes, and incidents?** Who is resolving them, by when, and have they been re-tested?
+7. **Is reporting, escalation, or a risk owner decision needed?**
+8. **Have the register and reassessment schedule been updated?**
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Đã mua giải pháp, nhà cung cấp chịu trách nhiệm toàn bộ.” | Phải xác định rõ phần trách nhiệm của nhà cung cấp và tổ chức; cần owner nội bộ quản trị rủi ro/phụ thuộc. |
-| “Ai viết script thì là owner của control.” | Người viết script có thể là operator; ownership cần được chỉ định theo thẩm quyền, phạm vi và trách nhiệm giải trình. |
-| “Nhóm an ninh chịu trách nhiệm tất cả controls.” | Control thường thuộc các đội có quyền vận hành và quản lý tác động; security có vai trò xây dựng tiêu chí, tư vấn và đánh giá. |
-| “Giao hai owner cho chắc.” | Nếu không rõ ai có quyết định cuối cùng, phát hiện dễ bị đùn đẩy; nên phân tách phạm vi hoặc chỉ định một accountable owner và các đầu mối thực hiện. |
-| “Owner ký attestation là đủ bằng chứng.” | Attestation cần được hỗ trợ bởi dữ liệu kiểm tra phù hợp với rủi ro; có thể cần đánh giá độc lập. |
-| “Có issue thì owner được tự chấp nhận rủi ro.” | Quyết định chấp nhận rủi ro thuộc cấp có thẩm quyền; owner tổ chức xử lý và cung cấp cơ sở quyết định. |
-| “Đóng phát hiện nghĩa là control đạt.” | Cần xác minh biện pháp sửa có hiệu quả, xem xét phạm vi khác và lưu bằng chứng retest. |
-| “Control tự động không cần owner.” | Cần người bảo đảm cấu hình, độ bao phủ, cảnh báo, sự cố và bằng chứng vẫn đáng tin theo thay đổi. |
+| "We bought a solution, so the vendor is fully responsible." | Vendor and customer responsibilities must be clearly delineated; an internal owner is needed to govern dependency risk. |
+| "Whoever wrote the script is the control owner." | The script author may be an operator; ownership must be assigned based on authority, scope, and accountability. |
+| "The security team owns all controls." | Controls generally belong to teams with operational authority and impact management; security sets criteria, advises, and assesses. |
+| "Assigning two owners is safer." | Without clarity on who makes the final call, findings get bounced around; split scope cleanly or assign one accountable owner and supporting implementers. |
+| "Owner attestation is sufficient evidence." | Attestation must be backed by verification data commensurate with risk; independent assessment may be required. |
+| "If there's an issue, the owner can accept the risk themselves." | Risk acceptance belongs to authorized decision makers; the owner organizes remediation and supplies decision inputs. |
+| "Closing a finding means the control passes." | Must verify the fix is effective, check similar scope, and retain re-test evidence. |
+| "Automated controls don't need owners." | Someone must ensure configuration, coverage, alerting, failure handling, and evidence remain reliable through change. |
 
-## 12. Bài tập áp dụng
+## 12. Applied exercises
 
-**Tình huống A — Không rõ ai có trách nhiệm:** nhóm security đặt yêu cầu mọi secret production phải được xoay vòng đúng hạn; DevOps tạo job tự động, nhóm ứng dụng sở hữu secret, nhưng khi job thất bại không ai xử lý.
+**Scenario A — Unclear accountability:** the security team requires all production secrets to be rotated on schedule; DevOps created an automated job, and application teams own the secrets, yet when the job fails, nobody handles it.
 
-**Gợi ý:** xác định control owner có quyền điều phối quy trình xoay vòng, operator chạy job, system owner kiểm tra ứng dụng dùng secret mới và risk owner xử lý ngoại lệ. Bổ sung cảnh báo, đầu mối xử lý và evidence xác nhận secret đã được thay đổi an toàn.
+**Guidance:** designate a control owner authorized to coordinate the rotation process, operators running the job, system owners verifying apps consume new secrets, and a risk owner handling exceptions. Add alerting, response contacts, and evidence confirming secrets were safely rotated.
 
-**Tình huống B — Kết quả audit thiếu bằng chứng:** control owner cung cấp chính sách backup và ảnh cấu hình chạy backup hằng ngày, nhưng không có bằng chứng restore.
+**Scenario B — Audit finds missing evidence:** the control owner provides a backup policy and screenshots of daily backup job configs, but no restore evidence.
 
-**Gợi ý:** tài liệu hỗ trợ một phần về thiết kế và cấu hình; chưa đủ cho claim “khôi phục được dữ liệu trong giới hạn yêu cầu”. Cần diễn tập restore, đo thời gian, điểm phục hồi, khả năng sử dụng và tính toàn vẹn dữ liệu; gắn kết quả với kịch bản RTO/RPO liên quan.
+**Guidance:** the documents partially support design and configuration; they are insufficient for the claim "data can be recovered within required limits." Run restore drills, measure duration, recovery point, usability, and data integrity; tie results to relevant RTO/RPO scenarios.
 
-**Tình huống C — Owner chuyển công tác:** owner IAM rời công ty trong khi có hai ngoại lệ MFA sắp hết hạn và đợt rà soát quyền tháng tới chưa có người phụ trách.
+**Scenario C — Owner transitions roles:** the IAM owner leaves the company while two MFA exceptions are nearing expiration and next month's access review has no one assigned.
 
-**Gợi ý:** chỉ định owner và người dự phòng mới có thẩm quyền; bàn giao register, quyền truy cập, bằng chứng và việc tồn đọng; xác nhận người nhận; cập nhật lịch kiểm tra và tuyến phê duyệt ngoại lệ. Không được để control “tự vận hành” mà không có người theo dõi.
+**Guidance:** appoint a new authorized owner and backup; hand over the register, access rights, evidence, and backlog items; confirm acceptance; update check schedules and exception approval chains. Never leave a control "running on autopilot" without oversight.
 
-## Kết luận
+## Conclusion
 
-**Chủ sở hữu kiểm soát** giúp biến một security control từ “có chính sách/công cụ” thành một cam kết bảo mật **có người chịu trách nhiệm giải trình, có tiêu chí, có bằng chứng và có cơ chế xử lý khi không đạt**. Trong chương trình security assurance, owner kết nối việc quản trị rủi ro, yêu cầu, thiết kế, vận hành, kiểm thử, audit, khắc phục và đánh giá lại. Phân biệt rõ control owner, operator, assessor và risk owner; giao thẩm quyền tương xứng; lưu hồ sơ và evidence có thể truy xuất; duy trì ownership khi thay đổi nhân sự và hệ thống là các điều kiện để kết luận bảo mật có cơ sở và còn đáng tin theo thời gian.
+A **control owner** turns a security control from "having a policy or tool" into a security commitment **with an accountable owner, clear criteria, verifiable evidence, and a remediation workflow when deficiencies occur**. Within a security assurance program, the owner connects risk governance, requirements, design, operations, testing, audits, remediation, and reassessment. Clearly distinguishing control owner, operator, assessor, and risk owner; granting commensurate authority; keeping traceable records and evidence; and maintaining ownership through personnel and system changes are essential conditions for security conclusions to remain well-founded and trustworthy over time.

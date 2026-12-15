@@ -1,26 +1,26 @@
-# Policy conflict (bổ sung 2): Xử lý xung đột chính sách phân quyền
+# Policy conflict (supplement 2): Handling authorization policy conflicts
 
-Trong hệ thống phân quyền thực tế, một yêu cầu có thể đồng thời chịu nhiều chính sách: vai trò RBAC cấp quyền thao tác, quy tắc ABAC hạn chế theo thuộc tính, ACL áp dụng cho từng đối tượng, chính sách quản trị của tenant và những ràng buộc an ninh toàn hệ thống. **Policy conflict** xuất hiện khi các quy tắc cùng áp dụng nhưng đưa ra những kết quả hoặc yêu cầu thực thi không tương thích.
+In real-world authorization systems, a single request may simultaneously fall under multiple policies: RBAC roles granting operation rights, ABAC rules restricting by attributes, per-object ACLs, tenant governance policies, and platform-wide security constraints. **Policy conflict** arises when applicable rules yield incompatible outcomes or enforcement requirements.
 
-Ví dụ, người dùng có vai trò `project_editor` nên được sửa tài liệu của dự án; tuy nhiên tài liệu lại được phân loại `confidential` và chính sách bảo mật cấm người chưa có mức xác minh phù hợp chỉnh sửa. Nếu hệ thống chỉ lấy quy tắc cho phép đầu tiên, thao tác sẽ được thực hiện sai. Nếu luôn chọn một quy tắc bất kỳ theo thứ tự dữ liệu trả về, kết quả có thể thay đổi sau một lần deploy.
+For example, a user holding the `project_editor` role should be allowed to edit project documents; however, the document is classified `confidential`, and a security policy forbids edits by users lacking sufficient verification levels. If the system simply takes the first permitting rule, the operation executes erroneously. If it arbitrarily picks whichever rule returns first from storage, behavior can silently change after a deployment.
 
-Bài **Policy conflict (bổ sung 2)** thuộc chương **Policy management** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Phạm vi kiến thức liên kết việc xác định quyết định theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, sự khác nhau giữa xác thực và phân quyền, RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi tại server, quản lý chính sách, audit và kiểm thử lỗ hổng truy cập.
+This **Policy conflict (supplement 2)** lesson belongs to the **Policy management** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its scope links decision evaluation across **subject – action – resource – context**, differences between authentication and authorization, RBAC, ABAC, object/tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-**Nguyên tắc trung tâm:** xung đột phải được giải quyết bằng **quy tắc kết hợp được thiết kế trước, rõ ràng, có thể kiểm thử và kiểm toán**; không phụ thuộc vào thứ tự ngẫu nhiên, vị trí dòng code, tên role hay dữ liệu client tự khai.
+**Core principle:** conflicts must be resolved via a **pre-designed, explicit, testable, and auditable combining rule**—never by accidental ordering, code line placement, role names, or client-declared inputs.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt xung đột `Permit/Deny` thực sự với `NotApplicable`, `Indeterminate` và mâu thuẫn về nghĩa vụ đi kèm quyết định.
-2. Thiết kế thứ tự ưu tiên và thuật toán kết hợp policy phù hợp ranh giới tenant, role, ACL và ABAC.
-3. Thực hiện kiểm tra quyền ở server với dữ liệu tin cậy, kết quả mặc định từ chối và bản ghi giải trình có thể kiểm toán.
-4. Phát hiện xung đột trước lúc phát hành policy, xử lý thay đổi phiên bản và tránh quyết định dựa trên cache cũ.
-5. Viết ma trận kiểm thử bao phủ trường hợp cấp quyền trái phép, leo thang đặc quyền và khác biệt giữa các tenant.
+1. Distinguish true `Permit/Deny` conflicts from `NotApplicable`, `Indeterminate`, and conflicting attached obligations.
+2. Design precedence hierarchies and policy-combining algorithms aligned with tenant, role, ACL, and ABAC boundaries.
+3. Implement server-side authorization checks using trusted data, default-deny results, and auditable explanations.
+4. Detect conflicts prior to policy release, manage version transitions, and avoid decisions based on stale caches.
+5. Write test matrices covering unauthorized grants, privilege escalation, and cross-tenant discrepancies.
 
-## 1. Khi nào được gọi là xung đột chính sách?
+## 1. When does a policy conflict occur?
 
-Có thể biểu diễn yêu cầu phân quyền:
+An authorization request can be represented as:
 
 ```text
 Request = (
@@ -36,109 +36,109 @@ resource: document:doc_17, tenant=t_acme, project=p_9
 context:  MFA=verified, clearance=standard, time=10:30Z
 ```
 
-Một policy thường chứa **phạm vi áp dụng (target)**, **điều kiện (condition)**, **hiệu lực (effect)** và có thể có **nghĩa vụ/điều kiện thực thi (obligation)**. Policy engine kiểm tra từng quy tắc phù hợp, sau đó một **combining algorithm** tạo ra quyết định tổng hợp.
+A policy typically includes an **applicability target**, **conditions**, an **effect**, and optionally **obligations/enforcement conditions**. The policy engine evaluates each matching rule, and a **combining algorithm** produces the combined decision.
 
-| Kết quả đánh giá quy tắc | Ý nghĩa | Hệ quả |
+| Rule evaluation outcome | Meaning | Implication |
 | --- | --- | --- |
-| `Permit` | Quy tắc áp dụng và cho phép | Chưa đủ để API cho phép nếu còn quy tắc cấm hoặc nghĩa vụ chưa thỏa |
-| `Deny` | Quy tắc áp dụng và từ chối | Có thể chặn yêu cầu tùy thuật toán kết hợp |
-| `NotApplicable` | Quy tắc không áp dụng cho yêu cầu | Không được diễn giải thành `Permit` |
-| `Indeterminate` | Không đánh giá được đáng tin cậy, ví dụ lỗi nguồn thuộc tính, policy không hợp lệ | Phải xử lý có chủ đích; ví dụ an toàn là từ chối thực thi và báo lỗi phù hợp |
+| `Permit` | Rule applies and permits | Insufficient for API allowance if a blocking rule or unmet obligation exists |
+| `Deny` | Rule applies and denies | Can block the request depending on the combining algorithm |
+| `NotApplicable` | Rule does not apply to the request | Must never be interpreted as `Permit` |
+| `Indeterminate` | Cannot evaluate reliably (e.g., attribute-source error, invalid policy) | Must be handled intentionally; safe behavior is denying execution and reporting an appropriate error |
 
-Phân biệt ba tình huống:
+Distinguish three situations:
 
-- **Xung đột hiệu lực:** quy tắc P1 `Permit`, quy tắc P2 `Deny` trên cùng request.
-- **Xung đột nghĩa vụ:** hai quy tắc đều `Permit` nhưng một quy tắc yêu cầu chỉ trả các trường đã che dữ liệu, quy tắc khác yêu cầu trả bản gốc không che; hoặc hai giới hạn thực thi không thể đồng thời đáp ứng.
-- **Không xác định:** điều kiện của một quy tắc không đánh giá được vì thiếu thuộc tính chủ thể hoặc lỗi PDP. Đây là lỗi đánh giá, không phải dấu hiệu mặc nhiên `Permit`.
+- **Effect conflict:** rule P1 yields `Permit` while rule P2 yields `Deny` on the same request.
+- **Obligation conflict:** two rules both yield `Permit`, yet one requires masking fields while another requires returning unmasked originals; or two enforcement constraints cannot both be satisfied simultaneously.
+- **Indeterminate:** a rule's condition cannot be evaluated due to missing subject attributes or PDP failure. This is an evaluation error, never an implicit `Permit`.
 
-Không phải cứ có hai role là có xung đột. Ví dụ role `viewer` cho quyền `document:read` và role `editor` cho quyền `document:update` có thể cùng tồn tại hợp lệ. Xung đột chỉ xuất hiện khi các quy tắc cùng tác động đến một yêu cầu nhưng dẫn tới hiệu lực/obligations không thể phối hợp theo mô hình chính sách đã định.
+Having two roles does not automatically create a conflict. For instance, `viewer` granting `document:read` and `editor` granting `document:update` coexist cleanly. Conflict arises only when rules affect the same request yet yield effects or obligations incompatible under the defined policy model.
 
-### 1.1. Ví dụ kết hợp RBAC, ABAC và ACL
+### 1.1. Example combining RBAC, ABAC, and ACL
 
-Một ứng dụng SaaS quản lý tài liệu có chính sách:
+A SaaS document application has these policies:
 
-| ID | Phạm vi áp dụng | Quyết định |
+| ID | Applicability scope | Decision |
 | --- | --- | --- |
-| `RBAC-EDITOR` | User có `project_editor` tại dự án chứa tài liệu, action `document:update` | `Permit` |
-| `ABAC-LOCKED` | Tài liệu có `status=locked`, action `document:update` | `Deny` |
-| `ABAC-CLASSIFICATION` | Tài liệu `classification=confidential` và user không đủ clearance | `Deny` |
-| `ACL-OWNER` | User là owner của tài liệu đang `draft`, action `document:update` | `Permit` |
-| `TENANT-BOUNDARY` | User không thuộc tenant tin cậy của tài liệu hoặc không có quan hệ liên tenant được cho phép | `Deny` |
+| `RBAC-EDITOR` | User holds `project_editor` in the document's project, action `document:update` | `Permit` |
+| `ABAC-LOCKED` | Document has `status=locked`, action `document:update` | `Deny` |
+| `ABAC-CLASSIFICATION` | Document `classification=confidential` and user lacks sufficient clearance | `Deny` |
+| `ACL-OWNER` | User owns the document in `draft` status, action `document:update` | `Permit` |
+| `TENANT-BOUNDARY` | User does not belong to the document's trusted tenant and lacks an authorized cross-tenant relation | `Deny` |
 
-User `u_42` có `project_editor` trong `p_9` và muốn sửa `doc_17` đang `locked`. Kết quả:
+User `u_42` holds `project_editor` in `p_9` and wants to edit `doc_17`, which is `locked`. Outcome:
 
 ```text
 RBAC-EDITOR     -> Permit
 ABAC-LOCKED     -> Deny
 ACL-OWNER       -> NotApplicable
-TENANT-BOUNDARY -> NotApplicable (cùng tenant)
+TENANT-BOUNDARY -> NotApplicable (same tenant)
 
-Kết quả tổng hợp theo mô hình Deny-overrides: Deny
+Combined result under Deny-overrides: Deny
 ```
 
-Quyền được cấp qua RBAC chỉ là một tín hiệu cho phép. Điều kiện ABAC hoặc ranh giới tenant có thể tạo hạn chế bổ sung; không nên gán cho role sức mạnh vượt tất cả chính sách.
+RBAC-granted permission is only one permitting signal. ABAC conditions or tenant boundaries can impose additional restrictions; roles should never override all other policies.
 
-## 2. Vì sao policy conflict khó trong hệ thống lớn?
+## 2. Why are policy conflicts hard in large systems?
 
-### 2.1. Quyền đến từ nhiều nguồn
+### 2.1. Permissions originate from many sources
 
-Một subject có thể nhận quyền trực tiếp, thừa kế từ group, vai trò tenant, vai trò dự án hoặc một ACL riêng. Đồng thời, bảo mật hệ thống giới hạn một số hành động theo môi trường, classification hoặc risk score.
+A subject can receive rights directly, inherit them from groups, tenant roles, project roles, or object-specific ACLs. Simultaneously, system security restricts certain actions by environment, classification, or risk score.
 
 ```mermaid
 flowchart TD
-    A[Request subject/action/resource/context] --> B[Kiểm tra session và tenant tin cậy]
-    B --> C[Thu thập thuộc tính và bản policy cùng phiên bản]
-    C --> D[Đánh giá RBAC]
-    C --> E[Đánh giá ABAC]
-    C --> F[Đánh giá ACL và role theo scope]
-    C --> G[Đánh giá guardrail toàn hệ thống]
-    D --> H[Kết hợp các decision có giải trình]
+    A[Request subject/action/resource/context] --> B[Verify session and trusted tenant]
+    B --> C[Gather attributes and consistent policy version]
+    C --> D[Evaluate RBAC]
+    C --> E[Evaluate ABAC]
+    C --> F[Evaluate ACL and scoped roles]
+    C --> G[Evaluate platform-wide guardrails]
+    D --> H[Combine decisions with explanation]
     E --> H
     F --> H
     G --> H
-    H --> I{Permit và obligations thực hiện được?}
-    I -- Có --> J[PEP thực thi quyền tại server]
-    I -- Không --> K[Từ chối hoặc báo lỗi đánh giá]
+    H --> I{Permit and obligations satisfiable?}
+    I -- Yes --> J[PEP enforces permission on server]
+    I -- No --> K[Deny or report evaluation error]
 ```
 
-Đặc biệt với hệ thống đa tenant, chính sách từ một tenant **không được tự động nới lỏng** guardrail toàn hệ thống hoặc trao quyền với tài nguyên thuộc tenant khác. Cần quy định ranh giới ưu tiên rõ ràng, không để tenant chủ động viết một `Permit` làm vô hiệu hóa kiểm tra tenant isolation.
+Specifically in multi-tenant systems, a tenant's policies **must never automatically relax** platform guardrails or grant access to another tenant's resources. Establish explicit precedence boundaries so a tenant cannot write a `Permit` rule that disables tenant-isolation checks.
 
-### 2.2. Một sự kiện có thể thay đổi nhiều quyết định
+### 2.2. One event can change many decisions
 
-Người dùng được thêm vào group `project_editor`, tài liệu đổi owner, chính sách cập nhật hoặc role được bổ sung permission: cùng một request có thể cho kết quả khác dù subject ID và action không đổi. Nếu kết quả được cache mà không xét revision của role, policy, ACL và trạng thái đối tượng, hệ thống có thể giữ `ALLOW` sai sau thay đổi.
+Adding a user to `project_editor`, changing a document's owner, updating policies, or adding permissions to a role can change outcomes for the same request even when subject ID and action stay constant. If results are cached without tracking role, policy, ACL, and object-state revisions, the system can retain stale `ALLOW`s after changes.
 
-### 2.3. Thứ tự và tính đặc hiệu không tự tạo ra ưu tiên
+### 2.3. Ordering and specificity do not automatically confer precedence
 
-Một quy tắc `document:read` áp dụng cho tài liệu cụ thể có vẻ “đặc hiệu” hơn quy tắc toàn tenant. Nhưng **quy tắc cụ thể hơn không mặc nhiên thắng**. Ví dụ lệnh cấm toàn tổ chức đối với dữ liệu bị phong tỏa pháp lý phải luôn có hiệu lực, dù ACL của tài liệu ghi `Permit`. Thứ tự ưu tiên phải là một phần của hợp đồng chính sách, được phê duyệt và kiểm thử.
+A `document:read` rule targeting a specific document might look "more specific" than a tenant-wide rule. Yet **more specific rules do not win by default**. For instance, an organization-wide prohibition on accessing legally held data must always hold, even if the document's ACL states `Permit`. Precedence must be part of the approved and tested policy contract.
 
-## 3. Các thuật toán kết hợp quyết định
+## 3. Decision-combining algorithms
 
-Một **Policy Decision Point (PDP)** có thể trả về quyết định riêng lẻ cho mỗi rule. **Policy Enforcement Point (PEP)** ở API/service chỉ thực thi quyết định cuối cùng sau khi áp dụng thuật toán kết hợp và nghĩa vụ.
+A **Policy Decision Point (PDP)** may emit individual decisions per rule. The **Policy Enforcement Point (PEP)** at the API/service executes only the final decision after applying the combining algorithm and obligations.
 
 ### 3.1. Deny-overrides
 
-Với những rule cùng áp dụng trong một tập chính sách được xác định trước:
+Across applicable rules in a predefined policy set:
 
-- Có `Deny`: quyết định tổng hợp là `Deny`.
-- Không có `Deny` nhưng có lỗi `Indeterminate`: nếu không chứng minh được mọi guardrail liên quan, xử lý **fail closed**.
-- Không có `Deny`/lỗi và có ít nhất một `Permit`: có thể `Permit` nếu obligations nhất quán và thực thi được.
-- Không có rule nào cho phép: mặc định `Deny`.
+- Any `Deny`: combined decision is `Deny`.
+- No `Deny`, yet an `Indeterminate` error exists: unless all relevant guardrails can be proven satisfied, handle **fail closed**.
+- No `Deny`/error and at least one `Permit`: can yield `Permit` if obligations are consistent and enforceable.
+- No rule permits: default `Deny`.
 
-Đây là **biến thể bảo thủ** của kết hợp deny-overrides, trong đó `Indeterminate` cũng chặn thao tác; một số policy engine tiêu chuẩn như XACML có cách xử lý và cấu trúc `Indeterminate` chi tiết hơn. Không nên nhầm thuật toán minh họa với toàn bộ quy tắc của một tiêu chuẩn.
+This is a **conservative variant** of deny-overrides where `Indeterminate` also blocks execution; standard policy engines like XACML define finer `Indeterminate` flavors and handling rules. Never confuse an illustrative algorithm with the full semantics of a specific standard.
 
-Phù hợp khi hệ thống ưu tiên các lệnh cấm an ninh, ví dụ không vượt tenant, hạn chế classification và tài liệu đã khóa. Mặt trái là rule `Deny` viết quá rộng có thể làm mất quyền hợp lệ; cần quan sát xung đột và kiểm tra phạm vi rule.
+Suited to systems prioritizing security prohibitions—such as tenant boundaries, classification restrictions, and locked resources. Downside: overly broad `Deny` rules can block legitimate permissions; monitor conflicts and inspect rule scopes.
 
 ### 3.2. Permit-overrides
 
-Nếu **bất kỳ** rule áp dụng nào trả `Permit` thì tổng hợp thành `Permit` (theo định nghĩa đơn giản), trừ khi các guardrail bắt buộc đã được áp dụng ở lớp ưu tiên riêng. Thuật toán này thích hợp cho mô hình cộng dồn các nguồn cấp quyền không có rule cấm có tính bảo mật trong cùng tập. **Không dùng permit-overrides toàn cục** nếu một role `Permit` có thể vượt lệnh cấm tenant hoặc điều kiện ABAC.
+If **any** applicable rule returns `Permit`, the combined outcome is `Permit` (under the simple definition), unless mandatory guardrails are enforced in a separate higher-priority layer. This fits additive grant sources where no security-critical deny rules reside in the same set. **Never use global permit-overrides** if a role's `Permit` could override tenant bans or ABAC conditions.
 
 ### 3.3. First-applicable
 
-Đánh giá theo **thứ tự cố định đã khai báo**; lấy kết quả từ rule đầu tiên thực sự áp dụng. Cách này hữu ích cho quy tắc tuần tự, nhưng dễ lỗi nếu thứ tự thay đổi khi refactor hoặc tải dữ liệu từ DB thiếu `ORDER BY`. Rule `NotApplicable` không chấm dứt đánh giá; lỗi `Indeterminate` phải được quy định cách xử lý rõ ràng.
+Evaluates in a **declared fixed order**; returns the outcome of the first rule that actually applies. Useful for sequential rules, yet brittle if ordering shifts during refactors or DB queries missing `ORDER BY`. `NotApplicable` does not stop evaluation; `Indeterminate` handling must be explicitly specified.
 
 ### 3.4. Priority-based combining
 
-Mỗi rule có ưu tiên được quản trị, ví dụ:
+Each rule carries an administered priority, e.g.:
 
 ```text
 Priority 1000: Platform tenant boundary, legal hold, emergency security
@@ -148,76 +148,76 @@ Priority  300: Role/ACL grant
 Priority  100: General default
 ```
 
-Đây chỉ là **ví dụ thiết kế ưu tiên**, không phải quy luật chung. Chính sách vận hành phải quy định cách xử lý khi hai rule cùng mức ưu tiên mâu thuẫn (ví dụ `Deny` thắng, hoặc fail closed và báo conflict), cũng như ai được quyền tạo/sửa rule ở từng mức. Tenant admin không được sửa priority của guardrail nền tảng.
+This is solely an **illustrative priority design**, not a universal standard. Operational policy must define tie-breaking when equal-priority rules conflict (e.g., `Deny` wins, or fail closed and alert on conflict), plus who may create/edit rules at each tier. Tenant admins must never edit platform guardrail priorities.
 
 ### 3.5. Only-one-applicable
 
-Đòi hỏi tối đa một quy tắc áp dụng; nếu nhiều rule áp dụng thì hệ thống coi là cấu hình không hợp lệ và từ chối, kèm cảnh báo. Phù hợp cho các miền policy được thiết kế **loại trừ nhau**, nhưng không hợp lý nếu RBAC, ABAC và ACL cần kết hợp nhiều rule cùng lúc.
+Requires at most one rule to apply; if multiple rules apply, the system treats it as an invalid configuration, denies, and alerts. Appropriate for policy domains designed to be **mutually exclusive**, yet unsuitable when RBAC, ABAC, and ACL rules must compose simultaneously.
 
-| Thuật toán | Quy tắc khi cùng `Permit` và `Deny` | Điểm cần chú ý |
+| Algorithm | Rule when `Permit` and `Deny` coexist | Caveat |
 | --- | --- | --- |
-| Deny-overrides | `Deny` thắng | Hữu ích cho guardrail bảo mật; tránh deny quá rộng |
-| Permit-overrides | `Permit` thắng trong tập được phép kết hợp | Nguy hiểm nếu gồm cả hard-deny |
-| First-applicable | Phụ thuộc thứ tự đã định nghĩa | Phải cố định thứ tự và xử lý lỗi |
-| Priority-based | Rule ưu tiên cao nhất thắng | Quy tắc tie-break và quyền sửa priority phải rõ |
-| Only-one-applicable | Báo lỗi nếu nhiều rule cùng áp dụng | Chỉ phù hợp khi rule chủ đích không giao nhau |
+| Deny-overrides | `Deny` wins | Great for security guardrails; avoid overly broad denies |
+| Permit-overrides | `Permit` wins within combinable set | Dangerous if mixed with hard-denies |
+| First-applicable | Depends on defined order | Order must stay fixed and errors handled |
+| Priority-based | Highest-priority rule wins | Tie-break rules and priority-edit permissions must be explicit |
+| Only-one-applicable | Errors if multiple rules apply | Fits only intentionally disjoint rules |
 
-**Lựa chọn mô hình thực hành:** trước hết kiểm tra ranh giới danh tính, tenant và các *hard guardrails*; sau đó kết hợp policy cấp quyền trong tenant bằng một thuật toán đã được đặc tả; cuối cùng kiểm tra obligations. Nếu các ràng buộc bắt buộc không xác định được, từ chối thực thi. Không có một thuật toán duy nhất tối ưu cho mọi hệ thống, nhưng hệ thống cần một hợp đồng kết hợp **duy nhất và nhất quán cho cùng loại request**.
+**Practical model selection:** first verify identity, tenant boundaries, and *hard guardrails*; next combine tenant-scoped granting policies via a specified algorithm; finally verify obligations. If mandatory constraints become indeterminate, deny execution. No single algorithm is universally optimal, yet a system needs a **single, consistent combining contract per request category**.
 
-## 4. Thiết kế cây chính sách có lớp ưu tiên
+## 4. Designing a layered priority policy tree
 
-Một cách tổ chức dễ kiểm soát:
+An easily governed structure:
 
 ```text
 Gate 0: Authentication / trusted identity / active session
-    => thất bại: reject
+    => failure: reject
 
 Gate 1: Platform guards
     - tenant isolation
     - disabled account / suspended tenant
     - legal hold / security quarantine
-    => vi phạm hoặc không xác minh được: reject
+    => violated or unverifiable: reject
 
 Gate 2: Tenant policies
     - tenant-wide restrictions
     - separation of duties
     - applicable group/role restrictions
-    => kết hợp theo quy tắc của tenant, không vượt Gate 1
+    => combined per tenant rules, never bypassing Gate 1
 
 Gate 3: Resource permissions
     - RBAC role in scope
     - ACL / ownership
     - ABAC resource state and context
-    => evaluate + combine, mặc định deny
+    => evaluate + combine, default deny
 
 Gate 4: Obligations and enforcement
     - step-up authentication
     - field filtering / masking
     - audit requirement
-    => chỉ thực thi nếu mọi nghĩa vụ bắt buộc được đáp ứng
+    => execute only if all mandatory obligations can be satisfied
 ```
 
-Cách tổ chức này là một **mẫu kiến trúc**, không phải nghĩa là mọi rule trong Gate 2 phải `Permit` rồi Gate 3 mới `Permit`. Cần định nghĩa rõ điều kiện qua từng gate, cách phân biệt quy tắc hạn chế với quy tắc cấp quyền, và việc tổng hợp các permission ở gate cuối.
+This structure is an **architectural pattern**, not implying every rule in Gate 2 must return `Permit` before Gate 3 can `Permit`. Clearly define gate-passing criteria, distinguish restrictive rules from granting rules, and specify how permissions aggregate at the final gate.
 
-Ví dụ một tenant cấm xuất dữ liệu `confidential`, còn role `analyst` cho phép `report:export`. Tại Gate 2, lệnh cấm hợp lệ phải chặn request; quyền role ở Gate 3 không thể tự ghi đè. Ngược lại, quy tắc “chỉ các vai trò analyst/manager được export” là **điều kiện cho phép**; các role khác không có `Permit` và bị từ chối mặc định.
+For example, a tenant forbids exporting `confidential` data while the `analyst` role permits `report:export`. At Gate 2, the valid restriction must block the request; role grants at Gate 3 cannot override it. Conversely, "only analyst/manager roles may export" is a **permitting condition**; other roles have no `Permit` and are denied by default.
 
-### 4.1. Xung đột nghĩa vụ (obligations)
+### 4.1. Obligation conflicts
 
-Quyết định `Permit` có thể đi kèm:
+A `Permit` decision can carry:
 
-- Che cột `personal_email` khi trả dữ liệu.
-- Buộc MFA mới hơn 10 phút đối với xuất dữ liệu.
-- Giới hạn số hàng xuất theo vai trò.
-- Ghi audit event trước hoặc cùng thao tác nhạy cảm.
-- Chỉ cho phép sử dụng khóa KMS của tenant tương ứng.
+- Masking the `personal_email` column in returned data.
+- Requiring MFA fresher than 10 minutes for data exports.
+- Capping exported row counts by role.
+- Recording an audit event before or atomically with sensitive operations.
+- Permitting encryption only with the corresponding tenant's KMS key.
 
-Nếu một rule yêu cầu `mask=email` và rule khác yêu cầu `mask=none`, hệ thống cần **quy tắc kết hợp obligation**. Có thể chọn phương án hạn chế hơn (mask email) nếu cả hai tương thích, hoặc đánh giá `Indeterminate`/`Deny` nếu chúng thực sự không thể đồng thời thực hiện.
+If one rule requires `mask=email` and another requires `mask=none`, the system needs an **obligation-combining rule**. You may select the stricter option (mask email) if compatible, or evaluate `Indeterminate`/`Deny` if genuinely mutually impossible to satisfy.
 
-Không được đơn giản kết hợp tất cả `Permit` rồi bỏ obligations. PEP phải kiểm tra khả năng hoàn thành nghĩa vụ trong thời điểm thao tác và tránh trả dữ liệu trước khi masking/authorization được áp dụng.
+Never simply combine `Permit`s while dropping obligations. The PEP must verify obligation satisfiability at operation time and avoid returning data before masking/authorization completes.
 
-### 4.2. Xử lý attribute không xác định
+### 4.2. Handling indeterminate attributes
 
-Ví dụ `ABAC-CONFIDENTIAL` cần `resource.classification` nhưng metadata service timeout. Nếu PDP gán `NotApplicable` rồi cho phép vì role `editor`, lỗi hạ tầng có thể biến thành đường vượt kiểm soát. Quy tắc an toàn là:
+Suppose `ABAC-CONFIDENTIAL` needs `resource.classification`, yet the metadata service times out. If the PDP treats it as `NotApplicable` and permits because of the `editor` role, an infrastructure failure becomes an authorization bypass. The safe rule is:
 
 ```text
 attribute required + unavailable => Indeterminate
@@ -225,11 +225,11 @@ Indeterminate affecting mandatory guardrail => DENY/ERROR
 never => silent Permit
 ```
 
-Phân biệt phản hồi: nếu hệ thống có đủ thông tin và policy từ chối, API có thể trả `403`; nếu không thể đánh giá do dịch vụ phụ thuộc lỗi, API nên trả lỗi thích hợp như `503` (theo hợp đồng HTTP), trong khi vẫn **không thực hiện thao tác**. Tránh coi 503 như Deny chính thức rồi ghi audit sai nguyên nhân.
+Distinguish responses: if the system has complete data and policy denies access, the API may return `403`; if evaluation fails due to a dependent service outage, return an appropriate error such as `503` (per HTTP contract) while still **not executing the operation**. Avoid logging a 503 outage as a formal policy Deny with inaccurate reasons.
 
-## 5. Ví dụ mã: Kết hợp quyết định có thể giải trình
+## 5. Code example: Explainable decision combining
 
-Đoạn TypeScript sau minh họa cách **không cho phép xung đột bị nuốt im lặng**. Kiểm tra tenant và thông tin đầu vào diễn ra trước khi kết hợp:
+The TypeScript snippet below illustrates **never silently swallowing conflicts**. Tenant and input checks execute before combining:
 
 ```ts
 type RuleEffect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -249,7 +249,7 @@ type CombinedDecision = {
   obligations: string[];
 };
 
-// Giả định tất cả rule đã được chọn từ đúng tenant/policy snapshot.
+// Assumes all rules were selected from the matching tenant/policy snapshot.
 function combineDenyOverrides(rules: RuleEvaluation[]): CombinedDecision {
   const applicable = rules.filter(
     (r) => r.effect !== "NotApplicable"
@@ -265,7 +265,7 @@ function combineDenyOverrides(rules: RuleEvaluation[]): CombinedDecision {
     };
   }
 
-  // Biến thể fail-closed: không đưa ra Permit khi còn lỗi đánh giá.
+  // Fail-closed variant: never emit Permit while evaluation errors remain.
   if (applicable.some((r) => r.effect === "Indeterminate")) {
     return {
       allow: false, outcome: "ERROR", ...evidence, obligations: [],
@@ -281,8 +281,8 @@ function combineDenyOverrides(rules: RuleEvaluation[]): CombinedDecision {
     };
   }
 
-  // Đây chỉ là ví dụ obligations dạng string đơn giản.
-  // Production cần bộ kiểm tra xung đột và cơ chế thực thi nghĩa vụ.
+  // Simplified string-based obligations example only.
+  // Production needs a conflict checker and obligation enforcement mechanism.
   const obligations = [...new Set(permits.flatMap((r) => r.obligations))];
   if (!obligationsAreCompatible(obligations)) {
     return {
@@ -304,7 +304,7 @@ async function authorizeUpdate(ctx: TrustedAuthContext, docId: string) {
     resourceId: doc.id,
   });
 
-  // Guardrail nền tảng và các thuộc tính bắt buộc phải đủ mới.
+  // Platform guardrails and required attributes must be sufficiently fresh.
   const guard = await platformGuardrails.evaluate(ctx, doc, snapshot);
   if (guard !== "Permit") return { allow: false };
 
@@ -317,59 +317,59 @@ async function authorizeUpdate(ctx: TrustedAuthContext, docId: string) {
   });
   const decision = combineDenyOverrides(ruleEvaluations);
   await auditAuthzDecision(ctx, doc, snapshot.version, decision);
-  return decision; // Caller/PEP phải thực thi obligations trước khi sửa.
+  return decision; // Caller/PEP must enforce obligations before writing.
 }
 ```
 
-**Giới hạn của ví dụ:** `obligationsAreCompatible`, `loadConsistentSnapshot` và các hàm kiểm tra là giao diện minh họa. `guard` chỉ trả `Permit` khi thực sự đã xác nhận tất cả guardrail liên quan; không coi “không có luật cấm được áp dụng” là `Permit` nếu còn dữ kiện bắt buộc chưa được đọc. Service thực hiện cập nhật phải gọi `authorizeUpdate` **trong đường xử lý tin cậy** và áp dụng obligations trước khi ghi; không dựa vào giao diện ẩn nút hay claim `isAdmin` do client gửi.
+**Limits of the example:** `obligationsAreCompatible`, `loadConsistentSnapshot`, and check functions are illustrative interfaces. `guard` returns `Permit` only after verifying all relevant guardrails; never treat "no applicable deny rule" as `Permit` if mandatory facts remain unread. Services performing updates must call `authorizeUpdate` **on the trusted execution path** and enforce obligations before writing—never relying on hidden UI buttons or client-sent `isAdmin` claims.
 
-Nếu policy có nguồn dữ liệu động, việc lấy snapshot nhất quán đòi hỏi thiết kế transaction, revision hoặc kiểm tra điều kiện ở bước commit để giảm TOCTOU. Với thao tác nhạy cảm, có thể cần kiểm tra lại điều kiện tại thời điểm ghi và rollback nếu tài nguyên/policy thay đổi giữa quyết định và thực thi.
+When policies rely on dynamic data, obtaining a consistent snapshot requires transactional design, revisions, or commit-time precondition checks to mitigate TOCTOU. Sensitive operations may require re-checking conditions at write time and rolling back if resources or policies changed between decision and execution.
 
-## 6. Phát hiện xung đột trước khi triển khai
+## 6. Detecting conflicts prior to deployment
 
-Chỉ dựa vào log production là quá muộn. Một vòng đời quản lý policy có thể có:
+Relying solely on production logs is too late. A policy management lifecycle can incorporate:
 
-1. **Chuẩn hóa:** mỗi rule có ID duy nhất, tenant/scope rõ, action/resource type được chuẩn hóa, owner, ngày hiệu lực, version và lý do.
-2. **Lint/schemas:** kiểm tra trùng rule ID, tên attribute không tồn tại, effect không hợp lệ, priority vượt quyền của người sửa.
-3. **Overlap analysis:** xác định cặp rule có thể áp dụng cùng lúc nhưng mang effect trái ngược hoặc nghĩa vụ bất tương thích.
-4. **Test cases:** chạy tình huống Permit/Deny/NotApplicable/Indeterminate, tenant khác nhau, role thay đổi, resource đổi trạng thái.
-5. **Dry run/preview:** hiển thị request ví dụ nào bị ảnh hưởng khi đổi policy.
-6. **Review và phê duyệt:** áp dụng nguyên tắc tách nhiệm vụ cho rule đặc quyền, nhất là thay đổi guardrail hoặc permission cấp cao.
-7. **Triển khai có phiên bản:** dùng policy revision bất biến, rollout theo cohort/canary nếu phù hợp và có phương án rollback kiểm soát.
-8. **Theo dõi:** audit decision, xung đột tăng bất thường, tỷ lệ deny/indeterminate và khả năng khác biệt giữa policy cũ/mới.
+1. **Normalization:** every rule has a unique ID, explicit tenant/scope, normalized action/resource types, owner, effective date, version, and rationale.
+2. **Lint/schemas:** catch duplicate rule IDs, nonexistent attribute names, invalid effects, or priorities exceeding the editor's authority.
+3. **Overlap analysis:** identify pairs of rules that can match simultaneously yet carry opposing effects or incompatible obligations.
+4. **Test cases:** run Permit/Deny/NotApplicable/Indeterminate scenarios across tenants, role shifts, and resource state transitions.
+5. **Dry run/preview:** show which sample requests change outcome under the updated policy.
+6. **Review and approval:** enforce separation of duties for privileged rules, especially guardrail or high-level permission edits.
+7. **Versioned deployment:** use immutable policy revisions, cohort/canary rollouts where appropriate, and controlled rollbacks.
+8. **Monitoring:** audit decisions, spikes in conflicts, deny/indeterminate rates, and divergence between old and new policies.
 
-### 6.1. Static overlap không phải lúc nào giải được hoàn toàn
+### 6.1. Static overlap cannot always solve everything
 
-Với hai điều kiện đơn giản:
+For two simple conditions:
 
 ```text
 P1: role=editor AND status=draft          -> Permit
 P2: classification=confidential           -> Deny
 ```
 
-Cả hai có thể cùng đúng khi tài liệu là `draft` và `confidential`. Một trình phân tích policy có thể tạo test case cho giao của hai điều kiện này.
+Both can hold true simultaneously when a document is `draft` and `confidential`. A policy analyzer can generate a test case at the intersection of those two conditions.
 
-Nhưng ABAC có thể phụ thuộc group lồng nhau, vùng mạng, dịch vụ risk score hoặc thuộc tính chạy thời gian thực. Việc chứng minh mọi điều kiện giao nhau bằng static analysis có thể không khả thi. Vì vậy cần kết hợp **phân tích tĩnh, test với dữ liệu mẫu, kiểm thử dựa trên thuộc tính và telemetry runtime**.
+However, ABAC may depend on nested groups, network zones, risk scoring services, or runtime-computed attributes. Proving every intersection via static analysis may be intractable. Therefore, combine **static analysis, sample data tests, property-based testing, and runtime telemetry**.
 
-### 6.2. Dry run và differential testing
+### 6.2. Dry run and differential testing
 
-Khi chuẩn bị phát hành policy revision `v13` thay `v12`, đánh giá cùng bộ request thử trên cả hai phiên bản:
+When preparing to release revision `v13` replacing `v12`, evaluate the same test requests against both versions:
 
-| Request | v12 | v13 | Cần xem xét |
+| Request | v12 | v13 | Review focus |
 | --- | --- | --- | --- |
-| Editor sửa tài liệu draft thông thường | Permit | Permit | Không đổi |
-| Editor sửa tài liệu confidential không đủ clearance | Permit | Deny | Hạn chế mới có chủ đích hay thay đổi ngoài dự kiến? |
-| Owner sửa tài liệu bị khóa | Deny | Permit | **Rủi ro mở quyền** cần giải trình |
-| User của tenant A đọc tài liệu tenant B | Deny | Deny | Bất biến tenant isolation |
-| Thiếu attribute classification | Error | Permit | **Rủi ro fail-open** cần chặn |
+| Editor updates normal draft | Permit | Permit | Unchanged |
+| Editor updates confidential doc lacking clearance | Permit | Deny | Intentional new restriction or unintended change? |
+| Owner updates locked document | Deny | Permit | **Privilege-expansion risk** needing justification |
+| Tenant A user reads tenant B document | Deny | Deny | Tenant isolation invariant |
+| Missing classification attribute | Error | Permit | **Fail-open risk** that must be blocked |
 
-Việc so sánh cần dùng cùng snapshot thuộc tính/policy version tương ứng để khác biệt thật sự phản ánh thay đổi policy, không phải dữ liệu đã biến động giữa hai lần chạy. Có thể lưu `decision diff` và lý do phê duyệt trong hồ sơ rollout.
+Comparisons must use matching attribute snapshots and policy versions so differences genuinely reflect policy changes rather than data shifting between runs. Retain `decision diff` outputs and approval rationales in the rollout record.
 
-## 7. Phiên bản, cache và tính nhất quán chính sách
+## 7. Versioning, caching, and policy consistency
 
-Trong hệ thống nhiều service, policy engine, cache và role store có thể cập nhật khác thời điểm. Cùng một request có thể được API instance A xử lý theo `v12`, instance B theo `v13`. Khi bổ sung rule `Deny`, một access decision cache từ `v12` không được xem là hợp lệ theo `v13`.
+In multi-service systems, policy engines, caches, and role stores can update at different times. The same request might be handled by API instance A under `v12` and instance B under `v13`. When adding a `Deny` rule, an access decision cached under `v12` must never be treated as valid under `v13`.
 
-Một key cho cache quyết định (nếu policy cho phép cache) phải phân biệt những dependency có thể đổi quyền:
+Decision cache keys (when caching is permitted by policy) must distinguish every dependency capable of altering access:
 
 ```json
 {
@@ -386,68 +386,68 @@ Một key cho cache quyết định (nếu policy cho phép cache) phải phân 
 }
 ```
 
-Số revision phải được đọc từ **nguồn đủ mới theo cam kết nhất quán**; một phiên bản cũ lấy từ replica trễ có thể dẫn tới cache hit `Permit` sai. TTL, pub/sub invalidation hay “cache key có version” **không tự bảo đảm** chính sách mới có hiệu lực tức thời. Khi một hard-deny được triển khai khẩn cấp, lựa chọn an toàn là tắt cache kết quả quyền liên quan, chờ các instance nhận policy được xác nhận, hoặc kiểm tra trực tiếp từ nguồn có thẩm quyền cho những endpoint bị ảnh hưởng.
+Revision numbers must be read from a **sufficiently fresh source per consistency guarantees**; stale revisions from lagging replicas can cause erroneous `Permit` cache hits. TTLs, pub/sub invalidations, or "versioned cache keys" **do not by themselves guarantee** immediate enforcement of a new policy. When deploying an emergency hard-deny, the safe choice is disabling related decision caches, waiting for confirmed instance adoption, or querying authoritative sources directly for affected endpoints.
 
-Lưu metadata policy snapshot/revision ở audit log để giải thích quyết định quá khứ. Tránh ghi toàn bộ thuộc tính nhạy cảm, token hoặc dữ liệu tài nguyên vào log. Nếu rollback policy, cần định nghĩa phiên bản rollback như một sự kiện quản trị được audit, không âm thầm ghi đè policy đã có ID cũ.
+Store policy snapshot/revision metadata in audit logs to explain historical decisions. Avoid logging full sensitive attributes, tokens, or resource payloads. If rolling back a policy, model the rollback version as an audited governance event rather than silently overwriting a policy under an old ID.
 
-## 8. Audit và vận hành conflict resolution
+## 8. Auditing and operating conflict resolution
 
-Khi một quyết định bị từ chối hoặc một conflict được phát hiện, nên có bằng chứng:
+Whenever a decision is denied or a conflict surfaces, preserve evidence:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `request_id`, `trace_id`, `decision_id` | Liên kết request, đánh giá policy và thao tác thực tế |
-| `tenant_id`, `subject_id`, `action`, `resource_ref` | Xác định đúng phạm vi và đối tượng |
-| `policy_revision`, `combining_algorithm` | Tái hiện bộ luật và cách kết hợp |
-| `matched_policy_ids`, `effects` | Giải thích rule nào Permit, rule nào Deny |
-| `final_effect`, `reason_code` | Kết quả chính thức và nguyên nhân |
-| `obligation_status` | Chứng minh nghĩa vụ bắt buộc có được thực thi |
-| `evaluated_at`, `enforcement_at` | Điều tra độ trễ và khả năng thay đổi dữ kiện |
+| `request_id`, `trace_id`, `decision_id` | Correlate request, policy evaluation, and actual operation |
+| `tenant_id`, `subject_id`, `action`, `resource_ref` | Identify exact scope and target object |
+| `policy_revision`, `combining_algorithm` | Reconstruct active rule set and combining logic |
+| `matched_policy_ids`, `effects` | Explain which rules yielded Permit and which yielded Deny |
+| `final_effect`, `reason_code` | Official outcome and cause |
+| `obligation_status` | Prove mandatory obligations were executed |
+| `evaluated_at`, `enforcement_at` | Investigate latency and potential fact mutations |
 
-Lưu ý rằng bảng điều khiển audit có thể chứa metadata của tenant khác hoặc chính sách nhạy cảm; quyền xem log phải được phân quyền. Đối với client thông thường, lỗi `403` không cần tiết lộ rule nội bộ, tên tài liệu tenant khác hoặc cấu trúc guardrail. Chi tiết xung đột phục vụ nhóm vận hành có quyền truy cập audit.
+Note that audit dashboards can expose cross-tenant metadata or sensitive policies; log viewing privileges must be authorized. For ordinary clients, `403` responses need not disclose internal rules, foreign tenant document names, or guardrail structures. Conflict details serve authorized operations teams accessing audits.
 
-Một số cảnh báo hữu ích:
+Useful alerts:
 
-- Rule `Permit` mới làm thay đổi quyết định từ `Deny` sang `Permit` ở endpoint nhạy cảm.
-- Số `Indeterminate` tăng sau deploy policy, đặc biệt do thiếu attribute.
-- Cảnh báo thứ tự ưu tiên/priority bị thay đổi bởi người không có quyền.
-- Bất kỳ request chéo tenant nào được trả `Permit` trong bộ test hoặc giám sát an toàn.
-- Quyết định `Permit` bị áp dụng trong khi obligation không thực hiện thành công.
-- Service dùng policy revision cũ quá ngưỡng đồng bộ đã công bố.
+- New `Permit` rule flipping decisions from `Deny` to `Permit` on sensitive endpoints.
+- Rising `Indeterminate` counts post-policy-deployment, especially from missing attributes.
+- Alerts on unauthorized precedence/priority modifications.
+- Any cross-tenant request yielding `Permit` in test suites or security monitoring.
+- `Permit` applied while an obligation failed to execute.
+- Services running stale policy revisions past published synchronization thresholds.
 
-## 9. Kiểm thử chính sách xung đột
+## 9. Testing policy conflicts
 
-Nên có unit test cho combining algorithm và integration test gọi API để xác minh **quyền thực tế** sau đánh giá. Không chỉ test trạng thái nút trên UI.
+Maintain unit tests for combining algorithms and API integration tests verifying **effective permissions** after evaluation—not merely UI button states.
 
-| Trường hợp | P1 | P2 | Kết quả mong đợi theo mô hình bảo thủ |
+| Case | P1 | P2 | Expected under conservative model |
 | --- | --- | --- | --- |
-| Editor sửa draft bình thường | Permit | NotApplicable | Permit nếu guardrail/obligations đều đạt |
-| Editor sửa tài liệu locked | Permit | Deny | Deny |
-| Owner không đủ clearance với tài liệu confidential | Permit | Deny | Deny |
-| Không có role hoặc ACL hợp lệ | NotApplicable | NotApplicable | Deny mặc định |
-| Rule cho phép + metadata bắt buộc không tải được | Permit | Indeterminate | Không thực thi; Error/fail closed |
-| Hai Permit có obligations không tương thích | Permit | Permit | Không thực thi cho đến khi giải quyết |
-| Client đổi tenant trong URL/body | Permit không hợp lệ | Tenant guardrail Deny | Deny, không lộ dữ liệu tenant đích |
-| Hai rule cùng priority trái hiệu lực | Permit | Deny | Theo tie-break đã phê duyệt hoặc fail closed |
-| Policy version cũ cho phép, version mới cấm | Permit (v12) | Deny (v13) | Quyết định theo snapshot hiện hành yêu cầu; không dùng cache cũ |
-| Thay đổi role lúc request đang xử lý | Permit cũ | Deny mới | Đáp ứng mức nhất quán/TOCTOU đã cam kết |
+| Editor updates normal draft | Permit | NotApplicable | Permit if guardrails and obligations pass |
+| Editor updates locked document | Permit | Deny | Deny |
+| Owner lacks clearance for confidential doc | Permit | Deny | Deny |
+| No valid role or ACL | NotApplicable | NotApplicable | Default Deny |
+| Permitting rule + mandatory metadata fails to load | Permit | Indeterminate | Do not execute; Error/fail closed |
+| Two Permits carry incompatible obligations | Permit | Permit | Do not execute until resolved |
+| Client swaps tenant in URL/body | Invalid Permit | Tenant guardrail Deny | Deny without leaking target tenant data |
+| Two equal-priority rules have opposing effects | Permit | Deny | Follow approved tie-break or fail closed |
+| Old policy version permits, new version denies | Permit (v12) | Deny (v13) | Decide per required current snapshot; no stale cache reuse |
+| Role changes mid-request | Old Permit | New Deny | Satisfy committed consistency/TOCTOU guarantees |
 
-### 9.1. Bất biến cần kiểm thử
+### 9.1. Invariants to test
 
-Các **security invariants** tốt cho property-based và regression test:
+Good **security invariants** for property-based and regression tests:
 
-1. **Tenant isolation:** mọi request không có quyền hợp lệ giữa hai tenant không được `Permit`, dù đổi thứ tự policy hay thêm role khác.
-2. **Hard-deny stability:** thêm một `Permit` thường không thể vượt hard-deny đã áp dụng.
-3. **Default deny:** không có rule áp dụng thì không được thực thi thao tác.
-4. **Failure safety:** thiếu thuộc tính quan trọng, lỗi PDP hoặc obligation thất bại không tạo `Permit`.
-5. **Determinism:** cùng policy snapshot, subject, action, resource, context phải cho cùng kết quả, bất kể thứ tự list rule ở nơi lưu trữ nếu thuật toán là order-independent.
-6. **Version consistency:** khi policy revision thay đổi, cache decision cũ không được vượt giới hạn nhất quán của hệ thống.
-7. **Least privilege:** cấp một role ở scope dự án không mở quyền tương ứng trên mọi dự án/tenant.
+1. **Tenant isolation:** requests lacking valid cross-tenant authorization must never `Permit`, regardless of rule ordering or extra roles.
+2. **Hard-deny stability:** adding a regular `Permit` cannot override an applicable hard-deny.
+3. **Default deny:** with no matching rule, operations must never execute.
+4. **Failure safety:** missing critical attributes, PDP errors, or failed obligations never yield `Permit`.
+5. **Determinism:** identical policy snapshots, subjects, actions, resources, and contexts must produce identical outcomes regardless of rule storage order when algorithms are order-independent.
+6. **Version consistency:** when policy revisions change, stale decision caches never exceed system consistency limits.
+7. **Least privilege:** granting a project-scoped role never opens equivalent permissions across all projects/tenants.
 
-Ví dụ pseudo-test:
+Illustrative pseudo-tests:
 
 ```ts
-test("Deny thắng Permit, không phụ thuộc thứ tự", () => {
+test("Deny beats Permit regardless of ordering", () => {
   const permit: RuleEvaluation = {
     ruleId: "RBAC-EDITOR", effect: "Permit",
     reasonCode: "PROJECT_EDITOR", obligations: []
@@ -461,7 +461,7 @@ test("Deny thắng Permit, không phụ thuộc thứ tự", () => {
   expect(combineDenyOverrides([deny, permit]).allow).toBe(false);
 });
 
-test("Thiếu thuộc tính bảo mật không biến thành Permit", () => {
+test("Missing security attribute never turns into Permit", () => {
   const result = combineDenyOverrides([
     { ruleId: "RBAC-EDITOR", effect: "Permit",
       reasonCode: "ROLE_OK", obligations: [] },
@@ -473,11 +473,11 @@ test("Thiếu thuộc tính bảo mật không biến thành Permit", () => {
 });
 ```
 
-Với integration test, cần thật sự cập nhật trạng thái resource, role/ACL và policy qua server rồi gọi lại endpoint. Những kịch bản trọng yếu gồm **BOLA/IDOR**, thay đổi `resourceId` để qua đối tượng khác, cập nhật role của chính mình, vượt tenant và thử tạo một policy `Permit` nhằm ghi đè guardrail.
+In integration tests, genuinely mutate resource state, roles/ACLs, and policies on the server before re-calling endpoints. Essential scenarios include **BOLA/IDOR**, swapping `resourceId` to target another object, updating one's own roles, crossing tenants, and attempting to craft a `Permit` policy overriding guardrails.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Ứng dụng có hai tenant `t_red` và `t_blue`. Trong `t_red`, user `u_dev` có vai trò `project_editor` tại dự án `p_1`. Tài liệu `doc_A` nằm trong `p_1`, trạng thái `draft` nhưng classification là `confidential`. User `u_dev` có `clearance=standard`; tenant policy yêu cầu `clearance=high` để sửa tài liệu confidential. User `u_mgr` là owner của `doc_A`, có clearance cao. Tài liệu `doc_B` ở `t_blue`.
+An application has two tenants `t_red` and `t_blue`. In `t_red`, user `u_dev` holds `project_editor` in project `p_1`. Document `doc_A` resides in `p_1`, is in `draft` status, yet classified `confidential`. User `u_dev` has `clearance=standard`; tenant policy requires `clearance=high` to edit confidential documents. User `u_mgr` owns `doc_A` and holds high clearance. Document `doc_B` is in `t_blue`.
 
 Policy:
 
@@ -491,15 +491,15 @@ R5: target tenant!=trusted tenant         -> hard Deny
 R6: no rule grants permission             -> default Deny
 ```
 
-Hãy xác định kết quả và lý do cho bốn tình huống:
+Determine the outcome and reason for four scenarios:
 
-1. `u_dev` sửa `doc_A` khi tài liệu còn `draft`.
-2. `u_mgr` sửa `doc_A` khi tài liệu chuyển sang `locked`.
-3. `u_dev` đổi `resourceId` trong request sang `doc_B` thuộc `t_blue`.
-4. Metadata `classification` tạm thời không đọc được nhưng RBAC vẫn trả `Permit`.
+1. `u_dev` updates `doc_A` while still `draft`.
+2. `u_mgr` updates `doc_A` once it becomes `locked`.
+3. `u_dev` changes `resourceId` in the request to `doc_B` in `t_blue`.
+4. `classification` metadata is temporarily unreadable while RBAC still returns `Permit`.
 
-**Đáp án tham khảo:** (1) `Deny` vì R3 áp dụng dù R1 `Permit`; (2) `Deny` vì R4 áp dụng dù R2 `Permit`; (3) `Deny` từ hard tenant guardrail R5, không được tái sử dụng quyết định ở `t_red`; (4) `Indeterminate` ảnh hưởng kiểm tra bắt buộc nên không thực thi, phản hồi lỗi phù hợp và ghi nhận sự cố attribute source. Để triển khai an toàn, nhóm cần bổ sung test cả hai thứ tự R1/R3, kiểm tra policy revision và audit rõ ID rule/nguồn quyết định.
+**Reference answers:** (1) `Deny` because R3 applies despite R1's `Permit`; (2) `Deny` because R4 applies despite R2's `Permit`; (3) `Deny` from hard tenant guardrail R5—decisions from `t_red` must never be reused; (4) `Indeterminate` affects a mandatory check, so do not execute, return an appropriate error, and log the attribute-source failure. To deploy safely, the team should add tests for both R1/R3 orderings, check policy revisions, and clearly audit rule IDs and decision sources.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Xung đột policy không thể giải quyết bằng cách tin role có quyền cao nhất hoặc rule xuất hiện đầu tiên trong kết quả truy vấn. Cần định nghĩa **thuật toán kết hợp**, **ranh giới guardrail**, **quy tắc ưu tiên**, **xử lý lỗi đánh giá** và **nghĩa vụ thực thi** một cách nhất quán. Quyền cấp ở RBAC/ACL có thể bị giới hạn bởi ABAC và tenant isolation; quyết định thiếu dữ kiện quan trọng phải được xử lý an toàn. Việc quản lý phiên bản, kiểm thử ma trận, quan sát xung đột và audit giải trình giúp policy thay đổi mà không tạo ra con đường vượt quyền.
+Policy conflicts cannot be solved by trusting the highest-privileged role or the first rule returned by a query. Consistently define **combining algorithms**, **guardrail boundaries**, **precedence rules**, **evaluation-error handling**, and **execution obligations**. Permissions granted via RBAC/ACL can be constrained by ABAC and tenant isolation; decisions missing critical facts must fail safely. Versioning, matrix testing, conflict monitoring, and explainable audits allow policies to evolve without creating privilege bypass paths.

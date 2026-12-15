@@ -1,10 +1,10 @@
-# Parent-child resource
+# Parent-Child Resource
 
-## 1. Quan hệ cha–con trong phân quyền tài nguyên
+## 1. Parent–Child Relationships in Resource Authorization
 
-**Parent-child resource** là cách mô hình hóa một tài nguyên nằm trong phạm vi quản lý của tài nguyên khác. Trong ReBAC, quan hệ giữa hai đối tượng có thể trở thành một đường suy ra quyền truy cập: người dùng có quyền trên tài nguyên cha có thể được hưởng một số quyền trên tài nguyên con nếu policy định nghĩa như vậy.
+**Parent–child resource** is a way of modeling a resource located within the management scope of another resource. In ReBAC, the relationship between two objects can become a path for deriving access permissions: a user with permissions on a parent resource may gain certain permissions on child resources if policy defines it that way.
 
-Ví dụ, hệ thống cộng tác có cấu trúc:
+For example, a collaboration system has the structure:
 
 ```text
 project:p-7
@@ -13,20 +13,20 @@ project:p-7
     └── document:d-105
 ```
 
-Người dùng được cấp quyền xem dự án có thể được phép xem tài liệu bên trong. Tuy nhiên, điều đó không tự động cho họ quyền sửa tài liệu, xóa thư mục hoặc chuyển tài liệu sang dự án khác.
+A user granted permission to view the project may be permitted to view documents inside it. However, that does not automatically give them permission to edit documents, delete folders, or move documents to another project.
 
-Điểm quan trọng là tách hai ý:
+The key point is to separate two ideas:
 
-- **Quan hệ cấu trúc:** tài liệu có thư mục cha; thư mục có dự án cha.
-- **Quy tắc phân quyền:** quyền nào trên cha được dùng để suy ra quyền nào trên con.
+- **Structural relationship:** the document has a parent folder; the folder has a parent project.
+- **Authorization rule:** which permissions on the parent are used to derive which permissions on the child.
 
-Một cạnh có tên `parent` chỉ biểu diễn dữ kiện quan hệ. Nó không mang sẵn ngữ nghĩa “kế thừa mọi quyền”. Hệ thống phải định nghĩa phép suy ra trong authorization model. OpenFGA mô tả parent-child như một dạng quan hệ giữa đối tượng, kết hợp với model để làm quyền trên một đối tượng ảnh hưởng đến đối tượng khác. [OpenFGA, Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child)
+An edge named `parent` represents only a relationship fact. It does not carry built-in semantics of “inherit all permissions”. The system must define derivations in the authorization model. OpenFGA describes parent-child as a form of object-to-object relationship combined with a model so that permissions on one object affect another. [OpenFGA, Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child)
 
-Bài học này đặt quan hệ cha–con trong nền tảng IAM: danh tính đã được xác thực, quyền trên từng tài nguyên, ownership, ít quyền nhất và vòng đời cấp hoặc thu hồi quyền. Các ví dụ là quy tắc thiết kế minh họa, không phải hành vi mặc định của mọi sản phẩm ReBAC.
+This lesson places parent–child relationships in an IAM foundation: authenticated identity, per-resource permissions, ownership, least privilege, and grant/revocation lifecycles. The examples are illustrative design rules, not default behavior of every ReBAC product.
 
-## 2. Một quan hệ cấu trúc, nhiều lựa chọn chính sách
+## 2. One Structural Relationship, Multiple Policy Choices
 
-Giả sử An là người xem dự án `p-7`; Bình là chủ sở hữu thư mục `f-21`; Chi là chủ sở hữu tài liệu `d-104`.
+Suppose An is a viewer of project `p-7`; Bình is the owner of folder `f-21`; Chi is the owner of document `d-104`.
 
 ```text
 An   --viewer--> project:p-7
@@ -37,39 +37,39 @@ document:d-104 --parent--> folder:f-21
 folder:f-21    --parent--> project:p-7
 ```
 
-Trong biểu diễn trên, mũi tên `parent` đi từ con đến cha: từ tài liệu tìm thư mục cha, rồi từ thư mục tìm dự án cha. Trong giao diện người dùng, cây thường được vẽ từ cha xuống con. Hai cách vẽ không mâu thuẫn; chúng phục vụ hai cách đọc khác nhau.
+In the representation above, the `parent` arrow goes from child to parent: from document find the parent folder, then from folder find the parent project. In user interfaces, trees are often drawn top-down from parent to child. The two drawings do not conflict; they serve two different reading directions.
 
-Cần công bố quy ước hướng cạnh trước khi viết tuple hoặc giải thích kết quả. Nếu đảo nhầm đối tượng và chủ thể của một tuple, dữ liệu có thể không tạo đường cấp quyền mong muốn, hoặc tạo một đường hoàn toàn khác.
+State the edge-direction convention before writing tuples or explaining results. Swapping the object and subject of a tuple by mistake can result in data that creates no expected permission path, or creates an entirely different path.
 
-### 2.1. Chính sách xuyên suốt của bài
+### 2.1. End-to-End Policy of This Lesson
 
-Ta chọn các quy tắc sau để phân tích:
+We choose the following rules for analysis:
 
-| Tài nguyên | Quyền xem | Quyền sửa nội dung | Quyền tạo tài nguyên con |
+| Resource | View Permission | Content Edit Permission | Create Child Resource Permission |
 |---|---|---|---|
-| Project | Owner hoặc viewer trực tiếp | Ngoài phạm vi ví dụ | Owner được tạo folder |
-| Folder | Owner, viewer trực tiếp hoặc người được xem project cha | Ngoài phạm vi ví dụ | Owner được tạo document |
-| Document | Owner, editor, viewer trực tiếp hoặc người được xem folder cha | Owner hoặc editor trực tiếp | Không có tài nguyên con trong ví dụ |
+| Project | Direct owner or viewer | Out of example scope | Owner can create folders |
+| Folder | Direct owner, direct viewer, or anyone who can view parent project | Out of example scope | Owner can create documents |
+| Document | Direct owner, editor, viewer, or anyone who can view parent folder | Direct owner or editor | No child resources in example |
 
-Ngoài ra, owner trực tiếp của document được yêu cầu di chuyển document. Thao tác di chuyển còn cần quyền ở thư mục nguồn và thư mục đích; phần sau sẽ phân tích điều kiện này.
+In addition, the document's direct owner may request moving the document. Moving also requires permissions on the source folder and destination folder; a later section analyzes this condition.
 
-Với lựa chọn đó, An có thể xem `d-104` nhờ quyền xem project. An không được sửa `d-104` vì đường kế thừa của quyền sửa chưa được định nghĩa.
+Under that choice, An can view `d-104` thanks to project view permission. An cannot edit `d-104` because no inheritance path for edit permission is defined.
 
-Bình được xem `d-104` vì là owner của folder cha. Bình không tự động trở thành owner của tài liệu. Chi vẫn là owner trực tiếp của tài liệu và có quyền sửa tài liệu theo policy.
+Bình can view `d-104` as owner of the parent folder. Bình does not automatically become owner of the document. Chi remains the document's direct owner and has permission to edit the document per policy.
 
-### 2.2. Ownership và containment là hai quan hệ khác nhau
+### 2.2. Ownership and Containment Are Two Different Relationships
 
-`document --parent--> folder` nói tài liệu thuộc container nào. `document --owner--> user` nói ai giữ vai trò owner trực tiếp theo mô hình của ứng dụng.
+`document --parent--> folder` states which container the document belongs to. `document --owner--> user` states who holds the direct owner role under the application's model.
 
-Hai quan hệ này trả lời hai câu hỏi khác nhau. Di chuyển tài liệu sang folder khác không nhất thiết đổi owner; đổi owner cũng không nhất thiết thay folder cha.
+These two relationships answer two different questions. Moving a document to another folder does not necessarily change owner; changing owner does not necessarily change the parent folder.
 
-Nếu sản phẩm muốn owner của project quản trị mọi tài nguyên con, cần định nghĩa quyền quản trị được suy ra rõ ràng. Không nên đổi nghĩa của mọi quan hệ owner thành “owner trực tiếp hoặc bất kỳ người nào quản trị tổ tiên” mà vẫn dùng tên đó cho giao diện chuyển quyền sở hữu.
+If a product wants the project owner to administer all child resources, derived administrative permissions must be defined explicitly. Do not redefine every owner relationship to mean “direct owner or any ancestor administrator” while still using that same name in the ownership-transfer UI.
 
-Một cách giữ nghĩa rõ là tách `owner` trực tiếp khỏi quyền tính toán như `can_manage`, `can_view` hoặc `can_edit`. Khi điều tra ai có thể truy cập, hệ thống có thể giải thích cả đường trực tiếp lẫn đường qua cha mà không đánh đồng chúng.
+One way to keep semantics clear is to separate direct `owner` from computed permissions like `can_manage`, `can_view`, or `can_edit`. When investigating who can access, the system can explain both direct paths and parent paths without conflating them.
 
-## 3. Quyền kế thừa đi theo hành động cụ thể
+## 3. Inherited Permissions Follow Specific Actions
 
-Một mô tả trừu tượng cho quyền xem document trong ví dụ:
+An abstract description of document view permission in the example:
 
 ```text
 View(document)
@@ -84,9 +84,9 @@ View(folder)
       ∪ View(ParentProject(folder))
 ```
 
-Ký hiệu `∪` là hợp các tập chủ thể. Nếu người dùng xuất hiện trong ít nhất một tập được phép, họ thuộc tập có quyền xem theo công thức này.
+The symbol `∪` denotes set union of subjects. If a user appears in at least one permitted set, they belong to the set allowed to view under this formula.
 
-Quyền sửa được định nghĩa riêng:
+Edit permission is defined separately:
 
 ```text
 Edit(document)
@@ -94,29 +94,29 @@ Edit(document)
       ∪ DirectEditor(document)
 ```
 
-Không có `Edit(parent)` trong biểu thức, nên quyền sửa không lan từ cha xuống con. Đây là một lựa chọn có chủ ý để quyền xem trên phạm vi rộng không biến thành khả năng thay đổi toàn bộ nội dung.
+There is no `Edit(parent)` in the expression, so edit permission does not propagate down from parent to child. This is an intentional choice so broad view access does not turn into the ability to alter all content.
 
-Các engine ReBAC có cách diễn đạt phép đi qua quan hệ và phép kết hợp tập riêng. Chẳng hạn, SpiceDB có toán tử mũi tên để đi từ quan hệ trên đối tượng đến permission của đối tượng liên quan. Không nên sao chép cú pháp giữa các engine rồi giả định ngữ nghĩa giống nhau. [SpiceDB, Schema Language Reference](https://authzed.com/docs/spicedb/concepts/schema)
+ReBAC engines have their own ways of expressing relation traversal and set combination. For example, SpiceDB has an arrow operator to traverse from a relation on an object to a permission on the related object. Do not copy syntax across engines and assume identical semantics. [SpiceDB, Schema Language Reference](https://authzed.com/docs/spicedb/concepts/schema)
 
-### 3.1. Có quyền trên con không suy ra quyền trên cha
+### 3.1. Having Permission on a Child Does Not Imply Permission on the Parent
 
-Nếu Dũng được cấp viewer trực tiếp trên `document:d-104`, công thức trên cho phép Dũng xem tài liệu đó. Nó không cho phép Dũng xem `folder:f-21`, `project:p-7` hoặc tài liệu `d-105`.
+If Dũng is granted direct viewer on `document:d-104`, the formula above allows Dũng to view that document. It does not allow Dũng to view `folder:f-21`, `project:p-7`, or document `d-105`.
 
-Một sản phẩm có thể cho người dùng mở một tài liệu được chia sẻ qua liên kết mà không được liệt kê thư mục chứa tài liệu. Khi đó, breadcrumb phải được thiết kế để không tự tiết lộ tên thư mục hoặc dự án bị hạn chế.
+A product may allow a user to open a document shared via link without listing the folder containing it. In that case, breadcrumbs must be designed not to leak restricted folder or project names.
 
-Nếu cần quyền điều hướng tối thiểu trên cha, hãy mô hình hóa hành động riêng như `can_discover` hoặc `can_traverse`. Không dùng quyền xem một tài liệu để suy ra quyền liệt kê toàn bộ tài nguyên cùng cấp.
+If minimal navigation permission on a parent is needed, model a separate action such as `can_discover` or `can_traverse`. Never use permission to view one document to derive permission to list all sibling resources.
 
-### 3.2. Sửa con không có nghĩa được thay đổi đường cấp quyền
+### 3.2. Editing a Child Does Not Mean Changing the Permission-Granting Path
 
-Editor của document được sửa nội dung theo ví dụ. Nếu editor được tự thay `parent`, họ có thể chuyển tài liệu nhạy cảm vào một folder có tập viewer rộng hơn.
+A document editor can edit content per the example. If an editor could arbitrarily change `parent`, they could move a sensitive document into a folder with a broader set of viewers.
 
-Do đó, thay parent là một thao tác quản trị có ảnh hưởng phân quyền. Quyền sửa nội dung, quyền chia sẻ, quyền chuyển owner và quyền di chuyển cần được phân biệt khi yêu cầu sản phẩm khác nhau.
+Thus, changing parent is an administrative operation with authorization impact. Content edit permission, sharing permission, ownership transfer permission, and move permission must be distinguished when product requirements differ.
 
-Ví dụ này chỉ cho owner document yêu cầu di chuyển, đồng thời yêu cầu quyền điều khiển container nguồn và đích. Một sản phẩm khác có thể dùng vai trò quản trị riêng, nhưng không nên để quyền thay cấu trúc phát sinh ngầm từ một endpoint cập nhật nội dung.
+This example allows only the document owner to request a move, while also requiring control permissions on source and destination containers. Another product might use a dedicated administrative role, but structural modification permissions should never arise implicitly from a content update endpoint.
 
-## 4. Cây tài nguyên không đồng nhất với đồ thị cấp quyền
+## 4. The Resource Tree Is Not Identical to the Authorization Graph
 
-Cấu trúc project–folder–document trong ví dụ là một cây: mỗi tài nguyên con có đúng một cha cấu trúc đang hoạt động. Nhưng đồ thị phân quyền còn chứa quan hệ với user và có thể chứa group, tổ chức hoặc các quan hệ chia sẻ khác.
+The project–folder–document structure in the example is a tree: each child resource has at most one active structural parent. Yet the authorization graph also contains relationships with users and may include groups, organizations, or other sharing relationships.
 
 ```mermaid
 flowchart LR
@@ -127,66 +127,66 @@ flowchart LR
     F -->|parent| P
 ```
 
-Khi kiểm tra An có thể xem document không, hệ thống không chỉ xem owner trực tiếp của document. Nó giải biểu thức quyền xem và đi qua các quan hệ cha đã được khai báo.
+When checking whether An can view the document, the system does not look only at the document's direct owner. It evaluates the view permission expression and traverses the declared parent relationships.
 
-### 4.1. Phân cấp lưu trữ, hiển thị và phân quyền có thể khác nhau
+### 4.1. Storage, Display, and Authorization Hierarchies Can Differ
 
-Một tài liệu có thể được gắn nhiều nhãn, xuất hiện trong nhiều collection hoặc có shortcut ở nhiều folder. Không phải mọi quan hệ hiển thị đó đều nên trở thành cạnh `parent` cấp quyền.
+A document may have multiple tags, appear in multiple collections, or have shortcuts in multiple folders. Not every such display relationship should become a permission-granting `parent` edge.
 
-Nếu đưa tài liệu vào một collection công khai cũng làm tài liệu nhận quyền xem từ collection, thao tác tổ chức giao diện đã trở thành thao tác chia sẻ dữ liệu. Điều này chỉ đúng khi sản phẩm chủ ý chọn ngữ nghĩa đó.
+If placing a document into a public collection also causes the document to receive view permissions from the collection, a UI organization action has become a data-sharing action. This is right only when the product intentionally chooses those semantics.
 
-Có thể tách các quan hệ:
+Relationships can be separated:
 
 ```text
-parent          Container cấu trúc có ảnh hưởng phân quyền
-tagged_with     Nhãn phân loại, không tự cấp quyền
-shortcut_to     Liên kết điều hướng, không tự cấp quyền đích
-related_to      Liên hệ nghiệp vụ, không tự cấp quyền
+parent          Structural container affecting authorization
+tagged_with     Classification tag, does not grant permission automatically
+shortcut_to     Navigation link, does not grant target permissions automatically
+related_to      Business link, does not grant permission automatically
 ```
 
-Tên quan hệ chỉ là tên. Điều quyết định vẫn là permission nào tham chiếu đến quan hệ đó trong policy.
+A relation name is just a name. What decides behavior is still which permission references that relation in policy.
 
-### 4.2. Một hay nhiều cha?
+### 4.2. One Parent or Multiple Parents?
 
-Nếu document có hai cha và quyền xem được lấy theo phép hợp, chỉ cần một trong hai cha cho phép là người dùng có thể xem document.
+If a document has two parents and view permission uses union, satisfying either parent allows the user to view the document.
 
 ```text
 document:d-104 --parent--> folder:restricted
 document:d-104 --parent--> folder:general
 
 View(d-104)
-    chứa View(restricted) ∪ View(general)
+    contains View(restricted) ∪ View(general)
 ```
 
-Thêm cạnh đến `folder:general` có thể làm rộng quyền dù cạnh đến folder hạn chế vẫn còn. Việc người dùng không có quyền ở một cha không tự đóng vai trò phủ quyết quyền nhận từ cha khác.
+Adding an edge to `folder:general` can widen permissions even though the edge to the restricted folder remains. A user lacking permission on one parent does not automatically act as a veto over permissions received from another parent.
 
-Nếu nghiệp vụ yêu cầu “thỏa tất cả phạm vi”, phải thiết kế điều kiện giao hoặc ràng buộc tương ứng theo ngữ nghĩa engine. Đó là một chính sách khác, không phải hệ quả tự nhiên của việc đặt nhiều cha.
+If business rules require “satisfy all scopes”, an intersection condition or corresponding constraint must be designed per engine semantics. That is a different policy, not a natural consequence of adding multiple parents.
 
-Trong bài, ứng dụng chọn đúng một parent cho mỗi document và một project cha cho mỗi folder. Ràng buộc này giúp thao tác di chuyển và giải thích quyền đơn giản hơn, nhưng phải được thực thi ở đường ghi dữ liệu.
+In this lesson, the application chooses at most one parent per document and one parent project per folder. This constraint simplifies move operations and permission explanations, but must be enforced on the data-write path.
 
-## 5. Các bất biến cần giữ cho cấu trúc cha–con
+## 5. Invariants to Maintain for Parent–Child Structures
 
-Authorization model thường mô tả loại đối tượng được tham gia một quan hệ và cách tính quyền. Những yêu cầu dữ liệu như “đúng một cha”, “cha còn tồn tại” hoặc “cùng tenant” cần được xác định và kiểm soát bổ sung theo khả năng của hệ thống.
+An authorization model typically describes which object types can participate in a relation and how permissions are computed. Data requirements like “exactly one parent”, “parent exists”, or “same tenant” must be defined and controlled additionally according to system capabilities.
 
-Với ví dụ này, các bất biến là:
+For this example, the invariants are:
 
-| Bất biến | Ý nghĩa |
+| Invariant | Meaning |
 |---|---|
-| Đúng loại cha | Document chỉ có folder cha; folder chỉ có project cha |
-| Một cha cấu trúc đang hoạt động | Không tồn tại đồng thời hai đường chứa ngoài ý định |
-| Cha tồn tại và hoạt động | Không cấp quyền qua container bị xóa hoặc chưa hoàn tất tạo |
-| Cùng ranh giới tenant | Không nối tài nguyên của hai tenant bằng đường cấp quyền |
-| Không có chu trình cấu trúc | Nếu mở rộng folder lồng nhau, không cho một folder trở thành tổ tiên của chính nó |
-| Ghi quan hệ có thẩm quyền | Chỉ service và người dùng có quyền quản trị tương ứng được thay cạnh |
-| Định danh không bị tái dùng sai | Quan hệ cũ không vô tình gắn vào đối tượng mới mang lại cùng ID |
+| Correct parent type | Documents have only folder parents; folders have only project parents |
+| One active structural parent | Two unintended containment paths cannot coexist |
+| Parent exists and is active | Do not grant permissions via deleted or partially created containers |
+| Same tenant boundary | Do not link resources of two tenants with a permission-granting path |
+| No structural cycles | If extended to nested folders, never let a folder become its own ancestor |
+| Authorized relationship writes | Only services and users with corresponding admin permissions may modify edges |
+| Identifiers not misused across reuse | Old relationships never accidentally attach to a new object given the same ID |
 
-Một khóa ngoại trong cơ sở dữ liệu nghiệp vụ có thể giúp kiểm tra tồn tại ở cơ sở dữ liệu đó. Nó không tự bảo đảm đồ thị quan hệ ở một dịch vụ khác đã được cập nhật đồng bộ.
+A foreign key in a business database can help enforce existence in that database. It does not automatically guarantee the relationship graph in another service has been updated synchronously.
 
-Tương tự, khai báo `parent: [folder]` trong model chỉ giới hạn kiểu chủ thể có thể được gán vào quan hệ; không nên suy ra nó bảo đảm đúng một tuple parent hoặc folder cùng tenant. Cần đọc hợp đồng của engine và thực thi phần bất biến còn lại ở service quản lý tài nguyên.
+Similarly, declaring `parent: [folder]` in the model restricts only the subject types assignable to the relation; do not infer it guarantees exactly one parent tuple or a same-tenant folder. Read the engine's contract and enforce the remaining invariants in the resource management service.
 
-## 6. Model minh họa với OpenFGA
+## 6. Illustrative Model with OpenFGA
 
-Model sau dùng DSL của OpenFGA, khai báo schema 1.1 và ba tầng tài nguyên. Nó mô tả các đường cấp quyền của ví dụ; không bao gồm kiểm tra trạng thái tài khoản, tenant hay tính sẵn sàng của đối tượng.
+The following model uses OpenFGA's DSL, declaring schema 1.1 and three resource tiers. It describes the example's permission-granting paths; it does not include checks for account status, tenant, or object availability.
 
 ```text
 model
@@ -223,11 +223,11 @@ type document
     define can_move: owner
 ```
 
-Ở đây, `can_view from parent` trên document nghĩa là tìm các folder được gán trực tiếp vào quan hệ parent, rồi dùng `can_view` của những folder đó. `can_view` của folder lại có thể được suy ra từ project cha. Đây là cơ chế tham chiếu quan hệ trên đối tượng liên quan, không phải sao chép các viewer của cha vào từng con. [OpenFGA, Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child)
+Here, `can_view from parent` on document means finding the folders directly assigned to the parent relation and then using `can_view` of those folders. A folder's `can_view` can in turn be derived from its parent project. This is a mechanism referencing permissions on related objects, not copying parent viewers onto every child. [OpenFGA, Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child)
 
-### 6.1. Dữ kiện quan hệ cụ thể
+### 6.1. Concrete Relationship Facts
 
-Bảng dưới dùng tên trường `user`, `relation`, `object` của relationship tuple. Trong một quan hệ giữa hai tài nguyên, trường `user` có thể chứa định danh một đối tượng khác; không có nghĩa đối tượng đó là một con người.
+The table below uses the `user`, `relation`, `object` field names of relationship tuples. In a relationship between two resources, the `user` field can hold another object's identifier; it does not mean that object is a human.
 
 | user | relation | object |
 |---|---|---|
@@ -240,87 +240,87 @@ Bảng dưới dùng tên trường `user`, `relation`, `object` của relations
 | `folder:f-21` | `parent` | `document:d-105` |
 | `user:lan` | `owner` | `document:d-105` |
 
-Đọc dòng thứ tư: folder `f-21` là parent của document `d-104`. Nếu đổi vị trí user và object, đó không còn là cùng dữ kiện.
+Read the fourth row: folder `f-21` is the parent of document `d-104`. Swapping `user` and `object` no longer represents the same fact.
 
-Các tuple ở đây gán vai trò trực tiếp như `owner` hoặc `viewer`, hoặc gán quan hệ cấu trúc `parent`. Ứng dụng kiểm tra permission tính toán như `can_view`; không cần ghi một tuple `can_view` riêng cho từng người dùng trên từng tài liệu.
+The tuples here assign direct roles like `owner` or `viewer`, or assign the structural `parent` relationship. The application checks computed permissions such as `can_view`; it does not need to write a separate `can_view` tuple for every user on every document.
 
-### 6.2. Lần theo một quyết định
+### 6.2. Tracing a Decision
 
-Để biết An có được xem `document:d-104` không:
+To know whether An can view `document:d-104`:
 
 ```text
 can_view(user:an, document:d-104)
-  → không có owner/editor/viewer trực tiếp phù hợp
-  → document:d-104 có parent là folder:f-21
-  → xét can_view(user:an, folder:f-21)
-      → không có owner/viewer trực tiếp phù hợp
-      → folder:f-21 có parent là project:p-7
-      → xét can_view(user:an, project:p-7)
-          → user:an là viewer trực tiếp
-  → có một đường cấp quyền hợp lệ
+  → no matching direct owner/editor/viewer
+  → document:d-104 has parent folder:f-21
+  → evaluate can_view(user:an, folder:f-21)
+      → no matching direct owner/viewer
+      → folder:f-21 has parent project:p-7
+      → evaluate can_view(user:an, project:p-7)
+          → user:an is direct viewer
+  → valid permission-granting path exists
 ```
 
-Để biết An có được sửa `d-104` không, hệ thống dùng `can_edit`. Biểu thức đó chỉ xét owner hoặc editor trực tiếp. Đường qua folder và project không được tham chiếu, nên không tạo quyền sửa.
+To know whether An can edit `d-104`, the system uses `can_edit`. That expression checks only direct owner or editor. The path through folder and project is not referenced, so it grants no edit permission.
 
-Từ cùng bộ dữ kiện, kết quả kỳ vọng ở tầng model là:
+From the same set of facts, expected results at the model layer are:
 
-| Chủ thể | Kiểm tra | Kết quả kỳ vọng | Căn cứ |
+| Subject | Check | Expected Result | Basis |
 |---|---|---|---|
-| An | Xem `d-104` | Cho phép | Viewer của project tổ tiên |
-| An | Sửa `d-104` | Từ chối | Không có owner/editor trực tiếp |
-| Bình | Xem `d-104` | Cho phép | Owner của folder cha |
-| Bình | Sửa `d-104` | Từ chối | Owner folder không nằm trong biểu thức sửa document |
-| Chi | Sửa `d-104` | Cho phép | Owner trực tiếp |
-| Dũng | Xem `d-104` | Cho phép | Viewer trực tiếp |
-| Dũng | Xem `f-21` | Từ chối | Quyền trên con không đi ngược lên cha |
-| Dũng | Xem `d-105` | Từ chối | Không có đường cấp quyền đến tài liệu cùng cấp |
+| An | View `d-104` | Allow | Viewer of ancestor project |
+| An | Edit `d-104` | Deny | No direct owner/editor |
+| Bình | View `d-104` | Allow | Owner of parent folder |
+| Bình | Edit `d-104` | Deny | Folder owner is not in document edit expression |
+| Chi | Edit `d-104` | Allow | Direct owner |
+| Dũng | View `d-104` | Allow | Direct viewer |
+| Dũng | View `f-21` | Deny | Child permissions do not propagate up to parent |
+| Dũng | View `d-105` | Deny | No permission path to sibling document |
 
-Các kết quả này giả định không có tuple nào khác ngoài dữ kiện minh họa. Chúng là dự kiến học tập của model, không phải báo cáo chạy thử một authorization server.
+These results assume no tuples exist other than the illustrative facts. They are educational predictions of the model, not test reports from running an authorization server.
 
-### 6.3. Model chưa phải toàn bộ quyết định của ứng dụng
+### 6.3. The Model Is Not Yet the Whole Application Decision
 
-Trong nền tảng nhiều tenant của bài, quyết định cuối cùng có thể được tổ chức như sau:
+In this lesson's multi-tenant platform, the final decision can be organized as follows:
 
 ```text
 allow =
-    danh tính đã được xác thực
-    AND tài khoản đang hoạt động
-    AND chủ thể đủ điều kiện sử dụng tenant của request
-    AND tài nguyên tồn tại và đang hoạt động
-    AND đường cha-con nằm trong ranh giới tenant hợp lệ
-    AND kiểm tra can_<action> trên tài nguyên được phép
+    identity is authenticated
+    AND account is active
+    AND subject is eligible to use the request's tenant
+    AND resource exists and is active
+    AND parent–child path lies within valid tenant boundaries
+    AND can_<action> check on the resource is permitted
 ```
 
-Đây là các điều kiện của ví dụ. Có thể đưa một phần vào model ReBAC hoặc đánh giá ở lớp policy khác, miễn mọi đường truy cập đều thực thi đầy đủ và dựa trên dữ liệu có thẩm quyền.
+These are the example's conditions. Part of them may be placed in the ReBAC model or evaluated in another policy layer, provided every access path enforces them completely and relies on authoritative data.
 
-OpenFGA có hướng dẫn dùng phép giao để yêu cầu đồng thời nhiều đường cấp quyền, chẳng hạn vừa là thành viên tổ chức vừa có quyền trên tài liệu. Việc một người có đường quyền trực tiếp không bắt buộc phải vượt qua mọi ràng buộc tổ chức nếu model được định nghĩa bằng phép giao phù hợp. [OpenFGA, Multiple Restrictions](https://openfga.dev/docs/modeling/multiple-restrictions)
+OpenFGA provides guidance on using intersection to require multiple permission paths simultaneously, such as both being an organization member and having document permission. Having a direct permission path does not have to bypass all organization constraints if the model is defined with appropriate intersection. [OpenFGA, Multiple Restrictions](https://openfga.dev/docs/modeling/multiple-restrictions)
 
-Nếu sản phẩm hỗ trợ người dùng khách ngoài tenant, phải xác định quyền khách và phạm vi của họ riêng. Không sửa tạm điều kiện tenant thành “ai có một tuple thì được vào mọi tenant”.
+If the product supports external guest users outside the tenant, guest permissions and scopes must be defined separately. Do not loosely alter the tenant check to “anyone with a tuple can enter any tenant”.
 
-## 7. Tạo tài nguyên con: kiểm tra ở container trước
+## 7. Creating Child Resources: Check the Container First
 
-Trước khi document tồn tại, chưa có một đối tượng document hoàn chỉnh để dựa vào đó kiểm tra quyền tạo. Quyền tạo thường được gắn với container đích và loại tài nguyên cần tạo.
+Before a document exists, there is no complete document object on which to check creation permission. Create permissions are typically attached to the target container and the type of resource being created.
 
-Trong ví dụ:
+In the example:
 
 ```text
-Yêu cầu: tạo document mới trong folder:f-21
+Request: create new document in folder:f-21
 
-Kiểm tra:
-    actor đủ điều kiện sử dụng tenant
-    folder:f-21 tồn tại và hoạt động
-    actor có can_create_document trên folder:f-21
+Checks:
+    actor is eligible to use the tenant
+    folder:f-21 exists and is active
+    actor has can_create_document on folder:f-21
 
-Sau đó:
-    tạo định danh document
-    gán parent do backend xác định
-    gán owner ban đầu theo quy tắc sản phẩm
-    đưa document vào trạng thái có thể phục vụ khi dữ liệu và quyền đã sẵn sàng
+Then:
+    generate document identifier
+    assign backend-determined parent
+    assign initial owner per product rules
+    move document to servable state once data and permissions are ready
 ```
 
-Quyền xem folder không bao gồm quyền tạo document trong model. Vì vậy, An xem được folder qua project nhưng không được tự tạo tài liệu trong folder.
+Folder view permission does not include document creation permission in the model. Thus, An can view the folder via the project but cannot create documents in the folder.
 
-Một API nguy hiểm là nhận nguyên bộ tuple từ client:
+A dangerous API pattern is accepting a raw tuple set from the client:
 
 ```json
 {
@@ -331,17 +331,17 @@ Một API nguy hiểm là nhận nguyên bộ tuple từ client:
 }
 ```
 
-Những trường này có ảnh hưởng phân quyền. Backend cần kiểm tra quyền cho từng thay đổi được phép, tự xây dựng tập dữ kiện quan hệ và giới hạn giá trị theo ngữ cảnh đã xác minh. Quyền tạo tài liệu không mặc nhiên là quyền chỉ định bất kỳ owner hoặc chia sẻ cho bất kỳ chủ thể nào.
+These fields have authorization impact. The backend must check permission for each permitted change, construct the relationship facts itself, and constrain values to the verified context. Document creation permission does not implicitly allow designating any owner or sharing with any subject.
 
-Khi dữ liệu nghiệp vụ và đồ thị quyền nằm ở hai kho khác nhau, tạo bản ghi dữ liệu xong rồi công bố ngay trước khi ghi quyền có thể tạo trạng thái thiếu nhất quán. Một cách thiết kế là giữ tài nguyên ở trạng thái chưa công bố, ghi và xác nhận quan hệ, rồi mới cho phép phục vụ theo một quy trình có thể thử lại.
+When business data and the permission graph live in two different stores, creating the data record and publishing it immediately before writing permissions can produce inconsistent states. One design keeps the resource in an unpublished state, writes and confirms relationships, and only then makes it servable via a retryable workflow.
 
-Đây là một lựa chọn triển khai, không phải bảo đảm tự động của ReBAC. Hệ thống vẫn cần xử lý lỗi từng bước, chống ghi lặp và dọn tài nguyên tạo chưa hoàn tất.
+This is an implementation choice, not an automatic guarantee of ReBAC. The system still needs step-by-step error handling, idempotent writes, and cleanup of incomplete resources.
 
-## 8. Di chuyển tài nguyên là thay đổi quyền truy cập
+## 8. Moving a Resource Is an Access Permission Change
 
-Giả sử tài liệu `d-104` được chuyển từ `folder:f-21` sang `folder:f-90`. Folder mới thuộc một project khác nhưng cùng tenant.
+Suppose document `d-104` is moved from `folder:f-21` to `folder:f-90`. The new folder belongs to a different project within the same tenant.
 
-Trước khi chuyển:
+Before the move:
 
 ```text
 project:p-7
@@ -352,7 +352,7 @@ project:p-9
 └── folder:f-90
 ```
 
-Sau khi chuyển:
+After the move:
 
 ```text
 project:p-7
@@ -363,226 +363,226 @@ project:p-9
     └── document:d-104
 ```
 
-Nếu An chỉ có viewer ở `p-7`, đường cấp quyền qua parent cũ không còn tồn tại sau khi thay đổi đã có hiệu lực. Người có quyền xem `p-9` có thể nhận quyền xem `d-104` qua parent mới.
+If An only had viewer on `p-7`, the permission path via the old parent ceases to exist once the change takes effect. Users with view permission on `p-9` can receive view permission on `d-104` via the new parent.
 
-Đây là thay đổi phạm vi người được tiếp cận nội dung. Di chuyển không chỉ là cập nhật vị trí hiển thị trên giao diện.
+This changes the set of people able to reach the content. Moving is not merely updating display location in the UI.
 
-### 8.1. Kiểm tra cả tài nguyên, nguồn và đích
+### 8.1. Check Resource, Source, and Destination
 
-Theo policy minh họa:
+Under the illustrative policy:
 
 ```text
 can_move_document =
     can_move(actor, document)
     AND can_detach_document(actor, source_folder)
     AND can_attach_document(actor, destination_folder)
-    AND cùng tenant và loại tài nguyên hợp lệ
-    AND tài nguyên không bị khóa bởi quy trình nghiệp vụ
+    AND same tenant and valid resource types
+    AND resource is not locked by business workflow
 ```
 
-Nếu Chi chỉ là owner document, điều kiện `can_move` của document đúng nhưng chưa chắc có quyền detach ở folder nguồn hoặc attach ở folder đích. Kết quả toàn thao tác vẫn có thể là từ chối.
+If Chi is only the document owner, `can_move` on the document is satisfied, yet Chi might lack detach permission on the source folder or attach permission on the destination folder. The overall operation can still be denied.
 
-Điều này giúp ngăn hai tình huống: lấy nội dung ra khỏi phạm vi quản lý nguồn mà người dùng không được phép thay đổi, hoặc đưa nội dung vào container đích để khai thác tập người xem ở đó.
+This prevents two scenarios: pulling content out of a source management scope the user is not permitted to modify, or placing content into a destination container to exploit its viewer set.
 
-Một sản phẩm khác có thể dùng quyền quản trị project thay cho các permission trên folder. Điều quan trọng là công bố quyền nào cho phép thay đổi phạm vi truy cập và kiểm tra nó trước khi ghi parent.
+Another product might use project admin permissions instead of folder-level permissions. What matters is stating which permissions authorize changing access scope and checking them before writing parent.
 
-### 8.2. Quyền trực tiếp không tự mất khi đổi cha
+### 8.2. Direct Permissions Are Not Automatically Lost When Changing Parent
 
-Dũng có viewer trực tiếp trên `d-104`. Nếu thao tác di chuyển chỉ thay tuple parent và giữ nguyên các tuple trực tiếp, Dũng vẫn có đường xem tài liệu.
+Dũng has direct viewer on `d-104`. If the move operation replaces only the parent tuple and preserves direct tuples, Dũng still has a path to view the document.
 
-Tương tự, Chi vẫn là owner trực tiếp nếu quy trình không đổi owner. Việc An mất quyền qua project nguồn không kéo theo việc mọi người từng xem tài liệu đều mất quyền.
+Similarly, Chi remains direct owner if the workflow does not change owner. An losing permission via the source project does not imply everyone who could previously view the document loses access.
 
-Vì vậy, sản phẩm phải chọn quy tắc di chuyển:
+Therefore, the product must choose a move rule:
 
-| Lựa chọn | Ảnh hưởng đến chia sẻ trực tiếp |
+| Option | Effect on Direct Shares |
 |---|---|
-| Giữ chia sẻ trực tiếp | Các grant trực tiếp còn hiệu lực nếu những điều kiện khác vẫn thỏa |
-| Xóa hoặc hạn chế chia sẻ khi chuyển | Cần quy trình thu hồi grant rõ ràng và có thẩm quyền |
-| Chặn di chuyển khi có chia sẻ không tương thích | Người dùng phải xử lý chia sẻ trước khi chuyển |
+| Keep direct shares | Direct grants stay valid if other conditions remain satisfied |
+| Remove or restrict shares on move | Requires an explicit, authorized grant-revocation workflow |
+| Block move when incompatible shares exist | User must resolve shares before moving |
 
-Không nên diễn giải “di chuyển vào folder riêng tư” thành “tài liệu chắc chắn riêng tư” nếu model vẫn cho phép những đường cấp quyền trực tiếp.
+Do not interpret “moved into a private folder” as “the document is definitely private” if the model still allows direct permission-granting paths.
 
-### 8.3. Khoảng chuyển tiếp phải được kiểm soát
+### 8.3. The Transition Window Must Be Controlled
 
-Nếu ghi parent mới trước rồi xóa parent cũ, document tạm có hai cha. Với phép hợp, người xem của cả hai phía có thể nhận quyền.
+If the new parent is written before deleting the old parent, the document temporarily has two parents. Under union, viewers from both sides can receive permissions.
 
-Nếu xóa parent cũ trước rồi ghi parent mới, document có thể tạm không có cha. Người có quyền trực tiếp vẫn có thể xem nếu không có một điều kiện chặn ở tầng ứng dụng.
+If the old parent is deleted before writing the new parent, the document may temporarily have no parent. Users with direct permissions might still view it unless blocked at the application layer.
 
-Khi engine hỗ trợ thay đổi tập tuple trong một giao dịch, cần dùng đúng hợp đồng đó cho phần dữ liệu quan hệ. Tuy nhiên, giao dịch trong kho quyền không tự bao phủ cập nhật parent trong cơ sở dữ liệu nghiệp vụ.
+When the engine supports modifying a set of tuples in a single transaction, use that contract for the relationship data. However, a transaction in the permission store does not automatically cover updating parent in the business database.
 
-Một quy trình có thể đánh dấu tài nguyên đang di chuyển, chặn các thao tác bị ảnh hưởng, ghi trạng thái dự kiến và chỉ mở lại khi hai phía đạt điều kiện nhất quán. Quy trình đó cần version hoặc cơ chế kiểm soát cạnh tranh để hai yêu cầu di chuyển đồng thời không ghi đè nhau.
+A workflow can mark the resource as moving, block affected operations, record intended state, and reopen only when both sides reach consistency. That workflow needs versions or concurrency control so two simultaneous move requests do not overwrite each other.
 
-## 9. Xóa cha, tài nguyên mồ côi và khôi phục
+## 9. Deleting Parents, Orphaned Resources, and Restoration
 
-Xóa folder chứa document cần một quy tắc nghiệp vụ rõ ràng. Ba lựa chọn thường dùng trong thiết kế tài nguyên là từ chối xóa khi còn con, xóa cả cây con hoặc chuyển các con sang một container được xác định.
+Deleting a folder containing documents requires a clear business rule. Three common choices in resource design are rejecting deletion while children exist, deleting the entire subtree, or moving children to a specified container.
 
-Đối với phân quyền, mỗi lựa chọn có tác động khác nhau:
+For authorization, each choice has different impacts:
 
-| Cách xử lý | Câu hỏi cần giải quyết |
+| Handling | Questions to Resolve |
 |---|---|
-| Không xóa cha khi còn con | Kiểm tra con và thao tác xóa có bị đua với việc tạo con mới không? |
-| Xóa cả cây con | Actor có quyền thực hiện tác động lên toàn bộ phạm vi đó không? |
-| Chuyển con sang container khác | Tập người được xem ở đích có phù hợp với dữ liệu không? |
-| Xóa mềm cha | Các đường kế thừa qua cha đã xóa mềm có tiếp tục được đánh giá không? |
+| Do not delete parent while children exist | Can the child check and delete race with creating a new child? |
+| Delete entire subtree | Does the actor have permission across that entire scope? |
+| Move children to another container | Does the destination viewer set fit the data? |
+| Soft-delete parent | Do inheritance paths through a soft-deleted parent keep evaluating? |
 
-Nếu chỉ xóa bản ghi folder trong kho nghiệp vụ nhưng giữ các tuple quan hệ, một engine chỉ biết tuple có thể vẫn tìm thấy đường cấp quyền đến document. Nó không tự biết trạng thái xóa ở hệ thống khác.
+If only the folder record in the business store is deleted while relationship tuples remain, an engine knowing only tuples can still find a permission path to the document. It does not automatically know deletion state in another system.
 
-Ngược lại, nếu chỉ xóa tuple parent, quyền trực tiếp trên document vẫn có thể còn. “Không còn cha” không phải một cơ chế thu hồi toàn bộ quyền nếu biểu thức quyền vẫn có owner hoặc viewer trực tiếp.
+Conversely, if only the parent tuple is deleted, direct permissions on the document may still remain. “No parent left” is not a full permission revocation mechanism if the permission expression still includes direct owner or viewer.
 
-Trong thiết kế của bài, tài nguyên đang xóa hoặc cấu trúc không còn hợp lệ bị chặn ở tầng phục vụ. Tiến trình cleanup có thể xử lý quan hệ sau đó, nhưng điều kiện chặn phải được thực thi trên mọi đường đọc và ghi liên quan.
+In this lesson's design, deleted resources or invalid structures are blocked at the serving layer. Cleanup processes can handle relationships afterward, but blocking conditions must be enforced on all relevant read and write paths.
 
-### 9.1. Không gắn đối tượng mới vào quan hệ cũ
+### 9.1. Do Not Attach New Objects to Old Relationships
 
-Giả sử folder `f-21` bị xóa nhưng tuple liên quan chưa được dọn. Nếu hệ thống tạo một folder mới, không liên quan, lại dùng ID `f-21`, các quan hệ cũ có thể vô tình gắn vào đối tượng mới.
+Suppose folder `f-21` is deleted while related tuples have not yet been cleaned up. If the system creates a new, unrelated folder reusing ID `f-21`, old relationships can accidentally attach to the new object.
 
-Cần có chiến lược định danh và vòng đời phù hợp, chẳng hạn dùng ID không tái sử dụng cho một đời tài nguyên hoặc dùng cơ chế phân biệt thế hệ được thực thi nhất quán. Chỉ thay tên hiển thị không thay định danh trong đồ thị quyền.
+An appropriate identifier and lifecycle strategy is needed, such as non-reusable IDs for a resource lifetime or consistently enforced generation distinctions. Changing only a display name does not change the identifier in the permission graph.
 
-Khôi phục từ thùng rác cũng cần được xem như một chuyển trạng thái có ảnh hưởng quyền. Parent cũ có thể không còn tồn tại, owner cũ có thể bị vô hiệu hóa hoặc tập người xem của project đã thay đổi. Không mặc định khôi phục dữ liệu là khôi phục đúng mọi điều kiện truy cập trước đó.
+Restoring from trash must also be treated as an authorization-impacting state transition. The old parent may no longer exist, the old owner may be deactivated, or the project's viewer set may have changed. Never assume restoring data restores the exact prior access conditions.
 
-## 10. Tenant là ranh giới phải được bảo vệ riêng
+## 10. Tenant Is a Boundary That Must Be Protected Separately
 
-Quan hệ cha–con không tự bảo đảm cách ly tenant. Nếu service ghi sai cạnh từ document của tenant A đến folder của tenant B, quyền của B có thể được truyền sang document nếu model chỉ nhìn đường parent.
+Parent–child relationships do not automatically ensure tenant isolation. If a service mistakenly writes an edge from a tenant A document to a tenant B folder, B's permissions can flow onto the document if the model looks only at the parent path.
 
-Trong hệ thống minh họa:
+In the illustrative system:
 
 ```text
 tenant(document) = tenant(parent_folder)
 tenant(folder)   = tenant(parent_project)
 ```
 
-Các giá trị tenant phải được lấy từ metadata có thẩm quyền của từng đối tượng. Client không được tự khai chúng để vượt qua so sánh.
+Tenant values must come from each object's authoritative metadata. Clients must not self-declare them to pass comparisons.
 
-Ràng buộc cùng tenant cần được kiểm tra khi tạo cạnh, thay cạnh và xử lý các lối nhập dữ liệu như tác vụ nền hoặc công cụ quản trị. Một endpoint chính đã kiểm tra không bảo vệ các lối ghi bỏ qua endpoint đó.
+Same-tenant constraints must be checked when creating edges, changing edges, and handling data-ingestion entry points such as background jobs or admin tools. Checking on a primary endpoint does not protect write paths that bypass that endpoint.
 
-Ngoài ra, đường truy cập cần xác định tenant mà chủ thể đang được phép sử dụng. Dùng tiền tố như `tenant-a:d-104` giúp tổ chức ID, nhưng không tự là một phép kiểm tra quyền hay một cơ chế cách ly.
+Additionally, access paths must verify which tenant the subject is permitted to use. Prefixes such as `tenant-a:d-104` help organize IDs, but are not by themselves an authorization check or an isolation mechanism.
 
-### 10.1. Chia sẻ xuyên tenant cần quan hệ riêng
+### 10.1. Cross-Tenant Sharing Requires Separate Relationships
 
-Nếu sản phẩm cho phép một tài liệu được chia sẻ với đối tác bên ngoài, nên mô hình hóa lời mời, tư cách khách hoặc grant xuyên tổ chức với phạm vi rõ ràng.
+If a product allows a document to be shared with an external partner, model invitations, guest standing, or cross-organization grants with explicit scope.
 
-Không nên tạo một parent giả ở tenant đối tác chỉ để có đường cấp quyền. Cạnh parent lúc đó vừa mang nghĩa chứa tài nguyên, vừa mang nghĩa chia sẻ, khiến kiểm tra vòng đời, di chuyển và xóa trở nên khó kiểm soát.
+Do not create a fake parent in the partner's tenant merely to get a permission path. The parent edge would then mean both resource containment and sharing, making lifecycle, moves, and deletions hard to control.
 
-Quan hệ chia sẻ và quan hệ cấu trúc có thể cùng tham gia quyết định, nhưng nên giữ nghĩa riêng để việc thu hồi một lời mời không làm biến đổi cây tài nguyên.
+Sharing relationships and structural relationships can both participate in decisions, yet should preserve separate meanings so revoking an invitation does not alter the resource tree.
 
-## 11. API phải kiểm tra đúng tài nguyên và đúng cấu trúc
+## 11. APIs Must Verify Both the Right Resource and the Right Structure
 
-Một endpoint lồng nhau có thể là:
+A nested endpoint might look like:
 
 ```text
 GET /projects/p-7/folders/f-21/documents/d-104
 ```
 
-Không thể chỉ kiểm tra người dùng xem được `project:p-7`, rồi tải document bằng bất kỳ `documentId` nào. Kẻ gọi có thể giữ project được phép và thay document ID thành tài liệu thuộc project khác.
+You cannot just check that the user can view `project:p-7` and then load any `documentId`. A caller can keep an authorized project and swap the document ID to one from another project.
 
-Đối với một API mà đường dẫn biểu diễn đúng cấu trúc chứa, backend cần xác minh:
+For an API whose path represents containment structure, the backend must verify:
 
 ```text
-document:d-104 thực sự có folder cha là f-21
-folder:f-21 thực sự có project cha là p-7
-các đối tượng thuộc tenant hợp lệ
-actor có quyền thực hiện hành động trên document:d-104
+document:d-104 actually has parent folder f-21
+folder:f-21 actually has parent project p-7
+objects belong to a valid tenant
+actor has permission to perform the action on document:d-104
 ```
 
-Kiểm tra cấu trúc và kiểm tra quyền là hai việc cần thiết trong hợp đồng endpoint này. Biết tài liệu ở đúng folder chưa chứng minh người gọi được đọc; biết người gọi xem được một project chưa chứng minh tài liệu thuộc project đó.
+Checking structure and checking permission are both necessary in this endpoint's contract. Knowing the document is in the right folder does not prove the caller can read it; knowing the caller can view a project does not prove the document belongs to that project.
 
-Mã giả cho đường đọc:
+Pseudocode for the read path:
 
 ```text
-principal = lấy_danh_tính_đã_xác_thực()
+principal = get_authenticated_identity()
 
-snapshot = tải_document_và_đường_cha_đã_đối_chiếu(
+snapshot = load_document_and_verified_parent_path(
     projectId,
     folderId,
     documentId,
-    tenant_đã_xác_minh
+    verified_tenant
 )
 
-nếu snapshot không tồn tại, không hoạt động hoặc cấu trúc sai:
-    kết_thúc_theo_hợp_đồng_API()
+if snapshot does not exist, is inactive, or structure is invalid:
+    stop_per_API_contract()
 
-decision = kiểm_tra_quyền(
+decision = check_permission(
     principal,
     "can_view",
     documentId,
-    model_và_độ_nhất_quán_được_chọn
+    chosen_model_and_consistency_level
 )
 
-nếu không có quyết định cho phép hợp lệ:
-    chặn_trả_nội_dung()
+if no valid allow decision:
+    block_returning_content()
 
-nội_dung = đọc_khi_snapshot_cấu_trúc_vẫn_phù_hợp()
-trả_về_nội_dung_được_phép()
+content = read_while_structural_snapshot_still_matches()
+return_permitted_content()
 ```
 
-Đây là mã giả, không phải tên hàm của SDK cụ thể. Nó nhấn mạnh rằng dữ liệu dùng để xác định parent phải đến từ backend, và nội dung được trả phải thuộc tài nguyên đã được đánh giá.
+This is pseudocode, not specific SDK function names. It emphasizes that data determining parent must come from the backend, and returned content must belong to the evaluated resource.
 
-### 11.1. Tài nguyên di chuyển trong khi request đang chạy
+### 11.1. Resource Moves While a Request Is Running
 
-Giả sử ở thời điểm kiểm tra, `d-104` còn ở folder `f-21`. Trước khi trả nội dung, tài liệu được chuyển sang folder `f-90`, nơi actor không có quyền.
+Suppose at check time, `d-104` is still in folder `f-21`. Before content is returned, the document is moved to folder `f-90`, where the actor lacks permission.
 
-Nếu PEP vẫn dùng quyết định dựa trên cấu trúc cũ để đọc trạng thái mới, nó đã dùng kết quả ngoài giả định ban đầu. Có thể dùng version cấu trúc, đọc có điều kiện, snapshot hoặc cơ chế phối hợp phù hợp để phát hiện thay đổi.
+If the PEP still uses a decision based on the old structure to read the new state, it uses a result outside the original assumptions. Structural versions, conditional reads, snapshots, or suitable coordination mechanisms can detect changes.
 
-Chỉ kiểm tra version nội dung chưa chắc đủ nếu parent thay đổi mà version nội dung không tăng. Cần xác định version nào bao phủ các thay đổi ảnh hưởng quyền.
+Checking only a content version may not suffice if parent changes without bumping content version. Identify which version covers permission-affecting changes.
 
-Một token nhất quán của kho quan hệ, nếu engine có hỗ trợ, cũng không tự chứng minh snapshot dữ liệu nghiệp vụ đang cùng trạng thái. Hệ thống phải thiết kế cách phối hợp hai nguồn đó thay vì coi một mốc thời gian là giao dịch chung.
+A relationship store's consistency token, if supported by the engine, also does not prove the business data snapshot is at the same state. The system must coordinate those two sources rather than treating a timestamp as a shared transaction.
 
-### 11.2. Liệt kê và tìm kiếm là những đường truy cập riêng
+### 11.2. Listing and Searching Are Separate Access Paths
 
-Trong model của bài, người xem folder được suy ra quyền xem document con. Tuy vậy, API liệt kê vẫn cần hợp đồng về phạm vi, tài nguyên đang hoạt động, phân trang và những trường metadata được công bố.
+In this lesson's model, folder viewers derive permission to view child documents. Even so, listing APIs still need a contract covering scope, active resources, pagination, and exposed metadata fields.
 
-Với Dũng chỉ có viewer trực tiếp ở `d-104`, quyền mở tài liệu đó không tự cấp quyền liệt kê folder. Nếu sản phẩm có màn hình “được chia sẻ với tôi”, màn hình đó có thể truy vấn các tài nguyên Dũng được phép xem theo một đường khác.
+For Dũng with direct viewer only on `d-104`, permission to open that document does not automatically grant permission to list the folder. If the product has a “shared with me” screen, that screen can query documents Dũng is allowed to view via a different path.
 
-Không nên trả tổng số, tên file, đoạn trích tìm kiếm hoặc breadcrumb của tài nguyên bị hạn chế trước khi lọc quyền. Kiểm tra quyền ở endpoint mở file không đủ nếu kết quả tìm kiếm đã chứa nội dung nhạy cảm.
+Do not return counts, filenames, search snippets, or breadcrumbs of restricted resources before permission filtering. Checking permission at the file-open endpoint is insufficient if search results already contain sensitive details.
 
-## 12. Nhất quán và cache khi quyền đi qua tổ tiên
+## 12. Consistency and Caching When Permissions Flow Through Ancestors
 
-Một grant trên project có thể ảnh hưởng nhiều document qua folder. Khi thu hồi viewer của project, phạm vi quyết định bị ảnh hưởng có thể là toàn bộ tài nguyên con trong cây đó.
+A grant on a project can affect many documents through folders. When revoking a project viewer, the affected decision scope can be the entire subtree of child resources.
 
-Nếu cache chỉ biết `user + document + action` và không có cách phản ánh thay đổi quan hệ tổ tiên, kết quả cũ có thể tiếp tục cấp quyền sau khi grant ở project đã bị thu hồi.
+If a cache knows only `user + document + action` and has no way to reflect ancestor relationship changes, stale results can continue granting access after the project grant was revoked.
 
-Các nguồn thay đổi cần xem xét gồm:
+Change sources to consider include:
 
 ```text
-Grant trực tiếp trên document
-Grant trên folder hoặc project tổ tiên
-Parent của document
-Parent của folder
-Model phân quyền đang dùng
-Trạng thái tenant, tài khoản và tài nguyên ở tầng ứng dụng
+Direct grants on the document
+Grants on ancestor folders or project
+Document's parent
+Folder's parent
+Active authorization model
+Application-layer tenant, account, and resource states
 ```
 
-Một hệ thống có thể dùng revision của đồ thị, invalidation theo thay đổi, giới hạn độ cũ hoặc phối hợp nhiều cơ chế. Không nhất thiết materialize danh sách viewer cho mọi con, nhưng phải biết quyết định phụ thuộc vào những dữ kiện nào.
+A system can use graph revisions, change-driven invalidation, staleness bounds, or a combination. It is not always necessary to materialize viewer lists for every child, but you must know which facts a decision depends on.
 
-OpenFGA phân biệt lựa chọn ưu tiên độ trễ và lựa chọn bỏ qua cache truy vấn để đọc dữ liệu trực tiếp hơn. Tài liệu cũng nêu rằng một Check ngay sau khi ghi tuple có thể chưa phản ánh thay đổi nếu sử dụng kết quả cache. [OpenFGA, Query Consistency Modes](https://openfga.dev/docs/interacting/consistency)
+OpenFGA distinguishes latency-preferring modes from modes that bypass query caches to read more directly. Its documentation also notes that a Check immediately after writing a tuple may not reflect the change if cached results are used. [OpenFGA, Query Consistency Modes](https://openfga.dev/docs/interacting/consistency)
 
-Việc chọn mức nhất quán của engine giải quyết một phần câu hỏi đọc quan hệ. Nó không thay cho giao thức cập nhật giữa cơ sở dữ liệu nghiệp vụ, kho quan hệ, cache của PEP và các chỉ mục tìm kiếm.
+Choosing an engine consistency level solves part of reading relationships. It does not replace update protocols across the business database, relationship store, PEP caches, and search indexes.
 
-### 12.1. Thu hồi một đường không bảo đảm mất mọi quyền
+### 12.1. Revoking One Path Does Not Guarantee Losing All Access
 
-Nếu An có viewer của project và đồng thời viewer trực tiếp của document, xóa viewer ở project chỉ loại một đường. Đường trực tiếp còn lại vẫn có thể cho phép xem document.
+If An has viewer on the project and also direct viewer on the document, removing project viewer removes only one path. The remaining direct path can still allow viewing the document.
 
-Để điều tra “vì sao thu hồi rồi vẫn truy cập được”, cần phân biệt:
+When investigating “why is access still allowed after revocation?”, distinguish:
 
-- Dữ liệu hoặc cache chưa phản ánh việc thu hồi.
-- Dữ liệu đã cập nhật nhưng còn đường cấp quyền khác.
-- Endpoint dùng sai hành động hoặc sai đối tượng để kiểm tra.
-- Có đường thực thi không kiểm tra quyền.
+- Data or caches do not yet reflect the revocation.
+- Data updated, but another permission-granting path remains.
+- The endpoint checked the wrong action or wrong object.
+- An execution path skipped permission checks.
 
-Một cách giải thích hữu ích nêu được đường quyền đang làm kết quả đúng, chẳng hạn “viewer trực tiếp của document”, thay vì chỉ báo một boolean.
+A useful explanation states the permission path making the result true—for instance, “direct viewer of document”—rather than returning only a Boolean.
 
-### 12.2. Bản sao quyền tính sẵn cần theo vòng đời cây
+### 12.2. Precomputed Permission Replicas Must Follow Tree Lifecycle
 
-Sao chép viewer của project xuống từng document có thể giảm chi phí truy vấn, nhưng tạo nghĩa vụ đồng bộ. Khi thêm viewer, xóa viewer hoặc chuyển một subtree, tất cả bản sao liên quan phải được cập nhật đúng.
+Copying project viewers down onto each document can reduce query cost, but creates synchronization obligations. When adding a viewer, removing a viewer, or moving a subtree, all affected replicas must be updated accurately.
 
-Nếu sản phẩm dùng dữ liệu tính sẵn cho tìm kiếm, cần xác định nó là nguồn quyết định cuối hay chỉ là bộ lọc ứng viên. Bộ lọc ứng viên có thể cho phép kiểm tra quyền lại trước khi trả kết quả, trong khi vẫn phải tránh tiết lộ dữ liệu bị hạn chế ở các bước trung gian.
+If a product uses precomputed data for search, define whether it is the final decision source or merely a candidate filter. A candidate filter allows re-checking permissions before returning results, while still needing to avoid leaking restricted data in intermediate steps.
 
-Một chỉ mục cũ không được xem là chính xác chỉ vì engine kiểm tra quyền hiện tại đã được cập nhật. Mỗi bản sao có độ mới và cách phục hồi riêng.
+A stale index must not be treated as accurate simply because the permission-checking engine is up to date. Each replica has its own freshness and recovery behavior.
 
-## 13. Khi mở rộng thành thư mục lồng nhau
+## 13. Expanding to Nested Folders
 
-Model chính của bài chỉ cho folder có project cha. Nếu thêm folder con của folder, cả schema và bất biến cấu trúc cần được cập nhật rõ ràng.
+The lesson's main model allows folders to have only a project parent. If adding subfolders inside folders, both the schema and structural invariants must be updated explicitly.
 
-Ví dụ mong muốn:
+Desired example:
 
 ```text
 project:p-7
@@ -591,13 +591,13 @@ project:p-7
         └── document:d-104
 ```
 
-Permission xem có thể được định nghĩa đệ quy để đi qua nhiều mức folder. Khi đó, độ sâu và số nhánh ảnh hưởng đến chi phí truy vấn. Một đồ thị có nhiều đường trùng có thể đòi hỏi nhiều công việc hơn một cây nông.
+View permission can be defined recursively to traverse multiple folder levels. When doing so, depth and branching affect query cost. A graph with many overlapping paths can demand more work than a shallow tree.
 
-Không nên hiểu ReBAC là “tìm bất kỳ đường nối nào từ user đến tài nguyên”. Engine chỉ đi theo các quan hệ và biểu thức permission được model cho phép. Một cạnh `related_to` không được tham chiếu sẽ không tự cấp quyền chỉ vì nó nối hai đối tượng.
+Do not interpret ReBAC as “find any path connecting user to resource”. The engine follows only relations and permission expressions permitted by the model. An unreferenced `related_to` edge will not grant permissions merely because it connects two objects.
 
-### 13.1. Chặn chu trình tại đường ghi
+### 13.1. Preventing Cycles on the Write Path
 
-Cần ngăn các tình huống:
+Prevent cases like:
 
 ```text
 folder:f-21 --parent--> folder:f-21
@@ -606,42 +606,42 @@ folder:f-21 --parent--> folder:f-22
 folder:f-22 --parent--> folder:f-21
 ```
 
-Trước khi chuyển folder vào một folder khác, kiểm tra đích không nằm trong subtree của chính nó. Nếu nhiều thao tác thay parent chạy đồng thời, kiểm tra trước rồi ghi riêng rẽ có thể vẫn tạo chu trình; cần kiểm soát cạnh tranh phù hợp.
+Before moving a folder into another folder, verify the destination does not lie inside its own subtree. If multiple parent-changing operations run concurrently, checking beforehand and writing separately can still create cycles; use appropriate concurrency control.
 
-Đừng dựa vào việc engine có giới hạn độ sâu hoặc timeout để thay cho bất biến cấu trúc. Khi không thể hoàn tất đánh giá, hệ thống cần xử lý như lỗi hoặc kết quả chưa xác định theo hợp đồng, không đổi thành cho phép.
+Do not rely on engine depth limits or timeouts as a substitute for structural invariants. When evaluation cannot complete, the system must treat it as an error or indeterminate result per contract, never convert it into an allow.
 
-Trong model ba tầng ban đầu, hạn chế kiểu đã ngăn một số loại chu trình giữa folder. Nhưng khi mở rộng kiểu parent, giả định đó phải được xem lại.
+In the initial three-tier model, type restrictions prevented certain folder cycles. Once parent types are broadened, that assumption must be revisited.
 
-## 14. Tình huống dùng để kiểm tra thiết kế
+## 14. Scenarios for Testing the Design
 
-Bảng này là các ca học tập để đánh giá một thiết kế parent-child; nó không tuyên bố đã chạy kiểm thử ứng dụng:
+This table contains educational cases for evaluating a parent–child design; it does not claim application tests were run:
 
-| Tình huống | Kỳ vọng với thiết kế của bài |
+| Scenario | Expectation Under Lesson Design |
 |---|---|
-| An là viewer project tổ tiên của document | Được xem document qua đường kế thừa |
-| An thử sửa document chỉ nhờ viewer project | Bị từ chối |
-| Dũng chỉ là viewer trực tiếp của một document | Được xem document đó; không tự xem folder hoặc tài liệu cùng cấp |
-| Client khai folder được phép nhưng document thực sự thuộc folder khác | Endpoint lồng nhau không chấp nhận cấu trúc giả |
-| Editor document thử đổi parent | Bị từ chối nếu thiếu các quyền di chuyển cần thiết |
-| Actor được move document nhưng không được attach vào đích | Toàn thao tác di chuyển bị từ chối |
-| Chuyển document sang project khác cùng tenant | Quyền kế thừa được tính theo parent mới khi thay đổi có hiệu lực |
-| Document vẫn có viewer trực tiếp sau khi di chuyển | Viewer trực tiếp vẫn là một đường quyền nếu policy giữ grant |
-| Ghi parent từ document tenant A sang folder tenant B | Bị chặn ở đường ghi và không được dùng để cấp quyền |
-| Thu hồi viewer project nhưng user còn viewer document | User vẫn có đường quyền trực tiếp |
-| Xóa mềm folder nhưng chưa cleanup tuple | Tầng phục vụ chặn theo trạng thái; tuple cũ không đủ để mở dữ liệu |
-| Hai yêu cầu di chuyển cạnh tranh | Không xuất hiện hai parent ngoài ý định hoặc ghi đè im lặng |
-| Khôi phục tài nguyên có parent cũ không còn hợp lệ | Đi qua quy trình xác minh cấu trúc và quyền trước khi phục vụ |
-| Đánh giá vượt giới hạn hoặc timeout | Không dùng lỗi làm căn cứ cho phép |
-| Thêm parent thứ hai trái bất biến của ứng dụng | Thay đổi bị từ chối thay vì mở rộng quyền theo phép hợp |
+| An is viewer of document's ancestor project | Allowed to view document via inheritance path |
+| An tries to edit document using only project viewer | Denied |
+| Dũng is only direct viewer of one document | Can view that document; does not auto-view folder or siblings |
+| Client claims an allowed folder while document is in another folder | Nested endpoint rejects spoofed structure |
+| Document editor tries to change parent | Denied if lacking required move permissions |
+| Actor can move document but cannot attach to destination | Entire move operation denied |
+| Move document to another project in same tenant | Inherited permissions recalculate via new parent once effective |
+| Document still has direct viewer after move | Direct viewer remains a permission path if policy keeps grants |
+| Write parent from tenant A document to tenant B folder | Blocked on write path and never used to grant permissions |
+| Revoke project viewer while user retains document viewer | User still has direct permission path |
+| Soft-delete folder before tuple cleanup | Serving layer blocks by status; old tuple insufficient to serve data |
+| Two competing move requests | No unintended two parents or silent overwrite |
+| Restore resource whose old parent is invalid | Passes through structure and permission verification before serving |
+| Evaluation exceeds limit or times out | Error never used as grounds to allow |
+| Add second parent violating application invariant | Change rejected rather than expanding permissions via union |
 
-Một ca kiểm tra nên quan sát cả kết quả phân quyền lẫn tác dụng thực tế: nội dung có được trả về không, parent có bị đổi không, quyền trực tiếp có bị giữ hoặc xóa đúng lựa chọn không và trạng thái trung gian có bị phục vụ không.
+A test case should observe both authorization outcomes and real side effects: is content returned, was parent changed, were direct permissions kept or removed per choice, and was an intermediate state served?
 
-Không chỉ kiểm tra các trường hợp được phép. Các tình huống giữa hai tenant, hai nhánh cùng cấp, quyền trực tiếp và quyền kế thừa là nơi dễ phát hiện một model đang cấp quyền rộng hơn ý định.
+Do not test only allowed cases. Cross-tenant, sibling-branch, direct-permission, and inherited-permission scenarios are where it is easiest to catch a model granting broader access than intended.
 
-## 15. Những câu hỏi giúp đọc một mô hình cha–con
+## 15. Questions That Help Read a Parent–Child Model
 
-Khi gặp một quan hệ parent trong thiết kế IAM, hãy xác định nó biểu diễn chứa tài nguyên, ranh giới quản lý hay chỉ liên kết điều hướng. Sau đó, đọc từng permission để biết chính xác nó tham chiếu quyền nào trên cha.
+When encountering a parent relationship in an IAM design, determine whether it represents resource containment, a management boundary, or merely a navigation link. Then read each permission to see exactly which permission on the parent it references.
 
-Tiếp theo, lần theo các thao tác thay đổi cấu trúc. Ai được tạo con, ai được nối hoặc tháo cạnh, ai được chuyển subtree và điều gì xảy ra với grant trực tiếp khi chuyển? Các câu trả lời đó quyết định vòng đời quyền, chứ không chỉ bố cục cây trên màn hình.
+Next, trace structure-modifying operations. Who can create children, who can attach or detach edges, who can move subtrees, and what happens to direct grants upon moving? Those answers govern permission lifecycles, not just tree layout on screen.
 
-Cuối cùng, kiểm tra ranh giới giữa model và hệ thống thực thi: tenant lấy từ đâu, dữ liệu cấu trúc nào có thẩm quyền, trạng thái xóa được kiểm tra ở đâu và khi hai kho chưa nhất quán thì request được xử lý thế nào. Một quan hệ cha–con chỉ trở thành cơ chế phân quyền đáng tin cậy khi cả đường suy ra quyền và đường thay đổi quan hệ đều được kiểm soát.
+Finally, inspect the boundary between the model and enforcement system: where does tenant come from, which structural data is authoritative, where is deletion state checked, and when two stores are inconsistent how are requests handled? A parent–child relationship becomes a trustworthy authorization mechanism only when both permission derivation and relationship modification paths are controlled.

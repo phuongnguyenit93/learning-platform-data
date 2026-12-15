@@ -1,269 +1,269 @@
-# Mapping compliance: Liên kết yêu cầu tuân thủ, security controls và bằng chứng kiểm chứng
+# Mapping compliance: Linking compliance requirements, security controls, and verification evidence
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **mapping compliance** trong chương trình **compliance assurance**, phân biệt việc lập bản đồ yêu cầu với tuyên bố tuân thủ, chứng nhận, kiểm toán và đánh giá hiệu lực security controls.
-- Xác định **nghĩa vụ/tiêu chí áp dụng** theo phạm vi tổ chức, hệ thống, dữ liệu, địa điểm, hợp đồng và phiên bản văn bản; phân biệt yêu cầu pháp lý bắt buộc với tiêu chí của tiêu chuẩn hoặc framework được lựa chọn.
-- Chuẩn hóa yêu cầu thành các **điều kiện có thể kiểm chứng**, liên kết qua chuỗi **requirement → control objective → control implementation → test → evidence → assessment → finding**.
-- Thiết kế bảng ánh xạ **nhiều–nhiều**, tái sử dụng một security control cho nhiều nguồn yêu cầu nhưng không đánh đồng câu chữ tương tự với nghĩa vụ tương đương hoàn toàn.
-- Đánh giá độ bao phủ, chủ sở hữu, trách nhiệm với nhà cung cấp, tính mới của bằng chứng, tính hiệu lực của control và các trường hợp không thể kết luận.
-- Quản lý control gaps, exceptions, compensating controls, remediation và thay đổi phiên bản tiêu chuẩn hoặc cấu trúc hạ tầng.
-- Xây dựng một quy trình **continuous compliance assurance** với dữ liệu cấu trúc, kiểm thử định kỳ, tự động hóa phù hợp và kết luận có giới hạn rõ ràng.
+- Explain **mapping compliance** in a **compliance assurance** program, distinguishing requirement mapping from compliance claims, certifications, audits, and security control effectiveness assessments.
+- Identify **applicable obligations/criteria** by organization, system, data, location, contract, and document version; distinguish mandatory legal requirements from criteria of chosen standards or frameworks.
+- Normalize requirements into **verifiable conditions**, linked across the chain **requirement → control objective → control implementation → test → evidence → assessment → finding**.
+- Design **many-to-many** mapping tables, reusing one security control across multiple requirement sources without equating similar wording with fully equivalent obligations.
+- Evaluate coverage, ownership, vendor responsibilities, evidence freshness, control effectiveness, and inconclusive cases.
+- Manage control gaps, exceptions, compensating controls, remediation, and changes in standard versions or infrastructure structure.
+- Build a **continuous compliance assurance** workflow with structured data, periodic testing, appropriate automation, and clearly scoped conclusions.
 
-Bài nằm trong chương **Compliance assurance** thuộc dịch vụ `SECURITY_SECURITY_ASSURANCE`. Mục tiêu của dịch vụ là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện; hoạt động assurance được duy trì xuyên suốt phát triển và vận hành. Mapping compliance là cách tổ chức những yêu cầu có thể đến từ nhiều nguồn thành một hệ thống kiểm soát **có thể truy vết và kiểm chứng**, không phải hoạt động tô màu bảng checklist.
+This lesson belongs to the **Compliance assurance** chapter under the `SECURITY_SECURITY_ASSURANCE` service. The goal of the service is to establish an **evidence-based** evaluation proving systems meet security objectives—from risk analysis, requirements, and security controls to testing, audits, and remediation of findings; assurance activities are sustained throughout development and operations. Mapping compliance is the way to organize requirements from multiple sources into a **traceable and verifiable** control system, not an exercise in coloring checklist cells.
 
-## 2. Mapping compliance là gì?
+## 2. What is mapping compliance?
 
-**Mapping compliance** là quá trình xác định và duy trì các quan hệ giữa **nguồn nghĩa vụ hoặc bộ tiêu chí** và **các biện pháp kiểm soát, bằng chứng, phép đánh giá, trách nhiệm thực hiện** nhằm trả lời: yêu cầu nào áp dụng cho tài sản/quy trình nào, được đáp ứng bằng control nào, control đang hoạt động ra sao và có bằng chứng nào hỗ trợ kết luận?
+**Mapping compliance** is the process of establishing and maintaining relationships between **obligation sources or criteria sets** and **controls, evidence, evaluation tests, and execution responsibilities** in order to answer: which requirement applies to which asset/process, which controls address it, how those controls operate, and what evidence supports the conclusion?
 
-Ví dụ giả định:
+Hypothetical example:
 
-> Tổ chức có yêu cầu kiểm soát quyền truy cập đặc quyền vào hệ thống production. Yêu cầu này được liên kết với các controls về định danh, phê duyệt, cấp quyền tối thiểu, rà soát định kỳ và ghi audit. Mỗi control có owner, phạm vi, phương pháp kiểm thử và bằng chứng hiện hành.
+> The organization has a requirement to control privileged access to production systems. This requirement is linked to controls for identity, approval, least privilege, periodic review, and audit logging. Each control has an owner, scope, test method, and current evidence.
 
-Việc gắn một ô “Access control = YES” vào bảng chưa đủ. Cần chứng minh **đúng hệ thống production**, **đúng nhóm danh tính**, **đúng tiêu chí yêu cầu**, **đúng thời gian đánh giá** và **kết quả triển khai thực tế**.
+Putting `"Access control = YES"` in a spreadsheet cell is insufficient. One must prove the **right production systems**, **right identity groups**, **right requirement criteria**, **right assessment timeframe**, and **actual implementation outcomes**.
 
-### 2.1. Mapping khác compliance như thế nào?
+### 2.1. How does mapping differ from compliance?
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Giới hạn |
+| Concept | Answers the Question | Example | Limitation |
 |---|---|---|---|
-| **Requirement inventory** | Tổ chức đang xem xét những nghĩa vụ/tiêu chí nào? | Danh mục yêu cầu bảo vệ truy cập | Chưa kết luận phạm vi áp dụng hay hiệu lực |
-| **Applicability assessment** | Yêu cầu này áp dụng ở đâu và vì sao? | Dịch vụ xử lý một loại dữ liệu thuộc phạm vi | Cần căn cứ về pháp lý, hợp đồng, hệ thống |
-| **Compliance mapping** | Yêu cầu được gắn với controls, tests và evidence nào? | Yêu cầu quyền đặc quyền → IAM-PRIV-01/02 | Mapping chưa chứng minh control đang chạy |
-| **Control design assessment** | Control được thiết kế đủ để đáp ứng mục tiêu không? | Workflow phê duyệt và RBAC có lý do hợp lệ | Thiết kế đúng chưa chứng minh vận hành |
-| **Operating effectiveness assessment** | Control có hoạt động trong kỳ và phạm vi xét không? | Kiểm các lần cấp quyền thực và audit | Phụ thuộc chất lượng bằng chứng và mẫu kiểm |
-| **Compliance conclusion** | Có đủ cơ sở kết luận đối với yêu cầu và phạm vi cụ thể? | Met / Not met / Unknown / Not applicable | Không thể suy rộng ngoài phạm vi được kiểm |
-| **Certification / audit report** | Bên đánh giá đưa ra ý kiến theo tiêu chí và kỳ đánh giá nào? | Báo cáo kiểm toán độc lập | Không có nghĩa mọi rủi ro bảo mật bằng không |
+| **Requirement inventory** | Which obligations/criteria is the organization considering? | Catalog of access protection requirements. | Does not yet conclude applicability scope or effectiveness. |
+| **Applicability assessment** | Where and why does this requirement apply? | Service processes an in-scope data type. | Needs legal, contractual, and system justification. |
+| **Compliance mapping** | Which controls, tests, and evidence are linked to the requirement? | Privileged access requirement → IAM-PRIV-01/02. | Mapping does not prove the control is running. |
+| **Control design assessment** | Is the control designed well enough to meet the objective? | Approval workflow and RBAC with valid rationale. | Good design does not prove operation. |
+| **Operating effectiveness assessment** | Did the control operate within the reviewed period and scope? | Check actual privilege grants and audits. | Depends on evidence quality and test sample. |
+| **Compliance conclusion** | Is there sufficient basis to conclude on a specific requirement and scope? | Met / Not met / Unknown / Not applicable. | Cannot extrapolate beyond tested scope. |
+| **Certification / audit report** | On what criteria and period did an assessor issue an opinion? | Independent audit report. | Does not mean zero security risk. |
 
-Một tổ chức có thể có mapping đầy đủ nhưng vẫn **không đáp ứng** một số yêu cầu. Một tổ chức có controls hiệu quả nhưng **chưa đủ bằng chứng để đưa ra kết luận tuân thủ** cũng cần ghi nhận rõ.
+An organization can have a complete mapping yet still **fail to meet** certain requirements. An organization with effective controls that **lacks sufficient evidence to issue a compliance conclusion** must also record this clearly.
 
-### 2.2. Lợi ích thực tế
+### 2.2. Practical benefits
 
-Mapping tốt giúp:
+Good mapping helps:
 
-- Tránh xây nhiều controls trùng lặp cho các tiêu chí có mục tiêu tương đồng.
-- Biết thay đổi hệ thống nào có thể ảnh hưởng các nghĩa vụ nào.
-- Xác định chủ sở hữu và phân bổ ngân sách khắc phục.
-- Chuẩn bị evidence package nhất quán cho các đợt đánh giá.
-- Phát hiện yêu cầu chưa có control hoặc control không có phép kiểm.
-- Phân biệt **coverage của bản đồ** với **compliance đã được chứng minh**.
-- Thực hiện continuous monitoring thay vì chỉ thu tài liệu trước ngày audit.
+- Avoid building duplicate controls for criteria sharing similar objectives.
+- Know which system changes could impact which obligations.
+- Assign owners and allocate remediation budgets.
+- Prepare consistent evidence packages for assessments.
+- Spot requirements lacking controls or controls lacking tests.
+- Distinguish **map coverage** from **proven compliance**.
+- Run continuous monitoring instead of scrambling for documents right before an audit.
 
-## 3. Những lớp trong chuỗi truy vết compliance
+## 3. Layers in the compliance traceability chain
 
-Một mô hình thực hành nên tách rõ ít nhất bảy lớp.
+A practical model should cleanly separate at least seven layers.
 
 ```mermaid
 flowchart TD
-    A["Nguồn yêu cầu: luật / hợp đồng / tiêu chuẩn"] --> B["Applicability + requirement nguyên tử"]
+    A["Requirement source: law / contract / standard"] --> B["Applicability + atomic requirement"]
     B --> C["Control objective"]
-    C --> D["Control implementation theo phạm vi"]
+    C --> D["Scoped control implementation"]
     D --> E["Test procedure / assertion"]
     E --> F["Observed evidence"]
-    F --> G["Assessment + kết luận có giới hạn"]
-    G --> H{"Đáp ứng?"}
-    H -->|"Có"| I["Assurance report + monitoring"]
-    H -->|"Không"| J["Finding + remediation"]
-    H -->|"Thiếu chứng cứ"| K["UNKNOWN + evidence gap"]
+    F --> G["Assessment + scoped conclusion"]
+    G --> H{"Met?"}
+    H -->|"Yes"| I["Assurance report + monitoring"]
+    H -->|"No"| J["Finding + remediation"]
+    H -->|"Missing evidence"| K["UNKNOWN + evidence gap"]
     J --> L["Re-test / independent review"]
     L --> G
 ```
 
-### 3.1. Ý nghĩa từng lớp
+### 3.1. Meaning of each layer
 
-1. **Source requirement:** điều khoản hoặc tiêu chí nguyên bản cùng phiên bản, ngày hiệu lực và nguồn được quản trị.
-2. **Normalized requirement:** nội dung yêu cầu được tách thành các điều kiện cụ thể nhưng không làm mất nghĩa pháp lý/học thuật.
-3. **Control objective:** trạng thái an toàn mà tổ chức cần đạt, độc lập với công cụ cụ thể.
-4. **Implementation:** cấu hình, quy trình hoặc hành vi thực tế trên từng dịch vụ, account, tài sản, quy trình.
-5. **Test/assertion:** cách chứng minh điều kiện đạt, gồm expected, procedure, frequency và population.
-6. **Evidence:** kết quả quan sát có timestamp, nguồn, phạm vi, tính toàn vẹn, owner và quyền truy cập.
-7. **Assessment:** quyết định có lập luận, giới hạn, kết quả, người đánh giá, finding và việc kiểm lại.
+1. **Source requirement:** original clause or criterion with version, effective date, and governed source.
+2. **Normalized requirement:** requirement broken into specific conditions without losing legal/scholarly meaning.
+3. **Control objective:** security state the organization needs to achieve, independent of specific tools.
+4. **Implementation:** actual configuration, process, or behavior per service, account, asset, or workflow.
+5. **Test/assertion:** how compliance with the condition is proven, including expected state, procedure, frequency, and population.
+6. **Evidence:** observed outcome with timestamp, source, scope, integrity, owner, and access permissions.
+7. **Assessment:** justified decision with limitations, outcome, assessor, findings, and re-verification.
 
-Ví dụ: một chính sách ghi “phải rà soát đặc quyền định kỳ” chưa đủ để chứng minh `iam.role_binding.reviewed` tồn tại. Cần review records, population đầy đủ, owner phê duyệt và bằng chứng xử lý quyền không còn cần thiết.
+Example: a policy stating "privileges must be reviewed periodically" is not enough to prove `iam.role_binding.reviewed` exists. Review records, complete population, owner sign-off, and evidence of handling unnecessary access are required.
 
-### 3.2. Tách ba loại statement
+### 3.2. Separating three types of statements
 
-- **Designed:** control được mô tả và có cấu hình dự kiến.
-- **Deployed:** cấu hình/quy trình đã được đưa vào phạm vi vận hành.
-- **Effective:** control đáp ứng tiêu chí trên mẫu/tổng thể và trong kỳ đánh giá có bằng chứng.
+- **Designed:** the control is documented and has an intended configuration.
+- **Deployed:** the configuration/process has been placed into operational scope.
+- **Effective:** the control meets criteria across the sample/population and assessment period with evidence.
 
-Một tài liệu mô tả cơ chế MFA chỉ là **design evidence**. Một cấu hình IdP bắt buộc MFA có thể là **implementation evidence**. Kiểm thử những loại principal và các đường đăng nhập liên quan mới giúp đánh giá hiệu lực trong phạm vi.
+A document describing an MFA mechanism is only **design evidence**. An IdP configuration enforcing MFA can be **implementation evidence**. Testing relevant principal types and login paths enables evaluating effectiveness within scope.
 
-## 4. Nguồn yêu cầu: Luật, hợp đồng, tiêu chuẩn và chính sách
+## 4. Requirement sources: Laws, contracts, standards, and policies
 
-Các nguồn mapping có tính chất khác nhau, không nên gộp thành “một checklist bảo mật”.
+Mapping sources have differing natures and should not be merged into "one security checklist."
 
-| Nguồn | Tính chất thường gặp | Cách xác định phạm vi |
+| Source | Common Nature | How to Determine Scope |
 |---|---|---|
-| **Luật/quy định** | Nghĩa vụ có thể bắt buộc theo thẩm quyền pháp lý và điều kiện áp dụng | Lãnh thổ, vai trò, hoạt động, loại dữ liệu, quy định hiện hành |
-| **Hợp đồng/DPA** | Nghĩa vụ giữa các bên theo thỏa thuận | Dịch vụ, loại dữ liệu, điều khoản, SLA, đối tác, thời hạn |
-| **Tiêu chuẩn có chứng nhận** | Tiêu chí đánh giá trong phạm vi chứng nhận và phiên bản cụ thể | Scope statement, tài sản, ISMS, phương pháp đánh giá |
-| **Framework thực hành** | Bộ cấu trúc kiểm soát/khuyến nghị có thể được tổ chức lựa chọn | Profile, control baseline và risk assessment |
-| **Tiêu chí báo cáo assurance** | Bộ tiêu chí cho một cuộc kiểm toán/báo cáo cụ thể | Reporting period, system description và tiêu chí áp dụng |
-| **Chính sách nội bộ** | Quy tắc do tổ chức ban hành | Toàn doanh nghiệp hoặc hệ thống/nhóm cụ thể |
-| **Yêu cầu khách hàng/ngành** | Cam kết hoặc quy tắc đặc thù của đối tác/ngành nghề | Hợp đồng, sản phẩm, loại giao dịch và jurisdiction |
+| **Laws/regulations** | Obligations potentially mandatory per legal authority and applicability conditions. | Territory, role, activity, data type, active regulations. |
+| **Contracts/DPA** | Inter-party obligations per agreement. | Service, data type, clauses, SLA, partners, deadlines. |
+| **Certifiable standards** | Evaluation criteria within a specific certification scope and version. | Scope statement, assets, ISMS, assessment method. |
+| **Practice frameworks** | Structured control/recommendation sets selectable by an organization. | Profile, control baseline, and risk assessment. |
+| **Assurance reporting criteria** | Criteria set for a specific audit/report. | Reporting period, system description, and applicable criteria. |
+| **Internal policies** | Rules issued by the organization. | Enterprise-wide or specific systems/teams. |
+| **Customer/industry requirements** | Commitments or sector/partner-specific rules. | Contracts, products, transaction types, and jurisdiction. |
 
-Ví dụ, một **control về logging** có thể hỗ trợ tiêu chí đánh giá nội bộ và nhiều framework khác nhau, nhưng sự tương tự này **không khiến mọi yêu cầu pháp lý tự động được đáp ứng**. Một số nguồn có điều kiện riêng về thời hạn, nơi lưu, quyền của chủ thể dữ liệu, chứng nhận, kiểm toán hoặc thông báo sự cố.
+For example, a **logging control** may support internal assessment criteria and several frameworks, yet this similarity **does not automatically satisfy every legal requirement**. Some sources have dedicated conditions on deadlines, storage locations, data subject rights, certifications, audits, or incident notification.
 
-### 4.1. Những bộ tiêu chí thường được tham khảo
+### 4.1. Commonly referenced criteria sets
 
-Tùy chương trình, tổ chức có thể xem xét **ISO/IEC 27001 và các controls trong Annex A**, **NIST SP 800-53**, **SOC 2 Trust Services Criteria**, **PCI DSS**, **CIS Controls**, cùng luật và điều khoản hợp đồng có liên quan.
+Depending on the program, an organization may consider **ISO/IEC 27001 and Annex A controls**, **NIST SP 800-53**, **SOC 2 Trust Services Criteria**, **PCI DSS**, **CIS Controls**, alongside relevant laws and contractual clauses.
 
-Khi lập bản đồ:
+When mapping:
 
-- Ghi **tên chính xác, ấn bản/phiên bản, cơ quan ban hành, thời kỳ/điều kiện hiệu lực**, không gộp các phiên bản dưới một ID tự tạo.
-- Phân biệt **ISO/IEC 27001 yêu cầu hệ thống quản lý** với các controls được lựa chọn trong Statement of Applicability và hoạt động đánh giá cụ thể.
-- Phân biệt **NIST SP 800-53 control catalog** với quyết định chọn baseline và các yêu cầu pháp lý thực tế của tổ chức.
-- Phân biệt **SOC 2 criteria** với chính các controls và mô tả hệ thống cụ thể trong kỳ báo cáo.
-- Phân biệt **PCI DSS** với phạm vi môi trường xử lý dữ liệu thẻ và trách nhiệm giữa các bên theo chương trình áp dụng.
-- Không khẳng định một nhãn control hoặc “mapped to framework” tương đương **chứng nhận**, **ý kiến kiểm toán** hay **kết luận pháp lý**.
+- Record the **exact name, edition/version, issuing body, effective period/conditions**—do not lump versions under a self-invented ID.
+- Distinguish **ISO/IEC 27001 management system requirements** from controls selected in the Statement of Applicability and specific assessment activities.
+- Distinguish the **NIST SP 800-53 control catalog** from baseline selection decisions and the organization's actual legal obligations.
+- Distinguish **SOC 2 criteria** from the concrete controls and system description during the reporting period.
+- Distinguish **PCI DSS** from cardholder data environment scope and inter-party responsibilities under applicable card programs.
+- Do not assert that a control label or "mapped to framework" equals **certification**, **audit opinion**, or **legal conclusion**.
 
-Các ví dụ trong bài là **mô hình giáo dục**, không thay thế việc tra soát phiên bản văn bản và tư vấn của chủ sở hữu pháp lý/compliance.
+Examples in this lesson are **educational models**, not substitutes for checking authoritative document versions and consulting legal/compliance owners.
 
-## 5. Applicability: Xác định yêu cầu nào thực sự áp dụng
+## 5. Applicability: Determining which requirements actually apply
 
-Bước đầu tiên không phải gán control vào yêu cầu mà là quyết định **yêu cầu có áp dụng hay không**, áp dụng tại **đâu**, **khi nào** và **với vai trò nào**.
+The first step is not attaching controls to requirements, but deciding **whether a requirement applies**, **where**, **when**, and **in what role**.
 
-### 5.1. Các chiều phạm vi cần kiểm
+### 5.1. Scope dimensions to examine
 
-- **Legal entity và jurisdiction:** pháp nhân nào, khu vực/địa điểm nào, hoạt động theo vai trò gì.
-- **Sản phẩm/dịch vụ và quy trình nghiệp vụ:** dịch vụ thanh toán, IAM, HR, analytics hay nền tảng nội bộ.
-- **Loại và luồng dữ liệu:** dữ liệu khách hàng, nhân viên, thanh toán, bí mật, dữ liệu nhạy cảm, bản sao/backup.
-- **Asset/technology scope:** account, project, cluster, database, SaaS tenant, endpoints và các dịch vụ bên ngoài.
-- **Ownership:** tài sản tự vận hành, managed service, nhà cung cấp hoặc trách nhiệm chia sẻ.
-- **Thời gian:** thời điểm bắt đầu hiệu lực, kỳ kiểm toán, thay đổi chính sách hoặc hợp đồng.
-- **Điều kiện riêng:** mức doanh thu, loại hoạt động, số lượng đối tượng, ngoại lệ có căn cứ nếu nguồn có quy định.
-- **Trust boundary:** dữ liệu đi khỏi vùng quản lý nào, ai có khả năng truy cập và sửa dữ liệu.
+- **Legal entity and jurisdiction:** which legal entity, which region/location, operating in what role.
+- **Products/services and business processes:** payment services, IAM, HR, analytics, or internal platforms.
+- **Data types and flows:** customer data, employee data, payments, secrets, sensitive data, copies/backups.
+- **Asset/technology scope:** accounts, projects, clusters, databases, SaaS tenants, endpoints, and external services.
+- **Ownership:** self-operated assets, managed services, vendors, or shared responsibility.
+- **Time:** effective start date, audit period, policy or contract changes.
+- **Specific conditions:** revenue thresholds, activity types, subject counts, justified exemptions if provided by source.
+- **Trust boundaries:** which governance zones data crosses, who can access and modify data.
 
-Không tự đưa ra quyết định pháp lý chỉ từ tên framework. Với yêu cầu luật/quy định, kết luận applicability cần được chủ sở hữu pháp lý/compliance xác nhận và lưu căn cứ; với tiêu chuẩn, cần xác định **phạm vi đánh giá được chính thức phê duyệt**.
+Do not make legal determinations based solely on a framework's name. For legal/regulatory requirements, applicability conclusions must be confirmed by legal/compliance owners with saved rationale; for standards, the **officially approved assessment scope** must be defined.
 
-### 5.2. Mẫu applicability register
+### 5.2. Sample applicability register
 
-| Requirement | Phạm vi | Trạng thái | Căn cứ cần có |
+| Requirement | Scope | Status | Required Basis |
 |---|---|---|---|
-| `REQ-IDM-01` – kiểm soát truy cập đặc quyền | IAM production và cloud accounts quản trị | APPLICABLE | Asset inventory, risk profile, scope quyết định |
-| `REQ-LOG-02` – log hành động quản trị | Các dịch vụ có quyền quản trị production | APPLICABLE | Audit scope và control objective |
-| `REQ-PRIV-03` – bảo vệ dữ liệu thuộc lớp quy định | Dịch vụ xử lý dataset phù hợp | PENDING_APPLICABILITY | Data inventory, legal/privacy review |
-| `REQ-SUP-04` – yêu cầu nhà cung cấp theo hợp đồng | Vendor A có xử lý dữ liệu trong phạm vi | APPLICABLE | Hợp đồng, data flow, vendor registry |
-| `REQ-X-05` – tiêu chí của hệ thống ngoài phạm vi | Tài sản B không thuộc scope kỳ đánh giá | NOT_APPLICABLE | Scope statement và lý do có phê duyệt |
+| `REQ-IDM-01` – privileged access control | Production IAM and admin cloud accounts | APPLICABLE | Asset inventory, risk profile, scope decision. |
+| `REQ-LOG-02` – log admin actions | Services with production admin privileges | APPLICABLE | Audit scope and control objective. |
+| `REQ-PRIV-03` – protect regulated data class | Services processing qualifying datasets | PENDING_APPLICABILITY | Data inventory, legal/privacy review. |
+| `REQ-SUP-04` – contractual vendor requirements | Vendor A processing in-scope data | APPLICABLE | Contract, data flow, vendor registry. |
+| `REQ-X-05` – criteria for out-of-scope system | Asset B outside assessment period scope | NOT_APPLICABLE | Approved scope statement and rationale. |
 
-**NOT_APPLICABLE không phải là “không muốn triển khai”.** Nó phải có cơ sở có thể kiểm, owner chấp nhận và được rà soát lại khi tài sản, dữ liệu hoặc yêu cầu thay đổi.
+**NOT_APPLICABLE does not mean "do not want to implement."** It must have verifiable justification, owner acceptance, and re-review when assets, data, or requirements change.
 
-### 5.3. Giữ nguyên ngữ nghĩa của nguồn
+### 5.3. Preserving source semantics
 
-Khi chuẩn hóa, cần lưu **nguồn và nội dung chính xác có quyền sử dụng**, hạn chế trích dẫn dài trong tài liệu chung nếu có hạn chế bản quyền/hợp đồng. Dùng internal requirement ID và link/reference đến văn bản được quản lý, không phát minh lại câu chữ rồi dùng làm cơ sở pháp lý.
+When normalizing, retain **the source and exact text authorized for use**, avoiding excessive verbatim quoting in general documents where copyright/contractual limits apply. Use internal requirement IDs and links/references to governed texts instead of rewriting wording and using it as legal authority.
 
-Nếu một điều khoản chứa nhiều nghĩa vụ, tách thành các **atomic assertions** để kiểm chứng riêng, đồng thời giữ liên kết tới điều khoản gốc và ngữ cảnh. Không được tách đến mức làm mất các điều kiện “trừ khi”, “trong phạm vi”, “có xem xét rủi ro” hoặc “theo yêu cầu thỏa thuận”.
+If a clause contains multiple obligations, split into **atomic assertions** for separate verification while keeping links to the original clause and context. Never split so aggressively as to strip qualifiers like "unless," "within scope," "risk-based," or "per agreement."
 
-## 6. Chuẩn hóa requirements thành điều kiện có thể kiểm chứng
+## 6. Normalizing requirements into verifiable conditions
 
-Một mô tả như “quản lý truy cập an toàn” quá rộng cho một phép kiểm duy nhất. Có thể tách thành:
+A description like "manage access securely" is too broad for a single test. It can be split into:
 
-1. Mọi danh tính quản trị thuộc phạm vi được xác định và có owner.
-2. Quyền cấp mới phải được phê duyệt theo policy.
-3. Quyền được giới hạn theo nhu cầu và có thời hạn khi phù hợp.
-4. Các thay đổi quyền có audit event đủ ngữ nghĩa.
-5. Quyền tồn tại được rà soát theo kỳ và quyền không hợp lệ được xử lý.
-6. Ngoại lệ có approval, expiration và kiểm bù trừ.
+1. All in-scope admin identities are identified and have an owner.
+2. Newly granted privileges must be approved per policy.
+3. Privileges are scoped to need and time-bound where appropriate.
+4. Privilege changes emit semantically sufficient audit events.
+5. Existing privileges are reviewed periodically and invalid rights remediated.
+6. Exceptions have approval, expiration, and compensating controls.
 
-Nhưng việc tách trên là **thiết kế kiểm soát nội bộ**, không mặc nhiên là bản diễn giải duy nhất của một điều khoản pháp lý/tiêu chuẩn.
+However, this split is an **internal control design**, not inherently the sole interpretation of a legal or standard clause.
 
-### 6.1. Yêu cầu chuẩn hóa cần những trường gì?
+### 6.1. What fields does a normalized requirement need?
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `requirement_id` | ID nội bộ ổn định |
-| `source_ref` | Bộ tiêu chí, phiên bản, điều khoản hoặc hợp đồng |
-| `original_intent` | Tóm lược mục tiêu trung thành với nguồn |
-| `atomic_assertion` | Điều kiện có thể trả lời bằng test/evidence |
-| `applicability_rule` | Điều kiện và phạm vi áp dụng |
-| `responsible_owner` | Người chịu trách nhiệm diễn giải/quyết định |
-| `effective_from` / `review_due` | Mốc áp dụng và rà soát |
-| `risk_context` | Hậu quả nếu không đáp ứng |
-| `testability` | Cách có thể kiểm hoặc chứng minh bằng nguồn nào |
-| `notes_and_interpretation` | Quyết định/giới hạn được review, không tự bịa |
-| `mapping_version` | Phiên bản mối liên kết và người duyệt |
+| `requirement_id` | Stable internal ID. |
+| `source_ref` | Criteria set, version, clause, or contract. |
+| `original_intent` | Concise summary faithful to source. |
+| `atomic_assertion` | Condition answerable by test/evidence. |
+| `applicability_rule` | Applicability conditions and scope. |
+| `responsible_owner` | Accountable interpreter/decision maker. |
+| `effective_from` / `review_due` | Effective and review milestones. |
+| `risk_context` | Consequences if unmet. |
+| `testability` | How it can be tested or proven via which sources. |
+| `notes_and_interpretation` | Reviewed decisions/limitations, never fabricated. |
+| `mapping_version` | Link version and approver. |
 
-Ví dụ `REQ-IAM-PRIV-01`:
+Example `REQ-IAM-PRIV-01`:
 
-> Trong phạm vi các principal quản trị production được liệt kê theo asset/IAM inventory đã phê duyệt, các lần cấp quyền đặc quyền phải được phê duyệt bởi người có thẩm quyền, có audit record và được đối soát với quyền hiệu lực.
+> Within the scope of production admin principals listed per the approved asset/IAM inventory, privileged access grants must be approved by an authorized party, have audit records, and be reconciled against effective permissions.
 
-Điều này đủ cụ thể để thử; nhưng nếu một tiêu chuẩn có yêu cầu khác, chủ compliance phải xác nhận sự tương ứng thay vì tự gán “đáp ứng mọi access-control obligations”.
+This is concrete enough to test; however, if a standard has different criteria, the compliance owner must confirm alignment rather than marking "satisfies all access-control obligations."
 
-## 7. Control taxonomy: Từ mục tiêu đến triển khai cụ thể
+## 7. Control taxonomy: From objective to specific implementation
 
-Một **control objective** nên ổn định khi công cụ thay đổi; còn **control implementation** mô tả cách tổ chức đang thực hiện trên từng phạm vi.
+A **control objective** should remain stable as tools change; a **control implementation** describes how the organization executes it per scope.
 
-| Cấp độ | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 |---|---|---|
-| Control objective | “Mọi quyền đặc quyền có thể truy trách nhiệm và kiểm soát” | Điều muốn đạt |
-| Canonical control | `IAM-PRIV-01` – phê duyệt cấp quyền; `IAM-PRIV-02` – review quyền | Biện pháp tổ chức áp dụng |
-| Implementation | Workflow cấp quyền qua IAM/ITSM trên tài khoản production | Thiết kế cụ thể |
-| Asset-bound instance | `IAM-PRIV-01@cloud-account-prod-A` | Một control trên tài sản/phạm vi rõ |
-| Test | `TST-IAM-PRIV-01` – đối soát grant và approval | Phép kiểm |
-| Evidence | IAM audit, approval record, effective role snapshot | Dữ liệu quan sát |
-| Assessment | `ASMT-2026-041`: PASS/FAIL/UNKNOWN trong kỳ | Kết luận có giới hạn |
+| Control objective | "All privileged access is accountable and controlled" | What is desired. |
+| Canonical control | `IAM-PRIV-01` – grant approval; `IAM-PRIV-02` – access review | Measure applied by the organization. |
+| Implementation | Privilege-grant workflow via IAM/ITSM on production accounts | Concrete design. |
+| Asset-bound instance | `IAM-PRIV-01@cloud-account-prod-A` | A control on a clear asset/scope. |
+| Test | `TST-IAM-PRIV-01` – reconcile grants and approvals | Verification check. |
+| Evidence | IAM audit, approval record, effective role snapshot | Observed data. |
+| Assessment | `ASMT-2026-041`: PASS/FAIL/UNKNOWN in period | Scoped conclusion. |
 
-Một control chung có thể dùng cho nhiều hệ thống nhưng phải cẩn thận với **khác biệt triển khai**. Ví dụ IAM policy cho cloud A không chứng minh SaaS B có quyền tối thiểu, dù cả hai cùng map tới `IAM-PRIV-02`.
+One generic control can serve multiple systems, but beware of **implementation differences**. For example, an IAM policy for cloud A does not prove SaaS B enforces least privilege, even if both map to `IAM-PRIV-02`.
 
-### 7.1. Vai trò của control owner
+### 7.1. Role of the control owner
 
-Control owner cần chịu trách nhiệm:
+The control owner should be responsible for:
 
-- Thiết kế và phạm vi thực hiện của control.
-- Nguồn dữ liệu để chứng minh hoạt động.
-- Ngưỡng, lịch kiểm và quy trình xử lý ngoại lệ.
-- Phê duyệt thay đổi logic/cấu hình.
-- Hợp tác với compliance trong mapping và rủi ro còn lại.
-- Khắc phục những kết quả không đạt; cung cấp bằng chứng kiểm lại.
+- Control design and execution scope.
+- Data sources proving operation.
+- Thresholds, test schedules, and exception handling procedures.
+- Approving logic/configuration changes.
+- Collaborating with compliance on mapping and residual risk.
+- Remediating failed results; supplying re-verification evidence.
 
-Compliance owner không nhất thiết là người vận hành IAM, backup hay logging. Cần phân biệt **accountability cho yêu cầu** và **responsibility cho control**.
+The compliance owner is not necessarily the operator of IAM, backups, or logging. Distinguish **accountability for the requirement** from **responsibility for the control**.
 
-## 8. Ánh xạ nhiều–nhiều và hạn chế của crosswalk
+## 8. Many-to-many mapping and crosswalk limitations
 
-Trong thực tế:
+In practice:
 
-- Một requirement có thể cần **nhiều controls** mới đủ.
-- Một control có thể hỗ trợ **nhiều requirements** từ các framework/hợp đồng.
-- Một control phải có **nhiều implementations** để bao phủ các hệ thống.
-- Một implementation có thể có **nhiều tests**, kết quả khác nhau theo tài sản/kỳ đánh giá.
-- Một evidence record có thể hỗ trợ nhiều tests nhưng **chưa chắc đủ** cho từng assertion.
+- One requirement may need **multiple controls** to suffice.
+- One control may support **multiple requirements** across frameworks/contracts.
+- One control must have **multiple implementations** to cover different systems.
+- One implementation may have **multiple tests**, yielding different outcomes per asset/period.
+- One evidence record may support multiple tests yet **be insufficient** for individual assertions.
 
-### 8.1. Ví dụ bảng mapping
+### 8.1. Sample mapping table
 
-| Requirement | Canonical control | Implementation / scope | Test | Evidence |
+| Requirement | Canonical Control | Implementation / Scope | Test | Evidence |
 |---|---|---|---|---|
-| `REQ-AC-01` – quyền phù hợp chức năng | `IAM-LP-01` – quyền tối thiểu | Cloud IAM production | `TST-IAM-LP-01` | Effective permissions snapshot |
-| `REQ-AC-01` | `IAM-REV-02` – review quyền | IdP/SaaS admin groups | `TST-IAM-REV-02` | Review sign-off và remediation |
-| `REQ-AUD-03` – truy vết admin actions | `LOG-AUD-01` – audit events | IAM/cloud/Kubernetes API audit | `TST-LOG-AUD-01` | Event samples, source coverage |
-| `REQ-AUD-03` | `LOG-INT-02` – bảo vệ log | Central audit sink | `TST-LOG-INT-02` | Retention, ACL, integrity tests |
-| `REQ-BCM-04` – khôi phục dữ liệu | `BKP-RST-01` – thử restore | Data platform | `TST-BKP-RST-01` | Restore job, data integrity, RPO |
-| `REQ-BCM-04` | `IAM-DR-02` – quyền khẩn cấp | DR account/region | `TST-IAM-DR-02` | Break-glass drill, audit evidence |
+| `REQ-AC-01` – access matches function | `IAM-LP-01` – least privilege | Production Cloud IAM | `TST-IAM-LP-01` | Effective permissions snapshot. |
+| `REQ-AC-01` | `IAM-REV-02` – access review | IdP/SaaS admin groups | `TST-IAM-REV-02` | Review sign-off and remediation. |
+| `REQ-AUD-03` – trace admin actions | `LOG-AUD-01` – audit events | IAM/cloud/Kubernetes API audit | `TST-LOG-AUD-01` | Event samples, source coverage. |
+| `REQ-AUD-03` | `LOG-INT-02` – log protection | Central audit sink | `TST-LOG-INT-02` | Retention, ACL, integrity tests. |
+| `REQ-BCM-04` – data recovery | `BKP-RST-01` – restore testing | Data platform | `TST-BKP-RST-01` | Restore job, data integrity, RPO. |
+| `REQ-BCM-04` | `IAM-DR-02` – emergency access | DR account/region | `TST-IAM-DR-02` | Break-glass drill, audit evidence. |
 
-Ở ví dụ trên, `REQ-AUD-03` cần cả khả năng **sinh log** lẫn **bảo vệ và truy xuất log**. Có 10.000 audit events nhưng không chứng minh khả năng chống sửa/xóa, thiếu bao phủ một cluster hoặc log retention không đáp ứng policy thì chưa thể kết luận toàn bộ yêu cầu đạt.
+In the example above, `REQ-AUD-03` needs both **log generation** and **log protection and retrievability**. Having 10,000 audit events without proving tamper/deletion resistance, missing cluster coverage, or failing retention policy prevents concluding the overall requirement is met.
 
-### 8.2. Crosswalk không đồng nghĩa tương đương pháp lý
+### 8.2. Crosswalks do not equal legal equivalence
 
-Một bản crosswalk giữa các framework thường chỉ nói rằng hai tiêu chí có **mục tiêu liên quan**. Nó chưa chứng minh:
+A crosswalk between frameworks usually indicates only that two criteria have **related objectives**. It does not prove:
 
-- Ngôn ngữ nghĩa vụ giống hệt nhau.
-- Phạm vi tài sản/dữ liệu giống nhau.
-- Tần suất kiểm soát và bằng chứng giống nhau.
-- Kỳ đánh giá và người xác nhận giống nhau.
-- Tất cả điều kiện ngoại lệ đã được thỏa mãn.
+- Identical obligation language.
+- Identical asset/data scope.
+- Identical control frequency and evidence.
+- Identical assessment period and confirming authority.
+- Satisfaction of all exception conditions.
 
-Vì vậy mỗi cạnh `requirement → control` nên có mức liên quan:
+Therefore, each `requirement → control` edge should specify a relationship level:
 
-- `FULL_COVERAGE_CANDIDATE`: theo phân tích thiết kế, control hoặc bộ controls dự kiến bao phủ toàn bộ assertion.
-- `PARTIAL`: chỉ đáp ứng một phần, cần controls khác.
-- `SUPPORTING`: cung cấp bằng chứng hoặc biện pháp hỗ trợ, không trực tiếp chứng minh yêu cầu.
-- `NOT_EQUIVALENT`: giống thuật ngữ nhưng không thể thay thế cho nhau.
-- `REQUIRES_INTERPRETATION`: cần compliance/legal reviewer xác định ngữ nghĩa.
+- `FULL_COVERAGE_CANDIDATE`: by design analysis, the control or control set is expected to cover the entire assertion.
+- `PARTIAL`: satisfies only part; other controls needed.
+- `SUPPORTING`: provides supporting evidence or measures, does not directly prove the requirement.
+- `NOT_EQUIVALENT`: similar terminology, not interchangeable.
+- `REQUIRES_INTERPRETATION`: requires compliance/legal reviewer to determine semantics.
 
-Ngay cả `FULL_COVERAGE_CANDIDATE` vẫn chỉ là **kết luận về mapping thiết kế**. Muốn kết luận đáp ứng thực tế phải có implementation và test đạt trong phạm vi.
+Even `FULL_COVERAGE_CANDIDATE` remains only a **design-mapping conclusion**. Actual compliance requires passing implementation and testing within scope.
 
-## 9. Đồ thị truy vết và quy tắc mapping
+## 9. Traceability graph and mapping rules
 
 ```mermaid
 flowchart LR
@@ -287,22 +287,22 @@ flowchart LR
     E3 --> A
 ```
 
-Một mapping system nên bảo đảm:
+A mapping system should ensure:
 
-1. **Không có dangling link:** mọi ID nguồn/đích tồn tại hoặc được đánh dấu external reference có quản trị.
-2. **Đúng chiều:** control hỗ trợ requirement, không thay thế requirement.
-3. **Phạm vi giao nhau:** control instance phải nằm trong phạm vi requirement.
-4. **Phiên bản rõ:** thay đổi source version có thể khiến mapping cũ không còn hợp lệ.
-5. **Định nghĩa mức bao phủ:** FULL/PARTIAL/SUPPORTING không tự động tạo PASS.
-6. **Test hiện hành:** bằng chứng phải phù hợp với thời gian, trường hợp và mẫu kiểm.
-7. **Quản lý reviewer:** người thiết kế mapping và người chấp thuận kết luận có vai trò rõ.
-8. **Đường truy vết ngược:** từ một security finding biết requirement/control nào bị ảnh hưởng.
-9. **Change impact:** khi sửa/thay control biết cần revalidate yêu cầu nào.
-10. **Không suy luận từ một control instance:** có 1 account đạt không khiến tất cả accounts đều đạt.
+1. **No dangling links:** every source/target ID exists or is marked as a governed external reference.
+2. **Correct direction:** controls support requirements, never replace requirements.
+3. **Intersecting scope:** control instances must fall within the requirement's scope.
+4. **Clear versioning:** changing a source version may invalidate old mappings.
+5. **Defined coverage levels:** FULL/PARTIAL/SUPPORTING never automatically generate PASS.
+6. **Current tests:** evidence must match timeframe, case, and test sample.
+7. **Reviewer governance:** mapping designer and conclusion approver have clear roles.
+8. **Reverse traceability:** from a security finding, identify which requirements/controls are impacted.
+9. **Change impact:** when modifying/replacing a control, know which requirements need revalidation.
+10. **No inference from a single control instance:** one passing account does not make all accounts pass.
 
-## 10. Mẫu dữ liệu cấu trúc cho mapping compliance
+## 10. Structured data template for compliance mapping
 
-Ví dụ YAML dưới đây là **schema mô phỏng** để học thiết kế dữ liệu, không phải định dạng bắt buộc của công cụ GRC hoặc của một tiêu chuẩn cụ thể.
+The YAML example below is a **simulated schema** for learning data design, not a mandatory GRC tool format or a statement on a specific standard.
 
 ```yaml
 mapping_id: CMP-MAP-2026-003
@@ -327,29 +327,29 @@ sources:
 requirements:
   - id: REQ-IAM-PRIV-01
     source_ref: "internal-policy-access-v3/privileged-access"
-    assertion: "Cấp quyền đặc quyền có phê duyệt và được kiểm toán"
+    assertion: "Privileged access grants are approved and audited"
     applicability: APPLICABLE
     asset_scope: [cloud-account-prod-a, cluster-prod-a]
     interpretation_owner: compliance-team
 
 controls:
   - id: IAM-PRIV-01
-    objective: "Cấp quyền đặc quyền phải có phê duyệt"
+    objective: "Privileged access grants must have approval"
     owner: iam-platform
   - id: LOG-AUD-01
-    objective: "Mọi lần cấp quyền thành công được ghi dấu vết"
+    objective: "Every successful privilege grant leaves an audit trail"
     owner: security-logging
 
 mappings:
   - requirement_id: REQ-IAM-PRIV-01
     control_id: IAM-PRIV-01
     relationship: PARTIAL
-    rationale: "Bao phủ phê duyệt nhưng chưa chứng minh audit"
+    rationale: "Covers approval but does not yet prove audit"
     reviewer: compliance-team
   - requirement_id: REQ-IAM-PRIV-01
     control_id: LOG-AUD-01
     relationship: PARTIAL
-    rationale: "Bao phủ dấu vết nhưng chưa chứng minh phê duyệt"
+    rationale: "Covers audit trail but does not yet prove approval"
     reviewer: compliance-team
 
 control_instances:
@@ -367,207 +367,207 @@ control_instances:
 tests:
   - id: TST-IAM-PRIV-01
     control_instance: IAM-PRIV-01@cloud-account-prod-a
-    expected: "Mọi privileged grant trong population có approval hợp lệ"
+    expected: "All privileged grants in population have valid approval"
     evidence_ref: "evidence://cmp/iam-grant-review"
     result: PENDING_VALIDATION
   - id: TST-LOG-AUD-01
     control_instance: LOG-AUD-01@cluster-prod-a
-    expected: "Grant event có actor, target, outcome và đến sink"
+    expected: "Grant event contains actor, target, outcome, and reaches sink"
     evidence_ref: "evidence://cmp/cluster-audit-check"
     result: PENDING_VALIDATION
 
 overall_assessment:
   requirement_id: REQ-IAM-PRIV-01
   status: UNKNOWN
-  reason: "Chưa kiểm đủ các control instances và các asset trong phạm vi"
+  reason: "Not all control instances and in-scope assets have been tested"
   reviewer: compliance-team
 ```
 
-Các đường `evidence://` chỉ là ký hiệu minh họa. `DEPLOYED` không phải `PASS`; `PENDING_VALIDATION` không chứng minh test đã chạy. Kết luận `UNKNOWN` trong ví dụ phản ánh rằng một số control instances và tài sản chưa được đánh giá.
+The `evidence://` paths are illustrative notation only. `DEPLOYED` is not `PASS`; `PENDING_VALIDATION` does not prove tests ran. The `UNKNOWN` conclusion in the example reflects that some control instances and assets have not yet been evaluated.
 
-### 10.1. Thiết kế schema tránh những lỗi nào?
+### 10.1. What errors does schema design avoid?
 
-- Không gộp `source_ref` với `control_id`, vì source và control có vòng đời khác nhau.
-- Không lưu `compliant: true` cho một requirement nếu thiếu `scope`, `assessment_period` và `evidence_refs`.
-- Không lấy version của quy định từ file name tự đặt; cần nguồn xuất bản được xác minh.
-- Không lưu toàn bộ log hoặc secrets ngay trong mapping file; dùng reference có quyền.
-- Không để `NOT_APPLICABLE` và `EXCEPTION_APPROVED` bị tính là đạt mặc định.
-- Không xóa mapping cũ sau đổi phiên bản; giữ change history để tái lập kết luận kỳ trước.
+- Do not merge `source_ref` with `control_id`, because sources and controls have separate lifecycles.
+- Do not save `compliant: true` on a requirement if `scope`, `assessment_period`, and `evidence_refs` are missing.
+- Do not derive a regulation's version from a custom filename; require a verified publishing source.
+- Do not store raw logs or secrets directly inside mapping files; use authorized references.
+- Do not let `NOT_APPLICABLE` and `EXCEPTION_APPROVED` count as passing by default.
+- Do not delete old mappings upon version upgrades; retain change history to reconstruct past period conclusions.
 
-## 11. Worked example: Ánh xạ yêu cầu quản lý đặc quyền
+## 11. Worked example: Mapping privileged management requirements
 
-Giả sử chính sách nội bộ yêu cầu:
+Suppose internal policy requires:
 
-> “Quyền quản trị production phải được cấp theo thẩm quyền, có dấu vết và được rà soát.”
+> "Production administrative privileges must be granted per authority, audited, and reviewed."
 
-Bắt đầu với ba assertions:
+Start with three assertions:
 
-| Assertion | Control | Phép kiểm | Đầu ra mong đợi |
+| Assertion | Control | Verification Check | Expected Output |
 |---|---|---|---|
-| `A1`: quyền mới có approval hợp lệ | `IAM-PRIV-01` | Đối soát grant history với ticket/approval | Không có grant trái approval trong phạm vi |
-| `A2`: thay đổi được audit | `LOG-AUD-01` | Tạo grant thử có kiểm soát, xem event và pipeline | Actor/target/time/outcome đúng, event tới sink |
-| `A3`: quyền được review theo kỳ | `IAM-REV-02` | Đối chiếu population và review records | Owner sign-off và remediation của quyền không hợp lệ |
+| `A1`: new privileges have valid approval | `IAM-PRIV-01` | Reconcile grant history with tickets/approvals | No unapproved grants in scope. |
+| `A2`: changes are audited | `LOG-AUD-01` | Perform controlled test grant, inspect event and pipeline | Actor/target/time/outcome accurate, event reaches sink. |
+| `A3`: privileges are reviewed periodically | `IAM-REV-02` | Reconcile population and review records | Owner sign-off and remediation of invalid privileges. |
 
-### 11.1. Các nguồn bằng chứng
+### 11.1. Evidence sources
 
-- **IAM API**: effective roles, group membership, access key, trust policy.
-- **Change management**: approval, người duyệt, thời gian, target, scope.
-- **Audit events**: hành động cấp/thu hồi quyền, actor, outcome, event time.
-- **Review records**: xác nhận theo đợt, những ngoại lệ, phát hiện và trạng thái xử lý.
-- **Coverage inventory**: tập principal, account, tenant và môi trường bắt buộc.
+- **IAM API:** effective roles, group membership, access keys, trust policies.
+- **Change management:** approval, approver, timestamp, target, scope.
+- **Audit events:** privilege grant/revoke actions, actor, outcome, event time.
+- **Review records:** periodic confirmations, exceptions, findings, and treatment status.
+- **Coverage inventory:** required set of principals, accounts, tenants, and environments.
 
-Không chỉ kiểm ticket mà phải kiểm **quyền hiệu lực**. Một ticket được duyệt cho `read-only` không hợp thức hóa role `admin`. Một event `requested` cũng không chứng minh quyền đã được gán; cần đúng semantics `committed/created` của nguồn.
+Do not check only tickets; check **effective permissions**. A ticket approved for `read-only` does not legitimize an `admin` role. A `requested` event also does not prove a privilege was assigned; verify the source's exact `committed/created` semantics.
 
-### 11.2. Chọn population và mẫu kiểm
+### 11.2. Selecting population and test sample
 
-Ví dụ trong kỳ đánh giá có 120 privileged grants trên 8 cloud accounts và 2 Kubernetes clusters.
+Suppose during the assessment period there are 120 privileged grants across 8 cloud accounts and 2 Kubernetes clusters.
 
-- Phải xác nhận **120 grants là population đầy đủ** cho các nguồn bắt buộc; nếu account mới không có logging thì chưa biết mẫu số thật.
-- Có thể dùng kiểm tự động tất cả grants khi dữ liệu đáng tin, và bổ sung mẫu thủ công theo rủi ro.
-- Nếu chọn mẫu, ghi sampling method, population, kỳ, số lượng, tiêu chí ngoại lệ và giới hạn suy rộng.
-- Nếu 3 grants thiếu approval nhưng còn đang điều tra, **không đặt PASS chỉ vì 117 grants còn lại đúng**.
-- Nếu 2 clusters không có audit, đánh giá `A2` phải phản ánh vùng mù đó, không chỉ tính những event có mặt.
+- Confirm **120 grants is the complete population** for required sources; if a new account lacks logging, the true denominator is unknown.
+- Automated checking of all grants can be used when data is reliable, supplemented by risk-based manual sampling.
+- If sampling, record sampling method, population, period, sample size, exclusion criteria, and generalization limits.
+- If 3 grants lack approval and remain under investigation, **do not mark PASS just because the other 117 grants are valid**.
+- If 2 clusters lack auditing, `A2`'s assessment must reflect that blind spot rather than counting only present events.
 
-Đánh giá cuối có thể khác nhau theo assertion: A1 FAIL, A2 UNKNOWN, A3 PASS trong phạm vi được kiểm. Muốn tổng hợp cho requirement phải có quy tắc rõ, không lấy trung bình ba trạng thái như các điểm số.
+Final ratings may differ per assertion: A1 FAIL, A2 UNKNOWN, A3 PASS within tested scope. Aggregating to the requirement requires explicit rules, never averaging three statuses like numeric scores.
 
-## 12. Worked example: Logging, dữ liệu và retention
+## 12. Worked example: Logging, data, and retention
 
-Một yêu cầu về logging thường không chỉ là “bật log”. Có thể gồm **sinh sự kiện**, **đảm bảo trường bắt buộc**, **bảo vệ**, **giới hạn truy cập**, **retention**, **khả năng truy xuất** và **xử lý khi pipeline gián đoạn**.
+A logging requirement is rarely just "turn on logs." It may comprise **event generation**, **mandatory fields**, **protection**, **access restriction**, **retention**, **retrievability**, and **handling pipeline interruptions**.
 
-### 12.1. Ánh xạ theo mục tiêu
+### 12.1. Mapping by objective
 
-| Mục tiêu | Canonical control | Test/evidence |
+| Objective | Canonical Control | Test/Evidence |
 |---|---|---|
-| Hành động nhạy cảm có audit | `LOG-EVT-01` | Event catalog, positive/negative test, data source coverage |
-| Event không lộ secrets | `LOG-PRIV-02` | Schema allowlist, kiểm mẫu event và redaction |
-| Log hạn chế sửa/xóa | `LOG-INT-03` | IAM sink, append-only/retention control theo nền tảng |
-| Log sẵn sàng phục vụ điều tra | `LOG-AVL-04` | Ingestion lag, heartbeat, search/read test |
-| Retention phù hợp nghĩa vụ | `LOG-RET-05` | Config thực và retention test cho từng nhóm event |
-| Truy vấn audit có phân quyền | `LOG-ACC-06` | Effective read permissions và audit người tra cứu |
+| Sensitive actions are audited | `LOG-EVT-01` | Event catalog, positive/negative test, data source coverage. |
+| Events do not leak secrets | `LOG-PRIV-02` | Schema allowlist, event sampling, and redaction. |
+| Logs protected from tampering/deletion | `LOG-INT-03` | Sink IAM, append-only/retention controls per platform. |
+| Logs available for investigation | `LOG-AVL-04` | Ingestion lag, heartbeat, search/read test. |
+| Retention aligns with obligations | `LOG-RET-05` | Live config and retention test per event group. |
+| Audit queries are access-controlled | `LOG-ACC-06` | Effective read permissions and query access audit. |
 
-Nếu một tiêu chí yêu cầu lưu trong một thời hạn cụ thể, **không tự lấy thời hạn đó từ framework khác hoặc thói quen ngành**. Chủ requirement phải xác định phiên bản, điều kiện áp dụng và lưu nguồn. Control có thể phải hỗ trợ **nhiều nhóm retention**, khác nhau theo loại event và dữ liệu.
+If a criterion mandates retention for a specific duration, **do not borrow that duration from another framework or industry habit**. The requirement owner must identify the version, applicability conditions, and save the source. A control may need to support **multiple retention tiers**, varying by event and data type.
 
-### 12.2. Privacy và data minimization
+### 12.2. Privacy and data minimization
 
-Một mapping về logging phải xét cả bảo mật và quyền riêng tư. Ví dụ việc tăng thu thập log có thể xung đột với mục tiêu **không thu thập bí mật và dữ liệu cá nhân không cần thiết**. Vì vậy, cùng một implementation có thể hỗ trợ yêu cầu audit nhưng tạo **finding mới** về data minimization nếu ghi token, password hoặc toàn bộ request body.
+A logging mapping must consider both security and privacy. For instance, increasing log capture can conflict with the goal of **not collecting secrets and unnecessary personal data**. Thus, one implementation might support an audit requirement while creating a **new finding** on data minimization if it logs tokens, passwords, or full request bodies.
 
-Mapping chính xác phải cho phép một control instance có **đánh giá khác nhau** ở các assertions khác nhau; không che rủi ro mới vì một mục tiêu đã đạt.
+Accurate mapping must allow one control instance to hold **different evaluations** across different assertions; never hide a new risk because another goal passed.
 
-## 13. Shared responsibility: Cloud, SaaS và nhà cung cấp
+## 13. Shared responsibility: Cloud, SaaS, and vendors
 
-Các tiêu chí compliance có thể liên quan đến hệ thống do nhiều bên vận hành. **Không nên mặc định nhà cung cấp đáp ứng toàn bộ nghĩa vụ chỉ vì sản phẩm của họ có chứng nhận**.
+Compliance criteria may involve systems operated by multiple parties. **Do not assume a vendor fulfills all obligations merely because their product holds a certification.**
 
-### 13.1. Phân tách responsibility
+### 13.1. Separating responsibility
 
-| Thành phần | Provider thường kiểm soát | Customer thường kiểm soát | Bằng chứng phía customer |
+| Component | Provider Typically Controls | Customer Typically Controls | Customer-Side Evidence |
 |---|---|---|---|
-| IaaS compute | Một số lớp hạ tầng vật lý/hypervisor theo mô hình dịch vụ | VM OS, account, app, network config tùy dịch vụ | Hardening state, patch, IAM, audit |
-| Managed database | Một phần vận hành dịch vụ và hạ tầng | Dữ liệu, truy cập, cấu hình backup/retention có thể chọn | Access grants, data protection settings, restore tests |
-| SaaS | Nền tảng và một số security controls nội bộ | Tenant config, identities, data, integration scopes | Tenant settings, audit exports, vendor assurance review |
-| Cloud KMS | Hạ tầng cung cấp dịch vụ key management | Key policy/permissions, rotation design theo khả năng | Effective IAM, key access and restore test |
-| Managed Kubernetes | Phần control plane theo hợp đồng | Namespace, workloads, RBAC, network policies, images | Cluster audit, policy test, running PodSpec |
+| IaaS compute | Certain physical/hypervisor layers per service model. | VM OS, accounts, apps, network configs depending on service. | Hardening state, patches, IAM, audits. |
+| Managed database | Part of service operations and infrastructure. | Data, access, selectable backup/retention configs. | Access grants, data protection settings, restore tests. |
+| SaaS | Platform and certain internal security controls. | Tenant configs, identities, data, integration scopes. | Tenant settings, audit exports, vendor assurance review. |
+| Cloud KMS | Key management service infrastructure. | Key policies/permissions, rotation design per capability. | Effective IAM, key access and restore tests. |
+| Managed Kubernetes | Part of control plane per contract. | Namespaces, workloads, RBAC, network policies, images. | Cluster audit, policy tests, running PodSpecs. |
 
-Bảng chỉ mang tính định hướng; **phân chia trách nhiệm thực phải dựa vào loại dịch vụ, cấu hình, hợp đồng và tài liệu của nhà cung cấp**.
+This table is directional only; **actual division of responsibility must rely on service type, configuration, contracts, and provider documentation**.
 
-### 13.2. Mapping evidence bên thứ ba
+### 13.2. Mapping third-party evidence
 
-Một báo cáo đánh giá độc lập của provider có thể hỗ trợ kết luận cho **phần control họ thực hiện**, nếu:
+An independent assessment report from a provider can support conclusions for the **control portion they operate**, provided:
 
-- Scope dịch vụ, khu vực và thời kỳ báo cáo phù hợp.
-- Tiêu chí được kiểm đúng với assertion cần chứng minh.
-- Có ngoại lệ, limitation, subservice organization hoặc user entity controls cần xử lý.
-- Các thay đổi sau kỳ báo cáo được xem xét.
-- Khách hàng vẫn hoàn thành phần **complementary user entity controls** hoặc trách nhiệm được xác định trong tài liệu áp dụng.
+- Service scope, regions, and reporting period align.
+- Tested criteria match the assertion being proven.
+- Exceptions, limitations, subservice organizations, or user entity controls are addressed.
+- Post-report-period changes are examined.
+- Customer still fulfills **complementary user entity controls** or responsibilities specified in applicable documents.
 
-Không nhân rộng một chứng nhận của cloud provider thành PASS cho tenant IAM hoặc application security của mình. Nếu vendor không cung cấp bằng chứng cần thiết, ghi mức độ đảm bảo còn hạn chế, yêu cầu phương án chứng minh thay thế hoặc quản trị rủi ro.
+Do not extrapolate a cloud provider certification into PASS for your own tenant IAM or application security. If a vendor fails to supply required evidence, record limited assurance, seek alternate proof methods, or govern the risk.
 
-## 14. Control testing: Từ checklist đến phép kiểm có thể tái lập
+## 14. Control testing: From checklists to reproducible checks
 
-Một test có giá trị phải ghi rõ:
+A valuable test must explicitly document:
 
-1. **Assertion:** điều gì được tuyên bố là đúng?
-2. **Scope/population:** tài sản, principal, giao dịch, nhóm dữ liệu, kỳ đánh giá.
-3. **Procedure:** lệnh/truy vấn hoặc quy trình review được duyệt.
-4. **Expected state:** tiêu chí đạt được xác định trước khi quan sát.
-5. **Observed state:** kết quả thực và bằng chứng.
-6. **Tester/reviewer:** ai thực hiện và ai phê duyệt kết luận.
-7. **Limitations:** mẫu kiểm, dữ liệu thiếu, thời gian stale, điều kiện không áp dụng.
-8. **Finding/remediation:** nếu không đạt, hành động và ngày kiểm lại.
+1. **Assertion:** what is claimed to be true?
+2. **Scope/population:** assets, principals, transactions, data groups, assessment period.
+3. **Procedure:** approved command/query or review procedure.
+4. **Expected state:** passing criteria defined prior to observation.
+5. **Observed state:** actual results and evidence.
+6. **Tester/reviewer:** who executed and who approved the conclusion.
+7. **Limitations:** test sample, missing data, stale timestamps, non-applicable conditions.
+8. **Finding/remediation:** if unmet, actions and retest date.
 
-### 14.1. Ví dụ test trên cloud IAM
+### 14.1. Cloud IAM test example
 
-Giả sử assertion: “Mọi service principal production có quyền quản trị phải có owner và lý do kinh doanh”.
+Suppose the assertion is: "All production service principals with administrative rights must have an owner and business justification."
 
-Kiểm:
+Check:
 
-- Lấy inventory **tất cả** service principals thuộc các production accounts.
-- Tính quyền **hiệu lực**, không chỉ role gắn trực tiếp.
-- Join owner registry và approval record từ nguồn có thẩm quyền.
-- Đánh dấu quyền chưa có owner, owner đã nghỉ, approval hết hạn hoặc scope vượt nhu cầu.
-- Xác minh các trường hợp special-purpose/break-glass theo policy.
-- Tạo finding cho vi phạm, ghi nguyên nhân và kiểm quyền lại sau sửa.
+- Pull inventory of **all** service principals across production accounts.
+- Compute **effective** permissions, not just directly attached roles.
+- Join owner registry and approval records from authoritative sources.
+- Flag rights lacking owners, departed owners, expired approvals, or excess scope.
+- Verify special-purpose/break-glass cases against policy.
+- Create findings for violations, log root causes, and recheck permissions after fixes.
 
-Nếu IAM API trả về lỗi phân quyền ở một account, không nên coi account đó “không có admin”; đánh dấu `UNKNOWN` cho account và xử lý việc thu thập bằng chứng.
+If the IAM API returns a permission error in one account, do not treat that account as "no admins"; mark `UNKNOWN` for that account and resolve evidence collection.
 
-### 14.2. Test design khác operating effectiveness
+### 14.2. Design testing differs from operating effectiveness
 
-Một control có thể thiết kế “mọi cấp quyền được duyệt qua ITSM”. Nhưng nếu administrator có thể gán quyền trực tiếp qua cloud API mà không đi qua ITSM, design có thể không đủ hoặc vận hành không được giám sát. Test cần bao phủ **các đường thực thi ngoài happy path** và các nhóm actor đặc biệt.
+A control may be designed as "all privilege grants are approved via ITSM." Yet if administrators can assign roles directly via cloud APIs bypassing ITSM, the design may be inadequate or operation unmonitored. Tests must cover **execution paths outside the happy path** and special actor groups.
 
-Không dùng một screenshot cấu hình ITSM làm bằng chứng duy nhất rằng mọi thay đổi thực đã qua phê duyệt.
+Never use a single ITSM configuration screenshot as sole proof that all real changes went through approval.
 
-## 15. Evidence: Chất lượng dữ liệu quyết định chất lượng kết luận
+## 15. Evidence: Data quality determines conclusion quality
 
-Một evidence object nên trả lời được: ai thu, từ đâu, khi nào, bao phủ những gì, chứa thông tin gì, độ tin cậy ra sao và có thể tái lập việc kiểm không?
+An evidence object should answer: who collected it, from where, when, what it covers, what it contains, how reliable it is, and whether the check can be reproduced?
 
-### 15.1. Các chiều chất lượng
+### 15.1. Quality dimensions
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Relevance** | Evidence có trực tiếp hỗ trợ assertion và control đang đánh giá không? |
-| **Scope** | Có đúng account, tenant, app, dữ liệu và timeframe không? |
-| **Completeness** | Nguồn đã bao phủ đầy đủ population, event types, regions và đường thay đổi? |
-| **Correctness** | Schema, event outcome, query semantics và nguồn có chính xác không? |
-| **Timeliness** | Evidence mới đủ theo biến động và lịch kiểm không? |
-| **Integrity** | Evidence có được bảo vệ khỏi sửa/xóa trái thẩm quyền, có hash/chain of custody khi cần? |
-| **Reproducibility** | Có query, version, input scope và phương thức để kiểm lại? |
-| **Independence** | Kết quả có dựa hoàn toàn vào tuyên bố của người vận hành control không? |
-| **Privacy** | Chỉ chứa dữ liệu cần thiết và được phân quyền phù hợp? |
-| **Lineage** | Có truy ngược được source record, transformation và reviewer không? |
+| **Relevance** | Does the evidence directly support the assertion and control under review? |
+| **Scope** | Are account, tenant, app, data, and timeframe exact? |
+| **Completeness** | Did the source cover the full population, event types, regions, and change paths? |
+| **Correctness** | Are schema, event outcome, query semantics, and source accurate? |
+| **Timeliness** | Is evidence fresh enough given volatility and review schedules? |
+| **Integrity** | Is evidence protected from unauthorized alteration/deletion, with hashes/chain of custody if needed? |
+| **Reproducibility** | Are queries, versions, input scopes, and methods preserved to repeat the check? |
+| **Independence** | Does the result rely solely on assertions by the control operator? |
+| **Privacy** | Does it contain only necessary data with appropriate access controls? |
+| **Lineage** | Can it trace back to source records, transformations, and reviewers? |
 
-### 15.2. Bằng chứng thiết kế, vận hành và kết quả
+### 15.2. Design, operational, and outcome evidence
 
-- **Policy/documentation:** có cam kết và hướng dẫn; không chứng minh thực thi.
-- **Configuration snapshot:** cho biết trạng thái được cấu hình tại một mốc; chưa chứng minh toàn bộ hoạt động.
-- **Audit event:** chứng minh một hành động được nguồn ghi nhận theo ngữ nghĩa event; không tự chứng minh mọi hành động đã được ghi.
-- **Test output:** chứng minh hành vi trong điều kiện thử; nếu staging thì chưa tự chứng minh production.
-- **Review sign-off:** chứng minh đã có quyết định review; cần xem population, findings và follow-up.
-- **Independent assessment:** tăng độ tin cậy trong scope và thời kỳ báo cáo; không thay thế xem xét thay đổi sau đó.
+- **Policy/documentation:** shows commitment and guidance; does not prove execution.
+- **Configuration snapshot:** shows configured state at one point; does not prove continuous operation.
+- **Audit event:** proves an action was recorded per event semantics; does not automatically prove all actions were logged.
+- **Test output:** proves behavior under test conditions; staging does not automatically prove production.
+- **Review sign-off:** proves a review decision occurred; must inspect population, findings, and follow-up.
+- **Independent assessment:** boosts confidence within report scope and period; does not replace examining subsequent changes.
 
-Một control `PASS` tuần trước có thể không còn hiệu lực sau khi IAM policy bị đổi. Mapping phải có **freshness rule** và trigger revalidation.
+A control that was `PASS` last week may lose effectiveness after an IAM policy edit. Mappings must include **freshness rules** and revalidation triggers.
 
-### 15.3. Bảo vệ evidence repository
+### 15.3. Protecting the evidence repository
 
-Lưu bằng chứng trong kho được phân quyền với retention, audit truy cập, kiểm toàn vẹn và khả năng tìm theo ID. Không đặt plaintext secrets, API keys, credentials, dữ liệu cá nhân không cần thiết hoặc raw customer exports trong tài liệu mapping phổ biến. Evidence reference nên trỏ tới nơi bảo vệ phù hợp.
+Store evidence in an access-controlled repository with retention, access auditing, integrity checks, and lookup by ID. Never place plaintext secrets, API keys, credentials, unnecessary personal data, or raw customer exports inside general mapping documents. Evidence references should point to suitably protected storage.
 
-**Không tạo một file “evidence.md” ghi rằng đã kiểm nếu chưa thật sự thu được dữ liệu**; phần thiếu cần ở trạng thái PENDING hoặc UNKNOWN.
+**Do not create an "evidence.md" file claiming checks were run if data has not actually been collected**; missing pieces belong in `PENDING` or `UNKNOWN`.
 
-## 16. Phép kiểm tự động, policy-as-code và continuous compliance
+## 16. Automated checks, policy-as-code, and continuous compliance
 
-Tự động hóa giúp phát hiện **configuration drift** và thu bằng chứng có cấu trúc ở quy mô lớn. Tuy nhiên, automation thường kiểm tốt các điều kiện có thể đo bằng API/telemetry; nó không tự đánh giá đầy đủ hiệu lực pháp lý, chất lượng phê duyệt hoặc quyết định nhân sự.
+Automation detects **configuration drift** and gathers structured evidence at scale. However, automation excels at API/telemetry-measurable conditions; it cannot fully evaluate legal validity, approval quality, or personnel decisions.
 
-### 16.1. Những loại kiểm có thể tự động hóa
+### 16.1. Checks suitable for automation
 
-- Tài sản quan trọng có bật logging và chuyển event tới sink được bảo vệ.
-- Cloud storage không public ngoài baseline.
-- Identity có MFA theo chính sách và principal types phù hợp.
-- Key/secret access policies có đúng scope, owner và vòng đời.
-- Deployment sử dụng artifact đã duyệt và cấu hình runtime security.
-- Backup/replication settings được bật, đồng thời lịch restore test còn hiệu lực.
-- Network rules không mở những luồng đã cấm.
-- Change workflow có record, approval và audit tương ứng.
-- Evidence mới được thu trong cửa sổ cho phép và rule có trạng thái khỏe.
+- Critical assets have logging enabled and forward events to protected sinks.
+- Cloud storage blocks public exposure outside baseline.
+- Identities enforce MFA per policy and appropriate principal types.
+- Key/secret access policies have proper scopes, owners, and lifecycles.
+- Deployments use approved artifacts and runtime security configurations.
+- Backup/replication settings are enabled, with active restore-test schedules.
+- Network rules do not open prohibited flows.
+- Change workflows have matching records, approvals, and audits.
+- Fresh evidence is collected within permitted windows and rules report healthy status.
 
-### 16.2. Ví dụ pseudocode về phép kiểm
+### 16.2. Check pseudocode example
 
 ```text
 INPUT:
@@ -593,35 +593,35 @@ aggregate only with approved rules:
   - every result records scope, rule version and checked_at
 ```
 
-Đây là **pseudocode giáo dục**, không thực thi. Trạng thái `FAIL_OR_GAP` trong bước đầu cần được tinh chỉnh theo policy: khi control bắt buộc không tồn tại có thể là FAIL; khi chưa kiểm được tồn tại có thể là UNKNOWN.
+This is **educational pseudocode**, not executable code. The `FAIL_OR_GAP` status in the first branch should be refined per policy: missing mandatory control may be `FAIL`; inability to check existence may be `UNKNOWN`.
 
-### 16.3. Policy-as-code trong CI/CD và runtime
+### 16.3. Policy-as-code in CI/CD and runtime
 
-Có thể đặt kiểm tra trước deploy:
+Pre-deploy checks can verify:
 
-1. IaC có network rule và IAM policy phù hợp baseline không?
-2. Deployment có admission/security config đã duyệt không?
-3. Required audit và observability có được khai báo không?
-4. Drift hoặc policy violation phát sinh sau deploy có được phát hiện không?
-5. Có exception được chấp thuận đúng scope/thời hạn không?
-6. Kết quả kiểm có liên kết commit, image digest, pipeline run và asset inventory không?
+1. Does IaC contain network rules and IAM policies matching baseline?
+2. Does the deployment carry approved admission/security configs?
+3. Are required audits and observability declared?
+4. Are post-deploy drift or policy violations detected?
+5. Are approved exceptions scoped and time-bound properly?
+6. Do check results link commits, image digests, pipeline runs, and asset inventory?
 
-Một **CI check PASS** chứng minh cấu hình trong pipeline đạt những rule được cấu hình, chưa chứng minh **runtime environment** không bị thay đổi thủ công. Cần kiểm thực tế sau triển khai và theo dõi drift.
+A **CI check PASS** proves pipeline configurations satisfied configured rules; it does not prove the **runtime environment** was not altered manually. Post-deployment live checks and drift monitoring are needed.
 
-### 16.4. Không tự động hóa kết luận pháp lý
+### 16.4. Do not automate legal conclusions
 
-Nếu luật/hợp đồng có điều khoản phụ thuộc bối cảnh, diễn giải và quyền của chủ thể dữ liệu, công cụ có thể **thu và gắn bằng chứng** nhưng quyết định rằng tổ chức đã tuân thủ toàn bộ phải qua quy trình đánh giá có chuyên môn và thẩm quyền phù hợp. Không để rule engine thay thế người chịu trách nhiệm nhận định pháp lý.
+Where laws/contracts contain clauses dependent on context, interpretation, and data subject rights, tools can **collect and attach evidence**, but concluding full organizational compliance must pass through review with proper expertise and authority. Never let a rule engine replace those responsible for legal judgment.
 
-## 17. Ví dụ truy vấn liên kết requirements, controls và evidence
+## 17. Example query linking requirements, controls, and evidence
 
-Giả sử hệ thống nội bộ có các bảng chuẩn hóa:
+Suppose an internal system maintains normalized tables:
 
 - `requirements`: `requirement_id`, `applicability`, `source_version`.
 - `requirement_control_links`: `requirement_id`, `control_id`, `relationship`.
 - `control_instances`: `control_instance_id`, `control_id`, `asset_id`.
 - `control_test_results`: `control_instance_id`, `status`, `checked_at`, `evidence_ref`.
 
-Đoạn SQL PostgreSQL **minh họa** dưới đây chỉ liệt kê các control instances và test mới nhất được ghi, **không tự đưa ra kết luận compliance tổng hợp**:
+The **illustrative** PostgreSQL query below merely lists control instances and their latest recorded tests, **without generating an aggregated compliance conclusion**:
 
 ```sql
 WITH latest_tests AS (
@@ -657,44 +657,44 @@ WHERE r.applicability = 'APPLICABLE'
 ORDER BY r.requirement_id, l.control_id, ci.asset_id;
 ```
 
-**Những giới hạn quan trọng:**
+**Important limitations:**
 
-- `LEFT JOIN` giúp nhìn thấy control chưa có instance hoặc instance chưa có test, nhưng cần xem **asset scope**; query minh họa chưa join inventory nên không phát hiện đầy đủ những assets bắt buộc còn thiếu.
-- `ROW_NUMBER()` chọn test gần nhất nhưng “mới nhất” không bảo đảm “còn hiệu lực” hoặc được reviewer phê duyệt.
-- Một control có nhiều types of tests; lấy một kết quả duy nhất có thể không phản ánh đủ assertions.
-- `source_version` không tự xác định nguồn còn hiệu lực; cần register và đánh giá applicability.
-- Khác biệt về asset scope và mapping relationship đòi hỏi logic tổng hợp riêng có phê duyệt.
-- Evidence references phải được kiểm quyền truy cập và tính toàn vẹn; giá trị có mặt trong bảng không tự chứng minh file tồn tại.
+- `LEFT JOIN` surfaces controls lacking instances or instances lacking tests, yet **asset scope** must be checked; this illustrative query does not join inventory and thus cannot fully detect missing required assets.
+- `ROW_NUMBER()` picks the most recent test, but "latest" does not guarantee "still valid" or reviewer-approved.
+- One control can have multiple test types; taking a single result may miss assertions.
+- `source_version` does not self-validate that the source remains effective; register and applicability assessment are needed.
+- Differences in asset scope and mapping relationships require separate approved aggregation logic.
+- Evidence references must be verified for access permissions and integrity; a value existing in a table does not prove the file exists.
 
-## 18. Control gaps, exceptions và compensating controls
+## 18. Control gaps, exceptions, and compensating controls
 
-Một chương trình mapping có giá trị khi **lộ ra khoảng trống** thay vì chỉ tạo báo cáo màu xanh.
+A mapping program provides value when it **exposes gaps**, rather than merely turning reports green.
 
-### 18.1. Những loại gap khác nhau
+### 18.1. Different types of gaps
 
-| Gap | Mô tả | Hành động |
+| Gap | Description | Action |
 |---|---|---|
-| **Applicability gap** | Chưa rõ nguồn yêu cầu có áp dụng | Legal/compliance review |
-| **Mapping gap** | Requirement áp dụng nhưng chưa gắn đủ controls | Threat/control analysis và bổ sung link |
-| **Design gap** | Control thiết kế không bao phủ assertion | Sửa mục tiêu/quy trình/kiến trúc |
-| **Implementation gap** | Control không triển khai trong một tài sản bắt buộc | Triển khai và xác minh runtime |
-| **Operating failure** | Control có nhưng không hoạt động như mong đợi | Tạo finding, sửa và kiểm lại |
-| **Evidence gap** | Không có hoặc thiếu bằng chứng tin cậy | Sửa nguồn dữ liệu và phương pháp kiểm |
-| **Scope gap** | Thiếu account/region/tenant/asset trong đánh giá | Cập nhật inventory và re-assessment |
-| **Freshness gap** | Evidence đã lỗi thời sau thay đổi | Thu mới, kiểm lại |
-| **Ownership gap** | Không có người chịu trách nhiệm | Assign owner và escalation |
-| **Third-party gap** | Phần trách nhiệm vendor không có evidence đủ | Yêu cầu assurance, test bù, quản trị rủi ro |
+| **Applicability gap** | Unclear if requirement source applies. | Legal/compliance review. |
+| **Mapping gap** | Requirement applies but lacks sufficient linked controls. | Threat/control analysis and add links. |
+| **Design gap** | Control design does not cover the assertion. | Fix objective/process/architecture. |
+| **Implementation gap** | Control is not deployed on a required asset. | Deploy and verify runtime. |
+| **Operating failure** | Control exists but fails to operate as expected. | Open finding, remediate, and retest. |
+| **Evidence gap** | Missing or insufficient reliable evidence. | Fix data source and test method. |
+| **Scope gap** | Missing account/region/tenant/asset in assessment. | Update inventory and re-assess. |
+| **Freshness gap** | Evidence is stale after changes. | Re-collect and retest. |
+| **Ownership gap** | No accountable party assigned. | Assign owner and escalate. |
+| **Third-party gap** | Vendor responsibility lacks sufficient evidence. | Request assurance, compensating tests, govern risk. |
 
-### 18.2. Exception khác NOT_APPLICABLE
+### 18.2. Exception differs from NOT_APPLICABLE
 
-- **NOT_APPLICABLE:** yêu cầu không áp dụng theo căn cứ và phạm vi.
-- **EXCEPTION_APPROVED:** yêu cầu có áp dụng nhưng có sai lệch được người có thẩm quyền chấp nhận theo chính sách, thường có thời hạn và biện pháp giảm thiểu.
-- **COMPENSATING_CONTROL:** biện pháp thay thế hỗ trợ giảm rủi ro khi không thể dùng control thiết kế gốc; tính tương đương cần được đánh giá cho **từng nguồn yêu cầu**.
-- **RISK_ACCEPTED:** quyết định quản trị rủi ro trong phạm vi tổ chức; **không mặc nhiên xóa nghĩa vụ pháp lý hay hợp đồng**.
+- **NOT_APPLICABLE:** requirement does not apply per justification and scope.
+- **EXCEPTION_APPROVED:** requirement applies, but a deviation is accepted by authorized personnel per policy, usually time-bound with mitigating measures.
+- **COMPENSATING_CONTROL:** alternate measure helping reduce risk when the original control cannot be used; equivalence must be assessed **per requirement source**.
+- **RISK_ACCEPTED:** risk governance decision within organizational bounds; **does not automatically erase legal or contractual obligations**.
 
-Không tuyên bố một control thay thế hợp lệ đối với tiêu chuẩn/hợp đồng đòi hỏi thủ tục chấp thuận riêng nếu thủ tục đó chưa được kiểm chứng.
+Do not claim a substitute control is valid against a standard/contract requiring a formal approval procedure if that procedure has not been verified.
 
-### 18.3. Mẫu exception record
+### 18.3. Exception record template
 
 ```yaml
 exception_id: EXC-CMP-2026-012
@@ -703,7 +703,7 @@ control_instance: LOG-RET-05@legacy-app
 scope:
   application: legacy-app
   environment: production
-reason: "Kho lưu trữ hiện hành không hỗ trợ policy theo thiết kế mục tiêu"
+reason: "Current storage repository does not support target policy design"
 risk:
   confidentiality: medium
   integrity: medium
@@ -722,63 +722,63 @@ verification:
   status: PENDING_VALIDATION
 ```
 
-Đây là dữ liệu giả lập. `approval.status: PENDING` nghĩa là **chưa được chấp thuận**, không phải ngoại lệ hợp lệ. Một trường `expires_at` chỉ có ý nghĩa khi thực sự có approval và quy trình theo dõi expiration.
+This is simulated data. `approval.status: PENDING` means **not yet approved**, not a valid exception. An `expires_at` field is meaningful only when actual approval and expiration tracking exist.
 
-## 19. Đánh giá mức độ bao phủ và các chỉ số
+## 19. Assessing coverage and metrics
 
-Đo lường phải phân biệt **coverage của mapping**, **control deployment**, **test coverage** và **operating effectiveness**.
+Measurement must separate **mapping coverage**, **control deployment**, **test coverage**, and **operating effectiveness**.
 
-### 19.1. Một số tỷ lệ hữu ích
+### 19.1. Useful ratios
 
-| KPI | Cách tính định nghĩa trước | Lưu ý |
+| KPI | Predefined Calculation | Note |
 |---|---|---|
-| **Applicability review coverage** | Yêu cầu đã được xét applicability / tổng yêu cầu trong nguồn áp dụng | Chưa review không phải NOT_APPLICABLE |
-| **Mapping coverage** | Assertions áp dụng có mapping được review / tổng assertions áp dụng | Mapping đầy đủ chưa chứng minh control đạt |
-| **Control implementation coverage** | Control instances bắt buộc đã triển khai / tổng instances bắt buộc | Inventory/định nghĩa scope thiếu làm sai mẫu số |
-| **Evidence availability** | Assertions/tests có evidence hợp lệ / tổng áp dụng | File có mặt không có nghĩa chứng cứ đủ chất lượng |
-| **Test execution coverage** | Tests bắt buộc có kết quả trong kỳ / tổng tests bắt buộc | Phân biệt PASS, FAIL, UNKNOWN |
-| **Effective control coverage** | Control instances đạt phép kiểm thích hợp / tổng instances đã xác minh | Không bỏ UNKNOWN khỏi báo cáo chung |
-| **Requirement assessment coverage** | Requirements áp dụng đã có kết luận có reviewer / tổng applicable | Kết luận có thể là FAIL, không chỉ PASS |
-| **Unknown/exception aging** | Số findings/UNKNOWN/ngoại lệ quá hạn | Không giấu các khoảng chưa đủ bằng chứng |
-| **Evidence freshness** | Tỷ lệ bằng chứng còn nằm trong chu kỳ chấp nhận | Chu kỳ khác nhau theo rủi ro |
-| **Change-to-revalidation lag** | Thời gian từ thay đổi ảnh hưởng đến test/mapping mới | Không chỉ đo khi có ticket |
-| **Remediation verification time** | Từ finding đến lúc re-test đạt | Đóng ticket chưa phải kiểm chứng |
+| **Applicability review coverage** | Requirements reviewed for applicability / total requirements in applicable sources. | Unreviewed is not `NOT_APPLICABLE`. |
+| **Mapping coverage** | Applicable assertions with reviewed mapping / total applicable assertions. | Full mapping does not prove control passes. |
+| **Control implementation coverage** | Required control instances deployed / total required instances. | Missing inventory/scope definition skews denominator. |
+| **Evidence availability** | Assertions/tests with valid evidence / total applicable. | File presence does not mean sufficient evidence quality. |
+| **Test execution coverage** | Required tests with outcomes in period / total required tests. | Distinguish `PASS`, `FAIL`, `UNKNOWN`. |
+| **Effective control coverage** | Control instances passing appropriate checks / total verified instances. | Do not drop `UNKNOWN` from overall reporting. |
+| **Requirement assessment coverage** | Applicable requirements with reviewer conclusions / total applicable. | Conclusion can be `FAIL`, not just `PASS`. |
+| **Unknown/exception aging** | Number of overdue findings/`UNKNOWN`/exceptions. | Do not hide insufficient-evidence items. |
+| **Evidence freshness** | Share of evidence within accepted cycle. | Cycles vary by risk. |
+| **Change-to-revalidation lag** | Time from impactful change to updated test/mapping. | Do not measure only when tickets exist. |
+| **Remediation verification time** | From finding to passing retest. | Closing a ticket is not verification. |
 
-### 19.2. Ví dụ diễn giải
+### 19.2. Interpretation example
 
-Giả sử trong một phạm vi có 100 atomic assertions:
+Suppose within a scope there are 100 atomic assertions:
 
-- 90 được đánh giá là áp dụng, 10 được xác định NOT_APPLICABLE có căn cứ.
-- Trong 90 applicable, 80 có mapping đã review.
-- Trong 80 đã mapping, 65 có phép kiểm được thực hiện trong kỳ; không phải mọi phép kiểm đều thu được evidence đầy đủ.
-- Trong 65, 53 đạt, 7 không đạt, 5 chưa thể kết luận do thiếu dữ liệu.
+- 90 are assessed applicable, 10 determined `NOT_APPLICABLE` with justification.
+- Of the 90 applicable, 80 have reviewed mappings.
+- Of the 80 mapped, 65 had tests executed in the period; not every test collected full evidence.
+- Of the 65, 53 passed, 7 failed, 5 remain inconclusive due to missing data.
 
-Kết luận có thể báo:
+Reporting can state:
 
-- **Mapping coverage:** 80/90 = **88,9%**.
-- **Test execution coverage trong phạm vi applicable:** 65/90 = **72,2%**, bao gồm cả các phép kiểm có kết quả UNKNOWN; evidence sufficiency phải đo riêng.
-- **Đạt trong những assertions có kết quả rõ (PASS/FAIL):** 53/(53+7) = **88,3%**, nhưng đây **không phải tỷ lệ tuân thủ toàn phạm vi**.
-- **Còn ít nhất 10 applicable assertions chưa có mapping** và 5 trường hợp test chưa đủ kết luận; cần thể hiện rõ các nhóm này.
+- **Mapping coverage:** 80/90 = **88.9%**.
+- **Test execution coverage within applicable scope:** 65/90 = **72.2%**, including tests yielding `UNKNOWN`; evidence sufficiency must be measured separately.
+- **Pass rate among assertions with clear outcomes (PASS/FAIL):** 53/(53+7) = **88.3%**, yet this **is not the overall compliance rate**.
+- **At least 10 applicable assertions still lack mappings** and 5 tests lack sufficient evidence; these groups must be surfaced explicitly.
 
-Không dùng 53/60 để tuyên bố “88,3% tổ chức compliant” khi vẫn còn 30 assertions áp dụng thiếu bằng chứng/kết luận. Cách tổng hợp cuối cần tuân theo nghĩa vụ và phương pháp đánh giá được phê duyệt; không có một công thức điểm trung bình hợp lệ cho mọi framework.
+Do not use 53/60 to declare "88.3% of the organization is compliant" while 30 applicable assertions lack evidence/conclusions. Final aggregation must follow approved obligations and evaluation methodologies; no single averaging formula fits all frameworks.
 
-## 20. Tính mới, thay đổi phiên bản và mapping drift
+## 20. Freshness, version changes, and mapping drift
 
-Compliance mapping phải được **versioned** vì cả nguồn yêu cầu và môi trường kỹ thuật đều thay đổi.
+Compliance mappings must be **versioned** because both requirement sources and technical environments evolve.
 
-### 20.1. Những thay đổi cần kích hoạt review
+### 20.1. Changes that must trigger review
 
-- Luật, hướng dẫn hoặc yêu cầu hợp đồng được sửa đổi, bắt đầu/hết hiệu lực.
-- Tổ chức thêm pháp nhân, thị trường, loại dữ liệu, dịch vụ hoặc phương thức xử lý.
-- Framework được cập nhật phiên bản, control được đổi số, tách/gộp nội dung.
-- Cloud account, tenant, Kubernetes cluster hoặc SaaS mới được đưa vào production.
-- Thay IAM/SSO, logging, backup, encryption, CI/CD hoặc dependency với vendor.
-- Một control implementation chuyển chủ sở hữu, thay design hoặc bị vô hiệu.
-- Pipeline evidence ngừng gửi hoặc schema đổi khiến test báo PASS sai.
-- Audit finding, incident hoặc DR exercise phát hiện một đường thực thi chưa nằm trong mapping.
-- Một ngoại lệ hết hạn hoặc compensating control thay đổi hiệu lực.
+- Laws, guidance, or contractual requirements are amended, take effect, or expire.
+- The organization adds legal entities, markets, data classes, services, or processing methods.
+- Frameworks update versions; controls are renumbered, split, or merged.
+- New cloud accounts, tenants, Kubernetes clusters, or SaaS apps enter production.
+- Changes to IAM/SSO, logging, backup, encryption, CI/CD, or vendor dependencies.
+- A control implementation changes owner, alters design, or is disabled.
+- Evidence pipelines stop sending or schemas change, causing false `PASS` tests.
+- Audit findings, incidents, or DR exercises uncover an execution path missing from the mapping.
+- An exception expires or a compensating control's effectiveness changes.
 
-### 20.2. Quy trình change impact
+### 20.2. Change impact workflow
 
 ```text
 Change detected (requirement / architecture / control)
@@ -798,226 +798,226 @@ Approve new mapping version and retain previous lineage
 Update dashboard, findings, owners and next review
 ```
 
-Không tự động chuyển tất cả link của một framework cũ sang framework mới chỉ vì **ID hoặc tên tương tự**. Có thể có tiêu chí mới, yêu cầu bị tách, điều kiện thay đổi hoặc phạm vi đánh giá khác. Cần **gap analysis theo phiên bản** và reviewer phê duyệt.
+Do not automatically carry over all links from an old framework version to a new version merely because **IDs or names look similar**. There may be new criteria, split requirements, altered conditions, or different assessment scopes. Run a **version gap analysis** and obtain reviewer approval.
 
-### 20.3. Kiểm mâu thuẫn giữa các nguồn
+### 20.3. Checking conflicts across sources
 
-Một số nguồn có thể đặt yêu cầu khác nhau về lưu log, xóa dữ liệu, phân quyền hoặc cung cấp báo cáo. Cần điều tra phạm vi, mức ưu tiên pháp lý/hợp đồng và phương án kỹ thuật đáp ứng đồng thời nếu có thể, thay vì chọn tùy tiện tiêu chí nhẹ nhất.
+Sources may impose differing requirements on log retention, data deletion, access control, or reporting. Investigate scope, legal/contractual precedence, and technical designs satisfying both concurrently where possible, rather than arbitrarily picking the lightest criterion.
 
-Ví dụ retention tối thiểu cho audit và nguyên tắc hạn chế lưu dữ liệu cá nhân có thể cùng áp dụng theo phạm vi khác nhau. Thiết kế cần phân loại dữ liệu, thu thập tối thiểu, giới hạn truy cập, retention theo loại event và quy trình xử lý ngoại lệ. Khi có xung đột pháp lý hoặc chưa rõ cách áp dụng, chuyển **legal/privacy/compliance owner** quyết định; không giải quyết bằng một công thức mapping đơn giản.
+For example, minimum audit retention and personal data minimization principles may apply concurrently to different scopes. Design requires data classification, minimal collection, access limits, event-type retention, and exception handling. When legal conflicts arise or applicability is unclear, escalate to **legal/privacy/compliance owners**; never solve with a simplistic mapping rule.
 
-## 21. Audit preparation và continuous assurance
+## 21. Audit preparation and continuous assurance
 
-### 21.1. Evidence package cho một yêu cầu
+### 21.1. Evidence package for a requirement
 
-Một evidence package nên có:
+An evidence package should include:
 
-1. `requirement_id` và source/version, applicability decision.
-2. Scope và kỳ đánh giá được phê duyệt.
-3. Mapping links và rationale, owner/reviewer.
-4. Control objective và implementation IDs/versions.
-5. Test plan: assertion, population, sampling, expected, procedure.
-6. Evidence references: nguồn, timestamps, integrity, quyền, freshness.
-7. Kết quả từng test, data quality và sai lệch.
-8. Findings/exceptions, remediation, approval và re-test.
-9. Kết luận có chữ ký/reviewer, giới hạn và next review.
+1. `requirement_id` and source/version, applicability decision.
+2. Approved scope and assessment period.
+3. Mapping links and rationale, owner/reviewer.
+4. Control objective and implementation IDs/versions.
+5. Test plan: assertion, population, sampling, expected state, procedure.
+6. Evidence references: source, timestamps, integrity, access permissions, freshness.
+7. Individual test results, data quality, and deviations.
+8. Findings/exceptions, remediation, approvals, and retests.
+9. Reviewer-signed conclusion, limitations, and next review.
 
-Mục tiêu là giảm việc chạy đi thu screenshot cuối kỳ và tăng khả năng **tái lập chính xác kết luận từ record trong hệ thống**.
+The goal is reducing end-of-period screenshot scrambles and increasing the ability to **reproduce conclusions accurately from system records**.
 
-### 21.2. Control có thể thay đổi sau audit snapshot
+### 21.2. Controls can change after an audit snapshot
 
-Nếu báo cáo kiểm toán kết thúc vào một mốc thời gian, kết quả trong kỳ đó không đồng nghĩa trạng thái hôm nay vẫn đạt. Continuous assurance cần theo dõi:
+If an audit report closes at a point in time, passing during that period does not mean today's state still passes. Continuous assurance needs to track:
 
-- **Current state:** cấu hình, quyền, health, audit coverage, test gần nhất.
-- **Historical state:** kết quả trong kỳ báo cáo cần bảo toàn.
-- **Change event:** ai thay đổi gì, lúc nào, tác động mapping/test nào.
-- **Evidence freshness:** đã quá ngưỡng cần revalidate hay chưa.
-- **Finding lifecycle:** mới, đang khắc phục, chờ kiểm, đóng sau recheck.
+- **Current state:** configs, permissions, health, audit coverage, latest tests.
+- **Historical state:** results from reporting periods needing preservation.
+- **Change events:** who changed what, when, impacting which mappings/tests.
+- **Evidence freshness:** whether revalidation thresholds have been exceeded.
+- **Finding lifecycle:** new, remediating, awaiting check, closed post-recheck.
 
-Không xóa kết luận cũ khi một rule mới phát hiện lỗi; giữ timeline và giải thích thời gian nào control bị lệch để hỗ trợ điều tra.
+Do not overwrite old conclusions when a new rule spots a flaw; retain the timeline and explain when the control drifted to aid investigation.
 
-### 21.3. Đánh giá định kỳ theo rủi ro
+### 21.3. Risk-based periodic reviews
 
-Control biến động nhanh như IAM grants, logging và public network exposure thường cần telemetry/tần suất kiểm chặt hơn một chính sách thủ công ổn định. Tần suất là kết quả của **rủi ro, nghĩa vụ, nguồn dữ liệu và thay đổi hệ thống**; không có chu kỳ chung phù hợp mọi controls.
+Rapidly changing controls like IAM grants, logging, and public network exposure generally need tighter telemetry/check cadences than stable manual policies. Cadence results from **risk, obligation, data sources, and system volatility**; no single cycle suits all controls.
 
-## 22. Case study: Ánh xạ compliance cho dịch vụ SaaS trên cloud
+## 22. Case study: Mapping compliance for a cloud SaaS service
 
-**Bối cảnh giả định:** doanh nghiệp cung cấp nền tảng báo cáo, chạy API trên Kubernetes managed cloud và dùng một SaaS identity provider. Dữ liệu khách hàng lưu trong managed database, được mã hóa; hệ thống xuất báo cáo qua object storage. Doanh nghiệp tham gia một đợt đánh giá theo **chính sách nội bộ và bộ tiêu chí hợp đồng** về quyền truy cập, audit, sao lưu và ứng phó sự cố.
+**Hypothetical context:** an enterprise provides a reporting platform, running APIs on cloud managed Kubernetes and using a SaaS identity provider. Customer data resides in a managed database, encrypted; the system exports reports via object storage. The enterprise undergoes an assessment against **internal policies and contractual criteria** on access, auditing, backups, and incident response.
 
-### 22.1. Mục tiêu và phạm vi
+### 22.1. Objectives and scope
 
-Các objectives giả định:
+Hypothetical objectives:
 
-- `REQ-01`: tài khoản quản trị production có quyền tối thiểu và phê duyệt.
-- `REQ-02`: thay đổi quyền và truy cập nhạy cảm có audit.
-- `REQ-03`: dữ liệu phải được bảo vệ khi lưu/chuyển theo policy.
-- `REQ-04`: backup và khôi phục đạt mục tiêu của BIA.
-- `REQ-05`: vendor security incident có kênh thông báo và quy trình phản ứng.
+- `REQ-01`: production admin accounts have least privilege and approval.
+- `REQ-02`: privilege changes and sensitive accesses are audited.
+- `REQ-03`: data is protected at rest and in transit per policy.
+- `REQ-04`: backups and recovery meet BIA targets.
+- `REQ-05`: critical vendor security incidents have notification channels and response procedures.
 
-Phạm vi gồm cloud account production, cluster, managed DB, SaaS IdP, storage, logging sink và vendor integrations. Những hệ thống staging hoặc sản phẩm khác không tự được coi là trong phạm vi nếu không có quyết định rõ.
+Scope covers production cloud accounts, clusters, managed DB, SaaS IdP, storage, logging sink, and vendor integrations. Staging systems or other products are not assumed in scope without an explicit decision.
 
-### 22.2. Bảng mapping ban đầu
+### 22.2. Initial mapping table
 
-| Requirement | Control instances | Evidence mục tiêu |
+| Requirement | Control Instances | Target Evidence |
 |---|---|---|
-| `REQ-01` | IAM-PRIV-01@cloud, IAM-REV-02@IdP | Effective roles, approvals, review records |
-| `REQ-02` | LOG-EVT-01@cluster, LOG-EVT-01@cloud, LOG-INT-03@sink | Audit canary, source coverage, sink protections |
-| `REQ-03` | DATA-ENC-01@DB, NET-TLS-02@API, KEY-ACC-03@KMS | Encryption config, TLS tests, key IAM |
-| `REQ-04` | BKP-RST-01@DB, DR-IAM-02@recovery-region | Restore drill, data integrity, RTO/RPO |
-| `REQ-05` | TPA-INC-01@IdP, IR-COORD-02@organization | Contract contacts, tabletop, response log |
+| `REQ-01` | IAM-PRIV-01@cloud, IAM-REV-02@IdP | Effective roles, approvals, review records. |
+| `REQ-02` | LOG-EVT-01@cluster, LOG-EVT-01@cloud, LOG-INT-03@sink | Audit canary, source coverage, sink protections. |
+| `REQ-03` | DATA-ENC-01@DB, NET-TLS-02@API, KEY-ACC-03@KMS | Encryption config, TLS tests, key IAM. |
+| `REQ-04` | BKP-RST-01@DB, DR-IAM-02@recovery-region | Restore drill, data integrity, RTO/RPO. |
+| `REQ-05` | TPA-INC-01@IdP, IR-COORD-02@organization | Contract contacts, tabletop, response log. |
 
-### 22.3. Kết quả kiểm thử giả định
+### 22.3. Hypothetical test results
 
-- Cloud account A có 1 service principal đặc quyền không có owner hiện hành: **REQ-01 FAIL trong asset này**.
-- Kubernetes audit được bật nhưng một cluster mới không gửi event về sink: **REQ-02 FAIL/UNKNOWN theo phần đã xác minh và phần chưa quan sát**.
-- Database mã hóa khi lưu, nhưng key policy cho phép quyền rộng hơn baseline: **REQ-03 chưa thể PASS đầy đủ**.
-- Backup job đều báo thành công, nhưng restore drill cuối kỳ không thể giải mã ở recovery region do thiếu KMS permission: **REQ-04 FAIL**.
-- IdP vendor có báo cáo assurance của kỳ trước, nhưng security contact dự phòng đã không còn làm việc và tabletop chưa thử: **REQ-05 PENDING/FAIL theo test criteria**.
+- Cloud account A has 1 privileged service principal lacking a current owner: **REQ-01 FAIL in this asset**.
+- Kubernetes auditing is enabled, yet a new cluster fails to forward events to the sink: **REQ-02 FAIL/UNKNOWN across verified vs. unobserved parts**.
+- Database encrypts at rest, yet the key policy grants broader access than baseline: **REQ-03 cannot fully PASS**.
+- Backup jobs report success, yet end-of-period restore drill fails to decrypt in recovery region due to missing KMS permissions: **REQ-04 FAIL**.
+- IdP vendor has last period's assurance report, yet backup security contact left the company and tabletop remains untested: **REQ-05 PENDING/FAIL per test criteria**.
 
-### 22.4. Vì sao một mapping “100%” vẫn chưa đạt compliance?
+### 22.4. Why does a "100%" mapping still fail compliance?
 
-Giả sử cả 5 requirements đều có ít nhất một control ID trong bảng, dashboard **mapping completeness = 100%**. Tuy nhiên:
+Even if all 5 requirements have at least one control ID in the table—dashboard **mapping completeness = 100%**—nevertheless:
 
-1. Có vi phạm quyền thực ở cloud.
-2. Audit thiếu coverage tại cluster mới.
-3. Encryption không chỉ là bật tính năng, còn phải xét quyền key.
-4. Backup không chứng minh khả năng restore.
-5. Vendor assurance artifact cũ không thay thế kiểm tra kênh incident hiện hành.
+1. Real cloud privilege violations exist.
+2. Auditing lacks coverage on the new cluster.
+3. Encryption isn't just toggling a feature; key permissions matter.
+4. Backup does not prove restore capability.
+5. Old vendor assurance artifacts do not replace testing live incident routes.
 
-Kết luận phải là **mapping đã được xây**, nhưng **operating effectiveness và evidence còn gap**; các requirements chưa đạt cần findings, owner và recheck. Đây là cách tránh biến chương trình compliance thành “bài tập nối dòng”.
+The conclusion must be **mapping has been built**, yet **operating effectiveness and evidence have gaps**; unmet requirements need findings, owners, and rechecks. This prevents turning compliance into a "connect-the-lines exercise."
 
-### 22.5. Kế hoạch khắc phục mẫu
+### 22.5. Sample remediation plan
 
-| Finding | Owner | Hành động | Recheck |
+| Finding | Owner | Action | Recheck |
 |---|---|---|---|
-| Privileged principal thiếu owner | IAM team | Xác nhận nhu cầu, giảm/thu hồi quyền, sửa owner registry | Effective IAM, approval và audit |
-| Cluster audit chưa đến sink | Platform + logging | Sửa collector/config, kiểm event từ cluster mới | End-to-end canary, coverage |
-| KMS policy quá rộng | Security platform | Sửa key policy và review đường sử dụng | IAM effective access, encryption test |
-| Restore thất bại | Data/DR team | Cấp quyền phù hợp tại recovery region, thử lại | Restore, integrity, RTO/RPO |
-| Vendor contact lỗi thời | Vendor management | Cập nhật đầu mối và thử notification route | Tabletop, acknowledgment record |
+| Privileged principal lacks owner | IAM team | Verify need, reduce/revoke privilege, fix owner registry. | Effective IAM, approval, and audit. |
+| Cluster audit not reaching sink | Platform + logging | Fix collector/config, check events from new cluster. | End-to-end canary, coverage. |
+| Overly broad KMS policy | Security platform | Tighten key policy and review usage paths. | IAM effective access, encryption test. |
+| Restore failure | Data/DR team | Grant proper permissions in recovery region, retry. | Restore, integrity, RTO/RPO. |
+| Outdated vendor contact | Vendor management | Update point of contact and test notification route. | Tabletop, acknowledgment record. |
 
-Không đóng finding chỉ vì đã merge PR hoặc vendor trả lời “fixed”. Cần **observed state** và phép kiểm tương ứng.
+Do not close a finding simply because a PR merged or a vendor replied "fixed." **Observed state** and corresponding checks are required.
 
-## 23. Quy trình triển khai mapping compliance trong tổ chức
+## 23. Process for implementing compliance mapping in an organization
 
-Một chương trình có thể triển khai theo vòng lặp:
+A program can execute iteratively:
 
-### Giai đoạn A — Chuẩn hóa nguồn và phạm vi
+### Phase A — Standardize sources and scope
 
-1. Tập hợp danh mục nguồn yêu cầu do chủ compliance quản trị.
-2. Chốt version, phạm vi áp dụng và owner; yêu cầu legal review khi cần.
-3. Lập inventory tài sản, dữ liệu, bên cung cấp và quy trình nghiệp vụ.
-4. Chia yêu cầu thành assertions có thể kiểm mà không mất ngữ nghĩa.
-5. Gắn risk/criticality và kỳ đánh giá.
+1. Assemble requirement source catalog governed by compliance owner.
+2. Lock versions, applicability scope, and owners; request legal review where needed.
+3. Inventory assets, data, vendors, and business processes.
+4. Split requirements into testable assertions without losing semantics.
+5. Attach risk/criticality and assessment period.
 
-### Giai đoạn B — Thiết kế mapping và controls
+### Phase B — Design mappings and controls
 
-6. Định nghĩa canonical controls, IDs, mục tiêu và chủ thực thi.
-7. Lập link requirement–control theo FULL/PARTIAL/SUPPORTING, có rationale.
-8. Gắn control instances vào từng tài sản/tenant/region trong scope.
-9. Xác định trách nhiệm shared controls với nhà cung cấp.
-10. Phát hiện yêu cầu chưa có control, control không có owner hoặc sai scope.
+6. Define canonical controls, IDs, objectives, and execution owners.
+7. Create requirement–control links as `FULL/PARTIAL/SUPPORTING` with rationale.
+8. Bind control instances to each in-scope asset/tenant/region.
+9. Identify shared-control responsibilities with providers.
+10. Spot requirements lacking controls, ownerless controls, or mismatched scopes.
 
-### Giai đoạn C — Thiết kế và thực hiện phép kiểm
+### Phase C — Design and execute checks
 
-11. Xác định test assertions, expected, population, method, frequency và reviewer.
-12. Thu evidence từ nguồn đáng tin, ghi timestamps, version và data quality.
-13. Chạy kiểm đúng môi trường, phân biệt design/deployed/effective.
-14. Đánh giá FAIL/UNKNOWN/NOT_APPLICABLE/EXCEPTION độc lập theo tiêu chí.
-15. Lưu findings, approval và hành động với người chịu trách nhiệm.
+11. Define test assertions, expected states, populations, methods, cadences, and reviewers.
+12. Collect evidence from reliable sources, recording timestamps, versions, and data quality.
+13. Run tests in right environments, distinguishing design/deployed/effective.
+14. Independently evaluate `FAIL/UNKNOWN/NOT_APPLICABLE/EXCEPTION` per criteria.
+15. Record findings, approvals, and actions with accountable owners.
 
-### Giai đoạn D — Vận hành liên tục
+### Phase D — Continuous operation
 
-16. Theo dõi thay đổi source versions, asset scope, configuration drift và pipeline health.
-17. Revalidate các links và tests bị tác động.
-18. Kiểm các khoản ngoại lệ đến hạn, mở lại finding khi bằng chứng mới mâu thuẫn.
-19. Chuẩn bị package cho audit/review có thể tái lập.
-20. Phân tích xu hướng, cải thiện coverage và cập nhật chương trình threat/risk management.
+16. Monitor source version changes, asset scope, configuration drift, and pipeline health.
+17. Revalidate impacted links and tests.
+18. Check expiring exceptions, reopen findings when new evidence conflicts.
+19. Prepare reproducible audit/review packages.
+20. Analyze trends, improve coverage, and update threat/risk management programs.
 
-**Điểm kiểm soát cuối:** mọi báo cáo cần nói rõ **đã ánh xạ được bao nhiêu**, **đã kiểm được bao nhiêu** và **đã chứng minh đạt bao nhiêu**. Đó là ba con số khác nhau.
+**Final checkpoint:** every report must clearly state **how much is mapped**, **how much is tested**, and **how much is proven met**. Those are three different numbers.
 
-## 24. Bài tập thực hành: Mapping compliance cho nền tảng thanh toán
+## 24. Practical exercise: Mapping compliance for a payment platform
 
-**Tình huống:** tổ chức quản lý một ứng dụng giao dịch chạy trên cloud, Kubernetes và managed database, dùng SaaS IdP và vendor payment gateway. Chính sách nội bộ đưa ra các yêu cầu:
+**Scenario:** an organization manages a transaction application running on cloud, Kubernetes, and managed databases, using a SaaS IdP and a payment gateway vendor. Internal policy states:
 
-- **R1:** các quyền quản trị production phải được phê duyệt, audit và review.
-- **R2:** dữ liệu giao dịch được bảo vệ khi lưu và truyền; quản lý quyền truy cập khóa.
-- **R3:** audit logs cho thay đổi nhạy cảm phải đủ, được bảo vệ và có thể truy vấn.
-- **R4:** backup có khả năng restore và đáp ứng mục tiêu RTO/RPO do BIA phê duyệt.
-- **R5:** sự cố security từ vendor trọng yếu phải có quy trình thông báo và đánh giá tác động.
-- **R6:** mọi tài sản mới phải được đưa vào scope các controls liên quan.
+- **R1:** production admin privileges must be approved, audited, and reviewed.
+- **R2:** transaction data is protected at rest and in transit; key access is controlled.
+- **R3:** audit logs for sensitive changes must be complete, protected, and queryable.
+- **R4:** backups can be restored and meet BIA-approved RTO/RPO targets.
+- **R5:** security incidents from critical vendors must have notification procedures and impact assessments.
+- **R6:** all new assets must be brought into scope of relevant controls.
 
-Thông tin hiện có:
+Current information:
 
-| Mã | Quan sát |
+| Code | Observation |
 |---|---|
-| A | Cloud IAM có role admin được gán qua một group chưa có owner |
-| B | SaaS IdP gửi audit logs nhưng một loại login event thiếu actor ID |
-| C | Một Kubernetes cluster mới chưa được onboard vào central logging |
-| D | Database bật encryption at rest nhưng DR region không có KMS key access |
-| E | Backup job báo success, restore test gần nhất thất bại |
-| F | Payment vendor có báo cáo security assurance của kỳ trước nhưng kênh incident contact chưa được thử |
-| G | CI pipeline chặn public storage nhưng một bucket production được tạo thủ công |
-| H | Một team gắn mọi controls vào một framework requirement rồi đánh dấu “fully mapped = compliant” |
+| A | Cloud IAM has an admin role assigned via an ownerless group. |
+| B | SaaS IdP sends audit logs, yet one login event type lacks actor ID. |
+| C | A new Kubernetes cluster has not been onboarded to central logging. |
+| D | Database enables encryption at rest, yet DR region lacks KMS key access. |
+| E | Backup job reports success; latest restore test failed. |
+| F | Payment vendor has last period's security assurance report, yet incident contact route is untested. |
+| G | CI pipeline blocks public storage, yet one production bucket was created manually. |
+| H | One team mapped all controls to a framework requirement and marked `"fully mapped = compliant"`. |
 
-### 24.1. Nhiệm vụ
+### 24.1. Tasks
 
-1. Xác định scope, nguồn yêu cầu và applicability cho R1–R6; giải thích ai có quyền duyệt.
-2. Chuẩn hóa R1 thành ít nhất ba assertions và thiết kế canonical controls cho từng assertion.
-3. Tạo **crosswalk nhiều–nhiều** liên kết 6 requirements với tối thiểu 8 controls, giải thích FULL/PARTIAL/SUPPORTING.
-4. Tạo các control instances theo cloud accounts, Kubernetes clusters, DB, IdP và payment vendor.
-5. Lập **test matrix**: assertion, population, expected, source, method, cadence, owner, evidence.
-6. Với A–C, giải thích vì sao IAM/audit nên đánh giá theo **quyền hiệu lực và source coverage**, không chỉ theo số event đã nhận.
-7. Với D–E, phân biệt encryption configuration, key access và restore effectiveness; nêu kết luận phù hợp.
-8. Với F, xác định phạm vi báo cáo vendor có thể hỗ trợ và những phần customer phải tự kiểm.
-9. Với G, nêu vì sao CI policy-as-code PASS không chứng minh runtime đã không bị thay đổi.
-10. Với H, sửa cách tổng hợp KPI để phân biệt mapping, implementation, testing và compliance assessment.
-11. Tạo một **assessment record** có requirement, source_version, assets, expected/observed, evidence, status, reviewer, finding và recheck.
-12. Viết một kết luận assurance 150–250 từ, nêu điều đã kiểm, điều chưa đủ bằng chứng, rủi ro tồn dư và owner.
+1. Determine scope, requirement sources, and applicability for R1–R6; explain who holds approval authority.
+2. Normalize R1 into at least three assertions and design canonical controls for each assertion.
+3. Build a **many-to-many crosswalk** linking the 6 requirements to at least 8 controls, explaining `FULL/PARTIAL/SUPPORTING`.
+4. Instantiate control instances across cloud accounts, Kubernetes clusters, DB, IdP, and payment vendor.
+5. Build a **test matrix**: assertion, population, expected, source, method, cadence, owner, evidence.
+6. For A–C, explain why IAM/audits must be assessed on **effective permissions and source coverage**, not merely received event counts.
+7. For D–E, distinguish encryption configuration, key access, and restore effectiveness; state appropriate conclusions.
+8. For F, define what scope the vendor report can support and what the customer must verify itself.
+9. For G, explain why CI policy-as-code PASS does not prove runtime was unchanged.
+10. For H, fix KPI aggregation to distinguish mapping, implementation, testing, and compliance assessment.
+11. Create an **assessment record** containing requirement, `source_version`, assets, expected/observed, evidence, status, reviewer, finding, and recheck.
+12. Write a 150–250 word assurance conclusion stating what was tested, where evidence is insufficient, residual risks, and owners.
 
-### 24.2. Gợi ý tự đánh giá
+### 24.2. Self-assessment hints
 
-- **A:** group membership và effective privilege phải được tính, không chỉ role binding trực tiếp.
-- **B:** actor ID thiếu gây data-quality gap; không khẳng định audit đầy đủ.
-- **C:** cluster mới là scope/telemetry gap, không thể loại khỏi mẫu số để làm dashboard xanh.
-- **D:** mã hóa dữ liệu có thể bật nhưng quyền giải mã/restore ở DR thất bại; security và continuity cần đánh giá đồng thời.
-- **E:** backup success khác restore success; kết quả kiểm thử thực không đạt.
-- **F:** vendor report chỉ có giá trị trong scope/kỳ; notification route vẫn chưa được kiểm.
-- **G:** cần runtime config check, asset discovery và drift monitoring.
-- **H:** `FULL_COVERAGE_CANDIDATE` hoặc `MAPPED` chưa đồng nghĩa requirement có trạng thái `MET`.
+- **A:** group membership and effective privilege must be computed, not just direct role bindings.
+- **B:** missing actor ID creates a data-quality gap; do not assert audit completeness.
+- **C:** new cluster is a scope/telemetry gap; cannot be dropped from the denominator to make dashboards green.
+- **D:** data encryption may be enabled yet decryption/restore in DR fails; security and continuity must be evaluated together.
+- **E:** backup success differs from restore success; live test result failed.
+- **F:** vendor report holds value only within its scope/period; notification route remains untested.
+- **G:** runtime config checks, asset discovery, and drift monitoring are needed.
+- **H:** `FULL_COVERAGE_CANDIDATE` or `MAPPED` does not mean the requirement holds status `MET`.
 
-Một bài giải tốt liên kết **nguồn yêu cầu → applicability → assertion → control → implementation theo asset → test → evidence → assessment → finding/recheck**, đồng thời thể hiện rõ giới hạn pháp lý và kỹ thuật.
+A strong solution links **requirement source → applicability → assertion → control → per-asset implementation → test → evidence → assessment → finding/recheck**, while stating legal and technical limitations clearly.
 
-## 25. Những sai lầm thường gặp
+## 25. Common pitfalls
 
-1. **Đồng nhất mapped với compliant:** mapping là quan hệ thiết kế, không phải bằng chứng operating effectiveness.
-2. **Không chốt nguồn/phiên bản:** áp dụng ID cũ cho điều khoản đã sửa.
-3. **Không kiểm applicability:** gán mọi yêu cầu cho mọi hệ thống hoặc loại khỏi phạm vi không có căn cứ.
-4. **Tách điều khoản làm mất điều kiện:** các ngoại lệ và bối cảnh pháp lý bị bỏ qua.
-5. **Ánh xạ một–một máy móc:** nhiều yêu cầu cần tập hợp controls, một control có thể phục vụ nhiều nguồn.
-6. **Coi framework crosswalk là tương đương pháp lý:** bỏ khác biệt nghĩa vụ, phạm vi và kỳ đánh giá.
-7. **Gắn controls vào tên sản phẩm:** dùng tên dịch vụ thay vì implementation và scope cụ thể.
-8. **Không có owner cho control/test:** finding phát hiện nhưng không ai khắc phục.
-9. **Không xem effective configuration:** IaC và tài liệu khác với môi trường production.
-10. **Không kiểm mẫu số coverage:** những account/cluster mới không được tính vào phạm vi.
-11. **Dùng screenshot làm bằng chứng tuyệt đối:** thiếu test, population, timestamp và source verification.
-12. **Không phân biệt design/deployed/effective:** thiết kế tốt chưa bảo đảm vận hành tốt.
-13. **Evidence stale:** dùng test từ trước thay đổi quyền hoặc bản release lớn.
-14. **Coi vendor certification là PASS cho khách hàng:** bỏ complementary controls và tenant configuration.
-15. **Không xét data quality:** audit pipeline thiếu event nhưng dashboard vẫn “không có vi phạm”.
-16. **Không bảo vệ evidence:** log và tài liệu mapping có thể chứa Secrets, PII, topology.
-17. **Tự động khẳng định pháp lý:** rule engine không đủ thẩm quyền diễn giải nghĩa vụ phức tạp.
-18. **Chấp nhận ngoại lệ như NOT_APPLICABLE:** yêu cầu còn áp dụng nhưng bị che rủi ro.
-19. **Quên thời hạn exception:** compensating control hoặc approval tồn tại vô thời hạn không kiểm lại.
-20. **Tính tỷ lệ PASS trên những mục đã thử:** che những mục chưa kiểm hoặc đang UNKNOWN.
-21. **Không có recheck sau remediation:** đóng ticket thay cho bằng chứng control đã có hiệu lực.
-22. **Xóa mapping cũ khi framework nâng phiên bản:** mất traceability kết luận kỳ trước.
-23. **Không gắn mapping với change management:** môi trường đổi nhưng control links không cập nhật.
-24. **Dùng một quy tắc aggregation cho mọi framework:** bỏ các tiêu chí bắt buộc độc lập.
-25. **Không ghi residual risk và giới hạn kết luận:** người đọc hiểu sai ý nghĩa của assurance report.
+1. **Equating mapped with compliant:** mapping is a design relationship, not evidence of operating effectiveness.
+2. **Not locking source/version:** applying old IDs to amended clauses.
+3. **Skipping applicability checks:** assigning every requirement to every system or excluding them without justification.
+4. **Splitting clauses while stripping conditions:** exceptions and legal contexts get dropped.
+5. **Mechanical one-to-one mapping:** many requirements need multiple controls, and one control can serve multiple sources.
+6. **Treating framework crosswalks as legal equivalence:** ignoring obligation, scope, and period differences.
+7. **Binding controls to product names:** naming a vendor service instead of concrete implementation and scope.
+8. **Ownerless controls/tests:** findings appear with nobody to remediate.
+9. **Ignoring effective configuration:** IaC and docs diverge from live production.
+10. **Not checking coverage denominators:** new accounts/clusters get omitted from scope.
+11. **Using screenshots as absolute proof:** lacking tests, populations, timestamps, and source verification.
+12. **Conflating design/deployed/effective:** good design does not guarantee good operation.
+13. **Stale evidence:** reusing tests from before privilege changes or major releases.
+14. **Treating vendor certification as customer PASS:** omitting complementary controls and tenant configurations.
+15. **Ignoring data quality:** audit pipelines drop events while dashboards show "zero violations."
+16. **Failing to protect evidence:** logs and mapping docs may expose secrets, PII, or topology.
+17. **Automating legal assertions:** rule engines lack authority to interpret complex obligations.
+18. **Using exceptions as NOT_APPLICABLE:** requirement still applies while risk is masked.
+19. **Forgetting exception expiry:** compensating controls or approvals persist indefinitely without re-review.
+20. **Calculating PASS rate on tested items only:** hiding untested or `UNKNOWN` items.
+21. **Skipping recheck after remediation:** closing tickets instead of proving control effectiveness.
+22. **Deleting old mappings when upgrading framework versions:** losing traceability of prior-period conclusions.
+23. **Detaching mapping from change management:** environments evolve without updating control links.
+24. **Using one aggregation rule for all frameworks:** dropping independent mandatory criteria.
+25. **Omitting residual risk and conclusion limits:** readers misunderstand what the assurance report means.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Mapping compliance** là nền tảng truy vết từ các **yêu cầu thực sự áp dụng** đến **security controls có chủ sở hữu**, **cách triển khai theo tài sản**, **phép kiểm**, **bằng chứng**, **kết luận** và **hành động khắc phục**. Nó giúp tái sử dụng controls ở nhiều bộ tiêu chí nhưng phải bảo toàn **ngữ nghĩa nguồn, phiên bản, điều kiện áp dụng và sự khác biệt giữa các framework/hợp đồng/luật**.
+**Mapping compliance** is the traceability foundation from **actually applicable requirements** to **owned security controls**, **per-asset implementations**, **tests**, **evidence**, **conclusions**, and **remediation actions**. It enables reusing controls across criteria sets while preserving **source semantics, versions, applicability conditions, and differences across frameworks/contracts/laws**.
 
-Trong chương trình `SECURITY_SECURITY_ASSURANCE`, giá trị nằm ở khả năng **giải thích và chứng minh**: một yêu cầu được mapping tới control vì sao, control được triển khai trên những tài sản nào, đã được kiểm trong kỳ nào, evidence có đủ tin cậy không, còn những khoảng trống/ngoại lệ nào và ai chịu trách nhiệm kiểm lại. **Có mapping không đồng nghĩa compliant; có control không đồng nghĩa control có hiệu lực; có evidence không đồng nghĩa evidence đủ để kết luận.** Khi duy trì chuỗi truy vết đó liên tục và minh bạch, compliance assurance trở thành năng lực quản trị rủi ro thực tế thay vì một checklist chỉ dùng trước ngày audit.
+Within the `SECURITY_SECURITY_ASSURANCE` program, value lies in the ability to **explain and prove**: why a requirement maps to a control, which assets deploy that control, in which period it was tested, whether evidence is sufficiently reliable, what gaps/exceptions remain, and who is accountable for rechecking. **Having a mapping does not mean compliant; having a control does not mean an effective control; having evidence does not mean sufficient evidence to conclude.** Maintaining that traceability chain continuously and transparently turns compliance assurance into practical risk governance rather than a pre-audit checklist exercise.

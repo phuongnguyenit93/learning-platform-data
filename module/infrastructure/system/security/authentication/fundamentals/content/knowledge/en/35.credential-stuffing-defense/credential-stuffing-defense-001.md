@@ -1,157 +1,157 @@
-# Brute force — Phòng chống tấn công thử đoán mật khẩu
+# Brute force — Defending against password guessing attacks
 
-> **Chương:** Chống đoán credential  
-> **Chủ đề:** Brute force  
-> **Phạm vi:** Security Authentication Fundamentals — hiểu cách kẻ tấn công thử nhiều giá trị credential, phân biệt tấn công online và offline, thiết kế kiểm soát đăng nhập, lưu trữ password an toàn, phát hiện bất thường và ứng phó khi credential bị lộ.
+> **Chapter:** Credential guessing defense  
+> **Topic:** Brute force  
+> **Scope:** Security Authentication Fundamentals — understand how attackers test multiple credential values, distinguish between online and offline attacks, design login controls, store passwords securely, detect anomalies, and respond when credentials are exposed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích brute force và phân biệt brute force, dictionary attack, password spraying và credential stuffing.
-2. Phân tích sự khác nhau giữa đoán mật khẩu trực tiếp trên dịch vụ và crack password hash ngoại tuyến.
-3. Đánh giá ảnh hưởng của độ dài, tính ngẫu nhiên, password reuse và tốc độ thử.
-4. Thiết kế rate limiting, progressive delay và account protection mà không tạo điều kiện denial of service.
-5. Chọn cách lưu password bằng password hashing chuyên dụng, salt và pepper phù hợp.
-6. Kết hợp MFA, passkey, breached-password screening và recovery an toàn.
-7. Xây dựng detection cho hành vi đoán mật khẩu phân tán, password spraying và login success đáng ngờ.
-8. Thiết kế incident response khi phát hiện brute force hoặc khi password database bị lộ.
-9. Kiểm thử hiệu quả của các biện pháp bảo vệ, khả năng phục hồi và tính sẵn sàng của đăng nhập.
+1. Explain brute force and distinguish brute force, dictionary attack, password spraying, and credential stuffing.
+2. Analyze the difference between online password guessing against a live service and offline password hash cracking.
+3. Evaluate the impact of password length, randomness, password reuse, and attempt rate.
+4. Design rate limiting, progressive delay, and account protection without enabling denial of service.
+5. Choose how to store passwords using dedicated password hashing, appropriate salt, and pepper.
+6. Combine MFA, passkeys, breached-password screening, and secure recovery.
+7. Build detection for distributed password guessing, password spraying, and suspicious login successes.
+8. Design incident response when brute force is detected or when a password database is exposed.
+9. Test the effectiveness of protections, recoverability, and login availability.
 
-## 1. Brute force là gì?
+## 1. What is brute force?
 
-**Brute force attack** là cách thử nhiều giá trị credential cho tới khi tìm được giá trị được hệ thống chấp nhận. Với đăng nhập bằng mật khẩu, attacker gửi nhiều password candidate cho một hoặc nhiều account, dựa trên khả năng có một mật khẩu đủ yếu hoặc dễ đoán.
+A **brute force attack** is a method of trying multiple credential values until finding a value accepted by the system. For password-based login, an attacker submits multiple password candidates for one or more accounts, relying on the possibility that a password is sufficiently weak or guessable.
 
-Ví dụ: Một endpoint đăng nhập cho phép thử mật khẩu không giới hạn. Attacker tự động gửi nhiều password candidate cho một tài khoản. Nếu một candidate trùng mật khẩu thật và không có kiểm soát bổ sung, attacker có thể đăng nhập.
+Example: A login endpoint allows unlimited password attempts. An attacker automatically submits many password candidates for an account. If one candidate matches the real password and there are no additional controls, the attacker can sign in.
 
-Brute force khai thác một hoặc nhiều điểm yếu:
+Brute force exploits one or more weaknesses:
 
-- Mật khẩu ngắn, phổ biến hoặc có thể đoán từ thông tin cá nhân;
-- Một endpoint cho phép thử quá nhiều lần;
-- Không có throttling hoặc kiểm soát theo nhiều chiều;
-- Không có MFA hoặc phương thức chống phishing;
-- Password hash dễ tính toán nếu database bị đánh cắp;
-- Recovery hoặc reset password yếu hơn đăng nhập chính;
-- Detection chỉ nhìn một IP nên bỏ sót tấn công phân tán.
+- Passwords that are short, common, or guessable from personal information;
+- An endpoint that allows too many attempts;
+- Lack of throttling or multi-dimensional controls;
+- Lack of MFA or phishing-resistant methods;
+- Password hashes that are fast to compute if the database is stolen;
+- Recovery or password reset flows that are weaker than primary login;
+- Detection that inspects only a single IP and therefore misses distributed attacks.
 
-Brute force không phải lúc nào cũng thử mọi chuỗi có thể có. Trong thực tế, attacker thường kết hợp từ điển, mẫu phổ biến, biến thể, thông tin công khai và tự động hóa để giảm số lần thử cần thiết.
+Brute force does not always try every possible character sequence. In practice, attackers often combine dictionaries, common patterns, mutations, public information, and automation to reduce the number of attempts needed.
 
-## 2. Phân biệt các kiểu tấn công đoán credential
+## 2. Distinguishing credential guessing attack types
 
-Các thuật ngữ thường bị dùng lẫn nhau, nhưng chúng mô tả những cách tấn công khác nhau.
+The terms are often used interchangeably, but they describe different attack methods.
 
-| Kiểu tấn công | Cách hoạt động | Dấu hiệu thường gặp |
+| Attack type | How it works | Common indicators |
 | --- | --- | --- |
-| **Brute force** | Thử nhiều password candidate cho một account hoặc một nhóm account | Nhiều lần thử trên cùng account hoặc theo một chiến lược đoán |
-| **Dictionary attack** | Thử danh sách từ/cụm từ/mật khẩu phổ biến và biến thể | Candidate tập trung vào password phổ biến |
-| **Password spraying** | Thử một số ít password phổ biến trên rất nhiều account | Một password hoặc pattern nhắm tới nhiều subject |
-| **Credential stuffing** | Dùng cặp username/password bị lộ từ dịch vụ khác | Nhiều cặp credential có sẵn, thường phân tán nguồn thử |
-| **Offline password cracking** | Thử candidate trực tiếp trên password hash đã đánh cắp | Không cần gọi endpoint đăng nhập của dịch vụ |
+| **Brute force** | Tries many password candidates against one account or a group of accounts | Many attempts on the same account or following a guessing strategy |
+| **Dictionary attack** | Tries lists of words, phrases, common passwords, and mutations | Candidates concentrated on common passwords |
+| **Password spraying** | Tries a small number of common passwords across very many accounts | One password or pattern targeting many subjects |
+| **Credential stuffing** | Uses username/password pairs leaked from other services | Many pre-existing credential pairs, often from distributed attempt sources |
+| **Offline password cracking** | Tests candidates directly against stolen password hashes | Does not need to call the service's login endpoint |
 
-**Điểm phân biệt quan trọng:** Credential stuffing dùng credential đã biết hoặc bị rò rỉ; brute force/dictionary attack cố đoán password. Password spraying là chiến lược thử ít password trên nhiều account để tránh ngưỡng khóa theo từng account.
+**Key distinction:** Credential stuffing uses known or leaked credentials; brute force/dictionary attacks attempt to guess passwords. Password spraying is a strategy of trying few passwords across many accounts to evade per-account lockout thresholds.
 
-Các kiểu tấn công có thể kết hợp. Một attacker có thể dùng spraying để tìm account yếu, sau đó dùng brute force có mục tiêu hoặc credential stuffing để mở rộng truy cập.
+Attack types can be combined. An attacker may use spraying to find weak accounts, then use targeted brute force or credential stuffing to expand access.
 
-## 3. Online brute force và offline cracking
+## 3. Online brute force vs. offline cracking
 
-Hai mô hình này cần các lớp phòng thủ khác nhau.
+These two models require different layers of defense.
 
 ### Online brute force
 
-Attacker gửi yêu cầu tới dịch vụ đang hoạt động:
+The attacker sends requests to a live service:
 
-- Login form của website;
-- API xác thực;
-- VPN hoặc remote access gateway;
-- SSH hoặc dịch vụ quản trị;
+- Website login form;
+- Authentication API;
+- VPN or remote access gateway;
+- SSH or administrative service;
 - OIDC/identity provider login;
-- Endpoint recovery/reset password.
+- Recovery/password reset endpoint.
 
-Dịch vụ có thể quan sát request và áp dụng rate limit, throttling, risk evaluation, MFA, CAPTCHA theo ngữ cảnh và account protection.
+The service can observe requests and apply rate limits, throttling, risk evaluation, MFA, contextual CAPTCHA, and account protection.
 
 ### Offline password cracking
 
-Attacker có password hash từ database backup, SQL injection, compromised server, insider misuse hoặc bản sao lưu bị lộ. Họ thử password candidate trên thiết bị của mình và so sánh kết quả hash mà không gọi login service.
+The attacker obtains password hashes from a database backup, SQL injection, compromised server, insider misuse, or exposed snapshot. They test password candidates on their own hardware and compare hash outputs without calling the login service.
 
-Trong tình huống này:
+In this situation:
 
-- Rate limit tại login endpoint không có tác dụng;
-- CAPTCHA không có tác dụng;
-- Account lockout không có tác dụng;
-- MFA không làm cho password hash khó crack hơn;
-- Chất lượng password hashing, salt, pepper và độ mạnh password quyết định khả năng chống crack.
+- Rate limits at the login endpoint have no effect;
+- CAPTCHA has no effect;
+- Account lockout has no effect;
+- MFA does not make password hashes harder to crack;
+- The quality of password hashing, salt, pepper, and password strength determines cracking resistance.
 
-| Kiểm soát | Online brute force | Offline cracking |
+| Control | Online brute force | Offline cracking |
 | --- | --- | --- |
-| Rate limit/throttling | Có tác dụng trực tiếp | Không |
-| Account protection | Có tác dụng trực tiếp | Không |
-| CAPTCHA/risk challenge | Có thể tăng chi phí tấn công | Không |
-| MFA/passkey | Ngăn password đơn lẻ đủ để đăng nhập | Không bảo vệ hash bị crack |
-| Argon2id/scrypt/bcrypt/PBKDF2 phù hợp | Không giới hạn request trực tiếp | Là lớp bảo vệ chính cho hash |
-| Salt riêng từng password | Không giới hạn request trực tiếp | Ngăn rainbow table và chia sẻ công việc hash giữa các account |
-| Pepper bảo vệ riêng | Không giới hạn request trực tiếp | Có thể làm hash khó khai thác hơn khi DB riêng lẻ bị lộ |
+| Rate limit/throttling | Directly effective | No |
+| Account protection | Directly effective | No |
+| CAPTCHA/risk challenge | Can raise attack cost | No |
+| MFA/passkey | Prevents a password alone from being enough to log in | Does not protect stolen hashes from cracking |
+| Appropriate Argon2id/scrypt/bcrypt/PBKDF2 | Does not directly limit requests | Primary protection layer for hashes |
+| Unique per-password salt | Does not directly limit requests | Prevents rainbow tables and sharing hash work across accounts |
+| Separately protected pepper | Does not directly limit requests | Can make hashes harder to exploit when only the DB is exposed |
 
-Phòng thủ đầy đủ cần xử lý cả hai mô hình. Không thể lấy rate limit online để thay thế password storage an toàn.
+Complete defense must address both models. Online rate limits cannot substitute for secure password storage.
 
-## 4. Vì sao mật khẩu yếu dễ bị đoán?
+## 4. Why are weak passwords easy to guess?
 
-Khả năng chống đoán phụ thuộc vào độ dài, tính khó đoán và cách người dùng tạo/lưu mật khẩu.
+Resistance to guessing depends on length, unpredictability, and how users create/store passwords.
 
-Nếu một mật khẩu được tạo ngẫu nhiên từ một bảng chữ cái có N ký tự và dài L ký tự, không gian có thể có là:
+If a password is generated randomly from an alphabet of N characters and has length L characters, the possible search space is:
 
 \[
 N^L
 \]
 
-Công thức này chỉ phản ánh mật khẩu thực sự được chọn ngẫu nhiên từ tập ký tự đó. Mật khẩu do con người tự đặt thường có cấu trúc, từ quen thuộc, mẫu bàn phím, năm sinh hoặc biến thể phổ biến. Không nên đánh giá sức mạnh chỉ bằng số loại ký tự xuất hiện.
+This formula only reflects passwords truly chosen uniformly at random from that character set. Human-chosen passwords often contain structure, familiar words, keyboard patterns, birth years, or common substitutions. Strength should not be evaluated solely by how many character classes appear.
 
-Một cụm từ dài gồm nhiều từ không liên quan có thể dễ nhớ và khó đoán hơn mật khẩu ngắn có chữ hoa, chữ thường, số và ký hiệu nhưng theo mẫu quen thuộc.
+A long passphrase made of several unrelated words can be easier to remember and harder to guess than a short password with uppercase, lowercase, digits, and symbols following a familiar pattern.
 
-### Những mật khẩu dễ bị đoán
+### Easily guessable passwords
 
-- Password mặc định hoặc mật khẩu dùng chung;
-- Tên dịch vụ + năm hiện tại;
-- Tên người dùng, tên công ty hoặc thông tin công khai;
-- Chuỗi bàn phím hoặc dãy số phổ biến;
-- Một password được tái sử dụng ở nhiều dịch vụ;
-- Mật khẩu ngắn với quy tắc biến thể dễ dự đoán.
+- Default passwords or shared passwords;
+- Service name + current year;
+- User's name, company name, or public information;
+- Keyboard walks or common digit sequences;
+- A single password reused across multiple services;
+- Short passwords with predictable mutation rules.
 
-### Hướng dẫn người dùng
+### User guidance
 
-- Dùng password manager để tạo và lưu mật khẩu duy nhất;
-- Ưu tiên passphrase dài, khó đoán và không tái sử dụng;
-- Không dùng thông tin cá nhân hoặc password theo mẫu phổ biến;
-- Bật MFA/passkey khi dịch vụ hỗ trợ;
-- Không chia sẻ password qua chat/email;
-- Thay password khi có bằng chứng bị lộ hoặc bị chiếm, thay vì ép đổi định kỳ không có căn cứ.
+- Use a password manager to generate and store unique passwords;
+- Prefer long, unpredictable passphrases and do not reuse them;
+- Do not use personal information or common password patterns;
+- Enable MFA/passkeys when supported by the service;
+- Do not share passwords via chat/email;
+- Change passwords when there is evidence of exposure or compromise, rather than forcing arbitrary periodic rotation without cause.
 
-## 5. Rate limiting và throttling cho đăng nhập
+## 5. Rate limiting and throttling for login
 
-Với online brute force, dịch vụ cần giới hạn tốc độ thử. Một bộ giới hạn chỉ theo IP thường không đủ vì attacker có thể phân tán request qua nhiều nguồn; một bộ giới hạn chỉ theo account lại có thể bị dùng để khóa tài khoản nạn nhân.
+For online brute force, the service must limit attempt rates. An IP-only limiter is usually insufficient because attackers can distribute requests across many sources; an account-only limiter can be abused to lock out a victim's account.
 
-### Kết hợp nhiều chiều
+### Combining multiple dimensions
 
-- **Per account:** giới hạn số lần thử trên một subject trong cửa sổ thời gian;
-- **Per IP/network:** giới hạn nguồn gửi quá nhiều request;
-- **Per device/session:** nhận diện một client hoặc thiết bị lặp lại;
-- **Per tenant/application:** phát hiện một tenant hoặc client bị nhắm mục tiêu;
-- **Global/service:** bảo vệ capacity của toàn bộ authentication service;
-- **Risk-based:** điều chỉnh kiểm soát theo hành vi và độ tin cậy của request.
+- **Per account:** limit attempts against a single subject within a time window;
+- **Per IP/network:** limit sources sending excessive requests;
+- **Per device/session:** identify a repeated client or device;
+- **Per tenant/application:** detect a targeted tenant or client;
+- **Global/service:** protect the capacity of the entire authentication service;
+- **Risk-based:** adjust controls based on request behavior and trust level.
 
-Không dùng username chưa xác minh làm khóa rate limit duy nhất. Cần chuẩn hóa định danh account theo cùng quy tắc mà hệ thống dùng để tra cứu, đồng thời tránh tạo khác biệt có thể bị khai thác để enumeration.
+Do not use an unverified username as the sole rate-limit key. Normalize the account identifier using the same rules the system uses for lookup, while avoiding differences that can be exploited for enumeration.
 
 ### Progressive delay
 
-Thay vì khóa vĩnh viễn ngay sau một số lần thất bại, hệ thống có thể tăng dần độ trễ hoặc yêu cầu bước kiểm tra bổ sung:
+Instead of locking permanently immediately after a number of failures, the system can progressively increase delay or require additional verification steps:
 
-1. Một vài lần thất bại: ghi nhận và áp dụng giới hạn cơ bản;
-2. Thất bại lặp lại: tăng delay hoặc yêu cầu risk challenge;
-3. Pattern đáng ngờ: hạn chế nguồn, yêu cầu MFA hoặc xác minh bổ sung;
-4. Tín hiệu takeover rõ: tạm khóa luồng đăng nhập và chuyển incident workflow.
+1. A few failures: record and apply baseline limits;
+2. Repeated failures: increase delay or require a risk challenge;
+3. Suspicious pattern: restrict the source, require MFA, or require additional verification;
+4. Clear takeover signal: temporarily restrict the login flow and escalate to an incident workflow.
 
-Thời gian delay, cửa sổ đếm và ngưỡng cần được hiệu chỉnh theo lưu lượng thật. Không cho attacker biết chính xác ngưỡng bảo vệ nội bộ qua thông báo công khai.
+Delay durations, counting windows, and thresholds must be tuned to real traffic. Do not reveal exact internal protection thresholds to attackers via public messages.
 
-### Pseudocode policy minh họa
+### Illustrative policy pseudocode
 
 `````````
 evaluateLoginAttempt(accountRef, source, device):
@@ -171,206 +171,206 @@ evaluateLoginAttempt(accountRef, source, device):
     return CONTINUE_TO_CREDENTIAL_VERIFICATION
 `````````
 
-Đây là pseudocode khái niệm. Bộ giới hạn cần hoạt động nhất quán giữa nhiều instance, chịu được request đồng thời và không làm authentication service phụ thuộc vào một cache dễ bị mất trạng thái.
+This is conceptual pseudocode. Limiters must operate consistently across multiple instances, handle concurrent requests, and avoid making the authentication service fragile against a cache that can lose state.
 
-## 6. Account lockout và nguy cơ denial of service
+## 6. Account lockout and denial-of-service risk
 
-Khóa account sau nhiều lần login failure có thể giảm tốc độ brute force, nhưng cũng tạo cơ hội cho attacker cố ý khóa tài khoản người khác.
+Locking an account after multiple login failures can slow down brute force, but it also creates an opportunity for an attacker to intentionally lock other users' accounts.
 
-Nếu chỉ cần biết username để làm tăng bộ đếm thất bại, attacker có thể gửi nhiều password sai nhằm khiến nạn nhân không đăng nhập được. Đây là một dạng denial of service.
+If knowing only the username is enough to increment the failure counter, an attacker can submit multiple wrong passwords to prevent the victim from logging in. This is a form of denial of service.
 
-### Thiết kế cân bằng
+### Balanced design
 
-- Ưu tiên throttling và progressive delay trước permanent lockout;
-- Dùng nhiều tín hiệu thay vì chỉ một bộ đếm account;
-- Giới hạn theo account nhưng không để nguồn bất kỳ khóa account vô thời hạn;
-- Có quy trình unlock/recovery an toàn và không dựa vào email yếu;
-- Giữ thông báo công khai nhất quán để tránh account enumeration;
-- Theo dõi lockout bất thường và nguồn gây ra;
-- Với account đặc quyền, có thể dùng policy nghiêm hơn nhưng phải có break-glass đã kiểm soát.
+- Prefer throttling and progressive delay before permanent lockout;
+- Use multiple signals rather than a single per-account counter;
+- Rate-limit per account without letting an arbitrary source lock an account indefinitely;
+- Maintain a secure unlock/recovery process that does not rely on weak email checks;
+- Keep public messages consistent to avoid account enumeration;
+- Monitor unusual lockouts and the sources causing them;
+- For privileged accounts, stricter policies may apply, but controlled break-glass access must exist.
 
-Một attacker có thể phân tán request, đổi IP hoặc thử một lần trên nhiều account. Lockout chỉ theo account sẽ bỏ sót spraying; lockout chỉ theo IP có thể ảnh hưởng người dùng hợp lệ sau NAT. Kết hợp rate limiting, MFA, risk detection, password storage và monitoring.
+An attacker can distribute requests, rotate IPs, or try once across many accounts. Account-only lockout misses spraying; IP-only lockout can affect legitimate users behind NAT. Combine rate limiting, MFA, risk detection, password storage, and monitoring.
 
-## 7. CAPTCHA và adaptive challenge
+## 7. CAPTCHA and adaptive challenges
 
-CAPTCHA có thể tăng chi phí tự động hóa nhưng không phải biện pháp chống brute force độc lập.
+CAPTCHA can raise the cost of automation, but it is not a standalone defense against brute force.
 
-Giới hạn:
+Limitations:
 
-- Có thể bị giải bởi dịch vụ bên ngoài hoặc mô hình tự động;
-- Làm giảm khả năng tiếp cận với một số người dùng;
-- Tạo friction cho người dùng hợp lệ;
-- Không bảo vệ password hash bị đánh cắp;
-- Không ngăn attacker có credential hợp lệ hoặc session bị chiếm.
+- Can be solved by external solver services or automated models;
+- Reduces accessibility for some users;
+- Creates friction for legitimate users;
+- Does not protect stolen password hashes;
+- Does not stop an attacker who already has valid credentials or a hijacked session.
 
-Có thể yêu cầu challenge khi có dấu hiệu automation hoặc risk tăng, thay vì hiển thị cho mọi người dùng. Challenge cần expiry, gắn với login transaction và được xác minh server-side. Không chấp nhận một cờ do browser gửi rằng CAPTCHA đã hoàn tất.
+Challenges can be required when signs of automation or elevated risk appear, rather than shown to every user. Challenges must have an expiry, be bound to the login transaction, and be verified server-side. Never accept a browser-submitted flag claiming CAPTCHA was completed.
 
-Đối với người dùng không thể hoàn thành CAPTCHA, cần phương án tiếp cận thay thế mà vẫn đáp ứng policy rủi ro.
+For users unable to complete a CAPTCHA, provide an accessible alternative that still satisfies the risk policy.
 
-## 8. MFA và passkey giảm tác động của password guessing
+## 8. MFA and passkeys reduce the impact of password guessing
 
-MFA thêm một lớp bảo vệ nếu password bị đoán hoặc lộ. Tuy nhiên, hiệu quả phụ thuộc vào phương thức và cách recovery.
+MFA adds a layer of protection if a password is guessed or leaked. However, its effectiveness depends on the method and how recovery works.
 
-| Phương thức | Vai trò khi password bị đoán | Giới hạn |
+| Method | Role when a password is guessed | Limitations |
 | --- | --- | --- |
-| **Passkey/WebAuthn** | Yêu cầu proof mật mã từ authenticator gắn với RP/origin | Cần quản lý credential lifecycle và recovery |
-| **Security key** | Bảo vệ bằng possession và user verification theo policy | Có thể bị mất; cần key dự phòng |
-| **TOTP** | Thêm yếu tố khác ngoài password | Mã có thể bị phishing/relay |
-| **Push approval** | Thêm xác nhận trên thiết bị | Có nguy cơ MFA fatigue nếu prompt lặp lại |
-| **SMS OTP** | Tăng rào cản so với password đơn lẻ | SIM swap, port-out, phishing và chuyển tiếp |
+| **Passkey/WebAuthn** | Requires cryptographic proof from an authenticator bound to RP/origin | Requires credential lifecycle and recovery management |
+| **Security key** | Protects via possession and user verification per policy | Can be lost; requires backup keys |
+| **TOTP** | Adds another factor beyond password | Codes can be phished/relayed |
+| **Push approval** | Adds confirmation on a device | Risk of MFA fatigue if prompts repeat |
+| **SMS OTP** | Raises the bar compared to password alone | SIM swap, port-out, phishing, and forwarding |
 
-Với account nhạy cảm, ưu tiên phương thức phishing-resistant. MFA không làm password hash an toàn hơn nếu database bị lộ; nó chủ yếu giảm khả năng dùng password bị đoán để đăng nhập.
+For sensitive accounts, prefer phishing-resistant methods. MFA does not make password hashes safer if the database is exposed; it primarily reduces the likelihood that a guessed password can be used to sign in.
 
-### Passkey và passwordless
+### Passkeys and passwordless
 
-Nếu hệ thống chuyển sang passkey/passwordless cho một luồng đăng nhập, brute force password có thể không còn là đường tấn công chính của luồng đó. Tuy vậy, cần bảo vệ credential registration, account recovery, password fallback, session/token, enrollment thiết bị và federation.
+If a system moves to passkeys/passwordless for a login flow, password brute force may no longer be the primary attack vector on that flow. Nevertheless, it is still necessary to protect credential registration, account recovery, password fallback, sessions/tokens, device enrollment, and federation.
 
-Một fallback password yếu có thể trở thành đường vòng bỏ qua passkey.
+A weak password fallback can become a bypass path around passkeys.
 
-## 9. Lưu trữ password để chống offline cracking
+## 9. Storing passwords to resist offline cracking
 
-Không lưu password dạng plaintext hoặc mã hóa có thể giải ngược chỉ để tiện xác minh. Server cần lưu **password hash** được tạo bằng password hashing function chuyên dụng.
+Do not store passwords in plaintext or reversible encryption merely for verification convenience. The server must store a **password hash** generated by a dedicated password hashing function.
 
-### Thuộc tính cần có
+### Required properties
 
-- Hàm hash chậm, có thể cấu hình chi phí;
-- Salt ngẫu nhiên, riêng cho từng password;
-- Có thể tăng chi phí theo thời gian khi phần cứng mạnh hơn;
-- Định dạng lưu chứa algorithm và parameters để nâng cấp;
-- Có cơ chế kiểm tra và rehash khi người dùng đăng nhập thành công.
+- Slow hash function with configurable cost;
+- Random salt, unique per password;
+- Ability to increase cost over time as hardware becomes faster;
+- Storage format containing algorithm and parameters to support upgrades;
+- A mechanism to check and rehash when a user logs in successfully.
 
-### Lựa chọn thuật toán
+### Algorithm selection
 
-| Thuật toán | Đặc điểm | Hướng sử dụng |
+| Algorithm | Characteristics | Usage guidance |
 | --- | --- | --- |
-| **Argon2id** | Memory-hard, kết hợp bảo vệ trước một số kiểu side-channel và GPU cracking | Lựa chọn ưu tiên khi nền tảng hỗ trợ |
-| **scrypt** | Memory-hard, chi phí bộ nhớ có thể cấu hình | Lựa chọn phù hợp khi Argon2id không khả dụng |
-| **bcrypt** | Password hash chậm, cost factor cấu hình được | Phù hợp hệ thống legacy hoặc nền tảng đã chuẩn hóa |
-| **PBKDF2** | Lặp hàm dẫn xuất khóa với số vòng cấu hình | Có thể cần cho tương thích hoặc yêu cầu chuẩn hóa cụ thể |
-| **SHA-256/SHA-1 đơn lẻ** | Hàm hash nhanh, không thiết kế để lưu password | Không dùng đơn lẻ làm password storage |
+| **Argon2id** | Memory-hard, combines protection against certain side-channel attacks and GPU cracking | Preferred choice when supported by the platform |
+| **scrypt** | Memory-hard, configurable memory cost | Suitable choice when Argon2id is unavailable |
+| **bcrypt** | Slow password hash, configurable cost factor | Suitable for legacy systems or standardized platforms |
+| **PBKDF2** | Iterated key derivation function with configurable iteration count | May be needed for compatibility or specific compliance requirements |
+| **Standalone SHA-256/SHA-1** | Fast hash function, not designed for password storage | Do not use standalone for password storage |
 
-Thông số chi phí phải được benchmark trên hạ tầng thật, cân bằng khả năng chống crack với độ trễ và nguy cơ CPU/memory exhaustion. Không sao chép tham số cũ mà không đánh giá lại.
+Cost parameters must be benchmarked on real infrastructure, balancing cracking resistance against latency and CPU/memory exhaustion risks. Do not copy old parameters without re-evaluating.
 
 ### Salt
 
-Salt là giá trị ngẫu nhiên riêng cho mỗi password hash. Salt không cần bí mật. Nó ngăn attacker dùng một bảng tính trước cho tất cả account và khiến hai người dùng có cùng password vẫn có hash khác nhau.
+A salt is a random value unique to each password hash. A salt does not need to be secret. It prevents attackers from using a single precomputed table for all accounts and ensures two users with the same password still have different hashes.
 
 ### Pepper
 
-Pepper là secret bổ sung được giữ tách khỏi password database, ví dụ trong secret manager hoặc HSM. Nếu dùng pepper:
+A pepper is an additional secret kept separate from the password database, for example in a secret manager or HSM. If using a pepper:
 
-- Không lưu pepper trong cùng database với hash;
-- Có quy trình rotation và versioning;
-- Giới hạn service nào được truy cập;
-- Có kế hoạch phục hồi nếu secret bị mất;
-- Đánh giá ảnh hưởng tới login khi pepper service không khả dụng.
+- Do not store the pepper in the same database as the hashes;
+- Maintain a rotation and versioning process;
+- Restrict which services may access it;
+- Have a recovery plan if the secret is lost;
+- Evaluate the impact on login if the pepper service is unavailable.
 
-Pepper là lớp phòng thủ bổ sung; nó không thay thế salt, password hashing chuyên dụng hoặc bảo vệ database.
+Pepper is an additional defense layer; it does not replace salt, dedicated password hashing, or database protection.
 
-### Ví dụ định dạng lưu
+### Example storage format
 
 `````````text
 $argon2id$v=19$m=...,t=...,p=...$<salt>$<derived-hash>
 `````````
 
-Đây là định dạng minh họa, không phải tham số khuyến nghị. Thư viện chuẩn thường quản lý encoding, salt và parameters trong chuỗi hash; không tự ghép hoặc tự triển khai thuật toán mật mã.
+This is an illustrative format, not recommended parameters. Standard libraries usually manage encoding, salt, and parameters inside the hash string; do not hand-assemble or roll your own cryptographic algorithms.
 
-## 10. Password policy giảm khả năng bị đoán
+## 10. Password policies that reduce guessability
 
-Policy nên giúp người dùng tạo password mạnh và duy nhất, thay vì chỉ ép nhiều loại ký tự theo quy tắc dễ đoán.
+Policies should help users create strong, unique passwords rather than merely forcing multiple character types in predictable patterns.
 
-### Thực hành tốt
+### Good practices
 
-- Cho phép password/passphrase đủ dài;
-- Chấp nhận khoảng trắng và cụm từ dễ nhớ;
-- Chặn password phổ biến, mặc định hoặc đã biết bị lộ;
-- Không áp đặt quy tắc thay ký tự máy móc nếu không có lý do;
-- Không ép đổi định kỳ một cách tùy tiện khi chưa có dấu hiệu compromise;
-- Cho phép paste và dùng password manager;
-- Không cắt ngắn password âm thầm;
-- Đặt giới hạn độ dài tối đa đủ rộng để tránh password quá dài gây DoS;
-- Chuẩn hóa Unicode theo policy nhất quán trước khi verify;
-- Thông báo người dùng khi password mới xuất hiện trong danh sách bị lộ.
+- Allow sufficiently long passwords/passphrases;
+- Accept spaces and memorable phrases;
+- Block common, default, or known-breached passwords;
+- Do not impose mechanical character-substitution rules without reason;
+- Do not force arbitrary periodic rotation when there is no sign of compromise;
+- Allow pasting and password manager usage;
+- Do not silently truncate passwords;
+- Set a sufficiently large maximum length limit to prevent DoS from overly long passwords;
+- Normalize Unicode under a consistent policy before verification;
+- Notify users when a new password appears in a breach list.
 
 ### Breached-password screening
 
-Khi người dùng tạo hoặc đổi password, dịch vụ có thể kiểm tra password candidate với danh sách password phổ biến/đã lộ. Việc kiểm tra cần bảo vệ password khỏi bị gửi tới bên thứ ba dưới dạng plaintext. Có thể dùng cơ chế tra cứu bảo vệ quyền riêng tư hoặc bộ danh sách nội bộ được quản lý.
+When a user creates or changes a password, the service can check the password candidate against lists of common/breached passwords. The check must protect the password from being sent to third parties in plaintext. Privacy-preserving lookup mechanisms or an internally managed list can be used.
 
-Không ghi password candidate vào log hoặc analytics trong quá trình kiểm tra.
+Do not write password candidates to logs or analytics during screening.
 
-## 11. Bảo vệ login endpoint và thông tin phản hồi
+## 11. Protecting login endpoints and response information
 
-Brute force thường khai thác endpoint đăng nhập và khác biệt trong phản hồi.
+Brute force often exploits login endpoints and differences in responses.
 
-### Kiểm soát endpoint
+### Endpoint controls
 
-- Rate limit và progressive delay ở server/gateway;
-- Chống request flood và giới hạn kích thước payload;
-- TLS bắt buộc cho credential;
-- CSRF protection phù hợp với kiến trúc browser session;
-- Kiểm tra content type và parse input an toàn;
-- Không để lỗi upstream làm bypass xác minh password;
-- Không tạo session trước khi hoàn tất mọi bước bắt buộc;
-- Regenerate session ID sau login;
-- Không ghi credential hoặc token vào URL.
+- Server/gateway rate limiting and progressive delay;
+- Request flood protection and payload size limits;
+- Mandatory TLS for credentials;
+- CSRF protection appropriate to browser session architecture;
+- Content-type validation and safe input parsing;
+- Never allow upstream errors to bypass password verification;
+- Do not create a session before all required steps complete;
+- Regenerate session ID after login;
+- Do not place credentials or tokens in URLs.
 
-### Tránh account enumeration
+### Avoiding account enumeration
 
-Thông báo login failure nên nhất quán giữa account không tồn tại, password sai và trạng thái account bị hạn chế, trong phạm vi phù hợp. Tránh trả về thông tin quá chi tiết cho người chưa xác thực.
+Login failure messages should be consistent across nonexistent accounts, wrong passwords, and restricted account states, where appropriate. Avoid returning overly detailed information to unauthenticated callers.
 
-Ngoài message, cần để ý khác biệt thời gian xử lý, HTTP status, response size, redirect path và việc challenge chỉ xuất hiện với account tồn tại. Không nhất thiết làm mọi nhánh có thời gian hoàn toàn bằng nhau, nhưng cần tránh side channel dễ khai thác và đo lường được.
+Beyond messages, pay attention to processing time differences, HTTP status codes, response sizes, redirect paths, and challenges appearing only for existing accounts. Branches do not strictly have to take identical time, but easily exploitable and measurable side channels must be avoided.
 
-## 12. Password reset và recovery cũng phải chống brute force
+## 12. Password reset and recovery must also resist brute force
 
-Attacker có thể bỏ qua login endpoint và tấn công OTP xác minh email/phone, recovery code, password reset token, helpdesk verification hoặc endpoint kiểm tra account existence.
+Attackers can bypass the login endpoint and attack email/phone verification OTPs, recovery codes, password reset tokens, helpdesk verification, or account-existence lookup endpoints.
 
-### Reset token
+### Reset tokens
 
-- Sinh bằng CSPRNG, đủ entropy;
-- Lưu verifier/hash phù hợp phía server;
-- Gắn với account, purpose và transaction;
-- Có expiry ngắn theo policy;
-- Chỉ dùng một lần và consume atomically;
-- Không đưa secret vào referrer hoặc analytics;
-- Sau reset, thu hồi session/token theo policy;
-- Thông báo tới kênh đã đăng ký trước đó.
+- Generated with a CSPRNG with sufficient entropy;
+- Stored as a suitable server-side verifier/hash;
+- Bound to account, purpose, and transaction;
+- Short expiry per policy;
+- Single-use and consumed atomically;
+- Keep secrets out of referrers or analytics;
+- After reset, revoke sessions/tokens per policy;
+- Notify via previously registered channels.
 
-### OTP/recovery code
+### OTP/recovery codes
 
-- Không cho phép thử không giới hạn;
-- Rate limit theo account và transaction;
-- Có thời hạn và single-use;
-- Không ghi mã vào log;
-- Có kiểm soát gửi lại để tránh spam;
-- Không để recovery trở thành đường vòng yếu hơn MFA/passkey.
+- Do not allow unlimited attempts;
+- Rate-limit per account and per transaction;
+- Enforce expiration and single-use;
+- Do not log codes;
+- Control resends to prevent spam;
+- Do not let recovery become a weaker bypass around MFA/passkeys.
 
-## 13. Phát hiện brute force và tấn công phân tán
+## 13. Detecting brute force and distributed attacks
 
-Detection cần quan sát nhiều chiều, không chỉ đếm request từ một IP.
+Detection must observe multiple dimensions, not just count requests from a single IP.
 
-### Tín hiệu quan trọng
+### Key signals
 
-- Nhiều lần login failure trên cùng subject;
-- Một source/network thử nhiều subject;
-- Nhiều nguồn thử một subject trong cửa sổ ngắn;
-- Tỷ lệ failure tăng đột biến so với baseline;
-- Nhiều request có cùng client fingerprint hoặc user-agent pattern;
-- Thất bại tập trung vào account đặc quyền;
-- Một login success xảy ra sau chuỗi failure bất thường;
-- Login success từ device/network mới sau pattern đoán;
-- Password reset hoặc MFA factor change ngay sau login success.
+- Many login failures on the same subject;
+- One source/network trying many subjects;
+- Many sources trying a single subject within a short window;
+- Failure rate spiking sharply above baseline;
+- Many requests sharing the same client fingerprint or user-agent pattern;
+- Failures concentrated on privileged accounts;
+- A login success occurring after an unusual failure sequence;
+- Login success from a new device/network following a guessing pattern;
+- Password reset or MFA factor change immediately after login success.
 
-### Phân biệt pattern
+### Distinguishing patterns
 
-| Pattern | Gợi ý detection |
+| Pattern | Detection hint |
 | --- | --- |
-| Brute force nhắm một account | Failure count cao trên subject trong cửa sổ thời gian |
-| Spraying | Một source hoặc campaign nhắm nhiều subject với số lần thử ít trên mỗi subject |
-| Credential stuffing | Nhiều subject và source, pattern credential reuse; có success xen giữa |
-| Distributed brute force | Một subject bị thử từ nhiều network/device khác nhau |
-| Offline cracking | Không thể phát hiện qua login audit; cần giám sát truy cập database, backup và secret store |
+| Brute force targeting one account | High failure count on a subject within a time window |
+| Spraying | One source or campaign targeting many subjects with few attempts per subject |
+| Credential stuffing | Many subjects and sources, credential reuse patterns; interspersed successes |
+| Distributed brute force | One subject probed from many different networks/devices |
+| Offline cracking | Cannot be detected via login audits; requires monitoring access to databases, backups, and secret stores |
 
-### SQL minh họa: một nguồn nhắm nhiều account
+### Illustrative SQL: one source targeting many accounts
 
 `````````sql
 SELECT
@@ -385,7 +385,7 @@ HAVING COUNT(*) >= 50
    AND COUNT(DISTINCT subject_ref) >= 20;
 `````````
 
-### SQL minh họa: một account bị thử từ nhiều nguồn
+### Illustrative SQL: one account probed from many sources
 
 `````````sql
 SELECT
@@ -400,141 +400,141 @@ HAVING COUNT(*) >= 20
    AND COUNT(DISTINCT source_network) >= 8;
 `````````
 
-SQL chỉ minh họa cách nhóm dữ liệu. Cú pháp interval, window function và tên cột phụ thuộc hệ quản trị. Các ngưỡng 50/20 và 20/8 không phải chuẩn chung; cần hiệu chỉnh theo traffic, NAT, VPN, mạng di động và hành vi bình thường.
+The SQL only illustrates how to group data. Interval syntax, window functions, and column names depend on the database engine. Thresholds like 50/20 and 20/8 are not universal standards; they must be tuned to traffic, NAT, VPNs, mobile networks, and normal behavior.
 
-## 14. Ứng phó khi phát hiện brute force
+## 14. Responding when brute force is detected
 
-Một alert không đồng nghĩa account đã bị chiếm. Cần xác minh phạm vi và áp dụng biện pháp tương xứng.
+An alert does not mean an account has been compromised. Verify scope and apply proportionate measures.
 
-1. Xác định account/tenant/client bị nhắm tới và time window.
-2. Phân tích failure pattern theo subject, source, device và user agent.
-3. Kiểm tra có login success nào xen giữa hay không.
-4. Liên kết login success với session creation và hoạt động sau đăng nhập.
-5. Nếu có dấu hiệu compromise, revoke session và refresh token liên quan.
-6. Yêu cầu đổi password qua kênh an toàn nếu password có thể đã bị lộ.
-7. Kiểm tra và thu hồi credential/factor mới được thêm bất thường.
-8. Tăng bảo vệ cho account/tenant bị nhắm mục tiêu.
-9. Nếu nghi database hash bị lộ, xử lý như sự cố credential store: cô lập nguồn, điều tra truy cập, đánh giá hash parameters và chuẩn bị reset/rehash.
-10. Theo dõi tái diễn và ghi lại quyết định/ảnh hưởng.
+1. Identify targeted accounts/tenants/clients and the time window.
+2. Analyze failure patterns by subject, source, device, and user agent.
+3. Check whether any login successes occurred in between.
+4. Correlate login successes with session creation and post-login activity.
+5. If signs of compromise exist, revoke associated sessions and refresh tokens.
+6. Require password changes through a secure channel if passwords may have been exposed.
+7. Review and revoke unusually added credentials/factors.
+8. Strengthen protection for targeted accounts/tenants.
+9. If database hash exposure is suspected, treat it as a credential store incident: isolate the source, investigate access, evaluate hash parameters, and prepare reset/rehash.
+10. Monitor for recurrence and document decisions/impact.
 
-Tránh khóa hàng loạt account chỉ vì cùng một IP nếu có thể là NAT. Không bắt mọi người đổi password định kỳ nếu chưa xác định phạm vi. Không gửi password tạm hoặc recovery code qua kênh không bảo vệ. Không xóa log trước khi bảo toàn evidence. Không chỉ chặn IP nếu campaign đã phân tán qua nhiều nguồn.
+Avoid locking large numbers of accounts solely for sharing an IP if it could be NAT. Do not force everyone to rotate passwords without first determining scope. Do not send temporary passwords or recovery codes over unprotected channels. Do not delete logs before preserving evidence. Do not rely solely on IP blocking if the campaign is already distributed across many sources.
 
-## 15. Khi password database bị lộ
+## 15. When a password database is exposed
 
-Đây là tình huống offline cracking. Rate limit, CAPTCHA và account lockout không bảo vệ hash đã bị sao chép.
+This is an offline cracking scenario. Rate limits, CAPTCHA, and account lockout do not protect hashes that have already been copied.
 
-### Các bước ưu tiên
+### Priority steps
 
-1. Ngăn truy cập tiếp vào database, backup hoặc snapshot bị ảnh hưởng.
-2. Xác định loại dữ liệu bị lộ: plaintext, hash, salt, pepper reference, reset token hoặc session.
-3. Xác định thuật toán, parameters và phiên bản password hash.
-4. Kiểm tra pepper có bị lộ cùng database hay không.
-5. Xác định account đặc quyền và account có password yếu/đã dùng lại.
-6. Thu hồi session/refresh token nếu nguy cơ takeover.
-7. Yêu cầu reset password theo risk và phạm vi bị ảnh hưởng.
-8. Khi người dùng đăng nhập bằng password mới, lưu hash theo parameters hiện hành.
-9. Nếu hash cũ yếu, rehash sau khi xác minh password thành công hoặc bắt buộc reset theo risk.
-10. Thông báo, giám sát credential reuse và rà soát nguyên nhân truy cập database.
+1. Stop further access to the affected database, backup, or snapshot.
+2. Determine what data was exposed: plaintext, hashes, salts, pepper references, reset tokens, or sessions.
+3. Identify the algorithm, parameters, and version of password hashes.
+4. Check whether the pepper was exposed alongside the database.
+5. Identify privileged accounts and accounts with weak/reused passwords.
+6. Revoke sessions/refresh tokens if there is takeover risk.
+7. Require password resets based on risk and affected scope.
+8. When users sign in with new passwords, store hashes using current parameters.
+9. If old hashes are weak, rehash after successful password verification or mandate resets based on risk.
+10. Notify users, monitor for credential reuse, and investigate the root cause of database access.
 
-Nếu attacker đã có hash cũ, thay salt trong database không làm mất bản sao attacker đã lấy. Cần thay password hoặc yêu cầu người dùng thiết lập credential mới; đồng thời nâng cấp thuật toán/parameters và bảo vệ nguồn dữ liệu.
+If attackers already have old hashes, changing salts in the database does not invalidate the copies attackers took. Passwords must be changed or users required to establish new credentials, while also upgrading algorithms/parameters and securing the data source.
 
-## 16. Passwordless và giảm bề mặt brute force
+## 16. Passwordless and reducing the brute force surface
 
-Passkey/WebAuthn thay việc gửi password dùng chung bí mật bằng proof mật mã gắn với RP/origin. Điều này loại bỏ password guessing khỏi luồng passkey thuần túy và giảm nguy cơ phishing credential.
+Passkeys/WebAuthn replace sending a shared-secret password with a cryptographic proof bound to the RP/origin. This eliminates password guessing from pure passkey flows and reduces credential phishing risk.
 
-Tuy nhiên, hệ thống vẫn phải bảo vệ password fallback nếu còn, recovery và helpdesk, đăng ký passkey mới, thay đổi recovery channel, session/token, federation và API key/service credential khác.
+However, the system must still protect any remaining password fallback, recovery and helpdesk flows, new passkey registration, recovery channel changes, sessions/tokens, federation, and other API keys/service credentials.
 
-Một ứng dụng có passkey nhưng cho phép reset bằng email yếu vẫn có thể bị takeover qua recovery. Cần kiểm tra toàn bộ đường vào account, không chỉ màn hình login chính.
+An application with passkeys that still allows weak email-based resets can still be taken over through recovery. Audit every entry path into an account, not only the primary login screen.
 
-## 17. Threat model: các điểm dễ bị bỏ sót
+## 17. Threat model: easily overlooked areas
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it occurs | Control |
 | --- | --- | --- |
-| **Distributed guessing** | Chia request qua nhiều IP/device | Rate limit đa chiều, correlation và risk scoring |
-| **Account lockout DoS** | Attacker cố ý làm tăng failure counter của nạn nhân | Progressive delay, unlock an toàn, tránh hard lockout dễ kích hoạt |
-| **Username enumeration** | Response tiết lộ account tồn tại | Message/status/timing nhất quán |
-| **Offline cracking** | Password hash bị đánh cắp | Argon2id/scrypt/bcrypt/PBKDF2 phù hợp, salt, pepper, DB protection |
-| **Password reuse** | Password đoán được từ dịch vụ khác | Password manager, breached-password screening, MFA |
-| **MFA bypass** | Password đúng nhưng factor yếu hoặc recovery yếu | Phishing-resistant MFA và recovery policy |
-| **CAPTCHA bypass** | Automation giải challenge qua dịch vụ khác | Chỉ là lớp phụ, kết hợp throttling và risk |
-| **Reset endpoint brute force** | Đoán OTP hoặc reset token | Entropy, expiry, rate limit, single-use |
-| **Timing side channel** | Khác biệt response làm lộ account hoặc trạng thái | Chuẩn hóa response và đo timing |
-| **Credential store exfiltration** | DB/backup bị đọc trái phép | Least privilege, encryption, monitoring, secret separation |
-| **Hash parameter downgrade** | Hệ thống ghi password mới với cost yếu | Policy trung tâm, kiểm tra metadata hash và migration |
-| **Recovery abuse** | Attacker dùng helpdesk/email để thay factor | Re-verification, dual control, notification |
+| **Distributed guessing** | Splitting requests across many IPs/devices | Multi-dimensional rate limits, correlation, and risk scoring |
+| **Account lockout DoS** | Attacker intentionally increments a victim's failure counter | Progressive delay, secure unlock, avoid easily triggered hard lockouts |
+| **Username enumeration** | Responses reveal whether an account exists | Consistent messages/statuses/timing |
+| **Offline cracking** | Password hashes are stolen | Appropriate Argon2id/scrypt/bcrypt/PBKDF2, salt, pepper, DB protection |
+| **Password reuse** | Password guessed or obtained from another service | Password manager, breached-password screening, MFA |
+| **MFA bypass** | Correct password but weak factor or weak recovery | Phishing-resistant MFA and recovery policy |
+| **CAPTCHA bypass** | Automation solves challenges via external services | Secondary layer only, combined with throttling and risk |
+| **Reset endpoint brute force** | Guessing OTPs or reset tokens | Entropy, expiry, rate limits, single-use |
+| **Timing side channel** | Response differences expose account or status | Normalize responses and measure timing |
+| **Credential store exfiltration** | Unauthorized reading of DB/backups | Least privilege, encryption, monitoring, secret separation |
+| **Hash parameter downgrade** | System writes new passwords with weak cost | Central policy, hash metadata validation, and migration |
+| **Recovery abuse** | Attacker uses helpdesk/email to swap factors | Re-verification, dual control, notification |
 
-## 18. Tình huống thiết kế: cổng nhân viên bị password guessing
+## 18. Design scenario: employee portal under password guessing
 
-Một cổng nhân viên dùng password login và MFA TOTP. Trong 15 phút, hệ thống nhận hàng nghìn lần login failure. Một số account có login success từ network mới. Đội vận hành chỉ cấu hình khóa account sau năm lần sai.
+An employee portal uses password login and TOTP MFA. Over 15 minutes, the system receives thousands of login failures. Some accounts show login successes from new networks. Operations only configured account lockout after five wrong attempts.
 
-### Thiết kế ban đầu có vấn đề
+### Problems in the initial design
 
-1. Attacker có thể khóa account bằng cách gửi năm password sai cho từng nhân viên.
-2. Rate limit chỉ theo IP nên phân tán request sẽ né được giới hạn.
-3. Login failure trả lỗi khác nhau cho account không tồn tại và password sai.
-4. Một số password được lưu bằng SHA-256 đơn lẻ.
-5. Login success sau chuỗi failure không kích hoạt risk review.
-6. Reset password chỉ cần OTP SMS tới số điện thoại hiện tại.
+1. Attackers can lock accounts by sending five wrong passwords for each employee.
+2. Rate limiting is IP-only, so distributed requests evade the limit.
+3. Login failures return different errors for nonexistent accounts vs. wrong passwords.
+4. Some passwords are stored using standalone SHA-256.
+5. Login successes after failure sequences do not trigger risk review.
+6. Password resets only require an SMS OTP to the current phone number.
 
-### Thiết kế lại
+### Redesign
 
-1. Áp dụng rate limit đa chiều theo account, source, device, tenant và global service.
-2. Dùng progressive delay/adaptive challenge; không để nguồn ngoài khóa account vô thời hạn.
-3. Chuẩn hóa phản hồi login để giảm account enumeration.
-4. Chuyển password storage sang Argon2id hoặc password hashing function phù hợp, salt riêng từng password và pepper nếu có khả năng quản lý an toàn.
-5. Rehash sau login thành công hoặc yêu cầu reset với hash yếu theo risk.
-6. Bật breached-password screening khi tạo/đổi password và khuyến khích password manager.
-7. Yêu cầu MFA; ưu tiên passkey/security key cho account đặc quyền và hành động nhạy cảm.
-8. Detection liên kết failure, success, device, recovery và session events.
-9. Khi login success đáng ngờ, đánh giá risk, step-up hoặc chặn session; revoke nếu có bằng chứng compromise.
-10. Bảo vệ reset/recovery bằng token entropy cao, expiry, single-use và re-verification.
+1. Apply multi-dimensional rate limiting per account, source, device, tenant, and global service.
+2. Use progressive delay/adaptive challenges; do not let external sources lock accounts indefinitely.
+3. Normalize login responses to reduce account enumeration.
+4. Migrate password storage to Argon2id or an appropriate password hashing function, with unique per-password salts and a pepper if safely manageable.
+5. Rehash after successful login or require resets for weak hashes based on risk.
+6. Enable breached-password screening on password creation/change and encourage password managers.
+7. Require MFA; prefer passkeys/security keys for privileged accounts and sensitive actions.
+8. Correlate failures, successes, devices, recovery, and session events in detection.
+9. On suspicious login successes, assess risk, step-up, or block the session; revoke if evidence of compromise exists.
+10. Protect reset/recovery with high-entropy tokens, expiry, single-use, and re-verification.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Một nguồn không thể dễ dàng khóa hàng loạt account;
-- Tấn công phân tán vẫn được phát hiện qua nhiều chiều;
-- Password hash bị lộ khó crack hơn đáng kể;
-- Login success bất thường được điều tra trước khi cấp quyền nhạy cảm;
-- Recovery không trở thành đường vòng bỏ qua MFA;
-- Audit đủ để dựng lại chuỗi tấn công.
+- A single source cannot easily lock out large numbers of accounts;
+- Distributed attacks are still detected across multiple dimensions;
+- Exposed password hashes are significantly harder to crack;
+- Unusual login successes are investigated before sensitive privileges are granted;
+- Recovery does not become a bypass around MFA;
+- Audit data is sufficient to reconstruct the attack chain.
 
-## 19. Bộ kiểm thử chấp nhận
+## 19. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| **Một account bị thử liên tục** | Gửi nhiều password sai cho cùng account | Throttling/progressive delay được áp dụng |
-| **Một IP nhắm nhiều account** | Mô phỏng spraying từ một source | Detection theo source và subject |
-| **Một account từ nhiều source** | Mô phỏng distributed guessing | Detection theo subject và network diversity |
-| **Account lockout DoS** | Gửi failure vào account nạn nhân | Không bị khóa vô thời hạn chỉ bởi nguồn ngoài |
-| **Account enumeration** | So sánh response cho username tồn tại/không tồn tại | Không lộ trạng thái qua message/status dễ thấy |
-| **Rate limit bypass** | Chia request qua nhiều instance/source | Giới hạn đa chiều vẫn có hiệu lực |
-| **Global service flood** | Tăng request đồng thời trên nhiều account | Capacity được bảo vệ; dịch vụ vẫn phục vụ request hợp lệ |
-| **MFA absent** | Password đúng nhưng account yêu cầu MFA | Không tạo session trước khi MFA đạt |
-| **MFA fatigue** | Gửi nhiều challenge lặp lại | Rate limit, alert và user context |
-| **Passkey path** | Đăng nhập bằng passkey hợp lệ | Không yêu cầu password nếu policy passwordless |
-| **Weak fallback** | Thử recovery bằng email/SMS đơn lẻ cho account high-risk | Không bypass assurance policy |
-| **Reset token guessing** | Thử token/OTP sai nhiều lần | Rate limit, expiry và block theo transaction |
-| **Reset token replay** | Dùng lại token đã tiêu thụ | Từ chối |
-| **Password hash algorithm** | Kiểm tra hash mới được lưu | Dùng thuật toán password hashing được phê duyệt và parameters đúng |
-| **Unique salt** | Tạo cùng password cho hai account | Hash khác nhau do salt riêng |
-| **Pepper isolation** | Kiểm tra quyền đọc DB và secret store | DB reader không tự lấy được pepper |
-| **Hash migration** | Login thành công với hash legacy | Rehash theo policy hoặc yêu cầu reset |
-| **Password length** | Dùng passphrase dài hợp lệ | Không bị cắt ngắn âm thầm |
-| **Unicode normalization** | Đăng ký và xác minh password Unicode | Quy tắc xử lý nhất quán |
-| **Password logging** | Kiểm tra application/APM/audit logs | Không có password hoặc candidate thô |
-| **Timing enumeration** | So sánh các nhánh account tồn tại/không tồn tại | Không có timing side channel rõ rệt |
-| **Success after failures** | Tạo login success sau pattern bất thường | Risk alert và session review |
-| **Session fixation** | Giữ session ID trước login | Session ID được regenerate |
-| **Revoked session** | Dùng session sau khi incident response revoke | Bị từ chối theo SLA |
-| **Offline breach drill** | Mô phỏng lộ password hash trong môi trường kiểm thử | Kích hoạt quy trình database incident và credential reset |
+| **Repeated attempts on one account** | Send multiple wrong passwords to the same account | Throttling/progressive delay is applied |
+| **One IP targeting many accounts** | Simulate spraying from one source | Detection by source and subject |
+| **One account from many sources** | Simulate distributed guessing | Detection by subject and network diversity |
+| **Account lockout DoS** | Send failures against a victim account | Not locked indefinitely solely by external sources |
+| **Account enumeration** | Compare responses for existing/nonexistent usernames | Status not leaked through obvious messages/statuses |
+| **Rate limit bypass** | Split requests across multiple instances/sources | Multi-dimensional limits still hold |
+| **Global service flood** | Increase concurrent requests across many accounts | Capacity is protected; service still serves valid requests |
+| **MFA absent** | Correct password on an account requiring MFA | No session created before MFA passes |
+| **MFA fatigue** | Send repeated challenges | Rate limit, alert, and user context |
+| **Passkey path** | Sign in with a valid passkey | No password required under passwordless policy |
+| **Weak fallback** | Try single-factor email/SMS recovery on high-risk account | Does not bypass assurance policy |
+| **Reset token guessing** | Submit wrong token/OTP multiple times | Rate limit, expiry, and per-transaction block |
+| **Reset token replay** | Reuse an already-consumed token | Rejected |
+| **Password hash algorithm** | Inspect newly stored hashes | Uses approved password hashing algorithm and proper parameters |
+| **Unique salt** | Create the same password for two accounts | Different hashes due to unique salts |
+| **Pepper isolation** | Check DB and secret store read permissions | DB reader cannot retrieve the pepper on its own |
+| **Hash migration** | Successfully log in with a legacy hash | Rehashed per policy or reset required |
+| **Password length** | Use a valid long passphrase | Not silently truncated |
+| **Unicode normalization** | Register and verify Unicode passwords | Consistent processing rules |
+| **Password logging** | Inspect application/APM/audit logs | No raw passwords or candidates |
+| **Timing enumeration** | Compare existing/nonexistent account branches | No pronounced timing side channel |
+| **Success after failures** | Trigger a login success after an unusual pattern | Risk alert and session review |
+| **Session fixation** | Keep a session ID prior to login | Session ID is regenerated |
+| **Revoked session** | Use a session after incident response revocation | Rejected within SLA |
+| **Offline breach drill** | Simulate password hash exposure in a test environment | Triggers database incident and credential reset workflow |
 
-Kiểm thử cần bao gồm login endpoint, MFA, recovery, password storage, session service và audit pipeline. Chỉ chứng minh rate limit hoạt động ở một IP không đủ để kết luận chống brute force hiệu quả.
+Testing must cover login endpoints, MFA, recovery, password storage, session services, and the audit pipeline. Proving rate limiting works on a single IP is not enough to conclude brute force defense is effective.
 
-## 20. Audit và chỉ số vận hành
+## 20. Audit and operational metrics
 
-Login audit cần ghi sự kiện có cấu trúc để phát hiện brute force và điều tra mà không làm lộ password.
+Login audits must record structured events to detect brute force and investigate without exposing passwords.
 
-| Event | Trường gợi ý |
+| Event | Suggested fields |
 | --- | --- |
 | auth.login.started | Interaction ID, subject reference, client, source context |
 | auth.login.failed | Reason code, subject reference, source/device reference |
@@ -545,58 +545,58 @@ Login audit cần ghi sự kiện có cấu trúc để phát hiện brute force
 | auth.password.changed/reset | Subject, actor, recovery transaction, result |
 | auth.account.throttled/locked | Policy, duration, trigger reference |
 | auth.session.revoked | Session reference, reason, actor |
-| auth.password_hash.migrated | Algorithm/version/parameter profile, không có hash hoặc password |
+| auth.password_hash.migrated | Algorithm/version/parameter profile, no hash or password |
 
-Không ghi password, password hash, OTP, TOTP seed, recovery code, authorization header, bearer token, session cookie hoặc private key. IP/device context cần được thu thập theo mục đích, phân quyền và retention.
+Do not log passwords, password hashes, OTPs, TOTP seeds, recovery codes, authorization headers, bearer tokens, session cookies, or private keys. IP/device context must be collected according to purpose, access control, and retention policies.
 
-### Chỉ số cần theo dõi
+### Metrics to track
 
-- Login failure rate theo account, tenant, client, source và method;
-- Số subject bị nhắm tới trên mỗi source/network;
-- Số source/network nhắm vào mỗi subject;
-- Rate-limit và progressive-delay activation;
-- Lockout/throttle rate và thời gian người dùng hợp lệ bị ảnh hưởng;
-- MFA challenge failure và approval rate;
-- Login success sau chuỗi failure;
-- New-device login sau pattern đoán;
-- Password reset/recovery sau login bất thường;
+- Login failure rate by account, tenant, client, source, and method;
+- Number of targeted subjects per source/network;
+- Number of sources/networks targeting each subject;
+- Rate-limit and progressive-delay activations;
+- Lockout/throttle rate and duration impacting legitimate users;
+- MFA challenge failure and approval rates;
+- Login successes after failure sequences;
+- New-device logins following guessing patterns;
+- Password resets/recoveries following unusual logins;
 - Password hash algorithm/parameter coverage;
 - Session revocation propagation latency;
-- Audit event delivery lag và dropped event count.
+- Audit event delivery lag and dropped event count.
 
-Ngưỡng cảnh báo phải được hiệu chỉnh theo baseline. NAT, VPN, nhà mạng di động, proxy và giờ cao điểm có thể tạo false positive. Không dùng một metric đơn lẻ để tự động khóa account hàng loạt.
+Alert thresholds must be tuned to baselines. NAT, VPNs, mobile carriers, proxies, and peak hours can produce false positives. Do not use a single metric alone to automatically lock accounts in bulk.
 
-## 21. Checklist triển khai chống brute force
+## 21. Brute force defense implementation checklist
 
-- **Threat model:** Đã phân biệt online guessing, offline cracking, spraying và credential stuffing?
-- **Password policy:** Cho phép password/passphrase dài, duy nhất và chặn password phổ biến/đã lộ?
-- **Password storage:** Dùng password hashing chuyên dụng, salt riêng và parameters được benchmark?
-- **Pepper:** Nếu có, secret được tách khỏi database và có rotation/recovery?
-- **Rate limiting:** Có giới hạn theo account, source, device, tenant và global?
-- **Lockout:** Tránh để attacker dễ khóa account nạn nhân; có progressive delay và unlock an toàn?
-- **Enumeration:** Message, status, redirect và timing không làm lộ account?
-- **MFA/passkey:** Account nhạy cảm có phương thức phishing-resistant phù hợp?
-- **CAPTCHA:** Chỉ dùng như lớp bổ sung theo risk, có accessibility fallback?
-- **Recovery/reset:** Token entropy cao, expiry, single-use, rate limit và re-verification?
-- **Session:** Không tạo session trước khi hoàn tất credential/MFA; regenerate ID sau login?
-- **Detection:** Có pattern cho brute force, spraying, distributed guessing và success sau failure?
-- **Incident response:** Có quy trình khi login abuse hoặc password database bị lộ?
-- **Audit:** Không ghi password/hash/OTP/token/cookie; có reason code và correlation?
-- **Testing:** Đã thử distributed attempts, lockout DoS, hash migration, replay và recovery bypass?
+- **Threat model:** Have online guessing, offline cracking, spraying, and credential stuffing been distinguished?
+- **Password policy:** Are long, unique passwords/passphrases allowed and common/breached passwords blocked?
+- **Password storage:** Are dedicated password hashing, unique salts, and benchmarked parameters used?
+- **Pepper:** If present, is the secret separated from the database with rotation/recovery?
+- **Rate limiting:** Are limits enforced per account, source, device, tenant, and globally?
+- **Lockout:** Is it prevented for attackers to easily lock victim accounts; are progressive delay and secure unlock in place?
+- **Enumeration:** Do messages, statuses, redirects, and timing avoid leaking accounts?
+- **MFA/passkey:** Do sensitive accounts use appropriate phishing-resistant methods?
+- **CAPTCHA:** Used only as a risk-based supplementary layer with accessibility fallbacks?
+- **Recovery/reset:** High-entropy tokens, expiry, single-use, rate limiting, and re-verification?
+- **Session:** Is no session created before credential/MFA completion; is ID regenerated after login?
+- **Detection:** Are there patterns for brute force, spraying, distributed guessing, and success after failures?
+- **Incident response:** Are procedures ready for login abuse or password database exposure?
+- **Audit:** No passwords/hashes/OTPs/tokens/cookies logged; reason codes and correlation present?
+- **Testing:** Have distributed attempts, lockout DoS, hash migration, replay, and recovery bypass been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Brute force khác credential stuffing và password spraying như thế nào?
-2. Vì sao rate limit online không giúp khi attacker đã lấy password hash?
-3. Salt giải quyết vấn đề gì và vì sao salt không cần bí mật?
-4. Pepper khác salt ở điểm nào và cần bảo vệ ra sao?
-5. Vì sao SHA-256 đơn lẻ không phù hợp để lưu password?
-6. Account lockout có thể bị dùng để gây denial of service như thế nào?
-7. Vì sao cần rate limit theo account, source, device và global?
-8. MFA/passkey giảm tác động của password guessing ra sao?
-9. Những event nào giúp phát hiện một login success sau nhiều failure?
-10. Khi password database bị lộ, vì sao chỉ đổi salt không đủ?
+1. How does brute force differ from credential stuffing and password spraying?
+2. Why don't online rate limits help once an attacker has obtained password hashes?
+3. What problem does a salt solve and why doesn't a salt need to be secret?
+4. How does a pepper differ from a salt and how must it be protected?
+5. Why is standalone SHA-256 unsuitable for storing passwords?
+6. How can account lockout be abused to cause denial of service?
+7. Why is rate limiting needed per account, source, device, and globally?
+8. How do MFA/passkeys reduce the impact of password guessing?
+9. Which events help detect a login success after multiple failures?
+10. When a password database is exposed, why is changing salts alone not enough?
 
-## Kết luận
+## Conclusion
 
-**Brute force là nỗ lực đoán credential bằng nhiều lần thử, và cần được phòng thủ ở cả lớp đăng nhập trực tuyến lẫn kho password hash.** Online guessing cần rate limiting đa chiều, progressive delay, account protection, MFA/passkey và detection có ngữ cảnh; offline cracking cần password hashing chuyên dụng như Argon2id hoặc lựa chọn phù hợp, salt riêng, pepper được bảo vệ và quy trình xử lý khi database bị lộ. Password spraying, credential stuffing và brute force có pattern khác nhau nên cần detection riêng, nhưng đều có thể dẫn tới account takeover. Recovery, reset password và session cũng phải được bảo vệ tương xứng với login chính. Hiệu quả phòng thủ chỉ được xác nhận khi hệ thống vừa hạn chế được thử đoán, vừa tránh khóa nhầm người dùng, phát hiện được tấn công phân tán và thu hồi được quyền truy cập khi credential đã bị compromise.
+**Brute force is the effort to guess credentials through repeated attempts, and it must be defended against at both the online login layer and the password hash store.** Online guessing requires multi-dimensional rate limiting, progressive delay, account protection, MFA/passkeys, and contextual detection; offline cracking requires dedicated password hashing such as Argon2id or an appropriate alternative, unique salts, protected peppers, and incident procedures for database exposure. Password spraying, credential stuffing, and brute force have distinct patterns requiring tailored detection, yet all can lead to account takeover. Recovery, password resets, and sessions must also be protected on par with primary login. Defense effectiveness is only verified when the system curbs guessing, avoids locking out legitimate users, detects distributed attacks, and revokes access when credentials have been compromised.

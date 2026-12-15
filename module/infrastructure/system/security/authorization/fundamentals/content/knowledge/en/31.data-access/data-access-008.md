@@ -1,99 +1,99 @@
-# Search result authorization: Phân quyền trên kết quả tìm kiếm
+# Search result authorization: enforcing permissions on search results
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and objectives
 
-Trong ứng dụng nhiều người dùng, ô tìm kiếm có thể truy vấn chung một kho dữ liệu nhưng mỗi người chỉ được thấy một tập tài nguyên nhất định. **Search result authorization** là việc bảo đảm mọi thông tin được tạo ra từ truy vấn tìm kiếm tuân thủ quyền của chủ thể tại thời điểm xử lý yêu cầu. Điều đó bao gồm danh sách kết quả, tiêu đề, đoạn trích, số lượng, bộ lọc, gợi ý và đường dẫn đến tài nguyên.
+In a multi-user application, a search box may query a shared data store, yet each person may see only a specific subset of resources. **Search result authorization** ensures that every piece of information produced by a search query obeys the subject's permissions at request time. This includes the result list, titles, snippets, counts, filters, suggestions, and links to resources.
 
-Ví dụ, hệ thống quản lý tài liệu có hai tenant `Acme` và `Beta`. Trong `Acme`, tài liệu có thể chỉ dành cho chủ sở hữu, được chia sẻ cho một người cụ thể hoặc hiển thị cho thành viên của tenant. Khi nhân viên `An` tìm từ khóa `kế hoạch giá`, hệ thống phải trả về đúng những tài liệu mà `An` có quyền đọc, dù công cụ tìm kiếm đã lập chỉ mục cả tài liệu của `Beta` và tài liệu riêng tư của đồng nghiệp.
+For example, a document management system has two tenants, `Acme` and `Beta`. Within `Acme`, a document may be owner-only, shared with a specific user, or visible to tenant members. When employee `An` searches for `pricing plan`, the system must return only the documents `An` is allowed to read, even though the search engine has indexed `Beta`'s documents and colleagues' private documents.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt xác thực (`authentication`), quyền thực hiện thao tác tìm kiếm và quyền đọc **từng kết quả** (`authorization`).
-- Biểu diễn quyết định cấp quyền bằng **chủ thể – hành động – tài nguyên – ngữ cảnh**; phối hợp vai trò (RBAC), thuộc tính (ABAC), quyền cấp đối tượng (ACL) và ranh giới tenant.
-- Đặt bộ lọc quyền tại phía server, hạn chế rò rỉ dữ liệu từ kết quả phụ và hiểu khi nào cần kiểm tra quyền lần cuối.
-- Xử lý dữ liệu trong search index, cache, phân trang, thu hồi quyền và kiểm thử truy cập trái phép.
+- Distinguish authentication, permission to run a search operation, and permission to read **each individual result** (authorization).
+- Express authorization decisions using **subject – action – resource – context**; combine roles (RBAC), attributes (ABAC), object-level permissions (ACL), and tenant boundaries.
+- Place permission filters on the server, curb leaks from secondary outputs, and know when a final permission check is needed.
+- Handle data in search indexes, caches, pagination, permission revocation, and unauthorized-access testing.
 
-## 2. Vì sao tìm kiếm cần phân quyền riêng?
+## 2. Why does search need dedicated authorization?
 
-Luồng truy cập trực tiếp thường là `GET /documents/{id}`: server lấy tài liệu rồi kiểm tra quyền `read` trước khi trả dữ liệu. Tìm kiếm phức tạp hơn vì server chưa biết trước kết quả nào sẽ khớp truy vấn; search engine có thể xếp hạng hoặc tính thống kê dựa trên hàng nghìn tài liệu.
+A direct access flow is typically `GET /documents/{id}`: the server fetches the document and checks `read` permission before returning data. Search is more complex because the server does not know upfront which results will match the query; the search engine may rank or compute statistics across thousands of documents.
 
-Hai câu hỏi độc lập phải được trả lời:
+Two independent questions must be answered:
 
-1. **Chủ thể có được dùng chức năng tìm kiếm trong phạm vi này không?** Ví dụ, tài khoản đã xác thực, đang là thành viên của tenant và được phép tìm tài liệu.
-2. **Từng tài liệu khớp truy vấn có được tiết lộ cho chủ thể không?** Ví dụ, tài liệu riêng của người khác vẫn phải bị ẩn dù người dùng được mở trang tìm kiếm.
+1. **May the subject use search within this scope?** For example, the account is authenticated, an active member of the tenant, and allowed to search documents.
+2. **May each matching document be disclosed to the subject?** For example, someone else's private document must remain hidden even when the user can open the search page.
 
-Việc UI ẩn nút tìm kiếm hoặc đã kiểm tra quyền trong trang xem chi tiết **không bảo vệ** endpoint trả về danh sách kết quả. Một tài liệu bị cấm đọc vẫn có thể lộ tên, trích đoạn hoặc sự tồn tại của nó ngay trong API tìm kiếm.
+Hiding the search button in the UI or checking permissions on the detail page **does not protect** the endpoint returning the search list. A restricted document can still leak its title, excerpt, or mere existence right inside the search API.
 
-### Định nghĩa quyết định quyền
+### Defining the authorization decision
 
-Quyết định cho một kết quả có thể biểu diễn bằng:
+A decision for a single result can be expressed as:
 
 ```text
 allow = authorize(subject, action, resource, context)
 
 subject  = user_id, tenant_membership, role, group, clearance
-action   = search hoặc read/search_preview
+action   = search or read/search_preview
 resource = document_id, tenant_id, owner_id, ACL, classification
-context  = tenant đang hoạt động, trạng thái tài khoản, thời điểm, policy version
+context  = active tenant, account status, timestamp, policy version
 ```
 
-Kết quả tìm kiếm chỉ có thể hiển thị khi chính sách cho phép tiết lộ các trường được trả về. Nếu `read` cho phép xem nội dung nhưng `search_preview` bị giới hạn, server phải áp dụng đúng loại quyền theo chính sách sản phẩm. Mặc định an toàn là chỉ trả trường dữ liệu mà quyền `read` cho phép; quyền xem kết quả không tự động cấp quyền tải tệp hoặc sửa/xóa tài liệu.
+A search hit may be displayed only when policy permits disclosing the returned fields. If `read` permits viewing content while `search_preview` is restricted, the server must enforce the exact permission required by product policy. A safe default is returning only fields allowed by `read`; permission to view search results does not automatically grant permission to download files or edit/delete documents.
 
-## 3. Các đường rò rỉ thường gặp
+## 3. Common leak surfaces
 
-| Bề mặt | Ví dụ rò rỉ | Cách bảo vệ |
+| Surface | Example leak | Defense |
 | --- | --- | --- |
-| Danh sách `hits` | Tiêu đề một hợp đồng riêng tư xuất hiện trong kết quả | Lọc quyền trước khi trả bất kỳ trường nào |
-| Snippet, highlight | Đoạn trích chứa mức lương, khóa API hoặc tên khách hàng | Chỉ tạo/trả trích đoạn của kết quả được phép; kiểm soát quyền từng trường |
-| `total`, `hasNext` | Người dùng biết có 12 hồ sơ kỷ luật dù không đọc được | Tính trên tập tài liệu đã được cấp quyền |
-| Facet và biểu đồ | Bộ lọc `Pháp lý (7)` tiết lộ loại hồ sơ bị ẩn | Tính facet/aggregation trong cùng phạm vi quyền |
-| Autocomplete, suggest, spellcheck | Gợi ý tên dự án bí mật từ chỉ mục toàn cục | Phân quyền cả nguồn sinh gợi ý; không dùng từ vựng bí mật toàn cục |
-| Sort, ranking, phân trang | Tài liệu bị ẩn làm thay đổi thứ hạng, số trang hoặc `nextCursor` | Chấm điểm, sắp xếp và phân trang trên tập hợp đã được lọc quyền |
-| Cache và search index | Một kết quả được cache từ người quản trị hiện ra cho người xem | Cô lập cache theo phạm vi quyền; kiểm tra quyền trước khi trả |
-| Log, telemetry, lỗi | Log ghi lại query nhạy cảm; lỗi chứa ID/tên tài liệu cấm | Tối thiểu hóa dữ liệu nhạy cảm; cấu trúc log và lỗi an toàn |
-| Export, API liên quan | CSV hoặc API `suggest` trả thêm tài liệu so với màn hình | Tái sử dụng cùng chính sách ở mọi đường truy xuất |
+| `hits` list | Title of a private contract appears in results | Filter permissions before returning any field |
+| Snippets, highlights | Excerpt exposes salary, API key, or customer name | Generate/return excerpts only for permitted results; enforce per-field permissions |
+| `total`, `hasNext` | User learns there are 12 disciplinary files despite not reading them | Compute over the authorized document set |
+| Facets and charts | Filter `Legal (7)` reveals hidden record categories | Compute facets/aggregations within the same permission scope |
+| Autocomplete, suggest, spellcheck | Suggests secret project names from global index | Authorize suggestion sources too; never use a global secret dictionary |
+| Sorting, ranking, pagination | Hidden documents alter ranking, page counts, or `nextCursor` | Score, sort, and paginate over the permission-filtered set |
+| Caches and search indexes | Results cached from an admin appear to a viewer | Isolate caches by permission scope; check permissions before returning |
+| Logs, telemetry, errors | Logs capture sensitive queries; errors include forbidden doc IDs/titles | Minimize sensitive data; safe log and error formatting |
+| Exports, related APIs | CSV or `suggest` API returns more documents than the UI screen | Reuse the same policy across all retrieval paths |
 
-**Nguyên tắc:** kết quả rỗng, số đếm bằng không, facet trống và thông báo lỗi phải được quyết định theo tập tài liệu người dùng có quyền biết. Không lộ `403` riêng cho từng kết quả bị ẩn trong một truy vấn tìm kiếm; một tài liệu không được phép thông thường đơn giản là không xuất hiện.
+**Principle:** empty results, zero counts, empty facets, and error messages must be determined strictly from the set of documents the user is permitted to know about. Do not expose per-hit `403` errors for hidden documents in a search response; unauthorized documents should simply not appear.
 
-## 4. Kiến trúc thực thi tại server
+## 4. Server-side enforcement architecture
 
 ```mermaid
 flowchart TD
-    A[Client gửi query] --> B[API xác thực subject và tenant]
-    B --> C{Có quyền search?}
-    C -- Không --> D[401 hoặc 403]
-    C -- Có --> E[Policy engine tạo phạm vi được phép]
-    E --> F[Search index tìm trong phạm vi quyền]
-    F --> G[Kiểm tra quyền kết quả và trường nhạy cảm]
-    G --> H[Hits, facets, total, cursor an toàn]
+    A[Client sends query] --> B[API authenticates subject and tenant]
+    B --> C{Allowed to search?}
+    C -- No --> D[401 or 403]
+    C -- Yes --> E[Policy engine builds permitted scope]
+    E --> F[Search index searches within permitted scope]
+    F --> G[Check result and sensitive-field permissions]
+    G --> H[Safe hits, facets, total, cursor]
     H --> I[Response]
 ```
 
-Các thành phần thường gặp:
+Typical components:
 
-- **PEP (Policy Enforcement Point):** endpoint tìm kiếm hoặc tầng truy xuất thực sự chặn dữ liệu. PEP phải hoạt động ở server, kể cả khi client gọi API trực tiếp.
-- **PDP (Policy Decision Point):** mã nghiệp vụ hoặc dịch vụ chính sách ra quyết định dựa trên danh tính, role, group, ACL, thuộc tính tài nguyên và ngữ cảnh.
-- **PIP (Policy Information Point):** nơi cung cấp dữ kiện đáng tin cậy như membership, phân loại dữ liệu và quyền chia sẻ.
-- **Search backend:** PostgreSQL full-text search, Elasticsearch/OpenSearch, Solr, dịch vụ vector search...; công cụ này chỉ thi hành đúng phạm vi quyền nếu ứng dụng cấu hình và kiểm soát nó.
+- **PEP (Policy Enforcement Point):** the search endpoint or retrieval layer that actually gates data. The PEP must run on the server, even when clients call the API directly.
+- **PDP (Policy Decision Point):** business code or policy service making decisions from identity, roles, groups, ACLs, resource attributes, and context.
+- **PIP (Policy Information Point):** source of trusted facts such as membership, data classification, and sharing grants.
+- **Search backend:** PostgreSQL full-text search, Elasticsearch/OpenSearch, Solr, vector search services, etc.; this engine enforces scope only when the application configures and controls it.
 
-Hai lớp bảo vệ có vai trò khác nhau:
+Two defense layers play distinct roles:
 
-1. **Lọc trước truy vấn (security trimming / pre-filter):** đưa ràng buộc tenant, trạng thái tài liệu, ACL và điều kiện ABAC vào truy vấn để công cụ chỉ tìm, tính điểm và thống kê trên tập hợp được phép. Đây là cách ưu tiên để giữ đúng `total`, facet và phân trang, đồng thời tránh đọc quá nhiều tài liệu không liên quan.
-2. **Kiểm tra lại trước phản hồi (post-check):** đối chiếu các ứng viên với nguồn quyền hiện hành hoặc PDP, đặc biệt khi ACL trong index có thể chậm cập nhật. Kết quả không còn quyền phải bị bỏ. Chỉ hậu kiểm `top N` sau khi search engine đã tính tổng, facet hoặc cursor trên dữ liệu toàn cục **không đủ** để bảo vệ các trường đó hay bảo đảm đủ số kết quả trong một trang.
+1. **Pre-query filtering (security trimming / pre-filter):** push tenant, document state, ACL, and ABAC conditions into the query so the engine only searches, scores, and aggregates over the permitted set. This is preferred to keep `total`, facets, and pagination accurate while avoiding scanning irrelevant documents.
+2. **Pre-response verification (post-check):** verify candidates against live authorization data or the PDP, especially when index ACL updates may lag. Results no longer permitted must be dropped. Post-checking only `top N` after the search engine already computed totals, facets, or cursors globally **is insufficient** to protect those fields or ensure full pages.
 
-Nếu search backend không thể biểu diễn đầy đủ policy (ví dụ điều kiện phụ thuộc quan hệ nhóm lồng nhau hoặc thuộc tính động), hãy dùng một phạm vi truy vấn bảo thủ, chỉ trả tài liệu đủ điều kiện; thực hiện thêm hậu kiểm và thiết kế cách tính lại thống kê/phân trang chính xác. Khi không thể bảo đảm số đếm hoặc facet an toàn, nên lược bỏ chúng thay vì trả số liệu tính từ toàn bộ kho dữ liệu.
+If the search backend cannot express the full policy (such as nested group relations or dynamic attributes), use a conservative query scope returning eligible candidates, run post-checks, and recalculate statistics/pagination accurately. When safe counts or facets cannot be guaranteed, omit them rather than returning global figures.
 
-## 5. Mô hình quyền: RBAC + ABAC + ACL + tenant
+## 5. Permission model: RBAC + ABAC + ACL + tenant
 
-Giả sử ứng dụng lưu các thuộc tính sau:
+Suppose the application stores these attributes:
 
-| Thực thể | Trường liên quan |
+| Entity | Relevant fields |
 | --- | --- |
 | `Document` | `id`, `tenant_id`, `owner_id`, `visibility`, `required_clearance`, `deleted_at`, `title`, `body` |
 | `TenantMembership` | `tenant_id`, `user_id`, `status`, `role`, `clearance` |
 | `DocumentGrant` | `tenant_id`, `document_id`, `grantee_user_id`, `permission`, `revoked_at` |
 
-Chính sách ví dụ để được đọc tài liệu `d`:
+Sample policy to read document `d`:
 
 ```text
 canRead(u, d, tenant) =
@@ -110,24 +110,24 @@ canRead(u, d, tenant) =
     )
 ```
 
-Trong ví dụ này, `visibility = TENANT` chỉ cho phép những thành viên hợp lệ của **cùng tenant** đã qua điều kiện vai trò và mức truy cập; tuyệt đối không có nghĩa là công khai trên toàn hệ thống. `DocumentGrant` chỉ bổ sung quyền đọc trong cùng tenant; nó không vô hiệu hóa điều kiện clearance. `roleAllows` là RBAC, `required_clearance` và trạng thái thành viên là ABAC, `DocumentGrant` là ACL cấp đối tượng.
+In this example, `visibility = TENANT` only permits valid members of **the same tenant** who pass role and clearance checks; it never means system-wide public. `DocumentGrant` only adds read permission within the same tenant; it does not override clearance requirements. `roleAllows` is RBAC, `required_clearance` and membership status are ABAC, and `DocumentGrant` is an object-level ACL.
 
-Sản phẩm khác có thể có quyền `deny` tường minh, nhóm dự án, thời hạn chia sẻ, quyền cấp theo hàng/cột hoặc trường nhạy cảm. Hãy định nghĩa thứ tự ưu tiên (ví dụ `deny` thắng `allow`), kế thừa quyền và ngoại lệ quản trị trong **một chính sách thống nhất**. Không tự suy ra rằng role `admin` được phép vượt tenant hoặc bỏ qua phân loại dữ liệu; nếu có quy trình đặc quyền, quy trình đó cần policy, kiểm toán và phạm vi riêng.
+Other products may include explicit `deny` rules, project groups, share expirations, row/column permissions, or sensitive fields. Define precedence (e.g., `deny` overrides `allow`), inheritance, and administrative exceptions in **one unified policy**. Never assume an `admin` role may cross tenants or bypass data classification; any privileged workflow needs its own policy, audit, and scope.
 
-### Các quyết định minh họa
+### Illustrative decisions
 
-| Chủ thể và tài liệu | Kết quả | Lý do |
+| Subject and document | Outcome | Reason |
 | --- | --- | --- |
-| An là thành viên Acme, có clearance 2, tài liệu Acme `TENANT` yêu cầu 1 | Cho phép | Đúng tenant, role hợp lệ, đủ clearance |
-| An thuộc Acme, tài liệu riêng của Bình trong Acme, không có grant | Từ chối | Không sở hữu, không chia sẻ, không hiển thị toàn tenant |
-| Bình chia sẻ tài liệu riêng cho An bằng grant `read`, tài liệu yêu cầu clearance 2 | Cho phép | Grant hợp lệ và các điều kiện chung đều đạt |
-| An có grant nhưng tài liệu yêu cầu clearance 3 | Từ chối | Không đạt điều kiện ABAC |
-| An gửi ID tài liệu của Beta hoặc tự thay `tenant_id` trong request | Từ chối | Khác tenant; input client không quyết định phạm vi quyền |
-| An bị vô hiệu hóa tư cách thành viên Acme | Từ chối | Không còn membership hợp lệ |
+| An is an Acme member, clearance 2; Acme `TENANT` doc requires 1 | Allow | Right tenant, valid role, sufficient clearance |
+| An belongs to Acme; Bình's private doc in Acme, no grant | Deny | Not owner, not shared, not tenant-visible |
+| Bình shares private doc with An via `read` grant; doc requires clearance 2 | Allow | Valid grant and common conditions hold |
+| An has a grant, yet doc requires clearance 3 | Deny | Fails ABAC condition |
+| An sends a Beta doc ID or tampers with `tenant_id` in request | Deny | Wrong tenant; client input does not set scope |
+| An's Acme membership is deactivated | Deny | No longer has active membership |
 
-## 6. Ví dụ truy vấn PostgreSQL: lọc quyền trước khi xếp hạng
+## 6. PostgreSQL query example: permission filtering before ranking
 
-Giả sử ứng dụng lưu `search_vector` trên bảng `documents` để thực hiện full-text search; trường được lập chỉ mục chỉ nên chứa nội dung mà backend được phép xử lý và được bảo vệ như nội dung gốc. API đã xác thực `actor_id`, đã xác minh membership của tenant đang hoạt động và giới hạn số kết quả ở server. Các tham số SQL đều được truyền bằng prepared statement; `tenant_id`, `role`, `clearance` không lấy từ dữ liệu người dùng tự khai báo.
+Suppose the application stores `search_vector` on `documents` for full-text search; indexed fields should contain only content the backend is authorized to process and must be protected like the original content. The API has authenticated `actor_id`, verified active tenant membership, and capped result limits on the server. All SQL parameters use prepared statements; `tenant_id`, `role`, and `clearance` are never taken from user claims.
 
 ```sql
 WITH eligible AS (
@@ -167,66 +167,66 @@ ORDER BY score DESC, id ASC
 LIMIT :safe_limit;
 ```
 
-**Đọc truy vấn theo thứ tự bảo vệ:** `tenant_id` giới hạn vùng dữ liệu; `tenant_memberships` chứng thực quan hệ thành viên đang hoạt động; vai trò, clearance và quyền cấp đối tượng quyết định tập tài liệu đủ điều kiện. Sau đó từ khóa mới lọc tập đủ điều kiện để hình thành `hits`; `authorized_total` và thứ tự đều dựa trên `hits` đã được phân quyền. Đặt giới hạn cho `:safe_limit` ở server (ví dụ tối đa 50) để tránh truy vấn quá lớn. Cấu hình từ điển `'simple'` chỉ minh họa; ứng dụng tiếng Việt có thể cần tokenizer phù hợp.
+**Reading the query in defense order:** `tenant_id` bounds the data partition; `tenant_memberships` proves active membership; role, clearance, and object grants determine eligible documents. Only then does the keyword filter `eligible` to form `hits`; `authorized_total` and ordering both derive from authorized `hits`. Cap `:safe_limit` on the server (e.g., max 50) to prevent oversized queries. The `'simple'` dictionary is illustrative only; Vietnamese applications may require an appropriate tokenizer.
 
-Để tạo facet theo `category`, hãy nhóm từ cùng logic `hits` đã phân quyền, ví dụ `SELECT category, COUNT(*) FROM hits GROUP BY category`. Không tạo facet từ một truy vấn khác quên phần ACL. Để phân trang, có thể dùng keyset cursor chứa `(score, id)` cùng dấu vết của query, tenant và phiên bản policy; server phải ký hoặc kiểm tra cursor để người dùng không tự đổi phạm vi. Với dữ liệu thay đổi giữa các trang, cần một chiến lược nhất quán như snapshot hoặc chấp nhận kết quả thay đổi nhưng luôn tái kiểm tra quyền.
+To build facets by `category`, group over the same authorized `hits` logic, e.g., `SELECT category, COUNT(*) FROM hits GROUP BY category`. Never compute facets from a separate query that omits ACLs. For pagination, use a keyset cursor holding `(score, id)` bound to query, tenant, and policy version; the server must sign or validate cursors so users cannot alter scope. When data changes between pages, pick a consistency strategy such as snapshots or accept shifting results while always rechecking permissions.
 
-Các hệ thống thực tế thường tách chính sách khỏi câu SQL bằng bộ dựng predicate đã kiểm thử, view hoặc cơ chế row-level security (RLS). Nếu dùng RLS với connection pool, phải thiết lập ngữ cảnh phiên/tác vụ một cách an toàn và dọn khi tái sử dụng kết nối; policy SQL vẫn phải bao phủ quyền trên từng tài liệu. Ví dụ trên chỉ mô tả **policy cho bài học**, không bao gồm toàn bộ DDL, index, quyền nhóm, hoặc quy tắc `deny` của sản phẩm thực.
+Real systems typically separate policy from raw SQL using tested predicate builders, views, or Row-Level Security (RLS). When using RLS with connection pools, set session/transaction context safely and clear it on connection reuse; SQL policies must still cover per-document permissions. This example illustrates a **lesson policy** and omits full DDL, indexes, group permissions, or explicit `deny` rules of a production product.
 
-## 7. Tích hợp search engine, vector search và RAG
+## 7. Integrating search engines, vector search, and RAG
 
-Trong Elasticsearch/OpenSearch hoặc dịch vụ tìm kiếm tương tự, ứng dụng thường đưa bộ lọc `tenant_id` và tập điều kiện cấp quyền vào `filter` của truy vấn. Backend và thông tin đăng nhập chỉ mục là phần server tin cậy; browser không được dùng credentials có khả năng truy vấn toàn bộ index và tự quyết định bộ lọc bảo mật.
+In Elasticsearch/OpenSearch or similar search engines, the application typically embeds `tenant_id` and authorization conditions in the query `filter`. The backend and index credentials are trusted server components; browsers must never hold credentials capable of querying the entire index and choosing security filters themselves.
 
-Một luồng tham khảo:
+A reference flow:
 
 ```text
-1. Server xác thực user và tenant hiện hành.
-2. Server kiểm tra quyền thực hiện action "document.search".
-3. PDP tạo điều kiện truy cập cho "document.read" trong tenant đó.
-4. Search engine áp dụng điều kiện trước khi tính hits/facets.
-5. Server re-check các tài liệu trả về bằng dữ kiện quyền mới nhất.
-6. Server chỉ tạo snippet, link, count, facet, cursor từ phạm vi an toàn.
-7. API chi tiết/tải tệp tiếp tục kiểm tra "document.read" tại lúc truy cập.
+1. Server authenticates user and active tenant.
+2. Server checks permission for action "document.search".
+3. PDP generates access conditions for "document.read" in that tenant.
+4. Search engine applies conditions before computing hits/facets.
+5. Server rechecks returned documents against live permission facts.
+6. Server builds snippets, links, counts, facets, and cursors strictly from safe scope.
+7. Detail/download APIs recheck "document.read" at access time.
 ```
 
-**Tài liệu đã lập chỉ mục vẫn là dữ liệu nhạy cảm.** Dù tìm kiếm lọc đúng, người có quyền quản trị index, log truy vấn, snapshot, bản sao lưu hoặc dashboard vận hành vẫn có thể thấy nội dung không nên thấy. Cần giới hạn quyền service account, bảo vệ kết nối, bật mã hóa phù hợp, quản lý vòng đời chỉ mục và log, đồng thời tránh đưa trường mật vào index nếu không phục vụ tìm kiếm.
+**Indexed documents remain sensitive data.** Even if search filters accurately, anyone with index admin access, query logs, snapshots, backups, or operational dashboards could see unintended content. Restrict service account privileges, secure connections, enable appropriate encryption, manage index/log lifecycles, and avoid indexing secret fields unless needed for search.
 
-Với **vector search / semantic search**, một tài liệu có thể sinh nhiều chunk và embedding. Mỗi chunk phải gắn chính xác `document_id`, `tenant_id`, phiên bản nguồn và thuộc tính quyền cần thiết; truy xuất theo vector cũng phải có bộ lọc quyền trước khi đưa chunk vào prompt của mô hình. Mã hóa thành vector không làm mất tính nhạy cảm của nội dung. Không được lấy top-k toàn hệ thống rồi gửi vào LLM và hy vọng mô hình tự từ chối tiết lộ: lúc đó dữ liệu đã đi vào ngữ cảnh xử lý.
+For **vector search / semantic search**, one document can yield many chunks and embeddings. Every chunk must carry accurate `document_id`, `tenant_id`, source version, and required permission attributes; vector retrieval must filter permissions before feeding chunks into a model prompt. Encoding text into vectors does not remove sensitivity. Never fetch global top-k, pass them to an LLM, and hope the model refuses to leak them: by then the data has entered the processing context.
 
-Đối với **RAG**, hãy phân biệt ba thời điểm: tài liệu được đưa vào kho, chunk được truy xuất và đoạn chứng cứ được hiển thị/dùng để tổng hợp câu trả lời. Quyền tại lúc ingest có thể đã hết hiệu lực; cần lọc hoặc đối chiếu quyền tại lúc truy xuất, loại các chunk không còn hợp lệ trước khi đưa vào model, và chỉ đưa citation/link mà chủ thể có quyền truy cập. Trích dẫn, tiêu đề nguồn, các đoạn tóm tắt và nội dung sinh từ tài liệu bị cấm đều có thể là đường rò rỉ. Nếu kiểm tra lại không thành công, bỏ dữ liệu khỏi ngữ cảnh và tạo lại câu trả lời từ tài liệu hợp lệ.
+For **RAG**, distinguish three moments: when documents are ingested into the store, when chunks are retrieved, and when evidence passages are shown or synthesized into an answer. Permissions valid at ingestion may have expired; filter or reconcile permissions at retrieval, drop unauthorized chunks before calling the model, and include only citations/links the subject may access. Citations, source titles, summaries, and text generated from forbidden documents can all leak data. If rechecks fail, exclude the data from context and regenerate from valid documents.
 
-## 8. Cập nhật quyền, cache và tính nhất quán
+## 8. Permission updates, caching, and consistency
 
-Quyền không bất biến. Người dùng có thể bị loại khỏi tenant, tài liệu đổi chủ, nhóm bị thu hồi hoặc grant hết hạn. Khi index và nguồn dữ liệu quyền cập nhật không đồng bộ, chỉ kiểm tra ACL được sao chép vào index có thể tạo **cửa sổ rò rỉ sau khi thu hồi quyền**.
+Permissions are mutable. Users can be removed from a tenant, documents can change owners, groups can be revoked, or grants can expire. When the index and permission source update asynchronously, checking only ACLs replicated into the index can create a **post-revocation leak window**.
 
-Các cách phối hợp:
+Coordination patterns:
 
-- Cập nhật index qua event/outbox với cơ chế retry và quan sát độ trễ; giám sát backlog cùng các lỗi đồng bộ quyền.
-- Gắn `policy_version`/`acl_version` cho tài liệu hoặc tenant để phát hiện cache và index cũ; với tài liệu nhạy cảm, hậu kiểm theo nguồn có thẩm quyền trước phản hồi.
-- Cache kết quả theo tenant, danh tính/phạm vi quyền, bộ lọc, query và phiên bản policy có ý nghĩa; invalidation phải được kích hoạt khi membership, role, ACL hoặc phân loại thay đổi.
-- Không cache chung nội dung đã phân quyền theo **mỗi query** mà bỏ qua người gọi. Nếu dùng cache tập ứng viên độc lập quyền, vẫn bắt buộc lọc và tái tạo các trường tổng hợp cho mỗi chủ thể.
-- Xác định yêu cầu về thời gian thu hồi quyền: nếu sản phẩm yêu cầu chặn ngay, phải có đường kiểm tra quyền nhất quán và không phục vụ kết quả cũ khi đường đó lỗi (**fail closed**).
+- Update indexes via events/outboxes with retries and lag monitoring; monitor backlogs and permission-sync failures.
+- Tag documents or tenants with `policy_version`/`acl_version` to spot stale caches and indexes; for sensitive documents, post-check against the authoritative source before responding.
+- Key caches by tenant, identity/permission scope, filters, query, and meaningful policy versions; trigger invalidation when memberships, roles, ACLs, or classifications change.
+- Never share a pre-authorized response cache **by query alone** ignoring the caller. If caching permission-independent candidate sets, you must still filter and recompute aggregate fields per subject.
+- Define revocation-latency requirements: if the product requires immediate blocking, maintain a strongly consistent check path and fail closed rather than serving stale results when it is unavailable.
 
-Có một khoảng thời gian giữa lúc kiểm tra quyền và lúc tải nội dung. Vì vậy API chi tiết, export và tải tệp phải cấp quyền độc lập tại thời điểm yêu cầu; link đến file trong search result không thể là bằng chứng đủ quyền. Signed URL nếu được dùng cần có thời hạn ngắn và phạm vi đúng tài nguyên, đồng thời cân nhắc cơ chế thu hồi khi policy yêu cầu hiệu lực tức thời.
+There is always a time gap between permission check and content download. Detail, export, and download APIs must therefore authorize independently at request time; a file link inside search results is not sufficient proof of permission. Signed URLs, if used, need short TTLs, exact resource scope, and revocation considerations when policy demands immediate effect.
 
-## 9. Kiểm thử những trường hợp dễ bị bỏ sót
+## 9. Testing commonly overlooked cases
 
-Thiết lập dữ liệu kiểm thử với ít nhất hai tenant, hai người dùng trong cùng tenant, một tài liệu công khai nội bộ, một tài liệu riêng, tài liệu đã cấp grant, tài liệu vượt clearance và tài liệu bị thu hồi grant. Gán mỗi tài liệu một từ khóa độc nhất để dễ phát hiện đường rò rỉ qua API.
+Set up test data with at least two tenants, two users in the same tenant, an internal-public document, a private document, a granted document, a document above clearance, and a revoked-grant document. Give each document a unique keyword to detect leaks via the API easily.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected |
 | --- | --- |
-| Không đăng nhập gọi `/search` | Bị từ chối theo cơ chế xác thực; không trả tài liệu |
-| User Acme tìm từ khóa chỉ có trong tài liệu Beta | `hits` rỗng, `total` và facet không phản ánh tài liệu Beta |
-| User tìm từ khóa chỉ nằm trong tài liệu riêng của người khác | Không có tiêu đề, snippet, gợi ý, số đếm hay cursor tiết lộ tài liệu |
-| Chủ sở hữu và người có `read` grant hợp lệ | Nhận đúng tài liệu, trừ khi còn thiếu điều kiện chung như clearance |
-| Người có grant nhưng clearance thấp | Không thấy tài liệu |
-| Thu hồi grant, vô hiệu hóa membership hoặc đổi phân loại | Tìm kiếm mới không trả tài liệu, kể cả sau khi đã cache/index trước đó |
-| Client thay `tenant_id`, user ID, filter ACL hoặc cursor | Server từ chối hoặc áp lại phạm vi được chứng thực; không vượt tenant |
-| Tìm kiếm với `sort`, facet, phân trang, `suggest`, export | Mọi đầu ra cùng tuân thủ tập tài liệu được phép |
-| Search backend lỗi hoặc PDP không truy cập được | Phản hồi lỗi an toàn; không nới phạm vi quyền để cố trả dữ liệu |
-| RAG truy xuất chunk bị cấm hoặc mới bị thu hồi | Chunk không vào prompt; câu trả lời/citation không dùng thông tin bị cấm |
+| Unauthenticated call to `/search` | Rejected by authn; returns no documents |
+| Acme user searches keyword existing only in Beta doc | `hits` empty; `total` and facets do not reflect Beta doc |
+| User searches keyword existing only in colleague's private doc | No title, snippet, suggestion, count, or cursor reveals the doc |
+| Owner and user with valid `read` grant | Receives the exact doc unless common gates like clearance fail |
+| User has grant but insufficient clearance | Does not see doc |
+| Grant revoked, membership deactivated, or classification raised | Subsequent searches omit doc, even if previously cached/indexed |
+| Client tampers with `tenant_id`, user ID, ACL filter, or cursor | Server rejects or enforces verified scope; no tenant bypass |
+| Searching with `sort`, facets, pagination, `suggest`, export | Every output obeys the exact permitted document set |
+| Search backend error or PDP unreachable | Safe error response; never widens scope to return data |
+| RAG retrieves forbidden or newly revoked chunk | Chunk excluded from prompt; answer/citations use no forbidden info |
 
-Một bất biến hữu ích cho kiểm thử tự động là:
+A useful invariant for automated testing:
 
 ```text
 For every hit in searchResponse(subject, query, tenant):
@@ -236,19 +236,19 @@ assert all response fields and aggregations derive only from authorized document
 assert changing unobservable documents does not change visible counts/facets/suggestions
 ```
 
-Thử thêm bộ truy vấn chứa chuỗi rất đặc trưng chỉ xuất hiện trong tài liệu bị cấm (ví dụ mã dự án nội bộ), kết hợp nhiều role, tenant và phiên bản ACL. Ghi lại quyết định cấp quyền phục vụ kiểm toán với mã chủ thể, action, resource/tenant, kết quả, policy version và correlation ID; giới hạn lưu query hoặc nội dung tài liệu nhạy cảm. Kiểm tra cả đường dữ liệu sau search: API lấy chi tiết bằng ID, xem preview, tải tệp và xuất bảng tính.
+Also test queries containing highly distinctive strings from forbidden documents (such as internal project codes) across multiple roles, tenants, and ACL versions. Log authorization decisions for auditing with subject ID, action, resource/tenant, outcome, policy version, and correlation ID; limit storing sensitive search queries or document content. Test post-search paths too: detail-by-ID APIs, previews, file downloads, and spreadsheet exports.
 
-## 10. Checklist triển khai và bài tập
+## 10. Implementation checklist and exercise
 
-Trước khi đưa chức năng tìm kiếm vào sử dụng, người triển khai nên tự trả lời được:
+Before releasing search to production, verify you can answer:
 
-- Server lấy `subject` và tenant từ đâu, và đã xác minh membership hiện hành chưa?
-- Policy nào quyết định `search` và `read`; role, thuộc tính, ACL và deny được phối hợp ra sao?
-- Bộ lọc quyền được áp dụng **trước** việc tính hits, score, total, facet, gợi ý và phân trang ở đâu?
-- Phần nào cần hậu kiểm theo nguồn quyền mới nhất? Khi hậu kiểm thất bại, hệ thống xử lý thế nào?
-- Khi quyền thay đổi, cache, index, vector chunks và cursor cũ bị vô hiệu hoặc kiểm soát ra sao?
-- Các kênh export, autocomplete, RAG, log và API đọc chi tiết có tuân theo cùng policy không?
+- Where does the server obtain `subject` and tenant, and has active membership been verified?
+- Which policy governs `search` and `read`, and how do roles, attributes, ACLs, and denies combine?
+- Where are permission filters applied **before** computing hits, scores, totals, facets, suggestions, and pagination?
+- Which parts require post-checking against live authority, and how does the system behave when post-checks fail?
+- When permissions change, how are caches, indexes, vector chunks, and old cursors invalidated or guarded?
+- Do export, autocomplete, RAG, logs, and detail-read APIs obey the exact same policy?
 
-**Bài tập thực hành:** Xây API `GET /documents/search?q=...` cho tenant `Acme` theo chính sách ở mục 5. Tạo dữ liệu cho An và Bình, gồm tài liệu riêng của Bình có từ khóa `orion-confidential`; xác nhận An không nhận được tài liệu, tổng số, facet hay gợi ý liên quan. Sau đó cấp grant `read` cho An, kiểm tra kết quả xuất hiện nếu clearance đủ; thu hồi grant và xác nhận truy vấn tiếp theo ẩn tài liệu ngay theo yêu cầu nhất quán của hệ thống. Cuối cùng thử đổi `tenant_id` và sửa cursor để bảo đảm phạm vi quyền không bị vượt qua.
+**Hands-on exercise:** Build `GET /documents/search?q=...` for tenant `Acme` per section 5's policy. Seed data for An and Bình, including Bình's private document containing keyword `orion-confidential`; verify An receives no matching hit, total, facet, or suggestion. Next, grant `read` to An and verify results appear if clearance suffices; revoke the grant and confirm the next query hides the document within the system's consistency requirements. Finally, try altering `tenant_id` and tampering with cursors to confirm scope cannot be bypassed.
 
-**Ghi nhớ:** Phân quyền tìm kiếm là phân quyền đối với **mọi dữ liệu dẫn xuất từ truy vấn**, không chỉ danh sách ID. Tập tài liệu được phép phải là nền tảng chung cho tìm kiếm, xếp hạng, thống kê, gợi ý và nội dung đưa vào RAG; server chịu trách nhiệm thực thi và kiểm toán chính sách đó.
+**Takeaway:** Search authorization means authorizing **every piece of data derived from a query**, not just the list of IDs. The permitted document set must be the shared foundation for search, ranking, statistics, suggestions, and RAG context; the server is responsible for enforcing and auditing that policy.

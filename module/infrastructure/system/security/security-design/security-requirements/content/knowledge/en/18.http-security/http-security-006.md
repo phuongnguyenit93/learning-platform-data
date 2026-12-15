@@ -1,18 +1,18 @@
 # X-Content-Type-Options
 
-## 1. Mục tiêu bảo mật: nội dung không được dùng sai vai trò
+## 1. Security objective: content must not be used in the wrong role
 
-Một hệ thống web trả nhiều loại nội dung: trang HTML, JavaScript, CSS, JSON, tệp tải xuống và văn bản do người dùng tạo. Nếu metadata và cách trình duyệt sử dụng nội dung không phù hợp, dữ liệu dự kiến chỉ để đọc có thể bị đưa vào một ngữ cảnh thực thi.
+A web system returns many types of content: HTML pages, JavaScript, CSS, JSON, downloadable files, and user-generated text. If metadata and how the browser uses the content do not align, data intended only to be read can be placed into an executable context.
 
-**`X-Content-Type-Options`** là HTTP response header có giá trị chuẩn dùng trong thực tế là:
+**`X-Content-Type-Options`** is an HTTP response header whose standard value used in practice is:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Header này tham gia việc trình duyệt kiểm tra kiểu nội dung thay vì tùy tiện sử dụng tài nguyên như một kiểu khác. Trong thiết kế yêu cầu bảo mật, cần đặt nó cùng yêu cầu **trả `Content-Type` chính xác**, chứ không coi sự hiện diện của một chuỗi header là bằng chứng mọi nội dung đã an toàn.
+This header participates in the browser checking content types instead of arbitrarily treating a resource as another type. In security requirements design, it must be paired with the requirement to **return an accurate `Content-Type`**, rather than treating the mere presence of a header string as proof that all content is safe.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -22,134 +22,134 @@ X-Content-Type-Options: nosniff
 {"status":"ready"}
 ```
 
-Response này mô tả dữ liệu JSON. Thêm `nosniff` không thực hiện xác thực, kiểm tra quyền đọc dữ liệu hoặc bảo vệ cách JavaScript của ứng dụng sử dụng giá trị sau khi parse.
+This response describes JSON data. Adding `nosniff` does not perform authentication, check read permissions on data, or protect how application JavaScript uses the values after parsing.
 
-Một yêu cầu tốt cần nói rõ tài nguyên nào được bao phủ, ai chịu trách nhiệm đặt MIME type, header phải có ở response nào và cách kiểm chứng hành vi trên trình duyệt được hỗ trợ. [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#x-content-type-options) khuyến nghị đặt đúng `Content-Type` và sử dụng `X-Content-Type-Options: nosniff`.
+A good requirement must state which resources are covered, who is responsible for setting the MIME type, which responses must carry the header, and how behavior is verified on supported browsers. [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#x-content-type-options) recommends setting the right `Content-Type` and using `X-Content-Type-Options: nosniff`.
 
-## 2. MIME type, sniffing và ngữ cảnh sử dụng
+## 2. MIME types, sniffing, and usage contexts
 
-### 2.1. `Content-Type` mô tả biểu diễn được trả về
+### 2.1. `Content-Type` describes the returned representation
 
-Các response thường gặp:
+Common responses:
 
-| Nội dung do hệ thống cung cấp | Ví dụ `Content-Type` |
+| System-served content | Example `Content-Type` |
 | --- | --- |
-| Trang HTML của ứng dụng | `text/html; charset=UTF-8` |
-| JavaScript do ứng dụng phát hành | `text/javascript` |
+| Application HTML page | `text/html; charset=UTF-8` |
+| Application-released JavaScript | `text/javascript` |
 | Stylesheet | `text/css` |
-| Dữ liệu JSON | `application/json` |
-| Ghi chú văn bản thuần | `text/plain; charset=UTF-8` |
-| Tệp nhị phân tải xuống theo hợp đồng | Media type được phê duyệt hoặc `application/octet-stream` khi phù hợp |
+| JSON data | `application/json` |
+| Plain text note | `text/plain; charset=UTF-8` |
+| Contract-governed binary download | Approved media type or `application/octet-stream` when appropriate |
 
-Đây là ví dụ thiết kế, không phải danh sách duy nhất mọi MIME type hợp lệ. Đặc biệt, trình duyệt nhận diện một tập JavaScript MIME type; không kết luận mọi giá trị khác `text/javascript` đều sai chỉ từ bảng này.
+These are design examples, not an exclusive list of all valid MIME types. In particular, browsers recognize a set of JavaScript MIME types; do not conclude every value other than `text/javascript` is wrong from this table alone.
 
-`charset` và MIME type giải quyết hai câu hỏi khác nhau: nội dung thuộc loại gì và ký tự được biểu diễn thế nào. Không gắn `charset` tùy ý cho mọi định dạng hoặc mọi tệp nhị phân. Metadata phải phù hợp định dạng và byte thực tế.
+`charset` and MIME type answer two different questions: what type the content belongs to and how characters are encoded. Do not attach `charset` arbitrarily to every format or binary file. Metadata must match the actual format and bytes.
 
-### 2.2. MIME sniffing là hành vi của bên nhận
+### 2.2. MIME sniffing is receiver behavior
 
-Trong lịch sử, trình duyệt có thể xem xét byte nội dung bên cạnh metadata để suy ra cách xử lý tài nguyên. Những khác biệt giữa kiểu server cung cấp và kiểu bên nhận sử dụng có thể gây vấn đề bảo mật. Bối cảnh và thuật toán liên quan được mô tả trong [WHATWG MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/).
+Historically, browsers could inspect content bytes alongside metadata to infer how to handle a resource. Mismatches between the server-supplied type and the receiver-used type can cause security issues. The relevant background and algorithms are described in the [WHATWG MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/).
 
-Ứng dụng không nên dựa vào việc trình duyệt “đoán đúng” để sửa một deployment bị gán sai MIME. Một bundle JavaScript trả như `text/plain` có thể bị chặn; cách sửa phù hợp là sửa pipeline phát hành hoặc mapping media type, không bỏ kiểm soát để tài nguyên lại chạy bằng cơ chế tương thích.
+Applications should not rely on browsers "guessing right" to fix a deployment with mislabeled MIME types. A JavaScript bundle served as `text/plain` may be blocked; the proper fix is correcting the release pipeline or media type mapping, not dropping controls so the resource runs again via compatibility fallback.
 
-### 2.3. Cùng URL có thể được yêu cầu trong ngữ cảnh khác nhau
+### 2.3. The same URL can be requested in different contexts
 
-Một tài nguyên có thể được mở trực tiếp, tải bằng `fetch()`, dùng làm script hoặc dùng làm stylesheet. Những ngữ cảnh này không có cùng thuật toán xử lý.
+A resource can be opened directly, fetched via `fetch()`, used as a script, or used as a stylesheet. These contexts do not share the same processing algorithm.
 
-Ví dụ:
+Example:
 
 ```html
 <script src="/user-content/note"></script>
 <link rel="stylesheet" href="/user-content/note">
 ```
 
-Nếu `/user-content/note` vốn là văn bản của người dùng, việc một trang khác tham chiếu nó không được làm hệ thống đổi response thành JavaScript hoặc CSS. Nguồn dữ liệu, MIME type và ngữ cảnh sử dụng phải được phân biệt trong mô hình đe dọa.
+If `/user-content/note` is originally user text, another page referencing it must not make the system turn the response into JavaScript or CSS. Data origin, MIME type, and usage context must be separated in the threat model.
 
-## 3. Hiểu đúng phạm vi của `nosniff`
+## 3. Understanding the exact scope of `nosniff`
 
-### 3.1. Quy tắc chặn trong Fetch
+### 3.1. Blocking rules in Fetch
 
-Theo [WHATWG Fetch Standard, X-Content-Type-Options](https://fetch.spec.whatwg.org/#x-content-type-options-header), với `nosniff`, response bị chặn khi đích là script-like nhưng MIME type không phải JavaScript hoặc không xác định được; đích `style` yêu cầu MIME type có essence là `text/css`.
+According to [WHATWG Fetch Standard, X-Content-Type-Options](https://fetch.spec.whatwg.org/#x-content-type-options-header), with `nosniff`, a response is blocked when the destination is script-like yet the MIME type is not JavaScript or cannot be determined; the `style` destination requires a MIME type whose essence is `text/css`.
 
-| Đích sử dụng | MIME type của response | Kết quả theo kiểm tra `nosniff` này |
+| Usage destination | Response MIME type | Result under this `nosniff` check |
 | --- | --- | --- |
-| Script-like | JavaScript MIME type hợp lệ | Không bị chặn chỉ bởi kiểm tra này |
-| Script-like | `text/plain` | Bị chặn |
-| Stylesheet | `text/css` | Không bị chặn chỉ bởi kiểm tra này |
-| Stylesheet | `application/json` hoặc thiếu MIME phù hợp | Bị chặn |
+| Script-like | Valid JavaScript MIME type | Not blocked by this check alone |
+| Script-like | `text/plain` | Blocked |
+| Stylesheet | `text/css` | Not blocked by this check alone |
+| Stylesheet | `application/json` or missing matching MIME | Blocked |
 
-“Không bị chặn bởi kiểm tra này” không đồng nghĩa chắc chắn tài nguyên sẽ chạy. CSP, CORS, các quy tắc của module script, lỗi cú pháp và nhiều điều kiện khác vẫn có thể ngăn tải hoặc thực thi.
+"Not blocked by this check" does not guarantee the resource will run. CSP, CORS, module script rules, syntax errors, and other conditions can still prevent loading or execution.
 
-Không suy rộng bảng thành một quy tắc chặn giống nhau cho mọi ảnh, tài liệu điều hướng hoặc mọi nội dung tải xuống. Yêu cầu đối với các ngữ cảnh đó cần dựa trên hành vi được hỗ trợ và được kiểm chứng riêng.
+Do not overgeneralize the table into a uniform blocking rule for every image, navigation document, or download. Requirements for those contexts must rely on supported, separately verified behavior.
 
-### 3.2. Header không sửa nội dung hoặc MIME type sai
+### 3.2. The header does not fix bad content or wrong MIME types
 
-Giả sử server trả nội dung HTML không đáng tin với:
+Suppose the server returns untrusted HTML content with:
 
 ```http
 Content-Type: text/html; charset=UTF-8
 X-Content-Type-Options: nosniff
 ```
 
-Metadata vẫn nói đó là HTML. Header không biến nó thành văn bản thuần và không loại thẻ nguy hiểm. Nếu nghiệp vụ chỉ cho phép hiển thị ghi chú dạng text, phải trả và sử dụng nó như text; nếu cho phép HTML do người dùng tạo, cần chính sách sanitization và cô lập phù hợp.
+Metadata still states it is HTML. The header does not turn it into plain text and does not strip dangerous tags. If business logic only permits displaying a note as text, it must be served and consumed as text; if user-authored HTML is allowed, appropriate sanitization and isolation policies are needed.
 
-Tương tự, nếu một endpoint không đáng tin có thể trả nội dung tùy ý dưới JavaScript MIME type, `nosniff` không biết nội dung đó do ai tạo. Không được coi giá trị `nosniff` là bằng chứng rằng chỉ mã do ứng dụng kiểm soát mới được thực thi.
+Similarly, if an untrusted endpoint can serve arbitrary content under a JavaScript MIME type, `nosniff` does not know who authored that content. A `nosniff` value must not be treated as proof that only application-controlled code is executed.
 
-### 3.3. Đây là response header
+### 3.3. This is a response header
 
-Client tự thêm:
+A client adding:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-vào request không thay trách nhiệm của server đối với response. Header cũng không phải thuộc tính cookie, tham số của `Content-Type` hoặc một thiết lập được thay thế bằng thẻ HTML tùy ý.
+to a request does not replace the server's responsibility for the response. The header is also not a cookie attribute, a parameter of `Content-Type`, or a setting replaceable by an arbitrary HTML tag.
 
-Ứng dụng phải phát giá trị trên phản hồi mà trình duyệt thực sự nhận. Header nằm trong cấu hình nhưng bị proxy loại bỏ chưa đáp ứng yêu cầu.
+The application must emit the value on responses the browser actually receives. A header present in configuration but stripped by a proxy does not meet the requirement.
 
-## 4. Chuyển kiểm soát thành yêu cầu có thể nghiệm thu
+## 4. Turning the control into testable requirements
 
-### 4.1. Xác định tập response trong phạm vi
+### 4.1. Defining the in-scope response set
 
-Với một nền tảng giả định, có thể chọn phạm vi:
+For a hypothetical platform, the selected scope may be:
 
-- Response HTML và API được cung cấp cho trình duyệt.
-- JavaScript, CSS và tài nguyên tĩnh do hệ thống phát hành.
-- Văn bản hoặc tệp người dùng được hệ thống phục vụ.
-- Response lỗi có nội dung do ứng dụng, gateway hoặc CDN tạo.
-- Các đường cache và phân phối được client thực sự sử dụng.
+- HTML and API responses served to browsers.
+- System-released JavaScript, CSS, and static assets.
+- User text or files served by the system.
+- Error responses with bodies generated by the application, gateway, or CDN.
+- Cache and delivery paths actually used by clients.
 
-Đây là profile của ví dụ, không phải tuyên bố mọi response HTTP đều phải có cùng `Content-Type`. Response không có body, chẳng hạn một số response 204 hoặc 304, cần được xử lý theo semantics của chúng; không ép thêm một loại nội dung giả chỉ để công cụ kiểm tra có trường để đọc.
+This is the example's profile, not a claim that every HTTP response must share the same `Content-Type`. Bodyless responses, such as certain 204 or 304 responses, must be handled according to their semantics; do not force a fake content type just so an inspection tool has a field to read.
 
-Một tổ chức có thể chọn phát `nosniff` đồng nhất trên cả các response không có body để đơn giản vận hành. Tiêu chí về MIME của một biểu diễn vẫn phải phân biệt response có nội dung và trường hợp dùng metadata từ cache.
+An organization may choose to emit `nosniff` uniformly on bodyless responses as well for operational simplicity. Criteria for a representation's MIME type must still distinguish responses with content from cases using cached metadata.
 
-### 4.2. Bộ yêu cầu minh họa
+### 4.2. Illustrative requirement set
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| XCTO-01 | Response trong profile phải có giá trị chuẩn `nosniff` tại biên client | Kiểm tra header response qua các đường phân phối |
-| XCTO-02 | Response mang nội dung phải có MIME type đúng hợp đồng và dữ liệu | Đối chiếu endpoint, header, body và loại tài nguyên |
-| XCTO-03 | Dữ liệu không đáng tin không được tự chọn MIME type có khả năng thực thi | Thử thay metadata upload hoặc đầu vào chọn định dạng |
-| XCTO-04 | Script và CSS hợp lệ của ứng dụng vẫn hoạt động với `nosniff` | Ca dương trên tập trình duyệt được hỗ trợ |
-| XCTO-05 | Tài nguyên text dùng trong ngữ cảnh script/style bị chặn theo kỳ vọng | Ca âm trong trình duyệt với fixture kiểm soát |
-| XCTO-06 | Response lỗi và đường cache không làm mất profile | Các ca 4xx, 5xx, cache hit và revalidation |
-| XCTO-07 | Các tầng không phát header trùng hoặc mâu thuẫn ngoài chính sách | Đọc toàn bộ header tại response cuối cùng |
-| XCTO-08 | Thay đổi loại tài nguyên hoặc đường phân phối phải cập nhật bằng chứng | Kiểm tra sau thay đổi mapping, gateway hoặc CDN |
+| XCTO-01 | Responses in profile must have the standard value `nosniff` at client boundary | Inspect response headers across delivery paths |
+| XCTO-02 | Content-bearing responses must have MIME types matching contract and data | Cross-check endpoints, headers, bodies, and resource types |
+| XCTO-03 | Untrusted data must not self-select an executable MIME type | Attempt modifying upload metadata or format-selection inputs |
+| XCTO-04 | Valid application scripts and CSS continue working with `nosniff` | Positive cases on the supported browser matrix |
+| XCTO-05 | Text resources used in script/style contexts are blocked as expected | Negative cases in browsers with controlled fixtures |
+| XCTO-06 | Error responses and cache paths do not lose the profile | 4xx, 5xx, cache hit, and revalidation cases |
+| XCTO-07 | Layers do not emit duplicate or conflicting headers outside policy | Read all headers on the final response |
+| XCTO-08 | Changes to resource types or delivery paths require updated evidence | Checks after mapping, gateway, or CDN changes |
 
-Yêu cầu chưa đủ rõ:
+Insufficiently clear requirement:
 
-> Website phải chống MIME sniffing.
+> The website must prevent MIME sniffing.
 
-Yêu cầu cụ thể hơn:
+More concrete requirement:
 
-> Mọi response mang nội dung trong profile HTTP của ứng dụng phải có `X-Content-Type-Options: nosniff` và media type đúng hợp đồng. Văn bản người dùng phải không được phục vụ dưới JavaScript hoặc stylesheet MIME type chỉ từ metadata client cung cấp. Tài nguyên hợp lệ phải tiếp tục hoạt động; tài nguyên text được tải trong ngữ cảnh script/style phải có kết quả chặn theo bộ trình duyệt hỗ trợ.
+> Every content-bearing response in the application's HTTP profile must include `X-Content-Type-Options: nosniff` and a contract-compliant media type. User text must not be served under JavaScript or stylesheet MIME types based solely on client-supplied metadata. Valid assets must continue functioning; text resources loaded in script/style contexts must be blocked across the supported browser set.
 
-Điều kiện này liên kết mục tiêu bảo mật với cả kiểm tra cấu hình và hành vi người dùng. Nó cũng tránh nghiệm thu một deployment chặn nhầm toàn bộ JavaScript nhưng vẫn được đánh dấu đạt chỉ vì header có mặt.
+This condition ties the security objective to both configuration checks and user behavior. It also prevents accepting a deployment that accidentally blocks all JavaScript yet passes simply because the header is present.
 
-## 5. Chọn MIME type từ nguồn được kiểm soát
+## 5. Selecting MIME types from a controlled source
 
-### 5.1. Không tin trực tiếp metadata từ client
+### 5.1. Do not trust client metadata directly
 
-Giả sử hệ thống lưu một ghi chú text. Nếu client có thể gửi:
+Suppose the system stores a text note. If the client can send:
 
 ```json
 {
@@ -158,19 +158,19 @@ Giả sử hệ thống lưu một ghi chú text. Nếu client có thể gửi:
 }
 ```
 
-và server phản chiếu `responseContentType` khi phục vụ ghi chú, header `nosniff` không khắc phục thiết kế đó. Server đã tự khai báo nội dung là JavaScript.
+and the server reflects `responseContentType` when serving the note, `nosniff` does not fix that design. The server itself declared the content to be JavaScript.
 
-Yêu cầu phải quy định một trong những cách kiểm soát phù hợp: kiểu response cố định theo endpoint, mapping từ một danh sách định dạng cho phép hoặc quy trình xác định kiểu tệp theo chức năng. Không để query parameter, tên tệp hoặc header upload tự quyết định kiểu nội dung có quyền cao.
+Requirements must mandate an appropriate control: fixed response type per endpoint, mapping from an allowlist of permitted formats, or a feature-defined file-type determination process. Do not let query parameters, filenames, or upload headers decide high-privilege content types.
 
-Tên phần mở rộng là một đầu vào có thể thay đổi. `/files/note.js` không tự chứng minh dữ liệu là mã do ứng dụng phát hành. Tương tự, một URL không có đuôi `.js` vẫn có thể phục vụ JavaScript hợp lệ nếu nó thuộc endpoint mã được kiểm soát và có media type phù hợp.
+Filename extensions are modifiable inputs. `/files/note.js` does not prove the data is application-released code. Conversely, a URL without a `.js` suffix can still legitimately serve JavaScript if it belongs to a controlled code endpoint with an appropriate media type.
 
-### 5.2. Tệp upload, preview và download cần hợp đồng riêng
+### 5.2. Uploads, previews, and downloads need separate contracts
 
-Một nền tảng có thể cho phép tải xuống tệp nhị phân, preview ảnh hoặc hiển thị HTML đã được xử lý. Những tính năng này cần phân loại nội dung, chính sách hiển thị và quyền truy cập riêng.
+A platform may permit binary downloads, image previews, or displaying processed HTML. These features require separate content classification, display policies, and access controls.
 
-Với tệp chỉ dành để tải xuống, có thể phối hợp media type phù hợp và `Content-Disposition: attachment` theo hợp đồng. Với nội dung chủ động không đáng tin, cần xem xét origin riêng, sanitization hoặc sandbox. Không dùng `nosniff` thay cho tất cả các lựa chọn đó.
+For download-only files, an appropriate media type and `Content-Disposition: attachment` can be paired per contract. For untrusted active content, dedicated origins, sanitization, or sandboxing should be considered. Do not use `nosniff` in place of all those choices.
 
-Mẫu phản hồi tải xuống minh họa:
+Illustrative download response template:
 
 ```http
 HTTP/1.1 200 OK
@@ -179,19 +179,19 @@ Content-Disposition: attachment; filename="report-export.bin"
 X-Content-Type-Options: nosniff
 ```
 
-Đây không phải khuyến nghị đổi mọi tài nguyên thành `application/octet-stream`. Nếu ứng dụng cần chạy JavaScript hoặc áp dụng CSS, chúng phải được phục vụ đúng kiểu thay vì ép thành tải xuống.
+This is not a recommendation to change every resource to `application/octet-stream`. If the application needs to run JavaScript or apply CSS, they must be served with their exact types rather than forced into downloads.
 
-## 6. Cú pháp và giá trị tại biên HTTP
+## 6. Syntax and values at the HTTP boundary
 
-Giá trị triển khai chuẩn hóa nên là:
+The standardized deployment value should be:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Tên header trong HTTP không phân biệt hoa thường; việc HTTP/2 hiển thị tên dạng chữ thường không phải lỗi. Giá trị `nosniff` cũng được kiểm tra không phân biệt hoa thường theo đặc tả, nhưng chọn một dạng chuẩn giúp vận hành và đối chiếu dễ hơn.
+HTTP header names are case-insensitive; HTTP/2 displaying lowercase names is not an error. The `nosniff` value is also checked case-insensitively per specification, though picking one canonical form eases operations and auditing.
 
-Các cấu hình sau không phải cách biểu đạt chính sách chuẩn của ví dụ:
+The following configurations are not standard expressions of the example policy:
 
 ```http
 X-Content-Type-Options: true
@@ -199,149 +199,149 @@ X-Content-Type-Options: no-sniff
 Content-Type: text/plain; nosniff
 ```
 
-Không chỉ tìm substring `nosniff` trong một response. Ví dụ, nó có thể xuất hiện trong body hoặc trong một giá trị bị ghép không đúng chính sách.
+Do not simply search for the substring `nosniff` in a response. For instance, it might appear in the body or in an out-of-policy combined value.
 
-Nếu ứng dụng và proxy cùng thêm header, client có thể thấy nhiều field hoặc một giá trị đã được ghép. Không kết luận mọi header trùng đều làm trình duyệt bỏ bảo vệ theo cùng cách; cách parse có quy tắc cụ thể. Tuy nhiên, profile triển khai có thể yêu cầu một giá trị rõ ràng, không trùng và không mâu thuẫn để tránh phụ thuộc vào thứ tự xử lý giữa các tầng.
+If both the application and proxy add the header, clients may see multiple fields or a combined value. Do not conclude every duplicate header causes browsers to drop protection identically; parsing follows specific rules. Still, a deployment profile may require a single clear, non-duplicate, non-conflicting value to avoid depending on processing order between layers.
 
-Tiêu chí kiểm tra nên tách hai ý: giá trị có được user agent nhận diện theo chuẩn không, và response có tuân thủ quy tắc chuẩn hóa chặt hơn của sản phẩm không. Không gọi một vi phạm nội bộ về chuẩn hóa là bằng chứng trình duyệt chắc chắn đã thực thi mã trái phép.
+Verification criteria should separate two questions: is the value recognized by user agents per standard, and does the response obey the product's stricter normalization rules? Do not call an internal normalization violation proof that browsers definitely executed unauthorized code.
 
-## 7. Phân công trách nhiệm giữa ứng dụng và tầng phân phối
+## 7. Assigning responsibility between application and delivery layers
 
-### 7.1. `Content-Type` và `nosniff` có thể do các tầng khác nhau quản lý
+### 7.1. `Content-Type` and `nosniff` may be managed by different layers
 
-| Thành phần | Trách nhiệm minh họa |
+| Component | Illustrative responsibility |
 | --- | --- |
-| Ứng dụng | Chọn media type theo chức năng và nội dung thực tế |
-| Kho tài nguyên tĩnh | Mapping MIME đúng với artifact được phát hành |
-| Gateway hoặc reverse proxy | Giữ hoặc chuẩn hóa header theo profile tại biên |
-| CDN | Phân phối đúng metadata cùng phiên bản body và biến thể cache |
-| Thành phần tạo trang lỗi | Trả body lỗi và metadata nhất quán |
-| Nhóm kiểm thử | Xác minh response client nhận và hành vi trình duyệt |
+| Application | Choose media types per feature and actual content |
+| Static asset store | Map MIME accurately to released artifacts |
+| Gateway or reverse proxy | Preserve or normalize headers per edge profile |
+| CDN | Deliver accurate metadata with body version and cache variants |
+| Error page generator | Return consistent error bodies and metadata |
+| Verification team | Verify client-received responses and browser behavior |
 
-Không để proxy gán `Content-Type: text/html` cho mọi response chỉ để có một header thống nhất. MIME type phải phản ánh biểu diễn; JSON, CSS và tệp nhị phân không thể dùng chung một giá trị tùy tiện.
+Do not let a proxy assign `Content-Type: text/html` to every response just to have one uniform header. MIME types must reflect the representation; JSON, CSS, and binaries cannot share an arbitrary value.
 
-Một quyết định triển khai có thể chọn ứng dụng là nơi phát `nosniff`, hoặc chọn tầng biên làm nơi chuẩn hóa cho nhiều nguồn. Dù chọn cách nào, phải có người chịu trách nhiệm về response cuối cùng và các đường không đi qua tầng đó.
+A deployment decision may make the application emit `nosniff`, or designate the edge layer as the normalization point across multiple origins. Either way, someone must be accountable for the final response and paths bypassing that layer.
 
-### 7.2. Response do proxy tạo có thể không qua ứng dụng
+### 7.2. Proxy-generated responses may skip the application
 
-Các lỗi như body quá lớn, backend không sẵn sàng hoặc giới hạn tần suất có thể được tạo trước khi ứng dụng nhận request. Một filter trong Java không bao phủ những response này.
+Errors such as payload too large, backend unavailable, or rate limits may be generated before the application receives the request. A Java filter does not cover those responses.
 
-Vì vậy, danh mục nghiệm thu nên có response ứng dụng và response tại biên. Không suy rằng một ca `200 OK` từ controller chứng minh mọi response lỗi đã có header.
+Therefore, the acceptance catalog should include both application and edge responses. Do not infer from a `200 OK` controller test that all error responses carry the header.
 
-Tài nguyên tĩnh cũng có thể được CDN hoặc object storage phục vụ trực tiếp. Chính sách ở application server không tự thay đổi metadata của các đối tượng đã nằm ở nơi khác.
+Static assets may also be served directly by a CDN or object storage. Policy on the application server does not automatically alter metadata on objects stored elsewhere.
 
-### 7.3. Tránh việc mất header khi sửa cấu hình cục bộ
+### 7.3. Avoid losing headers during local config edits
 
-Một thay đổi thêm header cache hoặc tạo location mới có thể ảnh hưởng kế thừa header bảo mật. Cần đánh giá cấu hình có hiệu lực, không chỉ tìm một directive ở block cha.
+A change adding cache headers or creating a new location block can affect security header inheritance. Evaluate effective configuration rather than just finding a directive in a parent block.
 
-Khi nhiều nhóm quản lý nhiều tầng, nên ghi rõ tầng nào thêm, tầng nào giữ nguyên và tầng nào được phép thay thế. “Mỗi tầng đều thêm cho chắc” có thể tạo giá trị trùng khó đối chiếu mà vẫn không sửa lỗi MIME của body.
+When multiple teams manage multiple layers, document which layer adds, preserves, or may replace headers. "Every layer adds it just to be safe" can create duplicate values hard to reconcile while still failing to fix body MIME bugs.
 
-## 8. Ví dụ Java và Spring Security
+## 8. Java and Spring Security examples
 
-### 8.1. Đặt đúng kiểu văn bản trước khi ghi body
+### 8.1. Set the right text type before writing the body
 
-Với Servlet, đoạn sau minh họa việc phục vụ một ghi chú đã qua kiểm tra quyền dưới dạng text:
+With Servlets, the following snippet illustrates serving an authorized note as text:
 
 ```java
-// Được đặt trong luồng xử lý đã xác minh quyền đọc ghi chú.
-// Biến note là dữ liệu nghiệp vụ, không phải HTML đã được tin cậy.
+// Placed in a handling flow that already verified read permission on the note.
+// The note variable is business data, not trusted HTML.
 response.setHeader("X-Content-Type-Options", "nosniff");
 response.setContentType("text/plain");
 response.setCharacterEncoding("UTF-8");
 response.getWriter().write(note);
 ```
 
-Cần đặt metadata trước khi response đã commit và trước khi lấy writer theo hợp đồng encoding của Servlet. Ví dụ chỉ minh họa phản hồi text; không cung cấp xác thực, phân quyền, giới hạn dung lượng hoặc toàn bộ xử lý lỗi.
+Metadata must be set before the response is committed and before obtaining the writer per the Servlet encoding contract. The example only illustrates a text response; it does not provide authentication, authorization, size limits, or full error handling.
 
-Nếu endpoint thật sự trả JSON, nên dùng serializer JSON phù hợp và media type JSON thay vì nối chuỗi hoặc gắn nhãn text để né lỗi. Nếu dữ liệu này về sau được đưa vào giao diện HTML, phía sử dụng vẫn phải dùng cơ chế hiển thị text hoặc bảo vệ theo ngữ cảnh đích.
+If an endpoint actually returns JSON, use an appropriate JSON serializer and JSON media type rather than string concatenation or labeling as text to evade errors. If this data is later placed into an HTML UI, the consumer must still use text rendering or context-appropriate protection.
 
-### 8.2. Header writer trong security filter chain
+### 8.2. Header writer in the security filter chain
 
-Spring Security Servlet có hỗ trợ Content Type Options trong hệ thống response header. Có thể biểu đạt cấu hình trong chain hiện có như sau:
+Spring Security Servlet supports Content Type Options in its response header system. Configuration can be expressed in an existing chain as:
 
 ```java
 import org.springframework.security.config.Customizer;
 
-// Trích đoạn trong cấu hình HttpSecurity hiện có.
+// Excerpt within an existing HttpSecurity configuration.
 http.headers(headers -> headers
         .contentTypeOptions(Customizer.withDefaults()));
 ```
 
-Đây là trích đoạn cấu hình header, không phải một security configuration hoàn chỉnh. Cần đối chiếu phiên bản sử dụng và các chain thực tế của ứng dụng. Tài liệu về hỗ trợ này nằm tại [Spring Security Servlet: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html#servlet-headers-content-type-options).
+This is a header configuration excerpt, not a complete security configuration. Check the version in use and the application's actual filter chains. Documentation for this support is at [Spring Security Servlet: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html#servlet-headers-content-type-options).
 
-Một route không chạy qua chain chứa header writer sẽ không được bao phủ bởi writer đó. Cấu hình nhiều chain, bỏ qua tài nguyên hoặc tắt default headers có thể làm kết quả khác kỳ vọng. Không sửa bằng cách bỏ kiểm tra quyền của một route chỉ để header xuất hiện; cần giải quyết đúng phạm vi cấu hình.
+A route not traversing the chain containing the header writer will not be covered by that writer. Multiple chains, ignored resources, or disabled default headers can alter expected results. Do not fix this by removing permission checks from a route just so the header appears; fix the configuration scope properly.
 
-Nếu endpoint và filter cùng quản lý header, phải kiểm tra kết quả hợp nhất tại response cuối cùng. Chọn trách nhiệm rõ ràng thay vì mặc định mọi cách thêm header đều tương đương.
+If both endpoints and filters manage headers, inspect the merged result on the final response. Assign clear responsibility instead of assuming every way of adding headers behaves identically.
 
-## 9. Ví dụ NGINX và kế thừa cấu hình
+## 9. NGINX example and configuration inheritance
 
-Một directive minh họa trong block phù hợp:
+An illustrative directive in an appropriate block:
 
 ```nginx
 add_header X-Content-Type-Options nosniff always;
 ```
 
-`always` giúp áp dụng việc thêm header không phụ thuộc vào tập status code giới hạn của `add_header` khi không dùng tham số này. Quy tắc kế thừa còn phụ thuộc các directive ở cấp con và cấu hình phiên bản đang chạy. Xem [NGINX ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header).
+`always` ensures the header addition applies regardless of `add_header`'s restricted default status-code set when omitted. Inheritance rules also depend on child-level directives and the running version's config. See [NGINX ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header).
 
-Ví dụ một location có header riêng theo mô hình kế thừa thông thường cần được kiểm tra cùng header bảo mật:
+Example of a location with its own headers under typical inheritance rules that must be checked alongside security headers:
 
 ```nginx
 location /assets/ {
     add_header X-Content-Type-Options nosniff always;
     add_header Cache-Control "public, max-age=3600";
-    # Các directive phục vụ tài nguyên thuộc cấu hình ứng dụng thực tế.
+    # Asset-serving directives belonging to the actual application config.
 }
 ```
 
-Không áp dụng đoạn cấu hình rời này như một cấu hình server hoàn chỉnh. Nó chưa xác định nguồn tài nguyên, TLS, mapping MIME hoặc chính sách proxy. Các phiên bản có cơ chế điều chỉnh kế thừa cần được đọc theo cấu hình có hiệu lực thay vì giả định cùng một hành vi ở mọi hệ thống.
+Do not apply this isolated snippet as a complete server configuration. It does not define asset sources, TLS, MIME mappings, or proxy policies. Versions with inheritance-tuning mechanisms must be read via effective config rather than assuming identical behavior across all systems.
 
-`add_header` là thao tác thêm header, không phải bằng chứng tự động xóa một giá trị từ upstream. Nếu tầng biên được chọn làm nơi chuẩn hóa, cần thiết kế cách xử lý giá trị đã có và kiểm tra cả response do upstream lẫn proxy tạo.
+`add_header` adds a header; it does not automatically remove an upstream value. If the edge layer is chosen as the normalization point, design how existing values are handled and test both upstream-generated and proxy-generated responses.
 
-Vấn đề MIME của `/assets/app.js` vẫn phải được sửa tại nơi xác định media type. Thêm `nosniff` chỉ có thể làm sự không tương thích trở nên rõ ràng hơn, chứ không biến một response HTML fallback thành JavaScript hợp lệ.
+MIME issues on `/assets/app.js` must still be fixed where media types are determined. Adding `nosniff` may only make the mismatch clearer, rather than turning an HTML fallback response into valid JavaScript.
 
-## 10. Cache, redirect và các response dễ bị bỏ sót
+## 10. Caching, redirects, and easily missed responses
 
-### 10.1. Cache phải gắn đúng metadata với đúng body
+### 10.1. Caches must pair the right metadata with the right body
 
-Một asset có body mới nhưng metadata cũ có thể bị chặn dù origin đã sửa. Khi thay media type hoặc chính sách phân phối, cần xem xét cache key, biến thể, thời hạn và cách cập nhật nội dung đã lưu.
+An asset with a new body yet stale metadata can be blocked even after the origin is fixed. When changing media types or delivery policies, review cache keys, variants, TTLs, and how stored content is invalidated.
 
-Không chỉ kiểm tra cache miss. Cache hit ở CDN và dữ liệu được browser dùng lại có thể đi qua đường khác. Bằng chứng phải cho biết đang quan sát origin hay response thực sự được phân phối tới client.
+Do not test only cache misses. CDN cache hits and browser-reused data may follow different paths. Evidence must indicate whether origin or client-delivered responses are being observed.
 
-Với response 304, trình duyệt dùng biểu diễn đã lưu và cập nhật metadata theo cơ chế cache. Không yêu cầu 304 phải chứa body hoặc media type giả như một response 200 mới. Ca kiểm thử nên quan sát kết quả tải thực tế sau revalidation, gồm thông tin của biểu diễn được dùng lại.
+For 304 responses, the browser uses the stored representation and updates metadata per caching mechanisms. Do not require 304 responses to carry bodies or fake media types like a fresh 200 response. Test cases should observe the actual load result after revalidation, including metadata of the reused representation.
 
-### 10.2. Redirect không truyền chính sách cho đích cuối
+### 10.2. Redirects do not transfer policy to the final target
 
-Một response 302 có `nosniff` không chứng minh tài nguyên cuối cùng cũng có. Nếu `/assets/app.js` chuyển hướng sang host CDN hoặc sang trang đăng nhập, cần kiểm tra response sau chuyển hướng.
+A 302 response carrying `nosniff` does not prove the final resource has it. If `/assets/app.js` redirects to a CDN host or a login page, inspect the post-redirect response.
 
-Trường hợp phổ biến là một request script nhận HTML đăng nhập hoặc trang SPA fallback. Nếu bị chặn do MIME, cần xác định vì sao route tài nguyên trả sai nội dung; bỏ header có thể che một triệu chứng nhưng không sửa đường đi dữ liệu.
+A common case is a script request receiving login HTML or an SPA fallback page. If blocked due to MIME, determine why the asset route returned the wrong content; dropping the header may hide a symptom without fixing the data path.
 
-### 10.3. Lỗi có body cũng cần được phân loại
+### 10.3. Error bodies also need classification
 
-Một endpoint JSON khi thành công có thể trả JSON nhưng khi lỗi lại trả một trang HTML do tầng khác tạo. Điều này cần được công bố hoặc chuẩn hóa theo hợp đồng, nhất là với tài nguyên script/style.
+A JSON endpoint may return JSON on success yet return an HTML page generated by another layer on error. This must be documented or standardized per contract, especially for script/style resources.
 
-Không bắt mọi body lỗi dùng cùng media type của response thành công nếu thực tế không cùng định dạng. Body lỗi HTML phải có kiểu phù hợp; đồng thời đường tải asset không được coi HTML lỗi là mã ứng dụng hợp lệ.
+Do not force every error body to use the success response's media type if the actual format differs. HTML error bodies must have an appropriate type; meanwhile, asset loading paths must not treat error HTML as valid application code.
 
-Nếu ứng dụng có service worker tạo hoặc biến đổi response, đường đó cũng cần được xem xét theo phạm vi. Kiểm tra chỉ tại origin không chứng minh mọi response được cung cấp từ cache ứng dụng có cùng metadata.
+If the application has a service worker generating or transforming responses, that path must also be reviewed within scope. Checking only at origin does not prove responses served from application cache share the same metadata.
 
-## 11. Nghiệm thu bằng HTTP và bằng hành vi trình duyệt
+## 11. HTTP acceptance and browser behavior acceptance
 
-### 11.1. Hai lớp kiểm chứng khác nhau
+### 11.1. Two distinct verification layers
 
-Kiểm tra HTTP trả lời các câu hỏi: header có xuất hiện, giá trị là gì, Content-Type có đúng và tầng nào tạo response. Kiểm tra trình duyệt trả lời: một tài nguyên được dùng trong ngữ cảnh cụ thể có bị chặn hoặc hoạt động như kỳ vọng không.
+HTTP checks answer: is the header present, what is its value, is `Content-Type` correct, and which layer produced the response? Browser checks answer: is a resource used in a specific context blocked or functioning as expected?
 
-Cả hai đều cần thiết. Một ảnh chụp DevTools có header không chứng minh mọi route đã được bao phủ. Một ca script không chạy cũng chưa chứng minh nguyên nhân là `nosniff`, vì CSP, lỗi mạng hoặc lỗi cú pháp có thể tạo cùng biểu hiện.
+Both are required. A DevTools screenshot showing the header does not prove every route is covered. A script failing to run also does not prove `nosniff` was the cause, as CSP, network errors, or syntax errors can produce the same symptom.
 
-Không chỉ dùng request HEAD để đại diện mọi GET. Server hoặc lớp phân phối có thể tạo metadata khác nhau; khi kiểm tra tài nguyên, cần xác minh đường GET và body phù hợp, đồng thời xử lý các semantics không có body đúng cách.
+Do not use HEAD requests alone to represent all GET requests. Servers or delivery layers may produce different metadata; when checking resources, verify GET paths and appropriate bodies while handling bodyless semantics properly.
 
-### 11.2. Fixture script an toàn và có đối chứng
+### 11.2. Safe, controlled script fixtures
 
-Trong môi trường kiểm thử được phép, có thể dùng nội dung vô hại:
+In an authorized test environment, harmless content can be used:
 
 ```javascript
 window.mimeProbeRuns = (window.mimeProbeRuns || 0) + 1;
 ```
 
-Tạo hai response fixture có cùng body:
+Create two fixture responses with the same body:
 
 ```text
 Fixture A:
@@ -353,106 +353,106 @@ Fixture B:
   X-Content-Type-Options: nosniff
 ```
 
-Khi tải như classic script trong một trang kiểm thử với điều kiện khác được kiểm soát, A là ca dương và B là ca âm. Cần quan sát header thực tế, lỗi tải hoặc thông báo MIME và biến đánh dấu trong từng ngữ cảnh sạch.
+When loaded as a classic script in a test page with other conditions controlled, A is the positive case and B is the negative case. Observe actual headers, load errors or MIME notices, and the marker variable in each clean context.
 
-Không dùng việc module script bị chặn sai MIME để kết luận riêng tác dụng của header: module có các quy tắc MIME nghiêm ngặt của chính nó. Cũng không yêu cầu fixture bỏ header chắc chắn phải chạy trên mọi trình duyệt, vì các kiểm soát khác và hành vi hiện tại có thể vẫn ngăn nó.
+Do not use a module script blocked for wrong MIME to conclude the header's effect on its own: modules have their own strict MIME rules. Nor should you require a headerless fixture to definitely run across all browsers, as other controls and current behaviors may still block it.
 
-Fixture không cần đọc cookie, gửi dữ liệu ra ngoài hoặc thực hiện hành vi nguy hiểm. Mục tiêu là chứng minh tài nguyên được dùng hay bị chặn trong đúng ngữ cảnh.
+Fixtures do not need to read cookies, exfiltrate data, or perform dangerous actions. The goal is proving whether the resource is used or blocked in the right context.
 
-### 11.3. Fixture stylesheet
+### 11.3. Stylesheet fixtures
 
-Có thể dùng một quy tắc CSS đơn giản làm đổi màu một phần tử đánh dấu. Response `text/css` là ca dương; cùng body được gắn `text/plain` và `nosniff` là ca âm khi tải như stylesheet.
+A simple CSS rule changing a marker element's color can be used. A `text/css` response is the positive case; the same body served with `text/plain` and `nosniff` is the negative case when loaded as a stylesheet.
 
-Kiểm tra computed style và đường tải tài nguyên thay vì chỉ nhìn trang bằng mắt. Điều kiện trang kiểm thử phải cho phép stylesheet hợp lệ, tránh một CSP hoặc lỗi đường dẫn vô tình làm cả hai ca đều thất bại.
+Check computed styles and resource loading paths rather than just visually inspecting the page. Test page conditions must permit valid stylesheets, avoiding a CSP or broken path that accidentally causes both cases to fail.
 
-### 11.4. Ma trận nghiệm thu minh họa
+### 11.4. Illustrative acceptance matrix
 
-Các ca sau là kế hoạch kiểm chứng, không phải báo cáo đã chạy trên một sản phẩm cụ thể:
+The cases below form a verification plan, not a report already run on a specific product:
 
-| Ca | Điều kiện | Kết quả cần quan sát |
+| Case | Condition | What to observe |
 | --- | --- | --- |
-| JSON đúng kiểu | API thành công trả JSON | Media type đúng và header chuẩn tại biên |
-| Text do người dùng tạo | Ghi chú chứa chuỗi trông giống script | Phục vụ như text, không tự đổi thành mã |
-| Script hợp lệ | Artifact do ứng dụng phát hành | Đúng JavaScript MIME type, tải được khi các điều kiện khác hợp lệ |
-| Script sai kiểu | Fixture text được dùng làm classic script | Bị chặn theo kiểm tra MIME với `nosniff` |
-| CSS hợp lệ | Stylesheet `text/css` | Style được áp dụng theo kỳ vọng |
-| CSS sai kiểu | Cùng body nhưng `text/plain` | Không được áp dụng như stylesheet trong ca kiểm thử |
-| Header sai giá trị | Giá trị `true` hoặc `no-sniff` | Phát hiện vi phạm profile, không chỉ kiểm tra tên header |
-| Metadata do client điều khiển | Upload khai báo loại thực thi ngoài chính sách | Server không phản chiếu thành response có quyền thực thi |
-| Lỗi ứng dụng | Response 4xx/5xx có body | MIME của body lỗi và header đúng profile |
-| Lỗi tại biên | Proxy/CDN tạo body lỗi | Không mất chính sách do bỏ qua ứng dụng |
-| Cache hit | Tài nguyên được trả từ cache | Metadata đúng với body được dùng |
-| Revalidation | Browser nhận 304 và dùng lại body | Biểu diễn hiệu lực vẫn nhất quán |
-| Redirect | Tài nguyên đi qua chuyển hướng | Đối chiếu response cuối, không chỉ hop đầu |
-| Nhiều giá trị | App và proxy cùng phát header | Phát hiện trùng/mâu thuẫn theo quy tắc triển khai |
-| Không có body | Response có semantics không mang nội dung | Không bị ép một Content-Type giả để vượt kiểm tra |
+| Properly typed JSON | Successful API returns JSON | Correct media type and standard header at boundary |
+| User-generated text | Note contains script-like string | Served as text, not turned into code |
+| Valid script | Application-released artifact | Valid JavaScript MIME type, loads when other conditions pass |
+| Wrongly typed script | Text fixture used as classic script | Blocked by MIME check with `nosniff` |
+| Valid CSS | `text/css` stylesheet | Styles applied as expected |
+| Wrongly typed CSS | Same body but `text/plain` | Not applied as stylesheet in test case |
+| Wrong header value | Value `true` or `no-sniff` | Detect profile violation, not just header name |
+| Client-controlled metadata | Upload declares out-of-policy executable type | Server does not reflect as an executable response |
+| Application error | Body-bearing 4xx/5xx response | Error body MIME and header match profile |
+| Edge error | Proxy/CDN generates error body | Policy not lost by bypassing application |
+| Cache hit | Resource served from cache | Metadata matches served body |
+| Revalidation | Browser receives 304 and reuses body | Effective representation remains consistent |
+| Redirect | Resource goes through redirects | Check final response, not just first hop |
+| Multiple values | App and proxy both emit header | Detect duplicates/conflicts per deployment rules |
+| Bodyless | Response with no-content semantics | Not forced into fake Content-Type to pass checks |
 
-Tập trình duyệt và phiên bản được hỗ trợ cần được ghi trong bằng chứng. Hành vi được chứng minh ở một phiên bản không nên được mô tả như bảo đảm tuyệt đối cho mọi user agent, thư viện HTTP hoặc ứng dụng ngoài trình duyệt.
+Supported browsers and versions must be recorded in evidence. Behavior proven in one version should not be described as an absolute guarantee for every user agent, HTTP library, or non-browser application.
 
-## 12. Các kiểm soát liên quan không được đánh đồng
+## 12. Related controls that must not be conflated
 
-| Kiểm soát | Câu hỏi chính |
+| Control | Primary question |
 | --- | --- |
-| `Content-Type` | Biểu diễn này được công bố thuộc loại gì? |
-| `X-Content-Type-Options` | Việc dùng tài nguyên theo kiểu MIME trong ngữ cảnh liên quan có được ràng buộc không? |
-| Output encoding / sanitization | Dữ liệu không đáng tin có được biểu diễn hoặc làm sạch đúng ngữ cảnh không? |
-| CSP | Trang được phép tải hoặc thực thi những nguồn nội dung nào theo chính sách? |
-| CORS | Một số truy cập chéo origin từ trình duyệt có được phép đọc response không? |
-| `Content-Disposition` | Nội dung được trình bày inline hay theo luồng tải xuống được chỉ định? |
-| Xác thực và phân quyền | Chủ thể có được nhận hoặc thao tác với dữ liệu này không? |
+| `Content-Type` | What type is this representation declared to be? |
+| `X-Content-Type-Options` | Is resource usage by MIME type constrained in relevant contexts? |
+| Output encoding / sanitization | Is untrusted data represented or cleaned properly for context? |
+| CSP | Which content sources and behaviors is the page allowed to load or execute per policy? |
+| CORS | Are certain cross-origin browser accesses permitted to read responses? |
+| `Content-Disposition` | Is content presented inline or via a designated download flow? |
+| Authentication and authorization | Is the principal permitted to receive or act on this data? |
 
-Không dùng `nosniff` thay CORS hoặc phân quyền cho dữ liệu nhạy cảm. Một client không thực thi quy tắc trình duyệt vẫn có thể nhận byte nếu server cho phép. Header không mã hóa nội dung và không hạn chế một người đã tải được tệp lưu hoặc phân tích nó bằng công cụ khác.
+Do not use `nosniff` in place of CORS or authorization for sensitive data. A client not enforcing browser rules can still receive bytes if the server permits it. The header does not encrypt content and does not stop someone who downloaded a file from saving or analyzing it with other tools.
 
-Header cũng không ngăn mã ứng dụng tự diễn giải dữ liệu. Nếu một chuỗi lấy từ API được chuyển vào `eval()` hoặc đưa vào HTML bằng một sink không an toàn, đó là ranh giới sử dụng mới cần bảo vệ riêng.
+The header also does not stop application code from interpreting data itself. If an API-fetched string is passed to `eval()` or inserted into HTML via an unsafe sink, that is a new usage boundary requiring separate protection.
 
-Mục tiêu thiết kế là phối hợp các kiểm soát theo chức năng, không dùng một header làm nhãn “đã chống XSS” cho toàn hệ thống.
+The design goal is combining controls by function, not using one header as an "XSS-proof" label for the whole system.
 
-## 13. Triển khai và xử lý khi bật header làm hỏng chức năng
+## 13. Deployment and handling when enabling the header breaks functionality
 
-Nếu bật `nosniff` khiến JavaScript hoặc CSS không tải, nên điều tra media type và body thực tế. Các nguyên nhân có thể là mapping static resource sai, proxy trả trang lỗi, chuyển hướng đăng nhập, asset cũ trong cache hoặc route SPA fallback bắt nhầm đường tài nguyên.
+If enabling `nosniff` stops JavaScript or CSS from loading, investigate actual media types and bodies. Causes can include wrong static resource mappings, proxies returning error pages, login redirects, stale cached assets, or SPA fallback routes catching asset paths by mistake.
 
-Một quy trình xử lý theo yêu cầu đã thiết kế:
+A remediation workflow aligned with designed requirements:
 
 ```text
-Xác định tài nguyên và response cuối cùng
-    -> đối chiếu body thực tế với Content-Type
-    -> xác định thành phần tạo hoặc sửa metadata
-    -> sửa mapping / route / artifact / cache theo nguyên nhân
-    -> kiểm chứng ca dương và ca âm trong phạm vi bị ảnh hưởng
+Identify the resource and final response
+    -> compare actual body against Content-Type
+    -> identify the component creating or altering metadata
+    -> fix mapping / route / artifact / cache per root cause
+    -> verify positive and negative cases within affected scope
 ```
 
-Không sửa bằng cách gắn `text/javascript` cho mọi nội dung đang bị chặn. Cách đó có thể cấp vai trò thực thi cho một response text hoặc lỗi không đáng tin. Nếu cần ngoại lệ tạm, phải giới hạn route, owner, thời hạn và biện pháp bù theo quy trình của sản phẩm.
+Do not fix by assigning `text/javascript` to every blocked resource. That can grant an execution role to untrusted text or error responses. If a temporary exception is needed, restrict route, owner, expiration, and compensating controls per product process.
 
-Khi chuyển CDN, thêm loại tệp hoặc thay pipeline build, cần đánh giá lại cặp body–metadata tại đường phân phối. Bản vá ở origin chưa đủ nếu client vẫn nhận một biến thể cũ.
+When switching CDNs, adding file types, or changing build pipelines, re-evaluate body–metadata pairs on the delivery path. An origin patch is insufficient if clients still receive an old variant.
 
-Theo dõi lỗi MIME có thể hỗ trợ phát hiện sai cấu hình, nhưng chỉ số “không có báo lỗi” không chứng minh header luôn có mặt. Cần các ca kiểm tra chủ động có phạm vi và dữ liệu inventory của tài nguyên, host và route liên quan.
+Monitoring MIME errors can help detect misconfigurations, yet "zero error reports" does not prove the header is always present. Proactive, scoped test cases and inventory data across relevant assets, hosts, and routes are needed.
 
-## 14. Một hồ sơ yêu cầu gọn cho thiết kế HTTP
+## 14. A concise requirement record for HTTP design
 
 ```text
 ID: HTTP-XCTO-001
-Tài sản: cách trình duyệt diễn giải nội dung do hệ thống phục vụ.
+Asset: how browsers interpret content served by the system.
 
-Đe dọa:
-  Dữ liệu hoặc response sai MIME được dùng trong vai trò script/style;
-  chính sách mất tại proxy, lỗi, cache hoặc đường phân phối khác.
+Threat:
+  Data or mis-typed responses used in script/style roles;
+  policy lost at proxies, errors, caches, or other delivery paths.
 
-Yêu cầu:
-  - Response trong profile phải có giá trị nosniff tại biên client.
-  - Nội dung phải có media type đúng và được server kiểm soát.
-  - Client không tự chọn media type có khả năng thực thi cho dữ liệu
-    vốn chỉ được phép dùng như text hoặc download.
-  - Script/CSS hợp lệ tiếp tục hoạt động; ca sai kiểu bị chặn theo
-    ngữ cảnh và tập trình duyệt đã xác định.
+Requirements:
+  - Responses in profile must carry nosniff at the client boundary.
+  - Content must have accurate, server-controlled media types.
+  - Clients do not self-select executable media types for data
+    intended only as text or downloads.
+  - Valid scripts/CSS keep working; wrong-type cases are blocked
+    per defined contexts and browser set.
 
-Phạm vi kiểm chứng:
-  - Ứng dụng, static resource, nội dung người dùng và response lỗi.
-  - Proxy/CDN, cache hit, revalidation và response sau redirect.
-  - Header đầy đủ, MIME/body phù hợp và hành vi trình duyệt.
+Verification scope:
+  - Application, static resources, user content, and error responses.
+  - Proxy/CDN, cache hits, revalidation, and post-redirect responses.
+  - Complete headers, matching MIME/body, and browser behavior.
 
-Giới hạn:
-  Không thay thế phân quyền, output encoding, sanitization, CSP,
-  bảo vệ upload hoặc chính sách cô lập nội dung chủ động.
+Limitations:
+  Does not replace authorization, output encoding, sanitization, CSP,
+  upload protections, or active content isolation policies.
 ```
 
-Giá trị của `X-Content-Type-Options` đến từ việc ràng buộc cách dùng nội dung cùng với một hợp đồng MIME đúng. Khi yêu cầu nêu được phạm vi response, nguồn quyết định media type và bằng chứng hành vi, `nosniff` trở thành một phần kiểm soát HTTP có thể nghiệm thu thay vì một header chỉ được thêm để hoàn thành checklist.
+The value of `X-Content-Type-Options` comes from constraining content usage alongside a correct MIME contract. When requirements specify response scope, media-type decision sources, and behavioral evidence, `nosniff` becomes a testable HTTP control rather than a header added merely to check a box.

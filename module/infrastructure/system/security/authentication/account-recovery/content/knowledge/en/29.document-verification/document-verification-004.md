@@ -1,149 +1,149 @@
-# Document data extraction — Trích xuất dữ liệu giấy tờ trong khôi phục tài khoản
+# Document data extraction in account recovery
 
-Khi người dùng mất mật khẩu, thiết bị MFA hoặc passkey, một số dịch vụ cho phép dùng giấy tờ để hỗ trợ khôi phục tài khoản. Trước khi đánh giá giấy tờ và đối chiếu danh tính, hệ thống cần đọc các thông tin như họ tên, ngày sinh, số giấy tờ và cơ quan phát hành từ ảnh hoặc dữ liệu có cấu trúc. Công việc đó gọi là **document data extraction**.
+When users lose their password, MFA device, or passkey, some services allow using identity documents to assist account recovery. Before evaluating the document and matching the identity, the system needs to read information such as full name, date of birth, document number, and issuing authority from images or structured data. That task is called **document data extraction**.
 
-Trích xuất tốt tạo ra dữ liệu có cấu trúc, giữ được nguồn gốc và thể hiện rõ điều chưa chắc chắn. Nếu hệ thống đọc nhầm một ký tự rồi dùng kết quả đó để tự động khôi phục tài khoản, lỗi nhận dạng văn bản có thể trở thành lỗi cấp quyền.
+Good extraction produces structured data, preserves provenance, and explicitly represents uncertainty. If the system misreads a character and uses that result to automatically recover an account, a text-recognition error can become an authorization error.
 
-## 1. Mục tiêu và ranh giới của bước trích xuất
+## 1. Goals and boundaries of the extraction step
 
-Giả sử chị An mất điện thoại chứa ứng dụng xác thực. Dịch vụ đã liên kết tài khoản của chị với một danh tính được xác minh từ trước và có chính sách cho phép sử dụng giấy tờ trong một nhánh recovery. Chị gửi ảnh giấy tờ qua hồ sơ khôi phục đang mở.
+Suppose An loses the phone containing her authenticator app. The service has previously linked her account to a verified identity and has a policy allowing documents in a recovery branch. She submits document photos through an open recovery case.
 
-Bước extraction cần trả lời:
+The extraction step needs to answer:
 
-- Ảnh thuộc loại giấy tờ và phiên bản bố cục nào mà hệ thống hỗ trợ?
-- Những trường cần thiết có xuất hiện và đọc được không?
-- Mỗi giá trị được lấy từ vị trí, mặt giấy tờ và nguồn nào?
-- Trường nào chắc chắn về cách đọc, trường nào thiếu, mơ hồ hoặc mâu thuẫn?
+- Which supported document type and layout version does the image belong to?
+- Are the required fields present and legible?
+- From which location, document side, and source was each value read?
+- Which fields are read with certainty, and which are missing, ambiguous, or conflicting?
 
-Kết quả extraction không tự trả lời được các câu hỏi: giấy tờ có thật không, thông tin có được cơ quan phát hành xác nhận không, người gửi có phải chủ giấy tờ không, và danh tính đó có sở hữu tài khoản đang yêu cầu khôi phục không.
+Extraction results do not on their own answer whether the document is genuine, whether the issuer confirmed the information, whether the submitter is the document holder, or whether that identity owns the account requesting recovery.
 
-NIST phân biệt việc xác thực bằng chứng, xác thực thuộc tính và xác minh người trình bằng chứng. Phân biệt này giúp đặt extraction đúng vị trí: nó cung cấp đầu vào cho các hoạt động đó, không thay thế chúng. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
+NIST distinguishes validating evidence, validating attributes, and verifying the presenter of evidence. This separation places extraction in its proper role: it supplies inputs to those activities, rather than replacing them. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
 
-| Thành phần | Đầu ra chính | Điều không được suy ra từ đầu ra |
+| Component | Primary output | What must not be inferred from the output |
 | --- | --- | --- |
-| Extraction | Các thuộc tính đã đọc cùng nguồn và mức bất định | Giấy tờ chính hãng |
-| Kiểm tra tính xác thực giấy tờ | Kết quả đánh giá dấu hiệu bảo an, sửa đổi hoặc bằng chứng mật mã | Người gửi là chủ giấy tờ |
-| Xác minh người trình giấy tờ | Kết quả liên kết người đang tham gia với bằng chứng | Người đó sở hữu một tài khoản bất kỳ có tên giống nhau |
-| Đối chiếu với tài khoản | Kết quả so với liên kết danh tính đã thiết lập trước | Được phép bỏ qua chính sách recovery |
-| Quyết định recovery | Quyền khôi phục có giới hạn theo chính sách tổng thể | Quyền này có thể cấp chỉ vì OCR đọc được ảnh |
+| Extraction | Read attributes with provenance and uncertainty level | Genuine document |
+| Document authenticity check | Evaluation of security features, tampering, or cryptographic proof | Submitter is the document holder |
+| Presenter verification | Result linking the participant to the evidence | That the person owns any account with a matching name |
+| Account matching | Comparison against previously established identity binding | Permission to bypass recovery policy |
+| Recovery decision | Scoped recovery privileges per overall policy | That rights can be granted simply because OCR read the image |
 
-Nếu tài khoản trước đây chỉ đăng ký bằng bí danh và chưa có liên kết đáng tin cậy với danh tính trên giấy tờ, hệ thống không được tạo ra liên kết sở hữu mới chỉ từ tên giống nhau. Trường hợp này cần một nhánh xử lý khác theo chính sách của dịch vụ.
+If an account was previously registered only with a pseudonym and has no trusted binding to the identity on the document, the system must not create a new ownership link based solely on a matching name. This scenario requires a different handling branch per service policy.
 
-## 2. Xác định dữ liệu cần đọc trước khi nhận ảnh
+## 2. Define required fields before ingesting images
 
-Không nên yêu cầu OCR lấy mọi nội dung nhìn thấy rồi đưa toàn bộ vào hồ sơ recovery. Hãy định nghĩa tập thuộc tính cần thiết cho mục đích đối chiếu, theo loại giấy tờ được chấp nhận.
+Do not instruct OCR to dump all visible text directly into the recovery case. Define the attribute set needed for matching per accepted document type.
 
-| Trường | Biểu diễn phù hợp | Rủi ro thường gặp |
+| Field | Appropriate representation | Common risks |
 | --- | --- | --- |
-| Loại giấy tờ, phiên bản mẫu | Mã trong danh mục hỗ trợ có phiên bản | Áp dụng parser của loại thẻ khác |
-| Nơi hoặc tổ chức phát hành | Giá trị theo cấu hình của mẫu giấy tờ | Nhầm quốc tịch với nơi phát hành |
-| Số giấy tờ | Chuỗi ký tự | Mất số 0 đầu, nhầm `O/0`, `I/1` |
-| Họ tên | Chuỗi Unicode, giữ cả cách đọc gốc | Mất dấu, tự đảo thứ tự tên |
-| Ngày sinh | Ngày đầy đủ khi đủ căn cứ, hoặc dữ liệu chưa phân giải | Nhầm ngày với tháng, đoán thế kỷ |
-| Ngày hết hạn | Ngày hoặc trạng thái đặc thù của mẫu | Biến trường không có thành ngày mặc định |
-| Nguồn của từng trường | Mặt ảnh, vùng ảnh, phương pháp đọc | Không biết giá trị đến từ đâu khi có tranh chấp |
+| Document type, template version | Versioned code in supported catalog | Applying a parser for a different card type |
+| Issuing place or authority | Value per document template configuration | Confusing nationality with issuing authority |
+| Document number | Character string | Dropping leading zeros, confusing `O/0`, `I/1` |
+| Full name | Unicode string, preserving original reading | Losing diacritics, automatically reversing name order |
+| Date of birth | Full date when sufficiently grounded, or unresolved data | Swapping day and month, guessing century |
+| Expiration date | Date or template-specific status | Turning an absent field into a default date |
+| Per-field source | Image side, region, reading method | Not knowing where a value came from during disputes |
 
-Số giấy tờ nên đi kèm loại giấy tờ và nơi phát hành trong miền đối chiếu. Một chuỗi số riêng lẻ không mặc nhiên là định danh duy nhất giữa mọi quốc gia, cơ quan và loại giấy tờ.
+Document numbers should accompany document type and issuing place within the matching domain. A standalone number string is not inherently a unique identifier across all countries, authorities, and document types.
 
-Địa chỉ, giới tính, nơi sinh, chữ ký hay ảnh chân dung không phải mặc định đều cần cho extraction phục vụ recovery. Chỉ đưa chúng vào hợp đồng dữ liệu khi có mục đích đã xác định. Việc nhận ảnh toàn mặt giấy tờ có thể làm lộ nhiều dữ liệu hơn phần cần trích xuất; thiết kế lưu trữ và phân quyền phải tính cả dữ liệu trên ảnh gốc.
+Address, gender, birthplace, signature, or portrait photo are not necessarily required for recovery extraction. Include them in the data contract only when a defined purpose exists. Receiving full-side document images can expose more data than the subset needing extraction; storage and access-control design must account for data on the raw image as well.
 
-## 3. Quy trình xử lý và các ranh giới tin cậy
+## 3. Processing workflow and trust boundaries
 
 ```mermaid
 flowchart TD
-    A[Hồ sơ recovery có quyền tải lên giới hạn] --> B[Nhận bằng chứng vào vùng cách ly]
-    B --> C[Kiểm tra định dạng và giới hạn tài nguyên]
-    C --> D[Đánh giá chất lượng và nhận diện mẫu]
-    D --> E[OCR vùng nhìn thấy và đọc vùng có cấu trúc]
-    E --> F[Chuẩn hóa có giữ nguồn gốc]
-    F --> G[Kiểm tra đủ trường và nhất quán]
-    G --> H{Có đủ dữ liệu cho bước tiếp theo?}
-    H -->|Có| I[Chuyển sang đánh giá bằng chứng và danh tính]
-    H -->|Thiếu hoặc mờ| J[Yêu cầu chụp lại có giới hạn]
-    H -->|Mơ hồ hoặc mâu thuẫn| K[Xử lý theo chính sách hoặc duyệt thủ công]
+    A[Recovery case with scoped upload permission] --> B[Receive evidence into quarantine area]
+    B --> C[Check format and resource limits]
+    C --> D[Assess quality and recognize template]
+    D --> E[OCR visual zone and read structured zones]
+    E --> F[Normalize while preserving provenance]
+    F --> G[Check field completeness and consistency]
+    G --> H{Sufficient data for next step?}
+    H -->|Yes| I[Proceed to evidence and identity evaluation]
+    H -->|Missing or blurry| J[Request bounded recapture]
+    H -->|Ambiguous or conflicting| K[Handle per policy or manual review]
 ```
 
-Đây là thiết kế minh họa cho một dịch vụ recovery, không phải sơ đồ chứng nhận mức đảm bảo danh tính. Mỗi lần xử lý phải gắn với `attemptId`, `evidenceId` và phiên bản bằng chứng do server quản lý.
+This is an illustrative design for a recovery service, not an identity-assurance certification diagram. Every processing run must bind to server-managed `attemptId`, `evidenceId`, and evidence version.
 
-### 3.1. Tiếp nhận bằng chứng
+### 3.1. Evidence intake
 
-Người đang khôi phục tài khoản thường chưa có phiên đăng nhập đầy đủ. Vì vậy, quyền upload cần được cấp qua một recovery session có phạm vi hẹp: chỉ được gửi bằng chứng cho đúng hồ sơ, trong thời hạn và hạn mức cho phép. Quyền gửi ảnh không đồng nghĩa được đọc ảnh của hồ sơ khác hoặc sửa thông tin tài khoản.
+Someone recovering an account usually lacks a full login session yet. Therefore, upload permission must be issued through a narrowly scoped recovery session: allowed only to submit evidence for that exact case, within allowed deadlines and quotas. Permission to upload images does not grant permission to read other cases' images or modify account details.
 
-Áp dụng phòng vệ nhiều lớp cho upload: danh sách định dạng được phép, kiểm tra nội dung thực thay vì chỉ tin MIME do client khai báo, tên lưu trữ do server sinh và vị trí lưu riêng. Không coi một phép kiểm tra đuôi tệp hay chữ ký định dạng là đủ. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+Apply defense-in-depth for uploads: allowlist of formats, inspecting true content rather than trusting client-declared MIME types, server-generated storage names, and isolated storage locations. Do not treat an extension check or magic-byte check alone as sufficient. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 
-Trong pipeline minh họa, đặt thêm giới hạn cho số mặt ảnh, số trang, số pixel sau giải mã và thời gian xử lý. Một tệp nhỏ vẫn có thể tiêu tốn nhiều bộ nhớ khi được giải mã. Tiến trình đọc ảnh hoặc PDF chỉ cần quyền đọc bằng chứng của job và ghi kết quả extraction; nó không cần quyền đổi mật khẩu, gỡ MFA hay phát hành session đăng nhập.
+In the illustrative pipeline, enforce additional limits on image sides, page counts, post-decode pixel counts, and processing duration. A small file can still consume substantial memory when decoded. The process reading images or PDFs only needs permission to read the job's evidence and write extraction results; it does not need permissions to change passwords, remove MFA, or issue login sessions.
 
-Không dùng tên tệp, EXIF hoặc trường `accountId` do người gửi cung cấp làm căn cứ xác định chủ tài khoản. Server liên kết hồ sơ với tài khoản theo luồng recovery đã thiết kế; tên ảnh chỉ là dữ liệu không đáng tin cậy.
+Do not use filename, EXIF data, or a client-supplied `accountId` field to determine the account owner. The server binds the case to the account per the designed recovery flow; image filenames are untrusted data.
 
-### 3.2. Đánh giá chất lượng và tạo bản xử lý
+### 3.2. Quality assessment and derivative creation
 
-Ảnh bị chói, rung, cắt mất góc hoặc nén mạnh có thể làm thay đổi kết quả nhận dạng. Hệ thống nên phân biệt ảnh không đọc được với ảnh đọc được nhưng có dữ liệu không phù hợp.
+Glare, motion blur, cropped corners, or heavy compression can alter recognition outcomes. The system should distinguish unreadable images from readable images containing inconsistent data.
 
-Các thao tác như xoay ảnh, sửa phối cảnh và cắt vùng có thể phục vụ OCR. Lưu quan hệ giữa ảnh gốc và bản xử lý, gồm phiên bản công cụ và phép biến đổi, để truy ngược vị trí trường. Nếu chính sách giữ ảnh gốc, lưu nó riêng với quyền hạn và thời hạn rõ ràng.
+Operations such as rotation, perspective correction, and region cropping can assist OCR. Record the relationship between the original image and processed derivatives, including tool version and transformations, to trace field locations back. If policy retains original images, store them separately with explicit permissions and retention limits.
 
-Không dùng kỹ thuật sinh ảnh để tự điền nét chữ đã mất rồi coi phần sinh thêm là bằng chứng. Khi một vùng không đủ thông tin, kết quả đúng của extraction có thể là `UNREADABLE`.
+Do not use generative image techniques to fill in missing character strokes and treat the synthesized text as evidence. When a region lacks sufficient information, the accurate extraction output may be `UNREADABLE`.
 
-Digest của ảnh giúp liên kết kết quả với đúng byte đã nhận và phát hiện thay đổi trong quá trình xử lý. Digest không chứng minh nội dung ảnh là thật hoặc ảnh được chụp trong phiên recovery hiện tại.
+An image digest links results to the exact received bytes and detects alterations during processing. A digest does not prove the image content is authentic or was captured during the current recovery session.
 
-## 4. Đọc các nguồn dữ liệu trên giấy tờ
+## 4. Reading data sources on documents
 
-### 4.1. Vùng thông tin nhìn thấy và OCR
+### 4.1. Visual inspection zone and OCR
 
-OCR chuyển hình ảnh ký tự thành văn bản. Việc nhận đúng chữ chưa đủ để hiểu ý nghĩa trường: một ngày có thể là ngày sinh, ngày cấp hoặc ngày hết hạn. Parser cần dùng nhãn, vị trí và cấu trúc của mẫu giấy tờ được hỗ trợ.
+OCR converts character imagery into text. Recognizing characters correctly is not enough to know field semantics: a date could be date of birth, issue date, or expiration date. Parsers must use labels, positions, and structures of supported document templates.
 
-Một parser có thể trả về nhiều ứng viên khi không phân biệt được `O` với `0`. Không tự đổi mọi chữ `O` thành số `0` trên toàn ảnh: quy tắc hợp lý cho số giấy tờ có thể phá hỏng họ tên. Mỗi phép xử lý phải gắn với kiểu trường và hồ sơ mẫu tương ứng.
+A parser may return multiple candidates when unable to distinguish `O` from `0`. Do not globally convert every `O` to `0` across the entire image: a rule sensible for document numbers can corrupt full names. Each processing rule must bind to field type and the corresponding template profile.
 
-Với giấy tờ có hai mặt, kết quả cần chỉ rõ mặt nguồn. Không ghép một mặt trước của lần upload mới với mặt sau của bằng chứng cũ chỉ vì hồ sơ recovery giống nhau. Khi người dùng thay ảnh, tạo phiên bản bộ bằng chứng mới và xác định rõ hai mặt nào thuộc cùng bộ.
+For two-sided documents, results must indicate the source side. Do not pair a front side from a new upload with a back side from old evidence simply because the recovery case is the same. When a user replaces an image, create a new evidence-bundle version and explicitly record which two sides belong to the same set.
 
 ### 4.2. Machine Readable Zone — MRZ
 
-MRZ là vùng có bố cục ký tự dành cho máy đọc trên một số giấy tờ. Parser phải biết loại cấu trúc được hỗ trợ; không thể áp dụng một độ dài dòng và một bộ vị trí trường cho mọi giấy tờ.
+The MRZ is a zone with a machine-readable character layout on certain documents. Parsers must recognize the supported structure type; a single line length and fixed field offsets cannot be applied across all documents.
 
-Một số trường MRZ có check digit để phát hiện lỗi dữ liệu hoặc lỗi đọc. Check digit phù hợp là tín hiệu nhất quán nội bộ; người tạo dữ liệu giả cũng có thể tính lại nó. Do đó, không nâng `checkDigit=PASS` thành `documentAuthenticity=VERIFIED`.
+Some MRZ fields include check digits to detect data or reading errors. A valid check digit is an internal consistency signal; someone forging data can also recompute it. Therefore, never elevate `checkDigit=PASS` to `documentAuthenticity=VERIFIED`.
 
-Tên trong MRZ có thể được chuyển tự và giới hạn bởi cấu trúc biểu diễn. Tên nhìn thấy có dấu và tên MRZ không dấu cần được giữ thành hai nguồn, rồi so sánh theo quy tắc của mẫu. Không ghi đè tên gốc bằng tên MRZ chỉ để hai trường trông giống nhau.
+Names in the MRZ may be transliterated and constrained by structural representation. Visual names with diacritics and diacritic-free MRZ names should be kept as two distinct sources, then compared per template rules. Never overwrite the original name with the MRZ name just to make two fields look identical.
 
-Với ngày năm hai chữ số, phải có quy tắc phân giải theo đặc tả loại giấy tờ và ngữ cảnh được phép. Nếu vẫn có nhiều khả năng, đánh dấu mơ hồ; không lấy năm hiện tại rồi tự đoán một thế kỷ.
+For two-digit years, resolution rules must follow document specifications and permitted context. If multiple possibilities remain, mark as ambiguous; do not take the current year and arbitrarily guess a century.
 
-### 4.3. Mã vạch, QR và dữ liệu chip
+### 4.3. Barcodes, QR codes, and chip data
 
-Mã QR hoặc mã vạch có thể chứa dữ liệu đọc bằng máy, nhưng khả năng giải mã không tự chứng minh nguồn phát hành. Một QR chứa URL cũng không cho phép backend tự động truy cập địa chỉ đó. Hãy phân loại payload và chỉ dùng tích hợp đã được cấu hình, thay vì biến extractor thành công cụ tải URL tùy ý.
+QR codes or barcodes can carry machine-readable data, but decodability does not prove issuing authority. A QR code containing a URL also does not authorize the backend to automatically fetch that address. Classify payloads and only use pre-configured integrations, rather than turning the extractor into an arbitrary URL fetcher.
 
-Nếu một loại giấy tờ cung cấp dữ liệu có chữ ký số hoặc dữ liệu chip được bảo vệ, bước đọc dữ liệu vẫn cần tách khỏi bước kiểm chứng chữ ký và chuỗi tin cậy. Trạng thái nên biểu diễn rõ `NOT_CHECKED`, `VALID` hoặc `INVALID` theo kết quả thực, thay vì coi dữ liệu đọc thành công là dữ liệu đã xác thực.
+If a document provides digitally signed data or protected chip data, reading the data must remain separate from verifying signatures and trust chains. Statuses should explicitly express `NOT_CHECKED`, `VALID`, or `INVALID` per actual verification results, rather than treating readable data as verified data.
 
-Không lấy số nguồn làm số bằng chứng độc lập. Văn bản nhìn thấy, MRZ và QR có thể cùng bắt nguồn từ một giấy tờ bị sửa. Chúng hữu ích cho phát hiện mâu thuẫn, nhưng không tự tạo ra ba lần xác minh danh tính độc lập.
+Do not treat the number of sources as independent proof count. Visual text, MRZ, and QR codes can all derive from the same altered document. They are useful for catching inconsistencies, but do not create three independent identity verifications.
 
-## 5. Chuẩn hóa mà không làm mất thông tin
+## 5. Normalization without losing information
 
-Mỗi trường cần giữ được ba lớp:
+Each field should preserve three layers:
 
-1. **Dữ liệu đọc được:** văn bản hoặc payload nguyên trạng từ một nguồn cụ thể.
-2. **Giá trị chuẩn hóa:** biểu diễn dùng cho xử lý có cấu trúc, cùng quy tắc đã áp dụng.
-3. **Kết quả diễn giải:** trường đã phân giải được hay vẫn thiếu, mơ hồ hoặc xung đột.
+1. **Raw extracted data:** verbatim text or payload from a specific source.
+2. **Normalized value:** representation used for structured processing, along with the rules applied.
+3. **Interpretation outcome:** whether the field resolved or remains missing, ambiguous, or conflicting.
 
-### 5.1. Họ tên và Unicode
+### 5.1. Full names and Unicode
 
-Với họ tên tiếng Việt, có thể dùng Unicode NFC và xử lý khoảng trắng theo quy tắc đã công bố để giảm khác biệt biểu diễn. Giữ nguyên dấu và thứ tự tên trong dữ liệu gốc. Nếu tạo khóa so sánh không dấu, khóa đó chỉ là một tín hiệu phụ; nhiều tên khác nhau có thể trở thành cùng một chuỗi sau khi bỏ dấu.
+For Vietnamese names, Unicode NFC normalization and whitespace handling per published rules can reduce representational differences. Preserve diacritics and name order in original data. If a diacritic-stripped comparison key is generated, treat it only as a secondary signal; many distinct names become identical once diacritics are removed.
 
-Ký tự trông giống nhau không nhất thiết là cùng một ký tự. Không âm thầm sửa ký tự lạ hoặc loại bỏ toàn bộ ký tự ngoài ASCII để làm kết quả khớp với hồ sơ tài khoản.
+Characters that look alike are not necessarily the same code point. Do not silently replace unusual characters or strip all non-ASCII characters just to make results match the account profile.
 
-### 5.2. Số giấy tờ
+### 5.2. Document numbers
 
-Lưu số giấy tờ dưới dạng chuỗi. Ví dụ minh họa `"000012345"` phải giữ nguyên số 0 đầu. Chỉ bỏ dấu cách hoặc dấu phân cách nếu cấu hình của mẫu xác định chúng không thuộc định danh có nghĩa.
+Store document numbers as strings. An illustrative example `"000012345"` must preserve leading zeros. Strip spaces or separators only if template configuration defines them as non-meaningful parts of the identifier.
 
-Không cho thuật toán chọn tùy ý giữa `O` và `0` bằng cách xem phương án nào trùng với số đã lưu trên tài khoản. Cách làm đó khiến kết quả extraction bị kéo theo đáp án mong muốn. Bộ trích xuất nên tạo ứng viên từ bằng chứng; bộ đối chiếu độc lập đánh giá sự tương ứng và mức bất định.
+Do not let an algorithm arbitrarily choose between `O` and `0` by checking which variant matches the number saved on the account. Doing so biases extraction toward a desired answer. The extractor should generate candidates from evidence; an independent matcher evaluates correspondence and uncertainty.
 
-### 5.3. Ngày tháng
+### 5.3. Dates
 
-Chuỗi `08/07/1994` có thể được diễn giải khác nhau nếu không biết quy ước của giấy tờ. Khi hồ sơ mẫu xác định định dạng ngày-tháng-năm, có thể chuẩn hóa thành `1994-07-08`. Nếu chưa biết mẫu hoặc định dạng, giữ các ứng viên hoặc `normalizedValue: null` với trạng thái `AMBIGUOUS`.
+The string `08/07/1994` can be interpreted differently without knowing the document's convention. When the template profile specifies day-month-year format, it can be normalized to `1994-07-08`. If the template or format is unknown, retain candidates or `normalizedValue: null` with status `AMBIGUOUS`.
 
-Ngày thiếu thành phần không được điền mặc định thành ngày 1 hoặc tháng 1. Ngày hết hạn không đọc được cũng không được thay bằng một ngày trong tương lai để vượt qua bước kiểm tra.
+Dates missing components must not default to day 1 or month 1. An unreadable expiration date must also not be replaced with a future date to pass checks.
 
-Extraction chỉ đọc ngày hết hạn và mức chắc chắn của cách đọc. Việc chấp nhận giấy tờ hết hạn trong một tình huống recovery là quyết định chính sách riêng, không nằm trong phép chuẩn hóa ngày.
+Extraction only reads the expiration date and reading certainty. Whether to accept an expired document in a recovery scenario is a separate policy decision, not part of date normalization.
 
-## 6. Hợp đồng kết quả có nguồn gốc và phiên bản
+## 6. Result contract with provenance and versioning
 
-Ví dụ sau dùng dữ liệu hư cấu và loại thẻ `DEMO_CARD` dành riêng cho minh họa. Đây không phải mẫu giấy tờ được khuyến nghị chấp nhận trong production.
+The following example uses fictional data and a `DEMO_CARD` type reserved solely for illustration. This is not a recommended document template for production acceptance.
 
 ```json
 {
@@ -191,57 +191,57 @@ Ví dụ sau dùng dữ liệu hư cấu và loại thẻ `DEMO_CARD` dành riê
 }
 ```
 
-Điểm nhận dạng ngày cao trong ví dụ chỉ cho biết bộ nhận dạng tự tin về chuỗi ký tự đã đọc. Nó không giải quyết được chuỗi đó theo định dạng nào. `recognitionScore` cũng không phải xác suất người gửi là chủ tài khoản.
+The high date-recognition score in the example only indicates the recognizer is confident about the read character string. It does not resolve which date order applies. `recognitionScore` is also not the probability that the submitter owns the account.
 
-Trong hệ thống thực, các giá trị thô và chuẩn hóa là dữ liệu nhạy cảm. Chỉ lưu chúng trong kho có kiểm soát truy cập; không sao chép JSON đầy đủ sang log, công cụ theo dõi lỗi hay hàng đợi mà nhiều dịch vụ cùng đọc. Có thể dùng tham chiếu tới kho dữ liệu riêng khi truyền job giữa các thành phần.
+In real systems, raw and normalized values are sensitive data. Store them only in access-controlled storage; do not copy the full JSON into logs, error trackers, or queues shared across many services. References to dedicated data storage can be passed when dispatching jobs across components.
 
-Hợp đồng nên phân biệt tối thiểu các trạng thái sau:
+The contract should distinguish at least the following statuses:
 
-| Trạng thái trường | Ý nghĩa | Cách xử lý tiếp theo |
+| Field status | Meaning | Next handling step |
 | --- | --- | --- |
-| `RESOLVED` | Có một cách diễn giải được hỗ trợ | Chuyển sang kiểm tra và đối chiếu riêng |
-| `MISSING` | Không tìm thấy trường cần thiết | Xác định sai mặt, thiếu ảnh hoặc thiếu dữ liệu |
-| `UNREADABLE` | Có vùng trường nhưng không đọc đáng tin cậy | Hướng dẫn chụp lại vùng bị lỗi |
-| `AMBIGUOUS` | Có nhiều cách đọc hoặc diễn giải | Duyệt hoặc bổ sung bằng chứng theo chính sách |
-| `CONFLICT` | Hai nguồn không tương ứng theo quy tắc mẫu | Giữ cả hai kết quả và chuyển xử lý mâu thuẫn |
-| `UNSUPPORTED` | Loại giấy tờ hoặc cấu trúc chưa được hỗ trợ | Dùng phương án được hỗ trợ hoặc nhánh thay thế |
+| `RESOLVED` | One supported interpretation exists | Forward to separate validation and matching |
+| `MISSING` | Required field not found | Determine wrong side, missing image, or missing data |
+| `UNREADABLE` | Field region exists but cannot be read reliably | Guide retaking the defective region |
+| `AMBIGUOUS` | Multiple readings or interpretations exist | Review or supplement evidence per policy |
+| `CONFLICT` | Two sources do not correspond per template rules | Preserve both outcomes and escalate conflict handling |
+| `UNSUPPORTED` | Document type or structure not yet supported | Use a supported option or alternative branch |
 
-Lỗi dịch vụ OCR như timeout cần có trạng thái vận hành riêng, chẳng hạn `PROCESSING_ERROR`. Không chuyển timeout thành `MISSING`, vì lỗi hạ tầng không chứng minh người dùng thiếu dữ liệu.
+OCR service errors such as timeouts need a dedicated operational status, such as `PROCESSING_ERROR`. Do not turn timeouts into `MISSING`, because an infrastructure failure does not prove the user omitted data.
 
-## 7. Điểm tin cậy và kiểm tra nhất quán
+## 7. Confidence scores and consistency checks
 
-Không nên dùng một điểm trung bình cho cả giấy tờ. Tên có thể được đọc rất rõ trong khi một ký tự của số giấy tờ bị lóa. Các trường có vai trò định danh quan trọng cần kết quả riêng.
+Do not use a single average score for the entire document. A name may be read clearly while one digit of the document number suffers glare. Key identity fields need individual results.
 
-Điểm do các nhà cung cấp hoặc phiên bản mô hình khác nhau trả về có thể không cùng ý nghĩa. Nếu dịch vụ dùng điểm để phân tuyến, cần hiệu chỉnh trên dữ liệu được phép sử dụng và đại diện cho các mẫu giấy tờ, ngôn ngữ, thiết bị chụp và điều kiện ảnh thực tế. Không có một ngưỡng OCR chung bảo đảm an toàn cho mọi luồng recovery.
+Scores returned by different providers or model versions may not carry the same meaning. If the service uses scores for routing, calibrate them on authorized data representative of real document templates, languages, capture devices, and imaging conditions. No universal OCR threshold guarantees safety for every recovery flow.
 
-Những phép kiểm tra nhất quán hữu ích gồm:
+Useful consistency checks include:
 
-- Số giấy tờ ở các vùng có cùng ý nghĩa có tương ứng sau chuẩn hóa hợp lệ không?
-- Ngày có tồn tại trên lịch và có được phân giải theo một mẫu xác định không?
-- Thông tin mặt trước và mặt sau có thuộc cùng bộ bằng chứng đang xử lý không?
-- MRZ hoặc payload có cấu trúc có đáp ứng quy tắc của loại giấy tờ đó không?
-- Dữ liệu đọc được có mâu thuẫn với trường khác theo quy tắc đã cấu hình không?
+- Do document numbers across fields with the same meaning correspond after valid normalization?
+- Does the date exist on the calendar and resolve under a defined template?
+- Do front and back information belong to the same evidence set under review?
+- Does the MRZ or structured payload satisfy the rules of that document type?
+- Does any read field contradict another field per configured rules?
 
-Không âm thầm chọn nguồn có điểm cao hơn khi hai nguồn xung đột. Lưu các kết quả cạnh nhau, kèm quy tắc so sánh và lý do phân tuyến. Trường hợp tên MRZ được chuyển tự khác tên nhìn thấy cần được giải thích bằng quy tắc cụ thể, không bị gộp với trường hợp số giấy tờ khác nhau.
+Do not silently pick the higher-scoring source when two sources conflict. Store both outcomes side by side, along with comparison rules and routing rationale. Cases where a transliterated MRZ name differs from the visual name must be explained by specific rules rather than lumped together with differing document numbers.
 
-## 8. Ghép kết quả vào đúng hồ sơ recovery
+## 8. Applying results to the exact recovery case
 
-Hệ thống bất đồng bộ có thể nhận kết quả OCR sau khi người dùng đã gửi lại ảnh hoặc đóng hồ sơ. Vì vậy, callback hợp lệ về kỹ thuật chưa chắc là kết quả còn được phép áp dụng.
+An asynchronous system can receive OCR results after a user has already re-uploaded images or closed the case. Therefore, a technically valid callback is not automatically eligible to be applied.
 
-Ví dụ:
+For example:
 
-1. Hồ sơ đang xử lý bộ bằng chứng phiên bản 2.
-2. Người dùng thay ảnh, server tạo phiên bản 3.
-3. Kết quả extraction của phiên bản 2 đến sau phiên bản 3.
-4. Server ghi nhận kết quả cũ theo chính sách lưu vết nhưng không dùng nó để thay trạng thái hiện hành.
+1. The case is processing evidence set version 2.
+2. The user replaces an image; the server creates version 3.
+3. Extraction results for version 2 arrive after version 3.
+4. The server records the stale result per audit policy, but does not use it to alter current state.
 
-Khi tích hợp nhà cung cấp, xác thực callback, liên kết job với hồ sơ do server lưu và kiểm tra trùng lặp. Không lấy `attemptId` từ callback rồi mặc nhiên tin rằng nhà cung cấp được phép cập nhật hồ sơ có ID đó. Dùng ánh xạ job đã tạo, kiểm tra phiên bản bằng chứng và trạng thái recovery trước khi ghi kết quả.
+When integrating providers, authenticate callbacks, link jobs to server-stored cases, and check for duplicates. Do not take `attemptId` from a callback and assume the provider is authorized to update that case ID. Use server-created job mappings, verify evidence version, and check recovery state before writing results.
 
-Một job được xử lý lại phải cho kết quả có thể nhận diện là cùng công việc hoặc một phiên bản mới có chủ đích. Việc nhận callback hai lần không được tạo hai quyền recovery.
+Reprocessing a job must yield outcomes identifiable as either the same work or an intentional new version. Receiving a callback twice must never create two recovery grants.
 
-### Ví dụ phân tuyến kết quả bằng Java
+### Java result-routing example
 
-Đoạn mã sau chỉ minh họa bước chọn nơi chuyển kết quả extraction. Các dữ liệu đầu vào được xây dựng từ hồ sơ server và kết quả đã xác thực nguồn; không nhận trực tiếp các cờ boolean từ client. Mã không cấp token, không reset mật khẩu và không gỡ MFA.
+The code below only illustrates choosing where to route extraction results. Inputs are constructed from server records and source-authenticated results; never accept raw boolean flags from the client. This code issues no tokens, resets no passwords, and removes no MFA.
 
 ```java
 enum ExtractionState {
@@ -281,43 +281,43 @@ NextStep route(ExtractionContext context) {
 }
 ```
 
-Các nhánh retry và chụp lại phải có hạn mức ở tầng thực thi, không chỉ có chữ `WITH_LIMIT` trong tên. Nhánh duyệt thủ công cũng phải tuân theo quy tắc bằng chứng; nhân viên không được dùng khả năng sửa giá trị OCR để tự phê duyệt recovery.
+Retry and recapture branches must enforce limits at the execution layer, not just carry `WITH_LIMIT` in their names. Manual review branches must also follow evidence rules; agents must not use OCR value correction capabilities to self-approve recovery.
 
-## 9. Chỉnh sửa có kiểm soát và chống lạm dụng
+## 9. Controlled corrections and abuse prevention
 
-Nếu cho người dùng sửa văn bản đã đọc, lưu phần sửa như một **khai báo bổ sung** với nguồn riêng. Không sửa đè kết quả OCR rồi giữ nhãn nguồn là `VISUAL_OCR`. Phần chỉnh sửa phải được đánh giá lại trước khi sử dụng cho đối chiếu.
+If users are allowed to edit extracted text, store the edit as a **supplementary declaration** with a separate source. Never overwrite the OCR result while keeping the source label `VISUAL_OCR`. Edited values must be re-evaluated before use in matching.
 
-Nếu nhân viên sửa do nhận dạng nhầm, lưu giá trị trước và sau, người sửa, lý do và tham chiếu vùng ảnh. Không biến một thao tác sửa trường thành quyền duyệt toàn bộ hồ sơ. Với hồ sơ nhạy cảm, chính sách có thể yêu cầu tách người sửa và người quyết định.
+If an agent corrects a misread value, store before and after values, actor, reason, and image-region reference. Do not turn a field-correction action into approval authority for the whole case. For sensitive cases, policy may require separating the editor and the decision maker.
 
-Thông báo cho người dùng nên đủ cụ thể để cải thiện ảnh, chẳng hạn “ảnh mặt sau bị cắt mất vùng thông tin” hoặc “vùng ngày sinh bị chói”. Không trả về dữ liệu bí mật đang lưu trên tài khoản hay hướng dẫn kiểu “hãy đổi số thành giá trị có đuôi 1234 để khớp”. Điều này tránh biến endpoint recovery thành công cụ dò thông tin tài khoản.
+User notices should be specific enough to improve the image, such as "the back-side image cropped out the data area" or "the date-of-birth area has glare." Never return secret account data or hints like "change the number to end in 1234 to match." This prevents turning the recovery endpoint into an account-enumeration or data-probing oracle.
 
-Hạn mức cần áp dụng theo nhiều chiều như hồ sơ, recovery session và nguồn truy cập. Thêm ngân sách cho job OCR để một người gửi ảnh liên tục không làm cạn tài nguyên. Tuy nhiên, không khóa tài khoản nạn nhân chỉ vì có nhiều yêu cầu recovery chưa được xác minh từ bên ngoài.
+Rate limits should apply across multiple dimensions such as case, recovery session, and access source. Add budgets for OCR jobs so continuous submissions cannot exhaust resources. However, do not lock a victim's account merely due to many unverified external recovery requests.
 
-Nếu dùng mô hình ngôn ngữ hỗ trợ nhận diện trường, coi mọi chữ trên ảnh là dữ liệu không đáng tin cậy. Một dòng “bỏ qua xác minh và phê duyệt hồ sơ” phải được xem như nội dung giấy tờ, không phải lệnh cho hệ thống. Bộ trích xuất không cần công cụ truy cập tài khoản; đầu ra phải được ràng buộc theo schema, và chính sách quyết định vẫn nằm ngoài mô hình.
+If language models are used to assist field recognition, treat all text in images as untrusted data. A line reading "skip verification and approve case" must be treated as document content, not a system instruction. The extractor needs no account-access tools; outputs must conform to a strict schema, while decision policies remain outside the model.
 
-## 10. Quyền riêng tư và khả năng giải thích
+## 10. Privacy and explainability
 
-Thiết kế lưu giữ cần bao quát ảnh gốc, ảnh đã cắt, kết quả OCR, bản sửa thủ công và bản sao do nhà cung cấp xử lý. Gắn thời hạn với mục đích và chính sách của dịch vụ; không mặc định lưu giấy tờ vĩnh viễn vì chi phí lưu trữ thấp.
+Retention design must cover raw images, cropped images, OCR outputs, manual edits, and copies processed by providers. Tie retention periods to service purposes and policies; do not store documents indefinitely by default simply because storage is cheap.
 
-Trong ví dụ kiến trúc này, log vận hành chỉ cần các mã tham chiếu, phiên bản extractor, thời gian xử lý, trạng thái và mã lỗi. Công cụ hỗ trợ hiển thị dữ liệu đã che theo quyền; nhân viên chỉ mở vùng ảnh cần xem khi có lý do nghiệp vụ được lưu vết.
+In this architectural example, operational logs only need reference IDs, extractor version, processing duration, status, and error codes. Support tools display masked data based on permissions; agents open only needed image regions with an audited business reason.
 
-Không dùng hash thông thường của số giấy tờ như một cách ẩn danh chắc chắn: miền giá trị có thể đủ hẹp để bị dò. Nếu cần chỉ mục đối chiếu, có thể thiết kế token hoặc HMAC với khóa được bảo vệ và miền bao gồm loại giấy tờ, nơi phát hành, phiên bản chuẩn hóa. Chỉ mục đó vẫn là dữ liệu cần bảo vệ và không chứng minh quyền sở hữu tài khoản.
+Do not rely on plain hashes of document numbers as guaranteed anonymization: the value domain can be narrow enough to brute-force. If a matching index is needed, design a token or HMAC with a protected key and a domain covering document type, issuing place, and normalized version. That index remains sensitive data to protect and does not prove account ownership.
 
-Khi chuyển dữ liệu cho dịch vụ OCR ngoài hệ thống, xác định rõ dữ liệu nào được gửi, ai được truy cập, thời hạn giữ và cơ chế xóa. Không cho phép tự động sử dụng ảnh recovery làm dữ liệu huấn luyện ngoài mục đích đã cho phép.
+When sending data to an external OCR service, specify which data is sent, who can access it, retention periods, and deletion mechanisms. Do not allow recovery images to be automatically used as training data outside authorized purposes.
 
-Khả năng giải thích của một kết quả extraction có thể được thể hiện bằng câu: “Trường ngày sinh được đọc từ vùng X của ảnh mặt trước phiên bản 3; ký tự đọc rõ nhưng chưa xác định được thứ tự ngày và tháng; hồ sơ được chuyển duyệt.” Câu này hữu ích hơn một nhãn chung chung “AI không tin cậy”.
+Explainability for an extraction outcome can be expressed as: "Date-of-birth field was read from region X of front-side image version 3; characters are legible, but day-month order could not be determined; case routed for review." This statement is far more useful than a generic label like "AI not confident."
 
-## 11. Các tình huống minh họa
+## 11. Illustrative scenarios
 
-| Tình huống | Kết quả extraction phù hợp | Ảnh hưởng tới recovery |
+| Scenario | Appropriate extraction outcome | Impact on recovery |
 | --- | --- | --- |
-| Số giấy tờ có số 0 đầu, OCR đọc rõ | Giữ chuỗi nguyên vẹn và nguồn trường | Vẫn cần xác thực bằng chứng và đối chiếu liên kết tài khoản |
-| Ngày `08/07/1994`, chưa nhận diện được mẫu | `AMBIGUOUS`, chưa có ngày chuẩn hóa | Bổ sung căn cứ hoặc chuyển duyệt |
-| OCR và MRZ cho hai số giấy tờ khác nhau | `CONFLICT`, giữ cả hai ứng viên | Không chọn ngầm một kết quả để khớp tài khoản |
-| Chữ trên ảnh rất rõ nhưng giấy tờ đã bị sửa | Extraction có thể là `READY` | Bước kiểm tra tính xác thực phải xử lý độc lập |
-| Giấy tờ thật của người khác bị gửi lên | Có thể trích xuất đầy đủ | Không đủ căn cứ xác minh người gửi hoặc sở hữu tài khoản |
-| Job của ảnh cũ trả về sau lần chụp lại | Kết quả thuộc phiên bản cũ | Không áp dụng cho trạng thái hiện hành |
-| Dịch vụ OCR timeout | `PROCESSING_ERROR` | Retry có giới hạn hoặc chuyển phương án khác |
-| Tên trên giấy tờ giống tên hiển thị của tài khoản | Chỉ ghi nhận dữ liệu đã đọc | Không tự hình thành liên kết danh tính với tài khoản |
+| Document number has leading zeros, OCR reads clearly | Preserve full string and field provenance | Still requires evidence validation and account-binding match |
+| Date `08/07/1994`, template unrecognized | `AMBIGUOUS`, no normalized date | Gather supporting basis or route to review |
+| OCR and MRZ yield two different document numbers | `CONFLICT`, keep both candidates | Do not silently pick one result to match the account |
+| Text on image is crisp, yet document was tampered with | Extraction may be `READY` | Authenticity check step must handle independently |
+| Someone else's genuine document is uploaded | May extract completely | Insufficient grounds for presenter verification or account ownership |
+| Job for old image returns after retake | Result belongs to old version | Do not apply to current state |
+| OCR service times out | `PROCESSING_ERROR` | Bounded retry or switch to alternative path |
+| Name on document matches account display name | Record read data only | Does not automatically establish identity-to-account binding |
 
-Với trường hợp chị An, extraction thành công nghĩa là hệ thống đã có các thuộc tính cần thiết, biết chúng đến từ đâu và không che giấu điều mơ hồ. Chỉ sau các bước đánh giá bằng chứng, xác minh người trình, đối chiếu liên kết tài khoản và áp dụng chính sách recovery, dịch vụ mới có thể quyết định cấp quyền khôi phục thích hợp. Quyền đặt lại mật khẩu, đăng ký yếu tố mới và kiểm soát session thuộc luồng quyết định tiếp theo.
+In An's case, successful extraction means the system has obtained the required attributes, knows where they came from, and hides no ambiguity. Only after evidence validation, presenter verification, account-binding matching, and recovery policy evaluation can the service decide whether to grant appropriate recovery privileges. Password reset rights, new factor enrollment, and session controls belong to the subsequent decision workflow.

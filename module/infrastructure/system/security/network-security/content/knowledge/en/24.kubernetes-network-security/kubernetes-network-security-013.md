@@ -1,65 +1,65 @@
-# Node network và hostNetwork
+# Node Network and `hostNetwork`
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Bảo mật mạng Kubernetes  
-> **Bài học:** Phân tích **mạng của Kubernetes node** và lựa chọn `hostNetwork` dưới góc nhìn vận hành, định tuyến, cô lập, tường lửa, xác thực kết nối và phòng vệ nhiều lớp. Kết nối các kiến thức về segmentation, firewall, VPN, IDS/IPS, DNS, TLS/mTLS, bảo mật container và kiến trúc cloud.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Kubernetes Network Security  
+> **Lesson:** Analyze **Kubernetes node networking** and the `hostNetwork` option from the perspective of operations, routing, isolation, firewalls, connection authentication, and defense in depth. Connects knowledge across segmentation, firewalls, VPNs, IDS/IPS, DNS, TLS/mTLS, container security, and cloud architecture.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt **node network namespace**, **Pod network namespace**, **Pod IP**, **node IP**, **Service ClusterIP**, **host port** và **node-local endpoint**.
-2. Diễn giải đường đi gói tin từ Pod bình thường tới node, Pod khác, Service hoặc Internet, cùng vai trò của CNI, route, NAT và host firewall.
-3. Giải thích chính xác hệ quả của `hostNetwork: true` về `localhost`, IP, socket/port namespace, DNS và khả năng quan sát traffic.
-4. Phân biệt `hostNetwork` với `hostPort`, Service `NodePort`, `LoadBalancer`, `HostPath`, `hostPID` và `privileged`.
-5. Nhận diện trường hợp dùng host networking hợp lệ cho node agents, CNI/observability, DNS hoặc thành phần hạ tầng; đánh giá lựa chọn ít quyền hơn.
-6. Thiết kế các lớp bảo vệ phù hợp khi **NetworkPolicy thông thường không bao phủ đường node/host như kỳ vọng**.
-7. Phân tích rủi ro tới kubelet, runtime socket, host-local admin API, cloud metadata, internal networks và endpoint exposed trên interface node.
-8. Quan sát và kiểm thử các tuyến mạng, DNS, TLS và authorization bằng lab được cấp quyền; xây dựng rollout, incident playbook và checklist.
+1. Distinguish **node network namespace**, **Pod network namespace**, **Pod IP**, **node IP**, **Service ClusterIP**, **host port**, and **node-local endpoints**.
+2. Trace the packet path from a normal Pod to the node, another Pod, a Service, or the Internet, along with the roles of CNI, routing, NAT, and host firewalls.
+3. Explain accurately the consequences of `hostNetwork: true` regarding `localhost`, IPs, socket/port namespaces, DNS, and traffic observability.
+4. Distinguish `hostNetwork` from `hostPort`, Service `NodePort`, `LoadBalancer`, `hostPath`, `hostPID`, and `privileged`.
+5. Identify valid host-networking use cases for node agents, CNI/observability, DNS, or infrastructure components; evaluate lower-privilege alternatives.
+6. Design appropriate protections where **ordinary NetworkPolicy does not cover node/host paths as expected**.
+7. Analyze risks to kubelet, runtime sockets, host-local admin APIs, cloud metadata, internal networks, and endpoints exposed on node interfaces.
+8. Observe and test network paths, DNS, TLS, and authorization in authorized labs; build rollouts, incident playbooks, and checklists.
 
-## 1. Vì sao node network và hostNetwork là ranh giới bảo mật?
+## 1. Why Are Node Networks and `hostNetwork` Security Boundaries?
 
-Kubernetes node là máy tính vật lý hoặc máy ảo chạy kubelet, container runtime và các thành phần hỗ trợ mạng. Nó có các interface mạng, địa chỉ IP, routing table, listening sockets, hệ thống firewall và những dịch vụ có quyền đối với **toàn bộ node**. Pod thông thường sử dụng **network namespace riêng**, nhờ đó có địa chỉ và loopback riêng biệt so với node.
+A Kubernetes node is a physical machine or VM running kubelet, the container runtime, and networking components. It has network interfaces, IP addresses, routing tables, listening sockets, firewalls, and services holding privileges over the **entire node**. Ordinary Pods use an **isolated network namespace**, giving them their own addresses and loopback separate from the node.
 
-Khi bật `hostNetwork`, một Pod dùng **network namespace của node** thay vì network namespace Pod tách riêng theo mô hình thông thường. Điều này có thể cần thiết cho một số node agents, nhưng cũng tạo thay đổi quan trọng:
+When `hostNetwork` is enabled, a Pod uses the **node's network namespace** instead of a separate Pod network namespace under the standard model. This may be necessary for certain node agents, yet it introduces critical changes:
 
-- Pod có thể kết nối tới các listener trên `127.0.0.1`/`::1` của node.
-- Pod sử dụng **không gian cổng** chung với các process/node agents khác.
-- Một listener của Pod bind vào `0.0.0.0` có thể trở nên reachable qua các interface node mà policy cho phép.
-- Một số kiểm soát **Pod-level CNI/NetworkPolicy** không còn có cùng hiệu quả như đối với Pod có network namespace riêng.
-- Traffic có thể mang **node IP** thay vì Pod IP đặc trưng, làm thay đổi logging, source allowlist và cách gắn attribution.
-- Nếu kết hợp `hostNetwork` với nhiều Linux capabilities, mount hoặc service account quyền cao, blast radius có thể tăng đáng kể.
+- The Pod can connect to listeners on the node's `127.0.0.1`/`::1`.
+- The Pod shares the **port space** with other node processes/agents.
+- A Pod listener bound to `0.0.0.0` can become reachable over node interfaces permitted by policy.
+- Certain **Pod-level CNI/NetworkPolicy** controls no longer have the same effect as on Pods with isolated network namespaces.
+- Traffic may carry the **node IP** instead of a distinct Pod IP, changing logging, source allowlists, and attribution.
+- Combined with elevated Linux capabilities, host mounts, or high-privilege service accounts, the blast radius can grow substantially.
 
-**Thông điệp chính:** `hostNetwork` **không mặc định là container escape**, không tự cấp quyền root, host filesystem hay Kubernetes admin. Nó **thay đổi bề mặt mạng và trust boundary**, nên phải xem cùng authentication, kernel capabilities, host firewall, IAM, workload role và các đường network thực tế.
+**Key message:** `hostNetwork` **is not automatically a container escape**, nor does it automatically grant root privileges, host filesystem access, or Kubernetes admin rights. It **changes the network surface and trust boundary**, so it must be evaluated alongside authentication, kernel capabilities, host firewalls, IAM, workload roles, and real network paths.
 
-## 2. Hệ thuật ngữ: IP và namespace nào thuộc về ai?
+## 2. Terminology: Which IP and Namespace Belongs to Whom?
 
-| Đối tượng | Ý nghĩa | Câu hỏi bảo mật |
+| Object | Meaning | Security Question |
 |---|---|---|
-| **Node IP** | Địa chỉ node trên interface nội bộ/ngoài theo topology | Port trên node có reachable từ Pod, VPC, VPN, Internet không? |
-| **Host network namespace** | Network interfaces, routes, sockets và loopback của node | Pod nào được phép chia sẻ không gian này? |
-| **Pod IP** | Địa chỉ được cấp cho Pod trong Pod network thông thường | Pod thuộc namespace/identity nào? |
-| **Service ClusterIP** | IP ảo của Kubernetes Service được datapath chuyển tới endpoints | Có route/service policy khác ngoài Pod IP không? |
-| **NodePort** | Cổng trên node dùng để expose Kubernetes Service | Có bypass Ingress/WAF nếu node address reachable? |
-| **hostPort** | Mapping cổng node vào một container port của Pod theo implementation | Có tạo listener/exposure ngoài ý định? |
-| **hostNetwork** | Pod chia sẻ network namespace của node | Có đụng port hoặc thấy node loopback services? |
-| **hostPath** | Mount đường dẫn host filesystem vào container | Không tương đương hostNetwork, nhưng có thể tăng rủi ro khi kết hợp |
-| **hostPID/hostIPC** | Chia sẻ namespace process hoặc IPC theo cấu hình | Không tự được bật cùng hostNetwork |
-| **CNI plugin** | Thiết lập Pod network và có thể thực thi policy | Host traffic và hostNetwork có được policy engine bao phủ không? |
-| **Host firewall** | Rules áp tại node network stack/hook | Có bảo vệ cả IPv4/IPv6, interfaces và node-local flows? |
-| **mTLS/service identity** | Xác minh endpoint và workload bằng credentials | Người gọi được làm gì, không chỉ kết nối tới đâu? |
+| **Node IP** | Node address on internal/external interfaces per topology | Are node ports reachable from Pods, VPC, VPN, or the Internet? |
+| **Host network namespace** | Node's network interfaces, routes, sockets, and loopback | Which Pods are allowed to share this space? |
+| **Pod IP** | Address assigned to a Pod in the normal Pod network | Which namespace/identity does the Pod belong to? |
+| **Service ClusterIP** | Virtual IP of a Kubernetes Service forwarded to endpoints by dataplane | Are there route/service policies beyond Pod IP? |
+| **NodePort** | Port on nodes exposing a Kubernetes Service | Can direct node access bypass Ingress/WAF? |
+| **hostPort** | Maps a node port to a Pod container port per implementation | Does it create an unintended listener/exposure? |
+| **hostNetwork** | Pod shares the node's network namespace | Does it collide on ports or reach node loopback services? |
+| **hostPath** | Mounts a host filesystem path into a container | Not equivalent to `hostNetwork`, though risk compounds when combined |
+| **hostPID/hostIPC** | Shares host process or IPC namespaces per config | Not automatically enabled with `hostNetwork` |
+| **CNI plugin** | Sets up Pod networking and optionally enforces policies | Does the policy engine cover host traffic and `hostNetwork`? |
+| **Host firewall** | Rules enforced at the node network stack/hooks | Does it protect both IPv4/IPv6, all interfaces, and node-local flows? |
+| **mTLS/service identity** | Verifies endpoints and workloads via credentials | What may the caller do, not merely where can it connect? |
 
-### Ba hướng cần phân biệt
+### Three Directions to Distinguish
 
-**Pod → node:** một Pod bình thường gọi IP của node hoặc node-local service. Node có thể **chỉ làm forwarding** hoặc trở thành **đích cuối**.
+**Pod → node:** a normal Pod calls the node's IP or a node-local service. The node may **only forward** or act as the **final destination**.
 
-**Node → Pod:** kubelet, monitoring agent hoặc process host kết nối tới Pod. NetworkPolicy cho node-local/host traffic có thể có ngoại lệ theo semantics Kubernetes và CNI.
+**Node → Pod:** kubelet, a monitoring agent, or a host process connects to a Pod. NetworkPolicy for node-local/host traffic may have exceptions under Kubernetes and CNI semantics.
 
-**hostNetwork Pod → node service:** tiến trình trong Pod chia sẻ node network namespace, có thể gọi host `localhost` trực tiếp. Đây **không** phải cùng datapath với Pod thông thường đi qua veth/overlay.
+**`hostNetwork` Pod → node service:** a process inside the Pod shares the node network namespace and can call host `localhost` directly. This is **not** the same datapath as normal Pods traversing veth/overlays.
 
-## 3. Linux network namespace quyết định localhost
+## 3. Linux Network Namespaces Determine `localhost`
 
-Một network namespace trên Linux có các network devices, routes, sockets, firewall-related state và loopback interface. Container/Pod có thể chia sẻ hoặc tách network namespace tùy cấu hình.
+A Linux network namespace contains network devices, routes, sockets, firewall state, and a loopback interface. Containers/Pods can share or isolate network namespaces depending on configuration.
 
 ```mermaid
 flowchart LR
@@ -83,25 +83,25 @@ flowchart LR
     HM -->|"Shares node interfaces"| NIC
 ```
 
-### Quy tắc `localhost`
+### `localhost` Rules
 
-- Pod bình thường: `localhost` trỏ tới **network namespace của Pod đó**. Các containers cùng Pod thường chia sẻ loopback và Pod IP.
-- Pod khác, kể cả trên cùng node: có **network namespace khác** nếu không dùng host networking.
-- Node host process: `localhost` trỏ tới node loopback.
-- `hostNetwork: true`: `localhost` của Pod trỏ tới **node loopback**, theo cơ chế chia sẻ host network namespace.
-- Trong môi trường Windows/container runtime khác, cách cấu hình namespace/network có thể khác; phải xác nhận hệ điều hành và plugin hỗ trợ.
+- Normal Pod: `localhost` resolves inside **that Pod's network namespace**. Containers within the same Pod typically share loopback and Pod IP.
+- Different Pods, even on the same node: hold **distinct network namespaces** unless using host networking.
+- Node host processes: `localhost` resolves to the node loopback.
+- `hostNetwork: true`: the Pod's `localhost` points to the **node loopback** by sharing the host network namespace.
+- In Windows or alternative runtime environments, network/namespace configuration can differ; confirm supported OS and plugin behavior.
 
-**Không nên dùng** một bài kiểm tra `curl localhost` trong Pod thông thường để kết luận node-local kubelet hoặc agent có thể bị truy cập. Cần nhận diện process/namespace và đích thực trước.
+**Do not use** a `curl localhost` test inside an ordinary Pod to conclude whether node-local kubelet or agents are reachable. Identify the actual process, namespace, and target first.
 
-## 4. Đường gói tin của Pod bình thường
+## 4. Packet Path of an Ordinary Pod
 
-Kubernetes thường triển khai mô hình Pod có network namespace riêng và mỗi Pod có thể gửi/nhận traffic trong cluster nhờ CNI. Plugin có thể sử dụng veth, bridge, overlay, route trực tiếp hoặc eBPF. Không có một sơ đồ datapath cố định cho tất cả clusters.
+Kubernetes typically deploys Pods with isolated network namespaces where each Pod sends/receives cluster traffic via CNI. Plugins may use veth, bridges, overlays, direct routing, or eBPF. There is no single fixed datapath diagram across all clusters.
 
 ```mermaid
 flowchart LR
     P["Application Pod IP"]
     NS["Pod route / veth or equivalent"]
-    DATAPATH["Node CNI datapath"]
+    DATAPATH["Node CNI dataplane"]
     H["Node-local host service"]
     S["Service VIP / endpoint Pod"]
     V["VPC/VNet/Internet"]
@@ -113,58 +113,58 @@ flowchart LR
     SEC -->|"If external route exists"| V
 ```
 
-### Một luồng cần được phân loại theo đích cuối
+### Classify Flows by Final Destination
 
-| Ví dụ | Node là gì trong luồng? | Kiểm soát |
+| Example | What Role Does the Node Play? | Controls |
 |---|---|---|
-| Pod A → Pod B cùng node | Node có thể xử lý forwarding/datapath | CNI policy cho hai Pods nếu được enforce |
-| Pod A → Pod B khác node | Node chuyển gói đến node đích | Route/overlay, CNI policy, node network |
-| Pod → ClusterIP | Node/datapath có thể DNAT tới endpoint | Service routing, CNI policy và app authz |
-| Pod → node-private-IP:port | **Đích cuối có thể là node socket** | Host firewall, CNI host policy, service auth |
-| Pod → SaaS Internet | Node là gateway/forwarder | Pod egress + cloud firewall/proxy + IAM |
-| Pod → cloud metadata | Endpoint provider-specific, thường qua đường nội bộ | Metadata control, host/CNI/firewall và least-privilege IAM |
+| Pod A → Pod B same node | Node may handle local forwarding/datapath | CNI policy between both Pods when enforced |
+| Pod A → Pod B different node | Node forwards packets to destination node | Routing/overlay, CNI policy, node network |
+| Pod → ClusterIP | Node/datapath may DNAT to endpoint | Service routing, CNI policy, and app authz |
+| Pod → node-private-IP:port | **Final destination may be a node socket** | Host firewall, CNI host policy, service auth |
+| Pod → Internet SaaS | Node acts as gateway/forwarder | Pod egress + cloud firewall/proxy + IAM |
+| Pod → cloud metadata | Provider-specific endpoint, typically internal | Metadata controls, host/CNI/firewall, and least-privilege IAM |
 
-Một packet đi qua node kernel không đồng nghĩa nó được process node nhận; phân biệt **local delivery** và **forwarding** trước khi chọn firewall rule.
+A packet traversing the node kernel does not mean a node process receives it; distinguish **local delivery** from **forwarding** before selecting firewall rules.
 
-## 5. Node có nhiều network interfaces và nhiều vùng tin cậy
+## 5. Nodes Have Multiple Interfaces and Multiple Trust Zones
 
-Một node có thể đồng thời có:
+A single node may simultaneously host:
 
-- Interface quản trị và địa chỉ IP để điều khiển nội bộ.
-- Interface workload hoặc primary VPC subnet.
-- Loopback `lo` với `127.0.0.1`/`::1`.
-- Interface overlay/CNI/bridge, tunnel hoặc veth.
-- Kết nối tới service mesh node agent hoặc egress proxy.
-- Route VPN/peering/transit tới mạng khác.
-- IPv6 interface song song IPv4.
-- Địa chỉ public/LoadBalancer/secondary NIC nếu kiến trúc cấp phát.
+- A management interface and IP address for internal control.
+- A workload interface or primary VPC subnet.
+- Loopback `lo` with `127.0.0.1`/`::1`.
+- Overlay/CNI/bridge interfaces, tunnels, or veth pairs.
+- Links to a service mesh node agent or egress proxy.
+- VPN/peering/transit routes to other networks.
+- IPv6 interfaces alongside IPv4.
+- Public/LoadBalancer/secondary NIC addresses where provisioned by architecture.
 
-### Điều này ảnh hưởng tới việc bind cổng
+### How This Affects Port Binding
 
-Một service bind `0.0.0.0:9443` lắng nghe tất cả **IPv4 addresses phù hợp** trong namespace; nếu node có địa chỉ reachable từ mạng khác, service có thể bị mở rộng exposure. Một listener `[::]:9443` dùng IPv6 wildcard với cách xử lý dual-stack tùy OS/socket, cũng cần được xem riêng.
+A service binding `0.0.0.0:9443` listens on all eligible **IPv4 addresses** in the namespace; if the node holds addresses reachable from external networks, exposure may widen unintentionally. A listener on `[::]:9443` uses the IPv6 wildcard with dual-stack behavior depending on OS/socket options, requiring separate review.
 
-**Không dùng** “node IP” như một principal duy nhất. Cùng node có thể có nhiều tenants và nhiều interfaces. Nên map đường đi theo **source zone, destination interface, port, workload identity và policy thực thi**.
+**Never treat "node IP" as a single security principal.** The same node can host multiple tenants and interfaces. Map paths by **source zone, destination interface, port, workload identity, and enforced policy**.
 
-## 6. Normal Pod và hostNetwork Pod khác nhau thế nào?
+## 6. How Normal Pods Differ from `hostNetwork` Pods
 
-| Thuộc tính | Pod network thông thường | Pod `hostNetwork: true` |
+| Attribute | Normal Pod Network | `hostNetwork: true` Pod |
 |---|---|---|
-| Network namespace | Riêng cho Pod (thường chia sẻ giữa containers trong Pod) | Dùng node/host namespace |
-| IP của workload | Pod IP qua CNI | Thường phản ánh node IP; không có Pod address độc lập kiểu thông thường |
-| `localhost` | Loopback của Pod | Loopback của node |
-| Port namespace | Độc lập giữa Pods | Dùng chung với node processes và các hostNetwork Pods |
-| Bật listener `0.0.0.0` | Theo interfaces trong Pod namespace | Theo các interfaces node; có thể exposed rộng |
-| CNI virtual interface | Thường có Pod veth/overlay interface | Không theo cùng đường Pod veth thông thường |
-| NetworkPolicy chuẩn | Thường được CNI thực thi với các giới hạn đã nêu | Không thể giả định cùng semantics/coverage |
-| Node process reachability | Qua route và host firewall | Có thể qua node loopback ngay lập tức |
-| DNS profile | Phụ thuộc `dnsPolicy`/kubelet config | Cần chú ý `ClusterFirstWithHostNet` |
-| Cách log source IP | Có thể gắn Pod IP với identity | Nhiều flow xuất hiện là node IP, cần thêm workload attribution |
+| Network namespace | Dedicated to Pod (shared among Pod containers) | Uses node/host namespace |
+| Workload IP | Pod IP via CNI | Typically reflects node IP; no separate Pod IP in standard way |
+| `localhost` | Pod loopback | Node loopback |
+| Port namespace | Independent across Pods | Shared with node processes and other `hostNetwork` Pods |
+| Listener on `0.0.0.0` | Interfaces inside Pod namespace | Node interfaces; can be broadly exposed |
+| CNI virtual interface | Typically Pod veth/overlay interface | Does not traverse standard Pod veth path |
+| Standard NetworkPolicy | Generally enforced by CNI within noted bounds | Cannot assume identical semantics or coverage |
+| Node process reachability | Via routing and host firewall | Directly over node loopback |
+| DNS profile | Per `dnsPolicy`/kubelet config | Watch for `ClusterFirstWithHostNet` |
+| Source IP logging | Pod IP tieable to identity | Many flows appear as node IP, needing extra attribution |
 
-**Từ “thường” là có chủ đích:** IPv4/IPv6, Windows node, container runtime, CNI, datapath và cơ chế identity khác nhau theo phiên bản. Xác minh **thông tin thực** từ PodSpec, node runtime và flow logs.
+**"Typically" is intentional:** IPv4/IPv6, Windows nodes, container runtimes, CNIs, datapaths, and identity mechanisms vary across versions. Verify **actual facts** from `PodSpec`, node runtime, and flow logs.
 
-## 7. `hostNetwork: true` làm gì trong PodSpec?
+## 7. What Does `hostNetwork: true` Do in `PodSpec`?
 
-Ví dụ tối giản để **đọc cấu hình**, không phải khuyến nghị tự triển khai vào production:
+Minimal example for **reading configuration**, not a recommendation for direct production deployment:
 
 ```yaml
 apiVersion: v1
@@ -189,372 +189,372 @@ spec:
         runAsUser: 10001
 ```
 
-### Giải thích chính xác
+### Precise Explanation
 
-- `hostNetwork: true` là thiết lập chia sẻ **host network namespace**.
-- `dnsPolicy: ClusterFirstWithHostNet` được chọn để hỗ trợ Kubernetes cluster DNS cho hostNetwork Pods trong các tình huống phù hợp.
-- `capabilities.drop: ["ALL"]` và `runAsNonRoot` giảm một phần quyền process, **không khôi phục network namespace isolation**.
-- Image BusyBox chỉ chạy `sleep` trong ví dụ; **không cấp endpoint quản trị**.
-- Cluster áp **Pod Security Admission Restricted/Baseline** có thể từ chối PodSpec vì `hostNetwork`, dù phần securityContext được hạn chế.
-- Không có `hostPID`, `hostIPC` hoặc `hostPath` trong manifest; những trường đó không tự bật khi dùng hostNetwork.
+- `hostNetwork: true` shares the **host network namespace**.
+- `dnsPolicy: ClusterFirstWithHostNet` is selected to support Kubernetes cluster DNS for `hostNetwork` Pods when appropriate.
+- `capabilities.drop: ["ALL"]` and `runAsNonRoot` reduce some process rights, **but do not restore network namespace isolation**.
+- The BusyBox image merely runs `sleep` in this example; **it grants no admin endpoint**.
+- Clusters enforcing **Pod Security Admission Restricted/Baseline** may reject the `PodSpec` because of `hostNetwork`, despite tight `securityContext` settings.
+- Neither `hostPID`, `hostIPC`, nor `hostPath` is in the manifest; those fields are not automatically enabled by `hostNetwork`.
 
-**Đừng dùng manifest trong cluster production** nếu không có nhu cầu và exemption được duyệt. Với nhiệm vụ đọc cấu hình, có thể dùng `kubectl get pod -o yaml/jsonpath` mà không tạo Pod mới.
+**Do not run this manifest in a production cluster** without an approved requirement and exemption. When inspecting configurations, use `kubectl get pod -o yaml/jsonpath` without launching new Pods.
 
-## 8. `localhost` của hostNetwork Pod có thể thấy dịch vụ node
+## 8. `localhost` in a `hostNetwork` Pod Can See Node Services
 
-Giả định một node có service lắng nghe `127.0.0.1:9100` để phục vụ metric riêng.
+Suppose a node has a service listening on `127.0.0.1:9100` for internal metrics.
 
-- Pod thường: `127.0.0.1:9100` là **Pod loopback**; không trực tiếp tới node metric service.
-- hostNetwork Pod: `127.0.0.1:9100` là **node loopback**; nếu socket/listener và credential cho phép, process trong Pod có thể kết nối.
+- Normal Pod: `127.0.0.1:9100` is the **Pod loopback**; it does not directly reach the node metrics service.
+- `hostNetwork` Pod: `127.0.0.1:9100` is the **node loopback**; if socket permissions and credentials allow, processes in the Pod can connect.
 
-### Rủi ro đi kèm
+### Associated Risks
 
-- Host service có thể từng được thiết kế với giả định “localhost là trusted caller”.
-- Một ứng dụng bị SSRF và chạy hostNetwork có thể chạm tới node-local HTTP endpoints khác hẳn khi chạy trong Pod namespace riêng.
-- Một debug API không xác thực hoặc có operation nhạy cảm có thể bị gọi từ workload đáng lẽ không được phép.
-- Trên node có nhiều hostNetwork Pods, port và loopback được chia sẻ; việc lộ một listener ảnh hưởng nhiều process.
+- Host services may have been designed assuming "`localhost` is a trusted caller".
+- A `hostNetwork` application vulnerable to SSRF can reach node-local HTTP endpoints impossible to hit from an isolated Pod namespace.
+- An unauthenticated debug API or sensitive operation may be called by an unauthorized workload.
+- When multiple `hostNetwork` Pods run on a node, ports and loopback are shared; exposing one listener affects multiple processes.
 
-**Chặn bằng authn/authz tại host service, host-level policy và quyền workloads**, không chỉ dựa vào bind loopback khi đã có untrusted hostNetwork Pods.
+**Enforce authn/authz on host services, host-level policies, and strict workload permissions**, rather than relying on loopback binding when untrusted `hostNetwork` Pods exist.
 
-### Loopback isolation không phải authorization
+### Loopback Isolation Is Not Authorization
 
-Ngay cả khi listener node chỉ bind `127.0.0.1`, nếu Pod được phép chia sẻ namespace đó, nó có thể trở thành caller. Do đó host-local control endpoints cần thiết kế cho **tập callers thực tế**, không phải giả định “chỉ có host admin”.
+Even when a node listener binds strictly to `127.0.0.1`, any Pod permitted into that network namespace becomes a local caller. Host-local control endpoints must be designed for **the real set of callers**, never assuming "only the host admin exists there".
 
-## 9. DNS dành cho hostNetwork Pods
+## 9. DNS for `hostNetwork` Pods
 
-Kubernetes có các lựa chọn `dnsPolicy` trong PodSpec. Một số giá trị thường dùng:
+Kubernetes offers `dnsPolicy` options in `PodSpec`. Common values:
 
-| Giá trị | Ý nghĩa cơ bản | Lưu ý với hostNetwork |
+| Value | Basic Meaning | Notes for `hostNetwork` |
 |---|---|---|
-| `ClusterFirst` | Ưu tiên DNS cluster cho tên Service theo môi trường thông thường | Với hostNetwork, hành vi có thể không giống Pod bình thường; xem `ClusterFirstWithHostNet` |
-| `ClusterFirstWithHostNet` | Kiểu cluster-first DNS hỗ trợ Pod dùng hostNetwork | Chỉ áp khi có nhu cầu cluster DNS trong host namespace |
-| `Default` | Kế thừa DNS settings theo node/kubelet configuration | Không bảo đảm resolve tên `*.svc.cluster.local` nếu node resolver không được cấu hình |
-| `None` | Dùng cấu hình DNS được khai báo trong `dnsConfig` | Phải khai báo và quản lý DNS chính xác |
+| `ClusterFirst` | Prefers cluster DNS for Service names normally | Under `hostNetwork`, behavior may differ from normal Pods; see `ClusterFirstWithHostNet` |
+| `ClusterFirstWithHostNet` | Cluster-first DNS supporting `hostNetwork` Pods | Apply only when cluster DNS is needed in host namespace |
+| `Default` | Inherits node/kubelet DNS settings | Does not guarantee `*.svc.cluster.local` resolution unless node resolver supports it |
+| `None` | Uses DNS settings declared in `dnsConfig` | Requires accurate explicit DNS configuration and management |
 
-### Tình huống hay gặp
+### Common Scenario
 
-Node agent chạy hostNetwork cần gọi Kubernetes Service bằng tên `telemetry.monitoring.svc.cluster.local`. Nếu Pod dùng DNS policy không phù hợp, truy vấn có thể đi tới resolver của node không biết Kubernetes service domain.
+A `hostNetwork` node agent needs to call a Kubernetes Service via `telemetry.monitoring.svc.cluster.local`. With an unsuitable `dnsPolicy`, queries may hit the node resolver, which knows nothing about the Kubernetes service domain.
 
-**Hướng xử lý:** Kiểm `dnsPolicy`, `/etc/resolv.conf` trong container theo quyền, cấu hình kubelet/CoreDNS/NodeLocal DNSCache, namespace search domains và network path tới DNS. **Không bật hostNetwork chỉ để sửa một lỗi DNS** cho Pod vốn không cần dùng node network namespace.
+**Resolution:** Check `dnsPolicy`, `/etc/resolv.conf` inside the container if authorized, kubelet/CoreDNS/NodeLocal DNSCache configs, namespace search domains, and the network path to DNS. **Never enable `hostNetwork` merely to fix a DNS issue** on a Pod that does not need node network namespaces.
 
-### Bảo mật DNS
+### DNS Security
 
-- Kiểm soát DNS resolver được phép; không coi tên nội bộ là access control.
-- HostNetwork Pod có thể dùng network route/resolver của node tùy cấu hình.
-- CNI Pod egress policy có thể không bao phủ đường DNS đó như với Pod thường.
-- Nếu dùng TLS cho service qua DNS, phải xác minh expected hostname/SAN; không tắt certificate verification để xử lý DNS mismatch.
-- Giám sát DNS anomalies ở node/hostNetwork agent và bảo vệ node-local DNS cache.
+- Govern permitted DNS resolvers; never treat internal names as access control.
+- `hostNetwork` Pods may follow node routes/resolvers depending on configuration.
+- CNI Pod egress policies may not govern that DNS path identically to normal Pods.
+- When using TLS for services discovered by DNS, verify expected hostnames/SANs; never disable certificate verification to bypass DNS mismatches.
+- Monitor DNS anomalies on node/`hostNetwork` agents and protect node-local DNS caches.
 
-## 10. `hostNetwork` khác `hostPort`, `NodePort` và `LoadBalancer`
+## 10. `hostNetwork` Differs from `hostPort`, `NodePort`, and `LoadBalancer`
 
-| Cơ chế | Mục đích | Network namespace của application Pod | Nguy cơ chính |
+| Mechanism | Purpose | App Pod Network Namespace | Primary Risk |
 |---|---|---|---|
-| **hostNetwork** | Pod dùng host network namespace | **Chia sẻ host** | Node loopback access, port collision, host exposure |
-| **hostPort** | Ánh xạ một cổng node tới container port | **Thường vẫn riêng** | Host-facing port exposure, scheduling hạn chế |
-| **Service NodePort** | Expose Service qua port trên nodes | **Thông thường vẫn riêng** | Direct node IP path có thể bypass L7 gateway |
-| **Service LoadBalancer** | Expose Service qua external/internal cloud LB | **Thường riêng** | Public/private exposure do cloud và Service config |
-| **Service ClusterIP** | IP ảo tới Pod endpoints trong cluster | **Riêng** | Reachability nội bộ quá rộng nếu thiếu policy |
-| **Ingress / Gateway API** | L7/L4 routing theo implementation | **Riêng cho app Pod** | Auth/WAF policy drift, bypass qua service khác |
+| **`hostNetwork`** | Pod uses host network namespace | **Shared with host** | Node loopback access, port collisions, host exposure |
+| **`hostPort`** | Maps a node port to a container port | **Normally still isolated** | Host-facing port exposure, scheduling limits |
+| **Service `NodePort`** | Exposes a Service via ports on nodes | **Normally still isolated** | Direct node-IP path potentially bypassing L7 gateway |
+| **Service `LoadBalancer`** | Exposes a Service via external/internal cloud LB | **Normally isolated** | Public/private exposure via cloud and Service config |
+| **Service `ClusterIP`** | Virtual IP to Pod endpoints inside cluster | **Isolated** | Overly broad internal reachability without policy |
+| **Ingress / Gateway API** | L7/L4 routing per implementation | **Isolated for app Pod** | Auth/WAF policy drift, bypass via alternate Service |
 
-Một hostNetwork Pod không cần `hostPort` để nghe trên node ports vì **nó đã sử dụng port namespace của node**. Trong Kubernetes, các trường `hostPort` và `containerPort` có quy tắc validation/consistency khi dùng `hostNetwork`; **không nên tự tạo mapping giả tưởng**.
+A `hostNetwork` Pod does not need `hostPort` to listen on node ports because **it already uses the node's port namespace**. In Kubernetes, `hostPort` and `containerPort` carry validation/consistency rules under `hostNetwork`; **do not invent arbitrary port mappings**.
 
-### Ba câu hỏi
+### Three Questions
 
-1. **Ai mở socket?** Pod process, kube-proxy, CNI data plane, cloud LB hay host process?
-2. **Namespace/network scope ở đâu?** Pod IP riêng hay node namespace?
-3. **Source nào reachable?** localhost node, cluster, VPC, VPN, public Internet?
+1. **Who opens the socket?** Pod process, kube-proxy, CNI dataplane, cloud LB, or host process?
+2. **Where is the namespace/network scope?** Isolated Pod IP or node namespace?
+3. **Which sources are reachable?** Node loopback, cluster, VPC, VPN, or public Internet?
 
-Chỉ trả lời “cổng 8443 mở” là chưa đủ để đánh giá bảo mật.
+Merely answering "port 8443 is open" is insufficient for a security assessment.
 
-## 11. Port collisions và lịch trình chạy Pods
+## 11. Port Collisions and Pod Scheduling
 
-Khi hai hostNetwork processes trên cùng node cố bind **cùng port/protocol/address** không tương thích, một process có thể thất bại với lỗi bind. Ví dụ hai DaemonSet hoặc Deployment replicas cùng muốn nghe TCP 9443 trên mọi interfaces của node.
+When two `hostNetwork` processes on the same node try to bind **incompatible identical port/protocol/address combinations**, one fails to bind. For example, two DaemonSets or Deployment replicas both listening on TCP 9443 across all node interfaces.
 
-### Điều cần nhớ
+### Key Facts
 
-- Pod khác nhau có namespace mạng riêng có thể dùng **cùng số port** mà không xung đột.
-- hostNetwork Pods chia sẻ port space với node processes và nhau.
-- Scheduler có các cơ chế hiểu `hostPort` đã khai báo, nhưng **không thể suy hoàn toàn những socket mà chương trình sẽ bind trong runtime** khi Pod không mô tả đầy đủ.
-- Một Pod chạy được trên node A nhưng không trên node B vì node B đã có listener cùng cổng.
-- Scale-out cần xét node placement, DaemonSet scheduling và port allocation.
-- Một UDP listener và TCP listener cùng số port không nhất thiết xung đột; **protocol và bind address** là yếu tố.
-- IPv4 wildcard và IPv6 wildcard có thể tương tác tùy kernel/socket dual-stack settings.
+- Separate Pods with isolated network namespaces can bind **identical port numbers** without conflict.
+- `hostNetwork` Pods share the port space with node processes and with one another.
+- The scheduler accounts for declared `hostPort`s, yet **cannot infer every socket a program opens at runtime** if undeclared.
+- A Pod may run on node A while failing on node B because node B already hosts a listener on that port.
+- Scaling out must factor in node placement, DaemonSet scheduling, and port allocation.
+- A UDP listener and a TCP listener on the same port number do not necessarily conflict; **protocol and bind address** matter.
+- IPv4 wildcards and IPv6 wildcards can interact depending on kernel/socket dual-stack settings.
 
-### Triệu chứng
+### Symptoms
 
 - `bind: address already in use`.
-- Pod ở trạng thái Running nhưng container restart loop vì ứng dụng không mở được port.
-- Health check lỗi chỉ trên một số nodes.
-- Sau rolling update, một replica cũ chưa giải phóng socket thì replica mới start thất bại.
-- Một process node agent bị gián đoạn vì một workload mới vô tình chiếm port.
+- Pod status `Running` with container restart loops as the app fails binding its port.
+- Health checks failing on only a subset of nodes.
+- During rolling updates, the new replica fails starting before the old replica releases its socket.
+- A node agent process gets disrupted when a new workload grabs its port.
 
-### Vận hành
+### Operations
 
-- Inventory port của node agents và hostNetwork workloads.
-- Dùng **node labels, affinity, DaemonSet** hoặc quy hoạch cổng phù hợp.
-- Cấu hình rollout để tránh hai bản cùng claim port khi không hỗ trợ.
-- Không dùng `kill -9` hoặc stop system agents để giải quyết collision khi chưa đánh giá tác động.
-- Thu service logs và socket ownership, không chỉ kết luận do NetworkPolicy.
+- Inventory ports used by node agents and `hostNetwork` workloads.
+- Use **node labels, affinity, DaemonSets**, or disciplined port allocation.
+- Configure rollout strategies so two instances do not claim the same port unless supported.
+- Never run `kill -9` or stop system agents to resolve collisions without assessing impact.
+- Collect service logs and socket ownership rather than immediately blaming NetworkPolicy.
 
-## 12. DaemonSet và những trường hợp hợp lệ cần node network
+## 12. DaemonSets and Legitimate Use Cases for Node Networking
 
-Một số node-level workloads có thể cần host networking vì nhiệm vụ gắn với chính node:
+Certain node-level workloads may genuinely need host networking because their duties belong to the node itself:
 
-- DNS caching hoặc node-local network service chuyên dụng.
-- CNI datapath/host network agent theo thiết kế plugin.
-- Network observability/IDS sensor có quyền quan sát interface cụ thể.
-- Host metrics/log collectors lắng nghe endpoint trên node.
-- BGP/route speakers hoặc LB node agent trong kiến trúc bare-metal/private cloud.
-- Network troubleshooting DaemonSet trong **môi trường vận hành được kiểm soát**.
+- DNS caching or dedicated node-local network services.
+- CNI datapath/host network agents per plugin architecture.
+- Network observability/IDS sensors authorized to observe specific interfaces.
+- Host metrics/log collectors listening on node endpoints.
+- BGP/route speakers or LB node agents in bare-metal/private cloud setups.
+- Network troubleshooting DaemonSets inside **strictly governed operational environments**.
 
-**Không phải mọi DaemonSet đều cần hostNetwork**. Một agent chỉ gửi logs về collector có thể dùng Pod network bình thường; một network sensor cần host interfaces có thể đòi hỏi quyền khác hoặc kiến trúc khác. Phải xác minh nhu cầu thực, chọn **ít đặc quyền nhất**.
+**Not every DaemonSet needs `hostNetwork`.** A log-shipping agent pushing to a collector can run on the normal Pod network; a sensor needing host interfaces might require alternative permissions or architectures. Verify actual requirements and pick the **least-privileged design**.
 
-### Checklist phê duyệt use case
+### Use-Case Approval Checklist
 
-1. Vì sao Pod network bình thường không đáp ứng? Có thể expose service node qua gateway đã xác thực?
-2. Network namespace host có cần cho **inbound listener**, **packet visibility** hay chỉ DNS?
-3. Agent có cần `NET_ADMIN`, `NET_RAW`, hostPath hoặc privileged? Nếu có, lý do từng quyền?
-4. Port nào nghe trên interface nào? Có thể bind IP hạn chế/localhost không?
-5. Có bị Pod Security Admission từ chối? Ai phê duyệt exemption?
-6. Logs/telemetry chứng minh agent không chạm metadata/kubelet ngoài nhiệm vụ?
-7. CNI host policy và host firewall bảo vệ node agent thế nào?
-8. Thay node/rolling update có giữ nguyên policies và không gây port collision?
+1. Why cannot normal Pod networking satisfy the requirement? Can the node service sit behind an authenticated gateway?
+2. Is the host network namespace needed for an **inbound listener**, **packet visibility**, or merely DNS?
+3. Does the agent require `NET_ADMIN`, `NET_RAW`, `hostPath`, or `privileged`? If so, what justifies each one?
+4. Which ports bind on which interfaces? Can it bind restricted IPs/`localhost`?
+5. Will Pod Security Admission reject it? Who approves the exemption?
+6. Do logs/telemetry confirm the agent does not access metadata/kubelet outside its scope?
+7. How do CNI host policies and host firewalls protect the node agent?
+8. Do node replacements and rolling updates preserve policies without triggering port collisions?
 
-## 13. Node network services là những tài sản có mức độ nhạy cảm khác nhau
+## 13. Node Network Services Are Assets of Varying Sensitivity
 
-| Dịch vụ/điểm truy cập | Rủi ro nếu reachable không kiểm soát | Kiểm soát |
+| Service / Access Point | Risk If Reachable Uncontrolled | Controls |
 |---|---|---|
-| **Kubelet API** | Node/pod management, thông tin workload tùy quyền | Authn/authz, host firewall, least privilege, audit |
-| **Container runtime API/socket** | Quản lý containers, image, mounts và runtime | Không expose TCP rộng; Unix socket ACL và proxy giới hạn |
-| **Node admin/SSH** | Lateral movement hoặc quản trị hệ điều hành | Bastion, MFA/PAM, firewall management zone |
-| **Cloud metadata/identity service** | Credential hoặc cấu hình host/workload theo môi trường | Provider metadata protections, workload IAM scope |
-| **NodeLocal DNSCache** | Service discovery, DNS visibility/abuse | Chỉ callers cần, resolver policy, quotas |
-| **Metrics/log agent** | Topology/telemetry lộ và nguy cơ DoS | Auth, endpoint scope, rate limit, redact secrets |
-| **CNI/mesh control endpoint** | Thay policy, tunnel hoặc service routing | Chặn admin interfaces, workload separation |
-| **Host database/cache** | Rò rỉ dữ liệu hoặc state change | Bind hẹp, TLS, ACL, app authz |
-| **Debug/profiling endpoint** | Lộ process state hoặc tác vụ quản trị | Disable production hoặc management-only |
-| **Node port listener chung** | Service reachability từ ngoài thiết kế | Host/cloud firewall và admission |
+| **Kubelet API** | Node/pod management, workload exposure per permissions | Authn/authz, host firewall, least privilege, audit |
+| **Container runtime API/socket** | Container, image, mount, and runtime control | Never expose broadly via TCP; Unix socket ACLs and narrow proxies |
+| **Node admin/SSH** | Lateral movement or OS administration | Bastion, MFA/PAM, management-zone firewalls |
+| **Cloud metadata/identity service** | Credentials or host/workload config exposure | Provider metadata protections, scoped workload IAM |
+| **NodeLocal DNSCache** | Service discovery, DNS visibility/abuse | Authorized callers only, resolver policy, quotas |
+| **Metrics/log agent** | Topology/telemetry leakage and DoS risk | Auth, endpoint scoping, rate limits, secret redaction |
+| **CNI/mesh control endpoint** | Altering policies, tunnels, or service routing | Block admin interfaces, workload separation |
+| **Host database/cache** | Data leakage or state tampering | Narrow binding, TLS, ACLs, app authz |
+| **Debug/profiling endpoint** | Exposing process state or admin actions | Disable in production or restrict to management only |
+| **Generic node port listener** | Service reachability outside intended design | Host/cloud firewalls and admission |
 
-**Đường mạng tới một endpoint không chứng minh caller đã có quyền.** Kết luận nguy cơ nên phân biệt reachability, server authentication, client authorization và operations được thực hiện.
+**Network reachability to an endpoint does not prove caller authorization.** Risk assessment must separate reachability, server authentication, client authorization, and permitted operations.
 
-## 14. Socket bind ở host namespace: điểm mở rộng exposure
+## 14. Socket Binding in the Host Namespace: Exposure Expansion Points
 
-Một Pod chạy hostNetwork dùng các interfaces và routes của node để bind socket:
+A `hostNetwork` Pod binds sockets using the node's interfaces and routes:
 
 ```text
-Host network namespace (ví dụ):
+Host network namespace (example):
   lo       127.0.0.1 / ::1
   eth0     10.20.0.12
-  eth1     192.0.2.10 (chỉ ví dụ address documentation)
-  cni0     địa chỉ CNI do plugin quản lý
+  eth1     192.0.2.10 (documentation address example only)
+  cni0     CNI address managed by plugin
 
-Server bind:
-  127.0.0.1:9443  -> host loopback IPv4
-  10.20.0.12:9443 -> một host interface cụ thể
-  0.0.0.0:9443    -> mọi host IPv4 addresses phù hợp
-  [::]:9443       -> IPv6 wildcard, dual-stack tùy socket settings
+Server binds:
+  127.0.0.1:9443  -> host IPv4 loopback
+  10.20.0.12:9443 -> specific host interface
+  0.0.0.0:9443    -> all eligible host IPv4 addresses
+  [::]:9443       -> IPv6 wildcard, dual-stack per socket settings
 ```
 
-**Dải `192.0.2.0/24` là TEST-NET-1 chỉ dùng cho tài liệu**, không phải public IP production.
+**The `192.0.2.0/24` block is TEST-NET-1 for documentation only**, not a production public IP.
 
-### Host service exposure review
+### Host Service Exposure Review
 
-- Listener dự kiến chỉ cho local agent hay cả remote Pods/VPC?
-- Bind `127.0.0.1` có đủ nếu có hostNetwork Pods khác không tin cậy?
-- Nếu dùng `0.0.0.0`, cloud security group/host firewall đã chặn nguồn ngoài chưa?
-- IPv6 có wildcard listener đi song song IPv4 hay không?
-- Node addresses có reachable từ VPN, peering hoặc partner networks?
-- Có authentication mạnh tại service, hay dựa vào IP source?
-- Có NodePort/LoadBalancer/ingress path mở thêm tới cùng process?
+- Is the listener meant only for local agents, or also remote Pods/VPC?
+- Is binding `127.0.0.1` enough if untrusted `hostNetwork` Pods coexist?
+- If binding `0.0.0.0`, do cloud security groups/host firewalls block external sources?
+- Is an IPv6 wildcard listener active alongside IPv4?
+- Are node addresses reachable across VPNs, peering, or partner networks?
+- Does the service enforce strong authentication, or rely solely on source IP?
+- Do NodePort/LoadBalancer/ingress paths expose additional routes to the same process?
 
-**Không sửa một lỗi reachability bằng việc chuyển mọi listener sang `0.0.0.0`** mà không review traffic sources và firewall.
+**Never "fix" reachability bugs by switching every listener to `0.0.0.0`** without auditing traffic sources and firewalls.
 
-## 15. Host networking và Kubernetes NetworkPolicy
+## 15. Host Networking and Kubernetes NetworkPolicy
 
-Kubernetes `NetworkPolicy` chuẩn chủ yếu mô tả việc cô lập **ingress/egress của Pods** theo labels, namespace, IP blocks và ports; **CNI cụ thể** là nơi thực thi.
+Standard Kubernetes `NetworkPolicy` primarily describes **Pod ingress/egress isolation** by labels, namespaces, IP blocks, and ports; the **specific CNI** performs enforcement.
 
-### Một giới hạn quan trọng
+### An Important Limitation
 
-Khi Pod dùng host network namespace, traffic có thể không đi qua **cùng datapath Pod-veth** và cách thực thi NetworkPolicy của Pod thường. Một số plugin có cơ chế riêng cho host policies hoặc có thể nhận diện hostNetwork traffic; không nên giả định **mọi CNI luôn áp cùng NetworkPolicy** cho hostNetwork Pods.
+When a Pod uses the host network namespace, traffic may bypass the **same Pod-veth datapath** and normal Pod NetworkPolicy hooks. Some plugins provide dedicated host-policy mechanisms or recognize `hostNetwork` traffic differently; never assume **every CNI applies identical NetworkPolicy** semantics to `hostNetwork` Pods.
 
-Ngoài ra, theo mô hình Kubernetes, kết nối giữa một Pod và **node mà nó chạy** là trường hợp đặc biệt, nên **default-deny Pod NetworkPolicy không phải bằng chứng portable chặn được mọi Pod↔local-node traffic**.
+Furthermore, under the Kubernetes model, traffic between a Pod and the **node hosting it** is a special case, so **default-deny Pod NetworkPolicy is not portable proof that all Pod↔local-node traffic is blocked**.
 
-### Ma trận coverage cần kiểm
+### Coverage Matrix to Verify
 
-| Flow | NetworkPolicy chuẩn | Lớp nên kiểm thêm |
+| Flow | Standard NetworkPolicy | Extra Layers to Check |
 |---|---|---|
-| Normal Pod A → Pod B | Có thể quản lý ingress/egress khi CNI hỗ trợ | mTLS và app authorization |
-| Normal Pod → Service backend Pod | Thường có thể quản lý, xét NAT | Service path tests và CNI flow logs |
-| Normal Pod → local node service | Có đặc thù/ngoại lệ; không suy chặn hoàn toàn | Host firewall/CNI host policy, service auth |
-| hostNetwork Pod → node loopback | Không thể giả định NP Pod-level bảo vệ | Host firewall/endpoint permissions/auth |
-| hostNetwork Pod → Pod bình thường | Phụ thuộc CNI identity/node traffic semantics | Host controls, app authz, effective-flow test |
-| Pod → metadata/peered VPC | Phụ thuộc route/CNI/cloud | Cloud firewall, node policy, workload IAM |
-| Internet → node listener | Ngoài phạm vi NP Pod như firewall tổng quát | Cloud SG/NACL, host firewall, WAF/gateway |
+| Normal Pod A → Pod B | Governed on ingress/egress when CNI supports it | mTLS and app authorization |
+| Normal Pod → Service backend Pod | Typically governed, factoring in NAT | Service path tests and CNI flow logs |
+| Normal Pod → local node service | Special cases/exceptions; do not assume complete block | Host firewall/CNI host policy, service auth |
+| `hostNetwork` Pod → node loopback | Cannot assume Pod-level NP protects | Host firewall/endpoint permissions/auth |
+| `hostNetwork` Pod → normal Pod | Depends on CNI identity/node traffic semantics | Host controls, app authz, effective-flow tests |
+| Pod → metadata/peered VPC | Depends on routing/CNI/cloud | Cloud firewalls, node policies, workload IAM |
+| Internet → node listener | Beyond Pod NP acting as general firewall | Cloud SG/NACL, host firewall, WAF/gateway |
 
-**Một YAML `NetworkPolicy` hợp lệ không phải giấy chứng nhận an toàn của node network.** Cần test thực tế khi sử dụng hostNetwork.
+**A valid `NetworkPolicy` YAML file is not a node-network safety certificate.** Test empirically whenever `hostNetwork` is involved.
 
-## 16. Host firewall, netfilter và eBPF
+## 16. Host Firewalls, Netfilter, and eBPF
 
-Trên Linux, network filtering có thể xảy ra tại nhiều hook và lớp:
+On Linux, network filtering occurs across multiple hooks and layers:
 
-- **INPUT:** local delivery đến sockets trong host network namespace theo đường netfilter thường gặp.
-- **FORWARD:** host chuyển gói giữa interfaces/network khác nhau.
-- **OUTPUT:** gói phát ra từ host network namespace theo netfilter path.
-- **PREROUTING/POSTROUTING:** routing/NAT-related processing theo kernel configuration.
-- **Bridge netfilter, tc/eBPF, XDP và CNI hooks:** có thể chặn ở tầng khác với iptables chain mà người quản trị nghĩ đang xử lý.
+- **INPUT:** local delivery to sockets in the host network namespace along typical netfilter paths.
+- **FORWARD:** host forwarding packets between interfaces/networks.
+- **OUTPUT:** packets originating from the host network namespace along netfilter paths.
+- **PREROUTING/POSTROUTING:** routing/NAT processing depending on kernel configuration.
+- **Bridge netfilter, tc/eBPF, XDP, and CNI hooks:** may enforce at layers different from the `iptables` chain an operator expects.
 
-**Không được kết luận “Pod-to-host luôn đi INPUT” hoặc “hostNetwork Pod-to-Pod luôn đi OUTPUT” cho mọi plugin**. CNI, NAT, overlay, eBPF, node-local redirection và dịch vụ mesh có thể ảnh hưởng đường gói. Hãy dựa vào **flow tracing/counters của chính datapath**.
+**Never declare "Pod-to-host always hits INPUT" or "`hostNetwork` Pod-to-Pod always hits OUTPUT" for every plugin.** CNI, NAT, overlays, eBPF, node-local redirection, and service meshes alter packet paths. Rely on **datapath flow tracing/counters**.
 
-### Mô hình triển khai an toàn
+### Secure Deployment Model
 
-- Hạn chế management ports theo node zones và source identities.
-- Cho phép đúng agent/service ports cần thiết, không mở inbound broad.
-- Chặn direct access tới runtime/kubelet debug/admin từ application zones.
-- Bật cả IPv4 và IPv6 policies.
-- Giữ stateful return flow được phép cho traffic hợp lệ.
-- Áp các policy bảo vệ node **ngoài lớp Pod NetworkPolicy** khi có hostNetwork.
-- Không để rule do agent/Docker/CNI tự sinh vượt hoặc ghi đè nhầm host firewall policy.
-- Dùng IaC/versioning/rollback và canary trước khi thay rule cluster-wide.
+- Restrict management ports by node zone and source identity.
+- Permit only necessary agent/service ports rather than broad inbound access.
+- Block direct access to runtime/kubelet debug/admin ports from application zones.
+- Enable consistent policies for both IPv4 and IPv6.
+- Keep stateful return flows working for legitimate traffic.
+- Apply node-protection policies **outside Pod NetworkPolicy** whenever `hostNetwork` exists.
+- Prevent auto-generated agent/Docker/CNI rules from accidentally overriding host firewall policy.
+- Use IaC/versioning/rollback and canaries before cluster-wide rule changes.
 
-### Thực thi không đồng nghĩa source IP
+### Enforcement Is Not Source-IP Identity
 
-Một allow rule `src=10.244.0.0/16` có thể cho phép quá nhiều Pods trong cluster; source IP có thể bị NAT. Với endpoint quản trị, nên bổ sung **credential/service identity và authorization** thay vì coi subnet là quyền truy cập.
+An allow rule `src=10.244.0.0/16` may permit far too many cluster Pods, and source IPs may be NATted. Protect management endpoints with **credentials/service identity and authorization**, not subnet-based trust.
 
-## 17. Service routing, kube-proxy, eBPF và node-local traffic
+## 17. Service Routing, kube-proxy, eBPF, and Node-Local Traffic
 
-Một Service ClusterIP thường được datapath đưa tới Pod endpoints. Cơ chế thực thi có thể gồm kube-proxy kiểu iptables/IPVS hoặc giải pháp eBPF/CNI thay thế, tùy cluster.
+A Service ClusterIP is delivered to Pod endpoints by the dataplane—via `iptables`/IPVS kube-proxy or eBPF/CNI replacements depending on cluster setup.
 
 ```mermaid
 flowchart LR
     SRC["Caller Pod"]
     VIP["ClusterIP / NodePort / LoadBalancer Service"]
-    NAT["Service datapath / NAT / routing"]
+    NAT["Service dataplane / NAT / routing"]
     DST["Endpoint Pod"]
     FW["Host firewall / CNI hooks"]
     SRC --> VIP --> NAT --> FW --> DST
 ```
 
-**Sơ đồ minh họa, không khẳng định thứ tự chính xác** của NAT và security checks trong mọi CNI.
+**Diagram is illustrative and does not assert exact ordering** between NAT and security checks across all CNIs.
 
-### Khi hostNetwork thay đổi quan sát
+### How `hostNetwork` Changes Observation
 
-- Source IP của hostNetwork caller có thể là node IP, không phải Pod IP riêng.
-- Một hostNetwork listener có thể nhận request trực tiếp qua node interface, không cần Kubernetes Service.
-- Một Service trỏ tới hostNetwork Pod có thể có semantics endpoint khác thông thường.
-- Kube-proxy/Service routing có thể đưa traffic từ remote Pod tới node service theo một đường cần kiểm soát riêng.
-- NodePort/LoadBalancer source IP có thể bị biến đổi bởi SNAT hoặc cloud LB; đừng dựa vào IP trong HTTP header như bằng chứng L3.
-- Conntrack/firewall state có thể ảnh hưởng khi route đổi trong rolling updates/HA.
+- A `hostNetwork` caller's source IP may be the node IP rather than a dedicated Pod IP.
+- A `hostNetwork` listener can receive requests directly via node interfaces without any Kubernetes Service.
+- A Service targeting `hostNetwork` Pods can exhibit non-standard endpoint semantics.
+- Kube-proxy/Service routing may deliver remote Pod traffic to a node service over paths needing separate control.
+- NodePort/LoadBalancer source IPs may change due to SNAT or cloud LBs; never treat HTTP-header IPs as L3 proof.
+- Conntrack/firewall state can behave differently during route shifts in rolling updates/HA events.
 
-### Không được nhầm dữ liệu control plane với data plane
+### Do Not Confuse Control-Plane Objects with Data-Plane Reality
 
-Kubernetes API object `Service`/`EndpointSlice` cho biết ý định phân phối traffic; **flow logs** mới cho thấy đường packet thực, còn application logs/identity mới cho thấy ai được phép thực hiện thao tác.
+Kubernetes API `Service`/`EndpointSlice` objects express traffic distribution intent; **flow logs** reveal actual packet paths, and application logs/identities show who was authorized to act.
 
-## 18. Kubelet, runtime API và quyền node
+## 18. Kubelet, Runtime APIs, and Node Privileges
 
-Kubelet và container runtime là thành phần có ảnh hưởng lớn đến node/workloads. Các interface quản trị phải được hạn chế ở network boundary và service authorization.
+Kubelet and the container runtime wield major authority over nodes and workloads. Management interfaces must be locked down at both the network boundary and service authorization layer.
 
 ### Kubelet
 
-- Không expose kubelet API tới Pod/Internet ngoài nhu cầu được quản trị.
-- Sử dụng cơ chế authentication/authorization đã bật, TLS và RBAC/node authorization thích hợp.
-- Chặn read-only/insecure legacy endpoints khi tồn tại hoặc cấu hình cũ còn bật.
-- Không coi một port kubelet mặc định là bất biến ở mọi cluster; lấy port/listener từ **configuration thực**.
-- Ghi audit và theo dõi kết nối nguồn bất thường.
+- Never expose the kubelet API to Pods or the Internet beyond governed operational needs.
+- Enforce enabled authentication/authorization, TLS, and appropriate RBAC/node authorization.
+- Disable legacy read-only/insecure ports if present or lingering from old configs.
+- Do not assume one default kubelet port holds across all clusters; verify ports/listeners from **live configuration**.
+- Enable auditing and alert on anomalous connection sources.
 
-### Container runtime socket
+### Container Runtime Sockets
 
-Socket như `/run/containerd/containerd.sock` hoặc Docker socket là **control interface nhạy cảm**, tùy runtime. Đưa socket vào container bằng hostPath hoặc expose network API có thể trao quyền rất cao so với một HTTP metrics endpoint.
+Sockets such as `/run/containerd/containerd.sock` or Docker sockets are **highly sensitive control interfaces**, depending on the runtime. Mounting them into a container via `hostPath` or exposing TCP APIs grants immense power far exceeding an HTTP metrics endpoint.
 
-**Đừng mount runtime socket vào Pod không tin cậy** chỉ để “kiểm container nào chạy”. Dùng agent/API có scope đọc tối thiểu và authorization thật nếu nghiệp vụ cần.
+**Never mount runtime sockets into untrusted Pods** merely to "list running containers". Use a narrowly scoped read agent/API with real authorization when business logic genuinely needs metadata.
 
-### Mối quan hệ hostNetwork và hostPath
+### Relationship Between `hostNetwork` and `hostPath`
 
-- `hostNetwork` không tự mount filesystem host.
-- `hostPath` không tự đặt Pod vào host network namespace.
-- **Kết hợp** chúng hoặc cộng `privileged`/`NET_ADMIN`/`NET_RAW` có thể làm tăng rủi ro đáng kể.
-- Xét cả **Pod Security Admission, RBAC, workload identity, host firewall và kernel permissions**.
+- `hostNetwork` does not automatically mount the host filesystem.
+- `hostPath` does not automatically place a Pod in the host network namespace.
+- **Combining** them or adding `privileged`/`NET_ADMIN`/`NET_RAW` multiplies risk dramatically.
+- Evaluate **Pod Security Admission, RBAC, workload identity, host firewalls, and kernel privileges** together.
 
-## 19. Cloud metadata, IAM và container-to-node reachability
+## 19. Cloud Metadata, IAM, and Container-to-Node Reachability
 
-Một Pod có thể tiếp cận cloud metadata service thông qua đường provider-specific, node-local/link-local hoặc cơ chế identity proxy, tùy cloud. Điều này không phải lúc nào cũng là kết nối tới một process đang listen trên node.
+A Pod can reach cloud metadata services via provider-specific routes, node-local/link-local addresses, or identity proxies depending on the cloud. This is not always a connection to a listening process inside the node.
 
-### Threat model cho hostNetwork Pod
+### Threat Model for a `hostNetwork` Pod
 
-Nếu Pod có thể gửi request tới metadata hoặc local identity agent, một lỗi SSRF/HTTP client misconfiguration có thể làm nó gọi endpoint không mong muốn. Tác động phụ thuộc:
+If a Pod can reach metadata or local identity agents, an SSRF bug or HTTP client misconfiguration can steer requests to unintended endpoints. Impact depends on:
 
-- Workload/node IAM role có quyền gì?
-- Metadata protections/token/session/hop-limit đã bật chưa?
-- Có route và endpoint cho IPv4/IPv6 theo provider không?
-- Pod có token/service-account credentials trong filesystem không?
-- Host/CNI/firewall có chặn đường không cần thiết không?
-- API/metadata có đòi credential, session token và authorization không?
+- Permissions attached to the workload/node IAM role.
+- Enabled metadata protections (session tokens, hop limits).
+- IPv4/IPv6 provider routes and endpoints.
+- Token/service-account credentials accessible in the Pod filesystem.
+- Host/CNI/firewall restrictions blocking unneeded paths.
+- Whether API/metadata endpoints enforce credentials, session tokens, and authorization.
 
-### Phòng vệ
+### Defenses
 
-1. Tách node instance roles và Pod identities theo least privilege.
-2. Không gắn credential cloud quyền cao cho URL fetcher, renderer hoặc public API.
-3. Sử dụng provider metadata security mechanisms theo thiết kế.
-4. Áp host/CNI/cloud network restrictions cho vùng metadata khi khả thi.
-5. Cô lập untrusted workloads và không cấp hostNetwork nếu không thật sự cần.
-6. Theo dõi unusual access/identity usage từ node/network sensors.
-7. Duy trì playbook revoke/rotate credentials nếu có bằng chứng lộ.
+1. Separate node instance roles from Pod identities under least privilege.
+2. Never attach high-privilege cloud credentials to URL fetchers, renderers, or public APIs.
+3. Enforce provider metadata hardening mechanisms as designed.
+4. Apply host/CNI/cloud network restrictions around metadata ranges where viable.
+5. Isolate untrusted workloads and deny `hostNetwork` unless strictly required.
+6. Monitor anomalous identity usage via node/network sensors.
+7. Maintain credential revocation/rotation runbooks for suspected exposure.
 
-**Không gửi request kiểm thử tới metadata production ngoài phạm vi được phê duyệt.** Dùng stub/mock endpoint hoặc chính sách kiểm từ control plane trong lab.
+**Never probe production metadata endpoints outside authorized scope.** Use stub/mock endpoints or control-plane policy checks in labs.
 
-## 20. Service mesh, mTLS và khả năng bypass của hostNetwork
+## 20. Service Mesh, mTLS, and `hostNetwork` Bypass Risks
 
-Service mesh thường cung cấp mTLS/workload identity, traffic routing và application-layer authorization qua proxy/sidecar hoặc ambient datapath.
+Service meshes typically provide mTLS/workload identity, traffic routing, and L7 authorization via sidecars or ambient datapaths.
 
-### Một vấn đề cần xác minh
+### Points Requiring Verification
 
-hostNetwork Pods có thể không bị áp cùng cơ chế **traffic interception, sidecar redirection hoặc identity attachment** như Pod với namespace riêng. Mỗi mesh có điều kiện hỗ trợ và loại trừ riêng.
+`hostNetwork` Pods may bypass **traffic interception, sidecar redirection, or identity attachment** applied to normal namespace-isolated Pods. Support and exclusions vary by mesh product.
 
-| Câu hỏi | Tại sao quan trọng |
+| Question | Why It Matters |
 |---|---|
-| HostNetwork Pod có được mesh nhận diện/cấp identity không? | Không được suy từ label injection alone |
-| Traffic outbound có đi qua proxy/ambient datapath không? | Bypass có thể làm mất mTLS, policy và audit |
-| Host-bound listener có yêu cầu client mTLS không? | Node network reachability không chứng minh peer đáng tin |
-| Mesh authorization áp trên node-local/loopback flows không? | Nhiều cơ chế chỉ áp trong phạm vi traffic được intercept |
-| CNI NetworkPolicy bao phủ direct node-IP route không? | Một lớp có thể thiếu nên cần lớp khác bù |
-| Proxy failover có fail-open ra direct path không? | Mất PEP khi agent/proxy lỗi |
+| Does the mesh identify/issue identity to `hostNetwork` Pods? | Do not assume solely from injection labels |
+| Does outbound traffic traverse the proxy/ambient datapath? | Bypasses strip mTLS, policies, and audits |
+| Do host-bound listeners require client mTLS? | Node reachability does not verify peer trust |
+| Does mesh authorization enforce on node-local/loopback flows? | Many meshes enforce only on intercepted traffic |
+| Do CNI NetworkPolicies cover direct node-IP routes? | One layer's gap requires another layer to compensate |
+| Does proxy failover fail open to direct paths? | Loses PEP enforcement during proxy outages |
 
-**mTLS không tự cấp quyền nghiệp vụ.** Service đích vẫn cần kiểm principal và operation/resource được phép; NetworkPolicy và host firewall hạn chế những nơi có thể kết nối.
+**mTLS alone does not grant business authorization.** Target services must still check principals and allowed operations/resources, while NetworkPolicy and host firewalls restrict where connections can go.
 
-## 21. Threat modeling STRIDE cho node network
+## 21. STRIDE Threat Modeling for Node Networks
 
-Một Pod có quyền hostNetwork làm thay đổi attacker preconditions: kẻ chiếm workload có thể ở cùng network namespace với node agents. **Khả năng kết nối chưa có nghĩa thực thi hành động**, nhưng nó gia tăng số endpoint có thể thử tương tác.
+A `hostNetwork` Pod shifts attacker preconditions: compromising the workload places the adversary in the same network namespace as node agents. **Reachability does not automatically execute privileged actions**, yet expands the reachable endpoint surface.
 
-| STRIDE | Rủi ro thực tế | Kiểm soát |
+| STRIDE | Practical Risk | Controls |
 |---|---|---|
-| **Spoofing** | Process trong hostNetwork Pod giả danh local agent hoặc gửi spoofable identity header | mTLS/workload identity, xác minh principal tại host service |
-| **Tampering** | Khi có `NET_ADMIN`/privileged, workload có thể tìm cách sửa route/firewall/network settings | Giảm Linux capabilities, admission, host integrity monitoring |
-| **Repudiation** | Host logs chỉ thấy node IP, không biết Pod/process nào gọi | Per-Pod/process identity, eBPF audit, runtime metadata correlation |
-| **Information Disclosure** | Host debug/metrics, metadata hoặc API nội bộ tiết lộ thông tin | Host firewall, isolate listeners, authz, secret redaction |
-| **Denial of Service** | Pod chiếm cổng node, flood node agent, cạn conntrack hoặc băng thông | Port governance, quotas, rate limiting, resource isolation |
-| **Elevation of Privilege** | Lạm dụng kubelet/runtime socket hoặc API cấu hình yếu | Không expose admin interface, least privilege, authentication/authorization |
+| **Spoofing** | Process in `hostNetwork` Pod impersonates local agent or spoofs identity headers | mTLS/workload identity, verify caller principal at host service |
+| **Tampering** | With `NET_ADMIN`/`privileged`, workload attempts editing routes/firewalls/network settings | Reduce Linux capabilities, admission, host integrity monitoring |
+| **Repudiation** | Host logs show only node IP, obscuring which Pod/process called | Per-Pod/process identity, eBPF auditing, runtime metadata correlation |
+| **Information Disclosure** | Host debug/metrics, metadata, or internal APIs expose sensitive data | Host firewall, isolate listeners, authz, secret redaction |
+| **Denial of Service** | Pod exhausts node ports, floods node agents, or saturates conntrack/bandwidth | Port governance, quotas, rate limiting, resource isolation |
+| **Elevation of Privilege** | Abusing weakly secured kubelet/runtime sockets or admin APIs | Hide admin interfaces, least privilege, strong authn/authz |
 
-### Threat statement
+### Threat Statement
 
-> Một Pod xử lý URL/HTML của người dùng được triển khai với `hostNetwork: true` để “khắc phục DNS”. Node có debug API chỉ lắng nghe loopback mà không xác thực vì giả định chỉ admin có thể gọi. Khi Pod bị SSRF, request do worker gửi có thể tiếp cận node loopback service. Giảm thiểu bằng loại bỏ hostNetwork khỏi workload, kiểm soát DNS đúng cách, tắt debug endpoint hoặc yêu cầu authz, host firewall/host policy và giám sát socket events.
+> A Pod processing user URLs/HTML is deployed with `hostNetwork: true` to "work around DNS". The node runs an unauthenticated loopback debug API assuming only admins can call it. Following an SSRF bug, worker requests reach the node loopback service. Mitigate by removing `hostNetwork`, fixing DNS properly, disabling/authenticating debug endpoints, enforcing host firewalls/policies, and monitoring socket events.
 
-**Không kết luận có host compromise chỉ vì Pod dùng hostNetwork.** Cần bằng chứng về đường kết nối, ứng dụng nhận request, quyền caller và tác động thực.
+**Never claim host compromise solely because a Pod uses `hostNetwork`.** Gather evidence of the connection path, target receipt, caller rights, and real impact.
 
-## 22. Pod Security Standards và Pod Security Admission
+## 22. Pod Security Standards and Pod Security Admission
 
-**Pod Security Standards (PSS)** cung cấp các mức kiểm soát quy tắc cấu hình Pod thường gọi là Privileged, Baseline và Restricted. **Pod Security Admission (PSA)** có thể dùng nhãn namespace để enforce/warn/audit theo level và phiên bản được cấu hình.
+**Pod Security Standards (PSS)** define configuration baselines commonly called Privileged, Baseline, and Restricted. **Pod Security Admission (PSA)** uses namespace labels to `enforce`/`warn`/`audit` at the chosen level and version.
 
-### Vì sao liên quan hostNetwork?
+### Why Is This Relevant to `hostNetwork`?
 
-Các chính sách Baseline và Restricted theo chuẩn Kubernetes nhằm ngăn host namespace sharing không được phép, bao gồm `spec.hostNetwork: true`, trừ các ngoại lệ được quản trị bằng cơ chế khác. Namespace enforce nghiêm có thể từ chối một node agent hợp lệ nếu nó cần hostNetwork.
+Standard Kubernetes Baseline and Restricted profiles block unapproved host namespace sharing, including `spec.hostNetwork: true`, unless governed by separate exemptions. Strict namespace enforcement can block legitimate node agents that require `hostNetwork`.
 
-| Cấp/chính sách | Ý định | Với hostNetwork |
+| Level / Policy | Intent | Treatment of `hostNetwork` |
 |---|---|---|
-| **Privileged** | Ít ràng buộc Pod Security | Có thể cho nếu các kiểm soát khác cho phép |
-| **Baseline** | Chặn những thiết lập nguy hiểm đã biết | Host namespace sharing như hostNetwork không được chấp nhận theo profile |
-| **Restricted** | Hạn chế mạnh hơn cho workloads thông thường | HostNetwork không được chấp nhận |
-| **Policy exception** | Một agent hạ tầng đã được phê duyệt | Phải quản lý ngoại lệ riêng, không bỏ giám sát |
+| **Privileged** | Minimal Pod Security restrictions | Allowed if other controls permit |
+| **Baseline** | Blocks known dangerous escalations | Host namespace sharing such as `hostNetwork` is disallowed by profile |
+| **Restricted** | Stricter hardening for regular workloads | `hostNetwork` disallowed |
+| **Policy exception** | Approved infrastructure agent | Must manage dedicated exemptions without losing monitoring |
 
-### Namespace labels minh họa
+### Illustrative Namespace Labels
 
 ```yaml
 apiVersion: v1
@@ -567,173 +567,173 @@ metadata:
     pod-security.kubernetes.io/warn: "restricted"
 ```
 
-**Không áp mẫu lên mọi namespace hệ thống một cách máy móc.** Một số CNI, DNS hay node agents có yêu cầu host network/host mounts nên cần phạm vi và exemption theo thiết kế.
+**Do not apply this template mechanically to every system namespace.** CNI, DNS, or node agents with legitimate host network/mount requirements need scoped exemptions per design.
 
-### Admission policy nên kiểm những gì?
+### What Should Admission Policies Check?
 
-- Ai được tạo Pod/DaemonSet hostNetwork?
-- Namespace nào được ngoại lệ, workloads/Images/ServiceAccounts nào được phép?
-- Có cấm `privileged`, hostPID/hostIPC, hostPath ngoài nhu cầu?
-- Có hạn chế Linux capabilities, seccomp/AppArmor/SELinux theo OS/plugin?
-- Có kiểm owner, reason, expiry, change ticket cho ngoại lệ không?
-- Có chặn việc một tenant chuyển Pod sang namespace đặc quyền không?
-- Có log sự kiện admission allow/deny để triage không?
+- Who is permitted to create `hostNetwork` Pods/DaemonSets?
+- Which namespaces are exempted, and which workloads/Images/ServiceAccounts are allowed?
+- Are `privileged`, `hostPID`/`hostIPC`, and unneeded `hostPath` disallowed?
+- Are Linux capabilities and seccomp/AppArmor/SELinux constrained per OS/plugin?
+- Are owner, reason, expiry, and change ticket recorded for every exception?
+- Are tenants prevented from scheduling Pods into privileged namespaces?
+- Are admission allow/deny events logged for triage?
 
-**Pod Security Admission khác NetworkPolicy.** PSA kiểm **manifest khi được tạo/sửa**; nó không thay việc chặn packets ở datapath.
+**Pod Security Admission differs from NetworkPolicy.** PSA inspects **manifests at create/update time**; it does not filter packets on the datapath.
 
-## 23. RBAC, node affinity và quyền quản lý node agents
+## 23. RBAC, Node Affinity, and Node Agent Governance
 
-Một namespace multi-tenant có thể có hàng trăm workloads. Nếu tenants có quyền tự tạo hostNetwork Pods, họ có thể thử sử dụng host loopback và nhiều node interfaces, tăng rủi ro với host services.
+A multi-tenant cluster may host hundreds of workloads. Allowing tenants to launch `hostNetwork` Pods freely lets them reach host loopback and node interfaces, increasing exposure of host services.
 
-### Phòng vệ phân tầng
+### Layered Defense
 
-1. **RBAC:** Giới hạn tạo/sửa workloads và các subresources liên quan.
-2. **Admission/PSA:** Chặn hostNetwork ngoài namespace và use case được duyệt.
-3. **Trusted controllers:** Node-level DaemonSets được quản lý bằng GitOps/IaC, image provenance và approval.
-4. **Node placement:** Dùng nodeSelector/affinity/tolerations phù hợp để workloads đặc quyền chỉ chạy trên node pools được phê duyệt.
-5. **Host firewall:** Chặn app/tenant callers tới node management dù same cluster/VPC.
-6. **Workload identity:** Mỗi agent có ServiceAccount/credential riêng, chỉ scope cần.
-7. **Observability:** Ghi lại hostNetwork Pod count, image, owner, node placement và config drift.
+1. **RBAC:** restrict creating/editing workloads and related subresources.
+2. **Admission/PSA:** reject `hostNetwork` outside approved namespaces and use cases.
+3. **Trusted controllers:** manage node-level DaemonSets via GitOps/IaC, image provenance, and approvals.
+4. **Node placement:** use `nodeSelector`/affinity/tolerations so privileged workloads run only on approved node pools.
+5. **Host firewalls:** block app/tenant callers from node management interfaces even inside the same cluster/VPC.
+6. **Workload identity:** assign dedicated minimal-scope ServiceAccounts/credentials per agent.
+7. **Observability:** track `hostNetwork` Pod counts, images, owners, node placement, and config drift.
 
-### Không đặt toàn bộ lòng tin vào nhãn Pod
+### Do Not Place Blind Trust in Pod Labels
 
-Một Pod có label `role=node-agent` chưa tự là node agent đáng tin. Label có thể được sửa bởi controller hoặc người có quyền; nếu dùng label để quyết định network/auth, phải bảo vệ quyền gắn và thay đổi label.
+A Pod carrying `role=node-agent` is not automatically a trusted node agent. Labels can be edited by controllers or authorized users; if labels gate network/auth decisions, protect label creation and mutation.
 
-**Trusted hostNetwork use case** cần gắn với **service account, namespace policy, image/signature và node placement** như một gói kiểm soát chứ không chỉ với một field YAML.
+**Trusted `hostNetwork` use cases** should bind together **service account, namespace policy, image signature, and node placement** as one control package—not a single YAML field.
 
-## 24. Phân đoạn theo node pool và các môi trường đặc biệt
+## 24. Node Pool Segmentation and Special Environments
 
-Trong một cluster, node pools có thể dành riêng cho:
+Clusters often segregate node pools for:
 
-- **System nodes** chạy CNI, DNS, kubelet và control-plane-adjacent agents.
-- **General application nodes** chạy workloads tiêu chuẩn.
-- **Untrusted rendering/build nodes** chạy tác vụ xử lý input không tin cậy.
-- **Data-intensive nodes** có route tới private database/storage.
-- **Edge nodes** chạy ingress/LB hoặc network agents.
-- **GPU/compute nodes** có đường mạng khác và resources riêng.
+- **System nodes** running CNI, DNS, kubelet, and control-plane-adjacent agents.
+- **General application nodes** running standard workloads.
+- **Untrusted rendering/build nodes** processing untrusted inputs.
+- **Data-intensive nodes** holding routes to private databases/storage.
+- **Edge nodes** running ingress/LBs or network agents.
+- **GPU/compute nodes** with specialized networks and resources.
 
-### Khi tách node pool có ích?
+### When Does Node Pool Separation Help?
 
-- HostNetwork agent cần quyền đặc biệt nhưng workload cùng node không đáng tin.
-- Một node có nhiều private routes và metadata/management endpoints.
-- Một nhóm workload không thể đảm bảo host networking isolation phù hợp.
-- CNI/node host policy khác nhau giữa Linux/Windows hoặc environment.
-- Tổ chức cần giảm blast radius khi một workload hoặc node bị xâm nhập.
+- A `hostNetwork` agent needs special privileges where co-located workloads are untrusted.
+- Certain nodes carry private routes and sensitive metadata/management endpoints.
+- A group of workloads cannot guarantee equivalent host-network isolation.
+- CNI/node host policies differ across Linux/Windows or environments.
+- The organization must shrink the blast radius of a node or workload compromise.
 
-### Các lớp cần đồng bộ
+### Layers to Keep Synchronized
 
-**Node placement là một control bổ sung**, không phải access control tuyệt đối. Kubernetes scheduling không tự thay host firewall hoặc kernel isolation. Kết hợp:
+**Node placement is a supplementary control**, not absolute access control. Kubernetes scheduling does not replace host firewalls or kernel isolation. Combine:
 
-- Admission cấm hostNetwork ngoài use case.
-- Taints/tolerations và node affinity để đặt workload vào đúng pool.
-- Cloud security groups/host firewall hạn chế north-south và east-west traffic.
-- IAM/service accounts và metadata controls.
-- Cluster autoscaling/node replacement bảo đảm policies không mất trên node mới.
-- Continuous drift detection và negative connectivity tests.
+- Admission rejecting `hostNetwork` outside approved use cases.
+- Taints/tolerations and node affinity assigning workloads to the proper pool.
+- Cloud security groups/host firewalls restricting north-south and east-west flows.
+- IAM/service accounts and metadata controls.
+- Cluster autoscaling/node replacement verifying new nodes keep identical policies.
+- Continuous drift detection and negative connectivity testing.
 
-**Không lạm dụng tolerations:** Một namespace user được phép tự đặt tolerations/nodeselector có thể tìm cách đến node pools ngoài mục đích nếu admission/RBAC không ràng buộc.
+**Prevent toleration abuse:** if namespace users can attach arbitrary tolerations/`nodeSelector`s without RBAC/admission constraints, they can land Pods onto restricted node pools.
 
-## 25. IPv4, IPv6 và những listener dễ bị quên
+## 25. IPv4, IPv6, and Easily Overlooked Listeners
 
-Đối với hostNetwork Pod, v6 listener và node dual-stack là một **bề mặt node trực tiếp**, không chỉ một Pod egress rule.
+For `hostNetwork` Pods, IPv6 listeners and dual-stack nodes create a **direct node surface**, not just a Pod egress concern.
 
-### Ví dụ phân tích
+### Analysis Examples
 
-| Địa chỉ/loại | Nhận diện | Rủi ro/thao tác |
+| Address / Type | Identification | Risk / Action |
 |---|---|---|
-| `127.0.0.0/8` | IPv4 host loopback | HostNetwork callers có thể chạm node-local listeners |
-| `::1/128` | IPv6 loopback | Đừng quên bảo vệ IPv6 local services |
-| Node private IPv4 | VPC/LAN node interface | Kiểm security group, host firewall và VPN routes |
-| Node global/private IPv6 | Interface IPv6 của node | Kiểm exposure không phụ thuộc rule IPv4 |
-| `0.0.0.0`/`::` bind wildcard | Listener mọi interface trong address family | Có thể lộ thêm node network paths |
-| PodCIDRs/ServiceCIDRs | Địa chỉ được quản lý bởi CNI/Service | Không tự là identity của người gọi |
-| Link-local/metadata paths | Local/provider-specific | Kiểm provider và host route đặc biệt |
+| `127.0.0.0/8` | IPv4 host loopback | `hostNetwork` callers can reach node-local listeners |
+| `::1/128` | IPv6 loopback | Do not omit protecting IPv6 local services |
+| Node private IPv4 | VPC/LAN node interface | Audit security groups, host firewalls, and VPN routes |
+| Node global/private IPv6 | Node IPv6 interface | Audit exposure independently of IPv4 rules |
+| `0.0.0.0`/`::` wildcard binds | Listens on every interface in family | Can expose extra node network paths |
+| PodCIDRs/ServiceCIDRs | CNI/Service-managed ranges | Never treat as caller identity alone |
+| Link-local/metadata paths | Local/provider-specific | Audit special provider and host routes |
 
-### Checklist dual-stack
+### Dual-Stack Checklist
 
-- Node IP addresses nào được cấp, có IPv6 public hay không?
-- HostNetwork listener bind IPv4, IPv6 hay cả hai?
-- Node security group/firewall hỗ trợ và áp rule v6 đúng chưa?
-- DNS có trả AAAA cho host agent hoặc Service không?
-- mTLS certificate SAN/hostname còn đúng trên cả hai đường?
-- IPv6 route qua VPN/peering có mở zone ngoài dự kiến không?
-- CNI/host firewall telemetry có capture address family thực không?
+- Which node IP addresses are assigned, and is public IPv6 present?
+- Do `hostNetwork` listeners bind IPv4, IPv6, or both?
+- Do node security groups/firewalls support and enforce IPv6 rules properly?
+- Does DNS return AAAA records for host agents or Services?
+- Do mTLS certificate SANs/hostnames remain valid across both families?
+- Do IPv6 VPN/peering routes open unintended zones?
+- Does CNI/host firewall telemetry record the real address family?
 
-**Không coi policy chỉ chặn IPv4 là đã chặn toàn bộ node listener** trong cluster dual-stack.
+**Never assume an IPv4-only rule blocks an entire dual-stack node listener.**
 
-## 26. VPN, VPC peering và đường quản trị mở rộng reachability
+## 26. VPN, VPC Peering, and Admin Paths Expanding Reachability
 
-Kubernetes node có thể ở VPC/private subnet nhưng vẫn có routes tới:
+Even in a private VPC subnet, Kubernetes nodes often hold routes to:
 
-- Khu vực khác qua VPN site-to-site.
-- Peered VPC/VNet hoặc transit/hub network.
+- Remote sites over site-to-site VPNs.
+- Peered VPCs/VNets or transit/hub networks.
 - Bare-metal management interfaces.
-- Private cloud-managed services hoặc metadata.
-- Đối tác qua private link.
-- Bastion/SSH hoặc network monitoring collectors.
+- Private cloud-managed services or metadata.
+- Partner networks via private link.
+- Bastion/SSH hosts or network monitoring collectors.
 
-### hostNetwork tăng phạm vi ra sao?
+### How `hostNetwork` Expands Reach
 
-Một Pod thường cũng có thể egress qua node gateway nếu policy cho phép. hostNetwork Pod có thể dùng node network namespace, route/interfaces và source IP trực tiếp hơn; một số CNI egress restrictions theo Pod identity có thể không bao phủ nó. Vì vậy **route có sẵn trên node là một phần threat model của hostNetwork Pod**.
+Ordinary Pods can also egress through node gateways if policies allow. However, `hostNetwork` Pods interact more directly with the node's network namespace, routes, interfaces, and source IP, and some Pod-identity-based CNI egress controls may not cover them. Therefore, **routes reachable from the node belong inside the `hostNetwork` Pod threat model**.
 
-### Nguyên tắc
+### Principles
 
-- Không coi “không có public IP” là đồng nghĩa với “mạng riêng an toàn”.
-- Hạn chế route reachability tới management/data zones, kiểm default routes.
-- Firewall theo source **và** destination, không chỉ IP của node khi nhiều workloads dùng chung IP.
-- Yêu cầu mTLS/authorization ở dịch vụ phía đối tác hoặc nội bộ.
-- Ghi source process/workload identity khi NAT làm mất Pod attribution.
-- Kiểm IPv4/IPv6 và cả đường hồi đáp/asymmetric routing khi failover.
+- Never equate "no public IP" with "safe private network".
+- Restrict route reachability to management/data zones and review default routes.
+- Filter by both source **and** destination, not solely node IP when multiple workloads share it.
+- Enforce mTLS/authorization at partner or internal target services.
+- Capture process/workload source identity when NAT obscures Pod attribution.
+- Verify IPv4/IPv6 as well as return paths/asymmetric routing during failover.
 
-## 27. Egress và SSRF khi workload dùng hostNetwork
+## 27. Egress and SSRF When Workloads Use `hostNetwork`
 
-Một ứng dụng nhận URL, webhook hoặc tải nội dung ngoài có thể bị lỗi **Server-Side Request Forgery (SSRF)**. Với hostNetwork, một số đích trước kia không reachable từ Pod loopback có thể trở thành **host-local endpoints**.
+Applications fetching URLs, webhooks, or external content face **Server-Side Request Forgery (SSRF)** risks. With `hostNetwork`, targets formerly unreachable from Pod loopback become **host-local endpoints**.
 
-### Thiết kế an toàn
+### Secure Design
 
-- **Không cho public URL fetcher chạy hostNetwork** trừ khi có lý do bắt buộc và kiểm soát bù trừ.
-- Đặt URL fetcher trong isolated Pod/node pool, IAM ít quyền.
-- Chặn egress tới host administration, metadata, data zones và private endpoints ngoài nhu cầu.
-- Dùng authenticated egress proxy khi cần tải URL công khai; chặn direct socket fallback.
-- Xác minh scheme, host, port, DNS resolution, IP đích thực, redirects và IPv6.
-- Host-local services phải có authn/authz, không tin nguồn loopback tuyệt đối.
-- Không tự cấp AWS/GCP/Azure node role quyền cao cho public-facing workloads.
-- Log request/job identity và connected endpoint nhưng redact URLs/query credentials.
-- Kiểm thử với **mock node services** thay vì kubelet/metadata production.
+- **Never run public URL fetchers with `hostNetwork`** unless strictly mandatory with compensating controls.
+- Run URL fetchers in isolated Pods/node pools with minimal IAM.
+- Block egress to host management, metadata, data zones, and unnecessary private endpoints.
+- Route public URL fetches through an authenticated egress proxy and block direct socket fallback.
+- Validate schemes, hosts, ports, DNS resolution, resolved destination IPs, redirects, and IPv6.
+- Enforce authn/authz on host-local services rather than blindly trusting loopback.
+- Never attach high-privilege AWS/GCP/Azure node roles to public-facing workloads.
+- Log request/job identity and connected endpoints while redacting URLs/query credentials.
+- Test against **mock node services** rather than live production kubelet/metadata.
 
-### Hai lớp phòng vệ khác nhau
+### Two Distinct Defense Layers
 
-- **Egress control:** Ngăn request được gửi tới địa chỉ không được phép.
-- **Host service authorization:** Nếu request vẫn đến, server phải xác minh workload/principal và resource scope.
+- **Egress control:** prevents requests from leaving toward disallowed addresses.
+- **Host service authorization:** if a request arrives anyway, the server verifies caller principal and resource scope.
 
-Thực thi cả hai giúp giảm xác suất và hậu quả của SSRF. **TLS tới node không tự có nghĩa caller có quyền thao tác node**.
+Enforcing both reduces both SSRF probability and impact. **TLS to a node does not automatically mean the caller is authorized to manage the node.**
 
-## 28. Ingress tới hostNetwork Pod và nguy cơ bypass gateway
+## 28. Ingress to `hostNetwork` Pods and Gateway Bypass Risks
 
-Một Pod thường có thể nhận traffic thông qua Service/Ingress/Gateway theo topology; hostNetwork Pod có thể **listen trực tiếp trên node address**.
+Ordinary Pods normally receive external traffic via Service/Ingress/Gateway paths; `hostNetwork` Pods can **listen directly on node addresses**.
 
-### Kịch bản rủi ro
+### Risk Scenarios
 
-- API dự kiến được đặt sau Ingress/WAF, nhưng bản hostNetwork mới cũng bind `0.0.0.0:8080`.
-- Node IP reachable từ VPC/peering/VPN; clients có thể kết nối node port **không qua Ingress**.
-- WAF/rate-limit/OIDC đang cấu hình ở gateway nên request trực tiếp không có cùng chính sách.
-- Application handler tin X-Forwarded-For hoặc internal headers, bị nhầm source/identity.
-- Thay đổi node security group vô tình mở port; ở một node mới firewall baseline thiếu.
+- An API is intended to sit behind Ingress/WAF, yet a new `hostNetwork` release also binds `0.0.0.0:8080`.
+- Node IPs are reachable from VPC/peering/VPN, letting clients hit node ports **bypassing Ingress**.
+- WAF, rate limits, and OIDC live at the gateway, leaving direct node requests unprotected.
+- Application handlers trust `X-Forwarded-For` or internal headers, causing spoofed source/identity decisions.
+- Node security group edits accidentally expose the port, or a new node pool misses baseline firewall rules.
 
-### Phòng vệ
+### Defenses
 
-1. Chỉ mở listener hostNetwork khi thật cần; bind interface/port hẹp.
-2. Cloud SG/NACL/host firewall chỉ cho approved sources.
-3. Không dựa vào “node private IP ít ai biết” như kiểm soát.
-4. Giữ API authentication/authorization **tại dịch vụ**, không chỉ gateway.
-5. Nếu dùng mTLS, xác minh peer và trust domain phù hợp.
-6. Admission/GitOps ngăn workload internet-facing bật hostNetwork bất ngờ.
-7. Test negative cho direct-to-node-IP/IPv6/alternate port trong môi trường có quyền.
-8. So sánh WAF/gateway logs với host/service flow logs để phát hiện đường bypass.
+1. Open `hostNetwork` listeners only when strictly needed; bind narrow interfaces and ports.
+2. Restrict cloud SGs/NACLs/host firewalls strictly to approved sources.
+3. Never rely on "obscure private node IPs" as security.
+4. Keep API authentication/authorization **inside the service**, not solely at the gateway.
+5. Where mTLS is used, verify peers and trust domains properly.
+6. Block internet-facing workloads from enabling `hostNetwork` via admission and GitOps.
+7. Run negative tests against direct node-IP/IPv6/alternate ports in authorized labs.
+8. Correlate WAF/gateway logs against host/service flow logs to spot bypass paths.
 
-**HostNetwork không tự là lỗ hổng WAF bypass.** Rủi ro chỉ xuất hiện khi một listener/route có thể đi ngoài PEP bắt buộc; xác minh topology thực trước khi kết luận.
+**`hostNetwork` is not itself a WAF bypass vulnerability.** Risk arises when a listener/route circumvents mandatory PEP enforcement; verify actual topology before drawing conclusions.
 
-## 29. Mẫu kiến trúc bảo vệ node-level agent
+## 29. Architecture Pattern for Protecting Node-Level Agents
 
 ```mermaid
 flowchart LR
@@ -751,18 +751,18 @@ flowchart LR
     X -. "Denied management access" .-> FW
 ```
 
-### Security invariants
+### Security Invariants
 
-- Chỉ đúng DaemonSet/service account được triển khai hostNetwork.
-- Agent chỉ lắng nghe trên endpoints cần thiết.
-- Host firewall có rule chặn callers không được duyệt trên **mọi địa chỉ node**.
-- Agent xác thực client hoặc mTLS nếu nhận request có ảnh hưởng.
-- Dữ liệu/operations nhạy cảm yêu cầu authorization, không chỉ TCP connect.
-- Không mount runtime socket hoặc host filesystem toàn quyền nếu không cần.
-- DNS/PKI/credential rotation hoạt động khi node mới tham gia.
-- Logs cho thấy node + process/Pod identity và policy decision.
+- Only approved DaemonSets/service accounts deploy with `hostNetwork`.
+- Agents listen strictly on required endpoints.
+- Host firewalls block unauthorized callers across **every node address**.
+- Agents authenticate clients or require mTLS for any state-changing or sensitive request.
+- Sensitive operations/data require authorization, not merely TCP connectivity.
+- Runtime sockets or read-write host filesystems are never mounted unnecessarily.
+- DNS/PKI/credential rotation works cleanly as new nodes join.
+- Logs capture node + process/Pod identity alongside policy verdicts.
 
-### Policy mục tiêu (không phải Kubernetes manifest)
+### Target Policy Intent (Not a Kubernetes Manifest)
 
 ```yaml
 policyId: HOST-NETWORK-NODE-013
@@ -797,11 +797,11 @@ failover:
   doNotFailOpen: true
 ```
 
-**Lưu ý:** YAML trên mô tả **intent và kiểm soát**, không phải `NetworkPolicy`, Gatekeeper, Kyverno, Cilium, Calico, nftables hoặc cloud SG manifest chạy trực tiếp. Mỗi lớp phải được triển khai bằng công cụ phù hợp và kiểm tra thực.
+**Note:** The YAML above models **intent and controls**, not an executable `NetworkPolicy`, Gatekeeper, Kyverno, Cilium, Calico, `nftables`, or cloud SG manifest. Each layer must be implemented with appropriate tools and empirically tested.
 
-## 30. Ví dụ cấu hình: ordinary Pod vs hostNetwork Pod
+## 30. Configuration Comparison: Ordinary Pod vs. `hostNetwork` Pod
 
-### Ordinary Pod: không host network
+### Ordinary Pod: No Host Networking
 
 ```yaml
 apiVersion: v1
@@ -823,7 +823,7 @@ spec:
           drop: ["ALL"]
 ```
 
-### HostNetwork Pod: dùng để **đọc khác biệt** trong lab
+### `hostNetwork` Pod: For **Studying Differences** in a Lab
 
 ```yaml
 apiVersion: v1
@@ -846,141 +846,141 @@ spec:
           drop: ["ALL"]
 ```
 
-**Các file YAML là ví dụ PodSpec về mặt cú pháp**. Namespace `lab-only` phải tồn tại, image phải khả dụng và admission có thể từ chối Pod hostNetwork theo PSS. Không tự chạy những ví dụ có hostNetwork trên cluster production; **đọc manifest là đủ** khi chỉ muốn học semantics.
+**These YAML files are syntactically illustrative `PodSpec`s.** The `lab-only` namespace must exist, images must be available, and PSA may reject the `hostNetwork` Pod. Never run `hostNetwork` examples directly in production clusters; **reading the manifests suffices** to learn semantics.
 
-### So sánh mong đợi ở lab
+### Expected Lab Comparison
 
-| Kiểm thử | Ordinary Pod | HostNetwork Pod |
+| Test | Ordinary Pod | `hostNetwork` Pod |
 |---|---|---|
-| Pod IP/host IP | Thường có Pod IP riêng | Thường node IP theo môi trường |
+| Pod IP / host IP | Typically dedicated Pod IP | Typically node IP per environment |
 | `localhost` | Pod namespace | Host/node namespace |
-| Node loopback mock service | Không cùng loopback | Có thể tới nếu listener/auth cho phép |
-| Bind cùng port với node listener | Thường không xung đột vì namespace riêng | Có thể xung đột |
-| Pod NetworkPolicy selectors | CNI có thể enforce theo Pod scope | Kiểm CNI riêng; không suy bao phủ |
-| DNS `*.svc.cluster.local` | ClusterFirst theo cấu hình thông thường | Cần `ClusterFirstWithHostNet` khi cần cluster DNS |
-| Log source IP ở host service | Pod IP/NAT tùy đường | Node IP/loopback thường gặp; attribution khó hơn |
+| Node loopback mock service | Isolated loopback | Reachable if listener and auth allow |
+| Bind same port as node listener | Normally no conflict due to isolated namespace | Can collide |
+| Pod NetworkPolicy selectors | CNI enforces within Pod scope | Inspect CNI separately; do not assume coverage |
+| DNS `*.svc.cluster.local` | `ClusterFirst` per normal config | Needs `ClusterFirstWithHostNet` for cluster DNS |
+| Logged source IP at host service | Pod IP/NAT per path | Commonly node IP/loopback; harder attribution |
 
-### Admission là một test quan trọng
+### Admission Is an Important Test
 
-Một Pod hostNetwork bị từ chối bởi namespace `enforce=restricted` là **hành vi bảo vệ kỳ vọng**, không phải “Kubernetes bị lỗi mạng”. Nếu node agent thật sự cần ngoại lệ, làm quy trình approval và isolation riêng.
+A `hostNetwork` Pod rejected by a namespace enforcing `restricted` is **expected protective behavior**, not "broken Kubernetes networking". If a node agent truly requires an exception, follow dedicated approval and isolation workflows.
 
-## 31. Điều tra sự cố theo tầng: route, binding, policy, TLS
+## 31. Layered Incident Investigation: Routing, Binding, Policy, TLS
 
-Nếu một hostNetwork Pod không kết nối được node-local service hoặc service khác, đừng vội kết luận “NetworkPolicy đã chặn”.
+If a `hostNetwork` Pod fails connecting to a node-local or remote service, do not hastily conclude "NetworkPolicy blocked it".
 
-### Thứ tự kiểm tra
+### Inspection Order
 
-1. **PodSpec:** `hostNetwork` có đúng giá trị không? `dnsPolicy` gì?
-2. **Node placement:** Pod chạy node nào? Có nhiều nodes với network config khác nhau không?
-3. **Address scope:** URL `localhost` đang trỏ namespace nào? IP đích có phải node IP?
-4. **DNS:** Resolver có resolve name tới đúng A/AAAA? Có cần `ClusterFirstWithHostNet`?
-5. **Listener:** Host/Pod process có bind đúng address family/port?
-6. **Routing/NAT:** Lưu lượng đang local delivery, Service VIP, overlay hay peering?
-7. **Host firewall/CNI:** Có rule deny? Flow logs cho thấy hook/verdict nào?
-8. **Protocol:** TCP/UDP port và return route đúng không?
-9. **TLS:** CA trust, expected SNI/hostname, peer certificate và mTLS client identity đúng?
-10. **Authorization:** API trả 401/403 hay application permission denied?
-11. **Lifecycle:** Pod/DaemonSet rollout, port collision hoặc node replacement mới xảy ra?
-12. **Observability:** Có thiếu attribution vì source IP trở thành node IP không?
+1. **`PodSpec`:** is `hostNetwork` configured as intended? What is `dnsPolicy`?
+2. **Node placement:** which node runs the Pod? Do nodes differ in network configuration?
+3. **Address scope:** which namespace does `localhost` target? Is the destination IP a node IP?
+4. **DNS:** does the resolver return expected A/AAAA records? Is `ClusterFirstWithHostNet` needed?
+5. **Listeners:** is the host/Pod process bound to the right address family and port?
+6. **Routing/NAT:** is traffic local delivery, Service VIP, overlay, or peering?
+7. **Host firewall/CNI:** are deny rules hitting? Which hook/verdict appears in flow logs?
+8. **Protocol:** are TCP/UDP ports and return routes valid?
+9. **TLS:** are CA trust, expected SNI/hostname, peer certificates, and mTLS client identity valid?
+10. **Authorization:** did the API return 401/403 or permission denied?
+11. **Lifecycle:** did a recent Pod/DaemonSet rollout, port collision, or node replacement occur?
+12. **Observability:** was attribution lost because source IP became node IP?
 
-### Triệu chứng
+### Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm nhanh |
+| Symptom | Possible Cause | Quick Check |
 |---|---|---|
-| `localhost` hoạt động ở hostNetwork nhưng không ở ordinary Pod | Network namespace khác | PodSpec và test mock loopback |
-| DNS service name không resolve ở hostNetwork Pod | DNS policy/host resolver khác | `dnsPolicy`, `resolv.conf` |
-| `address already in use` | Node/hostNetwork processes cùng bind | Socket listeners và port ownership |
-| TCP refused | Listener không tồn tại/không bind đúng | `ss -lnt` ở node theo quyền |
-| TCP timeout | Route/firewall/CNI drop hoặc target không phản hồi | Flow verdict + return path |
-| TLS hostname mismatch | Kết nối bằng IP/alias ngoài SAN | Expected FQDN, certificate |
-| HTTP 401/403 | Đã tới server nhưng credential/quyền không phù hợp | Server auth logs và principal |
-| Một node thành công, node khác thất bại | Node policy/listeners/route/labels drift | So effective configs theo node |
-| IPv4 chạy, IPv6 thất bại | v6 bind/routes/firewall | Lắng nghe v6 và dual-stack tests |
-| Pod NetworkPolicy có nhưng traffic node-local vẫn đi | Host/node exception hoặc CNI semantics | Host firewall/CNI host policy tests |
+| `localhost` works in `hostNetwork` Pod but not ordinary Pod | Different network namespaces | `PodSpec` and mock loopback test |
+| Service DNS name fails in `hostNetwork` Pod | Differing DNS policy/host resolver | `dnsPolicy`, `resolv.conf` |
+| `address already in use` | Co-located node/`hostNetwork` processes bind same port | Socket listeners and port ownership |
+| TCP refused | Listener absent or bound to wrong interface | Authorized `ss -lnt` on node |
+| TCP timeout | Route/firewall/CNI drop or unresponsive target | Flow verdict + return path |
+| TLS hostname mismatch | Connecting via IP/alias outside SAN | Expected FQDN, certificate |
+| HTTP 401/403 | Reached server, rejected credentials/permissions | Server auth logs and principal |
+| Succeeds on one node, fails on another | Drift in node policies/listeners/routes/labels | Compare effective per-node configs |
+| IPv4 works, IPv6 fails | IPv6 bind/route/firewall discrepancy | Check v6 listeners and dual-stack tests |
+| Pod NetworkPolicy exists yet node-local traffic passes | Host/node exception or CNI semantics | Host firewall/CNI host policy tests |
 
-**Một timeout hoặc connection refused không đủ để chứng minh policy deny đúng.** Phải có control: listener mock được xác nhận healthy, routing đúng và policy verdict cụ thể.
+**A timeout or connection refused does not prove policy denial.** Maintain a control check confirming a healthy mock listener, valid routes, and explicit policy verdicts.
 
-## 32. Lệnh quan sát chỉ đọc trong môi trường được phép
+## 32. Read-Only Observation Commands in Authorized Environments
 
-Các lệnh dưới đây dùng để xem PodSpec và host network state, không thay firewall hoặc khai thác node. Chỉ chạy trong namespace/cluster mà bạn có quyền kiểm tra.
+The commands below inspect `PodSpec` and host network state without modifying firewalls or exploiting nodes. Run only in namespaces/clusters you are authorized to inspect.
 
 ```bash
-# Đọc Pod networking settings và node placement.
+# Inspect Pod networking settings and node placement.
 kubectl get pod hostnet-demo -n lab-only \
   -o jsonpath='{.spec.hostNetwork}{"\n"}{.spec.dnsPolicy}{"\n"}{.spec.nodeName}{"\n"}{.status.podIP}{"\n"}{.status.hostIP}{"\n"}'
 
-# Xem Pods có network mode được khai báo trong namespace test.
+# List Pods with network configuration in test namespace.
 kubectl get pods -n lab-only -o wide
 
-# Xem Pod Security Admission labels (nếu có).
+# Inspect Pod Security Admission labels (if present).
 kubectl get namespace lab-only --show-labels
 
-# Xem NetworkPolicies trong namespace có quyền.
+# List NetworkPolicies in authorized namespace.
 kubectl get networkpolicy -n lab-only
 
-# Xem Services cần phân biệt Pod IP/Service VIP/NodePort.
+# Inspect Services to distinguish Pod IP/Service VIP/NodePort.
 kubectl get services -n lab-only
 ```
 
-Nếu có quyền kiểm tra node Linux, có thể đọc trạng thái sau **qua kênh quản trị được phê duyệt**:
+Where authorized to inspect Linux node state **through approved administrative channels**:
 
 ```bash
-# Đọc địa chỉ node, routes và listener sockets, không thay đổi hệ thống.
+# Inspect node addresses, routes, and listening sockets without altering the system.
 ip address show
 ip route show
 ip -6 route show
 ss -lnt
 ss -lnu
 
-# Khi được quyền và thực sự cần kiểm firewall effective:
+# Only when authorized and genuinely needing effective host firewall state:
 sudo nft list ruleset
 ```
 
-### Cảnh báo
+### Warnings
 
-- Không dùng SSH/privileged debug Pod để truy cập node ngoài quyền của bạn.
-- Không chạy lệnh thay đổi/flush firewall hoặc `nsenter` vào host chỉ để xem DNS nếu có con đường read-only đơn giản hơn.
-- Host firewall ruleset có thể lộ topology và internal IPs; chỉ chia sẻ với người có quyền và redact khi cần.
-- Không lấy full environment variables, service account tokens hoặc runtime secrets vào logs/ticket.
-- Trong cluster dùng CNI eBPF, `nft list ruleset` **không hiển thị tất cả enforcement hooks**; cần CNI-specific telemetry.
+- Never use SSH or privileged debug Pods to enter nodes outside your authorization.
+- Never run commands modifying/flushing firewalls or `nsenter` into hosts merely to check DNS if simpler read-only options exist.
+- Host firewall rulesets can reveal topology and internal IPs; share strictly with authorized staff and redact when necessary.
+- Never dump full environment variables, service account tokens, or runtime secrets into logs/tickets.
+- In clusters using eBPF CNIs, `nft list ruleset` **does not display all enforcement hooks**; inspect CNI-specific telemetry.
 
-## 33. Lab an toàn: kiểm tra namespace và port-binding
+## 33. Safe Lab: Validating Namespaces and Port Binding
 
-### Mục tiêu
+### Objectives
 
-- Chứng minh ordinary Pod và hostNetwork Pod có phạm vi `localhost` khác nhau.
-- Xác minh DNS cluster ở hostNetwork khi cấu hình đúng.
-- Quan sát host port conflict trên **mock listener trong node lab**, không chạm services production.
-- Kiểm một yêu cầu được phép và một yêu cầu bị từ chối theo host firewall và application auth.
+- Demonstrate differing `localhost` scopes between ordinary Pods and `hostNetwork` Pods.
+- Verify cluster DNS inside `hostNetwork` Pods when properly configured.
+- Observe host port conflicts on a **harmless mock listener inside a lab node**, without touching production services.
+- Verify one permitted request and one denied request across host firewall and application auth.
 
-### Điều kiện
+### Prerequisites
 
-- Cluster lab hoặc minikube/kind/test nodes do tổ chức sở hữu.
-- Namespace test có chính sách cho phép tạo hostNetwork Pod **với sự chấp thuận rõ ràng**.
-- Một mock HTTP/TLS service vô hại trên node được thiết kế chỉ cho lab.
-- Không sử dụng kubelet, runtime socket, SSH admin hoặc cloud metadata thật làm target.
-- Giới hạn bandwidth, concurrency và số requests để tránh gián đoạn.
+- Organization-owned lab cluster or minikube/kind/test nodes.
+- Test namespace explicitly permitted to run `hostNetwork` Pods **with clear approval**.
+- A harmless mock HTTP/TLS service on the node built strictly for the lab.
+- Never target real kubelet, runtime sockets, SSH admin, or live cloud metadata.
+- Bound bandwidth, concurrency, and request counts to avoid disruption.
 
-### Ma trận thử
+### Test Matrix
 
-| Trường hợp | Dự đoán | Bằng chứng |
+| Case | Expected Behavior | Evidence |
 |---|---|---|
-| Ordinary Pod gọi localhost mock trong Pod khác | Không cùng namespace nên không tới qua loopback | PodSpec và app logs |
-| hostNetwork Pod gọi node-local mock | Có thể tới nếu listener và firewall cho phép | Node mock access log |
-| Ordinary Pod gọi node IP mock | Phụ thuộc route/host policy, không phải cùng loopback | Flow logs và listener |
-| hostNetwork Pod nghe trên port đã có node process bind | Có thể thất bại `address in use` | Process logs và socket inventory |
-| HostNetwork Pod dùng DNS policy không phù hợp | Cluster service DNS có thể thất bại | `resolv.conf`/DNS logs |
-| HostNetwork Pod dùng `ClusterFirstWithHostNet` | Có thể resolve Service DNS khi cluster DNS healthy | DNS query thành công trong lab |
-| Caller thiếu mTLS/client token tới node mock | Service deny privileged operation | HTTP/TLS auth logs |
-| Caller không được phê duyệt tới node admin mock | Host firewall/node policy deny | Firewall/CNI verdict |
-| IPv6 listener ngoài scope | Bị chặn như IPv4 theo policy tương ứng | v6 flow verdict |
-| Service account/namespace không đủ quyền hostNetwork | Admission reject | Kubernetes admission event |
+| Ordinary Pod calls mock `localhost` running elsewhere | Different namespaces, unreachable over loopback | `PodSpec` and app logs |
+| `hostNetwork` Pod calls node-local mock | Reaches mock if listener and firewall allow | Node mock access log |
+| Ordinary Pod calls node-IP mock | Follows routing/host policy, not shared loopback | Flow logs and listener |
+| `hostNetwork` Pod binds port held by node process | Fails with `address already in use` | Process logs and socket inventory |
+| `hostNetwork` Pod uses wrong DNS policy | Cluster service DNS fails | `resolv.conf`/DNS logs |
+| `hostNetwork` Pod uses `ClusterFirstWithHostNet` | Resolves Service DNS when cluster DNS is healthy | Successful DNS query in lab |
+| Caller without mTLS/token hits node mock | Service denies privileged operation | HTTP/TLS auth logs |
+| Unapproved caller hits node admin mock | Host firewall/node policy drops traffic | Firewall/CNI verdict |
+| Out-of-scope IPv6 listener | Blocked identically to IPv4 per policy | v6 flow verdict |
+| ServiceAccount/namespace unapproved for `hostNetwork` | Admission rejects Pod | Kubernetes admission event |
 
-### Cách kết luận
+### Drawing Conclusions
 
-Một **positive test** chứng minh đường hợp lệ hoạt động (DNS, TCP, TLS, authorization). Một **negative test** chứng minh đường không được duyệt bị chặn **bởi chính lớp thiết kế**. Hai kết quả phải được thu từ **đúng source namespace/Pod/node**; giả định từ một vị trí không đủ.
+A **positive test** proves the authorized path works (DNS, TCP, TLS, authorization). A **negative test** proves unauthorized paths are blocked **by the intended control layer**. Collect both from the **exact source namespace/Pod/node**; never generalize from a single spot check.
 
-## 34. Kiểm thử Gherkin cho node network và hostNetwork
+## 34. Gherkin Acceptance Scenarios for Node Networks and `hostNetwork`
 
 ```gherkin
 Feature: Kubernetes host networking retains node security boundaries
@@ -1062,123 +1062,123 @@ Feature: Kubernetes host networking retains node security boundaries
     And protected host services remain restricted to authorized principals
 ```
 
-## 35. Case study A — Giải quyết sai DNS bằng hostNetwork
+## 35. Case Study A — Wrongly Fixing DNS Using `hostNetwork`
 
-**Bối cảnh giả định:** Một API Deployment không resolve được `internal-api.default.svc.cluster.local`. Nhóm vận hành đổi `hostNetwork: true` để thử “gọi host DNS”, khiến một số Pods thay đổi `localhost` và bắt đầu nhìn thấy node-local ports.
+**Simulated context:** An API Deployment failed resolving `internal-api.default.svc.cluster.local`. Operators flipped `hostNetwork: true` to "use host DNS", shifting Pod `localhost` to the node and exposing node-local ports to those Pods.
 
-### Vì sao sửa sai?
+### Why Was That Wrong?
 
-- DNS có thể lỗi do egress NetworkPolicy, CoreDNS, NodeLocal DNSCache, resolver config hoặc Service endpoint.
-- hostNetwork đổi trust boundary rộng hơn yêu cầu chữa DNS.
-- DNS của hostNetwork Pod có thể vẫn không phù hợp nếu `dnsPolicy` không đúng.
-- Một số network policies và logging attribution không còn có cùng hiệu quả.
+- DNS failures stem from egress NetworkPolicy, CoreDNS, NodeLocal DNSCache, resolver configs, or missing Service endpoints.
+- `hostNetwork` expands the trust boundary far beyond what fixing DNS requires.
+- A `hostNetwork` Pod's DNS can remain broken if `dnsPolicy` is still wrong.
+- Existing network policies and logging attribution lose effectiveness.
 
-### Xử lý đúng
+### Proper Remediation
 
-1. Xác minh Service/DNS hiện có, CNI policy và resolver thực trong ordinary Pod.
-2. Khắc phục DNS egress/Service/dnsPolicy cho **ordinary Pod**.
-3. Giữ Pod không hostNetwork nếu nghiệp vụ không cần node interfaces.
-4. Test DNS, HTTPS/TLS, app authorization và negative host access.
-5. Audit mọi Deployment đã đổi network mode vì troubleshooting trước đây.
+1. Inspect live Service/DNS state, CNI policies, and actual resolvers inside an ordinary Pod.
+2. Fix DNS egress/Service/`dnsPolicy` for the **ordinary Pod**.
+3. Keep `hostNetwork` off unless business functionality genuinely needs node interfaces.
+4. Validate DNS, HTTPS/TLS, app authorization, and negative host-access tests.
+5. Audit all Deployments previously switched to `hostNetwork` during past troubleshooting.
 
-**Bài học:** Một lỗi DNS không phải bằng chứng cần chia sẻ host network namespace.
+**Takeaway:** A DNS failure is never proof you need to share the host network namespace.
 
-## 36. Case study B — Node agent chiếm port của dịch vụ host
+## 36. Case Study B — Node Agent Grabs a Host Service Port
 
-**Bối cảnh giả định:** Một DaemonSet quan sát mạng dùng hostNetwork và bind TCP 9443. Sau khi rollout phiên bản mới, hai bản agent cùng xuất hiện ngắn trên một node hoặc một host process khác đang dùng port.
+**Simulated context:** A network observability DaemonSet uses `hostNetwork` and binds TCP 9443. During a rolling update, two versions overlap briefly on one node, or another host process already binds that port.
 
-### Dấu hiệu
+### Indicators
 
-- Một số containers lỗi `bind: address already in use`.
-- Lỗi chỉ xảy ra trên node có listener trùng cổng.
-- Traffic hoặc monitoring bị gián đoạn trong khoảng rollout.
-- Readiness failure có thể bị nhầm là Pod NetworkPolicy deny.
+- Containers fail with `bind: address already in use`.
+- Failures occur strictly on nodes hosting a colliding listener.
+- Traffic or monitoring drops briefly during rollouts.
+- Readiness failures may get misdiagnosed as Pod NetworkPolicy denies.
 
-### Cải thiện
+### Improvements
 
-- Quản lý node agent port inventory và cấu hình bind address.
-- Thiết kế update policy/port release/drain phù hợp để không có hai listeners conflict.
-- Theo dõi scheduler placement và DaemonSet state theo node.
-- Kiểm trước bằng static policy/convention nếu có.
-- Không sửa bằng privileged permissions hoặc mở port khác ngẫu nhiên.
-- Giữ rollback và audit khi node agent bị gián đoạn.
+- Maintain a node-agent port inventory and explicit bind-address configs.
+- Design update policies, graceful port release, and node drains to prevent colliding listeners.
+- Track scheduler placement and DaemonSet state per node.
+- Enforce static policy/convention checks ahead of deployment where available.
+- Never resolve conflicts by adding `privileged` or picking random ports ad hoc.
+- Keep rollback plans and audits for node-agent disruptions.
 
-**Bài học:** hostNetwork tạo **shared socket namespace**, là vấn đề khả dụng lẫn bảo mật.
+**Takeaway:** `hostNetwork` creates a **shared socket namespace**, posing both availability and security hazards.
 
-## 37. Case study C — Pod bypass gateway bằng node listener
+## 37. Case Study C — Pod Bypasses Gateway via Node Listener
 
-**Bối cảnh giả định:** Một service API được bảo vệ qua Ingress có JWT verification và WAF. Một bản test dùng hostNetwork được triển khai và lắng nghe trên node address. Cloud security group cho phép một mạng nội bộ rộng kết nối node port.
+**Simulated context:** An API service sits behind an Ingress enforcing JWT checks and WAF. A test build was deployed with `hostNetwork`, listening directly on a node interface. Cloud security groups permitted a broad internal network to reach that node port.
 
-### Nguyên nhân
+### Causes
 
-- Service được expose thêm đường **node-IP:port** ngoài Ingress.
-- Authentication policy chỉ đặt ở gateway; backend không xác minh principal ở một số endpoints.
-- Node firewall/host listener inventory thiếu.
-- Admission không chặn hostNetwork cho application namespace.
+- The service exposed an unguarded **node-IP:port** path outside Ingress.
+- Authentication was enforced solely at the gateway; backend endpoints skipped caller verification.
+- Node firewall and host listener inventories were missing.
+- Admission failed to forbid `hostNetwork` in application namespaces.
 
-### Kế hoạch sửa
+### Remediation Plan
 
-1. Bỏ hostNetwork khỏi application Pod và trả lại đường Ingress/Gateway khi khả thi.
-2. Chặn node listener không được phê duyệt ở host/cloud firewall.
-3. Đưa API authn/authz tới backend hoặc thiết lập identity-aware gateway không thể bypass.
-4. Kiểm IPv4/IPv6/alternate interfaces, VPN/peering routes.
-5. Cấu hình admission và CI phát hiện app workload đề xuất hostNetwork.
-6. Correlate gateway/WAF logs với node/service traffic và đánh giá tác động dựa trên bằng chứng.
+1. Remove `hostNetwork` from the application Pod and restore exclusive Ingress/Gateway routing where feasible.
+2. Block unapproved node listeners at host/cloud firewalls.
+3. Enforce API authn/authz at the backend or behind a non-bypassable identity-aware gateway.
+4. Audit IPv4/IPv6/alternate interfaces and VPN/peering routes.
+5. Configure admission and CI checks catching `hostNetwork` in app workloads.
+6. Correlate gateway/WAF logs with node/service traffic to assess evidence-based impact.
 
-**Bài học:** Sự hiện diện của WAF không bảo vệ request đi một **đường chưa qua WAF**.
+**Takeaway:** Having a WAF does not protect requests traveling an **off-WAF path**.
 
-## 38. Case study D — HostNetwork agent và cloud identity quá rộng
+## 38. Case Study D — `hostNetwork` Agent With Overly Broad Cloud Identity
 
-**Bối cảnh giả định:** Một monitoring agent chạy hostNetwork có route tới metadata/identity service và dùng node instance role quyền rộng. Agent nhận một số input/plugin jobs từ nhiều teams.
+**Simulated context:** A monitoring agent runs with `hostNetwork`, holds routes to metadata/identity services, uses a broad node instance role, and accepts plugins/inputs across multiple teams.
 
-### Rủi ro
+### Risks
 
-- Agent có quyền mạng và cloud identity lớn hơn nhu cầu thu thập metric.
-- Một input/plugin bị lỗi SSRF có thể khiến network request tới endpoint nội bộ.
-- Node IP dùng chung làm attribution khó hơn khi chỉ xem VPC flow logs.
-- Nếu management API nhận từ node loopback mà không xác thực, ranh giới càng yếu.
+- The agent combines broad host network reachability with far broader cloud permissions than metric collection needs.
+- An SSRF flaw in a plugin/input can pivot outbound requests to internal endpoints.
+- Shared node IPs hinder attribution when looking solely at VPC flow logs.
+- Unauthenticated local management APIs accepting node loopback traffic further weaken boundaries.
 
-### Giảm thiểu
+### Mitigations
 
-- Tách service account/workload identity và thu hẹp cloud role.
-- Không để agent thực thi user-controlled remote URL/plugin code ngoài sandbox.
-- Host firewall/metadata protections và authn/authz cho local service.
-- Thu process/Pod attribution, CNI/host telemetry và IAM audit.
-- Revoke/rotate credentials và xem business impact khi có bằng chứng lạm dụng.
+- Separate service accounts/workload identities and shrink cloud IAM roles.
+- Prevent agents from executing user-controlled remote URLs/plugins outside sandboxes.
+- Enforce host firewalls/metadata hardening and authn/authz on local services.
+- Capture process/Pod attribution alongside CNI/host telemetry and IAM audits.
+- Revoke/rotate credentials and assess business impact upon evidence of abuse.
 
-**Bài học:** hostNetwork không trực tiếp tạo credential leak, nhưng có thể **nâng tác động** khi kết hợp network reachability và quyền identity quá rộng.
+**Takeaway:** `hostNetwork` does not itself leak credentials, yet can **amplify impact** when combined with broad network reachability and over-privileged identities.
 
-## 39. Vận hành nhiều node, nâng cấp và failover
+## 39. Multi-Node Operations, Upgrades, and Failover
 
-hostNetwork Pods thường gắn với node lifecycle. Node rotation, upgrades, autoscaling và DaemonSet updates có thể tạo cấu hình khác nhau.
+`hostNetwork` Pods are tightly coupled to node lifecycles. Node rotations, upgrades, autoscaling, and DaemonSet updates can introduce node-to-node drift.
 
-### Khi node thay đổi
+### When Nodes Change
 
-- IP/IPv6 interfaces, route và management zones có thể khác.
-- Host firewall/node CNI policy có thể chưa được đồng bộ khi node mới join.
-- Node agent certificate/secret chưa được cấp hoặc hết hạn.
-- Host port conflict xuất hiện do system process phiên bản khác.
-- DNS `ClusterFirstWithHostNet` và node-local DNS path có thể sai.
-- IAM role hoặc metadata controls có thể khác node pools.
-- Observability mất attribution nếu agent gắn với node ID cũ.
-- Một số traffic cần return route/conntrack khi chuyển node.
+- IPv4/IPv6 interfaces, routes, and management zones can differ.
+- Host firewalls/node CNI policies may not finish syncing before workloads start on newly joined nodes.
+- Node agent certificates/secrets may be unissued or expired.
+- Host port conflicts emerge from differing system process versions.
+- `ClusterFirstWithHostNet` DNS and node-local DNS paths can break.
+- IAM roles or metadata controls may differ across node pools.
+- Observability loses attribution if agents stay bound to stale node IDs.
+- Return routes and conntrack states shift during node failovers.
 
-### Checklist rollout/failover
+### Rollout / Failover Checklist
 
-1. Định nghĩa **security invariants** trước: chỉ approved hostNetwork agents, cổng hẹp, host admin protected, IAM scoped.
-2. Xác minh node pool có firewall/PSA/GitOps policy đúng.
-3. Kiểm port reservations, existing sockets và DaemonSet rollout behavior.
-4. Xác minh TLS certificate/hostname, credential rotation và node identity.
-5. Chạy smoke tests cho DNS, approved agent API và deny ở management/metadata mock.
-6. Kiểm flow logs, host firewall counters, app authorization và business error rate.
-7. Có rollback về configuration đã chứng minh an toàn, không mở `0.0.0.0/0` hoặc nâng privileged mặc định.
-8. Rà soát port listeners và network routes trên node đã thay/được tháo khỏi cluster.
+1. Define **security invariants** upfront: only approved `hostNetwork` agents, narrow ports, protected host admin, scoped IAM.
+2. Verify target node pools enforce matching firewall, PSA, and GitOps policies.
+3. Check port reservations, existing sockets, and DaemonSet rollout overlap behavior.
+4. Confirm TLS certificates/hostnames, credential rotation, and node identity.
+5. Execute smoke tests for DNS, approved agent APIs, and denials on mock management/metadata endpoints.
+6. Inspect flow logs, host firewall counters, app authorization, and business error rates.
+7. Maintain rollbacks to proven secure configs—never open `0.0.0.0/0` or grant `privileged` as a quick fix.
+8. Audit listening ports and routes on replaced or decommissioned nodes.
 
-**Không hiểu failover “thành công” chỉ là Pod Running hoặc HTTP 200.** Đường quản trị và nguyên tắc cô lập phải còn đúng.
+**Never call failover "successful" solely from `Pod Running` or HTTP 200.** Administrative protection and isolation invariants must hold intact.
 
-## 40. Observability: thấy hostNetwork traffic ở đâu?
+## 40. Observability: Where Is `hostNetwork` Traffic Visible?
 
-Một hostNetwork process có thể gửi traffic trực tiếp qua host stack và dùng node IP. **VPC flow logs chỉ thấy node source/destination trong một số trường hợp**, khiến việc xác định Pod nguồn khó nếu không có node process telemetry.
+A `hostNetwork` process sends traffic directly through the host stack using the node IP. **VPC flow logs may display only node source/destination IPs**, making Pod identification hard without node process telemetry.
 
 ```mermaid
 flowchart TD
@@ -1199,7 +1199,7 @@ flowchart TD
     CORR --> SOC
 ```
 
-### Log schema minh họa
+### Illustrative Log Schema
 
 ```json
 {
@@ -1221,122 +1221,122 @@ flowchart TD
 }
 ```
 
-**Dữ liệu giả lập**, không phải schema chuẩn của Kubernetes hay CNI. Một số trường chỉ khả dụng nếu có endpoint agent, eBPF socket attribution hoặc ứng dụng ghi principal; không tự gán workload identity từ mỗi node IP.
+**Synthetic data**, not a standard Kubernetes or CNI schema. Several fields depend on endpoint agents, eBPF socket attribution, or application principal logging; never infer workload identity from node IP alone.
 
-### Các chỉ số cần theo dõi
+### Key Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số hostNetwork Pods theo namespace/node/owner | Kiểm phạm vi quyền ngoại lệ |
-| Số host listeners mới theo node | Phát hiện port exposure hoặc debug listener |
-| Port collision/restart loops | Availability và xung đột giữa agents |
-| Denied flows tới kubelet/runtime/metadata mock | Tín hiệu ngăn đường quản trị |
-| mTLS/authn failures ở node service | Tính đúng đắn của identity control |
-| CNI/host firewall policy drift | Phát hiện node khác baseline |
-| IPv4/IPv6 direct-node traffic | Đảm bảo address-family parity |
-| HostNetwork DNS failure rate | Phát hiện resolver policy sai |
-| Node IAM actions theo workload | Điều tra lạm dụng identity |
-| Direct host API requests không qua gateway | Phát hiện security path bypass |
+| `hostNetwork` Pod count by namespace/node/owner | Bounds exception scope |
+| New host listeners per node | Detects unexpected port exposure or debug listeners |
+| Port collisions / restart loops | Tracks availability and agent conflicts |
+| Denied flows to mock kubelet/runtime/metadata | Confirms blocking of management paths |
+| mTLS/authn failures on node services | Tracks identity control enforcement |
+| CNI/host firewall policy drift | Detects nodes diverging from baseline |
+| IPv4/IPv6 direct-node traffic | Ensures address-family parity |
+| `hostNetwork` DNS failure rates | Spots misconfigured resolver policies |
+| Node IAM actions per workload | Investigates credential/identity abuse |
+| Direct host API requests bypassing gateway | Detects security path bypasses |
 
-**Không có proxy log không chứng minh không có traffic.** Flow có thể bỏ qua gateway hoặc nằm nội bộ node. Dùng nhiều nguồn và đánh giá log coverage.
+**Zero proxy logs do not prove zero traffic.** Flows may bypass gateways or stay host-local. Combine telemetry sources and evaluate logging coverage.
 
-## 41. Những hiểu nhầm thường gặp
+## 41. Common Misconceptions
 
-**“hostNetwork tự cho Pod root host.”** Không. Nó chia sẻ network namespace; các quyền hệ điều hành và mounts khác vẫn có giới hạn riêng. Tuy nhiên đường mạng mới có thể tăng rủi ro đáng kể.
+**"`hostNetwork` automatically grants host root to the Pod."** No. It shares the network namespace; OS privileges and mounts keep their own limits. However, new network reachability can raise risk substantially.
 
-**“hostNetwork tương đương hostPort.”** Không. hostPort chủ yếu mapping cổng node tới Pod namespace, còn hostNetwork chia sẻ host network namespace.
+**"`hostNetwork` equals `hostPort`."** No. `hostPort` mainly maps a node port to an isolated Pod namespace, whereas `hostNetwork` shares the host network namespace.
 
-**“HostNetwork và NodePort là một.”** Không. NodePort là Service exposure mechanism, thường không đòi app Pod hostNetwork.
+**"`hostNetwork` and `NodePort` are the same thing."** No. `NodePort` is a Service exposure mechanism that normally does not require `hostNetwork` on app Pods.
 
-**“Pod có hostNetwork luôn cần privileged.”** Không. Một số tác vụ có thể chạy không privileged; quyền thực cần do use case quyết định.
+**"A `hostNetwork` Pod always needs `privileged`."** No. Many tasks run unprivileged; actual privileges depend on the use case.
 
-**“Pod không hostNetwork thì không thể gọi node IP.”** Không đúng. Nó có thể kết nối node qua route nếu các controls cho phép; khác với việc cùng loopback namespace.
+**"A Pod without `hostNetwork` cannot call the node IP."** False. It can reach the node over routing if controls allow; that differs from sharing the loopback namespace.
 
-**“localhost trong mọi Pod luôn là host localhost.”** Sai. Ordinary Pod có loopback riêng; hostNetwork Pod chia sẻ node loopback.
+**"`localhost` in every Pod is always host `localhost`."** False. Ordinary Pods have isolated loopbacks; `hostNetwork` Pods share the node loopback.
 
-**“Service chỉ bind host localhost chắc chắn không bị gọi bởi Pod.”** Sai nếu có hostNetwork Pod cùng namespace mạng và không có authorization.
+**"A service bound strictly to host `localhost` can never be called by a Pod."** False if a `hostNetwork` Pod shares that namespace and authz is absent.
 
-**“NetworkPolicy default-deny luôn chặn hostNetwork/node-local.”** Không được giả định; cần CNI/host-specific enforcement và test.
+**"Default-deny NetworkPolicy always blocks `hostNetwork` and node-local traffic."** Never assume this; CNI/host-specific enforcement and tests are mandatory.
 
-**“Có NetworkPolicy object là chắc chắn datapath đã chặn.”** Không. API storage không phải network enforcement.
+**"Having a NetworkPolicy object guarantees the datapath blocks traffic."** No. API storage is not network enforcement.
 
-**“Pod Security Admission restricted chỉ là cảnh báo.”** Không. Chế độ `enforce` có thể từ chối Pod; `warn/audit` có hành vi khác.
+**"Pod Security Admission Restricted only emits warnings."** No. `enforce` mode rejects non-compliant Pods; `warn`/`audit` behave differently.
 
-**“ClusterFirst luôn có DNS service discovery đúng với hostNetwork.”** Đừng giả định; xem `ClusterFirstWithHostNet` và resolver thực.
+**"`ClusterFirst` always gives correct Service discovery under `hostNetwork`."** Do not assume; check `ClusterFirstWithHostNet` and actual resolvers.
 
-**“Node IP private nghĩa hostNetwork Pod không thể bị truy cập từ Internet.”** Không tự động. NAT/LB/VPN/peering và firewall quyết định reachability.
+**"A private node IP means a `hostNetwork` Pod cannot be reached externally."** Not automatically. NAT, LBs, VPNs, peering, and firewalls govern reachability.
 
-**“Bind 0.0.0.0 chỉ mở cho một Pod.”** Với host network namespace, wildcard thường bind trên các node IPv4 interfaces phù hợp, có thể exposed rộng.
+**"Binding `0.0.0.0` exposes only one Pod."** In the host network namespace, wildcards bind across eligible node IPv4 interfaces, potentially widening exposure.
 
-**“Một port không bị xung đột nếu Pods khác tên.”** HostNetwork Pods chia sẻ port namespace với node process.
+**"Different Pod names prevent port collisions."** `hostNetwork` Pods share one port namespace with host processes.
 
-**“Có TLS là host API đã được phân quyền.”** TLS xác minh peer/channel; authorization theo operation vẫn phải tồn tại.
+**"Having TLS means a host API is properly authorized."** TLS authenticates peers/channels; per-operation authorization must still be enforced.
 
-**“Pod với hostNetwork sẽ luôn được service mesh bảo vệ.”** Tùy cách interception/ambient datapath và hỗ trợ plugin; cần xác minh.
+**"A `hostNetwork` Pod is always protected by the service mesh."** Depends on interception/ambient datapaths and plugin support; verify explicitly.
 
-**“VPC flow logs luôn cho biết Pod nào gọi.”** HostNetwork có thể mang node IP, cần process/Pod identity correlation.
+**"VPC flow logs always identify which Pod made a call."** `hostNetwork` traffic may show only the node IP, needing process/Pod correlation.
 
-**“Không có firewall drop log nghĩa không có bypass.”** Có thể đường không đi qua sensor hoặc logging thiếu; cần đánh giá coverage.
+**"Zero firewall drop logs prove zero bypasses."** Traffic may skip sensors or logging may be disabled; assess coverage.
 
-**“Cứ dùng hostNetwork để debug DNS/network khi khó.”** Đó là thay đổi security boundary lớn; nên chẩn đoán DNS, route, policy và listener trước.
+**"Use `hostNetwork` whenever DNS or network debugging gets hard."** That changes a major security boundary; diagnose DNS, routes, policies, and listeners first.
 
-## 42. Checklist triển khai hostNetwork an toàn
+## 42. Implementation Checklist for Secure `hostNetwork` Usage
 
-- [ ] Inventory mọi Pod/DaemonSet có `hostNetwork: true` theo namespace, owner, node và mục đích.
-- [ ] Phân biệt Pod network namespace, node network namespace và Pod→node path bình thường.
-- [ ] Không dùng hostNetwork chỉ để chữa DNS, localhost hoặc latency không có bằng chứng.
-- [ ] Áp Pod Security Standards/Baseline/Restricted hoặc admission policy chặn use case không được duyệt.
-- [ ] Ngoại lệ hostNetwork có owner, lý do, scope, expiry và approval rõ.
-- [ ] RBAC/admission hạn chế tenant tự tạo privileged/hostNetwork/hostPID/hostPath tùy ý.
-- [ ] Node agents dùng ServiceAccount/identity ít quyền, không nhận credentials rộng không cần.
-- [ ] Chỉ yêu cầu Linux capabilities/host mounts khi có lý do cụ thể; dùng drop ALL/seccomp khi phù hợp.
-- [ ] Kiểm `dnsPolicy: ClusterFirstWithHostNet` khi hostNetwork workload cần cluster Service DNS.
-- [ ] Không giả định `localhost` là cùng target giữa ordinary và hostNetwork Pods.
-- [ ] Inventory node listeners theo IP, address family, protocol, port và process owner.
-- [ ] Đặt host service bindings hẹp, tránh `0.0.0.0`/`[::]` khi không cần.
-- [ ] Host firewall/CNI host policy và cloud firewall chặn nguồn không được duyệt tới node admin/service.
-- [ ] Không expose kubelet/runtime API/debug endpoints ra network ứng dụng.
-- [ ] Runtime management sockets không mount vào untrusted workloads.
-- [ ] NodeLocal DNS/metrics agents có authentication, quotas và restricted operations.
-- [ ] Cloud metadata controls/IAM least privilege có hiệu lực với hostNetwork workloads.
-- [ ] CNI Pod NetworkPolicy host exceptions được hiểu và test trực tiếp.
-- [ ] HostNetwork traffic không bị bỏ qua trong flow telemetry/IDS/IPS.
-- [ ] HostPort/NodePort/LoadBalancer/Ingress paths được inventory, không có gateway bypass.
-- [ ] Ngăn direct node listener bypass WAF/OIDC/rate-limiting bắt buộc.
-- [ ] TLS server hostname/certificate và client identity được kiểm khi cần.
-- [ ] API trên host luôn authorization theo principal/resource, không tin mỗi loopback/node IP.
-- [ ] Áp IPv4/IPv6/firewall đồng nhất; kiểm route VPN/peering/transit.
-- [ ] Không giả định Pod label hoặc node IP tự là cryptographic identity.
-- [ ] Quy hoạch port cho DaemonSets, tránh collisions khi rolling updates.
-- [ ] Kiểm node affinity/tolerations/taints với node pools có quyền đặc biệt.
-- [ ] Chạy positive tests cho approved node-agent calls và negative tests cho management/metadata mocks.
-- [ ] Không dùng kubelet, Docker socket hoặc cloud metadata production làm mục tiêu lab không được phép.
-- [ ] Logs nối được Pod/process/node IP/port/decision mà không lộ secrets.
-- [ ] Giám sát changes hostNetwork, new host listeners, node firewall drift và auth failures.
-- [ ] Khi node replacement/cluster upgrade, re-test DNS, mTLS, port, firewall, dual-stack và CNI enforcement.
-- [ ] Có playbook response khi phát hiện Pod không phê duyệt dùng hostNetwork hoặc node service bị gọi bất thường.
-- [ ] RTO/availability tests không đánh đổi security invariants để giữ uptime.
-- [ ] Tài liệu threat model cập nhật khi thêm node agents, VPN/peering và external traffic.
+- [ ] Inventory all Pods/DaemonSets with `hostNetwork: true` by namespace, owner, node, and purpose.
+- [ ] Distinguish Pod network namespaces, node network namespaces, and normal Pod→node paths.
+- [ ] Never use `hostNetwork` solely to bypass unproven DNS, `localhost`, or latency guesses.
+- [ ] Enforce Pod Security Standards Baseline/Restricted or admission policies blocking unapproved usage.
+- [ ] Record owner, justification, scope, expiry, and approval for every `hostNetwork` exception.
+- [ ] Use RBAC/admission to block tenants from arbitrarily creating `privileged`/`hostNetwork`/`hostPID`/`hostPath` Pods.
+- [ ] Assign least-privilege ServiceAccounts/identities to node agents without broad unneeded credentials.
+- [ ] Require explicit justification for Linux capabilities/host mounts; apply `drop ALL`/seccomp where compatible.
+- [ ] Verify `dnsPolicy: ClusterFirstWithHostNet` whenever `hostNetwork` workloads need cluster Service DNS.
+- [ ] Never assume `localhost` targets the same endpoint across ordinary and `hostNetwork` Pods.
+- [ ] Inventory node listeners by IP, address family, protocol, port, and owning process.
+- [ ] Bind host services narrowly, avoiding `0.0.0.0`/`[::]` when unnecessary.
+- [ ] Enforce host firewalls/CNI host policies and cloud firewalls blocking unapproved sources to node management/services.
+- [ ] Never expose kubelet, runtime APIs, or debug endpoints to application networks.
+- [ ] Never mount runtime management sockets into untrusted workloads.
+- [ ] Enforce authentication, quotas, and scoped operations on NodeLocal DNS/metrics agents.
+- [ ] Ensure cloud metadata controls and IAM least privilege hold for `hostNetwork` workloads.
+- [ ] Understand and directly test CNI Pod NetworkPolicy host exceptions.
+- [ ] Confirm `hostNetwork` traffic is covered by flow telemetry and IDS/IPS.
+- [ ] Inventory `hostPort`/NodePort/LoadBalancer/Ingress paths to eliminate gateway bypasses.
+- [ ] Prevent direct node listeners from bypassing mandatory WAF/OIDC/rate-limiting controls.
+- [ ] Validate TLS server hostnames/certificates and client identities where required.
+- [ ] Always authorize host APIs by caller principal/resource, never trusting loopback or node IPs alone.
+- [ ] Apply unified IPv4/IPv6 firewall rules and audit VPN/peering/transit routes.
+- [ ] Never equate Pod labels or node IPs with cryptographic identity.
+- [ ] Plan DaemonSet port allocations to prevent rolling-update collisions.
+- [ ] Audit node affinity, tolerations, and taints protecting privileged node pools.
+- [ ] Execute positive tests for approved node-agent paths and negative tests against mock management/metadata endpoints.
+- [ ] Never target real kubelet, Docker sockets, or production cloud metadata in unauthorized lab tests.
+- [ ] Ensure logs tie Pod/process/node IP/port/decision together without exposing secrets.
+- [ ] Alert on `hostNetwork` changes, new host listeners, node firewall drift, and auth failures.
+- [ ] Re-verify DNS, mTLS, ports, firewalls, dual-stack parity, and CNI enforcement after node replacements or cluster upgrades.
+- [ ] Maintain incident playbooks for unauthorized `hostNetwork` Pods or abnormal calls to node services.
+- [ ] Never trade away security invariants for uptime during RTO/availability drills.
+- [ ] Update threat models whenever adding node agents, VPN/peering links, or external traffic paths.
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Node network và hostNetwork** là một trong những điểm quan trọng nhất khi đánh giá ranh giới container network trong Kubernetes. Một Pod thông thường thường có network namespace riêng, trong khi hostNetwork Pod **chia sẻ network namespace của node**, bao gồm loopback, các interface, routing context và port space. Điều này hữu ích cho một số node agents và hạ tầng mạng, nhưng có thể tăng đường tiếp cận **host-local services**, tạo port collisions và làm thay đổi hành vi NetworkPolicy, mesh interception, firewall, DNS và giám sát.
+**Node networking and `hostNetwork`** form one of the sharpest boundaries in Kubernetes container network security. Ordinary Pods normally run in isolated network namespaces, whereas `hostNetwork` Pods **share the node's network namespace**, including loopback, interfaces, routing context, and port space. While essential for certain node agents and networking infrastructure, doing so widens reachability to **host-local services**, introduces port collisions, and alters NetworkPolicy, mesh interception, firewall, DNS, and observability behavior.
 
-Kiến trúc an toàn cần đồng thời trả lời: **ai được phép dùng hostNetwork**, **node listener nào reachable qua địa chỉ nào**, **cơ chế nào thực thi policy ở host**, và **dịch vụ đích xác thực/phân quyền caller thế nào**. Phải kết hợp **Pod Security Admission, RBAC, node segregation, host/CNI/cloud firewall, TLS/mTLS, IAM và application authorization**, đồng thời kiểm thử bằng cả đường hợp lệ lẫn đường bị chặn.
+A secure architecture must answer four questions simultaneously: **who may use `hostNetwork`**, **which node listeners are reachable over which addresses**, **what enforces host-level policy**, and **how target services authenticate and authorize callers**. Combine **Pod Security Admission, RBAC, node pool isolation, host/CNI/cloud firewalls, TLS/mTLS, IAM, and application authorization**, verified via both permitted and denied test paths.
 
-Node networking phải là một **quyết định có quyền hạn và bằng chứng**, không phải tùy chọn troubleshooting ngẫu nhiên. Sau mỗi thay đổi CNI, node image, DNS, VPN hoặc cloud routing, hãy xác minh lại **localhost semantics, port exposure, actual connected IP, IPv4/IPv6 coverage và security invariants**. Bảo vệ theo nhiều lớp vừa giảm blast radius vừa giúp vận hành ổn định.
+Host networking must be a **governed, evidence-backed decision**, not an improvised troubleshooting switch. After every change to CNI, node images, DNS, VPNs, or cloud routing, re-verify **`localhost` semantics, port exposure, actual connected IPs, IPv4/IPv6 coverage, and security invariants**. Defense in depth shrinks blast radius while keeping operations resilient.
 
-### Tài liệu tham khảo và tự học
+### References and Further Study
 
 - **Kubernetes documentation:** *Pod and Node Networking*, *DNS for Services and Pods*, *PodSpec hostNetwork*, *Network Policies*, *Services and NodePort*, *EndpointSlices*, *DaemonSets*.
-- **Kubernetes Pod Security Standards / Pod Security Admission:** các level Baseline/Restricted, host namespaces và cơ chế audit/warn/enforce.
-- **Kubernetes RBAC, Admission Controllers, Security Context:** quản lý quyền workload và policy changes.
-- **Linux man-pages:** `network_namespaces(7)`, `veth(4)`, `ip-netns(8)`, socket binding và nftables/netfilter reference.
-- **CNI specification và tài liệu plugin đang vận hành:** effective host policies, eBPF/iptables hooks, NodeLocal DNSCache, route/NAT semantics và flow logging.
-- **NIST SP 800-190 — Application Container Security Guide:** host/container isolation và network segmentation.
-- **NIST SP 800-207 — Zero Trust Architecture:** service identity và authorization không dựa vào địa chỉ mạng.
-- **OWASP Kubernetes Security Cheat Sheet, SSRF Prevention Cheat Sheet:** hardened workloads và host/network egress control.
-- **RFC 1918, RFC 4193, IANA Special-Purpose Address Registries:** hiểu địa chỉ private/IPv6; **RFC 8446 TLS 1.3** cho peer authentication/channel protection.
-- Tài liệu nhà cung cấp **cloud/VPC, service mesh, container runtime và CNI** theo **đúng phiên bản** đang chạy, đặc biệt về hostNetwork, IPv6, firewall và metadata.
+- **Kubernetes Pod Security Standards / Pod Security Admission:** Baseline/Restricted profiles, host namespaces, and `audit`/`warn`/`enforce` modes.
+- **Kubernetes RBAC, Admission Controllers, Security Context:** governing workload privileges and policy mutations.
+- **Linux man-pages:** `network_namespaces(7)`, `veth(4)`, `ip-netns(8)`, socket binding, and nftables/netfilter references.
+- **CNI specification and active plugin documentation:** effective host policies, eBPF/iptables hooks, NodeLocal DNSCache, route/NAT semantics, and flow logging.
+- **NIST SP 800-190 — Application Container Security Guide:** host/container isolation and network segmentation.
+- **NIST SP 800-207 — Zero Trust Architecture:** service identity and authorization independent of network addresses.
+- **OWASP Kubernetes Security Cheat Sheet, SSRF Prevention Cheat Sheet:** workload hardening and host/network egress control.
+- **RFC 1918, RFC 4193, IANA Special-Purpose Address Registries:** private/IPv6 addressing; **RFC 8446 TLS 1.3** for peer authentication and channel protection.
+- Vendor documentation for your **cloud/VPC, service mesh, container runtime, and CNI** matching the **exact running versions**, especially covering `hostNetwork`, IPv6, firewalls, and metadata.
 
-**Giới hạn chung:** Mô tả Linux-host networking trong bài là cơ sở suy luận, không thay cho thử nghiệm implementation cụ thể. Một kết quả cấu hình thành công hoặc một TCP timeout đơn lẻ **không đủ** để chứng minh một trust boundary an toàn; cần kiểm cả CNI/host firewall policy verdict, app authorization, danh tính workload và đường mạng thực.
+**General boundary:** Linux host networking descriptions here guide sound reasoning rather than substituting for testing a specific implementation. One successful configuration or a single TCP timeout is **insufficient** to prove a trust boundary safe; verify CNI/host firewall policy verdicts, application authorization, workload identity, and live network paths.

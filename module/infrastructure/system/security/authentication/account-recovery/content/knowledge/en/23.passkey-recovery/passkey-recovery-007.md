@@ -1,382 +1,382 @@
-# Passkey recovery limitations — Giới hạn của khôi phục tài khoản dùng passkey
+# Passkey Recovery Limitations — Limits of Passkey-Based Account Recovery
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Passkey Recovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, câu hỏi quan trọng là: khi người dùng mất thiết bị, mất quyền truy cập nhà cung cấp passkey hoặc không còn phương tiện xác thực, hệ thống thực sự có thể khôi phục điều gì?
+In the **Passkey Recovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, a critical question is: when a user loses a device, loses access to a passkey provider, or has no authentication methods left, what can the system actually recover?
 
-Passkey giúp bảo vệ đường xác thực bằng mật mã khóa công khai. Khả năng lấy lại quyền tài khoản còn phụ thuộc vào cách lưu giữ credential, phương tiện dự phòng, chính sách xác minh và phạm vi sự cố. Một đường đăng nhập tốt vẫn có thể bị vượt qua nếu nhánh khôi phục cho phép người không đủ bằng chứng đăng ký credential mới.
+Passkeys help protect the authentication path with public-key cryptography. The ability to regain account access still depends on credential storage, backup means, verification policy, and incident scope. A strong sign-in path can still be bypassed if the recovery branch allows someone with insufficient evidence to register a new credential.
 
-Bài học giúp người đọc:
+This lesson helps readers:
 
-- Phân biệt khôi phục credential với cấp lại quyền truy cập tài khoản.
-- Nhận diện giới hạn của đồng bộ, backup và chuyển hệ sinh thái.
-- Đánh giá bằng chứng mà RP có thể kiểm tra và những điều RP chưa thể biết.
-- Giải thích vì sao có trường hợp người dùng hợp lệ vẫn không khôi phục được.
-- Thiết kế trạng thái, quyền khôi phục và thông báo phù hợp với giới hạn thực tế.
-- Kiểm soát credential, session và phương tiện khôi phục sau sự cố.
+- Distinguish recovering a credential from re-granting account access.
+- Identify limits of syncing, backups, and ecosystem switching.
+- Evaluate evidence the RP can verify versus things the RP cannot yet know.
+- Explain why legitimate users still sometimes cannot recover access.
+- Design states, recovery authority, and notifications aligned with practical limits.
+- Control credentials, sessions, and recovery methods after an incident.
 
-**Relying Party, viết tắt RP**, là dịch vụ chấp nhận passkey để xác thực tài khoản. **Nhà cung cấp passkey** quản lý nơi lưu và, nếu được hỗ trợ, đồng bộ credential. Một tổ chức có thể đảm nhiệm nhiều vai trò, nhưng các quyền và bí mật của từng vai trò vẫn cần được phân biệt.
+**Relying Party, abbreviated RP**, is the service accepting passkeys to authenticate accounts. **Passkey provider** manages storage and, if supported, synchronization of credentials. One organization may fulfill multiple roles, yet each role's privileges and secrets must still be kept distinct.
 
-Các mô hình, trạng thái và mã giả trong bài là phân tích thiết kế minh họa. Chúng không phải API chuẩn WebAuthn, không xác lập một mức bảo đảm AAL và không thay thế việc đối chiếu chính sách áp dụng cho sản phẩm.
+The models, states, and pseudocode in this lesson are illustrative design analyses. They are not standard WebAuthn APIs, do not establish an AAL assurance level, and do not substitute for checking policies applicable to a product.
 
-## 2. “Khôi phục passkey” có thể chỉ những kết quả khác nhau
+## 2. “Passkey Recovery” Can Refer to Different Outcomes
 
-### 2.1. Bốn kết quả cần tách biệt
+### 2.1. Four Outcomes to Separate
 
-| Kết quả | Điều thực sự được thực hiện | Điều chưa thể suy ra |
+| Outcome | What is actually accomplished | What cannot yet be inferred |
 | --- | --- | --- |
-| Dùng lại credential còn hoạt động | Một authenticator còn khả dụng tạo được bằng chứng xác thực | Mọi thiết bị mất đã bị vô hiệu hóa |
-| Khôi phục bản sao credential | Nhà cung cấp hoặc cơ chế backup đưa credential đã lưu trở lại môi trường sử dụng được | Người dùng đã được cấp một credential độc lập tại RP |
-| Khôi phục quyền tài khoản | RP chấp nhận bằng chứng theo chính sách rồi cho phép gắn authenticator mới | Private key cũ đã được tái tạo |
-| Khôi phục dữ liệu mã hóa | Có lại khóa hoặc khả năng giải mã dữ liệu ứng dụng | Chỉ đăng nhập lại là đủ để đọc toàn bộ dữ liệu cũ |
+| Reusing an active credential | An available authenticator generates valid authentication evidence | That all lost devices have been disabled |
+| Restoring a credential copy | Provider or backup mechanism brings a stored credential back into a usable environment | That the user was granted an independent credential at the RP |
+| Recovering account access | RP accepts evidence per policy then permits binding a new authenticator | That the old private key was recreated |
+| Recovering encrypted data | Regaining keys or ability to decrypt application data | That signing back in alone suffices to read all old data |
 
-Ví dụ, người dùng đăng nhập lại được vào một dịch vụ ghi chú nhưng vẫn mất khóa giải mã các ghi chú riêng tư. Giao diện có thể báo đúng rằng quyền đăng nhập đã phục hồi, đồng thời phải giải thích riêng về dữ liệu chưa thể giải mã.
+For example, a user logs back into a note-taking service yet still loses the decryption key for private notes. The UI can accurately report that sign-in access was restored, while separately explaining the undecryptable data.
 
-Ngược lại, passkey được đồng bộ sang máy khác có thể vẫn là cùng credential mà RP đã biết. Số thiết bị sử dụng được tăng lên không đồng nghĩa RP có thêm một binding độc lập để thu hồi riêng.
+Conversely, a passkey synced to another machine may still be the same credential the RP already knew. More usable devices do not mean the RP gained an extra independent binding to revoke separately.
 
-### 2.2. RP không có nút đặt lại private key cũ
+### 2.2. The RP Has No Button to Reset an Old Private Key
 
-Trong mô hình xác thực khóa công khai, RP sử dụng public key đã đăng ký để kiểm tra bằng chứng từ authenticator. Public key và credential ID không phải bản backup của private key.
+In the public-key authentication model, the RP uses the registered public key to verify evidence from the authenticator. The public key and credential ID are not backups of the private key.
 
-Với hệ mật mã và triển khai an toàn, RP không thể tính lại private key từ public key. Backup cơ sở dữ liệu RP giúp phục hồi các binding và trạng thái phía server; nó không bổ sung phần bí mật đã mất ở authenticator.
+With secure cryptography and implementation, the RP cannot compute the private key from the public key. RP database backups restore bindings and server-side state; they do not restore missing secrets on the authenticator.
 
-Nếu bản duy nhất của một private key không thể khôi phục đã mất, khả năng tiếp tục ký bằng key đó cũng mất. Đường còn lại, nếu sản phẩm hỗ trợ, là chứng minh quyền khôi phục để đăng ký một credential khác.
+If the only copy of an unrecoverable private key is lost, the ability to continue signing with that key is also lost. The remaining path, if supported by the product, is proving recovery authority to register another credential.
 
-Thiết kế một dịch vụ riêng giữ bản sao bí mật là thay đổi mô hình quản lý khóa và ranh giới tin cậy. Không được mặc định rằng RP có bản sao như vậy chỉ vì dịch vụ hỗ trợ passkey.
+Designing a separate service that holds secret copies changes the key management model and trust boundaries. Never assume an RP holds such copies simply because the service supports passkeys.
 
-## 3. Giới hạn phụ thuộc cách lưu credential
+## 3. Limits Depend on How Credentials Are Stored
 
-### 3.1. Credential gắn với một thiết bị
+### 3.1. Credential Bound to a Single Device
 
-Xét một credential chỉ sử dụng được trên authenticator ban đầu và không có cơ chế phục hồi bí mật:
+Consider a credential usable only on the original authenticator with no secret-recovery mechanism:
 
-1. Authenticator hỏng hoặc bị mất.
-2. RP vẫn còn public key và binding.
-3. Người dùng không còn thiết bị có thể tạo assertion bằng credential đó.
-4. Việc giữ nguyên hàng dữ liệu phía RP không tạo lại được quyền ký.
+1. The authenticator breaks or is lost.
+2. The RP still holds the public key and binding.
+3. The user no longer has a device capable of producing an assertion with that credential.
+4. Keeping the server-side RP data row does not recreate signing capability.
 
-Một khóa dự phòng đã đăng ký từ trước giúp người dùng xác thực bằng credential khác. Mua một thiết bị cùng model sau sự cố không mang lại private key của thiết bị cũ.
+A pre-registered backup key lets the user authenticate with a different credential. Buying a same-model device after the incident does not bring back the old device's private key.
 
-“Cùng tài khoản nhà cung cấp”, “cùng loại máy” hoặc “cùng vân tay người dùng” cũng không tự biến một authenticator mới thành authenticator đã đăng ký.
+“Same provider account,” “same device model,” or “same user fingerprint” also does not automatically turn a new authenticator into a registered authenticator.
 
-### 3.2. Credential có khả năng backup hoặc đồng bộ
+### 3.2. Backup-Eligible or Synced Credentials
 
-Đồng bộ có thể giảm nguy cơ mất quyền truy cập do một thiết bị hỏng. Nó bổ sung các điều kiện phụ thuộc:
+Syncing can reduce the risk of losing access when one device breaks. It adds dependent conditions:
 
-- Bản credential cần thiết đã được lưu hoặc đồng bộ thành công.
-- Người dùng còn đáp ứng được điều kiện mở kho khóa hay khôi phục của nhà cung cấp.
-- Môi trường mới có thể sử dụng nhà cung cấp và credential tương ứng.
-- Tài khoản nhà cung cấp chưa bị vô hiệu hóa theo cách ngăn phục hồi.
-- Credential vẫn được RP chấp nhận và đáp ứng chính sách hiện tại.
+- The necessary credential copy was successfully saved or synced.
+- The user still satisfies the provider's vault-unlock or recovery conditions.
+- The new environment can use that provider and corresponding credential.
+- The provider account has not been disabled in a way that blocks recovery.
+- The credential remains accepted by the RP and meets current policy.
 
-Danh sách này là mô hình phân tích sự cố, không mô tả một quy trình chung cho mọi nhà cung cấp. Có sản phẩm dùng thiết bị tin cậy, bí mật mở khóa, recovery key hoặc tổ hợp điều kiện khác nhau.
+This list is an incident-analysis model, not a universal procedure across all providers. Different products use trusted devices, unlock secrets, recovery keys, or varying combinations of conditions.
 
-Đăng nhập được vào tài khoản cloud và giải mã được kho passkey là hai khả năng cần kiểm tra riêng. Đặc biệt, khi kho được bảo vệ bằng bí mật mà nhà cung cấp không nắm giữ, đặt lại mật khẩu tài khoản có thể chưa đủ để mở dữ liệu cũ.
+Signing into a cloud account and decrypting a passkey vault are two capabilities that must be checked separately. Specifically, when the vault is protected by a secret the provider does not hold, resetting the account password may not suffice to open old data.
 
-### 3.3. Nhiều credential chưa chắc tạo dự phòng độc lập
+### 3.3. Multiple Credentials Do Not Guarantee Independent Redundancy
 
-Giả sử RP có hai credential C1 và C2, nhưng cả hai cùng nằm trong một kho P:
+Suppose an RP has two credentials C1 and C2, yet both reside in the same vault P:
 
 ~~~text
-Tài khoản tại RP
-    C1 -> kho P
-    C2 -> kho P
+Account at RP
+    C1 -> vault P
+    C2 -> vault P
 
-Sự cố: người dùng mất khả năng mở kho P
-Kết quả có thể xảy ra: cả C1 và C2 đều không sử dụng được
+Incident: user loses the ability to unlock vault P
+Likely outcome: neither C1 nor C2 can be used
 ~~~
 
-Hai credential độc lập về khóa vẫn có thể cùng thất bại vì phụ thuộc chung. Hai thiết bị đang dùng cùng kho cũng có thể cùng mất quyền nếu cả hai cần một điều kiện phục hồi đã mất.
+Two cryptographically independent credentials can still fail together due to a shared dependency. Two devices using the same vault can also lose access together if both require a lost recovery condition.
 
-Vì vậy, thiết kế dự phòng cần xác định **sự kiện nào làm mất từng đường truy cập**, thay vì chỉ đếm thiết bị hoặc số dòng trong danh sách passkey.
+Therefore, redundancy design must identify **which event disables each access path**, rather than merely counting devices or rows in the passkey list.
 
-## 4. Cờ backup cung cấp tín hiệu, không cung cấp cam kết phục hồi
+## 4. Backup Flags Provide Signals, Not Recovery Guarantees
 
-WebAuthn có hai cờ trong authenticator data:
+WebAuthn defines two flags in authenticator data:
 
-| BE | BS | Ý nghĩa |
+| BE | BS | Meaning |
 | --- | --- | --- |
-| 0 | 0 | Credential thuộc loại single-device |
-| 1 | 0 | Credential có khả năng backup, hiện chưa được báo là đã backup |
-| 1 | 1 | Credential có khả năng backup và được báo là đã backup |
-| 0 | 1 | Tổ hợp không hợp lệ |
+| 0 | 0 | Single-device credential |
+| 1 | 0 | Backup-eligible credential, not currently reported backed up |
+| 1 | 1 | Backup-eligible credential, reported backed up |
+| 0 | 1 | Invalid combination |
 
-BE là thuộc tính cố định của credential; BS có thể thay đổi. RP cần xử lý các giá trị trong phản hồi đã được xác minh theo giao thức. [W3C WebAuthn, Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup)
+BE is a fixed property of the credential; BS can change. The RP must process values from protocol-verified responses. [W3C WebAuthn, Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup)
 
-Từ góc độ thiết kế khả năng khôi phục, một lần quan sát BS không trả lời đầy đủ:
+From a recoverability design perspective, a single BS observation does not fully answer:
 
-- Người dùng còn biết bí mật cần để mở bản backup hay không.
-- Nhà cung cấp có cho phép phục hồi trong sự cố cụ thể hay không.
-- Thiết bị mới có tương thích với kho credential đó hay không.
-- Người dùng sẽ mất bao lâu để lấy lại quyền sử dụng.
-- Bản credential có đang nằm ngoài quyền kiểm soát của người dùng hay không.
+- Whether the user still knows the secret needed to open the backup.
+- Whether the provider permits recovery in the specific incident.
+- Whether the new device is compatible with that credential vault.
+- How long it will take the user to regain usability.
+- Whether the credential copy is currently outside the user's control.
 
-Không nên dùng một cột `backed_up = true` để hiển thị “chắc chắn lấy lại được tài khoản”. Tín hiệu giao thức và cam kết dịch vụ là hai loại kết luận có phạm vi khác nhau.
+Do not use a `backed_up = true` column to display “account recovery guaranteed.” A protocol signal and a service guarantee are two conclusions with different scopes.
 
-Một bản ghi lâu không được cập nhật cũng không mô tả chắc chắn tình trạng kho passkey hiện tại. Thông tin lịch sử có thể hữu ích khi tư vấn thiết lập dự phòng, nhưng không đủ để tự cấp quyền khôi phục.
+An unrefreshed historical record also does not reliably describe the current state of the passkey vault. Historical info can assist when advising on backup setup, but is insufficient to grant recovery authority on its own.
 
-## 5. Phụ thuộc vào nhà cung cấp và vòng lặp khôi phục
+## 5. Provider Dependencies and Recovery Loops
 
-### 5.1. Khả năng phục hồi có nhiều lớp
+### 5.1. Recoverability Has Multiple Layers
 
 ~~~mermaid
 flowchart TD
-    A["Muốn truy cập tài khoản tại RP"] --> B["Cần credential được chấp nhận"]
-    B --> C["Credential còn trên thiết bị dùng được"]
-    B --> D["Credential trong kho đồng bộ"]
-    D --> E["Cần mở hoặc phục hồi kho"]
-    E --> F["Cần điều kiện tin cậy của nhà cung cấp"]
-    A --> G["Hoặc dùng nhánh khôi phục tại RP"]
-    G --> H["Cần bằng chứng đã được chính sách chấp nhận"]
+    A["Want to access account at RP"] --> B["Need accepted credential"]
+    B --> C["Credential remains on usable device"]
+    B --> D["Credential in sync vault"]
+    D --> E["Need to open or recover vault"]
+    E --> F["Need provider trust conditions"]
+    A --> G["Or use recovery branch at RP"]
+    G --> H["Need policy-accepted evidence"]
 ~~~
 
-Sơ đồ thể hiện các phụ thuộc có thể gặp. Nó không yêu cầu mọi lượt đăng nhập đều liên hệ nhà cung cấp; một credential đã có sẵn và sử dụng được trên thiết bị có thể tiếp tục hoạt động dù một dịch vụ đồng bộ đang lỗi.
+The diagram illustrates potential dependencies. It does not require every sign-in to contact the provider; a credential already present and usable on a device can continue working even while a sync service is experiencing an outage.
 
-RP có thể điều khiển nhánh khôi phục của mình, nhưng thường không có quyền bỏ qua điều kiện giải mã hoặc khôi phục kho của nhà cung cấp khác.
+The RP controls its own recovery branch, yet typically lacks authority to bypass another provider's decryption or vault recovery conditions.
 
-### 5.2. Vòng lặp giữa email và kho passkey
+### 5.2. Recovery Loops Between Email and Passkey Vault
 
-Ví dụ một cấu hình có vấn đề:
+Example of a problematic setup:
 
 ~~~text
-Muốn mở kho P:
-    cần mã xác nhận gửi đến email E
+To open vault P:
+    need verification code sent to email E
 
-Muốn đăng nhập email E:
-    cần passkey chỉ có trong kho P
+To sign in to email E:
+    need passkey only inside vault P
 
-Thiết bị duy nhất đã mất:
-    không còn bản credential dùng được bên ngoài vòng lặp
+Only device lost:
+    no usable credential copy remains outside the loop
 ~~~
 
-Cả P và E đều có chức năng “khôi phục”, nhưng tổ hợp của chúng vẫn có thể không có điểm bắt đầu.
+Both P and E have “recovery” features, yet their combination can still leave no starting point.
 
-Một recovery code nằm trong chính kho đang bị khóa cũng không tạo đường thoát. Đường dự phòng chỉ có ích nếu người dùng có thể tiếp cận nó trong sự cố mà nó được dùng để xử lý.
+A recovery code stored inside the very locked vault provides no escape path either. A backup path is only useful if the user can reach it during the incident it is meant to address.
 
-Khi hướng dẫn thiết lập, sản phẩm nên giúp người dùng kiểm tra một câu cụ thể: “Nếu mất quyền vào kho này, tôi lấy bằng chứng cần thiết từ đâu?” Không yêu cầu người dùng gửi vị trí cất mã hoặc bí mật thực tế cho nhân viên hỗ trợ.
+When guiding setup, products should help users check one concrete question: “If I lose access to this vault, where do I get the required evidence?” Never ask users to send storage locations or actual secrets to support staff.
 
-### 5.3. Phục hồi nhà cung cấp có thể lan rộng phạm vi sự cố
+### 5.3. Provider Recovery Can Widen Incident Scope
 
-Nếu một kho chứa passkey cho nhiều RP, quyền mở kho có thể ảnh hưởng nhiều tài khoản. Ngược lại, thay đổi credential ở một RP không xử lý quyền mở kho và credential tại các RP khác.
+If a vault holds passkeys for many RPs, unlocking the vault can affect many accounts. Conversely, changing a credential at one RP does not address vault unlock privileges or credentials at other RPs.
 
-NIST dành riêng hướng dẫn cho việc bảo vệ sync fabric, bao gồm kiểm soát truy cập và rủi ro từ quá trình khôi phục quyền vào môi trường đồng bộ. [NIST SP 800-63B-4, Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
+NIST dedicates guidance to protecting the sync fabric, including access control and risks from restoring access to the sync environment. [NIST SP 800-63B-4, Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
 
-Từ đó, khi nghi kho bị chiếm quyền, phạm vi xử lý cần bao gồm cả nguồn đồng bộ. Chỉ tạo passkey mới rồi để nó tiếp tục đi vào kho đang bị người khác kiểm soát có thể tái tạo đường truy cập cho đối tượng tấn công.
+Accordingly, when vault compromise is suspected, remediation scope must include the sync source. Merely creating a new passkey and letting it flow into a vault still controlled by someone else can recreate the attacker's access path.
 
-## 6. Giới hạn của chuyển thiết bị và chuyển hệ sinh thái
+## 6. Limits of Device Switching and Ecosystem Migration
 
-### 6.1. Cross-device authentication cần credential còn dùng được
+### 6.1. Cross-Device Authentication Needs a Usable Credential
 
-FIDO mô tả cross-device authentication như cách dùng passkey trên một thiết bị để đăng nhập ở thiết bị khác, có thể qua luồng QR. Đây là sử dụng credential còn tồn tại, không phải tạo lại bí mật đã mất. [FIDO Alliance, Passkeys — Cross-Device Authentication](https://fidoalliance.org/passkeys/)
+FIDO describes cross-device authentication as using a passkey on one device to sign in on another device, possibly via a QR flow. This uses an existing credential, rather than recreating lost secrets. [FIDO Alliance, Passkeys — Cross-Device Authentication](https://fidoalliance.org/passkeys/)
 
-Hệ quả trong thiết kế:
+Design consequences:
 
-- Nếu mọi thiết bị giữ credential đều không dùng được, một mã QR mới không tự bổ sung bằng chứng còn thiếu.
-- Một lượt đăng nhập qua điện thoại không tự chứng minh laptop đã nhận bản sao passkey.
-- Sau khi đăng nhập ở thiết bị mới, việc gắn credential mới vẫn cần quyền quản lý authenticator phù hợp.
-- Người dùng cần hiểu họ đang xác thực tài khoản nào và chấp thuận hành động gì.
+- If all devices holding the credential are unusable, a new QR code does not supply missing evidence.
+- A sign-in via phone does not prove the laptop received a copy of the passkey.
+- After signing in on a new device, binding a new credential still requires appropriate authenticator-management authority.
+- Users need clarity on which account they are authenticating and what action they are approving.
 
-### 6.2. Chuẩn giao thức không bảo đảm mọi kho trao đổi được dữ liệu
+### 6.2. Protocol Standards Do Not Guarantee All Vaults Exchange Data
 
-RP hỗ trợ WebAuthn và một kho hỗ trợ nhập hoặc xuất passkey là hai khả năng khác nhau. Khả năng di chuyển còn phụ thuộc nhà cung cấp, nền tảng, phiên bản, loại credential và chính sách tổ chức.
+An RP supporting WebAuthn and a vault supporting passkey import or export are two different capabilities. Portability also depends on provider, platform, version, credential type, and organizational policy.
 
-Nếu sản phẩm có chức năng migration, cần kiểm tra cả chiều xuất và chiều nhập. Không dùng một hướng dẫn của một nhà cung cấp để hứa rằng mọi passkey đều chuyển được sang mọi hệ sinh thái.
+If a product offers migration features, verify both export and import directions. Do not use one provider's guide to promise that every passkey transfers across every ecosystem.
 
-Với credential không có đường chuyển phù hợp, người dùng có thể cần dùng đường truy cập còn hợp lệ để đăng ký credential tại môi trường mới. Nếu đường truy cập đó cũng mất, việc đổi điện thoại trở thành bài toán khôi phục tài khoản.
+For credentials lacking a suitable migration path, users may need to use a remaining valid access path to register a credential in the new environment. If that access path is also lost, switching phones becomes an account recovery problem.
 
-### 6.3. Lỗi sử dụng không đồng nghĩa mất bí mật
+### 6.3. Usage Errors Do Not Mean Lost Secrets
 
-Không thấy passkey trong giao diện có thể xuất phát từ:
+Not seeing a passkey in the UI can stem from:
 
-- Đang chọn sai kho hoặc sai tài khoản.
-- Client hiện tại không hỗ trợ cách kết nối cần thiết.
-- Chính sách thiết bị hoặc tổ chức chặn phương thức đó.
-- RP đang yêu cầu một đặc tính mà authenticator không đáp ứng.
-- Credential đã bị thu hồi tại RP.
+- Selecting the wrong vault or wrong account.
+- The current client lacking support for the required transport.
+- Device or organizational policy blocking that method.
+- The RP requiring a characteristic the authenticator does not meet.
+- The credential having been revoked at the RP.
 
-Thông báo lỗi cần hướng người dùng xác định loại sự cố trước khi khởi tạo thay đổi bảo mật. Một timeout đơn lẻ không phải căn cứ tự xóa credential, bỏ user verification hoặc chuyển ngay sang nhánh yếu hơn.
+Error messages must guide users to identify the incident type before initiating security changes. A single timeout is no basis for automatically deleting credentials, dropping user verification, or immediately falling back to a weaker branch.
 
-## 7. RP thấy bằng chứng mật mã, không thấy toàn bộ lịch sử kiểm soát
+## 7. The RP Sees Cryptographic Evidence, Not Full Control History
 
-### 7.1. Giới hạn của một assertion hợp lệ
+### 7.1. Limits of a Valid Assertion
 
-Verifier phía server kiểm tra các điều kiện như challenge, RP ID, origin, chữ ký và yêu cầu hiện diện hoặc xác minh người dùng. Việc kiểm tra phải theo giao thức và chính sách thực tế; một cờ thành công do frontend tự gửi không thay thế verifier. [Google for Developers, Server-side passkey authentication](https://developers.google.com/identity/passkeys/developer-guides/server-authentication)
+The server-side verifier checks conditions like challenge, RP ID, origin, signature, and user presence or verification requirements. Verification must follow protocol and actual policy; a frontend-sent success flag does not replace the verifier. [Google for Developers, Server-side passkey authentication](https://developers.google.com/identity/passkeys/developer-guides/server-authentication)
 
-Sau bước đó, hệ thống vẫn cần quyết định quyền nào được cấp. Chẳng hạn, một assertion hợp lệ cho C1 có thể đủ để đăng nhập thông thường nhưng còn cần kiểm tra freshness, trạng thái sự cố và chính sách trước khi thay toàn bộ phương tiện khôi phục.
+Afterward, the system still decides which privileges to grant. For instance, a valid assertion for C1 may suffice for normal login yet require freshness, incident-status, and policy checks before replacing all recovery methods.
 
-Đặc biệt, khi hai bên đều có khả năng dùng cùng một credential đã bị đưa ra ngoài kiểm soát, chữ ký đúng không tự phân biệt bên nào là chủ tài khoản hợp lệ.
+Specifically, when two parties can both use the same credential that slipped outside control, a valid signature does not distinguish which party is the rightful account owner.
 
-### 7.2. User verification không tự tái định danh chủ tài khoản
+### 7.2. User Verification Does Not Re-Identify the Account Owner
 
-Trong thiết kế khôi phục, cần tách:
+In recovery design, separate:
 
-- **Xác minh tại authenticator:** người thao tác đáp ứng cơ chế mở khóa cục bộ.
-- **Xác thực với RP:** credential có binding hợp lệ đáp ứng ceremony.
-- **Xác minh quyền khôi phục:** bằng chứng được chính sách chấp nhận cho hành động cần làm.
-- **Định danh con người:** liên kết người yêu cầu với danh tính đã được thiết lập, nếu dịch vụ có mô hình này.
+- **Verification at the authenticator:** the operator satisfies the local unlock mechanism.
+- **Authentication with the RP:** a credential with a valid binding satisfies the ceremony.
+- **Recovery authority verification:** evidence accepted by policy for the intended action.
+- **Human identity proofing:** linking the requester to an established identity, if the service has such a model.
 
-Không thể dùng câu “đã mở khóa bằng sinh trắc học” để tự điền mọi kết luận còn lại.
+One cannot take “unlocked with biometrics” and auto-fill every remaining conclusion.
 
-Ví dụ, đối tượng đã chiếm quyền mở kho và đưa credential lên thiết bị của họ có thể đáp ứng bước mở khóa cục bộ của thiết bị đó. RP cần xử lý sự cố quyền kiểm soát credential; yêu cầu chạm hoặc mở khóa thêm một lần không tự khắc phục nguồn sự cố.
+For example, an actor who hijacked vault unlock access and brought the credential onto their device can satisfy that device's local unlock step. The RP must address the credential-control incident; demanding another touch or unlock does not fix the root incident.
 
-### 7.3. Metadata không thay bằng chứng quyền tài khoản
+### 7.3. Metadata Does Not Replace Account Authority Evidence
 
-Tên người dùng đặt cho passkey, loại kết nối hoặc tên model có thể giúp chọn credential hay giải thích sự cố. Chúng không tự cấp quyền thay đổi binding.
+User-assigned passkey names, transport types, or model names can help select credentials or explain incidents. They do not grant authority to alter bindings.
 
-Tương tự, thuộc tính phần cứng của một authenticator mới có thể quan trọng với chính sách chấp nhận credential. Việc sở hữu phần cứng đáp ứng chính sách chưa chứng minh người cầm nó có quyền thêm credential vào tài khoản đích.
+Similarly, hardware properties of a new authenticator may matter for credential-acceptance policy. Possessing policy-compliant hardware does not prove the holder has authority to add a credential to the target account.
 
-Với môi trường cần thuộc tính thiết bị được chứng minh mạnh hơn, phải thiết kế nguồn bằng chứng và cách xác minh phù hợp. Không biến metadata mô tả thành kết luận về danh tính.
+For environments needing stronger proven device properties, suitable evidence sources and verification methods must be designed. Never turn descriptive metadata into identity conclusions.
 
-## 8. Giới hạn của bằng chứng thay thế
+## 8. Limits of Substitute Evidence
 
-### 8.1. Kênh liên lạc chỉ chứng minh được phạm vi của nó
+### 8.1. Communication Channels Only Prove Their Own Scope
 
-| Dữ kiện | Kết luận có thể hỗ trợ | Kết luận còn thiếu |
+| Fact | Conclusion it can support | Missing conclusion |
 | --- | --- | --- |
-| Nhận mã ở email đã thiết lập | Đang có quyền tiếp cận kênh email đó | Kênh chưa bị chiếm và đủ điều kiện cho toàn bộ hành động |
-| Xác nhận email mới tự nhập | Đang tiếp cận được email mới | Quan hệ với tài khoản cũ |
-| Trả lời thông tin công khai | Biết các dữ kiện về tài khoản | Có quyền quản lý tài khoản |
-| Có session cũ | Có thể trình session secret còn được chấp nhận | Session chưa bị đánh cắp và đủ quyền thay authenticator |
-| Trình recovery code hợp lệ | Có bằng chứng theo nhánh cấp code | Đã đáp ứng toàn bộ tổ hợp mà chính sách yêu cầu |
-| Có ảnh giấy tờ thật | Có thể có bằng chứng về một danh tính | Danh tính đó gắn với tài khoản đích theo cơ sở đáng tin |
+| Receiving a code at established email | Currently has access to that email channel | Channel is uncompromised and sufficient for the full action |
+| Verifying a newly self-entered email | Can reach the new email | Relationship to the old account |
+| Answering public information | Knows facts about the account | Has authority to manage the account |
+| Holding an old session | Can present a still-accepted session secret | Session is unstolen and authorizes replacing authenticators |
+| Presenting a valid recovery code | Holds evidence under the code-issuing branch | Satisfies the entire combination required by policy |
+| Providing a real ID photo | May provide evidence of an identity | That identity binds to the target account on a trustworthy basis |
 
-Một email link có thời hạn ngắn vẫn có thể bị dùng bởi người đã chiếm email. Chống replay giải quyết việc tái sử dụng token; nó không xác định lại người đang kiểm soát kênh.
+A short-lived email link can still be used by someone who hijacked the email. Anti-replay prevents token reuse; it does not re-verify who controls the channel.
 
-Tương tự, gộp nhiều câu hỏi dựa trên cùng dữ liệu đã lộ không tự tạo các nguồn bằng chứng độc lập.
+Likewise, bundling multiple questions derived from the same exposed data does not create independent evidence sources.
 
-### 8.2. Không thể luôn áp dụng “gửi giấy tờ để lấy lại tài khoản”
+### 8.2. “Submit ID Documents to Reclaim the Account” Cannot Always Apply
 
-Tài khoản dùng bí danh có thể chưa từng được gắn với danh tính pháp lý. Đưa giấy tờ vào sau sự cố có thể chứng minh một người tồn tại, nhưng chưa chứng minh người đó sở hữu tài khoản bí danh đang tranh chấp.
+Pseudonymous accounts may never have been linked to a legal identity. Submitting documents post-incident may prove a person exists, yet fails to prove that person owns the disputed pseudonymous account.
 
-NIST phân biệt recovery theo các phương thức đã bố trí và việc lặp lại identity proofing. Nhánh reproofing cần liên hệ được với danh tính đã thiết lập trước đó; tài khoản chưa identity-proofed không có sẵn đường reproofing này. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
+NIST distinguishes recovery via pre-arranged methods from repeating identity proofing. The reproofing branch must tie back to a previously established identity; accounts never identity-proofed lack this reproofing path. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
 
-Trong sản phẩm cụ thể, quyền quản trị doanh nghiệp hoặc quy trình pháp lý có thể tạo nguồn thẩm quyền khác. Nguồn đó cần được mô tả và kiểm soát riêng, thay vì ngụy trang thành một assertion passkey hoặc một lần khôi phục thông thường.
+In specific products, enterprise admin authority or legal processes may create another authority source. That source must be explicitly described and controlled, rather than disguised as a passkey assertion or routine recovery.
 
-### 8.3. Review thủ công có giới hạn
+### 8.3. Manual Review Has Limits
 
-Nhân viên hỗ trợ có thể kiểm tra hồ sơ, phát hiện mâu thuẫn và thực hiện hành động trong thẩm quyền. Họ không thể tạo ra quan hệ sở hữu chắc chắn chỉ từ một câu chuyện thuyết phục.
+Support staff can examine records, spot contradictions, and act within authority. They cannot fabricate certain ownership out of a persuasive story alone.
 
-Hai reviewer cùng xem một dữ kiện yếu có thể giảm nguy cơ một người tự ý bỏ qua quy trình. Cách tổ chức đó không làm dữ kiện trở thành một bằng chứng mạnh hơn về chủ tài khoản.
+Two reviewers looking at the same weak fact can reduce the risk of one person bypassing procedure. That organization does not turn weak data into stronger evidence of account ownership.
 
-Chính sách cần có kết quả “chưa đủ bằng chứng” hoặc “không thể khôi phục theo phương thức được hỗ trợ”. Áp lực thời gian, giá trị khách hàng và việc người yêu cầu tỏ ra khẩn cấp không tự tạo quyền đăng ký passkey mới.
+Policy must include outcomes such as “insufficient evidence” or “cannot recover via supported methods.” Time pressure, customer value, and urgency displayed by the requester do not create authority to register a new passkey.
 
-## 9. Giới hạn của mức bảo đảm và quyền sau khôi phục
+## 9. Limits of Assurance Levels and Post-Recovery Privileges
 
-### 9.1. Khôi phục thành công cần được hiểu theo chính sách đã chọn
+### 9.1. Successful Recovery Must Be Interpreted Under Selected Policy
 
-Một tài khoản có thể cho phép đọc nội dung thông thường sau một nhánh recovery, nhưng yêu cầu điều kiện bổ sung trước khi đổi chủ sở hữu tổ chức, thay thông tin chi trả hoặc quản lý credential đặc quyền.
+An account may allow reading ordinary content after a recovery branch, while requiring additional conditions before changing organization ownership, modifying payout details, or managing privileged credentials.
 
-Các quyền cần được xác định khi thiết kế. Không để frontend tự suy luận rằng trạng thái `recovered` đồng nghĩa mọi hành động nhạy cảm đều được phép.
+Permissions must be defined during design. Never let the frontend infer that a `recovered` state implies all sensitive actions are permitted.
 
-Nếu một đường thay thế yếu cho phép thêm passkey của người yêu cầu, passkey mới có thể hoạt động đúng giao thức trong những lần đăng nhập sau. Tuy nhiên, gốc cấp quyền sai ở lần enrollment vẫn tồn tại.
+If a weak replacement path allowed adding the requester's passkey, that new passkey can work cleanly per protocol in later logins. However, the flawed enrollment authorization origin still persists.
 
-Yêu cầu người đó xác thực thêm bằng chính passkey vừa được cấp không tự xác minh lại quyền sở hữu tài khoản ban đầu.
+Asking that person to authenticate again with that exact newly issued passkey does not re-verify original account ownership.
 
-### 9.2. Nhãn “passkey” không tự xác lập AAL
+### 9.2. The Label “Passkey” Does Not Establish AAL
 
-NIST yêu cầu AAL3 sử dụng private key không thể xuất và không cho phép syncable authenticators ở mức này. Việc đáp ứng một đặc tính riêng lẻ chưa đủ để khẳng định toàn bộ luồng đạt AAL3. [NIST SP 800-63B-4, Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal3)
+NIST requires AAL3 to use non-exportable private keys and disallows syncable authenticators at that level. Satisfying a single isolated property is not enough to claim the entire flow achieves AAL3. [NIST SP 800-63B-4, Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal3)
 
-Với bài toán khôi phục, cần đánh giá riêng:
+For recovery, evaluate separately:
 
-1. Bằng chứng nào cho phép bắt đầu và hoàn tất recovery.
-2. Authenticator mới có đặc tính nào được xác minh.
-3. Ceremony xác thực mới đáp ứng các điều kiện nào.
-4. Session được cấp có quyền và điều kiện sử dụng gì.
-5. Hành động nhạy cảm còn yêu cầu gì.
+1. Which evidence permits initiating and completing recovery.
+2. Which properties of the new authenticator are verified.
+3. Which conditions the new authentication ceremony satisfies.
+4. What privileges and usage conditions the issued session holds.
+5. What sensitive actions additionally require.
 
-Nếu sản phẩm tự đặt các mức rủi ro nội bộ như “thông thường” và “đặc quyền”, cần dùng đúng tên của chúng. Không tự đổi nhãn thành AAL2 hoặc AAL3 khi chưa đánh giá đầy đủ yêu cầu của khung đó.
+If a product defines internal risk tiers like “standard” and “privileged,” use their exact names. Never relabel them AAL2 or AAL3 without fully evaluating the requirements of that framework.
 
-## 10. Thu hồi credential có phạm vi hẹp hơn “xóa quyền trên thiết bị”
+## 10. Revoking a Credential Has Narrower Scope Than “Wiping Device Access”
 
-### 10.1. Credential đồng bộ có thể được dùng từ nhiều nơi
+### 10.1. A Synced Credential Can Be Used from Many Places
 
-Xét C1 được sử dụng trên điện thoại và laptop thông qua cùng bản credential được đồng bộ:
+Consider C1 used on both a phone and a laptop via the same synced credential copy:
 
 ~~~text
 RP:
-    C1 -> public key PK1 -> tài khoản A
+    C1 -> public key PK1 -> account A
 
-Các môi trường sử dụng:
-    điện thoại có khả năng dùng C1
-    laptop có khả năng dùng C1
+Usage environments:
+    phone capable of using C1
+    laptop capable of using C1
 
-Thu hồi C1 tại RP:
-    RP từ chối C1, bất kể assertion đến từ môi trường nào
+Revoking C1 at RP:
+    RP rejects C1, regardless of which environment sent the assertion
 ~~~
 
-Từ binding C1 đơn thuần, RP không có sẵn một credential ID khác dành riêng cho mỗi bản sao vật lý. Nếu sản phẩm không có cơ chế tin cậy bổ sung để phân biệt thiết bị, nó không thể hứa “chỉ thu hồi bản trên điện thoại mất” bằng cách cập nhật một hàng credential chung.
+From the bare C1 binding, the RP does not have a distinct credential ID for each physical copy. Without an additional trustworthy mechanism to distinguish devices, a product cannot promise “revoke only the copy on the lost phone” by updating one shared credential row.
 
-Metadata của session hay cơ chế quản lý thiết bị có thể cung cấp thêm phạm vi tác động, nhưng cần đánh giá khả năng thực tế của từng cơ chế. Không suy ra tính năng thu hồi từng bản sao từ việc credential có thể đồng bộ.
+Session metadata or device management mechanisms may add action scope, yet each mechanism's real capabilities must be evaluated. Never infer per-copy revocation from the fact that a credential is syncable.
 
-### 10.2. Các mặt phẳng thu hồi cần xử lý riêng
+### 10.2. Revocation Planes Must Be Handled Separately
 
-| Thao tác | Phạm vi trực tiếp | Phần cần xem xét thêm |
+| Operation | Direct scope | What else must be examined |
 | --- | --- | --- |
-| Thu hồi binding tại RP | RP ngừng chấp nhận credential | Session và token đã được cấp |
-| Xóa mục passkey trong một kho | Thay đổi dữ liệu theo cơ chế kho | Trạng thái binding tại RP và các bản sao khác |
-| Đăng xuất tài khoản nhà cung cấp trên thiết bị | Thay đổi quyền tại nhà cung cấp | Session ứng dụng và hiệu lực credential tại RP |
-| Thu hồi một session | Ngăn tiếp tục dùng session đó theo cơ chế server | Đường đăng nhập lại bằng credential còn active |
-| Thay passkey tại RP A | Thay phương tiện xác thực tại A | Credential tại RP B, RP C và nguồn đồng bộ |
+| Revoke binding at RP | RP stops accepting credential | Already-issued sessions and tokens |
+| Delete passkey entry in a vault | Changes data per vault mechanism | Binding status at RP and other copies |
+| Sign out provider account on device | Changes privileges at provider | Application sessions and credential validity at RP |
+| Revoke a session | Prevents continued use of that session per server mechanism | Re-login paths via still-active credentials |
+| Replace passkey at RP A | Changes authentication means at A | Credentials at RP B, RP C, and sync source |
 
-Sản phẩm cần mô tả tác động đã thực thi được, kể cả độ trễ. Một access token còn được chấp nhận ở dịch vụ khác có thể tiếp tục có hiệu lực nếu kiến trúc chỉ kiểm tra chữ ký và thời hạn mà không kiểm tra trạng thái thu hồi.
+The product must accurately describe enforced effects, including propagation delays. An access token still accepted at another service can remain valid if the architecture only checks signatures and expiration without checking revocation state.
 
-### 10.3. Khôi phục không thu hồi được dữ liệu đã lộ
+### 10.3. Recovery Does Not Reclaim Exposed Data
 
-Nếu đối tượng đã tải nội dung, xuất bí mật hoặc tạo quyền truy cập khác trước khi sự cố được chặn, thay passkey không lấy lại được các bản dữ liệu họ đã có.
+If an actor downloaded content, exported secrets, or created other access grants before the incident was blocked, replacing passkeys does not take back the data copies they already hold.
 
-Phạm vi xử lý có thể bao gồm refresh token, API key, ứng dụng được ủy quyền, kênh khôi phục và credential mới xuất hiện trong thời gian bị chiếm quyền. Mỗi loại cần được kiểm tra theo bằng chứng sự cố và chính sách.
+Handling scope may cover refresh tokens, API keys, authorized apps, recovery channels, and new credentials that appeared during the compromise window. Each type must be inspected according to incident evidence and policy.
 
-Khi đã có căn cứ credential bị lộ, không trì hoãn biện pháp ngừng chấp nhận chỉ để đợi người dùng hoàn tất enrollment thay thế. Quyền báo mất và quyền thu hồi vẫn phải được kiểm tra để tránh người ngoài khóa tài khoản nạn nhân.
+Once there is evidence of credential exposure, do not delay disabling acceptance just to wait for the user to finish replacement enrollment. Loss-reporting and revocation authority must still be verified to stop outsiders from locking victims' accounts.
 
-## 11. Khôi phục tài khoản không bảo đảm khôi phục dữ liệu mã hóa
+## 11. Account Recovery Does Not Guarantee Recovering Encrypted Data
 
-Một ứng dụng có thể dùng khóa dữ liệu được bọc bằng bí mật riêng hoặc cơ chế gắn với authenticator. Trong mô hình đó, có hai câu hỏi:
+An application may use data keys wrapped by a separate secret or an authenticator-bound mechanism. In that model, there are two questions:
 
 ~~~text
-Ai được server cho phép truy cập tài khoản?
-Ai có thể giải mã dữ liệu đã lưu?
+Who does the server allow to access the account?
+Who can decrypt stored data?
 ~~~
 
-Server có thể giải quyết câu đầu qua quy trình recovery mà vẫn không có vật liệu mật mã để giải quyết câu sau.
+The server can solve the first question via a recovery workflow while still lacking cryptographic material to solve the second.
 
-Thiết kế cần xác định trước:
+Design must determine upfront:
 
-- Khóa dữ liệu được tạo, giữ và backup ở đâu.
-- Có cơ chế recovery key, chia sẻ quyền giải mã hoặc escrow được chấp thuận hay không.
-- Thêm authenticator mới có thể mở dữ liệu cũ bằng cơ chế nào.
-- Reset kho mã hóa có làm mất nội dung cũ hay không.
-- Người dùng cần được cảnh báo về mất dữ liệu tại thời điểm nào.
+- Where data keys are generated, held, and backed up.
+- Whether recovery keys, decryption-sharing, or approved escrow exist.
+- Through what mechanism adding a new authenticator can unlock old data.
+- Whether resetting the encryption vault destroys old content.
+- At what point users must be warned about data loss.
 
-Đây là một phần của thiết kế mã hóa ứng dụng, không phải tính năng tự động của luồng recovery WebAuthn.
+This is part of application encryption design, not an automatic feature of WebAuthn recovery flows.
 
-Nếu mọi bản khóa giải mã và mọi đường phục hồi hợp lệ đều mất, sản phẩm cần phản ánh khả năng mất dữ liệu vĩnh viễn. Không hứa “hỗ trợ sẽ mở lại toàn bộ” khi mô hình bảo mật không cho phép điều đó.
+If all decryption key copies and valid recovery paths are lost, the product must reflect potential permanent data loss. Never promise “support will unlock everything” when the security model does not permit it.
 
-## 12. Thiết kế quyết định khi có giới hạn khôi phục
+## 12. Designing Decisions Under Recovery Limits
 
-### 12.1. Phân loại theo điều còn khả dụng
+### 12.1. Classifying by What Remains Available
 
-| Tình huống | Hướng xử lý phù hợp | Giới hạn phải giữ |
+| Situation | Appropriate handling | Limit to uphold |
 | --- | --- | --- |
-| Còn credential đáp ứng yêu cầu | Xác thực lại, quản lý phương tiện theo quyền | Kiểm tra credential và session còn được chấp nhận |
-| Chỉ mất khả năng đồng bộ, credential cục bộ còn dùng được | Dùng đường cục bộ được hỗ trợ | Không mặc định cần reset tài khoản |
-| Cần phục hồi kho nhà cung cấp | Hướng dẫn đến quy trình chính thức tương ứng | RP không tự bỏ điều kiện của kho |
-| Có bằng chứng recovery được hỗ trợ | Xử lý theo nhánh và phạm vi đã định | Không tự bỏ các thành phần bằng chứng khác |
-| Phụ thuộc xác minh đang lỗi | Chờ, thử lại có kiểm soát hoặc dùng nhánh khác đã hỗ trợ | Không chấp nhận mặc định khi không xác minh được |
-| Không còn bằng chứng đủ điều kiện | Giữ trạng thái chưa đủ hoặc kết thúc theo chính sách | Không tự thêm credential chỉ vì không còn cách tiện hơn |
-| Có căn cứ kho hoặc thiết bị bị chiếm | Kết hợp recovery với xử lý sự cố | Không coi thay một passkey là kết thúc mọi rủi ro |
+| Compliant credential remains | Re-authenticate, manage methods under authority | Check credential and session remain accepted |
+| Only sync lost, local credential still usable | Use supported local path | Do not assume account reset is needed |
+| Provider vault recovery needed | Direct to corresponding official process | RP cannot bypass vault conditions itself |
+| Supported recovery evidence exists | Handle per defined branch and scope | Do not drop other required evidence components |
+| Verification dependency failing | Wait, controlled retry, or use another supported branch | Do not accept by default when verification fails |
+| No eligible evidence remains | Keep insufficient state or close per policy | Do not add credentials merely because no easier option exists |
+| Grounds that vault or device is compromised | Combine recovery with incident response | Do not treat replacing one passkey as ending all risk |
 
-### 12.2. Mô hình trạng thái minh họa
+### 12.2. Illustrative State Model
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> COLLECTING_EVIDENCE
-    COLLECTING_EVIDENCE --> WAITING_FOR_DEPENDENCY: Dịch vụ cần thiết chưa khả dụng
-    WAITING_FOR_DEPENDENCY --> COLLECTING_EVIDENCE: Có thể xác minh trở lại
-    COLLECTING_EVIDENCE --> RECOVERY_AUTHORIZED: Đủ bằng chứng theo chính sách
-    COLLECTING_EVIDENCE --> CANNOT_RECOVER_UNDER_POLICY: Không đáp ứng nhánh được hỗ trợ
+    COLLECTING_EVIDENCE --> WAITING_FOR_DEPENDENCY: Required service unavailable
+    WAITING_FOR_DEPENDENCY --> COLLECTING_EVIDENCE: Verification available again
+    COLLECTING_EVIDENCE --> RECOVERY_AUTHORIZED: Sufficient evidence per policy
+    COLLECTING_EVIDENCE --> CANNOT_RECOVER_UNDER_POLICY: No supported branch satisfied
     RECOVERY_AUTHORIZED --> REPLACEMENT_PENDING
-    REPLACEMENT_PENDING --> COMPLETED: Kiểm tra và commit hợp lệ
+    REPLACEMENT_PENDING --> COMPLETED: Valid checks and commit
     RECOVERY_AUTHORIZED --> EXPIRED
     REPLACEMENT_PENDING --> EXPIRED
     COMPLETED --> [*]
@@ -384,201 +384,201 @@ stateDiagram-v2
     CANNOT_RECOVER_UNDER_POLICY --> [*]
 ~~~
 
-`REQUESTED` chỉ có nghĩa yêu cầu đã được tiếp nhận. Nó không cấp quyền xem danh sách passkey, khóa tài khoản hoặc thay kênh liên lạc.
+`REQUESTED` only means the request was received. It grants no authority to view passkey lists, lock the account, or change contact channels.
 
-`WAITING_FOR_DEPENDENCY` khác với kết luận người yêu cầu không đủ điều kiện. Nếu chuyển sang nhánh khác, nhánh đó cần có chính sách được phê duyệt từ trước.
+`WAITING_FOR_DEPENDENCY` differs from concluding the requester is ineligible. Switching to another branch requires that branch to have a pre-approved policy.
 
-`CANNOT_RECOVER_UNDER_POLICY` là kết quả của một hồ sơ theo chính sách và bằng chứng hiện có. Kết quả này không chứng minh người yêu cầu chắc chắn là kẻ tấn công; người dùng hợp lệ cũng có thể không còn bằng chứng được chấp nhận.
+`CANNOT_RECOVER_UNDER_POLICY` is a case outcome under current policy and available evidence. This outcome does not prove the requester is definitely an attacker; legitimate users can also lack remaining accepted evidence.
 
-Các trạng thái nội bộ có thể chi tiết hơn phản hồi công khai. Trước khi xác minh quyền, phản hồi cần tránh làm lộ sự tồn tại của tài khoản, loại passkey hoặc phương tiện khôi phục đã thiết lập.
+Internal states can be more detailed than public responses. Before verifying authority, responses should avoid disclosing account existence, passkey types, or established recovery methods.
 
-### 12.3. Mã giả quyết định
+### 12.3. Decision Pseudocode
 
 ~~~text
 evaluateRecovery(case, now):
-    nếu case không còn hiệu lực:
-        trả EXPIRED
+    if case is no longer valid:
+        return EXPIRED
 
-    nếu có credential còn dùng được và đáp ứng chính sách hành động:
-        yêu cầu xác thực theo ceremony hợp lệ
-        tiếp tục nhánh quản lý authenticator đã được cấp quyền
+    if a usable credential exists and satisfies action policy:
+        require authentication via valid ceremony
+        continue authorized authenticator-management branch
 
-    nếu verifier bắt buộc đang không khả dụng:
-        trả WAITING_FOR_DEPENDENCY
+    if mandatory verifier is unavailable:
+        return WAITING_FOR_DEPENDENCY
 
-    kiểm tra evidence gắn với đúng account, case, purpose và thời hạn
-    đánh giá các điều kiện của nhánh recovery được hỗ trợ
+    verify evidence bound to exact account, case, purpose, and expiration
+    evaluate conditions of supported recovery branch
 
-    nếu evidence chưa đủ:
-        trả NEED_MORE_ACCEPTED_EVIDENCE
+    if evidence is insufficient:
+        return NEED_MORE_ACCEPTED_EVIDENCE
 
-    nếu không còn nhánh đáp ứng được trong chính sách:
-        trả CANNOT_RECOVER_UNDER_POLICY
+    if no branch can be satisfied under policy:
+        return CANNOT_RECOVER_UNDER_POLICY
 
-    tạo quyền recovery giới hạn cho đúng hành động
-    trả RECOVERY_AUTHORIZED
+    create limited recovery authority for the exact action
+    return RECOVERY_AUTHORIZED
 ~~~
 
-Mã giả thể hiện thứ tự quyết định nghiệp vụ. Nó chưa bao gồm verifier WebAuthn, transaction, xử lý cạnh tranh hoặc cơ chế lưu bí mật của một triển khai hoàn chỉnh.
+The pseudocode illustrates business decision ordering. It does not yet include the WebAuthn verifier, transactions, concurrency handling, or secret storage of a complete implementation.
 
-Không dùng điểm rủi ro thấp như một phép thay thế tự động cho bằng chứng bắt buộc. IP quen thuộc hoặc thiết bị trông giống thiết bị cũ có thể hỗ trợ đánh giá, nhưng còn cần xét khả năng giả mạo, dùng chung hoặc bị chiếm quyền.
+Do not use a low risk score as an automatic substitute for mandatory evidence. A familiar IP or device looking like an old device can inform assessment, yet spoofing, sharing, or compromise must still be considered.
 
-## 13. Biện pháp giảm rủi ro và giới hạn của từng biện pháp
+## 13. Risk-Reduction Measures and Each Measure's Limits
 
-### 13.1. Token một lần bảo vệ việc sử dụng quyền đã cấp
+### 13.1. Single-Use Tokens Protect Using Already-Granted Authority
 
-Trong một thiết kế recovery, token ngắn hạn có thể trao quyền tiếp tục hồ sơ hoặc đăng ký credential thay thế. Token cần được gắn với account, case, mục đích và thời hạn; việc tiêu thụ cần chống dùng lại và xử lý cạnh tranh.
+In a recovery design, a short-lived token can convey authority to continue a case or register a replacement credential. The token must bind to account, case, purpose, and expiration; consumption must prevent replay and handle concurrency.
 
-OWASP khuyến nghị token recovery có tính ngẫu nhiên an toàn, được lưu an toàn, có thời hạn và dùng một lần. Đây là hướng dẫn cho reset mật khẩu; áp dụng sang recovery passkey cần giữ đúng mô hình cấp quyền riêng của luồng mới. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends recovery tokens have secure randomness, secure storage, expiration, and single use. That guidance targets password resets; applying it to passkey recovery must preserve the new flow's explicit authorization model. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Giới hạn cần nhớ: token tốt bảo vệ quyết định đã cấp, nhưng không sửa được một quyết định cấp quyền sai ngay từ đầu.
+Limit to remember: a good token protects an issued decision, yet cannot fix a flawed authorization decision made upfront.
 
-Ví dụ, nếu hệ thống gửi token cho một email mới do người ngoài tự khai, làm token dài hơn hoặc hết hạn nhanh hơn vẫn chưa chứng minh được quan hệ với tài khoản đích.
+For example, if the system sends a token to a new email self-entered by an outsider, making the token longer or expiring faster still does not prove a relationship to the target account.
 
-### 13.2. Thời gian chờ tạo cơ hội phát hiện
+### 13.2. Waiting Periods Create Detection Opportunities
 
-Một khoảng chờ có thể giúp chủ tài khoản nhận cảnh báo hoặc đội vận hành xem xét tín hiệu. Nó không tự tạo thêm bằng chứng về người yêu cầu.
+A waiting window can help the account owner receive alerts or operations teams review signals. It does not generate additional evidence about the requester on its own.
 
-Chính sách cần quy định:
+Policy must specify:
 
-- Khi nào bắt đầu tính thời gian chờ.
-- Thay đổi evidence hoặc candidate có yêu cầu đánh giá lại hay không.
-- Ai có quyền phản đối, tạm dừng và mở lại hồ sơ.
-- Hết thời gian chờ còn cần điều kiện gì để hoàn tất.
+- When the waiting period starts counting.
+- Whether changing evidence or candidate requires re-evaluation.
+- Who has authority to dispute, pause, and reopen the case.
+- What remaining conditions are needed to complete after the waiting period ends.
 
-Không chuyển từ “chưa đủ bằng chứng” sang “đã xác minh” chỉ vì một bộ đếm đã kết thúc.
+Never transition from “insufficient evidence” to “verified” merely because a timer expired.
 
-### 13.3. Thông báo phụ thuộc kênh còn tin cậy
+### 13.3. Notifications Depend on Still-Trusted Channels
 
-Gửi cảnh báo có thể giúp phát hiện recovery trái phép. Nếu email nằm trên thiết bị bị mất hoặc chính email đã bị chiếm, người hợp lệ có thể không thấy cảnh báo và đối tượng tấn công có thể đọc được.
+Sending alerts can help detect unauthorized recovery. If email resides on the lost device or the email itself was hijacked, the legitimate owner might miss the alert while the attacker reads it.
 
-Vì vậy, việc gửi thông báo thành công không đồng nghĩa người dùng đã chấp thuận. Cơ chế phản đối cũng cần được bảo vệ để tránh người ngoài hủy hoặc khóa hồ sơ hợp lệ.
+Therefore, successful notification delivery does not equate to user approval. Dispute mechanisms must also be protected so outsiders cannot cancel or lock legitimate cases.
 
-### 13.4. Hạn mức giảm lạm dụng, không xác minh chủ tài khoản
+### 13.4. Rate Limits Reduce Abuse, Not Verify Account Owners
 
-Hạn mức theo tài khoản, nguồn yêu cầu, hồ sơ và chi phí xác minh giúp chống dò mã, spam và gây quá tải. Thiết kế cần tránh cho phép một nguồn ngoài làm cạn hạn mức theo cách khóa chủ tài khoản trong thời gian dài.
+Rate limits by account, request source, case, and verification cost curb brute-forcing, spam, and overload. Design must avoid letting an external source exhaust limits in a way that locks out the account owner for extended periods.
 
-Một request vượt CAPTCHA hoặc chưa chạm rate limit vẫn chỉ là một request. Kết quả chống bot không thay thế bằng chứng quyền recovery.
+A request passing a CAPTCHA or staying below rate limits is still just a request. Anti-bot outcomes do not replace recovery authority evidence.
 
-### 13.5. Kiểm tra credential mới chỉ chứng minh khả năng sử dụng
+### 13.5. Verifying the New Credential Only Proves Usability
 
-Một thiết kế có thể yêu cầu assertion bằng credential vừa đăng ký trước khi kích hoạt. Bước này giúp phát hiện lỗi sử dụng, nhưng người không có quyền cũng có thể dùng thành công passkey do họ tạo.
+A design may require an assertion with the newly registered credential before activation. This step catches usability errors, yet unauthorized actors can also successfully use a passkey they created.
 
-Trước commit, cần kiểm tra lại ít nhất:
+Before commit, re-verify at least:
 
-- Quyền recovery còn hiệu lực và đúng phạm vi.
-- Candidate là credential đã được đăng ký, kiểm tra và chấp thuận cho hồ sơ này.
-- Account và credential version chưa thay đổi ngoài điều được quyết định.
-- Không có sự cố hoặc hold có thẩm quyền buộc đánh giá lại.
-- Việc tiêu thụ quyền, kích hoạt credential và ghi kết quả có tính nhất quán.
+- Recovery authority remains valid and properly scoped.
+- Candidate is the credential registered, verified, and approved for this case.
+- Account and credential versions have not changed outside decided terms.
+- No incident or authoritative hold requires re-evaluation.
+- Authority consumption, credential activation, and outcome persistence are consistent.
 
-Một session recovery chỉ cần quyền phục vụ luồng đó. Không cấp sẵn toàn bộ session ứng dụng để người yêu cầu đi vào trang cài đặt rồi bỏ qua các điều kiện còn lại.
+A recovery session only needs privileges serving that flow. Never pre-issue a full application session letting the requester enter settings pages and bypass remaining conditions.
 
-## 14. Giao diện và hỗ trợ cần phản ánh đúng khả năng
+## 14. UI and Support Must Reflect Actual Capabilities
 
-### 14.1. Những lời hứa cần diễn đạt chính xác hơn
+### 14.1. Promises That Need More Accurate Wording
 
-| Cách diễn đạt dễ gây hiểu lầm | Diễn đạt phù hợp hơn |
+| Misleading phrasing | More accurate phrasing |
 | --- | --- |
-| “Passkey luôn lấy lại được khi mất điện thoại” | “Khả năng lấy lại quyền phụ thuộc passkey còn dùng được hoặc phương thức khôi phục bạn đã thiết lập” |
-| “Đã backup nên tài khoản chắc chắn an toàn” | “Credential được báo đã backup; hãy kiểm tra bạn còn đáp ứng điều kiện sử dụng hoặc phục hồi kho” |
-| “Quét QR để tạo lại passkey đã mất” | “Dùng passkey còn hoạt động trên thiết bị khác nếu phương thức này được hỗ trợ” |
-| “Xóa passkey là đăng xuất mọi thiết bị” | “Credential này sẽ bị ngừng chấp nhận; session và token được xử lý theo phạm vi hiển thị” |
-| “Đặt passkey mới sẽ lấy lại toàn bộ dữ liệu” | “Quyền đăng nhập và khả năng giải mã dữ liệu có thể cần các bước riêng” |
-| “Gửi giấy tờ là hỗ trợ sẽ mở tài khoản” | “Hỗ trợ sẽ kiểm tra những phương thức và bằng chứng được chính sách chấp nhận” |
+| “Passkeys can always be recovered when you lose your phone” | “Regaining access depends on usable passkeys or recovery methods you have set up” |
+| “Backed up, so your account is definitely safe” | “Credential is reported backed up; verify you still meet conditions to use or recover your vault” |
+| “Scan QR to recreate a lost passkey” | “Use an active passkey on another device if this method is supported” |
+| “Deleting a passkey signs out all devices” | “This credential will stop being accepted; sessions and tokens are handled per displayed scope” |
+| “Setting a new passkey restores all data” | “Sign-in access and data decryption capability may require separate steps” |
+| “Send ID documents and support will unlock the account” | “Support will review methods and evidence accepted under policy” |
 
-### 14.2. Hướng dẫn tại thời điểm còn truy cập được
+### 14.2. Guidance While Access Still Exists
 
-Giảm nguy cơ mất quyền có thể bắt đầu trước sự cố:
+Reducing access-loss risk can start before an incident:
 
-1. Giúp người dùng hiểu passkey đang được quản lý ở đâu.
-2. Giải thích đường dự phòng nào đã được thiết lập và phạm vi của nó.
-3. Khuyến khích kiểm tra khả năng sử dụng phương tiện dự phòng trong điều kiện an toàn.
-4. Nhắc kiểm tra phụ thuộc chung giữa email, kho passkey và recovery code.
-5. Thông báo rõ các trường hợp sản phẩm không hỗ trợ khôi phục.
+1. Help users understand where their passkeys are managed.
+2. Explain which backup paths are set up and their scope.
+3. Encourage testing backup usability under safe conditions.
+4. Remind users to check shared dependencies across email, passkey vaults, and recovery codes.
+5. Clearly disclose cases where the product does not support recovery.
 
-Việc kiểm tra dự phòng không nên yêu cầu xóa phương tiện chính. Không thu thập private key, PIN thiết bị hoặc recovery code thô vào ticket chỉ để chứng minh người dùng “đã chuẩn bị”.
+Testing backups should never require deleting the primary method. Never collect private keys, device PINs, or raw recovery codes into support tickets merely to prove the user “prepared.”
 
-### 14.3. Hỗ trợ có thể tiếp tục làm gì khi chưa phục hồi được
+### 14.3. What Support Can Still Do When Recovery Is Not Possible
 
-Một hồ sơ chưa đủ bằng chứng vẫn có thể được hỗ trợ bằng cách:
+A case lacking sufficient evidence can still be supported by:
 
-- Giải thích phương thức nào sản phẩm thực sự chấp nhận.
-- Phân biệt lỗi tương thích, lỗi nhà cung cấp và mất phương tiện xác thực.
-- Chỉ dẫn đến quy trình chính thức của nhà cung cấp mà không thu bí mật của kho.
-- Tiếp nhận báo cáo sự cố và áp dụng biện pháp trong phạm vi đã có thẩm quyền.
-- Giải thích kết quả và đường khiếu nại hoặc bổ sung bằng chứng nếu chính sách cho phép.
+- Explaining which methods the product actually accepts.
+- Distinguishing compatibility bugs, provider failures, and lost authentication methods.
+- Directing to official provider procedures without collecting vault secrets.
+- Taking incident reports and applying measures within authorized scope.
+- Explaining the outcome and appeal or evidence-addition paths if policy allows.
 
-Không có cam kết mọi hồ sơ sẽ thành công. Có thể cam kết quy trình rõ ràng, bảo vệ dữ liệu và áp dụng điều kiện nhất quán.
+There is no guarantee every case will succeed. One can guarantee clear workflows, data protection, and consistent application of criteria.
 
-## 15. Ví dụ áp dụng
+## 15. Applied Examples
 
-### 15.1. Điện thoại mất, credential còn trên laptop
+### 15.1. Phone Lost, Credential Remains on Laptop
 
-Minh có C1 được đồng bộ và vẫn dùng được trên laptop tin cậy. Khi điện thoại mất, Minh đăng nhập bằng C1 trên laptop.
+Minh has C1 synced and still usable on a trusted laptop. When the phone is lost, Minh signs in using C1 on the laptop.
 
-Khả năng đăng nhập còn lại giúp Minh có một đường xác thực. Nó chưa chứng minh điện thoại đã mất khả năng dùng credential, cũng chưa thu hồi session trên điện thoại.
+The remaining sign-in capability gives Minh an authentication path. It neither proves the phone lost the ability to use the credential nor revokes sessions on the phone.
 
-Nếu quyết định sự cố yêu cầu thu hồi C1, RP cần giải thích tác động lên mọi lượt xác thực bằng C1. Minh có thể cần thiết lập một credential khác theo quyền hợp lệ trước hoặc trong kế hoạch thay thế, tùy mức độ khẩn cấp và chính sách.
+If the incident decision requires revoking C1, the RP must explain the impact across all authentications using C1. Minh may need to set up another credential under valid authority before or during replacement, depending on urgency and policy.
 
-Khi có căn cứ bị lộ, biện pháp ngừng chấp nhận cần được triển khai kịp thời; sự thuận tiện của việc đăng ký lại không phải lý do tự giữ credential bị lộ hoạt động.
+When exposure is substantiated, disabling acceptance must roll out promptly; re-registration convenience is no reason to leave an exposed credential active.
 
-### 15.2. Mất mọi đường truy cập vào cùng một kho
+### 15.2. Loss of All Paths to the Same Vault
 
-Lan có hai thiết bị và hai credential tại RP, nhưng tất cả đều phụ thuộc kho P. Cả hai thiết bị không còn dùng được; Lan cũng mất bí mật cần để phục hồi P.
+Lan has two devices and two credentials at the RP, yet all depend on vault P. Both devices become unusable; Lan also lost the secret needed to recover P.
 
-RP chỉ còn các public key. Lan không có phương thức recovery khác được chấp nhận và tài khoản chưa được gắn với danh tính có thể reproof.
+The RP holds only public keys. Lan has no other accepted recovery method and the account was not bound to a reproofable identity.
 
-Trong mô hình này, RP không có bằng chứng đủ để phân biệt Lan với người khác biết thông tin công khai của tài khoản. Kết quả có thể là không khôi phục được theo chính sách, dù Lan là chủ tài khoản thật.
+In this model, the RP lacks sufficient evidence to distinguish Lan from someone else knowing public account facts. The outcome may be unrecoverable under policy, even though Lan is the genuine owner.
 
-Thêm bước review hoặc kéo dài thời gian chờ không tự tạo đường mật mã hay bằng chứng còn thiếu.
+Adding review steps or extending waiting periods does not conjure missing cryptographic paths or evidence.
 
-### 15.3. Kho passkey bị chiếm quyền
+### 15.3. Passkey Vault Compromised
 
-Hà phát hiện đối tượng đã có quyền dùng kho chứa C1. Hà vẫn giữ một khóa dự phòng độc lập C2 đã đăng ký ở RP.
+Ha discovers an actor gained access to use the vault containing C1. Ha still keeps an independent registered backup key C2 at the RP.
 
-Luồng xử lý cần xem xét:
+Handling flow to consider:
 
-1. Dùng C2 và các điều kiện cần thiết để xác minh quyền quản lý.
-2. Ngừng credential bị ảnh hưởng theo quyết định sự cố.
-3. Kiểm tra session, token, kênh recovery và credential mới được thêm trong thời gian nghi bị chiếm.
-4. Khôi phục quyền kiểm soát kho hoặc chọn nơi lưu mới được chính sách chấp nhận.
-5. Đăng ký credential thay thế qua quyền hợp lệ và kiểm tra khả năng sử dụng.
+1. Use C2 and required conditions to verify management authority.
+2. Disable affected credentials per incident decision.
+3. Inspect sessions, tokens, recovery channels, and newly added credentials during the suspected compromise window.
+4. Restore control of the vault or choose a new storage location accepted by policy.
+5. Register a replacement credential through valid authority and verify usability.
 
-Nếu chỉ làm bước 5 và credential mới lại đi vào kho đang bị chiếm, đối tượng có thể tiếp tục có phương tiện truy cập. Phục hồi credential ở RP và phục hồi ranh giới tin cậy của kho phải được phối hợp.
+If only step 5 is performed and the new credential lands back in the still-compromised vault, the actor may retain an access method. Recovering the credential at the RP and restoring the vault's trust boundary must be coordinated.
 
-## 16. Các tình huống cần kiểm chứng khi triển khai
+## 16. Scenarios to Verify During Implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Chỉ còn public key, private key duy nhất đã mất | Không có chức năng tái tạo private key từ dữ liệu RP |
-| BE bằng 1, BS bằng 0 | Không hiển thị đã backup hoặc bảo đảm phục hồi |
-| BE bằng 0, BS bằng 1 | Phản hồi không hợp lệ được xử lý theo verifier giao thức |
-| BS từng bằng 1 nhưng người dùng mất điều kiện mở kho | Không coi tín hiệu backup là bằng chứng đã phục hồi được |
-| Hai credential cùng phụ thuộc một kho bị khóa | Nhận diện phụ thuộc chung thay vì đếm là hai đường khả dụng |
-| Kho và email tạo vòng lặp recovery | Hướng dẫn phản ánh việc chưa có điểm bắt đầu |
-| Dịch vụ đồng bộ lỗi nhưng credential cục bộ còn dùng được | Vẫn xét đường xác thực cục bộ hợp lệ |
-| Không còn credential dùng được mà người dùng quét QR mới | Không tự cấp quyền tài khoản |
-| Email mới do người yêu cầu tự khai đã được xác nhận | Chưa đủ để thay binding của tài khoản cũ |
-| Có giấy tờ nhưng tài khoản chưa gắn danh tính tương ứng | Không tự kết luận quyền sở hữu tài khoản |
-| Assertion hợp lệ bằng credential đã thu hồi | Bị từ chối vì trạng thái binding |
-| Một credential được dùng trên nhiều thiết bị | Thu hồi phản ánh phạm vi credential, không hứa thu hồi riêng từng bản sao |
-| Thu hồi credential nhưng access token cũ còn hiệu lực | Áp dụng cơ chế session/token đã thiết kế và công bố đúng giới hạn |
-| Thêm credential mới vào kho vẫn bị chiếm | Không đánh dấu đã xử lý xong nguồn sự cố |
-| Hết thời gian chờ nhưng evidence vẫn thiếu | Không tự cấp quyền recovery |
-| Nhà cung cấp xác minh bắt buộc đang lỗi | Chờ hoặc dùng nhánh hợp lệ khác, không mặc định chấp nhận |
-| Hai request cùng dùng recovery token | Chỉ tác động một lần trong phạm vi được cấp |
-| Candidate thay đổi sau khi quyền được cấp | Kiểm tra lại binding và quyết định theo revision phù hợp |
-| Chỉ đăng nhập lại được, khóa giải mã dữ liệu vẫn mất | Hiển thị tách biệt quyền tài khoản và khả năng đọc dữ liệu |
-| Người yêu cầu không đủ bằng chứng | Không làm lộ chi tiết tài khoản và không cấp session đầy đủ |
-| Log và ticket được kiểm tra | Không chứa PIN, private key, session secret hoặc recovery token thô |
+| Only public key remains, sole private key lost | No capability to recreate private key from RP data |
+| BE equals 1, BS equals 0 | Do not display as backed up or guaranteed recoverable |
+| BE equals 0, BS equals 1 | Invalid response handled per protocol verifier |
+| BS was once 1, but user lost vault unlock conditions | Do not treat backup signal as proof of successful recovery |
+| Two credentials depend on one locked vault | Recognize shared dependency rather than counting as two usable paths |
+| Vault and email form a recovery loop | Guidance reflects there is no starting point |
+| Sync service failing, yet local credential remains usable | Still evaluate valid local authentication path |
+| No usable credential remains, user scans a new QR | Do not automatically grant account authority |
+| Newly self-entered email verified | Insufficient to replace old account's binding |
+| ID documents provided, yet account lacks matching identity link | Do not automatically conclude account ownership |
+| Valid assertion using a revoked credential | Rejected due to binding state |
+| One credential used across multiple devices | Revocation reflects credential scope; do not promise revoking a single copy |
+| Credential revoked, yet old access token remains valid | Enforce designed session/token mechanism and publish actual limits |
+| New credential added into still-compromised vault | Do not mark incident root cause resolved |
+| Waiting period expired, yet evidence remains missing | Do not automatically grant recovery authority |
+| Mandatory verification provider failing | Wait or use another valid branch; do not accept by default |
+| Two requests both use recovery token | Take effect only once within granted scope |
+| Candidate changed after authority issued | Re-verify binding and decision against matching revision |
+| Only login restored, data decryption key still lost | Display account access and data readability separately |
+| Requester lacks sufficient evidence | Do not leak account details and do not issue full session |
+| Logs and tickets inspected | Contain no PINs, private keys, session secrets, or raw recovery tokens |
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- Passkey hỗ trợ xác thực mạnh; khả năng khôi phục còn phụ thuộc vào mô hình giữ khóa và bằng chứng thay thế.
-- Public key tại RP không phải bản sao private key, và backup dữ liệu RP không tạo lại bí mật đã mất.
-- Đồng bộ giúp chống một số dạng mất thiết bị nhưng thêm phụ thuộc vào kho, điều kiện mở khóa và quy trình nhà cung cấp.
-- Số thiết bị, số credential và tính độc lập của các đường dự phòng là những đại lượng khác nhau.
-- Cờ backup, một assertion hợp lệ và một token một lần đều có phạm vi chứng minh riêng.
-- Thu hồi credential, thu hồi session, kiểm soát lại kho và khôi phục dữ liệu mã hóa cần được xử lý theo từng phạm vi.
-- Khi mọi đường được hỗ trợ đều mất, kết quả không thể khôi phục có thể là giới hạn thực tế của mô hình đã chọn. Sản phẩm cần giải thích giới hạn đó trước sự cố và áp dụng quy trình nhất quán khi sự cố xảy ra.
+- Passkeys support strong authentication; recoverability still depends on key storage models and substitute evidence.
+- Public keys at the RP are not private key backups, and RP data backups do not recreate lost secrets.
+- Syncing protects against some device losses while adding dependencies on vaults, unlock conditions, and provider workflows.
+- Device counts, credential counts, and backup path independence are distinct quantities.
+- Backup flags, valid assertions, and single-use tokens each have their own proof scope.
+- Credential revocation, session revocation, vault re-securing, and encrypted data recovery must each be handled within their own scope.
+- When all supported paths are lost, being unable to recover can be a real boundary of the chosen model. Products must explain that boundary before incidents and apply consistent processes when incidents occur.

@@ -1,86 +1,86 @@
 # Resource owner
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một người tạo tài liệu có thể được sửa và chia sẻ tài liệu đó. Tuy nhiên, tổ chức vẫn có thể cấm chia sẻ ra ngoài tenant hoặc giới hạn quyền xóa. Trong một luồng OAuth, người dùng có thể cho ứng dụng truy cập một phần tài nguyên của mình mà không trao mật khẩu cho ứng dụng.
+A person who creates a document may be allowed to edit and share it. However, the organization may still prohibit sharing outside the tenant or restrict deletion rights. In an OAuth flow, a user may allow an application to access part of their resources without handing over their password to the application.
 
-Cả hai tình huống đều liên quan đến **resource owner**, nhưng nghĩa cụ thể của thuật ngữ phụ thuộc mô hình quyền và giao thức đang xét. Thiết kế IAM cần làm rõ ai có thẩm quyền cho phép truy cập, thẩm quyền đó giới hạn đến đâu và thành phần nào thực thi quyết định.
+Both scenarios involve the **resource owner**, yet the specific meaning of the term depends on the permission model and protocol under consideration. IAM design must clarify who has authority to permit access, how far that authority reaches, and which component enforces decisions.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích resource owner trong mô hình quyền ứng dụng và trong OAuth.
-- Phân biệt owner với người tạo, người quản trị, người lưu giữ dữ liệu và người có quyền truy cập.
-- Mô tả việc cấp quyền trực tiếp, ủy quyền cho ứng dụng và giới hạn chia sẻ.
-- Thiết kế quan hệ ownership, chuyển giao và thu hồi mà không làm mất phạm vi tenant.
-- Phân biệt các bên liên quan trong một sự kiện kiểm toán truy cập tài nguyên.
+- Explain resource owner in application permission models and in OAuth.
+- Distinguish owner from creator, administrator, data custodian, and authorized user.
+- Describe direct permission grants, application delegation, and sharing restrictions.
+- Design ownership, transfer, and revocation relationships without losing tenant scope.
+- Distinguish involved parties in a resource access audit event.
 
-## 1. Resource owner là ai?
+## 1. Who is the resource owner?
 
-**Resource** là tài nguyên được bảo vệ: tài liệu, ảnh, lịch, bản ghi nghiệp vụ, API hoặc một tập dữ liệu. Hành động được bảo vệ có thể là đọc, sửa, xóa, chia sẻ, duyệt hoặc thực hiện một thao tác riêng của nghiệp vụ.
+A **resource** is a protected asset: a document, image, calendar, business record, API, or dataset. Protected actions may be reading, editing, deleting, sharing, approving, or performing a domain-specific operation.
 
-Trong mô hình quyền của ứng dụng, **resource owner** thường là chủ thể được xác định có trách nhiệm hoặc một tập quyền quản lý đối với tài nguyên. Owner có thể là người dùng, nhóm hoặc tổ chức theo thiết kế của ứng dụng. Tên gọi này không tự xác định mọi quyền; hệ thống phải mô tả rõ chính sách áp dụng.
+In an application’s permission model, the **resource owner** is typically the subject identified as having responsibility or a set of management permissions over the resource. The owner may be a user, group, or organization depending on application design. This label does not automatically define all permissions; the system must explicitly describe applied policies.
 
-Trong **OAuth 2.0**, resource owner là thực thể có khả năng cấp quyền truy cập đến một tài nguyên được bảo vệ. Khi resource owner là một người, thực thể đó thường được gọi là end-user. Đây là vai trò trong mô hình giao thức, không phải kết luận về quyền sở hữu pháp lý của dữ liệu.
+In **OAuth 2.0**, the resource owner is the entity capable of granting access to a protected resource. When the resource owner is a person, that entity is commonly called the end-user. This is a role in the protocol model, not a conclusion about legal ownership of the data.
 
-Một ứng dụng có thể ánh xạ resource owner của luồng OAuth vào principal nội bộ, rồi sử dụng quan hệ ownership hoặc quyền nghiệp vụ để xác định phạm vi có thể cấp. Nhưng không nên mặc định hai cách dùng thuật ngữ luôn trùng nhau trên mọi tài nguyên.
+An application can map the OAuth flow’s resource owner to an internal principal, then use ownership relationships or business permissions to determine the grantable scope. Yet one should not assume the two usages of the term always coincide across every resource.
 
-### Ownership là quan hệ có ngữ nghĩa
+### Ownership is a relationship with semantics
 
-Một trường như `owner_id=principal-801` chỉ có tác dụng khi chính sách nói rõ quan hệ đó cho phép những hành động nào. Nó không tự tạo ra quyền bằng cách xuất hiện trong cơ sở dữ liệu.
+A field like `owner_id=principal-801` takes effect only when policy specifies which actions that relationship permits. It does not create permissions merely by existing in a database.
 
-Ví dụ, “owner được đọc, sửa và mời người xem, nhưng không được chia sẻ công khai” là một chính sách cụ thể. “Owner được làm tất cả” dễ che giấu các giới hạn của tổ chức và khả năng cấp quyền gián tiếp.
+For example, “owner may read, edit, and invite viewers, but may not share publicly” is a concrete policy. “Owner can do everything” easily hides organizational limits and indirect permission-granting capabilities.
 
-## 2. Những khái niệm không nên gộp với resource owner
+## 2. Concepts that should not be conflated with resource owner
 
-| Khái niệm | Ý nghĩa | Vì sao không luôn là owner? |
+| Concept | Meaning | Why not always the owner? |
 |---|---|---|
-| Creator — người tạo | Chủ thể thực hiện hành động tạo tài nguyên | Quyền sở hữu có thể được gán cho nhóm hoặc chuyển giao sau đó |
-| Administrator | Chủ thể quản trị một phạm vi hệ thống | Quyền quản trị không tự đồng nghĩa có quyền nghiệp vụ trên mọi tài nguyên |
-| Data subject | Người mà dữ liệu đang mô tả | Quan hệ với dữ liệu không tự ánh xạ thành vai trò owner trong ứng dụng |
-| Custodian — bên lưu giữ hoặc vận hành | Bên quản lý nơi lưu hoặc hạ tầng | Vận hành kho lưu không tự xác định quyền cấp truy cập nghiệp vụ |
-| Người được cấp quyền | Chủ thể có một số hành động được phép | Được đọc hoặc sửa không nhất thiết được chia sẻ hay chuyển ownership |
-| Người chịu trách nhiệm dịch vụ | Bên quản lý mục đích và vòng đời của dịch vụ | Không nhất thiết là principal thực thi lời gọi API của dịch vụ |
-| OAuth client | Ứng dụng yêu cầu truy cập tài nguyên | Client thường là bên nhận quyền, không phải resource owner của dữ liệu người dùng |
+| Creator | Subject that performed the resource creation action | Ownership may be assigned to a group or transferred later |
+| Administrator | Subject administering a system scope | Administrative rights do not automatically mean business permissions on all resources |
+| Data subject | Person whom the data describes | Relationship to the data does not automatically map to the owner role in the application |
+| Custodian or operator | Party managing storage or infrastructure | Operating storage does not determine business access-granting authority |
+| Authorized user | Subject holding certain permitted actions | Being allowed to read or edit does not necessarily mean sharing or transferring ownership |
+| Service owner | Party governing a service’s purpose and lifecycle | Not necessarily the principal executing API calls of the service |
+| OAuth client | Application requesting access to resources | Client is typically the permission recipient, not the resource owner of user data |
 
-Một actor có thể đảm nhận nhiều vai trò trong một tình huống. Mai có thể vừa tạo vừa là owner của tài liệu cá nhân. Trong một thư mục nhóm, Mai có thể là creator còn nhóm mới là owner theo mô hình sản phẩm.
+One actor can hold multiple roles in one scenario. Mai may be both creator and owner of a personal document. In a team folder, Mai may be the creator while the team is the owner under the product model.
 
-Cũng cần phân biệt **người chịu trách nhiệm phê duyệt truy cập** với **quan hệ owner dùng trực tiếp trong bộ đánh giá quyền**. Một tổ chức có thể chỉ định data owner xét duyệt yêu cầu, còn quyền thực tế được thực thi bằng vai trò, nhóm hoặc policy. Người xét duyệt không nhất thiết được đọc toàn bộ dữ liệu đó thường trực.
+It is also necessary to distinguish **the person responsible for approving access** from **an owner relationship used directly in the permission evaluator**. An organization may designate a data owner to review requests, while actual permissions are enforced via roles, groups, or policies. The reviewer does not necessarily have standing read access to all that data.
 
-## 3. Thẩm quyền của owner phải có giới hạn
+## 3. An owner’s authority must have limits
 
-Resource owner không nằm ngoài chính sách IAM. Hệ thống vẫn cần xác thực owner, kiểm tra trạng thái tài khoản và đánh giá hành động trên tài nguyên cụ thể.
+A resource owner is not outside IAM policy. The system must still authenticate the owner, check account status, and evaluate actions on specific resources.
 
-Một chính sách có thể giới hạn theo:
+A policy may restrict by:
 
-- **Hành động:** được đọc và sửa nhưng không được xóa tài nguyên đã khóa.
-- **Đối tượng nhận quyền:** chỉ chia sẻ cho thành viên được chấp thuận.
-- **Tenant hoặc dự án:** quyền chỉ áp dụng trong phạm vi tương ứng.
-- **Thời gian:** quyền chia sẻ có ngày hết hạn.
-- **Loại dữ liệu:** tài liệu nhạy cảm không được chia sẻ công khai.
-- **Ngữ cảnh:** thao tác quan trọng yêu cầu xác thực gần đây hoặc phê duyệt bổ sung.
+- **Action:** allowed to read and edit, but not delete locked resources.
+- **Permission recipient:** only share with approved members.
+- **Tenant or project:** permissions apply only within the corresponding scope.
+- **Time:** shared permissions have an expiration date.
+- **Data type:** sensitive documents may not be shared publicly.
+- **Context:** critical operations require recent authentication or additional approval.
 
-Ví dụ, Mai là owner của tài liệu thuộc tenant A. Điều đó không cho Mai chuyển tài liệu sang tenant B nếu chính sách không cho phép. Đăng nhập SSO thành công hoặc hoàn thành MFA cũng không tự mở rộng thẩm quyền của Mai.
+For example, Mai owns a document belonging to tenant A. That does not let Mai move the document to tenant B if policy disallows it. Successful SSO login or completing MFA also does not automatically expand Mai’s authority.
 
-### Quyền sử dụng không tự bao gồm quyền cấp lại
+### Permission to use does not automatically include permission to re-grant
 
-Một người được cấp `document:read` không mặc nhiên được cấp lại quyền đọc cho người khác. Tương tự, quyền sửa nội dung không nhất thiết bao gồm quyền đổi owner.
+Someone granted `document:read` is not implicitly allowed to re-grant read access to others. Similarly, edit permission does not necessarily include changing the owner.
 
-Cần định nghĩa riêng quyền chia sẻ hoặc ủy quyền:
+Sharing or delegation permissions must be defined separately:
 
 ```text
-Ai được cấp quyền truy cập?
-  -> Cho principal hoặc ứng dụng nào?
-  -> Những hành động nào được cấp?
-  -> Trên tài nguyên hoặc tập tài nguyên nào?
-  -> Trong thời hạn và điều kiện nào?
-  -> Có cho phép bên nhận tiếp tục cấp lại không?
+Who is allowed to grant access?
+  -> To which principal or application?
+  -> Which actions are granted?
+  -> On which resource or set of resources?
+  -> Within what duration and conditions?
+  -> Is the recipient allowed to sub-delegate further?
 ```
 
-Trong nhiều thiết kế, quyền có thể cấp được giới hạn bởi giao của thẩm quyền owner, phạm vi ứng dụng được phép yêu cầu và chính sách tổ chức. Không chỉ kiểm tra owner hiện có quyền gì rồi mặc định được chuyển toàn bộ quyền đó cho mọi bên nhận.
+In many designs, grantable permissions are bounded by the intersection of owner authority, the scope an application may request, and organizational policy. Do not check only what permissions the owner currently has and assume all of them can be transferred to any recipient.
 
-## 4. Biểu diễn ownership tách khỏi quyền truy cập
+## 4. Representing ownership separately from access permissions
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model may include:
 
 ```text
 Resource
@@ -106,42 +106,42 @@ AccessGrant
   status
 ```
 
-Đây là ví dụ phân chia trách nhiệm, không phải lược đồ bắt buộc. Nếu owner là nhóm, hệ thống cần xác định thành viên nào của nhóm được thực hiện từng hành động; không mặc định mọi thành viên đều được chuyển ownership.
+This is an example of separation of responsibilities, not a mandatory schema. If the owner is a group, the system needs to determine which group members may perform each action; do not assume every member may transfer ownership.
 
-Một tài nguyên có thể có một owner, nhiều co-owner hoặc thuộc một phạm vi tổ chức thay vì cá nhân. Mô hình phải quy định cách xử lý khi không có owner hoạt động và ai được phép khôi phục quan hệ này.
+A resource may have one owner, multiple co-owners, or belong to an organizational scope rather than an individual. The model must define how to handle cases with no active owner and who may restore this relationship.
 
-Các liên kết nên dùng định danh principal ổn định và đầy đủ phạm vi, không dùng tên hiển thị hoặc email làm khóa lâu dài. Nếu danh tính đến từ IdP ngoài, việc ánh xạ sang principal phải được xác minh theo cơ chế liên kết danh tính trước khi dùng quan hệ ownership.
+Links should use stable, fully scoped principal identifiers, not display names or emails as long-term keys. If identity comes from an external IdP, mapping to a principal must be verified per identity-linking mechanisms before using ownership relationships.
 
-### Vì sao không chỉ có một cờ `isOwner`?
+### Why not just a single `isOwner` flag?
 
-Một cờ gắn chung lên tài khoản không chỉ ra người đó sở hữu tài nguyên nào. Quyền owner cần được đánh giá trên đối tượng hoặc phạm vi thực sự được yêu cầu.
+A generic flag attached to an account does not indicate which resources that person owns. Owner permissions must be evaluated on the actual requested object or scope.
 
-Trong ứng dụng nhiều tenant, tra cứu resource chỉ bằng ID rồi bỏ qua tenant có thể làm lộ dữ liệu. Ngay cả khi ID khó đoán hoặc duy nhất toàn cục, API vẫn phải kiểm tra phạm vi và quyền của chủ thể.
+In multi-tenant applications, looking up a resource solely by ID and skipping tenant checks can expose data. Even if IDs are hard to guess or globally unique, the API must still verify the subject’s scope and permissions.
 
-## 5. Ví dụ: owner chia sẻ một tài liệu
+## 5. Example: an owner sharing a document
 
-Giả sử nền tảng cộng tác có quy tắc:
+Suppose a collaboration platform has these rules:
 
-- Mai là owner của tài liệu D-42 trong tenant A.
-- Mai được cấp quyền đọc cho thành viên đang hoạt động của tenant A.
-- Tài liệu D-42 không được chia sẻ công khai hoặc ra tenant khác.
-- Người được cấp quyền đọc không được tự cấp lại quyền.
-- Việc chuyển owner là hành động riêng, không nằm trong quyền chia sẻ thông thường.
+- Mai is the owner of document D-42 in tenant A.
+- Mai may grant read permission to active members of tenant A.
+- Document D-42 may not be shared publicly or across to another tenant.
+- Recipients of read permission may not re-grant permissions themselves.
+- Transferring ownership is a separate action, not included in normal sharing permissions.
 
-Mai muốn cho Nam đọc tài liệu. Máy chủ cần đánh giá cả quyền thực hiện hành động chia sẻ của Mai lẫn điều kiện của Nam và tài liệu.
+Mai wants to let Nam read the document. The server must evaluate both Mai’s permission to perform the share action and the conditions on Nam and the document.
 
 ```text
-subject = Mai đã được xác thực
+subject = authenticated Mai
 action = document:share
-resource = D-42 thuộc tenant A
+resource = D-42 belonging to tenant A
 grantee = Nam
 requested_actions = [document:read]
-requested_duration = thời hạn được yêu cầu
+requested_duration = requested lifetime
 ```
 
-Các trường `ownerId`, `tenantId` hay `role=owner` do client gửi không phải bằng chứng rằng Mai có thẩm quyền. Máy chủ phải lấy quan hệ ownership và chính sách từ nguồn có thẩm quyền.
+Client-sent fields like `ownerId`, `tenantId`, or `role=owner` are not proof that Mai holds authority. The server must fetch ownership relationships and policies from authoritative sources.
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ```text
 function shareDocument(request):
@@ -173,153 +173,153 @@ function shareDocument(request):
     return success
 ```
 
-Giả mã nêu các trách nhiệm, không phải mã hoàn chỉnh. Quy trình lưu phải bảo đảm những trạng thái quan trọng không thay đổi trái với quyết định trước lúc ghi, bằng giao dịch, khóa hoặc kiểm soát phiên bản phù hợp. Bản ghi kiểm toán bắt buộc cần được lưu bền vững cùng thay đổi theo thiết kế.
+The pseudocode states responsibilities, not complete code. The persistence flow must ensure critical state does not change contrary to the decision prior to writing, via appropriate transactions, locks, or version control. Mandatory audit records must be persisted durably with the change per design.
 
-### Những yêu cầu phải bị từ chối theo ví dụ
+### Requests that must be denied under the example
 
-| Yêu cầu | Lý do |
+| Request | Reason |
 |---|---|
-| Người chỉ có quyền đọc tự chia sẻ D-42 | Không có quyền cấp lại |
-| Mai chia sẻ D-42 cho thành viên tenant B | Vượt phạm vi chia sẻ cho phép |
-| Mai gửi quyền `document:transfer-owner` trong request chia sẻ | Hành động khác với thẩm quyền chia sẻ đã cấp |
-| Client tự khai Mai là owner của tài liệu D-99 | Quan hệ ownership phải được xác nhận phía máy chủ |
-| Tài khoản Mai bị vô hiệu hóa nhưng dùng phiên cũ | Cần áp dụng trạng thái và cơ chế thu hồi theo thiết kế |
+| Someone with read-only permission tries to share D-42 | Lacks re-granting permission |
+| Mai shares D-42 with a member of tenant B | Exceeds permitted sharing scope |
+| Mai sends `document:transfer-owner` permission in a share request | Action differs from granted sharing authority |
+| Client self-declares Mai as owner of document D-99 | Ownership relationship must be verified server-side |
+| Mai’s account is disabled yet uses an old session | Status and revocation mechanisms must be applied per design |
 
-Ẩn nút Chia sẻ không bảo vệ API khỏi request trực tiếp. Các đường nhập hàng loạt, ứng dụng di động hoặc tác vụ nền cũng phải thực thi cùng giới hạn cần thiết.
+Hiding the Share button does not protect the API from direct requests. Bulk import endpoints, mobile apps, or background tasks must also enforce the same necessary restrictions.
 
-## 6. Resource owner trong OAuth 2.0
+## 6. Resource owner in OAuth 2.0
 
-OAuth phân biệt các vai trò liên quan đến việc cấp và sử dụng quyền truy cập:
+OAuth distinguishes roles involved in granting and using access rights:
 
-| Vai trò | Trách nhiệm trong ví dụ ứng dụng xử lý tài liệu |
+| Role | Responsibility in document-processing app example |
 |---|---|
-| Resource owner | Có khả năng cho phép truy cập phần tài nguyên trong thẩm quyền của mình |
-| Client | Ứng dụng muốn đọc tài liệu để cung cấp chức năng cho người dùng |
-| Authorization server | Xử lý yêu cầu cấp quyền và phát hành token theo chính sách |
-| Resource server | API lưu hoặc cung cấp tài liệu, tiếp nhận token và bảo vệ tài nguyên |
+| Resource owner | Capable of permitting access to resources within their authority |
+| Client | Application wanting to read documents to provide functionality to the user |
+| Authorization server | Processes access-grant requests and issues tokens per policy |
+| Resource server | API storing or serving documents, accepting tokens, and protecting resources |
 
-Một hệ thống có thể triển khai nhiều vai trò trong cùng sản phẩm, nhưng các trách nhiệm vẫn cần được phân biệt.
+One system can implement multiple roles within the same product, yet responsibilities must still be separated.
 
-Sơ đồ dưới đây mô tả quan hệ ở mức khái niệm, không liệt kê toàn bộ các bước của một OAuth flow:
+The diagram below shows conceptual relationships and does not enumerate every step of an OAuth flow:
 
 ```mermaid
 flowchart LR
-    O[Resource owner] -->|Xác thực và cho phép theo flow| A[Authorization server]
-    C[Client] -->|Yêu cầu quyền truy cập| A
-    A -->|Cấp access token theo chính sách| C
-    C -->|Gọi API bằng access token| R[Resource server]
-    R --> P[Kiểm tra token và quyền tài nguyên]
-    P --> D[Tài nguyên được bảo vệ]
+    O[Resource owner] -->|Authenticates and authorizes per flow| A[Authorization server]
+    C[Client] -->|Requests access| A
+    A -->|Issues access token per policy| C
+    C -->|Calls API with access token| R[Resource server]
+    R --> P[Verify token and resource permissions]
+    P --> D[Protected resource]
 ```
 
-### Consent không đồng nghĩa cấp mọi quyền
+### Consent does not mean granting all permissions
 
-Trong một luồng có consent, người dùng có thể chấp thuận cho client đọc một phần tài nguyên. Authorization server vẫn phải giới hạn phạm vi được cấp theo đăng ký client, thẩm quyền resource owner và chính sách áp dụng.
+In a flow with consent, the user may approve a client reading a subset of resources. The authorization server must still bound the granted scope according to client registration, resource owner authority, and applied policy.
 
-Không phải mỗi lần dùng OAuth đều có một màn hình consent mới. Việc chấp thuận có thể đã tồn tại hoặc được quản lý theo chính sách tổ chức. Client credentials là một trường hợp khác, trong đó client truy cập theo quyền của chính nó hoặc quyền đã được sắp xếp trước; không nên bịa thêm một người dùng đang bấm đồng ý trong mọi lần gọi máy–máy.
+Not every OAuth usage involves a new consent screen. Approval may already exist or be managed via organizational policy. Client credentials is another case, where the client accesses using its own permissions or pre-arranged permissions; one should not invent a user clicking approve on every machine-to-machine call.
 
-Điểm quan trọng là có căn cứ cấp quyền phù hợp với flow, không phải luôn có một giao diện giống nhau.
+What matters is having a valid authorization basis matching the flow, rather than always having the same UI.
 
-### Scope là một phần của giới hạn
+### Scope is one part of the limits
 
-Giả sử client nhận scope `documents:read`. Scope này không tự cho phép đọc mọi tài liệu của mọi tenant. API còn phải kiểm tra token có phù hợp với bên nhận, chủ thể hoặc quan hệ đại diện liên quan, tập tài nguyên được phép và chính sách hiện hành.
+Suppose a client receives scope `documents:read`. This scope does not automatically allow reading all documents of all tenants. The API must also check whether the token matches the intended audience, relevant subject or delegation relationship, permitted resource set, and current policy.
 
 ```text
-Quyết định truy cập có thể phụ thuộc đồng thời:
-  token hợp lệ trong ngữ cảnh API
-  VÀ hành động nằm trong phạm vi được cấp
-  VÀ chủ thể hoặc client có quyền trên tài nguyên cụ thể
-  VÀ tenant và các điều kiện chính sách đều phù hợp.
+An access decision may depend simultaneously on:
+  valid token in the API’s context
+  AND action lies within granted scope
+  AND subject or client holds permission on the specific resource
+  AND tenant and policy conditions all match.
 ```
 
-Không suy ra resource owner của một tài liệu chỉ từ tên đăng nhập hoặc một claim chưa xác minh. Token phải được kiểm tra đúng giao thức và loại token trước khi các dữ kiện được dùng trong đánh giá quyền.
+Do not infer a document’s resource owner solely from a username or an unverified claim. Tokens must be verified per protocol and token type before facts are used in permission evaluation.
 
-OIDC bổ sung lớp danh tính để ứng dụng xử lý kết quả xác thực người dùng. ID token không mặc nhiên thay thế access token dành cho API. Xác thực được một subject cũng không biến subject đó thành owner của mọi tài nguyên trong ứng dụng.
+OIDC adds an identity layer for applications to process user authentication results. An ID token does not implicitly replace an API access token. Authenticating a subject also does not turn that subject into the owner of every resource in the application.
 
-### Client không nhận mật khẩu chỉ vì được ủy quyền
+### Clients do not receive passwords just because they are delegated
 
-Mục tiêu của các luồng ủy quyền phù hợp là cho client nhận quyền giới hạn thông qua cơ chế giao thức, thay vì yêu cầu resource owner giao credential tài khoản để client có thể hành động với toàn bộ khả năng đăng nhập.
+The goal of proper authorization flows is giving clients bounded permissions through protocol mechanisms, rather than requiring resource owners to hand over account credentials so the client can act with full login capabilities.
 
-Quyền đã cấp cho client cần có phạm vi, vòng đời và khả năng thu hồi theo thiết kế. Việc client nắm token không làm nó trở thành owner mới của dữ liệu.
+Permissions granted to a client need defined scope, lifecycle, and revocation capability by design. A client holding a token does not make it the new owner of the data.
 
-## 7. Chủ thể được đại diện và bên thực hiện lời gọi
+## 7. Represented subject and party performing the call
 
-Khi client gọi API thay người dùng, hệ thống có thể cần phân biệt:
+When a client calls an API on behalf of a user, the system may need to distinguish:
 
-- Resource owner hoặc người dùng liên quan đến việc cấp quyền.
-- Client được cấp quyền truy cập.
-- Workload đang trực tiếp gửi request.
-- Principal hiệu lực và quan hệ đại diện mà API chấp nhận.
+- The resource owner or user associated with granting permission.
+- The client granted access permissions.
+- The workload directly sending the request.
+- The effective principal and delegation relationship accepted by the API.
 
-Các bên này không nhất thiết là một. Cách thể hiện phụ thuộc giao thức và mô hình token; API không được tự suy luận quan hệ đại diện từ một trường `actingUser` do client gửi.
+These parties are not necessarily one. How they are represented depends on protocol and token models; the API must not infer delegation relationships from a client-sent `actingUser` field.
 
-Ví dụ, ứng dụng tổng hợp tài liệu gọi API thay Mai. Một bản ghi chỉ có “Mai đã đọc tài liệu” có thể thiếu thông tin rằng hành động được thực hiện qua client đó. Ngược lại, chỉ ghi tên dịch vụ cũng không cho biết quyền đại diện xuất phát từ người dùng hoặc grant nào.
+For example, a document-aggregation app calls an API on Mai’s behalf. A record stating only “Mai read the document” can omit that the action ran through that client. Conversely, recording only the service name does not indicate which user or grant the delegated authority came from.
 
-Trong một tác vụ nền chạy bằng quyền hệ thống, principal workload có thể là bên được cấp quyền trực tiếp. Người chịu trách nhiệm vận hành dịch vụ không mặc nhiên là resource owner theo OAuth của mọi lần gọi. Cần mô tả flow và căn cứ cấp quyền thực tế.
+In a background job running under system permissions, the workload principal may be the directly authorized party. The person responsible for operating the service is not implicitly the OAuth resource owner of every call. Actual flows and authorization bases must be described.
 
-## 8. Chuyển ownership và vòng đời quyền
+## 8. Transferring ownership and permission lifecycle
 
-Ownership có thể thay đổi khi nhân viên chuyển nhóm, rời tổ chức, dự án đổi đơn vị phụ trách hoặc tài nguyên được chuyển sang phạm vi khác.
+Ownership can change when employees switch teams, leave the organization, projects change owning units, or resources move to another scope.
 
-Một quy trình chuyển giao cần xác định:
+A transfer workflow needs to determine:
 
-1. Ai có thẩm quyền đề nghị và thực hiện chuyển giao?
-2. Principal nhận có hợp lệ, hoạt động và thuộc phạm vi được phép không?
-3. Có cần bên nhận chấp thuận hoặc một bên khác phê duyệt không?
-4. Các grant, liên kết chia sẻ, token và tác vụ phụ thuộc bị ảnh hưởng như thế nào?
-5. Người cũ còn giữ quyền nào sau chuyển giao và căn cứ là gì?
+1. Who has authority to propose and execute the transfer?
+2. Is the receiving principal valid, active, and within an allowed scope?
+3. Is recipient acceptance or another party’s approval needed?
+4. How are dependent grants, share links, tokens, and tasks affected?
+5. Which permissions does the former owner retain after transfer, and on what basis?
 
-Không tự thay `owner_id` bằng email của người mới mà bỏ qua xác minh danh tính. Không tự coi email được tái cấp là cùng một owner trước đây.
+Do not arbitrarily overwrite `owner_id` with a new person’s email while skipping identity verification. Do not treat a reassigned email as the same prior owner.
 
-### Đổi owner không tự thu hồi mọi grant
+### Changing owner does not automatically revoke all grants
 
-Một quyền chia sẻ có thể được lưu độc lập với quan hệ ownership. Sau khi đổi owner, grant cũ có thể còn hiệu lực nếu thiết kế không rà soát hoặc thu hồi. Ngược lại, cũng không nên mặc định mọi grant phải bị xóa trong mọi trường hợp; cần chính sách rõ về quyền nào được giữ và quyền nào phải đánh giá lại.
+A sharing grant may be stored independently of the ownership relationship. After changing owner, old grants may remain active if the design does not review or revoke them. Conversely, one should not assume all grants must be deleted in every scenario; clear policies are needed on which permissions remain and which must be re-evaluated.
 
-Tương tự, thu hồi consent hoặc grant không bảo đảm access token đã phát hành mất hiệu lực ngay. Thời hạn token, cơ chế kiểm tra trạng thái, refresh token, cache và phiên phải được xem xét để xác định độ trễ thực tế.
+Similarly, revoking consent or a grant does not guarantee already-issued access tokens lose validity immediately. Token lifetimes, status-checking mechanisms, refresh tokens, caches, and sessions must be examined to determine actual latency.
 
-### Owner không còn hoạt động
+### Inactive owners
 
-Tài khoản owner bị vô hiệu hóa không nhất thiết có nghĩa tài nguyên phải bị xóa. Một tài liệu của tổ chức có thể cần chuyển cho nhóm hoặc người chịu trách nhiệm mới theo quy trình.
+An owner’s account being disabled does not necessarily mean the resource must be deleted. An organizational document may need to be transferred to a team or new accountable person per workflow.
 
-Hệ thống nên có đường xử lý tài nguyên không còn owner hoạt động, với người có thẩm quyền, giới hạn và kiểm toán. Không khôi phục quyền truy cập bằng cách chia sẻ tài khoản của người đã nghỉ việc hoặc đăng nhập thay họ.
+The system should have a path to handle resources lacking an active owner, with authorized actors, limits, and auditing. Do not restore access by sharing a departed person’s account or logging in as them.
 
-## 9. Owner, administrator và tách biệt nhiệm vụ
+## 9. Owner, administrator, and separation of duties
 
-Owner có thể hiểu nhu cầu nghiệp vụ của tài nguyên; administrator vận hành cơ chế tài khoản hoặc quyền. Hai bên có thể phối hợp mà không cần trao toàn bộ quyền cho nhau.
+An owner may understand the business needs of a resource; an administrator operates account or permission mechanisms. The two sides can collaborate without handing over all permissions to each other.
 
-Ví dụ:
+Examples:
 
-- Owner xét duyệt ai cần đọc một tập dữ liệu.
-- Hệ thống hoặc quản trị viên thực hiện thay đổi theo yêu cầu đã được chấp thuận.
-- Chính sách giới hạn vai trò, tenant và thời hạn được cấp.
-- Người kiểm toán xem lại căn cứ và lịch sử thực hiện.
+- The owner reviews who needs to read a dataset.
+- The system or administrator applies the change per the approved request.
+- Policy constrains roles, tenants, and granted durations.
+- An auditor reviews the basis and execution history.
 
-Nếu một người có thể tự tạo yêu cầu, tự phê duyệt, tự cấp quyền và xóa bằng chứng, việc đặt bốn tên vai trò không tạo ra tách biệt nhiệm vụ thực tế.
+If one person can create a request, self-approve, self-grant permissions, and delete evidence, having four role names creates no real separation of duties.
 
-Một administrator có thể được cấp khả năng chuyển ownership hoặc truy cập khẩn cấp theo chính sách. Đó là quyền riêng cần được kiểm soát, không phải khả năng tự động tồn tại vì tên tài khoản có chữ `admin`.
+An administrator may be granted authority to transfer ownership or perform emergency access per policy. That is a separate controlled permission, not an automatic capability existing because the account name contains `admin`.
 
-Khi owner thuộc tổ chức hoặc IdP ngoài, tổ chức nhận vẫn cần quản lý membership, hợp đồng, trạng thái và quyền cục bộ. Việc tài khoản ở nguồn ngoài còn hoạt động không chứng minh quyền quản lý tài nguyên trong ứng dụng vẫn còn phù hợp.
+When an owner belongs to an external organization or IdP, the receiving organization still must manage local memberships, contracts, status, and permissions. An account remaining active at an external source does not prove resource management rights in the application remain appropriate.
 
-## 10. Kiểm toán và các lỗi thường gặp
+## 10. Auditing and common mistakes
 
-Một sự kiện liên quan đến ownership hoặc ủy quyền có thể cần ghi:
+An event related to ownership or delegation may need to record:
 
-- Principal thực hiện và nguồn danh tính đã xác minh khi liên quan.
-- Tài nguyên, tenant và quan hệ owner tại thời điểm quyết định.
-- Client hoặc workload thực hiện lời gọi và quan hệ đại diện nếu có.
-- Bên nhận quyền, hành động được cấp, phạm vi, thời hạn và grant liên quan.
-- Kết quả, căn cứ phê duyệt, phiên bản chính sách hoặc mã tương quan phù hợp.
+- Acting principal and verified identity source when relevant.
+- Resource, tenant, and owner relationship at decision time.
+- Client or workload making the call and delegation relationship if any.
+- Grantee, granted actions, scope, duration, and related grant.
+- Outcome, approval basis, policy version, or appropriate correlation ID.
 
-Không ghi mật khẩu, token, mã xác thực hoặc cookie phiên vào log. Dữ liệu về tài nguyên và quan hệ chia sẻ cũng cần được bảo vệ theo mục đích và thời hạn lưu.
+Do not log passwords, tokens, verification codes, or session cookies. Data about resources and sharing relationships must also be protected per purpose and retention period.
 
-| Lỗi thiết kế | Vấn đề | Hướng xử lý |
+| Design mistake | Issue | Remediation direction |
 |---|---|---|
-| Coi creator luôn là owner hiện tại | Không phản ánh chuyển giao hoặc tài nguyên thuộc nhóm | Lưu và kiểm tra quan hệ ownership hiện hành |
-| Tin `ownerId` từ client | Người gọi tự gán thẩm quyền | Đọc quan hệ từ nguồn có thẩm quyền |
-| Cho owner bỏ qua mọi giới hạn tenant | Ownership bị mở rộng thành quyền toàn nền tảng | Áp dụng đầy đủ phạm vi và chính sách tổ chức |
-| Coi quyền đọc bao gồm quyền chia sẻ | Người nhận có thể cấp lại ngoài dự kiến | Tách hành động sử dụng và cấp quyền |
-| Coi consent là quyền truy cập mọi tài liệu | Bỏ qua phạm vi tài nguyên và quyền của resource owner | Giới hạn grant và thực thi quyền tại API |
-| Đổi owner rồi bỏ qua grant và token cũ | Truy cập trước đây có thể tiếp tục ngoài dự kiến | Rà soát phụ thuộc và thiết kế thu hồi |
-| Gộp owner, client và workload thành một actor trong log | Không xác định được đường truy cập và căn cứ ủy quyền | Ghi đủ các chủ thể liên quan theo mô hình thực tế |
+| Treating creator as always the current owner | Fails to reflect transfers or team-owned resources | Store and check current ownership relationships |
+| Trusting `ownerId` from client | Caller self-assigns authority | Read relationships from authoritative sources |
+| Letting owner bypass all tenant limits | Ownership expands into platform-wide rights | Enforce full scope and organizational policies |
+| Treating read permission as including share permission | Recipients can re-grant unexpectedly | Separate usage actions from permission-granting actions |
+| Treating consent as permission to access all documents | Ignores resource scope and resource owner permissions | Constrain grants and enforce permissions at API |
+| Changing owner and ignoring old grants and tokens | Prior access may continue unexpectedly | Review dependencies and design revocation |
+| Merging owner, client, and workload into one actor in logs | Unable to identify access path and delegation basis | Record all relevant subjects per actual model |
 
-Khi xác định resource owner, hãy nói rõ đang dùng nghĩa nào, owner có thể cấp quyền gì và phạm vi đó được thực thi ở đâu. Quan hệ sở hữu, quyền truy cập và quyền đại diện cần được quản lý riêng nhưng nhất quán để giữ nguyên tắc ít quyền nhất trong suốt vòng đời tài nguyên.
+When defining a resource owner, state clearly which meaning is used, what permissions the owner can grant, and where that scope is enforced. Ownership relationships, access permissions, and delegation authority must be managed separately yet consistently to maintain least privilege throughout the resource lifecycle.

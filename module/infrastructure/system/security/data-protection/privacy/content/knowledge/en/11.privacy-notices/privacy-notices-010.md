@@ -1,149 +1,149 @@
-# Quản lý phiên bản thông báo
+# Managing Notice Versions
 
-Trong chương **Thông báo quyền riêng tư** thuộc học phần **SECURITY_DATA_PROTECTION_PRIVACY**, thông báo quyền riêng tư (privacy notice) không nên được xem là một trang nội dung chỉ cần viết và đăng một lần. Khi tổ chức thay đổi tính năng, thu thêm dữ liệu, tạo dữ liệu suy diễn, chia sẻ với đối tác, đổi thời hạn lưu giữ hoặc điều chỉnh cách người dùng thực hiện quyền, **những thông tin mà cá nhân được cung cấp cũng có thể phải thay đổi**.
+In the **Privacy Notices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, a privacy notice should not be treated as a content page written and posted once. Whenever an organization changes features, collects additional data, creates inferred data, shares with partners, modifies retention periods, or adjusts how users exercise rights, **the information provided to individuals may also need to change**.
 
-Vấn đề khó hơn việc sửa một đoạn văn: **phiên bản nào được công bố, cho nhóm người dùng nào, bằng ngôn ngữ nào, từ thời điểm nào, đã thay đổi nội dung gì, ai phê duyệt và thông báo đó có đúng với hệ thống thực tế không?** Khi cần xem lại một sự đồng ý hoặc xử lý yêu cầu của người dùng, tổ chức phải có khả năng truy vết nội dung thông báo tương ứng ở thời điểm liên quan, chứ không chỉ mở bản đang hiển thị hôm nay.
+The harder problem than editing a paragraph is: **which version was published, for which user group, in which language, from when, what changed, who approved it, and did that notice match the live system?** When reviewing a consent record or handling a user inquiry, the organization must be able to trace the exact notice content applicable at the relevant time—not just open whatever happens to be live today.
 
-**Quản lý phiên bản thông báo** là tập hợp quy trình, dữ liệu, kiểm soát xuất bản và bằng chứng giúp duy trì các bản thông báo **chính xác, có thể truy vết, có người chịu trách nhiệm và được cập nhật đúng lúc**. Bài học kết nối hoạt động này với Privacy by Design trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, tối thiểu hóa, minh bạch, lựa chọn/consent, quyền chủ thể, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+**Notice version management** is the set of workflows, data, publication controls, and evidence that keeps notices **accurate, traceable, owned, and updated on time**. This lesson connects that activity with Privacy by Design across the entire personal data lifecycle: purpose specification, minimization, transparency, choice/consent, subject rights, sharing, retention, deletion, and privacy impact assessment.
 
-> **Nguyên tắc xuyên suốt:** Thay nội dung thông báo không tự tạo quyền xử lý dữ liệu cho mục đích mới. Ngược lại, sửa luồng xử lý dữ liệu mà không rà soát thông báo có thể khiến người dùng nhận thông tin sai hoặc thiếu. **Hệ thống và thông báo phải thay đổi đồng bộ theo những điều kiện đã được đánh giá.**
+> **Overarching Principle:** Changing notice text does not create authority to process data for a new purpose. Conversely, modifying data flows without reviewing notices can leave users with inaccurate or incomplete info. **Systems and notices must change together under evaluated conditions.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao thông báo quyền riêng tư cần **phiên bản, ngày công bố, ngày có hiệu lực, phạm vi áp dụng, người phê duyệt và lịch sử thay đổi**.
-2. Phân biệt **bản nháp, bản chờ duyệt, bản được phê duyệt, bản đang có hiệu lực, bản lịch sử và bản bị thay thế/thu hồi**.
-3. Phân loại thay đổi về **câu chữ**, **mô tả thực tế**, **mục đích**, **nguồn dữ liệu**, **người nhận**, **thời hạn**, **quyền và lựa chọn** để quyết định mức rà soát và cách truyền đạt phù hợp.
-4. Lập hồ sơ phiên bản có thể truy vết đến data inventory, data flow map, căn cứ xử lý được đánh giá và các quyết định quản trị.
-5. Thiết kế việc công bố **đồng bộ giữa trang web, ứng dụng, thông báo theo tính năng, email và nhiều ngôn ngữ**, tránh người dùng nhìn thấy bản cũ.
-6. Hiểu mối liên hệ và khác biệt giữa **phiên bản notice**, **phiên bản lời giải thích tại điểm xin consent** và **bằng chứng về lựa chọn của người dùng**.
-7. Xử lý thay đổi khẩn cấp, lỗi công bố, rollback, chênh lệch bản dịch và phiên bản lưu trong cache hoặc thiết bị ngoại tuyến.
-8. Xây dựng checklist kiểm thử và chỉ số vận hành nhằm phát hiện bản thông báo lỗi thời, thay đổi chưa được xem xét và luồng xử lý vượt phạm vi đã công bố.
+1. Explain why privacy notices require **versions, publish dates, effective dates, applicable scope, approvers, and change history**.
+2. Distinguish **draft, pending review, approved, currently effective, historical, and superseded/retired versions**.
+3. Classify changes to **wording**, **factual descriptions**, **purposes**, **data sources**, **recipients**, **retention**, **rights, and choices** to decide review depth and communication methods.
+4. Maintain version records traceable to data inventory, data flow maps, evaluated processing bases, and governance decisions.
+5. Design **synchronized publication across websites, apps, feature-level prompts, emails, and multiple languages**, preventing users from seeing stale versions.
+6. Understand connections and differences among **notice versions**, **consent-prompt explanation versions**, and **evidence of user choices**.
+7. Handle urgent edits, publication errors, rollbacks, translation drift, and versions cached on devices or offline.
+8. Build test checklists and operational metrics to detect outdated notices, unreviewed changes, and processing exceeding published scope.
 
-## 2. “Phiên bản thông báo” nghĩa là gì?
+## 2. What Does “Notice Version” Mean?
 
-Một **phiên bản thông báo** là một bản nội dung xác định, có định danh và metadata để phân biệt với bản khác. Phiên bản có thể phản ánh thay đổi lớn về hoạt động xử lý hoặc chỉ điều chỉnh cách diễn đạt; mức độ thay đổi cần được phân loại rõ.
+A **notice version** is a defined body of content carrying an identifier and metadata distinguishing it from other editions. Versions may reflect major processing shifts or mere phrasing adjustments; change magnitude must be clearly classified.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- **v1.0:** giải thích đăng ký tài khoản, ghi tiến độ và cấp chứng chỉ.
-- **v1.1:** làm rõ cách liên hệ bộ phận quyền riêng tư; không thay đổi mục đích xử lý.
-- **v2.0:** bổ sung mục đích phân tích hành vi để gợi ý học liệu, sau khi hoạt động và điều kiện liên quan đã được xem xét.
-- **v2.1:** bổ sung bản dịch với cùng phạm vi nội dung đã được kiểm tra.
+- **v1.0:** explains account registration, progress tracking, and certificate issuance.
+- **v1.1:** clarifies how to contact the privacy department; no processing purpose changes.
+- **v2.0:** adds behavioral analytics purpose to recommend learning materials, after activity and relevant conditions were reviewed.
+- **v2.1:** adds translations within the same verified content scope.
 
-Các con số trên chỉ là **quy ước quản lý nội bộ**. Không có quy tắc chung rằng thay đổi nội dung pháp lý quan trọng phải dùng số phiên bản theo một chuẩn kỹ thuật nhất định.
+The numbers above are only **internal management conventions**. There is no universal rule dictating that major legal content edits must follow a specific technical numbering scheme.
 
-### 2.1. Phiên bản khác ngày cập nhật
+### 2.1. Version Differs From “Last Updated” Date
 
-Ngày “Cập nhật lần cuối” không đủ để truy vết nếu trang liên tục bị ghi đè và không có bản lịch sử.
+A “Last updated” date alone cannot provide traceability if pages are continually overwritten with no archived history.
 
-Một phiên bản hữu ích thường có:
+A useful version typically carries:
 
-- **Định danh duy nhất** không bị tái sử dụng.
-- **Phạm vi/đối tượng áp dụng:** người học, nhân viên, trẻ em, người dùng của khu vực hoặc sản phẩm cụ thể.
-- **Ngôn ngữ và bản tương ứng** nếu có dịch.
-- **Nội dung đã phê duyệt** hoặc tham chiếu đến nội dung lưu trữ không thể thay đổi tùy tiện.
-- **Ngày phê duyệt, công bố và có hiệu lực**, được hiểu rõ và phân biệt.
-- **Bản trước và bản thay thế**, cùng lý do thay đổi.
-- **Chủ sở hữu, người rà soát/phê duyệt**, quyết định đánh giá và trạng thái xác minh.
-- **Mã băm nội dung hoặc cơ chế kiểm tra toàn vẹn** khi phù hợp.
-- **Kế hoạch truyền đạt**, điều kiện kích hoạt xử lý mới và kết quả kiểm thử.
+- **Unique identifier** never reused.
+- **Applicable scope / audience:** learners, employees, children, users in a specific region or product.
+- **Language and corresponding editions** if translated.
+- **Approved content** or reference to immutable archived content.
+- **Approval, publication, and effective dates**, clearly understood and separated.
+- **Previous and superseding versions**, plus change rationale.
+- **Owner, reviewers/approvers**, assessment decisions, and verification status.
+- **Content hash or integrity checks** where appropriate.
+- **Communication plan**, activation conditions for new processing, and test results.
 
-Chỉ có trường version = 2 nhưng không biết nội dung của bản 2 là gì thì chưa đạt mục tiêu quản trị.
+Having only `version = 2` without knowing what v2 actually said fails governance goals.
 
-### 2.2. Phân biệt các mốc thời gian
+### 2.2. Distinguishing Time Milestones
 
-| Thuộc tính | Ý nghĩa | Câu hỏi quan trọng |
+| Attribute | Meaning | Key Questions |
 | --- | --- | --- |
-| **Ngày soạn** | Khi bản nháp được tạo. | Đây đã là nội dung được duyệt chưa? |
-| **Ngày rà soát** | Khi nhóm chịu trách nhiệm kiểm tra. | Rà soát trên bản nội dung nào? |
-| **Ngày phê duyệt** | Khi người có thẩm quyền chấp thuận phạm vi văn bản. | Các điều kiện trước công bố đã được đáp ứng chưa? |
-| **Ngày công bố** | Khi văn bản có thể truy cập qua kênh tương ứng. | Những nhóm người dùng nào nhìn thấy bản này? |
-| **Ngày có hiệu lực** | Mốc phiên bản được áp dụng cho phạm vi đã xác định. | Hệ thống và các hoạt động xử lý có được đồng bộ đúng lúc không? |
-| **Ngày thay thế/thu hồi** | Khi bản không còn là bản hiệu lực cho phạm vi đó. | Có lưu bản lịch sử và lý do không? |
+| **Drafted date** | When draft was created. | Is this already approved content? |
+| **Reviewed date** | When accountable teams inspected it. | Which content revision was reviewed? |
+| **Approved date** | When authorized approver signed off on text scope. | Were pre-publication conditions met? |
+| **Published date** | When text became accessible via corresponding channels. | Which user groups can see this version? |
+| **Effective date** | Milestone when version applies to defined scope. | Are systems and processing activities synced on time? |
+| **Superseded / retired date** | When edition ceases being active for that scope. | Are historical copy and reason preserved? |
 
-**Công bố trước không luôn có nghĩa xử lý mới đã được phép bắt đầu.** Một mục đích mới có thể cần đánh giá, thông tin trước, lựa chọn/consent hoặc các điều kiện khác tùy luật áp dụng. Ngày có hiệu lực của thông báo không tự thay thế các điều kiện đó.
+**Publishing early does not always mean new processing is already allowed to start.** A new purpose may require assessment, advance notice, choice/consent, or other conditions under applicable law. A notice’s effective date does not substitute for those conditions.
 
-## 3. Tại sao phải quản lý phiên bản?
+## 3. Why Manage Versions?
 
-### 3.1. Minh bạch phải đúng với thời điểm
+### 3.1. Transparency Must Match Point in Time
 
-Người dùng đăng ký tháng trước có thể đã nhìn thấy một nội dung khác người dùng đăng ký hôm nay. Khi xem lại khiếu nại về việc gửi bản tin hoặc chia sẻ dữ liệu, cần biết **ở thời điểm đó hệ thống thực hiện gì và thông báo nào được công bố/hiển thị trong phạm vi tương ứng**.
+Users who registered last month may have seen different wording than users registering today. When reviewing complaints about newsletters or data sharing, one must know **what the system did at that moment and which notice was published/displayed within that scope**.
 
-Một trang chỉ hiển thị nội dung mới nhất không thể tự trả lời câu hỏi này.
+A page showing only the latest text cannot answer that question.
 
-### 3.2. Tránh mục đích mới bị “hợp thức hóa” bằng câu chữ
+### 3.2. Prevent New Purposes From Being “Legitimized” by Wording Alone
 
-Giả sử mục đích ban đầu là hiển thị tiến độ học. Sau đó một nhóm muốn dùng dữ liệu để xếp hạng tuyển dụng và đề nghị thêm dòng “chúng tôi có thể phân tích dữ liệu cho các cơ hội nghề nghiệp”.
+Suppose the original purpose was displaying study progress. Later a team wants to use that data for hiring rankings and proposes adding “we may analyze data for career opportunities.”
 
-**Đó không chỉ là sửa notice.** Phải xem xét mục đích mới, tính cần thiết, cơ sở xử lý, người nhận, tác động, quyền và điều kiện trước khi triển khai. Quản lý phiên bản phải **kết nối quyết định về dữ liệu với quyết định công bố**, không được biến việc sửa văn bản thành phê duyệt tự động.
+**That is not just a notice edit.** New purpose, necessity, processing basis, recipients, impacts, rights, and conditions must be evaluated before deployment. Version management must **tie data decisions to publication decisions**, never turning text edits into automatic approval.
 
-### 3.3. Phân biệt thông báo với consent
+### 3.3. Distinguish Notice From Consent
 
-Người dùng có thể đã đồng ý nhận bản tin dựa trên thông tin của bản thông báo cụ thể. Nếu đơn vị xử lý thay đổi mục đích hoặc phạm vi, bản đồng ý cũ **không tự bao trùm** nội dung mới.
+Users may have consented to newsletters based on disclosures in a specific notice version. If the processor alters purposes or scope, old consent **does not automatically cover** new content.
 
-Cần lưu được:
+Systems should retain:
 
-- Nội dung và phiên bản thông tin đã trình bày ở thời điểm lựa chọn.
-- Mục đích và loại xử lý mà lựa chọn áp dụng.
-- Sự kiện người dùng chọn, từ chối, rút lại hoặc thay đổi.
-- Quyết định đánh giá xem thay đổi có cần lựa chọn mới không.
-- Trạng thái thực thi tương ứng ở API, SDK, job và bên nhận.
+- Content and version of info presented at choice time.
+- Purpose and processing type covered by the choice.
+- Events when user opted in, declined, withdrew, or changed.
+- Assessment decision on whether the change requires a fresh choice.
+- Corresponding enforcement state across APIs, SDKs, jobs, and recipients.
 
-**Bằng chứng thông báo không phải bằng chứng đồng ý.** Việc hệ thống lưu rằng đã hiển thị v2.0 không đồng nghĩa người dùng đã cho phép mọi mục đích mô tả trong v2.0.
+**Notice evidence is not consent evidence.** Logging that v2.0 was displayed does not mean the user authorized every purpose described in v2.0.
 
-### 3.4. Hỗ trợ trách nhiệm giải trình và quyền của chủ thể dữ liệu
+### 3.4. Supporting Accountability and Data Subject Rights
 
-Khi người dùng yêu cầu tiếp cận, đính chính, xóa hoặc khiếu nại, phiên bản notice giúp đối chiếu lời giải thích trước đây với hoạt động xử lý thực tế và các quyết định quản trị. Quyền và ngoại lệ cụ thể phải được xác định theo luật áp dụng; **không mặc định tất cả cá nhân được xem mọi tài liệu nội bộ** chỉ vì tổ chức lưu lịch sử phiên bản.
+When users request access, correction, deletion, or complain, notice versions help reconcile past explanations against real processing and governance decisions. Specific rights and exceptions depend on applicable law; **do not assume every individual gets to inspect all internal documents** merely because the organization retains version history.
 
-## 4. Những đối tượng cần quản lý phiên bản
+## 4. Artifacts Requiring Version Management
 
-Phiên bản thông báo không nhất thiết là một tài liệu PDF duy nhất. Hệ thống có thể có nhiều bề mặt truyền đạt, mỗi bề mặt phục vụ thời điểm và người đọc khác nhau.
+Notice versioning need not cover only a single PDF. Systems can have multiple communication surfaces serving different moments and readers.
 
-| Đối tượng | Ví dụ | Cần liên kết phiên bản thế nào? |
+| Artifact | Example | How to Link Versions |
 | --- | --- | --- |
-| **Thông báo đầy đủ** | Trang quyền riêng tư trên website. | Là bản chuẩn cho một phạm vi/ngôn ngữ đã xác định. |
-| **Thông báo ngắn theo ngữ cảnh** | Giải thích dưới trường email hoặc trước khi bật camera. | Tham chiếu nội dung và hoạt động tương ứng của bản chuẩn. |
-| **Thông tin tại điểm xin consent** | Mô tả lựa chọn nhận bản tin/đo lường. | Có định danh nội dung riêng, liên kết mục đích và phiên bản notice liên quan. |
-| **Thông báo cookie/SDK** | Lớp giải thích công nghệ thiết bị và lựa chọn. | Gắn với cấu hình SDK và yêu cầu áp dụng tại từng khu vực. |
-| **Thông báo cho trẻ em/phụ huynh** | Bản ngôn ngữ đơn giản và thông tin đại diện. | Giữ đúng nội dung cốt lõi, phân định nhóm người đọc và thẩm quyền. |
-| **Thông báo theo khu vực/sản phẩm** | Bản khác nhau theo dịch vụ hoặc luật áp dụng. | Có phạm vi rõ; không để trang của khu vực A hiển thị nhầm cho B. |
-| **Bản dịch** | Tiếng Việt và các ngôn ngữ khác. | Liên kết cùng một thay đổi nội dung, có trạng thái dịch và phê duyệt riêng. |
-| **Tài liệu lịch sử** | Các bản từng có hiệu lực. | Bảo tồn nội dung và metadata để tra cứu/giải trình theo lịch phù hợp. |
+| **Full notice** | Website privacy page. | Authoritative baseline for a defined scope/language. |
+| **Short contextual notice** | Explanation under email field or before camera activation. | References corresponding content and activities of baseline. |
+| **Consent-point info** | Newsletter/analytics choice wording. | Carries own content ID, linked to purpose and related notice version. |
+| **Cookie / SDK notice** | Device-tech explanation and choice layer. | Tied to SDK configs and regional requirements. |
+| **Children / parent notice** | Plain-language and representative versions. | Keeps core truth intact while distinguishing reader groups and authority. |
+| **Regional / product notice** | Variants per service or applicable law. | Clear scope; prevent Region A’s page from displaying to B. |
+| **Translations** | Vietnamese and other languages. | Linked to same substantive change, with separate translation & approval status. |
+| **Historical versions** | Previously active editions. | Preserve content and metadata for lookup/accountability per suitable schedule. |
 
-**Không cần cưỡng ép mọi bản dịch và thông báo theo tính năng mang cùng số phiên bản kỹ thuật.** Điều cần là có **quan hệ phiên bản rõ ràng**, để biết chúng mô tả cùng phạm vi xử lý hay đang lệch nhau.
+**Do not force every translation and feature prompt to share an identical technical version number.** What matters is **clear version lineage**, showing whether they describe the same processing scope or have drifted.
 
-### 4.1. Nhiều phạm vi có thể cùng hiệu lực
+### 4.1. Multiple Scopes May Be Active Simultaneously
 
-Ví dụ một nền tảng có thông báo cho khách truy cập, học viên, nhân viên và đối tác. Tại cùng một thời điểm có thể có **nhiều bản hiệu lực** nếu mỗi bản áp dụng cho một nhóm và khu vực rõ ràng.
+For instance, a platform has notices for visitors, learners, employees, and partners. At the same time, **multiple active versions** can exist when each applies to a clearly separated group and region.
 
-Vì vậy quy tắc “chỉ một notice active duy nhất trên toàn hệ thống” có thể sai. Quy tắc thích hợp hơn là **không có hai bản hiệu lực mâu thuẫn cho cùng phạm vi, ngôn ngữ và điều kiện hiển thị**, trừ khi đã có lý do và cơ chế xác định bản áp dụng.
+Thus, a rule like “only one active notice across the entire system” can be wrong. A better rule is **no two conflicting active versions for the exact same scope, language, and display conditions**, unless deliberate logic selects the applicable one.
 
-## 5. Metadata tối thiểu của một phiên bản
+## 5. Minimum Metadata of a Version
 
-Thông báo nên có một bản ghi metadata được quản lý cùng nội dung.
+Notices should carry managed metadata alongside content.
 
-| Trường | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative Example | Meaning |
 | --- | --- | --- |
-| **notice_id** | learner_privacy_notice | Xác định loại thông báo. |
-| **version_id** | learner_privacy_notice_v2_0_vi | Định danh bất biến cho bản nội dung. |
-| **scope** | learner_portal | Đối tượng/sản phẩm/khu vực được áp dụng. |
-| **locale** | vi | Ngôn ngữ hiển thị. |
-| **status** | approved, scheduled, active, superseded | Giai đoạn của bản nội dung. |
-| **previous_version** | learner_privacy_notice_v1_2_vi | Liên kết phiên bản trước. |
-| **approved_at** | Thời gian kèm múi giờ. | Truy vết phê duyệt. |
-| **published_at** | Thời gian kèm múi giờ. | Xác minh công bố. |
-| **effective_at** | Thời gian kèm múi giờ. | Xác định mốc áp dụng. |
-| **change_summary** | “Bổ sung mô tả gợi ý học liệu.” | Giải thích thay đổi cho người duyệt/người đọc. |
-| **source_references** | Data inventory, flow map, review. | Chứng minh nội dung dựa trên dữ kiện nào. |
-| **reviewers/approver** | Vai trò được giao. | Xác định trách nhiệm. |
-| **content_hash** | Mã băm nội dung chuẩn hóa. | Phát hiện sửa nội dung sau phê duyệt. |
-| **delivery_plan** | Trang web, ứng dụng, kênh người dùng. | Kiểm soát công bố và truyền đạt. |
+| **notice_id** | learner_privacy_notice | Identifies notice type. |
+| **version_id** | learner_privacy_notice_v2_0_vi | Immutable identifier for content edition. |
+| **scope** | learner_portal | Target audience/product/region. |
+| **locale** | vi | Display language. |
+| **status** | approved, scheduled, active, superseded | Lifecycle stage of content. |
+| **previous_version** | learner_privacy_notice_v1_2_vi | Link to prior version. |
+| **approved_at** | Timestamp with timezone. | Traces approval. |
+| **published_at** | Timestamp with timezone. | Verifies publication. |
+| **effective_at** | Timestamp with timezone. | Defines applicability milestone. |
+| **change_summary** | “Added learning recommendation disclosure.” | Explains change to reviewers/readers. |
+| **source_references** | Data inventory, flow map, review. | Shows factual basis for wording. |
+| **reviewers / approver** | Assigned roles. | Establishes accountability. |
+| **content_hash** | Hash of normalized content. | Detects post-approval tampering. |
+| **delivery_plan** | Website, app, user channels. | Controls publishing and communication. |
 
-Không cần thu thập thêm thông tin cá nhân của người dùng chỉ để có metadata bản thông báo. Trường hợp hệ thống ghi dấu người dùng đã nhận hoặc đã đưa ra lựa chọn cần có mục đích, quyền truy cập và lịch giữ riêng.
+Do not collect extra user personal data just to populate notice metadata. If systems log user acknowledgments or choices, those records need dedicated purpose, access controls, and retention schedules.
 
-### 5.1. Ví dụ hồ sơ phiên bản
+### 5.1. Example Version Record
 
 ~~~yaml
 notice:
@@ -160,7 +160,7 @@ notice:
     source_document_ref: managed_notice_content
     content_hash: compute_after_final_approval
   change:
-    summary: "Mô tả một chức năng gợi ý học liệu mới"
+    summary: "Describe a new learning-material recommendation feature"
     triggers:
       - new_derived_data
       - new_processing_purpose
@@ -183,298 +183,298 @@ notice:
     delivery_status: not_started
 ~~~
 
-**Đây là mẫu kỹ thuật để học, không phải bản thông báo thực tế.** Các trường pending, null và requires_validation phải được giải quyết trước khi coi nội dung và hoạt động mới đã đủ điều kiện công bố/triển khai.
+**This is a technical learning template, not a real notice.** `pending`, `null`, and `requires_validation` fields must be resolved before treating content and new activities as ready to publish/deploy.
 
-## 6. Quy tắc đánh số phiên bản và nguyên tắc bất biến
+## 6. Version Numbering Rules and Immutability
 
-Một tổ chức có thể sử dụng số đơn giản (1, 2, 3), ngày, mã duy nhất hoặc quy ước major/minor/patch. Điều quan trọng là cách dùng **nhất quán, không đánh lừa và tra cứu được**.
+Organizations may use sequential numbers (1, 2, 3), dates, unique IDs, or major/minor/patch schemes. What matters is **consistent, non-misleading, lookup-friendly usage**.
 
-### 6.1. Quy ước minh họa
+### 6.1. Illustrative Convention
 
-- **Major:** có thay đổi quan trọng được phê duyệt về mục đích, loại dữ liệu, bên nhận, hệ quả hoặc quyền.
-- **Minor:** có bổ sung/giải thích nội dung đáng chú ý nhưng không mở rộng thực chất hoạt động xử lý.
-- **Patch:** sửa lỗi chính tả, liên kết, trình bày hoặc thông tin không làm thay đổi ý nghĩa đã xác minh.
+- **Major:** approved significant change in purpose, data categories, recipients, effects, or rights.
+- **Minor:** notable additions/clarifications that do not substantively expand processing.
+- **Patch:** fixing typos, links, formatting, or details without altering verified meaning.
 
-Đây chỉ là **quy tắc nội bộ**, không thể thay thế đánh giá pháp lý. Một chỉnh sửa chỉ vài từ đôi khi lại rất quan trọng, ví dụ thay “không chia sẻ với đối tác quảng cáo” thành “có chia sẻ”; không được coi đó là patch nhỏ chỉ vì ít ký tự thay đổi.
+This is solely an **internal rule**, not a substitute for legal judgment. Changing just a few words can be huge—e.g., changing “never share with ad partners” to “may share”; never label that a minor patch merely because few characters changed.
 
-### 6.2. Không sửa âm thầm bản đã công bố
+### 6.2. Never Silently Edit Published Versions
 
-Sau khi nội dung đã được phê duyệt và công bố, nên giữ một **snapshot bất biến hoặc có kiểm soát toàn vẹn**. Khi phát hiện lỗi, tạo phiên bản sửa có liên kết đến bản cũ, ghi lý do, thời điểm và cách người dùng được thông báo khi cần.
+Once content is approved and published, keep an **immutable or integrity-controlled snapshot**. When errors surface, create a corrected version linked to the prior one, logging rationale, timestamp, and user notification where required.
 
-Nếu dùng CMS, có thể bật cơ chế lịch sử sửa, phân quyền xuất bản và lưu bản xuất đã duyệt. Tuy nhiên, **lịch sử bản nháp của CMS chưa chắc tương đương bản đã hiển thị ngoài thực tế**: còn cache, CDN, mobile app, ngôn ngữ và cấu hình phạm vi.
+If using a CMS, enable edit history, publish permissions, and archive approved renders. However, **CMS draft history does not necessarily equal what users saw in production**: caches, CDNs, mobile apps, locales, and scope configs also intervene.
 
-### 6.3. Nội dung nào cần được băm?
+### 6.3. What Content Gets Hashed?
 
-Nếu dùng mã băm để chứng minh bản không bị thay đổi, cần nhất quán:
+If hashing to prove content integrity, keep conventions consistent:
 
-- Dữ liệu nguồn là Markdown, HTML sau kết xuất hay một gói nội dung?
-- Có chuẩn hóa xuống dòng, dấu cách hoặc metadata khi tính không?
-- Các đường dẫn động hoặc template có làm nội dung hiển thị khác bản được băm không?
-- Đã lưu bản hiển thị/snapshot cùng thuật toán và thời gian xác minh chưa?
+- Is source Markdown, rendered HTML, or a content bundle?
+- Are line endings, whitespace, or metadata normalized when hashing?
+- Do dynamic links or templates alter displayed text vs. hashed text?
+- Is the rendered snapshot stored alongside algorithm and verification time?
 
-**Mã băm xác minh tính toàn vẹn kỹ thuật, không tự chứng minh rằng nội dung đúng, được duyệt hoặc người dùng đã nhìn thấy nó.**
+**A hash verifies technical integrity; it does not prove content is accurate, approved, or seen by users.**
 
-## 7. Khi nào phải tạo phiên bản mới?
+## 7. When Must a New Version Be Created?
 
-Mọi thay đổi làm thông tin người dùng được cung cấp không còn chính xác hoặc đầy đủ đều cần **được rà soát để quyết định cách cập nhật**, kể cả khi thay đổi được khởi phát từ kỹ thuật mà không ai gọi là “sửa privacy notice”.
+Any change making provided user info inaccurate or incomplete requires **review to decide update actions**, even when initiated by engineering and nobody calls it “editing the privacy notice.”
 
-### 7.1. Bảng kích hoạt rà soát
+### 7.1. Review Trigger Matrix
 
-| Thay đổi thực tế | Câu hỏi cần kiểm tra | Mức rà soát thường cần |
+| Real Change | Verification Questions | Typical Review Depth |
 | --- | --- | --- |
-| **Sửa lỗi chính tả** | Có thay đổi ý nghĩa hay tính dễ hiểu không? | Biên tập và kiểm tra; đánh giá thêm nếu sửa từ mang nghĩa pháp lý. |
-| **Đổi tên/địa chỉ liên hệ** | Người dùng có còn tìm được đơn vị chịu trách nhiệm không? | Xác minh pháp nhân/kênh liên hệ, cập nhật bản tương ứng. |
-| **Thêm trường dữ liệu** | Trường mới để làm gì, có nhạy cảm hoặc làm tăng độ chi tiết không? | Rà soát mục đích, tối thiểu hóa, cơ sở, thông báo và luồng. |
-| **Thêm SDK/cookie** | Có thu trước lựa chọn, gửi cho ai, với định danh nào? | Đánh giá công nghệ, điều kiện xử lý và thông báo ngữ cảnh. |
-| **Tạo dữ liệu suy diễn/AI** | Có lập hồ sơ, dự đoán, ảnh hưởng hành vi hoặc cơ hội không? | Đánh giá loại dữ liệu, độ tin cậy, hậu quả và PIA/DPIA khi cần. |
-| **Mục đích xử lý mới** | Có phù hợp với mục đích ban đầu và các điều kiện áp dụng không? | Purpose-change review trước khi triển khai. |
-| **Nhà cung cấp hoặc người nhận mới** | Dữ liệu chuyển gì, vai trò và lưu giữ ra sao? | Rà soát chia sẻ/hợp đồng, khu vực xử lý và minh bạch. |
-| **Kéo dài lưu giữ** | Vì sao cần lâu hơn, có nghĩa vụ hoặc mục đích hợp lệ không? | Xem tính cần thiết, lịch giữ, quyền và thông báo. |
-| **Thay đổi quyền/lựa chọn** | Người dùng thực hiện quyền bằng kênh nào, có tác động trạng thái cũ không? | Kiểm thử quy trình và cách giải thích. |
-| **Mở vùng địa lý mới** | Có luật, ngôn ngữ, nơi nhận hoặc thời hạn khác không? | Rà soát phạm vi và phiên bản theo khu vực. |
-| **Phát hiện notice đã công bố sai** | Sai về dữ liệu nào, bao lâu, ảnh hưởng ai? | Đánh giá mức độ, sửa có truy vết, thông báo và xử lý rủi ro khi cần. |
+| **Typo fix** | Does meaning or clarity shift? | Editorial check; deeper review if changing legally meaningful terms. |
+| **Name / contact address change** | Can users still reach the responsible entity? | Verify legal entity/channel, update matching editions. |
+| **Adding data field** | Why needed, is it sensitive or more granular? | Review purpose, minimization, basis, notice, and flow. |
+| **Adding SDK / cookie** | Collects before choice, sent to whom, with which IDs? | Assess tech, processing conditions, and contextual notice. |
+| **Generating inferred / AI data** | Creates profiles, predictions, impacts behavior or opportunities? | Assess data types, reliability, effects, and PIA/DPIA if needed. |
+| **New processing purpose** | Compatible with initial purpose and applicable conditions? | Purpose-change review prior to deployment. |
+| **New vendor or recipient** | What data moves, what role and retention? | Review sharing/contracts, processing region, and transparency. |
+| **Extending retention** | Why longer needed; valid obligation or purpose? | Check necessity, retention schedule, rights, and notice. |
+| **Changing rights / choices** | Which channel do users use; impacts prior states? | Test workflows and explanations. |
+| **Expanding to new geography** | Different laws, languages, destinations, or limits? | Review regional scope and versions. |
+| **Discovering published notice was wrong** | Wrong on which data, for how long, affecting whom? | Assess severity, fix traceably, notify and mitigate risks as needed. |
 
-**Thay đổi sơ đồ hoặc cấu hình có thể là kích hoạt review**, dù nội dung cuối cùng được kết luận không cần sửa. Nên lưu lý do “không cần phiên bản mới” nếu thay đổi đáng kể đã được đánh giá.
+**Diagram or config changes can trigger review** even if final assessment concludes no text edit is needed. Log the “no new version needed” rationale when significant changes are assessed.
 
-### 7.2. Không đánh giá bằng số dòng đã sửa
+### 7.2. Do Not Judge by Lines Changed
 
-Việc thay câu “chúng tôi sử dụng dữ liệu để hiển thị tiến độ” thành “chúng tôi sử dụng dữ liệu để hiển thị và bán thông tin tiến độ cho đối tác” là thay đổi lớn về ý nghĩa. Ngược lại, thay trình bày CSS hoặc chia đoạn có thể không đổi mục đích; nhưng vẫn cần bảo đảm khả năng đọc và toàn vẹn.
+Changing “we use data to show progress” to “we use data to show and sell progress info to partners” is a huge shift in meaning. Conversely, adjusting CSS or paragraph breaks may leave purposes intact—yet still verify readability and integrity.
 
-**Độ lớn thay đổi văn bản không phản ánh độ lớn thay đổi quyền riêng tư.**
+**Text diff size does not reflect privacy impact size.**
 
-## 8. Phân loại thay đổi để chọn cách xử lý
+## 8. Classifying Changes to Choose Handling
 
-Mỗi đề xuất nên được đánh giá theo **ý nghĩa, ảnh hưởng đến cá nhân, căn cứ xử lý và thực tế kỹ thuật**, sau đó mới quyết định mức phê duyệt, thời điểm thông báo và cách triển khai.
+Every proposal should be assessed by **meaning, impact on individuals, processing basis, and technical reality**, before deciding approval tier, notice timing, and rollout method.
 
-### 8.1. Ba nhóm tham khảo
+### 8.1. Three Reference Tiers
 
-**Nhóm A — Biên tập không đổi ý nghĩa:** sửa lỗi gõ, định dạng, bổ sung liên kết nội bộ không làm nội dung chính thay đổi. Cần kiểm tra đúng bản, xác nhận không đổi nghĩa, tạo bản có lịch sử khi chính sách quản trị yêu cầu.
+**Tier A — Non-substantive editorial:** fixing typos, formatting, adding internal links without altering core meaning. Verify right edition, confirm unchanged meaning, version with history if governance policy requires.
 
-**Nhóm B — Làm rõ hoặc thay đổi thông tin vận hành:** đổi đầu mối liên hệ, mô tả chính xác hơn luồng đã có, thay nhóm nhà cung cấp hoặc cách thực hiện quyền. Cần xác minh vận hành và quyết định có cần truyền đạt cho người dùng theo yêu cầu/bối cảnh không.
+**Tier B — Operational clarification or change:** updating contact points, more accurately describing an existing flow, swapping vendor categories or rights channels. Verify operations and decide whether user communication is needed per rules/context.
 
-**Nhóm C — Thay đổi thực chất về xử lý:** mục đích mới, nhóm dữ liệu mới, suy diễn, bên nhận mới, kéo dài thời hạn, giảm quyền hoặc tăng tác động. Cần **đánh giá hoạt động trước**, xử lý điều kiện và rủi ro, sau đó quyết định nội dung thông báo, lựa chọn và thời điểm áp dụng.
+**Tier C — Substantive processing change:** new purposes, new data categories, inference, new recipients, longer retention, narrowed rights, or increased impact. **Assess the activity first**, address conditions and risks, then decide notice content, choices, and effective timing.
 
-Đây là phân nhóm công việc, **không phải ba hạng pháp lý phổ quát**. Một thay đổi tưởng như chỉ thuộc nhóm B vẫn có thể cần rà soát sâu nếu làm sai nguồn dữ liệu hoặc dẫn đến người dùng hiểu nhầm đáng kể.
+These are working tiers, **not three universal legal categories**. A seemingly Tier B edit can still require deep review if it alters data source or substantially misleads users.
 
-### 8.2. Các câu hỏi quyết định
+### 8.2. Decision Questions
 
-1. Nội dung nào trong thông báo hiện tại sẽ trở nên **sai hoặc thiếu**?
-2. Thay đổi làm tăng loại dữ liệu, độ chi tiết, tần suất, người nhận hoặc thời hạn không?
-3. Có tạo suy diễn, lập hồ sơ hoặc quyết định với hệ quả mới không?
-4. Người dùng có thể **kỳ vọng hợp lý** sự thay đổi này từ mục đích ban đầu không?
-5. Có thay đổi cơ sở xử lý, consent, lựa chọn hoặc quyền áp dụng không?
-6. Có người dùng cũ đã cung cấp dữ liệu dưới phiên bản trước không?
-7. Có yêu cầu phải thông báo trước hoặc lấy lựa chọn mới theo luật áp dụng không?
-8. Có thể giảm dữ liệu, giảm hệ quả hoặc không triển khai luồng mới không?
-9. Có cần đánh giá PIA/DPIA hoặc xem lại kết quả đánh giá trước đó không?
-10. Những hệ thống nào cần thay đổi trước thời điểm nội dung có hiệu lực?
+1. Which parts of the current notice become **false or incomplete**?
+2. Does the change increase data categories, granularity, frequency, recipients, or retention?
+3. Does it introduce inference, profiling, or decisions with new consequences?
+4. Could users **reasonably expect** this change from the original purpose?
+5. Does it alter processing basis, consent, choices, or applicable rights?
+6. Did existing users provide data under an earlier version?
+7. Does applicable law require advance notice or fresh choices?
+8. Can data be minimized, impacts reduced, or the new flow withheld?
+9. Is a PIA/DPIA or re-assessment of prior findings needed?
+10. Which systems must update before the text takes effect?
 
-Không nên sử dụng checklist để “đếm số câu có” rồi tự khẳng định tuân thủ. **Quyết định cần dựa trên sự kiện, khung pháp lý và biện pháp thực tế.**
+Never use a checklist to “count yeses” and declare compliance. **Decisions must rest on facts, legal frameworks, and real controls.**
 
-## 9. Quy trình quản lý một phiên bản từ đề xuất đến lưu trữ
+## 9. Version Lifecycle Workflow From Proposal to Archiving
 
-Một luồng công việc có thể gồm chín bước rõ trách nhiệm.
+A workflow can follow nine clearly assigned steps.
 
-### Bước 1 — Khởi tạo yêu cầu thay đổi
+### Step 1 — Initiate Change Request
 
-Người đề xuất ghi: mục đích thay đổi, sản phẩm/nhóm người dùng, luồng dữ liệu liên quan, phiên bản notice hiện tại, thời điểm dự kiến và chủ sở hữu. Nếu thay đổi là do một tính năng mới, liên kết đến hồ sơ phê duyệt tính năng, dữ liệu và đánh giá quyền riêng tư.
+Proposer logs: change purpose, product/user group, related data flows, current notice version, target date, and owner. If driven by a new feature, link to feature, data, and privacy review records.
 
-### Bước 2 — So sánh thực tế hiện tại và tương lai
+### Step 2 — Compare Current vs. Future Reality
 
-Sử dụng data inventory, data flow map, hợp đồng nhà cung cấp, cấu hình SDK, tài liệu API và mô tả nghiệp vụ đã được xác minh. Xác định rõ:
+Use verified data inventory, data flow map, vendor contracts, SDK configs, API docs, and business specs. Clarify:
 
-- Điều gì hiện đang xảy ra?
-- Điều gì sẽ xảy ra sau thay đổi?
-- Dữ liệu nào đã được thu trước đây và có thể được tái sử dụng?
-- Người nhận, nơi lưu và thời hạn nào thay đổi?
-- Nhóm cá nhân nào bị ảnh hưởng?
+- What happens today?
+- What will happen after the change?
+- Which previously collected data may be reused?
+- Which recipients, storage locations, and retention limits change?
+- Which groups of individuals are affected?
 
-Đừng viết một tuyên bố chắc chắn khi người phụ trách chưa biết nhà cung cấp thực sự nhận những trường nào.
+Never write a definitive claim before owners know which fields a vendor truly receives.
 
-### Bước 3 — Phân loại mức thay đổi và đánh giá điều kiện
+### Step 3 — Classify Change Level and Assess Conditions
 
-Người phụ trách quyền riêng tư/pháp lý cùng chủ sở hữu nghiệp vụ đánh giá mục đích, cơ sở xử lý, minh bạch, lựa chọn, người nhận, quyền và rủi ro. Có thể đưa ra kết luận: giữ phạm vi cũ; cần sửa nội dung; chỉ được phát hành sau điều kiện bổ sung; cần thiết kế lại; hoặc không phê duyệt.
+Privacy/legal leads alongside business owners assess purpose, processing basis, transparency, choices, recipients, rights, and risks. Possible outcomes: keep existing scope; revise content; release only after extra conditions; redesign; or reject.
 
-### Bước 4 — Soạn bản mới kèm so sánh nội dung
+### Step 4 — Draft New Version With Diff
 
-Tạo bản nháp với mã phiên bản mới. Có bản so sánh (diff) chỉ ra thêm/bớt/sửa điều khoản; mô tả **ý nghĩa thực tế** của thay đổi, không chỉ số ký tự. Bản ngắn theo tính năng, thông tin consent và bản dịch cũng được đưa vào phạm vi nếu bị ảnh hưởng.
+Create a draft with a new version ID. Produce a diff highlighting additions/removals/edits; explain **practical meaning** of changes, not character counts. Include feature-level summaries, consent text, and translations in scope if impacted.
 
-### Bước 5 — Kiểm tra nội dung, bản dịch và khả năng tiếp cận
+### Step 5 — Check Content, Translations, and Accessibility
 
-Xác minh đúng thuật ngữ, tên bên chịu trách nhiệm, kênh quyền, loại dữ liệu, bên nhận, thời hạn; kiểm tra bản cho mobile, trình đọc màn hình, các ngôn ngữ. Bản dịch không nên tự thêm quyền hoặc làm mất nghĩa vụ do dịch sai.
+Verify accurate terms, responsible entity name, rights channels, data types, recipients, retention; check mobile views, screen readers, and languages. Translations must neither invent rights nor drop duties through mistranslation.
 
-### Bước 6 — Phê duyệt có ghi nhận điều kiện
+### Step 6 — Approve With Recorded Conditions
 
-Phê duyệt trên **snapshot cuối cùng**, kèm mã băm hoặc mã nội dung, phạm vi, ngày, người phê duyệt và điều kiện công bố. Không cho phép chỉnh sửa nội dung sau phê duyệt mà vẫn giữ nguyên bằng chứng cũ.
+Approve on the **final snapshot**, including hash or content ID, scope, date, approver, and publication conditions. Disallow post-approval edits that preserve old approval proof.
 
-### Bước 7 — Lập lịch công bố và truyền đạt
+### Step 7 — Schedule Publication and Communication
 
-Xác định thời gian, kênh, nhóm người dùng, phương thức truyền đạt và cách xác minh. Những thay đổi cần người dùng lựa chọn hoặc có yêu cầu thông báo trước phải được xử lý theo điều kiện áp dụng; đừng dùng một cú nhấp nút Publish để giả định đã đủ.
+Determine timing, channels, user groups, delivery methods, and verification steps. Changes requiring user choices or prior notice must follow applicable conditions; never assume clicking Publish suffices.
 
-### Bước 8 — Kiểm tra triển khai và kích hoạt
+### Step 8 — Verify Deployment and Activation
 
-Kiểm tra bản đúng xuất hiện tại từng điểm truy cập; cấu hình API, SDK, job, chia sẻ, retention và consent khớp với nội dung đã được đánh giá. **Không bật một luồng dữ liệu chưa đủ điều kiện chỉ vì notice đã hiển thị bản mới.**
+Verify the right edition appears at every access point; API, SDK, job, sharing, retention, and consent configs match evaluated text. **Never turn on an unready data flow merely because the notice already shows the new version.**
 
-### Bước 9 — Giám sát, lưu lịch sử và rà soát sau phát hành
+### Step 9 — Monitor, Archive, and Post-Release Review
 
-Lưu snapshot, metadata, kết quả kiểm thử, dấu hiệu công bố và các vấn đề còn mở theo lịch giữ. Xác định phiên bản cũ được thay thế khi nào và cách tra cứu. Theo dõi phản hồi, đường liên hệ, lệch bản dịch, lỗi cache và luồng xử lý mới.
+Archive snapshot, metadata, test outcomes, publish evidence, and open issues per retention schedule. Track when prior versions were superseded and how to look them up. Watch feedback, contact paths, translation drift, cache errors, and new processing flows.
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi notice hoặc luồng dữ liệu"] --> B["Kiểm kê thay đổi thực tế"]
-    B --> C["Đánh giá mục đích, cơ sở, quyền, rủi ro"]
-    C --> D{"Đủ điều kiện để tiếp tục?"}
-    D -- "Không" --> E["Thiết kế lại / dừng hoạt động / làm rõ"]
+    A["Proposed change to notice or data flow"] --> B["Inventory real changes"]
+    B --> C["Assess purpose, basis, rights, risks"]
+    C --> D{"Eligible to proceed?"}
+    D -- "No" --> E["Redesign / halt activity / clarify"]
     E --> B
-    D -- "Có" --> F["Soạn phiên bản mới và bản so sánh"]
-    F --> G["Rà soát nội dung, bản dịch, khả năng tiếp cận"]
-    G --> H["Phê duyệt snapshot và điều kiện"]
-    H --> I["Lập lịch thông báo, lựa chọn và triển khai"]
-    I --> J["Kiểm thử trước khi có hiệu lực"]
-    J --> K{"Kiểm tra đạt?"}
-    K -- "Chưa" --> L["Khắc phục, chưa kích hoạt"]
+    D -- "Yes" --> F["Draft new version and diff"]
+    F --> G["Review content, translations, accessibility"]
+    G --> H["Approve snapshot and conditions"]
+    H --> I["Schedule notice, choices, and rollout"]
+    I --> J["Test before effective date"]
+    J --> K{"Checks pass?"}
+    K -- "Not yet" --> L["Fix, do not activate"]
     L --> J
-    K -- "Đạt" --> M["Công bố và kích hoạt đúng phạm vi"]
-    M --> N["Lưu bản lịch sử, giám sát và rà soát tiếp"]
-~~~
+    K -- "Pass" --> M["Publish and activate within scope"]
+    M --> N["Archive history, monitor, and continue review"]
+~~~~
 
-Sơ đồ là quy trình tham khảo. Người có thẩm quyền phê duyệt và các điều kiện pháp lý phải được xác định theo tổ chức và nơi áp dụng, không thể suy từ sơ đồ.
+This diagram is a reference workflow. Authorized approvers and legal conditions must be set per organization and jurisdiction, never inferred from the diagram.
 
-## 10. Ma trận truy vết phiên bản đến hoạt động xử lý
+## 10. Matrix Tracing Versions to Processing Activities
 
-Mỗi câu trong notice cần có **nguồn sự thật và chủ sở hữu**. Khi thay đổi chức năng, ma trận giúp biết những đoạn nào phải cập nhật và những phiên bản ngắn/bản dịch nào liên quan.
+Every statement in a notice needs **a source of truth and an owner**. When features change, a traceability matrix tells which paragraphs need updating and which short editions/translations are affected.
 
-| Mã hoạt động | Nguồn dữ liệu / hệ thống | Đoạn thông báo | Yếu tố cần kiểm chứng | Kích hoạt review |
+| Activity ID | Data Source / System | Notice Section | Items to Verify | Review Trigger |
 | --- | --- | --- | --- | --- |
-| **P01 — Tài khoản** | Biểu mẫu, dịch vụ xác thực. | Dữ liệu tài khoản, mục đích đăng nhập. | Loại trường, xác thực, lưu giữ. | Thêm định danh hoặc cách đăng nhập mới. |
-| **P02 — Tiến độ** | API hoàn thành bài, kho tiến độ. | Sự kiện học và chỉ số tiến độ. | Dữ liệu quan sát/tạo ra, người xem, quyền. | Thu sự kiện mới, chia báo cáo cho nhóm khác. |
-| **P03 — Phân tích** | SDK, ETL, kho phân tích. | Phân tích, gợi ý, lựa chọn. | Mục đích, nguồn, dữ liệu suy diễn, người nhận. | Thêm SDK hoặc mô hình dự đoán. |
-| **P04 — Thông báo** | Hệ thống email và đối tác. | Người nhận, mục đích thông báo. | Trường gửi, hợp đồng, nơi xử lý, lưu giữ. | Đổi nhà cung cấp hoặc chiến dịch mới. |
-| **P05 — Bảo mật** | Log, giám sát, phát hiện gian lận. | Mục đích bảo vệ hệ thống. | Trường tối thiểu, quyền và thời hạn log. | Bật ghi full payload hoặc thay retention. |
-| **P06 — Quyền chủ thể** | Cổng yêu cầu và hệ thống phụ thuộc. | Các quyền và cách liên hệ. | Kênh hoạt động, xác minh, ngoại lệ. | Thay quy trình hoặc kênh liên hệ. |
-| **P07 — Sao lưu** | Snapshot, kho phục hồi. | Lịch giữ và cách xử lý bản sao nếu cần. | Thời hạn, khôi phục và trạng thái xóa. | Đổi chính sách hoặc khu vực sao lưu. |
+| **P01 — Account** | Forms, auth service. | Account data, login purpose. | Field types, auth, retention. | Adding identifier or new login method. |
+| **P02 — Progress** | Lesson-complete API, progress store. | Learning events and progress metrics. | Observed/generated data, viewers, rights. | Collecting new events, sharing reports with other groups. |
+| **P03 — Analytics** | SDK, ETL, analytics store. | Analytics, recommendations, choices. | Purpose, sources, inferred data, recipients. | Adding SDK or prediction model. |
+| **P04 — Notifications** | Email system and partners. | Recipients, notification purpose. | Sent fields, contract, processing location, retention. | Changing provider or new campaign. |
+| **P05 — Security** | Logs, monitoring, fraud detection. | System protection purpose. | Minimal fields, access rights, log limits. | Enabling full payload logging or changing retention. |
+| **P06 — Subject rights** | Request portal and dependent systems. | Rights and contact methods. | Working channel, verification, exceptions. | Changing workflow or contact path. |
+| **P07 — Backups** | Snapshots, recovery store. | Retention schedule and copy handling if needed. | Duration, restoration, deletion status. | Changing backup policy or region. |
 
-Ma trận không được xây dựng chỉ để “tìm câu chữ cần sửa”. Nếu phát hiện hoạt động P03 chưa có mục đích/căn cứ được xác minh, cần **giải quyết chính hoạt động xử lý** chứ không chỉ thêm một đoạn thông báo mới.
+The matrix must not be built solely to “find wording to edit.” If activity P03 lacks a verified purpose/basis, **resolve the processing activity itself** rather than merely appending a new notice paragraph.
 
-### 10.1. Liên kết với data lineage
+### 10.1. Linking With Data Lineage
 
-Khi một mô hình tạo điểm “có thể cần hỗ trợ” từ tiến độ, cần biết **nguồn nào tạo ra dữ liệu mới, kết quả đi tới ai, ảnh hưởng ra sao**. Thông báo phiên bản mới nên phản ánh loại dữ liệu suy diễn quan trọng và mục đích của nó theo điều kiện áp dụng. Đồng thời data lineage giúp nhóm xử lý quyền đính chính/xóa tại những nơi phụ thuộc.
+When a model generates a “may need support” score from progress, one must know **which sources create the new data, who sees the output, and what impact occurs**. The new notice version should reflect significant inferred data types and purposes under applicable conditions. Meanwhile, data lineage helps handlers execute correction/deletion across dependent stores.
 
-## 11. Công bố, ngày có hiệu lực và thông báo cho người dùng
+## 11. Publication, Effective Date, and User Notification
 
-### 11.1. Ba việc không được đánh đồng
+### 11.1. Three Things Not to Equate
 
-1. **Đưa nội dung lên website:** bản mới có thể truy cập tại một địa chỉ.
-2. **Truyền đạt tới nhóm người dùng liên quan:** người cần nhận được thông tin qua kênh/thời điểm thích hợp.
-3. **Đủ điều kiện thực hiện hoạt động xử lý mới:** những điều kiện về mục đích, căn cứ, lựa chọn, hợp đồng và đánh giá đã được đáp ứng.
+1. **Posting content on a website:** new version is reachable at a URL.
+2. **Communicating to affected user groups:** people receive info via suitable channels/timing.
+3. **Readiness to execute new processing:** conditions on purpose, basis, choices, contracts, and assessments are satisfied.
 
-Ba việc có thể diễn ra ở các thời điểm khác nhau. Không nên ghi “Đã công bố” rồi hiểu rằng mọi người đã đọc, mọi người đã đồng ý hoặc mọi hoạt động mới được phép chạy.
+These three can occur at different times. Never mark “Published” and assume everyone read it, consented, or every new activity may run.
 
-### 11.2. Ví dụ về lịch phát hành
+### 11.2. Example Release Schedule
 
-Giả sử nhóm dự kiến giới thiệu tính năng gợi ý học liệu theo tiến độ vào một ngày đã lên lịch.
+Suppose a team plans to launch progress-based material recommendations on a scheduled date.
 
-| Mốc minh họa | Việc cần hoàn thành |
+| Illustrative Milestone | Work to Complete |
 | --- | --- |
-| **T-14** | Rà soát dữ liệu, mục đích, cơ sở, quyền, người nhận và đánh giá tác động khi cần. |
-| **T-10** | Chốt bản nháp, diff, bản dịch, thông báo theo tính năng và phương án lựa chọn. |
-| **T-7** | Phê duyệt snapshot; lên lịch công bố/truyền đạt theo điều kiện áp dụng. |
-| **T-3** | Kiểm tra web, app, API, SDK, cơ chế consent, log và bản cache trong môi trường thử. |
-| **T0** | Công bố và chỉ kích hoạt hoạt động mới khi các điều kiện liên quan thực sự đã hoàn tất. |
-| **T+1** | Kiểm tra nội dung, đường quyền, trạng thái lựa chọn và giám sát sai lệch. |
-| **Sau đó** | Lưu bằng chứng, giải quyết phản hồi, rà soát nếu có thay đổi. |
+| **T-14** | Review data, purposes, basis, rights, recipients, and impact assessment when needed. |
+| **T-10** | Finalize draft, diff, translations, feature-level notices, and choice plan. |
+| **T-7** | Approve snapshot; schedule publication/communication per applicable conditions. |
+| **T-3** | Test web, app, API, SDK, consent controls, logs, and caches in staging. |
+| **T0** | Publish and activate new processing only once relevant conditions are truly complete. |
+| **T+1** | Verify content, rights paths, choice states, and monitor discrepancies. |
+| **Afterward** | Archive evidence, resolve feedback, review upon changes. |
 
-Các mốc **chỉ để minh họa quản lý dự án**, không phải thời hạn thông báo bắt buộc theo pháp luật. Luật áp dụng có thể yêu cầu thời điểm hoặc quy trình khác; không được dựa vào bảng này để suy ra nghĩa vụ cụ thể.
+These milestones **illustrate project management only**, not statutory notice deadlines. Applicable law may require different timing or procedures; never derive legal obligations from this table.
 
-### 11.3. Hiển thị ngày và múi giờ
+### 11.3. Displaying Dates and Timezones
 
-Trong metadata, nên lưu các mốc theo thời gian nhất quán, ví dụ UTC kèm múi giờ khi cần; khi hiển thị, đổi sang ngày/giờ phù hợp với đối tượng. Cần xử lý các mốc **gần nửa đêm, lịch công bố theo nhiều khu vực, đổi ngày trên thiết bị** để tránh người dùng thấy phiên bản sai.
+In metadata, store timestamps consistently—e.g., UTC with timezone when needed; when displaying, convert to date/time appropriate for the audience. Handle **midnight boundaries, multi-region rollout schedules, and device clock shifts** so users never see the wrong version.
 
-Ngày “Có hiệu lực từ...” trong văn bản phải khớp với cơ chế chọn phiên bản và lịch bật tính năng, không chỉ là một chuỗi ký tự do người biên tập nhập.
+The “Effective from…” date in prose must align with version-selection logic and feature flags, not just be an arbitrary text string typed by an editor.
 
-## 12. Công bố nhất quán trên nhiều kênh
+## 12. Consistent Publication Across Multiple Channels
 
-Một thông báo có thể được truy cập từ website, ứng dụng di động, email, bản ngắn tại biểu mẫu và giao diện consent. Cách phát hành phải tính đến các kênh đó.
+A notice may be accessed from websites, mobile apps, emails, form snippets, and consent UIs. Release processes must cover all of them.
 
-### 12.1. Website, CDN và cache
+### 12.1. Websites, CDNs, and Caches
 
-Khi đăng bản mới:
+When publishing a new version:
 
-- Đảm bảo trang công khai trỏ đúng version_id.
-- Kiểm tra CDN hoặc cache có tiếp tục cung cấp bản cũ không.
-- Dùng cơ chế phiên bản hóa nội dung và chính sách cache phù hợp.
-- Kiểm tra canonical URL và liên kết tới lịch sử phiên bản nếu có.
-- Không để một đường dẫn chung tùy tiện tải hai bản có hiệu lực khác nhau cho cùng phạm vi mà không có cách xác định.
-- Kiểm tra trạng thái khi chưa đăng nhập và khi đang đăng nhập.
+- Ensure public pages resolve to the right `version_id`.
+- Check whether CDNs or caches keep serving old editions.
+- Use content versioning and suitable cache policies.
+- Check canonical URLs and links to version history if present.
+- Never let a single generic URL arbitrarily serve two conflicting active versions for the same scope without deterministic resolution.
+- Test both logged-out and logged-in states.
 
-Nếu nội dung được phân phối qua nhiều vùng, **thời điểm nội dung cập nhật thực tế** có thể khác với thời gian bấm Publish. Cần có kết quả kiểm tra của những đường truy cập quan trọng.
+When content distributes across regions, **actual update propagation time** may lag behind clicking Publish. Verify critical access paths directly.
 
-### 12.2. Ứng dụng di động và ngoại tuyến
+### 12.2. Mobile Apps and Offline States
 
-Ứng dụng có thể lưu thông báo cũ trong gói cài đặt hoặc cache ngoại tuyến. Cần quyết định:
+Apps may bundle old notices in install packages or offline caches. Decide:
 
-- Bản nào là nguồn nội dung hiện tại đáng tin cậy?
-- Ứng dụng cũ có thể tải notice mới mà không cần cập nhật phiên bản app không?
-- Khi offline, người dùng được giải thích phiên bản đang xem như thế nào?
-- Khi ứng dụng kết nối lại, có kiểm tra phiên bản và những lựa chọn cần xác minh không?
-- Hoạt động xử lý tùy chọn có bị khởi chạy trước khi trạng thái hợp lệ được xác nhận không?
+- Which edition serves as the authoritative current source?
+- Can older app versions fetch new notices without an app-store update?
+- When offline, how is the user informed which version they are viewing?
+- Upon reconnecting, does the app check version and choices requiring verification?
+- Can optional processing trigger before valid state is confirmed?
 
-**Không nên coi việc cài bản app mới là bằng chứng người dùng đã đọc hoặc đồng ý với thông báo mới.**
+**Do not treat installing a new app release as proof users read or consented to a new notice.**
 
-### 12.3. Email và thông báo đẩy
+### 12.3. Email and Push Notifications
 
-Khi cần chủ động truyền đạt:
+When proactive outreach is required:
 
-- Xác định đúng **nhóm người nhận**, không gửi toàn bộ danh sách nếu thay đổi chỉ liên quan một tính năng.
-- Nêu nội dung thay đổi bằng lời rõ ràng và liên kết đến phiên bản đầy đủ.
-- Tránh tiết lộ thông tin nhạy cảm trong tiêu đề email hoặc thông báo đẩy.
-- Phân biệt thông báo bắt buộc theo điều kiện xử lý với email tiếp thị tự chọn.
-- Ghi nhận bằng chứng gửi/khả năng phát hành ở mức cần thiết; **không đánh đồng “đã gửi” với “đã đọc”**.
-- Đánh giá tình trạng email không giao được và kênh thay thế phù hợp khi luật/bối cảnh yêu cầu.
+- Target the accurate **recipient group** rather than blasting the whole user base if a change affects only one feature.
+- State what changed plainly and link to the full version.
+- Avoid putting sensitive info inside email subjects or push notifications.
+- Distinguish mandatory notices under processing conditions from optional marketing emails.
+- Record delivery/send evidence as needed; **never equate “sent” with “read.”**
+- Evaluate bounced emails and appropriate alternative channels where law/context requires.
 
-### 12.4. Các trang và thông báo theo ngữ cảnh
+### 12.4. Contextual Pages and Prompts
 
-Nếu bản đầy đủ đã đổi nhưng đoạn giải thích dưới trường thu thập vẫn chứa mục đích cũ, trải nghiệm người dùng sẽ mâu thuẫn. Mỗi lần cập nhật phiên bản cần kiểm tra **mọi điểm thu và điểm lựa chọn** trong data flow map liên quan.
+If the full version changed while the blurb beneath a form field still lists an old purpose, users experience contradictions. Every version update must inspect **every collection and choice point** in the relevant data flow map.
 
-## 13. Liên kết phiên bản thông báo với consent và lựa chọn
+## 13. Linking Notice Versions to Consent and Choices
 
-Đây là phần dễ gây nhầm lẫn nhất: **notice_version** là phiên bản nội dung được công bố; **consent_decision** là sự kiện quyết định của một chủ thể cho một mục đích; **processing_policy** là kết quả đánh giá điều kiện xử lý. Chúng liên kết nhưng không thay thế nhau.
+This is the most error-prone area: `notice_version` is the published content edition; `consent_decision` is a subject’s decision event for a purpose; `processing_policy` is the outcome of assessing processing conditions. They link together yet never substitute for one another.
 
-### 13.1. Tình huống A — Sửa câu chữ không đổi mục đích
+### 13.1. Scenario A — Wording Edit Without Purpose Change
 
-Bản v1.0 nói “Bạn có thể nhận email giới thiệu khóa học mới”; bản v1.1 viết rõ hơn “Nếu lựa chọn nhận, chúng tôi dùng email để gửi thông tin về khóa học mới”. Nếu không đổi bản chất và phạm vi đã được đánh giá, có thể không cần yêu cầu đồng ý lại; nhưng vẫn phải xem điều kiện pháp lý, hồ sơ lựa chọn và sự thay đổi thực tế.
+Version v1.0 said “You may receive emails introducing new courses”; v1.1 clarifies “If you choose to receive them, we use your email to send info about new courses.” Provided nature and assessed scope stayed unchanged, re-consenting may not be required—yet verify legal conditions, choice records, and actual changes.
 
-**Không tự đặt quy tắc “mọi thay đổi notice đều bắt buộc xin consent lại”.** Điều đó có thể gây phiền, khiến người dùng hiểu sai căn cứ xử lý và làm yếu trải nghiệm lựa chọn.
+**Do not invent a blanket rule “every notice change requires re-consent.”** That annoys users, misrepresents processing bases, and degrades choice experiences.
 
-### 13.2. Tình huống B — Mở rộng phạm vi consent
+### 13.2. Scenario B — Expanding Consent Scope
 
-Người học từng chọn nhận email bản tin; bản mới muốn dùng lịch sử tiến độ để phân nhóm tiếp thị cho một đối tác ngoài tổ chức.
+A learner previously opted into newsletter emails; the new version wants to use progress history for ad segmentation shared with an external partner.
 
-Sự đồng ý cũ cho bản tin **không tự bao gồm** hành động phân tích, chia sẻ và người nhận mới. Cần đánh giá mục đích mới, căn cứ xử lý, thông báo, quyền và điều kiện lựa chọn trước khi bật luồng.
+Prior newsletter consent **does not automatically cover** the new analytics, sharing, and recipient. Assess the new purpose, processing basis, notice, rights, and choice conditions before enabling the flow.
 
-### 13.3. Tình huống C — Rút lại đồng ý sau bản mới
+### 13.3. Scenario C — Consent Withdrawal After a New Version
 
-Một người đã đồng ý cho phân tích tùy chọn, sau đó rút lại. Hệ thống phải áp dụng trạng thái rút lại cho đúng mục đích, kể cả khi notice tiếp tục được nâng phiên bản. **Đăng notice mới không xóa hoặc ghi đè ý chí đã rút lại.**
+Someone consented to optional analytics, then withdrew. The system must enforce withdrawal for that exact purpose even as notices keep incrementing versions. **Publishing a new notice never erases or overwrites prior withdrawal.**
 
-### 13.4. Mô hình liên kết
+### 13.4. Linkage Model
 
 ~~~mermaid
 flowchart LR
-    N["Bản notice đã phê duyệt"] -->|"Nội dung/phạm vi"| P["Danh mục mục đích được đánh giá"]
-    N -->|"Phiên bản thông tin"| C["Nội dung giao diện lựa chọn"]
-    C -->|"Hành động của chủ thể"| D[("Sự kiện quyết định consent")]
-    P -->|"Quy tắc được phê duyệt"| E["Bộ kiểm soát xử lý"]
-    D -->|"Trạng thái hiện hành"| E
-    E -->|"Chỉ cho phép hoạt động đủ điều kiện"| S["API, SDK, job, bên nhận"]
-    N -->|"Truy vết lịch sử"| A[("Kho bản thông báo")]
-    D -->|"Bằng chứng có kiểm soát"| B[("Kho quyết định")]
+    N["Approved notice edition"] -->|"Content/scope"| P["Assessed purpose catalog"]
+    N -->|"Disclosure version"| C["Choice UI wording"]
+    C -->|"Subject action"| D[("Consent decision event")]
+    P -->|"Approved rules"| E["Processing gate"]
+    D -->|"Current state"| E
+    E -->|"Allows only eligible activities"| S["APIs, SDKs, jobs, recipients"]
+    N -->|"Historical trace"| A[("Notice repository")]
+    D -->|"Controlled proof"| B[("Decision repository")]
 ~~~
 
-Không nên hiểu rằng mọi mục đích bắt buộc có consent. Bộ kiểm soát phải xét **cơ sở và các quyền áp dụng**; chỉ những mục đích thực sự dựa trên consent mới dùng trạng thái đó theo điều kiện liên quan.
+Do not assume every purpose requires consent. The processing gate must inspect **bases and applicable rights**; only purposes truly grounded in consent rely on that state under relevant conditions.
 
-### 13.5. Bằng chứng quyết định tối thiểu
+### 13.5. Minimum Decision Proof
 
-Một bản ghi lựa chọn minh họa:
+An illustrative choice record:
 
 ~~~json
 {
@@ -490,346 +490,346 @@ Một bản ghi lựa chọn minh họa:
 }
 ~~~
 
-Dữ liệu này là **ví dụ cấu trúc**, không chứng minh một sự đồng ý thật đã hợp lệ. Cần xem điều kiện về tự nguyện, cụ thể, được thông tin, thẩm quyền, hành động và cách thực thi theo luật áp dụng; đồng thời bảo vệ bản ghi lựa chọn như dữ liệu cá nhân.
+This data is a **structural example**, not proof that real consent is valid. Check voluntariness, specificity, informed nature, authority, affirmative action, and execution under applicable law; also protect decision records as personal data.
 
-## 14. Quản lý phiên bản theo ngôn ngữ, khu vực và đối tượng
+## 14. Managing Versions by Language, Region, and Audience
 
-### 14.1. Một phiên bản nội dung có nhiều bản dịch
+### 14.1. One Substantive Version With Multiple Translations
 
-Nên có một **bản nguồn đã chốt ý nghĩa**, danh sách các bản dịch gắn với phiên bản đó, người rà soát và trạng thái hoàn thành.
+Maintain a **meaning-locked baseline**, a list of linked translations, reviewers, and completion status.
 
-Nếu bản tiếng Việt nói người dùng có thể từ chối chia sẻ dữ liệu nhưng bản tiếng Anh bỏ mất câu này, hai bản **không tương đương về ý nghĩa** dù cùng số phiên bản.
+If the Vietnamese edition says users may decline data sharing while the English edition drops that sentence, the two editions **are not equivalent in meaning** despite matching version numbers.
 
-Bảng kiểm bản dịch:
+Translation checklist:
 
-| Thành phần cần đồng nhất | Nguy cơ khi dịch lệch |
+| Element Needing Alignment | Risk of Translation Drift |
 | --- | --- |
-| Loại dữ liệu và nguồn | Dịch thiếu dữ liệu quan sát hoặc suy diễn. |
-| Mục đích và hoạt động | “Gợi ý học liệu” bị viết thành “quảng cáo cá nhân hóa”. |
-| Vai trò và người nhận | Nhầm nhà cung cấp xử lý với bên dùng dữ liệu cho mục đích riêng. |
-| Lựa chọn/consent | Từ “có thể từ chối” thành “phải đồng ý”. |
-| Thời hạn và điều kiện giữ | Bỏ mất ngoại lệ hoặc diễn đạt thành vô hạn. |
-| Quyền và kênh liên hệ | Thiếu cách thực hiện hoặc kênh sai. |
-| Ngày hiệu lực/phạm vi | Hai ngôn ngữ mô tả thời điểm hoặc nhóm áp dụng khác nhau. |
+| Data categories and sources | Omitting observed or inferred data. |
+| Purposes and activities | “Material recommendations” translated as “personalized ads.” |
+| Roles and recipients | Confusing service processors with parties using data for own purposes. |
+| Choices / consent | Turning “may decline” into “must agree.” |
+| Retention and hold conditions | Dropping exceptions or phrasing as indefinite. |
+| Rights and contact channels | Missing execution steps or wrong channel. |
+| Effective date / scope | Two languages state different dates or target groups. |
 
-### 14.2. Tránh “bản dịch đi sau vô thời hạn”
+### 14.2. Avoid “Indefinitely Lagging Translations”
 
-Có thể có thời gian xử lý bản dịch, nhưng không nên cho rằng mọi khu vực đều được phép hiển thị bản cũ trong khi đã áp dụng xử lý mới. Cần lập kế hoạch sao cho **thông tin bắt buộc được truyền đạt đúng đối tượng và thời điểm** theo quy định/bối cảnh.
+Translation takes time, yet never assume every region may display an old notice while new processing runs. Plan so **mandatory disclosures reach the right audience at the right time** per rules/context.
 
-Khi chưa có bản dịch đạt yêu cầu cho nhóm người dùng cần được thông tin bằng ngôn ngữ đó, phải đánh giá giải pháp trước phát hành, không chỉ đánh dấu “dịch sau”.
+When an acceptable translation is missing for a user group requiring notice in that language, evaluate pre-release solutions rather than merely marking “translate later.”
 
-### 14.3. Các nhóm chủ thể khác nhau
+### 14.3. Different Subject Groups
 
-Học viên trưởng thành, trẻ em, phụ huynh, người đại diện, giảng viên và nhân viên có thể liên quan đến **những mục đích và quyền khác nhau**. Nếu hệ thống cần thông báo riêng, hãy ghi phạm vi rõ và kết nối đúng bản.
+Adult learners, children, parents, representatives, instructors, and employees may involve **different purposes and rights**. If systems need separate notices, define scopes clearly and route to the right version.
 
-Không tự suy rằng một phụ huynh đã nhận notice có nghĩa trẻ hoặc người được đại diện đã được thông tin đầy đủ theo yêu cầu áp dụng; việc đại diện và thông báo có điều kiện riêng.
+Never assume a parent receiving a notice means a child or represented person was fully informed per applicable requirements; representation and notice carry distinct conditions.
 
-## 15. Lưu bản lịch sử, toàn vẹn và quyền truy cập
+## 15. Retaining History, Integrity, and Access Controls
 
-Khi bản v2 thay thế v1, bản v1 vẫn có thể cần được lưu trong phạm vi và thời hạn hợp lệ để **giải trình nội dung đã công bố ở thời điểm trước**.
+When v2 replaces v1, v1 may still need retention within valid scope and duration to **account for what was published at an earlier time**.
 
-### 15.1. Gói lưu trữ nên có gì?
+### 15.1. What Should an Archive Package Include?
 
-- Bản nội dung đã được duyệt, đúng định dạng hoặc snapshot hiển thị.
-- Định danh phiên bản, phạm vi, ngôn ngữ.
-- Thời gian công bố, hiệu lực và thời điểm thay thế.
-- Bản diff hoặc tóm tắt thay đổi có ý nghĩa.
-- Người phê duyệt và tham chiếu đến đánh giá.
-- Bằng chứng kiểm thử/công bố thích hợp.
-- Tham chiếu đến nội dung lựa chọn/consent nếu hoạt động liên quan.
-- Lịch giữ và phân quyền đối với hồ sơ chứng cứ.
+- Approved content edition in proper format or rendered snapshot.
+- Version ID, scope, language.
+- Publish, effective, and superseded timestamps.
+- Diff or meaningful change summary.
+- Approvers and references to assessments.
+- Appropriate test/publication evidence.
+- Reference to choice/consent wording if activities relate.
+- Retention schedule and access controls for evidence records.
 
-**Không nhất thiết phải lưu nhật ký từng lượt xem notice của mọi người dùng.** Tùy nghĩa vụ, có thể chỉ cần chứng minh phiên bản đã được công bố đúng kênh, còn sự kiện consent hoặc những lần thông báo bắt buộc có cơ chế lưu bằng chứng riêng.
+**It is not always necessary to log every user’s individual notice views.** Depending on obligations, proving a version was published on the right channel may suffice, while consent events or mandatory notifications maintain separate proof mechanisms.
 
-### 15.2. Lưu giữ lịch sử không đồng nghĩa lưu mọi dữ liệu cá nhân
+### 15.2. Retaining History Does Not Mean Keeping All Personal Data
 
-Bản notice công khai thường không chứa dữ liệu cá nhân của người dùng cụ thể. Nhưng hồ sơ người nhận thông báo, bản ghi lựa chọn, địa chỉ gửi và lịch sử truy cập có thể là dữ liệu cá nhân. Các hồ sơ này cần **mục đích, giới hạn truy cập và lịch giữ riêng**.
+Public notice texts usually hold no specific user personal data. Yet recipient logs, choice records, delivery addresses, and access histories can be personal data. Those records need **their own purpose, access limits, and retention schedules**.
 
-Không nên lưu danh sách email không thời hạn “để chắc rằng ai cũng đã xem notice”; cần xác định nghĩa vụ, bằng chứng vừa đủ và cách xử lý dữ liệu khi hết mục đích.
+Never store email lists indefinitely “to prove everyone saw the notice”; determine obligations, proportionate evidence, and end-of-purpose data handling.
 
-### 15.3. Bảo vệ khả năng truy vết
+### 15.3. Protecting Traceability
 
-Ngăn việc sửa âm thầm bằng:
+Prevent silent edits via:
 
-- Phân quyền người soạn, người duyệt và người xuất bản.
-- Lưu snapshot bất biến hoặc kiểm tra toàn vẹn phù hợp.
-- Ghi nhận các lần thay trạng thái và người thao tác.
-- Giám sát xuất bản ngoài quy trình.
-- Lưu bản lịch sử riêng với trang nội dung đang hoạt động khi cần.
-- Quy trình kiểm tra định kỳ và phục hồi tài liệu.
+- Role separation among authors, approvers, and publishers.
+- Immutable snapshots or appropriate integrity checks.
+- Logging status transitions and actors.
+- Monitoring out-of-band publications.
+- Storing historical archives separately from live editable pages when needed.
+- Periodic verification and document recovery drills.
 
-Những biện pháp bảo mật không tự chứng minh nội dung đúng; **đúng nội dung cần nguồn dữ liệu và kiểm chứng nghiệp vụ**.
+Security measures do not prove content accuracy; **accurate content requires real data sources and business verification**.
 
-## 16. Xử lý phiên bản lỗi, rollback và thay đổi khẩn cấp
+## 16. Handling Faulty Versions, Rollbacks, and Urgent Edits
 
-Không có quy trình nào loại trừ hoàn toàn lỗi. Quản lý phiên bản tốt phải tính trước việc bản đã phê duyệt có thể bị công bố sai, sai địa chỉ liên hệ, thiếu mô tả người nhận hoặc xung đột với hệ thống đang hoạt động.
+No process eliminates all errors. Good version management anticipates that an approved edition may be mispublished, carry a wrong contact address, omit a recipient, or conflict with live systems.
 
-### 16.1. Ba loại lỗi khác nhau
+### 16.1. Three Distinct Error Types
 
-| Tình huống | Bản chất | Hướng xử lý |
+| Situation | Nature | Handling Direction |
 | --- | --- | --- |
-| **Lỗi hiển thị/triển khai** | Bản v2 đã duyệt nhưng CDN vẫn hiển thị v1. | Khôi phục phân phối đúng, kiểm tra phạm vi và lưu bằng chứng thời gian ảnh hưởng. |
-| **Lỗi nội dung đã duyệt** | Bản v2 có một đoạn sai hoặc thiếu. | Đánh giá mức ảnh hưởng, tạo phiên bản sửa có truy vết, truyền đạt phù hợp. |
-| **Hoạt động xử lý không khớp notice** | Bản notice nói không chia sẻ, hệ thống thực tế gửi dữ liệu cho đối tác. | Xử lý **luồng xử lý và rủi ro thực tế**, đánh giá sự cố/nghĩa vụ và biện pháp; không chỉ sửa câu chữ. |
+| **Display / rollout error** | Approved v2 exists, yet CDN still serves v1. | Restore proper delivery, scope affected window, preserve timing evidence. |
+| **Error in approved content** | v2 contains a wrong or missing paragraph. | Assess impact, issue a traceable corrected version, communicate appropriately. |
+| **Processing mismatches notice** | Notice claims no sharing, yet system sends data to a partner. | Address **real processing flow and risk**, assess incident/obligations and controls; never just edit prose. |
 
-### 16.2. Rollback không phải “xóa lịch sử”
+### 16.2. Rollback Is Not “Erasing History”
 
-Nếu bản v2 được công bố sai và quay về hiển thị v1, cần giữ sự kiện **v2 từng được công bố trong một khoảng thời gian** và lý do thay đổi. Không được ghi đè ngày, làm như v2 chưa từng tồn tại.
+If v2 was mispublished and reverted to v1, retain the fact that **v2 was live during that window** and why it reverted. Never overwrite dates pretending v2 never existed.
 
-Một quy trình có thể:
+A workflow may:
 
-1. Phát hiện và xác định phạm vi lỗi (phiên bản, ngôn ngữ, khu vực, kênh, thời gian).
-2. Kiểm tra dữ liệu thực tế đã được xử lý theo hoạt động nào trong giai đoạn đó.
-3. Đánh giá rủi ro, nghĩa vụ truyền đạt hoặc xử lý sự cố nếu áp dụng.
-4. Quyết định tạm ngừng luồng mới, đổi bản hiển thị, sửa phiên bản hay phương án khác.
-5. Duyệt và thực hiện thao tác có truy vết.
-6. Kiểm tra web/app/cache/người dùng và hệ thống xử lý đã đồng bộ.
-7. Lưu lịch sử, khắc phục nguyên nhân và ngăn tái phát.
+1. Detect and scope the error (version, language, region, channel, timeframe).
+2. Check what real data processing occurred during that window.
+3. Assess risks, communication duties, or incident response if applicable.
+4. Decide whether to pause new flows, switch displayed edition, patch version, or take other action.
+5. Approve and execute changes traceably.
+6. Verify web/app/caches/users and processing systems are aligned.
+7. Archive history, fix root cause, and prevent recurrence.
 
-### 16.3. Không sử dụng “rollback notice” để hợp thức hóa luồng dữ liệu
+### 16.3. Never Use “Notice Rollback” to Legitimize Data Flows
 
-Giả sử v2 dự định áp dụng cho hoạt động gợi ý AI nhưng có lỗi nội dung, nhóm đổi lại v1 trong khi pipeline gợi ý vẫn xử lý dữ liệu. Hành vi đó có thể làm **lệch nghiêm trọng giữa thông báo và xử lý**. Cần đánh giá điều kiện tiếp tục hoạt động, có thể phải dừng hoặc giới hạn pipeline, thay vì chỉ thao tác giao diện.
+Suppose v2 aimed to cover AI recommendations yet had a content error, so the team reverts the UI to v1 while the AI pipeline keeps running. That creates a **severe gap between notice and processing**. Evaluate conditions to continue operating; pausing or restricting the pipeline may be necessary rather than merely toggling UI text.
 
-### 16.4. Sửa khẩn cấp
+### 16.4. Urgent Fixes
 
-Với lỗi liên hệ quyền bị hỏng, nội dung nguy hiểm hoặc công bố sai gây tác động lớn, có thể cần cơ chế sửa nhanh có người chịu trách nhiệm và phê duyệt phù hợp. Nhưng “khẩn cấp” không có nghĩa bỏ hết ghi nhận quyết định, không kiểm chứng hoặc công bố một bản chưa phù hợp.
+For broken rights contacts, harmful errors, or high-impact mispublications, maintain a fast-track fix process with accountable owners and proper approvals. Yet “urgent” never means skipping decision logs, verification, or publishing unsuitable text.
 
-## 17. Ví dụ xuyên suốt: Nâng cấp thông báo cho nền tảng học tập
+## 17. End-to-End Example: Upgrading Notices for a Learning Platform
 
-**Bối cảnh giả định:** nền tảng đang có bản v1.0 giải thích đăng ký, ghi tiến độ, cấp chứng chỉ và gửi thông báo cần thiết. Nhóm sản phẩm đề xuất ba thay đổi qua ba đợt.
+**Hypothetical context:** the platform runs v1.0 explaining registration, progress, certificates, and essential notices. Product proposes three changes across three releases.
 
-### 17.1. Đợt A — Làm rõ đường liên hệ quyền riêng tư
+### 17.1. Release A — Clarifying Privacy Contact Path
 
-Bộ phận hỗ trợ đã có một địa chỉ tiếp nhận yêu cầu quyền được xác minh. Thông báo v1.0 mô tả quá chung; nhóm muốn bổ sung kênh cụ thể và hướng dẫn.
+Support now operates a verified intake address for rights requests. Notice v1.0 was too vague; the team wants to add the concrete channel and instructions.
 
-**Cần làm:** xác minh kênh hoạt động, người phụ trách, thời điểm, thủ tục; cập nhật đoạn quyền, kiểm tra bản dịch và đường dẫn; tạo phiên bản mới theo quy ước. Nếu hoạt động xử lý thực chất không đổi, đánh giá liệu có nghĩa vụ truyền đạt thêm không, thay vì tự động xin consent lại.
+**Actions needed:** verify channel works, owner, timing, procedures; update rights section, check translations and links; issue a new version per convention. If substantive processing did not change, assess whether extra user outreach is required rather than automatically re-requesting consent.
 
-**Bằng chứng:** bản diff, kết quả thử gửi yêu cầu, bản được duyệt và xác minh các đường liên kết.
+**Evidence:** diff, test request delivery result, approved edition, and verified links.
 
-### 17.2. Đợt B — Bổ sung dịch vụ email bên ngoài
+### 17.2. Release B — Adding an External Email Service
 
-Đội vận hành đổi dịch vụ gửi email; dịch vụ mới có thể nhận địa chỉ người dùng, nội dung email và trạng thái gửi.
+Operations switches email providers; the new provider may receive user addresses, email content, and delivery status.
 
-**Cần làm:** kiểm tra dữ liệu và mục đích thực sự truyền, vai trò nhà cung cấp, hợp đồng, vị trí xử lý, thời hạn, cách xử lý quyền và yêu cầu thông báo. Nếu chỉ thay nhà cung cấp trong cùng mục đích, kết luận cụ thể về nhu cầu sửa notice và kênh truyền đạt vẫn phải được ghi nhận.
+**Actions needed:** inspect data and purposes actually transmitted, provider role, contract, processing locations, retention, rights handling, and notice requirements. Even if swapping providers under the same purpose, log concrete conclusions on notice edits and outreach needs.
 
-**Điểm kiểm tra:** không mô tả dịch vụ mới là “chỉ nhận email” khi còn nhận nội dung hoặc dữ liệu theo dõi khác; không nói “dữ liệu lưu tại một khu vực” nếu chưa xác minh.
+**Checkpoint:** never describe the new service as “receives email only” if it also receives content or tracking data; never claim “stored in one region” without verifying.
 
-### 17.3. Đợt C — Tạo điểm dự đoán “cần hỗ trợ”
+### 17.3. Release C — Generating a “Needs Support” Prediction Score
 
-Nhóm phân tích đề xuất dùng các sự kiện học để tạo điểm gợi ý, hiển thị cho học viên và có thể cho một nhóm hỗ trợ được phân quyền.
+Analytics proposes using learning events to generate a recommendation score visible to learners and potentially to authorized support staff.
 
-Đây không chỉ là chỉnh notice. Cần:
+This is more than editing a notice. It requires:
 
-- Xác định **mục đích mới hoặc phạm vi mở rộng**, tính cần thiết và biện pháp ít xâm lấn hơn.
-- Phân loại dữ liệu nguồn, phép biến đổi và **dữ liệu suy diễn**.
-- Đánh giá sai lệch, độ tin cậy và những hệ quả đối với học viên.
-- Xác định căn cứ xử lý, minh bạch, lựa chọn/consent khi phù hợp và quyền liên quan.
-- Vẽ luồng tới job, kho điểm, dashboard, log, bản xuất, nhà cung cấp.
-- Xác định lịch giữ, độ mới của điểm, đính chính dữ liệu nguồn và xử lý xóa.
-- Cân nhắc PIA/DPIA khi quy mô, rủi ro và luật áp dụng yêu cầu.
-- Chỉ chốt ngày công bố/hiệu lực khi những điều kiện cần đã hoàn thành.
+- Defining the **new purpose or expanded scope**, necessity, and less intrusive alternatives.
+- Classifying source data, transformations, and **inferred data**.
+- Assessing bias, reliability, and impacts on learners.
+- Determining processing basis, transparency, choice/consent where appropriate, and related rights.
+- Mapping flows across jobs, score stores, dashboards, logs, exports, and providers.
+- Setting retention schedules, score freshness, source data corrections, and deletion handling.
+- Considering PIA/DPIA when scale, risk, and applicable law require.
+- Locking publish/effective dates only once necessary conditions are complete.
 
-### 17.4. Bảng quyết định minh họa
+### 17.4. Illustrative Decision Table
 
-| Đợt | Loại thay đổi | Liên quan đến người dùng | Đầu ra quản trị |
+| Release | Change Type | User Relevance | Governance Output |
 | --- | --- | --- | --- |
-| A: Kênh liên hệ | Làm rõ cách thực hiện quyền. | Dễ tìm và gửi yêu cầu hơn. | Nội dung đã duyệt, đường liên hệ kiểm thử. |
-| B: Nhà cung cấp email | Bên nhận/cấu hình thay đổi. | Dữ liệu có thể đi tới hệ thống khác. | Đánh giá nhà cung cấp, quyết định cập nhật thông báo và luồng chia sẻ. |
-| C: Dự đoán hỗ trợ | Dữ liệu phái sinh và cách sử dụng mới. | Có thể tạo hồ sơ và ảnh hưởng cách hỗ trợ. | Đánh giá mục đích/cơ sở/quyền/rủi ro, notice và kiểm soát hệ thống, PIA nếu cần. |
+| A: Contact channel | Clarifies how to exercise rights. | Easier to find and submit requests. | Approved text, tested contact path. |
+| B: Email provider | Recipient / config changed. | Data may travel to another system. | Vendor assessment, decision on notice update and sharing flow. |
+| C: Support prediction | Derived data and new use. | May build profiles and affect support. | Purpose/basis/rights/risk assessment, notice and system controls, PIA if needed. |
 
-Không được suy rằng A, B, C luôn tương ứng với v1.1, v1.2, v2.0 hay luôn yêu cầu một hình thức thông báo cụ thể. Những quyết định đó phụ thuộc **nội dung thực tế, quy định và quy trình phê duyệt**.
+Never assume A, B, C always map to v1.1, v1.2, v2.0 or always mandate one specific notification form. Those decisions depend on **real substance, rules, and approval workflows**.
 
-## 18. Khung kiểm thử phát hành phiên bản
+## 18. Release Testing Framework for Versions
 
-Kiểm thử cần xác nhận **nội dung và hoạt động xử lý cùng đúng**. Một checklist chỉ đọc chữ trên trang là chưa đủ.
+Testing must confirm **content and processing operations are both right**. A checklist reading text on a page is insufficient.
 
-### 18.1. Kiểm thử nội dung
+### 18.1. Content Checks
 
-- Bản đang công bố đúng mã phiên bản, phạm vi, ngôn ngữ, ngày hiệu lực.
-- Không còn placeholder, địa chỉ liên hệ giả hoặc câu khẳng định chưa xác minh.
-- Dữ liệu, mục đích, nguồn, nhóm bên nhận, lịch giữ, quyền và lựa chọn khớp hồ sơ xử lý.
-- Thông báo ngắn, bản đầy đủ và bản dịch không mâu thuẫn.
-- Nội dung thay đổi được diễn giải dễ hiểu, không chỉ có diff kỹ thuật.
-- Bản cũ vẫn tra cứu được ở nơi đã quy định.
+- Published edition has exact version ID, scope, language, effective date.
+- No placeholders, fake contact addresses, or unverified claims remain.
+- Data, purposes, sources, recipient categories, retention, rights, and choices match processing records.
+- Short notices, full notices, and translations do not contradict.
+- Changes are explained understandably, not just via technical diffs.
+- Historical editions remain retrievable in designated archives.
 
-### 18.2. Kiểm thử kỹ thuật
+### 18.2. Technical Checks
 
-- Trang web công khai, trang đăng nhập, app di động và những điểm theo tính năng dùng đúng phiên bản.
-- CDN/cache không phát bản cũ ngoài kế hoạch.
-- Đường liên hệ và biểu mẫu yêu cầu quyền hoạt động.
-- SDK/API/job không bắt đầu mục đích mới trước khi có đủ điều kiện.
-- Consent/lựa chọn được áp dụng đúng, kể cả từ chối/rút lại.
-- Người dùng cũ không bị coi là đã đồng ý lại chỉ vì xem notice mới.
-- Bản sao lưu/khôi phục không khôi phục sai trạng thái thông báo hoặc lựa chọn.
-- Từng locale/audience được ánh xạ tới đúng notice.
+- Public pages, logged-in screens, mobile apps, and feature touchpoints serve the right version.
+- CDNs/caches do not serve stale editions unexpectedly.
+- Contact paths and rights-request forms work.
+- SDKs/APIs/jobs do not start new purposes before conditions are met.
+- Consent/choices apply properly, including declines/withdrawals.
+- Existing users are never treated as having re-consented solely from viewing a new notice.
+- Backups/restores do not overwrite notice state or choice state improperly.
+- Every locale/audience maps to the right notice.
 
-### 18.3. Ma trận kịch bản
+### 18.3. Scenario Matrix
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khách mới tại điểm đăng ký | Nhận thông báo phù hợp với dữ liệu sẽ thu. |
-| Học viên cũ truy cập sau thay đổi | Thấy phiên bản đúng, được truyền đạt khi điều kiện yêu cầu. |
-| Người dùng chọn từ chối mục đích tùy chọn | Không bị kích hoạt luồng cần consent đã bị từ chối. |
-| Người dùng rút consent trước khi cập nhật notice | Trạng thái rút lại không bị ghi đè bởi việc phát hành bản mới. |
-| Thiết bị ngoại tuyến có nội dung cũ | Có cơ chế kiểm tra/cập nhật, không dùng bản cũ để bật mục đích mới trái điều kiện. |
-| URL lịch sử tới v1.0 | Hiển thị đúng nội dung v1.0 và thông tin bản đã được thay thế. |
-| Khôi phục từ bản sao lưu trước ngày phát hành | Bản notice active và trạng thái lựa chọn được phục hồi đúng từ nguồn đáng tin. |
-| Rollback do lỗi hiển thị | Có truy vết v2 đã từng công bố, không xóa lịch sử và không làm luồng xử lý sai. |
-| Ngôn ngữ thứ hai | Có bản đúng ý nghĩa, ngày và đường liên hệ tương ứng. |
-| Thay nhà cung cấp/SDK | Tài liệu và hoạt động xử lý mới chỉ triển khai sau các đánh giá cần thiết. |
+| New visitor at sign-up | Receives notice matching data about to be collected. |
+| Existing learner visits after change | Sees right version; communicated when conditions require. |
+| User declines optional purpose | Consent-dependent flow never activates on declined choice. |
+| User withdrew consent before notice update | Withdrawal state is never overwritten by publishing a new edition. |
+| Offline device holds stale content | Checks/updates cleanly; never uses stale text to enable new purposes improperly. |
+| Historical URL to v1.0 | Displays accurate v1.0 content and superseded indicator. |
+| Restore from pre-release backup | Active notice and choice states recover accurately from trusted source. |
+| Rollback after display bug | Preserves trace that v2 was briefly live, without erasing history or breaking flows. |
+| Second language | Has meaning-equivalent edition, dates, and working contacts. |
+| Vendor / SDK change | Docs and new processing deploy only after required assessments. |
 
-## 19. Đo lường chất lượng quản lý phiên bản
+## 19. Measuring Version Management Quality
 
-Chỉ số nên giúp phát hiện **nơi notice và hệ thống không khớp**, không chỉ đếm số phiên bản đã xuất bản.
+Metrics should expose **where notices and systems diverge**, rather than merely counting published versions.
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| **Tỷ lệ thay đổi dữ liệu đã qua rà soát notice** | Số thay đổi liên quan được đánh giá / tổng thay đổi liên quan đã nhận diện. | Không coi thay đổi chưa kiểm kê là “không cần review”. |
-| **Tỷ lệ bản phát hành có hồ sơ phê duyệt** | Phiên bản đủ metadata, diff, người duyệt / bản đã phát hành. | Kiểm tra đúng nội dung đã được phê duyệt. |
-| **Số trường hợp lệch notice–data flow** | Tuyên bố không khớp luồng xử lý thực tế. | Phân loại mức ảnh hưởng, xử lý nguyên nhân gốc. |
-| **Tỷ lệ kênh hiển thị đúng phiên bản** | Kênh/locale/audience đã xác minh đúng / tổng kênh trong phạm vi. | Tách “chưa xác minh” khỏi “đạt”. |
-| **Thời gian xử lý thay đổi nội dung** | Khoảng từ yêu cầu đến công bố theo loại thay đổi. | Không dùng tốc độ làm động cơ bỏ qua rà soát quan trọng. |
-| **Số liên kết/kênh quyền bị lỗi** | Điểm người dùng không thể tiếp cận hoặc gửi yêu cầu. | Cần xử lý vận hành, không chỉ sửa văn bản. |
-| **Số sai lệch sau phát hành** | Cache cũ, bản dịch lệch, thông báo thiếu, mục đích mới chạy sớm. | Ưu tiên theo tác động tới cá nhân. |
-| **Tỷ lệ điều kiện consent được kiểm thử** | Luồng có test trạng thái trước/sau lựa chọn / luồng cần kiểm tra. | Không đánh đồng test pass với tính hợp lệ pháp lý. |
+| **Share of data changes reviewed for notice impact** | Relevant changes assessed / total relevant changes identified. | Never treat uninventoried changes as “no review needed.” |
+| **Share of releases with approval records** | Releases with full metadata, diff, approver / total releases. | Check the exact approved content went live. |
+| **Notice–data flow mismatch count** | Claims disagreeing with live processing flows. | Classify severity, fix root cause. |
+| **Channel version accuracy rate** | Channels/locales/audiences verified right / total in scope. | Separate “unverified” from “passing.” |
+| **Content-change turnaround time** | Time from request to publish by change tier. | Never let speed pressure skip vital reviews. |
+| **Broken rights links/channels count** | Points where users cannot reach or submit requests. | Requires operational fix, not just prose edits. |
+| **Post-release discrepancy count** | Stale caches, translation drift, missing notices, premature new flows. | Prioritize by impact on individuals. |
+| **Share of consent conditions tested** | Flows with pre/post-choice tests / flows needing checks. | Never equate passing tests with legal validity. |
 
-Một chương trình có ít phiên bản không nhất thiết là tốt: có thể hệ thống ít đổi, hoặc đã **không cập nhật những thay đổi đáng kể**. Ngược lại, nhiều bản patch cũng không chứng minh minh bạch tốt hơn. **Chất lượng được đo bằng tính chính xác, kịp thời, quyền và khả năng truy vết.**
+A program with few versions is not automatically healthy: systems may change little, or **failed to update for material changes**. Conversely, many patches do not prove better transparency. **Quality is measured by accuracy, timeliness, rights, and traceability.**
 
-## 20. Các lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đổi ngày “Cập nhật lần cuối”. | Không biết nội dung trước là gì. | Lưu snapshot và mã phiên bản bất biến. |
-| Ghi đè bản đã phê duyệt. | Không thể chứng minh người dùng từng thấy nội dung nào. | Tạo bản mới có diff, ngày và người phê duyệt. |
-| Coi Publish là consent. | Người dùng bị suy là đồng ý với mọi mục đích mới. | Quản lý thông báo và quyết định consent tách biệt. |
-| Sửa notice để hợp thức hóa luồng mới. | Hoạt động có thể thiếu điều kiện xử lý phù hợp. | Review mục đích, căn cứ, quyền và rủi ro trước. |
-| Chỉ cập nhật trang web. | App, đoạn ngắn, banner hoặc email vẫn nói thông tin cũ. | Lập danh sách kênh và kiểm thử theo phạm vi. |
-| Dịch thiếu nội dung quan trọng. | Nhóm người dùng khác nhau nhận thông tin mâu thuẫn. | Kiểm tra tương đương ý nghĩa và trạng thái dịch. |
-| Không gắn phiên bản với phạm vi. | Người dùng khu vực A thấy notice của B. | Định danh audience/product/locale/jurisdiction rõ ràng. |
-| Dùng ngày công bố làm ngày được phép xử lý. | Luồng có thể chạy trước khi đủ điều kiện. | Tách published/effective/processing readiness. |
-| Không kiểm tra cache/CDN. | Nội dung cũ vẫn đến người dùng sau phát hành. | Kiểm thử thực tế tại điểm truy cập. |
-| Rollback bằng cách xóa phiên bản lỗi. | Mất lịch sử và bằng chứng sự cố. | Giữ bản lịch sử và ghi quyết định/khắc phục. |
-| Lưu log ai xem mỗi lần vô hạn. | Tạo dữ liệu cá nhân mới không cần thiết. | Thu bằng chứng tối thiểu theo nhu cầu và lịch giữ. |
-| Đổi nhà cung cấp mà không rà soát notice. | Văn bản sai về bên nhận và nơi xử lý. | Gắn duyệt tích hợp với rà soát thông báo. |
-| Cập nhật notice nhưng không sửa quyền thực tế. | Người dùng được hứa lựa chọn không thể thực thi. | Kiểm tra API, SDK, ETL, bên nhận và quyền. |
-| Không có chủ sở hữu tài liệu. | Nội dung cũ không ai chịu trách nhiệm. | Phân công nghiệp vụ, kỹ thuật, privacy và phê duyệt. |
+| Changing only “Last updated” date. | Impossible to know prior wording. | Store immutable snapshots and version IDs. |
+| Overwriting approved versions. | Cannot prove what users saw earlier. | Create new version with diff, dates, and approvers. |
+| Treating Publish as consent. | Users assumed to agree to all new purposes. | Manage notices and consent decisions separately. |
+| Editing notice to legitimize new flow. | Activity may lack valid processing conditions. | Review purpose, basis, rights, and risks first. |
+| Updating only the website. | Apps, snippets, banners, or emails keep showing old info. | Inventory channels and test across scope. |
+| Translating without key clauses. | Different user groups receive conflicting info. | Check semantic equivalence and translation status. |
+| Not scoping versions. | Region A users see Region B’s notice. | Explicitly identify audience/product/locale/jurisdiction. |
+| Using publish date as processing permission date. | Flows may run before conditions are met. | Separate published / effective / processing readiness. |
+| Ignoring cache/CDN. | Stale content keeps reaching users post-release. | Test directly at real access endpoints. |
+| Rolling back by deleting faulty version. | Loses history and incident evidence. | Retain historical edition and log decision/remediation. |
+| Logging every view indefinitely. | Creates unnecessary new personal data. | Collect minimal needed proof per retention schedule. |
+| Changing vendor without reviewing notice. | Text wrong on recipients and processing locations. | Tie integration review to notice review. |
+| Updating notice without fixing real controls. | Users promised choices they cannot enforce. | Verify APIs, SDKs, ETLs, recipients, and rights. |
+| No document owner. | Outdated text with nobody accountable. | Assign business, technical, privacy, and approval owners. |
 
-## 21. Thực hành: Phân tích một đợt phát hành lỗi
+## 21. Practice: Analyzing a Faulty Release
 
-**Tình huống giả định:** nền tảng công bố bản v2.0 vào ngày 30/11. Bản mới giải thích tính năng gợi ý học liệu. Tuy nhiên:
+**Hypothetical scenario:** the platform publishes v2.0 on Nov 30. The new edition explains a material recommendation feature. However:
 
-- Website tiếng Việt đã lên v2.0.
-- Ứng dụng di động vẫn hiển thị v1.0.
-- Bản tiếng Anh v2.0 thiếu đoạn mô tả dữ liệu suy diễn.
-- Một SDK phân tích tùy chọn được bật cho mọi người dùng, kể cả người đã từ chối hoạt động tương ứng.
-- Nhóm hỗ trợ nói rằng “chỉ cần cập nhật ngày hiệu lực trong v2.0 là xong”.
+- The Vietnamese website is on v2.0.
+- The mobile app still shows v1.0.
+- The English v2.0 omits the paragraph describing inferred data.
+- An optional analytics SDK is enabled for everyone, including users who declined the corresponding activity.
+- Support says “just update the effective date in v2.0 and we’re done.”
 
-### 21.1. Tách vấn đề
+### 21.1. Separating the Issues
 
-**Vấn đề nội dung/phân phối:** phiên bản bị lệch giữa web/app, bản dịch thiếu ý nghĩa. Cần kiểm tra phạm vi và thời điểm ảnh hưởng, cập nhật đúng bản, ghi bằng chứng.
+**Content / distribution issue:** versions drifted between web and app, and translation lost meaning. Inspect scope and affected timeframe, deploy the right edition, and record evidence.
 
-**Vấn đề xử lý thực tế:** SDK hoạt động không tôn trọng lựa chọn. Đây không chỉ là lỗi notice; phải xem việc ngừng hoặc hạn chế thu, dữ liệu đã phát sinh, bên nhận, rủi ro và các nghĩa vụ liên quan.
+**Real processing issue:** SDK runs ignoring user choices. This is not merely a notice bug; examine halting or restricting collection, generated data, recipients, risks, and related duties.
 
-**Vấn đề quản trị:** ngày hiệu lực không đại diện cho tính hợp lệ của việc xử lý. Cần đối chiếu hồ sơ đánh giá, điều kiện consent hoặc các quyền khác, và bản phê duyệt.
+**Governance issue:** effective date does not represent processing lawfulness. Reconcile assessment records, consent conditions or other rights, and approval records.
 
-### 21.2. Kế hoạch khắc phục
+### 21.2. Remediation Plan
 
-1. Phân công người chịu trách nhiệm và xác định nguồn thông tin chính xác.
-2. Xác minh sự kiện và phạm vi tác động ở từng kênh, ngôn ngữ, nhóm người dùng.
-3. Áp dụng biện pháp giảm rủi ro tức thời cho SDK/luồng xử lý nếu cần theo quy trình.
-4. Kiểm tra hồ sơ mục đích, cơ sở, lựa chọn, người nhận và dữ liệu phát sinh.
-5. Sửa nội dung/bản dịch bằng phiên bản có truy vết, không ghi đè âm thầm.
-6. Kiểm tra app, CDN, web, banner và lựa chọn; xác nhận trạng thái consent còn đúng.
-7. Đánh giá việc truyền đạt bổ sung cho người dùng và nghĩa vụ sự cố nếu có theo quy định áp dụng.
-8. Ghi nhận bằng chứng, rủi ro còn lại và hành động ngăn tái phát.
+1. Assign accountable owner and establish accurate source of truth.
+2. Verify events and impact scope per channel, language, and user group.
+3. Apply immediate risk-reduction steps to the SDK/processing flow per workflow if needed.
+4. Inspect records of purpose, basis, choices, recipients, and generated data.
+5. Fix content/translations via a traceable version, never silent overwrites.
+6. Verify apps, CDNs, web, banners, and choices; confirm consent states remain intact.
+7. Assess supplemental user notifications and incident duties if applicable under rules.
+8. Document evidence, residual risk, and preventive actions.
 
-**Không nên** đánh dấu hoàn tất chỉ vì v2.0 xuất hiện trên website; tiêu chí đóng phải bao gồm **dòng dữ liệu thật đã được xử lý đúng điều kiện**.
+**Never** mark complete merely because v2.0 renders on the website; closure criteria must verify **real data flows operate under proper conditions**.
 
-## 22. Câu hỏi luyện tập
+## 22. Practice Questions
 
-### Câu hỏi 1 — Sửa một câu nhỏ
+### Question 1 — Editing One Small Sentence
 
-Thông báo v1.0 ghi “không chia sẻ dữ liệu học tập với bên quảng cáo”. Nhóm sửa thành “có thể chia sẻ dữ liệu học tập với đối tác” và gọi đây là bản vá câu chữ.
+Version v1.0 stated “we do not share learning data with advertising parties.” The team edits it to “may share learning data with partners” and calls it a wording patch.
 
-**Hỏi:** Mức thay đổi cần đánh giá là gì?
+**Question:** What review level is needed?
 
-**Gợi ý:** Dù chỉ sửa ít từ, ý nghĩa về người nhận và mục đích thay đổi đáng kể. Cần kiểm tra hoạt động xử lý thực tế, mục đích, căn cứ, minh bạch, lựa chọn, hợp đồng và các quyền trước khi công bố hoặc triển khai; không được coi là patch nhỏ theo số ký tự.
+**Hint:** Even changing a few words drastically shifts recipients and purposes. Inspect real processing, purposes, basis, transparency, choices, contracts, and rights before publishing or deploying; never treat as a minor patch by character count.
 
-### Câu hỏi 2 — Người dùng cũ đã đồng ý nhận bản tin
+### Question 2 — Existing Users Consented to Newsletters
 
-Bản v2.0 bổ sung chức năng gợi ý học liệu, nhưng nhóm phát triển cho rằng tất cả người từng nhận bản tin đều đã đồng ý cho chức năng mới.
+Version v2.0 adds material recommendations, and engineering assumes everyone who opted into newsletters already consented to the new feature.
 
-**Hỏi:** Lập luận này đúng không?
+**Question:** Is this reasoning valid?
 
-**Gợi ý:** Không. Đồng ý cho bản tin có phạm vi khác với phân tích/gợi ý. Cần xem căn cứ và quyền áp dụng cho mục đích mới; không tự dùng quyết định cũ như consent toàn diện.
+**Hint:** No. Newsletter consent has a different scope than analytics/recommendations. Examine basis and applicable rights for the new purpose; never stretch old decisions as blanket consent.
 
-### Câu hỏi 3 — Bản hiển thị đã đúng nhưng dữ liệu sai
+### Question 3 — Displayed Text Right Yet Data Wrong
 
-Website đã hiển thị nội dung v2.0 chính xác, trong khi SDK gửi thêm định danh thiết bị chưa được đánh giá cho đối tác phân tích.
+The website renders v2.0 accurately, while an SDK sends an unassessed device identifier to an analytics partner.
 
-**Hỏi:** Có thể kết luận notice versioning thành công?
+**Question:** Can notice versioning be deemed successful?
 
-**Gợi ý:** Không. Quản lý phiên bản cần nối văn bản với luồng thật; phải giải quyết hoạt động dữ liệu, không chỉ kết quả công bố.
+**Hint:** No. Version management must tie copy to live flows; resolve the data activity itself, not just publication results.
 
-### Câu hỏi 4 — Muốn xóa bản cũ để đỡ nhầm
+### Question 4 — Wanting to Delete Old Versions to Avoid Confusion
 
-Quản trị viên đề nghị xóa mọi bản notice cũ khỏi kho vì chỉ bản hiện tại còn hiệu lực.
+An admin proposes deleting all old notices from the store since only the current one is active.
 
-**Hỏi:** Nên làm gì?
+**Question:** What should be done?
 
-**Gợi ý:** Xác định lịch giữ và mục đích giải trình; bảo tồn snapshot, ngày áp dụng và bằng chứng cần thiết trong phạm vi hợp lệ. Có thể hiển thị nhãn “bản lịch sử” để tránh nhầm, thay vì ghi đè hoặc xóa vô điều kiện.
+**Hint:** Check retention schedules and accountability needs; preserve snapshots, effective dates, and required proof within valid scope. Label historical versions clearly instead of overwriting or deleting unconditionally.
 
-### Câu hỏi 5 — Bản dịch chưa sẵn sàng
+### Question 5 — Translation Not Ready
 
-Bản tiếng Việt về mục đích mới đã phê duyệt, bản ngôn ngữ khác đang dịch. Tính năng định bật cho tất cả người dùng ngày mai.
+The Vietnamese edition for a new purpose is approved while other languages are still translating. The feature is slated to turn on for all users tomorrow.
 
-**Hỏi:** Có được triển khai chung không?
+**Question:** Can it launch globally?
 
-**Gợi ý:** Cần xác định nghĩa vụ thông báo và đối tượng, cách truyền đạt đủ rõ, tình trạng dịch và điều kiện xử lý. Không giả định bản tiếng Việt luôn đủ cho mọi nhóm; có thể cần điều chỉnh thời điểm/phạm vi phát hành.
+**Hint:** Determine notice obligations and audiences, clear delivery methods, translation status, and processing conditions. Never assume Vietnamese suffices for all groups; adjust launch timing or scope if needed.
 
-### Câu hỏi 6 — Chỉ có ngày và số phiên bản
+### Question 6 — Only Date and Version Number
 
-Kho hồ sơ ghi “v3, cập nhật tháng 11” nhưng không giữ nội dung v3, người phê duyệt hay phạm vi áp dụng.
+The archive lists “v3, updated Nov” without preserving v3 text, approvers, or applicable scope.
 
-**Hỏi:** Thiếu điều gì?
+**Question:** What is missing?
 
-**Gợi ý:** Thiếu snapshot, mã duy nhất, ngày/giờ rõ ràng, phạm vi, người phê duyệt, liên kết bản trước, lý do và bằng chứng công bố. Không thể tái dựng chính xác nội dung từ số phiên bản.
+**Hint:** Missing snapshot, unique ID, exact date/time, scope, approvers, link to prior version, rationale, and publish evidence. Content cannot be reconstructed accurately from a version number alone.
 
-### Câu hỏi 7 — Rollback sau một lỗi
+### Question 7 — Rollback After a Bug
 
-Bản v2.0 đã xuất hiện trên app trong hai giờ rồi bị trả về v1.0 do lỗi. Nhóm xóa mọi dấu vết v2.0 và nói nó chưa từng công bố chính thức.
+Version v2.0 appeared in the app for two hours before rolling back to v1.0 due to a bug. The team deletes all traces of v2.0 and says it was never officially published.
 
-**Hỏi:** Vì sao cách xử lý có vấn đề?
+**Question:** Why is that handling problematic?
 
-**Gợi ý:** Người dùng có thể đã thấy v2.0; việc xóa lịch sử làm mất khả năng giải trình. Cần ghi nhận thời gian, phạm vi, nguyên nhân, biện pháp và kiểm tra các luồng liên quan; giữ hồ sơ trong thời hạn phù hợp.
+**Hint:** Users may already have seen v2.0; erasing history destroys accountability. Record timeframe, scope, root cause, mitigations, and check affected flows; retain records for an appropriate duration.
 
-## 23. Danh sách kiểm tra trước khi công bố phiên bản
+## 23. Pre-Release Checklist for Publishing a Version
 
-- [ ] Có người sở hữu thông báo, phạm vi áp dụng, ngôn ngữ và đối tượng cụ thể.
-- [ ] Mã phiên bản mới là duy nhất; bản trước và nội dung lịch sử được liên kết.
-- [ ] Đã so sánh nội dung với phiên bản trước, ghi lý do và ý nghĩa thay đổi.
-- [ ] Đã đối chiếu hoạt động thật với data inventory, data flow map, bên nhận, căn cứ và lịch giữ.
-- [ ] Mục đích mới hoặc thay đổi thực chất đã qua review; không coi sửa notice là cấp quyền xử lý.
-- [ ] Đã xét nhóm dữ liệu mới, suy diễn, profiling, quyết định tự động hoặc ảnh hưởng đáng kể.
-- [ ] Đã xác định nghĩa vụ minh bạch, thời điểm, quyền và consent/lựa chọn theo luật áp dụng.
-- [ ] Đã xem xét PIA/DPIA hoặc cập nhật đánh giá khi mức rủi ro/các điều kiện đòi hỏi.
-- [ ] Đã kiểm tra người chịu trách nhiệm, kênh liên hệ, quyền chủ thể và các liên kết hoạt động.
-- [ ] Đã kiểm tra bản dịch và thông báo ngắn theo ngữ cảnh không lệch ý nghĩa.
-- [ ] Có snapshot nội dung được phê duyệt, người duyệt, ngày và kiểm soát toàn vẹn.
-- [ ] Ngày công bố và có hiệu lực được xác định riêng; múi giờ và phạm vi rõ ràng.
-- [ ] Kế hoạch truyền đạt cho nhóm liên quan được thiết kế theo yêu cầu/bối cảnh.
-- [ ] Hệ thống xử lý mới chỉ được kích hoạt khi đủ điều kiện, không chỉ vì trang đã được đăng.
-- [ ] Đã kiểm tra web, app, CDN/cache, ngôn ngữ, thiết bị ngoại tuyến và các kênh liên quan.
-- [ ] Các luồng consent/lựa chọn được kiểm tra, không tự đồng ý lại hoặc ghi đè sự rút lại.
-- [ ] Bản lịch sử và hồ sơ công bố có lịch giữ, quyền truy cập và kế hoạch tra cứu hợp lệ.
-- [ ] Có quy trình phát hiện lỗi, rollback, sửa khẩn cấp và kiểm tra luồng dữ liệu thật.
-- [ ] Có giám sát sai lệch sau phát hành, chủ sở hữu vấn đề và điều kiện đóng rủi ro.
-- [ ] Những điều chưa xác minh được gắn trạng thái rõ ràng; không đưa vào thông báo như sự thật đã kiểm chứng.
+- [ ] Notice has an owner, defined scope, language, and target audience.
+- [ ] New version ID is unique; prior version and historical content are linked.
+- [ ] Compared content against prior version, documenting rationale and change meaning.
+- [ ] Reconciled real operations with data inventory, data flow map, recipients, basis, and retention schedule.
+- [ ] New purposes or substantive changes passed review; never treated notice edits as processing permission.
+- [ ] Considered new data categories, inferences, profiling, automated decisions, or significant impacts.
+- [ ] Identified transparency duties, timing, rights, and consent/choices under applicable law.
+- [ ] Reviewed PIA/DPIA or updated assessments when risk/conditions require.
+- [ ] Verified responsible entity, contact channels, subject rights, and working links.
+- [ ] Checked translations and contextual short notices for meaning alignment.
+- [ ] Preserved approved content snapshot, approvers, dates, and integrity controls.
+- [ ] Separate publish and effective dates set; timezone and scope clear.
+- [ ] Outreach plan for affected groups designed per rules/context.
+- [ ] New processing systems activate only once eligible, not merely because the page went live.
+- [ ] Tested web, app, CDN/cache, languages, offline devices, and related channels.
+- [ ] Tested consent/choice flows—never auto-re-consenting or overwriting withdrawals.
+- [ ] Historical versions and publish logs have valid retention, access controls, and retrieval plans.
+- [ ] Processes exist for bug detection, rollback, urgent fixes, and verifying live data flows.
+- [ ] Post-release discrepancy monitoring, issue owners, and risk-closure criteria exist.
+- [ ] Unverified items carry clear status; never published as verified fact.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Quản lý phiên bản thông báo** là bảo đảm mỗi bản privacy notice có **nội dung xác định, phạm vi, ngôn ngữ, ngày phê duyệt, ngày công bố, ngày có hiệu lực, lịch sử thay đổi và trách nhiệm rõ ràng**. Bản đã công bố phải có thể truy vết, thay vì âm thầm bị ghi đè mỗi khi đổi câu chữ.
+**Notice version management** ensures every privacy notice edition carries **defined content, scope, language, approval date, publish date, effective date, change history, and clear ownership**. Published editions must remain traceable rather than silently overwritten with every copy tweak.
 
-Khi dữ liệu, mục đích, người nhận, thời hạn, suy diễn hoặc quyền của cá nhân thay đổi, nhóm cần **xem xét hoạt động xử lý trước, đánh giá điều kiện phù hợp, cập nhật nội dung và kênh thông báo, kiểm thử kỹ thuật rồi mới triển khai đúng phạm vi được phép**. Việc đăng một bản notice mới không đồng nghĩa người dùng đã đồng ý; phiên bản notice và bằng chứng consent là hai hệ thống dữ liệu khác nhau nhưng phải liên kết chính xác.
+Whenever data, purposes, recipients, retention, inferences, or individual rights change, teams must **review the processing activity first, evaluate appropriate conditions, update notice content and channels, run technical checks, and only then deploy within permitted scope**. Posting a new notice does not mean users consented; notice versions and consent proof are two distinct data systems that must link accurately.
 
-Trong **SECURITY_DATA_PROTECTION_PRIVACY**, phiên bản hóa thông báo là một phần thực hành **Privacy by Design**: từ xác định mục đích, giảm thu thập, minh bạch và lựa chọn cho đến quản lý chia sẻ, lưu giữ, xóa, thực hiện quyền và đánh giá tác động. **Một phiên bản chỉ thực sự có giá trị khi người dùng được thông tin phù hợp và hệ thống xử lý dữ liệu trung thực với điều đã công bố.**
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, notice versioning is a practical expression of **Privacy by Design**: from purpose specification, collection minimization, transparency, and choices through sharing governance, retention, deletion, exercising rights, and impact assessment. **A version is only truly valuable when users are appropriately informed and systems process data faithfully to what was disclosed.**

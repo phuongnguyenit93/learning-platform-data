@@ -1,259 +1,259 @@
-# Impersonation cùng yêu cầu kiểm soát, truy vết
+# Impersonation with Control and Traceability Requirements
 
-Impersonation cho phép một quản trị viên được cấp quyền bắt đầu phiên làm việc dưới danh tính của một người dùng khác. Trong nền tảng quản lý danh tính tập trung như Keycloak, đây là công cụ mạnh để hỗ trợ người dùng và điều tra lỗi phân quyền. Đồng thời, nó tạo ra một đường đi đặc quyền: nhân viên hỗ trợ có thể truy cập ứng dụng bằng quyền của người dùng đích mà không biết mật khẩu của họ.
+Impersonation allows an authorized administrator to start a working session under the identity of another user. In a centralized identity platform like Keycloak, it is a powerful tool for user support and troubleshooting authorization bugs. At the same time, it creates a privileged path: support staff can enter applications with the target user's permissions without knowing their password.
 
-Vì Keycloak phục vụ nhiều client, giao thức OIDC/SAML và có thể nhiều tenant, tác động của một lần impersonation thường vượt ra ngoài màn hình quản trị người dùng. Thiết kế phải trả lời ba câu hỏi xuyên suốt: **ai được phép làm thay ai, được làm những gì và chứng minh được điều đó bằng bằng chứng nào**.
+Because Keycloak serves multiple clients, OIDC/SAML protocols, and potentially multiple tenants, the impact of impersonation reaches well beyond the user management screen. Designs must answer three recurring questions: **who may act on behalf of whom, what may they do, and what evidence proves it**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt impersonation với đăng nhập thông thường và các cơ chế ủy quyền khác.
-- Thiết kế quyền quản trị và phạm vi người dùng đích theo nguyên tắc tối thiểu.
-- Xây dựng quy trình hỗ trợ có giới hạn thời gian, ranh giới tenant và hành động bị cấm.
-- Liên kết sự kiện từ Keycloak, quy trình phê duyệt và ứng dụng để truy vết người thao tác thật.
-- Xử lý phiên còn hiệu lực, sự cố lạm dụng và yêu cầu kiểm toán.
+- Distinguish impersonation from normal login and other delegation mechanisms.
+- Design administrative permissions and target-user scopes using least privilege.
+- Build support workflows with time limits, tenant boundaries, and prohibited actions.
+- Correlate events across Keycloak, approval workflows, and applications to trace the real actor.
+- Handle active sessions, misuse incidents, and audit requirements.
 
-## 1. Hiểu đúng danh tính của phiên impersonation
+## 1. Understand the True Identity of an Impersonation Session
 
-Giả sử nhân viên hỗ trợ `support-anna` cần kiểm tra vì sao `user-minh` không mở được trang báo cáo. Sau khi impersonate, ứng dụng có thể nhận một phiên đăng nhập mang danh tính `user-minh`, với những role, group và thông tin hồ sơ liên quan đến người dùng này.
+Suppose support agent `support-anna` needs to investigate why `user-minh` cannot open a reports page. After impersonating, applications may receive a login session carrying `user-minh`'s identity, along with that user's roles, groups, and profile info.
 
-Điều đó không có nghĩa Minh vừa đăng nhập bằng mật khẩu, vừa hoàn thành MFA hay đồng ý để Anna thực hiện mọi giao dịch. Cơ sở để tạo phiên là đặc quyền quản trị của Anna. Nếu ứng dụng chỉ nhìn danh tính người dùng đích, ứng dụng có thể không phân biệt được phiên hỗ trợ với phiên do Minh trực tiếp tạo.
+That does not mean Minh just entered a password, completed MFA, or consented to Anna performing every transaction. The basis for the session is Anna's administrative privilege. If applications only inspect the target user's identity, they may be unable to tell a support session apart from a session Minh started directly.
 
-| Khía cạnh | Đăng nhập của người dùng | Phiên impersonation |
+| Aspect | Normal User Login | Impersonation Session |
 |---|---|---|
-| Người thao tác thực tế | Thường là chính người dùng | Quản trị viên hoặc nhân viên hỗ trợ |
-| Danh tính nghiệp vụ tại ứng dụng | Người đăng nhập | Thường là người dùng đích |
-| Bằng chứng xác thực | Luồng đăng nhập đã cấu hình cho người dùng | Đặc quyền và phiên quản trị cho phép impersonation |
-| Quyền tại ứng dụng | Quyền của người dùng theo chính sách ứng dụng | Có thể trở thành quyền của người dùng đích nếu ứng dụng không bổ sung hạn chế |
-| Trách nhiệm truy vết | Liên kết phiên với người dùng | Phải giữ cả người thao tác thật và người dùng đích |
+| Actual human operator | Usually the user themselves | Administrator or support agent |
+| Business identity at application | The logged-in user | Usually the target user |
+| Authentication evidence | Login flow configured for user | Admin privilege and session authorizing impersonation |
+| Permissions at application | User's permissions per app policy | May equal target user's full rights unless app adds restrictions |
+| Audit accountability | Ties session to user | Must preserve both real actor and target user |
 
-Một phiên có thể đăng nhập thành công nhưng không được phép thực hiện hành động tài chính, thay đổi thông tin bảo mật hoặc tải dữ liệu hàng loạt. Xác thực danh tính và cho phép hành động vẫn là hai quyết định riêng biệt.
+A session may successfully authenticate yet still be barred from financial actions, security setting changes, or bulk exports. Identifying the principal and authorizing actions remain two distinct decisions.
 
-### Không đồng nhất với các cơ chế khác
+### Do Not Conflate with Other Mechanisms
 
-- **Ủy quyền nghiệp vụ:** người dùng chủ động cho một người khác quyền thực hiện một số công việc. Ứng dụng có thể ghi rõ “Anna thực hiện thay Minh”, cùng phạm vi và thời hạn. Impersonation quản trị không tự cung cấp mô hình ủy quyền nghiệp vụ này.
-- **Service account:** danh tính máy dành cho tiến trình tự động. Không nên dùng impersonation để che giấu hoạt động tự động dưới tên một người dùng.
-- **Token exchange:** cơ chế trao đổi token có các quy tắc và khả năng phụ thuộc cấu hình, phiên bản, loại luồng. Không mặc định rằng token exchange, impersonation trên Admin Console và quan hệ actor/subject trong token có cùng ngữ nghĩa.
-- **Đặt lại mật khẩu:** thay đổi phương thức xác thực của người dùng. Không cần đặt lại mật khẩu hoặc yêu cầu người dùng cung cấp OTP chỉ để thực hiện hỗ trợ bằng impersonation.
+- **Business delegation:** a user actively grants someone else permission to perform certain tasks. Applications can record "Anna acting for Minh," with scope and expiration. Admin impersonation does not automatically provide this business delegation model.
+- **Service accounts:** machine identities for automated jobs. Never use impersonation to disguise automated processes under a human user's name.
+- **Token exchange:** token-exchange mechanisms have rules and capabilities dependent on configuration, version, and flow type. Do not assume token exchange, Admin Console impersonation, and token actor/subject claims share identical semantics.
+- **Password resets:** changing a user's authentication credential. There is no need to reset passwords or ask users for OTPs just to provide support via impersonation.
 
-Với tác vụ như chẩn đoán role, group hoặc thuộc tính hồ sơ, kiểm tra cấu hình và log có thể đã đủ. Chỉ sử dụng impersonation khi cần quan sát hành vi thực sự dưới quyền của người dùng đích.
+For tasks such as inspecting roles, groups, or profile attributes, checking configuration and logs may already suffice. Use impersonation only when observing real behavior under the target user's permissions is necessary.
 
-## 2. Ranh giới tin cậy và phạm vi ảnh hưởng
+## 2. Trust Boundaries and Blast Radius
 
-Một lần impersonation liên quan đến nhiều hệ thống:
+An impersonation event spans multiple systems:
 
 ```mermaid
 sequenceDiagram
-    participant S as Nhân viên hỗ trợ
-    participant P as Quy trình hỗ trợ và phê duyệt
+    participant S as Support Agent
+    participant P as Support & Approval Workflow
     participant K as Keycloak
-    participant A as Ứng dụng nghiệp vụ
-    participant L as Kho bằng chứng tập trung
-    S->>P: Yêu cầu theo ticket, tenant và người dùng đích
-    P->>P: Kiểm tra phạm vi, phê duyệt, thời hạn
-    S->>K: Thực hiện impersonation bằng quyền đã cấp
-    K-->>L: Sự kiện xác thực và quản trị đã bật
-    K-->>S: Thiết lập phiên theo người dùng đích
-    S->>A: Mở ứng dụng bằng phiên hỗ trợ
-    A->>A: Kiểm tra quyền và hạn chế hành động
-    A-->>L: Ghi người dùng đích và ngữ cảnh hỗ trợ tin cậy
-    S->>P: Kết thúc, xác nhận đóng phiên
-    P-->>L: Lưu kết quả và liên kết bằng chứng
+    participant A as Business Application
+    participant L as Centralized Evidence Store
+    S->>P: Request with ticket, tenant, and target user
+    P->>P: Check scope, approval, time window
+    S->>K: Trigger impersonation with granted permission
+    K-->>L: Enabled auth and admin events
+    K-->>S: Establish session as target user
+    S->>A: Open application using support session
+    A->>A: Enforce permissions and action restrictions
+    A-->>L: Log target user and trusted support context
+    S->>P: Finish and confirm session closure
+    P-->>L: Store outcome and correlate evidence
 ```
 
-Sơ đồ thể hiện kiến trúc kiểm soát cần xây dựng. Nó không có nghĩa Keycloak mặc định đã cung cấp cổng phê duyệt, ticket, chế độ chỉ đọc hoặc truyền đầy đủ người thao tác thật đến mọi ứng dụng.
+The diagram illustrates the control architecture to build. It does not mean Keycloak ships out of the box with approval gates, ticketing, read-only modes, or forwarding of the real actor to every application.
 
-Cần phân biệt các ranh giới sau:
+Separate the following boundaries:
 
-1. **Quyền quản trị tại Keycloak:** ai được gọi chức năng impersonation và với người dùng đích nào.
-2. **Phiên SSO:** phiên được tạo có thể được sử dụng để đăng nhập vào những client nào.
-3. **Quyền tại ứng dụng/API:** ứng dụng cho phép người dùng đích làm gì và có nhận diện được phiên hỗ trợ không.
-4. **Dữ liệu và tenant:** role, group, thuộc tính tenant và các bộ lọc dữ liệu ảnh hưởng đến tập bản ghi có thể nhìn thấy.
-5. **Bằng chứng:** ai giữ liên kết giữa quản trị viên, phiên của người dùng đích, ticket và các hành động phát sinh.
+1. **Administrative permissions in Keycloak:** who may invoke impersonation and against which target users.
+2. **SSO sessions:** which clients the created session can log into.
+3. **Permissions at applications/APIs:** what the target user may do and whether apps recognize support sessions.
+4. **Data and tenants:** roles, groups, tenant attributes, and data filters governing visible records.
+5. **Evidence:** who holds the link among admin, target user session, ticket, and resulting actions.
 
-Nếu chỉ kiểm soát nút Impersonate mà bỏ qua bốn ranh giới còn lại, đặc quyền vẫn có thể lan sang dữ liệu hoặc hành động ngoài phạm vi hỗ trợ.
+If you control only the Impersonate button while neglecting the other four boundaries, privileges can still leak into out-of-scope data or actions.
 
-## 3. Cấp quyền impersonation theo nguyên tắc tối thiểu
+## 3. Grant Impersonation Permissions Under Least Privilege
 
-### Quyền quản trị là một nhóm quyền riêng
+### Administrative Rights Are a Separate Permission Tier
 
-Trong mô hình quản trị Keycloak, role `impersonation` của client quản trị `realm-management` là quyền nhạy cảm cần xem xét. Quyền xem hoặc tìm người dùng cũng có thể cần cho luồng thao tác trên Admin Console, nhưng không nên cấp cả nhóm quyền quản lý người dùng chỉ để tiện tìm kiếm.
+In Keycloak's admin model, the `impersonation` role of the `realm-management` client is a sensitive privilege to scrutinize. Viewing or searching users may also be needed for Admin Console workflows, yet full user-management permissions should not be granted just for search convenience.
 
-Cơ chế fine-grained admin permissions có thể cho phép kiểm soát quản trị chi tiết hơn trong các cấu hình hỗ trợ. Khả năng, tên permission/scope và thứ tự đánh giá phụ thuộc phiên bản Keycloak và mô hình quyền đang bật. Phải xác nhận chính sách thực tế bằng tài khoản thử nghiệm trước khi dùng để bảo vệ một phạm vi người dùng đích.
+Fine-grained admin permissions may enable tighter administrative scoping in supported setups. Capabilities, permission/scope names, and evaluation precedence depend on the Keycloak version and active authorization model. Validate actual policies with test accounts before relying on them to protect a target user group.
 
-Một role quản trị tổng quát như `realm-admin`, hoặc quyền quản trị tương đương được thừa hưởng qua composite role, có thể làm mất ý nghĩa của giới hạn hẹp vừa cấu hình. Vì vậy, kiểm tra quyền hiệu lực phải bao gồm:
+A broad admin role like `realm-admin`, or equivalent rights inherited via composite roles, can nullify narrow restrictions you configured elsewhere. Therefore, effective permission audits must check:
 
-- Role gán trực tiếp cho quản trị viên.
-- Role kế thừa từ group và composite role.
-- Quyền quản trị từ realm quản trị hoặc tài khoản cấp cao hơn.
-- Fine-grained admin permissions đang có hiệu lực.
-- Các đường gọi Admin REST API ngoài giao diện quản trị.
+- Roles directly assigned to the administrator.
+- Roles inherited from groups and composite roles.
+- Administrative permissions from management realms or higher-tier accounts.
+- Active fine-grained admin permissions.
+- Direct Admin REST API call paths outside the admin UI.
 
-**Ẩn nút trên giao diện không phải là kiểm soát phân quyền.** Cùng một người dùng phải bị từ chối khi gọi API trực tiếp nếu họ nằm ngoài phạm vi được cho phép.
+**Hiding a UI button is not access control.** The same user must be rejected when calling the API directly if they fall outside allowed scope.
 
-### Tách tài khoản và trách nhiệm
+### Separate Accounts and Responsibilities
 
-Một mô hình vận hành phù hợp thường có các vai trò sau. Đây là vai trò tổ chức minh họa, không phải tên role có sẵn của Keycloak.
+A sound operational model often includes these roles. These are illustrative organizational roles, not built-in Keycloak role names.
 
-| Vai trò vận hành | Quyền cần thiết | Giới hạn chính |
+| Operational Role | Necessary Permissions | Key Constraints |
 |---|---|---|
-| Nhân viên hỗ trợ thông thường | Đọc thông tin cần cho chẩn đoán | Không impersonate mặc định |
-| Nhân viên hỗ trợ được nâng quyền | Impersonate theo yêu cầu đã duyệt | Đúng tenant, đúng đích, thời hạn ngắn |
-| Người phê duyệt | Kiểm tra lý do và phạm vi | Không tự phê duyệt yêu cầu của mình |
-| Người kiểm toán | Đọc bằng chứng đã lọc | Không có quyền tạo phiên impersonation |
-| Tài khoản khẩn cấp | Khắc phục sự cố theo quy trình riêng | Theo dõi và rà soát sau khi sử dụng |
+| Tier-1 support agent | Read diagnostic info | No default impersonation |
+| Escalated support agent | Impersonate per approved request | Exact tenant, exact target, short duration |
+| Approver | Verify justification and scope | Cannot self-approve own requests |
+| Auditor | Read redacted evidence | Cannot start impersonation sessions |
+| Emergency account | Incident recovery per dedicated procedure | Monitored and reviewed post-use |
 
-Dùng tài khoản quản trị cá nhân, có MFA và có chủ sở hữu rõ ràng. Tài khoản dùng chung làm mất khả năng xác định ai đã thực sự khởi tạo phiên. Không gán quyền impersonation thường trực cho toàn bộ nhóm helpdesk khi phần lớn công việc chỉ cần quyền đọc.
+Use individual admin accounts protected by MFA with clear ownership. Shared accounts destroy attribution of who actually initiated a session. Never grant permanent impersonation rights to an entire helpdesk team when most tasks only need read access.
 
-Nếu hệ thống quản lý đặc quyền hỗ trợ cấp quyền tạm thời, có thể sử dụng cơ chế đó để gán và thu hồi quyền theo thời hạn. Khi triển khai bên ngoài Keycloak, phải ghi nhận cả lần cấp, lần hết hạn và kết quả thu hồi; không mặc định Keycloak đã có sẵn quy trình này.
+If a privileged access management system supports just-in-time grants, use it to grant and revoke rights on a schedule. When implemented outside Keycloak, log grant time, expiration, and revocation results; do not assume Keycloak includes this workflow natively.
 
-### Người dùng đích cần bảo vệ đặc biệt
+### Target Users Requiring Special Protection
 
-Chính sách nên mặc định từ chối các tài khoản sau trừ khi có quy trình ngoại lệ cụ thể:
+Policy should deny impersonation by default for the following accounts unless an explicit exception procedure applies:
 
-- Quản trị viên realm hoặc nền tảng.
-- Tài khoản khẩn cấp và tài khoản có quyền truy cập dữ liệu đặc biệt.
-- Tài khoản nội bộ dùng để vận hành hạ tầng.
-- Tài khoản bị khóa hoặc đang được điều tra, nếu quy trình không cho phép truy cập tiếp.
-- Người dùng ngoài tenant mà nhân viên hỗ trợ được phân công.
+- Realm or platform administrators.
+- Emergency break-glass accounts and accounts with privileged data access.
+- Internal infrastructure service or operations accounts.
+- Locked accounts or accounts under active investigation, if policy forbids further access.
+- Users outside the tenant assigned to the support agent.
 
-Không dựa hoàn toàn vào quy tắc đặt tên như tiền tố `admin-` hoặc tên group dễ thay đổi. Ràng buộc phải dựa vào định danh và quyền hiệu lực có thể kiểm chứng.
+Do not rely purely on naming conventions such as `admin-` prefixes or mutable group names. Constraints must rest on verifiable identifiers and effective permissions.
 
-## 4. Kiểm soát tenant và client
+## 4. Controlling Tenants and Clients
 
-### Tenant tách bằng realm
+### Tenants Separated by Realm
 
-Khi mỗi tenant có realm riêng, cần gắn quyền hỗ trợ với realm được phép. Không cấp quyền quản trị trung tâm quá rộng chỉ để nhân viên hỗ trợ thuận tiện chuyển tenant.
+When each tenant has its own realm, bind support permissions to permitted realms. Never grant broad central admin rights simply for agent convenience when switching tenants.
 
-Bằng chứng phải ghi realm cùng định danh người dùng. Một `username` giống nhau ở hai realm không chứng minh đó là cùng một danh tính.
+Evidence must record both realm and user identifier. An identical `username` in two realms does not prove it is the same identity.
 
-### Nhiều tenant trong một realm
+### Multiple Tenants in One Realm
 
-Nếu nhiều tenant chia sẻ realm, role hoặc group của tenant chưa chắc tự giới hạn quyền quản trị impersonation. Quyền nghiệp vụ của ứng dụng và quyền quản trị Keycloak là hai lớp khác nhau.
+If multiple tenants share a realm, tenant roles or groups do not automatically restrict Keycloak impersonation permissions. Application business permissions and Keycloak admin permissions live at two different layers.
 
-Ví dụ: Anna có group `support-tenant-a`; Minh thuộc tenant B. Nếu Anna vẫn có role impersonation rộng, tên group của Anna không tự làm Keycloak từ chối impersonate Minh. Phải có chính sách quản trị thực sự giới hạn người dùng đích, hoặc một kiến trúc khác loại bỏ quyền trực tiếp đi vòng qua cổng hỗ trợ.
+Example: Anna belongs to group `support-tenant-a`; Minh belongs to tenant B. If Anna holds a broad impersonation role, Anna's group name does not stop Keycloak from letting her impersonate Minh. You must enforce admin policies that genuinely constrain target users, or adopt an architecture removing direct rights that bypass a support portal.
 
-Một cổng hỗ trợ kiểm tra tenant nhưng vẫn để nhân viên giữ quyền impersonation rộng qua Admin REST API không tạo ra ranh giới bảo vệ đầy đủ. Cần đồng bộ kiểm soát ở nơi thực thi đặc quyền, đồng thời kiểm thử đường gọi trực tiếp.
+A support portal checking tenants while leaving staff with broad Admin REST API impersonation rights fails to establish a real boundary. Align controls where privilege is enforced, and test direct API calls.
 
-### Một người dùng có thể mở nhiều ứng dụng
+### One User Can Open Multiple Applications
 
-Một phiên SSO dưới danh tính người dùng đích có thể giúp truy cập các client mà người dùng đó được phép dùng, tùy cấu hình và chính sách từng client. Việc ticket chỉ ghi “hỗ trợ ứng dụng báo cáo” không tự giới hạn phiên vào ứng dụng báo cáo.
+An SSO session under the target user's identity may grant access to whichever clients that user can use, depending on client settings and policies. Writing "assist with reporting app" in a ticket does not restrict the session to the reporting app.
 
-Nếu tổ chức yêu cầu phiên hỗ trợ chỉ vào một client, phải thiết kế và kiểm chứng ràng buộc đó. Có thể cần một luồng hỗ trợ riêng hoặc cơ chế cấp quyền riêng của ứng dụng. Không coi client scope trong token là danh sách giới hạn duy nhất cho mọi ứng dụng mà phiên SSO có thể đăng nhập.
+If organizational policy demands a support session enter only one client, design and verify that constraint. A dedicated support flow or app-level authorization check may be needed. Do not treat token client scopes as the sole boundary across all apps an SSO session can reach.
 
-## 5. Quy trình thực hiện một phiên hỗ trợ
+## 5. Procedure for Running a Support Session
 
-### Bước 1: Xác định nhu cầu và bằng chứng ban đầu
+### Step 1: Establish Need and Initial Evidence
 
-Ticket cần nêu rõ lỗi, tenant, ứng dụng, người dùng đích, khoảng thời gian dự kiến và lý do phải dùng impersonation. Ưu tiên định danh ổn định của người dùng thay vì chỉ tên hiển thị hoặc email.
+Tickets must specify the bug, tenant, application, target user, expected duration, and why impersonation is required. Prefer stable user identifiers over display name or email alone.
 
-Trước khi mở phiên, kiểm tra xem lỗi đã có thể giải thích bằng role mapping, group, thuộc tính hồ sơ, policy ứng dụng hoặc log từ lần đăng nhập của người dùng hay chưa. Impersonation không tái hiện đầy đủ mọi lỗi của luồng đăng nhập gốc.
+Before opening a session, check whether the error is already explainable by role mappings, groups, profile attributes, app policies, or logs from the user's login attempt. Impersonation does not reproduce every failure in the original login flow.
 
-Ví dụ, một lỗi chỉ xuất hiện khi đăng nhập qua nhà cung cấp danh tính liên kết, yêu cầu MFA hoặc required action có thể không xuất hiện trong phiên impersonation. Kết quả “nhân viên hỗ trợ vào được” không chứng minh luồng đăng nhập thực của người dùng hoạt động bình thường.
+For instance, an error occurring only during federated IdP login, MFA prompts, or required actions may not appear during impersonation. "Support agent got in" does not prove the user's real login flow works normally.
 
-### Bước 2: Xác minh người thao tác và phê duyệt
+### Step 2: Verify Operator and Approval
 
-Yêu cầu nhân viên dùng tài khoản quản trị cá nhân, đã hoàn thành phương thức xác thực mạnh theo chính sách. Xác minh phạm vi được duyệt bao gồm cả tenant và người dùng đích.
+Require staff to use personal admin accounts authenticated with strong methods per policy. Verify approved scope including both tenant and target user.
 
-MFA của quản trị viên bảo vệ đường cấp đặc quyền. Nó không chứng minh người dùng đích đã vừa hoàn thành MFA. Các hệ thống nghiệp vụ không được suy ra điều đó chỉ từ việc phiên được tạo thành công.
+Admin MFA protects the privilege escalation path. It does not prove the target user just completed MFA. Business systems must never infer user MFA completion merely because a session started successfully.
 
-### Bước 3: Chuẩn bị môi trường thao tác
+### Step 3: Prepare the Operating Environment
 
-Dùng browser profile dành riêng cho hỗ trợ để hạn chế trộn cookie giữa công việc cá nhân, quản trị và người dùng đích. Mở tab mới thường vẫn dùng cùng cookie của profile, vì vậy không bảo đảm tách phiên.
+Use a browser profile dedicated to support to avoid mixing cookies across personal work, admin work, and target users. Opening a new tab typically shares the profile's cookie jar and therefore does not isolate sessions.
 
-Tùy việc quản trị viên và người dùng đích có cùng realm, luồng impersonation có thể thay thế hoặc ảnh hưởng phiên trình duyệt đang dùng. Nhân viên cần xác nhận danh tính hiện tại trước mỗi thao tác quan trọng và đăng nhập lại tài khoản quản trị khi cần. Không cho rằng hai tab tương ứng với hai danh tính độc lập.
+Depending on whether the admin and target user reside in the same realm, impersonation flows can replace or affect the active browser session. Agents must verify the current identity before every important action and re-authenticate as admin when needed. Do not assume two tabs represent two independent identities.
 
-### Bước 4: Tạo phiên và xác nhận đích
+### Step 4: Create the Session and Verify Target
 
-Trên các phiên bản cung cấp chức năng tương ứng, quản trị viên được cấp quyền có thể dùng thao tác Impersonate trên Admin Console. Admin REST API có tài nguyên quản trị cho thao tác này, với dạng đường dẫn:
+On versions providing this feature, authorized admins can use Impersonate in the Admin Console. The Admin REST API also provides a management resource of the form:
 
 ```http
 POST /admin/realms/{realm}/users/{user-id}/impersonation
 Authorization: Bearer <admin-access-token>
 ```
 
-Đây là đường đi quản trị nhạy cảm. Ví dụ trên chỉ minh họa tài nguyên, không phải hướng dẫn lưu token trong script hay cơ chế tích hợp backend hoàn chỉnh. Kết quả của luồng impersonation quản trị thường liên quan đến thiết lập phiên trình duyệt và chuyển hướng; không mặc định response chứa access token của người dùng đích để sử dụng như một API cấp token thông thường.
+This is a sensitive administrative path. The example merely illustrates the resource, not an instruction to store tokens in scripts or build full backend integrations around it. Admin impersonation flows usually involve establishing browser sessions and redirects; do not assume responses return target-user access tokens usable like a standard token-issuing API.
 
-Sau khi tạo phiên, xác nhận ít nhất realm, tenant, định danh người dùng đích và ứng dụng đang mở. Không chỉ nhìn tên hiển thị vì có thể có nhiều người dùng trùng tên.
+Once the session starts, confirm at least realm, tenant, target user identifier, and open application. Never rely solely on display name, as multiple users may share names.
 
-### Bước 5: Thao tác trong phạm vi đã duyệt
+### Step 5: Operate Within Approved Scope
 
-Thực hiện bước tái hiện lỗi đã xác định. Chỉ thu thập bằng chứng cần cho việc hỗ trợ; tránh sao chép dữ liệu cá nhân hoặc chụp toàn bộ màn hình chứa thông tin ngoài phạm vi.
+Perform the defined reproduction steps. Collect only evidence needed for support; avoid copying personal data or capturing full screenshots containing out-of-scope info.
 
-Nếu đang điều tra lỗi phân quyền, không đồng thời sửa role hoặc group rồi tiếp tục dùng kết quả của phiên cũ như một phép kiểm tra sạch. Thay đổi quyền có thể cần phiên hoặc token mới để được phản ánh đầy đủ. Ghi rõ thời điểm thay đổi và làm mới ngữ cảnh theo thiết kế hệ thống.
+When investigating permission bugs, do not edit roles or groups and immediately reuse the old session as a clean test. Permission changes may require a new session or token to take full effect. Record timestamps of changes and refresh context according to system design.
 
-### Bước 6: Đóng phiên và kết thúc quyền tạm thời
+### Step 6: Close Session and Revoke Temporary Privileges
 
-Kết thúc phiên của người dùng đích theo phạm vi cần thiết, đóng phiên ứng dụng hỗ trợ và xác nhận quyền tạm thời đã bị thu hồi. Ghi kết quả hỗ trợ vào ticket cùng liên kết đến bằng chứng.
+Terminate the target user's sessions within needed scope, close the support app session, and confirm temporary rights are revoked. Log support outcomes in the ticket alongside links to evidence.
 
-Ba việc sau khác nhau:
+These three actions are distinct:
 
-- Thu hồi quyền để nhân viên không tạo thêm phiên impersonation.
-- Kết thúc phiên Keycloak đã được tạo.
-- Vô hiệu hóa hoặc chờ hết hạn token và phiên riêng mà ứng dụng đã nhận.
+- Revoking permissions so the agent cannot start new impersonation sessions.
+- Ending the created Keycloak session.
+- Invalidating or expiring tokens and local sessions received by applications.
 
-Chỉ thực hiện việc thứ nhất không bảo đảm hai việc còn lại đã xảy ra. Các API xác minh JWT cục bộ có thể tiếp tục chấp nhận access token chưa hết hạn nếu không có cơ chế thu hồi bổ sung phù hợp. Ứng dụng cũng có thể duy trì cookie phiên riêng sau khi nhận kết quả đăng nhập từ Keycloak.
+Doing only the first does not guarantee the other two happened. APIs validating JWTs locally may keep accepting unexpired access tokens without suitable revocation mechanisms. Applications may also maintain independent session cookies after receiving login results from Keycloak.
 
-## 6. Hạn chế hành động tại ứng dụng
+## 6. Restricting Actions Inside Applications
 
-### “Chỉ đọc” cần được thực thi ở backend
+### "Read-Only" Must Be Enforced on the Backend
 
-Keycloak không tự chuyển toàn bộ ứng dụng thành chế độ chỉ đọc khi người dùng được impersonate. Nếu ứng dụng nhận cùng danh tính và quyền của người dùng đích, các API ghi dữ liệu vẫn có thể hoạt động.
+Keycloak does not automatically switch entire applications into read-only mode when a user is impersonated. If an app receives the target user's normal identity and roles, write APIs may still execute.
 
-Chế độ hỗ trợ chỉ đọc cần một thiết kế mà backend nhận diện được ngữ cảnh đáng tin cậy và thực thi hạn chế tại mọi đường ghi. Một banner hoặc nút bị vô hiệu hóa trên giao diện chỉ giúp người thao tác nhận biết; nó không chặn được request trực tiếp.
+Read-only support mode requires backend enforcement that recognizes a trusted support context and blocks writes across all endpoints. A banner or disabled button in the UI only informs the operator; it cannot block direct requests.
 
-Các hành động nên được đánh giá riêng gồm:
+Actions to evaluate individually include:
 
-| Nhóm hành động | Chính sách thường phù hợp cho phiên hỗ trợ |
+| Action Group | Typical Policy for Support Sessions |
 |---|---|
-| Xem cấu hình và thông tin không nhạy cảm | Cho phép khi nằm trong phạm vi ticket |
-| Xem dữ liệu cá nhân | Chỉ cho phép dữ liệu cần thiết, có audit |
-| Xuất dữ liệu hàng loạt | Từ chối mặc định hoặc yêu cầu quy trình riêng |
-| Đổi email, mật khẩu, MFA, phương thức khôi phục | Từ chối trong phiên hỗ trợ thông thường |
-| Gán quyền, thêm người dùng, tạo API key | Từ chối hoặc tách sang thao tác quản trị riêng |
-| Thanh toán, phê duyệt, ký số, giao dịch không thể đảo ngược | Yêu cầu chính sách riêng và bằng chứng từ chủ thể có thẩm quyền |
+| Viewing configs and non-sensitive info | Allowed within ticket scope |
+| Viewing personal data | Allowed only as needed, audited |
+| Bulk data exports | Denied by default or requires separate workflow |
+| Changing email, password, MFA, recovery methods | Denied during normal support sessions |
+| Granting permissions, adding users, creating API keys | Denied or separated into dedicated admin operations |
+| Payments, approvals, digital signing, irreversible transactions | Requires explicit policy and evidence from authoritative principal |
 
-Mục tiêu là tránh biến một lần hỗ trợ thành đường chiếm quyền lâu dài. Ví dụ, tạo API key dưới danh tính người dùng đích có thể duy trì truy cập sau khi phiên impersonation đã kết thúc.
+The objective is preventing a support session from turning into persistent privilege takeover. For example, minting an API key under the target user's identity maintains access long after impersonation ends.
 
-### Truyền ngữ cảnh hỗ trợ phải có nguồn tin cậy
+### Passing Support Context Requires a Trusted Source
 
-Ứng dụng không nên tin một header như `X-Impersonator`, tham số URL `support=true` hoặc giá trị do trình duyệt tự gửi để xác định người thao tác thật. Kẻ tấn công có thể giả mạo, xóa hoặc thay đổi những dữ liệu này.
+Applications must not trust headers like `X-Impersonator`, URL parameters like `support=true`, or browser-supplied flags to identify the real operator. Attackers can forge, strip, or alter such values.
 
-Nếu ứng dụng cần nhận diện phiên hỗ trợ, tổ chức phải thiết kế cách truyền bằng chứng có thể xác minh, chẳng hạn ngữ cảnh được ký từ một thành phần tin cậy hoặc liên kết phiên ở backend. Mọi giải pháp phải xác định được:
+If apps need to recognize support sessions, organizations must design verifiable evidence propagation—such as a signed context from a trusted component or backend session correlation. Any solution must specify:
 
-- Ai có quyền phát hành ngữ cảnh.
-- Ngữ cảnh ràng buộc với người dùng đích, realm, tenant, client và phiên nào.
-- Thời hạn và cách chống sử dụng lại ngoài phiên được duyệt.
-- Cách phát hiện ngữ cảnh thiếu, hết hạn hoặc không khớp.
-- Chính sách khi xác minh thất bại.
+- Who is authorized to issue the context.
+- Which target user, realm, tenant, client, and session it binds to.
+- Expiration and replay protection outside the approved session.
+- Detection of missing, expired, or mismatched contexts.
+- Failure-mode policy when verification fails.
 
-Không mặc định token OIDC hoặc assertion SAML thông thường luôn có claim chuẩn thể hiện quản trị viên đã impersonate. Nếu thêm mapper, extension hoặc cơ chế tích hợp riêng, cần kiểm tra dữ liệu thực sự phát hành và chữ ký tại phía nhận. Không tự thêm một claim tên `act` rồi cho rằng mọi hệ thống đã hiểu đúng ngữ nghĩa actor của nó.
+Do not assume standard OIDC tokens or SAML assertions always include a standard claim showing admin impersonation. When adding custom mappers, extensions, or integrations, verify actual emitted data and signatures on the receiving side. Do not invent an `act` claim and assume every system shares your actor semantics.
 
-## 7. Thiết kế truy vết từ Keycloak đến hành động nghiệp vụ
+## 7. Designing Traceability from Keycloak to Business Actions
 
-### Phải lưu hai danh tính
+### Store Both Identities
 
-Một audit record hữu ích cần phân biệt:
+A useful audit record distinguishes:
 
-- **Actor:** người thực hiện thao tác, ví dụ quản trị viên `support-anna`.
-- **Subject:** người dùng đích mà ứng dụng đang đại diện, ví dụ `user-minh`.
+- **Actor:** who performed the action, e.g., admin `support-anna`.
+- **Subject:** the target user represented in the app, e.g., `user-minh`.
 
-Chỉ ghi `subject=user-minh` sẽ khiến hành động hỗ trợ bị quy nhầm cho Minh. Chỉ ghi Anna đã bấm Impersonate cũng chưa chứng minh Anna đã làm gì sau đó trong ứng dụng.
+Logging only `subject=user-minh` misattributes support actions to Minh. Logging only that Anna clicked Impersonate does not prove what Anna subsequently did inside the application.
 
-Tùy phiên bản và loại sự kiện, Keycloak có thể ghi thông tin liên quan đến người impersonate trong sự kiện hoặc ngữ cảnh phiên. Không suy ra rằng mọi log ứng dụng hoặc mọi token đều tự mang các thông tin đó. Cần kiểm tra nơi lưu, thời hạn giữ và cách liên kết thực tế trong môi trường triển khai.
+Depending on version and event type, Keycloak may record impersonator details in events or session context. Do not assume every app log or every token automatically carries that info. Verify actual storage, retention, and correlation mechanisms in your deployment.
 
-### Ba nguồn bằng chứng bổ sung cho nhau
+### Three Complementary Evidence Sources
 
-1. **Quy trình hỗ trợ:** ticket, lý do, người phê duyệt, phạm vi, thời hạn cấp quyền.
-2. **Keycloak:** sự kiện tạo phiên, thao tác quản trị liên quan, kết quả thành công hoặc thất bại và các định danh có sẵn.
-3. **Ứng dụng/API:** request, hành động nghiệp vụ, tài nguyên bị tác động, kết quả và ngữ cảnh hỗ trợ đã xác minh.
+1. **Support workflow:** ticket, justification, approver, scope, grant expiration.
+2. **Keycloak:** session creation events, related admin actions, success/failure outcomes, and available identifiers.
+3. **Application/API:** requests, business actions, affected resources, outcomes, and verified support context.
 
-Bật và cấu hình lưu user events, admin events cùng cơ chế xuất log theo yêu cầu triển khai. Hai loại sự kiện có mục đích khác nhau; không chỉ bật một loại rồi mặc định đã đủ bằng chứng cho toàn bộ chuỗi hành động.
+Enable and configure user events, admin events, and log exports per deployment needs. Both event types serve different purposes; enabling only one does not provide complete evidence across the chain.
 
-Việc lưu representation chi tiết cho admin events cần được đánh giá vì payload có thể chứa dữ liệu cá nhân hoặc thông tin nhạy cảm. Không bật ghi toàn bộ payload một cách thiếu chọn lọc chỉ để tiện điều tra.
+Saving detailed representations in admin events must be evaluated carefully, as payloads can contain personal or sensitive data. Do not turn on unfiltered full-payload logging purely for debugging convenience.
 
-### Ví dụ bản ghi audit đã chuẩn hóa
+### Example Normalized Audit Record
 
-Mẫu sau là schema nội bộ minh họa sau khi hệ thống tập hợp bằng chứng. Đây không phải cấu trúc JSON mà Keycloak bảo đảm phát hành nguyên bản.
+The sample below shows an illustrative internal schema after aggregating evidence. It is not a JSON format Keycloak guarantees to emit natively.
 
 ```json
 {
@@ -278,83 +278,83 @@ Mẫu sau là schema nội bộ minh họa sau khi hệ thống tập hợp bằ
 }
 ```
 
-Các định danh có tiền tố dễ đọc chỉ phục vụ ví dụ. Trong thực tế, lưu định danh ổn định do hệ thống cấp và lấy tham chiếu sự kiện từ dữ liệu thật. Không tự suy đoán hoặc bịa quan hệ giữa hai phiên chỉ vì timestamp gần nhau.
+Readable prefixes are illustrative only. In production, store system-issued stable identifiers and real event references. Never guess or fabricate links between two sessions merely due to close timestamps.
 
-Một audit record nghiệp vụ tiếp theo có thể tham chiếu `support_session_id`, subject, hành động `report.view`, tài nguyên và kết quả. Nếu chưa có cơ chế liên kết chắc chắn từ ứng dụng, phải ghi nhận khoảng trống đó thay vì khẳng định đã xác định actor cho từng request.
+Subsequent business audit records can reference `support_session_id`, subject, action `report.view`, resource, and outcome. If reliable application correlation does not yet exist, document that gap instead of claiming actor attribution per request.
 
-### Dữ liệu nên ghi và dữ liệu không nên ghi
+### What to Log and What Not to Log
 
-| Nên ghi khi có cơ sở hợp lệ | Không đưa vào audit log |
+| Log When Legitimately Grounded | Do Not Put in Audit Logs |
 |---|---|
-| Định danh actor và subject, realm, tenant | Mật khẩu, OTP, mã khôi phục |
-| Thời điểm, kết quả, ticket, phạm vi duyệt | Access token, refresh token, cookie phiên |
-| Client, action, resource ID cần thiết | Nội dung hồ sơ đầy đủ nếu không phục vụ điều tra |
-| Tham chiếu phiên và sự kiện từ nguồn tin cậy | Header Authorization hoặc toàn bộ request thiếu lọc |
-| Lý do từ chối và thay đổi quyền đặc quyền | Dữ liệu nhạy cảm chỉ để “phòng khi cần” |
+| Actor and subject IDs, realm, tenant | Passwords, OTPs, recovery codes |
+| Timestamps, outcomes, ticket, approved scope | Access tokens, refresh tokens, session cookies |
+| Client, action, necessary resource IDs | Full profile payloads if unnecessary for investigation |
+| Session and event references from trusted sources | Authorization headers or unfiltered raw requests |
+| Denial reasons and privileged role changes | Sensitive data kept "just in case" |
 
-Đồng bộ thời gian, dùng UTC cho các nguồn log và bảo vệ đường chuyển log. Kho bằng chứng cần kiểm soát truy cập, chính sách lưu giữ và khả năng phát hiện sửa/xóa. Quản trị viên có quyền impersonation không nên đồng thời có khả năng xóa toàn bộ bằng chứng về hoạt động của mình.
+Synchronize clocks, use UTC across log sources, and protect log transport. Evidence stores require access controls, retention policies, and tamper detection. Admins with impersonation rights should not simultaneously hold rights to delete all evidence of their own actions.
 
-## 8. Cảnh báo và xử lý lạm dụng
+## 8. Alerting and Handling Misuse
 
-Các tín hiệu sau có thể hữu ích cho hệ thống giám sát:
+Useful monitoring signals include:
 
-- Tạo phiên impersonation ngoài thời hạn được duyệt hoặc không có ticket tương ứng.
-- Một actor impersonate nhiều người dùng trong thời gian ngắn.
-- Người dùng đích thuộc tenant khác hoặc là tài khoản đặc quyền.
-- Lần từ chối lặp lại khi thử người dùng đích ngoài phạm vi.
-- Có hoạt động xuất dữ liệu, đổi phương thức khôi phục hoặc tạo thông tin xác thực mới sau khi impersonation bắt đầu.
-- Quyền impersonation được gán rồi dùng ngay, đặc biệt từ địa chỉ hoặc thiết bị bất thường.
+- Impersonation sessions created outside approved windows or lacking a corresponding ticket.
+- One actor impersonating many users within a short span.
+- Target users in another tenant or holding privileged accounts.
+- Repeated denials when attempting out-of-scope target users.
+- Data exports, recovery method changes, or new credential creation after impersonation starts.
+- Impersonation permissions granted and immediately used, especially from anomalous IPs or devices.
 
-Ngưỡng cảnh báo phải phù hợp quy mô hỗ trợ. Số lần nhiều không tự chứng minh có tấn công, nhưng là tín hiệu cần kiểm tra cùng lịch trực, ticket và dữ liệu ứng dụng.
+Alert thresholds must match support scale. High volume does not automatically prove an attack, but serves as a signal to verify against on-call schedules, tickets, and app activity.
 
-Khi nghi ngờ lạm dụng:
+When misuse is suspected:
 
-1. Bảo toàn log và bằng chứng trước khi thực hiện các thay đổi có thể làm mất ngữ cảnh.
-2. Thu hồi quyền tạo phiên mới và cô lập tài khoản quản trị nếu cần.
-3. Xác định các phiên người dùng đích và phiên ứng dụng liên quan để kết thúc theo phạm vi phù hợp.
-4. Đánh giá token đã phát hành, thời hạn còn lại và cơ chế vô hiệu hóa mà từng ứng dụng hỗ trợ.
-5. Tìm hành động tạo quyền hoặc thông tin xác thực bền vững, như API key hoặc thay đổi MFA.
-6. Xác định dữ liệu bị truy cập hoặc thay đổi, thông báo theo quy trình và khắc phục nguyên nhân.
+1. Preserve logs and evidence before making changes that might wipe context.
+2. Revoke rights to create new sessions and isolate the admin account if needed.
+3. Identify affected target-user sessions and app sessions to terminate within appropriate scope.
+4. Assess issued tokens, remaining lifetimes, and per-app invalidation mechanisms.
+5. Check for persistent backdoors or credentials created, such as API keys or MFA changes.
+6. Identify accessed or modified data, notify per incident procedures, and remediate root causes.
 
-Không kết luận sự cố đã được chặn chỉ vì nút Impersonate không còn xuất hiện. Phiên cũ hoặc quyền truy cập do ứng dụng phát hành có thể vẫn tồn tại.
+Never declare an incident contained just because the Impersonate button is gone. Old sessions or app-issued credentials may still remain active.
 
-## 9. Ma trận kiểm chứng trước khi đưa vào vận hành
+## 9. Pre-Production Verification Matrix
 
-Kiểm chứng cần bao gồm các trường hợp bị từ chối và hành vi sau khi thu hồi. Bảng dưới là tiêu chí cho một thiết kế kiểm soát, không khẳng định tất cả đều có sẵn trong cấu hình Keycloak mặc định.
+Verification must include denial cases and post-revocation behavior. The table below outlines criteria for a control design, without claiming all exist in default Keycloak configs.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Nhân viên chỉ có quyền đọc yêu cầu impersonation | Bị từ chối ở nơi thực thi quyền |
-| Nhân viên tenant A chọn người dùng tenant B | Bị từ chối bằng cả UI và API trực tiếp |
-| Người dùng đích là quản trị viên bị bảo vệ | Bị từ chối, có bằng chứng phù hợp |
-| Yêu cầu đúng người nhưng đã hết thời hạn phê duyệt | Không tạo được phiên mới |
-| Có composite role mở rộng ngoài dự kiến | Phát hiện trong kiểm tra quyền hiệu lực |
-| Phiên hỗ trợ gọi API ghi bị cấm | Backend từ chối, không chỉ ẩn nút |
-| Trình duyệt tự gửi header mạo danh actor | Không được tin để gán trách nhiệm |
-| Thu hồi quyền impersonation khi phiên đang hoạt động | Xác định riêng khả năng tạo mới và hiệu lực phiên cũ |
-| Kết thúc phiên Keycloak nhưng ứng dụng giữ cookie riêng | Hành vi được quan sát và có biện pháp xử lý |
-| Mở một client khác bằng cùng phiên SSO | Phù hợp chính sách phạm vi đã thiết kế |
-| Đăng nhập qua OIDC và ứng dụng SAML | Mỗi tích hợp có bằng chứng và hạn chế tương ứng |
-| Hệ thống thu thập log bị gián đoạn | Có cảnh báo và chính sách xử lý phiên hỗ trợ rõ ràng |
+| Read-only support agent requests impersonation | Rejected at permission enforcement point |
+| Tenant A agent selects Tenant B user | Rejected via both UI and direct API |
+| Target user is a protected administrator | Rejected with appropriate evidence |
+| Valid target, expired approval window | Cannot create a new session |
+| Unexpected composite role expansion | Caught during effective permission audit |
+| Support session calls forbidden write API | Backend rejects, not just hidden UI button |
+| Browser sends forged actor-impersonation header | Not trusted for attribution |
+| Impersonation rights revoked mid-session | Separately verify new creation vs. existing session validity |
+| Keycloak session ended while app keeps own cookie | Behavior observed and handled |
+| Opening another client via same SSO session | Matches designed scope policy |
+| OIDC login and SAML application | Each integration has corresponding evidence and limits |
+| Log collection pipeline disrupted | Alert raised with clear support-session handling policy |
 
-Với các hành động nhạy cảm cần chứng minh actor, có thể chọn không cho bắt đầu phiên mới khi không ghi được bằng chứng bắt buộc. Đây là quyết định vận hành cần thiết kế rõ về độ sẵn sàng, không phải giả định rằng Keycloak mặc định từ chối khi hệ thống log bên ngoài gặp lỗi.
+For sensitive actions requiring actor proof, you may choose to block starting new sessions if mandatory evidence cannot be recorded. That is an explicit availability/fail-closed operational design choice, not an assumption that Keycloak fails closed by default when an external log sink goes down.
 
-## 10. Tình huống áp dụng
+## 10. Applied Scenario
 
-Một doanh nghiệp dùng một realm cho ba tenant và một client báo cáo. Nhân viên hỗ trợ cần tái hiện lỗi không nhìn thấy báo cáo của người dùng tenant A.
+An enterprise uses one realm for three tenants and a reporting client. A support agent needs to reproduce a bug where a Tenant A user cannot see reports.
 
-Thiết kế chưa đủ chặt là gán role impersonation rộng cho cả helpdesk, nhắc nhân viên chỉ hỗ trợ tenant của mình và lưu duy nhất log đăng nhập của người dùng đích. Thiết kế đó tạo ra hai khoảng trống: nhân viên vẫn có thể chọn người dùng tenant B, và các lần xem báo cáo có thể chỉ mang tên người dùng đích.
+An insufficiently strict design grants a broad impersonation role to the entire helpdesk, reminds staff to support only their assigned tenant, and logs only target-user logins. That leaves two gaps: staff can still pick Tenant B users, and report views may carry only the target user's name.
 
-Một thiết kế phù hợp hơn cần xác định rõ ranh giới người dùng đích tại nơi kiểm tra đặc quyền, cấp quyền theo thời hạn, giữ liên kết actor–subject với ticket và kiểm soát hành động trên backend. Nếu chưa thể giới hạn đích một cách đáng tin cậy trong mô hình hiện tại, không nên coi cổng giao diện hỗ trợ là biện pháp thay thế. Có thể phải thay đổi mô hình phân tách tenant hoặc xây dựng một chức năng hỗ trợ ở ứng dụng có quyền hạn hẹp hơn.
+A stronger design enforces target-user boundaries where privilege is checked, grants time-bound permissions, links actor–subject–ticket records, and enforces restrictions in the backend. If targets cannot be reliably constrained in the current model, do not treat a support UI portal as a security boundary. You may need to change tenant isolation models or build narrower support features inside the application.
 
-Sau phiên hỗ trợ, nhóm vận hành cần chứng minh được Anna đã mở phiên cho Minh thuộc tenant A theo ticket nào, vào thời điểm nào, ứng dụng ghi nhận những hành động nào và quyền/phiên đã được đóng ra sao. Nếu chỉ chứng minh được Minh có một lần đăng nhập thành công, yêu cầu truy vết vẫn chưa đạt.
+After the session, operations must be able to prove Anna opened a session for Minh in Tenant A under which ticket, at what time, which actions the application recorded, and how permissions/sessions were closed. Proving only that Minh had a successful login fails the traceability requirement.
 
-## 11. Các nguyên tắc cần ghi nhớ
+## 11. Key Principles to Remember
 
-- Impersonation là đặc quyền tạo phiên dưới danh tính người khác; phải quản trị như một đường truy cập đặc quyền.
-- Quyền của người dùng đích có thể rất rộng, nên giới hạn người khởi tạo chưa đủ để giới hạn hậu quả.
-- MFA của quản trị viên không phải bằng chứng người dùng đích đã xác thực giao dịch.
-- Ranh giới tenant, client và chế độ chỉ đọc phải được thực thi, không chỉ mô tả trong ticket hoặc giao diện.
-- Muốn truy trách nhiệm phải giữ cả actor và subject, đồng thời nối được bằng chứng từ Keycloak đến ứng dụng.
-- Thu hồi quyền tạo phiên, kết thúc phiên SSO và vô hiệu hóa truy cập tại ứng dụng là các công việc khác nhau.
-- Cấu hình quyền và dữ liệu audit phải được kiểm chứng trên phiên bản, client và cơ chế tích hợp thực tế của hệ thống.
+- Impersonation is a privilege to spawn sessions under another's identity; govern it as privileged access.
+- Target users may hold broad rights, so restricting who initiates impersonation does not alone bound blast radius.
+- Admin MFA is not proof that the target user authorized a transaction.
+- Tenant boundaries, client boundaries, and read-only modes must be enforced, not merely described in tickets or UIs.
+- Accountability requires recording both actor and subject while correlating evidence from Keycloak to applications.
+- Revoking session-creation rights, terminating SSO sessions, and invalidating app access are separate tasks.
+- Permission configurations and audit records must be verified against the exact version, clients, and integrations in your system.

@@ -1,406 +1,406 @@
-# Từ chối an toàn khi cấu hình thiếu, khóa lỗi hoặc kiểm tra thất bại
+# Failing Closed Safely on Missing Config, Bad Keys, or Failed Checks
 
-## 1. Fail closed là nguyên tắc cốt lõi của xác minh JWT
+## 1. Fail Closed Is the Core Principle of JWT Verification
 
-Khi một hệ thống dùng JWT để quyết định quyền truy cập, hệ thống chỉ được cho phép request sau khi đã chứng minh token hợp lệ theo một chính sách tin cậy. Nếu không thể xác minh vì thiếu cấu hình, không tìm được khóa đáng tin cậy, lỗi thư viện mật mã hoặc một bước kiểm tra bắt buộc thất bại, kết quả phải là **không cấp quyền**.
+When a system uses JWTs to make access decisions, it may allow a request only after proving the token is valid against a trusted policy. If verification cannot complete due to missing configuration, inability to find a trusted key, cryptographic library errors, or failure of a mandatory check, the outcome must be **no access granted**.
 
-Nguyên tắc này thường được gọi là **fail closed** hoặc **default deny**: khi không thể đưa ra quyết định bảo mật đáng tin cậy, hệ thống từ chối thao tác. Đối lập với nó là **fail open**, tức tiếp tục cho phép vì một kiểm tra bị lỗi hoặc không thực hiện được. Trong luồng xác minh token, fail open có thể biến một sự cố cấu hình hoặc hạ tầng thành đường vòng bỏ qua xác thực.
+This principle is commonly called **fail closed** or **default deny**: whenever a trustworthy security decision cannot be reached, the system denies the operation. Its opposite is **fail open**, continuing to allow access because a check failed or could not run. In a token verification flow, fail open can turn a configuration or infrastructure incident into an authentication bypass.
 
-Fail closed không có nghĩa mọi lỗi đều phải trả cùng một mã HTTP hoặc mọi lỗi đều là lỗi token. Cần phân biệt:
+Fail closed does not mean every error must return the same HTTP status code or that every failure is a token error. Distinguish:
 
-- Token không hợp lệ: từ chối thông tin xác thực.
-- Cấu hình hoặc khóa không hợp lệ: verifier không đủ điều kiện hoạt động an toàn.
-- Dịch vụ phụ thuộc tạm thời không khả dụng: không thể xác minh ở thời điểm đó, nên vẫn từ chối quyền truy cập và báo lỗi vận hành phù hợp.
-- Token hợp lệ nhưng không đủ quyền: xác thực thành công, nhưng từ chối hành động theo chính sách phân quyền.
+- Invalid token: reject the credential.
+- Invalid config or key: the verifier lacks conditions to operate safely.
+- Temporarily unavailable dependency: unable to verify at that moment, so still deny access and report an appropriate operational error.
+- Valid token lacking permission: authentication succeeded, yet deny the action under authorization policy.
 
-Bài học thuộc chương **Xác minh token** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng chung cho issuer, verifier, API gateway và resource server; không phụ thuộc ngôn ngữ lập trình hoặc framework.
+This lesson belongs to the **Token Verification** chapter of the **Security - JSON Web Token (JWT)** module. The content applies generally to issuers, verifiers, API gateways, and resource servers, independent of programming language or framework.
 
-## 2. Fail closed và fail open khác nhau thế nào?
+## 2. How Do Fail Closed and Fail Open Differ?
 
-### 2.1. Quy tắc quyết định
+### 2.1. Decision Rule
 
-Một verifier chỉ được trả kết quả cho phép khi tất cả điều kiện bắt buộc đều đạt:
+A verifier may return an allow result only when all mandatory conditions pass:
 
-1. Cấu hình xác minh hợp lệ và đang hoạt động.
-2. Token có định dạng và cấu trúc được hỗ trợ.
-3. Thuật toán nằm trong allowlist của chính sách.
-4. Khóa được chọn từ nguồn tin cậy, đúng loại và đúng mục đích.
-5. Chữ ký hợp lệ theo đúng thuật toán.
-6. Các claims bắt buộc và thời hạn hợp lệ.
-7. Token thuộc đúng issuer, audience và loại credential.
-8. Chính sách thu hồi, phiên và quyền truy cập bắt buộc đều đạt.
+1. Validation configuration is valid and active.
+2. Token has a supported format and structure.
+3. Algorithm is in the policy's allowlist.
+4. Key is selected from a trusted source, with right type and right usage.
+5. Signature is valid under that exact algorithm.
+6. Required claims and time validity pass.
+7. Token belongs to the right issuer, audience, and credential type.
+8. Mandatory revocation, session, and authorization policies pass.
 
-Nếu bất kỳ điều kiện bắt buộc nào không đạt hoặc không thể đánh giá, hệ thống không được cấp quyền.
+If any mandatory condition fails or cannot be evaluated, the system must not grant access.
 
-### 2.2. Ví dụ fail open và fail closed
+### 2.2. Examples of Fail Open vs. Fail Closed
 
-| Tình huống | Fail open (không an toàn) | Fail closed (đúng nguyên tắc) |
+| Scenario | Fail open (insecure) | Fail closed (principled) |
 | --- | --- | --- |
-| Không có cấu hình issuer | Bỏ kiểm tra issuer | Không khởi động/không sẵn sàng hoặc từ chối request |
-| Allowlist thuật toán rỗng | Chấp nhận thuật toán token tự khai báo | Coi cấu hình không hợp lệ; không xác minh |
-| Không đọc được khóa | Dùng khóa mặc định hoặc bỏ chữ ký | Không xác minh, từ chối quyền |
-| Chữ ký sai | Bỏ qua bước verify để request tiếp tục | Từ chối token |
-| Không tải được JWKS | Tin khóa trong header hoặc chấp nhận token không chữ ký | Chỉ dùng khóa cache còn hợp lệ theo policy; nếu không có thì từ chối |
-| Thư viện xác minh phát sinh lỗi | Catch lỗi rồi trả về thành công | Phân loại lỗi và không cấp quyền |
-| Thiếu claim bắt buộc | Điền giá trị mặc định rồi tiếp tục | Từ chối token |
-| Không kiểm tra được trạng thái thu hồi bắt buộc | Bỏ qua kiểm tra thu hồi | Từ chối hoặc báo dịch vụ xác minh tạm thời không khả dụng |
+| Missing issuer config | Skip issuer check | Fail startup/readiness or reject requests |
+| Empty algorithm allowlist | Accept token-declared algorithm | Treat configuration as invalid; do not verify |
+| Unable to read key | Use default key or skip signature | Do not verify; deny access |
+| Invalid signature | Skip verify step so request proceeds | Reject token |
+| Unable to fetch JWKS | Trust header key or accept unsigned token | Use cached keys still valid per policy; otherwise reject |
+| Verification library throws error | Catch error and return success | Classify error and deny access |
+| Missing required claim | Fill in default value and continue | Reject token |
+| Unable to check mandatory revocation status | Skip revocation check | Deny or report verification service temporarily unavailable |
 
-### 2.3. Quy tắc đơn giản
+### 2.3. Simple Rule
 
-**Chỉ kết quả xác minh thành công rõ ràng mới được phép chuyển sang bước phân quyền.** Không được diễn giải trạng thái `unknown`, `error`, `timeout`, `missing`, `malformed` hoặc `unsupported` thành `valid`.
+**Only an explicit verification success may proceed to authorization.** Never interpret `unknown`, `error`, `timeout`, `missing`, `malformed`, or `unsupported` states as `valid`.
 
-Một hàm xác minh không nên chỉ trả về một giá trị boolean mà không phân biệt nguyên nhân vận hành. Tuy nhiên, dù phân loại nội bộ chi tiết đến đâu, chỉ trạng thái xác thực thành công mới được đi tiếp.
+A verification function should not return merely a bare boolean without distinguishing operational causes. Nevertheless, no matter how granular internal classification is, only an explicit authentication success may advance.
 
-## 3. Cấu hình xác minh thiếu hoặc không hợp lệ
+## 3. Missing or Invalid Verification Configuration
 
-### 3.1. Những cấu hình bắt buộc phải có
+### 3.1. Configuration That Must Exist
 
-Tùy loại token và kiến trúc, verifier thường cần các thông tin được cấu hình tin cậy:
+Depending on token type and architecture, a verifier typically needs trusted configuration for:
 
-- Issuer hoặc tập issuer được chấp nhận.
-- Audience mong đợi của API/resource hiện tại.
-- Danh sách thuật toán JWS được phép.
-- Nguồn khóa tin cậy: khóa tĩnh, JWKS endpoint đã cấu hình hoặc kho khóa được quản trị.
-- Chính sách chọn khóa, bao gồm cách xử lý `kid`.
-- Claims bắt buộc, thời hạn token và clock skew cho phép.
-- Loại token và chính sách phân quyền tương ứng.
-- Chính sách thu hồi/introspection nếu hệ thống yêu cầu.
+- Accepted issuer or set of issuers.
+- Expected audience of the current API/resource.
+- Permitted JWS algorithm list.
+- Trusted key source: static keys, configured JWKS endpoint, or managed key store.
+- Key selection policy, including `kid` handling.
+- Required claims, token lifetimes, and permitted clock skew.
+- Token type and corresponding authorization policy.
+- Revocation/introspection policy if required by the system.
 
-Không phải mọi JWT đều bắt buộc có cùng tập claims theo RFC. Điều quan trọng là verifier phải xác định rõ **claim nào bắt buộc đối với loại token và API cụ thể**. Nếu một claim được policy yêu cầu nhưng cấu hình policy bị thiếu, verifier không được tự suy ra giá trị mặc định.
+Not every JWT requires the exact same set of claims per RFC. What matters is that the verifier explicitly defines **which claims are mandatory for the specific token type and API**. If a policy-required claim lacks policy configuration, the verifier must never synthesize a default value.
 
-### 3.2. Thiếu issuer hoặc audience
+### 3.2. Missing Issuer or Audience
 
-Nếu không biết issuer nào được tin cậy, verifier không có cơ sở để xác định nguồn phát hành. Nếu không biết audience mong đợi, verifier không thể chứng minh token được phát hành cho API đang xử lý request.
+Without knowing which issuer is trusted, the verifier has no basis to verify origin. Without knowing the expected audience, the verifier cannot prove the token was issued for the API handling the request.
 
-Không được:
+Do not:
 
-- Chấp nhận bất kỳ giá trị `iss` nào trong token.
-- Bỏ qua `aud` chỉ vì payload có chữ ký hợp lệ.
-- Dùng issuer hoặc audience lấy từ request chưa được xác thực làm policy tin cậy.
-- Tự động lấy JWKS từ URL do token cung cấp.
+- Accept any `iss` value in the token.
+- Ignore `aud` simply because the payload carries a valid signature.
+- Use issuer or audience taken from an unauthenticated request as trusted policy.
+- Automatically fetch JWKS from a token-supplied URL.
 
-Trong hệ thống nhiều issuer, claim `iss` trong payload chưa xác thực có thể được dùng như **chỉ mục chọn một cấu hình issuer đã đăng ký trước**. Sau khi chữ ký hợp lệ, verifier vẫn phải xác nhận `iss` đúng tuyệt đối với issuer của cấu hình đó. Giá trị trong token không được tạo ra một issuer hoặc nguồn khóa mới.
+In multi-issuer systems, an unauthenticated `iss` claim in the payload may serve as an **index to select a pre-registered issuer config**. After signature verification, the verifier must still confirm `iss` matches that config's issuer exactly. Values in the token must never invent a new issuer or key source.
 
-### 3.3. Allowlist thuật toán bị thiếu hoặc rỗng
+### 3.3. Missing or Empty Algorithm Allowlist
 
-Verifier phải có danh sách thuật toán được phép từ cấu hình tin cậy. Nếu danh sách này trống, không đọc được hoặc không hợp lệ, đó là lỗi cấu hình. Không được:
+The verifier must obtain permitted algorithms from trusted configuration. If this list is empty, unreadable, or invalid, that is a configuration error. Do not:
 
-- Chấp nhận mọi thuật toán mà token khai báo.
-- Tự bật `none`.
-- Tự chuyển từ RSA sang HMAC hoặc từ thuật toán này sang thuật toán khác.
-- Chọn thuật toán dựa vào khả năng thư viện thay vì policy.
-- Dùng thuật toán mặc định không được phê duyệt.
+- Accept every algorithm declared by the token.
+- Implicitly enable `none`.
+- Switch from RSA to HMAC or from one algorithm to another.
+- Select algorithms based on library capabilities rather than policy.
+- Use an unapproved default algorithm.
 
-Một policy hợp lệ phải ràng buộc thuật toán với issuer, loại token và loại khóa tương ứng.
+A valid policy must bind algorithms to the corresponding issuer, token type, and key type.
 
-### 3.4. Thiếu cấu hình ở thời điểm khởi động
+### 3.4. Missing Configuration at Startup
 
-Nếu một thành phần bắt buộc để xác minh không tồn tại, lựa chọn an toàn thường là:
+If a component required for verification is missing, the safe choice is typically:
 
-1. Không đánh dấu dịch vụ là ready.
-2. Không nhận request cần xác minh JWT như thể dịch vụ hoạt động bình thường.
-3. Ghi lỗi cấu hình có mã định danh và thông tin chẩn đoán không nhạy cảm.
-4. Chỉ chuyển sang trạng thái sẵn sàng sau khi cấu hình hợp lệ được nạp và kiểm tra đầy đủ.
+1. Do not mark the service as ready.
+2. Do not accept requests needing JWT verification as if operating normally.
+3. Log a configuration error with an identifier and non-sensitive diagnostic info.
+4. Transition to ready only after valid configuration is loaded and fully validated.
 
-Tùy kiến trúc, có thể dừng tiến trình ngay khi khởi động hoặc để tiến trình chạy nhưng readiness ở trạng thái không sẵn sàng. Điểm bắt buộc là không phục vụ request với chính sách xác minh bị thiếu.
+Depending on architecture, fail startup immediately or keep the process alive with readiness marked unhealthy. The mandatory rule is never serving requests with missing validation policy.
 
-### 3.5. Cấu hình thay đổi khi hệ thống đang chạy
+### 3.5. Runtime Configuration Changes
 
-Nếu hỗ trợ reload cấu hình:
+If runtime config reload is supported:
 
-- Parse và kiểm tra toàn bộ cấu hình mới trước khi công bố.
-- Kiểm tra issuer, audience, allowlist, nguồn khóa và các ràng buộc key/algorithm.
-- Chỉ thay thế cấu hình đang dùng bằng một phiên bản hoàn chỉnh, hợp lệ theo cơ chế cập nhật nguyên tử.
-- Không để request nhìn thấy trạng thái cấu hình nửa cũ nửa mới.
-- Không giữ cấu hình cũ nếu nó đã bị thu hồi, vi phạm policy hoặc chứa khóa bị đánh dấu compromised.
+- Parse and validate the entire new config before publishing.
+- Check issuer, audience, allowlists, key sources, and key/algorithm constraints.
+- Atomically swap the active config only with a complete, valid version.
+- Never let requests observe a half-old, half-new config state.
+- Do not retain old config if it has been revoked, violates policy, or contains keys marked compromised.
 
-Có thể tiếp tục dùng **last-known-good configuration** trong một lỗi cập nhật tạm thời chỉ khi cấu hình cũ vẫn còn hiệu lực, chưa bị thu hồi và policy cho phép. Nếu không chứng minh được điều đó, dịch vụ phải chuyển sang trạng thái không sẵn sàng hoặc từ chối xác minh.
+Retaining a **last-known-good configuration** during a transient update failure is acceptable only if the old config remains valid, unrevoked, and allowed by policy. If that cannot be proven, mark the service unready or deny verification.
 
-## 4. Khóa thiếu, sai định dạng hoặc không đáng tin cậy
+## 4. Missing, Malformed, or Untrusted Keys
 
-### 4.1. Không tìm thấy khóa
+### 4.1. Key Not Found
 
-Với JWS dùng khóa bất đối xứng, verifier thường tra khóa theo `kid` trong tập khóa tin cậy. Nếu không tìm thấy:
+For JWS using asymmetric keys, verifiers typically look up keys by `kid` in a trusted key set. If not found:
 
-1. Kiểm tra `kid` có tồn tại và đúng kiểu dữ liệu không.
-2. Tìm trong key set đã cấu hình cho issuer tương ứng.
-3. Nếu dùng JWKS từ xa, có thể thực hiện một lần refresh theo policy và giới hạn tần suất.
-4. Nếu key vẫn không tồn tại, từ chối token.
+1. Check `kid` exists and has the right data type.
+2. Search within the key set configured for the corresponding issuer.
+3. If using remote JWKS, perform at most one refresh per policy and rate limits.
+4. If the key still does not exist, reject the token.
 
-Không được dùng khóa bất kỳ chỉ vì nó có thể xác minh chữ ký. Khóa phải thuộc đúng issuer và đúng mục đích.
+Never use an arbitrary key simply because it happens to verify the signature. The key must belong to the right issuer and right usage.
 
-### 4.2. Khóa sai định dạng hoặc sai loại
+### 4.2. Malformed or Wrong-Type Keys
 
-Các lỗi cần từ chối:
+Failures to reject:
 
-- JWK/PEM/DER bị hỏng hoặc parse không hoàn chỉnh.
-- Khóa RSA có modulus không đáp ứng kích thước tối thiểu theo JWA/policy.
-- Khóa EC không thuộc curve được thuật toán yêu cầu.
-- Khóa OKP có `crv` không được hỗ trợ hoặc không khớp thuật toán.
-- Khóa HMAC sau khi decode không đủ độ dài hoặc không đạt policy entropy.
-- Khóa thiếu thành phần bắt buộc hoặc có tham số không hợp lệ.
-- Khóa private/public không phải một cặp tương ứng khi issuer cần ký.
-- Metadata `kty`, `crv`, `alg`, `use` hoặc `key_ops` mâu thuẫn với policy.
+- Corrupted or incompletely parsed JWK/PEM/DER.
+- RSA key whose modulus fails minimum size per JWA/policy.
+- EC key not on the curve required by the algorithm.
+- OKP key with unsupported `crv` or mismatching algorithm.
+- HMAC key that after decoding is too short or fails entropy policy.
+- Key missing mandatory components or having invalid parameters.
+- Public/private key pair mismatch when the issuer needs to sign.
+- Metadata `kty`, `crv`, `alg`, `use`, or `key_ops` conflicting with policy.
 
-Không tự sửa khóa hỏng, cắt bớt byte, thay curve hoặc chuyển sang một loại khóa khác để thử cho token hoạt động.
+Never auto-repair broken keys, truncate bytes, swap curves, or try a different key type just to make a token verify.
 
-### 4.3. Không có khóa mặc định để cứu request
+### 4.3. No Default Keys to Rescue Requests
 
-Một lỗi nghiêm trọng là khi key lookup thất bại, ứng dụng dùng:
+A severe bug occurs when key lookup fails and the app falls back to:
 
-- Secret mặc định như `secret`, `change-me` hoặc chuỗi mẫu.
-- Khóa development trong production.
-- Public key được nhúng trong token hoặc tải từ URL chưa xác thực.
-- Khóa cũ đã retire hoặc compromised.
-- Một khóa của issuer khác có cùng `kid`.
+- Default secrets such as `secret`, `change-me`, or sample strings.
+- Development keys in production.
+- Public keys embedded in the token or fetched from unauthenticated URLs.
+- Retired or compromised old keys.
+- A key from another issuer sharing the same `kid`.
 
-Các cách này làm mất ranh giới tin cậy. Nếu không có khóa đúng, kết quả phải là không xác minh được.
+These shortcuts destroy trust boundaries. If no valid key exists, the result must be unverifiable.
 
-### 4.4. Key ID và nguồn khóa
+### 4.4. Key ID and Key Sources
 
-`kid` chỉ là định danh, không phải bằng chứng khóa đáng tin cậy. Verifier phải tra `kid` trong tập khóa đã cấu hình cho issuer; không dùng trực tiếp nó làm đường dẫn tệp, câu truy vấn hoặc URL.
+`kid` is only an identifier, not proof a key is trustworthy. The verifier must look up `kid` in the key set configured for the issuer; never use it directly as a file path, query, or URL.
 
-Các header như `jku` hoặc `x5u` không được phép khiến verifier tải tài nguyên tùy ý do token chỉ định. Nếu hệ thống cần nguồn khóa từ xa, endpoint phải được cấu hình/đăng ký trước và được bảo vệ bằng chính sách mạng, TLS, redirect, cache và kiểm soát nguồn.
+Headers like `jku` or `x5u` must never cause the verifier to fetch arbitrary token-specified resources. If remote key sources are needed, the endpoint must be preconfigured/pre-registered and protected by network policies, TLS, redirect controls, caching, and origin checks.
 
-## 5. Lỗi khi tải JWKS và xử lý cache
+## 5. JWKS Fetch Errors and Cache Handling
 
-### 5.1. Không có kết nối tới JWKS
+### 5.1. No Connectivity to JWKS
 
-Nếu JWKS endpoint không khả dụng, verifier không được mặc định rằng token hợp lệ. Cần phân biệt:
+If the JWKS endpoint is unavailable, the verifier must never assume tokens are valid. Distinguish:
 
-- **Có khóa cache còn hợp lệ:** có thể tiếp tục xác minh bằng khóa đó nếu cache vẫn nằm trong thời hạn và policy cho phép.
-- **Có khóa cache đã quá hạn:** chỉ được dùng trong khoảng stale tối đa được policy quy định rõ, nếu không có thông tin khóa bị thu hồi/compromised và mô hình rủi ro cho phép.
-- **Không có khóa phù hợp:** không thể xác minh; từ chối quyền.
-- **Không tải được JWKS và không thể chứng minh khóa còn tin cậy:** từ chối quyền, báo lỗi phụ thuộc hạ tầng.
+- **Valid cached key exists:** continue verifying with that key while the cache stays within TTL and policy permits.
+- **Expired cached key exists:** use only within an explicit policy-defined maximum stale window, provided no key revocation/compromise notice exists and the risk model allows it.
+- **No matching key exists:** cannot verify; deny access.
+- **Unable to fetch JWKS and unable to prove key remains trusted:** deny access and report infrastructure dependency failure.
 
-Không có một quy tắc cache stale phù hợp cho mọi hệ thống. Hệ thống nhạy cảm có thể yêu cầu không dùng khóa quá hạn; hệ thống khác có thể cho phép một khoảng stale ngắn để chịu lỗi mạng. Dù lựa chọn nào, giới hạn phải được cấu hình, đo lường và ghi lại, không được tự mở rộng vô thời hạn.
+No single stale-cache rule fits all systems. High-sensitivity systems may disallow expired keys altogether; others may allow a short stale window to tolerate network blips. Either way, bounds must be configured, measured, and documented—never extended indefinitely.
 
-### 5.2. `kid` mới trong lúc JWKS lỗi
+### 5.2. New `kid` While JWKS Fails
 
-Nếu token chứa `kid` chưa có trong cache và JWKS không truy cập được, verifier không có căn cứ để tin khóa mới. Phải từ chối request cho đến khi có thể lấy và xác minh khóa từ nguồn tin cậy.
+If a token carries a `kid` not yet in cache while JWKS is unreachable, the verifier has no basis to trust the new key. Reject requests until the key can be fetched and verified from the trusted source.
 
-Không được:
+Do not:
 
-- Bỏ qua chữ ký.
-- Dùng khóa gần giống hoặc khóa cũ bất kỳ.
-- Tin `jwk` nhúng trong header nếu profile không cho phép và không có cơ chế tin cậy rõ ràng.
-- Tải URL tùy ý từ header.
-- Chấp nhận token vì issuer “có vẻ đúng”.
+- Skip signature verification.
+- Use a similar-looking or arbitrary old key.
+- Trust an embedded `jwk` in the header unless permitted by profile with an explicit trust mechanism.
+- Fetch arbitrary header URLs.
+- Accept the token because the issuer "looks right."
 
-### 5.3. Tránh refresh storm và DoS
+### 5.3. Preventing Refresh Storms and DoS
 
-Attacker có thể gửi nhiều token với `kid` ngẫu nhiên để buộc verifier liên tục tải JWKS. Cần:
+Attackers can send many tokens with random `kid`s to force continuous JWKS fetches. Controls needed:
 
-- Giới hạn tần suất refresh.
-- Dùng single-flight/coalescing để nhiều request cùng chờ một lần refresh.
-- Negative-cache `kid` không tồn tại trong thời gian ngắn có giới hạn.
-- Giới hạn kích thước response, số lượng JWK và thời gian tải.
-- Chỉ tải từ endpoint đã cấu hình.
-- Không để refresh thất bại làm verifier tự chuyển sang fail open.
+- Rate-limit refreshes.
+- Use single-flight/request coalescing so concurrent requests wait on one refresh.
+- Briefly negative-cache nonexistent `kid`s with bounded capacity/TTL.
+- Limit response size, JWK count, and fetch timeout.
+- Fetch only from configured endpoints.
+- Never let a failed refresh flip the verifier into fail open.
 
-Rate limit và cache chỉ bảo vệ tài nguyên; chúng không biến một khóa chưa xác minh thành khóa đáng tin.
+Rate limits and caching protect resources; they do not make an unverified key trustworthy.
 
-### 5.4. Khóa bị thu hồi hoặc compromised
+### 5.4. Revoked or Compromised Keys
 
-Nếu một khóa đã bị đánh dấu compromised, không được tiếp tục dùng khóa đó chỉ vì nó vẫn còn trong cache hoặc chữ ký token vẫn hợp lệ về mặt toán học. Cần có cơ chế phân phối trạng thái thu hồi và làm mất hiệu lực cache theo yêu cầu sự cố.
+If a key is marked compromised, stop using it immediately even if it remains in cache or token signatures still validate mathematically. Propagate revocation status and invalidate caches on incident demand.
 
-Last-known-good key set chỉ được giữ khi các khóa trong đó vẫn được policy cho phép. Khi có thông tin thu hồi, trạng thái thu hồi phải ưu tiên hơn tính sẵn sàng.
+A last-known-good key set may only be retained while keys inside it remain policy-approved. When revocation info arrives, revocation status must take precedence over availability.
 
-## 6. Thuật toán không được hỗ trợ hoặc không khớp khóa
+## 6. Unsupported Algorithms or Key Mismatches
 
-### 6.1. Allowlist và thuật toán trong header
+### 6.1. Allowlist and Header Algorithms
 
-Protected header chưa được xác thực cho đến khi chữ ký hợp lệ. Verifier có thể đọc `alg` để đối chiếu với policy, nhưng không được để giá trị này tự quyết định cơ chế xác minh.
+Protected headers remain unauthenticated until the signature verifies. The verifier may read `alg` to match against policy, but never let that value dictate the verification mechanism.
 
-Từ chối khi:
+Reject when:
 
-- `alg` bị thiếu hoặc sai kiểu.
-- `alg` không nằm trong allowlist.
-- `alg` là `none` trong endpoint yêu cầu chữ ký.
-- Thuật toán không được thư viện hoặc profile hỗ trợ.
-- Thuật toán khai báo không khớp loại khóa.
-- Tham số bắt buộc hoặc critical header không được hỗ trợ.
+- `alg` is missing or mistyped.
+- `alg` is not in the allowlist.
+- `alg` is `none` at an endpoint requiring signatures.
+- Algorithm is unsupported by the library or profile.
+- Declared algorithm mismatches the key type.
+- Required parameters or critical headers are unsupported.
 
-### 6.2. Không fallback giữa các họ thuật toán
+### 6.2. Do Not Fall Back Across Algorithm Families
 
-Ví dụ một verifier dự kiến nhận `RS256` nhưng token khai báo `HS256`. Không được dùng RSA public key như HMAC secret để “thử xem có hợp lệ không”. Đây là kiểu lỗi algorithm confusion.
+For example, a verifier expects `RS256` while a token declares `HS256`. Never treat the RSA public key as an HMAC secret to "try if it works." That is an algorithm confusion vulnerability.
 
-Tương tự:
+Likewise:
 
-- Không xác minh `RS256` bằng cơ chế `PS256`.
-- Không dùng curve P-384 cho `ES256`.
-- Không dùng khóa `OKP` như khóa `EC`.
-- Không tự chuyển Ed448 sang Ed25519.
-- Không hạ cấp sang thuật toán yếu hơn khi thư viện không hỗ trợ thuật toán được yêu cầu.
+- Do not verify `RS256` using `PS256` mechanics.
+- Do not use curve P-384 for `ES256`.
+- Do not use an `OKP` key as an `EC` key.
+- Do not silently substitute Ed25519 for Ed448.
+- Do not downgrade to weaker algorithms when the library lacks support for the requested algorithm.
 
-Mỗi issuer/loại token phải có policy thuật toán rõ ràng, ràng buộc với loại khóa và tham số tương ứng.
+Each issuer/token type must have an explicit algorithm policy bound to the matching key type and parameters.
 
-### 6.3. Không hiểu critical header thì phải từ chối
+### 6.3. Reject Unrecognized Critical Headers
 
-Nếu protected header chứa tham số `crit`, verifier phải hỗ trợ và thực thi mọi extension được đánh dấu critical. Nếu có extension không biết, không hỗ trợ hoặc không thể thực hiện đúng, phải từ chối token.
+If the protected header contains `crit`, the verifier must support and enforce every extension marked critical. If any extension is unknown, unsupported, or cannot be properly executed, reject the token.
 
-Không được bỏ qua `crit` để tiếp tục xác minh như thể header không có extension đó.
+Never ignore `crit` and proceed with verification as if the extension weren't there.
 
-## 7. Chữ ký và cấu trúc token không hợp lệ
+## 7. Invalid Signatures and Token Structure
 
-### 7.1. Lỗi định dạng JWS
+### 7.1. JWS Format Errors
 
-Từ chối token nếu:
+Reject the token if:
 
-- Không có đúng số đoạn theo serialization mà endpoint chấp nhận.
-- Base64URL sai định dạng hoặc không giải mã được.
-- Header hoặc payload không phải JSON hợp lệ theo policy.
-- Chữ ký sai độ dài hoặc sai định dạng.
-- Token vượt giới hạn kích thước.
-- Có tham số header không được hỗ trợ.
-- Token dùng serialization khác với loại endpoint dự kiến.
+- Segment count does not match the serialization accepted by the endpoint.
+- Base64URL is malformed or undecodable.
+- Header or payload is not valid JSON per policy.
+- Signature length or format is invalid.
+- Token exceeds size limits.
+- Unsupported header parameters appear.
+- Token uses a serialization different from what the endpoint expects.
 
-Nếu endpoint chỉ chấp nhận JWS Compact, không tự đoán hoặc fallback sang JWE, nested JWT hay một định dạng khác.
+If an endpoint accepts only JWS Compact, do not guess or fall back to JWE, nested JWTs, or another format.
 
-### 7.2. Chữ ký không hợp lệ
+### 7.2. Invalid Signatures
 
-Chữ ký sai, thiếu hoặc không xác minh được phải dẫn đến từ chối. Các lỗi có thể bao gồm:
+Missing, wrong, or unverifiable signatures must result in rejection. Causes can include:
 
-- Payload hoặc header bị sửa.
-- Sai public key hoặc secret.
-- Sai thuật toán/hash/padding/curve.
-- Sai định dạng chữ ký ECDSA DER/raw.
-- Chữ ký bị cắt ngắn, thêm byte hoặc hỏng khi truyền.
-- Thư viện mật mã trả lỗi hoặc timeout.
+- Tampered payload or header.
+- Wrong public key or secret.
+- Wrong algorithm/hash/padding/curve.
+- Wrong ECDSA DER/raw signature encoding.
+- Truncated, padded, or transport-corrupted signature.
+- Cryptographic library error or timeout.
 
-Không được bỏ qua bước verify khi gặp exception, trả `true` trong nhánh catch hoặc coi trạng thái `unknown` là hợp lệ.
+Never skip verification on exceptions, return `true` in a catch block, or treat an `unknown` state as valid.
 
-### 7.3. Không tin claims trước khi chữ ký hợp lệ
+### 7.3. Never Trust Claims Before Signature Verification Succeeds
 
-Header và payload có thể được parse trước để định tuyến hoặc kiểm tra cấu trúc, nhưng dữ liệu đó vẫn là **untrusted input**. Không sử dụng `sub`, `role`, `scope`, `iss`, `aud` hoặc bất kỳ claim nào để cấp quyền trước khi chữ ký được xác minh.
+Headers and payloads may be parsed earlier for routing or structural checks, yet remain **untrusted input**. Never use `sub`, `role`, `scope`, `iss`, `aud`, or any claim to grant privileges before the signature is verified.
 
-Với hệ thống nhiều issuer, claim `iss` chưa xác thực chỉ được dùng để tìm một cấu hình issuer có sẵn. Sau xác minh, phải so khớp lại issuer chính xác và kiểm tra audience.
+In multi-issuer systems, an unverified `iss` claim may only select an existing issuer config. Afterward, match the issuer strictly and check audience.
 
-## 8. Lỗi claims và chính sách token
+## 8. Claims and Token Policy Failures
 
-### 8.1. Claim bắt buộc bị thiếu
+### 8.1. Missing Required Claims
 
-Nếu policy yêu cầu claim mà token không có hoặc có kiểu dữ liệu sai, phải từ chối. Ví dụ:
+If policy mandates a claim that is missing or mistyped, reject. Examples:
 
-- Thiếu `iss` trong loại token yêu cầu issuer.
-- Thiếu `aud` hoặc audience không chứa API hiện tại.
-- Thiếu `exp` khi access-token policy bắt buộc thời hạn.
-- `exp`, `nbf` hoặc `iat` có kiểu dữ liệu không hợp lệ.
-- `scope` hoặc `roles` không đúng cấu trúc được quy định.
-- Thiếu claim phân biệt loại token khi profile yêu cầu.
+- Missing `iss` in token types requiring an issuer.
+- Missing `aud` or audience not containing the current API.
+- Missing `exp` when access-token policy requires expiration.
+- Invalid data types for `exp`, `nbf`, or `iat`.
+- `scope` or `roles` violating defined structure.
+- Missing token-type distinguishing claims when required by profile.
 
-Không tự thêm claim mặc định hoặc diễn giải giá trị sai kiểu thành giá trị hợp lệ.
+Never synthesize default claims or coerce invalid types into valid values.
 
-### 8.2. Token hết hạn hoặc chưa có hiệu lực
+### 8.2. Expired or Not-Yet-Valid Tokens
 
-Verifier phải kiểm tra `exp` và `nbf` theo policy:
+The verifier must check `exp` and `nbf` per policy:
 
-- `exp`: thời điểm token không còn được chấp nhận.
-- `nbf`: thời điểm trước đó token chưa được chấp nhận.
-- `iat`: thời điểm phát hành; có thể được kiểm tra để giới hạn tuổi token hoặc phát hiện giá trị bất thường.
+- `exp`: time when the token ceases to be accepted.
+- `nbf`: time before which the token is not yet accepted.
+- `iat`: issuance time; may be checked to bound token age or detect anomalous values.
 
-NumericDate trong JWT tính theo giây từ Unix epoch. Chỉ cho phép clock skew nhỏ nếu policy quy định. Không tăng leeway tùy tiện khi gặp lỗi đồng hồ hoặc token bị từ chối.
+NumericDate in JWT counts seconds since Unix epoch. Permit only small clock skew if defined by policy. Never arbitrarily inflate leeway when facing clock errors or rejected tokens.
 
-Nếu đồng hồ hệ thống không đáng tin cậy và policy cần kiểm tra thời gian, verifier không thể đưa ra quyết định hợp lệ; cần khắc phục nguồn thời gian hoặc từ chối xác minh.
+If the system clock is untrustworthy and policy requires time checks, the verifier cannot make valid decisions; fix the time source or reject verification.
 
-### 8.3. Sai issuer, audience hoặc token type
+### 8.3. Wrong Issuer, Audience, or Token Type
 
-Một chữ ký hợp lệ không có nghĩa token phù hợp với mọi API. Từ chối khi:
+A valid signature does not mean the token fits every API. Reject when:
 
-- `iss` không đúng issuer được cấu hình.
-- `aud` không chứa audience của resource hiện tại.
-- Token type không đúng với loại credential endpoint yêu cầu.
-- ID Token bị dùng thay access token hoặc ngược lại.
-- Token có scope/role không đáp ứng quyền cần thiết.
+- `iss` mismatches the configured issuer.
+- `aud` omits the current resource's audience.
+- Token type mismatches the credential type required by the endpoint.
+- An ID token is presented instead of an access token or vice versa.
+- Token scopes/roles do not meet needed permissions.
 
-Nên áp dụng quy tắc xác minh riêng cho từng loại token và endpoint để tránh nhầm lẫn giữa các JWT có cấu trúc gần giống nhau.
+Apply separate validation rules per token type and endpoint to avoid confusion across structurally similar JWTs.
 
-## 9. Lỗi hạ tầng và phụ thuộc xác minh
+## 9. Infrastructure and Verification Dependency Failures
 
-### 9.1. KMS/HSM hoặc dịch vụ mật mã không khả dụng
+### 9.1. KMS/HSM or Cryptographic Service Unavailable
 
-Nếu verifier cần gọi KMS/HSM hoặc dịch vụ xác minh từ xa và phụ thuộc đó timeout, trả lỗi hoặc không truy cập được:
+If the verifier relies on KMS/HSM or a remote verification service and that dependency times out, errors, or becomes unreachable:
 
-- Không bỏ qua xác minh.
-- Không chuyển sang một khóa cục bộ không được phê duyệt.
-- Không dùng thuật toán khác để thử.
-- Từ chối cấp quyền và ghi nhận lỗi phụ thuộc.
-- Chuyển readiness/health theo chính sách vận hành nếu lỗi ảnh hưởng toàn bộ khả năng xác minh.
+- Do not skip verification.
+- Do not switch to an unapproved local key.
+- Do not try another algorithm.
+- Deny access and record the dependency failure.
+- Transition readiness/health per operational policy if the outage impacts all verification capability.
 
-Nếu hệ thống có một bản public key đã được xác thực và được phép sử dụng cục bộ, có thể dùng bản đó theo policy. Nhưng không được tự tạo cơ chế fallback ngoài thiết kế.
+If the system holds a validated local public key permitted for local verification, it may use that copy per policy. Never improvise undesigned fallback mechanisms.
 
-### 9.2. Dịch vụ thu hồi hoặc introspection không khả dụng
+### 9.2. Revocation or Introspection Service Unavailable
 
-JWT thường được xác minh cục bộ, nhưng một số hệ thống còn yêu cầu kiểm tra trạng thái phiên, denylist, token revocation hoặc introspection.
+JWTs are often verified locally, yet some systems also require checking session state, denylists, token revocation, or introspection.
 
-Nếu policy yêu cầu kiểm tra đó để quyết định quyền, không truy cập được dịch vụ phụ thuộc nghĩa là chưa thể chứng minh token được phép. Phải từ chối hoặc báo dịch vụ tạm thời không khả dụng.
+If policy requires that check for access decisions, an unreachable dependency means the token cannot be proven allowed. Deny access or report the service temporarily unavailable.
 
-Chỉ được bỏ qua một kiểm tra phụ thuộc khi policy được thiết kế rõ ràng cho phép điều đó, có giới hạn rủi ro và được phê duyệt trước. Không tự thay đổi policy trong lúc sự cố.
+Skip a dependency check only if an explicitly designed policy permits doing so with bounded risk and prior approval. Never alter policy ad hoc during an outage.
 
-### 9.3. Timeout và retry
+### 9.3. Timeouts and Retries
 
-Retry có thể hữu ích với lỗi mạng tạm thời, nhưng cần:
+Retries help with transient network glitches, provided:
 
-- Timeout hữu hạn.
-- Số lần retry giới hạn.
-- Backoff có jitter.
-- Circuit breaker và giới hạn đồng thời khi cần.
-- Không lặp refresh JWKS hoặc gọi KMS không giới hạn.
-- Không cho phép request tiếp tục khi retry hết mà không có kết quả xác minh thành công.
+- Bounded timeouts.
+- Limited retry counts.
+- Backoff with jitter.
+- Circuit breakers and concurrency limits where needed.
+- No unbounded JWKS refreshes or KMS calls.
+- Never letting a request pass once retries exhaust without explicit verification success.
 
-Hết retry mà vẫn không xác minh được thì kết quả là không cấp quyền.
+Exhausting retries without verification still results in denying access.
 
-## 10. Xử lý lỗi và phản hồi HTTP
+## 10. Error Handling and HTTP Responses
 
-### 10.1. Phân biệt lỗi token với lỗi dịch vụ
+### 10.1. Distinguishing Token Errors from Service Errors
 
-Fail closed là quyết định bảo mật; mã HTTP cần phản ánh đúng loại sự cố:
+Fail closed is the security decision; HTTP status codes should reflect the incident type accurately:
 
-| Tình huống | Phản hồi thường phù hợp | Ghi chú |
+| Scenario | Typically appropriate response | Notes |
 | --- | --- | --- |
-| Không có token hoặc bearer token không hợp lệ | `401 Unauthorized` | Có thể dùng challenge `WWW-Authenticate: Bearer` |
-| Token hợp lệ nhưng thiếu quyền/scope | `403 Forbidden` | Xác thực thành công, phân quyền thất bại |
-| Cấu hình verifier không hợp lệ | Dịch vụ không ready; nếu request vẫn đến thì không cấp quyền | Đây là lỗi vận hành, không phải bằng chứng token sai |
-| JWKS/KMS/introspection bắt buộc tạm thời không khả dụng | Có thể trả `503 Service Unavailable` | Không cấp quyền; cho biết hệ thống chưa thể xác minh |
-| Lỗi nội bộ bất ngờ | `5xx` phù hợp theo kiến trúc | Không biến exception thành thành công |
+| Missing token or invalid bearer token | `401 Unauthorized` | May include `WWW-Authenticate: Bearer` challenge |
+| Valid token lacking permission/scope | `403 Forbidden` | Authentication passed, authorization failed |
+| Invalid verifier config | Service unready; if requests still arrive, deny access | Operational error, not proof of bad token |
+| Mandatory JWKS/KMS/introspection temporarily unavailable | May return `503 Service Unavailable` | Deny access; indicates system cannot currently verify |
+| Unexpected internal error | Appropriate `5xx` per architecture | Never turn exceptions into success |
 
-Đây là hướng dẫn HTTP thường dùng; hợp đồng API và profile triển khai có thể quy định chi tiết hơn. Dù mã phản hồi nào được chọn, kết quả không được cho phép thao tác khi xác minh chưa thành công.
+These are standard HTTP guidelines; API contracts and deployment profiles may refine specifics. Regardless of status code, operations must never be allowed before verification succeeds.
 
-### 10.2. Không tiết lộ chi tiết xác minh cho client
+### 10.2. Do Not Disclose Verification Details to Clients
 
-Không nên trả về các thông tin như:
+Do not return information such as:
 
-- Secret hoặc nội dung private key.
-- Toàn bộ JWK nội bộ hoặc vị trí kho khóa.
-- Chi tiết parser/stack trace của thư viện mật mã.
-- Token đầy đủ hoặc signing input nhạy cảm.
-- Lý do chi tiết giúp attacker phân biệt các bước nội bộ trong một hệ thống có nguy cơ oracle.
+- Secrets or private key material.
+- Full internal JWKs or key store locations.
+- Cryptographic library parser details or stack traces.
+- Full tokens or sensitive signing inputs.
+- Detailed reasons enabling attackers to distinguish internal steps in oracle-prone setups.
 
-Client thường chỉ cần biết thông tin xác thực không hợp lệ hoặc dịch vụ tạm thời không thể xử lý. Chi tiết phục vụ vận hành được ghi ở log nội bộ đã kiểm soát.
+Clients generally need only know credentials are invalid or the service cannot process right now. Operational details belong in controlled internal logs.
 
-### 10.3. Phân loại lỗi nội bộ
+### 10.3. Internal Error Classification
 
-Nên có các nhóm lỗi rõ ràng, ví dụ:
+Maintain clear internal error categories, for example:
 
-| Mã lỗi nội bộ | Ý nghĩa | Quyết định |
+| Internal error code | Meaning | Decision |
 | --- | --- | --- |
-| `CONFIG_MISSING` | Thiếu policy bắt buộc | Not ready / deny |
-| `CONFIG_INVALID` | Cấu hình sai hoặc mâu thuẫn | Not ready / deny |
-| `TOKEN_MALFORMED` | Token sai định dạng | Reject |
-| `ALG_NOT_ALLOWED` | Thuật toán ngoài allowlist | Reject |
-| `KEY_NOT_FOUND` | Không tìm thấy khóa tin cậy | Reject |
-| `KEY_INVALID` | Khóa sai định dạng/loại/tham số | Reject hoặc not ready nếu lỗi cấu hình |
-| `KEY_SOURCE_UNAVAILABLE` | Nguồn khóa bắt buộc không khả dụng | Deny / dependency unavailable |
-| `SIGNATURE_INVALID` | Chữ ký không hợp lệ | Reject |
-| `CLAIM_INVALID` | Claim bắt buộc sai hoặc thiếu | Reject |
-| `REVOCATION_UNAVAILABLE` | Không kiểm tra được trạng thái thu hồi bắt buộc | Deny / dependency unavailable |
-| `AUTHZ_DENIED` | Token hợp lệ nhưng không đủ quyền | Deny |
+| `CONFIG_MISSING` | Missing mandatory policy | Not ready / deny |
+| `CONFIG_INVALID` | Invalid or conflicting config | Not ready / deny |
+| `TOKEN_MALFORMED` | Malformed token | Reject |
+| `ALG_NOT_ALLOWED` | Algorithm outside allowlist | Reject |
+| `KEY_NOT_FOUND` | No trusted key found | Reject |
+| `KEY_INVALID` | Key has wrong format/type/parameters | Reject or not ready if config error |
+| `KEY_SOURCE_UNAVAILABLE` | Mandatory key source unavailable | Deny / dependency unavailable |
+| `SIGNATURE_INVALID` | Invalid signature | Reject |
+| `CLAIM_INVALID` | Missing or invalid required claim | Reject |
+| `REVOCATION_UNAVAILABLE` | Unable to check mandatory revocation status | Deny / dependency unavailable |
+| `AUTHZ_DENIED` | Valid token lacking sufficient permissions | Deny |
 
-Các tên trên chỉ là ví dụ thiết kế. Không nhất thiết phải dùng đúng chuỗi này; điều quan trọng là hệ thống phân biệt được lỗi đầu vào, lỗi cấu hình, lỗi khóa, lỗi phụ thuộc và lỗi phân quyền.
+These names are merely design examples. Exact strings are not required; what matters is distinguishing input errors, configuration errors, key errors, dependency errors, and authorization errors.
 
-## 11. Mã giả xác minh theo nguyên tắc fail closed
+## 11. Fail-Closed Verification Pseudocode
 
-### 11.1. Luồng xác minh tổng quát
+### 11.1. General Verification Flow
 
 ~~~text
 function authorizeRequest(token, verifierPolicy, keyResolver):
@@ -477,19 +477,19 @@ function authorizeRequest(token, verifierPolicy, keyResolver):
     return ALLOW(validatedClaims)
 ~~~
 
-Mã giả nhấn mạnh rằng chỉ nhánh cuối cùng mới cho phép. Trong triển khai thật, parser, key resolver và thư viện JOSE phải tuân thủ đúng chuẩn; không tự viết primitive mật mã. Nếu một thao tác ném exception hoặc trả trạng thái không xác định, lớp điều phối phải chuyển thành kết quả deny tương ứng.
+The pseudocode emphasizes that only the final branch allows access. In real implementations, parsers, key resolvers, and JOSE libraries must strictly follow standards; never write custom crypto primitives. If any operation throws an exception or returns an indeterminate status, the orchestration layer must map it to an appropriate deny result.
 
-### 11.2. Luồng ký token cũng phải fail closed
+### 11.2. Token Signing Must Also Fail Closed
 
-Nguyên tắc tương tự áp dụng cho issuer:
+The same principle applies to issuers:
 
-- Không có private key hợp lệ: không phát hành token.
-- Key store/KMS không khả dụng: không bỏ qua chữ ký.
-- Thuật toán không được policy cho phép: không tự chuyển sang thuật toán khác.
-- Chữ ký tạo ra sai định dạng hoặc không thể xác minh bằng public key tương ứng: không phát hành token.
-- Không tạo JWT không chữ ký để thay thế khi signer gặp lỗi.
+- No valid private key: do not issue tokens.
+- Key store/KMS unavailable: do not omit the signature.
+- Algorithm disallowed by policy: do not switch to another algorithm.
+- Generated signature has wrong format or cannot verify with the corresponding public key: do not issue the token.
+- Never produce unsigned JWTs as a substitute when the signer fails.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function issueAccessToken(claims, signingPolicy, signer):
@@ -512,176 +512,176 @@ function issueAccessToken(claims, signingPolicy, signer):
     return result.token
 ~~~
 
-Không trả token rỗng, token không chữ ký hoặc token ký bằng secret mẫu trong bất kỳ nhánh lỗi nào.
+Never return empty tokens, unsigned tokens, or tokens signed with sample secrets on any error branch.
 
-## 12. Health check, readiness và khả năng phục hồi
+## 12. Health Checks, Readiness, and Resilience
 
-### 12.1. Phân biệt liveness và readiness
+### 12.1. Distinguishing Liveness and Readiness
 
-- **Liveness:** tiến trình còn hoạt động hay không.
-- **Readiness:** dịch vụ có đủ điều kiện nhận request cần xác minh hay không.
-- **Dependency health:** JWKS, KMS/HSM, nguồn thời gian, kho thu hồi hoặc dịch vụ bắt buộc có hoạt động không.
+- **Liveness:** whether the process is still running.
+- **Readiness:** whether the service is qualified to receive requests requiring verification.
+- **Dependency health:** whether JWKS, KMS/HSM, time sources, revocation stores, or mandatory services are operational.
 
-Một lỗi cấu hình cố định có thể khiến readiness không đạt dù tiến trình vẫn sống. Điều này giúp hệ thống điều phối không gửi traffic tới verifier chưa có policy hợp lệ.
+A persistent configuration error can fail readiness even while the process stays alive. This stops orchestrators from sending traffic to a verifier lacking valid policy.
 
-Không nên để một lần timeout JWKS ngắn làm tiến trình restart liên tục nếu có thể xử lý qua cache và readiness policy. Nhưng cũng không được giữ readiness xanh vô thời hạn khi không còn khóa nào có thể được tin cậy.
+Avoid letting a brief JWKS timeout trigger continuous process restarts if caches and readiness policies can absorb it. Equally, never keep readiness green indefinitely when no trustworthy keys remain.
 
-### 12.2. Trạng thái sẵn sàng theo chính sách
+### 12.2. Policy-Driven Readiness
 
-Một dịch vụ có thể được coi là ready khi:
+A service can be considered ready when:
 
-- Policy xác minh đã parse và kiểm tra thành công.
-- Có ít nhất một cấu hình issuer/audience/algorithm hợp lệ cần thiết.
-- Nguồn khóa có thể cung cấp khóa tin cậy hoặc cache còn hợp lệ theo policy.
-- Crypto provider và key resolver có thể thực hiện các thao tác bắt buộc.
-- Nguồn thời gian đủ tin cậy nếu kiểm tra thời hạn là bắt buộc.
+- Validation policy parses and validates cleanly.
+- At least one valid issuer/audience/algorithm configuration exists as needed.
+- Key sources can supply trusted keys or valid cached keys per policy.
+- Crypto providers and key resolvers can run mandatory operations.
+- Time sources are trustworthy if expiration checks are mandatory.
 
-Điều kiện cụ thể phụ thuộc kiến trúc. Readiness không được đánh dấu thành công chỉ vì tiến trình mở được cổng mạng.
+Exact conditions depend on architecture. Readiness must never report healthy merely because the process bound a network port.
 
-### 12.3. Cập nhật cấu hình nguyên tử
+### 12.3. Atomic Configuration Updates
 
-Khi cập nhật JWKS hoặc policy:
+When updating JWKS or policies:
 
-1. Tải/nhận dữ liệu mới.
-2. Parse và kiểm tra toàn bộ cấu trúc.
-3. Kiểm tra key type, curve/modulus, metadata và issuer.
-4. Áp dụng thông tin thu hồi hoặc compromised key.
-5. Tạo snapshot hoàn chỉnh.
-6. Công bố snapshot theo cách nguyên tử.
-7. Giải phóng snapshot cũ theo chính sách cache và rotation.
+1. Fetch/receive new data.
+2. Parse and validate full structure.
+3. Check key types, curves/moduli, metadata, and issuer.
+4. Apply revocation or compromised-key notices.
+5. Build a complete snapshot.
+6. Publish the snapshot atomically.
+7. Retire old snapshots per cache and rotation policies.
 
-Không để verifier đọc một key set đang cập nhật dở. Nếu bản mới không hợp lệ, không thay thế bằng dữ liệu nửa chừng; tiếp tục dùng snapshot cũ chỉ khi nó còn được phép tin cậy.
+Never let the verifier read a partially updated key set. If the new version is invalid, do not publish partial data; keep the old snapshot only while it remains permitted to trust.
 
-## 13. Logging, giám sát và ứng phó sự cố
+## 13. Logging, Monitoring, and Incident Response
 
-### 13.1. Ghi nhận đủ để điều tra
+### 13.1. Logging Enough for Investigation
 
-Log nội bộ có thể ghi:
+Internal logs may record:
 
-- Thời điểm và request/correlation ID.
-- Issuer đã được cấu hình.
-- `kid` và `alg` sau khi đã giới hạn độ dài/kiểu dữ liệu.
-- Nhóm lỗi: malformed, key not found, signature invalid, claim invalid, dependency unavailable.
-- Nguồn khóa/cache version đã dùng.
-- Trạng thái refresh JWKS và độ tuổi cache.
-- Kết quả readiness/dependency health.
+- Timestamp and request/correlation ID.
+- Configured issuer.
+- `kid` and `alg` after length/type bounding.
+- Error group: malformed, key not found, signature invalid, claim invalid, dependency unavailable.
+- Key source/cache version used.
+- JWKS refresh status and cache age.
+- Readiness/dependency health outcomes.
 
-Không ghi HMAC secret, private key, toàn bộ token, payload nhạy cảm hoặc dữ liệu xác thực có thể tái sử dụng. Nếu cần điều tra token cụ thể, dùng fingerprint an toàn theo quy trình đã phê duyệt và giới hạn quyền truy cập log.
+Never log HMAC secrets, private keys, full tokens, sensitive payloads, or reusable credentials. If a specific token must be investigated, use a safe fingerprint per approved workflow with restricted log access.
 
-### 13.2. Metrics và cảnh báo
+### 13.2. Metrics and Alerting
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ token bị từ chối theo nhóm lỗi.
-- Số lần key lookup thất bại hoặc unknown `kid`.
-- Tỷ lệ JWKS refresh lỗi, cache age và số lần refresh.
-- Lỗi KMS/HSM và độ trễ ký/xác minh.
-- Số lần cấu hình invalid hoặc reload thất bại.
+- Token rejection rates by error category.
+- Key lookup failures or unknown `kid` counts.
+- JWKS refresh error rates, cache age, and refresh counts.
+- KMS/HSM errors and signing/verification latency.
+- Invalid configuration or reload failure counts.
 - Readiness transitions.
-- Tỷ lệ token sai chữ ký hoặc thuật toán không được phép.
+- Invalid signature or disallowed algorithm rates.
 
-Một đợt tăng đột biến unknown `kid` có thể là rotation chưa đồng bộ hoặc hoạt động gây DoS. Một đợt tăng SIGNATURE_INVALID có thể là token bị sửa, sai key deployment hoặc lỗi chuyển đổi định dạng. Cần phân tích theo nguồn và thời điểm, không tự động nới lỏng kiểm tra.
+A sudden spike in unknown `kid`s may reflect unsynchronized rotation or a DoS attempt. A spike in SIGNATURE_INVALID may indicate tampered tokens, wrong key deployment, or format conversion bugs. Analyze by source and timing rather than automatically relaxing checks.
 
-### 13.3. Runbook khi verifier bắt đầu từ chối hàng loạt
+### 13.3. Runbook When a Verifier Rejects En Masse
 
-1. Xác định lỗi thuộc cấu hình, key parsing, JWKS, KMS/HSM, signature hay claims.
-2. Kiểm tra thay đổi gần nhất về issuer, audience, allowlist, `kid`, key set và rotation.
-3. Xác nhận public key đang dùng thuộc đúng issuer và còn được tin cậy.
-4. Kiểm tra độ tuổi cache, trạng thái endpoint JWKS và giới hạn refresh.
-5. Kiểm tra clock synchronization và policy thời hạn.
-6. Khôi phục cấu hình/key set hợp lệ theo quy trình có kiểm soát.
-7. Chỉ mở lại readiness khi xác minh đã hoạt động và test an toàn đạt.
-8. Nếu nghi ngờ khóa bị lộ, ưu tiên thu hồi và rotation; không rollback để tiếp tục tin khóa compromised.
+1. Identify whether failures stem from config, key parsing, JWKS, KMS/HSM, signatures, or claims.
+2. Check recent changes to issuers, audiences, allowlists, `kid`s, key sets, and rotations.
+3. Confirm the active public key belongs to the right issuer and remains trusted.
+4. Check cache age, JWKS endpoint health, and refresh limits.
+5. Check clock synchronization and expiration policies.
+6. Restore valid config/key sets through controlled workflows.
+7. Re-enable readiness only after verification works and safety tests pass.
+8. If key compromise is suspected, prioritize revocation and rotation; never roll back to keep trusting a compromised key.
 
-Không xử lý sự cố bằng cách tạm tắt xác minh chữ ký hoặc chấp nhận mọi thuật toán.
+Never resolve an incident by temporarily disabling signature verification or accepting all algorithms.
 
-## 14. Kiểm thử fail closed
+## 14. Testing Fail Closed
 
-### 14.1. Kiểm thử cấu hình
+### 14.1. Configuration Tests
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Thiếu issuer | Startup/readiness fail hoặc deny |
-| Thiếu audience | Startup/readiness fail hoặc deny |
-| Allowlist rỗng | Config invalid, không xác minh |
-| JWKS endpoint không được cấu hình | Không tự lấy URL từ token |
-| Cấu hình có issuer/algorithm mâu thuẫn | Từ chối nạp cấu hình |
-| Reload cấu hình lỗi | Không công bố snapshot lỗi |
-| Key bị đánh dấu compromised | Không sử dụng dù còn trong cache |
+| Missing issuer | Startup/readiness fails or denies |
+| Missing audience | Startup/readiness fails or denies |
+| Empty allowlist | Config invalid, no verification |
+| Unconfigured JWKS endpoint | Does not pull URLs from tokens |
+| Config has conflicting issuer/algorithm | Reject loading config |
+| Config reload error | Does not publish broken snapshot |
+| Key marked compromised | Not used even if still in cache |
 
-### 14.2. Kiểm thử khóa và chữ ký
+### 14.2. Key and Signature Tests
 
-- Khóa không tồn tại hoặc `kid` không tìm thấy.
-- JWK/PEM/DER sai định dạng.
-- Khóa sai `kty`, `crv`, modulus hoặc key usage.
-- Secret HMAC quá ngắn.
-- Chữ ký sai, bị cắt hoặc thêm byte.
-- `alg` là `none` hoặc ngoài allowlist.
-- Thuật toán không khớp loại khóa.
-- Thư viện verify trả lỗi hoặc timeout.
+- Nonexistent key or `kid` not found.
+- Malformed JWK/PEM/DER.
+- Wrong `kty`, `crv`, modulus, or key usage.
+- Undersized HMAC secret.
+- Invalid, truncated, or byte-appended signature.
+- `alg` is `none` or outside allowlist.
+- Algorithm mismatches key type.
+- Verification library throws error or times out.
 
-Tất cả phải dẫn đến không cấp quyền.
+All must result in denying access.
 
-### 14.3. Kiểm thử phụ thuộc
+### 14.3. Dependency Tests
 
-- JWKS timeout, DNS lỗi hoặc TLS validation thất bại.
-- JWKS trả JSON sai hoặc key set không hợp lệ.
-- `kid` mới xuất hiện khi JWKS không khả dụng.
-- KMS/HSM không truy cập được.
-- Dịch vụ revocation/introspection bắt buộc timeout.
-- Nguồn thời gian không đáng tin cậy.
-- Cache stale vượt giới hạn.
+- JWKS timeout, DNS error, or TLS validation failure.
+- JWKS returns invalid JSON or invalid key set.
+- New `kid` appears while JWKS is unavailable.
+- KMS/HSM unreachable.
+- Mandatory revocation/introspection service times out.
+- Untrustworthy time source.
+- Stale cache past limit.
 
-Verifier chỉ được tiếp tục dùng dữ liệu cache nếu policy cho phép rõ ràng và khóa chưa bị thu hồi. Các trường hợp khác phải deny.
+The verifier may continue using cached data only if policy explicitly allows it and the key has not been revoked. All other cases must deny.
 
-### 14.4. Kiểm thử claims và quyền
+### 14.4. Claims and Authorization Tests
 
-- Thiếu `iss`, `aud` hoặc `exp` khi policy yêu cầu.
-- `iss` sai hoặc audience không khớp.
-- Token hết hạn hoặc chưa tới `nbf`.
-- Sai token type.
-- Scope/role không đủ.
-- Token hợp lệ về chữ ký nhưng bị thu hồi.
+- Missing `iss`, `aud`, or `exp` when required by policy.
+- Wrong `iss` or mismatched audience.
+- Expired token or before `nbf`.
+- Wrong token type.
+- Insufficient scope/role.
+- Token with valid signature but revoked.
 
-Không được nhầm “chữ ký hợp lệ” với “được phép truy cập”.
+Never confuse "valid signature" with "authorized to access."
 
-## 15. Những hiểu lầm phổ biến
+## 15. Common Misconceptions
 
-**“Nếu JWKS không truy cập được thì cứ bỏ qua xác minh để giữ dịch vụ hoạt động.”** Sai. Chỉ được dùng khóa cache còn được policy cho phép; nếu không có khóa đáng tin cậy thì không cấp quyền.
+**"If JWKS is unreachable, just skip verification to keep the service up."** False. Only cached keys still permitted by policy may be used; if no trusted key is available, deny access.
 
-**“Cấu hình thiếu có thể dùng giá trị mặc định để chạy tạm.”** Sai với issuer, audience, thuật toán hoặc khóa tin cậy. Giá trị mặc định không được phê duyệt có thể tạo ranh giới tin cậy ngoài ý muốn.
+**"Missing config can fall back to defaults temporarily."** False for trusted issuers, audiences, algorithms, or keys. Unapproved defaults create unintended trust boundaries.
 
-**“Bắt exception rồi trả success giúp tránh gián đoạn.”** Sai. Exception trong bước bảo mật không phải kết quả xác minh thành công.
+**"Catching exceptions and returning success prevents outages."** False. An exception in a security step is never a successful verification result.
 
-**“Token có chữ ký đúng thì không cần kiểm tra claims.”** Sai. Chữ ký không chứng minh audience, thời hạn, loại token hoặc quyền phù hợp.
+**"A token with a valid signature needs no claims checks."** False. Signatures do not prove appropriate audience, expiration, token type, or permissions.
 
-**“Unknown kid thì thử tất cả khóa có sẵn.”** Không nên. Chỉ tra trong tập khóa tin cậy đã ràng buộc với issuer và thuật toán; không thử khóa ngoài policy.
+**"On unknown kid, try every available key."** Bad practice. Search only within the trusted key set bound to the issuer and algorithm; never try out-of-policy keys.
 
-**“Last-known-good luôn an toàn để dùng mãi.”** Sai. Khóa cũ có thể bị thu hồi hoặc compromised; stale cache phải có giới hạn và tôn trọng thông tin thu hồi.
+**"Last-known-good is always safe forever."** False. Old keys can be revoked or compromised; stale caches must be bounded and honor revocation notices.
 
-**“Fail closed nghĩa là luôn trả 401.”** Không hẳn. Token sai thường là 401; thiếu quyền thường là 403; phụ thuộc xác minh không khả dụng có thể là 503. Điểm chung là không cấp quyền.
+**"Fail closed means always returning 401."** Not necessarily. Bad tokens typically return 401; insufficient permissions typically return 403; unavailable verification dependencies can return 503. The common thread is denying access.
 
-**“Từ chối an toàn có nghĩa phải dừng toàn bộ hệ thống.”** Không nhất thiết. Có thể giữ tiến trình sống, đánh dấu readiness không đạt hoặc chỉ từ chối những luồng phụ thuộc cấu hình lỗi. Nhưng không được phục vụ request bằng cách bỏ kiểm tra.
+**"Failing closed safely means halting the entire system."** Not necessarily. You can keep the process running, mark readiness unhealthy, or reject only flows dependent on broken config. Just never serve requests by skipping checks.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Fail closed khác fail open như thế nào trong luồng xác minh JWT?
-2. Vì sao allowlist thuật toán rỗng phải được xem là lỗi cấu hình?
-3. Nếu claim `iss` chưa xác thực được dùng để chọn issuer config, cần kiểm tra lại điều gì sau khi chữ ký hợp lệ?
-4. Khi JWKS endpoint không khả dụng, điều kiện nào cho phép sử dụng khóa cache?
-5. Vì sao không được dùng khóa mặc định hoặc khóa development khi key lookup thất bại?
-6. Nếu thư viện xác minh ném exception, vì sao không thể coi request là hợp lệ?
-7. Phân biệt 401, 403 và 503 trong một hệ thống fail closed.
-8. Last-known-good configuration có thể được giữ trong điều kiện nào và khi nào phải loại bỏ?
-9. Nếu revocation/introspection là kiểm tra bắt buộc nhưng dịch vụ đó timeout, hệ thống nên xử lý thế nào?
-10. Những test âm tính nào cần có để chứng minh verifier thực sự fail closed?
+1. How does fail closed differ from fail open in a JWT verification flow?
+2. Why must an empty algorithm allowlist be treated as a configuration error?
+3. If an unverified `iss` claim selects an issuer config, what must be re-checked after the signature validates?
+4. When a JWKS endpoint is unavailable, what conditions permit using cached keys?
+5. Why must default or development keys never be used when key lookup fails?
+6. If the verification library throws an exception, why can't the request be treated as valid?
+7. Distinguish 401, 403, and 503 in a fail-closed system.
+8. Under what conditions may a last-known-good configuration be kept, and when must it be discarded?
+9. If revocation/introspection is a mandatory check and that service times out, how should the system handle it?
+10. What negative tests are needed to prove a verifier truly fails closed?
 
-## 17. Tiêu chuẩn và tài liệu tham khảo
+## 17. Standards and References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), cấu trúc JWS và protected header.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS và metadata khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), thuật toán JWS và tham số khóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), claims và NumericDate.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), xử lý bearer token và phản hồi lỗi xác thực.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), khuyến nghị xác minh thuật toán, khóa, issuer, audience và loại JWT.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), ngữ nghĩa các mã trạng thái HTTP như 401, 403 và 503.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS structure and protected headers.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), JWS algorithms and key parameters.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), claims and NumericDate.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), bearer token handling and authentication error responses.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on verifying algorithms, keys, issuers, audiences, and JWT types.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), semantics of HTTP status codes such as 401, 403, and 503.

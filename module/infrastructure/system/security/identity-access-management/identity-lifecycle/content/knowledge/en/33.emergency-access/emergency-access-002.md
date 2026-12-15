@@ -1,164 +1,164 @@
-# Break-glass account – tài khoản truy cập khẩn cấp trong IAM lifecycle
+# Break-Glass Account – Emergency Access Account in the IAM Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích **break-glass account** là gì, khi nào được phép dùng và vì sao nó không phải một tài khoản quản trị thông thường.
-- Phân biệt **tài khoản khẩn cấp**, **quy trình break-glass**, **Just-in-Time (JIT) privilege**, **Privileged Access Management (PAM)**, tài khoản dự phòng và quyền tự phục hồi của nhà cung cấp.
-- Nhận diện các tình huống cần truy cập khẩn cấp như **IdP/SSO outage, lỗi MFA, khóa nhầm quản trị viên, hỏng federation, lỗi chính sách IAM** và sự cố production.
-- Thiết kế việc tạo, quản trị, lưu bí mật, xác thực, phân quyền, kích hoạt, giám sát và thu hồi tài khoản khẩn cấp theo **least privilege, separation of duties, defense in depth**.
-- Xây dựng luồng **kiểm soát trước/trong/sau sự cố**: xác nhận incident, cấp quyền sử dụng, logging, hậu kiểm, rotation, remediation và đối soát.
-- Phân tích sự đánh đổi giữa **khả năng khôi phục khi hệ thống danh tính bị lỗi** và **nguy cơ tạo đường vòng truy cập đặc quyền thường trực**.
-- Liên hệ break-glass account với **Joiner–Mover–Leaver (JML)**, **IdP, SSO, SCIM, RBAC/ABAC/PBAC**, tài khoản dịch vụ, session recording và kiểm toán.
-- Áp dụng checklist, bảng tình huống, mẫu runbook và bài kiểm thử để giảm **quyền truy cập tồn dư** sau tình huống khẩn cấp.
+- Explain what a **break-glass account** is, when it is permitted to be used, and why it is not a regular administrative account.
+- Distinguish **emergency accounts**, **break-glass procedures**, **Just-in-Time (JIT) privilege**, **Privileged Access Management (PAM)**, backup accounts, and provider self-recovery privileges.
+- Identify scenarios requiring emergency access such as **IdP/SSO outages, MFA failures, accidental administrator lockouts, federation breakage, IAM policy errors**, and production incidents.
+- Design the creation, governance, secret storage, authentication, authorization, activation, monitoring, and revocation of emergency accounts following **least privilege, separation of duties, and defense in depth**.
+- Build a **pre-/during-/post-incident control flow**: incident confirmation, usage authorization, logging, post-incident review, rotation, remediation, and reconciliation.
+- Analyze the trade-off between **recovery capability when the identity system fails** and **the risk of creating a standing privileged bypass path**.
+- Connect break-glass accounts with **Joiner–Mover–Leaver (JML)**, **IdP, SSO, SCIM, RBAC/ABAC/PBAC**, service accounts, session recording, and auditing.
+- Apply checklists, scenario tables, runbook templates, and tests to reduce **residual access** after emergency situations.
 
-## 1. Break-glass account là gì?
+## 1. What Is a Break-Glass Account?
 
-**Break-glass account (tài khoản truy cập khẩn cấp)** là danh tính hoặc tài khoản được **chuẩn bị và quản trị riêng** để những người được ủy quyền có thể khôi phục quyền kiểm soát hệ thống trong tình huống bất thường, khi **đường đăng nhập hoặc cấp quyền tiêu chuẩn không hoạt động hoặc không đáp ứng thời gian xử lý sự cố**.
+A **break-glass account (emergency access account)** is an identity or account **prepared and governed separately** so authorized personnel can restore system control in exceptional situations when **standard sign-in or privilege-granting paths are unavailable or cannot meet incident response timelines**.
 
-Tên gọi bắt nguồn từ ý tưởng **“đập kính khi khẩn cấp”**: quyền này không dành cho vận hành hằng ngày. Một khi sử dụng, tổ chức phải **nhận biết, lưu chứng cứ, điều tra nếu cần và đưa hệ thống trở về trạng thái kiểm soát bình thường**.
+The name comes from the idea of **"breaking the glass in an emergency"**: this privilege is not for day-to-day operations. Once used, the organization must **detect it, preserve evidence, investigate if needed, and return the system to a normal controlled state**.
 
-Ví dụ:
+Examples:
 
-- Sự cố cấu hình federation khiến mọi quản trị viên không đăng nhập được vào hệ quản lý danh tính qua SSO.
-- Một thay đổi chính sách điều kiện truy cập chặn nhầm các tài khoản IAM administrator.
-- Đường quản trị cloud bị gián đoạn, tổ chức cần account dự phòng đã chuẩn bị để sửa cấu hình.
-- PAM gateway mất khả dụng, trong khi đội trực sự cố phải khôi phục dịch vụ production.
-- MFA hoặc thiết bị bảo mật dành cho quản trị viên bị lỗi diện rộng, cần phương án dự phòng đã được phê duyệt.
+- A federation configuration error prevents all administrators from signing into the identity management console via SSO.
+- A conditional access policy change accidentally blocks all IAM administrator accounts.
+- The cloud administration path is disrupted, and the organization needs a pre-prepared backup account to repair the configuration.
+- The PAM gateway becomes unavailable while the on-call team must restore production services.
+- MFA or hardware security keys for administrators suffer a widespread failure, requiring an approved fallback option.
 
-**Break-glass account không phải tài khoản “được phép làm mọi việc mà không bị kiểm soát”.** Nó là một phần của thiết kế **khả dụng và phục hồi đặc quyền**, kèm những điều kiện bảo vệ tương xứng với rủi ro của chính quyền đó.
+**A break-glass account is not an account "allowed to do anything without control."** It is part of **privileged availability and recovery** design, accompanied by safeguards commensurate with the risk of those privileges.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, break-glass nằm ở giao điểm của **quản lý danh tính, đặc quyền, xác thực, phân quyền và vòng đời Joiner–Mover–Leaver**. Nó phải tương thích với kiến trúc **IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, audit và reconciliation** nhưng tránh phụ thuộc hoàn toàn vào chính các thành phần có thể bị lỗi trong sự cố.
+Within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, break-glass sits at the intersection of **identity management, privilege, authentication, authorization, and the Joiner–Mover–Leaver lifecycle**. It must be compatible with **IdP/SSO, SCIM, RBAC/ABAC, service accounts, audit, and reconciliation** architectures while avoiding total dependence on the very components that could fail during an incident.
 
-### 1.1. Bài toán cân bằng
+### 1.1. The Balancing Problem
 
-Một tài khoản break-glass quá khó sử dụng có thể **không giúp cứu hệ thống khi cần**. Một tài khoản quá dễ sử dụng có thể trở thành **đường vòng bỏ qua IAM** và bị lạm dụng hằng ngày.
+A break-glass account that is too difficult to use may **fail to rescue the system when needed**. An account that is too easy to use can become a **bypass around IAM** and get abused daily.
 
 ~~~text
-Khả năng phục hồi           <---- đánh đổi ---->          Kiểm soát an ninh
-Có thể đăng nhập khi SSO lỗi                       Không mở quyền vô thời hạn
-Có cách lấy credential khi PAM lỗi                 Không tiết lộ secret tràn lan
-Không phụ thuộc một nhân sự                         Có trách nhiệm và audit
-Không bị automation khóa nhầm                      Không trở thành account mồ côi
+Recovery capability         <---- trade-off ---->          Security control
+Can sign in when SSO fails                           Not open indefinitely
+Can retrieve credentials when PAM fails              Secrets not broadly leaked
+Not dependent on a single person                     Accountability and audit
+Not accidentally locked by automation                Does not become an orphan account
 ~~~
 
-Mục tiêu là **truy cập khi thật sự cần, bởi đúng người và vì đúng mục đích**, sau đó chấm dứt việc sử dụng bất thường và kiểm chứng trạng thái.
+The goal is **access when genuinely needed, by the right person, and for the right purpose**, followed by terminating exceptional usage and verifying system state.
 
-## 2. Phân biệt break-glass account với những cơ chế khác
+## 2. Distinguishing Break-Glass Accounts from Other Mechanisms
 
-| Cơ chế | Khi dùng | Điểm khác biệt |
+| Mechanism | When Used | Key Difference |
 | --- | --- | --- |
-| **Tài khoản quản trị thông thường** | Công việc quản trị hằng ngày | Theo quy trình đăng nhập, approval và giám sát thông thường |
-| **PAM/JIT privileged access** | Nhu cầu quản trị có thể lên kế hoạch | Thường cần broker, phê duyệt, TTL và hệ quản trị quyền hoạt động |
-| **Break-glass account** | Đường quản trị chuẩn mất tác dụng hoặc khẩn cấp đặc biệt | Phải còn khả dụng trong failure mode đã thiết kế, có thủ tục riêng |
-| **Emergency access procedure** | Toàn bộ quy trình ứng cứu | Bao gồm con người, tài khoản, credential, quyết định, vận hành, hậu kiểm |
-| **Backup administrator** | Người quản trị dự phòng | Có thể vẫn phụ thuộc cùng IdP/SSO và MFA nên không phải break-glass độc lập |
-| **Recovery key / token** | Khôi phục một thành phần cụ thể | Không nhất thiết là account có thể tạo session quản trị |
-| **Service account** | Chạy ứng dụng, bot, job | Có identity và lifecycle máy, không phải account tương tác cho con người |
-| **Disaster recovery environment** | Khôi phục hạ tầng/dữ liệu | Có thể cần break-glass nhưng không thay account governance |
-| **Root/local superuser** | Quyền cao nhất ở hệ đích | Chỉ là loại account/quyền; cần kiểm soát đặc biệt nếu dùng làm khẩn cấp |
+| **Regular admin account** | Routine administrative work | Follows standard sign-in, approval, and monitoring workflows |
+| **PAM/JIT privileged access** | Plannable administrative needs | Typically requires an operational broker, approval, TTL, and entitlement system |
+| **Break-glass account** | Standard admin path stops working or extreme emergencies | Must remain usable under designed failure modes, with a dedicated procedure |
+| **Emergency access procedure** | End-to-end response workflow | Encompasses people, accounts, credentials, decisions, operations, and post-review |
+| **Backup administrator** | Alternate administrator person | May still depend on the same IdP/SSO and MFA, so not an independent break-glass |
+| **Recovery key / token** | Recovering a specific component | Not necessarily an account capable of establishing an admin session |
+| **Service account** | Running applications, bots, jobs | Machine identity and lifecycle, not an interactive human account |
+| **Disaster recovery environment** | Infrastructure/data recovery | May need break-glass, but does not replace account governance |
+| **Root/local superuser** | Highest privilege on target system | Only an account/privilege type; requires special controls if used for emergencies |
 
-### 2.1. Break-glass không nhất thiết luôn là super-admin
+### 2.1. Break-Glass Does Not Always Mean Super-Admin
 
-Tài khoản khẩn cấp nên chỉ có **đặc quyền đủ để thực hiện mục tiêu phục hồi đã xác định**. Có tình huống cần quản trị tenant cloud, nhưng cũng có tình huống chỉ cần sửa federation configuration hoặc khôi phục quyền truy cập một dịch vụ.
+An emergency account should only hold **privileges sufficient to achieve the defined recovery objective**. Some situations require cloud tenant administration, while others only require fixing federation configuration or restoring access to a single service.
 
-**Quyền rộng phải có lý do cụ thể.** Không tạo một global administrator thường trực nếu một khả năng phục hồi hẹp và đáng tin đã giải quyết được failure mode.
+**Broad privileges require specific justification.** Do not create a standing global administrator if a narrower, reliable recovery capability resolves the failure mode.
 
-### 2.2. Account thường trực và quyền kích hoạt tạm thời
+### 2.2. Standing Accounts vs. Temporarily Activated Privileges
 
-Có thể thiết kế theo các cách:
+Possible design patterns include:
 
-1. **Tài khoản dự phòng tồn tại sẵn**, thông tin xác thực được bảo vệ và chỉ sử dụng khi có sự cố.
-2. **Tài khoản tồn tại nhưng quyền khẩn cấp chỉ kích hoạt theo quy trình**, nếu nền tảng cho phép và không phụ thuộc vào hệ thống có thể mất khả dụng.
-3. **Credential/capability khôi phục chuyên dụng**, ví dụ recovery identity hoặc quyền quản trị độc lập được nhà cung cấp hỗ trợ.
-4. **Phương án truy cập vật lý/offline** theo threat model, đặc biệt với hệ on-premises.
+1. **Pre-existing backup account**, with protected credentials used only during an incident.
+2. **Pre-existing account whose emergency privileges are activated procedurally**, if supported by the platform and independent of systems prone to failure.
+3. **Dedicated recovery credentials/capabilities**, such as a recovery identity or independent admin capability supported by the provider.
+4. **Physical/offline access methods** per the threat model, especially for on-premises systems.
 
-Không có một thiết kế chung cho mọi IdP, cloud, database hay thiết bị mạng. Điều cốt yếu là **thử nghiệm trên đúng loại outage mà thiết kế cần vượt qua**.
+No single design fits every IdP, cloud, database, or network device. What matters most is **testing against the exact outage type the design is meant to survive**.
 
-## 3. Các tình huống kích hoạt hợp lệ
+## 3. Valid Activation Scenarios
 
-Break-glass nên có **danh mục use case được phê duyệt trước**, không để mỗi người tự định nghĩa “khẩn cấp”.
+Break-glass should have a **pre-approved catalog of use cases**, rather than letting each individual define "emergency."
 
-| Failure mode | Biểu hiện | Mục tiêu sử dụng khẩn cấp |
+| Failure Mode | Symptom | Emergency Usage Objective |
 | --- | --- | --- |
-| **IdP outage** | Không tạo được phiên quản trị SSO | Truy cập console phục hồi độc lập theo khả năng nền tảng |
-| **Federation misconfiguration** | Trust/redirect/certificate sai | Khôi phục cấu hình federation hoặc đường quản trị |
-| **MFA outage** | Admin không hoàn thành factor theo đường chuẩn | Dùng phương án factor/recovery độc lập đã được bảo vệ |
-| **Conditional access lockout** | Chính sách mới khóa mọi admin | Vào bằng identity khẩn cấp để sửa chính sách |
-| **PAM/bastion outage** | Không tới được target qua proxy | Thực hiện quy trình quản trị dự phòng có kiểm soát |
-| **Directory disaster** | AD/LDAP hoặc replicated directory lỗi | Khôi phục dịch vụ bằng đường quản trị dự phòng |
-| **Cloud control-plane incident** | Mất đường admin thông thường | Dùng recovery path do kiến trúc hỗ trợ |
-| **Critical production incident** | Cần sửa ngay, approval tiêu chuẩn không khả dụng | Quyền khẩn cấp có scope/TTL và hậu kiểm |
-| **Credential compromise / admin lockout** | Credential quản trị bị thu hồi hoặc khóa nhầm | Phục hồi quản trị qua kênh tin cậy khác |
+| **IdP outage** | Unable to establish SSO admin sessions | Access independent recovery console per platform capability |
+| **Federation misconfiguration** | Broken trust/redirect/certificate | Restore federation configuration or admin path |
+| **MFA outage** | Admins cannot complete standard factors | Use protected independent factor/recovery option |
+| **Conditional access lockout** | New policy locks out all admins | Sign in with emergency identity to repair the policy |
+| **PAM/bastion outage** | Cannot reach targets through proxy | Execute controlled fallback administration procedure |
+| **Directory disaster** | AD/LDAP or replicated directory fails | Restore service using fallback administrative path |
+| **Cloud control-plane incident** | Normal admin path lost | Use architecturally supported recovery path |
+| **Critical production incident** | Immediate fix needed; standard approval unavailable | Time- and scope-bounded emergency privileges with post-review |
+| **Credential compromise / admin lockout** | Admin credentials revoked or locked by mistake | Restore administration via another trusted channel |
 
-### 3.1. Tình huống không đủ lý do
+### 3.1. Insufficient Justifications
 
-- Muốn tránh chờ approval cho thay đổi định kỳ.
-- Không nhớ mật khẩu tài khoản công việc.
-- Không muốn bật MFA hoặc sử dụng PAM trong vận hành hằng ngày.
-- Muốn tạo quyền admin “cho tiện” khi chạy deployment.
-- Quá hạn một access request không khẩn cấp.
-- Muốn vượt SoD hoặc chính sách bảo vệ dữ liệu do owner từ chối.
-- Muốn truy cập dữ liệu thuộc một tenant khác mà không có thẩm quyền.
+- Wanting to skip approval wait times for scheduled changes.
+- Forgetting a work account password.
+- Not wanting to enable MFA or use PAM in daily operations.
+- Wanting "convenient" admin rights when running a deployment.
+- Missing the SLA on a non-urgent access request.
+- Wanting to bypass SoD or data protection policies rejected by an owner.
+- Wanting to access another tenant's data without authorization.
 
-**Break-glass không phải quy trình cấp quyền mặc định nhanh hơn.**
+**Break-glass is not a faster default provisioning workflow.**
 
-### 3.2. Incident có thể vẫn cần người xác nhận
+### 3.2. Incidents May Still Require Confirmation
 
-Nếu hệ thống hoạt động bình thường, quy trình có thể yêu cầu incident commander, security on-call hoặc người có thẩm quyền xác nhận. Nhưng phải phân tích **dependency failure**: nếu chính công cụ phê duyệt đang lỗi, một yêu cầu approval trực tuyến bắt buộc có thể làm phương án dự phòng vô dụng.
+When systems are operating normally, the workflow may require confirmation from an incident commander, security on-call, or authorized approver. However, **dependency failure** must be analyzed: if the approval tool itself is down, a mandatory online approval requirement can render the fallback useless.
 
-Có thể thiết kế **ủy quyền từ trước, dual control hoặc cơ chế offline có kiểm toán hậu kỳ** tùy risk. Không giả vờ những hệ thống đã chết vẫn có thể trả approval thời gian thực.
+Pre-authorized delegations, dual control, or offline mechanisms with post-hoc auditing can be designed depending on risk. Do not pretend failed systems can still return real-time approvals.
 
-## 4. Threat model của tài khoản khẩn cấp
+## 4. Threat Model for Emergency Accounts
 
-Phải trả lời: **điều gì cần sống sót, ai có thể lạm dụng, và kiểm soát nào còn hoạt động khi xảy ra sự cố?**
+Answer: **what must survive, who might abuse it, and which controls still function during an incident?**
 
-### 4.1. Các mối đe dọa thường gặp
+### 4.1. Common Threats
 
-| Mối đe dọa | Cách xảy ra | Tác động |
+| Threat | How It Happens | Impact |
 | --- | --- | --- |
-| Credential bị lộ | Lưu password trong ticket/chat hoặc vault cấp quyền rộng | Attacker truy cập đặc quyền |
-| Người cũ còn biết secret | Nhân viên Leaver từng giữ bản sao khôi phục | Quyền tồn dư ngoài SSO |
-| Bypass cơ chế giám sát | Login trực tiếp thay vì PAM | Giảm accountability |
-| Tài khoản khẩn cấp dùng hằng ngày | Admin muốn giảm số bước | Permanent privilege và phát tán credential |
-| Bị disable vì automation | SCIM/offboarding hoặc policy chung vô hiệu hóa nhầm | Không phục hồi được khi IdP lỗi |
-| Account bị chiếm qua recovery | Phục hồi password/factor yếu | Takeover quyền cao |
-| Một người nắm toàn bộ yếu tố | Không có SoD hoặc custody độc lập | Khó phát hiện lạm dụng |
-| Nhiều bản sao secret không kiểm soát | Copy vào máy cá nhân, wiki hoặc shell history | Khó revoke hoàn toàn |
-| Không có audit độc lập | SIEM/PAM cùng bị lỗi | Mất dấu vết truy cập |
-| Quyền vượt quá nhu cầu | Account có global admin + quyền mọi dữ liệu | Blast radius lớn |
+| Credential exposure | Password saved in tickets/chats or overly broad vault | Attacker gains privileged access |
+| Former staff still knows secret | Leaver retained a recovery copy | Residual access outside SSO |
+| Bypassing monitoring | Direct login instead of PAM | Reduced accountability |
+| Emergency account used daily | Admin wants fewer steps | Standing privilege and credential sprawl |
+| Disabled by automation | SCIM/offboarding or global policy disables it by mistake | Cannot recover during IdP outage |
+| Account takeover via recovery | Weak password/factor recovery | High-privilege takeover |
+| Single person controls all factors | No SoD or independent custody | Difficult to detect abuse |
+| Uncontrolled secret copies | Copied to personal laptops, wikis, or shell history | Hard to revoke completely |
+| No independent audit | SIEM/PAM fails concurrently | Loss of access trail |
+| Over-privileged access | Account holds global admin + all data access | Large blast radius |
 
-### 4.2. Trust boundary
+### 4.2. Trust Boundary
 
 ~~~mermaid
 flowchart LR
-    OP["Người trực sự cố"] --> CHECK["Kiểm incident và thẩm quyền"]
+    OP["On-call incident responder"] --> CHECK["Verify incident and authority"]
     CHECK --> CUSTODY["Credential custody / dual control"]
     CUSTODY --> AUTH["Emergency authentication path"]
     AUTH --> TARGET["Management plane / target"]
     TARGET --> REC["Native audit / emergency evidence"]
-    REC --> POST["Hậu kiểm và reconciliation"]
+    REC --> POST["Post-incident review and reconciliation"]
     HR["HRIS / JML state"] --> CHECK
     POLICY["Security / PAM policy"] --> CHECK
     POLICY --> POST
 ~~~
 
-**Đây là luồng logic.** Trong sự cố, một số thành phần như ticketing, PAM hoặc IdP có thể không hoạt động; runbook phải nêu rõ **đường thay thế được phê duyệt**, cách ghi chứng cứ tối thiểu và cách đồng bộ sau phục hồi.
+**This is a logical flow.** During an incident, components such as ticketing, PAM, or the IdP may be down; the runbook must specify the **approved alternate path**, minimum evidence capture, and post-recovery synchronization.
 
-## 5. Nguyên tắc thiết kế bảo mật và khả dụng
+## 5. Security and Availability Design Principles
 
-### 5.1. Independence – tránh phụ thuộc cùng một điểm hỏng
+### 5.1. Independence – Avoid Single Points of Failure
 
-Một emergency account dùng **chính federated SSO** vừa bị outage sẽ không giải quyết sự cố đó. Một recovery secret chỉ nằm trong vault được mở bằng **cùng IdP** cũng có thể không lấy được.
+An emergency account that authenticates through **the very same federated SSO** experiencing an outage will not resolve that outage. A recovery secret stored exclusively in a vault unlocked by **the same IdP** may likewise be unreachable.
 
-Cần lập dependency map:
+Build a dependency map:
 
 ~~~text
 Normal administration:
   Workstation -> IdP -> MFA provider -> PAM -> Cloud console
 
-Emergency path (ví dụ):
+Emergency path (example):
   Designated responder
     -> independent credential custody
     -> supported native/recovery authentication
@@ -166,157 +166,157 @@ Emergency path (ví dụ):
     -> local/native evidence
 ~~~
 
-**Không được hiểu “độc lập IdP” là “bỏ xác thực mạnh”.** Nên dùng những phương thức bảo vệ độc lập được nền tảng hỗ trợ, ví dụ yếu tố phần cứng dự phòng được quản lý thích hợp, thay vì một mật khẩu dễ đoán được chia cho nhiều người.
+**Do not equate "IdP-independent" with "removing strong authentication."** Use independent protection methods supported by the platform—such as properly managed backup hardware factors—rather than a guessable password shared among many people.
 
-### 5.2. Separation of duties – tránh một người kiểm soát mọi khâu
+### 5.2. Separation of Duties – Prevent Single-Person Control Over Everything
 
-Có thể phân vai:
+Roles can be separated as follows:
 
-- **Emergency access custodian:** bảo quản credential/factor.
-- **Incident commander hoặc approver:** xác nhận điều kiện khẩn cấp.
-- **Authorized operator:** thực hiện thao tác phục hồi.
-- **Independent reviewer:** kiểm tra thao tác và bằng chứng.
-- **IAM/PAM owner:** quản lý account, thử nghiệm và rotation.
-- **Auditor/security:** theo dõi usage và ngoại lệ.
+- **Emergency access custodian:** safeguards credentials/factors.
+- **Incident commander or approver:** confirms emergency conditions.
+- **Authorized operator:** executes recovery actions.
+- **Independent reviewer:** inspects actions and evidence.
+- **IAM/PAM owner:** manages the account, testing, and rotation.
+- **Auditor/security:** monitors usage and exceptions.
 
-Với tổ chức nhỏ, một số vai trò có thể kiêm nhiệm theo risk, nhưng cần **bù kiểm soát và hậu kiểm độc lập khi khả thi**.
+In smaller organizations, some roles may overlap based on risk, but **compensating controls and independent post-incident review are needed wherever feasible**.
 
-### 5.3. Least privilege và time bounded use
+### 5.3. Least Privilege and Time-Bounded Use
 
-- Chỉ truy cập target và hành động cần phục hồi.
-- Không dùng account để đọc dữ liệu nghiệp vụ nếu không liên quan incident.
-- Giảm thời gian session, quyền và credential có thể dùng.
-- Tách account khẩn cấp theo **failure domain** khi cần.
-- Giới hạn nguồn mạng/thiết bị hoặc phương tiện truy cập nếu không làm mất khả dụng của recovery path.
-- Sau sự cố, thu hồi grant/capability tạm thời, chấm dứt session và xác minh trạng thái.
+- Access only targets and actions required for recovery.
+- Do not use the account to read business data unrelated to the incident.
+- Minimize the duration of usable sessions, privileges, and credentials.
+- Separate emergency accounts by **failure domain** where needed.
+- Restrict network/device sources or access media if doing so does not jeopardize recovery path availability.
+- After the incident, revoke temporary grants/capabilities, terminate sessions, and verify state.
 
-### 5.4. Deny by default, nhưng có ngoại lệ thiết kế sẵn
+### 5.4. Deny by Default, with Pre-Designed Exceptions
 
-Trong trạng thái bình thường, việc sử dụng break-glass account nên **bị hạn chế và cảnh báo mạnh**. Trong sự cố, quyền chỉ được dùng theo **kịch bản đã phê duyệt**. Nếu policy engine/PIP hỏng, tổ chức cần một fallback rõ ràng thay vì **mặc định PERMIT mọi người**.
+Under normal conditions, use of a break-glass account should be **restricted and strongly alerted**. During an incident, privileges are used only under **approved scenarios**. If a policy engine/PIP fails, the organization needs an explicit fallback rather than **defaulting to PERMIT for everyone**.
 
-## 6. Tạo và quản lý vòng đời break-glass account
+## 6. Creating and Managing the Break-Glass Account Lifecycle
 
-Không tạo emergency account tạm bợ khi toàn bộ quản trị đã bị khóa. Nó phải được **chuẩn bị trước**, với owner và quy trình kiểm soát.
+Do not improvise an emergency account after all administrators are already locked out. It must be **prepared in advance**, with an owner and governance process.
 
-### 6.1. Các thuộc tính nên quản trị
+### 6.1. Attributes to Govern
 
-| Thuộc tính | Ví dụ | Lý do |
+| Attribute | Example | Reason |
 | --- | --- | --- |
-| **emergencyAccountId** | `emg-cloud-tenant-a-01` | Định danh ổn định, không dựa email đơn thuần |
-| **accountType** | `BREAK_GLASS_INTERACTIVE` | Phân biệt tài khoản thông thường |
-| **targetRealm/tenant** | `cloud-tenant-a` | Khoanh phạm vi phục hồi |
-| **failureScenario** | `FEDERATION_OUTAGE` | Account được thiết kế cho tình huống nào |
-| **accountableOwner** | `iam-security-team` | Trách nhiệm tổ chức |
-| **credentialCustodian** | Vai trò/nhóm có kiểm soát | Ai có thể truy cập bí mật |
-| **authorizedResponders** | Nhóm on-call hợp lệ | Người được phép sử dụng |
-| **privilegeScope** | `identity-policy-recovery` | Không cấp quyền tùy tiện |
-| **authenticationMethod** | Recovery method được nền tảng hỗ trợ | Độ tin cậy và khả dụng |
-| **approvalMode** | `dual-control-or-offline-exception` | Cách xử lý khi công cụ online lỗi |
-| **loggingSources** | `native-audit`, `security-log` | Nguồn chứng cứ |
-| **lastVerifiedAt** | Timestamp | Lần thử nghiệm gần nhất |
-| **lastCredentialRotationAt** | Timestamp | Theo dõi secret/factor |
-| **accountStatus** | `READY`, `IN_USE`, `REVIEW_REQUIRED` | Trạng thái vận hành |
-| **policyVersion** | `emergency-access/v3` | Chính sách đang áp |
+| **emergencyAccountId** | `emg-cloud-tenant-a-01` | Stable identifier, not merely email-based |
+| **accountType** | `BREAK_GLASS_INTERACTIVE` | Distinguishes from routine accounts |
+| **targetRealm/tenant** | `cloud-tenant-a` | Bounds recovery scope |
+| **failureScenario** | `FEDERATION_OUTAGE` | Which failure mode the account addresses |
+| **accountableOwner** | `iam-security-team` | Organizational accountability |
+| **credentialCustodian** | Controlled role/group | Who can access secrets |
+| **authorizedResponders** | Valid on-call group | Personnel permitted to use it |
+| **privilegeScope** | `identity-policy-recovery` | Prevents arbitrary privilege grants |
+| **authenticationMethod** | Platform-supported recovery method | Reliability and availability |
+| **approvalMode** | `dual-control-or-offline-exception` | Handling when online tools fail |
+| **loggingSources** | `native-audit`, `security-log` | Evidence sources |
+| **lastVerifiedAt** | Timestamp | Most recent test |
+| **lastCredentialRotationAt** | Timestamp | Tracks secrets/factors |
+| **accountStatus** | `READY`, `IN_USE`, `REVIEW_REQUIRED` | Operational state |
+| **policyVersion** | `emergency-access/v3` | Applicable policy |
 
-**Các trường là mô hình minh họa**, không phải schema chuẩn. Khi triển khai phải dùng các thuộc tính thực sự được nền tảng hỗ trợ.
+**These fields are an illustrative model**, not a standard schema. Implementations must use attributes actually supported by the platform.
 
-### 6.2. Vì sao cần ít nhất một người chịu trách nhiệm?
+### 6.2. Why Is at Least One Accountable Owner Needed?
 
-Một emergency account không có owner rất dễ bị bỏ quên: credential hết hiệu lực, factor bị mất, quyền sai, logging tắt hoặc người đã nghỉ vẫn biết bí mật.
+An ownerless emergency account is easily neglected: credentials expire, factors are lost, privileges drift, logging turns off, or departed staff still know secrets.
 
-Owner chịu trách nhiệm **kiểm readiness, thử nghiệm, rotation, quyền, exception và hậu kiểm**, không có nghĩa chủ thể đó được tùy ý đăng nhập trong mọi tình huống.
+The owner is responsible for **checking readiness, testing, rotation, permissions, exceptions, and post-incident review**—which does not mean that entity may sign in arbitrarily at any time.
 
-### 6.3. Hai tài khoản dự phòng có tốt hơn một?
+### 6.3. Are Two Backup Accounts Better Than One?
 
-Nhiều tổ chức cần **đường dự phòng tránh single point of failure**, ví dụ hai emergency identities/custody routes độc lập. Tuy nhiên mỗi account tăng thêm **attack surface và chi phí kiểm soát**.
+Many organizations need **redundancy to avoid a single point of failure**, such as two independent emergency identities/custody routes. However, each additional account increases the **attack surface and governance overhead**.
 
-Không có số lượng bắt buộc chung. Xác định theo tenant, failure domains, coverage, khả năng truy cập factors và capacity để tránh một credential bị lỗi khiến toàn bộ phương án phục hồi thất bại.
+There is no universal required count. Determine based on tenants, failure domains, coverage, factor accessibility, and operational capacity so that one faulty credential does not break the entire recovery plan.
 
-### 6.4. Tên tài khoản không phải biện pháp bảo mật
+### 6.4. Account Names Are Not a Security Control
 
-Dùng tên khó đoán không thay thế yếu tố xác thực mạnh, logging, quyền hẹp và custody. Cũng không nên đưa username/secret thật của account khẩn cấp vào bài hướng dẫn công khai.
+Using hard-to-guess usernames does not replace strong authentication, logging, narrow privileges, and custody. Nor should real usernames/secrets of emergency accounts appear in public guides.
 
-## 7. Credential custody và khôi phục khi PAM/Vault lỗi
+## 7. Credential Custody and Recovery When PAM/Vault Fails
 
-**Credential custody** quy định bí mật hoặc yếu tố xác thực khẩn cấp được tạo, cất giữ, truy xuất, xoay vòng và kiểm toán như thế nào.
+**Credential custody** defines how emergency secrets or authentication factors are generated, stored, retrieved, rotated, and audited.
 
-### 7.1. Các yêu cầu thiết kế
+### 7.1. Design Requirements
 
-- **Không lưu plaintext password** trong email, wiki, ticket hoặc chat nhóm.
-- Dùng vault/bộ lưu trữ bí mật được bảo vệ, hoặc phương án offline/khôi phục được duyệt nếu vault có thể cùng bị lỗi.
-- Tách quyền **xem, sử dụng, thay đổi và xóa** credential khi kiến trúc cho phép.
-- Có **quy trình bàn giao** khi custodian/owner Mover hoặc Leaver.
-- Lập bản đồ **thiết bị phần cứng/MFA factors**, cách thay thế khi mất hoặc hỏng.
-- Định nghĩa khả năng tiếp cận khi **mất mạng, mất điện hoặc IdP unavailable**.
-- Ghi **ai truy xuất, lúc nào, vì sự cố gì**; với offline phải nhập audit sau.
-- Đổi hoặc vô hiệu hóa bí mật đã có nguy cơ lộ theo risk và hỗ trợ nền tảng.
+- **Never store plaintext passwords** in email, wikis, tickets, or group chats.
+- Use a protected vault/secret store, or an approved offline/recovery option if the vault could fail concurrently.
+- Separate permissions to **view, use, modify, and delete** credentials where architecture allows.
+- Maintain a **handover procedure** when a custodian/owner undergoes Mover or Leaver.
+- Map **hardware devices/MFA factors**, including replacement procedures if lost or broken.
+- Define accessibility during **network loss, power outages, or IdP unavailability**.
+- Log **who retrieved it, when, and for which incident**; for offline use, ingest into audit afterward.
+- Rotate or invalidate secrets at risk of exposure per risk assessment and platform support.
 
-### 7.2. “Chia đôi bí mật” có áp dụng được không?
+### 7.2. Does "Splitting the Secret" Apply?
 
-Một số tổ chức sử dụng **dual control**: hai người hoặc hai thiết bị cùng cần tham gia để truy xuất credential. Cách này giảm rủi ro một người tự ý dùng quyền nhưng có thể làm tăng **khó khăn khôi phục** nếu cả hai người không liên lạc được.
+Some organizations use **dual control**: two people or two devices must participate together to retrieve a credential. This reduces the risk of unilateral misuse, but can increase **recovery friction** if both individuals are unreachable.
 
-Nếu chọn cách này, cần kiểm thử các trường hợp **người trực không đến được, người đang Leaver, thiết bị bị thất lạc và một trung tâm dữ liệu bị cách ly**. Không tuyên bố dual control tự đảm bảo an toàn hay sẵn sàng.
+If adopting this approach, test scenarios where **on-call staff cannot arrive, someone is a Leaver, a device is misplaced, or a data center is isolated**. Never claim dual control automatically guarantees security or availability.
 
-### 7.3. Credential ngắn hạn và bí mật dài hạn
+### 7.3. Short-Lived Credentials vs. Long-Lived Secrets
 
-Khuyến khích credential ngắn hạn khi hệ thống hỗ trợ. Tuy nhiên **một tài khoản khẩn cấp độc lập** đôi khi cần phương án đăng nhập bền vững để sống sót qua sự cố của dịch vụ cấp token.
+Short-lived credentials are encouraged where supported. However, **an independent emergency account** sometimes requires a durable sign-in mechanism to survive outages of token-issuing services.
 
-Vì vậy không áp máy móc yêu cầu “mọi break-glass password hết hạn hằng ngày” nếu điều đó khiến tài khoản không sử dụng được lúc khẩn cấp. Thay vào đó quản trị **độ mạnh, cất giữ, rotation khi cần, kỳ kiểm thử và cảnh báo** theo hướng dẫn nền tảng và threat model.
+Therefore, do not mechanically enforce "all break-glass passwords expire daily" if doing so renders the account unusable in an emergency. Instead, govern **strength, custody, rotation when needed, test cadence, and alerting** per platform guidance and the threat model.
 
-## 8. MFA và phương án authentication dự phòng
+## 8. MFA and Fallback Authentication Options
 
-Một tài khoản đặc quyền có thể có nguy cơ cao khi chỉ dùng mật khẩu. Nhưng nếu mọi factor phụ thuộc **cùng MFA service outage**, break-glass sẽ thất bại.
+A privileged account carries high risk if protected only by a password. Yet if every factor depends on **the same outaged MFA service**, break-glass will fail.
 
-### 8.1. Nguyên tắc chọn factor
+### 8.1. Factor Selection Principles
 
-- Ưu tiên **phương thức xác thực mạnh, chống phishing** và độc lập phù hợp khi nền tảng hỗ trợ.
-- Có **yếu tố dự phòng** tránh hỏng một thiết bị hoặc một người giữ.
-- Không buộc mọi phương thức cứu hộ đi qua cùng federation/conditional access vừa gây khóa.
-- Kiểm chính sách ngoại lệ MFA/conditional access đúng **failure scenario** và giới hạn account.
-- Thử nghiệm xem việc thay đổi policy thông thường có vô tình **vô hiệu hóa emergency path** không.
-- Gắn rõ người thực sử dụng và bước phê chuẩn, không chỉ thấy account khẩn cấp.
+- Prefer **strong, phishing-resistant**, and appropriately independent authentication methods where supported.
+- Maintain **backup factors** to avoid single-device or single-custodian failures.
+- Do not force every rescue method through the same federation/conditional access that caused the lockout.
+- Scope MFA/conditional access exemptions accurately to the **failure scenario** and specific accounts.
+- Test whether routine policy updates accidentally **disable the emergency path**.
+- Tie usage clearly to the actual human operator and authorization step, not solely the emergency account.
 
-### 8.2. Phương án không có MFA mạnh
+### 8.2. Options Without Strong MFA
 
-Nếu một hệ thống cũ không hỗ trợ factor phù hợp, cần đánh giá rủi ro còn lại và áp **compensating controls**: vị trí truy cập, dual custody, physical controls, alert bất thường, recording/native logs, thời hạn dùng và hậu kiểm.
+If a legacy system does not support suitable factors, assess residual risk and apply **compensating controls**: access location restrictions, dual custody, physical controls, anomaly alerts, recording/native logs, usage time limits, and post-incident review.
 
-Không có phương án hoàn hảo, nhưng **“do khẩn cấp nên không cần xác thực”** là một kết luận sai.
+No option is perfect, but **"it's an emergency so authentication isn't needed"** is a false conclusion.
 
-## 9. Break-glass trong cloud, IdP, on-prem và ứng dụng
+## 9. Break-Glass in Cloud, IdP, On-Premises, and Applications
 
-| Môi trường | Khả năng phục hồi cần xem xét | Lưu ý thiết kế |
+| Environment | Recovery Capability to Consider | Design Notes |
 | --- | --- | --- |
-| **Cloud tenant** | Truy cập management plane khi SSO/federation lỗi | Native emergency identity hoặc recovery path được hỗ trợ |
-| **IdP/SSO** | Sửa policy, federation, factor/conditional access | Không để account bị cùng rule khóa nhầm |
-| **Active Directory/LDAP** | Khôi phục directory/DC | Domain/local recovery identity, physical/network boundary |
-| **Linux/Windows host** | Truy cập khi PAM/bastion outage | Host/native logs, credential và kết nối ngoài PAM phải được quản trị |
-| **Database** | Sửa schema/grants hoặc khôi phục dịch vụ | Audit, transaction controls và quyền phục hồi hẹp |
-| **Network equipment** | Khôi phục routing/firewall | Console/recovery access với custody và change logs |
-| **Kubernetes/control plane** | Khôi phục cluster khi identity integration lỗi | Admin recovery capability, API audit và credential lifetime |
-| **SaaS critical admin** | Khôi phục cấu hình/owner của ứng dụng | Cân nhắc native admin fallback và support recovery |
-| **Secrets management** | Khôi phục vault/key service | Recovery/quorum/key custody độc lập nếu được hỗ trợ |
+| **Cloud tenant** | Management plane access during SSO/federation failure | Supported native emergency identity or recovery path |
+| **IdP/SSO** | Repair policy, federation, factors/conditional access | Prevent the account from being locked by the same rule |
+| **Active Directory/LDAP** | Recover directory/DC | Domain/local recovery identity, physical/network boundary |
+| **Linux/Windows host** | Access during PAM/bastion outage | Host/native logs, credentials, and non-PAM connections must be governed |
+| **Database** | Fix schema/grants or restore service | Audit, transaction controls, and narrow recovery privileges |
+| **Network equipment** | Restore routing/firewall | Console/recovery access with custody and change logs |
+| **Kubernetes/control plane** | Restore cluster when identity integration fails | Admin recovery capability, API audit, and credential lifetime |
+| **Critical SaaS admin** | Restore application configuration/owner | Consider native admin fallback and support recovery |
+| **Secrets management** | Recover vault/key service | Independent recovery/quorum/key custody if supported |
 
-**Không có một “break-glass account cho cả doanh nghiệp” tự nhiên truy cập mọi nền tảng.** Mỗi hệ có identity store, boundary và recovery mechanism riêng.
+**There is no single "enterprise-wide break-glass account" that naturally accesses every platform.** Each system has its own identity store, boundary, and recovery mechanism.
 
-### 9.1. IdP outage và chuỗi phụ thuộc vòng tròn
+### 9.1. IdP Outage and Circular Dependency Chains
 
-Ví dụ thất bại:
+Failure example:
 
 ~~~text
-IdP lỗi
-  -> Admin không vào được PAM
-  -> Password break-glass chỉ lưu trong vault mở bằng SSO
-  -> Không lấy được credential
-  -> Không đăng nhập được IdP để sửa lỗi
+IdP fails
+  -> Admin cannot access PAM
+  -> Break-glass password is stored only in a vault unlocked via SSO
+  -> Cannot retrieve credential
+  -> Cannot sign into IdP to fix the outage
 ~~~
 
-Bài toán là **circular dependency**. Giải pháp phải được thiết kế trước bằng phương án custody và authentication không cùng điểm lỗi, có kiểm soát bù phù hợp.
+This is a **circular dependency** problem. The solution must be designed upfront with custody and authentication methods that do not share the same failure point, paired with appropriate compensating controls.
 
-### 9.2. Local emergency account có rủi ro riêng
+### 9.2. Local Emergency Accounts Carry Distinct Risks
 
-Tài khoản local có thể sống sót khi domain/SSO down, nhưng cũng có thể bị dùng ngoài PAM và khó quy trách nhiệm khi shared credential. Cần hardening, quản lý key, network access, nhật ký local, rotation và mapping người sử dụng theo incident.
+Local accounts can survive domain/SSO downtime, yet can also be used outside PAM and hinder attribution when credentials are shared. Apply hardening, key management, network access controls, local logging, rotation, and incident-based user mapping.
 
-## 10. Quy trình sử dụng: trước, trong và sau sự cố
+## 10. Usage Workflow: Before, During, and After an Incident
 
 ~~~mermaid
 sequenceDiagram
@@ -328,63 +328,63 @@ sequenceDiagram
     participant AUD as Evidence / Audit
     participant IAM as IAM / Reconciliation
 
-    O->>IC: Xác nhận incident và nhu cầu phục hồi
-    IC-->>O: Ủy quyền/ngoại lệ theo policy
-    O->>C: Yêu cầu recovery credential/factor
-    C->>AUD: Ghi nhận custody, incidentRef
-    C-->>O: Cấp phương tiện truy cập theo quy trình
+    O->>IC: Confirm incident and recovery need
+    IC-->>O: Authorization/exception per policy
+    O->>C: Request recovery credential/factor
+    C->>AUD: Record custody event, incidentRef
+    C-->>O: Release access factor per procedure
     O->>SYS: Emergency authentication
-    SYS->>AUD: Native login/action events khi khả dụng
-    O->>SYS: Hành động khôi phục trong scope
-    O->>IC: Báo kết quả, mốc phục hồi
-    O->>SYS: Đóng phiên và thoát emergency mode
-    IC->>IAM: Hậu kiểm, review và revoke/rotate
-    IAM->>SYS: Xác minh đặc quyền/session còn tồn dư
-    IAM->>AUD: Ghi closure/evidence và lessons learned
+    SYS->>AUD: Native login/action events when available
+    O->>SYS: Scoped recovery actions
+    O->>IC: Report outcome, recovery milestone
+    O->>SYS: Close session and exit emergency mode
+    IC->>IAM: Post-incident review and revoke/rotate
+    IAM->>SYS: Verify residual privileges/sessions
+    IAM->>AUD: Record closure/evidence and lessons learned
 ~~~
 
-Đây là **luồng tham chiếu**, không phải các bước luôn khả dụng online. Khi thành phần audit/ticketing bị outage, người trực phải dùng **phương án ghi nhận offline được bảo vệ**, rồi đồng bộ và xác minh sau khi phục hồi.
+This is a **reference flow**, not steps guaranteed to be online at all times. When audit/ticketing components suffer an outage, responders must use a **protected offline recording method**, then synchronize and verify post-recovery.
 
-### 10.1. Điều kiện bắt đầu
+### 10.1. Preconditions to Start
 
-- Có incident hoặc failure mode thuộc phạm vi được phép.
-- Xác định target, tác vụ cần thực hiện, mức tác động và người chịu trách nhiệm.
-- Đường admin thường đã lỗi hoặc không đáp ứng yêu cầu khẩn cấp được chứng minh.
-- Người trực và custodian có danh tính/thẩm quyền theo danh sách hiện hành.
-- Ghi rõ **tại sao không thể dùng PAM/JIT bình thường**.
-- Xác định giới hạn thời gian và cơ chế hậu kiểm.
+- An incident or failure mode within permitted scope exists.
+- Target, required tasks, impact level, and accountable owner are identified.
+- Standard admin path is confirmed failed or unable to meet urgent requirements.
+- Operator and custodian hold valid identities/authority on the current roster.
+- Explicitly record **why normal PAM/JIT cannot be used**.
+- Time limit and post-incident review mechanism are defined.
 
-### 10.2. Trong khi sử dụng
+### 10.2. During Use
 
-- Dùng tài khoản chỉ cho **mục đích phục hồi**.
-- Chỉ thực hiện thay đổi cần thiết, không dùng để đọc/khai thác dữ liệu ngoài scope.
-- Ghi mốc đăng nhập, mục đích, lệnh/thay đổi quan trọng, target và kết quả.
-- Theo dõi native audit, SIEM hoặc session recording nếu còn hoạt động.
-- Thông báo nhóm phản ứng sự cố về hành động rủi ro cao.
-- Tránh chuyển credential cho người khác qua kênh không được phê duyệt.
-- Đánh giá trạng thái mới trước khi thực hiện thay đổi đặc quyền tiếp theo.
+- Use the account strictly for **recovery purposes**.
+- Make only necessary changes; do not read/extract out-of-scope data.
+- Log sign-in timestamp, purpose, key commands/changes, target, and outcome.
+- Monitor native audit, SIEM, or session recording if still operational.
+- Notify the incident response team of high-risk actions.
+- Avoid transferring credentials to others via unapproved channels.
+- Assess new system state before executing subsequent privileged changes.
 
-### 10.3. Khi kết thúc
+### 10.3. Upon Completion
 
-- Thoát và **chấm dứt emergency session**; kiểm target connections còn sống không.
-- Thu hồi quyền JIT/capability tạm thời và credential phát sinh.
-- Xoay vòng hoặc thay credential/factor theo risk và chính sách; đặc biệt nếu đã được tiết lộ.
-- Kiểm cấu hình IAM/SSO/conditional access đã được đưa về trạng thái hợp lệ.
-- So desired-vs-observed privileges, account roles, cloud grants, local accounts và service tokens.
-- Bảo toàn log, recording và incident evidence.
-- Reviewer độc lập đánh giá scope, SoD, thời điểm và kết quả.
-- Trả trạng thái **READY** chỉ sau khi kiểm tra phương án dự phòng còn sử dụng được.
+- Sign out and **terminate emergency sessions**; verify no target connections remain alive.
+- Revoke temporary JIT privileges/capabilities and newly created credentials.
+- Rotate or replace credentials/factors per risk and policy—especially if disclosed.
+- Verify IAM/SSO/conditional access configurations are restored to valid state.
+- Compare desired-vs-observed privileges, account roles, cloud grants, local accounts, and service tokens.
+- Preserve logs, recordings, and incident evidence.
+- Have an independent reviewer assess scope, SoD, timing, and outcome.
+- Return status to **READY** only after verifying the fallback path remains usable.
 
-## 11. Mô hình trạng thái break-glass
+## 11. Break-Glass State Models
 
-Nên tách **trạng thái tài khoản** và **trạng thái một lần sử dụng**.
+Separate **account state** from **single-use activation state**.
 
-### 11.1. Account lifecycle
+### 11.1. Account Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PROVISIONING
-    PROVISIONING --> READY: Test và custody verified
+    PROVISIONING --> READY: Test and custody verified
     READY --> IN_USE: Authorized emergency activation
     IN_USE --> POST_USE_REVIEW: Session ended
     POST_USE_REVIEW --> READY: Review + rotation/verification passed
@@ -395,9 +395,9 @@ stateDiagram-v2
     DECOMMISSIONED --> [*]
 ~~~
 
-Trạng thái trên là **mẫu logic**, không có một chuẩn chung. `READY` không có nghĩa credential đang được nhiều người cầm; nó thể hiện đường phục hồi đã được kiểm chứng theo policy.
+These states are a **logical pattern**, not a universal standard. `READY` does not mean multiple people are holding the credential; it indicates the recovery path has been verified per policy.
 
-### 11.2. Usage lifecycle
+### 11.2. Usage Lifecycle
 
 ~~~text
 EMERGENCY_REQUESTED
@@ -410,43 +410,43 @@ EMERGENCY_REQUESTED
   -> POST_INCIDENT_REVIEW
   -> CLOSED
 
-Khi không đủ thẩm quyền hoặc không đúng tình huống:
+When lacking authority or invalid scenario:
   DENIED / EXCEPTION_REQUIRED
 ~~~
 
-**Không tự ghi CLOSED chỉ vì người dùng đóng cửa sổ console.** Có thể còn token, background job, phiên target hoặc thay đổi cấp quyền chưa được gỡ.
+**Never mark CLOSED merely because the user closed a console window.** Tokens, background jobs, target sessions, or privilege changes may still remain open.
 
-## 12. Least privilege trong quyền phục hồi
+## 12. Least Privilege in Recovery Privileges
 
-### 12.1. Phân vùng nhiệm vụ
+### 12.1. Partitioning Duties
 
-Một tổ chức có thể cần các khả năng khác nhau:
+An organization may require distinct capabilities:
 
-| Khả năng | Ví dụ | Nên tách khi có thể |
+| Capability | Example | Separate When Possible |
 | --- | --- | --- |
-| Khôi phục federation/SSO | Sửa trust hoặc policy đăng nhập | Tránh đọc dữ liệu nghiệp vụ |
-| Khôi phục directory | Sửa membership hoặc dịch vụ directory | Giới hạn phạm vi domain/forest |
-| Khôi phục cloud control plane | Gỡ cấu hình khóa admin | Không tự mở quyền mọi tenant |
-| Khôi phục database | Sửa lỗi quyền hoặc trạng thái DB | Cần audit native và SoD |
-| Khôi phục PAM/vault | Sửa hệ điều phối quyền | Cần custody độc lập |
-| Khôi phục mạng | Sửa firewall/routing | Chỉ thiết bị và cấu hình thiết yếu |
+| Federation/SSO recovery | Repair trust or sign-in policy | Avoid reading business data |
+| Directory recovery | Repair membership or directory service | Limit domain/forest scope |
+| Cloud control-plane recovery | Remove policy locking out admins | Do not automatically open all tenants |
+| Database recovery | Repair permissions or DB state | Require native audit and SoD |
+| PAM/vault recovery | Repair entitlement orchestration | Require independent custody |
+| Network recovery | Repair firewall/routing | Essential devices and configs only |
 
-Không phải mọi nền tảng hỗ trợ vai trò phục hồi hẹp. Nếu chỉ có cấp quyền cao, cần **tăng kiểm soát về người dùng, cách lưu, thời hạn, hành vi, giám sát và hậu kiểm**.
+Not every platform supports narrow recovery roles. Where only broad privilege tiers exist, **tighten controls around eligible users, storage, duration, behavior, monitoring, and post-incident review**.
 
-### 12.2. Không dùng break-glass để “cấp lại mọi role”
+### 12.2. Do Not Use Break-Glass to "Re-Grant Every Role"
 
-Một tình huống khẩn cấp có thể yêu cầu sửa một policy gây khóa. Sau khi policy được khôi phục, không nên để các role admin mở rộng cho cả nhóm trực sự cố. Tất cả quyền tạm thời phải có **owner, lý do, hạn xử lý và bằng chứng đã thu hồi**.
+An emergency may require fixing a policy causing lockouts. Once the policy is restored, do not leave broad admin roles open for the entire response team. Every temporary privilege must have an **owner, reason, remediation deadline, and revocation evidence**.
 
-## 13. JIT/PAM, approval và break-glass khác nhau ở đâu?
+## 13. Where Do JIT/PAM, Approval, and Break-Glass Differ?
 
-Trong điều kiện bình thường:
+Under normal conditions:
 
 ~~~text
 Admin -> IdP/SSO + MFA -> PAM/JIT approval
-      -> quyền hẹp có TTL -> target -> logging -> revoke
+      -> narrow privilege with TTL -> target -> logging -> revoke
 ~~~
 
-Trong sự cố mà IAM/PAM gặp lỗi:
+During an incident where IAM/PAM fails:
 
 ~~~text
 Authorized responder -> emergency custody / authentication path
@@ -455,28 +455,28 @@ Authorized responder -> emergency custody / authentication path
                      -> restore PAM/JIT -> revoke/rotate
 ~~~
 
-### 13.1. Không phụ thuộc PAM để cứu chính PAM
+### 13.1. Do Not Depend on PAM to Rescue PAM Itself
 
-Nếu credential chỉ được lấy khi PAM đang hoạt động, tài khoản không giúp khi PAM outage. Phải có **cơ chế khôi phục PAM** riêng hoặc backup trust chain phù hợp, nhưng không mở đường truy cập trực tiếp vô điều kiện.
+If credentials can only be retrieved while PAM is running, the account will not help during a PAM outage. Maintain a dedicated **PAM recovery mechanism** or appropriate backup trust chain, without opening unconditional direct access.
 
-### 13.2. Có thể vẫn yêu cầu phê duyệt
+### 13.2. Approval May Still Be Required
 
-Tùy mức độ:
+Depending on severity:
 
-- **Online approval:** dùng khi công cụ workflow còn hoạt động và thời gian cho phép.
-- **Dual-control physical/offline:** hai người xác nhận/giữ yếu tố.
-- **Preauthorized emergency role:** nhóm on-call đã được duyệt theo policy, sử dụng rồi được hậu kiểm.
-- **Incident commander exception:** một cơ chế khẩn cấp giới hạn, có trách nhiệm rõ.
+- **Online approval:** used when workflow tools are functional and time permits.
+- **Physical/offline dual control:** two people confirm/hold factors.
+- **Preauthorized emergency role:** on-call group pre-approved by policy, used with mandatory post-review.
+- **Incident commander exception:** a bounded emergency mechanism with clear accountability.
 
-**Không tồn tại quy tắc phổ quát bắt mọi break-glass phải được phê duyệt online trước khi truy cập**, vì bản thân hệ thống phê duyệt có thể nằm trong sự cố.
+**There is no universal rule forcing every break-glass event to obtain online pre-approval prior to access**, because the approval system itself may be part of the outage.
 
-## 14. Attribution: tài khoản dùng chung nhưng ai đã thao tác?
+## 14. Attribution: Shared Accounts vs. Who Actually Acted
 
-Một emergency account đôi khi được thiết kế như account kỹ thuật dự phòng, không gắn trực tiếp một người như account hằng ngày.
+An emergency account is sometimes designed as a backup technical account rather than tied directly to one individual like daily accounts.
 
-Nếu log chỉ cho thấy `emergency-admin` đăng nhập, tổ chức có thể không biết **ai đang thực sự thao tác**.
+If logs only show `emergency-admin` signed in, the organization may not know **who actually performed the actions**.
 
-### 14.1. Chuỗi chứng cứ nên lưu
+### 14.1. Evidence Chain to Preserve
 
 ~~~text
 Incident ID
@@ -491,222 +491,222 @@ Incident ID
   -> Credential/privilege restoration evidence
 ~~~
 
-### 14.2. Nhiều người cùng có credential
+### 14.2. Multiple People Holding the Credential Simultaneously
 
-Nếu hai người đồng thời biết cùng mật khẩu, việc phân biệt actor qua timestamp có thể không đáng tin. Cần **quy trình phân tách session, kiểm điểm người sử dụng, credential checkout và logs**; khi nền tảng cho phép, nên ưu tiên cơ chế **broker/session attribution hoặc recovery identity cá nhân**.
+If two people know the same password at once, distinguishing the actor via timestamps alone may be unreliable. Establish **session separation procedures, user accountability, credential checkout, and logs**; where the platform allows, prefer **brokered/session attribution or individual recovery identities**.
 
-**Một tài khoản break-glass không nên trở thành shared-admin credential lưu trong nhiều máy trạm.**
+**A break-glass account must never become a shared-admin credential stored across multiple workstations.**
 
-### 14.3. Credential release khác session login
+### 14.3. Credential Release Differs from Session Login
 
-Có thể có event mở vault nhưng người dùng không đăng nhập, hoặc đăng nhập từ một bản sao secret bị lộ mà không có checkout event. Hai loại dữ liệu cần **đối chiếu**, không tự đồng nhất.
+A vault unlock event may occur without the user signing in, or a sign-in may occur from a leaked secret copy without any checkout event. Both datasets must be **reconciled**, never assumed identical.
 
-## 15. Audit, cảnh báo và session recording
+## 15. Auditing, Alerting, and Session Recording
 
-Một phiên khẩn cấp cần được giám sát mạnh hơn bình thường khi có thể, vì privilege thường cao và kiểm soát chuẩn có thể tạm bị bỏ qua.
+An emergency session warrants stronger monitoring than normal sessions whenever possible, because privileges are typically high and standard controls may be temporarily bypassed.
 
-### 15.1. Các lớp bằng chứng
+### 15.1. Evidence Layers
 
-| Lớp | Ví dụ sự kiện | Hạn chế |
+| Layer | Event Example | Limitation |
 | --- | --- | --- |
-| **Credential custody** | Ai nhận được yếu tố/secret | Không chứng minh đã dùng |
-| **IdP/native authentication** | Login/failure/thiết bị/IP | Có thể không có nếu hệ thống đó outage |
-| **PAM/session recording** | Terminal/video phiên | Có thể bị bypass hoặc không hoạt động |
-| **OS/native target audit** | Lệnh, process, thay đổi cấu hình | Phụ thuộc logging ở đích |
-| **Cloud control-plane audit** | API calls và kết quả | Không phải screen recording |
-| **Database audit** | DDL/DML/grants/commit outcome | Không nhất thiết gắn human ID nếu dùng account chung |
-| **Incident journal** | Người chịu trách nhiệm, lý do, timeline | Có thể nhập offline rồi bổ sung sau |
-| **SIEM/detection** | Cảnh báo bất thường và correlation | Có thể trễ hoặc không khả dụng |
+| **Credential custody** | Who received the factor/secret | Does not prove it was used |
+| **IdP/native authentication** | Sign-in/failure/device/IP | May be missing if that system is outaged |
+| **PAM/session recording** | Terminal/session video | May be bypassed or unavailable |
+| **OS/native target audit** | Commands, processes, config changes | Depends on target logging |
+| **Cloud control-plane audit** | API calls and outcomes | Not a screen recording |
+| **Database audit** | DDL/DML/grants/commit outcomes | May lack human ID if using a shared account |
+| **Incident journal** | Accountable person, reason, timeline | May be recorded offline and ingested later |
+| **SIEM/detection** | Anomaly alerts and correlation | May be delayed or unavailable |
 
-### 15.2. Cảnh báo nên kích hoạt
+### 15.2. Alerts That Should Trigger
 
-- Bất kỳ **successful authentication** tới emergency account nào ngoài kỳ kiểm thử đã công bố.
-- Nhiều **failed login attempts** vào emergency account.
-- Thay credential/factor, recovery method, role hoặc conditional access exception.
-- Truy cập ngoài khung incident hay từ thiết bị/nguồn mạng bất thường.
-- Sử dụng tài khoản đồng thời ở nhiều vị trí.
-- Không có native audit/recording khi policy kỳ vọng có.
-- Account khẩn cấp bị disable, xóa, đổi owner hoặc mất một factor.
-- Usage chưa được review/đóng trong hạn của tổ chức.
+- Any **successful authentication** to any emergency account outside announced test windows.
+- Multiple **failed login attempts** on an emergency account.
+- Changes to credentials/factors, recovery methods, roles, or conditional access exceptions.
+- Access outside an incident window or from an unusual device/network source.
+- Concurrent use of the account from multiple locations.
+- Missing native audit/recording when policy expects it.
+- Emergency account disabled, deleted, owner changed, or missing a factor.
+- Usage not reviewed/closed within organizational SLA.
 
-**Bật cảnh báo phải đi kèm người nhận và quy trình phản ứng**, không chỉ gửi log vào nơi không ai theo dõi.
+**Enabling alerts must be paired with designated recipients and response procedures**, not merely dumping logs where nobody monitors them.
 
-### 15.3. Khi SIEM hoặc PAM cũng bị lỗi
+### 15.3. When SIEM or PAM Also Fails
 
-Dùng audit tại đích, lưu log local được bảo vệ và incident journal offline khi cần, rồi **đẩy và đối chiếu sau phục hồi**. Trạng thái bản ghi nên phân biệt **COMPLETE, PARTIAL và UNAVAILABLE**, không đánh dấu thành công khi chưa thu được chứng cứ.
+Use target-side auditing, protected local logs, and an offline incident journal as needed, then **forward and reconcile post-recovery**. Record status should distinguish **COMPLETE, PARTIAL, and UNAVAILABLE**, never marking success without captured evidence.
 
-## 16. Tài khoản break-glass trong Joiner–Mover–Leaver
+## 16. Break-Glass Accounts in Joiner–Mover–Leaver
 
-**Joiner–Mover–Leaver** thường quản lý **danh tính nhân sự**: người mới, thay vai trò và kết thúc quan hệ. Break-glass account lại thường là **danh tính kỹ thuật khẩn cấp** có vòng đời riêng, nhưng những **con người được phép sử dụng nó** vẫn thay đổi theo JML.
+**Joiner–Mover–Leaver** normally governs **workforce identities**: new hires, role transfers, and departures. A break-glass account, however, is typically a **technical emergency identity** with its own lifecycle, while the **humans authorized to use it** still change according to JML.
 
-Phải phân biệt:
+Distinguish:
 
-1. **Emergency account lifecycle:** tạo, kiểm tra, bảo quản, sẵn sàng, sử dụng, phục hồi và decommission.
-2. **Responder lifecycle:** ai là người on-call/custodian, có đủ quyền và training không, họ có Mover/Leaver không.
-3. **Temporary privilege lifecycle:** quyền/role/session được kích hoạt riêng cho mỗi incident.
-4. **Credential lifecycle:** yếu tố xác thực, recovery key, secret, factor backup và các bản sao đã được cấp.
-5. **Target resource lifecycle:** tenant, dịch vụ hoặc hệ thống đích còn tồn tại và owner còn hợp lệ không.
+1. **Emergency account lifecycle:** creation, testing, custody, readiness, usage, restoration, and decommissioning.
+2. **Responder lifecycle:** who is on-call/custodian, whether they hold valid authority and training, and whether they experience Mover/Leaver.
+3. **Temporary privilege lifecycle:** privileges/roles/sessions activated specifically per incident.
+4. **Credential lifecycle:** authentication factors, recovery keys, secrets, backup factors, and issued copies.
+5. **Target resource lifecycle:** whether the tenant, service, or target system still exists and its owner remains valid.
 
-### 16.1. Một thiết kế phản ví dụ
+### 16.1. An Anti-Pattern Example
 
 ~~~text
-Người A tạo tài khoản emergency-admin khi còn là IAM Lead.
-A giữ bản sao mật khẩu trong thiết bị cá nhân.
-A chuyển bộ phận, sau đó nghỉ việc.
-SCIM chỉ gỡ account thông thường của A.
-Emergency-admin vẫn hoạt động với cùng password.
+Person A creates emergency-admin account while IAM Lead.
+A keeps a copy of the password on a personal device.
+A transfers departments, then leaves the organization.
+SCIM only removes A's normal account.
+Emergency-admin continues working with the same password.
 
-Kết quả:
-  - Offboarding của A có thể báo COMPLETE
-  - Nhưng A có thể vẫn biết credential khẩn cấp
-  - Không có bằng chứng rotation hoặc thu hồi quyền truy cập bản sao
+Outcome:
+  - A's offboarding may report COMPLETE
+  - Yet A may still know the emergency credential
+  - No evidence of rotation or revoked access to copies
 ~~~
 
-Bài học: **Leaver của con người không tự đồng nghĩa đã thu hồi khả năng sử dụng một emergency account kỹ thuật**. Phải quản lý custody, factors và chứng cứ bàn giao riêng.
+Lesson: **A person's Leaver event does not automatically revoke the ability to use a technical emergency account.** Custody, factors, and handover evidence must be managed separately.
 
-## 17. Joiner: thêm người trực khẩn cấp đúng điều kiện
+## 17. Joiner: Adding Qualified Emergency Responders
 
-Khi một nhân viên mới vào nhóm IAM/SRE/SOC, việc bổ nhiệm họ làm người được phép dùng break-glass phải là một bước **được phê duyệt và kiểm chứng riêng**, không tự động cấp chỉ vì họ có role “Administrator”.
+When a new employee joins IAM/SRE/SOC, designating them as eligible to use break-glass must be a **separately approved and verified step**, never granted automatically just because they hold an "Administrator" role.
 
-### 17.1. Quy trình gợi ý
+### 17.1. Recommended Process
 
-1. HRIS/identity registry xác nhận người mới, identityId, workerType, quan hệ việc làm và effectiveAt.
-2. Identity proofing hoàn tất theo mức độ cần thiết.
-3. IdP/SSO tạo account công việc và phương thức xác thực bình thường.
-4. Security/IAM owner xác định người đó có **emergency responder eligibility** không.
-5. Reviewer có thẩm quyền phê duyệt vai trò, scope target và điều kiện SoD.
-6. Nhân viên hoàn thành training: khi nào dùng, cách báo incident, custody, ghi evidence và xử lý bí mật.
-7. Người mới được thêm vào **danh sách responder/custodian hiện hành**, không nhất thiết biết secret trước khi sử dụng.
-8. Thử quy trình dưới hình thức kiểm soát; không để người chưa được đào tạo tự dùng recovery credential.
-9. Audit và access certification rà lại eligibility định kỳ.
+1. HRIS/identity registry confirms the new hire, `identityId`, `workerType`, employment relationship, and `effectiveAt`.
+2. Identity proofing completes to the required level.
+3. IdP/SSO creates the work account and normal authentication methods.
+4. Security/IAM owner determines whether the person holds **emergency responder eligibility**.
+5. An authorized reviewer approves the role, target scope, and SoD conditions.
+6. The employee completes training: when to use, incident reporting, custody, evidence capture, and secret handling.
+7. The new hire is added to the **current responder/custodian roster**, without necessarily knowing the secret prior to use.
+8. Rehearse the procedure under control; never let untrained staff use recovery credentials independently.
+9. Audit and access certification re-verify eligibility periodically.
 
-### 17.2. Preboarding không cho phép lấy credential khẩn cấp
+### 17.2. Preboarding Does Not Permit Retrieving Emergency Credentials
 
-Một người có account IdP trước ngày nhận việc không mặc nhiên được nhận yếu tố break-glass. Nên kiểm **effectiveAt và eligibility**, đồng thời giới hạn quyền vào vault/offline custody.
+Having an IdP account prior to the start date does not entitle someone to receive break-glass factors. Check **`effectiveAt` and eligibility**, and restrict access to vaults/offline custody.
 
-### 17.3. Người mới là account owner hay operator?
+### 17.3. Is the New Hire an Account Owner or Operator?
 
-**Accountable owner** của emergency identity có thể là một team; **operator** là người dùng thực tế trong incident; **custodian** là bên giữ phương tiện truy cập. Không tự gộp các vai trò chỉ vì cùng bộ phận.
+The **accountable owner** of an emergency identity may be a team; the **operator** is the actual person acting during an incident; the **custodian** holds the access factors. Never collapse roles solely because people sit in the same department.
 
-## 18. Mover: thay đổi vai trò không được để lại quyền cứu hộ cũ
+## 18. Mover: Role Changes Must Not Leave Old Rescue Access Behind
 
-Khi người trực từ nhóm IAM chuyển sang một nhóm khác, họ có thể không còn nhiệm vụ phục hồi quản trị. Nếu chỉ cập nhật HRIS/SCIM mà không xử lý custody, họ vẫn có thể biết bí mật hoặc nắm factor.
+When an on-call responder transfers from IAM to another team, they may no longer hold administrative recovery duties. Updating HRIS/SCIM without addressing custody still leaves them knowing secrets or holding factors.
 
-### 18.1. Luồng Mover
+### 18.1. Mover Flow
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS: Mover event"] --> IGA["IGA: xác định eligibility mới"]
-    IGA --> ACCESS["Rà responder list, owner và delegation"]
-    ACCESS --> CRED["Kiểm secret/factor đã được tiếp cận"]
-    ACCESS --> ROLE["Gỡ quyền khẩn cấp không còn hợp lệ"]
-    CRED --> ROT["Rotation/rekey theo policy và rủi ro"]
+    HR["HRIS: Mover event"] --> IGA["IGA: determine new eligibility"]
+    IGA --> ACCESS["Review responder list, owner, and delegation"]
+    ACCESS --> CRED["Inspect accessed secrets/factors"]
+    ACCESS --> ROLE["Remove obsolete emergency privileges"]
+    CRED --> ROT["Rotate/rekey per policy and risk"]
     ROLE --> VERIFY["Readback / effective access verification"]
     ROT --> VERIFY
-    VERIFY --> AUD["Audit: custody transfer và closure"]
+    VERIFY --> AUD["Audit: custody transfer and closure"]
 ~~~
 
-### 18.2. Những việc phải phân biệt
+### 18.2. Distinctions to Maintain
 
-- **Gỡ role của người cũ** trong công cụ quản trị không tự thu hồi password đã từng biết.
-- **Thay owner** ở registry không tự thay emergency credential.
-- **Xoay vòng credential** không chứng minh đã gỡ bản sao cũ nếu hệ đích vẫn chấp nhận khóa khác.
-- **Account vẫn READY** có thể phù hợp nếu tổ chức còn cần phục hồi, nhưng phải chuyển trách nhiệm và hạn chế người dùng.
+- **Removing a person's role** in an admin tool does not automatically revoke a password they already learned.
+- **Changing the owner** in a registry does not automatically change the emergency credential.
+- **Rotating a credential** does not prove old copies were invalidated if the target still accepts another key.
+- Keeping an **account READY** may remain appropriate if the organization still needs recovery, but accountability must transfer and users must be restricted.
 
-### 18.3. Mover trong lúc có incident
+### 18.3. Mover During an Active Incident
 
-Nếu một responder Mover đang tham gia incident, cần xác định **thẩm quyền còn hiệu lực cho phần công việc nào**. Có thể bàn giao nhiệm vụ theo incident commander, nhưng không tự tiếp tục sử dụng credential chỉ vì session chưa hết hạn.
+If a responder experiences a Mover event mid-incident, determine **which portions of work their authority still covers**. Handover can be coordinated via the incident commander, rather than continuing to use credentials solely because a session has not yet expired.
 
-## 19. Leaver: chặn đường truy cập của người đã rời tổ chức
+## 19. Leaver: Blocking Access Paths for Departed Personnel
 
-Leaver của một responder/custodian là sự kiện rủi ro cao đối với emergency access.
+A responder/custodian Leaver event is a high-risk event for emergency access.
 
-### 19.1. Checklist thu hồi liên quan Leaver
+### 19.1. Leaver Revocation Checklist
 
-- Xóa quyền cá nhân trong team on-call, incident escalation và emergency account custodian roster.
-- Gỡ quyền xem vault, sử dụng recovery key và quản trị MFA factors.
-- Xác định **người cũ đã tiếp cận những secret/factor nào**; có kế hoạch rotation/rekey phù hợp.
-- Thu hồi hoặc thay physical token, niêm phong vật liệu offline, kiểm quyền thay đổi recovery information.
-- Kiểm các bản sao credential hoặc alternate recovery methods còn hiệu lực.
-- Gỡ quyền privileged cloud/PAM/local account liên quan cá nhân.
-- Thu hồi session/token và credential riêng của người Leaver.
-- Bàn giao ownership và trách nhiệm thử nghiệm phương án khẩn cấp.
-- Reconciliation xác minh **khả năng truy cập hiệu lực** chứ không chỉ ID đã bị disable.
+- Remove personal entries from on-call teams, incident escalation, and emergency account custodian rosters.
+- Remove vault view permissions, recovery key usage, and MFA factor administration.
+- Identify **which secrets/factors the former staff member accessed**; schedule appropriate rotation/rekeying.
+- Retrieve or replace physical tokens, reseal offline materials, and check permissions to modify recovery info.
+- Check copies of credentials or alternate recovery methods still in effect.
+- Remove privileged cloud/PAM/local account access associated with the individual.
+- Revoke the Leaver's own sessions/tokens and personal credentials.
+- Hand over ownership and emergency testing responsibilities.
+- Reconcile **effective access capability** rather than only whether an ID is disabled.
 
-### 19.2. Không xóa bừa tài khoản phục hồi chung
+### 19.2. Do Not Blindly Delete Shared Recovery Accounts
 
-Nếu account là **recovery identity của doanh nghiệp**, Leaver của người từng quản lý nó thường **không có nghĩa phải xóa account** và để toàn bộ công ty không thể phục hồi. Cần **thu hồi con người, rotate/rekey credential và bàn giao custodian**, bảo toàn khả năng cứu hộ.
+If an account is the **enterprise recovery identity**, a manager's Leaver event usually **does not mean deleting the account** and rendering the entire company unable to recover. Instead, **remove the person, rotate/rekey credentials, and transfer custody**, preserving rescue capability.
 
-### 19.3. Nhiều quan hệ làm việc
+### 19.3. Multiple Employment Relationships
 
-Một người kết thúc hợp đồng ở pháp nhân A nhưng tiếp tục có trách nhiệm hợp lệ ở B. Quyền với tenant-A phải được thu hồi; quyền với tenant-B cần đánh giá theo quan hệ và policy phù hợp. Không dùng email chung để quyết định mọi quyền.
+A person may end a contract with legal entity A while retaining valid responsibilities at B. Access to tenant-A must be revoked; access to tenant-B must be evaluated against the corresponding relationship and policy. Never use a shared email address to decide all entitlements.
 
-## 20. Break-glass và tài khoản dịch vụ/workload
+## 20. Break-Glass and Service/Workload Accounts
 
-**Service accounts, bots, CI/CD identities, workload federation** có quyền riêng và không nên được xem là tài khoản con người dùng để đăng nhập cứu hộ.
+**Service accounts, bots, CI/CD identities, and workload federation** carry separate privileges and should not be treated as human accounts for rescue sign-in.
 
-### 20.1. Khác biệt cốt lõi
+### 20.1. Core Differences
 
-| Loại | Mục đích | Bằng chứng và quản trị |
+| Type | Purpose | Evidence and Governance |
 | --- | --- | --- |
-| **Interactive emergency account** | Người trực can thiệp vào management plane | Operator attribution, custody, session/audit, post-review |
-| **Recovery automation identity** | Chạy playbook phục hồi đã chuẩn bị | Workload principal, job ID, artifact hash, API audit, owner |
-| **Routine service account** | Chạy tác vụ sản xuất thường xuyên | Least privilege, credential rotation, inventory |
-| **Cloud managed identity** | Workload lấy token truy cập API | Issuer/audience/scope, permission tại resource |
-| **Break-glass script/tool** | Công cụ phục hồi không nhất thiết là identity | Cần xác thực actor và kiểm soát capability riêng |
+| **Interactive emergency account** | On-call human intervenes in management plane | Operator attribution, custody, session/audit, post-review |
+| **Recovery automation identity** | Executes pre-prepared recovery playbook | Workload principal, job ID, artifact hash, API audit, owner |
+| **Routine service account** | Runs regular production tasks | Least privilege, credential rotation, inventory |
+| **Cloud managed identity** | Workload obtains tokens to call APIs | Issuer/audience/scope, permissions at resource |
+| **Break-glass script/tool** | Recovery tool, not necessarily an identity | Requires actor authentication and separate capability control |
 
-### 20.2. Khi automation cần emergency privilege
+### 20.2. When Automation Needs Emergency Privilege
 
-Một workflow tự động khôi phục có thể cần quyền cao khi hệ kiểm soát bình thường không hoạt động. Điều này tạo rủi ro đặc biệt: nếu automation bị chiếm, quyền cao có thể được sử dụng **không cần tương tác**.
+An automated recovery workflow may need elevated privileges when normal control systems are down. This creates distinct risk: if automation is compromised, elevated privileges can execute **non-interactively**.
 
-Nên yêu cầu:
+Require:
 
-- **Workload owner và resource owner** rõ ràng.
-- Điều kiện incident, target, action và TTL được định nghĩa trước.
-- Chứng thực workload hoặc artifact được kiểm soát.
-- Không lưu long-lived global admin secret trong pipeline variables thường trực.
-- API-level audit và job provenance, không giả định có video phiên người dùng.
-- Thử thất bại an toàn, khả năng dừng workflow và hậu kiểm.
-- Bàn giao owner, rà key/trust và rotation khi người phụ trách Mover/Leaver.
+- Explicit **workload owner and resource owner**.
+- Predefined incident conditions, targets, actions, and TTL.
+- Controlled workload or artifact attestation.
+- No long-lived global admin secrets stored in routine pipeline variables.
+- API-level audit and job provenance, without assuming human session video exists.
+- Safe failure testing, workflow kill switches, and post-incident review.
+- Owner handover, key/trust review, and rotation when maintainers undergo Mover/Leaver.
 
-### 20.3. Không dùng emergency account làm identity ứng dụng
+### 20.3. Never Use Emergency Accounts as Application Identities
 
-Một ứng dụng production không nên thường xuyên chạy bằng credential khẩn cấp của quản trị viên vì thuận tiện. Hành vi này tạo **một điểm thất bại, khó phân quyền, khó rotate và khó quy trách nhiệm**.
+A production application must never routinely run on an administrator's emergency credentials for convenience. This creates **a single point of failure, hinders least privilege, complicates rotation, and obscures accountability**.
 
-## 21. IdP/SSO, SCIM và break-glass: tránh hai cực đoan
+## 21. IdP/SSO, SCIM, and Break-Glass: Avoiding Two Extremes
 
-### 21.1. Chặn nhầm bởi automation
+### 21.1. Accidental Blocking by Automation
 
-Một emergency account native có thể cần được **loại trừ có kiểm soát khỏi một số policy/federation/automation** để sống sót qua failure mode dự kiến. Nhưng không phải loại trừ toàn bộ governance.
+A native emergency account may need **controlled exclusions from certain policies/federation/automation** to survive expected failure modes—but never exclusion from all governance.
 
-Ví dụ:
+Examples:
 
-- Account không phụ thuộc vào SSO khi SSO outage.
-- Có thể không chịu một rule conditional access gây lockout toàn bộ admin, tùy hướng dẫn nền tảng.
-- Không bị SCIM deprovision vì thiếu HR employee record nếu nó là tài khoản kỹ thuật đặc thù.
-- **Vẫn phải có owner, inventory, credential lifecycle, monitoring, access review và audit**.
+- Account does not depend on SSO during an SSO outage.
+- May be exempted from a conditional access rule that locks out all admins, per platform guidance.
+- Not deprovisioned by SCIM for lacking an HR employee record if it is a specialized technical account.
+- **Must still have an owner, inventory, credential lifecycle, monitoring, access review, and audit**.
 
-**“Ngoại lệ kỹ thuật để tồn tại khi sự cố” khác hoàn toàn “tài khoản không ai quản lý”.**
+**"Technical exception to survive outages" is completely different from "an ungoverned account."**
 
-### 21.2. Authentication không phải authorization
+### 21.2. Authentication Is Not Authorization
 
-Một emergency account đăng nhập thành công mới chứng minh **có credential được hệ đích chấp nhận**. Nó không tự chứng minh sự cố hợp lệ hay người sử dụng được phê duyệt.
+A break-glass account signing in successfully only proves **it holds a credential accepted by the target**. It does not prove a valid incident exists or that the user is authorized.
 
-Runbook, custody, incident verification và post-review là lớp điều khiển bổ sung. Khi nền tảng cho phép, **PDP/PEP/RBAC/ABAC** vẫn giới hạn hành động/tài nguyên trong phạm vi phục hồi.
+Runbooks, custody, incident verification, and post-review serve as additional control layers. Where supported by the platform, **PDP/PEP/RBAC/ABAC** still restrict actions/resources to recovery scope.
 
-### 21.3. SCIM không phải công cụ thu hồi mọi emergency path
+### 21.3. SCIM Does Not Revoke Every Emergency Path
 
-SCIM quản lý user/group theo capability của hệ đích. Nếu account khẩn cấp là native/local account không nằm trong SCIM, quy trình phải có **native lifecycle và reconciliation riêng**. Không kết luận mọi quyền đã hết chỉ vì SCIM `/Users` trả trạng thái inactive.
+SCIM manages users/groups per target capabilities. If an emergency account is a native/local account outside SCIM, procedures require a **separate native lifecycle and reconciliation**. Never conclude all privileges are gone just because SCIM `/Users` returns inactive.
 
-### 21.4. Session và token
+### 21.4. Sessions and Tokens
 
-Ngay cả khi password đã rotate, một **access token, cookie, API credential hoặc target session** được tạo trước đó có thể vẫn hợp lệ. Cần xử lý session/token revocation, short TTL, introspection/current-state checks khi nền tảng hỗ trợ, và kiểm tra đường truy cập còn sống.
+Even after a password is rotated, a previously issued **access token, cookie, API credential, or target session** may remain valid. Handle session/token revocation, short TTLs, introspection/current-state checks where supported, and inspect still-live access paths.
 
-## 22. PBAC/RBAC/ABAC và thực thi chính sách emergency access
+## 22. PBAC/RBAC/ABAC and Enforcing Emergency Access Policies
 
-Có thể mô tả điều kiện sử dụng bằng policy, nhưng phải phân biệt **thẩm quyền sử dụng ở tình huống khẩn cấp** với **quyền kỹ thuật vốn có trong native account**.
+Usage conditions can be expressed via policy, while distinguishing **authority to use in an emergency** from **technical privileges inherent in a native account**.
 
-### 22.1. Policy logic minh họa
+### 22.1. Illustrative Policy Logic
 
 ~~~text
 ALLOW emergency.activate WHEN
@@ -721,88 +721,88 @@ ALLOW emergency.activate WHEN
 ELSE DENY
 ~~~
 
-Mã giả này chỉ áp dụng khi những nguồn thông tin và policy engine còn khả dụng. Khi chúng bị outage, quy trình cần **fallback có thẩm quyền** được chuẩn bị trước.
+This pseudocode applies only while information sources and policy engines remain available. When they suffer an outage, procedures need a **pre-prepared authorized fallback**.
 
-### 22.2. Mẫu phối hợp online và offline
+### 22.2. Pattern for Coordinating Online and Offline Modes
 
-| Điều kiện | Chính sách điều khiển | Lưu ý |
+| Condition | Control Policy | Notes |
 | --- | --- | --- |
-| IAM/PAM bình thường | JIT/PAM/PEP, manager/security approval theo risk | Không dùng break-glass |
-| IdP/SSO lỗi, kho credential độc lập hoạt động | Native emergency login + incident custody | Cần bảo vệ yếu tố và hậu kiểm |
-| PAM + workflow lỗi | Offline dual control hoặc preauthorized responder | Không bịa approval online |
-| SIEM lỗi | Native logs, journal offline, post-ingestion | Evidence có thể PARTIAL |
-| Target không xác minh được identity | Không tùy tiện coi login thành công là đủ | Đánh giá biện pháp phục hồi được hỗ trợ |
-| Suspected compromise of emergency credential | Quarantine/rotate/recover theo runbook | Giữ phương án phục hồi khác tránh lockout |
+| Normal IAM/PAM | JIT/PAM/PEP, manager/security approval per risk | Do not use break-glass |
+| IdP/SSO down, independent credential store up | Native emergency sign-in + incident custody | Protect factors and perform post-review |
+| PAM + workflow down | Offline dual control or preauthorized responder | Never fabricate online approvals |
+| SIEM down | Native logs, offline journal, post-ingestion | Evidence may be PARTIAL |
+| Target cannot verify identity | Do not treat login success as sufficient | Evaluate supported recovery measures |
+| Suspected compromise of emergency credential | Quarantine/rotate/recover per runbook | Maintain alternate recovery option to avoid lockout |
 
-### 22.3. Không dùng claim role stale để bảo vệ account
+### 22.3. Never Rely on Stale Role Claims to Protect Accounts
 
-Nếu người sử dụng đã Mover/Leaver, claim `EmergencyResponder` trong token cũ không thể là căn cứ duy nhất. Khi các nguồn online không có sẵn, tổ chức phải có **roster/custody có kiểm soát và được cập nhật**; hậu kiểm đối soát trạng thái nhân sự thực tế.
+If a user has experienced Mover/Leaver, an `EmergencyResponder` claim in an old token cannot be the sole basis. When online sources are unavailable, the organization must maintain a **controlled, up-to-date roster/custody**; post-incident review reconciles against actual HR status.
 
-## 23. Đóng phiên và thu hồi quyền sau khẩn cấp
+## 23. Closing Sessions and Revoking Privileges Post-Emergency
 
-Khi công việc phục hồi hoàn thành, tài khoản hoặc grant khẩn cấp không được bị bỏ lại trong trạng thái **đang sử dụng**.
+Once recovery work completes, an emergency account or grant must not be left in an **in-use** state.
 
-### 23.1. Các lớp cần kiểm
+### 23.1. Layers to Check
 
-1. **Session:** logout, terminate RDP/SSH/console và kiểm reconnect.
-2. **Token:** revoke/invalidate khi có hỗ trợ, xem thời hạn tồn dư.
-3. **Credential:** rotate/rekey hoặc xác minh secret chưa phơi lộ theo policy.
-4. **Temporary role:** gỡ entitlement đã thêm vào user, group hoặc workload.
-5. **Resource policy:** hoàn tác những lối mở tạm thời trên firewall, IAM, ACL, tenant.
-6. **Trust settings:** kiểm federation/conditional access được khôi phục an toàn.
-7. **Owner/delegation:** gỡ quyền điều phối khẩn cấp cấp tạm.
-8. **Automation:** dừng job/tunnel, xoá temporary artifact/secret không còn cần.
-9. **Evidence:** ghi đầy đủ incident, thay đổi, bản ghi, kết quả và hậu kiểm.
-10. **Readiness:** test account vẫn sẵn sàng cho sự cố tiếp theo nếu không decommission.
+1. **Session:** sign out, terminate RDP/SSH/console sessions, and verify no reconnects.
+2. **Token:** revoke/invalidate where supported; examine residual lifetimes.
+3. **Credential:** rotate/rekey or verify secrets were not exposed per policy.
+4. **Temporary role:** remove entitlements added to users, groups, or workloads.
+5. **Resource policy:** revert temporary openings on firewalls, IAM, ACLs, and tenants.
+6. **Trust settings:** verify federation/conditional access are safely restored.
+7. **Owner/delegation:** remove temporarily granted emergency coordination privileges.
+8. **Automation:** stop jobs/tunnels and delete temporary artifacts/secrets no longer needed.
+9. **Evidence:** record full incident details, changes, logs, outcomes, and post-review.
+10. **Readiness:** test that the account remains ready for the next incident if not decommissioned.
 
-### 23.2. Không đồng nhất “logout” với “hoàn tất”
+### 23.2. Do Not Equate "Logout" with "Done"
 
-Một người logout khỏi cloud console có thể đã tạo access key dài hạn hoặc cấp thêm một role admin. **Quyền mới có thể sống lâu hơn phiên khẩn cấp**.
+Someone signing out of a cloud console may have created long-lived access keys or granted another admin role. **New privileges can outlive the emergency session.**
 
-Vì vậy cần **diff quyền và cấu hình trước/sau**, kiểm audit API, role grants, local accounts và các credential phát sinh.
+Therefore, **diff privileges and configurations before vs. after**, and inspect API audits, role grants, local accounts, and generated credentials.
 
-## 24. Hậu kiểm, rotation và vòng đời bí mật
+## 24. Post-Incident Review, Rotation, and Secret Lifecycle
 
-### 24.1. Sau mỗi lần sử dụng
+### 24.1. After Every Use
 
-Một post-use review có thể yêu cầu:
+A post-use review may require:
 
-- Xác minh incident và lý do dùng đúng chính sách.
-- Xác định **người sử dụng thực**, account, target, thời gian.
-- Đối chiếu log và những thay đổi đã thực hiện.
-- Đánh giá có truy cập resource ngoài phạm vi không.
-- Kiểm còn session/token/role/credential được tạo thêm không.
-- Xác định mức phơi lộ credential, có cần rotation/rekey khẩn cấp không.
-- Ghi event rotation/change và kiểm phương án mới hoạt động.
-- Cập nhật runbook và điểm yếu đã phát hiện.
-- Reviewer độc lập chấp thuận đóng hồ sơ.
+- Verifying the incident and justification complied with policy.
+- Identifying the **actual operator**, account, target, and timeframe.
+- Reconciling logs and changes performed.
+- Evaluating whether out-of-scope resources were accessed.
+- Checking whether extra sessions/tokens/roles/credentials remain.
+- Assessing credential exposure and whether urgent rotation/rekeying is needed.
+- Recording rotation/change events and verifying the new setup works.
+- Updating runbooks and identified weaknesses.
+- Independent reviewer sign-off to close the record.
 
-### 24.2. Rotation không chỉ là đổi password
+### 24.2. Rotation Is More Than Changing a Password
 
-Có thể có:
+Components may include:
 
-- Password native.
-- Hardware security key hoặc MFA recovery method.
+- Native password.
+- Hardware security key or MFA recovery method.
 - Recovery codes/seed/certificate.
-- API key hoặc client secret dùng trong recovery workflow.
-- SSH keys và trust của host.
-- Các bản sao vật liệu khôi phục offline.
+- API keys or client secrets used in recovery workflows.
+- SSH keys and host trusts.
+- Copies of offline recovery materials.
 
-Đổi một password nhưng để alternate factor cũ không kiểm soát có thể vẫn còn **đường truy cập tồn dư**. Tùy nền tảng, cần revocation, re-enrollment hoặc thay bộ recovery factors.
+Changing a password while leaving an old alternate factor unexamined can leave **residual access paths**. Depending on the platform, perform revocation, re-enrollment, or replacement of recovery factor sets.
 
-### 24.3. Rotation phải được thử nghiệm
+### 24.3. Rotation Must Be Tested
 
-Sau khi rotation, nếu emergency account không đăng nhập được, tổ chức đã vô tình phá đường phục hồi. Nên dùng **quy trình kiểm tra có kiểm soát**, tránh gây lockout và giữ fallback độc lập.
+If the emergency account cannot sign in after rotation, the organization has inadvertently broken its recovery path. Use a **controlled verification procedure** to avoid lockouts and maintain an independent fallback.
 
-### 24.4. Khi nghi lộ secret
+### 24.4. When Secret Compromise Is Suspected
 
-Đánh giá ngay credential có thể đã bị xem/sao chép bởi ai, kiểm các đăng nhập bất thường, giới hạn sử dụng, thay credential/factor khi an toàn và mở incident bảo mật theo policy. Không xóa bằng chứng gốc trước khi điều tra.
+Immediately assess who may have viewed/copied the credential, check for anomalous sign-ins, restrict usage, replace credentials/factors safely, and open a security incident per policy. Never delete original evidence before investigation.
 
-## 25. Thiết kế runbook truy cập khẩn cấp
+## 25. Designing an Emergency Access Runbook
 
-Runbook phải **thực thi được khi một phần hạ tầng đang lỗi**, không chỉ là đường link tới portal có thể mất khả dụng.
+A runbook must be **executable while part of the infrastructure is failing**, not just a link to a portal that may be unreachable.
 
-### 25.1. Mẫu runbook (không chứa credential thật)
+### 25.1. Sample Runbook (Without Real Credentials)
 
 ~~~yaml
 runbookId: IAM-EMERGENCY-ACCESS-01
@@ -836,118 +836,118 @@ postUse:
   - independent-post-incident-review
 ~~~
 
-Đây là **metadata mẫu, không chứa secret hoặc hướng dẫn bypass cụ thể**. Trường `mustNotDependOnFailedIdP` cần được xác minh bằng bài test thực tế, không chỉ khai báo.
+This is **sample metadata, containing no secrets or specific bypass instructions**. The `mustNotDependOnFailedIdP` property must be verified by actual testing, not mere declaration.
 
-### 25.2. Những nội dung runbook cần trả lời
+### 25.2. Questions a Runbook Must Answer
 
-- Kịch bản nào được phép kích hoạt?
-- Ai ra quyết định và ai thực thi?
-- Khi IdP/PAM/ticketing/SIEM lỗi, làm sao tìm đúng runbook?
-- Vật liệu credential được cất ở đâu theo cơ chế quản lý (không phải ghi trực tiếp secret)?
-- Làm sao xác minh người sử dụng?
-- Target nào được phép và hành động nào cần approval bổ sung?
-- Có phương án **không thể dùng đường phục hồi chính** không?
-- Khi nào kết thúc, ai review, chứng cứ tối thiểu nào phải lưu?
-- Khi một factor/custodian mất, ai chịu trách nhiệm sửa phương án?
-- Có kiểm tra expiry, quyền mới được cấp, role chưa thu hồi và account readiness không?
+- Which scenarios permit activation?
+- Who decides and who executes?
+- When IdP/PAM/ticketing/SIEM fail, how is the right runbook located?
+- Where are credential materials stored under governance (without writing secrets directly)?
+- How is the operator verified?
+- Which targets are allowed and which actions need extra approval?
+- Is there an option if **the primary recovery path cannot be used**?
+- When does it end, who reviews, and what minimum evidence must be saved?
+- If a factor/custodian is lost, who is responsible for fixing the plan?
+- Are expiry, newly granted privileges, unrevoked roles, and account readiness checked?
 
-### 25.3. Runbook có thể cần bản offline được kiểm soát
+### 25.3. Runbooks May Need a Controlled Offline Copy
 
-Nếu mọi hướng dẫn chỉ nằm trong wiki yêu cầu SSO, lúc SSO outage không ai mở được. Có thể chuẩn bị **bản offline có quản trị version/custody**; bản đó không nên chứa mật khẩu plaintext hoặc những dữ liệu quá nhạy cảm không cần thiết.
+If all instructions live solely in a wiki requiring SSO, nobody can open them during an SSO outage. A **version- and custody-governed offline copy** can be prepared; it should not contain plaintext passwords or unnecessarily sensitive data.
 
-## 26. Thử nghiệm định kỳ và diễn tập failure modes
+## 26. Periodic Testing and Failure-Mode Drills
 
-**Một break-glass account chưa được thử nghiệm không nên được coi là đã sẵn sàng.**
+**An untested break-glass account should never be considered ready.**
 
-### 26.1. Các loại thử nghiệm
+### 26.1. Types of Testing
 
-| Loại | Mục tiêu | Yêu cầu an toàn |
+| Type | Objective | Safety Requirement |
 | --- | --- | --- |
-| **Inventory review** | Account/owner/custodian còn đúng | Không tiết lộ secret |
-| **Authentication test** | Recovery method vẫn hoạt động | Kiểm soát thời gian, target và phạm vi |
-| **Dependency outage exercise** | Đường cứu hộ vẫn dùng được nếu SSO/PAM lỗi | Dùng lab/simulation hoặc test có kiểm soát |
-| **MFA/factor recovery test** | Một factor hỏng vẫn có phương án được duyệt | Không hủy toàn bộ yếu tố còn hoạt động |
-| **Privilege scope test** | Account có đủ quyền phục hồi, không quá rộng | Không sửa production ngoài kế hoạch |
-| **Alert test** | Usage kích hoạt SOC notification | Phân biệt test với incident thật |
-| **Audit/replay test** | Session/native logs được thu và xem lại | Kiểm quyền truy cập evidence |
-| **Rotation test** | Credential mới hoạt động, bản cũ hết hiệu lực | Tránh gây lockout |
-| **Leaver/Mover test** | Người cũ không còn custody/khả năng dùng | Dựa danh tính/secret lifecycle |
-| **Restore-to-normal test** | Kết thúc emergency session và gỡ grant | Readback target và reconciliation |
+| **Inventory review** | Account/owner/custodian still accurate | Do not disclose secrets |
+| **Authentication test** | Recovery method still works | Control duration, target, and scope |
+| **Dependency outage exercise** | Rescue path works if SSO/PAM fail | Use lab/simulation or controlled test |
+| **MFA/factor recovery test** | Approved option works if one factor fails | Do not destroy all working factors |
+| **Privilege scope test** | Account has enough recovery rights, not excess | Do not alter production outside plan |
+| **Alert test** | Usage triggers SOC notification | Distinguish tests from real incidents |
+| **Audit/replay test** | Session/native logs captured and reviewable | Control evidence access permissions |
+| **Rotation test** | New credential works, old one fails | Avoid lockouts |
+| **Leaver/Mover test** | Former staff lose custody/ability to use | Based on identity/secret lifecycle |
+| **Restore-to-normal test** | End emergency session and remove grants | Target readback and reconciliation |
 
-### 26.2. Tránh “test” phá môi trường production
+### 26.2. Avoid "Tests" That Break Production
 
-Không nên thử phá federation thật hoặc vô hiệu hóa toàn bộ admin trong môi trường production chỉ để chứng minh recovery. Ưu tiên **lab, staging, chaos scenario có guardrails hoặc diễn tập theo quy trình thay đổi được phê duyệt**.
+Do not deliberately break real federation or disable all administrators in production just to prove recovery works. Prioritize **labs, staging, chaos scenarios with guardrails, or drills under approved change procedures**.
 
-Đối với hệ không có môi trường giả lập đầy đủ, cần test ở mức có thể chấp nhận rủi ro, kèm phương án khôi phục và người chịu trách nhiệm.
+For systems without full simulation environments, test at an acceptable risk level with a rollback plan and accountable owner.
 
-### 26.3. Điểm cần đo
+### 26.3. What to Measure
 
-- Account có thể đăng nhập với phương thức dự phòng được hỗ trợ không?
-- Có cần phụ thuộc một identity provider đang giả lập lỗi không?
-- Cần bao nhiêu người/thiết bị và họ có sẵn theo lịch trực không?
-- Cảnh báo có tới người phụ trách không?
-- Bằng chứng có đầy đủ và không lộ secret không?
-- Sau test, quyền/phiên có được thu hồi và account trở về READY không?
+- Can the account sign in using the supported fallback method?
+- Does it depend on an identity provider being simulated as failed?
+- How many people/devices are needed, and are they available on the on-call schedule?
+- Do alerts reach accountable personnel?
+- Is evidence complete without leaking secrets?
+- Post-test, are privileges/sessions revoked and does the account return to READY?
 
-### 26.4. Kỳ thử nghiệm
+### 26.4. Test Cadence
 
-Không có chu kỳ phổ quát cho mọi tổ chức. Lịch nên phụ thuộc **mức rủi ro, tốc độ thay đổi tenant/IdP, policy, đội on-call và yêu cầu kiểm toán**. Cần thử lại sau những thay đổi quan trọng: cập nhật MFA, thay đổi federation, đổi vault, owner Mover/Leaver hoặc sửa conditional access.
+There is no universal interval for every organization. Cadence depends on **risk level, tenant/IdP change velocity, policy, on-call team, and audit requirements**. Retest after significant changes: MFA updates, federation changes, vault migrations, owner Mover/Leaver, or conditional access edits.
 
-## 27. Sự cố thực tế giả định: khóa toàn bộ IAM admin
+## 27. Hypothetical Real-World Incident: All IAM Admins Locked Out
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một doanh nghiệp sử dụng SSO cho cloud admin. Trong một đợt rollout, policy conditional access mới chặn cả nhóm quản trị khỏi management console. Đội vận hành không thể rollback qua đường tiêu chuẩn.
+An enterprise uses SSO for cloud admins. During a rollout, a new conditional access policy blocks the entire administrator group from the management console. Operations cannot roll back via standard channels.
 
-### 27.2. Các bước xử lý
+### 27.2. Response Steps
 
-1. SOC/on-call phát hiện nhiều login denied và nhận dạng sự cố có thể thuộc use case khẩn cấp.
-2. Incident commander xác minh phạm vi, ghi incident ID và chọn runbook đã được duyệt.
-3. Hai custodian/authorized responders (theo policy) xác nhận yêu cầu sử dụng recovery identity.
-4. Người trực dùng **đường xác thực native dự phòng đã được chuẩn bị**, không phụ thuộc vào federation vừa bị lỗi.
-5. Chỉ thao tác để xác định policy sai và khôi phục đường quản trị.
-6. Native control-plane audit ghi login và thay đổi; nếu PAM/SIEM unavailable thì lưu thêm journal bảo vệ.
-7. Sau khi admin bình thường hoạt động, kiểm những quyền/ngoại lệ tạm.
-8. Đóng emergency session, xử lý credential/factor, kiểm active tokens và role changes.
-9. Independent reviewer xem sự kiện, đánh giá nguyên nhân và khả năng lạm dụng.
-10. Thực hiện readiness test và quay lại quy trình JIT/PAM thông thường.
+1. SOC/on-call detects numerous login denials and identifies the incident as qualifying for an emergency use case.
+2. Incident commander verifies scope, logs an incident ID, and selects the approved runbook.
+3. Two custodians/authorized responders (per policy) confirm the request to use the recovery identity.
+4. The on-call engineer uses the **pre-prepared native fallback authentication path**, independent of the failing federation.
+5. Operations are restricted strictly to locating the faulty policy and restoring the admin path.
+6. Native control-plane auditing records sign-in and changes; if PAM/SIEM are unavailable, a protected journal is also maintained.
+7. Once normal admins can operate, inspect temporary privileges/exceptions.
+8. Close emergency sessions, handle credentials/factors, and inspect active tokens and role changes.
+9. An independent reviewer examines the event, root cause, and potential abuse.
+10. Perform a readiness test and return to standard JIT/PAM workflows.
 
-**Các bước là tình huống giáo dục**, không phải hướng dẫn thao tác nhà cung cấp. Chi tiết recovery thực tế phải tuân theo sản phẩm, policy và runbook của tổ chức.
+**These steps are an educational scenario**, not vendor-specific operational instructions. Actual recovery details must follow organizational products, policies, and runbooks.
 
-### 27.3. Những điều có thể đi sai
+### 27.3. What Can Go Wrong
 
-- Recovery password nằm trong vault đăng nhập bằng SSO đã hỏng.
-- Emergency account bị chính conditional access policy mới chặn.
-- Người giữ factor đã Leaver nhưng chưa bàn giao.
-- Account bị deprovision do automation coi là nhân viên không hoạt động.
-- Vì khẩn cấp, operator bật quyền admin cho nhiều nhóm rồi quên gỡ.
-- Không có audit vì toàn bộ logging phụ thuộc PAM đang lỗi.
-- Sau recovery, account bị khóa do một bài test MFA thất bại không có phương án thứ hai.
+- Recovery password sits in a vault signed into via the broken SSO.
+- Emergency account is itself blocked by the new conditional access policy.
+- Factor custodian became a Leaver without handover.
+- Account was deprovisioned by automation treating it as an inactive employee.
+- In the rush, the operator enables admin rights for multiple groups and forgets to remove them.
+- No audit exists because all logging depended on the failed PAM.
+- Post-recovery, the account gets locked out by a failed MFA test with no secondary option.
 
-Giải pháp không chỉ là “giữ một tài khoản admin”, mà là **kiến trúc recovery, custody, quyền, evidence và lifecycle hoàn chỉnh**.
+The solution is not merely "keeping an admin account," but a **complete architecture for recovery, custody, privileges, evidence, and lifecycle**.
 
-## 28. Tình huống giả định: PAM outage và truy cập hệ thống đích
+## 28. Hypothetical Scenario: PAM Outage and Target System Access
 
-Một database production cần xử lý sự cố, nhưng PAM gateway không hoạt động. Có đường truy cập dự phòng đã được security phê duyệt.
+A production database needs incident remediation, yet the PAM gateway is down. A security-approved fallback access path exists.
 
-### 28.1. Cách tiếp cận an toàn
+### 28.1. Safe Approach
 
-- Incident xác nhận đường PAM đang lỗi và tại sao không thể đợi phục hồi PAM.
-- Kiểm target/operation được phép; không dùng account toàn quyền cho nhiều DB khác.
-- Truy cập qua emergency path với credential custody và actor attribution.
-- Bật native DB audit/OS audit trong phạm vi khả dụng.
-- Ghi thao tác theo change/incident ID.
-- Sau khi PAM hồi phục, đóng kết nối đặc quyền dự phòng, xử lý DB grants/keys và verify session.
-- Đánh dấu evidence **PARTIAL** nếu không có session recording như thông thường.
-- Security review mọi thay đổi và kiểm không còn direct access không kiểm soát.
+- Incident confirms PAM is down and why restoration cannot wait for PAM recovery.
+- Verify permitted targets/operations; do not use an all-powerful account spanning unrelated DBs.
+- Access via the emergency path with credential custody and actor attribution.
+- Enable native DB/OS auditing within available capabilities.
+- Log actions against the change/incident ID.
+- After PAM recovers, close fallback privileged connections, handle DB grants/keys, and verify sessions.
+- Mark evidence **PARTIAL** if normal session recording was unavailable.
+- Security reviews all changes and confirms no uncontrolled direct access remains.
 
-### 28.2. Nguy cơ ngoài thời gian sự cố
+### 28.2. Post-Incident Risk
 
-Một direct management port được mở để cứu DB có thể còn tồn tại sau sự cố. **Chính mạng/ACL/tunnel được mở tạm cũng là quyền truy cập tồn dư**, không chỉ account và password.
+A direct management port opened to rescue the DB may remain open after the incident. **Temporarily opened network paths/ACLs/tunnels are also residual access**, not just accounts and passwords.
 
-## 29. Kiểm toán và dữ liệu sự kiện
+## 29. Auditing and Event Data
 
-Một mẫu **sự kiện sử dụng break-glass** nên giúp điều tra được ai dùng, khi nào, vì sao, quyền nào và kết quả.
+A sample **break-glass usage event** should enable investigating who used it, when, why, which privileges, and what resulted.
 
 ~~~json
 {
@@ -971,9 +971,9 @@ Một mẫu **sự kiện sử dụng break-glass** nên giúp điều tra đư�
 }
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải schema chuẩn. Đặc biệt, boolean `temporaryGrantsRemoved=true` chỉ nên được đặt khi có bằng chứng thực; không nhận giá trị này do operator tự khai mà không xác minh.
+This is **illustrative data**, not a standard schema. Specifically, the boolean `temporaryGrantsRemoved=true` should only be set when real evidence exists; never accept it solely from operator self-attestation without verification.
 
-### 29.1. Decision khác execution
+### 29.1. Decision Differs from Execution
 
 ~~~text
 Break-glass approved / authorized = YES
@@ -982,7 +982,7 @@ Restoration operation = NOT_PERFORMED
 Evidence status = LOGIN_FAILURE_RECORDED
 ~~~
 
-Và:
+And:
 
 ~~~text
 Emergency login = SUCCEEDED
@@ -991,108 +991,108 @@ Temporary admin role cleanup = INCOMPLETE
 Incident status = OPEN_EXCEPTION
 ~~~
 
-Không đánh dấu `SUCCESS` cho toàn bộ quy trình chỉ vì cuối cùng hệ thống đăng nhập lại được. **Phần cleanup và chứng cứ cũng là đầu ra bắt buộc**.
+Never mark the entire workflow `SUCCESS` solely because sign-in eventually succeeded. **Cleanup and evidence are mandatory outputs as well.**
 
-### 29.2. Những dữ liệu không nên lưu
+### 29.2. Data That Should Not Be Stored
 
-- Password, OTP, recovery code, private key.
+- Passwords, OTPs, recovery codes, private keys.
 - Raw access/refresh tokens, session cookies.
-- Thông tin bí mật về nơi cất yếu tố nếu không cần và chưa bảo vệ.
-- Dữ liệu cá nhân hoặc business data không liên quan incident.
+- Secret details about factor storage locations unless needed and protected.
+- Personal data or business data unrelated to the incident.
 
-Audit lưu **tham chiếu và bằng chứng đủ để truy vết**, với encryption, access control, retention và chain of custody phù hợp.
+Audit logs store **references and sufficient traceability evidence**, with appropriate encryption, access control, retention, and chain of custody.
 
-## 30. Reconciliation sau emergency access
+## 30. Reconciliation After Emergency Access
 
-**Reconciliation** nhằm chứng minh trạng thái sau sự cố đúng với **desired access** và không có quyền khẩn cấp tồn dư.
+**Reconciliation** proves the post-incident state matches **desired access** and leaves no residual emergency privileges.
 
-### 30.1. Ba lớp cần đối chiếu
+### 30.1. Three Layers to Reconcile
 
 ~~~text
 DESIRED:
-  Emergency account sẵn sàng, có owner và quyền phục hồi được duyệt
-  Temporary grants = none ngoài incident active
-  Responder roster = những người hiện hành
+  Emergency account ready, with owner and approved recovery privileges
+  Temporary grants = none outside active incident
+  Responder roster = current personnel
   Emergency sessions = closed
 
 OBSERVED:
-  Account/role, network path, secret/factor, session/token
-  Native/cloud IAM grants và local privileged accounts
-  Credential access log và actual audit events
+  Accounts/roles, network paths, secrets/factors, sessions/tokens
+  Native/cloud IAM grants and local privileged accounts
+  Credential access logs and actual audit events
 
 EFFECTIVE:
-  Người cũ có còn dùng được đường phục hồi không?
-  Có role/token/tunnel/capability mới được giữ lại không?
-  Account vẫn usable cho incident kế tiếp không?
+  Can former staff still use the recovery path?
+  Were new roles/tokens/tunnels/capabilities left behind?
+  Is the account still usable for the next incident?
 ~~~
 
-### 30.2. Phân loại sai lệch
+### 30.2. Classifying Drift
 
-| Loại drift | Ví dụ | Hành động |
+| Drift Type | Example | Action |
 | --- | --- | --- |
-| **RESPONDER_DRIFT** | Leaver còn tên trong custody roster | Thu hồi, rotation/rekey và review |
-| **PRIVILEGE_DRIFT** | User bình thường giữ cloud admin sau incident | Gỡ role, rà scope |
-| **CREDENTIAL_DRIFT** | Secret cũ/alternate factor còn hiệu lực | Rotate/revoke theo risk |
-| **SESSION_RESIDUAL** | SSH/RDP/browser session còn sống | Terminate và verify |
-| **NETWORK_PATH_RESIDUAL** | Direct port/tunnel vẫn mở | Đóng đường tạm |
-| **ACCOUNT_NOT_READY** | Recovery account bị disable hoặc MFA hỏng | Sửa và retest |
-| **AUDIT_GAP** | Usage không có native evidence | Incident exception và remediation |
-| **OWNER_GAP** | Custodian/owner đã Leaver | Chỉ định owner, rà quyền |
-| **OVER_PRIVILEGED_EMERGENCY_ACCOUNT** | Account được gán role quá rộng không có lý do | Giảm scope và kiểm availability |
+| **RESPONDER_DRIFT** | Leaver still listed in custody roster | Revoke, rotate/rekey, and review |
+| **PRIVILEGE_DRIFT** | Regular user retains cloud admin post-incident | Remove role, review scope |
+| **CREDENTIAL_DRIFT** | Old secret/alternate factor remains valid | Rotate/revoke per risk |
+| **SESSION_RESIDUAL** | SSH/RDP/browser session remains alive | Terminate and verify |
+| **NETWORK_PATH_RESIDUAL** | Direct port/tunnel remains open | Close temporary path |
+| **ACCOUNT_NOT_READY** | Recovery account disabled or MFA broken | Fix and retest |
+| **AUDIT_GAP** | Usage lacks native evidence | Incident exception and remediation |
+| **OWNER_GAP** | Custodian/owner became Leaver | Assign owner, review privileges |
+| **OVER_PRIVILEGED_EMERGENCY_ACCOUNT** | Account assigned overly broad role without justification | Narrow scope and test availability |
 
-### 30.3. Khi nào có thể đóng một sự cố?
+### 30.3. When Can an Incident Be Closed?
 
-Một incident có thể được đánh dấu phục hồi nghiệp vụ khi dịch vụ hoạt động. Nhưng **security cleanup** có thể chưa hoàn tất. Nên tách **service restored, emergency usage closed, privilege revoked, evidence preserved, post-review completed** để không che các ngoại lệ.
+An incident may be marked operationally recovered once the service functions. Yet **security cleanup** may remain incomplete. Separate **service restored, emergency usage closed, privilege revoked, evidence preserved, and post-review completed** so exceptions are not hidden.
 
-## 31. Chỉ số vận hành break-glass
+## 31. Break-Glass Operational Metrics
 
-| Chỉ số | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | Pitfall to Avoid |
 | --- | --- | --- |
-| **Emergency account readiness coverage** | Tỷ lệ target/failure scenarios có đường recovery được kiểm | Chỉ đếm số account |
-| **Test success rate** | Diễn tập truy cập thành công đúng kịch bản | Test chỉ login khi mọi hệ bình thường |
-| **Dependency independence** | Recovery path không phụ thuộc thành phần gây outage | Một vault/IdP chung cho mọi đường |
-| **Unauthorized use attempts** | Lần dùng không có incident hoặc authority | Coi mọi usage là hợp lệ |
-| **Usage alert latency** | Từ login tới SOC/owner nhận cảnh báo | Log không có người xử lý |
-| **Time to restore admin access** | Thời gian từ sự cố tới có đường quản trị an toàn | Mở quyền quá rộng để nhanh |
-| **Post-use review completion** | Lần sử dụng có review độc lập đúng hạn | Đóng hồ sơ ngay sau login |
-| **Credential resecure latency** | Từ kết thúc usage tới rotation/verification theo policy | Coi đổi password là đủ |
-| **JML custody revocation latency** | Từ Mover/Leaver tới khi người cũ mất quyền tiếp cận | Chỉ gỡ group IdP |
-| **Residual privilege count** | Role/token/session/tunnel còn sau incident | Không kiểm effective access |
-| **Break-glass drift incidents** | Account bị disable, thiếu factor/owner hoặc scope sai | Không diễn tập định kỳ |
-| **Audit completeness** | Có actor, target, incident, session, action, outcome | Lưu secret trong log |
-| **Unplanned emergency usage** | Lần sử dụng ngoài use case được duyệt | Chuẩn hóa việc dùng hằng ngày |
+| **Emergency account readiness coverage** | Percentage of targets/failure scenarios with tested recovery paths | Counting accounts only |
+| **Test success rate** | Drills succeeding under exact scenarios | Testing login only when all systems are healthy |
+| **Dependency independence** | Recovery path does not depend on the outaged component | One shared vault/IdP for every path |
+| **Unauthorized use attempts** | Uses without an incident or authority | Treating every usage as valid |
+| **Usage alert latency** | Time from login to SOC/owner receiving alert | Logs with nobody acting on them |
+| **Time to restore admin access** | Time from incident to safe admin path | Granting overly broad rights for speed |
+| **Post-use review completion** | Uses with timely independent review | Closing case right after login |
+| **Credential resecure latency** | Time from usage end to policy rotation/verification | Treating password change alone as enough |
+| **JML custody revocation latency** | Time from Mover/Leaver until former user loses access | Removing only IdP group |
+| **Residual privilege count** | Roles/tokens/sessions/tunnels remaining post-incident | Failing to check effective access |
+| **Break-glass drift incidents** | Disabled accounts, missing factors/owners, or wrong scope | Skipping periodic drills |
+| **Audit completeness** | Captures actor, target, incident, session, action, outcome | Storing secrets in logs |
+| **Unplanned emergency usage** | Uses outside approved use cases | Normalizing emergency use for daily work |
 
-Không có SLA chung cho mọi hệ. Đặt mục tiêu theo **criticality, recovery time objectives, môi trường, các phụ thuộc và khả năng nền tảng**.
+No single SLA applies to all systems. Set targets based on **criticality, recovery time objectives, environment, dependencies, and platform capabilities**.
 
-## 32. Ma trận kiểm thử âm tính và kịch bản thất bại
+## 32. Negative Test Matrix and Failure Scenarios
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Người không thuộc responder roster xin credential | Bị từ chối, audit |
-| Custodian đã Leaver vẫn dùng vault/token cũ | Không truy xuất được hoặc escalation/rotation |
-| IdP outage nhưng emergency account dựa vào chính SSO | Test phát hiện thiết kế không sẵn sàng |
-| PAM outage nhưng vault chỉ mở qua PAM | Phát hiện circular dependency, dùng fallback được duyệt |
-| Factor chính bị mất | Có phương án dự phòng bảo vệ và được kiểm thử |
-| Account khẩn cấp bị disable do SCIM rule chung | Cảnh báo readiness drift |
-| Login vào emergency account ngoài incident | Alert và xử lý như nghi ngờ lạm dụng |
-| Account dùng cho tác vụ thường lệ | Policy violation và remediation |
-| Operator truy cập sai tenant/resource | Chặn theo scope hoặc audit/exception cấp cao |
-| Người dùng sửa incidentRef trong client để tự hợp thức hóa | Backend/authority không tin client |
-| Incident commander unavailable | Fallback thẩm quyền đã định hoặc không mở quyền trái policy |
-| Recorder/SIEM lỗi | Native audit/offline evidence, ghi PARTIAL |
-| Sau emergency logout nhưng role cloud mới còn | Phát hiện residual privilege |
-| Password rotate nhưng alternate factor còn ở người cũ | Kiểm credential/factor lifecycle đầy đủ |
-| SSH tunnel không đóng sau PAM outage | Detect/close network path |
-| Emergency account chứa secret của ứng dụng đang chạy | Phát hiện sai thiết kế, tách service identity |
-| Không có owner account và contact lỗi thời | Chặn trạng thái READY, sửa owner và test |
-| Hai người đồng thời dùng shared credential | Alert, correlation và SoD/custody review |
-| Sự cố khẩn cấp đã qua nhưng exception không hết hạn | Cleanup/reconciliation bắt buộc |
-| Disabling account trước khi có recovery khác | Block decommission, đánh giá continuity |
-| Restore thử trong production gây thay đổi không kế hoạch | Test failed, giữ evidence và cải thiện guardrails |
-| Reviewer tự đánh giá hành động của chính mình ở quyền cao | Independent review theo SoD |
-| Account có login success nhưng không có quyền sửa cấu hình cần thiết | Readiness failure; policy/role fix với approval |
+| User outside responder roster requests credential | Denied, audited |
+| Leaver custodian attempts old vault/token | Retrieval blocked or escalated/rotated |
+| IdP outage where emergency account relies on same SSO | Test detects unready design |
+| PAM outage where vault opens only through PAM | Circular dependency detected; use approved fallback |
+| Primary factor lost | Protected, tested backup option exists |
+| Emergency account disabled by global SCIM rule | Readiness drift alert |
+| Sign-in to emergency account outside incident | Alert and handle as suspected abuse |
+| Account used for routine tasks | Policy violation and remediation |
+| Operator accesses wrong tenant/resource | Blocked by scope or high-level audit/exception |
+| User alters `incidentRef` on client to self-justify | Backend/authority never trusts client |
+| Incident commander unavailable | Defined authority fallback or deny unauthorized access |
+| Recorder/SIEM fails | Native audit/offline evidence, marked PARTIAL |
+| Post-emergency logout but new cloud role remains | Residual privilege detected |
+| Password rotated but alternate factor still held by former staff | Full credential/factor lifecycle check |
+| SSH tunnel left open after PAM outage | Detect/close network path |
+| Emergency account holds running app secret | Design flaw detected; separate service identity |
+| No account owner and stale contacts | Block READY status, fix owner, and test |
+| Two people use shared credential concurrently | Alert, correlation, and SoD/custody review |
+| Emergency passed yet exception never expired | Mandatory cleanup/reconciliation |
+| Account disabled before another recovery path exists | Block decommission, evaluate continuity |
+| Test restore in production causes unplanned change | Test failed; preserve evidence and improve guardrails |
+| Reviewer evaluates their own high-privilege actions | Independent review per SoD |
+| Account logs in successfully but lacks permission to fix config | Readiness failure; fix policy/role with approval |
 
-### 32.1. Test end-to-end
+### 32.1. End-to-End Test
 
 ~~~text
 Approved failure scenario
@@ -1108,93 +1108,93 @@ Approved failure scenario
  -> account readiness retest
 ~~~
 
-Một bài test chỉ thử **đăng nhập** chưa chứng minh đường phục hồi có thể **sửa lỗi và quay lại trạng thái an toàn**.
+A test verifying only **sign-in** does not prove the recovery path can **repair the fault and return to a safe state**.
 
-## 33. Checklist thiết kế và vận hành
+## 33. Design and Operations Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Đã xác định các failure scenarios cần break-glass? | Threat model, BCP/DR plan |
-| Account có owner, target scope và mục đích rõ? | Emergency identity inventory |
-| Đường recovery hoạt động khi IdP/SSO lỗi? | Dependency map và test |
-| Credential có thể truy xuất khi PAM/vault lỗi? | Custody fallback được duyệt |
-| Có auth method/factor đủ mạnh và khả dụng? | Factor readiness test |
-| Có phương án nếu một custodian hoặc thiết bị mất? | Backup custody test |
-| Có danh sách responder hiện hành theo JML? | Identity/HRIS roster |
-| Có kiểm quyền và SoD ở điều kiện bình thường? | Policy/approval runbook |
-| Có giải pháp khi online approval không thể dùng? | Offline/preauthorized authority |
-| Có giới hạn admin privilege tới mục tiêu phục hồi? | Role/permission mapping |
-| Account có bị dùng trong automation thường lệ không? | Service account inventory |
-| Có cảnh báo mọi usage và thay đổi factor/role? | Native/cloud audit và SOC delivery |
-| Có log khi SIEM/session recording bị outage? | Native/offline evidence |
-| Có phân biệt actor/custodian/account kỹ thuật? | Incident correlation IDs |
-| Có retention và bảo vệ bằng chứng? | Access controls, audit policy |
-| Có runbook được quản trị version và truy xuất khi outage? | Offline-safe instructions |
-| Có thử kịch bản federation/conditional access lockout? | Exercise evidence |
-| Có kiểm account không bị disable bởi automation sai? | SCIM/IAM exclusion review |
-| Có kiểm token/session/role mới tạo sau sự cố? | Post-use diff |
-| Có xử lý SSH tunnel, firewall rule mở tạm? | Target/network reconciliation |
-| Có rotation/rekey khi secret/factor có nguy cơ lộ? | Credential follow-up record |
-| Có bảo vệ alternate recovery methods không? | Recovery method inventory |
-| Có người độc lập hậu kiểm? | Incident review approval |
-| Có SLA xử lý quyền tồn dư và exception? | Owner/remediation tracking |
-| Có lịch retest sau thay đổi lớn/Leaver của custodian? | Readiness change triggers |
-| Khi decommission, có recovery path thay thế đã test? | Replacement verification |
-| Có tách trạng thái restored/closed/verified? | Incident workflow states |
+| Are failure scenarios requiring break-glass defined? | Threat model, BCP/DR plan |
+| Does the account have an owner, target scope, and clear purpose? | Emergency identity inventory |
+| Does recovery work when IdP/SSO fail? | Dependency map and test |
+| Can credentials be retrieved when PAM/vault fail? | Approved custody fallback |
+| Is a strong, available auth method/factor in place? | Factor readiness test |
+| Is there a plan if a custodian or device is lost? | Backup custody test |
+| Is the responder list current per JML? | Identity/HRIS roster |
+| Are permissions and SoD enforced under normal conditions? | Policy/approval runbook |
+| Is there a solution when online approval cannot be used? | Offline/preauthorized authority |
+| Are admin privileges limited to recovery goals? | Role/permission mapping |
+| Is the account prevented from routine automation use? | Service account inventory |
+| Do all usages and factor/role changes trigger alerts? | Native/cloud audit and SOC delivery |
+| Are logs captured when SIEM/session recording fail? | Native/offline evidence |
+| Are actor/custodian/technical account distinguished? | Incident correlation IDs |
+| Are evidence retention and protection in place? | Access controls, audit policy |
+| Is the runbook version-governed and reachable during outages? | Offline-safe instructions |
+| Has federation/conditional access lockout been tested? | Exercise evidence |
+| Is the account verified not disabled by faulty automation? | SCIM/IAM exclusion review |
+| Are newly created tokens/sessions/roles checked post-incident? | Post-use diff |
+| Are temporary SSH tunnels and firewall rules handled? | Target/network reconciliation |
+| Is rotation/rekeying performed if secrets/factors were exposed? | Credential follow-up record |
+| Are alternate recovery methods protected? | Recovery method inventory |
+| Does an independent person perform post-incident review? | Incident review approval |
+| Are there SLAs for residual privileges and exceptions? | Owner/remediation tracking |
+| Is retesting scheduled after major changes/custodian Leaver? | Readiness change triggers |
+| Before decommissioning, is a replacement recovery path tested? | Replacement verification |
+| Are restored/closed/verified states separated? | Incident workflow states |
 
-## 34. Những nhầm lẫn thường gặp
+## 34. Common Misconceptions
 
-1. **“Break-glass là tài khoản Admin dùng khi muốn nhanh.”** Chỉ dùng trong kịch bản khẩn cấp có thẩm quyền.
-2. **“Account đăng nhập qua chính SSO lỗi vẫn cứu được SSO.”** Cần independence phù hợp.
-3. **“Để mật khẩu trong wiki cho mọi admin là an toàn vì tiện.”** Credential custody cần bảo vệ.
-4. **“Đã dùng mật khẩu mạnh thì không cần risk controls khác.”** Cần monitoring, SoD, hậu kiểm.
-5. **“Không có MFA là điều kiện bắt buộc cho mọi break-glass.”** Ưu tiên phương thức mạnh và độc lập khi có thể.
-6. **“Dual control chắc chắn tăng availability.”** Có thể thành single point nếu không có người trực.
-7. **“Account emergency nên được loại khỏi mọi IAM governance.”** Ngoại lệ kỹ thuật vẫn cần owner, audit, review.
-8. **“SCIM disable mọi user khác tức đã xử lý emergency account.”** Native account có vòng đời riêng.
-9. **“Một Leaver không biết credential nữa vì đã mất email.”** Bí mật có thể đã được sao chép.
-10. **“Rotate password là mọi token/session đã hết.”** Cần xử lý session, key và alternate factor.
-11. **“Dùng break-glass thì mọi hành động đều hợp lệ.”** Scope và purpose vẫn áp dụng.
-12. **“Hệ thống hồi phục là incident hoàn tất.”** Còn cleanup, reconciliation và hậu kiểm.
-13. **“Không có recording nghĩa không cần audit.”** Native logs và offline evidence vẫn quan trọng.
-14. **“Tài khoản root là break-glass dù không có owner/runbook.”** Chỉ là account quyền cao chưa được quản trị.
-15. **“Dùng emergency account cho CI/CD thì đơn giản hơn.”** Làm trộn human recovery và service workload.
-16. **“Có hai account nhưng cùng một factor bị hỏng là đã dự phòng.”** Dự phòng cần xét failure domains.
-17. **“MFA outage thì có thể bỏ hết chính sách xác thực.”** Phải chọn fallback có kiểm soát.
-18. **“Account lâu không dùng thì có thể xóa mà không test thay thế.”** Có thể mất khả năng phục hồi.
-19. **“Có audit login là biết chính xác người nào thao tác.”** Shared account cần attribution/custody evidence.
-20. **“Cảnh báo tự động là đủ.”** Cần người tiếp nhận, phản ứng và review.
+1. **"Break-glass is an admin account used whenever you want speed."** Only for authorized emergency scenarios.
+2. **"An account signing in via the failing SSO can still rescue SSO."** Proper independence is required.
+3. **"Putting passwords in a wiki for all admins is safe and convenient."** Credential custody requires protection.
+4. **"Strong passwords eliminate the need for other risk controls."** Monitoring, SoD, and post-review are still needed.
+5. **"No MFA is mandatory for every break-glass account."** Prefer strong, independent methods wherever possible.
+6. **"Dual control automatically increases availability."** It can become a single point of failure if responders are unreachable.
+7. **"Emergency accounts should be exempt from all IAM governance."** Technical exceptions still need owners, audits, and reviews.
+8. **"SCIM disabling other users means emergency accounts were handled."** Native accounts have their own lifecycle.
+9. **"A Leaver no longer knows the credential because they lost email."** Secrets may have been copied.
+10. **"Rotating the password ends all tokens/sessions."** Sessions, keys, and alternate factors must be handled.
+11. **"When using break-glass, every action is valid."** Scope and purpose still apply.
+12. **"System recovery means the incident is finished."** Cleanup, reconciliation, and post-review remain.
+13. **"No recording means no audit is needed."** Native logs and offline evidence still matter.
+14. **"Any root account is break-glass even without an owner/runbook."** That is merely an ungoverned high-privilege account.
+15. **"Using emergency accounts for CI/CD is simpler."** It mixes human recovery with service workloads.
+16. **"Two accounts sharing one broken factor count as redundancy."** Redundancy must account for failure domains.
+17. **"During an MFA outage, drop all authentication policies."** Select a controlled fallback instead.
+18. **"Long-unused accounts can be deleted without testing replacements."** That can destroy recovery capability.
+19. **"Having a login audit proves exactly who acted."** Shared accounts require attribution/custody evidence.
+20. **"Automated alerts alone are sufficient."** Recipients, response workflows, and reviews are required.
 
-## 35. Câu hỏi tự đánh giá
+## 35. Self-Assessment Questions
 
-1. Break-glass account khác PAM/JIT và tài khoản admin thường ở điểm nào?
-2. Nêu ba sự cố thuộc phạm vi khẩn cấp và ba tình huống không nên dùng.
-3. Vì sao credential recovery chỉ lưu trong vault dùng SSO có thể tạo circular dependency?
-4. Independence có đồng nghĩa được bỏ MFA không? Giải thích.
-5. Những vai trò nào có thể tham gia custody, vận hành và hậu kiểm?
-6. Vì sao cần quản lý riêng account lifecycle, responder JML và credential lifecycle?
-7. Khi custodian Mover sang bộ phận khác, những quyền và phương tiện nào phải rà lại?
-8. Khi responder Leaver, vì sao chỉ disable IdP chưa đủ?
-9. Vì sao không nên xóa luôn một emergency account chung khi người tạo nó nghỉ việc?
-10. Làm thế nào tránh account khẩn cấp trở thành service account chạy thường xuyên?
-11. Với một cloud tenant, dấu hiệu nào cho thấy emergency path có thể bị chính conditional access khóa?
-12. Bảng audit nên chứa những trường nào để gắn actor với technical emergency account?
-13. Native audit khác PAM session recording ở đâu?
-14. Một người logout nhưng đã tạo access key mới: quy trình kết thúc cần xử lý gì?
-15. Rotating password có tự revoke access token hoặc recovery factor khác không?
-16. Test nào chứng minh account có thể phục hồi sau federation outage, không chỉ login khi SSO khỏe?
-17. Cần làm gì khi SIEM và ticketing đều không khả dụng?
-18. Vì sao cần kiểm quyền network/tunnel tạm sau khi phục hồi dịch vụ?
-19. Một emergency account có quyền global admin thường trực có những rủi ro nào?
-20. Hãy nêu các bước post-use review tối thiểu.
-21. Đối soát desired và observed privilege cho break-glass gồm những nguồn nào?
-22. Tại sao “100% break-glass test login success” chưa đủ chứng minh khả năng phục hồi?
-23. Khi nghi credential bị lộ, nên xử lý bảo toàn chứng cứ và rotation thế nào?
-24. Nêu các rủi ro khi sử dụng dual control nhưng chỉ một người giữ factor dự phòng.
-25. Định nghĩa tiêu chí chuyển trạng thái account từ POST_USE_REVIEW về READY.
+1. How does a break-glass account differ from PAM/JIT and regular admin accounts?
+2. Name three incidents within emergency scope and three scenarios where it should not be used.
+3. Why does storing recovery credentials solely in an SSO-protected vault create a circular dependency?
+4. Does independence mean dropping MFA? Explain.
+5. Which roles can participate in custody, operations, and post-incident review?
+6. Why must account lifecycle, responder JML, and credential lifecycle be managed separately?
+7. When a custodian experiences a Mover event to another department, which permissions and factors must be reviewed?
+8. When a responder experiences a Leaver event, why is disabling the IdP account insufficient?
+9. Why should a shared emergency account not be immediately deleted when its creator leaves?
+10. How do you prevent an emergency account from becoming a routinely running service account?
+11. In a cloud tenant, what signs indicate the emergency path might be blocked by conditional access itself?
+12. Which fields should an audit table include to link an actor to a technical emergency account?
+13. How does native auditing differ from PAM session recording?
+14. Someone logs out after creating a new access key: what must the closure procedure address?
+15. Does rotating a password automatically revoke access tokens or other recovery factors?
+16. What test proves an account can recover from a federation outage rather than merely signing in when SSO is healthy?
+17. What must be done when both SIEM and ticketing are unavailable?
+18. Why must temporary network/tunnel permissions be checked after service restoration?
+19. What risks arise from an emergency account holding standing global admin privileges?
+20. Outline the minimum post-use review steps.
+21. Which sources are included in desired-vs-observed privilege reconciliation for break-glass?
+22. Why is "100% break-glass login test success" insufficient to prove recovery capability?
+23. When credential exposure is suspected, how should evidence preservation and rotation be handled?
+24. Describe the risks of dual control when only one person holds a backup factor.
+25. Define the criteria to transition an account from `POST_USE_REVIEW` back to `READY`.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-**Break-glass account** là một **danh tính hoặc tài khoản truy cập khẩn cấp được chuẩn bị, bảo vệ và kiểm thử trước** để phục hồi quyền quản trị khi đường thông thường như **IdP/SSO, MFA, federation hoặc PAM** không khả dụng. Nó khác tài khoản quản trị hằng ngày ở **mục đích sử dụng ngoại lệ, phương án authentication/custody dự phòng, thẩm quyền, giới hạn phạm vi, giám sát và hậu kiểm**.
+A **break-glass account** is a **pre-prepared, protected, and tested emergency access identity or account** used to restore administrative control when normal paths such as **IdP/SSO, MFA, federation, or PAM** are unavailable. It differs from daily administrative accounts in its **exceptional usage purpose, fallback authentication/custody design, authority, scope limits, monitoring, and post-incident review**.
 
-Trong quản lý danh tính theo **Joiner–Mover–Leaver**, phải đồng thời quản lý **emergency account, người trực/custodian, credential/factor, quyền tạm, session/token và resource access**. **IdP/SSO** xác thực theo đường thông thường, **SCIM/API** quản trị một số account/entitlement, **RBAC/ABAC/PBAC và PEP** giới hạn hành động khi khả dụng, còn **PAM, native audit, incident evidence và reconciliation** giúp phát hiện lạm dụng và quyền tồn dư. Để vận hành an toàn, phương án cứu hộ phải **độc lập với điểm lỗi cần phục hồi nhưng không đứng ngoài quản trị bảo mật**. Kết thúc sự cố không chỉ là đăng nhập lại được, mà còn phải **thu hồi đường truy cập tạm, bảo vệ credential, xác minh không còn đặc quyền tồn dư, lưu bằng chứng và kiểm tra account vẫn sẵn sàng cho lần khẩn cấp tiếp theo**.
+In **Joiner–Mover–Leaver** identity management, simultaneously govern **the emergency account, responders/custodians, credentials/factors, temporary privileges, sessions/tokens, and resource access**. **IdP/SSO** handles standard authentication, **SCIM/APIs** manage supported accounts/entitlements, **RBAC/ABAC/PBAC and PEPs** restrict actions where available, while **PAM, native audit, incident evidence, and reconciliation** detect abuse and residual privileges. To operate safely, the rescue mechanism must be **independent of the failure point it recovers without standing outside security governance**. Closing an incident is not merely regaining sign-in access—it requires **revoking temporary access paths, securing credentials, verifying zero residual privileges, preserving evidence, and confirming the account remains ready for the next emergency**.

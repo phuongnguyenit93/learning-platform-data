@@ -1,213 +1,213 @@
-# Onboard network device: đưa thiết bị mạng vào quản lý PAM
+# Onboarding Network Devices: Bringing Network Infrastructure into PAM Management
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Onboard network device** là quá trình đưa đường truy cập quản trị của thiết bị mạng vào phạm vi quản lý truy cập đặc quyền (Privileged Access Management — PAM), từ kiểm kê đối tượng, quản lý tài khoản và credential đến kiểm soát phiên, rotation, phục hồi và lưu bằng chứng.
+**Onboarding network devices** is the process of bringing administrative access paths of network devices into the privileged access management scope of Privileged Access Management (PAM), from object inventory and account/credential management to session control, rotation, recovery, and evidence retention.
 
-Đối tượng có thể là router, switch, firewall, bộ cân bằng tải, thiết bị VPN hoặc bộ điều khiển mạng. Thiết bị có thể có nhiều đường quản trị: CLI qua SSH, giao diện web, API, console, nền tảng điều khiển tập trung và các giao thức quản lý khác.
+Targets may include routers, switches, firewalls, load balancers, VPN appliances, or network controllers. Devices may have multiple management paths: CLI over SSH, web interfaces, APIs, console, centralized controller platforms, and other management protocols.
 
-Mục tiêu không chỉ là lưu một mật khẩu vào vault. Một thiết bị được đưa vào quản lý đúng phạm vi cần trả lời được:
+The goal is not merely saving a password in the vault. A device brought under properly scoped management should answer:
 
-1. Thiết bị và các thành phần của nó được định danh bằng gì?
-2. Tài khoản nào được dùng cho người quản trị, tự động hóa và khẩn cấp?
-3. Ai được truy cập, qua đường nào, với quyền gì và trong bao lâu?
-4. Credential được lấy, sử dụng, đổi và thu hồi như thế nào?
-5. Hoạt động nào được ghi nhận và có thể quy trách nhiệm tới đâu?
-6. Làm thế nào để phục hồi khi PAM, AAA hoặc đường quản trị gặp lỗi?
+1. How are the device and its components identified?
+2. Which accounts are used for administrators, automation, and emergencies?
+3. Who can access, via which path, with what privileges, and for how long?
+4. How are credentials retrieved, used, changed, and revoked?
+5. What activities are recorded and to what extent can accountability be attributed?
+6. How is recovery performed when PAM, AAA, or management paths fail?
 
-Đây là bài học về quy trình và kiến trúc triển khai. Các cấu trúc minh họa không phải lệnh hoặc cú pháp của một hãng thiết bị cụ thể. Khả năng thực tế cần được xác minh cho từng dòng thiết bị, phiên bản phần mềm và connector.
+This is a lesson on deployment workflows and architecture. Illustrative structures are not commands or syntax for any specific vendor device. Actual capabilities must be verified for each device family, software version, and connector.
 
-## 2. Phân biệt các lớp kiểm soát
+## 2. Distinguishing Control Layers
 
-| Lớp | Chức năng | Điều không thể tự suy ra |
+| Layer | Function | What Cannot Be Automatically Inferred |
 |---|---|---|
-| Vault | Bảo vệ credential, quản lý truy cập và phiên bản | Credential chưa từng bị sao chép ra ngoài |
-| Broker hoặc connector PAM | Cấp, sử dụng, kiểm tra hoặc đổi credential theo khả năng | Thiết bị đã được giới hạn quyền đúng nhu cầu |
-| Gateway quản trị | Trung gian kết nối và có thể ghi nhận phiên | Mọi đường truy cập trực tiếp đều đã bị chặn |
-| AAA | Xác thực, ủy quyền và ghi nhận hoạt động theo cấu hình | Mọi lệnh trên mọi giao thức đều được kiểm soát giống nhau |
-| Role hoặc cơ chế quyền tại thiết bị | Giới hạn hành động tại đích | Phiên cũ tự mất quyền ngay khi role thay đổi |
-| Hệ thống quản lý cấu hình | Duy trì cấu hình mong muốn và triển khai thay đổi | Thay đổi cục bộ của PAM luôn được giữ lại |
-| Audit và giám sát | Liên kết quyết định, phiên và hoạt động tại đích | Có đủ bằng chứng cho những đường chưa được thu thập |
+| Vault | Protects credentials, manages access and versions | Credentials were never copied externally |
+| PAM broker or connector | Issues, uses, checks, or changes credentials per capability | Device privileges have been restricted to actual needs |
+| Management gateway | Mediates connections and can record sessions | All direct access paths have been blocked |
+| AAA | Authentication, authorization, and accounting per configuration | Every command across every protocol is controlled identically |
+| Device-side role or privilege mechanism | Restricts actions at the target | Existing sessions lose privileges immediately when roles change |
+| Configuration management system | Maintains desired configuration and deploys changes | Local PAM changes are always preserved |
+| Audit and monitoring | Correlates decisions, sessions, and target activity | Sufficient evidence exists for uncollected paths |
 
-AAA gồm ba trách nhiệm khác nhau:
+AAA comprises three distinct responsibilities:
 
-- **Authentication:** xác minh chủ thể đăng nhập.
-- **Authorization:** quyết định chủ thể được thực hiện hành động nào.
-- **Accounting:** ghi nhận hoạt động theo cơ chế được hỗ trợ.
+- **Authentication:** verifying the logging-in subject.
+- **Authorization:** deciding which actions the subject may perform.
+- **Accounting:** recording activity via supported mechanisms.
 
-Một thiết bị xác thực thành công qua hệ thống tập trung chưa chứng minh đã có ủy quyền lệnh phù hợp. Một bản ghi đăng nhập cũng chưa chứng minh đầy đủ nội dung phiên.
+A device authenticating successfully through a centralized system does not prove appropriate command authorization exists. A login record also does not prove full session content was captured.
 
-Khi dùng TACACS+, RADIUS hoặc cơ chế AAA khác, cần kiểm tra chức năng được thiết bị và nền tảng hỗ trợ. Không lựa chọn dựa chỉ trên tên giao thức hoặc mặc định rằng mọi tính năng PAM sẽ tự có.
+When using TACACS+, RADIUS, or other AAA mechanisms, verify the functions supported by the device and platform. Do not select based solely on protocol name or assume all PAM features come automatically.
 
-## 3. Kiểm kê thiết bị và toàn bộ đường quản trị
+## 3. Inventorying Devices and All Management Paths
 
-### 3.1. Định danh thiết bị
+### 3.1. Device Identification
 
-Không nên dùng một địa chỉ IP làm định danh duy nhất. IP có thể đổi hoặc được chuyển sang thiết bị khác; tên DNS cũng có thể đại diện một cụm thay vì một node.
+Do not use a single IP address as the sole identifier. IPs can change or be reassigned to another device; DNS names can also represent a cluster rather than a single node.
 
-Hồ sơ tối thiểu có thể gồm:
+A minimum profile may include:
 
-| Nhóm thông tin | Nội dung cần xác định |
+| Information Group | Content to Identify |
 |---|---|
-| Định danh | Asset ID, serial hoặc định danh nền tảng phù hợp |
-| Chức năng | Router biên, firewall, switch lõi, controller |
-| Môi trường | Production, thử nghiệm, dự phòng |
-| Owner | Đội chịu trách nhiệm kỹ thuật và dịch vụ liên quan |
-| Nền tảng | Dòng thiết bị, phiên bản phần mềm, loại connector |
-| Điểm quản trị | Địa chỉ, tên, cổng, giao thức và phạm vi mạng |
-| Cấu trúc | Thiết bị độc lập, cụm, node và điểm truy cập logic |
-| Cơ chế xác thực | Tài khoản local, AAA, khóa, token hoặc chứng thư |
-| Phụ thuộc | DNS, thời gian, AAA, PAM, hệ thống điều khiển |
-| Phục hồi | Console, đường ngoài băng và người chịu trách nhiệm |
+| Identification | Asset ID, serial, or appropriate platform identifier |
+| Function | Edge router, firewall, core switch, controller |
+| Environment | Production, test, standby |
+| Owner | Technical team and related service owners |
+| Platform | Device model, software version, connector type |
+| Management points | Address, name, port, protocol, and network scope |
+| Topology | Standalone device, cluster, nodes, and logical access points |
+| Authentication mechanism | Local accounts, AAA, keys, tokens, or certificates |
+| Dependencies | DNS, time, AAA, PAM, controller systems |
+| Recovery | Console, out-of-band path, and accountable personnel |
 
-Cần phân biệt thiết bị vật lý hoặc node với một endpoint logic của cụm. Nếu một địa chỉ quản trị có thể tới nhiều node, phải hiểu danh tính máy chủ và credential nào có hiệu lực ở từng nơi.
+Distinguish physical devices or nodes from a logical cluster endpoint. If one management address can reach multiple nodes, understand which host identity and credentials are valid at each location.
 
-### 3.2. Liệt kê đường vào trước khi áp dụng kiểm soát
+### 3.2. Listing Entry Paths Before Applying Controls
 
 ~~~text
-Quản trị viên
-  → gateway PAM → SSH → thiết bị
-  → giao diện web → thiết bị
-  → console server → console thiết bị
-  → controller mạng → thiết bị
+Administrator
+  → PAM gateway → SSH → device
+  → web interface → device
+  → console server → device console
+  → network controller → device
 
-Tự động hóa
-  → API → thiết bị hoặc controller
-  → tác vụ backup/triển khai → giao thức quản trị được dùng
+Automation
+  → API → device or controller
+  → backup/deployment jobs → used management protocol
 ~~~
 
-Không coi thiết bị đã được kiểm soát đầy đủ nếu mới đưa SSH qua PAM nhưng web, API hoặc console vẫn dùng credential rộng được chia sẻ.
+Do not consider a device fully controlled if only SSH goes through PAM while web, API, or console still use shared broad credentials.
 
-Mục đích kiểm kê là xác định phạm vi thực tế. Một đường chưa được tích hợp cần owner, biện pháp kiểm soát và kế hoạch xử lý hoặc ngoại lệ rõ ràng.
+The purpose of inventorying is to define actual scope. An unintegrated path needs an owner, compensating controls, and a clear remediation plan or exception.
 
-### 3.3. Kiểm kê consumer của credential
+### 3.3. Inventorying Credential Consumers
 
-Một mật khẩu có thể được dùng bởi công cụ backup, hệ thống triển khai, tác vụ chẩn đoán và người vận hành.
+A password may be used by backup tools, deployment systems, diagnostic tasks, and operators.
 
-Nếu chỉ thay mật khẩu rồi kiểm tra một phiên SSH, các consumer khác có thể hỏng sau đó. Cần biết consumer lấy credential từ đâu, có cache không và cập nhật theo cơ chế nào.
+If you only change the password and test one SSH session, other consumers may break afterward. Know where consumers fetch credentials, whether they cache them, and how updates occur.
 
-## 4. Nhận diện đúng tài khoản và loại credential
+## 4. Correctly Identifying Accounts and Credential Types
 
-| Loại | Mục đích | Điểm cần chú ý |
+| Type | Purpose | Points to Watch |
 |---|---|---|
-| Tài khoản quản trị cá nhân qua AAA | Gắn danh tính người dùng với truy cập | Role và phạm vi lệnh phải được kiểm tra tại đích |
-| Tài khoản local quản trị thường ngày | Truy cập khi mô hình yêu cầu | Tránh chia sẻ rộng hoặc dùng cùng credential trên nhiều thiết bị |
-| Tài khoản local khẩn cấp | Phục hồi trong tình huống được quy định | Cần bảo vệ và khả năng sử dụng độc lập với điểm hỏng liên quan |
-| Tài khoản tự động hóa | Backup, triển khai hoặc tích hợp | Có consumer, owner và quyền theo tác vụ |
-| Secret nâng mức đặc quyền | Chuyển sang chế độ có quyền cao hơn khi nền tảng có cơ chế này | Có thể là đối tượng khác với mật khẩu đăng nhập |
-| Khóa SSH của client | Xác thực tài khoản quản trị | Phải quản lý private key, public key được cài và việc thu hồi |
-| Token hoặc khóa API | Truy cập API | Kiểm tra scope, thời hạn và khả năng thu hồi |
-| Credential quản lý khác | Giám sát hoặc quản lý qua giao thức riêng | Không coi tự động được bảo vệ chỉ nhờ onboard tài khoản SSH |
+| Personal admin account via AAA | Ties user identity to access | Roles and command scopes must be tested at the target |
+| Routine local admin account | Access when required by model | Avoid broad sharing or reusing the same credential across devices |
+| Emergency local account | Recovery in defined situations | Requires protection and usability independent of related failure points |
+| Automation account | Backups, deployments, or integrations | Has consumers, owner, and task-scoped privileges |
+| Privilege-escalation secret | Transitioning to higher-privilege mode when platform has this mechanism | May be a separate object from the login password |
+| Client SSH key | Authenticating administrative accounts | Must manage private key, installed public keys, and revocation |
+| API token or key | API access | Check scope, lifetime, and revocation capability |
+| Other management credentials | Monitoring or managing via separate protocols | Do not assume automatic protection merely by onboarding SSH accounts |
 
-**Khóa máy chủ SSH** dùng để xác minh thiết bị khác với khóa của client dùng để đăng nhập. Nhầm hai đối tượng có thể dẫn tới quản lý sai vòng đời hoặc kết nối tới thiết bị giả mạo.
+**SSH host keys** used to verify devices differ from client keys used to log in. Confusing the two can lead to mismanaged lifecycles or connecting to spoofed devices.
 
-Một tài khoản đăng nhập cũng có thể cần secret riêng để nâng quyền. Connector phải hỗ trợ đúng luồng; không coi kiểm tra đăng nhập ở chế độ thấp là bằng chứng đã quản lý được toàn bộ quyền cần dùng.
+A login account may also need a separate secret to elevate privileges. The connector must support the exact flow; do not treat a login check in low-privilege mode as proof all required privileges are managed.
 
-Nếu tài khoản được xác thực tại AAA hoặc directory, cần xác định đúng nguồn quản lý credential. Một credential tập trung dùng cho nhiều thiết bị không nên bị mô hình hóa như các mật khẩu local độc lập rồi rotation từng bản sao.
+If an account authenticates against AAA or a directory, identify the exact credential management authority. A centralized credential used across many devices must not be modeled as independent local passwords and rotated copy by copy.
 
-## 5. Chọn mô hình truy cập phù hợp
+## 5. Choosing an Appropriate Access Model
 
-### 5.1. Credential local được vault quản lý
+### 5.1. Vault-Managed Local Credentials
 
-PAM lưu và dùng credential của tài khoản local, có thể qua gateway để người dùng không cần nhận giá trị secret.
+PAM stores and uses local account credentials, potentially through a gateway so users do not need to receive secret values.
 
-Ưu điểm là phù hợp với nhiều thiết bị cũ. Các giới hạn cần quản lý gồm:
+The advantage is compatibility with many legacy devices. Limitations requiring management include:
 
-- Tài khoản có thể dùng chung cho nhiều người.
-- Danh tính tại đích có thể chỉ hiện tên tài khoản kỹ thuật.
-- Việc đổi mật khẩu phụ thuộc khả năng connector và thiết bị.
-- Credential có thể vẫn dùng được qua đường truy cập khác.
-- Quyền có thể thường trực dù việc mở phiên được cấp theo thời gian.
+- The account may be shared among multiple people.
+- Target-side identity may only show the technical account name.
+- Password changes depend on connector and device capabilities.
+- The credential may still remain usable through other access paths.
+- Privileges may be standing even if session opening is time-bound.
 
-### 5.2. Danh tính cá nhân qua AAA, PAM kiểm soát đường phiên
+### 5.2. Individual Identity via AAA, PAM Controlling the Session Path
 
-Thiết bị sử dụng AAA để xác thực hoặc xác định quyền, còn PAM làm trung gian truy cập và giám sát theo khả năng.
+The device uses AAA to authenticate or determine privileges, while PAM mediates access and monitors per capability.
 
-Cần kiểm tra luồng danh tính: thiết bị thấy người dùng thật hay một tài khoản trung gian, AAA nhận thuộc tính gì và bằng chứng nào nối phiên PAM với phiên tại đích.
+Check the identity flow: whether the device sees the real user or an intermediary account, what attributes AAA receives, and what evidence links the PAM session to the target session.
 
-Không suy ra rằng có AAA thì PAM không cần quản lý tài khoản local. Tài khoản khẩn cấp và tài khoản tự động hóa vẫn có thể tồn tại.
+Do not infer that having AAA means PAM does not need to manage local accounts. Emergency accounts and automation accounts may still exist.
 
-### 5.3. Truy cập qua API hoặc controller
+### 5.3. Access via API or Controller
 
-Với một số hạ tầng, công việc quản trị thực hiện qua controller thay vì từng node.
+In some infrastructures, administrative work occurs via a controller rather than individual nodes.
 
-Khi đó, đối tượng cần onboard có thể bao gồm controller, token truy cập và các tài khoản quản trị trực tiếp tại node. Phải hiểu thay đổi nào được controller duy trì và thay đổi cục bộ nào có thể bị ghi đè.
+In that case, objects to onboard may include the controller, access tokens, and direct node management accounts. Understand which changes are maintained by the controller and which local changes may be overwritten.
 
-### 5.4. Các mô hình có thể phối hợp
+### 5.4. Models That Can Work Together
 
 ~~~mermaid
 flowchart LR
-    U["Quản trị viên"] -->|Danh tính và yêu cầu| P["PAM"]
-    P -->|Phiên được cho phép| G["Gateway"]
-    V["Vault"] -->|Credential được kiểm soát| G
-    G -->|Kênh quản trị| D["Thiết bị hoặc node"]
-    D -.->|Xác thực, quyền, accounting theo thiết kế| A["AAA"]
-    W["Workload tự động hóa"] -->|Yêu cầu theo danh tính workload| B["Broker hoặc tích hợp secret"]
-    B -->|Credential hoặc token có phạm vi| W
-    W -->|API quản trị| C["Controller hoặc API thiết bị"]
-    G --> L["Audit và giám sát"]
+    U["Administrator"] -->|Identity and request| P["PAM"]
+    P -->|Permitted session| G["Gateway"]
+    V["Vault"] -->|Controlled credential| G
+    G -->|Management channel| D["Device or node"]
+    D -.->|Authentication, privileges, accounting per design| A["AAA"]
+    W["Automation workload"] -->|Request by workload identity| B["Broker or secret integration"]
+    B -->|Scoped credential or token| W
+    W -->|Management API| C["Controller or device API"]
+    G --> L["Audit and monitoring"]
     D --> L
     C --> L
 ~~~
 
-Sơ đồ là kiến trúc logic. Không phải mọi thiết bị đều hỗ trợ tất cả các đường hoặc cơ chế này.
+The diagram is a logical architecture. Not every device supports all of these paths or mechanisms.
 
-## 6. Điều kiện chuẩn bị trước khi thay đổi
+## 6. Preparation Conditions Before Making Changes
 
-Trước khi chuyển đường quản trị hoặc bật rotation, cần có các điều kiện phù hợp với phạm vi:
+Before migrating management paths or enabling rotation, conditions appropriate to scope are needed:
 
-1. Owner và danh mục tài khoản được xác nhận.
-2. Nhu cầu quyền được xác định theo công việc.
-3. Connector tương thích với nền tảng và luồng xác thực.
-4. Đường mạng quản trị và kiểm tra danh tính máy chủ được chuẩn bị.
-5. Các consumer và phụ thuộc được nhận diện.
-6. Phương án phục hồi có thể sử dụng.
-7. Thời điểm triển khai phù hợp với ảnh hưởng dịch vụ.
-8. Bằng chứng trạng thái ban đầu và cấu hình liên quan được bảo vệ.
-9. Tiêu chí nghiệm thu và điều kiện dừng được thống nhất.
+1. Owner and account catalog confirmed.
+2. Privilege needs defined by job function.
+3. Connector compatible with platform and authentication flow.
+4. Management network paths and host identity checks prepared.
+5. Consumers and dependencies identified.
+6. Recovery options usable.
+7. Deployment timing aligned with service impact.
+8. Initial state evidence and relevant configurations protected.
+9. Acceptance criteria and stop conditions agreed upon.
 
-Một phiên quản trị đang mở có thể giúp xử lý một số tình huống, nhưng không thay thế đường phục hồi đáng tin cậy. Phiên có thể hết hạn, đứt kết nối hoặc không có quyền cần thiết.
+An open administrative session can help handle certain situations, but does not replace a reliable recovery path. Sessions can expire, disconnect, or lack required privileges.
 
-Không nên thay cùng lúc AAA, ACL quản trị, credential và quyền của tài khoản nếu chưa có cách phân biệt lỗi và phục hồi. Chia thay đổi thành các bước có thể xác minh giúp giảm trạng thái không xác định.
+Do not simultaneously change AAA, management ACLs, credentials, and account privileges without a way to isolate faults and recover. Splitting changes into verifiable steps reduces indeterminate states.
 
-## 7. Thiết lập kết nối quản trị và tin cậy máy chủ
+## 7. Establishing Management Connectivity and Host Trust
 
-### 7.1. Đúng đường mạng
+### 7.1. Right Network Path
 
-Gateway hoặc connector cần tới đúng endpoint quản trị. Cần xác định nguồn kết nối, đích, cổng, giao thức, đường trả về và các cơ chế phân tách mạng liên quan.
+The gateway or connector must reach the exact management endpoint. Identify connection sources, destinations, ports, protocols, return paths, and relevant network segmentation mechanisms.
 
-Không chỉ kiểm tra “có kết nối TCP”. Kết nối được chưa chứng minh đăng nhập thành công, đủ quyền hoặc đúng thiết bị.
+Do not check only "TCP connects." Connectivity does not prove successful login, sufficient privileges, or the right device.
 
-Nếu kết nối đi qua NAT, load balancer hoặc endpoint cụm, phải hiểu thiết bị thật nào xử lý phiên và cách log biểu diễn nguồn truy cập.
+If connections pass through NAT, load balancers, or cluster endpoints, understand which physical device handles the session and how logs represent the access source.
 
-### 7.2. Xác minh danh tính thiết bị
+### 7.2. Verifying Device Identity
 
-Với SSH, cần quản lý trust của host key. Với HTTPS, cần xác minh danh tính máy chủ và chuỗi tin cậy phù hợp.
+For SSH, manage host key trust. For HTTPS, verify server identity and appropriate trust chains.
 
-Thông tin trust ban đầu nên được đối chiếu qua nguồn đáng tin cậy. Không tự chấp nhận bất kỳ khóa mới hoặc chứng thư bất kỳ nào chỉ để hoàn thành onboarding.
+Initial trust information should be cross-checked via a trustworthy source. Do not blindly accept any new key or arbitrary certificate just to finish onboarding.
 
-Thay đổi host key hoặc chứng thư có thể hợp lệ do thay node, nâng cấp hoặc rotation, nhưng vẫn cần được xác minh. Bỏ qua cảnh báo làm mất khả năng phát hiện kết nối nhầm đích.
+Host key or certificate changes may be legitimate due to node replacement, upgrades, or rotation, but still require verification. Ignoring warnings loses the ability to detect misdirected targets.
 
-### 7.3. Tách lỗi trust khỏi lỗi credential
+### 7.3. Separating Trust Errors from Credential Errors
 
-Nếu kiểm tra danh tính máy chủ thất bại, không nên tiếp tục gửi credential rồi diễn giải kết quả như lỗi đăng nhập.
+If host identity verification fails, do not proceed to send credentials and interpret the result as a login failure.
 
-Cần phân loại ít nhất:
+Classify at least:
 
 ~~~text
-Không tới được endpoint
-Không xác minh được máy chủ
-Không xác thực được tài khoản
-Xác thực được nhưng thiếu quyền
-Connector không hiểu luồng hoặc phản hồi
-Lệnh thành công nhưng chưa rõ trạng thái cuối
+Cannot reach endpoint
+Cannot verify server identity
+Cannot authenticate account
+Authenticated but lacks privileges
+Connector does not understand flow or response
+Command succeeded but final state unknown
 ~~~
 
-Phân loại đúng giúp tránh rotation hoặc reset credential không cần thiết.
+Proper classification avoids unnecessary credential rotation or resets.
 
-## 8. Đăng ký đối tượng và credential vào vault
+## 8. Registering Objects and Credentials in the Vault
 
-Một hồ sơ onboard có thể biểu diễn:
+An onboarding profile may represent:
 
 ~~~yaml
 asset:
@@ -235,310 +235,310 @@ lifecycle:
   onboarding_state: registered
 ~~~
 
-Đây là dữ liệu logic minh họa. Không chứa password, private key hoặc token thật; không phải file cấu hình để chạy trực tiếp.
+This is illustrative logical data. It contains no real passwords, private keys, or tokens; it is not a runnable configuration file.
 
-Các điểm cần giữ rõ:
+Points to keep clear:
 
-- Credential reference là tham chiếu quản lý, không phải giá trị secret.
-- Một đối tượng vault không chứng minh credential đã được xác thực tại đích.
-- Trạng thái registered chưa tương đương ready-for-production.
-- Phạm vi tài khoản phải chỉ ra credential thuộc từng node, cả cụm hay một nguồn tập trung.
-- Quyền xem metadata, dùng credential và xuất secret nên được phân biệt.
+- Credential reference is a management reference, not the secret value.
+- A vault object does not prove the credential has been authenticated at the target.
+- A registered state is not equivalent to ready-for-production.
+- Account scope must indicate whether the credential belongs to each node, the whole cluster, or a central source.
+- Permissions to view metadata, use credentials, and export secrets should be separated.
 
-Credential ban đầu cần được đưa vào bằng cơ chế bảo mật phù hợp. Không sao chép vào ticket, chat, bảng kiểm công khai hoặc ảnh chụp dùng làm bằng chứng.
+Initial credentials must be imported via an appropriate secure mechanism. Do not copy into tickets, chats, public checklists, or screenshots used as evidence.
 
-## 9. Xác minh connector trước khi bật tự động hóa
+## 9. Verifying the Connector Before Enabling Automation
 
-Thiết bị mạng có thể có nhiều chế độ CLI, dấu nhắc, bước xác thực, cơ chế phân trang hoặc quy trình xác nhận. Connector phải xử lý đúng luồng được dùng.
+Network devices may have multiple CLI modes, prompts, authentication steps, pagination mechanisms, or confirmation workflows. The connector must handle the exact flow in use.
 
-Cần xác minh:
+Verify:
 
-| Khả năng | Câu hỏi kiểm tra |
+| Capability | Verification Question |
 |---|---|
-| Đăng nhập | Có tới đúng node và tài khoản không? |
-| Nhận diện chế độ | Connector biết đang ở mức quyền nào không? |
-| Nâng quyền | Có quản lý đúng secret và bước chuyển quyền nếu cần không? |
-| Thực hiện tác vụ | Hành động có đúng cú pháp, phạm vi và quyền không? |
-| Đọc phản hồi | Có phân biệt lỗi, cảnh báo và thành công không? |
-| Kết thúc | Có đóng phiên và lưu kết quả cần thiết không? |
-| Rotation | Có đổi và xác minh credential đúng nguồn không? |
-| Phục hồi trạng thái không xác định | Có đối soát trước khi thử lại không? |
+| Login | Does it reach the right node and account? |
+| Mode recognition | Does the connector know which privilege level it is in? |
+| Privilege escalation | Does it properly manage secrets and escalation steps if needed? |
+| Task execution | Are actions syntactically, scope-, and privilege-correct? |
+| Response parsing | Does it distinguish errors, warnings, and success? |
+| Termination | Does it close sessions and save required results? |
+| Rotation | Does it change and verify credentials at the right source? |
+| Indeterminate state recovery | Does it reconcile before retrying? |
 
-Một connector đăng nhập được nhưng không nhận diện đúng chế độ cấu hình có thể thực hiện nhầm hoặc kết luận sai kết quả.
+A connector that logs in but misidentifies configuration mode may execute mistakenly or misreport results.
 
-Nếu thiết bị có banner, thay đổi ngôn ngữ, xác thực nhiều bước hoặc phản hồi khác theo phiên bản, cần kiểm tra tác động trong phạm vi hỗ trợ. Không mở rộng quyền tài khoản chỉ để che lỗi connector.
+If the device has banners, locale changes, multi-step authentication, or version-dependent responses, test impact within supported scope. Do not expand account privileges merely to mask connector bugs.
 
-Các bước kiểm tra ban đầu nên dùng hành động ít tác động, có mục đích rõ. Một lệnh chỉ đọc vẫn có thể hiển thị secret hoặc cấu hình nhạy cảm; bằng chứng và log cần được xử lý phù hợp.
+Initial verification steps should use low-impact actions with clear purpose. Even a read-only command can display secrets or sensitive configurations; evidence and logs must be handled appropriately.
 
-## 10. Quy trình đưa một đường CLI vào PAM
+## 10. Workflow for Bringing a CLI Path into PAM
 
-### Bước 1: Đối chiếu đối tượng
+### Step 1: Cross-Check Objects
 
-Xác minh asset, endpoint, node, tài khoản và nguồn credential. Đảm bảo không đưa nhầm tài khoản tập trung vào quy trình rotation local.
+Verify asset, endpoint, node, account, and credential source. Ensure centralized accounts are not mistakenly put into local rotation workflows.
 
-### Bước 2: Chuẩn bị phương án phục hồi
+### Step 2: Prepare Recovery Options
 
-Kiểm tra đường console hoặc ngoài băng trong phạm vi cần thiết, người có quyền sử dụng và cách lấy credential khẩn cấp. Xác định những phụ thuộc có thể cùng hỏng.
+Check console or out-of-band paths within needed scope, authorized personnel, and how to obtain emergency credentials. Identify dependencies that could fail together.
 
-### Bước 3: Kiểm tra credential hiện tại có giới hạn
+### Step 3: Bounded Check of Current Credentials
 
-Thực hiện kiểm tra được kiểm soát để tránh gây khóa tài khoản do thử lặp. Khi thất bại, phân loại lỗi trước khi thử lại.
+Perform controlled checks to avoid account lockouts from repeated attempts. On failure, classify errors before retrying.
 
-### Bước 4: Mở phiên qua PAM
+### Step 4: Open Session via PAM
 
-Xác minh danh tính người yêu cầu, điều kiện phê duyệt nếu có và tập tài nguyên được phép. Kiểm tra gateway tới đúng thiết bị.
+Verify requester identity, approval conditions if any, and permitted resource set. Verify the gateway reaches the exact device.
 
-### Bước 5: Kiểm tra quyền tại đích
+### Step 5: Verify Privileges at Target
 
-Thực hiện tác vụ đại diện cho role. Kiểm tra các giới hạn bằng phương pháp phù hợp, tránh tạo thay đổi nguy hiểm chỉ để chứng minh bị từ chối.
+Perform tasks representative of the role. Check boundaries using suitable methods, avoiding dangerous changes just to prove denial.
 
-### Bước 6: Kiểm tra bằng chứng
+### Step 6: Verify Evidence
 
-Đối chiếu người dùng PAM, tài khoản tại thiết bị, thời gian, định danh phiên và log liên quan. Làm rõ phần nào được ghi lại, phần nào không.
+Correlate PAM user, device account, timestamps, session ID, and related logs. Clarify what is recorded and what is not.
 
-### Bước 7: Kiểm tra rotation theo kế hoạch
+### Step 7: Test Planned Rotation
 
-Đổi credential trong phạm vi đã chuẩn bị, xác minh đăng nhập mới và cập nhật các consumer cần thiết. Xử lý việc lưu cấu hình và đồng bộ theo mô hình thiết bị.
+Change credentials within prepared scope, verify fresh login, and update necessary consumers. Handle configuration persistence and synchronization per device model.
 
-### Bước 8: Thu hẹp đường truy cập cũ
+### Step 8: Narrow Legacy Access Paths
 
-Sau khi đường mới đạt yêu cầu, xử lý quyền hoặc đường trực tiếp theo chính sách. Giữ đường khẩn cấp có kiểm soát thay vì để mọi đường cũ tiếp tục hoạt động không giới hạn.
+After the new path meets requirements, handle direct paths or privileges per policy. Keep emergency paths controlled rather than leaving all legacy paths operating unrestricted.
 
-### Bước 9: Nghiệm thu và bàn giao
+### Step 9: Acceptance and Handover
 
-Ghi rõ tài khoản, đường truy cập, chức năng đã xác minh, giới hạn còn lại, lịch rotation và người nhận cảnh báo.
+Record accounts, access paths, verified functions, remaining limitations, rotation schedules, and alert recipients.
 
-Không chuyển sang bước tiếp theo chỉ vì một thao tác trả về mã thành công. Cần bằng chứng phù hợp với điều đang tuyên bố, như đăng nhập mới sau rotation hoặc trạng thái quyền đọc lại tại đích.
+Do not move to the next step merely because an operation returned a success code. Evidence matching what is claimed is required, such as fresh login after rotation or privilege state read back from the target.
 
-## 11. Phối hợp với AAA và directory
+## 11. Coordinating with AAA and Directories
 
-### 11.1. Thiết bị có thể thấy danh tính khác với PAM
+### 11.1. The Device May See a Different Identity Than PAM
 
-Nếu gateway dùng một tài khoản local chung, thiết bị có thể chỉ thấy tài khoản đó. Việc quy trách nhiệm cá nhân cần dựa vào ánh xạ phiên PAM và bằng chứng liên quan.
+If the gateway uses a shared local account, the device may only see that account. Individual attribution must rely on PAM session mapping and related evidence.
 
-Nếu danh tính cá nhân được truyền tới AAA hoặc thiết bị, cần xác minh đúng chủ thể và thuộc tính quyền thực tế. Không chỉ nhìn tên hiển thị trong giao diện PAM.
+If personal identities are passed to AAA or the device, verify the exact subject and effective privilege attributes. Do not look only at the display name in the PAM interface.
 
-### 11.2. Kiểm tra riêng xác thực, quyền và accounting
+### 11.2. Separately Test Authentication, Authorization, and Accounting
 
-Một bộ kiểm chứng nên phân biệt:
+A verification suite should distinguish:
 
-- Người dùng hợp lệ, đủ quyền.
-- Người dùng hợp lệ, không có quyền trên thiết bị này.
-- Tài khoản đã bị ngừng hiệu lực.
-- Role không được phép thực hiện hành động nhạy cảm.
-- Accounting không tới được nơi thu thập.
-- Nguồn AAA tạm thời không sẵn sàng.
+- Valid user, sufficient privileges.
+- Valid user, no privileges on this device.
+- Disabled account.
+- Role not permitted to perform sensitive actions.
+- Accounting unable to reach collector.
+- AAA source temporarily unavailable.
 
-Kết quả mong đợi cần dựa trên chính sách và khả năng nền tảng. Không giả định một lỗi accounting luôn chặn truy cập hoặc luôn được phép bỏ qua.
+Expected results must be based on policy and platform capability. Do not assume an accounting failure always blocks access or is always permitted to be ignored.
 
-### 11.3. Fallback phải được hiểu theo tình huống
+### 11.3. Fallback Must Be Understood by Scenario
 
-Thiết bị có thể xử lý khác nhau khi AAA từ chối người dùng và khi không liên lạc được AAA. Thứ tự phương thức, điều kiện chuyển tiếp và ảnh hưởng tới tài khoản local phụ thuộc triển khai.
+Devices may behave differently when AAA rejects a user versus when AAA is unreachable. Method order, fallback conditions, and impact on local accounts depend on deployment.
 
-Cần kiểm tra hành vi thực tế theo thiết kế. Không mặc định rằng cấu hình “AAA rồi local” luôn cho phép cứu hộ khi cần hoặc luôn từ chối đúng trường hợp.
+Test actual behavior per design. Do not assume an "AAA then local" configuration always allows rescue when needed or always denies the right cases.
 
-Một tài khoản local trùng tên tài khoản tập trung có thể làm việc phân tích luồng khó hơn. Cần biết danh tính nào đã được dùng và nguồn nào quyết định quyền.
+A local account sharing the same name as a central account can complicate flow analysis. Know which identity was used and which source determines privileges.
 
-### 11.4. Gỡ nhóm không tự xử lý mọi phiên
+### 11.4. Group Removal Does Not Handle Every Session
 
-Khi một người bị gỡ quyền trong directory hoặc AAA, PAM cần ngừng cấp truy cập mới theo chính sách. Các phiên đã mở, credential đã xuất và quyền được cache có thể cần cơ chế xử lý riêng.
+When a person's privileges are removed in the directory or AAA, PAM must stop issuing new access per policy. Already open sessions, exported credentials, and cached privileges may need separate handling.
 
-Bằng chứng thu hồi phải đi tới điểm thực thi, không dừng ở việc nhóm nguồn đã thay đổi.
+Revocation evidence must reach the enforcement point, not stop at the source group having changed.
 
-## 12. Least privilege, JIT và JEA cho thiết bị mạng
+## 12. Least Privilege, JIT, and JEA for Network Devices
 
-### 12.1. Tách nhu cầu chẩn đoán và thay đổi
+### 12.1. Separating Diagnostic and Change Needs
 
-Người xem trạng thái đường truyền không nhất thiết cần quyền sửa ACL, thay định tuyến hoặc quản lý tài khoản.
+Someone viewing link status does not necessarily need permission to edit ACLs, change routing, or manage accounts.
 
-Một mô hình role có thể phân biệt:
+A role model can distinguish:
 
-| Nhu cầu | Phạm vi cần xem xét |
+| Need | Scope to Consider |
 |---|---|
-| Theo dõi và chẩn đoán | Trạng thái, thông tin vận hành được cho phép |
-| Backup cấu hình | Đọc phần cấu hình cần thiết và bảo vệ dữ liệu xuất |
-| Thay đổi cấu hình | Tài nguyên, tác vụ, thời gian và điều kiện triển khai |
-| Quản trị tài khoản | Tạo, sửa, thu hồi danh tính và credential |
-| Phục hồi khẩn cấp | Phạm vi đặc biệt, bằng chứng và rà soát sau sự kiện |
+| Monitoring and diagnostics | Permitted status and operational info |
+| Configuration backup | Reading needed config parts and protecting exported data |
+| Configuration changes | Resources, tasks, timing, and deployment conditions |
+| Account administration | Creating, modifying, revoking identities and credentials |
+| Emergency recovery | Special scope, evidence, and post-event review |
 
-Tên role không chứng minh quyền hiệu lực. Cần kiểm tra tại đích và xét những lệnh hoặc API có thể dẫn tới hành động rộng hơn.
+Role names do not prove effective privileges. Check at the target and consider commands or APIs that could lead to broader actions.
 
-### 12.2. JIT phải có giới hạn thực thi
+### 12.2. JIT Must Have Enforcement Boundaries
 
-Giới hạn cửa sổ mở phiên có thể giảm thời gian truy cập qua gateway. Tuy nhiên, một tài khoản local luôn có quyền quản trị vẫn là quyền nền thường trực nếu còn có thể dùng ngoài cửa sổ đó.
+Limiting session opening windows can reduce access time through the gateway. However, a local account that always has administrative privileges remains standing base privilege if it can still be used outside that window.
 
-Nếu dùng grant tạm hoặc role assignment có thời hạn, phải xác định thành phần nào thu hồi và hành vi của phiên đã được cấp.
+If using temporary grants or time-bound role assignments, identify which component revokes them and the behavior of already granted sessions.
 
-### 12.3. JEA phụ thuộc năng lực nền tảng
+### 12.3. JEA Depends on Platform Capabilities
 
-Một số hệ thống hỗ trợ giới hạn lệnh, role hoặc tác vụ; một số khác chỉ có các mức quyền rộng. Khi không thể thu hẹp theo tác vụ, cần giữ rõ giới hạn và cân nhắc đường thực hiện khác.
+Some systems support command, role, or task restrictions; others only have broad privilege levels. When tasks cannot be narrowed, keep limitations clear and consider alternative execution paths.
 
-Không gọi việc ghi hình phiên là thay thế cho giới hạn hành động. Ghi hình hỗ trợ phát hiện và điều tra; nó không tự ngăn một cấu hình gây gián đoạn.
+Do not call session video recording a replacement for action restrictions. Recording supports detection and investigation; it does not by itself prevent a disruptive configuration.
 
-## 13. Onboard API, khóa SSH và tự động hóa
+## 13. Onboarding APIs, SSH Keys, and Automation
 
-### 13.1. API là đường đặc quyền riêng
+### 13.1. APIs Are a Separate Privileged Path
 
-Onboard CLI không tự quản lý token API. Cần kiểm kê từng token hoặc danh tính tích hợp, scope, owner, consumer, thời hạn và cách thu hồi.
+Onboarding CLI does not automatically manage API tokens. Inventory each token or integration identity, scope, owner, consumer, expiration, and revocation method.
 
-Nếu API dùng HTTPS, cần xác minh danh tính máy chủ. Nếu token được gửi qua header, phải bảo đảm proxy, trace và log không ghi nguyên giá trị.
+If the API uses HTTPS, verify server identity. If tokens are sent in headers, ensure proxies, traces, and logs do not record raw values.
 
-### 13.2. Khóa SSH có hai phía cần quản lý
+### 13.2. SSH Keys Have Two Sides to Manage
 
-Đối với xác thực bằng khóa của client:
+For client-key authentication:
 
-- Private key cần được bảo vệ và giới hạn chủ thể có thể dùng.
-- Public key hoặc cơ chế tin cậy tương ứng tại đích cần được kiểm kê.
-- Thu hồi phải làm mất hiệu lực đường xác thực tại đích.
-- Việc thay private key trong vault chưa tự xóa public key cũ trên thiết bị.
+- Private keys must be protected and restricted in who can use them.
+- Corresponding public keys or trust mechanisms at targets must be inventoried.
+- Revocation must invalidate the authentication path at the target.
+- Replacing a private key in the vault does not automatically remove old public keys from devices.
 
-Nếu nền tảng dùng chứng thư ngắn hạn, cần hiểu thời hạn, nguồn ký và khả năng thu hồi. Không mặc định một lease tại PAM đã được thiết bị thực thi.
+If the platform uses short-lived certificates, understand lifetimes, signing authorities, and revocation capabilities. Do not assume a lease in PAM is enforced by the device.
 
-### 13.3. Tự động hóa cần danh tính và credential riêng
+### 13.3. Automation Needs Separate Identities and Credentials
 
-Tác vụ backup hoặc triển khai không nên dùng credential của quản trị viên cá nhân chỉ vì có sẵn.
+Backup or deployment jobs should not use a personal administrator's credentials merely because they are available.
 
-Cần tách theo nhu cầu, giới hạn quyền và quản lý cách lấy secret. Nếu phải trả credential cho workload, phải đánh giá nơi lưu, cache, log và bản sao.
+Separate by need, restrict privileges, and manage secret retrieval. If credentials must be returned to workloads, evaluate storage locations, caches, logs, and copies.
 
-Khi nhiều consumer cùng dùng một credential, rotation cần được phối hợp. Phân tách tài khoản theo chức năng thường giúp giảm phạm vi ảnh hưởng, nhưng phải phù hợp khả năng thiết bị và vận hành.
+When multiple consumers share one credential, rotation must be coordinated. Separating accounts by function often reduces blast radius, but must fit device and operational capabilities.
 
-## 14. Rotation credential mà không làm mất quyền quản trị
+## 14. Rotating Credentials Without Losing Management Access
 
-### 14.1. Hiểu đúng đối tượng bị thay
+### 14.1. Understanding the Exact Object Being Changed
 
-Trước khi rotation, phải xác định:
+Before rotating, determine:
 
 ~~~text
-Credential thuộc:
-  tài khoản local của một node?
-  tài khoản dùng chung của cụm?
-  tài khoản được xác thực ở AAA?
-  secret nâng quyền?
-  token của controller?
-  credential của một tác vụ tự động hóa?
+Does the credential belong to:
+  one node's local account?
+  a cluster's shared account?
+  an AAA-authenticated account?
+  a privilege-escalation secret?
+  a controller token?
+  an automation task credential?
 ~~~
 
-Thay sai nguồn có thể không đổi credential cần quản lý hoặc ảnh hưởng nhiều thiết bị ngoài dự kiến.
+Changing the wrong source may fail to change the intended managed credential or unexpectedly affect multiple devices.
 
-### 14.2. Luồng rotation tham chiếu
+### 14.2. Reference Rotation Flow
 
 ~~~text
-Xác nhận phạm vi và consumer
-  → kiểm tra điều kiện phục hồi
-  → chuẩn bị credential mới qua cơ chế an toàn
-  → áp dụng thay đổi tại đúng nguồn
-  → ghi nhận kết quả hoặc trạng thái không xác định
-  → cập nhật phiên bản quản lý và consumer theo thiết kế
-  → xác minh bằng kết nối mới
-  → xử lý lưu bền vững và đồng bộ liên quan
-  → xác nhận trạng thái cuối và bằng chứng.
+Confirm scope and consumers
+  → check recovery conditions
+  → prepare new credential via secure mechanism
+  → apply change at the right source
+  → record outcome or unknown state
+  → update managed version and consumers per design
+  → verify with a fresh connection
+  → handle persistent saving and related sync
+  → confirm final state and evidence.
 ~~~
 
-Đây không phải giao dịch nguyên tử giữa thiết bị, vault và consumer. Trình tự cụ thể cần phù hợp cơ chế hỗ trợ và cách tránh mất đồng bộ.
+This is not an atomic transaction across the device, vault, and consumers. Specific sequences must match supported mechanisms and ways to avoid desynchronization.
 
-### 14.3. Không đồng nhất phản hồi với trạng thái thực tế
+### 14.3. Do Not Equate Response with Actual State
 
-Thiết bị có thể đã đổi credential nhưng kết nối bị đứt trước khi connector nhận kết quả. Nếu tự động chạy lại mà không đối soát, PAM có thể tạo thêm trạng thái lệch.
+The device may have changed the credential, but the connection dropped before the connector received the result. Automatically rerunning without reconciliation can cause PAM to create further state drift.
 
-Nên phân biệt:
+Distinguish at least:
 
-- Chắc chắn chưa áp dụng.
-- Đã áp dụng và xác minh.
-- Có thể đã áp dụng nhưng chưa xác minh.
-- Vault hoặc consumer chưa đồng bộ.
-- Đã khôi phục bằng quy trình được cho phép.
+- Definitely not applied.
+- Applied and verified.
+- Possibly applied but unverified.
+- Vault or consumer out of sync.
+- Recovered via authorized procedure.
 
-Trạng thái không xác định cần được xử lý theo runbook, không được đánh dấu rotation thành công chỉ vì tác vụ đã kết thúc.
+Unknown states must be handled per runbook, never marked rotation successful merely because the task finished.
 
-### 14.4. Xác minh mới và xử lý credential cũ
+### 14.4. Verifying New and Handling Old Credentials
 
-Kết nối đang mở có thể tiếp tục sau khi mật khẩu đổi. Vì vậy, cần mở kết nối mới để kiểm tra credential mới theo phạm vi.
+Open connections may continue after password changes. Therefore, open a fresh connection to test the new credential within scope.
 
-Không thử sai credential cũ hàng loạt để chứng minh hết hiệu lực nếu có thể gây khóa tài khoản hoặc ảnh hưởng thiết bị. Chọn phương pháp xác minh phù hợp khả năng nền tảng và giới hạn số lần thử.
+Do not repeatedly attempt old credentials in bulk to prove invalidation if it could lock accounts or impact devices. Choose verification methods suited to platform capabilities and limit attempts.
 
-Đổi mật khẩu không mặc nhiên đóng phiên cũ, thu hồi token khác hoặc xóa khóa SSH. Những đối tượng đó cần được xử lý riêng nếu mục tiêu là thu hồi truy cập.
+Changing a password does not implicitly close old sessions, revoke other tokens, or delete SSH keys. Those objects must be handled separately if the goal is access revocation.
 
-## 15. Lưu cấu hình, cụm HA và controller
+## 15. Saving Configurations, HA Clusters, and Controllers
 
-### 15.1. Thay đổi đang chạy khác với thay đổi bền vững
+### 15.1. Running Changes Differ from Persistent Changes
 
-Một số thiết bị phân biệt cấu hình ứng viên, đang chạy hoặc được lưu để khởi động lại. Một số nền tảng có mô hình khác.
+Some devices distinguish candidate, running, or startup-saved configurations. Other platforms have different models.
 
-Cần biết thay đổi tài khoản hoặc credential được lưu ở đâu, khi nào có hiệu lực và có còn sau khởi động hoặc chuyển trạng thái không.
+Know where account or credential changes are saved, when they take effect, and whether they survive reboots or state transitions.
 
-Không tự suy ra lệnh đổi mật khẩu đã làm mọi lớp cấu hình bền vững. Cũng không thực hiện thao tác lưu rộng nếu nó có thể đưa những thay đổi chưa được duyệt khác vào trạng thái bền vững.
+Do not infer that a password change command persisted across all configuration layers. Nor perform broad save operations if doing so could persist other unapproved changes.
 
-### 15.2. Cụm HA cần ánh xạ node và đối tượng logic
+### 15.2. HA Clusters Require Mapping Nodes and Logical Objects
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Credential được đồng bộ giữa các node hay quản lý riêng?
-- Endpoint quản trị đi tới node active, một địa chỉ logic hay từng node?
-- Thay đổi trên node nào là nguồn?
-- Có thời gian trễ đồng bộ không?
-- Sau failover, host key hoặc chứng thư nào được quan sát?
-- Có thể kiểm tra trạng thái từng node bằng cách nào?
+- Are credentials synchronized across nodes or managed separately?
+- Does the management endpoint go to the active node, a logical address, or each node?
+- Changes on which node act as the source?
+- Is there synchronization latency?
+- After failover, which host key or certificate is observed?
+- How can each node's state be checked?
 
-Không mặc định một lần rotation qua endpoint logic đã cập nhật mọi node. Nếu credential local không được đồng bộ, có thể cần đối tượng quản lý riêng.
+Do not assume one rotation through a logical endpoint updated every node. If local credentials are not synchronized, separate management objects may be needed.
 
-Kiểm tra failover hoặc khởi động lại chỉ thực hiện trong kế hoạch phù hợp với ảnh hưởng dịch vụ. Khi chưa kiểm chứng được một tình huống, hồ sơ phải nêu rõ giới hạn thay vì tuyên bố đã xác nhận.
+Failover or reboot tests are performed only within plans appropriate to service impact. When a scenario has not been verified, the record must state the limitation instead of claiming confirmation.
 
-### 15.3. Controller và cấu hình mong muốn
+### 15.3. Controllers and Desired Configuration
 
-Một controller hoặc công cụ triển khai có thể ghi lại tài khoản, khóa hoặc cấu hình AAA theo template.
+A controller or deployment tool may rewrite accounts, keys, or AAA settings according to templates.
 
-Nếu PAM đổi credential cục bộ nhưng nguồn cấu hình mong muốn vẫn chứa giá trị cũ, lần triển khai sau có thể ghi đè hoặc tạo sai lệch.
+If PAM changes a credential locally while the desired configuration source still holds the old value, the next deployment may overwrite it or create drift.
 
-Cần thống nhất nguồn có thẩm quyền, cách tham chiếu secret và trách nhiệm cập nhật. Backup cấu hình cũng cần được bảo vệ vì có thể chứa dữ liệu nhạy cảm hoặc thông tin giúp khôi phục credential.
+Agree on the authoritative source, secret reference mechanism, and update responsibilities. Configuration backups must also be protected since they may contain sensitive data or material enabling credential recovery.
 
-## 16. Phục hồi, reconcile và break-glass
+## 16. Recovery, Reconciliation, and Break-Glass
 
-### 16.1. Reconcile là hành động đặc quyền
+### 16.1. Reconciliation Is a Privileged Action
 
-Trong bối cảnh quản lý credential, reconcile thường chỉ cơ chế đưa credential tại đích và trạng thái quản lý trở lại đồng bộ, có thể thông qua một danh tính có quyền reset.
+In credential management, reconciliation typically refers to bringing target credentials and managed state back into sync, possibly via an identity with reset rights.
 
-Tài khoản reconcile phải có phạm vi, owner và điều kiện sử dụng. Không dùng một credential quản trị toàn bộ hạ tầng chỉ để đơn giản hóa mọi trường hợp lỗi.
+Reconciliation accounts must have scope, owners, and usage conditions. Do not use one infrastructure-wide admin credential just to simplify every error case.
 
-Trước khi reset, cần biết đối tượng và consumer bị ảnh hưởng. Reset một credential tập trung có thể làm gián đoạn nhiều hệ thống.
+Before resetting, know affected objects and consumers. Resetting a centralized credential can disrupt multiple systems.
 
-### 16.2. Đường khẩn cấp phải giải quyết đúng điểm hỏng
+### 16.2. Emergency Paths Must Address the Exact Failure Point
 
-Nếu PAM không hoạt động, tài khoản khẩn cấp chỉ nằm trong vault cần chính PAM để truy cập có thể không phục vụ mục tiêu phục hồi.
+If PAM is down, an emergency account sitting only in a vault that requires PAM itself for access may not serve recovery goals.
 
-Nếu AAA không hoạt động, cần biết đường local hoặc console có thực sự dùng được trong tình huống đó. Nếu mạng quản trị bị lỗi, một đường console cũng đi qua cùng điểm hỏng có thể không giúp được.
+If AAA is down, know whether local or console paths actually work in that scenario. If the management network fails, a console path traversing the same failure point may not help.
 
-Thiết kế cần chỉ ra phụ thuộc và cách tiếp cận đã được kiểm tra trong phạm vi cần thiết, cùng cơ chế bảo vệ và giám sát phù hợp.
+Design must specify dependencies and access methods tested within needed scope, along with appropriate protection and monitoring.
 
-### 16.3. Rollback dựa trên trạng thái thực tế
+### 16.3. Rollback Based on Actual State
 
-Rollback có thể là phục hồi cấu hình, sửa ánh xạ, điều chỉnh connector hoặc thiết lập credential thay thế. Không phải lúc nào cũng là đưa mật khẩu cũ trở lại.
+Rollback may involve restoring configurations, fixing mappings, adjusting connectors, or setting replacement credentials. It is not always restoring the old password.
 
-Nếu credential cũ bị nghi lộ, tái sử dụng nó để khôi phục truy cập có thể khôi phục cả đường xâm nhập. Phương án xử lý cần xét nguyên nhân và rủi ro còn lại.
+If the old credential is suspected of compromise, reusing it to restore access could restore an intrusion path. Remediation must consider root cause and residual risk.
 
-Sau sử dụng break-glass, cần rà soát hành động, thu hồi quyền tạm, xử lý credential đã tiết lộ và bổ sung bằng chứng. Việc khẩn cấp không biến đường truy cập thành ngoại lệ thường trực.
+After break-glass usage, review actions, revoke temporary privileges, handle exposed credentials, and supplement evidence. Emergencies do not turn access paths into permanent exceptions.
 
-## 17. Bằng chứng nghiệm thu và tiêu chí hoàn thành
+## 17. Acceptance Evidence and Completion Criteria
 
-### 17.1. Bằng chứng theo từng tuyên bố
+### 17.1. Evidence Per Claim
 
-| Tuyên bố | Bằng chứng phù hợp |
+| Claim | Appropriate Evidence |
 |---|---|
-| Đã đăng ký đối tượng | Hồ sơ có asset, tài khoản, owner và phạm vi |
-| Đã xác minh kết nối | Đúng endpoint, danh tính máy chủ và kết quả kết nối |
-| Credential dùng được | Xác thực mới tại đúng nguồn và đúng tài khoản |
-| Quyền phù hợp | Kết quả kiểm tra role hoặc tác vụ đại diện tại đích |
-| Phiên được kiểm soát | Yêu cầu, quyết định, phiên và danh tính được liên kết |
-| Rotation hoạt động | Thay đổi, phiên bản quản lý và xác thực sau thay đổi |
-| Consumer được cập nhật | Kết quả từ từng consumer trong phạm vi |
-| Cụm được đồng bộ | Bằng chứng node hoặc cơ chế đồng bộ đã xác minh |
-| Có khả năng phục hồi | Kết quả kiểm tra các tình huống phục hồi đã xác định |
-| Đường truy cập cũ được xử lý | Cấu hình, kiểm tra hoặc ngoại lệ có owner rõ ràng |
+| Object registered | Record with asset, account, owner, and scope |
+| Connectivity verified | Right endpoint, host identity, and connection result |
+| Credential usable | Fresh authentication at right source and right account |
+| Appropriate privileges | Role or representative task test results at target |
+| Sessions controlled | Request, decision, session, and identity correlated |
+| Rotation works | Change, managed version, and post-change authentication |
+| Consumers updated | Results from each in-scope consumer |
+| Cluster synchronized | Verified node or synchronization mechanism evidence |
+| Recoverable | Test results for defined recovery scenarios |
+| Legacy access paths handled | Config, checks, or exceptions with clear owners |
 
-Một ảnh chụp “account added” không chứng minh rotation, quyền hoặc phục hồi đã đạt yêu cầu.
+A screenshot saying "account added" does not prove rotation, privileges, or recovery meet requirements.
 
-### 17.2. Nội dung hồ sơ nghiệm thu
+### 17.2. Acceptance Record Content
 
-Có thể ghi nhận các tham chiếu:
+References that can be recorded:
 
 ~~~text
 asset_id
@@ -555,156 +555,156 @@ remaining_exceptions
 owner_and_handover_reference
 ~~~
 
-Không đưa giá trị secret vào hồ sơ. Các bản ghi CLI, cấu hình hoặc video có thể chứa dữ liệu nhạy cảm nên cần quyền truy cập và cơ chế bảo vệ phù hợp.
+Do not put secret values into the record. CLI logs, configs, or videos may contain sensitive data and thus require appropriate access permissions and protection.
 
-### 17.3. Giới hạn của bằng chứng phiên
+### 17.3. Limitations of Session Evidence
 
-Nếu người dùng truy cập bằng tài khoản chung qua gateway, có thể liên kết người yêu cầu với phiên gateway. Tuy nhiên, một kết nối ngoài gateway dùng cùng tài khoản có thể không được quy trách nhiệm tương đương.
+If users access via a shared account through a gateway, the requester can be linked to the gateway session. However, an out-of-gateway connection using the same account may not receive equivalent attribution.
 
-Cần đối chiếu log tại đích, thời gian và đường truy cập. Đồng bộ thời gian hỗ trợ tương quan, nhưng không thay thế định danh phiên hoặc bằng chứng đường kết nối.
+Cross-check target logs, timestamps, and access paths. Time synchronization helps correlation, but does not replace session IDs or connection path evidence.
 
-Không tuyên bố ghi nhận mọi thao tác nếu chỉ thu thập màn hình của một giao diện trong khi API hoặc console chưa nằm trong phạm vi.
+Do not claim full action capture if only screen recording one interface while APIs or consoles remain outside scope.
 
-## 18. Tình huống xuyên suốt: onboard một cặp firewall
+## 18. End-to-End Scenario: Onboarding a Firewall Pair
 
-### 18.1. Hiện trạng
+### 18.1. Current State
 
-Một cặp firewall production có:
+A production firewall pair has:
 
-- Hai endpoint quản trị node và một endpoint logic.
-- AAA cho quản trị viên.
-- Một tài khoản local khẩn cấp.
-- Một tài khoản API cho công cụ backup.
-- Một công cụ điều khiển tập trung duy trì cấu hình.
-- Đường console phục vụ phục hồi.
+- Two node management endpoints and one logical endpoint.
+- AAA for administrators.
+- One emergency local account.
+- One API account for the backup tool.
+- One central controller maintaining configurations.
+- A console path for recovery.
 
-Mục tiêu là đưa phiên quản trị qua PAM, quản lý credential local, thu hẹp token backup và có bằng chứng rotation.
+The goal is routing admin sessions through PAM, managing local credentials, narrowing backup tokens, and having rotation evidence.
 
-### 18.2. Làm rõ phạm vi trước khi cấu hình
+### 18.2. Clarifying Scope Before Configuration
 
-Đội triển khai cần xác định credential local có được đồng bộ giữa hai node không, endpoint logic tới đâu và controller có ghi đè thay đổi local không.
+The deployment team must determine whether local credentials synchronize between the two nodes, where the logical endpoint routes, and whether the controller overwrites local changes.
 
-Tài khoản API được lập hồ sơ riêng vì không đi qua phiên SSH. Role backup được đánh giá theo dữ liệu cần đọc, đồng thời bảo vệ cấu hình xuất ra.
+The API account is profiled separately because it does not go through SSH sessions. The backup role is evaluated by needed read data, while protecting exported configurations.
 
-AAA tiếp tục là một nguồn quyết định danh tính hoặc quyền theo thiết kế. PAM cần giữ ánh xạ giữa quản trị viên, phiên gateway và tài khoản tại đích.
+AAA continues as an identity or privilege decision source per design. PAM must maintain mapping between administrators, gateway sessions, and target accounts.
 
-### 18.3. Triển khai từng lớp
+### 18.3. Layered Deployment
 
-Một trình tự có thể là:
+A possible sequence:
 
-1. Xác minh trust và kết nối tới các endpoint đã xác định.
-2. Đăng ký tài khoản và đối tượng vault đúng nguồn.
-3. Thử một phiên chẩn đoán qua gateway.
-4. Kiểm tra quyền, log và điều kiện phê duyệt.
-5. Thử rotation local trong phạm vi được chuẩn bị.
-6. Xác minh credential mới và trạng thái từng node theo mô hình.
-7. Kiểm tra controller không đưa trạng thái cũ trở lại.
-8. Xác minh tích hợp backup theo credential hoặc token mới.
-9. Thu hẹp đường trực tiếp và bàn giao phương án khẩn cấp.
+1. Verify trust and connectivity to identified endpoints.
+2. Register accounts and vault objects at the right sources.
+3. Test a diagnostic session through the gateway.
+4. Check privileges, logs, and approval conditions.
+5. Test local rotation within prepared scope.
+6. Verify new credentials and per-node state per the model.
+7. Check that the controller does not revert to old states.
+8. Verify backup integration with the new credential or token.
+9. Narrow direct paths and hand over emergency procedures.
 
-Nếu bước 6 chưa có bằng chứng cho node còn lại, hồ sơ cần giữ trạng thái chưa hoàn tất phần đó. Không suy rộng kết quả từ một node sang cả cụm.
+If step 6 lacks evidence for the remaining node, the record must keep that part incomplete. Do not extrapolate results from one node to the whole cluster.
 
-### 18.4. Sự cố trong rotation
+### 18.4. Failure During Rotation
 
-Giả sử tác vụ báo timeout sau bước đổi credential. Vault còn phiên bản cũ, nhưng chưa rõ thiết bị đã áp dụng thay đổi hay chưa.
+Suppose the task reports a timeout after the credential change step. The vault retains the old version, while it is unclear whether the device applied the change.
 
-Cách xử lý cần:
+Handling must:
 
-- Dừng retry không kiểm soát.
-- Xác định node và đối tượng đã tác động.
-- Dùng cơ chế xác minh hoặc phục hồi phù hợp.
-- Đối soát credential tại đích với trạng thái vault.
-- Cập nhật consumer trong phạm vi.
-- Xác minh lại bằng kết nối mới.
-- Ghi rõ khoảng không xác định và kết quả cuối.
+- Stop uncontrolled retries.
+- Identify affected nodes and objects.
+- Use appropriate verification or recovery mechanisms.
+- Reconcile target-side credentials with vault state.
+- Update in-scope consumers.
+- Re-verify using a fresh connection.
+- Clearly record the indeterminate window and final outcome.
 
-Không đánh dấu thành công chỉ vì phiên cũ còn mở. Cũng không reset mọi tài khoản trên cả cụm khi chưa biết phạm vi lỗi.
+Do not mark success merely because old sessions remain open. Nor reset every account across the whole cluster before knowing failure scope.
 
-## 19. Mở rộng ra nhiều thiết bị và giám sát sau onboarding
+## 19. Scaling to Multiple Devices and Post-Onboarding Monitoring
 
-### 19.1. Triển khai theo nhóm có đặc điểm tương đồng
+### 19.1. Deploying by Cohorts with Similar Characteristics
 
-Có thể phân theo dòng thiết bị, phiên bản phần mềm, cơ chế xác thực, mô hình HA và connector.
+Group by device family, software version, authentication mechanism, HA model, and connector.
 
-Một profile đã hoạt động trên một thiết bị không chứng minh phù hợp cho toàn bộ đội thiết bị. Cần chọn nhóm đại diện, kiểm tra khác biệt và mở rộng có kiểm soát.
+A profile working on one device does not prove suitability for the entire fleet. Select a representative group, test differences, and expand under control.
 
-Tránh bật rotation đồng loạt cho nhiều thiết bị đang dùng cùng credential mà chưa hiểu nguồn và phụ thuộc. Sự cố có thể trở thành mất quyền quản trị diện rộng.
+Avoid enabling simultaneous rotation across many devices sharing a credential without understanding sources and dependencies. Incidents can escalate into widespread loss of administrative access.
 
-### 19.2. Theo dõi sai lệch
+### 19.2. Monitoring Drift
 
-Sau onboarding, cần phát hiện:
+After onboarding, detect:
 
-- Tài khoản local hoặc khóa mới ngoài danh mục.
-- Role bị mở rộng.
-- Credential không khớp hoặc rotation thất bại.
-- Controller ghi đè cấu hình quản lý.
-- Đường quản trị trực tiếp mới được mở.
-- Host key hoặc chứng thư thay đổi chưa được giải thích.
-- Consumer tiếp tục dùng credential cũ.
-- Phiên đặc quyền không có yêu cầu hoặc bằng chứng tương ứng.
+- New local accounts or keys outside the catalog.
+- Expanded roles.
+- Mismatched credentials or failed rotations.
+- Controllers overwriting management settings.
+- Newly opened direct management paths.
+- Unexplained host key or certificate changes.
+- Consumers continuing to use old credentials.
+- Privileged sessions lacking corresponding requests or evidence.
 
-Phát hiện sai lệch cần dẫn tới phân loại và xử lý, không phải tự động xóa mọi đối tượng chưa biết mà chưa hiểu ảnh hưởng.
+Drift detection should lead to triage and remediation, not automatically deleting every unknown object without understanding impact.
 
-### 19.3. Chỉ số hữu ích
+### 19.3. Useful Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Thiết bị có owner, tài khoản và đường quản trị đã kiểm kê | Độ rõ của phạm vi quản lý |
-| Tài khoản đã xác minh rotation theo nền tảng | Khả năng quản lý vòng đời credential |
-| Lần rotation lỗi hoặc không xác định | Nguy cơ lệch trạng thái và gián đoạn |
-| Thời gian từ thu hồi tới mất hiệu lực tại đích | Hiệu quả ứng phó |
-| Phiên có liên kết yêu cầu, người dùng và tài khoản đích | Chất lượng quy trách nhiệm |
-| Đường truy cập chưa qua kiểm soát đã có phương án | Phần rủi ro còn tồn tại |
-| Credential được nhiều thiết bị hoặc consumer dùng chung | Phạm vi ảnh hưởng khi lộ lọt |
-| Kiểm tra phục hồi còn phù hợp với cấu hình hiện tại | Khả năng xử lý khi điểm kiểm soát gặp lỗi |
+| Devices with inventoried owner, accounts, and management paths | Clarity of management scope |
+| Accounts with platform-verified rotation | Credential lifecycle management capability |
+| Failed or indeterminate rotations | Risk of state divergence and disruption |
+| Time from revocation to invalidation at target | Response effectiveness |
+| Sessions linking request, user, and target account | Accountability quality |
+| Uncontrolled access paths having a remediation plan | Remaining residual risk |
+| Credentials shared across multiple devices or consumers | Blast radius upon compromise |
+| Recovery checks still matching current configuration | Ability to handle control-point failures |
 
-Không dùng số thiết bị được thêm vào vault làm thước đo duy nhất. Con số đó chưa phản ánh quyền, phiên, rotation hay đường phục hồi.
+Do not use the count of devices added to the vault as the sole metric. That number does not reflect privileges, sessions, rotation, or recovery paths.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common Mistakes and Applied Exercise
 
-### 20.1. Các lỗi thường gặp
+### 20.1. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ lưu mật khẩu rồi coi đã onboard xong | Bỏ sót quyền, phiên và consumer | Nghiệm thu theo khả năng và phạm vi |
-| Dùng một mật khẩu cho cả đội thiết bị | Lộ một credential ảnh hưởng diện rộng | Phân tách credential theo mô hình phù hợp |
-| Rotation tài khoản AAA như tài khoản local | Sai nguồn, có thể ảnh hưởng nhiều thiết bị | Xác định nguồn credential trước khi đổi |
-| Bỏ kiểm tra host key hoặc chứng thư | Có thể gửi credential tới đích giả | Quản lý trust và vòng đời thay đổi |
-| Thử lại đăng nhập liên tục | Gây khóa tài khoản hoặc làm nhiễu điều tra | Phân loại lỗi và giới hạn retry |
-| Kiểm tra bằng phiên cũ sau đổi mật khẩu | Không chứng minh credential mới hoạt động | Xác thực bằng kết nối mới |
-| Bỏ qua consumer backup hoặc tự động hóa | Tác vụ hỏng sau rotation | Kiểm kê và xác minh consumer |
-| Giả định cụm tự đồng bộ credential | Node còn credential cũ hoặc mất truy cập | Kiểm tra mô hình và bằng chứng từng phạm vi |
-| Controller giữ cấu hình cũ | Thay đổi của PAM bị ghi đè | Thống nhất nguồn cấu hình có thẩm quyền |
-| Ghi hình được coi là ngăn mọi hành động | Quyền tại đích vẫn quá rộng | Giới hạn role và tác vụ tại điểm thực thi |
-| Tài khoản khẩn cấp phụ thuộc cùng điểm hỏng | Không phục hồi được khi cần | Thiết kế đường phục hồi theo tình huống |
-| Báo thành công khi kết quả rotation chưa rõ | Vault và thiết bị có thể lệch | Đối soát và xác nhận trạng thái cuối |
+| Saving only a password then considering onboarding done | Misses privileges, sessions, and consumers | Accept by capability and scope |
+| Using one password for the entire device fleet | Compromising one credential has broad impact | Separate credentials per appropriate model |
+| Rotating AAA accounts like local accounts | Wrong source, can impact multiple devices | Identify credential source before changing |
+| Disabling host key or certificate checks | May send credentials to spoofed targets | Manage trust and change lifecycles |
+| Repeatedly retrying logins | Causes account lockouts or noise in investigations | Classify errors and limit retries |
+| Testing with old sessions after password change | Does not prove new credential works | Authenticate with fresh connections |
+| Ignoring backup or automation consumers | Jobs break after rotation | Inventory and verify consumers |
+| Assuming clusters auto-sync credentials | Nodes retain old credentials or lose access | Check model and per-scope evidence |
+| Controller retains old configuration | PAM changes are overwritten | Unify authoritative configuration source |
+| Recording viewed as preventing all actions | Target-side privileges remain too broad | Restrict roles and tasks at enforcement points |
+| Emergency account depends on same failure point | Cannot recover when needed | Design scenario-based recovery paths |
+| Reporting success when rotation outcome is unclear | Vault and device may diverge | Reconcile and confirm final state |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một đội chuẩn bị onboard 40 switch. Tất cả dùng cùng tài khoản local. Công cụ backup giữ mật khẩu trong cấu hình riêng. Connector đăng nhập thành công trên một switch, và đội muốn bật rotation đồng loạt. Chưa xác định switch nào được controller quản lý; chưa kiểm tra console; chưa biết thay mật khẩu có được lưu bền vững không.
+A team is preparing to onboard 40 switches. All use the same local account. A backup tool keeps the password in its own configuration. The connector logs in successfully on one switch, and the team wants to turn on fleet-wide rotation. They have not identified which switches are controller-managed; have not checked console access; and do not know whether password changes persist across reboots.
 
-Hãy trả lời:
+Answer:
 
-1. Kết quả đăng nhập thành công đã chứng minh điều gì?
-2. Những phụ thuộc nào có thể khiến rotation ảnh hưởng nhiều thiết bị?
-3. Vì sao không thể suy rộng từ một switch sang cả nhóm?
-4. Cần phân biệt những trạng thái nào khi rotation timeout?
-5. Những bằng chứng nào cần có trước khi nghiệm thu?
-6. Có thể chia triển khai thành những bước nhỏ nào?
+1. What did the successful login result prove?
+2. Which dependencies could cause rotation to affect multiple devices?
+3. Why can you not extrapolate from one switch to the entire group?
+4. Which states must be distinguished if rotation times out?
+5. What evidence is needed before acceptance?
+6. How can deployment be split into small steps?
 
-Hướng phân tích:
+Analysis hints:
 
-- Đăng nhập thành công chỉ chứng minh một đường xác thực trong điều kiện đã thử, chưa chứng minh rotation hoặc phục hồi.
-- Credential dùng chung, công cụ backup và controller có thể tạo phụ thuộc hoặc ghi đè.
-- Dòng thiết bị, phiên bản, chế độ quản lý và mô hình lưu cấu hình có thể khác nhau.
-- Cần phân biệt chưa áp dụng, đã áp dụng, không xác định và chưa đồng bộ consumer.
-- Cần bằng chứng đúng nguồn credential, quyền, kết nối mới, vòng đời, consumer và đường phục hồi.
-- Nên kiểm kê, chọn nhóm đại diện, xác minh từng khả năng rồi mở rộng theo phạm vi đã hiểu.
+- Successful login only proves one authentication path under tested conditions, not rotation or recovery.
+- Shared credentials, backup tools, and controllers can create dependencies or overwrites.
+- Device models, versions, management modes, and configuration saving models may differ.
+- Distinguish not applied, applied, unknown, and unsynchronized consumers.
+- Evidence is needed for right credential source, privileges, fresh connections, lifecycle, consumers, and recovery paths.
+- Inventory, pick a representative cohort, verify each capability, then expand by understood scope.
 
-## 21. Các điểm cần nắm
+## 21. Key Points to Grasp
 
-Onboard thiết bị mạng vào PAM là quản lý một chuỗi truy cập đặc quyền từ danh tính người yêu cầu tới tài khoản, credential, quyền và phiên tại đích.
+Onboarding network devices into PAM means managing a privileged access chain from requester identity to target-side accounts, credentials, privileges, and sessions.
 
-Một thiết bị chỉ được nghiệm thu trong phạm vi có bằng chứng. Lưu secret, đăng nhập được, rotation thành công, đồng bộ cụm và phục hồi được là những khả năng khác nhau cần được xác minh riêng.
+A device is only accepted within the scope supported by evidence. Storing secrets, logging in, successful rotation, cluster synchronization, and recoverability are distinct capabilities requiring separate verification.
 
-Khi thiết kế hoặc vận hành, hãy lần theo từng đường quản trị và từng consumer. Mỗi đối tượng cần có owner, cơ chế thực thi, vòng đời và bằng chứng trạng thái cuối phù hợp.
+When designing or operating, trace every management path and every consumer. Each object needs an owner, enforcement mechanism, lifecycle, and appropriate final-state evidence.

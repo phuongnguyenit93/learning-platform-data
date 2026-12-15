@@ -1,320 +1,320 @@
-# Keycloak server, cơ sở dữ liệu và lớp bộ nhớ đệm
+# Keycloak Server, Database, and Caching Layer
 
-Một hệ thống Keycloak thường gồm ba thành phần phối hợp: Keycloak server xử lý nghiệp vụ danh tính và giao thức đăng nhập, cơ sở dữ liệu lưu trạng thái bền vững, còn lớp bộ nhớ đệm giảm độ trễ và hỗ trợ phối hợp giữa các node. Hiểu ranh giới của ba thành phần giúp thiết kế triển khai có tính sẵn sàng cao, phân tích sự cố đăng nhập và tránh giả định rằng chỉ cần thêm nhiều server là hệ thống đã an toàn trước mọi lỗi.
+A Keycloak system typically consists of three cooperating components: the Keycloak server handling identity logic and login protocols, the database storing persistent state, and the caching layer reducing latency and supporting coordination across nodes. Understanding the boundaries of these three components helps design high-availability deployments, analyze login incidents, and avoid assuming that simply adding more servers makes the system resilient to every failure.
 
-Bài học tập trung vào kiến trúc quản lý danh tính dùng chung cho nhiều loại ứng dụng. Các nguyên tắc áp dụng cho ứng dụng web, ứng dụng di động, API và hệ thống liên kết danh tính mà không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson focuses on shared identity management architecture across multiple application types. The principles apply to web applications, mobile applications, APIs, and identity federation systems regardless of the application's language or framework.
 
-## 1. Mô hình tổng thể
+## 1. Overall Model
 
 ```mermaid
 flowchart TB
-    Browser[Trình duyệt hoặc ứng dụng di động]
-    API[Ứng dụng và API nghiệp vụ]
+    Browser[Browser or mobile app]
+    API[Business applications and APIs]
     LB[Reverse proxy / Load balancer]
     KC1[Keycloak node A]
     KC2[Keycloak node B]
-    DB[(Cơ sở dữ liệu dùng chung)]
+    DB[(Shared database)]
     IDP[LDAP / Active Directory / Identity Provider]
-    Browser -->|HTTPS: đăng nhập, đăng xuất| LB
-    API -->|HTTPS: token, introspection hoặc quản trị| LB
+    Browser -->|HTTPS: login, logout| LB
+    API -->|HTTPS: token, introspection, or admin| LB
     LB --> KC1
     LB --> KC2
-    KC1 <-->|Giao tiếp cụm và cache| KC2
+    KC1 <-->|Cluster communication and cache| KC2
     KC1 --> DB
     KC2 --> DB
     KC1 --> IDP
     KC2 --> IDP
 ```
 
-Trong mô hình này:
+In this model:
 
-- Reverse proxy hoặc load balancer cung cấp điểm truy cập công khai và phân phối yêu cầu đến các node khỏe mạnh.
-- Mỗi Keycloak node có thể phục vụ nhiều realm và client; realm không mặc nhiên tương ứng với một tiến trình hay một database riêng.
-- Các node thuộc cùng một triển khai sử dụng cùng dữ liệu bền vững và cơ chế phối hợp cụm phù hợp với cấu hình triển khai.
-- Dữ liệu cần tồn tại sau khi khởi động lại phải được lưu trong một thành phần bền vững, thường là database; không được suy rằng mọi trạng thái đều bền vững chỉ vì có nhiều node.
-- LDAP hoặc một identity provider bên ngoài tạo thêm phụ thuộc trong các luồng sử dụng liên kết danh tính. Cache không tự loại bỏ phụ thuộc này.
+- The reverse proxy or load balancer provides the public entry point and distributes requests to healthy nodes.
+- Each Keycloak node can serve multiple realms and clients; a realm does not inherently correspond to a separate process or a separate database.
+- Nodes belonging to the same deployment use the same persistent data and a cluster coordination mechanism appropriate to the deployment configuration.
+- Data that must survive restarts must be stored in a persistent component, typically the database; do not infer that all state is persistent merely because there are multiple nodes.
+- LDAP or an external identity provider introduces additional dependencies in flows that use identity federation. Caching does not automatically eliminate this dependency.
 
-Sơ đồ thể hiện một cụm trong một phạm vi triển khai. Thiết kế nhiều trung tâm dữ liệu có thêm yêu cầu về độ trễ, đồng bộ trạng thái, cơ sở dữ liệu và cách phục hồi; không thể suy rộng trực tiếp bằng cách nối các node qua mạng diện rộng.
+The diagram shows a cluster within a single deployment scope. Multi-datacenter designs introduce additional requirements around latency, state synchronization, database behavior, and recovery; they cannot be directly extrapolated simply by connecting nodes over a wide area network.
 
-## 2. Keycloak server chịu trách nhiệm gì?
+## 2. What Is the Keycloak Server Responsible For?
 
-Keycloak server là thành phần thực thi nghiệp vụ quản lý danh tính. Server tiếp nhận yêu cầu HTTP, xác định realm và client, chạy luồng xác thực, kiểm tra chính sách rồi tạo phản hồi theo giao thức tương ứng.
+The Keycloak server is the component that executes identity management business logic. The server receives HTTP requests, identifies the realm and client, runs the authentication flow, evaluates policies, and generates responses according to the corresponding protocol.
 
-### 2.1. Các nhóm chức năng chính
+### 2.1. Main Functional Groups
 
-| Nhóm chức năng | Ví dụ | Phụ thuộc trạng thái |
+| Functional group | Examples | State dependencies |
 | --- | --- | --- |
-| Xác thực người dùng | Mật khẩu, MFA, liên kết nhà cung cấp danh tính | Người dùng, credential, authentication flow, phiên đang đăng nhập |
-| Cấp token và SSO | Authorization endpoint, token endpoint, đăng nhập giữa các client | Client, phiên người dùng, phiên client, khóa ký, chính sách |
-| Quản trị danh tính | Tạo user, gán role, quản lý group, cấu hình realm | Cấu hình và dữ liệu bền vững trong database |
-| Quản trị phiên | Liệt kê phiên, kết thúc phiên, xử lý refresh token | Trạng thái phiên theo chế độ lưu trữ được cấu hình |
-| Liên kết danh tính | Truy vấn LDAP, chuyển hướng đến identity provider | Cấu hình cục bộ và tình trạng hệ thống bên ngoài |
+| User authentication | Password, MFA, identity provider federation | Users, credentials, authentication flow, in-progress login sessions |
+| Token issuance and SSO | Authorization endpoint, token endpoint, login across clients | Clients, user sessions, client sessions, signing keys, policies |
+| Identity administration | Creating users, assigning roles, managing groups, realm configuration | Configuration and persistent data in the database |
+| Session management | Listing sessions, terminating sessions, handling refresh tokens | Session state according to the configured storage mode |
+| Identity federation | Querying LDAP, redirecting to an identity provider | Local configuration and availability of external systems |
 
-Không phải mọi yêu cầu vào Keycloak đều tạo một lần truy vấn database giống nhau. Một yêu cầu có thể dùng nhiều dữ liệu đã cache; một yêu cầu khác cần ghi giao dịch, kiểm tra nguồn danh tính bên ngoài hoặc xử lý trạng thái phiên.
+Not every request entering Keycloak generates the same database query profile. One request may rely heavily on cached data; another may require writing transactions, checking an external identity source, or processing session state.
 
-### 2.2. Tách vai trò xác thực và xử lý nghiệp vụ
+### 2.2. Separating Authentication from Business Logic
 
-Keycloak thường cấp bằng chứng danh tính để ứng dụng sử dụng. Ứng dụng và API vẫn chịu trách nhiệm thực thi chính sách truy cập tài nguyên nghiệp vụ theo thiết kế của mình.
+Keycloak typically issues identity assertions for applications to consume. Applications and APIs remain responsible for enforcing access policies on business resources according to their own design.
 
-Ví dụ, Keycloak xác thực một nhân viên và cấp token có role `invoice-reader`. API hóa đơn kiểm tra token rồi xác định nhân viên đó được đọc hóa đơn nào. Việc Keycloak có một role không tự tạo ra bộ lọc dữ liệu theo phòng ban trong API.
+For example, Keycloak authenticates an employee and issues a token containing the `invoice-reader` role. The invoice API validates the token and then determines which invoices that employee is allowed to read. Having a role in Keycloak does not automatically create department-based data filtering inside the API.
 
-Với access token dạng JWT được xác minh cục bộ, API có thể kiểm tra chữ ký, issuer, audience và thời hạn mà không gọi Keycloak trên từng yêu cầu. Điều này giảm phụ thuộc thời gian thực của API vào cụm Keycloak. Ngược lại, các luồng lấy token mới, refresh hoặc introspection vẫn cần liên lạc với Keycloak.
+With locally verified JWT access tokens, an API can validate the signature, issuer, audience, and expiration without calling Keycloak on every request. This reduces the real-time dependency of the API on the Keycloak cluster. Conversely, flows for obtaining new tokens, refreshing tokens, or performing introspection still require communicating with Keycloak.
 
-## 3. Cơ sở dữ liệu là nền tảng lưu trữ bền vững
+## 3. The Database as the Persistent Storage Foundation
 
-Database giữ những dữ liệu mà các node cần dùng chung và cần bảo toàn qua việc khởi động lại. Trong một cụm thông thường, không triển khai mỗi node với một database độc lập rồi kỳ vọng cache sẽ hợp nhất chúng thành một hệ thống nhất quán.
+The database holds data that nodes must share and preserve across restarts. In a typical cluster, you do not deploy each node with an independent database and expect the cache to merge them into a consistent system.
 
-### 3.1. Những dữ liệu thường được lưu
+### 3.1. Data Commonly Stored
 
-Các nhóm dữ liệu bền vững bao gồm:
+Persistent data groups include:
 
-- Realm, client, cấu hình protocol, redirect URI và các chính sách liên quan.
-- Người dùng cục bộ, thuộc tính người dùng, group, role và quan hệ gán quyền.
-- Credential của người dùng do Keycloak quản lý. Mật khẩu được xử lý theo chính sách băm mật khẩu; không nên diễn đạt database này chỉ chứa dữ liệu cấu hình ít nhạy cảm.
-- Cấu hình federation và liên kết với các identity provider.
-- Cấu hình các luồng xác thực, chính sách phiên và các thành phần khác của realm.
-- Những loại phiên, sự kiện hoặc trạng thái khác mà phiên bản và cấu hình đang sử dụng chọn lưu bền vững.
+- Realms, clients, protocol configurations, redirect URIs, and related policies.
+- Local users, user attributes, groups, roles, and permission assignments.
+- User credentials managed by Keycloak. Passwords are processed according to password hashing policies; this database should not be described as containing only low-sensitivity configuration data.
+- Federation configurations and links to identity providers.
+- Authentication flow configurations, session policies, and other realm components.
+- Other session types, events, or state that the active version and configuration choose to persist.
 
-Thông tin khóa và bí mật có thể nằm trong database hoặc một kho bên ngoài tùy loại provider và cách cấu hình. Vì vậy, kiểm kê dữ liệu và kế hoạch phục hồi phải xét cả các kho khóa, secret và cấu hình triển khai bên ngoài database.
+Key and secret material may reside in the database or in an external store depending on the provider type and configuration. Therefore, data inventories and recovery plans must account for key stores, secrets, and deployment configurations outside the database as well.
 
-### 3.2. Dữ liệu người dùng liên kết không nhất thiết nằm toàn bộ trong database
+### 3.2. Federated User Data Does Not Necessarily Reside Entirely in the Database
 
-Khi dùng LDAP hoặc một nguồn người dùng bên ngoài, Keycloak có thể lưu liên kết và một phần dữ liệu cục bộ, trong khi nguồn bên ngoài vẫn giữ vai trò quyết định đối với các thuộc tính hoặc credential nhất định. Hành vi cụ thể phụ thuộc chế độ import, mapper và cấu hình provider.
+When using LDAP or an external user source, Keycloak may store links and a subset of local data, while the external source remains authoritative for certain attributes or credentials. Exact behavior depends on import mode, mappers, and provider configuration.
 
-Do đó, câu “database Keycloak là nguồn dữ liệu chuẩn” phải được đặt trong phạm vi: database là nền tảng bền vững cho dữ liệu do triển khai Keycloak quản lý, không mặc nhiên thay thế mọi nguồn danh tính được liên kết.
+Therefore, the statement "the Keycloak database is the canonical data source" must be scoped: the database is the persistent foundation for data managed by the Keycloak deployment, and does not automatically replace every federated identity source.
 
-### 3.3. Giao dịch và connection pool
+### 3.3. Transactions and Connection Pools
 
-Các thao tác thay đổi dữ liệu cần giao dịch database phù hợp. Khi một quản trị viên thay đổi group hoặc cấu hình client, thành công của thao tác không chỉ phụ thuộc CPU của Keycloak mà còn phụ thuộc khả năng lấy kết nối và thực hiện giao dịch.
+Operations that modify data require appropriate database transactions. When an administrator updates a group or client configuration, the success of the operation depends not only on Keycloak CPU, but also on the ability to acquire a connection and execute the transaction.
 
-Mỗi node thường duy trì một connection pool. Giới hạn kết nối phải được tính cho cả cụm:
+Each node typically maintains a connection pool. Connection limits must be calculated for the entire cluster:
 
 ```text
-Tổng giới hạn pool của các node Keycloak
-+ Kết nối dành cho vận hành và các thành phần khác
-+ Khoảng dự phòng khi thay node hoặc triển khai thêm replica
-<= Khả năng kết nối an toàn của database
+Total pool limits across Keycloak nodes
++ Connections reserved for operations and other components
++ Headroom for node replacement or scaling additional replicas
+<= Safe connection capacity of the database
 ```
 
-Ví dụ, sáu node với pool tối đa 40 kết nối có thể tạo ra tối đa 240 kết nối từ Keycloak. Đây là giới hạn cấu hình cần dự trù, không có nghĩa database luôn nhận 240 kết nối đang chạy truy vấn đồng thời. Nếu database chỉ chịu được một mức thấp hơn, thêm replica có thể làm tình hình xấu đi.
+For example, six nodes with a maximum pool of 40 connections can generate up to 240 connections from Keycloak. This is a configured limit to budget for, not a guarantee that the database constantly receives 240 simultaneously executing queries. If the database can only sustain a lower level, adding replicas can make the situation worse.
 
-Pool quá nhỏ làm yêu cầu chờ kết nối; pool quá lớn có thể gây tranh chấp tài nguyên ở database. Cần dựa vào số truy vấn đang thực thi, thời gian chờ pool, độ trễ giao dịch và năng lực database để điều chỉnh.
+A pool that is too small causes requests to wait for connections; a pool that is too large can cause resource contention on the database. Tuning should be based on active executing queries, pool wait times, transaction latency, and database capacity.
 
-## 4. Lớp bộ nhớ đệm giải quyết vấn đề gì?
+## 4. What Problems Does the Caching Layer Solve?
 
-Cache giữ những dữ liệu cần truy cập nhanh và có cơ chế phối hợp thích hợp giữa các node. Keycloak sử dụng công nghệ cache dựa trên Infinispan trong kiến trúc của mình; các loại cache, vị trí lưu phiên và topology được hỗ trợ cần được đối chiếu với phiên bản đang triển khai.
+The cache holds data requiring fast access along with appropriate coordination mechanisms across nodes. Keycloak uses Infinispan-based caching technology in its architecture; supported cache types, session storage locations, and topologies must be verified against the deployed version.
 
-Cache không có một ý nghĩa duy nhất. Có cache giữ bản sao của cấu hình đã lưu trong database, cache hỗ trợ quản lý phiên và cơ chế truyền thông tin vô hiệu hóa giữa các node. Không nên gộp tất cả thành một “Redis dùng chung” hoặc mặc định thay công nghệ cache bằng một sản phẩm khác.
+Caching does not have a single meaning. There are caches holding copies of configuration stored in the database, caches supporting session management, and mechanisms for propagating invalidation messages across nodes. Do not lump everything into a single "shared Redis" or assume you can swap the caching technology for another product by default.
 
-### 4.1. Các nhóm dữ liệu cần phân biệt
+### 4.1. Data Categories to Distinguish
 
-| Nhóm | Vai trò kiến trúc | Hệ quả khi mất nội dung cache |
+| Category | Architectural role | Impact of losing cache contents |
 | --- | --- | --- |
-| Cấu hình realm, client và dữ liệu người dùng được cache | Giảm số lần đọc nguồn bền vững hoặc nguồn liên kết | Có thể cần nạp lại; phụ thuộc tính sẵn sàng của nguồn và chính sách cache |
-| Authentication session | Lưu trạng thái của quá trình đăng nhập chưa hoàn tất | Luồng đăng nhập đang diễn ra có thể phải bắt đầu lại |
-| User session và client session | Hỗ trợ SSO, refresh và quản trị phiên | Hành vi phụ thuộc chế độ lưu phiên bền vững hay trong bộ nhớ |
-| Thông tin phối hợp và invalidation | Thông báo dữ liệu đã thay đổi để node khác bỏ bản sao cũ | Nếu truyền thông gặp lỗi, có thể phát sinh dữ liệu cache cũ hoặc gián đoạn xử lý |
-| Trạng thái bảo vệ và trạng thái tạm khác | Hỗ trợ các chức năng như kiểm soát đăng nhập hoặc xử lý luồng | Phải đánh giá theo chức năng; không được coi mọi dữ liệu tạm đều không quan trọng |
+| Cached realm, client, and user data | Reduces reads against the persistent or federated source | May need to reload; depends on source availability and cache policy |
+| Authentication sessions | Stores state of an in-progress login process | In-progress login flows may have to restart |
+| User sessions and client sessions | Supports SSO, refresh, and session administration | Behavior depends on whether sessions are stored persistently or in memory |
+| Coordination and invalidation messages | Notifies other nodes that data changed so stale copies are evicted | If communication fails, stale cached data or processing disruptions may occur |
+| Protection state and other transient state | Supports functions such as login protection or flow processing | Must be evaluated per function; not all transient data can be treated as unimportant |
 
-Bảng mô tả vai trò, không phải danh sách tên cache hay cam kết cấu hình mặc định của mọi phiên bản.
+This table describes roles, not a list of cache names or a guarantee of default configurations across all versions.
 
-### 4.2. Cache hit và cache miss
+### 4.2. Cache Hit and Cache Miss
 
-Một lần đọc cấu hình có thể diễn ra như sau:
+A configuration read can proceed as follows:
 
-1. Node nhận yêu cầu và xác định dữ liệu cần dùng.
-2. Node kiểm tra bản sao đang có trong cache.
-3. Nếu có bản sao hợp lệ, node sử dụng dữ liệu đó.
-4. Nếu không có, node đọc từ nguồn phù hợp, chẳng hạn database hoặc provider.
-5. Dữ liệu được đưa vào cache theo chính sách áp dụng rồi phục vụ yêu cầu.
+1. The node receives a request and determines the required data.
+2. The node checks for a copy currently in the cache.
+3. If a valid copy exists, the node uses that data.
+4. If not, the node reads from the appropriate source, such as the database or a provider.
+5. The data is placed into the cache according to the applicable policy and then serves the request.
 
-Cache hit giúp giảm độ trễ nhưng không bảo đảm toàn bộ luồng đăng nhập không cần database. Một yêu cầu có thể đọc cấu hình từ cache rồi vẫn ghi phiên hoặc thực hiện một giao dịch khác.
+A cache hit reduces latency, but it does not guarantee that the entire login flow avoids the database. A request may read configuration from the cache and still write a session or execute another transaction.
 
-### 4.3. Cache cục bộ và cache phân tán
+### 4.3. Local Cache and Distributed Cache
 
-Cache cục bộ giữ dữ liệu trong một node. Khi dữ liệu nền thay đổi, các node khác cần nhận tín hiệu để bỏ hoặc cập nhật bản sao không còn hợp lệ.
+A local cache keeps data within a single node. When underlying data changes, other nodes must receive a signal to evict or update copies that are no longer valid.
 
-Cache phân tán chia trách nhiệm lưu dữ liệu giữa các thành viên của cụm và có thể duy trì bản sao theo cấu hình. Không phải mọi node đều phải chứa toàn bộ dữ liệu. Vì vậy, node nhận HTTP request có thể cần liên lạc với node khác để xử lý trạng thái liên quan.
+A distributed cache partitions storage responsibility across cluster members and may maintain replicas according to configuration. Not every node has to hold all data. Therefore, the node receiving an HTTP request may need to communicate with another node to handle the associated state.
 
-Số bản sao, khả năng chịu mất node và chi phí mạng có quan hệ với nhau. Tăng bản sao có thể tăng khả năng chịu lỗi, nhưng cũng tăng tài nguyên và lượng dữ liệu đồng bộ. Không nên tự chọn con số chỉ bằng cách nhìn số replica của dịch vụ.
+Replication count, node-loss tolerance, and network cost are interrelated. Increasing replicas can improve fault tolerance, but it also increases resource usage and synchronization traffic. Do not choose a number arbitrarily just by looking at the service replica count.
 
-## 5. Một luồng đăng nhập đi qua ba thành phần như thế nào?
+## 5. How Does a Login Flow Traverse the Three Components?
 
-Giả sử một cổng nhân viên dùng OpenID Connect Authorization Code Flow, có PKCE ở loại client cần sử dụng. Người dùng bắt đầu đăng nhập và có thể phải nhập thêm mã MFA.
+Suppose an employee portal uses the OpenID Connect Authorization Code Flow, with PKCE for client types that require it. The user initiates login and may also need to enter an MFA code.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant A as Ứng dụng
+    participant U as Browser
+    participant A as Application
     participant L as Load balancer
     participant K as Keycloak node
-    participant C as Lớp cache / cụm
-    participant D as Database hoặc nguồn danh tính
-    U->>A: Truy cập chức năng cần đăng nhập
-    A-->>U: Chuyển hướng đến authorization endpoint
-    U->>L: Gửi yêu cầu đăng nhập
-    L->>K: Chọn node khỏe mạnh
-    K->>C: Đọc cấu hình và trạng thái đăng nhập
-    opt Dữ liệu chưa có hoặc cần giao dịch
-        K->>D: Đọc dữ liệu / xác minh qua provider / ghi trạng thái
-        D-->>K: Kết quả
+    participant C as Cache / cluster layer
+    participant D as Database or identity source
+    U->>A: Access feature requiring login
+    A-->>U: Redirect to authorization endpoint
+    U->>L: Send login request
+    L->>K: Select healthy node
+    K->>C: Read configuration and login state
+    opt Data missing or transaction required
+        K->>D: Read data / verify via provider / write state
+        D-->>K: Result
     end
-    K-->>U: Yêu cầu xác thực theo flow
-    U->>L: Hoàn thành bước xác thực
-    L->>K: Chuyển tiếp yêu cầu
-    K->>C: Truy cập hoặc cập nhật trạng thái phiên
-    K-->>U: Chuyển hướng về ứng dụng kèm authorization code
-    U->>A: Truy cập redirect URI
-    A->>L: Đổi code lấy token theo loại client
+    K-->>U: Prompt authentication per flow
+    U->>L: Complete authentication step
+    L->>K: Forward request
+    K->>C: Access or update session state
+    K-->>U: Redirect back to application with authorization code
+    U->>A: Access redirect URI
+    A->>L: Exchange code for tokens per client type
     L->>K: Token request
     K-->>A: Token response
 ```
 
-Đây là sơ đồ khái quát, không thể hiện mọi bước ghi database, tương tác MFA hoặc xác thực client. Với ứng dụng công khai như ứng dụng di động hay trình duyệt, token request có thể do chính ứng dụng gửi thay vì một backend.
+This is a high-level diagram and does not show every database write, MFA interaction, or client authentication step. For public applications such as mobile or browser apps, the token request may be sent directly by the application itself rather than a backend.
 
-Những điểm cần rút ra:
+Key takeaways:
 
-- Quá trình đăng nhập gồm nhiều HTTP request. Các request liên tiếp không nhất thiết đến cùng một node.
-- Trạng thái đang đăng nhập phải có thể được xử lý theo topology cache đã thiết kế.
-- Cấp token và refresh token có thể phát sinh tải ghi cũng như tải đọc.
-- Sau khi có access token, API xác minh JWT cục bộ thường không cần lặp lại toàn bộ luồng này.
+- The login process consists of multiple HTTP requests. Consecutive requests do not necessarily land on the same node.
+- In-progress login state must be handleable according to the designed cache topology.
+- Token issuance and token refresh can generate write load as well as read load.
+- Once an access token is obtained, an API performing local JWT verification usually does not need to repeat this entire flow.
 
-Với SAML, thông điệp và endpoint khác OIDC, nhưng server vẫn cần đọc cấu hình client, xác thực người dùng và xử lý trạng thái phiên. Nguyên tắc tách server, lưu trữ bền vững và trạng thái tạm vẫn hữu ích.
+With SAML, the messages and endpoints differ from OIDC, but the server still needs to read client configuration, authenticate the user, and handle session state. The principle of separating the server, persistent storage, and transient state remains useful.
 
-## 6. Tính nhất quán: thay đổi đã lưu chưa chắc mọi token đã thay đổi
+## 6. Consistency: Saved Changes Do Not Automatically Update Every Token
 
-Giả sử một quản trị viên xóa role `report-exporter` khỏi người dùng. Có ba lớp cần phân biệt:
+Suppose an administrator removes the `report-exporter` role from a user. Three layers must be distinguished:
 
-1. **Dữ liệu bền vững:** quan hệ role đã được cập nhật thành công trong database.
-2. **Bản sao trong cache:** các node cần loại bỏ dữ liệu cũ thông qua cơ chế cache và invalidation.
-3. **Bằng chứng đã cấp:** access token đã phát hành trước thay đổi có thể vẫn chứa role cũ đến khi hết hạn, trừ khi hệ thống có cơ chế kiểm tra và thực thi thu hồi phù hợp.
+1. **Persistent data:** the role relationship has been successfully updated in the database.
+2. **Cache copies:** nodes must evict stale data through the caching and invalidation mechanism.
+3. **Issued assertions:** access tokens issued before the change may still contain the old role until expiration, unless the system has an appropriate checking and revocation enforcement mechanism.
 
-Ngay cả khi cache đã nhất quán, một API chỉ xác minh JWT cục bộ cũng không tự biết rằng role trong database vừa bị xóa. Đây là khác biệt giữa cập nhật trạng thái danh tính và kiểm soát hiệu lực của token đã cấp.
+Even when the cache is consistent, an API that only verifies JWTs locally does not automatically know that a role in the database was just removed. This is the difference between updating identity state and controlling the validity of already-issued tokens.
 
-Vì vậy, khi thiết kế thời gian thu hồi quyền, cần kết hợp thời hạn token, xử lý phiên, chính sách refresh và cách API kiểm tra quyền. Xóa cache đơn thuần không phải cơ chế thu hồi toàn bộ access token.
+Therefore, when designing permission revocation windows, you must combine token lifetimes, session handling, refresh policies, and how the API checks permissions. Simply clearing the cache is not a mechanism for revoking all access tokens.
 
-Không cập nhật trực tiếp bảng database để quản lý user hoặc client. Cách làm này có thể bỏ qua kiểm tra nghiệp vụ, quan hệ dữ liệu và cơ chế invalidation. Dùng giao diện quản trị hoặc API quản trị được hỗ trợ để thay đổi trạng thái.
+Do not update database tables directly to manage users or clients. Doing so can bypass business validation, data relationships, and invalidation mechanisms. Use the supported admin console or Admin REST API to modify state.
 
-## 7. Nhiều node và tính sẵn sàng cao
+## 7. Multiple Nodes and High Availability
 
-### 7.1. Điều kiện để một cụm phục vụ ổn định
+### 7.1. Conditions for a Stable Serving Cluster
 
-Một triển khai nhiều node cần ít nhất các yếu tố sau:
+A multi-node deployment requires at least the following elements:
 
-- Load balancer chỉ chuyển yêu cầu đến node sẵn sàng phục vụ.
-- Các node có cấu hình tương thích, cùng cơ sở dữ liệu và cùng nhận diện triển khai.
-- Cơ chế khám phá thành viên và giao tiếp cụm hoạt động trong môi trường mạng thực tế.
-- Database có khả năng chịu lỗi và có quy trình phục hồi được kiểm chứng.
-- Đủ tài nguyên dự phòng để các node còn lại tiếp nhận tải khi một node mất.
-- Cấu hình hostname, HTTPS và proxy nhất quán để redirect URI, issuer và cookie hoạt động đúng.
+- The load balancer routes requests only to ready nodes.
+- Nodes have compatible configurations, share the same database, and share the same deployment identity.
+- Member discovery and cluster communication work in the actual network environment.
+- The database is fault-tolerant and has a verified recovery procedure.
+- Sufficient spare capacity exists for remaining nodes to absorb load if one node is lost.
+- Hostname, HTTPS, and proxy configurations are consistent so redirect URIs, issuer, and cookies work properly.
 
-Một cụm ba node trước một database đơn lẻ vẫn có điểm lỗi tập trung ở tầng dữ liệu. Ngược lại, database có bản sao dự phòng nhưng mạng cụm bị chặn vẫn có thể làm việc xử lý phiên gặp sự cố.
+A three-node cluster in front of a single database still has a single point of failure at the data tier. Conversely, a database with replicas coupled with blocked cluster networking can still cause session handling failures.
 
-### 7.2. Sticky session có ích nhưng không thay thế khả năng chịu lỗi
+### 7.2. Sticky Sessions Help, but Do Not Replace Fault Tolerance
 
-Sticky session giúp các request liên tiếp của một trình duyệt ưu tiên cùng node. Trong topology phù hợp, điều này có thể giảm truy cập cache qua mạng và cải thiện hiệu năng.
+Sticky sessions help consecutive requests from a browser prefer the same node. In an appropriate topology, this can reduce cross-network cache lookups and improve performance.
 
-Tuy nhiên, load balancer vẫn cần chuyển lưu lượng sang node khỏe khác khi node cũ mất. Nếu trạng thái cần thiết không tồn tại ở nơi có thể tiếp cận được sau sự cố, sticky session không thể cứu luồng đó. Cần hiểu chính xác loại phiên nào được lưu bền vững và loại trạng thái nào chỉ tồn tại tạm thời.
+However, the load balancer still must route traffic to another healthy node when the original node is lost. If required state does not exist somewhere reachable after the failure, sticky sessions cannot save that flow. You must know precisely which session types are persisted and which state exists only transiently.
 
-### 7.3. Session bền vững và session trong bộ nhớ
+### 7.3. Persistent Sessions and In-Memory Sessions
 
-Khả năng sống sót của phiên phụ thuộc chế độ lưu trữ, không chỉ số node:
+Session survival depends on the storage mode, not just the node count:
 
-- Khi một loại phiên được lưu bền vững và có thể khôi phục, việc mất bản sao cache không đồng nghĩa phiên đó đã bị xóa vĩnh viễn.
-- Với trạng thái chỉ nằm trong bộ nhớ, mất tất cả bản sao tương ứng có thể làm mất trạng thái.
-- Authentication session đang chạy có thể có vòng đời và cách bảo toàn khác user session đã hoàn tất đăng nhập.
+- When a session type is stored persistently and can be recovered, losing a cache copy does not mean that session has been permanently deleted.
+- For state held only in memory, losing all corresponding replicas can lose that state.
+- An active authentication session may have a different lifecycle and preservation model than a completed user session.
 
-Không suy rằng “database còn thì mọi màn hình đăng nhập đang mở đều tiếp tục được”, cũng không suy rằng “restart cụm sẽ luôn đăng xuất mọi người”. Phải kiểm tra phiên bản, cấu hình và từng loại phiên.
+Do not assume "as long as the database is up, every open login screen can continue," nor assume "restarting the cluster will always log everyone out." You must check the version, configuration, and each session type.
 
-### 7.4. Khởi động lại và nâng cấp
+### 7.4. Restarts and Upgrades
 
-Khi node mới khởi động, cache có thể chưa nóng và việc tham gia cụm cần thời gian. Mở lưu lượng quá sớm có thể làm tăng lỗi hoặc tải đột biến lên database.
+When a new node starts, its cache may be cold and joining the cluster takes time. Opening traffic too early can increase errors or cause a spike in database load.
 
-Nâng cấp còn có thể liên quan schema database và tương thích giữa các node. Không mặc định mọi cặp phiên bản có thể chạy chung trong một lần rolling update. Quy trình cần theo đúng đường nâng cấp được hỗ trợ và có kế hoạch sao lưu, phục hồi tương thích.
+Upgrades may also involve database schemas and compatibility across nodes. Do not assume any pair of versions can run together during a rolling update. Procedures must follow supported upgrade paths and have compatible backup and recovery plans.
 
-## 8. Chẩn đoán theo ranh giới thành phần
+## 8. Diagnosing by Component Boundaries
 
-| Triệu chứng | Giả thuyết nên kiểm tra | Bằng chứng hữu ích |
+| Symptom | Hypotheses to check | Useful evidence |
 | --- | --- | --- |
-| Đăng nhập chậm trên mọi node | Database chậm, pool cạn, provider bên ngoài chậm | Độ trễ truy vấn, thời gian chờ pool, độ trễ LDAP/IdP |
-| Chỉ một node có lỗi tăng cao | Tài nguyên node, kết nối DB, cấu hình hoặc kết nối cụm của node đó | Tỷ lệ lỗi theo node, log, trạng thái thành viên, tài nguyên |
-| Đổi node giữa luồng làm đăng nhập thất bại | Trạng thái authentication session hoặc giao tiếp cache không hoạt động đúng | Lỗi phiên không tồn tại, topology, lỗi truyền thông cụm |
-| Sau restart, database chịu tải lớn | Cache lạnh, nhiều phiên hoặc cấu hình cần nạp lại | Cache miss, tốc độ truy vấn, độ trễ trong giai đoạn warm-up |
-| Thêm node nhưng hiệu năng giảm | Tổng pool quá lớn, nghẽn DB hoặc tăng chi phí giao tiếp cache | Số kết nối, tải database, lưu lượng mạng, độ trễ cache |
-| Đã bỏ role nhưng API vẫn cho phép | Access token cũ hoặc cơ chế kiểm tra quyền của API | Thời điểm cấp/hết hạn token, claim, phương thức xác minh |
-| Đăng nhập mới lỗi nhưng một số API vẫn chạy | Keycloak hoặc một phụ thuộc đang lỗi; API còn token hợp lệ | Token endpoint, hạn token, loại kiểm tra của API |
+| Login is slow across all nodes | Slow database, exhausted pool, slow external provider | Query latency, pool wait time, LDAP/IdP latency |
+| Errors spike on only one node | Node resources, DB connectivity, configuration, or cluster link of that node | Per-node error rate, logs, cluster membership state, resources |
+| Switching nodes mid-flow fails login | Authentication session state or cache communication not working properly | Session-not-found errors, topology, cluster communication errors |
+| High database load after restart | Cold cache, many sessions or configs needing reload | Cache misses, query rate, latency during warm-up |
+| Adding nodes decreases performance | Total pool too large, DB bottleneck, or increased cache communication overhead | Connection count, database load, network traffic, cache latency |
+| Role removed but API still allows access | Old access token or API permission-checking mechanism | Token issuance/expiration times, claims, verification method |
+| New logins fail but some APIs still work | Keycloak or a dependency is failing; APIs still have valid tokens | Token endpoint, token expiration, API validation type |
 
-Không kết luận “lỗi cache” chỉ từ việc đăng nhập không ổn định. Cần đối chiếu thời điểm, node, realm, luồng và phụ thuộc liên quan. Khi thu thập log, tránh ghi mật khẩu, mã OTP, authorization code hoặc token đầy đủ vào nhật ký.
+Do not conclude "cache failure" solely from unstable logins. Correlate timestamps, nodes, realms, flows, and related dependencies. When collecting logs, avoid recording passwords, OTP codes, authorization codes, or full tokens in logs.
 
-Một bộ quan sát tối thiểu nên trả lời được:
+A minimal observability baseline should answer:
 
-- Yêu cầu đang lỗi ở endpoint nào và trên node nào?
-- Thời gian chờ xảy ra ở HTTP, kết nối database, truy vấn hay provider bên ngoài?
-- Thành viên cụm có thay đổi bất thường không?
-- Có đợt restart, scale hoặc thay đổi cấu hình trùng thời điểm không?
-- Tỷ lệ cache miss và độ trễ đọc nguồn có tăng cùng nhau không?
+- Which endpoint and which node are experiencing request errors?
+- Are wait times occurring in HTTP, database connections, queries, or external providers?
+- Has cluster membership changed abnormally?
+- Did a restart, scaling event, or configuration change coincide with the timing?
+- Are cache miss rates and source read latencies rising together?
 
-Chỉ số cụ thể và tên metric phụ thuộc phiên bản. Cần hiểu ý nghĩa đo lường trước khi đặt ngưỡng cảnh báo.
+Specific metrics and metric names depend on the version. Understand what is being measured before setting alert thresholds.
 
-## 9. Bảo vệ từng tầng
+## 9. Securing Each Layer
 
-Ba thành phần tạo thành một chuỗi tin cậy và đều có dữ liệu nhạy cảm.
+The three components form a trust chain and all hold sensitive data.
 
-### Keycloak server và cổng truy cập
+### Keycloak Server and Access Edge
 
-Dùng HTTPS cho các kết nối cần bảo vệ, cấu hình hostname chính xác và chỉ tin các header do proxy hợp lệ cung cấp. Hạn chế quyền truy cập quản trị bằng các biện pháp phù hợp với tổ chức. Tài khoản quản trị và service account phải có quyền đúng nhu cầu.
+Use HTTPS for connections requiring protection, configure hostnames accurately, and trust forwarded headers only from valid proxies. Restrict administrative access using controls appropriate to the organization. Admin accounts and service accounts must have permissions scoped to actual need.
 
 ### Database
 
-Chỉ cho phép các nguồn mạng cần thiết kết nối vào database. Bảo vệ credential kết nối bằng cơ chế quản lý secret và phân quyền phù hợp. Tài khoản database phải đáp ứng yêu cầu vận hành và nâng cấp nhưng không được dùng chung một cách tùy tiện cho các ứng dụng khác.
+Allow database connections only from required network sources. Protect connection credentials using secrets management and appropriate access controls. The database account must meet operational and upgrade requirements but must not be arbitrarily shared with other applications.
 
-Bảo vệ bản sao lưu như dữ liệu sản xuất. Bản sao chứa thông tin danh tính, cấu hình và dữ liệu nhạy cảm; việc có password hash không làm nó trở thành dữ liệu công khai.
+Protect backups like production data. Backups contain identity data, configurations, and sensitive records; containing password hashes does not make them public data.
 
-### Cache và mạng cụm
+### Cache and Cluster Network
 
-Cache có thể chứa danh tính và trạng thái xác thực đang hoạt động. Giao tiếp cụm cần được giới hạn trong mạng được phép và được bảo vệ theo topology hỗ trợ. Không mở cổng cluster cho mạng công khai hoặc cho các workload không liên quan.
+The cache can hold active identities and authentication state. Cluster communication must be restricted to authorized networks and secured according to the supported topology. Do not expose cluster ports to public networks or unrelated workloads.
 
-Không coi ranh giới realm là ranh giới vật lý của CPU, bộ nhớ hoặc database. Một realm có tải bất thường có thể ảnh hưởng realm khác trong cùng triển khai. Khi cần cách ly tài nguyên hoặc yêu cầu vận hành mạnh hơn, phải đánh giá tách triển khai, bên cạnh việc tách realm.
+Do not treat realm boundaries as physical isolation boundaries for CPU, memory, or database capacity. A realm experiencing abnormal load can impact other realms in the same deployment. When stronger resource isolation or operational separation is needed, evaluate separate deployments in addition to separate realms.
 
-## 10. Ví dụ thiết kế: cổng nhân viên của doanh nghiệp
+## 10. Design Example: Enterprise Employee Portal
 
-Doanh nghiệp có 8.000 nhân viên, giờ cao điểm là đầu ngày làm việc. Hệ thống dùng một realm nội bộ, nhiều client cho cổng nhân viên, hệ thống báo cáo và ứng dụng di động. Người dùng được liên kết với nguồn danh tính của doanh nghiệp.
+An enterprise has 8,000 employees, with peak traffic at the start of the workday. The system uses one internal realm and multiple clients for the employee portal, reporting system, and mobile application. Users are federated with the enterprise identity source.
 
-Một thiết kế khởi đầu có thể gồm ba node Keycloak sau load balancer, database có cơ chế dự phòng và các kết nối cụm được giới hạn trong mạng nội bộ. Số node này chỉ là ví dụ; năng lực thực tế cần đo bằng tải đại diện cho hệ thống.
+An initial design might consist of three Keycloak nodes behind a load balancer, a database with failover redundancy, and cluster connections restricted to an internal network. This node count is only an example; actual capacity must be measured under load representative of the system.
 
-Các quyết định quan trọng gồm:
+Key decisions include:
 
-1. **Tính tải theo nghiệp vụ.** Đo đăng nhập có MFA, refresh token, truy cập quản trị và đợt đăng nhập tập trung; không chỉ đo một endpoint trả dữ liệu tĩnh.
-2. **Dự trù khi mất node.** Hai node còn lại phải đáp ứng mức tải được cam kết nếu một node ngừng hoạt động.
-3. **Dự trù database.** Tính tổng pool, độ trễ giao dịch và khả năng phục hồi sau failover.
-4. **Kiểm tra nguồn danh tính.** LDAP hoặc IdP bên ngoài phải đủ năng lực và có chính sách phù hợp khi gián đoạn.
-5. **Xác định hành vi phiên.** Ghi rõ loại phiên nào được lưu bền vững, có thể phục hồi đến đâu và luồng nào người dùng phải bắt đầu lại.
-6. **Xác định thời gian thu hồi quyền.** Chọn thời hạn token và cách API thực thi quyền để đáp ứng yêu cầu tổ chức.
+1. **Size load by business flow.** Measure logins with MFA, token refreshes, administrative access, and concentrated login bursts; do not measure only an endpoint returning static data.
+2. **Budget for node loss.** The remaining two nodes must handle committed load if one node stops operating.
+3. **Budget the database.** Calculate total pools, transaction latency, and recovery behavior after failover.
+4. **Verify the identity source.** External LDAP or IdP must have sufficient capacity and an appropriate outage policy.
+5. **Define session behavior.** Document which session types are persisted, how far they recover, and which flows require users to restart.
+6. **Define permission revocation windows.** Choose token lifetimes and API enforcement methods that satisfy organizational requirements.
 
-Một kịch bản diễn tập có giá trị là: trong khi người dùng đang đăng nhập và người khác đang refresh token, dừng một node; kiểm tra tỷ lệ thành công, thời gian phục hồi, lỗi luồng đang chạy và tải tăng trên database. Sau đó diễn tập database failover riêng để phân biệt khả năng chịu lỗi của tầng ứng dụng với tầng dữ liệu.
+A valuable drill scenario is: while users are logging in and others are refreshing tokens, stop one node; inspect success rate, recovery time, in-flight flow errors, and increased load on the database. Then rehearse database failover separately to distinguish application-tier resilience from data-tier resilience.
 
-## 11. Những ngộ nhận cần tránh
+## 11. Misconceptions to Avoid
 
-**“Keycloak là ứng dụng stateless nên có thể bỏ qua cache.”** Mỗi tiến trình có thể được thay thế, nhưng hệ thống vẫn cần quản lý trạng thái danh tính, luồng đăng nhập và phiên. Khả năng thay node phụ thuộc kiến trúc lưu trữ và phối hợp trạng thái.
+**"Keycloak is a stateless application, so caching can be ignored."** Each process can be replaced, yet the system still must manage identity state, login flows, and sessions. Node replaceability depends on the storage and state coordination architecture.
 
-**“Cache chứa bản sao nên xóa toàn bộ lúc nào cũng an toàn.”** Một số cache hỗ trợ trạng thái tạm quan trọng. Ngay cả khi dữ liệu có thể nạp lại, xóa hàng loạt vẫn có thể tạo tải lớn và làm gián đoạn luồng đang hoạt động.
+**"The cache holds copies, so clearing everything is always safe."** Some caches support critical transient state. Even when data can be reloaded, mass eviction can generate heavy load and disrupt active flows.
 
-**“Ba replica tương đương HA hoàn chỉnh.”** Replica không giải quyết tự động lỗi database, IdP bên ngoài, load balancer hoặc mạng cụm.
+**"Three replicas equal complete HA."** Replicas do not automatically solve failures in the database, external IdP, load balancer, or cluster network.
 
-**“Tăng bộ nhớ cache sẽ giải quyết mọi vấn đề hiệu năng.”** Nghẽn có thể đến từ ghi database, pool kết nối, nguồn danh tính, CPU xử lý xác thực hoặc mạng. Cần có bằng chứng trước khi chỉnh tài nguyên.
+**"Increasing cache memory will solve all performance issues."** Bottlenecks can come from database writes, connection pools, identity sources, authentication CPU processing, or networking. Gather evidence before tuning resources.
 
-**“Cập nhật database hoặc cache là đủ để đổi hiệu lực mọi token.”** Token đã cấp có vòng đời và cơ chế kiểm tra riêng. Phải xét cách ứng dụng sử dụng token.
+**"Updating the database or cache is enough to change the validity of every token."** Issued tokens have their own lifecycle and validation mechanisms. You must consider how applications consume tokens.
 
-## 12. Tự kiểm tra kiến trúc
+## 12. Architecture Self-Check
 
-Trước khi chốt thiết kế, người vận hành cần giải thích được những câu hỏi sau:
+Before finalizing a design, operators should be able to answer the following questions:
 
-- Khi mất một node, dữ liệu nào có thể lấy từ node khác, dữ liệu nào lấy từ database và dữ liệu nào có thể mất?
-- Khi database gián đoạn, những luồng nào chắc chắn cần database và những thao tác nào chỉ có thể tiếp tục trong điều kiện nhất định?
-- Tổng số kết nối database tối đa khi scale và khi thay node là bao nhiêu?
-- Cụm phát hiện thành viên bằng cách nào, và mạng nào cho phép các node liên lạc?
-- Khi thay role, bằng chứng nào xác nhận thay đổi đã có hiệu lực ở database, cache và API?
-- Kế hoạch sao lưu có bao gồm database, secret, cấu hình và các kho khóa bên ngoài cần thiết không?
-- Sau phục hồi, người dùng và ứng dụng sẽ thấy hành vi gì đối với phiên và token đã cấp?
+- When a node is lost, which data can be retrieved from other nodes, which comes from the database, and which can be lost?
+- When the database is interrupted, which flows strictly require the database and which operations can continue only under specific conditions?
+- What is the maximum total number of database connections during scaling and node replacement?
+- How does the cluster discover members, and which network allows nodes to communicate?
+- When a role changes, what evidence confirms the change has taken effect in the database, cache, and APIs?
+- Does the backup plan include the database, secrets, configurations, and any required external key stores?
+- After recovery, what behavior will users and applications observe for existing sessions and issued tokens?
 
-Nắm được các câu trả lời này giúp lựa chọn cấu hình dựa trên yêu cầu thực tế: Keycloak server thực thi nghiệp vụ, database giữ trạng thái bền vững, còn cache hỗ trợ truy cập nhanh và phối hợp trạng thái. Tính sẵn sàng của hệ thống phụ thuộc cách cả ba lớp hoạt động cùng các thành phần mạng và nguồn danh tính liên quan.
+Knowing these answers helps drive configuration choices from real requirements: the Keycloak server executes business logic, the database holds persistent state, and the cache supports fast access and state coordination. System availability depends on how all three layers operate alongside related network components and identity sources.

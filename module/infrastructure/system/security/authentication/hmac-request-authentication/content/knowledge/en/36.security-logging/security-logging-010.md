@@ -1,82 +1,82 @@
-# Log correlation trong xác thực HTTP request bằng HMAC
+# Log Correlation in HTTP Request Authentication with HMAC
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong hệ thống máy gọi máy, một HTTP request có thể đi qua API gateway, reverse proxy, bộ lọc bảo mật, HMAC verifier, bộ nhớ chống replay và nhiều dịch vụ nghiệp vụ. Một lỗi `401 Unauthorized` từ backend có thể liên quan đến chữ ký sai, canonical request không khớp sau khi gateway rewrite, key đã bị thu hồi, timestamp quá hạn hoặc nonce đã dùng. Nếu log ở mỗi hop không có cách **liên kết sự kiện** với nhau, đội vận hành khó xác định cùng một request đã đi qua những thành phần nào.
+In machine-to-machine architectures, an HTTP request can traverse an API gateway, reverse proxy, security filters, an HMAC verifier, an anti-replay store, and multiple business services. A `401 Unauthorized` from the backend might stem from a bad signature, canonical request mismatch after a gateway rewrite, a revoked key, an expired timestamp, or a reused nonce. Without a way to **link events** across logs at every hop, operations teams struggle to trace which components a single request passed through.
 
-**Log correlation** là kỹ thuật gắn những sự kiện có liên quan vào một ngữ cảnh nhận diện nhất quán, thường gồm request ID, trace ID và span ID. Nó phục vụ **quan sát và điều tra**, không phải cơ chế xác thực hoặc phân quyền. Một trace ID do client tự cung cấp không chứng minh client có quyền thực hiện request; quyền ấy chỉ có được sau khi server xác minh HMAC và tra chính sách đáng tin cậy.
+**Log correlation** attaches related events to a consistent identifying context—typically consisting of a request ID, trace ID, and span ID. It serves **observability and investigation**, never authentication or authorization. A client-supplied trace ID does not prove the client is authorized to invoke the request; authorization follows only after the server verifies the HMAC and consults trusted policies.
 
-Bài thuộc chương **Security logging** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng shared secret và canonical request chứa method, URI, signed headers hoặc body theo hợp đồng ký; đồng thời kiểm tra timestamp/nonce chống replay, key rotation và những biến đổi qua proxy/gateway.
+This lesson belongs to the **Security logging** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication using shared secrets and canonical requests covering method, URI, signed headers, or body per signing contract, alongside timestamp/nonce anti-replay, key rotation, and proxy/gateway transformations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request ID, trace ID, span ID, client ID, key ID, nonce và idempotency key.
-- Liên kết log xuyên gateway, Spring Security, HMAC verifier, nonce store và business service.
-- Chọn nguồn tin cậy cho correlation fields, chống giả mạo/log injection từ header.
-- Tích hợp request ID với `OncePerRequestFilter`, `MDC` trong Spring MVC và `WebFilter`, Reactor `Context` trong WebFlux.
-- Thiết kế security audit events cho kết quả xác thực, replay, key rotation và từ chối phân quyền.
-- Kiểm thử correlation trong cả trường hợp thành công, `401`, `403`, lỗi hạ tầng và request có nhiều hop.
+- Distinguish request ID, trace ID, span ID, client ID, key ID, nonce, and idempotency key.
+- Correlate logs across gateways, Spring Security, HMAC verifiers, nonce stores, and business services.
+- Choose trusted sources for correlation fields and prevent header spoofing/log injection.
+- Integrate request IDs with `OncePerRequestFilter` and `MDC` in Spring MVC, and `WebFilter` and Reactor `Context` in WebFlux.
+- Design security audit events for authentication outcomes, replays, key rotation, and authorization denials.
+- Test correlation across successful requests, `401`, `403`, infrastructure failures, and multi-hop requests.
 
-## 2. Correlation ID không phải là danh tính client
+## 2. A Correlation ID Is Not a Client Identity
 
-Một request có thể mang nhiều loại định danh. Chúng có **vai trò và mức độ tin cậy khác nhau**:
+A request can carry multiple identifiers, each with a **distinct role and trust level**:
 
-| Trường | Đối tượng được nhận diện | Vòng đời điển hình | Có chứng minh danh tính HMAC không? |
+| Field | Entity Identified | Typical Lifecycle | Proves HMAC Identity? |
 | --- | --- | --- | --- |
-| `request_id` | Một HTTP request hoặc một lần xử lý ở một boundary | Sinh khi nhận request; duy trì trong các log tương ứng | **Không** |
-| `trace_id` | Một distributed trace liên kết nhiều dịch vụ | Có thể truyền xuyên các hop | **Không** |
-| `span_id` | Một công việc/operation trong một trace | Thay đổi giữa các span | **Không** |
-| `client_id` | Ứng dụng/đối tác đã xác thực | Ổn định theo registry, có thể qua nhiều key version | **Có**, nhưng chỉ sau verifier thành công |
-| `key_id` | Mã định vị key version để tra secret | Thay đổi khi rotation | **Không** nếu mới chỉ đọc header |
-| `nonce` | Giá trị dùng một lần để chống replay | Phải độc lập giữa các request được ký theo hợp đồng | **Không**; là bằng chứng freshness khi kết hợp với HMAC |
-| `idempotency_key` | Nhận diện cùng một ý định nghiệp vụ qua retry | Theo hợp đồng API/business | **Không** |
-| `tenant_id` | Phạm vi dữ liệu gắn với client được xác minh | Theo policy phía server | Không tự chứng minh danh tính; phục vụ phân quyền |
+| `request_id` | One HTTP request or processing attempt at a boundary | Generated upon receipt; preserved across matching logs | **No** |
+| `trace_id` | A distributed trace spanning multiple services | Propagatable across hops | **No** |
+| `span_id` | One unit of work/operation inside a trace | Changes per span | **No** |
+| `client_id` | Authenticated application/partner | Stable per registry, potentially across key versions | **Yes**, but only after verifier succeeds |
+| `key_id` | Key version locator for secret lookup | Changes on rotation | **No** when merely read from headers |
+| `nonce` | Single-use anti-replay value | Must be distinct across signed requests per contract | **No**; freshness proof when combined with HMAC |
+| `idempotency_key` | Identifies the same business intent across retries | Per API/business contract | **No** |
+| `tenant_id` | Data isolation scope tied to verified client | Per server-side policy | Does not prove identity alone; used for authorization |
 
-Ví dụ client `partner-reporting` dùng key `reporting-v2` gửi `GET /integrations/orders/O-17`. Gateway tạo `request_id=req-edge-01`; backend tạo `request_id=req-backend-17`; cả hai có thể thuộc cùng một `trace_id`. Nếu verifier thành công, server mới xác nhận `client_id=partner-reporting` và `tenant_id=tenant-a`.
+For example, client `partner-reporting` uses key `reporting-v2` to send `GET /integrations/orders/O-17`. The gateway mints `request_id=req-edge-01`; the backend mints `request_id=req-backend-17`; both may share one `trace_id`. Once the verifier succeeds, the server confirms `client_id=partner-reporting` and `tenant_id=tenant-a`.
 
-**Không được đặt `client_id=request.getHeader("X-Client-Id")` vào security audit log trước khi xác minh.** Kẻ tấn công có thể tự điền client ID của đối tác khác, rồi khiến log trông giống như đối tác đó đang gửi request lỗi. Ngay cả `key_id` có thật trong registry cũng chỉ là tên khóa được khai báo; chữ ký sai không chứng minh ai đang cầm secret.
+**Never write `client_id=request.getHeader("X-Client-Id")` into security audit logs prior to verification.** An attacker can fill in another partner's client ID, making logs look as though that partner is sending failing requests. Even a real `key_id` in the registry is merely a claimed key name; a bad signature never proves who holds the secret.
 
-## 3. Hành trình correlation qua chuỗi xác thực HMAC
+## 3. Correlation Flow Across the HMAC Authentication Chain
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request + HMAC evidence"] --> B["Gateway: ingress request ID\ntracing context"]
-    B --> C["Proxy: route / rewrite\nforward correlation an toàn"]
+    A["Client sends HTTP request + HMAC evidence"] --> B["Gateway: ingress request ID\ntracing context"]
+    B --> C["Proxy: route / rewrite\nsafe correlation forwarding"]
     C --> D["Spring Security HMAC filter"]
     D --> E["Verifier: key + canonical bytes + MAC"]
-    E --> F{"HMAC, thời gian, nonce hợp lệ?"}
-    F -- "Không" --> L1["audit auth.failure\nrequest_id + trace_id\nclient_ref=unknown"]
-    F -- "Có" --> G["Registry xác nhận clientId / tenantId"]
+    E --> F{"HMAC, time, nonce valid?"}
+    F -- "No" --> L1["audit auth.failure\nrequest_id + trace_id\nclient_ref=unknown"]
+    F -- "Yes" --> G["Registry resolves clientId / tenantId"]
     G --> H["audit auth.success\nverified client_ref"]
-    H --> I{"Authority và tenant hợp lệ?"}
-    I -- "Không" --> L2["audit authz.denied\n403/404 theo policy"]
-    I -- "Có" --> J["Controller / downstream service"]
+    H --> I{"Authority and tenant valid?"}
+    I -- "No" --> L2["audit authz.denied\n403/404 per policy"]
+    I -- "Yes" --> J["Controller / downstream service"]
     J --> K["Business logs + trace spans"]
 ```
 
-**Mấu chốt:** correlation context thường phải được thiết lập **sớm**, trước khi HMAC verifier có thể trả `401`. Nếu chỉ tạo request ID sau khi authentication thành công thì những request cần điều tra nhất — signature sai, replay, key revoked — lại thiếu mã liên kết.
+**Key insight:** correlation context generally must be initialized **early**, before the HMAC verifier can return `401`. If you mint a request ID only after authentication succeeds, the exact requests most needing investigation—bad signatures, replays, revoked keys—lack a join key.
 
-Tuy vậy, correlation context tạo sớm **không được gán sẵn verified client ID**. Nên phân biệt hai pha:
+Still, an early correlation context **must never pre-populate a verified client ID**. Separate two phases:
 
-1. **Pre-authentication:** request ID và tracing metadata do boundary tin cậy sinh hoặc chuẩn hóa; chưa có danh tính HMAC đã chứng minh.
-2. **Post-authentication:** thêm `client_ref`/`tenant_ref` từ principal đã xác minh, rồi log kết quả authorization và nghiệp vụ.
+1. **Pre-authentication:** request ID and tracing metadata are generated or normalized by a trusted boundary; no proven HMAC identity exists yet.
+2. **Post-authentication:** enrich with `client_ref`/`tenant_ref` from the verified principal, then log authorization and business outcomes.
 
-## 4. Chọn nguồn request ID và trace context
+## 4. Choosing Sources for Request ID and Trace Context
 
-### 4.1. Request ID tại điểm vào
+### 4.1. Request ID at Entry Points
 
-Một thiết kế đơn giản và khó bị giả mạo:
+A simple, spoof-resistant design:
 
-- Tại điểm HTTP ingress mà tổ chức kiểm soát, **tạo một request ID mới** bằng bộ sinh ngẫu nhiên phù hợp hoặc ID duy nhất có chất lượng tương đương.
-- Đưa nó vào log của gateway, có thể trả trong response `X-Request-Id` cho bên gọi hỗ trợ điều tra.
-- Nếu có header `X-Request-Id` từ client, coi đó là **external correlation hint chưa xác thực**. Có thể từ chối, bỏ qua, hoặc giữ ở một trường riêng đã validate; không dùng làm ID nội bộ có giá trị audit.
-- Các hop tiếp theo nhận request ID **từ gateway đáng tin** qua kênh nội bộ đã kiểm soát; nếu không xác định được nguồn, backend tự tạo một local ID.
+- At an organization-controlled HTTP ingress point, **mint a fresh request ID** using a suitable random generator or equivalent unique ID.
+- Include it in gateway logs and optionally return it in the `X-Request-Id` response header for caller support.
+- Treat any client-sent `X-Request-Id` header as an **unverified external correlation hint**. Reject it, ignore it, or store it in a separate validated field—never use it as an authoritative internal audit ID.
+- Subsequent hops accept request IDs **from trusted gateways** over controlled internal channels; if origin cannot be verified, the backend mints a local ID.
 
-Không có chuẩn HTTP toàn cầu bắt buộc mọi hệ thống phải dùng tên `X-Request-Id`. Một ứng dụng có thể chọn tên khác; vấn đề là **nguồn phát sinh, validation, cách truyền và ngữ nghĩa phải được tài liệu hóa**.
+No global HTTP standard requires every system to name the header `X-Request-Id`. Applications may choose another name; what matters is that **origin, validation, propagation, and semantics are documented**.
 
 ### 4.2. W3C Trace Context
 
-Distributed tracing thường dùng các header `traceparent` và `tracestate`. Một giá trị `traceparent` hợp lệ ở phiên bản thông dụng có dạng:
+Distributed tracing commonly uses `traceparent` and `tracestate` headers. A valid `traceparent` in the current version has the form:
 
 ```text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
@@ -84,20 +84,20 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
           version        16-byte trace ID        8-byte parent ID flags
 ```
 
-Ví dụ này diễn tả một trace ID 16 byte và parent span ID 8 byte ở dạng hex. Các giá trị toàn số không không hợp lệ đối với các ID đó. Cần dùng thư viện tracing có hiểu đặc tả và version thay vì tự tách header bằng những phép substring thiếu kiểm tra.
+This example shows a 16-byte trace ID and an 8-byte parent span ID in hex. All-zero values are invalid for those IDs. Use a spec-aware, version-aware tracing library rather than parsing headers with unchecked substring slicing.
 
-Trace ID và span ID cho phép truy vấn mọi sự kiện của một cuộc gọi xuyên dịch vụ. Tuy nhiên:
+Trace IDs and span IDs enable querying all events for a cross-service call. However:
 
-- `traceparent` có thể xuất phát từ Internet và có thể được kẻ tấn công chọn; nó là **observability metadata**, không phải credential.
-- `tracestate` có thể chứa metadata của tracing vendor; phải giới hạn kích thước và kiểm soát nội dung, không đưa secret hoặc thông tin nhạy cảm vào đây.
-- `baggage` nếu được sử dụng để truyền ngữ cảnh có thể đi sang nhiều dịch vụ; **không đặt shared secret, full signature, client ID nhạy cảm hoặc quyền truy cập** vào baggage.
-- Tại trust boundary, tổ chức quyết định có tiếp nhận trace context ngoài, tạo trace mới hay nối trace bằng link. Quy tắc này cần nhất quán giữa các gateway.
+- `traceparent` can originate from the Internet and be chosen by an attacker; it is **observability metadata**, not a credential.
+- `tracestate` may carry tracing vendor metadata; bound its size and control contents—never place secrets or sensitive data inside.
+- `baggage`, if used for context propagation, travels across many services; **never put shared secrets, full signatures, sensitive client IDs, or permissions** into baggage.
+- At the trust boundary, decide consistently across gateways whether to accept external trace contexts, start new traces, or link traces.
 
-**Request ID và trace ID không bắt buộc giống nhau.** Một trace có thể chứa nhiều HTTP request tới các dịch vụ khác nhau, mỗi request có local request ID. Một request có thể có nhiều span (HMAC parse, key lookup, nonce claim, business query).
+**Request ID and trace ID do not have to be identical.** A trace can encompass multiple HTTP requests across services, each having its own local request ID. One request can also span multiple spans (HMAC parse, key lookup, nonce claim, business query).
 
-## 5. Quy tắc bảo mật cho correlation headers
+## 5. Security Rules for Correlation Headers
 
-HTTP client có thể gửi:
+An HTTP client may send:
 
 ```http
 POST /public-api/orders HTTP/1.1
@@ -113,29 +113,29 @@ Content-Type: application/json
 {"orderId":"O-17","amount":125000}
 ```
 
-Mặc định nên xem `X-Request-Id`, `traceparent` và các header forwarding từ Internet là **untrusted input**:
+By default, treat `X-Request-Id`, `traceparent`, and forwarding headers from the Internet as **untrusted input**:
 
-1. **Không tin để xác thực:** những trường này không chứng minh ai sở hữu shared secret, không cấp `GrantedAuthority` và không dùng làm tenant.
-2. **Không cho header injection:** giới hạn độ dài, số lượng, character set, header duplicates; không phản chiếu CR/LF và ký tự điều khiển trực tiếp vào log hoặc response.
-3. **Không thay thế bằng chứng HMAC:** thiếu `X-Signature` hoặc nonce sai vẫn phải trả lỗi xác thực dù request ID/traceparent trông hợp lệ.
-4. **Không để client chiếm dụng namespace:** một external request ID không được ghi đè ID nội bộ hoặc trở thành khóa phân quyền.
-5. **Tránh high-cardinality abuse:** không đưa request ID, trace ID, nonce hay client ID trực tiếp vào metric labels để hạn chế bùng nổ số lượng chuỗi thời gian.
-6. **Chỉ tin trusted gateway:** nếu backend dùng một header correlation nội bộ do edge phát hành, phải xác nhận traffic đến từ edge qua kênh/identity đáng tin và gateway đã xóa các giá trị do client tự gửi.
+1. **Never trust for authentication:** these fields neither prove shared-secret possession, grant `GrantedAuthority`, nor establish a tenant.
+2. **Prevent header injection:** bound length, count, character sets, and duplicate headers; never reflect CR/LF or control characters directly into logs or responses.
+3. **Never substitute for HMAC proof:** a missing `X-Signature` or bad nonce must still fail authentication even if `X-Request-Id`/`traceparent` look valid.
+4. **Prevent namespace hijacking:** an external request ID must never overwrite internal IDs or become an authorization key.
+5. **Avoid high-cardinality abuse:** never place request IDs, trace IDs, nonces, or client IDs straight into metric labels to prevent time-series explosions.
+6. **Trust only verified gateways:** if the backend honors an edge-issued internal correlation header, verify traffic comes from the edge over a trusted channel/identity and ensure the gateway stripped client-sent values.
 
-Một correlation ID không nhất thiết là bí mật; nhưng nếu server cho phép mọi client tự quyết định correlation ID, chúng có thể cố gắng khiến các log không liên quan bị gom chung. **Sự duy nhất và tính toàn vẹn của audit** cần dựa trên ID do hệ thống kiểm soát và log schema rõ ràng.
+A correlation ID is not necessarily secret, yet letting clients pick correlation IDs allows them to deliberately merge unrelated logs. **Audit uniqueness and integrity** require system-controlled IDs and explicit log schemas.
 
-## 6. Correlation có nằm trong canonical request HMAC không?
+## 6. Does Correlation Belong in the Canonical HMAC Request?
 
-Đây là quyết định của **hợp đồng ký**, không có quy tắc “luôn ký” hoặc “không bao giờ ký” mọi header correlation.
+This is a **signing-contract decision**, with no universal rule to "always sign" or "never sign" correlation headers.
 
-| Cách thiết kế | Ưu điểm | Rủi ro và điều kiện |
+| Design Choice | Pros | Risks and Conditions |
 | --- | --- | --- |
-| Không ký `X-Request-Id`/`traceparent` | Gateway có thể sinh hoặc cập nhật ID phục vụ quan sát mà không phá MAC | Không được sử dụng chúng như dữ liệu có giá trị xác thực/phân quyền |
-| Ký một correlation header ứng dụng | Ràng buộc giá trị đó với bytes được ký bởi client | Gateway phải giữ nguyên giá trị/định dạng; phải nằm trong required signed headers |
-| Gateway xác minh HMAC trước rewrite và tự tạo correlation | Tách rõ dữ liệu ký từ client và metadata nội bộ | Backend phải tin kết quả xác minh từ gateway qua đường bảo vệ |
-| Backend xác minh sau gateway | Verifier ở gần ứng dụng nghiệp vụ | Contract phải xác định rõ request-target/signed headers sau các biến đổi |
+| Omit `X-Request-Id`/`traceparent` from signing | Gateways can mint or update observability IDs without breaking MACs | Must never be relied on for authentication/authorization value |
+| Sign an application correlation header | Cryptographically binds that value to client-signed bytes | Gateways must preserve exact value/format; must be in required signed headers |
+| Gateway verifies HMAC pre-rewrite and mints correlation | Cleanly separates client-signed data from internal metadata | Backend must trust gateway's verification over a protected channel |
+| Backend verifies behind gateway | Verifier sits close to business application | Contract must define exact request-target/signed headers across transforms |
 
-Ví dụ client ký một canonical request gồm:
+Example where the client signs a canonical request containing:
 
 ```text
 POST
@@ -146,31 +146,31 @@ x-nonce:request-9c12
 sha256-body:<digest-of-raw-content-bytes>
 ```
 
-Trong ví dụ này, `X-Request-Id` không nằm trong dữ liệu ký; gateway có thể sinh ID riêng mà HMAC của message **không đổi**, miễn các thành phần được ký vẫn giữ semantics đúng hợp đồng. Nhưng nếu gateway rewrite `/public-api/orders` thành `/integrations/orders`, backend phải biết điểm trust boundary nào dùng để dựng canonical path; chỉ giữ request ID không thể sửa mismatch chữ ký.
+Here, `X-Request-Id` is excluded from signing input; the gateway can mint its own ID without altering the message HMAC, provided signed components preserve contract semantics. However, if the gateway rewrites `/public-api/orders` to `/integrations/orders`, the backend must know which trust boundary supplies the canonical path; keeping a request ID cannot fix a signature mismatch.
 
-Nếu quy định request ID là trường bắt buộc được ký, phải ghi nó vào hợp đồng byte-level, cố định encoding/whitespace, xử lý duplicate headers và yêu cầu mọi proxy giữ nguyên. Không có lý do bảo mật để đưa các header phụ thuộc hop như `Connection`, `Transfer-Encoding` vào signed headers xuyên proxy.
+If a contract mandates signing a request ID, specify it at the byte level, fix encoding/whitespace, handle duplicate headers, and require proxies to preserve it verbatim. There is no security reason to include hop-by-hop headers like `Connection` or `Transfer-Encoding` in signed headers across proxies.
 
-Timestamp và nonce được dùng để chống replay **phải nằm trong phạm vi xác thực HMAC**, khác với request ID dùng cho observability. Không được bỏ timestamp/nonce khỏi chữ ký chỉ vì “đã có trace ID”.
+Timestamp and nonce used for anti-replay **must remain inside HMAC coverage**, unlike request IDs used for observability. Never drop timestamp/nonce from signatures merely because "we already have a trace ID."
 
-## 7. Structured security events để dễ truy vấn xuyên hệ thống
+## 7. Structured Security Events for Cross-System Querying
 
-Một log dạng câu tự do như `"Failed for partner A"` khó liên kết và dễ bị nhầm thành danh tính xác thực. Nên định nghĩa schema thống nhất, ít trường nhưng đúng nguồn.
+Free-form log lines like `"Failed for partner A"` are hard to correlate and easily mistaken for verified identity. Define a unified, lean, provenance-accurate schema.
 
-| Trường sự kiện | Nguồn đáng tin | Ghi chú |
+| Event Field | Trusted Source | Notes |
 | --- | --- | --- |
-| `event` | Tên do code quy định: `hmac.auth.success`, `hmac.auth.failure`, `hmac.authz.denied` | Không lấy từ raw header |
-| `time` | Clock của server | Không lấy `X-Timestamp` làm thời gian ghi log |
-| `request_id` | ID nội bộ được cấp ở ingress/local boundary | Luôn có, kể cả khi auth fail |
-| `trace_id` / `span_id` | Tracing instrumentation được cấu hình | Hữu ích để tìm các span của cùng trace |
-| `service` | Tên service cấu hình | Không phải dữ liệu client gửi |
-| `route` | Route template/route key đã chuẩn hóa | Tránh log raw URI/query chứa PII |
-| `auth_stage` | `parse`, `mac`, `freshness`, `key`, `authorization` | Enum nội bộ |
-| `outcome` | `success`, `failure`, `denied`, `error` | Từ kết quả xử lý thực tế |
-| `reason` | Reason code nội bộ allowlist | Không dùng nguyên `Exception.getMessage()` |
-| `client_ref` | Principal đã xác thực từ registry | Trước đó: `unknown` |
-| `status` | HTTP status thực trả ra | `401` khác `403` |
+| `event` | Code-defined name: `hmac.auth.success`, `hmac.auth.failure`, `hmac.authz.denied` | Never from raw headers |
+| `time` | Server clock | Never use `X-Timestamp` as log event time |
+| `request_id` | Internal ID issued at ingress/local boundary | Always present, even when auth fails |
+| `trace_id` / `span_id` | Configured tracing instrumentation | Useful for finding spans of the same trace |
+| `service` | Configured service name | Not client-supplied data |
+| `route` | Normalized route template/route key | Avoid logging raw URI/query carrying PII |
+| `auth_stage` | `parse`, `mac`, `freshness`, `key`, `authorization` | Internal enum |
+| `outcome` | `success`, `failure`, `denied`, `error` | From actual processing result |
+| `reason` | Allowlisted internal reason code | Never raw `Exception.getMessage()` |
+| `client_ref` | Verified principal from registry | Before verification: `unknown` |
+| `status` | Actual returned HTTP status | `401` differs from `403` |
 
-Một sự kiện xác thực thành công:
+Authentication success event:
 
 ```json
 {
@@ -187,7 +187,7 @@ Một sự kiện xác thực thành công:
 }
 ```
 
-Một sự kiện sai chữ ký:
+Invalid signature event:
 
 ```json
 {
@@ -205,29 +205,29 @@ Một sự kiện sai chữ ký:
 }
 ```
 
-`MAC_MISMATCH` là reason **nội bộ**. API có thể trả cùng một phản hồi công khai cho chữ ký sai, key không tồn tại hoặc timestamp/nonce lỗi, tránh cho bên ngoài dùng response làm oracle dò secret/key. Correlation ID giúp đội hỗ trợ tìm sự kiện nội bộ mà không buộc phải tiết lộ lý do chi tiết trong response.
+`MAC_MISMATCH` is an **internal** reason. The API can return an identical public response for bad signatures, missing keys, or timestamp/nonce errors to prevent using responses as a key/secret-enumeration oracle. Correlation IDs let support look up internal events without disclosing granular reasons in public responses.
 
-`client_ref` ở đây có thể là ID đã được xác thực **hoặc pseudonym** theo chính sách bảo vệ dữ liệu. Nếu pseudonymize, sử dụng cơ chế có khóa audit riêng, không dùng shared secret ký HMAC để pseudonymize log.
+`client_ref` may be a verified ID **or a pseudonym** per data-protection policy. When pseudonymizing, use a dedicated audit key—never the HMAC request-signing shared secret.
 
-## 8. Error semantics: cùng một trace nhưng khác quyết định
+## 8. Error Semantics: Same Trace, Different Decisions
 
-| Trạng thái | HTTP thường dùng | Security event | `client_ref` trong audit |
+| Condition | Typical HTTP | Security Event | `client_ref` in Audit |
 | --- | --- | --- | --- |
-| Thiếu signature hoặc signature sai | `401 Unauthorized` | `hmac.auth.failure`, reason tương ứng | `unknown` |
-| Timestamp quá hạn hoặc nonce replay | `401` | `hmac.auth.failure`, reason `TIMESTAMP_EXPIRED`/`NONCE_REPLAY` | Thường `unknown` hoặc tham chiếu hạn chế theo policy |
-| Key bị thu hồi/chưa được phép dùng | `401` | `hmac.auth.failure`, reason `KEY_UNUSABLE` | `unknown` |
-| HMAC đúng nhưng thiếu `ORDER_CREATE` | `403 Forbidden` | `hmac.authz.denied` | Đã xác thực |
-| HMAC đúng nhưng truy cập dữ liệu tenant khác | `403` hoặc `404` theo chính sách | `hmac.authz.denied` hoặc domain denial | Đã xác thực |
-| Key/nonce store không sẵn sàng | Lỗi server phù hợp, thường `503` | `hmac.auth.infrastructure_error` | Không khẳng định success |
-| HMAC đúng, được phép và service thành công | `200/201` | `hmac.auth.success` và business event riêng | Đã xác thực |
+| Missing or wrong signature | `401 Unauthorized` | `hmac.auth.failure`, matching reason | `unknown` |
+| Expired timestamp or replayed nonce | `401` | `hmac.auth.failure`, reason `TIMESTAMP_EXPIRED`/`NONCE_REPLAY` | Typically `unknown` or restricted ref per policy |
+| Revoked/disallowed key | `401` | `hmac.auth.failure`, reason `KEY_UNUSABLE` | `unknown` |
+| Valid HMAC but missing `ORDER_CREATE` | `403 Forbidden` | `hmac.authz.denied` | Verified |
+| Valid HMAC yet accessing another tenant's data | `403` or `404` per policy | `hmac.authz.denied` or domain denial | Verified |
+| Key/nonce store unavailable | Appropriate server error, usually `503` | `hmac.auth.infrastructure_error` | Do not assert success |
+| Valid HMAC, authorized, service succeeds | `200/201` | `hmac.auth.success` and separate business event | Verified |
 
-Một trace có thể gồm một request tới gateway và một request khác tới backend; cả hai đều liên quan đến cùng một thất bại `401`. Trace ID hỗ trợ xem chuỗi chuyển tiếp, còn **request ID tại mỗi hop** cho biết sự kiện nào thuộc đúng HTTP request được xử lý tại hop đó.
+A single trace can include a request to the gateway and another to the backend, both tied to the same `401` failure. Trace ID links the overall chain, while **per-hop request IDs** identify the exact HTTP request handled at each hop.
 
-**Không được biến tracing thành security decision:** thiếu `traceparent`, trace không sampled hoặc tracing backend bị lỗi không phải lý do bỏ qua HMAC. Tracing nên là chức năng quan sát có kiểm soát; việc thiếu span không khiến chữ ký từ không hợp lệ thành hợp lệ.
+**Never turn tracing into a security decision:** a missing `traceparent`, an unsampled trace, or a failing tracing backend is never grounds to bypass HMAC. Tracing must remain controlled observability; a missing span never turns an invalid signature into a valid one.
 
-## 9. Spring MVC: thiết lập request ID trước HMAC filter
+## 9. Spring MVC: Setting Request ID Before the HMAC Filter
 
-Trong Servlet stack, `OncePerRequestFilter` có thể cấp request ID và gắn vào `MDC` để các log đồng bộ cùng thread mang chung trường. Ví dụ Java sau dùng ID server phát sinh thay vì tin `X-Request-Id` từ client.
+In the Servlet stack, a `OncePerRequestFilter` can mint a request ID and put it into `MDC` so synchronous logs on that thread share the field. The Java example below uses a server-generated ID rather than trusting client-supplied `X-Request-Id`.
 
 ```java
 import java.io.IOException;
@@ -249,7 +249,7 @@ public final class RequestCorrelationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
 
-        // Một ID local mới, kể cả khi client gửi X-Request-Id khác.
+        // Fresh local ID, even if the client sent a different X-Request-Id.
         String requestId = UUID.randomUUID().toString();
         request.setAttribute(REQUEST_ID_ATTRIBUTE, requestId);
         response.setHeader("X-Request-Id", requestId);
@@ -262,9 +262,9 @@ public final class RequestCorrelationFilter extends OncePerRequestFilter {
 }
 ```
 
-`UUID.randomUUID()` ở đây là lựa chọn đơn giản để có ID với xác suất trùng rất thấp. Nếu hệ thống cần định dạng khác, hãy dùng thư viện ID phù hợp, không chọn số đếm dễ bị giả mạo làm định danh security audit toàn cụm.
+`UUID.randomUUID()` is a straightforward choice yielding negligible collision probability. If your system needs another format, use a proper ID library—never predictable sequential counters as cluster-wide security audit identifiers.
 
-**Vị trí filter quan trọng:** correlation filter phải chạy đủ sớm để ngay cả lỗi xác thực xảy ra trong `HmacAuthenticationFilter` vẫn có `request_id`. Một cách cấu hình Spring Boot là đăng ký correlation filter **một lần** ở servlet container trước Spring Security:
+**Filter placement matters:** the correlation filter must run early enough that even authentication failures inside `HmacAuthenticationFilter` carry `request_id`. One Spring Boot configuration registers the correlation filter **once** in the servlet container ahead of Spring Security:
 
 ```java
 @Bean
@@ -277,11 +277,11 @@ FilterRegistrationBean<RequestCorrelationFilter> correlationRegistration() {
 }
 ```
 
-Ví dụ giả định Spring Boot phiên bản dùng Jakarta Servlet. Phải xác minh thứ tự thực tế của `DelegatingFilterProxy`/`FilterChainProxy` trong ứng dụng; nếu security filter được đăng ký sớm hơn, cần điều chỉnh thứ tự. Đừng đồng thời đăng ký cùng correlation filter như servlet bean và `http.addFilterBefore(...)` nếu không có lý do rõ ràng — điều đó dễ gây double execution.
+This assumes a Spring Boot version using Jakarta Servlet. Verify the actual order of `DelegatingFilterProxy`/`FilterChainProxy` in your app; adjust order if security filters register earlier. Never register the same correlation filter both as a servlet bean and via `http.addFilterBefore(...)` without a clear reason—that causes double execution.
 
-### 9.1. Ghi event ngay sau HMAC verifier thành công
+### 9.1. Emitting Events Right After HMAC Verifier Succeeds
 
-Giả sử `AuthenticationManager` đã chạy verifier, kiểm tra signature, timestamp, nonce, key rotation và trả `Authentication` đáng tin cậy:
+Assuming `AuthenticationManager` invoked the verifier to check signature, timestamp, nonce, and key rotation and returned a trustworthy `Authentication`:
 
 ```java
 Authentication candidate =
@@ -296,25 +296,25 @@ try {
 } catch (AuthenticationException ex) {
     auditLogger.authFailure(
             request,
-            "INVALID_REQUEST_AUTHENTICATION"); // mã nội bộ chuẩn hóa
+            "INVALID_REQUEST_AUTHENTICATION"); // normalized internal code
     entryPoint.commence(request, response, ex);
     return;
 }
 
-// Chỉ sau khi verifier thành công mới được dùng principal làm client ID.
+// Use principal as client ID ONLY after verifier succeeds.
 HmacPrincipal principal = (HmacPrincipal) verified.getPrincipal();
 auditLogger.authSuccess(request, principal.clientId());
 ```
 
-`HmacAuthenticationToken`, `HmacPrincipal` và `auditLogger` là thành phần ứng dụng phải tự xây dựng; đoạn code này không thể chạy độc lập nếu thiếu chúng. `auditLogger` cần lấy request ID từ `REQUEST_ID_ATTRIBUTE` hoặc observation context đáng tin cậy, dùng structured fields, không ghi nguyên `ex.getMessage()`, raw signed headers hoặc key material.
+`HmacAuthenticationToken`, `HmacPrincipal`, and `auditLogger` are application-implemented components; this snippet cannot run standalone without them. `auditLogger` should fetch the request ID from `REQUEST_ID_ATTRIBUTE` or a trusted observation context, emit structured fields, and omit raw `ex.getMessage()`, raw signed headers, and key material.
 
-**Lưu ý về vòng đời MDC:** MDC thường gắn với thread. `try-with-resources` ở correlation filter dọn ngữ cảnh khi request đồng bộ kết thúc. Nếu Servlet async, thread pool hoặc `@Async` được sử dụng, cần cơ chế truyền ngữ cảnh phù hợp; đừng mặc định request ID của thread ban đầu tự có ở mọi thread khác.
+**MDC lifecycle note:** MDC is typically thread-bound. `try-with-resources` in the correlation filter cleans up context when a synchronous request completes. When using async Servlets, thread pools, or `@Async`, configure proper context propagation; never assume the initial thread's request ID follows automatically across threads.
 
-## 10. Spring WebFlux: correlation trong Reactor Context
+## 10. Spring WebFlux: Correlation in Reactor Context
 
-WebFlux dùng `WebFilter` nhận `ServerWebExchange` và trả `Mono<Void>`. Luồng xử lý có thể đổi scheduler/thread, nên không thể dựa vào một MDC `ThreadLocal` tự động theo request trên mọi operator.
+WebFlux uses `WebFilter`, accepting `ServerWebExchange` and returning `Mono<Void>`. Execution may switch schedulers/threads, so you cannot rely on a `ThreadLocal` MDC automatically following a request across all operators.
 
-Định nghĩa một giá trị correlation và filter:
+Define a correlation value and filter:
 
 ```java
 import java.util.UUID;
@@ -348,7 +348,7 @@ public final class ReactiveCorrelationWebFilter implements WebFilter {
 }
 ```
 
-Ở một reactive service nằm trong **cùng subscription**, đọc giá trị từ Reactor Context:
+In a reactive service within the **same subscription**, read the value from Reactor Context:
 
 ```java
 Mono<String> requestId =
@@ -356,15 +356,15 @@ Mono<String> requestId =
                 Mono.just(context.get(RequestCorrelation.class).requestId()));
 ```
 
-Ví dụ giả định filter này được đăng ký **một lần** ở vị trí đủ sớm và downstream thực thi trong cùng reactive chain. `Mono.deferContextual` đọc context vào thời điểm subscription. Nếu code tự gọi `subscribe()` tạo một subscription tách rời, hoặc đưa công việc sang hệ thống không truyền Reactor Context, ngữ cảnh có thể mất.
+This assumes the filter runs **once** early enough and downstream executes within the same reactive chain. `Mono.deferContextual` reads context at subscription time. If code manually calls `subscribe()` creating a detached subscription, or hands off work to a system that drops Reactor Context, context is lost.
 
-Với WebFlux, nên dùng khả năng **tracing/observation instrumentation** của stack (ví dụ Micrometer Tracing với một exporter/bridge phù hợp) để tự liên kết trace/span và, khi đã cấu hình context propagation đúng, MDC cho log backend. Không tự gắn `trace_id` vào `MDC` rồi mặc định mọi thread reactive có cùng giá trị; điều đó dễ gây log của request A bị gán nhầm sang B.
+In WebFlux, leverage your stack's **tracing/observation instrumentation** (such as Micrometer Tracing with an appropriate exporter/bridge) to link traces/spans and, when context propagation is configured, populate MDC for backend logs. Never manually write `trace_id` to `MDC` assuming every reactive thread holds the same value; doing so misattributes request A's logs to request B.
 
-Khi Security WebFilter xác thực thành công, lấy `client_ref` từ `Authentication` trong `ReactiveSecurityContextHolder`; không truyền client ID từ header chưa xác minh vào Reactor Context dưới nhãn “verified”. Nếu cần log event từ reactive manager, compose publisher bằng `flatMap`/`doOnNext` và quản lý vị trí phát event; **không gọi `subscribe()` thủ công trong filter**.
+When the security `WebFilter` authenticates successfully, extract `client_ref` from the `Authentication` inside `ReactiveSecurityContextHolder`; never place an unverified header client ID into Reactor Context labeled "verified." When logging events from a reactive manager, compose publishers with `flatMap`/`doOnNext` and manage emission sites carefully; **never call `subscribe()` manually inside a filter**.
 
-## 11. Ghép log tại gateway, backend và downstream
+## 11. Joining Logs Across Gateway, Backend, and Downstream
 
-Giả sử client gọi đường dẫn ngoài `/public-api/orders`, gateway rewrite thành `/integrations/orders` rồi backend gọi service thanh toán.
+Suppose a client calls external path `/public-api/orders`, the gateway rewrites it to `/integrations/orders`, and the backend calls a payment service.
 
 ```text
 Gateway:
@@ -374,7 +374,7 @@ Gateway:
 
 Order API:
   request_id      = backend-def
-  edge_request_id = edge-abc   # chỉ nhận từ gateway tin cậy
+  edge_request_id = edge-abc   # accepted only from trusted gateway
   trace_id        = 4bf92f3577b34da6a3ce929d0e0e4736
   route           = integrations.orders.create
   auth_outcome    = success
@@ -386,30 +386,30 @@ Payment service:
   span_id         = <span-of-payment-operation>
 ```
 
-Mỗi hop có thể dùng **local request ID riêng** nhưng liên kết qua `trace_id` và `edge_request_id` được bảo vệ. Nếu muốn một request ID duy nhất xuyên toàn bộ chuỗi, gateway phải phát hành và các downstream chỉ tin nó từ kênh nội bộ đáng tin; vẫn nên có cách nhận diện local attempts khi retry.
+Each hop can keep its own **local request ID** while linking via `trace_id` and a protected `edge_request_id`. If you want one single request ID across the whole chain, the gateway must mint it and downstream hops must trust it only over a secure internal channel—while still distinguishing local retry attempts.
 
-Các thay đổi do proxy cần được quan sát mà không lộ bí mật:
+Proxy transformations must be observable without leaking secrets:
 
-- Log **route template** hoặc route key, không log raw URI/query chứa token hay dữ liệu cá nhân.
-- Có thể ghi `canonical_contract_version` (ví dụ `v2`) và vị trí verify (`gateway` hoặc `backend`) để giúp tìm mismatch giữa client và server.
-- Không log nguyên canonical request, raw body, secret hoặc MAC phía server; đây có thể là dữ liệu nhạy cảm.
-- Nếu có `Forwarded`, `X-Forwarded-*`, `X-Original-URI`, backend chỉ dùng chúng để xác định request-target khi chúng được thiết lập và làm sạch bởi proxy đáng tin theo contract.
-- Chỉ chuyển `client_ref` đã xác thực giữa dịch vụ thông qua cơ chế bảo vệ, không dựa vào một header danh tính có thể được client trực tiếp điền.
+- Log **route templates** or route keys, never raw URIs/queries holding tokens or PII.
+- Record `canonical_contract_version` (e.g., `v2`) and verification point (`gateway` or `backend`) to catch client/server mismatches.
+- Never log full canonical requests, raw bodies, secrets, or server MACs; these can be sensitive.
+- If using `Forwarded`, `X-Forwarded-*`, or `X-Original-URI`, the backend may rely on them to reconstruct request targets only when set and sanitized by a trusted proxy per contract.
+- Forward verified `client_ref` between services only via protected mechanisms, never via an identity header clients can spoof directly.
 
-Correlation ID **không sửa được sự khác biệt canonical bytes**. Khi gateway rewrite URI đã ký làm MAC sai, phải giải quyết ở hợp đồng ký và trust boundary, không “tắt kiểm tra HMAC cho request có cùng trace ID”.
+Correlation IDs **do not fix mismatched canonical bytes**. When a gateway rewrites a signed URI causing a MAC failure, resolve it in the signing contract and trust boundary—never "skip HMAC checks for requests sharing a trace ID."
 
-## 12. Correlation cho replay, retry và key rotation
+## 12. Correlating Replays, Retries, and Key Rotation
 
-### 12.1. Replay: cùng nonce nhưng khác request ID
+### 12.1. Replay: Same Nonce, Different Request IDs
 
-Client gửi hai HTTP request có cùng `X-Nonce` và signature trong cửa sổ thời gian. Gateway có thể tạo **hai request ID khác nhau** vì đó là hai lần HTTP request riêng biệt. Nonce store phải phát hiện replay bằng thao tác ghi nhận duy nhất **nguyên tử** theo client/key và scope của hợp đồng, không dựa vào việc request ID có trùng hay không.
+A client sends two HTTP requests carrying the same `X-Nonce` and signature within the validity window. The gateway may assign **two different request IDs** because they are two separate HTTP requests. The nonce store must detect the replay via an **atomic** single-use write scoped to the client/key per contract, regardless of whether request IDs differ.
 
 ```text
 HTTP attempt A: request_id=req-101, nonce=N, auth=success
 HTTP attempt B: request_id=req-102, nonce=N, auth=failure (NONCE_REPLAY)
 ```
 
-Không ghi nguyên nonce, signature hoặc canonical request vào log chỉ để “nối” hai attempt. Nếu việc điều tra replay đòi hỏi correlation giữa nonce values, có thể dùng một **nonce fingerprint** được tạo bằng HMAC audit key **riêng**, với scope và TTL hạn chế:
+Never log raw nonces, signatures, or canonical requests merely to "link" the two attempts. If replay investigations require correlating nonce values, compute a **nonce fingerprint** with a **dedicated** HMAC audit key, bounded scope, and short TTL:
 
 ```text
 nonce_ref = truncate(
@@ -417,48 +417,48 @@ nonce_ref = truncate(
 )
 ```
 
-`encode(...)` phải là cách mã hóa không mơ hồ, ví dụ length-prefix từng field; `audit_key` không được là shared secret client dùng ký HTTP. Fingerprint phải được kiểm soát truy cập, retention và tránh làm metric label. Với request chưa chứng minh MAC, đừng gắn fingerprint của key được khai báo thành bằng chứng client đó thực sự gửi request.
+`encode(...)` must use unambiguous encoding such as length-prefixing each field; `audit_key` must never be the client's HTTP signing secret. Restrict access and retention on fingerprints and keep them out of metric labels. For requests failing MAC verification, never treat a fingerprint keyed by the claimed key as proof that client sent the request.
 
-### 12.2. Retry không phải replay được phép
+### 12.2. Retries Are Not Permitted Replays
 
-Một retry nghiệp vụ hợp lệ có thể là **HTTP request mới, timestamp/nonce mới, chữ ký mới**, trong khi dùng cùng idempotency key theo hợp đồng business. Cần phân biệt:
+A valid business retry is a **new HTTP request with a new timestamp/nonce and new signature**, sharing the same business idempotency key per contract. Distinguish:
 
-- `request_id`: một lần thử HTTP cụ thể.
-- `idempotency_key`: cùng một ý định nghiệp vụ có thể được retry.
-- `nonce`: giá trị chống tái sử dụng chữ ký/request.
+- `request_id`: a specific HTTP attempt.
+- `idempotency_key`: the same business intent across retries.
+- `nonce`: anti-replay value protecting a signature/request.
 
-Không dùng trace ID hoặc request ID để thay nonce store. Cũng không dùng nonce như idempotency key vì mục tiêu và chính sách TTL khác nhau.
+Never use trace IDs or request IDs in place of a nonce store. Nor use a nonce as an idempotency key, as their purposes and TTL policies differ.
 
-### 12.3. Key rotation
+### 12.3. Key Rotation
 
-`reporting-key-v1` và `reporting-key-v2` có thể đều ánh xạ tới `client_ref=partner-reporting` trong overlap window. Security audit nên liên kết theo client đã xác thực và, nếu có nhu cầu điều tra, thêm `key_version_ref` được phép ghi log. Khi key v1 bị thu hồi, request sử dụng nó phải thất bại theo policy, nhưng event thất bại **không tự khẳng định** client sở hữu key đó đã gửi request.
+`reporting-key-v1` and `reporting-key-v2` can both map to `client_ref=partner-reporting` during an overlap window. Security audits should correlate by the verified client and, if needed for diagnostics, include an allowable `key_version_ref`. Once key v1 is revoked, requests using it must fail per policy, and failure events **must not assert** the key's owner sent the request.
 
-Truy vấn theo correlation ID có thể giúp trả lời: “Tại request ID nào bắt đầu tăng `KEY_UNUSABLE` sau rotation?”, còn nguồn danh tính phải tiếp tục đến từ bước HMAC verifier.
+Querying by correlation ID answers: "Starting at which request ID did `KEY_UNUSABLE` rise after rotation?", while identity provenance still comes strictly from the HMAC verifier.
 
-## 13. Bảo mật, riêng tư và chất lượng dữ liệu log
+## 13. Security, Privacy, and Log Data Quality
 
-| Nguy cơ | Ví dụ | Biện pháp |
+| Risk | Example | Countermeasure |
 | --- | --- | --- |
-| Log forging | Client gửi request ID có CR/LF để tạo log giả | Backend tạo ID mới; validate/escape mọi hint bên ngoài |
-| Correlation poisoning | Nhiều client dùng cùng một ID tự chọn | Không coi external ID là internal audit ID |
-| Lộ credential | In raw `X-Signature`/shared secret/canonical bytes | Redact hoặc không log ngay tại điểm thu thập |
-| Rò danh tính | Log đầy đủ client ID/tenant ID khi không cần | Dùng pseudonym, RBAC, retention theo policy |
-| Sai danh tính trước auth | Dùng `X-Key-Id` làm `client_id` | `client_ref=unknown` cho failure; phân biệt `presented_key_ref` |
-| Lẫn MDC giữa request | Thread pool tái sử dụng thread | Dọn `MDC` trong `try/finally`/`MDCCloseable` |
-| Lẫn reactive context | Tự dùng MDC thread-local trong WebFlux | Reactor Context hoặc tracing context propagation đúng |
-| Cardinality quá cao | Metric label chứa request_id, nonce, trace_id | Chỉ dùng route, outcome, reason cho metrics |
-| Mất audit event | Log sink quá tải hoặc exporter không sẵn sàng | Queue có giới hạn, alert, chính sách audit failover |
-| Trace không đầy đủ | Sampling bỏ span của request lỗi | Thiết kế security audit độc lập với sampling của tracing |
+| Log forging | Client sends request ID with CR/LF to fake log lines | Backend mints fresh ID; validate/escape any external hints |
+| Correlation poisoning | Multiple clients reuse the same self-chosen ID | Never treat external IDs as internal audit IDs |
+| Credential exposure | Printing raw `X-Signature`/shared secret/canonical bytes | Redact or omit at collection point |
+| Identity leakage | Logging full client/tenant IDs unnecessarily | Use pseudonyms, RBAC, and policy-driven retention |
+| Pre-auth misattribution | Using `X-Key-Id` as `client_id` | Set `client_ref=unknown` on failure; isolate `presented_key_ref` |
+| Cross-request MDC leak | Servlet pool reuses worker thread | Clean up `MDC` via `try/finally`/`MDCCloseable` |
+| Reactive context mix-up | Naive thread-local MDC in WebFlux | Use Reactor Context or proper tracing context propagation |
+| Cardinality explosion | Metric labels carry `request_id`, nonce, or `trace_id` | Limit metrics to route, outcome, and reason |
+| Lost audit events | Log sink overloaded or exporter down | Bounded queues, alerting, explicit audit failover policy |
+| Incomplete traces | Sampling drops spans for failing requests | Keep security audits independent of trace sampling |
 
-**Audit log và distributed trace không hoàn toàn giống nhau.** Trace có thể được sampling và chịu TTL ngắn; security audit có thể cần lưu lâu hơn, chống sửa/xóa và quyền truy cập chặt chẽ hơn. Đừng chỉ dựa vào trace exporter để lưu bằng chứng vi phạm bảo mật; nên có audit sink và schema riêng theo yêu cầu tổ chức.
+**Audit logs and distributed traces are not identical.** Traces may be sampled and carry short TTLs; security audits may demand longer retention, immutability, and stricter access controls. Never rely solely on a trace exporter to preserve security evidence; maintain a dedicated audit sink and schema per organizational requirements.
 
-Time synchronization cũng quan trọng: log từ nhiều node phải dùng clock được quản lý để có thứ tự tương đối hợp lý. Nhưng không dùng thứ tự timestamp thay cho correlation ID vì clock skew giữa máy có thể làm đảo thứ tự sự kiện. Nếu có span duration, đó cũng không phải bằng chứng quyền truy cập.
+Time synchronization also matters: logs across nodes need managed clocks for reasonable relative ordering. Never substitute timestamp ordering for correlation IDs, because cross-host clock skew can invert event order. Span durations likewise confer no access proof.
 
-## 14. Kiểm thử correlation bằng MockMvc và WebTestClient
+## 14. Testing Correlation with MockMvc and WebTestClient
 
-### 14.1. Test tương quan HTTP response với audit
+### 14.1. Testing HTTP Response Correlation with Audits
 
-Giả sử ứng dụng có `CapturingAuditSink` là helper test lưu các event (không phải API Spring có sẵn):
+Assume the test suite provides a `CapturingAuditSink` helper recording events (not a built-in Spring API):
 
 ```java
 @SpringBootTest
@@ -493,11 +493,11 @@ class HmacCorrelationMvcTest {
 }
 ```
 
-Ví dụ cần test context có HMAC filter, authentication manager và audit sink thật hoặc test double đã cấu hình; test clock/nonce store phải được cô lập. Một HTTP status đúng `401` **chưa đủ**, vì yêu cầu của bài là log phải gắn đúng request ID mà **không tự tin header `X-Client-Id`**.
+The test context must wire the real or properly configured HMAC filter, authentication manager, and audit sink, with isolated test clocks and nonce stores. Simply getting `401` **is insufficient**, because the requirement is that logs carry the matching request ID **without trusting `X-Client-Id`**.
 
-### 14.2. Test WebFlux và correlation context
+### 14.2. Testing WebFlux and Correlation Context
 
-Với `WebTestClient`, tạo request đã ký hoặc cố ý ký sai; kiểm tra response `X-Request-Id` và event từ audit sink có cùng request ID. Trong test reactive context, nên dùng một endpoint/test service đọc `Mono.deferContextual(...)` để khẳng định ID có sẵn trong **cùng subscription** dù pipeline dùng `publishOn(...)`.
+With `WebTestClient`, send validly signed and intentionally mis-signed requests; assert the response `X-Request-Id` matches the audit sink event's request ID. In reactive context tests, have a test endpoint/service read `Mono.deferContextual(...)` to verify the ID remains present within the **same subscription** even across `publishOn(...)` hops.
 
 ```java
 webTestClient.get()
@@ -509,75 +509,75 @@ webTestClient.get()
         .expectHeader().exists("X-Request-Id");
 ```
 
-Test mẫu cố ý thiếu các bằng chứng HMAC khác; mục tiêu của nó là **correlation trên error path**, không phải test độ chính xác thuật toán HMAC. Một test riêng phải gửi chữ ký đúng với timestamp/nonce và test vector xác nhận để chứng minh verifier thật sự hoạt động.
+This sample deliberately omits other HMAC headers; its goal is **error-path correlation**, not testing HMAC math accuracy. Separate tests must send valid signatures with controlled timestamps, nonces, and verified test vectors to prove the verifier works end to end.
 
-### 14.3. Ma trận kiểm thử đầy đủ
+### 14.3. Complete Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| HMAC hợp lệ | Response, audit success và business event mang request/trace correlation nhất quán |
-| Signature sai | `401` có request ID, audit `client_ref=unknown`, không có side effect |
-| Client tự khai `X-Client-Id: victim` | Không ghi victim như client đã xác thực |
-| Client tự gửi request ID trùng với request khác | Internal request IDs vẫn độc lập |
-| Client gửi ký tự điều khiển trong correlation header | Reject/sanitize; không tạo log giả |
-| HMAC đúng nhưng thiếu authority | `403` có cùng request ID; `auth.success` và `authz.denied` phân biệt |
-| Hai HTTP requests dùng cùng nonce | Có hai request IDs; nonce store chặn request lặp |
-| Retry cùng ý định nghiệp vụ với nonce mới | Mỗi attempt có request ID riêng; idempotency key theo business contract |
-| Key rotation v1 → v2 | Events vẫn liên kết đúng một verified client reference |
-| Key v1 đã thu hồi | Auth failure không mạo nhận client; `401` |
-| Gateway rewrite path/header | Trace liên kết các hop; HMAC xác minh đúng contract hoặc fail closed |
-| Servlet thread được tái sử dụng | MDC request A không rò sang B |
-| WebFlux đổi scheduler | Reactor Context giữ correlation trong subscription; không lẫn request |
-| Tracing exporter bị lỗi hoặc sampling bỏ span | Security audit vẫn có request ID theo thiết kế |
-| Key/nonce store mất kết nối | Lỗi server phù hợp; audit infrastructure event có request ID |
-| Log chứa signature, secret hoặc raw body | Test redaction thất bại; phải sửa log emitter |
+| Valid HMAC | Response, audit success, and business events carry consistent request/trace correlation |
+| Invalid signature | `401` carries request ID, audit `client_ref=unknown`, zero side effects |
+| Client claims `X-Client-Id: victim` | Victim never logged as verified client |
+| Client reuses another request's request ID | Internal request IDs stay independent |
+| Client sends control chars in correlation header | Rejected/sanitized; no forged logs created |
+| Valid HMAC but missing authority | `403` shares request ID; `auth.success` and `authz.denied` separated |
+| Two HTTP requests reuse same nonce | Distinct request IDs; nonce store blocks second request |
+| Retry of same business intent with fresh nonce | Separate request ID per attempt; idempotency key follows business contract |
+| Key rotation v1 → v2 | Events still link to the same verified client reference |
+| Revoked key v1 | Auth failure never impersonates client; `401` |
+| Gateway rewrites path/headers | Trace links hops; HMAC verifies contract accurately or fails closed |
+| Servlet thread reused | Request A's MDC never leaks into B |
+| WebFlux switches schedulers | Reactor Context retains correlation inside subscription; no request mix-up |
+| Tracing exporter fails or sampling drops span | Security audit still keeps request ID per design |
+| Key/nonce store disconnected | Appropriate server error; infrastructure audit event carries request ID |
+| Logs contain signature, secret, or raw body | Redaction test fails; fix log emitter |
 
-Các kiểm thử HTTP trong ứng dụng không chứng minh gateway thực sự làm sạch `traceparent`, `X-Request-Id` hay các header nội bộ. Cần bổ sung E2E đi qua gateway/proxy thật, nhất là khi có TLS termination, rewrite path và các hop HTTP/1.1 ↔ HTTP/2.
+Application HTTP tests alone do not prove the gateway truly strips `traceparent`, `X-Request-Id`, or internal headers. Add E2E tests through the real gateway/proxy, especially across TLS termination, path rewrites, and HTTP/1.1 ↔ HTTP/2 hops.
 
-## 15. Bài thực hành: thiết kế correlation cho hai client HMAC
+## 15. Lab: Designing Correlation for Two HMAC Clients
 
-Xây hai endpoint:
+Build two endpoints:
 
-- `GET /integrations/orders/{id}` yêu cầu `ORDER_READ`.
-- `POST /integrations/orders` yêu cầu `ORDER_CREATE`.
+- `GET /integrations/orders/{id}` requiring `ORDER_READ`.
+- `POST /integrations/orders` requiring `ORDER_CREATE`.
 
-Policy server:
+Server policy:
 
-- `partner-reporting` thuộc `tenant-a` có `ORDER_READ` và hai key trong thời kỳ rotation.
-- `partner-fulfillment` thuộc `tenant-b` có `ORDER_READ`, `ORDER_CREATE`.
+- `partner-reporting` in `tenant-a` holds `ORDER_READ` and two keys in rotation.
+- `partner-fulfillment` in `tenant-b` holds `ORDER_READ` and `ORDER_CREATE`.
 
-Thực hiện lần lượt:
+Step-by-step tasks:
 
-1. Định nghĩa correlation contract: tên header request ID trả cho client, ai cấp phát, cách truyền qua gateway và cách tạo ID tại backend khi thiếu trusted upstream.
-2. Định nghĩa structured audit schema với `request_id`, `trace_id`, `span_id`, `event`, `auth_stage`, `outcome`, `reason`, `route` và `client_ref`.
-3. Ở MVC, viết correlation filter trước HMAC filter; gắn ID vào request attribute và MDC bằng scope có dọn dẹp. Ở WebFlux, dùng `WebFilter` và Reactor Context.
-4. Chỉ ghi verified client reference sau khi HMAC, timestamp/nonce và key status hợp lệ; log thất bại có `client_ref=unknown`.
-5. Test `401` sai MAC, `401` nonce replay, `403` thiếu quyền, `403/404` cross-tenant và `503` khi nonce store không sẵn sàng. Kiểm tra event có request ID, không có side effect sai.
-6. Tạo hai HTTP attempts dùng cùng nonce nhưng có request IDs khác nhau; chứng minh correlation không phải anti-replay.
-7. Mô phỏng key rotation v1/v2 trỏ cùng client; bảo đảm audit không nhầm key ID với client ID.
-8. Gửi request qua gateway thật có rewrite path và tracing headers để kiểm chứng trust boundary, propagated context và canonical request.
-9. Kiểm tra payload log không chứa shared secret, raw `X-Signature`, canonical request chứa PII hoặc raw body; kiểm tra retention, quyền truy cập và hành vi khi audit sink gián đoạn.
+1. Define the correlation contract: returned request-ID header name, issuing party, gateway forwarding rules, and backend ID minting when no trusted upstream exists.
+2. Define a structured audit schema containing `request_id`, `trace_id`, `span_id`, `event`, `auth_stage`, `outcome`, `reason`, `route`, and `client_ref`.
+3. In MVC, write a correlation filter before the HMAC filter, storing the ID in a request attribute and scoped, cleaned-up MDC. In WebFlux, use `WebFilter` and Reactor Context.
+4. Log verified client references only after HMAC, timestamp/nonce, and key status pass; failures log `client_ref=unknown`.
+5. Test `401` bad MAC, `401` nonce replay, `403` missing permission, `403/404` cross-tenant access, and `503` when the nonce store is down. Confirm events carry request IDs and cause no unintended side effects.
+6. Send two HTTP attempts with the same nonce and verify they receive distinct request IDs; prove correlation is not anti-replay.
+7. Simulate key rotation v1/v2 pointing to the same client; confirm audits never confuse key ID with client ID.
+8. Send requests through a real path-rewriting gateway with tracing headers to verify trust boundaries, propagated context, and canonical requests.
+9. Verify log payloads contain no shared secrets, raw `X-Signature`, PII-bearing canonical requests, or raw bodies; verify retention, access controls, and behavior when the audit sink is disrupted.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Request ID và nonce đều gắn với request, vậy có thể dùng một giá trị cho cả hai không?** Không nên đồng nhất. Request ID phục vụ liên kết log, nonce là một phần freshness được bảo vệ bằng HMAC và kiểm tra duy nhất nguyên tử. Chúng có hợp đồng, nguồn tin cậy và vòng đời khác nhau.
+**1. Both request ID and nonce are per-request—can one value serve both roles?** No. Request ID links logs, whereas nonce is an HMAC-protected freshness element checked atomically for single use. They differ in contract, trust source, and lifecycle.
 
-**2. Nhận `traceparent` từ client có nghĩa đã biết client nào gửi request chưa?** Chưa. Tracing context có thể bị client tự chọn; xác thực HMAC mới cung cấp principal đáng tin.
+**2. Receiving `traceparent` from a client means we know who sent the request?** Not yet. Tracing context can be client-chosen; only HMAC verification provides a trusted principal.
 
-**3. Vì sao tạo request ID trước HMAC verifier?** Vì request bị `401` do signature sai hoặc replay vẫn cần có log correlation để tìm nguyên nhân.
+**3. Why mint request IDs before the HMAC verifier runs?** Because `401` rejections from bad signatures or replays still need log correlation to diagnose root causes.
 
-**4. Có thể dùng `X-Key-Id` làm `client_ref` khi signature sai không?** Không. Key ID chỉ là dữ liệu client khai; nó chưa chứng minh ai sở hữu key. Dùng `unknown` hoặc reference `unverified` tách biệt nếu chính sách điều tra yêu cầu.
+**4. Can `X-Key-Id` serve as `client_ref` when a signature fails?** No. Key ID is client-claimed data and does not prove key ownership. Use `unknown`, or a separate `unverified` reference if investigative policy requires one.
 
-**5. Tại sao MDC trong Spring MVC cần được dọn sau request?** Thread servlet có thể được tái sử dụng. Nếu bỏ quên MDC, log request mới có thể mang request ID/client của request trước.
+**5. Why must MDC in Spring MVC be cleaned up after each request?** Servlet threads are pooled and reused. Leaving MDC dirty causes subsequent requests to inherit the prior request's ID or client.
 
-**6. Có thể dùng MDC thread-local như nhau trong WebFlux không?** Không mặc định. Reactive execution có thể đổi thread; nên dùng Reactor Context hoặc hệ thống context propagation/tracing đã được cấu hình.
+**6. Does thread-local MDC work the same way in WebFlux?** Not by default. Reactive execution switches threads; use Reactor Context or configured context propagation/tracing instrumentation.
 
-**7. Khi gateway rewrite path làm HMAC sai, thêm trace ID có sửa được không?** Không. Trace ID giúp điều tra các hop, nhưng canonical request và điểm xác minh vẫn phải khớp hợp đồng ký.
+**7. When a gateway rewrites a path causing HMAC failure, can adding a trace ID fix it?** No. Trace ID helps diagnose the hops, yet canonical requests and verification boundaries must still match the signing contract.
 
-**8. Security audit có thể chỉ dựa vào tracing exporter không?** Không luôn đúng. Tracing có thể bị sampling hoặc lưu ngắn hạn; security audit có thể cần độ bền, retention và kiểm soát truy cập riêng.
+**8. Can security audits rely exclusively on a tracing exporter?** Not always. Traces may be sampled or short-lived; security audits often require separate durability, retention, and access controls.
 
-## 17. Ghi nhớ
+## 17. Summary
 
-**Log correlation nối các bằng chứng vận hành, không thay thế bảo mật.** Hãy phát hành request ID từ boundary tin cậy, dùng trace/span ID để liên kết nhiều hop, gắn correlation vào cả đường thành công lẫn lỗi, và chỉ ghi **client reference đã xác minh** sau khi HMAC, timestamp/nonce và trạng thái key đạt yêu cầu. Trong Spring MVC, quản lý MDC theo vòng đời thread/request; trong Spring WebFlux, quản lý correlation theo Reactor Context và dùng tracing instrumentation phù hợp.
+**Log correlation connects operational evidence; it never replaces security.** Mint request IDs at trusted boundaries, use trace/span IDs to join across hops, attach correlation on both success and error paths, and emit **verified client references** only after HMAC, timestamp/nonce, and key state checks pass. In Spring MVC, scope MDC to the thread/request lifecycle; in Spring WebFlux, keep correlation in Reactor Context alongside proper tracing instrumentation.
 
-Để hệ thống HMAC an toàn và điều tra được, cần kết hợp canonical request chính xác qua gateway, nonce store chống replay, key rotation có kiểm soát, tách authentication với authorization, structured audit có redaction, và kiểm thử xuyên nhiều hop. Một `trace_id` hoặc `request_id` đẹp không thể biến chữ ký sai thành hợp lệ; nó chỉ giúp tìm **vì sao và ở đâu** request bị từ chối.
+Building a secure and debuggable HMAC system combines accurate canonical requests across gateways, an atomic anti-replay nonce store, controlled key rotation, separation of authentication and authorization, redacted structured audits, and multi-hop testing. A clean `trace_id` or `request_id` cannot turn an invalid signature into a valid one—it simply reveals **why and where** a request was rejected.

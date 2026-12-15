@@ -1,505 +1,505 @@
 # Privacy
 
-## 1. Privacy là mục tiêu bảo mật như thế nào?
+## 1. What kind of security objective is Privacy?
 
-**Privacy — quyền riêng tư**, trong thiết kế hệ thống, liên quan đến cách thông tin về con người được thu thập, sử dụng, liên kết, chia sẻ, lưu giữ và loại bỏ. Mục tiêu không chỉ là ngăn người lạ đọc dữ liệu, mà còn là giới hạn việc xử lý theo mục đích và điều kiện đã được xác định.
+**Privacy**, in system design, concerns how information about people is collected, used, linked, shared, retained, and disposed of. The objective is not only preventing strangers from reading data, but also restricting processing according to defined purposes and conditions.
 
-Một hệ thống có thể giữ dữ liệu rất kín nhưng vẫn tạo rủi ro riêng tư:
+A system can keep data strictly confidential yet still create privacy risks:
 
-- Thu thập ngày sinh đầy đủ dù nghiệp vụ chỉ cần biết người dùng thuộc một nhóm tuổi.
-- Dùng nội dung trao đổi hỗ trợ để xây dựng hồ sơ tiếp thị ngoài mục đích đã được quyết định.
-- Giữ lịch sử vị trí lâu hơn nhu cầu đã xác định.
-- Kết hợp các tập dữ liệu để suy ra thông tin mà cá nhân không dự kiến sẽ bị suy luận.
-- Cho phép lựa chọn tắt phân tích nhưng vẫn gửi sự kiện qua một SDK khác.
-- Xóa tài khoản trên giao diện nhưng giữ dữ liệu có thể liên kết trong báo cáo, chỉ mục và hàng đợi.
+- Collecting full date of birth even though business operations only need to know whether a user belongs to an age group.
+- Using support chat contents to build marketing profiles outside decided purposes.
+- Retaining location history longer than the identified need.
+- Combining datasets to infer information individuals did not expect to be inferred.
+- Offering a toggle to disable analytics while still sending events via another SDK.
+- Deleting an account in the UI while keeping linkable data in reports, search indexes, and queues.
 
-Những tình huống này không nhất thiết bắt đầu bằng một vụ xâm nhập. Chúng có thể xuất hiện trong luồng nghiệp vụ chạy đúng như mã đã viết.
+These scenarios do not necessarily begin with an intrusion. They can arise in business flows running exactly as coded.
 
-Một cách diễn đạt mục tiêu là:
+One way to state the objective is:
 
-> Hệ thống chỉ xử lý dữ liệu liên quan đến cá nhân trong phạm vi mục đích, dữ liệu, người nhận, thời hạn và điều kiện đã được xác định; cung cấp thông tin và cơ chế thực hiện lựa chọn hoặc yêu cầu phù hợp với chính sách áp dụng.
+> The system only processes individual-related data within the defined scope of purposes, data, recipients, retention periods, and conditions; and provides information and mechanisms to exercise choices or requests in line with applicable policies.
 
-Để triển khai được, câu trên phải được phân rã thành các yêu cầu cụ thể. “Tôn trọng quyền riêng tư” chưa phải tiêu chí nghiệm thu.
+To be implementable, that sentence must be decomposed into concrete requirements. "Respect privacy" is not yet an acceptance criterion.
 
-### 1.1. Phân biệt privacy với confidentiality
+### 1.1. Distinguishing privacy from confidentiality
 
-| Khía cạnh | Confidentiality — tính bí mật | Privacy — quyền riêng tư |
+| Aspect | Confidentiality | Privacy |
 | --- | --- | --- |
-| Câu hỏi chính | Ai được biết dữ liệu? | Vì sao, bằng cách nào và trong phạm vi nào dữ liệu được xử lý? |
-| Trọng tâm | Ngăn tiết lộ ngoài quyền | Quản lý việc xử lý dữ liệu liên quan đến con người trong suốt vòng đời |
-| Ví dụ vi phạm | Tài khoản tenant A đọc hội thoại tenant B | Hội thoại được giữ kín nhưng dùng cho mục đích khác chưa được cho phép |
-| Biện pháp hỗ trợ | Xác thực, phân quyền, mã hóa, lọc đầu ra | Giới hạn mục đích, giảm dữ liệu, lưu giữ có thời hạn, quản lý lựa chọn, kiểm soát chia sẻ |
-| Giới hạn | Có quyền đọc chưa có nghĩa được dùng cho mọi mục đích | Chính sách xử lý phù hợp vẫn cần bảo vệ khỏi đọc và sửa trái phép |
+| Primary question | Who may know the data? | Why, how, and within what scope is the data processed? |
+| Focus | Preventing unauthorized disclosure | Governing the lifecycle processing of data related to people |
+| Violation example | Account in tenant A reads tenant B's conversations | Conversations are kept confidential yet used for another unpermitted purpose |
+| Supporting controls | Authentication, authorization, encryption, output filtering | Purpose limitation, data minimization, bounded retention, preference management, sharing controls |
+| Limitation | Permission to read does not mean permission to use for every purpose | Proper processing policies still require protection against unauthorized reading and modification |
 
-Hai mục tiêu bổ trợ nhau. Không thể bảo vệ quyền riêng tư tốt nếu dữ liệu bị phát tán ngoài quyền. Tuy nhiên, mã hóa và phân quyền đúng chưa đủ chứng minh toàn bộ hoạt động xử lý là phù hợp.
+The two objectives complement each other. Privacy cannot be well protected if data leaks without authorization. However, proper encryption and authorization alone do not prove all processing activities are appropriate.
 
-### 1.2. Phân biệt mục tiêu, nghĩa vụ và cơ chế
+### 1.2. Distinguishing objectives, obligations, and mechanisms
 
-Cần tách ba lớp:
+Three layers must be separated:
 
-- **Mục tiêu:** giảm thu thập và sử dụng dữ liệu vượt nhu cầu.
-- **Nghĩa vụ đã xác định:** những yêu cầu của sản phẩm, tổ chức, thỏa thuận và phạm vi áp dụng được người có trách nhiệm làm rõ.
-- **Cơ chế:** thiết kế biểu mẫu, giới hạn schema, tách tập dữ liệu, quản lý lựa chọn, thực hiện lưu giữ và xóa.
+- **Objective:** minimize collection and use of data beyond need.
+- **Defined obligations:** requirements of the product, organization, agreements, and applicable scope clarified by accountable owners.
+- **Mechanisms:** form design, schema restrictions, dataset separation, preference management, retention enforcement, and deletion.
 
-Không tự suy ra mọi hoạt động đều phải dựa trên một ô “đồng ý”, hoặc mọi yêu cầu xóa đều có cùng cách xử lý. Cần xác định chính sách áp dụng cho từng mục đích, loại dữ liệu và hoàn cảnh, rồi chuyển thành hành vi hệ thống.
+Do not assume every activity must rely on a "consent" checkbox, or that every deletion request has the same handling. Determine policies applicable to each purpose, data type, and circumstance, then translate them into system behavior.
 
-Các thời hạn và chính sách minh họa trong bài là quyết định giả định của một sản phẩm, không phải thời hạn chung cho mọi hệ thống.
+Illustrative durations and policies in this lesson are hypothetical product decisions, not universal limits for every system.
 
-## 2. Xác định dữ liệu và người liên quan
+## 2. Identifying data and relevant individuals
 
-Trong phân tích kỹ thuật, cần xét cả thông tin nhận diện trực tiếp lẫn thông tin có thể kết hợp để nhận diện, liên kết hoặc mô tả một cá nhân.
+In technical analysis, consider both directly identifying information and information that can be combined to identify, link, or describe an individual.
 
-| Nhóm dữ liệu | Ví dụ | Câu hỏi cần đặt ra |
+| Data group | Example | Question to ask |
 | --- | --- | --- |
-| Nhận diện trực tiếp | Tên, email, số điện thoại | Có thực sự cần đủ các trường này không? |
-| Định danh kỹ thuật | Mã tài khoản, mã thiết bị, định danh phiên | Có thể liên kết với cá nhân qua tập dữ liệu khác không? |
-| Hành vi | Lịch sử truy cập, thao tác, thời điểm tương tác | Có tạo thành hồ sơ theo dõi cá nhân không? |
-| Nội dung | Hội thoại, ghi chú, tệp đính kèm | Có chứa dữ liệu của người khác hoặc thông tin vượt schema dự kiến không? |
-| Dữ liệu suy luận | Nhóm sở thích, mức độ quan tâm, phân loại khách hàng | Suy luận dùng vào đâu, có thể gây tác động gì? |
-| Dữ liệu vận hành | Log, dấu vết lỗi, bản sao lưu | Có giữ định danh hoặc nội dung có thể liên kết không? |
+| Direct identifiers | Name, email, phone number | Are all these fields genuinely needed? |
+| Technical identifiers | Account ID, device ID, session identifier | Can it link to an individual via other datasets? |
+| Behavioral | Access history, operations, interaction timestamps | Does it form an individual tracking profile? |
+| Content | Conversations, notes, attachments | Does it contain other people's data or info exceeding expected schemas? |
+| Inferred data | Interest segments, engagement levels, customer classifications | Where are inferences used, and what impact could they cause? |
+| Operational data | Logs, error traces, backups | Do they retain linkable identifiers or content? |
 
-Không chỉ người có tài khoản mới là người liên quan. Một hội thoại hỗ trợ có thể nhắc tới người nhận hàng, đồng nghiệp hoặc người thân của khách hàng. Một tệp đính kèm có thể chứa nhiều cá nhân.
+Not only account holders are relevant individuals. A support conversation may mention a delivery recipient, coworker, or customer relative. An attachment may contain multiple individuals.
 
-Phạm vi cần quan tâm phụ thuộc dữ liệu thực tế và nghĩa vụ áp dụng. Không kết luận rằng một trường hết liên quan đến riêng tư chỉ vì tên trường không có chữ “name” hoặc “email”.
+The scope of concern depends on actual data and applicable obligations. Do not conclude a field is unrelated to privacy merely because its field name does not contain "name" or "email."
 
-### 2.1. Đổi định danh chưa đồng nghĩa loại bỏ khả năng nhận diện
+### 2.1. Changing identifiers does not equal removing identifiability
 
-- Thay email bằng mã khách hàng vẫn cho phép liên kết nếu còn bảng ánh xạ.
-- Băm email có thể bị đối chiếu với các giá trị đoán được.
-- Bỏ tên nhưng giữ vị trí, thời điểm và sự kiện hiếm vẫn có thể tạo khả năng nhận diện.
-- Báo cáo tổng hợp với nhóm rất nhỏ có thể tiết lộ thông tin về một người.
+- Replacing emails with customer IDs still permits linkage if a mapping table exists.
+- Hashed emails can be matched against guessable values.
+- Removing names while keeping location, timestamps, and rare events can still enable identification.
+- Aggregated reports with very small cohorts can disclose information about one person.
 
-Cần đánh giá dữ liệu, tập dữ liệu phụ, người có thể tiếp cận và bối cảnh sử dụng. Không dùng nhãn “ẩn danh” như một kết luận tự động sau khi bỏ một trường.
+Evaluate the data, auxiliary datasets, potential viewers, and usage context. Do not apply an "anonymous" label as an automatic conclusion after dropping one field.
 
-## 3. Bối cảnh xuyên suốt: nền tảng hỗ trợ khách hàng
+## 3. End-to-end context: a customer support platform
 
-Giả sử một nền tảng phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một **tenant**, có khách hàng, nhân viên và phạm vi dữ liệu riêng.
+Suppose a platform serves multiple businesses. Each business is a **tenant**, with its own customers, staff, and data boundaries.
 
-Nền tảng có các chức năng:
+The platform provides functions:
 
-- Tiếp nhận yêu cầu hỗ trợ.
-- Lưu hội thoại và tệp đính kèm.
-- Gửi thông báo về tiến độ xử lý.
-- Đo chất lượng vận hành.
-- Cung cấp phân tích sử dụng sản phẩm tùy chọn.
-- Xử lý yêu cầu truy cập, sửa hoặc xóa theo chính sách sản phẩm.
-- Ghi log, sao lưu và phục hồi.
+- Accepting support requests.
+- Storing conversations and attachments.
+- Sending progress notifications.
+- Measuring operational quality.
+- Offering optional product-usage analytics.
+- Handling access, correction, or deletion requests per product policy.
+- Logging, backup, and recovery.
 
-Trong ví dụ, phân tích sử dụng sản phẩm là một mục đích tùy chọn riêng; hỗ trợ khách hàng không bị buộc phải bật mục đích này. Đây là giả định để minh họa thiết kế lựa chọn, không phải kết luận rằng mọi hoạt động phân tích ở mọi hệ thống đều có cùng chính sách.
+In the example, product-usage analytics is a separate optional purpose; customer support is not forced to enable this purpose. This is an assumption to illustrate preference design, not a conclusion that all analytics across every system share the same policy.
 
-### 3.1. Lập bảng mục đích xử lý
+### 3.1. Creating a processing-purpose table
 
-| Mã mục đích | Mục đích | Dữ liệu dự kiến cần dùng | Bên cần tiếp cận |
+| Purpose ID | Purpose | Data intended for use | Parties needing access |
 | --- | --- | --- | --- |
-| PURPOSE-01 | Tiếp nhận và xử lý yêu cầu hỗ trợ | Thông tin liên hệ cần thiết, nội dung yêu cầu, tệp liên quan | Nhân viên được giao và dịch vụ xử lý |
-| PURPOSE-02 | Thông báo tiến độ | Điểm liên hệ, mã yêu cầu, trạng thái | Dịch vụ thông báo và người nhận đã xác định |
-| PURPOSE-03 | Phân tích sử dụng tùy chọn | Sự kiện thuộc schema được duyệt và định danh phù hợp | Dịch vụ phân tích có phạm vi hạn chế |
-| PURPOSE-04 | Phát hiện và điều tra sự cố bảo mật | Dấu vết xác thực, thao tác, kết quả và định danh cần thiết | Nhân sự hoặc dịch vụ phụ trách bảo mật |
-| PURPOSE-05 | Phục hồi nghiệp vụ | Dữ liệu và cấu hình trong phạm vi sao lưu | Quy trình phục hồi được kiểm soát |
+| PURPOSE-01 | Accepting and handling support requests | Required contact info, request content, related files | Assigned staff and processing services |
+| PURPOSE-02 | Progress notifications | Contact point, request ID, status | Notification service and identified recipients |
+| PURPOSE-03 | Optional usage analytics | Events matching approved schemas and appropriate identifiers | Analytics service with restricted scope |
+| PURPOSE-04 | Security incident detection and investigation | Authentication trails, actions, outcomes, and required identifiers | Security personnel or services |
+| PURPOSE-05 | Business recovery | In-scope backup data and configurations | Controlled recovery process |
 
-Bảng không tự cho phép mọi dữ liệu đi vào mọi mục đích. Ví dụ, PURPOSE-04 không có nghĩa được ghi toàn bộ hội thoại vào log bảo mật. PURPOSE-05 không có nghĩa giữ bản sao lưu vô thời hạn.
+This table does not automatically authorize all data to flow into all purposes. For example, PURPOSE-04 does not mean logging entire conversations into security logs. PURPOSE-05 does not mean retaining backups indefinitely.
 
-Cần xác định bên quyết định mục đích, bên thực hiện, bên nhận và người chịu trách nhiệm trả lời câu hỏi về dữ liệu. Không suy ra trách nhiệm chỉ từ vị trí dữ liệu được lưu.
+Identify who decides the purpose, who executes it, who receives data, and who is accountable for answering questions about the data. Do not infer responsibility solely from where data is stored.
 
-## 4. Theo dữ liệu qua toàn bộ vòng đời
+## 4. Following data across the entire lifecycle
 
-Một biểu mẫu chỉ là điểm bắt đầu. Quyền riêng tư còn phụ thuộc những gì xảy ra sau khi dữ liệu được gửi.
+A form is only the starting point. Privacy also depends on what happens after data is submitted.
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] --> A["Tiếp nhận yêu cầu"]
-    A --> D["Hội thoại và tệp"]
-    D --> S["Xử lý hỗ trợ"]
-    S --> N["Thông báo tiến độ"]
-    S --> E["Bản xuất có kiểm soát"]
-    A --> G["Kiểm tra chính sách và lựa chọn"]
-    G --> T["Phân tích tùy chọn"]
-    S --> L["Log và dấu vết tối thiểu"]
-    D --> B["Sao lưu có thời hạn"]
-    D --> R["Lưu giữ, hạn chế hoặc xóa"]
+    U["Customer"] --> A["Request intake"]
+    A --> D["Conversations and files"]
+    D --> S["Support handling"]
+    S --> N["Progress notifications"]
+    S --> E["Controlled exports"]
+    A --> G["Policy and preference check"]
+    G --> T["Optional analytics"]
+    S --> L["Minimal logs and trails"]
+    D --> B["Time-bound backups"]
+    D --> R["Retention, restriction, or deletion"]
     T --> R
 ~~~
 
-Sơ đồ minh họa các đường cần xem xét. Mỗi mũi tên phải được làm rõ về trường dữ liệu, người nhận, mục đích và điều kiện. Không mặc định dữ liệu hỗ trợ được chuyển nguyên vẹn sang phân tích.
+The diagram illustrates paths to examine. Every arrow must be clarified regarding data fields, recipients, purpose, and conditions. Do not assume support data transfers verbatim into analytics.
 
-### 4.1. Hồ sơ cho một hoạt động xử lý
+### 4.1. Profile for a processing activity
 
-Với mỗi mục đích, ghi tối thiểu:
+For each purpose, document at minimum:
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | Content to determine |
 | --- | --- |
-| Mục đích và phạm vi | Việc xử lý nhằm làm gì, áp dụng cho chức năng nào |
-| Người liên quan | Dữ liệu nói về ai, có người không có tài khoản không |
-| Dữ liệu | Trường, nguồn, dữ liệu suy luận và mức chi tiết |
-| Điều kiện xử lý | Chính sách nào cho phép, có lựa chọn hoặc phê duyệt gì |
-| Bên nhận | Dịch vụ, nhân sự, tenant, nhà cung cấp và môi trường |
-| Thời hạn | Sự kiện bắt đầu tính, thời gian lưu và điều kiện kết thúc |
-| Bản sao | Log, cache, chỉ mục, hàng đợi, bản xuất, sao lưu |
-| Cơ chế thực hiện yêu cầu | Cách truy cập, sửa, hạn chế hoặc xóa theo chính sách |
-| Trách nhiệm | Ai phê duyệt mục đích, ai triển khai, ai xác minh |
-| Bằng chứng | Thiết kế, cấu hình, dữ liệu thử và kết quả kiểm chứng |
+| Purpose and scope | What processing aims to achieve, which functions it applies to |
+| Relevant individuals | Whom the data is about, whether non-account holders are included |
+| Data | Fields, sources, inferred data, and granularity |
+| Processing conditions | Which policy permits it, what choices or approvals exist |
+| Recipients | Services, staff, tenants, vendors, and environments |
+| Time limits | Trigger event starting the clock, retention period, and termination conditions |
+| Copies | Logs, caches, search indexes, queues, exports, backups |
+| Request-handling mechanisms | How access, correction, restriction, or deletion operate per policy |
+| Responsibilities | Who approves the purpose, who implements, who verifies |
+| Evidence | Design, configuration, test data, and verification results |
 
-Điểm chưa biết phải được ghi là câu hỏi còn mở. Ví dụ, “SDK có thể tự gửi một số sự kiện” không đủ để kết luận dữ liệu đã được kiểm soát.
+Unknown points must be recorded as open questions. For example, "the SDK might automatically send some events" is insufficient to conclude data is controlled.
 
-### 4.2. Những rủi ro riêng tư thường gặp
+### 4.2. Common privacy risks
 
-| Mã | Tình huống | Hậu quả có thể xảy ra |
+| ID | Scenario | Potential consequence |
 | --- | --- | --- |
-| R-P01 | Thu thập trường hoặc độ chi tiết không cần cho mục đích | Tăng dữ liệu có thể bị lộ hoặc bị sử dụng ngoài nhu cầu |
-| R-P02 | Dữ liệu hỗ trợ được dùng cho phân tích hay mục đích khác ngoài phạm vi | Cá nhân bị theo dõi hoặc đánh giá ngoài điều kiện đã xác định |
-| R-P03 | Lựa chọn của người dùng không được thực thi ở SDK, worker hoặc hàng đợi | Tiếp tục xử lý dù điều kiện tùy chọn không còn hiệu lực |
-| R-P04 | Dữ liệu tồn tại quá thời hạn hoặc xuất hiện lại sau phục hồi | Giữ và sử dụng dữ liệu vượt vòng đời đã xác định |
-| R-P05 | Xử lý yêu cầu dữ liệu nhầm người hoặc lộ dữ liệu người khác | Người không có quyền nhận bản xuất hoặc gây xóa nhầm |
-| R-P06 | Bên nhận ngoài hệ thống có dữ liệu vượt phạm vi cần thiết | Mất kiểm soát đối với mục đích, người nhận và thời gian lưu |
-| R-P07 | Log, bản thử nghiệm hoặc báo cáo giữ nội dung có thể liên kết | Tạo thêm đường quan sát cá nhân ngoài nghiệp vụ |
-| R-P08 | Kết hợp dữ liệu hoặc báo cáo nhóm nhỏ để suy ra thông tin | Nhận diện hoặc mô tả một người ngoài mục tiêu dự kiến |
+| R-P01 | Collecting fields or granularity unnecessary for the purpose | Increases data exposed to leaks or use beyond need |
+| R-P02 | Support data used for analytics or other out-of-scope purposes | Individuals tracked or evaluated outside defined conditions |
+| R-P03 | User preferences not enforced in SDKs, workers, or queues | Processing continues even though optional conditions no longer hold |
+| R-P04 | Data persists beyond deadlines or reappears after restore | Retaining and using data past its defined lifecycle |
+| R-P05 | Handling data requests for the wrong person or exposing others' data | Unauthorized persons receive exports or trigger erroneous deletion |
+| R-P06 | External recipients receive data beyond necessary scope | Loss of control over purpose, recipients, and retention |
+| R-P07 | Logs, test copies, or reports retain linkable content | Creates extra individual observation paths outside business operations |
+| R-P08 | Combining datasets or small-cohort reports to infer info | Identifying or profiling a person outside intended objectives |
 
-Đây là tình huống rủi ro để phân tích, không phải kết luận rằng một sản phẩm cụ thể đã có điểm yếu. Mức ưu tiên phụ thuộc khả năng xảy ra, tác động, quy mô, ngữ cảnh và người chịu ảnh hưởng.
+These are risk scenarios for analysis, not conclusions that a particular product already has weaknesses. Priority depends on likelihood, impact, scale, context, and affected individuals.
 
-## 5. Đặc tả tối thiểu hóa dữ liệu và giới hạn mục đích
+## 5. Specifying data minimization and purpose limitation
 
-### 5.1. P-REQ-01: chỉ thu thập trường cần thiết
+### 5.1. P-REQ-01: collect only necessary fields
 
-> Mỗi điểm tiếp nhận dữ liệu phải có danh mục trường được phép, mục đích sử dụng, mức chi tiết và trạng thái bắt buộc hoặc tùy chọn. Hệ thống không được lưu hoặc chuyển tiếp các trường ngoài schema được chấp nhận cho hoạt động đó.
+> Every data intake point must have a catalog of allowed fields, intended purpose, granularity, and mandatory or optional status. The system must not store or forward fields outside the accepted schema for that activity.
 
-Trong ví dụ hỗ trợ, nếu mã đơn hàng và một điểm liên hệ đã đủ xử lý, không tự bổ sung ngày sinh, vị trí chính xác hoặc danh bạ thiết bị chỉ vì có thể thu thập.
+In the support example, if an order ID and one contact point suffice for handling, do not add date of birth, exact location, or device contacts merely because they can be collected.
 
-Tối thiểu hóa áp dụng ở nhiều lớp:
+Minimization applies across multiple dimensions:
 
-- **Trường dữ liệu:** có cần trường này không?
-- **Độ chi tiết:** cần ngày chính xác hay chỉ cần khoảng?
-- **Tần suất:** cần thu liên tục hay tại một sự kiện?
-- **Thời gian:** cần giữ bao lâu?
-- **Phạm vi người:** cần toàn bộ tập khách hàng hay nhóm liên quan?
-- **Số nơi nhận:** có cần gửi sang dịch vụ khác không?
+- **Data fields:** is this field needed?
+- **Granularity:** is the exact date needed or only a range?
+- **Frequency:** is continuous collection needed or only on one event?
+- **Duration:** how long must it be kept?
+- **Population scope:** is the entire customer base needed or only the relevant group?
+- **Number of recipients:** does it need to be sent to another service?
 
-Nội dung tự do và tệp đính kèm cần chính sách riêng. Một schema có ít trường không chứng minh nội dung hội thoại không chứa dữ liệu dư thừa. Có thể cần hướng dẫn, giới hạn loại tệp, lọc hoặc luồng xử lý nội dung theo mức rủi ro.
+Free-text content and attachments require separate policies. A schema with few fields does not prove conversation contents lack excess data. Guidance, file-type limits, filtering, or content-handling flows aligned with risk levels may be needed.
 
-**Kiểm chứng:** thử trường lạ, trường bị loại bỏ và dữ liệu không cần thiết bằng giá trị giả; kiểm tra cơ sở dữ liệu, hàng đợi và đích nhận. Chỉ ẩn trường khỏi biểu mẫu chưa chứng minh client không gửi được trường đó.
+**Verification:** test unknown fields, dropped fields, and unnecessary data using dummy values; inspect databases, queues, and destinations. Merely hiding fields from a form does not prove clients cannot submit those fields.
 
-### 5.2. P-REQ-02: kiểm soát sử dụng theo mục đích
+### 5.2. P-REQ-02: controlling use by purpose
 
-> Dịch vụ và công việc nền chỉ được đọc, kết hợp hoặc chuyển dữ liệu theo mục đích cùng tập dữ liệu đã được phê duyệt. Dữ liệu của PURPOSE-01 không được tự chuyển sang PURPOSE-03 nếu chưa đáp ứng chính sách áp dụng cho PURPOSE-03.
+> Services and background jobs may only read, combine, or transfer data according to approved purposes and datasets. Data from PURPOSE-01 must not automatically flow into PURPOSE-03 unless policies applicable to PURPOSE-03 are satisfied.
 
-Một trường “purpose” trong yêu cầu do client tự đặt không phải bằng chứng cho phép. Cần có cơ chế ràng buộc đáng tin cậy giữa:
+A client-supplied "purpose" field in a request is not evidence of authorization. Trustworthy binding is needed among:
 
-- Chức năng được triển khai.
-- Danh tính dịch vụ hoặc công việc.
-- Tập dữ liệu và trường được phép sử dụng.
-- Điều kiện xử lý có hiệu lực.
-- Người hoặc đơn vị chịu trách nhiệm về mục đích.
+- Deployed function.
+- Service or job identity.
+- Permitted datasets and fields.
+- Active processing conditions.
+- Accountable person or unit for the purpose.
 
-Thiết kế có thể tách danh tính dịch vụ, tập dữ liệu, quyền truy vấn hoặc pipeline. Không phải mọi vấn đề về mục đích đều giải quyết được chỉ bằng một điều kiện trong mã; có thể cần quy trình phê duyệt, kiểm tra sử dụng dữ liệu và giới hạn khả năng xuất.
+Design may separate service identities, datasets, query permissions, or pipelines. Not every purpose issue can be solved with a single conditional in code; approval workflows, data-usage audits, and export restrictions may be needed.
 
-**Kiểm chứng:** dùng danh tính của dịch vụ phân tích thử đọc nội dung hội thoại hoặc tệp ngoài schema. Đối chiếu đường xuất dữ liệu và các công việc nền, không chỉ API người dùng.
+**Verification:** use the analytics service's identity to attempt reading conversation contents or files outside its schema. Inspect data-export paths and background jobs, not just user APIs.
 
-### 5.3. P-REQ-03: thông tin xử lý và lựa chọn phải khớp hành vi
+### 5.3. P-REQ-03: processing info and choices must match behavior
 
-> Trước hoặc tại điểm thu thập theo thiết kế đã chọn, sản phẩm phải cung cấp thông tin dễ tìm về dữ liệu cần dùng, mục đích, bên nhận và cơ chế thực hiện lựa chọn hoặc yêu cầu. Phiên bản thông tin và hành vi hệ thống phải được quản lý nhất quán.
+> Prior to or at the collection point per the chosen design, the product must provide easily findable information about required data, purposes, recipients, and mechanisms to exercise choices or requests. Info versions and system behavior must be managed consistently.
 
-Thông tin hiển thị không thay thế kiểm soát. Nếu giao diện nói “không gửi nội dung hội thoại để phân tích”, kiểm thử phải xác nhận pipeline thực tế không gửi nội dung đó.
+Displayed information does not replace controls. If the UI states "conversation content is not sent for analytics," tests must confirm the actual pipeline does not send that content.
 
-Không ghép lựa chọn tùy chọn vào một thao tác bắt buộc nếu chính sách sản phẩm đã tách hai mục đích. Nhãn, giá trị mặc định và kết quả sau thao tác phải giúp người dùng hiểu mình đã chọn gì.
+Do not bundle optional choices into a mandatory action if product policy separates the two purposes. Labels, defaults, and post-action outcomes must help users understand what they chose.
 
-## 6. Thực thi lựa chọn trong hệ thống phân tán
+## 6. Enforcing preferences in distributed systems
 
-### 6.1. P-REQ-04: phân tích tùy chọn chỉ chạy khi đủ điều kiện
+### 6.1. P-REQ-04: optional analytics run only when conditions hold
 
-Với PURPOSE-03 trong ví dụ:
+For PURPOSE-03 in the example:
 
-> Hệ thống không được tạo hoặc chuyển sự kiện phân tích tùy chọn trước khi có lựa chọn hợp lệ theo chính sách của mục đích đó. Khi trạng thái chưa được xác định hoặc không thể xác nhận, không thực hiện xử lý tùy chọn. Việc tắt mục đích tùy chọn không được làm mất chức năng hỗ trợ cơ bản.
+> The system must not generate or transfer optional analytics events prior to a valid choice per that purpose's policy. When state is undetermined or unconfirmable, optional processing must not occur. Turning off optional purposes must not break basic support functions.
 
-Phải kiểm tra cả SDK phía client, API, hàng đợi, worker, đường thử lại và cách khởi tạo định danh. Không nên để SDK gửi dữ liệu trước rồi mới đọc trạng thái lựa chọn.
+Client-side SDKs, APIs, queues, workers, retry paths, and identifier initialization must all be checked. SDKs must not send data first and only read preference state afterward.
 
-“Không phân tích tùy chọn” không tự đồng nghĩa ngừng mọi dấu vết bảo mật hoặc thông báo nghiệp vụ. Các mục đích khác phải có chính sách, schema và giới hạn riêng; không được dùng tên “bảo mật” để hợp thức hóa việc thu thập không liên quan.
+"No optional analytics" does not automatically mean halting all security trails or business notifications. Other purposes must have separate policies, schemas, and limits; do not use the label "security" to legitimize unrelated collection.
 
-### 6.2. Chọn mốc hiệu lực và cách xử lý dữ liệu đang chờ
+### 6.2. Choosing effective deadlines and handling in-flight data
 
-Giả sử chính sách sản phẩm minh họa yêu cầu thay đổi lựa chọn có hiệu lực tại mọi điểm xử lý trong tối đa năm phút từ khi ghi nhận thành công.
+Suppose illustrative product policy requires preference changes to take effect at all processing points within at most five minutes of successful recording.
 
-Cần đặc tả rõ:
+Specify clearly:
 
-- Client và dịch vụ đọc trạng thái mới bằng cách nào?
-- Sự kiện phát sinh trước thay đổi nhưng còn trong hàng đợi được xử lý ra sao?
-- Lượt xử lý đang chạy có dừng hay hoàn tất phần nào?
-- Cache lựa chọn được làm mới hoặc hết hiệu lực khi nào?
-- Khi không liên lạc được với nguồn trạng thái, xử lý tùy chọn có bị chặn không?
+- How do clients and services read the new state?
+- How are events emitted prior to the change but still queued handled?
+- Do running processing batches stop or complete which parts?
+- When do preference caches refresh or expire?
+- When the state source is unreachable, is optional processing blocked?
 
-Trong ví dụ, chọn quy tắc: sau thời hạn năm phút, worker không được dùng các sự kiện còn chờ cho mục đích tùy chọn đã bị tắt. Thông điệp không đủ điều kiện phải được loại khỏi đường xử lý hoặc cách ly theo chính sách không tiếp tục sử dụng.
+In the example, choose the rule: after the five-minute mark, workers must not use queued events for a disabled optional purpose. Ineligible messages must be removed from the processing path or quarantined under policies preventing further use.
 
-Con số năm phút là giả định học tập, không phải thời hạn mặc định. Cần thống nhất nếu sản phẩm yêu cầu hiệu lực ngay hoặc có cửa sổ khác.
+Five minutes is a learning assumption, not a default deadline. Agree on stricter windows if the product requires immediate effect or a different window.
 
-### 6.3. Không hứa đảo ngược điều hệ thống không thực hiện được
+### 6.3. Do not promise reversals the system cannot perform
 
-Tắt một mục đích không tự xóa kết quả đã tạo hoặc rút lại mọi bản đã chia sẻ. Phải định nghĩa riêng:
+Turning off a purpose does not automatically delete already generated results or retract every shared copy. Define separately:
 
-- Dừng thu thập mới.
-- Dừng sử dụng dữ liệu còn chờ.
-- Xóa hoặc hạn chế dữ liệu đã lưu.
-- Xử lý kết quả dẫn xuất.
-- Thông báo hoặc yêu cầu bên nhận thực hiện hành động.
-- Giữ những bằng chứng tối thiểu cần thiết về thay đổi lựa chọn.
+- Stopping new collection.
+- Stopping use of pending data.
+- Deleting or restricting stored data.
+- Handling derived outputs.
+- Notifying or requesting action from recipients.
+- Keeping minimal necessary evidence of preference changes.
 
-Một bằng chứng lựa chọn chỉ nên chứa thông tin cần thiết: mục đích, phiên bản thông tin liên quan, trạng thái, thời điểm và định danh phù hợp. Không ghi toàn bộ nội dung cá nhân vào bằng chứng chỉ để chứng minh đã có thao tác.
+Preference evidence should contain only necessary info: purpose, relevant info version, state, timestamp, and appropriate identifier. Do not log full personal details into evidence just to prove an action occurred.
 
-## 7. Lưu giữ, xóa và ngăn dữ liệu xuất hiện lại
+## 7. Retention, deletion, and preventing data reappearance
 
-### 7.1. P-REQ-05: mỗi tập dữ liệu có chính sách vòng đời
+### 7.1. P-REQ-05: every dataset has a lifecycle policy
 
-> Mỗi tập dữ liệu có thể liên kết với cá nhân phải gắn với mục đích, sự kiện bắt đầu tính thời hạn, thời điểm hết nhu cầu sử dụng và hành động khi hết hạn. Chính sách phải bao phủ các bản sao trong phạm vi, không chỉ bản ghi chính.
+> Every dataset linkable to individuals must bind to a purpose, retention start trigger, end-of-need deadline, and expiration action. Policies must cover in-scope copies, not only primary records.
 
-Một chính sách cần phân biệt:
+A policy must distinguish:
 
-- Không còn được dùng cho mục đích đang xét.
-- Không còn được người dùng hoặc dịch vụ truy cập.
-- Đã loại khỏi kho đang hoạt động.
-- Còn trong bản sao lưu có kiểm soát.
-- Còn được giữ theo ngoại lệ đã được người có trách nhiệm xác nhận.
+- No longer used for the purpose in question.
+- No longer accessible to users or services.
+- Removed from active stores.
+- Remaining in controlled backups.
+- Retained under an exception confirmed by an accountable owner.
 
-Không dùng một cờ “deleted” để kết luận dữ liệu đã biến mất khỏi mọi nơi nếu các bản sao vẫn được sử dụng.
+Do not use a "deleted" flag to conclude data has disappeared everywhere if copies remain in use.
 
-### 7.2. Ví dụ chính sách có mốc đo
+### 7.2. Example policy with measurable milestones
 
-Giả sử sản phẩm chọn chính sách minh họa cho dữ liệu phân tích tùy chọn:
+Suppose the product selects an illustrative policy for optional analytics data:
 
-| Thuộc tính | Quyết định minh họa |
+| Attribute | Illustrative decision |
 | --- | --- |
-| Tập dữ liệu | Sự kiện phân tích có thể liên kết với người dùng |
-| Mốc bắt đầu | Thời điểm sự kiện phát sinh theo quy tắc thời gian đã thống nhất |
-| Hạn sử dụng | Tối đa 30 ngày, trừ khi một điều kiện khác buộc kết thúc sớm hơn |
-| Khi hết hạn | Chặn khỏi đường truy vấn và xử lý cho mục đích phân tích |
-| Dọn kho hoạt động | Hoàn tất trong tối đa 24 giờ sau mốc hết hạn |
-| Bản sao lưu | Có chính sách riêng và không được dùng như kho phân tích |
-| Dữ liệu dẫn xuất | Đánh giá khả năng liên kết và quyết định xử lý riêng |
+| Dataset | Analytics events linkable to users |
+| Start trigger | Event occurrence timestamp per agreed time rules |
+| Expiration | Maximum 30 days, unless another condition mandates earlier termination |
+| Upon expiration | Blocked from query and processing paths for analytics purposes |
+| Active store cleanup | Completed within at most 24 hours after expiration |
+| Backups | Have separate policy and must not be used as analytics stores |
+| Derived data | Assess linkability and decide handling separately |
 
-Các giá trị là giả định để minh họa cách đo. Không sao chép sang dữ liệu hỗ trợ, log hoặc sao lưu mà không đánh giá nhu cầu.
+Values are assumptions to illustrate measurability. Do not copy them over to support data, logs, or backups without assessing need.
 
-Tiêu chí chấp nhận phải có phép thử quanh mốc hết hạn, kiểm tra truy vấn, công việc nền và kết quả dọn dữ liệu. Cần nêu cách xử lý sai lệch đồng hồ, sự kiện đến muộn và tác vụ dọn bị lỗi.
+Acceptance criteria must include tests around expiration boundaries, verifying queries, background jobs, and cleanup results. State how clock skew, late-arriving events, and failed cleanup jobs are handled.
 
-### 7.3. Theo dõi xóa qua nhiều nơi lưu
+### 7.3. Tracking deletion across multiple storage locations
 
-Một yêu cầu xóa có thể phải đi qua:
+A deletion request may need to traverse:
 
-- Kho chính và bản sao phục vụ truy vấn.
-- Cache, chỉ mục tìm kiếm và kho phân tích.
-- Hàng đợi, hàng đợi lỗi và tệp tạm.
-- Bản xuất, phiên bản tệp và liên kết tải.
-- Bên nhận dữ liệu ngoài hệ thống.
-- Bản sao lưu theo chính sách đã xác định.
+- Primary stores and query replicas.
+- Caches, search indexes, and analytics stores.
+- Queues, dead-letter queues, and temporary files.
+- Exports, file versions, and download links.
+- External data recipients.
+- Backups per defined policy.
 
-Mỗi đích cần có trạng thái, bằng chứng hoặc lỗi rõ ràng. Gửi được một lệnh xóa không đồng nghĩa nơi nhận đã thực hiện.
+Each destination needs clear status, evidence, or errors. Sending a deletion command does not mean the destination executed it.
 
-Thiết kế phải xử lý việc gửi lại và thất bại một phần. Ví dụ, kho chính đã xóa nhưng chỉ mục tìm kiếm chưa cập nhật thì chưa thể báo hoàn tất toàn bộ phạm vi đó.
+Design must handle retries and partial failures. For example, if the primary store deleted data while the search index has not updated, full completion for that scope cannot yet be reported.
 
-Nếu có trường hợp cần tiếp tục giữ một phần dữ liệu, phải ghi phạm vi, lý do, người quyết định, giới hạn sử dụng và thời điểm xem xét. Không dùng một nhãn ngoại lệ để cho phép mọi dữ liệu tiếp tục được dùng.
+If retaining part of the data remains necessary, record scope, reason, decision-maker, usage limits, and review date. Do not use one exception label to permit all data to remain in use.
 
-### 7.4. P-REQ-08: phục hồi không làm sống lại dữ liệu đã bị hạn chế
+### 7.4. P-REQ-08: recovery does not resurrect restricted data
 
-> Quy trình phục hồi phải áp dụng lại các thay đổi về xóa, hạn chế sử dụng và lựa chọn sau điểm sao lưu trước khi mở các đường xử lý liên quan. Dữ liệu từ bản sao lưu không được tự động quay lại pipeline tùy chọn nếu điều kiện xử lý hiện tại không còn hiệu lực.
+> The recovery process must reapply deletion, processing restriction, and preference changes occurring after the backup point before opening related processing paths. Data from backups must not automatically re-enter optional pipelines if current processing conditions no longer hold.
 
-Cần có nguồn đối soát đáng tin cậy hoặc phương án khác để xác lập trạng thái hiện hành. Nếu chưa có nguồn đó, đây là khoảng trống thiết kế, không phải một bước đã được giải quyết bằng tài liệu.
+A trusted reconciliation source or alternative plan is needed to establish current state. If no such source exists yet, that is a design gap, not a step solved on paper.
 
-Bản ghi phục vụ đối soát cũng cần tối thiểu hóa, giới hạn quyền và thời hạn. Không giữ toàn bộ dữ liệu đã xóa chỉ để ghi rằng dữ liệu đó đã được xóa.
+Reconciliation records must also be minimized, permission-restricted, and time-bound. Do not retain all deleted data just to record that such data was deleted.
 
-Trong diễn tập, tạo thay đổi lựa chọn hoặc yêu cầu xóa sau điểm sao lưu, phục hồi rồi thử lại các đường đọc và xử lý. Chỉ kiểm tra dịch vụ khởi động thành công chưa đủ.
+In drills, create preference changes or deletion requests after the backup point, restore, and retry read and processing paths. Verifying that the service started successfully is insufficient.
 
-## 8. Xử lý yêu cầu liên quan đến dữ liệu của cá nhân
+## 8. Handling requests related to an individual's data
 
-Sản phẩm có thể cung cấp cơ chế truy cập, sửa, xuất, hạn chế hoặc xóa theo chính sách và nghĩa vụ đã được xác định. Không mặc định mọi loại yêu cầu có cùng phạm vi, điều kiện hoặc thời hạn.
+The product may provide mechanisms for access, correction, export, restriction, or deletion per defined policies and obligations. Do not assume every request type shares the same scope, conditions, or deadlines.
 
-### 8.1. P-REQ-06: xác minh đúng người và thực hiện đúng phạm vi
+### 8.1. P-REQ-06: verifying the right person and executing within scope
 
-> Hệ thống phải tiếp nhận, xác minh và xử lý yêu cầu theo loại thao tác cùng chính sách áp dụng. Không trả dữ liệu hoặc thực hiện thay đổi trước khi xác định đủ căn cứ về người yêu cầu và phạm vi được phép. Kết quả phải phản ánh đúng phần đã thực hiện, phần còn chờ và ngoại lệ được xác nhận.
+> The system must receive, verify, and handle requests according to operation type and applicable policy. Do not return data or make changes before establishing sufficient grounds regarding the requester and permitted scope. Outcomes must accurately reflect completed parts, pending parts, and confirmed exceptions.
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Tiếp nhận loại yêu cầu và thông tin cần thiết.
-2. Xác minh người yêu cầu bằng mức bảo đảm phù hợp.
-3. Xác định mối liên hệ giữa người đó và các bản ghi.
-4. Xác định tenant, phạm vi dữ liệu và bên chịu trách nhiệm.
-5. Kiểm tra dữ liệu của người khác hoặc thông tin cần hạn chế.
-6. Thực hiện thao tác ở các nơi trong phạm vi.
-7. Trả kết quả qua kênh được kiểm soát.
-8. Giữ dấu vết tối thiểu về cách xử lý.
+1. Accepting request type and required details.
+2. Verifying the requester at an appropriate assurance level.
+3. Establishing relationships between that person and records.
+4. Identifying tenant, data scope, and accountable parties.
+5. Checking for others' data or restricted information.
+6. Executing operations across in-scope locations.
+7. Returning results via controlled channels.
+8. Maintaining minimal handling trails.
 
-Không thu thập thêm nhiều dữ liệu nhận diện chỉ vì thuận tiện xác minh. Cần chọn phương pháp phù hợp với rủi ro; yêu cầu một tài liệu nhận diện nhạy cảm cho mọi thao tác có thể tạo thêm rủi ro riêng tư.
+Do not collect excessive identifying data merely for verification convenience. Choose methods aligned with risk; demanding sensitive identity documents for every operation can create additional privacy risks.
 
-### 8.2. Những trường hợp dễ thiết kế sai
+### 8.2. Common design mistakes
 
-**Nhầm tài khoản với cá nhân.** Một người có thể xuất hiện trong nhiều bản ghi hoặc nhiều tenant, trong khi một hội thoại có thể nói về nhiều người. Không chỉ tìm theo khóa tài khoản rồi kết luận đã bao phủ mọi dữ liệu.
+**Confusing accounts with individuals.** One person can appear across multiple records or tenants, while a single conversation can discuss multiple people. Do not search only by account key and conclude all data is covered.
 
-**Trả nguyên toàn bộ hội thoại.** Bản xuất có thể chứa dữ liệu người khác, ghi chú nội bộ hoặc bí mật xác thực. Cần quy tắc lọc và xem xét phạm vi phù hợp trước khi chuyển kết quả.
+**Returning entire conversations verbatim.** Exports may contain other people's data, internal notes, or authentication secrets. Appropriate filtering rules and scope review are needed before delivering results.
 
-**Xóa dựa vào một email tự khai.** Kẻ khác có thể gây xóa nhầm hoặc lấy dữ liệu. Phải xác minh quan hệ với dữ liệu và quyền thực hiện thao tác.
+**Deleting based on a self-asserted email.** Others could trigger wrongful deletions or obtain data. Verify relationship to data and authorization to execute the operation.
 
-**Báo hoàn tất ngay khi nhận yêu cầu.** Trạng thái tiếp nhận, đang xử lý, thất bại một phần và hoàn tất phải được phân biệt. Một phản hồi thành công của API tiếp nhận không chứng minh mọi kho đã xử lý.
+**Reporting completion immediately upon receiving the request.** Accepted, processing, partially failed, and completed states must be distinguished. A successful response from the intake API does not prove every store has processed it.
 
-**Tạo bản xuất rồi để lâu.** Kết quả yêu cầu dữ liệu cũng là dữ liệu nhạy cảm. Phải kiểm soát người tải, thời hạn và cách dọn bản xuất.
+**Generating exports and leaving them indefinitely.** Data request outputs are themselves sensitive data. Control who downloads them, expiration, and export cleanup.
 
-**Dùng trạng thái yêu cầu làm kênh tiết lộ.** Người không có quyền không được tra cứu thông tin về tài khoản hoặc yêu cầu của người khác chỉ bằng mã đoán được.
+**Using request status as a disclosure channel.** Unauthorized persons must not be able to look up details about another person's account or request merely via guessable IDs.
 
-Thời hạn xử lý cần được chọn từ chính sách áp dụng, có mốc bắt đầu, điều kiện tạm dừng nếu có và cách đo. Không tự đặt một số ngày rồi coi đó là yêu cầu chung.
+Processing deadlines must be chosen from applicable policies, with start triggers, pause conditions if any, and measurement methods. Do not arbitrarily pick a number of days and treat it as a universal requirement.
 
-## 9. Kiểm soát chia sẻ, vận hành và dữ liệu suy luận
+## 9. Controlling sharing, operations, and inferred data
 
-### 9.1. P-REQ-07: giới hạn dữ liệu gửi tới bên nhận
+### 9.1. P-REQ-07: restricting data sent to recipients
 
-> Mỗi bên nhận phải có danh mục mục đích, trường dữ liệu, điều kiện gửi, phạm vi sử dụng và trách nhiệm liên quan đến lưu giữ hoặc xử lý yêu cầu. Hệ thống chỉ gửi tập dữ liệu đã được xác định cho bên nhận đó.
+> Every recipient must have a catalog of purposes, data fields, transmission conditions, usage scope, and responsibilities regarding retention or request handling. The system must send only the defined dataset to that recipient.
 
-Ví dụ, dịch vụ thông báo tiến độ có thể chỉ cần điểm liên hệ, mã yêu cầu và trạng thái; không cần toàn bộ hội thoại hay mọi tệp đính kèm.
+For example, the progress notification service may need only a contact point, request ID, and status; it does not need entire conversations or all attachments.
 
-Phải kiểm tra cả dữ liệu trong URL, header, metadata và thông báo lỗi. Một tích hợp có schema tối thiểu vẫn có thể làm lộ dữ liệu qua tên tệp hoặc đường dẫn.
+Also check data in URLs, headers, metadata, and error messages. An integration with a minimal schema can still leak data via file names or paths.
 
-Với dữ liệu đã ra ngoài phạm vi quản lý trực tiếp, cần phân biệt:
+For data already outside direct management scope, distinguish:
 
-- Hệ thống đã ngừng gửi.
-- Đã gửi yêu cầu hạn chế hoặc xóa.
-- Bên nhận đã xác nhận tiếp nhận.
-- Đã có bằng chứng hoàn tất theo cơ chế được thống nhất.
-- Còn phần không thể xác nhận hoặc có ngoại lệ.
+- System stopped sending.
+- Sent restriction or deletion request.
+- Recipient confirmed receipt.
+- Evidence of completion obtained per agreed mechanism.
+- Remainder unconfirmable or subject to exception.
 
-Không báo “đã xóa ở mọi nơi” chỉ vì một yêu cầu mạng đã gửi thành công.
+Do not report "deleted everywhere" merely because a network request succeeded.
 
-### 9.2. Log, hỗ trợ kỹ thuật và môi trường thử
+### 9.2. Logs, technical support, and test environments
 
-Log bảo mật có mục đích riêng nhưng vẫn phải giảm nội dung và quyền đọc. Ưu tiên trường cần thiết như loại thao tác, kết quả, thời điểm và định danh phù hợp thay vì nội dung hội thoại.
+Security logs have a dedicated purpose yet must still minimize content and read permissions. Prefer necessary fields such as action type, outcome, timestamp, and suitable identifiers over conversation contents.
 
-Môi trường thử, công cụ hỗ trợ, bản chụp màn hình và tệp đính kèm trong hệ thống theo dõi lỗi đều có thể tạo thêm bản sao. Dữ liệu thử giả thường giúp tránh nhu cầu sao chép dữ liệu thật; nếu cần dữ liệu khác, phải có phạm vi và kiểm soát đã xác định.
+Test environments, support tools, screenshots, and attachments in bug trackers can all create additional copies. Synthetic test data often avoids the need to copy real data; if other data is required, defined scope and controls are mandatory.
 
-Yêu cầu xử lý bản sao vận hành phải liên kết với P-REQ-01, P-REQ-05 và P-REQ-08. Không coi log hoặc bản sao lưu là vùng miễn trừ khỏi phân tích riêng tư.
+Operational-copy handling requirements must link with P-REQ-01, P-REQ-05, and P-REQ-08. Do not treat logs or backups as zones exempt from privacy analysis.
 
-### 9.3. P-REQ-09: đánh giá liên kết và suy luận trước khi dùng dữ liệu dẫn xuất
+### 9.3. P-REQ-09: assessing linkage and inference before using derived data
 
-> Trước khi cung cấp báo cáo hoặc kết hợp tập dữ liệu có thể mô tả cá nhân, nhóm chịu trách nhiệm phải đánh giá mục đích, người nhận, khả năng nhận diện và khả năng suy luận. Các giới hạn đã chọn phải được hiện thực và kiểm chứng tại đường truy vấn hoặc xuất.
+> Prior to providing reports or combining datasets capable of describing individuals, the accountable team must evaluate purpose, recipients, identifiability, and inference capability. Chosen limits must be implemented and verified at query or export paths.
 
-Không có một ngưỡng số lượng nhóm phù hợp cho mọi tập dữ liệu. Chỉ cấm nhóm nhỏ cũng có thể chưa đủ nếu người dùng kết hợp nhiều truy vấn hoặc đã biết dữ liệu phụ.
+No single cohort-size threshold fits every dataset. Prohibiting small groups alone may be insufficient if users combine multiple queries or already possess auxiliary data.
 
-Nếu sản phẩm có chấm điểm, phân nhóm hay hồ sơ hành vi, cần ghi dữ liệu đầu vào, mục đích sử dụng, người được xem và tác động dự kiến. Không kết luận rằng một kết quả suy luận nằm ngoài phạm vi riêng tư chỉ vì nó do hệ thống tạo ra.
+If the product performs scoring, segmentation, or behavioral profiling, document input data, usage purpose, authorized viewers, and expected impact. Do not conclude an inferred output falls outside privacy scope merely because the system generated it.
 
-## 10. Kiểm chứng mục tiêu privacy
+## 10. Verifying the privacy objective
 
-Cần kết hợp kiểm thử hành vi, kiểm tra schema và quyền, quan sát luồng dữ liệu, diễn tập vòng đời cùng xem xét thông tin hiển thị. Một biểu mẫu có ô lựa chọn chưa chứng minh các đường xử lý tôn trọng lựa chọn.
+Combine behavioral testing, schema and permission inspection, data-flow observation, lifecycle drills, and review of displayed notices. A form with a toggle does not prove processing paths honor the choice.
 
-### 10.1. Ma trận truy vết
+### 10.1. Traceability matrix
 
-| Rủi ro | Yêu cầu liên quan | Kiểm chứng dự kiến |
+| Risk | Related requirements | Expected verification |
 | --- | --- | --- |
-| R-P01: thu thập quá nhu cầu | P-REQ-01 | Gửi trường ngoài schema; kiểm tra kho chính, thông điệp và đích nhận |
-| R-P02: sử dụng ngoài mục đích | P-REQ-02, P-REQ-03 | Thử quyền của dịch vụ phân tích; đối chiếu dữ liệu gửi với thông tin sản phẩm |
-| R-P03: bỏ qua lựa chọn | P-REQ-04 | Thử trước lựa chọn, sau khi bật, sau khi tắt, trạng thái chưa biết và mất kết nối |
-| R-P04: lưu quá hạn hoặc phục hồi lại | P-REQ-05, P-REQ-08 | Thử hết hạn, xóa thất bại một phần và phục hồi sau thay đổi |
-| R-P05: xử lý nhầm yêu cầu dữ liệu | P-REQ-06 | Thử người không có quan hệ với dữ liệu, khác tenant và bản xuất chứa nhiều người |
-| R-P06: chia sẻ quá phạm vi | P-REQ-07 | Quan sát nội dung gửi ra, kiểm tra điều kiện gửi và quy trình phản hồi từ bên nhận |
-| R-P07: bản sao vận hành không được kiểm soát | P-REQ-01, P-REQ-05, P-REQ-08 | Kiểm tra log, công cụ thu lỗi, cache, hàng đợi lỗi và dữ liệu phục hồi |
-| R-P08: liên kết hoặc suy luận ngoài mục đích | P-REQ-09 | Kiểm tra truy vấn, nhóm báo cáo, khả năng kết hợp và quyền xuất dữ liệu |
+| R-P01: collecting beyond need | P-REQ-01 | Send out-of-schema fields; inspect primary store, messages, and destinations |
+| R-P02: out-of-purpose usage | P-REQ-02, P-REQ-03 | Test analytics service permissions; reconcile transmitted data against product info |
+| R-P03: ignoring preferences | P-REQ-04 | Test before choice, after enabling, after disabling, unknown state, and offline |
+| R-P04: retaining past limit or resurrecting | P-REQ-05, P-REQ-08 | Test expiration, partial deletion failure, and post-change restore |
+| R-P05: mishandling data requests | P-REQ-06 | Test unrelated users, cross-tenant, and multi-person exports |
+| R-P06: over-scope sharing | P-REQ-07 | Observe outbound content, inspect send conditions and recipient feedback workflows |
+| R-P07: uncontrolled operational copies | P-REQ-01, P-REQ-05, P-REQ-08 | Inspect logs, error collectors, caches, dead-letter queues, and restored data |
+| R-P08: out-of-purpose linkage or inference | P-REQ-09 | Test queries, report cohorts, joinability, and data export permissions |
 
-Bảng là kế hoạch minh họa, không phải kết quả kiểm thử của một hệ thống đang chạy. Mỗi hàng cần được phân rã theo thành phần và tiêu chí trong phạm vi.
+This table is an illustrative plan, not test results from a running system. Each row must be decomposed by in-scope components and criteria.
 
-### 10.2. Ca minh họa: tắt phân tích tùy chọn
+### 10.2. Illustrative case: disabling optional analytics
 
 ~~~text
-Yêu cầu: P-REQ-04
-Chính sách minh họa: hiệu lực tại mọi điểm trong tối đa năm phút.
+Requirement: P-REQ-04
+Illustrative policy: effective at all points within at most five minutes.
 
-Tiền điều kiện:
-- Người dùng đang bật phân tích tùy chọn.
-- Có sự kiện thử trong hàng đợi chưa được worker xử lý.
-- Có dữ liệu giả và mã tương quan để theo dõi.
-- Đã xác định các điểm tạo, gửi và xử lý sự kiện.
+Preconditions:
+- User currently has optional analytics enabled.
+- A test event sits in the queue not yet processed by workers.
+- Dummy data and correlation IDs exist for tracking.
+- Event creation, sending, and processing points have been identified.
 
-Thao tác:
-1. Kiểm tra luồng phân tích hợp lệ trước khi thay đổi.
-2. Tắt mục đích tùy chọn, ghi nhận thời điểm hệ thống xác nhận.
-3. Tạo thao tác sử dụng sản phẩm sau thay đổi.
-4. Giữ một client hoặc worker có cache trạng thái cũ.
-5. Cho xử lý thông điệp đã chờ và nhánh thử lại.
-6. Quan sát tại các đích sau mốc năm phút.
-7. Tiếp tục dùng chức năng hỗ trợ cơ bản.
+Steps:
+1. Verify valid analytics flow before the change.
+2. Disable the optional purpose; record when the system confirms.
+3. Generate product-usage actions after the change.
+4. Retain a client or worker holding stale preference cache.
+5. Allow pending messages and retry branches to process.
+6. Observe destinations after the five-minute mark.
+7. Continue using basic support functions.
 
-Kết quả mong đợi:
-- Sau mốc hiệu lực, không tạo, gửi hoặc dùng sự kiện cho mục đích
-  đã tắt trái với chính sách, kể cả ở đường cache và thử lại.
-- Thông điệp còn chờ không tiếp tục được dùng cho mục đích đó.
-- Chức năng hỗ trợ cơ bản vẫn hoạt động theo phạm vi đã xác định.
-- Dấu vết lựa chọn đủ để truy vết, không chứa nội dung dư thừa.
+Expected results:
+- After the effective mark, no events are created, sent, or used for the
+  disabled purpose contrary to policy, including via cached and retry paths.
+- Pending messages are no longer used for that purpose.
+- Basic support functions continue operating within defined scope.
+- Preference trails suffice for traceability without excess content.
 ~~~
 
-Cần thêm phép thử cho người chưa có lựa chọn. Nếu SDK gửi sự kiện trước khi trạng thái được tải, chỉ kiểm tra sau khi giao diện đã hiện “tắt” có thể bỏ sót đường tiết lộ.
+Add tests for users without a preference set yet. If an SDK emits events before state loads, testing only after the UI shows "off" can miss a leak path.
 
-Dữ liệu mong đợi phải được xác định độc lập với logic đang kiểm tra. Không để cùng một lỗi chính sách quyết định cả hành vi hệ thống lẫn kết quả mong đợi của phép thử.
+Expected data must be determined independently of the logic under test. Do not let the same policy bug dictate both system behavior and test expectations.
 
-### 10.3. Ca minh họa: xóa thất bại một phần
+### 10.3. Illustrative case: partial deletion failure
 
-Tạo dữ liệu giả tại kho chính, chỉ mục tìm kiếm và kho phân tích. Xác nhận một yêu cầu xóa hợp lệ, rồi làm một đích nhận lệnh không hoạt động.
+Create dummy data in the primary store, search index, and analytics store. Confirm a valid deletion request, then take one command-receiving destination offline.
 
-Kết quả cần quan sát:
+Outcomes to observe:
 
-- Phần đã xóa không được tiếp tục phục vụ qua đường khác.
-- Phần chưa hoàn tất có trạng thái và cơ chế thử lại rõ ràng.
-- Giao diện hoặc API không báo hoàn tất toàn bộ khi còn phần chưa xử lý.
-- Gửi lại không xóa nhầm dữ liệu người khác hoặc làm mất dấu trạng thái.
-- Sau khi phục hồi đích lỗi, kết quả cuối được đối chiếu.
-- Khi phục hồi từ bản sao lưu cũ, thay đổi xóa được áp dụng lại theo thiết kế.
+- Already-deleted portions are no longer served via other paths.
+- Incomplete portions have clear status and retry mechanisms.
+- UI or API does not report total completion while unhandled portions remain.
+- Resending does not mistakenly delete someone else's data or lose state trails.
+- After the failed destination recovers, final state is reconciled.
+- When restoring from an older backup, deletion changes are reapplied per design.
 
-Phải biết phạm vi nào nằm trong phép thử và phạm vi nào còn phụ thuộc bằng chứng bên nhận. Không suy rộng một lượt thử kho chính thành kết luận đã xóa mọi bản sao.
+Know which scope sits inside the test and which scope still depends on recipient evidence. Do not extrapolate one primary-store test into a conclusion that all copies were deleted.
 
-### 10.4. Quản lý bằng chứng
+### 10.4. Managing evidence
 
-Mỗi lần kiểm chứng cần giữ bản dựng, phiên bản chính sách, schema, môi trường, dữ liệu thử, cấu hình và kết quả. Bằng chứng phải cho thấy đường nào đã được quan sát, không chỉ một ảnh màn hình.
+Each verification run must keep build, policy version, schema, environment, test data, config, and results. Evidence must show which paths were observed, not just a screenshot.
 
-Dùng dữ liệu giả và lọc nội dung trước khi lưu báo cáo. Không tạo một kho dữ liệu cá nhân mới dưới tên “bằng chứng kiểm thử”.
+Use dummy data and redact content before storing reports. Do not create a new personal data store under the name "test evidence."
 
-## 11. Đo lường và xử lý đánh đổi
+## 11. Measuring and handling trade-offs
 
-Các chỉ số có thể hỗ trợ theo dõi:
+Metrics supporting tracking:
 
-| Chỉ số | Ý nghĩa | Điều không thể suy ra |
+| Metric | Meaning | What cannot be inferred |
 | --- | --- | --- |
-| Trường có mục đích và thời hạn trên tổng số trường trong phạm vi | Độ đầy đủ của danh mục đã biết | Mọi việc xử lý đều phù hợp |
-| Điểm xử lý đã kiểm chứng lựa chọn trên tổng số điểm liên quan | Độ bao phủ đường client, dịch vụ và worker | Không còn điểm xử lý chưa được phát hiện |
-| Thời gian thay đổi lựa chọn có hiệu lực | Độ trễ lan truyền thực tế | Dữ liệu cũ đã được xóa |
-| Yêu cầu hoàn tất đúng phạm vi và thời hạn đã chọn | Khả năng vận hành quy trình | Mọi bản sao ngoài hệ thống đều đã được kiểm soát |
-| Tập dữ liệu quá hạn hoặc lỗi xóa còn mở | Khoảng trống vòng đời | Tập dữ liệu không báo lỗi chắc chắn đã được xóa |
-| Thay đổi mục đích đã được đánh giá trước triển khai | Chất lượng quản lý thay đổi | Đánh giá ban đầu sẽ đúng mãi sau khi dữ liệu thay đổi |
+| Fields with purpose and retention over total in-scope fields | Completeness of known catalog | That all processing is appropriate |
+| Processing points verified for preference over total relevant points | Coverage of client, service, and worker paths | That no undiscovered processing points remain |
+| Time for preference changes to take effect | Actual propagation latency | That old data was deleted |
+| Requests completed within chosen scope and deadline | Operational process capability | That all external copies are controlled |
+| Expired datasets or open deletion errors | Lifecycle gaps | That datasets without reported errors were certainly deleted |
+| Purpose changes assessed prior to deployment | Change management quality | That initial assessments stay true after data evolves |
 
-Không lấy tỷ lệ trung bình cao để bỏ qua một đường xử lý dữ liệu nhạy cảm ngoài chính sách. Khi báo cáo tỷ lệ, phải giữ rõ mẫu số, phần chưa kiểm chứng, lỗi và ngoại lệ.
+Do not use a high average percentage to ignore one out-of-policy sensitive data processing path. When reporting percentages, preserve clear denominators, unverified parts, failures, and exceptions.
 
-### 11.1. Privacy và khả năng điều tra
+### 11.1. Privacy and investigability
 
-Xóa hết log có thể làm mất khả năng phát hiện sự cố; ghi quá nhiều lại tạo rủi ro riêng tư. Cần chọn trường đủ để điều tra, quyền đọc, thời hạn và quy trình truy cập đặc biệt. Không dùng nhu cầu điều tra như lý do mặc định để giữ mọi nội dung.
+Deleting all logs can destroy incident detection capability; logging too much creates privacy risks. Select fields sufficient for investigation, read permissions, retention periods, and special access procedures. Do not use investigative needs as a blanket excuse to retain all content.
 
-### 11.2. Privacy và khả năng phục hồi
+### 11.2. Privacy and recoverability
 
-Sao lưu tạo thêm bản sao nhưng có vai trò phục hồi. Cần giới hạn quyền, thời hạn, mục đích sử dụng và điều kiện khi phục hồi. Không biến bản sao lưu thành cách lách việc hết hạn hoặc xóa ở hệ thống đang hoạt động.
+Backups create extra copies yet serve recovery. Restrict permissions, retention, usage purposes, and conditions upon restore. Do not turn backups into a way to bypass expiration or deletion in live systems.
 
-### 11.3. Privacy và giá trị phân tích
+### 11.3. Privacy and analytical value
 
-Dữ liệu chi tiết có thể hữu ích, nhưng mỗi trường và mỗi lần kết hợp làm tăng khả năng mô tả cá nhân. Cần đánh giá dữ liệu ít chi tiết hơn, thời gian ngắn hơn, kết quả tổng hợp hoặc phương án khác có đáp ứng mục tiêu không.
+Detailed data can be useful, yet every field and join increases individual profiling capability. Evaluate whether less granular data, shorter durations, aggregated results, or alternative approaches meet goals.
 
-Khi không thể đạt đồng thời yêu cầu, ghi rõ phương án, tác động và quyết định của người có thẩm quyền. Việc chấp nhận rủi ro không tự thay thế các nghĩa vụ đã được xác định.
+When requirements cannot be met simultaneously, document options, impacts, and decisions of authorized owners. Risk acceptance does not automatically replace defined obligations.
 
-## 12. Những lỗi tư duy thường gặp
+## 12. Common reasoning errors
 
-| Cách nói hoặc cách làm | Vấn đề | Hướng sửa |
+| Phrasing or practice | Problem | How to fix |
 | --- | --- | --- |
-| “Đã mã hóa nên bảo đảm privacy” | Bỏ qua mục đích và vòng đời | Kiểm soát cả thu thập, sử dụng, chia sẻ và lưu giữ |
-| “Có ô đồng ý là được dùng cho mọi việc” | Không phân biệt mục đích và điều kiện | Định nghĩa chính sách theo từng hoạt động xử lý |
-| “Bỏ tên là dữ liệu ẩn danh” | Có thể còn định danh gián tiếp hoặc khả năng liên kết | Đánh giá toàn tập dữ liệu và bối cảnh người nhận |
-| “Tắt trên giao diện là đã dừng” | Worker, SDK hoặc hàng đợi có thể tiếp tục | Kiểm chứng mọi điểm tạo, gửi và xử lý |
-| “Xóa bản ghi chính là hoàn tất” | Bỏ sót chỉ mục, phân tích, tệp và phục hồi | Theo dõi trạng thái từng nơi trong phạm vi |
-| “Người dùng yêu cầu thì gửi toàn bộ dữ liệu” | Có thể lộ dữ liệu người khác hoặc bí mật | Xác minh, xác định quan hệ và lọc phạm vi |
-| “Dữ liệu dẫn xuất không liên quan đến cá nhân” | Suy luận có thể mô tả hoặc tác động tới người cụ thể | Đánh giá đầu vào, khả năng nhận diện và mục đích sử dụng |
-| “Log và backup không cần xét” | Vẫn có dữ liệu cùng người có thể tiếp cận | Đưa vào danh mục bản sao và chính sách vòng đời |
-| “Nhà cung cấp đã nhận lệnh nên đã xóa” | Nhầm gửi thành công với hoàn tất | Lưu trạng thái và bằng chứng theo cơ chế đã thống nhất |
+| "It's encrypted so privacy is guaranteed" | Ignores purpose and lifecycle | Control collection, use, sharing, and retention alike |
+| "Having a consent box allows using for anything" | Fails to distinguish purposes and conditions | Define policies per processing activity |
+| "Removing names makes data anonymous" | Indirect identifiers or linkability may remain | Assess the entire dataset and recipient context |
+| "Turning off in UI means stopped" | Workers, SDKs, or queues may continue | Verify all creation, sending, and processing points |
+| "Deleting primary record means done" | Misses indexes, analytics, files, and recovery | Track status across each in-scope location |
+| "User requested so send all data" | May expose others' data or secrets | Verify, establish relationships, and filter scope |
+| "Derived data does not relate to individuals" | Inferences can describe or affect specific people | Assess inputs, identifiability, and intended usage |
+| "Logs and backups need no review" | Still hold data along with people able to access | Include in copy catalog and lifecycle policy |
+| "Vendor received command so it's deleted" | Confuses send success with completion | Persist status and evidence per agreed mechanisms |
 
-## 13. Đưa mục tiêu privacy vào vòng đời phát triển
+## 13. Integrating privacy objectives into the development lifecycle
 
-Khi làm rõ nhu cầu, bắt đầu từ mục đích và dữ liệu cần thiết, rồi xác định người liên quan, bên nhận và trách nhiệm. Không bắt đầu bằng việc thu thập mọi thứ để “sau này có thể dùng”.
+When clarifying needs, start from purpose and necessary data, then determine relevant individuals, recipients, and responsibilities. Do not start by collecting everything so it "might be useful later."
 
-Khi thiết kế, gắn yêu cầu với biểu mẫu, schema, pipeline, quyền dịch vụ, trạng thái lựa chọn, vòng đời và luồng yêu cầu dữ liệu. Thể hiện cả nơi phát sinh bản sao và cách xử lý khi lỗi.
+During design, tie requirements to forms, schemas, pipelines, service permissions, preference states, lifecycles, and data-request flows. Represent where copies arise and failure handling as well.
 
-Khi triển khai, mỗi thay đổi thêm trường, SDK, công việc phân tích hoặc bên nhận phải được xem là khả năng thay đổi phạm vi xử lý. Không coi việc tái sử dụng một tập dữ liệu sẵn có là tự động đáp ứng mục đích mới.
+During implementation, treat every change adding fields, SDKs, analytics jobs, or recipients as potentially altering processing scope. Do not treat reusing an existing dataset as automatically satisfying a new purpose.
 
-Trước khi phát hành, kiểm tra bằng chứng cho các luồng quan trọng, phần chưa hoàn tất và ngoại lệ. Trong vận hành, theo dõi lỗi lan truyền lựa chọn, dữ liệu quá hạn, yêu cầu thất bại và kết quả phục hồi.
+Before release, inspect evidence for key flows, incomplete items, and exceptions. In operations, monitor preference-propagation failures, expired data, failed requests, and recovery results.
 
-Một đặc tả privacy có thể triển khai phải trả lời được: **xử lý dữ liệu về ai, để làm gì, cần đến mức nào, ai được nhận, giữ bao lâu, thay đổi hoặc dừng bằng cách nào, và dựa vào bằng chứng nào để xác nhận hệ thống thực hiện đúng**.
+An implementable privacy specification must answer: **whose data is processed, for what purpose, to what granularity, who receives it, how long it is kept, how it is changed or stopped, and what evidence confirms the system executes accurately**.

@@ -1,64 +1,64 @@
-# Giao diện phát lại thông điệp (Replay interface)
+# Replay interface
 
-Replay interface là giao diện API, công cụ vận hành hoặc chức năng quản trị cho phép chọn các thông điệp đã được lưu và yêu cầu hệ thống phát lại chúng để xử lý lần nữa. Chức năng này thường được dùng khi consumer gặp lỗi, một bản sửa cần áp dụng cho dữ liệu cũ, quy trình đồng bộ bị gián đoạn hoặc cần tái dựng trạng thái từ event history. Replay có thể là thao tác hợp lệ và cần thiết, nhưng nó cũng có thể kích hoạt lại side effect, phát lại dữ liệu đã lỗi thời, vượt qua quyền hiện tại hoặc làm tăng tải đột biến trên hệ thống tích hợp.
+A replay interface is an API, operational tool, or administrative feature that selects stored messages and instructs the system to re-emit them for reprocessing. It is commonly used when consumers fail, a bug fix must be applied to historical data, synchronization pipelines are interrupted, or state needs rebuilding from event history. Replay can be a legitimate and necessary operation, yet it can also re-trigger side effects, reprocess stale data, bypass current permissions, or generate sudden load spikes across integration systems.
 
-Cần phân biệt replay nghiệp vụ với replay attack. Replay nghiệp vụ là hành động có chủ đích, được cấp quyền và có phạm vi, nhằm xử lý lại message đã tồn tại. Replay attack là việc kẻ tấn công tái sử dụng request, token hoặc message hợp lệ đã thu thập trước đó để lặp lại một hành động trái phép hoặc không còn phù hợp. Một replay interface an toàn phải ngăn cả hai nhóm rủi ro: kiểm soát ai được yêu cầu phát lại và bảo đảm message được phát lại không tạo tác động sai, lặp hoặc vượt ranh giới dữ liệu.
+Distinguish business replay from a replay attack. Business replay is an intentional, authorized, scoped action to reprocess existing messages. A replay attack occurs when an attacker reuses a previously captured valid request, token, or message to repeat an unauthorized or obsolete action. A secure replay interface must prevent both risk classes: controlling who can request replays and ensuring replayed messages do not cause wrong, duplicated, or cross-boundary impacts.
 
-Bề mặt tấn công của replay interface bao gồm endpoint/API, giao diện quản trị, quyền chọn nguồn và đích, bộ lọc message, khoảng thời gian, cursor hoặc offset, quyền truy cập archive và dead-letter queue (DLQ), cơ chế phê duyệt, worker thực thi, audit log và các consumer nhận message. Một lỗi ở giao diện có thể khiến hàng nghìn event được phát lại, làm gửi thông báo trùng, tạo lại đơn hàng, thực hiện lại giao dịch hoặc làm lộ dữ liệu giữa tenant.
+The attack surface of a replay interface encompasses endpoints/APIs, admin UIs, source and destination selection rights, message filters, time ranges, cursors or offsets, archive and dead-letter queue (DLQ) access, approval workflows, execution workers, audit logs, and receiving consumers. A flaw in the interface can trigger thousands of replayed events—duplicating notifications, recreating orders, re-executing transactions, or leaking data across tenants.
 
-Bài học này tập trung vào thiết kế và bảo vệ replay interface: xác thực người yêu cầu, phân quyền theo nguồn và phạm vi, xác minh tính toàn vẹn và nguồn gốc event, kiểm soát idempotency và thứ tự, giới hạn khối lượng, phê duyệt thao tác nhạy cảm, theo dõi và ứng phó sự cố.
+This lesson focuses on designing and securing replay interfaces: authenticating requesters, scoping authorization by source and extent, verifying event integrity and provenance, enforcing idempotency and ordering, capping volume, requiring approvals for sensitive operations, monitoring, and incident response.
 
-## 1. Replay interface là gì?
+## 1. What is a replay interface?
 
-Replay interface là điểm điều khiển cho phép một người dùng, service hoặc operator yêu cầu xử lý lại message đã được lưu. Tùy kiến trúc, nó có thể là:
+A replay interface is a control point allowing a user, service, or operator to request reprocessing of persisted messages. Depending on the architecture, it may be:
 
-- API quản trị để yêu cầu replay theo event ID, topic, queue hoặc khoảng thời gian.
-- Giao diện vận hành để chọn message trong DLQ và đưa lại vào luồng xử lý.
-- Công cụ re-drive để chuyển message từ archive hoặc quarantine sang destination.
-- Chức năng reset offset hoặc cursor của consumer group.
-- Quy trình rebuild projection từ event store.
-- Job batch để tái phát các event thuộc một tenant hoặc business entity.
-- Workflow có phê duyệt để phát lại message sau khi sửa lỗi consumer.
+- An administrative API requesting replays by event ID, topic, queue, or time range.
+- An operations UI selecting DLQ messages to re-inject into processing flows.
+- A re-drive tool moving messages from archives or quarantine to destinations.
+- A feature resetting consumer group offsets or cursors.
+- A workflow rebuilding projections from an event store.
+- A batch job re-emitting events for a specific tenant or business entity.
+- An approval-gated workflow replaying messages after consumer bug fixes.
 
-Replay interface thường điều khiển một worker hoặc orchestration service. Người dùng không nhất thiết kết nối trực tiếp tới broker; họ gửi yêu cầu, hệ thống xác minh quyền và tạo một replay run có trạng thái, phạm vi và bằng chứng.
+Replay interfaces usually drive a worker or orchestration service. Callers do not necessarily connect directly to the broker; they submit a request, the system verifies authorization, and a tracked replay run is created with status, scope, and evidence.
 
-### 1.1. Phân biệt replay, retry, redelivery và backfill
+### 1.1. Distinguishing replay, retry, redelivery, and backfill
 
-| Khái niệm | Ý nghĩa | Điểm kiểm soát chính |
+| Concept | Meaning | Key control points |
 |---|---|---|
-| Retry | Producer hoặc client gửi lại sau lỗi tạm thời | Retry budget, event ID và backoff |
-| Redelivery | Broker giao lại message chưa được acknowledge | Delivery count và consumer idempotency |
-| Replay | Chủ động phát lại message đã lưu theo yêu cầu | Authorization, scope, approval và audit |
-| Backfill | Xử lý dữ liệu lịch sử để bổ sung hoặc tái tạo kết quả | Data scope, version và throughput |
-| Offset reset | Đưa vị trí đọc của consumer group về vị trí trước đó | Consumer group ownership và impact review |
-| DLQ re-drive | Đưa message lỗi trở lại luồng xử lý | Poison message review và bounded retry |
+| Retry | Producer or client resends after transient failure | Retry budget, event ID, and backoff |
+| Redelivery | Broker delivers unacknowledged message again | Delivery count and consumer idempotency |
+| Replay | Intentional re-emission of stored messages on demand | Authorization, scope, approval, and audit |
+| Backfill | Processing historical data to populate or regenerate outputs | Data scope, versioning, and throughput |
+| Offset reset | Moving a consumer group's read position backward | Consumer group ownership and impact review |
+| DLQ re-drive | Returning failed messages into processing | Poison message review and bounded retries |
 
-Các khái niệm này có thể cùng xuất hiện trong một workflow nhưng không nên dùng thay thế cho nhau. Retry tự động có thể chạy trong code của producer; replay thường là hành động quản trị có phạm vi lớn hơn và cần kiểm soát riêng.
+These concepts can appear in the same workflow, yet they should not be used interchangeably. Automated retries may live inside producer code; replays are typically broader administrative actions requiring separate controls.
 
-## 2. Vì sao replay interface mở rộng attack surface?
+## 2. Why replay interfaces expand the attack surface
 
-Replay có thể tái kích hoạt hành động vốn đã xảy ra. Khi message được phát lại, consumer có thể gửi email lần nữa, cập nhật trạng thái, tạo invoice, phát lệnh provisioning hoặc gọi API của đối tác.
+Replays can reactivate actions that already happened. When messages replay, consumers may resend emails, update state, generate invoices, issue provisioning commands, or call partner APIs.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Người không có quyền có thể replay event của tenant hoặc hệ thống khác.
-- Operator chọn nhầm destination hoặc khoảng thời gian quá rộng.
-- Một event cũ được xử lý theo trạng thái hiện tại không tương thích.
-- Consumer không idempotent tạo side effect trùng.
-- Token hoặc chữ ký cũ được chấp nhận ngoài thời hạn dự kiến.
-- Message bị sửa trong archive hoặc DLQ trước khi replay.
-- Replay interface cho phép chọn URL, topic hoặc path tùy ý.
-- Một yêu cầu replay lớn gây backlog, tăng chi phí hoặc làm sập consumer.
-- DLQ chứa message độc hại được đưa trở lại production mà không được kiểm tra.
-- Payload hoặc kết quả replay bị lộ qua UI, export hoặc log.
-- Replay run không có audit nên không thể xác định ai đã phát lại message nào.
-- Operator dùng chung tài khoản hoặc quyền quản trị quá rộng.
+- Unauthorized users replaying events belonging to other tenants or systems.
+- Operators choosing wrong destinations or overly broad time ranges.
+- Stale events processed against incompatible current state.
+- Non-idempotent consumers duplicating side effects.
+- Old tokens or signatures accepted past intended expirations.
+- Messages tampered with inside archives or DLQs prior to replay.
+- Replay interfaces allowing arbitrary URLs, topics, or paths.
+- Massive replay requests creating backlogs, cost spikes, or consumer outages.
+- DLQs containing malicious messages pushed back into production uninspected.
+- Payloads or replay results exposed via UIs, exports, or logs.
+- Replay runs lacking audits, preventing attribution of who replayed what.
+- Operators sharing accounts or holding overly broad administrative rights.
 
-Một message từng hợp lệ không có nghĩa nó vẫn hợp lệ ở thời điểm replay. Policy, quyền của actor, trạng thái tài khoản, cấu hình giá và quy tắc nghiệp vụ có thể đã thay đổi.
+A message that was once valid is not guaranteed to remain valid at replay time. Policies, actor privileges, account statuses, pricing configurations, and business rules may have changed.
 
-## 3. Luồng replay và ranh giới tin cậy
+## 3. Replay flow and trust boundaries
 
-Một luồng replay có kiểm soát thường gồm các bước:
+A controlled replay flow typically involves the following steps:
 
 ~~~mermaid
 flowchart TD
@@ -78,129 +78,129 @@ flowchart TD
     L --> M[Monitoring and alerting]
 ~~~
 
-Cần xác định rõ:
+Explicitly determine:
 
-1. Ai được tạo replay request?
-2. Ai được phê duyệt và ai được thực thi?
-3. Nguồn dữ liệu được replay là archive, DLQ, event store hay broker retention?
-4. Người yêu cầu được chọn event, tenant, topic và time range tới mức nào?
-5. Ai xác minh event còn nguyên vẹn và có nguồn gốc đáng tin?
-6. Destination có được cố định theo policy hay do caller truyền vào?
-7. Consumer có idempotency và side-effect protection không?
-8. Replay worker có giới hạn rate, concurrency và retry không?
-9. Có thể dừng run và biết chính xác message nào đã phát lại không?
-10. Audit có được lưu độc lập với hệ thống replay không?
+1. Who can create replay requests?
+2. Who approves and who executes them?
+3. Is the replay source an archive, DLQ, event store, or broker retention?
+4. How granularly can requesters pick events, tenants, topics, and time ranges?
+5. Who verifies events remain intact and originate from trusted sources?
+6. Are destinations policy-fixed or caller-supplied?
+7. Do consumers enforce idempotency and side-effect protections?
+8. Do replay workers cap rate, concurrency, and retries?
+9. Can runs be halted and exact replayed messages identified?
+10. Are audits stored independently from the replay system?
 
-Ranh giới quan trọng nằm giữa người yêu cầu, dịch vụ điều phối, kho lưu message, worker có quyền publish và consumer thực hiện side effect. Mỗi thành phần cần identity và quyền riêng.
+Critical boundaries lie between requesters, orchestration services, message stores, workers holding publish rights, and consumers executing side effects. Each component needs dedicated identity and permissions.
 
-## 4. Lập inventory replay interface
+## 4. Inventorying replay interfaces
 
-Tổ chức cần biết mọi điểm có thể yêu cầu hoặc thực thi replay, kể cả công cụ nội bộ, endpoint hỗ trợ và script vận hành.
+Organizations must know every entry point capable of requesting or executing replays, including internal tools, support endpoints, and operational scripts.
 
-Nguồn kiểm kê:
+Inventory sources:
 
-- API gateway và admin API catalog.
-- Web console và internal operations portal.
-- Broker management tool và DLQ console.
-- Event store, archive và replay service.
-- Consumer group management và offset reset tool.
-- Batch job, workflow engine và scheduled task.
-- CI/CD pipeline hoặc runbook có quyền re-drive.
-- Service account và credential của replay worker.
-- Audit log và control plane event.
-- Support tool hoặc vendor integration có khả năng replay.
+- API gateways and admin API catalogs.
+- Web consoles and internal operations portals.
+- Broker management tools and DLQ consoles.
+- Event stores, archives, and replay services.
+- Consumer group management and offset-reset tools.
+- Batch jobs, workflow engines, and scheduled tasks.
+- CI/CD pipelines or runbooks holding re-drive rights.
+- Replay worker service accounts and credentials.
+- Audit logs and control-plane events.
+- Support tools or vendor integrations capable of replay.
 
-Trường inventory nên gồm:
+Inventory fields should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Interface ID | Mã định danh giao diện |
-| Name / endpoint | Tên chức năng hoặc API path |
+| Interface ID | Interface identifier |
+| Name / endpoint | Feature name or API path |
 | Environment | Production, staging, test |
-| Owner | Nhóm chịu trách nhiệm |
-| Caller types | Operator, service hoặc support role |
-| Authentication | SSO, workload identity, MFA hoặc mTLS |
-| Authorization | Role, scope và policy |
-| Source store | Broker, DLQ, archive hoặc event store |
-| Allowed destination | Topic, queue hoặc consumer group |
+| Owner | Responsible team |
+| Caller types | Operator, service, or support role |
+| Authentication | SSO, workload identity, MFA, or mTLS |
+| Authorization | Role, scope, and policy |
+| Source store | Broker, DLQ, archive, or event store |
+| Allowed destination | Topic, queue, or consumer group |
 | Replay modes | Event ID, range, cursor, DLQ, backfill |
-| Max scope | Số event, thời gian và tenant |
-| Approval | Điều kiện và người phê duyệt |
-| Worker identity | Principal thực thi |
-| Audit destination | Nơi lưu bằng chứng |
-| Rate / concurrency | Giới hạn xử lý |
-| Expiry / review | Ngày rà soát và thời hạn exception |
+| Max scope | Event count, duration, and tenant bounds |
+| Approval | Conditions and approvers |
+| Worker identity | Executing principal |
+| Audit destination | Evidence storage location |
+| Rate / concurrency | Processing limits |
+| Expiry / review | Review date and exception lifespan |
 
-Inventory không nên chứa payload hoặc token. Ghi reference, policy và owner để có thể điều tra mà không tạo thêm bản sao dữ liệu.
+Inventories should omit payloads and tokens. Record references, policies, and owners to aid investigations without duplicating sensitive data.
 
-## 5. Xác thực người yêu cầu replay
+## 5. Authenticating replay requesters
 
-Replay interface cần xác định danh tính người hoặc workload khởi tạo yêu cầu. Không dùng một tài khoản quản trị dùng chung cho mọi operator.
+Replay interfaces must identify the human or workload initiating a request. Never share one administrative account across all operators.
 
-Nguyên tắc:
+Principles:
 
-- Dùng SSO hoặc identity provider được tổ chức phê duyệt.
-- Yêu cầu MFA cho thao tác production có tác động cao.
-- Dùng workload identity cho service-to-service request.
-- Gắn request với principal cá nhân hoặc service cụ thể.
-- Kiểm tra session, issuer, audience và expiry.
-- Thu hồi session khi người dùng bị khóa hoặc rời nhóm.
-- Không tin username hoặc role do client gửi trong request body.
-- Ghi principal đã xác thực vào replay request và audit record.
-- Bảo vệ phiên quản trị khỏi session fixation và CSRF.
-- Với API, xác minh token và TLS; không dựa vào network location như danh tính.
+- Use organization-approved SSO or identity providers.
+- Require MFA for high-impact production operations.
+- Use workload identity for service-to-service requests.
+- Bind requests to specific individual or service principals.
+- Verify session, issuer, audience, and expiration.
+- Revoke sessions when users are locked or leave teams.
+- Never trust client-supplied usernames or roles in request bodies.
+- Record the authenticated principal in replay requests and audit logs.
+- Protect admin sessions against session fixation and CSRF.
+- For APIs, verify tokens and TLS; never rely on network location as identity.
 
-Xác thực trả lời ai đang gọi interface. Nó không trả lời người đó có quyền replay message cụ thể hay không.
+Authentication answers who is calling the interface. It does not answer whether that principal holds permission to replay the specific messages.
 
-## 6. Phân quyền theo hành động và phạm vi
+## 6. Authorization by action and scope
 
-Replay thường là tập hợp nhiều hành động có mức tác động khác nhau. Không nên gộp tất cả thành một quyền quản trị.
+Replay spans multiple actions with varying impact. Do not bundle everything into one coarse admin role.
 
-Có thể tách:
+Separate:
 
-- Quyền inspect: xem metadata và trạng thái.
-- Quyền request: tạo yêu cầu replay.
-- Quyền approve: phê duyệt yêu cầu.
-- Quyền execute: khởi chạy run đã được phép.
-- Quyền cancel: dừng run.
-- Quyền export: xuất metadata hoặc bằng chứng.
-- Quyền manage-policy: sửa giới hạn và policy.
-- Quyền purge: xóa dữ liệu hoặc nguồn replay.
+- `inspect`: view metadata and status.
+- `request`: create replay requests.
+- `approve`: approve requests.
+- `execute`: start authorized runs.
+- `cancel`: halt running jobs.
+- `export`: export metadata or evidence.
+- `manage-policy`: edit limits and policies.
+- `purge`: delete replay data or sources.
 
-Quyền cần gắn với phạm vi:
+Scope permissions by:
 
-- Environment và account.
-- Tenant hoặc business domain.
-- Source topic, queue, archive hoặc DLQ.
-- Event type hoặc schema.
-- Destination được phép.
-- Time range và số lượng message.
-- Loại side effect hoặc mức nhạy cảm.
+- Environment and account.
+- Tenant or business domain.
+- Source topic, queue, archive, or DLQ.
+- Event type or schema.
+- Permitted destinations.
+- Time range and message count.
+- Side-effect category or sensitivity level.
 
-Ví dụ, operator của hệ thống thông báo có thể replay event gửi email trong staging nhưng không được replay event thanh toán production. Quyền đọc metadata không mặc nhiên bao gồm quyền xem payload đầy đủ hoặc quyền thực thi replay.
+For example, a notification system operator may replay email events in staging yet remain barred from replaying production payment events. Metadata read access must not automatically imply full payload access or replay execution rights.
 
-## 7. Separation of duties và phê duyệt
+## 7. Separation of duties and approvals
 
-Replay production có thể gây tác động lớn hoặc khó đảo ngược. Với thao tác vượt ngưỡng rủi ro, nên tách người yêu cầu, người phê duyệt và service thực thi.
+Production replays can carry high or irreversible impact. For operations exceeding risk thresholds, separate requester, approver, and execution service.
 
-Cơ chế có thể gồm:
+Mechanisms may include:
 
-- Người yêu cầu mô tả lý do, incident/ticket và phạm vi.
-- Policy engine đánh giá source, destination, tenant, time range và volume.
-- Approver xem preview, impact estimate và side-effect risk.
-- Người phê duyệt khác với requester đối với thao tác nhạy cảm.
-- Replay worker chỉ chạy khi request được phê duyệt và chưa hết hạn.
-- Thay đổi scope sau phê duyệt phải tạo request mới.
-- Emergency replay có thời hạn và hậu kiểm bắt buộc.
-- Hủy approval khi policy hoặc source version thay đổi.
+- Requester supplies rationale, incident/ticket ID, and scope.
+- Policy engine evaluates source, destination, tenant, time range, and volume.
+- Approver reviews previews, impact estimates, and side-effect risks.
+- Approver must differ from requester for sensitive actions.
+- Replay workers execute only approved, non-expired requests.
+- Any post-approval scope edit requires a fresh request.
+- Emergency replays require expirations and mandatory post-review.
+- Invalidate approvals if underlying policies or source versions change.
 
-Không nên yêu cầu approval thủ công cho mọi replay nhỏ, nhưng cần threshold dựa trên tác động: số message, tenant, loại event, production side effect và khả năng rollback.
+Manual approval is unnecessary for every minor replay, yet thresholds must scale with impact: message counts, tenants, event types, production side effects, and rollback feasibility.
 
-## 8. Thiết kế API replay an toàn
+## 8. Designing a secure replay API
 
-API nên nhận một yêu cầu có cấu trúc và phạm vi rõ ràng. Tránh endpoint cho phép caller truyền một lệnh shell, broker URL hoặc tên topic tùy ý.
+APIs should accept structured, explicitly bounded requests. Avoid endpoints letting callers pass arbitrary shell commands, broker URLs, or topic names.
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ~~~json
 {
@@ -215,449 +215,448 @@ Ví dụ request minh họa:
 }
 ~~~
 
-API nên:
+APIs should:
 
-- Dùng identifier opaque đã đăng ký thay cho URL hoặc path tùy ý.
-- Kiểm tra source và destination nằm trong allowlist.
-- Xác thực quyền với từng tenant và event type.
-- Giới hạn số ID, độ dài filter và time range.
-- Từ chối field không được hỗ trợ thay vì âm thầm bỏ qua.
-- Kiểm tra schema và type của mọi trường.
-- Trả request ID, trạng thái và lý do từ chối rõ ràng.
-- Không trả plaintext payload trong response mặc định.
-- Không cho caller sửa requester identity hoặc approval status.
-- Dùng idempotency key cho thao tác tạo request.
+- Use registered opaque identifiers instead of arbitrary URLs or paths.
+- Validate sources and destinations against allowlists.
+- Enforce per-tenant and per-event-type authorization.
+- Cap ID counts, filter lengths, and time ranges.
+- Reject unsupported fields rather than silently ignoring them.
+- Validate schemas and data types on every field.
+- Return request IDs, statuses, and clear rejection reasons.
+- Omit plaintext payloads from default responses.
+- Disallow callers from altering requester identity or approval state.
+- Require idempotency keys when creating requests.
 
-Dữ liệu đầu vào không được dùng trực tiếp để xây dựng truy vấn, filesystem path, broker destination hoặc URL. Dùng mapping phía server và parameterized query.
+Never interpolate input directly into queries, filesystem paths, broker destinations, or URLs. Use server-side mappings and parameterized queries.
 
-## 9. Chọn nguồn và destination
+## 9. Selecting sources and destinations
 
-Replay source có thể là event archive, immutable event store, broker retention, DLQ hoặc snapshot. Destination có thể là topic gốc, recovery topic hoặc một consumer group chuyên dụng.
+Replay sources can be event archives, immutable event stores, broker retention, DLQs, or snapshots. Destinations can be original topics, recovery topics, or dedicated consumer groups.
 
-Rủi ro phát sinh khi source hoặc destination được chọn sai:
+Risks when wrong sources or destinations are selected:
 
-- Replay từ archive chứa event chưa được kiểm tra.
-- Đưa message từ staging vào production.
-- Đưa message của tenant A vào destination tenant B.
-- Gửi message cũ tới consumer mới có semantics khác.
-- Gửi lại event đã được xử lý thành công.
-- Ghi đè dữ liệu bằng destination không đúng.
-- Dùng destination do caller chỉ định để gửi tới luồng nhạy cảm.
+- Replaying from archives holding unverified events.
+- Pumping staging messages into production.
+- Routing tenant A messages into tenant B destinations.
+- Delivering old messages to newer consumers with shifted semantics.
+- Re-emitting events already processed successfully.
+- Corrupting data via improper destinations.
+- Using caller-specified destinations to hit sensitive streams.
 
-Thiết kế nên:
+Designs should:
 
-- Đăng ký source và destination trong catalog.
-- Liên kết mỗi source với owner, classification và retention.
-- Định nghĩa destination hợp lệ theo event type và environment.
-- Chặn cross-environment replay mặc định.
-- Chặn cross-tenant replay trừ khi có policy cụ thể.
-- Yêu cầu approval khi đổi destination.
-- Kiểm tra compatibility giữa schema nguồn và consumer đích.
-- Ghi lại source snapshot/version và destination thực tế.
+- Register sources and destinations in catalogs.
+- Bind each source to owners, classifications, and retention.
+- Define valid destinations per event type and environment.
+- Block cross-environment replays by default.
+- Block cross-tenant replays unless governed by explicit policy.
+- Require approvals when altering destinations.
+- Verify compatibility between source schemas and target consumers.
+- Record actual source snapshots/versions and destinations.
 
-Replay worker nên tự resolve destination từ policy đã phê duyệt. Không để request sửa destination sau khi đã được duyệt.
+Replay workers should resolve destinations independently from approved policies. Never let requests alter destinations post-approval.
 
-## 10. Chọn message: event ID, time range, cursor và filter
+## 10. Selecting messages: event IDs, time ranges, cursors, and filters
 
-Replay interface có thể hỗ trợ nhiều cách chọn message. Mỗi cách có rủi ro và yêu cầu xác minh riêng.
+Replay interfaces often offer multiple selection modes. Each presents distinct risks and verification needs.
 
-| Selection mode | Rủi ro | Kiểm soát |
+| Selection mode | Risks | Controls |
 |---|---|---|
-| Event ID | ID đoán được hoặc truy cập event ngoài tenant | Authorization trên từng event |
-| Time range | Khoảng thời gian quá rộng | Max duration, count estimate và approval |
-| Cursor / offset | Replay quá xa hoặc sai partition | Validate source, partition và retention |
-| DLQ selection | Message lỗi hoặc độc hại | Quarantine review và schema validation |
-| Entity ID | Có thể lộ dữ liệu entity khác | Ownership check và filter allowlist |
-| Query/filter | Injection hoặc scan dữ liệu lớn | Query builder, allowlisted fields và quota |
-| Full topic | Tác động cực lớn | Chỉ cho role đặc biệt, preview và approval mạnh |
+| Event ID | Predictable IDs or accessing cross-tenant events | Per-event authorization |
+| Time range | Overly broad windows | Max duration, count estimates, and approvals |
+| Cursor / offset | Replaying too far back or wrong partitions | Validate source, partition, and retention |
+| DLQ selection | Broken or malicious messages | Quarantine review and schema validation |
+| Entity ID | Exposure of other entities' data | Ownership checks and filter allowlists |
+| Query/filter | Injection or heavy table scans | Query builders, allowlisted fields, and quotas |
+| Full topic | Extreme impact | Privileged roles only, previews, and strong approvals |
 
-Không chỉ kiểm tra quyền trên source store. Cần kiểm tra người yêu cầu có quyền với từng event hoặc tenant được chọn. Kết quả count estimate có thể thay đổi nếu dữ liệu tiếp tục đến; cần chốt snapshot hoặc cursor boundary để request có phạm vi xác định.
+Do not check permissions solely on the source store. Verify the requester is authorized for every selected event or tenant. Count estimates can shift as new data arrives; lock snapshot or cursor boundaries so requests maintain deterministic scopes.
 
-## 11. Bảo vệ khỏi replay attack
+## 11. Defending against replay attacks
 
-Replay attack xảy ra khi request hoặc message cũ được sử dụng lại để lặp hành động. Replay interface cần phân biệt message được phát lại theo quy trình có chủ đích với request bị phát lại bởi kẻ tấn công.
+Replay attacks reuse captured old requests or messages to repeat actions. Replay interfaces must distinguish authorized procedural replays from attacker-replayed requests.
 
-Các kiểm soát:
+Controls:
 
-- Dùng nonce hoặc request ID duy nhất cho lệnh điều khiển có thể bị phát lại.
-- Áp dụng timestamp và thời hạn cho replay authorization.
-- Gắn idempotency key với requester, scope và request body đã chuẩn hóa.
-- Lưu trạng thái request để từ chối lặp lại ngoài policy.
-- Xác minh chữ ký hoặc MAC của message nếu event contract yêu cầu.
-- Kiểm tra event ID, sequence và nguồn phát.
-- Không chấp nhận token hết hạn hoặc token có audience sai.
-- Dùng anti-CSRF cho giao diện web.
-- Không để GET request gây side effect.
-- Bảo vệ API khỏi request bị capture và gửi lại.
+- Enforce nonces or unique request IDs on replayable control commands.
+- Apply timestamps and expirations to replay authorizations.
+- Bind idempotency keys to requester, scope, and normalized request body.
+- Persist request states to reject out-of-policy repetitions.
+- Verify message signatures or MACs when mandated by event contracts.
+- Validate event IDs, sequences, and provenance.
+- Reject expired or wrong-audience tokens.
+- Enforce anti-CSRF on web UIs.
+- Ensure `GET` requests never cause side effects.
+- Protect APIs against request capture and resubmission.
 
-Nonce và idempotency key cần được lưu đủ lâu để bao phủ thời gian request có thể được tái sử dụng. Không dùng timestamp đơn lẻ làm bằng chứng chống replay nếu không có kiểm soát clock skew và state.
+Retain nonces and idempotency keys long enough to span request reuse windows. Never treat standalone timestamps as anti-replay proof without clock-skew controls and state tracking.
 
-## 12. Tính toàn vẹn, nguồn gốc và tính mới của event
+## 12. Event integrity, provenance, and freshness
 
-Message được lưu trong archive hoặc DLQ có thể bị sửa, thay thế hoặc gắn metadata sai trước khi replay. Một event cũ cũng có thể hợp lệ về chữ ký nhưng không còn phù hợp với trạng thái hiện tại.
+Messages stored in archives or DLQs can be altered, swapped, or tagged with wrong metadata prior to replay. Even a validly signed old event may no longer fit current state.
 
-Xác minh:
+Verify:
 
-- Event ID và source identity.
-- Event type và schema version.
-- Hash hoặc signature theo event contract.
-- Timestamp phát sinh và timestamp lưu.
-- Sequence number hoặc aggregate version.
-- Tenant và business entity.
-- Provenance từ producer hoặc gateway đáng tin cậy.
-- Trạng thái event đã bị revoke, supersede hoặc xử lý chưa.
-- Event có nằm trong retention và legal hold hợp lệ không?
+- Event ID and source identity.
+- Event type and schema version.
+- Hashes or signatures per event contracts.
+- Occurrence timestamp and storage timestamp.
+- Sequence number or aggregate version.
+- Tenant and business entity.
+- Provenance from trusted producers or gateways.
+- Whether the event was revoked, superseded, or processed.
+- Whether the event remains within valid retention and legal holds.
 
-Nếu event được ký, cần xác minh canonical representation và key version. Không giả định một chữ ký hợp lệ chứng minh event vẫn được phép thực hiện hôm nay. Quyết định replay còn phải xét trạng thái nghiệp vụ và policy hiện hành.
+For signed events, verify canonical representations and key versions. Never assume a valid signature proves an event remains authorized today. Replay decisions must account for current business state and active policies.
 
-## 13. Idempotency và side-effect protection
+## 13. Idempotency and side-effect protection
 
-Replay có thể phát cùng một event nhiều lần. Nếu consumer gửi email, tạo invoice, thu tiền hoặc provision tài nguyên mỗi lần nhận, duplicate có thể gây hậu quả thực tế.
+Replays can emit the same event multiple times. If consumers send emails, create invoices, charge cards, or provision resources on every receipt, duplicates inflict real-world damage.
 
-Thiết kế cần:
+Designs must:
 
-- Giữ event ID gốc qua replay.
-- Thêm replay run ID riêng để truy vết lần phát lại.
-- Dùng idempotency key ổn định cho side effect.
-- Lưu trạng thái xử lý theo event ID và operation type.
-- Phân biệt event đã xử lý, đang xử lý và được phép xử lý lại.
-- Với side effect bên thứ ba, truyền idempotency key nếu API hỗ trợ.
-- Xác định rõ khi nào cần reprocess logic và khi nào chỉ cần rebuild projection.
-- Không tạo ID mới để né duplicate detection.
-- Có quy trình reconciliation khi kết quả side effect không rõ.
+- Preserve original event IDs across replays.
+- Attach distinct replay run IDs to trace each replay execution.
+- Use stable idempotency keys for side effects.
+- Track processing state per event ID and operation type.
+- Distinguish processed, in-progress, and replay-eligible events.
+- Pass idempotency keys to third-party side-effect APIs when supported.
+- Clarify when full reprocessing vs. read-model projection rebuilds apply.
+- Never mint new event IDs to evade duplicate detection.
+- Maintain reconciliation workflows when side-effect outcomes are ambiguous.
 
-Một số replay chỉ nhằm tái tạo read model hoặc cache, không nên kích hoạt lại email, thanh toán hoặc lệnh bên ngoài. Có thể dùng replay mode chỉ cập nhật projection hoặc một consumer recovery chuyên biệt.
+Some replays aim solely to rebuild read models or caches and should not re-trigger emails, payments, or external commands. Use dedicated replay modes updating projections only or isolated recovery consumers.
 
-## 14. Thời gian, thứ tự và trạng thái nghiệp vụ hiện tại
+## 14. Time, ordering, and current business state
 
-Event lịch sử có thể đến sai thứ tự so với event mới. Consumer có thể ghi đè trạng thái mới bằng dữ liệu cũ hoặc áp dụng một transition không còn hợp lệ.
+Historical events can arrive out of order relative to newer events. Consumers risk overwriting newer state with stale data or applying invalid state transitions.
 
-Cần xác định:
+Determine:
 
-- Ordering được bảo đảm theo aggregate, partition hay không có bảo đảm?
-- Replay giữ thứ tự gốc hay sắp xếp lại?
-- Consumer kiểm tra sequence/version trước khi áp dụng?
-- Có thể replay một event giữa chuỗi event của entity không?
-- Event sau đó đã được xử lý chưa?
-- Business state hiện tại có cho phép transition cũ không?
-- Timestamp nào được dùng: occurred time, published time hay replay time?
-- Clock skew hoặc timestamp không tin cậy được xử lý thế nào?
+- Is ordering guaranteed per aggregate, partition, or unguaranteed?
+- Does replay preserve original ordering or reorder events?
+- Do consumers verify sequences/versions prior to applying updates?
+- Can an individual event be replayed mid-stream for an entity?
+- Have subsequent events already been processed?
+- Does current business state allow the historical transition?
+- Which timestamp applies: occurred time, published time, or replay time?
+- How are clock skew and untrusted timestamps handled?
 
-Không ghi đè trạng thái mới bằng event cũ chỉ vì event được replay sau cùng. Consumer nên dùng version/sequence hoặc kiểm tra precondition. Với workflow phụ thuộc thứ tự, replay theo aggregate hoặc partition và kiểm tra gap trước khi chạy.
+Never overwrite newer state with older events simply because they replayed later. Consumers should enforce versions/sequences or precondition checks. For order-sensitive workflows, replay per aggregate or partition and inspect for gaps before starting.
 
-## 15. Replay metadata và giữ nguyên event gốc
+## 15. Replay metadata and preserving original events
 
-Khi replay, giữ nguyên nội dung và identity của event gốc nếu contract yêu cầu; bổ sung metadata replay ở lớp envelope hoặc transport riêng.
+During replays, preserve original event contents and identities per contract; attach replay metadata in separate envelope or transport headers.
 
-Metadata có thể gồm:
+Metadata may include:
 
-- replay_run_id: định danh lần replay.
-- replay_request_id: yêu cầu đã được phê duyệt.
-- replay_requested_by: principal yêu cầu.
-- replay_approved_by: principal phê duyệt.
-- replay_started_at: thời điểm thực thi.
-- original_event_id: event gốc.
-- original_occurred_at: thời điểm nghiệp vụ gốc.
-- replay_reason: mã incident/ticket hoặc lý do.
-- replay_mode: projection rebuild, side-effect processing hoặc recovery.
+- `replay_run_id`: identifier of the replay execution.
+- `replay_request_id`: approved request ID.
+- `replay_requested_by`: requesting principal.
+- `replay_approved_by`: approving principal.
+- `replay_started_at`: execution timestamp.
+- `original_event_id`: original event ID.
+- `original_occurred_at`: original business timestamp.
+- `replay_reason`: incident/ticket ID or rationale.
+- `replay_mode`: projection rebuild, side-effect processing, or recovery.
 
-Không ghi đè occurred_at thành thời điểm replay. Consumer cần phân biệt thời gian nghiệp vụ gốc với thời gian message được phát lại. Metadata replay phải được gắn bởi replay service đáng tin cậy, không nhận từ caller mà không xác minh.
+Never overwrite `occurred_at` with the replay timestamp. Consumers must distinguish original business occurrence time from replay time. Replay metadata must be attached by trusted replay services, never accepted unverified from callers.
 
-## 16. DLQ, quarantine và message không đáng tin
+## 16. DLQs, quarantine, and untrusted messages
 
-DLQ thường chứa message không xử lý được sau một số lần thử. Lý do có thể là lỗi tạm thời, schema không tương thích, dữ liệu sai hoặc payload độc hại. Không nên replay mọi message trong DLQ theo cách hàng loạt.
+DLQs typically retain messages failing after retry budgets. Causes range from transient faults and schema incompatibility to invalid data or malicious payloads. Never batch-replay every DLQ message blindly.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Xác định lý do message vào DLQ.
-2. Kiểm tra source identity, event ID, schema và integrity.
-3. Phân loại lỗi có thể sửa và lỗi cần từ chối.
-4. Xác định message có chứa dữ liệu nhạy cảm hoặc payload bất thường không.
-5. Kiểm tra phiên bản consumer và dependency.
-6. Chỉ đưa message vào quarantine/recovery queue được phê duyệt.
-7. Chạy test trên sample hoặc sandbox.
-8. Giới hạn số message và tốc độ re-drive.
-9. Theo dõi delivery count và vòng lặp quay lại DLQ.
-10. Ghi kết quả và quyết định xử lý từng nhóm.
+1. Determine why messages entered the DLQ.
+2. Verify source identities, event IDs, schemas, and integrity.
+3. Separate fixable failures from messages requiring rejection.
+4. Check whether messages carry sensitive data or anomalous payloads.
+5. Verify consumer versions and dependency health.
+6. Route only into approved quarantine/recovery queues.
+7. Test on samples or in sandboxes.
+8. Cap message counts and re-drive rates.
+9. Monitor delivery counts and DLQ bounce-backs.
+10. Record outcomes and disposition decisions per group.
 
-Poison message có thể tiếp tục làm consumer crash hoặc tạo vòng lặp retry. Cần giới hạn số lần replay và có cơ chế cách ly vĩnh viễn hoặc manual review.
+Poison messages can keep crashing consumers or spinning retry loops. Cap replay attempts and support permanent quarantine or manual review.
 
-## 17. Replay theo tenant và data boundary
+## 17. Per-tenant replay and data boundaries
 
-Replay interface cần bảo đảm người yêu cầu chỉ thao tác trên dữ liệu thuộc phạm vi của họ. Một operator có quyền với tenant A không được chọn event hoặc archive của tenant B bằng cách thay ID.
+Replay interfaces must ensure requesters touch only data within their scope. Operators scoped to tenant A must not pull tenant B events or archives by swapping IDs.
 
-Kiểm soát:
+Controls:
 
-- Lấy tenant scope từ identity và policy server-side.
-- Kiểm tra quyền trên từng event hoặc partition.
-- Không tin tenant ID trong filter hoặc payload.
-- Giới hạn source, destination và archive theo tenant.
-- Tách approval cho cross-tenant hoặc cross-region replay.
-- Bảo vệ export, preview và error detail khỏi lộ payload tenant khác.
-- Ghi tenant reference trong audit mà không ghi dữ liệu thừa.
-- Kiểm thử truy cập chéo bằng principal test.
-- Có playbook khi replay nhầm tenant.
+- Derive tenant scope from server-side identity and policy.
+- Check authorization per event or partition.
+- Never trust tenant IDs supplied inside filters or payloads.
+- Restrict sources, destinations, and archives per tenant.
+- Require separate approvals for cross-tenant or cross-region replays.
+- Shield exports, previews, and error details from leaking other tenants' payloads.
+- Log tenant references in audits without unnecessary payload data.
+- Test cross-tenant access using test principals.
+- Maintain playbooks for accidental cross-tenant replays.
 
-Với shared topic, chỉ kiểm tra tên topic là chưa đủ. Replay service cần lọc và xác minh tenant dựa trên metadata đáng tin cậy và authorization của caller.
+On shared topics, checking topic names alone is insufficient. Replay services must filter and verify tenants against trustworthy metadata and caller authorization.
 
-## 18. Replay production và giới hạn tác động
+## 18. Production replays and impact limits
 
-Replay production cần được xem như một thay đổi vận hành có thể tạo side effect. Trước khi thực thi, hệ thống nên cung cấp preview về phạm vi và tác động dự kiến.
+Production replays should be treated as operational changes capable of side effects. Before execution, systems should present previews showing intended scope and estimated impact.
 
-Preview nên hiển thị:
+Previews should display:
 
-- Source và destination.
-- Tenant, event type và schema version.
-- Khoảng thời gian hoặc danh sách event ID.
-- Số message dự kiến và payload size tổng.
-- Consumer hoặc workflow có thể nhận message.
-- Side effect có thể xảy ra.
-- Tình trạng idempotency.
-- Rate, concurrency và thời lượng dự kiến.
-- Các event đã xử lý hoặc bị supersede nếu có thể xác định.
-- Approval và rollback/compensation plan.
+- Source and destination.
+- Tenant, event types, and schema versions.
+- Time range or event ID list.
+- Estimated message count and total payload bytes.
+- Consumers or workflows likely to receive messages.
+- Potential side effects.
+- Idempotency readiness.
+- Rate, concurrency, and estimated duration.
+- Already-processed or superseded events where detectable.
+- Approvals and rollback/compensation plans.
 
-Dùng dry-run để kiểm tra scope, policy và số lượng mà không publish message. Dry-run không chứng minh consumer sẽ xử lý thành công; nó chỉ xác minh các điều kiện có thể đánh giá trước khi thực thi.
+Use dry-runs to validate scope, policies, and counts without publishing messages. Dry-runs do not prove consumers will succeed; they only validate pre-execution conditions.
 
-## 19. Rate limit, concurrency và backpressure
+## 19. Rate limits, concurrency, and backpressure
 
-Replay có thể phát message nhanh hơn tốc độ consumer xử lý. Một đợt replay lớn có thể tạo backlog, tăng độ trễ, vượt quota hoặc làm gián đoạn dịch vụ đang hoạt động.
+Replays can emit messages faster than consumers handle them. Large replays can create backlogs, raise latency, breach quotas, or disrupt live services.
 
-Cần giới hạn:
+Cap:
 
-- Số event tối đa mỗi request.
-- Tổng số event mỗi replay run.
-- Message/second theo producer, tenant và destination.
-- Số worker đồng thời.
-- Batch size và byte size.
-- In-flight message và acknowledgement timeout.
-- Tổng thời gian run.
-- Số retry cho message lỗi.
-- Budget theo environment hoặc business domain.
+- Maximum events per request.
+- Total events per replay run.
+- Messages/second per producer, tenant, and destination.
+- Concurrent workers.
+- Batch size and byte size.
+- In-flight messages and acknowledgment timeouts.
+- Total run duration.
+- Retries for failing messages.
+- Budgets per environment or business domain.
 
-Hỗ trợ pause, resume và cancel có kiểm soát. Backpressure cần dựa trên consumer lag, broker health và downstream capacity. Không tự động tăng tốc replay khi backlog tăng mà chưa xác định nguyên nhân.
+Support controlled pause, resume, and cancel. Base backpressure on consumer lag, broker health, and downstream capacity. Never auto-accelerate replays when backlogs climb without diagnosing why.
 
-## 20. Retry, resume và tính nhất quán của replay run
+## 20. Retries, resuming, and replay run consistency
 
-Replay run có thể bị gián đoạn do worker crash, broker timeout hoặc operator cancel. Resume không nên phát lại mù quáng mọi message từ đầu.
+Replay runs can pause or fail due to worker crashes, broker timeouts, or operator cancellations. Resuming must not blindly re-emit everything from the beginning.
 
-Replay service nên lưu:
+Replay services should persist:
 
-- Replay run ID và request ID.
-- Source snapshot hoặc selection boundary.
-- Danh sách hoặc cursor đã xử lý.
-- Event ID và kết quả publish.
-- Retry count và lỗi cuối.
-- Destination và policy version.
-- Thời điểm bắt đầu, pause, resume và kết thúc.
-- Principal tạo, phê duyệt và thao tác điều khiển.
-- Trạng thái partial success.
+- Replay run ID and request ID.
+- Source snapshots or selection boundaries.
+- Processed lists or cursors.
+- Event IDs and publish outcomes.
+- Retry counts and last errors.
+- Destination and policy versions.
+- Start, pause, resume, and completion timestamps.
+- Creating, approving, and controlling principals.
+- Partial success states.
 
-Khi resume, dùng checkpoint và idempotency để tránh gửi trùng. Nếu không xác định được message đã publish trước timeout, cần đối soát broker hoặc event ID trước khi thử lại. Không coi timeout là bằng chứng message chưa được nhận.
+On resume, rely on checkpoints and idempotency to avoid duplicate sends. If uncertainty exists over whether a message published before a timeout, reconcile against the broker or event ID before retrying. Never treat timeouts as proof a message went undelivered.
 
-## 21. Kiểm soát dữ liệu và quyền xem payload
+## 21. Data controls and payload viewing permissions
 
-Replay interface có thể cho operator xem message trước khi replay. Payload có thể chứa thông tin cá nhân, dữ liệu thanh toán, token hoặc nội dung bí mật.
+Replay interfaces often let operators preview messages before replaying. Payloads may contain personal info, payment data, tokens, or confidential details.
 
-Nguyên tắc:
+Principles:
 
-- Mặc định chỉ hiển thị metadata và preview đã redacted.
-- Tách quyền xem payload khỏi quyền replay.
-- Không hiển thị secret hoặc credential trong UI.
-- Mask field theo data classification.
-- Giới hạn export và copy.
-- Ghi audit khi xem payload đầy đủ.
-- Hạn chế thời gian lưu preview trong browser/cache.
-- Không đưa payload vào URL, analytics hoặc frontend error telemetry.
-- Áp dụng retention và access policy cho replay report.
-- Dùng synthetic sample trong môi trường test.
+- Display redacted metadata and previews by default.
+- Separate payload-viewing rights from replay execution rights.
+- Never display secrets or credentials in UIs.
+- Mask fields according to data classification.
+- Restrict exports and copying.
+- Audit full-payload views.
+- Limit browser/cache retention of previews.
+- Exclude payloads from URLs, analytics, and frontend error telemetry.
+- Enforce retention and access policies on replay reports.
+- Use synthetic samples in test environments.
 
-Không nên tải toàn bộ archive về máy operator để chọn message. Dùng server-side query có giới hạn và trả về metadata tối thiểu.
+Do not let operators download entire archives to laptops to pick messages. Provide bounded server-side queries returning minimal metadata.
 
-## 22. Audit và bằng chứng replay
+## 22. Replay audits and evidence
 
-Mỗi replay request và run cần có hồ sơ có thể truy vết. Audit phải đủ để tái dựng ai đã yêu cầu, ai duyệt, phạm vi nào được chọn và những message nào thực sự được phát.
+Every replay request and run needs a traceable record. Audits must reconstruct who requested, who approved, what scope was selected, and which messages actually emitted.
 
-Trường audit nên gồm:
+Audit fields should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Request ID | Định danh yêu cầu |
-| Replay run ID | Định danh lần thực thi |
-| Requester | Principal tạo yêu cầu |
-| Approver | Principal phê duyệt |
-| Executor | Workload identity của worker |
-| Reason / ticket | Lý do nghiệp vụ |
-| Source / destination | Nơi đọc và nơi phát |
-| Selection | Event IDs, cursor hoặc time range |
-| Tenant scope | Phạm vi dữ liệu |
-| Policy version | Policy được đánh giá |
-| Approval timestamp | Thời điểm duyệt |
-| Start/end time | Thời gian thực thi |
+| Request ID | Request identifier |
+| Replay run ID | Execution identifier |
+| Requester | Requesting principal |
+| Approver | Approving principal |
+| Executor | Worker workload identity |
+| Reason / ticket | Business justification |
+| Source / destination | Read and emit targets |
+| Selection | Event IDs, cursor, or time range |
+| Tenant scope | Data boundary |
+| Policy version | Evaluated policy |
+| Approval timestamp | When approved |
+| Start/end time | Execution duration |
 | Counts | Selected, published, skipped, failed |
-| Event references | ID để đối soát, không phải payload |
-| Status | Completed, partial, cancelled hoặc failed |
+| Event references | IDs for reconciliation, not payloads |
+| Status | Completed, partial, cancelled, or failed |
 
-Audit log nên được gửi tới nơi lưu trữ độc lập, có quyền ghi/đọc/xóa tách biệt. Không cho replay operator xóa hoặc sửa bằng chứng về run của chính họ.
+Ship audit logs to an independent store with separated write/read/delete rights. Replay operators must never delete or edit evidence of their own runs.
 
-## 23. Monitoring và phát hiện bất thường
+## 23. Monitoring and anomaly detection
 
-Theo dõi cả yêu cầu replay lẫn hành vi worker và downstream.
+Monitor both replay requests and worker/downstream behavior.
 
-Tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Replay request mới từ principal hoặc vị trí bất thường.
-- Request có time range hoặc volume vượt baseline.
-- Destination hoặc tenant không thường dùng.
-- Nhiều request bị deny hoặc approval thất bại.
-- Replay run kéo dài hoặc vượt giới hạn.
-- Tăng publish rate, broker lag hoặc consumer error.
-- Event duplicate hoặc side effect lặp.
-- Message quay lại DLQ sau replay.
-- Worker truy cập source/destination ngoài allowlist.
-- Thay đổi replay policy, rate limit hoặc approval threshold.
-- Audit log ngừng gửi.
-- Replay request không có ticket hoặc reason hợp lệ.
+- New replay requests from unusual principals or locations.
+- Requests with time ranges or volumes above baselines.
+- Uncommon destinations or tenants.
+- Repeated denied requests or failed approvals.
+- Prolonged replay runs or runs breaching caps.
+- Rising publish rates, broker lag, or consumer errors.
+- Duplicate events or repeated side effects.
+- Messages bouncing back into DLQs post-replay.
+- Workers accessing out-of-allowlist sources/destinations.
+- Edits to replay policies, rate limits, or approval thresholds.
+- Audit logging interruptions.
+- Replay requests lacking valid tickets or rationale.
 
-Cảnh báo cần liên kết với owner và playbook. Có thể tự động pause run khi vượt ngưỡng, nhưng phải giữ checkpoint và audit để operator xác định trạng thái.
+Tie alerts to owners and playbooks. Runs may auto-pause on threshold breaches while preserving checkpoints and audits so operators can assess state.
 
-## 24. Kiểm thử replay interface có phạm vi
+## 24. Scoped replay interface testing
 
-Kiểm thử nên dùng source, destination và event giả lập trong môi trường được phê duyệt. Không replay event production có thể kích hoạt side effect thật chỉ để kiểm tra quyền.
+Testing should use test sources, destinations, and synthetic events in approved environments. Never replay production events capable of real side effects merely to verify permissions.
 
-### 24.1. Ma trận kiểm thử
+### 24.1. Test matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 |---|---|---|
-| Authentication | Gọi API không có token hoặc token sai audience | Bị từ chối |
-| Role separation | Requester tự approve khi policy yêu cầu separation | Bị từ chối |
-| Source scope | Chọn archive ngoài quyền | Bị từ chối |
-| Destination scope | Chọn topic không allowlist | Bị từ chối |
-| Tenant isolation | Dùng event ID thuộc tenant khác | Không tiết lộ payload, bị từ chối |
-| Time range | Chọn khoảng thời gian vượt max | Bị từ chối hoặc yêu cầu approval |
-| Duplicate request | Gửi lại cùng idempotency key | Không tạo run trùng |
-| Expired approval | Thực thi sau khi approval hết hạn | Bị từ chối |
-| Event integrity | Replay fixture bị sửa hoặc sai chữ ký | Bị quarantine |
-| Idempotency | Replay event đã xử lý trong sandbox | Không lặp side effect |
-| Ordering | Replay event sai sequence | Consumer từ chối hoặc cách ly |
-| DLQ | Re-drive poison message fixture | Giới hạn retry, không loop vô hạn |
-| Rate limit | Replay vượt quota test | Pause hoặc reject có kiểm soát |
-| Resume | Ngắt worker giữa run rồi resume | Checkpoint ngăn duplicate ngoài policy |
-| Audit | Request, approve, execute, cancel | Đủ principal, scope và count |
-| Payload privacy | Xem preview và export | Redaction theo role |
-| Cancel | Hủy run đang chạy | Dừng theo checkpoint và ghi trạng thái |
+| Authentication | Call API without token or with wrong audience | Rejected |
+| Role separation | Requester self-approves when policy requires separation | Rejected |
+| Source scope | Select out-of-scope archive | Rejected |
+| Destination scope | Select unallowlisted topic | Rejected |
+| Tenant isolation | Supply event ID belonging to another tenant | No payload leaked; rejected |
+| Time range | Select window exceeding max | Rejected or requires approval |
+| Duplicate request | Resubmit same idempotency key | No duplicate run created |
+| Expired approval | Execute after approval expires | Rejected |
+| Event integrity | Replay tampered or invalid-signature fixture | Quarantined |
+| Idempotency | Replay already-processed sandbox event | Zero duplicate side effects |
+| Ordering | Replay out-of-sequence event | Consumer rejects or isolates |
+| DLQ | Re-drive poison message fixture | Retries bounded; no infinite loop |
+| Rate limit | Replay above test quota | Paused or rejected controllably |
+| Resume | Kill worker mid-run and resume | Checkpoints prevent out-of-policy duplicates |
+| Audit | Request, approve, execute, cancel | Captures principals, scope, and counts |
+| Payload privacy | Inspect previews and exports | Redacted per role |
+| Cancel | Cancel active run | Stops at checkpoint and records status |
 
-### 24.2. Phương pháp
+### 24.2. Methodology
 
-- Dùng test archive, DLQ và destination riêng.
-- Dùng event fixture không chứa dữ liệu khách hàng.
-- Dùng principal requester, approver và worker riêng.
-- Kiểm tra policy bằng simulator hoặc dry-run nếu có.
-- Dùng payload và event ID giả lập.
-- Giới hạn volume và concurrency.
-- Ghi request ID, run ID, policy version và kết quả.
-- Xác minh audit và redaction.
-- Dọn fixture và credential sau test.
+- Use dedicated test archives, DLQs, and destinations.
+- Use event fixtures free of customer data.
+- Use separate requester, approver, and worker principals.
+- Test policies via simulators or dry-runs when available.
+- Use synthetic payloads and event IDs.
+- Cap volume and concurrency.
+- Record request ID, run ID, policy version, and outcomes.
+- Verify auditing and redaction.
+- Clean up fixtures and credentials post-test.
 
-### 24.3. Giới hạn an toàn
+### 24.3. Safety boundaries
 
-- Không replay toàn topic production nếu chưa có approval cụ thể.
-- Không chọn destination có thể thực hiện thanh toán hoặc provisioning thật.
-- Không thử bỏ qua approval trên hệ thống production.
-- Không export payload nhạy cảm.
-- Không xóa archive, DLQ hoặc audit log trong kiểm thử.
-- Dừng khi phát hiện message tới consumer ngoài phạm vi.
+- Never replay entire production topics without explicit approval.
+- Never target destinations capable of executing real payments or provisioning.
+- Never attempt approval bypasses on production systems.
+- Never export sensitive payloads.
+- Never delete archives, DLQs, or audit logs during testing.
+- Stop immediately if messages reach out-of-scope consumers.
 
-## 25. Ứng phó khi replay bị lạm dụng
+## 25. Responding to replay abuse
 
-Khi phát hiện replay không được phép, sai scope hoặc gây side effect lặp:
+When unauthorized, mis-scoped, or duplicate-inducing replays are detected:
 
-1. Ghi nhận request ID, replay run ID và thời điểm.
-2. Pause hoặc cancel run theo playbook nếu còn khả năng kiểm soát.
-3. Xác định requester, approver, worker identity và session.
-4. Xác định source, destination, tenant, event range và số lượng đã phát.
-5. Thu hồi session/token hoặc quyền replay bị lạm dụng.
-6. Giữ audit log, checkpoint và broker evidence.
-7. Xác định consumer đã nhận event và side effect đã xảy ra.
-8. Dùng idempotency/reconciliation để tránh hoặc sửa tác động trùng.
-9. Kiểm tra event integrity, source archive và replay policy.
-10. Xác định liệu payload hoặc dữ liệu tenant có bị lộ.
-11. Khôi phục policy, credential và destination allowlist.
-12. Kiểm tra các replay run liên quan trong cùng khoảng thời gian.
-13. Bổ sung test và theo dõi sau khi khôi phục.
+1. Record request ID, replay run ID, and timeframe.
+2. Pause or cancel the run per playbook if still controllable.
+3. Identify requester, approver, worker identity, and session.
+4. Identify source, destination, tenant, event range, and emitted counts.
+5. Revoke abused sessions/tokens or replay privileges.
+6. Preserve audit logs, checkpoints, and broker evidence.
+7. Identify consumers that received events and executed side effects.
+8. Apply idempotency/reconciliation to stop or repair duplicate impacts.
+9. Inspect event integrity, source archives, and replay policies.
+10. Determine whether payloads or tenant data were exposed.
+11. Restore policies, credentials, and destination allowlists.
+12. Audit related replay runs within the same timeframe.
+13. Add tests and monitor post-recovery.
 
-Không xóa run hoặc message để che dấu sự cố. Nếu replay đã kích hoạt giao dịch, thông báo hoặc thay đổi dữ liệu, cần phối hợp owner nghiệp vụ để thực hiện quy trình compensation và đối soát.
+Never delete runs or messages to conceal an incident. If replays triggered transactions, notifications, or data mutations, coordinate with business owners on compensation and reconciliation.
 
-## 26. Sai lầm thường gặp
+## 26. Common mistakes
 
-**Coi replay như retry thông thường.** Replay thường có phạm vi và side effect lớn hơn. Dùng authorization, preview và audit riêng.
+**Treating replay like ordinary retries.** Replays carry far broader scope and side effects. Enforce dedicated authorization, previews, and audits.
 
-**Chỉ kiểm tra quyền trên topic.** Người gọi có thể replay event của tenant khác. Kiểm tra quyền trên từng event hoặc phạm vi dữ liệu.
+**Checking permissions only on topics.** Callers may replay events belonging to other tenants. Enforce per-event or per-data-scope authorization.
 
-**Cho caller chọn destination tùy ý.** Message có thể đi vào luồng nhạy cảm. Dùng destination catalog và policy server-side.
+**Letting callers pick arbitrary destinations.** Messages can enter sensitive flows. Enforce destination catalogs and server-side policies.
 
-**Replay event cũ theo trạng thái nghiệp vụ cũ.** Quyền hoặc trạng thái có thể đã đổi. Kiểm tra precondition hiện tại và event version.
+**Replaying old events under stale business state.** Permissions or state may have shifted. Validate current preconditions and event versions.
 
-**Tạo event ID mới khi replay.** Duplicate detection không còn nhận ra event gốc. Giữ event ID và thêm replay run ID.
+**Minting new event IDs on replay.** Breaks duplicate detection against the original event. Preserve event IDs and attach replay run IDs.
 
-**Dùng replay để kích hoạt lại mọi side effect.** Email, payment hoặc provisioning có thể lặp. Tách projection rebuild khỏi side-effect processing.
+**Using replay to re-trigger all side effects.** Emails, payments, or provisioning can duplicate. Separate projection rebuilds from side-effect processing.
 
-**Tin dry-run bảo đảm run thật an toàn.** Dữ liệu và tải có thể thay đổi sau preview. Chốt snapshot, giới hạn scope và kiểm tra lại trước execute.
+**Trusting dry-runs to guarantee safe live runs.** Data and load can shift after previews. Lock snapshots, bound scopes, and revalidate before executing.
 
-**Replay toàn bộ DLQ.** Poison message có thể quay lại vòng lỗi. Phân loại và re-drive theo nhóm nhỏ.
+**Replaying entire DLQs.** Poison messages re-enter failure loops. Classify and re-drive in small groups.
 
-**Không giới hạn tốc độ.** Replay có thể làm consumer quá tải. Dùng quota, concurrency và backpressure.
+**Leaving rates unbounded.** Replays can overwhelm consumers. Enforce quotas, concurrency caps, and backpressure.
 
-**Resume từ đầu sau worker crash.** Message đã publish có thể bị gửi lại. Dùng checkpoint và đối soát event ID.
+**Resuming from the start after worker crashes.** Previously emitted messages get resent. Use checkpoints and event ID reconciliation.
 
-**Hiển thị payload đầy đủ cho mọi operator.** Replay UI trở thành nơi rò rỉ dữ liệu. Tách quyền xem payload và redaction.
+**Showing full payloads to every operator.** Replay UIs become data leaks. Separate payload-viewing rights and redact fields.
 
-**Không lưu audit độc lập.** Người có quyền replay có thể xóa bằng chứng. Tách quyền và lưu log ở hệ thống độc lập.
+**Failing to store audits independently.** Anyone holding replay privileges might erase evidence. Segregate privileges and store logs independently.
 
-## 27. Checklist rà soát replay interface
+## 27. Replay interface review checklist
 
-- [ ] Đã kiểm kê API, UI, tool, script và worker có khả năng replay.
-- [ ] Requester được xác thực bằng identity riêng, có MFA cho thao tác nhạy cảm.
-- [ ] Quyền inspect, request, approve, execute, cancel, export và purge được tách.
-- [ ] Quyền replay giới hạn theo environment, tenant, source, destination và event type.
-- [ ] Source và destination được resolve từ catalog allowlist.
-- [ ] Event selection có giới hạn ID, time range, cursor và filter.
-- [ ] Replay request có reason, request ID và idempotency key.
-- [ ] Approval tách requester khỏi approver khi policy yêu cầu.
-- [ ] Approval có expiry và scope không thể bị sửa sau khi duyệt.
-- [ ] Event integrity, provenance, schema và sequence được xác minh.
-- [ ] Event ID gốc được giữ và replay run ID được bổ sung.
-- [ ] Consumer có idempotency và side-effect protection.
-- [ ] Replay mode phân biệt projection rebuild với side-effect processing.
-- [ ] DLQ message được phân loại trước khi re-drive.
-- [ ] Rate, volume, concurrency và duration có giới hạn.
-- [ ] Worker hỗ trợ pause, resume, cancel và checkpoint.
-- [ ] Payload preview được redacted và tách quyền xem.
-- [ ] Audit lưu requester, approver, executor, scope, count và kết quả.
-- [ ] Monitoring phát hiện volume, destination và principal bất thường.
-- [ ] Có kiểm thử tenant isolation, duplicate, ordering, approval và resume.
-- [ ] Có playbook containment, reconciliation và compensation.
+- [ ] APIs, UIs, tools, scripts, and workers capable of replay are inventoried.
+- [ ] Requesters authenticate with individual identities and MFA for sensitive actions.
+- [ ] Inspect, request, approve, execute, cancel, export, and purge rights are separated.
+- [ ] Replay permissions are scoped by environment, tenant, source, destination, and event type.
+- [ ] Sources and destinations resolve from catalog allowlists.
+- [ ] Event selections bound IDs, time ranges, cursors, and filters.
+- [ ] Replay requests capture reasons, request IDs, and idempotency keys.
+- [ ] Approvals separate requester from approver when policy requires it.
+- [ ] Approvals expire and scopes cannot be altered post-approval.
+- [ ] Event integrity, provenance, schemas, and sequences are verified.
+- [ ] Original event IDs are preserved and replay run IDs are added.
+- [ ] Consumers enforce idempotency and side-effect protections.
+- [ ] Replay modes separate projection rebuilds from side-effect processing.
+- [ ] DLQ messages are triaged prior to re-drive.
+- [ ] Rates, volumes, concurrency, and durations are bounded.
+- [ ] Workers support pause, resume, cancel, and checkpointing.
+- [ ] Payload previews are redacted with separated viewing permissions.
+- [ ] Audits log requester, approver, executor, scope, counts, and outcomes.
+- [ ] Monitoring detects anomalous volume, destinations, and principals.
+- [ ] Tests cover tenant isolation, duplicates, ordering, approvals, and resume.
+- [ ] Playbooks cover containment, reconciliation, and compensation.
 
-## 28. Đầu ra cần có
+## 28. Expected deliverables
 
-Một hoạt động rà soát replay interface nên tạo ra:
+A replay interface review should produce:
 
-1. **Replay interface inventory:** API/UI/tool, owner, caller, authentication và environment.
-2. **Replay permission matrix:** action, principal, source, destination, tenant và scope.
-3. **Replay workflow diagram:** request, policy, approval, scheduler, source, worker và consumer.
-4. **Source/destination catalog:** store, topic, queue, archive, DLQ và compatibility rule.
-5. **Selection policy:** event ID, time range, cursor, filter, max count và snapshot boundary.
-6. **Approval standard:** threshold, separation of duties, expiry và emergency procedure.
-7. **Integrity and provenance policy:** signature/hash, schema, event ID, sequence và freshness.
-8. **Idempotency standard:** original event ID, replay run ID, side-effect handling và reconciliation.
-9. **Rate and recovery profile:** quota, concurrency, checkpoint, pause, resume và cancel.
-10. **Data access policy:** payload redaction, export, retention và audit.
-11. **Monitoring plan:** replay volume, duplicate, lag, DLQ recurrence và policy change.
-12. **Test evidence:** principal, request/run ID, fixture, policy version và kết quả.
-13. **Incident playbook:** contain, revoke, determine downstream impact và compensate.
-14. **Exception register:** full-range replay, cross-tenant operation, legacy consumer và deadline khắc phục.
+1. **Replay interface inventory:** APIs/UIs/tools, owners, callers, authentication, and environments.
+2. **Replay permission matrix:** actions, principals, sources, destinations, tenants, and scopes.
+3. **Replay workflow diagram:** requests, policies, approvals, schedulers, sources, workers, and consumers.
+4. **Source/destination catalog:** stores, topics, queues, archives, DLQs, and compatibility rules.
+5. **Selection policy:** event IDs, time ranges, cursors, filters, max counts, and snapshot boundaries.
+6. **Approval standard:** thresholds, separation of duties, expirations, and emergency procedures.
+7. **Integrity and provenance policy:** signatures/hashes, schemas, event IDs, sequences, and freshness.
+8. **Idempotency standard:** original event IDs, replay run IDs, side-effect handling, and reconciliation.
+9. **Rate and recovery profile:** quotas, concurrency, checkpointing, pause, resume, and cancel.
+10. **Data access policy:** payload redaction, exports, retention, and auditing.
+11. **Monitoring plan:** replay volumes, duplicates, lag, DLQ recurrence, and policy changes.
+12. **Test evidence:** principals, request/run IDs, fixtures, policy versions, and results.
+13. **Incident playbook:** contain, revoke, determine downstream impact, and compensate.
+14. **Exception register:** full-range replays, cross-tenant operations, legacy consumers, and remediation deadlines.
 
-Các đầu ra cần liên kết replay request với principal, approval, source, destination, event selection, worker và consumer. Khi cần phát lại dữ liệu sau sự cố, operator có thể chứng minh phạm vi nào đã được phê duyệt, message nào đã phát, tác động nào đã xảy ra và cách đối soát.
+Deliverables must connect replay requests to principals, approvals, sources, destinations, event selections, workers, and consumers. When replaying data after an incident, operators can prove which scope was approved, which messages emitted, what impacts occurred, and how reconciliation was executed.
 
-Replay interface là quyền điều khiển có thể tái kích hoạt nhiều hành động trong hệ thống tích hợp. Khi danh tính và phạm vi được kiểm soát, event được xác minh, idempotency và thứ tự được bảo vệ, thao tác lớn cần phê duyệt, tốc độ có giới hạn và audit được lưu độc lập, tổ chức có thể phục hồi luồng message mà không mở ra đường lạm dụng replay hoặc tạo side effect ngoài dự kiến.
-
+A replay interface is a control capable of reactivating many actions across integration systems. When identities and scopes are bounded, events are verified, idempotency and ordering are guarded, large operations require approvals, rates are capped, and audits are stored independently, organizations can recover message flows without opening paths for replay abuse or unintended side effects.

@@ -1,26 +1,26 @@
-# Timeout process: giới hạn thời gian thực thi để giảm tác động của OS command injection
+# Process Timeout: Limiting Execution Time to Reduce the Impact of OS Command Injection
 
-## 1. Timeout process là gì và giải quyết vấn đề nào?
+## 1. What Is Process Timeout and What Problem Does It Solve?
 
-**Process timeout** là giới hạn thời gian một chương trình cho phép một tiến trình con (*child process*) thực thi hoặc chờ hoàn thành. Nếu tiến trình vượt giới hạn, ứng dụng phải xử lý trạng thái quá hạn: yêu cầu dừng, thu hồi tài nguyên, trả lỗi có kiểm soát và ghi nhận sự kiện phục vụ quan sát.
+**Process timeout** is the time limit a program allows a *child process* to execute or wait for completion. If the process exceeds the limit, the application must handle the expired state: request termination, reclaim resources, return a controlled error, and record events for observability.
 
-Trong mô-đun **Injection Prevention**, OS command injection xảy ra khi dữ liệu không tin cậy bị diễn giải như **cú pháp lệnh hệ điều hành, shell hoặc tham số có ý nghĩa thực thi**. Ví dụ, một backend gọi chương trình chuyển đổi ảnh, quét tài liệu hay xử lý file bằng cách dựng shell command từ đầu vào HTTP có thể trao cho dữ liệu người dùng quyền điều khiển chương trình thực thi.
+In the **Injection Prevention** module, OS command injection occurs when untrusted data is interpreted as **operating system command syntax, shell syntax, or parameters with execution meaning**. For example, a backend invoking an image converter, document scanner, or file processor by constructing a shell command from HTTP input can grant user data control over which program executes.
 
-**Timeout không ngăn được command injection**. Nếu một lệnh không mong muốn được khởi chạy, hậu quả có thể xảy ra trước khi hết thời gian. Timeout chỉ là **lớp phòng vệ chiều sâu**, đặc biệt giúp giới hạn một phần thời gian tiến trình chiếm CPU, bộ nhớ, file descriptor, kết nối mạng và slot xử lý của dịch vụ.
+**Timeouts do not prevent command injection.** If an unintended command is launched, damage can happen before the timer expires. A timeout is solely a **defense-in-depth layer**, specifically helping bound how long a process can occupy CPU, memory, file descriptors, network connections, and service worker slots.
 
-Bài học thuộc chương **OS command injection**, tập trung vào câu hỏi: **làm thế nào đặt timeout cho process một cách đúng đắn, kiểm soát hủy tiến trình và giới hạn tài nguyên mà không nhầm chúng với biện pháp ngăn injection?**
+This lesson belongs to the **OS command injection** chapter, focusing on the question: **how to set process timeouts properly, control process cancellation, and bound resources without mistaking them for injection-prevention measures?**
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt **thời gian chạy lệnh**, **deadline toàn request**, **thời gian chờ I/O** và **thời gian thu dọn**.
-- Dùng timeout của API tiến trình trong Node.js, Python, Java và Go.
-- Nhận biết việc hủy **process trực tiếp** không nhất thiết chấm dứt **toàn bộ cây tiến trình**.
-- Kết hợp timeout với argument vector, allowlist, quyền tối thiểu, output limit, concurrency limit và sandbox.
-- Thiết kế kiểm thử cho lệnh chạy nhanh, chạy quá hạn, sinh process con, chặn I/O và hủy từ phía client.
+- Distinguish **command execution time**, **end-to-end request deadline**, **I/O wait time**, and **cleanup time**.
+- Use process-API timeouts in Node.js, Python, Java, and Go.
+- Recognize that terminating a **direct child process** does not necessarily terminate **the entire process tree**.
+- Combine timeouts with argument vectors, allowlists, least privilege, output limits, concurrency limits, and sandboxing.
+- Design tests for fast commands, timed-out commands, child-spawning commands, blocked I/O, and client cancellations.
 
-## 2. Ranh giới tin cậy của lời gọi tiến trình
+## 2. Trust Boundary of a Process Invocation
 
-Hãy xét API xử lý tệp trên Linux, nơi backend dùng một chương trình dòng lệnh đã được cài đặt để tính checksum:
+Consider a file-processing API on Linux where the backend invokes an installed command-line program to compute a checksum:
 
 ```text
 HTTP request:  GET /api/documents/terms/checksum
@@ -29,7 +29,7 @@ HTTP request:  GET /api/documents/terms/checksum
           Validate document ID
                   |
                   v
-      Mapping sang file path cố định
+       Map to fixed file path
                   |
                   v
      execFile("/usr/bin/sha256sum",
@@ -39,89 +39,89 @@ HTTP request:  GET /api/documents/terms/checksum
           Child process + timeout
                   |
                   v
-       Kiểm tra exit code / output
+       Check exit code / output
 ```
 
-Hợp đồng này không trao cho client quyền chọn executable hay lắp chuỗi shell. Nó chỉ nhận một **mã tài liệu đã được cho phép**; backend chọn chương trình và đường dẫn. Timeout được áp dụng **sau các biện pháp ngăn injection**, nhằm xử lý những trường hợp lệnh hợp lệ vẫn chạy quá lâu.
+This contract gives the client no authority to pick an executable or assemble a shell string. It only accepts a **permitted document code**; the backend selects the program and path. Timeout is applied **after injection-prevention measures**, to handle cases where a legitimate command still runs too long.
 
-So sánh:
+Comparison:
 
-| Thành phần | Thiết kế dễ bị lạm dụng | Thiết kế an toàn hơn |
+| Component | Abuse-Prone Design | Safer Design |
 | --- | --- | --- |
-| Executable | Tên chương trình lấy trực tiếp từ request | Đường dẫn tuyệt đối do server cố định/allowlist |
-| Shell | Ghép chuỗi và gọi `sh -c`, `cmd /c` | API không dùng shell, truyền executable + argv riêng |
-| Argument | Ghép mọi dữ liệu thành một lệnh | Các argument riêng, validate option/path/định dạng |
-| Timeout | Không giới hạn, hoặc chỉ timeout HTTP | Timeout trực tiếp trên child, có kế hoạch hủy và dọn |
-| Output | Đọc toàn bộ stdout/stderr không giới hạn | Giới hạn số byte, streaming hoặc chuyển vào sink có quota |
-| Quyền | Dịch vụ chạy quyền cao, filesystem rộng | User riêng, filesystem/network/CPU/memory hạn chế |
-| Song song | Không giới hạn số process | Hàng đợi và giới hạn concurrency/rate |
-| Kết quả | Tin mọi output và exit status | Kiểm tra mã thoát, định dạng, kích thước và quyền dữ liệu |
+| Executable | Program name taken directly from request | Server-fixed/allowlisted absolute path |
+| Shell | String concatenation calling `sh -c`, `cmd /c` | Shell-free API passing separate executable + argv |
+| Arguments | Concatenating all data into one command | Separate arguments; validate options/paths/formats |
+| Timeout | Unbounded, or HTTP timeout only | Direct timeout on child, with kill and cleanup plan |
+| Output | Unbounded reading of all stdout/stderr | Byte limits, streaming, or quota-enforced sinks |
+| Privileges | Service runs with high privileges, broad filesystem | Dedicated user; restricted filesystem/network/CPU/memory |
+| Concurrency | Unbounded number of processes | Queues and concurrency/rate limits |
+| Results | Blindly trusting all output and exit status | Verify exit code, format, size, and data permissions |
 
-### 2.1. Timeout không phải kỹ thuật escape
+### 2.1. Timeout Is Not an Escaping Technique
 
-Bốn cơ chế sau giải quyết các vấn đề khác nhau:
+The following four mechanisms solve distinct problems:
 
-1. **Không dùng shell** giúp dữ liệu không bị shell parser diễn giải thành toán tử điều khiển.
-2. **Tách argument vector** bảo đảm mỗi tham số được chuyển đến executable dưới dạng một phần tử riêng; vẫn cần xử lý option/argument injection của chương trình đích.
-3. **Timeout và cancellation** giảm thời gian một lời gọi có thể chiếm tài nguyên, nhưng không cấm lệnh độc hại bắt đầu thực hiện.
-4. **Quyền tối thiểu/sandbox** hạn chế những hành động process có thể thực hiện, kể cả khi lệnh hoặc chương trình có lỗi.
+1. **Avoiding shells** prevents data from being interpreted by a shell parser as control operators.
+2. **Separating the argument vector** ensures each parameter is passed to the executable as an individual element; target-program option/argument injection must still be handled.
+3. **Timeouts and cancellation** limit how long an invocation can hold resources, yet cannot stop a malicious command from starting.
+4. **Least privilege/sandboxing** constrains what actions a process can take, even if the command or program has bugs.
 
-Tương tự, prepared statements bảo vệ cú pháp SQL, còn timeout truy vấn SQL là lớp bảo vệ khả dụng. Không thể thay thế prepared statements bằng SQL timeout; với shell/OS command cũng vậy.
+Analogously, prepared statements protect SQL syntax, whereas SQL query timeouts are an availability safeguard. You cannot replace prepared statements with SQL timeouts; the same holds for shells/OS commands.
 
-## 3. Các khái niệm thời gian cần phân biệt
+## 3. Time Concepts to Distinguish
 
-| Khái niệm | Ví dụ | Điều cần hiểu đúng |
+| Concept | Example | What Must Be Understood Correctly |
 | --- | --- | --- |
-| **Execution timeout** | Child chỉ được chạy tối đa 2 giây | Phải có hành động chấm dứt process, không chỉ báo lỗi cho client |
-| **Wait timeout** | `waitFor(2, SECONDS)` | Có thể chỉ trả `false` khi quá hạn; **không tự kill** |
-| **Deadline** | Request phải hoàn tất trước thời điểm xác định | Có thể bao gồm queue, validation, process, hậu xử lý và cleanup |
-| **Idle/I/O timeout** | Không nhận output trong 5 giây thì dừng | Khác total execution timeout; process có thể phát output đều mà không kết thúc |
-| **Grace period** | Cho 200 ms để thoát sau tín hiệu dừng | Không nên chờ vô hạn; có thể phải force kill |
-| **Cleanup timeout** | Chờ một khoảng ngắn để reap process/xóa file tạm | Thời gian cleanup cần được tính trong ngân sách tổng |
-| **Output limit** | Stdout/stderr tối đa 16 KiB | Là giới hạn dung lượng, **không phải giới hạn thời gian** |
-| **Concurrency limit** | Tối đa 4 tác vụ cùng lúc | Timeout đơn lẻ không đủ chống DoS do nhiều request song song |
+| **Execution timeout** | Child may run at most 2 seconds | Must take action to terminate the process, not merely return an error to the client |
+| **Wait timeout** | `waitFor(2, SECONDS)` | May only return `false` on expiry; **does not kill automatically** |
+| **Deadline** | Request must finish before a fixed timestamp | Can cover queuing, validation, process, post-processing, and cleanup |
+| **Idle/I/O timeout** | Stop if no output received for 5 seconds | Differs from total execution timeout; a process can emit continuous output without ending |
+| **Grace period** | Allow 200 ms to exit after stop signal | Must not wait indefinitely; may need force kill |
+| **Cleanup timeout** | Wait briefly to reap process/delete temp files | Cleanup time must fit inside the overall budget |
+| **Output limit** | Stdout/stderr capped at 16 KiB | A volume limit, **not a time limit** |
+| **Concurrency limit** | Maximum 4 simultaneous tasks | A single timeout cannot stop DoS from many parallel requests |
 
-Một kế hoạch minh họa cho một API có deadline 3 giây có thể dành 0,3 giây cho parse/queue, 1,8 giây cho chương trình đích, 0,4 giây cho dọn dẹp và phần còn lại cho serialization/overhead. Đây chỉ là ví dụ phân chia; ngân sách thật phụ thuộc SLA, kích thước input, tầng proxy và mức tin cậy của chương trình.
+An illustrative plan for an API with a 3-second deadline might allocate 0.3s for parsing/queuing, 1.8s for the target program, 0.4s for cleanup, and the remainder for serialization/overhead. This is only an illustrative split; real budgets depend on SLAs, input sizes, proxy layers, and program trustworthiness.
 
-**Không chỉ đặt HTTP timeout.** Nếu reverse proxy ngừng chờ ở giây thứ ba nhưng backend vẫn để child chạy thêm vài phút, client đã thấy lỗi còn server tiếp tục chịu tải. Cancellation phải được truyền đến **đúng tài nguyên đang hoạt động**.
+**Do not set only an HTTP timeout.** If a reverse proxy stops waiting at three seconds while the backend leaves the child running for minutes, the client sees an error while the server remains loaded. Cancellation must propagate down to **the active resource**.
 
-## 4. Cơ chế timeout và vòng đời process
+## 4. Timeout Mechanics and Process Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Nhận request + xác thực"] --> B["Validate input, allowlist program"]
-    B --> C["Áp dụng quota / lấy slot concurrency"]
-    C --> D["Spawn với argv tách riêng"]
-    D --> E{"Hoàn thành trước deadline?"}
-    E -->|"Có"| F["Chờ exit, kiểm tra output / exit code"]
-    E -->|"Không"| G["Yêu cầu dừng / kill theo policy"]
-    G --> H["Reap process, cleanup file/socket/slot"]
+    A["Receive request + authenticate"] --> B["Validate input, allowlist program"]
+    B --> C["Apply quota / acquire concurrency slot"]
+    C --> D["Spawn with separate argv"]
+    D --> E{"Finished before deadline?"}
+    E -->|"Yes"| F["Wait for exit, check output / exit code"]
+    E -->|"No"| G["Request stop / kill per policy"]
+    G --> H["Reap process, clean up files/sockets/slot"]
     F --> H
-    H --> I["Kết quả hoặc lỗi có kiểm soát"]
+    H --> I["Controlled result or error"]
 ```
 
-Một trình quản lý tiến trình cần xét các trường hợp sau:
+A process manager must account for these cases:
 
-- **Process kết thúc bình thường:** kiểm tra exit code, size và nội dung output, đóng file descriptor, giải phóng slot.
-- **Process trả lỗi nhanh:** không nhầm lỗi nghiệp vụ với timeout. Phản hồi không chứa nguyên command line, token, đường dẫn nhạy cảm hoặc stderr.
-- **Process quá hạn:** ra tín hiệu dừng, chờ có giới hạn, nếu cần thì force kill theo hệ điều hành; xác nhận process đã được reap và tài nguyên được dọn.
-- **Client hủy request:** policy phải xác định tác vụ có nên bị hủy hay chuyển thành background job được quản lý. Không mặc nhiên bỏ mặc child.
-- **Ứng dụng bị restart/crash:** process có thể tiếp tục chạy hoặc để lại file tạm. Cần OS-level supervision, service manager, job object hoặc cgroup phù hợp cho tác vụ có rủi ro cao.
-- **Child tự sinh descendant:** kill process cha **không nhất thiết kill con/cháu**; yêu cầu quản lý process group/tree/container có ranh giới rõ ràng.
+- **Process finishes normally:** check exit code, output size and contents, close file descriptors, release slot.
+- **Process errors quickly:** do not confuse business errors with timeouts. Responses must not expose raw command lines, tokens, sensitive paths, or stderr.
+- **Process exceeds deadline:** send stop signal, wait with a bound, force-kill per OS if needed; confirm the process was reaped and resources cleaned up.
+- **Client cancels request:** policy must specify whether the task should be cancelled or moved to a managed background job. Never silently abandon children.
+- **Application restarts/crashes:** processes may keep running or leave temporary files. High-risk tasks need OS-level supervision, service managers, job objects, or appropriate cgroups.
+- **Child spawns descendants:** killing the parent process **does not necessarily kill children/grandchildren**; requires process-group/tree/container boundaries.
 
-### 4.1. SIGTERM, SIGKILL và khác biệt nền tảng
+### 4.1. SIGTERM, SIGKILL, and Platform Differences
 
-Trên hệ điều hành Unix, `SIGTERM` thường là yêu cầu kết thúc để chương trình có cơ hội dọn dẹp. Process có thể bắt/hoãn/bỏ qua tín hiệu này. `SIGKILL` chấm dứt process đích theo cơ chế kernel và không cho nó tự xử lý cleanup, nhưng vẫn không tự động bảo đảm các descendant đã bị hủy.
+On Unix operating systems, `SIGTERM` is typically a termination request giving the program a chance to clean up. A process can catch, delay, or ignore this signal. `SIGKILL` terminates the target process in the kernel without letting it run cleanup, yet still does not automatically guarantee descendants are killed.
 
-Trên Windows, tín hiệu và process group không có cùng ngữ nghĩa Unix. Cần dùng cơ chế phù hợp như **Windows Job Objects**, process supervision hoặc container/runtime có hỗ trợ kill tree; không sao chép nguyên `killpg` sang Windows.
+On Windows, signals and process groups do not share Unix semantics. Use appropriate mechanisms such as **Windows Job Objects**, process supervision, or container/runtime tree termination; never copy `killpg` verbatim to Windows.
 
-Ngay cả trên Unix, descendant có thể tự tạo session mới, tách process group hoặc giữ resource sau khi cha thoát. Muốn cô lập đáng tin cậy hơn, dùng supervisor/cgroup/container quota và thiết kế chương trình đích không tự spawn tác vụ không được kiểm soát.
+Even on Unix, descendants can create new sessions, leave process groups, or hold resources after the parent exits. For reliable isolation, use supervisor/cgroup/container quotas and choose target programs that do not spawn uncontrolled tasks.
 
-## 5. Node.js: đặt timeout với `execFile`
+## 5. Node.js: Setting Timeouts with `execFile`
 
-Trong Node.js, `child_process.execFile()` chạy executable trực tiếp thay vì mặc định thông qua shell. API này hỗ trợ các tùy chọn như `timeout`, `killSignal` và `maxBuffer`.
+In Node.js, `child_process.execFile()` runs an executable directly rather than through a shell by default. This API supports options such as `timeout`, `killSignal`, and `maxBuffer`.
 
-Giả sử backend cung cấp API tính checksum cho hai tệp do ứng dụng quản lý. User chỉ được chọn ID đã có trong registry. Môi trường minh họa: **Linux có `/usr/bin/sha256sum`**; đây không phải ví dụ chạy nguyên vẹn trên mọi hệ điều hành.
+Suppose the backend provides an API to compute checksums for two application-managed files. Users may only choose IDs present in the registry. Illustrative environment: **Linux with `/usr/bin/sha256sum`**; this snippet will not run verbatim on every OS.
 
 ```ts
 import { execFile } from "node:child_process";
@@ -150,8 +150,8 @@ export async function checksumDocument(rawId: unknown): Promise<string> {
         cwd: "/srv/app",
         env: { PATH: "/usr/bin:/bin", LANG: "C" },
         timeout: 2_000,             // milliseconds
-        killSignal: "SIGKILL",      // Linux/Unix: kill trực tiếp child
-        maxBuffer: 16 * 1024,       // giới hạn từng luồng được buffer
+        killSignal: "SIGKILL",      // Linux/Unix: kill child directly
+        maxBuffer: 16 * 1024,       // caps each buffered stream
         windowsHide: true,
       },
     );
@@ -160,34 +160,34 @@ export async function checksumDocument(rawId: unknown): Promise<string> {
     if (!match) throw new Error("UNEXPECTED_PROCESS_OUTPUT");
     return match[1];
   } catch {
-    // Lớp HTTP quyết định mapping lỗi; không lộ stderr/command.
+    // HTTP layer decides error mapping; do not leak stderr/command.
     throw new Error("PROCESS_OPERATION_FAILED");
   }
 }
 ```
 
-### Phân tích ví dụ
+### Example Analysis
 
-1. `documentIdSchema` chỉ chấp nhận hai mã nghiệp vụ; client không tự gửi executable, shell fragment hay đường dẫn thực.
-2. `FILE_BY_ID` là registry do server quản lý; file path không đi trực tiếp từ request vào chương trình.
-3. `execFileAsync` nhận mảng argument `["--", fixedPath]`. Dấu `--` theo quy ước của `sha256sum` (GNU coreutils) kết thúc việc xử lý option, tránh tên file bị hiểu là cờ nếu có tiền tố `-`.
-4. `shell: false` tránh lớp phân tích cú pháp của shell. Không chuyển mẫu này sang `exec("sha256sum " + userInput)`.
-5. `timeout: 2_000` đặt hạn theo **mili giây**. Nếu quá hạn, Node sẽ gửi tín hiệu được chọn đến **child trực tiếp**.
-6. `killSignal: "SIGKILL"` ở ví dụ Linux nhằm chấm dứt child trực tiếp mà không phải chờ một ứng dụng có thể bỏ qua `SIGTERM`. Đổi lại, process không được tự cleanup; nếu chương trình có side effect hoặc descendant, phải có cơ chế quản lý và cleanup riêng.
-7. `maxBuffer` hạn chế lượng dữ liệu do `execFile` buffer. Với lệnh tạo output lớn hoặc stream vô hạn, cần `spawn` và chiến lược kiểm soát byte/backpressure; không chỉ tăng `maxBuffer`.
-8. Kiểm tra dạng output, không trả toàn bộ stdout/stderr trực tiếp cho caller.
+1. `documentIdSchema` accepts only two business keys; clients cannot supply executables, shell fragments, or real paths.
+2. `FILE_BY_ID` is a server-managed registry; file paths never come directly from requests.
+3. `execFileAsync` takes the argument array `["--", fixedPath]`. `--` follows `sha256sum` (GNU coreutils) conventions to end option parsing, preventing filenames starting with `-` from being treated as flags.
+4. `shell: false` avoids the shell parsing layer. Never convert this pattern to `exec("sha256sum " + userInput)`.
+5. `timeout: 2_000` sets the limit in **milliseconds**. On expiry, Node sends the chosen signal to **the direct child**.
+6. `killSignal: "SIGKILL"` in the Linux example terminates the direct child immediately without waiting on an application that might ignore `SIGTERM`. The trade-off is the process cannot clean up itself; if it has side effects or descendants, dedicated management and cleanup are required.
+7. `maxBuffer` bounds data buffered by `execFile`. For commands emitting large output or unbounded streams, use `spawn` with byte/backpressure controls rather than simply raising `maxBuffer`.
+8. Validate output shape rather than returning raw stdout/stderr directly to callers.
 
-**Giới hạn quan trọng:** timeout của `execFile` không chứng minh mọi **grandchild** đã bị kill. Nó cũng không cam kết một deadline end-to-end nếu chương trình hoặc runtime còn phải chờ I/O, process cleanup hay các phần khác của request. Với job phức tạp, cần process supervisor và cơ chế hủy mạnh hơn.
+**Important limitation:** `execFile`'s timeout does not prove all **grandchildren** were killed. Nor does it guarantee an end-to-end deadline if the program or runtime still waits on I/O, process cleanup, or other request stages. Complex jobs require a process supervisor and stronger termination mechanisms.
 
-### 5.1. Xử lý lỗi và xác định nguyên nhân
+### 5.1. Error Handling and Root-Cause Identification
 
-Lệnh có thể lỗi vì executable không tồn tại, quyền file, mã thoát khác 0, output vượt `maxBuffer`, timeout hoặc application shutdown. Không nên biến tất cả sự cố thành cùng một metric “timed out”. Trong backend, log an toàn những thông tin như `operationName`, `requestId`, thời gian chạy, `exitCode`/`signal`, loại lỗi và lượng output đã đọc. Không ghi dữ liệu nhạy cảm, command line hoặc toàn bộ stderr.
+Commands can fail because of a missing executable, file permissions, non-zero exit codes, output exceeding `maxBuffer`, timeouts, or application shutdown. Never lump every failure into a single "timed out" metric. On the backend, safely log details like `operationName`, `requestId`, elapsed duration, `exitCode`/`signal`, error category, and bytes read. Never log sensitive data, command lines, or full stderr.
 
-Ở lớp HTTP, chọn mã phản hồi theo hợp đồng: lỗi kiểm tra input thường là `400`/`422`, sự cố hạ tầng tạm thời có thể là `503`, còn `504` mang ngữ nghĩa gateway/proxy và không nên áp dụng máy móc cho mọi subprocess timeout. Tác vụ cần kéo dài có thể dùng mô hình job async thay vì giữ request HTTP mở.
+At the HTTP layer, pick response codes per contract: input validation errors are typically `400`/`422`, transient infrastructure issues may be `503`, while `504` carries gateway/proxy semantics and should not be applied mechanically to every subprocess timeout. Long-running tasks should use an async job model instead of holding HTTP requests open.
 
 ## 6. Python: `subprocess.run(timeout=...)`
 
-Python `subprocess.run` hỗ trợ `timeout` và mặc định **không sử dụng shell** khi được gọi bằng danh sách tham số. Ví dụ cùng bài toán checksum:
+Python's `subprocess.run` supports `timeout` and **does not use a shell** by default when called with an argument list. Example of the same checksum task:
 
 ```python
 import subprocess
@@ -209,29 +209,29 @@ def checksum_document(doc_id: str) -> str:
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        timeout=2.0,         # seconds, không phải milliseconds
+        timeout=2.0,         # seconds, not milliseconds
         check=True,
     )
     return result.stdout.split(maxsplit=1)[0]
 ```
 
-### Cách hiểu `timeout` trong Python
+### How to Understand `timeout` in Python
 
-- `timeout=2.0` được tính theo **giây**. Dễ nhầm với Node.js dùng mili giây.
-- Nếu hết thời gian chờ, `subprocess.run` phát sinh `subprocess.TimeoutExpired`. Với cách triển khai `run` thông thường, Python sẽ kill **child trực tiếp** và đợi process đó kết thúc trước khi trả exception; các descendant tự tách ra không mặc nhiên bị kill.
-- `check=True` gây `CalledProcessError` nếu lệnh kết thúc với exit code khác 0; đó không phải một timeout.
-- `capture_output=True` giữ output trong bộ nhớ. Trong ví dụ checksum, output được kỳ vọng nhỏ và cố định. Với chương trình có output không đáng tin cậy hoặc không có chặn kích thước, **không dùng capture_output không giới hạn**; chuyển sang xử lý stream/quota phù hợp.
-- Thời gian khởi tạo process ở một số nền tảng và cleanup có thể khiến tổng thời gian hàm lớn hơn đúng `timeout`. Nếu hệ thống cần deadline nghiêm ngặt, cần giám sát toàn bộ request và tài nguyên ở ngoài API con.
+- `timeout=2.0` is specified in **seconds**. Easily confused with Node.js using milliseconds.
+- On timeout, `subprocess.run` raises `subprocess.TimeoutExpired`. In standard `run` implementations, Python kills **the direct child** and waits for it to terminate before raising; detached descendants are not automatically killed.
+- `check=True` raises `CalledProcessError` if the command exits non-zero; that is not a timeout.
+- `capture_output=True` holds output in memory. In the checksum example, output is expected to be small and fixed. For programs with untrusted or unbounded output, **do not use unbounded capture_output**; switch to appropriate streaming/quotas.
+- Process startup overhead on some platforms and cleanup can make total function duration exceed `timeout`. If strict deadlines are required, monitor the overall request and resources outside the child API.
 
-**Không chọn `shell=True` chỉ để dùng timeout.** `shell=True` thêm một shell parser và làm tăng nguy cơ injection nếu command chứa dữ liệu chưa tin cậy.
+**Never choose `shell=True` just to use timeouts.** `shell=True` adds a shell parser and raises injection risk if commands contain untrusted data.
 
-## 7. Hủy process tree: timeout của child chưa đủ
+## 7. Killing Process Trees: Child Timeout Alone Is Insufficient
 
-Giả sử một công cụ chuyển đổi tài liệu không tự xử lý mọi thứ mà còn gọi thêm các subprocess hỗ trợ. Process gốc có thể kết thúc, nhưng các tiến trình con tiếp tục chạy hoặc giữ stdout/stderr pipe. Kết quả là API báo timeout mà CPU/bộ nhớ/FD vẫn bị sử dụng.
+Suppose a document conversion tool delegates work to helper subprocesses. The root process may exit, yet child processes keep running or hold stdout/stderr pipes open. Consequently, the API reports a timeout while CPU/memory/FDs remain consumed.
 
-### 7.1. Trên Unix: tạo session riêng và kill process group
+### 7.1. On Unix: Creating a Separate Session and Killing the Process Group
 
-Ví dụ dưới đây minh họa quản lý **một nhóm tiến trình trên Unix/Linux**, dùng `sleep` làm chương trình thử nghiệm không có side effect. Nó **không phải** giải pháp bảo đảm kill mọi descendant đã tự tách session.
+The example below illustrates managing **a process group on Unix/Linux**, using `sleep` as a side-effect-free test program. It is **not** a guarantee that every session-detaching descendant is killed.
 
 ```python
 import os
@@ -252,47 +252,47 @@ def demo_unix_process_group_timeout() -> int:
         return proc.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
         try:
-            # Session leader mới có process-group ID bằng proc.pid.
+            # A new session leader has process-group ID equal to proc.pid.
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
-            # Nhóm tiến trình có thể đã thoát trong lúc xử lý timeout.
+            # The process group may have already exited during timeout handling.
             pass
 
-        # Reap process gốc; cần timeout cleanup riêng trong production.
+        # Reap the root process; needs a dedicated cleanup timeout in production.
         proc.wait(timeout=2.0)
         raise TimeoutError("PROCESS_DEADLINE_EXCEEDED")
 ```
 
-Các điểm cần hiểu:
+Key points:
 
-- `start_new_session=True` cho child thành session leader, thông thường tạo process group mới có ID bằng PID của child trên POSIX.
-- `os.killpg` gửi tín hiệu đến **những process còn thuộc group**, không chỉ child gốc.
-- Child/descendant có thể thoát group hoặc tạo session riêng; `killpg` không xử lý chúng. Cũng cần xét race condition khi process/group thoát trước lúc gửi tín hiệu.
-- Đoạn code tắt stdout/stderr vì ví dụ không cần output; cách này tránh rủi ro bị kẹt do pipe không được tiêu thụ. Với lệnh thật cần đọc output, phải có quản lý luồng và giới hạn byte.
-- Với dịch vụ nhiều tenant hoặc chạy công cụ không hoàn toàn đáng tin, **cgroup v2/container/supervisor** hoặc OS mechanism tương ứng thường thích hợp hơn việc chỉ gửi signal theo PID.
+- `start_new_session=True` makes the child a session leader, typically creating a new process group with ID equal to the child's PID on POSIX.
+- `os.killpg` signals **processes still in the group**, not just the root child.
+- Children/descendants can leave the group or create new sessions; `killpg` will not reach them. Also account for race conditions where the process/group exits before signaling.
+- The snippet disables stdout/stderr because it needs no output; this avoids hanging on unconsumed pipes. For real commands needing output, manage streams with byte limits.
+- For multi-tenant services or less-trusted tools, **cgroup v2/containers/supervisors** or equivalent OS mechanisms are usually preferable to signaling by PID alone.
 
-### 7.2. Trên Windows và môi trường container
+### 7.2. On Windows and Container Environments
 
-Windows có cơ chế **Job Objects** để gom process và áp chính sách quản lý/giới hạn. Một lời gọi kill PID hoặc `TerminateProcess` không có cùng ngữ nghĩa với kill process group trên POSIX. Với workload cần kiểm soát chặt, dùng thư viện/supervisor có hỗ trợ terminate tree và kiểm tra bằng integration test trên Windows.
+Windows provides **Job Objects** to group processes and enforce management/resource limits. Killing a PID or calling `TerminateProcess` does not share the same semantics as POSIX process-group killing. For tightly controlled workloads, use a library/supervisor supporting tree termination and verify with integration tests on Windows.
 
-Trong container/Kubernetes, deadline của API và hạn mức pod/container là những lớp khác nhau. Cần cấu hình CPU/memory/PID limits, termination grace period và việc thu dọn job khi pod bị dừng; không giả định `SIGTERM` từ container runtime sẽ giải quyết hoàn toàn những descendant hoặc file tạm trên shared volume.
+In containers/Kubernetes, API deadlines and pod/container limits are separate layers. Configure CPU/memory/PID limits, termination grace periods, and job cleanup when pods stop; do not assume `SIGTERM` from the container runtime cleanly handles all descendants or temporary files on shared volumes.
 
-### 7.3. Hủy vì client disconnect hoặc shutdown
+### 7.3. Cancellation Due to Client Disconnect or Shutdown
 
-Một request có thể hết hạn ở reverse proxy, bị người dùng hủy hoặc bị hủy do server shutdown. Nếu child được spawn trong request handler mà không liên kết lifecycle với cancellation, nó có thể tiếp tục chạy dù không ai nhận kết quả.
+A request may expire at a reverse proxy, be aborted by the user, or be interrupted by server shutdown. If a child is spawned inside a request handler without tying its lifecycle to cancellation, it can keep running with nobody waiting for the result.
 
-Thiết kế cần quyết định:
+Design must decide:
 
-1. Nếu tác vụ **đồng bộ và không cần chạy tiếp**, truyền cancellation xuống process manager và thu hồi slot.
-2. Nếu tác vụ **có giá trị chạy dài**, đưa vào job queue có ID, deadline, giới hạn retry và cleanup, thay vì gắn với thời gian sống của HTTP request.
-3. Nếu tác vụ tạo output file hoặc thay đổi trạng thái, phải quản lý **kết quả dở dang**: ghi vào file tạm, xác minh hoàn thành rồi mới publish/rename theo chính sách an toàn.
-4. Tránh retry mù quáng sau timeout nếu thao tác không idempotent; một process cũ có thể đã hoàn thành một phần side effect.
+1. If the task is **synchronous and should not continue**, propagate cancellation down to the process manager and reclaim the slot.
+2. If the task is **valuable to run long-term**, place it into a job queue with an ID, deadline, retry limits, and cleanup, instead of tying it to HTTP request lifetime.
+3. If the task creates output files or mutates state, manage **incomplete results**: write to staging files, verify completion, and only then publish/rename under safe policies.
+4. Avoid blind retries after timeouts if the operation is non-idempotent; the prior process may have completed partial side effects.
 
-## 8. Java và Go: hai ví dụ khác về giới hạn thời gian
+## 8. Java and Go: Two More Examples of Execution Time Limits
 
-### 8.1. Java `ProcessBuilder` và `waitFor(timeout)`
+### 8.1. Java `ProcessBuilder` and `waitFor(timeout)`
 
-Trong Java, `Process.waitFor(timeout, unit)` chỉ **chờ có giới hạn**; khi trả `false`, chương trình cần chủ động yêu cầu dừng và sau đó xử lý force kill nếu cần.
+In Java, `Process.waitFor(timeout, unit)` only **waits with a limit**; when it returns `false`, the program must actively request termination and handle force-kill if necessary.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -306,12 +306,12 @@ public final class TimedProcessExample {
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start();
 
-        // Không truyền stdin cho child; đóng pipe để child nhận EOF.
+        // Do not feed stdin to child; close pipe so child sees EOF.
         p.getOutputStream().close();
 
         boolean finished = p.waitFor(1, TimeUnit.SECONDS);
         if (!finished) {
-            p.destroy(); // Yêu cầu dừng process trực tiếp.
+            p.destroy(); // Request direct process termination.
             if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly();
                 if (!p.waitFor(2, TimeUnit.SECONDS)) {
@@ -327,11 +327,11 @@ public final class TimedProcessExample {
 }
 ```
 
-Ví dụ minh họa Java hỗ trợ `Redirect.DISCARD` (Java 9+). Nó không mô tả cách quản lý descendant bằng `ProcessHandle.descendants()` hay OS supervisor. Muốn quản lý nhiều process thực tế, việc liệt kê descendants chỉ là ảnh chụp tức thời và có thể xảy ra race; cần một cơ chế nhóm/isolation phù hợp nền tảng.
+The example assumes Java supports `Redirect.DISCARD` (Java 9+). It does not illustrate managing descendants via `ProcessHandle.descendants()` or OS supervisors. For managing multiple real processes, enumerating descendants is only a point-in-time snapshot and prone to races; use a platform-appropriate grouping/isolation mechanism.
 
 ### 8.2. Go `exec.CommandContext`
 
-Trong Go, `exec.CommandContext` liên kết tiến trình con với `context.Context`. Khi context bị hủy, cấu hình mặc định của API sẽ hủy child trực tiếp; cần giải pháp riêng khi muốn quản lý cả cây process.
+In Go, `exec.CommandContext` binds a child process to a `context.Context`. When the context is cancelled, the API's default configuration terminates the direct child; a separate solution is needed to manage the entire process tree.
 
 ```go
 package main
@@ -362,49 +362,49 @@ func ChecksumFixedFile() ([]byte, error) {
 }
 ```
 
-`Output()` lưu stdout vào bộ nhớ; ở đây nó phù hợp **chỉ vì** chương trình checksum trên một file cố định tạo output nhỏ đã được dự kiến. Nếu chương trình có thể phát output lớn, cần giới hạn reader hoặc redirect output vào một sink có quota. Việc context hết hạn cũng không nhất thiết kill descendant; cần xử lý vòng đời process và pipe tùy workload.
+`Output()` buffers stdout in memory; here it fits **only because** the checksum program on a fixed file emits predictably small output. If a program can emit large output, bound the reader or redirect output to a quota-enforced sink. Context expiry also does not necessarily kill descendants; handle process lifecycles and pipes per workload.
 
-## 9. Timeout phải đi cùng ngân sách tài nguyên
+## 9. Timeouts Must Accompany Resource Budgets
 
-Một process có thể gây tác động lớn **trước khi timeout xảy ra**. Ví dụ, trong một giây nó có thể ghi hàng gigabyte output, mở nhiều file, tiêu thụ nhiều bộ nhớ hoặc tạo nhiều tiến trình khác. Vì vậy process timeout phải được kết hợp với các loại giới hạn độc lập:
+A process can cause significant impact **before a timeout occurs**. For instance, within one second it can write gigabytes of output, open many files, consume vast memory, or spawn numerous other processes. Thus, process timeouts must be paired with independent limit types:
 
-| Loại giới hạn | Mục đích | Cách triển khai phù hợp |
+| Limit Type | Purpose | Suitable Implementation |
 | --- | --- | --- |
-| Wall-clock timeout | Giới hạn thời gian chờ/kéo dài | API timeout/deadline và cancellation |
-| CPU | Ngăn process chiếm CPU vượt ngân sách | OS cgroup/container quota hoặc cơ chế tương đương |
-| Memory | Giới hạn RAM và tránh ảnh hưởng toàn host | Container/cgroup/job object; xử lý OOM |
-| PID/process count | Tránh quá nhiều process descendants | PID limit/Job Object/cgroup pids |
-| stdout/stderr | Tránh buffer hoặc log không giới hạn | Byte cap, streaming có backpressure, output quota |
-| Input size | Tránh input quá lớn khiến lệnh chạy lâu | Body/file quota, định dạng và độ sâu hợp đồng |
-| File descriptors | Tránh cạn tài nguyên I/O | OS resource limit, đóng handles đúng vòng đời |
-| Network/file access | Giảm hành vi không mong muốn của công cụ | Sandbox, allowlist đường dẫn, network policy |
-| Concurrency | Giảm lạm dụng bằng nhiều request song song | Semaphore, rate limit, queue với max size |
-| Retry | Tránh nhân đôi tác động của lỗi timeout | Backoff, retry budget, idempotency policy |
-| Temp storage | Tránh file dở dang và đầy ổ đĩa | Thư mục riêng, disk quota, cleanup sau lỗi |
+| Wall-clock timeout | Limit wait/execution duration | API timeout/deadline and cancellation |
+| CPU | Prevent exceeding CPU budget | OS cgroup/container quotas or equivalent |
+| Memory | Bound RAM and protect whole host | Containers/cgroups/job objects; OOM handling |
+| PID/process count | Prevent runaway descendant processes | PID limits/Job Objects/cgroup pids |
+| stdout/stderr | Prevent unbounded buffers or logs | Byte caps, backpressure streaming, output quotas |
+| Input size | Prevent huge inputs from causing long runs | Body/file quotas, format and depth contracts |
+| File descriptors | Prevent I/O resource exhaustion | OS resource limits, timely handle closing |
+| Network/file access | Curb unintended tool behavior | Sandboxes, path allowlists, network policies |
+| Concurrency | Curb abuse via many parallel requests | Semaphores, rate limits, bounded queues |
+| Retry | Prevent multiplying timeout impact | Backoff, retry budgets, idempotency policies |
+| Temp storage | Prevent orphaned files and disk exhaustion | Dedicated directories, disk quotas, error cleanup |
 
-**Giới hạn đồng thời đặc biệt quan trọng.** Nếu timeout mỗi request là 2 giây nhưng API có thể khởi chạy hàng nghìn child cùng lúc, dịch vụ vẫn có thể cạn CPU, RAM hoặc file descriptor. Cần giới hạn số job đang chạy và số job chờ, đồng thời có cơ chế reject sớm khi quá tải.
+**Concurrency limits are especially critical.** If each request has a 2-second timeout yet the API can launch thousands of children simultaneously, the service can still exhaust CPU, RAM, or file descriptors. Bound running jobs and queued jobs, with early rejection on overload.
 
-### Nên chọn timeout bao nhiêu?
+### How Much Timeout Should Be Chosen?
 
-Không có một con số đúng cho mọi lệnh. Cần đo thời gian thực thi của input hợp lệ trên phần cứng và môi trường tương ứng, xét độ lệch P95/P99, độ trễ khởi tạo, file kích thước tối đa và ngân sách SLA. Giới hạn phải đủ cho tác vụ hợp lệ nhưng đủ ngắn để giảm rủi ro.
+There is no single right number for every command. Measure execution times on valid inputs on representative hardware and environments, accounting for P95/P99 variance, startup latency, maximum file sizes, and SLA budgets. The limit must be long enough for valid jobs yet short enough to reduce risk.
 
-Nếu loại workload có độ biến thiên lớn (quét antivirus, xử lý video, giải nén, chuyển đổi PDF), có thể phân loại theo kích thước/loại file đã kiểm tra và chọn ngân sách khác nhau, nhưng vẫn phải có **giới hạn tối đa được server quyết định**. Không nhận raw `timeout=999999` từ caller rồi trao quyền mở rộng thời gian tùy ý.
+If workload duration varies widely (antivirus scanning, video processing, extraction, PDF conversion), classify by validated file size/type and pick tiered budgets, while still enforcing a **server-decided maximum limit**. Never accept raw `timeout=999999` from callers allowing arbitrary time extension.
 
-## 10. Thiết kế API và xử lý lỗi sau timeout
+## 10. API Design and Post-Timeout Error Handling
 
-Một luồng production nên tách biệt trạng thái:
+A production workflow should separate states:
 
-- **VALIDATION_ERROR:** input sai kiểu, sai định dạng, tên tài nguyên không được phép.
-- **SPAWN_ERROR:** executable không tồn tại, thiếu quyền hoặc khởi tạo process thất bại.
-- **NON_ZERO_EXIT:** chương trình đã hoàn thành nhưng exit code báo lỗi.
-- **PROCESS_TIMEOUT:** vượt deadline đã định; đã gửi yêu cầu hủy và cần xác nhận cleanup.
-- **OUTPUT_LIMIT_EXCEEDED:** stdout/stderr vượt quota cho phép.
-- **CANCELLED:** caller hoặc hệ thống hủy tác vụ theo chính sách.
-- **RESOURCE_LIMIT:** bị kernel/container ngăn do memory/CPU/PID/file quota.
+- **VALIDATION_ERROR:** wrong input type/format, unpermitted resource name.
+- **SPAWN_ERROR:** missing executable, insufficient permissions, or process creation failed.
+- **NON_ZERO_EXIT:** program completed but exit code signals error.
+- **PROCESS_TIMEOUT:** exceeded deadline; termination requested and cleanup must be confirmed.
+- **OUTPUT_LIMIT_EXCEEDED:** stdout/stderr exceeded permitted quota.
+- **CANCELLED:** caller or system cancelled task per policy.
+- **RESOURCE_LIMIT:** stopped by kernel/container due to memory/CPU/PID/file quota.
 
-Không suy luận rằng mọi lỗi có signal hoặc bị kill đều chắc chắn do timeout: process có thể bị terminate vì shutdown, vượt output cap hoặc giới hạn hệ thống. Hãy quan sát nguyên nhân từ context/request state và event thực tế.
+Never assume every signal or killed process was definitely a timeout: a process can be terminated due to shutdown, exceeding an output cap, or system limits. Determine the cause from context/request state and actual events.
 
-Một phản hồi API điển hình có thể chỉ trả:
+A typical API error response may simply return:
 
 ```json
 {
@@ -413,81 +413,81 @@ Một phản hồi API điển hình có thể chỉ trả:
 }
 ```
 
-Phía server log có cấu trúc và đã lọc thông tin nhạy cảm, chẳng hạn `operation=checksum`, `elapsedMs=2008`, `outcome=timeout`, `signal=SIGKILL`, `requestId=req_8e12`. Không log shell string, secret trong môi trường, token, đường dẫn riêng tư hoặc nội dung file nếu không cần thiết.
+Server logs are structured and redacted of sensitive data, such as `operation=checksum`, `elapsedMs=2008`, `outcome=timeout`, `signal=SIGKILL`, `requestId=req_8e12`. Never log shell strings, environment secrets, tokens, private paths, or file contents unnecessarily.
 
-Với công việc có side effect, nên ghi vào nơi staging/temporary và chỉ công bố đầu ra khi process đã hoàn thành, exit code hợp lệ, output được kiểm tra và quyền ghi vẫn đúng. Timeout không tự rollback thao tác đã thực hiện; cần thiết kế transaction/compensation/idempotency tùy nghiệp vụ.
+For tasks with side effects, write to staging/temporary locations and publish output only after the process completes with a valid exit code, validated output, and intact write permissions. Timeouts do not automatically roll back performed actions; design transactions/compensation/idempotency per business domain.
 
-## 11. Ma trận kiểm thử process timeout
+## 11. Process Timeout Test Matrix
 
-Thực hiện trong môi trường test cô lập với lệnh mẫu an toàn và tài khoản quyền hạn chế. Mục tiêu là kiểm tra **vòng đời process, giới hạn tài nguyên và phạm vi quyền**, không chỉ đo HTTP status.
+Execute in an isolated test environment with safe dummy commands and restricted accounts. The goal is testing **process lifecycle, resource limits, and privilege boundaries**, not just checking HTTP status codes.
 
-| Ca kiểm thử | Kịch bản | Kết quả kỳ vọng |
+| Test Case | Scenario | Expected Result |
 | --- | --- | --- |
-| Process chạy nhanh | Lệnh checksum file nhỏ | Kết thúc trước deadline, output được validate, slot được giải phóng. |
-| Process chạy quá hạn | Lệnh test như `sleep 10` với timeout 1 giây | Bị hủy đúng policy, ghi nhận timeout, không tiếp tục giữ slot. |
-| Exit code khác 0 | Executable cố định trả lỗi | Phân loại `NON_ZERO_EXIT`, không nhầm timeout. |
-| Không tìm thấy executable | Đường dẫn cố định bị thiếu trong môi trường test | Phân loại `SPAWN_ERROR`, không loop retry vô hạn. |
-| Input chứa shell metacharacters | `;`, `|`, `&`, dấu nháy trong dữ liệu | Không có shell parsing; input bị schema từ chối hoặc đi như một argument duy nhất. |
-| Tên file có tiền tố `-` | Giá trị hợp lệ nhưng giống option | Dùng separator/argument validation phù hợp chương trình đích. |
-| Client yêu cầu timeout cực lớn | `timeout=999999` trong request | Không tự đổi deadline server; schema từ chối hoặc bỏ qua trường. |
-| Output vượt giới hạn | Chương trình test phát nhiều stdout/stderr | Output cap dừng/báo lỗi; không giữ toàn bộ output trong RAM. |
-| Process giữ pipe không đóng | Descendant giữ stdout sau khi parent thoát | Supervisor/pipe deadline xử lý, không treo request vô hạn. |
-| Process bỏ qua tín hiệu mềm | Chương trình test không tự kết thúc khi SIGTERM | Sau grace period có force kill/cleanup theo policy. |
-| Process tree nhiều cấp | Child spawn helper test | Quản lý được group/job/container; không còn descendant trái kỳ vọng. |
-| Descendant tự tách group | Subprocess tạo session mới ở môi trường test | Nhận diện giới hạn của `killpg`; supervisor/cgroup xử lý nếu yêu cầu. |
-| Client disconnect | Người dùng hủy request khi job chạy | Hủy hoặc chuyển sang queue đúng thiết kế, không có orphan job. |
-| Hủy khi shutdown | Backend nhận tín hiệu dừng | Cleanup được chạy trong ngân sách và không mất dấu job. |
-| Nhiều request song song | Tạo số job vượt concurrency limit | Hệ thống giới hạn slot/queue và phản hồi khi quá tải. |
-| File tạm sau timeout | Job đang ghi staging file thì quá hạn | Không publish kết quả dở dang; file được dọn hoặc đánh dấu cleanup. |
-| Quá memory/CPU quota | Workload test chạm giới hạn hệ thống | Không làm mất ổn định toàn host; có phân loại lỗi tương ứng. |
-| Windows/Linux khác nhau | Chạy test trên nền tảng production thực tế | Chứng minh kill/cleanup đúng semantics của nền tảng. |
+| Fast process | Checksum small file | Finishes before deadline, output validated, slot released. |
+| Timed-out process | Test command like `sleep 10` with 1s timeout | Terminated per policy, timeout logged, slot not held. |
+| Non-zero exit code | Fixed executable returns error | Classified as `NON_ZERO_EXIT`, not confused with timeout. |
+| Missing executable | Fixed path absent in test environment | Classified as `SPAWN_ERROR`, no infinite retry loop. |
+| Shell metacharacters in input | `;`, `|`, `&`, quotes in data | No shell parsing; input rejected by schema or passed as single argument. |
+| Hyphen-prefixed filename | Valid value resembling option | Handled with separator/argument validation fitting target tool. |
+| Client requests huge timeout | `timeout=999999` in request | Does not alter server deadline; schema rejects or ignores field. |
+| Output exceeds limit | Test program emits huge stdout/stderr | Output cap stops/errors; never holds unbounded output in RAM. |
+| Unclosed pipe | Descendant holds stdout open after parent exits | Supervisor/pipe deadline handles it; request does not hang indefinitely. |
+| Process ignores soft signal | Test program does not exit on SIGTERM | After grace period, force kill/cleanup triggers per policy. |
+| Multi-level process tree | Child spawns test helper | Group/job/container managed; no unexpected surviving descendants. |
+| Descendant detaches group | Subprocess creates new session in test env | Recognizes `killpg` limits; supervisor/cgroup handles if required. |
+| Client disconnect | User aborts request mid-job | Cancelled or queued per design; no orphan jobs. |
+| Cancel on shutdown | Backend receives stop signal | Cleanup completes within budget without losing job tracking. |
+| High concurrency | Jobs exceed concurrency limit | System bounds slots/queues and rejects on overload. |
+| Staging file on timeout | Job expires while writing staging file | Incomplete result never published; file cleaned up or marked. |
+| Exceeding memory/CPU quota | Test workload hits system limit | Does not destabilize host; classified accurately. |
+| Windows/Linux differences | Run tests on real production platform | Proves kill/cleanup matches platform semantics. |
 
-### Tiêu chí assert quan trọng
+### Key Assertion Criteria
 
 ```text
 Given:
-  một process hợp lệ chạy lâu hơn giới hạn cho phép
+  a valid process running longer than the permitted limit
 When:
-  ứng dụng áp deadline và hủy job
+  the application enforces the deadline and cancels the job
 Then:
-  - API trả trạng thái có kiểm soát
-  - process trực tiếp không tiếp tục chạy
-  - descendant được quản lý theo isolation policy
-  - stdout/stderr handles không bị giữ lại vô hạn
-  - slot concurrency, temp files và resource handles được thu hồi
-  - hệ thống không trả kết quả chưa hoàn chỉnh như kết quả thành công
+  - API returns a controlled error status
+  - direct process stops running
+  - descendants are managed per isolation policy
+  - stdout/stderr handles are not held open indefinitely
+  - concurrency slot, temp files, and resource handles are reclaimed
+  - system never returns incomplete results as success
 ```
 
-Đối với test nhiều cấp process hoặc race trên OS, không chỉ dùng unit test mock `execFile`. Integration test phải chạy trên hệ điều hành/container tương ứng, với tài khoản giới hạn quyền, để kiểm tra process tree và cleanup. Nếu chương trình đích có khả năng bị kẹt, bộ test phải có timeout **cấp test runner** để tránh treo cả pipeline.
+For multi-level process or OS race tests, do not rely solely on mocked `execFile` unit tests. Integration tests must run on the target OS/container with a low-privilege account to verify process trees and cleanup. If the target program might hang, the test suite itself must have **test-runner-level timeouts** so the pipeline never stalls.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-- **“Đã đặt timeout nên không còn command injection.”** Timeout giới hạn thời gian, không ngăn shell/cú pháp thực thi; lệnh không mong muốn vẫn có thể chạy ngay.
-- **“Đặt timeout HTTP là đủ.”** Reverse proxy có thể ngừng chờ, nhưng child vẫn chạy nếu không truyền cancellation.
-- **“`waitFor(timeout)` tự kill process.”** Trong Java, hàm chờ có thể chỉ trả về `false`; ứng dụng phải chủ động dừng.
-- **“`subprocess.run(timeout=...)` xử lý toàn bộ cây process.”** Nó thường xử lý child trực tiếp, không mặc nhiên kill descendant.
-- **“`SIGTERM` luôn khiến process thoát đúng hạn.”** Một process có thể bỏ qua tín hiệu hoặc mất thời gian dọn dẹp; cần policy force kill và grace period.
-- **“`SIGKILL` luôn cleanup xong mọi thứ.”** SIGKILL không cho process chạy cleanup và không tự dọn side effect, file tạm hoặc descendant tách nhóm.
-- **“`capture_output` không ảnh hưởng RAM.”** Thu output vô hạn có thể làm cạn bộ nhớ trước timeout.
-- **“`spawn` tách argument nên không cần kiểm soát option.”** Chương trình đích vẫn có thể diễn giải argument như cờ, path, DSL hoặc script.
-- **“Một timeout nhỏ là đủ chống DoS.”** Nhiều process song song có thể tiêu thụ tài nguyên lớn trong thời gian ngắn.
-- **“Windows và Unix đều kill process tree giống nhau.”** Cơ chế group, signal và Job Objects khác biệt.
-- **“Retry sau timeout luôn an toàn.”** Tác vụ có side effect có thể đã thực hiện một phần; cần idempotency/compensation.
-- **“Chỉ cần xem HTTP status để kết luận cleanup thành công.”** Cần kiểm tra process, descendants, handles, resource usage và dữ liệu dở dang.
+- **"We set a timeout so command injection isn't possible."** Timeouts limit duration, not shell/execution syntax; unintended commands can still run immediately.
+- **"Setting an HTTP timeout is enough."** Reverse proxies can stop waiting, yet children keep running unless cancellation propagates.
+- **"`waitFor(timeout)` kills the process automatically."** In Java, wait calls may only return `false`; the application must terminate explicitly.
+- **"`subprocess.run(timeout=...)` handles the whole process tree."** It usually targets the direct child, not detached descendants.
+- **"`SIGTERM` always makes a process exit on time."** Processes can ignore signals or take time cleaning up; enforce grace periods and force-kill policies.
+- **"`SIGKILL` always cleans everything up cleanly."** SIGKILL prevents process self-cleanup and does not remove side effects, temp files, or detached descendants.
+- **"`capture_output` doesn't affect RAM."** Unbounded output capture can exhaust memory before the timeout fires.
+- **"`spawn` separates arguments so option controls aren't needed."** Target programs can still interpret arguments as flags, paths, DSLs, or scripts.
+- **"A short timeout is enough to stop DoS."** Many parallel processes can exhaust huge resources in short windows.
+- **"Windows and Unix kill process trees the same way."** Process groups, signals, and Job Objects differ.
+- **"Retrying after a timeout is always safe."** Operations with side effects may have partially completed; design idempotency/compensation.
+- **"Checking HTTP status proves cleanup succeeded."** Inspect processes, descendants, handles, resource usage, and partial data.
 
-## 13. Checklist triển khai và code review
+## 13. Implementation and Code Review Checklist
 
-1. Đã loại bỏ việc nối input thành shell command, ưu tiên thư viện nội bộ thay vì subprocess nếu có thể chưa?
-2. Executable có cố định/allowlist, đường dẫn tuyệt đối và môi trường `PATH`, `cwd`, `env` được kiểm soát không?
-3. Dữ liệu client được truyền qua argument vector; các option/path/DSL của chương trình đích được validate riêng chưa?
-4. Timeout của child đã đặt bằng **đúng đơn vị** giây/mili giây và nằm trong ngân sách deadline toàn request chưa?
-5. Khi quá hạn có thực sự gửi kill, có grace period và có xác nhận child được reap hay chỉ trả lỗi HTTP?
-6. Có quản lý process tree/group/Windows Job Object/container/cgroup đúng nền tảng để không bỏ lại descendant không?
-7. stdout, stderr và input có byte limit, backpressure, giới hạn file tạm/disk quota và cleanup không?
-8. CPU, RAM, số process, file descriptors, network và filesystem có được hạn chế bằng quyền/OS-level resource controls không?
-9. Có concurrency limit, queue budget, rate limit, cancellation khi client hủy và shutdown cleanup không?
-10. Error mapping, logging/metrics, request ID, retry/idempotency và phản hồi an toàn đã được thiết kế rõ ràng chưa?
-11. Có test cho timeout, non-zero exit, output quá lớn, process tree, SIGTERM không hiệu quả, client disconnect và resource limits trên môi trường production tương ứng chưa?
-12. Đã xác minh timeout được coi là **phòng vệ chiều sâu**, không phải thay thế phòng ngừa OS command injection, authorization hay least privilege chưa?
+1. Have string-concatenated shell commands been eliminated, preferring in-process libraries over subprocesses where feasible?
+2. Is the executable fixed/allowlisted with an absolute path, and are `PATH`, `cwd`, and `env` controlled?
+3. Is client data passed via argument vector, with target-program options/paths/DSLs validated separately?
+4. Is the child timeout set in **the right unit** (seconds vs. milliseconds) and within the overall request deadline budget?
+5. On expiry, does code genuinely send a kill signal, enforce a grace period, and confirm the child is reaped rather than merely returning an HTTP error?
+6. Are process trees/groups/Windows Job Objects/containers/cgroups managed appropriately for the platform so no descendants are orphaned?
+7. Do stdout, stderr, and inputs have byte limits, backpressure, temp-file/disk quotas, and cleanup?
+8. Are CPU, RAM, process counts, file descriptors, network, and filesystem bounded via permissions/OS-level resource controls?
+9. Are concurrency limits, queue budgets, rate limits, client-disconnect cancellation, and shutdown cleanup implemented?
+10. Are error mapping, logging/metrics, request IDs, retries/idempotency, and safe responses clearly designed?
+11. Are there tests for timeouts, non-zero exits, excessive output, process trees, ignored SIGTERM, client disconnects, and resource limits on the production-equivalent environment?
+12. Is timeout verified to act as **defense in depth**, not a substitute for OS command injection prevention, authorization, or least privilege?
 
-**Nguyên tắc cốt lõi:** **ngăn OS command injection trước bằng thiết kế không dùng shell, tách argv và kiểm soát executable/option**. Sau đó dùng **process timeout, cancellation, quản lý process tree và hạn mức tài nguyên** để giảm tác động của chương trình bị kẹt hoặc bị lạm dụng. Một thiết kế tốt phải bảo đảm cả **không trao quyền thực thi cho input không tin cậy** lẫn **không để tác vụ con tiếp tục chiếm tài nguyên ngoài ngân sách đã cho phép**.
+**Core principle:** **prevent OS command injection first through shell-free design, separated argv, and executable/option controls**. Then use **process timeouts, cancellation, process-tree management, and resource budgets** to limit the blast radius of stalled or abused programs. A sound design ensures both that **untrusted input never gains execution authority** and that **child tasks never consume resources beyond their granted budget**.

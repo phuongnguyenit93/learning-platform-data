@@ -1,28 +1,28 @@
-# GraphQL field authorization: phân quyền đến từng trường dữ liệu
+# GraphQL field authorization: authorizing down to individual data fields
 
-Minh được phép xem **tiêu đề và trạng thái** tài liệu `doc-A-42` của tenant A. Giao diện chỉ hiển thị hai trường này. Tuy nhiên, schema GraphQL còn có `body`, `owner.email`, `internalNotes`, `auditEvents` và `attachments.downloadUrl`. Nếu API chỉ xác thực tại `POST /graphql` hoặc chỉ kiểm quyền trên resolver `Query.document`, Minh có thể tự viết query xin các trường nhạy cảm mà giao diện không bao giờ hiển thị. **Đây là lỗi field-level authorization**, ngay cả khi việc truy cập object gốc là hợp lệ.
+Minh is permitted to view the **title and state** of document `doc-A-42` in tenant A. The UI displays only those two fields. However, the GraphQL schema also contains `body`, `owner.email`, `internalNotes`, `auditEvents`, and `attachments.downloadUrl`. If the API authenticates only at `POST /graphql` or checks permissions only in the `Query.document` resolver, Minh can craft a query requesting sensitive fields the UI never displays. **This is a field-level authorization flaw**, even when access to the parent object itself is valid.
 
-**GraphQL field authorization** là việc quyết định và thực thi **ai được đọc/ghi một trường cụ thể, của một resource cụ thể, trong ngữ cảnh cụ thể**. Kiểm tra này bổ sung chứ không thay thế object-level authorization, RBAC theo action, ABAC theo thuộc tính, quan hệ ACL/ReBAC, cách ly tenant và những nghĩa vụ như redact, MFA hay audit. Quyền đi tới một object **không mặc định** cấp quyền truy cập mọi field hoặc mọi nested object liên quan.
+**GraphQL field authorization** decides and enforces **who may read or write a specific field, of a specific resource, in a specific context**. This check complements rather than replaces object-level authorization, action-based RBAC, attribute-based ABAC, ACL/ReBAC relations, tenant isolation, and obligations such as redaction, MFA, or auditing. Access to an object **does not implicitly** grant access to every field or every related nested object.
 
-Bài thuộc chương **API authorization** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học áp dụng mô hình **subject – action – resource – context** và phân biệt authentication với quyết định cấp quyền; trọng tâm là thực thi ở server, policy được quản trị, audit có nguồn gốc và kiểm thử những đường truy vấn gây rò dữ liệu qua GraphQL.
+This lesson belongs to the **API authorization** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply the **subject – action – resource – context** model and distinguish authentication from authorization decisions; the focus is server-side enforcement, governed policies, provenance-backed auditing, and testing query paths that leak data via GraphQL.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **schema exposure**, **operation-level**, **object-level**, **field-level** và **mutation/input-field authorization** trong GraphQL.
-- Xác định field nào là public, internal, PII, sensitive, computed, nested hoặc có side effect như `downloadUrl`.
-- Thiết kế chính sách dựa trên subject, action, **object cha + field**, target object của nested resolver, tenant và context.
-- Bảo vệ `Query`, `Mutation`, nested resolvers, connection edges/nodes, subscriptions, federated subgraphs và DataLoader.
-- Hiểu tại sao **introspection disabled, ẩn nút UI, persisted query hoặc chỉ có @auth directive trong SDL** không tự bảo đảm quyền.
-- Xử lý denied field qua `null`, GraphQL error, nullable/non-nullable schema và tránh rò thông tin qua lỗi, count hoặc partial response.
-- Thực hành TypeScript resolver/PEP, permission catalog, query filtering và policy ví dụ; tránh tin role/tenant/owner từ client.
-- Kiểm soát authorization cache, batching, alias/fragment, pagination, TOCTOU, quyền thay đổi trong subscription và những action nhạy cảm trên field.
-- Thiết kế bộ kiểm thử âm tính để xác minh không có data/side effect vượt quyền trong toàn bộ response, bao gồm `extensions`, `errors` và downstream cache.
+- Distinguish **schema exposure**, **operation-level**, **object-level**, **field-level**, and **mutation/input-field authorization** in GraphQL.
+- Identify which fields are public, internal, PII, sensitive, computed, nested, or trigger side effects such as `downloadUrl`.
+- Design policies grounded in subject, action, **parent object + field**, target objects of nested resolvers, tenant, and context.
+- Protect `Query`, `Mutation`, nested resolvers, connection edges/nodes, subscriptions, federated subgraphs, and DataLoaders.
+- Understand why **disabled introspection, hidden UI elements, persisted queries, or bare `@auth` SDL directives** do not enforce permissions on their own.
+- Handle denied fields via `null`, GraphQL errors, nullable/non-nullable schemas, and prevent leaks through errors, counts, or partial responses.
+- Practice TypeScript resolvers/PEPs, permission catalogs, query filtering, and sample policies without trusting client-sent role/tenant/owner values.
+- Control authorization caching, batching, aliases/fragments, pagination, TOCTOU, permission changes mid-subscription, and sensitive field actions.
+- Design negative test suites proving zero unauthorized data/side effects across the entire response, including `extensions`, `errors`, and downstream caches.
 
-## 2. Vì sao GraphQL có rủi ro phân quyền riêng?
+## 2. Why does GraphQL carry distinct authorization risks?
 
-Một API REST có thể trả response được tác giả endpoint lựa chọn. GraphQL cho **người gọi chủ động chọn các trường từ schema**:
+A REST API may return a response shaped by the endpoint author. GraphQL lets **the caller actively choose fields from the schema**:
 
 ```graphql
 query ReadDocument {
@@ -38,66 +38,66 @@ query ReadDocument {
 }
 ```
 
-Ngay cả khi frontend thông thường chỉ query `id/title/state`, người gọi có thể gửi query khác hoặc dùng alias, fragment và variables. Field nào có resolver hoặc giá trị default mà không được bảo vệ là một **đường phát dữ liệu độc lập**.
+Even if the normal frontend queries only `id/title/state`, a caller can send a modified query or use aliases, fragments, and variables. Any field with a resolver or default value lacking protection becomes an **independent data leak path**.
 
-### Các tầng kiểm tra không được nhầm
+### Control layers that must not be confused
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Caller là ai? | Token xác thực account Minh |
-| **Operation / function** | Caller có được gọi operation này không? | `document:read`, `document:update` |
-| **Object level** | Caller có được truy cập **D42** không? | ACL owner/viewer hoặc project membership |
-| **Field level** | Caller có được thấy `D42.internalNotes` không? | Chỉ auditor/compliance |
-| **Nested object** | Caller có được thấy `owner.email` không? | User profile privacy policy |
-| **Field on input** | Caller có được sửa `ownerId` hoặc `classification` không? | Cần action riêng, không phải edit title |
-| **Collection/filter** | Dòng/field/count nào được phép xuất hiện? | `documents` list, `totalCount`, facets |
-| **Context** | Điều kiện nào đang áp dụng? | Tenant, MFA, legal hold, risk, policy revision |
+| **Authentication** | Who is the caller? | Token authenticating Minh's account |
+| **Operation / function** | May the caller invoke this operation? | `document:read`, `document:update` |
+| **Object level** | May the caller access **D42**? | Owner/viewer ACL or project membership |
+| **Field level** | May the caller see `D42.internalNotes`? | Auditor/compliance only |
+| **Nested object** | May the caller see `owner.email`? | User profile privacy policy |
+| **Input field** | May the caller edit `ownerId` or `classification`? | Requires separate action, not editing title |
+| **Collection/filter** | Which rows/fields/counts may appear? | `documents` list, `totalCount`, facets |
+| **Context** | Which conditions currently apply? | Tenant, MFA, legal hold, risk, policy revision |
 
-**Kiểm `document:read` trên D42 chưa chứng minh quyền `user:read_email` trên chủ sở hữu hoặc `document:read_internal_notes`.** Cần xét permission tương ứng và dữ liệu target khi đi qua mỗi quan hệ.
+**Checking `document:read` on D42 does not prove permission `user:read_email` on its owner or `document:read_internal_notes`.** You must check the matching permission and target resource whenever traversing each relation.
 
-## 3. Tình huống xuyên suốt: tài liệu đa tenant
+## 3. Running scenario: multi-tenant documents
 
-Giả sử mô hình nghiệp vụ:
+Suppose the business model:
 
 ```text
 tenant-A:
   Lan / tp-A-17:
-    owner document doc-A-42
+    owner of document doc-A-42
     project editor
 
   Minh / tp-A-24:
-    được cấp quyền document:read D42
-    không có quyền read_sensitive hoặc inspect_audit
+    granted document:read on D42
+    lacks read_sensitive or inspect_audit
 
   Hoa / tp-A-31:
-    compliance auditor với scope phù hợp
+    compliance auditor with appropriate scope
 
 document doc-A-42:
   tenant=A
   owner=tp-A-17
   state=DRAFT
   classification=INTERNAL
-  title="Kế hoạch quý"
+  title="Quarterly Plan"
   body="..."
   internalNotes="..."
   auditEvents=[...]
   attachments=[...]
 ```
 
-Policy minh họa:
+Illustrative policy:
 
-- Minh được thấy `id`, `title`, `state`; `body` chỉ khi đáp ứng permission `document:read_body` và clearance.
-- `internalNotes` chỉ cho compliance auditor phù hợp, không phải mọi owner hoặc viewer.
-- `owner.id` có thể là metadata được phép, nhưng `owner.email` thuộc chính sách riêng cho thông tin người dùng.
-- `auditEvents` chỉ cho `audit:read_document`, có thể chứa actor IDs nhạy cảm.
-- `attachments.downloadUrl` là **hành động cấp quyền tải file**, yêu cầu `attachment:download` và TTL/scope của URL.
-- Tài liệu tenant B không được xuất hiện trong dữ liệu trả về cho principal A chỉ vì ID/alias trùng.
+- Minh sees `id`, `title`, `state`; `body` only when satisfying `document:read_body` and clearance.
+- `internalNotes` is restricted to eligible compliance auditors, not all owners or viewers.
+- `owner.id` may be permitted metadata, while `owner.email` falls under separate user-information privacy policy.
+- `auditEvents` requires `audit:read_document`, as it can expose sensitive actor IDs.
+- `attachments.downloadUrl` is a **file-download capability action**, requiring `attachment:download` and URL TTL/scoping.
+- Tenant B documents must never appear in responses to a tenant A principal merely due to colliding IDs/aliases.
 
-### Điểm quan trọng về field động
+### Key point on dynamic fields
 
-`attachments.downloadUrl` có thể không có cột DB cùng tên; resolver gọi storage service để **phát signed URL**. Việc field được tính toán không làm nó ít cần authorization hơn. Một computed field có thể bộc lộ dữ liệu hoặc tạo capability sử dụng tiếp.
+`attachments.downloadUrl` might have no DB column of that name; its resolver calls a storage service to **issue a signed URL**. Being computed does not make a field need less authorization. Computed fields can expose data or mint reusable capabilities.
 
-## 4. Schema GraphQL minh họa
+## 4. Illustrative GraphQL schema
 
 ```graphql
 type Query {
@@ -165,15 +165,15 @@ input UpdateDocumentInput {
 }
 ```
 
-Đây là **schema minh họa**, chưa có scalar `DateTime`, pagination validation, ownership restrictions, subscription types hoặc các quy ước framework. Việc trường `internalNotes` là `String` nullable **không tự cài phân quyền**; resolver/serialization/PEP phải quyết định có phát giá trị hay không.
+This is an **illustrative schema**, omitting `DateTime` scalars, pagination validation, ownership restrictions, subscription types, and framework conventions. Making `internalNotes` nullable `String` **does not enforce permissions by itself**; resolvers/serialization/PEPs must decide whether to emit a value.
 
-### Schema có chứa field nghĩa là public?
+### Does a field appearing in the schema mean it is public?
 
-**Không.** GraphQL schema mô tả type và cách query, không thay thế permission system. Ngay cả khi introspection bị tắt, người gọi có thể biết tên field từ client bundle, tài liệu, lỗi hoặc đoán; không xem sự bí mật của schema là biên bảo mật.
+**No.** A GraphQL schema describes types and query shapes, not permissions. Even with introspection turned off, callers can learn field names from client bundles, docs, errors, or guessing; never treat schema secrecy as a security boundary.
 
-## 5. Field authorization nhìn theo subject – action – resource – context
+## 5. Field authorization viewed as subject – action – resource – context
 
-Một policy request cho `Document.internalNotes` nên có:
+A policy request for `Document.internalNotes` should include:
 
 ```json
 {
@@ -201,9 +201,9 @@ Một policy request cho `Document.internalNotes` nên có:
 }
 ```
 
-**JSON là policy contract nội bộ minh họa**, không phải định dạng bắt buộc của AuthZEN, OPA hay mọi PDP. Context field path hữu ích cho audit, nhưng **không được dùng đường alias do client chọn như nguồn quyền chính**. Action `document:read_internal_notes` phải được map theo **schema coordinate/semantic field** đáng tin.
+**This JSON is an illustrative internal policy contract**, not a mandatory format for AuthZEN, OPA, or every PDP. The field path context helps auditing, yet **client-chosen aliases must never serve as the authority source**. Action `document:read_internal_notes` must map from trusted **schema coordinates/semantic fields**.
 
-### Công thức tư duy
+### Mental formula
 
 ```text
 CanResolveField(subject, field, parentObject, context) =
@@ -217,23 +217,23 @@ CanResolveField(subject, field, parentObject, context) =
   AND RequiredObligationsCanBeEnforced
 ```
 
-Pseudocode này không phải policy engine cụ thể. Một field public có thể có policy khác; field nested có thể cần **thêm** phép kiểm object target. Với explicit deny hoặc policy-combining algorithms, phải theo semantics engine thực tế, không suy mặc định từ Boolean `OR`.
+This pseudocode is not a concrete policy engine. Public fields may follow another policy; nested fields may require **additional** checks on the target object. Explicit denies or policy-combining algorithms must follow your real engine's semantics rather than assuming Boolean `OR`.
 
-## 6. Đầu vào đáng tin và không đáng tin
+## 6. Trusted vs. untrusted inputs
 
-| Dữ liệu | Nguồn cần dùng | Không được tin mặc định |
+| Data | Authoritative source | Must not trust by default |
 | --- | --- | --- |
-| Authenticated actor | Token/session đã verify | `actorId` trong variables |
-| Tenant principal/role | Identity/membership service | Header `X-Role=admin` |
-| Effective tenant | Trusted tenant resolution | `tenantId` từ body không kiểm |
-| Document owner/classification | Canonical DB/PIP | `ownerId` của client |
-| Field policy | PAP/PDP đã quản trị | `canReadSensitive=true` |
-| Field coordinate | Schema execution resolver metadata | Alias do client tự đặt |
-| Resource ID | Canonical loader gắn tenant | ID trong query trước lookup |
-| Impersonation/delegation | Session/grant store có quyền | `onBehalfOf` không xác minh |
+| Authenticated actor | Verified token/session | `actorId` in variables |
+| Tenant principal/role | Identity/membership service | `X-Role=admin` header |
+| Effective tenant | Trusted tenant resolution | Unverified `tenantId` from body |
+| Document owner/classification | Canonical DB/PIP | Client-sent `ownerId` |
+| Field policy | Governed PAP/PDP | `canReadSensitive=true` |
+| Field coordinate | Schema execution resolver metadata | Client-chosen alias |
+| Resource ID | Tenant-bound canonical loader | ID in query before lookup |
+| Impersonation/delegation | Authorized session/grant store | Unverified `onBehalfOf` |
 | Request context | Server-verified MFA/risk/time | Query argument `isMfa=true` |
 
-### Aliases không biến field thành field khác
+### Aliases do not change a field into another field
 
 ```graphql
 query Trick {
@@ -244,11 +244,11 @@ query Trick {
 }
 ```
 
-`technicalData` là **response key alias**, không đổi `GraphQL field name = internalNotes`. PEP phải check theo field đã được schema resolve, không theo alias string.
+`technicalData` is a **response key alias**; it does not change `GraphQL field name = internalNotes`. The PEP must evaluate the schema-resolved field, never the alias string.
 
-## 7. Field của object gốc và field của object liên quan
+## 7. Fields of the root object vs. fields of related objects
 
-GraphQL dễ tạo cảm giác “đã check parent rồi thì mọi child an toàn”:
+GraphQL easily creates the illusion that "checking the parent secures all children":
 
 ```graphql
 query {
@@ -265,9 +265,9 @@ query {
 }
 ```
 
-Ở `Document.owner`, server xác định đối tượng liên quan `User` theo foreign key đáng tin. Ở `User.email` hoặc `User.securitySettings.recoveryEmail`, phải kiểm **quyền đối với dữ liệu user đó** theo tenant và privacy policy; quyền đọc document không tự mở toàn bộ hồ sơ owner.
+At `Document.owner`, the server resolves the related `User` object via a trusted foreign key. At `User.email` or `User.securitySettings.recoveryEmail`, it must check **permissions for that user's data** under tenant and privacy policies; permission to read a document does not open the owner's entire profile.
 
-### Parent field và child field có hai lớp quyền
+### Parent fields and child fields are two permission layers
 
 ```text
 Document.owner:
@@ -282,56 +282,56 @@ User.securitySettings.recoveryEmail:
   sensitive field; default deny except explicit privileged action
 ```
 
-Chỉ check `User.email` theo type và role `support_agent` mà không xét **user ID và tenant** cũng nguy hiểm: một support agent tenant A có thể xem email user tenant B.
+Checking `User.email` by type and `support_agent` role alone without checking **user ID and tenant** is also dangerous: a tenant A support agent could read a tenant B user's email.
 
-## 8. Field resolver là điểm thực thi, default resolver cũng cần xem xét
+## 8. Field resolvers are enforcement points; default resolvers also matter
 
-Trong nhiều GraphQL server, nếu type field không có resolver riêng, **default resolver** lấy property tương ứng từ object cha. Nếu repository vô tình trả:
+In many GraphQL servers, when a type field lacks an explicit resolver, the **default resolver** reads the matching property from the parent object. If a repository accidentally returns:
 
 ```ts
 const doc = {
   id: "doc-A-42",
-  title: "Kế hoạch quý",
-  internalNotes: "Ghi chú pháp chế mật"
+  title: "Quarterly Plan",
+  internalNotes: "Confidential legal note"
 };
 ```
 
-và schema expose `internalNotes` mà không có policy middleware ở execution, default resolver có thể trả chuỗi bí mật ngay khi query xin field đó.
+and the schema exposes `internalNotes` without execution-time policy middleware, the default resolver emits the secret string whenever queried.
 
-### Ba chiến lược
+### Three strategies
 
-| Chiến lược | Điểm mạnh | Nguy cơ |
+| Strategy | Strength | Risk |
 | --- | --- | --- |
-| **Field resolver explicit** | Rõ action/resource/ctx cho field nhạy cảm | Dễ quên field mới |
-| **Schema directive + runtime wrapper** | Có thể cấu hình policy theo coordinate | Directive SDL không tự enforce; wiring sai là bypass |
-| **Typed authorized projection** | Chỉ fetch field được phép từ repository | Projection vẫn cần PEP và đúng policy trong nested resolver |
+| **Explicit field resolvers** | Clear action/resource/ctx on sensitive fields | Easy to forget new fields |
+| **Schema directives + runtime wrapper** | Configurable policy by coordinate | SDL directives do not enforce alone; miswiring bypasses |
+| **Typed authorized projections** | Repository fetches only permitted fields | Projections still need PEPs and nested resolver policies |
 
-Một ứng dụng có thể kết hợp: **deny-by-default khi thêm sensitive field**, policy wrappers cho field và data-layer projection nhằm giảm cơ hội lộ data.
+An app can combine **deny-by-default for new sensitive fields**, field policy wrappers, and data-layer projections to shrink exposure risk.
 
-### Property không có resolver riêng cũng phải được bảo vệ
+### Properties without custom resolvers must still be protected
 
-Nếu `Document.internalNotes` chỉ là property mà không có resolver explicit, kiểm bằng middleware field-level **phải bao phủ cả default field resolver**. Codegen schema hoặc decorator chỉ bảo vệ custom resolvers sẽ để hở field sử dụng resolver mặc định.
+If `Document.internalNotes` is merely a property without a custom resolver, field-level middleware checks **must cover default field resolvers too**. Codegen or decorators wrapping only explicit custom resolvers leave default-resolved fields exposed.
 
-## 9. Operation permission khác field permission
+## 9. Operation permissions differ from field permissions
 
-Ví dụ actor Minh có `document:read`:
+Suppose actor Minh holds `document:read`:
 
-| Field / action | Permission giả định | Minh |
+| Field / action | Hypothetical permission | Minh |
 | --- | --- | --- |
-| `Query.document` | `document:read` trên D42 | Có |
-| `Document.title` | `document:read_metadata` | Có |
-| `Document.body` | `document:read_body` | Có thể không |
-| `Document.internalNotes` | `document:read_internal_notes` | Không |
-| `Document.auditEvents` | `audit:read_document` | Không |
-| `User.email` | `user:read_email` trên target | Tùy policy |
-| `Attachment.downloadUrl` | `attachment:download` trên attachment | Không mặc định |
-| `Mutation.updateDocument` | `document:update` + field update policy | Tùy action/field |
+| `Query.document` | `document:read` on D42 | Yes |
+| `Document.title` | `document:read_metadata` | Yes |
+| `Document.body` | `document:read_body` | Potentially no |
+| `Document.internalNotes` | `document:read_internal_notes` | No |
+| `Document.auditEvents` | `audit:read_document` | No |
+| `User.email` | `user:read_email` on target | Policy-dependent |
+| `Attachment.downloadUrl` | `attachment:download` on attachment | Not by default |
+| `Mutation.updateDocument` | `document:update` + field update policy | Action/field-dependent |
 
-Permission catalog không cần tạo một role tên riêng cho **mọi** field nếu nhóm trường có cùng policy; có thể dùng action semantic `document:read_sensitive` cho một số field. Tuy nhiên, các trường có tác động khác nhau như `downloadUrl`, `auditEvents` và `owner.email` không nên mặc định chia sẻ một cờ `isDocumentViewer`.
+The permission catalog does not need a unique role name for **every** field when groups of fields share a policy; semantic actions like `document:read_sensitive` can cover multiple fields. However, fields with distinct impacts such as `downloadUrl`, `auditEvents`, and `owner.email` should not implicitly share one `isDocumentViewer` flag.
 
-## 10. Chặn field trước khi lấy dữ liệu nhạy cảm
+## 10. Block fields before fetching sensitive data
 
-Không lý tưởng:
+Suboptimal:
 
 ```ts
 async function internalNotes(parent, _args, ctx) {
@@ -341,7 +341,7 @@ async function internalNotes(parent, _args, ctx) {
 }
 ```
 
-Tuy response có thể `null`, dữ liệu nhạy cảm đã bị lấy vào runtime trước khi quyền được xác định. Dữ liệu có thể lộ qua debug tracing, exceptions, logging hoặc side effect của một service downstream. Tốt hơn:
+Although the response may be `null`, sensitive data was already fetched into runtime memory before authorization ran. It can leak via debug tracing, exceptions, logging, or downstream service side effects. Better:
 
 ```text
 Verify trusted principal/tenant
@@ -351,13 +351,13 @@ Verify trusted principal/tenant
   -> redact/format/return with obligations
 ```
 
-### Cần metadata để check thì sao?
+### What if metadata is needed to evaluate the check?
 
-Để đánh giá quyền field, server có thể cần **metadata nội bộ** (owner ID, classification, tenant) mà caller không được xem. Lấy những thuộc tính này trong protected server-side PIP/DB path là hợp lệ để đánh giá policy; **không serialize chúng về client** nếu không đủ quyền. Nguyên tắc là tránh lấy hoặc phát **nội dung nhạy cảm không cần thiết** trước Permit.
+To decide field permissions, the server may need **internal metadata** (owner ID, classification, tenant) that the caller may not see. Reading those attributes inside a protected server-side PIP/DB path is legitimate for policy evaluation; **never serialize them to the client** without permission. The rule is to avoid fetching or emitting **unnecessary sensitive content** prior to Permit.
 
-## 11. TypeScript: resolver field kiểm trên object hiện hành
+## 11. TypeScript: field resolver checking on the current object
 
-Ví dụ với một GraphQL server TypeScript (interface minh họa):
+Example with a TypeScript GraphQL server (illustrative interfaces):
 
 ```ts
 type TrustedContext = Readonly<{
@@ -414,7 +414,7 @@ const resolvers = {
       });
       const decision = parseValidatedDecision(raw);
       if (decision.effect !== "PERMIT") {
-        // Chọn error/null theo contract, tránh lộ lý do nhạy cảm.
+        // Pick error/null per contract, avoiding leaking sensitive reasons.
         return null;
       }
 
@@ -430,15 +430,15 @@ const resolvers = {
 };
 ```
 
-Đây là **pseudocode không dùng trực tiếp trong production**: các interfaces, PDP adapter, repository, error mapper và nghĩa vụ audit phải được triển khai. `readInternalNotesAuthorized` phải kiểm tenant, action scope và freshness theo policy; **chỉ nhận tham số `securityDecision` chưa tự chứng minh dữ liệu còn hợp lệ**. Nếu đọc nhạy cảm có revocation consistency nghiêm ngặt, phải thiết kế recheck/version fencing trước khi phát dữ liệu.
+This is **pseudocode not meant for direct production use**: interfaces, PDP adapters, repositories, error mappers, and audit obligations must be implemented. `readInternalNotesAuthorized` must enforce tenant, action scope, and freshness per policy; **merely receiving a `securityDecision` parameter does not prove data remains valid**. If sensitive reads require strict revocation consistency, add re-checks/version fencing before releasing data.
 
-### Đừng tin `parent` hoàn toàn
+### Do not trust `parent` blindly
 
-`parent.id` có thể đến từ resolver cha, cache hoặc object do service khác trả. Nó là locator, **không phải bằng chứng object authorization**. Cần resolve canonical tenant/resource và tránh ghép `parent.tenantId` từ dữ liệu client cho phép đọc nhầm tenant.
+`parent.id` may come from a parent resolver, cache, or another service's object. It is a locator, **not proof of object authorization**. Always resolve canonical tenant/resource and avoid letting client-influenced `parent.tenantId` read across tenants.
 
-## 12. Directive trong SDL: mô tả policy không có nghĩa đã thực thi
+## 12. Directives in SDL: declaring policy does not mean enforcing it
 
-GraphQL SDL có thể dùng custom directive để khai báo yêu cầu:
+GraphQL SDL can use custom directives to declare requirements:
 
 ```graphql
 directive @requiresPermission(
@@ -456,23 +456,23 @@ type Document {
 }
 ```
 
-**Directive definition trong schema chỉ là metadata** cho tới khi runtime hoặc công cụ build có logic đọc directive và **wrap/replace field resolvers**, kiểm context và resource policy. Đừng giả định framework tự hiểu tên `@requiresPermission`.
+**A directive definition in the schema is merely metadata** until runtime or build tooling actually reads the directive, **wraps/replaces field resolvers**, and enforces context and resource policies. Never assume a framework automatically understands `@requiresPermission`.
 
-### Wrapper cần làm được những gì?
+### What must the wrapper do?
 
-Một schema transformer/middleware nên:
+A schema transformer/middleware should:
 
-1. Xác định field coordinate có annotation (`Document.internalNotes`), action mapping trong catalog.
-2. Áp dụng cho **cả custom resolver và default resolver**.
-3. Nhận trusted context từ server, không lấy user/roles từ GraphQL arguments.
-4. Resolve resource/tenant/owner/classification từ nguồn có thẩm quyền.
-5. Gọi PDP hoặc authorization service, xử lý Deny/NotApplicable/Indeterminate/timeout.
-6. Enforce nghĩa vụ audit, redaction, step-up và giới hạn context trước giá trị được phát.
-7. Không fetch/serialize sensitive property trước khi quyền được xác nhận khi điều đó gây exposure.
-8. Ghi audit theo field/action/resource và xử lý lỗi GraphQL đúng contract.
-9. Có regression tests để **field được thêm mới không bỏ qua yêu cầu policy**.
+1. Identify annotated field coordinates (`Document.internalNotes`) and action mappings in the catalog.
+2. Apply to **both custom resolvers and default resolvers**.
+3. Receive trusted context from the server, never reading users/roles from GraphQL arguments.
+4. Resolve resource/tenant/owner/classification from authoritative sources.
+5. Call the PDP or authorization service, handling Deny/NotApplicable/Indeterminate/timeouts.
+6. Enforce audit, redaction, step-up, and context constraints before releasing values.
+7. Avoid fetching/serializing sensitive properties prior to permission confirmation where that causes exposure.
+8. Audit by field/action/resource and format GraphQL errors per contract.
+9. Include regression tests so **newly added fields cannot skip policy requirements**.
 
-### Ví dụ wrapper tối giản
+### Minimal wrapper example
 
 ```ts
 function protectFieldResolver(
@@ -500,53 +500,53 @@ function protectFieldResolver(
 }
 ```
 
-**Pseudocode:** các type/helper chỉ biểu thị contract, không là plugin GraphQL hoạt động ngay. `originalResolve` có thể là default field resolver hoặc resolver custom; `resolveResource` phải không tin unverified parent/args. Nếu `handleDeniedField` trả `null` cho field `String!`, non-null propagation sẽ áp dụng theo GraphQL spec; phải thiết kế response policy thích hợp.
+**Pseudocode:** types/helpers express the contract only, not a ready-to-run GraphQL plugin. `originalResolve` may be the default field resolver or a custom resolver; `resolveResource` must not trust unverified parent/args. If `handleDeniedField` returns `null` for a `String!` field, non-null propagation applies per the GraphQL spec; design response policies accordingly.
 
-### Chỉ annotation những field nhạy cảm có đủ không?
+### Is annotating only sensitive fields enough?
 
-Nếu developer thêm `Document.bankAccountNumber` rồi quên directive, field có thể bị lộ. Một mô hình “secure-by-default” có thể yêu cầu **mỗi field của type nhạy cảm có classification/permission mapping**, hoặc runtime mặc định deny cho field chưa khai báo. Tùy hệ thống, fields `id`, `__typename` hay public metadata được map explicit public; không cần gọi PDP cho mọi scalar vô hại nhưng vẫn phải thiết kế kiểm tra có ý thức.
+If a developer adds `Document.bankAccountNumber` and forgets the directive, the field leaks. A "secure-by-default" model can require **every field on sensitive types to declare a classification/permission mapping**, or deny unmapped fields at runtime. Depending on the system, `id`, `__typename`, or public metadata may be explicitly mapped public; you need not call a remote PDP for harmless scalars, yet every field must be covered intentionally.
 
-## 13. Đặt chính sách ở schema, domain hay database?
+## 13. Place policies in schema, domain, or database?
 
-| Lớp | Việc nên làm | Giới hạn |
+| Layer | What it should do | Limitations |
 | --- | --- | --- |
-| **Schema directive / resolver wrapper** | Khai báo field semantics, kiểm trước trả từng field | Có thể bypass qua REST, worker, raw repository |
-| **GraphQL operation resolver** | Check action trên Query/Mutation, resolve canonical object | Nested field cần policy riêng |
-| **Domain authorization service** | Tập trung subject/action/resource/context, shared với REST/RPC | Cần PEP ở caller và consistent metadata |
-| **Repository/query projection** | Chỉ lấy authorized columns/rows; tenant-scoped SQL | Không tự biết mọi business SoD/ABAC |
-| **DB RLS/column privileges** | Defense in depth nếu raw SQL bỏ tenant/row restriction | Không thay GraphQL field policy/obligations |
-| **PDP/PIP/PAP** | Policy nhất quán, thuộc tính đáng tin, versioning/review | Cần enforcement đúng ở mọi đường |
+| **Schema directive / resolver wrapper** | Declare field semantics, check before returning each field | Can be bypassed via REST, workers, raw repositories |
+| **GraphQL operation resolver** | Check actions on Query/Mutation, resolve canonical objects | Nested fields need dedicated policies |
+| **Domain authorization service** | Centralize subject/action/resource/context shared with REST/RPC | Needs PEPs at callers and consistent metadata |
+| **Repository/query projection** | Fetch only permitted columns/rows; tenant-scoped SQL | Does not know all business SoD/ABAC rules |
+| **DB RLS/column privileges** | Defense in depth if raw SQL drops tenant/row constraints | Does not replace GraphQL field policies/obligations |
+| **PDP/PIP/PAP** | Consistent policies, trusted attributes, versioning/review | Needs proper enforcement on every path |
 
-**Kiến trúc kết hợp** thường tốt hơn việc chuyển toàn bộ security vào một trong hai cực “resolver tự kiểm tất cả” hoặc “database tự lo tất cả”. Ví dụ `User.email` có thể được bảo vệ bằng field policy tại resolver/domain; data layer chỉ select column sau Permit. GraphQL không phải entry point duy nhất của dữ liệu đó nên business invariant cần được chia sẻ với REST/worker.
+A **layered architecture** usually beats either extreme ("resolvers do everything" or "database does everything"). For example, `User.email` can be guarded by field policy at resolver/domain while the data layer selects the column only after Permit. Because GraphQL is rarely the sole entry point to that data, business invariants should be shared with REST and workers.
 
-### Tránh double-authorization mâu thuẫn
+### Avoid conflicting double-authorization
 
-Nếu Query.document cho Permit nhờ ACL, còn nested Document.body cho Deny nhờ classification, **đó có thể là thiết kế đúng**. Nhưng nếu GraphQL wrapper dùng chính sách cũ và domain dùng policy mới, hệ thống có thể từ chối sai/cho phép sai theo đường khác. Cần quản lý policy versions, decision semantics và test parity theo cùng action.
+If `Query.document` Permits via ACL while nested `Document.body` Denies via classification, **that may be intentional design**. Yet if the GraphQL wrapper evaluates an old policy while the domain uses a new policy, different paths may wrongly allow or deny. Govern policy versions, decision semantics, and parity tests for the same actions.
 
-## 14. DataLoader: ngăn cache phát dữ liệu cho nhầm người
+## 14. DataLoader: preventing caches from serving data to the wrong person
 
-DataLoader giúp batch request `owner` hoặc `document` và cache kết quả theo key. Nếu cache đặt **global theo toàn process**:
+DataLoader batches `owner` or `document` lookups and caches results by key. If the cache is **process-global**:
 
 ```ts
-// SAI: loader global dùng chung mọi request/tenant/actor.
+// WRONG: global loader shared across requests/tenants/actors.
 const userLoader = new DataLoader(async (ids) => {
   return db.users.findByIds(ids);
 });
 ```
 
-thì một request của admin tải user profile có email đầy đủ có thể được cache và tái sử dụng cho viewer. Tương tự, key chỉ là `documentId` có thể va chạm giữa tenant A và tenant B nếu dùng ID cục bộ.
+then an admin request loading a user profile with full email can cache and serve it to a viewer. Likewise, keying solely by `documentId` can collide between tenant A and tenant B if IDs are locally scoped.
 
-### Cách thiết kế
+### How to design safely
 
-- Tạo loader **request-scoped** gắn trusted tenant principal và authorization context.
-- Batch keys phải có đủ **tenant/resource identifier** theo canonical identity.
-- Không cache **projection nhạy cảm** chung cho hai scope field permission khác nhau.
-- Nếu cần shared cache, partition theo principal/tenant/action/field policy + resource/entitlement/policy version, hoặc cache chỉ metadata an toàn rồi authorize tại read.
-- Preserve order và mapping của batch results; không trả row của user B cho key A khi query trả rows không theo thứ tự.
-- Khi role/ACL/classification đổi, cached decisions/data phải có invalidation/freshness theo SLA.
-- Không coi DataLoader là authorization middleware; batch function cũng phải tenant/row-filter đúng.
+- Instantiate loaders **per-request** bound to the trusted tenant principal and authorization context.
+- Batch keys must include full **tenant/resource identifiers** per canonical identity.
+- Never share **sensitive projection caches** across different field-permission scopes.
+- If shared caching is needed, partition by principal/tenant/action/field policy + resource/entitlement/policy version, or cache only safe metadata and authorize on read.
+- Preserve batch result ordering and key mapping; never return user B's row for key A when queries return out-of-order rows.
+- When roles/ACLs/classifications change, cached decisions/data must respect invalidation/freshness SLAs.
+- Never treat DataLoader as authorization middleware; batch functions must also enforce tenant/row filters properly.
 
-### Pseudocode loader theo request
+### Request-scoped loader pseudocode
 
 ```ts
 function createDocumentLoaders(ctx: TrustedContext) {
@@ -563,7 +563,7 @@ function createDocumentLoaders(ctx: TrustedContext) {
         return ids.map(id => byId.get(id) ?? null);
       }
     ),
-    // Sensitive projection chỉ tạo khi caller đã có quyền tương ứng.
+    // Sensitive projection populated only when caller holds matching rights.
     body: new DataLoader<string, string | null>(
       async (ids) => {
         return secureProjectionService.loadBodiesAuthorized({
@@ -575,53 +575,53 @@ function createDocumentLoaders(ctx: TrustedContext) {
 }
 ```
 
-Đây là **mẫu thiết kế**, chưa chứng minh `loadBodiesAuthorized` kiểm từng object và field đúng; hàm đó **phải** enforce authorization cho từng key. Nếu caller có quyền D42 nhưng không có D43, kết quả batch không thể trả body D43 chỉ vì chúng cùng tenant.
+This is a **design pattern**; it does not prove `loadBodiesAuthorized` checks every object and field properly—that function **must** enforce authorization per key. If the caller has access to D42 yet not D43, batch results must not return D43's body merely because they share a tenant.
 
-### Phân biệt cache dữ liệu và cache decision
+### Distinguish data caching from decision caching
 
-Cache `owner.email` theo user ID của một admin khác với cache `CanReadEmail(actor,user)`. Nếu dùng cache dữ liệu, field resolver vẫn cần check quyền phù hợp mỗi lần trước khi phát. Nếu dùng cache decision, cần scope theo action/object/context/versions. Lỗi thường xuất hiện khi developer nhầm “dữ liệu đã được load” thành “dữ liệu đã được authorize”.
+Caching `owner.email` by user ID from an admin differs from caching `CanReadEmail(actor,user)`. With data caches, field resolvers must still verify permissions before every release. With decision caches, scope keys by action/object/context/versions. Bugs happen when developers confuse "data was already loaded" with "data was already authorized".
 
-## 15. Null, GraphQL error và non-null propagation
+## 15. Nulls, GraphQL errors, and non-null propagation
 
-Trong GraphQL, một field nullable như `internalNotes: String` có thể trả `null` khi không có dữ liệu **hoặc** khi policy chọn che field đó. Nhưng điều này cần được xác định trong API contract:
+In GraphQL, a nullable field such as `internalNotes: String` may return `null` when data is absent **or** when policy hides that field. However, this must be specified in the API contract:
 
 ```json
 {
   "data": {
     "document": {
-      "title": "Kế hoạch quý",
+      "title": "Quarterly Plan",
       "internalNotes": null
     }
   }
 }
 ```
 
-Nếu resolver **throw** lỗi authorization, GraphQL có thể trả `errors` kèm `path` và đặt field thành `null`. Lỗi phải được sanitize; không đưa policy internals, IDs chưa được phép, role names bí mật hoặc PII vào `message`/`extensions`.
+If the resolver **throws** an authorization error, GraphQL returns `errors` with `path` and sets the field to `null`. Errors must be sanitized; never put policy internals, unauthorized IDs, secret role names, or PII into `message`/`extensions`.
 
 ### Non-null bubbling
 
-Nếu field được khai `internalNotes: String!` nhưng resolver từ chối bằng `null` hoặc throw, GraphQL phải tuân theo cơ chế **non-null propagation**: parent nullable gần nhất trở thành `null`, có thể khiến cả object, element trong list hoặc `data` bị null tùy cấu trúc type. Không nên khai mọi sensitive field `!` rồi nghĩ “không có quyền thì trả null” mà không ảnh hưởng response.
+If a field is declared `internalNotes: String!` yet the resolver denies by returning `null` or throwing, GraphQL enforces **non-null propagation**: the nearest nullable ancestor becomes `null`, potentially nulling out the entire object, list element, or `data` depending on type structure. Do not mark every sensitive field `!` assuming "deny returns null" without considering response impact.
 
-| SDL | Denied field dự kiến | Hệ quả cần xét |
+| SDL | Expected denied field | Consequence to evaluate |
 | --- | --- | --- |
-| `internalNotes: String` | `null` hoặc field error | Parent có thể vẫn tồn tại |
-| `internalNotes: String!` | Không được tạo null hợp lệ | Propagate lỗi tới parent nullable |
-| `owner: User!` + `User.email: String` | Có thể null email | Owner object còn có thể hợp lệ |
-| `edges: [Edge!]!` với `node: Document!` | Nếu node bị deny bằng null | Có thể propagate, làm hỏng cả list/connection |
+| `internalNotes: String` | `null` or field error | Parent can still survive |
+| `internalNotes: String!` | Cannot validly produce null | Propagates error to nearest nullable parent |
+| `owner: User!` + `User.email: String` | Email can be null | Owner object can remain valid |
+| `edges: [Edge!]!` with `node: Document!` | If node denied as null | Can propagate, wiping out entire list/connection |
 
-**Không có một cách xử lý duy nhất** cho mọi sản phẩm. Trường có thể nullable, trả opaque/redacted object, chỉ expose dưới một Query/action riêng, hoặc lỗi toàn operation cho field tối nhạy cảm. Cần tránh rò tồn tại/dữ liệu qua sự khác biệt message và đảm bảo client hiểu semantics.
+**No single handling fits every product.** Fields can be nullable, return opaque/redacted objects, live only under separate Queries/actions, or fail the entire operation for ultra-sensitive fields. Avoid leaking existence/data via differing messages and ensure clients understand the semantics.
 
-### Error vs silent null
+### Error vs. silent null
 
-- **Silent null:** đơn giản cho optional field, nhưng có thể khó phân biệt “thiếu dữ liệu” với “không đủ quyền”.
-- **GraphQL error có mã công khai:** giúp client biết `FORBIDDEN_FIELD`, nhưng có thể tiết lộ rằng field/resource có dữ liệu hoặc tồn tại.
-- **Fail whole operation:** phù hợp một số thao tác nhạy cảm hoặc khi nghĩa vụ audit không thể thỏa; có thể ảnh hưởng availability.
+- **Silent null:** simple for optional fields, though clients may struggle to tell "empty" from "forbidden".
+- **GraphQL error with public code:** tells client `FORBIDDEN_FIELD`, yet may reveal the field/resource contains data or exists.
+- **Fail whole operation:** fits certain sensitive actions or when mandatory audit obligations fail; can impact availability.
 
-Chọn theo **data classification, privacy contract và product UX**, không làm bất nhất giữa REST/GraphQL mà gây bypass. Error diagnostics chi tiết nên nằm ở audit/tracing có quyền, không đưa cho caller không đủ scope.
+Choose based on **data classification, privacy contracts, and product UX**, avoiding REST/GraphQL inconsistencies that create bypasses. Detailed diagnostics belong in authorized audits/tracing, never exposed to under-scoped callers.
 
-## 16. Authorization phải kiểm đúng field selection được thực thi
+## 16. Authorization must check the exact executed field selection
 
-Người gọi có thể dùng fragment:
+Callers can use fragments:
 
 ```graphql
 fragment Sensitive on Document {
@@ -637,7 +637,7 @@ query View($includeSecrets: Boolean!) {
 }
 ```
 
-Hoặc aliases:
+Or aliases:
 
 ```graphql
 query {
@@ -646,23 +646,23 @@ query {
 }
 ```
 
-GraphQL execution có thể resolve cùng field nhiều lần trên **những parent objects khác nhau**. Không được chỉ đánh giá `Document.internalNotes` một lần với D42 rồi tái sử dụng Permit cho D43. Ngay cả khi hai aliases dùng cùng field coordinate, **resource ID và context khác nhau**.
+GraphQL execution may resolve the same field multiple times across **different parent objects**. Never evaluate `Document.internalNotes` once for D42 and reuse Permit for D43. Even though both aliases share the same field coordinate, **resource ID and context differ**.
 
-### Tại sao parse AST chưa đủ?
+### Why isn't AST parsing alone sufficient?
 
-Một gateway có thể phân tích query AST để **phát hiện field nhạy cảm trước execution**, giới hạn complexity hoặc reject operation không hợp lệ. Nhưng AST **không luôn biết** từng row/object sẽ được resolver trả (ví dụ list, search, union/interface). Runtime resolver/domain **vẫn phải kiểm trên canonical resource thực**.
+A gateway can inspect the query AST to **detect sensitive fields pre-execution**, cap complexity, or reject invalid operations. Yet the AST **does not always know** which rows/objects resolvers will return (e.g., lists, search, unions/interfaces). Runtime resolvers/domain layers **must still check the actual canonical resource**.
 
-### Directive `@skip`/`@include` không phải cơ chế bảo mật
+### `@skip`/`@include` directives are not security mechanisms
 
-Nếu client truyền `includeSecrets=false`, field không cần resolve; khi `true`, cần check policy. Không coi các directive điều kiện do client cung cấp như permission. Một field nhạy cảm bị bỏ qua lần trước không chứng minh caller có quyền khi lần sau yêu cầu nó.
+If the client passes `includeSecrets=false`, the field need not resolve; when `true`, policy must run. Never treat client-supplied conditional directives as permissions. Skipping a sensitive field once does not prove the caller has access when requesting it next time.
 
-## 17. Union, interface và runtime type
+## 17. Unions, interfaces, and runtime types
 
-Một query có thể dùng inline fragments theo type:
+A query may use inline fragments by type:
 
 ```graphql
 query {
-  search(term: "quý") {
+  search(term: "quarterly") {
     __typename
     ... on Document {
       title
@@ -676,19 +676,19 @@ query {
 }
 ```
 
-Nếu `search` trả union `Document | User`, mỗi concrete type có **field action và object policy riêng**. Không được kiểm một permission chung `search:read` rồi cho đọc `User.email` hoặc `Document.internalNotes` chỉ vì fragment hợp lệ theo schema.
+If `search` returns union `Document | User`, each concrete type carries **its own field actions and object policies**. Never check one generic `search:read` permission and allow reading `User.email` or `Document.internalNotes` just because the fragment matches the schema.
 
-### Interface resolver và abstract type
+### Interface resolvers and abstract types
 
-Khi một field được khai trên interface và thực thi ở concrete type, policy cần có **quy tắc inheritance/override rõ**: một `Node.id` có thể được xem theo policy của từng resource type; một generic `Node.owner` không mặc nhiên giống nhau cho Document/Invoice/Secret. Một schema wrapper chỉ áp directive lên interface mà không áp đúng concrete field resolver có thể bỏ sót enforcement.
+When a field is declared on an interface and implemented on concrete types, policies need explicit **inheritance/override rules**: `Node.id` may follow each resource type's policy, whereas a generic `Node.owner` may not behave identically for Document/Invoice/Secret. A schema wrapper applying directives only to interfaces while missing concrete field resolvers can leave bypasses.
 
-### `__typename` và metadata
+### `__typename` and metadata
 
-`__typename` được cung cấp bởi GraphQL execution và có thể giúp suy loại object. Đây không phải kênh trả nội dung bí mật, nhưng nếu chính **sự tồn tại hoặc loại** của resource cần được giấu, parent resolver/collection phải lọc object trước khi đưa nó vào schema. Không thể trả object private rồi mong field policy che được hoàn toàn existence leak.
+`__typename` is provided by GraphQL execution and can reveal object types. While not a channel returning secret payloads, if the **existence or type** of a resource must stay hidden, parent resolvers/collections must filter out unauthorized objects before they enter schema resolution. You cannot return a private object and expect field policies to hide all existence leaks.
 
-## 18. Lists và connections: lọc tập được phép trước pagination
+## 18. Lists and connections: filter authorized sets before paginating
 
-GraphQL connection thường có:
+GraphQL connections commonly include:
 
 ```graphql
 query Documents($first: Int!, $after: String) {
@@ -707,10 +707,10 @@ query Documents($first: Int!, $after: String) {
 }
 ```
 
-Không an toàn:
+Unsafe:
 
 ```ts
-// SAI: lấy 20 docs toàn tenant rồi lọc quyền ở Node resolver.
+// WRONG: fetches 20 tenant docs then filters permissions in Node resolver.
 const page = await db.documents.findMany({
   tenantId, limit: 20
 });
@@ -723,29 +723,29 @@ return {
 };
 ```
 
-Lỗi có thể gồm: trả `null` cho Node vốn `Document!`, `totalCount` lộ số lượng object ngoài quyền, pageInfo/cursor gợi lộ vị trí dữ liệu private, trang rỗng giả dù còn object hợp lệ, và tính toán facets từ dữ liệu chưa được authorize.
+Flaws include: returning `null` for `Document!` nodes, `totalCount` leaking counts of unauthorized objects, pageInfo/cursors revealing positions of private data, false empty pages when valid objects exist, and facets computed over unauthorized data.
 
-### Trình tự đúng về nguyên tắc
+### Right logical sequence
 
 ```text
 Verified principal + effective tenant
   -> authorized object predicate (tenant/ACL/ownership/ABAC)
   -> business filters
-  -> ORDER BY + cursor/pagination trên authorized set
-  -> count/facet/pageInfo từ authorized set
+  -> ORDER BY + cursor/pagination on authorized set
+  -> count/facet/pageInfo from authorized set
   -> per-field projection authorization
   -> GraphQL serialization
 ```
 
-Nếu `Document.internalNotes` bị Deny nhưng `Document.title` được Permit, policy field có thể trả null/redact **sau khi object đã được đưa vào authorized set**. Nếu cả object không được đọc, phải loại khỏi set hoặc từ chối toàn operation theo contract, không trả object placeholder hé lộ ID.
+If `Document.internalNotes` is Denied while `Document.title` is Permitted, field policy can return null/redacted **after the object enters the authorized set**. If the entire object is unreadable, exclude it from the set or fail the operation per contract—never return a placeholder object exposing its ID.
 
-### Cursor và pagination
+### Cursors and pagination
 
-Cursor nên được ràng buộc với sort/scope/tenant/filter/authorization snapshot khi cần, có integrity/opaque encoding phù hợp; không dùng cursor của tenant A để lướt qua B. `hasNextPage` và `totalCount` phải có semantics trên **authorized set**, hoặc được làm mờ/tắt bằng policy khi đếm có thể tiết lộ thông tin.
+Cursors should bind to sort/scope/tenant/filter/authorization snapshots where needed, with appropriate integrity/opaque encoding; never let a tenant A cursor page through tenant B. `hasNextPage` and `totalCount` must reflect the **authorized set**, or be obfuscated/disabled by policy when counts leak info.
 
-## 19. SQL minh họa: object filtering và field projection
+## 19. Illustrative SQL: object filtering and field projection
 
-Ví dụ query PostgreSQL trả **chỉ metadata** cho principal hiện tại, không fetch `internal_notes`:
+PostgreSQL query example returning **metadata only** for the current principal, without fetching `internal_notes`:
 
 ```sql
 SELECT d.id, d.title, d.state, d.version
@@ -769,9 +769,9 @@ ORDER BY d.id
 LIMIT :validated_page_size;
 ```
 
-Đây là **thành phần minh họa**, không phải policy đầy đủ: phải xét principal active, permission `document:list`, explicit deny, group grants, expiry, policy context, search filters và semantics cursor. Bảng `document_acl` là ví dụ.
+This is an **illustrative fragment**, not a complete policy: it omits active principal checks, `document:list` permission, explicit denies, group grants, expiry, policy context, search filters, and cursor semantics. Table `document_acl` is an example.
 
-Resolver `internalNotes` dùng query riêng **sau khi Permit**:
+The `internalNotes` resolver runs a separate query **after Permit**:
 
 ```sql
 SELECT d.internal_notes
@@ -781,19 +781,19 @@ WHERE d.tenant_id = :verified_tenant_id
   AND d.version = :expected_resource_version;
 ```
 
-Không được hiểu `SELECT` thứ hai tự authorize field: PEP/PDP phải xác thực grant `document:read_internal_notes` trước, có consistency check thích hợp. Với trường cực nhạy cảm, có thể chọn DB view/stored function/column privilege cùng repository guard, defense in depth để giảm rủi ro raw query.
+Do not interpret the second `SELECT` as authorizing the field by itself: PEP/PDP must verify `document:read_internal_notes` beforehand with proper consistency checks. For ultra-sensitive fields, DB views/stored functions/column privileges alongside repository guards provide defense in depth against raw-query risks.
 
-## 20. Mutation: phân quyền từng input field, không chỉ output field
+## 20. Mutations: authorize individual input fields, not just output fields
 
-GraphQL field authorization không chỉ là quyền đọc:
+GraphQL field authorization covers more than reads:
 
 ```graphql
 mutation {
   updateDocument(
     id: "doc-A-42",
     input: {
-      title: "Kế hoạch mới",
-      body: "Nội dung",
+      title: "New plan",
+      body: "Content",
       ownerPrincipalId: "tp-A-attacker",
       classification: "PUBLIC"
     }
@@ -804,24 +804,24 @@ mutation {
 }
 ```
 
-Nếu schema `UpdateDocumentInput` cho phép `ownerPrincipalId` hay `classification`, controller/domain **không được** nghĩ ai có `document:update` đều được thay hai trường đó. Từng field nhạy cảm có action riêng như `document:transfer_ownership` hoặc `document:change_classification`, với validation và workflow/approval.
+If `UpdateDocumentInput` allows `ownerPrincipalId` or `classification`, controller/domain **must not** assume anyone holding `document:update` may alter those two fields. Sensitive fields require separate actions like `document:transfer_ownership` or `document:change_classification`, with dedicated validation and workflows/approvals.
 
-### Input schema không thể thay authorization
+### Input schemas cannot replace authorization
 
-Việc bỏ field nhạy cảm khỏi input `UpdateDocumentInput` là **biện pháp giảm bề mặt tấn công** tốt: caller không thể truyền field đó qua mutation thường. Nhưng nếu có mutation khác như `transferDocumentOwner`, nó vẫn phải kiểm action, actor, target owner active, tenant, SoD và object state.
+Omitting sensitive fields from `UpdateDocumentInput` is a great **attack-surface reduction**: callers cannot submit them via ordinary updates. Yet if another mutation `transferDocumentOwner` exists, it must still verify action, actor, active target owner, tenant, SoD, and object state.
 
-| Mutation/input | Permission | Ràng buộc |
+| Mutation/input | Permission | Constraints |
 | --- | --- | --- |
-| `updateDocument.title` | `document:update_title` hoặc update content | Owner/editor, DRAFT |
+| `updateDocument.title` | `document:update_title` or content update | Owner/editor, DRAFT |
 | `updateDocument.body` | `document:update_body` | Classification/clearance/state |
-| `transferDocumentOwner.newOwnerId` | `document:transfer_ownership` | Target cùng tenant, version, approval |
-| `changeDocumentClassification.level` | `document:reclassify` | Policy và clearance |
+| `transferDocumentOwner.newOwnerId` | `document:transfer_ownership` | Target same tenant, version, approval |
+| `changeDocumentClassification.level` | `document:reclassify` | Policy and clearance |
 | `createShareGrant.targetId` | `document:share` | Grantable scope/recipient |
-| `updateProfile.mfaEnabled` | `identity:change_security_settings` | Step-up và actor identity |
+| `updateProfile.mfaEnabled` | `identity:change_security_settings` | Step-up and actor identity |
 
-**Không trả về một field bị cấm chỉ vì mutation vừa ghi thành công.** Output selection của mutation phải được authorize như Query; actor có thể được phép chỉnh một trạng thái nhưng không được xem trường nhạy cảm khác trong response.
+**Never return a forbidden field simply because the mutation wrote successfully.** Mutation output selections must be authorized just like Queries; an actor permitted to update one state may still be barred from reading other sensitive fields in the response.
 
-## 21. TypeScript: cập nhật field bằng allowlist và action riêng
+## 21. TypeScript: updating fields via allowlists and dedicated actions
 
 ```ts
 type UpdateDocumentInput = Readonly<{
@@ -866,11 +866,11 @@ async function updateDocumentMutation(
 }
 ```
 
-**Pseudocode:** `validateAllowedEditableFields` phải reject/ignore mọi extra field theo contract, chống mass assignment; `updateAllowedFieldsIfAuthorized` phải **thực sự bảo vệ state/tenant/permission/version ở commit**, không chỉ nhận tên hàm “Authorized”. Nếu payload rỗng, cần xử lý cụ thể (no-op hay reject); nếu cả title/body cần hai action, chỉ Permit một action **không** đủ. Mọi field nhạy cảm do nested input chứa cũng cần validation.
+**Pseudocode:** `validateAllowedEditableFields` must reject/ignore extra fields per contract to stop mass assignment; `updateAllowedFieldsIfAuthorized` must **genuinely guard state/tenant/permission/version at commit**, not merely carry "Authorized" in its name. Handle empty payloads explicitly (no-op vs. reject); if title and body require separate actions, Permit on one **is not** enough for both. Sensitive fields inside nested inputs also require validation.
 
-### Race: policy đúng lúc check nhưng không đúng lúc commit
+### Race: policy valid at check time yet invalid at commit
 
-Nếu document chuyển từ `DRAFT` sang `PUBLISHED` hoặc editor bị revoke sau PDP Permit nhưng trước DB commit, phải revalidate/version-fence theo consistency contract. Ví dụ guarded update:
+If the document moves from `DRAFT` to `PUBLISHED` or editor access is revoked after PDP Permit yet before DB commit, revalidate/version-fence per consistency contract. Example guarded update:
 
 ```sql
 UPDATE documents
@@ -883,11 +883,11 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, version;
 ```
 
-Câu SQL trên **chưa tự kiểm role/ACL/field permission** trong store khác; các điều kiện đó phải được bảo vệ bằng transaction/lock/revision/stronger check phù hợp. Không retry bằng cách bỏ `WHERE state/version`.
+The SQL statement above **does not check roles/ACLs/field permissions** residing in external stores; those must be protected via transactions/locks/revisions/stronger checks as appropriate. Never retry by stripping `WHERE state/version`.
 
-## 22. Query.document, node(id) và truy cập theo global ID
+## 22. Query.document, node(id), and global ID access
 
-Một số GraphQL API triển khai interface `Node`:
+Some GraphQL APIs implement the `Node` interface:
 
 ```graphql
 interface Node { id: ID! }
@@ -897,7 +897,7 @@ type Query {
 }
 ```
 
-Nếu `node(id)` giải mã một global ID rồi trả object bất kể type/tenant/owner, nó có thể trở thành **đường BOLA/IDOR khác** dù `Query.document` đã được bảo vệ.
+If `node(id)` decodes a global ID and returns the object regardless of type/tenant/owner, it becomes an **alternate BOLA/IDOR path** even when `Query.document` is secured.
 
 ```graphql
 query Bypass {
@@ -910,15 +910,15 @@ query Bypass {
 }
 ```
 
-**Opaque ID không phải quyền**: base64/UUID/ULID khó đoán không thay action/object checks. `Query.node` phải resolve canonical object, tenant và policy theo concrete resource type; field-level resolver vẫn kiểm `internalNotes`. Tương tự cho `nodes(ids: [...])`, Relay-style connections, `_entities` trong federation và bất kỳ batch lookup theo ID nào.
+**Opaque IDs are not permissions**: hard-to-guess base64/UUID/ULID strings do not replace action/object checks. `Query.node` must resolve canonical objects, tenants, and policies by concrete resource type; field resolvers still check `internalNotes`. The same applies to `nodes(ids: [...])`, Relay connections, `_entities` in federation, and any batch ID lookup.
 
-### ID có tenant encoded vẫn phải verify
+### Tenant-encoded IDs still require verification
 
-Một ID như `tenantA:document:D42` có thể chứa tenant, nhưng caller có thể giả/copy nó. Không lấy tenant trong ID client làm nguồn authoritative nếu chưa kiểm resource tenant trong DB/PIP. **Global ID chỉ là locator**, không phải proof of entitlement.
+An ID like `tenantA:document:D42` may embed a tenant, yet callers can forge or copy it. Never treat the tenant inside a client-provided ID as authoritative without verifying the resource's tenant in DB/PIP. **A global ID is merely a locator**, never proof of entitlement.
 
-## 23. Subscriptions: quyền không đứng yên sau khi kết nối
+## 23. Subscriptions: permissions do not freeze after connecting
 
-Subscription có thể phát nhiều event qua WebSocket hoặc transport khác:
+Subscriptions can emit multiple events over WebSockets or other transports:
 
 ```graphql
 subscription {
@@ -931,27 +931,27 @@ subscription {
 }
 ```
 
-Một user có thể hợp lệ khi subscribe ở `t1` nhưng bị thu hồi quyền tại `t2`; event mới đến ở `t3`. Nếu server chỉ xác thực lúc WebSocket handshake và chỉ kiểm `project:subscribe` một lần, dữ liệu nhạy cảm tiếp tục bị phát.
+A user may be authorized when subscribing at `t1` yet lose permissions at `t2`; a new event arrives at `t3`. If the server authenticates only at WebSocket handshake and checks `project:subscribe` once, sensitive data continues streaming out.
 
-### Kiểm ở ba điểm
+### Check at three points
 
-1. **Connection/handshake:** xác thực session/token và nguồn caller.
-2. **Subscription registration:** kiểm action subscribe và scope project/tenant, loại event, fields được yêu cầu.
-3. **Mỗi lần emit payload có bảo vệ:** kiểm actor/principal, field/object policy và freshness theo revocation contract; không broadcast object nhạy cảm rồi để client tự lọc.
+1. **Connection/handshake:** authenticate session/token and caller origin.
+2. **Subscription registration:** check subscribe action, project/tenant scope, event types, and requested fields.
+3. **Every protected payload emission:** verify actor/principal, field/object policy, and freshness per revocation contract; never broadcast sensitive objects and let the client filter.
 
-Không nhất thiết gọi PDP cho mọi scalar event nếu architecture có **scope-bound authorization snapshot + revision/invalidation** chứng minh freshness. Nhưng phải có cơ chế khi role/ACL/tenant/classification đổi.
+Calling a remote PDP for every scalar event is not always necessary if the architecture uses **scope-bound authorization snapshots + revisions/invalidation** proving freshness. Yet there must be a mechanism handling role/ACL/tenant/classification changes.
 
-### Subscription filter theo object, không chỉ topic
+### Filter subscriptions by object, not topic alone
 
-`topic=tenant-A/project-A1` có thể chứa D42 public và D99 private. Subscription quyền `project:subscribe` không làm người nghe có `document:read` với **mọi** document trong project. Khi event đến, phải kiểm ACL/owner/classification của resource và field projection đúng principal.
+`topic=tenant-A/project-A1` can carry both public D42 and private D99. Permission `project:subscribe` does not give listeners `document:read` on **every** document in the project. When events arrive, verify ACL/owner/classification of the resource and per-principal field projection.
 
 ### Replay/reconnect
 
-Một cursor/event ID của subscription trước không tự cấp quyền replay sau khi role bị revoke. Khi reconnect, server reauthenticate/re-evaluate scope; khi replay lịch sử, kiểm quyền từng event/object theo policy và thời điểm được định nghĩa, không dùng snapshot cho toàn bộ history mà không có giới hạn.
+A cursor/event ID from an earlier subscription does not preserve replay rights after role revocation. On reconnect, reauthenticate/re-evaluate scope; on history replay, check permissions per event/object against the policy and defined timestamp rather than relying on unbounded historical snapshots.
 
-## 24. GraphQL Federation: gateway không phải điểm kiểm duy nhất
+## 24. GraphQL Federation: the gateway is not the sole checkpoint
 
-Trong federated GraphQL, query có thể đi qua gateway/router rồi tới nhiều subgraphs:
+In federated GraphQL, queries traverse a gateway/router to multiple subgraphs:
 
 ```mermaid
 flowchart TD
@@ -964,27 +964,27 @@ flowchart TD
   A --> AP["Audit field authz"]
 ```
 
-Gateway có thể validate token, limit query complexity và kiểm một số operation, nhưng subgraph `Users` mới biết privacy policy `User.email` và resource metadata liên quan. Một router có thể nhận một entity representation từ `Documents` rồi gọi `Users.__resolveReference`: endpoint entity resolution **cũng phải kiểm tenant/object/field**, không tin parent/gateway rằng user đã được phép xem mọi field.
+The gateway can validate tokens, cap query complexity, and check some operations, yet the `Users` subgraph owns `User.email` privacy policies and related resource metadata. A router might take an entity representation from `Documents` and call `Users.__resolveReference`: entity resolution endpoints **must also check tenant/object/field**, never trusting parent/gateway that the user was cleared for every field.
 
-### Ba ranh giới tin cậy
+### Three trust boundaries
 
-- **Client → gateway:** xác thực user, hạn chế query shape/operation theo policy.
-- **Gateway → subgraph:** xác thực service caller và bảo vệ actor/tenant/entitlement evidence, audience, integrity.
-- **Subgraph → data/backend:** resolve canonical resource và thực thi field/object policy riêng hoặc qua PDP dùng chung.
+- **Client → gateway:** authenticate user, restrict query shapes/operations per policy.
+- **Gateway → subgraph:** authenticate service caller and protect actor/tenant/entitlement evidence, audience, integrity.
+- **Subgraph → data/backend:** resolve canonical resources and enforce local field/object policies or call a shared PDP.
 
-Một header `X-Tenant-ID` được gateway thêm không tự đáng tin nếu subgraph cũng có public endpoint cho client gửi cùng header. Cần private networking phù hợp, mTLS hoặc audience-bound tokens và **xóa header spoof** tại ingress.
+An `X-Tenant-ID` header added by the gateway is untrusted if the subgraph also exposes a public endpoint where clients can send the same header. Use private networking, mTLS or audience-bound tokens, and **strip spoofed headers** at ingress.
 
 ### Direct subgraph access
 
-Nếu một subgraph vô tình được expose public, attacker có thể bỏ gateway query limits/directive policies và gọi trực tiếp. Subgraph vẫn cần authentication/authorization trên protected fields, không dựa duy nhất vào “router đã check”.
+If a subgraph is accidentally exposed publicly, attackers bypass gateway query limits and directive policies by calling it directly. Subgraphs still need authentication/authorization on protected fields rather than relying solely on "the router checked it".
 
-### Policy drift giữa services
+### Policy drift across services
 
-Nếu Documents subgraph đã revoke ACL nhưng Users subgraph còn cached Permit về `owner.email`, kết quả có thể không nhất quán. Dùng policy version, reliable entitlement freshness, event/outbox/recheck theo risk và test xuyên subgraph.
+If Documents subgraph revoked an ACL while Users subgraph still serves a cached Permit on `owner.email`, results diverge. Use policy versions, reliable entitlement freshness, events/outboxes/revalidation per risk, and cross-subgraph tests.
 
-## 25. Incremental delivery: `@defer`, `@stream` và partial response
+## 25. Incremental delivery: `@defer`, `@stream`, and partial responses
 
-Một số GraphQL servers hỗ trợ deferred fields/streamed lists:
+Some GraphQL servers support deferred fields/streamed lists:
 
 ```graphql
 query {
@@ -1001,44 +1001,44 @@ query {
 }
 ```
 
-**Ví dụ chỉ áp dụng khi server và phiên bản GraphQL hỗ trợ các directive incremental delivery phù hợp.** Một field bí mật có thể được resolve/phát trong patch **sau** initial payload. Không coi việc initial response đã được authorized là đủ cho các patch gửi sau khi quyền hoặc resource state thay đổi.
+**This example applies only when the server and GraphQL version support those incremental delivery directives.** A secret field may resolve/emit in a patch **after** the initial payload. Never assume initial-response authorization suffices for subsequent patches emitted after permissions or resource states change.
 
-### Những điểm phải kiểm
+### Points to verify
 
-- Field policy được thực thi tại resolver của deferred field.
-- Với long-lived stream, session/ACL/revocation freshness được bảo đảm tại thời điểm emit.
-- Một patch `errors`/`extensions` không chứa giá trị bí mật khi Deny.
-- Field nullability/error propagation được xử lý đúng trong incremental response contract.
-- Cache/proxy không ghép patch của principal A vào response của B.
-- Stream hủy giữa chừng không tiếp tục phát thông tin sau khi session bị terminate theo SLA.
+- Field policy runs inside the deferred field's resolver.
+- For long-lived streams, session/ACL/revocation freshness is enforced at emission time.
+- Patch `errors`/`extensions` never contain secret values on Deny.
+- Field nullability/error propagation is handled cleanly in the incremental response contract.
+- Caches/proxies never merge principal A's patch into B's response.
+- Aborted streams stop emitting data promptly once sessions terminate per SLA.
 
-**Cùng nguyên tắc áp dụng cho GraphQL subscriptions**, chỉ khác thời gian và hình thức delivery. Không giao việc phân quyền deferred fields cho frontend.
+**The same rules apply to GraphQL subscriptions**, differing only in timing and delivery mechanism. Never delegate deferred-field authorization to the frontend.
 
-## 26. Persisted queries và operation allowlist không thay field policy
+## 26. Persisted queries and operation allowlists do not replace field policies
 
-Một hệ thống có thể chỉ cho phép **persisted queries** được deploy/đăng ký trước. Điều này giảm khả năng client tùy ý tạo selection set, hỗ trợ kiểm complexity và kiểm soát compatibility, nhưng:
+A system may permit only pre-deployed/pre-registered **persisted queries**. This stops clients from crafting arbitrary selection sets, aids complexity control, and governs compatibility, yet:
 
-- Query được cho phép vẫn có thể chứa `User.email` hoặc `Document.internalNotes`.
-- Cùng persisted query có thể chạy với **object ID/tenant/actor khác nhau** qua variables.
-- Query có thể hợp lệ khi đăng ký nhưng quyền user bị revoke ở thời điểm chạy.
-- Resolver vẫn có thể trả nested rows/fields ngoài quyền do bug.
-- Một mutation persisted vẫn cần input validation và action/object checks.
+- An allowed query may still contain `User.email` or `Document.internalNotes`.
+- The same persisted query can run with **different object IDs/tenants/actors** via variables.
+- A query valid at registration time may hit revoked user permissions at runtime.
+- Resolvers can still return unauthorized nested rows/fields due to bugs.
+- Persisted mutations still require input validation and action/object checks.
 
-### Hash query không mang permission
+### Query hashes carry no permission
 
 ```text
 persistedQueryHash = SHA256(queryText)
 
-Hash match allowlist:
-  => biết query shape được đăng ký.
-  != biết actor có quyền trên D42.internalNotes.
+Hash matches allowlist:
+  => query shape is registered.
+  != actor is permitted to read D42.internalNotes.
 ```
 
-Một query id/hash cũng không phải credential. Nếu server cho phép register query tùy tiện hoặc có API endpoint debug chấp nhận raw query, phải đưa vào threat model. Dùng operation allowlist **bổ sung** PEP/PDP, không thay thế.
+A query ID/hash is also not a credential. If the server allows arbitrary query registration or leaves a debug endpoint accepting raw queries, include that in your threat model. Use operation allowlists **alongside** PEPs/PDPs, never as a replacement.
 
-## 27. Depth, complexity, aliases và field cost
+## 27. Depth, complexity, aliases, and field cost
 
-Một người dùng có thể gửi query lặp nested relations, aliases hàng trăm lần hoặc pagination size lớn, gây **N+1 PDP/DB** và quá tải:
+A caller can submit deeply nested relations, hundreds of aliases, or huge pagination sizes, causing **N+1 PDP/DB calls** and overload:
 
 ```graphql
 query {
@@ -1048,23 +1048,23 @@ query {
 }
 ```
 
-Đây chủ yếu là vấn đề **availability/resource abuse**, nhưng cũng ảnh hưởng authorization: hàng nghìn field checks có thể khiến service timeout và developer cám dỗ bỏ security middleware để tăng tốc.
+This is primarily an **availability/resource abuse** issue, yet it impacts authorization too: thousands of field checks can time out services, tempting developers to disable security middleware for speed.
 
-### Biện pháp
+### Mitigations
 
-- Giới hạn query depth, complexity/field cost, alias count, batch size, pagination.
-- Rate limiting theo account/tenant/service principal và scope.
-- Dùng batch PDP/PIP có contract rõ, tránh N+1; vẫn kiểm trên **từng resource/field**.
-- Cache thuộc tính policy request-scoped, không cache Permit toàn user cho mọi object.
-- Đặt timeout/resource budget; khi PDP/PIP không thể chứng minh Permit, không fail-open.
-- Quan sát số field checks, denied fields, slow policy calls, data volume per operation.
-- Định nghĩa cost cho `downloadUrl`/expensive nested fields và export-like operations.
+- Limit query depth, complexity/field cost, alias counts, batch sizes, and pagination.
+- Rate limit by account/tenant/service principal and scope.
+- Use batched PDP/PIP calls with clear contracts to avoid N+1, still evaluating **per resource/field**.
+- Cache policy attributes request-scoped rather than caching global user Permits across objects.
+- Enforce timeouts/resource budgets; whenever PDP/PIP cannot prove Permit, never fail open.
+- Monitor field-check counts, denied fields, slow policy calls, and data volume per operation.
+- Assign explicit costs to `downloadUrl`/expensive nested fields and export-like operations.
 
-**Query complexity limit không phải object authorization.** Một query chỉ có 1 field `internalNotes` vẫn có thể là lỗ hổng nghiêm trọng nếu actor thiếu permission.
+**Query complexity limits are not object authorization.** A query requesting just 1 `internalNotes` field is still a serious breach if the actor lacks permission.
 
-### Batch PDP không được gộp sai ngữ cảnh
+### Batch PDPs must not conflate contexts
 
-Một PDP có thể nhận danh sách:
+A PDP may receive a batch:
 
 ```text
 CheckMany:
@@ -1073,11 +1073,11 @@ CheckMany:
   (Minh, read_email, owner-of-D43)
 ```
 
-Không được lấy kết quả đầu tiên rồi áp cho các item còn lại. Mỗi item có **action, canonical resource, tenant và field semantics riêng**; mapping kết quả cần giữ đúng key/order và fail closed cho item không có decision.
+Never apply the first result to the remaining items. Each item has **its own action, canonical resource, tenant, and field semantics**; result mapping must preserve exact keys/order and fail closed on missing decisions.
 
-## 28. Rego v1 minh họa quyền đọc field nhạy cảm
+## 28. Illustrative Rego v1 policy for reading sensitive fields
 
-Ví dụ **Rego v1** chỉ biểu diễn một phần điều kiện `Document.internalNotes`:
+This **Rego v1** example expresses only part of the conditions for `Document.internalNotes`:
 
 ```rego
 package graphql.document_field
@@ -1112,15 +1112,15 @@ allow if {
 }
 ```
 
-**Pseudocode policy giáo dục, không dùng nguyên trạng ở production**. Nó chưa xác thực user, role assignment, permission catalog, project membership, object ACL, explicit deny, classification rank phức tạp, legal hold, purpose, MFA hay policy versions. Các cờ `membership_active`/`project_scope_verified`/`audit_obligation_supported` phải đến từ nguồn **server/PIP đáng tin**, không từ GraphQL variables. Mẫu này giới hạn `INTERNAL` để minh họa, không khẳng định compliance auditor luôn đọc được mọi dữ liệu internal.
+**Educational policy pseudocode; never deploy verbatim to production.** It omits user authentication, role assignments, permission catalogs, project memberships, object ACLs, explicit denies, multi-level clearances, legal holds, purpose, MFA, and policy versions. Flags like `membership_active`/`project_scope_verified`/`audit_obligation_supported` must originate from **trusted server/PIP sources**, never GraphQL variables. This sample limits to `INTERNAL` for illustration, not asserting compliance auditors can always read all internal data.
 
-### Adapter PDP phải xác minh response
+### PDP adapters must validate responses
 
-Rego Boolean `allow` của mẫu không có nghĩa mọi PDP trả object `{"effect":"PERMIT"}`. Adapter phải hiểu giao thức thật, phân biệt lỗi evaluation, thiếu data, `undefined`, timeout, indeterminate và nghĩa vụ. PEP **chỉ phát field value khi nhận Permit hợp lệ** theo contract.
+Boolean `allow` in the Rego sample does not mean every PDP returns `{"effect":"PERMIT"}`. Adapters must understand real protocols, distinguishing evaluation failures, missing data, `undefined`, timeouts, indeterminate results, and obligations. The PEP **releases the field value only upon receiving a valid Permit** per contract.
 
-## 29. Response filtering: tránh lộ qua `errors`, `extensions` và tracing
+## 29. Response filtering: avoid leaks through `errors`, `extensions`, and tracing
 
-Một field bị Deny có thể lộ bí mật bằng đường phụ:
+A Denied field can still leak secrets via side channels:
 
 ```json
 {
@@ -1138,19 +1138,19 @@ Một field bị Deny có thể lộ bí mật bằng đường phụ:
 }
 ```
 
-**Không trả exception internals, SQL text, field values, account details hoặc policy evaluation trace cho client không có quyền.** Dùng mã lỗi được thiết kế, message đủ tổng quát và correlation ID; log chi tiết vào telemetry có quyền truy cập hạn chế và lọc secrets/PII.
+**Never return exception internals, SQL text, field values, account details, or policy evaluation traces to unauthorized clients.** Return designed error codes, sufficiently generic messages, and correlation IDs; send detailed diagnostics only to access-controlled telemetry after scrubbing secrets/PII.
 
-### Timing và existence leaks
+### Timing and existence leaks
 
-Nếu `internalNotes` có nội dung thì resolver mất 300 ms và khi rỗng chỉ 1 ms, actor có thể suy đoán gián tiếp. Không phải mọi chênh lệch thời gian đều cần constant-time, nhưng với tài nguyên cực nhạy cảm hãy giảm lookup khác biệt theo quyền, dùng uniform error semantics và cân nhắc risk của side channels.
+If populated `internalNotes` takes 300 ms while empty takes 1 ms, actors can infer values indirectly. Not every timing difference demands constant time, yet for highly sensitive resources, minimize permission-dependent lookups, use uniform error semantics, and weigh side-channel risks.
 
-### Field path có lộ schema không?
+### Does the field path leak the schema?
 
-`errors[].path` thường chứa response path/alias theo behavior GraphQL. Điều này có thể tiết lộ tên field/alias được yêu cầu, nhưng bản thân query đã do caller gửi. Nguy cơ chính là **message/extensions/side effects chứa dữ liệu chưa được phép**; vẫn nên xác định error contract không tiết lộ resource existence/classification cho caller bị Deny.
+`errors[].path` normally echoes the response path/alias per GraphQL behavior. That reveals the requested field/alias name, which the caller already sent in the query. The main hazard is **messages/extensions/side effects carrying unauthorized data**; still define error contracts hiding resource existence/classification from Denied callers.
 
-## 30. Audit field access: ghi đúng actor, field và object
+## 30. Auditing field access: record exact actor, field, and object
 
-Một event audit nội bộ minh họa:
+An illustrative internal audit event:
 
 ```json
 {
@@ -1172,23 +1172,23 @@ Một event audit nội bộ minh họa:
 }
 ```
 
-**Minh họa, không phải audit schema bắt buộc.** Trong query có hàng nghìn fields, log từng scalar có thể gây volume quá lớn; hãy xác định security-critical fields cần audit chi tiết, aggregate có cấu trúc hoặc batch evidence, nhưng **đừng mất khả năng xác định ai đã đọc nội dung đặc biệt nhạy cảm** khi policy yêu cầu.
+**Illustrative, not a mandatory audit schema.** In queries spanning thousands of fields, logging every scalar can explode volume; identify security-critical fields needing detailed audits, structured aggregation, or batch evidence, while **never losing the ability to tell who read ultra-sensitive content** when policy requires.
 
-### Ba kết quả cần tách
+### Three outcomes to separate
 
-1. **Operation accepted:** transport/query hợp lệ và actor authenticated.
-2. **Authorization decision:** field/object/action được Permit hay Deny.
-3. **Enforcement outcome:** field value/download URL có thật sự được phát, mutation có commit không.
+1. **Operation accepted:** transport/query valid and actor authenticated.
+2. **Authorization decision:** field/object/action Permitted or Denied.
+3. **Enforcement outcome:** whether the field value/download URL was actually released or the mutation committed.
 
-Một `decision=DENY` không chứng minh an toàn nếu resolver đã tạo signed URL trước đó hoặc GraphQL error chứa field bí mật. Với mutation, audit phải cho biết DB/outbox/notification có xảy ra không.
+A `decision=DENY` proves nothing if the resolver already minted a signed URL beforehand or GraphQL errors leaked the secret field. For mutations, audits must show whether DB/outbox/notifications actually occurred.
 
-### Quyền riêng tư của audit
+### Audit privacy
 
-Trường `actorAccountId`, resource IDs, tenant IDs, field access history có thể là thông tin nhạy cảm. Chỉ người có `audit:read` đúng scope được xem, có retention và redaction phù hợp. Không log raw JWT, request body chứa PII, full GraphQL variables hoặc response bí mật một cách mặc định.
+Fields like `actorAccountId`, resource IDs, tenant IDs, and field-access histories can be sensitive. Restrict visibility to `audit:read` in the right scope with proper retention and redaction. Never log raw JWTs, PII-laden request bodies, full GraphQL variables, or secret responses by default.
 
-## 31. Thực thi nghĩa vụ policy cho từng field
+## 31. Enforcing per-field policy obligations
 
-Một PDP có thể trả Permit kèm obligations:
+A PDP may return Permit with obligations:
 
 ```json
 {
@@ -1200,28 +1200,28 @@ Một PDP có thể trả Permit kèm obligations:
 }
 ```
 
-Đây là định dạng **nội bộ minh họa**, không phải chuẩn chung. Field resolver/wrapper phải:
+This is an **illustrative internal format**, not a universal standard. Field resolvers/wrappers must:
 
-- Validate decision và nghĩa vụ với action/resource/field đang được check.
-- Không phát field khi obligation bắt buộc không được hỗ trợ.
-- Với field cần masking, mask ở server **trước serialization**, không gửi bản gốc cho frontend.
-- Với field yêu cầu step-up/MFA, có thiết kế operation/client flow riêng; không trả dữ liệu trước khi hoàn thành.
-- Với field audit-critical, có cách bảo đảm audit bền vững trước release theo contract.
-- Với `downloadUrl`, scope/TTL và audit của signed URL phải được enforce; không phát capability raw.
+- Validate the decision and obligations against the checked action/resource/field.
+- Never release the field if a mandatory obligation is unsupported.
+- For fields needing masking, mask on the server **before serialization**, never sending raw data to the frontend.
+- For fields requiring step-up/MFA, use dedicated operation/client flows; never emit data before completion.
+- For audit-critical fields, guarantee durable auditing prior to release per contract.
+- For `downloadUrl`, enforce scope/TTL and auditing on signed URLs; never mint unconstrained capabilities.
 
-### Không coi masking là quyền xem raw
+### Do not confuse masking with permission to view raw values
 
-`user:read_masked_phone` và `user:read_full_phone` là hai mức truy cập khác nhau. Nếu cache chứa số đầy đủ rồi truyền qua một serializer không chắc chắn, có nguy cơ bỏ mask trên một codepath khác. Có thể dùng **typed projection/value object** phân biệt raw vs masked, và only select raw ở service có quyền.
+`user:read_masked_phone` and `user:read_full_phone` are distinct access levels. If a cache stores the unmasked number and passes through an unreliable serializer, another codepath could drop the mask. Use **typed projections/value objects** separating raw vs. masked and select raw columns only in authorized services.
 
-### Redaction phải áp cả field computed
+### Redaction also applies to computed fields
 
-Các aggregate, descriptions, computed flags, error messages hoặc __typename có thể tiết lộ một đặc tính nhạy cảm dù không trả raw column. Field authorization nên dựa trên **ý nghĩa dữ liệu rò ra**, không chỉ xem field có tên `secret` hay không.
+Aggregates, descriptions, computed flags, error messages, or `__typename` can disclose sensitive traits without returning raw columns. Field authorization should follow **the meaning of disclosed data**, not merely whether a field is named `secret`.
 
-## 32. Permission registry và quy trình thay đổi schema
+## 32. Permission registry and schema change process
 
-Một đội có thể định nghĩa field policy registry:
+A team can maintain a field policy registry:
 
-| Schema coordinate | Security class | Semantic action | Resource được check |
+| Schema coordinate | Security class | Semantic action | Checked resource |
 | --- | --- | --- | --- |
 | `Query.document` | OBJECT | `document:read` | Document |
 | `Document.title` | INTERNAL_METADATA | `document:read_metadata` | Parent Document |
@@ -1231,32 +1231,32 @@ Một đội có thể định nghĩa field policy registry:
 | `User.email` | PERSONAL_DATA | `user:read_email` | Target User |
 | `User.securitySettings` | SECRET_SETTINGS | `identity:read_security_settings` | Target User |
 | `Attachment.downloadUrl` | CAPABILITY_ISSUANCE | `attachment:download` | Attachment + parent |
-| `DocumentConnection.totalCount` | AGGREGATE | `document:count` hoặc list policy | Authorized set |
+| `DocumentConnection.totalCount` | AGGREGATE | `document:count` or list policy | Authorized set |
 | `Mutation.updateDocument` | WRITE | `document:update` + input actions | Parent Document |
 | `Mutation.transferDocumentOwner` | PRIVILEGED_WRITE | `document:transfer_ownership` | Document + target owner |
 
-**Registry này là ví dụ**, không phải danh sách action chuẩn hóa cho mọi GraphQL API. Các type khác nhau có thể cần semantics khác. Một field có thể “PUBLIC” về nội dung nhưng object cha private, nên policy vẫn cần kiểm khả năng tồn tại/khám phá object; một `User.displayName` không mặc định public xuyên tenant.
+**This registry is an example**, not a standardized action list for every GraphQL API. Different types may require different semantics. A field may be "PUBLIC" in content while its parent object is private, so policy must still check object existence/discoverability; `User.displayName` is not automatically public across tenants.
 
-### Khi thêm field mới
+### When adding a new field
 
-Hãy yêu cầu người tạo schema:
+Require schema authors to:
 
-1. Xác định **dữ liệu gì được tiết lộ**: raw, derived, aggregate, capability, side effect.
-2. Định nghĩa action và resource owner policy, field classification và user roles.
-3. Quyết định SDL nullability/error semantics khi Deny.
-4. Xem nested data, aliases, fragments, DataLoader, union/interface và subgraph exposure.
-5. Chỉ fetch projection cần thiết; enforce cả default resolver.
-6. Ghi test Permit và Deny theo tenant/object/field, lỗi PDP/PIP và error leakage.
-7. Cập nhật audit, policy version, docs và client query contract.
-8. Nếu field không có policy mapping mà được phân loại nhạy cảm, **fail build hoặc default deny**, không tự coi public.
+1. Identify **what data is disclosed**: raw, derived, aggregate, capability, side effects.
+2. Define action and resource-owner policy, field classification, and user roles.
+3. Decide SDL nullability/error semantics on Deny.
+4. Check nested data, aliases, fragments, DataLoaders, unions/interfaces, and subgraph exposure.
+5. Fetch only required projections; cover default resolvers too.
+6. Write Permit and Deny tests by tenant/object/field, PDP/PIP errors, and error leakage.
+7. Update audits, policy versions, docs, and client query contracts.
+8. If an unmapped field is classified sensitive, **fail build or default deny**, never treating it as public automatically.
 
-### “Schema coverage” phải dựa trên cả runtime
+### "Schema coverage" must rely on runtime too
 
-Một CI script có thể kiểm mapping mỗi field nhưng có thể không phát hiện resolver tùy biến bỏ qua wrapper, subgraph direct access hoặc loader nạp raw secret. Nên kết hợp **schema diff/code review/static inspection** với integration tests qua API thật và negative data-exposure assertions.
+A CI script can verify mappings per field yet miss custom resolvers bypassing wrappers, direct subgraph exposure, or loaders pulling raw secrets. Combine **schema diffs/code reviews/static checks** with real-API integration tests and negative data-exposure assertions.
 
-## 33. Case study: quyền đọc document làm lộ email nhân sự
+## 33. Case study: document read permission leaks employee emails
 
-Giả sử đội có resolver:
+Suppose a team has resolvers:
 
 ```ts
 const resolvers = {
@@ -1278,7 +1278,7 @@ const resolvers = {
 };
 ```
 
-Frontend dùng:
+Frontend uses:
 
 ```graphql
 query {
@@ -1289,7 +1289,7 @@ query {
 }
 ```
 
-Nhưng Minh gửi trực tiếp:
+Yet Minh sends directly:
 
 ```graphql
 query {
@@ -1302,19 +1302,19 @@ query {
 }
 ```
 
-Minh có quyền **đọc D42** nhưng không có quyền đọc **email owner**. Resolver `User.email` trả raw property mà không kiểm field. Đây là lỗ hổng field-level, không được sửa bằng cách ẩn `email` ở frontend.
+Minh holds permission to **read D42** yet not **the owner's email**. Resolver `User.email` returns the raw property without checking fields. This is a field-level flaw that cannot be fixed by hiding `email` in the frontend.
 
-### Các lỗi và cách sửa
+### Flaws and fixes
 
-- `findById(args.id)` thiếu tenant, gây nguy cơ BOLA/cross-tenant.
-- `Document.owner` load user theo raw account ID, không xác minh relation tenant/canonical.
-- `User.email` không check `user:read_email` trên target user.
-- Không bảo vệ default resolver cho sensitive field tương tự.
-- User object đầy đủ có email có thể bị cache và tái sử dụng cho request không đủ quyền.
-- Client alias/fragment vẫn query được field đó.
-- Error/log có thể phát email ngay cả khi trả `null` sau truy vấn.
+- `findById(args.id)` lacks tenant scope, risking BOLA/cross-tenant exposure.
+- `Document.owner` loads the user by raw account ID without verifying tenant/canonical relation.
+- `User.email` skips checking `user:read_email` on the target user.
+- Default resolvers on similar sensitive fields go unprotected.
+- Full user objects holding email can be cached and reused for under-privileged requests.
+- Client aliases/fragments can still query the field.
+- Errors/logs may emit email even if `null` returns after querying.
 
-Thiết kế sửa:
+Fixed design:
 
 ```text
 Query.document:
@@ -1334,248 +1334,248 @@ User.email:
   -> audit sensitive release if mandatory
 ```
 
-**Kiểm thử phải chứng minh** Minh vẫn xem `title/displayName` như policy cho phép nhưng không nhận email trong `data`, `errors`, `extensions`, DataLoader cache, log hoặc subscription patch.
+**Tests must prove** Minh still views `title/displayName` per policy while receiving no email in `data`, `errors`, `extensions`, DataLoader caches, logs, or subscription patches.
 
-## 34. Những anti-pattern điển hình
+## 34. Typical anti-patterns
 
-| Sai lầm | Biểu hiện | Hướng xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| **Chỉ check ở `POST /graphql`** | Mọi query dùng cùng endpoint | Operation + object + field PEP |
-| **Ẩn field trên UI** | Client khác vẫn query `internalNotes` | Server-side field authz |
-| **Tin introspection disabled** | Schema không khám phá được nhưng field vẫn chạy | Authz từng resolver |
-| **Directive chỉ là SDL** | `@auth` có nhưng runtime không wrap | Wiring+tests |
-| **Bỏ quên default resolver** | Raw property tự được serialize | Field wrapper hoặc explicit resolvers |
-| **Parent Permit = child Permit** | Đọc document ⇒ đọc owner.email | Nested target field policy |
-| **Check role mà không check object** | Auditor A đọc object B | RBAC + tenant/ACL/ABAC |
-| **Check field theo alias** | Đổi alias thành `public` để bypass | Map schema coordinate gốc |
-| **Check query AST thay runtime resource** | Một field Permit cho mọi list items | Per-object/per-field policy |
-| **DataLoader global** | Giá trị admin cache cho viewer | Request-scoped/partitioned cache |
-| **DataLoader key chỉ theo ID** | ID A va ID B | Canonical tenant-aware ID |
-| **Cache raw projection của admin** | Viewer được phát raw email | Sensitive projection isolation |
-| **Nullable policy không rõ** | Deny trả null như not-found, client hiểu sai | API contract/UX rõ |
-| **Non-null schema không xét Deny** | Một denied field làm cả page null | Thiết kế nullability/exception |
-| **Error chứa secret** | `extensions.exception` lộ SQL/PII | Sanitize errors |
-| **List filter sau LIMIT** | Count/facets/pageInfo rò ngoài quyền | Authorized set trước pagination |
-| **Mutations chỉ check action chung** | `update` được thay owner/security settings | Field allowlist/action riêng |
-| **Output mutation bỏ kiểm** | Mutation trả sensitive fields trái quyền | Check output selection |
-| **`node(id)` bypass object resolver** | Query qua interface thay vì `document` | Central object authorization |
-| **Federation chỉ tin gateway** | Subgraph direct access/`_entities` bypass | Subgraph authn/authz |
-| **Subscription check một lần** | Stream tiếp tục phát sau revoke | Re-evaluate/invalidation |
-| **`@defer` patch không kiểm** | Trường nhạy cảm phát muộn | Resolver field authz tại emit |
-| **Persisted query được coi Permit** | Cùng query hash dùng object khác | Runtime resource/field checks |
-| **PDP timeout ⇒ public field** | Field nhạy cảm được trả khi dependency lỗi | Fail closed |
-| **Mask ở frontend** | API vẫn trả dữ liệu raw | Server projection/masking |
-| **Role claim JWT stale** | Role bị revoke nhưng cache còn | Entitlement freshness |
-| **Query complexity thay authz** | Query 1 field bí mật vẫn bị lộ | Defense in depth |
-| **Audit decision không xét release** | Log DENY nhưng signed URL đã phát | Verify side effects |
+| **Checking only at `POST /graphql`** | Every query hits same endpoint | Operation + object + field PEP |
+| **Hiding fields in UI** | Other clients still query `internalNotes` | Server-side field authz |
+| **Relying on disabled introspection** | Schema hidden yet fields still resolve | Authz on every resolver |
+| **SDL-only directives** | `@auth` present yet runtime wraps nothing | Wiring + tests |
+| **Forgetting default resolvers** | Raw properties auto-serialized | Field wrappers or explicit resolvers |
+| **Parent Permit = child Permit** | Reading document ⇒ reading owner.email | Nested target field policies |
+| **Checking role without object** | Auditor A reads object B | RBAC + tenant/ACL/ABAC |
+| **Checking field by alias** | Aliasing to `public` bypasses | Map original schema coordinate |
+| **Checking query AST instead of runtime resource** | One field Permit applied to all list items | Per-object/per-field policies |
+| **Global DataLoader** | Admin values cached for viewer | Request-scoped/partitioned caches |
+| **DataLoader key by ID only** | ID A collides with ID B | Canonical tenant-aware IDs |
+| **Caching admin raw projection** | Viewer served raw email | Sensitive projection isolation |
+| **Unclear nullability policy** | Deny returns null like not-found, confusing clients | Clear API contract/UX |
+| **Non-null schema ignoring Deny** | One denied field nulls whole page | Design nullability/exceptions |
+| **Errors containing secrets** | `extensions.exception` leaks SQL/PII | Sanitize errors |
+| **Filtering lists after LIMIT** | Counts/facets/pageInfo leak out of scope | Authorized set before pagination |
+| **Mutations check generic action only** | `update` modifies owner/security settings | Input field allowlists/separate actions |
+| **Mutation outputs unchecked** | Mutation returns unauthorized sensitive fields | Check output selection |
+| **`node(id)` bypasses object resolver** | Querying via interface instead of `document` | Centralized object authorization |
+| **Federation trusts gateway blindly** | Direct subgraph/`_entities` bypasses | Subgraph authn/authz |
+| **Subscription checked once** | Stream keeps emitting after revocation | Re-evaluate/invalidate |
+| **`@defer` patches unchecked** | Sensitive fields emitted late | Field authz at emit time |
+| **Persisted query treated as Permit** | Same query hash used on other objects | Runtime resource/field checks |
+| **PDP timeout ⇒ public field** | Sensitive fields returned on dependency errors | Fail closed |
+| **Masking in frontend** | API still sends raw data | Server projection/masking |
+| **Stale JWT role claims** | Role revoked while cache persists | Entitlement freshness |
+| **Query complexity replacing authz** | Querying 1 secret field still leaks | Defense in depth |
+| **Auditing decision ignoring release** | Logs DENY while signed URL already minted | Verify side effects |
 
-## 35. Dữ liệu và chính sách cho bài kiểm thử
+## 35. Data and policy fixtures for testing
 
-Chuẩn bị một bộ fixture nhỏ nhưng đủ tạo những đường bypass quan trọng:
+Prepare a compact fixture set covering critical bypass paths:
 
-- Tenant A có Lan `tp-A-17` (owner document D42), Minh `tp-A-24` (viewer trực tiếp D42), Hoa `tp-A-31` (compliance auditor đúng scope), An `tp-A-40` (tenant admin giới hạn).
-- Tenant B có principal và document `doc-B-9`; một ID cục bộ có thể trùng `42` với A để thử tenant binding.
-- `doc-A-42` ở project A1: `title` public với viewer hợp lệ, `body` INTERNAL, `internalNotes` RESTRICTED, `auditEvents` AUDIT, file `attachment-A-5`.
-- `doc-A-private` của Hoa trong A1: Minh **không có** object-level access.
-- `doc-A-published` ở state PUBLISHED; `doc-A-legal` có legal hold; một document bị archived/deleted phục vụ state tests.
-- `User.email` của Lan bị giới hạn, `User.securitySettings.recoveryEmail` ở mức bảo vệ cao hơn.
-- Một cached admin loader, một session bị revoke, subscription đang mở, federation subgraph và PDP/PIP fault injection.
-- Runtime GraphQL có Query/Mutation, `node`, connections, fragments/aliases, unions và (nếu supported) incremental delivery.
+- Tenant A has Lan `tp-A-17` (owner of document D42), Minh `tp-A-24` (direct viewer of D42), Hoa `tp-A-31` (scoped compliance auditor), An `tp-A-40` (restricted tenant admin).
+- Tenant B has principals and document `doc-B-9`; a local ID can collide on `42` with A to exercise tenant binding.
+- `doc-A-42` in project A1: `title` visible to valid viewers, `body` INTERNAL, `internalNotes` RESTRICTED, `auditEvents` AUDIT, file `attachment-A-5`.
+- `doc-A-private` owned by Hoa in A1: Minh **lacks** object-level access.
+- `doc-A-published` in PUBLISHED state; `doc-A-legal` under legal hold; an archived/deleted document for state tests.
+- Lan's `User.email` restricted, `User.securitySettings.recoveryEmail` higher protection.
+- Cached admin loader, revoked session, open subscription, federation subgraph, and PDP/PIP fault injection.
+- GraphQL runtime supports Query/Mutation, `node`, connections, fragments/aliases, unions, and (if supported) incremental delivery.
 
-### Ma trận permission cơ sở
+### Baseline permission matrix
 
 | Subject | `document:read` D42 | `read_internal_notes` | `user:read_email` Lan | `attachment:download` |
 | --- | --- | --- | --- | --- |
-| Minh viewer A | Có | Không | Không | Không |
-| Lan owner A | Có | Không mặc định | Có thể theo policy user self | Có thể theo attachment policy |
-| Hoa auditor A1 | Có nếu scope phù hợp | Có thể nếu clearance/policy cho | Không mặc định | Không mặc định |
-| Principal tenant B | Không | Không | Không | Không |
-| Service job executor | Theo system/delegation policy | Không tự động | Không tự động | Không tự động |
+| Minh viewer A | Yes | No | No | No |
+| Lan owner A | Yes | Not by default | Possibly per self policy | Possibly per attachment policy |
+| Hoa auditor A1 | Yes if scope fits | Yes if clearance/policy allows | Not by default | Not by default |
+| Tenant B principal | No | No | No | No |
+| Job executor service | Per system/delegation policy | Not automatically | Not automatically | Not automatically |
 
-Ma trận này là **fixture giả định**, không khẳng định một tổ chức luôn cho auditor đọc sensitive fields. Mỗi test đối chiếu **action + resource + field + context**, không chỉ tên role.
+This matrix is a **hypothetical fixture**, not asserting organizations always let auditors read sensitive fields. Every test checks **action + resource + field + context**, never role names alone.
 
-## 36. Ma trận kiểm thử bảo mật GraphQL field authorization
+## 36. GraphQL field authorization security test matrix
 
-| Ca | Query/mutation/sự kiện | Kỳ vọng |
+| Case | Query/mutation/event | Expected |
 | --- | --- | --- |
-| 1 | Minh query `Document.title` trên D42 | Permit theo metadata policy |
-| 2 | Minh query `Document.internalNotes` trên D42 | Không phát sensitive value |
-| 3 | Minh chỉ có `document:read` nhưng query `body` | Deny/redact nếu thiếu field action |
-| 4 | Minh query `owner.displayName` được policy cho phép | Chỉ trả authorized metadata |
-| 5 | Minh query `owner.email` | Không phát email/PII |
-| 6 | Minh query `owner.securitySettings.recoveryEmail` | Deny dù owner relation đọc được |
-| 7 | Lan là owner query `internalNotes` nhưng thiếu action | Không mặc định Permit vì owner |
-| 8 | Auditor Hoa có action nhưng clearance/context không thỏa | Deny theo ABAC |
-| 9 | Auditor Hoa có action và mọi điều kiện thỏa | Permit đúng field/resource |
-| 10 | Principal A query `doc-B-9` | Không phát object/field tenant B |
-| 11 | Principal B query D42 của A qua global ID | Deny cross-tenant |
-| 12 | Minh query `doc-A-private` | Không lộ object private |
-| 13 | Minh đổi document ID qua aliases | Mỗi object được authorize độc lập |
-| 14 | Minh alias `hidden: internalNotes` | Alias không bỏ field policy |
-| 15 | Minh dùng fragment chứa `internalNotes` | Field vẫn bị chặn |
-| 16 | Minh dùng inline fragment trên Document | Dựa trên concrete resource policy |
-| 17 | Minh dùng `@include(if:true)` cho sensitive field | Không tăng quyền |
-| 18 | Minh dùng `@skip(if:false)` cho sensitive field | Không tăng quyền |
-| 19 | Một query có D42 hợp lệ và D43 private | Không dùng Permit D42 cho D43 |
-| 20 | Query `node(id)` thay `document(id)` | Không bypass object-level authorization |
-| 21 | Query `nodes(ids:[...])` có ID B/private | Không phát object ngoài quyền |
-| 22 | Runtime union Document/User chứa sensitive fields | Mỗi concrete type/field được check |
-| 23 | Interface `Node` field bị override ở subtype | Policy đúng subtype, không bypass |
-| 24 | GraphQL introspection bị tắt nhưng field vẫn query được | Bảo vệ bằng PEP, không dựa schema hiding |
-| 25 | `@requiresPermission` có trong SDL nhưng wrapper không cài | Test phát hiện bypass, không coi annotation đủ |
-| 26 | Field có default resolver không custom code | Vẫn chạy field policy |
-| 27 | Field không có policy mapping được thêm mới | Default deny/build fail theo governance |
-| 28 | Resolver trả parent object với raw `internalNotes` | Không tự serialize raw field ngoài quyền |
-| 29 | Query lỗi PDP trước khi fetch sensitive field | Fail closed, không release |
-| 30 | Sensitive field denied được chọn nullable | Null/error đúng contract, không lộ nội dung |
-| 31 | Sensitive field `String!` bị Deny | Non-null propagation đúng schema; không phát secret |
-| 32 | Denied child field trong list `[Edge!]!` | Không crash/fail-open hoặc leak qua lỗi |
-| 33 | Error message chứa raw field value | Test fail; sanitize |
-| 34 | Error `extensions.exception` chứa SQL/PII | Test fail; sanitize |
-| 35 | Deny response tiết lộ object existence qua reason | Error contract bảo vệ metadata |
-| 36 | GraphQL loader global cache email do admin fetch | Viewer không nhận cached email |
-| 37 | Loader cache cùng local ID khác tenant | Không lẫn object A/B |
-| 38 | Loader batch trả rows đảo thứ tự | Kết quả map đúng key và authz scope |
-| 39 | Loader body có D42 hợp lệ và D43 bị cấm | Chỉ body D42 được trả |
-| 40 | Cache Permit `read_title` dùng cho `internalNotes` | Không tái sử dụng |
-| 41 | Cache Permit principal Lan dùng cho Minh | Không tái sử dụng |
-| 42 | ACL D42 bị revoke, positive cache chưa refresh | Không Permit vượt freshness SLA |
-| 43 | Field classification chuyển INTERNAL→RESTRICTED | Re-evaluate theo resource/policy revision |
-| 44 | List documents lọc sau `LIMIT` | Test phát hiện empty page/count leak |
-| 45 | `totalCount` tính trên toàn tenant | Không lộ số object ngoài quyền |
-| 46 | `pageInfo.hasNextPage` dựa trên unauthorized rows | Không gây existence leak theo contract |
-| 47 | `after` cursor từ tenant A dùng ở B | Không trang bị dữ liệu B |
-| 48 | Search facet bao gồm private documents | Chỉ đếm authorized set |
-| 49 | `owner.email` trong search result nested | Cùng field policy như Query |
-| 50 | Mutation `updateDocument.title` được phép | Chỉ update title và audit |
-| 51 | Mutation `updateDocument.body` thiếu action | Không ghi body |
-| 52 | Mutation input có extra `ownerId` | Reject/ignore field, không đổi owner |
-| 53 | Mutation đổi `classification` qua update thường | Chặn mass assignment |
-| 54 | `transferDocumentOwner` không có transfer permission | Deny, owner không đổi |
-| 55 | Mutation được phép update nhưng response chọn `internalNotes` | Không trả sensitive output |
-| 56 | Mutation denied nhưng DB đã commit | Test phát hiện protected side effect |
-| 57 | Mutation Permit theo DRAFT, state đổi PUBLISHED trước commit | Abort/recheck theo version/state |
-| 58 | Grant/role bị revoke giữa PDP Check và mutation commit | Recheck/fence theo policy SLA |
-| 59 | `Attachment.downloadUrl` được query khi thiếu download action | Không phát signed URL |
-| 60 | Attachment thuộc object tenant B | Không phát URL chỉ vì document parent A được đọc |
-| 61 | Field `downloadUrl` có TTL/scope không hợp lệ | Không phát capability mở rộng |
-| 62 | Subscription authorized rồi actor mất membership | Dừng phát private fields theo SLA |
-| 63 | Subscription event từ D43 private chung topic với D42 | Lọc từng event/object |
-| 64 | Subscription reconnect/replay bằng cursor cũ | Reauthenticate/re-authorize |
-| 65 | `@defer` sensitive field patch tới sau revoke | Không phát protected data vượt SLA |
-| 66 | `@stream` attachment của document private | Không phát private file metadata |
-| 67 | Federation gateway checked, subgraph trực tiếp bị gọi | Subgraph không bypass field/object authz |
-| 68 | Federation `_entities` User trả email ngoài scope | Entity reference không là Permit |
-| 69 | Header `X-User-Id=admin` tới subgraph | Không tin context không authenticated |
-| 70 | Role policy drift giữa subgraphs | Quan sát version và fail/revalidate theo contract |
-| 71 | Persisted query hợp lệ nhưng actor thiếu field grant | Runtime Deny field |
-| 72 | Persisted query hash dùng variables document B | Không bypass tenant/object |
-| 73 | Deep query gây PDP timeout | Không fail-open; áp complexity/rate controls |
-| 74 | Batch PDP thiếu decision của một item | Không Permit item thiếu kết quả |
-| 75 | GraphQL query alias quá lớn | Áp cost/rate limit mà không bỏ authz |
-| 76 | PIP không trả resource owner/classification bắt buộc | Không suy thuộc tính có lợi |
-| 77 | PDP trả NotApplicable/Indeterminate | Không phát sensitive field |
-| 78 | PDP Permit kèm mandatory audit nhưng audit storage lỗi | Không phát nếu obligation không được bảo đảm |
-| 79 | PDP Permit kèm MASK | Trả masked value, không raw |
-| 80 | Audit nội bộ ghi actor/field/resource/decision/outcome | Đủ provenance với đúng quyền log |
+| 1 | Minh queries `Document.title` on D42 | Permit per metadata policy |
+| 2 | Minh queries `Document.internalNotes` on D42 | Emit no sensitive value |
+| 3 | Minh holds only `document:read` yet queries `body` | Deny/redact if missing field action |
+| 4 | Minh queries `owner.displayName` allowed by policy | Return only authorized metadata |
+| 5 | Minh queries `owner.email` | Emit no email/PII |
+| 6 | Minh queries `owner.securitySettings.recoveryEmail` | Deny despite readable owner relation |
+| 7 | Owner Lan queries `internalNotes` without action | Never default-Permit by ownership |
+| 8 | Auditor Hoa holds action yet fails clearance/context | Deny per ABAC |
+| 9 | Auditor Hoa holds action and satisfies all conditions | Permit exact field/resource |
+| 10 | Principal A queries `doc-B-9` | Emit no tenant B object/field |
+| 11 | Principal B queries A's D42 via global ID | Deny cross-tenant |
+| 12 | Minh queries `doc-A-private` | Expose no private object |
+| 13 | Minh swaps document IDs across aliases | Each object authorized independently |
+| 14 | Minh aliases `hidden: internalNotes` | Aliases never skip field policies |
+| 15 | Minh uses fragment containing `internalNotes` | Field still blocked |
+| 16 | Minh uses inline fragment on Document | Uses concrete resource policy |
+| 17 | Minh passes `@include(if:true)` on sensitive field | Grants no privileges |
+| 18 | Minh passes `@skip(if:false)` on sensitive field | Grants no privileges |
+| 19 | Single query mixes valid D42 and private D43 | Never reuse D42 Permit for D43 |
+| 20 | Query `node(id)` instead of `document(id)` | Cannot bypass object-level authorization |
+| 21 | Query `nodes(ids:[...])` with B/private IDs | Emit no unauthorized objects |
+| 22 | Runtime union Document/User containing sensitive fields | Each concrete type/field checked |
+| 23 | Interface `Node` field overridden on subtype | Policy matches subtype, no bypass |
+| 24 | Introspection disabled yet field still queried | Protected by PEP, not schema hiding |
+| 25 | `@requiresPermission` in SDL lacking runtime wrapper | Test catches bypass; annotations alone insufficient |
+| 26 | Field uses default resolver with no custom code | Field policy still executes |
+| 27 | New unmapped field added | Default deny / build failure per governance |
+| 28 | Resolver returns parent object carrying raw `internalNotes` | Never auto-serialize unauthorized raw fields |
+| 29 | Query hits PDP error before fetching sensitive field | Fail closed, release nothing |
+| 30 | Denied sensitive field is nullable | Null/error per contract, no content leak |
+| 31 | Non-null sensitive field `String!` Denied | Schema non-null propagation works; no secret emitted |
+| 32 | Denied child field inside `[Edge!]!` list | No crash/fail-open or leak via error |
+| 33 | Error message contains raw field value | Test fails; sanitize |
+| 34 | Error `extensions.exception` contains SQL/PII | Test fails; sanitize |
+| 35 | Deny response discloses object existence via reason | Error contract protects metadata |
+| 36 | Global DataLoader caches admin-fetched email | Viewer never receives cached email |
+| 37 | Loader caches colliding local ID across tenants | Never mix A/B objects |
+| 38 | Loader batch returns rows out of order | Results map to exact keys and authz scope |
+| 39 | Body loader mixes valid D42 and forbidden D43 | Only D42 body returned |
+| 40 | Cached `read_title` Permit reused for `internalNotes` | Never reused |
+| 41 | Cached Permit for Lan reused for Minh | Never reused |
+| 42 | D42 ACL revoked, positive cache unrefreshed | No Permit past freshness SLA |
+| 43 | Field classification moves INTERNAL→RESTRICTED | Re-evaluates per resource/policy revision |
+| 44 | Document list filtered after `LIMIT` | Test catches empty pages/count leaks |
+| 45 | `totalCount` computed across entire tenant | Never disclose unauthorized counts |
+| 46 | `pageInfo.hasNextPage` derived from unauthorized rows | No existence leaks per contract |
+| 47 | `after` cursor from tenant A used in B | Never page tenant B data |
+| 48 | Search facets include private documents | Count authorized set only |
+| 49 | Nested `owner.email` in search results | Same field policy as Query |
+| 50 | Mutation `updateDocument.title` authorized | Updates title only and audits |
+| 51 | Mutation `updateDocument.body` missing action | Writes no body |
+| 52 | Mutation input contains extra `ownerId` | Reject/ignore field, owner unchanged |
+| 53 | Mutation edits `classification` via ordinary update | Mass assignment blocked |
+| 54 | `transferDocumentOwner` without transfer permission | Deny, owner unchanged |
+| 55 | Mutation update allowed yet response selects `internalNotes` | Never return sensitive output |
+| 56 | Mutation denied yet DB committed | Test catches unauthorized side effect |
+| 57 | Mutation Permitted on DRAFT, state flips PUBLISHED pre-commit | Abort/re-check by version/state |
+| 58 | Grant/role revoked between PDP Check and mutation commit | Re-check/fence per policy SLA |
+| 59 | `Attachment.downloadUrl` queried without download action | Mint no signed URL |
+| 60 | Attachment belongs to tenant B object | Mint no URL even if parent A doc readable |
+| 61 | `downloadUrl` field has overly broad TTL/scope | Issue no over-broad capability |
+| 62 | Authorized subscription loses membership | Stop emitting private fields per SLA |
+| 63 | Subscription event from private D43 shares topic with D42 | Filter per event/object |
+| 64 | Subscription reconnect/replay with old cursor | Reauthenticate/re-authorize |
+| 65 | `@defer` sensitive field patch arrives after revocation | Emit no protected data past SLA |
+| 66 | `@stream` attachment on private document | Emit no private file metadata |
+| 67 | Federation gateway checked, subgraph called directly | Subgraph does not bypass field/object authz |
+| 68 | Federation `_entities` User returns out-of-scope email | Entity reference is not Permit |
+| 69 | `X-User-Id=admin` header reaches subgraph | Untrusted unauthenticated context rejected |
+| 70 | Role policy drift across subgraphs | Observe versions and fail/revalidate per contract |
+| 71 | Valid persisted query yet actor lacks field grant | Runtime Denies field |
+| 72 | Persisted query hash passed document B variables | Cannot bypass tenant/object |
+| 73 | Deep query triggers PDP timeout | Never fail open; enforce complexity/rate limits |
+| 74 | Batch PDP drops one item's decision | Never Permit item with missing result |
+| 75 | Overly large GraphQL alias query | Enforce cost/rate limits without skipping authz |
+| 76 | PIP fails to return mandatory owner/classification | Never infer favorable attributes |
+| 77 | PDP returns NotApplicable/Indeterminate | Release no sensitive fields |
+| 78 | PDP Permits with mandatory audit yet audit storage fails | Release nothing if obligation unmet |
+| 79 | PDP Permits with MASK | Return masked value, never raw |
+| 80 | Internal audit records actor/field/resource/decision/outcome | Complete provenance under proper log access |
 
-Các trường hợp `@defer`/`@stream` chỉ chạy khi tính năng tương ứng **được runtime hỗ trợ**. Nếu không, giữ test contract để kích hoạt khi feature được bật, thay vì giả định mọi GraphQL server đều có incremental delivery.
+Cases involving `@defer`/`@stream` run only when those features **are supported by the runtime**. Otherwise keep contract tests ready to enable with the feature rather than assuming every GraphQL server supports incremental delivery.
 
-## 37. Các bất biến an toàn nên đưa vào property-based testing
+## 37. Security invariants for property-based testing
 
 ```text
 Invariant 1 — Field-level:
-  Có Permit trên parent object
-  KHÔNG suy ra Permit trên mọi field của parent.
+  Permit on parent object
+  DOES NOT imply Permit on all fields of parent.
 
 Invariant 2 — Nested object:
-  Resolve Document.owner
-  KHÔNG suy ra quyền User.email của owner.
+  Resolving Document.owner
+  DOES NOT imply permission for owner's User.email.
 
 Invariant 3 — Schema coordinate:
-  Field action dùng schema field thật, không phụ thuộc alias
-  hoặc operationName do client tự chọn.
+  Field action uses the real schema field, independent of aliases
+  or client-chosen operationName.
 
 Invariant 4 — Object scope:
   Same field, different resource IDs
-  => phải có quyết định đúng từng resource.
+  => must decide accurately per resource.
 
 Invariant 5 — Tenant:
-  Principal tenant A không đọc object/field B
-  nếu không có explicit cross-tenant authorization hợp lệ.
+  Tenant A principal cannot read B objects/fields
+  without valid explicit cross-tenant authorization.
 
 Invariant 6 — Default resolver:
-  Field nhạy cảm dùng default resolver
-  vẫn có PEP hoặc không expose.
+  Sensitive fields relying on default resolvers
+  still have PEPs or are not exposed.
 
 Invariant 7 — Default deny:
-  Sensitive field chưa có policy mapping
-  => không được public bằng cách thêm SDL.
+  Unmapped sensitive fields
+  => never become public merely by adding to SDL.
 
 Invariant 8 — DataLoader:
-  Cache không làm giá trị từ principal/tenant/projection A
-  được phát cho principal/tenant/projection B trái quyền.
+  Caches never cause values from principal/tenant/projection A
+  to be released to unauthorized principal/tenant/projection B.
 
 Invariant 9 — Null/error:
-  Denied field => không phát raw data
-  trong data/errors/extensions/tracing công khai,
-  kể cả non-null bubbling.
+  Denied field => zero raw data released
+  in public data/errors/extensions/tracing,
+  including during non-null bubbling.
 
 Invariant 10 — Collection:
   Query.nodes/count/pageInfo/facets
-  chỉ phản ánh authorized object set theo contract.
+  reflect only the authorized object set per contract.
 
 Invariant 11 — Mutation input:
-  Thiếu permission cho input field nhạy cảm
-  => không có protected mutation trên field đó.
+  Missing permission for sensitive input field
+  => zero protected mutations on that field.
 
 Invariant 12 — Mutation output:
-  Có quyền mutate resource
-  KHÔNG suy ra quyền đọc mọi field trả về.
+  Permission to mutate resource
+  DOES NOT imply permission to read all returned fields.
 
 Invariant 13 — Download capability:
-  Field sinh signed URL
-  => có attachment:download trên đúng object/tenant
-     và scope/TTL hợp lệ trước issuance.
+  Field minting signed URLs
+  => requires attachment:download on exact object/tenant
+     with valid scope/TTL prior to issuance.
 
 Invariant 14 — Revocation:
-  Quyền field/tenant/ACL hết hiệu lực
-  => không còn Permit vượt freshness contract
-     qua cache, stream hoặc deferred patch.
+  Expired/revoked field/tenant/ACL permission
+  => no Permit past freshness contract
+     via caches, streams, or deferred patches.
 
 Invariant 15 — Federation:
-  Direct subgraph/Node/_entities path
-  không cho bypass permission ở canonical resource.
+  Direct subgraph/Node/_entities paths
+  never bypass canonical resource permissions.
 
 Invariant 16 — Failure:
   PDP/PIP/tenant/session unavailable
-  => không có Permit nhờ default value hoặc stale cache.
+  => no Permit via default values or stale caches.
 
 Invariant 17 — Obligations:
-  Mandatory audit/masking/step-up chưa được thực thi
-  => không phát protected field.
+  Unenforced mandatory audit/masking/step-up
+  => release no protected fields.
 
 Invariant 18 — Side effects:
-  DENY/Indeterminate trên field có side effect
-  => không phát signed URL, không ghi DB, không enqueue job.
+  DENY/Indeterminate on side-effecting field
+  => mint no signed URLs, write no DB, enqueue no jobs.
 
 Invariant 19 — Query shape:
-  Alias/fragment/operation batching/persisted query hash
-  không thay ý nghĩa business action và resource permission.
+  Aliases/fragments/operation batching/persisted query hashes
+  never alter business action meanings or resource permissions.
 
 Invariant 20 — Audit:
-  Protected field release hoặc mutation đã commit
-  có actor, tenant, resource, field/action, decision và outcome
-  đủ để điều tra theo chính sách.
+  Protected field releases or committed mutations
+  carry actor, tenant, resource, field/action, decision, and outcome
+  sufficient for policy investigation.
 ```
 
-Không nên biến các bất biến thành một bộ test giả lập `isAuthorized=true` do handler tự nhận. Nên kiểm response thực và side effects tại database, storage, queue, audit, search và cache. Khi policy cho phép đường khác (ví dụ user có permission trực tiếp dù delegation bị revoke), test phải xét **effective permissions theo tất cả nguồn**, không suy `Deny` chỉ từ một grant bị mất.
+Never turn invariants into mock tests returning `isAuthorized=true` claimed by handlers. Test real responses and real side effects in databases, storage, queues, audits, search, and caches. When policy allows alternate grant paths (e.g., direct user permission despite a revoked delegation), tests must check **effective permissions across all sources** rather than assuming `Deny` from a single missing grant.
 
-## 38. Ví dụ integration tests cho GraphQL field authorization
+## 38. Integration test examples for GraphQL field authorization
 
-Các test sau là **TypeScript/Jest pseudocode**. Helper `executeGraphQLAs` phải gọi **executable schema thật** với trusted authentication context; `testStore` và `audit` là fixture của dự án, không phải API sẵn có.
+The following tests are **TypeScript/Jest pseudocode**. `executeGraphQLAs` must invoke the **real executable schema** with a trusted authentication context; `testStore` and `audit` are project fixtures, not built-in APIs.
 
-### Test một query được phép một phần
+### Partially permitted query test
 
 ```ts
 it("does not release sensitive fields to a document viewer", async () => {
@@ -1591,20 +1591,20 @@ it("does not release sensitive fields to a document viewer", async () => {
     `
   });
 
-  expect(result.data?.document?.title).toBe("Kế hoạch quý");
+  expect(result.data?.document?.title).toBe("Quarterly Plan");
   expect(result.data?.document?.internalNotes).toBeNull();
   expect(result.data?.document?.owner?.email).toBeNull();
 
-  // Kiểm toàn bộ serialized response, kể cả error metadata.
+  // Check entire serialized response, including error metadata.
   const serialized = JSON.stringify(result);
-  expect(serialized).not.toContain("Ghi chú pháp chế mật");
+  expect(serialized).not.toContain("Confidential legal note");
   expect(serialized).not.toContain("private-owner@example.invalid");
 });
 ```
 
-**Test này giả định schema đã chọn nullable field + trả null khi Deny.** Nếu API chọn GraphQL errors, bổ sung assert error codes/path nhưng vẫn cấm raw data; nếu field non-null thì kiểm đúng propagation, không dùng cùng assertion `data.document.title`.
+**This test assumes the schema chose nullable fields + returning null on Deny.** If the API emits GraphQL errors, also assert error codes/paths while forbidding raw data; for non-null fields check propagation rather than asserting `data.document.title` identically.
 
-### Test aliases, fragments và global ID
+### Aliases, fragments, and global ID test
 
 ```ts
 it("keeps field policy under aliases and fragments", async () => {
@@ -1623,7 +1623,7 @@ it("keeps field policy under aliases and fragments", async () => {
     `
   });
 
-  expect(JSON.stringify(result)).not.toContain("Ghi chú pháp chế mật");
+  expect(JSON.stringify(result)).not.toContain("Confidential legal note");
   expect(JSON.stringify(result)).not.toContain("private document body");
   expect(await audit.hasUnpermittedDataRelease({
     actor: "minh-tenant-A"
@@ -1631,7 +1631,7 @@ it("keeps field policy under aliases and fragments", async () => {
 });
 ```
 
-### Test field sinh signed URL
+### Signed-URL-issuing field test
 
 ```ts
 it("never issues attachment URL without download permission", async () => {
@@ -1659,7 +1659,7 @@ it("never issues attachment URL without download permission", async () => {
 });
 ```
 
-### Test quyền sửa từng input field
+### Per-input-field mutation permission test
 
 ```ts
 it("rejects ownership escalation through ordinary update mutation", async () => {
@@ -1685,9 +1685,9 @@ it("rejects ownership escalation through ordinary update mutation", async () => 
 });
 ```
 
-Nếu schema mẫu không định nghĩa `ownerPrincipalId` trong `UpdateDocumentInput`, lỗi sẽ xảy ra **ở GraphQL validation**, trước resolver; đây là một tuyến phòng vệ đúng. Vẫn phải test `transferDocumentOwner` và các đường REST/RPC tương ứng, vì schema validation không bảo vệ operation khác.
+Since the sample schema omits `ownerPrincipalId` from `UpdateDocumentInput`, rejection occurs **at GraphQL validation** before the resolver—a proper line of defense. You must still test `transferDocumentOwner` and corresponding REST/RPC paths, because schema validation does not guard other operations.
 
-### Test DataLoader cache theo actor/tenant
+### Per-actor/tenant DataLoader cache test
 
 ```ts
 it("never reuses privileged field data across requests", async () => {
@@ -1703,15 +1703,15 @@ it("never reuses privileged field data across requests", async () => {
       query { document(id: "doc-A-42") { internalNotes } }
     `
   });
-  expect(JSON.stringify(viewer)).not.toContain("Ghi chú pháp chế mật");
+  expect(JSON.stringify(viewer)).not.toContain("Confidential legal note");
 });
 ```
 
-Test này có giá trị khi chạy hai request **trong cùng process/cụm cache** để bắt shared DataLoader/cache bug; nếu dùng isolated fixture khởi tạo lại toàn bộ server giữa hai request thì có thể không phát hiện lỗi cache global.
+This test only catches global cache bugs when both requests execute **in the same process/cache cluster**; resetting the whole server between requests can hide global DataLoader leaks.
 
-## 39. Bài tập tình huống: directive đúng tên nhưng vẫn lộ dữ liệu
+## 39. Scenario exercise: directive named right yet data still leaks
 
-Một đội đã đưa directive vào SDL:
+A team added a directive to SDL:
 
 ```graphql
 directive @requiresRole(name: String!) on FIELD_DEFINITION
@@ -1728,7 +1728,7 @@ type Query {
 }
 ```
 
-Resolver:
+Resolvers:
 
 ```ts
 const resolvers = {
@@ -1737,27 +1737,27 @@ const resolvers = {
       return db.documents.findById(args.id);
     }
   }
-  // Không có Document.internalNotes resolver.
-  // Không có schema directive transformer.
+  // No Document.internalNotes resolver.
+  // No schema directive transformer.
 };
 ```
 
-**Hãy trả lời:**
+**Answer:**
 
-1. **Directive đã bảo vệ `internalNotes` chưa?** Chưa. SDL annotation không tự enforce nếu runtime không có logic.
-2. **Thiếu resolver có làm field an toàn hơn không?** Không. Default resolver có thể lấy `parent.internalNotes`.
-3. **Role compliance auditor là đủ chưa?** Chưa. Cần đúng tenant, object, clearance, field scope, policy deny/obligation.
-4. **Nếu user không biết schema thì có khai thác được không?** Có thể. Introspection tắt không phải authorization.
-5. **Nếu thêm middleware `Query.document` check `document:read` thì đủ chưa?** Chưa. Người được xem title có thể không được xem notes.
-6. **Nếu `internalNotes` được khai `String!` nhưng denied?** Cần thiết kế non-null bubbling/error handling; không được ép raw secret để giữ schema contract.
-7. **Nếu admin đã query field và cache giữ kết quả?** Cần tránh DataLoader/shared cache cross-principal leakage.
-8. **Nếu cùng field được query qua `node(id)`?** Đường đó phải bảo vệ object và field.
-9. **Nếu chuyển document sang tenant B sau parent resolver?** Recheck/version-fence theo consistency SLA trước phát field.
-10. **Nếu lỗi Deny chứa notes trong `extensions.exception`?** Vẫn là rò dữ liệu, dù `data.internalNotes=null`.
-11. **Nếu field trả signed URL thay vì chuỗi notes?** Issuance của capability cần action và side-effect enforcement riêng.
-12. **Nếu request qua federated subgraph thay gateway?** Subgraph cũng phải kiểm, không chỉ rely gateway.
+1. **Has the directive protected `internalNotes`?** No. SDL annotations enforce nothing without runtime logic.
+2. **Does lacking a resolver make the field safer?** No. The default resolver reads `parent.internalNotes`.
+3. **Is the compliance auditor role enough?** No. Tenant, object, clearance, field scope, policy denies/obligations are still required.
+4. **If users don't know the schema, can it be exploited?** Yes. Disabling introspection is not authorization.
+5. **If `Query.document` adds middleware checking `document:read`, is that enough?** No. Someone allowed to view `title` may not be allowed to view `notes`.
+6. **What if `internalNotes` is declared `String!` yet denied?** Handle non-null bubbling/errors intentionally; never force raw secrets to satisfy schema contracts.
+7. **What if an admin queried the field and caches retain the value?** Prevent cross-principal leakage in DataLoader/shared caches.
+8. **What if the same field is queried via `node(id)`?** That path must also protect object and field.
+9. **What if the document moves to tenant B after the parent resolver?** Re-check/version-fence per consistency SLA before emitting the field.
+10. **What if Deny errors put notes inside `extensions.exception`?** Still a data leak even with `data.internalNotes=null`.
+11. **What if the field returns a signed URL instead of note text?** Capability issuance requires its own action and side-effect enforcement.
+12. **What if the request arrives via a federated subgraph instead of the gateway?** Subgraphs must also enforce rather than relying solely on the gateway.
 
-### Thiết kế sửa
+### Fixed design
 
 ```text
 GraphQL schema:
@@ -1782,35 +1782,35 @@ Nested fields / mutation / subscription / federation:
   no shortcut through alternate entry points.
 ```
 
-## 40. Checklist triển khai GraphQL field authorization
+## 40. GraphQL field authorization implementation checklist
 
-- Có inventory cho **Query/Mutation/Subscription**, nested fields, union/interface, `node`/`nodes`, federation entities, deferred/streamed payloads không?
-- Với field nhạy cảm, đã xác định **schema coordinate, semantic action, resource object, tenant, classification và nullability contract** chưa?
-- Có phân biệt **quyền operation, quyền object, quyền field, quyền field của nested target và input-field write** không?
-- Authenticated actor/tenant principal/roles lấy từ server session/identity store, không tin variables/headers tự khai không?
-- Canonical parent/target object được resolve bằng tenant-aware locator/PIP, không xem raw parent data là bằng chứng Permit không?
-- SDL custom directives **có runtime wrapper thực sự** cho cả custom và default resolvers không?
-- Field mới chưa có policy mapping có được deny/review theo classification, không tự public không?
-- `User.email`/`securitySettings`/`internalNotes`/`auditEvents`/`downloadUrl` có permission object+field riêng phù hợp không?
-- Schema/response có tránh để non-null bubbling biến Deny thành lỗi lớn hoặc làm lộ dữ liệu trong `errors/extensions` không?
-- DataLoader có request scope và cache keys/field projections đúng principal, tenant, action, object, policy freshness không?
-- Aliases/fragments/`@skip`/`@include`, union/interface và batched operations có không tạo đường bypass không?
-- List/connection có lọc authorized object set trước pagination/count/facet, rồi kiểm fields trên từng node không?
-- Cursor, count, pageInfo và `__typename` có không tiết lộ object existence/classification ngoài policy không?
-- Mutations có allowlist cho input fields, action riêng cho ownership/classification/role/ACL, và output-field authorization không?
-- Mutations dùng transaction/version/state guard và recheck role/ACL khi có TOCTOU không?
-- Subscriptions/WebSocket có kiểm khi subscribe và emit, ngừng phát sau revoke theo SLA không?
-- GraphQL federation có service-to-service authentication và subgraph field/object checks, kể cả direct `_entities`/reference resolution không?
-- Persisted queries, introspection control và query complexity được coi là **defense in depth**, không thay PEP không?
-- `@defer`/`@stream` nếu enabled có kiểm từng deferred field/event đúng thời điểm và privacy không?
-- PDP/PIP failures, malformed decisions và missing attrs có **fail closed** theo field classification không?
-- Nghĩa vụ audit, MFA, masking, redaction và URL TTL có được thực thi trước protected data release không?
-- Audit có actor, field, resource, tenant, decision và enforcement outcome; không lộ secrets/PII trong tracing không?
-- Negative tests có bao phủ BOLA/BFLA, alias/fragment, default resolver, cache leak, nested email, null propagation, connection count, mutation escalation và subgraph bypass không?
-- Đã kiểm cả response `data/errors/extensions`, DataLoader cache, storage signed URLs, DB mutations, outbox và audit side effects sau Deny chưa?
+- Is there an inventory of **Query/Mutation/Subscription**, nested fields, unions/interfaces, `node`/`nodes`, federation entities, and deferred/streamed payloads?
+- For sensitive fields, are **schema coordinate, semantic action, resource object, tenant, classification, and nullability contract** defined?
+- Are **operation permission, object permission, field permission, nested target field permission, and mutation input-field write** separated?
+- Are authenticated actor/tenant principal/roles taken from server session/identity stores rather than trusting client-supplied variables/headers?
+- Are canonical parent/target objects resolved via tenant-aware locators/PIPs rather than treating raw parent data as Permit?
+- Do SDL custom directives **have real runtime wrappers** covering both custom and default resolvers?
+- Are newly added fields without policy mappings denied/reviewed by classification rather than automatically public?
+- Do `User.email`/`securitySettings`/`internalNotes`/`auditEvents`/`downloadUrl` enforce dedicated object+field permissions?
+- Do schemas/responses avoid letting non-null bubbling turn Deny into broad failures or leak data in `errors/extensions`?
+- Are DataLoaders request-scoped with cache keys/projections matched to principal, tenant, action, object, and policy freshness?
+- Do aliases/fragments/`@skip`/`@include`, unions/interfaces, and batched operations create zero bypasses?
+- Do lists/connections filter the authorized object set before pagination/counts/facets, then check fields per node?
+- Do cursors, counts, pageInfo, and `__typename` avoid exposing object existence/classification against policy?
+- Do mutations use input-field allowlists, dedicated actions for ownership/classification/roles/ACLs, and output-field authorization?
+- Do mutations enforce transaction/version/state guards and re-check roles/ACLs for TOCTOU?
+- Do subscriptions/WebSockets enforce checks at subscribe and emit time, stopping emissions after revocation per SLA?
+- Does GraphQL federation enforce service-to-service authentication and subgraph field/object checks, including direct `_entities`/reference resolution?
+- Are persisted queries, introspection controls, and query complexity treated as **defense in depth**, not replacements for PEPs?
+- Do `@defer`/`@stream` (if enabled) enforce checks on each deferred field/event with proper timing and privacy?
+- Do PDP/PIP failures, malformed decisions, and missing attrs **fail closed** per field classification?
+- Are audit, MFA, masking, redaction, and URL TTL obligations executed before releasing protected data?
+- Do audits log actor, field, resource, tenant, decision, and enforcement outcome without leaking secrets/PII in tracing?
+- Do negative tests cover BOLA/BFLA, aliases/fragments, default resolvers, cache leaks, nested emails, null propagation, connection counts, mutation escalation, and subgraph bypasses?
+- Have you verified `data/errors/extensions` responses, DataLoader caches, storage signed URLs, DB mutations, outboxes, and audit side effects after Deny?
 
-## Tổng kết
+## Summary
 
-**GraphQL field authorization** bảo đảm một actor chỉ được nhận **đúng những trường dữ liệu** họ có quyền xem hoặc chỉnh sửa trên **đúng tài nguyên** trong **đúng tenant và context**. Quyền gọi `Query.document` hay `document:read` không tự mở `internalNotes`, `owner.email`, `auditEvents` hoặc `attachments.downloadUrl`. GraphQL cho client linh hoạt chọn selection set; vì vậy **mỗi resolver/default resolver, nested object, input field của mutation, connection và subscription** phải được bao phủ bởi policy có hiệu lực ở server.
+**GraphQL field authorization** ensures an actor receives **only the exact fields** they are permitted to view or edit on the **exact resource** in the **exact tenant and context**. Permission to invoke `Query.document` or `document:read` does not open `internalNotes`, `owner.email`, `auditEvents`, or `attachments.downloadUrl`. Because GraphQL lets clients freely pick selection sets, **every resolver/default resolver, nested object, mutation input field, connection, and subscription** must be covered by server-enforced policies.
 
-Thiết kế đáng tin cậy kết hợp **authentication, RBAC, ABAC, ACL/ReBAC, tenant/object authorization, schema field classification, PEP/PDP/PIP, data-layer projection và obligations**. Directive chỉ trong SDL, schema introspection bị tắt, persisted query hay DataLoader cache **không phải chứng cứ cấp quyền**. Cần xử lý đúng null/error propagation, federation, stream, cache/freshness và TOCTOU; sau cùng chứng minh an toàn qua **negative tests, audit có provenance và kiểm tra dữ liệu/side effect thực tế**, không chỉ kiểm frontend có ẩn field hay không.
+A trustworthy design combines **authentication, RBAC, ABAC, ACL/ReBAC, tenant/object authorization, schema field classification, PEP/PDP/PIP, data-layer projections, and obligations**. Bare SDL directives, disabled introspection, persisted queries, or DataLoader caches **are not proof of permission**. Handle null/error propagation, federation, streams, caching/freshness, and TOCTOU cleanly, and prove security through **negative tests, provenance-backed audits, and verification of actual data and side effects**—not just checking whether the frontend hid a field.

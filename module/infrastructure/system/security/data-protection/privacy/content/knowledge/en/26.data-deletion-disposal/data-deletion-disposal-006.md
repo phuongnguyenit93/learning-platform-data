@@ -1,37 +1,37 @@
-# Ẩn danh thay cho xóa trong trường hợp phù hợp
+# Anonymization Instead of Deletion Where Appropriate
 
-> **Chương:** Xóa và hủy dữ liệu  
-> **Phạm vi:** Xác định khi nào và bằng cách nào có thể **biến đổi dữ liệu cá nhân thành dữ liệu không còn nhận diện được cá nhân** thay vì xóa hoàn toàn một phần kết quả xử lý; phân biệt ẩn danh thực sự với che giấu, giả danh, mã hóa hoặc tổng hợp chưa đủ an toàn. Nội dung gắn với Privacy by Design/Default, giới hạn mục đích, tối thiểu hóa, minh bạch, quyền của chủ thể, retention, sharing, đánh giá tác động quyền riêng tư và kiểm soát bản sao.
+> **Chapter:** Data Deletion and Disposal  
+> **Scope:** Determining when and how personal data can be **transformed into data that no longer identifies an individual** instead of completely deleting a processing output; distinguishing genuine anonymization from masking, pseudonymization, encryption, or unsafe aggregation. Content connects to Privacy by Design/Default, purpose limitation, minimization, transparency, subject rights, retention, sharing, privacy impact assessments, and copy control.
 >
-> **Giới hạn:** Đây là bài học kỹ thuật và quản trị, không phải ý kiến pháp lý cho một hệ thống cụ thể. **Đạt tiêu chuẩn “dữ liệu đã được ẩn danh” và việc được phép dùng ẩn danh thay thao tác xóa** phụ thuộc pháp luật, loại dữ liệu, người có khả năng liên kết, môi trường nhận và tình huống thực. Các ngưỡng k, epsilon, thời hạn hoặc tiêu chí trong ví dụ chỉ là **tham số minh họa**, không phải mức bảo vệ bắt buộc hoặc chứng nhận tuân thủ.
+> **Limitation:** This is a technical and governance lesson, not legal advice for a specific system. **Meeting the standard of “anonymized data” and whether anonymization may substitute for deletion** depend on applicable law, data categories, who can link records, receiving environments, and real-world context. Thresholds like `k`, `epsilon`, timeframes, or criteria in examples are **illustrative parameters only**, not mandatory protection levels or compliance certifications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích bản chất của **ẩn danh hóa (anonymization)** và phân biệt với xóa (deletion), giả danh hóa (pseudonymization), masking, hashing, tokenization, encryption, aggregation và redaction.
-2. Nhận biết ba dạng rủi ro: **singling out**, **linkability** và **inference**, cùng tấn công liên kết nguồn ngoài, dữ liệu nhóm nhỏ, khác biệt giữa nhiều báo cáo và sự thay đổi kỹ thuật theo thời gian.
-3. Đánh giá khi nào một kết quả tổng hợp/ẩn danh có thể hỗ trợ mục đích hợp lệ **sau khi dữ liệu định danh nguồn hết cần thiết**, và khi nào phải xóa hoặc hạn chế thay vì “đổi nhãn thành anonymous”.
-4. Thiết kế quy trình **source inventory → purpose/retention/legal review → threat model → transformation → re-identification assessment → approval → publication/use → ongoing monitoring**, bao gồm quyết định `REVIEW_REQUIRED` khi chưa đủ bằng chứng.
-5. Hiểu những kỹ thuật như loại bỏ định danh, tổng quát hóa, suppression, k-anonymity, l-diversity, t-closeness, noise và differential privacy; nêu đúng **giới hạn** của từng cách.
-6. Đánh giá dữ liệu có tính thời gian, địa điểm, hành vi, log, văn bản tự do, hình ảnh, embeddings và mô hình học máy, không chỉ bảng có cột email.
-7. Thiết kế output data contract theo **mục đích, đối tượng nhận, nhóm thống kê, tần suất, thời hạn và khả năng ghép dữ liệu**; không tự công khai output vì đã loại cột tên.
-8. Viết SQL PostgreSQL/Java 17/Spring Boot minh họa aggregate có giới hạn đóng góp, kiểm tra nhóm nhỏ, gate xuất bản và xử lý nguồn; biết những đoạn code nào **không tự bảo đảm ẩn danh**.
-9. Xử lý bản sao, join keys, backup, search, CDC, warehouse, vendors và quyền của chủ thể; phân biệt việc tạo output ẩn danh với việc **xóa dữ liệu nguồn**.
-10. Xây dựng kiểm thử, evidence, RACI, risk register và cơ chế rà soát lại khi có dữ liệu phụ, thuật toán, người nhận hoặc mục đích mới.
+1. Explain the nature of **anonymization** and distinguish it from deletion, pseudonymization, masking, hashing, tokenization, encryption, aggregation, and redaction.
+2. Recognize three risk modes—**singling out**, **linkability**, and **inference**—alongside auxiliary-data linkage attacks, small-group data, multi-report differencing, and technological drift over time.
+3. Evaluate when an aggregated/anonymized output can support a valid purpose **after source identifying data is no longer needed**, and when data must be deleted or restricted instead of merely “relabeled anonymous.”
+4. Design a workflow: **source inventory → purpose/retention/legal review → threat model → transformation → re-identification assessment → approval → publication/use → ongoing monitoring**, including `REVIEW_REQUIRED` outcomes when evidence is insufficient.
+5. Understand techniques such as identifier removal, generalization, suppression, k-anonymity, l-diversity, t-closeness, noise addition, and differential privacy, accurately stating each method's **limitations**.
+6. Assess temporal, spatial, behavioral, log, free-text, image, embedding, and ML model data—not just tables with an email column.
+7. Design output data contracts per **purpose, recipients, statistical groupings, frequency, retention, and joinability**, avoiding public releases merely because names were dropped.
+8. Write illustrative PostgreSQL SQL and Java 17/Spring Boot code for contribution-bounded aggregation, small-group checks, release gates, and source handling, knowing which code **does not automatically guarantee anonymity**.
+9. Handle copies, join keys, backups, search, CDC, warehouses, vendors, and subject rights; distinguish creating an anonymized output from **deleting source data**.
+10. Build tests, evidence, RACI, risk registers, and re-review triggers when new auxiliary data, algorithms, recipients, or purposes emerge.
 
-## 1. Tình huống mở đầu: “Bỏ email là ẩn danh rồi”
+## 1. Opening Scenario: “Dropping Email Makes It Anonymous”
 
-Một nền tảng học trực tuyến lưu:
+An e-learning platform stores:
 
 ```text
 learner_id, email, course_id, start_time,
 completed_at, quiz_score, city, device_id
 ```
 
-Nhóm phân tích muốn giữ dữ liệu nhiều năm để tìm khóa học nào có tỷ lệ hoàn thành cao. Sau khi người học kết thúc tài khoản và dữ liệu gốc đến thời điểm phải disposition, nhóm đề xuất xóa cột `email`, rồi đưa bảng này vào data warehouse và giữ vô thời hạn.
+The analytics team wants to keep data for years to study which courses have high completion rates. Once learners close accounts and raw data hits disposition, the team proposes dropping the `email` column, moving the table to the data warehouse, and keeping it indefinitely.
 
-Dữ liệu xuất có dạng:
+The exported table looks like:
 
 ```text
 learner_id          course_id   completed_at         city     score
@@ -39,235 +39,235 @@ b7c9...             C-004       2026-08-17 07:31     Town-X   97
 d3a2...             C-812       2026-08-19 02:19     Town-Y   62
 ```
 
-Thực tế `learner_id` vẫn có thể liên kết với tài khoản, `completed_at` có thể đối chiếu sự kiện công khai, khóa học hiếm và địa điểm có thể khiến một người bị nhận ra. Nếu một lớp chỉ có một học viên, cả bảng không có email vẫn có thể cho phép suy ra điểm của người đó.
+In reality, `learner_id` can still link back to accounts, `completed_at` can cross-reference public events, and rare courses plus locations can single out an individual. If a class has only one learner, the entire table without emails still reveals that person's score.
 
-**Xóa một cột nhận diện trực tiếp không tự tạo dữ liệu ẩn danh.** Đó có thể chỉ là một mức **giả danh hóa hoặc giảm định danh**, vẫn phải áp dụng biện pháp bảo vệ dữ liệu cá nhân.
+**Removing a direct identifier column does not automatically create anonymous data.** It may be only **pseudonymization or reduced identification**, still requiring personal data protections.
 
-### 1.1. Một thiết kế thay thế có thể hợp lý hơn
+### 1.1. A Potentially Sounder Alternative Design
 
-Nếu nhu cầu là “đếm số người hoàn thành mỗi khóa trong từng tuần”, hãy cân nhắc:
+If the goal is “count weekly completions per course,” consider:
 
-1. Tính số học viên phân biệt ở nguồn, không xuất từng hồ sơ.
-2. Bỏ email, ID bền vững, điểm cá nhân, timestamp chính xác khỏi **output**.
-3. Xem nhóm quá nhỏ, nhiều truy vấn chồng lấp và khả năng suy ra cá nhân.
-4. Đặt giới hạn người nhận, truy vấn, quyền và tần suất.
-5. Đánh giá đầu ra còn có thể nhận diện trong bối cảnh nào.
-6. Nếu thực sự đủ điều kiện để coi là dữ liệu không còn nhận diện theo luật và đánh giá, quản trị output cho mục đích thống kê.
-7. **Xử lý dữ liệu nguồn theo retention và quyền riêng**; tạo được output tổng hợp không chứng minh source đã được xóa.
+1. Count distinct learners at the source without exporting individual profiles.
+2. Strip email, persistent IDs, individual scores, and exact timestamps from the **output**.
+3. Assess small groups, overlapping queries, and individual inference risks.
+4. Restrict recipients, queries, permissions, and release frequency.
+5. Assess in which contexts the output remains identifiable.
+6. Only if genuinely qualified as non-identifying under law and assessment, govern output for statistical purposes.
+7. **Handle source data under separate retention and rights workflows**; producing an aggregate output never proves source deletion.
 
-Trong một số trường hợp, rủi ro còn cao đến mức phải **không xuất bản** hoặc xóa kết quả chi tiết thay vì gọi nó “anonymous”.
+In some scenarios, risk remains high enough that you must **withhold publication** or delete detailed outcomes rather than labeling them “anonymous.”
 
-## 2. Phân biệt sáu khái niệm dễ bị nhầm
+## 2. Distinguishing Six Frequently Confused Concepts
 
-| Cách làm | Điều gì xảy ra? | Có còn có thể là dữ liệu cá nhân? | Điều không nên kết luận |
+| Practice | What Happens? | Could It Still Be Personal Data? | What Must Not Be Concluded |
 | --- | --- | --- | --- |
-| **Deletion** | Xóa dữ liệu khỏi nơi xử lý theo scope; bản sao được xử lý theo vòng đời | Có thể còn ở backup, downstream hoặc evidence | Một `DELETE` SQL xóa mọi byte ngay |
-| **Anonymization thực sự** | Biến đổi để cá nhân không còn có thể được nhận diện bằng phương tiện hợp lý trong bối cảnh pháp lý liên quan | Nếu thật sự đạt ngưỡng áp dụng, output có thể không còn được xem là dữ liệu cá nhân | Chỉ cần tự gắn nhãn `anonymous=true` |
-| **Pseudonymization** | Thay ID trực tiếp bằng mã, mapping hoặc kỹ thuật tương tự | Thường vẫn có thể liên kết hoặc nhận diện | UUID/hash là vô danh |
-| **Masking/redaction** | Che bớt ký tự, trường hoặc vùng dữ liệu | Có thể vẫn nhận diện từ trường còn lại | `a***@domain` không thể nhận ra ai |
-| **Encryption** | Biến dữ liệu thành ciphertext với cơ chế khóa | Khi còn khả năng giải mã hoặc liên kết, vẫn có thể là dữ liệu cá nhân | Có TLS/TDE là đã xóa/ẩn danh |
-| **Aggregation** | Gộp nhiều bản ghi thành count/average/statistics | Nhóm nhỏ, truy vấn lặp, auxiliary data có thể làm lộ người | `GROUP BY` tự bảo đảm ẩn danh |
+| **Deletion** | Removes data from processing locations per scope; copies follow lifecycle | May remain in backups, downstream, or evidence | One SQL `DELETE` wipes all bytes instantly |
+| **True anonymization** | Transforms data so individuals are no longer identifiable by reasonable means in legal context | If genuinely meeting applicable thresholds, output may exit personal-data scope | Self-labeling `anonymous=true` suffices |
+| **Pseudonymization** | Replaces direct IDs with codes, mappings, or similar techniques | Usually remains linkable or identifiable | UUIDs/hashes are anonymous |
+| **Masking/redaction** | Masks partial characters, fields, or regions | Often identifiable from remaining fields | `a***@domain` hides everyone |
+| **Encryption** | Converts data into ciphertext via keys | Remains personal data while decryptable or linkable | TLS/TDE equals deleted/anonymous |
+| **Aggregation** | Rolls records into counts/averages/stats | Small groups, repeated queries, or auxiliary data expose people | `GROUP BY` guarantees anonymity |
 
-**Ẩn danh là thuộc tính của kết quả trong bối cảnh nhận diện, không chỉ là tên một thuật toán.**
+**Anonymity is a property of the output in an identification context, not the name of an algorithm.**
 
-### 2.1. Anonymization và pseudonymization khác nhau về khả năng đảo ngược
+### 2.1. Anonymization and Pseudonymization Differ on Reversibility
 
-Nếu tổ chức giữ bảng:
+If the organization retains a table:
 
 ```text
 learner_id ↔ pseudo_id
 ```
 
-thì `pseudo_id` chỉ là một bí danh. Nếu bảng mapping bị xóa nhưng hành vi, vị trí, timestamp hoặc dataset khác vẫn liên kết được, việc mất bảng mapping **chưa tự chứng minh** output đã vô danh.
+then `pseudo_id` is merely an alias. Even if the mapping table is deleted, if behavior, locations, timestamps, or external datasets still link records, losing the mapping **does not automatically prove** the output is anonymous.
 
-Đánh giá phải xem **phương tiện có thể sử dụng một cách hợp lý** bởi các bên liên quan, không chỉ xem người phát triển hiện đang nhớ mật khẩu hay không.
+Assessment must consider **means reasonably likely to be used** by relevant parties—not merely whether current developers remember a secret.
 
-### 2.2. Hash email không đủ để ẩn danh
+### 2.2. Hashing Emails Is Insufficient for Anonymization
 
 ```text
 email: learner@example.test
 SHA-256(email): a long deterministic string
 ```
 
-Khi đầu vào từ tập email có thể đoán hoặc kiểm tra, kẻ có dữ liệu đối chiếu có thể hash lại và so sánh. Hash ổn định còn cho phép liên kết mọi sự kiện mang cùng mã.
+When inputs come from a guessable or testable set of emails, an attacker holding a reference list can re-hash and match. Deterministic hashes also link every event carrying the same digest.
 
-Ngay cả hash có salt/key được bảo vệ cũng không tự xóa mối liên hệ do các trường khác hoặc metadata. Nó có thể là một biện pháp **giảm liên kết** trong threat model cụ thể, không phải bằng chứng universal anonymity.
+Even protected salted/keyed hashes do not erase links created by other fields or metadata. It may serve as a **link-reduction** safeguard in a specific threat model, never universal proof of anonymity.
 
-### 2.3. Tính “không đảo ngược” cần hiểu đúng
+### 2.3. Understanding “Irreversibility” Properly
 
-Một phép biến đổi không thể giải ngược theo toán học **chưa chắc** làm mất khả năng suy ra người.
+A mathematically one-way transform **does not guarantee** eliminating individual inference.
 
-Ví dụ: Một giá trị `rare_disease=true` gắn với nhóm chỉ một người, dù xóa tên và ID, người biết thành viên nhóm vẫn có thể suy ra thông tin.
+Example: A `rare_disease=true` value on a one-person group still exposes that individual to anyone knowing group membership, even after stripping names and IDs.
 
-**Không thể đảo công thức** khác với **không thể nhận diện cá nhân bằng các phương tiện hợp lý**.
+**Inability to invert a formula** differs from **inability to identify an individual by reasonable means**.
 
-## 3. Ranh giới pháp lý và quản trị: khi nào được cân nhắc ẩn danh thay xóa?
+## 3. Legal and Governance Boundaries: When May Anonymization Substitute for Deletion?
 
-Không có quy tắc chung rằng **mọi yêu cầu xóa** đều có thể được thay bằng ẩn danh hóa. Tổ chức cần xét:
+No universal rule says **every deletion request** can be satisfied by anonymization. Organizations must examine:
 
-- **Vì sao muốn giữ kết quả:** thống kê, chất lượng dịch vụ, nghiên cứu, chứng minh nghĩa vụ, vận hành hay một mục đích mới?
-- **Dữ liệu cá nhân nguồn còn được dùng/giữ dựa trên điều kiện nào?** Việc tạo output không hợp thức hóa việc giữ dữ liệu gốc quá hạn.
-- **Luật áp dụng và định nghĩa ẩn danh:** phương tiện nhận diện hợp lý, khả năng liên kết, mức bảo đảm và yêu cầu đối với kết quả.
-- **Quyền của chủ thể:** xóa, rút đồng ý, hạn chế, phản đối hoặc các quyền khác có áp dụng? Đánh giá hậu quả ở từng giai đoạn.
-- **Ngoại lệ phải giữ:** có nghĩa vụ lưu hồ sơ đúng scope không? Ẩn danh có làm mất nghĩa vụ chứng cứ không?
-- **Dữ liệu nhạy cảm/trẻ em:** tác động có thể đặc biệt lớn, cần review sâu hơn.
-- **Người nhận và mục đích sử dụng output:** output dùng nội bộ hay công khai, có thể ghép nguồn ngoài nào?
-- **Khả năng chứng minh:** có kiểm thử, threat model, phân tích residual risk và phê duyệt thích hợp không?
+- **Why keep the output:** statistics, service quality, research, proving obligations, operations, or a new purpose?
+- **Under what condition is source personal data still held/used?** Creating outputs does not legitimize keeping raw source data past retention.
+- **Applicable law and anonymity definitions:** reasonably likely means, linkability, assurance levels, and output requirements.
+- **Subject rights:** do erasure, consent withdrawal, restriction, objection, or other rights apply? Evaluate impacts at every stage.
+- **Retention exceptions:** is there a scoped recordkeeping duty? Would anonymizing destroy required evidence?
+- **Sensitive / children's data:** impacts may be severe, requiring deeper review.
+- **Output recipients and uses:** internal vs. public, and what external sources can be joined?
+- **Provability:** do tests, threat models, residual-risk analyses, and proper approvals exist?
 
-### 3.1. Một nguyên tắc an toàn
+### 3.1. A Safe Rule of Thumb
 
-> Nếu chưa chứng minh được kết quả đã đạt trạng thái không còn nhận diện được theo bối cảnh áp dụng, **tiếp tục coi nó là dữ liệu cá nhân** và giữ đầy đủ kiểm soát mục đích, truy cập, retention, chia sẻ và quyền tương ứng.
+> Until an output is proven non-identifying in its applicable context, **continue treating it as personal data** with full controls over purpose, access, retention, sharing, and rights.
 
-**Không lấy `anonymized_at` làm giấy phép dùng dữ liệu vô hạn** nếu còn mã bền vững, nhóm quá nhỏ hoặc khả năng liên kết.
+**Never treat `anonymized_at` as a license for indefinite use** while persistent codes, tiny groups, or linkability remain.
 
-### 3.2. GDPR và khung pháp luật tại Việt Nam
+### 3.2. GDPR and Vietnam's Legal Framework
 
-Trong khung GDPR, Recital 26 thường được tham chiếu khi đánh giá việc dữ liệu đã được ẩn danh đến mức không còn liên quan tới một cá nhân có thể nhận diện, xét các phương tiện có khả năng được sử dụng một cách hợp lý. Pseudonymized data không tự ra khỏi phạm vi bảo vệ.
+Under GDPR, Recital 26 is commonly referenced when evaluating whether data has been anonymized such that individuals are no longer identifiable, accounting for means reasonably likely to be used. Pseudonymized data does not automatically leave regulatory scope.
 
-Tại Việt Nam và các khu vực khác, **định nghĩa dữ liệu cá nhân, quyền, việc xóa/tiêu hủy hoặc ẩn danh và các điều kiện liên quan** cần được xem theo luật hiện hành áp dụng cho hoạt động. **Không chuyển máy móc một tiêu chí GDPR thành kết luận pháp lý ở Việt Nam**, cũng không tự tuyên bố một phương pháp kỹ thuật đủ để miễn nghĩa vụ theo văn bản khác.
+In Vietnam and other jurisdictions, **definitions of personal data, rights, deletion/destruction or anonymization, and related conditions** must be verified against laws currently active for the activity. **Never mechanically convert a GDPR criterion into a legal ruling in Vietnam**, nor claim a technical method waives obligations under another statute.
 
-Luôn đối chiếu **pháp luật có hiệu lực tại thời điểm xử lý, loại chủ thể, mục đích, dữ liệu và trách nhiệm các bên**. Bài học không đặt một mốc thời gian “xóa trong N ngày” hay “k≥N luôn được coi ẩn danh” cho mọi trường hợp.
+Always check **laws in force at processing time, subject categories, purposes, data, and party duties**. This lesson sets no universal rule such as “delete in N days” or “k≥N always equals anonymous.”
 
-### 3.3. Ba lựa chọn khi mục đích cá nhân đã kết thúc
+### 3.3. Three Options When Personal Purposes End
 
-| Lựa chọn | Khi nào xem xét | Điểm cần chứng minh |
+| Option | When to Consider | What Must Be Proven |
 | --- | --- | --- |
-| **Xóa dữ liệu nguồn và bản sao trong phạm vi** | Không còn nhu cầu, không còn nghĩa vụ giữ hoặc quyền yêu cầu được áp dụng | Kế hoạch disposition và evidence toàn tuyến |
-| **Ẩn danh hóa kết quả rồi xử lý/xóa nguồn theo policy** | Có mục đích thống kê hợp lệ và output có thể đạt tiêu chí không nhận diện | Re-identification assessment, pipeline, deletion source và downstream |
-| **Giữ hạn chế dữ liệu cá nhân đúng phạm vi** | Có nghĩa vụ, quyền hoặc mục đích còn hiệu lực được xác minh | Căn cứ, scope, access, retention, review, không dùng tiếp ngoài purpose |
+| **Delete source data and in-scope copies** | No remaining need, retention duty, or erasure right applies | End-to-end disposition plan and evidence |
+| **Anonymize output then handle/delete source per policy** | Valid statistical purpose exists and output meets non-identification criteria | Re-identification assessment, pipeline, source and downstream deletion |
+| **Retain restricted personal data within exact scope** | Verified active duty, right, or purpose remains | Basis, scope, access, retention, reviews; zero out-of-scope use |
 
-Có thể kết hợp, ví dụ giữ chứng từ theo nghĩa vụ ở khu vực hạn chế, xóa dữ liệu marketing hết hạn và xuất báo cáo aggregate đã đánh giá. **Không có một nút `DELETE_OR_ANONYMIZE_ALL` phù hợp cho mọi tập dữ liệu**.
+Combinations work—for instance, keeping mandatory receipts in a restricted store, deleting expired marketing data, and publishing vetted aggregate reports. **No single `DELETE_OR_ANONYMIZE_ALL` button fits every dataset.**
 
-## 4. Nhận diện là phổ: nhìn cả dữ liệu phụ và người có khả năng ghép
+## 4. Identifiability Is a Spectrum: Consider Auxiliary Data and Linkers
 
-Một bản ghi không có tên vẫn có thể:
+A nameless record can still:
 
-- Cho phép phân biệt một người với mọi người khác (**singling out**).
-- Cho phép liên kết nhiều hoạt động của cùng người (**linkability**).
-- Cho phép suy ra một thuộc tính chưa công khai (**inference**).
-- Bị ghép với dữ liệu công khai về lớp, sự kiện, nghề nghiệp, thời gian.
-- Được đối chiếu với thông tin trong tay vendor/đối tác hoặc nhân viên.
-- Bị nhận diện qua những pattern hiếm, đặc biệt trong dữ liệu thời gian/vị trí.
-- Bị “dò” qua nhiều truy vấn để tìm ra giá trị cá nhân.
+- Distinguish one person from all others (**singling out**).
+- Connect multiple activities of the same person (**linkability**).
+- Deduce an undisclosed attribute (**inference**).
+- Join against public class, event, occupation, or schedule data.
+- Match against datasets held by vendors/partners or staff.
+- Identify via rare patterns, especially temporal/location traces.
+- Be “probed” across multiple queries to isolate an individual value.
 
-### 4.1. Ví dụ nhóm nhỏ và dữ liệu ngoài
+### 4.1. Small-Group and External-Data Example
 
-Một báo cáo ghi:
+A report states:
 
 ```text
 Course A, Week 42, completed_count = 1,
 average_score = 98
 ```
 
-Nếu trang sự kiện công khai ghi “khóa A tuần 42 chỉ có học viên Minh đăng ký”, ai biết điều đó có thể suy ra điểm của Minh. Dữ liệu không có tên trong báo cáo **nhưng có thể nhận diện qua nguồn ngoài**.
+If a public event page notes “only learner Minh enrolled in Course A in Week 42,” anyone knowing that deduces Minh's score. The report has no names **yet becomes identifiable via external sources**.
 
-### 4.2. Ba dạng tấn công cần thử
+### 4.2. Three Attacks to Test
 
-| Tấn công | Câu hỏi | Ví dụ |
+| Attack | Question | Example |
 | --- | --- | --- |
-| **Singling out** | Có thể tách một cá nhân ra từ dữ liệu? | Một tổ hợp tuổi–vùng–khóa học chỉ xuất hiện một lần |
-| **Linkability** | Có thể nối hai lần xuất hiện hay hai dataset? | UUID bền vững nối học tập, địa điểm, giao dịch |
-| **Inference** | Có thể suy ra thông tin riêng của người? | Một nhóm nhỏ có kết quả sức khỏe giống nhau |
+| **Singling out** | Can one individual be isolated from the dataset? | An age–region–course combination appears only once |
+| **Linkability** | Can two appearances or two datasets be joined? | Persistent UUID joins learning, location, and transactions |
+| **Inference** | Can private information about a person be deduced? | Everyone in a small cohort shares the same health outcome |
 
-Cần đánh giá cả **record-level re-identification** và **group-level inference harms**, tùy khung pháp luật và yêu cầu bảo vệ.
+Evaluate both **record-level re-identification** and **group-level inference harms**, depending on legal frameworks and protection needs.
 
-### 4.3. Ai là kẻ có khả năng nhận diện?
+### 4.3. Who Might Attempt Re-Identification?
 
-Threat model có thể gồm:
+Threat models may include:
 
-- Người dùng thông thường biết thông tin về lớp/sự kiện.
-- Người nhận báo cáo có database riêng.
-- Data Analyst với nhiều dashboard chồng lấp.
-- Nhân viên có quyền kết hợp dữ liệu nội bộ.
-- Vendor/Subprocessor giữ mapping hoặc logs.
-- Người tấn công có dữ liệu công khai hoặc từ sự cố khác.
-- Người được chia sẻ output nhiều lần qua API.
+- Ordinary users knowing class/event details.
+- Report recipients holding their own databases.
+- Data analysts querying overlapping dashboards.
+- Staff with privileges to join internal tables.
+- Vendors/subprocessors retaining mappings or logs.
+- Attackers holding public data or leaked breach datasets.
+- Callers querying API outputs repeatedly.
 
-Không nhất thiết giả định một đối tượng siêu năng lực biết mọi bí mật; nhưng cũng **không tự coi attacker không có dữ liệu phụ**. Ghi rõ assumptions và cập nhật theo thời gian.
+You need not assume an omniscient adversary knowing every secret, yet **never assume attackers lack auxiliary data**. Document assumptions and revisit them over time.
 
-## 5. Hai trục nguy cơ: khả năng nhận diện và tác động lên cá nhân
+## 5. Two Risk Axes: Identifiability and Individual Impact
 
 ```mermaid
 flowchart TD
-    SOURCE[Dataset gốc chứa dữ liệu cá nhân] --> PURPOSE[Purpose & retention/rights/legal review]
-    PURPOSE --> ALTERNATIVE{Có cần giữ output?}
-    ALTERNATIVE -->|Không| DELETE[Xóa / hạn chế theo policy]
-    ALTERNATIVE -->|Có| MIN[Giảm trường và độ chi tiết]
-    MIN --> TRANSFORM[Biến đổi: gộp, suppression, noise...]
+    SOURCE[Original dataset with personal data] --> PURPOSE[Purpose & retention/rights/legal review]
+    PURPOSE --> ALTERNATIVE{Need to keep output?}
+    ALTERNATIVE -->|No| DELETE[Delete / restrict per policy]
+    ALTERNATIVE -->|Yes| MIN[Minimize fields and granularity]
+    MIN --> TRANSFORM[Transform: aggregate, suppress, noise...]
     TRANSFORM --> ATTACK[Re-identification & disclosure testing]
-    ATTACK --> SAFE{Đủ bằng chứng phù hợp bối cảnh?}
-    SAFE -->|Chưa| REDESIGN[Thiết kế lại / giảm chi tiết / không phát hành]
+    ATTACK --> SAFE{Sufficient context-fit evidence?}
+    SAFE -->|No| REDESIGN[Redesign / coarsen / do not release]
     REDESIGN --> MIN
-    SAFE -->|Có theo review| APPROVE[Phê duyệt use case + audience + version]
-    APPROVE --> OUTPUT[Output store có kiểm soát]
-    OUTPUT --> RECHECK[Re-review trước chia sẻ mới hoặc nguồn ngoài đổi]
+    SAFE -->|Yes per review| APPROVE[Approve use case + audience + version]
+    APPROVE --> OUTPUT[Controlled output store]
+    OUTPUT --> RECHECK[Re-review before new sharing or aux-data shifts]
     SOURCE --> SCOPE[Source DSAR / retention disposition]
-    SCOPE --> REPLICAS[Downstream, cache, backup, vendors]
-    REPLICAS --> EVIDENCE[Bằng chứng và ngoại lệ]
+    SCOPE --> REPLICAS[Downstream, caches, backups, vendors]
+    REPLICAS --> EVIDENCE[Evidence and exceptions]
     OUTPUT --> EVIDENCE
 ```
 
-Quy trình có **hai đường song song**:
+The workflow runs **two parallel tracks**:
 
-1. Đánh giá và tạo output ít nhận diện.
-2. Xử lý dữ liệu nguồn và các bản sao theo retention, quyền và nghĩa vụ.
+1. Evaluating and producing low-identifiability outputs.
+2. Disposing of source data and copies per retention, rights, and duties.
 
-Không nối `APPROVE OUTPUT` trực tiếp tới `SOURCE DELETION COMPLETED` như thể hai việc là một.
+Never wire `APPROVE OUTPUT` straight to `SOURCE DELETION COMPLETED` as if they were one task.
 
-### 5.1. Một output có nguy cơ thấp nội bộ có thể không an toàn để công khai
+### 5.1. Low-Risk Internal Outputs May Be Unsafe Publicly
 
-Khi phát hành nội bộ cho nhóm nhỏ có quyền, người nhận và khả năng kết hợp được kiểm soát hơn. Nếu đưa cùng output lên Internet, khả năng người xem có dữ liệu phụ và tái xuất bản tăng.
+Internal releases to a small permissioned team limit recipients and linkage opportunities. Posting the same output on the public Internet widens access to auxiliary datasets and redistribution.
 
-Không có chuyện “đã ẩn danh cho một audience nên luôn ẩn danh cho mọi audience”. **Mục đích, recipient và môi trường** là một phần của kết luận.
+Never assume “anonymous for one audience means anonymous for every audience.” **Purpose, recipient, and environment** are integral to any conclusion.
 
-## 6. Cấu trúc một đánh giá ẩn danh hóa có thể kiểm toán
+## 6. Structure of an Auditable Anonymization Assessment
 
-Một bản ghi cần trả lời:
+A record should answer:
 
-1. **Dataset/source:** tên bảng, field, schema version, nơi lưu, data lineage.
-2. **Nhóm chủ thể:** người học, trẻ em, nhân viên, người giám hộ và dữ liệu về người thứ ba.
-3. **Mục đích nguồn và output:** hoạt động nào đang kết thúc, mục đích thống kê còn cần.
-4. **Điều kiện pháp lý và quyền:** căn cứ, notice, retention, DSAR, ngoại lệ, processing roles.
-5. **Proposed transformation:** loại bỏ, gộp, làm tròn, suppression, noise, key separation.
-6. **Recipient/audience:** nội bộ, nhóm khách hàng, public, vendor, API, tải file.
-7. **Auxiliary data:** nguồn bên nhận có thể kết hợp, thông tin công khai, các lần release trước.
+1. **Dataset/source:** table names, fields, schema version, storage locations, data lineage.
+2. **Subject groups:** learners, children, employees, guardians, and third-party data.
+3. **Source and output purposes:** which activity is ending vs. remaining statistical need.
+4. **Legal conditions and rights:** legal basis, notices, retention, DSARs, exceptions, processing roles.
+5. **Proposed transformation:** removal, aggregation, rounding, suppression, noise, key separation.
+6. **Recipients/audience:** internal, customer groups, public, vendors, APIs, file downloads.
+7. **Auxiliary data:** sources recipients could join, public info, prior releases.
 8. **Attack scenarios:** singling out, linkage, inference, differencing, membership.
-9. **Evaluation protocol:** môi trường, người test độc lập, tiêu chí, kết quả và hạn chế.
-10. **Utility:** mức thông tin cần để đạt purpose, tác động của suppression/noise.
-11. **Residual risk:** rủi ro còn lại và cách phản ứng nếu điều kiện đổi.
-12. **Source disposition:** xóa, hạn chế, legal hold và bản sao, không gộp với output.
-13. **Owner/approval/version:** người chịu trách nhiệm, ngày review, điều kiện hết hiệu lực.
-14. **Monitoring/change triggers:** output mới, phạm vi công khai, dữ liệu phụ, thuật toán, vendor, luật.
-15. **Evidence:** test results, truy vấn, code commit, policy version, audit được bảo vệ.
+9. **Evaluation protocol:** environment, independent testers, criteria, outcomes, and limits.
+10. **Utility:** granularity required for purpose; impact of suppression/noise.
+11. **Residual risk:** remaining risk and response plan if conditions shift.
+12. **Source disposition:** deletion, restriction, legal holds, and copies—separate from output.
+13. **Owner/approval/version:** accountable party, review date, expiry conditions.
+14. **Monitoring/change triggers:** new outputs, public exposure, auxiliary data, algorithms, vendors, laws.
+15. **Evidence:** test results, queries, code commits, policy versions, protected audits.
 
-Một tài liệu chỉ ghi `method=remove_email`, `status=APPROVED` là **không đủ** để đánh giá khả năng nhận diện.
+A record stating merely `method=remove_email`, `status=APPROVED` is **insufficient** to assess identifiability.
 
-## 7. Kỹ thuật 1: loại bỏ định danh trực tiếp và giảm độ chi tiết
+## 7. Technique 1: Removing Direct Identifiers and Reducing Granularity
 
-Những thao tác có ích ban đầu:
+Helpful initial steps:
 
-- Bỏ họ tên, email, số điện thoại, giấy tờ, địa chỉ chính xác, token.
-- Bỏ ID bền vững hoặc mapping khi không cần; không phát pseudo ID chỉ để thuận tiện join.
-- Làm tròn hoặc nhóm thời gian (giây → tuần/tháng) khi vẫn đạt mục đích.
-- Làm thô địa điểm (GPS → vùng lớn) nếu thực sự đủ và an toàn.
-- Gộp độ tuổi thành khoảng thích hợp thay giữ ngày sinh.
-- Bỏ sự kiện hiếm hoặc những tổ hợp dễ nhận diện.
-- Chỉ lấy những cột thật sự cần thiết cho báo cáo.
-- Giới hạn thời gian và phạm vi thống kê thay lưu lịch sử cá nhân.
+- Drop names, emails, phone numbers, ID numbers, exact addresses, tokens.
+- Drop persistent IDs or mappings when unneeded; do not mint pseudo-IDs merely for join convenience.
+- Round or bucket timestamps (seconds → weeks/months) where purpose allows.
+- Coarsen locations (GPS → broad region) if genuinely sufficient and safe.
+- Group ages into bands instead of keeping birthdates.
+- Drop rare events or easily identifiable combinations.
+- Select only columns genuinely necessary for the report.
+- Bound timeframes and statistical scopes instead of keeping personal histories.
 
-Tất cả chỉ là **ứng viên giảm rủi ro**; sau biến đổi vẫn cần đánh giá kết quả.
+All of these are **risk-reduction candidates**; post-transform outputs still require evaluation.
 
-### 7.1. Ví dụ không đủ: xóa email, giữ ID và timestamp
+### 7.1. Insufficient Example: Dropping Email While Keeping ID and Timestamp
 
 ```sql
--- Chưa phải anonymization:
+-- Not anonymization yet:
 SELECT learner_id, course_id, completed_at, quiz_score
 FROM learning_completion;
 ```
 
-`learner_id` tiếp tục là khóa liên kết, `completed_at` cụ thể có thể giúp nhận diện. Tên biến `export_anonymous_progress` không thay sự thật.
+`learner_id` remains a linkage key, and exact `completed_at` can enable identification. Naming a variable `export_anonymous_progress` changes nothing.
 
-### 7.2. Ví dụ có khả năng giảm rủi ro: thống kê theo tuần
+### 7.2. Potentially Risk-Reducing Example: Weekly Statistics
 
 ```sql
 SELECT course_id,
@@ -278,17 +278,17 @@ WHERE completed_at IS NOT NULL
 GROUP BY course_id, DATE_TRUNC('week', completed_at);
 ```
 
-Kết quả này **chưa được chứng minh ẩn danh** vì có thể có nhóm bằng 1, khóa học hiếm hoặc so sánh chồng lấp. Nó là bước đầu để đánh giá, không phải kết luận pháp lý.
+This output is **not yet proven anonymous**, because cohorts of size 1, rare courses, or overlapping comparisons may exist. It is a starting point for review, not a legal conclusion.
 
-### 7.3. Không giữ ID bền vững trong output nếu không cần
+### 7.3. Omit Persistent IDs from Outputs When Unneeded
 
-Một dashboard tổng hợp theo khóa/tuần không cần `learner_id`, `email_hash`, `device_fingerprint`. Để lại các trường đó làm tăng khả năng linkage và có thể làm mất mục tiêu anonymization.
+A weekly course completion dashboard does not need `learner_id`, `email_hash`, or `device_fingerprint`. Leaving them in expands linkage risk and defeats anonymization.
 
-## 8. Kỹ thuật 2: suppression và ngưỡng nhóm
+## 8. Technique 2: Suppression and Group Thresholds
 
-**Suppression** nghĩa là không xuất những nhóm hoặc ô thống kê có nguy cơ cao, chẳng hạn nhóm có quá ít người.
+**Suppression** withholds high-risk cells or groups, such as cohorts containing too few people.
 
-Ví dụ một policy nội bộ **minh họa** không xuất nhóm có dưới 10 người đóng góp:
+Example of an **illustrative** internal policy withholding cohorts under 10 contributors:
 
 ```sql
 WITH one_contribution_per_learner AS (
@@ -311,174 +311,174 @@ FROM grouped
 WHERE contributor_count >= 10;
 ```
 
-**10 không phải ngưỡng luật hoặc mức bảo đảm ẩn danh.** Kể cả nhóm 10 người, một người biết 9 người khác hoặc có dataset phụ vẫn có thể suy ra người thứ 10; các báo cáo có ô bị ẩn cũng có thể bị suy luận bằng phép trừ.
+**10 is neither a statutory threshold nor an anonymity guarantee.** Even in a group of 10, someone knowing 9 participants or holding auxiliary data can infer the 10th; suppressed cells can also be deduced via subtraction across totals.
 
-### 8.1. Primary và complementary suppression
+### 8.1. Primary and Complementary Suppression
 
-Giả sử báo cáo cho biết:
+Suppose a report states:
 
 ```text
-Tổng số người: 100
-Nhóm A: 95
-Nhóm B: không công bố (< 10)
+Total people: 100
+Group A: 95
+Group B: suppressed (< 10)
 ```
 
-Người đọc có thể suy ra **B = 5** bằng phép trừ. Chỉ ẩn ô B là chưa đủ; có thể cần **complementary suppression** hoặc thiết kế khác.
+Readers deduce **B = 5** by subtraction. Suppressing cell B alone fails; **complementary suppression** or alternative reporting is needed.
 
-### 8.2. Ngưỡng theo contributor, không chỉ event
+### 8.2. Threshold by Contributor, Not Just Events
 
-Nếu một người tạo 100 event và người khác chỉ một, `COUNT(*)=101` không có nghĩa có 101 người độc lập. Với mục tiêu giới hạn nhóm nhỏ, phải xem **số chủ thể đóng góp phân biệt**, khả năng một người tạo nhiều dòng và phương pháp thống kê.
+If one user generates 100 events and another generates 1, `COUNT(*)=101` does not mean 101 independent people. Small-group protection must count **distinct contributing subjects**, bounding multi-row contributions and statistical exposure.
 
-### 8.3. Không phát hành nhiều breakdown để “bù” suppress
+### 8.3. Do Not Release Overlapping Breakdowns That Undo Suppression
 
-Một dashboard có thể suppress ô nhỏ trong báo cáo theo tuổi nhưng cho phép lọc theo khu vực, khóa, ngày, giới tính và thiết bị. Kết hợp các filter có thể tạo nhóm bằng 1.
+A dashboard may suppress small age cells yet allow filtering by region, course, date, gender, and device. Combining filters can isolate a single individual.
 
-Cần kiểm soát **toàn bộ query surface**, không chỉ một SELECT đã được test.
+Control the **entire query surface**, not just one tested `SELECT`.
 
-## 9. Kỹ thuật 3: k-anonymity và giới hạn
+## 9. Technique 3: k-Anonymity and Its Limits
 
-**k-anonymity** ở mức trực giác yêu cầu mỗi tổ hợp giá trị của các **quasi-identifiers** được chọn xuất hiện ở ít nhất `k` bản ghi trong dữ liệu phát hành.
+Intuitively, **k-anonymity** requires every combination of selected **quasi-identifiers** to appear in at least `k` records of a released dataset.
 
-Ví dụ quasi-identifiers:
+Example quasi-identifiers:
 
 ```text
 age_band + city_region + enrollment_month + course_type
 ```
 
-Để đạt ngưỡng minh họa `k=5`, hệ thống có thể nhóm tuổi, tăng độ rộng vùng và gộp các tháng hiếm. Nhưng cần hiểu:
+To meet an illustrative `k=5`, systems group ages, widen regions, and merge rare months. However:
 
-1. Lựa chọn quasi-identifiers có thể **thiếu** biến vẫn liên kết được.
-2. Bản ghi có thể có những thông tin nhạy cảm **giống nhau** trong cả nhóm.
-3. Người tấn công có thể có dữ liệu phụ làm giảm tập ứng viên.
-4. Nhiều lần phát hành có thể ghép lại để nhận diện.
-5. Nếu `k=5` chỉ tính theo dòng và một người có nhiều dòng, mức bảo vệ bị hiểu sai.
-6. Dữ liệu hành vi, vị trí, thời gian rất nhiều chiều khó thỏa k-anonymity mà vẫn hữu ích.
-7. Thành công theo tiêu chí k không đồng nghĩa **đạt định nghĩa ẩn danh theo pháp luật**.
+1. Chosen quasi-identifiers may **miss** other linkable variables.
+2. Records in a group may share **identical** sensitive values.
+3. Attackers may hold auxiliary data shrinking the candidate set.
+4. Multiple releases can be intersected to re-identify individuals.
+5. Counting rows for `k=5` when one person has multiple rows misrepresents protection.
+6. High-dimensional behavioral, location, and temporal data rarely achieves `k`-anonymity while staying useful.
+7. Satisfying a `k` metric does not automatically mean **meeting legal definitions of anonymity**.
 
-### 9.1. Homogeneity attack
+### 9.1. Homogeneity Attack
 
-Một nhóm 10 người không phân biệt được bằng quasi-identifiers, nhưng **cả 10 có cùng giá trị nhạy cảm**. Kẻ biết một người nằm trong nhóm có thể suy ra giá trị đó dù không xác định chính xác dòng nào.
+Ten records share identical quasi-identifiers, yet **all 10 carry the same sensitive value**. Anyone knowing a person sits in that group deduces their sensitive value without pinning down a specific row.
 
-### 9.2. Background-knowledge attack
+### 9.2. Background-Knowledge Attack
 
-Người ngoài biết người học đang tham gia một lớp rất hiếm và sống ở vùng nhỏ. Hai dữ kiện đó có thể đủ để khoanh một bản ghi dù output đã gộp tuổi thành khoảng.
+An outsider knows a learner takes a rare course and lives in a small town. Those two facts narrow down the record even after age banding.
 
-### 9.3. Những công cụ liên quan
+### 9.3. Related Tools
 
-- **l-diversity:** nhằm yêu cầu nhóm có sự đa dạng nhất định về giá trị nhạy cảm; vẫn có giới hạn với phân bố lệch hoặc giá trị tương đồng.
-- **t-closeness:** xem mức khác biệt phân bố thuộc tính nhạy cảm trong nhóm so với tổng thể; vẫn không tự giải quyết tấn công đa lần, auxiliary data, mục đích hay luật.
-- **Generalization:** giảm độ chi tiết.
-- **Suppression:** loại bỏ hàng/ô/tổ hợp có rủi ro.
-- **Microaggregation:** gộp nhóm và đại diện bằng giá trị tóm tắt, cần đánh giá tính tiện ích và rủi ro.
+- **l-diversity:** requires groups to contain diverse sensitive values; still vulnerable to skewed distributions or semantically similar values.
+- **t-closeness:** bounds the distribution gap of sensitive attributes between a group and the overall population; does not automatically address multi-release attacks, auxiliary data, purposes, or law.
+- **Generalization:** reduces precision.
+- **Suppression:** drops risky rows/cells/combinations.
+- **Microaggregation:** clusters records and publishes group summaries; requires utility and risk evaluation.
 
-Không chọn một kỹ thuật chỉ vì “đã có thư viện”. Mỗi kỹ thuật đáp ứng một threat model nhất định và cần **test trên dataset/purpose/audience cụ thể**.
+Never pick a technique solely because “a library exists.” Each addresses specific threat models and requires **testing on the concrete dataset, purpose, and audience**.
 
-## 10. Kỹ thuật 4: differential privacy và cách hiểu đúng
+## 10. Technique 4: Differential Privacy and Using It Properly
 
-**Differential privacy (DP)** là một khung bảo đảm toán học về sự thay đổi phân phối kết quả khi dữ liệu của một cá nhân được thêm/bớt theo một quan hệ lân cận đã định nghĩa. Nó thường được dùng cho **các thống kê hoặc cơ chế phát hành có kiểm soát**, không tự biến mọi bảng dữ liệu gốc thành anonymous.
+**Differential privacy (DP)** is a mathematical framework bounding how output distributions shift when one individual's data is added or removed under a defined neighboring relation. It is typically applied to **controlled statistics or release mechanisms**, never automatically turning arbitrary raw tables anonymous.
 
-Các thành phần cần xác định:
+Required specifications:
 
-- **Unit of privacy:** một event, một record hay **một người**?
-- **Neighboring datasets:** khác nhau thế nào? Thêm/bớt toàn bộ đóng góp một người hay chỉ một dòng?
-- **Sensitivity:** một người có thể làm thay đổi thống kê bao nhiêu?
-- **Contribution bounding:** một người có thể đóng góp bao nhiêu lần?
-- **Mechanism:** Laplace, Gaussian hoặc cơ chế được phân tích phù hợp.
-- **Privacy parameters:** `ε` (epsilon), `δ` (delta) khi áp dụng và ý nghĩa theo cơ chế.
-- **Composition/privacy budget:** nhiều truy vấn/release tiêu hao mức bảo vệ ra sao?
-- **Trusted computation boundary:** ai thấy dữ liệu gốc trước khi thêm noise?
-- **Disclosure channel:** chỉ output đã áp dụng DP hay có cả debug logs, raw exports?
-- **Utility/privacy trade-off:** kết quả còn đủ hữu ích, sai số được hiểu và công bố đúng không?
+- **Unit of privacy:** one event, one record, or **one person**?
+- **Neighboring datasets:** adding/removing an entire person's contributions or just one row?
+- **Sensitivity:** how much can one person shift the statistic?
+- **Contribution bounding:** how many times can one person contribute?
+- **Mechanism:** Laplace, Gaussian, or suitably analyzed mechanism.
+- **Privacy parameters:** `ε` (epsilon), `δ` (delta) where applicable, and mechanism semantics.
+- **Composition / privacy budget:** how multiple queries/releases consume privacy guarantees?
+- **Trusted computation boundary:** who sees raw data prior to noise addition?
+- **Disclosure channel:** only DP outputs, or do debug logs and raw exports leak?
+- **Utility/privacy trade-off:** do results stay useful, and is error understood and disclosed?
 
-### 10.1. Kết quả DP không xóa dữ liệu nguồn
+### 10.1. DP Outputs Do Not Delete Source Data
 
-Ngay cả khi endpoint công bố count có DP tốt, server vẫn có thể giữ full bảng nguồn, backup, event logs và training data. Phải có **retention policy và deletion/rights workflow riêng cho source**.
+Even with a sound DP count endpoint, servers may keep full source tables, backups, event logs, and training data. Maintain **separate retention policies and deletion/rights workflows for sources**.
 
-### 10.2. “Cộng noise ngẫu nhiên” không đủ để tuyên bố DP
+### 10.2. “Adding Random Noise” Is Not DP
 
-Một phép:
+Computing:
 
 ```text
 released_count = raw_count + randomNoise()
 ```
 
-không tự có bảo đảm DP. Cần xác định **cơ chế được phân tích**, sensitivity, contribution bound, randomness, tham số, query budget và tính đúng đắn của implementation.
+does not establish DP guarantees. You need **analyzed mechanisms**, sensitivity, contribution bounds, randomness quality, parameters, query budgets, and verified implementations.
 
-### 10.3. Differential privacy không có nghĩa rủi ro bằng 0
+### 10.3. Differential Privacy Does Not Mean Zero Risk
 
-DP giới hạn mức thông tin mà output tiết lộ về đóng góp cá nhân theo mô hình đã định, nhưng không:
+DP bounds per-individual disclosure under a modeled definition, yet does not:
 
-- Xóa thông tin trong hệ thống nguồn.
-- Miễn một hoạt động khỏi nghĩa vụ luật chỉ bằng tham số epsilon.
-- Bảo đảm thống kê không chứa thông tin suy luận về một nhóm.
-- Xử lý việc vendor dùng raw records cho purpose mới.
-- Ngăn một API debug hoặc endpoint khác trả raw data.
-- Bảo đảm chất lượng thống kê nếu noise không được thiết kế phù hợp.
+- Delete records in source systems.
+- Exempt an activity from legal duties via an epsilon number alone.
+- Prevent statistical inference about groups.
+- Address vendors reusing raw records for new purposes.
+- Stop debug APIs or other endpoints from returning raw rows.
+- Guarantee statistical utility if noise is poorly calibrated.
 
-**Không có một giá trị `ε` “chuẩn toàn ngành” cho mọi trường hợp.** Các tham số cần được đội có chuyên môn thống kê/privacy review trong bối cảnh số lượng người, số lần release, độ nhạy và harm.
+**No universal “industry-standard `ε`” fits every case.** Statistical/privacy specialists must review parameters given population size, release count, sensitivity, and potential harm.
 
-## 11. Synthetic data và mô hình học máy: không mặc định là ẩn danh
+## 11. Synthetic Data and ML Models: Never Anonymous by Default
 
-**Synthetic data** là dữ liệu được tạo theo quy trình mô phỏng/học phân phối. Nó có thể hữu ích khi thử phần mềm hoặc phân tích, nhưng không tự chứng minh đã ẩn danh:
+**Synthetic data** is generated by modeling/sampling distributions. Helpful for software testing or analysis, yet never self-provingly anonymous:
 
-- Mô hình sinh có thể **memorize** bản ghi hiếm.
-- Output có thể tái tạo chuỗi văn bản, ảnh hoặc đặc trưng cụ thể.
-- Membership inference có thể suy đoán một người có trong training set.
-- Model inversion hoặc extraction có thể làm lộ thông tin.
-- Metadata, prompt logs, labels và embeddings có thể liên kết danh tính.
-- Dùng dữ liệu nguồn để huấn luyện synthetic generator vẫn là xử lý cần mục đích, điều kiện và retention.
-- Model, checkpoints, datasets, backups có vòng đời riêng.
+- Generative models may **memorize** rare records.
+- Outputs may reproduce exact text strings, images, or traits.
+- Membership inference can determine whether someone was in the training set.
+- Model inversion or extraction can leak training details.
+- Metadata, prompt logs, labels, and embeddings can link identities.
+- Training a synthetic generator on source personal data remains processing requiring purpose, legal basis, and retention.
+- Models, checkpoints, datasets, and backups carry separate lifecycles.
 
-### 11.1. Ba lớp cần đánh giá với AI
+### 11.1. Three Layers to Assess with AI
 
-| Lớp | Câu hỏi | Rủi ro |
+| Layer | Questions | Risks |
 | --- | --- | --- |
-| **Training/input data** | Có dữ liệu cá nhân nào dùng để huấn luyện? | Purpose, consent khi cần, retention, vendor |
-| **Model artifact** | Mô hình có ghi nhớ hoặc tiết lộ cá nhân? | Extraction, membership, inversion |
-| **Output/synthetic data** | Người nhận có suy ra người thật hay ghép dữ liệu? | Reidentification, quá chi tiết, dùng tiếp |
+| **Training/input data** | Is personal data used for training? | Purpose, consent where needed, retention, vendors |
+| **Model artifact** | Does the model memorize or leak individuals? | Extraction, membership, inversion |
+| **Output/synthetic data** | Can recipients deduce real people or join records? | Re-identification, excessive detail, secondary reuse |
 
-Không khẳng định “đã xóa training data thì model hoàn toàn không chứa thông tin về nó” hoặc “chỉ cần machine unlearning là đã xóa mọi dấu vết”. Việc chứng minh xóa ảnh hưởng từ mô hình phụ thuộc kiến trúc và bài toán; cần nghiên cứu, kiểm chứng và quản trị riêng.
+Never claim “deleting training data clears all info from the model” or “machine unlearning wiped every trace.” Proving removal of model influence depends on architecture and task; it demands specialized research, verification, and governance.
 
-## 12. Dữ liệu phi cấu trúc: log, ảnh, âm thanh, văn bản, vectors
+## 12. Unstructured Data: Logs, Images, Audio, Text, Vectors
 
-Một phép `DROP COLUMN email` không xử lý:
+Running `DROP COLUMN email` misses:
 
-- Email nằm trong `support_note`.
-- Tên/địa chỉ xuất hiện trong ảnh chụp màn hình hoặc PDF.
-- Thông tin vị trí trong metadata ảnh (EXIF).
-- Giọng nói và nội dung trong recording.
-- Token và địa chỉ IP trong log.
-- Nội dung riêng tư trong prompt/response AI.
-- Dấu nhận diện trong embedding hoặc vector database.
-- Văn bản có chi tiết hiếm dù các tên đã được thay.
+- Emails inside `support_note`.
+- Names/addresses inside screenshots or PDFs.
+- Location coordinates inside image metadata (EXIF).
+- Voices and spoken details in recordings.
+- Tokens and IP addresses in logs.
+- Private details inside AI prompts/responses.
+- Identifying signals inside embeddings or vector databases.
+- Free text containing rare details even after replacing names.
 
-### 12.1. Redaction cần kiểm tra ngữ nghĩa
+### 12.1. Redaction Requires Semantic Review
 
-Một công cụ NER có thể tìm tên, số điện thoại nhưng bỏ sót:
+An NER tool may catch names and phone numbers while missing:
 
-> “Tôi là người duy nhất học khóa X vào đêm 12/8 tại cơ sở Y.”
+> “I was the only student attending Course X on the night of August 12 at Campus Y.”
 
-Ngay cả khi không có tên, tổ hợp thông tin hiếm có thể cho phép nhận diện.
+Even nameless, rare combinations enable identification.
 
-Redaction cần test theo domain, ngôn ngữ, loại văn bản, dataset và threat model, không chỉ unit test regex.
+Test redaction against domain, language, document type, dataset, and threat model—not just regex unit tests.
 
-### 12.2. Hình ảnh, audio và video
+### 12.2. Images, Audio, and Video
 
-Làm mờ mặt hoặc làm biến dạng giọng nói có thể giảm nhận diện, nhưng:
+Blurring faces or distorting voices reduces identifiability, yet:
 
-- Trang phục, địa điểm, sự kiện và người đi cùng có thể giúp nhận ra.
-- Metadata hoặc phiên bản gốc còn trong object storage.
-- Thumbnail, CDN, cache và backup có bản sao.
-- Model embedding/face recognition hoặc speaker fingerprint còn lưu.
-- Bản export đã được chia sẻ ra ngoài khó thu hồi.
+- Clothing, backgrounds, events, and companions may still identify people.
+- Metadata or original versions may sit in object storage.
+- Thumbnails, CDNs, caches, and backups hold copies.
+- Face-recognition embeddings or speaker fingerprints may remain stored.
+- Externally shared exports are hard to recall.
 
-Trong một số tình huống, **không giữ hoặc không công bố media** an toàn hơn cố ẩn danh.
+In many cases, **not retaining or not publishing media** is safer than attempting anonymization.
 
-## 13. Thời gian và địa điểm: dữ liệu nhiều chiều rất dễ liên kết
+## 13. Time and Location: High-Dimensional Data Links Easily
 
-Dữ liệu di chuyển, hành trình nhấp chuột hoặc thời điểm học có nhiều điểm đặc trưng. Dù thay tên bằng `anon_user_001`, pattern có thể duy nhất.
+Mobility traces, clickstreams, or study timestamps carry high uniqueness. Even after replacing names with `anon_user_001`, patterns may be unique.
 
-### 13.1. Ví dụ
+### 13.1. Example
 
 ```text
 pseudo_id, lesson_id, event_time, geohash
@@ -486,75 +486,76 @@ A1, lesson-7, 2026-09-09T01:02:04Z, ...
 A1, lesson-9, 2026-09-09T01:07:11Z, ...
 ```
 
-Dữ liệu từ lịch học công khai hoặc vị trí nơi làm việc có thể nối với những timestamp cụ thể. Chuyển timestamp sang ngày/tuần và vị trí sang vùng lớn **có thể** giảm rủi ro; vẫn phải kiểm tra nhóm hiếm, số lần release và khả năng liên kết.
+Public class schedules or workplace attendance can link directly to exact timestamps. Coarsening timestamps to days/weeks and locations to large regions **may** cut risk, yet rare cohorts, release counts, and linkage still need testing.
 
-### 13.2. Không giữ chuỗi định danh chỉ để nối sự kiện nhiều năm
+### 13.2. Never Keep Persistent IDs Merely to Join Years of Events
 
-Nếu mục đích là số lượt hoàn thành theo tuần, không nên giữ `pseudo_id` bền vững trong tập xuất để dễ join về sau. Khả năng join dài hạn chính là một nguồn **privacy risk**.
+If the goal is weekly completions, omit persistent `pseudo_id` from exports intended solely for easy future joins. Long-term joinability is a primary **privacy risk**.
 
-### 13.3. Độ chi tiết và utility
+### 13.3. Granularity vs. Utility
 
-Giảm dữ liệu quá mức có thể khiến báo cáo không còn hữu ích. Phải ghi rõ **mục đích**, tiêu chí chất lượng thống kê và giới hạn rủi ro, thay vì cố biến mọi tập dữ liệu thành “anonymous” bằng một ngưỡng cứng mà không kiểm tra.
+Over-coarsening can destroy report utility. State **purpose**, statistical quality criteria, and risk bounds rather than forcing every dataset through a hard threshold unchecked.
 
-## 14. Khi nào lựa chọn ẩn danh hóa có thể phù hợp?
+## 14. When Might Choosing Anonymization Be Appropriate?
 
-| Tình huống | Phương án có thể xem | Điều kiện cần |
+| Scenario | Option to Consider | Necessary Conditions |
 | --- | --- | --- |
-| Báo cáo tổng hoàn thành theo khóa sau khi các hồ sơ chi tiết hết hạn | Aggregate đã đánh giá, xóa nguồn theo policy | Không suy ra cá nhân từ nhóm nhỏ/báo cáo chồng lấp |
-| Thống kê xu hướng sản phẩm dài hạn | Series đã giảm chi tiết/đánh giá | Không còn ID/pattern liên kết và query surface được kiểm soát |
-| Phân tích năng lực hạ tầng | Metrics không gắn user hoặc đã được đánh giá | Không giữ IP, device ID hoặc log thô không cần |
-| Dữ liệu thử nghiệm | Dữ liệu giả lập hoặc synthetic đã kiểm tra | Không sao chép/memorize trường hợp thật |
-| Công bố nghiên cứu | Output an toàn theo đánh giá chuyên sâu | Đạo đức, luật, disclosure testing và giới hạn audience |
-| Đánh giá hiệu quả học theo nhóm | Kết quả aggregate có suppression/noise phù hợp | Không tiết lộ điểm cá nhân của nhóm nhỏ |
-| Chứng từ cần lưu theo nghĩa vụ | Có thể giữ hạn chế dữ liệu cần, không nhất thiết thay xóa bằng ẩn danh | Không phá hủy chứng cứ phải lưu hoặc dùng cho purpose khác |
-| Yêu cầu xóa tất cả dữ liệu cá nhân, không còn căn cứ giữ | Xóa hoặc xử lý theo quyền/ngoại lệ đã xác minh | Không tự giữ hồ sơ giả danh dưới nhãn anonymous |
-| Hồ sơ sức khỏe, trẻ em hoặc hành vi hiếm | Có thể nên không phát hành dữ liệu chi tiết | Đánh giá harm và khả năng nhận diện đặc biệt nghiêm |
-| Dataset dùng để training AI | Cần phương án và đánh giá riêng cho data/model | Không coi embeddings hoặc weights là đã anonymized |
+| Course completion totals after detailed records expire | Assessed aggregates; delete source per policy | No inference of individuals from small groups/overlapping reports |
+| Long-term product trend statistics | Coarsened/assessed series | No linking IDs/patterns; query surface controlled |
+| Infrastructure capacity analytics | Non-user metrics or assessed stats | No unnecessary IPs, device IDs, or raw logs |
+| Test datasets | Synthetic or checked fake data | Zero copied/memorized real cases |
+| Research publications | Safe outputs per deep assessment | Ethics, law, disclosure testing, audience limits |
+| Cohort learning efficacy evaluation | Aggregated stats with suppression/noise | Never reveal individual scores in small groups |
+| Receipts under mandatory retention | Restricted retention of needed subset; not replacing deletion | Do not destroy mandatory evidence or repurpose |
+| Erasure request for all personal data, no retention basis | Delete/handle per verified rights/exceptions | Never keep pseudonymized profiles labeled anonymous |
+| Health, children's, or rare behavioral data | Often withhold detailed outputs | Especially strict harm and identifiability review |
+| AI training datasets | Separate data/model assessment and plan | Never treat embeddings or weights as anonymized |
 
-**Một quyết định đúng có thể là “không thể ẩn danh đủ an toàn cho mục đích dự kiến, cần xóa hoặc không phát hành”**. Đó là kết quả đánh giá có giá trị, không phải thất bại của kỹ thuật.
-## 15. Case study đầy đủ: báo cáo hoàn thành khóa học sau khi dữ liệu chi tiết hết hạn
+**A valid assessment outcome can be “cannot anonymize safely enough for the intended purpose; delete or do not release.”** That is sound governance, not engineering failure.
 
-**Bối cảnh:** Một nền tảng muốn tiếp tục biết **xu hướng hoàn thành khóa học theo tuần** để cải thiện nội dung. Hệ thống gốc có email, ID học viên, bài làm, điểm, các event và thời điểm. Thời hạn lưu từng hồ sơ cá nhân được quản trị theo mục đích; nhóm báo cáo muốn giữ kết quả tổng hợp lâu hơn khi được phép.
+## 15. Full Case Study: Course Completion Reports After Detailed Data Expires
 
-### 15.1. Phân rã câu hỏi
+**Context:** A platform wants ongoing **weekly course completion trends** to improve content. Source systems hold emails, learner IDs, coursework, scores, events, and timestamps. Individual profile retention is purpose-governed; reporting teams wish to keep aggregate trends longer where permitted.
 
-| Câu hỏi | Phân tích cần thực hiện |
+### 15.1. Decomposing Questions
+
+| Question | Analysis Required |
 | --- | --- |
-| Mục đích output? | Đếm số người hoàn thành một khóa theo tuần, không xếp hạng cá nhân |
-| Có cần email? | Không, nếu chỉ đếm và không liên hệ người học |
-| Có cần ID người học? | Có thể cần **tạm trong vùng tính toán được bảo vệ** để đếm người phân biệt; không cần trong output |
-| Có cần điểm và timestamp chính xác? | Không nếu mục tiêu chỉ là completed count theo tuần |
-| Nhóm nhỏ thì sao? | Không phát hành nếu chưa xử lý nguy cơ |
-| Dữ liệu nguồn đã hết hạn? | Không giữ lâu chỉ để chờ tạo aggregate; xử lý theo policy/quyền |
-| Bên nhận? | BI nội bộ hoặc bên ngoài; mỗi audience làm đổi threat model |
-| Có được công khai? | Chỉ khi review đúng **artifact cụ thể** và khả năng đối chiếu |
-| Bằng chứng? | Query/schema version, test, risk assessment, duyệt release, source disposition |
-| Có output từ nhiều lần release? | Phải đánh giá phép trừ và thông tin tích lũy |
+| Output purpose? | Count weekly completions per course, not rank individuals |
+| Need emails? | No, if solely counting without contacting learners |
+| Need learner IDs? | May be needed **temporarily inside protected compute** for distinct counts; omitted from output |
+| Need scores and exact timestamps? | No, if only weekly completion counts are needed |
+| What about small groups? | Withhold until risk is mitigated |
+| Source data expired? | Do not keep source late just to compute aggregates; handle per policy/rights |
+| Recipients? | Internal BI or external; each audience alters threat models |
+| Public release? | Only after reviewing the exact **artifact** and cross-checkability |
+| Evidence? | Query/schema versions, tests, risk review, release approval, source disposition |
+| Multiple releases? | Assess subtraction and cumulative exposure |
 
-### 15.2. Data flow đề xuất
+### 15.2. Proposed Dataflow
 
 ```mermaid
 flowchart TD
     SOURCE[(Learning completion source / PII)] --> GATE[Purpose, retention, rights gate]
-    GATE -->|Không đủ điều kiện xử lý| HOLD[Không tạo báo cáo mới]
-    GATE -->|Đủ điều kiện| QUERY[Scoped aggregate trong vùng an toàn]
-    QUERY --> BOUND[Đếm đóng góp theo người, không xuất ID]
+    GATE -->|Ineligible for processing| HOLD[Do not generate new report]
+    GATE -->|Eligible| QUERY[Scoped aggregate in secure boundary]
+    QUERY --> BOUND[Count distinct contributors; omit IDs]
     BOUND --> SMALL[Small-group / differencing review]
-    SMALL -->|Rủi ro chưa xử lý| NO[Không công bố / thiết kế lại]
-    SMALL -->|Đủ bằng chứng| ARTIFACT[Immutable aggregate artifact]
-    ARTIFACT --> REVIEW[Privacy risk review / approval theo digest]
-    REVIEW -->|Không đủ| NO
-    REVIEW -->|Phê duyệt có phạm vi| RELEASE[Approved recipient / report]
+    SMALL -->|Unresolved risk| NO[Do not publish / redesign]
+    SMALL -->|Sufficient evidence| ARTIFACT[Immutable aggregate artifact]
+    ARTIFACT --> REVIEW[Privacy risk review / digest-bound approval]
+    REVIEW -->|Insufficient| NO
+    REVIEW -->|Scoped approval| RELEASE[Approved recipient / report]
     SOURCE --> RETENTION[Retention & deletion workflow]
-    RETENTION --> COPY[Replica / cache / warehouse / backup]
+    RETENTION --> COPY[Replicas / caches / warehouse / backups]
     COPY --> VERIFY[Disposition evidence]
-    RELEASE --> RECHECK[Theo dõi disclosure và tái nhận diện]
+    RELEASE --> RECHECK[Monitor disclosure and re-identification]
     RECHECK --> REVIEW
 ```
 
-**Điểm tinh tế:** Pipeline có thể cần dùng dữ liệu cá nhân trong giai đoạn tính toán; giai đoạn đó vẫn phải được phép theo mục đích/điều kiện áp dụng. Output không định danh không cho quyền xử lý source vô thời hạn.
+**Subtle point:** The pipeline still processes personal data during computation; that stage requires an active lawful purpose/basis. Producing non-identifying outputs grants zero right to process source data indefinitely.
 
-### 15.3. PostgreSQL: bảng đầu vào giả định
+### 15.3. PostgreSQL: Hypothetical Input Table
 
 ```sql
 CREATE TABLE learning_completion (
@@ -570,11 +571,11 @@ CREATE INDEX learning_completion_weekly_idx
 ON learning_completion (tenant_id, course_id, completed_at);
 ```
 
-Đây là schema rút gọn; trong production cần thêm **object/tenant authorization, retention metadata, constraints và quyền truy cập**. `learner_id` vẫn là dữ liệu có khả năng nhận diện và không nên lọt vào artifact.
+This schema is simplified; production requires **object/tenant authorization, retention metadata, constraints, and access controls**. `learner_id` remains identifying and must never leak into output artifacts.
 
-### 15.4. SQL: giới hạn một đóng góp của người theo từng nhóm
+### 15.4. SQL: Bounding One Contribution per Person per Group
 
-Ví dụ một report cho đúng tenant được xác thực và một khoảng thời gian đã duyệt:
+Example report scoped to an authenticated tenant and approved time window:
 
 ```sql
 WITH one_row_per_person_per_group AS (
@@ -602,17 +603,17 @@ FROM weekly_counts
 WHERE distinct_learners >= :illustrative_threshold;
 ```
 
-Giải thích:
+Explanation:
 
-- `DISTINCT` ở bước đầu hạn chế một người đóng góp **một lần trong mỗi cặp course/week**, không mặc định một người chỉ xuất hiện một nhóm trong toàn kỳ. Nếu cần bảo vệ theo **một người xuyên nhiều nhóm**, còn phải giới hạn tổng số nhóm và release.
-- `:trusted_tenant`, khoảng thời gian và threshold lấy từ nguồn chính sách/server, không chấp nhận client tự chọn để tránh dò nhóm.
-- `COUNT(*)` tại bước hai đếm **người phân biệt trong nhóm** do CTE đã loại trùng.
-- SQL không xuất `learner_id`, nhưng đầu vào/CTE vẫn xử lý dữ liệu cá nhân.
-- `>= :illustrative_threshold` là **suppression đơn giản**, không giải quyết complementary disclosure, differencing hoặc mọi reidentification.
-- Output vẫn có thể chứa `course_id` và `week_bucket` làm lộ tình trạng của lớp ít người nếu có dữ liệu phụ.
-- Có thể cần aggregation ở mức rộng hơn, suppression bổ sung hoặc một cơ chế khác đã được đánh giá.
+- `DISTINCT` in the first CTE limits one learner to **one contribution per course/week pair**, without assuming a person only appears in one group overall. Protecting **one person across multiple groups** additionally requires bounding total groups and releases.
+- `:trusted_tenant`, window bounds, and threshold come from server-side policy sources—never client-supplied to prevent probing groups.
+- `COUNT(*)` in step two counts **distinct people per group** because the CTE deduplicated.
+- SQL omits `learner_id` from output, yet inputs/CTEs still process personal data.
+- `>= :illustrative_threshold` is **simple suppression**, leaving complementary disclosure, differencing, and broader re-identification unaddressed.
+- Outputs still expose `course_id` and `week_bucket`, which can reveal low-enrollment class status given auxiliary knowledge.
+- Broader aggregation, complementary suppression, or other evaluated controls may be needed.
 
-### 15.5. Artifact đầu ra có dữ liệu tối thiểu
+### 15.5. Data-Minimized Output Artifact
 
 ```json
 {
@@ -624,204 +625,204 @@ Giải thích:
 }
 ```
 
-JSON là **ví dụ cấu trúc**, không tuyên bố dữ liệu đã hoàn toàn vô danh. Nếu `courseReference` trỏ công khai tới một lớp chỉ có một người hoặc người nhận có dữ liệu phụ, risk vẫn tồn tại. `artifactReference` và `aggregationPolicyVersion` cần được quản trị; đừng dùng định danh người học trong các metadata này.
+This JSON is an **illustrative structure**, not a claim of full anonymity. If `courseReference` maps publicly to a one-person cohort or recipients hold auxiliary data, risk persists. Govern `artifactReference` and `aggregationPolicyVersion` without embedding learner identifiers.
 
-### 15.6. Quan trọng: không thể tự biến source deletion thành một bước phụ
+### 15.6. Crucial: Source Deletion Cannot Become an Afterthought
 
-Nếu luật hoặc quyền yêu cầu disposition những bản ghi nguồn, việc báo cáo aggregate đã hoàn thành **không thay**:
+When law or rights require disposing of source records, completing an aggregate report **does not replace**:
 
-- Xóa/hạn chế raw `learning_completion` đúng bản ghi và điều kiện.
-- Làm sạch dữ liệu trong cache, search, history, CDC, ETL và warehouse.
-- Theo dõi provider/subprocessor đã nhận bản sao nếu có.
-- Quản lý bản backup theo vòng đời và ngăn restore tái kích hoạt dữ liệu đã xóa.
-- Giữ bằng chứng tối thiểu về quá trình disposition.
-- Phân biệt những phần phải giữ theo nghĩa vụ đã xác minh.
+- Deleting/restricting raw `learning_completion` records within valid scope.
+- Cleaning caches, search, history, CDC, ETL, and warehouses.
+- Following up with providers/subprocessors holding copies if any.
+- Enforcing backup lifecycles and preventing restores from reactivating deleted data.
+- Keeping minimal disposition evidence.
+- Separating subsets retained under verified duties.
 
-**Một artifact có thể được giữ theo mục đích khác chỉ nếu thực sự đạt trạng thái pháp lý/kỹ thuật được đánh giá và hoạt động tạo/dùng nó được phép.**
+**An artifact may stay for another purpose only if it genuinely attains evaluated legal/technical status and its creation/use is permitted.**
 
-## 16. Đối chiếu nhiều release: tấn công bằng phép trừ
+## 16. Cross-Referencing Multiple Releases: Differencing Attacks
 
-Một báo cáo chỉ có tổng số theo tuần có thể trông an toàn. Nhưng nếu hệ thống trả:
+A weekly total report may appear harmless. Yet if a system outputs:
 
 ```text
-Report 1: 20 học viên đã hoàn thành trước ngày 10
-Report 2: 21 học viên đã hoàn thành trước ngày 11
+Report 1: 20 learners completed before Day 10
+Report 2: 21 learners completed before Day 11
 ```
 
-và công khai biết ngày 11 chỉ có một người học làm bài, người đọc có thể suy ra trạng thái hoàn thành của người đó.
+and it is publicly known that only one learner took the exam on Day 11, readers deduce that person's completion status.
 
-### 16.1. Những nguồn differencing
+### 16.1. Common Differencing Vectors
 
-- `count(all)` trừ `count(group)`.
-- Báo cáo trước và sau khi một người tham gia/rút lui.
-- Filter `course`, `city`, `time` tạo một tập con bằng một người.
-- Bản dashboard và bản CSV cung cấp các groupings khác nhau.
-- API cho phép điều chỉnh tùy ý `from`, `to` tới mức một phút.
-- Nhiều báo cáo chung tổng số nhưng chia nhóm chi tiết khác.
-- Dữ liệu aggregate được kết hợp với thống kê của một bên thứ ba.
+- `count(all)` minus `count(group)`.
+- Before-and-after reports when one person joins/withdraws.
+- Filtering `course`, `city`, and `time` down to a cohort of one.
+- Dashboards and CSVs exposing slightly different groupings.
+- APIs permitting arbitrary minute-level `from`/`to` windows.
+- Multiple reports sharing totals while slicing details differently.
+- Combining aggregates with third-party stats.
 
-### 16.2. Kiểm soát cần thiết
+### 16.2. Necessary Controls
 
-1. Xác định **các bề mặt công bố**: API, dashboard, PDF, CSV, partner exports.
-2. Duy trì danh mục release và audience, không đánh giá từng file rời rạc.
-3. Hạn số lượng dimension/filter và độ hạt thời gian theo purpose.
-4. Hạn truy vấn chồng lấp, cân nhắc query budget và thiết kế thống kê an toàn.
-5. Tránh công khai tổng và các thành phần khiến ô bị suppress suy ra dễ dàng.
-6. Đánh giá phiên bản **trước/sau** khi dữ liệu thay đổi.
-7. Không dùng rate limit như kiểm soát ẩn danh duy nhất: người xem có thể lưu kết quả và kết hợp lâu dài.
-8. Với DP, kiểm tra composition budget và cách định nghĩa người đóng góp.
-9. Thử tấn công tái nhận diện bằng dữ liệu ngoài và phân tích các báo cáo đã công bố.
-10. Khi không thể giảm đủ rủi ro, **không phát hành** mức chi tiết đó.
+1. Map all **publication surfaces**: APIs, dashboards, PDFs, CSVs, partner exports.
+2. Maintain a catalog of releases and audiences rather than reviewing files in isolation.
+3. Restrict filter/dimension combinations and time granularity by purpose.
+4. Restrict overlapping queries, consider query budgets, and design safe stats.
+5. Avoid publishing totals alongside breakdowns that expose suppressed cells.
+6. Assess **before/after** releases when underlying data changes.
+7. Never rely on rate limiting alone: viewers can save and combine outputs over time.
+8. For DP, track composition budgets and contributor definitions.
+9. Test re-identification attacks using external data and prior published reports.
+10. When risk cannot be sufficiently mitigated, **do not release** at that granularity.
 
-### 16.3. “Chỉ người nội bộ xem” vẫn phải có access control
+### 16.3. “Internal-Only” Still Requires Access Control
 
-Phân tích nội bộ có thể phù hợp trong một tập người nhận nhỏ, nhưng người quản trị hoặc analyst có thể ghép với database khác. **Ẩn danh không thay RBAC, ABAC, least privilege, audit, retention và hạn mục đích**, nhất là khi đánh giá chưa xác nhận dữ liệu không còn nhận diện.
+Internal analysis suits small authorized teams, yet admins or analysts can join against other DBs. **Anonymization does not replace RBAC, ABAC, least privilege, audits, retention, or purpose limits**, especially before assessments prove non-identifiability.
 
-## 17. Tiêu chí phê duyệt một artifact: không chỉ phương pháp biến đổi
+## 17. Artifact Approval Criteria: More Than Transformation Methods
 
-Không nên có chính sách:
+Avoid policies like:
 
 ```text
 if (removedEmail) releaseToEveryone();
 ```
 
-Một artifact cần metadata:
+Artifacts require metadata:
 
-| Nhóm metadata | Ví dụ |
+| Metadata Group | Example |
 | --- | --- |
-| `source_dataset_version` | Version tập dữ liệu nguồn và schema |
-| `processing_purpose` | Lý do tạo aggregate |
-| `transformation_version` | Query/code + tham số |
-| `output_artifact_digest` | Dấu toàn vẹn nội dung đã được review |
-| `risk_review_ref` | Threat model và kết quả test |
-| `legal_review_ref` | Đánh giá nghĩa vụ theo luật áp dụng |
-| `approved_audience` | Nhóm được phép nhận hoặc public nếu đã xem xét |
-| `allowed_operation` | Xem, tải, chia sẻ API, công bố |
-| `approved_content_type` | Chỉ đúng dạng artifact được review |
-| `release_window` | Khoảng thời gian và thời hạn cần review lại |
-| `reidentification_assumptions` | Nguồn ngoài, kỹ thuật, người nhận được giả định |
-| `source_disposition_ref` | Quy trình riêng của dữ liệu nguồn |
-| `approval_owner` | Người quyết định theo thẩm quyền |
-| `change_triggers` | Schema, audience, dimensions, auxiliary data, policy, luật |
+| `source_dataset_version` | Source dataset and schema version |
+| `processing_purpose` | Reason for generating aggregate |
+| `transformation_version` | Query/code + parameters |
+| `output_artifact_digest` | Integrity digest of reviewed content |
+| `risk_review_ref` | Threat model and test results |
+| `legal_review_ref` | Assessment under applicable law |
+| `approved_audience` | Permitted recipient group or public if vetted |
+| `allowed_operation` | View, download, API share, publish |
+| `approved_content_type` | Exact reviewed artifact format |
+| `release_window` | Validity period and re-review deadline |
+| `reidentification_assumptions` | Assumed external sources, tech, recipients |
+| `source_disposition_ref` | Separate source disposition workflow |
+| `approval_owner` | Authorized decision-maker |
+| `change_triggers` | Schema, audience, dimensions, aux data, policy, law |
 
-### 17.1. Phê duyệt theo digest là một lớp kiểm soát, không phải chứng minh ẩn danh
+### 17.1. Digest-Bound Approval Is a Control Layer, Not Proof of Anonymity
 
-Nếu một artifact được review và có hash nội dung, hệ thống có thể ngăn **nội dung khác** tự lấy approval cũ. Nhưng:
+Hashing a reviewed artifact blocks **different content** from reusing old approvals. However:
 
-- Hash chỉ chứng minh **nội dung chưa đổi** theo cách tính đã chọn.
-- Nó không chứng minh dữ liệu đã mất khả năng nhận diện.
-- Nếu recipient hoặc nguồn dữ liệu phụ thay đổi, **cùng artifact cũ** vẫn có thể trở nên rủi ro hơn.
-- Một báo cáo chỉ khác thời gian chạy có thể tạo tác động khác.
-- Cần nguồn policy tin cậy, authority, version, expiry và cơ chế revoke.
+- Digests only prove **bytes remained unchanged** per hash function.
+- They do not prove data lost identifiability.
+- If recipients or auxiliary data shift, **the exact same artifact** can become riskier.
+- Rerunning for a different time window changes impact.
+- Requires trusted policy stores, authority, versioning, expiry, and revocation.
 
-**Phê duyệt artifact phải gắn với use case và audience, không chỉ với bytes.**
+**Artifact approvals bind to use cases and audiences, not bytes alone.**
 
-## 18. Dữ liệu trung gian: thời điểm rủi ro thường cao nhất
+## 18. Intermediate Data: Often the Highest-Risk Stage
 
-Trước khi tạo kết quả aggregate, pipeline có thể xử lý:
+Before producing final aggregates, pipelines handle:
 
-- Các bản ghi gốc có ID/email.
-- Tập join chứa thuộc tính mới suy luận được.
-- File tạm `/tmp/report.csv`.
-- Staging table phục vụ group-by.
-- In-memory cache hoặc notebook.
-- Logs có SQL parameters.
-- Container snapshots và crash dumps.
-- Tracing và error reports.
-- Checkpoint của ETL.
-- File do nhân viên gửi cho vendor để “đánh giá anonymization”.
+- Raw records with IDs/emails.
+- Joined intermediates holding newly inferred attributes.
+- Temp files like `/tmp/report.csv`.
+- Staging tables for `GROUP BY`.
+- In-memory caches or notebooks.
+- Logs printing SQL parameters.
+- Container snapshots and crash dumps.
+- Traces and error reports.
+- ETL checkpoints.
+- Files sent to vendors to “evaluate anonymization.”
 
-Chính các bản dữ liệu trung gian này có thể bị sao chép ra ngoài dù output cuối không có tên.
+These intermediate copies frequently leak even when final outputs lack names.
 
-### 18.1. Nguyên tắc xử lý tạm thời
+### 18.1. Principles for Temporary Processing
 
-- Đặt transform trong môi trường có identity, network và quyền được quản trị.
-- Tránh full export ra workstation hoặc vendor nếu có thể tính tại nguồn.
-- Chỉ tải những cột/record cần cho thuật toán.
-- Giảm thời gian sống của staging và file tạm.
-- Dùng encryption và key management phù hợp nếu có dữ liệu lưu tạm.
-- Không log row-level payload hoặc key mapping.
-- Tách tài khoản chạy pipeline khỏi tài khoản duyệt kết quả.
-- Bảo đảm fail/rollback không để lại các file không owner.
-- Quản trị backup/snapshot của staging theo vòng đời riêng.
-- Kiểm thử quyền data lineage qua CDC, warehouse và analytics.
-- Xác minh **dữ liệu nguồn không bị giữ quá hạn** chỉ vì pipeline bị lỗi.
+- Run transforms inside governed identity, network, and permission boundaries.
+- Avoid full exports to workstations or vendors when in-place computation works.
+- Load only columns/records required by the algorithm.
+- Minimize lifespan of staging tables and temp files.
+- Apply proper encryption and key management to temporary storage.
+- Never log row-level payloads or key mappings.
+- Separate pipeline service accounts from approval accounts.
+- Ensure failures/rollbacks leave zero unowned temp files.
+- Govern backups/snapshots of staging under separate lifecycles.
+- Test lineage permissions across CDC, warehouse, and analytics.
+- Verify **source data is never held past retention** simply due to failed pipelines.
 
-### 18.2. Bảng mapping và salt/secret
+### 18.2. Mapping Tables and Salts/Secrets
 
-Nếu dùng tokenization/pseudonymization trong giai đoạn xử lý, mapping table hoặc secret có thể là **dữ liệu đặc biệt quan trọng** cho reidentification.
+When using tokenization/pseudonymization mid-pipeline, mapping tables or secrets are **critical re-identification assets**.
 
-Cần xác định:
+Verify:
 
-- Có thật sự cần mapping không?
-- Ai có quyền tạo/đọc/đổi mapping?
-- Có TTL/retention riêng và purpose đúng không?
-- Dữ liệu có bị backfill từ backup sau khi mapping xóa?
-- Có đủ biện pháp bảo vệ secret, rotation, audit và access?
-- Khi mapping hết tồn tại, còn các đường liên kết khác không?
+- Is a mapping genuinely needed?
+- Who can create/read/alter mappings?
+- Are dedicated TTLs/retentions and valid purposes enforced?
+- Could backups backfill data after mappings are deleted?
+- Are secret protections, rotation, audits, and access controls sufficient?
+- Once mappings are gone, do other linkage paths remain?
 
-**Xóa bảng mapping không phải chứng nhận rằng mọi bản dữ liệu đã vô danh.**
+**Deleting a mapping table does not certify all datasets are anonymous.**
 
-## 19. Xóa source và các bản sao: quy trình song song với anonymization
+## 19. Deleting Sources and Copies: Parallel Workflow to Anonymization
 
-Ví dụ một luồng:
+Example flow:
 
 ```text
-1. Source Data Retention Reviewer xác định dữ liệu đến hạn.
-2. Nếu cần output thống kê hợp lệ, tạo/đánh giá output trong thời hạn xử lý được phép.
-3. Đóng băng artifact đã review; không cho sửa nội dung sau approval.
-4. Ghi decision source-disposition riêng theo dataset và quyền.
-5. Xóa/hạn chế raw data trong operational DB theo policy.
-6. Propagate đến cache, search, warehouse, SDK/event copies, vendor.
-7. Quản lý backup/snapshot và quy trình restore reconciliation.
-8. Theo dõi status và evidence; không báo completed khi mới enqueue.
-9. Review output khi người nhận, dữ liệu ngoài hoặc mục đích thay đổi.
+1. Source Data Retention Reviewer flags expired data.
+2. If valid statistical output is needed, produce/review output within permitted window.
+3. Freeze reviewed artifact; forbid post-approval content edits.
+4. Record separate source-disposition decisions per dataset and rights.
+5. Delete/restrict raw data in operational DB per policy.
+6. Propagate to caches, search, warehouses, SDK/event copies, vendors.
+7. Manage backups/snapshots and restore reconciliation.
+8. Track statuses and evidence; never mark completed on enqueue.
+9. Re-review outputs when recipients, external data, or purposes shift.
 ```
 
-### 19.1. Không đảo thứ tự để “chạy một lần cho tiện”
+### 19.1. Never Reorder for “One-Pass Convenience”
 
-Nếu dữ liệu nguồn đã đến hạn phải xóa, đừng cố trì hoãn xóa vô hạn vì bộ phận thống kê chưa chạy xong. Ngược lại, nếu một hồ sơ phải lưu theo nghĩa vụ, đừng xóa bất cẩn chỉ để có một aggregate đẹp.
+When source data hits deletion due dates, never stall erasure indefinitely awaiting unfinished analytics. Conversely, if records must stay under retention duties, never wipe them carelessly just to keep clean aggregates.
 
-Lập lịch, thời hạn và ngoại lệ cần được **duyệt trước**, không để operator tự chọn lúc chạy job.
+Schedules, deadlines, and exceptions require **pre-approval**, never ad-hoc operator choices at runtime.
 
-### 19.2. Outbox cho cleanup downstream
+### 19.2. Outbox for Downstream Cleanup
 
 ```mermaid
 sequenceDiagram
     participant P as Retention/Privacy Workflow
-    participant DB as Database nguồn
+    participant DB as Source Database
     participant OB as Transactional Outbox
     participant DW as Warehouse / Search
     participant V as Recipient / Vendor
     participant A as Disposition Audit
-    P->>DB: Kiểm tra purpose, expiry, rights, hold
-    DB->>DB: Xóa hoặc hạn chế theo scope
-    DB->>OB: Ghi cleanup event cùng transaction
-    OB-->>A: Ghi logical deletion committed
+    P->>DB: Check purpose, expiry, rights, holds
+    DB->>DB: Delete or restrict per scope
+    DB->>OB: Write cleanup event in same transaction
+    OB-->>A: Record logical deletion committed
     OB->>DW: Propagate remove/restrict (idempotent)
     DW-->>A: Success/failure/evidence
-    OB->>V: Yêu cầu xử lý bản sao đúng phạm vi
+    OB->>V: Request scoped copy handling
     V-->>A: ACK / action evidence / exception
     A->>P: Verified / partial / pending
 ```
 
-Outbox giúp giảm nguy cơ source commit nhưng downstream không nhận lệnh; nó **không làm việc xóa ở vendor trở thành atomic** với transaction database. Cần retry, idempotency, ordering, DLQ, versioned tombstone và trạng thái kiểm chứng.
+Outbox reduces the gap where source commits yet downstream misses commands; it **does not make vendor deletion atomic** with DB transactions. Retries, idempotency, ordering, DLQs, versioned tombstones, and verification states remain required.
 
-### 19.3. Backup và restore
+### 19.3. Backups and Restores
 
-Một backup cũ có thể chứa toàn bộ dữ liệu nguồn chưa được biến đổi. Khi restore:
+Old backups hold full pre-transform source records. On restore:
 
-1. Cách ly các luồng outbound trong quá trình reconciliation khi cần.
-2. Áp lại quyết định xóa, hạn chế, rút lựa chọn và policy phiên bản mới nhất.
-3. Kiểm tra nguồn raw còn được phép giữ hay cần disposition lại.
-4. Kiểm tra artifact công bố có đúng bản đã review, không tạo lại chi tiết hơn.
-5. Ngăn job ETL/AI huấn luyện lại bằng dữ liệu đã hết hạn.
-6. Đối soát cache, search, warehouse và recipient.
-7. Chỉ mở dịch vụ trở lại sau kiểm chứng phạm vi quan trọng.
+1. Isolate outbound flows during reconciliation where needed.
+2. Reapply latest deletion, restriction, choice withdrawal, and policy versions.
+3. Verify whether raw source may still stay or needs re-disposition.
+4. Confirm published artifacts match reviewed versions without regenerating finer details.
+5. Block ETL/AI jobs from retraining on expired data.
+6. Reconcile caches, search, warehouses, and recipients.
+7. Reopen services only after critical-scope verification.
 
-**Tạo được một báo cáo ẩn danh không xóa dữ liệu trong WAL, snapshot hoặc bản sao vật lý**, và restore có thể làm sống lại các nhánh dữ liệu đã được xóa logic.
+**Generating an anonymized report never deletes data from WALs, snapshots, or physical copies**, and restores can resurrect logically deleted branches.
 
-## 20. YAML minh họa: một đề xuất ẩn danh hóa chưa được phê duyệt
+## 20. Illustrative YAML: An Unapproved Anonymization Proposal
 
 ```yaml
 anonymization_activity_id: weekly-learning-completion-v1
@@ -893,11 +894,11 @@ review_triggers:
   - applicable_law_or_rights_change
 ```
 
-Các field `PENDING`, `DRAFT`, `NOT_APPROVED` chỉ tình trạng hồ sơ **chưa đủ điều kiện**; không được engine coi là permit. Ngưỡng 10 và loại thống kê là ví dụ đào tạo, **không có tính pháp lý mặc định**.
+`PENDING`, `DRAFT`, and `NOT_APPROVED` mark **incomplete eligibility**; engines must never treat them as permits. The threshold `10` and stat types are educational examples with **no default legal force**.
 
-## 21. PostgreSQL: registry kiểm soát artifact và bằng chứng
+## 21. PostgreSQL: Registry Controlling Artifacts and Evidence
 
-Có thể tách bảng **đề xuất/phê duyệt output** khỏi bảng dữ liệu cá nhân nguồn. Registry chỉ nên giữ metadata cần cho quản trị, không thêm một bản sao raw dataset.
+Separate **output proposal/approval tables** from source personal data. Registries should store only governance metadata, never duplicating raw datasets.
 
 ```sql
 CREATE TABLE anonymization_release (
@@ -957,17 +958,17 @@ CREATE TABLE anonymization_release_event (
 );
 ```
 
-### 21.1. Những giới hạn của schema
+### 21.1. Schema Limitations
 
-- `approval_state='APPROVED'` tự thân chưa đủ; cần authz cho người sửa, approval version và tính toàn vẹn.
-- Dữ liệu ở `artifact_reference` vẫn cần bảo vệ, không phải chỉ có registry.
-- `output_artifact_digest` cần được tính trên bytes/canonical representation đã xác định, lưu từ nguồn đáng tin.
-- `source_disposition_ref` chỉ là tham chiếu, **không chứng minh nguồn đã xóa**.
-- Có thể cần nhiều audiences hoặc versions, nhưng không nên ghi nhiều recipient vào string mơ hồ rồi cho phép mọi bên.
-- Registry phải bảo vệ các reference có thể liên kết được với dữ liệu cá nhân.
-- Không cho client quyết định artifact được công khai hay không.
+- `approval_state='APPROVED'` alone is insufficient; enforce edit authorization, approval versioning, and integrity.
+- Data at `artifact_reference` itself still needs protection, not just the registry.
+- `output_artifact_digest` must be computed on defined bytes/canonical forms from trusted storage.
+- `source_disposition_ref` is only a reference; **it does not prove source deletion**.
+- Multiple audiences or versions may apply; never cram vague recipient strings enabling wildcard access.
+- Protect registry references linkable to personal data.
+- Never let clients decide public release status.
 
-### 21.2. Tìm artifact được đánh dấu APPROVED nhưng thiếu review
+### 21.2. Detecting APPROVED Artifacts Missing Reviews
 
 ```sql
 SELECT release_id, output_artifact_reference,
@@ -982,9 +983,9 @@ WHERE approval_state = 'APPROVED'
   );
 ```
 
-Truy vấn tìm **lỗi metadata**, không có nghĩa tự chứng minh output bị tái nhận diện hay vi phạm pháp luật. Hệ thống thật nên quản lý lý do `NOT_APPLICABLE` theo phạm vi khi thích hợp.
+This finds **metadata defects**, not automatic proof of re-identification or illegality. Production systems should govern scoped `NOT_APPLICABLE` justifications where appropriate.
 
-### 21.3. Tìm approval quá hạn
+### 21.3. Detecting Expired Approvals
 
 ```sql
 SELECT release_id, output_artifact_reference, valid_until
@@ -994,9 +995,9 @@ WHERE approval_state = 'APPROVED'
   AND valid_until <= CURRENT_TIMESTAMP;
 ```
 
-Phải bảo đảm egress/publication service **đọc trạng thái có hiệu lực hiện hành**, không dùng cache permit cũ hoặc một `signedUrl` tồn tại lâu hơn phạm vi phê duyệt.
+Ensure egress/publication services **read active current state**, avoiding cached permits or `signedUrl` lifespans outliving approvals.
 
-### 21.4. Tìm artifact có evidence đang thất bại
+### 21.4. Detecting Artifacts with Failing Evidence
 
 ```sql
 SELECT DISTINCT r.release_id, r.approved_recipient
@@ -1007,48 +1008,48 @@ WHERE r.approval_state = 'APPROVED'
   AND e.outcome IN ('FAIL', 'PENDING');
 ```
 
-Không dùng kết quả duy nhất như một verdict: một evidence cũ đã bị supersede có thể không còn hiệu lực; cần quản trị **version và applicability** của từng test, không gom toàn bộ lịch sử vào một câu SQL không có thời gian.
+Never treat one raw hit as an absolute verdict: an old superseded test may no longer apply; track **version and applicability** per test rather than flattening history in an untimed query.
 
-## 22. Mẫu risk register cho biến đổi ẩn danh
+## 22. Sample Risk Register for Anonymization Transforms
 
-| Risk ID | Scenario và harm | Control đề xuất | Evidence cần | Residual |
+| Risk ID | Scenario and Harm | Proposed Control | Required Evidence | Residual |
 | --- | --- | --- | --- | --- |
-| A1 | Nhóm khóa học bằng một người tiết lộ điểm | Suppression, gộp theo học phần lớn | Linkage & small-group tests | Chờ review |
-| A2 | Các bản báo cáo liên tiếp cho phép suy ra người mới | Release catalogue, differencing test, query restrictions | Multiple-release assessment | Chờ |
-| A3 | UUID ổn định nối các kho dữ liệu | Không đưa stable ID vào output | Schema diff & egress test | Giảm tùy bối cảnh |
-| A4 | Bên nhận có mapping/auxiliary data nhận diện người học | Audience restriction, recipient-specific analysis | Data-sharing inventory, test | Chờ |
-| A5 | Staging giữ full dữ liệu sau transform | TTL/cleanup, access, logging controls | Job evidence & staging scan | Chờ |
-| A6 | Source DB vẫn còn dữ liệu quá hạn | Retention job riêng và downstream cleanup | Deletion evidence & backlog | Chờ |
-| A7 | Backup restore tạo lại PII source | Rights/retention replay | Restore exercise & test | Chờ |
-| A8 | Dataset AI được gắn nhãn synthetic nhưng memorize dữ liệu | Extraction/membership tests và giảm input | Independent ML privacy review | Chờ |
-| A9 | Output đã duyệt nhưng thêm filter mới | Versioned artifact approval, UI/API gate | Negative API tests | Chờ |
-| A10 | Public release khiến dữ liệu ngoài tăng khả năng tái nhận diện | Review theo public audience, không phát chi tiết | Threat model và disclosure tests | Chờ |
+| A1 | Single-person course cohort reveals score | Suppression; roll up to broader modules | Linkage & small-group tests | Pending review |
+| A2 | Sequential reports allow subtracting new learner | Release catalog, differencing tests, query limits | Multi-release assessment | Pending |
+| A3 | Stable UUID joins across data marts | Omit stable IDs from outputs | Schema diff & egress tests | Context-reduced |
+| A4 | Recipient holds mappings/aux data to re-identify | Audience limits, recipient-specific analysis | Sharing inventory, tests | Pending |
+| A5 | Staging keeps full data post-transform | TTL/cleanup, access, logging controls | Job evidence & staging scans | Pending |
+| A6 | Source DB retains expired data | Independent retention job & downstream purge | Deletion evidence & backlog | Pending |
+| A7 | Backup restore recreates source PII | Rights/retention replay | Restore drill & tests | Pending |
+| A8 | AI data labeled synthetic memorizes records | Extraction/membership tests & input minimization | Independent ML privacy review | Pending |
+| A9 | Approved output gains new filters | Versioned artifact approvals, UI/API gates | Negative API tests | Pending |
+| A10 | Public release boosts aux-data re-identification | Public-audience review; withhold fine detail | Threat model & disclosure tests | Pending |
 
-Risk register nên có **nhóm chủ thể, tác động, likelihood/severity nếu dùng, nguồn bằng chứng, owner, version và ngày rà soát**. Điểm rủi ro nội bộ không tự hợp thức hóa một hoạt động bị hạn chế hoặc miễn nghĩa vụ pháp lý.
+Risk registers should capture **subject groups, harms, likelihood/severity if used, evidence sources, owners, versions, and review dates**. Internal risk scores never waive statutory requirements or legal prohibitions.
 
-### 22.1. Một risk assessment không có “unknown” là đáng nghi
+### 22.1. A Risk Assessment Without “Unknown” Is Suspect
 
-Nếu không biết vendor có dataset phụ nào, không nên ghi `reidentificationRisk=LOW` theo cảm tính. Dùng `UNKNOWN` hoặc `REVIEW_REQUIRED` cho phần chưa xác minh; chọn phương án không công bố hoặc audience hạn chế trong khi điều tra.
+If vendor auxiliary datasets are unknown, never guess `reidentificationRisk=LOW`. Mark unverified areas `UNKNOWN` or `REVIEW_REQUIRED`; withhold publication or restrict audiences while investigating.
 
-### 22.2. Thay đổi công nghệ có thể làm rủi ro tăng
+### 22.2. Technological Drift Can Increase Risk
 
-Một đầu ra an toàn theo giả định cũ có thể bị tái nhận diện hơn khi xuất hiện:
+Outputs safe under old assumptions become riskier upon:
 
-- Dữ liệu công khai mới.
-- Nguồn đối chiếu do một đối tác mua/nhận.
-- Công cụ nhận diện cải tiến.
-- Nhiều bản release chồng lấp.
-- Mục đích sử dụng mới.
-- Công khai báo cáo từng chỉ dùng nội bộ.
-- Lỗi cấu hình làm lộ các field ẩn hoặc raw dataset.
+- New public datasets.
+- Reference data acquired/received by partners.
+- Improved re-identification algorithms.
+- Overlapping new releases.
+- New usage purposes.
+- Publishing previously internal reports.
+- Misconfigurations exposing hidden fields or raw datasets.
 
-Do đó cần **trigger re-review** thay vì coi đánh giá anonymity là vĩnh viễn.
+Maintain **re-review triggers** rather than treating anonymity rulings as permanent.
 
-## 23. Java 17 / Spring Boot: gate phát hành artifact đã review
+## 23. Java 17 / Spring Boot: Gate for Releasing Reviewed Artifacts
 
-Mã minh họa dưới đây **chỉ làm nhiệm vụ hạn chế phát hành theo quyết định đã được chuyên gia duyệt**. Nó không tự tính “data anonymous” từ vài field, không phải dự án biên dịch độc lập và không thay đánh giá pháp luật, thống kê hay threat model.
+Code below **only enforces release gates matching expert-approved decisions**. It does not compute “data anonymous” from fields, is not a standalone compilable project, and never replaces legal, statistical, or threat-model assessments.
 
-### 23.1. Kiểu dữ liệu yêu cầu phát hành
+### 23.1. Release Request Types
 
 ```java
 import java.time.Instant;
@@ -1075,9 +1076,9 @@ public record AnonymizedReleaseResult(
 ) {}
 ```
 
-Không cho client tự chọn `recipientId` hoặc `immutableArtifactDigest` rồi dùng nó làm chứng nhận. Phía server phải resolve từ **principal, artifact store và policy registry đáng tin**.
+Never let clients supply `recipientId` or `immutableArtifactDigest` as proof. Server code must resolve these from **trusted principals, artifact stores, and policy registries**.
 
-### 23.2. Policy đã có review và evidence
+### 23.2. Policy with Completed Review and Evidence
 
 ```java
 import java.time.Instant;
@@ -1102,9 +1103,9 @@ public interface AnonymizedReleaseCatalog {
 }
 ```
 
-`reidentificationAssessmentVerified` là một **state đã qua workflow đánh giá**, không có nghĩa một boolean tự chứng minh vô danh. Production phải quản lý reviewer, phạm vi, phương pháp, bằng chứng, limitations và approval authority có quyền thay đổi.
+`reidentificationAssessmentVerified` represents a **completed review workflow state**, not a magic boolean proving anonymity. Production systems must track reviewers, scopes, methods, evidence, limitations, and modification authority.
 
-### 23.3. Guard fail-closed khi thiếu approval hoặc artifact đổi
+### 23.3. Fail-Closed Guard When Approvals Are Missing or Artifacts Shift
 
 ```java
 import java.time.Instant;
@@ -1182,19 +1183,20 @@ public class AnonymizedReleaseGuard {
 }
 ```
 
-**Giới hạn phải giải quyết ở production:**
+**Production gaps to address:**
 
-1. `findCurrent` phải chỉ trả policy đã được **đúng người phê duyệt, còn hiệu lực**, không phải bản DRAFT.
-2. Phải đối chiếu artifact bytes đúng digest tại thời điểm phát hành; không tin digest do client khai.
-3. Recipient và operation phải ràng buộc với identity/role và endpoint tin cậy, không tin request body.
-4. Đánh giá anonymous có thể hết phù hợp dù artifact không đổi; cần revoke/review theo luật, audience hoặc dữ liệu phụ.
-5. Nếu bảng chứa dữ liệu cá nhân mà chỉ được pseudonymize, gate này **không biến nó thành dữ liệu vô danh**.
-6. Không để một SDK, BI export hoặc URL public bypass guard.
-7. Cần xử lý policy cache, TOCTOU, concurrency, expiring URLs và outbound audit.
-8. Cần kiểm tra source disposition/retention độc lập, không gắn `PERMIT` với `sourceDeleted=true`.
-9. Nếu thuộc diện quyền của chủ thể, phải thực hiện theo workflow riêng và đúng giai đoạn.
-10. Với dữ liệu có rủi ro cao, ưu tiên không phát hành cho đến khi review đủ bằng chứng.
-### 23.4. Publisher chỉ gửi bản artifact bất biến đã xác minh
+1. `findCurrent` must return only **authorized, currently effective** policies, never `DRAFT`.
+2. Recompute/verify artifact byte digests at release time; never trust client digests.
+3. Bind recipients and operations to trusted identities/roles and endpoints, not request bodies.
+4. Anonymity assessments can expire even if bytes stay identical; support revocation/re-review on legal, audience, or aux-data shifts.
+5. If a table only pseudonymizes personal data, this gate **never turns it into anonymous data**.
+6. Block SDK, BI export, or public URL bypasses around the guard.
+7. Handle policy caching, TOCTOU, concurrency, expiring URLs, and outbound audits.
+8. Enforce source disposition/retention independently; never couple `PERMIT` with `sourceDeleted=true`.
+9. Route subject rights requests through dedicated workflows at each stage.
+10. For high-risk datasets, default to non-release until full evidence passes review.
+
+### 23.4. Publisher Sends Only Verified Immutable Artifacts
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1205,13 +1207,13 @@ public record VerifiedReportArtifact(
 ) {}
 
 public interface ImmutableReportArtifactStore {
-    // Trong thực tế phải tự tính hash và kiểm tra bytes.
+    // In practice, recompute hash and verify bytes here.
     VerifiedReportArtifact readAndVerify(
         String releaseId);
 }
 
 public interface ApprovedReportRecipient {
-    // Adapter chọn endpoint từ registry tin cậy.
+    // Adapter selects endpoint from trusted registry.
     void send(
         String recipientId, byte[] artifactContent);
 }
@@ -1251,8 +1253,8 @@ public class AnonymizedReportPublisher {
                 "Actor not authorized to release");
         }
 
-        // Digest được tính từ bytes thật bởi store,
-        // không nhận từ JSON client.
+        // Digest is computed from real bytes by the store,
+        // never accepted from client JSON.
         VerifiedReportArtifact artifact =
             store.readAndVerify(releaseId);
 
@@ -1272,29 +1274,29 @@ public class AnonymizedReportPublisher {
                 "Artifact release not approved");
         }
 
-        // Recipient adapter phải chống arbitrary URL/redirect.
+        // Recipient adapter must prevent arbitrary URL/redirect attacks.
         outbound.send(
             reviewedRecipientId, artifact.content());
     }
 }
 ```
 
-**Chú ý bảo mật và tính đúng đắn:** Đây vẫn chỉ là lát cắt. Artifact store phải đọc một **phiên bản bất biến**, tính/so sánh digest thật (ví dụ SHA-256 trên bytes chuẩn hóa), ràng buộc `releaseId` với object được duyệt và bảo vệ integrity. Không giữ `byte[]` lớn chứa thông tin có rủi ro lâu hơn cần thiết, không ghi ra log. Nếu policy/review bị thu hồi giữa check và gửi, cần chiến lược **send-time revocation và TOCTOU** theo mức rủi ro. Endpoint phải được lấy từ danh mục người nhận đã duyệt ở phía server. Không tự kết luận một artifact là vô danh vì mã gọi tới class có tên `Anonymized`.
+**Security and correctness notes:** Still only one slice. The artifact store must read an **immutable version**, verify real digests (e.g., SHA-256 on canonical bytes), bind `releaseId` to approved objects, and protect integrity. Avoid keeping large sensitive `byte[]` buffers longer than necessary or logging them. Address **send-time revocation and TOCTOU** if policies change mid-flight. Resolve recipient endpoints from server-side registries. Never assume an artifact is anonymous merely because the class is named `Anonymized`.
 
-### 23.5. Không tự động làm lại artifact sau khi dữ liệu nguồn đã hết hạn
+### 23.5. Never Auto-Regenerate Artifacts After Source Data Expires
 
-Một `releaseId` được phê duyệt cho report của tuần trước **không cấp quyền** quét lại dữ liệu nguồn mà retention đã yêu cầu xóa. Nếu chạy lại từ backup, có thể:
+An approved `releaseId` for last week's report **grants zero authority** to re-scan source data scheduled for deletion. Rerunning from backups risks:
 
-- Vi phạm phạm vi sử dụng nguồn theo purpose hoặc quyền đang áp dụng.
-- Tạo report khác digest hoặc các nhóm nhỏ mới.
-- Phát sinh tập dữ liệu mới có khả năng ghép với các release cũ.
-- Đưa nguồn đã xóa trở lại pipeline.
+- Violating source usage limits under active purposes or rights.
+- Generating a report with a shifted digest or new tiny cohorts.
+- Creating a fresh dataset combinable with past releases.
+- Re-introducing deleted sources into pipelines.
 
-Do đó tách **approval tạo biến đổi** và **approval phát hành artifact đã được kiểm chứng**, mỗi việc có điều kiện và evidence riêng.
+Separate **approval to run transformations** from **approval to release verified artifacts**, each with dedicated conditions and evidence.
 
-## 24. JUnit 5 và Mockito: những test ngăn phát hành ngoài phạm vi
+## 24. JUnit 5 and Mockito: Tests Blocking Out-of-Scope Releases
 
-### 24.1. Không có approval phải là REVIEW_REQUIRED
+### 24.1. Missing Approval Must Yield REVIEW_REQUIRED
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1406,460 +1408,456 @@ class AnonymizedReleaseGuardTest {
 }
 ```
 
-**Đoạn test giả lập không chứng minh ẩn danh**. Nó chỉ kiểm tra một vài nhánh ra quyết định phát hành. Cần thêm test `approvalEffective=false`, `reidentificationAssessmentVerified=false`, operation/purpose khác, blank inputs, revoked version, storage digest mismatch và policy race.
+**Simulated tests do not prove anonymity.** They verify only a handful of release-gate branches. Add tests for `approvalEffective=false`, `reidentificationAssessmentVerified=false`, mismatched operations/purposes, blank inputs, revoked versions, storage digest mismatches, and policy races.
 
-### 24.2. Test quan trọng hơn: không có outbound khi DENY
+### 24.2. More Important Test: Zero Outbound on DENY
 
-Trong kiểm thử tích hợp, khi gate trả `DENY` hoặc `REVIEW_REQUIRED`, phải khẳng định:
+In integration tests, when gates return `DENY` or `REVIEW_REQUIRED`, verify:
 
-- Không có HTTP request ra recipient.
-- Không có upload tới object storage công khai.
-- Không tạo signed URL để tải artifact.
-- Không enqueue job gửi cho vendor.
-- Không phát event khác chứa row-level data.
-- Không cấp quyền BI export qua đường bypass.
-- Không tạo thông báo “đã xuất báo cáo” sai sự thật.
+- Zero HTTP calls to recipients.
+- Zero uploads to public object storage.
+- Zero signed URLs generated to download artifacts.
+- Zero queued jobs sending to vendors.
+- Zero events emitted containing row-level data.
+- Zero BI export grants via bypass paths.
+- Zero false “report exported” notifications.
 
-Một unit test `result.decision() == DENY` không tự chứng minh **PEP (điểm thi hành policy)** thực sự chặn dữ liệu.
+A unit test checking `result.decision() == DENY` does not prove the **PEP (Policy Enforcement Point)** truly blocks egress.
 
-### 24.3. Ma trận kiểm thử dữ liệu, attack và vòng đời
+### 24.3. Test Matrix for Data, Attacks, and Lifecycle
 
-| Kịch bản | Điều phải kiểm tra |
+| Scenario | What Must Be Tested |
 | --- | --- |
-| Output còn `learner_id` hoặc hashed email | Không được tự gắn trạng thái anonymous; schema test fail |
-| Nhóm có một người | Suppression/review không phát hành như nhóm bình thường |
-| Một người tạo nhiều sự kiện | Contribution bounds/COUNT distinct đúng đơn vị người |
-| Hai bản report có thể suy bằng phép trừ | Multi-release assessment phát hiện |
-| Filter ngày/địa điểm quá chi tiết | Không tạo nhóm đơn lẻ |
-| Có dataset phụ mới | Trigger re-review dù artifact bytes không đổi |
-| Recipient chuyển từ nội bộ ra public | Approval cũ không được tái sử dụng |
-| Artifact digest khác | DENY, không gửi |
-| Approval expired/suspended | REVIEW_REQUIRED/DENY, không gửi |
-| Report builder lỗi giữa chừng | Staging artifacts được xử lý, không giữ raw PII vô hạn |
-| Pipeline log exception chứa raw row | Log privacy test fail |
-| Dữ liệu raw hết hạn | Job disposition độc lập vẫn chạy theo policy |
-| DSAR yêu cầu xóa nguồn | Workflow không nhầm với output đã review |
-| Vendor ACK xóa | Không coi ACK là verified deletion |
-| Restore bản backup cũ | Không tạo lại raw export hoặc bật sender cũ |
-| AI output memorizes training example | Membership/extraction review, không gắn nhãn synthetic-anonymous tự động |
-| Report được tải rồi công khai ngoài dự kiến | Access/incident workflow kích hoạt |
-| SQL query không kiểm tra tenant | Object/tenant isolation negative test fail |
-| Chủ thể rút lựa chọn mà biến đổi mới cần điều kiện | Không chạy theo consent snapshot cũ |
-| Bảng đánh giá chỉ ghi `k=10` | Yêu cầu kiểm tra auxiliary data, output và multi-release |
-| DP chỉ thêm random noise không sensitivity | Không tuyên bố DP đã được chứng minh |
-| Aggregate chỉ có một contributor nhưng count nhiều event | Test phát hiện sai đơn vị bảo vệ |
-| `anonymized=true` được client gửi | Backend không tin để bỏ kiểm soát |
-| Xóa source nhưng materialized view còn | Partial status, cleanup tiếp |
-| Quyết định giữ chứng từ theo legal hold | Không xóa sai hoặc dùng tiếp ngoài scope |
+| Output retains `learner_id` or hashed email | Must not be marked anonymous; schema test fails |
+| Group of size one | Suppression/review blocks normal release |
+| One person triggers multiple events | Contribution bounds / `COUNT DISTINCT` uses person unit |
+| Two reports allow subtraction inference | Multi-release assessment catches it |
+| Overly fine date/location filters | Prevents single-person cohorts |
+| New auxiliary dataset emerges | Triggers re-review despite unchanged artifact bytes |
+| Recipient shifts from internal to public | Old approval cannot be reused |
+| Artifact digest mismatch | `DENY`, never sent |
+| Approval expired/suspended | `REVIEW_REQUIRED`/`DENY`, never sent |
+| Report builder crashes mid-run | Staging artifacts cleaned; no indefinite raw PII |
+| Pipeline exception log prints raw row | Log privacy test fails |
+| Raw data expires | Independent disposition job executes per policy |
+| DSAR requests source deletion | Workflow does not confuse with reviewed output |
+| Vendor ACKs deletion | Never equated with verified deletion |
+| Old backup restored | Does not recreate raw exports or re-enable old senders |
+| AI output memorizes training record | Membership/extraction review; not auto-labeled synthetic-anonymous |
+| Downloaded report unexpectedly published | Access/incident workflow triggers |
+| SQL query omits tenant check | Object/tenant isolation negative test fails |
+| Subject withdraws choice needed for new transform | Does not run on stale consent snapshot |
+| Review sheet merely writes `k=10` | Demands aux data, output, and multi-release checks |
+| DP adds random noise without sensitivity | Never claims DP proven |
+| Aggregate counts multiple events from one contributor | Test catches wrong privacy unit |
+| Client sends `anonymized=true` | Backend ignores flag for gate bypass |
+| Source deleted while materialized view lingers | `PARTIAL` status, continued cleanup |
+| Legal hold retains receipts | No wrongful deletion or out-of-scope reuse |
 
-### 24.4. Dữ liệu kiểm thử cũng phải được quản trị
+### 24.4. Test Data Also Requires Governance
 
-Dùng **synthetic fixtures** khi có thể. Không tùy ý sao chép production database thật để thử tái nhận diện trên laptop hoặc dịch vụ bên ngoài. Khi test cần data thật vì đánh giá rủi ro, phải có purpose, quyền, môi trường, retention, evidence và người duyệt phù hợp.
+Use **synthetic fixtures** whenever possible. Never copy real production databases onto laptops or external tools to test re-identification. Where real data is genuinely needed for risk evaluation, require proper purpose, permissions, environments, retention, evidence, and approvers.
 
-## 25. Quyền của chủ thể và thời điểm ẩn danh hóa
+## 25. Subject Rights and Timing of Anonymization
 
-Cần tách ba giai đoạn:
+Separate three stages:
 
-1. **Trước biến đổi:** dữ liệu cá nhân nguồn đang được xử lý; điều kiện và quyền có thể áp dụng theo luật.
-2. **Trong biến đổi:** pipeline vẫn đọc/có thể sao chép thông tin cá nhân; không được bỏ qua giới hạn mục đích hoặc quyền.
-3. **Sau biến đổi:** output có thật sự không còn nhận diện theo pháp luật/bối cảnh không? Nếu chưa, vẫn quản trị như dữ liệu cá nhân.
+1. **Before transformation:** source personal data is processed; legal conditions and rights apply.
+2. **During transformation:** pipelines read/copy personal info; purpose limits and rights still hold.
+3. **After transformation:** is output truly non-identifying in legal/contextual scope? Until proven, govern as personal data.
 
-### 25.1. Yêu cầu xóa đến trước khi tạo aggregate
+### 25.1. Erasure Request Arrives Before Aggregate Creation
 
-Nếu một chủ thể đã yêu cầu xóa/hạn chế theo quyền áp dụng và hệ thống đang xem xét hoặc phải thực hiện, không nên bỏ qua trạng thái đó rồi **dùng dữ liệu của họ cho mục đích mới** chỉ vì đầu ra dự kiến sẽ tổng hợp.
+If a subject validly requests deletion/restriction and the system is reviewing or obliged to act, never ignore that state to **feed their data into a new purpose** merely because the planned output will be aggregated.
 
-Cần xác minh căn cứ xử lý của quá trình tạo output, phạm vi quyền, thời hạn và ngoại lệ. Không dùng câu “ngay sau đó chúng tôi sẽ ẩn danh” để thay phân tích pháp lý.
+Verify processing basis for creating the output, rights scope, deadlines, and exceptions. Never substitute “we'll anonymize it shortly” for legal analysis.
 
-### 25.2. Yêu cầu đến sau khi đã có output được đánh giá
+### 25.2. Request Arrives After Vetted Output Exists
 
-Nếu output thật sự không còn khả năng liên kết với cá nhân theo tiêu chuẩn áp dụng, có thể **không thể tìm ra đóng góp của một người** trong thống kê để xóa riêng mà không tái nhận diện. Nhưng:
+If outputs truly lack person-linkability under applicable standards, **isolating one individual's contribution** inside aggregates without re-identifying them may be impossible. However:
 
-- Không được tự giả định kết luận “anonymous” nếu chưa có evidence.
-- Dữ liệu nguồn và bản sao chưa xóa vẫn phải được xử lý theo quyền/retention.
-- Các output vẫn là dữ liệu cá nhân thì quyền vẫn cần được xem theo luật và khả năng thực hiện.
-- Không tái tạo mapping cá nhân không cần thiết chỉ để “chứng minh” output ẩn danh.
-- Phản hồi cho chủ thể phải đúng trạng thái, quyền và nghĩa vụ thực.
+- Never assume “anonymous” without evidence.
+- Un-deleted source data and copies still require rights/retention handling.
+- Outputs still qualifying as personal data remain subject to applicable rights and feasibility.
+- Never rebuild unnecessary personal mappings merely to “prove” output anonymity.
+- Respond to subjects accurately regarding status, rights, and actual duties.
 
-**Không hứa sẽ xóa riêng contribution từ một aggregate đã không còn liên kết với ai**, cũng không viện lý do này để giữ hồ sơ nguồn chưa được disposition.
+**Never promise to strip one contribution from a genuinely non-linkable aggregate**, nor use that as an excuse to keep un-disposed source profiles.
 
-### 25.3. Khi có nghĩa vụ giữ theo luật hoặc legal hold
+### 25.3. When Statutory Retention or Legal Holds Apply
 
-Nếu phải giữ dữ liệu định danh để bảo toàn chứng cứ, ẩn danh hóa có thể làm mất giá trị cần giữ. Cần:
+Where identifiable records must be kept as evidence, anonymization would destroy required evidentiary value. Specify:
 
-- Xác định từng loại record/field và mục đích giữ.
-- Giới hạn truy cập vào kho chứng cứ, không dùng cho marketing/AI tự do.
-- Đặt case reference, scope, người có quyền, review và điều kiện release.
-- Khi nghĩa vụ hết, tính lại disposition thay vì giữ vô hạn.
-- Tạo output aggregate riêng chỉ nếu hoạt động đó có điều kiện phù hợp.
+- Exact record/field types and preservation purposes.
+- Restricted access to evidence stores; forbid free marketing/AI use.
+- Case references, scopes, authorized readers, reviews, and release conditions.
+- Re-evaluating disposition upon expiry instead of keeping indefinitely.
+- Creating separate aggregate outputs only when independently justified.
 
-Một cờ `legal_hold=true` cho toàn bộ dữ liệu của mọi người là anti-pattern nếu không có scope hợp lệ.
+A blanket `legal_hold=true` across everyone's data is an anti-pattern lacking valid scope.
 
-## 26. So sánh kỹ thuật và quyết định theo mục đích
+## 26. Technique Comparison and Purpose-Based Selection
 
-| Kỹ thuật | Nhu cầu điển hình | Rủi ro còn lại | Khi không nên dùng một mình |
+| Technique | Typical Use Case | Residual Risk | When Not to Use Alone |
 | --- | --- | --- | --- |
-| Bỏ tên/email | Giảm định danh trực tiếp | Quasi-identifiers, ID bền vững | Khi muốn tuyên bố anonymous |
-| Thay ID bằng UUID/token | Theo dõi nội bộ ít lộ tên | Linkability và mapping | Khi dữ liệu cần hết liên kết |
-| Hash định danh | So sánh mà giảm plaintext | Dictionary/linkage | Email hay tập giá trị dễ đoán |
-| Tổng hợp COUNT/AVG | Báo cáo xu hướng | Nhóm nhỏ, differencing | Khi cho phép mọi bộ lọc |
-| Generalization | Giảm độ chính xác | Tổ hợp hiếm, data phụ | Nếu dataset nhiều chiều |
-| Suppression | Che ô/bản ghi có nguy cơ | Complementary disclosure | Khi báo cáo khác lộ tổng |
-| k-anonymity | Hạn tổ hợp quasi-ID hiếm | Homogeneity/background/multiple release | Dữ liệu nhạy cảm và nhiều nguồn ghép |
-| l-diversity | Đa dạng thuộc tính trong nhóm | Phân bố và semantic similarity | Khi thiếu threat model |
-| t-closeness | So sánh phân bố thuộc tính | Utility và multi-release | Khi coi một ngưỡng là chuẩn luật |
-| Differential privacy | Query/stats có bảo đảm được phân tích | Budget, composition, lỗi implementation | Khi chỉ cộng noise tùy ý |
-| Synthetic data | Thử nghiệm/phân tích được thiết kế | Memorization, membership | Khi chưa kiểm tra generator/output |
-| Cryptographic erasure | Hủy khả năng giải mã theo phạm vi | Plaintext copies, key backups | Một khóa chung cho nhiều chủ thể |
-| Hard deletion | Xử lý nguồn hết hạn | WAL, replicas, backup | Khi chỉ xóa một bảng rồi hứa toàn tuyến |
+| Drop name/email | Cut direct identifiers | Quasi-identifiers, persistent IDs | When claiming anonymity |
+| Swap ID for UUID/token | Internal tracking hiding names | Linkability and mappings | When data must unlink |
+| Hash identifiers | Compare while hiding plaintext | Dictionary/linkage attacks | Emails or small input spaces |
+| `COUNT`/`AVG` aggregation | Trend reporting | Small groups, differencing | When arbitrary filters exist |
+| Generalization | Lower precision | Rare combinations, aux data | High-dimensional datasets |
+| Suppression | Hide risky cells/rows | Complementary disclosure | When other reports expose totals |
+| k-anonymity | Bound rare quasi-ID combos | Homogeneity/background/multi-release | Sensitive data & joinable sources |
+| l-diversity | Diversify group sensitive values | Skewed/similar distributions | Lacking threat models |
+| t-closeness | Bound group-vs-global skew | Utility & multi-release | Treating thresholds as law |
+| Differential privacy | Analyzed query/stat guarantees | Budgets, composition, impl bugs | Adding arbitrary noise |
+| Synthetic data | Designed testing/analysis | Memorization, membership | Unverified generators/outputs |
+| Cryptographic erasure | Scoped decryption removal | Plaintext copies, key backups | Multi-subject shared keys |
+| Hard deletion | Expired source disposal | WALs, replicas, backups | Wiping one table yet promising everywhere |
 
-### 26.1. Một thiết kế có thể dùng nhiều lớp
+### 26.1. Designs Often Layer Multiple Safeguards
 
-Ví dụ một hệ thống báo cáo nội bộ có thể:
+An internal reporting system might:
 
-1. Giảm dữ liệu từ nguồn.
-2. Tính thống kê với unit of contribution rõ.
-3. Gộp tháng thay ngày, vùng thay địa chỉ.
-4. Suppress nhóm nhỏ và kiểm tra differencing.
-5. Dùng DP nếu cần và đủ năng lực thiết kế/kiểm chứng.
-6. Hạn audience và truy vấn.
-7. Review residual risk và tính hữu ích.
-8. Xử lý nguồn và các bản sao theo retention riêng.
-9. Theo dõi thay đổi dữ liệu ngoài và mục đích.
+1. Minimize data at the source.
+2. Compute stats with clear contributor units.
+3. Bucket months instead of days, regions instead of addresses.
+4. Suppress small groups and test differencing.
+5. Apply DP where needed and properly engineered/verified.
+6. Restrict audiences and query surfaces.
+7. Review residual risk and utility.
+8. Dispose of sources and copies under separate retention.
+9. Monitor external data and purpose changes.
 
-Sự phối hợp nhiều lớp **cũng không tự chứng minh** kết quả vô danh; cần đánh giá tổng thể theo thực tế phát hành.
+Even layered controls **do not self-prove anonymity**; assess holistically against real release contexts.
 
-## 27. Quy trình đánh giá khả năng tái nhận diện thực hành
+## 27. Practical Re-Identification Assessment Workflow
 
-Một cuộc đánh giá nên có những phép thử phù hợp:
+An assessment should apply fitting tests:
 
-### Bước 1 — Xác định dataset và audience
+### Step 1 — Define Dataset and Audience
 
-Phân biệt dataset source, staging, output, artifact version và người nhận. “Báo cáo nội bộ” không tương đương “public release”.
+Distinguish source, staging, output, artifact version, and recipients. “Internal report” differs fundamentally from “public release.”
 
-### Bước 2 — Xác định kẻ có thể nhận diện và dữ liệu phụ
+### Step 2 — Identify Potential Adversaries and Auxiliary Data
 
-Dự kiến data analyst, vendor, người dùng công khai, tổ chức có thông tin lớp học hoặc người có nguồn khác. Đánh giá giới hạn năng lực, thời gian, chi phí và động cơ một cách có căn cứ.
+Consider analysts, vendors, public users, organizations holding class rosters, or holders of external datasets. Ground assumptions on capability, time, cost, and motivation realistically.
 
-### Bước 3 — Kiểm tra trực tiếp và quasi-identifiers
+### Step 3 — Check Direct and Quasi-Identifiers
 
-Tìm names, addresses, stable IDs, unique combinations, free text, rare values, timestamps, vị trí và metadata. Chạy schema review cho cả nested JSON và file.
+Scan for names, addresses, stable IDs, unique combinations, free text, rare values, timestamps, locations, and metadata. Inspect nested JSON and files too.
 
-### Bước 4 — Singling out và linkage test
+### Step 4 — Singling Out and Linkage Tests
 
-Đếm số nhóm nhỏ; thử liên kết qua tổ hợp dữ kiện công khai có quyền tiếp cận; kiểm tra các nguồn được phép dùng để thử. Không đưa dataset thô cho công cụ bên ngoài không được review.
+Count small cohorts; test linking via accessible public combinations; check permitted evaluation sources. Never upload raw datasets to unvetted external tools.
 
-### Bước 5 — Inference và homogeneity test
+### Step 5 — Inference and Homogeneity Tests
 
-Xem một nhóm có cùng thuộc tính riêng tư không, kết hợp output với những thông tin người nhận có thể đã biết.
+Check whether groups share private values or whether combining outputs with recipient-known info reveals secrets.
 
-### Bước 6 — Multi-release và differencing test
+### Step 6 — Multi-Release and Differencing Tests
 
-Kiểm tra tổng và thành phần, các filter, phiên bản theo thời gian, định dạng CSV/PDF/API và số lần công bố.
+Check totals vs. breakdowns, filters, time series, CSV/PDF/API formats, and cumulative publication counts.
 
-### Bước 7 — Residual risk và utility
+### Step 7 — Residual Risk and Utility
 
-Ghi rủi ro còn lại, harm đối với cá nhân, độ chắc chắn, utility trade-off và lý do chấp nhận/không chấp nhận theo thẩm quyền và luật.
+Document residual risks, individual harms, confidence levels, utility trade-offs, and justified acceptance/rejection under authority and law.
 
-### Bước 8 — Quyết định và bằng chứng
+### Step 8 — Decision and Evidence
 
-Chọn `APPROVE_SCOPED`, `REVIEW_REQUIRED`, `REDESIGN`, `DO_NOT_RELEASE`. Lưu report, query version, data contract, reviewer, giới hạn và trigger tái đánh giá.
+Select `APPROVE_SCOPED`, `REVIEW_REQUIRED`, `REDESIGN`, or `DO_NOT_RELEASE`. Archive reports, query versions, data contracts, reviewers, limitations, and re-assessment triggers.
 
-### Bước 9 — Theo dõi sau phát hành
+### Step 9 — Post-Release Monitoring
 
-Nếu thấy nguy cơ tái nhận diện mới, xem tạm dừng báo cáo, thu hồi URL/cấu hình khi có thể, thông báo theo nghĩa vụ nếu sự cố, đánh giá dữ liệu đã nhận và sửa thiết kế. Không hứa thu hồi được mọi bản sao của một output đã công khai.
+If new re-identification risks emerge, evaluate halting reports, revoking URLs/configs where feasible, incident notifications if triggered, assessing received data, and redesigning. Never promise to recall every copy of a published output.
 
-## 28. RACI cho quyết định ẩn danh thay xóa
+## 28. RACI for Anonymization Instead of Deletion Decisions
 
-| Công việc | Product/Processing Owner | Data Owner | Privacy Owner | Legal/DPO theo vai trò | Data Science/Analytics | Engineering/Security |
+| Task | Product / Processing Owner | Data Owner | Privacy Owner | Legal / DPO per Role | Data Science / Analytics | Engineering / Security |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định nhu cầu giữ output | **A/R** | C | C | C | R use case | C |
-| Kiểm kê dữ liệu gốc và bản sao | C | **A/R** | C | I | R fields | R lineage |
-| Đánh giá điều kiện luật và quyền | C | C | R workflow | **A/C chuyên môn** theo thẩm quyền | C | I |
-| Phân tích nhóm chủ thể và harms | C | R data scope | **A/R** privacy risk | C | R statistical evidence | R threat evidence |
-| Thiết kế transform và query | C | R fields | C | I | **A/R** method | R implementation |
-| Thử tái nhận diện/multi-release | C | C | **A** risk workflow | C | **R** statistical tests | **R** red-team/security |
-| Phê duyệt artifact + audience | **A** nghiệp vụ theo thẩm quyền | R scope | R privacy review | C legal conditions | R utility | R release controls |
-| Xóa/hạn chế dữ liệu nguồn | C | **A** dataset/purpose | R rights/retention | C obligations | I | **R** DB/downstream |
-| Backup/restore và bản sao | I | C | R privacy check | C | C | **A/R** operations |
-| Vendor/subprocessor và onward | C | R data map | R privacy | C | C | R technical, Vendor Owner quản lý hợp đồng |
-| Incident tái nhận diện | I | R phạm vi | R privacy impact | C nghĩa vụ | R phân tích | **A/R** containment |
-| Rà soát định kỳ và theo trigger | R purpose | R data | **A/R** workflow | C khi luật đổi | R re-test | R evidence |
+| Define need to keep output | **A/R** | C | C | C | R use case | C |
+| Inventory raw data and copies | C | **A/R** | C | I | R fields | R lineage |
+| Assess legal conditions and rights | C | C | R workflow | **A/C specialist** per authority | C | I |
+| Analyze subject groups and harms | C | R data scope | **A/R** privacy risk | C | R statistical evidence | R threat evidence |
+| Design transforms and queries | C | R fields | C | I | **A/R** method | R implementation |
+| Test re-identification/multi-release | C | C | **A** risk workflow | C | **R** statistical tests | **R** red-team/security |
+| Approve artifact + audience | **A** business per authority | R scope | R privacy review | C legal conditions | R utility | R release controls |
+| Delete/restrict source data | C | **A** dataset/purpose | R rights/retention | C obligations | I | **R** DB/downstream |
+| Backups/restores and copies | I | C | R privacy check | C | C | **A/R** operations |
+| Vendors/subprocessors and onward | C | R data map | R privacy | C | C | R technical, Vendor Owner manages contract |
+| Re-identification incident | I | R scope | R privacy impact | C obligations | R analysis | **A/R** containment |
+| Periodic and trigger-based reviews | R purpose | R data | **A/R** workflow | C on law change | R re-test | R evidence |
 
-RACI chỉ là **mẫu nội bộ**; không tự quyết vai trò pháp lý của controller/processor hay tính độc lập của DPO. Việc Product “accept risk” không thể thay các điều kiện pháp luật bắt buộc hoặc làm một dataset có thể nhận diện trở thành anonymous.
+RACI is an **internal template**; it never rewrites statutory controller/processor roles or DPO independence. Product “accepting risk” cannot override mandatory legal rules or turn identifiable data into anonymous data.
 
-### 28.1. Khi các bên bất đồng
+### 28.1. When Teams Disagree
 
-Ví dụ nhóm phân tích muốn giữ dữ liệu vị trí từng phút cho nghiên cứu lâu dài; nhóm Privacy thấy rủi ro tái nhận diện cao; Product nói “đã xóa email”.
+Suppose analytics wants per-minute location data long-term; Privacy sees high re-identification risk; Product says “we dropped email.”
 
-Quy trình:
+Process:
 
-1. Viết mục đích nghiên cứu và điều kiện thật sự cần.
-2. Xác định người nhận, nhóm chủ thể, vùng và thời hạn.
-3. Chạy tests về uniqueness, linkage, inference và multi-release.
-4. So sánh aggregate, giảm độ hạt, local computation và không chuyển.
-5. Xem pháp luật, quyền và căn cứ xử lý nguồn.
-6. Đưa residual risk và utility cho đúng cấp có thẩm quyền.
-7. Không tuyên bố anonymous khi evidence chưa đủ.
-8. Nếu không có phương án phù hợp, **không giữ hoặc công bố chi tiết** chỉ vì dự án đang có deadline.
+1. Document exact research goals and genuine necessity.
+2. Specify recipients, subject groups, regions, and durations.
+3. Run uniqueness, linkage, inference, and multi-release tests.
+4. Compare aggregation, coarsening, local compute, and non-transfer.
+5. Check laws, rights, and source processing grounds.
+6. Escalate residual risk and utility to competent decision authority.
+7. Never declare anonymous without sufficient evidence.
+8. If no safe option exists, **withhold retention or detailed publication** regardless of project deadlines.
 
-## 29. KPI và evidence: không đo bằng số trường đã xóa
+## 29. KPIs and Evidence: Do Not Measure by Fields Dropped
 
-| Chỉ số | Cho biết | Giới hạn |
+| Metric | Indicates | Limitation |
 | --- | --- | --- |
-| Tỷ lệ artifact có assessment còn hiệu lực | Có review đúng scope? | Giấy tờ không thay test |
-| Tỷ lệ output không chứa direct/stable identifiers | Field minimization | Quasi-IDs vẫn nguy hiểm |
-| Số nhóm nhỏ bị phát hiện/suppress | Exposure risk | Complementary disclosure còn có thể |
-| Số multi-release differencing findings | Nguy cơ khi ghép báo cáo | Chỉ bao phủ release đã biết |
-| Tỷ lệ xuất bản gắn đúng artifact digest | Chống dùng approval cũ cho bytes mới | Digest không chứng minh anonymization |
-| Tỷ lệ output có recipient/purpose rõ | Kiểm soát audience | Không đo khả năng người nhận ghép dữ liệu |
-| Số nguồn phụ mới đòi re-review | Bối cảnh nhận diện đổi | Không suy bằng 0 là an toàn tuyệt đối |
-| Tỷ lệ source disposition hoàn tất | Retention nguồn | Chưa bao gồm backup/vendor nếu chỉ DB |
-| Số cleanup downstream chưa xong | Bản sao còn tồn | ACK chưa bằng verified action |
-| Tỷ lệ restore test có replay quyền | Chống hồi sinh PII | Test phải cover jobs, vendor, indexes |
-| Số sự cố data bị gọi nhầm anonymous | Kiểm soát phân loại | Khuyến khích báo thật, không giấu lỗi |
-| Tỷ lệ review AI/synthetic có extraction tests | Kiểm tra dữ liệu mô hình | Test không chứng minh không thể lộ |
-| Thời gian xử lý review trước publication | Năng lực governance | Đừng tối ưu bằng cách bỏ bước kiểm chứng |
+| % artifacts with valid assessments | Are scopes reviewed? | Paperwork does not replace tests |
+| % outputs free of direct/stable IDs | Field minimization | Quasi-IDs remain risky |
+| Small groups detected/suppressed | Exposure risk | Complementary disclosure still possible |
+| Multi-release differencing findings | Cross-report risk | Covers known releases only |
+| % releases bound to exact artifact digests | Blocks stale approvals on new bytes | Digests do not prove anonymity |
+| % outputs with explicit recipients/purposes | Audience control | Does not measure recipient aux-data joins |
+| New aux sources triggering re-review | Identification context shift | Zero findings ≠ absolute safety |
+| % source disposition completed | Source retention | Omits backups/vendors if DB-only |
+| Unfinished downstream cleanups | Lingering copies | ACKs ≠ verified actions |
+| % restore drills replaying rights | Anti-resurrection | Must cover jobs, vendors, indexes |
+| Incidents mislabeling data anonymous | Classification control | Encourage honest reporting, not hiding |
+| % AI/synthetic reviews with extraction tests | Model data checks | Tests cannot prove zero leakage |
+| Pre-publication review turnaround | Governance capacity | Never optimize by skipping checks |
 
-### 29.1. Audit là một dataset có rủi ro riêng
+### 29.1. Audits Are Themselves a Risky Dataset
 
-`subject_ref`, `user_id`, `artifact_access_log` và decision histories có thể liên kết tới người thật. Không để việc đánh giá anonymity tạo ra một kho dữ liệu cá nhân chi tiết hơn tập nguồn. Audit nên ghi **policy version, release ID, digest, recipient ref, reason code, timestamp, test outcome** và reference tối thiểu cần thiết, kèm quyền/retention phù hợp.
+`subject_ref`, `user_id`, `artifact_access_log`, and decision histories can link to real individuals. Never let anonymity reviews build a richer personal dataset than the source. Audits should hold **policy versions, release IDs, digests, recipient refs, reason codes, timestamps, test outcomes**, and minimal necessary references under matching access/retention controls.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Xóa email là anonymous” | ID/quasi-ID vẫn liên kết | Assess singling out, linkage và inference |
-| “Hash email không thể đảo” | Dictionary attack/ghép hash | Đánh giá input space, key, auxiliary data |
-| “UUID random nên không có PII” | Stable ID nối nhiều sự kiện | Bỏ định danh nếu không cần, scope usage |
-| “Encryption là anonymization” | App/vendor vẫn có plaintext | Phân biệt confidentiality và identifiability |
-| “Soft delete đã đáp ứng xóa” | Dữ liệu vẫn tồn tại | Disposition/retention thực và evidence |
-| “Cứ `GROUP BY` là an toàn” | Nhóm bằng 1, phép trừ | Suppression, multi-release review |
-| “Nhóm ≥10 chắc chắn anonymous” | Ngưỡng chỉ là heuristic | Attack tests theo bối cảnh |
-| “`COUNT(*)` là số người” | Một người nhiều sự kiện | Định nghĩa contribution unit rõ |
-| “k-anonymity đảm bảo không suy ra thuộc tính” | Homogeneity attack | Xem l-diversity/t-closeness/risks |
-| “Có noise thì là DP” | Không có bảo đảm nếu thiếu sensitivity | Cơ chế DP được phân tích và test |
-| “Epsilon nhỏ là tự đáp ứng luật” | Pháp luật/nguồn và các bên khác | Legal review độc lập |
-| “Synthetic data chắc không có người thật” | Memorization/extraction | ML privacy tests và source governance |
-| “Embedding không chứa tên nên vô danh” | Có thể liên kết, suy luận | Risk assessment và controls |
-| “Báo cáo an toàn nội bộ nên có thể public” | Audience/auxiliary data đổi | Review riêng trước công khai |
-| “Một report đã duyệt thì mọi report sau cũng duyệt” | Schema/filter và dataset đổi | Digest/version/expiry |
-| “Bỏ một ô nhỏ đủ che thông tin” | Tổng trừ phần công khai lộ ô | Complementary suppression |
-| “Rate limit đủ chống dò” | Người xem lưu và ghép nhiều lần | Query/release design và budget |
-| “Dữ liệu anonymized được giữ vô hạn” | Có thể chưa anonymous; purpose khác | Retention và review cụ thể |
-| “Anonymization thay mọi nghĩa vụ xóa” | Source/backup/vendor còn PII | Hai workflow độc lập |
-| “Đã xóa source nên output chắc anonymous” | Output vẫn có thể nhận diện | Review artifact riêng |
-| “Vừa nhận yêu cầu xóa vẫn được tạo report mới” | Có thể vượt quyền/điều kiện | Rights/process gate |
-| “Vendor ACK là đã xóa” | Bản sao còn tồn | Theo dõi verified/partial |
-| “Legal hold là giữ mọi thứ” | Giữ quá mức và dùng sai mục đích | Scope theo case/data |
-| “Backup phục hồi không ảnh hưởng” | Hồi sinh PII và jobs | Replay deletion/rights/permissions |
-| “Report không có PII nên log chi tiết được” | Audit/reference tạo dataset mới | Log minimization và TTL |
-| “Thư viện anonymize nói PASS là đủ” | Threat model và nguồn khác thay đổi | Đánh giá đa lớp và reviewer |
-| “Không thấy tấn công nghĩa là không có rủi ro” | Test có giới hạn | Ghi uncertainty và re-review |
-| “Không có tên thì dữ liệu của trẻ em an toàn” | Nhóm hiếm và harm lớn | Risk review tăng cường |
-| “Dùng công cụ AI để thử trên dữ liệu thật mà không review” | Tạo recipient/disclosure mới | Môi trường thử nghiệm được phép |
+| “Dropping email makes it anonymous” | IDs/quasi-IDs still link | Assess singling out, linkage, and inference |
+| “Email hashes can't be reversed” | Dictionary/hash-join attacks | Assess input space, keys, aux data |
+| “Random UUIDs contain no PII” | Stable IDs link across events | Drop unneeded IDs; scope usage |
+| “Encryption is anonymization” | Apps/vendors still hold plaintext | Separate confidentiality from identifiability |
+| “Soft delete satisfies erasure” | Data persists | Real disposition/retention and evidence |
+| “Any `GROUP BY` is safe” | Cohorts of 1, subtraction | Suppression, multi-release reviews |
+| “Groups ≥10 are surely anonymous” | Thresholds are heuristics only | Context-specific attack tests |
+| “`COUNT(*)` equals people count” | One person creates many events | Define contributor units explicitly |
+| “k-anonymity blocks attribute inference” | Homogeneity attacks | Check l-diversity/t-closeness/risks |
+| “Adding noise equals DP” | Zero guarantee lacking sensitivity | Analyzed DP mechanisms and tests |
+| “Small epsilon automatically meets law” | Laws/sources/parties involve more | Independent legal review |
+| “Synthetic data has no real people” | Memorization/extraction | ML privacy tests and source governance |
+| “Embeddings lack names so anonymous” | Linkable and inferable | Risk assessments and controls |
+| “Safe internally means safe publicly” | Audience/aux data changes | Separate review before public release |
+| “One approved report approves all future runs” | Schemas/filters/datasets shift | Digests/versions/expiry |
+| “Suppressing one small cell hides info” | Totals minus public cells expose it | Complementary suppression |
+| “Rate limits block probing” | Viewers save and combine runs | Query/release design and budgets |
+| “Anonymized data keeps forever” | May not be anonymous; purpose differs | Explicit retention and reviews |
+| “Anonymization replaces all deletion duties” | Source/backup/vendor PII stays | Two independent workflows |
+| “Source deleted so output must be anonymous” | Output can remain identifiable | Separate artifact reviews |
+| “Still generate new reports right after erasure request” | May violate rights/conditions | Rights/process gates |
+| “Vendor ACK equals deleted” | Copies linger | Track `verified`/`partial` |
+| “Legal hold means keep everything” | Over-retention and misuse | Scope by case/data |
+| “Backup restores don't matter” | Resurrects source PII and jobs | Replay deletions/rights/permissions |
+| “Report lacks PII so log full details” | Audits/refs create new dataset | Log minimization and TTLs |
+| “Anonymization library passed = done” | Threat models and aux data shift | Layered assessments and reviewers |
+| “No attacks found means zero risk” | Tests have limits | Document uncertainty and re-review |
+| “Nameless children's data is safe” | Rare cohorts and severe harm | Enhanced risk reviews |
+| “Test AI tools on real data without review” | Creates new recipient/disclosure | Authorized test environments |
 
-## 31. Bài tập tình huống
+## 31. Scenario Exercises
 
-### Bài tập 1 — Bỏ email và giữ learner ID
+### Exercise 1 — Dropping Email While Keeping Learner ID
 
-**Bối cảnh:** Nhóm báo cáo xóa `email` khỏi bảng event nhưng giữ `learner_id`, timestamp và điểm học.
+**Context:** Reporting team drops `email` from events yet keeps `learner_id`, timestamps, and scores.
 
-**Yêu cầu:** Xác định những rủi ro nhận diện còn lại, phân biệt pseudonymization/anonymization và đề xuất lại output.
+**Tasks:** Identify remaining identifiability risks, distinguish pseudonymization vs. anonymization, and redesign the output.
 
-*Gợi ý:* Stable ID và dữ liệu thời gian có thể liên kết với nguồn ngoài.
+*Hint:* Stable IDs and timestamps link against external sources.
 
-### Bài tập 2 — Lớp học chỉ có một người
+### Exercise 2 — Single-Person Class
 
-**Bối cảnh:** Báo cáo cho `course_id + week` có `count=1` và `average_score=97`.
+**Context:** Report for `course_id + week` shows `count=1` and `average_score=97`.
 
-**Yêu cầu:** Mô tả một tấn công inference khi người ngoài biết ai đăng ký lớp. Đề xuất gộp/suppress và những test cần thêm.
+**Tasks:** Describe an inference attack when outsiders know enrollment. Propose grouping/suppression and extra tests.
 
-*Gợi ý:* `GROUP BY` không tự làm output vô danh.
+*Hint:* `GROUP BY` does not make outputs anonymous.
 
-### Bài tập 3 — Complementary suppression
+### Exercise 3 — Complementary Suppression
 
-**Bối cảnh:** Dashboard công bố tổng 80 người, nhóm A 74 và ẩn nhóm B vì dưới 10.
+**Context:** Dashboard publishes total 80 people, Group A 74, and suppresses Group B (<10).
 
-**Yêu cầu:** Chứng minh vì sao việc ẩn B có thể vô hiệu, đề xuất alternative reporting hoặc suppression bổ sung.
+**Tasks:** Prove why hiding B fails; propose alternative reporting or complementary suppression.
 
-*Gợi ý:* Lấy tổng trừ các thành phần.
+*Hint:* Subtract components from totals.
 
-### Bài tập 4 — Một người nhiều event
+### Exercise 4 — Multiple Events per Person
 
-**Bối cảnh:** `COUNT(*)=1.500` nhưng chỉ có 27 học viên và mỗi người tạo nhiều log.
+**Context:** `COUNT(*)=1,500` across just 27 learners generating multiple logs each.
 
-**Yêu cầu:** Viết truy vấn đếm contributor và giải thích unit of privacy/contribution bounding, đặc biệt khi một người thuộc nhiều nhóm.
+**Tasks:** Write a distinct-contributor query and explain privacy units/contribution bounding, especially across multiple groups.
 
-*Gợi ý:* Một event không bằng một cá nhân.
+*Hint:* One event does not equal one individual.
 
-### Bài tập 5 — Hash email để xuất cho vendor
+### Exercise 5 — Hashing Emails for Vendor Export
 
-**Bối cảnh:** Một đối tác đề nghị nhận `SHA256(email)` và lịch sử mua/học, nói rằng “hash không đảo nên không phải dữ liệu cá nhân”.
+**Context:** A partner asks for `SHA256(email)` and learning/purchase history, claiming “hashes are one-way so not personal data.”
 
-**Yêu cầu:** Phân tích dictionary attack, linkability, mục đích bên nhận, hợp đồng và phương án giảm/không chuyển.
+**Tasks:** Analyze dictionary attacks, linkability, recipient purposes, contracts, and minimization/non-transfer options.
 
-*Gợi ý:* Cần xét dữ liệu mà vendor đã có.
+*Hint:* Consider what data the vendor already holds.
 
-### Bài tập 6 — Dữ liệu di chuyển nhiều chiều
+### Exercise 6 — High-Dimensional Mobility Data
 
-**Bối cảnh:** Dataset không chứa tên nhưng có điểm GPS mỗi phút và thời điểm truy cập bài học.
+**Context:** A nameless dataset logs per-minute GPS coordinates and lesson access timestamps.
 
-**Yêu cầu:** Đề xuất threat model và phép thử uniqueness/linkage; đánh giá ưu tiên xóa, tổng hợp theo vùng hoặc bỏ location.
+**Tasks:** Propose threat models and uniqueness/linkage tests; weigh deletion, regional aggregation, or dropping location.
 
-*Gợi ý:* Một chuỗi điểm hiếm có thể nhận diện.
+*Hint:* Rare point sequences uniquely identify people.
 
-### Bài tập 7 — Differential privacy được triển khai sai
+### Exercise 7 — Flawed Differential Privacy
 
-**Bối cảnh:** Developer thêm `Math.random()` vào count và đặt cờ `dp=true`.
+**Context:** Developer adds `Math.random()` to counts and sets `dp=true`.
 
-**Yêu cầu:** Liệt kê những điều kiện còn thiếu: neighboring relation, sensitivity, contribution bound, mechanism, ε/δ, composition, seed và kiểm chứng.
+**Tasks:** List missing elements: neighboring relation, sensitivity, contribution bounds, mechanism, `ε`/`δ`, composition, seeds, and verification.
 
-*Gợi ý:* “Có noise” không đồng nghĩa DP.
+*Hint:* “Has noise” does not mean DP.
 
-### Bài tập 8 — Synthetic data cho môi trường test
+### Exercise 8 — Synthetic Data for Testing
 
-**Bối cảnh:** Nhà cung cấp tạo 10.000 hồ sơ synthetic từ dữ liệu học viên, nhưng một vài mẫu có ghi chú gần giống hồ sơ gốc.
+**Context:** Vendor synthesizes 10,000 profiles from learner data, yet several samples contain notes closely matching real records.
 
-**Yêu cầu:** Thiết kế kiểm thử memorization, membership/extraction và giải pháp xử lý nguồn, vendor, logs, checkpoints.
+**Tasks:** Design memorization, membership/extraction tests, and handling for sources, vendors, logs, and checkpoints.
 
-*Gợi ý:* Model artifacts có thể giữ thông tin cá nhân.
+*Hint:* Model artifacts can retain personal info.
 
-### Bài tập 9 — Retention hết hạn, báo cáo chưa chạy
+### Exercise 9 — Retention Expired, Report Pending
 
-**Bối cảnh:** Đến thời điểm disposition nguồn, team phân tích nói cần giữ raw dataset thêm sáu tháng để thử tạo aggregate.
+**Context:** Source hits disposition, yet analytics asks to keep raw data six extra months to experiment with aggregates.
 
-**Yêu cầu:** Đánh giá purpose/retention, phương án giảm dữ liệu, trách nhiệm phê duyệt và vì sao không được tự trì hoãn.
+**Tasks:** Evaluate purpose/retention, minimization options, approval accountability, and why indefinite delays are unacceptable.
 
-*Gợi ý:* Một mong muốn tương lai không tự là căn cứ giữ.
+*Hint:* Future wishes do not justify retention.
 
-### Bài tập 10 — Người dùng yêu cầu xóa sau khi báo cáo được tạo
+### Exercise 10 — Erasure Request After Report Generation
 
-**Bối cảnh:** Nguồn còn ID và email; output đã qua review được cho là non-identifying, nhưng cache và warehouse còn copy nguồn.
+**Context:** Source keeps IDs/emails; vetted output is considered non-identifying, while caches and warehouses hold source copies.
 
-**Yêu cầu:** Lập workflow source deletion, downstream, backup, DSAR và điều kiện nào khiến output cần review lại.
+**Tasks:** Map source deletion, downstream, backups, DSARs, and triggers forcing output re-review.
 
-*Gợi ý:* Không gộp status của source với output.
+*Hint:* Do not merge source and output statuses.
 
-### Bài tập 11 — Artifact digest thay đổi
+### Exercise 11 — Artifact Digest Changes
 
-**Bối cảnh:** Report đã được duyệt cho một bộ dữ liệu, job chạy lại và thêm dimension `city` nhưng giữ `releaseId` cũ.
+**Context:** Approved report reruns, adds a `city` dimension, yet keeps the old `releaseId`.
 
-**Yêu cầu:** Thiết kế gate version/digest/recipient; liệt kê các kiểm thử chặn phát hành artifact mới theo approval cũ.
+**Tasks:** Design version/digest/recipient gates; list tests blocking the new artifact under old approvals.
 
-*Gợi ý:* Một tên release ổn định không bảo đảm nội dung giống nhau.
+*Hint:* Stable release names do not guarantee identical content.
 
-### Bài tập 12 — Công khai dashboard đang dùng nội bộ
+### Exercise 12 — Publishing an Internal Dashboard
 
-**Bối cảnh:** Bộ phận đào tạo muốn công khai dashboard vốn chỉ cho Data Analyst xem.
+**Context:** Training wants to publish a dashboard built only for Data Analysts.
 
-**Yêu cầu:** So sánh audience threat model, data ngoài, filter/differencing, các quyền và quyết định release.
+**Tasks:** Compare audience threat models, external data, filters/differencing, permissions, and release decisions.
 
-*Gợi ý:* Cùng bytes có thể mang rủi ro khác ở public audience.
+*Hint:* Identical bytes carry different risk under public audiences.
 
-### Bài tập 13 — Backups làm hồi sinh dữ liệu chi tiết
+### Exercise 13 — Backups Resurrect Detailed Data
 
-**Bối cảnh:** Sau khi xóa nguồn và giữ output aggregate, một bản restore từ snapshot cũ tạo lại raw bảng và tác vụ ETL cũ.
+**Context:** After deleting sources and keeping aggregate outputs, an old snapshot restore recreates raw tables and old ETL jobs.
 
-**Yêu cầu:** Viết runbook quarantine, replay rights/deletion, kiểm tra data lineage và criteria bật lại.
+**Tasks:** Write a quarantine runbook, rights/deletion replay, lineage checks, and reactivation criteria.
 
-*Gợi ý:* Restore phục hồi chính sách hiện hành, không chỉ phục hồi bảng.
+*Hint:* Restores recover current policy state, not just raw tables.
 
-### Bài tập 14 — Chia sẻ bảng thống kê lớp nhỏ
+### Exercise 14 — Sharing Small-Class Statistics
 
-**Bối cảnh:** Một đối tác nói chỉ nhận `course`, `month`, `number_of_children`. Một số khóa học hiếm có đúng hai trẻ.
+**Context:** A partner claims to receive only `course`, `month`, `number_of_children`. Some rare courses enroll exactly two children.
 
-**Yêu cầu:** Phân tích harms, công khai kiến thức phụ, phương án gộp/không xuất, privacy impact review và minh bạch.
+**Tasks:** Analyze harms, public auxiliary knowledge, coarsening/withholding options, privacy impact reviews, and transparency.
 
-*Gợi ý:* Dữ liệu về trẻ em cần chú ý tác động, không chỉ cột định danh.
+*Hint:* Children's data demands evaluating harm, not just identifier columns.
 
-### Bài tập 15 — Chọn giữa xóa và ẩn danh
+### Exercise 15 — Choosing Between Deletion and Anonymization
 
-**Bối cảnh:** Có ba dataset: log phiên không còn cần; chứng từ có nghĩa vụ lưu; kết quả nhóm đã kiểm tra có thể hữu ích cho thống kê.
+**Context:** Three datasets: unneeded session logs; mandatory receipts; vetted group metrics useful for statistics.
 
-**Yêu cầu:** Lập bảng quyết định riêng từng dataset/purpose, owner, nguồn luật, risk/evidence, retention và bản sao.
+**Tasks:** Build separate decision rows per dataset/purpose, owner, legal source, risk/evidence, retention, and copies.
 
-*Gợi ý:* Không có một lệnh hoặc một thuật toán phù hợp cả ba.
+*Hint:* No single command or algorithm fits all three.
 
-## 32. Checklist đánh giá ẩn danh hóa thay cho xóa
+## 32. Checklist for Evaluating Anonymization Instead of Deletion
 
-### Mục đích và điều kiện
+### Purposes and Conditions
 
-- [ ] Đã viết rõ mục đích giữ output; không dùng “phòng khi sau này cần”.
-- [ ] Xác định data category, nhóm chủ thể, độ nhạy, tuổi và bối cảnh.
-- [ ] Phân biệt mục đích nguồn, biến đổi và sử dụng đầu ra.
-- [ ] Đã kiểm tra luật áp dụng, điều kiện xử lý, retention và quyền.
-- [ ] Không coi anonymization dự kiến là căn cứ tự giữ source quá hạn.
-- [ ] Đã kiểm tra legal hold/records obligations theo scope, không xóa nhầm.
-- [ ] Có phương án **xóa hoặc không công bố** nếu output không đủ an toàn.
-- [ ] Review PIA/DPIA hoặc đánh giá tác động tương ứng khi cần.
+- [ ] Output retention purpose documented explicitly; never “just in case.”
+- [ ] Data categories, subject groups, sensitivity, age, and context identified.
+- [ ] Source, transformation, and output purposes distinguished.
+- [ ] Applicable laws, processing conditions, retention, and rights verified.
+- [ ] Planned anonymization never treated as grounds to hold source past expiry.
+- [ ] Scoped legal holds/record obligations checked to avoid accidental deletion.
+- [ ] Plan exists to **delete or withhold publication** if outputs remain unsafe.
+- [ ] PIA/DPIA or equivalent impact assessment reviewed where needed.
 
-### Data mapping và threat model
+### Data Mapping and Threat Modeling
 
-- [ ] Có data lineage đến field, source, temporary files và systems nhận.
-- [ ] Nhận diện direct IDs, quasi-identifiers, stable tokens, free text và metadata.
-- [ ] Xác định những nguồn dữ liệu phụ người nhận có thể ghép.
-- [ ] Đã xem rủi ro singling out, linkability, inference và group harms.
-- [ ] Có bài thử với nhóm hiếm, thông tin công khai và dữ liệu chồng lấp.
-- [ ] Đã xem khả năng re-identification tăng theo thời gian.
-- [ ] Đã xem audience nội bộ, vendor và public **riêng biệt**.
-- [ ] Không giả định hash, UUID, encryption hoặc masking là ẩn danh.
+- [ ] Lineage traced to fields, sources, temp files, and receiving systems.
+- [ ] Direct IDs, quasi-identifiers, stable tokens, free text, and metadata identified.
+- [ ] Auxiliary data sources accessible to recipients mapped.
+- [ ] Singling out, linkability, inference, and group harm risks assessed.
+- [ ] Rare cohorts, public info, and overlapping releases tested.
+- [ ] Rising re-identification risk over time evaluated.
+- [ ] Internal, vendor, and public audiences reviewed **separately**.
+- [ ] Never assumed hashes, UUIDs, encryption, or masking equal anonymity.
 
-### Thiết kế biến đổi
+### Transformation Design
 
-- [ ] Chỉ giữ field và độ chi tiết cần cho output purpose.
-- [ ] Không đưa email, ID hoặc mã bền vững vào aggregate nếu không cần.
-- [ ] Đếm số **chủ thể đóng góp**, không nhầm với số event.
-- [ ] Có contribution bounds và kiểm tra người xuất hiện nhiều nhóm khi phù hợp.
-- [ ] Ngưỡng nhóm nhỏ chỉ là một control; không gọi ngưỡng là bảo đảm pháp lý.
-- [ ] Đã thử complementary suppression và differencing giữa releases.
-- [ ] Nếu dùng k-anonymity, đã xem homogeneity/background knowledge.
-- [ ] Nếu dùng DP, có định nghĩa privacy unit, sensitivity, ε/δ, composition và implementation review.
-- [ ] Nếu dùng synthetic/AI, đã xem memorization, membership và extraction.
-- [ ] Nếu dùng redaction cho media/văn bản, đã xem ngữ nghĩa và metadata.
-- [ ] Đã đo utility, sai số và residual privacy risk.
-- [ ] Có reviewer và evidence độc lập phù hợp mức rủi ro.
+- [ ] Only fields and granularity needed for output purpose retained.
+- [ ] Emails, IDs, or persistent codes omitted from aggregates unless justified.
+- [ ] Counts **distinct contributing subjects**, not confused with events.
+- [ ] Contribution bounds and multi-group participation checked where suited.
+- [ ] Small-group thresholds treated as one control, not legal guarantees.
+- [ ] Complementary suppression and multi-release differencing tested.
+- [ ] For k-anonymity, homogeneity/background knowledge checked.
+- [ ] For DP, privacy unit, sensitivity, `ε`/`δ`, composition, and code reviewed.
+- [ ] For synthetic/AI, memorization, membership, and extraction tested.
+- [ ] For text/media redaction, semantics and metadata checked.
+- [ ] Utility, error bounds, and residual privacy risk measured.
+- [ ] Independent reviewers and evidence aligned with risk level.
 
-### Triển khai và phát hành
+### Implementation and Release
 
-- [ ] Artifact có schema/transformation version, digest và approval theo audience.
-- [ ] Release chỉ sau kiểm tra **đúng bytes, purpose, recipient, operation và hiệu lực**.
-- [ ] `DRAFT`, `PENDING`, `REVIEW_REQUIRED` không được coi là permit.
-- [ ] Client không thể tự đặt `anonymous=true` hoặc chọn URL recipient để bỏ gate.
-- [ ] API, SDK, BI, CSV và public link đều có enforcement, không chỉ một endpoint.
-- [ ] Staging/temp/ETL/logs/checkpoints có quyền và retention riêng.
-- [ ] Không copy raw PII sang vendor/AI để thử anonymization khi chưa đủ điều kiện.
-- [ ] Có negative tests cho direct IDs, nhóm nhỏ, differencing và digest mismatch.
-- [ ] Có kiểm thử outbound thực tế: DENY không tạo request hoặc signed URL.
-- [ ] Có monitoring recipient drift và review khi auxiliary data/methods thay đổi.
+- [ ] Artifacts carry schema/transform versions, digests, and audience-bound approvals.
+- [ ] Releases require verifying **exact bytes, purpose, recipient, operation, and validity**.
+- [ ] `DRAFT`, `PENDING`, and `REVIEW_REQUIRED` never treated as permits.
+- [ ] Clients cannot set `anonymous=true` or pick recipient URLs to bypass gates.
+- [ ] Enforcement spans APIs, SDKs, BI, CSVs, and public links—not one endpoint.
+- [ ] Staging/temp/ETL/logs/checkpoints carry separate access and retention.
+- [ ] No raw PII copied to vendors/AI to test anonymization lacking basis.
+- [ ] Negative tests cover direct IDs, small groups, differencing, and digest mismatches.
+- [ ] Outbound tests confirm `DENY` triggers zero requests or signed URLs.
+- [ ] Monitoring catches recipient drift and triggers reviews when aux data/methods change.
 
-### Xóa nguồn và vòng đời bản sao
+### Source Deletion and Copy Lifecycle
 
-- [ ] Dữ liệu nguồn có retention/rights workflow **độc lập** với output.
-- [ ] Có kế hoạch xử lý index, cache, CDC, warehouse, vendor, log và backups.
-- [ ] Outbox/cleanup có trạng thái queued, ACK, verified/partial chính xác.
-- [ ] Không báo “đã xóa mọi nơi” khi mới `DELETE` source hoặc vendor ACK.
-- [ ] Backup/restore có replay quyền xóa, rút lựa chọn, hold và policy đang hiệu lực.
-- [ ] Mapping/key/token và file tạm có hạn và kiểm soát phù hợp.
-- [ ] Đã xem liệu output còn là dữ liệu cá nhân trong bối cảnh/luật hay không.
-- [ ] Có owner, approval date, review expiry và trigger tái đánh giá.
-- [ ] Audit chứng minh control mà không lưu full PII không cần thiết.
-- [ ] Khi phát hiện khả năng tái nhận diện, có quy trình dừng chia sẻ/ứng phó và đánh giá nghĩa vụ.
+- [ ] Source retention/rights workflows run **independently** of outputs.
+- [ ] Plans cover indexes, caches, CDC, warehouses, vendors, logs, and backups.
+- [ ] Outbox/cleanup accurately distinguishes queued, ACK, verified/partial.
+- [ ] Never report “deleted everywhere” upon source `DELETE` or vendor ACK alone.
+- [ ] Backups/restores replay active deletions, withdrawals, holds, and policies.
+- [ ] Mappings/keys/tokens and temp files carry bounds and controls.
+- [ ] Checked whether outputs still qualify as personal data in context/law.
+- [ ] Owners, approval dates, review expiries, and re-assessment triggers set.
+- [ ] Audits prove controls without storing unnecessary full PII.
+- [ ] Incident procedures exist to halt sharing and assess duties if re-identification emerges.
 
-## 33. Tổng kết
+## 33. Summary
 
-1. **Ẩn danh hóa không đồng nghĩa xóa cột tên hoặc thay email bằng hash.** Kết quả phải được đánh giá theo khả năng nhận diện thực tế, cả trực tiếp và gián tiếp.
-2. **Kết quả ẩn danh và dữ liệu nguồn là hai bài toán riêng.** Tạo báo cáo tổng hợp không tự xóa, hạn chế hay hợp thức hóa việc giữ nguồn quá hạn.
-3. **Không có một thuật toán/threshold bảo đảm mọi trường hợp.** Suppression, k-anonymity, l-diversity, t-closeness và differential privacy có giả định và giới hạn riêng.
-4. **Xem cả singling out, linkability và inference**, cộng dữ liệu phụ, nhóm nhỏ và các lần công bố chồng lấp.
-5. **Phân biệt audience:** một artifact dùng nội bộ có thể khác rủi ro khi phát public hoặc cho vendor có dữ liệu đối chiếu.
-6. **Với AI và dữ liệu phi cấu trúc**, synthetic output, embeddings, audio, ảnh và model artifact có thể vẫn làm lộ thông tin cá nhân.
-7. **Privacy by Design bắt đầu từ purpose và data minimization**, không chỉ xử lý sau khi đã thu thập quá nhiều.
-8. **Phê duyệt theo artifact, version, recipient và bằng chứng**, đồng thời có khả năng revoke và tái đánh giá khi hoàn cảnh thay đổi.
-9. **Xóa nguồn và bản sao phải có evidence toàn tuyến**: database, CDC, search, cache, vendor, backups, restore và quyền của chủ thể.
-10. **Khi không thể chứng minh dữ liệu đã giảm khả năng nhận diện đủ theo bối cảnh pháp luật và rủi ro, hãy tiếp tục coi là dữ liệu cá nhân hoặc chọn không công bố/xóa phù hợp** thay vì đổi nhãn.
+1. **Anonymization does not mean dropping name columns or hashing emails.** Outputs must be evaluated by actual direct and indirect identifiability.
+2. **Anonymized outputs and source data are two separate problems.** Producing aggregate reports never deletes, restricts, or legitimizes keeping expired sources.
+3. **No single algorithm or threshold fits all cases.** Suppression, k-anonymity, l-diversity, t-closeness, and differential privacy each carry assumptions and limits.
+4. **Assess singling out, linkability, and inference**, plus auxiliary data, small groups, and overlapping releases.
+5. **Distinguish audiences:** an internally safe artifact changes risk profiles once released publicly or to partners with joinable data.
+6. **For AI and unstructured data**, synthetic outputs, embeddings, audio, images, and model artifacts can still leak personal details.
+7. **Privacy by Design begins with purpose and data minimization**, rather than scrubbing after over-collecting.
+8. **Approve by artifact, version, recipient, and evidence**, retaining revocation and re-review mechanisms as contexts evolve.
+9. **Source and copy deletion require end-to-end evidence**: DBs, CDC, search, caches, vendors, backups, restores, and subject rights.
+10. **When unable to prove sufficient reduction of identifiability under legal and risk context, continue treating data as personal data or choose non-release/deletion** instead of relabeling it.
 
-> **Câu hỏi thiết kế cuối bài:** “Nếu xóa tên, email và các mã định danh, **ai vẫn có thể nhận ra hoặc suy ra điều gì về một cá nhân từ dữ liệu còn lại và những nguồn bên ngoài**, việc giữ kết quả có đúng mục đích/điều kiện không, **dữ liệu nguồn được xử lý ra sao**, và bằng chứng nào cho thấy việc phát hành vẫn phù hợp sau khi thêm người nhận, thêm báo cáo hay thay đổi bối cảnh?”
-
-
-
-
+> **Closing Design Question:** “If names, emails, and IDs are removed, **who can still identify or infer what about an individual from remaining fields and external sources**, does keeping the output match valid purposes/conditions, **how is source data disposed of**, and what evidence ensures releases stay safe after adding recipients, adding reports, or shifting context?”

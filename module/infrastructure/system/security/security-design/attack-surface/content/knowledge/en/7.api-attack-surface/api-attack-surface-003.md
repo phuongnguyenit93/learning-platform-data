@@ -1,16 +1,16 @@
 # GraphQL endpoint
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể mô tả GraphQL endpoint trong bề mặt tấn công API, xác định schema, operation, resolver và các luồng dữ liệu liên quan, đồng thời đánh giá rủi ro về xác thực, phân quyền, độ phức tạp truy vấn, batching, introspection, subscription và tích hợp federation. Bạn cũng sẽ biết cách kiểm kê endpoint, kiểm thử trong phạm vi được phê duyệt, ưu tiên kiểm soát ở đúng lớp và theo dõi thay đổi schema theo vòng đời ứng dụng.
+After this lesson, you will be able to describe GraphQL endpoints within the API attack surface, identify schemas, operations, resolvers, and related data flows, and evaluate risks involving authentication, authorization, query complexity, batching, introspection, subscriptions, and federation integrations. You will also know how to inventory endpoints, test within approved scope, prioritize controls at the right layers, and track schema changes across the application lifecycle.
 
-## 1. GraphQL endpoint là gì?
+## 1. What is a GraphQL endpoint?
 
-**GraphQL** là một ngôn ngữ truy vấn và runtime API cho phép client yêu cầu những trường dữ liệu cụ thể từ một schema được định nghĩa. Thay vì có nhiều URL riêng cho từng tài nguyên như trong một API REST điển hình, ứng dụng GraphQL thường cung cấp một hoặc một số endpoint xử lý nhiều operation.
+**GraphQL** is a query language and API runtime that allows clients to request specific data fields from a defined schema. Instead of having many separate URLs for individual resources as in a typical REST API, a GraphQL application usually exposes one or a few endpoints that handle multiple operations.
 
-Một endpoint phổ biến có dạng `/graphql`, nhưng tên đường dẫn có thể khác tùy ứng dụng. Client gửi operation như query, mutation hoặc subscription. Server phân tích operation theo schema, xác định resolver tương ứng, thực thi các bước cần thiết và trả về dữ liệu theo cấu trúc mà client yêu cầu.
+A common endpoint looks like `/graphql`, though the path name varies by application. Clients send operations such as queries, mutations, or subscriptions. The server parses the operation against the schema, identifies the corresponding resolvers, executes the required steps, and returns data in the structure requested by the client.
 
-Ví dụ một query đọc thông tin người dùng và một số đơn hàng:
+Example of a query reading user information and several orders:
 
 ```graphql
 query CustomerOverview {
@@ -26,76 +26,76 @@ query CustomerOverview {
 }
 ```
 
-Client chỉ yêu cầu các trường cần hiển thị. Tuy nhiên, việc một trường xuất hiện trong schema không có nghĩa mọi caller đều được phép đọc nó. Server phải xác thực danh tính và kiểm tra quyền tại các đối tượng, trường dữ liệu và thao tác nhạy cảm.
+The client requests only the fields needed for display. However, the presence of a field in the schema does not mean every caller is permitted to read it. The server must authenticate the identity and verify permissions on sensitive objects, data fields, and operations.
 
-GraphQL thường được truyền qua HTTP POST; một số triển khai hỗ trợ GET cho query hoặc dùng WebSocket/SSE cho subscription. Một ứng dụng có thể có nhiều endpoint cho public API, internal API, federation gateway hoặc từng môi trường. Vì vậy, kiểm kê cần xem cả giao thức, schema, operation và resolver, không chỉ đếm URL.
+GraphQL is typically transported over HTTP POST; some implementations support GET for queries or use WebSocket/SSE for subscriptions. An application may have multiple endpoints for public APIs, internal APIs, federation gateways, or different environments. Therefore, inventorying must inspect protocols, schemas, operations, and resolvers—not merely count URLs.
 
-## 2. Các thành phần tạo nên bề mặt tấn công GraphQL
+## 2. Components forming the GraphQL attack surface
 
-Để hiểu bề mặt tấn công, cần phân biệt những thành phần sau:
+To understand the attack surface, distinguish the following components:
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security Questions |
 |---|---|---|
-| Endpoint | Điểm nhận request GraphQL | Ai có thể kết nối, qua giao thức nào và môi trường nào? |
-| Schema | Định nghĩa type, field, argument, input và operation | Có trường hoặc quan hệ nào tiết lộ dữ liệu hay chức năng nhạy cảm? |
-| Query | Đọc dữ liệu theo schema | Caller có thể đọc đối tượng và trường nào? |
-| Mutation | Thay đổi trạng thái hoặc dữ liệu | Có kiểm tra quyền, tính hợp lệ và chống thao tác lặp không? |
-| Subscription | Nhận cập nhật theo thời gian thực | Ai có thể đăng ký, nhận sự kiện nào và khi nào quyền được kiểm tra lại? |
-| Resolver | Hàm xử lý field hoặc operation | Có xác thực, phân quyền, kiểm tra đầu vào và giới hạn tài nguyên không? |
-| Context | Thông tin dùng trong quá trình thực thi, thường gồm danh tính và dịch vụ | Context có được tạo từ nguồn tin cậy và truyền an toàn không? |
-| Data source | Database, service hoặc API mà resolver gọi | Quyền của service có quá rộng hoặc thiếu kiểm tra theo đối tượng không? |
-| Gateway/federation | Thành phần định tuyến và hợp nhất nhiều schema/service | Quyền, giới hạn và log có được áp dụng nhất quán giữa các subgraph không? |
+| Endpoint | Entry point receiving GraphQL requests | Who can connect, over which protocol, and in which environment? |
+| Schema | Defines types, fields, arguments, inputs, and operations | Do any fields or relationships expose sensitive data or functions? |
+| Query | Reads data according to the schema | Which objects and fields can the caller read? |
+| Mutation | Modifies state or data | Are permissions, validity, and duplicate-action prevention enforced? |
+| Subscription | Receives real-time updates | Who can subscribe, which events are received, and when are permissions re-checked? |
+| Resolver | Function handling a field or operation | Does it enforce authentication, authorization, input validation, and resource limits? |
+| Context | Information used during execution, typically identity and services | Is the context built from a trusted source and passed securely? |
+| Data source | Databases, services, or APIs called by resolvers | Are service permissions overly broad or missing per-object checks? |
+| Gateway/federation | Component routing and unifying multiple schemas/services | Are permissions, limits, and logs enforced consistently across subgraphs? |
 
-Một endpoint duy nhất có thể mở ra hàng trăm field và nhiều quan hệ giữa object. Một query có thể gọi nhiều resolver, truy cập nhiều dịch vụ và trả dữ liệu từ nhiều miền tin cậy. Vì vậy, chỉ kiểm tra khả năng truy cập `/graphql` chưa đủ để hiểu tác động của endpoint.
+A single endpoint can expose hundreds of fields and many relationships between objects. One query can invoke numerous resolvers, access multiple services, and return data from different trust domains. Therefore, simply checking reachability of `/graphql` is insufficient to understand the endpoint's impact.
 
-## 3. Query, mutation, subscription và schema
+## 3. Queries, mutations, subscriptions, and schemas
 
 ### 3.1. Query
 
-Query dùng để đọc dữ liệu. Nó có thể trả về object lồng nhau và cho phép client chọn trường. Ví dụ, query một đơn hàng có thể yêu cầu thông tin đơn hàng, khách hàng, mặt hàng và trạng thái giao hàng.
+Queries are used to read data. They can return nested objects and allow clients to select fields. For example, querying an order can request order details, customer details, line items, and shipping status.
 
-Rủi ro xuất hiện khi caller có thể truy cập object hoặc field ngoài quyền, query lồng nhau gây tải lớn, hoặc resolver gọi dịch vụ phụ thuộc quá nhiều lần. Server cần kiểm tra quyền trên từng object và giới hạn chi phí thực thi.
+Risks emerge when callers can access unauthorized objects or fields, nested queries cause heavy load, or resolvers call dependent services excessively. The server must verify per-object permissions and limit execution cost.
 
 ### 3.2. Mutation
 
-Mutation dùng để thay đổi trạng thái, ví dụ tạo đơn hàng, cập nhật địa chỉ hoặc hủy giao dịch. Mutation cần xác thực, phân quyền, kiểm tra quy tắc nghiệp vụ và xử lý tính nhất quán. Với thao tác có thể được gửi lại, cần thiết kế idempotency hoặc cơ chế chống xử lý lặp phù hợp.
+Mutations modify state, such as creating an order, updating an address, or canceling a transaction. Mutations require authentication, authorization, business rule validation, and consistency handling. For operations that can be retried, design idempotency or duplicate-processing protection appropriately.
 
-Không nên dựa vào việc client chỉ hiển thị mutation cho một nhóm vai trò. Người dùng có thể tự tạo request; resolver hoặc lớp nghiệp vụ phải xác minh quyền và điều kiện trước khi thực hiện thay đổi.
+Do not rely on the client displaying a mutation only to a certain role group. Users can craft requests directly; resolvers or the business layer must verify permissions and preconditions before applying changes.
 
 ### 3.3. Subscription
 
-Subscription cho phép client nhận sự kiện khi dữ liệu thay đổi, thường qua WebSocket hoặc cơ chế streaming khác. Đây là luồng kéo dài nên cần xác minh danh tính khi thiết lập kết nối, kiểm tra quyền đối với từng subscription và bảo đảm sự kiện chỉ được gửi đến đúng người nhận.
+Subscriptions allow clients to receive events when data changes, typically over WebSocket or another streaming mechanism. Because this is a long-lived stream, verify identity when establishing the connection, check permissions for each subscription, and ensure events are delivered only to authorized recipients.
 
-Nếu quyền người dùng hoặc trạng thái tenant thay đổi trong lúc kết nối còn mở, hệ thống cần có cách cập nhật hoặc kết thúc subscription. Cần giới hạn số kết nối, số subscription, tốc độ sự kiện và thời gian tồn tại để tránh tiêu thụ tài nguyên quá mức.
+If user permissions or tenant state change while a connection remains open, the system must have a way to update or terminate the subscription. Limit connection counts, subscription counts, event rates, and lifetimes to prevent excessive resource consumption.
 
-### 3.4. Schema và type system
+### 3.4. Schema and type system
 
-Schema mô tả các type, field, argument, input, enum, interface, union và operation mà API hỗ trợ. Schema là bản đồ chức năng và dữ liệu của GraphQL. Việc công khai schema có thể hữu ích cho developer, nhưng cũng giúp người ngoài hiểu những field, quan hệ và thao tác tồn tại.
+The schema describes the types, fields, arguments, inputs, enums, interfaces, unions, and operations supported by the API. It serves as the functional and data map of GraphQL. Publishing a schema can be useful for developers, but it also helps outsiders understand which fields, relationships, and operations exist.
 
-Schema không phải cơ chế phân quyền. Ẩn một field khỏi tài liệu hoặc tắt introspection không thay thế việc kiểm tra quyền trong resolver. Nếu một field nhạy cảm vẫn có thể được gọi qua schema đang hoạt động, server cần từ chối caller không đủ quyền.
+The schema is not an authorization mechanism. Hiding a field from documentation or disabling introspection does not replace permission checks inside resolvers. If a sensitive field remains callable via the active schema, the server must reject callers lacking sufficient permissions.
 
-## 4. GraphQL endpoint trong attack surface inventory
+## 4. GraphQL endpoints in the attack surface inventory
 
-Mỗi GraphQL endpoint nên được ghi nhận như một tài sản API, cùng với schema và các operation quan trọng. Hồ sơ kiểm kê có thể bao gồm:
+Each GraphQL endpoint should be recorded as an API asset, along with its schema and key operations. An inventory record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| API ID | Định danh ổn định của endpoint hoặc GraphQL service |
-| URL và hostname | Địa chỉ và miền phục vụ |
-| Environment | Development, staging, production hoặc internal |
-| Exposure | Internet, partner, internal, private hoặc restricted |
-| Protocol | HTTP, HTTPS, WebSocket hoặc transport khác |
-| Authentication | Session, OAuth/OIDC token, service identity, mTLS hoặc public access có chủ đích |
-| Schema/version | Phiên bản schema, commit hoặc artifact tương ứng |
-| Root operations | Query, mutation và subscription được hỗ trợ |
-| Sensitive types/fields | Object và field xử lý dữ liệu hoặc hành động nhạy cảm |
-| Resolvers/data sources | Dịch vụ, database và hệ thống được gọi |
-| Authorization model | Quyền theo role, scope, object, field và tenant |
-| Query controls | Depth, cost, timeout, rate limit, batch và concurrency limits |
-| Owner | Nhóm chịu trách nhiệm API và dữ liệu |
-| Evidence/last verified | Nguồn phát hiện, bằng chứng và thời điểm xác minh |
+| API ID | Stable identifier of the endpoint or GraphQL service |
+| URL and hostname | Serving address and domain |
+| Environment | Development, staging, production, or internal |
+| Exposure | Internet, partner, internal, private, or restricted |
+| Protocol | HTTP, HTTPS, WebSocket, or other transport |
+| Authentication | Session, OAuth/OIDC token, service identity, mTLS, or intentional public access |
+| Schema/version | Schema version, commit, or corresponding artifact |
+| Root operations | Supported queries, mutations, and subscriptions |
+| Sensitive types/fields | Objects and fields handling sensitive data or actions |
+| Resolvers/data sources | Services, databases, and systems invoked |
+| Authorization model | Permissions by role, scope, object, field, and tenant |
+| Query controls | Depth, cost, timeout, rate limit, batch, and concurrency limits |
+| Owner | Team responsible for the API and data |
+| Evidence/last verified | Discovery source, evidence, and verification timestamp |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ```yaml
 api_id: GQL-COMMERCE-PROD-01
@@ -126,271 +126,271 @@ owner: commerce-api-team
 last_verified: 2026-11-15
 ```
 
-Các giá trị trên chỉ minh họa cách ghi nhận. Không lưu token, cookie hoặc dữ liệu khách hàng trong inventory. Với schema lớn, lưu tham chiếu đến artifact schema đã được kiểm soát và ghi hash để so sánh thay đổi.
+These values are purely illustrative of how to record metadata. Do not store tokens, cookies, or customer data in the inventory. For large schemas, store a reference to a controlled schema artifact and record a hash to compare changes.
 
-## 5. Khám phá GraphQL endpoint và schema có kiểm soát
+## 5. Controlled discovery of GraphQL endpoints and schemas
 
-### 5.1. Nguồn khám phá
+### 5.1. Discovery sources
 
-GraphQL endpoint có thể được tìm thấy từ:
+GraphQL endpoints can be discovered from:
 
-- HTML, JavaScript bundle và cấu hình runtime của ứng dụng web.
-- Network panel khi sử dụng các chức năng trong ứng dụng.
-- Mobile application configuration và tài liệu tích hợp được phép truy cập.
-- API gateway, ingress, reverse proxy và service catalog.
-- OpenAPI hoặc tài liệu nội bộ có tham chiếu đến GraphQL.
-- Repository, schema definition, code-first schema hoặc generated client.
-- Log và telemetry của gateway hoặc ứng dụng.
-- Cấu hình federation gateway và danh mục subgraph.
+- HTML, JavaScript bundles, and web application runtime configurations.
+- The network panel while exercising application features.
+- Mobile application configurations and authorized integration documentation.
+- API gateways, ingress, reverse proxies, and service catalogs.
+- OpenAPI or internal documentation referencing GraphQL.
+- Repositories, schema definitions, code-first schemas, or generated clients.
+- Gateway or application logs and telemetry.
+- Federation gateway configurations and subgraph catalogs.
 
-Một hostname có thể có nhiều endpoint cho môi trường hoặc client khác nhau. Cần xác minh route đang hoạt động và owner trước khi thực hiện kiểm tra runtime. Không mở rộng kiểm thử sang endpoint của nhà cung cấp hoặc tổ chức khác chỉ vì client có tham chiếu đến đó.
+One hostname may serve multiple endpoints for different environments or clients. Verify active routes and owners before performing runtime checks. Do not extend testing to vendor or third-party endpoints simply because a client references them.
 
 ### 5.2. Introspection
 
-GraphQL introspection là cơ chế cho phép client truy vấn metadata của schema, ví dụ type, field và operation. Công cụ phát triển có thể dùng introspection để tạo tài liệu và hỗ trợ explorer.
+GraphQL introspection allows clients to query schema metadata such as types, fields, and operations. Developer tools use introspection to generate documentation and power explorers.
 
-Introspection không tự động là lỗ hổng. Với API công khai, schema có thể được công bố có chủ đích để hỗ trợ tích hợp. Với API nội bộ hoặc schema chứa chức năng nhạy cảm, tổ chức có thể giới hạn introspection theo môi trường, danh tính hoặc công cụ được phép.
+Introspection is not automatically a vulnerability. For public APIs, schemas may be published intentionally to support integrations. For internal APIs or schemas containing sensitive functions, organizations may restrict introspection by environment, identity, or permitted tooling.
 
-Điều cần tránh là xem việc tắt introspection như biện pháp bảo vệ chính. Schema có thể được lấy từ repository, generated client, tài liệu, bundle hoặc traffic đã quan sát. Quan trọng hơn, caller không đủ quyền vẫn phải bị từ chối dù họ biết chính xác tên field và mutation.
+Avoid treating disabled introspection as a primary defense. Schemas can still be obtained from repositories, generated clients, docs, bundles, or observed traffic. More importantly, unauthorized callers must still be rejected even if they know the exact field and mutation names.
 
-### 5.3. Schema registry và tài liệu
+### 5.3. Schema registries and documentation
 
-Schema registry hoặc kho schema nội bộ giúp theo dõi phiên bản, thay đổi và tương thích giữa các client. Khi review, cần xác định schema đang triển khai có khớp schema được phê duyệt không, field nào mới được thêm, field nào đã deprecated và operation nào được phép sử dụng.
+A schema registry or internal schema repository helps track versions, changes, and client compatibility. During reviews, determine whether the deployed schema matches the approved schema, which fields were newly added, which are deprecated, and which operations are permitted.
 
-Nếu schema được sinh từ code, cần đối chiếu code, cấu hình build và artifact triển khai. Nếu gateway hợp nhất nhiều subgraph, cần kiểm kê cả schema tổng hợp và schema của từng service để tránh bỏ sót quyền hoặc dữ liệu ở một miền phía sau.
+If the schema is code-generated, reconcile code, build configurations, and deployment artifacts. If a gateway composes multiple subgraphs, inventory both the supergraph schema and each individual service schema so permissions or data in downstream domains are not missed.
 
-## 6. Xác thực và phân quyền ở resolver
+## 6. Authentication and authorization in resolvers
 
-GraphQL thường có một endpoint nhưng nhiều resolver. Việc xác thực ở HTTP middleware có thể xác định caller, nhưng không tự quyết định caller được đọc hoặc thay đổi mọi object và field.
+GraphQL usually has a single endpoint but many resolvers. Authentication in HTTP middleware can identify the caller, but it does not automatically decide whether the caller can read or modify every object and field.
 
-### 6.1. Xác thực
+### 6.1. Authentication
 
-Xác thực xác định ai đang gọi API. Có thể dùng session, OAuth/OIDC access token, service identity hoặc mTLS tùy loại client. Cần kiểm tra chữ ký, issuer, audience, thời hạn và các thuộc tính token cần thiết. Không tin một giá trị `userId` hoặc `role` do client gửi trong argument.
+Authentication identifies who is calling the API. Depending on the client type, this may use sessions, OAuth/OIDC access tokens, service identities, or mTLS. Verify signatures, issuer, audience, expiration, and required token attributes. Never trust a `userId` or `role` sent by the client in an argument.
 
-Context thực thi thường mang danh tính đã xác thực và các dịch vụ cần dùng. Context phải được tạo từ middleware hoặc cơ chế tin cậy, không được ghi đè bằng dữ liệu tùy ý từ query. Nếu request hỗ trợ nhiều operation hoặc batch, cần bảo đảm context và danh tính được áp dụng nhất quán cho từng operation.
+The execution context typically carries the authenticated identity and required services. Context must be constructed by trusted middleware or mechanisms and never overwritten by arbitrary data from the query. If a request supports multiple operations or batching, ensure context and identity are applied consistently to each operation.
 
-### 6.2. Phân quyền theo object
+### 6.2. Object-level authorization
 
-Object-level authorization kiểm tra caller có quyền truy cập đúng bản ghi hoặc tài nguyên được yêu cầu hay không. Ví dụ, người dùng chỉ được đọc đơn hàng thuộc tài khoản hoặc tenant của họ. Biết ID của đơn hàng không đồng nghĩa có quyền đọc đơn hàng đó.
+Object-level authorization checks whether the caller has permission to access the specific requested record or resource. For instance, users may only read orders belonging to their account or tenant. Knowing an order ID does not imply permission to read that order.
 
-Resolver nên lấy phạm vi tenant và danh tính từ context đã xác thực, sau đó áp dụng điều kiện quyền trong lớp nghiệp vụ hoặc truy vấn dữ liệu. Tránh tải object theo ID rồi trả về trước khi kiểm tra owner hoặc tenant.
+Resolvers should obtain the tenant scope and identity from the authenticated context and apply authorization conditions in the business layer or data query. Avoid loading an object by ID and returning it before verifying ownership or tenant.
 
-### 6.3. Phân quyền theo field
+### 6.3. Field-level authorization
 
-Một object có thể chứa field có mức nhạy cảm khác nhau. Ví dụ `Customer` có thể có tên hiển thị, địa chỉ, thông tin liên hệ và dữ liệu nội bộ. Caller có thể được phép xem object nhưng không được phép đọc mọi field.
+An object can contain fields of differing sensitivity. For example, `Customer` might contain a display name, address, contact details, and internal data. A caller might be permitted to view the object but not read all fields.
 
-Hãy xác định field nhạy cảm và áp dụng policy phù hợp. Kiểm tra cả field được lồng qua quan hệ, alias và fragment. Không cho rằng quyền đọc một parent object tự động bao gồm quyền đọc mọi child object.
+Identify sensitive fields and apply appropriate policies. Check nested fields accessed through relationships, aliases, and fragments. Never assume permission to read a parent object automatically grants permission to read all child objects.
 
-### 6.4. Phân quyền cho mutation
+### 6.4. Mutation authorization
 
-Mutation cần kiểm tra quyền trên hành động và object trước khi thực hiện thay đổi. Ngoài role, có thể cần điều kiện nghiệp vụ như trạng thái hiện tại, chủ sở hữu, tenant, hạn mức hoặc phê duyệt. Cần kiểm tra các đường gọi thay thế để bảo đảm cùng một hành động không thể được thực hiện qua mutation khác với chính sách yếu hơn.
+Mutations must check permissions on both the action and the target object before performing changes. Beyond roles, business conditions such as current state, ownership, tenant, limits, or approvals may apply. Check alternative call paths to ensure the same action cannot be performed via another mutation with weaker policies.
 
 ### 6.5. Subscription authorization
 
-Khi tạo subscription, xác minh caller được phép nhận loại sự kiện và phạm vi object tương ứng. Khi phát sự kiện, kiểm tra đối tượng người nhận và tenant; tránh broadcast một sự kiện chứa dữ liệu nhạy cảm đến mọi client đang kết nối. Xử lý thay đổi quyền, logout, token hết hạn và đóng kết nối.
+When creating a subscription, verify the caller is allowed to receive the corresponding event types and object scopes. When emitting events, check recipients and tenants; avoid broadcasting events containing sensitive data to all connected clients. Handle permission changes, logouts, token expiration, and connection closures.
 
-## 7. Rủi ro từ query depth và độ phức tạp
+## 7. Risks from query depth and complexity
 
-GraphQL cho phép truy vấn object lồng nhau. Nếu schema có quan hệ đệ quy hoặc nhiều collection, một query có thể tạo ra lượng công việc rất lớn dù chỉ dùng một HTTP request.
+GraphQL allows querying nested objects. If a schema has recursive relationships or multiple collections, a single query can generate massive amounts of work from just one HTTP request.
 
-Ví dụ, một truy vấn có thể đi từ user đến orders, từ mỗi order đến items, rồi từ mỗi item đến product và reviews. Nếu mỗi cấp trả nhiều bản ghi, số lượng resolver và thao tác dữ liệu có thể tăng nhanh.
+For example, a query can traverse from user to orders, from each order to items, and from each item to product and reviews. If each level returns many records, the number of resolvers and data operations can grow rapidly.
 
 ### 7.1. Depth limit
 
-Depth limit giới hạn số cấp lồng nhau của query. Nó giúp chặn một số truy vấn quá sâu, nhưng không đủ để giới hạn mọi chi phí. Một query nông vẫn có thể yêu cầu nhiều object ở một field có collection lớn.
+Depth limits restrict the nesting depth of a query. They help block overly deep queries, though they are insufficient to bound all costs. A shallow query can still request huge numbers of objects on a field backed by a large collection.
 
-### 7.2. Query cost hoặc complexity analysis
+### 7.2. Query cost or complexity analysis
 
-Cost analysis gán chi phí cho field hoặc operation, có thể dựa trên số lượng bản ghi, quan hệ lồng nhau, thao tác database hoặc lời gọi dịch vụ. Server tính tổng chi phí trước khi thực thi và từ chối query vượt ngưỡng.
+Cost analysis assigns weights to fields or operations based on record counts, nested relationships, database operations, or service calls. The server calculates total cost before execution and rejects queries exceeding thresholds.
 
-Đối với field phân trang, cần có giới hạn `first`/`last` hoặc kích thước trang tối đa. Không nên cho phép client yêu cầu số lượng bản ghi tùy ý. Chi phí cần phản ánh thực tế resolver: một field gọi dịch vụ bên ngoài hoặc thực hiện truy vấn nặng nên có trọng số phù hợp.
+For paginated fields, enforce `first`/`last` limits or maximum page sizes. Do not allow clients to request arbitrary record counts. Costs should reflect actual resolver behavior: a field calling an external service or running a heavy query should carry an appropriate weight.
 
-### 7.3. Timeout và giới hạn tài nguyên
+### 7.3. Timeouts and resource limits
 
-Đặt deadline cho request, giới hạn concurrency, số resolver hoặc lời gọi downstream, kích thước request và response. Hủy công việc khi client ngắt kết nối nếu runtime hỗ trợ. Giới hạn cần được áp dụng cả ở gateway lẫn service để tránh một đường gọi nội bộ bỏ qua chính sách ngoài.
+Set request deadlines, concurrency limits, maximum resolvers or downstream calls, and request/response size limits. Cancel work when the client disconnects if supported by the runtime. Enforce limits at both the gateway and services so internal call paths cannot bypass external policies.
 
-### 7.4. Rate limit theo danh tính và chi phí
+### 7.4. Identity- and cost-based rate limiting
 
-Rate limit chỉ theo IP có thể không phù hợp với client doanh nghiệp hoặc mạng NAT. Nên kết hợp IP, danh tính, API key, tenant và chi phí query. Một request GraphQL có thể đắt hơn request khác, vì vậy giới hạn theo số request đơn thuần có thể không phản ánh mức sử dụng tài nguyên thực tế.
+IP-only rate limiting may be unsuitable for enterprise clients or NAT networks. Combine IP, identity, API key, tenant, and query cost. One GraphQL request can be far more expensive than another, so counting raw HTTP requests alone may fail to reflect actual resource consumption.
 
-## 8. Batching, alias và rủi ro khuếch đại
+## 8. Batching, aliases, and amplification risks
 
-GraphQL có thể cho phép nhiều operation hoặc nhiều lần gọi field trong một request, tùy server và transport. Alias cho phép gọi cùng một field nhiều lần với các argument khác nhau; batching cho phép gửi nhiều operation trong một HTTP request ở một số triển khai.
+GraphQL may permit multiple operations or multiple field invocations within one request, depending on the server and transport. Aliases allow calling the same field repeatedly with different arguments; batching allows sending multiple operations in one HTTP request in some implementations.
 
-Những tính năng này có ích cho hiệu năng, nhưng có thể làm tăng số thao tác được thực hiện trong một request, gây khó khăn cho rate limit nếu chỉ đếm HTTP request hoặc tạo nhiều lần thử xác thực trong một lượt.
+While useful for performance, these features can multiply the number of operations executed per request, complicate rate limiting that counts only HTTP requests, or enable multiple authentication attempts in a single turn.
 
-Kiểm soát phù hợp gồm:
+Appropriate controls include:
 
-- Đặt giới hạn số operation trong một batch.
-- Tính cost tổng hợp của toàn bộ operation và alias trong request.
-- Áp dụng rate limit theo caller và theo chi phí thực thi.
-- Giới hạn concurrency và số lần gọi resolver/downstream.
-- Theo dõi mutation có thể được lặp lại hoặc gây tác động lớn.
-- Tách quyền và kiểm tra nghiệp vụ cho từng operation trong batch.
+- Capping the number of operations in a batch.
+- Calculating aggregate cost across all operations and aliases in a request.
+- Applying rate limits by caller and execution cost.
+- Limiting concurrency and resolver/downstream call counts.
+- Monitoring mutations that may be repeated or cause high impact.
+- Isolating permissions and business checks for each operation in a batch.
 
-Không phải mọi server GraphQL đều hỗ trợ batching hoặc xử lý alias giống nhau. Cần xác minh cấu hình runtime và transport thực tế, không suy luận từ đặc tả chung.
+Not every GraphQL server supports batching or handles aliases identically. Verify actual runtime and transport configuration rather than inferring from generic specifications.
 
-## 9. Các rủi ro API khác cần review
+## 9. Other API risks to review
 
-### 9.1. Injection và truy vấn dữ liệu
+### 9.1. Injection and data queries
 
-Resolver có thể gọi SQL, NoSQL, search engine, shell hoặc dịch vụ bên ngoài. Nếu argument được ghép trực tiếp vào câu lệnh hoặc truy vấn, có thể phát sinh injection. Dùng API truy vấn tham số hóa, validate input theo schema và quy tắc nghiệp vụ, đồng thời giới hạn quyền của tài khoản database hoặc service.
+Resolvers may call SQL, NoSQL, search engines, shells, or external services. Concatenating arguments directly into commands or queries can introduce injection. Use parameterized query APIs, validate inputs against schemas and business rules, and apply least privilege to database or service accounts.
 
-GraphQL type system giúp kiểm tra kiểu dữ liệu nhưng không thay thế kiểm tra giá trị, độ dài, phạm vi và quyền. Một argument có kiểu `ID` vẫn có thể trỏ đến object mà caller không được phép truy cập.
+The GraphQL type system checks data types, but it does not replace value, length, range, and permission validation. An argument of type `ID` can still reference an object the caller is unauthorized to access.
 
-### 9.2. Error và thông tin nội bộ
+### 9.2. Errors and internal information
 
-Thông báo lỗi có thể tiết lộ stack trace, tên resolver, câu truy vấn, hostname, cấu trúc database hoặc dữ liệu nhạy cảm. Production nên trả lỗi đủ để client xử lý, còn chi tiết chẩn đoán được ghi trong log bảo vệ với correlation ID. Không ghi token, password hoặc dữ liệu cá nhân nguyên dạng vào log.
+Error messages can disclose stack traces, resolver names, queries, hostnames, database structures, or sensitive data. Production should return errors sufficient for client handling while logging diagnostic details securely with a correlation ID. Never log raw tokens, passwords, or personal data.
 
-### 9.3. CORS và CSRF
+### 9.3. CORS and CSRF
 
-CORS quyết định trình duyệt có cho JavaScript từ origin khác đọc response hay không; nó không thay thế xác thực hoặc phân quyền. Chỉ cho phép origin cần thiết và xử lý credentials rõ ràng.
+CORS governs whether browsers allow JavaScript from another origin to read responses; it does not replace authentication or authorization. Allow only necessary origins and handle credentials explicitly.
 
-Nếu API dùng cookie tự động được trình duyệt gửi kèm, cần đánh giá CSRF cho các thao tác thay đổi trạng thái. Áp dụng biện pháp phù hợp như SameSite, CSRF token hoặc kiểm tra Origin/Referer theo threat model. Không cho phép mutation qua GET; method và content type cần được xử lý nhất quán.
+If the API relies on cookies automatically sent by the browser, evaluate CSRF for state-changing operations. Apply appropriate defenses such as SameSite, CSRF tokens, or Origin/Referer validation based on the threat model. Do not allow mutations over GET; handle methods and content types consistently.
 
-### 9.4. Upload và dữ liệu lớn
+### 9.4. Uploads and large payloads
 
-Nếu GraphQL hỗ trợ file upload hoặc nhận payload lớn, cần giới hạn kích thước, số file, loại nội dung, thời gian xử lý và quyền truy cập. Xử lý file trong vùng cách ly, kiểm tra nội dung theo nhu cầu và tránh lưu file theo tên hoặc path do client kiểm soát mà không xác thực.
+If GraphQL supports file uploads or large payloads, limit file size, file count, content types, processing time, and access permissions. Process files in isolated environments, validate content as needed, and avoid saving files using client-controlled names or paths without validation.
 
-### 9.5. Federation và subgraph
+### 9.5. Federation and subgraphs
 
-Trong kiến trúc federation, gateway hợp nhất schema từ nhiều subgraph. Một field có thể được resolve ở service khác và đi qua ranh giới mạng, danh tính hoặc tenant. Cần xác định gateway truyền danh tính và context thế nào, subgraph có tự xác thực caller hay tin hoàn toàn gateway, và quyền được thực thi nhất quán ở từng service.
+In a federated architecture, a gateway composes schemas from multiple subgraphs. A field may be resolved by another service across network, identity, or tenant boundaries. Determine how the gateway forwards identity and context, whether subgraphs authenticate callers themselves or fully trust the gateway, and how permissions are consistently enforced across services.
 
-Subgraph không nên được công khai trực tiếp nếu thiết kế yêu cầu chỉ gateway truy cập. Đồng thời, không nên chỉ dựa vào gateway để bảo vệ mọi service nếu subgraph có thể bị gọi qua một đường khác. Giới hạn mạng, service identity và kiểm tra quyền ở nơi xử lý dữ liệu giúp giảm rủi ro.
+Subgraphs should not be exposed directly if the design requires gateway-only access. At the same time, do not rely solely on the gateway to protect every service if subgraphs can be reached via another path. Network restrictions, service identities, and authorization checks near data processing reduce risk.
 
-## 10. Kiểm soát và gia cố GraphQL endpoint
+## 10. Controls and hardening for GraphQL endpoints
 
-Một baseline bảo vệ GraphQL nên kết hợp nhiều lớp:
+A GraphQL defense baseline should combine multiple layers:
 
-- **Endpoint exposure:** chỉ công khai endpoint cần thiết; tách public và internal API khi có lý do rõ ràng; bảo vệ gateway và subgraph.
-- **Authentication:** xác minh session, token hoặc service identity; kiểm tra issuer, audience, thời hạn và trạng thái phiên.
-- **Authorization:** kiểm tra quyền theo operation, object, field và tenant trong resolver hoặc lớp nghiệp vụ.
-- **Schema governance:** review thay đổi schema, field nhạy cảm, operation mới và deprecation trước khi phát hành.
-- **Introspection policy:** chỉ bật theo nhu cầu; giới hạn môi trường hoặc danh tính nếu schema không nên công khai rộng.
-- **Query limits:** depth, cost, page size, timeout, request size, concurrency và resolver limits.
-- **Batch controls:** giới hạn operation, alias và chi phí tổng của request.
-- **Persisted/allowlisted queries:** với client phù hợp, chỉ chấp nhận operation đã đăng ký hoặc đã được phê duyệt; cần có quy trình cập nhật và ngoại lệ.
-- **Input validation:** kiểm tra giá trị, độ dài, format, enum và quy tắc nghiệp vụ ở resolver/service.
-- **Downstream least privilege:** database và service account chỉ có quyền cần thiết.
-- **Transport security:** HTTPS, mTLS khi phù hợp, CORS và CSRF được cấu hình theo cách xác thực.
-- **Error handling:** không tiết lộ stack trace hoặc dữ liệu nhạy cảm cho client.
-- **Logging and monitoring:** ghi operation name, caller, tenant, cost, latency, lỗi và correlation ID; hạn chế log query variables có dữ liệu nhạy cảm.
+- **Endpoint exposure:** expose only necessary endpoints; separate public and internal APIs with clear rationale; protect both gateways and subgraphs.
+- **Authentication:** verify sessions, tokens, or service identities; validate issuer, audience, expiration, and session state.
+- **Authorization:** enforce permissions by operation, object, field, and tenant in resolvers or the business layer.
+- **Schema governance:** review schema changes, sensitive fields, new operations, and deprecations before release.
+- **Introspection policy:** enable only as needed; restrict by environment or identity if the schema should not be broadly public.
+- **Query limits:** depth, cost, page size, timeout, request size, concurrency, and resolver limits.
+- **Batch controls:** limit operations, aliases, and total request cost.
+- **Persisted/allowlisted queries:** for suitable clients, accept only registered or approved operations; maintain an update and exception workflow.
+- **Input validation:** validate values, lengths, formats, enums, and business rules in resolvers/services.
+- **Downstream least privilege:** grant database and service accounts only necessary permissions.
+- **Transport security:** HTTPS, mTLS where appropriate, and CORS/CSRF configured according to authentication method.
+- **Error handling:** strip stack traces and sensitive data from client responses.
+- **Logging and monitoring:** log operation name, caller, tenant, cost, latency, errors, and correlation ID; limit logging query variables that may hold sensitive data.
 
-Persisted query hoặc allowlist có thể giảm bề mặt operation được phép, đặc biệt với client do tổ chức kiểm soát. Nó không tự thay thế phân quyền: operation đã đăng ký vẫn cần kiểm tra caller và object. Với API cần hỗ trợ client linh hoạt, có thể kết hợp allowlist cho một số nhóm operation và query cost cho phần còn lại.
+Persisted queries or allowlists can reduce the permitted operation surface, especially for organization-controlled clients. They do not replace authorization: registered operations still require caller and object checks. For APIs serving flexible clients, combine allowlists for specific operation groups with query cost controls for the remainder.
 
-## 11. Kiểm thử GraphQL có kiểm soát
+## 11. Controlled GraphQL testing
 
-Kiểm thử cần có scope rõ ràng: endpoint, môi trường, schema/version, tài khoản thử nghiệm, operation được phép, giới hạn request và thời gian. Không thử trên subgraph hoặc nhà cung cấp bên ngoài nếu chưa được cấp phép.
+Testing requires clear scope: endpoints, environments, schema/version, test accounts, permitted operations, request limits, and timeframes. Do not test external subgraphs or vendors without authorization.
 
-Một quy trình kiểm tra an toàn:
+A safe verification process:
 
-1. **Xác nhận endpoint:** đối chiếu URL, hostname, môi trường và owner với inventory.
-2. **Thu thập schema được phép:** dùng tài liệu nội bộ, schema registry hoặc introspection nếu được bật và nằm trong scope.
-3. **Lập danh sách operation:** phân loại query, mutation, subscription và field nhạy cảm.
-4. **Kiểm tra xác thực:** xác minh hành vi với request không có danh tính, token hết hạn và tài khoản thử nghiệm.
-5. **Kiểm tra phân quyền:** dùng hai tài khoản hoặc tenant thử nghiệm để xác minh cách ly object, field và mutation.
-6. **Kiểm tra giới hạn:** dùng query mẫu có cost đã biết và tăng dần trong giới hạn được phê duyệt; theo dõi latency, CPU và downstream.
-7. **Kiểm tra lỗi và logging:** xác nhận response không tiết lộ stack trace, token hoặc dữ liệu ngoài phạm vi.
-8. **Kiểm tra subscription/federation nếu có:** xác minh quyền nhận sự kiện và ranh giới giữa gateway với subgraph.
-9. **Ghi nhận và retest:** lưu operation đã che biến nhạy cảm, kết quả, owner và cách xác minh sau khắc phục.
+1. **Confirm endpoint:** reconcile URL, hostname, environment, and owner with the inventory.
+2. **Gather authorized schema:** use internal documentation, schema registry, or introspection if enabled and in scope.
+3. **Catalog operations:** classify queries, mutations, subscriptions, and sensitive fields.
+4. **Test authentication:** verify behavior with unauthenticated requests, expired tokens, and test accounts.
+5. **Test authorization:** use two test accounts or tenants to verify object, field, and mutation isolation.
+6. **Test limits:** use sample queries with known costs and scale gradually within approved limits; monitor latency, CPU, and downstream services.
+7. **Test errors and logging:** confirm responses do not leak stack traces, tokens, or out-of-scope data.
+8. **Test subscriptions/federation if present:** verify event permissions and gateway-to-subgraph boundaries.
+9. **Document and retest:** record operations with sensitive variables redacted, outcomes, owners, and post-fix verification.
 
-Không cần tạo query gây tải lớn để chứng minh thiếu giới hạn. Có thể xác minh cấu hình cost/depth, kiểm tra ở môi trường thử nghiệm hoặc dùng operation được thiết kế với chi phí tăng dần. Dừng khi chạm ngưỡng đã thống nhất hoặc có dấu hiệu ảnh hưởng dịch vụ.
+Do not generate heavy load queries just to prove limits are missing. Verify cost/depth configurations, test in non-production environments, or use operations crafted with gradually increasing cost. Stop upon hitting agreed thresholds or observing service degradation.
 
-## 12. Ghi nhận phát hiện và ưu tiên xử lý
+## 12. Documenting findings and prioritizing remediation
 
-Một phát hiện GraphQL nên nêu rõ endpoint, schema version, operation, field/resolver, danh tính thử nghiệm, điều kiện, bằng chứng và tác động. Phân biệt quan sát với kết luận: một field nhạy cảm xuất hiện trong schema chưa chứng minh ai cũng đọc được; cần xác minh quyền thực tế.
+A GraphQL finding should specify endpoint, schema version, operation, field/resolver, test identity, preconditions, evidence, and impact. Distinguish observations from conclusions: a sensitive field appearing in the schema does not prove anyone can read it; actual permissions must be verified.
 
-| Phát hiện | Tác động có thể có | Hướng khắc phục |
+| Finding | Potential Impact | Remediation Approach |
 |---|---|---|
-| Resolver trả object ngoài tenant | Lộ dữ liệu chéo tenant | Kiểm tra tenant và owner ở server/data layer |
-| Field nhạy cảm thiếu policy | Lộ thông tin cá nhân hoặc nội bộ | Field-level authorization và giảm dữ liệu trả về |
-| Query không giới hạn cost | Cạn tài nguyên hoặc tăng độ trễ | Cost analysis, depth/page limits và timeout |
-| Batch không bị giới hạn | Khuếch đại request và thao tác | Giới hạn số operation và cost tổng |
-| Mutation thiếu kiểm tra trạng thái | Thay đổi nghiệp vụ trái phép hoặc lặp | Kiểm tra quyền, trạng thái và idempotency |
-| Subscription gửi sự kiện sai người nhận | Lộ dữ liệu thời gian thực | Kiểm tra quyền subscriber và recipient theo tenant |
-| Error trả stack trace | Lộ thông tin nội bộ | Chuẩn hóa lỗi và log an toàn phía server |
-| Subgraph truy cập trực tiếp ngoài dự kiến | Bỏ qua gateway policy | Giới hạn mạng, service identity và auth tại service |
+| Resolver returns cross-tenant objects | Cross-tenant data exposure | Enforce tenant and owner checks at server/data layer |
+| Sensitive field lacks policy | Personal or internal information leakage | Field-level authorization and data minimization |
+| Unbounded query cost | Resource exhaustion or increased latency | Cost analysis, depth/page limits, and timeouts |
+| Unbounded batching | Request and operation amplification | Limit operation count and aggregate cost |
+| Mutation lacks state checks | Unauthorized or duplicate business changes | Enforce permissions, state validation, and idempotency |
+| Subscription delivers events to wrong recipients | Real-time data leakage | Verify subscriber and recipient permissions by tenant |
+| Errors return stack traces | Internal information disclosure | Standardize errors and log securely server-side |
+| Subgraph unexpectedly accessible directly | Bypasses gateway policies | Network restrictions, service identity, and service-level auth |
 
-Ưu tiên theo độ nhạy cảm dữ liệu, khả năng tiếp cận, quyền, mức độ khai thác, chi phí tài nguyên và phạm vi ảnh hưởng. Một lỗi authorization ở field dùng chung cho nhiều tenant thường cần ưu tiên cao hơn một lỗi mô tả tài liệu không nhạy cảm.
+Prioritize by data sensitivity, accessibility, permissions, exploitability, resource cost, and blast radius. An authorization flaw on a field shared across tenants typically warrants higher priority than a non-sensitive documentation issue.
 
-## 13. Ví dụ: bảo vệ GraphQL API của nền tảng thương mại điện tử
+## 13. Example: protecting an e-commerce platform GraphQL API
 
-Giả sử ứng dụng có GraphQL endpoint công khai cho web và mobile. Schema có `Customer`, `Order`, `Product` và `PaymentMethod`. Orders service và Payments service là hai subgraph phía sau gateway.
+Suppose an application has a public GraphQL endpoint for web and mobile. The schema contains `Customer`, `Order`, `Product`, and `PaymentMethod`. The Orders service and Payments service are two subgraphs behind the gateway.
 
-Nhóm bảo mật xác định các yêu cầu:
+The security team defines these requirements:
 
-- Khách hàng chỉ đọc đơn hàng thuộc tenant/tài khoản của mình.
-- Field `PaymentMethod.lastFour` chỉ hiển thị cho chủ sở hữu hoặc vai trò được phép; dữ liệu thanh toán đầy đủ không được trả về.
-- Mutation hủy đơn chỉ được thực hiện khi đơn ở trạng thái phù hợp và caller có quyền.
-- Query phân trang có page size tối đa và cost được tính theo quan hệ lồng nhau.
-- Subscription cập nhật đơn hàng chỉ gửi sự kiện đến subscriber có quyền.
-- Gateway xác thực token, còn subgraph chỉ nhận traffic từ gateway và xác minh service identity theo kiến trúc.
+- Customers may only read orders belonging to their own tenant/account.
+- The `PaymentMethod.lastFour` field is visible only to the owner or authorized roles; full payment data is never returned.
+- The cancel-order mutation may only execute when the order is in an appropriate state and the caller has permission.
+- Paginated queries enforce a maximum page size, and cost is calculated across nested relationships.
+- Order-update subscriptions emit events only to authorized subscribers.
+- The gateway authenticates tokens, while subgraphs accept traffic only from the gateway and verify service identities per architecture.
 
-Một query yêu cầu danh sách đơn hàng có thể hợp lệ về schema nhưng vẫn cần kiểm tra tenant trong resolver. Nếu client đổi ID trong argument, backend phải tiếp tục ràng buộc dữ liệu với caller. Nếu query yêu cầu thêm quan hệ items và products, cost analysis cần tính cả số lượng bản ghi và lời gọi downstream.
+A query requesting a list of orders may be schema-valid yet still require tenant checks in the resolver. If the client alters an ID in the argument, the backend must continue binding data to the caller. If the query requests nested items and products, cost analysis must account for record counts and downstream calls.
 
-Khi review, nhóm dùng hai tenant thử nghiệm và các đơn hàng giả. Họ kiểm tra query đọc, mutation hủy đơn trên trạng thái thử nghiệm, giới hạn page size và subscription trong một phiên được kiểm soát. Kết quả được gắn với schema version và owner của từng subgraph. Sau khi sửa, nhóm xác minh lại cả gateway và service phía sau, không chỉ kiểm tra giao diện client.
+During review, the team uses two test tenants and dummy orders. They test read queries, cancel-order mutations on test states, page size limits, and subscriptions in a controlled session. Findings are linked to the schema version and owner of each subgraph. After remediation, the team re-verifies both the gateway and downstream services rather than checking only the client UI.
 
-## 14. Theo dõi thay đổi schema và endpoint
+## 14. Tracking schema and endpoint changes
 
-Schema GraphQL thay đổi khi thêm type, field, argument, mutation, subscription hoặc thay đổi resolver. Mỗi thay đổi có thể mở thêm dữ liệu, quyền hoặc chi phí thực thi.
+GraphQL schemas evolve as types, fields, arguments, mutations, subscriptions, or resolvers change. Each change can expose additional data, permissions, or execution cost.
 
-Nên theo dõi:
+Track:
 
-- Endpoint hoặc subgraph mới được thêm.
-- Field nhạy cảm, mutation hoặc subscription mới xuất hiện.
-- Thay đổi nullability, argument, pagination hoặc quan hệ object.
-- Field deprecated bị xóa hoặc vẫn được sử dụng bởi client cũ.
-- Thay đổi resolver, data source, quyền database hoặc service identity.
-- Thay đổi introspection, persisted query, depth/cost policy hoặc rate limit.
-- Thay đổi federation composition, routing và quyền gọi giữa subgraph.
-- Thay đổi cấu hình CORS, CSRF, WebSocket hoặc subscription transport.
+- Newly added endpoints or subgraphs.
+- New sensitive fields, mutations, or subscriptions.
+- Changes to nullability, arguments, pagination, or object relationships.
+- Deprecated fields being removed or still used by legacy clients.
+- Changes to resolvers, data sources, database permissions, or service identities.
+- Changes to introspection, persisted queries, depth/cost policies, or rate limits.
+- Changes to federation composition, routing, and inter-subgraph permissions.
+- Changes to CORS, CSRF, WebSocket, or subscription transport configurations.
 
-Có thể đưa schema diff vào CI/CD để yêu cầu review khi thêm field hoặc operation nhạy cảm, kiểm tra tương thích với client và xác minh policy. Schema registry giúp biết phiên bản nào đang được triển khai; log và telemetry giúp biết operation nào thực sự được sử dụng.
+Schema diffs can be integrated into CI/CD to require review when sensitive fields or operations are added, check client compatibility, and verify policies. Schema registries track deployed versions; logs and telemetry show which operations are actually used.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Số endpoint/subgraph chưa có owner hoặc chưa được kiểm kê.
-- Tỷ lệ resolver nhạy cảm có policy authorization được xác nhận.
-- Số query bị từ chối do vượt cost, depth hoặc rate limit.
-- Số operation hoặc field mới được phát hành mà chưa qua review bảo mật.
-- Tỷ lệ mutation nhạy cảm có kiểm tra quyền và điều kiện nghiệp vụ.
-- Số subscription hoặc kết nối dài hạn vượt ngưỡng.
-- Số lỗi authorization, truy cập chéo tenant hoặc lỗi downstream bất thường.
-- Thời gian từ khi schema thay đổi đến khi inventory và policy được cập nhật.
+- Number of unowned or uninventoried endpoints/subgraphs.
+- Percentage of sensitive resolvers with verified authorization policies.
+- Number of queries rejected for exceeding cost, depth, or rate limits.
+- Number of new operations or fields released without security review.
+- Percentage of sensitive mutations with verified permission and business-rule checks.
+- Number of subscriptions or long-lived connections exceeding thresholds.
+- Number of authorization failures, cross-tenant accesses, or anomalous downstream errors.
+- Time from schema change to inventory and policy update.
 
-Log cần cân bằng khả năng điều tra và quyền riêng tư. Ghi operation name, caller ID đã được chuẩn hóa, tenant reference, cost và kết quả; tránh lưu toàn bộ query variables nếu có thể chứa thông tin cá nhân, token hoặc dữ liệu thanh toán.
+Logging should balance investigability and privacy. Record operation name, normalized caller ID, tenant reference, cost, and result; avoid storing full query variables if they may contain personal data, tokens, or payment details.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common misconceptions
 
-- **“Một endpoint nghĩa là một điểm rủi ro đơn giản.”** Một GraphQL endpoint có thể phơi lộ nhiều operation, resolver và data source.
-- **“Tắt introspection là đã bảo vệ schema.”** Schema vẫn có thể được suy ra từ client hoặc tài liệu; quyền phải được kiểm tra trong resolver.
-- **“Đã xác thực thì có thể đọc mọi field.”** Xác thực danh tính khác với phân quyền trên object, field và tenant.
-- **“Depth limit là đủ chống query nặng.”** Query nông vẫn có thể yêu cầu nhiều bản ghi hoặc gọi resolver đắt; cần cost và page-size limits.
-- **“Rate limit theo HTTP request là đủ.”** Một request có thể chứa nhiều operation, alias hoặc công việc downstream.
-- **“Gateway đã xác thực nên subgraph không cần kiểm soát.”** Subgraph có thể có đường truy cập khác hoặc cần xác minh service identity và quyền tại nơi xử lý dữ liệu.
-- **“Schema type bảo đảm input an toàn.”** Type checking không thay thế validation giá trị, giới hạn kích thước và quy tắc nghiệp vụ.
-- **“Subscription chỉ là query chạy lâu.”** Subscription có kết nối kéo dài, phân phối sự kiện và yêu cầu quản lý quyền theo thời gian.
-- **“Lỗi GraphQL luôn vô hại vì chỉ trả JSON.”** Error response có thể tiết lộ stack trace, schema, resolver và thông tin nội bộ.
+- **"One endpoint means one simple risk point."** A GraphQL endpoint can expose numerous operations, resolvers, and data sources.
+- **"Disabling introspection protects the schema."** Schemas can still be inferred from clients or documentation; permissions must be checked inside resolvers.
+- **"Once authenticated, all fields can be read."** Identity authentication is distinct from authorization across objects, fields, and tenants.
+- **"Depth limits are enough against heavy queries."** Shallow queries can still request many records or invoke expensive resolvers; cost and page-size limits are needed.
+- **"HTTP request rate limits are sufficient."** A single request can contain multiple operations, aliases, or heavy downstream work.
+- **"The gateway already authenticates, so subgraphs need no controls."** Subgraphs may have alternative access paths or need to verify service identities and permissions where data is processed.
+- **"Schema types guarantee safe input."** Type checking does not replace value validation, size limits, and business rules.
+- **"Subscriptions are just long-running queries."** Subscriptions maintain persistent connections, distribute events, and require ongoing permission management.
+- **"GraphQL errors are harmless because they only return JSON."** Error responses can expose stack traces, schemas, resolvers, and internal details.
 
-## 16. Checklist GraphQL endpoint review
+## 16. GraphQL endpoint review checklist
 
-- [ ] Endpoint, hostname, transport, môi trường và owner đã được kiểm kê chưa?
-- [ ] Schema version, root operation, type, field và resolver nhạy cảm đã được xác định chưa?
-- [ ] Introspection và tài liệu schema có chính sách phù hợp với môi trường không?
-- [ ] Authentication kiểm tra đúng issuer, audience, thời hạn và danh tính caller chưa?
-- [ ] Authorization được áp dụng theo operation, object, field và tenant chưa?
-- [ ] Mutation có kiểm tra quyền, trạng thái nghiệp vụ và idempotency phù hợp không?
-- [ ] Subscription có xác minh subscriber và giới hạn recipient theo quyền không?
-- [ ] Query depth, cost, page size, timeout, concurrency và request size đã được giới hạn chưa?
-- [ ] Batch và alias có giới hạn số operation và cost tổng không?
-- [ ] Resolver dùng truy vấn tham số hóa và downstream least privilege chưa?
-- [ ] Error response có loại bỏ stack trace và dữ liệu nhạy cảm không?
-- [ ] CORS, CSRF, upload và transport được cấu hình theo cách xác thực chưa?
-- [ ] Federation gateway và subgraph có ranh giới mạng, service identity và authorization rõ ràng không?
-- [ ] Log có đủ operation, caller, cost và correlation ID mà không lưu secret không?
-- [ ] Schema diff, endpoint mới và policy thay đổi có được review trong CI/CD không?
-- [ ] Kiểm thử đã dùng tài khoản/dữ liệu thử nghiệm và nằm trong scope được phê duyệt chưa?
+- [ ] Are the endpoint, hostname, transport, environment, and owner inventoried?
+- [ ] Are schema version, root operations, types, fields, and sensitive resolvers identified?
+- [ ] Do introspection and schema documentation follow policies appropriate to the environment?
+- [ ] Does authentication verify issuer, audience, expiration, and caller identity?
+- [ ] Is authorization enforced by operation, object, field, and tenant?
+- [ ] Do mutations verify permissions, business state, and appropriate idempotency?
+- [ ] Do subscriptions verify subscribers and restrict recipients by permission?
+- [ ] Are query depth, cost, page size, timeout, concurrency, and request size bounded?
+- [ ] Do batching and aliases cap operation counts and aggregate cost?
+- [ ] Do resolvers use parameterized queries and downstream least privilege?
+- [ ] Do error responses strip stack traces and sensitive data?
+- [ ] Are CORS, CSRF, uploads, and transport configured consistently with the authentication method?
+- [ ] Do federation gateways and subgraphs have clear network boundaries, service identities, and authorization?
+- [ ] Do logs capture operation, caller, cost, and correlation ID without storing secrets?
+- [ ] Are schema diffs, new endpoints, and policy changes reviewed in CI/CD?
+- [ ] Does testing use test accounts/data within approved scope?
 
-## Kết luận
+## Conclusion
 
-GraphQL endpoint có thể tập trung nhiều operation và luồng dữ liệu vào một điểm truy cập, nhưng bề mặt tấn công thực tế còn nằm trong schema, resolver, data source, subscription và các subgraph phía sau. Khi kiểm kê endpoint cùng schema, xác thực và phân quyền theo object/field/tenant, giới hạn chi phí truy vấn, kiểm soát batching và theo dõi thay đổi, đội ngũ có thể giảm nguy cơ lộ dữ liệu, lạm dụng chức năng và cạn tài nguyên trong API GraphQL.
+A GraphQL endpoint can concentrate many operations and data flows behind a single access point, yet the real attack surface resides across schemas, resolvers, data sources, subscriptions, and downstream subgraphs. By inventorying endpoints alongside schemas, enforcing authentication and authorization by object/field/tenant, bounding query costs, controlling batching, and tracking changes, teams can reduce the risk of data exposure, functional abuse, and resource exhaustion in GraphQL APIs.

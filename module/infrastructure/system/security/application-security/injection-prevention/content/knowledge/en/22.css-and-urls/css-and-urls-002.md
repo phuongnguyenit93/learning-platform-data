@@ -1,42 +1,42 @@
-# Style attribute: bảo vệ ranh giới dữ liệu khi tạo CSS inline
+# Style Attribute: Protecting Data Boundaries When Generating Inline CSS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích `style` attribute là gì, vì sao trình duyệt diễn giải nó như **danh sách khai báo CSS** chứ không phải văn bản hiển thị, và tại sao dữ liệu chưa đáng tin không được quyền chọn toàn bộ CSS.
-2. Phân biệt ba ranh giới: **HTML attribute parsing**, **CSS declaration/property/value parsing** và **URL/resource loading** bên trong một số CSS values.
-3. Nhận diện lỗi nối `userInput` vào `style="..."`, gọi `setAttribute("style", raw)`, gán `element.style.cssText = raw`, hoặc cho phép client gửi object style tùy ý.
-4. Thiết kế giao diện tùy biến bằng **class/variant/enum**, hoặc bằng **property cố định + giá trị được kiểm tra kiểu và miền giá trị** thay vì raw CSS string.
-5. Áp dụng chính sách phù hợp với màu sắc, chiều rộng, phần trăm, độ trong suốt, URL hình nền, custom properties, `z-index`, `position` và thuộc tính làm thay đổi giao diện.
-6. Hiểu giới hạn của HTML escaping, CSS escaping, sanitizer, framework style bindings, CSP và các quy tắc URL; tránh xem một hàm escape chung là lời giải.
-7. Kiểm thử **computed style, DOM structure, network requests và quyền nghiệp vụ**, không chỉ kiểm tra một chuỗi có chứa `<script>` hay không.
+1. Explain what the `style` attribute is, why browsers interpret it as a **CSS declaration list** rather than display text, and why untrusted data must not control arbitrary CSS.
+2. Distinguish three boundaries: **HTML attribute parsing**, **CSS declaration/property/value parsing**, and **URL/resource loading** inside certain CSS values.
+3. Identify flaws from concatenating `userInput` into `style="..."`, calling `setAttribute("style", raw)`, assigning `element.style.cssText = raw`, or letting clients submit arbitrary style objects.
+4. Design customizable UIs using **classes/variants/enums**, or **fixed properties + type- and range-checked values** instead of raw CSS strings.
+5. Apply appropriate policies for colors, widths, percentages, opacity, background URLs, custom properties, `z-index`, `position`, and UI-altering properties.
+6. Understand the limits of HTML escaping, CSS escaping, sanitizers, framework style bindings, CSP, and URL rules; avoid treating a single generic escape function as the answer.
+7. Test **computed styles, DOM structure, network requests, and business permissions**, rather than merely checking whether a string contains `<script>`.
 
-Bài thuộc chương **CSS và URL** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tập trung vào injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Đề bài trực tiếp là **Style attribute**: giữ quyền quyết định cấu trúc CSS ở phía ứng dụng, và chỉ đưa dữ liệu đã kiểm tra vào các vị trí giá trị cụ thể.
+This lesson belongs to the **CSS and URLs** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module focuses on injection where untrusted data is interpreted as commands, queries, or executable syntax—including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—alongside parameterization, output encoding, testing, and context-aware defense. The direct topic here is the **Style attribute**: keeping control of CSS structure on the application side and placing only validated data into specific value positions.
 
-## 1. Style attribute là gì?
+## 1. What Is the Style Attribute?
 
-Trong HTML, `style` là một thuộc tính có nội dung CSS áp dụng cho phần tử:
+In HTML, `style` is an attribute whose CSS content applies to an element:
 
 ~~~html
 <span style="color: #176b87; font-weight: 600">
-  Trạng thái đang xử lý
+  Processing
 </span>
 ~~~
 
-Browser không coi giá trị `style` là nội dung text hiển thị. Nó chuyển nội dung sang CSS parser, nhận các **declarations** như `color` và `font-weight`, rồi tham gia hệ thống cascade để tính style cuối cùng.
+The browser does not treat the `style` value as visible text content. It hands the content to the CSS parser, receives **declarations** such as `color` and `font-weight`, and feeds them into the cascade to compute final styles.
 
-Một declaration thường có dạng:
+A declaration typically has the form:
 
 ~~~css
 property-name: value;
 ~~~
 
-Trong chuỗi CSS đó, dấu `:`, `;`, parentheses, quotes, comments và các token khác có vai trò ngữ pháp. Vì vậy không thể mặc định mọi ký tự từ người dùng trong `style` vẫn là **giá trị dữ liệu**.
+Within that CSS string, `:`, `;`, parentheses, quotes, comments, and other tokens carry grammatical meaning. Therefore, one cannot assume arbitrary user-supplied characters inside `style` remain mere **data values**.
 
-### Ranh giới được phép
+### Permitted Boundary
 
-Giả sử một API cho chọn màu nhãn. Client được phép chọn:
+Suppose an API lets a user pick a badge color. The client is allowed to choose:
 
 ~~~json
 {
@@ -44,7 +44,7 @@ Giả sử một API cho chọn màu nhãn. Client được phép chọn:
 }
 ~~~
 
-Ứng dụng sẽ ánh xạ `ocean` sang class hoặc màu đã duyệt. Client **không** được gửi:
+The application maps `ocean` to an approved class or color. The client must **not** send:
 
 ~~~json
 {
@@ -52,54 +52,54 @@ Giả sử một API cho chọn màu nhãn. Client được phép chọn:
 }
 ~~~
 
-Chuỗi thứ hai có thể yêu cầu browser áp dụng nhiều declarations và thay đổi bố cục/UI ngoài phạm vi chọn màu. Mức tác động tùy cấu trúc trang và CSS khác, không mặc định là JavaScript execution; tuy vậy, nó đã vượt quyền chọn style mà sản phẩm dự định cấp.
+The second string can instruct the browser to apply multiple declarations and alter layout/UI beyond color selection. The exact impact depends on page structure and other CSS, and does not automatically equal JavaScript execution; nevertheless, it exceeds the styling capability the product intended to grant.
 
-## 2. Ba bộ phân tích cú pháp trong một giá trị style
+## 2. Three Parsers Inside a Single Style Value
 
 ~~~mermaid
 flowchart TD
-    A["Input HTTP / JSON / database / third party"] --> B["Parse, schema validation, authorization"]
-    B --> C{"Ứng dụng gán dữ liệu vào đâu?"}
+    A["HTTP input / JSON / database / third party"] --> B["Parse, schema validation, authorization"]
+    B --> C{"Where does the app assign the data?"}
     C -->|HTML string| D["HTML attribute parser"]
     C -->|DOM style APIs| E["CSS property/value parser"]
     D --> E
-    E --> F{"CSS property có URL hoặc resource?"}
-    F -->|Có| G["URL parser + tải tài nguyên / chính sách mạng"]
-    F -->|Không| H["Computed style / layout / paint"]
+    E --> F{"Does the CSS property contain a URL or resource?"}
+    F -->|Yes| G["URL parser + resource loading / network policy"]
+    F -->|No| H["Computed style / layout / paint"]
     G --> H
-    H --> I["UI hiển thị, có thể ảnh hưởng nhận thức/hành vi"]
+    H --> I["Rendered UI, potentially affecting perception/behavior"]
 ~~~
 
-| Ranh giới | Dữ liệu có thể trở thành gì? | Kiểm soát chính |
+| Boundary | What can data become? | Primary control |
 |---|---|---|
-| HTML attribute | Dấu nháy phá thuộc tính, cấu trúc tag thay đổi | Đừng nối HTML từ dữ liệu; DOM API hoặc template escaping đúng context |
-| CSS declaration list | Một value biến thành nhiều property declarations | Không nhận raw `style`; property cố định |
-| CSS property value | Giá trị có syntax riêng: dimension, color, function, keyword | Schema, enum, number/range, unit theo property |
-| CSS URL/resource | `url(...)` hoặc tính năng tải tài nguyên | Chỉ nguồn ảnh/tài nguyên được phép, chính sách URL, CSP |
-| Layout/UI | Che nút, overlay, ẩn nội dung, giả mạo thông báo | Allowlist thuộc tính và thiết kế UX; kiểm tra quyền |
+| HTML attribute | Quotes break out of the attribute; tag structure changes | Do not concatenate HTML from data; DOM APIs or context-appropriate template escaping |
+| CSS declaration list | One value turns into multiple property declarations | Do not accept raw `style`; fix properties |
+| CSS property value | Values have specific syntax: dimension, color, function, keyword | Per-property schema, enum, number/range, unit |
+| CSS URL/resource | `url(...)` or resource-loading features | Permitted image/resource origins only, URL policy, CSP |
+| Layout/UI | Covering buttons, overlays, hiding content, spoofing notices | Property allowlist and UX design; permission checks |
 
-**Điểm cốt lõi:** HTML-escape đúng cách có thể bảo vệ **cấu trúc attribute HTML** nhưng không tự giới hạn những CSS declarations mà browser sẽ hiểu trong giá trị style. CSS escaping cũng không giải quyết authorization hoặc URL policy.
+**Key point:** Proper HTML-escaping can protect the **HTML attribute structure**, yet it does not restrict which CSS declarations the browser will parse inside the style value. CSS escaping likewise does not solve authorization or URL policy.
 
-## 3. Lỗi phổ biến: nội suy dữ liệu vào style attribute
+## 3. Common Mistake: Interpolating Data into the Style Attribute
 
-Ứng dụng dùng server-side HTML template để hiển thị một thẻ trạng thái:
+An application uses a server-side HTML template to render a status badge:
 
 ~~~javascript
-// SAI: color có thể là toàn bộ CSS declaration suffix.
+// WRONG: color can be an entire CSS declaration suffix.
 function buildBadgeHtml(color, title) {
   return '<span style="color: ' + color + '">' +
     title + '</span>';
 }
 ~~~
 
-Nếu `color` không chỉ là một mã màu đã kiểm tra, người gửi có thể làm phát sinh thêm các declarations ngoài ý định. Đồng thời, `title` được nối vào HTML text mà không có encoding, tạo một **HTML injection sink riêng**.
+If `color` is not strictly a validated color code, the sender can inject unintended declarations. At the same time, `title` is concatenated into HTML text without encoding, creating a **separate HTML injection sink**.
 
-Vì vậy lỗi có **hai tầng**:
+Thus, the bug has **two layers**:
 
-1. `color` có thể điều khiển cú pháp hoặc hành vi CSS.
-2. `title` có thể điều khiển HTML markup nếu không được encode.
+1. `color` can control CSS syntax or behavior.
+2. `title` can control HTML markup if unencoded.
 
-Sửa bằng DOM APIs:
+Fix using DOM APIs:
 
 ~~~javascript
 const SAFE_COLORS = new Map([
@@ -126,16 +126,16 @@ function createBadge(colorKey, rawTitle) {
 }
 ~~~
 
-Giải pháp này bảo toàn:
+This solution preserves:
 
-- **Tag name** và tên `color` property do code quyết định.
-- **Màu sắc** chọn từ exact allowlist.
-- **Title** nằm trong text node, không được phân tích như HTML.
-- Không có chỗ để client chèn thêm tên property như `position`, `display` hoặc `background-image`.
+- **Tag name** and the `color` property name are determined by code.
+- **Color** is chosen from an exact allowlist.
+- **Title** lives in a text node and is not parsed as HTML.
+- There is no place for the client to insert additional property names such as `position`, `display`, or `background-image`.
 
-Nếu chỉ có vài lựa chọn màu, dùng **CSS class** thay style inline còn dễ quản trị hơn.
+If there are only a few color options, using **CSS classes** instead of inline styles is even easier to govern.
 
-## 4. Cách ưu tiên: class hoặc variant thay vì CSS string
+## 4. Preferred Approach: Classes or Variants Instead of CSS Strings
 
 ~~~css
 .status-badge {
@@ -173,21 +173,21 @@ function applyBadgeVariant(element, rawVariant) {
 }
 ~~~
 
-**Ưu điểm của class mapping:**
+**Advantages of class mapping:**
 
-- API chỉ nhận một **khóa nghiệp vụ** ổn định, không nhận CSS.
-- Style được review trong stylesheet và áp dụng nhất quán.
-- Không cần inline style và dễ phù hợp với chính sách CSP không cho inline styles.
-- Dễ kiểm tra tính tương phản, dark mode, responsive layout và accessibility.
-- Thêm một class mới là thay đổi code có thể qua review, không tự mở thêm CSS capability.
+- The API accepts only a stable **business key**, not CSS.
+- Styles are reviewed in stylesheets and applied consistently.
+- Inline styles are unnecessary, aligning easily with CSP policies that disallow inline styles.
+- Contrast, dark mode, responsive layout, and accessibility are straightforward to verify.
+- Adding a new class is a reviewable code change, not an open-ended CSS capability.
 
-### className có luôn an toàn?
+### Is `className` Always Safe?
 
-`element.className = rawString` không biên dịch chuỗi thành HTML hoặc JavaScript, nhưng vẫn có thể làm element nhận những class đã tồn tại với tác dụng ngoài ý định, ví dụ ẩn nội dung hoặc thay theme. Do đó, nếu quyền của client **chỉ là chọn ba variant**, vẫn phải dùng mapping chính xác. An toàn khỏi HTML parsing không đồng nghĩa đã được ủy quyền chọn mọi class.
+`element.className = rawString` does not compile the string into HTML or JavaScript, yet it can still apply preexisting classes with unintended effects, such as hiding content or changing themes. Therefore, if the client is only authorized to choose among three variants, exact mapping is still mandatory. Safety from HTML parsing does not imply authorization to select arbitrary classes.
 
-## 5. Khi cần giá trị động: property cố định + type/range
+## 5. When Dynamic Values Are Needed: Fixed Property + Type/Range
 
-Một progress bar có thể cần chiều rộng dựa trên phần trăm từ server:
+A progress bar may need a width driven by a percentage from the server:
 
 ~~~javascript
 function setProgress(progressElement, rawPercent) {
@@ -208,80 +208,80 @@ function setProgress(progressElement, rawPercent) {
 }
 ~~~
 
-Điều đáng chú ý:
+Key details:
 
-1. **Property name** `width` là hằng số trong code.
-2. Input phải là **number** và **finite**, không phải chuỗi `"20%; position: fixed"`.
-3. Miền `0...100` được kiểm trước khi chuyển thành string.
-4. Ký tự `%` do ứng dụng thêm, không do client chọn unit tùy ý.
-5. `aria-valuenow` được gán trong attribute có tên cố định, phục vụ accessibility; `progressElement` cần role/semantics phù hợp.
+1. The **property name** `width` is constant in code.
+2. Input must be a **finite number**, not a string like `"20%; position: fixed"`.
+3. The range `0...100` is checked before converting to a string.
+4. The `%` character is appended by the application; the client cannot choose an arbitrary unit.
+5. `aria-valuenow` is set on a fixed attribute name for accessibility; `progressElement` needs appropriate role/semantics.
 
-Đây là khác biệt giữa **giá trị hợp lệ có kiểu** và **raw CSS tokens**. Browser CSS parser vẫn có thể từ chối một số giá trị không phù hợp, nhưng chính sách nghiệp vụ cần **từ chối ngay ở layer validation**, không trông cậy CSS parser tự bỏ declaration lạ.
+This is the difference between a **typed valid value** and **raw CSS tokens**. The browser CSS parser may still reject some malformed values, but business policy must **reject at the validation layer**, never relying on the CSS parser to silently drop strange declarations.
 
-### Không biến số thành chuỗi quá sớm
+### Do Not Turn Numbers into Strings Too Early
 
 ~~~javascript
-// Không nên: nhận tùy ý "30px", "30%", "calc(...)" từ client.
+// Discouraged: accepting arbitrary "30px", "30%", "calc(...)" from the client.
 bar.style.width = req.body.width;
 ~~~
 
-Nếu feature chỉ cho phép phần trăm tiến độ, phải nhận number và thêm `%` từ code. Nếu feature cho phép hai đơn vị cụ thể, định nghĩa **enum unit** riêng và range tương ứng; không chuyển raw unit string thành CSS.
+If the feature only allows progress percentages, accept a number and append `%` in code. If it supports two specific units, define a separate **unit enum** and corresponding ranges; never pass raw unit strings straight into CSS.
 
-## 6. Phân biệt style, setAttribute và cssText
+## 6. Distinguishing `style`, `setAttribute`, and `cssText`
 
-Các API sau không có cùng phạm vi điều khiển:
+The following APIs do not carry the same scope of control:
 
 ~~~javascript
 const el = document.getElementById("preview");
 
-// Nguy hiểm nếu rawCss do client quyết định:
+// Dangerous if rawCss is controlled by the client:
 el.setAttribute("style", rawCss);
 el.style.cssText = rawCss;
 
-// Có cấu trúc hơn: tên property cố định.
+// More structured: fixed property name.
 el.style.color = checkedColor;
 el.style.setProperty("color", checkedColor);
 ~~~
 
-| API | Chức năng | Mức rủi ro nếu nhận raw input |
+| API | Function | Risk level if accepting raw input |
 |---|---|---|
-| `setAttribute("style", raw)` | Gán toàn bộ nội dung CSS style attribute | Client có thể chọn danh sách declarations |
-| `style.cssText = raw` | Parse lại toàn bộ declaration list | Cùng nguy cơ multi-declaration |
-| `style.color = raw` | Gán value của property `color` | Không dễ “thoát” thành property thứ hai, nhưng raw value vẫn cần validation |
-| `style.setProperty("color", raw)` | Gán value một property cụ thể | Tách property name và value; vẫn cần value allowlist |
-| `style.setProperty(rawName, rawValue)` | Client có thể chọn property name | Không phù hợp nếu không có exact property allowlist |
-| `classList.add(serverMappedClass)` | Chọn lớp CSS được code duyệt | Thường tốt nhất cho tập biến thể hữu hạn |
+| `setAttribute("style", raw)` | Sets the entire CSS style attribute content | Client can choose the declaration list |
+| `style.cssText = raw` | Re-parses the entire declaration list | Same multi-declaration risk |
+| `style.color = raw` | Sets the value of the `color` property | Not easily "escaped" into a second property, yet raw value still needs validation |
+| `style.setProperty("color", raw)` | Sets the value of a specific property | Separates property name and value; still needs a value allowlist |
+| `style.setProperty(rawName, rawValue)` | Client can choose property name | Inappropriate without an exact property allowlist |
+| `classList.add(serverMappedClass)` | Selects a code-approved CSS class | Usually best for a finite set of variants |
 
-Một số giá trị không hợp lệ được CSSOM bỏ qua hoặc khiến declaration không được áp dụng, nhưng **không xem hành vi từ chối của parser là input validation đầy đủ**. Giá trị hợp lệ cũng có thể gây tác động không mong muốn nếu ngữ nghĩa quá rộng (chẳng hạn hidden, overlay, external URL).
+Invalid values may be ignored by CSSOM or cause a declaration not to apply, but **do not treat parser rejection behavior as complete input validation**. Even valid values can cause unwanted effects if their semantics are overly broad (e.g., hidden, overlay, external URL).
 
-### Nhận định sai: “Gán style.color là chống mọi CSS injection”
+### False Assumption: "Assigning `style.color` Prevents All CSS Injection"
 
-Gán value cho property đã cố định giúp tránh chèn **tên property mới qua dấu chấm phẩy** theo cách ghép CSS declaration string. Nhưng nếu raw value chứa các function, CSS variables hoặc values được browser chấp nhận, nó có thể gây tác động trong **phạm vi property đó**. Đặc biệt với `backgroundImage`, `cursor`, `content` hoặc các thuộc tính có URL, phải kiểm tra URL/resource semantics.
+Assigning a value to a fixed property prevents injecting **new property names via semicolons** as happens when concatenating CSS declaration strings. However, if a raw value contains functions, CSS variables, or browser-accepted values, it can still cause impact within **the scope of that property**. Especially with `backgroundImage`, `cursor`, `content`, or URL-bearing properties, URL/resource semantics must be validated.
 
-## 7. HTML escaping không bảo vệ ngữ nghĩa CSS
+## 7. HTML Escaping Does Not Protect CSS Semantics
 
-Giả sử backend có encoder cho HTML attribute:
+Suppose the backend has an encoder for HTML attributes:
 
 ~~~html
-<div style="color: SERVER_ENCODED_VALUE">Nội dung</div>
+<div style="color: SERVER_ENCODED_VALUE">Content</div>
 ~~~
 
-Attribute encoding đúng cách ngăn dữ liệu thoát dấu nháy hoặc tạo attribute HTML mới. Tuy vậy CSS parser **vẫn nhận được nội dung declaration** sau khi HTML parser giải mã attribute.
+Proper attribute encoding stops data from breaking out of quotes or creating new HTML attributes. Even so, the CSS parser **still receives the declaration content** after the HTML parser decodes the attribute.
 
-Ví dụ `red; position: fixed; inset: 0` không cần phá quote của HTML để có ý nghĩa CSS khi được ghép sau `color:`; dấu `;` vốn có nghĩa phân cách declarations trong CSS.
+For example, `red; position: fixed; inset: 0` does not need to break HTML quotes to have CSS meaning when appended after `color:`; the `;` character inherently separates declarations in CSS.
 
-Do đó:
+Therefore:
 
-- **HTML attribute encoding** bảo vệ cấu trúc HTML attribute.
-- **CSS value validation** bảo vệ cú pháp/ngữ nghĩa property và những giá trị được phép.
-- **URL policy** bảo vệ đích tải tài nguyên nếu CSS property có URL.
-- **Authorization/UX policy** bảo vệ người nào được phép thay giao diện nào.
+- **HTML attribute encoding** protects the HTML attribute structure.
+- **CSS value validation** protects property syntax/semantics and permitted values.
+- **URL policy** protects resource-loading destinations if a CSS property accepts URLs.
+- **Authorization/UX policy** governs who is allowed to change which UI appearance.
 
-Không dùng HTML escape function thay cho một **CSS allowlist**.
+Do not use an HTML escape function in place of a **CSS allowlist**.
 
-## 8. CSS escaping không phải “bộ vệ sinh style” phổ quát
+## 8. CSS Escaping Is Not a Universal "Style Sanitizer"
 
-Nhiều developer gặp `CSS.escape()` rồi dùng nó cho mọi nơi liên quan CSS. Nhưng `CSS.escape` được thiết kế để escape **CSS identifiers**, hữu ích khi tạo selectors từ một ID hoặc class name:
+Many developers encounter `CSS.escape()` and try to use it everywhere CSS appears. In reality, `CSS.escape` is designed to escape **CSS identifiers**, useful when building selectors from an ID or class name:
 
 ~~~javascript
 const inputId = "invoice:2026";
@@ -289,39 +289,39 @@ const selector = "#" + CSS.escape(inputId);
 const element = document.querySelector(selector);
 ~~~
 
-Nó **không** có mục đích xác minh một CSS color, length, URL hay declaration list an toàn. `CSS.escape("red; position: fixed")` không tương đương một chính sách “chỉ cho phép màu”.
+It is **not** intended to verify that a CSS color, length, URL, or declaration list is safe. `CSS.escape("red; position: fixed")` is not equivalent to a "colors-only" policy.
 
-Phân biệt:
+Distinguish:
 
-| Mục tiêu | Cơ chế |
+| Goal | Mechanism |
 |---|---|
-| Tạo CSS selector từ ID đã kiểm | `CSS.escape` dành cho identifier, hoặc API không cần selector string |
-| Chọn màu theme | Exact enum/class mapping hoặc color schema |
-| Đặt progress width | Number + range + unit cố định |
-| Đặt link URL | URL constructor + allowlist scheme/destination |
-| Đặt ảnh nền từ resource | Resource ID đã kiểm quyền + URL đã duyệt, hoặc class mapping |
-| Cho user nhập raw rich CSS | Tính năng rủi ro cao; tránh hoặc cô lập với parser/policy chuyên dụng |
+| Build a CSS selector from a checked ID | `CSS.escape` for identifiers, or an API that does not use selector strings |
+| Choose a theme color | Exact enum/class mapping or color schema |
+| Set progress width | Number + range + fixed unit |
+| Set a link URL | `URL` constructor + scheme/destination allowlist |
+| Set a background image from a resource | Permission-checked resource ID + approved URL, or class mapping |
+| Allow users to input raw rich CSS | High-risk feature; avoid or isolate with a dedicated parser/policy |
 
-**Không tồn tại một hàm escape chung** dùng an toàn cho HTML, JavaScript, CSS declarations, CSS strings, URLs và SQL cùng lúc.
+**There is no single universal escape function** that works safely for HTML, JavaScript, CSS declarations, CSS strings, URLs, and SQL at the same time.
 
-## 9. Bảng phân loại các CSS properties theo rủi ro
+## 9. Risk Classification of CSS Properties
 
-| Nhóm | Ví dụ | Cần xem xét |
+| Group | Examples | Considerations |
 |---|---|---|
-| Màu hiển thị | `color`, `background-color` | Chọn từ palette, contrast, không cho raw declarations |
-| Kích thước | `width`, `height`, `font-size` | Number/range/unit, tránh layout phá vỡ |
-| Hiển thị | `display`, `visibility`, `opacity` | Có thể ẩn/hiện nội dung, đánh lừa người xem |
-| Vị trí/lớp phủ | `position`, `inset`, `z-index`, `transform` | UI redressing, che controls, đánh lừa thao tác |
-| Tương tác | `pointer-events`, `cursor`, `user-select` | Thay hành vi click/cảm nhận UI |
-| Tài nguyên | `background-image`, `list-style-image`, `cursor` | Có thể chứa `url(...)` và tải tài nguyên |
-| Nội dung và custom props | `content`, `--theme-*` | Token có thể được dùng ở ngữ cảnh khác |
-| CSS animation | `animation`, `transition` | Tác động UX, hiệu năng, khả năng tiếp cận |
+| Display colors | `color`, `background-color` | Choose from palette, contrast, disallow raw declarations |
+| Dimensions | `width`, `height`, `font-size` | Number/range/unit, avoid breaking layout |
+| Visibility | `display`, `visibility`, `opacity` | Can hide/show content and deceive viewers |
+| Positioning/layering | `position`, `inset`, `z-index`, `transform` | UI redressing, obscuring controls, misleading interactions |
+| Interaction | `pointer-events`, `cursor`, `user-select` | Alters click behavior/UI perception |
+| Resources | `background-image`, `list-style-image`, `cursor` | Can contain `url(...)` and load resources |
+| Content and custom props | `content`, `--theme-*` | Tokens may be consumed in a different context |
+| CSS animations | `animation`, `transition` | Impacts UX, performance, accessibility |
 
-Đây không phải danh sách cấm toàn bộ các properties. Cùng một property có thể hợp lệ trong một theme editor nội bộ nhưng không hợp lệ trong nhãn bình luận. **Chính sách phải dựa vào chức năng được cấp quyền**, không chỉ danh sách ký tự nguy hiểm.
+This is not a blanket blocklist of properties. The same property may be legitimate in an internal theme editor while inappropriate in a comment badge. **Policy must be based on authorized functionality**, not merely a list of dangerous characters.
 
-## 10. CSS URL: một value có thể tạo yêu cầu mạng
+## 10. CSS URLs: A Value That Can Trigger Network Requests
 
-Một số CSS properties có thể chứa hàm `url(...)`, ví dụ:
+Some CSS properties can contain the `url(...)` function, for example:
 
 ~~~css
 .banner {
@@ -329,23 +329,23 @@ Một số CSS properties có thể chứa hàm `url(...)`, ví dụ:
 }
 ~~~
 
-Ở đây browser có thể tải ảnh hoặc resource qua mạng khi điều kiện rendering phù hợp. Nếu người dùng được quyền điều khiển `background-image` tùy ý, họ có thể khiến UI tham chiếu tài nguyên nằm ngoài danh sách ứng dụng cho phép.
+Here, the browser may fetch an image or resource over the network when rendering conditions apply. If users are granted arbitrary control over `background-image`, they can cause the UI to reference resources outside the application's allowed list.
 
-Những rủi ro cần phân biệt:
+Risks to distinguish:
 
-- **Tải resource ngoài ý định:** trang gửi network request đến một host do dữ liệu quyết định; khả năng request thực tế phụ thuộc CSP, browser, mixed-content rules, chính sách URL và tài nguyên.
-- **Theo dõi/metadata:** một request tới host ngoài có thể tiết lộ IP của client, thông tin mạng hoặc referrer theo cấu hình; không được mặc định browser sẽ gửi cookie của ứng dụng sang mọi host.
-- **Giả mạo hình ảnh/giao diện:** ảnh hoặc asset có thể làm UI trông như nội dung hệ thống, tạo nút/phông nền đánh lừa.
-- **Nguy cơ tải nội dung đặc biệt:** giao thức, `data:`, SVG, redirect và resource type cần được xem xét theo đúng browser/sink; không kết luận mọi CSS URL đều thực thi JavaScript.
+- **Unintended resource loading:** the page sends a network request to a data-determined host; whether a request actually occurs depends on CSP, browser, mixed-content rules, URL policy, and resource type.
+- **Tracking/metadata:** a request to an external host can expose the client's IP, network details, or referrer depending on configuration; do not assume the browser sends app cookies to every host.
+- **Visual/UI spoofing:** an image or asset can make the UI look like system content, creating deceptive buttons or backdrops.
+- **Special content loading hazards:** protocols, `data:`, SVGs, redirects, and resource types must be evaluated for the exact browser/sink; do not conclude every CSS URL executes JavaScript.
 
-### Không cho user gửi nguyên `url(...)`
+### Do Not Let Users Submit Raw `url(...)`
 
 ~~~javascript
-// SAI về thiết kế nếu imageCss do client nhập.
+// DESIGN FLAW if imageCss is client-supplied.
 preview.style.backgroundImage = imageCss;
 ~~~
 
-Giải pháp ưu tiên là nhận **resource ID**:
+The preferred solution is accepting a **resource ID**:
 
 ~~~json
 {
@@ -353,7 +353,7 @@ Giải pháp ưu tiên là nhận **resource ID**:
 }
 ~~~
 
-và server/client dùng mapping đã duyệt:
+and having the server/client use an approved mapping:
 
 ~~~javascript
 const APPROVED_BACKGROUNDS = Object.freeze({
@@ -383,36 +383,36 @@ function setBackgroundVariant(element, rawId) {
 .bg-plain { background-image: none; }
 ~~~
 
-Client chỉ chọn một variant. Các URL và CSS declarations nằm trong stylesheet của ứng dụng.
+The client only picks a variant. URLs and CSS declarations reside in application stylesheets.
 
-### Nếu nghiệp vụ thật sự cho URL tùy biến
+### If Business Logic Genuinely Permits Custom URLs
 
-Ví dụ người dùng được upload ảnh nền cho profile:
+For example, users can upload a profile background image:
 
-1. Backend tiếp nhận upload, xác thực định dạng/dung lượng, kiểm quyền và phát hành **asset ID**.
-2. Ứng dụng gắn asset ID với một URL nội bộ được backend quản lý, thay vì lưu CSS raw string.
-3. Resource được phục vụ theo chính sách content type, origin và access control.
-4. Frontend chọn `assetId`, backend trả URL phù hợp; policy về host/protocol có thể kiểm bổ sung.
-5. Tùy loại resource, ưu tiên dùng `<img>` với `src` được validate thay vì phải xây `background-image: url(...)` từ string.
+1. The backend receives the upload, validates format/size, checks permissions, and issues an **asset ID**.
+2. The application associates the asset ID with a backend-managed internal URL, rather than storing a raw CSS string.
+3. The resource is served under content-type, origin, and access-control policies.
+4. The frontend selects `assetId`, and the backend returns the appropriate URL; host/protocol policies can be checked additionally.
+5. Depending on resource type, prefer `<img>` with a validated `src` instead of constructing `background-image: url(...)` from strings.
 
-Nếu bắt buộc xây CSS URL literal, cần dùng **CSS string/URL serialization đúng ngữ pháp và API được hỗ trợ**, đồng thời validate scheme, host, redirect và resource. Đừng cho client gửi raw `url(...)` hoặc tưởng `encodeURIComponent` là bộ bảo vệ CSS declaration đa ngữ cảnh.
+If building a CSS URL literal is unavoidable, use **syntactically valid CSS string/URL serialization via supported APIs**, while validating scheme, host, redirects, and resource. Do not let clients pass raw `url(...)` or assume `encodeURIComponent` protects multi-context CSS declarations.
 
-## 11. Đừng nhầm CSS URL với JavaScript URL
+## 11. Do Not Confuse CSS URLs with JavaScript URLs
 
-Trong lịch sử, một số trình duyệt cũ từng có tính năng CSS nguy hiểm như `expression(...)` (CSS expressions của Internet Explorer đời cũ). Các trình duyệt hiện đại không có chung cơ chế thực thi JavaScript qua CSS thông thường.
+Historically, certain legacy browsers supported dangerous CSS features like `expression(...)` (CSS expressions in older Internet Explorer). Modern browsers share no general mechanism for executing JavaScript through normal CSS.
 
-Vì vậy, mô tả chính xác hơn về CSS injection hiện đại là **thay đổi giao diện, ảnh hưởng tương tác, tải tài nguyên, gây lỗi chính sách hoặc hỗ trợ những chuỗi tấn công khác**, chứ không khẳng định một đoạn CSS bất kỳ là JavaScript execution.
+Consequently, a more accurate description of modern CSS injection is **altering UI, affecting interaction, loading resources, violating policy, or assisting other attack chains**, rather than claiming arbitrary CSS equals JavaScript execution.
 
-Tuy nhiên, còn hai ranh giới khác có thể tạo XSS thực sự:
+However, two other boundaries can still produce genuine XSS:
 
-- Nếu dữ liệu chèn vào `style="..."` qua **HTML string** và có thể thoát dấu nháy/attribute, nó có thể ảnh hưởng markup/attributes bên ngoài style, bao gồm những HTML sinks nguy hiểm.
-- Nếu dữ liệu CSS sau đó được đưa vào **`innerHTML`, `<script>`, một template engine hoặc framework escape bypass**, thì đó là một parser mới có khả năng thực thi khác.
+- If data is injected into `style="..."` via an **HTML string** and can break out of quotes/attributes, it can affect markup/attributes outside `style`, including dangerous HTML sinks.
+- If CSS data is later passed into **`innerHTML`, `<script>`, a template engine, or a framework escape bypass**, that introduces a new parser with different execution capabilities.
 
-Không nên test an toàn CSS bằng cách chỉ hỏi “`javascript:` có chạy trong `background-image` hay không”. Một browser cụ thể không chạy JavaScript từ CSS URL vẫn có thể cho phép **một URL tài nguyên không được duyệt**, hoặc một style declaration gây UI redressing.
+Do not test CSS safety simply by asking "does `javascript:` run in `background-image`?". A browser that does not run JavaScript from CSS URLs can still allow an **unapproved resource URL** or a style declaration causing UI redressing.
 
-## 12. CSS custom properties: slot dữ liệu có thể đổi nghĩa ở nơi sử dụng
+## 12. CSS Custom Properties: Data Slots Whose Meaning Can Change at the Consumption Site
 
-Custom properties như `--theme-color` được định nghĩa với cú pháp:
+Custom properties like `--theme-color` are defined with syntax:
 
 ~~~css
 .card {
@@ -421,14 +421,14 @@ Custom properties như `--theme-color` được định nghĩa với cú pháp:
 }
 ~~~
 
-Lưu ý: CSS custom properties có thể giữ các **token sequences** rộng hơn nhiều so với một CSS color hợp lệ. Nếu bạn làm:
+Note: CSS custom properties can hold **token sequences** far broader than a valid CSS color. If you write:
 
 ~~~javascript
-// CẦN THẬN TRỌNG nếu rawValue từ client.
+// BE CAREFUL if rawValue comes from the client.
 card.style.setProperty("--theme-color", rawValue);
 ~~~
 
-thì việc property name bắt đầu bằng `--` không tự tạo một sandbox. Giá trị có thể được sử dụng ở nhiều nơi khác nhau:
+the `--` prefix on the property name does not create a sandbox by itself. The value may be consumed in multiple places:
 
 ~~~css
 .card {
@@ -437,19 +437,19 @@ thì việc property name bắt đầu bằng `--` không tự tạo một sandb
 }
 ~~~
 
-Trong trường hợp trên, một value không phù hợp với màu có thể làm declaration trở thành invalid. Nhưng nếu cùng một custom property được sử dụng trong một **ngữ cảnh URL, image, content, transform hoặc layout** do CSS khác định nghĩa, khả năng và tác động sẽ thay đổi.
+In the case above, a value invalid as a color may render the declaration invalid. Yet if the same custom property is used in a **URL, image, content, transform, or layout context** defined elsewhere in CSS, capabilities and impact change.
 
-### Cần bảo vệ nơi khai báo và nơi tiêu thụ
+### Protect Both Declaration and Consumption Sites
 
-| Vị trí | Câu hỏi |
+| Location | Question |
 |---|---|
-| `setProperty("--theme-color", value)` | Giá trị có thực sự được kiểm thành một màu hợp lệ được phép không? |
-| `color: var(--theme-color)` | CSS var được chèn vào property ngữ nghĩa nào? |
-| `background-image: var(--theme-banner)` | Có thể thành image URL ngoài danh sách không? |
-| `content: var(--label-token)` | Có làm thay đổi UI hoặc text hiển thị ngoài ý định không? |
-| `transform: var(--motion)` | Có phá layout hoặc accessibility không? |
+| `setProperty("--theme-color", value)` | Is the value genuinely checked as an allowed valid color? |
+| `color: var(--theme-color)` | Into which semantic property is the CSS variable inserted? |
+| `background-image: var(--theme-banner)` | Could it become an off-list image URL? |
+| `content: var(--label-token)` | Does it change UI or displayed text unexpectedly? |
+| `transform: var(--motion)` | Does it break layout or accessibility? |
 
-Mô hình an toàn hơn:
+Safer pattern:
 
 ~~~javascript
 const COLORS = new Set(["#176b87", "#1b6f3a", "#465569"]);
@@ -465,11 +465,11 @@ function setApprovedCssVariable(element, rawColor) {
 }
 ~~~
 
-Hãy kiểm tra **tất cả nơi tiêu thụ custom property** trong CSS. Một biến được duyệt cho `color` không nên được dùng lại ở `background-image` hoặc một property có ngữ nghĩa khác mà không thiết kế lại policy.
+Inspect **every consumption site of a custom property** in CSS. A variable approved for `color` should not be reused in `background-image` or another property with different semantics without redesigning the policy.
 
-## 13. CSS không chỉ gây XSS: UI redressing và quyền điều khiển giao diện
+## 13. CSS Causes More Than XSS: UI Redressing and Interface Control
 
-Một nội dung user-controlled được phép hiển thị bên trong trang tài khoản có thể gây ảnh hưởng nghiêm trọng nếu được áp dụng raw `style`:
+User-controlled content permitted to render inside an account page can have serious impact if raw `style` is applied:
 
 ~~~css
 position: fixed;
@@ -479,25 +479,25 @@ opacity: 1;
 pointer-events: auto;
 ~~~
 
-Các declarations này (nếu được áp dụng trong layout phù hợp) có thể khiến phần tử che phủ giao diện khác. Tác động có thể là:
+These declarations (when applied in a suitable layout) can cause an element to overlay other UI. Impacts can include:
 
-1. Che thông tin cảnh báo, quyền hoặc trạng thái thật.
-2. Tạo một lớp phủ giống modal/thông báo hệ thống, làm người dùng thao tác sai.
-3. Ẩn hoặc thay đổi khả năng click vào các controls.
-4. Làm nội dung trông như đến từ một nguồn đáng tin hơn.
-5. Gây giảm khả năng truy cập hoặc làm trang khó sử dụng.
+1. Covering real warnings, permission prompts, or status indicators.
+2. Creating an overlay resembling a system modal/notice, tricking users into wrong actions.
+3. Hiding or altering clickability of controls.
+4. Making content appear to originate from a more trusted source.
+5. Degrading accessibility or making the page difficult to use.
 
-**Đây là UI redressing/HTML-CSS injection impact**, không nhất thiết có JavaScript execution. Không nên gộp mọi vấn đề CSS vào “XSS” rồi chỉ tìm payload có `<script>`.
+**This is a UI redressing/HTML-CSS injection impact**, not necessarily JavaScript execution. Do not lump every CSS issue under "XSS" and only test payloads containing `<script>`.
 
-### Quyền thay theme không phải quyền sửa toàn bộ style
+### Permission to Change Theme Is Not Permission to Edit All Styles
 
-Nếu sản phẩm bán tính năng “chọn màu nhãn”, người dùng chỉ được thay palette. Họ không có quyền chọn `position`, `display`, `z-index`, `pointer-events` hoặc `content`. Dù một property hợp lệ trong CSS, nó vẫn có thể **trái hợp đồng nghiệp vụ**.
+If a product offers a "choose badge color" feature, users may only change the palette. They have no business selecting `position`, `display`, `z-index`, `pointer-events`, or `content`. Even when a property is valid CSS, it can still **violate the business contract**.
 
-Nguyên tắc thiết kế: **quyền UI càng hẹp, CSS surface nên càng hẹp**. Enum/class mapping là phương án rất phù hợp.
+Design principle: **the narrower the UI permission, the narrower the CSS surface should be**. Enum/class mapping is an ideal fit.
 
-## 14. Kiểm tra màu sắc: regex có ích nhưng không phải policy đầy đủ
+## 14. Color Validation: Regex Helps, but Is Not a Complete Policy
 
-Một sản phẩm có thể cho người dùng chọn màu lục giác sáu chữ số thay vì chỉ vài màu:
+A product might let users pick a six-digit hexadecimal color rather than only a few presets:
 
 ~~~json
 {
@@ -505,7 +505,7 @@ Một sản phẩm có thể cho người dùng chọn màu lục giác sáu ch�
 }
 ~~~
 
-Nếu chức năng thật sự cho phép **mọi màu HEX 6 chữ số**, có thể kiểm kiểu và format chính xác:
+If the feature genuinely permits **any 6-digit HEX color**, type and exact format can be checked:
 
 ~~~javascript
 const HEX_6 = /^#[0-9a-fA-F]{6}$/;
@@ -522,21 +522,21 @@ function applyAccent(element, rawColor) {
 }
 ~~~
 
-Ví dụ chỉ cho phép `#RRGGBB`; không tự chấp nhận `rgb()`, `hsl()`, `color-mix()`, `var()`, `currentColor` hoặc `url(...)` vì chúng không nằm trong hợp đồng.
+The example permits only `#RRGGBB`; it does not implicitly accept `rgb()`, `hsl()`, `color-mix()`, `var()`, `currentColor`, or `url(...)`, because they are outside the contract.
 
-### Tại sao regex ở đây chấp nhận được?
+### Why Is Regex Acceptable Here?
 
-Regex này **không cố phân tích toàn bộ CSS language**. Nó xác nhận một **định dạng con cực nhỏ và xác định**: dấu `#` theo sau đúng sáu ký tự hex. Đây là schema validation có ngữ nghĩa cụ thể.
+This regex **does not attempt to parse the entire CSS language**. It validates a **tiny, deterministic subformat**: `#` followed by exactly six hex characters. This is schema validation with concrete semantics.
 
-Nhưng màu hợp lệ không tự đảm bảo trải nghiệm an toàn: có thể cần kiểm **độ tương phản**, mức độ dễ đọc, trạng thái disabled/warning và các yêu cầu accessibility. Một màu gần trắng trên nền trắng có thể làm chữ khó đọc dù không có injection.
+Even so, a valid color does not automatically guarantee a safe experience: checking **contrast**, readability, disabled/warning states, and accessibility requirements may still be needed. A near-white color on a white background can make text unreadable even without injection.
 
-### Hỗ trợ alpha
+### Alpha Support
 
-Nếu nghiệp vụ cần alpha, có thể định nghĩa rõ `#RRGGBBAA` hoặc một số `opacity` hữu hạn trong miền `0..1`. Không nhận một chuỗi CSS tùy ý như `"transparent; ..."` khi chỉ muốn thay alpha.
+If the business requires alpha, explicitly define `#RRGGBBAA` or a finite numeric `opacity` in the range `0..1`. Do not accept an arbitrary CSS string like `"transparent; ..."` when only alpha needs adjustment.
 
-## 15. Kiểm tra dimensions, ranges và units
+## 15. Validating Dimensions, Ranges, and Units
 
-Một ứng dụng cho chỉnh chiều rộng thẻ:
+An application allows adjusting card width:
 
 ~~~javascript
 function setCardWidth(element, input) {
@@ -563,61 +563,61 @@ function setCardWidth(element, input) {
 }
 ~~~
 
-Điểm cần kiểm:
+Points to verify:
 
-- **Number.isFinite** loại NaN và Infinity; không ép string thành number một cách âm thầm.
-- Unit được chọn từ **mảng hằng** thay vì user tự nối `"vh; ..."`.
-- Khoảng hợp lệ khác nhau giữa `px` và `%`.
-- Nếu app cho phép decimal, cần policy về độ chính xác và các giá trị cực nhỏ.
-- Một dimension có range hợp lệ vẫn có thể làm layout xấu; cân nhắc responsive rules hoặc CSS classes.
+- **`Number.isFinite`** rejects `NaN` and `Infinity`; do not silently coerce strings to numbers.
+- Units are picked from a **constant array** rather than letting users append `"vh; ..."`.
+- Valid ranges differ between `px` and `%`.
+- If decimals are allowed, define precision and minimum-value policies.
+- An in-range dimension can still hurt layout; consider responsive rules or CSS classes.
 
-### Không nhận calc() tùy ý
+### Do Not Accept Arbitrary `calc()`
 
-`calc()` là một tính năng CSS hợp pháp, nhưng nếu nhu cầu chỉ là một số phần trăm tiến độ, cho phép một string `calc(...)` từ client là **mở rộng ngôn ngữ không cần thiết**. Nếu nghiệp vụ cần công thức, hãy mô hình hóa dạng dữ liệu có kiểu hoặc các phương án đã duyệt, không coi raw CSS function như một con số.
+`calc()` is a valid CSS feature, yet if the requirement is just a progress percentage, accepting a `calc(...)` string from the client is an **unnecessary language expansion**. If business logic requires formulas, model them as typed data or approved options instead of treating raw CSS functions as numbers.
 
-## 16. CSS priority và !important
+## 16. CSS Priority and `!important`
 
-CSS có quy tắc cascade và priority. Nếu một API nhận raw declarations, client có thể thêm `!important` (nơi parser chấp nhận) và tác động tới những style khác, tùy cascade/layer/source.
+CSS has cascade and priority rules. If an API accepts raw declarations, clients can add `!important` (where accepted by the parser) and affect other styles depending on cascade/layers/sources.
 
-Trong CSSOM, `setProperty` có tham số thứ ba biểu diễn priority:
+In CSSOM, `setProperty` accepts a third parameter representing priority:
 
 ~~~javascript
 const box = document.createElement("div");
 
-// Priority được quyết định bởi ứng dụng.
+// Priority is decided by the application.
 box.style.setProperty("color", "#176b87", "");
 
-// Một số trường hợp nội bộ có thể dùng priority "important",
-// nhưng không cho người dùng tự chọn phần này.
+// Certain internal cases may use "important" priority,
+// but do not let users choose this part.
 box.style.setProperty("font-weight", "600", "important");
 ~~~
 
-Tham số `priority` chỉ nên được chọn từ code, không được client gửi raw. Ngoài ra, `style.setProperty` cần **property name cố định** nếu feature không cho phép chọn property; giá trị đã validate vẫn phải tuân theo range/enum.
+The `priority` parameter should only be chosen in code, never submitted raw by the client. Furthermore, `style.setProperty` requires a **fixed property name** if the feature does not allow selecting properties; validated values must still follow range/enum rules.
 
-Trong hệ thống theme, hãy ưu tiên khai báo priority trong stylesheet được review và để CSS cascade xử lý, thay vì tạo một API cho nhập `!important` hoặc tùy ý thay thứ tự/precedence.
+In theming systems, prefer declaring priorities in reviewed stylesheets and letting the CSS cascade handle precedence, instead of creating an API that accepts `!important` or lets users arbitrarily reorder precedence.
 
-## 17. Style attribute trong HTML server-rendered
+## 17. Style Attribute in Server-Rendered HTML
 
-Nhiều ứng dụng có render trang trên server bằng template:
+Many applications render pages on the server via templates:
 
 ~~~html
 <span style="color: UNTRUSTED_COLOR">...</span>
 ~~~
 
-Ngay cả khi template engine tự escape attribute theo HTML context, bản thân `UNTRUSTED_COLOR` vẫn cần **CSS value validation**. Ngoài ra, tên tag, attribute và URL phải được giới hạn bởi template đáng tin.
+Even when the template engine automatically escapes attributes for the HTML context, `UNTRUSTED_COLOR` itself still needs **CSS value validation**. In addition, tag names, attribute names, and URLs must be constrained by trusted templates.
 
-### Phương án ưu tiên: server chỉ trả variant
+### Preferred Approach: Server Returns Only a Variant
 
-Server xây view model:
+Server builds the view model:
 
 ~~~json
 {
-  "label": "Đang xử lý",
+  "label": "Processing",
   "variant": "ocean"
 }
 ~~~
 
-Template chọn class từ registry:
+The template selects a class from a registry:
 
 ~~~text
 variant=ocean  -> status-badge--ocean
@@ -625,22 +625,22 @@ variant=forest -> status-badge--forest
 variant=slate  -> status-badge--slate
 ~~~
 
-Tên class và style definitions do ứng dụng sở hữu. `label` được HTML text-escape theo framework template hoặc render thành text node ở frontend. Không để API nhận `htmlStyle`, `cssText` hoặc `customDeclaration` chỉ vì template engine hỗ trợ output raw.
+Class names and style definitions are owned by the application. `label` is HTML text-escaped by the template framework or rendered as a text node on the frontend. Do not expose APIs accepting `htmlStyle`, `cssText`, or `customDeclaration` merely because a template engine supports raw output.
 
-### Nếu phải render style attribute
+### If Rendering a `style` Attribute Is Required
 
-1. Parse/validate thành một kiểu cụ thể ở server trước khi render.
-2. Chỉ xây property names cố định từ code.
-3. Serialize value với **cú pháp CSS phù hợp** do ứng dụng kiểm soát.
-4. Để template engine thực hiện **HTML attribute escaping** của chuỗi cuối cùng theo ngữ cảnh HTML.
-5. Không chèn data vào attribute unquoted, không bật raw/unescaped output.
-6. Test trên HTML parser thật, kiểm `element.style` sau khi trình duyệt đọc.
+1. Parse/validate into a concrete type on the server before rendering.
+2. Construct only fixed property names from code.
+3. Serialize values with **proper CSS syntax** controlled by the application.
+4. Let the template engine perform **HTML attribute escaping** on the final string for the HTML context.
+5. Never insert data into unquoted attributes, and never enable raw/unescaped output.
+6. Test against a real HTML parser and inspect `element.style` after the browser reads it.
 
-Không có “escape one layer” đủ khi chuỗi đi qua **nhiều ngôn ngữ lồng nhau**.
+No single "escape one layer" suffices when strings traverse **multiple nested languages**.
 
-## 18. Nối style string qua dữ liệu đã lưu: second-order injection
+## 18. Concatenating Style Strings from Stored Data: Second-Order Injection
 
-Một dịch vụ có thể lưu lựa chọn giao diện vào database:
+A service may store UI preferences in a database:
 
 ~~~json
 {
@@ -650,31 +650,31 @@ Một dịch vụ có thể lưu lựa chọn giao diện vào database:
 }
 ~~~
 
-Sẽ không an toàn nếu một phiên bản cũ lưu một trường `rawStyle` và trang dashboard mới thực hiện:
+It is unsafe if an older version stored a `rawStyle` field and the new dashboard executes:
 
 ~~~javascript
-// SAI: dữ liệu trong database vẫn chưa đáng tin.
+// WRONG: database data is still untrusted.
 widget.setAttribute("style", savedWidget.rawStyle);
 ~~~
 
-Đây có thể là một lỗi **second-order style injection**: dữ liệu được tạo trước, có thể bởi một người khác, rồi sau này trở thành CSS source khi UI render.
+This can be a **second-order style injection** bug: data was created earlier, possibly by another user, and later becomes CSS source when the UI renders.
 
-Hướng phù hợp:
+Proper approach:
 
-- Lưu các trường **có kiểu**: `theme`, `widthPercent`, `fontScale` theo schema.
-- Khi đọc lại, **revalidate** vì dữ liệu cũ, import hoặc chỉnh sửa từ hệ thống khác có thể không tuân schema mới.
-- Map theme sang class; map width sang property cố định với number/range.
-- Không fallback sang `cssText = rawStyle` khi alias không nhận ra.
-- Từ chối hoặc migrate cấu hình cũ một cách có kiểm soát.
-- Kiểm quyền sửa widget và quyền xem dashboard/tenant độc lập với chính sách CSS.
+- Store **typed fields**: `theme`, `widthPercent`, `fontScale` per schema.
+- When reading back, **revalidate**, because legacy data, imports, or edits from other systems might not comply with the current schema.
+- Map `theme` to a class; map width to a fixed property with number/range checks.
+- Do not fall back to `cssText = rawStyle` when an alias is unrecognized.
+- Reject or migrate legacy configurations in a controlled manner.
+- Check widget edit permissions and dashboard/tenant view permissions independently of CSS policy.
 
-Việc dữ liệu được ghi bằng SQL prepared statement không biến nó thành CSS an toàn. Prepared statement chỉ bảo vệ SQL syntax ở thời điểm ghi/đọc.
+Writing data with an SQL prepared statement does not make it safe CSS. Prepared statements only protect SQL syntax at write/read time.
 
-## 19. Framework style bindings: giúp tách cấu trúc nhưng không cấp quyền
+## 19. Framework Style Bindings: Helping Separate Structure, Not Granting Permissions
 
-Các frontend frameworks thường có API dành cho inline styles. Điểm tốt là **tên property và giá trị có thể được biểu diễn riêng**, thay vì ghép thành một HTML attribute string. Nhưng ứng dụng vẫn phải kiểm **các property mà client được quyền chọn**.
+Frontend frameworks commonly offer APIs for inline styles. The upside is that **property names and values can be represented separately**, rather than concatenated into an HTML attribute string. Yet applications must still control **which properties the client is allowed to pick**.
 
-### React: style object với property cố định
+### React: Style Object with Fixed Properties
 
 ~~~jsx
 const ACCENT_COLORS = {
@@ -701,37 +701,37 @@ function Badge({ label, variant }) {
 }
 ~~~
 
-`style={{ color: ... }}` biểu diễn property `color` riêng, không phải raw CSS declaration string. React interpolation trong text position cũng giúp hiển thị `label` như dữ liệu.
+`style={{ color: ... }}` represents the `color` property separately, not a raw CSS declaration string. React interpolation in text position also renders `label` as data.
 
-Không nên biến một object do client gửi thành toàn bộ style:
+Do not turn a client-supplied object into the entire style prop:
 
 ~~~jsx
-// SAI về policy nếu reqStyle từ người dùng có thể chứa mọi CSS property.
-<div style={reqStyle}>Nội dung</div>
+// POLICY FLAW if user-supplied reqStyle can contain any CSS property.
+<div style={reqStyle}>Content</div>
 ~~~
 
-React không xem `style` object là mã JavaScript được eval tùy ý, nhưng cho người dùng đặt mọi property vẫn mở **CSS capability** quá rộng. Những properties như `position`, `display` hay `backgroundImage` có thể trái phạm vi tính năng.
+React does not treat a `style` object as arbitrary eval'd JavaScript, yet letting users set any property still exposes an overly broad **CSS capability**. Properties like `position`, `display`, or `backgroundImage` can exceed feature boundaries.
 
-### Vue: :style và class binding
+### Vue: `:style` and Class Bindings
 
 ~~~html
-<!-- Chỉ các properties được app định nghĩa -->
+<!-- Only app-defined properties -->
 <div :style="{ color: approvedColor, width: widthPercent + '%' }">
   {{ label }}
 </div>
 ~~~
 
-Các giá trị `approvedColor` và `widthPercent` phải là kết quả validation/mapping phù hợp, không lấy trực tiếp raw CSS string mà chưa kiểm.
+`approvedColor` and `widthPercent` must come from proper validation/mapping, not unvalidated raw CSS strings.
 
-Với vài variants, chọn class:
+For a few variants, choose classes:
 
 ~~~html
 <div :class="approvedVariantClass">{{ label }}</div>
 ~~~
 
-Không nên cho một JSON `styleObject` bất kỳ chạy thẳng vào `:style="styleObject"` nếu chức năng chỉ cho phép một màu hoặc kích thước.
+Do not pass an arbitrary JSON `styleObject` straight into `:style="styleObject"` if the feature only permits a color or dimension.
 
-### Angular: style property binding
+### Angular: Style Property Binding
 
 ~~~html
 <div [style.color]="approvedColor"
@@ -740,43 +740,43 @@ Không nên cho một JSON `styleObject` bất kỳ chạy thẳng vào `:style=
 </div>
 ~~~
 
-Ví dụ minh họa Angular template syntax: property names và đơn vị phần trăm được **template quyết định**. Component cần validate `approvedColor` theo enum/format và `widthPercent` là number/range.
+This illustrates Angular template syntax: property names and the percentage unit are **determined by the template**. The component must still validate `approvedColor` against an enum/format and `widthPercent` as a bounded number.
 
-Angular có cơ chế security contexts và sanitization theo loại binding. Dù vậy, dùng framework không thay cho **business policy**: một value hợp lệ về CSS vẫn có thể làm UI khó đọc hoặc sai quyền. Không đánh dấu dữ liệu chưa đáng tin thành trusted bằng các escape-bypass APIs.
+Angular provides security contexts and sanitization per binding type. Even so, using a framework does not replace **business policy**: a CSS-valid value can still make UI unreadable or violate permissions. Never mark untrusted data as trusted using escape-bypass APIs.
 
-### Svelte và các framework khác
+### Svelte and Other Frameworks
 
-Khi dùng style directive hoặc style object, cũng cần giữ property name cố định và value được giới hạn. Framework có thể escape nội dung HTML của text interpolation, nhưng **escaping text không tự áp dụng lên CSS value** hoặc URL. Ngoài ra các APIs raw HTML như `{@html ...}` tạo một ranh giới khác.
+When using style directives or style objects, likewise keep property names fixed and values constrained. Frameworks may HTML-escape text interpolation, but **text escaping does not automatically apply to CSS values** or URLs. In addition, raw HTML APIs such as `{@html ...}` introduce a different boundary.
 
-### Quy tắc xuyên framework
+### Cross-Framework Rules
 
-1. Tránh nhận field `style`, `styleObject`, `css` hoặc `customCss` không giới hạn từ người dùng cuối.
-2. Chuyển UI choices thành các trường có kiểu, enum và phạm vi.
-3. Giữ **tên CSS property** do code quyết định.
-4. Kiểm URL/resource khi value có thể chứa URL.
-5. Không bỏ bảo vệ HTML text, attribute và URL của các bindings còn lại.
+1. Avoid accepting unbounded `style`, `styleObject`, `css`, or `customCss` fields from end users.
+2. Convert UI choices into typed fields, enums, and ranges.
+3. Keep **CSS property names** decided by code.
+4. Check URLs/resources whenever values can carry URLs.
+5. Maintain HTML text, attribute, and URL protections on all remaining bindings.
 
-## 20. CSS trong rich HTML và sanitization
+## 20. CSS in Rich HTML and Sanitization
 
-Một trình soạn thảo có thể cho nhập HTML:
+An editor may accept HTML input:
 
 ~~~html
-<p style="color: red">Một đoạn văn</p>
+<p style="color: red">A paragraph</p>
 ~~~
 
-Khi HTML sanitizer cho phép `style` attribute nguyên vẹn, ứng dụng có thể mở đường để người dùng chọn CSS declarations không thuộc rich-text policy, dù đã cấm event attributes.
+When an HTML sanitizer leaves the `style` attribute intact, the application may open a path for users to pick CSS declarations outside the rich-text policy, even if event attributes are stripped.
 
-### Hướng mặc định: không cho raw style attribute trong rich content
+### Default Approach: Disallow Raw `style` Attributes in Rich Content
 
-Nếu rich text chỉ cần paragraph, bold, italic, danh sách và link, hãy:
+If rich text only needs paragraphs, bold, italics, lists, and links:
 
-- Allowlist tags cần thiết.
-- Allowlist attributes cần thiết như `href`, `title` (và kiểm URL riêng).
-- **Không cho phép `style`** nếu sản phẩm không có yêu cầu tùy biến CSS.
-- Dùng classes do ứng dụng định nghĩa để thể hiện các kiểu định dạng được cho phép.
-- Sanitize markup cuối cùng **trước HTML sink**, kiểm lại khi thay sanitizer hoặc rendering pipeline.
+- Allowlist required tags.
+- Allowlist required attributes such as `href`, `title` (and validate URLs separately).
+- **Disallow `style`** if the product has no CSS customization requirement.
+- Use application-defined classes to express permitted formatting styles.
+- Sanitize final markup **before the HTML sink**, and re-verify whenever changing sanitizers or rendering pipelines.
 
-Ví dụ DOMPurify minh họa:
+Illustrative DOMPurify example:
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -796,78 +796,78 @@ function sanitizeAllowedRichHtml(rawHtml) {
 }
 ~~~
 
-Đây là **chính sách ví dụ**, không đảm bảo đầy đủ mọi URL/destination business rules. Cần kiểm version và cấu hình DOMPurify, các HTML/SVG namespaces và bước xử lý sau sanitize. Không dùng `ALLOWED_ATTR` như một thay thế cho scheme/host allowlist nếu ứng dụng cần chính sách chặt hơn.
+This is an **example policy**, not a guarantee covering all URL/destination business rules. Verify DOMPurify version and configuration, HTML/SVG namespaces, and post-sanitization steps. Do not treat `ALLOWED_ATTR` as a substitute for scheme/host allowlists when stricter rules are required.
 
-### Nếu thực sự cho phép màu chữ trong rich text
+### If Text Color Is Truly Permitted in Rich Text
 
-Không trả lại quyền nhập `style` tùy ý. Hãy thiết kế một định dạng có cấu trúc như:
+Do not bring back arbitrary `style` input. Design a structured format such as:
 
 ~~~json
 {
   "kind": "text",
-  "value": "Nội dung cần nhấn mạnh",
+  "value": "Highlighted content",
   "tone": "warning"
 }
 ~~~
 
-Renderer chọn class từ `tone` allowlist. Nếu editor chỉ xuất HTML, cần một **CSS declarations parser/sanitizer chuyên dụng**, property allowlist, type/range validation và tests theo browser; không chỉ split chuỗi theo dấu chấm phẩy. CSS strings, functions, comments và escapes làm một parser đơn giản dễ sai.
+The renderer picks a class from a `tone` allowlist. If the editor only outputs HTML, a **dedicated CSS declaration-list parser/sanitizer**, property allowlist, type/range validation, and browser tests are required—never just split strings on semicolons. CSS strings, functions, comments, and escapes easily defeat naive parsers.
 
-## 21. Nội dung email và HTML được chia sẻ qua kênh khác
+## 21. Email Content and HTML Shared Across Other Channels
 
-Một số email clients sử dụng inline styles thường xuyên. Điều này làm thiết kế “cấm tất cả style attributes” có thể không phù hợp trong **email template do server sở hữu**, nhưng không có nghĩa cho người dùng tự chèn CSS vào email là an toàn.
+Some email clients rely heavily on inline styles. That can make "forbid all style attributes" impractical in **server-owned email templates**, yet it does not mean letting users inject CSS into emails is safe.
 
-Phân biệt:
+Distinguish:
 
-- **Email template đáng tin**: tags/styles được tạo từ hệ thống; biến người dùng được text/attribute encode theo ngữ cảnh.
-- **Rich email do user tạo**: HTML và CSS phải được đưa qua policy riêng trước khi preview/gửi.
-- **Web preview email**: nội dung HTML từ email không tự an toàn khi hiển thị trong origin của web app; cần sanitizer, iframe/origin isolation và policy thích hợp.
-- **Email clients khác nhau**: mỗi client xử lý CSS khác nhau. Kiểm thử chỉ ở một browser không chứng minh hành vi trên mọi email client.
+- **Trusted email templates**: tags/styles are system-generated; user variables are contextually text/attribute encoded.
+- **User-authored rich email**: HTML and CSS must pass dedicated policies before previewing or sending.
+- **Web email preview**: HTML content from email is not automatically safe when rendered inside the web app's origin; it requires sanitization, iframe/origin isolation, and appropriate policies.
+- **Different email clients**: each client handles CSS differently. Testing in a single browser does not prove behavior across email clients.
 
-Nếu chỉ cần tên khách hàng trong email, đừng biến nó thành `style` hoặc HTML fragment; nó là **văn bản**.
+If an email only needs a customer's name, do not turn it into a `style` or HTML fragment; it is **text**.
 
-## 22. Content Security Policy đối với inline styles
+## 22. Content Security Policy for Inline Styles
 
-**Content Security Policy (CSP)** là một lớp phòng vệ trình duyệt giúp hạn chế nguồn style/script và một số hành vi tải tài nguyên. Với CSS, các directives có thể liên quan:
+**Content Security Policy (CSP)** is a browser defense layer that restricts style/script sources and certain resource-loading behaviors. For CSS, relevant directives may include:
 
 ~~~http
 Content-Security-Policy: style-src-elem 'self'; style-src-attr 'none'; img-src 'self'; object-src 'none'
 ~~~
 
-Đây chỉ là **minh họa cấu trúc policy**, chưa phải header đầy đủ cho mọi ứng dụng. `style-src-elem` quản lý stylesheets/style elements trong các browser hỗ trợ; `style-src-attr` áp dụng cho inline style attributes trong phạm vi chính sách hỗ trợ. `img-src` có thể hạn chế tải ảnh, gồm các ảnh tham chiếu từ CSS.
+This is only a **policy structure illustration**, not a complete header for every application. `style-src-elem` governs stylesheets/style elements in supporting browsers; `style-src-attr` applies to inline style attributes within supported policy scope. `img-src` can restrict image loads, including images referenced from CSS.
 
-### Những giới hạn cần biết
+### Limitations to Know
 
-1. Browser support và fallback của các CSP directives khác nhau theo trình duyệt/phiên bản. Phải thử trên target browsers.
-2. Nonce được dùng phổ biến cho **style elements** được phép, không coi nó tự cấp quyền cho mọi `style` attribute do user tạo.
-3. Tác động của CSP đối với **CSSOM property setters** có chi tiết khác với HTML inline style attributes trong các môi trường thực tế; không dựa vào CSP để “vô hiệu hóa” mọi gán `element.style.color`.
-4. CSP có thể giảm khả năng tải resource ngoài, nhưng không phải lớp kiểm quyền chọn theme/color, hoặc biện pháp ngăn mọi UI redressing.
-5. `Content-Security-Policy-Report-Only` dùng để quan sát, **không chặn** theo cách enforcement header làm.
-6. Nếu ứng dụng có thể dùng classes/stylesheets thay inline attributes, chính sách `style-src-attr 'none'` thường dễ áp dụng hơn.
+1. Browser support and fallback behavior of CSP directives vary by browser/version. Test on target browsers.
+2. Nonces are commonly used for permitted **style elements**; do not assume they grant blanket legitimacy to user-created `style` attributes.
+3. CSP's impact on **CSSOM property setters** differs in practice from HTML inline style attributes; do not rely on CSP to "disable" all `element.style.color` assignments.
+4. CSP can curb external resource loads, but it is not an authorization layer for choosing themes/colors or a remedy for all UI redressing.
+5. `Content-Security-Policy-Report-Only` is for observation and **does not block** as an enforcement header does.
+6. If an application can use classes/stylesheets instead of inline attributes, `style-src-attr 'none'` is much easier to adopt.
 
-Về nguyên tắc, **CSP là phòng vệ chiều sâu**, còn nguyên nhân style injection phải được xử lý ở data model và CSS sink.
+In principle, **CSP is defense in depth**, while the root cause of style injection must be resolved in the data model and CSS sinks.
 
-## 23. Kiểm soát URL và tài nguyên sau CSS
+## 23. Controlling URLs and Resources Behind CSS
 
-Ngay cả khi `background-image` nhận một URL từ backend, nên xác định những câu hỏi:
+Even when `background-image` receives a URL from the backend, clarify these questions:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 |---|---|
-| URL có scheme gì? | `https:`, relative path, `data:` hay scheme khác? |
-| Host có được cho phép? | Tài nguyên nội bộ, CDN đáng tin hoặc user upload origin cô lập? |
-| URL có chứa credentials không? | Không muốn nhúng thông tin xác thực vào URL hoặc log |
-| Resource có quyền truy cập không? | Một ID/URL tồn tại không chứng minh caller được đọc |
-| Có redirect không? | Redirect có thể thay đổi đích; khi backend fetch phải kiểm tiếp |
-| Content type và file format là gì? | PNG/JPEG/WebP, SVG hoặc định dạng đặc biệt |
-| Request có thể gửi metadata gì? | Network origin, referrer, cookies tùy policy |
-| Có giới hạn tài nguyên không? | Kích thước, số request, cache, ảnh động và chi phí rendering |
+| What scheme does the URL have? | `https:`, relative path, `data:`, or another scheme? |
+| Is the host permitted? | Internal resource, trusted CDN, or isolated user-upload origin? |
+| Does the URL contain credentials? | Avoid embedding credentials in URLs or logs |
+| Is the resource authorized? | An existing ID/URL does not prove the caller may read it |
+| Are there redirects? | Redirects can change destinations; backend fetches must re-check |
+| What are the content type and file format? | PNG/JPEG/WebP, SVG, or special formats |
+| What metadata can the request leak? | Network origin, referrer, cookies depending on policy |
+| Are there resource limits? | Size, request count, caching, animated images, and rendering cost |
 
-**Lưu ý ngữ cảnh:** SSRF là khi **server** thực hiện request tới một đích do nguồn không tin cậy ảnh hưởng; CSS `url(...)` thông thường làm **browser** tải tài nguyên. Hai rủi ro có liên quan đến URL nhưng khác origin/quyền mạng và cách phòng vệ. Không nhầm một CSS image request với server-side SSRF.
+**Context note:** SSRF occurs when a **server** makes a request to a destination influenced by an untrusted source; CSS `url(...)` normally causes the **browser** to fetch a resource. The two risks involve URLs yet differ in origin/network privileges and defenses. Do not confuse a CSS image request with server-side SSRF.
 
-Khi backend resize ảnh hoặc proxy tài nguyên cho UI, lúc đó URL cũng có thể trở thành **server-side fetch input**, cần thêm chính sách SSRF đầy đủ.
+When the backend resizes images or proxies resources for the UI, the URL can also become a **server-side fetch input**, requiring full SSRF policies.
 
-## 24. Bảo vệ tài nguyên và dữ liệu trên nhiều tenant
+## 24. Protecting Resources and Data Across Multiple Tenants
 
-Một dashboard cho người dùng tùy biến theme:
+A dashboard allows users to customize themes:
 
 ~~~json
 {
@@ -877,19 +877,19 @@ Một dashboard cho người dùng tùy biến theme:
 }
 ~~~
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-1. User được phép xem dashboard nhưng không được phép sửa giao diện.
-2. User được sửa dashboard của mình nhưng không được sửa dashboard tenant khác.
-3. User chỉ được chọn ba theme do sản phẩm duyệt, không được upload raw CSS.
-4. Một dashboard công khai có thể hiển thị cho người khác; style do người tạo chọn có thể ảnh hưởng UI của người xem.
-5. Người có quyền cao có thể bật plugin/theme mới, nhưng người dùng cuối không mặc nhiên được chọn CSS/code ngoài allowlist.
+1. User may view the dashboard but is not allowed to edit its appearance.
+2. User may edit their own dashboard but must not edit another tenant's dashboard.
+3. User may select only three product-approved themes, not upload raw CSS.
+4. A public dashboard may be viewed by others; creator-chosen styles can affect viewers' UI.
+5. Privileged users may enable new plugins/themes, yet end users must not implicitly choose CSS/code outside the allowlist.
 
-Backend phải kiểm **dashboard ownership/tenant/role/capability** trước khi lưu tùy chọn. Frontend cần validate khi áp dụng để bảo vệ sink; backend validation và authorization mới là biện pháp ngăn việc lưu/sửa tài nguyên trái quyền. Một enum theme đúng định dạng không tự chứng minh user có quyền sửa dashboard.
+The backend must verify **dashboard ownership/tenant/role/capability** before saving preferences. Frontend validation protects the sink on application; backend validation and authorization prevent unauthorized saving or modification. A well-formed theme enum does not prove the user has permission to modify a dashboard.
 
-## 25. Chuẩn hóa và xử lý nhiều tầng
+## 25. Normalization and Multi-Layer Processing
 
-Một request có thể đến từ JSON, form hoặc URL query. Các giá trị có thể bị decode/canonicalize:
+A request may arrive via JSON, form data, or URL query parameters. Values may be decoded/canonicalized:
 
 ~~~json
 {
@@ -898,26 +898,26 @@ Một request có thể đến từ JSON, form hoặc URL query. Các giá trị
 }
 ~~~
 
-Quy trình hợp lý:
+Sensible workflow:
 
-1. **Parse giao thức** một cách nhất quán ở backend/frontend.
-2. Kiểm kiểu cuối cùng (`string` vs `number` vs object/array/null).
-3. Kiểm enum, length, range và unit đã được chỉ định rõ.
-4. Không tự decode hay nối thêm một raw CSS string **sau validation**.
-5. Chọn property/class từ code.
-6. Áp dụng CSS value được tạo từ giá trị đã kiểm.
-7. Khi tải dữ liệu từ database hoặc queue, revalidate theo schema hiện hành.
+1. **Parse the protocol** consistently across backend and frontend.
+2. Check the final type (`string` vs `number` vs object/array/null).
+3. Check the explicitly specified enum, length, range, and unit.
+4. Do not decode or append raw CSS strings **after validation**.
+5. Select properties/classes in code.
+6. Apply CSS values constructed from validated inputs.
+7. When loading data from a database or queue, revalidate against the current schema.
 
-Một số dạng text có thể được HTML entity-encode, URL-encode hoặc CSS-escape theo các bước khác nhau. Đừng xây chuỗi CSS bằng cách nghĩ rằng “đã decode/escape ở tầng trước nên có thể tin”. Quan trọng là **giá trị sau tất cả bước parse** và **ngữ pháp của parser kế tiếp**.
+Some text can be HTML-entity-encoded, URL-encoded, or CSS-escaped across steps. Never build CSS strings assuming "it was already decoded/escaped upstream so it can be trusted." What matters is **the value after all parsing steps** and **the grammar of the next parser**.
 
-### Lỗi kiểu dữ liệu trong JavaScript
+### Data Type Bugs in JavaScript
 
 ~~~javascript
-// Không tốt: object hoặc string bất kỳ có thể bị ép kiểu.
+// Bad: arbitrary objects or strings may be coerced.
 element.style.opacity = request.opacity;
 ~~~
 
-Hướng đúng:
+Correct approach:
 
 ~~~javascript
 function parseOpacity(raw) {
@@ -935,28 +935,28 @@ function parseOpacity(raw) {
 element.style.opacity = String(parseOpacity(request.opacity));
 ~~~
 
-Miền `0.25..1` là **chính sách minh họa** giúp tránh ẩn nội dung hoàn toàn; một ứng dụng khác có thể chọn range khác hoặc không cho chỉnh opacity. Ngay cả opacity hợp lệ vẫn cần cân nhắc accessibility và việc ẩn những cảnh báo bắt buộc.
+The range `0.25..1` is an **illustrative policy** to avoid hiding content completely; another app may pick a different range or disallow opacity customization. Even valid opacity still requires considering accessibility and hiding mandatory warnings.
 
-## 26. Kiến trúc end-to-end cho widget có giao diện tùy biến
+## 26. End-to-End Architecture for a Customizable Widget
 
-Ví dụ một trang báo cáo cho phép chủ sở hữu widget chọn theme và chiều rộng. UI hiển thị cho nhiều người trong cùng tổ chức.
+Consider a reporting page where widget owners can choose a theme and width. The UI is visible to multiple members within the same organization.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi widgetId, theme, widthPercent"] --> B["Backend parse schema + unknown fields policy"]
-    B --> C["Authorize: user được sửa widget / tenant?"]
-    C --> D["Lưu giá trị typed, không lưu CSS"]
+    A["Client sends widgetId, theme, widthPercent"] --> B["Backend schema parse + unknown fields policy"]
+    B --> C["Authorize: may user edit widget / tenant?"]
+    C --> D["Store typed values, do not store CSS"]
     D --> E[("Database")]
-    E --> F["API đọc: kiểm quyền + projection"]
-    F --> G["Frontend revalidate response shape"]
+    E --> F["Read API: check permissions + projection"]
+    F --> G["Frontend revalidates response shape"]
     G --> H["theme → exact class mapping"]
     G --> I["widthPercent → finite number + %"]
-    H --> J["DOM / stylesheet do ứng dụng kiểm soát"]
+    H --> J["App-controlled DOM / stylesheet"]
     I --> J
-    J --> K["Computed style theo policy"]
+    J --> K["Computed style per policy"]
 ~~~
 
-### Hợp đồng request
+### Request Contract
 
 ~~~json
 {
@@ -966,9 +966,9 @@ flowchart TD
 }
 ~~~
 
-Không chấp nhận những trường như `style`, `cssText`, `html`, `propertyName`, `backgroundUrl`, `priority`, `selector` hoặc `extraCss` khi tính năng chỉ cần theme và width.
+Reject fields such as `style`, `cssText`, `html`, `propertyName`, `backgroundUrl`, `priority`, `selector`, or `extraCss` when the feature only needs theme and width.
 
-### Phía frontend
+### Frontend Side
 
 ~~~javascript
 const THEME_CLASSES = Object.freeze({
@@ -1004,13 +1004,13 @@ function applyWidgetSettings(widget, config) {
 }
 ~~~
 
-Không dùng `widget.style.cssText = config.style`. Mục tiêu là để code định nghĩa **hai khả năng cụ thể**: chọn một class trong ba class và thay `width` trong miền được phép. Không tự nạp ảnh, đặt vị trí hay thay event handlers.
+Do not use `widget.style.cssText = config.style`. The goal is for code to define **two concrete capabilities**: picking one of three classes and setting `width` within an allowed range. It never loads images, sets positioning, or alters event handlers.
 
-## 27. Backend schema và authorization: chặn sai từ nguồn
+## 27. Backend Schema and Authorization: Block Invalid Inputs at the Source
 
-Frontend validation hữu ích để bảo vệ DOM sink, nhưng người dùng có thể gọi API trực tiếp. Backend cần kiểm **dữ liệu và quyền** trước khi lưu.
+Frontend validation helps protect DOM sinks, yet users can call APIs directly. The backend must verify **data and permissions** before persisting.
 
-Ví dụ JavaScript phía server:
+Server-side JavaScript example:
 
 ~~~javascript
 const THEMES = new Set(["ocean", "forest", "slate"]);
@@ -1048,7 +1048,7 @@ function validateSettingsPayload(raw) {
     throw new Error("Width out of range");
   }
 
-  // Chỉ trả các field đã được cho phép, không truyền nguyên raw object.
+  // Return only permitted fields; do not pass through the raw object.
   return {
     theme: raw.theme,
     widthPercent: raw.widthPercent
@@ -1067,7 +1067,7 @@ async function updateWidgetSettings(
 
   const settings = validateSettingsPayload(request.settings);
 
-  // Phải kiểm quyền trên resource và tenant thực tế.
+  // Must verify permissions on the actual resource and tenant.
   await authorization.requireCanEditWidget(
     auth,
     request.widgetId
@@ -1080,68 +1080,68 @@ async function updateWidgetSettings(
 }
 ~~~
 
-`widgetRepository` và `authorization` là những interface **giả định** do ứng dụng triển khai. Trong hệ thống đa tenant, việc cập nhật phải được ràng buộc đúng widget/tenant tại database operation (chẳng hạn kiểm ownership trong điều kiện update) để tránh kiểm quyền trên một đối tượng nhưng ghi nhầm đối tượng khác. Với concurrency hoặc resource ownership có thể thay đổi, cần thiết kế atomicity phù hợp.
+`widgetRepository` and `authorization` are **assumed** application-implemented interfaces. In multi-tenant systems, updates should be scoped to the proper widget/tenant inside the database operation (e.g., checking ownership in the update condition) to avoid authorizing one object while writing another. Where concurrency or changing resource ownership is possible, design appropriate atomicity.
 
-### Vì sao không dùng Object.assign(style, rawObject)?
+### Why Not Use `Object.assign(style, rawObject)`?
 
 ~~~javascript
-// SAI: người dùng được quyết định tập CSS properties.
+// WRONG: user decides the set of CSS properties.
 Object.assign(widget.style, request.settings.styles);
 ~~~
 
-Mẫu trên cho phép input ảnh hưởng trực tiếp tới tên properties. Chỉ validate object “là object” không đủ. Ngay cả một object có key `color`, `position`, `display`, `backgroundImage` hợp lệ theo JavaScript vẫn có thể vượt phạm vi tính năng.
+This pattern lets input directly influence property names. Checking only that an object "is an object" is insufficient. Even an object with JavaScript-valid keys like `color`, `position`, `display`, or `backgroundImage` can exceed the feature scope.
 
-Đừng dùng object spread với `styles` chưa được duyệt khi chỉ cần hai field nghiệp vụ. Tạo object mới **chỉ chứa các field đã xác nhận** như hàm `validateSettingsPayload`.
+Do not spread an unvetted `styles` object when only two business fields are needed. Construct a new object **containing only verified fields** as in `validateSettingsPayload`.
 
-## 28. Ma trận kiểm thử Style attribute injection
+## 28. Style Attribute Injection Test Matrix
 
-| Kịch bản | Đầu vào/điều kiện | Kỳ vọng |
+| Scenario | Input/condition | Expectation |
 |---|---|---|
-| Theme hợp lệ | `"ocean"` | Chọn class được duyệt |
-| Theme không hỗ trợ | `"debug"` | Bị từ chối; không tạo class mới |
-| Input giống declaration | `"red; position: fixed"` | Không thể làm màu hoặc raw style |
-| Property injection | Body chứa `style` hoặc `cssText` | Backend từ chối unknown fields |
-| Client chọn tên property | `propertyName="z-index"` | Không được phép |
-| Client chọn priority | `priority="important"` | Không được phép |
-| HTML attribute quote | Chuỗi chứa dấu `"` | Không thoát HTML attribute; không tạo attribute mới |
-| HTML tag | Chuỗi chứa `<img>` | Text vẫn qua text API; không sinh tag |
-| CSS comment/semicolon | Chuỗi `"red;/*...*/"` | Không parse như multi-declaration |
-| Giá trị HEX đúng | `#176b87` | Được chấp nhận nếu schema màu cho phép |
-| Giá trị HEX sai | `#12345`, `#zzzzzz` | Từ chối |
-| HSL/function tùy ý | `color-mix(...)` | Từ chối nếu schema chỉ là HEX |
-| CSS variable | `var(--something)` | Từ chối nếu policy chỉ nhận màu literal |
-| Width hợp lệ | `70` (number) | Tạo `width: 70%` |
-| Width là string | `"70%"` | Từ chối nếu schema yêu cầu number |
-| Width có dấu chấm phẩy | `"70%; position:fixed"` | Từ chối kiểu |
-| Width NaN/Infinity | Giá trị JS không hữu hạn | Từ chối |
-| Width âm/quá 100 | `-1`, `101` | Từ chối |
-| Unit ngoài danh mục | `"vh"`, `"calc(...)"` | Từ chối |
-| CSS URL | `url(https://unapproved.invalid/a)` | Không có đường tải tài nguyên ngoài policy |
-| Data/SVG resource | `data:` hoặc SVG ngoài hợp đồng | Từ chối nếu không cho phép |
-| CSS overlay | `position:fixed;inset:0` | Không thể tạo từ input chỉ chọn theme |
-| Dữ liệu đã lưu | Record có `rawStyle` từ phiên bản cũ | Revalidate/migrate; không gán cssText |
-| Theme bị thu hồi | Alias không còn trong registry | Fail closed, không fallback |
-| Tenant khác | ID widget đúng format nhưng sai quyền | Không lưu cấu hình |
-| Admin preview | Theme từ người dùng hiện trên dashboard admin | Không tạo inline declarations ngoài policy |
-| CSP | Inline styles bị chính sách chặn ở browser hỗ trợ | Không dựa vào CSP để thay schema |
-| Framework `style` object | Raw object chứa properties ngoài schema | Chỉ ánh xạ đúng keys đã duyệt |
-| Custom property | Value được dùng ở `url()` consumer | Kiểm đúng ngữ cảnh tiêu thụ |
-| Script-looking input | Chuỗi trông như JavaScript | Không biến thành HTML/JS; vẫn kiểm style semantics |
+| Valid theme | `"ocean"` | Selects approved class |
+| Unsupported theme | `"debug"` | Rejected; no new class created |
+| Declaration-like input | `"red; position: fixed"` | Cannot act as color or raw style |
+| Property injection | Body contains `style` or `cssText` | Backend rejects unknown fields |
+| Client chooses property name | `propertyName="z-index"` | Not permitted |
+| Client chooses priority | `priority="important"` | Not permitted |
+| HTML attribute quote | String containing `"` | Does not break out of HTML attribute; creates no new attributes |
+| HTML tag | String containing `<img>` | Text still passes through text API; creates no tag |
+| CSS comment/semicolon | String `"red;/*...*/"` | Not parsed as multi-declaration |
+| Valid HEX value | `#176b87` | Accepted if color schema allows it |
+| Invalid HEX value | `#12345`, `#zzzzzz` | Rejected |
+| Arbitrary HSL/function | `color-mix(...)` | Rejected if schema allows HEX only |
+| CSS variable | `var(--something)` | Rejected if policy accepts literal colors only |
+| Valid width | `70` (number) | Produces `width: 70%` |
+| String width | `"70%"` | Rejected if schema requires number |
+| Width with semicolon | `"70%; position:fixed"` | Rejected by type check |
+| Width `NaN`/`Infinity` | Non-finite JS values | Rejected |
+| Negative/over-100 width | `-1`, `101` | Rejected |
+| Out-of-catalog unit | `"vh"`, `"calc(...)"` | Rejected |
+| CSS URL | `url(https://unapproved.invalid/a)` | No out-of-policy resource loading path |
+| Data/SVG resource | Out-of-contract `data:` or SVG | Rejected if disallowed |
+| CSS overlay | `position:fixed;inset:0` | Cannot be produced by theme-selection input |
+| Stored data | Record with `rawStyle` from legacy version | Revalidate/migrate; never assign `cssText` |
+| Retired theme | Alias no longer in registry | Fail closed, no fallback |
+| Different tenant | Well-formed widget ID without permission | Configuration not saved |
+| Admin preview | User-supplied theme shown on admin dashboard | No out-of-policy inline declarations created |
+| CSP | Inline styles blocked by policy in supporting browsers | Do not rely on CSP in place of schema |
+| Framework `style` object | Raw object with out-of-schema properties | Map only approved keys |
+| Custom property | Value consumed by `url()` | Check exact consumption context |
+| Script-looking input | String resembling JavaScript | Does not become HTML/JS; still enforce style semantics |
 
-### Điều nên kiểm ở DOM/computed style
+### What to Verify in DOM/Computed Styles
 
-1. Số lượng **declarations** trong `element.style` không vượt những properties đã được code chủ động đặt.
-2. Không xuất hiện `position: fixed`, `z-index` cao, `background-image` ngoài policy, `display:none` hoặc những properties bị cấm do input tạo ra.
-3. Giá trị `width` và màu/theme sau khi CSS cascade được tính là kết quả mong đợi.
-4. Không có HTML attributes/elements ngoài dự kiến do server string interpolation.
-5. Không có network request tới hosts do input tùy ý quyết định.
-6. Test trên các đường tạo mới, tải lại, preview và export sử dụng cùng dữ liệu.
+1. The number of **declarations** in `element.style` does not exceed the properties explicitly set by code.
+2. No `position: fixed`, high `z-index`, out-of-policy `background-image`, `display:none`, or disallowed properties appear from input.
+3. `width` and colors/themes after the CSS cascade compute to the expected values.
+4. No unexpected HTML attributes/elements appear from server string interpolation.
+5. No network requests go to hosts chosen by arbitrary input.
+6. Test across create, reload, preview, and export flows using the same data.
 
-Không chỉ assert rằng request trả HTTP `400` hoặc `200`. Một ứng dụng có thể từ chối payload nhưng đã render preview không an toàn trước khi response được xử lý; hoặc một route khác tải dữ liệu từ database rồi áp dụng raw CSS.
+Do not assert only that the request returns HTTP `400` or `200`. An app might reject a payload yet render an unsafe preview before handling the response; or another route might load database data and apply raw CSS.
 
-## 29. Unit tests: giá trị có kiểu và allowlist
+## 29. Unit Tests: Typed Values and Allowlists
 
-Ví dụ với Node.js `node:test`; giả định hàm `validateSettingsPayload` được export từ module ứng dụng:
+Example with Node.js `node:test`; assumes `validateSettingsPayload` is exported from an application module:
 
 ~~~javascript
 import test from "node:test";
@@ -1230,9 +1230,9 @@ test("does not accept inherited object property names", () => {
 });
 ~~~
 
-Những test này kiểm **data model và policy**. Chúng không thực thi browser CSS parser. Phải kết hợp browser tests để xác minh code render áp dụng đúng policy và không có đường `cssText` ẩn trong một component khác.
+These tests verify the **data model and policy**. They do not execute the browser CSS parser. Combine them with browser tests to confirm rendering code enforces the policy and no hidden `cssText` path exists in another component.
 
-### Test giá trị màu
+### Testing Color Values
 
 ~~~javascript
 import test from "node:test";
@@ -1257,19 +1257,19 @@ test("accepts exact six-digit color only", () => {
 });
 ~~~
 
-Trường hợp màu `#RRGGBB` được chấp nhận vì **nghiệp vụ cụ thể** cho phép đúng format đó, không phải bởi regex có thể sanitize mọi CSS.
+The `#RRGGBB` case is accepted because **specific business logic** allows that exact format, not because regex can sanitize arbitrary CSS.
 
-## 30. Browser integration test: xác minh DOM và CSSOM
+## 30. Browser Integration Test: Verifying DOM and CSSOM
 
-Các unit tests chưa kiểm được cách trình duyệt parse style. Một browser test nên xác nhận **sau khi tải lại dữ liệu đã lưu**, ứng dụng vẫn chỉ áp dụng những kiểu được phép.
+Unit tests cannot verify how a browser parses styles. A browser test should confirm that **after reloading saved data**, the application still applies only permitted styles.
 
-Ví dụ Playwright **minh họa**, giả định có endpoint lưu settings và trang dashboard dùng component ở mục 26:
+**Illustrative** Playwright example, assuming an endpoint saves settings and a dashboard page renders the component from section 26:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
 test("approved theme stays within the style policy", async ({ page }) => {
-  // Đăng nhập/fixture test được cấu hình riêng trong dự án.
+  // Test authentication/fixtures are configured separately in the project.
   const save = await page.request.put(
     "/api/widgets/widget-sales-42/settings",
     {
@@ -1313,11 +1313,11 @@ test("cannot persist arbitrary inline declarations", async ({ page }) => {
 });
 ~~~
 
-Test trên cần điều chỉnh **response codes, data attributes, authentication và CSS contract** theo ứng dụng thật. Nếu component có những inline properties được duyệt khác, đừng assert chúng luôn rỗng; thay bằng exact allowlist dành cho component đó. Browser test này không thay cho authorization test trên tenant/owner hoặc resource.
+Adapt **response codes, data attributes, authentication, and CSS contracts** to the real application. If a component has other approved inline properties, do not assert they are always empty; assert against that component's exact allowlist instead. This browser test does not replace authorization tests across tenants/owners or resources.
 
-### Kiểm tra external resource requests
+### Checking External Resource Requests
 
-Nếu một tính năng có images/backgrounds, nên có test quan sát network để bảo đảm input không tạo URL ngoài danh mục. Để tránh liên hệ host ngoài trong môi trường test, dùng **route interception**:
+If a feature supports images/backgrounds, include network observation tests ensuring input does not produce out-of-catalog URLs. To avoid contacting external hosts in tests, use **route interception**:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -1325,7 +1325,7 @@ import { test, expect } from "@playwright/test";
 test("untrusted style URL never triggers external fetch", async ({ page }) => {
   const unexpectedRequests = [];
 
-  // Chặn request trước khi nó đi ra mạng nếu ứng dụng có lỗi.
+  // Intercept the request before it hits the network if the app has a bug.
   await page.route("https://css-probe.invalid/**", async (route) => {
     unexpectedRequests.push(route.request().url());
     await route.abort();
@@ -1348,11 +1348,11 @@ test("untrusted style URL never triggers external fetch", async ({ page }) => {
 });
 ~~~
 
-Đây vẫn là **test template**: route fixture phải thực sự tải record của test, không được bị cache khiến bạn tưởng dữ liệu mới đã được xử lý. Một ứng dụng chỉ áp dụng background khi widget xuất hiện trong viewport có thể cần cuộn vào vùng hiển thị để quan sát. Không sử dụng host thật hoặc account production để thử requests này.
+This remains a **test template**: the route fixture must actually load the test record rather than hitting a cache that makes it look like new data was processed. An app that applies backgrounds only when a widget enters the viewport may require scrolling into view to observe requests. Never use real hosts or production accounts to test these requests.
 
-### Kiểm tra computed style
+### Checking Computed Styles
 
-`element.style` phản ánh các **inline declarations**, còn `getComputedStyle(element)` phản ánh style cuối cùng do cascade. Cả hai đều hữu ích:
+`element.style` reflects **inline declarations**, whereas `getComputedStyle(element)` reflects the final style after the cascade. Both are useful:
 
 ~~~javascript
 const state = await widget.evaluate((el) => ({
@@ -1362,11 +1362,11 @@ const state = await widget.evaluate((el) => ({
 }));
 ~~~
 
-Nếu policy là `position: static` hoặc theme không làm thay đổi position, computed position giúp phát hiện style khác (stylesheet, selector, inherited/cascade) đang ảnh hưởng UI. Nhưng computed width thường tính ra **pixels** chứ không phải `70%`; so sánh cần hiểu layout fixture và viewport, không assert hai chuỗi phải bằng nhau.
+If policy specifies `position: static` or themes do not change position, computed position helps catch other styles (stylesheets, selectors, inherited/cascade rules) affecting the UI. However, computed width typically resolves to **pixels** rather than `70%`; comparisons must account for fixture layout and viewport instead of asserting the two strings are equal.
 
-## 31. Đánh giá một vùng style qua code review
+## 31. Assessing a Style Area Through Code Review
 
-Một code review tốt theo **dòng dữ liệu từ source tới sink**, không chỉ tìm một từ khóa:
+A good code review traces **data flow from source to sink**, rather than searching for a single keyword:
 
 ~~~text
 Source:
@@ -1378,7 +1378,7 @@ Transformation:
   object spread, CSS value conversion, URL construction
 
 Sink:
-  style attribute trong HTML template
+  style attribute in HTML template
   element.setAttribute("style", ...)
   element.style.cssText
   element.style.property
@@ -1391,7 +1391,7 @@ Outcome:
   browser resource requests, UI changes
 ~~~
 
-### Dấu hiệu cần tìm trong source
+### Indicators to Search for in Source
 
 ~~~text
 style="
@@ -1409,81 +1409,81 @@ url(
 style-src-attr
 ~~~
 
-Đây là những **điểm cần xem xét**, không phải tất cả đều là lỗi. Một `style.setProperty("color", APPROVED_HEX)` hợp lệ rất khác một `style.cssText = req.body.css`.
+These are **points to inspect**, not automatically bugs. A valid `style.setProperty("color", APPROVED_HEX)` is very different from `style.cssText = req.body.css`.
 
-### Câu hỏi dành cho reviewer
+### Questions for Reviewers
 
-1. Tính năng thật sự cần bao nhiêu lựa chọn style? Có thể dùng variant enum/class không?
-2. Raw input có điều khiển **tên CSS property** không?
-3. Với một property cố định, giá trị được validate theo ngữ nghĩa/range của nó hay chỉ kiểm “không có dấu chấm phẩy”?
-4. Giá trị có đi qua CSS `url(...)`, `var(...)`, `calc(...)` hoặc một function khác không?
-5. Nếu URL xuất hiện, scheme/host/resource rights có được kiểm không?
-6. Dữ liệu có được HTML-attribute encoded khi render server-side không?
-7. Sau khi HTML-escape, có CSS parser nào vẫn hiểu raw declarations không?
-8. Có một đường hiển thị khác (email/admin/rich text) xử lý cùng dữ liệu không?
-9. Cấu hình lưu từ version cũ có được revalidate hoặc migrate không?
-10. Có tests sau reload xác minh style ngoài policy không được thêm không?
+1. How many styling options does the feature genuinely need? Can a variant enum/class be used?
+2. Does raw input control any **CSS property name**?
+3. For a fixed property, is the value validated for its semantics/range, or only checked for "no semicolon"?
+4. Does the value pass into CSS `url(...)`, `var(...)`, `calc(...)`, or another function?
+5. If URLs appear, are scheme/host/resource rights checked?
+6. Is data HTML-attribute encoded when rendered server-side?
+7. After HTML-escaping, does any CSS parser still interpret raw declarations?
+8. Does another display path (email/admin/rich text) process the same data?
+9. Are configurations saved from older versions revalidated or migrated?
+10. Do post-reload tests verify that no out-of-policy styles are added?
 
-## 32. Các sai lầm thường gặp
+## 32. Common Pitfalls
 
-| Nhầm lẫn | Vì sao không đúng | Thay bằng |
+| Misconception | Why it is wrong | Replace with |
 |---|---|---|
-| “HTML-escape giá trị style là đủ” | CSS vẫn parse declaration list sau HTML parsing | Value schema/property allowlist |
-| “Chỉ CSS, không thể nguy hiểm” | Có thể che UI, đổi hành vi, tải resource | Giới hạn CSS capability |
-| “Đã dùng DOM API nên không còn injection” | `style.cssText` vẫn parse raw CSS | Property cố định + typed value |
-| “`CSS.escape` làm sạch mọi CSS” | Dành cho identifiers/selectors | Validation theo property |
-| “Chỉ cần cấm dấu `;`” | Không giới hạn các CSS functions/giá trị có tác động | Enum/range/language subset |
-| “Browser bỏ invalid value là đủ” | Value hợp lệ vẫn có thể trái chính sách | Validate ở application boundary |
-| “Input có thể chọn mọi style key trong React” | Framework style object không là permission model | Map chỉ keys được duyệt |
-| “Lưu qua ORM là CSS an toàn” | Database không đổi mức tin cậy dữ liệu | Revalidate trước khi render |
-| “URL đã được CSS escaped thì an toàn” | Còn scheme/host/resource/network policy | URL allowlist + resource ID |
-| “`style-src-attr` giải quyết mọi CSS injection” | Browser/CSSOM contexts và UI redressing khác nhau | CSP + source/sink policy |
-| “Custom properties không thể gây vấn đề” | Tokens được sử dụng trong properties khác | Kiểm cả consumer contexts |
-| “Cho phép mọi `style` trong sanitized HTML” | Vượt rich-text policy | Cấm style hoặc parser/policy chặt |
-| “Không chạy JavaScript nghĩa là không có style injection” | UI có thể bị thay đổi ngoài quyền | Test DOM, computed style, network |
-| “URL tải bởi CSS chính là SSRF” | CSS thông thường tải ở browser, SSRF là server-side | Phân biệt network context |
-| “Regex kiểm FQCN/class names có liên quan” | CSS property/value không phải Java class selector | Dùng đúng CSS schema |
+| "HTML-escaping style values is enough" | CSS still parses declaration lists after HTML parsing | Value schema / property allowlist |
+| "It's just CSS, it can't be dangerous" | Can obscure UI, alter behavior, load resources | Restrict CSS capabilities |
+| "Using DOM APIs eliminates injection" | `style.cssText` still parses raw CSS | Fixed property + typed value |
+| "`CSS.escape` cleans all CSS" | Meant for identifiers/selectors | Per-property validation |
+| "Just forbid `;`" | Does not restrict impactful CSS functions/values | Enum/range/language subset |
+| "Browser ignoring invalid values is enough" | Valid values can still violate policy | Validate at the application boundary |
+| "Input can pick any style key in React" | Framework style objects are not a permission model | Map only approved keys |
+| "Saved via ORM means safe CSS" | Databases do not change data trustworthiness | Revalidate before rendering |
+| "A CSS-escaped URL is safe" | Scheme/host/resource/network policies remain | URL allowlist + resource ID |
+| "`style-src-attr` solves all CSS injection" | Browser/CSSOM contexts and UI redressing differ | CSP + source/sink policy |
+| "Custom properties can't cause issues" | Tokens are consumed in other properties | Check all consumer contexts |
+| "Allow all `style` in sanitized HTML" | Exceeds rich-text policy | Forbid `style` or use strict parser/policy |
+| "No JavaScript execution means no style injection" | UI can still be altered without authorization | Test DOM, computed style, network |
+| "URLs loaded by CSS are SSRF" | Regular CSS loads in the browser; SSRF is server-side | Distinguish network contexts |
+| "Regexes checking FQCN/class names are relevant" | CSS properties/values are not Java class selectors | Use proper CSS schemas |
 
-## 33. Checklist an toàn cho style attribute
+## 33. Style Attribute Safety Checklist
 
-1. Đã xác định **người dùng được phép thay những khía cạnh giao diện nào** chưa?
-2. API có chặn raw `style`, `cssText`, `extraCss`, `propertyName` nếu không cần không?
-3. Có thể dùng enum/class mapping thay inline styles không?
-4. Nếu phải dùng inline style, **property name có cố định trong code** không?
-5. Input number có kiểm finite, range, đơn vị và precision không?
-6. Input color có đi qua exact palette/HEX schema thay vì nhận raw CSS expression không?
-7. Có ngăn user chọn `position`, `z-index`, `display`, `pointer-events` khi không thuộc tính năng không?
-8. Nếu sử dụng CSS custom properties, có xem xét **mọi nơi biến được dùng** không?
-9. Các properties chứa URL có nguồn tài nguyên và host được kiểm duyệt không?
-10. Có phân biệt browser CSS resource request với server-side SSRF không?
-11. Ở server-side HTML templates, có cả HTML attribute escaping lẫn CSS value validation không?
-12. Có tránh parse raw CSS bằng `setAttribute("style")`, `cssText` hoặc object spread chưa kiểm không?
-13. Ở React/Vue/Angular, style bindings có chỉ chứa **keys do code chọn** không?
-14. Với HTML sanitizer, `style` attribute có bị cấm khi rich text không cần CSS không?
-15. Có kiểm SVG/MathML/iframe, Markdown plugins và bước tạo HTML sau sanitization không?
-16. CSP có đúng với nhu cầu inline style/stylesheet và browser support không?
-17. Có authorization trên user/tenant/resource trước khi lưu theme không?
-18. Dữ liệu cũ từ database/import/queue có được validate lại không?
-19. Unit tests có test chuỗi giống declaration, URL, sai kiểu và values ngoài range không?
-20. Browser tests có kiểm **CSSOM/computed styles, DOM và network requests** không?
-21. Có kiểm accessibility, contrast, layout overflow và mobile views không?
-22. Có bảo đảm khi lỗi validation thì không fallback sang raw CSS không?
+1. Have you defined **which UI aspects users are permitted to change**?
+2. Does the API block raw `style`, `cssText`, `extraCss`, and `propertyName` when unneeded?
+3. Can enum/class mapping be used instead of inline styles?
+4. If inline styles are required, are **property names fixed in code**?
+5. Do numeric inputs check finiteness, range, unit, and precision?
+6. Do color inputs pass through an exact palette/HEX schema instead of accepting raw CSS expressions?
+7. Are users prevented from choosing `position`, `z-index`, `display`, or `pointer-events` when not part of the feature?
+8. If CSS custom properties are used, have **all consumption sites** been reviewed?
+9. Do URL-bearing properties have vetted resource sources and hosts?
+10. Are browser CSS resource requests distinguished from server-side SSRF?
+11. In server-side HTML templates, are both HTML attribute escaping and CSS value validation present?
+12. Do we avoid parsing raw CSS via `setAttribute("style")`, `cssText`, or unchecked object spread?
+13. In React/Vue/Angular, do style bindings contain **only code-selected keys**?
+14. In HTML sanitizers, is the `style` attribute forbidden when rich text does not need CSS?
+15. Are SVG/MathML/iframes, Markdown plugins, and post-sanitization HTML construction checked?
+16. Does CSP match inline style/stylesheet requirements and browser support?
+17. Is authorization checked on user/tenant/resource before saving themes?
+18. Is legacy data from databases/imports/queues revalidated?
+19. Do unit tests cover declaration-like strings, URLs, wrong types, and out-of-range values?
+20. Do browser tests verify **CSSOM/computed styles, DOM, and network requests**?
+21. Are accessibility, contrast, layout overflow, and mobile views verified?
+22. Is it guaranteed that validation failures do not fall back to raw CSS?
 
-Checklist này áp dụng cho **mỗi đường xuất ra HTML hoặc DOM**, không chỉ form cấu hình ban đầu.
+This checklist applies to **every path outputting HTML or DOM**, not only the initial configuration form.
 
-## 34. Bài tập tình huống: tùy biến thẻ báo cáo của hệ thống nhiều tenant
+## 34. Case Study: Customizing Report Cards in a Multi-Tenant System
 
-Một nền tảng báo cáo có các trang dashboard mà nhiều thành viên cùng xem. Chủ sở hữu được phép:
+A reporting platform has dashboard pages viewed by multiple members. Owners are permitted to:
 
-- Chọn một trong ba theme `ocean`, `forest`, `slate`.
-- Chọn độ rộng widget từ 30 đến 100 phần trăm.
-- Chọn màu nhấn với định dạng `#RRGGBB`, nhưng màu phải đáp ứng yêu cầu tương phản tối thiểu của thiết kế.
-- Chọn ảnh bìa đã upload **qua asset ID**, không nhập CSS URL.
-- Nhập tiêu đề widget dưới dạng văn bản thuần, có thể chứa ký tự `<`, `>`, `&`, dấu nháy.
+- Pick one of three themes: `ocean`, `forest`, `slate`.
+- Pick widget width from 30 to 100 percent.
+- Pick an accent color in `#RRGGBB` format, provided the color meets the design's minimum contrast requirements.
+- Pick an uploaded cover image **by asset ID**, without entering a CSS URL.
+- Enter a widget title as plain text, which may contain `<`, `>`, `&`, and quote characters.
 
-Ứng dụng có trang chỉnh sửa, trang công khai nội bộ, trang quản trị và email preview.
+The application has an edit page, an internal public page, an admin page, and an email preview.
 
-### Ví dụ request hợp lệ
+### Valid Request Example
 
 ~~~json
 {
@@ -1492,24 +1492,24 @@ Một nền tảng báo cáo có các trang dashboard mà nhiều thành viên c
   "widthPercent": 65,
   "accentColor": "#176b87",
   "coverAssetId": "asset-ocean-17",
-  "title": "Doanh thu <Q4>"
+  "title": "Revenue <Q4>"
 }
 ~~~
 
-### Yêu cầu triển khai
+### Implementation Requirements
 
-1. **Schema:** xác định đúng sáu fields; từ chối `style`, `cssText`, `extraCss`, `backgroundUrl`, `selector`, `onClick`, `propertyName` và mọi unknown field.
-2. **Authentication/authorization:** chỉ chủ sở hữu hoặc vai trò được ủy quyền mới sửa widget; phải kiểm `widgetId` thuộc tenant tương ứng.
-3. **Theme:** dùng class mapping tĩnh; không tạo CSS class name trực tiếp từ raw string nếu chính sách chỉ có ba lựa chọn.
-4. **Width:** kiểu number hữu hạn, miền 30–100; unit `%` do code thêm.
-5. **Accent color:** đúng HEX 6 chữ số, có thể bổ sung kiểm tương phản với foreground/background phù hợp.
-6. **Cover asset:** resource ID được backend tra cứu và kiểm owner/tenant/publication status, rồi map sang URL/asset do ứng dụng sở hữu.
-7. **Title:** ghi dữ liệu gốc và render bằng `textContent` hoặc escaped template text; không đi vào CSS style source.
-8. **CSP:** giải thích liệu kiến trúc dùng inline property `width` hay classes width variants, tác động tới chính sách `style-src-attr`.
-9. **Testing:** viết cả unit tests của schema và browser tests từ lúc lưu đến khi các trang khác render.
-10. **Migration:** một phiên bản cũ lưu `rawCss` trong database. Xác định cách chuyển dữ liệu cũ sang các trường có kiểu, xử lý bản ghi không thể mapping và không dùng fallback `style.cssText`.
+1. **Schema:** specify exactly six fields; reject `style`, `cssText`, `extraCss`, `backgroundUrl`, `selector`, `onClick`, `propertyName`, and all unknown fields.
+2. **Authentication/authorization:** only owners or delegated roles may edit the widget; verify `widgetId` belongs to the corresponding tenant.
+3. **Theme:** use static class mapping; do not build CSS class names directly from raw strings if the policy allows only three choices.
+4. **Width:** finite number type, range 30–100; unit `%` added in code.
+5. **Accent color:** exact 6-digit HEX, optionally supplemented with contrast checks against appropriate foreground/background colors.
+6. **Cover asset:** resource ID looked up by backend and checked for owner/tenant/publication status, then mapped to an app-owned URL/asset.
+7. **Title:** store raw text data and render via `textContent` or escaped template text; never pass into CSS style source.
+8. **CSP:** explain whether the architecture uses inline `width` property or width-variant classes, and how that affects `style-src-attr` policy.
+9. **Testing:** write both schema unit tests and browser tests from save through rendering on other pages.
+10. **Migration:** an older version stored `rawCss` in the database. Define how to migrate legacy data into typed fields, handle unmappable records, and avoid falling back to `style.cssText`.
 
-### Những đầu vào cần thử
+### Inputs to Test
 
 ~~~json
 {
@@ -1518,14 +1518,14 @@ Một nền tảng báo cáo có các trang dashboard mà nhiều thành viên c
   "widthPercent": 65,
   "accentColor": "#176b87",
   "coverAssetId": "asset-ocean-17",
-  "title": "Báo cáo có dấu < và >",
+  "title": "Report with < and >",
   "cssText": "position: fixed; inset: 0; z-index: 999999"
 }
 ~~~
 
-Kết quả mong đợi: request bị **từ chối** vì `cssText` là field ngoài schema. Backend không chỉ im lặng lưu field này rồi bỏ qua ở UI hiện tại; lưu dữ liệu không thuộc policy có thể gây second-order injection ở consumer hoặc phiên bản phần mềm sau.
+Expected result: the request is **rejected** because `cssText` is outside the schema. The backend must not silently store this field and merely ignore it in the current UI; persisting out-of-policy data can cause second-order injection in other consumers or future software versions.
 
-Thử thêm:
+Test additionally:
 
 ~~~text
 theme = "constructor"
@@ -1534,13 +1534,13 @@ widthPercent = "65%; position: fixed"
 widthPercent = 101
 accentColor = "var(--theme-color)"
 accentColor = "#12345"
-coverAssetId = ID của asset thuộc tenant khác
-title = "<strong>Phân tích</strong>"
+coverAssetId = asset ID belonging to another tenant
+title = "<strong>Analysis</strong>"
 ~~~
 
-Với các giá trị không hợp lệ về schema, yêu cầu phải bị từ chối. Với `title`, giá trị được chấp nhận nếu đúng chính sách văn bản và phải được hiển thị nguyên văn, không tạo thẻ `strong`. Với `coverAssetId`, định dạng hợp lệ chưa chứng minh quyền truy cập.
+For schema-invalid values, requests must be rejected. For `title`, the value is accepted if it satisfies text policy and must render verbatim without creating a `strong` element. For `coverAssetId`, valid format does not prove access permission.
 
-### Phác thảo renderer an toàn
+### Safe Renderer Sketch
 
 ~~~javascript
 function renderWidget(node, data, assetResolver) {
@@ -1554,7 +1554,7 @@ function renderWidget(node, data, assetResolver) {
     throw new Error("Invalid widget inputs");
   }
 
-  // Chính sách theme và width do hàm ở các mục trước xác nhận.
+  // Theme and width policies validated by functions from earlier sections.
   applyWidgetSettings(node, data);
 
   const title = document.createElement("h3");
@@ -1563,56 +1563,56 @@ function renderWidget(node, data, assetResolver) {
   const image = document.createElement("img");
   image.alt = "";
 
-  // assetResolver chỉ trả URL đã được server/ứng dụng phê duyệt.
+  // assetResolver returns only server/app-approved URLs.
   image.src = assetResolver(data.coverAssetId);
 
   node.replaceChildren(title, image);
 }
 ~~~
 
-Đây là phần **rendering policy**. `assetResolver` phải được triển khai với cơ chế resource authorization và URL policy, không đơn giản trả nguyên `data.coverAssetId` hoặc URL do client tự chọn. Nếu cần `accentColor`, có thể đặt qua `style.setProperty("--widget-accent", parseHexColor(data.accentColor))` khi CSS consumers đều dùng nó ở **vị trí màu** đã kiểm soát.
+This represents the **rendering policy**. `assetResolver` must be implemented with resource authorization and URL policy, rather than returning `data.coverAssetId` verbatim or a client-chosen URL. If `accentColor` is needed, it can be set via `style.setProperty("--widget-accent", parseHexColor(data.accentColor))` when all CSS consumers use it solely in controlled **color positions**.
 
-### Tiêu chí đánh giá bài tập
+### Exercise Evaluation Criteria
 
-Một lời giải đạt yêu cầu khi chỉ ra rõ:
+A satisfactory solution clearly identifies:
 
-- Ranh giới giữa **request JSON**, **schema/authorization**, **CSS class/property value**, **URL resource** và **DOM text**.
-- Người dùng được phép chọn **những yếu tố nào** và không thể chọn **những điều khiển nào**.
-- Vì sao HTML attribute escaping, CSP và một CSS sanitizer đơn lẻ không thay cho typed CSS policy.
-- Unit tests và browser tests xác minh không phát sinh property trái quyền, external requests hoặc markup ngoài dự kiến.
-- Cách xử lý an toàn với dữ liệu đã lưu và các consumer khác.
+- Boundaries between **request JSON**, **schema/authorization**, **CSS class/property values**, **URL resources**, and **DOM text**.
+- **Which factors** users may pick and **which controls** they cannot pick.
+- Why HTML attribute escaping, CSP, and a single CSS sanitizer do not replace a typed CSS policy.
+- Unit tests and browser tests verifying no unauthorized properties, external requests, or unexpected markup occur.
+- Safe handling of stored data and downstream consumers.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. Vì sao `style` attribute không được coi như một trường văn bản thông thường?
-2. Có những parser nào có thể xử lý dữ liệu được chèn vào `style="..."` khi HTML được tạo bằng chuỗi?
-3. HTML attribute escaping bảo vệ ranh giới nào? Nó có bảo vệ CSS declaration list không?
-4. Khi chỉ cần người dùng chọn ba màu, vì sao mapping sang CSS classes tốt hơn raw CSS?
-5. `style.cssText = raw` khác `style.color = checkedColor` ở mức quyền điều khiển gì?
-6. `setAttribute("style", raw)` và `style.setProperty("color", value)` có cùng nguy cơ không?
-7. `CSS.escape` phù hợp để escape loại chuỗi nào? Vì sao không dùng nó để xác minh CSS color?
-8. Vì sao cần `Number.isFinite`, range và unit cố định cho một chiều rộng dạng phần trăm?
-9. Một color value đúng `#RRGGBB` có tự bảo đảm contrast/accessibility không?
-10. Có những thuộc tính nào có thể làm UI bị che phủ hoặc đánh lừa người xem dù không thực thi JavaScript?
-11. Vì sao `background-image` và `cursor` cần xem xét nguồn URL?
-12. CSS image URL do browser tải có luôn là SSRF không? Khi nào server-side fetch mới tạo vấn đề SSRF?
-13. Custom property `--theme-banner` có thể nguy hiểm ở điểm tiêu thụ nào?
-14. CSS `!important` và cascade có liên quan gì tới quyền tùy biến giao diện?
-15. Nếu React nhận `style={req.body.styles}`, framework đã kiểm chính sách business properties chưa?
-16. Trong Vue/Angular, property bindings có thay thế việc kiểm giá trị/range ở backend không?
-17. Vì sao rich HTML sanitizer không nên cho phép `style` mặc định khi sản phẩm chỉ cần bold/italic?
-18. CSP `style-src-attr` giúp gì và tại sao không thể thay việc loại bỏ raw CSS input?
-19. Vì sao cần phân biệt style attribute, style element và CSSOM property assignment khi đánh giá CSP?
-20. Một string từ database đã được ORM lưu an toàn có tự thành CSS an toàn khi render không?
-21. Khi schema mới bỏ hỗ trợ `rawCss`, vì sao không fallback `style.cssText` cho bản ghi cũ?
-22. Unit test nào chứng minh input không thể thêm `position:fixed`?
-23. Browser test nên kiểm `element.style` hay `getComputedStyle`? Hai API khác nhau thế nào?
-24. Vì sao cần theo dõi network requests khi UI có CSS values chứa URL?
-25. Khi người dùng chọn ảnh nền bằng asset ID, backend còn phải kiểm điều kiện gì?
-26. Vì sao `title` nên dùng `textContent`, ngay cả khi sản phẩm có tính năng style tùy biến?
-27. Nếu một CSS style hợp lệ nhưng người dùng không có quyền sửa dashboard, bug thuộc lớp nào?
-28. Những dấu hiệu nào cho thấy một consumer khác đang render cùng dữ liệu theo đường `style` chưa được kiểm soát?
+1. Why should the `style` attribute not be treated as an ordinary text field?
+2. Which parsers can process data injected into `style="..."` when HTML is built via string concatenation?
+3. Which boundary does HTML attribute escaping protect? Does it protect the CSS declaration list?
+4. When users only need to select among three colors, why is mapping to CSS classes better than raw CSS?
+5. How does `style.cssText = raw` differ from `style.color = checkedColor` in terms of control scope?
+6. Do `setAttribute("style", raw)` and `style.setProperty("color", value)` carry the same risk?
+7. What kind of strings is `CSS.escape` meant to escape? Why should it not be used to validate CSS colors?
+8. Why are `Number.isFinite`, range checks, and fixed units needed for a percentage width?
+9. Does a valid `#RRGGBB` color value automatically guarantee contrast/accessibility?
+10. Which properties can overlay or deceive viewers without executing JavaScript?
+11. Why do `background-image` and `cursor` require checking URL sources?
+12. Is a browser-loaded CSS image URL always SSRF? When does server-side fetching create an SSRF problem?
+13. At which consumption points can a custom property `--theme-banner` become dangerous?
+14. How do CSS `!important` and the cascade relate to UI customization privileges?
+15. If React accepts `style={req.body.styles}`, has the framework enforced the business property policy?
+16. In Vue/Angular, do property bindings replace backend value/range validation?
+17. Why should a rich HTML sanitizer not allow `style` by default when the product only needs bold/italic?
+18. What does CSP `style-src-attr` help with, and why can it not replace eliminating raw CSS input?
+19. Why must style attributes, style elements, and CSSOM property assignments be distinguished when evaluating CSP?
+20. Is a string safely stored in a database via an ORM automatically safe CSS when rendered?
+21. When a new schema drops `rawCss`, why must legacy records not fall back to `style.cssText`?
+22. Which unit test proves input cannot add `position:fixed`?
+23. Should browser tests check `element.style` or `getComputedStyle`? How do the two APIs differ?
+24. Why should network requests be monitored when UI has CSS values containing URLs?
+25. When a user selects a background image by asset ID, what additional conditions must the backend verify?
+26. Why should `title` use `textContent`, even when the product supports customizable styles?
+27. If a CSS style is valid but the user lacks permission to edit the dashboard, which bug class does that fall under?
+28. What signs indicate another consumer is rendering the same data via an uncontrolled `style` path?
 
-## Kết luận
+## Conclusion
 
-**Style attribute** là nơi một chuỗi HTML attribute được trình duyệt diễn giải thành **CSS declarations**, và một số CSS values còn tiếp tục được diễn giải thành **URL/resource requests**. Vì vậy dữ liệu chưa đáng tin không nên được nối vào `style="..."`, gán nguyên vào `style.cssText` hoặc dùng làm một style object với mọi CSS property do người dùng tự chọn. Thiết kế ưu tiên là **enum/variant → CSS class được duyệt**. Khi cần giá trị động, hãy giữ **property name cố định**, validate kiểu, range và unit, giới hạn CSS color/function theo hợp đồng, và kiểm URL/resource riêng nếu property có thể tải tài nguyên. HTML attribute escaping, sanitization, CSP và framework escaping đều có vai trò nhưng **không tự thay thế một CSS capability allowlist**. Cần bảo vệ cả dữ liệu đã lưu, giao diện quản trị, quyền của người chỉnh sửa và mọi nơi cấu hình được sử dụng lại. Bằng chứng mạnh nhất là các test xác minh **CSSOM/computed styles, DOM structure, network requests và authorization** qua toàn bộ đường lưu–đọc–render. Khi cú pháp do ứng dụng quyết định và dữ liệu chỉ được dùng như giá trị thuộc phạm vi đã duyệt, nguy cơ style injection sẽ được thu hẹp một cách bền vững.
+The **style attribute** is where an HTML attribute string is interpreted by the browser as **CSS declarations**, and certain CSS values are further interpreted as **URL/resource requests**. Therefore, untrusted data must not be concatenated into `style="..."`, assigned directly to `style.cssText`, or passed as a style object allowing users to choose arbitrary CSS properties. The preferred design is **enum/variant → approved CSS class**. When dynamic values are needed, keep **property names fixed**, validate types, ranges, and units, constrain CSS colors/functions per contract, and validate URLs/resources separately whenever a property can load resources. HTML attribute escaping, sanitization, CSP, and framework escaping each play a role, but **do not replace a CSS capability allowlist**. Protect stored data, admin views, editor permissions, and every reuse site alike. The strongest evidence comes from tests verifying **CSSOM/computed styles, DOM structure, network requests, and authorization** across the entire save–read–render path. When syntax is controlled by the application and data serves strictly as bounded, approved values, the risk of style injection is durably minimized.

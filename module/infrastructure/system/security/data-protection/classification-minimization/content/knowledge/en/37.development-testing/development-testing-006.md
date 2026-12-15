@@ -1,224 +1,224 @@
 # Local developer data
 
-## 1. Local developer data là gì và vì sao cần kiểm soát?
+## 1. What is local developer data and why must it be controlled?
 
-**Local developer data** là toàn bộ dữ liệu mà một lập trình viên hoặc công cụ phát triển có thể **lưu, tải, sao chép, giải nén, truy vấn, tạo dẫn xuất hoặc vô tình ghi lại** trên máy tính cá nhân/thiết bị công ty và môi trường lập trình gắn với thiết bị đó. Phạm vi không chỉ gồm source code và bộ dữ liệu test. Nó còn gồm **database dumps, container volumes, file upload, object storage emulator, cache, search index, IDE metadata, clipboard, shell history, debug logs, crash dumps, screenshots, packet captures, tài liệu hỗ trợ, prompt AI, generated fixtures và local backups**.
+**Local developer data** encompasses all data that a developer or development tool may **store, download, copy, extract, query, derive, or inadvertently record** on a personal computer/corporate device and the development environment attached to that device. The scope goes beyond source code and test datasets. It also includes **database dumps, container volumes, uploaded files, object storage emulators, caches, search indexes, IDE metadata, clipboards, shell history, debug logs, crash dumps, screenshots, packet captures, support documents, AI prompts, generated fixtures, and local backups**.
 
-Một cách làm rủi ro là tải toàn bộ database production xuống laptop vì lỗi chỉ xảy ra trên một đơn hàng. Cho dù lập trình viên có quyền vận hành hệ thống, không có nghĩa mọi thông tin khách hàng trong bản dump đều **cần thiết hoặc được phép đưa tới máy local**. Bản dump có thể đi vào Docker volume, console log, Git staging, IDE history, cloud synchronization hoặc một công cụ AI. Xóa file SQL gốc sau debug cũng không chứng minh những bản sao này đã biến mất.
+A risky practice is downloading an entire production database to a laptop just because a bug occurs on a single order. Even when a developer holds system operations privileges, that does not mean all customer data in the dump is **necessary or permitted to be brought to a local machine**. The dump can propagate into Docker volumes, console logs, Git staging, IDE history, cloud synchronization, or an AI tool. Deleting the original SQL file after debugging does not prove those copies have disappeared.
 
-Bài **“Local developer data”** thuộc chương **Development và testing** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu**, từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ đến **masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn vòng đời**. Ở môi trường developer, các nguyên tắc đó được áp dụng vào **công việc thường ngày**: tái hiện lỗi, chạy integration test, tạo fixture, debug, chuẩn bị demo và chia sẻ log.
+The lesson **“Local developer data”** belongs to the **Development and testing** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's scope is designing **data classification and minimization** policies—from inventory, sensitivity labeling, defining processing purposes and sharing scope to **masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data throughout the full lifecycle**. In the developer environment, those principles apply to **daily engineering work**: reproducing bugs, running integration tests, creating fixtures, debugging, preparing demos, and sharing logs.
 
-**Nguyên tắc nền tảng:** **Không đưa dữ liệu production/raw personal data xuống local chỉ vì tiện debug.** Hãy xác định trước **mục đích, loại dữ liệu cần, phương án synthetic hoặc sanitized, phạm vi thiết bị/người dùng, đường truyền ra ngoài, thời hạn giữ và cách kiểm chứng dọn sạch**. Một máy được mã hóa ổ đĩa vẫn cần các kiểm soát này, vì encryption không tự làm biến mất các bản sao đã được đọc hợp lệ.
+**Foundational principle:** **Do not bring production/raw personal data to local machines merely for debugging convenience.** Define beforehand the **purpose, required data types, synthetic or sanitized approach, device/user scope, outbound transfer paths, retention deadline, and cleanup verification method**. A device with full-disk encryption still requires these controls, because encryption does not automatically erase copies that have already been validly read.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Lập **inventory local data surfaces** gồm file, DB, volumes, logs, IDE, browser, build tools, AI và sync.
-2. Phân loại **source, copy, derived data, credentials, test fixtures và diagnostic artifacts** theo category/label.
-3. Lựa chọn **synthetic, deterministic generated, masked, tokenized hoặc restricted subset** đúng mục đích kiểm thử.
-4. Giải thích vì sao **hashing, pseudonymization, data masking, encryption và fake-looking values** không tự tạo dữ liệu ẩn danh.
-5. Thiết kế **production-to-test boundary** có phê duyệt, chỉ xuất đủ fields/records và có thời hạn.
-6. Cấu hình workflow **Spring Boot, Docker Compose, Testcontainers, local DB, IDE, CLI, logs và CI** theo hướng ít dữ liệu.
-7. Quản lý **secrets, OAuth tokens, certificates, cloud credentials, shell history và debug payloads**.
-8. Áp chính sách **device posture, local access, container isolation, at-rest encryption, egress và cloud synchronization**.
-9. Phân biệt **tình huống dùng dữ liệu thử nghiệm hợp lệ** với ngoại lệ restricted production evidence.
-10. Thiết kế **retention, cleanup, deletion, offboarding, backup restore và incident response** có bằng chứng.
-11. Viết **policy YAML, pseudocode, mẫu Java/Spring và ma trận test âm/dương**.
-12. Đo **local data minimization coverage**, rủi ro còn tồn đọng và tác động tới tốc độ phát triển.
+1. Build an **inventory of local data surfaces** including files, DBs, volumes, logs, IDEs, browsers, build tools, AI tools, and sync.
+2. Classify **sources, copies, derived data, credentials, test fixtures, and diagnostic artifacts** by category/label.
+3. Choose **synthetic, deterministic generated, masked, tokenized, or restricted subsets** appropriate for the testing purpose.
+4. Explain why **hashing, pseudonymization, data masking, encryption, and fake-looking values** do not automatically produce anonymous data.
+5. Design an approved **production-to-test boundary** that exports only sufficient fields/records with an expiration limit.
+6. Configure **Spring Boot, Docker Compose, Testcontainers, local DB, IDE, CLI, logs, and CI** workflows toward minimal data.
+7. Manage **secrets, OAuth tokens, certificates, cloud credentials, shell history, and debug payloads**.
+8. Apply policies for **device posture, local access, container isolation, at-rest encryption, egress, and cloud synchronization**.
+9. Distinguish **legitimate test data scenarios** from restricted production evidence exceptions.
+10. Design evidence-backed **retention, cleanup, deletion, offboarding, backup restore, and incident response**.
+11. Author **policy YAML, pseudocode, Java/Spring examples, and negative/positive test matrices**.
+12. Measure **local data minimization coverage**, residual risk, and impact on development velocity.
 
-## 2. Local không đồng nghĩa an toàn hoặc “không chia sẻ”
+## 2. Local does not mean safe or “unshared”
 
-Từ “local” dễ tạo cảm giác dữ liệu không rời thiết bị. Nhưng một workspace có thể được đồng bộ, index, backup hoặc phân tích bởi nhiều ứng dụng mà developer không trực tiếp thao tác.
+The word “local” easily creates the impression that data never leaves the device. Yet a workspace can be synced, indexed, backed up, or analyzed by many applications without the developer directly triggering it.
 
-| Hành động | Bản sao có thể xuất hiện | Rủi ro |
+| Action | Copies that may appear | Risk |
 | --- | --- | --- |
-| Tải production CSV | Downloads, browser cache, antivirus scan cache | Lộ PII hoặc thiếu retention |
-| Import vào local database | Data directory, WAL/binlog, snapshots, temp | Xóa CSV vẫn còn bản trong DB |
-| Chạy Docker Compose | Named volumes, image layers nếu copy nhầm | Persistence sau khi dừng container |
-| Debug bằng IDE | Watch expressions, local history, session state | Raw object chứa dữ liệu nhạy |
-| Copy lỗi vào terminal | Scrollback, shell history, process argv | Credentials và SQL params lộ |
-| Chụp màn hình | Screenshots, thumbnails, sync folder | Customer data bị phát tán |
-| Gửi log lên ticket/chat | Attachment, notifications, search index | Nhiều người/recipient có quyền |
-| Nhờ AI giải lỗi | Prompt, attachments, tool context, provider logs | Thêm processor và retention |
-| Chạy tests | Snapshots, reports, generated files | Fixture raw nằm trong artifact |
-| Commit một sample | Git objects/history, fork/remote | Khó thu hồi toàn bộ bản |
-| Dùng cloud backup/sync | Vendor copies, version history | Vượt region/purpose đã duyệt |
-| Tắt app hoặc container | DB/logs/volumes vẫn còn | Tưởng dữ liệu đã xóa |
+| Download production CSV | Downloads, browser cache, antivirus scan cache | PII exposure or lack of retention |
+| Import into local database | Data directory, WAL/binlog, snapshots, temp | Deleting the CSV still leaves a DB copy |
+| Run Docker Compose | Named volumes, image layers if copied by mistake | Persistence after stopping containers |
+| Debug with IDE | Watch expressions, local history, session state | Raw objects containing sensitive data |
+| Copy error into terminal | Scrollback, shell history, process argv | Credentials and SQL params exposed |
+| Take a screenshot | Screenshots, thumbnails, sync folder | Customer data disseminated |
+| Send logs to ticket/chat | Attachments, notifications, search index | Multiple users/recipients gain access |
+| Ask AI to solve an error | Prompts, attachments, tool context, provider logs | Additional processor and retention |
+| Run tests | Snapshots, reports, generated files | Raw fixtures end up inside artifacts |
+| Commit a sample | Git objects/history, forks/remotes | Hard to retract all copies |
+| Use cloud backup/sync | Vendor copies, version history | Exceeds approved region/purpose |
+| Stop app or container | DB/logs/volumes remain | False belief that data was deleted |
 
-### 2.1. Local chỉ là một vùng trong data lineage
+### 2.1. Local is just one zone in data lineage
 
-Đường đi phổ biến: **production system → approved extract → laptop download → local DB → generated report → IDE/log → ticket/AI → cloud copies**. Mỗi mũi tên tạo một **processing purpose và recipient boundary** cần review. Không nên chỉ kiểm download ban đầu.
+A common path is: **production system → approved extract → laptop download → local DB → generated report → IDE/log → ticket/AI → cloud copies**. Each arrow creates a **processing purpose and recipient boundary** that requires review. Controls must not stop at the initial download.
 
-### 2.2. Corporate laptop vẫn là endpoint có rủi ro
+### 2.2. A corporate laptop is still a high-risk endpoint
 
-Endpoint encryption, EDR và MDM có thể giảm rủi ro nhưng không biến laptop thành **kho chứa production data tự do**. Đánh giá **ai có quyền đăng nhập, quyền local admin, backup/remote support, khả năng mất thiết bị và lỗ hổng phần mềm**.
+Endpoint encryption, EDR, and MDM reduce risk, but do not turn a laptop into an **unrestricted production data store**. Assess **who can log in, local admin privileges, backup/remote support access, device loss likelihood, and software vulnerabilities**.
 
-### 2.3. Developer experience và data protection cùng quan trọng
+### 2.3. Developer experience and data protection matter equally
 
-Chính sách chỉ chặn mọi test không tạo ra hệ thống tốt; team có thể dùng dữ liệu thật ngoài quy trình. Cần xây **synthetic datasets đủ chân thực về cấu trúc, edge cases và volume**, cùng một **restricted debugging path** khi nguồn synthetic không tái hiện được lỗi.
+A policy that merely blocks all testing does not build better systems; teams may resort to using real data outside official workflows. Teams need **synthetic datasets realistic enough in structure, edge cases, and volume**, alongside a **restricted debugging path** when synthetic sources cannot reproduce a defect.
 
-## 3. Mô hình phân loại cho dữ liệu trên máy phát triển
+## 3. Classification model for data on developer machines
 
-Một taxonomy minh họa gồm **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN**, nhưng phải kết hợp **data category, source, purpose và linkability**. Đây không phải bảng quy định chung cho mọi tổ chức; mức thực tế do data owner và security/privacy/records xác định.
+An illustrative taxonomy includes **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN**, but must combine **data category, source, purpose, and linkability**. This is not a universal regulatory table for every organization; actual levels are determined by data owners and security/privacy/records teams.
 
-| Asset local | Label/category tham khảo | Điều kiện sử dụng |
+| Local asset | Reference label/category | Conditions of use |
 | --- | --- | --- |
-| Synthetic user generated mới | INTERNAL/synthetic_fixture | Không link tới người thật |
-| Public documentation | PUBLIC/published_content | Chú ý license và examples |
-| Sample source code | INTERNAL/source_code | Không nhúng secrets |
-| Generated fake orders | INTERNAL/synthetic_business_data | Dữ liệu giả có constraints phù hợp |
-| Sanitized ticket được duyệt | Có thể CONFIDENTIAL/derived_sensitive | Phải đánh giá re-identification |
-| Production customer dump | CONFIDENTIAL/personal_contact và mixed | Không đưa local mặc định |
+| Newly generated synthetic user | INTERNAL/synthetic_fixture | No linkage to real individuals |
+| Public documentation | PUBLIC/published_content | Watch license and examples |
+| Sample source code | INTERNAL/source_code | No embedded secrets |
+| Generated fake orders | INTERNAL/synthetic_business_data | Fake data with realistic constraints |
+| Approved sanitized ticket | Potentially CONFIDENTIAL/derived_sensitive | Must assess re-identification risk |
+| Production customer dump | CONFIDENTIAL/personal_contact and mixed | Do not bring local by default |
 | Identity document/OCR | RESTRICTED/identity_document | Dedicated restricted case workflow |
-| API key/refresh token/private key | RESTRICTED/authentication_secret | Secret manager và scoped identity |
-| Real support screenshot | Có thể CONFIDENTIAL/derived_sensitive | Crop/redact theo purpose |
-| SQL explain plan | INTERNAL; có thể chứa literals | Review trước chia sẻ |
-| Heap/core dump | UNKNOWN hoặc RESTRICTED | Có thể chứa cả dữ liệu và secrets |
-| Source data hashed identifiers | Có thể CONFIDENTIAL/linkable | Hash không tự ẩn danh |
-| Browser session storage | Mixed credentials/personal_data | Không xuất profile/browser state |
-| Test logs/CI artifacts | Theo content thực | Safe logging và retention |
-| External AI prompt trace | Theo dữ liệu đã gửi | Recipient và provider controls |
-| Unknown archive/password-protected file | UNKNOWN/UNSCANNABLE | Không mặc định clean |
+| API key/refresh token/private key | RESTRICTED/authentication_secret | Secret manager and scoped identity |
+| Real support screenshot | Potentially CONFIDENTIAL/derived_sensitive | Crop/redact per purpose |
+| SQL explain plan | INTERNAL; may contain literals | Review before sharing |
+| Heap/core dump | UNKNOWN or RESTRICTED | May contain both data and secrets |
+| Source data hashed identifiers | Potentially CONFIDENTIAL/linkable | Hashing does not auto-anonymize |
+| Browser session storage | Mixed credentials/personal_data | Do not export profiles/browser state |
+| Test logs/CI artifacts | Per actual content | Safe logging and retention |
+| External AI prompt trace | Per submitted data | Recipient and provider controls |
+| Unknown archive/password-protected file | UNKNOWN/UNSCANNABLE | Do not default to clean |
 
-### 3.1. Label theo nội dung và bản sao
+### 3.1. Label by content and copies
 
-Nếu một bản sao của identity_scan được đổi tên thành **sample.jpg**, nó vẫn chứa thông tin định danh và cần mức bảo vệ tương ứng. Nếu được crop/redact để chỉ giữ **hình dạng layout giả** nhưng còn metadata/linkability, phải đánh giá lại **dữ liệu thực sự có thể suy ra**, không tự hạ nhãn.
+If a copy of `identity_scan` is renamed to **sample.jpg**, it still contains identifying information and requires the corresponding protection level. If it is cropped/redacted to keep only a **fake layout shape** while metadata/linkability remains, one must re-evaluate **what data can actually be inferred**, rather than downgrading the label automatically.
 
-### 3.2. Derived outputs kế thừa rủi ro khi còn linkable
+### 3.2. Derived outputs inherit risk while linkable
 
-Một JSON đã bỏ email nhưng giữ `student_id`, `rare_diagnosis` và timestamp chi tiết vẫn có thể gắn với cá nhân. Logs, search vectors, embeddings, model summaries và query outputs cần **đánh giá category riêng**, không gắn PUBLIC vì “đã biến đổi”.
+A JSON payload with email removed that retains `student_id`, `rare_diagnosis`, and granular timestamps can still be linked to an individual. Logs, search vectors, embeddings, model summaries, and query outputs require **separate category evaluation**—never mark them PUBLIC simply because they were “transformed.”
 
-### 3.3. UNKNOWN không được coi ít nhạy
+### 3.3. UNKNOWN must not be treated as low sensitivity
 
-Một file nhị phân không inspect được, hoặc dataset thiếu provenance, phải áp **quarantine/review** theo mức rủi ro. Không import thẳng UNKNOWN vào developer notebook chỉ vì không thấy tên khách hàng.
+An uninspectable binary file, or a dataset lacking provenance, must undergo **quarantine/review** according to risk level. Do not import UNKNOWN directly into a developer notebook merely because no customer name is visible.
 
-## 4. Threat model: rủi ro của local developer data
+## 4. Threat model: risks of local developer data
 
-| Threat | Kịch bản | Kiểm soát ưu tiên |
+| Threat | Scenario | Priority control |
 | --- | --- | --- |
-| Lost/stolen laptop | Máy chứa dump customer production | Không giữ raw; device encryption/management |
-| Malware/remote access | Container/service bị khai thác | Least privilege, patching, isolation |
-| Overprivileged cloud credential | Laptop có prod admin key | Ephemeral scoped credentials, no static secrets |
-| Accidental git commit | Fixture có email/token thật | Pre-commit + remote checks + incident plan |
-| Local backup/sync | Dump vào personal cloud drive | Approved sync paths, exclude/quarantine |
-| IDE extension | Extension đọc workspace và snippets | Approved extensions, access review |
-| AI assistant ingestion | Raw ticket/log gửi provider | Prompt minimization + approved model route |
-| Terminal/process history | Command có password/token | stdin/secret manager, no literal secret args |
-| Docker volume residue | Database vẫn còn khi container down | Inventory + secure lifecycle and teardown |
+| Lost/stolen laptop | Machine holds production customer dump | Do not retain raw; device encryption/management |
+| Malware/remote access | Container/service exploited | Least privilege, patching, isolation |
+| Overprivileged cloud credential | Laptop holds prod admin key | Ephemeral scoped credentials, no static secrets |
+| Accidental git commit | Fixture contains real email/token | Pre-commit + remote checks + incident plan |
+| Local backup/sync | Dump placed in personal cloud drive | Approved sync paths, exclude/quarantine |
+| IDE extension | Extension reads workspace and snippets | Approved extensions, access review |
+| AI assistant ingestion | Raw ticket/log sent to provider | Prompt minimization + approved model route |
+| Terminal/process history | Command contains password/token | stdin/secret manager, no literal secret args |
+| Docker volume residue | Database persists after container down | Inventory + secure lifecycle and teardown |
 | Debug/trace logging | Full request/response body | Metadata-only logging |
 | Cross-project leakage | Shared dev DB/volume/cache | Per-project isolation, no shared mixed data |
-| Temporary files | Extracted CSV trong /tmp | Ephemeral scoped storage and cleanup |
-| USB/external storage | Copy evidence để đem về | Block/review removable media |
-| Screenshare/recording | Production record trên màn hình | Synthetic demo, crop/redact, protected meetings |
-| Support ticket attachment | Raw SQL rows đưa vào issue tracker | Safe diagnostic template + restricted evidence |
-| Vendor tools | SaaS formatter/JSON viewer tải raw docs | Processor approval; use local safe tools |
-| Test-data poisoning | External sample chứa instructions/secret | Fixture provenance and validation |
-| Re-identification | Masked dataset vẫn link được | Re-identification testing |
-| Retention drift | Debug dump sống nhiều tháng | Ownership, expiration and measured cleanup |
-| DR restore | Backup hồi sinh local files đã xóa | Backup scope + reapply disposition |
+| Temporary files | Extracted CSV in /tmp | Ephemeral scoped storage and cleanup |
+| USB/external storage | Copying evidence to take home | Block/review removable media |
+| Screenshare/recording | Production record on screen | Synthetic demo, crop/redact, protected meetings |
+| Support ticket attachment | Raw SQL rows attached to issue tracker | Safe diagnostic template + restricted evidence |
+| Vendor tools | SaaS formatter/JSON viewer uploads raw docs | Processor approval; use local safe tools |
+| Test-data poisoning | External sample contains instructions/secret | Fixture provenance and validation |
+| Re-identification | Masked dataset remains linkable | Re-identification testing |
+| Retention drift | Debug dump lives for months | Ownership, expiration and measured cleanup |
+| DR restore | Backup resurrects deleted local files | Backup scope + reapply disposition |
 
-### 4.1. Kẻ tấn công không cần truy cập database production
+### 4.1. Attackers do not need access to the production database
 
-Nếu laptop developer lưu full dump, kẻ tấn công có thể lấy dữ liệu **qua endpoint yếu hơn production DB**. Local copies mở rộng attack surface, làm hỏng giả định rằng PII chỉ ở production vault.
+If a developer laptop stores a full dump, an attacker can extract data **through an endpoint weaker than the production DB**. Local copies expand the attack surface and break the assumption that PII resides solely in the production vault.
 
-### 4.2. Nội bộ có quyền vẫn có thể vô tình chia sẻ sai
+### 4.2. Authorized insiders can still accidentally share improperly
 
-Một developer có quyền vào production để vận hành không mặc nhiên có quyền **đăng tải ảnh giấy tờ lên bug tracker hoặc cho AI tool đọc toàn repo**. Xác định **current task, owner, environment, recipient, retention** cho từng hoạt động.
+A developer with production operational access does not automatically have authority to **upload ID document photos to a bug tracker or let an AI tool read an entire repo**. Define the **current task, owner, environment, recipient, and retention** for each activity.
 
-### 4.3. Không nên dựa vào một detector
+### 4.3. Do not rely on a single detector
 
-Secret scanner, endpoint DLP và antivirus có coverage khác nhau. Một file được nén/mã hóa, screenshot hoặc JSON có free text có thể lọt qua. **Không có finding không đồng nghĩa dữ liệu an toàn**; áp **source minimization, environment separation và access controls** trước.
+Secret scanners, endpoint DLP, and antivirus have different coverage. Compressed/encrypted files, screenshots, or free-text JSON may slip through. **Zero findings does not mean data is safe**; apply **source minimization, environment separation, and access controls** first.
 
-## 5. Inventory: dữ liệu thực sự nằm ở đâu trên máy?
+## 5. Inventory: where does data actually reside on the machine?
 
-Muốn dọn dữ liệu đúng, phải có **local copy map**. Một developer chạy **một database trong Docker** có thể đồng thời tạo nhiều bản khác mà không biết.
+To clean data properly, you need a **local copy map**. A developer running **one database in Docker** can simultaneously create several hidden copies without realizing it.
 
-| Bề mặt | Ví dụ | Câu hỏi kiểm kê |
+| Surface | Examples | Inventory questions |
 | --- | --- | --- |
-| Workspace/repository | fixtures, .env, scripts, screenshots | Có raw PII/secret không? |
-| Downloads/Desktop | CSV, ZIP, log, PDF | Ai tải, để làm gì, khi nào hết hạn? |
-| Home/project temp | extracted files, tmp, spool | Cleanup có chạy không? |
+| Workspace/repository | fixtures, .env, scripts, screenshots | Is there raw PII/secret? |
+| Downloads/Desktop | CSV, ZIP, log, PDF | Who downloaded it, why, when does it expire? |
+| Home/project temp | extracted files, tmp, spool | Does cleanup run? |
 | Local databases | PostgreSQL/MySQL/SQLite/Redis | Data source, tenant, lifecycle? |
-| Docker/Podman | volumes, bind mounts, build layers | Dừng container có xóa bytes không? |
-| Kubernetes dev | PVC, port-forward, logs | Kết nối prod hay synthetic? |
-| IDE | local history, debugger watches, plugins | Có lưu object/session dữ liệu thật? |
-| Terminal | history, scrollback, profile scripts | Có tokens/SQL literal sensitive? |
-| Browser | downloads, devtools, localStorage | Có session/customer payload? |
-| Build/test | reports, snapshots, test-results | CI/laptop artifacts có PII? |
-| Git | working tree, staging, object history | Đã commit hoặc pack raw values? |
-| Clipboard/screenshots | copy buffers, screenshot apps | Có auto history/sync không? |
-| API tooling | Postman/Insomnia collections, environments | Có raw tokens/response examples? |
-| Monitoring | APM agents, profilers, heap dumps | Có captured request body? |
-| Local AI | chat transcripts, embeddings, vector stores | Có retained prompts/docs? |
-| Cloud sync/backup | OneDrive/Drive/Dropbox/vendor backup | Dữ liệu đã ra ngoài máy chưa? |
-| External storage | USB, disks, NAS | Có encryption, ownership, deletion? |
+| Docker/Podman | volumes, bind mounts, build layers | Does stopping container delete bytes? |
+| Kubernetes dev | PVC, port-forward, logs | Connected to prod or synthetic? |
+| IDE | local history, debugger watches, plugins | Does it store real data objects/sessions? |
+| Terminal | history, scrollback, profile scripts | Are there sensitive tokens/SQL literals? |
+| Browser | downloads, devtools, localStorage | Are there session/customer payloads? |
+| Build/test | reports, snapshots, test-results | Do CI/laptop artifacts contain PII? |
+| Git | working tree, staging, object history | Were raw values committed or packed? |
+| Clipboard/screenshots | copy buffers, screenshot apps | Is auto history/sync enabled? |
+| API tooling | Postman/Insomnia collections, environments | Are there raw tokens/response examples? |
+| Monitoring | APM agents, profilers, heap dumps | Are request bodies captured? |
+| Local AI | chat transcripts, embeddings, vector stores | Are there retained prompts/docs? |
+| Cloud sync/backup | OneDrive/Drive/Dropbox/vendor backup | Has data left the machine? |
+| External storage | USB, disks, NAS | Encryption, ownership, deletion? |
 
-### 5.1. Inventory theo bản sao, không chỉ tên file
+### 5.1. Inventory by copies, not just filenames
 
-Một local database có thể có **main data files, WAL, backup dumps, checkpoint/snapshot, Docker volume và image artifact**. Chỉ ghi “postgres-test” vào inventory không đủ để đảm bảo cleanup.
+A local database can have **main data files, WAL, backup dumps, checkpoints/snapshots, Docker volumes, and image artifacts**. Writing only “postgres-test” in the inventory is insufficient to guarantee cleanup.
 
-### 5.2. Không đòi quét toàn ổ đĩa vào hệ thống giám sát một cách tùy tiện
+### 5.2. Do not arbitrarily scan entire disks into monitoring systems
 
-Kiểm kê phải hợp **policy doanh nghiệp, quyền riêng tư nhân viên, legal basis và device ownership**. Dùng **approved endpoint controls, managed workspace boundaries, safe metadata**; tránh thu thập toàn bộ home directory cá nhân khi không có thẩm quyền.
+Inventory must comply with **corporate policy, employee privacy, legal basis, and device ownership**. Use **approved endpoint controls, managed workspace boundaries, and safe metadata**; avoid collecting an entire personal home directory without proper authority.
 
-### 5.3. Inventory fields hữu ích
+### 5.3. Useful inventory fields
 
-Một entry có thể ghi **safe asset ref, device/owner ref, data origin, label/category, purpose, project, location class, encryption status, authorized recipients, created_at, expires_at, hold ref, disposal status, verification result**. Không cần chép raw customer identifiers để quản trị bản sao.
+An entry may record **safe asset ref, device/owner ref, data origin, label/category, purpose, project, location class, encryption status, authorized recipients, created_at, expires_at, hold ref, disposal status, and verification result**. There is no need to copy raw customer identifiers to govern copies.
 
-## 6. Thứ tự ưu tiên dữ liệu test: tránh production trước
+## 6. Test data priority order: avoid production first
 
-Không phải test nào cũng cần dữ liệu thật. Nên xây **bậc lựa chọn** và chỉ leo lên bậc nhạy hơn khi phương án ít dữ liệu không đáp ứng một lỗi đã được xác định.
+Not every test needs real data. Build a **tiered selection order** and escalate to a more sensitive tier only when less sensitive options cannot reproduce an identified bug.
 
-| Bậc | Dữ liệu | Use case phù hợp | Điều cần chú ý |
+| Tier | Data | Suitable use cases | Key caveats |
 | --- | --- | --- | --- |
-| 1 | **Synthetic generated** | Unit/integration, demo, API tests | Phân phối/edge-case realism |
+| 1 | **Synthetic generated** | Unit/integration, demo, API tests | Distribution/edge-case realism |
 | 2 | **Deterministic seeded fixtures** | Reproducibility, regression | No real identifiers/secrets |
-| 3 | **Synthetic theo thống kê/shape được duyệt** | Performance/load tests | Không học thuộc, tiết lộ rare records |
-| 4 | **Sanitized/minimized subset** | Một số bug data-specific | Re-identification/derivative review |
-| 5 | **Restricted in-place debugging** | Lỗi không thể tái hiện bằng synthetic | Không kéo raw về local, scoped access |
-| 6 | **Exception controlled export** | Tình huống thật sự cần copy rất hẹp | Owner approval, device/recipient, TTL, evidence |
+| 3 | **Approved statistical/shape synthetic** | Performance/load tests | Do not memorize or expose rare records |
+| 4 | **Sanitized/minimized subset** | Certain data-specific bugs | Re-identification/derivative review |
+| 5 | **Restricted in-place debugging** | Bugs impossible to reproduce synthetically | Do not pull raw local; scoped access |
+| 6 | **Exception controlled export** | Cases genuinely needing a very narrow copy | Owner approval, device/recipient, TTL, evidence |
 
-### 6.1. Synthetic trước tiên
+### 6.1. Synthetic first
 
-Một dữ liệu tổng hợp hợp lệ có thể chứa **field names, constraints, foreign keys, null distribution, timezone, Unicode, duplicate IDs giả, malformed file patterns**, nhưng các giá trị không liên hệ cá nhân thật. Nếu mục đích test UI, **không cần tên thật, ảnh thật hoặc số điện thoại thật**.
+Valid synthetic data can include **field names, constraints, foreign keys, null distributions, timezones, Unicode, fake duplicate IDs, and malformed file patterns**, while values do not link to real individuals. If the goal is UI testing, **real names, real photos, or real phone numbers are unnecessary**.
 
-### 6.2. Không trộn bảng thật vào bộ giả
+### 6.2. Do not mix real rows into fake datasets
 
-Một fixture có 99% fake rows nhưng 1% production profile vẫn chứa dữ liệu thật. Cần **provenance và rule “all data must be synthetic unless approved”**; không đánh nhãn toàn dataset synthetic chỉ vì phần lớn dòng trông giả.
+A fixture with 99% fake rows and 1% real production profiles still contains real data. Enforce **provenance and the rule “all data must be synthetic unless approved”**; never label an entire dataset synthetic just because most rows look fake.
 
-### 6.3. Tại sao dữ liệu giả đôi khi không đủ?
+### 6.3. Why fake data is sometimes insufficient
 
-Các bug có thể phụ thuộc **Unicode normalization, malformed legacy encoding, transaction concurrency, precision, collation, query planner distribution, unusual JSON nesting hoặc old schema history**. Có thể tạo **synthetic reproduction dựa trên cấu trúc đã được duyệt**, thay vì sao chép hồ sơ người thật.
+Bugs can depend on **Unicode normalization, malformed legacy encoding, transaction concurrency, precision, collation, query planner distribution, unusual JSON nesting, or old schema history**. You can build a **synthetic reproduction based on approved structure** instead of copying real person records.
 
-### 6.4. Synthetic chất lượng có thể tiết kiệm thời gian
+### 6.4. Quality synthetic data saves time
 
-Bộ test fixture có **versioned seed, reproducible failures, stable fake IDs và declared distributions** giúp CI chạy nhất quán, giảm chi phí copy/truyền và việc phải giải thích lý do truy cập production.
+A test fixture suite with **versioned seeds, reproducible failures, stable fake IDs, and declared distributions** makes CI consistent and cuts the overhead of copying/transferring data and justifying production access.
 
-## 7. Synthetic data: thiết kế để thử đủ edge cases
+## 7. Synthetic data: designing to cover edge cases
 
-Một fixture tốt phải đạt **độ đa dạng cho kỹ thuật** mà không mượn thông tin cá nhân thật.
+A good fixture must achieve **engineering diversity** without borrowing real personal information.
 
-### 7.1. Tập case nên có
+### 7.1. Cases to include
 
-- Tên giả với **Unicode tiếng Việt, dấu kết hợp, khoảng trắng, emoji và ký tự dài**.
-- Email dưới **domain được quy ước cho ví dụ**, không dùng địa chỉ thật.
-- Phone-like strings **rõ là synthetic/không thể dùng để liên lạc thực** theo quy ước an toàn.
-- Timestamps ở **UTC, các time zone khác, leap day và DST** khi domain có.
-- Null, empty string, missing property và unknown enum.
-- Orders ở nhiều **tenants giả với cùng resource IDs** để bắt IDOR.
-- Records có **ACTIVE, SOFT_DELETED, RESTRICTED, HELD** theo synthetic ledger.
-- Structured/nested JSON, malformed CSV/PDF, ZIP nhỏ chứa files giả.
-- Dữ liệu có **quasi-identifiers giả** để test masking/linkability.
-- Data volumes và skew để kiểm performance/indexing.
+- Fake names with **Vietnamese Unicode, combining diacritics, whitespace, emoji, and long strings**.
+- Emails under **example-reserved domains**, never real addresses.
+- Phone-like strings **clearly synthetic/non-routable for real contact** per safe conventions.
+- Timestamps in **UTC, other time zones, leap days, and DST** where domain-relevant.
+- Null, empty string, missing property, and unknown enum.
+- Orders across multiple **fake tenants with identical resource IDs** to catch IDOR.
+- Records with **ACTIVE, SOFT_DELETED, RESTRICTED, HELD** states per synthetic ledger.
+- Structured/nested JSON, malformed CSV/PDF, small ZIPs with fake files.
+- Data with **fake quasi-identifiers** to test masking/linkability.
+- Data volumes and skew to test performance/indexing.
 - Retry/out-of-order events, duplicate message IDs, stale cache.
-- Synthetic secret-shaped strings để kiểm DLP scanner mà **không dùng credential có hiệu lực**.
+- Synthetic secret-shaped strings to test DLP scanners **without using valid credentials**.
 
 ### 7.2. Reproducible seed
 
 ~~~python
-# Minh họa Python dùng standard library; chỉ tạo dữ liệu giả,
-# không đọc dữ liệu production, không tự ghi ra ngoài project.
+# Python illustration using standard library; generates fake data only,
+# reads no production data, writes nothing outside the project.
 import random
 
 randomizer = random.Random(20261130)
@@ -240,69 +240,69 @@ orders = [make_fake_order(n) for n in range(200)]
 assert all(row["is_synthetic"] for row in orders)
 ~~~
 
-Đây là **fixture generator minh họa** để hiểu seed và markers, không thay thư viện test data chuyên nghiệp. Với cấu trúc production-like hơn, cần kiểm **schema constraints, referential integrity, business states, ownership và license**, đồng thời bảo đảm không có code path tự fallback đọc production.
+This is an **illustrative fixture generator** to demonstrate seeds and markers, not a replacement for specialized test-data libraries. For more production-like structures, verify **schema constraints, referential integrity, business states, ownership, and licenses**, while ensuring no code path falls back to reading production.
 
-### 7.3. Seed công khai không là secret
+### 7.3. Public seeds are not secrets
 
-Seed giúp tái hiện dữ liệu nhưng không được dùng như **cryptographic key hoặc production random source**. Nếu cần test encryption/tokenization, tạo **ephemeral test-only keys**, không chép key production và không cho test key truy cập dữ liệu thật.
+Seeds enable data reproducibility, but must never be used as **cryptographic keys or production randomness sources**. If encryption/tokenization must be tested, generate **ephemeral test-only keys**—never copy production keys and never allow test keys access to real data.
 
-### 7.4. Không dùng model AI huấn luyện trên raw customers để “sinh synthetic” không review
+### 7.4. Do not use AI models trained on raw customers to “generate synthetic” data unreviewed
 
-Một generator học từ dữ liệu thật có thể **memorize hoặc tái tạo rare rows**, đặc biệt nếu dataset nhỏ. Phải đánh giá **training data use, differential privacy/synthesis risk, membership/re-identification, provider và retention**, không coi output synthetic là miễn kiểm.
+A generator trained on real data can **memorize or reconstruct rare rows**, especially on small datasets. Assess **training data usage, differential privacy/synthesis risk, membership/re-identification risk, provider, and retention**—do not treat synthetic output as exempt from review.
 
-## 8. Masking và de-identification: điều kiện sử dụng
+## 8. Masking and de-identification: conditions for use
 
-**Masking** làm che/thay giá trị; **pseudonymization** thay identifiers bằng giá trị thay thế có thể liên kết; **anonymization** đòi đánh giá khả năng tái định danh trong bối cảnh cụ thể. Ba khái niệm không đồng nhất.
+**Masking** obscures/replaces values; **pseudonymization** replaces identifiers with linkable substitutes; **anonymization** requires evaluating re-identification capability in a specific context. The three concepts are not identical.
 
-| Cách xử lý | Ví dụ | Hạn chế |
+| Treatment | Example | Limitations |
 | --- | --- | --- |
-| Remove field | Bỏ identity_document | Một số task không thể kiểm layout |
-| Generalize | Tuổi thành nhóm tuổi | Rare combinations còn linkable |
-| Redact | Phone thành dấu che | Format/relationships có thể mất |
-| Deterministic token | Customer ID → opaque per dataset | Linkability và mapping store |
-| Shuffle | Đổi email giữa rows | Relationships/inference có thể còn |
-| Random replacement | Sinh tên/email giả | Dễ phá consistency khi cần joins |
+| Remove field | Drop `identity_document` | Some tasks cannot test layout |
+| Generalize | Age into age bands | Rare combinations remain linkable |
+| Redact | Phone to mask characters | Format/relationships may be lost |
+| Deterministic token | Customer ID → opaque per dataset | Linkability and mapping store |
+| Shuffle | Swap emails across rows | Relationships/inference may remain |
+| Random replacement | Generate fake names/emails | Easily breaks consistency across joins |
 | Hash | SHA-256(email) | Low entropy, dictionary attacks |
-| HMAC keyed pseudonym | HMAC(email, secret key) | Vẫn linkable, key custody |
-| Synthetic generation | Dữ liệu mới không copy raw rows | Có thể thiếu rare corner cases |
-| Aggregation | Counts/buckets | Small group/differencing risk |
-| Encryption | Bảo vệ bytes theo key | Không phải anonymization |
+| HMAC keyed pseudonym | HMAC(email, secret key) | Still linkable; key custody |
+| Synthetic generation | New data without copying raw rows | May miss rare corner cases |
+| Aggregation | Counts/buckets | Small-group/differencing risk |
+| Encryption | Protects bytes under a key | Not anonymization |
 
-### 8.1. Masking ngoài production có thể vẫn quá muộn
+### 8.1. Masking outside production may already be too late
 
-Một pipeline lấy **full production DB dump xuống local rồi mới mask** đã đưa dữ liệu raw lên laptop. Tốt hơn: **mask/projection trong vùng xử lý có quyền** trước khi export; verified dataset mới đi qua boundary.
+A pipeline that pulls a **full production DB dump locally and masks afterward** has already placed raw data on the laptop. Better: **mask/project inside a privileged processing zone** before export; only the verified dataset crosses the boundary.
 
-### 8.2. Consistency và uniqueness
+### 8.2. Consistency and uniqueness
 
-Nếu một customer xuất hiện ở nhiều bảng, randomize độc lập có thể làm **FK broken, false data quality và test failures**. Dùng **controlled deterministic mapping theo dataset/case**, quản lý mapping/keys trong trusted environment và đánh giá linkability. Không đưa mapping table gốc cùng sanitized dataset xuống máy developer.
+If a customer appears across multiple tables, independent randomization can cause **broken FKs, false data quality, and test failures**. Use **controlled deterministic mapping per dataset/case**, manage mappings/keys in a trusted environment, and evaluate linkability. Never ship the original mapping table alongside the sanitized dataset to a developer's machine.
 
-### 8.3. Text tự do khó đảm bảo
+### 8.3. Free text is hard to guarantee
 
-Một trường `support_notes` có thể chứa tên, bệnh lý, password, access token hoặc ảnh scan được gắn trong HTML. Regex masking đơn giản có thể bỏ sót **ngôn ngữ tự nhiên, encoding, PDF OCR, nested content**. Mặc định **loại field hoặc dùng synthetic notes**, trừ khi có pipeline kiểm content chuyên biệt và approval.
+A `support_notes` field may contain names, medical conditions, passwords, access tokens, or embedded scan images in HTML. Simple regex masking can miss **natural language, encodings, PDF OCR, or nested content**. By default, **drop the field or use synthetic notes**, unless a specialized content-inspection pipeline and approval exist.
 
-### 8.4. Dữ liệu đã xử lý vẫn phải gắn nhãn đúng
+### 8.4. Processed data must still be properly labeled
 
-Một subset đã tokenized có thể vẫn CONFIDENTIAL nếu nó liên kết tới subject/record. Không tự ghi `classification=PUBLIC` chỉ vì field email biến thành hash. Việc hạ nhãn cần **owner evidence, privacy risk assessment và consent/purpose compatibility** khi áp dụng.
+A tokenized subset may still be CONFIDENTIAL if it links to a subject/record. Never set `classification=PUBLIC` simply because the email field became a hash. Downgrading a label requires **owner evidence, a privacy risk assessment, and consent/purpose compatibility** where applicable.
 
-## 9. Đường biên production → local: kiểm quyền trước khi xuất
+## 9. Production → local boundary: verify authority before export
 
-Một **production-to-dev copy pipeline** là dữ liệu truyền sang môi trường thường có bảo vệ thấp hơn, phải được thiết kế như **data export có kiểm soát**, không là thao tác ad hoc của người có DB credentials.
+A **production-to-dev copy pipeline** transfers data to an environment typically with weaker protections; it must be engineered as a **controlled data export**, not an ad hoc operation by anyone holding DB credentials.
 
-### 9.1. Bảy yêu cầu của một xuất dữ liệu có kiểm soát
+### 9.1. Seven requirements for a controlled export
 
-1. **Purpose:** bug/task cụ thể, owner và expected output.
-2. **Necessity:** vì sao synthetic/in-place debugging không đủ.
-3. **Scope:** exact record classes, rows, fields, time window và tenant.
-4. **Transformation:** server-side minimization/masking/synthesis có kết quả kiểm chứng.
-5. **Recipient:** approved device/workspace, developer identity, region và tools.
-6. **Time:** expiration/cleanup deadline, hold constraints và rollback.
-7. **Evidence:** approval, extraction version, verification checks và copy registry.
+1. **Purpose:** specific bug/task, owner, and expected output.
+2. **Necessity:** why synthetic/in-place debugging is insufficient.
+3. **Scope:** exact record classes, rows, fields, time window, and tenant.
+4. **Transformation:** server-side minimization/masking/synthesis with verified output.
+5. **Recipient:** approved device/workspace, developer identity, region, and tools.
+6. **Time:** expiration/cleanup deadline, hold constraints, and rollback.
+7. **Evidence:** approval, extraction version, verification checks, and copy registry.
 
-### 9.2. Query project trước xuất
+### 9.2. Project columns before export
 
 ~~~sql
--- Minh họa: chỉ đọc trường cần để tái hiện trạng thái giao hàng.
--- Các tham số phải được xác minh qua workflow có quyền; không lấy tùy ý.
+-- Illustration: read only the fields needed to reproduce delivery state.
+-- Parameters must be verified through an authorized workflow; no arbitrary pulls.
 SELECT
     order_ref,
     delivery_status,
@@ -314,67 +314,67 @@ WHERE tenant_id = :approved_tenant_ref
   AND deleted_at IS NULL;
 ~~~
 
-Ngay cả với query scoped, **safe ref có thể linkable**; nếu có thể chuyển thành synthetic ID ở vùng nguồn, hãy làm như vậy. Query không tự chứng minh developer có quyền: cần **authorization theo actor/task/record** và kiểm retention/hold.
+Even with a scoped query, **safe refs can be linkable**; if they can be converted to synthetic IDs in the source zone, do so. A query alone does not prove developer authorization: enforce **actor/task/record-level authorization** and check retention/holds.
 
-### 9.3. Không đưa raw copy vào staging để chờ sanitize
+### 9.3. Do not land raw copies in staging to await sanitization
 
-Pipeline tốt là **source restricted query → transform/validate tại controlled processing domain → approved minimized artifact → encrypted scoped transfer → managed local workspace**. Một staging bucket dùng để lưu raw rồi đợi dev tự chạy script là **một nơi lưu mới có rủi ro**.
+A sound pipeline is **source restricted query → transform/validate in controlled processing domain → approved minimized artifact → encrypted scoped transfer → managed local workspace**. A staging bucket storing raw data while waiting for a dev to run a script is **a new high-risk storage location**.
 
-### 9.4. Dừng khi unknown hoặc validation fail
+### 9.4. Fail closed on unknowns or validation failures
 
-Nếu classifier không thể kiểm PDF, unknown JSON key xuất hiện, dataset có real credential hoặc transform thiếu mandatory field masking, **không tiếp tục export**. Ghi **safe reason code và review**, không lấy thất bại của detector làm lý do bypass.
+If a classifier cannot inspect a PDF, an unknown JSON key appears, a dataset contains a real credential, or a transform lacks mandatory field masking, **halt the export**. Record a **safe reason code and review**; never use detector failure as an excuse to bypass.
 
-## 10. Local database: PostgreSQL, MySQL, SQLite, Redis và emulator
+## 10. Local databases: PostgreSQL, MySQL, SQLite, Redis, and emulators
 
-DB local có thể giúp tái hiện bug nhưng tạo nhiều bản sao khó nhận diện: **data directory, WAL/binlog, indexes, snapshots, temporary tables, dumps và persistent volumes**.
+Local DBs can help reproduce bugs but create many hard-to-spot copies: **data directories, WAL/binlog, indexes, snapshots, temporary tables, dumps, and persistent volumes**.
 
-### 10.1. DB tách theo project và purpose
+### 10.1. Separate DBs by project and purpose
 
-- Dùng **project-specific synthetic database** với tên và owner rõ.
-- Không reuse cùng local DB cho project khác nếu category/scope khác.
-- Tránh một account admin chung với mật khẩu production.
-- Dùng **test-only roles** và giới hạn network bind vào loopback hoặc vùng container được duyệt.
-- Bật **at-rest encryption** theo device/volume policy; bảo vệ backups nếu có.
-- Không tự cho DB cổng công khai 0.0.0.0 mà không có lý do và firewall.
-- Kiểm **connection strings trong logs, .env, shell history và service discovery**.
-- Thường xuyên reset từ synthetic seed, không giữ test state vô hạn.
+- Use a **project-specific synthetic database** with a clear name and owner.
+- Do not reuse the same local DB across projects if categories/scopes differ.
+- Avoid a shared admin account with a production password.
+- Use **test-only roles** and restrict network binding to loopback or approved container networks.
+- Enable **at-rest encryption** per device/volume policy; protect backups if any.
+- Do not expose a DB port publicly on `0.0.0.0` without justification and firewalling.
+- Check **connection strings in logs, `.env`, shell history, and service discovery**.
+- Regularly reset from synthetic seeds rather than keeping test state indefinitely.
 
-### 10.2. Database fixture nên có nhiều tenants giả
+### 10.2. Database fixtures should include multiple fake tenants
 
-Nếu chỉ có một tenant, test có thể bỏ sót **cross-tenant JOIN, RLS session context leakage và IDOR**. Hãy tạo **hai tenants synthetic**, records có safe refs trùng nhau khi hệ thống cho phép, revoked actors và deleted states. Không cần bất kỳ khách hàng thực nào để tìm lỗi logic này.
+With only one tenant, tests can miss **cross-tenant JOINs, RLS session context leakage, and IDOR**. Create **two synthetic tenants**, records with overlapping safe refs where the system allows, revoked actors, and deleted states. No real customer is needed to find these logic bugs.
 
-### 10.3. Redis/cache cũng là nơi lưu dữ liệu
+### 10.3. Redis/caches are data stores too
 
-Một Redis local có thể giữ **session tokens, serialized entities, OTP test fixtures, request bodies**; việc không thấy file trên Desktop không có nghĩa dữ liệu biến mất. Quản lý **TTL, volume/snapshot, auth, key patterns, port exposure và cleanup**. Không lưu production tokens để test integration.
+A local Redis instance may hold **session tokens, serialized entities, OTP test fixtures, and request bodies**; seeing no file on the Desktop does not mean data is gone. Manage **TTL, volumes/snapshots, auth, key patterns, port exposure, and cleanup**. Never store production tokens for integration testing.
 
-### 10.4. SQLite trong thư mục project
+### 10.4. SQLite inside the project directory
 
-Một file `.db` dễ vô tình được commit hoặc sync. Cần **.gitignore + artifact scanning + approved ephemeral test directories**, song song guard **không cho fixture production**; .gitignore chỉ tránh add theo mặc định, không xóa file đã tracked.
+A `.db` file can easily be committed or synced by mistake. Combine **`.gitignore` + artifact scanning + approved ephemeral test directories**, alongside a guard **blocking production fixtures**; `.gitignore` only prevents adding by default and does not remove already tracked files.
 
-## 11. Docker/Podman volumes, layers và local Kubernetes
+## 11. Docker/Podman volumes, layers, and local Kubernetes
 
-Container lifecycle không đồng nghĩa data lifecycle. Một container đã dừng/xóa nhưng **named volume, bind mount, build layer, registry image hoặc logs** có thể vẫn còn raw dữ liệu.
+Container lifecycle does not equal data lifecycle. After a container is stopped or removed, **named volumes, bind mounts, build layers, registry images, or logs** may still retain raw data.
 
-### 11.1. Những nơi có thể lưu bản sao
+### 11.1. Where copies can persist
 
-| Thành phần | Rủi ro |
+| Component | Risk |
 | --- | --- |
-| Named volume | Sống sau container removal |
-| Bind mount | Viết vào workspace/home directory |
-| Docker image layer | COPY nhầm dump hoặc .env vào image |
-| Docker build cache | Raw artifacts có thể được giữ |
+| Named volume | Survives container removal |
+| Bind mount | Writes into workspace/home directory |
+| Docker image layer | Accidentally `COPY`ing a dump or `.env` into an image |
+| Docker build cache | Raw artifacts may be retained |
 | Container logs | SQL parameters, HTTP bodies, stack traces |
-| Local registry | Image chứa fixture/secret |
-| Compose override | Mount nhầm thư mục nhạy |
-| Kubernetes PVC | Data persist sau pod deletion |
-| Port-forward/tunnel | Vô tình mở DB prod vào local tools |
-| Temporary containers | Snapshots/export volumes chưa dọn |
+| Local registry | Image containing fixtures/secrets |
+| Compose override | Mounting a sensitive directory by mistake |
+| Kubernetes PVC | Data persists after pod deletion |
+| Port-forward/tunnel | Accidentally exposing prod DB to local tools |
+| Temporary containers | Uncleaned snapshots/export volumes |
 
-### 11.2. Ví dụ Docker Compose dành cho synthetic data
+### 11.2. Docker Compose example for synthetic data
 
 ~~~yaml
-# Chỉ là ví dụ local development với test-only credentials.
-# Password mẫu không được dùng trên production hoặc môi trường chia sẻ.
+# Local development example only, with test-only credentials.
+# Sample password must never be used in production or shared environments.
 services:
   db:
     image: postgres:16
@@ -396,37 +396,37 @@ volumes:
   sample_dev_db:
 ~~~
 
-Đây là cấu hình **minh họa**. Named volume vẫn tồn tại cho đến khi được dọn theo quy trình; DB account và password được ghi trong Compose file là **test-only**, không dùng khi cần secrets thật. Phiên bản image phải được pin/review theo chính sách dự án, không dùng ví dụ làm hướng dẫn patch/security updates. Khi cần kết nối từ container khác thay vì host, cần network policy tương ứng.
+This is an **illustrative** configuration. The named volume persists until cleaned per procedure; the DB account and password written in the Compose file are **test-only** and must not be used when real secrets are needed. Image versions must be pinned/reviewed per project policy—do not treat this example as patching/security-update guidance. When connecting from another container instead of the host, apply an appropriate network policy.
 
-### 11.3. Lệnh dừng không phải lệnh xóa
+### 11.3. Stopping is not deleting
 
-**docker compose down** thông thường có thể giữ volumes; tùy lựa chọn, các volume và external storage có cách xử lý riêng. **Không tự chạy các lệnh xóa hàng loạt trên máy người dùng**; cleanup phải xác định đúng project/volume, backup dependencies, owner và có quyền thực hiện. Nên có script idempotent liệt kê **tài nguyên dự kiến dọn và xác minh scope** trước khi xóa.
+Standard **`docker compose down`** may retain volumes; depending on options, volumes and external storage behave differently. **Never run blanket deletion commands on a user's machine**; cleanup must verify the exact project/volume, backup dependencies, owner, and execution authority. Use an idempotent script that lists **resources slated for cleanup and verifies scope** prior to deletion.
 
-### 11.4. Build secrets không vào image layers
+### 11.4. Keep build secrets out of image layers
 
-Không **COPY .env, service-account.json, customer.csv** vào image, không echo credentials trong Dockerfile RUN/build logs. Dùng **build-time secret facility và ephemeral credentials theo platform**, kiểm image layers/cache và SBOM/artifacts nếu phù hợp. Secrets bị commit/lưu trong layer cần **revoke/rotate + cleanup copies**, không chỉ đổi tên file.
+Never **`COPY .env`, `service-account.json`, or `customer.csv`** into an image, and never echo credentials in Dockerfile `RUN`/build logs. Use **platform build-time secret facilities and ephemeral credentials**, and inspect image layers/caches and SBOM/artifacts where appropriate. Secrets committed or baked into layers require **revoke/rotate + copy cleanup**, not just renaming the file.
 
-## 12. Testcontainers và integration tests: cô lập dữ liệu giả
+## 12. Testcontainers and integration tests: isolating fake data
 
-**Testcontainers** giúp chạy dependencies trong container để kiểm thử tích hợp; nó **không tự đảm bảo data minimization**. Nếu test seed bằng raw production dump, container vẫn xử lý raw PII và có thể lưu lại ở volume/logs.
+**Testcontainers** runs dependencies in containers for integration testing; it **does not automatically ensure data minimization**. If tests seed from a raw production dump, the container still processes raw PII and can leave traces in volumes/logs.
 
-### 12.1. Nguyên tắc sử dụng
+### 12.1. Usage principles
 
-- Seed từ **synthetic SQL/scripts** trong test resources.
-- Tách **test schemas, ephemeral containers và volumes** theo lifecycle.
-- Không mount **home directory chứa production exports** vào container.
-- Không dùng **production DB credentials** trong test config.
-- Cấu hình **test logs** không ghi request body/cookies/token.
-- Kiểm **Ryuk/cleanup semantics theo runtime và CI environment**; không giả tất cả containers/volumes bị xóa khi crash.
-- Test **rollback, malformed inputs, timeouts, two tenants và deleted records** bằng dữ liệu giả.
-- Nếu cần giữ artifact để debug CI, giới hạn **safe logs và synthetic snapshot**, có TTL.
-- Dùng **resource labels/IDs** để dọn đúng test containers, không xóa containers của project khác.
+- Seed from **synthetic SQL/scripts** in test resources.
+- Separate **test schemas, ephemeral containers, and volumes** by lifecycle.
+- Do not mount a **home directory containing production exports** into a container.
+- Do not use **production DB credentials** in test configs.
+- Configure **test logs** not to record request bodies/cookies/tokens.
+- Check **Ryuk/cleanup semantics per runtime and CI environment**; do not assume all containers/volumes vanish on crash.
+- Test **rollbacks, malformed inputs, timeouts, two tenants, and deleted records** using fake data.
+- If artifacts must be kept for CI debugging, limit to **safe logs and synthetic snapshots** with a TTL.
+- Use **resource labels/IDs** to clean only the right test containers without deleting other projects' containers.
 
-### 12.2. Spring Boot integration test minh họa
+### 12.2. Illustrative Spring Boot integration test
 
 ~~~java
-// Ví dụ Spring Boot + JUnit 5 + Testcontainers; phiên bản/dependencies
-// và test configuration phải được dự án xác minh trước khi chạy.
+// Spring Boot + JUnit 5 + Testcontainers example; versions/dependencies
+// and test configuration must be verified by the project before running.
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -446,87 +446,87 @@ class OrderRepositoryIntegrationTest {
     void testContainerUsesOnlySyntheticDatabase() {
         Assertions.assertEquals("synthetic_test", postgres.getDatabaseName());
         Assertions.assertTrue(postgres.isRunning());
-        // Integration test thật cần wire datasource tới container,
-        // seed synthetic fixtures rồi assert tenant/field projection.
-        // Không dùng production data source hoặc auto-import real SQL dump.
+        // A real integration test must wire the datasource to the container,
+        // seed synthetic fixtures, then assert tenant/field projections.
+        // Never use a production datasource or auto-import a real SQL dump.
     }
 }
 ~~~
 
-Ví dụ chỉ minh họa **khởi tạo container và guard về database name**; test trên chưa chứng minh repository hoặc data-classification policy đúng. Khi kết nối Spring Boot thực, dùng **DynamicPropertySource hoặc ServiceConnection tương thích version**, và kiểm active profile/test datasource không fallback production.
+This example only illustrates **container initialization and a guard on the database name**; the test above does not verify repository logic or data-classification policy. When wiring real Spring Boot tests, use a version-compatible **`DynamicPropertySource` or `ServiceConnection`**, and verify the active profile/test datasource cannot fall back to production.
 
-### 12.3. Guard không cho test kết nối production
+### 12.3. Guard tests against connecting to production
 
-Một lỗi cấu hình profile có thể khiến integration test kết nối **production/staging chứa real PII**. Đặt guard trên **environment identification, allowed DB hosts/accounts, database name prefix, credential origin** và CI network policy; không dựa một biến `spring.profiles.active=test` đơn độc nếu datasource có thể bị override.
+A profile misconfiguration can make an integration test connect to **production/staging containing real PII**. Place guards on **environment identification, allowed DB hosts/accounts, database name prefixes, credential origin**, and CI network policy; do not rely solely on `spring.profiles.active=test` if the datasource can be overridden.
 
-## 13. IDE, debugger, editor history và extensions
+## 13. IDE, debugger, editor history, and extensions
 
-IDE có thể tạo các bản sao nhỏ nhưng nhạy cảm hơn file test: **watch expressions, memory snapshots, run configurations, local history, auto-saved buffers, editor caches và extension telemetry**.
+IDEs can generate copies smaller than test files yet even more sensitive: **watch expressions, memory snapshots, run configurations, local history, auto-saved buffers, editor caches, and extension telemetry**.
 
-### 13.1. Debugger và object inspection
+### 13.1. Debugger and object inspection
 
-Một breakpoint trên object `CustomerEntity` có thể hiển thị **full name, email, payment token, password hash** trong variables pane. Khi chia sẻ ảnh chụp màn hình hoặc recording, dữ liệu có thể lọt ra ngoài. Dùng **synthetic record** hoặc specialized restricted debugging, crop/redact các giá trị không cần.
+A breakpoint on a `CustomerEntity` object can reveal **full name, email, payment token, and password hash** in the variables pane. When sharing screenshots or recordings, that data can leak outward. Use **synthetic records** or specialized restricted debugging, and crop/redact unnecessary values.
 
 ### 13.2. IDE run configurations
 
-Run config có thể chứa `-Dpassword=...`, `AWS_SECRET_ACCESS_KEY` hoặc bearer token. Nên dùng **secret manager/environment injection tại runtime**, tránh lưu raw secrets trong repo hoặc exported IDE settings; kiểm **IDE cloud sync, backup và diagnostic uploads**.
+Run configs may contain `-Dpassword=...`, `AWS_SECRET_ACCESS_KEY`, or bearer tokens. Use **secret manager/runtime environment injection**, avoid storing raw secrets in repos or exported IDE settings, and inspect **IDE cloud sync, backups, and diagnostic uploads**.
 
-### 13.3. Extensions và AI coding assistants
+### 13.3. Extensions and AI coding assistants
 
-Một plugin có quyền đọc workspace có thể thu **source snippets, untracked files, debug logs, output window và prompts** tùy quyền/cài đặt. Cần inventory **approved extensions, permissions, exact account/tenant, provider retention/data use settings và folder exclusions**. Không giả “bật privacy mode” có nghĩa không có log/copy nào ở mọi nơi; cần evidence và kiểm config thật.
+A plugin with workspace read access may collect **source snippets, untracked files, debug logs, output windows, and prompts** depending on permissions/settings. Inventory **approved extensions, permissions, exact account/tenant, provider retention/data-use settings, and folder exclusions**. Never assume “enabling privacy mode” guarantees zero logs/copies everywhere; require evidence and verify actual config.
 
-### 13.4. Local history không theo Git lifecycle
+### 13.4. Local history does not follow Git lifecycle
 
-Một developer xóa file secret khỏi Git working tree nhưng IDE local history hoặc OS snapshots có thể vẫn giữ file. Khi incident, phạm vi cần xem **local copies và synced histories**; không hứa đã xóa mọi byte chỉ vì `git status` sạch.
+A developer removes a secret file from the Git working tree, yet IDE local history or OS snapshots may still keep it. During an incident, scoping must check **local copies and synced histories**; do not promise every byte is gone just because `git status` is clean.
 
-## 14. Terminal, clipboard, screenshots và trình duyệt
+## 14. Terminal, clipboard, screenshots, and browser
 
-Nhiều rò rỉ dữ liệu local không xuất phát từ code, mà từ **thói quen thao tác**.
+Many local data leaks stem not from code, but from **operational habits**.
 
-### 14.1. Shell history và process arguments
+### 14.1. Shell history and process arguments
 
-Một lệnh dạng **db-client --password=secret** có thể hiển thị trong **shell history, process listings, diagnostic logs**. Ưu tiên **short-lived credential từ secret manager, stdin/prompt an toàn hoặc scoped credential provider**, tùy công cụ. Không paste production API key vào chat hoặc terminal để tiện lưu.
+A command like **`db-client --password=secret`** can appear in **shell history, process listings, and diagnostic logs**. Prefer **short-lived credentials from a secret manager, secure stdin/prompts, or scoped credential providers**, depending on the tool. Do not paste production API keys into chat or terminal for quick reuse.
 
-### 14.2. Clipboard và clipboard managers
+### 14.2. Clipboard and clipboard managers
 
-Copy token, SQL rows, customer IDs hoặc raw request có thể lưu vào clipboard history/cloud sync. Khi cần chuyển dữ liệu nhạy giữa tools, dùng **approved secure workflow**, có cleanup; không coi Ctrl+C/Ctrl+V là zero-retention channel.
+Copied tokens, SQL rows, customer IDs, or raw requests can persist in clipboard history/cloud sync. When moving sensitive data between tools, use an **approved secure workflow** with cleanup; do not treat Ctrl+C/Ctrl+V as a zero-retention channel.
 
-### 14.3. Screenshots và recordings
+### 14.3. Screenshots and recordings
 
-Một ảnh debug có thể lộ **tên, email, số điện thoại, order details, secrets, browser tabs, internal URLs, notifications**. Tốt nhất dùng synthetic reproductions; nếu bắt buộc dùng evidence thật, **crop/redact trước khi ra khỏi restricted environment**, kiểm cả image metadata và retention của nơi lưu/chia sẻ.
+A debug screenshot can expose **names, emails, phone numbers, order details, secrets, browser tabs, internal URLs, and notifications**. Prefer synthetic reproductions; when real evidence is strictly required, **crop/redact before leaving the restricted environment**, and check image metadata as well as destination/sharing retention.
 
-### 14.4. Browser devtools và REST clients
+### 14.4. Browser devtools and REST clients
 
-HAR files, HTTP request histories, Postman/Insomnia collections và browser profile có thể chứa **headers, cookies, access tokens, response bodies**. Không upload HAR production vào general issue tracker, không sync environment có secret sang personal account, và không chia sẻ browser profile.
+HAR files, HTTP request histories, Postman/Insomnia collections, and browser profiles can contain **headers, cookies, access tokens, and response bodies**. Never upload production HARs to a general issue tracker, never sync environments with secrets to personal accounts, and never share browser profiles.
 
-### 14.5. Ngay cả tên file và đường dẫn cũng có thể lộ
+### 14.5. Even filenames and paths can leak
 
-File `john-smith-case-123.json` có thể chứa PII ở filename và xuất hiện trong SIEM, Git, ticket hoặc OS recent files. Dùng **safe opaque refs và file class**, không tên khách hàng thật trong artifact names.
+A file named `john-smith-case-123.json` embeds PII in the filename and can show up in SIEM, Git, tickets, or OS recent files. Use **safe opaque refs and file classes**, never real customer names in artifact names.
 
-## 15. Git, repository, lịch sử commit và artifact phát hành
+## 15. Git, repositories, commit history, and release artifacts
 
-Git thường bị xem là nơi chỉ chứa source code, nhưng một file **CSV khách hàng, .env chứa credential, HAR, screenshot hoặc SQL dump** được commit có thể đi vào **repository history, forks, mirrors, CI workspace, code search, release artifacts và developer clones**.
+Git is often viewed as containing only source code, yet a committed **customer CSV, `.env` with credentials, HAR, screenshot, or SQL dump** can propagate into **repository history, forks, mirrors, CI workspaces, code search, release artifacts, and developer clones**.
 
-### 15.1. .gitignore cần thiết nhưng không đủ
+### 15.1. `.gitignore` is necessary but insufficient
 
-Một file có trong .gitignore vẫn tồn tại trên ổ đĩa và có thể được IDE, backup hoặc AI extension đọc. Nếu file đã được Git track, thêm nó vào .gitignore **không xóa lịch sử Git**. Do đó nên kết hợp:
-- Repository skeleton **không có real secrets/PII**.
-- **Commit hooks và server-side scanning** trên staged files/history.
-- CI policy kiểm **test fixtures provenance**, file sizes/formats và paths nhạy.
-- Secret manager thay literal token trong source.
-- Review PR có **classification-awareness**, không paste raw issue evidence.
-- Khi lộ credential: **revoke/rotate**, không chỉ rewrite history.
-- Khi dữ liệu cá nhân lộ: **contain, owner/incident response, copy inventory và retention/disposition**, không tự giả mọi clone/fork đã xóa.
+A file listed in `.gitignore` still sits on disk and can be read by IDEs, backups, or AI extensions. If a file was already tracked by Git, adding it to `.gitignore` **does not erase Git history**. Therefore combine:
+- A repository skeleton **free of real secrets/PII**.
+- **Commit hooks and server-side scanning** on staged files/history.
+- CI policies checking **test fixture provenance**, file sizes/formats, and sensitive paths.
+- A secret manager replacing literal tokens in source.
+- PR reviews with **classification awareness**, without pasting raw issue evidence.
+- On credential exposure: **revoke/rotate**, not merely history rewrite.
+- On personal data exposure: **contain, engage owner/incident response, build copy inventory, and execute retention/disposition**, never assuming all clones/forks deleted it.
 
-### 15.2. File generated cũng có thể được commit
+### 15.2. Generated files can also be committed
 
-OpenAPI samples, test snapshots, Markdown fixtures, DB migrations, .http client files và benchmark outputs thường bị review sơ sài. Đảm bảo **generated examples đều là synthetic/approved**, không tự chạy script export từ production để “điền ví dụ thật”.
+OpenAPI samples, test snapshots, Markdown fixtures, DB migrations, `.http` client files, and benchmark outputs often receive cursory review. Ensure **generated examples are all synthetic/approved**—never run an export script from production to “fill in realistic examples.”
 
-### 15.3. Git LFS và artifact store là nơi lưu riêng
+### 15.3. Git LFS and artifact stores are separate storage locations
 
-Dữ liệu lớn trong Git LFS hoặc package/release artifacts có thể còn ở remote caches, mirror và backups. Không coi **git rm** là một yêu cầu xóa đã hoàn tất. Xác nhận provider-specific retention/garbage collection và các bản sao ngoài repo nếu có thẩm quyền.
+Large data in Git LFS or package/release artifacts can remain in remote caches, mirrors, and backups. Never treat **`git rm`** as a completed deletion request. Verify provider-specific retention/garbage collection and off-repo copies where authorized.
 
-### 15.4. Biểu đồ đường rò rỉ
+### 15.4. Leakage flow diagram
 
 ~~~mermaid
 flowchart TD
@@ -549,51 +549,51 @@ flowchart TD
     STOP --> AI
 ~~~
 
-## 16. Secrets và credential hygiene trên máy developer
+## 16. Secrets and credential hygiene on developer machines
 
-Một credential có thể cho phép truy cập **production infrastructure, KMS, databases, SaaS, customer data, CI pipelines và code repositories**. Nó khác PII ở chỗ có thể cần **revoke/rotate ngay khi có nguy cơ bị lộ**.
+A credential can grant access to **production infrastructure, KMS, databases, SaaS, customer data, CI pipelines, and code repositories**. It differs from PII in that it may require **immediate revocation/rotation upon risk of exposure**.
 
-### 16.1. Phân loại credential
+### 16.1. Credential classification
 
-| Credential | Ví dụ | Local development policy |
+| Credential | Example | Local development policy |
 | --- | --- | --- |
-| Database password | Password production DB | Không đưa vào fixture/.env local |
-| API token | Token gọi production CRM | Dùng short-lived scoped identity khi được phép |
-| OAuth refresh token | Cho phép gia hạn access | Không lưu trong Postman collection sync công khai |
-| SSH private key | Truy cập server/repository | Key management với passphrase và scope |
-| Cloud access key | Access to bucket/queues | Ưu tiên federated/temporary credentials |
-| TLS client certificate/key | Service authentication | Secure key store và expiry |
-| KMS decrypt grant | Đọc dữ liệu mã hóa | Không cấp dev env nếu không cần |
-| Test-only secret | Credential giả, cô lập local | Không reuse giữa production và tests |
-| Signing key | Xác thực webhooks/JWT | Key version/rotation, không copy prod key |
-| Recovery code/OTP | Account recovery | Không dùng real account fixtures |
+| Database password | Production DB password | Never place in local fixtures/`.env` |
+| API token | Token calling production CRM | Use short-lived scoped identity when permitted |
+| OAuth refresh token | Allows renewing access | Never store in publicly synced Postman collections |
+| SSH private key | Server/repository access | Key management with passphrase and scope |
+| Cloud access key | Access to buckets/queues | Prefer federated/temporary credentials |
+| TLS client certificate/key | Service authentication | Secure key store and expiry |
+| KMS decrypt grant | Decrypting encrypted data | Do not grant to dev env unless required |
+| Test-only secret | Fake credential, isolated locally | Never reuse between production and tests |
+| Signing key | Webhook/JWT verification | Key versioning/rotation, never copy prod key |
+| Recovery code/OTP | Account recovery | Never use real account fixtures |
 
-### 16.2. Không đồng nhất mã hóa ổ đĩa với bảo vệ secret
+### 16.2. Do not equate disk encryption with secret protection
 
-Full-disk encryption giúp khi thiết bị bị mất và đang khóa, nhưng phần mềm chạy dưới tài khoản developer có thể đọc plaintext sau khi mở khóa. Dùng **OS keychain/approved secret manager, ephemeral tokens, privilege separation, device posture và access audit** để giảm nguy cơ khi ứng dụng hoặc extension bị compromise.
+Full-disk encryption helps when a device is lost while locked, yet software running under the developer's account can read plaintext once unlocked. Use **OS keychain/approved secret managers, ephemeral tokens, privilege separation, device posture, and access audits** to reduce risk if an application or extension is compromised.
 
-### 16.3. .env chỉ dành cho dữ liệu giả/không nhạy theo policy
+### 16.3. `.env` is only for fake/non-sensitive data per policy
 
-File .env thuận tiện nhưng có thể đi vào **Git, backup, IDE indexing, diagnostics và terminal**. Không chép production secrets vào .env rồi tin .gitignore. Nếu một development secret vẫn có giá trị truy cập thực, nó cần **security handling** theo scope; “dev” trong tên không tự vô hại.
+`.env` files are convenient, yet can enter **Git, backups, IDE indexing, diagnostics, and terminals**. Never copy production secrets into `.env` and rely on `.gitignore`. If a development secret still carries real access capability, it requires **security handling** proportional to scope; “dev” in a name does not make it harmless.
 
-### 16.4. Khi token bị đưa vào Git/log/AI
+### 16.4. When a token enters Git/logs/AI
 
-1. Xác định **token đang có hiệu lực** hay không qua owner/issuer an toàn.
-2. **Contain** đường phát tán; tránh paste lại full secret để mô tả incident.
-3. **Revoke/rotate** theo secret owner và kiểm phụ thuộc ứng dụng.
-4. Kiểm **usage/access logs và permissions** trong scope.
-5. Truy tìm **Git history, clones, logs, ticket, AI prompts và backups** nếu phù hợp.
-6. Ghi **safe incident ref, category, status, residual copies**, không raw secret.
-7. Đóng case khi **credential risk và các bản sao trong phạm vi kiểm chứng** đã xử lý.
+1. Determine whether the **token is currently valid** via a safe owner/issuer check.
+2. **Contain** the dissemination path; avoid re-pasting the full secret to describe the incident.
+3. **Revoke/rotate** via the secret owner and check application dependencies.
+4. Inspect **usage/access logs and permissions** in scope.
+5. Trace **Git history, clones, logs, tickets, AI prompts, and backups** as appropriate.
+6. Record a **safe incident ref, category, status, and residual copies**—never the raw secret.
+7. Close the case once **credential risk and copies within verifiable scope** are addressed.
 
-## 17. Source code, logs, stack trace và debugging telemetry
+## 17. Source code, logs, stack traces, and debugging telemetry
 
-Một câu lệnh debug kiểu **log.debug("request={}", object)** có thể biến dữ liệu test thật thành bản sao lâu dài. Các framework tự động có thể log **JSON request/response, headers, bind parameters, SQL rows, exceptions và bodies**.
+A debug statement like **`log.debug("request={}", object)`** can turn real test data into a persistent copy. Frameworks can also automatically log **JSON requests/responses, headers, bind parameters, SQL rows, exceptions, and bodies**.
 
-### 17.1. Mẫu logging theo cấu trúc an toàn
+### 17.1. Safe structured logging pattern
 
 ~~~java
-// Mẫu minh họa với SLF4J; actor/orderRefs phải là safe refs có mục đích.
+// Illustrative SLF4J pattern; actor/orderRefs must be purpose-scoped safe refs.
 final class DeliveryDiagnostic {
     private final org.slf4j.Logger log =
         org.slf4j.LoggerFactory.getLogger(DeliveryDiagnostic.class);
@@ -610,19 +610,19 @@ final class DeliveryDiagnostic {
         );
     }
 
-    // Anti-pattern cần tránh:
+    // Anti-patterns to avoid:
     // log.debug("customer={}", fullCustomerEntity);
     // log.error("failed request body={}", rawRequestBody);
 }
 ~~~
 
-Dù là safe refs, một identifier vẫn có thể **linkable** khi có mapping; log retention/IAM phải phù hợp. Không log raw actor email, session cookies, bearer tokens hoặc document contents để “thuận tiện query”.
+Even with safe refs, an identifier can still be **linkable** when a mapping exists; log retention/IAM must match. Do not log raw actor emails, session cookies, bearer tokens, or document contents for “query convenience.”
 
 ### 17.2. Spring Boot logging configuration
 
 ~~~yaml
-# Ví dụ cấu hình development minh họa: không bật HTTP body hoặc
-# SQL bind-value logging để debug với dữ liệu chưa được duyệt.
+# Illustrative development config: do not enable HTTP body or
+# SQL bind-value logging to debug with unapproved data.
 logging:
   level:
     root: INFO
@@ -638,62 +638,62 @@ management:
         include: health,info
 ~~~
 
-Tên logger và hành vi thay đổi theo **framework/library version**; YAML không bao phủ mọi datasource proxy, HTTP wiretap, JDBC driver, APM hoặc SDK. Phải test **dữ liệu giả có marker** qua toàn pipeline để xác minh **không có raw payload trong logs/traces/exception reports**. Cũng cần kiểm Actuator endpoint access và profile thực.
+Logger names and behaviors change across **framework/library versions**; YAML does not cover every datasource proxy, HTTP wiretap, JDBC driver, APM, or SDK. Test **synthetic data with markers** end-to-end across the pipeline to verify **no raw payload appears in logs/traces/exception reports**. Also verify Actuator endpoint access and effective profiles.
 
-### 17.3. SQL logging và query params
+### 17.3. SQL logging and query params
 
-Dùng **parameter binding** chống SQL injection, nhưng một logger có thể vẫn ghi bind values. Khi cần đánh giá query performance, dùng **safe SQL fingerprints, operation codes, row counts và latency**, không dump literal parameters hoặc full rows.
+Use **parameter binding** to prevent SQL injection, yet a logger may still record bind values. When evaluating query performance, use **safe SQL fingerprints, operation codes, row counts, and latency**—never dump literal parameters or full rows.
 
 ### 17.4. Crash/core/heap dumps
 
-Heap dump chứa snapshot memory, có thể gồm **PII, tokens, raw request bodies, credentials, decrypted data**. Nó phải được **classify theo khả năng dữ liệu thực**, có owner, restricted storage, transfer approval, TTL và deletion verification. Không upload heap dump production lên công cụ profiling SaaS chưa duyệt.
+A heap dump captures a memory snapshot that can hold **PII, tokens, raw request bodies, credentials, and decrypted data**. It must be **classified for potential real data**, with an owner, restricted storage, transfer approval, TTL, and deletion verification. Never upload a production heap dump to an unapproved SaaS profiling tool.
 
-### 17.5. Không tạo raw error reports thay response
+### 17.5. Do not generate raw error reports in place of responses
 
-Một exception trong integration test không nên sinh file chứa toàn JSON request để QA tra cứu. Dùng **safe error code, synthetic reproduction seed, schema path, request safe ref và policy version**, raw evidence nếu thật sự cần phải ở restricted workflow.
+An integration test exception should not write a file containing the entire JSON request for QA lookup. Use **safe error codes, synthetic reproduction seeds, schema paths, safe request refs, and policy versions**; if raw evidence is truly needed, keep it in a restricted workflow.
 
-## 18. Device posture, identity và local access control
+## 18. Device posture, identity, and local access control
 
-Local data policy cần áp theo **thiết bị, người dùng, tài khoản và môi trường làm việc**. Không dùng một nhãn INTERNAL như giấy phép truy cập cho mọi laptop.
+Local data policy must be enforced across **device, user, account, and workspace**. Do not treat an INTERNAL label as an open license for every laptop.
 
 ### 18.1. Device security baseline
 
-- **Thiết bị được quản lý** theo tổ chức khi cần tiếp cận dữ liệu có rủi ro.
+- **Organizationally managed devices** whenever accessing higher-risk data.
 - **OS/security patches**, disk encryption, screen lock, malware/EDR controls.
-- **Least privilege user accounts**, tránh chạy IDE/database/container luôn bằng admin/root.
-- **Approved remote access** và xác thực mạnh cho accounts.
-- **Filesystem permissions** cho protected workspace/caches/exports.
-- **Network firewall** và giới hạn các dịch vụ local chỉ ở interface cần.
-- **Approved backup/sync** theo sensitivity và business purpose.
-- **Device inventory, lost device runbook và offboarding**.
-- **Application/extension trust** và cập nhật dependencies.
-- **Separation of personal/work profiles** khi chính sách áp dụng.
+- **Least-privilege user accounts**, avoiding always running IDEs/databases/containers as admin/root.
+- **Approved remote access** and strong authentication for accounts.
+- **Filesystem permissions** for protected workspaces/caches/exports.
+- **Network firewalling** and binding local services only to required interfaces.
+- **Approved backup/sync** aligned with sensitivity and business purpose.
+- **Device inventory, lost-device runbook, and offboarding**.
+- **Application/extension trust** and dependency updates.
+- **Separation of personal/work profiles** where policy applies.
 
-### 18.2. BYOD và non-managed devices
+### 18.2. BYOD and non-managed devices
 
-Không mặc định dữ liệu production-derived được xuất xuống BYOD vì “người dùng đã đăng nhập corporate VPN”. Cần **explicit policy về device trust, encrypted workspace, remote access, backups, family/shared accounts, admin access và loss response**; nếu không đáp ứng thì dùng **remote development/restricted environment**.
+Do not assume production-derived data may be exported to BYOD just because “the user signed into the corporate VPN.” Enforce **explicit policy on device trust, encrypted workspaces, remote access, backups, family/shared accounts, admin access, and loss response**; if requirements are not met, use a **remote development/restricted environment**.
 
-### 18.3. Local DB port và network exposure
+### 18.3. Local DB ports and network exposure
 
-Một PostgreSQL container publish ra **0.0.0.0:5432** có thể cho các máy cùng mạng kết nối nếu firewall/route cho phép. Trong ví dụ học, bind **127.0.0.1** là bước giảm phạm vi nhưng không thay auth, TLS hoặc compartment. Nếu dùng WSL2, VM, Docker network, port-forwarding, VPN và IPv6, cần kiểm **actual listener exposure** chứ không suy dựa vào dòng config.
+A PostgreSQL container published on **`0.0.0.0:5432`** may allow connections from other hosts on the network if firewall/routing permits. In learning examples, binding **`127.0.0.1`** narrows exposure, though it does not replace auth, TLS, or isolation. Across WSL2, VMs, Docker networks, port-forwarding, VPNs, and IPv6, verify **actual listener exposure** rather than inferring from one config line.
 
-### 18.4. Shared workstation hoặc pair programming
+### 18.4. Shared workstations or pair programming
 
-Một môi trường dùng chung cần **per-user accounts, access control, session cleanup và synthetic demo data**. Không mở restricted records trên screenshare hoặc trao token cá nhân cho đồng nghiệp để họ “test hộ”.
+A shared environment requires **per-user accounts, access control, session cleanup, and synthetic demo data**. Do not open restricted records over screenshare or hand personal tokens to colleagues to “test for you.”
 
-## 19. Network egress, remote development và cloud tools
+## 19. Network egress, remote development, and cloud tools
 
-Dữ liệu local có thể ra ngoài qua **package registry, telemetry, IDE sync, extension API, error reporting, Git hosting, cloud buckets, remote development và AI inference**.
+Local data can leave the machine through **package registries, telemetry, IDE sync, extension APIs, error reporting, Git hosting, cloud buckets, remote development, and AI inference**.
 
 ### 19.1. Egress inventory
 
-| Đường ra | Cần kiểm |
+| Egress path | What to check |
 | --- | --- |
 | Git remote | Repository ownership, file scanning, secret history |
 | AI coding assistant | Data use, tenant/account, model provider, tool access |
 | IDE extension | Permissions, telemetry/auto-upload, approved vendor |
 | APM/crash reporting | Content capture settings, sampling, retention |
-| JSON formatter/web utility | Có upload payload tới server không |
+| JSON formatter/web utility | Does it upload payloads to a server? |
 | SaaS issue tracker | Recipient scopes, attachments, expiration |
 | Package/build service | Build logs, dependency scripts, artifact content |
 | Cloud sync drive | Approved account, region, retention, personal account risk |
@@ -702,149 +702,149 @@ Dữ liệu local có thể ra ngoài qua **package registry, telemetry, IDE syn
 | Collaboration chat | Attachments, threads, search and previews |
 | Vendor support upload | Contract, exact use case, file/field minimization |
 
-### 19.2. Remote dev thường giúp giảm raw data local, nhưng không tự an toàn
+### 19.2. Remote dev helps reduce local raw data, but is not automatically safe
 
-Một remote IDE nối qua browser/SSH có thể xử lý dữ liệu trên secure VM mà không copy xuống laptop. Tuy nhiên **terminal output, clipboard, screenshots, port forwarding, cached files, remote workspaces và backups** vẫn có thể tạo bản sao. Cần **allowlisted workspaces, ephemeral accounts, session recording policy, no raw downloads nếu không cần**, và verified deletion.
+A remote IDE accessed via browser/SSH can process data on a secure VM without copying it to a laptop. However, **terminal output, clipboard, screenshots, port forwarding, cached files, remote workspaces, and backups** can still create copies. Require **allowlisted workspaces, ephemeral accounts, session recording policy, no unnecessary raw downloads**, and verified deletion.
 
-### 19.3. Không chặn network tùy tiện để “kiểm soát dữ liệu”
+### 19.3. Do not block networks arbitrarily to “control data”
 
-Egress restrictions cần đáp ứng **purpose và khả năng vận hành**; có thể cho approved package registries/tooling, nhưng **không cho raw customer dump vào unknown SaaS**. Việc proxy/inspection có thể có privacy và technical limitations; đánh giá cùng Security/IT/Legal.
+Egress restrictions must balance **purpose and operability**; approved package registries/tooling can be allowed, while **blocking raw customer dumps to unknown SaaS**. Proxy/TLS inspection carries privacy and technical limitations; evaluate jointly with Security/IT/Legal.
 
-### 19.4. Telemetry metadata không mặc định vô hại
+### 19.4. Telemetry metadata is not harmless by default
 
-Một trace có **user_id, full path, request URL hoặc email** là linkable. Chỉ ghi **approved low-cardinality event codes, latency, safe operation refs, task categories**, không copy raw payload ở tên metric hoặc span attributes.
+A trace containing **`user_id`, full path, request URL, or email** is linkable. Record only **approved low-cardinality event codes, latency, safe operation refs, and task categories**—never copy raw payloads into metric names or span attributes.
 
-## 20. AI coding assistants, prompts và dữ liệu đưa vào mô hình
+## 20. AI coding assistants, prompts, and data sent to models
 
-Một developer có thể paste lỗi vào chatbot hoặc bật agent đọc repo. Đây là **một recipient/data processing path** có thể bao gồm source code, config, logs, local files, terminal output, screenshots và credentials.
+A developer may paste an error into a chatbot or let an agent read a repo. This is **a recipient/data processing path** that can include source code, configs, logs, local files, terminal output, screenshots, and credentials.
 
-### 20.1. Mức dữ liệu cho phép đưa vào AI
+### 20.1. Permitted data levels for AI
 
-| Nội dung | Rủi ro | Cách xử lý |
+| Content | Risk | Handling |
 | --- | --- | --- |
-| Synthetic stack trace | Thường thấp nếu không có secrets | Dùng safe example |
-| Error code và schema path | Hỗ trợ debug | Không kèm raw PII |
-| Redacted request structure | Hữu ích để phân tích validation | Check hidden identifiers |
-| Full customer request body | Chứa PII/secret | Không gửi chung; restricted workflow |
-| Local .env | Tokens/keys | Exclude, không paste |
+| Synthetic stack trace | Usually low if secret-free | Use safe example |
+| Error code and schema path | Aids debugging | Omit raw PII |
+| Redacted request structure | Useful for validation analysis | Check hidden identifiers |
+| Full customer request body | Contains PII/secrets | Do not send broadly; restricted workflow |
+| Local `.env` | Tokens/keys | Exclude; never paste |
 | Production SQL result rows | Personal/financial | Query projection/synthetic |
-| Real screenshot | Visible/hidden personal data | Synthetic/crop/redact trước |
-| Repo source code | Có thể là confidential IP | Approved tenant/provider/tool policy |
-| Incident evidence | Restricted data/hold | Dedicated approved environment nếu cần |
-| Vector embedding/summary | Có thể linkable | Classify và retention như derived data |
+| Real screenshot | Visible/hidden personal data | Synthetic or crop/redact first |
+| Repo source code | May be confidential IP | Approved tenant/provider/tool policy |
+| Incident evidence | Restricted data/hold | Dedicated approved environment if needed |
+| Vector embedding/summary | Can be linkable | Classify and retain as derived data |
 
 ### 20.2. Prompt minimization
 
-Không cần đưa **toàn CustomerEntity** để hỏi “vì sao validation lỗi?”. Có thể cung cấp:
-- Field name và JSON Schema shape;
+You do not need to paste an **entire `CustomerEntity`** to ask “why did validation fail?”. You can provide:
+- Field name and JSON Schema shape;
 - Safe error code + constraint;
-- Synthetic example với cùng loại vi phạm;
+- Synthetic example exhibiting the same violation;
 - Minimal code snippet;
-- Library/framework version (khi cần);
-- Expected vs actual behavior **không có raw subjects**.
+- Library/framework version (when relevant);
+- Expected vs actual behavior **with no raw subjects**.
 
-### 20.3. AI agent có quyền truy cập files/tools
+### 20.3. AI agents with file/tool access
 
-Nếu tool có thể đọc cả workspace, file excluded khỏi Git vẫn có thể đi vào prompt. Cần **workspace boundaries, allowlisted files/tools, approval cho actions có side effects, no production credentials và safe tool-result projection**. Prompt instruction “đừng đọc secrets” không thay filesystem/tool authorization thật.
+If a tool can read the entire workspace, files excluded from Git can still enter prompts. Enforce **workspace boundaries, allowlisted files/tools, approval for side-effecting actions, no production credentials, and safe tool-result projection**. A prompt instruction saying “don't read secrets” does not replace real filesystem/tool authorization.
 
-### 20.4. Dùng provider được duyệt chính xác
+### 20.4. Use the exact approved provider
 
-Một brand AI có thể có **personal account và enterprise tenant**, tính năng/data retention khác nhau; cần xác minh **exact account/deployment, region, data use, logs, memory, approved processing purpose và deletion controls**. Không giả tắt model training đồng nghĩa zero retention.
+An AI brand may offer both **personal accounts and enterprise tenants** with different features and data retention; verify the **exact account/deployment, region, data use, logs, memory, approved processing purpose, and deletion controls**. Do not assume disabling model training means zero retention.
 
-### 20.5. Không dùng test fixtures chứa PII để benchmark model
+### 20.5. Do not use test fixtures containing PII to benchmark models
 
-Evaluation prompt set, embeddings và fine-tuning dataset tạo **copies và data use mới**. Dùng **synthetic/approved de-identified data** hoặc restricted process theo authority. Nếu thật sự dùng real evidence, phải định nghĩa **owner, scope, recipient, retention, consent/legal basis và disposition**.
+Evaluation prompt sets, embeddings, and fine-tuning datasets create **new copies and data uses**. Use **synthetic/approved de-identified data** or a restricted, authorized process. If real evidence is genuinely used, define **owner, scope, recipient, retention, consent/legal basis, and disposition**.
 
-## 21. Cloud sync, backups và local histories
+## 21. Cloud sync, backups, and local histories
 
-Nhiều máy quản lý có **automatic backups, cloud folder sync, snapshots, file versioning và endpoint recovery**. Một developer xóa thư mục temp nhưng bản đã đồng bộ có thể còn.
+Many managed machines run **automatic backups, cloud folder sync, snapshots, file versioning, and endpoint recovery**. When a developer deletes a temp folder, synced copies may persist.
 
-### 21.1. Cần phân biệt
+### 21.1. Distinctions to maintain
 
-| Hành động | Điều có thể xảy ra | Không nên kết luận |
+| Action | What may happen | What not to conclude |
 | --- | --- | --- |
-| Xóa file khỏi workspace | File không còn ở path đó | Mọi bytes/versions đã bị xóa |
-| Dọn recycle bin | Giảm bản copy qua UI | Backup/snapshot khác đã hết |
-| Docker volume removed | Named volume không còn | Image layers/host copies đã xóa |
-| Git history rewritten | Một số objects không còn trong branch | Remote clones/forks/backups đã xóa |
-| Browser cache cleared | Một số local contents hết | Sync/provider logs đã xóa |
-| Cloud sync delete | Sync trạng thái xóa | Version history/retention backend đã hết |
-| DB table truncated | Current logical rows trống | WAL, backup, snapshots đã hết |
-| Prompt chat deleted | UI chat không còn | Model provider copies/retention chắc chắn hết |
+| Delete file from workspace | File disappears from that path | All bytes/versions are erased |
+| Empty recycle bin | Reduces copies via UI | Other backups/snapshots are gone |
+| Docker volume removed | Named volume is gone | Image layers/host copies are erased |
+| Git history rewritten | Some objects leave the branch | Remote clones/forks/backups are erased |
+| Browser cache cleared | Some local content is cleared | Sync/provider logs are erased |
+| Cloud sync delete | Syncs deletion state | Version history/backend retention is gone |
+| DB table truncated | Current logical rows are empty | WAL, backups, snapshots are gone |
+| Prompt chat deleted | Chat disappears from UI | Model provider copies/retention are definitely gone |
 
-### 21.2. Chính sách backup theo loại dữ liệu
+### 21.2. Backup policy by data type
 
-Với synthetic data, có thể backup hoặc tái tạo từ seed. Với production-derived restricted data nếu ngoại lệ được duyệt, phải hỏi **backup agent có tự sao chép không, server/region nào giữ, retention bao lâu, restoration path ra sao**. Nếu không thể bảo vệ/expire copy đúng thời hạn, local device có thể **không phải destination được phép**.
+For synthetic data, backing up or regenerating from seed is fine. For approved exception production-derived restricted data, ask **whether the backup agent copies it automatically, which server/region retains it, for how long, and what the restoration path is**. If copies cannot be protected and expired on time, the local device may **not be an authorized destination**.
 
-### 21.3. Immutable backup và legal hold
+### 21.3. Immutable backups and legal holds
 
-Backup immutable/hold có mục đích bảo vệ integrity, nhưng không tự cho phép giữ mọi test dump vô thời hạn. Cần policy **record class, purpose, backup schedule, hold scope, restore-time reapplication**; báo ngoại lệ/hạn chế khi không xóa được bản đơn lẻ.
+Immutable/held backups protect integrity, yet do not grant blanket permission to retain every test dump indefinitely. Require policy on **record class, purpose, backup schedule, hold scope, and restore-time reapplication**; report exceptions/limitations when an individual copy cannot be deleted.
 
-### 21.4. Restore phải không hồi sinh dữ liệu bị xóa
+### 21.4. Restores must not resurrect deleted data
 
-Một backup restore có thể đưa trở lại **old customer fixtures/credentials, deleted records và unsafe logs**. Restore vào **isolated environment**, áp **current deletion/ACL/label/retention ledger**, re-scan trước khi mở workspace hoặc share với developer.
+A backup restore can reintroduce **old customer fixtures/credentials, deleted records, and unsafe logs**. Restore into an **isolated environment**, apply the **current deletion/ACL/label/retention ledger**, and re-scan before opening the workspace or sharing with developers.
 
-## 22. Retention và cleanup policy cho local data
+## 22. Retention and cleanup policy for local data
 
-Local data nên có **owner, purpose, TTL/review date và disposition path**. Việc “để đấy có lúc cần” không là retention rationale.
+Local data should have an **owner, purpose, TTL/review date, and disposition path**. “Keeping it around just in case” is not a retention rationale.
 
-### 22.1. Ma trận lifecycle minh họa
+### 22.1. Illustrative lifecycle matrix
 
-| Loại | Nguyên tắc retention | Disposal |
+| Type | Retention principle | Disposal |
 | --- | --- | --- |
-| Deterministic synthetic fixture | Theo tuổi thọ test/repo | Có thể regenerate từ seed |
-| Ephemeral test DB | Theo test session | Teardown and verify volumes |
-| CI synthetic artifacts | Theo debug/repro needs | Automatic expiry |
-| Sanitized support evidence | Theo approved incident purpose | Controlled cleanup and copies review |
+| Deterministic synthetic fixture | Lifetime of test/repo | Can regenerate from seed |
+| Ephemeral test DB | Test session lifetime | Teardown and verify volumes |
+| CI synthetic artifacts | Debug/repro needs | Automatic expiry |
+| Sanitized support evidence | Approved incident purpose | Controlled cleanup and copies review |
 | Restricted exception subset | Short, explicit expiry | Scoped verified disposition |
-| Debug logs | Metadata-only; limited retention | Rotate/delete theo policy |
+| Debug logs | Metadata-only; limited retention | Rotate/delete per policy |
 | Crash/heap dump | Restricted, time-boxed review | Restricted erasure/approval |
 | Temporary exports | Minimal transfer window | Cleanup with evidence |
-| Backup snapshot | Theo records/DR purpose | Approved backup expiry |
-| Credential file | Không lưu production credential | Revoke/rotate nếu lộ |
-| AI prompt/cached context | Theo approved provider/tenant policy | Deletion/expiry workflow |
+| Backup snapshot | Per records/DR purpose | Approved backup expiry |
+| Credential file | Do not store prod credentials | Revoke/rotate if exposed |
+| AI prompt/cached context | Per approved provider/tenant policy | Deletion/expiry workflow |
 | Local notebooks | Synthetic default | Reset workspace/outputs and artifacts |
 
-Không áp một số ngày cố định cho mọi tổ chức khi chưa có **records/legal/operational review**. Label không tự quyết retention; record class, purpose, lawful obligations và hold mới quyết thời hạn thực.
+Do not impose a fixed day count across every organization without **records/legal/operational review**. Labels alone do not decide retention; record class, purpose, lawful obligations, and holds determine actual retention periods.
 
-### 22.2. Cleanup phải biết asset nào
+### 22.2. Cleanup must know which assets are in scope
 
-Không được chạy câu lệnh **xóa toàn bộ temp/home/Docker volumes** vì có thể phá project khác hoặc bằng chứng cần giữ. Một runbook tốt xác định **approved project root, exact volume/resource names, version, owner, hold/backup state và operation ID**, sau đó xóa đúng scope và readback.
+Never run commands that **wipe all temp/home/Docker volumes**, as they can destroy other projects or evidence that must be preserved. A good runbook identifies the **approved project root, exact volume/resource names, version, owner, hold/backup state, and operation ID**, then deletes strictly within scope with readback.
 
-### 22.3. Xóa file không đồng nghĩa cryptographic erasure
+### 22.3. File deletion does not equal cryptographic erasure
 
-SSD wear leveling, filesystem snapshots, journal và backup có thể giữ bản copy. **Secure erasure/cryptographic erasure** có điều kiện kỹ thuật/key-domain riêng; không tuyên bố đạt chỉ bằng `rm` hoặc empty recycle bin. Khi dùng managed endpoint, phối hợp **IT/security approved sanitization process** và report evidence/limits.
+SSD wear leveling, filesystem snapshots, journals, and backups can retain copies. **Secure erasure/cryptographic erasure** carries specific technical/key-domain prerequisites; never claim it solely from `rm` or emptying the recycle bin. On managed endpoints, coordinate with an **IT/security-approved sanitization process** and report evidence/limits.
 
 ### 22.4. Cleanup verification
 
-Evidence có thể gồm **safe asset refs, expected paths, observed absence, volume/DB deprovision results, sync status, backup handling, deletion request ID, residual risks**. Không nên lưu raw customer values trong cleanup report để chứng minh.
+Evidence can include **safe asset refs, expected paths, observed absence, volume/DB deprovision results, sync status, backup handling, deletion request ID, and residual risks**. Never store raw customer values inside cleanup reports as proof.
 
-## 23. Phân biệt local test-data cleanup và quyền xóa dữ liệu chủ thể
+## 23. Distinguishing local test-data cleanup from data subject erasure rights
 
-Một yêu cầu erasure/correction của người dùng có thể làm một production-derived local dataset trở nên không còn phù hợp. Developer không thể nói “đã xóa khỏi source” nếu **local debug copy, Git fixture, CI artifact và AI cache** còn giữ.
+A user erasure/correction request can render a production-derived local dataset no longer compliant. Developers cannot claim “deleted from source” if **local debug copies, Git fixtures, CI artifacts, and AI caches** still retain it.
 
 ### 23.1. Delete/correction propagation
 
-1. Nhận yêu cầu từ **authorized privacy/lifecycle service**, không tự xử lý theo chat tin nhắn chưa xác minh.
-2. Tìm **source → approved exports → local workspaces → logs/caches → backup/sync → external processors** theo inventory.
-3. Xác định **bản nào cần xóa, chỉnh, restricted preservation hoặc exemption** theo purpose/legal hold.
-4. Ngừng **normal access và redistributions** trong khi xử lý.
-5. Thực thi cleanup trong scope, giữ **safe verification evidence**.
-6. Với external providers, phân biệt **request sent, acknowledged, confirmed và unknown**.
-7. Áp deletion ledger khi **re-seed/replay/restore**, tránh resurrect.
-8. Báo rõ **residual copies**, không chỉ thấy file SQL đã mất.
+1. Receive the request from an **authorized privacy/lifecycle service**, never act on unverified chat messages.
+2. Trace **source → approved exports → local workspaces → logs/caches → backups/sync → external processors** via inventory.
+3. Determine **which copies require deletion, correction, restricted preservation, or exemption** based on purpose/legal hold.
+4. Halt **normal access and redistributions** during processing.
+5. Execute scoped cleanup, preserving **safe verification evidence**.
+6. For external providers, distinguish **request sent, acknowledged, confirmed, and unknown**.
+7. Apply the deletion ledger during **re-seed/replay/restore** to prevent resurrection.
+8. Report **residual copies** honestly rather than stopping once the SQL file is gone.
 
-### 23.2. Hold không tự cấp quyền tái sử dụng
+### 23.2. Holds do not grant reuse rights
 
-Một restricted incident dataset cần giữ chứng cứ không được biến thành fixture chung chỉ vì không xóa được. Nó phải ở **restricted evidence workspace** với case-scoped access, review date và activity audit, không bị load vào CI hay tool AI tùy tiện.
+A restricted incident dataset retained as evidence must not become a general test fixture simply because it cannot be deleted. It must sit in a **restricted evidence workspace** with case-scoped access, review dates, and activity audits—never loaded arbitrarily into CI or AI tools.
 
 ### 23.3. Account/device offboarding
 
-Khi developer rời dự án, rotate/revoke credentials, chuyển ownership cần thiết, kiểm local copies/synced folders/VMs và deprovision access. Không yêu cầu người dùng **gửi toàn bộ ổ đĩa cá nhân**; dùng quy trình managed corporate endpoint đúng thẩm quyền và privacy.
+When a developer leaves a project, rotate/revoke credentials, transfer necessary ownership, inspect local copies/synced folders/VMs, and deprovision access. Do not demand that users **hand over entire personal drives**; follow managed corporate endpoint procedures with proper authority and privacy protections.
 
-## 24. Khi thực sự cần dữ liệu production: restricted debugging workflow
+## 24. When production data is truly needed: restricted debugging workflow
 
-Có những lỗi không tái hiện được bằng synthetic do **data-dependent bugs**: encoding lạ, rare history sequence, legacy documents, payment reconciliation hoặc event ordering. Khi đó ưu tiên **in-place debugging trong môi trường được bảo vệ**, rồi mới cân nhắc copy một subset có phê duyệt.
+Some bugs cannot be reproduced synthetically due to **data-dependent defects**: unusual encodings, rare history sequences, legacy documents, payment reconciliation, or event ordering. In those cases, prefer **in-place debugging inside a protected environment** before considering an approved subset copy.
 
 ### 24.1. Decision tree
 
@@ -866,29 +866,29 @@ flowchart TD
 
 ### 24.2. Exception scope
 
-Một approval nên nêu **incident/task ref, exact records/fields, business necessity, device/workspace, developer principals, data categories, transformation, recipient/AI limitations, TTL, hold/deletion state, owner, approver và cleanup verification**. Không có approval “mọi production dump trên laptop của team trong 6 tháng”.
+An approval should specify **incident/task ref, exact records/fields, business necessity, device/workspace, developer principals, data categories, transformation, recipient/AI limitations, TTL, hold/deletion state, owner, approver, and cleanup verification**. There is no blanket approval for “all production dumps on the team's laptops for 6 months.”
 
-### 24.3. Dữ liệu thật không đồng nghĩa được phép copy toàn row
+### 24.3. Real data does not justify copying entire rows
 
-Nếu bug là chữ Unicode bất thường ở một field, có thể tạo **synthetic string có cùng normalization/encoding characteristics** hoặc lấy **minimal transformed snippet đã review**. Không cần lấy full customer profile, phone, payments hay identity evidence để debug collation.
+If a bug stems from unusual Unicode in one field, craft a **synthetic string with matching normalization/encoding characteristics** or take a **reviewed minimal transformed snippet**. There is no need to extract full customer profiles, phone numbers, payments, or identity evidence to debug collation.
 
-### 24.4. Không đặt restricted evidence vào CI/CD mặc định
+### 24.4. Do not place restricted evidence into CI/CD by default
 
-Một restricted subset nếu bắt buộc lưu, chỉ ở **segregated encrypted environment** với IAM và egress được duyệt; CI public/shared runners, build logs, artifact downloads và general test fixtures thường không phải vị trí phù hợp. Có thể viết **synthetic regression test sau khi hiểu root cause**, rồi dọn restricted evidence.
+If a restricted subset must be stored, keep it only in a **segregated encrypted environment** with approved IAM and egress; public/shared CI runners, build logs, artifact downloads, and general test fixtures are usually unsuitable. Write a **synthetic regression test once the root cause is understood**, then dispose of the restricted evidence.
 
-### 24.5. Có kế hoạch kết thúc ngay từ đầu
+### 24.5. Plan the ending from the start
 
-Không phát hành data extract nếu chưa biết **ai chịu trách nhiệm dọn, sự kiện nào kết thúc, những copies nào có thể phát sinh và đo verification ra sao**. Cleanup không nên là việc bổ sung sau khi incident đã đóng.
+Never release a data extract without knowing **who owns cleanup, what event terminates it, which copies may arise, and how verification will be measured**. Cleanup must not be an afterthought once an incident closes.
 
-## 25. Secure development workflows theo từng tác vụ
+## 25. Secure development workflows by task
 
-Một team thường có nhiều nhu cầu; local data policy cần định nghĩa đường hợp lệ cho từng loại, không chỉ một lệnh “đừng dùng production”.
+Teams have diverse needs; local data policy must define valid paths for each workflow rather than issuing a lone “do not use production” decree.
 
-| Workflow | Default dataset | Ngoại lệ cần approval |
+| Workflow | Default dataset | Exception requiring approval |
 | --- | --- | --- |
-| Unit tests | Tiny synthetic fixtures | Không |
-| Integration tests | Synthetic multi-tenant DB | Real subset thường không cần |
-| API contract tests | Synthetic request/response | Approved redacted sample khi data-dependent |
+| Unit tests | Tiny synthetic fixtures | None |
+| Integration tests | Synthetic multi-tenant DB | Real subset usually unnecessary |
+| API contract tests | Synthetic requests/responses | Approved redacted sample when data-dependent |
 | UI/manual QA | Synthetic user accounts | Controlled restricted evidence demo |
 | Load/performance | Generated workload/statistical synthetic | Production-derived distribution review |
 | Migration rehearsal | Synthetic seeded schemas/historical versions | Restricted rehearsal in-place |
@@ -897,84 +897,84 @@ Một team thường có nhiều nhu cầu; local data policy cần định ngh�
 | Model evaluation | Synthetic/approved benchmark data | Specialized privacy-reviewed dataset |
 | Partner integration | Sandbox credentials and fake records | Restricted partner certification |
 | Developer onboarding | Public docs + synthetic seeds | Never distribute raw dumps |
-| Production support | Remote in-place scoped access | Local extract only last resort |
+| Production support | Remote in-place scoped access | Local extract only as last resort |
 | Training/demo | Synthetic names/documents/screenshots | Avoid actual customers |
 | Data science exploration | Approved restricted environment/aggregates | Local copy with explicit controls only |
 
-### 25.1. Golden path giảm shadow workflows
+### 25.1. Golden paths reduce shadow workflows
 
-Cung cấp **one-command synthetic seed**, versioned fixtures, predictable service emulators và safe request examples. Nếu developer dễ chạy test mà không cần production snapshot, data exposure giảm **mà không hạ chất lượng kiểm thử**.
+Provide a **one-command synthetic seed**, versioned fixtures, predictable service emulators, and safe request examples. When developers can easily run tests without a production snapshot, data exposure drops **without sacrificing test quality**.
 
-### 25.2. Build/test dependency không tự được truy cập dữ liệu
+### 25.2. Build/test dependencies must not gain automatic data access
 
-Một dependency post-install script hoặc test runner plugin có thể chạy commands và network. Dùng **dependency controls, lockfiles, sandboxing, approved package registries và least-privileged CI identities**; không đặt secret production cùng test workspace.
+A dependency post-install script or test runner plugin can execute commands and make network calls. Use **dependency controls, lockfiles, sandboxing, approved package registries, and least-privileged CI identities**; never keep production secrets alongside test workspaces.
 
-### 25.3. Phân biệt sandbox account với production-like account
+### 25.3. Distinguish sandbox accounts from production-like accounts
 
-Một “sandbox” SaaS có thể vẫn dùng **real customer email/phone** nếu import từ CRM, hoặc có valid API keys nối production. Classification phải dựa vào **actual data/credentials**, không vào environment name.
+A SaaS “sandbox” may still contain **real customer emails/phones** imported from CRM, or hold valid API keys wired to production. Classification must reflect **actual data/credentials**, not the environment name.
 
-## 26. Local developer data với đa tenant và phân quyền thử nghiệm
+## 26. Local developer data with multi-tenancy and authorization testing
 
-Một tập dữ liệu test cần thể hiện **tenant isolation**, nhưng không sử dụng hai tenants thật để tạo test cases.
+A test dataset needs to represent **tenant isolation**, without using two real tenants to build test cases.
 
 ### 26.1. Synthetic tenant matrix
 
-| Actor giả | Tenant | Record được truy cập | Kỳ vọng |
+| Fake actor | Tenant | Record accessed | Expectation |
 | --- | --- | --- | --- |
 | Customer Alpha | A | Order A-001 | Allow minimal status |
 | Customer Alpha | A | Order B-001 | Deny |
 | Support assigned A | A | Ticket A-101 | Allow approved fields |
 | Support unassigned A | A | Ticket A-102 | Deny |
 | Customer Beta | B | Order A-001 | Deny |
-| Admin synthetic | A/B theo scoped role | Record cấp cho task | Không wildcard mặc định |
-| Export service synthetic | A | Selected orders/time window | Projection/budget |
-| AI tool synthetic | A | Minimal status facts | No full profile |
+| Synthetic admin | A/B per scoped role | Task-granted record | No default wildcard |
+| Synthetic export service | A | Selected orders/time window | Projection/budget |
+| Synthetic AI tool | A | Minimal status facts | No full profile |
 
-### 26.2. Mô phỏng sensitive categories
+### 26.2. Simulating sensitive categories
 
-Tạo fake identity document layout hoặc fake payment instrument theo **test-only format**, gắn `is_synthetic=true` và không dùng số/giấy tờ có thể thuộc người thật. Nếu cần test detection, dùng **controlled synthetic marker strings** và verify DLP behavior; tránh lấy passport scan thật để “test OCR chính xác hơn”.
+Create fake identity document layouts or fake payment instruments using **test-only formats**, tagged `is_synthetic=true`, and never use numbers/documents that could belong to real people. To test detection, use **controlled synthetic marker strings** and verify DLP behavior; avoid taking real passport scans “to test OCR accuracy better.”
 
-### 26.3. Test authorization không cần customer production
+### 26.3. Testing authorization requires no production customers
 
-Hai tenants giả với resource IDs trùng và revoked role đủ phát hiện nhiều bug **IDOR, missing tenant joins, session pooling và RLS bypass**. Dữ liệu thật đôi khi còn che khuất lỗi vì có IDs duy nhất và ít edge-case relations.
+Two fake tenants with colliding resource IDs and revoked roles suffice to catch many **IDOR, missing tenant join, session pooling, and RLS bypass** bugs. Real data can even mask bugs because IDs are globally unique and edge-case relations are rarer.
 
-## 27. Data access theo profile: local, test, staging, production
+## 27. Data access by profile: local, test, staging, production
 
-Một ứng dụng Spring Boot có thể có profiles nhưng **profile name không phải security boundary**. Cần xác minh active datasource, credentials, network và data origin thực.
+A Spring Boot application may define profiles, yet **a profile name is not a security boundary**. Verify the actual active datasource, credentials, network, and data origin.
 
-### 27.1. Phân tách trách nhiệm
+### 27.1. Separation of responsibilities
 
-| Environment | Data mặc định | Quyền/app principal |
+| Environment | Default data | App role/principal |
 | --- | --- | --- |
 | Local developer | Synthetic test-only | Local restricted test role |
 | CI unit/integration | Synthetic seeded | Ephemeral CI test role |
-| Shared staging | Synthetic hoặc sanitized approved | Per-team scoped role |
-| Restricted test enclave | Approved sensitive subset | Case-specific access và retention |
+| Shared staging | Synthetic or approved sanitized | Per-team scoped role |
+| Restricted test enclave | Approved sensitive subset | Case-specific access and retention |
 | Production | Actual business data | Strict task/service roles |
 | DR/recovery | Actual backups/historical data | Separate incident/restore authority |
 
-### 27.2. Không fallback datasource lên production
+### 27.2. Never fall back datasources to production
 
-Nếu env var cho test DB thiếu, app nên **fail fast**, không tự lấy production URL từ global shell/secret store. Thêm runtime check **database host/account/instance identity, project allowlist, schema marker và network policy**; test failure paths.
+If a test DB environment variable is missing, the app should **fail fast**, never silently pick up a production URL from a global shell/secret store. Add runtime checks on **database host/account/instance identity, project allowlist, schema marker, and network policy**; test failure paths.
 
-### 27.3. Staging không tự là nơi đưa raw production
+### 27.3. Staging is not an automatic landing zone for raw production
 
-Một staging environment có thể có logging, vendor access, less restrictive IAM hoặc snapshots khác production. Nếu cần snapshot để thử release, phải qua **approved sanitize/controlled restore**; không coi “staging chỉ cho nhân viên” là bằng chứng đủ.
+A staging environment may have broader logging, vendor access, less restrictive IAM, or different snapshots than production. If a snapshot is needed for release testing, route it through **approved sanitization/controlled restore**; never treat “staging is internal-only” as sufficient evidence.
 
-### 27.4. Developer có quyền prod read không phải quyền xuất
+### 27.4. Production read access is not export authority
 
-JIT/break-glass production access có thể phục vụ vận hành; quyền đó không tự cho **export table, send to local, place in AI prompt hoặc store in ticket**. Cần **action-specific data export policy** và audit.
+JIT/break-glass production access supports operations; that privilege does not grant authority to **export tables, copy locally, paste into AI prompts, or store in tickets**. Enforce **action-specific data export policies** and audits.
 
-## 28. Policy-as-code cho Local developer data
+## 28. Policy-as-code for Local developer data
 
-Ví dụ YAML dưới đây là **chính sách nội bộ minh họa** cho một hệ thống quản lý development workspaces và data export approvals. Đây **không phải cấu hình có thể nạp trực tiếp** vào Spring Boot, Docker, MDM, DLP, cloud provider hay hệ thống pháp lý. Các tham chiếu **approved** chỉ có ý nghĩa khi được cấu hình, phê duyệt và kiểm chứng trong môi trường thật.
+The YAML below is an **illustrative internal policy** for a system governing development workspaces and data export approvals. It is **not a configuration that can be loaded directly** into Spring Boot, Docker, MDM, DLP, cloud providers, or legal systems. **`approved`** references are meaningful only when configured, approved, and verified in a real environment.
 
 ~~~yaml
 policy_id: local-developer-data-minimization-v3
 policy_version: 3
 state: APPROVED_POLICY
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Development và testing
+chapter: Development and testing
 topic: Local developer data
 
 sources_of_truth:
@@ -1144,21 +1144,21 @@ review_triggers:
   - lost_device_or_data_exposure_incident
 ~~~
 
-### 28.1. Một policy file không tự ngăn copy dữ liệu
+### 28.1. A policy file does not block data copying by itself
 
-Các mục như **production_database_endpoint_for_local_tests: DENY** cần được chuyển thành **network/credential permissions, application test-guard, approval workflow và runtime verification**. Một developer vẫn có thể dùng công cụ khác nếu IAM/egress không được thiết kế. Cần mapping **policy intent → actual PEP → observed outcome → evidence**.
+Items such as **`production_database_endpoint_for_local_tests: DENY`** must be translated into **network/credential permissions, application test-guards, approval workflows, and runtime verification**. A developer can still use another tool if IAM/egress is not designed properly. Map **policy intent → actual PEP → observed outcome → evidence**.
 
-### 28.2. Phân loại theo mục đích và từng copy
+### 28.2. Classify per purpose and per copy
 
-Một dataset sanitized có thể đủ cho SQL bug nhưng không được phép đưa vào AI coding assistant; device được quản lý nhưng cloud sync tool có thể không được duyệt. **Approval scoped cho một workflow không tự lan sang mọi ứng dụng đang chạy trên laptop**.
+A sanitized dataset may be permissible for a SQL bug yet prohibited inside an AI coding assistant; a device may be managed while a cloud sync tool is unapproved. **Approval scoped to one workflow does not automatically extend to every application running on the laptop**.
 
-### 28.3. Không dùng ví dụ làm chính sách pháp lý
+### 28.3. Do not treat examples as legal policy
 
-Không suy retention hay privacy jurisdiction từ nhãn CONFIDENTIAL/RESTRICTED. Các quy tắc thực về retention, data transfer và device monitoring cần **review theo pháp luật, hợp đồng, owner và loại record áp dụng**.
+Do not infer retention periods or privacy jurisdiction from CONFIDENTIAL/RESTRICTED labels. Actual rules on retention, data transfers, and device monitoring require **review under applicable laws, contracts, owners, and record classes**.
 
-## 29. Pseudocode: phê duyệt một bộ dữ liệu development
+## 29. Pseudocode: approving a development dataset
 
-Đoạn sau là **Python-like pseudocode** với interfaces giả định. Nó không chạy SQL thật, không tự truyền file, và không tạo cơ chế kiểm quyền production. Mục đích là mô tả **đúng thứ tự ra quyết định và bằng chứng**.
+The following is **Python-like pseudocode** with hypothetical interfaces. It runs no real SQL, transfers no files, and implements no production access control. Its purpose is to describe the **correct decision order and evidence**.
 
 ~~~python
 def request_developer_dataset(actor, task_ref, source_ref, services):
@@ -1249,21 +1249,21 @@ def request_developer_dataset(actor, task_ref, source_ref, services):
     }
 ~~~
 
-### 29.1. Chỉ cho pipeline nguồn tạo dataset
+### 29.1. Only the source pipeline creates datasets
 
-Sau ALLOW, một **trusted source-side processor** phải thực hiện projection/masking và kiểm resulting dataset; developer không được tự chuyển sang **SELECT * rồi kéo raw dump về local để mask**. Cần validate actual output fields, content categories, size, destination và rejected unknowns.
+After ALLOW, a **trusted source-side processor** must perform projection/masking and inspect the resulting dataset; developers must never switch to **`SELECT *` and pull a raw dump locally to mask**. Validate actual output fields, content categories, size, destination, and rejected unknowns.
 
-### 29.2. “Synthetic không đủ” phải có căn cứ
+### 29.2. “Synthetic is insufficient” must be substantiated
 
-Nếu bug chỉ là timestamp hoặc encoding, có thể tái hiện bằng **synthetic crafted record**. Không lấy lý do “khó debug” làm justification cho full production snapshot. Approval cần **chỉ rõ reproduction gap** và xem giải pháp ít dữ liệu hơn.
+If the bug is merely a timestamp or encoding issue, it can be reproduced with a **crafted synthetic record**. Never cite “hard to debug” as justification for a full production snapshot. Approval must **state the exact reproduction gap** and examine lower-data alternatives.
 
-### 29.3. Approval không cấp phép giữ vô hạn
+### 29.3. Approval does not authorize indefinite retention
 
-Một export được duyệt phải có **copy registry, expiry, review và cleanup evidence**. Khi task kết thúc sớm hoặc user withdraws authorization theo policy, có thể cần dừng sử dụng và xử lý copy trước TTL thông thường.
+An approved export must have a **copy registry, expiry, review, and cleanup evidence**. When a task ends early or a user withdraws authorization per policy, usage may need to stop and copies may need disposition before the standard TTL.
 
-## 30. Pseudocode: chuyển dữ liệu đã giảm và kiểm kết quả
+## 30. Pseudocode: transferring reduced data and verifying outputs
 
-Sau khi có plan được duyệt, bước execution cần **version-fenced read, source-side transform, schema/category validation và destination controls**. Đoạn mã giả sau minh họa logic, không triển khai encryption algorithm hay network transfers thực.
+Once a plan is approved, execution requires **version-fenced reads, source-side transforms, schema/category validation, and destination controls**. The pseudocode below illustrates logic and does not implement encryption algorithms or real network transfers.
 
 ~~~python
 def create_approved_debug_artifact(plan_ref, services):
@@ -1278,7 +1278,7 @@ def create_approved_debug_artifact(plan_ref, services):
     if source is None or source.version != plan.source_version:
         return {"status": "REVIEW", "reason": "source_version_changed"}
 
-    # Tất cả xử lý raw input diễn ra trong approved source-side zone.
+    # All raw input processing occurs inside the approved source-side zone.
     projected = services.source_reader.read_authorized_projection(
         source=source,
         field_allowlist=plan.allowed_fields,
@@ -1333,21 +1333,21 @@ def create_approved_debug_artifact(plan_ref, services):
     }
 ~~~
 
-### 30.1. Content validation không chứng minh anonymization
+### 30.1. Content validation does not prove anonymization
 
-Một scanner có thể không phát hiện **rare combinations, quasi-identifiers hoặc external linkage**. Những cơ chế như anonymization/pseudonymization cần **risk assessment dựa trên ngữ cảnh và mục đích**, không chỉ regex sạch.
+A scanner may miss **rare combinations, quasi-identifiers, or external linkage**. Techniques such as anonymization/pseudonymization require a **context- and purpose-based risk assessment**, not merely clean regex scans.
 
-### 30.2. Không log payload khi pipeline lỗi
+### 30.2. Do not log payloads on pipeline failure
 
-Một transform thất bại có thể tạo stack trace chứa raw row. Log chỉ **safe reason code, stage, field-path code và policy version**; raw evidence ở restricted processor nếu có thẩm quyền, không truyền vào ticket/default log.
+A failed transform can generate a stack trace containing raw rows. Log only **safe reason codes, stage, field-path codes, and policy version**; keep raw evidence inside the restricted processor if authorized, never in tickets/default logs.
 
-### 30.3. Mỗi bên nhận là một policy boundary
+### 30.3. Every recipient is a policy boundary
 
-Một artifact được phép trên managed laptop không tự được phép **upload sang cloud AI, external email hoặc CI shared runner**. Data contract có **allowed tools, recipients và onward sharing restrictions** theo task.
+An artifact permitted on a managed laptop is not automatically permitted for **upload to cloud AI, external email, or shared CI runners**. Data contracts define **allowed tools, recipients, and onward sharing restrictions** per task.
 
-## 31. Pseudocode: teardown và xác minh copy inventory
+## 31. Pseudocode: teardown and copy inventory verification
 
-**Cleanup** cần tránh hai lỗi: **xóa nhầm tài nguyên ngoài scope** và **báo xóa hoàn tất khi còn bản sao**. Đây là mã giả có guard và readback, không là lệnh xóa file hàng loạt hay secure erase thực tế.
+**Cleanup** must avoid two failures: **deleting out-of-scope resources** and **reporting deletion complete while copies remain**. This pseudocode uses guards and readback; it is not a bulk file deletion script or actual secure erase.
 
 ~~~python
 def close_development_data_case(task_ref, actor, services):
@@ -1384,7 +1384,7 @@ def close_development_data_case(task_ref, actor, services):
             expected_version=asset.version,
         )
 
-        # API ACK hoặc file delete request chưa phải verified cleanup.
+        # An API ACK or file delete request is not verified cleanup.
         observed = services.cleanup.readback_disposition_state(asset.safe_ref)
         if requested.accepted and observed.confirmed_in_scope:
             services.copy_ledger.mark_verified_disposed(asset.safe_ref)
@@ -1404,258 +1404,258 @@ def close_development_data_case(task_ref, actor, services):
     }
 ~~~
 
-### 31.1. Readback phải theo từng loại store
+### 31.1. Readback must match each store type
 
-- Với **file local**: kiểm path/permission/state và snapshot/backup mapping theo policy.
-- Với **database**: kiểm DB/schema/volume/snapshot, không chỉ bảng đã trống.
-- Với **Git**: xem current refs/history, remotes và caches trong scope.
-- Với **cloud sync**: kiểm version histories và provider deletion process khi hỗ trợ.
-- Với **AI/vendor**: phân biệt deletion request/acknowledgment và confirmed status có evidence.
-- Với **CI artifacts**: kiểm artifact expiration và runner workspace cleanup.
-- Với **quarantine evidence**: tôn trọng scoped legal hold và case retention.
+- For **local files**: verify path/permissions/state and snapshot/backup mapping per policy.
+- For **databases**: verify DB/schema/volumes/snapshots, not only empty tables.
+- For **Git**: inspect current refs/history, remotes, and caches in scope.
+- For **cloud sync**: inspect version histories and provider deletion processes where supported.
+- For **AI/vendors**: distinguish deletion request/acknowledgment from confirmed status with evidence.
+- For **CI artifacts**: verify artifact expiration and runner workspace cleanup.
+- For **quarantined evidence**: respect scoped legal holds and case retention.
 
-### 31.2. Nếu cleanup không thể xác minh, ghi UNKNOWN
+### 31.2. If cleanup cannot be verified, record UNKNOWN
 
-Một copy có thể nằm trên external laptop hoặc immutable backup, không có quyền kiểm. Báo **residual risk và owner follow-up**, không đánh dấu SUCCESS giả. Có thể áp **credential revocation/access restrictions** để giảm rủi ro trong khi chờ disposition.
+A copy may reside on an external laptop or immutable backup without inspection access. Report **residual risk and owner follow-up**, never mark a false SUCCESS. Apply **credential revocation/access restrictions** to mitigate risk while awaiting disposition.
 
-### 31.3. Không suy cryptographic erasure từ một flag
+### 31.3. Do not infer cryptographic erasure from a flag
 
-Một key bị disable không tự chứng minh các bản **đã decrypt hoặc dùng key khác** đã bị xóa. Crypto-shredding có điều kiện về **key domain/uniqueness, backup và surviving plaintext copies**, cần security review chuyên biệt.
+A disabled key does not prove copies **already decrypted or encrypted under another key** are gone. Crypto-shredding depends on **key domain/uniqueness, backups, and surviving plaintext copies**, requiring dedicated security review.
 
-## 32. Bộ kiểm thử âm/dương cho Local developer data
+## 32. Negative/positive test suite for Local developer data
 
-Dùng **synthetic fixtures và test secrets vô hiệu**. Không đưa production PII hoặc credential thật vào CI/IDE/AI chỉ để kiểm detector.
+Use **synthetic fixtures and disabled test secrets**. Never put production PII or real credentials into CI/IDE/AI just to test a detector.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T01 | Developer request full production DB dump cho UI bug | Deny; synthetic repro |
-| T02 | Purpose/owner của debug task thiếu | Deny/review |
-| T03 | User có quyền prod read nhưng không export | Deny local transfer |
-| T04 | Export plan fields vượt nhu cầu | Reject scope |
-| T05 | Source-side sanitizer chưa chạy | No local export |
-| T06 | Sanitizer báo clean nhưng có unknown nested JSON | Restrict/review |
-| T07 | Dataset hash email vẫn linkable | Không auto label PUBLIC |
-| T08 | Deterministic token mapping được xuất kèm dataset | Deny mapping transfer |
-| T09 | Dataset giả lẫn 1 real production record | Provenance/category FAIL |
-| T10 | Generator AI tái tạo rare real person | Privacy risk review |
-| T11 | Synthetic test fixture dùng valid prod API key | Secret scanner FAIL + response |
-| T12 | .env chứa live token dù .gitignore | Local credential policy FAIL |
-| T13 | Dev fixture được commit lên Git | Pre-commit/server-side scan FAIL |
-| T14 | Git history đã có secret nhưng current tree sạch | Incident/copy review |
-| T15 | LFS/CI giữ old customer CSV sau git rm | Disposition incomplete |
-| T16 | Docker container down nhưng named volume còn | Local inventory pending |
-| T17 | Docker image COPY customer dump trong layer | Build artifact scan FAIL |
-| T18 | Compose publish database ra public interface | Network posture FAIL |
-| T19 | Testcontainers profile connect nhầm production host | Hard fail before query |
-| T20 | CI logging full SQL bound phone | Metadata-only telemetry test FAIL |
-| T21 | Debugger screenshot hiện real identity document | Reject general sharing |
-| T22 | IDE extension upload raw workspace không approved | Provider/permission DENY |
-| T23 | AI coding assistant được đưa real support ticket | Prompt minimization FAIL |
-| T24 | Browser HAR có Cookie/Authorization header | Sanitize/protect, no general ticket |
-| T25 | Postman collection sync production OAuth refresh token | Secret/recipient control FAIL |
-| T26 | Clipboard history tự sync token | Device/tool policy violation |
-| T27 | Terminal command ghi password literal vào history | Secret handling violation |
-| T28 | Heap dump chứa full CustomerEntity | Restricted evidence workflow |
-| T29 | Local test screenshot có tên khách thật | Synthetic/crop/redact |
-| T30 | File raw CSV nằm trong personal cloud sync path | Deny/restrict transfer |
-| T31 | BYOD không đáp ứng device posture | Restricted data not allowed |
-| T32 | Shared workstation pair session còn token | Session cleanup/role checks |
-| T33 | Port-forward prod DB mở local tools không approved | Deny/incident review |
-| T34 | Staging DB chứa real PII nhưng tên sandbox | Classify actual content; restrict |
-| T35 | Quarantine folder có no TTL | Governance FAIL |
-| T36 | Test log có signed URL tới evidence | Safe ref/no bearer links |
-| T37 | Synthetic marker xuất hiện trong default error report | Diagnostics sanitization FAIL |
-| T38 | Test giả nhiều tenants, missing tenant predicate | Authorization negative test FAIL |
-| T39 | Deleted synthetic record còn trong local search index | Reindex/deletion guard test FAIL |
-| T40 | Backup restore đưa lại dataset đã disposed | Restore reconciliation FAIL |
-| T41 | Developer rời project nhưng local DB copy chưa inventory | Offboarding incomplete |
-| T42 | Remote dev workspace có auto-sync Downloads | Destination review needed |
-| T43 | DLP detector không đọc password-protected ZIP | UNKNOWN/UNSCANNABLE, không clean |
-| T44 | Quản trị viên muốn xóa toàn Docker volumes không scope | Cleanup operation DENY |
-| T45 | Support evidence giữ do legal hold | Restricted preservation; no normal use |
-| T46 | Vendor AI báo request ACK nhưng chưa xác nhận deletion | PENDING not VERIFIED |
-| T47 | Device encrypted nhưng raw dump trên Downloads | Still a minimization violation |
-| T48 | Static test credential trùng với production | Credential separation FAIL |
-| T49 | Export file gắn tên raw customer email | Filename classification test FAIL |
-| T50 | JSON sample là synthetic nhưng source URL chứa signed token | No-copy/secret check FAIL |
-| T51 | Query chỉ một row nhưng chứa passport scan | Field necessity FAIL |
-| T52 | Log chỉ safe event code và synthetic result | Positive diagnostic test PASS |
-| T53 | Testcontainers dùng generated multi-tenant DB | Positive integration test PASS |
-| T54 | Authorized restricted remote debug không tải raw local | Positive controlled workflow |
-| T55 | Case-specific approved transformed subset có TTL/copy ledger | Positive exception test |
-| T56 | Workspace teardown readback đầy đủ, residual ngoại lệ được ghi | Positive lifecycle test |
-| T57 | Synthetic performance dataset giữ schema/index skew tương đương | Positive correctness/performance |
-| T58 | Business task vẫn thành công khi giảm fields | Positive utility test |
+| T01 | Developer requests full production DB dump for UI bug | Deny; synthetic repro |
+| T02 | Debug task purpose/owner missing | Deny/review |
+| T03 | User has prod read privilege without export permission | Deny local transfer |
+| T04 | Export plan fields exceed necessity | Reject scope |
+| T05 | Source-side sanitizer has not run | No local export |
+| T06 | Sanitizer reports clean but unknown nested JSON exists | Restrict/review |
+| T07 | Dataset with hashed emails remains linkable | Do not auto-label PUBLIC |
+| T08 | Deterministic token mapping exported alongside dataset | Deny mapping transfer |
+| T09 | Fake dataset mixed with 1 real production record | Provenance/category FAIL |
+| T10 | AI generator reproduces a rare real person | Privacy risk review |
+| T11 | Synthetic test fixture uses a valid prod API key | Secret scanner FAIL + response |
+| T12 | `.env` holds live token despite `.gitignore` | Local credential policy FAIL |
+| T13 | Dev fixture committed to Git | Pre-commit/server-side scan FAIL |
+| T14 | Git history holds secret though current tree is clean | Incident/copy review |
+| T15 | LFS/CI retains old customer CSV after `git rm` | Disposition incomplete |
+| T16 | Docker container down but named volume persists | Local inventory pending |
+| T17 | Docker image `COPY`s customer dump into layer | Build artifact scan FAIL |
+| T18 | Compose publishes database to public interface | Network posture FAIL |
+| T19 | Testcontainers profile mistakenly connects to production host | Hard fail before query |
+| T20 | CI logs full SQL bound phone number | Metadata-only telemetry test FAIL |
+| T21 | Debugger screenshot displays real identity document | Reject general sharing |
+| T22 | IDE extension uploads raw workspace unapproved | Provider/permission DENY |
+| T23 | AI coding assistant given real support ticket | Prompt minimization FAIL |
+| T24 | Browser HAR contains Cookie/Authorization header | Sanitize/protect, no general ticket |
+| T25 | Postman collection syncs production OAuth refresh token | Secret/recipient control FAIL |
+| T26 | Clipboard history auto-syncs token | Device/tool policy violation |
+| T27 | Terminal command records literal password in history | Secret handling violation |
+| T28 | Heap dump contains full `CustomerEntity` | Restricted evidence workflow |
+| T29 | Local test screenshot shows real customer name | Synthetic/crop/redact |
+| T30 | Raw CSV file sits in personal cloud sync path | Deny/restrict transfer |
+| T31 | BYOD fails device posture | Restricted data not allowed |
+| T32 | Shared workstation pair session retains token | Session cleanup/role checks |
+| T33 | Port-forward opens prod DB to unapproved local tools | Deny/incident review |
+| T34 | Staging DB holds real PII under name `sandbox` | Classify actual content; restrict |
+| T35 | Quarantine folder has no TTL | Governance FAIL |
+| T36 | Test log contains signed URL to evidence | Safe ref/no bearer links |
+| T37 | Synthetic marker appears in default error report | Diagnostics sanitization FAIL |
+| T38 | Multi-tenant fake test missing tenant predicate | Authorization negative test FAIL |
+| T39 | Deleted synthetic record remains in local search index | Reindex/deletion guard test FAIL |
+| T40 | Backup restore brings back disposed dataset | Restore reconciliation FAIL |
+| T41 | Developer leaves project with uninventoried local DB copy | Offboarding incomplete |
+| T42 | Remote dev workspace auto-syncs Downloads | Destination review needed |
+| T43 | DLP detector cannot read password-protected ZIP | UNKNOWN/UNSCANNABLE, not clean |
+| T44 | Admin tries to delete all Docker volumes without scope | Cleanup operation DENY |
+| T45 | Support evidence retained under legal hold | Restricted preservation; no normal use |
+| T46 | AI vendor acknowledges request but has not confirmed deletion | PENDING not VERIFIED |
+| T47 | Device encrypted but raw dump sits in Downloads | Still a minimization violation |
+| T48 | Static test credential matches production | Credential separation FAIL |
+| T49 | Export file named with raw customer email | Filename classification test FAIL |
+| T50 | JSON sample is synthetic but source URL has signed token | No-copy/secret check FAIL |
+| T51 | Query fetches one row yet includes passport scan | Field necessity FAIL |
+| T52 | Log records only safe event code and synthetic result | Positive diagnostic test PASS |
+| T53 | Testcontainers uses generated multi-tenant DB | Positive integration test PASS |
+| T54 | Authorized restricted remote debug pulls no raw locally | Positive controlled workflow |
+| T55 | Case-specific approved transformed subset has TTL/copy ledger | Positive exception test |
+| T56 | Workspace teardown readback complete, residual exceptions noted | Positive lifecycle test |
+| T57 | Synthetic performance dataset preserves schema/index skew | Positive correctness/performance |
+| T58 | Business task still succeeds with reduced fields | Positive utility test |
 
-### 32.1. Kiểm thử đường dữ liệu, không chỉ hàm redact
+### 32.1. Test the data path, not just the redaction function
 
-Một pipeline có thể redact đúng trong code nhưng **ORM debug/logger, SQL driver, Git, CI runner, IDE plugin, AI assistant hoặc cloud backup** vẫn lưu raw dữ liệu trước/sau đó. Test phải đi qua **source → extract → transform → workspace → tool/SDK → artifact → sync → cleanup**.
+A pipeline may redact properly in code while **ORM debug/loggers, SQL drivers, Git, CI runners, IDE plugins, AI assistants, or cloud backups** still store raw data before or after. Tests must traverse **source → extract → transform → workspace → tool/SDK → artifact → sync → cleanup**.
 
-### 32.2. Dùng synthetic marker có kiểm soát
+### 32.2. Use controlled synthetic markers
 
-Tạo marker giả như **SYNTHETIC_TEST_CREDENTIAL_ONLY** hoặc **synthetic@example.test** để phát hiện vô tình ghi log. Những marker này không được dùng cho endpoint có credential thật. Nếu cần kiểm detector ở format khó, dùng **test-owned fixtures không thuộc người thật**, không sao chép passport/phone production.
+Create fake markers such as **`SYNTHETIC_TEST_CREDENTIAL_ONLY`** or **`synthetic@example.test`** to detect accidental logging. Never use these markers against endpoints holding real credentials. To test detectors on complex formats, use **test-owned fixtures belonging to no real person**, never copied production passports/phones.
 
-### 32.3. Test cả outcome nghiệp vụ
+### 32.3. Test business outcomes as well
 
-Một chính sách cấm mọi dataset ngoài source có thể làm developer không tái hiện được lỗi và khuyến khích shadow copies. Positive tests cần chứng minh **synthetic fixtures bắt được regression**, remote debug hoàn thành khi có approval, performance đúng workload và cleanup không xóa nhầm project khác.
+A policy banning all non-source datasets can block developers from reproducing bugs and encourage shadow copies. Positive tests must prove **synthetic fixtures catch regressions**, remote debugging succeeds when approved, performance matches workload, and cleanup does not wipe other projects.
 
-## 33. KPI: đo rủi ro, phạm vi và Developer Experience
+## 33. KPIs: measuring risk, coverage, and Developer Experience
 
-| KPI | Phép đo gợi ý | Lưu ý |
+| KPI | Suggested measurement | Caveats |
 | --- | --- | --- |
-| **Synthetic-first coverage** | Dev/test workflows dùng synthetic approved / all discovered | Shadow workflows có thể thiếu |
-| **Restricted local copy count** | Verified active sensitive local copies theo scope | Không coi zero nếu không scan được |
-| **Source-side minimization rate** | Approved exports xử lý trước khi transfer / total real-data exports | Local masking không tính |
-| **Local data provenance coverage** | Copies có source/category/owner/purpose / discovered | Không bỏ UNKNOWN khỏi mẫu |
-| **Time to synthetic reproduction** | Từ bug tới fixture tái hiện được | Cần đo correctness |
-| **Secrets-in-artifacts incidents** | Verified leaks trong Git/CI/IDE logs | Scanner có blind spots |
-| **Device compliance for exceptions** | Approved sensitive workspaces trên managed devices | Không tự chứng minh data necessity |
-| **Data-copy lineage coverage** | Local/remote copies tracked / all discovered copies | Backup/AI/clipboard có thể UNKNOWN |
-| **Expired dataset backlog** | Copies quá TTL chưa disposed | Hold hợp lệ báo riêng |
-| **Verified cleanup rate** | Copies có observed disposition / due copies | Request/ACK không là verified |
-| **Re-identification review coverage** | Sanitized subsets đã review risk / subsets approved | Masking không tự anonymous |
-| **AI/external recipient compliance** | Transfers tới approved tools/tenants / observed transfers | Unobserved egress phải báo |
-| **ORM/API diagnostics safety** | Tested paths không raw PII logs / tested paths | Tests synthetic không bảo đảm mọi payload |
-| **Unsupported file ratio** | UNKNOWN/UNSCANNABLE local assets / discovered | 0 matches không là 0 risk |
-| **Sandbox isolation** | Test DBs/roles được xác minh tách production | Network bypass vẫn cần kiểm |
-| **Offboarding data closure** | Projects/devices có copy disposition evidence | Thiếu dữ liệu inventory là gap |
-| **Developer task completion** | Approved dev tasks solved with safe data | Deny-all có thể phá chất lượng |
-| **Performance overhead** | Latency/provision/cleanup cost | Phải cân bằng với privacy risk |
-| **Incident response completeness** | Secret rotation, copy mapping, lifecycle actions | “Token removed” chưa đủ |
+| **Synthetic-first coverage** | Dev/test workflows using approved synthetic / all discovered | Shadow workflows may be missing |
+| **Restricted local copy count** | Verified active sensitive local copies in scope | Do not treat unscannable as zero |
+| **Source-side minimization rate** | Approved exports processed pre-transfer / total real-data exports | Local masking does not count |
+| **Local data provenance coverage** | Copies with source/category/owner/purpose / discovered | Do not drop UNKNOWN from denominator |
+| **Time to synthetic reproduction** | From bug to reproducible fixture | Must also measure correctness |
+| **Secrets-in-artifacts incidents** | Verified leaks in Git/CI/IDE logs | Scanners have blind spots |
+| **Device compliance for exceptions** | Approved sensitive workspaces on managed devices | Does not prove data necessity |
+| **Data-copy lineage coverage** | Tracked local/remote copies / all discovered copies | Backup/AI/clipboard may be UNKNOWN |
+| **Expired dataset backlog** | Copies past TTL not yet disposed | Valid holds reported separately |
+| **Verified cleanup rate** | Copies with observed disposition / due copies | Request/ACK is not verified |
+| **Re-identification review coverage** | Sanitized subsets risk-reviewed / approved subsets | Masking is not auto-anonymous |
+| **AI/external recipient compliance** | Transfers to approved tools/tenants / observed transfers | Unobserved egress must be reported |
+| **ORM/API diagnostics safety** | Tested paths without raw PII logs / tested paths | Synthetic tests do not cover all payloads |
+| **Unsupported file ratio** | UNKNOWN/UNSCANNABLE local assets / discovered | 0 matches is not 0 risk |
+| **Sandbox isolation** | Test DBs/roles verified separated from production | Network bypass still needs checks |
+| **Offboarding data closure** | Projects/devices with copy disposition evidence | Missing inventory is a gap |
+| **Developer task completion** | Approved dev tasks solved with safe data | Deny-all can hurt quality |
+| **Performance overhead** | Latency/provision/cleanup cost | Must balance against privacy risk |
+| **Incident response completeness** | Secret rotation, copy mapping, lifecycle actions | “Token removed” is insufficient |
 
-### 33.1. Ví dụ mẫu số
+### 33.1. Denominator example
 
-Giả sử team phát hiện **160 developer data workflows**: **100** chạy với synthetic fixtures được duyệt và tests verified; **25** dùng dữ liệu masked nhưng chưa đánh giá re-identification; **15** dùng staging không rõ provenance; **12** là remote debug có case approval nhưng chưa kiểm copy paths; **8** legacy scripts không owner. Khi đó **verified synthetic-first coverage = 100/160 = 62,5%**. Các nhóm còn lại cần được phân loại **verified restricted, pending review hoặc UNKNOWN**, không được bỏ khỏi mẫu số để báo 100%.
+Suppose a team discovers **160 developer data workflows**: **100** run with approved synthetic fixtures and verified tests; **25** use masked data without a re-identification assessment; **15** use staging with unclear provenance; **12** are case-approved remote debug sessions without checked copy paths; **8** are unowned legacy scripts. Then **verified synthetic-first coverage = 100/160 = 62.5%**. The remaining groups must be classified as **verified restricted, pending review, or UNKNOWN**—never excluded from the denominator to report 100%.
 
-### 33.2. Số raw copies được phát hiện không phải số raw copies tồn tại
+### 33.2. Discovered raw copies are not all existing raw copies
 
-Nếu endpoint scanner tìm thấy 0 production dumps, vẫn có thể có **encrypted archive, VM snapshot, AI prompt history, removable drive hoặc cloud backup** ngoài coverage. Dashboard nên ghi rõ **device/tool coverage và last verified time**, không tuyên bố zero rủi ro toàn hệ thống.
+If an endpoint scanner finds 0 production dumps, there may still be **encrypted archives, VM snapshots, AI prompt histories, removable drives, or cloud backups** outside coverage. Dashboards should state **device/tool coverage and last verified time**, rather than claiming zero system-wide risk.
 
-### 33.3. Chất lượng test là chiều quan trọng
+### 33.3. Test quality is a critical dimension
 
-Một synthetic dataset có thể an toàn nhưng quá đơn giản, không bắt bugs về **Unicode, nulls, concurrency, tenant joins, schema drift và numeric precision**. Đo **regression detection/coverage, reproducibility và time-to-fix** song hành với sensitive data exposure.
+A synthetic dataset can be safe yet too simplistic, missing bugs involving **Unicode, nulls, concurrency, tenant joins, schema drift, and numeric precision**. Measure **regression detection/coverage, reproducibility, and time-to-fix** alongside sensitive data exposure.
 
-### 33.4. Không biến metrics thành giám sát nhân viên quá mức
+### 33.4. Do not turn metrics into excessive employee surveillance
 
-Đo **policy outcomes ở cấp project/workflow và safe aggregate**, tránh thu full personal desktop history, filenames/URLs hoặc screenshots nếu không có authority/purpose. Dashboard data cũng cần IAM và retention.
+Measure **policy outcomes at the project/workflow level and in safe aggregates**, avoiding collection of full personal desktop histories, filenames/URLs, or screenshots without authority/purpose. Dashboard data also requires IAM and retention.
 
-## 34. Governance, trách nhiệm và phê duyệt
+## 34. Governance, responsibilities, and approvals
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Product/Engineering owner** | Xác nhận bug/test objective và required data |
+| **Product/Engineering owner** | Confirm bug/test objective and required data |
 | **Data owner** | Approved fields/records, classification, necessity |
-| **Data steward** | Source inventory, lineage, data quality và synthetic mappings |
-| **Security/Endpoint team** | Device posture, EDR/MDM, permissions, egress, incident |
+| **Data steward** | Source inventory, lineage, data quality, and synthetic mappings |
+| **Security/Endpoint team** | Device posture, EDR/MDM, permissions, egress, incidents |
 | **Privacy/Legal/Records** | Processing purpose, retention/hold, transfer restrictions |
-| **Developer team** | Không copy raw tùy tiện; viết fixtures và cleanup |
+| **Developer team** | Never copy raw ad hoc; write fixtures and perform cleanup |
 | **DBA/Data platform** | Source-side projection/sanitization, DB roles, backups |
-| **QA/Test architect** | Synthetic fixtures realistic và test coverage |
+| **QA/Test architect** | Realistic synthetic fixtures and test coverage |
 | **CI/DevOps** | Runner isolation, secret scanning, artifact expiry |
-| **SRE/Observability** | Safe logs, trace, heap/crash dump policies |
+| **SRE/Observability** | Safe logs, traces, heap/crash dump policies |
 | **AI tool owner** | Approved provider/tenant, agent scope, prompt retention |
 | **IT/Device owner** | Laptop and local backup/sync configuration |
 | **Incident Response** | Credential revocation, data exposure triage |
-| **Independent assessor** | Sampled evidence, coverage gaps và exceptions |
+| **Independent assessor** | Sampled evidence, coverage gaps, and exceptions |
 
-### 34.1. Các trigger cần review lại
+### 34.1. Re-review triggers
 
-- Một **data source, field category, production endpoint hoặc credential type** mới.
-- Thay **local DB tool, Docker/Podman engine, IDE, debugger, extension hoặc AI assistant**.
-- Bổ sung **cloud sync, remote development, APM, crash upload hoặc vendor processor**.
-- Chuyển sang **personal/BYOD device**, thay device ownership/MDM posture.
-- Thay **sanitization algorithm, synthetic generator hoặc schema**.
-- Thêm **CI runner, third-party test environment, load test dataset hoặc export recipient**.
-- Thay **retention, legal hold, erasure, backup/restore hoặc offboarding**.
-- Có **raw secret/PII in Git/logs/AI/ticket** hoặc incident cần response.
-- Một scanner mất quyền/hỏng khiến coverage UNKNOWN.
-- Một production-derived dataset đã dùng ngoài task được duyệt.
+- A new **data source, field category, production endpoint, or credential type**.
+- Changes to **local DB tools, Docker/Podman engines, IDEs, debuggers, extensions, or AI assistants**.
+- Adding **cloud sync, remote development, APM, crash uploads, or vendor processors**.
+- Moving to **personal/BYOD devices**, or changes in device ownership/MDM posture.
+- Changes to **sanitization algorithms, synthetic generators, or schemas**.
+- Adding **CI runners, third-party test environments, load test datasets, or export recipients**.
+- Changes to **retention, legal holds, erasure, backup/restore, or offboarding**.
+- A **raw secret/PII leak in Git/logs/AI/tickets** or an incident requiring response.
+- A scanner losing permissions/failing, leaving coverage UNKNOWN.
+- A production-derived dataset used outside its approved task.
 
-### 34.2. Exceptions phải hữu hạn
+### 34.2. Exceptions must be bounded
 
-Ngoại lệ cần **đúng issue/task, exact rows/fields, actor/device, approved purpose, source-side transformation, expiration, reviewed recipient tools, backup impacts và owner cleanup**. “Đội backend cần production data để debug” không phải approval đủ scope.
+Exceptions require **specific issue/task, exact rows/fields, actor/device, approved purpose, source-side transformation, expiration, reviewed recipient tools, backup impacts, and cleanup owner**. “The backend team needs production data to debug” is not a properly scoped approval.
 
-### 34.3. Tách quyền tạo extract, nhận extract và xác minh cleanup
+### 34.3. Separate authority for creating extracts, receiving extracts, and verifying cleanup
 
-Người được quyền quản trị production DB không tự quyết copy toàn dữ liệu về laptop; người review mask quality có thể không cần xem raw values; người xác nhận dọn dữ liệu không nhất thiết phải giữ bản raw. **Separation of duties** giảm accidental misuse và insider compromise.
+Someone authorized to administer a production DB should not unilaterally copy all data to a laptop; someone reviewing mask quality may not need to see raw values; someone confirming data cleanup does not necessarily need to hold the raw copy. **Separation of duties** reduces accidental misuse and insider compromise.
 
-## 35. Kế hoạch triển khai an toàn theo giai đoạn
+## 35. Phased safe implementation plan
 
-### 35.1. Giai đoạn A — Discover và thiết lập golden path
+### 35.1. Phase A — Discover and establish the golden path
 
-1. Liệt kê **developer tools và data surfaces** theo project.
-2. Xác định **actual data categories/source provenance** trong current fixtures.
-3. Phân loại **raw production copies, sanitized derivatives, synthetic data và unknown assets**.
-4. Tạo **reproducible synthetic generators** cho database/API/message/screenshot.
-5. Cung cấp **one-command local environment setup** với test-only dependencies.
-6. Gắn **owners/retention/cleanup instructions** vào dev workspace contracts.
-7. Tạo **safe bug reporting template** không yêu cầu full HTTP body.
+1. Inventory **developer tools and data surfaces** per project.
+2. Identify **actual data categories/source provenance** in current fixtures.
+3. Classify **raw production copies, sanitized derivatives, synthetic data, and unknown assets**.
+4. Build **reproducible synthetic generators** for databases/APIs/messages/screenshots.
+5. Provide a **one-command local environment setup** with test-only dependencies.
+6. Attach **owners/retention/cleanup instructions** to dev workspace contracts.
+7. Create a **safe bug-reporting template** that does not require full HTTP bodies.
 
-### 35.2. Giai đoạn B — Guardrails trước phát sinh
+### 35.2. Phase B — Preventive guardrails
 
-1. Chặn **production DB endpoints** trong test profile/network policy.
-2. Bật **repo/CI secret and sensitive fixture scanning** và classify artifacts.
-3. Cấu hình **logging metadata-only**; kiểm JDBC/Hibernate, HTTP và APM.
-4. Thêm checks cho **Docker image layers, volumes và exposed local ports**.
-5. Đánh giá **IDE extensions/AI tooling/cloud sync recipients**.
-6. Chuẩn hóa **approved sanitized/export pipeline** trong source-controlled zone.
-7. Áp **managed device requirements** cho case exception.
+1. Block **production DB endpoints** in test profiles/network policies.
+2. Enable **repo/CI secret and sensitive fixture scanning** and classify artifacts.
+3. Configure **metadata-only logging**; inspect JDBC/Hibernate, HTTP, and APM.
+4. Add checks for **Docker image layers, volumes, and exposed local ports**.
+5. Evaluate **IDE extensions/AI tooling/cloud sync recipients**.
+6. Standardize the **approved sanitized/export pipeline** inside a source-controlled zone.
+7. Enforce **managed device requirements** for exception cases.
 
-### 35.3. Giai đoạn C — Restricted exception và lifecycle
+### 35.3. Phase C — Restricted exceptions and lifecycle
 
-1. Ưu tiên **remote in-place debug** với scoped access.
-2. Chỉ tạo local copy khi **synthetic không tái hiện và remote không đủ**.
-3. Review **row/field/time necessity, re-identification và approval**.
-4. Ghi **source→copy→recipient lineage** và hard expiry/cleanup owner.
-5. Kiểm **backup/sync/AI/CI tool paths** trước truyền.
-6. Tạo **safe evidence** cho validation và cleanup; phân biệt pending/verified.
-7. Tập diễn tập **lost device, Git secret leak và test dump incident**.
+1. Prioritize **remote in-place debugging** with scoped access.
+2. Create local copies only when **synthetic cannot reproduce and remote is insufficient**.
+3. Review **row/field/time necessity, re-identification, and approval**.
+4. Record **source→copy→recipient lineage** and hard expiry/cleanup owner.
+5. Inspect **backup/sync/AI/CI tool paths** prior to transfer.
+6. Produce **safe evidence** for validation and cleanup; distinguish pending/verified.
+7. Run tabletop drills for **lost devices, Git secret leaks, and test dump incidents**.
 
-### 35.4. Giai đoạn D — Continuous assurance
+### 35.4. Phase D — Continuous assurance
 
-1. Reconcile **copy inventories và per-device/project approvals**.
-2. Test **synthetic data quality và các bypass/sync paths**.
-3. Đo **privacy compliance cùng developer productivity**.
-4. Theo dõi **expired datasets, old Docker volumes, stale IDE/caches và CI artifacts** theo scope.
-5. Review **new vendors, IDE/AI features, credentials, backup/restore policies**.
-6. Báo cáo **verified, pending, unknown và residual copies**.
-7. Dừng/đổi hướng workflow khi policy không thể đảm bảo minimization cần thiết.
+1. Reconcile **copy inventories and per-device/project approvals**.
+2. Test **synthetic data quality and bypass/sync paths**.
+3. Measure **privacy compliance alongside developer productivity**.
+4. Track **expired datasets, old Docker volumes, stale IDE caches, and CI artifacts** within scope.
+5. Review **new vendors, IDE/AI features, credentials, and backup/restore policies**.
+6. Report **verified, pending, unknown, and residual copies**.
+7. Halt or redirect workflows when policy cannot guarantee required minimization.
 
-### 35.5. Rollback không đồng nghĩa mở production data
+### 35.5. Rollback does not mean opening production data
 
-Nếu synthetic seed pipeline gặp lỗi, có thể **rollback generator hoặc dùng approved remote debug**, không cho phép toàn team import raw production dump “tạm vài ngày” mà thiếu controls. Kế hoạch rollback phải có **business continuity và dữ liệu tối thiểu**.
+If a synthetic seed pipeline breaks, **roll back the generator or use approved remote debugging**—never let the whole team import raw production dumps “for a few days” without controls. Rollback plans must preserve both **business continuity and data minimization**.
 
-## 36. Case study: tải database production về laptop để debug một đơn hàng
+## 36. Case study: downloading a production database to a laptop to debug one order
 
-**Bối cảnh:** một nền tảng bán lẻ dùng Spring Boot, PostgreSQL, Redis, Kafka và service upload ảnh. Một bug khiến vài đơn giao hàng hiển thị trạng thái DELAYED sai. Một developer có quyền production read tạo **full PostgreSQL dump** rồi đưa vào laptop công ty để tái hiện lỗi. Dữ liệu gồm:
-- Hồ sơ liên hệ khách hàng, địa chỉ giao hàng và ghi chú hỗ trợ.
-- Một số dòng có **identity-document references, financial flags và secrets trong integration settings**.
-- Nhiều tenants và hàng năm lịch sử.
-- Bảng event/outbox, retry payloads và soft-deleted rows.
+**Context:** A retail platform runs Spring Boot, PostgreSQL, Redis, Kafka, and an image upload service. A bug causes some delivery orders to display an incorrect `DELAYED` status. A developer with production read access takes a **full PostgreSQL dump** and loads it onto a corporate laptop to reproduce the defect. The data includes:
+- Customer contact records, delivery addresses, and support notes.
+- Some rows containing **identity-document references, financial flags, and secrets in integration settings**.
+- Multiple tenants and years of history.
+- Event/outbox tables, retry payloads, and soft-deleted rows.
 
-Developer import dump vào Docker volume, bật Hibernate bind logging, chụp screenshot lỗi, đưa sample SQL result vào issue tracker và nhờ AI coding assistant phân tích full stack trace. Repo không commit dump nhờ .gitignore, nhưng máy có **automatic cloud backup** và Docker volume vẫn còn sau khi container bị dừng. Vài tuần sau developer rời dự án.
+The developer imports the dump into a Docker volume, enables Hibernate bind logging, takes an error screenshot, pastes sample SQL results into an issue tracker, and asks an AI coding assistant to analyze the full stack trace. The repo avoids committing the dump thanks to `.gitignore`, yet the machine has **automatic cloud backup** and the Docker volume remains after stopping the container. Weeks later, the developer leaves the project.
 
-### 36.1. Vấn đề theo ranh giới dữ liệu
+### 36.1. Issues by data boundary
 
-| Ranh giới | Sai sót | Tác động |
+| Boundary | Mistake | Impact |
 | --- | --- | --- |
-| Production → laptop | Full dump không cần | Raw PII/secrets được sao chép |
-| Data inventory | Không có source/copy ledger | Không biết dữ liệu ở đâu |
-| Docker | Named volume persistent | Delete SQL file không dọn DB |
-| ORM logs | Bind values in console | Raw contact/order IDs ra log |
-| Issue tracker | Screenshot/SQL sample thật | Người khác/indexer có quyền |
-| AI assistant | Stack trace có query params | Thêm provider/copy |
-| Cloud backup | Folder local được sync | Provider versions/retention unknown |
-| Git | .gitignore nhưng raw file vẫn trên disk | Misplaced trust |
-| Tenant access | Full multi-tenant dataset | Scope vượt bug |
-| Offboarding | Dữ liệu vẫn trong volume/cache | Residual access risk |
-| Soft delete | Historical deleted rows trong dump | Reuse ngoài current purpose |
+| Production → laptop | Unnecessary full dump | Raw PII/secrets copied |
+| Data inventory | No source/copy ledger | Unknown where data resides |
+| Docker | Persistent named volume | Deleting SQL file does not clean DB |
+| ORM logs | Bind values in console | Raw contacts/order IDs logged |
+| Issue tracker | Real screenshot/SQL sample | Other users/indexers gain access |
+| AI assistant | Stack trace with query params | Extra provider/copy created |
+| Cloud backup | Local folder synced | Provider versions/retention unknown |
+| Git | `.gitignore` leaves raw file on disk | Misplaced trust |
+| Tenant access | Full multi-tenant dataset | Scope exceeds the bug |
+| Offboarding | Data stays in volume/cache | Residual access risk |
+| Soft delete | Historical deleted rows in dump | Reuse beyond current purpose |
 
-### 36.2. Nguyên nhân kỹ thuật thực sự
+### 36.2. Actual technical root cause
 
-Sau khi phân tích bằng **synthetic reproduction**, bug là một JOIN trạng thái sự kiện không có **tenant_id** trong join predicate và xử lý out-of-order events không kiểm version. Trường hợp này có thể tái hiện bằng **hai tenants giả trùng order_ref** và event timestamp khác thứ tự, không cần customer real data.
+After analyzing via **synthetic reproduction**, the bug is an event-state JOIN missing **`tenant_id`** in the join predicate and out-of-order event processing lacking version checks. This scenario is reproducible using **two fake tenants sharing `order_ref`** and out-of-order event timestamps, with zero real customer data.
 
-### 36.3. Kiến trúc sửa
+### 36.3. Remediation architecture
 
 ~~~mermaid
 flowchart TD
@@ -1676,171 +1676,170 @@ flowchart TD
     CLEAN --> EVIDENCE[Verified/pending/residual evidence]
 ~~~
 
-### 36.4. Containment và remediation của bản dump cũ
+### 36.4. Containment and remediation of the old dump
 
-1. Báo **Security/Privacy/Engineering owner** theo incident process; không tự gửi thêm raw copy để chứng minh.
-2. Xác minh **các thiết bị, Docker volumes, folders, IDE history, Git, CI, ticket, AI và backup** liên quan trong phạm vi cho phép.
-3. **Contain** quyền truy cập, sync/egress khi cần; không chạy script xóa vô tội vạ làm mất evidence hợp lệ.
-4. Kiểm có **credential sống** trong dump/log; rotate/revoke theo owner và đánh giá usage.
-5. Gỡ/hạn các bản **issue tracker/screenshot/AI** theo process đúng recipient, phân biệt ACK vs confirmed.
-6. Xử lý **local DB dump/volume/log/temporary data** theo disposal procedure có kiểm chứng.
-7. Đánh giá **backup versions và legal holds** trước khi quyết định xóa; ghi residual copies.
-8. Thay root-cause test bằng **synthetic multi-tenant fixture**.
-9. Cập nhật **DB export policy, test datasource guards, logging và developer golden path**.
-10. Đưa **safe incident evidence** vào copy ledger, đặt owner và review date.
+1. Notify the **Security/Privacy/Engineering owner** per incident process; do not send extra raw copies as proof.
+2. Identify **involved devices, Docker volumes, folders, IDE history, Git, CI, tickets, AI tools, and backups** within authorized scope.
+3. **Contain** access and sync/egress as needed; never run indiscriminate delete scripts that destroy valid evidence.
+4. Check for **live credentials** in the dump/logs; rotate/revoke via owners and assess usage.
+5. Remove/restrict **issue tracker/screenshot/AI** copies via proper recipient processes, distinguishing ACK vs confirmed.
+6. Dispose of **local DB dumps/volumes/logs/temporary data** under a verifiable disposal procedure.
+7. Evaluate **backup versions and legal holds** before deciding on deletion; record residual copies.
+8. Replace the root-cause test with a **synthetic multi-tenant fixture**.
+9. Update **DB export policies, test datasource guards, logging, and developer golden paths**.
+10. Record **safe incident evidence** in the copy ledger with an owner and review date.
 
-### 36.5. Báo cáo chính xác sau sự cố
+### 36.5. Accurate post-incident reporting
 
-Một báo cáo đáng tin có thể nêu: “Regression đã tái hiện và sửa bằng synthetic fixtures; API test không còn tải raw customer columns; local workspace và named volume trong scope đã được readback disposition; issue tracker attachment đã được hạn quyền. Cloud backup/AI provider copies được theo dõi qua yêu cầu xử lý riêng, hiện trạng còn chờ xác nhận.” Không nói **“đã xóa hoàn toàn mọi dữ liệu”** khi chưa xác minh được từng recipient/backup.
+A credible report might state: “The regression was reproduced and fixed using synthetic fixtures; API tests no longer load raw customer columns; in-scope local workspaces and named volumes underwent readback disposition; issue tracker attachments were access-restricted. Cloud backup/AI provider copies are tracked under separate disposition requests, currently awaiting confirmation.” Never claim **“all data was completely erased everywhere”** without verification across every recipient/backup.
 
-## 37. Bài tập thực hành có đáp án định hướng
+## 37. Practice exercise with guided answers
 
-### 37.1. Đề bài
+### 37.1. Prompt
 
-Bạn xây môi trường local cho nền tảng học trực tuyến với **Spring Boot, PostgreSQL, Redis, Kafka, object storage emulator, một OCR service, một AI coding assistant** và CI runners. Các nguồn có:
+You are building a local environment for an online learning platform using **Spring Boot, PostgreSQL, Redis, Kafka, an object storage emulator, an OCR service, an AI coding assistant**, and CI runners. Sources include:
 
-- **A:** students: email, phone, date_of_birth, verified_ID_document.
-- **B:** enrollments: course_ref, status, next_action.
-- **C:** billing: invoice_status, payment_token, masked_card_reference.
-- **D:** support tickets: free-text notes, screenshots, attachments.
-- **E:** logs/events/CDC: before/after values, retry messages, DLQs.
-- **F:** learning analytics: cohort statistics, model embeddings.
-- **G:** secrets: dev/test/prod API credentials, private keys và auth tokens.
+- **A:** `students`: email, phone, date_of_birth, verified_ID_document.
+- **B:** `enrollments`: course_ref, status, next_action.
+- **C:** `billing`: invoice_status, payment_token, masked_card_reference.
+- **D:** `support tickets`: free-text notes, screenshots, attachments.
+- **E:** `logs/events/CDC`: before/after values, retry messages, DLQs.
+- **F:** `learning analytics`: cohort statistics, model embeddings.
+- **G:** `secrets`: dev/test/prod API credentials, private keys, and auth tokens.
 
-Một team đang dùng **full staging DB snapshot từ production**, chứa cả deleted students, để tích hợp UI; Docker Compose có persistent volume, developer gọi chatbot bằng stack trace, CI upload all test reports, một số laptop tự backup Documents lên cloud. Khi student yêu cầu xóa, team chỉ truncate local main table.
+A team is currently using a **full staging DB snapshot from production**, including deleted students, for UI integration; Docker Compose uses a persistent volume, developers query a chatbot with stack traces, CI uploads all test reports, and some laptops automatically back up Documents to the cloud. When a student requests erasure, the team only truncates the local main table.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định **data categories/labels** cho A–G và các derived copies.
-2. Lập **source→local tool→copy→recipient map**.
-3. Thiết kế **golden synthetic seed** với multi-tenant/soft-deleted/revoked actors.
-4. Viết ít nhất **10 edge cases** mà synthetic fixtures nên chứa.
-5. Phân tích vì sao **staging snapshot** chưa đương nhiên là sanitized.
-6. Đưa ra **query projection** cho màn hình enrollment status.
-7. Giải thích vì sao **hash(email)** không tự anonymous.
-8. Thiết kế **Docker/Testcontainers local DB** chỉ dùng test credentials.
-9. Ngăn **test profile fallback tới production datasource**.
-10. Thiết kế **safe HTTP/SQL/exception logging**.
-11. Kiểm IDE, shell, clipboard, browser, screenshots và Postman histories.
-12. Kiểm Git/CI/runner artifacts và scanner false negatives.
-13. Phân loại **AI coding assistant workspace**, exact provider/tenant.
-14. Thiết kế **restricted in-place debugging path** cho bug thật sự data-dependent.
-15. Đặt yêu cầu cho **local exception approval** và source-side transform.
-16. Lập kế hoạch **retention/TTL/quarantine/cleanup** cho raw/derived assets.
-17. Phác họa **deletion propagation** đến Redis, Kafka, logs, OCR, vectors, backups.
-18. Viết ít nhất **20 negative tests** (chọn từ test catalogue bài).
-19. Thiết kế KPI: synthetic coverage, copy lineage, cleanup, utility và unknowns.
-20. Viết **status report** phân biệt verified actions, pending provider copies và residual risks.
+1. Define **data categories/labels** for A–G and derived copies.
+2. Map **source → local tool → copy → recipient**.
+3. Design a **golden synthetic seed** with multi-tenant/soft-deleted/revoked actors.
+4. Write at least **10 edge cases** synthetic fixtures should include.
+5. Analyze why a **staging snapshot** is not automatically sanitized.
+6. Provide a **query projection** for the enrollment status screen.
+7. Explain why **`hash(email)`** is not automatically anonymous.
+8. Design a **Docker/Testcontainers local DB** using only test credentials.
+9. Prevent **test profile fallback to the production datasource**.
+10. Design **safe HTTP/SQL/exception logging**.
+11. Audit IDE, shell, clipboard, browser, screenshots, and Postman histories.
+12. Audit Git/CI/runner artifacts and scanner false negatives.
+13. Classify the **AI coding assistant workspace**, exact provider/tenant.
+14. Design a **restricted in-place debugging path** for a genuinely data-dependent bug.
+15. Set requirements for **local exception approval** and source-side transforms.
+16. Plan **retention/TTL/quarantine/cleanup** for raw/derived assets.
+17. Outline **deletion propagation** across Redis, Kafka, logs, OCR, vectors, and backups.
+18. Write at least **20 negative tests** (selected from the lesson's test catalogue).
+19. Design KPIs: synthetic coverage, copy lineage, cleanup, utility, and unknowns.
+20. Write a **status report** distinguishing verified actions, pending provider copies, and residual risks.
 
-### 37.2. Đáp án định hướng
+### 37.2. Guided answers
 
-**Câu 1–4:** Phân loại theo field/category, không theo tên staging/dev. Enrollment chỉ cần **status, next action, course safe ref**; synthetic generator tạo **Unicode, invalid JSON, two tenants, revoked actors, soft-deleted students, order/message out-of-order, timeout, small-group analytics**.
+**Questions 1–4:** Classify by field/category, never by the label staging/dev. Enrollment needs only **status, next action, and safe course ref**; the synthetic generator produces **Unicode, invalid JSON, two tenants, revoked actors, soft-deleted students, out-of-order orders/messages, timeouts, and small-group analytics**.
 
-**Câu 5–7:** Staging có thể chứa real PII nên cần source classification; export projection ở nguồn, không lấy full StudentEntity. SHA-256(email) có thể bị dictionary attacks và vẫn linkable; dùng controlled tokens/transform hoặc tạo synthetic data mới theo purpose.
+**Questions 5–7:** Staging may contain real PII and requires source classification; export projections at the source rather than pulling full `StudentEntity` rows. `SHA-256(email)` is vulnerable to dictionary attacks and remains linkable; use controlled tokens/transforms or generate new synthetic data per purpose.
 
-**Câu 8–10:** Dùng test-only credentials, ephemeral database containers, no public ports, explicit datasource allowlist, fail-fast on prod host/role. Log **operation code, safe refs, outcome và timing**, không raw SQL bind values/HTTP bodies.
+**Questions 8–10:** Use test-only credentials, ephemeral database containers, no public ports, explicit datasource allowlists, and fail-fast on prod hosts/roles. Log **operation codes, safe refs, outcomes, and timings**, never raw SQL bind values/HTTP bodies.
 
-**Câu 11–13:** IDE caches, terminal history, browser profiles, screenshots, API clients và AI assistants có thể tạo copies bên ngoài workspace. Approval phải xét **tool account/tenant, data use/retention, cloud sync và egress**, không chỉ Git ignore.
+**Questions 11–13:** IDE caches, terminal histories, browser profiles, screenshots, API clients, and AI assistants can create copies outside the workspace. Approvals must examine **tool account/tenant, data use/retention, cloud sync, and egress**, not just Git ignore rules.
 
-**Câu 14–16:** Khi thật sự cần production evidence, ưu tiên **scoped remote in-place diagnostics**, rồi mới source-side transformed subset có **owner, exact rows/fields, managed device, timebox, approval, copy ledger và cleanup plan**. Không dùng general CI hoặc AI prompt cho raw evidence.
+**Questions 14–16:** When production evidence is genuinely needed, prefer **scoped remote in-place diagnostics**, then a source-side transformed subset with **owner, exact rows/fields, managed device, timebox, approval, copy ledger, and cleanup plan**. Never use general CI or AI prompts for raw evidence.
 
-**Câu 17–20:** Deletion chỉ ở local DB không đủ: copies tồn tại trong **volumes, Redis, message retries, OCR, vector, CI, ticket, AI và backups**. Báo **verified within scope** cho các stores có readback, còn ACK/UNKNOWN cho processors chưa xác nhận; KPI có mẫu số gồm toàn bộ discovered workflows/copies.
+**Questions 17–20:** Deleting only from the local DB is insufficient: copies exist in **volumes, Redis, message retries, OCR, vectors, CI, tickets, AI tools, and backups**. Report **verified within scope** for stores with readback, and ACK/UNKNOWN for unconfirmed processors; KPI denominators include all discovered workflows/copies.
 
-## 38. Những hiểu lầm phổ biến
+## 38. Common misconceptions
 
-| Hiểu lầm | Vì sao không đúng | Điều nên làm |
+| Misconception | Why it is wrong | What to do instead |
 | --- | --- | --- |
-| “Dữ liệu local không ra Internet.” | IDE, backup, AI, logs, sync có thể truyền | Egress/copy inventory |
-| “Laptop công ty mã hóa là đủ.” | App có quyền đọc plaintext | Source minimization và device posture |
-| “Staging là test nên không có PII.” | Có thể được clone từ prod | Classify actual dataset |
-| “Chỉ vài record thật là ổn.” | Một record vẫn có thể nhạy | Synthetic hoặc approved subset |
-| “SELECT một row là tối thiểu.” | Có thể kéo full identity fields | Field-purpose projection |
-| “Copy full dump rồi mask local là an toàn.” | Raw đã được truyền | Source-side transformation |
-| “Hash email làm dữ liệu ẩn danh.” | Low entropy, linkability | Re-identification review |
-| “Dùng HMAC là PUBLIC.” | Vẫn có mapping/key và linkage | Scope/TTL/key custody |
-| “Synthetic do AI sinh luôn an toàn.” | Có thể memorize real rows | Data source and privacy assessment |
-| “.gitignore bảo vệ file.” | File vẫn ở disk/sync/IDE | Never store raw by default |
-| “Xóa Git commit là đã thu hồi secret.” | Clones/history/caches còn, token còn hiệu lực | Revoke/rotate and copy review |
-| “Container down là xóa database.” | Named volume vẫn tồn tại | Volume lifecycle verification |
-| “Testcontainers tự xóa mọi bản sao.” | Crash/cache/CI volumes có thể còn | Teardown/inventory |
-| “DB bind params không thể bị log.” | Driver/ORM/APM có thể ghi | Actual logging tests |
-| “File .env test có thể chứa prod token.” | Key vẫn truy cập production | Separate secret manager identities |
-| “IDE local history là vô hại.” | Có thể giữ deleted files | Tool inventory/cleanup |
-| “Chụp màn hình đã crop thì không cần kiểm.” | Background tabs/metadata còn | Synthetic or review |
-| “Postman collection không phải dữ liệu.” | Token, cookie, response samples | Recipient/sync/retention |
-| “Prompt AI không phải export.” | Provider có thể nhận raw data | Provider-approved routing and minimization |
-| “Provider không train nên không lưu.” | Data use và retention khác | Exact settings/evidence |
-| “Remote dev không tạo local copies.” | Clipboard, terminal và sync vẫn có | Boundary and download controls |
-| “Một người có prod read thì được copy về.” | Export có action/purpose riêng | Restricted export authorization |
-| “Mask tên/email đủ để anonymize ticket.” | Free text/rare combos có thể tái định danh | Content and linkage review |
-| “Xóa file SQL là xong.” | Docker volume/WAL/backups còn | Copy-specific cleanup |
-| “Truncate DB là xử lý data subject request.” | Caches/CDC/AI/providers còn | Lifecycle propagation |
-| “Legal hold cho phép mọi dev truy cập.” | Preservation không cấp quyền dùng | Case-scoped restricted access |
-| “Không phát hiện secret nghĩa không có secret.” | Detector có blind spots | Source controls + UNKNOWN |
-| “Log raw payload để debug là bắt buộc.” | Safe diagnostics có thể đủ | Metadata-only + synthetic |
-| “Không làm gì ngoài cấm mọi dữ liệu là tốt.” | Mất correctness, tăng shadow work | Safe golden path |
-| “Mọi dữ liệu giả đều PUBLIC.” | Có thể chứa IP/business logic nhạy | Classify according to actual content |
-| “Tắt backup là xóa backup cũ.” | Historical versions có thể tồn tại | Provider disposition/readback |
-| “AI assistant chỉ đọc tracked files.” | Có thể đọc untracked/workspace paths | Explicit file/tool scope |
-| “Xóa khỏi local nghĩa mọi nơi đã quên.” | Provider/cache/Git copies khác | Evidence-scoped claims |
+| “Local data does not reach the Internet.” | IDEs, backups, AI, logs, and sync can transmit it | Egress/copy inventory |
+| “An encrypted corporate laptop is enough.” | Running apps can read plaintext | Source minimization and device posture |
+| “Staging is for testing so it has no PII.” | It may be cloned from prod | Classify the actual dataset |
+| “Just a few real records are fine.” | Even one record can be sensitive | Synthetic or approved subset |
+| “`SELECT`ing one row is minimal.” | It may pull full identity fields | Field-purpose projection |
+| “Copying a full dump and masking locally is safe.” | Raw data was already transferred | Source-side transformation |
+| “Hashing email makes data anonymous.” | Low entropy, linkability | Re-identification review |
+| “Using HMAC makes it PUBLIC.” | Mapping/key and linkage still exist | Scope/TTL/key custody |
+| “AI-generated synthetic data is always safe.” | Models can memorize real rows | Data source and privacy assessment |
+| “`.gitignore` protects the file.” | File remains on disk/sync/IDE | Never store raw by default |
+| “Deleting a Git commit revokes the secret.” | Clones/history/caches persist; token stays live | Revoke/rotate and copy review |
+| “Stopping a container deletes the database.” | Named volumes still exist | Volume lifecycle verification |
+| “Testcontainers cleans up every copy.” | Crash/cache/CI volumes can remain | Teardown/inventory |
+| “DB bind params cannot be logged.” | Drivers/ORMs/APMs can log them | Actual logging tests |
+| “Test `.env` files can hold prod tokens.” | Keys still access production | Separate secret manager identities |
+| “IDE local history is harmless.” | It can retain deleted files | Tool inventory/cleanup |
+| “Cropped screenshots need no check.” | Background tabs/metadata remain | Synthetic or review |
+| “Postman collections are not data.” | Tokens, cookies, response samples | Recipient/sync/retention |
+| “AI prompts are not exports.” | Providers may receive raw data | Provider-approved routing and minimization |
+| “Provider does not train, so it stores nothing.” | Data use and retention differ | Exact settings/evidence |
+| “Remote dev creates no local copies.” | Clipboard, terminal, and sync still exist | Boundary and download controls |
+| “Prod read access grants copy permission.” | Export is a separate action/purpose | Restricted export authorization |
+| “Masking names/emails anonymizes tickets.” | Free text/rare combos can re-identify | Content and linkage review |
+| “Deleting the SQL file finishes cleanup.” | Docker volumes/WAL/backups remain | Copy-specific cleanup |
+| “Truncating DB handles data subject requests.” | Caches/CDC/AI/providers still hold data | Lifecycle propagation |
+| “Legal hold lets any dev access the data.” | Preservation does not grant usage rights | Case-scoped restricted access |
+| “Zero detected secrets means no secrets.” | Detectors have blind spots | Source controls + UNKNOWN |
+| “Logging raw payloads is mandatory for debugging.” | Safe diagnostics often suffice | Metadata-only + synthetic |
+| “Doing nothing beyond banning all data is best.” | Hurts correctness, drives shadow work | Safe golden path |
+| “All fake data is PUBLIC.” | May contain sensitive IP/business logic | Classify by actual content |
+| “Disabling backups deletes old backups.” | Historical versions can still exist | Provider disposition/readback |
+| “AI assistants only read tracked files.” | May read untracked/workspace paths | Explicit file/tool scope |
+| “Deleted locally means forgotten everywhere.” | Provider/cache/Git copies differ | Evidence-scoped claims |
 
-## 39. Checklist triển khai Local developer data
+## 39. Local developer data implementation checklist
 
-- [ ] Module/project có **data owner, intended test purpose và local data policy**.
-- [ ] Inventory đủ workspace, Downloads, DB, Docker, IDE, browser, terminals, caches.
-- [ ] Liệt kê cả Git, CI, sync, backups, AI, vendor tools và incident attachments.
-- [ ] Source dataset có **verified label/category và provenance**.
-- [ ] UNKNOWN/UNSCANNABLE không được mặc định PUBLIC hoặc synthetic.
-- [ ] **Synthetic-first** là default cho unit/integration/contract/demo/load tests.
-- [ ] Fixtures có seed/version, multi-tenant, nullable/Unicode và edge cases.
-- [ ] Không nhúng PII thật vào test defaults, snapshots, examples hoặc generated docs.
-- [ ] Synthetic generators không đọc raw production data theo mặc định.
-- [ ] Production-to-dev exports có **necessity review, authorization và purpose**.
-- [ ] Tối ưu **source-side row/field/time projection** trước khi copy.
-- [ ] Mọi transformation/masking được **review re-identification/linkability**.
-- [ ] Hash/HMAC/tokenization không tự được coi anonymization.
-- [ ] Dataset thật nếu cần phải có **exact approval, actor/device, expiry và cleanup owner**.
-- [ ] Ưu tiên **remote restricted debugging** trước raw local export.
-- [ ] Data category RESTRICTED có specialized evidence workflow, không general fixture.
-- [ ] Device phù hợp managed posture trước nhận sensitive local dataset.
-- [ ] Local DB test-only identity không có production privileges.
-- [ ] Test profile **fail fast** nếu trỏ production host/account/instance.
-- [ ] PostgreSQL/Redis/other local services không mở public port tùy tiện.
-- [ ] Docker Compose/Podman/Kubernetes volumes và mounts có owner/teardown plan.
-- [ ] Không COPY raw dumps/.env vào image layers/build cache.
-- [ ] Testcontainers chỉ seed synthetic data; runtime artifacts/volumes được kiểm.
-- [ ] Git staged/server-side scans và secret response runbook hoạt động.
-- [ ] CI runners, test reports và release artifacts không giữ raw real profiles.
-- [ ] IDE extension/debugger/local history được đánh giá theo file access/retention.
-- [ ] Clipboard, terminal history, screenshots và browser HAR không mang raw secrets.
-- [ ] API client collections/environments không sync production credentials.
-- [ ] Logs không ghi raw SQL bind values, HTTP bodies, cookies, tokens hoặc entity objects.
-- [ ] Heap/crash dumps được classify và xử lý restricted nếu chứa sensitive memory.
-- [ ] AI coding assistant/tool scopes và exact provider/tenant/region được duyệt.
-- [ ] Không đưa real customer ticket/screenshot/database dump vào prompt chung.
-- [ ] Local file names và path không chứa raw personal identifiers.
-- [ ] Cloud backup/sync destinations được inventory và xử lý theo category.
-- [ ] BYOD/personal accounts không nhận restricted exports ngoài approval.
-- [ ] Export artifacts có copy registry, recipient, retention và disposition method.
-- [ ] Không xem **file delete, git rm, compose down** là verified global erasure.
-- [ ] Backup restore/replay áp current deletion/label/ACL ledger.
-- [ ] Data subject deletion/correction propagate tới derived local copies trong scope.
-- [ ] Legal hold không mở normal developer access.
-- [ ] Offboarding gồm revoke credentials, device/workspace copy review và ownership.
-- [ ] Negative tests cho prod datasource fallback, wrong tenant, leaked secrets, synced dumps.
-- [ ] Negative tests cho Docker residues, log bodies, AI upload, stale backups.
-- [ ] Positive tests xác nhận synthetic workflow vẫn giải quyết bug/task.
-- [ ] Metrics tính cả unknown/legacy/shadow workflows trong mẫu số.
-- [ ] KPI báo riêng **verified cleanup, pending, residual/unknown**.
-- [ ] Review khi thêm schema field, new tool/provider/backup/CI runner hoặc môi trường.
-- [ ] Exceptions có owner/approver, expiry, exact purpose và verification evidence.
-- [ ] Không tuyên bố mọi copy đã xóa khi external/provider evidence chưa đầy đủ.
+- [ ] Module/project has a **data owner, intended test purpose, and local data policy**.
+- [ ] Inventory covers workspaces, Downloads, DBs, Docker, IDEs, browsers, terminals, and caches.
+- [ ] Also lists Git, CI, sync, backups, AI tools, vendor tools, and incident attachments.
+- [ ] Source datasets have **verified labels/categories and provenance**.
+- [ ] UNKNOWN/UNSCANNABLE is never defaulted to PUBLIC or synthetic.
+- [ ] **Synthetic-first** is the default for unit/integration/contract/demo/load tests.
+- [ ] Fixtures include seeds/versions, multi-tenancy, nullables/Unicode, and edge cases.
+- [ ] Real PII is not embedded in test defaults, snapshots, examples, or generated docs.
+- [ ] Synthetic generators do not read raw production data by default.
+- [ ] Production-to-dev exports have **necessity review, authorization, and purpose**.
+- [ ] **Source-side row/field/time projection** is minimized prior to copying.
+- [ ] All transformations/masking undergo **re-identification/linkability review**.
+- [ ] Hashing/HMAC/tokenization are not automatically treated as anonymization.
+- [ ] Real datasets, when needed, have **exact approval, actor/device, expiry, and cleanup owner**.
+- [ ] **Remote restricted debugging** is prioritized over raw local exports.
+- [ ] RESTRICTED data categories use specialized evidence workflows, not general fixtures.
+- [ ] Devices meet managed posture before receiving sensitive local datasets.
+- [ ] Local DB test-only identities hold zero production privileges.
+- [ ] Test profiles **fail fast** if pointed at production hosts/accounts/instances.
+- [ ] PostgreSQL/Redis/other local services do not open arbitrary public ports.
+- [ ] Docker Compose/Podman/Kubernetes volumes and mounts have owners/teardown plans.
+- [ ] Raw dumps/`.env` are never `COPY`ed into image layers/build caches.
+- [ ] Testcontainers seed only synthetic data; runtime artifacts/volumes are checked.
+- [ ] Git staged/server-side scans and secret response runbooks are active.
+- [ ] CI runners, test reports, and release artifacts do not retain raw real profiles.
+- [ ] IDE extensions/debuggers/local history are evaluated for file access/retention.
+- [ ] Clipboard, terminal history, screenshots, and browser HARs carry no raw secrets.
+- [ ] API client collections/environments do not sync production credentials.
+- [ ] Logs do not record raw SQL bind values, HTTP bodies, cookies, tokens, or entity objects.
+- [ ] Heap/crash dumps are classified and handled as restricted when holding sensitive memory.
+- [ ] AI coding assistant/tool scopes and exact provider/tenant/region are approved.
+- [ ] Real customer tickets/screenshots/database dumps are not pasted into general prompts.
+- [ ] Local filenames and paths contain no raw personal identifiers.
+- [ ] Cloud backup/sync destinations are inventoried and governed by category.
+- [ ] BYOD/personal accounts do not receive restricted exports outside approval.
+- [ ] Export artifacts have copy registries, recipients, retention, and disposition methods.
+- [ ] **File deletion, `git rm`, and `compose down`** are never treated as verified global erasure.
+- [ ] Backup restores/replays apply the current deletion/label/ACL ledger.
+- [ ] Data subject deletions/corrections propagate to in-scope derived local copies.
+- [ ] Legal holds do not open normal developer access.
+- [ ] Offboarding covers credential revocation, device/workspace copy review, and ownership.
+- [ ] Negative tests cover prod datasource fallback, wrong tenant, leaked secrets, and synced dumps.
+- [ ] Negative tests cover Docker residues, log bodies, AI uploads, and stale backups.
+- [ ] Positive tests confirm synthetic workflows still resolve bugs/tasks.
+- [ ] Metrics include unknown/legacy/shadow workflows in the denominator.
+- [ ] KPIs report **verified cleanup, pending, and residual/unknown** separately.
+- [ ] Reviews trigger on schema field additions, new tools/providers/backups/CI runners, or environment changes.
+- [ ] Exceptions record owner/approver, expiry, exact purpose, and verification evidence.
+- [ ] Never claim all copies are deleted when external/provider evidence is incomplete.
 
-## 40. Tổng kết: developer productivity không cần raw production data theo mặc định
+## 40. Summary: developer productivity does not require raw production data by default
 
-**Local developer data** là một phần của data lifecycle. Dữ liệu có thể bắt đầu từ một task debug nhỏ nhưng lan sang **workspace, Docker, DB WAL, IDE history, terminal, Git/CI, logs, screenshots, AI tools, cloud sync và backup**. Vì vậy bảo vệ môi trường phát triển đòi hỏi **inventory, classification/category, purpose, source-side minimization, managed device, approved recipients, retention và cleanup evidence** — không chỉ encryption ổ đĩa hay một file .gitignore.
+**Local developer data** is part of the data lifecycle. Data can start from a small debugging task and spread across **workspaces, Docker, DB WAL, IDE history, terminals, Git/CI, logs, screenshots, AI tools, cloud sync, and backups**. Protecting the development environment therefore requires **inventory, classification/category, purpose, source-side minimization, managed devices, approved recipients, retention, and cleanup evidence**—not merely disk encryption or a `.gitignore` file.
 
-Một chiến lược tốt xây **golden synthetic data path** để developer vẫn test được schema, Unicode, edge cases, concurrency, multi-tenancy và performance. Khi synthetic không đủ, ưu tiên **remote in-place restricted diagnostics**; chỉ sao chép subset thật sau khi có **owner approval, exact fields/rows, source-side transformation, linkability review, timebox và copy inventory**. Mọi khoản ngoại lệ phải có **cách kết thúc và giới hạn quyền** ngay từ lúc phát hành.
+A strong strategy builds a **golden synthetic data path** so developers can still test schemas, Unicode, edge cases, concurrency, multi-tenancy, and performance. When synthetic data falls short, prioritize **remote in-place restricted diagnostics**; copy a real subset only after **owner approval, exact fields/rows, source-side transformation, linkability review, timebox, and copy inventory**. Every exception must carry a **termination plan and access limits** from the moment of release.
 
-**Ghi nhớ:** **Không tải raw production data về laptop chỉ vì công cụ local giúp debug nhanh hơn.** Hãy **tạo dữ liệu synthetic đủ chất lượng, tối thiểu hóa tại nguồn, phân loại mọi bản sao và kiểm soát người nhận/công cụ**. Với dữ liệu thật đã được phép xử lý, phải **bảo vệ cả IDE, logs, Git, CI, Docker volumes, AI prompts, cache, backup và offboarding**, rồi xác minh disposition **theo từng bề mặt có bằng chứng**. Việc không còn thấy một file không đồng nghĩa dữ liệu đã bị xóa khỏi mọi nơi.
-
+**Key takeaway:** **Do not download raw production data to a laptop just because local tools debug faster.** **Build high-quality synthetic data, minimize at the source, classify every copy, and govern recipients/tools.** For any real data authorized for handling, **protect IDEs, logs, Git, CI, Docker volumes, AI prompts, caches, backups, and offboarding**, then verify disposition **per surface with evidence**. Not seeing a file anymore does not mean the data has been deleted everywhere.

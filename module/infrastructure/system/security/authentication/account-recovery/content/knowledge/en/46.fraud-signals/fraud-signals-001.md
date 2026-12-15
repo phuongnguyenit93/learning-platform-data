@@ -1,99 +1,99 @@
 # Impossible travel signal
 
-## 1. Impossible travel phát hiện điều gì?
+## 1. What does impossible travel detect?
 
-**Impossible travel signal** là tín hiệu cho biết các hoạt động gắn với cùng một tài khoản xuất hiện ở những vị trí địa lý cách xa nhau trong khoảng thời gian quá ngắn để giải thích bằng việc di chuyển thông thường của một người.
+**Impossible travel signal** is a signal indicating that activities associated with the same account appear in geographically distant locations within a time span too short to be explained by normal human travel.
 
-Trong khôi phục tài khoản, tín hiệu này có thể xuất hiện khi một phiên đã xác thực vừa hoạt động tại Việt Nam, còn yêu cầu đặt lại mật khẩu hoặc thay MFA xuất hiện từ một điểm mạng được định vị ở châu Âu chỉ vài phút sau. Đây là một lý do để kiểm tra thêm về yêu cầu, nguồn mạng và bằng chứng xác minh.
+In account recovery, this signal may appear when an authenticated session was just active in Vietnam, while a password reset or MFA replacement request arrives from a network endpoint geolocated in Europe only a few minutes later. This is a reason to inspect the request, network source, and verification evidence further.
 
-Microsoft mô tả impossible travel thông qua hai hoạt động ở các vị trí cách xa nhau trong thời gian di chuyển không hợp lý, đồng thời nêu việc giảm cảnh báo sai từ VPN và vị trí mạng thường dùng. [Microsoft Learn: Anomaly detection policies](https://learn.microsoft.com/en-us/defender-cloud-apps/anomaly-detection-policy).
+Microsoft describes impossible travel through two activities in distant locations within an implausible travel time, while also noting the reduction of false alerts from VPNs and commonly used network locations. [Microsoft Learn: Anomaly detection policies](https://learn.microsoft.com/en-us/defender-cloud-apps/anomaly-detection-policy).
 
-Tín hiệu phản ánh **sự bất thường của các quan sát**, chưa chứng minh một người thực sự xuất hiện ở hai nơi. Vị trí lấy từ IP thường là vị trí ước lượng của điểm mạng ra Internet. Vì vậy:
+The signal reflects **an anomaly across observations**, not proof that one person actually appeared in two places. Location derived from an IP address is usually an estimated location of the network egress point to the Internet. Therefore:
 
-- Có tín hiệu không tự chứng minh tài khoản đã bị chiếm.
-- Không có tín hiệu không chứng minh yêu cầu khôi phục là hợp lệ.
-- Một vị trí quen thuộc không phải bằng chứng sở hữu tài khoản.
-- Quyền đặt lại mật khẩu, MFA hoặc passkey vẫn phải dựa trên quy trình xác minh phù hợp.
+- Having the signal does not by itself prove that the account has been compromised.
+- Not having the signal does not prove that the recovery request is legitimate.
+- A familiar location is not proof of account ownership.
+- Authority to reset a password, MFA, or passkey must still be based on an appropriate verification flow.
 
-Mục tiêu của bài là xây một tín hiệu có thể giải thích, biết biểu diễn dữ liệu thiếu và giúp chọn bước xử lý khôi phục hợp lý.
+The goal of this article is to build an explainable signal that represents missing data and helps select an appropriate recovery handling step.
 
-## 2. Dữ liệu đầu vào và ranh giới tin cậy
+## 2. Input data and trust boundaries
 
-Một phép so sánh cần hai sự kiện có thể quy về cùng tài khoản nội bộ và có đủ thông tin về thời gian, nguồn mạng, chất lượng quan sát.
+A comparison requires two events that can be attributed to the same internal account and have sufficient information about time, network source, and observation quality.
 
-| Trường | Vai trò | Điều cần chú ý |
+| Field | Role | What to watch out for |
 | --- | --- | --- |
-| `eventId` | Nhận diện và loại sự kiện trùng | Không tạo thêm cảnh báo khi consumer xử lý lại |
-| `tenantId`, `accountId` | Nhóm đúng chủ thể | Không nối tài khoản chỉ vì cùng chuỗi email |
-| `eventType` | Phân biệt đăng nhập, dùng phiên, nộp bằng chứng và bắt đầu recovery | Các loại sự kiện có độ tin cậy khác nhau |
-| `authenticationContext` | Cho biết đã xác minh gì tại sự kiện | Một request vô danh không ngang với xác thực thành công |
-| `observedAt` | Thời gian quan sát từ nguồn máy chủ tin cậy | Không dùng đồng hồ do trình duyệt tự gửi làm nguồn chuẩn |
-| `ingestedAt` | Thời gian pipeline nhận sự kiện | Dùng phát hiện trễ và vận hành pipeline |
-| `sourceIp` | Địa chỉ mạng được trích xuất theo cấu hình biên | Không tin header IP do client tự khai |
-| `networkContext` | ASN, mạng di động, VPN hoặc egress doanh nghiệp nếu biết | Chỉ là dữ liệu hỗ trợ, có thể thiếu hoặc lỗi thời |
-| `geoEstimate` | Tọa độ, bán kính sai số, nguồn và phiên bản dữ liệu | Không mặc định tọa độ là vị trí chính xác |
-| `sessionReference` | Liên hệ với phiên mà không lưu session token | Session còn tồn tại không bảo đảm chưa bị đánh cắp |
+| `eventId` | Identify and deduplicate events | Do not generate duplicate alerts when a consumer reprocesses an event |
+| `tenantId`, `accountId` | Group the correct principal | Do not link accounts merely because they share the same email string |
+| `eventType` | Distinguish sign-in, session usage, evidence submission, and recovery initiation | Different event types carry different levels of trust |
+| `authenticationContext` | Indicate what was verified at the event | An anonymous request is not equivalent to a successful authentication |
+| `observedAt` | Observation time from a trusted server source | Do not use a browser-submitted clock as the authoritative source |
+| `ingestedAt` | Time the pipeline received the event | Used to detect lag and operate the pipeline |
+| `sourceIp` | Network address extracted according to edge configuration | Do not trust client-asserted IP headers |
+| `networkContext` | ASN, mobile network, VPN, or corporate egress if known | Supporting data only; may be missing or stale |
+| `geoEstimate` | Coordinates, accuracy radius, source, and dataset version | Do not assume coordinates represent an exact physical location |
+| `sessionReference` | Reference to a session without storing the session token | An active session does not guarantee it has not been stolen |
 
-### 2.1. Lấy IP qua proxy đúng cách
+### 2.1. Extracting IP addresses through proxies properly
 
-Khi ứng dụng đứng sau load balancer, CDN hoặc reverse proxy, IP của kết nối trực tiếp có thể là IP proxy. Việc tìm địa chỉ nguồn cần theo cấu hình chuỗi proxy tin cậy.
+When an application sits behind a load balancer, CDN, or reverse proxy, the IP of the direct connection may be the proxy's IP. Finding the source address must follow the trusted proxy chain configuration.
 
-Nếu client có thể tự đặt `X-Forwarded-For` và ứng dụng luôn lấy phần tử đầu tiên, kẻ tấn công có thể tự khai một IP ở vị trí mong muốn. Một thiết kế minh họa sẽ:
+If a client can set `X-Forwarded-For` itself and the application always takes the first element, an attacker can self-assert an IP at any desired location. An illustrative design will:
 
-1. Chỉ nhận thông tin forwarding từ các proxy đã được cấu hình và xác minh.
-2. Quy định rõ proxy nào xóa hoặc ghi lại header do client gửi.
-3. Phân tích chuỗi địa chỉ theo đúng mô hình triển khai, thay vì chọn vị trí tùy ý.
-4. Ghi nguồn và chất lượng của phép trích xuất IP.
-5. Biểu diễn trạng thái chưa xác định khi không thể quy về nguồn đáng tin.
+1. Accept forwarding information only from configured and verified proxies.
+2. Explicitly specify which proxy strips or rewrites client-sent headers.
+3. Parse the address chain according to the exact deployment model rather than picking an arbitrary position.
+4. Record the source and quality of IP extraction.
+5. Represent an undetermined state when the address cannot be attributed to a trusted source.
 
-Địa chỉ tìm được vẫn có thể là egress của VPN hoặc mạng doanh nghiệp. Xử lý proxy đúng giúp xác định nguồn quan sát; nó không biến IP thành GPS của người dùng.
+The resolved address may still be a VPN egress or corporate network egress. Proper proxy handling helps identify the observation source; it does not turn an IP into the user's GPS.
 
-### 2.2. Dùng thời gian từ nguồn phù hợp
+### 2.2. Using timestamps from an appropriate source
 
-Chuẩn hóa thời gian thành instant UTC. Thời gian hiển thị tại Hà Nội hoặc Paris có thể khác múi giờ nhưng hai instant vẫn so sánh trực tiếp được.
+Normalize timestamps to UTC instants. Display times in Hanoi or Paris may differ by time zone, yet two instants can still be compared directly.
 
-Cần giữ riêng thời điểm sự kiện và thời điểm ingest. Một sự kiện xảy ra lúc 09:00 nhưng tới hệ thống lúc 09:20 không phải hoạt động mới tại 09:20. Nếu dùng thời điểm ingest cho phép tính di chuyển, việc chậm hàng đợi có thể tạo hoặc che giấu bất thường.
+Event time and ingest time must be kept separate. An event that occurred at 09:00 but arrived at the system at 09:20 is not a new activity at 09:20. If ingest time is used for travel calculations, queue delays can create or hide anomalies.
 
-Đồng hồ máy chủ cũng có thể lệch. Nếu khoảng cách thời gian quá nhỏ so với sai số đồng hồ cho phép, kết quả nên là chưa đủ dữ liệu thay vì vận tốc vô hạn.
+Server clocks can also drift. If the time gap is too small relative to the allowed clock skew, the result should be insufficient data rather than infinite speed.
 
-## 3. Chọn cặp sự kiện để tránh làm sai đường cơ sở
+## 3. Selecting event pairs to avoid corrupting the baseline
 
-Trong hệ thống khôi phục, không nên coi mọi request nhập email là một sự kiện vị trí của chủ tài khoản.
+In a recovery system, not every request that enters an email address should be treated as a location event of the account owner.
 
-Giả sử kẻ tấn công ở nước ngoài liên tục gọi “quên mật khẩu” cho tài khoản của An. Nếu những request này thay thế `lastKnownLocation`, đường cơ sở sẽ dần phản ánh vị trí kẻ tấn công. Khi An sử dụng tài khoản thật, hệ thống có thể gắn cờ chính An.
+Suppose an attacker abroad repeatedly calls "forgot password" for An's account. If those requests overwrite `lastKnownLocation`, the baseline will gradually reflect the attacker's location. When An uses the real account, the system could end up flagging An.
 
-Một thiết kế phân tầng có thể dùng:
+A tiered design can use:
 
-| Nhóm sự kiện | Cách sử dụng trong ví dụ |
+| Event group | Usage in the example |
 | --- | --- |
-| Xác thực thành công, ngữ cảnh xác minh rõ | Ứng viên đường cơ sở, có xem xét dấu hiệu phiên bị chiếm |
-| Hoạt động trên phiên hiện có | Bối cảnh bổ sung; xét độ mới và chất lượng của phiên |
-| Nộp thành công bằng chứng khôi phục | Quan sát trong hồ sơ, ghi rõ loại bằng chứng |
-| Bắt đầu khôi phục chưa xác minh | Quan sát rủi ro của yêu cầu; không tự nâng thành vị trí tin cậy |
-| Request do trình quét liên kết hoặc tác vụ máy chủ tạo | Phân loại riêng, không suy ra di chuyển của con người |
-| Hoạt động tài khoản dịch vụ hoặc máy tự động | Xử lý theo mô hình riêng, không áp phép giả định một người di chuyển |
+| Successful authentication with clear verification context | Baseline candidate, taking session compromise signs into account |
+| Activity on an existing session | Additional context; consider session freshness and quality |
+| Successful recovery evidence submission | Observation in the case record, recording the evidence type |
+| Unverified recovery initiation | Risk observation of the request; do not auto-promote to a trusted location |
+| Requests generated by link scanners or server tasks | Classified separately; do not infer human travel |
+| Service account or automated machine activity | Handled under a separate model; do not apply single-person travel assumptions |
 
-Một lần mở liên kết email có thể xuất phát từ dịch vụ quét an toàn. Nếu chưa có tương tác và xác minh phù hợp, vị trí của request này không nên trở thành bằng chứng rằng chủ tài khoản đang ở đó.
+Opening an email link may come from a security scanning service. Without appropriate interaction and verification, the location of that request should not become evidence that the account owner is there.
 
-### 3.1. Không chỉ so với sự kiện vừa nhận gần nhất
+### 3.1. Do not compare only against the most recently received event
 
-Trong một khoảng thời gian, người dùng có thể có nhiều phiên. Ví dụ:
+Within a time span, a user may have multiple sessions. For example:
 
-- 09:00: phiên đã xác thực ở điểm A.
-- 09:01: request qua VPN ở điểm B.
-- 09:02: một hoạt động khác ở điểm A.
+- 09:00: authenticated session at point A.
+- 09:01: request via VPN at point B.
+- 09:02: another activity at point A.
 
-So sánh máy móc từng cặp liên tiếp có thể phát ra nhiều cảnh báo cho một nguyên nhân mạng. Chỉ giữ một vị trí cuối cùng cũng có thể bỏ mất một phiên đồng thời bất thường.
+Mechanically comparing every consecutive pair can fire multiple alerts for a single network cause. Keeping only one last location can also miss an anomalous concurrent session.
 
-Có thể duy trì cửa sổ sự kiện theo thời gian xảy ra, phân biệt nhóm nguồn và chọn các cặp theo chính sách. Cửa sổ phải có giới hạn kích thước, thời gian lưu và quy tắc loại trùng. Không cộng số cặp bị gắn cờ thành số bằng chứng gian lận độc lập.
+An event window can be maintained by occurrence time, distinguishing source groups and selecting pairs by policy. The window must have size bounds, retention duration, and deduplication rules. Do not sum the number of flagged pairs as an independent count of fraud evidence.
 
-## 4. Ước lượng khoảng cách và thời gian
+## 4. Estimating distance and elapsed time
 
-Một cách minh họa là tính khoảng cách đường tròn lớn giữa hai tọa độ rồi chia cho khoảng thời gian.
+One illustrative approach is to calculate the great-circle distance between two coordinates and divide by the elapsed time.
 
-### 4.1. Công thức Haversine
+### 4.1. The Haversine formula
 
-Với vĩ độ `φ1, φ2`, kinh độ `λ1, λ2` tính bằng radian:
+With latitudes `φ1, φ2` and longitudes `λ1, λ2` in radians:
 
 ```text
 Δφ = φ2 − φ1
@@ -106,78 +106,78 @@ d = R × c
 R ≈ 6371 km
 ```
 
-Khoảng cách này là xấp xỉ trên mặt cầu. Nó không bao gồm đường tới sân bay, thời gian chờ, tuyến đường thực tế hoặc thời gian nhập cảnh. Phép tính chỉ cung cấp một đặc trưng để hỗ trợ chính sách.
+This distance is a spherical approximation. It does not include travel to an airport, waiting time, actual routes, or border entry time. The calculation only provides a feature to support policy.
 
-Nếu khoảng thời gian dương là `Δt` giờ:
+If the positive elapsed time is `Δt` hours:
 
 ```text
 requiredSpeedKmH = distanceKm / elapsedHours
 ```
 
-Không có một ngưỡng vận tốc duy nhất thích hợp cho mọi sản phẩm và mọi trường hợp. Ngưỡng phải được cấu hình, đánh giá theo dữ liệu vận hành và gắn với chất lượng nguồn.
+There is no single speed threshold suitable for every product and every case. Thresholds must be configured, evaluated against operational data, and tied to source quality.
 
-### 4.2. Xem xét sai số vị trí
+### 4.2. Accounting for location uncertainty
 
-Giả sử hai ước lượng có bán kính sai số `r1`, `r2`. Có thể tạo một đặc trưng khoảng cách giảm theo sai số:
+Suppose two estimates have accuracy radii `r1`, `r2`. An uncertainty-reduced distance feature can be computed:
 
 ```text
 adjustedDistanceKm = max(0, distanceKm − r1 − r2)
 adjustedSpeedKmH = adjustedDistanceKm / elapsedHours
 ```
 
-Nếu vị trí thực của cả hai quan sát nằm trong các vùng sai số tương ứng, phép trừ này cho một cận dưới khoảng cách giữa hai vùng trong mô hình. Tuy nhiên, bán kính do nhà cung cấp đưa ra thường biểu diễn mức độ ước lượng; nó không bảo đảm vị trí thật luôn nằm trong vòng tròn. Vì vậy, không gọi `adjustedDistanceKm` là khoảng cách tối thiểu chắc chắn của người dùng.
+If the true locations of both observations lie within their respective uncertainty circles, this subtraction yields a lower bound on the distance between the two regions in the model. However, provider-supplied radii typically represent an estimation range; they do not guarantee the true location always lies inside the circle. Therefore, do not call `adjustedDistanceKm` the user's guaranteed minimum distance.
 
-MaxMind giải thích IP geolocation có độ chính xác thay đổi theo mạng và khu vực, đồng thời cung cấp accuracy radius cho dữ liệu cấp thành phố. Nhà cung cấp cũng nêu rằng vị trí IP của VPN có thể là vị trí máy chủ VPN thay vì người dùng. [MaxMind: Geolocation accuracy](https://support.maxmind.com/knowledge-base/articles/maxmind-geolocation-accuracy).
+MaxMind explains that IP geolocation accuracy varies by network and region and provides an accuracy radius for city-level data. The provider also notes that the IP location of a VPN may be the VPN server's location rather than the user's. [MaxMind: Geolocation accuracy](https://support.maxmind.com/knowledge-base/articles/maxmind-geolocation-accuracy).
 
-Khi không có bán kính hoặc chỉ có vị trí trung tâm quốc gia, hãy ghi chất lượng tương ứng. Không thay giá trị thiếu bằng `0 km` vì điều đó tạo ra độ chính xác giả.
+When no radius is available or only a country centroid is present, record the corresponding quality. Do not replace missing values with `0 km`, as doing so fabricates false precision.
 
-### 4.3. Ví dụ số học
+### 4.3. Numerical example
 
-Các con số dưới đây là dữ liệu giả định phục vụ phép tính:
+The numbers below are hypothetical data for illustrating the calculation:
 
 ```text
-Khoảng cách giữa hai ước lượng: 1.200 km
-Bán kính sai số thứ nhất:          100 km
-Bán kính sai số thứ hai:           100 km
-Khoảng thời gian:                  10 phút = 1/6 giờ
+Distance between two estimates: 1,200 km
+First accuracy radius:            100 km
+Second accuracy radius:           100 km
+Elapsed time:                     10 minutes = 1/6 hour
 
-Khoảng cách giảm theo sai số = 1.200 − 100 − 100 = 1.000 km
-Vận tốc tương ứng            = 1.000 / (1/6) = 6.000 km/h
+Uncertainty-adjusted distance = 1,200 − 100 − 100 = 1,000 km
+Corresponding speed           = 1,000 / (1/6) = 6,000 km/h
 ```
 
-Đây là một ứng viên bất thường rõ về mặt số học. Bước tiếp theo vẫn phải kiểm nguồn mạng, chất lượng thời gian và ý nghĩa của hai sự kiện.
+This is a numerically clear anomaly candidate. The next step must still check the network source, timestamp quality, and meaning of the two events.
 
-Nếu hai quan sát cách nhau 24 giờ, cùng khoảng cách giảm theo sai số cho vận tốc khoảng 41,7 km/h. Phép tính không gắn cờ di chuyển bất khả thi, nhưng vẫn không cho biết người yêu cầu đã có quyền thay MFA hay chưa.
+If the two observations are 24 hours apart, the same uncertainty-adjusted distance gives a speed of about 41.7 km/h. The calculation does not flag impossible travel, yet it still does not tell whether the requester is authorized to replace MFA.
 
-## 5. Các nguyên nhân cảnh báo sai và giới hạn phát hiện
+## 5. Causes of false alerts and detection limits
 
-| Nguyên nhân | Điều quan sát được | Cách xử lý trong mô hình minh họa |
+| Cause | What is observed | How handled in the illustrative model |
 | --- | --- | --- |
-| VPN, proxy hoặc privacy relay | IP đổi vùng dù người dùng đứng yên | Gắn nhãn nguồn mạng, giảm khả năng diễn giải thành di chuyển vật lý |
-| Egress doanh nghiệp | Nhân viên nhiều nơi đi qua cùng điểm ra | Quản lý danh sách egress có chủ sở hữu và ngày rà soát |
-| Mạng di động | Địa chỉ IP được định vị ở vùng rộng hoặc điểm mạng xa | Xem bán kính sai số và loại mạng |
-| Chuyển Wi-Fi sang mạng di động | Hai nguồn IP có vị trí khác nhau | Liên hệ ngữ cảnh phiên và authenticator; không kết luận từ IP đơn lẻ |
-| Cơ sở dữ liệu geolocation thay đổi | Cùng IP được trả về vị trí mới | Lưu phiên bản dữ liệu và phát hiện thay đổi hàng loạt |
-| Sự kiện trễ hoặc lệch đồng hồ | Thứ tự và khoảng thời gian bị hiểu sai | Dùng event time, kiểm độ lệch và cơ chế xử lý trễ |
-| Trình quét liên kết | Request khôi phục xuất hiện từ hạ tầng quét | Phân loại hoạt động máy, không coi là hành vi đã xác minh của người |
-| Hai người dùng chung tài khoản | Hoạt động xa nhau có thể là thật | Đánh giá vi phạm mô hình tài khoản; không coi chia sẻ là hợp lệ mặc định |
+| VPN, proxy, or privacy relay | IP changes region even while the user stays still | Label the network source; reduce interpretation as physical travel |
+| Corporate egress | Employees in many places exit through the same egress | Maintain an egress list with owners and review dates |
+| Mobile network | IP address is geolocated to a broad region or distant network PoP | Check accuracy radius and network type |
+| Switching between Wi-Fi and mobile data | Two IP sources have different locations | Correlate session and authenticator context; do not conclude from IP alone |
+| Geolocation database updates | The same IP returns a new location | Store dataset versions and detect bulk shifts |
+| Late events or clock skew | Ordering and time intervals are misread | Use event time, check skew, and handle lateness |
+| Link scanners | Recovery requests originate from scanning infrastructure | Classify as machine activity; do not treat as verified human behavior |
+| Two people sharing an account | Distant activities may both be real | Evaluate account-model violation; do not treat sharing as valid by default |
 
-Khi đã nhận diện egress, việc giảm một cảnh báo di chuyển chỉ có nghĩa vị trí IP không phản ánh tốt sự di chuyển của người dùng. Nó không khiến nguồn mạng đó được phép bỏ qua xác minh.
+Once egress is identified, suppressing a travel alert only means IP location does not reflect user movement well. It does not exempt that network source from verification.
 
-Tín hiệu cũng có thể bỏ sót gian lận. Kẻ tấn công có thể hoạt động qua nguồn mạng gần nạn nhân, dùng phiên bị đánh cắp hoặc điều khiển chính thiết bị nạn nhân. Vì thế, impossible travel cần kết hợp với các tín hiệu và bằng chứng khác, không đóng vai trò cổng bảo vệ duy nhất.
+The signal can also miss fraud. An attacker can operate from a network source near the victim, use a stolen session, or control the victim's own device. Hence, impossible travel must be combined with other signals and evidence rather than serving as the sole security gate.
 
-## 6. Tạo một kết quả có trạng thái và lý do
+## 6. Producing a result with status and reasons
 
-Một detector nên trả về kết quả rõ hơn một cờ boolean:
+A detector should return a clearer result than a boolean flag:
 
-| Kết quả | Ý nghĩa | Điều không được suy diễn |
+| Result | Meaning | What must not be inferred |
 | --- | --- | --- |
-| `CANDIDATE` | Cặp quan sát thỏa điều kiện bất thường của mô hình | Đã chứng minh người yêu cầu là kẻ tấn công |
-| `NOT_OBSERVED` | Cặp đủ dữ liệu nhưng không thỏa điều kiện | Tài khoản hoặc yêu cầu chắc chắn an toàn |
-| `INCONCLUSIVE` | Thiếu dữ liệu, thời gian không dùng được hoặc nguồn không đủ chất lượng | Không có rủi ro |
-| `SUPPRESSED_KNOWN_EGRESS` | Không dùng cặp này như bằng chứng di chuyển vì có bối cảnh egress phù hợp | Được miễn xác minh hoặc miễn các kiểm soát khác |
+| `CANDIDATE` | Observation pair meets the model's anomaly condition | It is proven that the requester is an attacker |
+| `NOT_OBSERVED` | Pair has sufficient data and does not meet the condition | The account or request is definitely safe |
+| `INCONCLUSIVE` | Missing data, unusable timestamps, or insufficient source quality | There is no risk |
+| `SUPPRESSED_KNOWN_EGRESS` | Do not use this pair as travel evidence due to matching egress context | Exempted from verification or other controls |
 
-Trong ví dụ, một đánh giá có thể gồm:
+In the example, an assessment may contain:
 
 ```text
 TravelAssessment
@@ -201,36 +201,36 @@ TravelAssessment
   validUntil
 ```
 
-Các giá trị số không tính được nên để vắng mặt hoặc biểu diễn bằng kiểu tùy chọn. Không dùng `speed=0` thay cho trường hợp không có tọa độ.
+Numeric values that cannot be computed should be omitted or represented with optional types. Do not use `speed=0` to stand in for missing coordinates.
 
-Mã lý do có thể là `INSUFFICIENT_EVENT_QUALITY`, `GEO_UNAVAILABLE`, `CLOCK_UNCERTAINTY`, `KNOWN_CORPORATE_EGRESS` hoặc `DISTANCE_TIME_MISMATCH`. Mã nội bộ giúp điều tra và hiệu chỉnh; giao diện công khai chỉ cần giải thích bước xác minh tiếp theo ở mức phù hợp.
+Reason codes may include `INSUFFICIENT_EVENT_QUALITY`, `GEO_UNAVAILABLE`, `CLOCK_UNCERTAINTY`, `KNOWN_CORPORATE_EGRESS`, or `DISTANCE_TIME_MISMATCH`. Internal codes aid investigation and tuning; public interfaces only need to explain the next verification step at an appropriate level.
 
-### Luồng xử lý minh họa
+### Illustrative processing flow
 
 ```mermaid
 flowchart TD
-    A[Sự kiện mới của hồ sơ khôi phục] --> B[Kiểm nguồn, loại sự kiện và chống trùng]
-    B --> C[Chọn quan sát trước đó phù hợp]
-    C --> D{Đủ thời gian và vị trí có chất lượng?}
-    D -->|Không| E[INCONCLUSIVE]
-    D -->|Có| F[Đọc bối cảnh mạng và egress]
-    F --> G{Vị trí bị chi phối bởi egress đã biết?}
-    G -->|Có| H[SUPPRESSED_KNOWN_EGRESS]
-    G -->|Không hoặc chưa biết| I[Tính khoảng cách và thời gian]
-    I --> J{Thỏa điều kiện bất thường?}
-    J -->|Có| K[CANDIDATE]
-    J -->|Không| L[NOT_OBSERVED]
-    E --> M[Chính sách recovery kết hợp bằng chứng khác]
+    A[New recovery case event] --> B[Check source, event type, and deduplicate]
+    B --> C[Select eligible prior observation]
+    C --> D{Sufficient time and quality location?}
+    D -->|No| E[INCONCLUSIVE]
+    D -->|Yes| F[Read network and egress context]
+    F --> G{Location dominated by known egress?}
+    G -->|Yes| H[SUPPRESSED_KNOWN_EGRESS]
+    G -->|No or unknown| I[Compute distance and elapsed time]
+    I --> J{Meets anomaly condition?}
+    J -->|Yes| K[CANDIDATE]
+    J -->|No| L[NOT_OBSERVED]
+    E --> M[Recovery policy combines other evidence]
     H --> M
     K --> M
     L --> M
 ```
 
-Việc biết nguồn là VPN không bắt buộc mọi hệ thống phải bỏ phép tính. Có hệ thống giữ ứng viên với độ tin cậy thấp để điều tra. Điều cần giữ rõ là lý do, ảnh hưởng tới quyết định và giới hạn diễn giải.
+Knowing that a source is a VPN does not require every system to skip the calculation. Some systems retain candidates at low confidence for investigation. What must remain clear are the reason, impact on the decision, and limits of interpretation.
 
-## 7. Ví dụ Java tính khoảng cách
+## 7. Java example for distance calculation
 
-Đoạn Java sau chỉ minh họa phép tính khoảng cách trên mặt cầu. Nó không lấy IP, gọi dịch vụ geolocation hay đưa ra quyết định cho phép khôi phục.
+The following Java snippet only illustrates spherical distance calculation. It does not extract IPs, call a geolocation service, or decide whether to permit recovery.
 
 ```java
 public final class TravelMath {
@@ -260,7 +260,7 @@ public final class TravelMath {
                 + Math.cos(phiA) * Math.cos(phiB)
                 * sinHalfLambda * sinHalfLambda;
 
-        // Sai số dấu phẩy động có thể làm a lệch nhẹ khỏi [0, 1].
+        // Floating-point error can push a slightly outside [0, 1].
         double boundedA = Math.max(0.0, Math.min(1.0, a));
         double angle = 2.0 * Math.atan2(
                 Math.sqrt(boundedA),
@@ -285,170 +285,170 @@ public final class TravelMath {
 }
 ```
 
-Vĩ độ và kinh độ phải theo đúng thứ tự. Không thay tọa độ thiếu bằng `(0, 0)`: đó là một vị trí thật trên bản đồ, không phải ký hiệu “không biết”.
+Latitude and longitude must be in the right order. Do not substitute `(0, 0)` for missing coordinates: that is a real location on the map, not a marker for "unknown".
 
-Phần điều phối có thể dùng quy tắc dạng giả mã:
+The orchestration layer can use rules in pseudocode form:
 
 ```text
-nếu không có cặp sự kiện đủ chất lượng:
-    trả INCONCLUSIVE
+if no event pair of sufficient quality exists:
+    return INCONCLUSIVE
 
-nếu thời gian không đủ tin cậy hoặc quá gần mức sai số đồng hồ:
-    trả INCONCLUSIVE
+if timestamps are unreliable or too close to clock skew tolerance:
+    return INCONCLUSIVE
 
-nếu dữ liệu vị trí thiếu, cũ hoặc không có độ phân giải phù hợp:
-    trả INCONCLUSIVE
+if location data is missing, stale, or lacks suitable resolution:
+    return INCONCLUSIVE
 
-nếu bối cảnh egress khiến phép suy diễn di chuyển không phù hợp:
-    trả trạng thái có mã lý do tương ứng
+if egress context makes travel inference inappropriate:
+    return status with corresponding reason code
 
-tính khoảng cách, thời gian và đặc trưng giảm theo sai số
+compute distance, elapsed time, and uncertainty-adjusted features
 
-nếu khoảng cách đủ lớn VÀ vận tốc vượt ngưỡng cấu hình:
-    trả CANDIDATE
-ngược lại:
-    trả NOT_OBSERVED
+if distance is sufficiently large AND speed exceeds configured threshold:
+    return CANDIDATE
+else:
+    return NOT_OBSERVED
 ```
 
-Điều kiện khoảng cách đủ lớn giúp tránh việc một sai lệch vị trí nhỏ bị khuếch đại bởi khoảng thời gian rất ngắn. Nó vẫn cần đi cùng kiểm tra chất lượng thời gian, thay vì xử lý chia cho số gần bằng không bằng cách ép một khoảng thời gian tùy tiện.
+Requiring a sufficiently large distance helps prevent a small location error from being amplified by a very short time interval. It still needs to be paired with timestamp quality checks rather than handling division by near-zero by clamping to an arbitrary duration.
 
-Nếu sử dụng độ lệch đồng hồ trong mô hình, có thể xét khoảng thời gian lớn nhất còn hợp lý theo sai số để tránh phóng đại vận tốc. Phải ghi rõ giả định đó và nguồn cung cấp mức sai số.
+If clock skew is modeled, the largest plausible elapsed time within the skew bound can be considered to avoid inflating speed. That assumption and the source providing the skew bound must be documented explicitly.
 
-## 8. Đưa tín hiệu vào quyết định khôi phục tài khoản
+## 8. Incorporating the signal into account recovery decisions
 
-Impossible travel là đầu vào của chính sách. API thay đổi credential không nên tự quyết định từ một trường `impossibleTravel=true` do client hoặc một dịch vụ không được xác thực gửi lên.
+Impossible travel is a policy input. Credential-changing APIs should not decide solely from a field like `impossibleTravel=true` sent by a client or an unauthenticated service.
 
-| Tín hiệu và bằng chứng hiện có | Hành động minh họa của chính sách |
+| Available signals and evidence | Illustrative policy action |
 | --- | --- |
-| Không phát hiện bất thường, bằng chứng khôi phục chưa đủ | Tiếp tục yêu cầu bằng chứng; chưa cho thay đổi |
-| Có ứng viên bất thường, người dùng còn authenticator đã liên kết | Yêu cầu xác minh bổ sung phù hợp với thao tác |
-| Có ứng viên bất thường và cảnh báo phiên bị đánh cắp | Chuyển quy trình xử lý chiếm đoạt, hạn chế thay đổi trong hồ sơ theo chính sách |
-| Không thể đánh giá vì dịch vụ định vị lỗi | Giữ trạng thái không xác định; dùng đường xác minh thay thế hoặc chờ theo chính sách |
-| Cặp bị giảm cảnh báo do egress doanh nghiệp | Tiếp tục các kiểm tra còn lại, không cấp thêm quyền |
-| Nhiều request vô danh từ xa nhắm một tài khoản | Kiểm soát lạm dụng; không thu hồi phiên của nạn nhân chỉ từ các request này |
+| No anomaly detected, insufficient recovery evidence | Continue requesting evidence; do not allow changes yet |
+| Anomaly candidate present, user still has a bound authenticator | Require additional verification appropriate to the operation |
+| Anomaly candidate present with stolen-session alert | Escalate to compromise handling; restrict changes in the case per policy |
+| Unable to evaluate due to geolocation service failure | Keep undetermined status; use alternative verification path or wait per policy |
+| Pair suppressed due to corporate egress | Continue remaining checks; grant no additional privilege |
+| Many distant anonymous requests targeting one account | Apply abuse controls; do not revoke the victim's sessions from these requests alone |
 
-Các hành động cụ thể phụ thuộc tác động của thao tác:
+Specific actions depend on the impact of the operation:
 
-- **Đặt lại mật khẩu:** yêu cầu thực hiện đúng đường xác minh đã được sản phẩm phê duyệt.
-- **Thay hoặc gỡ MFA:** xem xét nguy cơ hạ thấp bảo vệ sau khôi phục; không cấp quyền chỉ vì nhận được một email.
-- **Thay passkey bị mất:** xác minh theo quy trình rồi đăng ký credential mới; tín hiệu vị trí không khôi phục khóa riêng cũ.
-- **Đổi kênh khôi phục:** kiểm nguồn gốc của kênh mới và các thay đổi gần đây; tránh vừa thêm kênh vừa dùng nó để tự xác nhận.
-- **Cấp phiên sau khôi phục:** ràng buộc quyền vào mức xác minh thực tế, thay vì coi hồ sơ đã mở là đăng nhập thành công.
+- **Password reset:** require completing the product-approved verification path.
+- **Replacing or removing MFA:** consider the risk of post-recovery downgrade; do not grant permission solely because an email was received.
+- **Replacing a lost passkey:** verify via the process and register a new credential; location signals do not recover the old private key.
+- **Changing recovery channel:** check the origin of the new channel and recent changes; avoid adding a channel and immediately using it to self-verify.
+- **Issuing a post-recovery session:** bind privileges to the actual verification level achieved rather than treating an open case as a successful login.
 
-Nếu chính sách áp dụng thời gian chờ, việc thời gian trôi qua không làm tín hiệu biến mất hoặc tạo thêm bằng chứng danh tính. Hệ thống vẫn đánh giá lại trước thay đổi cuối cùng.
+If policy applies a waiting period, the passage of time neither makes the signal vanish nor creates identity evidence. The system still re-evaluates before the final change.
 
-### 8.1. Kết hợp tín hiệu mà không đếm trùng
+### 8.1. Combining signals without double counting
 
-IP mới, quốc gia mới, ASN mới và impossible travel có thể cùng xuất phát từ một lần đổi VPN. Cộng bốn điểm rủi ro như bốn bằng chứng độc lập sẽ phóng đại kết luận.
+A new IP, new country, new ASN, and impossible travel can all originate from a single VPN switch. Adding four risk scores as if they were four independent pieces of evidence will exaggerate the conclusion.
 
-Một mô hình có thể nhóm chúng vào bối cảnh mạng và lưu các lý do riêng. Bằng chứng xác minh authenticator, thông tin phiên bị thu hồi và thay đổi kênh gần đây được xét theo bản chất của chúng, không chỉ theo số lượng trường cảnh báo.
+A model can group them into network context and store individual reasons. Authenticator verification evidence, revoked session data, and recent channel changes are weighed by their nature, not merely by the count of alert fields.
 
-### 8.2. Đánh giá lại trước thao tác cuối
+### 8.2. Re-evaluating before the final operation
 
-Khi người dùng hoàn tất khôi phục, kết quả đánh giá phải còn phù hợp với:
+When a user completes recovery, the assessment result must still match:
 
-- Đúng tài khoản, tenant và hồ sơ.
-- Đúng thao tác được yêu cầu.
-- Các sự kiện đã dùng làm căn cứ.
-- Phiên bản cấu hình bảo mật và chính sách liên quan.
-- Thời hạn hiệu lực của quyết định.
-- Những sự kiện mới phát sinh sau lần đánh giá trước.
+- The correct account, tenant, and case.
+- The exact requested operation.
+- The events used as the basis.
+- The relevant security configuration and policy versions.
+- The decision's validity window.
+- Any new events that occurred since the previous evaluation.
 
-Không tin trường `riskPassed=true` lưu trong trình duyệt hoặc kết quả đã quá hạn. Nếu đánh giá diễn ra trước giao dịch thay đổi credential, quyết định cần ràng buộc vào phiên bản dữ liệu và được kiểm lại trong giao dịch ngắn để phát hiện thay đổi giữa các bước.
+Do not trust a `riskPassed=true` field stored in the browser or an expired result. If evaluation occurs before the credential-change transaction, the decision must be bound to data versions and rechecked in a short transaction to detect changes between steps.
 
-## 9. Ba tình huống thực tế giả định
+## 9. Three hypothetical real-world scenarios
 
-### 9.1. Đổi VPN trong lúc đặt lại mật khẩu
+### 9.1. Switching on a VPN during password reset
 
-Lan sử dụng tài khoản từ mạng gia đình lúc 08:00. Đến 08:03, Lan bật VPN và tiếp tục hồ sơ khôi phục. Điểm ra VPN được định vị cách vị trí trước hàng nghìn kilômét.
+Lan uses her account from her home network at 08:00. At 08:03, Lan turns on a VPN and continues the recovery case. The VPN exit point is geolocated thousands of kilometers away from the previous location.
 
-Phép tính tạo ứng viên impossible travel. Hệ thống nhận diện bối cảnh mạng phù hợp với egress VPN, ghi lý do giảm độ tin cậy của phép suy diễn di chuyển và tiếp tục đường xác minh đã quy định.
+The calculation produces an impossible travel candidate. The system identifies network context consistent with VPN egress, records a reason reducing confidence in travel inference, and continues with the prescribed verification path.
 
-Hệ thống không kết luận Lan đi ra nước ngoài trong ba phút. Nó cũng không cho bỏ qua xác minh chỉ vì có nhãn VPN.
+The system neither concludes that Lan traveled abroad in three minutes nor skips verification just because a VPN label is present.
 
-### 9.2. Phiên đang hoạt động và yêu cầu thay MFA từ nguồn khác
+### 9.2. Active session and MFA replacement request from another source
 
-Minh vừa xác thực trên một thiết bị ở điểm A. Vài phút sau, một hồ sơ thay MFA xuất hiện từ điểm B rất xa, trên thiết bị chưa biết. Hồ sơ đó thiếu phương thức xác minh còn lại và có nhiều lần nộp mã sai.
+Minh just authenticated on a device at point A. A few minutes later, an MFA replacement case appears from a very distant point B on an unknown device. That case lacks the remaining verification method and has multiple incorrect code submissions.
 
-Impossible travel, nguồn thiết bị mới và hành vi nộp bằng chứng cùng làm tăng nhu cầu kiểm tra. Trong chính sách giả định, hệ thống dừng bước thay MFA của hồ sơ, giới hạn thử và chuyển quy trình xem xét phù hợp.
+Impossible travel, the new device source, and the evidence submission behavior together increase the need for scrutiny. Under the hypothetical policy, the system halts the case's MFA replacement step, rate-limits attempts, and routes to an appropriate review flow.
 
-Thông báo về yêu cầu đáng ngờ có thể gửi tới kênh đã thiết lập. Việc thu hồi một phiên đang dùng cần có căn cứ và chính sách xử lý sự cố riêng; request vô danh ở điểm B không tự được quyền làm Minh mất mọi phiên.
+A notification about the suspicious request can be sent to an established channel. Revoking an active session requires proper grounds and a separate incident-handling policy; anonymous requests at point B do not automatically gain the power to terminate all of Minh's sessions.
 
-### 9.3. Sự kiện tới trễ tạo thứ tự sai
+### 9.3. Late-arriving events causing wrong ordering
 
-Một sự kiện xảy ra tại A lúc 10:00 nhưng được ingest lúc 10:25. Sự kiện ở B xảy ra lúc 10:20 và được ingest lúc 10:21.
+An event occurs at A at 10:00 but is ingested at 10:25. An event at B occurs at 10:20 and is ingested at 10:21.
 
-Nếu hệ thống sắp theo thời điểm ingest, nó có thể suy ra B rồi A trong bốn phút. Sắp theo event time cho biết A rồi B trong hai mươi phút. Hai phép tính đưa ra bối cảnh rất khác nhau.
+If the system sorts by ingest time, it may infer B then A in four minutes. Sorting by event time shows A then B in twenty minutes. The two calculations yield very different contexts.
 
-Pipeline giữ cả hai loại thời gian, xử lý thứ tự và độ trễ theo chính sách. Nếu một đánh giá mới cần được tạo, nó được liên kết với các event ID và phiên bản detector. Quyết định lịch sử đã phát hành không bị sửa âm thầm chỉ vì dữ liệu tới muộn.
+The pipeline retains both timestamps and handles ordering and lateness according to policy. If a new assessment must be produced, it is linked to the event IDs and detector version. Previously issued historical decisions are not silently rewritten simply because data arrived late.
 
-## 10. Bảo vệ detector khỏi việc bị dùng để gây gián đoạn
+## 10. Protecting the detector from being abused to cause disruption
 
-Một detector rủi ro cũng có thể trở thành mục tiêu lạm dụng.
+A risk detector can also become a target for abuse.
 
-### 10.1. Ngăn đầu độc đường cơ sở
+### 10.1. Preventing baseline poisoning
 
-Không cập nhật vị trí tin cậy từ request chưa xác minh. Khi một quan sát mới được đưa vào đường cơ sở, cần lưu lý do, ngữ cảnh xác minh và khả năng bị thu hồi độ tin cậy nếu có dấu hiệu phiên bị chiếm.
+Do not update trusted locations from unverified requests. When a new observation enters the baseline, store the reason, verification context, and the ability to revoke trust if signs of session compromise appear.
 
-Lịch sử lặp lại không tự biến nguồn độc hại thành nguồn hợp lệ. Một kẻ tấn công hoạt động đủ lâu không nên mặc nhiên được coi là chủ tài khoản.
+Repeated history does not automatically turn a malicious source into a legitimate one. An attacker active for long enough should not be assumed by default to be the account owner.
 
-### 10.2. Không biến cảnh báo thành công cụ khóa tài khoản
+### 10.2. Not turning alerts into an account-lockout tool
 
-Kẻ tấn công có thể gửi yêu cầu từ nhiều vùng để cố tạo chuỗi impossible travel. Nếu hệ thống tự khóa toàn tài khoản sau mỗi tín hiệu, người ngoài chỉ cần biết định danh là có thể gây gián đoạn.
+An attacker can send requests from multiple regions to try to trigger an impossible travel chain. If the system locks the entire account on every signal, an outsider only needs to know an identifier to cause disruption.
 
-Biện pháp có thể giới hạn vào hồ sơ hoặc nguồn gây rủi ro: giảm tốc độ yêu cầu, bổ sung xác minh hoặc chuyển xem xét. Hành động ảnh hưởng toàn tài khoản cần mức căn cứ phù hợp và đường phục hồi cho người thật.
+Mitigations can be scoped to the case or the offending source: rate-limiting requests, requiring additional verification, or routing to review. Account-wide actions need appropriate grounds and a recovery path for real users.
 
-### 10.3. Quản lý ngoại lệ egress có phạm vi
+### 10.3. Managing scoped egress exceptions
 
-Danh sách egress nên có phạm vi tenant, người chịu trách nhiệm, lý do và thời hạn rà soát. Không cho tài khoản tự khai dải mạng của mình là đáng tin để tránh phát hiện.
+Egress lists should have tenant scope, an owner, a rationale, and a review expiration. Do not let an account self-declare its own IP ranges as trusted to evade detection.
 
-Không bỏ qua mọi hoạt động từ một cloud provider hoặc mọi VPN. Hạ tầng dùng chung có thể chứa cả người hợp lệ lẫn kẻ tấn công. Ngoại lệ chỉ nên điều chỉnh tín hiệu mà bối cảnh đó giải thích được.
+Do not ignore all activity from a cloud provider or all VPNs. Shared infrastructure can host both legitimate users and attackers. Exceptions should only adjust the signal that the context actually explains.
 
-### 10.4. Xử lý tải và dữ liệu trễ
+### 10.4. Handling load and delayed data
 
-Giới hạn số cặp sự kiện được tính cho mỗi tài khoản trong một cửa sổ. Chống trùng trước khi tính và dùng khóa xử lý phù hợp để hai consumer không tạo hai đánh giá có tác dụng lặp.
+Limit the number of event pairs evaluated per account within a window. Deduplicate before computing and use appropriate processing locks so two consumers do not emit duplicate effective assessments.
 
-Nếu enrichment bị lỗi hoặc hàng đợi quá trễ, ghi trạng thái suy giảm chất lượng. Không phát hàng loạt cảnh báo gian lận chỉ vì dịch vụ phụ trợ mất dữ liệu, cũng không âm thầm trả “an toàn”.
+If enrichment fails or queues lag too far behind, record a degraded quality state. Do not emit waves of fraud alerts just because an auxiliary service lost data, nor silently return "safe".
 
-## 11. Giải thích, dữ liệu lưu giữ và chỉ số vận hành
+## 11. Explainability, data retention, and operational metrics
 
-Một bản ghi phục vụ điều tra có thể giữ mã đánh giá, hai event ID, thời gian, khoảng cách ước lượng, khoảng thời gian, chất lượng định vị, bối cảnh mạng và mã lý do.
+An investigation record can retain the assessment ID, both event IDs, timestamps, estimated distance, elapsed time, geolocation quality, network context, and reason codes.
 
-Cần phân biệt thông tin cho ba nhóm:
+Information should be differentiated across three audiences:
 
-| Nhóm sử dụng | Thông tin thích hợp trong ví dụ |
+| Audience | Appropriate information in the example |
 | --- | --- |
-| Người đang khôi phục | Bước xác minh tiếp theo, trạng thái hồ sơ và hướng hỗ trợ |
-| Nhân viên hỗ trợ được phân quyền | Diễn biến hồ sơ và lý do ở mức phục vụ xử lý |
-| Bộ phận điều tra có thẩm quyền | Dữ liệu sự kiện, phiên bản nguồn và căn cứ đánh giá chi tiết |
+| Recovering user | Next verification step, case status, and support guidance |
+| Authorized support staff | Case progression and reasons at a level supporting resolution |
+| Authorized investigators | Event data, source versions, and detailed assessment basis |
 
-Không đưa IP đầy đủ, session token, token khôi phục hoặc mã dùng một lần vào thông báo công khai. Trong log, dùng định danh tham chiếu thay cho bí mật. Dữ liệu mạng và vị trí cần có phạm vi truy cập cùng thời hạn lưu thích hợp với mục đích sử dụng.
+Do not include full IPs, session tokens, recovery tokens, or one-time codes in public notices. In logs, use reference identifiers instead of secrets. Network and location data need access scoping and retention periods suited to their purpose.
 
-Các chỉ số giúp đánh giá tính hữu ích của tín hiệu gồm:
+Metrics that help evaluate the usefulness of the signal include:
 
-- Tỷ lệ cảnh báo được xác nhận là hoạt động trái phép.
-- Tỷ lệ người dùng hợp lệ phải xác minh thêm vì tín hiệu.
-- Tỷ lệ `INCONCLUSIVE` theo nguồn geolocation và loại mạng.
-- Tỷ lệ cảnh báo do egress, sự kiện trễ hoặc cập nhật dữ liệu.
-- Mức tăng thời gian và tỷ lệ bỏ cuộc trong khôi phục.
-- Độ trễ từ sự kiện tới quyết định.
-- Số yêu cầu gây gián đoạn được chặn trước khi ảnh hưởng tài khoản.
+- Rate of alerts confirmed as unauthorized activity.
+- Rate of legitimate users required to perform extra verification due to the signal.
+- `INCONCLUSIVE` rate by geolocation source and network type.
+- Rate of alerts caused by egress, late events, or dataset updates.
+- Increase in recovery duration and abandonment rate.
+- Latency from event occurrence to decision.
+- Number of disruptive requests blocked before affecting accounts.
 
-Tỷ lệ cảnh báo được xác nhận cần dựa trên những trường hợp đã được phân loại và phải hiểu giới hạn chọn mẫu. Chỉ nhìn số cảnh báo giảm không cho biết khả năng phát hiện có được cải thiện hay không.
+Confirmed alert rates must be based on adjudicated cases while understanding sampling limits. Looking solely at a drop in alert volume does not tell whether detection capability has improved.
 
-Trong một triển khai mới, có thể quan sát kết quả detector trước khi cho nó tác động mạnh tới quyền khôi phục. Khi thay ngưỡng hoặc nguồn định vị, giữ phiên bản cấu hình để có thể giải thích sự thay đổi hành vi.
+In a new rollout, detector outputs can be observed before giving them strong influence over recovery privileges. When changing thresholds or geolocation sources, retain configuration versions so behavior changes remain explainable.
 
-## 12. Những nguyên tắc cần giữ
+## 12. Principles to uphold
 
-Impossible travel có giá trị khi giúp phát hiện mâu thuẫn trong các hoạt động của tài khoản. Để dùng đúng trong khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, thiết kế cần giữ các giới hạn sau:
+Impossible travel is valuable when it helps detect contradictions across account activities. To use it properly for password, MFA, passkey, or authenticator recovery, designs should maintain these boundaries:
 
-1. Quan sát IP là ước lượng nguồn mạng, có sai số và bối cảnh egress.
-2. Sự kiện chưa xác minh không tự trở thành vị trí tin cậy của chủ tài khoản.
-3. Phép tính khoảng cách cần thời gian, tọa độ và chất lượng dữ liệu phù hợp.
-4. Dữ liệu thiếu là chưa xác định; không đồng nghĩa không có rủi ro.
-5. Kết quả bất thường cần kết hợp với bằng chứng xác minh và tác động thao tác.
-6. Ngoại lệ mạng chỉ giải thích một tín hiệu; không cấp quyền thay credential.
-7. Quyết định cuối phải còn hiệu lực và ràng buộc với đúng hồ sơ.
-8. Hành động kiểm soát phải tránh cho người ngoài khả năng khóa tài khoản của nạn nhân.
+1. IP observations are network-source estimates with uncertainty and egress context.
+2. Unverified events do not automatically become trusted locations of the account owner.
+3. Distance calculations require valid timestamps, coordinates, and data quality.
+4. Missing data means undetermined; it does not mean no risk.
+5. Anomalous results must be combined with verification evidence and operation impact.
+6. Network exceptions only explain a signal; they do not grant credential-change authority.
+7. Final decisions must still be valid and bound to the exact case.
+8. Controls must avoid giving outsiders the ability to lock a victim's account.
 
-Một tín hiệu tốt giúp hệ thống đặt đúng câu hỏi xác minh tiếp theo, đồng thời giữ được căn cứ để giải thích vì sao yêu cầu khôi phục được tiếp tục, tạm dừng hoặc chuyển xem xét.
+A good signal helps the system ask the right next verification question while preserving the basis to explain why a recovery request was allowed to proceed, paused, or routed for review.

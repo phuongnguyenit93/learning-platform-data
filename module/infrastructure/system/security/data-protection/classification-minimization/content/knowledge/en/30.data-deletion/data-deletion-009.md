@@ -1,98 +1,98 @@
 # Delete export
 
-Trong chương **Data deletion** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Delete export** là quy trình **ngừng cung cấp và xử lý xóa các bản dữ liệu đã xuất** (*export artifacts*), cùng những bản sao và dữ liệu dẫn xuất thuộc phạm vi quản trị, khi chúng không còn được phép hoặc không còn cần thiết cho mục đích đã được phê duyệt. Một export có thể là CSV, XLSX, PDF, JSON, file nén, gói chứng từ, ảnh, tệp tải từ BI, file đặt trong object storage, attachment email, dữ liệu chuyển cho đối tác hoặc kết quả truy vấn được lưu thành download. **Xóa export không đồng nghĩa tự động xóa dữ liệu nguồn**; ngược lại, xóa bản ghi nguồn cũng không tự xóa được những file từng được gửi đi.
+In the **Data deletion** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **Delete export** is the process of **ceasing to provide and handling the deletion of exported data artifacts** (*export artifacts*), along with copies and derived data within governance scope, when they are no longer permitted or no longer needed for the approved purpose. An export can be CSV, XLSX, PDF, JSON, compressed archives, document bundles, images, files downloaded from BI, files placed in object storage, email attachments, data transferred to partners, or query results saved as downloads. **Deleting an export does not automatically delete source data**; conversely, deleting a source record does not automatically delete files that were previously sent out.
 
-Một ví dụ dễ thấy: bộ phận hỗ trợ giao hàng tạo CSV gồm tên khách, số điện thoại và địa chỉ để xử lý sự cố. Nhiệm vụ kết thúc nhưng file vẫn nằm trên laptop, cloud drive, link chia sẻ, thư đính kèm và bản copy của đối tác. Nếu ứng dụng chỉ xóa bản ghi trong bảng orders hoặc chỉ ẩn nút Download thì **những bản xuất này vẫn có thể tồn tại**. Quy trình Delete export phải xác định đối tượng và người nhận, trạng thái đã tải/chia sẻ, căn cứ giữ hoặc xóa, quyền thực thi, các bản sao có thể kiểm soát và bằng chứng thực sự nhận được.
+An obvious example: the delivery support team generates a CSV containing customer names, phone numbers, and addresses to handle an incident. The task ends, yet the file still remains on laptops, cloud drives, share links, email attachments, and partner copies. If the application only deletes rows in the orders table or simply hides the Download button, **these exported copies can still exist**. The Delete export process must identify subjects and recipients, download/share status, retention or deletion basis, execution authority, controllable copies, and actual received evidence.
 
-Nội dung gắn với mô tả module: kiểm kê và phân loại dữ liệu, giảm thu thập và chia sẻ, masking/redaction, retention và xóa, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. **Không có một thời hạn lưu, công nghệ xóa hay nghĩa vụ pháp lý chung cho mọi hệ thống.** Các chính sách, ngưỡng, role và ví dụ dưới đây phục vụ học tập; thời hạn giữ và căn cứ xử lý cần được data owner và các đầu mối có thẩm quyền phê duyệt theo bối cảnh thực.
+This content ties directly to the module description: inventorying and classifying data, minimizing collection and sharing, masking/redaction, retention and deletion, and protecting logs, copies, and test data across the entire lifecycle. **There is no single retention period, deletion technology, or legal obligation common to all systems.** The policies, thresholds, roles, and examples below are for learning purposes; retention periods and processing grounds must be approved by the data owner and authorized authorities according to the real context.
 
-> **Nguyên tắc:** Một export là **một tài sản dữ liệu có vòng đời riêng**. Trước khi xuất phải biết *ai, vì sao, trường nào, bản ghi nào, kênh nào, người nhận nào và giữ đến khi nào*; khi xóa phải biết *đã chấm dứt quyền, đã xóa ở đâu, còn bản sao nào và bằng chứng/giới hạn nào*. Không tuyên bố “đã xóa hoàn toàn” chỉ vì một file biến mất khỏi danh sách hoặc một link đã bị thu hồi.
+> **Principle:** An export is **a data asset with its own lifecycle**. Before exporting, you must know *who, why, which fields, which records, which channels, which recipients, and until when to retain*; when deleting, you must know *whose access has been terminated, where copies were deleted, what copies remain, and what evidence/limitations apply*. Never claim "completely deleted" just because a file disappeared from a list or a link was revoked.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **Delete export** và phân biệt với **delete source record, revoke link, expire signed URL, hide UI, delete object, delete version, purge cache, redact file**.
-2. Xác định các loại export được tạo từ API, BI, data warehouse, log, báo cáo, email, cloud storage, đối tác và AI.
-3. Thiết kế **export registry** có owner, business purpose, record/field scope, classification, recipients, lineage, timestamps, expiration và deletion state.
-4. Xác định **triggers** xóa export theo task closure, retention expiry, revoke access, data correction/deletion request, policy change và incident.
-5. Xử lý những ngoại lệ giữ có căn cứ như **approved retention obligations, legal hold, active dispute**, đồng thời tránh giữ vô hạn.
-6. Thiết kế quy trình **revoke → locate copies → evaluate holds → delete eligible copies → verify → record outcomes** với trạng thái rõ.
-7. Phân biệt **logical deletion, physical erasure, object version deletion và cryptographic erasure** và giới hạn mỗi cơ chế.
-8. Xử lý link, CDN, browser cache, local downloads, email attachments, spreadsheets, shared drives, backups, partner copies và derived datasets.
-9. Bảo vệ metadata, log và bằng chứng xóa để chúng không tạo thêm bản sao nhạy cảm.
-10. Xây pseudocode, YAML policy, SQL, Java/Spring Boot cho export deletion, idempotency, safe retries và concurrency.
-11. Viết kiểm thử về quyền, tenant, retention, versioning, partial failure, pending external confirmation, restore/replay và audit.
-12. Đánh giá thành công theo **phạm vi đã xác minh**, không đồng nhất request “Delete” với kết quả đã xóa ở mọi nơi.
+1. Explain **Delete export** and distinguish it from **delete source record, revoke link, expire signed URL, hide UI, delete object, delete version, purge cache, redact file**.
+2. Identify types of exports created from APIs, BI, data warehouses, logs, reports, email, cloud storage, partners, and AI.
+3. Design an **export registry** containing owner, business purpose, record/field scope, classification, recipients, lineage, timestamps, expiration, and deletion state.
+4. Identify **triggers** for export deletion based on task closure, retention expiry, access revocation, data correction/deletion requests, policy changes, and incidents.
+5. Handle justifiable retention exceptions such as **approved retention obligations, legal hold, active dispute**, while avoiding indefinite retention.
+6. Design the **revoke → locate copies → evaluate holds → delete eligible copies → verify → record outcomes** flow with clear states.
+7. Distinguish **logical deletion, physical erasure, object version deletion, and cryptographic erasure** and the limits of each mechanism.
+8. Handle links, CDNs, browser caches, local downloads, email attachments, spreadsheets, shared drives, backups, partner copies, and derived datasets.
+9. Protect deletion metadata, logs, and evidence so they do not create additional sensitive copies.
+10. Build pseudocode, YAML policies, SQL, and Java/Spring Boot for export deletion, idempotency, safe retries, and concurrency.
+11. Write tests covering authorization, tenants, retention, versioning, partial failure, pending external confirmation, restore/replay, and audit.
+12. Evaluate success by **verified scope**, rather than equating a "Delete" request with deletion everywhere.
 
-## 2. Export là một tài sản, không phải chỉ một nút Download
+## 2. An export is an asset, not just a Download button
 
-Một ứng dụng có thể sinh bản export bằng cách chạy report job, serialize query kết quả và trả file về trình duyệt. Nhưng thời điểm server tạo file chỉ là **bước đầu của vòng đời**:
+An application can generate an export by running a report job, serializing query results, and returning a file to the browser. However, the moment the server creates the file is only the **first step of the lifecycle**:
 
-- Export được tạo trong memory, temp directory hoặc object storage.
-- Backend ghi job record và cấp download URL hoặc streaming response.
-- Browser tải xuống máy hoặc lưu trong download history.
-- Người dùng đưa file vào cloud drive, email/chat hoặc BI workspace.
-- Đối tác nhận và có thể tạo bản sao mới.
-- Một scheduler có thể cache, duplicate, snapshot hoặc backup export.
-- File hoặc dữ liệu được nhập lại vào một hệ thống khác.
-- Một link hoặc permission có thể tồn tại lâu hơn purpose.
+- The export is created in memory, a temp directory, or object storage.
+- The backend writes a job record and issues a download URL or streaming response.
+- The browser downloads it to a machine or saves it in download history.
+- Users place the file into cloud drive, email/chat, or a BI workspace.
+- Partners receive it and may create new copies.
+- A scheduler may cache, duplicate, snapshot, or back up the export.
+- The file or data is re-imported into another system.
+- A link or permission may outlive the purpose.
 
-**Ranh giới quản trị thay đổi ở mỗi bước.** Hệ thống tạo export có thể xóa object gốc và thu hồi link của mình, nhưng thường không thể tự xóa bản mà người dùng đã lưu trên một thiết bị ngoài quản lý hoặc bản sao do đối tác tạo.
+**Governance boundaries change at every step.** The system that generated the export can delete the original object and revoke its own link, but it usually cannot automatically delete copies a user saved on an unmanaged device or copies created by a partner.
 
-### 2.1. Cần kiểm kê loại output
+### 2.1. Need to inventory output types
 
-| Loại export | Nơi thường xuất hiện | Rủi ro |
+| Export type | Where it commonly appears | Risk |
 |---|---|---|
-| CSV/TSV | Browser Downloads, object storage, cloud drive | Mở bằng nhiều công cụ; dễ copy |
-| XLSX | Thiết bị, mailbox, shared folder, BI | Hidden worksheets, formulas, cached values |
+| CSV/TSV | Browser Downloads, object storage, cloud drive | Opened by many tools; easy to copy |
+| XLSX | Devices, mailbox, shared folder, BI | Hidden worksheets, formulas, cached values |
 | PDF | Download, email, print, case system | Text layer, metadata, attachments, version history |
 | JSON/JSONL | API client, job artifact, data lake | Raw fields/nested objects, logging |
-| ZIP/archive | Tệp tổng hợp, partner transfer | Dữ liệu nhiều tệp, encrypted/uninspectable |
-| Query snapshot | BI warehouse, temp table/materialized view | Truy vấn và sao lại không thấy như file |
-| Image/screenshot | Chat, support tickets, session replay | Chứa dữ liệu đã hiển thị |
-| Message/attachment export | Email, chat, ticket | Người nhận có thể chuyển tiếp |
-| ML/AI export | Prompt/context snapshot, dataset, vector index | Người nhận/provider và retention riêng |
-| Log/debug export | Incident ticket, CI artifact | Secrets và thông tin cá nhân ngoài mục đích |
+| ZIP/archive | Bundled archives, partner transfer | Multi-file data, encrypted/uninspectable |
+| Query snapshot | BI warehouse, temp table/materialized view | Queried and re-copied without looking like a file |
+| Image/screenshot | Chat, support tickets, session replay | Contains displayed data |
+| Message/attachment export | Email, chat, ticket | Recipients can forward |
+| ML/AI export | Prompt/context snapshot, dataset, vector index | Separate recipient/provider and retention |
+| Log/debug export | Incident ticket, CI artifact | Secrets and personal data outside purpose |
 
-### 2.2. Export có thể chứa dữ liệu không hiển thị
+### 2.2. Exports may contain non-displayed data
 
-Một bảng UI chỉ hiện masked phone nhưng nút Export của grid library có thể lấy raw row model. Vì vậy **xóa export không thay việc ngăn tạo export thừa ở nguồn**. Người chỉ được VIEW_MASKED không tự có quyền EXPORT_RAW.
+A UI table may display only a masked phone number, yet the grid library's Export button may pull the raw row model. Therefore, **deleting exports does not replace preventing unnecessary export creation at the source**. Someone granted only VIEW_MASKED does not automatically have EXPORT_RAW permission.
 
-### 2.3. Export được dùng lại là copy mới
+### 2.3. A reused export is a new copy
 
-Một CSV được tải rồi nhập vào spreadsheet khác hoặc upload sang SaaS tạo một nhánh lineage mới. Khi xử lý deletion phải xem phạm vi quản lý và quyền liên quan tới nhánh đó.
+A CSV that is downloaded and then imported into another spreadsheet or uploaded to SaaS creates a new lineage branch. When handling deletion, management scope and permissions related to that branch must be examined.
 
-## 3. Delete export khác những hành động nào?
+## 3. How does Delete export differ from other actions?
 
-| Hành động | Điều thực sự làm | Không chứng minh điều gì |
+| Action | What it actually does | What it does not prove |
 |---|---|---|
-| **Ẩn nút Download** | Không còn hiển thị UI action | Object/URL cũ đã bị vô hiệu |
-| **Revoke share ACL** | Người nhận có thể không mở được link nữa | Các bản đã tải đã bị xóa |
-| **Expire signed URL** | Token truy cập hết hạn theo cơ chế | Không còn bản sao file khác |
-| **Delete export job row** | Bỏ metadata job khỏi bảng | Blob hoặc file đã bị xóa |
-| **Delete current object** | Xóa version đang chỉ tới | Previous versions/replicas đã bị xóa |
-| **Delete all eligible versions** | Xử lý các version được phép | Backup/caches/recipient copies đã hết |
-| **Purge CDN/cache** | Gỡ cache ở phạm vi hỗ trợ | Browser/local/offline copies đã hết |
-| **Delete local file** | Xóa tại thiết bị có quyền kiểm soát | Có bản khác hoặc phục hồi vật lý bất khả |
-| **Delete source data** | Xử lý dữ liệu ở nguồn | Những export từng tạo đã bị thu hồi |
-| **Redact exported document** | Tạo bản giảm dữ liệu cho phát hành | Original export đã biến mất |
-| **Crypto-erasure** | Hủy khóa để làm ciphertext không đọc được trong điều kiện xác định | Mọi plaintext/backup khóa/copy đều không tồn tại |
-| **Delete export end-to-end** | Điều phối xóa và đối soát các bản sao trong phạm vi | Tuyệt đối mọi bản đã từng được nhìn/tải đều bị xóa |
+| **Hide Download button** | No longer shows UI action | Old object/URL has been disabled |
+| **Revoke share ACL** | Recipients may no longer open the link | Downloaded copies have been deleted |
+| **Expire signed URL** | Access token expires per mechanism | No other file copies remain |
+| **Delete export job row** | Removes job metadata from table | Blob or file has been deleted |
+| **Delete current object** | Deletes the currently pointed version | Previous versions/replicas have been deleted |
+| **Delete all eligible versions** | Processes permitted versions | Backups/caches/recipient copies are gone |
+| **Purge CDN/cache** | Clears cache within supported scope | Browser/local/offline copies are gone |
+| **Delete local file** | Deletes on a controllable device | Other copies exist or physical recovery is impossible |
+| **Delete source data** | Processes data at the source | Previously created exports have been recalled |
+| **Redact exported document** | Creates a data-reduced copy for release | Original export is gone |
+| **Crypto-erasure** | Destroys keys to make ciphertext unreadable under defined conditions | No plaintext/key backup/copies exist |
+| **Delete export end-to-end** | Orchestrates deletion and reconciles copies in scope | Absolutely every viewed/downloaded copy was deleted |
 
-### 3.1. Unlink không mặc nhiên là secure erase
+### 3.1. Unlink is not secure erase by default
 
-Xóa path hoặc database reference có thể khiến file không còn truy cập theo đường cũ, nhưng bytes, backups, version history hoặc blocks có thể còn. Mức chứng minh phụ thuộc nền tảng, storage semantics, yêu cầu áp dụng và điều kiện kiểm chứng.
+Deleting a path or database reference may make a file inaccessible via the old path, but bytes, backups, version history, or blocks may remain. The level of proof depends on platform, storage semantics, applicable requirements, and verification conditions.
 
-### 3.2. Chặn quyền truy xuất là một bước riêng
+### 3.2. Blocking access is a separate step
 
-Khi có yêu cầu xóa hợp lệ hoặc sự cố, thường cần **chặn tạo download mới và revoke quyền** càng sớm càng phù hợp, trước khi job xóa các bản sao. Việc này giảm phơi nhiễm tiếp diễn nhưng không đủ để báo disposed.
+When there is a valid deletion request or incident, it is often necessary to **block new download creation and revoke permissions** as early as appropriate, before the job deletes copies. This reduces ongoing exposure but is not enough to report disposed.
 
-### 3.3. Không xóa nguồn chỉ vì export hết hạn
+### 3.3. Do not delete source data just because an export expired
 
-Một báo cáo CSV có thể hết hạn giữ trong khi source transaction còn nghĩa vụ lưu khác. Xóa export theo TTL không tự cấp quyền xóa bảng source.
+A CSV report may expire in retention while the source transaction still has other retention obligations. Deleting an export by TTL does not automatically grant permission to delete source tables.
 
-## 4. State machine của export từ tạo đến disposition
+## 4. Export state machine from creation to disposition
 
 ~~~mermaid
 stateDiagram-v2
@@ -117,64 +117,64 @@ stateDiagram-v2
     Disposed --> [*]
 ~~~
 
-### 4.1. Các trạng thái phải phân biệt
+### 4.1. States that must be distinguished
 
-- **Expired**: đã đến hạn theo policy, chưa chứng minh xóa.
-- **AccessRevoked**: ngăn truy cập theo kênh được kiểm soát, chưa xóa file.
-- **DeletionPending**: job đã nhận và chưa hoàn tất.
-- **Held**: một phần hoặc toàn export có căn cứ giữ theo case/record scope.
-- **PartiallyDeleted**: có bản đã xóa, có bản còn pending/không kiểm chứng.
-- **DisposedWithinVerifiedScope**: những bản được xác định và nằm trong phạm vi kiểm soát đã xử lý và xác minh theo policy.
-- **UnknownExternalCopies**: có thể còn bản phía ngoài quản trị, không được ghi thành 0 bản sao.
+- **Expired**: reached expiration per policy, deletion not yet proven.
+- **AccessRevoked**: prevented access through controlled channels, file not yet deleted.
+- **DeletionPending**: job accepted and not yet completed.
+- **Held**: part or all of the export has retention grounds per case/record scope.
+- **PartiallyDeleted**: some copies deleted, some pending/unverified.
+- **DisposedWithinVerifiedScope**: identified copies within controlled scope have been processed and verified per policy.
+- **UnknownExternalCopies**: copies may remain outside governance; must not be recorded as 0 copies.
 
-### 4.2. Không xóa metadata trước khi hoàn tất
+### 4.2. Do not delete metadata before completion
 
-Nếu xóa registry row sớm, service có thể mất record of copies, recipient, object versions và trạng thái evidence. Metadata hậu xóa vẫn cần tối thiểu hóa và retention riêng, nhưng **không nên tiêu hủy dấu vết cần điều phối ngay giữa job**.
+If the registry row is deleted early, the service may lose the record of copies, recipients, object versions, and evidence state. Post-deletion metadata still requires minimization and separate retention, but **coordination traces should not be destroyed mid-job**.
 
-### 4.3. State machine cần idempotency
+### 4.3. The state machine needs idempotency
 
-Delete job có thể retry sau timeout. Yêu cầu xóa cùng object/version phải an toàn khi chạy lại và không biến lỗi mạng thành "đã xóa" khi API phản hồi chưa rõ.
+A delete job can retry after a timeout. Deletion requests for the same object/version must be safe to re-run and must not turn a network error into "deleted" when the API response is unclear.
 
-## 5. Export inventory và data map
+## 5. Export inventory and data map
 
-Để xóa, trước tiên phải biết **những export nào có thể tồn tại ở đâu**. Export inventory không phải chỉ là danh sách filenames.
+To delete, you must first know **which exports may exist and where**. An export inventory is not merely a list of filenames.
 
-### 5.1. Metadata tối thiểu
+### 5.1. Minimum metadata
 
-- exportRef và sourceAssetRef có thể liên kết.
-- Source dataset/schema/version và query/report version.
-- Người tạo, approved purpose, job/approvalRef.
-- Record/field scope hoặc reference đến approved manifest.
+- Linkable `exportRef` and `sourceAssetRef`.
+- Source dataset/schema/version and query/report version.
+- Creator, approved purpose, `job`/`approvalRef`.
+- Record/field scope or reference to an approved manifest.
 - Classification level, compartments, obligation tags.
-- Target storage, objectRef/version, region/tier.
-- Người nhận hoặc recipient boundary, shareRef/linkRef.
-- Thời điểm tạo, phát hành, tải, hết purpose/TTL.
-- Retention rule/clock và legal hold refs.
-- Encryption/key policy và method of deletion nếu cần.
-- Copies có thể quản lý: caches, derivatives, replicas, temp, exported BI tables.
-- Trạng thái xóa, actual outcome, verification evidence và limitation.
+- Target storage, `objectRef`/version, region/tier.
+- Recipients or recipient boundary, `shareRef`/`linkRef`.
+- Creation, release, download, and purpose/TTL expiration timestamps.
+- Retention rule/clock and legal hold refs.
+- Encryption/key policy and deletion method if required.
+- Manageable copies: caches, derivatives, replicas, temp, exported BI tables.
+- Deletion state, actual outcome, verification evidence, and limitations.
 
-### 5.2. Không ghi raw phone/email vào filename hoặc metadata chung
+### 5.2. Do not put raw phone/email in filenames or general metadata
 
-Tệp như export-0901234567-customer.csv khiến logs, object listings và ticket có dữ liệu cá nhân. Dùng opaque exportRef, recordRef có scope và bảng mapping được bảo vệ.
+A file like `export-0901234567-customer.csv` puts personal data into logs, object listings, and tickets. Use an opaque `exportRef`, scoped `recordRef`, and a protected mapping table.
 
-### 5.3. Danh sách bản sao phải phân loại theo khả năng kiểm soát
+### 5.3. Copy list must be classified by controllability
 
-| Nhóm | Ví dụ | Năng lực thường có |
+| Group | Example | Typical capability |
 |---|---|---|
-| **Owned/managed** | Export blob và staging của ứng dụng | Có thể revoke/delete/verify trực tiếp |
-| **Managed but separate** | Corporate cloud drive, endpoint quản lý, BI | Cần connector/đội owner và bằng chứng |
-| **Recipient-controlled** | Partner SaaS, mailbox người nhận | Cần yêu cầu/xác nhận qua quy trình |
-| **Unknown/unmanaged** | File đã tải về thiết bị cá nhân, bản forward | Khó xác minh; báo hạn chế, không hứa xóa |
-| **Backup/immutable** | Snapshot hoặc backup rotation | Chính sách xử lý theo version/rotation/hold |
+| **Owned/managed** | Application's export blob and staging | Can revoke/delete/verify directly |
+| **Managed but separate** | Corporate cloud drive, managed endpoint, BI | Needs connector/owner team and evidence |
+| **Recipient-controlled** | Partner SaaS, recipient mailbox | Needs request/confirmation via workflow |
+| **Unknown/unmanaged** | File downloaded to personal device, forwarded copies | Hard to verify; report limitation, do not promise deletion |
+| **Backup/immutable** | Snapshot or backup rotation | Handled by version/rotation/hold policy |
 
-### 5.4. Chỉ số lượng export chưa đủ
+### 5.4. Export count alone is insufficient
 
-Một export có thể chứa hàng triệu records; số file nhỏ không đồng nghĩa rủi ro nhỏ. Ngược lại hàng trăm export chỉ chứa aggregated metrics có profile khác. Registry cần metadata đủ cho impact và disposal scope mà không thu lại raw values.
+One export can contain millions of records; a small file count does not mean low risk. Conversely, hundreds of exports containing only aggregated metrics have a different risk profile. The registry needs enough metadata for impact and disposal scope without re-collecting raw values.
 
-## 6. Export lineage: mô hình đồ thị bản sao
+## 6. Export lineage: the copy graph model
 
-Một luồng có thể như sau:
+A flow may look like this:
 
 ~~~mermaid
 flowchart TD
@@ -194,158 +194,158 @@ flowchart TD
     B --> O["Job audit and manifest"]
 ~~~
 
-### 6.1. Một cạnh là một hành động có ngữ cảnh
+### 6.1. An edge is a contextual action
 
-Ghi data source, destination, timestamp, actor/recipient, action, representation (raw/masked/aggregate), approval và retention boundary phù hợp. Không cần lưu từng thao tác xem màn hình nếu không phục vụ purpose, nhưng **phát hành/tạo bản sao** nên có dấu vết trong phạm vi có thể.
+Record data source, destination, timestamp, actor/recipient, action, representation (raw/masked/aggregate), approval, and appropriate retention boundary. It is not necessary to store every screen-view action if it does not serve the purpose, but **distribution/copy creation** should have a trace where feasible.
 
-### 6.2. Lineage không thể đầy đủ tuyệt đối
+### 6.2. Lineage can never be 100% complete
 
-Một người có thể sao chép bằng thiết bị ngoài hoặc gửi file ngoài kênh quản lý. Registry là **mô hình những bản được biết/quan sát và có thể kiểm chứng**, không phải tuyên bố mọi bản trên thế giới.
+Someone can copy using an external device or send a file outside managed channels. The registry is **a model of known/observed and verifiable copies**, not a claim over every copy in the world.
 
-### 6.3. Bản tổng hợp vẫn cần review
+### 6.3. Aggregated outputs still need review
 
-Một derived report hoặc pseudonymous data không tự là Public. Có thể còn linkability, small-group inference hoặc identifiers ẩn trong metadata.
+A derived report or pseudonymous data is not Public by default. Linkability, small-group inference, or hidden identifiers in metadata may still remain.
 
-### 6.4. Xóa theo đồ thị có thứ tự
+### 6.4. Delete along the graph in order
 
-Khi có yêu cầu deletion, phải xác định các downstream copies đang quản lý, kiểm tra hold/retention từng nhánh, đánh dấu kết quả thực thi theo copyRef và không vô tình xóa nhánh chưa được phép.
+When there is a deletion request, managed downstream copies must be identified, hold/retention checked per branch, execution results marked per `copyRef`, and unauthorized branches must not be accidentally deleted.
 
-## 7. Những nguyên tắc giảm rủi ro ngay từ lúc tạo export
+## 7. Principles to reduce risk right at export creation
 
-**Delete export tốt nhất là hạn chế tạo ra các bản export không cần thiết.**
+**The best Delete export is restricting the creation of unnecessary exports.**
 
 ### 7.1. Field-level projection
 
-Không dùng SELECT * hoặc serialize full entity cho báo cáo chỉ cần số lượng đơn. Đưa ra DTO/file schema allowlist theo actor, purpose, record scope và recipient.
+Do not use `SELECT *` or serialize the full entity for a report that only needs order counts. Enforce a DTO/file schema allowlist per actor, purpose, record scope, and recipient.
 
-### 7.2. Chọn representation đúng
+### 7.2. Choose the right representation
 
-- Nếu chỉ cần xác nhận số cuối phone: xuất masked, nếu policy cho phép.
-- Nếu chỉ cần phân tích xu hướng: aggregated metrics sau inference review.
-- Nếu không cần field: omit.
-- Nếu cần raw cho nhiệm vụ hợp lệ: cấp action EXPORT_RAW riêng với scope và TTL.
-- Nếu secret/credential không được phép xuất: deny, không chỉ mask bằng CSS.
+- If only confirming the last digits of a phone number: export masked, if policy allows.
+- If only analyzing trends: aggregated metrics after inference review.
+- If a field is not needed: omit.
+- If raw is needed for a valid task: grant a separate `EXPORT_RAW` action with scope and TTL.
+- If a secret/credential is not permitted to be exported: deny, do not merely mask via CSS.
 
-### 7.3. Default expiry và access control
+### 7.3. Default expiry and access control
 
-Một export nên có deadline/retention rule được phê duyệt từ khi tạo. Nếu policy chưa xác định, không tự tạo raw export vô thời hạn. Link được scoped và tồn tại tối thiểu theo workflow.
+An export should have an approved deadline/retention rule from creation. If policy has not defined one, do not auto-create indefinite raw exports. Links are scoped and exist for the minimum duration needed by the workflow.
 
-### 7.4. Không pre-generate full export cho mọi user
+### 7.4. Do not pre-generate full exports for every user
 
-Một dashboard chỉ cần hiện 20 dòng không nên tự materialize toàn bộ raw CSV mỗi khi mở trang. Export cần hành động có quyền và purpose riêng.
+A dashboard that only needs to show 20 rows should not automatically materialize an entire raw CSV on every page load. Exports require a separate authorized action and purpose.
 
-### 7.5. Không coi CSV masked là anonymous
+### 7.5. Do not treat a masked CSV as anonymous
 
-Dữ liệu có orderRef, last-four phone hoặc tổ hợp thời gian/vùng vẫn có thể liên kết; cần classification và retention cho output.
+Data with `orderRef`, last-four phone digits, or time/region combinations can still be linkable; classification and retention are needed for outputs.
 
-## 8. Phân loại export và nhãn sau chuyển đổi
+## 8. Export classification and post-transformation labels
 
-Một export mang data label từ source hoặc do data owner đánh giá lại theo transformation và recipient.
+An export carries the data label from the source or is re-evaluated by the data owner based on transformation and recipient.
 
-### 8.1. C/I/A của export
+### 8.1. Export C/I/A
 
-| Chiều | Câu hỏi | Quyết định cần xem |
+| Dimension | Question | Decision to consider |
 |---|---|---|
-| Confidentiality | Nếu file lọt người không có quyền, ảnh hưởng gì? | Encryption, access, scope, deletion |
-| Integrity | File có bị sửa hoặc thiếu dòng/cột không? | Checksums, manifest, version |
-| Availability | Có bắt buộc giữ để đối soát hoặc điều tra không? | Retention/hold, recovery |
-| Obligation | Có mục đích/đối tác/nghĩa vụ giới hạn giữ/chia sẻ? | Recipient, deadline, evidence |
+| Confidentiality | If the file leaks to unauthorized people, what is the impact? | Encryption, access, scope, deletion |
+| Integrity | Could the file be tampered with or miss rows/columns? | Checksums, manifest, version |
+| Availability | Is retention mandatory for reconciliation or investigation? | Retention/hold, recovery |
+| Obligation | Are there purpose/partner/obligation limits on retention/sharing? | Recipient, deadline, evidence |
 
-### 8.2. Export có thể nhạy cảm hơn do tổng hợp
+### 8.2. Exports can be more sensitive due to aggregation
 
-Một raw order view ít field có thể bị join thành dữ liệu định danh sâu. Một bảng tổng hợp theo nhóm nhỏ có thể làm lộ thông tin mà từng dòng không có direct identifier. Cần inference review trước khi đánh giá nhãn output.
+A raw order view with few fields can be joined into deep identifying data. A table aggregated by small groups may expose information even if individual rows lack direct identifiers. Conduct an inference review before assessing the output label.
 
-### 8.3. Label bị mất khi đổi định dạng
+### 8.3. Labels are lost when changing formats
 
-Download CSV thường không giữ custom labels của DB; PDF/ZIP cũng có thể làm mất metadata. Export registry phải gắn classification vào **managed metadata/catalog** và policy enforcement, không trông đợi nội dung file tự mang nhãn an toàn.
+CSV downloads typically do not preserve DB custom labels; PDF/ZIP can also strip metadata. The export registry must bind classification in **managed metadata/catalog** and policy enforcement, rather than expecting file contents to safely carry labels themselves.
 
-### 8.4. Unknown label là tình trạng cần xử lý
+### 8.4. Unknown label is a condition requiring handling
 
-Không tự gắn Public cho file không có label. Đánh giá nguồn, detector, data owner hoặc áp baseline bảo thủ theo policy.
+Do not auto-assign Public to unlabeled files. Evaluate the source, detector, data owner, or apply a conservative baseline per policy.
 
-## 9. Triggers kích hoạt Delete export
+## 9. Triggers initiating Delete export
 
-Một export có thể cần xóa theo nhiều tác nhân khác nhau:
+An export may need deletion due to various triggers:
 
-| Trigger | Ví dụ | Điều cần xem |
+| Trigger | Example | What to examine |
 |---|---|---|
-| **TTL/retention expiry** | File tải tạm hết hạn | Policy time, hold |
-| **Purpose completed** | Ticket/giao dịch/đối soát đóng | Có record family còn cần giữ? |
-| **User request hợp lệ** | Yêu cầu xóa bản sao dữ liệu | Identity, scope, exceptions |
-| **Access revoked** | Nhân viên đổi team, partner hết hợp đồng | Revoke link, review copies |
-| **Correction** | File chứa địa chỉ/số liệu sai | Thu hồi phiên bản cũ, xử lý replacement |
-| **Label raised** | Output nay được đánh giá Restricted | Thu hẹp quyền, tìm bản sao |
-| **Policy change** | Cấm export raw trường mới | Revoke old artifacts, update process |
-| **Incident** | Public link lộ | Contain nhanh, đánh giá exposure |
-| **Project closure** | Workspace không còn purpose | Disposition theo loại tài sản |
-| **Retention reconciliation** | Phát hiện artifacts không có owner | Review và disposition |
-| **Provider/offboarding** | Vendor kết thúc nhiệm vụ | Confirm deletion/return theo thỏa thuận |
+| **TTL/retention expiry** | Temporary download expires | Policy time, hold |
+| **Purpose completed** | Ticket/transaction/reconciliation closes | Does any record family still require retention? |
+| **Valid user request** | Request to delete data copy | Identity, scope, exceptions |
+| **Access revoked** | Employee changes team, partner contract ends | Revoke link, review copies |
+| **Correction** | File contains wrong address/figures | Recall old version, handle replacement |
+| **Label raised** | Output is now assessed as Restricted | Narrow permissions, locate copies |
+| **Policy change** | Exporting raw new fields is prohibited | Revoke old artifacts, update process |
+| **Incident** | Public link leaked | Contain fast, assess exposure |
+| **Project closure** | Workspace no longer has a purpose | Disposition by asset type |
+| **Retention reconciliation** | Ownerless artifacts discovered | Review and disposition |
+| **Provider/offboarding** | Vendor finishes assignment | Confirm deletion/return per agreement |
 
-### 9.1. Trigger không thay decision
+### 9.1. A trigger does not replace a decision
 
-Một nhân viên nghỉ việc không tự cấp quyền cho hệ thống xóa chứng cứ đang hold. Một người dùng nhấn Delete cũng không thể xóa hồ sơ có nghĩa vụ giữ hợp lệ mà không theo quy trình.
+An employee leaving does not automatically authorize the system to delete evidence under hold. A user clicking Delete also cannot delete a record with valid retention obligations without following workflow.
 
-### 9.2. Trigger event phải có nguồn tin cậy
+### 9.2. Trigger events must have a trusted source
 
-Một request từ client có expiresAt hoặc reasonCode do user tự nhập không tạo căn cứ xóa. Backend phải tính từ policy, verified workflow và authority.
+A client request containing user-supplied `expiresAt` or `reasonCode` does not establish deletion grounds. The backend must compute from policy, verified workflow, and authority.
 
-### 9.3. TTL có timezone và event semantics
+### 9.3. TTL has timezone and event semantics
 
-Retention có thể tính từ ngày export phát hành, case đóng hay delivery completed. Phải xác định timestamp, timezone, calendar arithmetic, late updates và policy version; không tự lấy created_at cho mọi trường hợp.
+Retention may be counted from export release date, case closure, or delivery completion. Timestamp, timezone, calendar arithmetic, late updates, and policy version must be specified; do not default to `created_at` for every case.
 
-## 10. Retention, legal hold và xung đột cần giải quyết
+## 10. Retention, legal hold, and conflicts to resolve
 
-**Không nên xóa export trước khi xác minh nó có đang thuộc phạm vi giữ hợp lệ**, và không nên giữ vô hạn chỉ vì có khả năng xảy ra yêu cầu pháp lý sau này.
+**Do not delete an export before verifying whether it falls under a valid retention scope**, and do not retain indefinitely just in case legal requests arise later.
 
-### 10.1. Record family và export có thể khác đồng hồ
+### 10.1. Record families and exports can have different clocks
 
-Nguồn order evidence có thể còn thời hạn giữ, nhưng một raw CSV tải ra để xử lý ticket có thể hết hạn sớm hơn. Cần tách **retention của hồ sơ gốc** và **retention của file export**.
+Source order evidence may still have retention remaining, while a raw CSV downloaded to handle a ticket may expire earlier. **Retention of the source record** and **retention of the export file** must be separated.
 
-### 10.2. Legal hold có phạm vi
+### 10.2. Legal holds are scoped
 
-Một hold có thể áp cho một bộ chứng từ/đối tượng, không tự áp mọi file và mọi lần export cùng tenant. Cần caseRef, authority, scope, start, review/release và evidence; hold không tạo quyền đọc rộng.
+A hold may apply to a specific document set/subject, rather than automatically covering every file and every export in the same tenant. Require `caseRef`, authority, scope, start, review/release, and evidence; a hold does not grant broad read access.
 
-### 10.3. Không tự động max(duration)
+### 10.3. Do not automatically use max(duration)
 
-Khi nhiều nghĩa vụ hoặc yêu cầu xóa xung đột, có thể cần đánh giá cụ thể. Không dùng công thức chọn hạn dài nhất cho mọi trường hợp mà bỏ qua purpose limitation và phạm vi.
+When multiple obligations or deletion requests conflict, specific evaluation may be needed. Do not use a rule picking the longest duration for all cases while ignoring purpose limitation and scope.
 
-### 10.4. Deletion job khi gặp hold
+### 10.4. Deletion job encountering a hold
 
-Nếu copyRef có hold active: đánh dấu HELD, áp quyền hạn chế, không thực thi destructive delete trong phạm vi bị giữ; với các copy ngoài hold vẫn đánh giá/xử lý riêng nếu hợp lệ.
+If `copyRef` has an active hold: mark `HELD`, apply restricted permissions, and do not execute destructive delete within the held scope; copies outside the hold are still evaluated/processed separately if valid.
 
-### 10.5. Release hold
+### 10.5. Releasing a hold
 
-Khi hold được gỡ, re-evaluate export TTL và các obligation còn lại. Một export đã hết purpose có thể cần disposition thay vì tự hồi Active.
+When a hold is released, re-evaluate export TTL and remaining obligations. An export whose purpose has expired may need disposition instead of automatically reverting to Active.
 
-## 11. Quyền và trách nhiệm trong xóa export
+## 11. Roles and responsibilities in export deletion
 
-| Actor/role | Nhiệm vụ | Không tự được phép |
+| Actor/role | Responsibility | Not automatically permitted |
 |---|---|---|
-| Data owner | Phê duyệt purpose/retention/scope | Thao tác ngoài quy trình |
-| Data steward | Catalog và lineage quality | Xem raw mọi export |
-| Export service | Tạo file theo approved request | Export tất cả dữ liệu qua service account |
-| Deletion service | Xử lý delete theo policy | Bỏ qua hold hoặc xóa asset ngoài scope |
-| Security responder | Contain khi có incident | Giữ forensic bản sao vô thời hạn |
-| Privacy/Legal reviewer | Đánh giá obligations/holds theo thẩm quyền | Cấp quyền read toàn doanh nghiệp mặc định |
-| Storage administrator | Quản lý bucket/versions | Business permission đọc mọi payload |
-| Partner custodian | Xử lý bản đã nhận theo nghĩa vụ | Tự sửa chính sách nguồn |
-| Auditor | Xem evidence metadata phù hợp | Tải raw export để “kiểm tra” nếu không cần |
+| Data owner | Approve purpose/retention/scope | Act outside workflow |
+| Data steward | Catalog and lineage quality | View raw contents of all exports |
+| Export service | Create files per approved request | Export all data via service account |
+| Deletion service | Process deletion per policy | Bypass hold or delete out-of-scope assets |
+| Security responder | Contain during incidents | Retain forensic copies indefinitely |
+| Privacy/Legal reviewer | Evaluate obligations/holds per authority | Grant company-wide read access by default |
+| Storage administrator | Manage buckets/versions | Business permission to read all payloads |
+| Partner custodian | Handle received copies per obligations | Unilaterally alter source policy |
+| Auditor | View appropriate evidence metadata | Download raw exports to "inspect" if unnecessary |
 
-### 11.1. DELETE là action riêng
+### 11.1. DELETE is a separate action
 
-Một actor được xem hoặc tải file không tự được xóa nó thay data owner. Tách VIEW/EXPORT/SHARE/REVOKE/DELETE/OVERRIDE_HOLD và audit riêng.
+An actor allowed to view or download a file is not automatically allowed to delete it on behalf of the data owner. Separate VIEW/EXPORT/SHARE/REVOKE/DELETE/OVERRIDE_HOLD and audit each separately.
 
 ### 11.2. Multi-tenant isolation
 
-DELETE /exports/{ref} phải xác minh export thuộc tenant/scope được phép, không tin path ID hoặc tenantId do client khai. Không cho user tenant A xóa export của tenant B.
+`DELETE /exports/{ref}` must verify that the export belongs to the authorized tenant/scope, rather than trusting client-supplied path IDs or `tenantId`. Never allow a user in tenant A to delete exports of tenant B.
 
-### 11.3. Không dùng admin bypass để tăng tốc
+### 11.3. Do not use admin bypass for speed
 
-Một service được dùng quyền storage root để xóa bulk có thể gây sự cố trên nhiều tenants. Hạn chế phạm vi workload identities, tách execution plan và review cao hơn cho bulk/cross-tenant.
+A service using storage root privileges to bulk-delete can cause cross-tenant incidents. Scope workload identities tightly, separate execution plans, and apply higher review for bulk/cross-tenant actions.
 
-## 12. Export registry: schema minh họa
+## 12. Export registry: illustrative schema
 
-Một dữ liệu có thể có nhiều export artifacts và một export có nhiều copies.
+One dataset can have multiple export artifacts, and one export can have multiple copies.
 
 ~~~text
 ExportJob
@@ -376,21 +376,21 @@ ExportDeletionJob
   limitations / evidenceRef
 ~~~
 
-### 12.1. Không lưu raw dữ liệu trong registry
+### 12.1. Do not store raw data in the registry
 
-Một bảng registry chứa toàn customer phone hoặc JSON payload làm index sẽ trở thành bản sao mới. Dùng IDs opaque, metadata tối thiểu và controlled mapping nếu cần tìm theo subject.
+A registry table holding all customer phone numbers or JSON payloads for indexing becomes a new copy itself. Use opaque IDs, minimal metadata, and a controlled mapping if lookup by subject is needed.
 
-### 12.2. Track trạng thái từng copy
+### 12.2. Track state per copy
 
-Không ghi một boolean deleted=true cho export nếu blob đã xóa nhưng partner copy chưa xác nhận và backup vẫn đang xử lý theo lịch. Dùng copy-level outcomes và roll-up có nghĩa.
+Do not record a boolean `deleted=true` for an export if the blob was deleted while the partner copy is unconfirmed and backup is still processing on schedule. Use copy-level outcomes and meaningful roll-ups.
 
-### 12.3. Field labels có thể đổi
+### 12.3. Field labels can change
 
-Khi một trường nguồn được nâng nhãn, registry phải giúp tìm export cũ có field profile đó để đánh giá lại access/deletion, chứ không chỉ kiểm tra export mới.
+When a source field's label is upgraded, the registry must help locate older exports containing that field profile to re-evaluate access/deletion, rather than checking only new exports.
 
-## 13. Manifest và bằng chứng xuất phát
+## 13. Manifest and origin evidence
 
-Manifest có thể mô tả file mà không giữ raw bytes:
+A manifest can describe a file without holding raw bytes:
 
 ~~~json
 {
@@ -414,19 +414,19 @@ Manifest có thể mô tả file mà không giữ raw bytes:
 }
 ~~~
 
-### 13.1. Manifest không tự chứng minh mọi copy đã biết
+### 13.1. A manifest does not prove all copies are known
 
-Nếu người dùng có thể download rồi forward ngoài hệ thống, registry chỉ ghi những hành động/copies mà hệ thống quan sát hoặc bên nhận xác nhận. Có thể dùng destination receipts và contractual obligations để tăng khả năng theo dõi, nhưng không cam kết tuyệt đối.
+If users can download and forward outside the system, the registry only records actions/copies observed by the system or confirmed by recipients. Destination receipts and contractual obligations can improve traceability, but never guarantee completeness.
 
-### 13.2. Checksum phục vụ tính toàn vẹn, không thay deletion verification
+### 13.2. Checksums serve integrity, not deletion verification
 
-Checksum đúng xác minh file đúng bytes; nó không xác minh mọi bản sao đã xóa. Khi xóa cần API outcomes, version enumeration, registry state và policy evidence riêng.
+A matching checksum verifies exact file bytes; it does not verify that all copies were deleted. Deletion requires API outcomes, version enumeration, registry state, and separate policy evidence.
 
-### 13.3. Linkability của metadata
+### 13.3. Metadata linkability
 
-Ngay cả exportRef, tenantRef, purposeRef có thể nhạy cảm khi ghép với catalog. Phân quyền truy vấn registry và áp retention cho metadata sau xóa.
+Even `exportRef`, `tenantRef`, and `purposeRef` can be sensitive when correlated with the catalog. Enforce permissions on registry queries and apply retention to post-deletion metadata.
 
-## 14. Kiến trúc Delete export tổng thể
+## 14. Overall Delete export architecture
 
 ~~~mermaid
 flowchart TD
@@ -450,192 +450,192 @@ flowchart TD
     O -->|No| Q["PARTIAL / PENDING_EXTERNAL / HELD"]
 ~~~
 
-### 14.1. Ưu tiên giảm phơi nhiễm mới
+### 14.1. Prioritize reducing new exposure
 
-Revoke link/download endpoint và ngăn export job mới chạy trong khi xử lý incident hoặc deletion trigger hợp lệ. Nhưng phải xem legal hold và purpose: một số hồ sơ cần tiếp tục được lưu trong kho hạn quyền.
+Revoke download links/endpoints and prevent new export jobs from running while handling an incident or valid deletion trigger. However, legal holds and purpose must be checked: certain records must continue to be retained in restricted storage.
 
-### 14.2. Deletion job phải có plan và bằng chứng
+### 14.2. Deletion jobs must have a plan and evidence
 
-Không thực thi một vòng lặp "delete mọi objectRef" không có policy. Với mỗi copy cần intended action, method, scope, status, error/retry và actual outcome.
+Do not execute a loop of "delete every objectRef" without policy. Each copy requires intended action, method, scope, status, error/retry, and actual outcome.
 
-### 14.3. Không xóa "bằng mọi giá" khi thiếu dữ kiện
+### 14.3. Do not delete "at all costs" when facts are missing
 
-Nếu không xác định được owner/copyRef hoặc hold state, phải review, không tự bỏ qua các bản sao hoặc tự xóa dữ liệu có nghĩa vụ giữ.
+If owner/`copyRef` or hold state cannot be determined, trigger review rather than ignoring copies or deleting data subject to retention obligations.
 
-## 15. Source deletion và export deletion có liên quan nhưng độc lập
+## 15. Source deletion and export deletion are related yet independent
 
-Tình huống nguồn là bảng orders, export là file CSV.
+Suppose the source is the orders table and the export is a CSV file.
 
-### 15.1. Khi chỉ xóa export
+### 15.1. When deleting only the export
 
-File CSV hết hạn nhưng đơn hàng còn cần cho reconciliation. Hệ thống xóa file và copies đủ điều kiện, giữ dữ liệu gốc theo retention riêng.
+The CSV file expires while the order is still needed for reconciliation. The system deletes eligible files and copies while keeping source data under its separate retention schedule.
 
-### 15.2. Khi xóa source
+### 15.2. When deleting the source
 
-Một yêu cầu xóa bản ghi hợp lệ có thể yêu cầu rà tất cả bản copy của record đã được xuất. Export registry cần biết record scope/lineage để xác định những file chứa record, đồng thời xem các nghĩa vụ giữ độc lập.
+A valid record deletion request may require scanning all exported copies containing that record. The export registry needs record scope/lineage to identify files containing the record, while evaluating independent retention obligations.
 
-### 15.3. Khi source correction
+### 15.3. When correcting the source
 
-Số điện thoại sai đã được sửa. File cũ chứa giá trị sai cần thu hồi/thay thế trong kênh được quản lý, không chỉ sửa DB. Nếu file đã ra bên ngoài, cần quy trình thông báo/correction/deletion theo thẩm quyền và phạm vi.
+An incorrect phone number was fixed. Old files containing the wrong value need recall/replacement in managed channels, not just a DB fix. If the file went externally, an authorized correction/notification/deletion workflow per scope is required.
 
-### 15.4. Khi xuất lại file
+### 15.4. When re-exporting a file
 
-Replacement export là asset mới với exportRef, profile, recipients và TTL mới. Không lấy việc tạo bản đúng làm bằng chứng bản sai đã bị xóa.
+A replacement export is a new asset with a new `exportRef`, profile, recipients, and TTL. Do not treat creating the corrected copy as evidence that the erroneous copy was deleted.
 
-## 16. Object storage và versioning: xóa một tên chưa đủ
+## 16. Object storage and versioning: deleting a name is not enough
 
-Object storage có thể hỗ trợ versioning, delete marker, lifecycle rules, replication, retention locks và legal holds; ngữ nghĩa khác nhau theo nền tảng.
+Object storage may support versioning, delete markers, lifecycle rules, replication, retention locks, and legal holds; semantics vary by platform.
 
-### 16.1. Các đối tượng phải xác định
+### 16.1. Targets that must be identified
 
 - Current object version.
 - Non-current/previous versions.
 - Delete markers.
-- Multipart upload parts hoặc staging artifacts.
+- Multipart upload parts or staging artifacts.
 - Replicated object versions.
 - Derived thumbnails/previews.
 - Storage inventory/cached metadata.
 - Archive/cold restore temporary objects.
 - Retention/object lock/legal hold state.
 
-### 16.2. Delete marker không mặc nhiên xóa version bytes
+### 16.2. Delete markers do not delete version bytes by default
 
-Trong kho có versioning, gọi DELETE theo key có thể chỉ tạo delete marker; previous versions vẫn tồn tại và có thể được restore bằng quyền thích hợp. Cần **version-aware deletion plan** và chứng cứ thực của API.
+In a versioned bucket, calling DELETE by key may only create a delete marker; previous versions still exist and can be restored with appropriate permissions. A **version-aware deletion plan** and actual API evidence are required.
 
-### 16.3. Replication không chắc đồng bộ trạng thái xóa như kỳ vọng
+### 16.3. Replication may not sync deletion state as expected
 
-Cross-region/tenant replication có thể có semantics riêng về deletion, object lock và retention. Test trên topology thật trước khi tuyên bố xóa được ở mọi vùng.
+Cross-region/tenant replication may have distinct semantics for deletion, object lock, and retention. Test on the real topology before claiming deletion across all regions.
 
-### 16.4. WORM và legal hold
+### 16.4. WORM and legal hold
 
-Nếu version đang bị khóa hợp lệ, không cố bypass. Mark HELD/RETENTION_BLOCKED, thu hẹp access, ghi owner/schedule và xử lý khi có thẩm quyền; không coi khả năng không xóa là lỗi kỹ thuật đơn giản.
+If a version is lawfully locked, do not attempt to bypass. Mark `HELD`/`RETENTION_BLOCKED`, narrow access, record owner/schedule, and process when authorized; do not treat inability to delete as a simple technical bug.
 
-### 16.5. Không nên tạo export raw trong immutable store mặc định
+### 16.5. Do not create raw exports in immutable stores by default
 
-Vì export thường có TTL ngắn hơn hồ sơ nguồn, đẩy mọi file tạm vào WORM nhiều năm có thể làm lifecycle xung đột. Tách các bản cần làm chứng cứ khỏi bản tải tạm và thiết kế record family phù hợp.
+Because exports typically have shorter TTLs than source records, pushing every temporary file into multi-year WORM storage creates lifecycle conflicts. Separate evidentiary records from temporary downloads and design appropriate record families.
 
-## 17. Download, browser cache, CDN và signed links
+## 17. Downloads, browser caches, CDNs, and signed links
 
-Khi người dùng tải export qua trình duyệt, hệ thống thường quản lý **server object** và **quyền tải tiếp**, nhưng không chắc kiểm soát được bản đã lưu trên thiết bị.
+When users download an export via a browser, the system generally controls the **server object** and **future download permissions**, but rarely controls copies already saved on the device.
 
-### 17.1. Tải và thu hồi là hai sự kiện khác nhau
+### 17.1. Downloading and revoking are two distinct events
 
-- **Chưa tải:** thu hồi link trước khi người nhận download có thể chặn việc phát bản sao qua đường đó.
-- **Đang tải:** revoke sau khi response bắt đầu không tự thu hồi bytes đã truyền.
-- **Đã tải:** xóa server blob không xóa file trong Downloads của người nhận.
-- **Đã copy:** một nhánh lineage mới cần xử lý/xác nhận riêng.
+- **Not yet downloaded:** revoking the link before the recipient downloads can prevent issuing a copy via that path.
+- **Downloading in progress:** revoking after the response begins does not automatically recall bytes already transmitted.
+- **Already downloaded:** deleting the server blob does not delete the file in the recipient's Downloads folder.
+- **Already copied:** a new lineage branch requiring separate handling/confirmation.
 
-### 17.2. Nhiều tầng cache
+### 17.2. Multiple cache layers
 
-| Tầng | Dữ liệu có thể tồn tại | Kiểm soát |
+| Layer | Data that may exist | Control |
 |---|---|---|
-| Application | Byte array, file temporary | TTL, cleanup |
-| Proxy/CDN | Cached HTTP response | Header, purge và verification |
-| Browser | HTTP cache, download, history | Chính sách cache; không hứa xóa bản local |
-| Service worker | Offline Cache API | Không cache raw trái purpose, clear có kiểm chứng |
-| Endpoint | Downloads, sync folder, clipboard | Managed cleanup nếu khả thi |
-| Preview | Thumbnail, extracted text | Lifecycle và quyền riêng |
+| Application | Byte array, temporary file | TTL, cleanup |
+| Proxy/CDN | Cached HTTP response | Headers, purge, and verification |
+| Browser | HTTP cache, download, history | Cache policy; do not promise local copy deletion |
+| Service worker | Offline Cache API | Do not cache raw contrary to purpose; verified clear |
+| Endpoint | Downloads, sync folder, clipboard | Managed cleanup if feasible |
+| Preview | Thumbnail, extracted text | Separate lifecycle and permissions |
 
-### 17.3. HTTP headers không thay disposition
+### 17.3. HTTP headers do not replace disposition
 
-Cache-Control: no-store có thể giúp tránh lưu response, nhưng không bảo đảm ngăn mọi browser extension, recording hay bản người nhận tự lưu. Khi cần xóa, kiểm tra cache/derivative thực.
+`Cache-Control: no-store` helps prevent caching responses, but does not guarantee preventing browser extensions, screen recordings, or manual user saves. When deletion is required, inspect actual caches/derivatives.
 
-### 17.4. Signed URL là bearer capability
+### 17.4. Signed URLs are bearer capabilities
 
-Một link có token có thể được chuyển tiếp khi còn hạn. TTL ngắn, resource scope và quyền phát hành giúp giảm phơi nhiễm; trong sự cố có thể cần revoke tại điểm phục vụ. Không ghi bearer URL nguyên dạng vào logs hoặc audit.
+A tokenized link can be forwarded while valid. Short TTLs, resource scoping, and issuance authorization reduce exposure; during an incident, revocation at the serving endpoint may be needed. Do not log raw bearer URLs in logs or audits.
 
-## 18. Email attachment, mailboxes và ticket systems
+## 18. Email attachments, mailboxes, and ticket systems
 
-Một export gửi qua email có thể được lưu trong Sent, Inbox, mail archive, forward, local download, ticket attachments và hệ thống bảo mật.
+An export sent by email may be stored in Sent, Inbox, mail archives, forwards, local downloads, ticket attachments, and security systems.
 
-### 18.1. Những trường hợp cần phân biệt
+### 18.1. Cases to distinguish
 
-- Mailbox thuộc tổ chức quản lý: có thể dùng workflow/admin tools được phê duyệt.
-- Email gửi ngoài tổ chức: cần recipient follow-up, không thể cưỡng chế xóa mọi bản.
-- Forward đã xảy ra: phạm vi có thể không còn quan sát đủ.
-- Mail compliance archive: có retention/hold độc lập.
-- Ticket copy: preview và attachments có thể tiếp tục tồn tại.
+- Organization-managed mailbox: approved workflows/admin tools may be used.
+- Email sent outside the organization: requires recipient follow-up; cannot force-delete all copies.
+- Forwarding occurred: scope may no longer be sufficiently observable.
+- Mail compliance archive: has independent retention/hold.
+- Ticket copy: previews and attachments may continue to exist.
 
-### 18.2. Thu hồi email không phải remote delete toàn cục
+### 18.2. Email recall is not global remote delete
 
-Một chức năng recall có thể có điều kiện và giới hạn. Không coi request recall thành bằng chứng đã xóa khỏi mọi recipient, thiết bị hay backups.
+A recall feature has strict conditions and limits. Do not treat a recall request as proof of deletion from every recipient, device, or backup.
 
-### 18.3. Giảm tạo attachments
+### 18.3. Minimize attachment creation
 
-Khi phù hợp, dùng managed link theo exact recipient/TTL thay vì attach raw CSV. Tuy nhiên, người nhận vẫn có thể download và tạo bản sao; chia sẻ có giới hạn không thay toàn bộ deletion workflow.
+Where appropriate, use managed links scoped to exact recipients/TTL instead of attaching raw CSVs. However, recipients can still download and create copies; scoped sharing does not replace the full deletion workflow.
 
-### 18.4. Chứng cứ của recipient
+### 18.4. Recipient evidence
 
-Lưu scoped request, caseRef, timestamp, người xác nhận, phạm vi họ xác nhận và những ngoại lệ. **Recipient-reported deletion** là một mức bằng chứng, không tự đồng nghĩa kiểm chứng kỹ thuật tất cả bản sao.
+Store the scoped request, `caseRef`, timestamp, confirming person, confirmed scope, and exceptions. **Recipient-reported deletion** is an evidence tier, not automatic technical verification of every copy.
 
-## 19. Cloud drive, collaboration và file versions
+## 19. Cloud drive, collaboration, and file versions
 
-Một file trong cloud drive có thể có current version, old versions, recycle bin, link grants, sync clients, preview/OCR và retention policy.
+A file in cloud drive may have current versions, old versions, recycle bin, link grants, sync clients, previews/OCR, and retention policies.
 
-### 19.1. Checklist loại bản
+### 19.1. Copy-type checklist
 
-- Chính xác file ID và versions trong scope.
-- Shared link, direct grant, inherited group permissions.
-- Local synced copies trên thiết bị quản lý.
-- Preview/index/thumbnail.
-- Recycle bin và cách restore.
-- Replicas và provider retention.
-- Copies tạo bởi chat hoặc collaboration tool.
+- Exact file ID and versions in scope.
+- Shared links, direct grants, inherited group permissions.
+- Local synced copies on managed devices.
+- Previews/indexes/thumbnails.
+- Recycle bin and restore paths.
+- Replicas and provider retention.
+- Copies created by chat or collaboration tools.
 
-### 19.2. Xóa vào Trash chưa là xóa vật lý
+### 19.2. Moving to Trash is not physical erasure
 
-Ghi kết quả thực, ví dụ MOVED_TO_TRASH, VERSION_DELETED, RETENTION_BLOCKED hoặc PENDING_SYNC. Một UI không còn hiển thị file không chứng minh bản bytes đã được disposed.
+Record the actual outcome, such as `MOVED_TO_TRASH`, `VERSION_DELETED`, `RETENTION_BLOCKED`, or `PENDING_SYNC`. A UI no longer showing the file does not prove bytes were disposed.
 
-### 19.3. Sync có thể chậm hoặc không bao phủ
+### 19.3. Sync may be delayed or incomplete
 
-Cloud service có thể đồng bộ xóa vào managed devices, nhưng laptop offline hoặc bản copy ngoài thư mục sync có thể còn. Kết hợp endpoint controls và xác nhận khi có khả năng.
+Cloud services may sync deletions to managed devices, but offline laptops or copies outside sync folders may remain. Combine endpoint controls and confirmation where possible.
 
-### 19.4. Hiệu lực quyền trước khi xóa
+### 19.4. Enforce permissions before deletion
 
-Nếu file đang public/anyone-with-link, ưu tiên containment bằng thu hẹp share grants theo thẩm quyền, rồi đánh giá xóa và bản sao. Việc ngăn tải mới không thu hồi file đã tải.
+If a file is public/anyone-with-link, prioritize containment by narrowing share grants under proper authority, then evaluate deletion and copies. Stopping new downloads does not recall already-downloaded files.
 
-## 20. BI, spreadsheet và materialized exports
+## 20. BI, spreadsheets, and materialized exports
 
-Một export có thể là workbook, cached extract, query snapshot hoặc materialized data mart thay vì một file duy nhất.
+An export can be a workbook, cached extract, query snapshot, or materialized data mart rather than a single file.
 
-| Đối tượng | Bản có thể còn |
+| Object | Copies that may remain |
 |---|---|
-| Scheduled report | Email, file trên drive |
+| Scheduled report | Email, file on drive |
 | Workbook | Hidden worksheets, pivot caches, formulas |
 | BI extract | Workspace cache, local cache |
 | Materialized view | Warehouse table/storage |
-| CSV imported | Bảng mới ở staging/test |
+| Imported CSV | New table in staging/test |
 | Notebook | Dataframe, output cells, artifacts |
 | PDF preview | Thumbnail, index |
 | Dashboard link | Access grants, cached results |
 
-### 20.1. Dữ liệu nguồn thay đổi không tự sửa file cũ
+### 20.1. Source data changes do not automatically update old files
 
-Một khách sửa phone trong database không cập nhật CSV đã gửi. Khi correction/deletion trigger áp dụng, cần tìm export và downstream copies có chứa dữ liệu cũ, xử lý theo căn cứ.
+A customer updating their phone number in the database does not update previously sent CSVs. When correction/deletion triggers apply, locate exports and downstream copies containing old data and process per basis.
 
-### 20.2. Hidden sheet có thể chứa raw
+### 20.2. Hidden sheets may hold raw data
 
-UI cho thấy cột masked không chứng minh workbook/CSV chỉ chứa masked. Khi tạo, replacement hoặc xóa, inspect cấu trúc file và cache theo phạm vi.
+A UI showing masked columns does not prove a workbook/CSV contains only masked values. When creating, replacing, or deleting, inspect file structure and caches per scope.
 
-### 20.3. Output tổng hợp vẫn cần classification
+### 20.3. Aggregated outputs still require classification
 
-Một report theo nhóm nhỏ có thể tiết lộ dữ liệu qua liên kết. Không tự coi anonymous chỉ vì bỏ phone/email.
+A small-group report can reveal data via linkage. Never assume anonymity merely because phone/email columns were dropped.
 
-## 21. Partner, vendor và recipient-controlled copies
+## 21. Partners, vendors, and recipient-controlled copies
 
-Khi export sang bên ngoài, deletion thường là **yêu cầu có phạm vi và xác nhận theo thỏa thuận**, không phải lệnh kỹ thuật bảo đảm xóa mọi nơi.
+When exporting externally, deletion is usually a **scoped request and contractual confirmation**, rather than a technical command guaranteeing deletion everywhere.
 
-### 21.1. Thông tin cần quản trị khi chia sẻ
+### 21.1. Information to govern when sharing
 
-- Identity của pháp nhân/workload nhận.
-- Exact asset, fields, records và purpose được phép.
-- Kênh, ngày gửi và retention/deletion obligations.
-- Downstream subprocessors/recipients nếu có.
-- Có thể kiểm tra xóa kỹ thuật hay chỉ nhận statement.
-- Cơ chế xử lý hold/retention exception của recipient.
-- Escalation khi không phản hồi.
+- Identity of the receiving legal entity/workload.
+- Exact assets, fields, records, and permitted purpose.
+- Channel, dispatch date, and retention/deletion obligations.
+- Downstream subprocessors/recipients if any.
+- Whether technical deletion verification is supported or only a statement is provided.
+- Recipient's hold/retention exception handling mechanism.
+- Escalation path when unresponsive.
 
-### 21.2. Yêu cầu có scope
+### 21.2. Scoped request
 
 ~~~json
 {
@@ -648,87 +648,87 @@ Khi export sang bên ngoài, deletion thường là **yêu cầu có phạm vi v
 }
 ~~~
 
-### 21.3. Trạng thái xác nhận
+### 21.3. Confirmation states
 
-Phân biệt REQUESTED, ACKNOWLEDGED, RECIPIENT_REPORTED_DELETED, TECHNICALLY_VERIFIED_IF_SUPPORTED, RETENTION_EXCEPTION, NO_RESPONSE và UNKNOWN_DOWNSTREAM. Không map mọi trường hợp thành true/false đơn giản.
+Distinguish `REQUESTED`, `ACKNOWLEDGED`, `RECIPIENT_REPORTED_DELETED`, `TECHNICALLY_VERIFIED_IF_SUPPORTED`, `RETENTION_EXCEPTION`, `NO_RESPONSE`, and `UNKNOWN_DOWNSTREAM`. Do not map all outcomes to a simple boolean.
 
-### 21.4. Nghĩa vụ giữ riêng
+### 21.4. Independent retention obligations
 
-Recipient có thể có nghĩa vụ lưu hồ sơ độc lập. Nếu có xung đột, cần owner/Legal/Privacy review theo phạm vi thực; không tự phá hủy chứng cứ hợp lệ.
+A recipient may have independent recordkeeping obligations. When conflicts occur, require owner/Legal/Privacy review per actual scope; do not unilaterally destroy valid evidence.
 
-## 22. AI, RAG, data science và training exports
+## 22. AI, RAG, data science, and training exports
 
-Các tệp đã gửi sang provider, notebook, vector store hoặc evaluation datasets là các bản export hoặc dẫn xuất cần kiểm kê.
+Files sent to providers, notebooks, vector stores, or evaluation datasets are exports or derivatives that must be inventoried.
 
-### 22.1. Bề mặt phổ biến
+### 22.1. Common surfaces
 
-- Uploaded files và prompt/context snapshots.
-- Tool results hoặc retrieved document chunks.
+- Uploaded files and prompt/context snapshots.
+- Tool results or retrieved document chunks.
 - Provider logs, traces, data processing stores.
-- Embeddings/vector index và doc references.
-- Notebooks/Parquet/pickle, model evaluation data.
-- Training checkpoints hoặc derived artifacts khi áp dụng.
+- Embeddings/vector indexes and doc references.
+- Notebooks/Parquet/pickle files, model evaluation data.
+- Training checkpoints or derived artifacts where applicable.
 
-### 22.2. Delete uploaded file không đồng nghĩa delete mọi derivatives
+### 22.2. Deleting an uploaded file does not delete all derivatives
 
-Provider APIs và terms có thể quy định các lớp dữ liệu/retention khác nhau. Cần kiểm chứng cụ thể file, logs, indexes, evaluation/training artifacts và downstream recipients; không tự tuyên bố xóa khỏi model khi chỉ xóa dataset file.
+Provider APIs and terms may specify separate data classes and retention rules. Specifically verify files, logs, indexes, evaluation/training artifacts, and downstream recipients; never claim deletion from a model merely from deleting a dataset file.
 
-### 22.3. Minimize trước gửi
+### 22.3. Minimize before sending
 
-ACL phải được thực thi trước RAG retrieval và model call. Chỉ gửi approved fields và purpose cần; scrub logs/exports trong vùng tin cậy theo policy để giảm những nơi sau đó phải xóa.
+ACLs must be enforced prior to RAG retrieval and model calls. Send only approved fields and necessary purpose; scrub logs/exports within trust boundaries per policy to reduce surfaces requiring deletion later.
 
-### 22.4. Embeddings không tự Public
+### 22.4. Embeddings are not automatically Public
 
-Vector và ID tham chiếu có thể mang tín hiệu liên kết. Khi xóa source theo policy, xem cả vector index, metadata, caches và khả năng restore từ snapshot.
+Vectors and reference IDs can carry linkable signals. When deleting source data per policy, examine vector indexes, metadata, caches, and snapshot restoration paths as well.
 
-## 23. Backups, immutable archives và crypto-erasure
+## 23. Backups, immutable archives, and crypto-erasure
 
-### 23.1. Backup không được bỏ qua khỏi data map
+### 23.1. Backups must not be omitted from the data map
 
-Một CSV tải tạm có thể đã được backup cùng server hoặc user home. Khi tạo export, tránh lưu raw artifact vào backup lâu dài nếu không cần; khi đã tồn tại, xác định rotation/restore controls.
+A temporary CSV may have been backed up alongside a server or user home directory. At creation, avoid storing raw artifacts in long-term backups unnecessarily; when present, establish rotation/restore controls.
 
-### 23.2. Immutable snapshots không tự xóa theo record
+### 23.2. Immutable snapshots do not delete per record
 
-Nếu snapshot không hỗ trợ xóa một file an toàn, có thể cần hạn chế access, quản trị retention/rotation và tái áp deletion registry khi restore theo policy hợp lệ. Không khẳng định physical deletion tức thì khi chưa có bằng chứng.
+If a snapshot does not support safely deleting a single file, restrict access, manage retention/rotation, and re-apply the deletion registry upon restore under valid policy. Never claim immediate physical deletion without proof.
 
 ### 23.3. Legal hold/object lock
 
-Version đang chịu hold cần status HELD với caseRef, owner/review date; không cố bypass trái thẩm quyền. Khi hold được release, reevaluate expiry và các nghĩa vụ khác.
+A held version requires `HELD` status with `caseRef`, owner/review date; do not attempt unauthorized bypass. Upon hold release, re-evaluate expiry and other obligations.
 
-### 23.4. Crypto-erasure có điều kiện
+### 23.4. Conditional crypto-erasure
 
-Hủy khóa có thể khiến ciphertext không thể giải mã khi mọi bản sao đều dùng khóa bị hủy và không còn plaintext/escrow/backup keys. Nếu shared key bảo vệ nhiều tài sản, hủy bừa key để xóa một export có thể gây mất dữ liệu hợp lệ.
+Destroying keys can render ciphertext undecryptable when all copies rely on the destroyed keys and no plaintext/escrow/backup keys remain. If a shared key protects multiple assets, recklessly destroying the key to delete one export can destroy valid data.
 
-### 23.5. Restore phải áp tombstones
+### 23.5. Restores must apply tombstones
 
-Một backup cũ có thể chứa file mà hệ thống hiện hành đã dispose. Khi phục hồi, revalidate deletion registry, labels, permission và retention trước khi publish; không tự mở lại quyền download.
+An older backup may contain a file already disposed by the live system. During recovery, revalidate the deletion registry, labels, permissions, and retention before publishing; do not automatically re-enable download rights.
 
-## 24. Field-level deletion trong một export nhiều mục đích
+## 24. Field-level deletion in multi-purpose exports
 
-Một export có thể chứa nhiều record families/fields có retention khác nhau, làm khó xóa theo scope.
+An export may combine multiple record families/fields with different retention schedules, complicating scoped deletion.
 
-### 24.1. Tách record family khi tạo
+### 24.1. Separate record families at creation
 
-Ví dụ:
-- Chứng từ hoàn tất đơn: giữ theo approved schedule.
-- Contact export cho support: TTL theo ticket.
-- Incident evidence: case/hold riêng.
-- Debug bundle: không giữ raw nếu không cần.
+For example:
+- Order completion vouchers: retain per approved schedule.
+- Contact export for support: ticket-based TTL.
+- Incident evidence: separate case/hold.
+- Debug bundle: do not retain raw unless necessary.
 - Aggregated report: output risk review.
 
-Không trộn chúng vào một file ZIP rồi lấy thời hạn dài nhất cho mọi trường.
+Do not bundle them all into a single ZIP and apply the longest duration to every field.
 
-### 24.2. Thay export một phần
+### 24.2. Partial export replacement
 
-Nếu một field/record trong file phải xóa nhưng phần khác có căn cứ giữ, có thể tạo **replacement export** đã giảm dữ liệu rồi revoke/xử lý bản cũ, cập nhật recipients và lineage. Khi file cần giữ nguyên làm chứng cứ, phải dùng correction/addendum và quy trình records management đúng thẩm quyền.
+If a field/record in a file must be deleted while another part has grounds for retention, generate a data-reduced **replacement export**, revoke/dispose the old version, and update recipients and lineage. Where the file must remain intact as evidence, follow authorized correction/addendum and records management processes.
 
-### 24.3. Không tự mask và gọi đã xóa
+### 24.3. Do not just mask and call it deleted
 
-Thay điện thoại bằng dấu sao trong file mới không xóa original export, version history hoặc bản đã tải. Cần thực hiện disposition cho những bản có scope.
+Replacing phone numbers with asterisks in a new file does not delete the original export, version history, or downloaded copies. Execute disposition for scoped copies.
 
-## 25. YAML policy-as-code minh họa Delete export
+## 25. Illustrative policy-as-code YAML for Delete export
 
-Mẫu YAML sau **không phải cú pháp của cloud provider hay file INFO của bài**, chỉ mô tả những điều kiện cần triển khai và kiểm thử.
+The following YAML example **is not cloud provider syntax or the module INFO file**; it only describes conditions to implement and test.
 
 ~~~yaml
 policy_id: DELETE-EXPORT-LIFECYCLE-EXAMPLE
@@ -834,17 +834,17 @@ review_triggers:
   - untracked_copy_incident
 ~~~
 
-### 25.1. YAML khai báo không tự xóa
+### 25.1. Declarative YAML does not self-delete
 
-Cần thực thi qua IAM, policy service, provider APIs, durable jobs, per-copy outcomes và tests. Một flag delete=true không thay bằng chứng.
+Enforcement requires IAM, policy services, provider APIs, durable jobs, per-copy outcomes, and tests. A `delete=true` flag does not replace evidence.
 
-### 25.2. Pending metadata không được kéo dài vô hạn
+### 25.2. Pending metadata must not drag on indefinitely
 
-Nếu thiếu retention rule, cần có owner và deadline review phù hợp; không mặc định giữ file mãi chỉ vì policy resolver gặp lỗi.
+If a retention rule is missing, an owner and an appropriate review deadline are required; do not default to keeping files forever just because the policy resolver errored.
 
-## 26. SQL: các bảng registry minh họa
+## 26. SQL: illustrative registry tables
 
-Cấu trúc dưới đây không phải migration production hoàn chỉnh; cần thêm constraints, indexes, type/timestamps, tenant isolation, transaction design và audit theo môi trường.
+The structure below is not a complete production migration; add constraints, indexes, types/timestamps, tenant isolation, transaction design, and environment-appropriate audits.
 
 ~~~sql
 CREATE TABLE export_jobs (
@@ -888,15 +888,15 @@ CREATE TABLE export_deletion_jobs (
 );
 ~~~
 
-### 26.1. Không lưu export payload trong registry
+### 26.1. Do not store export payloads in the registry
 
-Bảng chỉ cần refs và metadata. RecipientRef/tenantRef có thể liên kết tới cá nhân, vẫn cần hạn quyền và retention.
+Tables need only refs and metadata. `RecipientRef`/`tenantRef` can still link to individuals and require access restrictions and retention.
 
-### 26.2. Trạng thái copy khác export state
+### 26.2. Copy state differs from export state
 
-Một export có thể có primary blob đã xóa nhưng partner vẫn PENDING; không map thành export.deleted=true.
+An export may have its primary blob deleted while the partner copy remains PENDING; never flatten that into `export.deleted=true`.
 
-## 27. SQL: chọn các export hết hạn để lập kế hoạch
+## 27. SQL: selecting expired exports for planning
 
 ~~~sql
 SELECT
@@ -918,19 +918,19 @@ WHERE e.tenant_ref = :verified_tenant_ref
 ORDER BY e.expires_at, e.export_ref;
 ~~~
 
-### 27.1. Query chỉ sinh ứng viên
+### 27.1. The query only generates candidates
 
-Nó dùng cách bảo thủ bỏ qua export có copy bị hold. Một hệ thống có thể xóa **những copy ngoài hold** bằng plan theo copy nếu policy cho phép. Không dùng một câu SELECT thay toàn bộ quyền xóa.
+It conservatively skips exports with held copies. A system may delete **non-held copies** via a per-copy plan if policy permits. Do not use a single SELECT as a substitute for full deletion authorization.
 
-### 27.2. Không tự tính TTL từ created_at cho mọi hồ sơ
+### 27.2. Do not compute TTL from created_at for every record
 
-Retention có thể bắt đầu khi ticket đóng, case kết thúc hay report bị revoke. expiresAt phải được tính từ trigger và schedule được duyệt.
+Retention may begin when a ticket closes, a case concludes, or a report is revoked. `expiresAt` must be computed from the approved trigger and schedule.
 
-### 27.3. Revalidation bắt buộc trước delete
+### 27.3. Revalidation required before deletion
 
-Hold, version, recipient hoặc ACL có thể đổi giữa SELECT và hành động phá hủy. Dùng locking/optimistic concurrency và policy check hiện hành.
+Holds, versions, recipients, or ACLs can change between SELECT and destructive action. Use locking/optimistic concurrency and live policy checks.
 
-## 28. SQL: ghi outcome chính xác
+## 28. SQL: recording accurate outcomes
 
 ~~~sql
 UPDATE export_copies
@@ -943,17 +943,17 @@ WHERE copy_ref = :copy_ref
   AND hold_state = 'NO_ACTIVE_HOLD';
 ~~~
 
-Cần kiểm tra row-count và chỉ update sau khi đã có **kết quả provider được xác minh**; SQL transaction không bao phủ object storage hoặc cloud provider APIs.
+Check the row count and update only after receiving a **verified provider outcome**; SQL transactions do not span object storage or cloud provider APIs.
 
-### 28.1. Không coi 404 là bằng chứng duy nhất
+### 28.1. Do not treat 404 as sole proof
 
-404 có thể do thiếu quyền, region sai, version marker hoặc object ID không hợp lệ. Verification phải biết semantics provider và exact copy/version.
+A 404 can stem from missing permissions, wrong region, delete marker, or invalid object ID. Verification must understand provider semantics and exact copy/version.
 
-### 28.2. Mức xác nhận của đối tác
+### 28.2. Partner confirmation levels
 
-RECIPIENT_REPORTED_DELETED có thể hợp lệ để đóng bước hợp đồng theo policy, nhưng khác TECHNICALLY_VERIFIED. Báo cáo cần tách hai mức.
+`RECIPIENT_REPORTED_DELETED` may suffice to close a contractual step per policy, yet differs from `TECHNICALLY_VERIFIED`. Reports must separate the two tiers.
 
-## 29. Java/Spring Boot: data contracts của deletion service
+## 29. Java/Spring Boot: deletion service data contracts
 
 ~~~java
 import java.time.Instant;
@@ -995,17 +995,17 @@ public record DeleteExportReport(
 ) {}
 ~~~
 
-### 29.1. Caller không được quyết định quyền bằng reasonCode
+### 29.1. Callers must not decide authority via reasonCode
 
-RequestCaseRef và triggerCategory phải được xác minh trên server với workflow có thẩm quyền. TenantRef lấy từ verified identity, không tin input do caller tự chọn.
+`RequestCaseRef` and `triggerCategory` must be server-verified against an authorized workflow. `TenantRef` comes from verified identity, never trusting caller-chosen input.
 
-### 29.2. Metadata vẫn là dữ liệu có kiểm soát
+### 29.2. Metadata remains controlled data
 
-ControlledLocationRef có thể trỏ tới file nhạy cảm hoặc URL bearer; không in nguyên object vào logs. Audit chỉ ghi opaque refs và state.
+`ControlledLocationRef` may point to sensitive files or bearer URLs; do not print raw objects into logs. Audits record only opaque refs and state.
 
-## 30. Java/Spring Boot: orchestration minh họa
+## 30. Java/Spring Boot: illustrative orchestration
 
-Service sau chỉ trình bày **hợp đồng giữa authorization, registry, copy policy, adapter và audit**. Nó không phải implementation production đầy đủ.
+The service below presents only the **contract between authorization, registry, copy policy, adapters, and audit**. It is not a full production implementation.
 
 ~~~java
 import java.time.Instant;
@@ -1151,23 +1151,23 @@ interface CopyDeleteDecision {
 }
 ~~~
 
-### 30.1. Các giới hạn của ví dụ
+### 30.1. Limitations of the example
 
-- markRevocationPending mới ghi trạng thái, **không phải revoke grant tại provider**.
-- HOLD và UNKNOWN được gộp an toàn trong ví dụ; production nên tách UNKNOWN_NEEDS_REVIEW.
-- Không có saga/transaction, rate limit, retries, CSRF và fine-grained audit đầy đủ.
-- Không mô tả việc delete trên từng provider hoặc cách xác minh version/replicas.
-- Một method tên deleteAndVerify không tự bảo đảm đã verified nếu implementation chỉ gửi API request.
+- `markRevocationPending` only records status; **it does not revoke the grant at the provider**.
+- `HOLD` and `UNKNOWN` are safely grouped in the example; production should separate `UNKNOWN_NEEDS_REVIEW`.
+- Omits full saga/transactions, rate limits, retries, CSRF, and fine-grained auditing.
+- Does not describe per-provider deletion or version/replica verification methods.
+- A method named `deleteAndVerify` does not guarantee verification if the implementation only sends an API request.
 
 ### 30.2. Crash consistency
 
-Nếu object bị xóa nhưng process crash trước khi ghi state, retry phải kiểm tra provider và reconcile đúng version/operationRef; không báo thất bại vĩnh viễn vì object không còn tồn tại.
+If an object was deleted but the process crashes before persisting state, retry must query the provider and reconcile the exact version/`operationRef`; do not fail permanently just because the object no longer exists.
 
-### 30.3. Không log payload
+### 30.3. Do not log payloads
 
-Deletion không cần đưa toàn bộ raw CSV vào exception, audit hoặc metrics. Nếu verification phải đọc bytes, giới hạn nơi xử lý, người đọc và thời hạn.
+Deletion does not need to emit entire raw CSVs into exceptions, audits, or metrics. If verification must read bytes, restrict processing locations, readers, and retention.
 
-## 31. Pseudocode: xóa từng bản sao rồi roll-up
+## 31. Pseudocode: deleting per copy then rolling up
 
 ~~~text
 function deleteExport(actor, exportRef, triggerRef):
@@ -1228,411 +1228,409 @@ function deleteExport(actor, exportRef, triggerRef):
     return DISPOSED_WITHIN_VERIFIED_SCOPE
 ~~~
 
-### 31.1. Không có giao dịch xuyên mọi nơi
+### 31.1. No cross-system atomic transactions
 
-Email, object store, browser và vendor là nhiều hệ thống độc lập. Cần durable job, per-copy state, audit và reconciliation, không thể coi xóa atomic.
+Email, object store, browser, and vendor are independent systems. Durable jobs, per-copy state, audit, and reconciliation are needed; deletion cannot be treated as atomic.
 
-### 31.2. UNKNOWN là kết quả cần hiển thị
+### 31.2. UNKNOWN is a state that must be surfaced
 
-Đừng bỏ copy không kiểm chứng khỏi report. Ghi owner, limitation và next action, không khẳng định đã xóa tất cả.
+Do not omit unverified copies from the report. Record owner, limitation, and next action rather than claiming all copies were deleted.
 
-## 32. Concurrency, TOCTOU và idempotency
+## 32. Concurrency, TOCTOU, and idempotency
 
-### 32.1. Hold được tạo sau khi lập plan
+### 32.1. Hold created after plan generation
 
-Recheck immediately before destructive action, dùng optimistic locking/transactions phù hợp. Không xóa object đã chuyển sang hold hợp lệ chỉ vì ban đầu hold=false.
+Recheck immediately before destructive action using appropriate optimistic locking/transactions. Do not delete an object that transitioned to a valid hold just because initially `hold=false`.
 
-### 32.2. Download đang diễn ra
+### 32.2. Download in progress
 
-Một response có thể đã gửi bytes trước khi revoke. Không suy server chặn xong nghĩa là người dùng chưa nhận được file; đối chiếu access logs/connection events trong phạm vi quan sát được.
+A response may have already sent bytes before revocation. Never assume server-side blocking means the user did not receive the file; correlate access logs/connection events within observable scope.
 
-### 32.3. Object version đổi
+### 32.3. Object version changes
 
-Delete theo exact version/expected metadata, không xóa nhầm replacement mới hoặc object cùng key nhưng version khác.
+Delete by exact version/expected metadata to avoid accidentally deleting a new replacement or a different version under the same key.
 
-### 32.4. Hai jobs đồng thời
+### 32.4. Two concurrent jobs
 
-TTL cleanup và privacy deletion request có thể cùng yêu cầu xóa. Dùng idempotency key/job lock và reconciliation, tránh duplicate outcomes hoặc "job A tưởng job B đã xử lý".
+TTL cleanup and a privacy deletion request may trigger deletion simultaneously. Use idempotency keys/job locks and reconciliation, avoiding duplicate outcomes or "job A assuming job B already handled it".
 
-### 32.5. Retry không khôi phục raw export
+### 32.5. Retries do not restore raw exports
 
-Nếu đã xóa một copy thành công rồi retry thất bại ở copy khác, không rollback bằng cách tái tạo export nhạy cảm. Tiếp tục disposition của những bản còn lại với partial-state evidence.
+If one copy succeeded and retry fails on another copy, do not roll back by recreating sensitive exports. Continue disposition of remaining copies with partial-state evidence.
 
-## 33. Bằng chứng xóa và mức độ xác minh
+## 33. Deletion evidence and verification levels
 
-Đánh dấu **DELETED** ngay khi delete API nhận request là sai. Trạng thái phải phản ánh **bước thực sự đã xảy ra**, đúng copy/version/recipient và giới hạn quan sát được.
+Marking **DELETED** the moment the delete API accepts a request is wrong. Status must reflect the **step that actually occurred**, matching the right copy/version/recipient and observable limits.
 
-| Mức chứng cứ | Điều đã biết | Điều chưa thể khẳng định |
+| Evidence level | What is known | What cannot be claimed yet |
 |---|---|---|
-| REQUEST_ACCEPTED | Dịch vụ nhận yêu cầu | Xóa đã hoàn tất |
-| PROVIDER_COMPLETED | Provider báo operation hoàn tất | Mọi replica/version/copy đều hết |
-| VERSION_VERIFIED | Exact object version được xác minh theo semantics provider | Các bản ngoài version/scope đó |
-| CACHE_INDEX_VERIFIED | Entry/preview trong hệ thống quản lý đã xử lý | Browser và local copies ngoài kiểm soát |
-| ENDPOINT_REPORTED | Agent trên thiết bị quản lý báo kết quả | Thiết bị ngoài quản lý |
-| RECIPIENT_REPORTED | Đối tác tuyên bố đã xóa theo scope | Chứng minh kỹ thuật toàn bộ bên nhận |
-| PENDING_EXTERNAL | Đang đợi xác nhận | Kết quả cuối |
-| UNKNOWN_UNMANAGED | Ngoài khả năng kiểm chứng | Không thể khẳng định xóa |
+| REQUEST_ACCEPTED | Service received the request | Deletion completed |
+| PROVIDER_COMPLETED | Provider reports operation finished | All replicas/versions/copies gone |
+| VERSION_VERIFIED | Exact object version verified per provider semantics | Copies outside that version/scope |
+| CACHE_INDEX_VERIFIED | Managed entry/preview processed | Browsers and uncontrolled local copies |
+| ENDPOINT_REPORTED | Agent on managed device reported outcome | Unmanaged devices |
+| RECIPIENT_REPORTED | Partner declared scoped deletion | Technical proof across entire recipient side |
+| PENDING_EXTERNAL | Awaiting confirmation | Final result |
+| UNKNOWN_UNMANAGED | Outside verification capability | Cannot claim deletion |
 
-### 33.1. Evidence tối thiểu
+### 33.1. Minimum evidence
 
-Ghi deletionRef, exportRef, copyRef, policy/version, operatorRef, action, actual outcome, verification time và evidenceRef. Không lưu full CSV, phone, secret hoặc signed URL để "chứng minh đã xóa".
+Record `deletionRef`, `exportRef`, `copyRef`, policy/version, `operatorRef`, action, actual outcome, verification time, and `evidenceRef`. Do not store full CSVs, phone numbers, secrets, or signed URLs to "prove deletion".
 
-### 33.2. Không nhầm access denial với deletion
+### 33.2. Do not confuse access denial with deletion
 
-Một actor nhận 404 vì không có quyền có thể khiến object vẫn còn. Verification cần đủ quyền và cách phân biệt object missing, wrong region, access denied và delete marker.
+An actor receiving 404 due to lacking permissions may leave the object intact. Verification needs adequate authorization and a way to distinguish missing object, wrong region, access denied, and delete markers.
 
-### 33.3. Evidence cũng cần retention
+### 33.3. Evidence also needs retention
 
-Metadata sau xóa có thể được giữ theo lịch audit đã phê duyệt, nhưng không mặc định vô hạn. Không tiếp tục giữ raw export để kiểm toán nếu có thể dùng proof tối thiểu.
+Post-deletion metadata can be retained per approved audit schedule, but not indefinitely by default. Do not keep retaining raw exports for audits when minimal proof suffices.
 
-## 34. Tiếp nhận deletion request và quyền của chủ thể dữ liệu
+## 34. Deletion request intake and data subject rights
 
-Một yêu cầu đến từ TTL, workflow closure, incident, data owner hoặc người có quyền yêu cầu xử lý dữ liệu. Cần **xác minh đúng authority, identity, scope và obligations**, không tự hành động dựa trên một nút ở client.
+Requests come from TTL, workflow closure, incidents, data owners, or individuals authorized to request data processing actions. **Authority, identity, scope, and obligations must be verified**, rather than acting blindly on a client button.
 
 ### 34.1. Workflow
 
-1. Xác minh requester và trigger hợp lệ.
-2. Xác định source data/record category, trường/phiên bản liên quan.
-3. Tra export registry và lineage trong quyền được cấp.
-4. Xác định những copies có thể quản trị và bên nhận bên ngoài.
-5. Đánh giá retention, legal hold, active disputes và các ngoại lệ.
-6. Tạo plan theo copy, có owner, policy version và limitations.
-7. Thu hồi truy cập mới khi được phép và cần containment.
-8. Xử lý managed copies bằng adapter và kiểm chứng.
-9. Gửi yêu cầu/xác nhận đến recipients ngoài phạm vi.
-10. Cập nhật evidence, remaining copies, SLA và next steps.
-11. Phản hồi status trung thực qua kênh đã được xác minh.
+1. Verify requester and valid trigger.
+2. Identify source data/record category and relevant fields/versions.
+3. Query the export registry and lineage within granted permissions.
+4. Identify manageable copies and external recipients.
+5. Evaluate retention, legal holds, active disputes, and exceptions.
+6. Generate a per-copy plan with owner, policy version, and limitations.
+7. Revoke new access where permitted and required for containment.
+8. Process managed copies via adapters and verify.
+9. Send requests/confirmations to out-of-scope recipients.
+10. Update evidence, remaining copies, SLAs, and next steps.
+11. Communicate truthful status through a verified channel.
 
-### 34.2. Tìm dữ liệu theo subject không được làm lộ thông tin
+### 34.2. Subject lookup must not leak information
 
-Không tạo một API cho mọi user tra tất cả export có phone/email cụ thể. Thực hiện controlled lookup trong dịch vụ có quyền, chỉ trả refs được phép.
+Do not create an API letting any user look up all exports containing a specific phone/email. Perform controlled lookups inside authorized services returning only permitted refs.
 
-### 34.3. Yêu cầu một record trong multi-record export
+### 34.3. Request for one record in a multi-record export
 
-Có thể cần replacement đã xóa field/record được phép, revoke bản cũ và xử lý downstream. Không xóa toàn export chứa chứng từ hợp lệ mà không xem retention/hold.
+A replacement with the authorized field/record removed may be needed, along with revoking the old version and handling downstream copies. Do not delete an entire export containing valid vouchers without checking retention/holds.
 
-### 34.4. Không có quyền xóa ngay phải báo đúng
+### 34.4. Report accurately when lacking immediate deletion authority
 
-Một export đang hold hợp lệ có thể cần hạn chế access nhưng chưa disposed; kết quả phải thể hiện scope và căn cứ, không tuyên bố đã xóa.
+An export under a valid hold may need access restriction without immediate disposition; outcomes must reflect scope and basis rather than claiming deleted.
 
-## 35. Metrics và cảnh báo vận hành
+## 35. Operational metrics and alerts
 
-| Chỉ số | Vì sao quan trọng |
+| Metric | Why it matters |
 |---|---|
-| % exports có owner/retention rule | Governance coverage |
-| Số exports quá hạn chưa disposed | Cleanup backlog |
-| % downloads/shares đã revoke sau trigger | Giảm phơi nhiễm mới |
-| % managed copies có verified delete | Kết quả kỹ thuật |
-| Số object versions/replicas còn pending | Versioning coverage |
-| Số cache/preview/index entries còn | Derivative cleanup |
-| Số partner deletion requests chưa ack | External dependency |
-| Số copies unknown/unmanaged | Giới hạn kiểm chứng |
-| Số holds chưa review | Over-retention |
-| Thời gian từ trigger đến xử lý đầy đủ trong scope | End-to-end reliability |
-| Số restore tái tạo disposed exports | Tombstone enforcement |
-| Số log chứa raw export/bearer token | Evidence overcollection |
-| Số cross-tenant delete attempts | Authorization monitoring |
-| Số export schema changes chưa review | Data minimization drift |
-| Số deletion jobs retry/partial | Vận hành và recovery |
+| % exports with owner/retention rule | Governance coverage |
+| Count of overdue un-disposed exports | Cleanup backlog |
+| % downloads/shares revoked after trigger | New exposure reduction |
+| % managed copies with verified delete | Technical outcome |
+| Count of pending object versions/replicas | Versioning coverage |
+| Count of remaining cache/preview/index entries | Derivative cleanup |
+| Count of unacknowledged partner deletion requests | External dependency |
+| Count of unknown/unmanaged copies | Verification limits |
+| Count of unreviewed holds | Over-retention |
+| Time from trigger to full in-scope processing | End-to-end reliability |
+| Count of restores reviving disposed exports | Tombstone enforcement |
+| Count of logs containing raw exports/bearer tokens | Evidence overcollection |
+| Count of cross-tenant delete attempts | Authorization monitoring |
+| Count of unreviewed export schema changes | Data minimization drift |
+| Count of retried/partial deletion jobs | Operations and recovery |
 
-### 35.1. Không chỉ đếm số file xóa
+### 35.1. Do not count deleted files alone
 
-Một CSV chứa 100.000 contacts có thể quan trọng hơn nhiều tệp synthetic. Theo dõi classification, purpose, recipients, volume band và actual outcomes mà không làm lộ raw values.
+One CSV containing 100,000 contacts may matter far more than many synthetic files. Track classification, purpose, recipients, volume bands, and actual outcomes without exposing raw values.
 
-### 35.2. Không có lỗi không đồng nghĩa xóa tốt
+### 35.2. Zero errors does not mean healthy deletion
 
-Một scheduler ngừng chạy có thể tạo 0 errors và 0 deletions. Đo eligible/expired cohorts, job liveness, queue age và số records pending.
+A halted scheduler can produce 0 errors and 0 deletions. Measure eligible/expired cohorts, job liveness, queue age, and pending record counts.
 
-## 36. Reliability, retry và lỗi từng copy
+## 36. Reliability, retries, and per-copy failures
 
-| Lỗi | Hướng xử lý |
+| Failure | Handling approach |
 |---|---|
-| Provider timeout | Retry idempotent, không báo success |
-| Access denied | Không bypass, sửa quyền theo change control |
+| Provider timeout | Idempotent retry, do not report success |
+| Access denied | Do not bypass, fix permissions via change control |
 | Copy not found | Verify exact ID/version/region |
-| Object lock | HELD/RETENTION_BLOCKED, owner review |
-| Cloud API async accepted | Poll hoặc callback; ghi Pending |
-| CDN purge incomplete | Partial và tiếp tục verify |
-| Recipient không phản hồi | Escalate theo quy trình |
-| Job crash sau delete trước DB write | Reconcile provider state |
-| Hai jobs trùng nhau | Idempotency/locking |
-| Unknown copy owner | Review, không bỏ khỏi report |
-| Backup restore tạo lại file | Contain/reapply tombstone |
-| Schema mismatch | Dừng destructive step và review |
+| Object lock | `HELD`/`RETENTION_BLOCKED`, owner review |
+| Cloud API async accepted | Poll or callback; record Pending |
+| CDN purge incomplete | Partial and continue verifying |
+| Unresponsive recipient | Escalate per procedure |
+| Job crash after delete before DB write | Reconcile provider state |
+| Duplicate jobs | Idempotency/locking |
+| Unknown copy owner | Review, do not drop from report |
+| Backup restore recreates file | Contain/reapply tombstone |
+| Schema mismatch | Halt destructive step and review |
 
-### 36.1. Không bỏ poison jobs
+### 36.1. Do not drop poison jobs
 
-Một copy liên tục fail không được âm thầm biến mất khỏi queue. Có retry limits, case owner, reason category và escalation.
+A copy that repeatedly fails must not silently vanish from the queue. Require retry limits, case owner, reason category, and escalation.
 
-### 36.2. Không rollback bằng cách tái tạo raw export
+### 36.2. Do not roll back by recreating raw exports
 
-Nếu primary object đã bị xóa nhưng replica còn, tiếp tục xử lý phần chưa xong. Tạo lại bản nhạy cảm để đồng bộ trạng thái là sai.
+If the primary object was deleted while a replica remains, continue finishing the remaining parts. Recreating sensitive copies to synchronize states is wrong.
 
-### 36.3. State cần bền vững
+### 36.3. State must be durable
 
-Lưu provider operation ID, copyRef/version, state, retry count, timestamp và controlled evidenceRef để resume sau restart, không chỉ giữ trong RAM.
+Persist provider operation ID, `copyRef`/version, state, retry count, timestamp, and controlled `evidenceRef` to resume after restarts rather than holding only in RAM.
 
-## 37. Kiểm thử unit, integration và end-to-end
+## 37. Unit, integration, and end-to-end testing
 
 ### 37.1. Unit
 
-- Retention clock, time zone và trigger.
+- Retention clock, timezone, and triggers.
 - Tenant/resource/action authorization.
-- Hold scope và release.
+- Hold scope and release.
 - Copy-level state roll-up.
-- Idempotency key và version consistency.
+- Idempotency keys and version consistency.
 - Recipient request validation.
-- Không có raw file/signed URL trong logs.
-- Missing retention rule và Unknown states.
+- No raw files/signed URLs in logs.
+- Missing retention rules and Unknown states.
 
 ### 37.2. Integration
 
-- Object store delete current/noncurrent version.
-- Share revoke nhưng file còn.
-- Recycle bin và provider async deletion.
-- CDN cache hoặc search index delayed cleanup.
-- Backup/restore và deletion tombstones.
-- Partner callback không xác minh được.
-- Concurrent hold/deletion.
-- Job crash giữa API delete và DB outcome.
+- Object store deleting current/noncurrent versions.
+- Share revoked while file remains.
+- Recycle bin and provider async deletion.
+- Delayed CDN cache or search index cleanup.
+- Backup/restore and deletion tombstones.
+- Unverifiable partner callbacks.
+- Concurrent holds/deletions.
+- Job crash between API delete and DB outcome.
 - Multiple tenants/service accounts.
 
 ### 37.3. End-to-end
 
-Dùng synthetic CSV, XLSX và JSON với sentinel không thật; đăng ký export, tạo bản sao quản lý, revoke, delete từng version, verify cache/index/registry, thử restore và xác minh không phục vụ lại export đã disposed. **Không dùng dữ liệu khách hoặc secret production để thử xóa.**
+Use synthetic CSV, XLSX, and JSON with non-real sentinel data; register the export, create managed copies, revoke, delete per version, verify caches/indexes/registry, attempt restore, and verify disposed exports are never re-served. **Never use customer data or production secrets to test deletion.**
 
-### 37.4. Test quyền được giữ hợp lệ
+### 37.4. Testing rightful retention
 
-Một export đang hold hoặc còn purpose/retention không được bị xóa sai. Test bảo vệ tính toàn vẹn/khả dụng cùng với kiểm tra không lộ dữ liệu.
+An export under a hold or with active purpose/retention must not be wrongly deleted. Test integrity/availability protection alongside non-leakage checks.
 
-## 38. Ma trận kiểm thử Delete export
+## 38. Delete export test matrix
 
-| Test case | Kỳ vọng |
+| Test case | Expected result |
 |---|---|
-| Export hết TTL không có hold | Delete plan và verification đúng |
-| Source record còn retention dài, export hết TTL | Xóa export, không xóa source |
-| Thiếu retention schedule | Review, không tự đoán |
-| Một copy bị hold, copy khác không | Xử lý theo từng scope |
-| Hold release sau expiry | Reevaluate disposition |
-| Actor tenant A xóa export tenant B | Deny/NotFound không lộ nội dung |
-| User có VIEW không có DELETE | Deny |
-| Client tự khai override hold | Không cấp quyền |
-| Signed URL hết TTL, object còn | Không nói đã xóa object |
-| Raw file đã tải về máy ngoài quản lý | Unknown limitation |
-| CDN purge partial | Partial outcome |
-| Service worker cache còn raw | Test phát hiện bản cache theo scope |
-| Mail attachment được forward | External copies cần follow-up |
-| Cloud drive chuyển vào Trash | Không tự coi physical erase |
-| Object versioning có noncurrent version | Không mark fully deleted |
-| Delete marker che key | Verify version-specific result |
-| Replica khác region lag | Pending/partial |
-| WORM lock đang giữ hợp lệ | HELD, không bypass |
-| Search index còn OCR text | Derivative pending |
-| XLSX có hidden worksheet | Test cấu trúc file |
-| BI extract còn sau source delete | Lineage remediation |
-| Recipient reported deletion | Mức chứng cứ đúng |
-| Partner không phản hồi | Escalate, không mark done |
-| AI file xóa nhưng embeddings/logs unknown | Report scope limitation |
-| Backup chứa file cũ | Rotation/restore controls |
-| Restore disposed export | Tombstone chặn publish |
-| Delete API Accepted chưa hoàn tất | Pending |
-| Job crash sau provider delete | Idempotent reconciliation |
-| Hai jobs cùng copy | Không race tạo state sai |
-| Hold xuất hiện trong lúc job chạy | Revalidate |
-| Object version thay đổi khi delete | Expected version |
-| File output chứa raw không được phép | Kiểm tra export minimization |
-| Audit ghi bearer URL | Security regression fail |
-| Export registry lộ cross-tenant | Authorization fail |
-| Delete một subject trong file nhiều records | Scope/replace review |
-| Mọi managed copies đã xóa, external unknown | Chỉ scoped completion |
-| Expired nhưng legal hold active | Không destructive delete |
-| Deletion log giữ raw CSV | Test fail |
-| TTL timezone lệch | Expiration theo policy |
-| Schema thêm confidential field | Review profile/old exports |
-| Provider outage | Retry và status trung thực |
+| Export passes TTL with no hold | Proper delete plan and verification |
+| Source record retains long schedule, export passes TTL | Delete export, keep source |
+| Missing retention schedule | Review, do not guess |
+| One copy held, another not | Handle per scope |
+| Hold released after expiry | Re-evaluate disposition |
+| Tenant A actor deletes tenant B export | Deny/NotFound without leaking contents |
+| User has VIEW without DELETE | Deny |
+| Client self-claims override hold | Do not grant permission |
+| Signed URL passes TTL, object remains | Do not claim object deleted |
+| Raw file downloaded to unmanaged device | Unknown limitation |
+| Partial CDN purge | Partial outcome |
+| Service worker cache still holds raw | Test detects cached copy per scope |
+| Email attachment forwarded | External copies need follow-up |
+| Cloud drive moved to Trash | Do not assume physical erasure |
+| Object versioning has noncurrent versions | Do not mark fully deleted |
+| Delete marker hides key | Verify version-specific outcome |
+| Cross-region replica lags | Pending/partial |
+| Valid WORM lock held | `HELD`, no bypass |
+| Search index still holds OCR text | Derivative pending |
+| XLSX contains hidden worksheet | Inspect file structure |
+| BI extract remains after source delete | Lineage remediation |
+| Recipient-reported deletion | Correct evidence tier |
+| Partner unresponsive | Escalate, do not mark done |
+| AI file deleted but embeddings/logs unknown | Report scope limitation |
+| Backup contains old file | Rotation/restore controls |
+| Restore disposed export | Tombstone blocks publish |
+| Delete API Accepted not yet completed | Pending |
+| Job crashes after provider delete | Idempotent reconciliation |
+| Two jobs target same copy | No race producing wrong state |
+| Hold appears mid-job | Revalidate |
+| Object version changes during delete | Expected version check |
+| Output file contains disallowed raw fields | Test export minimization |
+| Audit logs bearer URL | Security regression fail |
+| Export registry leaks cross-tenant | Authorization fail |
+| Delete one subject in multi-record file | Scope/replace review |
+| All managed copies deleted, external unknown | Scoped completion only |
+| Expired while legal hold active | No destructive delete |
+| Deletion log keeps raw CSV | Test fail |
+| TTL timezone skew | Policy-compliant expiration |
+| Schema adds confidential field | Review profiles/old exports |
+| Provider outage | Retry and truthful status |
 
-### 38.1. Không chỉ test UI
+### 38.1. Do not test UI only
 
-Thông báo “đã xóa” trên màn hình không đủ. Test API actual outcome, exact object versions, backups, caches, recipient states và registry.
+An on-screen "deleted" banner is insufficient. Test actual API outcomes, exact object versions, backups, caches, recipient states, and registry records.
 
-### 38.2. Test với trạng thái không xác minh được
+### 38.2. Testing unverifiable states
 
-Một số bản đã được tải xuống thiết bị unmanaged không thể chứng minh xóa từ server. UI/case response phải nêu limitation thay vì coi là PASS tuyệt đối.
+Certain copies downloaded to unmanaged devices cannot be proven deleted from the server. UI/case responses must state limitations rather than treating them as an absolute PASS.
 
-## 39. Case study: xóa CSV hỗ trợ giao hàng khi ticket đóng
+## 39. Case study: deleting a delivery support CSV upon ticket closure
 
-### 39.1. Bối cảnh
+### 39.1. Context
 
-Support tạo CSV gồm orderRef, status, recipient phone và địa chỉ cho một ticket. File được đặt trên object storage, có link tải, một bản vào cloud drive và một bản được gửi đối tác. Dữ liệu gốc còn trong Order Service theo retention riêng.
+Support creates a CSV containing `orderRef`, status, recipient phone, and address for a ticket. The file is placed in object storage, has a download link, a copy in cloud drive, and a copy sent to a partner. Source data remains in Order Service under its own retention schedule.
 
-### 39.2. Thiết kế sai
+### 39.2. Flawed design
 
-Cron xóa row export_jobs khi ticket đóng, nhưng blob vẫn tồn tại, signed URL chưa revoke, cloud drive còn file, email attachment vẫn có và backup giữ snapshot. UI hiển thị “đã xóa” dù không có evidence.
+A cron job deletes the `export_jobs` row when the ticket closes, yet the blob remains, the signed URL is unrevoked, cloud drive still holds the file, the email attachment persists, and backups keep snapshots. The UI displays "deleted" with zero evidence.
 
-### 39.3. Thiết kế cải tiến
+### 39.3. Improved design
 
-1. Từ lúc xuất, dùng field profile tối thiểu và approved TTL.
-2. Ghi exportRef, manifest, source/version, objectRef, copyRefs và recipients.
-3. Event ticket closure từ nguồn tin cậy tạo deletion trigger.
-4. Kiểm tra identity/case, retention, approved holds.
-5. Revoke link/stop new downloads nếu được phép.
-6. Xóa version trong managed object store, verify actual state.
-7. Xử lý managed cloud copy, preview/search index và staging artifacts.
-8. Đề nghị đối tác xóa đúng scope, ghi mức xác nhận.
-9. Áp restore tombstones/backup rotation controls.
-10. Ghi per-copy status; nếu partner chưa phản hồi, báo PENDING.
-11. Chỉ kết luận phạm vi đã kiểm chứng, giữ audit tối thiểu.
+1. From export time, use a minimal field profile and approved TTL.
+2. Record `exportRef`, manifest, source/version, `objectRef`, `copyRefs`, and recipients.
+3. A ticket closure event from a trusted source triggers deletion.
+4. Check identity/case, retention, and approved holds.
+5. Revoke links/stop new downloads if permitted.
+6. Delete versions in the managed object store and verify actual state.
+7. Process managed cloud copies, preview/search indexes, and staging artifacts.
+8. Request scoped deletion from the partner and record confirmation tier.
+9. Enforce restore tombstones/backup rotation controls.
+10. Record per-copy status; if the partner has not responded, report `PENDING`.
+11. Conclude only within verified scope and retain minimal audit records.
 
-### 39.4. Rút ra
+### 39.4. Takeaways
 
-Việc xóa hiệu quả phụ thuộc **xuất ít dữ liệu, đăng ký mọi bản được biết và không che giấu giới hạn**. Xóa nguồn, xóa file và ngừng người nhận tải là các hành động liên quan nhưng khác nhau.
+Effective deletion depends on **exporting minimal data, registering every known copy, and never hiding limitations**. Deleting source data, deleting files, and stopping recipient downloads are related yet distinct actions.
 
-## 40. Anti-pattern phổ biến
+## 40. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 |---|---|---|
-| Xóa registry row đầu tiên | Mất lineage/copy refs | Durable deletion workflow |
-| Ẩn nút Download | Link cũ còn | Revoke grants |
-| Signed URL hết hạn = file deleted | Blob/copies còn | Delete/verify separately |
-| Xóa current object nhưng để version cũ | Dữ liệu vẫn tồn tại | Version-aware cleanup |
-| Chuyển Trash rồi báo done | Có thể restore | Actual provider status |
-| Xóa source coi export đã xóa | Bản sao ngoài nguồn còn | Export registry |
-| Xóa export thì xóa luôn source | Phá retention đúng | Separate lifecycle |
-| Bỏ retention/hold checks | Xóa sai chứng cứ | Revalidate per copy |
-| Global TTL cho mọi loại export | Giữ thừa hoặc xóa sớm | Purpose/record family |
-| Tin partner acknowledgement là proof tuyệt đối | Scope không kiểm chứng | Evidence levels |
-| Xóa một file quên BI/AI/index | Derivatives còn | Lineage |
-| Chỉ cache purge, không xóa local file | Bản tải vẫn còn | Nêu limitation |
-| Log raw CSV để làm bằng chứng | Tạo bản nhạy cảm mới | Metadata-only evidence |
-| Ghi token trong object key/log | Lộ bearer capability | Opaque refs |
-| Retry không idempotent | State mâu thuẫn | Job state và reconcile |
-| Bỏ job lỗi khỏi queue | Overdue export tồn tại | Escalation |
-| Không kiểm tra tombstones khi restore | Hồi sinh file đã xóa | Restore gate |
-| Xóa shared KMS key cho một file | Mất dữ liệu hợp lệ khác | Key scope review |
-| Bắt client tự chọn tenant/hold | BOLA/authorization bypass | Trusted backend context |
-| Báo universal erase | Khẳng định không kiểm chứng | Scoped outcomes |
+| Delete registry row first | Loses lineage/copy refs | Durable deletion workflow |
+| Hide Download button | Old links remain | Revoke grants |
+| Signed URL expired = file deleted | Blob/copies remain | Delete/verify separately |
+| Delete current object, leave old versions | Data still exists | Version-aware cleanup |
+| Move to Trash then report done | Can be restored | Actual provider status |
+| Delete source and assume export deleted | External copies remain | Export registry |
+| Delete export and also delete source | Breaks valid retention | Separate lifecycles |
+| Skip retention/hold checks | Wrongly deletes evidence | Revalidate per copy |
+| Global TTL for all export types | Over-retains or deletes early | Purpose/record family |
+| Treat partner acknowledgement as absolute proof | Unverified scope | Evidence levels |
+| Delete file but forget BI/AI/index | Derivatives remain | Lineage |
+| Only purge cache without local deletion | Downloaded copies remain | State limitation |
+| Log raw CSV as proof | Creates new sensitive copy | Metadata-only evidence |
+| Put tokens in object keys/logs | Leaks bearer capability | Opaque refs |
+| Non-idempotent retries | Conflicting states | Job state and reconciliation |
+| Drop failed jobs from queue | Overdue exports persist | Escalation |
+| Skip tombstone check on restore | Resurrects deleted files | Restore gate |
+| Delete shared KMS key for one file | Destroys other valid data | Key scope review |
+| Let client select tenant/hold | BOLA/authorization bypass | Trusted backend context |
+| Report universal erasure | Unverified claim | Scoped outcomes |
 
-## 41. Bài tập tình huống
+## 41. Scenario exercises
 
-### A. Link hết hạn nhưng CSV còn trong bucket
+### A. Link expires while CSV remains in bucket
 
-**Hỏi:** Có thể hiển thị “đã xóa export” không?
+**Question:** Can we display "export deleted"?
 
-**Gợi ý:** Chưa. Link expired, file vẫn tồn tại; cần object/version deletion và verification.
+**Hint:** No. The link expired, the file still exists; object/version deletion and verification are required.
 
-### B. XLSX đã tải, server xóa thành công
+### B. XLSX already downloaded, server deletion succeeds
 
-**Hỏi:** Bản trên laptop unmanaged có chắc bị xóa không?
+**Question:** Is the copy on an unmanaged laptop guaranteed deleted?
 
-**Gợi ý:** Không. Chỉ báo managed scope và limitation.
+**Hint:** No. Report only managed scope and limitations.
 
-### C. Export chứa hồ sơ đang legal hold
+### C. Export contains a record under legal hold
 
-**Hỏi:** Có thể xóa toàn bộ file ngay?
+**Question:** Can the entire file be deleted immediately?
 
-**Gợi ý:** Xem scope hold, khả năng replacement/partial handling và thẩm quyền; không xóa chứng cứ hợp lệ.
+**Hint:** Check hold scope, replacement/partial handling feasibility, and authority; do not delete valid evidence.
 
-### D. Provider delete trả 202 Accepted
+### D. Provider delete returns 202 Accepted
 
-**Hỏi:** Status nên là gì?
+**Question:** What should the status be?
 
-**Gợi ý:** Pending; poll/callback và verify actual outcome.
+**Hint:** Pending; poll/callback and verify actual outcome.
 
-### E. Object version hiện tại bị xóa, version cũ còn
+### E. Current object version deleted, old version remains
 
-**Hỏi:** Có phải xóa hoàn toàn?
+**Question:** Is that complete deletion?
 
-**Gợi ý:** Không. Enumerate noncurrent versions, holds và replicas.
+**Hint:** No. Enumerate noncurrent versions, holds, and replicas.
 
-### F. Source đã sửa phone nhưng CSV cũ còn trong BI
+### F. Source updated phone number while old CSV remains in BI
 
-**Hỏi:** Quy trình correction cần gì?
+**Question:** What does the correction process need?
 
-**Gợi ý:** Lineage tìm old exports/caches, thu hồi/replacement, recipient follow-up.
+**Hint:** Use lineage to find old exports/caches, recall/replace, and follow up with recipients.
 
-### G. Đối tác nói đã xóa
+### G. Partner says it deleted the file
 
-**Hỏi:** Có thể đánh dấu TECHNICALLY_VERIFIED không?
+**Question:** Can it be marked `TECHNICALLY_VERIFIED`?
 
-**Gợi ý:** Chỉ khi có cơ chế xác minh phù hợp; nếu không, RECIPIENT_REPORTED_DELETED.
+**Hint:** Only when an appropriate verification mechanism exists; otherwise use `RECIPIENT_REPORTED_DELETED`.
 
-### H. Backup restore hồi sinh file
+### H. Backup restore revives file
 
-**Hỏi:** Thiếu cơ chế gì?
+**Question:** What mechanism is missing?
 
-**Gợi ý:** Deletion registry/tombstone và policy revalidation trước publish.
+**Hint:** Deletion registry/tombstone and policy revalidation before publishing.
 
-### I. Deletion service ghi full export vào audit
+### I. Deletion service writes full export into audit
 
-**Hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Gợi ý:** Audit tạo bản sao; lưu metadata tối thiểu.
+**Hint:** Audit creates a new copy; store minimal metadata.
 
-### J. AI provider xóa upload nhưng giữ vector index
+### J. AI provider deletes upload but keeps vector index
 
-**Hỏi:** Có thể tuyên bố đã xóa toàn bộ không?
+**Question:** Can full deletion be claimed?
 
-**Gợi ý:** Không. Xem provider scope/derivatives, logs và retention.
+**Hint:** No. Check provider scope/derivatives, logs, and retention.
 
-### K. Job fail rồi tự biến mất khỏi queue
+### K. Job fails then disappears from queue
 
-**Hỏi:** Khả năng quản trị còn không?
+**Question:** Does governance remain intact?
 
-**Gợi ý:** Cần durable state, retry/escalation và evidence.
+**Hint:** Durable state, retry/escalation, and evidence are required.
 
-### L. Người dùng tenant A gọi DELETE export của tenant B
+### L. Tenant A user calls DELETE on tenant B export
 
-**Hỏi:** Kiểm soát chính?
+**Question:** Primary control?
 
-**Gợi ý:** Server verify tenant, action, record ownership và purpose; không tin exportRef.
+**Hint:** Server verifies tenant, action, record ownership, and purpose; do not trust `exportRef`.
 
-## 42. Checklist triển khai Delete export
+## 42. Delete export implementation checklist
 
-### 42.1. Trước khi xuất
+### 42.1. Before exporting
 
-- [ ] Asset/field inventory, owner, labels và purpose rõ.
-- [ ] Record/field authorization, EXPORT permission riêng.
-- [ ] Output projection tối thiểu, không raw secrets không cần.
-- [ ] Có exportRef, object/version refs và registry/manifest.
-- [ ] Có approved retention trigger/expiry và recipient scope.
-- [ ] Không raw PII/token trong filenames, links và logs.
-- [ ] Track managed downstream copies và approved partners.
+- [ ] Clear asset/field inventory, owner, labels, and purpose.
+- [ ] Record/field authorization, separate EXPORT permission.
+- [ ] Minimal output projection, no unnecessary raw secrets.
+- [ ] Has `exportRef`, object/version refs, and registry/manifest.
+- [ ] Has approved retention trigger/expiry and recipient scope.
+- [ ] No raw PII/tokens in filenames, links, and logs.
+- [ ] Track managed downstream copies and approved partners.
 
-### 42.2. Khi yêu cầu xóa
+### 42.2. Upon deletion request
 
-- [ ] Xác minh actor, tenant, action, case và trigger.
-- [ ] Phân biệt xóa source hay export, whole file hay field/record.
-- [ ] Reevaluate retention, hold và obligations per copy.
-- [ ] Revoke new downloads/shares theo thẩm quyền.
-- [ ] Enumerate primary object, versions, replicas và staging.
-- [ ] Kiểm tra CDN/cache, managed drive, BI, email, local copies.
-- [ ] Gửi scoped request tới external recipients khi áp dụng.
-- [ ] Có idempotent job, version checks và safe retries.
+- [ ] Verify actor, tenant, action, case, and trigger.
+- [ ] Distinguish source vs export deletion, whole file vs field/record.
+- [ ] Re-evaluate retention, holds, and obligations per copy.
+- [ ] Revoke new downloads/shares per authority.
+- [ ] Enumerate primary object, versions, replicas, and staging.
+- [ ] Check CDN/cache, managed drive, BI, email, and local copies.
+- [ ] Send scoped requests to external recipients when applicable.
+- [ ] Implement idempotent jobs, version checks, and safe retries.
 
 ### 42.3. Verification
 
-- [ ] Không coi request accepted thành deletion complete.
-- [ ] Có actual per-copy outcomes và evidenceRef.
-- [ ] Không dùng 404 sai quyền làm proof duy nhất.
-- [ ] Phân biệt deleted, held, pending, unknown và failed.
-- [ ] Có follow-up cho unresolved copies và review overdue holds.
-- [ ] Có restore/replay tombstone enforcement.
-- [ ] Audit metadata không lưu raw file hoặc bearer tokens.
-- [ ] Thông báo phạm vi và giới hạn đúng sự thật.
+- [ ] Do not treat request accepted as deletion complete.
+- [ ] Capture actual per-copy outcomes and `evidenceRef`.
+- [ ] Do not rely on permission-denied 404 as sole proof.
+- [ ] Distinguish deleted, held, pending, unknown, and failed.
+- [ ] Follow up on unresolved copies and review overdue holds.
+- [ ] Enforce restore/replay tombstones.
+- [ ] Audit metadata does not store raw files or bearer tokens.
+- [ ] Report verified scope and limitations truthfully.
 
-### 42.4. Kiểm thử và governance
+### 42.4. Testing and governance
 
-- [ ] Synthetic unit/integration/E2E tests cho versioning/cache/recipient.
-- [ ] Test cross-tenant, race với hold và concurrent jobs.
-- [ ] Test provider timeouts, partial copies và crash recovery.
-- [ ] Test nguồn vẫn tồn tại khi export hết hạn riêng.
-- [ ] Test old exports khi schema/label/recipient thay đổi.
-- [ ] Có metrics backlog, coverage và actual outcomes.
-- [ ] Có incident runbook và deletion owner.
-- [ ] Có rà soát định kỳ retention, backup và vendor obligations.
+- [ ] Synthetic unit/integration/E2E tests for versioning/cache/recipients.
+- [ ] Test cross-tenant access, races with holds, and concurrent jobs.
+- [ ] Test provider timeouts, partial copies, and crash recovery.
+- [ ] Test that source persists when only the export expires.
+- [ ] Test old exports when schemas/labels/recipients change.
+- [ ] Track backlog metrics, coverage, and actual outcomes.
+- [ ] Maintain an incident runbook and deletion owner.
+- [ ] Periodically review retention, backups, and vendor obligations.
 
 ---
 
-**Điểm cần ghi nhớ:** **Delete export** là xóa hoặc ngừng xử lý các **bản dữ liệu đã phát hành** theo phạm vi và nghĩa vụ được phép. Nó không chỉ là ẩn nút Download, hết hạn link, xóa một row hay xóa dữ liệu nguồn. Muốn làm đúng cần **export registry, lineage, classification, minimization, retention/hold, thao tác từng copy/version, audit và actual verification**; đồng thời kiểm tra cache, BI, email, backup, AI/provider và những nơi người nhận có thể tạo bản mới. **Chỉ báo đã xóa trong phạm vi có bằng chứng; nêu rõ các bản đang hold, pending hoặc không thể xác minh, và ngăn export đã disposition hồi sinh khi restore/replay.**
-
-
+**Key takeaway:** **Delete export** means deleting or ceasing to process **distributed data artifacts** within permitted scope and obligations. It is not merely hiding a Download button, expiring a link, deleting a row, or deleting source data. Doing it properly requires an **export registry, lineage, classification, minimization, retention/holds, per-copy/version actions, audits, and actual verification**, alongside checking caches, BI, email, backups, AI/providers, and locations where recipients can create new copies. **Only report deletion within evidenced scope; explicitly state copies that are held, pending, or unverifiable, and prevent disposed exports from resurrecting during restore/replay.**

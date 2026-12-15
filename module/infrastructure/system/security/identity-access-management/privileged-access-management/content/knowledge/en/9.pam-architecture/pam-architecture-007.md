@@ -1,472 +1,472 @@
 # Discovery connector
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Kiến trúc PAM**, discovery connector là thành phần kết nối đến một nguồn hoặc hệ thống đích để phát hiện tài nguyên, tài khoản, quan hệ cấp quyền và những dấu hiệu liên quan đến đặc quyền. Nó cung cấp dữ liệu cho hoạt động kiểm kê và đánh giá phạm vi quản lý của **Privileged Access Management (PAM)**.
+In the **PAM Architecture** chapter, a discovery connector is the component that connects to a source or target system to discover resources, accounts, privilege relationships, and indicators related to privileged access. It feeds data into **Privileged Access Management (PAM)** inventory and management-scope assessment.
 
-Trong module kiểm soát quyền truy cập đặc biệt đối với tài khoản quản trị, dịch vụ và hạ tầng nhạy cảm, discovery giúp trả lời: **đang có những đường truy cập đặc quyền nào, ở đâu, thuộc về ai và đã được kiểm soát đến mức nào?** Dữ liệu này hỗ trợ least privilege, lựa chọn cơ chế JIT/JEA, đưa tài khoản vào vault, luân chuyển credential và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+Within the module controlling privileged access for administrative accounts, service accounts, and sensitive infrastructure, discovery helps answer: **what privileged access paths exist, where are they, who owns them, and to what extent are they controlled?** This data supports least privilege, selecting JIT/JEA mechanisms, vault onboarding, credential rotation, and retaining evidence for audit and incident response.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vị trí và trách nhiệm của discovery connector trong kiến trúc PAM.
-- Xác định nguồn dữ liệu, quyền truy cập, phạm vi mạng và ranh giới tin cậy.
-- Phân biệt phát hiện đối tượng với kết luận quyền hiệu lực và trạng thái đã được PAM quản lý.
-- Thiết kế thu thập, chuẩn hóa, định danh, đối soát và xử lý dữ liệu thiếu.
-- Xử lý phân trang, thay đổi theo thời gian, lỗi từng phần và tài nguyên ngắn hạn.
-- Chuyển phát hiện thành công việc có chủ sở hữu và bằng chứng thay vì tự động thay đổi tài khoản.
+- Explain the position and responsibilities of a discovery connector in PAM architecture.
+- Identify data sources, access permissions, network scopes, and trust boundaries.
+- Distinguish object discovery from effective-privilege conclusions and PAM-managed status.
+- Design collection, normalization, identification, reconciliation, and handling of missing data.
+- Handle pagination, changes over time, partial failures, and ephemeral resources.
+- Turn findings into tasks with accountable owners and evidence rather than auto-modifying accounts.
 
-## 1. Discovery connector giải quyết vấn đề gì?
+## 1. What problem does a discovery connector solve?
 
-Một tổ chức có thể có nhiều nguồn danh tính và hệ thống đích:
+An organization may span many identity sources and target systems:
 
-- Tài khoản cục bộ trên máy chủ.
-- Nhóm và tài khoản trong hệ thống thư mục.
-- Tài khoản quản trị của cơ sở dữ liệu.
-- Role, principal và quan hệ tin cậy trên nền tảng đám mây.
-- Tài khoản dịch vụ, pipeline và danh tính workload.
-- Tài khoản trên thiết bị mạng hoặc nền tảng vận hành chuyên biệt.
+- Local accounts on servers.
+- Groups and accounts in directory services.
+- Database administrative accounts.
+- Cloud platform roles, principals, and trust relationships.
+- Service accounts, pipelines, and workload identities.
+- Accounts on network appliances or specialized operational platforms.
 
-Danh sách trong vault chỉ phản ánh những tài khoản đã được ghi nhận ở đó. Nó không tự chứng minh toàn bộ tài khoản đặc quyền trong hạ tầng đều đã được quản lý.
+The list inside the vault reflects only accounts already recorded there. It does not prove all privileged accounts across the infrastructure are managed.
 
-Discovery connector giúp thu hẹp khoảng cách này bằng cách thu thập dữ liệu từ nguồn đã được cho phép, xác định những đối tượng cần xem xét và theo dõi sự thay đổi.
+A discovery connector bridges this gap by collecting data from authorized sources, identifying objects needing review, and tracking changes.
 
-Ví dụ, connector phát hiện một tài khoản cơ sở dữ liệu có quyền quản trị nhưng chưa tìm thấy liên kết với bản ghi PAM. Kết luận thích hợp là:
+For example, a connector detects a database account with administrative privileges that has no link to a PAM record. An appropriate conclusion is:
 
-> Có một ứng viên tài khoản đặc quyền cần đối soát trạng thái quản lý.
+> There is a privileged account candidate requiring management-status reconciliation.
 
-Chưa thể lập tức kết luận tài khoản đó đã bị lộ, không có chủ sở hữu hoặc phải bị vô hiệu hóa. Những quyết định này cần thêm ngữ cảnh và bằng chứng.
+You cannot immediately conclude the account is compromised, ownerless, or must be disabled. Those decisions require additional context and evidence.
 
-## 2. Phạm vi trách nhiệm và những việc cần tách biệt
+## 2. Scope of responsibilities and boundaries to separate
 
-Discovery thường làm các việc sau:
+Discovery typically performs:
 
-1. Xác định những tài nguyên thuộc phạm vi.
-2. Liệt kê tài khoản, role, nhóm và quan hệ liên quan.
-3. Thu thập thuộc tính được phép, chẳng hạn trạng thái tài khoản hoặc chủ sở hữu đã khai báo.
-4. Ghi nhận nguồn, thời điểm và độ đầy đủ của quan sát.
-5. Chuyển dữ liệu sang nơi chuẩn hóa và đối soát.
-6. Báo các thay đổi hoặc trường hợp cần xử lý.
+1. Identify resources within scope.
+2. Enumerate accounts, roles, groups, and relevant relationships.
+3. Collect permitted attributes, such as account status or declared owner.
+4. Record observation source, timestamp, and completeness.
+5. Forward data to normalization and reconciliation.
+6. Report changes or items requiring handling.
 
-Các chức năng khác có thể dùng chung nền tảng nhưng cần được phân biệt:
+Other functions may share the same platform yet must be kept distinct:
 
-| Chức năng | Câu hỏi chính |
+| Function | Core question |
 | --- | --- |
-| Discovery | Có những đối tượng và quan hệ nào trong phạm vi quan sát? |
-| Phân tích đặc quyền | Những quan hệ đó tạo ra khả năng gì trên hệ thống đích? |
-| Đối soát PAM | Đối tượng nào đã có bản ghi và cơ chế quản lý tương ứng? |
-| Onboarding | Làm thế nào đưa tài khoản vào quy trình PAM được chấp nhận? |
-| Rotation | Làm thế nào thay credential và xác minh ở đích? |
-| Điều phối phiên | Làm thế nào kiểm soát một lần sử dụng tài khoản? |
-| Thu hồi | Làm thế nào chấm dứt khả năng truy cập thực tế? |
+| Discovery | Which objects and relationships exist within observable scope? |
+| Privilege analysis | What capabilities do those relationships create on target systems? |
+| PAM reconciliation | Which objects already have corresponding PAM records and management controls? |
+| Onboarding | How is an account brought into an approved PAM workflow? |
+| Rotation | How are credentials changed and verified on targets? |
+| Session orchestration | How is a single use of an account controlled? |
+| Revocation | How is actual access capability terminated? |
 
-**Phát hiện không đồng nghĩa được phép thay đổi.** Quyền thu thập metadata không nên mặc định bao gồm đổi mật khẩu, thêm role, kích hoạt tài khoản hoặc mở phiên quản trị.
+**Discovering does not mean permission to modify.** Metadata collection rights should not by default include changing passwords, adding roles, enabling accounts, or opening administrative sessions.
 
-Một sản phẩm có thể tích hợp nhiều chức năng. Khi thiết kế, vẫn cần kiểm soát riêng hành động, danh tính thực thi và bằng chứng của từng chức năng.
+A single product may integrate multiple functions. When designing, still control actions, executing identities, and evidence for each function separately.
 
-## 3. Vị trí trong kiến trúc PAM
+## 3. Position in PAM architecture
 
 ~~~mermaid
 flowchart LR
-    Scope[Phạm vi được chấp nhận] --> Scheduler[Bộ lập lịch và điều phối]
+    Scope[Approved scope] --> Scheduler[Scheduler and orchestrator]
     Scheduler --> Connector[Discovery connector]
-    Source[Nguồn hoặc hệ thống đích] --> Connector
-    Identity[Danh tính thu thập giới hạn] --> Connector
-    Connector --> Intake[Điểm tiếp nhận dữ liệu]
-    Intake --> Normalize[Chuẩn hóa và kiểm tra]
-    Normalize --> Inventory[Kiểm kê và quan hệ]
-    Inventory --> Reconcile[Đối soát với phạm vi PAM]
-    Reconcile --> Review[Review và xác nhận chủ sở hữu]
-    Review --> Workflow[Luồng onboarding hoặc xử lý]
-    Connector --> Evidence[Bằng chứng và trạng thái thu thập]
+    Source[Source or target system] --> Connector
+    Identity[Scoped collection identity] --> Connector
+    Connector --> Intake[Data ingestion point]
+    Intake --> Normalize[Normalization and validation]
+    Normalize --> Inventory[Inventory and relationships]
+    Inventory --> Reconcile[Reconcile against PAM scope]
+    Reconcile --> Review[Review and owner confirmation]
+    Review --> Workflow[Onboarding or remediation flow]
+    Connector --> Evidence[Evidence and collection status]
     Reconcile --> Evidence
 ~~~
 
-Sơ đồ thể hiện trách nhiệm logic. Tùy giải pháp, một số khối có thể chạy trong cùng dịch vụ.
+The diagram shows logical responsibilities. Depending on the solution, some blocks may run within the same service.
 
-### 3.1. Bộ điều phối
+### 3.1. Orchestrator
 
-Bộ điều phối xác định nguồn nào được thu thập, thời điểm chạy, phạm vi tài nguyên, phiên bản connector và giới hạn tải. Nó cũng theo dõi lần chạy bị treo, bị hủy hoặc chỉ hoàn tất một phần.
+The orchestrator decides which sources are collected, run schedules, resource scope, connector versions, and load limits. It also tracks hung, canceled, or partially completed runs.
 
 ### 3.2. Connector
 
-Connector hiểu giao thức và mô hình dữ liệu của nguồn. Nó gọi API, truy vấn hoặc đọc giao diện quản lý đã được cho phép rồi chuyển kết quả về định dạng tiếp nhận.
+The connector understands the source's protocol and data model. It calls APIs, executes queries, or reads permitted management interfaces, then transforms results into the ingestion format.
 
-Connector không nên tự mở rộng phạm vi chỉ vì nguồn trả về địa chỉ hoặc liên kết đến một hệ thống khác.
+A connector must not expand its own scope merely because a source returns addresses or links pointing to another system.
 
-### 3.3. Chuẩn hóa và kho kiểm kê
+### 3.3. Normalization and inventory store
 
-Lớp này kiểm tra dữ liệu, ánh xạ định danh và lưu các quan hệ. Nó phải giữ được nguồn gốc thông tin, thay vì biến mọi trường đầu vào thành một kết luận chắc chắn.
+This layer validates data, maps identifiers, and stores relationships. It must preserve provenance rather than turning every input field into an absolute certainty.
 
-### 3.4. Đối soát và workflow
+### 3.4. Reconciliation and workflow
 
-Đối soát liên kết đối tượng được phát hiện với bản ghi PAM hiện có. Workflow đưa những trường hợp mới, mâu thuẫn hoặc thiếu chủ sở hữu đến người có trách nhiệm.
+Reconciliation links discovered objects with existing PAM records. Workflows route new, conflicting, or unowned items to responsible parties.
 
-Vault có thể là nguồn tham chiếu hoặc nơi cung cấp credential cho connector theo chính sách. Discovery không cần quyền đọc toàn bộ bí mật trong vault để thực hiện mọi lần thu thập.
+The vault can serve as a reference source or supply credentials for connectors per policy. Discovery does not need read access to every secret in the vault for every collection run.
 
-## 4. Chọn nguồn dữ liệu và mô hình thu thập
+## 4. Selecting data sources and collection models
 
-### 4.1. Nguồn dữ liệu có những giới hạn khác nhau
+### 4.1. Data sources have different limitations
 
-| Nguồn | Dữ liệu có thể cung cấp | Giới hạn cần kiểm tra |
+| Source | Data it can provide | Limitations to check |
 | --- | --- | --- |
-| Danh mục tài nguyên | Tài nguyên dự kiến thuộc phạm vi, chủ sở hữu khai báo | Có thể chậm cập nhật hoặc thiếu tài nguyên ngoài quy trình |
-| Hệ thống thư mục | Danh tính, nhóm, thành viên | Chưa phản ánh toàn bộ tài khoản cục bộ hoặc quyền ở đích |
-| API quản lý nền tảng | Role, binding, principal, cấu hình tài nguyên | Phụ thuộc scope, quyền đọc và cách phân trang |
-| Giao diện quản lý hệ điều hành | Tài khoản cục bộ, nhóm quản trị, dịch vụ | Khả năng quan sát khác nhau theo hệ điều hành và cơ chế kết nối |
-| Metadata cơ sở dữ liệu | Tài khoản, role, quyền trong cơ sở dữ liệu | Không tự bao phủ quyền trên máy chủ hoặc nền tảng bên ngoài |
-| Metadata cấu hình ứng dụng | Tham chiếu credential, tên tài khoản, phụ thuộc được khai báo | Không chứng minh mọi phụ thuộc thực tế đã được thấy |
-| Sự kiện và audit | Tạo, đổi hoặc sử dụng đối tượng trong phần log được thu thập | Thiếu sự kiện không chứng minh đối tượng không tồn tại |
+| Asset catalog | Expected in-scope resources, declared owners | May lag behind or miss out-of-process resources |
+| Directory service | Identities, groups, memberships | May not reflect all local accounts or target-side rights |
+| Platform management APIs | Roles, bindings, principals, resource configs | Depends on scope, read permissions, and pagination behavior |
+| OS management interfaces | Local accounts, admin groups, services | Visibility varies by OS and connection mechanism |
+| Database metadata | Accounts, roles, in-database permissions | Does not cover host or external platform privileges |
+| App config metadata | Credential references, account names, declared dependencies | Does not prove all runtime dependencies were found |
+| Events and audits | Object creation, edits, or usage within collected logs | Lack of events does not prove non-existence |
 
-Không nên coi một nguồn duy nhất là đầy đủ cho mọi loại tài khoản và quyền.
+Never treat a single source as complete for all account and privilege types.
 
-Ví dụ, thấy một máy chủ trong danh mục tài nguyên không có nghĩa đã đọc được tài khoản cục bộ của máy đó. Ngược lại, không thấy tài khoản trong thư mục không có nghĩa tài khoản cục bộ không tồn tại.
+For instance, seeing a server in an asset catalog does not mean its local accounts were read. Conversely, not seeing an account in the directory does not mean no local account exists.
 
-### 4.2. Thu thập chủ động và nhận dữ liệu sẵn có
+### 4.2. Active polling vs. consuming available feeds
 
-**Thu thập chủ động** truy vấn trực tiếp nguồn. Nó có thể cung cấp trạng thái hiện tại nhưng tạo tải, kết nối và sự kiện xác thực.
+**Active collection** queries the source directly. It can provide current state, though it generates load, connections, and authentication events.
 
-**Nhận dữ liệu sẵn có** sử dụng sự kiện, bản xuất hoặc dữ liệu do hệ thống khác cung cấp. Nó giảm nhu cầu kết nối trực tiếp trong một số trường hợp nhưng phụ thuộc độ trễ, độ đầy đủ và chất lượng của nguồn trung gian.
+**Passive/feed consumption** uses events, exports, or data supplied by other systems. It reduces direct connection needs in some cases, yet depends on lag, completeness, and quality of the intermediary source.
 
-Hai cách có thể bổ sung cho nhau. Sự kiện giúp nhận biết thay đổi nhanh, còn một lần đối soát đầy đủ có thể phát hiện khoảng trống do sự kiện bị bỏ lỡ.
+Both approaches complement each other. Events surface changes quickly, while periodic full reconciliation catches gaps from missed events.
 
-### 4.3. Có agent hoặc không có agent
+### 4.3. Agent-based vs. agentless
 
-| Mô hình | Điểm cần đánh giá |
+| Model | Aspects to evaluate |
 | --- | --- |
-| Không có agent tại đích | Quyền truy cập từ xa, khả năng tiếp cận mạng, tải lên giao diện quản lý |
-| Có agent | Quyền của agent, cách cập nhật, bảo vệ tiến trình, độ tin cậy dữ liệu gửi về |
-| Qua nguồn quản lý trung gian | Phạm vi nguồn trung gian thấy được, độ trễ và quyền tổng hợp |
+| Agentless at target | Remote access permissions, network reachability, load on management interfaces |
+| Agent-based | Agent privileges, update mechanism, process protection, trustworthiness of reported data |
+| Via intermediate manager | Scope visible to intermediate manager, lag, and aggregated privileges |
 
-Không có mô hình nào tự bảo đảm ít đặc quyền hơn trong mọi môi trường. Cần xem quyền thực tế, khả năng sửa cấu hình và ảnh hưởng khi thành phần bị kiểm soát.
+Neither model inherently guarantees lower privilege across all environments. Evaluate actual permissions, ability to alter configurations, and impact if a component is compromised.
 
-## 5. Xác định hợp đồng phạm vi trước khi chạy
+## 5. Defining a scope contract before running
 
-Một lần discovery cần có phạm vi đủ rõ để giải thích kết quả.
+A discovery run needs scope explicit enough to explain results.
 
-Những thông tin tối thiểu gồm:
+Minimum details include:
 
-- Nguồn, tenant, tài khoản nền tảng hoặc miền quản lý được phép.
-- Tập tài nguyên hoặc tiêu chí lựa chọn tài nguyên.
-- Loại đối tượng và quan hệ cần thu thập.
-- Hành động được phép và hành động không thuộc nhiệm vụ.
-- Danh tính thực thi, quyền cần có và cách cấp credential.
-- Khu vực mạng được kết nối, điểm đích và cách xác thực máy chủ.
-- Thời gian chạy, giới hạn đồng thời, timeout và retry.
-- Chủ sở hữu, nơi nhận kết quả và cách xử lý khi thu thập thiếu.
+- Permitted sources, tenants, platform accounts, or management domains.
+- Resource set or resource-selection criteria.
+- Object types and relationships to collect.
+- Permitted actions and out-of-scope actions.
+- Executing identity, required permissions, and credential issuance method.
+- Network zones traversed, target endpoints, and server authentication method.
+- Run schedule, concurrency limits, timeouts, and retries.
+- Owner, result destination, and handling when collection is incomplete.
 
-Một connector được phép đọc tài khoản của cơ sở dữ liệu A không tự có quyền quét các cơ sở dữ liệu khác được nhắc đến trong cấu hình của A.
+A connector authorized to read accounts of database A does not gain permission to scan other databases mentioned in A's configuration.
 
-### Phân biệt phạm vi mong muốn và phạm vi thực sự quan sát
+### Distinguishing intended scope from actually observed scope
 
 ~~~text
-Phạm vi được giao
+Assigned scope
       |
       v
-Tài nguyên đã tiếp cận được
+Reachable resources
       |
       v
-Loại đối tượng đã đọc thành công
+Successfully read object types
       |
       v
-Quan hệ có đủ dữ liệu để phân tích
+Relationships with sufficient data for analysis
 ~~~
 
-Mỗi bước có thể làm phạm vi quan sát hẹp lại. Báo cáo cần phản ánh sự thu hẹp đó, thay vì chỉ ghi “discovery hoàn tất”.
+Each step can narrow observable scope. Reports must reflect that narrowing rather than simply stating "discovery completed."
 
-## 6. Danh tính và least privilege của connector
+## 6. Connector identity and least privilege
 
-Connector cần một danh tính có thể xác định và quản lý vòng đời. Tránh dùng tài khoản cá nhân của quản trị viên để chạy một dịch vụ thu thập định kỳ.
+Connectors require an identifiable, lifecycle-managed identity. Avoid using personal administrator accounts to run scheduled collection services.
 
-### 6.1. Quyền theo nhu cầu dữ liệu
+### 6.1. Permissions aligned with data needs
 
-Bắt đầu từ các thao tác cần thực hiện:
+Start from required operations:
 
-- Liệt kê tài nguyên trong phạm vi.
-- Đọc thuộc tính tài khoản.
-- Đọc role, binding và thành viên nhóm cần thiết.
-- Đọc metadata dịch vụ hoặc tham chiếu đã được cho phép.
-- Gửi kết quả đến đúng nơi tiếp nhận.
+- List resources within scope.
+- Read account attributes.
+- Read required roles, bindings, and group memberships.
+- Read permitted service metadata or references.
+- Deliver results to the right ingestion point.
 
-Sau đó xác định quyền nhỏ nhất mà hệ thống hỗ trợ cho những thao tác này.
+Then determine the minimum permissions supported by the system for those operations.
 
-Nếu một nguồn yêu cầu quyền mạnh hơn để đọc một loại metadata, cần đánh giá rõ rủi ro và khả năng thay thế. Không mặc định cấp quản trị toàn hệ thống để loại bỏ mọi lỗi thiếu quyền.
+If a source demands broader privileges to read a metadata type, explicitly assess the risk and alternatives. Do not grant full system-wide administration by default just to eliminate permission errors.
 
-### 6.2. Credential khởi tạo
+### 6.2. Bootstrap credentials
 
-Connector cũng cần xác thực. Khi nền tảng hỗ trợ, có thể dùng danh tính workload, chứng thư hoặc cơ chế xác thực phù hợp để giảm phụ thuộc vào bí mật dài hạn được sao chép thủ công.
+Connectors also need to authenticate. Where supported, use workload identities, certificates, or suitable auth mechanisms to reduce reliance on manually copied long-lived secrets.
 
-Nếu phải dùng mật khẩu hoặc token tĩnh:
+If static passwords or tokens must be used:
 
-- Lưu và phân phối qua cơ chế được kiểm soát.
-- Giới hạn scope và bên được sử dụng.
-- Có chủ sở hữu, vòng đời và cách thu hồi.
-- Xác định ảnh hưởng của rotation đến các lần chạy.
-- Không ghi credential vào cấu hình công khai hoặc log.
+- Store and distribute via controlled mechanisms.
+- Restrict scope and permitted callers.
+- Assign an owner, lifecycle, and revocation method.
+- Assess rotation impact on scheduled runs.
+- Never write credentials to public configs or logs.
 
-Không cấp quyền đọc mọi bản ghi vault chỉ để connector lấy credential cho một nguồn.
+Do not grant read access to all vault records merely so a connector can fetch credentials for one source.
 
-### 6.3. Đọc metadata vẫn có tác động
+### 6.3. Reading metadata still carries impact
 
-Một connector không thay đổi tài khoản vẫn có thể gây tải, tạo nhiều sự kiện xác thực hoặc làm lộ thông tin kiểm kê nếu bị kiểm soát.
+A connector that modifies no accounts can still cause load, generate numerous auth events, or leak inventory topology if compromised.
 
-Các lần xác thực sai lặp lại còn có thể chạm cơ chế khóa tài khoản của hệ thống đích. Vì vậy cần giới hạn retry, theo dõi lỗi và dừng khi có dấu hiệu cần can thiệp.
+Repeated failed authentications can also trigger account lockout mechanisms on target systems. Bound retries, monitor errors, and halt when intervention is needed.
 
-## 7. Những dữ liệu nên thu thập và nên tránh
+## 7. Data to collect and data to avoid
 
-### 7.1. Dữ liệu phục vụ phân tích
+### 7.1. Data for analysis
 
-Một quan sát có ích thường gồm:
+A useful observation typically includes:
 
-| Nhóm | Nội dung |
+| Group | Content |
 | --- | --- |
-| Định danh nguồn | Hệ thống, tenant, miền quản lý, phạm vi |
-| Định danh đối tượng | ID gốc, loại đối tượng, tên hiển thị |
-| Trạng thái | Hoạt động, bị vô hiệu hóa hoặc trạng thái nguồn cung cấp |
-| Quan hệ | Thành viên nhóm, gán role, kế thừa, quan hệ tin cậy |
-| Phạm vi quyền | Tài nguyên và điều kiện áp dụng khi nguồn cung cấp |
-| Chủ sở hữu | Tham chiếu người hoặc đội đã khai báo, nguồn của thông tin |
-| Phụ thuộc | Dịch vụ hoặc workload có tham chiếu được quan sát |
-| Bằng chứng | Thời điểm, lần chạy, phương thức thu thập, độ đầy đủ |
+| Source identification | System, tenant, management domain, scope |
+| Object identification | Native ID, object kind, display name |
+| Status | Active, disabled, or source-provided status |
+| Relationships | Group memberships, role assignments, inheritance, trust links |
+| Permission scope | Applicable resources and conditions when supplied by source |
+| Owner | Declared person or team reference, source of that info |
+| Dependencies | Observed references from services or workloads |
+| Evidence | Timestamp, run ID, collection method, completeness |
 
-Ngày sử dụng gần nhất chỉ có ý nghĩa trong phạm vi dữ liệu mà nguồn đo được. Không mặc định đó là toàn bộ lịch sử sử dụng hoặc căn cứ duy nhất để thu hồi quyền.
+Last-used date is meaningful only within the data scope measured by the source. Never treat it as complete usage history or the sole basis for revoking access.
 
-### 7.2. Không cần lấy giá trị bí mật để biết tài khoản tồn tại
+### 7.2. You do not need secret values to know an account exists
 
-Discovery tài khoản thông thường không cần đọc mật khẩu, token, khóa riêng hoặc hash mật khẩu.
+Routine account discovery does not need to read passwords, tokens, private keys, or password hashes.
 
-Nếu mục tiêu là phát hiện tham chiếu credential trong cấu hình, nên thu thập định danh và quan hệ cần thiết thay vì sao chép giá trị bí mật. Một tác vụ tìm bí mật lộ trong nội dung là phạm vi khác, cần quyền và cách xử lý dữ liệu riêng.
+If the goal is finding credential references in configs, collect identifiers and needed relationships rather than copying secret values. Scanning content for leaked secrets is a separate scope requiring dedicated permissions and data handling.
 
-Nếu dữ liệu phản hồi bất ngờ chứa bí mật, cần ngăn nó lan vào log, kho kiểm kê hoặc thông báo thông thường và xử lý theo quy trình phù hợp.
+If responses unexpectedly contain secrets, prevent them from propagating into logs, inventory stores, or routine alerts, and handle per appropriate procedure.
 
-## 8. Định danh và chuẩn hóa: tránh gộp nhầm hoặc đếm trùng
+## 8. Identification and normalization: avoiding mis-merges or double counts
 
-Tên hiển thị không đủ để làm khóa duy nhất.
+Display names are insufficient as unique keys.
 
-Hai máy chủ có thể cùng có tài khoản tên “admin” nhưng đó là hai principal cục bộ khác nhau. Một tài khoản thư mục cũng có thể được biểu diễn ở nhiều hệ thống đích với tên hoặc bí danh khác nhau.
+Two servers can both have an account named "admin," yet those are two distinct local principals. A directory account may also appear on multiple target systems under different names or aliases.
 
-Một khóa định danh khái niệm có thể dựa trên:
+A conceptual identifier key can rely on:
 
 ~~~text
-Miền nguồn + phạm vi quản lý + loại đối tượng + ID gốc
+Source domain + management scope + object kind + native ID
 ~~~
 
-Nếu nguồn chỉ có tên, cần ghi rõ giới hạn định danh. Nếu ID có thể được tái sử dụng sau khi xóa đối tượng, cần thêm thông tin vòng đời hoặc cơ chế phân biệt lần tồn tại theo khả năng nguồn.
+If a source provides only names, explicitly document identification limits. If IDs can be reused after deletion, add lifecycle metadata or instance distinction as supported by the source.
 
-### 8.1. Giữ bản gốc và dạng chuẩn hóa
+### 8.1. Preserve raw values alongside normalized forms
 
-Nên giữ được:
+Retain:
 
-- ID và tên theo nguồn.
-- ID nội bộ dùng để liên kết.
-- Quy tắc ánh xạ và phiên bản quy tắc.
-- Nguồn, thời điểm và lý do liên kết.
+- Source ID and name.
+- Internal correlation ID.
+- Mapping rules and rule version.
+- Source, timestamp, and linkage rationale.
 
-Không nên gộp hai đối tượng chỉ vì tên giống nhau. Cũng không nên tạo hai tài khoản độc lập khi thực chất chỉ là hai cách gọi của cùng một principal đã được xác minh.
+Do not merge two objects merely because names match. Nor should you create two separate accounts when verified proof shows they are two aliases of the same principal.
 
-### 8.2. Định danh quan hệ
+### 8.2. Identifying relationships
 
-Quan hệ cần đủ ngữ cảnh, chẳng hạn:
+Relationships need sufficient context, such as:
 
 ~~~text
 Principal X
-    -- nhận role R -->
-Tài nguyên A
-    với điều kiện C
-    theo quan sát của nguồn S
+    -- assigned role R -->
+Resource A
+    under condition C
+    as observed by source S
 ~~~
 
-Bỏ scope hoặc điều kiện có thể biến một quyền giới hạn thành quyền toàn cục trong báo cáo. Bỏ loại quan hệ có thể làm lẫn “thành viên nhóm”, “có thể nhận role” và “đang dùng role”.
+Dropping scope or conditions can turn a bounded privilege into global privilege in reports. Dropping relationship types can blur "group member," "eligible for role," and "actively holding role."
 
-## 9. Từ dữ liệu phát hiện đến kết luận đặc quyền
+## 9. From discovered data to privilege conclusions
 
-Một connector có thể thấy tài khoản nằm trong nhóm quản trị. Đây là bằng chứng về một quan hệ, còn kết luận khả năng thực tế phụ thuộc quy tắc của nền tảng.
+A connector may see an account inside an administrative group. That is evidence of a relationship; concluding actual capabilities depends on platform rules.
 
-Cần xem xét:
+Consider:
 
-- Quyền trực tiếp và quyền qua nhóm.
-- Nhóm lồng nhau và kế thừa theo phạm vi.
-- Role có thể kích hoạt nhưng chưa hoạt động.
-- Chính sách tài nguyên và điều kiện truy cập.
-- Cơ chế hạn chế hoặc từ chối.
-- Khả năng đổi credential, sửa workload hoặc sửa chính sách của principal khác.
+- Direct rights and group-inherited rights.
+- Nested groups and scoped inheritance.
+- Eligible roles not currently activated.
+- Resource policies and access conditions.
+- Restriction or explicit-deny mechanisms.
+- Ability to change credentials, edit workloads, or alter other principals' policies.
 
-Không nên tính quyền hiệu lực bằng cách hợp mọi role một cách máy móc cho tất cả hệ thống.
+Do not compute effective privilege by mechanically unioning every role across all systems.
 
-### Ba lớp kết quả nên phân biệt
+### Three result layers to distinguish
 
-| Lớp | Ví dụ | Mức khẳng định |
+| Layer | Example | Level of assertion |
 | --- | --- | --- |
-| Quan sát | Nguồn trả về quan hệ X là thành viên nhóm Y | Sự kiện dữ liệu đã đọc được |
-| Phân tích | Theo mô hình nền tảng, quan hệ này có thể tạo quyền quản trị A | Kết luận có điều kiện và phạm vi |
-| Xác nhận | Chủ sở hữu và bằng chứng kỹ thuật xác nhận đường quyền cần xử lý | Cơ sở cho quyết định vận hành |
+| Observation | Source returned relationship X is member of group Y | Fact of read data |
+| Analysis | Under platform rules, this relationship can yield admin rights on A | Conditional, scoped conclusion |
+| Confirmation | Owner and technical evidence confirm a privilege path needing action | Basis for operational decisions |
 
-Nếu thiếu dữ liệu nhóm lồng nhau hoặc điều kiện policy, phải đánh dấu giới hạn phân tích. Không biến “chưa thấy đường quyền” thành “không có đặc quyền”.
+If nested-group data or policy conditions are missing, flag the analysis limitation. Never convert "no privilege path seen" into "no privileges exist."
 
-JIT cũng cần được đưa vào mô hình: chưa có role hoạt động ở thời điểm thu thập không có nghĩa không có khả năng nhận role đặc quyền khi kích hoạt.
+JIT must also enter the model: having no active role at collection time does not mean lacking eligibility to activate a privileged role.
 
-## 10. Chu trình thu thập chịu được lỗi
+## 10. Fault-tolerant collection cycle
 
-Một chu trình khái niệm có thể gồm:
+A conceptual cycle may consist of:
 
-1. Đọc phạm vi được chấp nhận và nhận diện lần chạy.
-2. Xác thực connector và hệ thống đích.
-3. Kiểm tra khả năng đọc từng loại dữ liệu cần thiết.
-4. Thu thập theo phân trang hoặc từng phần có giới hạn.
-5. Kiểm tra và gửi kết quả cùng metadata nguồn.
-6. Ghi trạng thái hoàn tất của từng phần phạm vi.
-7. Đối soát theo mức đầy đủ đã chứng minh.
-8. Phát cảnh báo hoặc công việc khi có lỗi, thay đổi hoặc khoảng trống.
+1. Read approved scope and identify the run.
+2. Authenticate connector and target system.
+3. Verify read capability for each required data type.
+4. Collect via pagination or bounded chunks.
+5. Validate and submit results with source metadata.
+6. Record completion status per scope slice.
+7. Reconcile according to proven completeness.
+8. Emit alerts or tasks on errors, changes, or gaps.
 
-### 10.1. Phân trang
+### 10.1. Pagination
 
-Đọc trang đầu thành công không chứng minh đã đọc toàn bộ danh sách. Cần theo dõi trang tiếp theo hoặc cursor theo quy tắc của nguồn, xử lý lỗi giữa chừng và ghi rõ phần nào chưa hoàn thành.
+Successfully reading the first page does not prove the full list was read. Follow next-page links or cursors per source rules, handle mid-run errors, and record which portions remain incomplete.
 
-Dữ liệu có thể thay đổi trong lúc đọc nhiều trang. Nếu nguồn không cung cấp snapshot nhất quán, cần ghi nhận cửa sổ thời gian thu thập và giới hạn của kết quả.
+Data may shift while reading multiple pages. If the source offers no consistent snapshot, record the collection time window and result limitations.
 
-### 10.2. Giới hạn tải và retry
+### 10.2. Rate limits and retries
 
-Connector cần tôn trọng giới hạn của nguồn, giảm đồng thời khi cần và có retry hữu hạn cho lỗi phù hợp.
+Connectors must respect source rate limits, reduce concurrency when needed, and apply bounded retries for appropriate errors.
 
-Cần phân biệt lỗi tạm thời với:
+Distinguish transient errors from:
 
-- Không đủ quyền.
-- Credential không còn hợp lệ.
-- Sai phạm vi hoặc cấu hình.
-- Dữ liệu không còn tương thích.
-- Phản hồi không đạt yêu cầu xác thực hoặc kiểm tra.
+- Insufficient permissions.
+- Invalidated credentials.
+- Misconfigured scope or settings.
+- Incompatible data formats.
+- Responses failing authentication or validation checks.
 
-Retry không giới hạn không làm một lỗi quyền trở thành lần thu thập đầy đủ.
+Unlimited retries do not turn a permission error into a complete collection.
 
-### 10.3. Checkpoint và xử lý lặp
+### 10.3. Checkpoints and duplicate handling
 
-Checkpoint giúp tiếp tục từ phần đã xử lý nếu nguồn hỗ trợ. Chỉ ghi tiến độ đã được tiếp nhận bền vững theo thiết kế, tránh bỏ qua dữ liệu do đánh dấu quá sớm.
+Checkpoints let runs resume from processed portions if supported by the source. Persist progress only after data is durably ingested per design, avoiding skipped records from premature checkpointing.
 
-Kết quả có thể được gửi lại. Nơi tiếp nhận cần xử lý lặp theo ID đối tượng, lần chạy, phiên bản hoặc cơ chế tương đương, thay vì tạo bản ghi mới cho mọi lần nhận.
+Results may be resent. Ingestion must deduplicate by object ID, run, version, or equivalent mechanism rather than creating new records on every delivery.
 
-Cursor có thể hết hạn. Khi đó cần một phương án đối soát lại phù hợp, không tự giả định những thay đổi trong khoảng mất dữ liệu đã được bao phủ.
+Cursors may expire. When they do, use an appropriate full-reconciliation fallback without assuming changes during the missed window were covered.
 
-### 10.4. Lỗi từng phần
+### 10.4. Partial failures
 
-Một lần chạy có thể đọc được tài khoản nhưng không đọc được role. Trạng thái này phải là “thu thập một phần” đối với mục tiêu phân tích đặc quyền, thay vì báo thành công toàn bộ.
+A run might read accounts yet fail to read roles. Status must be "partial collection" for privilege-analysis goals, rather than reporting overall success.
 
-Nên theo dõi độ đầy đủ theo nguồn, tài nguyên và loại dữ liệu cần thiết. Một cờ thành công chung thường không đủ diễn tả chất lượng kết quả.
+Track completeness per source, resource, and required data type. A single global success flag rarely captures result quality.
 
-## 11. Đối soát trạng thái và xử lý đối tượng không còn xuất hiện
+## 11. State reconciliation and handling disappeared objects
 
-Đối soát so sánh các quan sát với kiểm kê trước đó và bản ghi PAM. Những trạng thái có thể gồm:
+Reconciliation compares observations against prior inventory and PAM records. Statuses may include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Mới phát hiện | Chưa có quan sát tương ứng trước đây |
-| Đã liên kết PAM | Có ánh xạ được xác nhận với bản ghi quản lý |
-| Chưa rõ trạng thái quản lý | Chưa tìm được ánh xạ đủ tin cậy |
-| Thay đổi thuộc tính hoặc quyền | Có khác biệt cần đánh giá |
-| Không còn được quan sát | Thiếu trong một hoặc nhiều lần thu thập |
-| Dữ liệu đã cũ | Quan sát cuối không còn đáp ứng yêu cầu độ mới |
-| Mâu thuẫn nguồn | Các nguồn đưa ra thông tin chưa thống nhất |
+| Newly discovered | No matching prior observation |
+| Linked to PAM | Verified mapping to a managed record |
+| Unresolved management status | No sufficiently reliable mapping found |
+| Attribute or privilege changed | Difference requiring evaluation |
+| No longer observed | Missing in one or more collection runs |
+| Stale data | Last observation no longer meets freshness requirements |
+| Source conflict | Sources provide inconsistent information |
 
-### Không còn thấy không đồng nghĩa đã bị xóa
+### No longer seen does not mean deleted
 
-Một tài khoản biến mất khỏi kết quả có thể do:
+An account disappearing from results may stem from:
 
-- Tài khoản đã bị xóa thật.
-- Connector mất quyền đọc.
-- Phạm vi bị thay đổi.
-- Lỗi phân trang hoặc kết nối.
-- Tài nguyên đang tạm ngừng.
-- API thay đổi cách biểu diễn.
-- Bộ lọc hoặc quy tắc chuẩn hóa có lỗi.
+- Actual account deletion.
+- Connector losing read permission.
+- Scope configuration change.
+- Pagination or network failure.
+- Resource temporarily stopped.
+- API representation change.
+- Filter or normalization bug.
 
-Chỉ đối soát sự vắng mặt khi đã biết lần thu thập đủ đầy cho phần phạm vi tương ứng. Có thể cần thêm bằng chứng, thời gian chờ hoặc xác nhận chủ sở hữu tùy hệ thống.
+Reconcile absence only when collection completeness is known for that exact scope slice. Additional evidence, waiting periods, or owner confirmation may be required depending on the system.
 
-Đặc biệt, không tự xóa bản ghi vault hoặc vô hiệu hóa tài khoản chỉ vì một lần discovery không trả về đối tượng.
+In particular, never automatically delete vault records or disable accounts merely because one discovery run omitted an object.
 
-### Không đánh đồng “có bản ghi” và “được kiểm soát đầy đủ”
+### Do not equate "has a record" with "fully controlled"
 
-Một tài khoản có thể đã nằm trong vault nhưng:
+An account may already sit in the vault while:
 
-- Credential không còn khớp với đích.
-- Rotation chưa hoạt động.
-- Chủ sở hữu chưa được xác nhận.
-- Người dùng vẫn có đường truy cập trực tiếp bên ngoài PAM.
-- Phiên hoặc credential cũ chưa được xử lý.
+- The credential no longer matches the target.
+- Rotation is not yet operational.
+- Ownership remains unconfirmed.
+- Users still hold direct access paths outside PAM.
+- Old sessions or credentials remain unhandled.
 
-Đối soát nên mô tả chính xác mức quản lý đã được chứng minh, thay vì dùng một nhãn “managed” để che mọi khoảng trống.
+Reconciliation should describe the exact level of proven management rather than using a single "managed" label to mask gaps.
 
-## 12. Tài nguyên ngắn hạn và sự kiện đến không đúng thứ tự
+## 12. Ephemeral resources and out-of-order events
 
-Workload, job hoặc tài khoản tạm thời có thể tồn tại ngắn hơn chu kỳ thu thập. Vì vậy, một lịch quét định kỳ có thể bỏ lỡ chúng.
+Workloads, jobs, or temporary accounts may live shorter than a collection interval. Consequently, periodic scans can miss them.
 
-Một thiết kế có thể kết hợp:
+A design can combine:
 
-- Sự kiện tạo, thay đổi và xóa.
-- Truy vấn trạng thái hiện tại.
-- Đối soát định kỳ để tìm phần bị bỏ lỡ.
-- Liên kết workload với cấu hình, pipeline hoặc danh tính cấp trên khi có bằng chứng.
+- Creation, modification, and deletion events.
+- Current-state queries.
+- Periodic reconciliation to catch missed items.
+- Linking workloads to configurations, pipelines, or parent identities where evidence exists.
 
-Sự kiện cũng có giới hạn: có thể đến muộn, đến lặp hoặc không đúng thứ tự. Nếu nhận một sự kiện cũ sau một trạng thái mới hơn, không nên tự động ghi đè trạng thái hiện tại.
+Events also have limits: late arrival, duplication, or out-of-order delivery. If a stale event arrives after a newer state, do not overwrite current state automatically.
 
-Cần giữ thời điểm quan sát, thời điểm tiếp nhận và phiên bản hoặc thứ tự nguồn nếu có. Khi không thể xác định thứ tự chắc chắn, nên ghi mâu thuẫn hoặc yêu cầu xác minh thay vì đưa ra kết luận tùy ý.
+Retain observation time, ingestion time, and source version or sequence if available. When true ordering cannot be determined reliably, flag a conflict or require verification rather than guessing.
 
-Độ mới yêu cầu phụ thuộc loại tài nguyên. Không có một khoảng quét cố định phù hợp với mọi môi trường.
+Required freshness depends on resource type. No single scan interval fits every environment.
 
-## 13. Chuyển phát hiện sang quy trình PAM
+## 13. Turning findings into PAM workflows
 
-Kết quả discovery cần tạo được công việc cụ thể.
+Discovery results must produce concrete tasks.
 
-### 13.1. Xác nhận đối tượng và chủ sở hữu
+### 13.1. Confirm objects and owners
 
-Trước hết cần kiểm tra ánh xạ định danh, môi trường và người chịu trách nhiệm. Không suy chủ sở hữu chỉ từ tên tài khoản nếu chưa có căn cứ.
+First verify identifier mapping, environment, and accountable owner. Do not infer owners solely from account names without evidence.
 
-### 13.2. Đánh giá nhu cầu và rủi ro
+### 13.2. Assess need and risk
 
-Những câu hỏi chính gồm:
+Key questions include:
 
-- Tài khoản còn cần cho nhiệm vụ nào?
-- Quyền có vượt nhu cầu không?
-- Có credential dài hạn hoặc dùng chung không?
-- Có khả năng quản lý IAM, bí mật, audit hoặc tài nguyên nhạy cảm không?
-- Đường sử dụng có thể chuyển sang JIT/JEA hay danh tính riêng không?
-- Có dấu hiệu cần chuyển sang ứng phó sự cố không?
+- For which tasks is the account still needed?
+- Do permissions exceed need?
+- Are there long-lived or shared credentials?
+- Can it manage IAM, secrets, audits, or sensitive resources?
+- Can usage transition to JIT/JEA or dedicated identities?
+- Are there indicators requiring incident response?
 
-### 13.3. Chọn hướng xử lý
+### 13.3. Select remediation path
 
-| Hướng | Điều kiện cần làm rõ |
+| Path | Conditions to clarify |
 | --- | --- |
-| Đưa vào vault | Quyền quản lý, credential hiện tại, phụ thuộc và cách xác minh |
-| Thu hẹp quyền | Nhu cầu, quyền hiệu lực và tác vụ cần giữ |
-| Chuyển sang JIT/JEA | Cơ chế cấp, thực thi giới hạn và thu hồi ở đích |
-| Tách tài khoản | Người dùng, workload và nhiệm vụ đang dùng chung |
-| Thu hồi hoặc xóa | Không còn nhu cầu, phụ thuộc và phiên đang tồn tại |
-| Ngoại lệ có thời hạn | Lý do, chủ sở hữu, biện pháp bù đắp và lần xem xét tiếp |
+| Vault onboarding | Management permissions, current credentials, dependencies, verification method |
+| Privilege reduction | Business need, effective permissions, tasks to retain |
+| Migrate to JIT/JEA | Provisioning mechanism, limit enforcement, target revocation |
+| Split accounts | Sharing users, workloads, and distinct tasks |
+| Revoke or delete | Lack of ongoing need, dependencies, active sessions |
+| Time-bound exception | Justification, owner, compensating controls, next review date |
 
-Discovery cung cấp đầu vào cho quyết định. Nó không thay thế xác nhận tác động vận hành, đặc biệt với tài khoản dịch vụ và credential dùng bởi nhiều hệ thống.
+Discovery provides inputs for decisions. It does not replace verifying operational impact, especially for service accounts and multi-system credentials.
 
-Nếu có dấu hiệu lạm dụng đang diễn ra, cần chuyển theo quy trình ứng phó thay vì chờ hết một đợt kiểm kê thông thường.
+If active abuse is suspected, escalate to incident response rather than waiting for a routine inventory cycle.
 
-## 14. Ví dụ xuyên suốt: cơ sở dữ liệu production
+## 14. End-to-end example: production databases
 
-Một tổ chức giao connector kiểm kê tài khoản và role trên 12 cơ sở dữ liệu đã đăng ký trong phạm vi.
+An organization tasks a connector with inventorying accounts and roles across 12 registered in-scope databases.
 
-Kết quả một lần chạy:
+Results of one run:
 
-- 10 cơ sở dữ liệu hoàn tất các loại dữ liệu bắt buộc.
-- 1 cơ sở dữ liệu đọc được tài khoản nhưng không đọc được role.
-- 1 cơ sở dữ liệu không kết nối được.
+- 10 databases completed all required data types.
+- 1 database read accounts yet failed to read roles.
+- 1 database was unreachable.
 
-Trong phần đã thu thập, có các phát hiện:
+Within collected data, findings appear:
 
-| Quan sát | Cách diễn giải phù hợp | Công việc tiếp theo |
+| Observation | Appropriate interpretation | Next action |
 | --- | --- | --- |
-| Tài khoản A có role quản trị, chưa có ánh xạ PAM | Ứng viên đặc quyền chưa rõ trạng thái quản lý | Đối soát, xác nhận chủ sở hữu và nhu cầu |
-| Tài khoản B có cùng tên với một tài khoản trên máy chủ | Hai đối tượng chưa đủ căn cứ để gộp | Dùng định danh nguồn và quan hệ được xác minh |
-| Tài khoản C đã có bản ghi vault | Có liên kết kiểm kê | Kiểm tra trạng thái quản lý nếu mục tiêu yêu cầu |
-| Tài khoản D không còn xuất hiện ở nguồn lỗi kết nối | Chưa có quan sát mới | Giữ thông tin cũ cùng trạng thái đã cũ, xử lý lỗi |
-| Một ứng dụng tham chiếu tài khoản A | Có dấu hiệu phụ thuộc | Xác nhận với chủ sở hữu trước rotation hoặc thu hồi |
+| Account A holds admin role, no PAM mapping | Privileged candidate with unresolved management status | Reconcile, confirm owner and need |
+| Account B shares name with a server account | Insufficient evidence to merge two objects | Use source identifiers and verified relationships |
+| Account C already has a vault record | Inventory link exists | Verify management controls if required by target goal |
+| Account D absent on unreachable source | No fresh observation | Retain prior info marked stale, fix connectivity error |
+| An app references account A | Dependency indicator | Confirm with owner before rotation or revocation |
 
-### 14.1. Hồ sơ một quan sát
+### 14.1. Observation record profile
 
-Đây là **mô tả dữ liệu minh họa, không phải cấu hình có thể chạy cho một sản phẩm**. Hồ sơ không chứa credential.
+This is an **illustrative data description, not runnable configuration for a product**. The profile contains no credentials.
 
 ~~~yaml
 observation:
@@ -498,129 +498,129 @@ assessment:
   permitted_next_step: review
 ~~~
 
-Trường “complete” chỉ nói về loại dữ liệu và scope đã định nghĩa. Nó không khẳng định mọi đường đặc quyền ở mọi tầng hạ tầng đã được phát hiện.
+The "complete" field refers only to defined data types and scope. It does not assert that all privileged paths across every infrastructure layer were discovered.
 
-### 14.2. Quyết định tiếp theo
+### 14.2. Subsequent decisions
 
-Chủ sở hữu xác nhận tài khoản A phục vụ một tác vụ bảo trì hiếm, nhưng đang dùng chung với một job. Hướng xử lý có thể là tách danh tính, thu hẹp quyền và đưa từng đường sử dụng vào cơ chế phù hợp.
+The owner confirms account A serves a rare maintenance task, yet is shared with a scheduled job. Remediation may split identities, narrow permissions, and bring each usage path into appropriate controls.
 
-Trước khi đổi mật khẩu cần xác nhận job lấy credential thế nào, có cache không và thời điểm chạy. Discovery đã phát hiện quan hệ để đặt câu hỏi; chưa chứng minh đầy đủ mọi phụ thuộc.
+Before rotating passwords, confirm how the job fetches credentials, whether caching exists, and run schedules. Discovery surfaced the relationship to ask the right questions; it did not yet prove all dependencies.
 
-Với hai nguồn chưa thu thập đầy đủ, cần khôi phục khả năng quan sát và chạy lại phần liên quan. Không báo đã kiểm kê đầy đủ 12 cơ sở dữ liệu.
+For the two incompletely collected sources, restore visibility and re-run affected portions. Do not report a complete inventory of all 12 databases.
 
-## 15. Bảo vệ chính connector và dữ liệu tiếp nhận
+## 15. Protecting the connector and ingested data
 
-Connector có thể nhìn thấy cấu trúc hạ tầng và có quyền đọc nhiều hệ thống. Đây là thành phần cần được bảo vệ như một dịch vụ nhạy cảm.
+Because connectors see infrastructure topology and hold read access across many systems, protect them as sensitive services.
 
-### 15.1. Giới hạn đường mạng và đích kết nối
+### 15.1. Restrict network paths and connection targets
 
-Cần xác định nguồn nào connector được phép kết nối, cách kiểm tra danh tính máy chủ và nơi nhận kết quả.
+Define which sources the connector may contact, how target host identities are verified, and where results are sent.
 
-Không dùng địa chỉ do dữ liệu đầu vào tùy ý cung cấp làm đích truy vấn tiếp theo. Metadata từ nguồn phải được coi là dữ liệu cần kiểm tra; nó không phải lệnh yêu cầu connector mở rộng phạm vi.
+Never use addresses from arbitrary input data as subsequent query targets. Source metadata must be treated as untrusted data requiring validation, not instructions telling the connector to expand scope.
 
-### 15.2. Kiểm tra dữ liệu không đáng tin cậy
+### 15.2. Validate untrusted data
 
-Tên tài khoản, nhãn và mô tả có thể chứa nội dung bất thường hoặc gây hiểu nhầm. Lớp tiếp nhận cần kiểm tra kiểu, kích thước, cấu trúc và cách hiển thị.
+Account names, labels, and descriptions may contain malformed or misleading content. Ingestion must validate types, sizes, structures, and safe rendering.
 
-Không thực thi chuỗi tên hoặc mô tả như mã lệnh. Không coi một nhãn “approved” từ hệ thống đích là bằng chứng đã được người có thẩm quyền phê duyệt trong PAM.
+Never execute name or description strings as code. Never treat a target-side "approved" label as proof of authorized PAM approval.
 
-### 15.3. Bảo vệ triển khai và cập nhật
+### 15.3. Protect deployment and updates
 
-Cần kiểm soát ai được sửa mã, cấu hình, danh tính và endpoint của connector. Một người sửa được connector có thể đổi dữ liệu gửi về hoặc lạm dụng quyền của danh tính thu thập.
+Control who can modify connector code, configuration, identity, and endpoints. Someone able to alter the connector can falsify reported data or abuse the collection identity's permissions.
 
-Phiên bản connector và schema nên được ghi nhận cùng lần chạy để giải thích thay đổi kết quả sau cập nhật.
+Record connector version and schema with each run to explain result shifts after updates.
 
-### 15.4. Bảo vệ kho kiểm kê
+### 15.4. Protect the inventory store
 
-Dù không chứa mật khẩu, kho kiểm kê có thể mô tả nơi tồn tại tài khoản mạnh và quan hệ truy cập. Cần giới hạn người xem, người xuất dữ liệu và người sửa kết quả.
+Even without passwords, the inventory maps where powerful accounts and access paths reside. Restrict viewers, data exporters, and record editors.
 
-Bằng chứng gốc hoặc tham chiếu đến bằng chứng phải được bảo vệ để có thể kiểm tra lại kết luận khi cần.
+Raw evidence or evidence references must be protected so conclusions can be re-verified when needed.
 
-## 16. Theo dõi chất lượng và bằng chứng
+## 16. Quality tracking and evidence
 
-### 16.1. Chỉ số phải có mẫu số rõ ràng
+### 16.1. Metrics need clear denominators
 
-Với ví dụ 12 cơ sở dữ liệu:
+In the 12-database example:
 
-- Tỷ lệ hoàn tất các loại dữ liệu bắt buộc trong danh sách được giao là **10/12**.
-- Một nguồn thu thập một phần và một nguồn chưa quan sát được phải được nêu riêng.
-- Không thể suy ra tỷ lệ bao phủ toàn bộ hạ tầng nếu chưa có danh sách phạm vi đáng tin cậy.
+- Completion rate for required data types in the assigned list is **10/12**.
+- One partially collected source and one unobserved source must be reported separately.
+- Overall infrastructure coverage cannot be inferred without a reliable scope catalog.
 
-Cũng cần phân biệt số tài khoản được phát hiện, số tài khoản được xác nhận đặc quyền và số tài khoản đã được PAM kiểm soát theo tiêu chí cụ thể. Đây là các tập khác nhau.
+Also distinguish discovered accounts, confirmed privileged accounts, and accounts controlled by PAM under concrete criteria. These are distinct sets.
 
-### 16.2. Những chỉ số hữu ích
+### 16.2. Useful metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Phạm vi thu thập hoàn tất | Mức đáp ứng mục tiêu quan sát đã định nghĩa |
-| Tuổi của quan sát | Độ mới của dữ liệu theo nguồn và đối tượng |
-| Lỗi quyền hoặc xác thực | Khoảng trống do danh tính connector |
-| Lỗi phân trang hoặc dữ liệu | Rủi ro danh sách không đầy đủ |
-| Đối tượng chưa rõ chủ sở hữu | Công việc cần xác nhận trách nhiệm |
-| Ánh xạ chưa chắc chắn | Rủi ro gộp nhầm hoặc bỏ sót khi đối soát |
-| Phát hiện chờ xử lý | Khoảng cách giữa discovery và thay đổi kiểm soát |
-| Thay đổi đặc quyền chưa được review | Phần cần xem xét theo sự kiện |
+| Scope completion rate | Degree to which defined visibility goals are met |
+| Observation age | Data freshness by source and object |
+| Permission or auth errors | Gaps caused by connector identity |
+| Pagination or data errors | Risk of incomplete lists |
+| Objects missing owners | Tasks requiring accountability confirmation |
+| Uncertain mappings | Risk of false merges or misses during reconciliation |
+| Pending findings | Gap between discovery and control changes |
+| Unreviewed privilege changes | Items requiring event-driven review |
 
-Không tối ưu bằng cách chỉ tăng số bản ghi. Nhiều dữ liệu trùng lặp hoặc cũ có thể làm báo cáo lớn hơn nhưng ít đáng tin cậy hơn.
+Do not optimize merely by inflating record counts. Duplicate or stale data makes reports larger yet less trustworthy.
 
-### 16.3. Bằng chứng của một lần chạy
+### 16.3. Evidence of a run
 
-Nên liên kết được:
+Correlate:
 
-1. Phạm vi và cấu hình được chấp nhận.
-2. Danh tính, phiên bản connector và thời gian chạy.
-3. Nguồn đã truy vấn và phần dữ liệu hoàn tất.
-4. Lỗi, khoảng trống và giới hạn quan sát.
-5. Kết quả chuẩn hóa, ánh xạ và quy tắc phân tích.
-6. Phát hiện tạo ra và quyết định xử lý tiếp theo.
+1. Approved scope and configuration.
+2. Connector identity, version, and execution time.
+3. Queried sources and completed data slices.
+4. Errors, gaps, and visibility limits.
+5. Normalization results, mappings, and analysis rules.
+6. Generated findings and follow-up decisions.
 
-Log cần đủ để giải thích kết quả nhưng không chứa credential, token truy cập hoặc nội dung nhạy cảm không cần thiết.
+Logs must suffice to explain results without containing credentials, access tokens, or unnecessary sensitive content.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Cấp quản trị toàn cục để dễ discovery | Tăng phạm vi ảnh hưởng khi connector bị kiểm soát | Thiết kế quyền theo thao tác và nguồn |
-| Gộp tài khoản theo tên | Liên kết nhầm principal và quyền | Dùng định danh nguồn, scope và bằng chứng |
-| Chỉ đọc trang đầu | Thiếu đối tượng nhưng báo thành công | Theo dõi phân trang và độ đầy đủ |
-| Xem lỗi quyền là danh sách rỗng | Kết luận sai rằng không có tài khoản | Phân biệt lỗi, không quan sát được và kết quả rỗng hợp lệ |
-| Tự xóa bản ghi khi đối tượng không xuất hiện | Mất thông tin quản lý hoặc gây gián đoạn | Đối soát sự vắng mặt với phạm vi đã hoàn tất |
-| Coi mọi role là quyền đang hoạt động | Đánh giá sai điều kiện hoặc trạng thái JIT | Giữ loại quan hệ và quy tắc nền tảng |
-| Thu thập cả giá trị bí mật | Tạo thêm nơi lộ credential | Chỉ lấy metadata cần thiết |
-| Tự rotation ngay sau phát hiện | Có thể phá vỡ bên phụ thuộc chưa biết | Chuyển sang workflow có xác nhận |
-| Chỉ đo số tài khoản tìm thấy | Không thể đánh giá độ bao phủ và độ mới | Định nghĩa scope, chất lượng và mẫu số |
-| Không lưu nguồn gốc kết luận | Khó kiểm toán hoặc điều tra sai lệch | Liên kết quan sát, quy tắc và quyết định |
+| Granting global admin for easy discovery | Expanded blast radius if connector is compromised | Design permissions per operation and source |
+| Merging accounts by name | Misattributed principals and privileges | Use source IDs, scope, and evidence |
+| Reading only the first page | Missing objects while reporting success | Track pagination and completeness |
+| Treating permission errors as empty lists | Falsely concluding no accounts exist | Distinguish errors, unobservable scope, and valid empty results |
+| Auto-deleting records when objects vanish | Lost management info or service disruption | Reconcile absence against completed scope |
+| Treating every role as active privilege | Misjudges conditions or JIT state | Preserve relationship types and platform rules |
+| Collecting secret values too | Creates new credential exposure points | Fetch only needed metadata |
+| Auto-rotating immediately upon discovery | Can break unknown dependencies | Route to confirmed workflow |
+| Measuring only found account counts | Cannot assess coverage or freshness | Define scope, quality, and denominators |
+| Not storing conclusion provenance | Hard to audit or investigate discrepancies | Link observations, rules, and decisions |
 
-## 18. Bài tập tự đánh giá
+## 18. Self-assessment exercise
 
-Một connector chạy mỗi đợt đều trả về ít tài khoản hơn. Nhóm vận hành định tự động xóa các bản ghi không còn thấy khỏi vault. Trong cùng thời gian đó, danh tính connector vừa bị thay đổi quyền; một API chỉ trả được trang đầu và một số workload có vòng đời ngắn.
+A connector returns fewer accounts on every run. The operations team plans to automatically delete records no longer seen from the vault. Meanwhile, the connector identity's permissions were recently changed; one API returns only the first page; and some workloads are short-lived.
 
-Hãy xác định:
+Determine:
 
-1. Vì sao số tài khoản giảm chưa chứng minh đặc quyền đã được giảm?
-2. Cần bằng chứng gì trước khi kết luận một tài khoản đã bị xóa?
-3. Những phần nào phải đánh dấu là quan sát không đầy đủ?
-4. Có thể cải thiện việc phát hiện workload ngắn hạn thế nào?
-5. Vì sao không nên xóa bản ghi vault tự động theo kết quả này?
+1. Why does a drop in account count not prove privileges decreased?
+2. What evidence is needed before concluding an account was deleted?
+3. Which parts must be marked as incomplete observation?
+4. How can detection of short-lived workloads be improved?
+5. Why should vault records not be auto-deleted based on these results?
 
-### Gợi ý phân tích
+### Analysis hints
 
-**Số lượng:** có thể giảm do thiếu quyền, lỗi phân trang hoặc bỏ lỡ đối tượng ngắn hạn. Đó là giảm khả năng quan sát, chưa chắc là thay đổi thật ở hệ thống đích.
+**Counts:** counts can drop due to missing permissions, pagination bugs, or missed ephemeral objects. That reflects reduced visibility, not necessarily real target changes.
 
-**Bằng chứng xóa:** cần lần thu thập đủ đầy trong đúng phạm vi và thêm xác nhận phù hợp, chẳng hạn sự kiện nguồn hoặc kiểm tra trạng thái theo cơ chế được phép.
+**Deletion evidence:** requires a complete collection across the right scope plus appropriate confirmation, such as source events or authorized state checks.
 
-**Độ đầy đủ:** phải phản ánh theo nguồn và loại dữ liệu. Không dùng một trạng thái thành công chung để che những phần đã thất bại.
+**Completeness:** must be reported per source and data type. Never let a global success status mask failed slices.
 
-**Workload ngắn hạn:** có thể kết hợp sự kiện, dữ liệu điều phối và đối soát định kỳ, đồng thời xử lý độ trễ, trùng lặp và thứ tự.
+**Ephemeral workloads:** combine events, orchestration data, and periodic reconciliation, while handling lag, duplicates, and ordering.
 
-**Bản ghi vault:** xóa khỏi kho không thu hồi tài khoản ở đích, có thể làm mất tham chiếu cần quản lý và khiến xử lý sự cố khó hơn. Quyết định cần được đưa qua quy trình quản lý vòng đời.
+**Vault records:** deleting from the vault does not revoke the target account, risks losing needed management references, and hinders incident response. Decisions belong in lifecycle workflows.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key takeaways
 
-- Discovery connector cung cấp quan sát về tài nguyên, danh tính và quan hệ đặc quyền trong một phạm vi cụ thể.
-- Phải tách phát hiện, phân tích quyền, đối soát PAM và hành động thay đổi tài khoản.
-- Least privilege áp dụng cho chính connector, danh tính của nó và các đường truy cập vault, mạng, dữ liệu.
-- Định danh nguồn và ngữ cảnh quan hệ quan trọng hơn việc so tên tài khoản.
-- Lỗi, phân trang, dữ liệu cũ và quan sát một phần phải được thể hiện trong kết quả.
-- Không còn thấy một đối tượng không tự chứng minh nó đã bị xóa; có bản ghi PAM cũng không tự chứng minh mọi kiểm soát đã hiệu lực.
-- Kết quả có ích cần dẫn đến công việc có chủ sở hữu, xác nhận phụ thuộc và bằng chứng có thể truy vết.
+- A discovery connector provides visibility into resources, identities, and privilege relationships within a defined scope.
+- Separate discovery, privilege analysis, PAM reconciliation, and account-modifying actions.
+- Least privilege applies to the connector itself, its identity, and its vault, network, and data paths.
+- Source identifiers and relationship context matter more than matching account names.
+- Errors, pagination, stale data, and partial observations must appear in results.
+- An object no longer appearing does not prove deletion; having a PAM record does not prove all controls are active.
+- Useful findings must lead to owned tasks, dependency verification, and traceable evidence.

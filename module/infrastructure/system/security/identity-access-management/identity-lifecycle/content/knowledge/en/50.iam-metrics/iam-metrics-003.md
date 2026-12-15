@@ -1,172 +1,172 @@
-# Tỷ lệ provisioning đúng hạn trong IAM: định nghĩa SLA và đo lường chính xác
+# On-Time Provisioning Rate in IAM: SLA Definition and Accurate Measurement
 
-**Tỷ lệ provisioning đúng hạn** (*on-time provisioning rate*) đo phần trăm yêu cầu cấp phát danh tính, tài khoản hoặc quyền truy cập được **hoàn tất và xác minh trước hoặc đúng thời hạn cam kết**. Trong quản lý vòng đời danh tính (*Identity Lifecycle Management*), đây là chỉ số giúp đánh giá liệu một nhân viên mới (*Joiner*), người chuyển vai trò (*Mover*) hay một workload mới có được khả năng làm việc đúng thời điểm mà vẫn tuân thủ kiểm soát truy cập hay không.
+**On-time provisioning rate** measures the percentage of identity, account, or access provisioning requests that are **completed and verified on or before the committed deadline**. In *Identity Lifecycle Management*, this metric evaluates whether a new employee (*Joiner*), a role-transferring user (*Mover*), or a new workload receives the ability to work on time while still complying with access controls.
 
-Chỉ số này nằm trong nhóm **IAM metrics** của mô-đun `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Phạm vi học tập kết nối sự kiện Joiner–Mover–Leaver với nguồn nhân sự, nhà cung cấp danh tính (*Identity Provider — IdP*), đăng nhập một lần (*Single Sign-On — SSO*), đồng bộ cấp phát (*System for Cross-domain Identity Management — SCIM*), chính sách quyền **RBAC/ABAC**, tài khoản dịch vụ và bằng chứng kiểm toán. Đo provisioning đúng hạn phải đi cùng việc cấp **đúng quyền**, vì hoàn tất nhanh nhưng cấp thừa quyền có thể làm tăng rủi ro bảo mật.
+This metric belongs to the **IAM metrics** group of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. The learning scope connects Joiner–Mover–Leaver events with HR sources, the Identity Provider (*IdP*), Single Sign-On (*SSO*), provisioning synchronization (*System for Cross-domain Identity Management — SCIM*), **RBAC/ABAC** permission policies, service accounts, and audit evidence. Measuring on-time provisioning must go hand in hand with granting **the right permissions**, because finishing fast while over-provisioning can increase security risk.
 
-Sau bài này, người học có thể xác định mốc bắt đầu và kết thúc SLA, xây dựng tử số/mẫu số nhất quán, tính chỉ số trên dữ liệu mẫu, thiết kế truy vấn báo cáo và phát hiện các cách đo làm đẹp số liệu nhưng che giấu yêu cầu bị trễ.
+After this lesson, learners can identify SLA start and end milestones, construct consistent numerators and denominators, calculate the metric on sample data, design reporting queries, and spot measurement practices that embellish numbers while hiding overdue requests.
 
-## 1. Provisioning là gì, và thế nào là “đúng hạn”?
+## 1. What is provisioning, and what does "on time" mean?
 
-**Provisioning** trong IAM là quá trình tạo và cấu hình danh tính hoặc tài khoản cùng các quyền cần thiết tại hệ thống đích dựa trên một nhu cầu đã xác minh và được phê duyệt. Ví dụ: khi một nhân viên gia nhập, hệ thống nguồn phát sinh sự kiện; IdP tạo bản ghi danh tính; SCIM/API tạo tài khoản tại ứng dụng; RBAC/ABAC giúp xác định vai trò hay thuộc tính cần thiết; bước kiểm tra cuối xác nhận người đó đã được cấp quyền sử dụng theo đúng chính sách.
+**Provisioning** in IAM is the process of creating and configuring an identity or account along with the required permissions in target systems based on a verified and approved need. For example, when an employee joins, the source system generates an event; the IdP creates an identity record; SCIM/APIs create accounts in applications; RBAC/ABAC determine the required roles or attributes; and a final verification step confirms the person has been granted access in accordance with policy.
 
-Không nên đồng nhất những sự kiện sau:
+Do not equate the following events:
 
-| Mốc kỹ thuật | Điều đã xảy ra | Đã đủ điều kiện “provisioning hoàn tất”? |
+| Technical milestone | What occurred | Meets "provisioning complete" criteria? |
 |---|---|---|
-| Có yêu cầu từ HRIS hoặc hệ thống quản lý danh tính | Đã phát sinh nhu cầu | **Chưa**; có thể còn thiếu xác minh/phê duyệt |
-| IdP tạo identity hoặc account | Có bản ghi trong kho danh tính | **Chưa chắc**; ứng dụng bắt buộc có thể chưa nhận account |
-| Người dùng đăng nhập được qua SSO | Xác thực liên kết thành công | **Chưa chắc**; chưa xác nhận đủ tài nguyên và quyền cần thiết |
-| SCIM/API trả mã phản hồi thành công | Hệ thống đích đã tiếp nhận thao tác | **Chưa chắc**; có thể cần đối soát trạng thái cuối hoặc quyền thực tế |
-| Tất cả tài nguyên bắt buộc có account/quyền đúng và đã xác minh | Đạt tiêu chí hoàn thành của yêu cầu | **Có**, nếu việc cấp phát phù hợp yêu cầu và có bằng chứng |
+| Request received from HRIS or identity management system | Need was generated | **Not yet**; verification/approval may still be missing |
+| IdP creates identity or account | Record exists in identity store | **Not necessarily**; mandatory apps may not have received accounts yet |
+| User can log in via SSO | Federated authentication succeeded | **Not necessarily**; required resources and permissions not yet confirmed |
+| SCIM/API returns success status code | Target system accepted the operation | **Not necessarily**; final state or actual permissions may need reconciliation |
+| All mandatory resources have correct, verified accounts/permissions | Request completion criteria met | **Yes**, if provisioning matches the request and has evidence |
 
-Một yêu cầu được coi là **đúng hạn** khi:
+A request is considered **on time** when:
 
-1. Yêu cầu thuộc phạm vi đo và có **deadline hợp lệ** (`due_at`).
-2. Hệ thống ghi được mốc **hoàn tất thực tế** (`fulfilled_at`) khi **mọi bước bắt buộc** đã đạt điều kiện nghiệm thu.
-3. `fulfilled_at <= due_at`, với cả hai mốc sử dụng cùng cơ sở thời gian và quy tắc SLA.
+1. The request is in measurement scope and has a **valid deadline** (`due_at`).
+2. The system records an **actual completion** timestamp (`fulfilled_at`) when **all mandatory steps** meet acceptance criteria.
+3. `fulfilled_at <= due_at`, with both timestamps using the same time basis and SLA rules.
 
-Nếu quá hạn nhưng chưa hoàn tất, yêu cầu vẫn phải được tính là **trễ** khi kỳ đo đã đến hạn. Điều này rất quan trọng: chỉ thống kê các yêu cầu đã đóng sẽ làm tỷ lệ đúng hạn tăng giả tạo vì bỏ mất công việc tồn đọng.
+If past due and still unfinished, the request must still be counted as **late** once the measurement period reaches its due time. This is critical: counting only closed requests artificially inflates the on-time rate by dropping backlogged work.
 
-## 2. Định nghĩa đơn vị đo và mốc SLA
+## 2. Defining measurement units and SLA milestones
 
-Trước khi tính, cần thống nhất **đơn vị quan sát** (*measurement unit*). Có hai cách hợp lý nhưng giải đáp hai câu hỏi khác nhau:
+Before calculating, agree on the **measurement unit**. There are two valid approaches, answering two different questions:
 
-| Đơn vị | Cách kết luận hoàn tất | Dùng khi nào |
+| Unit | Completion criterion | When to use |
 |---|---|---|
-| **Yêu cầu provisioning** (`request_id`) | Tất cả tài nguyên/quyền **bắt buộc** trong phạm vi yêu cầu đã xác minh hoàn tất | Đo trải nghiệm Joiner/Mover và cam kết với nghiệp vụ |
-| **Tác vụ cấp phát tới hệ thống đích** (`target_task_id`) | Một account hoặc nhóm quyền cụ thể trên một hệ thống đã hoàn tất | Chẩn đoán năng lực từng connector IdP/SCIM/API |
+| **Provisioning request** (`request_id`) | All **mandatory** resources/permissions in request scope are verified complete | Measure Joiner/Mover experience and business commitments |
+| **Target provisioning task** (`target_task_id`) | A specific account or permission set on one system is complete | Diagnose capacity/health of individual IdP/SCIM/API connectors |
 
-Ví dụ, yêu cầu cấp bốn ứng dụng bắt buộc có ba ứng dụng hoàn thành đúng hạn, một ứng dụng trễ. Kết quả theo **yêu cầu** là **0/1 đúng hạn**; kết quả theo **tác vụ đích** có thể là **3/4 đúng hạn** nếu bốn tác vụ đều cùng deadline. Hai số không mâu thuẫn: chúng đo hai đơn vị khác nhau. Không thay mẫu số theo tác vụ khi muốn báo cáo trải nghiệm đầu cuối của người dùng.
+For example, a request to provision four mandatory applications finishes three on time and one late. The result by **request** is **0/1 on time**; the result by **target task** could be **3/4 on time** if all four tasks shared the same deadline. The two numbers do not conflict: they measure two different units. Do not substitute the task-level denominator when reporting end-to-end user experience.
 
-Một bản ghi SLA tối thiểu cần có:
+Minimum fields for an SLA record:
 
-| Trường | Nội dung và lưu ý |
+| Field | Content and notes |
 |---|---|
-| `request_id`, `identity_id` | Khóa yêu cầu duy nhất và định danh chủ thể; một identity có thể có nhiều yêu cầu |
-| `request_type` | Joiner, Mover, service-account provisioning, hoặc loại khác có kiểm soát |
-| `requested_at` | Thời điểm tiếp nhận đề nghị, dùng phân tích tổng thời gian chờ |
-| `approved_at`/`eligible_at` | Mốc đủ điều kiện bắt đầu SLA theo chính sách; cần lưu riêng khỏi `requested_at` |
-| `effective_at` | Thời điểm thay đổi nhân sự/quyền có hiệu lực, nếu dùng deadline theo lịch làm việc |
-| `sla_policy_id`, `sla_version` | Chính sách áp dụng khi yêu cầu bắt đầu, tránh tự thay deadline khi policy đổi |
-| `due_at` | Mốc cam kết hoàn tất đã tính theo chính sách |
-| `fulfilled_at` | Thời điểm xác minh toàn bộ phần bắt buộc hoàn tất; rỗng nếu còn mở |
-| `status`, `cancelled_at` | Trạng thái hiện hành và bằng chứng hủy hợp lệ, tránh loại trừ tùy tiện |
-| `required_targets`, `verified_targets` | Danh sách tài nguyên bắt buộc và kết quả đối soát có bằng chứng |
-| `owner`, `correlation_id`, `trace_id` | Người/nhóm phụ trách và liên kết tới log, sự kiện hoặc connector |
+| `request_id`, `identity_id` | Unique request key and subject identifier; one identity can have multiple requests |
+| `request_type` | Joiner, Mover, service-account provisioning, or other controlled type |
+| `requested_at` | Time request was received, used for analyzing total wait time |
+| `approved_at`/`eligible_at` | Milestone when SLA eligibility starts per policy; must be stored separately from `requested_at` |
+| `effective_at` | Time HR/permission change takes effect, if using start-date-based deadlines |
+| `sla_policy_id`, `sla_version` | Policy applied when the request started, preventing retroactive deadline changes when policies update |
+| `due_at` | Committed completion deadline computed per policy |
+| `fulfilled_at` | Time when all mandatory items are verified complete; null if still open |
+| `status`, `cancelled_at` | Current state and valid cancellation evidence, avoiding arbitrary exclusions |
+| `required_targets`, `verified_targets` | List of mandatory resources and reconciliation results with evidence |
+| `owner`, `correlation_id`, `trace_id` | Accountable person/team and links to logs, events, or connectors |
 
-### Mốc bắt đầu nào là đúng?
+### Which start milestone is right?
 
-Thời điểm bắt đầu được quyết định bởi **cam kết nghiệp vụ**, không phải thời điểm thuận tiện cho hệ thống đo:
+The start time is determined by **business commitment**, not whatever timestamp is convenient for the measurement system:
 
-- **SLA sau phê duyệt:** bắt đầu tại `eligible_at`/`approved_at` khi dữ liệu định danh đầy đủ, phê duyệt có hiệu lực và yêu cầu có thể xử lý. Ví dụ, SLA 4 giờ làm việc kể từ lúc đủ điều kiện.
-- **Cam kết sẵn sàng vào ngày bắt đầu làm việc:** deadline có thể là **08:00 ngày nhân viên bắt đầu làm việc**, cho dù yêu cầu được gửi nhiều ngày trước. Với mô hình này, thời điểm cấp phát phải đáp ứng mốc hiệu lực; không chỉ đo khoảng cách từ lúc worker bắt đầu chạy.
-- **Mốc theo dịch vụ và độ ưu tiên:** cấp quyền tiêu chuẩn, quyền đặc quyền cần phê duyệt bổ sung, đối tác ngoài giờ hay tài khoản dịch vụ có thể có SLA khác nhau. Cần công bố từng lớp chính sách.
+- **Post-approval SLA:** starts at `eligible_at`/`approved_at` when identity data is complete, approvals are valid, and the request can be processed. For example, a 4-business-hour SLA from eligibility.
+- **Start-date readiness commitment:** the deadline may be **08:00 on the employee's start date**, even if the request was submitted days earlier. Under this model, provisioning completion must meet the effective milestone, rather than only measuring duration from when a worker started running.
+- **Milestones by service and priority:** standard access grants, privileged access requiring extra approval, after-hours partners, or service accounts may have different SLAs. Publish each policy tier.
 
-Ví dụ: yêu cầu đã được duyệt lúc **10:00 ngày làm việc**, SLA là **4 giờ làm việc**, lịch làm việc liên tục đến 17:00. Deadline là **14:00**. Nếu ứng dụng cuối xác nhận đủ quyền lúc **14:12**, yêu cầu **trễ 12 phút**, dù worker gửi lệnh SCIM thành công lúc 13:55.
+Example: a request is approved at **10:00 on a business day**, the SLA is **4 business hours**, and working hours run continuously until 17:00. The deadline is **14:00**. If the final application confirms full permissions at **14:12**, the request is **12 minutes late**, even if the worker sent the SCIM command successfully at 13:55.
 
-Nếu SLA tính theo giờ làm việc, phải xác định múi giờ, ngày nghỉ và lịch từng khu vực. Lưu timestamp ở dạng có offset hoặc UTC, đồng thời lưu phiên bản lịch tính deadline. Một số chính sách cho phép tạm dừng SLA khi đợi phê duyệt bổ sung hoặc thông tin từ người yêu cầu; chỉ dừng nếu **quy tắc pause đã được định nghĩa trước, có lý do và dấu thời gian**, không dời `due_at` sau khi phát hiện yêu cầu đang trễ.
+If an SLA is calculated in business hours, time zones, holidays, and regional calendars must be defined. Store timestamps with offsets or in UTC, and store the version of the calendar used to compute the deadline. Some policies allow pausing the SLA while waiting for supplemental approvals or requester info; pause only if **pause rules are predefined with reason codes and timestamps**, and never push out `due_at` after discovering a request is already late.
 
-## 3. Công thức tỷ lệ provisioning đúng hạn
+## 3. On-time provisioning rate formula
 
-Chọn một kỳ báo cáo theo **ngày đến hạn** (*due-date cohort*), chẳng hạn các yêu cầu có `due_at` trong tháng 11 và **đã đến hạn tính tới thời điểm chốt số liệu**. Đây là cách giúp các yêu cầu còn tồn đọng không bị bỏ sót.
+Select a reporting period based on a **due-date cohort**, such as requests whose `due_at` falls in November and are **already due as of the data cutoff time**. This prevents backlogged requests from being omitted.
 
-Gọi:
+Let:
 
-- (E): tập **yêu cầu hợp lệ đã đến hạn** trong kỳ, sau khi áp dụng các ngoại lệ hủy được quy định và phê duyệt.
-- (T): tập con của (E) đã hoàn tất và xác minh tại `fulfilled_at <= due_at`.
-- (L): tập yêu cầu trong (E) hoàn tất **sau deadline** hoặc **chưa hoàn tất khi deadline đã qua**.
+- (E): set of **eligible requests already due** in the period, after applying defined and approved cancellation exclusions.
+- (T): subset of (E) completed and verified at `fulfilled_at <= due_at`.
+- (L): set of requests in (E) completed **after the deadline** or **not yet completed past the deadline**.
 
-Khi mỗi yêu cầu được phân loại đúng một lần, (E=T\cup L) và (T\cap L=\varnothing). Tỷ lệ là:
+When every request is classified exactly once, (E=T\cup L) and (T\cap L=\varnothing). The rate is:
 
 \[
 \boxed{\text{On-time provisioning rate}=\frac{|T|}{|E|}\times100\%}
 \]
 
-Tỷ lệ **trễ hạn** tương ứng bằng (100\%-\text{On-time provisioning rate}\), chỉ khi mọi yêu cầu hợp lệ đã đến hạn đều được phân loại đúng vào nhóm đúng hạn hoặc trễ hạn.
+The corresponding **late rate** equals (100\%-\text{On-time provisioning rate}\), provided all eligible due requests are accurately classified as on time or late.
 
-**Không đưa vào mẫu số** các yêu cầu vẫn chưa đến deadline tại thời điểm chốt, vì chúng chưa có đủ thời gian thực hiện; cũng không tự đưa yêu cầu đã hủy **hợp lệ trước khi đến hạn hoặc trước khi được triển khai** vào nhóm trễ. Yêu cầu hủy sau khi đã trễ cần có quy tắc riêng, có vết kiểm toán; không xóa khỏi lịch sử để cải thiện KPI. Khi một yêu cầu thay đổi phạm vi đáng kể, hệ thống phải lưu phiên bản yêu cầu/SLA hoặc tách thành một yêu cầu mới theo chính sách thống nhất.
+**Exclude from the denominator** requests whose deadlines have not yet arrived at the cutoff time, as they have not had the full allotted execution window; likewise, do not automatically place requests **validly cancelled before their deadline or before execution** into the late bucket. Requests cancelled after already becoming overdue require a dedicated rule with an audit trail; do not delete them from history to boost KPIs. When a request undergoes a significant scope change, the system must version the request/SLA or split it into a new request under a consistent policy.
 
-### Ví dụ tính toán đầy đủ
+### Complete calculation example
 
-Trong kỳ, hệ thống ghi nhận **120 yêu cầu provisioning** được xét để lập báo cáo:
+During the period, the system records **120 provisioning requests** considered for reporting:
 
-| Nhóm yêu cầu | Số lượng | Thuộc mẫu số đã đến hạn? |
+| Request group | Count | Included in due denominator? |
 |---|---:|---|
-| Hoàn tất đúng hoặc trước deadline | 84 | Có, đúng hạn |
-| Hoàn tất sau deadline | 9 | Có, trễ hạn |
-| Đã quá deadline nhưng còn mở | 7 | Có, trễ hạn |
-| Chưa tới deadline tại thời điểm chốt | 8 | Chưa |
-| Hủy hợp lệ trước khi xử lý, có bằng chứng và đúng quy tắc loại trừ | 12 | Không |
-| **Tổng** | **120** | **100 yêu cầu hợp lệ đã đến hạn** |
+| Completed on or before deadline | 84 | Yes, on time |
+| Completed after deadline | 9 | Yes, late |
+| Past deadline and still open | 7 | Yes, late |
+| Not yet due at cutoff time | 8 | Not yet |
+| Validly cancelled before processing, with evidence and per exclusion rules | 12 | No |
+| **Total** | **120** | **100 eligible due requests** |
 
-Khi đó:
+Then:
 
 \[
 \text{On-time rate}=\frac{84}{84+9+7}\times100\%=84\%
 \]
 
-Tỷ lệ trễ hạn là **16%**. Nếu chỉ lấy các yêu cầu **đã hoàn thành**, tỷ lệ sẽ bị báo cáo sai thành (84/(84+9)\approx90,32\%\), vì **7 yêu cầu đã quá hạn còn mở** biến mất khỏi mẫu số. Nếu cộng cả 8 yêu cầu chưa đến hạn, tỷ lệ lại bị thấp giả tạo vì chưa cho chúng đủ thời gian thực hiện.
+The late rate is **16%**. Taking only **completed** requests would misreport the rate as (84/(84+9)\approx90.32\%\), because the **7 overdue open requests** vanish from the denominator. Adding the 8 not-yet-due requests would artificially depress the rate because they have not had their full execution window.
 
-Nên công bố cạnh tỷ lệ chính: **84 đúng hạn, 9 trễ nhưng đã xong, 7 trễ còn mở, 8 chưa đến hạn và 12 hủy hợp lệ**. Các con số giúp người đọc kiểm tra được cách tính và chất lượng backlog.
+Publish alongside the main rate: **84 on time, 9 completed late, 7 overdue open, 8 not yet due, and 12 validly cancelled**. These counts let readers verify the calculation and backlog quality.
 
-## 4. Liên hệ Joiner–Mover–Leaver và kiểm soát quyền
+## 4. Connection to Joiner–Mover–Leaver and access controls
 
-### Joiner: sẵn sàng làm việc ngay khi bắt đầu
+### Joiner: ready to work on day one
 
-Một nhân viên mới thường cần xác minh hồ sơ, identity tại IdP, MFA/SSO và account/quyền trên các ứng dụng bắt buộc. Yêu cầu provisioning đúng hạn khi đạt **tiêu chí sẵn sàng** đã định trước. Nếu email và SSO hoạt động nhưng hệ thống nghiệp vụ quan trọng chưa có quyền, yêu cầu đầu cuối vẫn chưa hoàn tất.
+A new employee typically needs profile verification, an IdP identity, MFA/SSO, and accounts/permissions in mandatory applications. A provisioning request is on time when it meets predefined **readiness criteria**. If email and SSO work but a critical business system lacks permissions, end-to-end provisioning is not complete.
 
-Ví dụ, HRIS báo một nhân viên bắt đầu lúc 08:00 thứ Hai; ứng dụng tài chính cần vai trò `finance_analyst` và một hệ thống quản lý nội bộ cần truy cập phù hợp. Nếu IdP xong Chủ nhật nhưng phân quyền ứng dụng tài chính xong 09:10 thứ Hai, SLA sẵn sàng lúc 08:00 đã **vi phạm**, kể cả nếu SCIM connector báo thành công từ trước mà quyền thực tế chưa hiện diện.
+For example, HRIS reports an employee starting at 08:00 Monday; the finance application requires the `finance_analyst` role and an internal management system needs appropriate access. If the IdP finishes on Sunday but finance app permissions finish at 09:10 Monday, the 08:00 readiness SLA is **breached**, even if the SCIM connector reported success earlier while actual permissions were not yet present.
 
-### Mover: cấp quyền mới đúng hạn, thu hồi quyền cũ đúng quy định
+### Mover: grant new permissions on time, revoke old permissions per policy
 
-Khi người dùng chuyển vai trò, RBAC/ABAC xác định những quyền cần được **cấp mới** và **thu hồi**. Một chỉ số provisioning đúng hạn có thể theo dõi tốc độ cấp quyền mới; tuy nhiên nó **không chứng minh quyền cũ đã được gỡ**. Cần chỉ số deprovisioning/revocation riêng, có thể gắn cả hai nghĩa vụ vào một quy trình Mover tổng thể.
+When a user changes roles, RBAC/ABAC determines which permissions must be **newly granted** and **revoked**. An on-time provisioning metric can track the speed of granting new permissions; however, it **does not prove old permissions were removed**. A separate deprovisioning/revocation metric is required, and both obligations can be tied into an overall Mover workflow.
 
-Ví dụ, nhân viên chuyển từ nhóm hỗ trợ sang nhóm phân tích: được cấp vai trò phân tích trước deadline nhưng vẫn giữ quyền xuất dữ liệu nhạy cảm của nhóm hỗ trợ. Provisioning mới có thể đúng hạn; **quy trình Mover chưa hoàn tất an toàn** vì phát sinh quyền tồn dư (*residual access*).
+For example, an employee transfers from Support to Analytics: they receive the analyst role before the deadline yet keep the Support team's sensitive data export permission. New provisioning may be on time, but **the Mover workflow is not safely complete** because **residual access** was created.
 
-### Leaver: đo thu hồi quyền, không đánh đồng với provisioning
+### Leaver: measure access revocation, do not equate with provisioning
 
-Leaver thường đặt trọng tâm vào **vô hiệu hóa danh tính, kết thúc phiên truy cập, thu hồi account/token và quyền tại ứng dụng đích**. Vì vậy cần một chỉ số **tỷ lệ deprovisioning đúng hạn** riêng với deadline thường ngắn hơn, tùy mức rủi ro. Không dùng tỷ lệ provisioning cao để khẳng định người đã nghỉ việc không còn truy cập.
+Leaver focuses on **disabling identities, terminating access sessions, and revoking target accounts/tokens and permissions**. Therefore, a separate **on-time deprovisioning rate** metric is needed, typically with shorter deadlines depending on risk level. Never use a high provisioning rate to claim departed personnel no longer have access.
 
-### Service account và danh tính workload
+### Service accounts and workload identities
 
-Tài khoản dịch vụ, bot và workload identity cũng phát sinh nhu cầu cấp phát có thời hạn: tạo danh tính cho dịch vụ mới, gán quyền truy cập API theo nguyên tắc tối thiểu, gắn chủ sở hữu, quản lý secret/certificate hoặc sử dụng workload federation. SLA có thể tính theo thời điểm triển khai được phê duyệt. Tiêu chí nghiệm thu nên xác minh **owner, phạm vi quyền, vòng đời và khả năng xác thực an toàn**, thay vì chỉ kiểm tra đã tạo được tên tài khoản. Quyền break-glass hay quyền tạm thời cần quy trình phê duyệt, hết hạn và ghi log riêng.
+Service accounts, bots, and workload identities also generate time-bound provisioning needs: creating an identity for a new service, assigning least-privilege API permissions, binding an owner, managing secrets/certificates, or using workload federation. The SLA can be measured from deployment approval. Acceptance criteria should verify **owner, permission scope, lifecycle, and secure authentication capability**, rather than only checking that an account name was created. Break-glass or temporary access requires separate approval, expiration, and logging workflows.
 
-## 5. Luồng triển khai và bằng chứng hoàn tất
+## 5. Implementation flow and completion evidence
 
-Một thiết kế đo lường đáng tin cậy có thể mô tả như sau:
+A reliable measurement design can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[HRIS / yêu cầu đã xác minh] --> B[Phê duyệt và chuẩn hóa yêu cầu]
-    B --> C[Tính SLA, lưu due_at và phạm vi bắt buộc]
-    C --> D[IdP: identity và policy RBAC/ABAC]
-    D --> E[SSO / SCIM / API cấp phát]
-    E --> F[Ứng dụng và hệ thống đích]
-    F --> G{Tất cả mục bắt buộc đã xác minh?}
-    G -->|Chưa| H[Retry / xử lý lỗi / đối soát]
+    A[HRIS / verified request] --> B[Approve and normalize request]
+    B --> C[Compute SLA, store due_at and mandatory scope]
+    C --> D[IdP: identity and RBAC/ABAC policy]
+    D --> E[SSO / SCIM / provisioning API]
+    E --> F[Target applications and systems]
+    F --> G{All mandatory items verified?}
+    G -->|No| H[Retry / error handling / reconciliation]
     H --> F
-    G -->|Có| I[Lưu fulfilled_at và bằng chứng]
-    C --> J[Kho sự kiện SLA và deadline]
+    G -->|Yes| I[Store fulfilled_at and evidence]
+    C --> J[SLA event and deadline store]
     I --> J
-    J --> K[Đối soát cohort đến hạn và dashboard]
+    J --> K[Due cohort reconciliation and dashboard]
 ```
 
-Khuyến nghị lưu **sự kiện bất biến** (*append-only event*) về: yêu cầu đủ điều kiện, được phê duyệt, deadline ban đầu, thay đổi SLA có căn cứ, gửi lệnh cấp phát, hệ thống đích phản hồi, xác minh quyền, hoàn tất và hủy. Dùng `request_id`/`correlation_id` liên kết các bước. Một số connector có thể gửi sự kiện trùng hoặc xử lý lại sau timeout; phải xử lý **idempotent** để không đếm một yêu cầu nhiều lần.
+It is recommended to store **immutable (append-only) events** for: request eligibility, approval, initial deadline, justified SLA changes, provisioning command dispatch, target system response, permission verification, completion, and cancellation. Use `request_id`/`correlation_id` to link steps. Some connectors may emit duplicate events or reprocess after timeouts; handling must be **idempotent** so a single request is not counted multiple times.
 
-Đặc biệt:
+Specifically:
 
-- **Mốc hoàn tất phải là kết quả đã xác minh.** Trạng thái `HTTP 200`/`201` hoặc thao tác enqueue thành công có thể chỉ chứng tỏ API chấp nhận yêu cầu. Tùy ứng dụng, có thể cần đọc lại account, kiểm tra role/group mapping, hoặc nhận sự kiện xác thực hoàn tất.
-- **Một request chỉ được đóng sau khi tất cả target bắt buộc hoàn tất.** Tài nguyên tùy chọn được xác định rõ từ đầu có thể theo dõi riêng; không âm thầm chuyển mục bị lỗi từ “bắt buộc” sang “tùy chọn” để đạt SLA.
-- **Không xóa lịch sử lỗi khi retry thành công.** Lưu lần bắt đầu, số lần thử, mã lỗi, lần xác nhận và deadline gốc; retry qua SLA vẫn là trễ hạn.
-- **Đảm bảo nhất quán theo snapshot.** Dashboard tại thời điểm (t) chỉ xét những trạng thái/sự kiện đã có hiệu lực trong hoặc trước (t); dữ liệu đến muộn phải được ghi nhận và có chính sách backfill minh bạch.
-- **Bảo vệ dữ liệu cá nhân.** Báo cáo tổng hợp có thể tránh hiển thị tên/email; drill-down theo identity, trạng thái phê duyệt và log nên giới hạn theo RBAC/ABAC, lưu vết truy cập để kiểm toán.
+- **Completion milestone must reflect verified results.** An `HTTP 200`/`201` status or successful enqueue operation may only show the API accepted the request. Depending on the application, you may need to read back the account, check role/group mappings, or receive a completion verification event.
+- **A request is closed only after all mandatory targets complete.** Optional resources clearly identified upfront can be tracked separately; never silently downgrade a failed item from "mandatory" to "optional" just to meet SLA.
+- **Do not erase failure history upon successful retry.** Retain start time, attempt count, error codes, confirmation time, and original deadline; retrying past SLA is still late.
+- **Ensure snapshot consistency.** A dashboard at time (t) considers only states/events effective on or before (t); late-arriving data must be logged and governed by a transparent backfill policy.
+- **Protect personal data.** Summary reports can avoid displaying names/emails; drill-downs into identities, approval states, and logs should be restricted by RBAC/ABAC with access trails logged for audit.
 
-## 6. Ví dụ SQL tính tỷ lệ theo kỳ đến hạn
+## 6. SQL example for due-date cohort rate
 
-Giả sử hệ thống đã chuẩn hóa bảng `iam_provisioning_requests` theo **mỗi `request_id` đúng một hàng**. Bảng chứa `approved_at`, `due_at`, `fulfilled_at`, `cancelled_at`, `eligibility`, `request_type` và bản ghi `fulfilled_at` chỉ được điền khi **toàn bộ điều kiện hoàn tất đã được xác minh**. Chỉ những trường hợp hủy đủ điều kiện theo chính sách mới có `eligibility = 'excluded'`; các yêu cầu bị hủy sau khi đã vi phạm SLA vẫn ở phạm vi đo.
+Suppose the system has normalized an `iam_provisioning_requests` table with **exactly one row per `request_id`**. The table contains `approved_at`, `due_at`, `fulfilled_at`, `cancelled_at`, `eligibility`, and `request_type`, and `fulfilled_at` is populated only when **all completion conditions have been verified**. Only cancellations eligible under policy have `eligibility = 'excluded'`; requests cancelled after breaching SLA remain in measurement scope.
 
-Truy vấn PostgreSQL minh họa cohort **đến hạn trong tháng 11/2026**, chốt lúc **14:00 ngày 23/11/2026, giờ Việt Nam (UTC+7)**:
+The PostgreSQL query illustrates the cohort **due in November 2026**, cut off at **14:00 on November 23, 2026, Vietnam time (UTC+7)**:
 
 ```sql
 WITH eligible_due AS (
@@ -209,78 +209,78 @@ FROM counts
 ORDER BY request_type;
 ```
 
-**Lưu ý khi triển khai:** ví dụ này giả định các trường `eligibility`, `due_at`, `fulfilled_at` phản ánh đúng **trạng thái có hiệu lực tại thời điểm chốt**. Muốn tính lại báo cáo lịch sử một cách chính xác, cần dùng bảng snapshot hoặc dựng trạng thái *as-of* từ event log; việc truy vấn bảng trạng thái hiện tại có thể gây sai lệch nếu ngày hủy, SLA hoặc trạng thái được thay đổi sau thời điểm chốt. Nếu SLA cho phép pause, hãy dùng deadline đã tính theo **phiên bản quy tắc hợp lệ**, đồng thời giữ dấu vết deadline gốc và thay đổi. `NULLIF` ngăn chia cho 0; khi `due_requests = 0`, tỷ lệ nên hiển thị **N/A**, không mặc định là 100%.
+**Implementation note:** this example assumes `eligibility`, `due_at`, and `fulfilled_at` reflect **the state effective at the cutoff time**. To accurately recompute historical reports, use snapshot tables or reconstruct *as-of* state from event logs; querying a current-state table can cause inaccuracies if cancellation dates, SLAs, or states were altered after the cutoff time. If the SLA allows pauses, use the deadline calculated under the **valid rule version**, while retaining an audit trail of the original deadline and changes. `NULLIF` prevents division by 0; when `due_requests = 0`, the rate should display **N/A**, not default to 100%.
 
-Trước khi tin số liệu SQL, nên xác minh:
+Before trusting SQL metrics, verify:
 
-1. Mỗi request được đếm **đúng một lần**, kể cả có nhiều sự kiện SCIM hoặc nhiều target.
-2. `fulfilled_at` tương ứng với **bằng chứng xác nhận cuối**, không phải lệnh được gửi đi hay ticket bị đóng thủ công.
-3. Các yêu cầu chưa đến hạn, hủy hợp lệ và đã quá hạn còn mở được phân loại đúng như định nghĩa.
-4. Khoảng thời gian, múi giờ và ranh giới kỳ (đầu kỳ bao gồm, cuối kỳ không bao gồm) là nhất quán.
-5. Danh mục `request_type`, mức ưu tiên và chính sách SLA có thể phân nhóm mà không đổi đơn vị đếm.
+1. Each request is counted **exactly once**, even with multiple SCIM events or multiple targets.
+2. `fulfilled_at` corresponds to **final verification evidence**, not a dispatched command or manually closed ticket.
+3. Not-yet-due, validly cancelled, and overdue open requests are classified strictly as defined.
+4. Time ranges, time zones, and period boundaries (start inclusive, end exclusive) are consistent.
+5. `request_type`, priority levels, and SLA policies can be grouped without changing the counting unit.
 
-## 7. Đọc dashboard và chẩn đoán nguyên nhân trễ hạn
+## 7. Reading dashboards and diagnosing causes of delays
 
-Một tỷ lệ tổng hợp có thể che giấu một nhóm nhỏ bị trễ nghiêm trọng. Ví dụ, tỷ lệ toàn doanh nghiệp 96% có thể đồng thời tồn tại tỷ lệ 99% ở hệ thống văn phòng và 75% ở ứng dụng tài chính. Nên phân tách chỉ số theo:
+An aggregate rate can conceal a severely delayed subgroup. For example, an enterprise-wide 96% rate could simultaneously hide 99% on office systems and 75% on finance applications. Break down metrics by:
 
-- **Loại yêu cầu:** Joiner, Mover, service account, quyền tiêu chuẩn hoặc đặc quyền.
-- **Hệ thống đích/connector:** IdP, SCIM, API tùy biến và ứng dụng có xử lý thủ công; phần này nên dùng chỉ số theo *target task*.
-- **Đơn vị nghiệp vụ, tenant, khu vực và múi giờ:** đánh giá các lịch SLA khác nhau một cách công bằng.
-- **Mức rủi ro, độ ưu tiên và mức phụ thuộc phê duyệt:** phát hiện hàng đợi bị tắc ở cấp xác minh, phê duyệt hay thực thi.
-- **Trạng thái backlog:** trễ còn mở, trễ đã hoàn tất, đang chờ nhưng chưa đến hạn.
+- **Request type:** Joiner, Mover, service account, standard or privileged access.
+- **Target system/connector:** IdP, SCIM, custom APIs, and manually processed applications; this slice should use *target task* metrics.
+- **Business unit, tenant, region, and time zone:** evaluate different SLA calendars fairly.
+- **Risk level, priority, and approval dependency:** spot queues stalled at verification, approval, or execution stages.
+- **Backlog status:** overdue open, completed late, pending but not yet due.
 
-Các chỉ số hỗ trợ quan trọng:
+Important supporting metrics:
 
-| Chỉ số | Câu hỏi và cách đọc |
+| Metric | Question and how to read |
 |---|---|
-| **Overdue-open count** | Hiện có bao nhiêu yêu cầu quá hạn vẫn chưa xong? Ưu tiên xử lý theo độ quá hạn và rủi ro |
-| **Thời gian xử lý p50/p95** | Các yêu cầu đã hoàn tất thường mất bao lâu? Đo từ mốc bắt đầu thống nhất tới mốc xác minh |
-| **Age of open requests** | Những yêu cầu đang mở đã chờ bao lâu? Tránh chỉ nhìn số liệu yêu cầu đã hoàn tất |
-| **Tỷ lệ lỗi connector và retry** | Khâu nào làm chậm cấp phát: API, rate limit, mapping hay dữ liệu đầu vào? |
-| **Tỷ lệ hoàn tất đúng quyền** | Bao nhiêu yêu cầu được cấp đúng quyền theo tiêu chí phê duyệt? Phòng ngừa cấp quá mức để chạy KPI tốc độ |
-| **Tỷ lệ deprovisioning đúng hạn** | Quyền cũ của Mover hoặc Leaver đã bị thu hồi đúng hạn chưa? Theo dõi riêng với provisioning |
+| **Overdue-open count** | How many overdue requests are still unfinished? Prioritize by overdue duration and risk |
+| **p50/p95 processing time** | How long do completed requests typically take? Measure from a consistent start milestone to verification |
+| **Age of open requests** | How long have currently open requests been waiting? Avoid looking only at completed requests |
+| **Connector error and retry rate** | Which stage slows provisioning: API, rate limit, mapping, or input data? |
+| **Right-permission completion rate** | How many requests received exact permissions per approval criteria? Prevents over-provisioning to game speed KPIs |
+| **On-time deprovisioning rate** | Were old Mover or Leaver permissions revoked on time? Track separately from provisioning |
 
-**Bẫy phân vị:** chỉ tính p95 trên các yêu cầu đã hoàn thành có thể che khuất những yêu cầu còn mở quá lâu. Hãy luôn hiển thị backlog quá hạn và quy mô mẫu cùng p95. Ngoài ra, tỷ lệ trên nhóm được chọn quá hẹp có thể không đại diện cho toàn bộ nghiệp vụ; dashboard nên công bố rõ chính sách loại trừ, phương pháp cohort và thời điểm chốt.
+**Percentile trap:** computing p95 only on completed requests can hide requests stuck open for too long. Always display overdue backlog and sample size alongside p95. Moreover, rates on overly narrow subgroups may not represent the overall business; the dashboard should clearly publish exclusion policies, cohort methodology, and cutoff timestamps.
 
-Khi tỷ lệ giảm, nhóm vận hành cần truy theo sự kiện để nhận diện nguyên nhân: HRIS gửi dữ liệu thiếu, quy trình xác minh bị chậm, phê duyệt RBAC/ABAC không rõ chủ sở hữu, đồng bộ SCIM thất bại, ứng dụng đích quá tải, hay bước kiểm tra cuối không phản ánh trạng thái thực. Mục tiêu là **giảm thời gian từ lúc yêu cầu đủ điều kiện đến lúc người dùng được cấp đúng quyền** và khắc phục bottleneck có bằng chứng.
+When the rate drops, operations should trace events to identify root causes: HRIS sending incomplete data, slow verification steps, unclear RBAC/ABAC approvers, failed SCIM syncs, overloaded target applications, or final checks not reflecting actual state. The goal is to **reduce time from request eligibility to the user receiving the right permissions** and eliminate bottlenecks with evidence.
 
-## 8. SLA, SLO và cảnh báo
+## 8. SLA, SLO, and alerting
 
-**SLA** là cam kết thời hạn áp dụng cho một nhóm yêu cầu; **SLO** là mục tiêu vận hành theo tổng hợp, ví dụ: “Ít nhất 98% yêu cầu cấp quyền tiêu chuẩn đến hạn trong tháng được hoàn tất đúng SLA.” Con số 98% chỉ là ví dụ; doanh nghiệp phải xác định mục tiêu theo nhu cầu nghiệp vụ, nguồn lực, mức rủi ro và thỏa thuận thực tế.
+An **SLA** is the time commitment applied to a class of requests; an **SLO** is an aggregate operational objective, for example: "At least 98% of standard access requests due in the month are completed within SLA." The 98% figure is only an example; enterprises must determine targets based on business needs, resources, risk levels, and real agreements.
 
-Nếu có 1.000 yêu cầu hợp lệ đến hạn và SLO đặt ở 98%, số yêu cầu được phép trễ tối đa trong ví dụ là **20**. Khi có 21 yêu cầu trễ, mục tiêu không đạt. Đây là cách hiểu **error budget** trong phạm vi KPI, nhưng chỉ nên dùng khi mẫu số và loại trừ rõ ràng; không được đóng ticket, đổi deadline hoặc bỏ các yêu cầu trễ còn mở để giữ ngân sách.
+If there are 1,000 eligible due requests and the SLO is set at 98%, the maximum allowed late requests in this example is **20**. At 21 late requests, the target is missed. This is the **error budget** interpretation within KPIs, though it should only be used when the denominator and exclusions are clear; never close tickets, alter deadlines, or drop overdue open requests to preserve the budget.
 
-Cảnh báo thực tế có thể kích hoạt khi yêu cầu còn thiếu target bắt buộc và gần đến `due_at`, khi đã vượt `due_at`, hoặc khi một connector có số lỗi bất thường. Tất cả cảnh báo nên có `request_id`, owner, deadline, hệ thống đích đang kẹt, sự kiện gần nhất và đường dẫn tới log để vận hành xử lý, đồng thời tránh lộ thông tin cá nhân không cần thiết trên kênh cảnh báo rộng.
+Practical alerts can trigger when a request is still missing mandatory targets near `due_at`, when it has passed `due_at`, or when a connector shows anomalous error counts. All alerts should include `request_id`, owner, deadline, stuck target system, latest event, and log links for operations to act on, while avoiding exposing unnecessary personal data on broad alert channels.
 
-## 9. Các sai lầm thường gặp
+## 9. Common mistakes
 
-1. **Chỉ lấy yêu cầu đã hoàn thành làm mẫu số:** bỏ sót các yêu cầu quá hạn còn mở, làm tỷ lệ cao giả tạo.
-2. **Dùng thời gian đóng ticket làm `fulfilled_at`:** ticket có thể đóng trước khi account/role thực sự sẵn sàng hoặc đóng muộn dù yêu cầu đã hoàn tất.
-3. **Chỉ nhìn trạng thái IdP hoặc SSO:** người dùng xác thực được chưa chắc có đủ quyền ở ứng dụng đích.
-4. **Cộng trực tiếp các target vào số request:** thay đổi đơn vị đếm làm KPI đầu cuối khó diễn giải.
-5. **Dời deadline khi gần trễ mà không có chính sách:** khiến dữ liệu không còn phản ánh cam kết ban đầu.
-6. **Cho tất cả yêu cầu cùng một SLA:** bỏ qua nhu cầu sẵn sàng vào ngày bắt đầu, ứng dụng trọng yếu, tài khoản dịch vụ và trường hợp đặc quyền.
-7. **Tối ưu thời gian bằng cách cấp quyền rộng:** tỷ lệ đúng hạn cao nhưng vi phạm least privilege; cần kiểm tra quyền dựa trên RBAC/ABAC và bằng chứng phê duyệt.
-8. **Bỏ qua Mover/Leaver:** đúng hạn cấp quyền mới không đồng nghĩa đã xóa quyền cũ; phải đo quy trình thu hồi riêng.
-9. **Không đối soát sự kiện và mốc thời gian:** đồng hồ sai, xử lý sự kiện lặp hoặc thiếu log SCIM làm thời gian hoàn tất không đáng tin.
+1. **Using only completed requests as the denominator:** omits overdue open requests, artificially inflating the rate.
+2. **Using ticket closure time as `fulfilled_at`:** tickets may close before accounts/roles are actually ready or close late despite completion.
+3. **Looking only at IdP or SSO state:** being able to authenticate does not guarantee sufficient permissions in target applications.
+4. **Adding target tasks directly to request counts:** changing the counting unit makes end-to-end KPIs hard to interpret.
+5. **Shifting deadlines when close to breaching without policy:** causes data to no longer reflect initial commitments.
+6. **Giving all requests the same SLA:** ignores start-date readiness needs, critical applications, service accounts, and privileged cases.
+7. **Optimizing time by granting broad permissions:** high on-time rate yet violates least privilege; permissions must be checked against RBAC/ABAC and approval evidence.
+8. **Ignoring Mover/Leaver:** on-time granting of new permissions does not mean old permissions were removed; revocation workflows must be measured separately.
+9. **Not reconciling events and timestamps:** clock skew, duplicate event processing, or missing SCIM logs make completion times unreliable.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Có 50 yêu cầu đã đến hạn: 39 đúng hạn, 6 hoàn tất muộn, 5 đang mở và đã quá hạn. Tỷ lệ provisioning đúng hạn là bao nhiêu?  
-**Giải:** (39/(39+6+5)\times100\%=78\%\). Không loại 5 yêu cầu chưa hoàn thành.
+**Question 1.** There are 50 due requests: 39 on time, 6 completed late, and 5 still open and overdue. What is the on-time provisioning rate?  
+**Solution:** (39/(39+6+5)\times100\%=78\%\). Do not exclude the 5 unfinished requests.
 
-**Câu 2.** Một yêu cầu Joiner cần ba hệ thống bắt buộc. Hai hệ thống đã cấp xong trước 08:00; hệ thống cuối xác nhận xong lúc 08:20. Deadline sẵn sàng là 08:00. Có đúng hạn không?  
-**Giải:** Không. Nếu KPI đo theo yêu cầu đầu cuối thì cả yêu cầu trễ; cần lưu và phân tích trạng thái của từng target để điều tra.
+**Question 2.** A Joiner request needs three mandatory systems. Two systems finish provisioning before 08:00; the final system confirms completion at 08:20. The readiness deadline is 08:00. Is it on time?  
+**Solution:** No. If the KPI measures end-to-end requests, the whole request is late; individual target statuses should be retained and analyzed for investigation.
 
-**Câu 3.** Một yêu cầu được duyệt lúc 10:00, SLA 4 giờ làm việc và hoàn tất lúc 13:50, nhưng tài khoản nhận thêm quyền quản trị không được phê duyệt. Có nên ghi là một provisioning thành công?  
-**Giải:** Không được coi là hoàn tất **đúng yêu cầu** nếu tiêu chí nghiệm thu bao gồm cấp đúng quyền. Cần sửa sai, đối soát quyền và dùng mốc hoàn tất sau khi đáp ứng đầy đủ điều kiện; tuyệt đối không coi cấp thừa quyền là cách đạt SLA.
+**Question 3.** A request is approved at 10:00 with a 4-business-hour SLA and completes at 13:50, but the account receives unapproved administrative privileges. Should this be recorded as a successful provisioning?  
+**Solution:** It must not be considered **validly** complete if acceptance criteria include granting the right permissions. Correct the error, reconcile permissions, and use the completion timestamp after all conditions are met; never treat over-provisioning as a way to meet SLA.
 
-**Câu 4.** Sau chuyển phòng ban, nhân viên được cấp quyền mới trong SLA nhưng quyền cũ vẫn tồn tại. Điều gì xảy ra với KPI?  
-**Giải:** Provisioning quyền mới có thể đúng hạn, nhưng tỷ lệ thu hồi quyền cũ không đạt; quy trình Mover tổng thể cần báo cả hai mặt để phát hiện quyền tồn dư.
+**Question 4.** After a department transfer, an employee receives new permissions within SLA, but old permissions remain. What happens to the KPIs?  
+**Solution:** Provisioning of new permissions may be on time, but the old-permission revocation rate fails; the overall Mover workflow must report both aspects to detect residual access.
 
-**Câu 5.** Một yêu cầu có deadline ngày mai nhưng đã hoàn tất hôm nay. Tại sao không cộng ngay vào cohort “đã đến hạn tính tới hôm nay”?  
-**Giải:** Cohort theo `due_at` chỉ chốt các yêu cầu đã đến hạn để so sánh nhất quán với tồn đọng trễ hạn; yêu cầu này sẽ được ghi nhận đúng hạn khi ngày đến hạn thuộc kỳ chốt. Nếu muốn quan sát tiến độ sớm, có thể hiển thị nhóm **hoàn tất trước hạn** riêng.
+**Question 5.** A request has a deadline tomorrow but finished today. Why not add it immediately to the "due as of today" cohort?  
+**Solution:** The `due_at` cohort locks only requests already due for consistent comparison against overdue backlogs; this request will be recorded as on time when its due date falls within the reporting cutoff. If early progress visibility is desired, display an **early completed** group separately.
 
-## Ghi nhớ
+## Key takeaways
 
-Tỷ lệ provisioning đúng hạn chỉ có ý nghĩa khi **đơn vị đếm**, **tiêu chí hoàn tất đã xác minh**, **mốc deadline** và **mẫu số của yêu cầu đã đến hạn** được công bố rõ. Công thức chính là **số yêu cầu hợp lệ đã đến hạn và hoàn tất đúng hạn / tổng số yêu cầu hợp lệ đã đến hạn**. Để quản lý vòng đời IAM hiệu quả, hãy đối soát thực tế ở IdP và ứng dụng đích, theo dõi lỗi SCIM, kiểm soát quyền bằng RBAC/ABAC, không quên tài khoản dịch vụ, và đặt tỷ lệ cấp phát đúng hạn cạnh chỉ số **thu hồi quyền đúng hạn** để giảm quyền truy cập tồn dư.
+On-time provisioning rate is meaningful only when the **counting unit**, **verified completion criteria**, **deadline milestone**, and **due-request denominator** are clearly published. The core formula is **eligible due requests completed on time / total eligible due requests**. To manage the IAM lifecycle effectively, reconcile actual state across the IdP and target applications, track SCIM errors, enforce permissions via RBAC/ABAC, remember service accounts, and pair the on-time provisioning rate with the **on-time deprovisioning rate** to reduce residual access.

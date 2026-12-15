@@ -1,327 +1,327 @@
-# Failed login — Xử lý đăng nhập thất bại an toàn
+# Failed login — Handling failed logins securely
 
-## 1. Failed login là gì?
+## 1. What is a failed login?
 
-**Failed login** (đăng nhập thất bại) là một lần xác thực không đạt yêu cầu của hệ thống. Nguyên nhân có thể là mật khẩu sai, tài khoản không tồn tại, tài khoản bị khóa hoặc vô hiệu hóa, MFA không hợp lệ, passkey không hoàn tất, credential hết hạn, session không còn hiệu lực hoặc dịch vụ xác thực gặp lỗi.
+A **failed login** is an authentication attempt that does not meet the system's requirements. Causes may include an incorrect password, a non-existent account, a locked or disabled account, invalid MFA, an incomplete passkey flow, an expired credential, an invalid session, or an authentication service failure.
 
-Ví dụ: nhân viên nhập sai mật khẩu nhiều lần vào cổng công ty. Hệ thống cần phản hồi dễ hiểu để người dùng hợp lệ sửa lỗi, đồng thời hạn chế thử mật khẩu hàng loạt, credential stuffing và dò tìm tài khoản. Nếu phản hồi nói rõ “email này tồn tại nhưng mật khẩu sai”, attacker có thể thu thập danh sách tài khoản. Nếu khóa tài khoản ngay sau vài lần thử, attacker có thể cố tình khóa tài khoản của nhân viên khác.
+For example: an employee enters the wrong password multiple times on a corporate portal. The system needs to return a clear message so legitimate users can correct mistakes, while limiting mass password guessing, credential stuffing, and account enumeration. If the response explicitly states “this email exists, but the password is wrong”, attackers can harvest account lists. If the account locks immediately after a few tries, attackers can intentionally lock out other employees' accounts.
 
-Trong chương **Đăng nhập** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, failed login liên hệ trực tiếp với credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần thiết kế cách xử lý lỗi vừa bảo vệ ranh giới tin cậy, chống phishing, replay và lạm dụng đăng nhập, vừa giúp người dùng hợp lệ hiểu cách tiếp tục an toàn.
+Within the **Sign-in** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, failed login connects directly to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners need to design error handling that protects trust boundaries, mitigates phishing, replay, and login abuse, while helping legitimate users continue safely.
 
-**Một lần đăng nhập thất bại không tự chứng minh có tấn công.** Người dùng có thể gõ nhầm, quên mật khẩu, dùng bàn phím khác layout hoặc gặp lỗi mạng. Hệ thống cần đánh giá hành vi theo ngữ cảnh, giữ thông tin nhạy cảm ở phía server và tránh để thông báo lỗi trở thành kênh tiết lộ dữ liệu.
+**A single failed login does not prove an attack is occurring.** Users may mistype, forget passwords, use a different keyboard layout, or hit network errors. Systems must evaluate behavior in context, keep sensitive details on the server, and avoid turning error messages into information-disclosure channels.
 
-## 2. Các loại thất bại trong luồng đăng nhập
+## 2. Types of failures in the sign-in flow
 
-Một luồng đăng nhập có nhiều bước, nên cần phân loại lỗi theo giai đoạn:
+A sign-in flow spans multiple steps, so failures must be categorized by stage:
 
-| Giai đoạn | Ví dụ thất bại | Cách xử lý |
+| Stage | Example failure | Handling |
 | --- | --- | --- |
-| **Nhận dạng tài khoản** | Tên đăng nhập sai định dạng, tài khoản không tìm thấy. | Phản hồi chung, kiểm tra đầu vào và giới hạn dò tìm. |
-| **Kiểm tra credential** | Mật khẩu sai, credential không hợp lệ hoặc bị thu hồi. | Không tạo session; áp dụng rate limit và ghi audit an toàn. |
-| **Trạng thái tài khoản** | Tài khoản bị disabled, suspended hoặc chưa hoàn tất bootstrap. | Áp dụng policy, không tiết lộ trạng thái nhạy cảm qua public response. |
-| **MFA/step-up** | TOTP sai/hết hạn, push bị từ chối, passkey không hoàn tất. | Giữ trạng thái giao dịch đúng, giới hạn thử và cho phép phương án hợp lệ. |
-| **Federation** | OIDC/SAML response sai issuer, audience, state, nonce hoặc chữ ký. | Từ chối response; không tạo RP session. |
-| **Token/session** | Token hết hạn, session bị revoke hoặc cookie không hợp lệ. | Yêu cầu xác thực lại theo policy. |
-| **Hạ tầng** | IdP, database, HSM hoặc session store không sẵn sàng. | Báo lỗi tạm thời phù hợp; không coi lỗi hệ thống là credential sai. |
+| **Account identification** | Malformed username, account not found. | Generic response, validate input, and limit probing. |
+| **Credential check** | Wrong password, invalid or revoked credential. | Do not create session; rate-limit and audit safely. |
+| **Account state** | Account disabled, suspended, or incomplete bootstrap. | Enforce policy; do not leak sensitive state via public responses. |
+| **MFA/step-up** | Wrong/expired TOTP, push denied, incomplete passkey. | Maintain proper transaction state, limit attempts, and allow valid alternatives. |
+| **Federation** | OIDC/SAML response with wrong issuer, audience, state, nonce, or signature. | Reject response; do not create RP session. |
+| **Token/session** | Expired token, revoked session, or invalid cookie. | Require re-authentication per policy. |
+| **Infrastructure** | IdP, database, HSM, or session store unavailable. | Return appropriate temporary error; do not treat system errors as invalid credentials. |
 
-### Lỗi xác thực khác lỗi authorization
+### Authentication errors vs. authorization errors
 
-- **401 Unauthorized** thường biểu thị request chưa có thông tin xác thực hợp lệ hoặc cần xác thực lại.
-- **403 Forbidden** thường biểu thị chủ thể đã được xác thực nhưng không có quyền thực hiện hành động.
+- **401 Unauthorized** generally indicates the request lacks valid authentication credentials or requires re-authentication.
+- **403 Forbidden** generally indicates the principal is authenticated but lacks permission to perform the action.
 
-Ứng dụng cần dùng status code và response theo semantics của API, không dùng 403 để tiết lộ tài khoản tồn tại hay 401 để che giấu lỗi phân quyền. Với giao diện đăng nhập, thông báo công khai có thể được tổng quát hóa để tránh account enumeration.
+Applications must use status codes and responses per API semantics—never use 403 to disclose that an account exists or 401 to mask authorization failures. On login UIs, public messages may be generalized to prevent account enumeration.
 
-### Lỗi người dùng và lỗi hệ thống
+### User errors vs. system errors
 
-Không được ghi nhận mọi lỗi thành “password incorrect”. Nếu IdP không truy cập được, khóa ký không tải được hoặc session store gặp sự cố, hệ thống phải phân loại đó là lỗi vận hành. Phân loại nội bộ chính xác giúp điều tra và cảnh báo mà không tiết lộ chi tiết cho attacker.
+Never record every error as “password incorrect”. If an IdP is unreachable, signing keys fail to load, or the session store suffers an outage, the system must classify it as an operational failure. Accurate internal classification aids investigation and alerting without leaking details to attackers.
 
-## 3. Account enumeration và thông báo lỗi chung
+## 3. Account enumeration and generic error messages
 
-**Account enumeration** là việc attacker xác định tài khoản nào tồn tại thông qua khác biệt trong phản hồi đăng nhập, đăng ký, recovery hoặc MFA.
+**Account enumeration** occurs when attackers determine which accounts exist through differences in login, registration, recovery, or MFA responses.
 
-Ví dụ phản hồi không an toàn:
+Examples of unsafe responses:
 
-- “Không tìm thấy email này.”
-- “Tài khoản tồn tại nhưng mật khẩu sai.”
-- “Tài khoản này chưa bật MFA.”
-- “Người dùng đã bị khóa.”
+- “Email not found.”
+- “Account exists, but password is incorrect.”
+- “This account does not have MFA enabled.”
+- “User is locked.”
 
-Các thông báo này giúp attacker xây dựng danh sách tài khoản hoặc xác định trạng thái bảo mật của nạn nhân.
+These messages help attackers compile account lists or identify victims' security states.
 
-Một thông báo công khai an toàn hơn:
+A safer public message:
 
-> Không thể đăng nhập bằng thông tin đã cung cấp. Hãy kiểm tra lại và thử lại, hoặc sử dụng quy trình khôi phục tài khoản.
+> Unable to sign in with the provided credentials. Please check and try again, or use the account recovery process.
 
-Với tài khoản chưa kích hoạt hoặc bị vô hiệu hóa, giao diện có thể hướng người dùng tới kênh hỗ trợ chính thức mà không tiết lộ trạng thái nội bộ cụ thể.
+For unactivated or disabled accounts, the UI can guide users to official support channels without disclosing specific internal states.
 
-### Không chỉ nội dung phản hồi mới tiết lộ tài khoản
+### More than just response text can reveal accounts
 
-Attacker có thể phân biệt tài khoản qua:
+Attackers can distinguish accounts via:
 
-- HTTP status code khác nhau.
-- Response body hoặc kích thước khác nhau.
-- Redirect khác nhau.
-- Thời gian phản hồi khác biệt rõ.
-- Số lần gửi OTP hoặc thông báo khác nhau.
-- CAPTCHA chỉ xuất hiện với tài khoản tồn tại.
-- Thông báo “đã gửi email” chỉ khi địa chỉ có trong hệ thống.
+- Different HTTP status codes.
+- Different response bodies or sizes.
+- Different redirects.
+- Noticeably different response times.
+- Different OTP send counts or notification behaviors.
+- CAPTCHAs appearing only for existing accounts.
+- “Email sent” messages appearing only when the address exists in the system.
 
-Các endpoint đăng nhập, quên mật khẩu, resend activation và kiểm tra username cần được rà soát như một nhóm. Không sửa riêng trang login nhưng để endpoint recovery tiết lộ danh sách tài khoản.
+Login, forgot-password, resend-activation, and username-check endpoints must be reviewed as a group. Do not fix only the login page while leaving the recovery endpoint exposing account lists.
 
-### Cân bằng thời gian phản hồi
+### Balancing response times
 
-Không thể bảo đảm mọi nhánh xử lý có thời gian tuyệt đối giống nhau, nhưng có thể giảm khác biệt có thể khai thác:
+Processing paths cannot be guaranteed to take the exact same time, yet exploitable differences can be reduced:
 
-- Dùng quy trình xác minh có chi phí tương đương ở nhánh tài khoản không tồn tại khi phù hợp, ví dụ thực hiện password-hash verification với một dummy hash có cấu hình tương đương.
-- Tránh trả response sớm quá khác biệt chỉ vì không tìm thấy user.
-- Không tạo delay đồng bộ quá lớn để “làm đều thời gian”; cách này có thể gây DoS và làm giảm khả năng phục vụ.
-- Đo phân phối thời gian ở môi trường kiểm thử và production để phát hiện khác biệt rõ ràng.
+- Use a comparable-cost verification path in the non-existent-account branch where appropriate, such as running password-hash verification against a dummy hash with equivalent parameters.
+- Avoid returning noticeably faster solely because a user was not found.
+- Do not add large synchronous delays to “equalize timing”; this can cause DoS and degrade availability.
+- Measure timing distributions in test and production environments to catch obvious discrepancies.
 
-Thông báo chung không có nghĩa là bỏ thông tin hữu ích. Người dùng đã xác thực qua kênh riêng hoặc đã vượt một bước xác minh phù hợp có thể nhận hướng dẫn cụ thể hơn.
+Generic messaging does not mean withholding useful help. Users authenticated through a separate channel or who passed an appropriate verification step can receive more specific guidance.
 
-## 4. Credential stuffing, password spraying và brute force
+## 4. Credential stuffing, password spraying, and brute force
 
-Ba kiểu tấn công thường bị nhầm lẫn:
+Three commonly confused attack types:
 
-| Kiểu tấn công | Cách thực hiện | Dấu hiệu |
+| Attack type | Method | Indicators |
 | --- | --- | --- |
-| **Brute force** | Thử nhiều mật khẩu cho một tài khoản hoặc một tập tài khoản. | Nhiều lần thử dồn dập, pattern đoán mật khẩu. |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên rất nhiều tài khoản. | Mỗi tài khoản có ít lần sai nhưng tổng thể nhiều tài khoản bị thử. |
-| **Credential stuffing** | Dùng cặp username/password bị lộ từ dịch vụ khác. | Nhiều tài khoản bị thử bằng credential có vẻ hợp lệ; phân tán theo IP/device. |
+| **Brute force** | Trying many passwords against one account or a small set of accounts. | Rapid bursts of attempts, password-guessing patterns. |
+| **Password spraying** | Trying a few common passwords across many accounts. | Few failures per account, yet many accounts targeted overall. |
+| **Credential stuffing** | Using username/password pairs leaked from other services. | Many accounts targeted with plausible credentials; distributed across IPs/devices. |
 
-Biện pháp phòng thủ:
+Defenses:
 
-- Rate limit nhiều chiều: tài khoản, IP/ASN, thiết bị, client, endpoint và toàn hệ thống.
-- Theo dõi pattern phân tán; không chỉ đếm số lần sai trên từng username.
-- Dùng mật khẩu dài, duy nhất và kiểm tra mật khẩu đã bị lộ theo cách bảo vệ quyền riêng tư.
-- Khuyến khích password manager và passkey.
-- MFA chống phishing cho tài khoản nhạy cảm.
-- Phát hiện bot và tự động hóa nhưng có cơ chế accessible cho người dùng hợp lệ.
-- Cảnh báo đăng nhập bất thường và cung cấp session/credential management.
+- Multi-dimensional rate limits: account, IP/ASN, device, client, endpoint, and system-wide.
+- Monitor distributed patterns rather than counting failures per username alone.
+- Require long, unique passwords and check breached passwords in a privacy-preserving way.
+- Encourage password managers and passkeys.
+- Enforce phishing-resistant MFA for sensitive accounts.
+- Detect bots and automation while keeping accessible options for legitimate users.
+- Send anomalous login alerts and provide session/credential management.
 
-Không dựa vào một IP duy nhất: attacker có thể dùng botnet, proxy hoặc mạng dân dụng; nhiều người dùng hợp lệ cũng có thể dùng chung NAT.
+Never rely solely on IP addresses: attackers use botnets, proxies, or residential networks; many legitimate users also share NATs.
 
-## 5. Rate limiting, throttling và backoff
+## 5. Rate limiting, throttling, and backoff
 
-Rate limiting giới hạn số lần thử trong một khoảng thời gian. Throttling làm chậm hoặc hạn chế hoạt động khi rủi ro tăng. Backoff tăng thời gian chờ sau các lần thất bại liên tiếp.
+Rate limiting caps the number of attempts within a time window. Throttling slows or restricts activity as risk rises. Backoff increases wait times after consecutive failures.
 
-Một policy có thể kết hợp:
+A policy can combine:
 
-- Giới hạn theo account identifier đã chuẩn hóa, kể cả khi tài khoản không tồn tại.
-- Giới hạn theo IP/ASN và subnet với ngưỡng phù hợp môi trường.
-- Giới hạn theo device/session/client khi có tín hiệu đáng tin.
-- Giới hạn toàn cục để bảo vệ tài nguyên xác minh mật khẩu và MFA.
-- Exponential backoff có trần, jitter và reset theo điều kiện an toàn.
-- Cảnh báo khi có pattern password spraying hoặc credential stuffing.
+- Limits by normalized account identifier, even when the account does not exist.
+- Limits by IP/ASN and subnet with environment-appropriate thresholds.
+- Limits by device/session/client when trustworthy signals exist.
+- Global limits to protect password and MFA verification resources.
+- Capped exponential backoff with jitter and safe reset conditions.
+- Alerts on password spraying or credential stuffing patterns.
 
-Ví dụ backoff minh họa:
+Illustrative backoff example:
 
 ~~~text
 delay = min(baseDelay * 2^consecutiveFailures, maximumDelay)
 delay = addSmallRandomJitter(delay)
 ~~~
 
-Đây chỉ là ví dụ, không phải ngưỡng khuyến nghị cho mọi hệ thống. Delay nên được thực hiện bằng cơ chế hàng đợi/rate limit phù hợp, không giữ worker hoặc thread bằng sleep đồng bộ. Cần giới hạn cả chi phí tài nguyên và tác động tới người dùng.
+This is only an illustration, not recommended thresholds for every system. Delays should be implemented using queuing or rate-limiting mechanisms rather than blocking workers or threads with synchronous sleep. Bound both resource cost and user impact.
 
-### Đếm lỗi theo nhiều chiều
+### Multi-dimensional failure counting
 
-Không chỉ đếm sai mật khẩu theo tài khoản. Nếu attacker thử một mật khẩu trên 20.000 tài khoản, bộ đếm từng tài khoản có thể không chạm ngưỡng. Kết hợp tín hiệu account, IP, subnet, ASN, client, thiết bị, tốc độ và thời gian giúp phát hiện hành vi phân tán.
+Do not count password failures only per account. If an attacker tries one password across 20,000 accounts, per-account counters may never trigger. Combining account, IP, subnet, ASN, client, device, velocity, and time signals detects distributed abuse.
 
-Không dùng fingerprint trình duyệt hoặc IP làm định danh cứng. Chúng là tín hiệu có thể thay đổi/giả mạo, cần đánh giá cùng các dữ liệu khác.
+Never treat browser fingerprints or IPs as hard identifiers. They are mutable/spoofable signals that must be evaluated alongside other data.
 
-## 6. Account lockout và nguy cơ từ chối dịch vụ
+## 6. Account lockout and denial-of-service risk
 
-Khóa tài khoản sau một số lần đăng nhập sai có thể hạn chế brute force, nhưng cũng tạo cơ hội **account lockout DoS**: attacker cố tình nhập sai để khóa tài khoản nạn nhân.
+Locking an account after several failed logins can curb brute force, yet it creates an **account lockout DoS** risk: attackers intentionally submit wrong guesses to lock victims' accounts.
 
-Không nên áp dụng khóa vĩnh viễn chỉ dựa vào số lần sai mật khẩu từ một nguồn không đáng tin. Có thể kết hợp:
+Avoid permanent lockouts based solely on failed password counts from untrusted sources. Combine:
 
-- Throttling theo account và nguồn.
-- Backoff tạm thời, có trần và khả năng phục hồi.
-- Risk-based challenge hoặc step-up khi hành vi bất thường.
-- Thông báo cho chủ tài khoản về hoạt động đáng ngờ.
-- Khôi phục truy cập qua kênh đã xác minh.
-- Chính sách khóa nghiêm ngặt hơn cho tài khoản đặc quyền, có quy trình hỗ trợ.
+- Account- and source-based throttling.
+- Temporary, capped, and recoverable backoff.
+- Risk-based challenges or step-up when behavior is anomalous.
+- Notifications to account owners about suspicious activity.
+- Access recovery through verified channels.
+- Stricter lock policies for privileged accounts, backed by support workflows.
 
-### Khóa tạm thời và khóa quản trị
+### Temporary lock vs. administrative lock
 
-Phân biệt:
+Distinguish between:
 
-- **Temporary throttling:** giới hạn tốc độ trong thời gian ngắn.
-- **Risk hold:** tạm giữ yêu cầu cần xác minh thêm.
-- **Administrative suspension:** tài khoản bị quản trị viên vô hiệu hóa theo quy trình.
-- **Compromise response:** thu hồi credential/session khi có dấu hiệu chiếm quyền.
+- **Temporary throttling:** short-term rate restriction.
+- **Risk hold:** temporarily holding a request for additional verification.
+- **Administrative suspension:** account disabled by an administrator per process.
+- **Compromise response:** revoking credentials/sessions when takeover is indicated.
 
-Không dùng cùng một thông báo hoặc cơ chế cho tất cả. Trạng thái nội bộ phải rõ để vận hành; giao diện công khai cần tránh tiết lộ thông tin nhạy cảm.
+Do not use the same message or mechanism for all of them. Internal states must be clear for operations; public interfaces must avoid leaking sensitive details.
 
-## 7. Xử lý mật khẩu sai an toàn
+## 7. Handling incorrect passwords safely
 
-Khi người dùng nhập mật khẩu, server cần:
+When a user enters a password, the server must:
 
-1. Chuẩn hóa username/email theo quy tắc nhất quán và không gây nhầm tài khoản.
-2. Tra cứu account theo nguồn dữ liệu tin cậy.
-3. Nếu không có account, thực hiện nhánh phản hồi tương đương theo thiết kế chống enumeration.
-4. Nếu có account, xác minh password hash bằng thư viện được duy trì.
-5. Áp dụng rate limit và kiểm tra trạng thái tài khoản.
-6. Chỉ tạo session sau khi toàn bộ yêu cầu xác thực đạt.
+1. Normalize username/email using consistent rules that avoid account confusion.
+2. Look up the account from a trusted data source.
+3. If no account exists, execute an equivalent response path per anti-enumeration design.
+4. If the account exists, verify the password hash using a maintained library.
+5. Apply rate limits and check account state.
+6. Create a session only after all authentication requirements pass.
 
-### Lưu trữ mật khẩu
+### Password storage
 
-- Dùng password hashing chuyên dụng như Argon2id, scrypt hoặc bcrypt với cấu hình phù hợp.
-- Mỗi mật khẩu có salt ngẫu nhiên riêng.
-- Có thể dùng pepper được quản lý tách biệt nếu kiến trúc hỗ trợ.
-- Không dùng SHA-256/MD5 trực tiếp làm password hash.
-- Không lưu mật khẩu bản rõ, không log password hoặc gửi lại mật khẩu trong response.
-- Theo dõi cấu hình hash và nâng cấp khi người dùng đăng nhập thành công nếu cần rehash.
+- Use dedicated password hashing such as Argon2id, scrypt, or bcrypt with proper configuration.
+- Give every password a unique random salt.
+- Optionally use a separately managed pepper if supported by the architecture.
+- Never use raw SHA-256/MD5 as password hashes.
+- Never store plaintext passwords, log passwords, or echo passwords in responses.
+- Monitor hash configurations and upgrade upon successful login when rehashing is needed.
 
-### Thông báo mật khẩu sai
+### Incorrect password messaging
 
-Không nói mật khẩu đúng/sai riêng khi username chưa được xác minh. Với tài khoản không tồn tại và mật khẩu sai, phản hồi công khai nên tương đương. Không tiết lộ password policy nội bộ hoặc trạng thái credential của tài khoản khác.
+Do not distinguish password validity before the username is verified. For non-existent accounts and wrong passwords, public responses should be equivalent. Never reveal internal password policies or another account's credential status.
 
-Nếu mật khẩu đã bị lộ trong các tập dữ liệu vi phạm đã biết, có thể yêu cầu đổi mật khẩu theo policy. Không bắt buộc đổi mật khẩu định kỳ vô lý nếu không có dấu hiệu rủi ro; ưu tiên mật khẩu dài, duy nhất, MFA và phát hiện lộ lọt.
+If a password appears in known breach datasets, require a password change per policy. Avoid arbitrary periodic password rotation when no risk indicators exist; prioritize long, unique passwords, MFA, and breach detection.
 
-## 8. MFA failure và chống MFA fatigue
+## 8. MFA failures and defending against MFA fatigue
 
-MFA có thể thất bại vì mã sai/hết hạn, thiết bị không khả dụng, push không tới hoặc người dùng từ chối. Cần phân biệt:
+MFA can fail due to wrong/expired codes, unavailable devices, undelivered pushes, or user denial. Distinguish:
 
-- **Invalid response:** mã hoặc chữ ký không hợp lệ.
-- **Expired challenge:** challenge hết hạn.
-- **User denied:** người dùng chủ động từ chối.
-- **Authenticator unavailable:** thiết bị/kênh không thể dùng.
-- **Risk rejection:** policy từ chối vì tín hiệu rủi ro.
-- **Service error:** hệ thống MFA không sẵn sàng.
+- **Invalid response:** invalid code or signature.
+- **Expired challenge:** challenge timed out.
+- **User denied:** user actively rejected the prompt.
+- **Authenticator unavailable:** device/channel unusable.
+- **Risk rejection:** policy denied due to risk signals.
+- **Service error:** MFA system unavailable.
 
 ### TOTP
 
-- Giới hạn số lần nhập mã.
-- Kiểm tra time window vừa đủ để xử lý lệch đồng hồ.
-- Không chấp nhận lại cùng mã/time-step khi policy yêu cầu replay protection.
-- Không log OTP hoặc TOTP secret.
+- Cap code entry attempts.
+- Check a narrow time window sufficient for clock drift.
+- Reject reuse of the same code/time-step when replay protection is required by policy.
+- Never log OTPs or TOTP secrets.
 
 ### Push
 
-- Có cooldown và giới hạn số push.
-- Hiển thị ngữ cảnh, ứng dụng và thao tác đang yêu cầu.
-- Dùng number matching hoặc xác nhận ý định khi phù hợp.
-- Cho phép từ chối/báo cáo yêu cầu không do mình khởi tạo.
-- Không gửi push liên tục để người dùng vô tình bấm chấp thuận.
+- Enforce cooldowns and push limits.
+- Display context, application, and requested action.
+- Use number matching or explicit intent confirmation where appropriate.
+- Allow denying/reporting uninitiated requests.
+- Never send continuous pushes that trick users into accidentally tapping approve.
 
 ### Passkey/WebAuthn
 
-- Kiểm tra challenge, origin, RP ID, chữ ký và credential status.
-- Phân biệt người dùng hủy thao tác với lỗi xác minh.
-- Không fallback âm thầm sang phương thức yếu hơn nếu policy yêu cầu phishing resistance.
+- Verify challenge, origin, RP ID, signature, and credential status.
+- Distinguish user cancellation from verification errors.
+- Do not silently fall back to weaker methods if policy requires phishing resistance.
 
-## 9. Failed login trong OIDC, SAML và OAuth
+## 9. Failed logins in OIDC, SAML, and OAuth
 
-Đăng nhập liên kết có nhiều nơi có thể thất bại:
+Federated logins have multiple failure points:
 
-- IdP từ chối credential hoặc yêu cầu MFA bổ sung.
-- Authorization request sai client, redirect URI hoặc scope.
-- State/nonce/PKCE không khớp.
-- ID token sai chữ ký, issuer, audience, nonce hoặc hết hạn.
-- SAML assertion sai audience, destination, InResponseTo hoặc replay.
-- Token endpoint không sẵn sàng hoặc client authentication thất bại.
+- IdP rejects credentials or requires additional MFA.
+- Authorization request has invalid client, redirect URI, or scope.
+- State/nonce/PKCE mismatch.
+- ID token has invalid signature, issuer, audience, nonce, or is expired.
+- SAML assertion has wrong audience, destination, InResponseTo, or is replayed.
+- Token endpoint unavailable or client authentication fails.
 
-RP phải xác minh response trước khi tạo local session. Nếu callback lỗi, cần tiêu thụ/hủy transaction đúng cách, xóa dữ liệu tạm phù hợp và hiển thị thông báo an toàn. Không chuyển người dùng tới redirect URI tùy ý hoặc giữ authorization code để thử lại vô hạn.
+The RP must verify responses before creating a local session. If a callback fails, consume/cancel the transaction properly, clear temporary data appropriately, and show a safe message. Never redirect users to arbitrary redirect URIs or keep an authorization code for infinite retries.
 
-### Không biến lỗi federation thành lỗi mật khẩu
+### Do not turn federation errors into password errors
 
-Nếu token endpoint timeout hoặc JWKS không tải được, đó là lỗi hạ tầng/issuer trust. Không nên hiển thị “sai mật khẩu” hoặc ghi nhận người dùng thất bại credential. Phân loại sai có thể khóa nhầm tài khoản và làm sai lệch dữ liệu bảo mật.
+If the token endpoint times out or JWKS fails to load, that is an infrastructure/issuer-trust error. Do not show “wrong password” or record a user credential failure. Misclassification can lock out users erroneously and skew security telemetry.
 
-## 10. Session và token sau đăng nhập thất bại
+## 10. Sessions and tokens after failed logins
 
-Nguyên tắc cơ bản: **không tạo session authenticated khi xác thực chưa hoàn tất**.
+Fundamental rule: **never create an authenticated session before authentication completes.**
 
-- Session ẩn danh có thể tồn tại để bảo vệ CSRF hoặc lưu giao dịch, nhưng phải được phân biệt với phiên đã xác thực.
-- Sau đăng nhập thành công, xoay session ID để chống session fixation.
-- Khi MFA chưa hoàn tất, chỉ lưu trạng thái pending authentication với thời hạn ngắn và quyền hạn giới hạn.
-- Khi challenge hết hạn hoặc bị từ chối, hủy trạng thái pending phù hợp.
-- Không phát hành access token/refresh token trước khi policy xác thực và authorization grant đạt.
-- Nếu token đã phát hành rồi phát hiện credential/session bị xâm phạm, áp dụng revoke policy cho session/token liên quan.
+- An anonymous session may exist for CSRF protection or transaction state, but it must remain distinct from an authenticated session.
+- After successful login, rotate the session ID to prevent session fixation.
+- When MFA is incomplete, store only a short-lived pending authentication state with restricted privileges.
+- When a challenge expires or is denied, destroy the pending state appropriately.
+- Never issue access tokens/refresh tokens before authentication and authorization grants pass.
+- If tokens were issued and credential/session compromise is discovered, apply revocation policies to affected sessions/tokens.
 
-Một lỗi phổ biến là đặt cookie authenticated trước khi hoàn tất MFA rồi chỉ kiểm tra MFA ở frontend. Server phải giữ trạng thái xác thực chưa hoàn tất và không cấp quyền protected resource cho tới khi toàn bộ bước cần thiết đạt.
+A common bug is setting an authenticated cookie before MFA completes and enforcing MFA only in the frontend. The server must keep authentication incomplete and deny protected resource access until every required step passes.
 
-## 11. Recovery sau nhiều lần đăng nhập thất bại
+## 11. Recovery after repeated failed logins
 
-Khi người dùng quên mật khẩu hoặc bị throttling, recovery cần an toàn và không trở thành đường vòng cho attacker:
+When users forget passwords or hit throttling, recovery must be secure and not become a bypass for attackers:
 
-- Dùng recovery flow riêng với token ngắn hạn, purpose-bound và one-time.
-- Không tiết lộ account existence trong phản hồi công khai.
-- Gửi thông báo qua kênh đã xác minh trước đó.
-- Không cho kênh vừa được đổi tự động chứng minh quyền sở hữu tài khoản cũ.
-- Sau reset mật khẩu hoặc MFA, xem xét thu hồi session/refresh token cũ theo policy.
-- Với tài khoản đặc quyền, yêu cầu quy trình xác minh/approval mạnh hơn.
-- Không yêu cầu người dùng gửi mật khẩu, OTP hoặc recovery code cho helpdesk.
+- Use a dedicated recovery flow with short-lived, purpose-bound, single-use tokens.
+- Do not reveal account existence in public responses.
+- Send notifications through previously verified channels.
+- Never let a newly changed channel automatically prove ownership of the old account.
+- After resetting a password or MFA, consider revoking old sessions/refresh tokens per policy.
+- For privileged accounts, require stronger verification/approval workflows.
+- Never ask users to send passwords, OTPs, or recovery codes to helpdesk staff.
 
-Nếu tài khoản bị throttling do attacker, người dùng hợp lệ cần con đường khôi phục mà không buộc họ hạ mức bảo mật. Hỗ trợ phải có xác minh độc lập và audit.
+If an attacker triggers throttling on an account, the legitimate user needs a recovery path that does not force lowering security. Support interventions must use independent verification and auditing.
 
-## 12. Risk-based authentication và CAPTCHA
+## 12. Risk-based authentication and CAPTCHA
 
-Hệ thống có thể điều chỉnh phản hồi dựa trên rủi ro:
+Systems can adapt responses based on risk:
 
-- Tốc độ thử tăng đột biến.
-- Nhiều tài khoản bị thử từ một nguồn.
-- Một tài khoản bị thử từ nhiều nguồn.
-- Thiết bị/browser mới hoặc bất thường.
-- Địa lý/ASN thay đổi đáng kể.
-- Credential xuất hiện trong dữ liệu lộ lọt đã biết.
-- Nhiều lần MFA bị từ chối hoặc push bất thường.
+- Sudden spikes in attempt velocity.
+- Many accounts targeted from one source.
+- One account targeted from many sources.
+- New or unusual device/browser.
+- Significant geography/ASN shift.
+- Credentials appearing in known breach data.
+- Repeated MFA denials or anomalous push activity.
 
-Các tín hiệu này không chứng minh chắc chắn có tấn công. Cần kết hợp với context, giảm false positive và tránh phân biệt đối xử hoặc khóa nhầm người dùng đi qua VPN/mạng di động.
+These signals do not prove an attack with certainty. Combine them with context, minimize false positives, and avoid penalizing or blocking legitimate users on VPNs or mobile networks.
 
 ### CAPTCHA
 
-CAPTCHA hoặc bot challenge có thể tăng chi phí tự động hóa, nhưng:
+CAPTCHA or bot challenges can raise automation costs, yet:
 
-- Không thay thế password hashing, MFA hoặc rate limit.
-- Có thể gây khó khăn cho người dùng khuyết tật hoặc thiết bị hỗ trợ.
-- Có thể bị giải tự động hoặc thuê người giải.
-- Không nên bật chỉ cho tài khoản tồn tại theo cách tạo account enumeration.
-- Cần phương án accessible và cơ chế challenge theo rủi ro.
+- They do not replace password hashing, MFA, or rate limits.
+- They can create barriers for users with disabilities or assistive tools.
+- They can be solved automatically or via solver services.
+- They should not be triggered solely for existing accounts in ways that enable enumeration.
+- Accessible alternatives and risk-triggered challenges are needed.
 
-Không coi việc vượt CAPTCHA là bằng chứng danh tính. Nó chỉ là một tín hiệu/challenge chống tự động hóa.
+Never treat passing a CAPTCHA as proof of identity. It is merely an anti-automation signal/challenge.
 
-## 13. Logging, audit và quyền riêng tư
+## 13. Logging, auditing, and privacy
 
-Log failed login cần giúp điều tra mà không tạo thêm nơi rò rỉ credential.
+Failed-login logs must support investigations without becoming another credential leak source.
 
-### Nên ghi
+### Should log
 
-- Thời điểm và request/correlation ID.
-- Kết quả tổng quát và mã lý do nội bộ.
-- Account reference đã pseudonymize hoặc định danh nội bộ có kiểm soát.
-- Client/app, issuer và tenant nếu liên quan.
-- IP/ASN/device signals đã giảm thiểu theo chính sách.
-- Bộ đếm/rate-limit decision và policy version.
-- Kết quả MFA/step-up ở mức metadata, không chứa mã bí mật.
+- Timestamp and request/correlation ID.
+- High-level outcome and internal reason code.
+- Pseudonymized account reference or controlled internal identifier.
+- Client/app, issuer, and tenant if relevant.
+- Minimized IP/ASN/device signals per policy.
+- Rate-limit counters/decisions and policy version.
+- MFA/step-up outcomes at metadata level without secrets.
 
-### Không ghi
+### Should not log
 
-- Mật khẩu, password hash nếu không cần cho mục đích vận hành.
-- OTP, TOTP secret, recovery code hoặc QR provisioning.
-- Session cookie, access token, refresh token, authorization code.
-- Private key, client secret hoặc certificate private material.
-- Toàn bộ request body chứa dữ liệu cá nhân không cần thiết.
+- Passwords, or password hashes if not needed operationally.
+- OTPs, TOTP secrets, recovery codes, or QR provisioning data.
+- Session cookies, access tokens, refresh tokens, or authorization codes.
+- Private keys, client secrets, or certificate private material.
+- Full request bodies containing unnecessary personal data.
 
-Log phải có kiểm soát truy cập, retention, integrity và cảnh báo. Không dùng log công khai hoặc dashboard rộng quyền để hiển thị email đầy đủ, token hay dữ liệu định danh nhạy cảm.
+Logs require access controls, retention, integrity, and alerting. Never use public logs or broadly accessible dashboards to display full emails, tokens, or sensitive identifiers.
 
-### Sự kiện audit cần phân biệt
+### Audit events to distinguish
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| login_failed_invalid_credential | Credential không hợp lệ theo kiểm tra nội bộ. |
-| login_throttled | Yêu cầu bị giới hạn tốc độ. |
-| login_challenge_required | Cần thêm challenge/step-up. |
-| mfa_failed | Bằng chứng MFA không hợp lệ hoặc bị từ chối; ghi outcome cụ thể ở mức an toàn. |
-| federation_validation_failed | Response OIDC/SAML không đạt xác minh. |
-| login_service_unavailable | Hệ thống xác thực không sẵn sàng. |
-| account_recovery_started/completed | Recovery được bắt đầu/hoàn tất. |
+| login_failed_invalid_credential | Credential invalid per internal verification. |
+| login_throttled | Request rate-limited. |
+| login_challenge_required | Additional challenge/step-up required. |
+| mfa_failed | MFA proof invalid or denied; log safe specific outcome. |
+| federation_validation_failed | OIDC/SAML response failed validation. |
+| login_service_unavailable | Authentication system unavailable. |
+| account_recovery_started/completed | Recovery initiated/completed. |
 
-Không gộp mọi event thành một mã chung trong hệ thống quan sát nội bộ; phân loại đúng giúp phát hiện sự cố và tránh hành động sai.
+Do not collapse all events into one generic code in internal observability systems; accurate classification enables incident detection and prevents misguided responses.
 
-## 14. Mã giả: xử lý đăng nhập thất bại
+## 14. Pseudocode: handling failed logins
 
-Mã giả dưới đây minh họa luồng kiểm tra, không thay thế framework xác thực hoặc thư viện password hashing:
+The pseudocode below illustrates verification flow and does not replace an authentication framework or password-hashing library:
 
 ~~~text
 login(request):
@@ -367,129 +367,129 @@ login(request):
     return success()
 ~~~
 
-Các điểm cần lưu ý:
+Key considerations:
 
-- Không trả về chi tiết account missing/disabled/password wrong ở public response.
-- Không dùng dummy hash tùy tiện; cấu hình phải tương đương thuật toán/cost để giảm timing discrepancy.
-- Bộ đếm phải cập nhật an toàn trong hệ thống phân tán.
-- Không xóa bộ đếm rủi ro chỉ vì một request thành công nếu còn tín hiệu tấn công khác.
-- Pending MFA không có quyền như session authenticated.
-- Không ghi password hoặc token vào event.
+- Do not expose missing/disabled/wrong-password details in public responses.
+- Do not pick an arbitrary dummy hash; configure matching algorithm/cost to minimize timing discrepancies.
+- Counters must be updated safely in distributed environments.
+- Do not reset risk counters solely on one successful request if other attack signals remain.
+- Pending MFA state has none of the privileges of an authenticated session.
+- Never write passwords or tokens into events.
 
-## 15. Tình huống thực tế: password spraying trên cổng nhân viên
+## 15. Real-world scenario: password spraying on an employee portal
 
-Một attacker thử một mật khẩu phổ biến trên hàng nghìn tài khoản nhân viên. Mỗi tài khoản chỉ nhận một hoặc hai lần thử, nên cơ chế khóa sau năm lần sai trên từng tài khoản không phát hiện sớm.
+An attacker tests one common password across thousands of employee accounts. Each account receives only one or two attempts, so per-account lockouts after five failures fail to catch it early.
 
-### Dấu hiệu
+### Indicators
 
-- Nhiều account identifier bị thử trong khoảng thời gian ngắn.
-- Nhiều request đến từ một số ASN/proxy hoặc một tập nguồn phân tán.
-- Một mật khẩu hoặc pattern lỗi lặp lại trên nhiều tài khoản.
-- Tỷ lệ đăng nhập thất bại tăng so với baseline.
-- Một vài tài khoản thành công bất thường sau chuỗi thử.
+- Many account identifiers tried within a short window.
+- Many requests arriving from several ASNs/proxies or a distributed source set.
+- One password or error pattern repeating across many accounts.
+- Failed login rate rising above baseline.
+- A few accounts succeeding anomalously after the burst of attempts.
 
-### Phản ứng
+### Response
 
-1. Áp dụng rate limit tổng thể và theo nguồn/account; không khóa hàng loạt tài khoản chỉ dựa trên số lần sai.
-2. Tăng challenge/risk verification cho traffic bất thường.
-3. Bảo vệ tài khoản đặc quyền bằng passkey/MFA chống phishing.
-4. Theo dõi các đăng nhập thành công từ pattern đáng ngờ và kiểm tra session mới.
-5. Nếu phát hiện credential bị lộ, yêu cầu reset theo policy và thu hồi session/token liên quan.
-6. Thông báo người dùng bị ảnh hưởng qua kênh đã xác minh.
-7. Điều tra log đã giảm thiểu, cập nhật rule và đánh giá false positive.
+1. Apply global and source/account rate limits; avoid mass-locking accounts based solely on failure counts.
+2. Escalate challenges/risk verification for anomalous traffic.
+3. Protect privileged accounts with phishing-resistant passkeys/MFA.
+4. Investigate successful logins emerging from suspicious patterns and inspect new sessions.
+5. If compromised credentials are found, require resets per policy and revoke related sessions/tokens.
+6. Notify affected users via verified channels.
+7. Investigate minimized logs, tune rules, and evaluate false positives.
 
-### Chỉ số theo dõi
+### Metrics to monitor
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Failed login rate | Phát hiện tăng đột biến so với baseline. |
-| Distinct accounts per source | Nhận diện password spraying. |
-| Distinct sources per account | Nhận diện brute force phân tán. |
-| Credential stuffing signal | Phát hiện pattern dùng credential bị lộ. |
-| MFA denial/push rate | Phát hiện MFA fatigue hoặc lạm dụng step-up. |
-| Successful login after failures | Ưu tiên rà soát session mới và hành vi tiếp theo. |
-| False positive / challenge rate | Đảm bảo kiểm soát không chặn quá mức người dùng hợp lệ. |
+| Failed login rate | Detect spikes relative to baseline. |
+| Distinct accounts per source | Identify password spraying. |
+| Distinct sources per account | Identify distributed brute force. |
+| Credential stuffing signal | Detect patterns using leaked credentials. |
+| MFA denial/push rate | Detect MFA fatigue or step-up abuse. |
+| Successful login after failures | Prioritize reviewing new sessions and subsequent actions. |
+| False positive / challenge rate | Ensure controls do not overly block legitimate users. |
 
-## 16. Kiểm thử failed login
+## 16. Testing failed logins
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Username không tồn tại | Thông báo công khai tương đương credential sai; không tạo session. |
-| Username tồn tại, mật khẩu sai | Không tiết lộ trạng thái account; ghi event nội bộ phù hợp. |
-| Account disabled | Không tạo session; public response không tiết lộ trạng thái nhạy cảm. |
-| Nhiều lần thử một tài khoản | Throttling/backoff theo policy, không khóa vĩnh viễn dễ bị DoS. |
-| Một nguồn thử nhiều tài khoản | Phát hiện password spraying ở mức tổng thể. |
-| Nhiều nguồn thử một tài khoản | Phát hiện brute force phân tán và áp dụng risk policy. |
-| Credential stuffing | Rate limit, risk challenge và cảnh báo theo pattern. |
-| TOTP sai/hết hạn/replay | Từ chối, giới hạn thử, không tạo authenticated session. |
-| Push bị từ chối nhiều lần | Cooldown/cảnh báo; không spam push. |
-| WebAuthn origin/challenge sai | Từ chối response. |
-| OIDC state/nonce/issuer/audience sai | Không tạo RP session. |
-| Token hết hạn hoặc revoked | Yêu cầu xác thực lại theo policy. |
-| Session store không sẵn sàng | Không fail-open cho tài nguyên cần kiểm tra session. |
-| Password hash service lỗi | Báo lỗi dịch vụ phù hợp; không phân loại thành mật khẩu sai. |
-| Log và trace | Không chứa mật khẩu, OTP, cookie, token hoặc recovery secret. |
-| Recovery endpoint | Không tiết lộ account existence qua status, body hoặc timing rõ rệt. |
-| CAPTCHA/challenge | Có phương án accessible và không được coi là xác thực danh tính. |
+| Non-existent username | Public message matches wrong credential; no session created. |
+| Existing username, wrong password | Account status not disclosed; appropriate internal event recorded. |
+| Account disabled | No session created; public response does not leak sensitive state. |
+| Many attempts on one account | Throttling/backoff per policy, no permanent DoS-prone lockout. |
+| One source trying many accounts | Password spraying detected at aggregate level. |
+| Many sources trying one account | Distributed brute force detected and risk policy applied. |
+| Credential stuffing | Rate limits, risk challenges, and alerts triggered by pattern. |
+| Wrong/expired/replayed TOTP | Rejected, attempts limited, no authenticated session created. |
+| Repeatedly denied push | Cooldown/alerting; no push spamming. |
+| Wrong WebAuthn origin/challenge | Response rejected. |
+| Wrong OIDC state/nonce/issuer/audience | No RP session created. |
+| Expired or revoked token | Requires re-authentication per policy. |
+| Session store unavailable | Does not fail-open for resources requiring session validation. |
+| Password hash service failure | Appropriate service error reported; not classified as wrong password. |
+| Logs and traces | Free of passwords, OTPs, cookies, tokens, or recovery secrets. |
+| Recovery endpoint | Does not disclose account existence via status, body, or obvious timing. |
+| CAPTCHA/challenge | Has accessible options and is not treated as identity authentication. |
 
-### Kiểm thử khả năng chịu tải
+### Load testing
 
-Rate limit, password hashing và MFA verification đều tiêu thụ tài nguyên. Cần kiểm thử tải để bảo đảm:
+Rate limiting, password hashing, and MFA verification all consume resources. Load test to ensure:
 
-- Attacker không thể làm cạn worker/CPU bằng request xác thực đắt đỏ.
-- Throttling phân tán hoạt động nhất quán giữa nhiều instance.
-- Dependency timeout không làm request bị treo vô hạn.
-- Bộ đếm và nonce/challenge được cập nhật nguyên tử.
-- Người dùng hợp lệ có đường thử lại và recovery rõ ràng.
+- Attackers cannot exhaust workers/CPU with expensive verification requests.
+- Distributed throttling stays consistent across multiple instances.
+- Dependency timeouts do not hang requests indefinitely.
+- Counters and nonces/challenges are updated atomically.
+- Legitimate users retain clear retry and recovery paths.
 
-## 17. Checklist thiết kế failed login
+## 17. Failed login design checklist
 
-- [ ] Phân loại lỗi theo giai đoạn: credential, account, MFA, federation, session và hạ tầng.
-- [ ] Thông báo công khai không tiết lộ account existence hoặc trạng thái bảo mật.
-- [ ] Rà soát status code, body, redirect, timing và notification để chống enumeration.
-- [ ] Dùng password hashing chuyên dụng, salt riêng và cấu hình phù hợp.
-- [ ] Rate limit theo account, source, device/client và toàn hệ thống.
-- [ ] Phát hiện brute force, password spraying và credential stuffing phân tán.
-- [ ] Tránh account lockout vĩnh viễn dễ bị lợi dụng gây DoS.
-- [ ] MFA failure có attempt limit, replay protection và chống push fatigue.
-- [ ] Không tạo session/token authenticated trước khi hoàn tất toàn bộ xác thực.
-- [ ] Phân biệt credential failure với lỗi dịch vụ/issuer.
-- [ ] Recovery flow có purpose binding, TTL, one-time use và thông báo độc lập.
-- [ ] Log đủ điều tra nhưng không ghi password, OTP, token, cookie hoặc private key.
-- [ ] Có cảnh báo cho đăng nhập thành công bất thường sau nhiều lần thất bại.
-- [ ] Kiểm thử timing, race condition, rate limit phân tán và khả năng chịu tải.
-- [ ] Có phương án accessible cho CAPTCHA/challenge và hỗ trợ người dùng hợp lệ.
+- [ ] Categorize failures by stage: credential, account, MFA, federation, session, and infrastructure.
+- [ ] Public messages do not disclose account existence or security state.
+- [ ] Audit status codes, bodies, redirects, timing, and notifications to prevent enumeration.
+- [ ] Use dedicated password hashing with unique salts and proper configuration.
+- [ ] Rate limit by account, source, device/client, and globally.
+- [ ] Detect distributed brute force, password spraying, and credential stuffing.
+- [ ] Avoid permanent account lockouts easily exploited for DoS.
+- [ ] MFA failures enforce attempt limits, replay protection, and push fatigue defenses.
+- [ ] Never issue authenticated sessions/tokens before all authentication completes.
+- [ ] Distinguish credential failures from service/issuer errors.
+- [ ] Recovery flows enforce purpose binding, TTL, single-use, and independent notifications.
+- [ ] Logs suffice for investigation without recording passwords, OTPs, tokens, cookies, or private keys.
+- [ ] Alert on anomalous successful logins following repeated failures.
+- [ ] Test timing, race conditions, distributed rate limits, and load resilience.
+- [ ] Provide accessible options for CAPTCHAs/challenges and support legitimate users.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao không nên trả “tài khoản không tồn tại” trong trang đăng nhập?
+**Q1.** Why should a login page not return “account does not exist”?
 
-**Gợi ý:** Phản hồi đó cho phép attacker thu thập danh sách tài khoản. Cần thông báo chung và rà soát cả status code, timing, redirect, notification.
+**Hint:** That response lets attackers harvest account lists. Use generic messages and audit status codes, timing, redirects, and notifications as well.
 
-**Câu 2.** Password spraying khác brute force như thế nào?
+**Q2.** How does password spraying differ from brute force?
 
-**Gợi ý:** Spraying thử ít mật khẩu trên nhiều tài khoản; brute force thường thử nhiều mật khẩu trên một hoặc một số tài khoản. Cần phát hiện ở nhiều chiều.
+**Hint:** Spraying tries a few passwords across many accounts; brute force tries many passwords against one or a few accounts. Detect across multiple dimensions.
 
-**Câu 3.** Vì sao khóa tài khoản sau vài lần sai có thể tạo DoS?
+**Q3.** Why can locking accounts after a few wrong attempts create a DoS?
 
-**Gợi ý:** Attacker có thể cố tình nhập sai để khóa tài khoản nạn nhân. Throttling/backoff và risk challenge thường linh hoạt hơn khóa cứng.
+**Hint:** Attackers can deliberately fail logins to lock victims' accounts. Throttling/backoff and risk challenges are usually more resilient than hard lockouts.
 
-**Câu 4.** Nếu password hash service gặp lỗi, có nên báo mật khẩu sai không?
+**Q4.** If the password hash service fails, should we tell the user the password is wrong?
 
-**Gợi ý:** Không. Đây là lỗi hạ tầng; phân loại sai có thể khóa nhầm người dùng và che giấu sự cố.
+**Hint:** No. That is an infrastructure failure; misclassifying it can wrongly lock users out and mask outages.
 
-**Câu 5.** Vì sao không tạo session authenticated trước khi MFA hoàn tất?
+**Q5.** Why must we not create an authenticated session before MFA completes?
 
-**Gợi ý:** Attacker có thể truy cập protected resource bằng session chưa đạt toàn bộ policy; trạng thái pending phải tách biệt và giới hạn quyền.
+**Hint:** Attackers could access protected resources with a session that has not met full policy; pending state must be separate and restricted.
 
-**Câu 6.** CAPTCHA có chứng minh người dùng là chủ tài khoản không?
+**Q6.** Does a CAPTCHA prove the user owns the account?
 
-**Gợi ý:** Không. CAPTCHA chỉ tăng chi phí tự động hóa, không phải yếu tố xác thực danh tính.
+**Hint:** No. CAPTCHA only raises automation cost; it is not an identity authentication factor.
 
-**Câu 7.** Vì sao phải theo dõi số nguồn thử trên một tài khoản và số tài khoản bị thử từ một nguồn?
+**Q7.** Why monitor both distinct sources targeting one account and distinct accounts targeted by one source?
 
-**Gợi ý:** Hai góc nhìn giúp phát hiện brute force phân tán và password spraying mà bộ đếm đơn lẻ có thể bỏ sót.
+**Hint:** The two perspectives detect distributed brute force and password spraying that single-dimension counters can miss.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Failed login là một kết quả của quá trình xác thực cần được xử lý vừa an toàn vừa có khả năng phục hồi.** Ứng dụng nên dùng phản hồi công khai chung để chống account enumeration, nhưng phân loại lỗi nội bộ chính xác; kết hợp rate limit đa chiều, throttling, backoff và phát hiện brute force/password spraying/credential stuffing; tránh khóa tài khoản cứng dễ bị lợi dụng gây DoS. Mật khẩu phải được xác minh bằng password hashing chuyên dụng, MFA có giới hạn thử và chống replay, còn session/token chỉ được cấp sau khi toàn bộ policy xác thực hoàn tất. Recovery, logging, thông báo và giám sát đều phải bảo vệ secret và không tạo đường vòng hạ thấp assurance.
+**A failed login is an authentication outcome that must be handled both securely and resiliently.** Applications should use generic public responses to prevent account enumeration while logging precise internal error classifications; combine multi-dimensional rate limiting, throttling, backoff, and detection for brute force/password spraying/credential stuffing; and avoid hard account lockouts easily abused for DoS. Passwords must be verified with dedicated password hashing, MFA must enforce attempt limits and replay protection, and sessions/tokens must be issued only after all authentication policies complete. Recovery, logging, notifications, and monitoring must protect secrets and avoid creating bypasses that lower assurance.

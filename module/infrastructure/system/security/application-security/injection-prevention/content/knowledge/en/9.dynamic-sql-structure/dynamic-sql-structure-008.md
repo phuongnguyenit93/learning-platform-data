@@ -1,19 +1,19 @@
-# Dynamic schema: xây dựng SQL an toàn khi tên schema thay đổi theo ngữ cảnh
+# Dynamic Schema: Building Safe SQL When Schema Names Vary by Context
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **dynamic schema** trong SQL là trường hợp ứng dụng lựa chọn tên schema/namespace tại thời điểm chạy, chẳng hạn kiến trúc nhiều tenant với một schema cho mỗi tenant.
-2. Phân biệt **identifier** như tên schema, bảng, cột với **giá trị dữ liệu** trong truy vấn; giải thích vì sao placeholder thông thường không thay thế tên schema.
-3. Thiết kế đường đi từ tenant được xác thực và phân quyền tới schema được cấp phát bởi hệ thống, thay vì tin chuỗi `schema` do client gửi.
-4. Dựng tên đối tượng SQL bằng API identifier-quoting phù hợp, bind riêng các giá trị bằng parameterized query.
-5. Nhận diện rủi ro `search_path`, connection pooling, quyền `USAGE`/`CREATE`, dynamic DDL, migration và nhầm lẫn giữa các tenant.
-6. Xây dựng bộ kiểm thử chứng minh không thể chèn cú pháp SQL hoặc truy cập schema không thuộc quyền, kể cả khi tên schema có ký tự đặc biệt hoặc request được sửa trực tiếp.
+1. Explain **dynamic schema** in SQL as the scenario where an application selects a schema/namespace name at runtime, such as a multi-tenant architecture with one schema per tenant.
+2. Distinguish **identifiers** like schema, table, and column names from **data values** in a query; explain why standard placeholders cannot replace schema names.
+3. Design a path from an authenticated and authorized tenant to a system-provisioned schema, rather than trusting a client-sent `schema` string.
+4. Construct SQL object names using appropriate identifier-quoting APIs while binding values separately via parameterized queries.
+5. Recognize risks involving `search_path`, connection pooling, `USAGE`/`CREATE` privileges, dynamic DDL, migrations, and cross-tenant confusion.
+6. Build test suites proving SQL syntax cannot be injected and unauthorized schemas cannot be accessed, even when schema names contain special characters or requests are modified directly.
 
-## 1. Dynamic schema là gì?
+## 1. What Is Dynamic Schema?
 
-Trong cơ sở dữ liệu quan hệ, **schema** là một không gian tên chứa các đối tượng như bảng, view, function và sequence. Ví dụ với PostgreSQL:
+In relational databases, a **schema** is a namespace containing objects such as tables, views, functions, and sequences. For example, in PostgreSQL:
 
 ```sql
 SELECT id, total_cents
@@ -21,14 +21,14 @@ FROM tenant_alpha.orders
 WHERE id = 42;
 ```
 
-Ở đây, `tenant_alpha` là **tên schema**, `orders` là **tên bảng**, `id` là **tên cột**, còn `42` là **giá trị** được dùng để lọc dữ liệu. Khi ứng dụng cho phép schema được chọn lúc thực thi, nó đang tạo **cấu trúc SQL động**, khác với chỉ thay đổi giá trị trong `WHERE`.
+Here, `tenant_alpha` is the **schema name**, `orders` is the **table name**, `id` is the **column name**, and `42` is the **value** used to filter data. When an application allows the schema to be chosen at execution time, it is creating **dynamic SQL structure**, unlike merely changing values in `WHERE`.
 
-Một trường hợp phổ biến là SaaS nhiều khách hàng (multi-tenant):
+A common case is multi-tenant SaaS:
 
 ```text
 Database: rental_platform
 ├── app_control
-│   └── tenant_registry        # Ánh xạ tenant được cấp quyền -> schema
+│   └── tenant_registry        # Maps authorized tenant -> schema
 ├── tenant_a1
 │   ├── orders
 │   └── invoices
@@ -40,16 +40,16 @@ Database: rental_platform
     └── invoices
 ```
 
-Ứng dụng muốn thực thi cùng một loại truy vấn với những bảng nằm trong schema khác nhau tùy tenant. Việc đổi schema có thể xuất hiện trong truy vấn thông thường, tác vụ báo cáo, job nền, provisioning và migration.
+The application wants to execute the same kind of query against tables residing in different schemas per tenant. Schema switching can occur in normal queries, reporting tasks, background jobs, provisioning, and migrations.
 
-**Lưu ý về thuật ngữ:** *dynamic schema* ở bài này nghĩa là **chọn hoặc quản lý tên schema của database trong SQL động**. Nó không có nghĩa là JSON Schema để validate request, cũng không đồng nghĩa việc sửa cấu trúc cột tùy ý cho mỗi request. Các vấn đề kiểu JSON và migration có liên quan nhưng có mục đích riêng.
+**Terminology note:** *dynamic schema* in this lesson means **selecting or managing database schema names in dynamic SQL**. It does not mean JSON Schema for request validation, nor does it mean altering column definitions arbitrarily on every request. JSON and migration topics are related yet serve different purposes.
 
-## 2. Vì sao dynamic schema dễ tạo SQL injection?
+## 2. Why Does Dynamic Schema Easily Lead to SQL Injection?
 
-Giả sử API nhận `X-Tenant-Schema` rồi ghép trực tiếp vào tên bảng:
+Suppose an API reads `X-Tenant-Schema` and interpolates it directly into the table reference:
 
 ```python
-# KHÔNG AN TOÀN: schema_name đến từ HTTP header.
+# UNSAFE: schema_name comes from an HTTP header.
 schema_name = request.headers["X-Tenant-Schema"]
 order_id = request.args["orderId"]
 
@@ -60,59 +60,59 @@ query = (
 cur.execute(query)
 ```
 
-Code trên có **hai ranh giới bị phá vỡ**:
+The code above breaks **two boundaries**:
 
-- `schema_name` được coi như **identifier/cú pháp SQL** do client quyết định.
-- `order_id` được ghép thành **biểu thức SQL** thay vì một tham số giá trị.
+- `schema_name` is treated as a client-decided **SQL identifier/syntax**.
+- `order_id` is interpolated as a **SQL expression** rather than a value parameter.
 
-Kẻ tấn công có thể thử đưa dấu nháy, dấu chấm, dấu cách hoặc cú pháp SQL vào vị trí schema để thay đổi câu lệnh. Nhưng ngay cả khi `schema_name` chỉ gồm chữ và số, ứng dụng vẫn có lỗi **phân quyền** nếu người dùng của tenant A được phép tự chọn schema tenant B. Injection và truy cập chéo tenant là hai rủi ro riêng biệt, cần xử lý đồng thời.
+An attacker can try putting quotes, dots, spaces, or SQL syntax into the schema position to alter the statement. Yet even if `schema_name` contains only letters and digits, the application still has an **authorization** flaw if a tenant A user can freely pick tenant B's schema. Injection and cross-tenant access are two distinct risks that must be addressed simultaneously.
 
-Một cách sửa nửa vời vẫn chưa đủ:
+A half-fix is still insufficient:
 
 ```python
-# VẪN KHÔNG AN TOÀN CHO SCHEMA nếu giá trị này do client kiểm soát:
+# STILL UNSAFE FOR SCHEMA if this value is client-controlled:
 cur.execute(
     f"SELECT id FROM {schema_name}.orders WHERE id = %s",
     (validated_order_id,),
 )
 ```
 
-`order_id` đã được bind nhưng **tên schema vẫn bị nội suy vào cú pháp**. Đây là lý do phải thiết kế riêng phần cú pháp động.
+`order_id` is bound, yet **the schema name is still interpolated into syntax**. This is why the dynamic syntax part requires dedicated design.
 
-## 3. Tách bốn vai trò: tenant, schema, identifier và value
+## 3. Separating Four Roles: Tenant, Schema, Identifier, and Value
 
-Các vai trò không được gộp chung thành một chuỗi:
+These roles must never be collapsed into a single string:
 
-| Khái niệm | Ví dụ | Nguồn có thẩm quyền | Cách sử dụng |
+| Concept | Example | Authoritative Source | How It Is Used |
 | --- | --- | --- | --- |
-| **Principal** | Người dùng/ứng dụng đã đăng nhập | Session/token đã xác minh | Xác định ai đang gọi |
-| **Tenant ID** | `ten_7f...` | Tenant registry và kiểm tra quyền thành viên | Chọn phạm vi dữ liệu được phép |
-| **Schema name** | `tenant_7f...` | Metadata cấp phát bởi hệ thống | Đưa vào SQL như identifier đã được quote |
-| **Value** | Order ID, trạng thái, ngày | Request sau kiểm tra kiểu/miền giá trị | Bind qua placeholder của driver |
+| **Principal** | Logged-in user/application | Verified session/token | Identifies who is calling |
+| **Tenant ID** | `ten_7f...` | Tenant registry and membership check | Selects permitted data scope |
+| **Schema name** | `tenant_7f...` | System-provisioned metadata | Inserted into SQL as a quoted identifier |
+| **Value** | Order ID, status, date | Request after type/range checks | Bound via driver placeholder |
 
-Mô hình luồng xử lý:
+Processing flow model:
 
 ```mermaid
 flowchart TD
-    A["Client gửi tenantId / orderId"] --> B["Xác thực principal"]
-    B --> C["Kiểm tra principal được phép dùng tenantId"]
-    C --> D["Tra registry: tenantId -> schema_name"]
-    D --> E["Quote schema/table thành SQL identifier"]
-    A --> F["Parse và validate orderId"]
-    E --> G["Dựng SQL template"]
-    F --> H["Bind value riêng"]
-    G --> I["DB driver thực thi"]
+    A["Client sends tenantId / orderId"] --> B["Authenticate principal"]
+    B --> C["Verify principal is authorized for tenantId"]
+    C --> D["Lookup registry: tenantId -> schema_name"]
+    D --> E["Quote schema/table as SQL identifier"]
+    A --> F["Parse and validate orderId"]
+    E --> G["Build SQL template"]
+    F --> H["Bind value separately"]
+    G --> I["DB driver executes"]
     H --> I
-    I --> J["DB quyền tối thiểu + trả dữ liệu trong phạm vi"]
+    I --> J["Least-privilege DB + returns scoped data"]
 ```
 
-Trong thiết kế này, `tenantId` có thể là một lựa chọn hợp lệ do client gửi **nếu** hệ thống hỗ trợ người dùng thuộc nhiều tenant. Dù vậy, server luôn xác minh quyền thành viên hoặc quyền tác vụ, sau đó dùng một **bản ghi registry đáng tin cậy** để suy ra schema. Không lấy `schema_name` từ header, path, cookie hoặc JSON do client tự khai làm nguồn quyền.
+In this design, `tenantId` may be a valid client-submitted selection **if** the system supports users belonging to multiple tenants. Even then, the server always verifies membership or operation permissions, and then uses a **trusted registry record** to derive the schema. Never take `schema_name` from a client-declared header, path, cookie, or JSON as an authoritative source.
 
-Việc lưu `schema_name` trong database không tự khiến nó đáng tin: metadata có thể bị thay đổi bởi đường quản trị lỗi, import hoặc tài khoản bị xâm nhập. Quá trình cấp phát phải giữ tính toàn vẹn của registry và giới hạn ai được sửa mapping.
+Storing `schema_name` in the database does not automatically make it trustworthy: metadata could be altered through a flawed admin path, import, or compromised account. Provisioning must preserve registry integrity and restrict who can modify mappings.
 
-## 4. Placeholder chỉ đại diện value, không đại diện schema
+## 4. Placeholders Represent Values, Not Schemas
 
-Trong PostgreSQL/Psycopg, một giá trị có thể được bind bằng `%s`:
+In PostgreSQL/Psycopg, a value can be bound with `%s`:
 
 ```python
 cur.execute(
@@ -121,19 +121,19 @@ cur.execute(
 )
 ```
 
-Tuy nhiên, lệnh sau không thể sử dụng placeholder để làm **tên schema**:
+However, the statement below cannot use a placeholder as a **schema name**:
 
 ```python
-# SAI về ngữ pháp và mục đích:
+# WRONG in both syntax and intent:
 cur.execute(
     "SELECT id FROM %s.orders WHERE id = %s",
     (schema_name, order_id),
 )
 ```
 
-Placeholder là **một biểu thức giá trị**, không phải token đại diện cho identifier, dấu chấm phân tách, tên bảng hoặc phần SQL tùy ý. Database cần phân tích các tên đối tượng khi xây dựng truy vấn; một string value không trở thành tên schema hợp lệ chỉ bằng cách bind.
+A placeholder is **a value expression**, not a token representing an identifier, a dot separator, a table name, or arbitrary SQL syntax. The database must resolve object names when planning the query; a string value does not become a valid schema name merely by binding it.
 
-Giải pháp là dùng **API dựng cấu trúc SQL an toàn theo dialect/driver** và lựa chọn identifier từ metadata đã được phân quyền. Trong Psycopg 3, `psycopg.sql.Identifier` đảm nhận việc quote identifier đúng chuẩn PostgreSQL:
+The solution is to use **a dialect/driver-appropriate safe SQL construction API** and draw identifiers from authorized metadata. In Psycopg 3, `psycopg.sql.Identifier` handles identifier quoting per PostgreSQL rules:
 
 ```python
 from psycopg import sql
@@ -147,22 +147,22 @@ with conn.cursor() as cur:
     row = cur.fetchone()
 ```
 
-`sql.Identifier(schema_name, "orders")` tạo một **qualified identifier** gồm hai thành phần được quote riêng biệt, dạng `"tenant_a1"."orders"`. Không viết `sql.Identifier(schema_name + ".orders")`, vì cách đó sẽ coi cả chuỗi chứa dấu chấm như **một identifier duy nhất**.
+`sql.Identifier(schema_name, "orders")` produces a **qualified identifier** with two separately quoted components, such as `"tenant_a1"."orders"`. Never write `sql.Identifier(schema_name + ".orders")`, as that treats the entire dotted string as **a single identifier**.
 
-### Quote identifier khác với đặt dấu nháy cho literal
+### Identifier Quoting Differs From Literal Quoting
 
 ```text
 Identifier:  "tenant_a1"."orders"
 String data: 'tenant_a1'
 ```
 
-Nháy kép bảo vệ tên đối tượng theo quy tắc PostgreSQL; nháy đơn thường đánh dấu string literal. Không tự thêm nháy kép bằng `'"' + userInput + '"'` hoặc tự viết regex escape dấu nháy: dễ sai với dialect, thành phần tên và giới hạn định dạng. Ưu tiên API của driver/SQL builder đã được kiểm chứng.
+Double quotes protect object names under PostgreSQL rules; single quotes typically delimit string literals. Never manually add double quotes with `'"' + userInput + '"'` or write your own quote-escaping regex: it is easy to get wrong across dialects, multi-part names, and format edge cases. Prefer proven driver/SQL-builder APIs.
 
-**Identifier quoting chỉ ngăn chuỗi biến thành cú pháp SQL ngoài ý muốn. Nó không cấp quyền.** Nếu người dùng có thể chọn một tên schema hợp lệ nhưng không thuộc tenant của họ, API vẫn có lỗ hổng truy cập.
+**Identifier quoting only stops strings from becoming unintended SQL syntax. It does not grant authorization.** If a user can select a valid schema name that does not belong to their tenant, the API still has an access vulnerability.
 
-## 5. Ví dụ thực tế: truy vấn trong schema của tenant được cấp quyền
+## 5. Practical Example: Querying Within an Authorized Tenant's Schema
 
-Ví dụ Python dùng Psycopg 3. Chức năng `require_tenant_access` đại diện cho một service đã xác minh principal, tenant, membership và quyền thao tác, không phải một hàm chấp nhận mù quáng ID từ client:
+Python example using Psycopg 3. `require_tenant_access` represents a service that verifies the principal, tenant, membership, and operation permission, not a function blindly accepting an ID from the client:
 
 ```python
 from psycopg import sql
@@ -175,14 +175,14 @@ def list_orders_for_tenant(
 ) -> list[tuple]:
     allowed_statuses = {"new", "paid", "cancelled"}
     if requested_status not in allowed_statuses:
-        raise ValueError("Trạng thái đơn hàng không hợp lệ")
+        raise ValueError("Invalid order status")
 
-    # Service phân quyền: raise nếu principal không được truy cập tenant.
+    # Authorization service: raises if principal cannot access the tenant.
     tenant_id = require_tenant_access(
         principal, requested_tenant_id, action="orders.read"
     )
 
-    # Registry thuộc quyền quản lý của ứng dụng, không phải request.
+    # Registry is managed by the application, not the request.
     with conn.cursor() as cur:
         cur.execute(
             "SELECT schema_name FROM app_control.tenant_registry "
@@ -192,13 +192,13 @@ def list_orders_for_tenant(
         registry_row = cur.fetchone()
 
     if registry_row is None:
-        raise LookupError("Tenant chưa được cấp phát")
+        raise LookupError("Tenant not provisioned")
 
     schema_name = registry_row[0]
-    # Registry và quyền ghi mapping phải được bảo vệ ở tầng provisioning.
-    # Có thể kiểm tra thêm naming policy ở đây để phát hiện dữ liệu hỏng.
+    # Registry and mapping write access must be protected at the provisioning layer.
+    # An extra naming-policy check can be added here to catch corrupted metadata.
     if not isinstance(schema_name, str) or not schema_name.startswith("tenant_"):
-        raise RuntimeError("Metadata schema không hợp lệ")
+        raise RuntimeError("Invalid schema metadata")
 
     query = sql.SQL(
         "SELECT id, total_cents, created_at "
@@ -210,19 +210,19 @@ def list_orders_for_tenant(
         return cur.fetchall()
 ```
 
-Các phần `require_tenant_access`, `conn` và thiết kế registry là giả định, phục vụ mục đích giảng giải; chúng cần được triển khai phù hợp với hệ thống thực tế. Đặc biệt, `startswith("tenant_")` chỉ là một **kiểm tra vệ sinh metadata**, **không** xác minh quyền và không đủ để chứng minh tên schema có đúng định dạng nội bộ. Trong sản phẩm, nên định nghĩa chính sách tên chặt hơn (ví dụ mapping UUID nội bộ sang tên do provisioning tạo), giới hạn unique và khóa quyền cập nhật registry.
+`require_tenant_access`, `conn`, and the registry layout are illustrative and must be implemented to match the real system. In particular, `startswith("tenant_")` is only a **metadata sanity check**; it **does not** verify permissions and is insufficient to prove a schema name conforms to internal formatting rules. In production, define a stricter naming policy (e.g., mapping internal UUIDs to provisioning-generated names), enforce uniqueness, and lock down registry update privileges.
 
-Ở đây có ba rào chắn chính:
+There are three primary barriers here:
 
-1. **Authorization**: chỉ tenant được phép mới đi tới bước tra registry.
-2. **Identifier API**: mọi tên schema/table được quote theo quy tắc SQL, không bị diễn giải thành câu lệnh bổ sung.
-3. **Value binding**: `status` và `LIMIT` là tham số dữ liệu, không bị nội suy vào cú pháp.
+1. **Authorization**: only authorized tenants reach the registry lookup step.
+2. **Identifier API**: all schema/table names are quoted per SQL rules and cannot be interpreted as extra statements.
+3. **Value binding**: `status` and `LIMIT` are data parameters, never interpolated into syntax.
 
-Nếu cùng một người dùng được xem nhiều tenant, API cũng cần quyết định rõ có hỗ trợ chọn tenant chủ động hay không, và phải kiểm tra lại quyền mỗi lần thực hiện hành động nhạy cảm. Không dùng một `tenantId` cũ hoặc cache quyền không cập nhật làm bảo đảm mặc định cho mọi request.
+If a single user can view multiple tenants, the API must also clearly decide whether active tenant switching is supported and re-verify permissions on every sensitive action. Never rely on a stale `tenantId` or an unrefreshed permission cache as a blanket guarantee for all requests.
 
-## 6. Sinh tên schema ở bước provisioning, không ở mỗi request
+## 6. Generating Schema Names at Provisioning Time, Not Per Request
 
-Schema-per-tenant thường cần thao tác **cấp phát** (*provisioning*). Thay vì để client truyền tên schema tự do, server có thể tạo tên từ định danh nội bộ đã được chuẩn hóa hoặc từ một mã ngẫu nhiên duy nhất:
+Schema-per-tenant architectures require **provisioning**. Instead of letting clients supply free-form schema names, the server can generate names from a normalized internal identifier or a unique random ID:
 
 ```python
 import uuid
@@ -231,9 +231,9 @@ def new_schema_name() -> str:
     return "tenant_" + uuid.uuid4().hex
 ```
 
-Hàm trả về chuỗi ký tự thường, chỉ gồm tiền tố cố định và 32 chữ số hex, không chứa dấu chấm hoặc ký tự điều khiển. Tuy nhiên, tính an toàn toàn diện còn phụ thuộc vào việc **đăng ký mapping một cách nguyên tử**, kiểm tra trùng và quản lý vòng đời tenant.
+This returns a lowercase string containing only a fixed prefix and 32 hex digits, free of dots or control characters. Even so, end-to-end safety still depends on **atomically registering the mapping**, checking collisions, and managing the tenant lifecycle.
 
-Ví dụ phần DDL cho một tác vụ provisioning đã được phân quyền:
+Illustrative DDL fragment for an authorized provisioning task:
 
 ```python
 from psycopg import sql
@@ -256,96 +256,96 @@ with conn.cursor() as cur:
     )
 ```
 
-Đây chỉ là **lõi minh họa DDL**. Tác vụ triển khai thật cần giao dịch/provisioning workflow, migration version, phân quyền tạo schema, xử lý lỗi và rollback, cấp quyền cho runtime role, audit và cập nhật tenant registry sau khi cấp phát thành công. Không chạy `CREATE SCHEMA` trực tiếp từ request người dùng thông thường hoặc cho runtime API quyền quản trị database.
+This is only a **minimal DDL illustration**. Real implementations need transactional/provisioning workflows, migration versioning, schema-creation permissions, error handling and rollback, runtime role grants, auditing, and updating the tenant registry upon successful provisioning. Never run `CREATE SCHEMA` directly from ordinary user requests or grant DB admin privileges to the runtime API.
 
-Nếu tên schema là biến do người vận hành cung cấp trong một công cụ migration, vẫn phải dùng `Identifier` và kiểm tra nguồn lệnh; “công cụ nội bộ” không đảm bảo mọi biến đều là dữ liệu tin cậy.
+If a schema name is supplied by an operator in a migration tool, still use `Identifier` and validate the command source; being an "internal tool" does not guarantee every variable is trusted data.
 
-## 7. search_path: tránh phụ thuộc vào namespace ngầm định
+## 7. `search_path`: Avoiding Reliance on Implicit Namespaces
 
-PostgreSQL hỗ trợ `search_path` để chọn thứ tự tìm kiếm các đối tượng không được viết đầy đủ schema. Ví dụ:
+PostgreSQL uses `search_path` to choose the resolution order for objects written without an explicit schema. For example:
 
 ```sql
 SELECT id FROM orders;
 ```
 
-Tên `orders` trên có thể được resolve đến bảng khác nhau tùy `search_path` của session. Nếu một schema do vai trò ít tin cậy có quyền tạo đối tượng được đặt sớm trong `search_path`, các tên bảng, function hoặc đối tượng khác có thể bị **shadowing**: hệ thống dùng đối tượng khác với ý định.
+`orders` can resolve to different tables depending on the session's `search_path`. If a schema where a low-trust role can create objects appears earlier in `search_path`, table names, functions, or other objects can suffer **shadowing**: the system resolves an unintended object.
 
-Tình huống rủi ro:
+Risky scenario:
 
 ```text
-Kỳ vọng: app_control.audit_events
-Thực tế: search_path trỏ tới tenant_untrusted, app_control
-=> Tên audit_events không có schema qualification có thể resolve sai.
+Expected: app_control.audit_events
+Actual:   search_path points to tenant_untrusted, app_control
+=> Unqualified audit_events can resolve to the wrong object.
 ```
 
-Biện pháp:
+Defenses:
 
-- **Ưu tiên tên fully qualified** cho bảng quan trọng: `"schema"."table"` bằng API identifier, thay vì thay `search_path` theo request rồi gọi bảng không có schema.
-- Giới hạn quyền `CREATE` trong các schema xuất hiện ở search path của tài khoản runtime. Không đặt schema mà bên ít tin cậy có thể tạo object vào đường tìm kiếm của thao tác có quyền cao.
-- Xem xét quyền của các role, function `SECURITY DEFINER`, extension và temporary object; tránh để tên object không đầy đủ phụ thuộc vào một search path có thể bị chi phối ngoài ý muốn.
-- Nếu bắt buộc dùng `search_path`, thiết lập nó dưới quyền của code tin cậy, dùng nguyên tắc phạm vi transaction và reset đúng cách; không tin chuỗi được lấy từ client.
+- **Prefer fully qualified names** for critical tables: `"schema"."table"` via identifier APIs, rather than changing `search_path` per request and querying unqualified tables.
+- Restrict `CREATE` privileges on schemas appearing in the runtime account's search path. Never put a schema where low-trust parties can create objects ahead of high-privilege operations' resolution path.
+- Audit privileges of roles, `SECURITY DEFINER` functions, extensions, and temporary objects; prevent unqualified object names from depending on a manipulable search path.
+- If `search_path` must be used, set it from trusted code, scope it to the transaction, and reset it properly; never trust strings from clients.
 
-**Lưu ý:** không nên giải quyết vấn đề bằng cách đưa tên schema trực tiếp vào một chuỗi `SET search_path = ` rồi nối thêm input. Đó vẫn là việc đặt dữ liệu vào cú pháp SQL. Với trường hợp cần đổi đường tìm kiếm, nên tìm API/cơ chế SQL parameter hoặc identifier phù hợp với giao thức và kiểm soát quyền, đồng thời kiểm thử hành vi pool kết nối thực tế.
+**Note:** do not attempt to solve this by putting a schema name directly into a `SET search_path = ` string with input concatenation. That is still placing data into SQL syntax. When changing search paths is needed, use protocol-appropriate SQL parameters or identifier APIs, enforce privileges, and test real connection-pool behavior.
 
-## 8. Connection pooling và rò rỉ ngữ cảnh tenant
+## 8. Connection Pooling and Tenant Context Leakage
 
-Ứng dụng web thường tái sử dụng kết nối database qua pool. Nếu request A thiết lập `search_path` hoặc một biến session rồi trả kết nối về pool mà không reset, request B có thể vô tình thực thi trên **schema của A**. Rủi ro này tồn tại ngay cả khi tên schema được quote và người dùng không chèn được ký tự SQL.
+Web applications typically reuse database connections via a pool. If request A sets `search_path` or a session variable and returns the connection to the pool without resetting it, request B can accidentally execute against **A's schema**. This risk exists even when schema names are properly quoted and users cannot inject SQL characters.
 
 ```mermaid
 sequenceDiagram
-    participant A as Request tenant A
+    participant A as Tenant A Request
     participant P as Connection pool
     participant DB as PostgreSQL
-    participant B as Request tenant B
-    A->>P: Mượn connection #7
-    A->>DB: Đặt search_path theo tenant A
-    A->>P: Trả connection chưa reset
-    B->>P: Mượn connection #7
-    B->>DB: Query bảng orders không qualified
-    DB-->>B: Nguy cơ đọc nhầm schema tenant A
+    participant B as Tenant B Request
+    A->>P: Borrow connection #7
+    A->>DB: Set search_path to tenant A
+    A->>P: Return connection un-reset
+    B->>P: Borrow connection #7
+    B->>DB: Query unqualified orders table
+    DB-->>B: Risk of mistakenly reading tenant A schema
 ```
 
-Thực hành khuyến nghị:
+Recommended practices:
 
-1. Tốt nhất, đưa schema vào **fully qualified identifier của mỗi câu truy vấn** và hạn chế tối đa state phụ thuộc request trong session.
-2. Nếu cần cấu hình theo transaction, dùng lệnh và API tương ứng để thiết lập trong phạm vi transaction, quản lý `commit`/`rollback` nhất quán, kiểm tra behavior khi exception và khi pool trả kết nối.
-3. Không dựa vào cơ chế reset mặc định mà chưa kiểm thử phiên bản pool/driver đang dùng; bảo đảm cả `search_path`, temporary table, role hoặc biến session nhạy cảm đều không rò rỉ.
-4. Tại background job và hệ thống bất đồng bộ, truyền **tenant context đã xác minh** một cách tường minh; không dựa vào global mutable variable hay thread-local bị dùng sai.
-5. Thực hiện test xen kẽ tenant A/B trên cùng pool, kể cả khi request bị lỗi hoặc transaction rollback.
+1. Ideally, include the schema in **a fully qualified identifier on every query** and minimize request-dependent session state.
+2. If transaction-scoped configuration is needed, use the appropriate statements and APIs, manage `commit`/`rollback` consistently, and verify behavior on exceptions and pool return.
+3. Never rely on default pool reset mechanisms without testing your exact pool/driver version; ensure `search_path`, temporary tables, roles, and sensitive session variables cannot leak.
+4. In background jobs and async systems, pass the **verified tenant context** explicitly; never rely on global mutable variables or misused thread-locals.
+5. Run tests interleaving tenant A/B on the same pool, including after failed requests or rolled-back transactions.
 
-Với PostgreSQL, `SET LOCAL` trong transaction có phạm vi khác với `SET` ở mức session. Tuy nhiên, việc chọn cơ chế nào phải dựa trên hạ tầng/driver cụ thể; dùng fully qualified names thường đơn giản hơn để giữ ranh giới truy vấn rõ ràng.
+In PostgreSQL, `SET LOCAL` inside a transaction differs in scope from session-level `SET`. Still, the right mechanism depends on your exact infrastructure/driver; using fully qualified names is usually simpler for keeping query boundaries explicit.
 
-## 9. Database privileges: lớp bảo vệ ngoài ứng dụng
+## 9. Database Privileges: Defense Outside the Application
 
-Schema là không gian tên, **không tự động là ranh giới phân quyền tuyệt đối**. Quyền truy cập phải được cấu hình cho vai trò database.
+A schema is a namespace—it **is not automatically an absolute authorization boundary**. Access privileges must be configured on database roles.
 
-Trong PostgreSQL, `USAGE` trên một schema cho phép role phân giải tên object trong schema, nhưng để đọc bảng còn cần quyền như `SELECT` trên bảng đó. `CREATE` trên schema cho phép tạo object trong schema và phải được giới hạn chặt.
+In PostgreSQL, `USAGE` on a schema lets a role resolve object names within that schema, yet reading a table still requires privileges like `SELECT` on that table. `CREATE` on a schema allows creating objects in that schema and must be tightly restricted.
 
-| Quyền/thiết lập | Rủi ro khi cấp quá rộng | Hướng phòng vệ |
+| Privilege / Setting | Risk When Over-Granted | Defense Direction |
 | --- | --- | --- |
-| `USAGE` trên schema | Có thể phân giải tên object, kết hợp quyền bảng không mong muốn | Chỉ cấp cho runtime role cần truy cập |
-| `SELECT/INSERT/UPDATE/DELETE` trên bảng | Truy cập/sửa dữ liệu của tenant khác khi app có lỗi | Quyền tối thiểu; cân nhắc role riêng theo tenant hoặc tier |
-| `CREATE` trên schema | Tạo object shadowing/khác ý định | Chỉ cấp cho provisioning/migration role tin cậy |
-| Quyền DDL/owner/superuser | Thay schema, policy, object tùy ý | Không dùng role quản trị trong xử lý API thường |
-| `search_path` có schema không đáng tin | Object không qualified bị resolve sai | Fully qualified names và kiểm soát CREATE |
+| `USAGE` on schema | Enables resolving object names alongside unintended table grants | Grant only to runtime roles requiring access |
+| `SELECT/INSERT/UPDATE/DELETE` on table | Reading/modifying another tenant's data during app bugs | Least privilege; consider per-tenant or tier-scoped roles |
+| `CREATE` on schema | Creating shadowing or unintended objects | Grant only to trusted provisioning/migration roles |
+| DDL/owner/superuser rights | Altering schemas, policies, or objects arbitrarily | Never use admin roles in standard API handlers |
+| `search_path` containing untrusted schema | Unqualified objects resolve to wrong target | Fully qualified names and strict `CREATE` control |
 
-Một runtime role chung được cấp quyền đọc tất cả schema có thể vẫn phục vụ hệ thống nhưng làm tăng **blast radius** nếu ứng dụng bị lỗi logic hoặc bị chiếm quyền. Đối với hệ thống cần cách ly mạnh, có thể dùng role/credential theo tenant, database riêng hoặc hạ tầng cô lập khác. Kiến trúc schema-per-tenant chỉ là **một lựa chọn thiết kế**, không thay thế phân quyền và chính sách bảo vệ dữ liệu.
+A single shared runtime role granted read access to all schemas can still operate the system, yet expands the **blast radius** if the application suffers a logic flaw or compromise. Systems requiring stronger isolation can use per-tenant roles/credentials, separate databases, or deeper infrastructure isolation. Schema-per-tenant is merely **one architectural choice**, not a substitute for authorization and data-protection policies.
 
-**Row-level security (RLS)** áp dụng chính sách cấp hàng trong bảng và có thể hữu ích khi nhiều tenant dùng chung bảng; nó không tự giải quyết việc caller được truy cập **schema nào** trong mô hình schema-per-tenant. Hai chiến lược có phạm vi khác nhau.
+**Row-level security (RLS)** enforces row-level policies inside a table and helps when tenants share tables; it does not automatically control which **schema** a caller may access in a schema-per-tenant design. The two strategies have different scopes.
 
-## 10. Migration và DDL động an toàn
+## 10. Safe Migrations and Dynamic DDL
 
-Đổi cấu trúc bảng cho nhiều schema đòi hỏi quản lý phiên bản. Một lỗi phổ biến là dựng `ALTER TABLE` hay `CREATE INDEX` bằng cách ghép `schema_name` từ một file hoặc bảng cấu hình không được kiểm soát.
+Updating table structures across many schemas requires version management. A common mistake is assembling `ALTER TABLE` or `CREATE INDEX` by concatenating `schema_name` from an uncontrolled file or config table.
 
-Nguyên tắc:
+Principles:
 
-1. Chạy migration bằng một **role chuyên dụng** có quyền cần thiết, tách với tài khoản runtime xử lý HTTP.
-2. Danh sách tenant và schema đến từ registry đã xác minh, không từ query string tùy ý.
-3. Dựng identifier bằng builder của driver, còn giá trị cấu hình được bind khi SQL cho phép. Không tự quote tên chứa dấu chấm.
-4. Ghi version migration và kết quả từng tenant; tổ chức retry, lock và rollback phù hợp để không để các tenant ở trạng thái khó kiểm soát.
-5. Kiểm soát quyền DDL của extension, function, trigger và default privileges; đánh giá tác động khi ứng dụng phải hỗ trợ đồng thời nhiều phiên bản schema.
+1. Run migrations with a **dedicated role** holding required privileges, separate from the HTTP runtime account.
+2. Source the tenant and schema list from a verified registry, never arbitrary query strings.
+3. Build identifiers with the driver's builder, while binding configuration values when SQL permits. Never manually quote dotted names.
+4. Record migration versions and per-tenant status; implement retries, locking, and appropriate rollbacks so tenants are not left in inconsistent states.
+5. Control DDL privileges for extensions, functions, triggers, and default privileges; assess the impact when the application must support multiple schema versions simultaneously.
 
-Ví dụ minh họa một câu DDL an toàn về **cú pháp tên đối tượng**:
+Illustrative DDL statement safe regarding **object-name syntax**:
 
 ```python
 from psycopg import sql
@@ -357,15 +357,15 @@ def add_order_source_column(cur, trusted_schema: str):
     cur.execute(statement)
 ```
 
-Hàm này **không** nên nhận `trusted_schema` trực tiếp từ request công khai. Nó phải được gọi từ migration job được cấp quyền sau khi chọn tenant và version phù hợp. `Identifier` ngăn tên schema làm biến dạng câu SQL, nhưng không ngăn migration chạy nhầm một schema hợp lệ khác nếu registry hoặc authorization sai.
+This function must **never** accept `trusted_schema` directly from a public request. It should be called by an authorized migration job after selecting the tenant and target version. `Identifier` prevents the schema name from warping SQL syntax, yet does not stop a migration from hitting the wrong valid schema if the registry or authorization is flawed.
 
-### Quyền của SECURITY DEFINER và function
+### `SECURITY DEFINER` and Function Privileges
 
-Với PostgreSQL, function `SECURITY DEFINER` chạy trong ngữ cảnh quyền của chủ sở hữu function. Khi function tham chiếu object không qualified hoặc sử dụng dynamic SQL, `search_path` không đáng tin có thể làm thay đổi object được gọi. Khi phát triển function có đặc quyền, cần dùng schema qualification, đặt search path an toàn theo khuyến nghị của PostgreSQL, hạn chế quyền thực thi và parameterize SQL động. Không coi việc gọi function thông qua parameterized query là đủ nếu bên trong function có ghép SQL.
+In PostgreSQL, `SECURITY DEFINER` functions run with the privileges of the function owner. When a function references unqualified objects or uses dynamic SQL, an untrusted `search_path` can redirect which object is invoked. When authoring privileged functions, use schema qualification, set a safe `search_path` per PostgreSQL guidance, restrict `EXECUTE` privileges, and parameterize dynamic SQL. Never assume calling a function via a parameterized query is enough if the function itself concatenates SQL internally.
 
-## 11. Dynamic schema trong ORM và query builder
+## 11. Dynamic Schema in ORMs and Query Builders
 
-ORM có thể cung cấp các API biểu diễn schema/table bằng metadata thay vì tự ghép string. Ví dụ, một query builder thường hỗ trợ thuộc tính `schema` hoặc namespace và tự quote identifier khi sinh SQL.
+ORMs can provide APIs representing schemas/tables via metadata instead of manual string concatenation. For instance, a query builder often supports a `schema` or namespace option and automatically quotes identifiers when generating SQL.
 
 ```text
 Pseudocode:
@@ -376,87 +376,87 @@ Pseudocode:
     db.execute(query)
 ```
 
-Mã trên chỉ mô tả ý tưởng; tên phương thức thay đổi theo ORM. Đừng mặc định ORM tự phân quyền tenant hoặc mọi API hỗ trợ parameterization giống nhau. Cần kiểm tra:
+This pseudocode illustrates the idea; method names vary by ORM. Never assume an ORM enforces tenant authorization automatically or handles parameterization identically across all APIs. Check:
 
-- API `schema`/table-name có **quote identifier** thật sự hay nối chuỗi thô.
-- Những API `raw`, `literal`, native SQL hoặc expression fragment có nhận chuỗi từ request hay không.
-- Cách ORM cache mapping/model hoặc prepared plan có thể lẫn schema giữa các tenant nếu cache key thiếu tenant.
-- Session/connection pool của ORM có giữ `search_path` hoặc role tenant giữa các request hay không.
-- Migration tool có áp dụng đúng schema mapping và danh sách tenant đã cấp phát hay không.
+- Whether the `schema`/table-name API genuinely **quotes identifiers** or concatenates raw strings.
+- Whether `raw`, `literal`, native SQL, or expression-fragment APIs accept strings from requests.
+- Whether ORM mapping/model caches or prepared statement plans can mix schemas across tenants if cache keys omit tenant identity.
+- Whether the ORM's session/connection pool retains `search_path` or tenant roles across requests.
+- Whether migration tools apply the correct schema mapping and provisioned tenant list.
 
-Một số framework hỗ trợ `schema_translate_map` hoặc cơ chế tương đương. Đây là tiện ích để chuyển namespace khi sinh SQL, **không phải giấy chứng nhận bảo mật**: vẫn phải bảo vệ nguồn schema, quyền của tài khoản database và vòng đời session.
+Some frameworks offer `schema_translate_map` or similar mechanisms. These are utilities for switching namespaces during SQL generation, **not security guarantees**: you must still protect the schema source, DB account privileges, and session lifecycle.
 
-## 12. Rủi ro khác: tên hợp lệ nhưng quyết định sai
+## 12. Other Risks: Valid Names, Wrong Decisions
 
-Không phải mọi lỗ hổng trong dynamic schema đều do ký tự injection. Các trường hợp phổ biến gồm:
+Not every vulnerability in dynamic schemas stems from injection characters. Common failures include:
 
-- **Cross-tenant access:** người dùng tenant A gửi `tenantId` của B; nếu server chỉ kiểm tra schema tồn tại thì có thể đọc dữ liệu B.
-- **Registry poisoning:** một tác vụ quản trị hoặc import cho phép sửa `schema_name` của tenant; câu query dùng identifier quoting hoàn toàn đúng nhưng trỏ sai dữ liệu.
-- **Search-path confusion:** truy vấn không qualified lấy bảng khác sau khi session đã thay đường tìm kiếm.
-- **Connection reuse leak:** request mới mượn connection còn role/search_path của request trước.
-- **Identifier collision:** cách chuyển đổi tenant ID sang schema name bị cắt, không unique hoặc thay đổi quy tắc chữ hoa/thường, dẫn đến nhiều tenant cùng trỏ một schema.
-- **DDL privilege escalation:** endpoint hỗ trợ tùy biến schema nhưng chạy bằng database owner/superuser.
-- **Dynamic query structure:** ứng dụng đã quote schema nhưng vẫn ghép `sortBy`, `filter` hay tên cột động trực tiếp từ input.
-- **Second-order injection:** một schema name hoặc SQL fragment được lưu trong registry bằng truy vấn an toàn, nhưng được job khác ghép vào SQL text khi sử dụng lại.
+- **Cross-tenant access:** a tenant A user submits B's `tenantId`; if the server only checks that the schema exists, it can read B's data.
+- **Registry poisoning:** an admin or import task allows editing a tenant's `schema_name`; the query quotes identifiers flawlessly yet points to the wrong data.
+- **Search-path confusion:** an unqualified query resolves a different table after the session altered its search path.
+- **Connection reuse leak:** a new request borrows a connection retaining the previous request's role or `search_path`.
+- **Identifier collision:** transforming a tenant ID into a schema name truncates, lacks uniqueness, or alters casing rules, causing multiple tenants to map to one schema.
+- **DDL privilege escalation:** an endpoint supporting custom schemas runs as a database owner/superuser.
+- **Dynamic query structure:** the app quotes the schema yet still concatenates `sortBy`, `filter`, or dynamic column names directly from input.
+- **Second-order injection:** a schema name or SQL fragment stored safely in the registry is later concatenated into SQL text by another job.
 
-Cần phân biệt rõ từng loại: **identifier quoting** bảo vệ cú pháp; **registry integrity và authorization** bảo vệ đối tượng được chọn; **DB permissions và connection lifecycle** bảo vệ phạm vi thực thi; **parameter binding** bảo vệ các giá trị.
+Keep each control distinct: **identifier quoting** protects syntax; **registry integrity and authorization** protect object selection; **DB permissions and connection lifecycle** protect execution scope; **parameter binding** protects values.
 
-## 13. Checklist thiết kế API có schema động
+## 13. Design Checklist for Dynamic Schema APIs
 
-| Câu hỏi review | Cách làm cần đạt |
+| Review Question | Target Practice |
 | --- | --- |
-| Client có gửi schema name trực tiếp không? | Không làm nguồn có thẩm quyền; dùng tenant ID và lookup registry sau authorization |
-| Quyền tenant được kiểm tra ở đâu? | Mỗi thao tác kiểm tra membership/role đối với tenant đã chọn |
-| Schema name được sinh ra thế nào? | Do provisioning có quyền, có unique, naming policy và mapping toàn vẹn |
-| Identifier đi vào SQL bằng cách nào? | API `Identifier`/SQL builder đúng dialect, quote từng thành phần |
-| Value như order ID/status được xử lý thế nào? | Schema validation rồi bind bằng placeholder |
-| Có `ORDER BY`, tên cột/table động khác không? | Enum/allowlist và mảnh SQL hằng của server |
-| Có dựa vào `search_path` không? | Ưu tiên qualified names; nếu có thì quản lý scope/reset/pool |
-| Database role có những quyền gì? | Quyền tối thiểu; DDL tách khỏi runtime |
-| Có thể đọc schema tenant khác nếu lỗi app không? | Đánh giá cách ly qua DB role, network, monitoring và test chéo tenant |
-| ORM/driver có raw escape hatch không? | Audit, giới hạn sử dụng, kiểm tra quoting/binding thực tế |
-| Có truy vấn trong job nền/migration không? | Cùng nguyên tắc quyền, registry và builder như luồng API |
-| Lỗi và log có lộ tên schema/SQL/secret không? | Xử lý lỗi nhất quán, log có cấu trúc, che dữ liệu nhạy cảm |
+| Does the client send schema names directly? | Never as an authoritative source; use tenant ID and registry lookup after authorization |
+| Where are tenant permissions checked? | Every operation checks membership/role for the selected tenant |
+| How are schema names generated? | By authorized provisioning, with uniqueness, naming policy, and mapping integrity |
+| How do identifiers enter SQL? | Dialect-accurate `Identifier`/SQL builder API, quoting each component |
+| How are values like order ID/status handled? | Schema validation followed by placeholder binding |
+| Are there dynamic `ORDER BY`, columns, or tables? | Enums/allowlists and server-constant SQL fragments |
+| Does it rely on `search_path`? | Prefer qualified names; if used, manage scope/reset/pool |
+| What privileges does the database role hold? | Least privilege; DDL separated from runtime |
+| Can an app bug read another tenant's schema? | Assess isolation via DB roles, network, monitoring, and cross-tenant tests |
+| Do ORMs/drivers have raw escape hatches? | Audit, restrict usage, verify actual quoting/binding |
+| Do background jobs/migrations run queries? | Same authorization, registry, and builder rules as API paths |
+| Do errors/logs leak schemas, SQL, or secrets? | Consistent error handling, structured logs, redact sensitive data |
 
-Việc dùng schema-per-tenant đôi khi làm tăng chi phí migration, quản lý connection và object count. Khi chọn kiến trúc, hãy cân nhắc giữa chung bảng kèm `tenant_id`/RLS, schema-per-tenant và database-per-tenant theo yêu cầu phân lập, vận hành và hiệu năng. Không có lựa chọn nào thay thế được kiểm tra quyền ở ứng dụng.
+Using schema-per-tenant can increase migration overhead, connection management complexity, and object counts. When choosing an architecture, weigh shared tables with `tenant_id`/RLS, schema-per-tenant, and database-per-tenant against isolation, operational, and performance needs. No architecture replaces application-level authorization checks.
 
-## 14. Kiểm thử bảo mật cho dynamic schema
+## 14. Security Testing for Dynamic Schemas
 
-Các thử nghiệm chỉ thực hiện trong môi trường được phép, với hai tenant mẫu có dữ liệu phân biệt rõ. Cần quan sát **schema/table thực tế được truy vấn**, quyền database và kết quả nghiệp vụ, không chỉ HTTP status.
+Run tests only in authorized environments, using two sample tenants with clearly distinguishable data. Observe **the actual schema/table queried**, database privileges, and business outcomes—not merely HTTP status codes.
 
-| Tình huống | Đầu vào/thao tác thử | Kỳ vọng |
+| Scenario | Test Input / Action | Expectation |
 | --- | --- | --- |
-| Tenant hợp lệ | Principal A yêu cầu tenant A | Chỉ đọc schema A, dữ liệu đúng quyền |
-| Truy cập chéo tenant | Principal A yêu cầu tenant B | Từ chối tại authorization, không truy vấn B |
-| Header schema giả | `X-Tenant-Schema: tenant_b2` | Không ảnh hưởng schema được chọn |
-| Tên schema có ký tự đặc biệt | Registry kiểm thử chứa dấu nháy, dấu chấm hoặc khoảng trắng | Không thoát khỏi identifier; có thể từ chối theo naming policy |
-| Dấu chấm trong schema | Registry giả lập tên `tenant.a` | Nếu được chấp nhận, phải coi là **một schema name**, không tự chia làm schema.table |
-| Giá trị SQL injection | `status` chứa dấu nháy/toán tử | Vẫn là bound value, không đổi SQL predicate |
-| ORDER BY injection | `sortBy` chứa SQL fragment | Bị từ chối nếu ngoài allowlist |
-| Schema không tồn tại | Tenant có mapping lỗi hoặc chưa provision | Trả lỗi kiểm soát, không fallback sang `public` hoặc schema khác |
-| Tenant bị khóa | Registry `is_active = FALSE` | Không truy cập dù tên schema còn tồn tại |
-| Pool tái sử dụng | Truy vấn A rồi B trên cùng connection | B không đọc nhầm dữ liệu A, kể cả sau lỗi/rollback |
-| Quyền CREATE sai | Runtime role thử tạo object ngoài nhiệm vụ | Database từ chối; runtime không có quyền DDL |
-| Search-path shadowing | Tạo object giả trong schema ít tin cậy ở test DB | Query quan trọng vẫn resolve đúng object |
-| Migration nhiều tenant | Cập nhật từng schema theo danh sách cấp quyền | Không nhảy tenant hoặc sửa schema ngoài registry |
-| Registry bị thay đổi | Giả lập mapping sai trong môi trường test | Phát hiện sai chính sách/không ghi đè âm thầm |
-| ORM session cache | Luân phiên tenant với cùng ORM session/pool | SQL và mapping không giữ nhầm schema |
+| Valid tenant | Principal A requests tenant A | Reads only schema A, authorized data |
+| Cross-tenant access | Principal A requests tenant B | Rejected at authorization, never queries B |
+| Spoofed schema header | `X-Tenant-Schema: tenant_b2` | Has zero effect on selected schema |
+| Special chars in schema name | Test registry containing quotes, dots, or spaces | Cannot break out of identifier; optionally rejected by naming policy |
+| Dot in schema name | Simulated registry name `tenant.a` | If accepted, treated as **one schema name**, never split into schema.table |
+| SQL injection values | `status` containing quotes/operators | Remains a bound value, never alters SQL predicate |
+| `ORDER BY` injection | `sortBy` containing SQL fragment | Rejected as outside allowlist |
+| Nonexistent schema | Tenant with broken mapping or unprovisioned | Controlled error, never falls back to `public` or another schema |
+| Disabled tenant | Registry `is_active = FALSE` | Access denied even if schema still exists |
+| Pool reuse | Query A then B on the same connection | B never mistakenly reads A's data, even after errors/rollbacks |
+| Wrong `CREATE` privileges | Runtime role tries creating out-of-scope objects | Denied by database; runtime lacks DDL privileges |
+| Search-path shadowing | Create decoy object in low-trust schema in test DB | Critical queries still resolve the right object |
+| Multi-tenant migration | Update schemas from provisioned list | Never skips a tenant or modifies out-of-registry schemas |
+| Altered registry | Simulate tampered mapping in test env | Policy violation detected / no silent overwrite |
+| ORM session cache | Alternate tenants on the same ORM session/pool | SQL and mappings do not retain the wrong schema |
 
-### Gợi ý kiểm thử tự động
+### Automated Testing Suggestions
 
-Một test tích hợp có thể thiết lập bảng `orders` cho tenant A và B với dữ liệu nhận diện khác nhau. Đăng nhập bằng principal chỉ thuộc A, gọi API với hai tenant ID và xác minh:
+An integration test can set up `orders` tables for tenants A and B with distinct identifiable rows. Authenticate as a principal belonging only to A, call the API with both tenant IDs, and verify:
 
-1. Tenant A trả đúng dòng của A.
-2. Tenant B bị từ chối, dù `tenantId` có đúng định dạng và B thực sự tồn tại.
-3. Nếu thêm `X-Tenant-Schema` do client tự tạo, kết quả không đổi.
-4. Nếu query chứa dấu nháy hoặc chuỗi giống SQL ở field dữ liệu, cấu trúc truy vấn vẫn giữ nguyên.
-5. Sau request A bị lỗi, request B vẫn dùng schema và quyền đúng khi mượn connection từ pool.
+1. Tenant A returns A's exact rows.
+2. Tenant B is rejected, even though `tenantId` is properly formatted and B genuinely exists.
+3. Adding a client-forged `X-Tenant-Schema` header does not alter the outcome.
+4. Sending quotes or SQL-like strings in data fields leaves the query structure unchanged.
+5. After request A fails, request B still gets the right schema and permissions when borrowing a connection from the pool.
 
-Đối với thử nghiệm ở repository, có thể kiểm tra statement được tạo có qualified identifier đúng, còn `status`, `orderId` được chuyển dưới dạng tham số riêng. Không log thông tin xác thực hoặc dữ liệu cá nhân thật.
+At the repository layer, verify that generated statements carry proper qualified identifiers while `status` and `orderId` are passed as separate parameters. Never log real credentials or personal data.
 
-## 15. Bài tập tình huống: API báo cáo nhiều tenant
+## 15. Case Study: Multi-Tenant Reporting API
 
-Một endpoint báo cáo nhận:
+A reporting endpoint receives:
 
 ```http
 GET /reports?tenantId=tenant-b&sort=created_at%20DESC HTTP/1.1
@@ -464,43 +464,43 @@ Host: api.example.test
 X-Database-Schema: tenant_b
 ```
 
-Code hiện tại:
+Current code:
 
 ```python
-# KHÔNG AN TOÀN — minh họa các lỗi cần phát hiện.
+# UNSAFE — illustrates flaws to identify.
 schema = request.headers["X-Database-Schema"]
 sort = request.args["sort"]
 sql_text = f"SELECT * FROM {schema}.invoices ORDER BY {sort}"
 cur.execute(sql_text)
 ```
 
-Service dùng một tài khoản database có quyền đọc tất cả schema; trước đó nó cũng gọi `SET search_path` để phục vụ một tính năng khác và trả connection lại pool.
+The service uses a database account with read access to all schemas; earlier it also ran `SET search_path` for another feature and returned the connection to the pool.
 
-**Câu hỏi:** Hãy nêu các lỗi bảo mật chính và đề xuất thiết kế sửa, gồm cả các ca kiểm thử xác nhận không truy cập chéo tenant.
+**Questions:** Identify the main security flaws and propose a fixed design, including test cases verifying no cross-tenant access.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. `X-Database-Schema` là header client có thể tự đặt; không được lấy làm nguồn schema. Server phải xác thực principal, kiểm tra quyền đối với `tenantId`, rồi tra registry đã được bảo vệ.
-2. Tên schema là **identifier**: dựng `"schema"."invoices"` bằng API quote identifier của driver (ví dụ `sql.Identifier(schema_name, "invoices")`), không dùng f-string chứa tên raw.
-3. `sort` là một **mảnh cú pháp SQL**: chỉ nhận enum như `newest|oldest`, ánh xạ sang `created_at DESC|ASC` là hằng trong code. Nếu có các giá trị lọc khác, bind bằng placeholder.
-4. Runtime role có quyền đọc tất cả tenant làm tăng tác động nếu ứng dụng bị lỗi. Cần đánh giá giới hạn quyền hoặc cách ly DB role/credential theo tenant, tách tài khoản DDL và áp dụng audit.
-5. Không dùng `search_path` tồn dư trong connection pool để chọn schema. Ưu tiên qualified names và kiểm thử reset state sau lỗi, rollback, release connection.
-6. Từ chối tenant không có quyền, tenant inactive hoặc mapping không tồn tại; không fallback âm thầm sang `public`.
-7. Kiểm thử principal A yêu cầu schema B bằng header, query và job nền; thử sort ngoài allowlist, value có ký tự SQL và tái sử dụng connection A/B.
+1. `X-Database-Schema` is a client-controllable header; never treat it as the schema source. The server must authenticate the principal, verify authorization for `tenantId`, and look up a protected registry.
+2. Schema names are **identifiers**: construct `"schema"."invoices"` with the driver's identifier-quoting API (e.g., `sql.Identifier(schema_name, "invoices")`), never raw f-string interpolation.
+3. `sort` is a **SQL syntax fragment**: accept only an enum like `newest|oldest`, mapped to code constants `created_at DESC|ASC`. Bind any additional filter values via placeholders.
+4. A runtime role able to read all tenants increases impact if the app has bugs. Evaluate restricting privileges or isolating DB roles/credentials per tenant, separating DDL accounts, and adding auditing.
+5. Never rely on leftover `search_path` state in the connection pool to choose schemas. Prefer qualified names and test state resets across errors, rollbacks, and connection releases.
+6. Reject unauthorized tenants, inactive tenants, or missing mappings; never silently fall back to `public`.
+7. Test principal A requesting schema B via headers, query parameters, and background jobs; test out-of-allowlist sorts, SQL characters in values, and A/B connection reuse.
 
-Phác thảo câu truy vấn an toàn:
+Safe query sketch:
 
 ```python
 from psycopg import sql
 
-# schema_name do registry sau authorization trả về.
+# schema_name is returned by the registry after authorization.
 sort_map = {
     "newest": sql.SQL("created_at DESC"),
     "oldest": sql.SQL("created_at ASC"),
 }
 
 if sort_key not in sort_map:
-    raise ValueError("sort không hợp lệ")
+    raise ValueError("Invalid sort")
 
 statement = sql.SQL(
     "SELECT id, total_cents FROM {} "
@@ -514,8 +514,8 @@ with conn.cursor() as cur:
     rows = cur.fetchall()
 ```
 
-Trong ví dụ, `schema_name` phải đến từ registry có quyền kiểm soát, `sort_key` từ enum đã kiểm tra, `validated_status` là dữ liệu được bind, còn `conn` phải dùng tài khoản database phù hợp. Việc cú pháp SQL không còn bị injection **không tự chứng minh** người dùng được phép xem hóa đơn trong schema đó.
+In this example, `schema_name` must originate from an access-controlled registry, `sort_key` from a validated enum, `validated_status` as bound data, and `conn` must use an appropriate database account. Making SQL syntax immune to injection **does not automatically prove** the user is authorized to view invoices in that schema.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dynamic schema là bài toán chọn một phần cấu trúc SQL tại thời điểm chạy, không chỉ thay đổi một giá trị.** Placeholder dùng cho dữ liệu, còn tên schema/table là identifier phải được dựng bằng API quote identifier đúng dialect. Nguồn schema phải được suy ra sau **authorization** từ registry do hệ thống kiểm soát; không tin header hoặc request do client gửi. Kết hợp **fully qualified names**, kiểm soát `search_path`, quản lý connection pool, quyền database tối thiểu, migration có kiểm soát, validation và kiểm thử chéo tenant để giữ cả **ranh giới cú pháp SQL** lẫn **ranh giới dữ liệu giữa các tenant**.
+**Dynamic schema is the problem of choosing part of SQL structure at runtime, not merely changing a value.** Placeholders are for data, whereas schema/table names are identifiers that must be constructed using a dialect-accurate identifier-quoting API. The schema source must be derived after **authorization** from a system-controlled registry; never trust headers or client-sent parameters. Combine **fully qualified names**, `search_path` controls, connection pool hygiene, least-privilege DB accounts, controlled migrations, validation, and cross-tenant testing to preserve both **SQL syntax boundaries** and **tenant data boundaries**.

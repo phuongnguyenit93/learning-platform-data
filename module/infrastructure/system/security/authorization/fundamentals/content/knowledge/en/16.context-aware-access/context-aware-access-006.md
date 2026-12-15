@@ -1,136 +1,136 @@
-# MFA state: trạng thái xác thực đa yếu tố trong phân quyền theo ngữ cảnh
+# MFA State: Multi-Factor Authentication State in Context-Aware Authorization
 
-Một nhân viên đăng nhập vào ứng dụng báo cáo bằng mật khẩu và có đăng ký ứng dụng tạo mã OTP. Nhân viên được phép xem dữ liệu tổng hợp, nhưng khi yêu cầu **xuất dữ liệu lương** hệ thống yêu cầu xác thực đa yếu tố vừa thực hiện trong vòng 5 phút. Nếu backend chỉ đọc cờ `mfaEnabled=true` rồi cho phép xuất file, yêu cầu nhạy cảm có thể được thực hiện dù người dùng **chưa hoàn thành MFA trong phiên hiện tại**.
+An employee logs into a reporting application with a password and has an OTP authenticator app enrolled. The employee is allowed to view aggregated data, yet when requesting to **export payroll data**, the system requires multi-factor authentication completed within the last 5 minutes. If the backend only checks a `mfaEnabled=true` flag and allows the file export, the sensitive request can execute even though the user **has not completed MFA in the current session**.
 
-Ngược lại, một người đã hoàn thành MFA từ hôm trước có thể không đáp ứng điều kiện xác thực **đủ mới** để thay đổi quyền quản trị hôm nay. Một mã OTP đã nhập thành công cũng không tự chứng minh người đó được quyền trên tài nguyên của tenant khác.
+Conversely, someone who completed MFA yesterday may not satisfy the **fresh enough** authentication requirement to change admin permissions today. An OTP code entered successfully also does not prove the person holds permissions on resources in another tenant.
 
-Đây là lý do **MFA state** (trạng thái xác thực đa yếu tố) là một thuộc tính ngữ cảnh quan trọng khi ra quyết định authorization. Bài này hướng dẫn cách biểu diễn, xác minh và sử dụng trạng thái MFA trong mô hình **subject–action–resource–context**, đồng thời giữ ranh giới rõ ràng giữa **xác thực** và **cấp quyền**.
+This is why **MFA state** (multi-factor authentication state) is a crucial context attribute when making authorization decisions. This lesson shows how to represent, verify, and use MFA state in the **subject–action–resource–context** model while keeping a clear boundary between **authentication** and **authorization**.
 
-## 1. MFA state là gì và không phải là gì?
+## 1. What Is MFA State and What Is It Not?
 
-**Multi-Factor Authentication (MFA)** yêu cầu bằng chứng thuộc ít nhất hai loại yếu tố xác thực độc lập phù hợp, thường gồm:
+**Multi-Factor Authentication (MFA)** requires evidence from at least two independent, appropriate authentication factor categories, typically including:
 
-- **Điều người dùng biết:** mật khẩu, PIN.
-- **Điều người dùng sở hữu:** thiết bị hoặc bộ xác thực tạo mã dùng một lần, khóa bảo mật.
-- **Đặc điểm người dùng:** yếu tố sinh trắc học dùng trong cơ chế xác thực phù hợp.
+- **Something you know:** password, PIN.
+- **Something you have:** device or authenticator generating one-time codes, security key.
+- **Something you are:** biometric factor used within an appropriate authentication mechanism.
 
-Hai mật khẩu khác nhau **không phải** hai loại yếu tố. Có đăng ký một phương thức OTP nhưng chưa sử dụng nó trong phiên này **không có nghĩa** yêu cầu đã được xác thực đa yếu tố.
+Two different passwords **are not** two factor categories. Having an OTP method enrolled without using it in this session **does not mean** the request is multi-factor authenticated.
 
-Một số hệ thống sử dụng bộ xác thực đa yếu tố tích hợp, chẳng hạn một khóa bảo mật cần xác minh người dùng bằng PIN hoặc sinh trắc học. Khi thiết kế chính sách, cần xem **bằng chứng xác thực thực tế** và mức bảo đảm đã được bộ xác thực/nhà cung cấp danh tính xác minh, không đếm tùy ý số giao diện nhập liệu.
+Some systems use integrated multi-factor authenticators, such as a security key requiring user verification via PIN or biometrics. When designing policies, examine the **actual authentication evidence** and assurance level verified by the authenticator/identity provider, rather than arbitrarily counting input UI screens.
 
-### Bốn trạng thái dễ bị nhầm lẫn
+### Four Frequently Confused States
 
-| Trạng thái hoặc thuộc tính | Câu hỏi nó trả lời | Có đủ để cho action nhạy cảm? |
+| State or Attribute | Question It Answers | Sufficient for Sensitive Actions? |
 | --- | --- | --- |
-| **MFA enrolled / configured** | Tài khoản đã đăng ký phương thức MFA chưa? | **Không.** Chỉ nói có phương thức sẵn sàng sử dụng |
-| **MFA challenged / pending** | Hệ thống đã phát yêu cầu xác thực bổ sung chưa? | **Không.** Chưa có bằng chứng thành công |
-| **MFA verified / satisfied** | Người dùng đã hoàn tất kiểm tra MFA đáng tin trong một ngữ cảnh xác định chưa? | Có thể là **một điều kiện**, chưa đủ để cấp quyền |
-| **MFA fresh / assurance sufficient** | Lần kiểm tra đó còn đủ mới và đạt mức bảo đảm theo action hiện tại không? | Chỉ thỏa **điều kiện MFA**; vẫn phải xét quyền hành động, resource và tenant |
+| **MFA enrolled / configured** | Has the account registered an MFA method? | **No.** Only states a method is available to use |
+| **MFA challenged / pending** | Has the system issued an additional authentication challenge? | **No.** No proof of completion yet |
+| **MFA verified / satisfied** | Has the user completed a trustworthy MFA check in a defined context? | Can be **one condition**, insufficient by itself to grant access |
+| **MFA fresh / assurance sufficient** | Is that check still fresh enough and at the assurance level required for the current action? | Satisfies only the **MFA condition**; still must check action permission, resource, and tenant |
 
-Ngoài ra, hệ thống có thể lưu dấu việc yếu tố đã **bị thu hồi**, hết hiệu lực, phiên bị đăng xuất hoặc bằng chứng không còn đáng tin. Do đó trạng thái MFA không nên được rút gọn thành một boolean vĩnh viễn của user.
+In addition, the system may track whether the factor was **revoked**, expired, the session was logged out, or the evidence is no longer trustworthy. Therefore, MFA state should never be collapsed into a permanent per-user boolean.
 
-Ví dụ:
+Example:
 
 ```text
-user.mfaEnabled = true           // Đã đăng ký MFA, chưa chứng minh đã dùng.
-session.mfaVerifiedAt = null     // Phiên chưa hoàn tất MFA.
-stepUpChallenge.status = pending // Đang chờ; tuyệt đối chưa được Permit.
+user.mfaEnabled = true           // MFA enrolled, not yet proven used.
+session.mfaVerifiedAt = null     // Session has not completed MFA.
+stepUpChallenge.status = pending // Waiting; strictly must not Permit.
 
-session.mfaVerifiedAt = 10:00    // Bằng chứng đã hoàn thành lúc 10:00.
-request.now = 10:04             // Có thể còn mới cho action đòi <= 5 phút.
-request.now = 10:20             // Hết điều kiện freshness 5 phút.
+session.mfaVerifiedAt = 10:00    // Evidence completed at 10:00.
+request.now = 10:04             // May be fresh enough for action requiring <= 5 min.
+request.now = 10:20             // Fails 5-minute freshness condition.
 ```
 
-Ngưỡng 5 phút chỉ là **quy tắc giả định của ứng dụng minh họa**, không phải giới hạn bắt buộc chung cho mọi hệ thống.
+The 5-minute threshold is solely an **illustrative application rule**, not a mandatory universal limit for every system.
 
-## 2. MFA state thuộc nhóm context attribute của ABAC
+## 2. MFA State as an ABAC Context Attribute
 
-Trong **Attribute-Based Access Control (ABAC)**, quyết định phân quyền có thể phụ thuộc các thuộc tính:
+In **Attribute-Based Access Control (ABAC)**, an authorization decision can depend on attributes:
 
 ```text
 authorize(subject, action, resource, context)
     -> PERMIT | DENY | INDETERMINATE
 ```
 
-| Thành phần | Ví dụ thuộc tính | Vai trò trong quyết định |
+| Component | Example Attributes | Role in Decision |
 | --- | --- | --- |
-| **Subject** | `userId`, membership, role, clearance | Người gọi là ai, thuộc tenant/nhóm nào? |
-| **Action** | `report.read`, `report.export`, `member.role.assign` | Thao tác nào, yêu cầu bảo đảm gì? |
-| **Resource** | `reportId`, `tenantId`, `classification`, `state` | Tài nguyên cụ thể nào, có nhạy cảm không? |
-| **Context** | `mfaVerifiedAt`, mức assurance, session, thời gian hiện tại | Yêu cầu có bằng chứng xác thực bổ sung đủ mới và đúng ngữ cảnh không? |
+| **Subject** | `userId`, membership, role, clearance | Who is calling, and which tenant/group do they belong to? |
+| **Action** | `report.read`, `report.export`, `member.role.assign` | Which operation, and what assurance does it require? |
+| **Resource** | `reportId`, `tenantId`, `classification`, `state` | Which specific resource, and is it sensitive? |
+| **Context** | `mfaVerifiedAt`, assurance level, session, current time | Does the request have sufficiently fresh, context-bound supplementary authentication evidence? |
 
-Chính sách có thể viết:
+A policy can be written:
 
 ```text
-ALLOW report.export nếu:
-  user có membership active trong tenant của report
-  AND role/action permission cho phép export
-  AND user có quyền trên report cụ thể
-  AND classification và trạng thái resource phù hợp
-  AND purpose xuất dữ liệu đã được duyệt
-  AND MFA assurance đạt yêu cầu của action
-  AND MFA đủ mới, gắn với đúng user và phiên
-  AND các obligation bắt buộc đã được thực thi
+ALLOW report.export if:
+  user has an active membership in the report's tenant
+  AND role/action permission allows export
+  AND user has permission on the specific report
+  AND resource classification and state are appropriate
+  AND data export purpose has been approved
+  AND MFA assurance meets the action's requirement
+  AND MFA is fresh enough, bound to the right user and session
+  AND all mandatory obligations have been enforced
 
-Nếu một điều kiện bắt buộc không được chứng minh => không xuất báo cáo.
+If a mandatory condition is unproven => do not export report.
 ```
 
-**MFA không phải permission.** Một attacker đã kiểm soát tài khoản của tenant A và hoàn thành MFA vẫn không được xem báo cáo tenant B. Tương tự, một viewer hoàn thành MFA không tự có quyền `report.export` vốn chỉ dành cho analyst.
+**MFA is not a permission.** An attacker who compromises a tenant A account and completes MFA still cannot view tenant B reports. Likewise, a viewer who completes MFA does not automatically gain `report.export` reserved for analysts.
 
-### MFA và RBAC/ABAC phối hợp như thế nào?
+### How Do MFA and RBAC/ABAC Work Together?
 
-**RBAC** kiểm tra role có action cơ sở hay không; **ABAC** kiểm tra thuộc tính resource và context, trong đó MFA state có thể là một điều kiện. Quyền cấp từng đối tượng hoặc quan hệ nhóm tiếp tục giới hạn **resource nào** được dùng.
+**RBAC** checks whether the role holds the base action; **ABAC** checks resource and context attributes, where MFA state can be one condition. Object-level permissions or group relationships further restrict **which resource** can be used.
 
 ```mermaid
 flowchart TD
-    A["Request: report.export R-17"] --> B["Xác thực subject và membership"]
-    B --> C{"Role có export? Đúng tenant/object?"}
-    C -- "Không" --> D["DENY; không tiết lộ dữ liệu"]
-    C -- "Có" --> E{"Resource và purpose hợp lệ?"}
-    E -- "Không" --> D
-    E -- "Có" --> F{"MFA state đủ mới, đúng session, đủ assurance?"}
-    F -- "Không, có thể bổ sung" --> G["STEP_UP_REQUIRED; chưa export"]
-    F -- "Không thể xác minh do lỗi" --> H["INDETERMINATE; fail closed"]
-    F -- "Có" --> I["PERMIT nếu mọi policy khác thỏa"]
-    I --> J["PEP hoàn thành audit/masking/obligation"]
-    J --> K["Chỉ sau đó mới cấp dữ liệu"]
+    A["Request: report.export R-17"] --> B["Authenticate subject and membership"]
+    B --> C{"Role has export? Right tenant/object?"}
+    C -- "No" --> D["DENY; do not disclose data"]
+    C -- "Yes" --> E{"Resource and purpose valid?"}
+    E -- "No" --> D
+    E -- "Yes" --> F{"MFA state fresh enough, right session, sufficient assurance?"}
+    F -- "No, can be supplemented" --> G["STEP_UP_REQUIRED; do not export yet"]
+    F -- "Unverifiable due to error" --> H["INDETERMINATE; fail closed"]
+    F -- "Yes" --> I["PERMIT if all other policies hold"]
+    I --> J["PEP completes audit/masking/obligations"]
+    J --> K["Only then release data"]
 ```
 
-Đánh giá **quyền cơ sở** trước khi yêu cầu step-up giúp tránh phát tín hiệu cho người hoàn toàn không có quyền. Ví dụ người tenant B hỏi report R-17 của A nên nhận phản hồi từ chối/không tiết lộ tài nguyên, chứ không nhận lời nhắc MFA có thể xác nhận sự tồn tại của report A.
+Evaluating **base permissions** before requesting step-up prevents leaking signals to completely unauthorized users. For instance, someone in tenant B requesting A's report R-17 should receive a denial without disclosing the resource, rather than an MFA prompt that could confirm report A exists.
 
-## 3. Mô hình trạng thái: enrolled, challenge, verified, stale, revoked
+## 3. State Model: Enrolled, Challenge, Verified, Stale, Revoked
 
-Một mô hình đơn giản của quy trình MFA:
+A simple model of the MFA lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> no_evidence
-    no_evidence --> challenge_pending: action cần step-up
-    challenge_pending --> verified: xác minh thành công
-    challenge_pending --> no_evidence: thất bại/hết hạn/hủy
-    verified --> stale: vượt giới hạn freshness
-    verified --> invalid: session/grant/bằng chứng bị thu hồi
-    stale --> challenge_pending: yêu cầu step-up mới
-    invalid --> challenge_pending: bắt đầu lại theo policy
-    verified --> verified: request tiếp theo khi còn hiệu lực
+    no_evidence --> challenge_pending: action needs step-up
+    challenge_pending --> verified: verification succeeds
+    challenge_pending --> no_evidence: failed/expired/canceled
+    verified --> stale: exceeds freshness limit
+    verified --> invalid: session/grant/evidence revoked
+    stale --> challenge_pending: new step-up requested
+    invalid --> challenge_pending: restart per policy
+    verified --> verified: subsequent request while still valid
 ```
 
-Sơ đồ thể hiện **bằng chứng MFA cho phiên/yêu cầu**, không phải các trạng thái tài khoản bắt buộc. Trạng thái **enrolled** thường được quản lý độc lập: user có thể đang enrolled nhưng không có bằng chứng `verified` đủ điều kiện; hoặc có nhiều authenticator với assurance khác nhau.
+The diagram shows **session/request MFA evidence**, not mandatory account states. **Enrolled** state is typically managed independently: a user can be enrolled yet have no qualifying `verified` evidence; or they may have multiple authenticators with differing assurance levels.
 
-Các mốc cần định nghĩa rõ:
+Milestones that must be defined clearly:
 
-- **`verifiedAt`:** thời điểm phương thức MFA được xác minh thành công theo nguồn đáng tin.
-- **`expiresAt`:** thời hạn bằng chứng/phiên mà hệ thống cho phép dùng, có thể sớm hơn freshness.
-- **`now`:** thời điểm tin cậy phía server khi đánh giá.
-- **`assurance`:** mức bảo đảm hoặc loại phương thức đã được verifier chứng minh theo chính sách.
-- **Session binding:** bằng chứng thuộc đúng user và phiên/thiết bị/ngữ cảnh được ủy quyền sử dụng.
-- **Revocation:** khi phiên, authenticator hoặc grant bị vô hiệu hóa, bằng chứng liên quan cần được xử lý theo chính sách.
+- **`verifiedAt`:** timestamp when the MFA method was successfully verified per a trusted source.
+- **`expiresAt`:** lifetime of the evidence/session allowed by the system, which can be earlier than freshness.
+- **`now`:** trusted server-side timestamp at evaluation time.
+- **`assurance`:** assurance level or method category proven by the verifier per policy.
+- **Session binding:** evidence belongs to the exact user and authorized session/device/context.
+- **Revocation:** when a session, authenticator, or grant is invalidated, associated evidence must be handled per policy.
 
-Có thể tính “fresh” như sau:
+“Fresh” can be computed as:
 
 ```text
 fresh =
-  evidence tồn tại và được xác minh đáng tin
+  evidence exists and is reliably verified
   AND evidence.userId == authenticatedUser.id
   AND evidence.sessionId == currentSession.id
   AND now >= verifiedAt
@@ -138,137 +138,137 @@ fresh =
   AND (now - verifiedAt) <= maxAgeForAction
 ```
 
-Cần kiểm soát độ lệch đồng hồ và dữ liệu thời gian bất thường; không lấy `Date.now()` ở trình duyệt hoặc timestamp được client tự khai làm bằng chứng MFA.
+Control clock skew and anomalous time inputs; never use browser `Date.now()` or client-declared timestamps as MFA evidence.
 
-## 4. Mức assurance và khả năng chống phishing
+## 4. Assurance Levels and Phishing Resistance
 
-Không phải mọi phương thức MFA có mức đảm bảo giống nhau, dù tất cả đều có thể đáp ứng chính sách MFA thông thường khi được triển khai đúng.
+Not all MFA methods offer the same assurance level, even though all can satisfy ordinary MFA policies when properly implemented.
 
-| Phương thức / tín hiệu | Bằng chứng có thể cung cấp | Lưu ý khi dùng trong policy |
+| Method / Signal | Evidence It Can Provide | Policy Usage Notes |
 | --- | --- | --- |
-| **TOTP trên authenticator** | Mã dùng một lần từ yếu tố sở hữu kết hợp yếu tố còn lại | Có thể bị phishing; phải xác minh, giới hạn thử sai và chống replay |
-| **SMS OTP** | Mã gửi đến số điện thoại đã đăng ký | Có rủi ro chuyển số/SIM swap, phishing; không mặc định mức bảo đảm cao |
-| **WebAuthn/FIDO2** | Xác thực mật mã khóa công khai với kiểm tra origin/RP/challenge phù hợp | Có thể đạt tính chống phishing theo đặc tính giao thức khi **verifier triển khai và đánh giá đúng** |
-| **Push approval** | Người dùng phản hồi thách thức trên thiết bị đã đăng ký | Cần phòng chống push fatigue, phê duyệt nhầm và phishing |
-| **Recovery code** | Cơ chế khôi phục truy cập | Không tự coi tương đương lần MFA mạnh nếu policy không cho phép |
-| **Remembered device** | Tín hiệu thiết bị từng được tin cậy | Không mặc nhiên là MFA vừa thực hiện hoặc đủ bảo đảm cho action nhạy cảm |
+| **Authenticator TOTP** | One-time code from possession factor combined with other factor | Susceptible to phishing; must verify, rate-limit attempts, and prevent replay |
+| **SMS OTP** | Code sent to registered phone number | Carries SIM-swap/porting and phishing risks; do not default to high assurance |
+| **WebAuthn/FIDO2** | Public-key cryptographic auth with proper origin/RP/challenge checks | Can achieve phishing resistance per protocol properties when **verifier implements and evaluates properly** |
+| **Push approval** | User responds to challenge on registered device | Must guard against push fatigue, accidental approvals, and phishing |
+| **Recovery code** | Access recovery mechanism | Do not treat automatically as equivalent to strong MFA unless policy allows |
+| **Remembered device** | Signal that device was previously trusted | Not inherently equivalent to freshly performed MFA or sufficient assurance for sensitive actions |
 
-**Phishing-resistant** không phải một nhãn boolean client muốn đặt là được. Nếu chính sách yêu cầu mức chống phishing, server hoặc nhà cung cấp danh tính tin cậy phải kiểm tra phương thức, tham số giao thức và các điều kiện để xác định mức assurance.
+**Phishing-resistant** is not a boolean flag clients can declare at will. If a policy requires phishing-resistant assurance, the server or trusted identity provider must inspect the method, protocol parameters, and conditions to determine the assurance level.
 
-Ví dụ với WebAuthn, verifier phải kiểm tra bằng chứng mật mã, challenge, credential, RP ID, origin và trạng thái xác minh người dùng theo thiết kế. Không được coi sự hiện diện của chữ `webauthn` trong payload là bằng chứng chắc chắn.
+For example, with WebAuthn, the verifier must validate cryptographic proof, challenge, credential, RP ID, origin, and user verification flags per design. Never treat the mere presence of the string `webauthn` in a payload as solid proof.
 
-### Không đồng nhất “đăng nhập bằng MFA” và “MFA mới”
+### Do Not Conflate “Logged In with MFA” and “Fresh MFA”
 
-Một token có thể có claim về phương thức xác thực, nhưng được phát hành hoặc làm mới lâu sau lần MFA gốc. Chính sách đòi MFA trong 5 phút cần **mốc thời gian đáng tin của sự kiện MFA**, không đơn thuần:
+A token may carry claims about authentication methods, yet have been issued or refreshed long after the original MFA event. A policy requiring MFA within 5 minutes needs a **trusted timestamp of the MFA event**, not simply:
 
-- Thời điểm `iat` của access token.
-- Thời điểm refresh token mới được tạo.
-- Thời điểm request HTTP đi tới server.
-- Cờ `mfaEnabled` trên hồ sơ người dùng.
+- Access token `iat` timestamp.
+- Timestamp when a new refresh token was minted.
+- Timestamp when the HTTP request reached the server.
+- An `mfaEnabled` flag on the user profile.
 
-Trong OpenID Connect, các tín hiệu như `acr`, `amr`, `auth_time` có thể hỗ trợ xác định ngữ cảnh xác thực **nếu** issuer và hợp đồng claims được tin cậy. Nhưng ngữ nghĩa và mức độ sẵn có tùy IdP. Không tự suy rằng `auth_time` luôn là thời điểm MFA gần nhất hoặc mọi giá trị `amr` đều đồng nghĩa MFA đã được hoàn tất trong cửa sổ freshness yêu cầu.
+In OpenID Connect, signals like `acr`, `amr`, and `auth_time` can help determine authentication context **if** the issuer and claims contract are trusted. However, semantics and availability vary by IdP. Never assume `auth_time` is always the latest MFA timestamp or that every `amr` value means MFA completed within the required freshness window.
 
-Khi không đủ bằng chứng về độ mới, ứng dụng cần yêu cầu **step-up được xác minh** hoặc từ chối action, không tự suy Permit.
+When freshness evidence is insufficient, the application must require **verified step-up** or deny the action, never infer Permit.
 
-## 5. Khi nào yêu cầu MFA step-up?
+## 5. When to Require MFA Step-Up?
 
-**Step-up authentication** là bước yêu cầu bằng chứng xác thực bổ sung khi user đã có phiên nhưng một action mới có rủi ro cao hơn ngưỡng phiên hiện tại.
+**Step-up authentication** is requesting additional authentication proof when a user already has a session, yet a new action carries higher risk than the current session's assurance threshold.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Action | Rủi ro/ngữ cảnh | Chính sách MFA ví dụ |
+| Action | Risk / Context | Example MFA Policy |
 | --- | --- | --- |
-| `report.read` dữ liệu `internal` | Đọc trong phạm vi thông thường | Phiên đã xác thực đủ; không yêu cầu MFA mới |
-| `report.export` dữ liệu `internal` | Tạo bản sao dữ liệu | MFA được xác minh trong 10 phút |
-| `report.export` dữ liệu `restricted` | Xuất dữ liệu nhạy cảm | Phương thức chống phishing, bằng chứng trong 5 phút; có thể còn bị cấm bởi policy |
-| `invoice.approve` hạn mức cao | Chuyển trạng thái tài chính | MFA mới và thẩm quyền duyệt, SoD |
-| `member.role.assign` cấp role quản trị | Có thể mở rộng quyền user khác | MFA assurance cao, approval và scope |
-| `account.recovery.change` | Thay phương thức khôi phục | MFA/reauth đáng tin, chống tự khóa tài khoản |
+| `report.read` of `internal` data | Normal scoped read | Valid authenticated session suffices; fresh MFA not required |
+| `report.export` of `internal` data | Creating a data copy | MFA verified within 10 minutes |
+| `report.export` of `restricted` data | Exporting sensitive data | Phishing-resistant method, evidence within 5 minutes; may still be forbidden by policy |
+| `invoice.approve` high limit | Financial state transition | Recent MFA and approval authority, SoD |
+| `member.role.assign` granting admin role | Can expand other users' privileges | High MFA assurance, approval, and scope |
+| `account.recovery.change` | Changing recovery methods | Trusted MFA/reauth, preventing self-lockout |
 
-Đây chỉ là **ví dụ chính sách rủi ro**, không phải khuyến nghị thời hạn bắt buộc cho mọi tổ chức. Một hệ thống có thể yêu cầu MFA mới cho mọi thao tác nhạy cảm, hoặc yêu cầu các phương thức khác nhau theo ngành và quy định.
+These are strictly **risk policy examples**, not mandatory universal timeout recommendations. A system may require fresh MFA for all sensitive operations, or mandate different methods by industry and regulation.
 
-### Step-up không thể cấp thêm permission
+### Step-Up Cannot Grant Extra Permissions
 
-Nếu user không có `report.export`, hệ thống không nên gửi challenge rồi cho phép sau khi MFA thành công. Thứ tự:
+If a user lacks `report.export`, the system should not issue a challenge and then grant access after MFA succeeds. Order:
 
-1. **Kiểm tra quyền cơ sở** trên đúng resource, tenant và action.
-2. Nếu có quyền nhưng bằng chứng MFA chưa đủ, trả trạng thái **cần step-up** mà **chưa thực hiện action**.
-3. Người dùng hoàn thành challenge bằng phương thức hợp lệ.
-4. Server kiểm tra bằng chứng, liên kết vào **đúng principal/session** và ghi thời điểm đáng tin.
-5. **Đánh giá lại toàn bộ authorization** trước khi thực hiện action, vì membership, trạng thái resource hoặc policy có thể đã đổi.
+1. **Check base permissions** on the exact resource, tenant, and action.
+2. If permitted yet MFA evidence is insufficient, return **step-up required** without **executing the action**.
+3. User completes the challenge via an acceptable method.
+4. Server verifies the evidence, binds it to the **exact principal/session**, and records a trusted timestamp.
+5. **Re-evaluate full authorization** before executing the action, because membership, resource state, or policy may have changed.
 
-Nếu user quay lại sau 10 phút, không được mặc định dùng lại quyết định Permission trước step-up mà không đánh giá lại.
+If the user returns 10 minutes later, never reuse a pre-step-up Permission decision without re-evaluating.
 
-### Bảo vệ challenge và hành động sau step-up
+### Protecting Challenges and Post-Step-Up Actions
 
-Cần chống trường hợp attacker lợi dụng một challenge MFA đúng để thực hiện một thao tác khác:
+Prevent attackers from abusing a valid MFA challenge to execute a different operation:
 
-- Chỉ phát challenge sau khi đã xác định một phiên/chủ thể hợp lệ và đủ quyền cơ sở.
-- Dùng nonce/challenge không đoán được, thời hạn ngắn, giới hạn lần thử và kiểm soát replay.
-- Ràng buộc bằng chứng với phiên/người dùng; với thao tác đặc biệt quan trọng, cân nhắc ràng buộc với action/resource hoặc mã giao dịch.
-- Không đặt token xác thực, challenge secret hoặc mã OTP vào log hoặc query string.
-- Không xem việc client đóng cửa sổ/challenge pending là MFA thành công.
-- Kiểm soát đồng thời và idempotency: sau MFA thành công, thao tác chuyển tiền/approve không được tự chạy hai lần do retry.
-- Hạn chế “remember device” hoặc fallback sang phương thức yếu khi chính sách action yêu cầu assurance cao hơn.
+- Issue challenges only after identifying a valid session/subject with sufficient base permissions.
+- Use unpredictable nonces/challenges, short lifetimes, attempt limits, and replay controls.
+- Bind evidence to the session/user; for especially critical operations, consider binding to the action/resource or transaction ID.
+- Never put authentication tokens, challenge secrets, or OTP codes in logs or query strings.
+- Never treat the client closing a modal or leaving a challenge pending as MFA success.
+- Control concurrency and idempotency: after MFA succeeds, money transfers/approvals must not run twice on retries.
+- Restrict “remember device” or fallbacks to weaker methods when action policy mandates higher assurance.
 
-Step-up làm tăng **độ tin cậy vào người gọi**, chứ không thay thế phê duyệt nghiệp vụ hoặc phân tách trách nhiệm.
+Step-up increases **confidence in the caller**, rather than replacing business approvals or separation of duties.
 
-## 6. Luồng server-side: từ request đến step-up rồi thực thi
+## 6. Server-Side Flow: From Request to Step-Up to Execution
 
-Ví dụ API `POST /reports/R-17/export`:
+Example API `POST /reports/R-17/export`:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as API / PEP
     participant ATTR as Identity + resource store
     participant PDP as Policy
     participant IDP as MFA verifier / IdP
     participant EXP as Export service
     U->>API: Export R-17
-    API->>ATTR: Xác minh user, tenant, role, report, session
-    ATTR-->>API: Thuộc tính đáng tin
+    API->>ATTR: Verify user, tenant, role, report, session
+    ATTR-->>API: Trusted attributes
     API->>PDP: Subject + report.export + resource + MFA state
-    alt Không có quyền hoặc sai tenant
+    alt No permission or wrong tenant
         PDP-->>API: DENY
-        API-->>U: Không thực thi / không tiết lộ resource
-    else Có quyền nhưng MFA chưa đủ mới
+        API-->>U: Do not execute / do not disclose resource
+    else Has permission yet MFA not fresh enough
         PDP-->>API: STEP_UP_REQUIRED
-        API-->>U: Yêu cầu MFA (chưa export)
-        U->>IDP: Hoàn thành challenge
-        IDP-->>API: Bằng chứng đã được xác minh
-        API->>ATTR: Xác nhận session, bằng chứng và resource hiện tại
-        API->>PDP: Đánh giá lại policy với MFA state mới
-        PDP-->>API: PERMIT hoặc DENY
-        opt Chỉ khi PERMIT hợp lệ
-            API->>EXP: Tạo tệp riêng tư và thực thi obligations
-            EXP-->>API: Export hợp lệ
-            API-->>U: Cấp quyền tải tệp
+        API-->>U: Request MFA (do not export yet)
+        U->>IDP: Complete challenge
+        IDP-->>API: Verified evidence
+        API->>ATTR: Confirm current session, evidence, and resource
+        API->>PDP: Re-evaluate policy with new MFA state
+        PDP-->>API: PERMIT or DENY
+        opt Only on valid PERMIT
+            API->>EXP: Create private file and enforce obligations
+            EXP-->>API: Valid export
+            API-->>U: Grant file download permission
         end
-    else Không thể đánh giá hoặc verifier lỗi
+    else Cannot evaluate or verifier error
         PDP-->>API: INDETERMINATE
-        API-->>U: Lỗi an toàn, không xuất
+        API-->>U: Safe error, no export
     end
 ```
 
-Trong kiến trúc thật, IdP thường xác minh challenge trước, sau đó API kiểm tra **token/phiên mới hoặc trạng thái phiên server-side**. Sơ đồ chỉ mô tả trách nhiệm; không có nghĩa IdP có thể gửi một callback không xác thực để tự đổi `mfaVerified=true`.
+In real architectures, the IdP typically verifies the challenge first, and then the API inspects the **new token/session or server-side session state**. The diagram only illustrates responsibilities; it does not mean the IdP can send an unauthenticated callback to flip `mfaVerified=true`.
 
-Mọi kết quả không phải **Permit hợp lệ** đều **không được thực thi action**. Không có ngoại lệ “nếu MFA service down thì bỏ qua” đối với quyền nhạy cảm.
+Any outcome other than a **valid Permit** must **not execute the action**. There is no “if MFA service is down, skip it” exception for sensitive permissions.
 
-## 7. TypeScript: mô hình MFA evidence và policy ngữ cảnh
+## 7. TypeScript: Modeling MFA Evidence and Contextual Policy
 
-Ví dụ sau xây dựng một bộ policy đơn giản cho báo cáo nhiều tenant. Quy tắc minh họa:
+The example below builds a simple policy set for multi-tenant reports. Illustrative rules:
 
-- `viewer` chỉ đọc; `analyst` được đọc và xuất.
-- User phải thuộc đúng tenant và dự án của report.
-- Report `restricted` cần clearance phù hợp.
-- Chỉ xuất report đã `published` và có purpose được phê duyệt.
-- Export `internal` cần MFA trong **10 phút**.
-- Export `restricted` cần assurance `phishing_resistant` trong **5 phút**.
-- Bằng chứng MFA phải gắn với **đúng subject, session và tenant** và còn hạn.
-- Khi dịch vụ tải bằng chứng MFA lỗi, trả `INDETERMINATE` và **không thực thi**.
+- `viewer` can only read; `analyst` can read and export.
+- User must belong to the report's tenant and project.
+- `restricted` reports require matching clearance.
+- Only `published` reports with an approved purpose may be exported.
+- Exporting `internal` requires MFA within **10 minutes**.
+- Exporting `restricted` requires `phishing_resistant` assurance within **5 minutes**.
+- MFA evidence must bind to the **exact subject, session, and tenant** and be unexpired.
+- When the service loading MFA evidence fails, return `INDETERMINATE` and **do not execute**.
 
-### 7.1. Khai báo thuộc tính
+### 7.1. Attribute Declarations
 
 ```ts
 type Action = "report.read" | "report.export";
@@ -301,7 +301,7 @@ type VerifiedMfaEvidence = {
   verifiedAtMs: number;
   expiresAtMs: number;
   assurance: MfaAssurance;
-  // Chỉ được xây bởi verifier/IdP và mã server đáng tin.
+  // Built only by trusted verifier/IdP and server code.
 };
 
 type Context = {
@@ -341,9 +341,9 @@ const unknown = (reason: string): Decision => ({
 });
 ```
 
-**Chú ý:** `VerifiedMfaEvidence` không được tạo bằng cách ép kiểu một object do client gửi. TypeScript type không tự xác minh chữ ký, challenge, phương thức MFA, độ mới hoặc session. Dữ liệu phải được tải từ verifier/IdP và được kiểm tra tại runtime ở ranh giới tin cậy.
+**Note:** `VerifiedMfaEvidence` must never be created by type-casting a client-submitted object. TypeScript types do not verify signatures, challenges, MFA methods, freshness, or sessions. Data must be fetched from the verifier/IdP and validated at runtime at the trust boundary.
 
-### 7.2. Hàm kiểm tra MFA đủ mới và mức assurance
+### 7.2. Function Checking MFA Freshness and Assurance Level
 
 ```ts
 function mfaSatisfies(
@@ -381,9 +381,9 @@ function mfaSatisfies(
 }
 ```
 
-Trong code thực, cần giới hạn thời hạn và nguồn gốc timestamp trong lúc phát bằng chứng. Nếu dữ liệu `expiresAtMs` có thể do client quyết định, attacker có thể đẩy hạn xa và làm sai mô hình. Cũng cần quản lý việc thu hồi phiên và bằng chứng theo chính sách thay vì chỉ dựa vào phép trừ thời gian.
+In real code, lifetime and timestamp provenance must be bounded when issuing evidence. If `expiresAtMs` can be chosen by the client, an attacker can push the expiry far out and break the model. Session and evidence revocation must also be managed per policy rather than relying solely on timestamp subtraction.
 
-### 7.3. PDP: kiểm tra quyền trước, sau đó xét MFA state
+### 7.3. PDP: Check Permissions First, Then Evaluate MFA State
 
 ```ts
 function authorizeReport(
@@ -398,7 +398,7 @@ function authorizeReport(
     return deny("TENANT_MISMATCH");
   }
 
-  // Action không được cấp thì MFA cũng không thể biến thành Permit.
+  // If action is not granted, MFA cannot turn it into Permit.
   if (rolePermissions[subject.role]?.has(action) !== true) {
     return deny("ACTION_NOT_GRANTED");
   }
@@ -414,8 +414,8 @@ function authorizeReport(
     return deny("CLASSIFICATION_DENIED");
   }
 
-  // Với mọi action đều phải có thời gian server đáng tin nếu dùng
-  // nó cho quyết định liên quan phiên/chính sách.
+  // Every action requires a trusted server timestamp if used
+  // for session/policy decisions.
   if (!Number.isSafeInteger(context.nowMs) || context.nowMs <= 0) {
     return unknown("INVALID_TRUSTED_TIME");
   }
@@ -431,7 +431,7 @@ function authorizeReport(
     return deny("PURPOSE_NOT_APPROVED");
   }
 
-  // Không có dữ liệu MFA là khác với lỗi dịch vụ MFA.
+  // Absent MFA data differs from an MFA service error.
   if (context.mfaEvidenceLoadFailed) {
     return unknown("MFA_EVIDENCE_UNAVAILABLE");
   }
@@ -458,11 +458,11 @@ function authorizeReport(
 }
 ```
 
-Hàm trên là một **PDP minh họa**. Nếu ứng dụng có quyền cấp theo đối tượng/ACL riêng, hàm cũng phải kiểm tra **grant đúng action và report ID**. Ví dụ hiện dùng membership dự án làm phạm vi object-level; đây là quy tắc nghiệp vụ giả định, không có nghĩa project membership luôn đủ trong mọi sản phẩm.
+The function above is an **illustrative PDP**. If an application has separate object-level/ACL grants, the function must also check **the grant for the exact action and report ID**. This example uses project membership as object-level scope; that is a hypothetical business rule, not a claim that project membership suffices in every product.
 
-Điểm đáng chú ý là nhánh `STEP_UP_REQUIRED` chỉ được trả **sau** khi user đủ điều kiện role, tenant, project, clearance, trạng thái resource và purpose. Một user không có quyền không được yêu cầu MFA rồi coi như đã được cấp thêm quyền.
+Notably, the `STEP_UP_REQUIRED` branch is returned only **after** the user satisfies role, tenant, project, clearance, resource state, and purpose conditions. An unauthorized user must not be prompted for MFA and thereby treated as having gained additional permissions.
 
-### 7.4. PEP: endpoint export phải dừng khi thiếu MFA
+### 7.4. PEP: Export Endpoint Must Halt When MFA Is Missing
 
 ```ts
 async function exportReportEndpoint(request: Request) {
@@ -488,8 +488,8 @@ async function exportReportEndpoint(request: Request) {
       tenantId: report.tenantId,
     });
 
-    // Hàm dưới tải evidence CHỈ từ session/IdP đáng tin; lỗi sẽ
-    // throw và khiến endpoint fail closed, không tự giả định MFA đạt.
+    // Loads evidence ONLY from trusted session/IdP; errors throw
+    // and make the endpoint fail closed instead of assuming MFA passed.
     const mfaEvidence = await loadTrustedMfaEvidence({
       principalId: principal.id,
       sessionId: principal.sessionId,
@@ -512,8 +512,8 @@ async function exportReportEndpoint(request: Request) {
       return serviceUnavailable();
     }
     if (decision.effect === "STEP_UP_REQUIRED") {
-      // Sinh challenge server-side gắn với session + yêu cầu;
-      // không tạo file và không cấp URL tải.
+      // Generate server-side challenge bound to session + request;
+      // do not create files or issue download URLs.
       return await issueStepUpChallenge({
         principalId: principal.id,
         sessionId: principal.sessionId,
@@ -523,7 +523,7 @@ async function exportReportEndpoint(request: Request) {
       });
     }
 
-    // Chỉ đến đây nếu chính sách đã ALLOW.
+    // Reached only if the policy returned ALLOW.
     const draft = await createPrivateExport(report, membership);
     await writeMandatoryExportAudit({
       actorId: principal.id,
@@ -535,20 +535,20 @@ async function exportReportEndpoint(request: Request) {
     return await releaseAuthorizedExport(draft, principal.id);
   } catch (error) {
     await recordOperationalFailureSafely(error);
-    return serviceUnavailable(); // Không phát dữ liệu khi lỗi.
+    return serviceUnavailable(); // Release no data on error.
   }
 }
 ```
 
-Đoạn code là **pseudocode** theo phong cách TypeScript: `authenticate`, `loadTrustedMfaEvidence`, `issueStepUpChallenge` và các helper hạ tầng cần được triển khai. Server phải xác minh tất cả giá trị nhận từ mạng/IdP ở runtime.
+This snippet is TypeScript-style **pseudocode**: `authenticate`, `loadTrustedMfaEvidence`, `issueStepUpChallenge`, and infrastructure helpers must be implemented. The server must validate all values received from the network/IdP at runtime.
 
-Khi người dùng hoàn thành step-up, một **request mới** phải đi lại qua luồng kiểm tra role, tenant, resource, purpose và MFA. Không được lưu quyết định Allow trước MFA rồi chạy export vô điều kiện từ callback xác thực. Challenge thành công **chỉ làm thay đổi trạng thái assurance hợp lệ**, không tự hoàn thành authorization.
+When the user completes step-up, a **new request** must go back through checks for role, tenant, resource, purpose, and MFA. Never store a pre-MFA Allow decision and unconditionally run the export from an authentication callback. A successful challenge **only updates valid assurance state**; it does not complete authorization by itself.
 
-Lưu ý rủi ro cạnh tranh: nếu report bị di chuyển tenant, bị đổi classification hoặc user bị thu hồi membership sau lúc policy kiểm tra, thao tác export còn phải bảo đảm mức nhất quán được yêu cầu trước khi phát dữ liệu. Với job nền, cần xem quyền còn hợp lệ tại thời điểm worker thực thi.
+Note concurrency risks: if the report moves across tenants, changes classification, or the user's membership is revoked after policy evaluation, the export operation must still guarantee the required consistency before releasing data. For background jobs, check whether permissions remain valid when the worker executes.
 
-## 8. Những nguồn dữ liệu MFA có thể tin cậy
+## 8. Trustworthy Sources of MFA Data
 
-**Không được nhận MFA state trực tiếp từ body/header của người dùng**:
+**Never accept MFA state directly from the user's request body or headers**:
 
 ```json
 {
@@ -559,130 +559,130 @@ Lưu ý rủi ro cạnh tranh: nếu report bị di chuyển tenant, bị đổi
 }
 ```
 
-Client có thể tự sửa mọi trường trong payload đó. Đây không phải bằng chứng MFA.
+The client can freely modify every field in that payload. That is not MFA evidence.
 
-Nguồn dữ liệu tin cậy có thể là:
+Trustworthy sources can include:
 
-- **Phiên server-side:** sau khi verifier hoàn thành MFA, server cập nhật trạng thái phiên đã được bảo vệ; request tiếp theo đối chiếu user, session và expiry.
-- **Token xác thực từ IdP:** chỉ dùng sau khi xác minh chữ ký, issuer, audience, thời gian hiệu lực và **ngữ nghĩa assurance claims** theo hợp đồng của IdP.
-- **Authentication event store:** bản ghi sự kiện MFA có liên kết tin cậy với phiên, chủ thể và thời điểm.
-- **Bằng chứng WebAuthn đã xác minh:** server/IdP đã kiểm tra challenge, RP/origin, credential và kết quả xác thực cần thiết trước khi tạo assurance evidence.
+- **Server-side session:** once the verifier completes MFA, the server updates a protected session state; subsequent requests match user, session, and expiry.
+- **Authentication token from IdP:** usable only after verifying signature, issuer, audience, validity window, and **assurance claim semantics** per the IdP contract.
+- **Authentication event store:** an MFA event record with trusted binding to session, subject, and timestamp.
+- **Verified WebAuthn assertion:** server/IdP has validated challenge, RP/origin, credential, and required user verification flags before producing assurance evidence.
 
-Không dùng **header do reverse proxy chưa đáng tin**, cookie dễ giả mạo, timestamp client hoặc log của frontend để đánh dấu trạng thái đã xác minh.
+Never use **headers from untrusted reverse proxies**, spoofable cookies, client timestamps, or frontend logs to mark verified state.
 
-### Claim `acr`, `amr` và `auth_time`
+### Claims `acr`, `amr`, and `auth_time`
 
-Một số tích hợp OIDC có thể đưa thông tin về ngữ cảnh/phương thức xác thực vào token. Cần phân biệt:
+Some OIDC integrations include authentication context/method info in tokens. Distinguish carefully:
 
-| Claim | Mục đích khái quát | Không nên suy diễn |
+| Claim | General Purpose | Must Not Infer |
 | --- | --- | --- |
-| `acr` | Ngữ cảnh hoặc lớp xác thực theo quy ước issuer | Không phải mọi giá trị đều đồng nghĩa phishing-resistant |
-| `amr` | Thông tin phương thức xác thực theo quy ước issuer | Không đủ để suy lần MFA vừa diễn ra bao lâu nếu thiếu bằng chứng thời điểm |
-| `auth_time` | Thời điểm xác thực người dùng theo semantics của IdP | Không mặc định là timestamp của **step-up mới nhất** |
-| `iat` | Thời điểm token được phát hành | Token mới không chứng minh MFA mới |
+| `acr` | Authentication context or class per issuer convention | Not every value means phishing-resistant |
+| `amr` | Authentication method info per issuer convention | Insufficient to determine how long ago MFA happened without timestamp proof |
+| `auth_time` | Timestamp of user authentication per IdP semantics | Never assume it is the timestamp of the **latest step-up** |
+| `iat` | Timestamp when token was issued | A newly minted token does not prove recent MFA |
 
-Cần cấu hình và kiểm thử **IdP cụ thể**, bao gồm quá trình step-up và refresh token. Nếu không thể chứng minh thuộc tính đáp ứng policy, không nên tự áp default `mfa=true`.
+Configure and test against your **specific IdP**, including step-up and token refresh flows. If you cannot prove an attribute satisfies policy, never default to `mfa=true`.
 
-## 9. Bảo vệ chống các đường bypass MFA state
+## 9. Defending Against MFA State Bypass Paths
 
-| Lỗ hổng / sai sót | Vì sao nguy hiểm? | Kiểm soát |
+| Vulnerability / Mistake | Why Is It Dangerous? | Control |
 | --- | --- | --- |
-| Chỉ xem `user.mfaEnabled` | Có đăng ký nhưng chưa xác thực trong phiên | Dùng bằng chứng MFA đã xác minh, có thời điểm và session binding |
-| Chấp nhận `mfaPassed=true` trong JSON | Client tự nâng mức assurance | Lấy state từ server/IdP tin cậy |
-| Dựa vào `token.iat` để tính freshness | Refresh token có thể mới dù MFA cũ | Dùng thời điểm MFA có semantics đáng tin |
-| Nhầm `auth_time` với lần step-up mới | Chính sách về độ mới có thể bị vượt | Xác minh hợp đồng claims và thời điểm MFA riêng |
-| Coi SMS OTP và WebAuthn luôn tương đương | Không đáp ứng chính sách assurance cao | Định nghĩa mức assurance từ verifier |
-| Step-up pending nhưng mở quyền | Chưa có bằng chứng thành công | Không Permit trước khi verify hoàn tất |
-| Xong MFA rồi bỏ kiểm tra authorization | Quyền/tenant/resource có thể đổi hoặc user vốn thiếu quyền | Đánh giá lại toàn bộ chính sách sau step-up |
-| Dùng bằng chứng session khác | Một tài khoản/phiên được hưởng kết quả của phiên khác | Ràng buộc user, session, tenant và thời hạn |
-| Cùng một challenge tái sử dụng nhiều lần | Replay hoặc chuyển mục đích xác thực | Nonce một lần, TTL, ràng buộc giao dịch khi cần |
-| MFA service timeout thì cấp phép | Lỗi trở thành Permit | Fail closed và xử lý lỗi vận hành |
-| API export được bảo vệ, worker thì không | Job thực thi bằng service account bỏ qua context | Xác minh actor/delegation/MFA policy tại worker |
-| Cache Permit chỉ gắn user | Dùng Permit read cho export hoặc report khác | Key theo action, resource, tenant và yếu tố liên quan |
-| MFA quá cũ nhưng không làm mới state | Giới hạn step-up vô tác dụng | Freshness tại thời điểm action |
-| Dùng global admin để sửa mọi tình huống | Bỏ qua tenant và SoD | RBAC/ABAC độc lập với MFA, exception có policy |
-| Xem MFA là cơ chế chống CSRF | CSRF vẫn có thể gây action ngoài ý muốn | CSRF/session security và authorization riêng |
+| Checking only `user.mfaEnabled` | Enrolled yet never verified in the session | Use verified MFA evidence with timestamp and session binding |
+| Accepting `mfaPassed=true` in JSON | Client self-elevates assurance | Obtain state from trusted server/IdP |
+| Using `token.iat` for freshness | Refresh token can be new even if MFA is stale | Use an MFA timestamp with trustworthy semantics |
+| Confusing `auth_time` with latest step-up | Freshness policies can be bypassed | Verify claims contract and dedicated MFA timestamp |
+| Treating SMS OTP and WebAuthn as always equivalent | Fails high-assurance policies | Derive assurance level from the verifier |
+| Opening access while step-up is pending | No proof of completion yet | Never Permit before verification finishes |
+| Skipping authorization checks after MFA | Permissions/tenant/resource may have changed or user lacked rights | Re-evaluate the entire policy after step-up |
+| Using another session's evidence | One account/session benefits from another's check | Bind user, session, tenant, and lifetime |
+| Reusing the same challenge multiple times | Replay or repurposing authentication | Single-use nonce, TTL, transaction binding when needed |
+| Permitting on MFA service timeout | Errors become Permits | Fail closed and handle operational errors |
+| Protecting export API while leaving worker unprotected | Job running as service account skips context | Verify actor/delegation/MFA policy in worker |
+| Caching Permit keyed only by user | Read Permit reused for export or another report | Key by action, resource, tenant, and relevant factors |
+| Stale MFA without refreshing state | Step-up limits become ineffective | Check freshness at action time |
+| Using global admin to bypass everything | Bypasses tenant and SoD | RBAC/ABAC independent of MFA; governed exception policy |
+| Treating MFA as CSRF protection | CSRF can still trigger unwanted actions | Separate CSRF/session security and authorization |
 
-### Recovery và break-glass
+### Recovery and Break-Glass
 
-Người dùng mất thiết bị MFA có thể cần khôi phục quyền truy cập. Đừng làm đường “khôi phục khi quên MFA” thành **cửa hậu cấp quyền mạnh hơn**. Quy trình recovery cần xác minh danh tính phù hợp, giới hạn scope, giám sát và audit, thường có bước kiểm soát riêng cho quyền nhạy cảm.
+Users who lose an MFA device may need access recovery. Never turn “forgot MFA recovery” into a **privilege-escalating backdoor**. Recovery flows need appropriate identity verification, narrow scope, monitoring, and auditing, often with separate controls for sensitive rights.
 
-Trong tình huống khẩn cấp (*break-glass*), ngoại lệ phải là **chính sách tường minh** về actor, action, resource, thời hạn, lý do, phê duyệt và audit — không phải `catch { return ALLOW }` khi IdP hoặc MFA verifier không khả dụng.
+In emergencies (*break-glass*), exceptions must be an **explicit policy** specifying actor, action, resource, duration, justification, approval, and audit—never `catch { return ALLOW }` when the IdP or MFA verifier is unavailable.
 
-## 10. MFA state trong tác vụ bất đồng bộ và nhiều tenant
+## 10. MFA State in Asynchronous Tasks and Multi-Tenancy
 
-### Background job sau step-up
+### Background Jobs After Step-Up
 
-Người dùng hoàn thành MFA tại 10:00 và yêu cầu tạo báo cáo PDF. Worker bắt đầu lúc 10:20. Nếu policy yêu cầu MFA “trong 5 phút trước khi phát file” thì **không thể tự lấy mốc MFA 10:00** làm căn cứ.
+A user completes MFA at 10:00 and requests PDF report generation. The worker starts at 10:20. If policy requires MFA “within 5 minutes before releasing the file,” **10:00 MFA cannot be automatically accepted as the basis**.
 
-Cần xác định chính xác **thời điểm yêu cầu assurance**:
+Clearly define **when assurance is required**:
 
-1. **Khi chấp nhận job:** chứng minh action gửi yêu cầu hợp lệ và lưu bằng chứng được bảo vệ theo policy.
-2. **Khi worker đọc hoặc xuất dữ liệu:** kiểm tra lại quyền và điều kiện theo hợp đồng, đặc biệt nếu scope bị thu hồi.
-3. **Khi cấp file tải:** quyền và session/link có thể phải được xác minh lại tùy mức bảo vệ dữ liệu.
+1. **When accepting the job:** prove the request submission is valid and store protected evidence per policy.
+2. **When the worker reads or exports data:** re-check permissions and conditions per contract, especially if scope was revoked.
+3. **When issuing the download file:** permissions and session/link may require re-verification depending on data protection levels.
 
-Không nhất thiết mọi job phải yêu cầu người dùng hoàn thành MFA trong lúc worker đang chạy; có thể dùng **ủy quyền tác vụ có scope cụ thể, thời hạn ngắn, có ràng buộc và bằng chứng ban đầu**, nếu chính sách cho phép. Điều quan trọng là không để đặc quyền service account vô tình trở thành Permit chung cho mọi resource.
+Not every job must force the user to complete MFA while the worker is running; policy may allow a **scoped, short-lived, bound task delegation backed by the initial evidence**. Crucially, never let a service account's privileges accidentally become a blanket Permit for every resource.
 
-### Tenant và MFA không thay thế nhau
+### Tenant and MFA Do Not Replace Each Other
 
-Giả sử Minh là tenant admin của A và hoàn thành MFA phishing-resistant. Minh gọi `POST /tenants/B/members/role`. Chính sách đúng phải **DENY** vì Minh không có thẩm quyền role assignment trong tenant B, dù MFA đã đạt mức cao nhất của hệ thống.
+Suppose Minh is tenant admin of A and completes phishing-resistant MFA. Minh calls `POST /tenants/B/members/role`. A proper policy must **DENY** because Minh has no role-assignment authority in tenant B, even with the highest MFA assurance in the system.
 
-MFA tăng độ tin cậy của phiên; **tenant isolation, action permission, object scope và Separation of Duties** vẫn là ranh giới cấp quyền độc lập.
+MFA raises session trust; **tenant isolation, action permissions, object scope, and Separation of Duties** remain independent authorization boundaries.
 
-### Session thay đổi hoặc bị thu hồi
+### Session Changes or Revocations
 
-Một user đã step-up trên session S1, rồi đăng nhập ở S2 hoặc session S1 bị revoke. Nếu bằng chứng MFA chỉ gắn user ID, S2 có thể thừa hưởng assurance không phù hợp. Hãy ràng buộc evidence với ngữ cảnh đăng nhập cần thiết, đảm bảo logout/revoke và thay đổi authentication state vô hiệu hóa bằng chứng đúng theo chính sách.
+A user completes step-up on session S1, then logs into S2, or session S1 is revoked. If MFA evidence is bound only to user ID, S2 could inherit improper assurance. Bind evidence to the necessary login context, ensuring logout/revocation and authentication state changes invalidate evidence per policy.
 
-## 11. Kiểm thử MFA state như một điều kiện authorization
+## 11. Testing MFA State as an Authorization Condition
 
-Bộ test phải giữ nguyên **subject, action và resource** rồi thay **MFA state**, đồng thời thay tenant, permission và trạng thái resource để chứng minh MFA không tự cấp quyền.
+Test suites must hold **subject, action, and resource** fixed while varying **MFA state**, and also vary tenant, permissions, and resource state to prove MFA does not self-grant access.
 
-Giả định:
+Assumptions:
 
 ```text
-Lan: analyst active tenant A, project P-1, clearance restricted
+Lan: active analyst in tenant A, project P-1, clearance restricted
 R-17: tenant A, project P-1, internal, published
 R-18: tenant A, project P-1, restricted, published
 R-19: tenant B, project P-1, internal, published
 R-20: tenant A, project P-2, internal, published
 
-Độ mới: internal export tối đa 10 phút;
-restricted export tối đa 5 phút và phishing-resistant.
+Freshness: internal export max 10 minutes;
+restricted export max 5 minutes and phishing-resistant.
 ```
 
-| Ca | Yêu cầu và MFA state | Kết quả kỳ vọng |
+| Case | Request and MFA State | Expected Result |
 | --- | --- | --- |
-| 1 | Lan `report.read` R-17, chưa có MFA mới | **ALLOW** nếu policy read không yêu cầu MFA |
-| 2 | Lan `report.export` R-17, chưa từng MFA trong phiên | **STEP_UP_REQUIRED**, không tạo export |
-| 3 | Lan export R-17, TOTP đã xác minh 3 phút trước, đúng session | **ALLOW** nếu purpose và quyền khác hợp lệ |
-| 4 | Lan export R-17, TOTP 11 phút trước | **STEP_UP_REQUIRED** |
-| 5 | Lan export R-18 restricted, TOTP 1 phút trước | **STEP_UP_REQUIRED** vì chưa đủ assurance |
-| 6 | Lan export R-18, WebAuthn phishing-resistant xác minh 2 phút trước | **ALLOW** nếu mọi điều kiện còn lại hợp lệ |
-| 7 | Lan export R-18, evidence đủ mạnh nhưng 6 phút trước | **STEP_UP_REQUIRED** |
-| 8 | Lan export R-18, evidence được xác minh ở session khác | **Không được Permit** từ evidence không khớp |
-| 9 | Lan export R-18, evidence có user/tenant khác | **Không được Permit** |
-| 10 | Lan export R-17, client gửi `mfaPassed=true` nhưng server chưa có evidence | **STEP_UP_REQUIRED**, bỏ qua cờ client |
-| 11 | Lan export R-17, verifier/IdP timeout | **INDETERMINATE / fail closed**, không xuất |
-| 12 | Lan export R-17, purpose chưa được duyệt dù MFA mới | **DENY** |
-| 13 | Lan export R-19 tenant B dù MFA đủ mạnh | **DENY** |
-| 14 | Lan export R-20 ngoài project scope, MFA đủ mạnh | **DENY** |
-| 15 | Viewer tenant A export R-17, MFA đủ mạnh | **DENY** vì role không có export |
-| 16 | Report đổi trạng thái từ published sang draft sau step-up | **Không xuất** nếu policy chỉ cho xuất published |
-| 17 | User bị thu hồi membership sau MFA | **DENY** trên request mới |
-| 18 | Session bị revoke nhưng evidence còn cached | **Không Permit** |
-| 19 | Evidence.`verifiedAtMs` nằm trong tương lai | **Không Permit** |
-| 20 | Evidence.`expiresAtMs` đã qua | **STEP_UP_REQUIRED** |
-| 21 | Client đổi `iat` access token nhưng MFA cũ | Không được coi là MFA vừa thực hiện |
-| 22 | Callback step-up bị gửi lặp hoặc challenge quá hạn | Không xác nhận thêm lần MFA trái hợp đồng |
-| 23 | API export qua GraphQL/gRPC/worker | Cùng chính sách action và MFA theo ranh giới |
-| 24 | Policy Permit nhưng audit/watermark bắt buộc lỗi | **Không phát dữ liệu/file** |
-| 25 | Bulk export có resource tenant khác | MFA tốt không làm hợp lệ phần tử ngoài quyền |
-| 26 | Hai request approve sau một lần step-up, cùng idempotency key | Không nhân đôi tác động nghiệp vụ |
+| 1 | Lan `report.read` R-17, no recent MFA | **ALLOW** if read policy does not require MFA |
+| 2 | Lan `report.export` R-17, no MFA in session yet | **STEP_UP_REQUIRED**, no export created |
+| 3 | Lan exports R-17, TOTP verified 3 minutes ago, right session | **ALLOW** if purpose and other rights valid |
+| 4 | Lan exports R-17, TOTP 11 minutes ago | **STEP_UP_REQUIRED** |
+| 5 | Lan exports R-18 restricted, TOTP 1 minute ago | **STEP_UP_REQUIRED** due to insufficient assurance |
+| 6 | Lan exports R-18, WebAuthn phishing-resistant verified 2 minutes ago | **ALLOW** if remaining conditions valid |
+| 7 | Lan exports R-18, strong enough evidence but 6 minutes ago | **STEP_UP_REQUIRED** |
+| 8 | Lan exports R-18, evidence verified in another session | **No Permit** from mismatched evidence |
+| 9 | Lan exports R-18, evidence belongs to another user/tenant | **No Permit** |
+| 10 | Lan exports R-17, client sends `mfaPassed=true` without server evidence | **STEP_UP_REQUIRED**, ignore client flag |
+| 11 | Lan exports R-17, verifier/IdP timeout | **INDETERMINATE / fail closed**, no export |
+| 12 | Lan exports R-17, unapproved purpose despite fresh MFA | **DENY** |
+| 13 | Lan exports R-19 in tenant B despite strong MFA | **DENY** |
+| 14 | Lan exports R-20 outside project scope, strong MFA | **DENY** |
+| 15 | Tenant A viewer exports R-17, strong MFA | **DENY** because role lacks export |
+| 16 | Report transitions from published to draft after step-up | **No export** if policy allows exporting published only |
+| 17 | User membership revoked after MFA | **DENY** on new request |
+| 18 | Session revoked while evidence remains cached | **No Permit** |
+| 19 | Evidence `verifiedAtMs` in the future | **No Permit** |
+| 20 | Evidence `expiresAtMs` elapsed | **STEP_UP_REQUIRED** |
+| 21 | Client refreshes access token `iat` while MFA is stale | Must not treat as freshly performed MFA |
+| 22 | Step-up callback replayed or challenge expired | Do not record extra MFA completions violating contract |
+| 23 | Export API via GraphQL/gRPC/worker | Same action and MFA policy at every boundary |
+| 24 | Policy Permits, yet mandatory audit/watermark fails | **Do not release data/file** |
+| 25 | Bulk export includes another tenant's resource | Good MFA never validates out-of-scope items |
+| 26 | Two approve requests after one step-up, same idempotency key | Do not duplicate business side effects |
 
-### Mẫu kiểm thử TypeScript
+### Sample TypeScript Tests
 
 ```ts
-test("MFA enrolled không thay thế MFA đã verify", () => {
+test("enrolled MFA does not substitute for verified MFA", () => {
   const decision = authorizeReport(
     analystTenantA, "report.export", internalPublishedReport,
     {
@@ -697,7 +697,7 @@ test("MFA enrolled không thay thế MFA đã verify", () => {
   expect(decision.effect).toBe("STEP_UP_REQUIRED");
 });
 
-test("MFA đúng nhưng tenant sai vẫn phải DENY", () => {
+test("valid MFA with wrong tenant must still DENY", () => {
   const decision = authorizeReport(
     analystTenantA, "report.export", reportFromTenantB,
     verifiedExportContext,
@@ -705,7 +705,7 @@ test("MFA đúng nhưng tenant sai vẫn phải DENY", () => {
   expect(decision.effect).toBe("DENY");
 });
 
-test("Không xuất khi MFA verifier lỗi", async () => {
+test("do not export when MFA verifier fails", async () => {
   mfaEvidenceProvider.failNextRead();
   const response = await api.post("/reports/R-17/export")
     .asUser("lan-tenant-A");
@@ -715,13 +715,13 @@ test("Không xuất khi MFA verifier lỗi", async () => {
 });
 ```
 
-Đây là **pseudocode kiểm thử**, các fixture/helper là giả định. Một test chỉ kiểm tra mã HTTP là chưa đủ nếu file đã được tạo công khai hoặc business action đã chạy trước khi phát lỗi. Cần xác minh **không có dữ liệu hay tác động phụ vượt quyền**.
+These are **test pseudocode** with hypothetical fixtures/helpers. A test checking only HTTP status is insufficient if the file was created publicly or the business action already ran before returning the error. Verify **zero unauthorized data or side effects**.
 
-## 12. Audit và vận hành MFA state
+## 12. Auditing and Operating MFA State
 
-Audit cần phân biệt **kết quả xác thực MFA** với **quyết định authorization** và **kết quả thực thi nghiệp vụ**.
+Auditing must distinguish **MFA authentication outcomes** from **authorization decisions** and **business execution outcomes**.
 
-Ví dụ event về yêu cầu step-up:
+Example event for a step-up requirement:
 
 ```json
 {
@@ -738,57 +738,57 @@ Ví dụ event về yêu cầu step-up:
 }
 ```
 
-Sau đó có thể có các event riêng:
+Distinct subsequent events may follow:
 
 ```text
 MFA_CHALLENGE_ISSUED
-MFA_CHALLENGE_VERIFIED        // Verifier xác nhận thành công.
-AUTHORIZATION_DECIDED PERMIT // Đánh giá lại toàn bộ policy.
-REPORT_EXPORT_COMMITTED      // Chỉ khi export thực sự hoàn thành.
+MFA_CHALLENGE_VERIFIED        // Verifier confirms success.
+AUTHORIZATION_DECIDED PERMIT // Re-evaluates full policy.
+REPORT_EXPORT_COMMITTED      // Only when export actually completes.
 ```
 
-Nếu MFA thất bại, bị khóa hoặc hết hạn, **không được ghi `MFA_CHALLENGE_VERIFIED`**. Nếu policy vẫn Deny sau khi MFA thành công, **không được ghi sự kiện export thành công**.
+If MFA fails, is locked, or expires, **never record `MFA_CHALLENGE_VERIFIED`**. If policy still Denies after MFA succeeds, **never record a successful export event**.
 
-**Không ghi** OTP, recovery code, khóa mật mã, credential, token, cookie hoặc toàn bộ challenge vào log. Chỉ ghi metadata cần cho audit/điều tra theo quyền truy cập và thời gian lưu trữ phù hợp. Có thể theo dõi tỷ lệ step-up thất bại, challenge lặp, verifier timeout, sự kiện dùng bằng chứng từ session khác hoặc số lần action nhạy cảm bị chặn.
+**Never log** OTPs, recovery codes, cryptographic keys, credentials, tokens, cookies, or full challenge payloads. Log only metadata needed for audit/investigation under proper access controls and retention periods. Track step-up failure rates, repeated challenges, verifier timeouts, attempts to use evidence from other sessions, and counts of sensitive actions blocked.
 
-Cần phân biệt **lỗi MFA verifier** với **user không vượt qua MFA** để hỗ trợ vận hành và phản hồi phù hợp, nhưng cả hai đều không làm phát sinh Permit.
+Distinguish **MFA verifier errors** from **user failing MFA** to aid operations and appropriate UX, while ensuring neither produces a Permit.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một ứng dụng tài chính có chính sách:
+A financial application has the policy:
 
-- `invoice.read` được cấp theo tenant/project.
-- `invoice.approve` yêu cầu role approver, hóa đơn ở `submitted`, không tự duyệt, MFA xác minh trong 5 phút.
-- `invoice.bulk_pay` yêu cầu role finance_admin, đúng tenant và phạm vi hóa đơn, bằng chứng MFA mức phishing-resistant trong 3 phút.
-- `member.role.assign` là action quản trị riêng, cần MFA mới và thẩm quyền gán role trong tenant.
-- Khi verifier/IdP lỗi hoặc thiếu evidence bắt buộc, hệ thống không được tự Allow.
+- `invoice.read` granted by tenant/project.
+- `invoice.approve` requires approver role, invoice in `submitted` state, no self-approval, and MFA verified within 5 minutes.
+- `invoice.bulk_pay` requires `finance_admin` role, matching tenant and invoice scope, and phishing-resistant MFA evidence within 3 minutes.
+- `member.role.assign` is a separate admin action requiring fresh MFA and tenant role-assignment authority.
+- When verifier/IdP fails or mandatory evidence is missing, the system must not Allow automatically.
 
-Dữ liệu:
+Data:
 
-- An là approver của tenant A, dự án P-1.
-- Bình là finance_admin tenant A, được phép thanh toán P-1.
-- C là hóa đơn tenant A, P-1, state `submitted`, do An tạo.
-- D là hóa đơn tenant A, P-1, state `submitted`, do Lan tạo.
-- E là hóa đơn tenant B.
+- An is an approver in tenant A, project P-1.
+- Binh is a `finance_admin` in tenant A, authorized to pay in P-1.
+- C is an invoice in tenant A, P-1, state `submitted`, created by An.
+- D is an invoice in tenant A, P-1, state `submitted`, created by Lan.
+- E is an invoice in tenant B.
 
-**Hãy phân tích:**
+**Analyze:**
 
-| Yêu cầu | Kết quả và lý do |
+| Request | Result and Reason |
 | --- | --- |
-| An duyệt C ngay sau MFA | **DENY** vì tự duyệt, dù MFA đủ mới |
-| An duyệt D với MFA 2 phút trước | **ALLOW** nếu role/scope/trạng thái và điều kiện khác hợp lệ |
-| An duyệt D với MFA 10 phút trước | **STEP_UP_REQUIRED**; chưa approve |
-| An duyệt E thuộc tenant B | **DENY**; MFA không vượt ranh giới tenant |
-| Bình thanh toán lô hợp lệ với MFA TOTP 1 phút trước | **STEP_UP_REQUIRED** nếu policy yêu cầu phishing-resistant |
-| Bình thanh toán lô hợp lệ với phishing-resistant MFA 2 phút trước | **ALLOW** nếu từng hóa đơn đủ quyền và điều kiện khác hợp lệ |
-| Bình thanh toán lô có một hóa đơn tenant B | **Không được thanh toán hóa đơn tenant B**, bất kể MFA |
-| User không có `member.role.assign` hoàn thành step-up | **DENY**; MFA không tạo permission |
-| MFA IdP không phản hồi khi người dùng xin quyền quản trị | **INDETERMINATE / không thực thi**, không bypass |
+| An approves C right after MFA | **DENY** due to self-approval, despite fresh MFA |
+| An approves D with MFA 2 minutes ago | **ALLOW** if role/scope/state and other conditions hold |
+| An approves D with MFA 10 minutes ago | **STEP_UP_REQUIRED**; do not approve yet |
+| An approves E belonging to tenant B | **DENY**; MFA never crosses tenant boundaries |
+| Binh runs valid batch payment with TOTP MFA 1 minute ago | **STEP_UP_REQUIRED** because policy requires phishing-resistant |
+| Binh runs valid batch payment with phishing-resistant MFA 2 minutes ago | **ALLOW** if every invoice passes permissions and other conditions |
+| Binh runs batch payment containing one tenant B invoice | **Must not pay tenant B invoice**, regardless of MFA |
+| User lacking `member.role.assign` completes step-up | **DENY**; MFA creates no permissions |
+| MFA IdP unresponsive when user requests admin rights | **INDETERMINATE / do not execute**, no bypass |
 
-**Câu hỏi mở:** Một quản lý hoàn thành MFA lúc 09:00, phê duyệt một hóa đơn lúc 09:02; đến 09:10 người đó mở tab thứ hai để phê duyệt hóa đơn khác. Chỉ vì tab đầu đã thành công, tab thứ hai có được Permit không?
+**Open question:** A manager completes MFA at 09:00 and approves an invoice at 09:02; at 09:10 they open a second tab to approve a different invoice. Simply because the first tab succeeded, should the second tab receive Permit?
 
-**Gợi ý:** Phải kiểm tra **MFA state theo phiên và độ mới tại 09:10**, không dựa vào việc tab đầu đã thành công. Với cửa sổ 5 phút, evidence 09:00 đã quá cũ. Ngoài ra, hóa đơn mới có thể khác tenant, người submit, trạng thái hoặc hạn mức, nên phải đánh giá lại mọi điều kiện authorization.
+**Hint:** Must check **session MFA state and freshness at 09:10**, not rely on the first tab's success. Under a 5-minute window, 09:00 evidence is already stale. Moreover, the new invoice could differ in tenant, submitter, state, or limit, so all authorization conditions must be re-evaluated.
 
-## Ghi nhớ
+## Key Takeaways
 
-**MFA state** là **thuộc tính ngữ cảnh đã được xác minh** mô tả liệu yêu cầu có bằng chứng xác thực đa yếu tố **đủ mới, đủ mức assurance và đúng chủ thể/phiên** hay không. **Enrolled**, **challenge pending** và **verified** không thể dùng thay nhau; token mới hoặc cờ `mfaEnabled` cũng không chứng minh MFA vừa thực hiện. Chính sách phải kết hợp MFA với **RBAC, ABAC, action thực, quyền đối tượng, tenant isolation và trạng thái resource**. Khi cần step-up, **không thực thi action cho đến khi challenge thành công và toàn bộ quyền được đánh giá lại**. Nếu thiếu bằng chứng đáng tin hoặc dịch vụ xác minh lỗi, phải **fail closed**, đồng thời kiểm thử các đường bypass, xử lý job nền, audit và thu hồi phiên.
+**MFA state** is a **verified context attribute** indicating whether a request has multi-factor authentication evidence that is **fresh enough, at a sufficient assurance level, and bound to the right subject/session**. **Enrolled**, **challenge pending**, and **verified** are not interchangeable; fresh tokens or `mfaEnabled` flags do not prove MFA was just performed. Policies must combine MFA with **RBAC, ABAC, canonical action, object permissions, tenant isolation, and resource state**. When step-up is needed, **do not execute the action until the challenge succeeds and full authorization is re-evaluated**. If trusted evidence is missing or the verification service fails, **fail closed**, while testing bypass paths, background jobs, audits, and session revocation.

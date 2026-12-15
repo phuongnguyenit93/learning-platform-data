@@ -1,124 +1,124 @@
-# Trust relationship trong Federation: thiết lập và quản trị quan hệ tin cậy giữa các miền danh tính
+# Trust Relationships in Federation: Establishing and Governing Trust Across Identity Domains
 
-Một nhân viên có thể dùng tài khoản doanh nghiệp để đăng nhập vào nhiều ứng dụng SaaS mà không cần tạo và quản lý mật khẩu riêng tại từng ứng dụng. Một đối tác cũng có thể đăng nhập cổng cộng tác bằng danh tính do chính tổ chức đối tác quản lý. Điều này hoạt động nhờ **federation (liên kết danh tính)**: ứng dụng hoặc một miền danh tính chấp nhận thông tin xác thực do **bên phát hành được tin cậy** cung cấp, sau khi kiểm tra đúng giao thức và chính sách.
+An employee can use a corporate account to sign in to multiple SaaS applications without creating and managing separate passwords for each application. A partner can also sign in to a collaboration portal using an identity managed by the partner organization itself. This works thanks to **federation (identity federation)**: an application or identity domain accepts authentication information provided by a **trusted issuer**, after validating according to protocol and policy.
 
-Nền tảng của federation là **trust relationship – quan hệ tin cậy**. Đây không phải lời khẳng định chung rằng “hai hệ thống tin nhau”, mà là **một thỏa thuận kỹ thuật và quản trị có giới hạn**: bên nào được phát hành thông tin, phát hành cho ai, loại thông tin gì, được xác minh bằng khóa/metadata nào, giới hạn thời gian và những điều kiện nào khiến thông tin không còn được chấp nhận.
+The foundation of federation is the **trust relationship**. This is not a vague statement that "two systems trust each other," but **a bounded technical and governance agreement**: who is permitted to issue information, for whom it is issued, what kind of information, which keys/metadata verify it, time limits, and what conditions render the information no longer acceptable.
 
-Bài học thuộc chương **Federation** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun nghiên cứu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi đổi vai trò hoặc chấm dứt quan hệ. Bài này liên kết quan hệ tin cậy với **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và việc giảm quyền truy cập tồn dư.
+This lesson belongs to the **Federation** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module examines identity lifecycle management under **Joiner–Mover–Leaver (JML)**: from verification, account creation, and access provisioning to review and revocation upon role changes or relationship termination. This lesson connects trust relationships with **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích quan hệ tin cậy trong federation và phân biệt **tin nguồn xác thực** với **cho phép truy cập tài nguyên**.
-- Nhận diện vai trò IdP/SP trong SAML và OpenID Provider/Relying Party trong OpenID Connect.
-- Liệt kê các thông số cần xác minh để thiết lập trust trong **SAML 2.0** và **OIDC**.
-- Phân tích rủi ro khi tin sai issuer, audience, chữ ký, endpoint, ánh xạ chủ thể hoặc thuộc tính.
-- Thiết kế quy trình tạo, thay đổi, rà soát, xoay khóa và chấm dứt trust gắn với vòng đời JML.
-- Xây dựng bằng chứng kiểm toán và kiểm tra quyền truy cập thực tế sau sự kiện thu hồi trust hoặc Leaver.
+- Explain trust relationships in federation and distinguish **trusting an authentication source** from **authorizing resource access**.
+- Identify IdP/SP roles in SAML and OpenID Provider/Relying Party roles in OpenID Connect.
+- List parameters that must be verified to establish trust in **SAML 2.0** and **OIDC**.
+- Analyze risks when trusting wrong issuers, audiences, signatures, endpoints, subject mappings, or attributes.
+- Design workflows to create, modify, review, rotate keys, and terminate trust aligned with the JML lifecycle.
+- Build audit evidence and verify effective access after trust revocation or Leaver events.
 
-## 1. Trust relationship là gì?
+## 1. What Is a Trust Relationship?
 
-Trong federation, một bên tin cậy một bên khác **trong phạm vi đã cấu hình**, chẳng hạn tin rằng IdP của doanh nghiệp có thể xác thực nhân viên và phát hành một assertion hoặc ID token mà ứng dụng được phép kiểm tra.
+In federation, one party trusts another **within a configured scope**, such as trusting that an enterprise IdP can authenticate employees and issue an assertion or ID token that an application is permitted to verify.
 
-Quan hệ tin cậy thường phải trả lời rõ:
+A trust relationship must typically answer clearly:
 
-1. **Trustor (bên tin cậy)** là hệ thống nào? Ví dụ ứng dụng SaaS.
-2. **Trusted party (bên được tin cậy)** là ai? Ví dụ IdP của doanh nghiệp.
-3. **Bằng chứng được chấp nhận** là gì? SAML assertion đã ký hoặc OIDC ID token hợp lệ.
-4. **Bằng chứng dành cho ai?** Audience, client ID, entity ID và endpoint phải được ràng buộc đúng.
-5. **Khóa và metadata nào có hiệu lực?** Danh sách khóa công khai, chứng chỉ ký, thuật toán được cho phép và nguồn cấu hình tin cậy.
-6. **Danh tính nào được ánh xạ?** Issuer kết hợp subject identifier nào đại diện đúng tài khoản nội bộ?
-7. **Điều gì được phép sau xác thực?** Điều kiện provisioning, role, thuộc tính, trạng thái tài khoản và chính sách truy cập tại ứng dụng.
-8. **Khi nào trust kết thúc?** Thay đổi hợp đồng, phát hiện xâm nhập, đóng tenant, xoay khóa hoặc chấm dứt tích hợp.
+1. **Who is the trustor?** E.g., the SaaS application.
+2. **Who is the trusted party?** E.g., the enterprise IdP.
+3. **What proof is accepted?** A signed SAML assertion or a valid OIDC ID token.
+4. **Who is the proof intended for?** Audience, client ID, entity ID, and endpoints must be properly bound.
+5. **Which keys and metadata are valid?** List of public keys, signing certificates, allowed algorithms, and trusted configuration sources.
+6. **Which identity is mapped?** Which issuer combined with subject identifier accurately represents the internal account?
+7. **What is permitted after authentication?** Provisioning conditions, roles, attributes, account status, and access policies at the application.
+8. **When does trust end?** Contract changes, compromise detection, tenant closure, key rotation, or integration termination.
 
-**Trust relationship không có nghĩa mọi tuyên bố của bên phát hành đều đủ để cấp mọi quyền.** Ứng dụng có thể chấp nhận rằng người dùng đã xác thực tại IdP nhưng vẫn từ chối truy cập nếu người đó không có tài khoản hợp lệ, không thuộc nhóm được phép, bị Leaver hoặc không đáp ứng yêu cầu bảo mật.
+**A trust relationship does not mean every claim from the issuer suffices to grant all permissions.** An application may accept that the user authenticated at the IdP yet still deny access if the person lacks a valid account, is not in an allowed group, is a Leaver, or fails security requirements.
 
-### 1.1. Trust có giới hạn, không mặc nhiên bắc cầu
+### 1.1. Trust Is Bounded and Not Automatically Transitive
 
-Giả sử ứng dụng A tin IdP B; IdP B lại sử dụng xác thực từ IdP C. Không thể tự suy rằng A trực tiếp tin mọi assertion của C. A phải xác minh **bằng chứng do bên phát hành đã được cấu hình** cung cấp và hiểu các tuyên bố về nguồn, phương thức xác thực hoặc mức bảo đảm theo hợp đồng đã thống nhất.
+Suppose application A trusts IdP B; IdP B in turn uses authentication from IdP C. One cannot automatically assume A directly trusts every assertion from C. A must verify **proof provided by its configured issuer** and understand claims regarding source, authentication method, or assurance level per the agreed contract.
 
-Trong mô hình nhiều tầng hoặc broker, hệ thống trung gian có thể chịu trách nhiệm phát hành token mới và ánh xạ danh tính. Cần có ranh giới trách nhiệm rõ ràng; **trust không tự lan truyền vô hạn qua chuỗi hệ thống**.
+In multi-tiered or brokered models, an intermediary system may be responsible for issuing new tokens and mapping identities. Clear responsibility boundaries are needed; **trust does not propagate infinitely across a chain of systems**.
 
-## 2. Federation khác SSO, provisioning và authorization như thế nào?
+## 2. How Does Federation Differ from SSO, Provisioning, and Authorization?
 
-Các khái niệm liên quan nhưng không thay thế nhau:
+These concepts are related but do not replace one another:
 
-| Khái niệm | Mục đích chính | Câu hỏi tiêu biểu |
+| Concept | Primary Purpose | Typical Question |
 | --- | --- | --- |
-| **Federation** | Chấp nhận thông tin xác thực hoặc thuộc tính danh tính từ miền tin cậy khác. | Ứng dụng có thể tin IdP nào, với điều kiện nào? |
-| **SSO – Single Sign-On** | Cho phép người dùng đăng nhập nhiều ứng dụng mà không phải xác thực lại ở từng ứng dụng, theo thiết kế phiên. | Người dùng có phải nhập credential riêng cho từng ứng dụng không? |
-| **Authentication** | Kiểm chứng quyền kiểm soát danh tính được khai báo. | Ai đã được xác thực và qua phương thức nào? |
-| **Provisioning / SCIM** | Tạo, liên kết, cập nhật, vô hiệu hóa tài khoản và nhóm. | Tài khoản ở ứng dụng đích có tồn tại và đúng trạng thái không? |
-| **Authorization – RBAC/ABAC** | Quyết định hành động và tài nguyên được phép. | Danh tính này được xem hoặc sửa dữ liệu nào? |
-| **Identity lifecycle – JML** | Quản trị sự kiện gia nhập, chuyển vai trò và rời tổ chức. | Khi quan hệ làm việc đổi, tài khoản và quyền phải thay đổi thế nào? |
+| **Federation** | Accept authentication information or identity attributes from another trusted domain. | Which IdPs can the application trust, and under what conditions? |
+| **SSO – Single Sign-On** | Allow users to access multiple applications without re-authenticating at each application, per session design. | Does the user have to enter separate credentials for each app? |
+| **Authentication** | Verify control over a claimed identity. | Who was authenticated, and by what method? |
+| **Provisioning / SCIM** | Create, link, update, and deactivate accounts and groups. | Does the account at the target app exist and have the right status? |
+| **Authorization – RBAC/ABAC** | Decide allowed actions and resources. | Which data can this identity view or modify? |
+| **Identity lifecycle – JML** | Govern joiner, role-change, and departure events. | When the work relationship changes, how must accounts and permissions change? |
 
-Ví dụ, ứng dụng dùng SAML SSO có thể tin IdP nhưng **không tự động nhận sự kiện nhân viên đã nghỉ** nếu chỉ xác thực lại khi người dùng truy cập. SCIM hoặc một API deprovision riêng có thể giúp ứng dụng nhận thay đổi tài khoản trước lần đăng nhập tiếp theo. Ngược lại, SCIM tạo tài khoản không tự thiết lập trust SAML/OIDC hoặc chứng minh người dùng đã xác thực.
+For example, an app using SAML SSO may trust an IdP yet **not automatically receive employee termination events** if it only re-checks when the user accesses it. SCIM or a dedicated deprovision API can help the app receive account changes before the next login. Conversely, SCIM creating an account does not establish SAML/OIDC trust or prove the user has authenticated.
 
-## 3. Những bên tham gia quan hệ tin cậy
+## 3. Parties Involved in a Trust Relationship
 
-### 3.1. Trong SAML 2.0
+### 3.1. In SAML 2.0
 
-- **Identity Provider (IdP):** xác thực chủ thể và phát hành SAML assertion về sự kiện xác thực/thuộc tính.
-- **Service Provider (SP):** ứng dụng cần đăng nhập, tiếp nhận và kiểm tra SAML response/assertion.
-- **SAML metadata:** mô tả entity ID, endpoint, khóa/chứng chỉ và khả năng giao thức để các bên cấu hình trust.
-- **Assertion Consumer Service (ACS):** endpoint của SP tiếp nhận SAML response.
+- **Identity Provider (IdP):** authenticates subjects and issues SAML assertions about authentication events/attributes.
+- **Service Provider (SP):** application requiring login that receives and validates SAML responses/assertions.
+- **SAML metadata:** describes entity ID, endpoints, keys/certificates, and protocol capabilities so parties can configure trust.
+- **Assertion Consumer Service (ACS):** SP endpoint receiving SAML responses.
 
-Một SP phải biết rõ **IdP nào được chấp nhận**, phản hồi có dành cho SP và ACS chính xác không, chữ ký có hợp lệ không, thời hạn và ràng buộc yêu cầu có phù hợp không.
+An SP must know clearly **which IdP is accepted**, whether the response is meant for the exact SP and ACS, whether the signature is valid, and whether time limits and request bindings match.
 
-### 3.2. Trong OpenID Connect (OIDC)
+### 3.2. In OpenID Connect (OIDC)
 
-- **OpenID Provider (OP):** hệ thống xác thực và phát hành ID token; thường là một IdP.
-- **Relying Party (RP):** ứng dụng sử dụng thông tin xác thực OIDC.
-- **Issuer:** định danh duy nhất cho OP trong ngữ cảnh liên kết; RP cần cấu hình issuer được phép.
-- **Discovery document và JWKS:** metadata và tập khóa công khai dùng cho cấu hình và kiểm tra chữ ký, **chỉ được tin sau khi nguồn issuer đã được cấu hình/đánh giá**.
-- **Client ID, redirect URI và audience:** ràng buộc một phiên đăng nhập với đúng ứng dụng nhận kết quả.
+- **OpenID Provider (OP):** system that authenticates and issues ID tokens; usually an IdP.
+- **Relying Party (RP):** application consuming OIDC authentication information.
+- **Issuer:** unique identifier for the OP in the federation context; the RP must configure allowed issuers.
+- **Discovery document and JWKS:** metadata and public key set used for configuration and signature verification, **trusted only after the issuer source has been configured/evaluated**.
+- **Client ID, redirect URI, and audience:** bind a login session to the exact receiving application.
 
-OIDC được xây dựng trên OAuth 2.0 nhưng có mục tiêu xác thực danh tính người dùng. **ID token dùng để xác thực tại RP không được đối xử như access token để gọi API**; API cần kiểm tra access token theo yêu cầu của resource server, issuer, audience, scope và chính sách riêng.
+OIDC is built on OAuth 2.0 but aims to authenticate user identity. **An ID token used for authentication at an RP must not be treated as an access token to call APIs**; APIs must validate access tokens per the resource server's requirements, issuer, audience, scope, and dedicated policies.
 
-### 3.3. Bên sở hữu quan hệ ngoài giao thức
+### 3.3. Relationship Owners Outside the Protocol
 
-Ngoài IdP/SP hoặc OP/RP, doanh nghiệp cần có **owner kỹ thuật**, **owner nghiệp vụ**, đơn vị quản lý đối tác và bên chịu trách nhiệm hợp đồng/bảo mật. Một tích hợp vẫn chạy được về mặt giao thức nhưng **không còn owner hợp lệ** là quan hệ tin cậy cần được rà soát, không phải mặc nhiên duy trì.
+Beyond IdP/SP or OP/RP, the enterprise needs a **technical owner**, a **business owner**, a partner management unit, and parties responsible for contracts/security. An integration that still runs at the protocol level but **no longer has a valid owner** is a trust relationship requiring review, not default continuation.
 
-## 4. Một luồng đăng nhập federated SSO
+## 4. A Federated SSO Login Flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant RP as SaaS / RP hoặc SP
+    actor U as User
+    participant RP as SaaS / RP or SP
     participant IDP as IdP / OP
     participant IAM as IAM / policy / directory
-    U->>RP: Yêu cầu vào ứng dụng
-    RP->>IDP: Yêu cầu đăng nhập theo trust đã cấu hình
-    IDP->>IAM: Kiểm tra danh tính, trạng thái, MFA và chính sách
-    IAM-->>IDP: Kết quả xác thực/chính sách
-    IDP-->>RP: SAML response hoặc OIDC flow/result
-    RP->>RP: Kiểm issuer, chữ ký, audience, thời hạn và request binding
-    RP->>RP: Ánh xạ tài khoản, kiểm entitlement và quyền ứng dụng
-    RP-->>U: Tạo phiên ứng dụng hoặc từ chối
+    U->>RP: Request application access
+    RP->>IDP: Request login per configured trust
+    IDP->>IAM: Check identity, status, MFA, and policy
+    IAM-->>IDP: Authentication/policy result
+    IDP-->>RP: SAML response or OIDC flow/result
+    RP->>RP: Check issuer, signature, audience, expiration, and request binding
+    RP->>RP: Map account, check entitlements and app permissions
+    RP-->>U: Create application session or deny
 ~~~
 
-Sơ đồ mô tả logic tổng quan, **không phải từng thông điệp HTTP thực tế**. Với OIDC Authorization Code Flow, RP nhận authorization code qua trình duyệt rồi đổi code tại token endpoint, thường dùng PKCE; ID token không nhất thiết được gửi trực tiếp từ OP tới RP trên cùng đường trình duyệt như một SAML response.
+The diagram depicts general logic, **not every actual HTTP message**. In OIDC Authorization Code Flow, the RP receives an authorization code via the browser and exchanges the code at the token endpoint, typically using PKCE; the ID token is not necessarily sent directly from the OP to the RP over the same browser path as a SAML response.
 
-**Điểm quyết định:** ở bước xác minh, ứng dụng không nên chỉ hỏi “chữ ký có hợp lệ không?” mà còn phải kiểm **token do đúng issuer được tin cậy phát hành, dành cho đúng ứng dụng, còn thời hạn và liên kết với yêu cầu đăng nhập hợp lệ**.
+**Decision point:** at the verification step, the application should not merely ask "is the signature valid?" but must also check that **the token was issued by the exact trusted issuer, intended for the exact application, unexpired, and bound to a valid login request**.
 
-## 5. Thiết lập trust trong SAML: cần kiểm tra gì?
+## 5. Establishing Trust in SAML: What Must Be Checked?
 
-### 5.1. Các thông số cốt lõi
+### 5.1. Core Parameters
 
-| Thông số | Vai trò trong trust | Sai sót thường gặp |
+| Parameter | Role in Trust | Common Pitfalls |
 | --- | --- | --- |
-| **IdP Entity ID / Issuer** | Xác định đúng IdP phát hành. | Chấp nhận assertion của issuer khác vì dùng chung tên miền hoặc cấu hình quá rộng. |
-| **SP Entity ID / Audience** | Ràng buộc assertion dành cho SP cụ thể. | Assertion phát cho ứng dụng A được ứng dụng B chấp nhận. |
-| **ACS URL / Recipient / Destination** | Xác minh điểm nhận phản hồi. | Cấu hình endpoint không chặt hoặc cho phép redirect không được phê duyệt. |
-| **IdP signing certificate/key** | Kiểm tra chữ ký theo bộ khóa được tin cậy. | Không xác minh chữ ký hoặc chấp nhận khóa từ nguồn không kiểm soát. |
-| **Signature requirements** | Quy định phần nào của response/assertion bắt buộc được ký. | Chỉ kiểm chữ ký trên một phần không đúng đối tượng được sử dụng, dẫn tới nguy cơ signature wrapping. |
-| **Conditions / NotBefore / NotOnOrAfter** | Hạn chế thời gian assertion có hiệu lực. | Chấp nhận assertion cũ, không kiểm giới hạn thời gian hoặc lệch đồng hồ quá rộng. |
-| **InResponseTo / request correlation** | Liên kết phản hồi với yêu cầu SP phát ra khi luồng yêu cầu điều đó. | Chấp nhận phản hồi không có quan hệ với phiên đăng nhập hợp lệ. |
-| **SubjectConfirmationData** | Ràng buộc chủ thể, recipient, thời hạn và thông số bearer confirmation. | Chỉ đọc NameID nhưng bỏ qua điều kiện subject confirmation. |
-| **NameID và thuộc tính** | Liên kết người dùng liên miền. | Dùng email làm khóa duy nhất hoặc ánh xạ sang tài khoản khác. |
-| **Allowed bindings / endpoints** | Chỉ chấp nhận cách truyền và endpoint hợp lệ. | Mở endpoint thừa hoặc đổi cấu hình không qua phê duyệt. |
+| **IdP Entity ID / Issuer** | Identifies the exact issuing IdP. | Accepting assertions from another issuer due to shared domains or overly broad config. |
+| **SP Entity ID / Audience** | Binds the assertion to a specific SP. | Assertion issued for App A accepted by App B. |
+| **ACS URL / Recipient / Destination** | Verifies the response delivery target. | Loose endpoint configuration or allowing unapproved redirects. |
+| **IdP signing certificate/key** | Verifies signatures against the trusted key set. | Skipping signature verification or accepting keys from uncontrolled sources. |
+| **Signature requirements** | Specifies which parts of response/assertion must be signed. | Checking signature on a part different from the element consumed, leading to signature wrapping risks. |
+| **Conditions / NotBefore / NotOnOrAfter** | Bounds the assertion's validity window. | Accepting old assertions, omitting time checks, or overly wide clock skew. |
+| **InResponseTo / request correlation** | Links the response to an SP-issued request when required by the flow. | Accepting responses unrelated to any valid login session. |
+| **SubjectConfirmationData** | Binds subject, recipient, expiration, and bearer confirmation parameters. | Reading NameID while ignoring subject confirmation conditions. |
+| **NameID and attributes** | Cross-domain user linking. | Using email as the unique key or mapping to another account. |
+| **Allowed bindings / endpoints** | Accepts only valid transport bindings and endpoints. | Exposing unnecessary endpoints or changing config without approval. |
 
-Ví dụ cấu hình ở mức khái niệm (không phải metadata SAML chuẩn đầy đủ):
+Conceptual configuration example (not full standard SAML metadata):
 
 ~~~yaml
 federationType: SAML2
@@ -133,35 +133,35 @@ allowedSigningKeysRef: "trust-store://partner-idp/signing-keys"
 accountMapping: "issuer-plus-persistent-subject"
 ~~~
 
-Giá trị trên là **cấu hình minh họa**, không có khóa/chứng chỉ thật và không thay thế yêu cầu cụ thể của một thư viện hay nhà cung cấp SAML. Tính bảo mật phụ thuộc cách thư viện thực sự xác minh assertion/response, tính toàn vẹn metadata, thuật toán và giao thức đã được đánh giá.
+The values above are **illustrative configuration**, containing no real keys/certificates and not replacing specific requirements of a SAML library or provider. Security depends on how the library actually validates assertions/responses, metadata integrity, algorithms, and evaluated protocols.
 
-### 5.2. Chứng chỉ ký và chứng chỉ mã hóa
+### 5.2. Signing Certificates and Encryption Certificates
 
-**Chữ ký** giúp SP kiểm tra tính xác thực và toàn vẹn dữ liệu theo khóa công khai đã tin cậy. **Mã hóa assertion** có thể bảo vệ nội dung khỏi người không có private key giải mã, khi triển khai cần thiết. Hai chức năng khác nhau:
+**Signatures** help the SP verify data authenticity and integrity against a trusted public key. **Assertion encryption** can protect contents from anyone without the decryption private key, when deployment requires it. The two functions are distinct:
 
-- Mã hóa không thay thế kiểm tra chữ ký, issuer, audience hoặc thời gian.
-- Chữ ký hợp lệ không đảm bảo assertion được bảo mật khi đi qua nơi có thể đọc dữ liệu.
-- Việc trust một chứng chỉ không phải lúc nào dựa trên hệ thống CA công khai: nhiều federation SAML **pin khóa/chứng chỉ ký qua metadata hoặc cấu hình đã phê duyệt**.
-- Khi thay khóa, SP cần biết khóa nào còn được phép kiểm và trong khoảng thời gian nào, tránh ngắt dịch vụ hoặc kéo dài trust với khóa đã bị lộ.
+- Encryption does not replace signature, issuer, audience, or time checks.
+- A valid signature does not guarantee assertion confidentiality in transit across intermediaries that can read the payload.
+- Trusting a certificate does not always rely on public CAs: many SAML federations **pin signing keys/certificates via approved metadata or configuration**.
+- When rotating keys, the SP must know which keys remain permitted and during which window, avoiding service outages or prolonging trust in compromised keys.
 
-## 6. Thiết lập trust trong OIDC: issuer, client và token validation
+## 6. Establishing Trust in OIDC: Issuer, Client, and Token Validation
 
-Một RP cần đăng ký với OP và biết các endpoint, định danh, khóa và chính sách được phép. **OIDC Discovery** hỗ trợ đọc metadata nhưng **không có nghĩa mọi URL discovery đều đáng tin**.
+An RP must register with an OP and know the allowed endpoints, identifiers, keys, and policies. **OIDC Discovery** assists in reading metadata, but **does not mean every discovery URL is trustworthy**.
 
-| Thành phần | Điều cần xác nhận |
+| Component | What to Confirm |
 | --- | --- |
-| **Issuer (\`iss\`)** | Khớp chính xác với issuer được cấu hình và ngữ cảnh OP tin cậy. |
-| **Audience (\`aud\`)** | ID token dành cho đúng RP/client; kiểm \`azp\` khi ngữ cảnh token yêu cầu. |
-| **Signature / \`alg\` / JWKS** | Chỉ dùng thuật toán được cho phép, khóa lấy từ issuer đã tin cậy; không tin \`alg\` hoặc URL khóa do token tự chỉ định một cách tùy tiện. |
-| **\`exp\`, \`iat\` và điều kiện thời gian** | Token nằm trong khoảng hợp lệ, clock skew có giới hạn phù hợp. |
-| **\`nonce\` (khi được sử dụng/yêu cầu)** | Liên kết ID token với yêu cầu xác thực để giảm nguy cơ replay/token substitution. |
-| **\`state\`** | Liên kết phản hồi authorization với phiên giao dịch, phòng CSRF và các dạng trộn luồng. |
-| **Authorization Code + PKCE** | Bảo vệ việc đổi authorization code, đặc biệt với public client; nên áp dụng theo mô hình OAuth/OIDC hiện đại. |
-| **Redirect URI** | Danh sách URI được đăng ký và so khớp chặt; không mở redirect tùy ý. |
-| **\`sub\`** | Định danh chủ thể theo issuer; có thể là public hoặc pairwise subject tùy cấu hình. |
-| **Authentication context / \`acr\`, \`amr\`** | Chỉ dùng khi OP công bố và RP hiểu đúng ý nghĩa mức bảo đảm/phương thức xác thực. |
+| **Issuer (`iss`)** | Exact match with the configured issuer and trusted OP context. |
+| **Audience (`aud`)** | ID token intended for the exact RP/client; check `azp` when token context requires. |
+| **Signature / `alg` / JWKS** | Use only allowed algorithms, keys fetched from the trusted issuer; do not arbitrarily trust `alg` or key URLs specified inside the token itself. |
+| **`exp`, `iat`, and time conditions** | Token falls within valid window with appropriately bounded clock skew. |
+| **`nonce` (when used/required)** | Binds ID token to the authentication request to mitigate replay/token substitution. |
+| **`state`** | Binds authorization response to transaction session, preventing CSRF and flow mix-up. |
+| **Authorization Code + PKCE** | Protects authorization code exchange, especially for public clients; recommended under modern OAuth/OIDC models. |
+| **Redirect URI** | Registered URI list with strict matching; no arbitrary open redirects. |
+| **`sub`** | Subject identifier scoped to issuer; may be public or pairwise depending on configuration. |
+| **Authentication context / `acr`, `amr`** | Use only when published by the OP and the RP understands the assurance/method semantics. |
 
-Ví dụ cấu hình ứng dụng ở mức khái niệm:
+Conceptual application configuration example:
 
 ~~~json
 {
@@ -180,88 +180,88 @@ Ví dụ cấu hình ứng dụng ở mức khái niệm:
 }
 ~~~
 
-Đây là **ví dụ thiết kế**, không phải bộ tham số đủ để triển khai OIDC hay khuyến cáo mọi hệ thống đều phải dùng RS256. Thuật toán, client authentication, token handling và endpoint phải theo tiêu chuẩn bảo mật hiện hành và khả năng hệ thống.
+This is a **design example**, not a complete parameter set to deploy OIDC or a recommendation that all systems must use RS256. Algorithms, client authentication, token handling, and endpoints must follow current security standards and system capabilities.
 
-### 6.1. Những lỗi token validation nguy hiểm
+### 6.1. Dangerous Token Validation Mistakes
 
-1. **Chỉ kiểm chữ ký mà bỏ qua issuer:** một token hợp lệ từ OP không được tin cậy có thể được chấp nhận nhầm.
-2. **Không kiểm audience:** ID token của ứng dụng A bị ứng dụng B chấp nhận.
-3. **Tin thuật toán/đường lấy khóa từ input không kiểm soát:** có thể dùng khóa hoặc cơ chế xác minh không được phê duyệt.
-4. **Không kiểm thời hạn và nonce/state phù hợp:** tăng nguy cơ replay hoặc tráo đổi phản hồi.
-5. **Dùng email để quyết định tài khoản:** email có thể đổi/tái sử dụng và claim \`email_verified\` có ý nghĩa phụ thuộc issuer.
-6. **Dùng ID token làm access token:** token xác thực dành cho RP bị trình tới API không có audience/scope phù hợp.
-7. **Tin claims đặc quyền mà không có hợp đồng:** giá trị \`admin=true\` hoặc \`groups\` từ nguồn không đủ thẩm quyền dẫn đến nâng quyền.
+1. **Checking signature only while ignoring issuer:** a valid token from an untrusted OP can be mistakenly accepted.
+2. **Skipping audience check:** an ID token for App A gets accepted by App B.
+3. **Trusting algorithm/key location from uncontrolled input:** can allow unapproved keys or verification bypasses.
+4. **Skipping expiration and proper nonce/state checks:** increases replay or response-swapping risks.
+5. **Using email to decide accounts:** email can change/be recycled, and the `email_verified` claim's meaning depends on the issuer.
+6. **Using ID tokens as access tokens:** authentication tokens meant for an RP are presented to an API lacking matching audience/scope.
+7. **Trusting privileged claims without a contract:** `admin=true` or `groups` from non-authoritative sources leads to privilege escalation.
 
-Không được cố sửa các lỗi này bằng cách tự viết bộ kiểm tra JWT/SAML thiếu hiểu biết về giao thức. Nên sử dụng thư viện/bộ SDK đã được duy trì, cấu hình validation nghiêm ngặt và có thử nghiệm bảo mật phù hợp.
+Do not attempt to patch these errors by writing custom JWT/SAML validators without deep protocol knowledge. Use maintained libraries/SDKs, configure strict validation, and conduct appropriate security testing.
 
-## 7. Thiết lập và quản trị trust qua metadata, khóa và endpoint
+## 7. Establishing and Governing Trust via Metadata, Keys, and Endpoints
 
-Quan hệ tin cậy không phải cấu hình làm một lần rồi bỏ quên. Mỗi trust phải có **chủ sở hữu, phạm vi, phiên bản, thay đổi có phê duyệt và kế hoạch chấm dứt**.
+A trust relationship is not a configure-once-and-forget setting. Every trust must have an **owner, scope, version, approved changes, and termination plan**.
 
-### 7.1. Danh mục trust
+### 7.1. Trust Inventory
 
-| Trường quản trị | Nội dung |
+| Governance Field | Content |
 | --- | --- |
-| \`trustId\` | ID duy nhất cho quan hệ tin cậy. |
-| \`protocol\` | SAML2, OIDC hoặc cơ chế đã được phê duyệt khác. |
-| \`trustedIssuer/entityId\` | Miền danh tính được phép phát hành. |
-| \`consumerId\` | SP/RP/ứng dụng nhận bằng chứng. |
-| \`businessOwner\`, \`technicalOwner\` | Người/nhóm chịu trách nhiệm nghiệp vụ và kỹ thuật. |
-| \`purpose\`, \`contractRef\` | Mục đích kết nối và căn cứ quan hệ với bên ngoài. |
-| \`metadataSource\`, \`signingKeysRef\` | Nguồn metadata và khóa/chứng chỉ đang được tin cậy. |
-| \`allowedEndpoints\`, \`allowedAlgorithms\` | Danh sách endpoint/thuật toán đã phê duyệt. |
-| \`subjectMappingPolicy\` | Quy tắc liên kết chủ thể liên miền với tài khoản nội bộ. |
-| \`claimPolicy\`, \`accessPolicy\` | Thuộc tính nào được chấp nhận và quyền nào có thể phát sinh. |
-| \`reviewAt\`, \`expiresAt\` (nếu có) | Lịch rà soát hoặc kết thúc quan hệ. |
-| \`state\`, \`lastVerifiedAt\` | Trạng thái trust và lần kiểm tra gần nhất. |
+| `trustId` | Unique ID for the trust relationship. |
+| `protocol` | SAML2, OIDC, or another approved mechanism. |
+| `trustedIssuer/entityId` | Identity domain permitted to issue. |
+| `consumerId` | SP/RP/application receiving the proof. |
+| `businessOwner`, `technicalOwner` | Person/team responsible for business and technical aspects. |
+| `purpose`, `contractRef` | Connection purpose and basis for the external relationship. |
+| `metadataSource`, `signingKeysRef` | Source of metadata and currently trusted keys/certificates. |
+| `allowedEndpoints`, `allowedAlgorithms` | List of approved endpoints/algorithms. |
+| `subjectMappingPolicy` | Rules linking cross-domain subjects to internal accounts. |
+| `claimPolicy`, `accessPolicy` | Which attributes are accepted and what permissions may arise. |
+| `reviewAt`, `expiresAt` (if any) | Review schedule or relationship termination date. |
+| `state`, `lastVerifiedAt` | Trust state and most recent verification timestamp. |
 
-Không để **metadata URL hoặc JWKS URL thay đổi tùy ý** mà không kiểm soát. Hệ thống cần biết điểm lấy metadata thuộc issuer đã phê duyệt, dùng TLS và phương pháp xác thực nguồn thích hợp, theo dõi thay đổi khóa/endpoint và tránh đưa URL do người dùng cung cấp vào cơ chế tải metadata nhạy cảm.
+Do not let **metadata URLs or JWKS URLs change arbitrarily** without control. Systems must know the metadata fetch location belongs to an approved issuer, use TLS and appropriate source authentication, monitor key/endpoint changes, and avoid feeding user-supplied URLs into sensitive metadata-fetching mechanisms.
 
-### 7.2. Vòng đời trust
+### 7.2. Trust Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PROPOSED: Yêu cầu tích hợp
-    PROPOSED --> REVIEWED: Đánh giá bên tin cậy và phạm vi
-    REVIEWED --> ACTIVE: Phê duyệt + cấu hình + kiểm thử
-    ACTIVE --> CHANGING: Xoay khóa / đổi endpoint / claim policy
-    CHANGING --> ACTIVE: Kiểm thử và xác minh hoàn tất
-    ACTIVE --> SUSPENDED: Sự cố / mất thẩm quyền / rủi ro cao
-    SUSPENDED --> ACTIVE: Xác minh + phê duyệt khôi phục
-    ACTIVE --> TERMINATED: Hết hợp đồng / ngừng tích hợp
-    SUSPENDED --> TERMINATED: Chấm dứt trust
+    [*] --> PROPOSED: Integration request
+    PROPOSED --> REVIEWED: Evaluate trusted party and scope
+    REVIEWED --> ACTIVE: Approval + configuration + testing
+    ACTIVE --> CHANGING: Key rotation / endpoint / claim policy change
+    CHANGING --> ACTIVE: Testing and verification complete
+    ACTIVE --> SUSPENDED: Incident / loss of authority / high risk
+    SUSPENDED --> ACTIVE: Verification + recovery approval
+    ACTIVE --> TERMINATED: Contract expiry / integration stopped
+    SUSPENDED --> TERMINATED: Trust termination
     TERMINATED --> [*]
 ~~~
 
-Các trạng thái là **mô hình nội bộ minh họa**. Một sản phẩm có thể hỗ trợ disable trust ngay hoặc chỉ hỗ trợ xóa cấu hình. Khi chấm dứt, phải xác định rõ ảnh hưởng tới **phiên đã tạo, token còn hiệu lực, tài khoản ứng dụng và API credential**.
+These states are an **illustrative internal model**. A product may support immediate trust disablement or only configuration deletion. Upon termination, the impact on **existing sessions, valid tokens, application accounts, and API credentials** must be clearly determined.
 
-### 7.3. Xoay khóa an toàn
+### 7.3. Safe Key Rotation
 
-Khi IdP/OP thay khóa ký:
+When an IdP/OP rotates signing keys:
 
-1. Nguồn có thẩm quyền thông báo hoặc cung cấp metadata/JWKS mới bằng kênh được tin cậy.
-2. Bên nhận tải và xác minh tập khóa/metadata theo chính sách, không tự chấp nhận một issuer mới.
-3. Tùy giao thức và khả năng provider, có thể cho phép **giai đoạn chồng lấn khóa cũ và mới** được kiểm soát để không làm gián đoạn đăng nhập.
-4. Kiểm tra chữ ký từ khóa mới và phản ứng khi gặp khóa không được phê duyệt.
-5. Sau thời gian chuyển đổi hợp lệ, loại khóa cũ khỏi danh sách được tin cậy.
-6. Nếu **khóa bị lộ**, xử lý như sự cố an ninh: có thể cần thu hồi khẩn, vô hiệu token/assertion liên quan và tránh tiếp tục tin khóa cũ vì mục tiêu tương thích.
+1. An authoritative source notifies or provides the new metadata/JWKS via a trusted channel.
+2. The receiving party fetches and verifies the key set/metadata per policy, without auto-accepting a new issuer.
+3. Depending on protocol and provider capabilities, a controlled **overlap period for old and new keys** may be allowed to avoid login disruption.
+4. Verify signatures from the new key and alert on unapproved keys.
+5. After a valid transition window, remove the old key from the trusted list.
+6. If a **key is compromised**, treat as a security incident: emergency revocation may be needed, invalidating related tokens/assertions and avoiding continued trust in the old key for compatibility.
 
-**JWKS cache hoặc metadata cache** có thể khiến một số RP/SP tiếp tục dùng khóa cũ. Cần theo dõi thời gian làm mới, sự nhất quán giữa vùng triển khai và khả năng ứng cứu khi khóa bị lộ; không chỉ sửa cấu hình ở một nút.
+**JWKS caches or metadata caches** can cause some RPs/SPs to keep using old keys. Refresh intervals, consistency across deployment regions, and emergency response capabilities during key compromise must be monitored; do not just fix configuration on one node.
 
-## 8. Ánh xạ danh tính qua các miền tin cậy
+## 8. Identity Mapping Across Trust Domains
 
-Giả sử tổ chức A có nhân viên An, ứng dụng tại tổ chức B chấp nhận IdP A. Ứng dụng B phải xác định tài khoản nội bộ nào tương ứng **đúng người An**.
+Suppose Organization A has employee An, and an application at Organization B accepts IdP A. Application B must determine which internal account corresponds to **the exact person An**.
 
-### 8.1. Khóa định danh ổn định
+### 8.1. Stable Identifier Keys
 
-Một cách liên kết OIDC thường dựa trên **cặp \`iss\` + \`sub\`**. Trong SAML, sử dụng NameID bền vững hoặc định danh đã được thỏa thuận theo hợp đồng tích hợp, cộng với issuer/entity ID. Không dùng **họ tên** hoặc **email** làm khóa duy nhất:
+A common OIDC linking approach relies on the **`iss` + `sub` pair**. In SAML, use a persistent NameID or an identifier agreed upon in the integration contract, combined with issuer/entity ID. Do not use **full name** or **email** as the sole key:
 
-- Email có thể đổi do tên, tên miền hoặc tái tuyển dụng.
-- Một địa chỉ email có thể được tái cấp cho người khác theo thời gian.
-- OIDC \`sub\` có thể là **pairwise subject** khác nhau giữa các RP, theo cấu hình provider.
-- SAML NameID có thể thay đổi tùy format, NameID policy và cách IdP phát hành.
+- Email can change due to name changes, domain changes, or rehires.
+- An email address can be reassigned to another person over time.
+- OIDC `sub` can be a **pairwise subject** differing across RPs, depending on provider config.
+- SAML NameID can change depending on format, NameID policy, and how the IdP issues it.
 
-Ví dụ mapping nội bộ:
+Internal mapping example:
 
 ~~~json
 {
@@ -275,47 +275,47 @@ Ví dụ mapping nội bộ:
 }
 ~~~
 
-Mã định danh trên chỉ là ví dụ; giá trị \`externalSubject\` không cần tiết lộ thông tin người dùng. Nếu mapping mơ hồ hoặc xảy ra thay đổi issuer/subject, **không tự ghép tài khoản bằng email** mà phải dùng quy trình xác minh và phê duyệt liên kết.
+These identifiers are illustrative only; `externalSubject` need not reveal personal user details. If mapping is ambiguous or an issuer/subject change occurs, **do not auto-merge accounts by email**; use a verified and approved linking workflow.
 
-### 8.2. Just-in-Time (JIT) provisioning và SCIM
+### 8.2. Just-in-Time (JIT) Provisioning and SCIM
 
-Một ứng dụng có thể tạo tài khoản khi người dùng **đăng nhập federated lần đầu (JIT)** hoặc được cấp phát từ trước bằng **SCIM**. Hai cơ chế có khác biệt quan trọng:
+An application can create an account when a user **performs their first federated login (JIT)** or be pre-provisioned via **SCIM**. The two mechanisms have important differences:
 
-| JIT provisioning | SCIM / lifecycle provisioning |
+| JIT Provisioning | SCIM / Lifecycle Provisioning |
 | --- | --- |
-| Tạo/liên kết tài khoản khi có lần đăng nhập hợp lệ. | Có thể tạo/cập nhật/vô hiệu hóa tài khoản chủ động, trước khi người dùng đăng nhập. |
-| Thuận tiện khi số người dùng thay đổi hoặc ít đăng nhập. | Hữu ích khi cần chuẩn bị quyền, quản lý nhóm và offboarding đúng hạn. |
-| Nếu chỉ dựa vào đăng nhập, ứng dụng khó biết Leaver **trước lần đăng nhập tiếp theo**. | Có thể truyền \`active=false\` và cập nhật thuộc tính/nhóm theo khả năng provider. |
-| Có nguy cơ tạo nhầm tài khoản nếu mapping claim không chặt. | Có nguy cơ tạo trùng nếu \`externalId\`, \`id\` và ID nội bộ không được đối chiếu đúng. |
+| Creates/links account upon a valid login. | Can proactively create/update/deactivate accounts before the user signs in. |
+| Convenient when user base varies or logs in infrequently. | Useful when needing to prepare permissions, manage groups, and offboard on time. |
+| If relying solely on login, the app struggles to learn about Leaver **before the next login**. | Can send `active=false` and update attributes/groups per provider capabilities. |
+| Risk of creating wrong accounts if claim mapping is loose. | Risk of duplicates if `externalId`, `id`, and internal IDs are not reconciled properly. |
 
-**SCIM trust là quan hệ tích hợp cấp phát tài khoản**, có credential, endpoint, quyền và owner riêng; nó không tự thiết lập hoặc thay thế trust xác thực SAML/OIDC. Ngược lại, có thể đã ngừng trust đăng nhập nhưng tài khoản ở ứng dụng vẫn hoạt động nếu chưa thực hiện deprovision.
+**SCIM trust is an account provisioning integration relationship**, with its own credentials, endpoints, permissions, and owner; it does not establish or replace SAML/OIDC authentication trust. Conversely, login trust may be terminated while application accounts remain active if deprovisioning is not performed.
 
-## 9. Trust relationship và authorization: không tin claims quá mức
+## 9. Trust Relationships and Authorization: Do Not Over-Trust Claims
 
-Một IdP có thể phát hành claim về department, job title, group hoặc mức xác thực. **Bên nhận phải quyết định có dùng claim nào, với ý nghĩa và thẩm quyền gì**.
+An IdP may issue claims about department, job title, group, or authentication level. **The receiving party must decide which claims to use, with what meaning and authority.**
 
 ### 9.1. RBAC
 
-Với **Role-Based Access Control (RBAC)**, ứng dụng có thể ánh xạ một số group hoặc role claims đã được thỏa thuận sang vai trò nội bộ:
+With **Role-Based Access Control (RBAC)**, an application can map agreed-upon group or role claims to internal roles:
 
 ~~~text
 External IdP assertion:
-  issuer = IdP đối tác đã tin cậy
-  subject = mã chủ thể ổn định
+  issuer = trusted partner IdP
+  subject = stable subject ID
   group = partner-readers
            |
            v
-Local policy mapping đã phê duyệt
+Approved local policy mapping
            |
            v
-Ứng dụng cấp role: portal-read-only
+Application grants role: portal-read-only
 ~~~
 
-Không nên cho phép IdP đối tác tự tuyên bố \`admin=true\` để nhận quyền quản trị trừ khi **chính sách quản trị đặc quyền** và hợp đồng thẩm quyền đã xác nhận rõ điều đó. Dùng **allowlist** các giá trị có ý nghĩa, gắn phiên bản chính sách và từ chối mặc định những claim ngoài thỏa thuận.
+Do not allow a partner IdP to self-assert `admin=true` to gain administrative rights unless **privileged governance policy** and an authority contract explicitly confirm it. Use an **allowlist** of meaningful values, version policies, and deny unagreed claims by default.
 
 ### 9.2. ABAC
 
-Với **Attribute-Based Access Control (ABAC)**, có thể đánh giá đồng thời thuộc tính được tin cậy, tài nguyên và ngữ cảnh:
+With **Attribute-Based Access Control (ABAC)**, trusted attributes, resources, and context can be evaluated simultaneously:
 
 ~~~text
 ALLOW if
@@ -327,206 +327,206 @@ ALLOW if
     AND resource.classification <= subject.approvedScope
 ~~~
 
-Đây là **giả mã mô hình**. \`partnerAccessApproved\` phải có nguồn phê duyệt đáng tin cậy; không nên suy ra chỉ từ một claim tự khai hoặc email của người dùng. Với phân quyền dữ liệu nhạy cảm, cần kiểm soát tính mới của thuộc tính và xử lý khi token hoặc bộ nhớ đệm giữ claim cũ.
+This is **model pseudocode**. `partnerAccessApproved` must have a trusted approval source; it should not be inferred solely from a self-asserted claim or user email. For sensitive data authorization, attribute freshness must be controlled and stale cached or token claims handled.
 
-### 9.3. Xác thực mạnh chưa đủ để cấp quyền
+### 9.3. Strong Authentication Is Not Enough to Grant Permissions
 
-Một đối tác đăng nhập bằng passkey/MFA tại IdP của họ có thể đã được xác thực an toàn, nhưng tổ chức tiếp nhận vẫn cần đánh giá:
+A partner signing in with passkey/MFA at their IdP may have authenticated securely, yet the receiving organization still needs to evaluate:
 
-- Quan hệ đối tác hoặc hợp đồng có còn hiệu lực không?
-- Chủ thể có được sponsor/owner nội bộ phê duyệt không?
-- Tài khoản ứng dụng hiện có đang ACTIVE hay đã bị khóa?
-- Phạm vi dữ liệu, môi trường và thời hạn truy cập có đúng không?
-- Có yêu cầu step-up, điều kiện thiết bị hoặc hạn chế phiên bổ sung không?
+- Is the partnership or contract still valid?
+- Is the subject approved by an internal sponsor/owner?
+- Is the application account currently ACTIVE or locked?
+- Are data scope, environment, and access expiration accurate?
+- Are additional step-up, device conditions, or session restrictions required?
 
-**Trust identity ≠ trust every authorization claim**. Phân biệt này ngăn việc đưa toàn bộ quyết định truy cập ra ngoài ranh giới quản trị.
+**Trusting identity ≠ trusting every authorization claim.** This distinction prevents outsourcing all access decisions beyond governance boundaries.
 
-## 10. Trust relationship xuyên Joiner–Mover–Leaver
+## 10. Trust Relationships Across Joiner–Mover–Leaver
 
-### 10.1. Joiner: thiết lập quyền dựa trên nguồn đã tin cậy
+### 10.1. Joiner: Establishing Access Based on Trusted Sources
 
-Khi nhân viên hoặc đối tác mới tham gia:
+When a new employee or partner joins:
 
-1. Nguồn có thẩm quyền xác nhận người/quan hệ và thời điểm bắt đầu.
-2. IAM liên kết subject ID ổn định với issuer/subject federation thích hợp.
-3. Xác định ứng dụng có cần tài khoản tạo trước qua SCIM hay tạo JIT khi đăng nhập.
-4. Chỉ cấp role/entitlement theo quyền đã được duyệt và giới hạn thời gian.
-5. Kiểm tra IdP có áp dụng phương thức xác thực phù hợp, MFA và các điều kiện cần thiết không.
-6. Kiểm tra trust configuration không cho tài khoản ở issuer khác hoặc audience khác truy cập.
-7. Ghi lại chứng cứ nguồn, mapping, phê duyệt và kết quả tài khoản/quyền thực tế.
+1. An authoritative source confirms the person/relationship and effective start time.
+2. IAM links a stable subject ID to the appropriate federation issuer/subject.
+3. Determine whether the application needs an account pre-created via SCIM or created JIT at sign-in.
+4. Grant only approved roles/entitlements with time bounds.
+5. Verify the IdP enforces appropriate authentication methods, MFA, and required conditions.
+6. Verify trust configuration prevents accounts from other issuers or other audiences from accessing.
+7. Record source evidence, mapping, approvals, and actual account/permission outcomes.
 
-### 10.2. Mover: thuộc tính và phạm vi quyền thay đổi
+### 10.2. Mover: Attributes and Permission Scopes Change
 
-Khi nhân viên đổi bộ phận, manager, vai trò hoặc chuyển dự án, **issuer/subject có thể giữ nguyên** trong khi quyền và thuộc tính thay đổi. IAM cần:
+When an employee changes departments, managers, roles, or moves projects, **issuer/subject may remain the same** while permissions and attributes change. IAM must:
 
-- Cập nhật các thuộc tính được phát hành hoặc dùng nội bộ theo nguồn có thẩm quyền.
-- Tính lại RBAC/ABAC; thu hồi quyền cũ không còn phù hợp.
-- Đồng bộ SCIM/API và nhóm trong ứng dụng nếu có.
-- Kiểm tra claim trong token/phiên cũ có thể còn hiệu lực đến khi hết hạn.
-- Rà soát quyền ngoại lệ, tài khoản admin, các ủy quyền và dịch vụ do người đó quản lý.
+- Update attributes issued or used internally per authoritative sources.
+- Recalculate RBAC/ABAC; revoke old permissions no longer appropriate.
+- Synchronize SCIM/API and in-app groups if available.
+- Check whether claims in old tokens/sessions may remain valid until expiration.
+- Review exception permissions, admin accounts, delegations, and services managed by that person.
 
-Không nên hiểu đổi manager là phải tạo trust mới; ngược lại, không được bỏ qua quyền tồn dư chỉ vì trust SSO vẫn hoạt động bình thường.
+Changing managers should not be mistaken as requiring a new trust; conversely, residual permissions must not be ignored simply because SSO trust continues working normally.
 
-### 10.3. Leaver: thu hồi quyền của một chủ thể khác với thu hồi trust của cả IdP
+### 10.3. Leaver: Revoking One Subject's Access Differs from Revoking Trust for an Entire IdP
 
-Khi **một nhân viên của tổ chức đối tác nghỉ việc**, thường cần **thu hồi khả năng truy cập của riêng chủ thể**, không phải xóa trust giữa hai tổ chức nếu những người khác còn cần sử dụng.
+When **one employee of a partner organization leaves**, it is normally necessary to **revoke access for that individual subject**, not delete trust between both organizations if others still need it.
 
-| Phạm vi thay đổi | Biện pháp phù hợp | Điều cần xác minh |
+| Change Scope | Appropriate Action | What to Verify |
 | --- | --- | --- |
-| **Một người rời đối tác** | Khóa tại IdP nguồn; vô hiệu hóa tài khoản/role ứng dụng đích qua SCIM/API hoặc quy trình chủ động, thu hồi phiên/token. | Tài khoản ứng dụng không còn truy cập được; không còn quyền cục bộ, PAT hoặc session tồn dư. |
-| **Một người chuyển vai trò** | Đồng bộ thuộc tính, nhóm và entitlement, xử lý quyền cũ. | Quyền thực tế khớp vai trò mới, không tích lũy quyền. |
-| **Một ứng dụng ngừng tích hợp** | Tắt/xóa trust của ứng dụng đó; thu hồi client secret, signing trust, token, quyền và tài khoản liên quan. | Ứng dụng không còn chấp nhận assertion/token của tích hợp cũ. |
-| **Toàn bộ quan hệ với đối tác chấm dứt** | Thu hồi trust issuer/entity, API cấp phát, tài khoản đối tác, quyền, credential và phiên liên quan. | Không còn đường federation hoặc API ngoài ý muốn, có kiểm soát dữ liệu cần lưu. |
-| **IdP đối tác bị xâm nhập** | Áp dụng kế hoạch cô lập trust, khóa/giới hạn truy cập, xoay khóa và điều tra token/assertion đáng ngờ. | Các RP/SP và cache thực thi thay đổi, ghi nhận giới hạn token còn hiệu lực. |
+| **One person leaves partner** | Lock at source IdP; deactivate target app account/roles via SCIM/API or proactive workflow, revoke sessions/tokens. | App account can no longer access; no residual local permissions, PATs, or sessions remain. |
+| **One person changes role** | Sync attributes, groups, and entitlements; clean up old permissions. | Actual permissions match new role without privilege accumulation. |
+| **One app ends integration** | Disable/delete trust for that app; revoke client secrets, signing trust, tokens, permissions, and related accounts. | App no longer accepts assertions/tokens from the old integration. |
+| **Entire partner relationship ends** | Revoke issuer/entity trust, provisioning APIs, partner accounts, permissions, credentials, and related sessions. | No unintended federation or API paths remain, with controlled retention of required data. |
+| **Partner IdP compromised** | Apply trust isolation plan, lock/restrict access, rotate keys, and investigate suspect tokens/assertions. | RPs/SPs and caches enforce changes; record limits on still-valid tokens. |
 
-**Vô hiệu hóa IdP user không tự đảm bảo mọi ứng dụng đã xóa phiên cục bộ.** Tương tự, xóa trust có thể ngăn *đăng nhập mới* nhưng chưa thu hồi được **session cookie, access token, PAT hoặc API key** đã phát hành. Cần đánh giá từng đường truy cập theo tính năng của hệ thống.
+**Disabling an IdP user does not automatically guarantee all applications cleared local sessions.** Likewise, deleting trust can prevent *new logins* but will not revoke already-issued **session cookies, access tokens, PATs, or API keys**. Each access path must be evaluated per system capabilities.
 
-## 11. Trust giữa các tổ chức: trách nhiệm hai phía
+## 11. Inter-Organizational Trust: Two-Sided Responsibilities
 
-Trong federation B2B, một bên có thể quản lý mật khẩu/MFA và xác minh nhân sự, bên kia quản lý dữ liệu, quyền và điều kiện sử dụng. Cần xác định rõ trong thỏa thuận vận hành:
+In B2B federation, one party may manage passwords/MFA and personnel verification, while the other manages data, permissions, and usage conditions. Operational agreements must clearly define:
 
-| Câu hỏi | Bên chịu trách nhiệm cần được chỉ rõ |
+| Question | Responsible Party to Specify |
 | --- | --- |
-| Ai xác minh người dùng mới và duy trì trạng thái làm việc? | Nguồn nhân sự/IdP của đối tác hoặc mô hình được chấp thuận. |
-| Ai yêu cầu MFA và ở mức nào? | IdP phát hành cùng các yêu cầu mà SP/RP kiểm tra/áp dụng được. |
-| Ai được quyền bật quyền ở ứng dụng đích? | Owner nghiệp vụ và chính sách truy cập tại bên nhận. |
-| Ai thông báo Leaver/Mover và trong thời hạn nào? | Quy trình JML hai bên, không chỉ kỳ vọng “đối tác tự xử lý”. |
-| Ai xử lý sự cố IdP, key bị lộ và token sai? | Đầu mối kỹ thuật/CSIRT hai bên, kênh liên lạc khẩn và quyền cô lập trust. |
-| Ai xoay signing key/chứng chỉ và kiểm tra metadata? | Owner IdP/OP và SP/RP, cùng kế hoạch thay đổi. |
-| Ai có thể xem log xác thực hoặc dữ liệu người dùng? | Phân quyền, căn cứ, thời hạn lưu và yêu cầu bảo vệ dữ liệu. |
-| Khi hợp đồng kết thúc, ai xóa/giữ dữ liệu và tài khoản? | Owner ứng dụng/dữ liệu, IAM và tuân thủ theo chính sách. |
+| Who verifies new users and maintains employment status? | Partner's HR source/IdP or approved model. |
+| Who requires MFA and at what level? | Issuing IdP along with requirements the SP/RP can check/enforce. |
+| Who is authorized to enable permissions in the target app? | Business owner and access policies at the receiving party. |
+| Who notifies Leaver/Mover events and within what timeframe? | Bilateral JML workflow, not merely expecting "the partner will handle it." |
+| Who handles IdP incidents, compromised keys, and bad tokens? | Technical/CSIRT contacts on both sides, emergency channels, and trust isolation authority. |
+| Who rotates signing keys/certificates and checks metadata? | IdP/OP and SP/RP owners, along with change plans. |
+| Who can view authentication logs or user data? | Authorization, legal basis, retention limits, and data protection requirements. |
+| When the contract ends, who deletes/retains data and accounts? | App/data owners, IAM, and compliance per policy. |
 
-Nếu không có thỏa thuận về **thông báo Leaver và xử lý tài khoản đích**, một đối tác có thể đã khóa người dùng ở IdP của họ nhưng ứng dụng doanh nghiệp vẫn giữ tài khoản local hoạt động hoặc token cũ.
+Without an agreement on **Leaver notifications and target account handling**, a partner might lock a user in their IdP while the enterprise app keeps a local account active or accepts old tokens.
 
-## 12. Các lỗi cấu hình trust thường gặp
+## 12. Common Trust Misconfigurations
 
-| Sai sót | Hậu quả có thể xảy ra | Biện pháp phòng vệ |
+| Misconfiguration | Potential Consequence | Defensive Control |
 | --- | --- | --- |
-| **Tin issuer quá rộng** | Token/assertion từ nguồn ngoài danh sách được phép có thể được chấp nhận. | Allowlist issuer/entity ID theo từng trust và tenant. |
-| **Không kiểm audience** | Token dành cho ứng dụng A được dùng ở B. | Validation audience/client ID hoặc SP entity ID nghiêm ngặt. |
-| **Bỏ qua chữ ký hoặc kiểm sai đối tượng** | Assertion/token bị giả mạo hoặc bị tráo nội dung. | Thư viện chuẩn, kiểm đúng cấu trúc/chữ ký, test signature wrapping cho SAML khi phù hợp. |
-| **Tin JWK/URL khóa do token tự cung cấp** | Hệ thống lấy khóa từ nguồn do kẻ tấn công kiểm soát. | Giới hạn khóa theo issuer đã tin cậy và metadata có kiểm soát. |
-| **Không kiểm thời hạn/replay** | Assertion hoặc token cũ được dùng lại ngoài chính sách. | Kiểm exp, NotBefore, NotOnOrAfter, nonce, InResponseTo, state theo giao thức. |
-| **Redirect/ACS quá rộng** | Phản hồi đăng nhập bị chuyển sai nơi hoặc luồng bị trộn. | Danh sách endpoint được phê duyệt và so khớp chặt. |
-| **Ánh xạ bằng email** | Tài khoản bị gắn nhầm khi email đổi/tái sử dụng. | Issuer + subject bền vững, xác minh mapping và lịch sử. |
-| **Tin claim \`admin\` từ nguồn ngoài** | Nâng quyền dù bên phát hành không có thẩm quyền quyết định quyền nội bộ. | Chính sách role/claim mapping cụ thể và phê duyệt đặc quyền. |
-| **Không rà soát khóa cũ** | Khóa đã lộ hoặc đã hết dùng vẫn được chấp nhận. | Vòng đời signing keys/JWKS và xử lý compromise. |
-| **Chỉ khóa SSO, bỏ qua session và SCIM** | Leaver còn tài khoản/quyền tại ứng dụng đích. | Deprovision đa hệ thống, thu hồi phiên/token, đối soát. |
-| **Trust không có owner** | Không ai chịu trách nhiệm khi đổi metadata, đối tác nghỉ hợp đồng hoặc xảy ra sự cố. | Trust inventory, owner, rà soát và lịch kết thúc. |
-| **Dùng ID token thay access token** | API tiếp nhận sai loại token và áp dụng audience/scope không đúng. | Phân tách validation theo loại token, RP và resource server. |
+| **Overly broad issuer trust** | Tokens/assertions from unlisted sources may be accepted. | Allowlist issuer/entity ID per trust and tenant. |
+| **Skipping audience check** | Token meant for App A used at B. | Strict audience/client ID or SP entity ID validation. |
+| **Skipping signature or checking wrong element** | Assertion/token forged or content swapped. | Standard libraries, validate exact structure/signature, test SAML signature wrapping where relevant. |
+| **Trusting JWK/key URL supplied by token** | System fetches keys from attacker-controlled source. | Restrict keys to trusted issuer and controlled metadata. |
+| **Skipping expiration/replay checks** | Old assertions or tokens reused outside policy. | Check exp, NotBefore, NotOnOrAfter, nonce, InResponseTo, state per protocol. |
+| **Overly broad Redirect/ACS** | Login responses sent to wrong destination or flows mixed. | Approved endpoint list with strict matching. |
+| **Mapping by email** | Accounts mismatched when email changes/is recycled. | Issuer + durable subject, verified mapping, and history. |
+| **Trusting external `admin` claim** | Privilege escalation despite issuer lacking authority over internal rights. | Explicit role/claim mapping policy and privilege approvals. |
+| **Not reviewing old keys** | Compromised or retired keys remain accepted. | Signing keys/JWKS lifecycle and compromise handling. |
+| **Locking SSO only, ignoring sessions and SCIM** | Leaver retains accounts/permissions at target apps. | Multi-system deprovisioning, session/token revocation, reconciliation. |
+| **Ownerless trust** | No one responsible when metadata changes, partner ends contract, or incidents occur. | Trust inventory, owners, reviews, and termination schedules. |
+| **Using ID token instead of access token** | API accepts wrong token type and applies wrong audience/scope. | Separate validation by token type, RP, and resource server. |
 
-**Cấu hình trust an toàn không chỉ là một checkbox “Enable SSO”.** Nó là tập ràng buộc định danh, mật mã, endpoint, phiên, thuộc tính, vòng đời và trách nhiệm có thể kiểm chứng.
+**Secure trust configuration is not just an "Enable SSO" checkbox.** It is a verifiable set of constraints on identity, cryptography, endpoints, sessions, attributes, lifecycle, and accountability.
 
-## 13. Tình huống thực tế: đối tác chuyển nhân sự nhưng ứng dụng vẫn chấp nhận phiên cũ
+## 13. Practical Scenario: Partner Reassigns Staff, Yet App Still Accepts Old Session
 
-**Bối cảnh:** doanh nghiệp B cung cấp cổng theo dõi dự án cho nhân viên của đối tác A. Cổng dùng OIDC SSO từ IdP A, còn tài khoản và quyền dự án được quản lý tại B. Nhân viên Mai của A chuyển khỏi dự án ngày 01/12 và không còn được phép xem dữ liệu dự án tại B.
+**Context:** Enterprise B provides a project tracking portal for Partner A's employees. The portal uses OIDC SSO from IdP A, while project accounts and permissions are managed at B. Employee Mai at A transfers off the project on 01/12 and is no longer permitted to view project data at B.
 
-| Mốc giả định | Bằng chứng | Kết luận |
+| Hypothetical Timestamp | Evidence | Conclusion |
 | --- | --- | --- |
-| **30/11** | A thông báo Mover, quyền dự án của Mai hết hiệu lực 01/12. | B có căn cứ lên lịch thu hồi quyền. |
-| **01/12 08:00** | A cập nhật nhóm/vai trò; Mai vẫn là Employee tại A. | Không nhất thiết khóa IdP của Mai vì người đó còn làm việc. |
-| **01/12 08:02** | B nhận cập nhật SCIM/API hoặc xử lý yêu cầu deprovision quyền. | Đã có lệnh thay đổi, chưa đủ kết luận app đã áp dụng. |
-| **01/12 08:05** | Cổng B vẫn ghi một phiên ứng dụng dùng claim nhóm cũ. | Có khả năng quyền hoặc phiên tồn dư. |
-| **01/12 08:10** | Owner B vô hiệu quyền dự án và thu hồi phiên liên quan; xác minh tại API. | Có bằng chứng thực thi kiểm soát ở bên nhận. |
-| **01/12 08:15** | Đối soát tài khoản/role ở B và kiểm tra lịch sử đăng nhập. | Xác minh trạng thái cuối, xác định khoảng truy cập tiềm năng. |
+| **30/11** | A notifies Mover; Mai's project access expires 01/12. | B has basis to schedule permission revocation. |
+| **01/12 08:00** | A updates groups/roles; Mai remains an Employee at A. | No need to lock Mai's IdP since she is still employed. |
+| **01/12 08:02** | B receives SCIM/API update or processes access deprovision request. | Change command issued; insufficient to conclude app enforced it. |
+| **01/12 08:05** | Portal B still logs an active application session using old group claims. | Potential residual permissions or session. |
+| **01/12 08:10** | B's owner disables project permissions and revokes related sessions; verified at API. | Evidence of control enforcement on the receiving side. |
+| **01/12 08:15** | Reconcile accounts/roles at B and check login history. | Verify final state, determine potential exposure window. |
 
-### Phân tích
+### Analysis
 
-1. **Trust OIDC với IdP A vẫn hợp lệ** cho những nhân viên khác của đối tác và cả Mai nếu Mai còn được truy cập ứng dụng khác.
-2. **Quan hệ dự án của Mai mới là yếu tố phải thu hồi**; chính sách authorization của cổng B phải ngăn Mai xem dữ liệu dự án đã kết thúc.
-3. **Claim nhóm trong ID token/phiên cũ** có thể không phản ánh thay đổi HRIS tức thời. Ứng dụng cần có cơ chế cập nhật quyền hiện tại, phiên phù hợp hoặc thu hồi session theo khả năng.
-4. Nếu B chỉ dựa vào nhóm cũ trong token lâu hạn, một Mover có thể để lại **privilege creep** dù quá trình federation vẫn xác thực đúng người.
-5. Cần truy vết từ sự kiện HRIS A → chính sách đối tác → lệnh đồng bộ → thay đổi role tại B → kiểm chứng API/phiên, với trách nhiệm rõ giữa hai tổ chức.
+1. **OIDC trust with IdP A remains valid** for other partner employees and for Mai if she still has access to other apps.
+2. **Mai's project relationship is what must be revoked**; Portal B's authorization policy must block Mai from viewing concluded project data.
+3. **Group claims in old ID tokens/sessions** may not reflect instant HRIS changes. The application needs mechanisms to refresh current permissions, bound sessions, or revoke sessions where supported.
+4. If B relies solely on old groups in long-lived tokens, a Mover can leave behind **privilege creep** even though federation still authenticates the right person.
+5. Traceability is needed from A's HRIS event → partner policy → sync command → role change at B → API/session verification, with clear accountability between both organizations.
 
-### Nếu toàn bộ đối tác chấm dứt hợp tác?
+### What If the Entire Partner Ends Collaboration?
 
-Khi hợp đồng với A kết thúc, B không chỉ thu hồi từng role; phải kiểm kê và chấm dứt **trust với issuer A**, client/metadata/khóa liên quan, đường SCIM provisioning, tài khoản và quyền của đối tác, phiên/token còn hoạt động cùng dữ liệu cần giữ theo hợp đồng/quy định. Dữ liệu nghiệp vụ cần lưu **không phải lý do để giữ đường SSO của đối tác hoạt động**.
+When the contract with A ends, B must not just revoke individual roles; it must inventory and terminate **trust with issuer A**, related clients/metadata/keys, SCIM provisioning paths, partner accounts and permissions, active sessions/tokens, alongside data required to be retained by contract/regulation. Business data that must be retained **is not a reason to keep the partner's SSO path active**.
 
-## 14. Quy trình thay đổi hoặc ngừng một trust relationship
+## 14. Process for Changing or Terminating a Trust Relationship
 
-Một thay đổi quan hệ tin cậy cần được kiểm soát như thay đổi an ninh quan trọng:
+A trust relationship change must be controlled like a critical security change:
 
-1. **Khởi tạo:** ghi mục đích thay đổi, phạm vi ứng dụng/tenant, owner, lý do nghiệp vụ và mức độ rủi ro.
-2. **Đánh giá:** đối chiếu danh mục trust, user/ứng dụng bị ảnh hưởng, credential, endpoints, claims, quyền và phụ thuộc với workload.
-3. **Phê duyệt:** Security, Identity Governance và owner ứng dụng/đối tác thông qua theo chính sách.
-4. **Chuẩn bị:** kiểm tra thay đổi metadata, chứng chỉ/JWKS, redirect/ACS, mapping chủ thể và phương án phục hồi an toàn.
-5. **Thực thi:** cập nhật từng SP/RP và IdP/OP trong phạm vi, kiểm soát thay đổi song song nếu có nhiều vùng/tenant.
-6. **Kiểm thử dương tính:** người dùng hợp lệ từ issuer đúng đăng nhập được và chỉ có quyền theo chính sách.
-7. **Kiểm thử âm tính:** token/assertion từ issuer, audience, endpoint, khóa, trạng thái hoặc thời hạn không được phép phải bị từ chối; dùng môi trường và quy trình kiểm thử được ủy quyền.
-8. **Xử lý phiên/token:** đánh giá dữ liệu được lưu ở phiên và token đã phát hành; thu hồi khi có cơ chế hỗ trợ, ghi nhận giới hạn còn hiệu lực.
-9. **Đối soát:** tài khoản/nhóm/role tại ứng dụng và quyền thực tế ở API phù hợp trạng thái mong đợi.
-10. **Bàn giao vận hành:** cập nhật inventory, tài liệu tích hợp, owner, runbook ứng cứu và lịch rà soát.
+1. **Initiation:** record change purpose, application/tenant scope, owner, business justification, and risk level.
+2. **Assessment:** cross-check trust inventory, affected users/apps, credentials, endpoints, claims, permissions, and workload dependencies.
+3. **Approval:** Security, Identity Governance, and application/partner owners approve per policy.
+4. **Preparation:** verify metadata changes, certificates/JWKS, redirect/ACS, subject mappings, and safe rollback plans.
+5. **Execution:** update each in-scope SP/RP and IdP/OP, coordinating parallel changes across multiple regions/tenants.
+6. **Positive testing:** valid users from the right issuer can sign in and receive only policy-compliant permissions.
+7. **Negative testing:** tokens/assertions with disallowed issuers, audiences, endpoints, keys, states, or expirations must be rejected; use authorized test environments and procedures.
+8. **Session/token handling:** evaluate data held in issued sessions and tokens; revoke where supported and document remaining validity limits.
+9. **Reconciliation:** target accounts/groups/roles and effective API permissions match desired state.
+10. **Operational handover:** update inventory, integration docs, owners, incident runbooks, and review schedules.
 
-### 14.1. Xử lý sự cố mất trust
+### 14.1. Handling Trust-Loss Incidents
 
-Nếu nghi khóa ký IdP bị lộ hoặc bên phát hành bị xâm nhập, phải ưu tiên **hạn chế khả năng chấp nhận bằng chứng giả**. Tùy rủi ro có thể tạm ngừng federation, thu hẹp issuer/key được chấp nhận, yêu cầu xác thực tăng cường, thu hồi phiên/token và kiểm tra hành động đã diễn ra trong thời gian nghi vấn.
+If IdP signing key compromise or issuer breach is suspected, prioritize **limiting the ability to accept forged proof**. Depending on risk, suspend federation, narrow accepted issuers/keys, require stepped-up authentication, revoke sessions/tokens, and inspect actions taken during the suspect window.
 
-Quy trình cần ghi rõ **thời điểm phát hiện**, các SP/RP đã nhận thay đổi, key/metadata bị ảnh hưởng và các phiên/token có thể còn sống. Không đánh dấu sự cố đã hết chỉ vì thay một chứng chỉ ở IdP; bên nhận có thể vẫn cache khóa cũ hoặc có phiên ứng dụng độc lập.
+The process must clearly log **time of detection**, SPs/RPs that received changes, affected keys/metadata, and potentially live sessions/tokens. Do not mark an incident closed merely because a certificate was swapped on the IdP; receiving parties may still cache old keys or hold independent app sessions.
 
-## 15. Truy vết và kiểm toán quan hệ tin cậy
+## 15. Tracing and Auditing Trust Relationships
 
-Federation làm việc qua nhiều miền, nên log của một bên hiếm khi đủ để dựng toàn bộ sự kiện. Cần đối chiếu **nguồn phát hành**, **bên tiêu thụ**, **quyết định quyền** và **trạng thái tại ứng dụng**.
+Federation spans multiple domains, so logs from one side rarely suffice to reconstruct an entire event. **Issuers**, **consumers**, **authorization decisions**, and **application states** must be correlated.
 
-### 15.1. Trường dữ liệu nên lưu
+### 15.1. Recommended Fields to Store
 
-| Trường/bằng chứng | Giá trị kiểm toán |
+| Field / Evidence | Audit Value |
 | --- | --- |
-| **\`trustId\`, \`protocol\`, \`configVersion\`** | Biết trust nào được sử dụng và cấu hình lúc sự kiện xảy ra. |
-| **Issuer/entity ID và consumer ID** | Chứng minh nguồn và đích nằm trong phạm vi được phê duyệt. |
-| **External subject và local subject mapping** | Truy vết đúng chủ thể mà không phụ thuộc email. |
-| **Event/correlation/request ID** | Liên kết IdP, gateway, RP/SP và hệ thống quyền. |
-| **Authentication outcome và policy version** | Phân biệt đăng nhập thành công, MFA chưa hoàn tất và bị từ chối. |
-| **Signing key ID / metadata version** | Xác định khóa dùng để xác minh và thay đổi trust. |
-| **Audience / application ID** | Biết token/assertion dành cho ứng dụng nào. |
-| **Account/entitlement state** | Kết quả authorization và provisioning liên quan. |
-| **Occurred/effective/verified at** | Phân biệt thời điểm phát hành, hiệu lực nghiệp vụ và xác nhận ở đích. |
-| **Exception/owner/evidence reference** | Theo dõi sự cố, hệ thống chưa đồng bộ và người xử lý. |
+| **`trustId`, `protocol`, `configVersion`** | Identifies which trust was used and the configuration at event time. |
+| **Issuer/entity ID and consumer ID** | Proves source and target were within approved scope. |
+| **External subject and local subject mapping** | Traces the exact subject without relying on email. |
+| **Event/correlation/request ID** | Links IdP, gateway, RP/SP, and authorization systems. |
+| **Authentication outcome and policy version** | Distinguishes successful login, incomplete MFA, and rejections. |
+| **Signing key ID / metadata version** | Identifies keys used for verification and trust changes. |
+| **Audience / application ID** | Identifies which application the token/assertion was intended for. |
+| **Account/entitlement state** | Related authorization and provisioning outcomes. |
+| **Occurred/effective/verified at** | Distinguishes issuance time, business effective time, and target verification. |
+| **Exception/owner/evidence reference** | Tracks incidents, out-of-sync systems, and handlers. |
 
-**Không lưu SAML assertion nguyên vẹn, ID/access token, mã xác thực, private key, client secret hay cookie phiên vào log vận hành** chỉ để thuận tiện điều tra. Có thể ghi ID sự kiện, claim tối thiểu hoặc metadata không nhạy cảm theo chính sách. Với dữ liệu định danh liên tổ chức, cần kiểm soát quyền riêng tư, thời hạn lưu và mục đích truy xuất.
+**Do not log raw SAML assertions, ID/access tokens, authorization codes, private keys, client secrets, or session cookies in operational logs** merely for troubleshooting convenience. Event IDs, minimal claims, or non-sensitive metadata may be logged per policy. For cross-organizational identity data, control privacy permissions, retention periods, and access purposes.
 
-### 15.2. Phân biệt “đã xác thực” với “đã được cấp quyền”
+### 15.2. Distinguishing "Authenticated" from "Authorized"
 
-Một log của IdP có thể chứng minh một yêu cầu xác thực được xử lý; **không chứng minh** ứng dụng đã cấp quyền thành công hoặc người dùng đã truy cập dữ liệu. Để giải trình một thao tác, cần kết hợp:
+An IdP log can prove an authentication request was processed; **it does not prove** the application granted access or the user accessed data. To account for an operation, combine:
 
-1. IdP/OP phát hành assertion hoặc token đúng trust.
-2. RP/SP xác minh giao thức và ánh xạ tài khoản.
-3. Ứng dụng đánh giá trạng thái, RBAC/ABAC và entitlement.
-4. Tài nguyên/API ghi nhận hành động được cho phép hoặc từ chối.
-5. Khi có Mover/Leaver, kết quả thu hồi quyền/phiên được xác minh theo phạm vi.
+1. IdP/OP issued assertion or token under valid trust.
+2. RP/SP validated protocol and mapped account.
+3. Application evaluated status, RBAC/ABAC, and entitlements.
+4. Resource/API recorded allowed or denied action.
+5. On Mover/Leaver, access/session revocation outcomes verified within scope.
 
-Không thấy log cũng không đủ kết luận không có hoạt động nếu một bên thiếu telemetry hoặc bị chậm đồng bộ.
+Absence of logs is also insufficient to conclude no activity occurred if one party lacks telemetry or experienced sync delays.
 
-## 16. Chỉ số đánh giá chất lượng trust
+## 16. Metrics for Evaluating Trust Quality
 
-| Chỉ số | Cách đo gợi ý | Rủi ro phát hiện |
+| Metric | Suggested Measurement | Risk Detected |
 | --- | --- | --- |
-| **Tỷ lệ trust có owner và mục đích hợp lệ** | Trust đang hoạt động có owner, ứng dụng, căn cứ và kỳ rà soát ÷ tổng trust. | Quan hệ không còn được quản trị. |
-| **Tỷ lệ trust đúng cấu hình kiểm tra** | Tích hợp đáp ứng issuer, audience, chữ ký, endpoint và validation thời gian ÷ tích hợp được kiểm tra. | Chấp nhận bằng chứng ngoài phạm vi. |
-| **Tỷ lệ tài khoản federated có mapping ổn định** | Tài khoản liên kết bằng subject đáng tin cậy, không dựa duy nhất email ÷ tài khoản liên kết. | Gắn nhầm danh tính. |
-| **Thời gian cập nhật signing key/metadata** | Từ thay đổi có thẩm quyền đến khi toàn bộ SP/RP thuộc phạm vi xác nhận. | Khóa cũ còn được tin quá hạn hoặc gián đoạn dịch vụ. |
-| **Thời gian thu hồi khi Leaver/Mover** | Từ mốc hiệu lực đến khi quyền và tài khoản đích được xác minh đúng. | Quyền truy cập tồn dư. |
-| **Phiên/token còn hiệu lực sau chấm dứt trust** | Số trường hợp được xác minh còn dùng được theo phạm vi kiểm tra. | Trust bị đóng nhưng đường truy cập vẫn còn. |
-| **Tỷ lệ ứng dụng có đối soát JML** | App federated có kiểm tra account/entitlement thực tế ÷ tổng app phải xử lý. | SSO hoạt động nhưng provisioning sai. |
-| **Tỷ lệ sự kiện có audit trail xuyên miền** | Sự kiện liên kết được nguồn, ứng dụng, quyết định và kết quả ÷ tổng sự kiện trong phạm vi. | Không đủ bằng chứng điều tra. |
-| **Số trust quá hạn rà soát hoặc không còn hợp đồng** | Quan hệ ACTIVE nhưng owner/contract/review đã hết hiệu lực. | Duy trì tin cậy khi không còn nhu cầu. |
+| **Share of trusts with valid owner and purpose** | Active trusts with owner, app, basis, and review cycle ÷ total trusts. | Relationships no longer governed. |
+| **Share of trusts properly configured for checks** | Integrations meeting issuer, audience, signature, endpoint, and time validation ÷ inspected integrations. | Accepting out-of-scope proof. |
+| **Share of federated accounts with stable mapping** | Accounts linked via trusted subject, not solely email ÷ linked accounts. | Identity mis-binding. |
+| **Signing key/metadata update time** | From authoritative change until all in-scope SPs/RPs confirm. | Old keys trusted past due or service disruption. |
+| **Revocation time on Leaver/Mover** | From effective timestamp until target permissions and accounts are verified accurate. | Residual access. |
+| **Sessions/tokens remaining valid after trust termination** | Verified cases still usable within test scope. | Trust closed while access paths persist. |
+| **Share of apps with JML reconciliation** | Federated apps checking actual accounts/entitlements ÷ total apps in scope. | SSO works while provisioning is wrong. |
+| **Share of events with cross-domain audit trail** | Events linking source, app, decision, and result ÷ total in-scope events. | Insufficient investigative evidence. |
+| **Count of overdue reviews or contractless trusts** | ACTIVE relationships whose owner/contract/review expired. | Retaining trust when no longer needed. |
 
-Không đặt ngưỡng chung cho mọi tổ chức. Chỉ số nên phân theo độ nhạy ứng dụng, loại đối tác, tenant, giao thức và mức độ bao phủ của log. Báo cáo “mọi trust đều an toàn” chỉ có giá trị khi phương pháp và phạm vi kiểm tra được công bố rõ.
+Do not set one-size-fits-all thresholds for every organization. Metrics should be segmented by app sensitivity, partner type, tenant, protocol, and log coverage. Reporting "all trusts are secure" is only meaningful when testing methodology and scope are clearly disclosed.
 
-## 17. Checklist triển khai và vận hành
+## 17. Implementation and Operations Checklist
 
-1. Đã xác định **trustor, trusted issuer, SP/RP, mục đích, owner và phạm vi ứng dụng/tenant** chưa?
-2. Có phân biệt rõ **federation trust**, **SSO session**, **SCIM provisioning** và **authorization** không?
-3. Với SAML, có kiểm **issuer, entity ID, audience, ACS/recipient, chữ ký, thời hạn, subject confirmation và request binding** theo giao thức không?
-4. Với OIDC, có kiểm đúng **\`iss\`, \`aud\`, chữ ký/JWKS, thời hạn, state/nonce, redirect URI và PKCE** theo luồng được sử dụng không?
-5. Metadata, JWKS, signing certificates và thuật toán có được lấy từ **nguồn đã tin cậy**, kiểm soát thay đổi và xoay khóa an toàn không?
-6. Có ngăn trust chấp nhận issuer/token của tenant khác, claim đặc quyền không được ủy quyền và mapping tài khoản chỉ dựa vào email không?
-7. Có liên kết **issuer + stable subject** hoặc định danh SAML bền vững với đúng chủ thể/tài khoản và xử lý đổi tên, tái tuyển dụng không?
-8. Role, group, ABAC claim từ nguồn ngoài có được **đánh giá và ánh xạ theo chính sách nội bộ** thay vì cấp quyền mặc định không?
-9. **Joiner** có tài khoản đúng người, đúng thời điểm; **Mover** có thu hồi quyền cũ; **Leaver** có thu hồi phiên, token, tài khoản local và API key theo phạm vi không?
-10. SCIM/API deprovision có kết quả được xác minh tại ứng dụng, thay vì chỉ dựa vào IdP login log không?
-11. Khi một đối tác ngừng hợp tác, có quy trình chấm dứt trust và xử lý tài khoản, khóa, phiên, entitlement và dữ liệu còn giữ hợp lệ không?
-12. Có runbook xử lý signing key bị lộ, metadata sai, clock skew, token replay và sự cố federation chéo tổ chức không?
-13. Có thể truy vết từ sự kiện JML tới issuer, RP/SP, mapping, quyết định quyền và hành động ở hệ thống đích mà không ghi raw token/assertion/secret không?
-14. Trust inventory, kỳ rà soát, owner kỹ thuật/nghiệp vụ và cảnh báo trust mồ côi có được vận hành thường xuyên không?
+1. Have **trustor, trusted issuer, SP/RP, purpose, owner, and app/tenant scope** been defined?
+2. Is there a clear distinction between **federation trust**, **SSO session**, **SCIM provisioning**, and **authorization**?
+3. For SAML, are **issuer, entity ID, audience, ACS/recipient, signature, expiration, subject confirmation, and request binding** checked per protocol?
+4. For OIDC, are **`iss`, `aud`, signature/JWKS, expiration, state/nonce, redirect URI, and PKCE** properly checked per flow used?
+5. Are metadata, JWKS, signing certificates, and algorithms fetched from **trusted sources**, under change control, and rotated safely?
+6. Is trust prevented from accepting issuers/tokens of other tenants, unauthorized privileged claims, and email-only account mappings?
+7. Is **issuer + stable subject** or durable SAML identifier bound to the exact subject/account, handling name changes and rehires?
+8. Are roles, groups, and ABAC claims from external sources **evaluated and mapped per internal policy** instead of granting default access?
+9. Do **Joiners** get accounts for the right person at the right time; **Movers** have old permissions revoked; **Leavers** have sessions, tokens, local accounts, and API keys revoked within scope?
+10. Are SCIM/API deprovision results verified at the application rather than relying solely on IdP login logs?
+11. When a partner ends collaboration, is there a process to terminate trust and handle accounts, keys, sessions, entitlements, and lawfully retained data?
+12. Are there runbooks for compromised signing keys, bad metadata, clock skew, token replay, and cross-organization federation incidents?
+13. Can events be traced from JML events to issuer, RP/SP, mapping, authorization decisions, and target actions without logging raw tokens/assertions/secrets?
+14. Are trust inventory, review cycles, technical/business owners, and orphan trust alerts operated regularly?
 
-**Ghi nhớ:** **Trust relationship trong Federation là sự tin cậy có điều kiện, có phạm vi và có thể thu hồi giữa những bên phát hành và tiêu thụ bằng chứng danh tính.** Một ứng dụng phải kiểm tra **đúng issuer, đúng chữ ký/khóa, đúng audience/endpoint, đúng thời hạn và đúng chủ thể**, rồi áp dụng **authorization riêng** trước khi cấp quyền. Quản trị trust phải đi cùng **Joiner–Mover–Leaver**, đồng bộ tài khoản qua SCIM/API khi phù hợp, xoay khóa, thu hồi phiên/token và đối soát hệ thống đích. Chỉ như vậy federation mới hỗ trợ SSO thuận tiện mà không tạo thêm quyền truy cập tồn dư hoặc vùng tin cậy vượt quá kiểm soát.
+**Key takeaway:** **A trust relationship in Federation is conditional, scoped, and revocable trust between parties issuing and consuming identity proof.** An application must verify **the right issuer, right signature/key, right audience/endpoint, right time window, and right subject**, then apply **independent authorization** before granting access. Trust governance must accompany **Joiner–Mover–Leaver**, account synchronization via SCIM/API where appropriate, key rotation, session/token revocation, and target reconciliation. Only then does federation enable convenient SSO without introducing residual access or uncontrolled trust zones.

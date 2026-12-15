@@ -1,20 +1,20 @@
-# Không đặt dữ liệu nhạy cảm trong token dễ đọc
+# Do not place sensitive data in readable tokens
 
-Một ứng dụng nhận được JWT access token có chữ ký hợp lệ. Lập trình viên nhìn vào phần payload thấy \`email\`, \`phone_number\`, \`address\` và cả \`customer_bank_account\`, rồi cho rằng các trường đó an toàn vì “token đã ký” và API chỉ giao tiếp qua HTTPS. Nhận định ấy **sai ở ranh giới bảo mật**: **JWT được ký thông thường bảo vệ tính toàn vẹn và nguồn phát hành, không bảo mật nội dung payload trước người có token**.
+An application receives a JWT access token with a valid signature. Looking at the payload, a developer sees \`email\`, \`phone_number\`, \`address\`, and even \`customer_bank_account\`, and assumes those fields are safe because "the token is signed" and the API communicates only over HTTPS. That conclusion is **wrong at the security boundary**: **a standard signed JWT protects integrity and issuing origin; it does not keep payload contents confidential from anyone holding the token**.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chủ đề **Token format** gắn chặt với mô hình tin cậy của OAuth 2.0/OpenID Connect (OIDC): chọn JWT hay opaque token, access token hay refresh token; giới hạn claims, scope và audience; bảo vệ nơi lưu, nơi truyền, khả năng thu hồi và rủi ro token bị đánh cắp hoặc phát lại. Bài này tập trung vào một nguyên tắc thiết kế: **chỉ đưa vào token những dữ liệu tối thiểu, đúng mục đích và chấp nhận được nếu bên giữ token đọc thấy**.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, the **Token format** topic ties closely to the trust model of OAuth 2.0/OpenID Connect (OIDC): choosing JWT vs. opaque tokens, access tokens vs. refresh tokens; constraining claims, scopes, and audiences; protecting storage, transit, revocation, and stolen-token or replay risks. This lesson focuses on one core design rule: **include in a token only minimal, purpose-fit data that is acceptable for any token holder to read**.
 
-Sau bài học, bạn cần có khả năng giải thích vì sao Base64url không phải mã hóa, nhận diện dữ liệu không nên đưa vào token, phân biệt ký với mã hóa, thiết kế claims tối thiểu, và xử lý an toàn khi thông tin nhạy cảm đã bị phát hành trong token.
+After this lesson, you should be able to explain why Base64url is not encryption, identify data that should not enter readable tokens, distinguish signing from encryption, design minimal claims, and respond safely when sensitive information has already been issued inside tokens.
 
-## 1. JWT được ký không có nghĩa payload được giữ bí mật
+## 1. A signed JWT does not mean the payload is kept secret
 
-JWT là một định dạng biểu diễn claims. Với **JWS compact serialization**, một JWT thường gồm ba phần, ngăn bằng dấu chấm:
+JWT is a format for representing claims. In **JWS compact serialization**, a JWT typically consists of three dot-separated parts:
 
 ~~~text
 base64url(header).base64url(payload).base64url(signature)
 ~~~
 
-Ví dụ về header và payload **trước khi được mã hóa Base64url**:
+Example header and payload **prior to Base64url encoding**:
 
 ~~~json
 {
@@ -35,86 +35,86 @@ Ví dụ về header và payload **trước khi được mã hóa Base64url**:
 }
 ~~~
 
-Các giá trị chỉ để minh họa, không phải token có thể sử dụng. Trong JWS compact, phần header và payload được **mã hóa Base64url** để vận chuyển thuận tiện; **bất kỳ ai giữ token đều có thể giải mã Base64url để xem nội dung**. Không cần private signing key, public key hay quyền gọi Authorization Server chỉ để *đọc* hai phần này.
+These values are illustrative only, not a usable token. In JWS compact form, header and payload are **Base64url-encoded** for convenient transport; **anyone holding the token can Base64url-decode them to read the contents**. Neither the private signing key, the public key, nor access to the Authorization Server is needed merely to *read* those two sections.
 
-Chữ ký số cho phép Resource Server xác minh payload chưa bị sửa đổi và phù hợp với **khóa của issuer đã tin cậy**. Người giữ token có thể đọc payload nhưng không thể tùy tiện thay \`scope\` hoặc \`sub\` mà vẫn tạo chữ ký đúng nếu không có quyền ký. **Không thể sửa khác với không thể đọc**.
+The digital signature lets the Resource Server verify that the payload has not been altered and matches **a trusted issuer's key**. A token holder can read the payload yet cannot arbitrarily alter \`scope\` or \`sub\` while producing a valid signature without signing authority. **Cannot modify is different from cannot read.**
 
-| Khái niệm | Bảo vệ được điều gì? | Không bảo vệ được điều gì? |
+| Concept | What does it protect? | What does it NOT protect? |
 |---|---|---|
-| **Base64url encoding** | Biểu diễn byte thành chuỗi ký tự dễ truyền | Không giấu được nội dung khỏi người có token |
-| **JWS signature** | Tính toàn vẹn và xác minh nguồn ký theo trust configuration | Không mã hóa claims; không tự ngăn đánh cắp/phát lại bearer token |
-| **TLS/HTTPS** | Bảo vệ dữ liệu khi truyền qua kênh được thiết lập đúng | Không che payload đối với client đang cầm token, bên nhận hợp lệ hay log sau điểm kết thúc TLS |
-| **JWE encryption** | Giữ bí mật payload trước bên **không có khóa giải mã**, theo thiết kế và quản lý khóa | Không loại bỏ nhu cầu phân quyền, giới hạn claims, bảo vệ token và chống replay |
-| **Opaque reference token** | Không bộc lộ claims qua một cấu trúc có thể đọc ở bên giữ token | Bản thân token vẫn là credential; nguồn lưu/introspection vẫn cần bảo vệ |
+| **Base64url encoding** | Represents bytes as transport-friendly character strings | Does not hide content from anyone holding the token |
+| **JWS signature** | Integrity and origin verification under trust configuration | Does not encrypt claims; does not stop theft/replay of bearer tokens |
+| **TLS/HTTPS** | Protects data in transit over a properly established channel | Does not hide the payload from the client holding the token, legitimate recipients, or logs after TLS termination |
+| **JWE encryption** | Keeps payload confidential from parties **lacking the decryption key**, per design and key management | Does not eliminate authorization, claim minimization, token protection, or anti-replay needs |
+| **Opaque reference token** | Does not expose claims via a readable structure to the token holder | The token itself remains a credential; the store and introspection still require protection |
 
-**Điểm mấu chốt:** Nếu một client nắm JWT ký thông thường, client thường có thể đọc claims kể cả khi chỉ định gửi token đến API bằng HTTPS. Scope và audience giới hạn **quyền và nơi token được chấp nhận**, chứ không phải cơ chế giấu nội dung claims.
+**Key point:** If a client holds a standard signed JWT, the client can generally read its claims even when instructed to send the token only to an API over HTTPS. Scopes and audiences constrain **permissions and where the token is accepted**, not who can read the claim text.
 
-## 2. Dữ liệu nào không nên cho vào token dễ đọc?
+## 2. What data should not be placed in readable tokens?
 
-Hãy đặt câu hỏi: **Nếu mọi bên được phép cầm token đều đọc được trường này, điều gì sẽ xảy ra?** Cần xét cả log, công cụ giám sát, extension, crash report, bộ nhớ tiến trình và những bên được ủy quyền đi qua chuỗi yêu cầu.
+Ask: **If every party permitted to hold this token can read this field, what happens?** Account for logs, monitoring tools, browser extensions, crash reports, process memory, and authorized intermediaries along the request path.
 
-| Nhóm dữ liệu | Ví dụ | Vì sao nên tránh trong JWT dễ đọc? | Cách thay thế |
+| Data category | Examples | Why avoid in readable JWTs? | Alternative |
 |---|---|---|---|
-| **Bí mật xác thực** | Mật khẩu, OTP, API key, private key, client secret | Lộ thông tin có thể giúp truy cập hệ thống khác, vượt xa phạm vi token | Không nhúng; lưu trong secret manager/kho bảo mật phù hợp |
-| **Credential có thể dùng tiếp** | Refresh token, session secret, access token của dịch vụ khác | Một token bị lộ kéo theo nhiều credential mới hoặc nhiều hệ thống khác | Giữ các credential riêng, quản lý và truyền qua đúng kênh của chúng |
-| **Dữ liệu định danh cá nhân chi tiết** | Số giấy tờ, địa chỉ đầy đủ, ngày sinh, số điện thoại, email nếu không cần | Tăng khả năng bị nhận diện, liên kết hoạt động và lộ dữ liệu trong log/thiết bị | Dùng ID tối thiểu; lấy hồ sơ qua API được phân quyền |
-| **Dữ liệu tài chính, sức khỏe, nhân sự** | Số tài khoản ngân hàng, lịch sử điều trị, mức lương | Tổn thất quyền riêng tư và tác động lớn khi token bị chia sẻ/lưu lại | Giữ trong hệ thống dữ liệu chuyên trách; truy xuất có kiểm soát |
-| **Thông tin nội bộ nhạy cảm** | Cấu hình hệ thống, token truy cập môi trường khác, key nội bộ | Bộc lộ kiến trúc và khả năng truy cập không cần thiết | Đưa vào config/secret store của server và phân quyền độc lập |
-| **Toàn bộ hồ sơ hoặc danh sách quyền chi tiết** | JSON profile lớn, danh sách khách hàng, mọi quan hệ tổ chức | Token bị phát tán nhiều nơi; dữ liệu dễ cũ, tăng bề mặt rò rỉ | Chỉ cấp claims thực sự cần, tra cứu quyền/tài nguyên tại API |
+| **Authentication secrets** | Passwords, OTPs, API keys, private keys, client secrets | Exposure enables accessing other systems far beyond the token's scope | Never embed; store in an appropriate secret manager/vault |
+| **Reusable credentials** | Refresh tokens, session secrets, access tokens for other services | One leaked token compromises new credentials or additional systems | Keep credentials separate; manage and transmit via their proper channels |
+| **Detailed personally identifiable information** | Government ID numbers, full street addresses, birth dates, phone numbers, unnecessary emails | Increases identification, cross-activity correlation, and exposure in logs/devices | Use minimal IDs; fetch profiles through authorized APIs |
+| **Financial, health, or HR data** | Bank account numbers, medical histories, salaries | Severe privacy impact and heavy blast radius if tokens are shared/persisted | Keep in dedicated data stores; access under strict authorization |
+| **Sensitive internal metadata** | System configs, tokens for other environments, internal keys | Reveals architecture and unneeded access paths | Keep in server configs/secret stores with independent authorization |
+| **Full profiles or exhaustive permission lists** | Large JSON profiles, customer lists, full org hierarchies | Token spreads widely; data goes stale quickly; expands leak surface | Issue only strictly needed claims; look up permissions/resources at the API |
 
-Đừng mặc định \`email\` hoặc \`name\` luôn bị cấm trong mọi token. Một **OIDC ID token** dành cho đúng client có thể chứa claims hồ sơ theo scope/claim đã được cấp và chính sách phù hợp. Nhưng việc một claim *có thể* được chuẩn hỗ trợ **không có nghĩa nên đưa vào mọi access token**. Hãy chứng minh rằng bên nhận thực sự cần nó và hiểu rủi ro phát tán.
+Do not assume \`email\` or \`name\` is universally banned in all tokens. An **OIDC ID token** destined for the right client may contain profile claims matching granted scopes/claims and policy. However, the fact that a claim *can* be supported by a spec **does not mean it belongs in every access token**. Prove that the recipient truly needs it and understand the broadcast risk.
 
-Các định danh tưởng chừng vô hại cũng cần cân nhắc: một \`sub\` ổn định giữa nhiều ứng dụng có thể cho phép liên kết hành vi của cùng người dùng. Các profile OIDC có thể hỗ trợ **pairwise subject identifier** để giảm liên kết giữa các client. \`jti\`, tenant ID hay role có thể làm lộ metadata vận hành; chỉ đưa vào khi cần và giới hạn mức chi tiết.
+Even seemingly benign identifiers warrant care: a stable \`sub\` shared across multiple applications enables tracking the same user's behavior. OIDC profiles can support **pairwise subject identifiers** to reduce cross-client correlation. \`jti\`, tenant IDs, or roles can also reveal operational metadata; include them only when needed and limit granularity.
 
-## 3. Ai có thể đọc và vô tình làm lộ token?
+## 3. Who can read and accidentally leak a token?
 
-Một access token có thể xuất hiện tại nhiều điểm trong vòng đời:
+An access token appears at many points during its lifecycle:
 
 ~~~mermaid
 flowchart LR
-    AS["Authorization Server"] -->|Phát access token| C["Client / trình duyệt"]
+    AS["Authorization Server"] -->|Issues access token| C["Client / browser"]
     C -->|Bearer token| G["Gateway / proxy"]
     G -->|Bearer token| API["Resource Server"]
-    C -.->|DevTools, storage, crash report| L1["Bản sao ngoài ý muốn"]
-    G -.->|Access log / tracing sai cấu hình| L2["Bản sao ngoài ý muốn"]
-    API -.->|Exception log / APM sai cấu hình| L3["Bản sao ngoài ý muốn"]
+    C -.->|DevTools, storage, crash reports| L1["Unintended copies"]
+    G -.->|Misconfigured access logs / tracing| L2["Unintended copies"]
+    API -.->|Misconfigured exception logs / APM| L3["Unintended copies"]
 ~~~
 
-**HTTPS bảo vệ đường truyền**, nhưng token xuất hiện ở dạng rõ tại hai đầu kết nối và có thể đi qua nhiều hệ thống đã giải mã TLS. Một số tình huống rủi ro:
+**HTTPS protects transit**, yet the token exists in plaintext at both connection endpoints and may traverse multiple systems after TLS termination. Risk scenarios include:
 
-- Người phát triển dán JWT vào ticket hỗ trợ, ảnh chụp màn hình, trình phân tích token hoặc công cụ thử API không được kiểm soát.
-- Proxy, API gateway hay ứng dụng ghi nguyên header \`Authorization\` vào access log, tracing hoặc bản ghi lỗi.
-- Trình duyệt có XSS, extension độc hại hoặc JavaScript bên thứ ba đọc token được lưu trong \`localStorage\` hoặc biến của ứng dụng.
-- Crash report, telemetry, bộ đệm giao tiếp hoặc lịch sử request của công cụ kiểm thử chứa nguyên bearer token.
-- Token bị gửi trong query string và xuất hiện trong browser history, URL log, referrer hoặc công cụ analytics.
+- Developers pasting JWTs into support tickets, screenshots, online token inspectors, or uncontrolled API testing tools.
+- Proxies, API gateways, or apps writing raw \`Authorization\` headers into access logs, traces, or error records.
+- Browsers suffering XSS, malicious extensions, or third-party JavaScript reading tokens stored in \`localStorage\` or app variables.
+- Crash reports, telemetry, traffic buffers, or test-tool request histories capturing full bearer tokens.
+- Tokens sent in query strings ending up in browser history, URL logs, referrers, or analytics tools.
 
-Với **JWT ký nhưng không mã hóa**, mỗi bản sao token đồng thời làm lộ các claims chứa trong nó. Với **opaque token**, bản sao thường không trực tiếp cho thấy metadata, nhưng **vẫn có thể dùng để gọi API nếu token là bearer và chưa bị thu hồi**. Vì thế, cả hai phải được xử lý như credential bí mật.
+With a **signed but unencrypted JWT**, every copy of the token simultaneously exposes the claims inside it. With an **opaque token**, copies typically do not directly reveal metadata, yet **can still be used to call the API if it is a bearer token and remains unrevoked**. Hence both must be handled as secret credentials.
 
-Không bao giờ xem “đã ký bằng private key” là lý do an toàn để gửi token nguyên văn cho bên không cần biết. Chữ ký bảo vệ khả năng sửa đổi claims; nó không giới hạn người đọc.
+Never treat "signed with a private key" as justification for sending a token verbatim to parties that do not need its contents. Signatures prevent claim tampering; they do not restrict readers.
 
-## 4. Phân biệt JWT/JWS/JWE, opaque, access, refresh và ID token
+## 4. Distinguishing JWT/JWS/JWE, opaque, access, refresh, and ID tokens
 
-Các thuật ngữ thuộc những trục phân loại khác nhau:
+These terms belong to different classification dimensions:
 
-| Tên gọi | Nói về điều gì? | Hệ quả đối với dữ liệu nhạy cảm |
+| Term | What does it describe? | Consequence for sensitive data |
 |---|---|---|
-| **JWT** | Định dạng biểu diễn một tập claims | Cần xem JWT được bảo vệ bằng JWS, JWE hay cấu hình khác |
-| **JWS** | Chữ ký hoặc MAC bảo đảm tính toàn vẹn và xác minh nguồn theo khóa tin cậy | Payload trong JWS compact thông thường đọc được |
-| **JWE** | Mã hóa nội dung cho bên nhận có khóa giải mã | Có tính bí mật trước bên không sở hữu khóa, nhưng dữ liệu lộ sau giải mã cho bên được phép |
-| **Opaque token** | Bên giữ token không có hợp đồng để tự diễn giải nội dung | Giảm việc lộ claims trực tiếp qua token; server vẫn phải quản lý dữ liệu nguồn |
-| **Access token** | Credential để client gọi Resource Server | Dùng đúng audience/scope; có thể là JWT hoặc opaque |
-| **Refresh token** | Credential để xin access token mới tại Authorization Server | Không gửi vào Resource Server; cần bảo vệ đặc biệt, thu hồi/rotation thích hợp |
-| **OIDC ID token** | Chứng cứ xác thực danh tính dành cho client/Relying Party | Có thể chứa claims danh tính; audience và cách sử dụng khác access token |
+| **JWT** | Format representing a set of claims | Check whether the JWT is protected by JWS, JWE, or another config |
+| **JWS** | Signature or MAC ensuring integrity and origin under a trusted key | Payloads in standard compact JWS are readable |
+| **JWE** | Content encryption for a recipient holding the decryption key | Confidential against non-keyholders, yet data is readable after decryption by permitted parties |
+| **Opaque token** | Format with no contract for the holder to self-interpret contents | Avoids exposing claims directly via the token; server must still safeguard stored data |
+| **Access token** | Credential for clients to call Resource Servers | Scope to exact audience/scope; can be JWT or opaque |
+| **Refresh token** | Credential to obtain new access tokens at the Authorization Server | Never send to Resource Servers; requires special protection and proper revocation/rotation |
+| **OIDC ID token** | Proof of identity authentication for the client/Relying Party | May contain identity claims; audience and usage differ from access tokens |
 
-Một **ID token** thường được biểu diễn bằng JWT, nhưng **không được đưa vào header Bearer để thay access token ở API nghiệp vụ**. Trong OIDC, nếu client cần dữ liệu hồ sơ, có thể sử dụng **UserInfo endpoint** hoặc API phù hợp đã được phân quyền, thay vì ép mọi trường hồ sơ vào access token. Người nhận vẫn phải kiểm tra claims và ngữ cảnh theo chuẩn và hợp đồng hệ thống.
+An **ID token** is usually represented as a JWT, yet **must never be placed in a Bearer header to substitute for an access token at business APIs**. In OIDC, if the client needs profile fields, it can call the **UserInfo endpoint** or an appropriately authorized API rather than cramming every profile attribute into access tokens. Recipients must still verify claims and context per standards and system contracts.
 
-Một **refresh token** dù có chuỗi khó đọc vẫn là bí mật có giá trị cao: nếu bị đánh cắp, kẻ tấn công có thể xin thêm access token tùy chính sách và biện pháp bảo vệ. Không nhúng refresh token làm claim trong access token hoặc ID token.
+A **refresh token**, even as an opaque-looking string, is a high-value secret: if stolen, attackers can mint additional access tokens depending on policy and defenses. Never embed a refresh token as a claim inside an access token or ID token.
 
-## 5. Thiết kế claims theo nguyên tắc tối thiểu hóa dữ liệu
+## 5. Designing claims around data minimization
 
-Để cấp một access token cho \`orders-api\`, câu hỏi không phải “issuer biết gì về người dùng?”, mà là **“API cần bằng chứng nào để xác minh token và áp dụng chính sách?”**.
+When issuing an access token for \`orders-api\`, the question is not "what does the issuer know about the user?", but **"what proof does the API need to verify the token and enforce policy?"**.
 
-### Ví dụ thiết kế kém
+### Poor design example
 
 ~~~json
 {
@@ -135,9 +135,9 @@ Một **refresh token** dù có chuỗi khó đọc vẫn là bí mật có giá
 }
 ~~~
 
-Tất cả các giá trị chỉ là **dữ liệu giả minh họa**. Nếu payload này nằm trong JWT chỉ được ký, bất cứ ai có JWT đều có thể đọc các trường. API đọc đơn hàng không cần số tài khoản ngân hàng, lương, địa chỉ, giấy tờ định danh hay refresh token để xác minh bearer access token.
+All values above are **illustrative dummy data**. If this payload sits inside a signed-only JWT, anyone holding the JWT can read every field. An orders-reading API does not need bank account numbers, salary, street addresses, national IDs, or refresh tokens to verify a bearer access token.
 
-### Thiết kế gọn hơn
+### Leaner design
 
 ~~~json
 {
@@ -151,9 +151,9 @@ Tất cả các giá trị chỉ là **dữ liệu giả minh họa**. Nếu pay
 }
 ~~~
 
-Đây chỉ là **payload minh họa**, không phải token có chữ ký hợp lệ. Resource Server cần xác minh chữ ký và issuer tin cậy, \`aud\`, thời hạn, loại token và scope; đồng thời kiểm tra người gọi có quyền với **đơn hàng cụ thể**. \`jti\` chỉ cần nếu cơ chế truy vết/thu hồi sử dụng nó. Các trường khác phụ thuộc profile và chính sách API. Ví dụ này không nhằm định nghĩa bắt buộc chính xác mọi JWT đều phải chứa cùng bộ claims.
+This is strictly an **illustrative payload**, not a validly signed token. The Resource Server must verify the signature and trusted issuer, \`aud\`, lifetime, token type, and scope, while checking whether the caller is authorized for **the specific order**. \`jti\` is needed only if tracing/revocation uses it. Other fields depend on the API's profile and policy. This example does not mandate that every JWT contain this exact set of claims.
 
-Với dữ liệu hồ sơ cần hiển thị, client có thể gọi endpoint riêng sau khi được phân quyền:
+For profile data needed for display, the client can call a separate endpoint once authorized:
 
 ~~~http
 GET /me/profile HTTP/1.1
@@ -161,42 +161,42 @@ Host: profile.example.org
 Authorization: Bearer <access_token-for-profile-api>
 ~~~
 
-**Profile API** lấy thông tin từ kho dữ liệu đã được bảo vệ, xác minh token có đúng audience, scope và người dùng đích, rồi chỉ trả về các trường mà client thực sự cần. Token cho \`orders-api\` không tự động được phép truy cập \`profile-api\`; cần access token phù hợp audience hoặc cơ chế ủy quyền được thiết kế rõ ràng.
+**Profile API** reads from a protected data store, verifies the token matches the right audience, scope, and target user, and returns only the fields the client genuinely needs. A token for \`orders-api\` must not automatically grant access to \`profile-api\`; an access token scoped to the proper audience or an explicit authorization mechanism is required.
 
-### Danh mục câu hỏi khi thêm một claim
+### Questions to ask before adding a claim
 
-1. **Ai sẽ giữ token?** Trình duyệt, ứng dụng mobile, backend, gateway và những Resource Server nào có thể nhìn thấy nó?
-2. **Claim dùng để quyết định điều gì?** Xác thực token, phân quyền, định tuyến hay chỉ để UI khỏi gọi API thêm?
-3. **Có nguồn dữ liệu ít rủi ro hơn không?** Có thể lấy thông tin từ API được phân quyền hoặc tra cứu ở server?
-4. **Dữ liệu có thay đổi nhanh không?** Role, membership hoặc trạng thái tài khoản có thể hết đúng trước khi token hết hạn.
-5. **Nếu token bị sao chép, hậu quả gì?** Có lộ thông tin cá nhân, bí mật hay tạo khả năng liên kết người dùng giữa dịch vụ không?
-6. **Có thể bỏ, rút gọn, ẩn danh hoặc dùng identifier theo từng audience không?** Hạn chế dữ liệu theo nguyên tắc cần biết.
+1. **Who will hold the token?** Browsers, mobile apps, backends, gateways, and which Resource Servers will see it?
+2. **What decision does the claim drive?** Token authentication, authorization, routing, or just saving the UI an API call?
+3. **Is there a lower-risk data source?** Can the data be fetched from an authorized API or looked up server-side?
+4. **Does the data change quickly?** Roles, memberships, or account status can become invalid before the token expires.
+5. **If the token is copied, what is the fallout?** Does it leak personal data, secrets, or enable cross-service user correlation?
+6. **Can it be omitted, trimmed, anonymized, or audience-scoped?** Restrict data on a need-to-know basis.
 
-Một claim chỉ nên xuất hiện khi có **mục đích cụ thể, audience rõ và biện pháp bảo vệ tương ứng**. Việc nhét toàn bộ user profile vào JWT để “giảm một lần query” thường gây chi phí bảo mật và tính nhất quán lớn hơn lợi ích.
+A claim belongs in a token only when it has **a concrete purpose, explicit audience, and matching safeguards**. Stuffing a full user profile into a JWT to "save one query" usually incurs greater security and consistency costs than benefits.
 
-## 6. Ký không phải mã hóa: khi nào cân nhắc JWE?
+## 6. Signing is not encryption: when to consider JWE?
 
-Nếu **bên nhận phải giải mã một payload có nội dung riêng tư**, có thể cân nhắc **JWE (JSON Web Encryption)**. Trong dạng JWE compact phổ biến, token có năm phần:
+If **a recipient must decrypt a payload containing private data**, consider **JWE (JSON Web Encryption)**. In common JWE compact form, the token has five segments:
 
 ~~~text
 protected-header.encrypted-key.iv.ciphertext.authentication-tag
 ~~~
 
-JWE bảo vệ bí mật nội dung và tính toàn vẹn của bản mã theo thuật toán được hỗ trợ và quản lý khóa phù hợp. Bên **không có khóa giải mã** không thể đọc plaintext chỉ bằng Base64url-decoding. Tuy nhiên:
+JWE protects content confidentiality and ciphertext integrity under supported algorithms and proper key management. Parties **without the decryption key** cannot read plaintext via Base64url decoding alone. However:
 
-- **Chọn đúng đối tượng giải mã:** nếu client có khóa giải mã, client có thể đọc toàn bộ claims; không thể dùng JWE để giữ bí mật khỏi chính bên có quyền giải mã.
-- **Giới hạn claims vẫn bắt buộc:** sau giải mã, payload có thể bị sao chép vào log, bộ nhớ, telemetry hoặc chuyển tiếp ngoài ý muốn.
-- **Không nhầm encryption với authorization:** Resource Server còn phải kiểm tra issuer, audience, thời hạn, scope và quyền trên tài nguyên.
-- **Quản lý khóa phức tạp hơn:** cần bảo vệ, cấp phát, thu hồi, xoay khóa giải mã và đảm bảo hệ thống xử lý đúng profile JWT/JWE, kể cả trường hợp dùng nested JWT.
-- **Không tự động chống replay:** một token mã hóa nhưng mang tính Bearer vẫn có thể bị dùng lại khi kẻ tấn công giữ nguyên chuỗi token hợp lệ.
+- **Pick the right decryption audience:** if the client holds the decryption key, the client can read all claims; JWE cannot hide data from the party authorized to decrypt it.
+- **Claim minimization still applies:** once decrypted, payloads can leak into logs, memory, telemetry, or unintended forwarding.
+- **Do not confuse encryption with authorization:** the Resource Server must still check issuer, audience, lifetime, scope, and resource permissions.
+- **Key management is more complex:** decryption keys require protection, distribution, revocation, rotation, and ensuring systems handle the JWT/JWE profile properly, including nested JWTs.
+- **Does not automatically stop replay:** an encrypted bearer token can still be replayed if an attacker captures the intact token string.
 
-**JWE không phải lý do để đưa mật khẩu, refresh token, private key hoặc dữ liệu hồ sơ không cần thiết vào access token.** Nếu bài toán chỉ cần “API xác minh người gọi” và “truy vấn thông tin hồ sơ”, thiết kế ít dữ liệu trong token thường dễ kiểm soát hơn.
+**JWE is not an excuse to put passwords, refresh tokens, private keys, or needless profile fields into access tokens.** When the problem only requires "API verifies caller" and "fetch profile fields", keeping minimal data in tokens is usually easier to govern.
 
-Một số hệ thống dùng **opaque reference access token**, nhờ đó client không nhìn thấy claims nội bộ và Resource Server lấy metadata qua introspection đáng tin. Phương án này cũng có chi phí: độ trễ, hạ tầng introspection, cache và khả năng thu hồi. Hơn nữa, opaque token không đảm bảo dữ liệu lưu ở Authorization Server được mã hóa hoặc kiểm soát truy cập đúng; chúng là bài toán riêng.
+Some systems use **opaque reference access tokens**, hiding internal claims from clients while Resource Servers retrieve metadata via trusted introspection. This option carries its own costs: latency, introspection infrastructure, caching, and revocation handling. Moreover, opaque tokens do not guarantee data stored at the Authorization Server is encrypted or properly access-controlled; those are separate problems.
 
-## 7. Quy trình đọc JWT để học không được dùng làm quy trình xác minh
+## 7. A JWT inspection snippet for learning must never be used for verification
 
-Để thấy vì sao payload không bí mật, ta có thể giải mã Base64url bằng các lớp chuẩn của Java. **Đoạn mã dưới đây chỉ để học/kiểm tra cấu trúc JWT trong môi trường kiểm soát**. Nó **không xác thực chữ ký**, **không xác nhận issuer/audience**, **không kiểm tra thời hạn** và **không được dùng để cấp quyền truy cập**.
+To demonstrate why payloads are not secret, you can Base64url-decode using standard Java classes. **The snippet below is strictly for learning or structural inspection in a controlled environment.** It **does not verify signatures**, **does not validate issuer/audience**, **does not check expiration**, and **must never be used to grant access**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -215,39 +215,39 @@ public class JwtPayloadInspectionDemo {
 }
 ~~~
 
-Lệnh \`Base64.getUrlDecoder().decode(...)\` **không cần khóa**. Một người có token ký thông thường đều có thể thực hiện thao tác tương đương bằng ngôn ngữ hay công cụ khác.
+\`Base64.getUrlDecoder().decode(...)\` **needs no key**. Anyone possessing a standard signed JWT can run the equivalent in any language or tool.
 
-Trong ứng dụng thật, Resource Server phải dùng thư viện JWT/OAuth 2.0 được duy trì để **kiểm tra chữ ký theo khóa issuer tin cậy, giới hạn thuật toán chấp nhận, xác minh \`iss\`, \`aud\`, \`exp\` và các claims khác theo profile** trước khi biến dữ liệu thành principal hoặc quyết định quyền. **Không tự lấy claims từ một payload chưa xác minh** rồi tin \`sub\`, \`roles\` hay \`scope\`.
+In real applications, the Resource Server must use a maintained JWT/OAuth 2.0 library to **verify signatures against trusted issuer keys, restrict accepted algorithms, verify \`iss\`, \`aud\`, \`exp\`, and other profile claims** before turning data into a principal or authorization decision. **Never extract claims from an unverified payload** and trust \`sub\`, \`roles\`, or \`scope\`.
 
-**Không dùng công cụ decode JWT công khai cho token production** khi chưa đánh giá và được phép, bởi dán token vào một bên thứ ba đồng nghĩa với việc có thể chuyển **toàn bộ bearer credential** và claims cho họ. Cần sử dụng token giả hoặc công cụ nội bộ được kiểm soát.
+**Never paste production tokens into public JWT debugger tools** without vetting and authorization, because pasting a token into a third-party site effectively hands them **the entire bearer credential** and its claims. Use dummy tokens or controlled internal tools instead.
 
-## 8. Bảo vệ token ở nơi lưu, lúc truyền và khi ghi log
+## 8. Protecting tokens in storage, in transit, and in logs
 
-Giảm claims nhạy cảm giúp giảm hậu quả lộ nội dung, nhưng **bản thân Bearer token vẫn là bí mật**: người nắm token có thể dùng nó trong phạm vi, thời hạn còn hiệu lực nếu chưa có biện pháp ràng buộc chủ sở hữu khác.
+Minimizing sensitive claims reduces content-exposure damage, yet **the Bearer token itself remains a secret**: whoever holds it can use it within its scope and lifetime absent additional holder-binding controls.
 
-### 8.1. Khi truyền token
+### 8.1. In transit
 
-- Chỉ truyền token qua **HTTPS/TLS** tới đúng endpoint. Với bearer access token, dùng header \`Authorization: Bearer <token>\` theo hợp đồng Resource Server.
-- Không đặt bearer token vào URL query hoặc fragment để sử dụng như cơ chế xác thực; tránh token bị lưu trong history, log, analytics hoặc bị vô tình chia sẻ.
-- Resource Server phải kiểm tra **audience**: token dành cho \`orders-api\` không được dùng để gọi \`billing-api\`, dù scope giống nhau.
-- Giữ token ở đúng ranh giới: client gửi **access token** tới API; **refresh token** chỉ gửi đến endpoint/token flow của Authorization Server.
-- Nếu hệ thống chuyển tiếp request qua nhiều service, tránh chuyển nguyên token đến dịch vụ không cần nó. Khi cần gọi thay mặt người dùng, dùng cơ chế delegation/token exchange phù hợp và token giới hạn audience, scope.
+- Transmit tokens only over **HTTPS/TLS** to the intended endpoint. For bearer access tokens, use the \`Authorization: Bearer <token>\` header per Resource Server contract.
+- Never place bearer tokens in URL queries or fragments for authentication; avoid persisting tokens in history, logs, analytics, or accidental shares.
+- The Resource Server must check **audience**: a token meant for \`orders-api\` must not call \`billing-api\`, even with identical scopes.
+- Respect token boundaries: clients send **access tokens** to APIs; **refresh tokens** go solely to Authorization Server token endpoints/flows.
+- When forwarding requests across multiple services, avoid passing raw tokens to downstream services that do not need them. To act on a user's behalf downstream, use proper delegation/token exchange with audience- and scope-restricted tokens.
 
-### 8.2. Khi lưu token
+### 8.2. In storage
 
-| Môi trường | Nguyên tắc |
+| Environment | Principle |
 |---|---|
-| **Browser** | Ưu tiên thiết kế giảm token tiếp xúc với JavaScript khi phù hợp, như BFF/session cookie cấu hình \`HttpOnly\`, \`Secure\`, \`SameSite\`; cần bảo vệ CSRF theo cách dùng cookie. |
-| **Single-page app** | Cân nhắc rủi ro XSS và JavaScript bên thứ ba. Lưu token dài hạn trong \`localStorage\` làm tăng tác động khi script độc hại đọc được. |
-| **Mobile** | Dùng secure storage của nền tảng khi thích hợp; bảo vệ refresh token, giới hạn quyền ứng dụng và tránh xuất token ra log/backup không an toàn. |
-| **Backend** | Lưu secrets trong nơi quản lý phù hợp, giới hạn quyền truy cập, không hard-code, không đẩy token vào source control hay file cấu hình công khai. |
-| **Resource Server** | Chỉ giữ token hoặc metadata trong thời gian cần thiết; nếu cache, bảo vệ cache, giới hạn TTL, có chiến lược thu hồi và không sử dụng claims chưa xác minh. |
+| **Browser** | Prefer architectures minimizing token exposure to JavaScript when suitable, such as BFF/session cookies configured with \`HttpOnly\`, \`Secure\`, \`SameSite\`; pair with CSRF defenses matching cookie usage. |
+| **Single-page app** | Weigh XSS and third-party JavaScript risks. Storing long-lived tokens in \`localStorage\` magnifies impact if malicious script reads them. |
+| **Mobile** | Use platform secure storage where appropriate; guard refresh tokens, restrict app permissions, and keep tokens out of logs or insecure backups. |
+| **Backend** | Store secrets in proper secret stores with access controls; never hardcode or commit tokens into source control or public configs. |
+| **Resource Server** | Retain tokens or metadata only as long as needed; if caching, protect cache, bound TTLs, support revocation, and never use unverified claims. |
 
-Cookie \`HttpOnly\` giúp ngăn JavaScript đọc cookie trực tiếp, nhưng **không loại bỏ XSS**: mã độc có thể phát request dưới phiên của người dùng. Cookie tự gửi trong request cũng làm phát sinh nhu cầu phòng **CSRF** tương ứng. Không có một cơ chế lưu trữ duy nhất phù hợp mọi loại client.
+An \`HttpOnly\` cookie blocks direct JavaScript reads, yet **does not eliminate XSS**: malicious scripts can still issue requests under the user's session. Cookies auto-sent on requests also necessitate **CSRF** protections. No single storage mechanism fits every client type.
 
-### 8.3. Khi ghi log và telemetry
+### 8.3. In logs and telemetry
 
-Những nơi cần cấu hình **redaction** gồm API gateway, proxy, access log, HTTP client tracing, exception report, APM, công cụ hỗ trợ khách hàng và pipeline phân tích. Không ghi:
+Places requiring **redaction** configuration include API gateways, proxies, access logs, HTTP client tracing, exception reports, APM, customer support tools, and analytics pipelines. Never log:
 
 ~~~text
 Authorization: Bearer eyJ...
@@ -256,77 +256,77 @@ refresh_token=<credential>
 id_token=<credential>
 ~~~
 
-Cần ghi các thông tin **không tái sử dụng được làm credential**: request ID, mã lỗi, issuer/audience đã xác minh, identifier nội bộ phù hợp, thời điểm và chính sách từ chối. Nếu cần đối soát cùng token qua log, dùng mã tham chiếu hoặc fingerprint không thể dùng thay token, được tính/bảo vệ theo chính sách; vẫn cân nhắc rủi ro liên kết người dùng giữa hệ thống.
+Log information that **cannot be reused as credentials**: request IDs, error codes, verified issuer/audience, appropriate internal identifiers, timestamps, and rejection policies. If logs must correlate occurrences of the same token, use a non-substitutable reference ID or fingerprint computed and protected per policy—still mindful of cross-system user correlation risks.
 
-## 9. Sự cố thực tế giả định: Phát hành JWT chứa dữ liệu khách hàng
+## 9. Hypothetical real-world incident: issuing JWTs with customer data
 
-Giả sử Authorization Server phát hành JWT access token cho \`orders-api\` với các trường \`sub\`, \`scope\`, \`email\`, \`full_address\`, \`bank_account\`. Gateway vô tình ghi nguyên header Authorization vào log và chuyển log tới dịch vụ phân tích nội bộ có nhiều người được xem.
+Suppose an Authorization Server issues JWT access tokens for \`orders-api\` containing \`sub\`, \`scope\`, \`email\`, \`full_address\`, and \`bank_account\`. A gateway accidentally logs raw Authorization headers and ships logs to an internal analytics service accessible to many staff.
 
-**Những gì đã xảy ra:**
+**What happened:**
 
-1. Chữ ký JWT vẫn hoàn toàn hợp lệ và payload chưa bị chỉnh sửa.
-2. Dịch vụ phân tích và người có quyền đọc log có thể **giải mã Base64url** để xem thông tin khách hàng.
-3. Bất kỳ ai lấy được bản sao Bearer token còn hạn cũng có thể thử **phát lại** token tới API phù hợp nếu không có sender-constraining/thu hồi.
-4. Kể cả khi access token đã hết hạn, các **bản sao dữ liệu cá nhân trong log** vẫn có thể tồn tại và bị đọc nếu không được xử lý.
+1. JWT signatures remain completely valid and payloads are untampered.
+2. The analytics service and anyone with log read access can **Base64url-decode** tokens to view customer details.
+3. Anyone capturing a copy of an unexpired Bearer token can also try **replaying** it against matching APIs if sender-constraining/revocation is absent.
+4. Even after the access token expires, **copies of personal data in logs** persist and remain readable unless remediated.
 
-**Hướng khắc phục theo từng lớp:**
+**Layered remediation:**
 
-- **Ngăn rò rỉ mới:** dừng cấp claims không cần thiết, cập nhật cấu hình claims mapping, tắt ghi nguyên header/token ở mọi lớp, kiểm soát quyền xem log.
-- **Xử lý credential đã bị lộ:** đánh giá phạm vi token chịu ảnh hưởng, áp dụng thu hồi hoặc giới hạn thời hạn sử dụng theo cơ chế đang có; thu hồi refresh token nếu chúng cũng lộ; giám sát truy cập bất thường.
-- **Xử lý dữ liệu đã bị sao chép:** tìm phạm vi log, tracing, backup, công cụ hỗ trợ và bên xử lý liên quan; hạn chế truy cập, áp dụng quy trình lưu giữ/xóa và ứng phó sự cố theo chính sách tổ chức.
-- **Khôi phục có kiểm chứng:** phát hành token tối thiểu mới, dùng positive/negative tests kiểm tra payload, cấu hình redaction và quyền API; đưa việc rà soát claims vào quy trình review phát hành token.
+- **Stop new leakage:** stop issuing unnecessary claims, update claims-mapping configs, disable raw header/token logging across all tiers, and restrict log access.
+- **Contain exposed credentials:** assess affected token scope, revoke or curtail validity using available mechanisms; revoke refresh tokens if also exposed; monitor anomalous traffic.
+- **Address copied data:** trace affected logs, traces, backups, support tools, and downstream processors; lock down access, enforce retention/deletion, and execute organizational incident response.
+- **Verified recovery:** issue new minimal tokens; run positive/negative tests inspecting payloads, redaction configs, and API authorization; add claim review to token-issuance reviews.
 
-**Thu hồi access token hoặc xoay signing key không thể làm những thông tin đã bị đọc trở lại bí mật.** Các bản sao có thể vẫn còn. Vì vậy, giảm dữ liệu ngay từ lúc phát hành là biện pháp phòng ngừa có giá trị lâu dài.
+**Revoking access tokens or rotating signing keys cannot make already-read data secret again.** Copies may linger. Minimizing data at issuance provides lasting preventive value.
 
-## 10. Mối liên hệ với scope, audience, phân quyền và thu hồi
+## 10. Relationship to scope, audience, authorization, and revocation
 
-Để tránh nhầm các lớp bảo vệ, hãy phân biệt:
+To avoid confusing protection layers, separate them clearly:
 
-| Vấn đề | Cơ chế chính | Điều cần nhớ |
+| Question | Primary mechanism | Key reminder |
 |---|---|---|
-| **Ai phát hành token?** | Xác minh \`iss\`, chữ ký/JWKS hoặc introspection đáng tin | Chữ ký hợp lệ không làm payload bí mật |
-| **Token dành cho đâu?** | \`aud\` và cấu hình Resource Server | Audience không ngăn người giữ token đọc claims |
-| **Được gọi API nào?** | \`scope\` và chính sách API | Scope không cấp quyền trên mọi tài nguyên |
-| **Có quyền với đối tượng không?** | Membership, role, ownership, tenant, state nghiệp vụ | Cần kiểm tra dữ liệu hiện hành; role trong JWT có thể cũ |
-| **Token còn hiệu lực không?** | \`exp\`, \`nbf\`, introspection hoặc cơ chế revoke | Token hết hạn không xóa được dữ liệu nhạy cảm đã lộ |
-| **Có ai đọc được payload không?** | Tối thiểu claims, JWE khi cần, kiểm soát luồng dữ liệu | JWS và TLS không che claims khỏi mọi bên đang cầm token |
-| **Token bị đánh cắp có dùng lại được không?** | Giảm hạn dùng, thu hồi, sender-constraining khi phù hợp | JWT/opaque bearer đều có nguy cơ replay |
+| **Who issued the token?** | Verify \`iss\`, signature/JWKS, or trusted introspection | Valid signature does not make payload secret |
+| **Where is the token meant to go?** | \`aud\` and Resource Server config | Audience does not prevent token holders from reading claims |
+| **Which API actions are allowed?** | \`scope\` and API policy | Scope does not grant access to every resource |
+| **Is access allowed on this object?** | Membership, roles, ownership, tenant, business state | Check current state; roles inside JWTs can be stale |
+| **Is the token still active?** | \`exp\`, \`nbf\`, introspection, or revocation | Expiration does not erase leaked sensitive data |
+| **Can anyone read the payload?** | Minimal claims, JWE when needed, data-flow control | JWS and TLS do not hide claims from parties holding the token |
+| **Can a stolen token be reused?** | Short TTL, revocation, sender-constraining when appropriate | Both JWT and opaque bearer tokens carry replay risk |
 
-**Claims tối thiểu** và **policy tại Resource Server** bổ trợ cho nhau. Thay vì nhúng danh sách mọi đơn hàng người dùng được đọc vào access token, hãy giới hạn token bằng \`aud=orders-api\`, \`scope=orders:read\`, rồi để Orders API kiểm tra owner/tenant/role hiện hành. Điều này giảm dữ liệu phát tán và tránh lệ thuộc vào snapshot phân quyền cũ.
+**Minimal claims** and **Resource Server policies** complement each other. Rather than embedding the list of every order a user may view in the access token, scope the token with \`aud=orders-api\` and \`scope=orders:read\`, and let the Orders API verify current owner/tenant/roles. This shrinks exposed data and avoids stale authorization snapshots.
 
-Với opaque access token, Resource Server có thể dùng **OAuth 2.0 token introspection** để lấy metadata. Đừng coi kết quả \`active=true\` là Permit tuyệt đối: vẫn phải kiểm tra audience, scope, quyền tài nguyên và tính đáng tin của endpoint introspection. Bản thân metadata trả về từ introspection cũng cần **giới hạn theo nhu cầu của Resource Server** và không ghi bừa vào log.
+With opaque access tokens, Resource Servers can use **OAuth 2.0 token introspection** for metadata. Never treat \`active=true\` as an unconditional Allow: still verify audience, scope, resource permissions, and trustworthiness of the introspection endpoint. Metadata returned by introspection should likewise be **scoped to what the Resource Server needs** and kept out of logs.
 
-## 11. Danh sách kiểm tra trước khi phát hành một token
+## 11. Pre-issuance checklist for tokens
 
-Hãy dùng các câu hỏi sau khi thiết kế hoặc review Authorization Server:
+Use these questions when designing or reviewing an Authorization Server:
 
-1. **Định dạng:** Token là JWT ký, JWE hay opaque? Ai có thể giải mã/diễn giải payload?
-2. **Mục đích:** Đây là access token, refresh token hay OIDC ID token? Bên nào phải nhận và kiểm tra nó?
-3. **Audience:** Token đã giới hạn đúng API/client nhận chưa? Có nguy cơ chuyển tiếp qua API khác không?
-4. **Claims:** Mỗi claim có mục đích, người đọc dự kiến và nguồn dữ liệu rõ ràng không? Có thể loại bỏ PII hoặc secrets không?
-5. **Thời gian:** Claims có thể cũ khi quyền hoặc tài khoản thay đổi không? Token sống bao lâu và thu hồi ra sao?
-6. **Lưu trữ:** Client/Resource Server có lưu token ở nơi XSS, log, backup hoặc hệ thống hỗ trợ có thể truy cập không?
-7. **Bảo vệ đường truyền:** Token có xuất hiện trong URL, redirect không phù hợp, tracing hoặc HTTP không mã hóa không?
-8. **Kiểm tra:** API xác minh issuer, key/signature hoặc introspection, audience, scope, thời hạn và quyền tài nguyên thế nào?
-9. **Sự cố:** Khi một token hoặc claims bị lộ, tổ chức có khả năng xác định bản sao, thu hồi credential và giảm phát hành thêm không?
-10. **Kiểm thử:** Bài test có giải mã payload JWT để kiểm xem không có bí mật/PII ngoài allowlist, kiểm tra redaction và mô phỏng token rò rỉ không?
+1. **Format:** Is the token signed JWT, JWE, or opaque? Who can decode or interpret the payload?
+2. **Purpose:** Is this an access token, refresh token, or OIDC ID token? Who must receive and validate it?
+3. **Audience:** Is the token restricted to the exact target API/client? Could it be forwarded across unrelated APIs?
+4. **Claims:** Does each claim have a clear purpose, intended reader, and authoritative source? Can PII or secrets be removed?
+5. **Timeliness:** Can claims go stale when permissions or accounts change? How long does the token live and how is it revoked?
+6. **Storage:** Could the client or Resource Server store the token where XSS, logs, backups, or support tools can reach it?
+7. **Transit protection:** Could the token appear in URLs, improper redirects, traces, or unencrypted HTTP?
+8. **Verification:** How do APIs verify issuer, key/signature or introspection, audience, scope, expiration, and resource permissions?
+9. **Incident readiness:** If a token or its claims leak, can the organization locate copies, revoke credentials, and curb further issuance?
+10. **Testing:** Do tests decode JWT payloads to assert no secrets/PII outside an allowlist, verify log redaction, and simulate leaked tokens?
 
-Một **contract claims** rõ ràng nên đi cùng kiểm thử tự động ở Authorization Server. Với thay đổi thêm claim mới, review phải hỏi “ai thực sự cần dữ liệu này?” và “kênh nào sẽ nhìn thấy token?”. Đừng coi tên claim ít nhạy cảm hơn dữ liệu thật; một ID ổn định cũng có thể cần bảo vệ tùy ngữ cảnh.
+A clear **claims contract** should pair with automated Authorization Server tests. Whenever a new claim is proposed, reviews must ask "who genuinely needs this data?" and "which channels will see the token?". Do not assume an ID claim is less sensitive than actual data; even a stable ID can require protection depending on context.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-assessment questions
 
-**1. JWT đã ký RS256 có che \`email\` khỏi client không?** Không. Payload JWS compact được Base64url-encode, ai có token thường đều đọc được; RS256 bảo vệ chữ ký, không mã hóa.
+**1. Does an RS256-signed JWT hide \`email\` from the client?** No. Compact JWS payloads are Base64url-encoded and normally readable by anyone holding the token; RS256 signs, not encrypts.
 
-**2. Nếu API chỉ dùng HTTPS, có thể đưa số tài khoản ngân hàng vào JWT không?** HTTPS bảo vệ đường truyền; token vẫn được đọc ở client, gateway, API và nơi lưu/log. Không nên đưa dữ liệu không cần vào JWT dễ đọc.
+**2. If an API uses HTTPS exclusively, can bank account numbers be placed inside a JWT?** HTTPS protects transit only; the token remains readable at clients, gateways, APIs, and storage/logs. Unneeded sensitive data should stay out of readable JWTs.
 
-**3. Thay JWT bằng opaque access token có làm việc bảo mật hoàn tất không?** Không. Opaque thường che metadata khỏi client, nhưng bản thân token vẫn có thể bị đánh cắp/phát lại; kho dữ liệu và endpoint introspection cũng cần bảo vệ.
+**3. Does switching from JWT to opaque access tokens finish token security?** No. Opaque tokens usually hide metadata from clients, yet the token itself can still be stolen/replayed; token stores and introspection endpoints must also be secured.
 
-**4. Khi nào JWE hữu ích?** Khi có yêu cầu thực sự giữ kín payload trước bên không có khóa giải mã và quản lý được khóa/người nhận. Vẫn cần giới hạn claims và phân quyền sau giải mã.
+**4. When is JWE useful?** When payload confidentiality must be enforced against parties lacking the decryption key and keys/recipients can be managed properly. Minimal claims and post-decryption authorization are still required.
 
-**5. ID token có thể thay access token cho Orders API không?** Không. ID token phục vụ xác thực danh tính đối với client theo OIDC; Resource Server phải dùng access token đúng audience và loại token.
+**5. Can an ID token replace an access token for the Orders API?** No. ID tokens authenticate identity to OIDC clients; Resource Servers require access tokens matching the API's audience and token type.
 
-**6. Token hết hạn có làm dữ liệu cá nhân từng nhúng trong token biến mất khỏi log không?** Không. Dữ liệu đã được sao chép vẫn có thể tồn tại; cần xử lý nơi phát tán, chính sách lưu giữ và giảm claims từ đầu.
+**6. Does token expiration erase personal data previously embedded in logs?** No. Copied data can remain indefinitely; address distribution channels, retention policies, and claim minimization upfront.
 
-**7. API cần xem số điện thoại để hiển thị thì giải pháp nào thường tốt hơn?** Dùng endpoint hồ sơ được phân quyền đúng scope/audience, chỉ trả trường cần thiết, thay vì đưa số điện thoại vào mọi access token phát hành cho API khác.
+**7. If an API needs a phone number for display, what is usually better?** Call a properly scoped/audienced profile endpoint returning only needed fields, rather than embedding the phone number in every access token issued for other APIs.
 
-**Ghi nhớ:** **Đã ký không có nghĩa đã mã hóa; Base64url không phải bảo mật nội dung.** Với JWT dễ đọc, giả định rằng mọi bên nắm token đều có thể xem claims. Giữ payload tối thiểu, không nhúng secrets hoặc dữ liệu cá nhân không cần thiết, xác minh đúng issuer/audience/scope và phân quyền tại Resource Server; đồng thời bảo vệ **chính chuỗi token** trong quá trình cấp, lưu, truyền, ghi log và thu hồi.
+**Takeaway:** **Signed does not mean encrypted; Base64url is not content protection.** For readable JWTs, assume every party holding the token can inspect its claims. Keep payloads minimal, exclude secrets and unnecessary personal data, enforce issuer/audience/scope and Resource Server authorization, and protect **the token string itself** across issuance, storage, transit, logging, and revocation.

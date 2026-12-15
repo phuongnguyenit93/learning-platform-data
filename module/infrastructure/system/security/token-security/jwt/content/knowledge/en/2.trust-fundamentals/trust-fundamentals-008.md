@@ -1,43 +1,43 @@
-# Những điều JWT không tự bảo đảm: bí mật, thu hồi và chống phát lại
+# What JWT Does Not Guarantee on Its Own: Confidentiality, Revocation, and Replay Resistance
 
-JSON Web Token (JWT) là định dạng biểu diễn các claims giữa những bên trao đổi dữ liệu. Việc một hệ thống sử dụng JWT **không tự động bảo đảm** nội dung được giữ bí mật, token có thể bị thu hồi tức thời, hoặc một thông điệp hợp lệ không thể bị gửi lại. Những thuộc tính này cần được thiết kế và kiểm soát bằng các cơ chế phù hợp với mô hình đe dọa.
+JSON Web Token (JWT) is a format for representing claims exchanged between parties. The fact that a system uses JWT **does not automatically guarantee** that content stays confidential, that tokens can be revoked immediately, or that a valid message cannot be replayed. These properties must be designed and enforced using mechanisms matched to the threat model.
 
-Bài học thuộc chương **Nền tảng tin cậy** của module **Security – JSON Web Token (JWT)**. Nội dung tập trung vào ba giới hạn quan trọng: **confidentiality (bí mật)**, **revocation (thu hồi)** và **replay resistance (chống phát lại)**; áp dụng cho browser, ứng dụng di động, backend và API ở mọi nền tảng, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Trust Fundamentals** chapter of the **Security – JSON Web Token (JWT)** module. It focuses on three key limitations: **confidentiality**, **revocation**, and **replay resistance**, applicable to browsers, mobile applications, backends, and APIs on any platform, independent of programming language or framework.
 
-## 1. JWT là định dạng, không phải lời cam kết bảo mật toàn diện
+## 1. JWT Is a Format, Not a Comprehensive Security Guarantee
 
-JWT định nghĩa cách biểu diễn một tập claims. Bản thân tên JWT không nói rằng token đã được ký, mã hóa, gắn với người gửi hay có cơ chế thu hồi. Cách bảo vệ phụ thuộc vào cấu trúc JOSE được sử dụng:
+JWT defines how a set of claims is represented. The name JWT itself does not say whether the token is signed, encrypted, sender-bound, or revocable. Protection depends on the JOSE structure used:
 
-| Dạng | Cơ chế | Thuộc tính có thể cung cấp | Điều không tự bảo đảm |
+| Form | Mechanism | Properties It Can Provide | What Is Not Guaranteed Automatically |
 | --- | --- | --- | --- |
-| JWS có chữ ký số | Chữ ký bằng khóa riêng, xác minh bằng khóa công khai | Toàn vẹn và xác thực nguồn ký khi khóa được gắn với issuer đáng tin | Bí mật payload, thu hồi tức thời, chống replay |
-| JWS dùng MAC | MAC/HMAC bằng khóa bí mật chung | Toàn vẹn và xác thực trong nhóm biết khóa | Bí mật payload, phân biệt bên nào trong nhóm tạo MAC, thu hồi, chống replay |
-| JWE với AEAD phù hợp | Mã hóa nội dung và xác thực mật mã | Bí mật cùng toàn vẹn của ciphertext và dữ liệu liên kết được bảo vệ | Danh tính issuer trong mọi mô hình, thu hồi và chống replay |
-| JWT không được bảo vệ | Chỉ biểu diễn claims, ví dụ JWS unsecured | Không có bảo vệ mật mã đáng tin cho claims | Toàn vẹn, nguồn gốc, bí mật, thu hồi và chống replay |
+| Signed JWS (digital signature) | Signed with private key, verified with public key | Integrity and signing-origin authentication when key is bound to a trusted issuer | Payload confidentiality, immediate revocation, replay resistance |
+| JWS using MAC | MAC/HMAC with shared secret key | Integrity and authenticity within the key-holding group | Payload confidentiality, distinguishing which group member created the MAC, revocation, replay resistance |
+| JWE with appropriate AEAD | Content encryption and cryptographic authentication | Confidentiality plus integrity of ciphertext and protected associated data | Issuer identity across all models, revocation, and replay resistance |
+| Unprotected JWT | Claims representation only, e.g. unsecured JWS | No trustworthy cryptographic protection for claims | Integrity, origin, confidentiality, revocation, and replay resistance |
 
-Trong phần lớn hệ thống truy cập API, access token phải được bảo vệ bằng cơ chế xác thực mật mã theo profile được chấp nhận. Một token có cấu trúc parse được hoặc payload giải mã Base64url được **không phải** bằng chứng token hợp lệ.
+In most API access systems, access tokens must be protected by a cryptographic authentication mechanism per an accepted profile. A syntactically parseable token or Base64url-decodable payload is **not** proof of a valid token.
 
-Ba câu hỏi cần tách biệt:
+Three questions must be separated:
 
-1. **Bí mật:** người không được phép có đọc được claims hay dữ liệu không?
-2. **Thu hồi:** khi token hoặc quyền không còn được chấp nhận, resource server biết điều đó bằng cách nào và trong bao lâu?
-3. **Chống phát lại:** nếu token hoặc request hợp lệ bị sao chép, hệ thống có ngăn việc sử dụng lại không?
+1. **Confidentiality:** can unauthorized parties read the claims or data?
+2. **Revocation:** when a token or privilege is no longer accepted, how and how quickly does the resource server know?
+3. **Replay resistance:** if a valid token or request is copied, does the system prevent reuse?
 
-Chữ ký JWS chủ yếu giải quyết toàn vẹn và nguồn ký. Nó không tự trả lời ba câu hỏi trên.
+A JWS signature primarily addresses integrity and signing origin. It does not automatically answer the three questions above.
 
-## 2. JWT không tự bảo đảm tính bí mật
+## 2. JWT Does Not Automatically Guarantee Confidentiality
 
-### 2.1. Base64url không phải mã hóa bảo mật
+### 2.1. Base64url Is Not Security Encryption
 
-Một JWS Compact thường có ba phần:
+A Compact JWS typically has three parts:
 
 ~~~text
 BASE64URL(protected_header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Header và payload được mã hóa biểu diễn bằng Base64url để có thể truyền dưới dạng chuỗi. Đây không phải mã hóa mật mã để giữ bí mật. Người có token có thể giải mã Base64url và đọc nội dung mà không cần khóa ký.
+The header and payload are Base64url-encoded so they can be transmitted as a string. This is not cryptographic encryption for confidentiality. Anyone holding the token can Base64url-decode and read the contents without needing the signing key.
 
-Ví dụ payload đã giải mã:
+Example decoded payload:
 
 ~~~json
 {
@@ -51,248 +51,248 @@ Ví dụ payload đã giải mã:
 }
 ~~~
 
-Người cầm JWS có thể đọc email, tenant và các claims khác. Chữ ký chỉ giúp phát hiện thay đổi trái phép trên dữ liệu đã ký; nó không che giấu nội dung.
+Anyone holding the JWS can read the email, tenant, and other claims. The signature only detects unauthorized modifications to the signed data; it does not hide the content.
 
-**Không đưa vào JWS các dữ liệu mà người cầm token không được phép đọc**, chẳng hạn mật khẩu, số thẻ thanh toán, khóa bí mật, dữ liệu sức khỏe hoặc thông tin cá nhân không cần thiết. Hãy áp dụng nguyên tắc claims tối thiểu và tra cứu dữ liệu nhạy cảm qua API có kiểm soát quyền.
+**Do not put data in a JWS that the token holder is not permitted to read**, such as passwords, payment card numbers, secret keys, health records, or unnecessary personal data. Apply minimal claims and look up sensitive data via access-controlled APIs.
 
-### 2.2. Chữ ký không phải mã hóa
+### 2.2. Signing Is Not Encryption
 
-| Cơ chế | Người không có khóa có đọc payload không? | Có thể phát hiện sửa đổi? |
+| Mechanism | Can a Party Without the Key Read the Payload? | Can Modifications Be Detected? |
 | --- | --- | --- |
-| JWS có chữ ký số | Có | Có, nếu xác minh đúng chữ ký và khóa |
-| JWS có HMAC | Có | Có, nếu kiểm tra đúng MAC |
-| JWE | Không đọc được plaintext nếu không có khóa giải mã phù hợp | Có với cấu hình mã hóa có xác thực như AEAD |
+| Signed JWS (digital signature) | Yes | Yes, if signature and key are properly verified |
+| JWS with HMAC | Yes | Yes, if MAC is properly checked |
+| JWE | Plaintext cannot be read without the proper decryption key | Yes, with authenticated encryption configurations such as AEAD |
 
-Chữ ký số và HMAC cung cấp bằng chứng toàn vẹn/xác thực trong mô hình khóa tương ứng. Muốn bảo vệ bí mật, cần mã hóa. Không nên tự ghép các thuật toán mật mã theo cách riêng; hãy sử dụng chuẩn JOSE và thư viện đáng tin cậy.
+Digital signatures and HMAC provide integrity/authenticity evidence under their respective key models. To protect confidentiality, encryption is required. Do not compose cryptographic primitives manually; use JOSE standards and trusted libraries.
 
-### 2.3. JWE cung cấp bí mật, nhưng vẫn có giới hạn
+### 2.3. JWE Provides Confidentiality, Yet Still Has Limits
 
-JWE (JSON Web Encryption) mã hóa nội dung JWT cho người nhận được phép giải mã. JWE Compact Serialization thường có năm phần:
+JWE (JSON Web Encryption) encrypts JWT content for recipients authorized to decrypt. JWE Compact Serialization typically has five parts:
 
 ~~~text
 BASE64URL(protected_header).BASE64URL(encrypted_key).BASE64URL(iv).BASE64URL(ciphertext).BASE64URL(authentication_tag)
 ~~~
 
-Với thuật toán mã hóa có xác thực như AES-GCM:
+With an authenticated encryption algorithm such as AES-GCM:
 
-- Claims trong ciphertext không hiển thị ở dạng rõ với người không có khóa giải mã.
-- Tag cho phép phát hiện ciphertext hoặc dữ liệu liên kết được bảo vệ đã bị thay đổi.
-- Protected header vẫn có thể đọc được; không đặt bí mật trong header.
-- Kích thước, thời điểm, người gửi/nhận hoặc metadata ngoài payload vẫn có thể tiết lộ thông tin.
+- Claims inside the ciphertext are not visible in plaintext to parties lacking the decryption key.
+- The tag enables detecting alterations to the ciphertext or protected associated data.
+- The protected header remains readable; do not put secrets in the header.
+- Size, timing, sender/recipient, or external metadata can still leak information.
 
-**JWE không tự xác thực danh tính issuer trong mọi mô hình.** Ví dụ, bất kỳ ai có khóa công khai của người nhận đều có thể tạo dữ liệu mã hóa gửi cho người nhận. Người nhận giải mã thành công không vì thế mà biết nội dung do một issuer cụ thể phát hành. Nếu cần xác thực độc lập nguồn phát hành, có thể ký nội dung bằng JWS rồi mã hóa JWS thành JWE, sau đó giải mã và xác minh chữ ký bên trong theo đúng thứ tự.
+**JWE does not automatically authenticate the issuer's identity across all models.** For instance, anyone holding the recipient's public key can craft encrypted data addressed to the recipient. Successful decryption by the recipient does not confirm the content came from a specific issuer. If independent origin authentication is required, sign the content with JWS and then encrypt the JWS into a JWE, then decrypt and verify the inner signature in the proper order.
 
-### 2.4. TLS bảo vệ đường truyền, không thay thế bảo vệ token
+### 2.4. TLS Protects Transport, Not the Token Itself
 
-TLS bảo vệ dữ liệu khi truyền giữa các đầu cuối kết nối và giúp xác thực endpoint theo cấu hình chứng chỉ. TLS không:
+TLS protects data in transit between connection endpoints and helps authenticate endpoints per certificate configuration. TLS does not:
 
-- Ngăn XSS đọc token từ JavaScript storage.
-- Ngăn mã độc hoặc người có quyền trên thiết bị lấy token.
-- Ngăn ứng dụng ghi token vào log hoặc gửi nhầm sang analytics.
-- Che payload JWS sau khi token đến tay người nhận.
-- Thu hồi token đã bị sao chép.
+- Prevent XSS from reading tokens out of JavaScript storage.
+- Prevent malware or privileged users on the device from capturing tokens.
+- Prevent applications from writing tokens to logs or sending them to analytics by mistake.
+- Conceal JWS payloads after the token reaches the recipient.
+- Revoke copied tokens.
 
-Một request có thể được truyền an toàn qua HTTPS nhưng token vẫn bị lộ ở browser, proxy, backend log hoặc hệ thống quan sát. Bảo vệ bí mật cần bao gồm cả nơi lưu, nơi xử lý và nơi ghi nhận dữ liệu.
+A request can travel securely over HTTPS while the token still leaks in browsers, proxies, backend logs, or observability tools. Protecting confidentiality must cover storage, processing, and logging as well.
 
-### 2.5. Cách giảm rủi ro lộ claims
+### 2.5. Ways to Reduce Claim Exposure Risks
 
-1. Chỉ đưa các claims cần thiết cho quyết định truy cập.
-2. Không đưa password, private key, shared secret, dữ liệu thanh toán hoặc thông tin nhạy cảm không cần thiết vào token.
-3. Dùng JWE khi thật sự cần mã hóa payload tới người nhận cụ thể và có quy trình quản lý khóa giải mã.
-4. Nếu dữ liệu nhạy cảm có thể tra cứu qua API, ưu tiên giữ dữ liệu ở resource server và kiểm soát bằng phân quyền.
-5. Bảo vệ token khi lưu và truyền; không đặt token trong URL, log, trace, ticket hoặc ảnh chụp.
-6. Giới hạn người và workload được phép giải mã JWE; mã hóa không giúp ích nếu mọi thành phần đều có khóa giải mã.
+1. Include only the claims necessary for access decisions.
+2. Never put passwords, private keys, shared secrets, payment data, or unnecessary sensitive data into tokens.
+3. Use JWE when encrypting payloads for specific recipients is genuinely required and decryption key management is in place.
+4. If sensitive data can be fetched via an API, prefer keeping it at the resource server protected by authorization.
+5. Protect tokens in storage and transit; never place tokens in URLs, logs, traces, tickets, or screenshots.
+6. Restrict which people and workloads are authorized to decrypt JWEs; encryption helps little if every component holds the decryption key.
 
-## 3. JWT không tự cung cấp cơ chế thu hồi tức thời
+## 3. JWT Does Not Automatically Provide Immediate Revocation
 
-### 3.1. Vì sao JWT có thể còn hợp lệ sau khi người dùng bị khóa?
+### 3.1. Why Can a JWT Remain Valid After a User Is Locked Out?
 
-Một resource server có thể xác minh chữ ký JWT offline bằng khóa công khai mà không cần hỏi authorization server ở mỗi request. Điều này giảm độ trễ và phụ thuộc mạng, nhưng server thường chỉ biết những claims được phát hành trước đó.
+A resource server can verify a JWT signature offline with a public key without querying the authorization server on every request. This reduces latency and network dependency, yet the server typically sees only the claims issued previously.
 
-Giả sử access token được phát hành lúc 09:00, có thời hạn đến 10:00. Lúc 09:20, quản trị viên khóa tài khoản hoặc thu hồi quyền. Nếu resource server chỉ xác minh chữ ký và claim thời gian, token có thể vẫn được chấp nhận đến 10:00.
+Suppose an access token is issued at 09:00, expiring at 10:00. At 09:20, an administrator locks the account or revokes privileges. If the resource server verifies only the signature and time claims, the token may continue to be accepted until 10:00.
 
 ~~~mermaid
 sequenceDiagram
     participant AS as Authorization Server
     participant C as Client
     participant API as Resource Server
-    AS->>C: Cấp JWT exp = 10:00
-    C->>API: Request với JWT lúc 09:10
-    API->>API: Xác minh offline thành công
-    AS->>AS: Thu hồi quyền lúc 09:20
-    C->>API: Request với JWT lúc 09:25
-    API->>API: Chỉ kiểm tra chữ ký và exp
-    API-->>C: Có thể vẫn chấp nhận
-    Note over AS,API: Resource Server chưa biết trạng thái thu hồi mới
+    AS->>C: Issue JWT exp = 10:00
+    C->>API: Request with JWT at 09:10
+    API->>API: Offline verification succeeds
+    AS->>AS: Revoke privileges at 09:20
+    C->>API: Request with JWT at 09:25
+    API->>API: Checks only signature and exp
+    API-->>C: May still accept
+    Note over AS,API: Resource Server is unaware of new revocation state
 ~~~
 
-Chữ ký hợp lệ chứng minh token không bị sửa sau khi ký; nó không chứng minh quyền và trạng thái tài khoản vẫn còn hiệu lực ở thời điểm hiện tại.
+A valid signature proves the token was not modified after signing; it does not prove permissions and account status remain active at the current moment.
 
-### 3.2. Claim exp giới hạn thời gian, không phải danh sách thu hồi
+### 3.2. The exp Claim Limits Time, Not a Revocation List
 
-Các claim thời gian thường gặp:
+Common time claims:
 
-- **exp (expiration time):** sau thời điểm này token không được chấp nhận.
-- **nbf (not before):** trước thời điểm này token chưa được chấp nhận.
-- **iat (issued at):** thời điểm phát hành; có thể dùng trong chính sách về tuổi token.
+- **exp (expiration time):** after this time the token must not be accepted.
+- **nbf (not before):** before this time the token must not yet be accepted.
+- **iat (issued at):** issuance time; usable in token-age policies.
 
-**exp** tạo giới hạn trên cho cửa sổ hiệu lực. Nó không cho biết token đã bị thu hồi trước thời điểm đó hay chưa. Hệ thống có thể cho phép một độ lệch đồng hồ nhỏ theo chính sách, nhưng không nên dùng clock skew quá rộng để che lỗi đồng bộ thời gian.
+**exp** sets an upper bound on the validity window. It does not indicate whether the token was revoked prior to that time. Systems may allow a small clock skew per policy, yet should not use overly wide clock skew to mask time-synchronization errors.
 
-### 3.3. Claim jti không tự thu hồi token
+### 3.3. The jti Claim Does Not Automatically Revoke Tokens
 
-Claim **jti** (*JWT ID*) có thể định danh duy nhất một token. Nó hữu ích khi xây denylist hoặc đối chiếu sự kiện, nhưng bản thân claim này không làm token mất hiệu lực.
+The **jti** (*JWT ID*) claim uniquely identifies a token. It is useful for building denylists or correlating events, yet the claim itself does not invalidate a token.
 
-Để chặn token theo jti, resource server phải có trạng thái tra cứu:
+To block tokens by `jti`, the resource server must have lookup state:
 
-1. Đọc jti sau khi token được xác minh.
-2. Tra cứu jti trong denylist hoặc trạng thái thu hồi.
-3. Nếu jti bị chặn, từ chối token.
-4. Lưu bản ghi đủ lâu để bao phủ thời gian token có thể còn được chấp nhận.
+1. Read `jti` after verifying the token.
+2. Look up `jti` in a denylist or revocation state store.
+3. If `jti` is blocked, reject the token.
+4. Retain the record long enough to cover the window during which the token could still be accepted.
 
-Nếu API không tra cứu trạng thái, chỉ thêm jti vào JWT không tạo ra khả năng thu hồi.
+If the API does not look up state, simply adding `jti` to a JWT provides no revocation capability.
 
-### 3.4. Thu hồi refresh token không đồng nghĩa thu hồi access token đã cấp
+### 3.4. Revoking a Refresh Token Does Not Mean Issued Access Tokens Are Revoked
 
-Refresh token cho phép client xin access token mới. Khi refresh token bị thu hồi, authorization server có thể từ chối việc cấp token mới. Nhưng access token đã phát hành trước đó có thể vẫn hợp lệ với resource server xác minh offline.
+Refresh tokens allow clients to request new access tokens. When a refresh token is revoked, the authorization server can reject requests for new tokens. Yet previously issued access tokens can remain valid to resource servers verifying offline.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-| Hành động | Tác động thường thấy | Điều còn phải xử lý |
+| Action | Typical Effect | What Still Needs Handling |
 | --- | --- | --- |
-| Thu hồi refresh token | Ngăn dùng refresh token đó để xin access token mới | Access token hiện có có thể vẫn được chấp nhận |
-| Đăng xuất phiên tại authorization server | Chấm dứt hoặc vô hiệu phiên/refresh token theo chính sách | Resource server cần biết trạng thái nếu muốn chặn access token ngay |
-| Thu hồi access token qua revocation endpoint | Authorization server ghi nhận token bị thu hồi theo giao thức | Resource server phải introspect hoặc nhận trạng thái thu hồi bằng cách khác |
-| Thêm jti vào denylist | Chặn token có ID tương ứng tại nơi tra cứu denylist | Mọi resource server liên quan phải kiểm tra danh sách kịp thời |
-| Xoay khóa ký | Có thể ngừng xác minh token ký bằng khóa cũ | Tác động rộng tới token cùng khóa; cần phân biệt rotation bình thường và key compromise |
+| Revoke refresh token | Prevents using that refresh token to obtain new access tokens | Existing access tokens may still be accepted |
+| Log out session at authorization server | Terminates or invalidates session/refresh token per policy | Resource servers need state awareness to block access tokens immediately |
+| Revoke access token via revocation endpoint | Authorization server marks token revoked per protocol | Resource servers must introspect or receive revocation state otherwise |
+| Add `jti` to denylist | Blocks matching token ID wherever the denylist is queried | All relevant resource servers must check the list promptly |
+| Rotate signing key | Can stop verifying tokens signed with the old key | Broad impact on tokens sharing that key; distinguish normal rotation from key compromise |
 
-## 4. Các cách quản lý thu hồi và trạng thái token
+## 4. Ways to Manage Token Revocation and State
 
-Không có một cách duy nhất phù hợp với mọi hệ thống. Lựa chọn phụ thuộc vào thời gian thu hồi tối đa chấp nhận được, số lượng API, yêu cầu sẵn sàng và khả năng vận hành trạng thái.
+No single approach fits every system. The choice depends on maximum acceptable revocation latency, number of APIs, availability requirements, and state-management capabilities.
 
-### 4.1. Access token có thời hạn ngắn
+### 4.1. Short-Lived Access Tokens
 
-Access token TTL ngắn giới hạn thời gian kẻ tấn công có thể sử dụng token sau khi bị lộ hoặc sau khi quyền thay đổi.
+Short access token TTLs limit how long an attacker can use a token after exposure or after privileges change.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Resource server có thể xác minh offline.
-- Không cần tra cứu trạng thái trên mỗi request.
-- Cửa sổ hiệu lực của token bị lộ được giới hạn.
+- Resource servers can verify offline.
+- No per-request state lookup needed.
+- Validity window of exposed tokens is bounded.
 
-**Giới hạn:**
+**Limitations:**
 
-- Không thu hồi tức thời; token vẫn có thể được chấp nhận đến khi hết hạn.
-- TTL quá ngắn làm tăng tần suất refresh, tải hệ thống và nguy cơ lỗi trải nghiệm.
-- Refresh token vẫn cần được bảo vệ và thu hồi.
+- No immediate revocation; tokens remain acceptable until expiration.
+- Overly short TTLs increase refresh frequency, system load, and UX error risk.
+- Refresh tokens must still be protected and revoked.
 
-TTL nên được chọn theo độ nhạy tài nguyên, mức quyền, rủi ro thiết bị và SLA thu hồi. Một token chỉ đọc dữ liệu công khai có thể có yêu cầu khác token thực hiện thanh toán hoặc quản trị.
+TTLs should reflect resource sensitivity, privilege level, device risk, and revocation SLA. A token reading only public data may have different requirements from one executing payments or admin tasks.
 
-### 4.2. Token introspection
+### 4.2. Token Introspection
 
-OAuth Token Introspection cho phép resource server hỏi authorization server về trạng thái và metadata của token. Authorization server có thể trả về thông tin như token còn active hay không, subject, client, scope và thời hạn theo profile.
+OAuth Token Introspection lets a resource server ask the authorization server about a token's state and metadata. The authorization server can return whether the token is active, along with subject, client, scope, and expiration per profile.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant API as Resource Server
     participant AS as Authorization Server
-    C->>API: Request kèm access token
+    C->>API: Request with access token
     API->>AS: Introspection request
-    AS-->>API: active = true/false và metadata
-    alt Token active và quyền phù hợp
-        API-->>C: Xử lý request
-    else Token inactive hoặc không đủ quyền
-        API-->>C: Từ chối
+    AS-->>API: active = true/false and metadata
+    alt Token active and permissions match
+        API-->>C: Process request
+    else Token inactive or insufficient permissions
+        API-->>C: Reject
     end
 ~~~
 
-**Ưu điểm:** trạng thái tập trung; token bị thu hồi có thể được phản ánh ở lần introspection kế tiếp; có thể dùng với opaque token và một số profile JWT.
+**Advantages:** centralized state; revoked tokens can be reflected on the next introspection call; works with opaque tokens and certain JWT profiles.
 
-**Giới hạn:** tăng độ trễ, phụ thuộc tính sẵn sàng của authorization server, cần xác thực resource server khi gọi introspection và phải thiết kế cache. Nếu cache kết quả active quá lâu, thời gian thu hồi thực tế bị kéo dài tương ứng.
+**Limitations:** adds latency, depends on authorization server availability, requires resource-server authentication when calling introspection, and requires cache design. Caching `active` results too long extends effective revocation delay accordingly.
 
-### 4.3. Denylist theo jti hoặc fingerprint
+### 4.3. Denylist by jti or Fingerprint
 
-Resource server hoặc một dịch vụ trạng thái có thể lưu các token đã bị thu hồi. Khóa tra cứu có thể là cặp issuer/jti hoặc fingerprint an toàn của token.
+A resource server or state service can store revoked tokens. Lookup keys can be `(issuer, jti)` pairs or secure token fingerprints.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ ghi nhận jti sau khi xác minh token và issuer.
-- Namespace theo issuer để tránh trùng jti giữa các nguồn phát hành.
-- Đặt TTL bản ghi ít nhất đến thời điểm token không còn được chấp nhận, có tính tới clock skew.
-- Đảm bảo tất cả resource server liên quan đều tra cứu trạng thái.
-- Xử lý cache và đồng bộ để không tiếp tục chấp nhận token đã bị chặn.
+- Record `jti` only after verifying the token and issuer.
+- Namespace by issuer to avoid `jti` collisions across issuing sources.
+- Set record TTL at least until the token can no longer be accepted, accounting for clock skew.
+- Ensure all relevant resource servers query the state.
+- Handle caching and synchronization so blocked tokens are not still accepted.
 
-Denylist làm tăng trạng thái và chi phí tra cứu. Nếu cần thu hồi mọi token của một phiên hoặc một subject, có thể cần session identifier, token version, trạng thái tài khoản hoặc cơ chế quản lý phiên riêng thay vì chỉ chặn từng jti.
+Denylists add state and lookup overhead. If every token of a session or subject must be revoked, a session identifier, token version, account status, or separate session management may be needed instead of blocking individual `jti` values.
 
-### 4.4. Kiểm tra trạng thái tài khoản hoặc phiên
+### 4.4. Checking Account or Session State
 
-Với thao tác nhạy cảm, resource server có thể kiểm tra trạng thái tài khoản, phiên, tenant hoặc quyền hiện tại từ một nguồn dữ liệu đáng tin. Ví dụ:
+For sensitive operations, the resource server can check current account, session, tenant, or privilege state from a trusted data source. For example:
 
-- Tài khoản đã bị khóa?
-- Phiên đăng nhập có bị thu hồi?
-- Quyền quản trị có còn hiệu lực?
-- Tenant có bị đình chỉ?
-- Phiên bản quyền hiện tại có khớp claim version trong token?
+- Is the account locked?
+- Was the login session revoked?
+- Are admin permissions still active?
+- Is the tenant suspended?
+- Does the current permission version match the version claim in the token?
 
-Cách này phản ánh trạng thái nghiệp vụ mới nhất nhưng có thể tăng phụ thuộc dữ liệu trung tâm. Có thể cache theo SLA, nhưng cache lâu sẽ làm tăng độ trễ thu hồi.
+This reflects the latest business state yet increases dependency on central data stores. Results may be cached per SLA, though long caching increases revocation delay.
 
-### 4.5. Luân chuyển khóa ký
+### 4.5. Signing Key Rotation
 
-Xoay khóa ký theo lịch là thực hành quản lý khóa bình thường. Khi private key bị xâm phạm, ngừng tin khóa đó có thể chặn toàn bộ token được ký bằng khóa cũ sau khi các resource server cập nhật cấu hình.
+Scheduled signing key rotation is standard key management. When a private key is compromised, distrusting that key blocks all tokens signed with the old key once resource servers update configuration.
 
-Tuy nhiên, rotation khóa có tác động rộng:
+However, key rotation has broad impact:
 
-- Các token hợp lệ còn hạn được ký bằng khóa cũ cũng có thể bị từ chối.
-- JWKS cache và thời gian cập nhật giữa các API cần được tính tới.
-- Nếu khóa bị lộ, kẻ tấn công có thể đã tạo token giả; cần đánh giá phạm vi token và sự kiện đã xảy ra.
-- Không nên xóa khóa cũ quá sớm trong rotation bình thường; nhưng khi compromise, ưu tiên ngừng tin khóa theo kế hoạch khẩn cấp.
+- Valid unexpired tokens signed with the old key may also be rejected.
+- JWKS caching and update propagation across APIs must be accounted for.
+- If a key leaked, attackers may have minted forged tokens; assess token scope and past events.
+- Do not delete old keys too early during normal rotation; yet during a compromise, prioritize distrusting the key per emergency plans.
 
-### 4.6. So sánh lựa chọn thu hồi
+### 4.6. Comparing Revocation Options
 
-| Cơ chế | Tốc độ thu hồi | Trạng thái cần lưu | Chi phí vận hành | Phù hợp khi |
+| Mechanism | Revocation Speed | State Required | Operational Cost | Best Fit When |
 | --- | --- | --- | --- | --- |
-| TTL ngắn | Sau khi token hết hạn | Không cần trạng thái từng token | Thấp đến vừa | Có thể chấp nhận cửa sổ hiệu lực ngắn |
-| Introspection | Gần thời gian thực tùy cache | Trạng thái tại authorization server | Vừa đến cao | Cần trạng thái tập trung và thu hồi nhanh |
-| Denylist jti | Nhanh tùy đồng bộ/cache | Danh sách token bị chặn | Vừa | Cần thu hồi một số token cụ thể |
-| Kiểm tra phiên/tài khoản | Theo độ trễ truy vấn/cache | Trạng thái phiên hoặc tài khoản | Vừa đến cao | Quyền và trạng thái thay đổi thường xuyên |
-| Xoay khóa ký | Có thể chặn hàng loạt sau khi cập nhật | Quản lý khóa và JWKS | Cao khi sự cố | Khóa ký bị lộ hoặc cần thay khóa khẩn cấp |
+| Short TTL | Upon token expiration | No per-token state | Low to medium | A short validity window is acceptable |
+| Introspection | Near real-time depending on cache | State at authorization server | Medium to high | Centralized state and fast revocation needed |
+| `jti` denylist | Fast depending on sync/cache | List of blocked tokens | Medium | Specific tokens must be revoked |
+| Session/account checks | Per query/cache latency | Session or account state | Medium to high | Permissions and statuses change frequently |
+| Signing key rotation | Can block in bulk after updates | Key and JWKS management | High during incidents | Signing key leaked or emergency rotation needed |
 
-Hãy xác định một mục tiêu cụ thể, ví dụ “token bị thu hồi phải bị từ chối trong tối đa 60 giây”. Từ mục tiêu đó mới chọn cache TTL, cơ chế đồng bộ và cách kiểm thử. Không tuyên bố “thu hồi tức thời” nếu hệ thống có cache hoặc resource server vẫn xác minh offline.
+Define a concrete target, such as "revoked tokens must be rejected within at most 60 seconds". Derive cache TTLs, synchronization mechanisms, and tests from that target. Never claim "instant revocation" if caches exist or resource servers still verify offline.
 
-## 5. JWT không tự chống phát lại
+## 5. JWT Does Not Inherently Prevent Replay
 
-### 5.1. Replay attack là gì?
+### 5.1. What Is a Replay Attack?
 
-Replay attack xảy ra khi kẻ tấn công ghi lại một thông điệp hoặc bằng chứng xác thực hợp lệ rồi gửi lại sau đó. Nội dung có thể không bị sửa; chữ ký vẫn hợp lệ.
+A replay attack occurs when an attacker records a valid message or authentication evidence and sends it again later. The content may be unmodified; the signature remains valid.
 
-Có ít nhất ba dạng cần phân biệt:
+At least three forms should be distinguished:
 
-1. **Token replay:** sao chép bearer token rồi dùng token ở request khác.
-2. **Request replay:** ghi lại toàn bộ HTTP request hợp lệ, gồm method, URL, body và credential, rồi gửi lại.
-3. **Proof replay:** sao chép bằng chứng ký hoặc nonce/proof của giao thức rồi gửi lại trong ngữ cảnh mà server vẫn chấp nhận.
+1. **Token replay:** copying a bearer token and using it in another request.
+2. **Request replay:** recording an entire valid HTTP request, including method, URL, body, and credentials, and resending it.
+3. **Proof replay:** copying a signed proof or protocol nonce/proof and resending it in a context the server still accepts.
 
-Ví dụ, một request tạo lệnh thanh toán được xác thực hợp lệ. Kẻ tấn công ghi lại request và gửi lần nữa. Nếu API không có cơ chế chống trùng lặp hoặc xác nhận nghiệp vụ, cùng một hành động có thể xảy ra hai lần.
+For example, a validly authenticated request creates a payment order. An attacker captures and resends the request. Without deduplication or business confirmation, the same action may occur twice.
 
-### 5.2. Vì sao chữ ký JWT không ngăn replay?
+### 5.2. Why Does a JWT Signature Not Prevent Replay?
 
-Chữ ký JWS bảo vệ nội dung token khỏi sửa đổi. Khi token được sao chép nguyên vẹn:
+A JWS signature protects token contents from tampering. When a token is copied verbatim:
 
-- Header không đổi.
-- Payload không đổi.
-- Chữ ký vẫn khớp.
-- Claims thời gian vẫn hợp lệ nếu chưa hết hạn.
+- Header is unchanged.
+- Payload is unchanged.
+- Signature still matches.
+- Time claims remain valid until expiration.
 
-Vì vậy, resource server có thể chấp nhận nhiều request dùng cùng bearer token. JWT không tự ghi nhớ token đã được dùng, không tự ràng buộc token với một thiết bị, và không tự đảm bảo request chỉ được thực hiện một lần.
+Thus, a resource server may accept multiple requests bearing the same bearer token. JWT does not automatically remember prior token usage, bind the token to a device, or ensure a request executes only once.
 
-### 5.3. exp chỉ giới hạn cửa sổ replay
+### 5.3. exp Only Bounds the Replay Window
 
-Token có TTL ngắn làm giảm khoảng thời gian token bị lộ có thể bị sử dụng. Tuy nhiên, trong thời gian token còn hiệu lực, kẻ tấn công vẫn có thể phát lại token nhiều lần.
+Short-TTL tokens reduce the timeframe during which an exposed token can be used. However, while the token remains valid, an attacker can still replay it repeatedly.
 
-TTL là biện pháp giảm thiểu tác động, không phải cơ chế chống replay hoàn chỉnh.
+TTL is an impact-reduction measure, not a complete anti-replay mechanism.
 
-### 5.4. jti chỉ hỗ trợ chống replay khi có trạng thái
+### 5.4. jti Supports Replay Prevention Only With State
 
-Một token có jti duy nhất:
+A token with a unique `jti`:
 
 ~~~json
 {
@@ -304,58 +304,58 @@ Một token có jti duy nhất:
 }
 ~~~
 
-Nếu API chỉ đọc jti rồi bỏ qua, token vẫn có thể được phát lại. Để dùng jti phát hiện replay, API cần lưu dấu đã sử dụng hoặc bị chặn và kiểm tra một cách nhất quán. Với nhiều instance, thao tác kiểm tra-và-ghi phải có tính nguyên tử để hai request đồng thời không cùng vượt qua kiểm tra.
+If the API merely reads `jti` and ignores it, the token can still be replayed. To detect replay with `jti`, the API must record used or blocked IDs and check consistently. Across multiple instances, check-and-record must be atomic so two concurrent requests cannot both pass the check.
 
-Ngoài ra, cần phân biệt jti định danh **token** với một nonce định danh **proof/request**. Một access token có thể được sử dụng hợp lệ cho nhiều request khác nhau; chặn mọi lần sử dụng lại jti của token sẽ vô tình biến token thành one-time token và làm hỏng mô hình bearer thông thường.
+Additionally, distinguish a `jti` identifying a **token** from a nonce identifying a **proof/request**. One access token can legitimately be used across many different requests; blocking every reuse of a token's `jti` inadvertently turns it into a one-time token and breaks the standard bearer model.
 
-## 6. Các biện pháp chống replay
+## 6. Anti-Replay Measures
 
-Chọn biện pháp theo loại replay cần ngăn chặn. Chống sử dụng lại token, chống sử dụng lại proof và ngăn thực thi giao dịch trùng lặp là ba bài toán có liên quan nhưng khác nhau.
+Choose measures based on the type of replay to prevent. Preventing token reuse, preventing proof reuse, and preventing duplicate transaction execution are three related yet distinct problems.
 
-### 6.1. Sender-constrained token
+### 6.1. Sender-Constrained Tokens
 
-Sender-constrained token ràng buộc access token với bằng chứng sở hữu một khóa hoặc chứng chỉ. Kẻ tấn công chỉ lấy được token nhưng không có khóa tương ứng sẽ khó dùng bản sao token.
+Sender-constrained tokens bind an access token to proof of possessing a key or certificate. Attackers who obtain only the token without the corresponding key struggle to use the copied token.
 
-Hai cơ chế thường gặp:
+Two common mechanisms:
 
-- **DPoP:** client ký proof cho request bằng khóa riêng; access token được ràng buộc với khóa công khai tương ứng.
-- **mTLS-bound access token:** token được ràng buộc với chứng chỉ client; resource server xác minh kết nối mTLS và thông tin ràng buộc.
+- **DPoP:** client signs per-request proofs using a private key; access token is bound to the corresponding public key.
+- **mTLS-bound access tokens:** token is bound to a client certificate; resource server verifies the mTLS connection and binding info.
 
-Sender constraint giảm rủi ro token bị sao chép, nhưng không giải quyết mọi trường hợp endpoint bị chiếm quyền. Nếu mã độc có thể sử dụng khóa trên thiết bị hoặc gọi ứng dụng ký proof, nó vẫn có thể tạo request hợp lệ.
+Sender constraints reduce the risk of copied tokens, yet do not solve every endpoint compromise. If malware can use the key on the device or invoke the app to sign proofs, it can still make valid requests.
 
-### 6.2. DPoP: proof gắn với request
+### 6.2. DPoP: Request-Bound Proofs
 
-DPoP proof thường chứa các thông tin như:
+A DPoP proof typically contains details such as:
 
-- **htm:** phương thức HTTP.
-- **htu:** URI đích theo quy tắc DPoP.
-- **iat:** thời điểm tạo proof.
-- **jti:** định danh duy nhất của proof.
-- **ath:** hash của access token trong proof dùng cùng access token.
-- **nonce:** giá trị do server cung cấp khi triển khai yêu cầu nonce.
+- **htm:** HTTP method.
+- **htu:** target URI per DPoP rules.
+- **iat:** proof creation timestamp.
+- **jti:** unique identifier of the proof.
+- **ath:** hash of the access token when the proof accompanies an access token.
+- **nonce:** server-provided value when deployment requires nonces.
 
-Resource server xác minh chữ ký proof, khóa công khai và sự ràng buộc với access token; kiểm tra method, URI, thời gian, nonce theo chính sách. Để phát hiện proof bị phát lại, server có thể lưu jti của proof trong một cửa sổ thời gian và từ chối jti đã thấy. Nonce do server cấp giúp ràng buộc proof với một thử thách mới.
+The resource server verifies the proof signature, public key, and binding to the access token; validates method, URI, timing, and nonce per policy. To detect replayed proofs, the server can store seen proof `jti` values over a time window and reject duplicates. Server-issued nonces help bind proofs to fresh challenges.
 
-DPoP không có nghĩa server tự động chống replay nếu bỏ qua việc kiểm tra proof trùng lặp hoặc nonce theo profile. Hệ thống phải triển khai đầy đủ yêu cầu của RFC 9449.
+DPoP does not mean the server automatically prevents replay if it skips checking duplicate proofs or required nonces per profile. Systems must implement the full requirements of RFC 9449.
 
-### 6.3. mTLS và certificate-bound token
+### 6.3. mTLS and Certificate-Bound Tokens
 
-Với mTLS, client trình chứng chỉ trong quá trình bắt tay TLS. Authorization server có thể ràng buộc access token với fingerprint chứng chỉ. Resource server so khớp chứng chỉ của kết nối hiện tại với thông tin ràng buộc trong token.
+With mTLS, the client presents a certificate during the TLS handshake. The authorization server can bind the access token to the certificate fingerprint. The resource server matches the current connection's certificate against the binding info in the token.
 
-Nếu chỉ có bản sao access token mà không có khóa riêng của chứng chỉ, kẻ tấn công không thể dễ dàng sử dụng token trên một kết nối khác. Cần quản lý chứng chỉ, khóa riêng, gia hạn, thu hồi và proxy termination chính xác; nếu TLS kết thúc ở gateway, phải bảo đảm thông tin chứng chỉ được chuyển tiếp qua một ranh giới tin cậy đã xác thực.
+Having only a copy of the access token without the certificate's private key prevents an attacker from easily using the token over a different connection. Certificates, private keys, renewals, revocations, and proxy termination must be managed accurately; if TLS terminates at a gateway, certificate info must be forwarded across a verified trust boundary.
 
-### 6.4. Nonce, timestamp và request identifier
+### 6.4. Nonces, Timestamps, and Request Identifiers
 
-Với thông điệp hoặc giao dịch có yêu cầu một lần:
+For one-time messages or transactions:
 
-- **Nonce:** giá trị ngẫu nhiên hoặc thử thách duy nhất được cấp cho một request/phiên.
-- **Timestamp:** giới hạn độ mới của thông điệp; server từ chối thông điệp quá cũ hoặc quá xa trong tương lai theo chính sách.
-- **Request ID / message ID:** định danh duy nhất để phát hiện thông điệp đã được xử lý.
-- **Replay cache:** lưu ID đã dùng trong cửa sổ hiệu lực và từ chối bản trùng.
+- **Nonce:** a random value or unique challenge issued for a request/session.
+- **Timestamp:** bounds message freshness; the server rejects messages too old or too far in the future per policy.
+- **Request ID / message ID:** unique identifier to detect already-processed messages.
+- **Replay cache:** stores used IDs within the validity window and rejects duplicates.
 
-Các giá trị này phải được ràng buộc bằng chữ ký/MAC hoặc cơ chế xác thực thông điệp. Nếu attacker có thể sửa timestamp hoặc request ID mà không làm xác minh thất bại, chúng không tạo ra bảo vệ.
+These values must be bound via signature/MAC or message authentication. If an attacker can alter timestamps or request IDs without failing verification, they provide no protection.
 
-Một quy trình khái quát:
+A general flow:
 
 ~~~text
 verify_message_authenticity(message)
@@ -365,158 +365,158 @@ atomically_record_message_id_as_used(message.id)
 execute_operation_once()
 ~~~
 
-Đây là pseudocode minh họa. Kiểm tra và ghi nhận ID phải được thực hiện nguyên tử trong môi trường nhiều instance; nếu không, hai request đồng thời có thể cùng thấy ID chưa tồn tại.
+This is illustrative pseudocode. Checking and recording IDs must be atomic in multi-instance environments; otherwise, two concurrent requests could both observe the ID as unused.
 
-### 6.5. Idempotency và chống giao dịch trùng lặp
+### 6.5. Idempotency and Preventing Duplicate Transactions
 
-**Idempotency** là thuộc tính khi thực hiện lại cùng một thao tác với cùng định danh thì kết quả nghiệp vụ không bị nhân đôi. Ví dụ, client gửi yêu cầu thanh toán với một idempotency key; nếu timeout và phải retry, server trả kết quả đã lưu thay vì tạo giao dịch mới.
+**Idempotency** is the property that repeating the same operation with the same identifier does not duplicate business side effects. For example, a client sends a payment request with an idempotency key; on timeout and retry, the server returns the stored result instead of creating a new transaction.
 
-Idempotency không thay thế xác thực và chống replay:
+Idempotency does not replace authentication and anti-replay:
 
-- Request vẫn phải có token hợp lệ và quyền phù hợp.
-- Idempotency key phải được ràng buộc với chủ thể/client, endpoint và nội dung nghiệp vụ phù hợp.
-- Server phải lưu trạng thái xử lý và bảo đảm cập nhật nguyên tử.
-- Không dùng một key chung dễ đoán cho mọi người dùng.
-- Cần xác định thời hạn lưu key và cách xử lý request cùng key nhưng payload khác nhau.
+- Requests must still carry valid tokens and appropriate permissions.
+- Idempotency keys must be scoped to the principal/client, endpoint, and relevant business payload.
+- The server must persist processing state and ensure atomic updates.
+- Do not use a single predictable key shared across users.
+- Define key retention lifetimes and how to handle requests reusing a key with different payloads.
 
-Idempotency giúp ngăn tác động nghiệp vụ bị lặp khi retry hoặc phát lại một số request, nhưng không tự ngăn kẻ tấn công đọc dữ liệu hoặc gọi endpoint khác bằng token bị đánh cắp.
+Idempotency prevents duplicate business effects on retries or replays of certain requests, yet does not stop an attacker from reading data or calling other endpoints using a stolen token.
 
-## 7. Kết hợp bảo vệ bí mật, thu hồi và chống replay
+## 7. Combining Confidentiality, Revocation, and Anti-Replay Protections
 
-Ba yêu cầu cần được xử lý ở nhiều lớp. Một thiết kế tham khảo:
+All three requirements must be addressed across multiple layers. A reference design:
 
 ~~~mermaid
 flowchart TD
-    A["Authorization Server cấp token"] --> B["Token có scope/audience tối thiểu và TTL hợp lý"]
-    B --> C["Client lưu token an toàn"]
-    C --> D["Gửi request qua TLS"]
-    D --> E["Resource Server xác minh issuer, audience, thời hạn và chữ ký"]
-    E --> F["Kiểm tra trạng thái thu hồi khi chính sách yêu cầu"]
-    F --> G["Kiểm tra sender proof / nonce / request ID nếu áp dụng"]
-    G --> H["Đánh giá quyền trên tài nguyên"]
-    H --> I["Thực thi có idempotency cho thao tác cần chống trùng"]
-    I --> J["Audit event không chứa token bí mật"]
+    A["Authorization Server issues token"] --> B["Token has minimal scope/audience and reasonable TTL"]
+    B --> C["Client stores token securely"]
+    C --> D["Send request over TLS"]
+    D --> E["Resource Server verifies issuer, audience, expiration, and signature"]
+    E --> F["Check revocation state when policy requires"]
+    F --> G["Verify sender proof / nonce / request ID if applicable"]
+    G --> H["Evaluate resource permissions"]
+    H --> I["Execute with idempotency for deduplicated operations"]
+    I --> J["Audit event without secret tokens"]
 ~~~
 
-Các lớp không thay thế nhau:
+Layers do not replace one another:
 
-| Mục tiêu | Biện pháp chính | Giới hạn còn lại |
+| Goal | Primary Controls | Remaining Limitations |
 | --- | --- | --- |
-| Giữ claims bí mật | JWE, giảm claims, kiểm soát khóa giải mã | Metadata/header vẫn có thể lộ; bên có khóa vẫn đọc được |
-| Bảo vệ token khi truyền | TLS | Endpoint, storage và log vẫn có thể làm lộ token |
-| Giới hạn thời gian sử dụng | exp/TTL ngắn | Không thu hồi ngay trước exp |
-| Thu hồi sớm | Introspection, denylist, session/account status | Cache và đồng bộ tạo độ trễ |
-| Giảm replay token bị sao chép | DPoP hoặc mTLS-bound token | Endpoint bị kiểm soát vẫn có thể sử dụng khóa |
-| Chặn proof/request bị phát lại | Nonce, timestamp, proof jti, replay cache | Cần trạng thái, đồng bộ và cửa sổ thời gian đúng |
-| Ngăn giao dịch bị nhân đôi | Idempotency key và xử lý nguyên tử | Không thay thế xác thực, phân quyền hoặc bí mật |
+| Keep claims confidential | JWE, minimize claims, control decryption keys | Metadata/headers may still leak; key holders can still read |
+| Protect tokens in transit | TLS | Endpoints, storage, and logs can still expose tokens |
+| Limit usage window | Short `exp`/TTL | No immediate revocation before `exp` |
+| Early revocation | Introspection, denylist, session/account status | Caching and sync introduce latency |
+| Reduce replay of copied tokens | DPoP or mTLS-bound tokens | Compromised endpoints can still use keys |
+| Block replayed proofs/requests | Nonce, timestamp, proof `jti`, replay cache | Requires state, synchronization, and proper time windows |
+| Prevent duplicated transactions | Idempotency keys and atomic processing | Does not replace authentication, authorization, or confidentiality |
 
-## 8. Ví dụ thực tế
+## 8. Real-World Examples
 
-### Tình huống A — Payload JWS chứa thông tin nhạy cảm
+### Scenario A — JWS Payload Contains Sensitive Info
 
-Một ứng dụng đưa email, số điện thoại và mã khách hàng vào access token JWS. Người dùng sao chép token vào công cụ debug và người khác giải mã Base64url để đọc payload.
+An application puts email, phone number, and customer ID into a JWS access token. A user copies the token into a debug tool and someone else Base64url-decodes it to read the payload.
 
-**Bài học:** chữ ký không che giấu claims. Giảm dữ liệu trong token; dùng JWE hoặc API có kiểm soát quyền nếu thật sự cần bảo mật nội dung.
+**Lesson:** signatures do not hide claims. Minimize data in tokens; use JWE or authorization-controlled APIs if content confidentiality is genuinely needed.
 
-### Tình huống B — Người dùng bị khóa nhưng JWT còn hạn
+### Scenario B — User Locked Out While JWT Remains Unexpired
 
-Quản trị viên khóa tài khoản lúc 09:20. JWT đã cấp lúc 09:00 còn hạn đến 10:00. API chỉ xác minh chữ ký và exp nên tiếp tục chấp nhận token.
+An administrator locks an account at 09:20. A JWT issued at 09:00 expires at 10:00. The API verifies only signature and `exp` and continues accepting the token.
 
-**Bài học:** JWT offline không tự biết trạng thái mới. Chọn TTL, introspection, denylist hoặc kiểm tra phiên/tài khoản theo SLA thu hồi.
+**Lesson:** offline JWTs do not automatically learn new state. Choose TTL, introspection, denylists, or session/account checks per revocation SLA.
 
-### Tình huống C — Refresh token bị thu hồi nhưng access token vẫn hoạt động
+### Scenario C — Refresh Token Revoked, Yet Access Token Still Works
 
-Authorization server thu hồi refresh token. Một JWT access token đã cấp trước đó vẫn được API chấp nhận vì API xác minh offline và không tra cứu trạng thái.
+The authorization server revokes a refresh token. A previously issued JWT access token is still accepted by the API because it verifies offline without checking state.
 
-**Bài học:** thu hồi refresh token chặn việc xin token mới; không mặc nhiên vô hiệu hóa access token hiện có.
+**Lesson:** revoking a refresh token blocks minting new tokens; it does not implicitly invalidate existing access tokens.
 
-### Tình huống D — Gửi lại request chuyển tiền
+### Scenario D — Replaying a Money-Transfer Request
 
-Client gửi request tạo giao dịch. Kẻ tấn công ghi lại request có token còn hạn và gửi lại. API xác minh JWT thành công và tạo giao dịch lần nữa.
+A client sends a transaction creation request. An attacker captures the request containing an unexpired token and replays it. The API verifies the JWT successfully and creates the transaction again.
 
-**Bài học:** chữ ký token không ngăn request replay. Dùng sender constraint, nonce/request ID hoặc idempotency cho thao tác tài chính; bảo đảm kiểm tra và ghi nhận nguyên tử.
+**Lesson:** token signatures do not stop request replay. Use sender constraints, nonces/request IDs, or idempotency for financial operations; ensure atomic checks and recording.
 
-### Tình huống E — jti có trong JWT nhưng không được kiểm tra
+### Scenario E — jti Present in JWT Yet Never Checked
 
-Issuer tạo mỗi JWT với jti duy nhất. Resource server không lưu trạng thái hoặc kiểm tra jti. Token bị sao chép và sử dụng nhiều lần.
+An issuer generates each JWT with a unique `jti`. The resource server does not store state or check `jti`. The token is copied and used repeatedly.
 
-**Bài học:** jti chỉ là định danh. Muốn chống replay hoặc thu hồi theo jti, phải có cơ chế trạng thái được resource server thực sự sử dụng.
+**Lesson:** `jti` is only an identifier. To prevent replay or revoke by `jti`, there must be a stateful mechanism actively queried by the resource server.
 
-### Tình huống F — DPoP proof bị phát lại
+### Scenario F — Replayed DPoP Proof
 
-Client ký DPoP proof có jti và iat. Resource server chỉ kiểm tra chữ ký mà không kiểm tra proof đã dùng hoặc nonce theo yêu cầu. Kẻ tấn công sao chép proof và gửi lại trong cửa sổ chấp nhận.
+A client signs a DPoP proof containing `jti` and `iat`. The resource server checks only the signature without checking already-used proofs or required nonces. An attacker copies the proof and replays it within the acceptance window.
 
-**Bài học:** triển khai đầy đủ kiểm tra freshness và replay theo RFC 9449; chữ ký proof một mình không bảo đảm proof chỉ dùng một lần.
+**Lesson:** implement full freshness and replay checks per RFC 9449; a proof signature alone does not ensure single-use proofs.
 
-## 9. Lựa chọn biện pháp theo yêu cầu
+## 9. Choosing Controls Based on Requirements
 
-| Yêu cầu hệ thống | Hướng thiết kế có thể phù hợp |
+| System Requirement | Design Direction That May Fit |
 | --- | --- |
-| Payload chỉ chứa subject, audience, scope và thời gian; nhiều API cần xác minh offline | JWS có chữ ký bất đối xứng, TLS, claims tối thiểu và TTL phù hợp |
-| Claims chứa dữ liệu phải giữ bí mật khỏi người cầm token | Không đưa dữ liệu vào token nếu có thể; nếu cần thì JWE với quản lý khóa người nhận |
-| Quyền có thể bị thu hồi nhanh | Opaque token + introspection, hoặc JWT kết hợp introspection/denylist/trạng thái phiên |
-| Chỉ cần giới hạn thời gian token bị lộ | TTL ngắn kết hợp bảo vệ storage và refresh token |
-| Bản sao access token đơn lẻ không được đủ để gọi API | DPoP hoặc mTLS-bound access token |
-| Request nhạy cảm không được thực thi hai lần | Nonce/request ID, replay cache và idempotency theo nghiệp vụ |
-| Một web application chỉ cần phiên đăng nhập nội bộ | Cookie session và session store có thể đơn giản hơn JWT |
-| Vừa cần bí mật payload vừa cần xác thực issuer | JWS lồng trong JWE, xác minh đầy đủ từng lớp |
+| Payload holds only subject, audience, scope, and times; multiple APIs need offline verification | Asymmetrically signed JWS, TLS, minimal claims, and appropriate TTL |
+| Claims hold data that must stay hidden from the token holder | Omit data from token if possible; if needed, JWE with recipient key management |
+| Privileges must be revocable quickly | Opaque tokens + introspection, or JWT combined with introspection/denylist/session state |
+| Only need to bound exposure window of leaked tokens | Short TTL paired with storage and refresh-token protection |
+| Standalone copy of access token must not suffice to call API | DPoP or mTLS-bound access tokens |
+| Sensitive requests must never execute twice | Nonce/request ID, replay cache, and business-level idempotency |
+| A web application only needs internal login sessions | Session cookies and a session store may be simpler than JWT |
+| Need both payload confidentiality and issuer authentication | JWS nested in JWE, fully verifying every layer |
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-### Bí mật
+### Confidentiality
 
-- [ ] Không nhầm Base64url với mã hóa.
-- [ ] Không đưa mật khẩu, khóa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào JWS.
-- [ ] Chọn JWE khi cần bảo vệ payload và xác định rõ người được phép giải mã.
-- [ ] Xem xét metadata trong protected header và dữ liệu ngoài token vẫn có thể bị lộ.
-- [ ] Dùng TLS và bảo vệ storage, log, trace, URL, clipboard và endpoint.
+- [ ] Never confuse Base64url with encryption.
+- [ ] Never put passwords, secret keys, or unnecessary sensitive data into JWS.
+- [ ] Choose JWE when payload protection is required and define who is allowed to decrypt.
+- [ ] Account for metadata in protected headers and external data that can still leak.
+- [ ] Use TLS and protect storage, logs, traces, URLs, clipboards, and endpoints.
 
-### Thu hồi
+### Revocation
 
-- [ ] Xác định thời gian thu hồi tối đa có thể chấp nhận.
-- [ ] Đặt TTL phù hợp với độ nhạy dữ liệu và rủi ro.
-- [ ] Không coi exp là cơ chế thu hồi tức thời.
-- [ ] Không coi jti tự nó là denylist.
-- [ ] Phân biệt thu hồi refresh token với thu hồi access token đã cấp.
-- [ ] Chọn introspection, denylist, trạng thái phiên/tài khoản hoặc rotation theo yêu cầu.
-- [ ] Đưa cache TTL và độ trễ đồng bộ vào SLA thu hồi.
+- [ ] Define the maximum acceptable revocation latency.
+- [ ] Set TTLs matched to data sensitivity and risk.
+- [ ] Never treat `exp` as an immediate revocation mechanism.
+- [ ] Never treat `jti` by itself as a denylist.
+- [ ] Distinguish refresh token revocation from revoking already-issued access tokens.
+- [ ] Choose introspection, denylist, session/account state, or rotation per requirements.
+- [ ] Factor cache TTLs and sync latency into the revocation SLA.
 
-### Chống phát lại
+### Replay Resistance
 
-- [ ] Xác định cần chống token replay, request replay hay proof replay.
-- [ ] Cân nhắc DPoP/mTLS cho token cần ràng buộc người gửi.
-- [ ] Kiểm tra freshness, nonce, request ID và proof jti khi profile yêu cầu.
-- [ ] Lưu trạng thái replay với thao tác nguyên tử và thời gian lưu phù hợp.
-- [ ] Dùng idempotency cho thao tác nghiệp vụ cần tránh giao dịch trùng lặp.
-- [ ] Không nhầm idempotency với xác thực hoặc phân quyền.
+- [ ] Identify whether token replay, request replay, or proof replay must be prevented.
+- [ ] Consider DPoP/mTLS for tokens requiring sender binding.
+- [ ] Verify freshness, nonces, request IDs, and proof `jti` when required by profile.
+- [ ] Store replay state using atomic operations and appropriate retention windows.
+- [ ] Use idempotency for business operations that must avoid duplicate transactions.
+- [ ] Never confuse idempotency with authentication or authorization.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Người có JWS đã ký có thể đọc payload không? | **Có.** Payload thường chỉ được mã hóa Base64url, không được mã hóa bí mật. |
-| Chữ ký JWT có ngăn token bị sao chép và gửi lại không? | **Không.** Token nguyên vẹn vẫn có chữ ký hợp lệ. |
-| exp có thu hồi token ngay khi tài khoản bị khóa không? | **Không.** exp chỉ giới hạn thời điểm hết hạn. |
-| Chỉ thêm jti có ngăn request replay không? | **Không.** Cần lưu và kiểm tra trạng thái hoặc cơ chế chống replay khác. |
-| Thu hồi refresh token có tự động làm access token JWT hiện tại mất hiệu lực không? | **Không.** Resource server offline có thể tiếp tục chấp nhận access token hiện tại. |
-| JWE có tự chứng minh ai đã phát hành nội dung không? | **Không trong mọi mô hình.** Cần xác minh nguồn phát hành riêng, ví dụ chữ ký JWS bên trong. |
-| TLS có ngăn token bị lộ trong browser storage hoặc log không? | **Không.** TLS bảo vệ kênh truyền giữa các endpoint của kết nối. |
-| DPoP có cần kiểm tra proof bị phát lại không? | **Có.** Cần kiểm tra freshness, jti/nonce và các ràng buộc theo profile. |
-| Idempotency có thay thế phân quyền không? | **Không.** Request vẫn cần xác thực và quyền hợp lệ. |
-| Nếu cần thu hồi trong tối đa 30 giây, chỉ dùng JWT offline với TTL 15 phút có đáp ứng không? | **Không.** Cần cơ chế trạng thái/thu hồi được kiểm tra trong SLA đã đặt ra. |
+| Can someone holding a signed JWS read the payload? | **Yes.** The payload is typically only Base64url-encoded, not encrypted for confidentiality. |
+| Does a JWT signature prevent a token from being copied and replayed? | **No.** An intact token retains a valid signature. |
+| Does `exp` revoke a token immediately when an account is locked? | **No.** `exp` only limits the expiration timestamp. |
+| Does merely adding `jti` prevent request replay? | **No.** State must be stored and checked, or another anti-replay mechanism must be used. |
+| Does revoking a refresh token automatically invalidate current JWT access tokens? | **No.** Offline resource servers may continue accepting current access tokens. |
+| Does JWE automatically prove who issued the content? | **Not in all models.** Separate origin authentication is needed, such as an inner JWS signature. |
+| Does TLS prevent tokens from leaking in browser storage or logs? | **No.** TLS protects the transport channel between connection endpoints. |
+| Does DPoP require checking for replayed proofs? | **Yes.** Freshness, `jti`/nonce, and profile bindings must be checked. |
+| Does idempotency replace authorization? | **No.** Requests still require valid authentication and permissions. |
+| If revocation must occur within 30 seconds, does offline JWT alone with a 15-minute TTL meet that? | **No.** A state/revocation mechanism checked within the defined SLA is required. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **JWT là định dạng claims**, không tự bảo đảm bí mật, thu hồi hay chống phát lại.
-- **JWS bảo vệ toàn vẹn/xác thực nguồn theo khóa**, nhưng payload thường đọc được. Base64url không phải encryption.
-- **JWE bảo vệ bí mật và toàn vẹn mật mã theo cấu hình**, nhưng không tự xác thực issuer trong mọi mô hình.
-- **exp giới hạn thời gian**, không phải cơ chế thu hồi. JWT xác minh offline có thể còn được chấp nhận sau khi quyền đã thay đổi.
-- **jti chỉ có ích cho thu hồi/replay khi được kiểm tra với trạng thái**; một claim không tự tạo ra trạng thái.
-- **Bearer token có thể bị replay** nếu bị sao chép. DPoP và mTLS giúp ràng buộc token với người gửi; nonce, proof ID và replay cache xử lý freshness.
-- **Idempotency ngăn tác động nghiệp vụ trùng lặp** trong phạm vi được thiết kế, không thay thế xác thực hoặc phân quyền.
-- Thiết kế phải xác định rõ SLA về bí mật, thu hồi và chống replay, sau đó kiểm thử đúng các cam kết đó.
+- **JWT is a claims format**; it does not inherently guarantee confidentiality, revocation, or replay resistance.
+- **JWS protects integrity/origin authentication per key**, yet payloads are generally readable. Base64url is not encryption.
+- **JWE protects confidentiality and cryptographic integrity per configuration**, yet does not automatically authenticate the issuer in all models.
+- **`exp` limits time**, not a revocation mechanism. Offline-verified JWTs may remain accepted after permissions have changed.
+- **`jti` helps revocation/replay only when checked against state**; a claim does not create state on its own.
+- **Bearer tokens can be replayed** if copied. DPoP and mTLS bind tokens to senders; nonces, proof IDs, and replay caches address freshness.
+- **Idempotency prevents duplicate business effects** within its designed scope, and does not replace authentication or authorization.
+- Designs must define explicit SLAs for confidentiality, revocation, and replay resistance, then test those commitments directly.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

@@ -1,143 +1,143 @@
-# Authorization decision — Quyết định cấp quyền truy cập
+# Authorization Decision — Access Granting Decision
 
-Một người học đã đăng nhập thành công và hoàn tất MFA. Họ gửi request xem tiến độ của một người học khác bằng cách đổi ID trong URL. Bằng chứng đăng nhập vẫn hợp lệ, nhưng điều đó không cho phép đọc tài nguyên vừa được chọn.
+A learner has logged in successfully and completed MFA. They send a request to view another learner's progress by changing the ID in the URL. The login proof is still valid, but that does not permit reading the newly selected resource.
 
-**Authorization decision** là kết quả đánh giá liệu một chủ thể có được thực hiện một hành động trên một tài nguyên trong ngữ cảnh cụ thể, theo chính sách đang áp dụng hay không. Quyết định có ý nghĩa khi thành phần phục vụ tài nguyên thực thi đúng kết quả trước khi tiết lộ dữ liệu hoặc tạo tác động.
+An **authorization decision** is the result of evaluating whether a subject is allowed to perform an action on a resource within a specific context, according to the applicable policy. The decision is meaningful when the component serving the resource enforces the exact result before disclosing data or producing an effect.
 
-Trong nền tảng IAM, quyết định này nối danh tính và bằng chứng xác thực với RBAC, ABAC, quan hệ đối tượng, đặc quyền và vòng đời quyền. Mật khẩu đúng, phiên hợp lệ hoặc token có chữ ký là đầu vào có thể cần thiết; chúng không tự trở thành quyền làm mọi việc.
+In an IAM platform, this decision connects identity and authentication proof with RBAC, ABAC, object relationships, privileges, and the entitlement lifecycle. A correct password, a valid session, or a signed token are inputs that may be required; they do not by themselves become permission to do everything.
 
-Sau bài học, người học có thể xác định đầu vào của quyết định, phân biệt đánh giá policy với thực thi, xử lý các kết quả ngoài cho phép và xây dựng ví dụ kiểm tra quyền theo tài nguyên.
+After this lesson, learners can identify the inputs of a decision, distinguish policy evaluation from enforcement, handle outcomes other than allow, and build an example of resource-level permission checking.
 
-## 1. Quyết định cấp quyền trả lời một câu hỏi cụ thể
+## 1. An authorization decision answers a specific question
 
-Một cách mô tả khái niệm:
+One way to describe the concept:
 
 ```text
 decision = evaluate(subject, action, resource, context, policy)
 ```
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| Subject | Ai hoặc danh tính nào đang yêu cầu? | Người học, giảng viên, service account |
-| Action | Muốn thực hiện hành động gì? | Xem tiến độ, sửa điểm, xuất dữ liệu |
-| Resource | Hành động tác động lên đối tượng nào? | Tiến độ của một người học trong một tenant |
-| Context | Điều kiện liên quan hiện tại là gì? | Phiên, mức xác thực, thời gian, trạng thái yêu cầu |
-| Policy | Những quy tắc nào quyết định quyền? | Chủ sở hữu được xem, giảng viên chỉ sửa lớp được phân công |
+| Subject | Who or what identity is making the request? | Learner, instructor, service account |
+| Action | What action is requested? | View progress, edit grades, export data |
+| Resource | Which object does the action target? | A learner's progress within a tenant |
+| Context | What are the relevant current conditions? | Session, authentication level, time, request state |
+| Policy | Which rules determine the permission? | Owners can view; instructors edit only assigned classes |
 
-NIST SP 800-162 mô tả ABAC là đánh giá thuộc tính của chủ thể, đối tượng, thao tác và trong một số trường hợp điều kiện môi trường dựa trên policy hoặc quan hệ. [Nguồn: NIST — Guide to ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
+NIST SP 800-162 describes ABAC as evaluating attributes of the subject, object, operation, and in some cases environmental conditions based on policies or relationships. [Source: NIST — Guide to ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 
-Mô hình trên hữu ích ngay cả khi ứng dụng chưa dùng một policy engine riêng. Một câu điều kiện trong service cũng đang thực hiện quyết định, dù người viết chưa gọi nó là PDP hoặc ABAC.
+The model above is useful even when an application does not yet use a dedicated policy engine. A conditional statement in a service is also making a decision, even if the author has not called it a PDP or ABAC.
 
-### Không chỉ hỏi “người này có vai trò gì?”
+### Do not ask only “what role does this person have?”
 
-Giả sử chủ thể có vai trò `INSTRUCTOR`. Vẫn cần biết:
+Suppose the subject has the `INSTRUCTOR` role. We still need to know:
 
-- Giảng viên thuộc tenant nào?
-- Được phân công lớp hoặc khóa học nào?
-- Hành động là xem điểm hay thay đổi điểm?
-- Bảng điểm còn mở chỉnh sửa hay đã khóa?
-- Quyền được cấp có còn trong thời hạn và chưa bị thu hồi không?
+- Which tenant does the instructor belong to?
+- Which class or course are they assigned to?
+- Is the action viewing grades or modifying grades?
+- Is the gradebook still open for editing or already locked?
+- Is the granted permission still within its validity period and unrevoked?
 
-Nếu chỉ thấy vai trò giảng viên rồi cho phép sửa mọi bảng điểm, ứng dụng đã bỏ qua phạm vi của quyền. Nguyên tắc ít quyền nhất cần thể hiện trong quyết định, không chỉ trong tên vai trò.
+If an application sees the instructor role and allows editing every gradebook, it has ignored the scope of the permission. The principle of least privilege must be expressed in the decision, not only in the role name.
 
-## 2. Authentication, session và authorization là ba câu hỏi khác nhau
+## 2. Authentication, session, and authorization are three different questions
 
-| Kiểm tra | Câu hỏi chính | Một kết quả thành công chưa chứng minh điều gì? |
+| Check | Core question | What does a successful result not prove? |
 | --- | --- | --- |
-| Authentication | Bằng chứng danh tính có được chấp nhận không? | Được truy cập mọi tài nguyên |
-| Session/token validation | Ngữ cảnh hoặc artifact hiện tại có hợp lệ theo mục đích không? | Quyền trên đúng đối tượng yêu cầu |
-| Authorization | Chủ thể được thực hiện hành động cụ thể này không? | Request hợp lệ về mọi mặt nghiệp vụ |
+| Authentication | Is the identity proof accepted? | Access to all resources |
+| Session/token validation | Is the current context or artifact valid for its intended purpose? | Permission on the exact requested object |
+| Authorization | Is the subject allowed to perform this specific action? | That the request is valid in every business aspect |
 
-Một request có thể vượt qua xác thực và kiểm tra phiên nhưng vẫn bị từ chối cấp quyền. Ngược lại, một tài nguyên công khai có thể được policy cho phép đọc mà không cần một chủ thể đã đăng nhập.
+A request can pass authentication and session checks yet still be denied authorization. Conversely, a public resource can be permitted by policy without requiring a logged-in subject.
 
-MFA bổ sung bằng chứng xác thực. Nếu policy chỉ cho giảng viên được sửa điểm, người học vừa làm MFA cũng không trở thành giảng viên. Một yêu cầu step-up cho thao tác nhạy cảm là một điều kiện của quyết định, không phải cách tự cấp vai trò mới.
+MFA adds authentication proof. If the policy only allows instructors to edit grades, a learner who has just completed MFA does not become an instructor. A step-up requirement for a sensitive operation is a condition of the decision, not a way to self-grant new roles.
 
-Authorization cũng không thay thế kiểm tra nghiệp vụ. Một giảng viên được quyền sửa điểm vẫn phải gửi giá trị trong khoảng cho phép và tuân thủ quy tắc cập nhật. Cả quyền và tính hợp lệ nghiệp vụ đều cần đạt trước khi ghi thay đổi.
+Authorization also does not replace business validation. An instructor authorized to edit grades must still submit values within the allowed range and follow update rules. Both permission and business validity must be satisfied before persisting changes.
 
-## 3. Đầu vào phải có nguồn đáng tin cậy
+## 3. Inputs must come from trustworthy sources
 
-Một policy đúng vẫn có thể cho kết quả sai nếu ứng dụng cung cấp thuộc tính giả hoặc cũ.
+A correct policy can still produce the wrong result if the application supplies forged or stale attributes.
 
-| Dữ liệu | Nguồn phù hợp trong thiết kế minh họa | Sai lầm cần tránh |
+| Data | Suitable source in the illustrative design | Mistake to avoid |
 | --- | --- | --- |
-| Subject ID | Ngữ cảnh đã được thành phần xác thực xác minh | Tin `X-User-Id` do client bất kỳ gửi |
-| Tenant được phép | Membership hoặc ràng buộc danh tính đã kiểm tra | Dùng `tenantId` từ body như quyền chọn mọi tenant |
-| Vai trò, grant | Nguồn phân quyền và trạng thái phiên bản phù hợp | Cho client tự gửi `role=ADMIN` |
-| Chủ sở hữu tài nguyên | Metadata được server lấy từ kho đáng tin | Tin `ownerId` client khai thay cho bản ghi thật |
-| Trạng thái tài nguyên | Dữ liệu hiện hành theo yêu cầu nhất quán | Dùng snapshot cũ cho thao tác đã đổi trạng thái |
-| Thời gian, độ mới xác thực | Đồng hồ và dấu vết phía server/issuer tin cậy | Tin cờ `recentMfa=true` tự khai |
+| Subject ID | Context verified by the authentication component | Trusting `X-User-Id` sent by any client |
+| Allowed tenant | Verified membership or identity binding | Using `tenantId` from the body as permission to pick any tenant |
+| Roles, grants | Authoritative authorization source and appropriate version state | Letting the client self-submit `role=ADMIN` |
+| Resource owner | Metadata fetched by the server from a trusted store | Trusting a client-declared `ownerId` instead of the real record |
+| Resource state | Current data meeting consistency requirements | Using a stale snapshot for an operation whose state has changed |
+| Time, authentication freshness | Trusted server/issuer clock and trace | Trusting a self-declared `recentMfa=true` flag |
 
-Client có thể cung cấp ID để **chọn** tài nguyên. Server vẫn cần xác minh ID đó thuộc phạm vi truy cập của chủ thể. Biết hoặc đoán được ID không tạo ra quyền.
+The client may supply an ID to **select** a resource. The server still needs to verify that the ID belongs to the subject's accessible scope. Knowing or guessing an ID does not create permission.
 
-Nếu danh tính đến từ token, việc xác minh chữ ký và các điều kiện sử dụng token chỉ là bước đầu. Thuộc tính phải được hiểu theo issuer và hợp đồng tích hợp; token gửi sai dịch vụ hoặc sai mục đích không trở thành nguồn quyền hợp lệ chỉ vì đọc được payload.
+If identity comes from a token, verifying the signature and token usage conditions is only the first step. Attributes must be interpreted according to the issuer and integration contract; a token sent to the wrong service or for the wrong purpose does not become a valid source of permissions merely because its payload can be read.
 
-### Thuộc tính bị thiếu khác với thuộc tính không thỏa điều kiện
+### Missing attributes differ from unsatisfied conditions
 
-“Tài khoản không active” có thể là một dữ kiện đã xác định. “Không lấy được trạng thái tài khoản” là thiếu thông tin hoặc lỗi xử lý. Cả hai có thể không dẫn tới cấp quyền trong một thiết kế từ chối mặc định, nhưng lý do và cách vận hành khác nhau.
+“The account is not active” may be a determined fact. “Unable to retrieve the account state” is missing information or a processing failure. Both may lead to not granting access in a deny-by-default design, but the reason and operational handling differ.
 
-Nếu mọi lỗi lấy membership đều bị chuyển thành một danh sách grant rỗng, hệ thống khó phân biệt người dùng không có quyền với dịch vụ phân quyền đang hỏng. Nếu lỗi lại được chuyển thành “bỏ qua kiểm tra”, ranh giới bảo vệ bị mất.
+If every membership lookup failure is converted into an empty grant list, the system struggles to distinguish a user without permissions from a broken authorization service. If an error is converted into “skip check”, the protection boundary is lost.
 
-## 4. Tách nơi quyết định khỏi nơi thực thi
+## 4. Separate where decisions are made from where they are enforced
 
-PDP đánh giá yêu cầu theo policy; PEP dùng kết quả để kiểm soát việc trả dữ liệu hoặc thực hiện hành động. Đây là hai trách nhiệm khác nhau, dù có thể nằm trong cùng một tiến trình. [Nguồn: OWASP — Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html)
+The PDP evaluates requests against policy; the PEP uses the result to control returning data or executing actions. These are two distinct responsibilities, even if they reside in the same process. [Source: OWASP — Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html)
 
-Các vai trò kiến trúc thường được mô tả như sau:
+Architectural roles are commonly described as follows:
 
-| Vai trò | Trách nhiệm | Ví dụ vị trí |
+| Role | Responsibility | Example location |
 | --- | --- | --- |
-| PEP — Policy Enforcement Point | Yêu cầu quyết định và thực thi kết quả | Service xử lý thao tác xem hoặc sửa dữ liệu |
-| PDP — Policy Decision Point | Đánh giá policy cho yêu cầu cụ thể | Hàm policy hoặc dịch vụ đánh giá |
-| PIP — Policy Information Point | Cung cấp thuộc tính cần thiết | Kho membership, metadata tài nguyên |
-| PAP — Policy Administration Point | Tạo và quản lý policy | Quy trình cấu hình và phát hành chính sách |
+| PEP — Policy Enforcement Point | Requests a decision and enforces the result | Service handling the view or edit operation |
+| PDP — Policy Decision Point | Evaluates policy for a specific request | Policy function or evaluation service |
+| PIP — Policy Information Point | Supplies required attributes | Membership store, resource metadata |
+| PAP — Policy Administration Point | Creates and manages policies | Policy configuration and publishing workflow |
 
-Tên PIP và PAP cùng mô hình các vai trò này được định nghĩa trong XACML. Chúng không bắt buộc phải là bốn microservice riêng biệt. [Nguồn: OASIS XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+The names PIP and PAP, along with this role model, are defined in XACML. They are not required to be four separate microservices. [Source: OASIS XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
 ```mermaid
 flowchart LR
-    C[Request] --> E[PEP tại đường phục vụ tài nguyên]
-    E --> D[PDP đánh giá quyết định]
-    I[PIP: thuộc tính đáng tin] --> D
-    P[PAP: policy được quản lý] --> D
-    D --> R[Kết quả và điều kiện kèm theo]
+    C[Request] --> E[PEP on the resource-serving path]
+    E --> D[PDP evaluates decision]
+    I[PIP: trusted attributes] --> D
+    P[PAP: managed policy] --> D
+    D --> R[Decision and accompanying conditions]
     R --> E
-    E -->|Được phép và thực thi đủ điều kiện| A[Đọc dữ liệu hoặc thực hiện hành động]
-    E -->|Không đủ điều kiện| X[Không thực hiện]
+    E -->|Permitted and conditions enforced| A[Read data or perform action]
+    E -->|Conditions not met| X[Do not execute]
 ```
 
-Một API gateway có thể kiểm tra quyền cấp endpoint, nhưng service sở hữu dữ liệu vẫn cần có đủ kiểm soát theo đối tượng và trường dữ liệu. Gateway biết “được gọi API xem tiến độ” chưa chắc biết người dùng được xem bản ghi tiến độ nào.
+An API gateway can check endpoint-level permissions, but the service owning the data still needs sufficient object-level and field-level controls. A gateway knowing “allowed to call the view progress API” does not necessarily know which progress records the user may view.
 
-UI ẩn nút cũng không phải PEP đủ để bảo vệ backend. Người gọi có thể gửi request trực tiếp từ client khác. Các đường gọi từ batch, job nền và công cụ quản trị cũng cần được đặt trong mô hình thực thi phù hợp.
+Hiding a button in the UI is also not a sufficient PEP to protect the backend. Callers can send requests directly from another client. Call paths from batches, background jobs, and administrative tools must also be placed within an appropriate enforcement model.
 
-## 5. Kết quả không chỉ là một Boolean
+## 5. The result is not just a Boolean
 
-XACML phân biệt `Permit`, `Deny`, `NotApplicable` và `Indeterminate`. Một ứng dụng có thể dùng kiểu dữ liệu khác, nhưng việc giữ riêng ý nghĩa các kết quả giúp tránh biến thiếu rule hoặc lỗi xử lý thành quyền truy cập. [Nguồn: OASIS XACML 3.0 — Decision](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+XACML distinguishes `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`. An application may use a different data type, but keeping the meanings of these outcomes distinct helps avoid turning a missing rule or processing error into granted access. [Source: OASIS XACML 3.0 — Decision](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
-| Kết quả | Cách hiểu ở mức nền tảng | Ví dụ |
+| Outcome | Foundational interpretation | Example |
 | --- | --- | --- |
-| Permit | Yêu cầu được cho phép theo kết quả policy | Người học được xem tiến độ thuộc chính mình |
-| Deny | Policy xác định không cho phép | Chủ thể thuộc tenant khác |
-| NotApplicable | Policy đang xét không áp dụng cho yêu cầu | Policy chỉ xử lý đọc, request muốn xóa |
-| Indeterminate | Không xác định được kết quả do lỗi/thiếu dữ liệu cần thiết | Không lấy được metadata bắt buộc |
+| Permit | Request is allowed according to the policy outcome | Learner is allowed to view their own progress |
+| Deny | Policy determines access is not allowed | Subject belongs to another tenant |
+| NotApplicable | The policy under evaluation does not apply to the request | Policy only handles reads; request wants to delete |
+| Indeterminate | Cannot determine outcome due to error/missing required data | Failed to fetch mandatory metadata |
 
-`NotApplicable` không phải “không có cấm nên cho qua”. Nó có thể là kết quả của một policy thành phần; hệ thống cần kết hợp policy theo thuật toán đã chọn rồi thực thi kết quả cuối.
+`NotApplicable` is not “there is no prohibition so let it through.” It may be the outcome of a component policy; the system must combine policies according to the chosen algorithm and then enforce the final result.
 
-Một ví dụ từ chối mặc định chỉ thực hiện thao tác khi có `Permit` cuối cùng hợp lệ và thực thi được các điều kiện bắt buộc. OWASP khuyến nghị deny by default và kiểm tra quyền trên mọi request liên quan. [Nguồn: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+A deny-by-default design executes the operation only when there is a valid final `Permit` and mandatory conditions can be enforced. OWASP recommends deny by default and checking permissions on every relevant request. [Source: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-### Kết hợp nhiều policy phải có quy tắc
+### Combining multiple policies requires rules
 
-Giả sử policy A cho giảng viên đọc bảng điểm, còn policy B xử lý bảng điểm thuộc tenant khác. Không nên viết “gặp một Permit thì trả ngay” nếu thiết kế yêu cầu ranh giới tenant luôn được giữ.
+Suppose policy A lets instructors read gradebooks, while policy B handles gradebooks belonging to another tenant. You should not write “return immediately upon seeing one Permit” if the design requires tenant boundaries to always hold.
 
-Tương tự, không khẳng định mọi policy engine đều mặc định “Deny luôn thắng”. Kết quả phụ thuộc thuật toán kết hợp và cấu trúc policy. Trong ví dụ của bài, các ranh giới bắt buộc được kiểm tra rõ trước khi cấp quyền; ngoại lệ đặc quyền nếu có cần được mô tả và kiểm soát riêng.
+Similarly, do not assert that every policy engine defaults to “Deny always wins.” The outcome depends on the combining algorithm and policy structure. In this lesson's examples, mandatory boundaries are explicitly checked before granting access; privileged exceptions, if any, must be described and controlled separately.
 
-Nếu chọn thuật toán chỉ áp dụng rule đầu tiên, thứ tự rule trở thành một phần của chính sách. Thay thứ tự khi refactor có thể làm đổi quyền dù từng điều kiện trông không thay đổi.
+If an algorithm is chosen that applies only the first matching rule, rule order becomes part of the policy. Changing the order during a refactor can alter permissions even though each individual condition looks unchanged.
 
-## 6. Permit có thể kèm điều kiện thực thi
+## 6. Permit may carry enforcement conditions
 
-Một quyết định có thể cho đọc dữ liệu nhưng giới hạn trường, hàng hoặc thao tác phụ đi kèm. Ví dụ, một nhân viên hỗ trợ được xem trạng thái tài khoản nhưng không được nhận toàn bộ thông tin cá nhân của người học.
+A decision may allow reading data while restricting fields, rows, or accompanying side operations. For example, a support agent may view account status without receiving all personal information of a learner.
 
-XACML phân biệt obligation phải được thực hiện với advice cung cấp thông tin bổ sung. Không nên coi một điều kiện bảo vệ bắt buộc như gợi ý có thể bỏ qua. [Nguồn: OASIS XACML 3.0 — Result, Obligations and Advice](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+XACML distinguishes an obligation that must be fulfilled from advice that provides supplemental information. A mandatory protection condition must not be treated as a hint that can be skipped. [Source: OASIS XACML 3.0 — Result, Obligations and Advice](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
-Một kết quả minh họa, không phải schema XACML:
+An illustrative result, not an XACML schema:
 
 ```json
 {
@@ -149,22 +149,22 @@ Một kết quả minh họa, không phải schema XACML:
 }
 ```
 
-PEP không được chỉ đọc `PERMIT` rồi serialize nguyên entity trong database. Nó phải tạo đúng biểu diễn cho phép. Nếu không thực hiện được điều kiện giới hạn dữ liệu, thiết kế minh họa không phát hành response đầy đủ như một cách fallback.
+The PEP must not simply read `PERMIT` and serialize the raw database entity. It must construct the exact allowed representation. If the data-restriction condition cannot be fulfilled, the illustrative design does not release the full response as a fallback.
 
-Với thao tác thay đổi trạng thái, điều kiện có thể gồm kiểm tra tách nhiệm vụ, bước phê duyệt đã có hoặc việc ghi bằng chứng theo policy. Cần xác định điều gì phải hoàn tất trước khi tác động được commit và cách xử lý khi điều kiện đó thất bại.
+For state-changing operations, conditions may include separation-of-duties checks, prior approval steps, or recording evidence per policy. It is necessary to define what must complete before the effect is committed and how to handle failure of that condition.
 
-Không phải mọi dòng log vận hành đều trở thành obligation bắt buộc của mọi thao tác. Tính bắt buộc phải xuất phát từ policy đã định nghĩa, thay vì biến mọi lỗi log thành hành vi không xác định.
+Not every operational log line becomes a mandatory obligation for every operation. Mandates must originate from defined policy rather than turning every logging failure into undefined behavior.
 
-## 7. Ví dụ Java: quyết định xem tiến độ của chính mình
+## 7. Java example: decision to view one's own progress
 
-Chính sách minh họa cho một endpoint self-service:
+Illustrative policy for a self-service endpoint:
 
-- Chỉ xử lý hành động đọc tiến độ.
-- Tài khoản phải đang active.
-- Chủ thể và tiến độ phải thuộc cùng tenant.
-- Người học sở hữu tiến độ phải là chính chủ thể đang gọi.
+- Only handles the read progress action.
+- The account must be active.
+- The subject and progress record must belong to the same tenant.
+- The learner who owns the progress record must be the calling subject.
 
-Ví dụ dùng record và enum trong Java 17 trở lên. Các giá trị subject/resource phải được server dựng từ nguồn đáng tin; không bind trực tiếp body JSON của client thành các đối tượng này rồi coi là bằng chứng.
+The example uses `record` and `enum` in Java 17 or later. Subject/resource values must be constructed by the server from trusted sources; do not bind client JSON bodies directly into these objects and treat them as proof.
 
 ```java
 import java.util.UUID;
@@ -219,32 +219,32 @@ public final class SelfProgressPolicy {
 }
 ```
 
-Đây là một policy hẹp, chưa phải toàn bộ policy engine. Nó không cấp ngoại lệ cho giảng viên hoặc quản trị viên, không xử lý sửa điểm và không tự tải dữ liệu. Một người có vai trò quản trị muốn xem tiến độ của người khác cần một policy có thẩm quyền riêng, không phải một nhánh tự cho phép được thêm ngầm vào policy self-service.
+This is a narrow policy, not an entire policy engine. It does not grant exceptions for instructors or administrators, does not handle grade editing, and does not load data itself. An administrator wanting to view another person's progress needs a separate authoritative policy, not an implicit allow branch added to the self-service policy.
 
-Tại đường thực thi, nguyên tắc minh họa là:
+On the enforcement path, the illustrative principle is:
 
 ```text
-Lấy chủ thể từ security context đã xác minh.
-Lấy metadata tài nguyên theo phạm vi xử lý được kiểm soát.
-Đánh giá yêu cầu READ_PROGRESS cho đúng bản ghi.
+Obtain subject from verified security context.
+Obtain resource metadata within a controlled processing scope.
+Evaluate the READ_PROGRESS request for that exact record.
 
-Nếu kết quả cuối không phải PERMIT:
-    Không trả nội dung tiến độ.
-    Phân loại lý do nội bộ và phản hồi theo hợp đồng API.
+If final result is not PERMIT:
+    Do not return progress content.
+    Classify the internal reason and respond per the API contract.
 
-Nếu PERMIT:
-    Trả đúng biểu diễn dữ liệu mà policy cho phép.
+If PERMIT:
+    Return the exact data representation allowed by policy.
 ```
 
-Phải bảo đảm còn kiểm soát giữa lúc metadata được đọc và lúc dữ liệu được sử dụng. Nếu đối tượng thay chủ hoặc đổi tenant trong khoảng đó, một quyết định dựa vào bản cũ không tự áp dụng cho bản mới.
+Control must hold between when metadata is read and when data is used. If the object changes owner or tenant during that window, a decision based on the old record does not automatically apply to the new one.
 
-## 8. Từ một đối tượng tới danh sách và truy vấn
+## 8. From a single object to lists and queries
 
-Một endpoint chi tiết và một endpoint danh sách có hình dạng quyết định khác nhau. Được gọi `/progress` không có nghĩa được đọc mọi bản ghi bên trong kết quả.
+A detail endpoint and a list endpoint have different decision shapes. Being allowed to call `/progress` does not mean being allowed to read every record inside the result.
 
-OWASP mô tả các cách thực thi đối với collection, chẳng hạn kiểm tra từng ứng viên, lấy các ID được phép hoặc áp dụng bộ lọc quyền. Việc kiểm soát cần xảy ra trước khi dữ liệu không được phép bị phát hành. [Nguồn: OWASP — Enforcing Access to Collections](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html#enforcing-access-to-collections)
+OWASP describes enforcement approaches for collections, such as checking each candidate, fetching permitted IDs, or applying authorization filters. Control must occur before unauthorized data is released. [Source: OWASP — Enforcing Access to Collections](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html#enforcing-access-to-collections)
 
-Với chính sách self-service ở mục 7, một truy vấn minh họa có thể mang ràng buộc trực tiếp:
+With the self-service policy in Section 7, an illustrative query can carry direct constraints:
 
 ```sql
 SELECT p.id, p.course_id, p.completion_percent
@@ -254,75 +254,75 @@ WHERE p.id = :requestedProgressId
   AND p.learner_id = :trustedSubjectId;
 ```
 
-`requestedProgressId` là ID mục tiêu do request lựa chọn và được xử lý như tham số. Hai giá trị `trustedTenantId`, `trustedSubjectId` phải đến từ ngữ cảnh và ràng buộc đã xác minh. Đổi tên tham số không làm dữ liệu do client tự khai trở thành tin cậy.
+`requestedProgressId` is the target ID chosen by the request and handled as a parameter. The two values `trustedTenantId` and `trustedSubjectId` must come from verified context and bindings. Renaming a parameter does not make client-declared data trustworthy.
 
-Truy vấn chỉ thể hiện ràng buộc hàng cho ví dụ. Điều kiện tài khoản active và các policy khác vẫn phải được thực thi. Nó cũng không cấp quyền ghi hoặc xuất dữ liệu chỉ vì đã cho phép một lần đọc.
+The query only illustrates row constraints for the example. Active-account conditions and other policies must still be enforced. Nor does it grant write or export permissions just because a single read was allowed.
 
-Nếu cùng chính sách được dùng cho danh sách, phân trang, tổng số và export, các đường đó cần giữ cùng phạm vi. Tải toàn bộ rồi gửi về client để lọc sẽ làm dữ liệu đã vượt ranh giới, dù bảng giao diện chỉ hiện những hàng được phép.
+If the same policy is used for lists, pagination, totals, and exports, those paths must preserve the same scope. Loading everything and sending it to the client to filter lets data cross the boundary even if the UI table shows only allowed rows.
 
-Với batch nhiều tài nguyên, cần ràng buộc mỗi kết quả với đúng ID và hành động. Một `Permit` cho phần tử đầu không được áp dụng cho toàn bộ batch chỉ vì chúng dùng chung request HTTP.
+For multi-resource batches, each outcome must be bound to its exact ID and action. A `Permit` for the first element must not be applied to the entire batch merely because they share an HTTP request.
 
-## 9. Quyết định có thời điểm, phạm vi và độ mới
+## 9. Decisions have timing, scope, and freshness
 
-### 9.1. TOCTOU: kiểm tra trước, dùng sau
+### 9.1. TOCTOU: check before, use after
 
-Giả sử giảng viên được quyền sửa bảng điểm lúc kiểm tra. Trước khi lệnh cập nhật được ghi, bảng điểm bị khóa hoặc phân công giảng dạy bị thu hồi.
+Suppose an instructor is authorized to edit a gradebook at check time. Before the update command is written, the gradebook is locked or the teaching assignment is revoked.
 
-Nếu thao tác cần bảo đảm điều kiện còn đúng lúc thực hiện, có thể phải kiểm tra trong transaction, dùng version hoặc đưa điều kiện vào cập nhật có điều kiện. Chọn cơ chế theo nguồn dữ liệu và mức nhất quán yêu cầu; chỉ thêm một hàm `authorize()` ở đầu request chưa chứng minh đã giải quyết cạnh tranh.
+If the operation must ensure conditions still hold at execution time, it may need to check inside a transaction, use a version, or put conditions into a conditional update. Choose the mechanism based on the data source and required consistency level; merely adding an `authorize()` function at the start of the request does not prove concurrency is solved.
 
-Một decision response cũng không nên trở thành giấy phép dùng lại cho mọi tài nguyên. Nếu nó được truyền giữa các thành phần, phải bảo vệ tính toàn vẹn và ràng buộc với đúng chủ thể, hành động, tài nguyên và điều kiện hiệu lực.
+A decision response should also not become a reusable pass for every resource. If it is passed between components, its integrity must be protected and it must be bound to the exact subject, action, resource, and validity conditions.
 
-### 9.2. Cache cần biết thứ gì làm quyền thay đổi
+### 9.2. Caches need to know what makes permissions change
 
-Ví dụ cache chỉ theo `subjectId` là thiếu nếu cùng chủ thể có thể được đọc A nhưng không được đọc B hoặc được xem nhưng không được sửa.
+For example, caching only by `subjectId` is insufficient if the same subject can read A but not B, or view but not edit.
 
-Một thiết kế cache có thể cần xét tenant, action, resource, phiên bản policy, phiên bản grant và những thuộc tính ngữ cảnh liên quan. Không nhất thiết đưa mọi thuộc tính có thể nghĩ đến vào key; cần đưa đúng những dữ kiện ảnh hưởng kết quả và cơ chế cập nhật của chúng.
+A cache design may need to consider tenant, action, resource, policy version, grant version, and relevant context attributes. It is not necessary to put every conceivable attribute into the key; put the exact facts affecting the result and their invalidation/update mechanism.
 
-Nếu policy yêu cầu xác thực gần đây, một `Permit` cache lâu hơn thời gian bằng chứng còn được chấp nhận có thể cho phép thao tác sau hạn. Nếu quyền bị thu hồi, hệ thống phải có cam kết về lúc cache ngừng chấp nhận bản cũ.
+If policy requires recent authentication, a `Permit` cached longer than the proof remains acceptable can allow an operation past its deadline. If a permission is revoked, the system must have a commitment on when the cache stops accepting the old entry.
 
-Cache kết quả từ chối cũng có thể trì hoãn việc cấp quyền mới. Vì vậy, độ mới không chỉ là vấn đề an toàn mà còn ảnh hưởng khả năng sử dụng và vận hành.
+Caching deny results can also delay newly granted permissions. Therefore, freshness is not only a security issue but also affects usability and operations.
 
-### 9.3. Thiếu thông tin không tự tạo quyền
+### 9.3. Missing information does not create permission
 
-PDP từ xa bị timeout cần được phân loại như lỗi đánh giá, không mặc định là `Permit`. Một hệ thống có thể có phương án dự phòng đã định nghĩa, như policy local còn hiệu lực, nhưng phải kiểm soát phạm vi và phiên bản của nguồn đó.
+A remote PDP timing out must be classified as an evaluation error, not defaulted to `Permit`. A system may have a defined fallback, such as a still-valid local policy, but must control the scope and version of that source.
 
-Nếu không có bằng chứng cho phép còn hợp lệ, thiết kế từ chối mặc định không thực hiện hành động. Nội bộ vẫn nên ghi đúng rằng nguồn đánh giá lỗi, thay vì khẳng định người dùng chắc chắn không có grant.
+Without valid permission proof, a deny-by-default design does not execute the action. Internally it should still record accurately that the evaluation source failed, rather than claiming the user definitely lacks a grant.
 
-## 10. Quyết định nội bộ khác với HTTP response
+## 10. Internal decisions differ from HTTP responses
 
-API cần chuyển kết quả và lỗi sang phản hồi có ý nghĩa, nhưng không nên làm lộ toàn bộ cấu trúc policy hoặc thông tin tài nguyên.
+APIs need to translate outcomes and errors into meaningful responses, without exposing the entire policy structure or resource information.
 
-Theo RFC 9110, `401` liên quan đến thiếu credential xác thực hợp lệ và response cần có challenge phù hợp; `403` biểu thị server từ chối thực hiện. Server có thể dùng `404` thay cho `403` để không tiết lộ sự tồn tại của tài nguyên bị cấm. [Nguồn: RFC 9110, mục 15.5.2 và 15.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2)
+Per RFC 9110, `401` relates to lacking valid authentication credentials and the response needs an appropriate challenge; `403` indicates the server refuses to fulfill the request. A server may use `404` instead of `403` to avoid disclosing the existence of a forbidden resource. [Source: RFC 9110, Sections 15.5.2 and 15.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2)
 
-Một ví dụ ánh xạ, cần điều chỉnh theo hợp đồng API:
+An example mapping, to be adjusted per API contract:
 
-| Tình huống | Hành vi công khai có thể phù hợp | Phân loại nội bộ |
+| Situation | Potentially appropriate public behavior | Internal classification |
 | --- | --- | --- |
-| Endpoint cần xác thực nhưng thiếu bằng chứng hợp lệ | Luồng xác thực/challenge thích hợp | Authentication required |
-| Đã xác thực nhưng không đủ quyền | `403`, hoặc `404` theo chính sách che tài nguyên | Policy denial |
-| Không có policy cho phép hành động | Không thực hiện; phản hồi theo API | No applicable permission |
-| Thiếu dữ liệu hoặc nguồn policy lỗi | Lỗi dịch vụ phù hợp hoặc phản hồi hạn chế; không thực hiện | Decision evaluation failure |
-| Cần bằng chứng mới theo policy | Điều hướng/challenge theo giao thức đã định nghĩa | Additional authentication required |
+| Endpoint requires auth but lacks valid proof | Appropriate auth flow/challenge | Authentication required |
+| Authenticated but lacks sufficient permission | `403`, or `404` per resource-hiding policy | Policy denial |
+| No policy permits the action | Do not execute; respond per API | No applicable permission |
+| Missing data or policy source failure | Appropriate service error or restricted response; do not execute | Decision evaluation failure |
+| Policy requires fresher proof | Redirect/challenge per defined protocol | Additional authentication required |
 
-Không trả một error body chứa tên người sở hữu, tenant thật hoặc nội dung tài nguyên mà request không được đọc. Thông báo UI có thể đơn giản hơn nhiều so với lý do được lưu ở hệ thống kiểm toán.
+Do not return an error body containing the owner's name, actual tenant, or resource content the request is not allowed to read. UI messages can be much simpler than the reasons stored in the audit system.
 
-Một response `403` cũng không chứng minh dữ liệu chưa bị lộ nếu ứng dụng đã stream một phần nội dung trước khi kiểm tra. PEP phải được đặt trước bước phát hành dữ liệu hoặc tác động được bảo vệ.
+A `403` response also does not prove data was not leaked if the application already streamed part of the content before checking. The PEP must be placed before the step that releases protected data or effects.
 
-## 11. Người dùng, SSO và danh tính workload
+## 11. Users, SSO, and workload identities
 
-Một người dùng đăng nhập qua IdP vẫn cần được ứng dụng cấp quyền trên tài nguyên local. Identity federation giúp ứng dụng nhận bằng chứng danh tính; nó không tự định nghĩa mọi quyền trên khóa học, tenant hoặc hệ thống nghiệp vụ.
+A user logging in via an IdP still needs local resource authorization from the application. Identity federation lets the application receive identity proof; it does not automatically define all permissions over courses, tenants, or business systems.
 
-Tương tự, một OAuth scope như `progress.read` có thể giới hạn loại truy cập của token, nhưng không mặc nhiên cho phép xem tiến độ của mọi người. Ứng dụng phải hiểu scope kết hợp với danh tính, phạm vi tài nguyên và grant như thế nào.
+Similarly, an OAuth scope like `progress.read` can limit the token's access type, but does not implicitly permit viewing everyone's progress. The application must understand how scope combines with identity, resource scope, and grants.
 
-Với workload, subject có thể là một service account được phép xử lý một loại công việc. Nếu service đang thao tác thay người dùng, cần phân biệt danh tính kỹ thuật thực hiện và người dùng được đại diện.
+For workloads, the subject can be a service account permitted to handle a type of job. If a service is acting on behalf of a user, distinguish the executing technical identity from the represented user.
 
-Một service có credential mạnh nhưng không bị giới hạn phạm vi có thể trở thành nơi người gọi lợi dụng để truy cập tài nguyên ngoài quyền của mình. Không cho phép một request không có quyền đi qua chỉ vì hop tiếp theo được gọi bằng credential của service đáng tin.
+A service with strong credentials that is not scope-restricted can become an avenue callers exploit to access resources beyond their own permissions. Do not let an unauthorized request pass merely because the next hop is called with a trusted service's credentials.
 
-Trong vòng đời IAM, thay đổi nhóm, chấm dứt tài khoản hoặc hết hạn phân công đều có thể làm quyết định thay đổi. Độ mạnh của mật khẩu và MFA không bù được grant đặc quyền bị giữ lại sau khi không còn nhu cầu.
+In the IAM lifecycle, group changes, account termination, or assignment expiration can all change decisions. Password and MFA strength cannot compensate for a privileged grant retained after it is no longer needed.
 
-## 12. Kiểm toán và kiểm chứng quyết định
+## 12. Auditing and verifying decisions
 
-Một dấu vết minh họa:
+An illustrative trace:
 
 ```text
 event_type: AUTHORIZATION_EVALUATED
@@ -337,42 +337,42 @@ policy_version: progress-self-service-v2
 enforcement_result: NO_DATA_RELEASED
 ```
 
-Nếu chỉ ghi PDP trả gì mà không biết PEP đã làm gì, hệ thống có thể ghi `Deny` nhưng vẫn trả dữ liệu do lỗi tích hợp. Vì vậy, việc kiểm chứng cần quan sát cả quyết định và kết quả thực thi.
+If you only log what the PDP returned without knowing what the PEP did, the system could log `Deny` yet still return data due to an integration bug. Therefore, verification must observe both the decision and the enforcement outcome.
 
-Không đưa password, cookie, access token hoặc mọi thuộc tính nhạy cảm vào log để giải thích policy. Resource ID và subject ID cũng có thể nhạy cảm; quyền đọc, thời hạn lưu và dữ liệu được xuất ra công cụ quan sát cần có mục đích rõ.
+Do not put passwords, cookies, access tokens, or arbitrary sensitive attributes into logs just to explain policy. Resource IDs and subject IDs can also be sensitive; read access, retention periods, and data exported to observability tools need a clear purpose.
 
-Các trường hợp quan trọng đối với ví dụ self-service:
+Important cases for the self-service example:
 
-| Thay đổi so với trường hợp được phép | Kết quả mong đợi |
+| Change from the permitted case | Expected outcome |
 | --- | --- |
-| Cùng chủ thể, cùng tenant, tài khoản active, đúng tiến độ của mình | `Permit` và chỉ trả biểu diễn cho phép |
-| Đổi người sở hữu tiến độ | Không trả dữ liệu |
-| Đổi tenant của tài nguyên | Không trả dữ liệu, kể cả khi ID người học trùng một cách bất thường |
-| Tài khoản không active | Không cho truy cập theo policy ví dụ |
-| Thiếu metadata bắt buộc | Không biến thiếu dữ liệu thành `Permit` |
-| Đổi action từ đọc sang sửa điểm | Policy self-service không cấp quyền cho hành động đó |
-| Client tự gửi vai trò quản trị hoặc owner ID | Không thay nguồn thuộc tính đáng tin |
-| PDP lỗi hoặc timeout | Không thực hiện theo một `Permit` tự tạo |
-| Có điều kiện hạn chế trường nhưng PEP không áp dụng được | Không fallback sang trả đầy đủ entity |
-| Gọi endpoint danh sách, batch hoặc export | Phạm vi tài nguyên vẫn được kiểm soát |
-| Quyền bị thu hồi giữa kiểm tra và ghi | Cơ chế nhất quán thực thi đúng điều kiện của thao tác |
-| Có `Deny` trong log nhưng vẫn thấy dữ liệu ở response | Được nhận diện là lỗi thực thi, không coi là kiểm tra đạt |
+| Same subject, same tenant, active account, own progress | `Permit` and return only the allowed representation |
+| Change progress owner | No data returned |
+| Change resource tenant | No data returned, even if learner IDs unusually collide |
+| Inactive account | Deny access per example policy |
+| Missing mandatory metadata | Do not turn missing data into `Permit` |
+| Change action from read to edit grade | Self-service policy does not grant permission for that action |
+| Client self-sends admin role or owner ID | Does not replace trusted attribute sources |
+| PDP error or timeout | Do not execute based on a fabricated `Permit` |
+| Field-restriction condition present but PEP cannot apply it | Do not fall back to returning the full entity |
+| Call list, batch, or export endpoint | Resource scope remains controlled |
+| Permission revoked between check and write | Consistency mechanism enforces the operation's exact conditions |
+| `Deny` in logs but data still appears in response | Identified as an enforcement bug, not considered a passing check |
 
-Không chỉ kiểm tra người dùng có quyền nhận thành công. Các ca đổi đúng một thuộc tính như tenant, action hoặc chủ sở hữu giúp phát hiện điều kiện bị bỏ sót. Kiểm thử tích hợp cần quan sát cả dữ liệu trả về và những thay đổi thực sự được ghi.
+Do not test only that authorized users succeed. Cases that change a single attribute such as tenant, action, or owner help catch missed conditions. Integration tests must observe both returned data and actual persisted changes.
 
-## 13. Tình huống tổng hợp
+## 13. Putting it together
 
-Một cổng học tập có người học, giảng viên và nhân viên hỗ trợ. Người học xem tiến độ của mình; giảng viên xem kết quả lớp được phân công; nhân viên hỗ trợ chỉ xem một biểu diễn hồ sơ hạn chế.
+A learning portal has learners, instructors, and support agents. Learners view their own progress; instructors view results for assigned classes; support agents view only a restricted profile representation.
 
-Khi người học đổi ID trên URL, session vẫn hợp lệ nhưng quyết định self-service từ chối vì tài nguyên không thuộc họ. Khi giảng viên truy cập một lớp cùng tenant nhưng chưa được phân công, việc có vai trò giảng viên cũng chưa đủ.
+When a learner changes the ID in the URL, the session remains valid, but the self-service decision denies access because the resource does not belong to them. When an instructor accesses a class in the same tenant to which they are not assigned, having the instructor role is also insufficient.
 
-Nhân viên hỗ trợ được `Permit` cho hồ sơ giới hạn. PEP tạo đúng DTO cho hỗ trợ thay vì trả toàn bộ entity. Nếu bộ tạo biểu diễn bị lỗi, ứng dụng không dùng entity đầy đủ làm phương án thay thế.
+The support agent receives `Permit` for the restricted profile. The PEP builds the exact support DTO instead of returning the whole entity. If the representation builder fails, the application does not use the full entity as a fallback.
 
-Sau khi giảng viên chuyển công tác, phân công được thu hồi. Các quyết định mới phải phản ánh thay đổi theo cam kết độ mới của hệ thống; một token còn hạn không tự bảo toàn quyền đã hết.
+After an instructor transfers departments, their assignment is revoked. New decisions must reflect the change within the system's freshness commitment; an unexpired token does not preserve expired permissions.
 
-Quyết định cấp quyền có thể được đánh giá bằng một hàm nhỏ hoặc một hệ thống policy lớn, nhưng luôn cần cùng sự rõ ràng: đúng chủ thể, đúng hành động, đúng tài nguyên, đúng ngữ cảnh và kết quả được thực thi đầy đủ.
+Authorization decisions can be evaluated by a small function or a large policy system, but always require the same clarity: right subject, right action, right resource, right context, and fully enforced results.
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 - [OWASP Authorization Decisions and Output Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html)

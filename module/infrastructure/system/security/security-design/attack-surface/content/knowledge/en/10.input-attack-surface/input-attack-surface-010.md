@@ -1,538 +1,538 @@
 # Message input
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định message input trong ứng dụng web, API, mobile, hệ thống hỗ trợ và nền tảng tích hợp.
-- Lập bản đồ luồng dữ liệu từ nơi người dùng gửi thông điệp tới parser, bộ xử lý, nơi lưu trữ và nơi hiển thị.
-- Phân biệt validation, normalization, sanitization và output encoding.
-- Nhận diện rủi ro từ nội dung văn bản, rich text, file đính kèm, metadata và thông điệp tự động.
-- Thiết kế kiểm soát đầu vào theo schema, ngữ cảnh, quyền, giới hạn tài nguyên và ranh giới tin cậy.
-- Kiểm thử message input trong môi trường được phê duyệt mà không gây tác động ngoài dự kiến.
-- Theo dõi, điều tra và xử lý thông điệp độc hại hoặc bất thường trong suốt vòng đời dữ liệu.
+- Identify message input across web applications, APIs, mobile apps, support systems, and integration platforms.
+- Map data flows from where users submit messages to parsers, processors, storage locations, and display targets.
+- Distinguish validation, normalization, sanitization, and output encoding.
+- Recognize risks from plain text, rich text, file attachments, metadata, and automated messages.
+- Design input controls based on schemas, context, permissions, resource limits, and trust boundaries.
+- Test message input within approved environments without causing unintended impact.
+- Monitor, investigate, and respond to malicious or anomalous messages throughout the data lifecycle.
 
-## 1. Message input là gì?
+## 1. What is message input?
 
-**Message input (đầu vào thông điệp)** là dữ liệu do người dùng, ứng dụng hoặc hệ thống bên ngoài gửi vào để tạo nội dung, trao đổi thông tin hoặc kích hoạt một quy trình xử lý. Dữ liệu có thể là văn bản thuần, rich text, biểu mẫu, bình luận, nội dung hỗ trợ, tin nhắn chat, email, webhook event hoặc thông điệp trong hàng đợi.
+**Message input** is data sent by users, applications, or external systems to create content, exchange information, or trigger a processing workflow. Data can be plain text, rich text, forms, comments, support tickets, chat messages, emails, webhook events, or queue messages.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Nội dung người dùng nhập vào ô chat hoặc hộp thoại hỗ trợ.
-- Bình luận, đánh giá, mô tả sản phẩm và nội dung bài đăng.
-- Subject và body của email được hệ thống tiếp nhận.
-- Tin nhắn trong hệ thống cộng tác hoặc ứng dụng nội bộ.
-- Nội dung form liên hệ, phản hồi và yêu cầu dịch vụ.
-- JSON body của API gửi thông điệp tới một dịch vụ khác.
-- Event được gửi qua webhook, message broker hoặc queue.
-- Văn bản nhận dạng từ ảnh, tài liệu hoặc bản ghi âm sau khi OCR hay speech-to-text.
+- Content users enter into chat boxes or support dialogs.
+- Comments, reviews, product descriptions, and post bodies.
+- Subjects and bodies of emails ingested by the system.
+- Messages inside collaboration tools or internal apps.
+- Contact forms, feedback, and service requests.
+- API JSON bodies sending messages to another service.
+- Events sent via webhooks, message brokers, or queues.
+- Text extracted from images, documents, or audio recordings after OCR or speech-to-text.
 
-Message input thường được xử lý qua nhiều thành phần: client, gateway, parser, validation, bộ lọc nội dung, service nghiệp vụ, database, queue, công cụ tìm kiếm, notification và giao diện hiển thị. Mỗi bước có thể thay đổi định dạng hoặc chuyển dữ liệu qua một ranh giới tin cậy khác.
+Message input typically traverses multiple components: client, gateway, parser, validation, content filters, business service, database, queue, search engine, notifications, and display UI. Each step may alter formatting or move data across another trust boundary.
 
-Vì vậy, bảo vệ message input không chỉ là kiểm tra một ô nhập liệu. Cần hiểu dữ liệu đến từ đâu, ai gửi, định dạng gì, được xử lý ở đâu, có thể kích hoạt hành động nào và cuối cùng được hiển thị cho ai.
+Therefore, securing message input is more than checking a single text box. You must understand where data originates, who sent it, its format, where it is processed, which actions it can trigger, and who ultimately views it.
 
-## 2. Message input thuộc attack surface như thế nào?
+## 2. How message input belongs to the attack surface
 
-Một điểm nhập liệu trở thành một phần của attack surface khi dữ liệu từ đó có thể tác động tới hành vi của ứng dụng, dữ liệu, người dùng khác hoặc hệ thống phía sau.
+An input point becomes part of the attack surface when data from it can affect application behavior, data, other users, or downstream systems.
 
-Một thông điệp tưởng như chỉ là văn bản có thể:
+A message that appears to be mere text can:
 
-- Được lưu và hiển thị cho người dùng khác.
-- Được đưa vào truy vấn tìm kiếm hoặc hệ thống phân tích.
-- Được gửi tới email, notification hoặc công cụ cộng tác.
-- Được xử lý bởi template engine, Markdown renderer hoặc HTML sanitizer.
-- Được chuyển tới mô hình AI, hệ thống phân loại hoặc công cụ tự động.
-- Kích hoạt workflow, webhook, ticket hoặc tác vụ nền.
-- Được đưa vào log, audit trail hoặc báo cáo.
+- Be stored and displayed to other users.
+- Enter search queries or analytics pipelines.
+- Be dispatched to email, notifications, or collaboration tools.
+- Be processed by template engines, Markdown renderers, or HTML sanitizers.
+- Be passed to AI models, classifiers, or automated tools.
+- Trigger workflows, webhooks, tickets, or background jobs.
+- Enter logs, audit trails, or reports.
 
-Các đường xử lý này tạo ra những rủi ro khác nhau. Nội dung an toàn khi hiển thị dạng text có thể trở nên nguy hiểm nếu được diễn giải thành HTML, truy vấn, lệnh, template hoặc cấu trúc điều khiển.
+These processing paths introduce distinct risks. Content that is safe when displayed as plain text can become dangerous if interpreted as HTML, queries, commands, templates, or control structures.
 
-### 2.1. Sơ đồ luồng dữ liệu
+### 2.1. Data-flow diagram
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng hoặc hệ thống gửi message] --> B[Client và API gateway]
-    B --> C[Parse và kiểm tra schema]
-    C --> D[Validation và policy]
-    D --> E[Service nghiệp vụ]
+    A[User or system sending message] --> B[Client and API gateway]
+    B --> C[Parse and check schema]
+    C --> D[Validation and policy]
+    D --> E[Business service]
     E --> F[(Database)]
     E --> G[Message queue]
-    G --> H[Worker và integration]
+    G --> H[Worker and integration]
     F --> I[Search / analytics]
-    F --> J[Web hoặc mobile renderer]
+    F --> J[Web or mobile renderer]
     H --> K[Email / notification / webhook]
     I --> J
 ~~~
 
-Sơ đồ là mô hình khái niệm. Hệ thống thực tế có thể có nhiều đường xử lý song song hoặc dịch vụ bên thứ ba. Cần xác minh từng đường bằng kiến trúc, cấu hình và log được phép truy cập.
+The diagram is a conceptual model. Real systems may have multiple parallel processing paths or third-party services. Verify each path using accessible architecture diagrams, configurations, and logs.
 
-### 2.2. Câu hỏi cần trả lời
+### 2.2. Questions to answer
 
-Với mỗi message input, hãy xác định:
+For each message input, determine:
 
-1. Ai có thể gửi thông điệp?
-2. Có cơ chế xác thực và giới hạn quyền nào?
-3. Nội dung được gửi ở định dạng nào?
-4. Parser và validation nằm ở thành phần nào?
-5. Dữ liệu được lưu, chuyển tiếp hoặc biến đổi ra sao?
-6. Nội dung được hiển thị trong ngữ cảnh nào?
-7. Thông điệp có kích hoạt tác vụ hoặc tích hợp bên ngoài không?
-8. Có giới hạn kích thước, tần suất và số lượng file không?
-9. Ai có thể xem, sửa, xóa hoặc xuất nội dung?
-10. Có thể truy vết nguồn gửi và các bước xử lý không?
+1. Who can submit messages?
+2. What authentication and permission restrictions exist?
+3. In what format is content submitted?
+4. Which components perform parsing and validation?
+5. How is data stored, forwarded, or transformed?
+6. In which contexts is content rendered?
+7. Does the message trigger jobs or external integrations?
+8. Are size, rate, and file-count limits enforced?
+9. Who can view, edit, delete, or export content?
+10. Can the origin and processing steps be traced?
 
-## 3. Các kênh message input thường gặp
+## 3. Common message input channels
 
-| Kênh | Dữ liệu điển hình | Điểm cần kiểm soát |
+| Channel | Typical data | Control points |
 |---|---|---|
-| Web form | Văn bản, email, lựa chọn, file | Schema, quyền, CSRF, giới hạn và output encoding |
-| Chat hoặc support | Tin nhắn, tệp, liên kết, metadata | XSS, spam, quyền truy cập hội thoại và lưu giữ |
-| Bình luận và review | Văn bản, đánh giá, hình ảnh | Nội dung công khai, moderation và danh tính người gửi |
-| API | JSON, XML, form data, multipart | Content-Type, parser, schema và authorization |
-| Email ingestion | Header, subject, body, attachment | Sender validation, MIME parsing, file scanning |
-| Webhook | Event payload, signature, timestamp | Xác thực nguồn, replay protection và schema |
-| Message queue | Event hoặc command | Producer identity, schema version và quyền consumer |
-| Mobile app | Text, voice transcript, media | Token, local storage, upload và đồng bộ |
-| Import dữ liệu | CSV, JSON, XML, tài liệu | Kích thước, parser, encoding và xử lý hàng loạt |
-| Tích hợp AI | Prompt, tài liệu, nội dung người dùng | Ranh giới chỉ thị, dữ liệu không tin cậy và công cụ được phép |
+| Web form | Text, email, selections, files | Schema, permissions, CSRF, limits, and output encoding |
+| Chat or support | Messages, files, links, metadata | XSS, spam, conversation access permissions, and retention |
+| Comments and reviews | Text, ratings, images | Public content, moderation, and sender identity |
+| API | JSON, XML, form data, multipart | `Content-Type`, parser, schema, and authorization |
+| Email ingestion | Headers, subject, body, attachments | Sender validation, MIME parsing, file scanning |
+| Webhook | Event payload, signature, timestamp | Origin authentication, replay protection, and schema |
+| Message queue | Events or commands | Producer identity, schema version, and consumer permissions |
+| Mobile app | Text, voice transcripts, media | Tokens, local storage, uploads, and sync |
+| Data imports | CSV, JSON, XML, documents | Size, parsers, encoding, and bulk handling |
+| AI integrations | Prompts, documents, user content | Instruction-vs-data boundaries, untrusted data, and allowed tools |
 
-Một ứng dụng có thể nhận cùng một nội dung qua nhiều kênh. Ví dụ, một tin nhắn có thể được gửi qua web, mobile hoặc webhook. Các kênh cần áp dụng chính sách tương đương hoặc có lý do rõ ràng cho khác biệt.
+An application may accept the same content across multiple channels. For instance, a message might arrive via web, mobile, or webhook. Channels should enforce equivalent policies or document clear reasons for differences.
 
-## 4. Phân loại dữ liệu đầu vào
+## 4. Classifying input data
 
-Trước khi xác định biện pháp bảo vệ, cần phân loại nội dung theo cấu trúc và cách sử dụng.
+Before specifying protections, classify content by structure and usage.
 
-### 4.1. Văn bản thuần
+### 4.1. Plain text
 
-Văn bản thuần là chuỗi ký tự được lưu và hiển thị như nội dung, không có markup được diễn giải. Dù vậy, văn bản vẫn có thể chứa dữ liệu quá dài, ký tự điều khiển, nội dung gây nhầm lẫn hoặc chuỗi được một hệ thống phía sau diễn giải theo ngữ cảnh khác.
+Plain text is character strings stored and displayed as content without interpreted markup. Even so, plain text can contain oversized data, control characters, confusing content, or strings interpreted by a downstream system in another context.
 
-### 4.2. Rich text và Markdown
+### 4.2. Rich text and Markdown
 
-Rich text có thể chứa định dạng, liên kết, hình ảnh, trích dẫn hoặc nội dung nhúng. Markdown cũng có thể được chuyển thành HTML. Cần xác định cú pháp được hỗ trợ và giới hạn những phần tử, thuộc tính hoặc URL scheme được phép.
+Rich text can contain formatting, links, images, quotes, or embedded content. Markdown can also be converted to HTML. Define supported syntax explicitly and restrict permitted elements, attributes, and URL schemes.
 
 ### 4.3. Structured data
 
-JSON, XML, CSV và form field có cấu trúc cần được kiểm tra theo schema. Một trường có kiểu đúng vẫn có thể chứa giá trị không hợp lệ về nghiệp vụ hoặc không được caller có quyền thay đổi.
+JSON, XML, CSV, and structured form fields must be validated against schemas. A properly typed field can still hold business-invalid values or values the caller is unauthorized to alter.
 
 ### 4.4. Metadata
 
-Metadata có thể gồm sender ID, tenant ID, channel, timestamp, locale, thread ID hoặc trạng thái xử lý. Một số giá trị phải được xác định từ phiên hoặc hệ thống tin cậy thay vì chấp nhận từ client.
+Metadata can include sender ID, tenant ID, channel, timestamp, locale, thread ID, or processing status. Certain values must be derived from the session or trusted systems rather than accepted from clients.
 
-### 4.5. File và media
+### 4.5. Files and media
 
-File đính kèm có thể chứa văn bản, hình ảnh, macro, metadata, nội dung nhúng hoặc cấu trúc phức tạp. Cần kiểm soát cả file gốc, nội dung sau giải nén, bản preview, OCR output và file được chuyển tiếp.
+Attachments can contain text, images, macros, metadata, embedded content, or complex structures. Control original files, extracted archive contents, previews, OCR output, and forwarded files.
 
-### 4.6. Nội dung được tạo tự động
+### 4.6. Automatically generated content
 
-Thông điệp có thể do bot, worker, webhook, hệ thống AI hoặc tác vụ đồng bộ tạo ra. Không nên mặc định dữ liệu tự động là đáng tin cậy. Cần xác thực producer, schema, quyền và nguồn gốc.
+Messages can be produced by bots, workers, webhooks, AI systems, or sync jobs. Never assume automated data is trusted. Verify producer, schema, permissions, and provenance.
 
-## 5. Ranh giới tin cậy và nguồn gốc thông điệp
+## 5. Trust boundaries and message provenance
 
-Message input thường đi qua nhiều nguồn có mức tin cậy khác nhau. Việc xác định nguồn giúp áp dụng đúng validation và authorization.
+Message input often flows across sources with different trust levels. Identifying the source enables applying appropriate validation and authorization.
 
-### 5.1. Người dùng đã xác thực
+### 5.1. Authenticated users
 
-Người dùng đã đăng nhập vẫn có thể gửi nội dung độc hại hoặc không phù hợp. Xác thực chỉ xác định danh tính; nó không chứng minh nội dung an toàn hoặc người gửi có quyền tác động tới mọi tài nguyên.
+Logged-in users can still send malicious or inappropriate content. Authentication proves identity only; it does not prove content is safe or the sender has permission to affect every resource.
 
-### 5.2. Người dùng ẩn danh
+### 5.2. Anonymous users
 
-Form công khai hoặc hộp thư góp ý có thể nhận nội dung không gắn với tài khoản. Cần giới hạn tần suất, chống spam, bảo vệ tài nguyên và kiểm soát dữ liệu cá nhân.
+Public forms or feedback boxes may accept unauthenticated submissions. Enforce rate limits, anti-spam, resource protection, and personal data controls.
 
-### 5.3. Hệ thống bên ngoài
+### 5.3. External systems
 
-Webhook, email gateway và API đối tác cần xác minh nguồn gửi bằng chữ ký, credential, mutual TLS hoặc cơ chế phù hợp. Không tin một trường sender trong payload chỉ vì nó tự khai báo tên hệ thống.
+Webhooks, email gateways, and partner APIs must verify sender identity using signatures, credentials, mutual TLS, or suitable mechanisms. Never trust a `sender` field inside a payload simply because it declares a system name.
 
-### 5.4. Nội dung được chuyển tiếp
+### 5.4. Forwarded content
 
-Một thông điệp có thể được tạo bởi người dùng A nhưng được worker B hoặc đối tác C chuyển tiếp. Cần giữ thông tin nguồn gốc và phân biệt actor ban đầu với service thực hiện thao tác chuyển tiếp.
+A message might be created by User A yet forwarded by Worker B or Partner C. Preserve provenance metadata and distinguish the original actor from the forwarding service.
 
-### 5.5. Metadata do server tạo
+### 5.5. Server-generated metadata
 
-Các giá trị như tenant, role, owner, moderation status và processing state thường phải được gán hoặc xác minh phía server. Client không được tự nâng quyền bằng cách gửi các trường này trong message body.
+Values like tenant, role, owner, moderation status, and processing state should typically be assigned or verified server-side. Clients must never elevate privileges by including these fields in the message body.
 
-## 6. Validation, normalization, sanitization và output encoding
+## 6. Validation, normalization, sanitization, and output encoding
 
-Bốn khái niệm này có mục tiêu khác nhau. Không nên dùng một thao tác thay thế cho tất cả.
+These four concepts serve different goals. Never use one operation as a substitute for all of them.
 
-| Biện pháp | Mục tiêu | Ví dụ |
+| Control | Goal | Example |
 |---|---|---|
-| Validation | Kiểm tra dữ liệu có đáp ứng hợp đồng và quy tắc nghiệp vụ không | Body phải là object, message không vượt giới hạn |
-| Normalization | Đưa dữ liệu về dạng biểu diễn nhất quán | Chuẩn hóa Unicode hoặc định dạng ngày |
-| Sanitization | Loại bỏ hoặc chuyển đổi cấu trúc không được phép trong một định dạng cụ thể | Lọc HTML theo allowlist |
-| Output encoding | Biểu diễn dữ liệu an toàn cho ngữ cảnh hiển thị hoặc thực thi | Encode text khi đưa vào HTML |
+| Validation | Verify data conforms to contract and business rules | Body must be an object, message does not exceed limit |
+| Normalization | Bring data to a consistent representation | Unicode normalization or date formatting |
+| Sanitization | Strip or transform disallowed structures within a specific format | Filtering HTML via an allowlist |
+| Output encoding | Represent data safely for a display or execution context | Encoding text when inserting into HTML |
 
 ### 6.1. Validation
 
-Validation kiểm tra kiểu, định dạng, độ dài, miền giá trị, trường bắt buộc và quan hệ giữa các trường. Hãy ưu tiên allowlist và schema rõ ràng.
+Validation checks types, formats, lengths, value domains, required fields, and cross-field relationships. Prefer allowlists and explicit schemas.
 
-Ví dụ, một message có thể yêu cầu:
+For example, a message might require:
 
-- Body là chuỗi UTF-8 hợp lệ.
-- Nội dung không rỗng sau khi xử lý khoảng trắng theo quy tắc.
-- Độ dài nằm trong giới hạn.
-- Thread ID thuộc hội thoại mà người gửi được phép truy cập.
-- Loại nội dung thuộc tập được hỗ trợ.
-- Attachment count không vượt giới hạn.
+- Body is a valid UTF-8 string.
+- Content is non-empty after whitespace rules.
+- Length lies within bounds.
+- Thread ID belongs to a conversation the sender is allowed to access.
+- Content type belongs to the supported set.
+- Attachment count does not exceed the limit.
 
 ### 6.2. Normalization
 
-Normalization giúp so sánh và lưu trữ nhất quán. Unicode có thể biểu diễn ký tự giống nhau bằng nhiều chuỗi code point. Nếu hệ thống kiểm tra trước khi chuẩn hóa nhưng lưu hoặc so sánh sau khi chuẩn hóa, có thể xuất hiện sai lệch.
+Normalization enables consistent comparison and storage. Unicode can represent identical characters using different code point sequences. If a system validates before normalizing yet stores or compares after normalizing, discrepancies can arise.
 
-Chọn quy tắc normalization phù hợp với nghiệp vụ và áp dụng nhất quán ở ranh giới xử lý. Không thay đổi nội dung tùy tiện nếu việc giữ nguyên văn bản có ý nghĩa pháp lý hoặc nghiệp vụ.
+Choose normalization rules suited to business logic and apply them consistently at the processing boundary. Do not alter text arbitrarily if preserving verbatim text carries legal or business significance.
 
 ### 6.3. Sanitization
 
-Sanitization phụ thuộc định dạng. HTML sanitizer cần hiểu cấu trúc HTML và chỉ giữ phần tử, thuộc tính, URL scheme được cho phép. Xóa một vài chuỗi ký tự bằng regex không phải biện pháp đáng tin cậy để làm sạch HTML.
+Sanitization is format-dependent. HTML sanitizers must parse HTML structure and preserve only permitted elements, attributes, and URL schemes. Removing a few character patterns with regexes is not a reliable way to sanitize HTML.
 
 ### 6.4. Output encoding
 
-Dữ liệu được lưu hợp lệ vẫn phải được encode theo ngữ cảnh khi hiển thị. HTML text, HTML attribute, URL, JavaScript, CSS và nội dung email có quy tắc khác nhau.
+Valid stored data must still be encoded by context when rendered. HTML text, HTML attributes, URLs, JavaScript, CSS, and email bodies each have distinct rules.
 
-Không nên encode một lần khi lưu rồi giả định dữ liệu an toàn trong mọi ngữ cảnh. Cách tiếp cận phổ biến là lưu dữ liệu theo dạng chuẩn đã xác định và encode ở điểm xuất ra đúng context.
+Do not encode once upon storage and assume the data is safe across every context. The standard approach stores data in an established canonical form and encodes at output time for each specific context.
 
-## 7. Kiểm soát schema và cấu trúc message
+## 7. Controlling message schemas and structure
 
-Một message contract rõ ràng giúp parser, producer và consumer hiểu cùng một cấu trúc.
+An explicit message contract ensures parsers, producers, and consumers agree on the same structure.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ~~~json
 {
   "messageId": "msg-2048",
   "threadId": "thread-73",
   "contentType": "text/plain",
-  "body": "Tôi cần hỗ trợ về đơn hàng.",
+  "body": "I need help with my order.",
   "attachments": [],
   "clientTimestamp": "2026-11-20T09:30:00Z"
 }
 ~~~
 
-Các trường như sender ID, tenant ID, role, moderation state và processing status nên được xác định từ hệ thống tin cậy khi có thể. Nếu client cần gửi một định danh tham chiếu, server vẫn phải xác minh quyền truy cập.
+Fields such as sender ID, tenant ID, role, moderation state, and processing status should be determined from trusted systems whenever possible. If the client must send a reference identifier, the server must still verify access permissions.
 
 ### 7.1. Schema versioning
 
-Khi thay đổi cấu trúc message, cần quản lý version và tương thích giữa producer với consumer. Không để worker cũ diễn giải sai trường mới hoặc trường bị đổi ý nghĩa.
+When changing message structure, manage versions and compatibility between producers and consumers. Never let old workers misinterpret new fields or fields with altered meanings.
 
-### 7.2. Từ chối trường không hỗ trợ
+### 7.2. Rejecting unsupported fields
 
-Với API nhạy cảm, cân nhắc từ chối trường lạ để phát hiện client sai contract. Nếu hệ thống chọn bỏ qua trường lạ, hành vi phải nhất quán và được ghi nhận phù hợp.
+For sensitive APIs, consider rejecting unknown fields to catch out-of-contract clients. If a system chooses to ignore unknown fields, behavior must be consistent and appropriately logged.
 
-### 7.3. Kiểm tra kiểu dữ liệu
+### 7.3. Checking data types
 
-Không chỉ kiểm tra trường có tồn tại. Cần kiểm tra kiểu, miền giá trị, số phần tử, độ sâu object và kích thước chuỗi. Tránh parser nhận cấu trúc lồng nhau quá sâu hoặc số lượng trường không giới hạn.
+Do not check only field presence. Check types, value domains, element counts, object depth, and string sizes. Prevent parsers from accepting excessively deep structures or unbounded field counts.
 
-### 7.4. Phân quyền trên từng tài nguyên
+### 7.4. Resource-level authorization
 
-Thread ID, conversation ID hoặc recipient ID không phải bằng chứng quyền. Server phải xác minh người gửi có quyền gửi message vào đúng hội thoại và người nhận có quyền xem nội dung.
+`threadId`, `conversationId`, or `recipientId` is not proof of permission. The server must verify the sender is authorized to post to that exact conversation and recipients are authorized to view the content.
 
-## 8. Rủi ro injection từ message input
+## 8. Injection risks from message input
 
-Injection xảy ra khi dữ liệu đầu vào được diễn giải như cú pháp hoặc chỉ thị trong một thành phần phía sau thay vì được xử lý như dữ liệu thuần.
+Injection occurs when input data is interpreted as syntax or instructions in a downstream component rather than treated as plain data.
 
 ### 8.1. Cross-site scripting (XSS)
 
-Nếu nội dung message được hiển thị dưới dạng HTML mà không encode hoặc sanitize phù hợp, nội dung có thể tác động tới trình duyệt của người xem. Rủi ro tăng khi message được chia sẻ giữa nhiều người dùng hoặc xuất hiện trong trang quản trị.
+If message content is rendered as HTML without proper encoding or sanitization, content can affect viewers' browsers. Risk increases when messages are shared across many users or rendered inside administrative dashboards.
 
-Biện pháp:
+Controls:
 
-- Mặc định hiển thị văn bản dưới dạng text.
-- Dùng output encoding theo context.
-- Nếu hỗ trợ rich text, dùng sanitizer đã được duy trì và allowlist rõ ràng.
-- Áp dụng Content Security Policy phù hợp.
-- Tránh đưa message trực tiếp vào DOM qua API diễn giải HTML.
-- Kiểm thử cả trang người gửi, người nhận, trang quản trị và notification preview.
+- Render text as plain text by default.
+- Apply context-specific output encoding.
+- If supporting rich text, use a maintained sanitizer with an explicit allowlist.
+- Enforce an appropriate Content Security Policy.
+- Avoid passing messages directly into the DOM via HTML-interpreting APIs.
+- Test sender views, recipient views, admin dashboards, and notification previews.
 
-### 8.2. SQL và truy vấn dữ liệu
+### 8.2. SQL and data queries
 
-Nếu message được ghép trực tiếp vào câu truy vấn, dữ liệu có thể làm thay đổi ý nghĩa truy vấn. Dùng parameterized query hoặc ORM binding an toàn; không ghép chuỗi đầu vào thành cú pháp SQL.
+If messages are concatenated directly into queries, data can alter query semantics. Use parameterized queries or safe ORM binding; never concatenate input strings into SQL syntax.
 
-Với tìm kiếm, filter hoặc sort do message kích hoạt, chỉ cho phép trường và toán tử đã định nghĩa.
+For searches, filters, or sorts triggered by messages, allow only predefined fields and operators.
 
-### 8.3. Command và template injection
+### 8.3. Command and template injection
 
-Không truyền nội dung message trực tiếp vào shell command, template expression hoặc engine thực thi. Nếu nghiệp vụ cần gọi công cụ, chuyển dữ liệu qua API có cấu trúc, allowlist thao tác và quyền tối thiểu.
+Never pass message content directly into shell commands, template expressions, or execution engines. If business logic must invoke a tool, pass data via structured APIs, allowlisted operations, and least privilege.
 
-### 8.4. Header và log injection
+### 8.4. Header and log injection
 
-Ký tự xuống dòng hoặc ký tự điều khiển trong nội dung có thể làm sai cấu trúc log hoặc header nếu được ghép không an toàn. Dùng logging API có cấu trúc, chuẩn hóa trường và loại bỏ hoặc encode ký tự điều khiển theo format.
+Newlines or control characters inside content can corrupt log or header structure if concatenated unsafely. Use structured logging APIs, normalize fields, and strip or encode control characters per format.
 
-### 8.5. XML và parser injection
+### 8.5. XML and parser injection
 
-Nếu hệ thống nhận XML, cấu hình parser an toàn, tắt external entity khi không cần, giới hạn entity expansion và kích thước. Chỉ nhận XML khi có nhu cầu rõ ràng; không bật các tính năng parser không cần thiết.
+If the system accepts XML, configure parsers safely, disable external entities when unneeded, and limit entity expansion and size. Accept XML only with clear business need; never enable unneeded parser features.
 
-### 8.6. NoSQL và filter injection
+### 8.6. NoSQL and filter injection
 
-Không chuyển object do client gửi thẳng thành query filter. Xác định schema cho từng filter, giới hạn toán tử và kiểm tra quyền trên từng trường.
+Never convert client-sent objects directly into query filters. Define schemas for every filter, restrict operators, and enforce per-field permissions.
 
-## 9. Rich text, Markdown và nội dung liên kết
+## 9. Rich text, Markdown, and linked content
 
-### 9.1. Rich text allowlist
+### 9.1. Rich text allowlists
 
-Nếu cho phép định dạng, định nghĩa rõ phần tử được hỗ trợ như đoạn văn, danh sách, tiêu đề, trích dẫn hoặc liên kết. Loại bỏ thuộc tính, phần tử nhúng và URL scheme không cần thiết.
+If formatting is permitted, explicitly define supported elements such as paragraphs, lists, headings, blockquotes, or links. Strip disallowed attributes, embedded elements, and disallowed URL schemes.
 
-### 9.2. Markdown renderer
+### 9.2. Markdown renderers
 
-Markdown có thể hỗ trợ liên kết, ảnh, HTML nội tuyến hoặc extension. Cần cấu hình renderer theo tập tính năng cần thiết và kiểm tra HTML sau chuyển đổi bằng sanitizer phù hợp.
+Markdown can support links, images, inline HTML, or extensions. Configure the renderer to the required feature set and run converted HTML through an appropriate sanitizer.
 
-### 9.3. Liên kết ngoài
+### 9.3. External links
 
-Kiểm tra URL scheme và chính sách liên kết. Có thể hiển thị hostname rõ ràng, mở liên kết ngoài trong ngữ cảnh an toàn và áp dụng thuộc tính phù hợp cho tab mới.
+Check URL schemes and link policies. Consider displaying hostnames clearly, opening external links in safe contexts, and setting appropriate attributes for new tabs.
 
-Không tự động truy cập URL do người dùng gửi từ server. Việc preview link hoặc tải metadata cần kiểm soát riêng để tránh SSRF.
+Never automatically fetch user-submitted URLs from the server. Link previews or metadata fetching require separate controls to prevent SSRF.
 
-### 9.4. Mention và reference
+### 9.4. Mentions and references
 
-Mention người dùng, nhóm hoặc tài nguyên cần được phân giải từ định danh hợp lệ và kiểm tra quyền. Không tin display name hoặc ID tự khai báo trong nội dung để cấp quyền thông báo hoặc truy cập.
+Mentions of users, groups, or resources must resolve from valid identifiers and undergo permission checks. Never trust display names or self-declared IDs inside content to grant notification or access rights.
 
-## 10. File đính kèm và media trong message
+## 10. Attachments and media in messages
 
-File làm mở rộng attack surface vì parser và processor có thể phức tạp hơn so với văn bản.
+Files expand the attack surface because parsers and processors are more complex than plain text handling.
 
-### 10.1. Kiểm tra file
+### 10.1. File checks
 
-- Giới hạn kích thước và số lượng file.
-- Kiểm tra loại file bằng nội dung thực tế kết hợp metadata.
-- Không chỉ tin phần mở rộng hoặc Content-Type do client gửi.
-- Đổi tên lưu trữ bằng định danh do server tạo.
-- Lưu ngoài web root hoặc trong vùng cách ly phù hợp.
-- Quét malware khi phù hợp với loại file và quy trình.
-- Kiểm soát quyền tải lên, xem, tải xuống và chia sẻ.
+- Limit file size and count.
+- Verify file type using actual content combined with metadata.
+- Never trust client-sent extensions or `Content-Type` alone.
+- Rename stored files using server-generated identifiers.
+- Store outside the web root or in an appropriate isolated zone.
+- Scan for malware when appropriate for file type and workflow.
+- Control permissions for uploading, viewing, downloading, and sharing.
 
-### 10.2. Archive và giải nén
+### 10.2. Archives and extraction
 
-Archive có thể chứa nhiều file, đường dẫn bất thường hoặc dữ liệu giải nén lớn hơn nhiều so với file gốc. Cần giới hạn số entry, tổng kích thước sau giải nén, độ sâu thư mục và thời gian xử lý.
+Archives can hold many files, abnormal paths, or decompressed payloads vastly larger than the original file. Cap entry count, total decompressed size, directory depth, and processing time.
 
-Không giải nén trực tiếp vào đường dẫn do người dùng kiểm soát. Dùng vùng lưu trữ tạm và kiểm tra đường dẫn sau chuẩn hóa.
+Never extract directly into user-controlled paths. Use temporary isolated directories and validate normalized paths.
 
-### 10.3. Hình ảnh và media
+### 10.3. Images and media
 
-Ảnh có thể chứa metadata, nội dung nhúng hoặc dữ liệu vượt giới hạn. Video và audio có thể tiêu tốn CPU, bộ nhớ và thời gian xử lý. Dùng decoder được cập nhật, giới hạn kích thước, thời lượng và thời gian xử lý.
+Images can carry metadata, embedded payloads, or oversized dimensions. Video and audio can consume heavy CPU, memory, and processing time. Use updated decoders and limit dimensions, duration, and processing time.
 
-### 10.4. OCR và speech-to-text
+### 10.4. OCR and speech-to-text
 
-Nội dung trích xuất từ ảnh hoặc âm thanh vẫn là dữ liệu không tin cậy. Sau OCR hoặc speech-to-text, cần áp dụng validation và policy như với văn bản người dùng nhập trực tiếp.
+Text extracted from images or audio remains untrusted data. After OCR or speech-to-text, apply the same validation and policies as directly typed user text.
 
-## 11. Giới hạn kích thước, tần suất và tài nguyên
+## 11. Size, rate, and resource limits
 
-Một message có thể hợp lệ về cú pháp nhưng gây tốn tài nguyên khi xử lý. Kiểm soát cần áp dụng tại nhiều lớp.
+A message can be syntactically valid yet cause heavy resource consumption during processing. Controls must apply across multiple layers.
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| Request body size | Ngăn request quá lớn |
-| Message length | Giới hạn số ký tự hoặc byte |
-| Attachment count | Giới hạn số file trên mỗi message |
-| Attachment size | Giới hạn kích thước từng file |
-| Decompressed size | Kiểm soát archive sau giải nén |
-| Nesting depth | Giới hạn cấu trúc JSON/XML lồng nhau |
-| Request rate | Giảm spam và lạm dụng |
-| Concurrent requests | Giới hạn xử lý đồng thời |
-| Processing timeout | Ngăn tác vụ kéo dài bất thường |
-| Queue depth | Ngăn backlog không kiểm soát |
-| Recipient count | Giới hạn broadcast hoặc gửi hàng loạt |
+| Request body size | Prevents oversized requests |
+| Message length | Caps character or byte count |
+| Attachment count | Caps files per message |
+| Attachment size | Caps individual file sizes |
+| Decompressed size | Bounds archives after extraction |
+| Nesting depth | Caps nested JSON/XML structures |
+| Request rate | Reduces spam and abuse |
+| Concurrent requests | Limits parallel processing |
+| Processing timeout | Prevents abnormally long tasks |
+| Queue depth | Prevents unbounded backlogs |
+| Recipient count | Limits broadcasts or mass sends |
 
-### 11.1. Kích thước byte và số ký tự
+### 11.1. Byte size vs. character count
 
-Một ký tự Unicode có thể chiếm nhiều byte trong UTF-8. Cần xác định rõ giới hạn tính theo byte, code point hay đơn vị hiển thị. Giới hạn ở gateway và ứng dụng phải nhất quán để tránh một lớp chấp nhận request mà lớp sau không xử lý được.
+A single Unicode character can occupy multiple bytes in UTF-8. Explicitly define whether limits measure bytes, code points, or display units. Limits at gateways and applications must align so one layer does not accept requests the next layer cannot process.
 
-### 11.2. Rate limit theo danh tính và ngữ cảnh
+### 11.2. Identity- and context-based rate limiting
 
-Rate limit có thể dựa trên tài khoản, client, tenant, IP hoặc endpoint. Không chỉ dùng IP vì nhiều người dùng hợp lệ có thể chia sẻ một địa chỉ mạng. Với endpoint công khai, kết hợp chống bot, quota và cơ chế xử lý spam phù hợp.
+Rate limits can key on account, client, tenant, IP, or endpoint. Do not rely solely on IP because many legitimate users may share one network address. For public endpoints, combine bot protection, quotas, and spam controls.
 
-### 11.3. Xử lý quá tải
+### 11.3. Handling overload
 
-Khi đạt giới hạn, trả lỗi rõ ràng và không xử lý một phần theo cách gây trạng thái không nhất quán. Queue và worker cần có backpressure, retry policy và dead-letter handling.
+When limits are reached, return clear errors and avoid partial processing that creates inconsistent state. Queues and workers need backpressure, retry policies, and dead-letter handling.
 
-## 12. Lưu trữ, hiển thị và chia sẻ message
+## 12. Storing, displaying, and sharing messages
 
-### 12.1. Lưu trữ có kiểm soát
+### 12.1. Controlled storage
 
-Lưu nội dung cùng metadata cần thiết như sender, recipient, thời điểm, channel, tenant và trạng thái. Không lưu thêm dữ liệu cá nhân hoặc thông tin nhạy cảm nếu không có mục đích.
+Store content alongside required metadata such as sender, recipient, timestamp, channel, tenant, and status. Never store extra personal data or sensitive information without purpose.
 
-### 12.2. Phân quyền khi đọc
+### 12.2. Read authorization
 
-Quyền gửi message không tự động đồng nghĩa quyền đọc mọi message trong thread. Kiểm tra quyền trên hội thoại, tenant, file và bản export mỗi lần truy cập.
+Permission to send a message does not automatically imply permission to read all messages in a thread. Verify permissions on the conversation, tenant, files, and exports on every access.
 
-### 12.3. Hiển thị ở nhiều ngữ cảnh
+### 12.3. Multi-context rendering
 
-Một message có thể xuất hiện trong trang chat, email notification, push notification, dashboard quản trị, search index và báo cáo. Mỗi nơi cần output handling phù hợp.
+A single message may appear in chat views, email notifications, push notifications, admin dashboards, search indexes, and reports. Every destination needs context-appropriate output handling.
 
-### 12.4. Chỉnh sửa và xóa
+### 12.4. Editing and deletion
 
-Nếu cho phép sửa hoặc xóa message, cần kiểm tra quyền, lưu lịch sử khi cần và xác định cách xử lý bản sao trong search index, cache, notification và archive.
+If message edits or deletions are supported, check permissions, keep history when needed, and specify how copies in search indexes, caches, notifications, and archives are updated.
 
-### 12.5. Retention và privacy
+### 12.5. Retention and privacy
 
-Xác định thời hạn lưu giữ, quyền truy cập, quy trình xuất/xóa dữ liệu và xử lý yêu cầu riêng tư. Log và bản sao không nên giữ nội dung lâu hơn nhu cầu hoặc chính sách.
+Define retention periods, access permissions, export/deletion workflows, and privacy request handling. Logs and replicas should not retain content longer than necessary or allowed by policy.
 
-## 13. Message queue, webhook và xử lý bất đồng bộ
+## 13. Message queues, webhooks, and asynchronous processing
 
-Thông điệp có thể tiếp tục được xử lý sau khi request ban đầu kết thúc. Khi đó, các kiểm soát cần được thực hiện ở cả producer và consumer.
+Messages may continue processing after the initial request finishes. In those flows, controls must operate at both producer and consumer.
 
-### 13.1. Xác thực producer
+### 13.1. Producer authentication
 
-Consumer cần biết thông điệp đến từ service hoặc integration nào. Dùng credential, workload identity, chữ ký hoặc cơ chế broker phù hợp; không chỉ dựa vào tên producer trong payload.
+Consumers must know which service or integration produced a message. Use credentials, workload identity, signatures, or broker mechanisms rather than relying solely on a producer name inside the payload.
 
-### 13.2. Schema và version
+### 13.2. Schemas and versions
 
-Định nghĩa schema event, version và quy tắc tương thích. Consumer phải xử lý trường lạ, trường thiếu và dữ liệu không hợp lệ theo chính sách rõ ràng.
+Define event schemas, versions, and compatibility rules. Consumers must handle unknown fields, missing fields, and invalid data per explicit policy.
 
-### 13.3. Chống replay và duplicate
+### 13.3. Replay and duplicate protection
 
-Webhook hoặc message có thể được gửi lại do retry. Dùng event ID, timestamp, chữ ký và cơ chế idempotency phù hợp để ngăn xử lý trùng hoặc replay ngoài thời hạn.
+Webhooks or messages may be redelivered on retry. Use event IDs, timestamps, signatures, and idempotency mechanisms to prevent duplicate processing or out-of-window replays.
 
-### 13.4. Retry và dead-letter queue
+### 13.4. Retries and dead-letter queues
 
-Không retry vô hạn một message lỗi. Đặt giới hạn retry, backoff và dead-letter queue. Nội dung ở dead-letter queue vẫn có thể chứa dữ liệu nhạy cảm nên cần quyền truy cập và thời hạn lưu giữ.
+Never retry failing messages infinitely. Set retry caps, backoff, and dead-letter queues. Dead-letter queue contents can still contain sensitive data, requiring access restrictions and retention limits.
 
-### 13.5. Giới hạn side effect
+### 13.5. Bounding side effects
 
-Một message có thể tạo ticket, gửi email, cập nhật dữ liệu hoặc kích hoạt workflow. Kiểm tra quyền và điều kiện nghiệp vụ trước khi thực hiện side effect, kể cả khi message đã qua gateway.
+A message may create tickets, send emails, update data, or trigger workflows. Verify permissions and business preconditions before executing side effects, even when the message already passed the gateway.
 
-## 14. Nội dung gửi tới AI và hệ thống tự động
+## 14. Content sent to AI and automated systems
 
-Nếu message được đưa tới mô hình AI, bộ phân loại hoặc agent có công cụ, nội dung người dùng cần được coi là dữ liệu không tin cậy.
+If messages are passed to AI models, classifiers, or tool-equipped agents, user content must be treated as untrusted data.
 
-Một thông điệp có thể chứa yêu cầu giả làm chỉ thị hệ thống, yêu cầu tiết lộ dữ liệu hoặc nội dung nhằm khiến công cụ thực hiện hành động ngoài mục đích. Đây là vấn đề ranh giới chỉ thị và dữ liệu.
+A message can contain prompts masquerading as system instructions, requests to disclose data, or content intended to steer tools into unintended actions. This is an instruction-vs-data boundary problem.
 
-Biện pháp:
+Controls:
 
-- Tách chỉ thị hệ thống, chỉ thị nhà phát triển và nội dung người dùng.
-- Đánh dấu rõ nội dung trích dẫn, tài liệu và kết quả retrieval là dữ liệu không tin cậy.
-- Không cho nội dung message tự cấp quyền hoặc thay đổi policy công cụ.
-- Chỉ cấp công cụ và quyền tối thiểu cần thiết.
-- Yêu cầu xác nhận phù hợp trước hành động có tác động bên ngoài.
-- Kiểm tra output của mô hình trước khi lưu, gửi hoặc thực thi.
-- Ghi nguồn gốc dữ liệu và quyết định của hệ thống.
+- Separate system instructions, developer instructions, and user content.
+- Clearly mark quoted content, documents, and retrieval results as untrusted data.
+- Never allow message content to self-grant privileges or alter tool policies.
+- Provide only the minimum required tools and permissions.
+- Require appropriate confirmation before actions with external side effects.
+- Validate model outputs before saving, sending, or executing.
+- Log data provenance and system decisions.
 
-Nếu hệ thống tự động dùng message để tạo SQL, truy vấn, lệnh hoặc URL, cần chuyển qua API và schema có cấu trúc, allowlist thao tác và kiểm soát quyền. Không nối trực tiếp nội dung tự do vào thành phần thực thi.
+If automated systems use messages to generate SQL, queries, commands, or URLs, route through structured APIs and schemas, operation allowlists, and permission checks. Never concatenate free-form content directly into execution components.
 
-## 15. Chống spam, abuse và nội dung độc hại
+## 15. Preventing spam, abuse, and malicious content
 
-Message input có thể bị lạm dụng để gửi spam, quấy rối, lừa đảo hoặc làm quá tải dịch vụ.
+Message input can be abused to send spam, harassment, phishing, or overload services.
 
-Các biện pháp thường dùng:
+Common controls:
 
-- Rate limit theo tài khoản, client và ngữ cảnh.
-- Quota gửi message và attachment.
-- Phát hiện burst, duplicate và mẫu gửi hàng loạt.
-- CAPTCHA hoặc biện pháp chống bot khi phù hợp.
-- Block, mute, report và moderation workflow.
-- Giới hạn recipient và quyền broadcast.
-- Phát hiện link hoặc file có rủi ro.
-- Quy trình xử lý khiếu nại và kháng nghị.
+- Rate limits by account, client, and context.
+- Quotas on messages and attachments.
+- Detecting bursts, duplicates, and bulk-sending patterns.
+- CAPTCHA or bot defenses when appropriate.
+- Block, mute, report, and moderation workflows.
+- Limits on recipient counts and broadcast rights.
+- Risk detection on links or files.
+- Appeals and dispute-handling workflows.
 
-Không nên chỉ dựa vào bộ lọc từ khóa. Nội dung có thể thay đổi ngôn ngữ, cách viết hoặc ngữ cảnh. Cần kết hợp tín hiệu hành vi, báo cáo người dùng, kiểm tra tự động và đánh giá có thẩm quyền.
+Do not rely solely on keyword filters. Content can vary in language, phrasing, or context. Combine behavioral signals, user reports, automated checks, and authorized human review.
 
-## 16. Logging, audit và bảo vệ dữ liệu đầu vào
+## 16. Logging, auditing, and protecting input data
 
-Log giúp điều tra nhưng có thể trở thành nguồn rò rỉ nếu ghi toàn bộ message hoặc file.
+Logs assist investigation yet can become leak sources if full messages or files are recorded.
 
-### 16.1. Metadata nên ghi
+### 16.1. Metadata to log
 
-- Request ID hoặc message ID.
-- Sender/service identity đã xác minh.
-- Channel và endpoint.
-- Thời điểm nhận và xử lý.
-- Schema version và kết quả validation.
-- Kích thước, loại nội dung và số attachment.
-- Trạng thái moderation hoặc xử lý.
-- Consumer, worker và kết quả side effect.
+- Request ID or message ID.
+- Verified sender/service identity.
+- Channel and endpoint.
+- Receipt and processing timestamps.
+- Schema version and validation outcome.
+- Size, content type, and attachment count.
+- Moderation or processing status.
+- Consumer, worker, and side-effect outcome.
 
-### 16.2. Hạn chế nội dung nhạy cảm
+### 16.2. Limiting sensitive content
 
-Không ghi mật khẩu, token, thông tin thanh toán hoặc dữ liệu cá nhân đầy đủ nếu không cần thiết. Nếu phải lưu nội dung để phục vụ điều tra, dùng kho có kiểm soát, masking, phân quyền và retention phù hợp.
+Never log passwords, tokens, payment information, or full personal data unnecessarily. When content must be stored for investigation, use access-controlled storage, masking, permissions, and defined retention.
 
-### 16.3. Correlation và provenance
+### 16.3. Correlation and provenance
 
-Dùng message ID, event ID và trace ID để liên kết các bước mà không cần sao chép toàn bộ nội dung vào mọi log. Lưu nguồn gốc và các bước biến đổi để có thể xác định dữ liệu đến từ đâu.
+Use message IDs, event IDs, and trace IDs to link steps without copying full content into every log. Record provenance and transformation steps so data origins remain traceable.
 
-### 16.4. Truy cập audit log
+### 16.4. Audit log access
 
-Giới hạn người có thể đọc nội dung message và log. Ghi nhận việc truy cập dữ liệu nhạy cảm, xuất dữ liệu và thay đổi moderation state.
+Restrict who can read message contents and logs. Audit access to sensitive data, data exports, and moderation state changes.
 
-## 17. Quy trình kiểm thử message input có kiểm soát
+## 17. Scoped message input testing workflow
 
-Kiểm thử cần xác định validation, authorization và xử lý nội dung có nhất quán trên các kênh hay không.
+Testing should verify whether validation, authorization, and content handling remain consistent across channels.
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi rõ ứng dụng, endpoint, tenant, môi trường, vai trò thử nghiệm, loại message và hành động được phép. Không suy rộng từ một form sang mọi API hoặc integration.
+Record applications, endpoints, tenants, environments, test roles, message types, and permitted actions. Do not extrapolate from one form to all APIs or integrations.
 
-### Bước 2: Thu thập contract
+### Step 2: Gather contracts
 
-Lấy schema, content type, giới hạn kích thước, danh sách trường, quy tắc nghiệp vụ và chính sách file được owner cung cấp.
+Collect schemas, content types, size limits, field lists, business rules, and file policies supplied by owners.
 
-### Bước 3: Chuẩn bị dữ liệu giả
+### Step 3: Prepare synthetic data
 
-Dùng tài khoản, hội thoại, recipient và file thử nghiệm. Không dùng thông tin cá nhân thật hoặc nội dung của người dùng khác.
+Use test accounts, conversations, recipients, and files. Never use real personal info or other users' content.
 
-### Bước 4: Kiểm tra trường hợp hợp lệ
+### Step 4: Test valid cases
 
-Gửi message hợp lệ theo schema và xác nhận được lưu, phân quyền và hiển thị đúng.
+Submit schema-valid messages and verify they store, authorize, and render properly.
 
-### Bước 5: Kiểm tra trường hợp không hợp lệ
+### Step 5: Test invalid cases
 
-Dùng dữ liệu vô hại để kiểm tra trường thiếu, sai kiểu, ngoài giới hạn, content type không hỗ trợ, encoding bất thường và trường lạ. Không dùng payload phá hoại trên production.
+Use benign inputs to test missing fields, wrong types, out-of-bounds sizes, unsupported content types, abnormal encodings, and unknown fields. Never use destructive payloads in production.
 
-### Bước 6: Kiểm tra quyền và ngữ cảnh
+### Step 6: Test permissions and context
 
-Xác nhận người gửi chỉ có thể tạo message trong hội thoại được phép, recipient chỉ đọc được nội dung thuộc quyền và metadata nhạy cảm không thể bị client ghi đè.
+Confirm senders can create messages only in authorized conversations, recipients read only authorized content, and clients cannot overwrite sensitive metadata.
 
-### Bước 7: Kiểm tra các điểm xuất
+### Step 7: Test all output destinations
 
-Xem message được render ở web, mobile, email, dashboard, search và log. Xác nhận output encoding, sanitizer và masking phù hợp từng ngữ cảnh.
+Inspect how messages render in web, mobile, email, dashboards, search, and logs. Confirm output encoding, sanitizers, and masking match each context.
 
-### Bước 8: Kiểm tra bất đồng bộ
+### Step 8: Test asynchronous paths
 
-Nếu message đi qua queue hoặc webhook, xác nhận chữ ký, replay protection, idempotency, retry, dead-letter và quyền consumer.
+If messages traverse queues or webhooks, verify signatures, replay protection, idempotency, retries, dead-letter handling, and consumer permissions.
 
-### Bước 9: Ghi bằng chứng và khắc phục
+### Step 9: Record evidence and remediate
 
-Ghi request ID, thời điểm, phiên bản, kết quả và owner. Không đưa token hoặc nội dung nhạy cảm vào báo cáo.
+Document request IDs, timestamps, versions, outcomes, and owners. Never place tokens or sensitive content into reports.
 
-## 18. Ví dụ thực tế: message hỗ trợ được hiển thị trong dashboard
+## 18. Real-world example: support messages displayed in a dashboard
 
-Một ứng dụng cho phép khách hàng gửi message tới đội hỗ trợ. Nhân viên xem nội dung trong dashboard; message cũng được gửi qua email notification và lập chỉ mục để tìm kiếm.
+An application allows customers to send messages to the support team. Staff view content in a dashboard; messages are also sent via email notifications and indexed for search.
 
-Quy trình đánh giá:
+Assessment process:
 
-1. **Lập bản đồ:** xác định web form, API, database, queue, dashboard, email provider và search index.
-2. **Xác định nguồn:** ghi nhận sender, tenant, thread và quyền tạo message.
-3. **Kiểm tra schema:** xác định content type, độ dài, attachment count và metadata do server gán.
-4. **Kiểm tra lưu trữ:** bảo đảm nội dung được lưu như dữ liệu, không được diễn giải thành cú pháp truy vấn.
-5. **Kiểm tra hiển thị:** xác nhận dashboard encode text; rich text nếu có được sanitize bằng allowlist.
-6. **Kiểm tra notification:** xác nhận email template encode nội dung và không đưa URL/token nhạy cảm vào subject hoặc link.
-7. **Kiểm tra search:** xác nhận query được parameterize và quyền đọc được áp dụng theo tenant.
-8. **Kiểm tra log:** chỉ ghi message ID và metadata cần thiết, không ghi nội dung nhạy cảm đầy đủ.
-9. **Kiểm tra abuse:** giới hạn tốc độ, file size và số recipient.
-10. **Khắc phục:** sửa validation hoặc output handling ở đúng thành phần, sau đó kiểm tra lại toàn bộ đường hiển thị.
+1. **Map flows:** identify web forms, APIs, databases, queues, dashboards, email providers, and search indexes.
+2. **Identify sources:** record sender, tenant, thread, and message-creation permissions.
+3. **Check schema:** verify content type, length, attachment count, and server-assigned metadata.
+4. **Check storage:** ensure content is stored as data, never interpreted as query syntax.
+5. **Check rendering:** confirm the dashboard encodes text; any rich text uses allowlist sanitization.
+6. **Check notifications:** confirm email templates encode content and never put sensitive URLs/tokens in subjects or links.
+7. **Check search:** confirm queries are parameterized and read permissions enforce tenant scope.
+8. **Check logs:** log only message IDs and necessary metadata, avoiding full sensitive content.
+9. **Check abuse:** enforce rate limits, file size caps, and recipient limits.
+10. **Remediate:** fix validation or output handling in the appropriate component, then re-test all rendering paths.
 
-Ví dụ này cho thấy một message được lưu an toàn vẫn có thể gây rủi ro nếu một trong các điểm hiển thị hoặc tích hợp diễn giải nội dung không đúng cách.
+This example illustrates that safely stored messages can still introduce risk if any display point or integration misinterprets the content.
 
-## 19. Mẫu inventory cho message input
+## 19. Message input inventory template
 
-Một bản ghi inventory giúp theo dõi nguồn, schema, quyền, giới hạn và các điểm xử lý.
+An inventory record tracks sources, schemas, permissions, limits, and processing points.
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Input ID | Mã định danh điểm nhập |
-| Channel | Web, API, chat, email, webhook hoặc queue |
-| Endpoint/source | URL, route, producer hoặc form |
-| Content type | text/plain, text/markdown, application/json, multipart |
-| Schema/version | Cấu trúc và phiên bản |
-| Sender identity | Người dùng, client hoặc service |
-| Authorization | Quyền gửi và quyền đọc |
-| Validation | Quy tắc kiểu, độ dài và nghiệp vụ |
-| Normalization | Quy tắc chuẩn hóa |
-| Rendering destinations | Web, email, mobile, search hoặc dashboard |
-| Attachments | Loại file, số lượng và giới hạn |
-| Side effects | Notification, workflow hoặc tác vụ nền |
-| Rate/size limits | Giới hạn tần suất và tài nguyên |
-| Logging | Metadata được ghi và masking |
-| Owner | Nhóm chịu trách nhiệm |
-| Evidence/review | Bằng chứng và ngày rà soát |
+| Input ID | Ingestion point identifier |
+| Channel | Web, API, chat, email, webhook, or queue |
+| Endpoint/source | URL, route, producer, or form |
+| Content type | `text/plain`, `text/markdown`, `application/json`, `multipart` |
+| Schema/version | Structure and version |
+| Sender identity | User, client, or service |
+| Authorization | Send and read permissions |
+| Validation | Type, length, and business rules |
+| Normalization | Normalization rules |
+| Rendering destinations | Web, email, mobile, search, or dashboard |
+| Attachments | File types, counts, and limits |
+| Side effects | Notifications, workflows, or background jobs |
+| Rate/size limits | Frequency and resource limits |
+| Logging | Logged metadata and masking |
+| Owner | Accountable team |
+| Evidence/review | Evidence and review date |
 
-Ví dụ dữ liệu minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 input_id: MSG-SUPPORT-001
@@ -561,76 +561,75 @@ owner: customer-support-platform
 review_date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Cấu hình thực tế cần theo schema, chính sách và giới hạn đã được owner phê duyệt.
+Values are illustrative only. Actual configurations must follow owner-approved schemas, policies, and limits.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Chỉ kiểm tra ở frontend:** request có thể được gửi trực tiếp tới API. Backend phải validation và authorization độc lập.
+**Checking only on the frontend:** requests can be sent directly to APIs. The backend must perform independent validation and authorization.
 
-**Dùng regex để làm sạch mọi nội dung:** HTML, URL, JSON và văn bản có quy tắc khác nhau. Dùng parser, sanitizer hoặc encoder phù hợp định dạng.
+**Using regexes to clean all content:** HTML, URLs, JSON, and plain text follow different rules. Use format-appropriate parsers, sanitizers, or encoders.
 
-**Tin nội dung đến từ người dùng đã đăng nhập:** tài khoản hợp lệ vẫn có thể gửi nội dung độc hại hoặc spam.
+**Trusting content from logged-in users:** legitimate accounts can still submit malicious content or spam.
 
-**Tin metadata do client gửi:** sender, tenant, role và moderation state phải được xác minh hoặc gán từ nguồn tin cậy.
+**Trusting client-sent metadata:** sender, tenant, role, and moderation state must be verified or assigned from trusted sources.
 
-**Lưu nội dung đã encode rồi dùng ở mọi nơi:** mỗi điểm xuất có ngữ cảnh riêng. Cần encode khi render theo đúng context.
+**Storing pre-encoded content for every destination:** each output target has its own context. Encode at render time for the exact context.
 
-**Chỉ kiểm tra phần mở rộng file:** Content-Type và filename có thể không phản ánh nội dung thực. Cần kiểm tra file theo chính sách.
+**Checking only file extensions:** `Content-Type` and filenames may not reflect actual content. Inspect files per policy.
 
-**Bỏ qua queue và worker:** dữ liệu có thể được xử lý lại sau request ban đầu. Consumer cần validation, authorization và chống replay.
+**Ignoring queues and workers:** data may be reprocessed after the initial request finishes. Consumers need validation, authorization, and replay protection.
 
-**Không giới hạn tài nguyên:** message dài, file lớn, archive hoặc số recipient cao có thể gây quá tải.
+**Omitting resource limits:** long messages, large files, archives, or high recipient counts can overload systems.
 
-**Ghi toàn bộ message vào log:** tạo thêm bản sao dữ liệu nhạy cảm và mở rộng phạm vi rò rỉ.
+**Logging entire messages:** creates extra copies of sensitive data and widens leak surfaces.
 
-**Không kiểm tra email và notification:** nội dung an toàn trên web vẫn có thể được render sai trong email hoặc preview.
+**Failing to check emails and notifications:** content safe on the web can still render improperly in emails or previews.
 
-**Không giữ provenance:** khi message được chuyển tiếp hoặc biến đổi, thiếu nguồn gốc sẽ làm khó điều tra.
+**Lacking provenance:** when messages are forwarded or transformed, missing origin info hinders investigation.
 
-## 21. Checklist rà soát message input
+## 21. Message input review checklist
 
-- [ ] Đã liệt kê mọi kênh nhận message và endpoint liên quan.
-- [ ] Đã xác định sender, producer và ranh giới tin cậy.
-- [ ] Schema, content type và version được định nghĩa.
-- [ ] Validation thực hiện ở server side.
-- [ ] Trường nhạy cảm và metadata do server quản lý không bị client ghi đè.
-- [ ] Quyền gửi và đọc được kiểm tra theo hội thoại, tenant và tài nguyên.
-- [ ] Unicode, encoding và normalization có quy tắc nhất quán.
-- [ ] Rich text/Markdown có allowlist và sanitizer phù hợp.
-- [ ] Output được encode theo từng ngữ cảnh hiển thị.
-- [ ] Truy vấn dữ liệu dùng parameter binding hoặc API an toàn.
-- [ ] Nội dung không được nối trực tiếp vào command hoặc template engine.
-- [ ] URL preview và tích hợp ngoài có kiểm soát SSRF.
-- [ ] File được kiểm tra loại, kích thước, số lượng và nội dung.
-- [ ] Archive và media có giới hạn giải nén, thời gian và tài nguyên.
-- [ ] Rate limit, quota và backpressure được cấu hình.
-- [ ] Queue/webhook có xác thực nguồn, schema và chống replay.
-- [ ] Retry, idempotency và dead-letter được quản lý.
-- [ ] AI hoặc automation coi message là dữ liệu không tin cậy.
-- [ ] Log lưu metadata cần thiết và che dữ liệu nhạy cảm.
-- [ ] Các điểm hiển thị web, mobile, email, search và dashboard đã được rà soát.
-- [ ] Có owner, evidence và lịch review.
-- [ ] Kiểm thử dùng dữ liệu giả và nằm trong phạm vi được phê duyệt.
+- [ ] All message ingestion channels and related endpoints are listed.
+- [ ] Senders, producers, and trust boundaries are identified.
+- [ ] Schemas, content types, and versions are defined.
+- [ ] Validation runs server-side.
+- [ ] Sensitive fields and server-managed metadata cannot be overwritten by clients.
+- [ ] Send and read permissions are checked per conversation, tenant, and resource.
+- [ ] Unicode, encoding, and normalization follow consistent rules.
+- [ ] Rich text/Markdown enforces allowlists and proper sanitizers.
+- [ ] Outputs are encoded per display context.
+- [ ] Data queries use parameter binding or safe APIs.
+- [ ] Content is never concatenated directly into commands or template engines.
+- [ ] URL previews and external integrations enforce SSRF controls.
+- [ ] Files are checked for type, size, count, and content.
+- [ ] Archives and media enforce decompression, duration, and resource limits.
+- [ ] Rate limits, quotas, and backpressure are configured.
+- [ ] Queues/webhooks verify origin, schemas, and replay protection.
+- [ ] Retries, idempotency, and dead-letter handling are managed.
+- [ ] AI or automation systems treat messages as untrusted data.
+- [ ] Logs store necessary metadata and mask sensitive data.
+- [ ] Rendering points across web, mobile, email, search, and dashboards are reviewed.
+- [ ] Owners, evidence, and review schedules are assigned.
+- [ ] Testing uses synthetic data and stays within approved scope.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Message input là một phần quan trọng của input attack surface vì nội dung có thể đi qua nhiều parser, service, worker và điểm hiển thị trước khi kết thúc vòng đời. Rủi ro không chỉ nằm ở nơi người dùng nhập dữ liệu mà còn ở mọi thành phần lưu, biến đổi, tìm kiếm, gửi lại hoặc diễn giải thông điệp.
+Message input is an important part of the input attack surface because content can traverse multiple parsers, services, workers, and rendering targets before reaching the end of its lifecycle. Risk resides not only where users type data, but in every component that stores, transforms, searches, forwards, or interprets messages.
 
-Quản lý hiệu quả cần xác định nguồn gốc và ranh giới tin cậy, định nghĩa schema, validation ở server side, phân quyền theo tài nguyên, giới hạn kích thước và tần suất, bảo vệ file, xử lý rich text đúng cách và encode tại điểm xuất. Cần kiểm tra cả đường đồng bộ lẫn bất đồng bộ, giữ provenance, giảm dữ liệu nhạy cảm trong log và theo dõi các side effect. Khi các kiểm soát này được áp dụng nhất quán, message input có thể phục vụ nghiệp vụ mà vẫn giữ được khả năng truy vết và kiểm soát rủi ro.
+Effective management requires identifying origins and trust boundaries, defining schemas, validating server-side, authorizing per resource, limiting sizes and rates, securing files, handling rich text properly, and encoding at output time. Both synchronous and asynchronous paths must be verified, provenance preserved, sensitive data minimized in logs, and side effects monitored. When these controls are applied consistently, message input supports business needs while maintaining traceability and risk control.
 
-## Thuật ngữ cần nhớ
+## Key terms
 
-- **Message input:** dữ liệu thông điệp được gửi vào ứng dụng hoặc hệ thống xử lý.
-- **Attack surface:** tập hợp điểm vào và đường tương tác có thể bị tác động.
-- **Trust boundary:** ranh giới giữa các thành phần hoặc nguồn có mức tin cậy khác nhau.
-- **Validation:** kiểm tra dữ liệu có đáp ứng schema và quy tắc nghiệp vụ.
-- **Normalization:** chuẩn hóa cách biểu diễn dữ liệu.
-- **Sanitization:** loại bỏ hoặc chuyển đổi cấu trúc không được phép trong định dạng cụ thể.
-- **Output encoding:** mã hóa dữ liệu theo ngữ cảnh trước khi hiển thị.
-- **XSS:** lỗi cho phép nội dung không tin cậy tác động tới trình duyệt khi được render không an toàn.
-- **Injection:** tình huống dữ liệu bị diễn giải thành cú pháp hoặc chỉ thị.
-- **Idempotency:** khả năng xử lý một yêu cầu lặp lại mà không tạo thêm side effect ngoài dự kiến.
-- **Dead-letter queue:** hàng đợi chứa message không thể xử lý sau các lần thử theo chính sách.
-- **Provenance:** thông tin nguồn gốc và lịch sử biến đổi của dữ liệu.
-- **Backpressure:** cơ chế điều tiết đầu vào khi hệ thống xử lý gần hoặc vượt khả năng.
-
+- **Message input:** message data sent into an application or processing system.
+- **Attack surface:** the set of entry points and interaction paths that can be influenced or attacked.
+- **Trust boundary:** boundary between components or sources holding different trust levels.
+- **Validation:** checking whether data satisfies schemas and business rules.
+- **Normalization:** standardizing data representations.
+- **Sanitization:** removing or transforming disallowed constructs within a specific format.
+- **Output encoding:** encoding data according to its context prior to rendering.
+- **XSS:** a flaw allowing untrusted content to affect browsers when rendered unsafely.
+- **Injection:** a condition where data is interpreted as syntax or instructions.
+- **Idempotency:** the ability to process repeated requests without creating unintended extra side effects.
+- **Dead-letter queue:** a queue holding messages that failed processing after policy-defined retry attempts.
+- **Provenance:** origin and transformation history metadata of data.
+- **Backpressure:** a mechanism throttling input when a system approaches or exceeds processing capacity.

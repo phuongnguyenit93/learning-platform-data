@@ -1,172 +1,172 @@
-# Lateral movement path: nhận diện và giảm đường di chuyển ngang trong hệ thống
+# Lateral movement path: identifying and reducing lateral movement paths in a system
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích lateral movement và phân biệt nó với truy cập ban đầu, leo thang đặc quyền và di chuyển dữ liệu.
-- Mô hình hóa các đường di chuyển giữa máy chủ, tài khoản, dịch vụ, tenant, mạng và môi trường cloud.
-- Nhận diện quan hệ tin cậy, thông tin xác thực dùng chung và quyền truy cập từ xa có thể tạo thành điểm nối trong đường tấn công.
-- Phân tích đường đi từ một tài sản bị xâm nhập tới tài sản quan trọng hơn bằng bằng chứng về danh tính, quyền và kết nối.
-- Ưu tiên biện pháp phân đoạn, quản lý danh tính, giảm quyền, bảo vệ thông tin xác thực và giám sát để cắt đứt đường di chuyển ngang.
-- Kiểm chứng hiệu quả kiểm soát bằng mô phỏng có phạm vi và dữ liệu đo lường.
+- Explain lateral movement and distinguish it from initial access, privilege escalation, and data exfiltration.
+- Model movement paths across hosts, accounts, services, tenants, networks, and cloud environments.
+- Identify trust relationships, shared credentials, and remote access permissions that can act as connectors in an attack path.
+- Analyze paths from a compromised asset to more critical assets using evidence of identities, permissions, and connectivity.
+- Prioritize segmentation, identity management, least privilege, credential protection, and monitoring to sever lateral movement paths.
+- Verify control effectiveness through scoped simulation and telemetry data.
 
-## 2. Lateral movement là gì?
+## 2. What is lateral movement?
 
-**Lateral movement (di chuyển ngang)** là hoạt động mà một tác nhân đã có chỗ đứng trong một môi trường sử dụng quyền, danh tính, kết nối hoặc quan hệ tin cậy hiện có để tiếp cận thêm hệ thống, tài khoản, dịch vụ hay vùng mạng khác. Mục tiêu có thể là tìm dữ liệu, chiếm quyền điều khiển rộng hơn, tiếp cận hệ thống trọng yếu hoặc tạo điều kiện duy trì quyền truy cập.
+**Lateral movement** is activity in which an actor who already holds a foothold in an environment uses existing permissions, identities, connections, or trust relationships to reach additional systems, accounts, services, or network zones. The goal may be to locate data, gain broader control, reach critical systems, or establish persistence.
 
-Di chuyển ngang thường diễn ra sau khi kẻ tấn công có được quyền truy cập ban đầu, nhưng không nhất thiết phải theo một chuỗi tuyến tính. Một tài khoản bị lộ có thể mở nhiều nhánh tới các hệ thống khác nhau. Một máy chủ ứng dụng bị xâm nhập có thể là điểm xuất phát để tiếp cận cơ sở dữ liệu, hệ thống quản trị, kho bí mật hoặc nền tảng triển khai.
+Lateral movement typically occurs after an attacker gains initial access, though it does not necessarily follow a linear chain. One compromised account can branch out to many different systems. A compromised application server can be the starting point for reaching databases, administrative systems, secret stores, or deployment platforms.
 
-Trong thiết kế an toàn, cần nhìn lateral movement như một **đường đi qua các quan hệ tin cậy**. Đường này có thể đi qua mạng, danh tính, quyền truy cập, giao thức quản trị, API, cơ chế liên kết cloud hoặc công cụ vận hành. Một đường đi chỉ tồn tại khi các điều kiện cần thiết cùng hội tụ, ví dụ:
+In secure design, lateral movement should be viewed as a **path through trust relationships**. This path can traverse networks, identities, permissions, administrative protocols, APIs, cloud federation mechanisms, or operational tooling. A path only exists when the necessary conditions converge, for example:
 
-- Tài khoản hoặc workload có thể xác thực tới hệ thống đích.
-- Danh tính đó có quyền thực hiện một hành động có ích tại đích.
-- Có đường kết nối mạng hoặc API cho phép yêu cầu tới đích.
-- Hệ thống đích tin cậy danh tính, thiết bị, chứng thư hoặc token được trình ra.
-- Không có kiểm soát bổ sung ngăn hành động hoặc phát hiện đủ sớm.
+- An account or workload can authenticate to the target system.
+- That identity has permission to perform a useful action at the destination.
+- A network connection or API route allows requests to reach the destination.
+- The target system trusts the presented identity, device, certificate, or token.
+- No additional control blocks the action or detects it early enough.
 
-Vì vậy, chỉ nhìn firewall hoặc danh sách tài khoản riêng lẻ sẽ không cho thấy đầy đủ đường di chuyển.
+Therefore, examining firewalls or account lists in isolation will not reveal the full movement path.
 
-### 2.1. Phân biệt các giai đoạn liên quan
+### 2.1. Distinguishing related phases
 
-| Khái niệm | Ý nghĩa | Câu hỏi bảo mật |
+| Concept | Meaning | Security question |
 |---|---|---|
-| Initial access | Có được quyền truy cập đầu tiên vào môi trường | Điểm vào nào bị khai thác hoặc sử dụng sai? |
-| Lateral movement | Dùng vị trí hoặc quyền hiện có để tiếp cận tài sản khác | Từ tài sản này có thể đi tới tài sản nào? |
-| Privilege escalation | Có được quyền cao hơn trong cùng hệ thống hoặc phạm vi | Danh tính có thể tăng quyền bằng cách nào? |
-| Persistence | Duy trì khả năng truy cập qua thời gian hoặc sau khi khởi động lại | Quyền truy cập nào có thể tồn tại dai dẳng? |
-| Collection và exfiltration | Thu thập và đưa dữ liệu tới nơi khác | Dữ liệu nào có thể bị đọc, gom hoặc gửi đi? |
+| Initial access | Gaining first entry into the environment | Which entry point was exploited or misused? |
+| Lateral movement | Using an existing position or permission to reach other assets | Which assets can be reached from this asset? |
+| Privilege escalation | Obtaining higher privileges within the same system or scope | How can the identity elevate privileges? |
+| Persistence | Maintaining access over time or across restarts | Which access can persist long-term? |
+| Collection and exfiltration | Gathering and transferring data elsewhere | Which data can be read, staged, or sent out? |
 
-Các hoạt động có thể đan xen. Ví dụ, một tài khoản dịch vụ có quyền quản trị trên nhiều máy chủ có thể cho phép di chuyển ngang và đồng thời tạo ra khả năng leo thang đặc quyền. Phân biệt các khái niệm giúp đội bảo mật xác định đúng biện pháp cần áp dụng ở từng điểm.
+Activities can overlap. For example, a service account with administrative rights across multiple servers can enable lateral movement while also creating privilege escalation opportunities. Distinguishing these concepts helps security teams select the right controls at each point.
 
-### 2.2. Đường di chuyển ngang và attack path
+### 2.2. Lateral movement paths and attack paths
 
-Một **lateral movement path** là chuỗi các bước hoặc quan hệ cho phép đi từ một điểm xuất phát tới một tài sản đích thông qua các quyền và kết nối sẵn có. Một mô hình đơn giản có thể biểu diễn:
+A **lateral movement path** is a sequence of steps or relationships enabling movement from a starting point to a target asset via existing permissions and connections. A simple model can be represented as:
 
-**Tài sản bị xâm nhập → Danh tính có thể sử dụng → Hệ thống trung gian → Tài sản quan trọng**
+**Compromised asset → Usable identity → Intermediate system → Critical asset**
 
-Mỗi mũi tên phải có bằng chứng cụ thể. Ví dụ, một máy chủ ứng dụng có thể sử dụng danh tính dịch vụ để đọc secret trong kho bí mật; secret đó cho phép gọi API quản trị của nền tảng triển khai; nền tảng triển khai có quyền cập nhật workload trong môi trường production. Chuỗi này cho thấy một máy chủ có vẻ ít quan trọng vẫn có thể trở thành đường dẫn tới môi trường quan trọng.
+Each arrow must be backed by concrete evidence. For example, an application server may use a workload identity to read a secret from a secret manager; that secret allows calling the management API of a deployment platform; the deployment platform has permission to update workloads in production. This chain shows that a seemingly low-criticality server can become a path to a critical environment.
 
-Một cạnh trong đồ thị có thể đại diện cho:
+An edge in the graph can represent:
 
-- Kết nối mạng được phép giữa hai vùng.
-- Quyền đăng nhập hoặc quản trị từ một danh tính tới máy chủ.
-- Quyền gọi API, đọc secret hoặc giả lập vai trò.
-- Quan hệ tin cậy giữa domain, tenant, account hoặc tổ chức.
-- Khả năng triển khai phần mềm hoặc thay đổi cấu hình từ một hệ thống trung gian.
+- Allowed network connectivity between two zones.
+- Login or administrative permission from an identity to a server.
+- Permission to call an API, read a secret, or assume a role.
+- Trust relationships between domains, tenants, accounts, or organizations.
+- Ability to deploy software or change configuration from an intermediate system.
 
-## 3. Vì sao di chuyển ngang làm tăng tác động của sự cố?
+## 3. Why does lateral movement increase incident impact?
 
-Một hệ thống có thể đã bảo vệ tốt điểm vào nhưng vẫn có rủi ro lớn nếu một tài khoản hoặc máy chủ bị chiếm quyền có thể tiếp cận quá nhiều tài sản. Khi đó, một sự cố cục bộ có thể lan sang nhiều miền khác.
+A system may protect its entry points well yet still carry major risk if a compromised account or server can reach too many assets. In that case, a localized incident can spread across multiple domains.
 
-Các nguyên nhân phổ biến gồm:
+Common causes include:
 
-1. **Tài khoản dùng chung:** một tài khoản quản trị hoặc tài khoản dịch vụ được sử dụng trên nhiều máy chủ, làm tăng số đích có thể bị tiếp cận khi thông tin xác thực bị lộ.
-2. **Quyền quá rộng:** service account, workload identity hoặc nhóm quản trị có quyền vượt quá nhiệm vụ thực tế.
-3. **Mạng phẳng:** nhiều hệ thống có thể kết nối trực tiếp với nhau dù không có nhu cầu nghiệp vụ.
-4. **Thông tin xác thực tồn tại trên máy chủ:** mật khẩu, khóa SSH, token hoặc secret được lưu trong tệp cấu hình, biến môi trường, cache hay bộ nhớ tiến trình.
-5. **Quan hệ tin cậy không được rà soát:** domain trust, federation, role assumption, peering hoặc kết nối đối tác được duy trì lâu sau khi mục đích ban đầu kết thúc.
-6. **Công cụ quản trị có phạm vi lớn:** hệ thống remote management, CI/CD, hypervisor, backup hoặc quản trị endpoint có thể điều khiển nhiều tài sản.
-7. **Thiếu quan sát xuyên miền:** log danh tính, mạng, endpoint và cloud nằm ở các nơi riêng biệt nên khó nối các sự kiện thành một đường tấn công.
+1. **Shared accounts:** an administrative or service account used across multiple hosts increases the number of reachable targets if credentials are exposed.
+2. **Overly broad permissions:** service accounts, workload identities, or admin groups with permissions exceeding actual duties.
+3. **Flat networks:** many systems can connect directly to each other without business need.
+4. **Credentials residing on hosts:** passwords, SSH keys, tokens, or secrets stored in config files, environment variables, caches, or process memory.
+5. **Unreviewed trust relationships:** domain trusts, federation, role assumptions, peering, or partner connections kept active long after their original purpose ended.
+6. **Broad-scope management tools:** remote management systems, CI/CD, hypervisors, backups, or endpoint management platforms capable of controlling many assets.
+7. **Lack of cross-domain visibility:** identity, network, endpoint, and cloud logs live in separate places, making it hard to link events into an attack path.
 
-Tác động không chỉ là số lượng máy bị ảnh hưởng. Di chuyển ngang có thể giúp truy cập hệ thống định danh, kho khóa, máy chủ sao lưu, hệ thống build hoặc control plane. Những tài sản này thường có quyền tác động tới nhiều thành phần khác.
+Impact is not just the number of affected hosts. Lateral movement can grant access to identity systems, key stores, backup servers, build systems, or control planes. These assets typically hold authority over many other components.
 
-## 4. Các quan hệ thường tạo ra đường di chuyển ngang
+## 4. Relationships that commonly create lateral movement paths
 
-### 4.1. Danh tính và thông tin xác thực
+### 4.1. Identities and credentials
 
-Danh tính là một trong những cầu nối quan trọng nhất giữa các tài sản. Cần kiểm kê:
+Identity is one of the most important bridges between assets. Inventory:
 
-- Tài khoản người dùng có quyền đăng nhập từ xa vào máy chủ hoặc thiết bị khác.
-- Tài khoản quản trị cục bộ, tài khoản domain và nhóm đặc quyền.
-- Service account chạy ứng dụng, tác vụ nền hoặc dịch vụ tích hợp.
-- Workload identity, managed identity, service principal và role có thể được giả lập.
-- Khóa SSH, chứng thư máy, token API, refresh token và credential trong secret manager.
-- Tài khoản khẩn cấp, tài khoản hỗ trợ nhà cung cấp và danh tính dùng trong CI/CD.
+- User accounts with remote login rights to servers or other devices.
+- Local administrator accounts, domain accounts, and privileged groups.
+- Service accounts running applications, background tasks, or integration services.
+- Workload identities, managed identities, service principals, and assumable roles.
+- SSH keys, machine certificates, API tokens, refresh tokens, and credentials in secret managers.
+- Emergency accounts, vendor support accounts, and identities used in CI/CD.
 
-Đối với mỗi danh tính, xác định chủ sở hữu, mục đích, phạm vi tài sản, quyền thực tế, cách cấp phát, thời hạn, cách xoay vòng và cách thu hồi. Tài khoản không còn người chịu trách nhiệm hoặc không có lịch sử sử dụng rõ ràng cần được ưu tiên rà soát.
+For each identity, determine owner, purpose, asset scope, effective permissions, provisioning method, lifetime, rotation method, and revocation process. Accounts with no clear owner or unclear usage history should be prioritized for review.
 
-Một điểm dễ bị bỏ qua là **quyền chuyển tiếp**. Một danh tính có thể không trực tiếp quản trị máy chủ đích nhưng có quyền đọc secret, gọi dịch vụ quản lý hoặc giả lập một vai trò khác. Khi lập attack path, cần theo tiếp các quyền gián tiếp này.
+An easily overlooked aspect is **transitive privilege**. An identity might not directly administer a target server yet have permission to read a secret, call a management service, or assume another role. When mapping attack paths, follow these indirect permissions.
 
-### 4.2. Giao thức và dịch vụ quản trị từ xa
+### 4.2. Remote management protocols and services
 
-Các giao thức quản trị hợp lệ có thể trở thành đường di chuyển nếu phạm vi sử dụng quá rộng hoặc danh tính không được giới hạn:
+Legitimate administrative protocols can become movement paths if usage scope is too broad or identities are unconstrained:
 
-| Công nghệ hoặc dịch vụ | Quan hệ cần kiểm tra |
+| Technology or service | Relationships to inspect |
 |---|---|
-| RDP | Ai được đăng nhập từ xa, từ vùng mạng nào và tới máy chủ nào? |
-| SSH | Khóa nào được tin cậy, tài khoản nào có thể đăng nhập và quyền sau đăng nhập là gì? |
-| SMB | Máy nào có thể truy cập share, quản trị từ xa hoặc dữ liệu cấu hình? |
-| WinRM / PowerShell Remoting | Danh tính nào được phép thực hiện thao tác từ xa và trên nhóm máy nào? |
-| WMI / công cụ quản trị endpoint | Ai có quyền truy vấn hoặc thực hiện hành động quản trị từ xa? |
-| VPN và remote access gateway | Người dùng hoặc thiết bị sau khi kết nối có thể tới những vùng nào? |
-| Kubernetes API | Service account hoặc người dùng có quyền trên namespace, cluster hay workload nào? |
-| Cloud management API | Principal nào có thể đọc secret, thay đổi role, triển khai hoặc điều khiển tài nguyên? |
+| RDP | Who can log in remotely, from which network zones, and to which servers? |
+| SSH | Which keys are trusted, which accounts can log in, and what are post-login permissions? |
+| SMB | Which machines can access shares, remote administration, or configuration data? |
+| WinRM / PowerShell Remoting | Which identities may execute remote operations and on which host groups? |
+| WMI / endpoint management tools | Who has permission to query or execute remote administrative actions? |
+| VPN and remote access gateways | Which zones can users or devices reach after connecting? |
+| Kubernetes API | Which permissions do service accounts or users have over namespaces, clusters, or workloads? |
+| Cloud management API | Which principals can read secrets, modify roles, deploy, or control resources? |
 
-Không nên kết luận rằng một cổng đang mở đồng nghĩa với một đường tấn công khả thi. Cần xác minh thêm danh tính được chấp nhận, quyền thực tế, điều kiện thiết bị, chính sách truy cập và khả năng quan sát.
+Do not conclude that an open port automatically equals a feasible attack path. Also verify accepted identities, effective permissions, device conditions, access policies, and observability.
 
-### 4.3. Mạng, phân đoạn và kết nối liên vùng
+### 4.3. Networks, segmentation, and cross-zone connectivity
 
-Đường di chuyển có thể hình thành qua:
+Movement paths can form via:
 
-- Mạng nội bộ phẳng hoặc subnet có quyền kết nối rộng.
-- Kết nối giữa production, staging, development và môi trường thử nghiệm.
-- VPN site-to-site, network peering, transit gateway hoặc kết nối đối tác.
-- Bastion host, jump server, proxy quản trị và hệ thống hỗ trợ.
-- Kết nối từ workload tới database, message broker, kho lưu trữ hoặc control plane.
-- Đường quản trị từ thiết bị người dùng tới máy chủ và nền tảng cloud.
+- Flat internal networks or subnets with overly broad connectivity permissions.
+- Connections between production, staging, development, and test environments.
+- Site-to-site VPNs, network peering, transit gateways, or partner links.
+- Bastion hosts, jump servers, admin proxies, and support systems.
+- Connections from workloads to databases, message brokers, storage, or control planes.
+- Management paths from user devices to servers and cloud platforms.
 
-Bản đồ mạng nên thể hiện nguồn, đích, giao thức, cổng, hướng kết nối, chủ sở hữu và lý do nghiệp vụ. Quy tắc cho phép quá rộng như toàn bộ subnet được truy cập mọi dịch vụ thường tạo ra nhiều cạnh không cần thiết trong attack graph.
+Network maps should show source, destination, protocol, port, connection direction, owner, and business justification. Broad allow rules such as permitting an entire subnet to reach all services create many unnecessary edges in the attack graph.
 
-### 4.4. Quan hệ tin cậy giữa nền tảng và tổ chức
+### 4.4. Trust relationships across platforms and organizations
 
-Trong môi trường hiện đại, đường di chuyển có thể vượt khỏi ranh giới một mạng hoặc một trung tâm dữ liệu:
+In modern environments, movement paths can cross beyond a single network or data center:
 
-- Domain trust và federation giữa các miền định danh.
-- Cross-account hoặc cross-project role assumption trong cloud.
-- Quyền chia sẻ tài nguyên giữa tenant.
-- Quyền quản trị từ nền tảng SaaS hoặc công cụ hỗ trợ.
-- Kết nối giữa hệ thống CI/CD, registry, artifact store và production.
-- Quyền của nhà cung cấp hoặc đội vận hành bên ngoài.
-- Quyền truy cập vào backup, hệ thống khôi phục và nền tảng quản lý endpoint.
+- Domain trusts and federation across identity realms.
+- Cross-account or cross-project role assumption in the cloud.
+- Cross-tenant resource sharing permissions.
+- Administrative permissions from SaaS platforms or support tools.
+- Connections among CI/CD systems, registries, artifact stores, and production.
+- Vendor or external operations team privileges.
+- Access to backups, recovery systems, and endpoint management platforms.
 
-Mỗi quan hệ cần có chủ sở hữu ở cả hai phía, mục đích, dữ liệu hoặc hành động được phép, điều kiện xác thực, thời hạn và cơ chế thu hồi. Nếu một quan hệ tin cậy không có chủ sở hữu hoặc không còn nhu cầu, cần đánh giá việc loại bỏ.
+Each relationship needs owners on both sides, purpose, allowed data or actions, authentication conditions, lifetime, and a revocation mechanism. If a trust relationship has no owner or is no longer needed, evaluate removing it.
 
-## 5. Xây dựng bản đồ lateral movement path
+## 5. Building a lateral movement path map
 
-Mục tiêu của bản đồ là trả lời: nếu một điểm xuất phát bị kiểm soát, các tài sản nào có thể bị tiếp cận tiếp theo và điều kiện nào khiến đường đi khả thi?
+The goal of the map is to answer: if a starting point is controlled, which assets can be reached next and which conditions make the path feasible?
 
-### 5.1. Chọn phạm vi và điểm xuất phát
+### 5.1. Choosing scope and starting points
 
-Chọn một phạm vi có ranh giới rõ, chẳng hạn:
+Select a clearly bounded scope, such as:
 
-- Một ứng dụng web và các dịch vụ phụ thuộc.
-- Một nhóm máy chủ trong một vùng mạng.
-- Một tenant cloud hoặc một nhóm account.
-- Một cụm Kubernetes và các dịch vụ có quyền truy cập vào cụm.
-- Một hệ thống danh tính cùng các nền tảng phụ thuộc.
+- A web application and its dependent services.
+- A group of servers in a network zone.
+- A cloud tenant or a group of accounts.
+- A Kubernetes cluster and services authorized to access it.
+- An identity system and its dependent platforms.
 
-Điểm xuất phát có thể là endpoint người dùng, máy trạm, máy chủ ứng dụng, tài khoản dịch vụ hoặc workload cloud. Ghi rõ giả định về mức quyền ban đầu. Không gộp mọi tình huống thành giả định rằng kẻ tấn công đã có quyền quản trị toàn bộ môi trường.
+A starting point can be a user endpoint, workstation, application server, service account, or cloud workload. Explicitly state assumptions about initial privilege level. Do not lump all scenarios into an assumption that the attacker already holds environment-wide admin privileges.
 
-### 5.2. Lập danh mục nút và cạnh
+### 5.2. Cataloging nodes and edges
 
-Trong đồ thị:
+In the graph:
 
-- **Nút (node)** là tài sản, danh tính, nhóm quyền, dịch vụ, tenant hoặc vùng mạng.
-- **Cạnh (edge)** là quan hệ kết nối, xác thực, ủy quyền, tin cậy hoặc triển khai.
-- **Thuộc tính cạnh** mô tả giao thức, quyền, điều kiện, nguồn bằng chứng và mức độ chắc chắn.
-- **Tài sản đích** là hệ thống hoặc dữ liệu cần bảo vệ, ví dụ identity provider, database chứa dữ liệu nhạy cảm, hệ thống backup hoặc control plane.
+- **Nodes** are assets, identities, permission groups, services, tenants, or network zones.
+- **Edges** are connectivity, authentication, authorization, trust, or deployment relationships.
+- **Edge attributes** describe protocol, permissions, conditions, evidence source, and confidence level.
+- **Target assets** are systems or data needing protection, such as an identity provider, sensitive database, backup system, or control plane.
 
-Mỗi cạnh cần trả lời được bốn câu hỏi:
+Each edge should answer four questions:
 
-1. Danh tính hoặc thành phần nào khởi tạo hành động?
-2. Hành động hoặc quyền nào được chấp nhận ở đích?
-3. Điều kiện nào cho phép hành động xảy ra, như mạng, MFA, thiết bị hoặc chính sách?
-4. Bằng chứng nào chứng minh quan hệ này đang tồn tại?
+1. Which identity or component initiates the action?
+2. Which action or permission is accepted at the destination?
+3. Which conditions allow the action to occur, such as network, MFA, device, or policy?
+4. What evidence proves this relationship currently exists?
 
-### 5.3. Ví dụ đồ thị đơn giản
+### 5.3. Simple graph example
 
-Một máy chủ ứng dụng bị xâm nhập có thể sử dụng danh tính workload để đọc một secret. Secret cho phép gọi một API triển khai. API triển khai có quyền cập nhật một workload trong môi trường quan trọng.
+A compromised application server can use its workload identity to read a secret. The secret enables calling a deployment API. The deployment API has permission to update a workload in a critical environment.
 
 ```mermaid
 flowchart LR
@@ -189,150 +189,150 @@ flowchart LR
     end
 ```
 
-Sơ đồ này là ví dụ minh họa các quan hệ cần xác minh, không khẳng định mọi hệ thống đều có cùng đường đi. Khi điều tra thực tế, phải kiểm tra quyền của từng principal, phạm vi secret, chính sách API, khả năng triển khai và quyền truy cập dữ liệu ở bước cuối.
+This diagram illustrates relationships to verify, not a claim that every system shares this path. During real investigation, verify each principal's permissions, secret scope, API policies, deployment capability, and data access permissions at the final step.
 
-### 5.4. Mẫu ghi nhận một đường đi
+### 5.4. Path documentation template
 
-| Trường | Ví dụ nội dung |
+| Field | Example content |
 |---|---|
 | Path ID | PATH-APP-TO-PROD-01 |
-| Điểm xuất phát | Máy chủ ứng dụng trong vùng workload |
-| Danh tính trung gian | Workload identity của ứng dụng |
-| Quan hệ thứ nhất | Đọc một secret cụ thể trong secret manager |
-| Quan hệ thứ hai | Secret được dùng bởi principal của pipeline |
-| Đích quan trọng | Workload production và database |
-| Điều kiện cần | Mạng được phép, quyền đọc secret, quyền triển khai và quyền dữ liệu |
-| Bằng chứng | IAM policy, secret ACL, audit log, deployment permission và network flow |
-| Kiểm soát hiện có | Workload identity, MFA cho thao tác quản trị, egress policy |
-| Khoảng trống | Credential có thể được dùng ngoài pipeline; quyền triển khai quá rộng |
-| Hành động ưu tiên | Giới hạn secret, tách danh tính, giới hạn phạm vi triển khai và giám sát sử dụng |
+| Starting point | Application server in the workload zone |
+| Intermediate identity | Application workload identity |
+| First relationship | Reads a specific secret in the secret manager |
+| Second relationship | Secret is used by a pipeline principal |
+| Critical target | Production workload and database |
+| Required conditions | Network allowed, secret read permission, deploy permission, and data permission |
+| Evidence | IAM policy, secret ACL, audit log, deployment permissions, and network flows |
+| Existing controls | Workload identity, MFA for admin operations, egress policy |
+| Gaps | Credential can be used outside the pipeline; overly broad deployment permissions |
+| Priority actions | Restrict secret, separate identities, scope deployment permissions, and monitor usage |
 
-Đánh dấu mỗi quan hệ là **đã xác minh**, **suy luận cần kiểm tra** hoặc **không còn hiệu lực**. Phân biệt bằng chứng thực tế với giả thuyết giúp tránh tạo ra đồ thị có vẻ chính xác nhưng chứa cạnh không tồn tại.
+Mark each relationship as **verified**, **inferred needing validation**, or **no longer active**. Separating factual evidence from hypotheses avoids creating graphs that look precise while containing nonexistent edges.
 
-### 5.5. Xác định đường đi quan trọng
+### 5.5. Identifying critical paths
 
-Không phải mọi đường đi đều có cùng mức rủi ro. Ưu tiên các đường:
+Not every path carries the same risk. Prioritize paths that:
 
-- Bắt đầu từ tài sản có khả năng bị xâm nhập cao hoặc có mức bảo vệ thấp.
-- Đi qua danh tính có quyền rộng hoặc thông tin xác thực dùng chung.
-- Có ít bước để tới tài sản quan trọng.
-- Đi qua hệ thống quản trị, identity provider, CI/CD, backup hoặc kho bí mật.
-- Vượt qua ranh giới production, tenant hoặc tổ chức.
-- Không có MFA, xác minh thiết bị, phê duyệt hoặc giám sát phù hợp.
-- Có thể dẫn tới nhiều tài sản khác từ một điểm trung gian.
+- Start from assets with high compromise likelihood or weak protections.
+- Traverse identities with broad permissions or shared credentials.
+- Require few steps to reach critical assets.
+- Pass through management systems, identity providers, CI/CD, backups, or secret stores.
+- Cross production, tenant, or organizational boundaries.
+- Lack MFA, device verification, approvals, or adequate monitoring.
+- Branch out to many other assets from an intermediate node.
 
-Có thể xếp hạng bằng mức tác động của đích, khả năng khai thác của điểm xuất phát, số lượng điều kiện cần vượt qua, mức độ tin cậy của bằng chứng và hiệu quả của kiểm soát hiện có. Số bước ngắn là một tín hiệu hữu ích, nhưng không nên là tiêu chí duy nhất.
+Paths can be ranked by target impact, starting-point exploitability, number of conditions to bypass, evidence confidence, and effectiveness of existing controls. Short hop count is a useful signal, though it should not be the sole criterion.
 
-## 6. Giảm khả năng di chuyển ngang
+## 6. Reducing lateral movement capability
 
-Kiểm soát hiệu quả cần làm giảm số quan hệ không cần thiết và giới hạn hậu quả nếu một danh tính hoặc workload bị chiếm quyền.
+Effective controls should reduce unnecessary relationships and limit the fallout if an identity or workload is compromised.
 
-### 6.1. Phân đoạn mạng theo nhu cầu
+### 6.1. Need-based network segmentation
 
-- Chia vùng theo chức năng và mức độ nhạy cảm: người dùng, ứng dụng, dữ liệu, quản trị, backup và môi trường phát triển.
-- Áp dụng chính sách mặc định từ chối kết nối không cần thiết, sau đó chỉ mở luồng có mục đích và chủ sở hữu.
-- Giới hạn đường quản trị qua bastion hoặc access gateway được giám sát.
-- Tách luồng quản trị khỏi lưu lượng ứng dụng và người dùng.
-- Kiểm soát kết nối giữa production và non-production; không để môi trường thử nghiệm có đường quản trị mặc định tới production.
-- Giới hạn truy cập tới metadata service, control plane và giao diện quản trị.
-- Rà soát IPv4, IPv6, VPN, peering, route table, security group, firewall và network policy.
+- Segment zones by function and sensitivity: users, applications, data, management, backups, and development environments.
+- Apply a default-deny policy for unnecessary connections, then open only flows with a defined purpose and owner.
+- Restrict administrative paths through monitored bastions or access gateways.
+- Separate administrative traffic from application and user traffic.
+- Control connectivity between production and non-production; do not leave default admin routes from test environments to production.
+- Restrict access to metadata services, control planes, and management interfaces.
+- Review IPv4, IPv6, VPNs, peering, route tables, security groups, firewalls, and network policies.
 
-Phân đoạn phải dựa trên danh tính và mục đích khi có thể. Chỉ chia subnet nhưng vẫn cho phép toàn bộ máy trong các subnet kết nối qua lại sẽ không làm giảm đáng kể đường di chuyển.
+Segmentation should be based on identity and intent whenever possible. Dividing subnets while still allowing all hosts across subnets to communicate freely does not significantly reduce movement paths.
 
-### 6.2. Giảm quyền và tách biệt danh tính
+### 6.2. Least privilege and identity separation
 
-- Dùng tài khoản riêng cho quản trị, vận hành thường ngày và tác vụ ứng dụng.
-- Tạo service account hoặc workload identity riêng cho từng ứng dụng hoặc chức năng.
-- Tránh dùng một credential trên nhiều máy chủ hoặc nhiều môi trường.
-- Cấp quyền theo đúng tài nguyên và hành động cần thiết; giới hạn thời gian khi phù hợp.
-- Dùng quyền đặc quyền theo yêu cầu (just-in-time) và phê duyệt cho thao tác nhạy cảm.
-- Bảo vệ tài khoản quản trị bằng MFA chống phishing, thiết bị được quản lý và chính sách truy cập có điều kiện.
-- Rà soát quyền kế thừa, nhóm lồng nhau, quyền giả lập vai trò và quyền cross-account.
-- Tắt hoặc thu hồi tài khoản không sử dụng; có chủ sở hữu và quy trình rà soát định kỳ.
+- Use separate accounts for administration, routine operations, and application tasks.
+- Create dedicated service accounts or workload identities per application or function.
+- Avoid reusing one credential across multiple hosts or multiple environments.
+- Grant permissions strictly for required resources and actions; enforce time bounds when appropriate.
+- Use just-in-time privileges and approvals for sensitive operations.
+- Protect administrative accounts with phishing-resistant MFA, managed devices, and conditional access policies.
+- Review inherited permissions, nested groups, role assumptions, and cross-account permissions.
+- Disable or revoke unused accounts; maintain owners and periodic review workflows.
 
-Không nên chỉ kiểm tra role được gán trực tiếp. Hãy tính cả quyền kế thừa từ nhóm, policy, role assumption, token scope, quyền trên secret và khả năng sửa cấu hình của dịch vụ trung gian.
+Do not inspect only directly assigned roles. Account for permissions inherited from groups, policies, role assumptions, token scopes, secret access, and the ability to modify intermediate service configurations.
 
-### 6.3. Bảo vệ thông tin xác thực
+### 6.3. Protecting credentials
 
-- Không lưu mật khẩu, private key, token dài hạn hoặc secret trong source code, image, log và tệp cấu hình không được bảo vệ.
-- Sử dụng secret manager hoặc cơ chế cấp credential động khi nền tảng hỗ trợ.
-- Giới hạn phạm vi và thời hạn của token; ưu tiên credential ngắn hạn và audience cụ thể.
-- Xoay vòng khóa, chứng thư và secret theo chính sách; thu hồi ngay khi có dấu hiệu lộ.
-- Bảo vệ bộ nhớ, cache, file system và pipeline khỏi việc lưu lại credential ngoài nhu cầu.
-- Tách quyền đọc secret khỏi quyền triển khai và quyền quản trị hạ tầng.
-- Theo dõi việc đọc secret bất thường, truy cập từ workload lạ hoặc sử dụng ngoài mục đích đã đăng ký.
+- Never store passwords, private keys, long-lived tokens, or secrets in source code, images, logs, or unprotected config files.
+- Use a secret manager or dynamic credential issuance where supported by the platform.
+- Limit token scope and lifetime; prefer short-lived credentials and specific audiences.
+- Rotate keys, certificates, and secrets per policy; revoke immediately upon signs of exposure.
+- Protect memory, caches, filesystems, and pipelines against retaining credentials beyond need.
+- Separate secret read permissions from deployment and infrastructure administration permissions.
+- Monitor anomalous secret reads, access from unexpected workloads, or use outside registered purposes.
 
-Credential bị lộ không tự động đồng nghĩa với việc mọi hệ thống đều bị truy cập. Phạm vi tác động phụ thuộc vào audience, scope, thời hạn, điều kiện mạng, danh tính được chấp nhận và quyền ở phía đích. Đây là lý do phải ghi nhận đầy đủ thuộc tính của từng đường đi.
+An exposed credential does not automatically mean every system is accessible. Blast radius depends on audience, scope, lifetime, network conditions, accepted identities, and permissions at the destination. That is why every edge attribute must be documented.
 
-### 6.4. Bảo vệ hệ thống quản trị và nền tảng trung gian
+### 6.4. Protecting administrative systems and intermediate platforms
 
-Các hệ thống như identity provider, jump server, CI/CD, registry, backup, hypervisor, endpoint management và secret manager có thể điều khiển nhiều tài sản. Cần:
+Systems such as identity providers, jump servers, CI/CD, registries, backups, hypervisors, endpoint management, and secret managers can control numerous assets. You should:
 
-- Đặt chúng trong vùng quản trị riêng và giới hạn nguồn truy cập.
-- Dùng danh tính quản trị riêng, MFA và phê duyệt cho thao tác thay đổi phạm vi lớn.
-- Tách vai trò người viết pipeline, người phê duyệt và danh tính triển khai production.
-- Ký và xác minh artifact; kiểm soát nguồn pipeline, runner và quyền ghi registry.
-- Giới hạn quyền quản lý endpoint và backup theo nhóm tài sản.
-- Ghi audit cho thay đổi role, policy, trust, pipeline, khóa và cấu hình mạng.
-- Kiểm tra khả năng khôi phục độc lập nếu tài khoản quản trị chính bị xâm nhập.
+- Place them in a dedicated management zone and restrict source access.
+- Use dedicated administrative identities, MFA, and approvals for wide-impact changes.
+- Separate pipeline authors, approvers, and production deployment identities.
+- Sign and verify artifacts; control pipeline sources, runners, and registry write access.
+- Scope endpoint and backup management permissions by asset group.
+- Audit changes to roles, policies, trusts, pipelines, keys, and network configs.
+- Verify independent recovery capability if primary admin accounts are compromised.
 
-Một nền tảng quản trị có quyền rộng cần được bảo vệ tương xứng với số tài sản mà nó có thể tác động. Nếu một công cụ có thể triển khai hoặc chạy lệnh trên hàng trăm máy, nó là một nút có độ ảnh hưởng cao trong attack graph.
+An administrative platform with broad authority must be protected proportionally to the number of assets it can affect. If a tool can deploy or execute commands across hundreds of hosts, it is a high-impact node in the attack graph.
 
-### 6.5. Giới hạn truy cập từ xa
+### 6.5. Restricting remote access
 
-- Yêu cầu MFA và xác minh thiết bị cho truy cập quản trị.
-- Dùng VPN hoặc zero-trust access gateway với chính sách theo danh tính, thiết bị và ngữ cảnh.
-- Chỉ cho phép nhóm người dùng cụ thể truy cập đúng máy chủ và dịch vụ cần thiết.
-- Giới hạn phiên quản trị, ghi nhận người thực hiện, thời gian, đích và hành động.
-- Không để giao diện quản trị nhạy cảm phơi bày rộng trên mạng người dùng hoặc Internet.
-- Thu hồi phiên và credential khi tài khoản, thiết bị hoặc nhân sự thay đổi trạng thái.
+- Require MFA and device verification for administrative access.
+- Use VPNs or zero-trust access gateways with policies based on identity, device, and context.
+- Allow only specific user groups to reach the exact hosts and services required.
+- Limit administrative sessions and log actor, time, destination, and actions.
+- Never expose sensitive administrative interfaces broadly on user networks or the Internet.
+- Revoke sessions and credentials when account, device, or personnel status changes.
 
-## 7. Phát hiện và điều tra lateral movement
+## 7. Detecting and investigating lateral movement
 
-Một hành động quản trị từ xa riêng lẻ có thể hoàn toàn hợp lệ. Phát hiện tốt cần kết hợp danh tính, thiết bị nguồn, tài sản đích, thời gian, hành động và bối cảnh thay đổi.
+An isolated remote administrative action can be entirely legitimate. Effective detection requires combining identity, source device, target asset, timestamp, action, and change context.
 
-### 7.1. Nguồn telemetry cần thu thập
+### 7.1. Telemetry sources to collect
 
-| Nguồn | Sự kiện có giá trị |
+| Source | Valuable events |
 |---|---|
-| Identity provider / directory | Đăng nhập, MFA, thay đổi nhóm, cấp token, role assumption, federation và thay đổi trust |
-| Endpoint detection | Tiến trình quản trị từ xa, đăng nhập mới, sử dụng credential và thay đổi cấu hình bảo mật |
-| Windows / Linux audit | Phiên đăng nhập, hoạt động SSH/RDP, sudo, PowerShell, thay đổi tài khoản và dịch vụ |
-| Network / firewall | Kết nối giữa vùng, máy nguồn, máy đích, cổng, lưu lượng và kết nối mới |
-| Cloud audit | Gọi API quản trị, đọc secret, thay đổi IAM, tạo phiên role và thay đổi security policy |
-| Kubernetes audit | Truy cập API server, tạo workload, thay đổi RBAC, đọc secret và thao tác exec |
-| CI/CD và registry | Thay đổi pipeline, runner, artifact, quyền triển khai và danh tính phát hành |
-| Backup và storage | Thay đổi policy, truy cập bất thường, export và thao tác xóa hoặc khôi phục |
+| Identity provider / directory | Logins, MFA, group changes, token issuance, role assumption, federation, and trust changes |
+| Endpoint detection | Remote admin processes, new logins, credential usage, and security config changes |
+| Windows / Linux audit | Login sessions, SSH/RDP activity, sudo, PowerShell, account and service changes |
+| Network / firewall | Inter-zone connections, source hosts, target hosts, ports, traffic volume, and new connections |
+| Cloud audit | Management API calls, secret reads, IAM changes, role sessions, and security policy changes |
+| Kubernetes audit | API server access, workload creation, RBAC changes, secret reads, and exec actions |
+| CI/CD and registry | Pipeline, runner, artifact, deploy permission, and release identity changes |
+| Backup and storage | Policy changes, unusual access, exports, and delete or restore actions |
 
-Đồng bộ thời gian giữa các nguồn là điều kiện quan trọng. Nếu endpoint, directory và cloud audit lệch giờ hoặc thiếu mã định danh chung, việc liên kết chuỗi sự kiện sẽ khó khăn.
+Time synchronization across sources is critical. If endpoint, directory, and cloud audit clocks drift or lack common identifiers, correlating event chains becomes difficult.
 
-### 7.2. Dấu hiệu cần điều tra
+### 7.2. Signals to investigate
 
-- Một tài khoản đăng nhập vào nhiều máy chủ hoặc vùng mạng mới trong thời gian ngắn.
-- Một tài khoản dịch vụ được sử dụng từ máy chủ không nằm trong danh sách workload dự kiến.
-- Đăng nhập quản trị xảy ra ngoài lịch vận hành hoặc từ thiết bị không quen thuộc.
-- Một máy chủ ứng dụng truy cập hệ thống quản trị, backup hoặc identity provider mà trước đó không có nhu cầu.
-- Thay đổi nhóm đặc quyền, role, trust, khóa SSH hoặc chính sách truy cập ngay trước khi có nhiều phiên đăng nhập mới.
-- Tạo tài khoản, dịch vụ, scheduled task hoặc workload mới trên nhiều tài sản.
-- Truy cập secret tăng đột biến hoặc xuất hiện từ principal chưa từng sử dụng secret đó.
-- Kết nối từ vùng ít tin cậy tới cổng quản trị hoặc control plane.
-- Pipeline hoặc runner mới thực hiện triển khai ngoài quy trình phát hành đã duyệt.
+- An account logs into multiple new hosts or network zones in a short span.
+- A service account is used from a host outside the expected workload list.
+- Administrative logins occur outside operational schedules or from unfamiliar devices.
+- An application server accesses management, backup, or identity provider systems without prior need.
+- Privileged group, role, trust, SSH key, or access policy changes occur immediately before multiple new login sessions.
+- New accounts, services, scheduled tasks, or workloads are created across multiple assets.
+- Spikes in secret access or reads by a principal that has never used that secret.
+- Connections from lower-trust zones to administrative ports or control planes.
+- New pipelines or runners executing deployments outside approved release workflows.
 
-Một số dấu hiệu có thể xuất phát từ hoạt động bảo trì, triển khai hoặc xử lý sự cố hợp lệ. Cần đối chiếu với ticket, lịch thay đổi, danh tính người thực hiện và chủ sở hữu tài sản trước khi kết luận.
+Some signals may stem from legitimate maintenance, deployments, or incident handling. Cross-reference with tickets, change calendars, actor identities, and asset owners before concluding an attack occurred.
 
-### 7.3. Tương quan sự kiện theo đường đi
+### 7.3. Correlating events along a path
 
-Ví dụ chuỗi sự kiện cần điều tra:
+Example event sequence to investigate:
 
-1. Một máy chủ ứng dụng xuất hiện đăng nhập quản trị bất thường.
-2. Danh tính được sử dụng trên máy chủ đó đọc secret ngoài mẫu hoạt động thông thường.
-3. Principal liên quan gọi API quản trị của nền tảng triển khai.
-4. Pipeline triển khai thay đổi workload trong môi trường production.
-5. Workload mới truy cập database hoặc kho dữ liệu nhạy cảm.
+1. An application server sees an unusual administrative login.
+2. An identity used on that server reads secrets outside its normal activity pattern.
+3. The related principal calls a deployment platform management API.
+4. The deployment pipeline modifies a workload in production.
+5. The new workload accesses a sensitive database or data store.
 
-Từng sự kiện có thể có lời giải thích riêng. Khi chúng nối tiếp nhau theo một đường quyền và kết nối có thể xác minh, mức độ ưu tiên điều tra tăng lên đáng kể.
+Each event individually might have a benign explanation. When they occur sequentially along a verifiable permission and connectivity path, investigation priority rises sharply.
 
-Một truy vấn phân tích ở mức khái niệm có thể gom sự kiện theo principal, source asset, destination asset và khoảng thời gian:
+A conceptual analytical query can group events by principal, source asset, destination asset, and time window:
 
 ```sql
 SELECT
@@ -355,157 +355,157 @@ WHERE event_time >= :window_start
 ORDER BY principal_id, event_time;
 ```
 
-Đây là ví dụ truy vấn minh họa; tên bảng, trường và giá trị sự kiện cần được ánh xạ theo schema của nền tảng log thực tế. Truy vấn chỉ giúp gom dữ liệu để phân tích, không tự chứng minh có xâm nhập.
+This is an illustrative query; table names, fields, and event values must be mapped to the actual log platform schema. A query only aggregates data for analysis—it does not by itself prove intrusion.
 
-### 7.4. Điều tra có kiểm soát
+### 7.4. Controlled investigation
 
-Khi một đường di chuyển đáng ngờ được phát hiện:
+When a suspicious movement path is detected:
 
-1. Xác định điểm xuất phát, danh tính, thiết bị và tài sản đích.
-2. Thu thập bằng chứng về kết nối, phiên đăng nhập, quyền hiệu lực và hành động thực tế.
-3. Dựng lại các cạnh trong đường đi và đánh dấu cạnh nào đã được chứng minh.
-4. Xác định tài sản tiếp theo có thể bị tiếp cận, đặc biệt là identity provider, secret manager, CI/CD, backup và dữ liệu quan trọng.
-5. Đối chiếu với lịch thay đổi và hoạt động hợp lệ.
-6. Ghi nhận thời gian phát hiện, phạm vi ảnh hưởng và các quyết định ngăn chặn.
+1. Identify the starting point, identity, device, and target asset.
+2. Gather evidence on connections, login sessions, effective permissions, and actual actions.
+3. Reconstruct edges along the path and mark which edges are proven.
+4. Identify which assets could be reached next, especially identity providers, secret managers, CI/CD, backups, and critical data.
+5. Cross-check against change calendars and legitimate activities.
+6. Record detection time, blast radius, and containment decisions.
 
-Giữ lại log gốc, dấu thời gian, mã tương quan và nguồn thu thập để phục vụ điều tra. Không thực hiện thao tác thử nghiệm trên hệ thống production nếu chưa có phạm vi và phê duyệt phù hợp.
+Preserve raw logs, timestamps, correlation IDs, and collection sources for investigation. Do not perform exploratory tests on production systems without proper scope and approval.
 
-## 8. Ứng phó khi phát hiện đường di chuyển ngang
+## 8. Responding when a lateral movement path is detected
 
-Mục tiêu ứng phó là ngăn đường đi tiếp tục mở rộng, bảo vệ tài sản quan trọng và giữ lại bằng chứng.
+The response goal is to prevent the path from expanding further, protect critical assets, and preserve evidence.
 
-### 8.1. Ngăn chặn theo danh tính và tài sản
+### 8.1. Containment by identity and asset
 
-- Thu hồi hoặc tạm khóa credential có dấu hiệu bị lạm dụng.
-- Vô hiệu hóa token, phiên, khóa hoặc quyền giả lập vai trò liên quan.
-- Cô lập endpoint hoặc workload bị nghi ngờ theo quy trình ứng phó.
-- Chặn kết nối giữa các vùng hoặc tới dịch vụ quản trị khi có đủ căn cứ.
-- Tạm dừng pipeline, job hoặc integration có khả năng tiếp tục lan truyền thay đổi.
-- Tăng cường giám sát trên các tài sản có cùng danh tính hoặc quan hệ tin cậy.
+- Revoke or temporarily lock credentials showing signs of abuse.
+- Invalidate related tokens, sessions, keys, or role-assumption privileges.
+- Isolate suspected endpoints or workloads following incident response procedures.
+- Block inter-zone connectivity or access to management services when justified.
+- Pause pipelines, jobs, or integrations capable of propagating changes further.
+- Increase monitoring on assets sharing the same identity or trust relationships.
 
-Ưu tiên ngăn chặn theo phạm vi quyền thực tế. Một credential dùng chung có thể ảnh hưởng nhiều hệ thống, do đó cần xác định đầy đủ nơi sử dụng trước khi khôi phục dịch vụ.
+Prioritize containment according to effective privilege scope. A shared credential can affect multiple systems, so identify every place it is used before restoring services.
 
-### 8.2. Bảo toàn và xác định phạm vi
+### 8.2. Preservation and scoping
 
-- Bảo toàn audit log, network flow, endpoint telemetry, directory log và cloud control-plane event.
-- Xác định các phiên đã mở, token đã phát hành, secret đã đọc và hành động đã thực hiện.
-- Kiểm tra tài sản đích, bản sao dữ liệu, pipeline và cấu hình có thể đã bị thay đổi.
-- Tìm các danh tính hoặc đường kết nối có quan hệ với điểm xuất phát.
-- Xác định liệu quyền truy cập đã chạm tới backup, hệ thống định danh hoặc control plane hay chưa.
+- Preserve audit logs, network flows, endpoint telemetry, directory logs, and cloud control-plane events.
+- Identify open sessions, issued tokens, read secrets, and executed actions.
+- Inspect target assets, data copies, pipelines, and configurations that may have been altered.
+- Locate identities or network connections linked to the starting point.
+- Determine whether access reached backups, identity systems, or control planes.
 
-### 8.3. Khôi phục an toàn
+### 8.3. Safe recovery
 
-- Xoay vòng credential và khóa theo phạm vi đã xác minh.
-- Khôi phục cấu hình IAM, network policy và trust relationship từ trạng thái đáng tin cậy.
-- Xây dựng lại workload bị ảnh hưởng từ artifact đã xác minh khi cần.
-- Kiểm tra lại quyền và đường kết nối trước khi đưa tài sản trở lại hoạt động.
-- Theo dõi tăng cường các danh tính và hệ thống từng nằm trên đường đi.
-- Cập nhật attack graph, danh mục tài sản và quy trình ứng phó dựa trên phát hiện.
+- Rotate credentials and keys across the verified scope.
+- Restore IAM configurations, network policies, and trust relationships from a trusted state.
+- Rebuild affected workloads from verified artifacts when needed.
+- Re-verify permissions and connectivity paths before returning assets to service.
+- Maintain heightened monitoring on identities and systems that lay along the path.
+- Update the attack graph, asset inventory, and response runbooks based on findings.
 
-Không nên chỉ xóa một tài khoản hoặc chặn một IP rồi kết luận đường đi đã bị cắt. Kẻ tấn công có thể đã tạo danh tính khác, giữ phiên đang hoạt động hoặc chuyển sang một đường tin cậy khác.
+Do not simply delete one account or block one IP and conclude the path is severed. The attacker may have created another identity, retained an active session, or pivoted to a different trust path.
 
-## 9. Ví dụ thực tế: từ máy chủ ứng dụng tới hệ thống quản trị
+## 9. Practical example: from application server to management system
 
-Một doanh nghiệp vận hành ứng dụng nội bộ trên một nhóm máy chủ. Các máy chủ dùng một tài khoản dịch vụ để đọc cấu hình từ secret manager. Tài khoản này có quyền đọc nhiều secret hơn nhu cầu của ứng dụng. Một secret cũ được tái sử dụng bởi pipeline triển khai, và pipeline có quyền cập nhật nhiều workload production.
+An enterprise operates an internal application on a group of servers. The servers use a service account to read configuration from a secret manager. That account has permission to read more secrets than the application needs. An old secret is reused by a deployment pipeline, and the pipeline has permission to update multiple production workloads.
 
-Khi lập bản đồ, đội bảo mật phát hiện đường quan hệ:
+While mapping, the security team discovers the relationship chain:
 
-- Máy chủ ứng dụng có thể yêu cầu secret manager bằng workload identity.
-- Workload identity có quyền đọc cả secret phục vụ triển khai.
-- Secret triển khai được pipeline chấp nhận.
-- Pipeline có quyền phát hành tới nhiều workload quan trọng.
+- The application server can query the secret manager using its workload identity.
+- The workload identity can also read deployment secrets.
+- The deployment secret is accepted by the pipeline.
+- The pipeline has permission to release to multiple critical workloads.
 
-Đường đi có thể tạo tác động lớn dù máy chủ ứng dụng không có quyền quản trị production trực tiếp.
+This path can cause high impact even though the application server has no direct production admin permissions.
 
-Biện pháp xử lý được đề xuất:
+Proposed remediations:
 
-1. Tách secret của ứng dụng khỏi credential của pipeline.
-2. Cấp workload identity riêng và chỉ cho phép đọc secret thuộc ứng dụng.
-3. Giới hạn principal triển khai theo môi trường và nhóm dịch vụ.
-4. Yêu cầu phê duyệt độc lập cho thay đổi production có phạm vi lớn.
-5. Bảo vệ runner, artifact và pipeline bằng danh tính riêng, quyền tối thiểu và audit.
-6. Theo dõi việc đọc secret, role assumption và deployment API theo principal và nguồn gọi.
-7. Rà soát các secret cũ, thu hồi credential không còn dùng và kiểm tra nơi chúng từng được cấp.
+1. Separate application secrets from pipeline credentials.
+2. Provision dedicated workload identities allowed to read only application-specific secrets.
+3. Scope deployment principals by environment and service group.
+4. Require independent approvals for wide-impact production changes.
+5. Protect runners, artifacts, and pipelines with dedicated identities, least privilege, and auditing.
+6. Monitor secret reads, role assumptions, and deployment API calls by principal and caller source.
+7. Audit legacy secrets, revoke unused credentials, and check where they were previously granted.
 
-Sau khi điều chỉnh, đội bảo mật kiểm chứng bằng cách xem lại policy hiệu lực, xác nhận ứng dụng chỉ đọc được secret cần thiết, xác nhận pipeline chỉ triển khai trong phạm vi được giao và kiểm tra log cho thấy thao tác bị từ chối được ghi nhận. Kết quả cần được đưa trở lại attack graph để xác nhận cạnh rủi ro đã bị loại bỏ hoặc bị giới hạn.
+After adjustments, the security team verifies by reviewing effective policies, confirming the application can read only necessary secrets, confirming the pipeline deploys only within its assigned scope, and checking logs to verify denied operations are recorded. Results must feed back into the attack graph to confirm risky edges were removed or constrained.
 
-## 10. Kiểm chứng và duy trì bản đồ
+## 10. Verifying and maintaining the map
 
-Lateral movement path thay đổi theo tài khoản, ứng dụng, cấu hình mạng và tích hợp mới. Bản đồ cần được duy trì như một phần của quản lý thay đổi và quản trị bề mặt tấn công.
+Lateral movement paths evolve with new accounts, applications, network configurations, and integrations. The map must be maintained as part of change management and attack surface governance.
 
-### 10.1. Kiểm chứng bằng cấu hình và quyền hiệu lực
+### 10.1. Verification via configuration and effective permissions
 
-- Đối chiếu network policy với lưu lượng thực tế.
-- Kiểm tra quyền hiệu lực sau khi tính role, group, policy và trust kế thừa.
-- Xác minh secret ACL, token scope, service account và workload identity.
-- Kiểm tra phạm vi quản trị của CI/CD, backup, endpoint management và cloud control plane.
-- Đối chiếu danh mục đường đi với log đăng nhập, API, network flow và audit.
-- Xác nhận các tài khoản, khóa và quan hệ tin cậy cũ đã được thu hồi.
+- Reconcile network policies against actual traffic.
+- Inspect effective permissions after accounting for roles, groups, policies, and inherited trust.
+- Verify secret ACLs, token scopes, service accounts, and workload identities.
+- Inspect management scope of CI/CD, backups, endpoint management, and cloud control planes.
+- Cross-check the path catalog against login, API, network flow, and audit logs.
+- Confirm old accounts, keys, and trust relationships have been revoked.
 
-### 10.2. Kiểm thử phòng thủ trong phạm vi cho phép
+### 10.2. Defensive testing within authorized scope
 
-Có thể sử dụng các hoạt động kiểm chứng an toàn:
+Safe verification activities may include:
 
-- Mô phỏng đăng nhập bằng tài khoản thử nghiệm vào đúng nhóm máy được phê duyệt để xác nhận giới hạn truy cập.
-- Kiểm tra rằng workload không đọc được secret ngoài phạm vi.
-- Kiểm tra policy từ chối kết nối giữa hai vùng không có nhu cầu nghiệp vụ.
-- Xác minh MFA, thiết bị được quản lý và điều kiện truy cập áp dụng đúng cho thao tác quản trị.
-- Dùng tài khoản giả lập để kiểm tra cảnh báo khi có đăng nhập từ nguồn hoặc đích bất thường.
-- Diễn tập quy trình thu hồi token, cô lập workload và khôi phục quyền.
+- Simulating logins with test accounts into approved host groups to confirm access limits.
+- Testing that workloads cannot read out-of-scope secrets.
+- Testing policies that deny connections between two zones without business need.
+- Verifying MFA, managed device requirements, and conditional access enforcement for admin actions.
+- Using synthetic accounts to test alerting on logins from anomalous sources or targets.
+- Drilling token revocation, workload isolation, and privilege restoration procedures.
 
-Mỗi bài kiểm thử cần xác định tài sản, tài khoản thử nghiệm, thời gian, hành động được phép, người giám sát và tiêu chí dừng. Ghi nhận kết quả kiểm thử để tránh nhầm lẫn với hoạt động xâm nhập thật.
+Each test must define assets, test accounts, timing, permitted actions, observers, and stop criteria. Document test results so they are not mistaken for real intrusion activity.
 
-### 10.3. Chỉ số theo dõi
+### 10.3. Tracking metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số đường tới tài sản trọng yếu | Cho biết có bao nhiêu đường đã xác định tới tài sản quan trọng |
-| Số cạnh dựa trên quyền rộng | Đo quan hệ có quyền vượt nhu cầu |
-| Tỷ lệ service account có chủ sở hữu | Đánh giá khả năng quản trị danh tính phi con người |
-| Số credential dùng chung | Cho biết phạm vi có thể bị ảnh hưởng khi một credential lộ |
-| Số kết nối liên vùng chưa có chủ sở hữu | Tìm các đường mạng không rõ mục đích |
-| Thời gian thu hồi credential | Đo tốc độ cắt đứt một đường đi qua danh tính |
-| Tỷ lệ đường đi đã được kiểm chứng | Phân biệt mô hình suy luận với quan hệ có bằng chứng |
-| Số quyền hoặc trust cũ đã loại bỏ | Theo dõi việc giảm các quan hệ không còn cần thiết |
+| Number of paths to critical assets | Indicates how many identified paths reach critical assets |
+| Number of edges based on broad permissions | Measures relationships with privileges exceeding need |
+| Percentage of service accounts with owners | Assesses governance over non-human identities |
+| Number of shared credentials | Indicates potential blast radius if a credential leaks |
+| Number of ownerless cross-zone connections | Finds network paths without clear purpose |
+| Credential revocation time | Measures speed of severing an identity-based path |
+| Percentage of verified paths | Distinguishes inferred models from evidence-backed relationships |
+| Number of legacy permissions or trusts removed | Tracks elimination of unneeded relationships |
 
-Không nên tối ưu chỉ số bằng cách xóa cạnh trên sơ đồ. Mỗi thay đổi phải được xác minh trong cấu hình, quyền hiệu lực và hành vi thực tế.
+Do not optimize metrics by deleting edges from diagrams. Every change must be verified in configurations, effective permissions, and runtime behavior.
 
-## 11. Checklist rà soát lateral movement path
+## 11. Lateral movement path review checklist
 
-- [ ] Đã xác định phạm vi, điểm xuất phát và giả định về quyền ban đầu.
-- [ ] Đã kiểm kê danh tính người dùng, service account, workload identity và tài khoản quản trị.
-- [ ] Đã rà soát quyền kế thừa, role assumption, federation và trust relationship.
-- [ ] Đã lập bản đồ giao thức quản trị từ xa và tài sản đích.
-- [ ] Đã xác định các kết nối giữa production, non-production, backup và vùng quản trị.
-- [ ] Mỗi cạnh trong attack graph có chủ sở hữu, điều kiện và bằng chứng.
-- [ ] Đã kiểm tra credential dùng chung, secret cũ và token dài hạn.
-- [ ] Đã phân đoạn mạng và giới hạn quyền theo nhu cầu.
-- [ ] Đã bảo vệ identity provider, secret manager, CI/CD và control plane.
-- [ ] Đã thu thập telemetry từ danh tính, endpoint, mạng, cloud và nền tảng triển khai.
-- [ ] Có quy trình điều tra, thu hồi phiên, xoay vòng credential và cô lập tài sản.
-- [ ] Đã kiểm chứng kiểm soát bằng tài khoản và môi trường thử nghiệm được phê duyệt.
-- [ ] Bản đồ được cập nhật khi có thay đổi về quyền, tài sản, kết nối hoặc nhà cung cấp.
+- [ ] Defined scope, starting points, and initial privilege assumptions.
+- [ ] Inventoried user identities, service accounts, workload identities, and admin accounts.
+- [ ] Reviewed inherited permissions, role assumptions, federation, and trust relationships.
+- [ ] Mapped remote management protocols and target assets.
+- [ ] Identified connections among production, non-production, backup, and management zones.
+- [ ] Every edge in the attack graph has an owner, conditions, and evidence.
+- [ ] Checked for shared credentials, legacy secrets, and long-lived tokens.
+- [ ] Segmented networks and restricted permissions according to need.
+- [ ] Protected identity providers, secret managers, CI/CD, and control planes.
+- [ ] Collected telemetry across identity, endpoints, network, cloud, and deployment platforms.
+- [ ] Established procedures for investigation, session revocation, credential rotation, and asset isolation.
+- [ ] Verified controls using approved test accounts and test environments.
+- [ ] Updated the map when permissions, assets, connections, or vendors changed.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Bài tập 1 — Xác định cạnh tin cậy**
+**Exercise 1 — Identifying trust edges**
 
-Một máy chủ ứng dụng có thể đọc secret từ secret manager và gọi API của một nền tảng triển khai. Hãy liệt kê các nút và cạnh cần đưa vào attack graph. Với mỗi cạnh, ghi điều kiện cần và bằng chứng cần thu thập.
+An application server can read secrets from a secret manager and call the API of a deployment platform. List the nodes and edges to include in an attack graph. For each edge, write the required conditions and evidence to collect.
 
-**Gợi ý:** kiểm tra workload identity, quyền đọc secret, scope của credential, quyền API triển khai, phạm vi môi trường và log audit. Chưa đủ bằng chứng thì đánh dấu quan hệ là cần xác minh.
+**Hint:** check workload identity, secret read permissions, credential scope, deployment API permissions, environment scope, and audit logs. If evidence is insufficient, mark the relationship as needing verification.
 
-**Bài tập 2 — Phân tích tài khoản dùng chung**
+**Exercise 2 — Analyzing shared accounts**
 
-Một tài khoản quản trị được sử dụng trên 40 máy chủ thuộc hai môi trường. Hãy phân tích vì sao đây là đường di chuyển có rủi ro và đề xuất cách tách quyền, danh tính, kết nối quản trị và giám sát.
+An administrative account is used across 40 servers spanning two environments. Analyze why this is a risky movement path and propose how to separate permissions, identities, administrative connectivity, and monitoring.
 
-**Gợi ý:** xem xét phạm vi ảnh hưởng khi credential bị lộ, quyền kế thừa, lịch sử đăng nhập, phân đoạn mạng, tài khoản quản trị riêng và cơ chế cấp quyền theo thời gian.
+**Hint:** consider blast radius if credentials leak, inherited permissions, login history, network segmentation, dedicated admin accounts, and time-bound privilege elevation.
 
-**Bài tập 3 — Cắt đường tới tài sản quan trọng**
+**Exercise 3 — Severing a path to critical assets**
 
-Một đường giả định đi từ máy trạm người dùng qua máy chủ ứng dụng, secret manager và CI/CD tới workload production. Đề xuất ít nhất ba điểm có thể cắt hoặc giới hạn đường đi. Giải thích bằng chứng nào sẽ chứng minh mỗi biện pháp có hiệu lực.
+A hypothesized path goes from a user workstation through an application server, secret manager, and CI/CD to a production workload. Propose at least three points where the path can be severed or constrained. Explain what evidence proves each measure is effective.
 
-**Gợi ý:** có thể giới hạn quyền máy trạm tới máy chủ, tách workload identity, thu hẹp secret ACL, giới hạn quyền pipeline theo môi trường và yêu cầu phê duyệt triển khai. Cần kiểm tra cả quyền hiệu lực và log từ chối.
+**Hint:** you can restrict workstation access to servers, separate workload identities, narrow secret ACLs, scope pipeline permissions by environment, and require deployment approvals. Verify both effective permissions and denial logs.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Lateral movement path hình thành khi danh tính, quyền, kết nối và quan hệ tin cậy cho phép một điểm bị xâm nhập tiếp cận tài sản khác. Muốn giảm nguy cơ lan rộng, cần mô hình hóa các quan hệ đó thành attack graph có bằng chứng; ưu tiên đường dẫn tới hệ thống định danh, kho bí mật, CI/CD, backup và dữ liệu quan trọng; giới hạn quyền, phân đoạn mạng, bảo vệ credential và giám sát xuyên miền. Bản đồ được kiểm chứng và cập nhật theo thay đổi giúp đội bảo mật nhìn thấy phạm vi ảnh hưởng của một sự cố và xác định nơi cần cắt đường di chuyển ngang.
+Lateral movement paths emerge when identities, permissions, connectivity, and trust relationships allow a compromised point to reach other assets. To reduce propagation risk, model these relationships as an evidence-backed attack graph; prioritize paths leading to identity systems, secret stores, CI/CD, backups, and critical data; restrict permissions, segment networks, protect credentials, and monitor across domains. A verified map updated alongside changes enables security teams to see an incident's blast radius and pinpoint where to sever lateral movement paths.

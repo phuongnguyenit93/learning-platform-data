@@ -1,102 +1,102 @@
-# Virtual host review: rà soát cấu hình máy chủ ảo
+# Virtual host review: reviewing virtual server configurations
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích cách virtual host ánh xạ tên miền và cổng mạng tới website hoặc dịch vụ phía sau.
-- Lập inventory virtual host từ DNS, chứng thư TLS, reverse proxy, web server, load balancer và nền tảng container.
-- Kiểm tra cách hệ thống xử lý `Host`, SNI, tên miền mặc định, alias, wildcard và yêu cầu không khớp.
-- Phát hiện cấu hình cũ, host không có chủ sở hữu, backend lộ ngoài dự kiến và lỗi phân tách tenant.
-- Ghi nhận bằng chứng, ưu tiên rủi ro, khắc phục và xác minh lại trong phạm vi được ủy quyền.
+- Explain how virtual hosts map domain names and network ports to underlying websites or services.
+- Build a virtual host inventory from DNS, TLS certificates, reverse proxies, web servers, load balancers, and container platforms.
+- Test how systems handle `Host`, SNI, default domain names, aliases, wildcards, and unmatched requests.
+- Detect stale configurations, ownerless hosts, unintentionally exposed backends, and tenant isolation errors.
+- Record evidence, prioritize risks, remediate, and re-verify within authorized scope.
 
-## 1. Virtual host và vai trò trong bề mặt tấn công
+## 1. Virtual hosts and their role in the attack surface
 
-Virtual host (máy chủ ảo) là cấu hình cho phép một máy chủ hoặc một địa chỉ IP phục vụ nhiều website hay dịch vụ dựa trên tên host, cổng hoặc thông tin TLS. Ví dụ, `portal.example.test` và `api.example.test` có thể cùng trỏ tới một địa chỉ IP nhưng được định tuyến tới hai backend khác nhau.
+A virtual host is a configuration that allows a single server or IP address to serve multiple websites or services based on hostnames, ports, or TLS information. For example, `portal.example.test` and `api.example.test` can both point to one IP address yet route to two different backends.
 
-Virtual host thường được cấu hình tại:
+Virtual hosts are commonly configured at:
 
-- Web server như Nginx hoặc Apache HTTP Server.
-- Reverse proxy, API gateway, ingress controller hoặc service mesh gateway.
-- Load balancer của cloud hoặc thiết bị mạng.
-- Nền tảng hosting, container platform hoặc dịch vụ web được quản lý.
+- Web servers such as Nginx or Apache HTTP Server.
+- Reverse proxies, API gateways, ingress controllers, or service mesh gateways.
+- Cloud load balancers or network appliances.
+- Hosting platforms, container platforms, or managed web services.
 
-Virtual host là một phần của bề mặt tấn công vì cấu hình sai có thể làm lộ website thử nghiệm, trang quản trị, nội dung mặc định, backend nội bộ hoặc ứng dụng thuộc tenant khác. Một tên miền cũ vẫn còn bản ghi DNS có thể dẫn tới dịch vụ đã ngừng quản lý; một wildcard có thể đưa hostname ngoài dự kiến vào cùng một ứng dụng; một default virtual host quá rộng có thể phục vụ nội dung cho mọi Host không được nhận diện.
+Virtual hosts form part of the attack surface because misconfigurations can expose testing websites, administrative pages, default content, internal backends, or applications belonging to other tenants. A legacy domain with lingering DNS records may still lead to an unmanaged service; an overly broad wildcard may route unexpected hostnames into the same application; an overly permissive default virtual host may serve content for any unrecognized Host.
 
-Rà soát virtual host nhằm trả lời bốn câu hỏi: hệ thống đang phục vụ những hostname nào; mỗi hostname được định tuyến đến đâu; mỗi host được bảo vệ bằng xác thực và TLS ra sao; và hệ thống phản hồi thế nào với hostname không hợp lệ hoặc không còn được quản lý.
+Reviewing virtual hosts answers four questions: which hostnames the system serves; where each hostname routes; how each host is protected with authentication and TLS; and how the system responds to invalid or unmanaged hostnames.
 
-## 2. Phân biệt DNS, Host header và SNI
+## 2. Distinguishing DNS, Host header, and SNI
 
-Ba khái niệm này liên quan nhưng đảm nhiệm các bước khác nhau:
+These three concepts are related but handle different steps:
 
-| Thành phần | Vai trò | Câu hỏi khi rà soát |
+| Component | Role | Review questions |
 |---|---|---|
-| DNS | Phân giải hostname thành địa chỉ IP hoặc alias | Hostname trỏ tới địa chỉ nào? Bản ghi còn cần thiết và có chủ sở hữu không? |
-| HTTP `Host` | Cho máy chủ HTTP biết hostname mà client yêu cầu | Hostname nào được chọn để định tuyến request? Host không hợp lệ có bị từ chối không? |
-| TLS SNI | Cho máy chủ TLS biết tên máy chủ client muốn kết nối trong quá trình bắt tay TLS | Chứng thư nào được trình bày? SNI không khớp có bị xử lý an toàn không? |
+| DNS | Resolves a hostname to an IP address or alias | Which address does the hostname point to? Is the record still needed and owned? |
+| HTTP `Host` | Tells the HTTP server which hostname the client is requesting | Which hostname is selected to route the request? Are invalid Hosts rejected? |
+| TLS SNI | Tells the TLS server which hostname the client wants to connect to during the TLS handshake | Which certificate is presented? Are mismatched SNIs handled safely? |
 
-Với HTTPS, client thường gửi SNI trong TLS handshake trước khi gửi HTTP request có `Host`. Reverse proxy có thể dùng cả hai thông tin để chọn chứng thư và backend. Nếu hai giá trị không nhất quán, kết quả phụ thuộc vào cấu hình từng lớp. Đây là điểm cần kiểm tra vì kiểm tra riêng DNS hoặc chỉ mở trang bằng trình duyệt không thể hiện đầy đủ hành vi định tuyến.
+With HTTPS, the client typically sends SNI during the TLS handshake before sending the HTTP request containing `Host`. A reverse proxy may use both values to choose the certificate and backend. If the two values disagree, the outcome depends on each layer's configuration. This must be tested because checking DNS alone or merely opening the page in a browser does not reveal full routing behavior.
 
-Ví dụ, DNS của `portal.example.test` trỏ tới load balancer. Load balancer chọn chứng thư dựa trên SNI, sau đó chuyển request đến reverse proxy. Reverse proxy đọc HTTP `Host` để chọn virtual host và backend. Ứng dụng lại có thể dùng hostname để tạo liên kết tuyệt đối trong email hoặc redirect. Một lỗi ở bất kỳ lớp nào cũng có thể tạo đường truy cập ngoài dự kiến.
+For example, DNS for `portal.example.test` points to a load balancer. The load balancer selects a certificate based on SNI, then forwards the request to a reverse proxy. The reverse proxy reads HTTP `Host` to choose the virtual host and backend. The application itself may also use the hostname to generate absolute links in emails or redirects. A flaw at any layer can create an unintended access path.
 
-## 3. Rủi ro thường gặp
+## 3. Common risks
 
-| Rủi ro | Tình huống | Tác động có thể xảy ra |
+| Risk | Scenario | Potential impact |
 |---|---|---|
-| Default vhost để lộ nội dung | Host lạ nhận được trang mặc định, thư mục tệp hoặc ứng dụng nội bộ | Tiết lộ thông tin, lộ giao diện quản trị hoặc làm lộ dịch vụ không được công bố |
-| Virtual host cũ | Hostname vẫn hoạt động sau khi ứng dụng hoặc dự án đã ngừng | Truy cập tài nguyên lỗi thời, cấu hình yếu hoặc backend không còn chủ sở hữu |
-| Dangling DNS/CNAME | DNS trỏ tới dịch vụ bên ngoài đã bị gỡ hoặc tài nguyên cloud không còn được cấp | Có nguy cơ bị chiếm quyền hostname nếu nhà cung cấp cho phép đăng ký lại tài nguyên đó |
-| Wildcard quá rộng | Nhiều hostname tùy ý cùng được đưa tới một ứng dụng | Vượt ranh giới tenant, nhận diện sai host hoặc tạo đường truy cập không được dự kiến |
-| Alias không được kiểm soát | `ServerAlias`, hostname phụ hoặc route bổ sung không có inventory | Bỏ sót host thử nghiệm, host cũ hoặc host dùng cho quản trị |
-| Sai lệch Host và SNI | Chứng thư được chọn theo một tên nhưng ứng dụng định tuyến theo tên khác | Định tuyến nhầm, lỗi phân tách tenant hoặc hành vi xác thực không nhất quán |
-| Tin cậy Host header | Ứng dụng dùng Host do client gửi để tạo URL, redirect hoặc liên kết reset mật khẩu | Host header injection, liên kết độc hại hoặc cache poisoning trong cấu hình phù hợp |
-| Backend bị truy cập trực tiếp | Backend có IP/cổng riêng vẫn mở công khai, bỏ qua reverse proxy | Bỏ qua TLS, WAF, xác thực hoặc chính sách giới hạn truy cập tại proxy |
-| Cấu hình TLS không nhất quán | Host thiếu chứng thư phù hợp, dùng chứng thư mặc định hoặc giao thức yếu | Cảnh báo chứng thư, giảm bảo vệ kết nối hoặc lộ hostname qua metadata chứng thư |
-| Tài nguyên thử nghiệm bị công khai | Dev, staging, preview hoặc trang debug được ánh xạ vào host có thể truy cập | Lộ dữ liệu thử nghiệm, cấu hình, endpoint nội bộ hoặc chức năng chưa hoàn thiện |
+| Default vhost exposing content | Unknown Hosts receive a default page, file directory, or internal app | Information disclosure, exposed admin interface, or leaked unadvertised services |
+| Stale virtual host | Hostname remains active after the application or project is retired | Access to outdated resources, weak configs, or ownerless backends |
+| Dangling DNS/CNAME | DNS points to a deleted external service or deprovisioned cloud resource | Risk of hostname takeover if the provider allows re-registering that resource |
+| Overly broad wildcard | Arbitrary hostnames are all routed to one application | Crossed tenant boundaries, misidentified hosts, or unintended access paths |
+| Uncontrolled aliases | `ServerAlias`, secondary hostnames, or extra routes lack inventory | Missed test hosts, legacy hosts, or administrative hosts |
+| Host and SNI mismatch | Certificate is selected by one name while the app routes by another | Misrouting, tenant isolation flaws, or inconsistent authentication behavior |
+| Trusting the Host header | Application uses client-supplied Host to build URLs, redirects, or password reset links | Host header injection, malicious links, or cache poisoning in suitable configs |
+| Direct backend access | Backend IP/port remains publicly open, bypassing the reverse proxy | Bypassing TLS, WAF, authentication, or proxy access restrictions |
+| Inconsistent TLS config | Host lacks a matching certificate, uses a default cert, or enables weak protocols | Certificate warnings, reduced transport protection, or hostname leakage via cert metadata |
+| Exposed test resources | Dev, staging, preview, or debug pages mapped to reachable hosts | Exposure of test data, configs, internal endpoints, or unfinished features |
 
-Không phải mọi hostname phụ đều là lỗi. Rủi ro phụ thuộc vào chủ sở hữu, mục đích, dữ liệu, quyền truy cập, backend và thời hạn tồn tại. Kết quả rà soát cần phân biệt host được phê duyệt với host chưa xác định hoặc đã hết nhu cầu.
+Not every secondary hostname is a flaw. Risk depends on owner, purpose, data, access permissions, backend, and lifespan. Review results must distinguish approved hosts from unidentified or unneeded ones.
 
-## 4. Phạm vi và nguồn dữ liệu cần đối chiếu
+## 4. Scope and data sources to reconcile
 
-Trước khi kiểm tra, xác nhận phạm vi domain, IP, môi trường, tài khoản cloud và hệ thống được phép rà soát. Xác định rõ có bao gồm hostname nội bộ, staging, preview, wildcard, IPv6 và các cổng khác 80/443 hay không. Chỉ thực hiện truy vấn hoặc kiểm thử chủ động trên tài sản thuộc phạm vi được ủy quyền.
+Before testing, confirm the scope of domains, IPs, environments, cloud accounts, and systems authorized for review. Clarify whether internal hostnames, staging, preview, wildcards, IPv6, and ports other than 80/443 are included. Only run queries or active tests on assets within authorized scope.
 
-Không có một nguồn inventory duy nhất luôn đầy đủ. Hãy đối chiếu nhiều nguồn:
+No single inventory source is always complete. Cross-reference multiple sources:
 
-1. **DNS:** zone file, bản ghi A/AAAA/CNAME/ALIAS, wildcard, TTL và lịch sử thay đổi.
-2. **Chứng thư TLS:** danh sách chứng thư được cấp, SAN, hostname, ngày hết hạn, issuer và nơi triển khai.
-3. **Web server và reverse proxy:** `server_name`, `ServerName`, `ServerAlias`, listener, default server, route và upstream.
-4. **Load balancer/API gateway:** listener, rule theo host/path, certificate mapping, backend pool và health check.
-5. **Container/Kubernetes:** Ingress, Gateway API, service, ingress class, annotation và namespace sở hữu.
-6. **Cloud và hosting:** tài nguyên public, custom domain, endpoint được quản lý, CDN, object storage website và trạng thái tài nguyên.
-7. **CMDB và nhóm vận hành:** chủ sở hữu, mục đích nghiệp vụ, phân loại dữ liệu, môi trường và ngày dự kiến ngừng hoạt động.
-8. **Log truy cập:** hostname thực tế nhận request, mã trạng thái, nguồn truy cập và backend đã xử lý.
+1. **DNS:** zone files, A/AAAA/CNAME/ALIAS records, wildcards, TTLs, and change history.
+2. **TLS certificates:** issued certificate lists, SANs, hostnames, expiration dates, issuers, and deployment locations.
+3. **Web servers and reverse proxies:** `server_name`, `ServerName`, `ServerAlias`, listeners, default servers, routes, and upstreams.
+4. **Load balancers/API gateways:** listeners, host/path rules, certificate mappings, backend pools, and health checks.
+5. **Containers/Kubernetes:** Ingress, Gateway API, Services, ingress classes, annotations, and owning namespaces.
+6. **Cloud and hosting:** public resources, custom domains, managed endpoints, CDNs, object storage websites, and resource statuses.
+7. **CMDB and operations teams:** owners, business purposes, data classifications, environments, and planned retirement dates.
+8. **Access logs:** hostnames actually receiving requests, status codes, traffic sources, and handling backends.
 
-Một chứng thư có hostname trong SAN không chứng minh hostname đang hoạt động; một bản ghi DNS cũng không chứng minh backend còn được quản lý. Inventory cần ghi nguồn, thời điểm thu thập và mức độ tin cậy của từng phát hiện.
+A certificate containing a hostname in its SAN does not prove the hostname is active; a DNS record likewise does not prove the backend is still managed. The inventory must record the source, collection timestamp, and confidence level of each finding.
 
-## 5. Quy trình rà soát virtual host
+## 5. Virtual host review workflow
 
-### Bước 1 — Xác định phạm vi và chủ sở hữu
+### Step 1 — Confirm scope and ownership
 
-Ghi rõ domain gốc, hostname, dải IP, môi trường, cổng, nền tảng và người phê duyệt. Xác nhận giới hạn kiểm thử, thời gian thực hiện, nguồn truy cập được phép và quy trình báo cáo sự cố nếu phát hiện dữ liệu nhạy cảm. Không tự mở rộng sang domain của bên thứ ba chỉ vì nó xuất hiện trong chứng thư hoặc bản ghi tham chiếu.
+Specify root domains, hostnames, IP ranges, environments, ports, platforms, and approvers. Confirm testing limits, execution windows, allowed source networks, and incident reporting procedures if sensitive data is discovered. Do not automatically expand to third-party domains merely because they appear in certificates or reference records.
 
-### Bước 2 — Lập inventory hostname
+### Step 2 — Build a hostname inventory
 
-Thu thập hostname từ DNS, chứng thư, cấu hình server/proxy, load balancer, Ingress và CMDB. Chuẩn hóa tên miền (chữ thường, dấu chấm cuối nếu có, wildcard và alias), loại bỏ bản ghi trùng nhưng vẫn giữ nguồn gốc. Với mỗi hostname, ghi nhận tối thiểu:
+Collect hostnames from DNS, certificates, server/proxy configurations, load balancers, Ingress, and CMDB. Normalize domain names (lowercase, trailing dot if applicable, wildcards, and aliases), deduplicating records while preserving provenance. For each hostname, record at minimum:
 
-- Hostname đầy đủ và các alias/wildcard liên quan.
-- Bản ghi DNS, địa chỉ IPv4/IPv6, CNAME đích và TTL.
-- Cổng, giao thức, chứng thư TLS và thời hạn chứng thư.
-- Virtual host hoặc rule định tuyến, backend/upstream và môi trường.
-- Chủ sở hữu kỹ thuật, chủ sở hữu nghiệp vụ, mục đích và phân loại dữ liệu.
-- Trạng thái: đang dùng, thử nghiệm, chuẩn bị ngừng, đã ngừng hoặc chưa xác định.
+- Full hostname and related aliases/wildcards.
+- DNS records, IPv4/IPv6 addresses, CNAME targets, and TTLs.
+- Ports, protocols, TLS certificates, and certificate expiration.
+- Virtual host or routing rule, backend/upstream, and environment.
+- Technical owner, business owner, purpose, and data classification.
+- Status: active, testing, slated for retirement, retired, or undetermined.
 
-So sánh các nguồn để tìm hostname chỉ xuất hiện trong một nguồn, chẳng hạn có DNS nhưng không có chủ sở hữu, có chứng thư nhưng không thấy cấu hình hiện hành, hoặc có vhost nhưng không có bản ghi DNS được công bố. Những khác biệt này là đầu mối điều tra, chưa phải kết luận lỗi.
+Compare sources to find hostnames appearing in only one source—for example, having DNS without an owner, a certificate without an active config, or a vhost without published DNS records. These discrepancies are investigation leads, not yet conclusions of defects.
 
-### Bước 3 — Kiểm tra phân giải DNS và đích đến
+### Step 3 — Verify DNS resolution and targets
 
-Xác minh hostname trỏ tới địa chỉ dự kiến và kiểm tra cả A, AAAA, CNAME khi thuộc phạm vi. Với CNAME tới nhà cung cấp bên ngoài, xác nhận tài nguyên đích còn tồn tại và thuộc tài khoản được quản lý. Kiểm tra wildcard có cần thiết không và có bao phủ tên ngoài dự kiến không.
+Verify hostnames point to expected addresses and inspect A, AAAA, and CNAME records when in scope. For CNAMEs pointing to external providers, confirm the target resource still exists and belongs to a managed account. Check whether wildcards are necessary and whether they cover unintended names.
 
-Ví dụ truy vấn DNS cho một hostname được phê duyệt:
+Example DNS queries for an approved hostname:
 
 ```bash
 dig +short portal.example.test A
@@ -104,62 +104,62 @@ dig +short portal.example.test AAAA
 dig +short portal.example.test CNAME
 ```
 
-Nếu phát hiện CNAME trỏ tới tài nguyên đã bị xóa, không tự đăng ký hoặc chiếm lại tài nguyên đó để thử. Ghi lại bản ghi, nhà cung cấp, trạng thái tài nguyên và chuyển cho chủ sở hữu DNS/cloud xử lý theo quy trình. Xóa hoặc cập nhật bản ghi sau khi xác nhận phụ thuộc và tác động nghiệp vụ.
+If a CNAME points to a deleted resource, do not register or claim that resource yourself as a test. Document the record, provider, and resource state, and hand off to the DNS/cloud owner per process. Remove or update the record after verifying dependencies and business impact.
 
-### Bước 4 — Kiểm tra phản hồi theo Host và SNI
+### Step 4 — Test responses by Host and SNI
 
-Thực hiện kiểm tra ở mức độ phù hợp với phạm vi. Với mỗi hostname, xác nhận chứng thư, mã trạng thái, redirect, tiêu đề phản hồi, nội dung trang và backend dự kiến. Kiểm tra hostname không tồn tại có bị từ chối hoặc trả về trang an toàn hay bị đưa vào website khác.
+Perform checks at a depth appropriate to scope. For each hostname, confirm the certificate, status code, redirects, response headers, page content, and expected backend. Test whether nonexistent hostnames are rejected or return a safe page rather than being routed to another website.
 
-Ví dụ kết nối tới một IP đã được phê duyệt trong khi vẫn dùng hostname hợp lệ:
+Example connecting to an approved IP while keeping a valid hostname:
 
 ```bash
 curl --resolve portal.example.test:443:192.0.2.10 -i https://portal.example.test/
 ```
 
-Ví dụ giữ SNI là `portal.example.test` nhưng gửi HTTP Host khác để quan sát quy tắc định tuyến:
+Example keeping SNI as `portal.example.test` while sending a different HTTP Host to observe routing rules:
 
 ```bash
 curl --resolve portal.example.test:443:192.0.2.10 -H "Host: unknown.example.test" -i https://portal.example.test/
 ```
 
-Địa chỉ `192.0.2.10` thuộc dải dành cho tài liệu; thay bằng IP thử nghiệm đã được phê duyệt. Lệnh thứ hai chỉ dùng trong kiểm thử có kiểm soát. Kết quả cần được diễn giải cùng log proxy và cấu hình, vì CDN hoặc gateway có thể thay đổi Host trước khi chuyển tiếp.
+The address `192.0.2.10` belongs to the documentation range; replace with an approved test IP. Use the second command only in controlled testing. Interpret results alongside proxy logs and configurations, as CDNs or gateways may alter Host before forwarding.
 
-Có thể kiểm tra chứng thư được trình bày cho SNI cụ thể bằng:
+You can inspect the certificate presented for a specific SNI using:
 
 ```bash
 openssl s_client -connect 192.0.2.10:443 -servername portal.example.test -brief
 ```
 
-Không tắt xác minh chứng thư để biến một kết nối lỗi thành kết quả đạt. Nếu cần kiểm tra trường hợp SNI/Host không khớp, ghi rõ giá trị từng trường và xác nhận bằng log ở lớp TLS, proxy và ứng dụng.
+Do not disable certificate verification to turn a failed connection into a pass. If testing SNI/Host mismatch cases is required, record exact values for each field and verify via logs at the TLS, proxy, and application layers.
 
-### Bước 5 — Rà soát cấu hình server và proxy
+### Step 5 — Review server and proxy configuration
 
-Kiểm tra các điểm sau:
+Check the following items:
 
-- Mỗi hostname có `server_name`, `ServerName` hoặc host rule rõ ràng; alias chỉ gồm tên đã phê duyệt.
-- Default virtual host có hành vi từ chối an toàn, không để lộ trang mặc định, thư mục hoặc ứng dụng nội bộ.
-- Wildcard được giới hạn theo nhu cầu; không đưa mọi hostname tùy ý vào một tenant hoặc backend nhạy cảm.
-- HTTP được chuyển hướng tới HTTPS theo chính sách; chứng thư và cấu hình TLS phù hợp cho từng hostname.
-- Backend chỉ nhận lưu lượng từ proxy/gateway được tin cậy nếu thiết kế yêu cầu; cổng quản trị và cổng nội bộ không bị mở công khai.
-- Header chuyển tiếp như `X-Forwarded-Host`, `X-Forwarded-Proto` và `Forwarded` chỉ được tin cậy khi đến từ proxy đã xác thực.
-- Ứng dụng kiểm tra Host theo allowlist và dùng public origin đã cấu hình để tạo URL nhạy cảm.
-- Route tới admin, debug, health, metrics và endpoint nội bộ có xác thực hoặc giới hạn mạng phù hợp.
-- Không bật directory listing, trang lỗi chi tiết, server status hoặc banner tiết lộ thông tin không cần thiết.
-- Cấu hình không còn tham chiếu hostname, upstream, chứng thư hoặc secret đã hết hạn.
+- Each hostname has an explicit `server_name`, `ServerName`, or host rule; aliases include only approved names.
+- The default virtual host has safe rejection behavior, avoiding exposing default pages, directories, or internal apps.
+- Wildcards are scoped to necessity; arbitrary hostnames are not routed to sensitive tenants or backends.
+- HTTP redirects to HTTPS per policy; certificates and TLS settings match each hostname.
+- Backends accept traffic only from trusted proxies/gateways if required by design; admin and internal ports are not publicly exposed.
+- Forwarding headers such as `X-Forwarded-Host`, `X-Forwarded-Proto`, and `Forwarded` are trusted only when originating from authenticated proxies.
+- Applications validate Host against an allowlist and use configured public origins when generating sensitive URLs.
+- Routes to admin, debug, health, metrics, and internal endpoints have appropriate authentication or network restrictions.
+- Directory listings, verbose error pages, server status pages, or unnecessary informational banners are disabled.
+- Configurations do not still reference expired hostnames, upstreams, certificates, or secrets.
 
-Với Nginx, có thể xem danh sách server block và listener bằng cấu hình hiệu lực. Lệnh `nginx -T` xuất toàn bộ cấu hình, vì vậy chỉ chạy với quyền phù hợp và lưu/hiển thị kết quả ở nơi được kiểm soát; cần che secret trước khi chia sẻ.
+For Nginx, you can inspect the effective server blocks and listeners via the active configuration. `nginx -T` dumps the entire configuration, so run it only with appropriate privileges and store/display output in a controlled location; redact secrets before sharing.
 
 ```bash
 nginx -T
 ```
 
-Với Apache HTTP Server, `apachectl -S` hiển thị cách ánh xạ virtual host theo địa chỉ và cổng:
+For Apache HTTP Server, `apachectl -S` displays how virtual hosts map by address and port:
 
 ```bash
 apachectl -S
 ```
 
-Ví dụ cấu hình Nginx minh họa một default vhost từ chối hostname không được nhận diện:
+Example Nginx configuration illustrating a default vhost rejecting unrecognized hostnames:
 
 ```nginx
 server {
@@ -179,13 +179,13 @@ server {
 server {
     listen 443 ssl;
     server_name portal.example.test;
-    # Cấu hình TLS và proxy tới backend đã được phê duyệt
+    # Approved TLS configuration and proxy to backend
 }
 ```
 
-`444` là mã phản hồi riêng của Nginx để đóng kết nối. Tổ chức có thể chọn phản hồi khác theo kiến trúc, miễn là hostname không hợp lệ không được phục vụ nội dung nhạy cảm. Default TLS vhost vẫn cần chứng thư phù hợp với chính sách triển khai.
+`444` is an Nginx-specific response code that closes the connection. Organizations may choose another response suited to their architecture, provided invalid hostnames are not served sensitive content. The default TLS vhost still requires a certificate aligned with deployment policy.
 
-Với Apache, cần xác định virtual host mặc định cho từng cặp địa chỉ/cổng; thứ tự khai báo có thể ảnh hưởng host được chọn khi không có tên khớp. Một default vhost minh họa có thể từ chối truy cập:
+For Apache, identify the default virtual host for each address/port pair; declaration order can affect which host is selected when no name matches. An illustrative default vhost can deny access:
 
 ```apache
 <VirtualHost *:443>
@@ -199,101 +199,101 @@ Với Apache, cần xác định virtual host mặc định cho từng cặp đ�
 </VirtualHost>
 ```
 
-Đây là ví dụ cấu trúc, cần điều chỉnh theo phiên bản Apache, cách quản lý chứng thư và cấu hình hiện hữu. Không sao chép trực tiếp vào production mà chưa review và kiểm thử.
+This is a structural example that must be adapted to the Apache version, certificate management approach, and existing configuration. Do not copy directly to production without review and testing.
 
-### Bước 6 — Kiểm tra ranh giới ứng dụng và tenant
+### Step 6 — Check application and tenant boundaries
 
-Nếu nhiều hostname cùng phục vụ một ứng dụng, xác minh host được ánh xạ tới đúng tenant, dữ liệu và quyền. Thử nghiệm với tài khoản kiểm thử được cấp phép để bảo đảm thay đổi Host không làm lộ dữ liệu của tenant khác. Kiểm tra các luồng tạo URL tuyệt đối, redirect, email xác thực, liên kết đặt lại mật khẩu và cache.
+If multiple hostnames serve one application, verify each host maps to the correct tenant, data, and permissions. Test with authorized test accounts to ensure altering Host does not expose another tenant's data. Check flows that construct absolute URLs, redirects, verification emails, password reset links, and caches.
 
-Ứng dụng không nên lấy hostname tùy ý từ request để tạo liên kết bảo mật. Dùng danh sách hostname công khai đã cấu hình cho từng môi trường; nếu có proxy phía trước, chỉ chấp nhận forwarded header từ proxy đáng tin cậy. Cache cần phân biệt host/tenant trong cache key khi nội dung phụ thuộc hostname.
+Applications should not take arbitrary hostnames from requests to generate security-sensitive links. Use configured public hostnames per environment; if fronted by a proxy, accept forwarded headers only from trusted proxies. Caches must include host/tenant in cache keys when content depends on the hostname.
 
-### Bước 7 — Đánh giá host cũ và tài nguyên không còn chủ sở hữu
+### Step 7 — Evaluate legacy hosts and ownerless resources
 
-Đối chiếu ngày thay đổi DNS, ngày hết hạn chứng thư, log truy cập, trạng thái backend và thông tin chủ sở hữu. Với hostname không có traffic, vẫn cần kiểm tra phụ thuộc theo lịch tác vụ, webhook, đối tác hoặc client cũ trước khi gỡ. Với tài nguyên cloud đã bị xóa, xử lý theo quy trình của nhà cung cấp để tránh dangling DNS.
+Cross-check DNS modification dates, certificate expiration dates, access logs, backend states, and owner info. For hostnames with no traffic, still check dependencies on scheduled jobs, webhooks, partners, or legacy clients before removal. For deleted cloud resources, follow provider procedures to prevent dangling DNS.
 
-Gán cho mỗi host một trạng thái và hành động: giữ lại, giới hạn truy cập, chuyển hướng, gỡ cấu hình, xóa DNS hoặc điều tra thêm. Mọi thao tác gỡ cần có chủ sở hữu xác nhận và kế hoạch rollback.
+Assign each host a status and action: keep, restrict access, redirect, remove config, delete DNS, or investigate further. Any removal operation requires owner confirmation and a rollback plan.
 
-### Bước 8 — Khắc phục và xác minh lại
+### Step 8 — Remediate and re-verify
 
-Ưu tiên theo mức độ phơi lộ, độ nhạy dữ liệu, khả năng truy cập công khai và mức chắc chắn của bằng chứng. Khắc phục có thể gồm gỡ host không cần thiết, thu hẹp alias, sửa DNS, đóng backend public, đặt default vhost an toàn, sửa quy tắc TLS, giới hạn admin route hoặc sửa cách ứng dụng tin cậy Host.
+Prioritize by exposure level, data sensitivity, public reachability, and evidence certainty. Remediation may include removing unneeded hosts, narrowing aliases, fixing DNS, closing public backends, setting safe default vhosts, fixing TLS rules, restricting admin routes, or fixing how applications trust Host.
 
-Sau thay đổi, lặp lại đúng phép kiểm tra đã phát hiện vấn đề: hostname hợp lệ phải đến đúng backend; hostname lạ phải bị từ chối; chứng thư đúng với SNI; Host không được phép không thể truy cập tenant hoặc nội dung khác; backend không thể bị truy cập vòng qua proxy. Kiểm tra log và giám sát sau triển khai để xác nhận không có tác động phụ.
+After changes, repeat the exact checks that uncovered the issue: valid hostnames must reach the right backend; unknown hostnames must be rejected; certificates match SNI; unauthorized Hosts cannot access other tenants or content; backends cannot be accessed bypassing the proxy. Check logs and monitoring post-deployment to confirm no side effects.
 
-## 6. Ví dụ tình huống
+## 6. Example scenario
 
-Một tổ chức có `portal.example.test` và `admin.example.test` cùng trỏ tới một load balancer. `portal` được công bố cho khách hàng; `admin` chỉ dành cho nhân viên qua VPN. Trong một lần rà soát, nhóm phát hiện thêm `old-admin.example.test` trong chứng thư cũ và cấu hình reverse proxy vẫn còn alias này. Host cũ trả về cùng backend quản trị, nhưng rule giới hạn mạng chỉ được áp dụng cho `admin.example.test`.
+An organization has `portal.example.test` and `admin.example.test` both pointing to one load balancer. `portal` is exposed to customers; `admin` is restricted to employees over VPN. During a review, the team discovers `old-admin.example.test` in an older certificate and still present as an alias in the reverse proxy configuration. The old host routes to the same administrative backend, yet the network restriction rule applies only to `admin.example.test`.
 
-Nhóm xác minh phát hiện theo các bước:
+The team verifies the finding in these steps:
 
-1. Đối chiếu DNS, chứng thư, cấu hình proxy và CMDB; xác nhận `old-admin` không còn chủ sở hữu nghiệp vụ.
-2. Kiểm tra log để tìm request gần đây và xác định host cũ có được client hoặc tích hợp nội bộ sử dụng không.
-3. Kiểm tra rule truy cập theo từng hostname; xác nhận alias cũ bỏ qua giới hạn VPN.
-4. Thông báo chủ sở hữu ứng dụng, lập kế hoạch gỡ alias và cập nhật DNS sau khi kiểm tra phụ thuộc.
-5. Triển khai thay đổi, kiểm tra lại host cũ bị từ chối, host quản trị hợp lệ vẫn yêu cầu VPN và portal công khai vẫn hoạt động.
-6. Cập nhật inventory, chứng thư và quy trình ngừng host để tránh alias cũ bị bỏ quên.
+1. Cross-check DNS, certificates, proxy config, and CMDB; confirm `old-admin` no longer has a business owner.
+2. Inspect logs for recent requests to determine whether clients or internal integrations use the old host.
+3. Inspect access rules per hostname; confirm the legacy alias bypasses the VPN restriction.
+4. Notify the application owner and plan alias removal and DNS update after checking dependencies.
+5. Deploy changes, re-verify the legacy host is rejected, the valid admin host still requires VPN, and the public portal still operates.
+6. Update inventory, certificates, and host retirement procedures so legacy aliases are not left behind.
 
-Phát hiện này là lỗi phân tách chính sách theo hostname. Chỉ xóa DNS sẽ chưa đủ nếu alias vẫn tồn tại trong proxy hoặc backend; cần kiểm tra toàn bộ chuỗi định tuyến.
+This finding is a hostname-based policy separation flaw. Deleting DNS alone would be insufficient if the alias remained in the proxy or backend; the entire routing chain must be reviewed.
 
-## 7. Ghi nhận kết quả và ưu tiên rủi ro
+## 7. Documenting results and prioritizing risk
 
-| Mức ưu tiên | Ví dụ | Hướng xử lý |
+| Priority | Example | Handling direction |
 |---|---|---|
-| Khẩn cấp | Host công khai truy cập được admin/backend nhạy cảm hoặc dữ liệu tenant khác | Giới hạn truy cập ngay, phối hợp chủ sở hữu, bảo toàn log và đánh giá khả năng truy cập dữ liệu |
-| Cao | Default vhost hoặc hostname cũ làm lộ ứng dụng nội bộ; backend bỏ qua proxy bảo vệ | Chặn đường truy cập, sửa route/firewall và xác minh lại từ các điểm mạng liên quan |
-| Trung bình | DNS/CNAME không còn chủ sở hữu, alias không được kiểm kê hoặc chứng thư không khớp | Xác minh phụ thuộc, phân công chủ sở hữu và gỡ/sửa theo kế hoạch có kiểm soát |
-| Thấp | Metadata hoặc banner tiết lộ thông tin không nhạy cảm, không tạo đường truy cập bổ sung | Đưa vào backlog hardening và theo dõi thời hạn xử lý |
+| Critical | Public host can access sensitive admin/backend or other tenant data | Restrict access immediately, coordinate with owner, preserve logs, and assess potential data exposure |
+| High | Default vhost or legacy hostname exposes internal app; backend bypasses protective proxy | Block access path, fix routes/firewalls, and re-verify from relevant network vantage points |
+| Medium | Ownerless DNS/CNAME, uninventoried alias, or mismatched certificate | Verify dependencies, assign owner, and remove/fix per controlled plan |
+| Low | Metadata or banner discloses non-sensitive info without creating extra access paths | Place in hardening backlog and track remediation SLA |
 
-Mỗi phát hiện nên có hostname, địa chỉ/cổng, nguồn bằng chứng, thời điểm, request mẫu đã làm sạch, cấu hình liên quan, tác động, mức độ tin cậy, chủ sở hữu, khuyến nghị và kết quả retest. Không đưa cookie, token, dữ liệu cá nhân hoặc nội dung bí mật vào báo cáo.
+Each finding should include hostname, address/port, evidence source, timestamp, sanitized sample requests, relevant configurations, impact, confidence level, owner, recommendations, and retest results. Do not include cookies, tokens, personal data, or secret content in reports.
 
-## 8. Biện pháp duy trì an toàn
+## 8. Controls to maintain security
 
-- Duy trì một inventory hostname có chủ sở hữu và ngày rà soát gần nhất.
-- Đồng bộ thay đổi DNS, chứng thư, load balancer, reverse proxy và Ingress với quy trình quản lý thay đổi.
-- Đặt default vhost từ chối an toàn cho từng listener; không dựa vào nội dung mặc định của nhà cung cấp.
-- Giới hạn wildcard và alias; yêu cầu phê duyệt cho hostname mới và có thời hạn cho preview/staging.
-- Kiểm tra định kỳ dangling DNS, CNAME tới tài nguyên đã xóa và hostname không có chủ sở hữu.
-- Tự động đối chiếu DNS, chứng thư, cấu hình proxy và CMDB; cảnh báo khi xuất hiện host mới hoặc host biến mất khỏi nguồn quản lý.
-- Chỉ tin cậy Host/forwarded header từ proxy được xác thực; dùng allowlist hostname trong ứng dụng.
-- Giới hạn truy cập trực tiếp tới backend; buộc lưu lượng đi qua lớp bảo vệ đã thiết kế.
-- Rà soát lại virtual host sau khi đổi domain, di chuyển cloud, thay load balancer, tách tenant hoặc ngừng dịch vụ.
+- Maintain a hostname inventory with owners and last review dates.
+- Synchronize DNS, certificate, load balancer, reverse proxy, and Ingress changes with change management.
+- Configure a safe-deny default vhost on every listener; do not rely on vendor default content.
+- Restrict wildcards and aliases; require approval for new hostnames and expiration dates for preview/staging.
+- Periodically check for dangling DNS, CNAMEs pointing to deleted resources, and ownerless hostnames.
+- Automatically reconcile DNS, certificates, proxy configs, and CMDB; alert when new hosts appear or disappear from managed sources.
+- Trust Host/forwarded headers only from authenticated proxies; use a hostname allowlist in applications.
+- Restrict direct backend access; force traffic through designed protective layers.
+- Re-review virtual hosts after domain changes, cloud migrations, load balancer replacements, tenant splits, or service retirements.
 
-## 9. Checklist rà soát
+## 9. Review checklist
 
-- [ ] Phạm vi domain, IP, cổng, môi trường và quyền kiểm thử đã được xác nhận.
-- [ ] Inventory hostname được đối chiếu giữa DNS, chứng thư, proxy, load balancer, Ingress và CMDB.
-- [ ] Mỗi hostname có chủ sở hữu, mục đích, backend và trạng thái vòng đời.
-- [ ] A, AAAA, CNAME, wildcard và tài nguyên đích được xác minh.
-- [ ] Default vhost từ chối hostname không hợp lệ và không để lộ nội dung.
-- [ ] Host và SNI được kiểm tra riêng; chứng thư khớp hostname dự kiến.
-- [ ] Alias, wildcard và route không tạo đường truy cập ngoài dự kiến.
-- [ ] Backend, cổng quản trị, debug và metrics được giới hạn phù hợp.
-- [ ] Ứng dụng chỉ tin cậy Host/forwarded header từ nguồn hợp lệ.
-- [ ] Luồng tenant, redirect, URL nhạy cảm và cache được kiểm tra.
-- [ ] Host cũ/dangling DNS có chủ sở hữu xử lý và kế hoạch gỡ an toàn.
-- [ ] Các phát hiện đã được khắc phục, retest và cập nhật inventory.
+- [ ] Scope of domains, IPs, ports, environments, and testing authorization is confirmed.
+- [ ] Hostname inventory is reconciled across DNS, certificates, proxies, load balancers, Ingress, and CMDB.
+- [ ] Each hostname has an owner, purpose, backend, and lifecycle status.
+- [ ] A, AAAA, CNAME, wildcards, and target resources are verified.
+- [ ] Default vhost rejects invalid hostnames and exposes no content.
+- [ ] Host and SNI are tested separately; certificates match expected hostnames.
+- [ ] Aliases, wildcards, and routes do not create unintended access paths.
+- [ ] Backends, administrative ports, debug, and metrics are appropriately restricted.
+- [ ] Applications trust Host/forwarded headers only from valid sources.
+- [ ] Tenant flows, redirects, sensitive URLs, and caches are checked.
+- [ ] Legacy hosts/dangling DNS have assigned remediation owners and safe removal plans.
+- [ ] Findings are remediated, retested, and reflected in the inventory.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to avoid
 
-**Chỉ kiểm tra DNS.** DNS không thể hiện đầy đủ virtual host, alias, default server hoặc backend. Cần đối chiếu cấu hình proxy và phản hồi HTTP/TLS.
+**Checking only DNS.** DNS does not fully reveal virtual hosts, aliases, default servers, or backends. Cross-check proxy configurations and HTTP/TLS responses.
 
-**Chỉ mở hostname chính trên trình duyệt.** Cách này bỏ qua host phụ, wildcard, hostname lạ và tình huống Host/SNI không khớp. Cần kiểm tra từng loại route trong phạm vi được phép.
+**Only opening the main hostname in a browser.** This misses secondary hosts, wildcards, unknown hostnames, and Host/SNI mismatch scenarios. Test each route type within authorized scope.
 
-**Cho rằng hostname không có traffic là có thể xóa ngay.** Nó có thể được dùng bởi webhook, tác vụ định kỳ hoặc tích hợp đối tác. Xác minh phụ thuộc và chủ sở hữu trước khi gỡ.
+**Assuming a zero-traffic hostname can be deleted immediately.** It may be used by webhooks, scheduled jobs, or partner integrations. Verify dependencies and owners before removal.
 
-**Chỉ xóa bản ghi DNS.** Alias hoặc route có thể còn ở load balancer, proxy và backend; tài nguyên đích cũng có thể chưa được giải phóng an toàn. Rà soát toàn bộ chuỗi định tuyến.
+**Deleting only the DNS record.** Aliases or routes may remain in load balancers, proxies, and backends; target resources may also not yet be safely released. Review the entire routing chain.
 
-**Tin cậy mọi Host header hoặc forwarded header.** Client có thể kiểm soát Host; forwarded header chỉ đáng tin khi được ghi bởi proxy đã xác thực và các header từ client đã được xử lý đúng.
+**Trusting every Host header or forwarded header.** Clients can control Host; forwarded headers are trustworthy only when written by an authenticated proxy and client-supplied headers are properly handled.
 
-**Dùng một default vhost để phục vụ mọi yêu cầu.** Cách này có thể làm lộ nội dung hoặc dẫn request tới ứng dụng không đúng. Default vhost cần có hành vi từ chối rõ ràng.
+**Using a default vhost to serve all requests.** This can leak content or route requests to the wrong application. Default vhosts need explicit rejection behavior.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. DNS, HTTP Host và TLS SNI khác nhau ở bước nào trong quá trình kết nối?
-2. Vì sao inventory virtual host cần kết hợp DNS, chứng thư, cấu hình proxy và CMDB?
-3. Một hostname không còn traffic nhưng vẫn trỏ tới tài nguyên cloud đã xóa cần được xử lý ra sao?
-4. Làm thế nào để xác minh Host header không thể đưa request vào backend hoặc tenant ngoài dự kiến?
-5. Những phép kiểm tra nào cần lặp lại sau khi sửa default vhost hoặc gỡ alias cũ?
+1. At which step of the connection process do DNS, HTTP Host, and TLS SNI differ?
+2. Why does a virtual host inventory need to combine DNS, certificates, proxy configurations, and CMDB?
+3. How should a hostname with no remaining traffic that still points to a deleted cloud resource be handled?
+4. How do you verify the Host header cannot route requests into unintended backends or tenants?
+5. Which checks must be repeated after fixing a default vhost or removing a legacy alias?
 
-## Kết luận
+## Conclusion
 
-Virtual host quyết định hostname nào được phục vụ, chứng thư nào được trình bày và request đi tới backend nào. Rà soát hiệu quả cần đối chiếu inventory DNS, TLS và cấu hình định tuyến; kiểm tra Host, SNI, default vhost, alias, wildcard, backend và ranh giới tenant; sau đó khắc phục và retest toàn bộ đường truy cập liên quan. Duy trì chủ sở hữu cho từng hostname giúp giảm dịch vụ cũ, route ngoài dự kiến và khoảng trống trong quản lý bề mặt tấn công.
+Virtual hosts determine which hostnames are served, which certificates are presented, and which backends receive requests. Effective review requires reconciling DNS, TLS, and routing inventories; testing Host, SNI, default vhosts, aliases, wildcards, backends, and tenant boundaries; and remediating and retesting all related access paths. Maintaining ownership for every hostname helps reduce legacy services, unintended routes, and gaps in attack surface management.

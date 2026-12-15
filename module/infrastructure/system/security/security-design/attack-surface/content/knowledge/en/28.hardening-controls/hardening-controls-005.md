@@ -1,158 +1,158 @@
-# Xác thực dữ liệu đầu vào
+# Input Validation
 
-> Chương: Hardening controls  
-> Đề bài: Input validation
+> Chapter: Hardening controls  
+> Topic: Input validation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của input validation trong việc bảo vệ ranh giới giữa dữ liệu không tin cậy và logic ứng dụng.
-- Thiết kế quy tắc allowlist cho kiểu dữ liệu, định dạng, độ dài, miền giá trị và cấu trúc.
-- Phân biệt validation, parsing, canonicalization, sanitization, output encoding và authorization.
-- Thực hiện kiểm tra ở server trước khi dữ liệu gây side effect hoặc đi vào hệ thống downstream.
-- Xử lý an toàn dữ liệu lồng nhau, file upload, URL, Unicode và các định dạng đặc thù.
-- Giới hạn kích thước, độ sâu, số lượng và thời gian xử lý để giảm nguy cơ tiêu thụ tài nguyên.
-- Xây dựng kiểm thử positive, negative, boundary, fuzz và regression cho các điểm tiếp nhận dữ liệu.
+- Explain the role of input validation in protecting the boundary between untrusted data and application logic.
+- Design allowlist rules for data types, formats, lengths, value ranges, and structures.
+- Distinguish validation, parsing, canonicalization, sanitization, output encoding, and authorization.
+- Perform server-side checks before data causes side effects or enters downstream systems.
+- Safely handle nested data, file uploads, URLs, Unicode, and specialized formats.
+- Restrict size, depth, quantity, and processing time to mitigate resource consumption risks.
+- Build positive, negative, boundary, fuzz, and regression tests for data ingestion points.
 
-## 1. Input validation là gì?
+## 1. What Is Input Validation?
 
-Input validation (xác thực dữ liệu đầu vào) là quá trình kiểm tra dữ liệu nhận từ bên ngoài có đáp ứng hợp đồng kỹ thuật và quy tắc nghiệp vụ mà ứng dụng cho phép hay không. Nguồn dữ liệu không tin cậy gồm request từ trình duyệt, API client, đối tác, message queue, file upload, webhook, dữ liệu import, biến môi trường và kết quả từ hệ thống khác.
+Input validation is the process of checking whether data received from external sources conforms to the technical contract and business rules permitted by the application. Untrusted data sources include browser requests, API clients, partners, message queues, file uploads, webhooks, imported data, environment variables, and results from other systems.
 
-Ứng dụng không thể giả định dữ liệu đã hợp lệ chỉ vì giao diện người dùng có kiểm tra. Caller có thể bỏ qua giao diện, gửi request trực tiếp, thay đổi tham số, phát lại message hoặc tạo payload khác với tài liệu. Vì vậy, validation phải được thực hiện tại server hoặc ranh giới tin cậy nơi dữ liệu được tiếp nhận.
+Applications cannot assume data is valid merely because the user interface performs checks. Callers can bypass the UI, send requests directly, alter parameters, replay messages, or craft payloads differing from documentation. Therefore, validation must occur on the server or at the trust boundary where data is received.
 
-Ví dụ, một API nhận số lượng sản phẩm. Giao diện có thể chỉ cho phép số nguyên từ 1 đến 20, nhưng caller có thể gửi `-5`, `999999999`, chuỗi `"many"`, số thập phân hoặc trường `isAdmin` ngoài hợp đồng. Server cần xác minh kiểu, miền giá trị, cấu trúc và quyền thay đổi trường trước khi xử lý.
+For example, an API accepts product quantity. The UI may allow only integers from 1 to 20, yet a caller can send `-5`, `999999999`, the string `"many"`, decimals, or an out-of-contract `isAdmin` field. The server must verify type, range, structure, and field modification permissions before processing.
 
-Input validation giúp:
+Input validation helps:
 
-- Từ chối dữ liệu sai định dạng trước khi parser hoặc logic xử lý sâu hơn.
-- Giảm nguy cơ injection, parser confusion, mass assignment và lỗi xử lý dữ liệu.
-- Giới hạn tiêu thụ CPU, bộ nhớ, dung lượng lưu trữ và số kết nối.
-- Bảo vệ invariant nghiệp vụ và tính toàn vẹn dữ liệu.
-- Tạo hợp đồng rõ ràng giữa producer và consumer.
-- Cải thiện khả năng quan sát thông qua lỗi validation có cấu trúc.
+- Reject malformed data before parsers or deeper logic process it.
+- Reduce risks of injection, parser confusion, mass assignment, and data processing errors.
+- Limit consumption of CPU, memory, storage, and connections.
+- Protect business invariants and data integrity.
+- Establish clear contracts between producers and consumers.
+- Improve observability through structured validation errors.
 
-Validation là một lớp phòng vệ. Nó không thay thế parameterized query, output encoding, authorization, kiểm soát file, chống SSRF hoặc xử lý nghiệp vụ an toàn.
+Validation is one layer of defense. It does not replace parameterized queries, output encoding, authorization, file controls, SSRF defenses, or safe business processing.
 
-## 2. Xác định ranh giới tin cậy và nguồn đầu vào
+## 2. Identifying Trust Boundaries and Input Sources
 
-Trước khi thiết kế quy tắc, liệt kê nơi dữ liệu đi vào hệ thống và đường đi tiếp theo.
+Before designing rules, list where data enters the system and its subsequent path.
 
-| Nguồn | Ví dụ | Kiểm tra cần xem xét |
+| Source | Example | Checks to Consider |
 |---|---|---|
-| HTTP request | Path, query, header, cookie, body | Kiểu, định dạng, độ dài, content type, số lượng |
-| API đối tác | Webhook, callback, batch API | Schema, chữ ký, replay, giới hạn và contract |
-| Message queue | JSON event, binary message | Schema, version, kích thước, producer identity |
-| File upload | Ảnh, PDF, CSV, archive | Size, file type, parser, malware, decompression |
-| Import dữ liệu | CSV, XML, spreadsheet | Encoding, delimiter, số cột, số hàng, giá trị |
-| CLI/job | Tham số, file cấu hình, environment | Allowlist, kiểu, path, quyền truy cập |
-| Database/legacy system | Record cũ, dữ liệu đồng bộ | Migration, nullability, encoding, dữ liệu lịch sử |
-| Service nội bộ | Response từ downstream | Không mặc định tin cậy chỉ vì nằm trong mạng nội bộ |
+| HTTP request | Path, query, header, cookie, body | Type, format, length, content type, count |
+| Partner API | Webhook, callback, batch API | Schema, signature, replay, limits, and contract |
+| Message queue | JSON event, binary message | Schema, version, size, producer identity |
+| File upload | Image, PDF, CSV, archive | Size, file type, parser, malware, decompression |
+| Data import | CSV, XML, spreadsheet | Encoding, delimiter, column count, row count, values |
+| CLI/job | Arguments, config files, environment | Allowlist, type, path, access permissions |
+| Database/legacy system | Old records, synced data | Migration, nullability, encoding, historical data |
+| Internal service | Downstream responses | Do not trust by default solely because it is on an internal network |
 
-Dữ liệu từ service nội bộ vẫn có thể sai do bug, cấu hình lỗi hoặc service bị xâm nhập. Mỗi ranh giới giữa các thành phần cần có hợp đồng và kiểm tra phù hợp.
+Data from internal services can still be wrong due to bugs, misconfigurations, or compromised services. Every boundary between components requires appropriate contracts and checks.
 
-Với mỗi nguồn, ghi nhận:
+For each source, document:
 
-- Producer và danh tính của producer.
-- Giao thức, parser và content type.
-- Schema hoặc định dạng được chấp nhận.
-- Kích thước tối đa, timeout và giới hạn số phần tử.
-- Nơi dữ liệu được lưu hoặc chuyển tiếp.
-- Những side effect có thể xảy ra.
-- Owner và cơ chế giám sát lỗi.
+- Producer and producer identity.
+- Protocol, parser, and content type.
+- Accepted schemas or formats.
+- Maximum size, timeouts, and element count limits.
+- Where data is stored or forwarded.
+- Potential side effects.
+- Owner and error monitoring mechanisms.
 
-## 3. Allowlist và denylist
+## 3. Allowlists vs. Denylists
 
-**Allowlist** xác định rõ tập giá trị, kiểu hoặc cấu trúc hợp lệ. Dữ liệu chỉ được chấp nhận khi khớp với hợp đồng đã định nghĩa.
+An **allowlist** explicitly defines the valid set of values, types, or structures. Data is accepted only when it matches the defined contract.
 
-**Denylist** cố gắng liệt kê các giá trị hoặc mẫu bị cấm. Denylist có thể hữu ích như một lớp bổ sung, nhưng thường không đủ vì có nhiều cách biểu diễn hoặc biến thể mà danh sách không bao phủ.
+A **denylist** attempts to enumerate prohibited values or patterns. Denylists can be useful as a supplementary layer, but they are rarely sufficient because multiple representations or variants may evade the list.
 
-Ví dụ, nếu một trường chỉ nhận mã quốc gia gồm hai chữ cái in hoa theo danh mục được hỗ trợ, hãy kiểm tra đúng danh mục đó. Không chỉ loại bỏ vài ký tự nguy hiểm rồi chấp nhận mọi chuỗi còn lại.
+For example, if a field accepts only two-uppercase-letter country codes from a supported catalog, validate against that exact catalog. Do not merely strip a few dangerous characters and accept every remaining string.
 
-| Tình huống | Allowlist phù hợp | Denylist đơn lẻ không đủ vì |
+| Scenario | Appropriate Allowlist | Why a Standalone Denylist Falls Short |
 |---|---|---|
-| Trạng thái đơn hàng | `pending`, `paid`, `cancelled` | Có thể bỏ sót giá trị lạ hoặc trạng thái nội bộ |
-| Loại file | MIME/format được hỗ trợ và xác minh nội dung | Đuôi file có thể bị giả mạo |
-| Tên resource | Quy tắc ký tự và độ dài cụ thể | Có thể có biến thể Unicode hoặc encoding |
-| Sort field | Tập cột cho phép | Chặn một số chuỗi SQL không ngăn mọi cú pháp |
-| URL scheme | Chỉ `https` hoặc scheme đã phê duyệt | Chặn một vài scheme không bao phủ dạng khác |
+| Order status | `pending`, `paid`, `cancelled` | May miss unexpected values or internal states |
+| File type | Supported MIME/formats with content verification | File extensions can be spoofed |
+| Resource name | Explicit character and length rules | Unicode or encoding variants may exist |
+| Sort field | Set of permitted columns | Blocking a few SQL strings does not prevent all syntax |
+| URL scheme | Only `https` or approved schemes | Blocking a few schemes misses other forms |
 
-Không dùng allowlist quá rộng như mọi ký tự, mọi scheme hoặc mọi MIME type. Quy tắc phải phù hợp chức năng và được kiểm thử.
+Do not use overly broad allowlists like all characters, all schemes, or all MIME types. Rules must match functionality and be tested.
 
-## 4. Kiểm tra kiểu, cấu trúc và miền giá trị
+## 4. Validating Types, Structures, and Ranges
 
-Một quy tắc validation cần xác định ít nhất:
+A validation rule should define at least:
 
-- **Type:** string, integer, decimal, boolean, object, array, date/time hoặc kiểu chuyên biệt.
-- **Required:** trường bắt buộc hay tùy chọn.
-- **Nullability:** có được phép là `null` không; phân biệt với trường bị thiếu.
-- **Length/range:** độ dài chuỗi, miền số, số phần tử và kích thước.
-- **Format:** UUID, email, timestamp, mã định danh hoặc định dạng đã được xác định.
-- **Enum:** tập giá trị hợp lệ.
-- **Object shape:** thuộc tính được phép và cấu trúc lồng nhau.
-- **Uniqueness:** phần tử có cần duy nhất không.
-- **Cross-field rule:** quan hệ giữa nhiều trường.
-- **Resource limit:** độ sâu, kích thước, thời gian parse và số lượng thao tác.
+- **Type:** string, integer, decimal, boolean, object, array, date/time, or specialized types.
+- **Required:** mandatory or optional field.
+- **Nullability:** whether `null` is allowed; distinguish from missing fields.
+- **Length/range:** string length, numeric bounds, element count, and size.
+- **Format:** UUID, email, timestamp, identifier, or defined pattern.
+- **Enum:** valid value set.
+- **Object shape:** allowed properties and nested structures.
+- **Uniqueness:** whether elements must be unique.
+- **Cross-field rules:** relationships across multiple fields.
+- **Resource limits:** depth, size, parse time, and operation counts.
 
-Ví dụ, một API tạo yêu cầu hoàn tiền có thể yêu cầu:
+For example, a refund request API might require:
 
-- `orderId` là UUID hợp lệ.
-- `amount` là số thập phân dương và không vượt số tiền có thể hoàn.
-- `reason` thuộc tập lý do được chấp nhận.
-- `currency` nằm trong danh sách tiền tệ được hỗ trợ.
-- `attachments` không vượt số lượng và kích thước cho phép.
+- `orderId` is a valid UUID.
+- `amount` is a positive decimal not exceeding the refundable amount.
+- `reason` belongs to the accepted reason set.
+- `currency` is in the supported currency list.
+- `attachments` do not exceed allowed count and size.
 
-Kiểm tra kiểu và miền giá trị chưa chứng minh người gọi có quyền hoàn tiền. Server vẫn phải xác minh order thuộc tenant của caller, trạng thái đơn hàng cho phép hoàn và số tiền chưa vượt giới hạn nghiệp vụ.
+Validating type and range does not prove the caller is authorized to refund. The server must still verify that the order belongs to the caller's tenant, the order status permits a refund, and the amount does not exceed business limits.
 
-## 5. Kiểm tra ở server và trước side effect
+## 5. Server-Side Validation Before Side Effects
 
-Client-side validation giúp người dùng nhập liệu dễ dàng hơn nhưng không tạo ranh giới bảo mật. Mọi dữ liệu đến server cần được xác thực trước khi:
+Client-side validation improves user input usability but does not establish a security boundary. All data arriving at the server must be validated before:
 
-- Ghi vào database.
-- Tạo file hoặc object.
-- Gọi service downstream.
-- Thực hiện lệnh hoặc workflow.
-- Gửi message vào queue.
-- Cấp quyền, tạo tài khoản hoặc thay đổi trạng thái.
-- Xử lý dữ liệu bằng parser tốn tài nguyên.
+- Writing to a database.
+- Creating files or objects.
+- Calling downstream services.
+- Executing commands or workflows.
+- Sending messages to queues.
+- Granting permissions, creating accounts, or changing states.
+- Processing data with resource-intensive parsers.
 
-Đặt validation ở boundary của từng service. Gateway có thể giới hạn kích thước request hoặc kiểm tra schema tổng quát, nhưng service vẫn cần xác minh dữ liệu trước khi sử dụng. Nếu cùng một message được nhiều consumer xử lý, mỗi consumer cần xác minh contract và producer trust theo trách nhiệm của nó.
+Place validation at each service's boundary. A gateway may limit request sizes or check general schemas, yet each service still needs to validate data before using it. If the same message is processed by multiple consumers, each consumer must verify the contract and producer trust per its responsibilities.
 
-Với dữ liệu đã lưu, không mặc định rằng nó vẫn hợp lệ. Schema có thể thay đổi, dữ liệu cũ có thể được import từ nguồn khác và database có thể chứa record lỗi. Kiểm tra lại các invariant quan trọng tại thời điểm sử dụng.
+For already stored data, do not assume it remains valid. Schemas can evolve, legacy data may be imported from elsewhere, and databases can contain malformed records. Re-verify critical invariants at the time of use.
 
-## 6. Canonicalization và chuẩn hóa dữ liệu
+## 6. Canonicalization and Data Normalization
 
-Canonicalization chuyển các biểu diễn tương đương về dạng chuẩn để so sánh và xác thực nhất quán. Nếu kiểm tra trước khi giải mã hoặc chuẩn hóa, ứng dụng có thể bỏ sót dữ liệu được biểu diễn bằng encoding khác.
+Canonicalization converts equivalent representations into a canonical form for consistent comparison and validation. If checks occur before decoding or normalizing, applications may miss data represented via alternate encodings.
 
-Ví dụ, một đường dẫn có thể chứa percent-encoding; tên file có thể chứa Unicode tổ hợp; chuỗi có thể có khoảng trắng hoặc dấu phân cách khác nhau. Các lớp proxy, gateway và ứng dụng nếu giải mã khác số lần có thể hiểu cùng request theo cách khác nhau.
+For example, a path may contain percent-encoding; filenames may contain combining Unicode characters; strings may have varying whitespace or delimiters. If proxy, gateway, and application layers decode a different number of times, they may interpret the same request differently.
 
-Quy trình cần xác định:
+The pipeline must define:
 
-1. Parser nào chịu trách nhiệm giải mã giao thức.
-2. Encoding và charset được chấp nhận.
-3. Số lần decode hợp lệ.
-4. Quy tắc Unicode normalization nếu cần.
-5. Biểu diễn chuẩn dùng cho so sánh và allowlist.
-6. Cách từ chối encoding không hợp lệ hoặc dữ liệu mơ hồ.
+1. Which parser is responsible for protocol decoding.
+2. Accepted encodings and charsets.
+3. Valid number of decode passes.
+4. Unicode normalization rules if required.
+5. Canonical representation used for comparison and allowlists.
+6. How to reject invalid encodings or ambiguous data.
 
-Không decode lặp cho đến khi chuỗi “trông có vẻ sạch”. Việc này có thể biến dữ liệu ban đầu thành cú pháp nguy hiểm sau khi đã qua validation. Cần một chuỗi xử lý thống nhất giữa gateway, framework và ứng dụng.
+Do not decode repeatedly until a string "looks clean." Doing so can turn initial input into dangerous syntax after validation has already passed. Maintain a unified processing pipeline across gateways, frameworks, and applications.
 
-Với path, dùng API xử lý đường dẫn của hệ điều hành và kiểm tra canonical path sau khi resolve. Không chỉ kiểm tra chuỗi có chứa `..` hay không. Với Unicode identifier, xác định normalization form và chính sách ký tự theo yêu cầu nghiệp vụ.
+For paths, use OS path-handling APIs and validate the canonical path after resolution. Do not merely check whether a string contains `..`. For Unicode identifiers, define the normalization form and character policy based on business requirements.
 
-## 7. Kiểm tra số, ngày giờ và kiểu đặc biệt
+## 7. Validating Numbers, Dates/Times, and Special Types
 
-Dữ liệu số và thời gian dễ gây lỗi do ép kiểu, độ chính xác hoặc khác biệt định dạng.
+Numeric and temporal data are error-prone due to type coercion, precision issues, or format differences.
 
-### Số
+### Numbers
 
-- Kiểm tra kiểu trước khi dùng.
-- Giới hạn min/max và độ lớn.
-- Từ chối NaN, Infinity và biểu diễn không hợp lệ nếu không được hỗ trợ.
-- Dùng decimal hoặc integer minor units cho tiền tệ.
-- Kiểm tra overflow trước phép tính.
-- Không âm thầm cắt phần thập phân hoặc ép kiểu chuỗi.
+- Check types before use.
+- Enforce min/max bounds and magnitude.
+- Reject `NaN`, `Infinity`, and unsupported invalid representations.
+- Use decimals or integer minor units for currency.
+- Check for overflow before arithmetic.
+- Do not silently truncate decimals or coerce strings.
 
-Ví dụ:
+Example:
 
 ```python
 from decimal import Decimal, InvalidOperation
@@ -175,26 +175,26 @@ def parse_amount(raw):
     return amount
 ```
 
-Ví dụ này dùng chuỗi thập phân để tránh một số lỗi floating point. Giới hạn và số chữ số thập phân phải được xác định theo loại tiền tệ và nghiệp vụ. Cần kiểm tra cả kích thước chuỗi đầu vào để tránh parser xử lý số có hàng triệu chữ số.
+This example uses decimal strings to avoid certain floating-point errors. Limits and decimal places must be defined by currency and business rules. Also check input string length so parsers do not process numbers with millions of digits.
 
-### Ngày giờ
+### Dates and times
 
-- Chấp nhận định dạng đã công bố, ưu tiên timestamp có timezone.
-- Kiểm tra miền thời gian hợp lệ.
-- Phân biệt thời điểm tuyệt đối với ngày lịch địa phương.
-- Không tự giả định timezone của client.
-- Xử lý leap year, daylight saving và độ chính xác theo contract.
-- Giới hạn khoảng thời gian truy vấn hoặc đặt lịch.
+- Accept published formats, preferring timestamps with timezones.
+- Validate valid time ranges.
+- Distinguish absolute instants from local calendar dates.
+- Do not assume the client's timezone.
+- Handle leap years, daylight saving, and precision per contract.
+- Limit query or scheduling time spans.
 
-### Boolean và enum
+### Booleans and enums
 
-Không coi mọi giá trị truthy là boolean hợp lệ. Ví dụ `"false"` là chuỗi không rỗng và có thể bị chuyển thành true trong một số ngôn ngữ. Parse theo tập biểu diễn được chấp nhận và từ chối giá trị mơ hồ.
+Do not treat any truthy value as a valid boolean. For instance, `"false"` is a non-empty string and can evaluate to true in some languages. Parse against an accepted representation set and reject ambiguous values.
 
-## 8. Validation cho JSON và API schema
+## 8. Validation for JSON and API Schemas
 
-Dùng schema rõ ràng cho request và message. Schema nên đóng object hoặc định nghĩa rõ cách xử lý trường không biết, giới hạn độ sâu, kích thước, kiểu và miền giá trị.
+Use explicit schemas for requests and messages. Schemas should close objects or explicitly define how unknown fields are handled, while bounding depth, size, types, and ranges.
 
-Ví dụ JSON Schema:
+JSON Schema example:
 
 ```json
 {
@@ -220,33 +220,33 @@ Ví dụ JSON Schema:
 }
 ```
 
-Ví dụ này giới hạn trường được chấp nhận và quy định kiểu. Cần kiểm tra validator thực tế có hỗ trợ từ khóa `format` theo chế độ assertion hay chỉ annotation; không giả định mọi thư viện đều xác minh UUID khi thấy `format`.
+This example restricts accepted fields and specifies types. Verify whether the actual validator enforces the `format` keyword in assertion mode or treats it merely as an annotation; do not assume every library validates UUIDs upon seeing `format`.
 
-Với API, duy trì schema theo operation và version. Request và response có contract riêng. Schema validation không thay thế authorization, business validation hoặc output encoding.
+For APIs, maintain schemas per operation and version. Requests and responses have separate contracts. Schema validation does not replace authorization, business validation, or output encoding.
 
-## 9. Trường lạ, mass assignment và dữ liệu lồng nhau
+## 9. Unknown Fields, Mass Assignment, and Nested Data
 
-Mass assignment xảy ra khi ứng dụng bind toàn bộ object từ request vào entity hoặc model nội bộ. Caller có thể gửi thêm trường như `role`, `ownerId`, `tenantId`, `isAdmin`, `balance` hoặc trạng thái hệ thống.
+Mass assignment occurs when an application binds an entire request object directly to an internal entity or model. Callers may supply extra fields such as `role`, `ownerId`, `tenantId`, `isAdmin`, `balance`, or system state.
 
-Phòng tránh:
+Prevention:
 
-- Dùng DTO/input model riêng cho từng operation.
-- Allowlist trường caller được phép thay đổi.
-- Ánh xạ thủ công sang domain model.
-- Từ chối hoặc bỏ qua trường không biết theo contract rõ ràng.
-- Kiểm tra object lồng nhau và phần tử mảng.
-- Xác minh authorization cho từng object.
-- Không nhận trường nội bộ chỉ vì model có thuộc tính đó.
+- Use dedicated DTO/input models per operation.
+- Allowlist fields the caller is permitted to modify.
+- Map manually to domain models.
+- Reject or ignore unknown fields per an explicit contract.
+- Validate nested objects and array elements.
+- Verify authorization per object.
+- Do not accept internal fields simply because the model has those properties.
 
-Ví dụ, API cập nhật hồ sơ có thể cho phép `displayName` và `phone`, nhưng không cho caller tự đặt `role` hoặc `accountStatus`. Nếu một object con chứa trường nhạy cảm, quy tắc phải được áp dụng ở object con; đóng object gốc không tự động đóng mọi cấp lồng nhau.
+For example, a profile update API might allow `displayName` and `phone`, while preventing callers from setting `role` or `accountStatus`. If a child object contains sensitive fields, the rule must be applied at the child object as well; closing the root object does not automatically close every nested level.
 
-## 10. Kiểm tra path và file system
+## 10. Path and Filesystem Validation
 
-Path do caller kiểm soát có thể gây path traversal, truy cập file ngoài thư mục dự kiến hoặc ghi đè file quan trọng.
+Caller-controlled paths can cause path traversal, access files outside intended directories, or overwrite critical files.
 
-Không ghép trực tiếp input vào đường dẫn tuyệt đối. Dùng API path của hệ điều hành, resolve canonical path và xác minh kết quả vẫn nằm trong thư mục gốc được phép.
+Do not concatenate input directly into absolute paths. Use OS path APIs, resolve the canonical path, and verify the result remains inside the permitted root directory.
 
-Ví dụ Python:
+Python example:
 
 ```python
 from pathlib import Path
@@ -262,72 +262,72 @@ def safe_upload_path(filename):
     return candidate
 ```
 
-Ví dụ minh họa cần điều chỉnh theo hệ điều hành và xử lý symlink. Trong môi trường có concurrent file operation, cần chống race condition giữa bước kiểm tra và bước mở file; ưu tiên API mở file an toàn tương đối với directory handle nếu nền tảng hỗ trợ.
+This illustrative example must be adapted to the operating system and symlink handling. In environments with concurrent file operations, mitigate race conditions between check and open; prefer APIs that safely open files relative to a directory handle when supported by the platform.
 
-Ngoài path traversal, cần kiểm tra:
+Beyond path traversal, check:
 
-- Tên file có độ dài giới hạn.
-- Ký tự điều khiển và tên dành riêng của hệ điều hành.
-- Collision và overwrite.
-- Symlink/hardlink.
-- Quyền owner và permission.
-- Dung lượng lưu trữ và số lượng file.
-- Đường dẫn archive khi giải nén.
+- Filename length limits.
+- Control characters and OS-reserved names.
+- Collisions and overwrites.
+- Symlinks/hardlinks.
+- Ownership and permissions.
+- Storage capacity and file counts.
+- Archive entry paths during extraction.
 
-Không dùng tên file do caller gửi làm tên lưu trữ duy nhất. Có thể tạo ID ngẫu nhiên phía server và lưu tên gốc như metadata đã kiểm tra.
+Do not use caller-supplied filenames as the sole storage name. Generate random server-side IDs and store the original name as validated metadata.
 
-## 11. File upload và kiểm tra nội dung
+## 11. File Uploads and Content Inspection
 
-File upload cần nhiều lớp kiểm tra vì tên file, phần mở rộng và Content-Type do client cung cấp đều có thể bị giả mạo.
+File uploads require layered checks because filenames, extensions, and client-supplied `Content-Type` headers can all be spoofed.
 
-Quy trình tham khảo:
+Reference process:
 
-1. Xác thực caller và quyền upload vào resource.
-2. Giới hạn request size, file size và số lượng file.
-3. Allowlist định dạng nghiệp vụ hỗ trợ.
-4. Kiểm tra extension, MIME type và file signature/magic bytes.
-5. Parse bằng thư viện cập nhật và giới hạn tài nguyên.
-6. Quét malware hoặc sandbox theo policy.
-7. Đổi tên file thành ID do server tạo.
-8. Lưu ngoài web root hoặc trong storage private.
-9. Không thực thi file upload; phục vụ qua handler an toàn với Content-Type phù hợp.
-10. Ghi metadata, hash và trạng thái kiểm tra.
+1. Authenticate the caller and check upload permissions on the resource.
+2. Limit request size, file size, and file count.
+3. Allowlist supported business formats.
+4. Check extension, MIME type, and file signature/magic bytes.
+5. Parse with updated libraries and resource limits.
+6. Scan for malware or sandbox per policy.
+7. Rename the file to a server-generated ID.
+8. Store outside the web root or in private storage.
+9. Do not execute uploaded files; serve via a safe handler with appropriate `Content-Type`.
+10. Record metadata, hash, and inspection status.
 
-Không dựa vào một kiểm tra MIME duy nhất. File có thể chứa nhiều định dạng, archive có thể nén lồng nhau hoặc metadata có thể gây lỗi parser. Với archive, giới hạn số entry, độ sâu, tổng kích thước sau giải nén và tỷ lệ nén để giảm nguy cơ decompression bomb.
+Do not rely on a single MIME check. Files can be polyglots containing multiple formats, archives can contain nested compression, or metadata can trigger parser bugs. For archives, limit entry count, depth, total decompressed size, and compression ratio to mitigate decompression bombs.
 
-Nếu ứng dụng tạo preview hoặc chuyển đổi tài liệu, chạy parser trong môi trường cô lập, giới hạn CPU/bộ nhớ/thời gian và quyền filesystem/network.
+If the application generates previews or converts documents, run parsers in an isolated environment with restricted CPU/memory/time and filesystem/network permissions.
 
-## 12. URL, redirect và SSRF
+## 12. URLs, Redirects, and SSRF
 
-Khi nhận URL từ caller, xác định mục đích sử dụng: tạo liên kết, redirect trình duyệt hay server tải tài nguyên. Mỗi trường hợp có rủi ro khác nhau.
+When receiving URLs from callers, identify the intended use: creating a link, redirecting a browser, or server-side resource fetching. Each carries different risks.
 
-Với redirect:
+For redirects:
 
-- Ưu tiên relative URL hoặc destination ID do server quản lý.
-- Nếu cần URL ngoài, kiểm tra scheme và host theo allowlist.
-- Không chỉ kiểm tra chuỗi bắt đầu bằng tên miền mong muốn; parse bằng thư viện URL.
-- Xử lý redirect chain và hostname sau redirect.
-- Tránh URL dạng userinfo hoặc biểu diễn gây nhầm lẫn.
+- Prefer relative URLs or server-managed destination IDs.
+- If external URLs are needed, check scheme and host against an allowlist.
+- Do not merely check if the string starts with the desired domain; parse using a URL library.
+- Handle redirect chains and post-redirect hostnames.
+- Avoid userinfo-style URLs or confusing representations.
 
-Với server-side fetch, cần phòng SSRF:
+For server-side fetching, prevent SSRF:
 
-- Chỉ cho phép host hoặc destination đã phê duyệt.
-- Chặn loopback, link-local, private network và metadata endpoint nếu không có yêu cầu rõ.
-- Resolve DNS và kiểm tra địa chỉ IP theo từng hop.
-- Xử lý DNS rebinding và redirect.
-- Giới hạn port, protocol, response size và timeout.
-- Dùng egress proxy hoặc network policy làm lớp bổ sung.
-- Không gửi credential nội bộ tới URL do caller kiểm soát.
+- Allow only approved hosts or destinations.
+- Block loopback, link-local, private networks, and metadata endpoints unless explicitly required.
+- Resolve DNS and inspect IP addresses at every hop.
+- Handle DNS rebinding and redirects.
+- Restrict ports, protocols, response sizes, and timeouts.
+- Use an egress proxy or network policy as an additional layer.
+- Do not send internal credentials to caller-controlled URLs.
 
-Validation URL chỉ là bước đầu; server cần kiểm tra đường mạng thực tế và địa chỉ đích trước khi kết nối.
+URL validation is only the first step; the server must verify the actual network path and destination IP before connecting.
 
-## 13. Validation trong SQL, command và template
+## 13. Validation in SQL, Commands, and Templates
 
-Input validation giúp giảm dữ liệu sai nhưng không nên được dùng thay cho cơ chế tách dữ liệu khỏi cú pháp.
+Input validation reduces malformed data but should not replace mechanisms that separate data from syntax.
 
 ### SQL
 
-Dùng parameterized query hoặc prepared statement. Nếu caller được chọn sort field hoặc tên cột, map giá trị qua allowlist identifier; parameter placeholder thường chỉ áp dụng cho value, không thay thế tên bảng/cột.
+Use parameterized queries or prepared statements. If callers can choose sort fields or column names, map values through an identifier allowlist; parameter placeholders typically apply only to values, not table/column names.
 
 ```python
 cursor.execute(
@@ -336,276 +336,275 @@ cursor.execute(
 )
 ```
 
-Không nối chuỗi user input vào câu SQL. Validation có thể kiểm tra định dạng UUID hoặc miền giá trị, còn parameterization bảo vệ ranh giới giữa dữ liệu và cú pháp SQL.
+Do not concatenate user input into SQL statements. Validation can check UUID format or value ranges, while parameterization protects the boundary between data and SQL syntax.
 
-### Command
+### Commands
 
-Tránh shell interpolation. Dùng API truyền executable và danh sách argument riêng, kiểm tra từng tham số theo allowlist và không cho caller quyết định executable tùy ý. Giới hạn working directory, environment và quyền process.
+Avoid shell interpolation. Use APIs that pass the executable and argument list separately, validate each argument against an allowlist, and do not let callers choose arbitrary executables. Restrict working directory, environment, and process privileges.
 
-### Template/output
+### Templates/output
 
-Input hợp lệ vẫn có thể chứa ký tự đặc biệt. Mã hóa đầu ra theo context ở nơi render. Không dùng validation để cố gắng loại bỏ mọi ký tự có thể gây XSS.
+Valid input can still contain special characters. Encode output according to the rendering context. Do not rely on validation to strip every character that might cause XSS.
 
-## 14. Parser, Content-Type và giới hạn tài nguyên
+## 14. Parsers, Content-Type, and Resource Limits
 
-Parser là ranh giới quan trọng. Cần giới hạn trước khi parse và trong khi parse.
+Parsers are critical boundaries. Enforce limits before and during parsing.
 
-Các kiểm soát:
+Controls:
 
-- Chỉ chấp nhận Content-Type được hỗ trợ.
-- Giới hạn body size và header size.
-- Giới hạn số trường, số phần tử và độ sâu object.
-- Giới hạn thời gian parse và CPU.
-- Giới hạn multipart boundary và số file.
-- Từ chối encoding không hợp lệ hoặc mơ hồ.
-- Cấu hình XML parser để vô hiệu hóa external entity và DTD không cần thiết.
-- Giới hạn archive entries và kích thước sau giải nén.
-- Giới hạn regex complexity và tránh catastrophic backtracking.
-- Dùng parser được duy trì, cập nhật và có cấu hình an toàn.
+- Accept only supported `Content-Type` headers.
+- Limit body size and header size.
+- Limit field count, element count, and object depth.
+- Limit parse time and CPU.
+- Limit multipart boundaries and file counts.
+- Reject invalid or ambiguous encodings.
+- Configure XML parsers to disable external entities and unnecessary DTDs.
+- Limit archive entries and decompressed sizes.
+- Limit regex complexity and avoid catastrophic backtracking.
+- Use maintained, updated parsers with secure configurations.
 
-Không đọc toàn bộ payload lớn vào bộ nhớ nếu có thể xử lý streaming. Không chỉ kiểm tra kích thước sau khi đã parse vì parser có thể tiêu thụ tài nguyên trước khi validation chạy.
+Do not read entire large payloads into memory if streaming is possible. Do not check size only after parsing, because parsers can exhaust resources before validation runs.
 
-Với JSON, giới hạn depth và số phần tử. Với XML, giới hạn entity expansion và external resource. Với image/document, giới hạn pixel, page, object và thời gian xử lý.
+For JSON, limit depth and element counts. For XML, limit entity expansion and external resources. For images/documents, limit pixels, pages, objects, and processing time.
 
-## 15. Unicode, encoding và dữ liệu mơ hồ
+## 15. Unicode, Encoding, and Ambiguous Data
 
-Unicode có nhiều cách biểu diễn ký tự nhìn giống nhau. Chuỗi có thể chứa combining mark, ký tự điều khiển, ký tự vô hình hoặc ký tự tương đồng về hình dạng. Điều này có thể gây nhầm lẫn trong tên tài khoản, domain, file path hoặc định danh.
+Unicode has multiple ways to represent visually identical characters. Strings can contain combining marks, control characters, invisible characters, or homoglyphs. This can cause confusion in usernames, domains, file paths, or identifiers.
 
-Chính sách nên xác định:
+Policies should define:
 
-- Charset được chấp nhận, thường là UTF-8 cho giao thức hiện đại.
-- Unicode normalization form cho định danh nếu cần.
-- Tập ký tự cho username, slug hoặc identifier.
-- Cách xử lý control character, null byte và bidi control.
-- Quy tắc so sánh không phân biệt hoa thường nếu nghiệp vụ yêu cầu.
-- Cách hiển thị và audit giá trị có ký tự vô hình.
+- Accepted charsets, typically UTF-8 for modern protocols.
+- Unicode normalization forms for identifiers when needed.
+- Character sets for usernames, slugs, or identifiers.
+- Handling of control characters, null bytes, and bidi controls.
+- Case-insensitive comparison rules if required by business logic.
+- Display and auditing of values containing invisible characters.
 
-Không loại bỏ tùy tiện dấu tiếng Việt hoặc ký tự hợp lệ. Allowlist phải hỗ trợ ngôn ngữ và nghiệp vụ thực tế. Với domain name, dùng quy trình IDNA phù hợp và so sánh dạng canonical.
+Do not arbitrarily strip valid diacritics or language characters. Allowlists must support real languages and business needs. For domain names, apply proper IDNA processing and compare canonical forms.
 
-Validation cần thống nhất với database collation, filesystem và downstream parser để tránh cùng một giá trị được xem là khác ở lớp này nhưng tương đương ở lớp khác.
+Validation must align with database collations, filesystems, and downstream parsers so the same value is not treated as distinct at one layer yet equivalent at another.
 
-## 16. Input validation cho message queue và webhook
+## 16. Input Validation for Message Queues and Webhooks
 
-Message từ queue hoặc webhook cũng là input không tin cậy. Producer nội bộ có thể bị lỗi hoặc bị xâm nhập; message cũ có thể được phát lại.
+Messages from queues or webhooks are also untrusted input. Internal producers can have bugs or be compromised; old messages can be replayed.
 
-Kiểm soát:
+Controls:
 
-- Xác thực chữ ký webhook hoặc danh tính producer.
-- Kiểm tra timestamp, nonce hoặc idempotency key để giảm replay.
-- Validate schema và version.
-- Giới hạn message size, array length và nested depth.
-- Xác minh tenant/resource ownership.
-- Kiểm tra state transition trước side effect.
-- Đưa message lỗi vào dead-letter queue theo policy.
-- Giới hạn retry và backoff.
-- Không log toàn bộ payload nếu chứa secret hoặc dữ liệu cá nhân.
-- Ghi correlation ID và producer identity.
+- Verify webhook signatures or producer identities.
+- Check timestamps, nonces, or idempotency keys to mitigate replay.
+- Validate schemas and versions.
+- Limit message size, array length, and nested depth.
+- Verify tenant/resource ownership.
+- Validate state transitions before side effects.
+- Route failed messages to dead-letter queues per policy.
+- Limit retries and backoff.
+- Do not log full payloads if they contain secrets or personal data.
+- Record correlation IDs and producer identities.
 
-Một message có schema hợp lệ vẫn có thể là replay hoặc không được phép trong trạng thái hiện tại. Authentication, replay protection và business validation cần được thực hiện riêng.
+A schema-valid message can still be a replay or disallowed in the current state. Authentication, replay protection, and business validation must be performed separately.
 
-## 17. Validation và bảo vệ dữ liệu trong database
+## 17. Validation and Data Protection in Databases
 
-Validation nên tồn tại ở application boundary và được củng cố bằng constraint ở database cho invariant cần bảo vệ.
+Validation should exist at application boundaries and be reinforced by database constraints for invariants that must hold.
 
-Ví dụ:
+Examples:
 
-- NOT NULL cho trường bắt buộc.
-- CHECK constraint cho miền giá trị.
-- UNIQUE constraint cho định danh duy nhất.
-- Foreign key cho quan hệ tham chiếu.
-- Transaction để bảo vệ nhiều thay đổi liên quan.
-- Giới hạn độ dài và kiểu dữ liệu ở schema.
+- `NOT NULL` for required fields.
+- `CHECK` constraints for value ranges.
+- `UNIQUE` constraints for unique identifiers.
+- Foreign keys for referential integrity.
+- Transactions to protect related multi-step changes.
+- Schema-level length and data type limits.
 
-Database constraint giúp bảo vệ dữ liệu ngay cả khi có nhiều ứng dụng ghi vào cùng database. Tuy nhiên, constraint không thay thế authorization và logic nghiệp vụ phức tạp.
+Database constraints protect data even when multiple applications write to the same database. However, constraints do not replace authorization or complex business logic.
 
-Khi import dữ liệu lịch sử, xác định cách xử lý record không đạt schema mới. Không âm thầm bỏ dữ liệu hoặc chuyển đổi làm thay đổi ý nghĩa. Tạo báo cáo migration, quarantine record lỗi và lưu bằng chứng xử lý.
+When importing historical data, define how records failing the new schema are handled. Do not silently drop data or transform it in ways that alter meaning. Generate migration reports, quarantine invalid records, and store remediation evidence.
 
-## 18. Thông báo lỗi và logging
+## 18. Error Messages and Logging
 
-Thông báo lỗi validation cần rõ ràng cho caller nhưng không làm lộ nội bộ.
+Validation error messages should be clear to callers without leaking internal details.
 
-Một response phù hợp có thể gồm:
+An appropriate response may include:
 
-- Mã lỗi ổn định.
-- Tên trường hoặc vị trí lỗi.
-- Quy tắc bị vi phạm ở mức cần thiết.
-- Correlation ID để tra cứu.
-- Không có stack trace, secret, SQL, filesystem path hoặc giá trị nhạy cảm.
+- Stable error code.
+- Field name or error location.
+- Violated rule at an appropriate level of detail.
+- Correlation ID for lookup.
+- No stack traces, secrets, SQL, filesystem paths, or sensitive values.
 
-Không phản hồi lại toàn bộ payload trong lỗi vì request có thể chứa password, token hoặc dữ liệu cá nhân. Log nội bộ cần ghi nguồn, operation, field path, rule ID và correlation ID; hạn chế ghi giá trị thực tế.
+Do not echo back entire payloads in errors because requests may contain passwords, tokens, or personal data. Internal logs should capture source, operation, field path, rule ID, and correlation ID; limit logging raw values.
 
-Cần phân biệt lỗi validation thông thường với dấu hiệu tấn công. Nhiều request sai định dạng, payload vượt giới hạn hoặc pattern probing có thể tạo cảnh báo, nhưng một request lỗi đơn lẻ không tự động chứng minh hành vi độc hại.
+Distinguish routine validation errors from attack indicators. Many malformed requests, limit-exceeding payloads, or probing patterns can trigger alerts, whereas a single invalid request does not automatically prove malicious intent.
 
-## 19. Kiểm thử input validation
+## 19. Testing Input Validation
 
-Kiểm thử cần bao phủ dữ liệu hợp lệ, không hợp lệ, biên, biến thể encoding và các tương tác giữa trường.
+Testing must cover valid, invalid, boundary, encoding-variant, and cross-field interaction cases.
 
-| Nhóm | Ví dụ | Kết quả mong đợi |
+| Category | Example | Expected Result |
 |---|---|---|
-| Positive | Request đúng schema và nghiệp vụ | Được xử lý |
-| Required | Thiếu trường bắt buộc | Bị từ chối |
-| Type | Gửi string thay cho integer | Bị từ chối |
-| Range | Số âm hoặc vượt max | Bị từ chối |
-| Length | Chuỗi quá dài | Bị từ chối trước side effect |
-| Nullability | Gửi null cho trường không nullable | Bị từ chối |
-| Unknown field | Gửi role/isAdmin ngoài schema | Không được bind hoặc thay đổi quyền |
-| Nested | Object sâu hoặc array quá lớn | Bị chặn theo giới hạn |
-| Unicode | Ký tự kết hợp hoặc control character | Xử lý theo policy thống nhất |
-| Path | Path traversal hoặc symlink | Không truy cập ngoài vùng cho phép |
-| Upload | Extension giả, MIME không khớp, archive bomb | Bị từ chối hoặc quarantine |
-| URL | Scheme/host ngoài allowlist | Bị từ chối |
-| Parser | Content-Type sai hoặc payload malformed | Lỗi an toàn, không crash |
-| Replay | Webhook timestamp/nonce lặp | Bị từ chối theo policy |
-| Resource | Body lớn hoặc parse chậm | Giới hạn và timeout có hiệu lực |
+| Positive | Request matching schema and business rules | Processed |
+| Required | Missing required field | Rejected |
+| Type | String sent instead of integer | Rejected |
+| Range | Negative number or exceeding max | Rejected |
+| Length | Overly long string | Rejected before side effects |
+| Nullability | Sending `null` for non-nullable field | Rejected |
+| Unknown field | Sending `role`/`isAdmin` outside schema | Not bound and does not alter privileges |
+| Nested | Deeply nested object or oversized array | Blocked by limits |
+| Unicode | Combining or control characters | Handled per unified policy |
+| Path | Path traversal or symlinks | No access outside permitted area |
+| Upload | Spoofed extension, mismatched MIME, archive bomb | Rejected or quarantined |
+| URL | Out-of-allowlist scheme/host | Rejected |
+| Parser | Wrong Content-Type or malformed payload | Fails safely without crashing |
+| Replay | Repeated webhook timestamp/nonce | Rejected per policy |
+| Resource | Oversized body or slow parse | Limits and timeouts take effect |
 
-Bổ sung:
+Additions:
 
-- Boundary-value analysis cho min, max và giá trị sát biên.
-- Property-based testing để sinh nhiều đầu vào theo invariant.
-- Fuzz testing cho parser và endpoint có rủi ro.
-- Regression test cho từng lỗi đã sửa.
-- Contract test giữa service.
-- Negative authorization test riêng để chứng minh validation không bị nhầm với quyền.
+- Boundary-value analysis for min, max, and near-boundary values.
+- Property-based testing to generate diverse inputs satisfying invariants.
+- Fuzz testing for high-risk parsers and endpoints.
+- Regression tests for every fixed bug.
+- Contract tests between services.
+- Separate negative authorization tests to ensure validation is not confused with permissions.
 
-Dùng payload thử nghiệm trong môi trường được phép. Fuzz parser tốn tài nguyên cần chạy với timeout, memory limit và môi trường cô lập.
+Use test payloads within authorized environments. Resource-intensive parser fuzzing should run with timeouts, memory limits, and isolation.
 
-## 20. Quy trình triển khai validation
+## 20. Validation Implementation Process
 
-Một quy trình hardening thực tế:
+A practical hardening workflow:
 
-1. Lập inventory tất cả input boundary và parser.
-2. Xác định schema và business invariant của từng operation.
-3. Định nghĩa allowlist, type, format, length, range và resource limit.
-4. Chuẩn hóa dữ liệu theo một quy tắc nhất quán.
-5. Chọn thư viện parser/validator được duy trì.
-6. Validate server-side trước side effect.
-7. Dùng parameterized query, safe API và output encoding tại sink tương ứng.
-8. Thiết lập thông báo lỗi và logging không lộ dữ liệu.
-9. Viết positive, negative, boundary, fuzz và regression test.
-10. Triển khai theo từng service và theo dõi lỗi validation.
-11. Đo tỷ lệ reject, top rule và false positive.
-12. Rà soát schema khi API, data model hoặc dependency thay đổi.
+1. Inventory all input boundaries and parsers.
+2. Define schemas and business invariants per operation.
+3. Specify allowlists, types, formats, lengths, ranges, and resource limits.
+4. Normalize data using a consistent rule set.
+5. Select maintained parser/validator libraries.
+6. Validate server-side before side effects.
+7. Use parameterized queries, safe APIs, and output encoding at corresponding sinks.
+8. Configure non-leaking error messages and logging.
+9. Write positive, negative, boundary, fuzz, and regression tests.
+10. Roll out service by service and monitor validation errors.
+11. Measure rejection rates, top rules, and false positives.
+12. Review schemas whenever APIs, data models, or dependencies change.
 
-Mỗi rule nên có owner, lý do nghiệp vụ, mức giới hạn, nguồn contract và test. Tránh tạo regex hoặc rule tùy tiện mà không có tài liệu và kiểm thử.
+Every rule should have an owner, business justification, limit threshold, contract source, and tests. Avoid crafting ad-hoc regexes or rules without documentation and testing.
 
-## 21. Tình huống minh họa: API import danh sách người dùng
+## 21. Illustrative Scenario: User List Import API
 
-Một API cho phép quản trị viên import danh sách người dùng bằng CSV. Phiên bản ban đầu chỉ kiểm tra phần mở rộng `.csv`, đọc toàn bộ file vào bộ nhớ và chuyển từng dòng trực tiếp vào database.
+An API lets administrators import a list of users via CSV. The initial version only checks the `.csv` extension, reads the entire file into memory, and inserts each row directly into the database.
 
-**Rủi ro phát hiện**
+**Identified Risks**
 
-- File có thể không phải CSV thực sự.
-- File rất lớn có thể tiêu thụ bộ nhớ.
-- Một dòng có thể có quá nhiều cột hoặc ký tự không hợp lệ.
-- Trường role/tenant có thể bị gửi từ file.
-- Dữ liệu có thể chứa công thức bảng tính hoặc giá trị sai định dạng.
-- Import có thể tạo người dùng trùng hoặc gán sai tenant.
+- The file may not actually be a CSV.
+- Large files can exhaust memory.
+- A row may have too many columns or invalid characters.
+- `role`/`tenant` fields could be supplied from the file.
+- Data could contain spreadsheet formulas or malformed values.
+- The import could create duplicate users or assign wrong tenants.
 
-**Thiết kế validation**
+**Validation Design**
 
-- Xác thực người upload và quyền import trong tenant.
-- Giới hạn file size, số dòng, số cột và thời gian xử lý.
-- Parse CSV bằng thư viện chuẩn, quy định encoding và delimiter.
-- Xác minh header theo schema và từ chối cột không được hỗ trợ.
-- Kiểm tra email, tên, enum và các trường bắt buộc.
-- Server gán tenant và role theo policy; không tin các trường này từ file.
-- Dùng transaction hoặc staging table để kiểm tra trước khi commit.
-- Quarantine dòng lỗi và báo cáo lỗi theo row number mà không phản hồi dữ liệu nhạy cảm.
-- Ghi audit log, import ID và người thực hiện.
+- Authenticate the uploader and verify import permission within the tenant.
+- Limit file size, row count, column count, and processing time.
+- Parse CSV with a standard library, enforcing encoding and delimiter.
+- Verify headers against the schema and reject unsupported columns.
+- Validate email, name, enums, and required fields.
+- Server assigns tenant and role per policy; do not trust these fields from the file.
+- Use transactions or staging tables to validate before committing.
+- Quarantine bad rows and report errors by row number without echoing sensitive data.
+- Record audit logs, import ID, and actor.
 
-**Kiểm chứng**
+**Verification**
 
-Thử file hợp lệ, file giả extension, file quá lớn, thiếu cột, thừa cột, dòng có dữ liệu sai kiểu, email trùng, tenant giả và file có encoding không hợp lệ. Xác nhận không có side effect một phần ngoài policy và dữ liệu không được gán sai quyền.
+Test valid files, spoofed extensions, oversized files, missing columns, extra columns, wrong-type rows, duplicate emails, spoofed tenants, and invalid encodings. Confirm no partial out-of-policy side effects occur and no improper permissions are assigned.
 
-## 22. Lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ validate ở frontend | Request trực tiếp bỏ qua được | Validate ở server |
-| Dùng denylist ký tự | Bỏ sót biến thể encoding và cú pháp | Allowlist theo schema và nghiệp vụ |
-| Chỉ kiểm tra kiểu | Giá trị vẫn có thể vượt miền hoặc gây tốn tài nguyên | Thêm range, length, depth và limits |
-| Validate trước canonicalization sai thứ tự | Dữ liệu có thể đổi nghĩa sau decode | Chuẩn hóa theo pipeline thống nhất |
-| Bind toàn bộ request vào entity | Mass assignment và sửa trường nhạy cảm | DTO, allowlist và mapping thủ công |
-| Tin dữ liệu từ service nội bộ | Lỗi hoặc compromise lan qua trust boundary | Validate tại mỗi service boundary |
-| Dùng validation thay SQL parameterization | Injection vẫn có thể xảy ra | Prepared statement và allowlist identifier |
-| Chỉ kiểm tra file extension | File giả hoặc parser exploit | MIME, magic bytes, parser và sandbox |
-| Không giới hạn body/depth | DoS qua parser và tiêu thụ tài nguyên | Size, depth, timeout và concurrency limits |
-| Regex phức tạp | Catastrophic backtracking | Regex đơn giản hoặc parser chuyên dụng |
-| Trả toàn bộ payload trong lỗi | Rò rỉ secret và dữ liệu cá nhân | Lỗi tối thiểu, correlation ID |
-| Không kiểm tra response/downstream | Dữ liệu sai tiếp tục lan truyền | Contract validation và kiểm tra tại boundary |
+| Validating only on the frontend | Direct requests bypass checks | Validate on the server |
+| Using character denylists | Misses encoding and syntax variants | Schema- and business-driven allowlists |
+| Checking type only | Values can still go out of range or exhaust resources | Add range, length, depth, and limits |
+| Validating before canonicalization in wrong order | Data meaning changes after decode | Normalize in a unified pipeline |
+| Binding entire request to entity | Mass assignment and altering sensitive fields | DTOs, allowlists, and manual mapping |
+| Trusting data from internal services | Bugs or compromises propagate across trust boundaries | Validate at every service boundary |
+| Using validation instead of SQL parameterization | Injection can still occur | Prepared statements and identifier allowlists |
+| Checking only file extension | Spoofed files or parser exploits | MIME, magic bytes, parser, and sandbox |
+| Not bounding body/depth | DoS via parsers and resource exhaustion | Size, depth, timeout, and concurrency limits |
+| Complex regexes | Catastrophic backtracking | Simple regexes or dedicated parsers |
+| Returning full payloads in errors | Leaks secrets and personal data | Minimal errors, correlation IDs |
+| Not validating downstream responses | Bad data continues propagating | Contract validation and boundary checks |
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-### Thiết kế và ranh giới
+### Design and Boundaries
 
-- [ ] Đã liệt kê mọi nguồn input và parser.
-- [ ] Có schema và owner cho từng operation/message.
-- [ ] Dùng allowlist theo kiểu, định dạng, miền và cấu trúc.
-- [ ] Phân biệt required, null, empty và unknown field.
-- [ ] Xác định canonicalization và Unicode policy.
-- [ ] Kiểm tra server-side trước side effect.
+- [ ] All input sources and parsers are inventoried.
+- [ ] Schemas and owners exist for each operation/message.
+- [ ] Allowlists are used for type, format, range, and structure.
+- [ ] Required, null, empty, and unknown fields are distinguished.
+- [ ] Canonicalization and Unicode policies are defined.
+- [ ] Server-side validation occurs before side effects.
 
-### Giới hạn và xử lý an toàn
+### Limits and Safe Handling
 
-- [ ] Có body size, field length, array count, depth và timeout limit.
-- [ ] Parser và thư viện được cập nhật.
-- [ ] File upload được kiểm tra nội dung và lưu ở vùng an toàn.
-- [ ] Path được resolve và kiểm tra vùng gốc.
-- [ ] URL và server-side fetch có allowlist, SSRF controls.
-- [ ] SQL dùng parameterized query.
-- [ ] Command không dùng shell interpolation không an toàn.
-- [ ] Lỗi không tiết lộ stack trace hoặc dữ liệu nhạy cảm.
+- [ ] Body size, field length, array count, depth, and timeout limits are set.
+- [ ] Parsers and libraries are up to date.
+- [ ] File uploads undergo content inspection and are stored securely.
+- [ ] Paths are resolved and checked against permitted root directories.
+- [ ] URLs and server-side fetches have allowlists and SSRF controls.
+- [ ] SQL uses parameterized queries.
+- [ ] Commands avoid unsafe shell interpolation.
+- [ ] Errors do not disclose stack traces or sensitive data.
 
-### Kiểm thử và duy trì
+### Testing and Maintenance
 
-- [ ] Có positive, negative và boundary test.
-- [ ] Có test unknown field và mass assignment.
-- [ ] Có fuzz/property-based test cho parser phù hợp.
-- [ ] Có regression test cho lỗi đã phát hiện.
-- [ ] Có log rule ID, correlation ID và tỷ lệ reject.
-- [ ] Schema được version và review khi thay đổi.
-- [ ] Có owner và quy trình cập nhật validation rules.
+- [ ] Positive, negative, and boundary tests exist.
+- [ ] Unknown field and mass assignment tests exist.
+- [ ] Fuzz/property-based tests exist for applicable parsers.
+- [ ] Regression tests exist for discovered bugs.
+- [ ] Logs capture rule ID, correlation ID, and rejection rates.
+- [ ] Schemas are versioned and reviewed on change.
+- [ ] Owners and update processes exist for validation rules.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-**Bài tập 1: Thiết kế schema**
+**Exercise 1: Schema Design**
 
-Chọn một API nhận thông tin người dùng hoặc đơn hàng. Viết schema gồm required, type, range, format, enum, nullability và unknown-field policy. Xác định trường nào server tự gán.
+Pick an API accepting user or order information. Write a schema covering required fields, types, ranges, formats, enums, nullability, and unknown-field policy. Identify which fields the server assigns itself.
 
-**Bài tập 2: Kiểm tra canonicalization**
+**Exercise 2: Canonicalization Testing**
 
-Tạo bộ test cho URL path hoặc tên file có percent-encoding, Unicode normalization và ký tự điều khiển. Xác định pipeline decode/normalize và chứng minh cùng một giá trị không được hiểu khác nhau giữa gateway và ứng dụng.
+Create a test suite for URL paths or filenames containing percent-encoding, Unicode normalization, and control characters. Define the decode/normalize pipeline and demonstrate that the gateway and application do not interpret the same value differently.
 
-**Bài tập 3: An toàn file upload**
+**Exercise 3: File Upload Safety**
 
-Thiết kế quy trình upload ảnh hoặc tài liệu với giới hạn size, MIME/signature check, parser, sandbox, storage path và response. Tạo test cho extension giả, file quá lớn và archive có tổng dung lượng sau giải nén vượt ngưỡng.
+Design an image or document upload flow with size limits, MIME/signature checks, parser, sandbox, storage path, and response. Create tests for spoofed extensions, oversized files, and archives whose decompressed size exceeds thresholds.
 
-**Bài tập 4: Ngăn mass assignment**
+**Exercise 4: Preventing Mass Assignment**
 
-Tạo request cập nhật hồ sơ có thêm trường role, tenantId và accountStatus. Viết test chứng minh các trường này không được gán từ client và authorization vẫn được kiểm tra theo object.
+Construct a profile update request containing extra `role`, `tenantId`, and `accountStatus` fields. Write tests proving these fields are not bound from the client and object-level authorization is still checked.
 
-**Bài tập 5: Kiểm thử parser và giới hạn**
+**Exercise 5: Parser and Limit Testing**
 
-Tạo payload hợp lệ, malformed, quá sâu, quá lớn và có số vượt range. Ghi lại response, resource usage, log và xác nhận không có side effect khi validation thất bại.
+Create valid, malformed, overly deep, oversized, and out-of-range numeric payloads. Record responses, resource usage, and logs, and confirm no side effects occur when validation fails.
 
-**Tiêu chí hoàn thành**
+**Completion Criteria**
 
-Người học hoàn thành khi xác định được input boundary, xây dựng allowlist và schema phù hợp, kiểm tra server-side trước side effect, giới hạn tài nguyên, xử lý dữ liệu mơ hồ và chứng minh bằng test rằng input không hợp lệ bị từ chối an toàn.
+Learners succeed when they identify input boundaries, build appropriate allowlists and schemas, validate server-side before side effects, enforce resource limits, handle ambiguous data, and prove through tests that invalid inputs are safely rejected.
 
-## Thuật ngữ
+## Glossary
 
-- **Input validation:** Xác thực dữ liệu đầu vào theo schema và quy tắc nghiệp vụ.
-- **Allowlist:** Danh sách hoặc tập giá trị được phép.
-- **Denylist:** Danh sách giá trị hoặc mẫu bị cấm.
-- **Canonicalization:** Chuẩn hóa các biểu diễn tương đương về dạng chuẩn.
-- **Schema:** Hợp đồng mô tả cấu trúc, kiểu và giới hạn dữ liệu.
-- **Mass assignment:** Gán hàng loạt thuộc tính request vào model nội bộ mà không chọn lọc.
-- **Parser:** Thành phần phân tích dữ liệu theo một định dạng.
-- **Boundary value:** Giá trị nằm tại hoặc gần giới hạn hợp lệ.
-- **Fuzz testing:** Kiểm thử bằng cách tạo nhiều đầu vào đa dạng hoặc bất thường.
-- **SSRF:** Lỗ hổng khiến server gửi request tới đích ngoài ý muốn theo input của caller.
-- **Decompression bomb:** File nén nhỏ nhưng tạo dữ liệu giải nén rất lớn.
-- **Business invariant:** Điều kiện nghiệp vụ phải luôn đúng đối với dữ liệu hoặc trạng thái hệ thống.
+- **Input validation:** Verifying incoming data against schemas and business rules.
+- **Allowlist:** List or set of permitted values.
+- **Denylist:** List of prohibited values or patterns.
+- **Canonicalization:** Converting equivalent representations into a standard form.
+- **Schema:** Contract describing data structure, types, and limits.
+- **Mass assignment:** Blindly binding request properties onto internal models.
+- **Parser:** Component that analyzes data according to a format.
+- **Boundary value:** Value at or adjacent to a valid limit.
+- **Fuzz testing:** Testing by generating diverse or malformed inputs.
+- **SSRF:** Vulnerability causing a server to send requests to unintended destinations based on caller input.
+- **Decompression bomb:** Small compressed file that expands into massive decompressed data.
+- **Business invariant:** Business condition that must always remain true for data or system state.
 
-Input validation tạo ranh giới rõ giữa dữ liệu không tin cậy và logic ứng dụng. Khi schema được thiết kế tối thiểu, dữ liệu được chuẩn hóa nhất quán, giới hạn tài nguyên được áp dụng trước khi parse và kiểm thử bao phủ các trường hợp bất thường, ứng dụng giảm được nhiều lỗi phát sinh từ dữ liệu sai hoặc có chủ đích gây hại. Kết hợp validation với authorization, parameterized query và output encoding giúp bảo vệ toàn bộ luồng xử lý dữ liệu.
-
+Input validation establishes a clear boundary between untrusted data and application logic. When schemas are minimal, data is normalized consistently, resource limits are enforced before parsing, and tests cover anomalous cases, applications prevent many bugs stemming from bad or malicious data. Combining validation with authorization, parameterized queries, and output encoding protects the entire data processing pipeline.

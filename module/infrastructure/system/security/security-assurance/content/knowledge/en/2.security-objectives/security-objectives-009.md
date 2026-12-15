@@ -1,382 +1,382 @@
-# Ưu tiên mục tiêu bảo mật trong Security Assurance
+# Prioritizing Security Objectives in Security Assurance
 
-## 1. Vì sao phải ưu tiên các mục tiêu bảo mật?
+## 1. Why Must Security Objectives Be Prioritized?
 
-Một hệ thống có nhiều mục tiêu bảo mật: **tính bí mật (confidentiality)**, **tính toàn vẹn (integrity)**, **tính sẵn sàng (availability)**, khả năng xác thực và phân quyền, khả năng truy vết, trách nhiệm giải trình và những mục tiêu đặc thù khác. Tất cả đều quan trọng, nhưng mức thiệt hại khi một thuộc tính bị xâm phạm không giống nhau ở mọi hệ thống, dữ liệu và thời điểm.
+A system pursues many security objectives: **confidentiality**, **integrity**, **availability**, authentication and authorization, traceability, accountability, and domain-specific goals. All matter, yet the damage caused when a property is compromised differs across systems, data types, and moments in time.
 
-Ví dụ:
+For example:
 
-- Với kho hồ sơ nhân sự, **tiết lộ dữ liệu cá nhân** có thể là rủi ro nổi bật.
-- Với dịch vụ chuyển tiền, **sai lệch người nhận hoặc số tiền** có thể dẫn đến tổn thất tức thời.
-- Với hệ thống điều phối cấp cứu, **gián đoạn dịch vụ** có thể ảnh hưởng trực tiếp đến an toàn con người.
-- Với hệ thống lưu giữ chứng từ, **thiếu nhật ký chứng minh ai thực hiện thao tác** có thể làm tổ chức không đáp ứng yêu cầu kiểm toán.
+- For an HR records store, **personal data disclosure** may be the standout risk.
+- For a money transfer service, **altering recipient or amount** can cause immediate financial loss.
+- For an emergency dispatch system, **service disruption** can directly endanger human safety.
+- For a document archive, **missing logs proving who performed actions** can cause audit failure.
 
-**Ưu tiên mục tiêu bảo mật** là quá trình xác định mục tiêu nào cần mức bảo vệ, sự chú ý, thời hạn xử lý và bằng chứng xác minh cao hơn **trong một ngữ cảnh cụ thể**. Đây không phải là tuyên bố rằng các mục tiêu xếp sau được phép bỏ qua. Mọi yêu cầu bắt buộc vẫn phải được đáp ứng, kể cả khi điểm rủi ro ước lượng thấp.
+**Prioritizing security objectives** is the process of determining which objectives require stronger protection, attention, remediation timelines, and verification evidence **in a specific context**. It is never a license to ignore lower-ranked objectives. Every mandatory requirement must still be met, even when estimated risk scores are low.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, trọng tâm không chỉ là chọn điều gì quan trọng. Tổ chức cần **chứng minh được vì sao chọn**, liên kết quyết định đó với phân tích rủi ro, yêu cầu bảo mật, security controls, kiểm thử, audit và cách khắc phục phát hiện. Ưu tiên phải được cập nhật liên tục trong phát triển và vận hành khi dữ liệu, mối đe dọa hoặc điều kiện kinh doanh thay đổi.
+In the **SECURITY_SECURITY_ASSURANCE** module, the focus goes beyond picking what looks important. Organizations must **justify why it was chosen**, tying that decision to risk analysis, security requirements, security controls, testing, audits, and finding remediation. Priorities must be updated continuously across development and operations as data, threats, or business conditions evolve.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ưu tiên mục tiêu, ưu tiên rủi ro và ưu tiên triển khai kiểm soát.
-2. Xác định tài sản, tác động kinh doanh, nghĩa vụ bắt buộc và các kịch bản đe dọa để quyết định thứ tự ưu tiên.
-3. Sử dụng mô hình đánh giá rủi ro định tính/bán định lượng một cách minh bạch, tránh độ chính xác giả tạo.
-4. Chuyển quyết định ưu tiên thành yêu cầu đo được, kế hoạch kiểm soát và kế hoạch bằng chứng security assurance.
-5. Rà soát, điều chỉnh và giải trình quyết định ưu tiên khi hệ thống hoặc bối cảnh thay đổi.
+1. Distinguish objective prioritization, risk prioritization, and control implementation prioritization.
+2. Identify assets, business impacts, mandatory obligations, and threat scenarios to establish priority order.
+3. Use qualitative/semi-quantitative risk assessment models transparently without false precision.
+4. Translate priority decisions into measurable requirements, control plans, and security assurance evidence plans.
+5. Review, adjust, and justify priority decisions when systems or contexts change.
 
-## 2. Hiểu đúng đối tượng đang được ưu tiên
+## 2. Understanding Precisely What Is Being Prioritized
 
-Ba loại quyết định có liên quan nhưng khác nhau:
+Three related decisions differ in focus:
 
-| Loại quyết định | Câu hỏi cần trả lời | Ví dụ |
+| Decision Type | Question to Answer | Example |
 | --- | --- | --- |
-| **Ưu tiên mục tiêu** | Thuộc tính bảo mật nào cần được bảo vệ mạnh nhất đối với tài sản và dịch vụ này? | Toàn vẹn dữ liệu thanh toán là mục tiêu có tác động cao. |
-| **Ưu tiên rủi ro** | Kịch bản gây hại nào cần được giảm trước? | Kẻ tấn công thay tài khoản nhận tiền trước khi duyệt lệnh. |
-| **Ưu tiên biện pháp/đầu việc** | Làm kiểm soát hoặc sửa lỗi nào trước, với phụ thuộc và nguồn lực hiện tại? | Sửa lỗi phân quyền API trước khi thêm báo cáo kiểm toán mới. |
+| **Objective prioritization** | Which security property needs the strongest protection for this asset and service? | Payment data integrity is a high-impact objective. |
+| **Risk prioritization** | Which harmful scenario must be reduced first? | An attacker alters the payout bank account before order approval. |
+| **Control / backlog prioritization** | Which control or fix should be built first given dependencies and resources? | Fix an API authorization bug before adding a new audit report. |
 
-Không nên suy trực tiếp rằng mục tiêu xếp thứ nhất luôn có mọi công việc được triển khai trước. Một biện pháp nền tảng (như quản lý danh tính) có thể giảm đồng thời rủi ro bí mật và toàn vẹn. Một lỗi dễ bị khai thác ngay có thể cần sửa trước kế hoạch dài hạn cho mục tiêu có tác động cao hơn.
+Do not assume the top-ranked objective always gets every implementation task first. A foundational measure (like identity management) can reduce confidentiality and integrity risks simultaneously. An immediately exploitable bug may demand fixing ahead of long-term work on a higher-impact objective.
 
-### 2.1. Những mục tiêu thường gặp
+### 2.1. Common Security Objectives
 
-| Mục tiêu | Nội dung cần bảo đảm | Ví dụ tiêu chí có thể đo |
+| Objective | What Must Be Assured | Example Measurable Criteria |
 | --- | --- | --- |
-| **Bí mật** | Chỉ chủ thể được phép mới có thể biết dữ liệu. | Không truy cập chéo tenant, không lộ trường nhạy cảm qua API/log. |
-| **Toàn vẹn** | Dữ liệu và quyết định xử lý không bị sửa trái phép hoặc sai lệch. | Mọi thay đổi tài khoản nhận lương phải được phân quyền và ghi nhận; dữ liệu đối soát khớp. |
-| **Sẵn sàng** | Dịch vụ thiết yếu có thể sử dụng đúng lúc và trong phạm vi cam kết. | Mục tiêu thời gian khôi phục và mất dữ liệu tối đa được phê duyệt dựa trên phân tích tác động kinh doanh. |
-| **Xác thực/phân quyền** | Danh tính và quyền được xác minh đúng ngữ cảnh. | Người không đủ quyền bị từ chối tại backend; quyền đặc biệt được rà soát. |
-| **Truy vết/trách nhiệm giải trình** | Có khả năng tái dựng các hành động quan trọng và quy trách nhiệm phù hợp. | Thay đổi dữ liệu nhạy cảm có bản ghi audit đủ trường và được bảo vệ khỏi sửa/xóa trái phép. |
-| **Quyền riêng tư/tuân thủ** | Dữ liệu được thu thập, sử dụng, chia sẻ và lưu giữ theo mục đích và nghĩa vụ áp dụng. | Bằng chứng về quyền truy cập, hạn lưu dữ liệu và xử lý yêu cầu của chủ thể dữ liệu. |
+| **Confidentiality** | Only authorized principals can learn the data. | Zero cross-tenant access; no sensitive fields leaked via APIs/logs. |
+| **Integrity** | Data and processing decisions are not altered improperly or corrupted. | All payroll bank account edits require authorization and logging; reconciliation matches. |
+| **Availability** | Essential services are usable on time and within commitments. | Approved recovery time and maximum data loss targets backed by business impact analysis. |
+| **Authentication / authorization** | Identities and permissions are verified in proper context. | Under-privileged callers denied at backend; privileged rights periodically reviewed. |
+| **Traceability / accountability** | Critical actions can be reconstructed and attributed properly. | Sensitive data edits produce complete audit records protected from unauthorized alteration/deletion. |
+| **Privacy / compliance** | Data is collected, used, shared, and retained per purpose and applicable obligations. | Evidence of access limits, retention limits, and data subject request handling. |
 
-Các mục tiêu có thể chồng lấn: phân quyền hỗ trợ bí mật và toàn vẹn; log phục vụ điều tra nhưng nếu ghi dữ liệu nhạy cảm không kiểm soát thì làm tăng rủi ro lộ lọt.
+Objectives can overlap: authorization supports confidentiality and integrity; logs aid investigations yet risk exposure if sensitive data is logged unchecked.
 
-### 2.2. Ưu tiên khác nhau theo tài sản, vai trò và thời điểm
+### 2.2. Priorities Vary by Asset, Role, and Timing
 
-Không nên áp một thứ tự cố định như “C > I > A” cho toàn bộ tổ chức:
+Never enforce a rigid org-wide ranking like "C > I > A":
 
-- **Cùng hệ thống, khác dữ liệu:** với bảng lương, cả bí mật số lương và tính chính xác của tài khoản nhận tiền đều có thể rất quan trọng; với trang thông báo công khai, bí mật nội dung thấp hơn toàn vẹn nội dung.
-- **Cùng dữ liệu, khác khâu xử lý:** khi nhập thông tin chi trả, toàn vẹn dữ liệu nổi bật; khi tạo bản sao xuất cho kiểm toán, quyền truy cập và bảo mật tệp xuất trở nên quan trọng.
-- **Cùng dịch vụ, khác thời gian:** trước thời hạn chuyển lương, gián đoạn hệ thống có hậu quả lớn hơn ngày vận hành thông thường.
-- **Cùng mục tiêu, khác phạm vi:** việc lộ một hồ sơ khác với việc một tài khoản dịch vụ bị chiếm quyền và đọc được hàng triệu hồ sơ.
+- **Same system, different data:** in payroll, both salary confidentiality and payout account accuracy can be critical; on a public notice page, content confidentiality matters less than content integrity.
+- **Same data, different stage:** during payout entry, data integrity dominates; when exporting audit copies, export access control and file protection become paramount.
+- **Same service, different time:** right before payroll cutoff, downtime carries far heavier consequences than on an ordinary day.
+- **Same objective, different scale:** leaking one record differs vastly from a compromised service account reading millions of records.
 
-Vì vậy một kết quả ưu tiên hữu ích phải luôn gắn với **tài sản/dịch vụ, ranh giới, bối cảnh, giả định và kỳ đánh giá**.
+A useful prioritization output must always bind to **asset/service, boundaries, context, assumptions, and review period**.
 
-## 3. Đầu vào cho quyết định ưu tiên
+## 3. Inputs to Prioritization Decisions
 
-### 3.1. Giá trị tài sản và tác động kinh doanh
+### 3.1. Asset Value and Business Impact
 
-Trước khi chấm rủi ro, xác định:
+Before scoring risk, determine:
 
-1. **Dịch vụ quan trọng nào phụ thuộc tài sản?** Ví dụ, hồ sơ tài khoản nhận lương, tiến trình đối soát, dữ liệu đồng bộ sang ngân hàng.
-2. **Ai bị tác động?** Người dùng, doanh nghiệp thuê dịch vụ, đối tác, cơ quan quản lý hoặc người chịu ảnh hưởng gián tiếp.
-3. **Hậu quả là gì?** Tổn thất tài chính, vi phạm nghĩa vụ hợp đồng/pháp lý, tổn hại con người, gián đoạn vận hành, mất niềm tin, khó điều tra.
-4. **Mức độ và thời gian chịu đựng?** Số lượng hồ sơ, số giao dịch, thời điểm xảy ra, khả năng phục hồi, hậu quả không thể đảo ngược.
-5. **Bằng chứng nào hỗ trợ giả định?** Dữ liệu gián đoạn đã xảy ra, bản đồ quy trình, kết quả đánh giá tác động (BIA), hợp đồng/SLA, sự cố trước đây.
+1. **Which critical services depend on the asset?** E.g., payroll bank records, reconciliation jobs, bank sync feeds.
+2. **Who is affected?** End users, tenant businesses, partners, regulators, or indirect stakeholders.
+3. **What are the consequences?** Financial loss, contractual/legal breaches, human harm, operational disruption, loss of trust, investigation blockers.
+4. **Magnitude and time tolerance?** Record volume, transaction count, timing, recoverability, irreversible harm.
+5. **What evidence supports assumptions?** Past outage data, process maps, Business Impact Analysis (BIA) results, contracts/SLAs, prior incidents.
 
-**Business Impact Analysis (BIA)** đặc biệt hữu ích cho tính sẵn sàng: xác định dịch vụ thiết yếu, hậu quả tăng theo thời gian gián đoạn và mức mất dữ liệu có thể chấp nhận. Các giá trị **RTO (Recovery Time Objective)** và **RPO (Recovery Point Objective)** phải được thống nhất từ nhu cầu nghiệp vụ và khả năng kỹ thuật; không nên chọn tùy tiện rồi dùng chúng làm bằng chứng nhu cầu đã được đáp ứng.
+**Business Impact Analysis (BIA)** is especially valuable for availability: identifying essential services, escalating disruption impact over time, and acceptable data loss. **RTO (Recovery Time Objective)** and **RPO (Recovery Point Objective)** must align business need with technical feasibility; never pick arbitrary targets and cite them as proof requirements were met.
 
-### 3.2. Mối đe dọa, điểm yếu và mức phơi nhiễm
+### 3.2. Threats, Weaknesses, and Exposure
 
-Không chỉ hỏi “dữ liệu có nhạy cảm không?” mà phải đặt tình huống cụ thể:
+Do not merely ask "is the data sensitive?" Frame concrete scenarios:
 
-> “Ai hoặc điều gì có thể gây ra hành động gì, thông qua đường nào, trên tài sản nào, dẫn đến hậu quả gì?”
+> "Who or what can cause which action, through what path, against which asset, leading to what consequence?"
 
-Ví dụ các đường gây hại:
+Example harm paths:
 
-- API cho phép người thuộc tenant A xem hồ sơ tenant B do thiếu kiểm tra quyền trên từng đối tượng.
-- Quyền dịch vụ quá rộng làm kẻ tấn công lấy được khóa giải mã và dữ liệu.
-- Nhân viên có quyền truy cập bất hợp lý thay đổi thông tin nhận lương.
-- Sự cố nhà cung cấp hoặc cuộc tấn công từ chối dịch vụ khiến tác vụ chuyển lương dừng trong giờ cao điểm.
-- Nhật ký audit bị ghi thiếu hoặc bị sửa, khiến không thể chứng minh ai duyệt thay đổi.
+- An API lets a tenant A user view tenant B records due to missing object-level authorization.
+- Overly broad service permissions let an attacker obtain both decryption keys and data.
+- An employee with unjustified access alters payroll recipient details.
+- A provider outage or denial-of-service attack halts payroll disbursements during peak cutoff.
+- Incomplete or tampered audit logs prevent proving who approved a change.
 
-Đánh giá khả năng xảy ra dựa trên bề mặt tấn công, khả năng bị khai thác, quyền cần có, lịch sử phát hiện, kiểm soát hiện tại và thông tin đe dọa phù hợp. Tránh coi mọi kịch bản đều có xác suất như nhau chỉ vì chưa có sự cố được ghi nhận.
+Assess likelihood from attack surface, exploitability, required privileges, detection history, existing controls, and relevant threat intelligence. Avoid treating all scenarios as equally likely merely because no incident has been logged yet.
 
-### 3.3. Nghĩa vụ bắt buộc và giới hạn không thể đánh đổi
+### 3.3. Mandatory Obligations and Non-Negotiable Limits
 
-Các điều kiện pháp lý, hợp đồng, chính sách nội bộ và cam kết về an toàn có thể đặt ra **ngưỡng bảo vệ bắt buộc**, độc lập với thứ tự ưu tiên rủi ro. Ví dụ, không thể viện lý do “rủi ro chấm thấp” để bỏ một cơ chế kiểm soát truy cập được yêu cầu theo hợp đồng.
+Laws, contracts, internal policies, and safety commitments can impose **mandatory protection floors** independent of risk ranking. Never skip a contractually mandated access control by claiming it "scored low risk."
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Must-have:** yêu cầu bắt buộc hoặc điều kiện tối thiểu trước khi sử dụng/phát hành.
-- **Priority:** thứ tự xử lý các rủi ro và khoảng cách kiểm soát khi nguồn lực hữu hạn.
-- **Risk acceptance:** quyết định có thẩm quyền chấp nhận rủi ro còn lại trong giới hạn được phép, có lý do, thời hạn và theo dõi; không biến một vi phạm nghĩa vụ bắt buộc thành hợp lệ.
+- **Must-have:** mandatory requirements or minimum conditions before use or release.
+- **Priority:** order for addressing risks and control gaps under finite resources.
+- **Risk acceptance:** authorized decision accepting residual risk within permitted bounds, with rationale, expiry, and tracking; never legalizes breaching mandatory obligations.
 
-Đồng thời xem xét ràng buộc về nguồn lực, độ phức tạp kỹ thuật và phụ thuộc triển khai. Đây là đầu vào **lập kế hoạch thực hiện**, không phải lý do để tự giảm tác động kinh doanh hoặc xóa một rủi ro khỏi danh mục.
+Also weigh resource constraints, technical complexity, and rollout dependencies. These inform **execution planning**, never an excuse to downplay business impact or delete a risk from the register.
 
-### 3.4. Độ tin cậy của thông tin
+### 3.4. Information Confidence
 
-Một điểm rủi ro “12/25” chỉ có ý nghĩa khi biết vì sao chọn mức tác động 4 và khả năng xảy ra 3. Ghi rõ nguồn bằng chứng, ngày đánh giá, người đánh giá và độ tin cậy. Ví dụ:
+A risk score of "12/25" means little without knowing why impact is 4 and likelihood is 3. Record evidence sources, assessment date, assessor, and confidence. Example:
 
-| Giả định | Bằng chứng hiện có | Mức tin cậy | Hành động tiếp theo |
+| Assumption | Current Evidence | Confidence | Next Action |
 | --- | --- | --- | --- |
-| API đã kiểm tra tenant trên mọi endpoint | Có test cho endpoint chi tiết, chưa có test export | Trung bình/thấp | Kiểm kê mọi endpoint và kiểm thử export. |
-| Backup có cơ chế khôi phục phù hợp | Có lịch chạy backup, chưa có kết quả restore gần đây | Thấp | Diễn tập phục hồi và đo RTO/RPO thực tế. |
-| Việc sửa dữ liệu lương luôn có audit | Có thiết kế event audit, chưa đối chiếu log môi trường chạy | Trung bình/thấp | Test thay đổi dữ liệu và xác minh log không thể sửa trái phép. |
+| API enforces tenant checks on every endpoint | Tests exist for detail endpoint, none for export | Medium/low | Inventory all endpoints and test exports. |
+| Backups have suitable recovery mechanics | Backup schedule runs, no recent restore test | Low | Run recovery drill and measure actual RTO/RPO. |
+| Payroll edits always generate audits | Audit event designed, not reconciled in live runtime | Medium/low | Test data edits and verify logs resist unauthorized tampering. |
 
-Khi thiếu thông tin quan trọng, đánh dấu **chưa được xác minh** và lên kế hoạch thu thập chứng cứ. Không tự hạ mức ưu tiên vì “chưa thấy bằng chứng có lỗi”.
+When key facts are missing, mark **unverified** and plan evidence collection. Never lower priority simply because "no bug evidence has turned up yet."
 
-## 4. Quy trình ưu tiên mục tiêu theo rủi ro
+## 4. Risk-Based Objective Prioritization Process
 
-Một quy trình thực hành gồm sáu bước, lặp lại khi điều kiện thay đổi:
+A six-step workflow repeated as conditions change:
 
 ```mermaid
 flowchart TD
-  A["Xác định phạm vi, tài sản, dịch vụ"] --> B["Đánh giá tác động lên từng mục tiêu"]
-  B --> C["Xây dựng kịch bản đe dọa và đánh giá rủi ro"]
-  C --> D{"Có nghĩa vụ bắt buộc hoặc rủi ro khẩn cấp?"}
-  D -->|"Có"| E["Xác lập điều kiện bắt buộc / xử lý khẩn"]
-  D -->|"Không"| F["Xếp nhóm ưu tiên theo rủi ro"]
-  E --> G["Chọn yêu cầu, kiểm soát và bằng chứng"]
+  A["Define scope, assets, services"] --> B["Assess impact on each objective"]
+  B --> C["Build threat scenarios and assess risk"]
+  C --> D{"Mandatory obligation or urgent risk?"}
+  D -->|"Yes"| E["Set mandatory floor / urgent handling"]
+  D -->|"No"| F["Assign risk-based priority tiers"]
+  E --> G["Select requirements, controls, and evidence"]
   F --> G
-  G --> H["Kiểm thử, audit, đo rủi ro còn lại"]
-  H --> I["Phê duyệt, theo dõi và tái đánh giá"]
-  I -->|"Thay đổi / phát hiện mới"| B
+  G --> H["Test, audit, measure residual risk"]
+  H --> I["Approve, monitor, and reassess"]
+  I -->|"Changes / new findings"| B
 ```
 
-### Bước 1: Đặt ranh giới và đơn vị đánh giá
+### Step 1: Set Boundaries and Assessment Units
 
-Ghi tên hệ thống, các dịch vụ, các loại dữ liệu, môi trường (dev/test/prod), chủ sở hữu và đối tượng sử dụng. Chia những phần có đặc tính khác nhau thành **nhóm tài sản/dịch vụ đủ nhỏ** để thứ tự ưu tiên còn ý nghĩa; không đánh giá toàn bộ doanh nghiệp chỉ bằng một hàng “bí mật cao”.
+List systems, services, data categories, environments (dev/test/prod), owners, and users. Split components with differing characteristics into **granular enough asset/service groups** so prioritization stays meaningful; never rate an entire enterprise with one row saying "high confidentiality."
 
-### Bước 2: Gán mức tác động cho việc mất từng thuộc tính
+### Step 2: Assign Impact Levels for Loss of Each Property
 
-Chọn thang đo chung, ví dụ từ 1 đến 5; tổ chức phải định nghĩa các mức bằng tiêu chí kinh doanh phù hợp:
+Pick a shared scale, e.g., 1 to 5, defined using tailored business criteria:
 
-| Điểm tác động | Ví dụ định nghĩa minh họa |
+| Impact Score | Illustrative Definition |
 | --- | --- |
-| **1 – Không đáng kể** | Ảnh hưởng hạn chế, xử lý trong quy trình thông thường. |
-| **2 – Nhỏ** | Gián đoạn hoặc tổn thất nhỏ, phục hồi dễ, phạm vi hẹp. |
-| **3 – Trung bình** | Ảnh hưởng đáng kể tới một nhóm khách hàng hoặc một quy trình quan trọng. |
-| **4 – Lớn** | Thiệt hại lớn về hoạt động, tài chính, pháp lý hoặc uy tín. |
-| **5 – Rất nghiêm trọng** | Hậu quả có thể vượt ngưỡng chịu đựng; phạm vi lớn hoặc khó đảo ngược. |
+| **1 – Negligible** | Limited effect, handled within routine operations. |
+| **2 – Minor** | Small disruption or loss, easy recovery, narrow scope. |
+| **3 – Moderate** | Significant impact on a customer cohort or an important process. |
+| **4 – Major** | Severe operational, financial, legal, or reputational damage. |
+| **5 – Critical** | Consequences potentially exceeding tolerance; wide scope or irreversible. |
 
-Đây chỉ là thang minh họa, không phải chuẩn chung. Có thể lập **ma trận tác động CIA trên từng tài sản**:
+This is an illustrative scale, not a universal standard. Build a **per-asset CIA impact matrix**:
 
-| Tài sản/dịch vụ | Mất bí mật | Mất toàn vẹn | Mất sẵn sàng | Diễn giải |
+| Asset / Service | Loss of Confidentiality | Loss of Integrity | Loss of Availability | Rationale |
 | --- | ---: | ---: | ---: | --- |
-| Hồ sơ lương nhiều tenant | 5 | 5 | 3 | Lộ bảng lương hoặc sửa tài khoản nhận tiền gây hậu quả nặng. |
-| API chuyển lương gần hạn thanh toán | 3 | 5 | 5 | Quyết định thanh toán sai hoặc dịch vụ dừng đúng hạn đều rất nghiêm trọng. |
-| Trang giới thiệu sản phẩm công khai | 1 | 3 | 2 | Bí mật nội dung thấp; nội dung bị sửa có thể gây thông tin sai. |
-| Nhật ký phê duyệt thanh toán | 4 | 5 | 3 | Log cần giữ bí mật phù hợp và phải bảo toàn bằng chứng thao tác. |
+| Multi-tenant payroll records | 5 | 5 | 3 | Leaking payroll or altering payout accounts causes severe harm. |
+| Payroll transfer API near cutoff | 3 | 5 | 5 | Wrong payout decisions or missing cutoff outages are critical. |
+| Public product overview page | 1 | 3 | 2 | Low content confidentiality; tampered content misleads readers. |
+| Payment approval logs | 4 | 5 | 3 | Logs need appropriate confidentiality and intact action evidence. |
 
-Không dùng duy nhất bảng này để xếp thứ tự công việc: **tác động** khác với **khả năng một tình huống xảy ra** và khác với **mức kiểm soát hiện có**.
+Do not rank work from this table alone: **impact** differs from **scenario likelihood** and **existing control strength**.
 
-### Bước 3: Đánh giá kịch bản rủi ro cụ thể
+### Step 3: Assess Specific Risk Scenarios
 
-Với mô hình bán định lượng đơn giản:
+Using a simple semi-quantitative model:
 
 ```text
-Điểm rủi ro tham khảo = Điểm tác động × Điểm khả năng xảy ra
+Reference risk score = Impact score × Likelihood score
 ```
 
-Trong đó hai thành phần đều nhận điểm từ 1 đến 5. Việc nhân chỉ là **công cụ sắp xếp thứ tự tương đối**, không phải phép tính thiệt hại tiền tệ hay xác suất thống kê chính xác. Đặc biệt, các điểm thứ bậc (ordinal) không tự có ý nghĩa toán học như những giá trị đo thật; trường hợp cần quyết định lớn phải bổ sung phân tích định lượng hoặc đánh giá chuyên gia.
+Both inputs range from 1 to 5. Multiplying serves solely as a **relative ordering aid**, not a precise monetary loss or statistical probability calculation. Specifically, ordinal ranks lack true interval math; major decisions require deeper quantitative analysis or expert judgment.
 
-Mỗi kịch bản cần có ID, tài sản, thuộc tính chịu ảnh hưởng, sự kiện, hậu quả, kiểm soát hiện tại, điểm tác động, điểm khả năng, chủ sở hữu và mức tin cậy. Chấm rủi ro **trước và sau các kiểm soát đã xác minh** nếu cần so sánh mức rủi ro tiềm tàng và còn lại; không tự trừ điểm bằng các kiểm soát chỉ mới được đề xuất.
+Each scenario needs an ID, asset, affected property, event, consequence, current controls, impact score, likelihood score, owner, and confidence level. Score risk **before and after verified controls** to compare inherent and residual risk; never subtract points for proposed-only controls.
 
-### Bước 4: Áp ngưỡng bắt buộc và xếp nhóm ưu tiên
+### Step 4: Apply Mandatory Thresholds and Priority Tiers
 
-Ví dụ quy tắc minh họa cho thang 1–25:
+Illustrative rules for a 1–25 scale:
 
-| Nhóm | Điều kiện ví dụ | Quyết định điều phối |
+| Tier | Example Condition | Coordination Decision |
 | --- | --- | --- |
-| **P0 – Bắt buộc/khẩn cấp** | Vi phạm điều kiện không thể chấp nhận, có dấu hiệu đang lộ dữ liệu hoặc mối đe dọa cần xử lý khẩn. | Chuyển quy trình xử lý/phê duyệt khẩn và giới hạn phơi nhiễm. |
-| **P1 – Cao** | Điểm tham khảo **15–25** và không thuộc P0. | Lập kế hoạch xử lý ưu tiên, có người chịu trách nhiệm và mốc kiểm tra. |
-| **P2 – Trung bình** | Điểm tham khảo **8–14**. | Xử lý có thời hạn, xác minh kiểm soát đang giảm rủi ro. |
-| **P3 – Thấp** | Điểm tham khảo **1–7**. | Theo dõi và xử lý theo chính sách chấp nhận rủi ro. |
+| **P0 – Mandatory / Urgent** | Breaches unacceptable conditions, active data exposure indicators, or urgent threat. | Escalate to emergency handling/approval and contain exposure. |
+| **P1 – High** | Reference score **15–25** and not P0. | Schedule priority remediation with owner and verification milestones. |
+| **P2 – Medium** | Reference score **8–14**. | Address within set timelines; verify controls reduce risk. |
+| **P3 – Low** | Reference score **1–7**. | Monitor and manage per risk acceptance policy. |
 
-Các ranh giới điểm và thời hạn trong ví dụ là **giả định để học**, không phải thang bắt buộc của tiêu chuẩn hay quy định. Tổ chức cần phê duyệt thang, tiêu chí nâng cấp, các ngoại lệ và quyền quyết định.
+Score cutoffs and timelines above are **learning assumptions**, not mandatory standard or regulatory scales. Organizations must approve scales, escalation criteria, exceptions, and decision authority.
 
-### Bước 5: Chuyển thứ tự ưu tiên thành yêu cầu, kiểm soát và phép thử
+### Step 5: Translate Priorities into Requirements, Controls, and Tests
 
-Một mục tiêu “ưu tiên cao” chưa đủ để thiết kế. Chuyển thành phát biểu đo được, ví dụ:
+"High priority" is not actionable for engineering. Convert to measurable statements, e.g.:
 
-- **Mục tiêu bí mật:** “Không chủ thể của tenant A được truy xuất dữ liệu hồ sơ thuộc tenant B thông qua bất kỳ đường đọc nào.”
-- **Mục tiêu toàn vẹn:** “Chỉ người có quyền và luồng phê duyệt hợp lệ mới được thay đổi tài khoản nhận lương; mọi thay đổi quan trọng có thể truy vết.”
-- **Mục tiêu sẵn sàng:** “Dịch vụ xử lý bảng lương có mục tiêu khôi phục và mức mất dữ liệu tối đa đã được BIA xác lập, phê duyệt và được chứng minh qua diễn tập.”
+- **Confidentiality objective:** "No tenant A principal can retrieve tenant B profile data through any read path."
+- **Integrity objective:** "Only authorized users and valid approval flows can modify payroll bank accounts; all critical changes are traceable."
+- **Availability objective:** "Payroll processing meets BIA-established, approved recovery time and data loss targets proven via drills."
 
-Mỗi yêu cầu được nối với kiểm soát (authorization, kiểm soát phê duyệt, backup, khôi phục…), test âm/dương, quan sát vận hành và kết quả đánh giá.
+Link each requirement to controls (authorization, approval gates, backups, recovery, etc.), negative/positive tests, operational checks, and assessment results.
 
-### Bước 6: Quyết định, theo dõi và tái đánh giá
+### Step 6: Decide, Monitor, and Reassess
 
-Đầu ra không chỉ là thứ tự điểm, mà là một **hồ sơ quyết định có thể kiểm toán**: ai phê duyệt, vì sao, bằng chứng nào, tác động tới backlog, rủi ro nào còn tồn tại, khi nào kiểm tra lại. Đừng coi một lần chấm điểm là kết quả có hiệu lực mãi mãi.
+The output is not just a sorted score list, but an **auditable decision record**: who approved, why, based on what evidence, backlog impact, residual risks, and next review date. Never treat a single scoring pass as permanently valid.
 
-## 5. Ví dụ xuyên suốt: nền tảng quản lý và chi trả lương SaaS
+## 5. End-to-End Example: Multi-Tenant SaaS Payroll Platform
 
-Giả sử nền tảng phục vụ nhiều doanh nghiệp, lưu bảng lương và thông tin ngân hàng, gửi lệnh thanh toán vào ngày chốt lương. Các vai trò gồm nhân viên, nhân sự của tenant, kế toán, người duyệt, quản trị vận hành và dịch vụ tích hợp.
+Suppose a platform serves multiple companies, storing payroll sheets and bank details and submitting payment orders on payroll cutoff day. Roles include employees, tenant HR, accountants, approvers, operations admins, and integrated services.
 
-Đội ngũ nhận diện bốn kịch bản:
+The team identifies four scenarios:
 
-| ID | Kịch bản và mục tiêu bị ảnh hưởng | Tác động | Khả năng | Điểm | Ưu tiên ban đầu |
+| ID | Scenario and Affected Objective | Impact | Likelihood | Score | Initial Priority |
 | --- | --- | ---: | ---: | ---: | --- |
-| **R-C1** | Nhân viên tenant A sửa ID để đọc bảng lương tenant B (**bí mật**). | 5 | 4 | **20** | P1 |
-| **R-I1** | Người thiếu quyền sửa tài khoản nhận lương trước khi duyệt (**toàn vẹn**). | 5 | 4 | **20** | P1 |
-| **R-A1** | Dịch vụ xử lý lương ngừng ở ngày thông thường (**sẵn sàng**). | 4 | 3 | **12** | P2 |
-| **R-T1** | Sửa dữ liệu nhạy cảm không có bản ghi đầy đủ (**truy vết**). | 4 | 3 | **12** | P2 |
+| **R-C1** | Tenant A employee alters ID to read tenant B payroll (**confidentiality**). | 5 | 4 | **20** | P1 |
+| **R-I1** | Unauthorized user edits payout account before approval (**integrity**). | 5 | 4 | **20** | P1 |
+| **R-A1** | Payroll service goes down on an ordinary day (**availability**). | 4 | 3 | **12** | P2 |
+| **R-T1** | Sensitive data edits lack complete records (**traceability**). | 4 | 3 | **12** | P2 |
 
-Các con số do nhóm đánh giá giả định nhằm minh họa phương pháp, **không mô tả một hệ thống thực tế**. Kết quả cho thấy bí mật và toàn vẹn cần ưu tiên bảo vệ cao trong bối cảnh đang xét; điều đó không đồng nghĩa được phép bỏ qua yêu cầu sẵn sàng và audit.
+Numbers are team-assumed solely to illustrate the method, **not describing a real system**. Results highlight confidentiality and integrity as top priorities in this context—which still does not permit skipping availability and audit obligations.
 
-### 5.1. Ưu tiên thay đổi khi bối cảnh thay đổi
+### 5.1. Priorities Shift When Context Changes
 
-Ngay trước giờ chốt chuyển lương, hậu quả và khả năng gián đoạn có thể tăng: giả sử **R-A1** được đánh giá lại thành tác động **5**, khả năng **5**, điểm **25**, từ P2 lên **P1 cao nhất trong bảng**. Nếu gián đoạn thực sự đang xảy ra và đạt tiêu chí khẩn cấp đã phê duyệt, công việc xử lý sự cố có thể được nâng lên **P0** theo quy trình riêng.
+Right before payroll transfer cutoff, disruption impact and likelihood rise: suppose **R-A1** is re-scored at impact **5**, likelihood **5**, score **25**, moving from P2 to the **highest P1 on the board**. If an outage is actively occurring and meets approved emergency criteria, incident response can escalate to **P0** under a separate workflow.
 
-Sự thay đổi là có căn cứ nếu ghi rõ:
+The shift is justified when documenting:
 
-- Thời điểm chốt lương và số giao dịch phụ thuộc.
-- Mức gián đoạn tối đa chấp nhận được từ BIA.
-- Năng lực khôi phục đã được thử nghiệm và độ tin cậy của kết quả.
-- Phạm vi kiểm soát còn thiếu hoặc đang thất bại.
+- Cutoff timing and count of dependent transactions.
+- Maximum tolerable disruption from the BIA.
+- Tested recovery capability and result confidence.
+- Missing or failing control coverage.
 
-Ví dụ này minh họa **không có thứ tự CIA cố định**. Một sự kiện hoặc cửa sổ nghiệp vụ có thể thay đổi mức ưu tiên mà không cần thay đổi ý nghĩa của các mục tiêu bảo mật.
+This illustrates **there is no fixed CIA order**. An event or business window can shift priorities without altering the definitions of the security objectives themselves.
 
-### 5.2. Bản đồ từ rủi ro sang yêu cầu và bằng chứng
+### 5.2. Mapping from Risks to Requirements and Evidence
 
-| Rủi ro | Yêu cầu bảo mật kiểm chứng được | Security controls | Bằng chứng assurance |
+| Risk | Verifiable Security Requirement | Security Controls | Assurance Evidence |
 | --- | --- | --- | --- |
-| R-C1 | Mọi endpoint đọc hồ sơ giới hạn tenant từ danh tính đã xác minh, phân quyền trên đối tượng và trường. | Kiểm soát tại API, DTO được phép, chính sách database phù hợp. | Test gọi chéo tenant trên detail/list/export/file; response không lộ nội dung; kết quả CI gắn commit. |
-| R-I1 | Sửa tài khoản nhận lương phải qua quyền và luồng phê duyệt; không cho sử dụng dữ liệu chưa duyệt để thanh toán. | Authorization, phân tách nhiệm vụ, kiểm tra trạng thái, đối soát. | Test vai trò trái phép, test phê duyệt và thay đổi trái thứ tự; audit log, kết quả đối soát. |
-| R-A1 | Đạt các mục tiêu khôi phục do chủ sở hữu nghiệp vụ phê duyệt. | Dự phòng, giám sát, sao lưu, diễn tập khôi phục, kịch bản ứng phó. | Log diễn tập, thời gian khôi phục quan sát, đo mất dữ liệu, báo cáo điều kiện kiểm thử. |
-| R-T1 | Mọi hành động cập nhật/phê duyệt nhạy cảm có log gắn chủ thể, tài nguyên, hành động, kết quả, thời gian. | Audit tại server, giới hạn quyền đọc/sửa/xóa, cơ chế lưu log phù hợp. | Test tạo hành động và kiểm tra sự kiện audit; thử quyền sửa/xóa trái phép; kiểm tra log không chứa bí mật. |
+| R-C1 | All profile-read endpoints scope tenant from verified identity and enforce object/field permissions. | API enforcement, allowed DTOs, proper database policies. | Cross-tenant tests on detail/list/export/file; empty content on denial; CI tied to commit. |
+| R-I1 | Payout account edits require authorization and approval flow; unapproved data cannot be disbursed. | Authorization, separation of duties, state checks, reconciliation. | Unauthorized role tests, approval and out-of-order tests; audit logs, reconciliation reports. |
+| R-A1 | Meet recovery targets approved by business owners. | Redundancy, monitoring, backups, restore drills, response playbooks. | Drill logs, observed recovery times, measured data loss, test condition reports. |
+| R-T1 | Every sensitive update/approval logs actor, resource, action, outcome, and timestamp. | Server-side audit, restricted edit/delete rights, secure log storage. | Action tests verifying audit emission; tamper tests; checks that logs omit secrets. |
 
-Với R-A1, không chọn tùy tiện “RTO = 5 phút” hay “RPO = 0” chỉ vì muốn chứng tỏ sẵn sàng quan trọng. Mục tiêu càng khắt khe thì chi phí và kiến trúc càng khác; việc chọn và phê duyệt cần dữ liệu BIA cùng đánh giá khả thi.
+For R-A1, never arbitrarily pick "RTO = 5 minutes" or "RPO = 0" just to signal availability matters. Stricter targets reshape cost and architecture; selection and approval require BIA data and feasibility checks.
 
-### 5.3. Ưu tiên kiểm soát triển khai có thể khác thứ tự rủi ro
+### 5.3. Control Rollout Order Can Differ from Risk Order
 
-Giả sử R-C1 và R-I1 cùng P1, còn R-T1 là P2. Nhóm dự kiến:
+Suppose R-C1 and R-I1 are both P1 while R-T1 is P2. The team plans to:
 
-1. **Ngăn đường lộ đang có bằng thay đổi phân quyền API** và viết test regression.
-2. **Khóa việc sửa tài khoản người nhận trái quyền**, bổ sung kiểm tra phê duyệt trên backend.
-3. **Bảo đảm audit cho chính thao tác thay đổi tài khoản** trước khi mở lại luồng thanh toán, dù kịch bản mất truy vết được chấm P2.
-4. Thực hiện khắc phục sẵn sàng theo BIA, đồng thời chuẩn bị phương án khôi phục cho kỳ trả lương.
+1. **Close the active leak via API authorization fixes** and add regression tests.
+2. **Lock unauthorized payout account edits** and add backend approval checks.
+3. **Ensure audit logging on account-change actions** before reopening payment flows, even though traceability loss scored P2.
+4. Implement availability fixes per BIA while preparing recovery plans for the payroll cycle.
 
-Lý do: các công việc có **phụ thuộc logic**. Audit là thành phần cần thiết để chấp nhận luồng thanh toán an toàn và điều tra thay đổi sai. Thứ tự thực hiện còn cân nhắc khả năng khai thác ngay, tác động lan truyền, thời gian giảm rủi ro và kiểm tra sau triển khai.
+Reason: tasks have **logical dependencies**. Auditing is essential to trust the payment flow and investigate bad edits. Execution sequencing also weighs immediate exploitability, blast radius, time to mitigate, and post-deploy verification.
 
-Không dùng “làm được nhanh” để thay thế hoàn toàn rủi ro cao. Nếu một lỗi nghiêm trọng cần thời gian sửa dài, phải có biện pháp giảm phơi nhiễm tạm thời và người chịu trách nhiệm.
+Never let "quick to build" completely displace high risks. If a severe defect needs a long fix, put interim exposure reduction and an accountable owner in place.
 
-## 6. Những yếu tố khiến điểm xếp hạng đánh lừa người đánh giá
+## 6. Factors That Mislead Assessors via Scores
 
-### 6.1. Chấm số đẹp nhưng không có dữ liệu
+### 6.1. Polished Numbers Without Data
 
-Một bảng có nhiều chữ số thập phân dễ tạo cảm giác chính xác. Với thang 1–5, nên giữ định nghĩa từng mức, ghi bất đồng của người đánh giá và kiểm tra độ nhạy: nếu khả năng của R-I1 giảm từ 4 xuống 3, điểm từ 20 xuống 15, nhóm P1 có đổi không? Nếu một giả định làm thay đổi quyết định phát hành, cần bổ sung bằng chứng trước khi kết luận.
+Tables full of decimals create an illusion of accuracy. On a 1–5 scale, preserve clear tier definitions, record assessor disagreements, and test sensitivity: if R-I1 likelihood drops from 4 to 3, score drops from 20 to 15—does P1 change? Whenever an assumption flips a release decision, gather evidence before concluding.
 
-### 6.2. Đếm số lượng sự cố thay vì mức hậu quả
+### 6.2. Counting Incident Frequency Instead of Consequence
 
-Một lỗi hiếm nhưng có thể gây thiệt hại rất nghiêm trọng hoặc nguy hiểm cho con người không nên bị loại chỉ vì tần suất quan sát thấp. Tổ chức có thể đặt ngưỡng tác động “không chấp nhận” khiến kịch bản được đưa vào quy trình ưu tiên đặc biệt bất kể điểm nhân.
+A rare flaw capable of catastrophic loss or human harm must never be dismissed for low observed frequency. Organizations can define "unacceptable impact" triggers routing scenarios into special priority handling regardless of multiplied score.
 
-### 6.3. Gộp mục tiêu quá rộng
+### 6.3. Grouping Objectives Too Broadly
 
-Xếp “toàn vẹn P1” cho toàn bộ hệ thống che mất sự khác nhau giữa thay đổi mô tả giao diện và thay đổi số tiền giao dịch. Phải chỉ rõ **toàn vẹn của dữ liệu/quyết định nào, ở giai đoạn nào và với bên sử dụng nào**.
+Labeling the whole system "Integrity P1" hides the difference between UI description edits and transaction amount edits. Specify **integrity of which data/decisions, at which stage, and for which consumers**.
 
-### 6.4. Nhầm “đã triển khai” với “đã chứng minh”
+### 6.4. Confusing "Implemented" with "Proven"
 
-Dashboard báo “mã hóa bật” không chứng minh người dùng khác tenant không thể xem dữ liệu; “có backup” không chứng minh khả năng khôi phục. Đánh giá rủi ro còn lại phải dựa vào **hiệu lực kiểm soát đã được kiểm chứng**, trong đúng môi trường và phiên bản.
+A dashboard showing "encryption enabled" does not prove cross-tenant reads are blocked; "backups exist" does not prove restoration works. Residual risk assessment must rely on **verified control effectiveness** in the actual environment and version.
 
-### 6.5. Bỏ qua mối phụ thuộc và tác động ngược
+### 6.5. Ignoring Dependencies and Side Effects
 
-Một control nhằm tăng bí mật có thể làm giảm khả năng khôi phục nếu quản lý khóa kém. Thêm log để tăng truy vết có thể gây lộ dữ liệu nếu log ghi nguyên payload. Tăng kiểm tra xác thực có thể làm người dùng hợp lệ không vào được dịch vụ trong sự cố định danh. Khi chọn biện pháp, cần đánh giá **tác động lên các mục tiêu còn lại** và phương án cân bằng, thay vì tối ưu một mục tiêu biệt lập.
+A control strengthening confidentiality can hurt recoverability if key management is brittle. Adding verbose logs for traceability can leak data if raw payloads are logged. Stricter auth checks can lock out legitimate users during identity outages. Evaluate **cross-objective impacts** and balance choices rather than optimizing one objective in isolation.
 
-## 7. Liên kết ưu tiên với chương trình Security Assurance
+## 7. Linking Priorities to the Security Assurance Program
 
-Quyết định ưu tiên có giá trị vận hành khi mỗi mục tiêu được gắn với chủ sở hữu, yêu cầu chấp nhận, chu kỳ kiểm tra và bằng chứng có thể truy xuất.
+Prioritization gains operational teeth when every objective links to an owner, acceptance criteria, review cadence, and traceable evidence.
 
-### 7.1. Mẫu sổ đăng ký quyết định ưu tiên
+### 7.1. Sample Priority Decision Register
 
-| Trường | Nội dung cần ghi |
+| Field | Required Content |
 | --- | --- |
-| Mã quyết định, phạm vi, ngày | Ví dụ DEC-SEC-014; dịch vụ xử lý bảng lương production; ngày đánh giá. |
-| Tài sản và mục tiêu | Dữ liệu nhận lương – toàn vẹn; API hồ sơ – bí mật; dịch vụ xử lý lương – sẵn sàng. |
-| Kịch bản rủi ro và tác động | Liên kết R-I1, R-C1, R-A1; mô tả thiệt hại có căn cứ. |
-| Căn cứ bắt buộc | Chính sách, hợp đồng, nghĩa vụ pháp lý được xác nhận áp dụng. |
-| Điểm và mức tin cậy | Điểm tác động/khả năng, phạm vi dữ liệu, bằng chứng và giả định. |
-| Quyết định | P0/P1/P2/P3, thứ tự xử lý, lý do xử lý các trường hợp bằng điểm. |
-| Yêu cầu và kiểm soát | Yêu cầu C/I/A/T cụ thể, nơi kiểm soát được thực thi. |
-| Bằng chứng và trạng thái | Test theo build, chính sách cấu hình, báo cáo restore, audit; đạt/chưa đạt. |
-| Chủ sở hữu và người phê duyệt | Đầu mối nghiệp vụ, kỹ thuật, security/risk; thời hạn, quyền quyết định. |
-| Rủi ro còn lại và ngày rà soát | Rủi ro sau kiểm soát, ngoại lệ, điều kiện kích hoạt đánh giá lại. |
+| Decision ID, scope, date | E.g., DEC-SEC-014; production payroll processing service; assessment date. |
+| Assets and objectives | Payout data – integrity; profile API – confidentiality; payroll service – availability. |
+| Risk scenarios and impact | Links to R-I1, R-C1, R-A1; evidence-backed loss descriptions. |
+| Mandatory basis | Confirmed applicable policies, contracts, and laws. |
+| Scores and confidence | Impact/likelihood scores, data scope, evidence, and assumptions. |
+| Decision | P0/P1/P2/P3, execution order, tie-breaking rationale. |
+| Requirements and controls | Specific C/I/A/T requirements and enforcement points. |
+| Evidence and status | Build-linked tests, config policies, restore reports, audits; pass/fail. |
+| Owners and approvers | Business, engineering, and security/risk leads; deadlines, authority. |
+| Residual risk and review date | Post-control risk, exceptions, reassessment triggers. |
 
-Mã quyết định, tiêu chí xếp hạng và phiên bản tiêu chuẩn nội bộ phải được quản lý để lần đánh giá sau có thể giải thích vì sao thứ tự thay đổi.
+Maintain version control over decision IDs, ranking criteria, and internal standards so future reviews can explain why order changed.
 
-### 7.2. Chuyển ưu tiên thành độ sâu kiểm chứng
+### 7.2. Translating Priority into Verification Depth
 
-Ưu tiên cao thường kéo theo **mức độ assurance sâu hơn**, chẳng hạn:
+Higher priority usually calls for **deeper assurance**, such as:
 
-- Threat modeling chi tiết hơn đối với đường dữ liệu và hành động nguy hiểm.
-- Bao phủ nhiều kịch bản kiểm thử âm, phân quyền khác tenant, vai trò, phân vùng dữ liệu, tương tác bất thường.
-- Kiểm tra độc lập hoặc review chuyên sâu cho các điểm thiết kế nhạy cảm.
-- Diễn tập sự cố/khôi phục trong điều kiện mô phỏng gần thực tế.
-- Theo dõi rủi ro, quyền đặc biệt, drift cấu hình và các phát hiện có tần suất phù hợp.
+- Detailed threat modeling on sensitive data paths and dangerous actions.
+- Broad negative testing across tenants, roles, data partitions, and abnormal interactions.
+- Independent checks or deep reviews for sensitive design points.
+- Incident/recovery drills under realistic simulated conditions.
+- Frequent monitoring of risks, privileged rights, config drift, and open findings.
 
-Tuy nhiên, **mức assurance thấp hơn không đồng nghĩa bỏ kiểm soát bắt buộc**. Cả mục tiêu xếp sau vẫn cần mức chứng cứ tối thiểu theo yêu cầu hệ thống và quy định áp dụng.
+However, **lower assurance depth never means skipping mandatory controls**. Lower-ranked objectives still require minimum evidence per system requirements and regulations.
 
-Một cách đơn giản để định nghĩa nghĩa vụ kiểm chứng:
+A simple way to define verification obligations:
 
-| Mức ưu tiên | Ví dụ chiều sâu đánh giá | Điều kiện hoàn tất |
+| Priority | Example Assessment Depth | Completion Criteria |
 | --- | --- | --- |
-| P0 | Điều tra/xử lý khẩn, xác nhận giảm phơi nhiễm, kiểm tra lại trước khi khôi phục hoạt động liên quan. | Người có thẩm quyền xác nhận việc xử lý và rủi ro còn lại. |
-| P1 | Kiểm thử xuyên chức năng/âm, kiểm tra cấu hình thực tế, review độc lập khi phù hợp, theo dõi sát phát hiện. | Test đạt, evidence gắn phiên bản; ngoại lệ được phê duyệt đúng thẩm quyền. |
-| P2 | Kiểm thử yêu cầu, rà soát quyền/cấu hình theo chu kỳ, theo dõi phát hiện đến khi xử lý. | Có bằng chứng đáp ứng tiêu chí và kế hoạch xử lý khoảng trống. |
-| P3 | Kiểm tra tối thiểu theo chính sách và đánh giá lại khi có thay đổi. | Không bỏ yêu cầu bắt buộc; chấp nhận rủi ro trong giới hạn cho phép. |
+| P0 | Urgent investigation/fix, verify reduced exposure, retest before restoring affected operations. | Authorized owner confirms remediation and residual risk. |
+| P1 | Cross-feature/negative tests, live config inspection, independent review where appropriate, tight finding tracking. | Tests pass, version-bound evidence; exceptions properly approved. |
+| P2 | Requirement tests, periodic permission/config reviews, track findings to closure. | Evidence meets criteria with gap-closure plan. |
+| P3 | Minimum policy checks and reassessment on change. | No mandatory requirements skipped; risk accepted within limits. |
 
-Đây là **ví dụ về cách vận hành**, không phải lịch audit bắt buộc cho mọi doanh nghiệp. Phạm vi và tần suất kiểm chứng phải được cơ quan quản trị rủi ro phù hợp xác lập.
+This is an **operational example**, not a mandatory audit schedule for every company. Scope and frequency must be set by appropriate risk governance.
 
-### 7.3. Cổng đánh giá phát hành và khắc phục
+### 7.3. Release Gates and Remediation
 
-Khi kiểm tra phát hành, thay câu hỏi “Có làm xong việc P1 chưa?” bằng:
+At release review, replace "Are P1 tasks done?" with:
 
-1. Các rủi ro P0/P1 và điều kiện bắt buộc đã được giải quyết, giảm thiểu hoặc xử lý theo đúng cơ chế phê duyệt chưa?
-2. Yêu cầu nào có bằng chứng đạt trong đúng **phiên bản, môi trường và dữ liệu thử**?
-3. Phát hiện còn mở có ảnh hưởng tới mục tiêu đã xếp cao không? Ai chấp nhận rủi ro còn lại, đến khi nào?
-4. Có biện pháp tạm thời để giảm phơi nhiễm và phát hiện kịp thời khi kiểm soát chưa hoàn chỉnh không?
-5. Điều kiện nào sẽ kích hoạt rà soát lại trước hoặc sau phát hành?
+1. Are P0/P1 risks and mandatory rules resolved, mitigated, or governed by proper approvals?
+2. Which requirements have passing evidence for the exact **version, environment, and test data**?
+3. Do open findings impact high-priority objectives? Who accepted residual risk, and until when?
+4. Are interim safeguards in place to reduce exposure and detect issues while controls mature?
+5. Which conditions trigger pre- or post-release reassessment?
 
-Việc đóng ticket không chứng minh kiểm soát đã hiệu quả. Cần **retest trên đường lỗi gốc** và các đường tương tự; đối với rủi ro vận hành, cần xác nhận ở môi trường triển khai và theo dõi tác dụng thực tế.
+Closing a ticket does not prove a control works. **Retest the original flaw path** and sibling paths; for operational risks, verify in the live environment and monitor real behavior.
 
-### 7.4. Các mốc kích hoạt thay đổi ưu tiên
+### 7.4. Triggers That Change Priorities
 
-Lịch rà soát định kỳ nên bổ sung những sự kiện thay đổi rủi ro:
+Augment periodic review schedules with risk-shifting triggers:
 
-- Xuất hiện nhóm dữ liệu mới, mở rộng số tenant hoặc tích hợp đối tác mới.
-- Thay đổi luồng nghiệp vụ quan trọng, giờ cao điểm, cam kết SLA hoặc nhu cầu khôi phục.
-- Thêm API, luồng export, quyền mới hoặc chuyển hệ thống lưu trữ.
-- Phát hiện lỗ hổng, thay đổi thông tin đe dọa, sự cố hoặc near-miss.
-- Kết quả kiểm thử/pentest, restore drill hoặc audit cho thấy giả định kiểm soát không đúng.
-- Thay đổi quy định, hợp đồng, chính sách hoặc mức chấp nhận rủi ro của tổ chức.
+- New data categories, tenant growth, or new partner integrations.
+- Changes to critical workflows, peak hours, SLAs, or recovery needs.
+- New APIs, export flows, privileges, or storage migrations.
+- Newly discovered vulnerabilities, threat intel shifts, incidents, or near misses.
+- Tests/pentests, restore drills, or audits disproving control assumptions.
+- Updates to regulations, contracts, policies, or organizational risk appetite.
 
-Đầu ra của mỗi lần đánh giá lại phải lưu được **phiên bản trước/sau và lý do thay đổi**, thay vì ghi đè làm mất lịch sử quyết định.
+Every reassessment must preserve **before/after versions and rationale for change**, rather than overwriting decision history.
 
-## 8. Bài tập thực hành
+## 8. Practical Exercise
 
-Một công ty cung cấp cổng đăng ký khám bệnh, lưu dữ liệu bệnh nhân, lịch hẹn và thông tin thanh toán. Trong một ngày bình thường, hệ thống được dùng để tra cứu và đăng ký lịch. Khi bệnh viện chuyển sang chế độ tiếp nhận khẩn cấp, lượng yêu cầu tăng mạnh.
+A company provides a medical appointment portal storing patient records, schedules, and payment details. On normal days, users look up and book appointments. When the hospital switches to emergency intake mode, request volume spikes sharply.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập danh sách tài sản và bảng tác động riêng cho tính bí mật, toàn vẹn, sẵn sàng và truy vết. Đưa ra căn cứ nghiệp vụ cho từng mức.
-2. Viết ít nhất năm kịch bản đe dọa cụ thể, có chủ thể/nguồn đe dọa, đường tấn công hoặc lỗi, tài sản bị ảnh hưởng và hậu quả.
-3. Tạo thang khả năng 1–5 và chấm rủi ro có ghi giả định, mức tin cậy và các kiểm soát hiện có; phân biệt rủi ro trước và sau kiểm soát.
-4. Chọn quy tắc P0–P3 cho ví dụ; nêu yêu cầu bắt buộc nào không phụ thuộc vào điểm rủi ro.
-5. Xếp ưu tiên và giải thích vì sao thứ tự có thể thay đổi khi bệnh viện chuyển sang chế độ khẩn cấp.
-6. Với hai kịch bản cao nhất, viết yêu cầu kiểm chứng được, control, ít nhất hai ca kiểm thử âm và các bằng chứng cần lưu.
-7. Đưa ra quyết định phát hành khi một test P1 thất bại: cần khắc phục, giảm phơi nhiễm, phê duyệt hoặc dừng tính năng nào và ai có thẩm quyền?
+1. List assets and build separate impact ratings for confidentiality, integrity, availability, and traceability, with business justification for each score.
+2. Write at least five concrete threat scenarios naming actor/threat source, attack or failure path, affected asset, and consequence.
+3. Define a 1–5 likelihood scale and score risks with assumptions, confidence, and existing controls; separate inherent and post-control risk.
+4. Define P0–P3 rules for the example and list mandatory requirements independent of risk scores.
+5. Rank priorities and explain why order shifts when the hospital enters emergency mode.
+6. For the top two scenarios, write verifiable requirements, controls, at least two negative tests, and evidence to retain.
+7. Make a release decision when a P1 test fails: what fixes, exposure reductions, approvals, or feature halts are required, and who holds authority?
 
-**Tiêu chí đánh giá:** người ngoài có thể tái dựng quyết định ưu tiên từ tài sản, mức tác động, kịch bản, thông tin xác minh và nghĩa vụ bắt buộc; có thể kiểm tra bằng chứng của những quyết định đó trong môi trường cụ thể. Không cần có một thứ tự mục tiêu duy nhất đúng cho mọi phương án; điều quan trọng là **lập luận có căn cứ, nhất quán và kiểm chứng được**.
+**Evaluation criteria:** an outsider can reconstruct your priority decisions from assets, impacts, scenarios, verification data, and mandatory obligations, and verify that evidence in a concrete environment. There is no single "correct" ranking across all designs; what matters is **justified, consistent, verifiable reasoning**.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**1. Tại sao không thể tuyên bố toàn bộ tổ chức luôn phải ưu tiên bí mật hơn toàn vẹn và sẵn sàng?**  
-Vì mức hậu quả và khả năng xảy ra phụ thuộc vào tài sản, quy trình, đối tượng chịu ảnh hưởng và thời điểm. Cần xác định phạm vi và kịch bản cụ thể.
+**1. Why can't an organization declare confidentiality always ranks above integrity and availability?**  
+Because consequences and likelihood depend on assets, processes, affected parties, and timing. Concrete scope and scenarios are required.
 
-**2. Hai rủi ro cùng điểm 20 có nhất thiết cùng thứ tự xử lý không?**  
-Không. Có thể cần xét nghĩa vụ bắt buộc, tình trạng khai thác, ảnh hưởng lan truyền, phụ thuộc giữa kiểm soát, mức tin cậy của điểm và thời gian giảm rủi ro.
+**2. Must two risks both scored 20 always be fixed in the exact same order?**  
+No. Weigh mandatory obligations, active exploitability, blast radius, control dependencies, score confidence, and time to mitigate.
 
-**3. Điều gì xảy ra nếu một yêu cầu bắt buộc chỉ có điểm rủi ro thấp?**  
-Vẫn phải đáp ứng yêu cầu hoặc xử lý theo cơ chế có thẩm quyền và khuôn khổ áp dụng; điểm số không hợp thức hóa việc không tuân thủ.
+**3. What happens if a mandatory requirement receives a low risk score?**  
+It must still be met or handled via authorized governance and applicable frameworks; a low score never legalizes non-compliance.
 
-**4. Có thể coi một control đã có trong tài liệu thiết kế là bằng chứng đủ để giảm điểm rủi ro còn lại không?**  
-Không. Cần xác nhận cơ chế đã triển khai đúng và có hiệu lực, bằng test, quan sát cấu hình, audit hay diễn tập phù hợp.
+**4. Is a control documented in design sufficient evidence to lower residual risk scores?**  
+No. Confirm proper implementation and operating effectiveness via tests, config checks, audits, or drills.
 
-**5. Mục tiêu đã ưu tiên cao sẽ có trạng thái đó mãi mãi?**  
-Không. Thay đổi kiến trúc, dữ liệu, mối đe dọa, quy trình và kết quả assurance có thể làm thay đổi mức ưu tiên. Quyết định cần được rà soát và lưu lịch sử.
+**5. Does a high-priority objective keep that status forever?**  
+No. Changes in architecture, data, threats, workflows, and assurance findings can shift priority. Review and preserve history.
 
-## 10. Tổng kết
+## 10. Summary
 
-Ưu tiên mục tiêu bảo mật là **quyết định quản trị rủi ro có căn cứ**, bắt đầu từ tài sản và tác động kinh doanh, đi qua các kịch bản đe dọa, nghĩa vụ bắt buộc và hiệu lực kiểm soát. Điểm số chỉ hỗ trợ thảo luận; thứ tự ưu tiên phải được giải thích trong ngữ cảnh cụ thể, đặc biệt khi nhiều mục tiêu cùng quan trọng hoặc xung đột.
+Prioritizing security objectives is a **justified risk governance decision** starting from assets and business impact, progressing through threat scenarios, mandatory obligations, and control effectiveness. Scores only support discussion; rankings must be explained in context, especially when multiple objectives are critical or compete.
 
-Đối với **Security Assurance**, một quyết định ưu tiên chỉ hữu ích khi có thể truy vết từ **mục tiêu → rủi ro → yêu cầu → kiểm soát → phép thử → bằng chứng → quyết định và khắc phục**. Chính khả năng giải trình, kiểm chứng và điều chỉnh liên tục này giúp tổ chức sử dụng nguồn lực đúng chỗ mà vẫn duy trì các nghĩa vụ bảo mật tối thiểu trên toàn bộ hệ thống.
+For **Security Assurance**, a priority decision becomes actionable only when traceable across **objectives → risks → requirements → controls → tests → evidence → decisions and remediation**. That accountability, verifiability, and continuous adjustment enable organizations to allocate effort wisely while upholding baseline security obligations system-wide.

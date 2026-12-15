@@ -1,104 +1,104 @@
-# Quyền truy cập vào token và dữ liệu giải mã trong nội bộ hệ thống
+# Access Controls for Tokens and Decrypted Data Within Internal Systems
 
-## 1. Vì sao quyền truy cập nội bộ cũng là ranh giới bảo mật?
+## 1. Why Is Internal Access Also a Security Boundary?
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, JWT thường đi qua nhiều thành phần: issuer, API gateway, dịch vụ nghiệp vụ, hệ thống xác minh, hàng đợi thông điệp, kho log, công cụ giám sát và bộ phận vận hành. Mỗi thành phần có thể nhìn thấy token, một phần token hoặc dữ liệu sau giải mã.
+In the **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)** module, JWTs routinely traverse multiple components: issuers, API gateways, business services, verification systems, message queues, log stores, monitoring tools, and operations teams. Each component may observe the token, parts of the token, or decrypted data.
 
-Một hệ thống có thể xác minh chữ ký JWT hoàn toàn chính xác nhưng vẫn làm lộ dữ liệu nếu quá nhiều thành phần hoặc nhân sự có thể đọc token và claims. Rủi ro nội bộ có thể đến từ:
+A system can verify JWT signatures flawlessly yet still leak data if too many components or staff members can read tokens and claims. Internal risks can arise from:
 
-- Dịch vụ nhận token nhưng không cần đọc toàn bộ claims.
-- Nhân sự hỗ trợ tải token hoặc payload vào ticket để điều tra.
-- Log, trace, dashboard hoặc công cụ analytics lưu Authorization header.
-- Dữ liệu đã giải mã được sao chép sang cache, queue, file tạm hoặc môi trường kiểm thử.
-- Tài khoản dịch vụ dùng chung có quyền đọc token của nhiều tenant.
-- Quyền quản trị quá rộng hoặc không có audit.
-- Backup và bản export tồn tại lâu hơn mục đích ban đầu.
+- Services receiving tokens without needing to read all claims.
+- Support personnel pasting tokens or payloads into tickets for troubleshooting.
+- Logs, traces, dashboards, or analytics tools storing Authorization headers.
+- Decrypted data being copied into caches, queues, temporary files, or test environments.
+- Shared service accounts authorized to read tokens across multiple tenants.
+- Overly broad administrative privileges or missing audit trails.
+- Backups and exports persisting longer than their original purpose.
 
-**Token và dữ liệu sau giải mã đều cần được bảo vệ như dữ liệu nhạy cảm.** Chữ ký số bảo vệ tính toàn vẹn và nguồn gốc theo khóa tin cậy; nó không tự giới hạn ai trong nội bộ được phép đọc token hoặc claims.
+**Both tokens and decrypted data must be protected as sensitive data.** Digital signatures protect integrity and origin relative to trusted keys; they do not restrict who inside the organization is permitted to read tokens or claims.
 
-## 2. Phân biệt token, claims và dữ liệu sau giải mã
+## 2. Distinguishing Tokens, Claims, and Decrypted Data
 
-Không phải mọi dạng dữ liệu liên quan đến JWT có cùng mức độ nhạy cảm. Cần phân loại trước khi xác định quyền truy cập.
+Not every form of JWT-related data carries the same sensitivity level. Classify data before assigning access rights.
 
-| Loại dữ liệu | Ví dụ | Rủi ro khi bị lộ |
+| Data Type | Examples | Exposure Risk |
 | --- | --- | --- |
-| Raw bearer token | Chuỗi JWT Compact trong Authorization header | Có thể bị sử dụng như credential cho tới khi hết hạn hoặc bị thu hồi |
-| Protected Header | `alg`, `kid`, `typ`, `jku` | Có thể tiết lộ cấu hình, định danh khóa hoặc nguồn khóa |
-| Claims Set đã giải mã | `sub`, `email`, `roles`, `scope`, `tenant_id` | Có thể tiết lộ danh tính, quyền, quan hệ hoặc dữ liệu nghiệp vụ |
-| Plaintext sau giải mã JWE | Claims và dữ liệu riêng tư bên trong JWE | Có thể chứa dữ liệu nhạy cảm vốn được mã hóa khi truyền |
-| Metadata vận hành | Issuer, audience, thời hạn, kết quả xác minh | Có thể tiết lộ cấu trúc hệ thống hoặc hoạt động người dùng |
-| Khóa mật mã | Private signing key, decryption key | Có thể cho phép giả mạo token hoặc giải mã dữ liệu hàng loạt |
+| Raw bearer token | Compact JWT string in Authorization header | Usable as a credential until expiration or revocation |
+| Protected Header | `alg`, `kid`, `typ`, `jku` | May disclose configuration, key IDs, or key sources |
+| Decoded Claims Set | `sub`, `email`, `roles`, `scope`, `tenant_id` | May disclose identity, privileges, relationships, or business data |
+| Plaintext after JWE decryption | Claims and private data inside JWE | May hold sensitive data encrypted during transport |
+| Operational metadata | Issuer, audience, expiration, validation outcome | May reveal system topology or user activity |
+| Cryptographic keys | Private signing keys, decryption keys | Could allow mass token forgery or bulk data decryption |
 
-Raw JWT có thể là bearer credential: ai sở hữu token có thể sử dụng nó nếu token còn hiệu lực và các kiểm tra khác cho phép. Vì vậy, không nên coi token là dữ liệu vô hại chỉ vì nó là một chuỗi ký tự.
+A raw JWT can act as a bearer credential: anyone holding the token can use it if valid and permitted by other checks. Never treat a token as harmless simply because it is an encoded text string.
 
-JWS thông thường không mã hóa payload. Base64url chỉ là encoding; bất kỳ ai có token đều có thể đọc claims nếu không có lớp mã hóa khác. Với JWE, ciphertext bảo vệ tính bí mật trên đường truyền và khi lưu, nhưng sau khi recipient giải mã thì plaintext lại trở thành dữ liệu cần kiểm soát quyền truy cập.
+Standard JWS does not encrypt payloads. Base64url is solely an encoding; anyone holding the token can read its claims absent another encryption layer. With JWE, ciphertext protects confidentiality in transit and at rest, yet once the recipient decrypts it, the resulting plaintext requires strict access controls.
 
-## 3. Xây dựng phân loại và bản đồ luồng dữ liệu
+## 3. Building Classification and Data Flow Maps
 
-Trước khi cấp quyền, cần biết dữ liệu đi qua đâu, ai có thể đọc và vì sao thành phần đó cần truy cập.
+Before granting access, determine where data travels, who can read it, and why each component needs access.
 
-Một bản đồ dữ liệu nên mô tả:
+A data flow map should document:
 
-- Nguồn phát hành token và loại token.
-- Thành phần nhận token đầu tiên.
-- Thành phần xác minh chữ ký, giải mã hoặc introspection.
-- Claims nào được đọc bởi từng dịch vụ.
-- Dữ liệu nào được chuyển tiếp tới dịch vụ tiếp theo.
-- Nơi dữ liệu được lưu tạm hoặc lưu lâu dài.
-- Công cụ quan sát, hỗ trợ và điều tra có thể nhìn thấy trường nào.
-- Vị trí backup, export, môi trường phân tích và môi trường kiểm thử.
-- Thời hạn lưu và quy trình xóa ở từng nơi.
+- Token issuance source and token type.
+- First component receiving the token.
+- Components performing signature verification, decryption, or introspection.
+- Which claims each service reads.
+- What data is forwarded to downstream services.
+- Where data is cached temporarily or persisted long-term.
+- Which fields observability, support, and investigative tools can view.
+- Locations of backups, exports, analytics environments, and test environments.
+- Retention windows and deletion workflows at each location.
 
-Ví dụ luồng dữ liệu:
+Example data flow:
 
 ```mermaid
 flowchart LR
-    A["Client gửi JWT"] --> B["API Gateway"]
+    A["Client sends JWT"] --> B["API Gateway"]
     B --> C["JWT Validator"]
-    C --> D["Claims đã xác minh"]
-    D --> E["Service A: chỉ nhận subject và scope"]
-    D --> F["Service B: chỉ nhận tenant và quyền nghiệp vụ"]
-    C --> G["Audit event đã redacted"]
+    C --> D["Verified claims"]
+    D --> E["Service A: receives only subject and scope"]
+    D --> F["Service B: receives only tenant and business privileges"]
+    C --> G["Redacted audit event"]
     E --> H["Business datastore"]
     F --> H
     G --> I["Security monitoring"]
-    H --> J["Backup theo retention policy"]
+    H --> J["Backup per retention policy"]
 ```
 
-Sơ đồ cần thể hiện luồng dữ liệu thực tế của hệ thống. Không chuyển raw token tới mọi thành phần chỉ để tiện xác minh lại hoặc debug nếu có thể chuyển kết quả xác minh tối thiểu.
+Diagrams should reflect the system's actual data flow. Never forward raw tokens to every component solely for convenient re-verification or debugging when passing minimal verified context suffices.
 
-### 3.1. Phân loại theo mục đích và tác động
+### 3.1. Classification by Purpose and Impact
 
-Có thể dùng các mức phân loại nội bộ, ví dụ:
+Internal classification tiers may include:
 
-| Mức | Ví dụ | Quy tắc truy cập |
+| Tier | Examples | Access Rules |
 | --- | --- | --- |
-| Công khai | Thông tin thuật toán hoặc tài liệu public | Có thể chia sẻ rộng |
-| Nội bộ | Issuer identifier, trạng thái dịch vụ không nhạy cảm | Chỉ nhân sự/workload nội bộ theo nhiệm vụ |
-| Nhạy cảm | Subject, tenant, scope, email, claims nghiệp vụ | Quyền hẹp theo mục đích và tenant |
-| Bí mật xác thực | Raw access token, refresh token, session cookie | Không hiển thị rộng; chỉ thành phần thực sự cần sử dụng |
-| Bí mật mật mã | Private key, decryption key, secret dùng ký | Quyền đặc biệt, quản lý bằng KMS/HSM hoặc cơ chế tương đương |
+| Public | Algorithm info or public documentation | Broadly shareable |
+| Internal | Issuer identifier, non-sensitive service status | Internal staff/workloads by job duty |
+| Sensitive | Subject, tenant, scope, email, business claims | Narrow permissions per purpose and tenant |
+| Authentication Secrets | Raw access tokens, refresh tokens, session cookies | Restricted visibility; only components genuinely needing use |
+| Cryptographic Secrets | Private keys, decryption keys, signing secrets | Privileged access, managed via KMS/HSM or equivalent |
 
-Mức phân loại cụ thể phụ thuộc chính sách tổ chức và loại dữ liệu. Cùng một claim có thể có mức nhạy cảm khác nhau theo ngữ cảnh; ví dụ `sub` dạng opaque vẫn có thể liên kết tới hồ sơ người dùng khi kết hợp với dữ liệu khác.
+Exact classifications depend on organizational policy and data category. The same claim can vary in sensitivity by context; for instance, an opaque `sub` can still link to a user profile when joined with other datasets.
 
-## 4. Áp dụng least privilege cho workload
+## 4. Applying Least Privilege to Workloads
 
-Mỗi dịch vụ chỉ nên nhận đúng dữ liệu và quyền cần thiết để hoàn thành nhiệm vụ. Việc xác minh token tập trung có thể giúp giảm số nơi phải đọc raw JWT.
+Each service should receive only the data and permissions needed to perform its task. Centralizing token verification can reduce how many places must handle raw JWTs.
 
-### 4.1. Tách quyền xác minh khỏi quyền sử dụng claims
+### 4.1. Separating Verification Rights from Claim Usage Rights
 
-Một kiến trúc có thể phân chia:
+An architecture might partition responsibilities:
 
-- **Gateway/validator:** nhận raw token, xác minh chữ ký, issuer, audience, thời hạn và các claim bắt buộc.
-- **Business service:** nhận identity context hoặc tập claims tối thiểu đã được xác minh, chỉ dùng cho nghiệp vụ của nó.
-- **Audit service:** nhận sự kiện đã lọc, không nhận raw token.
-- **Support/analytics:** nhận metadata đã khử định danh hoặc dữ liệu tổng hợp.
+- **Gateway/validator:** receives raw tokens, verifies signatures, issuer, audience, expiration, and mandatory claims.
+- **Business service:** receives an identity context or minimal verified claims solely for its own business logic.
+- **Audit service:** receives filtered events without raw tokens.
+- **Support/analytics:** receives de-identified metadata or aggregated metrics.
 
-Không phải mọi hệ thống đều cần một gateway tập trung; nếu từng dịch vụ tự xác minh JWT, quyền truy cập phải được giới hạn tương ứng. Điều quan trọng là không nhân bản token sang các thành phần không cần nó.
+Not every system needs a centralized gateway; if individual services verify JWTs themselves, access privileges must be bounded accordingly. What matters is avoiding replicating tokens across components that do not need them.
 
-### 4.2. Claims tối thiểu theo dịch vụ
+### 4.2. Minimal Claims per Service
 
-Ví dụ một request cần xử lý đơn hàng có thể chỉ cần:
+For example, an order-processing request may need only:
 
 ```json
 {
@@ -109,70 +109,70 @@ Ví dụ một request cần xử lý đơn hàng có thể chỉ cần:
 }
 ```
 
-Một dịch vụ đọc đơn hàng không nhất thiết cần email, số điện thoại, địa chỉ hoặc toàn bộ profile của người dùng. Chỉ chuyển các trường thật sự cần cho quyết định nghiệp vụ.
+An order-reading service does not inherently need email, phone number, address, or a full user profile. Forward only fields genuinely needed for business decisions.
 
-Identity context được chuyển tiếp phải có nguồn gốc tin cậy và không thể bị client tự giả mạo. Nếu dùng header nội bộ, cần bảo đảm client bên ngoài không thể gửi trực tiếp hoặc ghi đè header đó; gateway phải loại bỏ giá trị do client cung cấp và tạo lại sau khi xác minh.
+Forwarded identity contexts must originate from trusted sources and cannot be spoofed by clients. If internal headers are used, ensure external clients cannot inject or overwrite them; gateways must strip client-supplied values and regenerate headers after verification.
 
-### 4.3. Ràng buộc audience và scope
+### 4.3. Enforcing Audience and Scope Constraints
 
-`aud` giới hạn recipient dự kiến của token; scope/permission giới hạn hành động được cấp. Các dịch vụ phải kiểm tra audience và quyền theo profile, không dùng token có audience rộng hơn chỉ vì chữ ký hợp lệ.
+`aud` bounds the intended token recipient; scopes/permissions bound granted actions. Services must verify audience and permissions per profile, never accepting overly broad tokens simply because signatures validate.
 
-Không chia sẻ một token quản trị đa năng cho nhiều workload. Tạo token theo audience, scope và mục đích cụ thể giúp giảm hậu quả khi một dịch vụ hoặc tài khoản bị xâm nhập.
+Never share a multi-purpose administrative token across workloads. Minting tokens scoped by audience, permission, and purpose limits blast radius if a service or account is compromised.
 
-## 5. Quyền truy cập của con người
+## 5. Human Access Controls
 
-Nhân sự vận hành, hỗ trợ, phát triển và bảo mật có nhu cầu khác nhau. Không nên cấp quyền xem raw token hoặc plaintext claims chỉ vì một người thuộc nhóm nội bộ.
+Operations, support, development, and security staff have different needs. Never grant read access to raw tokens or plaintext claims merely because someone belongs to an internal team.
 
-| Vai trò | Quyền mặc định phù hợp |
+| Role | Appropriate Default Permissions |
 | --- | --- |
-| Developer | Dữ liệu giả lập/synthetic trong môi trường dev; không cần token production |
-| Support | Trạng thái phiên và mã lỗi đã redacted; chỉ truy cập dữ liệu cá nhân khi quy trình hỗ trợ yêu cầu |
-| SRE/Operations | Metrics, health và metadata vận hành; không cần đọc claims đầy đủ |
-| Security analyst | Audit event và dữ liệu điều tra theo phạm vi sự cố |
-| Privacy/Data governance | Metadata luồng dữ liệu, mục đích, retention và báo cáo truy cập |
-| Key custodian | Thao tác khóa theo quy trình đặc quyền; không mặc nhiên có quyền đọc mọi payload |
-| Incident commander | Quyền điều phối sự cố; quyền đọc dữ liệu nhạy cảm phải được cấp riêng theo tình huống |
+| Developer | Synthetic data in dev environments; no production tokens needed |
+| Support | Session status and redacted error codes; access personal data only when support workflow requires |
+| SRE/Operations | Metrics, health, and operational metadata; no need to read full claims |
+| Security analyst | Audit events and investigative data scoped to active incidents |
+| Privacy/Data governance | Data flow metadata, purposes, retention, and access reports |
+| Key custodian | Key operations under privileged workflows; not implicitly authorized to read all payloads |
+| Incident commander | Incident coordination privileges; sensitive data reads granted separately per situation |
 
-### 5.1. Quyền theo vai trò và thuộc tính
+### 5.1. Role-Based and Attribute-Based Access Control
 
-RBAC có thể xác định vai trò được phép thực hiện loại thao tác nào. ABAC bổ sung điều kiện theo thuộc tính như:
+RBAC defines which roles may perform which classes of actions. ABAC adds attribute conditions such as:
 
-- Tenant hoặc vùng dữ liệu mà người truy cập phụ trách.
-- Môi trường production/non-production.
-- Mục đích truy cập: hỗ trợ, điều tra, khắc phục hoặc audit.
-- Mức độ nhạy cảm của dữ liệu.
-- Thời gian và trạng thái phê duyệt.
-- Ticket/sự cố liên quan.
+- Tenant or data region assigned to the operator.
+- Production vs. non-production environment.
+- Access purpose: support, investigation, remediation, or audit.
+- Data sensitivity tier.
+- Time window and approval state.
+- Associated ticket or incident.
 
-Ví dụ, một support engineer có thể xem trạng thái token đã được xác minh của tenant mình phụ trách, nhưng không được tải raw JWT hoặc claims riêng tư của tenant khác.
+For example, a support engineer can view verified token status for an assigned tenant, yet cannot download raw JWTs or private claims belonging to other tenants.
 
-### 5.2. Just-in-time và break-glass
+### 5.2. Just-in-Time and Break-Glass Access
 
-Với nhu cầu đặc biệt không thể xử lý bằng quyền thường trực:
+For exceptional needs unresolvable via standing permissions:
 
-1. Người yêu cầu nêu mục đích và phạm vi cụ thể.
-2. Hệ thống xác minh danh tính mạnh và quyền phê duyệt.
-3. Cấp quyền tạm thời cho đúng tenant, đối tượng và trường dữ liệu.
-4. Ghi audit đầy đủ trước và trong khi truy cập.
-5. Hết thời hạn, quyền tự động bị thu hồi.
-6. Hành động break-glass được rà soát sau sự cố.
+1. The requester states the specific purpose and scope.
+2. The system verifies strong identity and approval authority.
+3. Temporary access is granted strictly for the right tenant, object, and data fields.
+4. Full audit logs capture actions before and during access.
+5. Once expired, privileges revoke automatically.
+6. Break-glass activity undergoes post-incident review.
 
-Break-glass không phải tài khoản dùng chung hoặc cách bỏ qua audit. Quy trình phải giới hạn phạm vi và có cơ chế phát hiện việc sử dụng bất thường.
+Break-glass is never a shared account or an audit bypass. Workflows must constrain scope and include anomaly detection.
 
-## 6. Bảo vệ token và claims trong log
+## 6. Protecting Tokens and Claims in Logs
 
-Log thường được tập trung và có nhiều người/hệ thống truy cập. Vì vậy, log là một trong những nơi dễ làm rò rỉ token nhất.
+Logs are typically centralized and accessible to many users and systems, making them one of the most common token leakage vectors.
 
-Không ghi các dữ liệu sau nếu không có nhu cầu đặc biệt được phê duyệt:
+Do not log the following without specific approved justification:
 
-- Authorization header đầy đủ.
-- Raw JWT, refresh token hoặc cookie phiên.
-- Toàn bộ Claims Set.
-- Plaintext JWE sau giải mã.
-- Private key, secret hoặc dữ liệu dùng để tạo chữ ký.
-- Request/response body có chứa token hoặc dữ liệu cá nhân.
+- Full Authorization headers.
+- Raw JWTs, refresh tokens, or session cookies.
+- Full Claims Sets.
+- Decrypted JWE plaintext.
+- Private keys, secrets, or signing material.
+- Request/response bodies containing tokens or personal data.
 
-Thay vào đó, có thể ghi metadata tối thiểu:
+Instead, record minimal metadata:
 
 ```json
 {
@@ -187,227 +187,227 @@ Thay vào đó, có thể ghi metadata tối thiểu:
 }
 ```
 
-Ví dụ này tránh lưu token, subject, email và claims không cần thiết. Nếu điều tra cần liên kết sự kiện với một tài khoản, nên dùng định danh nội bộ được kiểm soát hoặc pseudonymous reference, có quyền truy cập và thời hạn rõ ràng.
+This avoids storing tokens, subjects, emails, and unnecessary claims. When investigations require linking events to an account, use controlled internal identifiers or pseudonymous references with explicit access rules and retention.
 
-### 6.1. Redaction phải diễn ra trước khi ghi log
+### 6.1. Redaction Must Happen Before Logging
 
-Redaction ở dashboard chỉ che dữ liệu khi hiển thị; raw token vẫn có thể tồn tại trong log backend, index, replica và backup. Cần lọc tại nguồn:
+Dashboard-level redaction hides data only at display time; raw tokens may still sit in log backends, indexes, replicas, and backups. Filter at the source:
 
-- Loại bỏ Authorization/Cookie header trước khi serialize request.
-- Redact trường nhạy cảm trong structured logging.
-- Không dump object chứa token khi exception xảy ra.
-- Không log toàn bộ request/response mặc định.
-- Kiểm tra instrumentation tự động của tracing/APM.
-- Kiểm thử cả đường log lỗi, retry và dead-letter queue.
+- Strip Authorization/Cookie headers before serializing requests.
+- Redact sensitive fields in structured logging.
+- Never dump token-bearing objects during exception handling.
+- Disable full request/response logging by default.
+- Audit tracing/APM auto-instrumentation.
+- Test error logs, retry paths, and dead-letter queues.
 
-### 6.2. Correlation ID không phải token
+### 6.2. Correlation IDs Are Not Tokens
 
-Dùng correlation ID ngẫu nhiên để liên kết log giữa dịch vụ. Không dùng raw JWT, refresh token, session ID hoặc `jti` làm correlation ID công khai. Nếu cần tham chiếu token trong điều tra, dùng digest/keyed pseudonym được thiết kế riêng và giới hạn quyền tra cứu.
+Use random correlation IDs to link logs across services. Never use raw JWTs, refresh tokens, session IDs, or `jti` as public correlation IDs. If referencing a token during investigation is required, use a purpose-built digest or keyed pseudonym with restricted lookup permissions.
 
-## 7. Tracing, metrics và công cụ quan sát
+## 7. Tracing, Metrics, and Observability Tools
 
-Distributed tracing có thể tự động thu thập HTTP header, query, request body hoặc exception context. Cần cấu hình rõ các trường bị loại bỏ.
+Distributed tracing can automatically collect HTTP headers, queries, request bodies, or exception contexts. Explicitly configure excluded fields.
 
-Thực hành phù hợp:
+Recommended practices:
 
-- Chặn Authorization và Cookie khỏi trace attributes.
-- Không đưa claims nhạy cảm vào span name hoặc metric label.
-- Dùng mã lỗi chuẩn hóa thay cho payload đầy đủ.
-- Tránh label cardinality cao như `jti`, token hash hoặc subject.
-- Giới hạn quyền truy cập trace theo môi trường và team.
-- Đặt retention riêng cho trace và log có dữ liệu nhạy cảm.
-- Kiểm tra export sang nhà cung cấp observability bên ngoài.
+- Block Authorization and Cookie from trace attributes.
+- Never place sensitive claims in span names or metric labels.
+- Use standardized error codes instead of full payloads.
+- Avoid high-cardinality labels like `jti`, token hashes, or subjects.
+- Scope trace access permissions by environment and team.
+- Set distinct retention windows for sensitive traces and logs.
+- Audit exports sent to external observability vendors.
 
-Metrics nên tập trung vào số lượng và xu hướng: tỷ lệ token hết hạn, chữ ký sai, issuer không hợp lệ, lỗi xác minh, số request theo audience. Không cần ghi toàn bộ token hoặc claims để tạo các chỉ số này.
+Metrics should focus on counts and trends: expired token rates, bad signatures, invalid issuers, verification errors, and request counts by audience. Full tokens or claims are unnecessary for generating these metrics.
 
-## 8. Bảo vệ dữ liệu trong cache, queue và kho lưu trữ
+## 8. Protecting Data in Caches, Queues, and Data Stores
 
-Token và dữ liệu giải mã thường được sao chép ngoài luồng request chính.
+Tokens and decrypted data are frequently copied outside the main request flow.
 
-### 8.1. Cache
+### 8.1. Caches
 
-- Không cache raw token nếu không cần thiết.
-- Nếu cần cache kết quả xác minh, cache theo issuer/token identity và TTL không vượt quá thời hạn chấp nhận.
-- Cache claims tối thiểu; không giữ plaintext nhạy cảm lâu hơn mục đích.
-- Phân quyền cache theo workload/tenant.
-- Bảo vệ kết nối, xác thực client và mã hóa dữ liệu khi cần.
-- Xóa cache khi session/token bị thu hồi hoặc quyền thay đổi theo chính sách.
+- Avoid caching raw tokens unnecessarily.
+- When caching verification outcomes, key by issuer/token identity and cap TTL below acceptance expiration.
+- Cache minimal claims; never retain sensitive plaintext longer than needed.
+- Partition cache access by workload/tenant.
+- Protect transport, authenticate clients, and encrypt stored data where required.
+- Invalidate caches upon session/token revocation or permission updates per policy.
 
-### 8.2. Message queue và event bus
+### 8.2. Message Queues and Event Buses
 
-Không gửi raw JWT qua queue chỉ để consumer có thể lấy một vài claim. Ưu tiên event chứa subject reference, tenant, quyền hoặc dữ liệu nghiệp vụ tối thiểu đã được xác minh.
+Never send raw JWTs across queues merely so consumers can read a couple of claims. Prefer events carrying verified subject references, tenants, privileges, or minimal business data.
 
-Nếu token thực sự cần đi qua queue:
+If tokens genuinely must traverse queues:
 
-- Chỉ producer/consumer được ủy quyền mới có quyền publish/read.
-- Dùng TLS và cơ chế xác thực workload.
-- Giới hạn retention, replay và quyền truy cập dead-letter queue.
-- Tránh hiển thị payload trong UI quản trị queue.
-- Không đưa token vào message key hoặc tên topic.
-- Có quy trình xóa/expire message theo yêu cầu lưu trữ.
+- Permit only authorized producers/consumers to publish/read.
+- Use TLS and workload authentication.
+- Bound retention, replay, and dead-letter queue access.
+- Hide payloads in queue management UIs.
+- Never put tokens in message keys or topic names.
+- Enforce message purge/expiration workflows per retention rules.
 
-### 8.3. Database, file tạm và backup
+### 8.3. Databases, Temporary Files, and Backups
 
-- Hạn chế lưu raw JWT trong database; lưu trạng thái phiên hoặc metadata cần thiết thay thế.
-- Mã hóa dữ liệu nhạy cảm khi lưu nếu threat model yêu cầu.
-- Giới hạn quyền truy vấn và export.
-- Kiểm soát file tạm, crash dump và memory dump.
-- Bảo vệ backup, snapshot và bản export với cùng mức phân loại dữ liệu gốc.
-- Xác định cách xóa dữ liệu trong backup theo chu kỳ và chính sách retention.
+- Minimize storing raw JWTs in databases; store session state or essential metadata instead.
+- Encrypt sensitive data at rest when required by threat models.
+- Restrict query and export privileges.
+- Control temporary files, crash dumps, and memory dumps.
+- Protect backups, snapshots, and exports at the same classification tier as source data.
+- Define how data in backups expires across backup cycles and retention policies.
 
-Xóa bản ghi trong database chính không tự xóa các bản sao trong replica, cache, queue, backup, log hoặc hệ thống phân tích.
+Deleting a record in the primary database does not automatically purge copies in replicas, caches, queues, backups, logs, or analytics platforms.
 
-## 9. Dữ liệu sau giải mã JWE
+## 9. Post-Decryption JWE Data
 
-JWE cung cấp tính bí mật cho plaintext khi được mã hóa đúng và khóa được quản lý an toàn. Tuy nhiên, sau khi recipient giải mã, plaintext có thể bị lộ qua các kênh nội bộ giống dữ liệu ứng dụng thông thường.
+JWE provides plaintext confidentiality when properly encrypted with securely managed keys. However, once a recipient decrypts it, plaintext faces the same internal exposure paths as ordinary application data.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ workload có nhu cầu nghiệp vụ mới được phép giải mã.
-- Private decryption key không được phân phối cho mọi dịch vụ chỉ để tiện xử lý.
-- Ưu tiên giải mã ở ranh giới tin cậy gần nơi sử dụng dữ liệu.
-- Không log plaintext hoặc đưa vào trace.
-- Chỉ chuyển claims cần thiết sang downstream service.
-- Xóa plaintext tạm khi hoàn thành tác vụ theo khả năng runtime.
-- Giới hạn quyền truy cập crash dump, heap dump và debug endpoint.
+- Only workloads with a business need may decrypt.
+- Private decryption keys must not be distributed to every service for convenience.
+- Prefer decrypting at trust boundaries close to where data is consumed.
+- Never log plaintext or inject it into traces.
+- Forward only required claims to downstream services.
+- Clear temporary plaintext once processing completes as runtime allows.
+- Restrict access to crash dumps, heap dumps, and debug endpoints.
 
-Nếu nhiều dịch vụ đều cần giải mã cùng một token, hãy đánh giá lại ranh giới dịch vụ. Có thể một dịch vụ tin cậy giải mã và chuyển identity context tối thiểu thay vì phân phối private key rộng rãi.
+If multiple services all need to decrypt the same token, re-evaluate service boundaries. One trusted service can decrypt and forward minimal identity context rather than broadly distributing private keys.
 
-### 9.1. Không nhầm mã hóa với kiểm soát truy cập
+### 9.1. Do Not Confuse Encryption with Access Control
 
-Mã hóa bảo vệ dữ liệu khi người không có khóa truy cập vào ciphertext. Nó không giới hạn người dùng hợp lệ của khóa sẽ làm gì với plaintext sau giải mã.
+Encryption protects data when parties lacking the key access ciphertext. It does not restrict what legitimate key holders do with plaintext after decryption.
 
-Ví dụ, nếu mười dịch vụ cùng có quyền dùng một decryption key, cả mười dịch vụ có thể giải mã payload. Nếu chỉ hai dịch vụ cần đọc claim nhạy cảm, nên giới hạn quyền giải mã hoặc thiết kế payload/khóa theo mục đích để giảm phạm vi truy cập.
+For instance, if ten services share access to one decryption key, all ten can decrypt the payload. If only two services need to read sensitive claims, restrict decryption privileges or design purpose-specific payloads/keys to narrow access.
 
-## 10. Quản lý khóa và quyền đặc quyền
+## 10. Key Management and Privileged Access
 
-Private signing key và decryption key có mức nhạy cảm cao hơn raw token. Ai có quyền sử dụng private signing key có thể phát hành JWT giả; ai có quyền dùng decryption key có thể đọc payload JWE tương ứng.
+Private signing keys and decryption keys carry higher sensitivity than raw tokens. Anyone authorized to use a private signing key can mint forged JWTs; anyone authorized to use a decryption key can read corresponding JWE payloads.
 
-Thực hành phù hợp:
+Recommended practices:
 
-- Lưu khóa trong KMS, HSM hoặc hệ thống quản lý bí mật tương đương khi phù hợp.
-- Tách quyền quản trị khóa khỏi quyền sử dụng khóa.
-- Cấp quyền ký/giải mã cho workload identity cụ thể.
-- Dùng key policy giới hạn thuật toán, key purpose và thao tác.
-- Không export private key nếu không có nhu cầu được phê duyệt.
-- Audit mọi thao tác ký, giải mã, export, rotate và disable.
-- Xoay vòng khóa theo quy trình và duy trì overlap cần thiết.
-- Có quy trình thu hồi khẩn cấp và xử lý khóa bị xâm phạm.
+- Store keys in KMS, HSM, or equivalent secret management systems where appropriate.
+- Separate key administration rights from key usage rights.
+- Grant signing/decryption permissions to specific workload identities.
+- Use key policies to constrain algorithms, key purpose, and operations.
+- Never export private keys without approved justification.
+- Audit all sign, decrypt, export, rotate, and disable operations.
+- Rotate keys systematically while maintaining necessary overlap windows.
+- Maintain emergency revocation and key-compromise response workflows.
 
-Không cấp quyền quản trị KMS chỉ vì một dịch vụ cần ký hoặc giải mã. Quyền sử dụng thao tác mật mã và quyền thay đổi policy/key lifecycle nên được tách riêng.
+Never grant KMS admin rights merely because a service needs to sign or decrypt. Cryptographic usage rights and policy/lifecycle management rights should be separated.
 
-## 11. Xác thực workload và bảo vệ kênh nội bộ
+## 11. Workload Authentication and Internal Channel Protection
 
-Không nên coi mạng nội bộ là vùng tin cậy tuyệt đối. Mỗi dịch vụ cần có danh tính riêng và xác thực khi giao tiếp với dịch vụ khác.
+Never treat internal networks as unconditionally trusted zones. Every service needs its own identity and mutual authentication when communicating with peers.
 
-Có thể dùng:
+Use:
 
-- Workload identity hoặc service account riêng cho từng ứng dụng.
-- Mutual TLS (mTLS) để xác thực hai đầu kết nối.
-- OAuth client credentials hoặc token service-to-service với audience/scope riêng.
-- Network segmentation và policy hạn chế luồng gọi.
-- Credential rotation và thu hồi danh tính workload.
+- Dedicated workload identities or service accounts per application.
+- Mutual TLS (mTLS) to authenticate both endpoints.
+- OAuth client credentials or service-to-service tokens with distinct audiences/scopes.
+- Network segmentation and policies restricting call paths.
+- Credential rotation and workload identity revocation.
 
-Không dùng một shared secret hoặc một service account chung cho nhiều dịch vụ nếu có thể tách biệt. Khi một workload bị xâm nhập, danh tính riêng giúp giới hạn quyền và xác định nguồn truy cập trong audit.
+Avoid sharing one secret or service account across multiple services whenever separation is feasible. When a workload is compromised, distinct identities contain blast radius and pinpoint access sources in audit trails.
 
-## 12. Cô lập tenant và môi trường
+## 12. Tenant and Environment Isolation
 
-Trong hệ thống nhiều tenant, mọi thao tác đọc token/claims phải được ràng buộc với tenant context đã được xác minh.
+In multi-tenant systems, all token/claim access must be bound to a verified tenant context.
 
-- Không lấy tenant chỉ từ header do client tự gửi.
-- Xác minh tenant claim theo issuer/profile và kiểm tra quyền của subject trong tenant đó.
-- Namespace cache, database key, log access và object storage theo tenant khi cần.
-- Không để support user của tenant A truy vấn claims tenant B.
-- Không dùng token production trong dev, test hoặc demo.
-- Dùng synthetic data và token giả lập cho môi trường không production.
-- Tách credential, signing key, encryption key và service identity theo môi trường.
+- Never trust tenant values solely from client-supplied headers.
+- Verify tenant claims per issuer/profile and verify subject permissions within that tenant.
+- Namespace caches, database keys, log access, and object storage by tenant where needed.
+- Prevent tenant A support staff from querying tenant B claims.
+- Never use production tokens in dev, test, or demo environments.
+- Use synthetic data and mock tokens in non-production environments.
+- Isolate credentials, signing keys, encryption keys, and service identities by environment.
 
-Tenant ID trong JWT không thay thế authorization. Một token có claim `tenant_id` hợp lệ vẫn phải được kiểm tra rằng người dùng và workload được phép thao tác trên tenant đó.
+A tenant ID inside a JWT does not replace authorization. A token carrying a valid `tenant_id` claim must still be checked to ensure both the user and workload are permitted to operate on that tenant.
 
-## 13. Data minimization và privacy by design
+## 13. Data Minimization and Privacy by Design
 
-JWT không nên trở thành hồ sơ người dùng đầy đủ. Claims nên chỉ chứa dữ liệu cần cho xác minh hoặc quyết định quyền.
+JWTs should not become comprehensive user profiles. Claims should carry only data needed for verification or authorization decisions.
 
-Trước khi đưa claim vào token, hãy hỏi:
+Before placing a claim in a token, ask:
 
-1. Thành phần nhận có thật sự cần claim này không?
-2. Có thể dùng opaque identifier thay cho email, tên hoặc thông tin cá nhân không?
-3. Có thể tra cứu dữ liệu qua API có kiểm soát thay vì sao chép vào token không?
-4. Claim có thể thay đổi trong thời gian token còn hiệu lực không?
-5. Nếu token bị log hoặc lộ, claim này gây tác động gì?
-6. Token có thể được chuyển tới những audience nào?
+1. Does the receiving component genuinely need this claim?
+2. Can an opaque identifier substitute for email, name, or personal info?
+3. Can data be queried via an access-controlled API instead of copied into the token?
+4. Could the claim change while the token remains valid?
+5. If the token is logged or leaked, what impact does this claim create?
+6. Which audiences might receive this token?
 
-Không đưa mật khẩu, refresh token khác, private key, dữ liệu tài chính đầy đủ hoặc thông tin bí mật không cần thiết vào claims. JWE có thể bảo vệ tính bí mật của payload, nhưng không loại bỏ nhu cầu tối thiểu hóa dữ liệu.
+Never place passwords, other refresh tokens, private keys, full financial records, or unneeded secrets into claims. JWE can protect payload confidentiality, yet does not eliminate the need for data minimization.
 
-### 13.1. Pseudonymization và dữ liệu có thể liên kết
+### 13.1. Pseudonymization and Linkable Data
 
-Opaque subject ID hoặc pseudonymous identifier có thể giảm việc lộ danh tính trực tiếp. Tuy nhiên, một định danh ổn định vẫn có thể liên kết hoạt động của cùng người dùng qua nhiều request hoặc dataset.
+Opaque subject IDs or pseudonymous identifiers reduce direct identity exposure. However, a stable identifier can still correlate a user's activities across requests or datasets.
 
-Do đó:
+Therefore:
 
-- Dùng định danh theo audience hoặc mục đích khi cần giảm liên kết chéo.
-- Giới hạn quyền ánh xạ opaque ID về danh tính thật.
-- Không coi hash không khóa của email hoặc số điện thoại là ẩn danh.
-- Quản lý mapping table như dữ liệu nhạy cảm.
+- Scope identifiers by audience or purpose when cross-linking must be reduced.
+- Restrict permissions to map opaque IDs back to real identities.
+- Never treat unkeyed hashes of emails or phone numbers as anonymous.
+- Protect mapping tables as sensitive data.
 
-## 14. Retention, xóa dữ liệu và quyền riêng tư
+## 14. Retention, Deletion, and Privacy
 
-Mỗi bản sao token/claims cần có mục đích và thời hạn lưu. Thời hạn không nên dài hơn mức cần thiết cho xác minh, audit, điều tra hoặc nghĩa vụ lưu trữ đã xác định.
+Every copy of a token or claims must have a defined purpose and retention window. Retention should not exceed what is necessary for verification, auditing, investigation, or defined compliance obligations.
 
-| Nơi lưu | Câu hỏi retention cần trả lời |
+| Storage Location | Retention Questions to Answer |
 | --- | --- |
-| Request memory | Khi nào kết thúc xử lý và giải phóng tham chiếu? |
-| Cache | TTL tối đa là bao lâu? Có invalidation khi revoke không? |
-| Queue | Message tồn tại bao lâu? Dead-letter queue có retention riêng không? |
-| Log/trace | Trường nào được lưu, ai đọc được, khi nào xóa? |
-| Database | Có thật sự cần lưu token/claims hay chỉ cần trạng thái? |
-| Backup/snapshot | Chu kỳ backup và thời điểm bản sao hết hạn là gì? |
-| Support ticket | Có token hoặc plaintext bị đính kèm không? Khi nào xóa? |
+| Request memory | When does processing finish and drop references? |
+| Cache | What is the max TTL? Is it invalidated upon revocation? |
+| Queue | How long do messages persist? Do dead-letter queues have separate retention? |
+| Logs/traces | Which fields are kept, who reads them, when are they purged? |
+| Database | Is storing tokens/claims genuinely necessary, or is status sufficient? |
+| Backups/snapshots | What is the backup cycle and when do copies expire? |
+| Support tickets | Are tokens or plaintext attached? When are they purged? |
 
-Khi có yêu cầu xóa dữ liệu, cần xét tất cả bản sao và hệ thống phụ thuộc. Một số bản sao backup có thể chỉ được loại bỏ khi hết chu kỳ; điều này phải được mô tả rõ trong chính sách lưu trữ và kiểm soát truy cập trong thời gian chờ.
+When handling data deletion requests, evaluate all replicas and dependent systems. Some backup copies may expire only at cycle end; this must be documented clearly in retention policies with access controls enforced in the interim.
 
-## 15. Audit truy cập dữ liệu nhạy cảm
+## 15. Auditing Sensitive Data Access
 
-Audit log nên trả lời được:
+Audit logs should answer:
 
-- Ai hoặc workload nào truy cập?
-- Truy cập dữ liệu nào, thuộc issuer/tenant nào?
-- Thực hiện thao tác gì: đọc token, giải mã, export, ký hay thay đổi policy?
-- Mục đích và ticket/sự cố liên quan là gì?
-- Quyền được cấp theo vai trò thường trực hay JIT/break-glass?
-- Thời điểm, nguồn truy cập và kết quả ra sao?
+- Who or which workload accessed the data?
+- Which data, belonging to which issuer/tenant, was accessed?
+- What action occurred: reading tokens, decrypting, exporting, signing, or altering policy?
+- What was the purpose and associated ticket/incident?
+- Was access granted via standing roles or JIT/break-glass?
+- When, from what source, and with what outcome did access occur?
 
-Audit phải được bảo vệ khỏi sửa/xóa trái phép và chỉ người có nhiệm vụ mới được đọc. Không ghi raw token hoặc plaintext vào audit log để chứng minh rằng đã truy cập; hãy ghi object reference, data classification, action và outcome.
+Audit logs must be tamper-resistant and readable only by authorized staff. Never write raw tokens or plaintext into audit logs to prove access occurred; log object references, data classifications, actions, and outcomes.
 
-### 15.1. Phát hiện hành vi bất thường
+### 15.1. Detecting Anomalous Behavior
 
-Ví dụ dấu hiệu cần cảnh báo:
+Examples of alert-worthy signals:
 
-- Một workload đột nhiên đọc token/claims của nhiều tenant.
-- Nhân sự support truy cập dữ liệu ngoài ticket hoặc ngoài giờ được phép.
-- Một service identity gọi thao tác giải mã với tần suất tăng đột biến.
-- Có nhiều lần export hoặc tải dữ liệu nhạy cảm.
-- Có truy cập vào token đã hết hạn hoặc đã bị thu hồi mà không có lý do nghiệp vụ.
-- Một tài khoản đặc quyền thay đổi policy hoặc tắt audit.
+- A workload suddenly reading tokens/claims across many tenants.
+- Support staff accessing data outside assigned tickets or approved hours.
+- A service identity invoking decryption operations at an unusual spike rate.
+- Repeated bulk exports or downloads of sensitive data.
+- Accessing expired or revoked tokens without business justification.
+- A privileged account modifying policies or disabling auditing.
 
-## 16. Quy trình truy cập khẩn cấp
+## 16. Emergency Access Workflow
 
-Trong sự cố, đội bảo mật có thể cần xem một phần dữ liệu token hoặc plaintext để xác định phạm vi ảnh hưởng. Quy trình khẩn cấp nên:
+During an incident, security teams may need to inspect partial token data or plaintext to scope impact. Emergency workflows should:
 
-1. Ghi nhận incident ID và mục đích điều tra.
-2. Xác định chính xác token/issuer/tenant và trường dữ liệu cần xem.
-3. Phê duyệt theo cơ chế hai người hoặc mức phê duyệt phù hợp với rủi ro.
-4. Cấp quyền JIT có thời hạn và phạm vi hẹp.
-5. Dùng công cụ truy cập được audit, không sao chép token vào chat hoặc ticket thông thường.
-6. Redact dữ liệu không cần thiết trong báo cáo.
-7. Thu hồi quyền sau khi hoàn tất.
-8. Rà soát audit và xóa bản sao tạm theo retention policy.
+1. Record the incident ID and investigative purpose.
+2. Specify the exact token/issuer/tenant and fields to inspect.
+3. Require two-person approval or risk-appropriate sign-off.
+4. Grant time-bound, narrowly scoped JIT access.
+5. Use audited access tools; never copy tokens into chat or regular tickets.
+6. Redact unnecessary data in reports.
+7. Revoke privileges immediately upon completion.
+8. Review audit logs and purge temporary copies per retention policy.
 
-Nếu token bị lộ trong quá trình điều tra, xử lý nó như credential bị xâm phạm: đánh giá khả năng sử dụng, thu hồi token/session nếu có thể và điều tra nơi token đã được sao chép.
+If a token is exposed during investigation, treat it as a compromised credential: assess usability, revoke tokens/sessions if possible, and trace where copies spread.
 
-## 17. Mã giả kiểm soát truy cập claims
+## 17. Pseudocode for Claims Access Control
 
-Một dịch vụ có thể nhận identity context đã xác minh thay vì raw JWT:
+A service can receive a verified identity context rather than a raw JWT:
 
 ```text
 function handleBusinessRequest(request, verifiedContext):
@@ -438,92 +438,92 @@ function handleBusinessRequest(request, verifiedContext):
     return executeBusinessOperation(request, claimsNeeded)
 ```
 
-Đây là mã giả mô tả chính sách. Trong triển khai thực tế, identity context phải được truyền qua kênh nội bộ có xác thực và không thể bị client bên ngoài giả mạo. Dịch vụ vẫn phải kiểm tra authorization cho tài nguyên cụ thể; claim đã xác minh không tự động cấp quyền cho mọi thao tác.
+This is policy-illustrating pseudocode. In real implementations, identity contexts must travel over authenticated internal channels and cannot be forged by external clients. Services must still enforce resource-specific authorization; verified claims do not automatically grant universal access.
 
-## 18. Kịch bản kiểm thử
+## 18. Test Scenarios
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Developer truy cập raw token production | Bị từ chối nếu không có quyền đặc biệt |
-| Support xem trạng thái token đã redacted | Chỉ thấy trường được phép theo tenant/ticket |
-| Log request có Authorization header | Header bị loại bỏ hoặc redact trước khi ghi |
-| APM tự thu thập HTTP headers | Authorization/Cookie không xuất hiện trong trace |
-| Service A chỉ cần subject và scope | Không nhận email/profile claims không cần thiết |
-| Client gửi giả mạo tenant header | Gateway loại bỏ và tạo context từ claims đã xác minh |
-| Workload tenant A truy cập dữ liệu tenant B | Bị từ chối và audit |
-| Token JWE được giải mã | Plaintext chỉ xuất hiện trong workload được ủy quyền |
-| Nhân sự dùng break-glass | Có phê duyệt, thời hạn, audit và thu hồi quyền |
-| Cache chứa claims nhạy cảm hết TTL | Entry bị xóa hoặc không còn được sử dụng |
-| Backup chứa dữ liệu token | Được bảo vệ cùng phân loại và retention policy |
-| Revoked token xuất hiện trong queue retry | Consumer kiểm tra trạng thái theo policy trước khi thực hiện |
-| Workload identity bị thu hồi | Request nội bộ tiếp theo bị từ chối |
-| Một dịch vụ export lượng lớn claims | Bị giới hạn, cảnh báo và audit |
-| Yêu cầu xóa dữ liệu | Xem xét log, cache, queue, backup, ticket và bản export |
+| Developer accesses raw production token | Denied without special authorization |
+| Support views redacted token status | Sees only fields permitted for assigned tenant/ticket |
+| Logging request with Authorization header | Header stripped or redacted prior to write |
+| APM auto-captures HTTP headers | Authorization/Cookie absent from traces |
+| Service A needs only subject and scope | Does not receive unnecessary email/profile claims |
+| Client spoofs tenant header | Gateway strips it and builds context from verified claims |
+| Tenant A workload accesses Tenant B data | Denied and audited |
+| JWE token decrypted | Plaintext exists only inside authorized workload |
+| Staff uses break-glass access | Requires approval, time limit, auditing, and revocation |
+| Cache holding sensitive claims hits TTL | Entry purged or no longer usable |
+| Backup contains token data | Protected under matching classification and retention policy |
+| Revoked token appears in retry queue | Consumer verifies status per policy before executing |
+| Workload identity revoked | Subsequent internal requests denied |
+| Service exports large volume of claims | Rate-limited, alerted, and audited |
+| Data deletion request | Covers logs, caches, queues, backups, tickets, and exports |
 
-## 19. Checklist thiết kế
+## 19. Design Checklist
 
-- [ ] Đã lập bản đồ mọi nơi raw JWT, claims và plaintext JWE có thể đi qua.
-- [ ] Đã phân loại dữ liệu theo mức nhạy cảm và mục đích sử dụng.
-- [ ] Chỉ thành phần cần thiết mới nhận raw token hoặc có quyền giải mã.
-- [ ] Dịch vụ downstream nhận identity context/claims tối thiểu khi phù hợp.
-- [ ] Audience, scope, tenant và workload identity được kiểm tra độc lập.
-- [ ] Quyền con người theo least privilege, RBAC/ABAC và tenant boundary.
-- [ ] Quyền đặc biệt dùng JIT/break-glass có phê duyệt, audit và tự hết hạn.
-- [ ] Authorization/Cookie header, raw JWT và plaintext được redacted tại nguồn log.
-- [ ] APM, tracing, metrics, error reporting và dashboard không làm lộ token.
-- [ ] Cache, queue, database, file tạm và backup có access control và retention rõ ràng.
-- [ ] JWE plaintext chỉ được giải mã ở workload được ủy quyền.
-- [ ] Private signing/decryption key được bảo vệ bằng KMS/HSM hoặc cơ chế phù hợp.
-- [ ] Workload identity riêng, kết nối nội bộ xác thực và phân vùng mạng phù hợp.
-- [ ] Không dùng dữ liệu production hoặc token thật trong môi trường dev/test.
-- [ ] Claims được tối thiểu hóa; opaque ID không bị coi nhầm là dữ liệu ẩn danh.
-- [ ] Audit truy cập không chứa raw token và có khả năng phát hiện export bất thường.
-- [ ] Quy trình xóa xét tới replica, cache, queue, log, ticket và backup.
-- [ ] Đã kiểm thử truy cập trái phép giữa workload, vai trò và tenant.
+- [ ] Mapped every path raw JWTs, claims, and JWE plaintext traverse.
+- [ ] Classified data by sensitivity and processing purpose.
+- [ ] Only required components receive raw tokens or decryption rights.
+- [ ] Downstream services receive minimal identity context/claims where appropriate.
+- [ ] Audience, scope, tenant, and workload identities are validated independently.
+- [ ] Human permissions follow least privilege, RBAC/ABAC, and tenant boundaries.
+- [ ] Privileged access uses JIT/break-glass with approval, auditing, and auto-expiry.
+- [ ] Authorization/Cookie headers, raw JWTs, and plaintext are redacted at log sources.
+- [ ] APM, tracing, metrics, error reporting, and dashboards do not leak tokens.
+- [ ] Caches, queues, databases, temp files, and backups have clear access controls and retention.
+- [ ] JWE plaintext is decrypted only within authorized workloads.
+- [ ] Private signing/decryption keys are protected via KMS/HSM or equivalent controls.
+- [ ] Separate workload identities, authenticated internal channels, and network segmentation exist.
+- [ ] No production data or real tokens used in dev/test environments.
+- [ ] Claims are minimized; opaque IDs are not mistaken for anonymous data.
+- [ ] Access audits contain no raw tokens and detect anomalous exports.
+- [ ] Deletion workflows account for replicas, caches, queues, logs, tickets, and backups.
+- [ ] Unauthorized access across workloads, roles, and tenants has been tested.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Vì sao raw JWT cần được coi là dữ liệu nhạy cảm?
+**Question 1.** Why should raw JWTs be treated as sensitive data?
 
-**Đáp án:** Vì bearer token có thể được dùng như credential; ngoài ra claims có thể chứa thông tin cá nhân, quyền và dữ liệu nghiệp vụ.
+**Answer:** Because bearer tokens can act as credentials; additionally, claims may carry personal info, privileges, and business data.
 
-**Câu 2.** Base64url encoding của JWS có bảo vệ bí mật claims không?
+**Question 2.** Does JWS Base64url encoding keep claims secret?
 
-**Đáp án:** Không. Base64url chỉ là encoding; payload JWS thông thường có thể được đọc mà không cần khóa.
+**Answer:** No. Base64url is only an encoding; standard JWS payloads can be read without any key.
 
-**Câu 3.** JWE có loại bỏ nhu cầu kiểm soát quyền truy cập plaintext không?
+**Question 3.** Does JWE remove the need for plaintext access controls?
 
-**Đáp án:** Không. Sau giải mã, plaintext phải được bảo vệ bằng access control, data minimization, logging và retention policy.
+**Answer:** No. Once decrypted, plaintext must be governed by access controls, data minimization, logging rules, and retention policies.
 
-**Câu 4.** Vì sao downstream service nên nhận claims tối thiểu?
+**Question 4.** Why should downstream services receive minimal claims?
 
-**Đáp án:** Để giảm số thành phần có thể đọc dữ liệu nhạy cảm và giới hạn hậu quả khi một workload bị xâm nhập.
+**Answer:** To minimize the number of components able to read sensitive data and contain blast radius if a workload is compromised.
 
-**Câu 5.** Có nên log Authorization header để debug không?
+**Question 5.** Should Authorization headers be logged for debugging?
 
-**Đáp án:** Không nên. Hãy redact tại nguồn và dùng correlation ID cùng mã lỗi chuẩn hóa.
+**Answer:** No. Redact at the source and use correlation IDs with standardized error codes.
 
-**Câu 6.** RBAC có đủ để cô lập tenant không?
+**Question 6.** Is RBAC alone enough for tenant isolation?
 
-**Đáp án:** Không phải lúc nào cũng đủ. Cần kết hợp thuộc tính tenant, workload identity và kiểm tra quyền trên tài nguyên cụ thể.
+**Answer:** Not always. Combine it with tenant attributes, workload identities, and resource-level authorization checks.
 
-**Câu 7.** Break-glass có nghĩa là bỏ qua audit không?
+**Question 7.** Does break-glass mean bypassing audit logs?
 
-**Đáp án:** Không. Truy cập khẩn cấp phải có mục đích, phạm vi, phê duyệt phù hợp, thời hạn và audit.
+**Answer:** No. Emergency access requires defined purpose, narrow scope, proper approval, time bounds, and auditing.
 
-**Câu 8.** Xóa token khỏi database chính có nghĩa mọi bản sao đã biến mất không?
+**Question 8.** Does deleting a token from the primary database mean every copy is gone?
 
-**Đáp án:** Không. Cần xét cache, replica, queue, log, backup, file tạm, trace và ticket.
+**Answer:** No. You must account for caches, replicas, queues, logs, backups, temp files, traces, and tickets.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và các claims.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): bảo vệ và giải mã plaintext JWE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành an toàn khi phát hành và xác minh JWT.
-- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): kiểm soát truy cập, audit, least privilege và bảo vệ dữ liệu hệ thống.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): xác thực và cấp quyền theo danh tính, tài nguyên và ngữ cảnh.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần loại bỏ/che khỏi log và bảo vệ log.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý quyền, vòng đời và audit secrets.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm khi lưu trữ.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): protecting and decrypting JWE plaintext.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure practices for issuing and verifying JWTs.
+- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, auditing, least privilege, and system data protection.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): authenticating and authorizing by identity, resource, and context.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to strip/mask from logs and log protection.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): permissions, lifecycle, and auditing for secrets.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): protecting sensitive data at rest.
 
-**Ghi nhớ:** Xác minh JWT đúng không tự bảo vệ dữ liệu khỏi người dùng nội bộ hoặc workload có quyền quá rộng. Hãy phân loại raw token, claims và plaintext; cấp quyền theo workload, người dùng, tenant và mục đích; giảm dữ liệu được chuyển tiếp; redact log/trace tại nguồn; bảo vệ khóa, cache, queue, backup; audit quyền đặc biệt và đặt thời hạn lưu rõ ràng.
+**Takeaway:** Proper JWT verification alone does not protect data from internal users or overly privileged workloads. Classify raw tokens, claims, and plaintext; grant access by workload, user, tenant, and purpose; minimize forwarded data; redact logs/traces at the source; protect keys, caches, queues, and backups; audit privileged access; and enforce explicit retention windows.

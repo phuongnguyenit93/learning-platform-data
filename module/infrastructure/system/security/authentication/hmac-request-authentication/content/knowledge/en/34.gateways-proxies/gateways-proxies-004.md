@@ -1,8 +1,8 @@
-# Proxy giữ nguyên path khi xác thực HTTP request bằng HMAC
+# Proxy Path Preservation in HMAC HTTP Request Authentication
 
-## 1. Vấn đề: client ký một path, server nhìn thấy path nào?
+## 1. The Problem: Client Signs One Path, Which Path Does the Server See?
 
-Giả sử đối tác thanh toán gửi một HTTP request:
+Suppose a payment partner sends an HTTP request:
 
 ```http
 POST /api/payments HTTP/1.1
@@ -10,13 +10,13 @@ Host: api.example.test
 Content-Type: application/json
 X-Key-Id: kid_a1
 X-Timestamp: 2026-11-28T10:00:00Z
-X-Nonce: <nonce CSPRNG>
-X-Signature: <HMAC-SHA256 của canonical request>
+X-Nonce: <CSPRNG nonce>
+X-Signature: <HMAC-SHA256 of canonical request>
 
 {"paymentId":"P-42","amount":90000}
 ```
 
-Client ký các byte của canonical request, bao gồm phương thức `POST`, path `/api/payments`, header liên quan và body digest. Nhưng API thực tế có thể nằm sau CDN, reverse proxy, API gateway, ingress controller hoặc service mesh:
+The client signs the bytes of the canonical request, including the `POST` method, path `/api/payments`, relevant headers, and body digest. Yet real APIs often sit behind a CDN, reverse proxy, API gateway, ingress controller, or service mesh:
 
 ```text
 Client signer
@@ -35,7 +35,7 @@ Spring Security HMAC filter
 AuthorizationFilter -> Controller -> Business
 ```
 
-Nếu proxy chuyển `/api/payments` thành `/internal/payments` trước khi HMAC verifier tính MAC, **cùng một HTTP attempt** có thể có hai biểu diễn path:
+If a proxy transforms `/api/payments` into `/internal/payments` before the HMAC verifier computes the MAC, **the exact same HTTP attempt** can end up with two path representations:
 
 ```text
 client canonical path: /api/payments
@@ -45,101 +45,101 @@ HMAC(secret, clientCanonicalBytes) !=
 HMAC(secret, serverCanonicalBytes)
 ```
 
-Kết quả phổ biến là request hợp lệ bị `401`/signature mismatch. Nguy hiểm hơn, nếu triển khai “sửa” lỗi bằng cách **bỏ path khỏi chữ ký** hoặc tin một `X-Original-URI` do client tự khai, attacker có thể thay đích thực thi mà HMAC vẫn hợp lệ.
+The common result is that valid requests receive `401`/signature mismatch. More dangerously, if an implementation "fixes" the error by **dropping the path from the signature** or trusting a client-supplied `X-Original-URI`, an attacker can change the execution target while keeping the HMAC valid.
 
-**Proxy giữ nguyên path** nghĩa là các thành phần trung gian **không tự ý thay đổi biểu diễn path đã được hợp đồng HMAC ràng buộc** trên đường tới verifier, hoặc sử dụng một cơ chế **trusted original-target** được xác thực riêng khi buộc phải rewrite. “Giữ nguyên” phải được định nghĩa **theo canonical contract**, không chỉ nói “hai URL điều hướng đến cùng controller”.
+**Proxy path preservation** means intermediaries **do not arbitrarily alter the path representation bound by the HMAC contract** on the way to the verifier, or they use a separately authenticated **trusted original-target** mechanism when rewriting is unavoidable. "Preservation" must be defined **under the canonical contract**, not merely by saying "both URLs route to the same controller."
 
-Bài **Proxy giữ nguyên path** thuộc chương **Gateway và proxy** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module: thiết kế xác thực HTTP request bằng **HMAC với shared secret**, ký canonical request gồm phương thức, URI, signed headers hoặc body; xác minh chữ ký; chống replay với timestamp/nonce; key rotation; kiểm thử proxy/gateway; và phân biệt authentication với authorization. Bài tập trung vào **đường đi, biểu diễn và trust boundary của path** trong chuỗi đó. Không có ghi chú đặc biệt bổ sung cho bài này.
+The **Proxy Path Preservation** lesson belongs to the **Gateways and Proxies** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. Module scope: designing HTTP request authentication with **HMAC and shared secrets**, signing canonical requests comprising method, URI, signed headers, or body; verifying signatures; preventing replay with timestamp/nonce; key rotation; proxy/gateway testing; and distinguishing authentication from authorization. This lesson focuses on **path flow, representation, and trust boundaries** within that chain. There are no extra special notes for this lesson.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học cần:
+After this lesson, learners should be able to:
 
-1. Phân biệt **path nhận ở client**, **request target trên wire**, **path tại proxy**, **URI tại Servlet container** và **route được business xử lý**.
-2. Hiểu vì sao `/api/a`, `/api/%61`, `/api//a`, `/api/a/`, `/api/./a` có thể có semantics khác nhau trong hợp đồng chữ ký dù một router nào đó coi chúng tương đương.
-3. Phân tích tác động của NGINX `proxy_pass`, prefix rewrite, context path, percent-encoding, HTTP/2 `:path` và `X-Forwarded-*` lên canonical HMAC.
-4. Chọn giữa **verify trước rewrite**, **preserve exact target xuyên hops**, hoặc **verified original-target metadata** từ gateway.
-5. Thiết kế kiểm tra bằng Java 17/Spring Security, golden fixtures, raw HTTP tests và log đã redact mà không vô tình tạo bypass.
-6. Giữ đúng chống replay, key lifecycle, authorization và nghiệp vụ khi path bị biến đổi.
+1. Distinguish the **path received from the client**, **request target on the wire**, **path at the proxy**, **URI in the Servlet container**, and **route handled by business logic**.
+2. Explain why `/api/a`, `/api/%61`, `/api//a`, `/api/a/`, and `/api/./a` can have different signing semantics even if a router treats them as equivalent.
+3. Analyze the impact of NGINX `proxy_pass`, prefix rewrites, context paths, percent-encoding, HTTP/2 `:path`, and `X-Forwarded-*` on canonical HMAC.
+4. Choose among **verifying before rewrite**, **preserving exact targets across hops**, or **verified original-target metadata** from a gateway.
+5. Design checks in Java 17/Spring Security, golden fixtures, raw HTTP tests, and redacted logging without inadvertently introducing bypasses.
+6. Maintain replay protection, key lifecycles, authorization, and business semantics when paths are transformed.
 
-## 2. Trước tiên: “path” có nhiều dạng
+## 2. First: "Path" Has Multiple Forms
 
-Không có một hàm “normalize URL” mặc định bảo đảm an toàn với mọi contract HMAC. Cần đặt tên rõ từng biểu diễn:
+There is no default "normalize URL" function guaranteed safe for every HMAC contract. Name each representation explicitly:
 
-| Biểu diễn | Ví dụ | Nguồn/vị trí |
+| Representation | Example | Source / location |
 | --- | --- | --- |
-| **Public target** | `/api/payments?dryRun=false` | HTTP request target client gửi tới public origin. |
-| **Raw path component** | `/api/payments` | Phần trước dấu `?` trong target dạng origin-form. |
-| **Raw query component** | `dryRun=false` | Phần sau `?`, chưa parse/sort theo ngữ nghĩa ứng dụng. |
-| **HTTP/2 `:path`** | `/api/payments?dryRun=false` | Pseudo-header biểu diễn path + query cho request dạng thông thường. |
-| **Gateway downstream target** | `/internal/payments?dryRun=false` | Target sau rewrite khi proxy chuyển tới upstream. |
-| **Servlet `getRequestURI()`** | Có thể là `/internal/payments` | URI path mà Servlet container cung cấp **sau các hop trước đó**. |
-| **Servlet `getContextPath()`** | `/app` hoặc chuỗi rỗng | Context path nơi ứng dụng được mount. |
-| **Spring handler mapping** | `POST /api/payments` | Route đã match sau xử lý URL/servlet mapping/framework. |
-| **HMAC canonical target** | `/api/payments` hoặc `/api/payments?...` | Chuỗi được **contract ký** quy định; không đương nhiên bằng route ID. |
+| **Public target** | `/api/payments?dryRun=false` | HTTP request target sent by the client to the public origin. |
+| **Raw path component** | `/api/payments` | Portion before `?` in an origin-form target. |
+| **Raw query component** | `dryRun=false` | Portion after `?`, before application-level parsing or sorting. |
+| **HTTP/2 `:path`** | `/api/payments?dryRun=false` | Pseudo-header representing path + query for standard requests. |
+| **Gateway downstream target** | `/internal/payments?dryRun=false` | Post-rewrite target when proxy forwards to upstream. |
+| **Servlet `getRequestURI()`** | Possibly `/internal/payments` | URI path exposed by the Servlet container **after prior hops**. |
+| **Servlet `getContextPath()`** | `/app` or empty string | Context path where the application is mounted. |
+| **Spring handler mapping** | `POST /api/payments` | Matched route after URL/servlet mapping/framework processing. |
+| **HMAC canonical target** | `/api/payments` or `/api/payments?...` | String mandated by the **signing contract**; not automatically equal to a route ID. |
 
-### 2.1 `request.getRequestURI()` không phải raw bytes của Internet
+### 2.1 `request.getRequestURI()` Is Not Raw Internet Wire Bytes
 
-Trong Servlet, `getRequestURI()` thường trả một URI path biểu diễn bởi container, không gồm query. Tuy nhiên, nó là **giá trị sau khi proxy, load balancer và HTTP parser đã xử lý request**. Nó **không chứng minh** các byte gốc bên ngoài đã được giữ nguyên, và các container khác nhau có thể có chính sách từ chối/diễn giải URL encoded khác nhau.
+In Servlets, `getRequestURI()` generally returns a container-represented URI path without the query. However, it is **the value after proxies, load balancers, and HTTP parsers have processed the request**. It **does not prove** the original external bytes were preserved, and different containers can have different rejection or URL-encoded interpretation policies.
 
-Nếu muốn dùng `request.getRequestURI()` làm dữ liệu ký, phải có ít nhất các điều kiện:
+To use `request.getRequestURI()` as signing input, at least these conditions must hold:
 
-- Endpoint nằm trong **signature profile đã công bố**.
-- Toàn bộ các proxy trước đó giữ path tương thích profile.
-- Container không tự silently decode/normalize thành một path khác rồi backend xử lý như thể giống nhau.
-- Context path và gateway route prefix được kiểm soát.
-- Có test thực tế qua **cùng topology triển khai**, không chỉ `MockHttpServletRequest`.
+- The endpoint falls under a **published signature profile**.
+- All preceding proxies preserve paths compatible with the profile.
+- The container does not silently decode/normalize into a different path that the backend treats as identical.
+- Context paths and gateway route prefixes are controlled.
+- Actual tests run through **the exact deployment topology**, not just `MockHttpServletRequest`.
 
-### 2.2 Đừng đánh đồng path và query
+### 2.2 Do Not Conflate Path and Query
 
-Origin-form HTTP request target có cấu trúc:
+An origin-form HTTP request target has the structure:
 
 ```text
 /api/payments?merchant=b&region=vn
 ------------ --------------------
-   path          query
+    path            query
 ```
 
-Nếu profile ký raw target đầy đủ, phần query cũng là bytes được ký. Nếu profile ký path và canonicalized query riêng, phải có quy tắc chính xác về order/encoding/duplicate keys. **Không tự bỏ query** khỏi request khi HMAC contract yêu cầu ký cả URI; nếu query quyết định resource hoặc hành vi, bỏ nó có thể tạo tampering.
+If a profile signs the full raw target, the query is also signed bytes. If a profile signs the path and canonicalized query separately, it must specify exact rules for ordering, encoding, and duplicate keys. **Never strip the query** from the request when the HMAC contract signs the full URI; if the query determines resource or behavior, omitting it enables tampering.
 
-Trong ví dụ Java phía sau, profile `hmac-path-v1` **chỉ hỗ trợ path cố định `/api/payments` và từ chối mọi query**. Đây là giới hạn có chủ đích để dạy nguyên tắc preserve path, không phải khuyến nghị bỏ query cho toàn bộ API.
+In the Java example later in this lesson, profile `hmac-path-v1` **supports only the fixed path `/api/payments` and rejects all queries**. This is an intentional constraint to teach path preservation, not a recommendation to drop queries across all APIs.
 
-### 2.3 Logical route không phải raw canonical path
+### 2.3 A Logical Route Is Not a Raw Canonical Path
 
-Nhiều URI có thể cùng match một Spring handler, ví dụ `/api/payments/` và `/api/payments` nếu router bật trailing-slash matching, hoặc `/api/%70ayments` và `/api/payments` nếu có decode:
+Multiple URIs can match the same Spring handler—for instance, `/api/payments/` and `/api/payments` when trailing-slash matching is enabled, or `/api/%70ayments` and `/api/payments` when decoding occurs:
 
 ```text
-Same controller?       Có thể có.
-Same canonical bytes?  Không nhất thiết.
-Same HMAC signature?   Không nếu path bytes khác trong hợp đồng.
+Same controller?       Possibly yes.
+Same canonical bytes?  Not necessarily.
+Same HMAC signature?   No, if path bytes differ under the contract.
 ```
 
-Nếu chữ ký ràng buộc **raw target**, hai URI khác bytes phải được ký riêng. Nếu chữ ký ràng buộc **normalized target**, contract phải định nghĩa normalization rõ và tất cả components phải đồng ý, đặc biệt router/authorization/business. Một normalization “tự nhiên” trong ứng dụng **không đủ** làm tiêu chuẩn bảo mật.
+If the signature binds the **raw target**, two URIs with differing bytes must be signed separately. If the signature binds a **normalized target**, the contract must define normalization explicitly and every component—especially router, authorization, and business logic—must agree. "Natural" application-level normalization is **insufficient** as a security standard.
 
-## 3. Vì sao proxy dễ vô tình đổi path?
+## 3. Why Do Proxies Easily Alter Paths Accidentally?
 
-| Biến đổi ở proxy/container | Trước | Sau | Tác động lên HMAC path-bound |
+| Proxy/container transformation | Before | After | Impact on path-bound HMAC |
 | --- | --- | --- | --- |
-| Strip prefix | `/api/payments` | `/payments` | MAC mismatch nếu backend ký path downstream. |
-| Thêm prefix | `/api/payments` | `/internal/api/payments` | MAC mismatch, có thể route khác. |
-| Trailing slash redirect/rewrite | `/api/payments/` | `/api/payments` | Không được coi bytes đồng nhất khi ký raw path. |
-| Collapse repeated slash | `/api//payments` | `/api/payments` | Có thể bypass path separation nếu hai hops xử lý khác nhau. |
-| Decode percent-encoding | `/api/%70ayments` | `/api/payments` | Bytes khác dù chữ `p` có thể biểu diễn cùng ký tự. |
-| Canonicalize percent hex case | `/%2f` | `/%2F` | Raw bytes khác; encoded slash còn có rủi ro routing. |
-| Decode encoded slash | `/a%2Fb` | `/a/b` | Một segment thành hai segments; resource authorization có thể lệch. |
-| Remove dot segments | `/a/../payments` | `/payments` | Path traversal/parser differential nếu các lớp khác nhau. |
-| URL-decode hai lần | `/%252e%252e/` | `/../` | Có thể biến giá trị an toàn ở hop đầu thành traversal ở hop sau. |
-| Chuyển service context path | `/api/payments` | `/service/api/payments` | `getRequestURI()` có thể thay đổi. |
-| Rewrite route theo tenant | `/v1/payments` | `/tenant-a/payments` | Không thể lấy path downstream làm public canonical path nếu không có contract. |
+| Strip prefix | `/api/payments` | `/payments` | MAC mismatch if backend signs downstream path. |
+| Prepend prefix | `/api/payments` | `/internal/api/payments` | MAC mismatch; may hit a different route. |
+| Trailing slash redirect/rewrite | `/api/payments/` | `/api/payments` | Bytes cannot be treated as identical when signing raw path. |
+| Collapse repeated slashes | `/api//payments` | `/api/payments` | Can bypass path separation if two hops differ. |
+| Decode percent-encoding | `/api/%70ayments` | `/api/payments` | Bytes differ even though `p` represents the same character. |
+| Canonicalize percent hex case | `/%2f` | `/%2F` | Raw bytes differ; encoded slashes also carry routing risks. |
+| Decode encoded slash | `/a%2Fb` | `/a/b` | One segment becomes two; resource authorization may diverge. |
+| Remove dot segments | `/a/../payments` | `/payments` | Path traversal/parser differential across layers. |
+| Double URL-decode | `/%252e%252e/` | `/../` | Can turn safe input at the first hop into traversal at a later hop. |
+| Change service context path | `/api/payments` | `/service/api/payments` | `getRequestURI()` may change. |
+| Rewrite route per tenant | `/v1/payments` | `/tenant-a/payments` | Downstream path cannot serve as public canonical path without a contract. |
 
-**Có hai kiểu lỗi khác nhau:**
+**There are two distinct failure modes:**
 
-1. **False reject:** client hợp lệ ký đúng public path nhưng proxy biến đổi, khiến server tính HMAC trên chuỗi khác.
-2. **False accept / authorization confusion:** server cố bình thường hóa quá mức, bỏ path khỏi MAC hoặc tin original-path header không đáng tin; attacker dùng cùng chữ ký cho request đến resource/route khác.
+1. **False reject:** a legitimate client signs the public path properly, yet a proxy alters it, causing the server to compute HMAC over a different string.
+2. **False accept / authorization confusion:** the server over-normalizes, removes the path from the MAC, or trusts an untrusted original-path header; an attacker reuses the same signature to hit a different resource or route.
 
-Mục tiêu an ninh không phải “mọi path gần giống nhau đều PASS”, mà là **cùng một signed logical target phải được hiểu nhất quán bởi HMAC verifier, authorization và business handler**. Nếu không chứng minh được sự nhất quán, **reject**.
+The security goal is not "every similar path passes," but that **the exact same signed logical target is interpreted consistently by the HMAC verifier, authorization, and business handler**. Whenever consistency cannot be proved, **reject**.
 
-## 4. Mô hình threat: ba ranh giới tin cậy
+## 4. Threat Model: Three Trust Boundaries
 
 ```mermaid
 flowchart LR
@@ -150,9 +150,9 @@ flowchart LR
     X["Client-supplied X-Original-URI"] -. "UNTRUSTED" .-> G
 ```
 
-### Ranh giới 1: Internet → gateway
+### Boundary 1: Internet → Gateway
 
-Client có thể tự đặt:
+A client can supply:
 
 ```http
 X-Original-URI: /api/admin/refunds
@@ -160,17 +160,17 @@ X-Forwarded-Host: internal.example.test
 X-Forwarded-Prefix: /admin
 ```
 
-Các header này **không tự có độ tin cậy**. Nếu gateway/backend lấy `X-Original-URI` làm target để tính MAC nhưng route HTTP thực tế vẫn là một target khác, attacker có thể lợi dụng sự tách rời giữa **what was signed** và **what gets executed**. Cần reject/strip inbound untrusted path assertions trước khi gắn metadata nội bộ.
+These headers **carry no inherent trust**. If the gateway or backend uses `X-Original-URI` as the target for MAC computation while actual HTTP routing targets another path, an attacker exploits the split between **what was signed** and **what gets executed**. Strip or reject inbound untrusted path assertions before attaching internal metadata.
 
-### Ranh giới 2: gateway → backend
+### Boundary 2: Gateway → Backend
 
-Ngay cả gateway “đáng tin” vẫn có thể sai cấu hình rewrite. Phải xác định **canonical target ở hop nào**, ai được cấp quyền tạo original-target metadata, và nó được **bảo vệ xuyên hop** ra sao (mTLS/service identity, trusted mesh enforcement, hoặc một gateway-signed internal assertion có audience/expiry/request binding). Chỉ tin một header vì request tới từ mạng `10.0.0.0/8` mà backend cũng có thể bị truy cập trực tiếp là không đủ.
+Even a "trusted" gateway can have misconfigured rewrites. Specify **which hop defines the canonical target**, who is authorized to create original-target metadata, and how it is **protected across hops** (mTLS/workload identity, trusted mesh enforcement, or a gateway-signed internal assertion with audience, expiry, and request binding). Trusting a header merely because the request arrives from `10.0.0.0/8` while the backend remains directly reachable is insufficient.
 
-### Ranh giới 3: verifier → router → authorization
+### Boundary 3: Verifier → Router → Authorization
 
-Nếu verifier xác thực MAC trên `/api/users/123` nhưng router thực thi `/api/users/456`, HMAC không còn ràng buộc tài nguyên được truy cập. Với API đa tenant, cần policy kiểm tra **verified principal ↔ actual resource/operation**, chứ không xem HMAC là tự động có quyền thao tác mọi path.
+If the verifier validates the MAC over `/api/users/123` while the router executes `/api/users/456`, HMAC no longer binds the accessed resource. For multi-tenant APIs, policies must verify **verified principal ↔ actual resource/operation**, never assuming HMAC grants access to every path.
 
-**Bất biến quan trọng:**
+**Critical invariant:**
 
 ```text
 The target interpreted by authorization/business
@@ -178,9 +178,9 @@ must be the same logical target covered by the valid HMAC,
 or an explicitly verified and authorized transformation of it.
 ```
 
-## 5. Ba chiến lược triển khai an toàn
+## 5. Three Secure Implementation Strategies
 
-### 5.1 Chiến lược A — Verify HMAC tại public ingress **trước khi rewrite**
+### 5.1 Strategy A — Verify HMAC at Public Ingress **Before Rewrite**
 
 ```text
 Client signed:   POST /api/payments
@@ -202,20 +202,20 @@ Backend receives authenticated gateway context
 Backend authorization and business idempotency
 ```
 
-**Ưu điểm:** Gateway thấy **public target** sớm, cho phép giữ nguyên giao thức ký của client trong khi internal routing có thể thay đổi. Việc rewrite diễn ra **sau** khi gateway đã biết chính xác client ký path nào.
+**Advantages:** the gateway sees the **public target** early, preserving the client's signing protocol while allowing internal routing to evolve. Rewriting happens **after** the gateway knows exactly which path the client signed.
 
-**Điều kiện an ninh:**
+**Security conditions:**
 
-- Gateway phải thực sự kiểm tra HMAC và trạng thái credential trước khi tạo verified context.
-- Nonce store của gateway phải có atomicity/TTL đúng phạm vi, không chỉ map trong một instance.
-- Gateway **không được đặt** `X-Verified-Principal` từ header inbound vào context đã xác thực.
-- Backend chỉ nhận verified context từ **kênh nội bộ đã xác thực**; không cho client gọi backend trực tiếp bỏ qua gateway.
-- Gateway phải ràng buộc public target và internal route tương ứng, không cho client tự chọn một `X-Upstream-Path` để thực thi sau verification.
-- Backend vẫn kiểm tra **authorization theo resource** và business idempotency, không hiểu verified HMAC là phép làm mọi nghiệp vụ.
+- The gateway must actually verify the HMAC and credential state before creating a verified context.
+- The gateway's nonce store must enforce proper atomicity and scoped TTL, never a per-instance in-memory map.
+- The gateway **must never promote** an inbound `X-Verified-Principal` header into the authenticated context.
+- The backend must accept verified context only over an **authenticated internal channel**; prevent clients from calling the backend directly and bypassing the gateway.
+- The gateway must bind the public target to its corresponding internal route, preventing clients from picking an arbitrary `X-Upstream-Path` after verification.
+- The backend must still enforce **resource-level authorization** and business idempotency, never treating a verified HMAC as permission for every operation.
 
-**Trade-off:** Gateway cần khả năng giữ key/secret hoặc kết nối trusted HMAC verification service; credential lifecycle và replay store phải đủ nhất quán giữa các edge regions. Bảo vệ secret và audit tại ingress có tầm quan trọng tương đương backend verifier.
+**Trade-off:** the gateway needs key/secret access or connectivity to a trusted HMAC verification service; credential lifecycles and replay stores must stay consistent across edge regions. Protecting secrets and auditing at ingress is just as critical as at a backend verifier.
 
-### 5.2 Chiến lược B — Giữ nguyên public path xuyên các hop đến backend verifier
+### 5.2 Strategy B — Preserve the Public Path Across Hops to the Backend Verifier
 
 ```text
 Client:         POST /api/payments
@@ -226,19 +226,19 @@ HMAC verifier:  canonical path == "/api/payments"
 Controller:     handler matched operation POST /api/payments
 ```
 
-**Ưu điểm:** Không cần transport một original-path assertion riêng; backend tự xác minh request trên chính path nó nhận, dễ tạo golden fixtures. Với API công khai ổn định, đây thường là mô hình ít phức tạp hơn.
+**Advantages:** no separate original-path assertion transport is needed; the backend verifies the exact path it receives, making golden fixtures straightforward. For stable public APIs, this is often the simplest model.
 
-**Điều kiện:**
+**Conditions:**
 
-- Reverse proxy **không strip/thêm prefix**, không rewrite, không normalize encoded path ngoài contract.
-- Backend routing **thực sự chấp nhận** public path; không phải chỉ HMAC filter giả lập path đó trong khi handler chạy route khác.
-- Servlet container và proxy có chính sách tương thích với repeated slash, dot segments, percent-encoded characters và context path.
-- Ingress xử lý ambiguous URI **bằng reject**, không im lặng thay đổi bytes đến mức khó tái dựng.
-- Có E2E test trên bản cấu hình proxy được dùng thật, nhất là khi đổi version gateway, chuyển ingress controller hoặc nâng Servlet container.
+- Reverse proxies **do not strip or add prefixes**, rewrite, or normalize encoded paths outside the contract.
+- Backend routing **genuinely accepts** the public path; the HMAC filter must not fake that path while the handler dispatches a different route.
+- Servlet containers and proxies share compatible policies for repeated slashes, dot segments, percent-encoded characters, and context paths.
+- Ingress handles ambiguous URIs **by rejecting**, rather than silently mutating bytes in ways difficult to reconstruct.
+- E2E tests run against the real proxy configuration, especially when upgrading gateways, switching ingress controllers, or upgrading Servlet containers.
 
-### 5.3 Chiến lược C — Trusted original-target metadata qua gateway
+### 5.3 Strategy C — Trusted Original-Target Metadata Through the Gateway
 
-Khi bắt buộc rewrite trước backend HMAC verifier, có thể thiết kế một protocol nội bộ chứa **original public target được gateway chứng thực**:
+When rewriting before a backend HMAC verifier is unavoidable, design an internal protocol carrying a **gateway-attested original public target**:
 
 ```text
 Internet request:
@@ -259,45 +259,45 @@ Backend:
   4. Apply credential lifecycle, nonce, principal/resource authorization
 ```
 
-Metadata cần được ràng buộc với **request cụ thể**, ví dụ method, public audience, original target, signed body digest và target service, kèm identity của gateway và freshness chống replay của assertion nội bộ. Nếu dùng mTLS và identity headers trong trusted mesh, phải bảo đảm chỉ gateway được gửi các headers đó và backend không thể được truy cập từ nguồn khác. Một plain `X-Original-URI` tự khai **không phải bằng chứng**.
+Metadata must be bound to the **specific request**—e.g., method, public audience, original target, signed body digest, and target service—alongside gateway identity and freshness against internal assertion replays. If using mTLS and identity headers in a trusted mesh, ensure only the gateway can emit those headers and the backend is unreachable from other sources. A plain self-declared `X-Original-URI` **is not proof**.
 
-**Không ký lại bằng HMAC client trên internal path**: client không thể biết mọi thay đổi nội bộ của proxy, còn server không nên chấp nhận chữ ký cũ trên một message mới chỉ vì hai endpoint “gần giống nhau”. Original-path assertion chỉ giúp **khôi phục chính xác các byte đã được client ký** qua một hop có trách nhiệm đã xác thực.
+**Never re-sign using the client HMAC over the internal path:** the client cannot know every internal proxy rewrite, and the server must not accept an old signature on a new message just because two endpoints look "similar." An original-path assertion solely serves to **recover the exact bytes signed by the client** across a verified responsible hop.
 
-### 5.4 Chọn chiến lược nào?
+### 5.4 Which Strategy Should You Choose?
 
-| Yêu cầu topology | Phương án ưu tiên | Nguy cơ lớn cần kiểm thử |
+| Topology requirement | Preferred option | Major risk to test |
 | --- | --- | --- |
-| Backend có thể nhận nguyên `/api/payments`. | **B: Preserve public path.** | Implicit rewrite, context path, percent normalization. |
-| Gateway có HMAC verifier và route mapping rõ. | **A: Verify trước rewrite.** | Authenticated context spoofing, gateway bypass, stale registry/nonce. |
-| Gateway phải rewrite nhưng backend quản lý HMAC verification. | **C: Trusted original target.** | Forged/unsigned original URI, binding sai với actual upstream route/body. |
-| Client SDK và gateway không thống nhất cách canonicalize URL. | **Không deploy thêm rule normalize vội.** | Chữ ký không xác định, parser differential và quyền truy cập lệch. |
+| Backend can receive `/api/payments` verbatim. | **B: Preserve public path.** | Implicit rewrites, context path, percent normalization. |
+| Gateway has an HMAC verifier and clear route mappings. | **A: Verify before rewrite.** | Authenticated context spoofing, gateway bypass, stale registry/nonce. |
+| Gateway must rewrite, while backend owns HMAC verification. | **C: Trusted original target.** | Forged/unsigned original URI, wrong binding to actual upstream route/body. |
+| Client SDK and gateway disagree on URL canonicalization. | **Do not rush extra normalization rules.** | Undetermined signatures, parser differentials, access mismatches. |
 
-Không chọn cách thứ tư là “bỏ path khỏi HMAC để mọi proxy đều qua được”. Nếu path thay đổi được mà chữ ký không đổi, kẻ có một signed request có thể tìm cách đưa nó đến một route khác trong thời hạn timestamp/nonce; đó là mở rộng bề mặt tấn công không cần thiết.
+Never choose a fourth option of "dropping the path from HMAC so all proxies work." If the path can change without invalidating the signature, anyone holding one signed request can redirect it to another route within the timestamp/nonce window, unnecessarily widening the attack surface.
 
-## 6. NGINX: `proxy_pass` có thể giữ nguyên hoặc làm mất prefix
+## 6. NGINX: `proxy_pass` Can Preserve or Strip Prefixes
 
-Đây là một trường hợp thường làm HMAC path-bound “hoạt động local nhưng lỗi sau deploy”.
+This is a classic reason why path-bound HMAC "works locally but fails after deploy."
 
-### 6.1 Hai cấu hình trông giống nhau nhưng behavior khác
+### 6.1 Two Similar-Looking Configurations With Different Behavior
 
-Với NGINX reverse proxy và request public:
+Given an NGINX reverse proxy and a public request:
 
 ```http
 POST /api/payments HTTP/1.1
 ```
 
-**Ví dụ 1 — Proxy tới upstream không có URI suffix:**
+**Example 1 — Proxy to upstream without a URI suffix:**
 
 ```nginx
-# Trích đoạn minh họa, KHÔNG phải TLS/security config đầy đủ.
+# Illustrative snippet; NOT a complete TLS/security config.
 location /api/ {
     proxy_pass http://hmac_backend;
 }
 ```
 
-Với request thông thường **chưa bị thay đổi URI bởi rewrite/processing đặc biệt**, dạng `proxy_pass` **không chỉ định URI** thường chuyển nguyên request URI đến upstream. Backend có cơ hội nhìn thấy `/api/payments`, phù hợp chiến lược preserve path.
+For normal requests **whose URI has not been altered by special rewrites or processing**, a `proxy_pass` **without a URI suffix** typically passes the original request URI intact to upstream. The backend sees `/api/payments`, fitting the path-preservation strategy.
 
-**Ví dụ 2 — Proxy tới upstream với URI suffix `/`:**
+**Example 2 — Proxy to upstream with a `/` URI suffix:**
 
 ```nginx
 location /api/ {
@@ -305,61 +305,61 @@ location /api/ {
 }
 ```
 
-Ở một `location /api/` dạng prefix thông thường, NGINX có thể thay phần URI khớp với location prefix bằng URI `/` của `proxy_pass`. Khi đó public `/api/payments` thành upstream `/payments`. **Nếu Spring backend tính HMAC trên `getRequestURI()="/payments"`**, MAC ký `/api/payments` sẽ mismatch.
+In a standard prefix `location /api/`, NGINX can replace the portion of the URI matching the location prefix with the `/` URI in `proxy_pass`. Public `/api/payments` then becomes upstream `/payments`. **If the Spring backend computes HMAC over `getRequestURI()="/payments"`**, a MAC signing `/api/payments` will mismatch.
 
-| Cấu hình minh họa | Client target | Target upstream có thể thấy | Phù hợp profile ký path public? |
+| Illustrative configuration | Client target | Possible upstream target | Fits public-path signing profile? |
 | --- | --- | --- | --- |
-| `location /api/ { proxy_pass http://hmac_backend; }` | `/api/payments` | `/api/payments` khi không rewrite đặc biệt | Có, nhưng phải E2E verify. |
-| `location /api/ { proxy_pass http://hmac_backend/; }` | `/api/payments` | `/payments` khi prefix được replace | Không, trừ khi verify trước rewrite hoặc có trusted metadata. |
-| `rewrite ... break;` trước `proxy_pass` | `/api/payments` | Có thể là URI đã rewrite | Phải kiểm tra chính xác config thực. |
+| `location /api/ { proxy_pass http://hmac_backend; }` | `/api/payments` | `/api/payments` absent special rewrites | Yes, subject to E2E verification. |
+| `location /api/ { proxy_pass http://hmac_backend/; }` | `/api/payments` | `/payments` when prefix is replaced | No, unless verifying before rewrite or using trusted metadata. |
+| `rewrite ... break;` before `proxy_pass` | `/api/payments` | Potentially the rewritten URI | Must inspect the exact live configuration. |
 
-**Cảnh báo:** NGINX có các ngoại lệ liên quan **regex/named locations, `rewrite`, biến trong `proxy_pass`, query string và normalized URI**. Bảng chỉ diễn giải hai trường hợp minh họa, **không phải bảo đảm byte-preserving trong mọi tình huống**. Xác nhận bằng tài liệu của version đang chạy và test raw request xuyên proxy là bắt buộc.
+**Warning:** NGINX has exceptions involving **regex/named locations, `rewrite`, variables inside `proxy_pass`, query strings, and normalized URIs**. The table interprets only two illustrative cases and **does not guarantee byte preservation in every scenario**. Confirming against documentation for your running version and testing raw requests through the proxy are mandatory.
 
-### 6.2 `$request_uri` và `$uri` không đồng nhất
+### 6.2 `$request_uri` and `$uri` Are Not Identical
 
-Trong NGINX, thường cần phân biệt:
+In NGINX, distinguish:
 
-- `$request_uri`: original full request URI mà proxy nhận, thường gồm path và query như được yêu cầu ban đầu.
-- `$uri`: current normalized URI ở thời điểm xử lý, **có thể thay đổi do rewrite/internal redirect**, thường không gồm query.
+- `$request_uri`: original full request URI received by the proxy, generally including path and query as originally requested.
+- `$uri`: current normalized URI at the point of processing, **which can change via rewrites/internal redirects**, typically excluding the query.
 
-Nếu logs cho thấy hai biến khác nhau, đó là bằng chứng cần điều tra path preservation. **Không phải** vì `$request_uri` tồn tại mà mọi forwarding setting tự dùng đúng giá trị đó hoặc Servlet có thể truy lại nguyên wire target. Ngoài ra, việc log `$request_uri` có thể tiết lộ query credentials/PII; chỉ log dưới điều kiện bảo mật phù hợp.
+If logs show these two variables differing, investigate path preservation immediately. **Do not assume** that because `$request_uri` exists, forwarding settings automatically transmit it or that Servlet can recover the exact wire target. Additionally, logging `$request_uri` can leak query credentials or PII; log only under strict security controls.
 
-### 6.3 Cấu hình minh họa cho preserve-path
+### 6.3 Illustrative Configuration for Path Preservation
 
 ```nginx
-# Phần location bên trong một server block HTTPS đã bảo vệ.
-# Backend phải route public /api/payments và không rewrite path.
+# Location snippet inside a hardened HTTPS server block.
+# Backend must route public /api/payments and avoid path rewrites.
 location /api/ {
     proxy_pass http://hmac_backend;
 
-    # Chỉ chấp nhận authority public được trusted edge định nghĩa.
-    # Header Host không được dùng thay thế canonical audience policy.
+    # Accept only the public authority defined by trusted edge.
+    # Host header must not replace canonical audience policy.
     proxy_set_header Host api.example.test;
 
-    # Không forward original-path header tự khai dưới vai trò trusted data.
+    # Do not forward self-declared original-path headers as trusted data.
     proxy_set_header X-Original-URI "";
     proxy_set_header X-Verified-Principal "";
 }
 ```
 
-Đây là **đoạn cấu hình để thảo luận**, không phải NGINX production config hoàn chỉnh: còn cần TLS, HTTP framing policies, body/header size limits, upstream timeout, connection controls, network ACL và tests. `proxy_set_header ... ""` minh họa **loại bỏ** header không tin cậy trong upstream request; không dùng nó để bảo đảm toàn bộ hệ thống đã an toàn. Đặc biệt không vô tình reset/transform signed `Content-Type` hoặc các header ký.
+This is a **discussion snippet**, not a complete production NGINX configuration: TLS, HTTP framing policies, body/header size limits, upstream timeouts, connection controls, network ACLs, and tests are still required. `proxy_set_header ... ""` illustrates **stripping** untrusted headers from the upstream request; do not rely on it alone to secure the entire system. In particular, avoid accidentally resetting or altering signed `Content-Type` or other signed headers.
 
-### 6.4 Các thành phần khác cũng có rewrite rules
+### 6.4 Other Components Also Have Rewrite Rules
 
-Kubernetes ingress controller, Envoy, Traefik, cloud API gateway và service mesh thường có **prefix strip/add, rewrite target, route matching và normalization policies**. Cùng một tên rule “preserve prefix” có thể khác khi tích hợp với virtual host, path prefix, `:path` HTTP/2 hoặc gRPC transcoding. Khi thay đổi gateway:
+Kubernetes ingress controllers, Envoy, Traefik, cloud API gateways, and service meshes commonly apply **prefix strip/add, target rewrites, route matching, and normalization policies**. Even a rule named "preserve prefix" can behave differently alongside virtual hosts, path prefixes, HTTP/2 `:path`, or gRPC transcoding. Whenever changing gateways:
 
-1. Xuất cấu hình **của môi trường triển khai thật** qua quy trình vận hành, không suy từ một manifest khác.
-2. Xác định public path, upstream path và canonical target được verifier sử dụng.
-3. Chạy bộ fixture path qua toàn bộ hops.
-4. Chỉ chuyển rollout khi **HMAC, router và authorization** cùng thấy target được phép.
+1. Export the configuration **from the actual deployment environment** via operational workflows rather than guessing from another manifest.
+2. Identify the public path, upstream path, and canonical target used by the verifier.
+3. Run the path test fixture suite across all hops.
+4. Roll out only when **HMAC, router, and authorization** all observe the permitted target.
 
-Không giả định local `curl localhost:8080` là đủ để chứng minh behavior của một ingress ngoài Internet.
+Never assume a local `curl localhost:8080` proves how an Internet-facing ingress behaves.
 
-## 7. Một signature profile có path được ký rõ ràng
+## 7. A Signature Profile With an Explicitly Signed Path
 
-Để có thể kiểm thử và giải thích, bài định nghĩa **`hmac-path-v1`** chỉ cho **`POST /api/payments`**, không query, audience `https://api.example.test`. Đây là hợp đồng **minh họa**, không phải HTTP HMAC standard tích hợp sẵn trong Spring Security.
+To enable testing and explanation, this lesson defines **`hmac-path-v1`** exclusively for **`POST /api/payments`**, no query, audience `https://api.example.test`. This is an **illustrative** contract, not a built-in Spring Security HTTP HMAC standard.
 
-### 7.1 Những gì client phải ký
+### 7.1 What the Client Must Sign
 
 ```http
 POST /api/payments HTTP/1.1
@@ -375,16 +375,16 @@ X-Signature: <64 lowercase hex characters>
 {"paymentId":"P-42","amount":90000}
 ```
 
-V1 quy định:
+V1 specifies:
 
-- Key ID là `kid_` + canonical Base64URL no-padding của **16 byte ngẫu nhiên**; public lookup hint nhưng **được ký**.
-- Nonce là canonical Base64URL no-padding của **24 byte CSPRNG**, mỗi HTTP attempt mới một nonce.
-- Timestamp UTC chính xác đến giây, không fractional seconds, cho phép **`serverNow - 300s <= timestamp <= serverNow + 30s`**.
-- `Idempotency-Key` là UUID v4 lowercase; được ký để ràng buộc logical payment across retries.
-- Signed headers `Content-Type`, `Idempotency-Key`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce` phải có đúng **một** raw field line trên ingress; `X-Signature` là MAC carrier, không nằm trong chính canonical message.
-- Body là **exact byte array** nhận qua ingress sau framing hợp lệ, chưa parse/serialize JSON; V1 không nhận `Content-Encoding`, tối đa 1 MiB.
-- Audience là giá trị **trusted config**, không lấy `Host`/forwarded headers do Internet tự khai.
-- Canonical strings encode UTF-8, nối bằng byte **LF `0A`**, không có LF ở cuối. Header names lower-case và theo thứ tự cố định.
+- Key ID is `kid_` + canonical unpadded Base64URL of **16 random bytes**; a public lookup hint that **is signed**.
+- Nonce is canonical unpadded Base64URL of **24 CSPRNG bytes**, fresh for every new HTTP attempt.
+- UTC timestamp at second precision, no fractional seconds, permitting **`serverNow - 300s <= timestamp <= serverNow + 30s`**.
+- `Idempotency-Key` is a lowercase UUID v4; signed to bind logical payments across retries.
+- Signed headers `Content-Type`, `Idempotency-Key`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce` must appear on **exactly one** raw field line at ingress; `X-Signature` is the MAC carrier and is excluded from the canonical message itself.
+- Body is the **exact byte array** received at ingress after valid framing, prior to JSON parsing/serialization; V1 rejects `Content-Encoding`, maximum 1 MiB.
+- Audience comes from **trusted configuration**, never from Internet-supplied `Host` or forwarded headers.
+- Canonical strings are UTF-8 encoded, joined by **LF byte `0A`**, with no trailing LF. Header names are lowercased and ordered deterministically.
 
 Canonical message:
 
@@ -402,7 +402,7 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 <lowercaseHex(SHA-256(exactBodyBytes))>
 ```
 
-Dòng cuối là **placeholder** và phải thay bằng đúng 64 hex chars của body digest. Các chuỗi toàn chữ `A` chỉ giúp thấy form; **không đủ entropy** để dùng thay secret/nonce production. `X-Signature` được tính:
+The final line is a **placeholder** that must be replaced by the exact 64 hex characters of the body digest. All-`A` strings merely show structure; they **lack sufficient entropy** for production secrets or nonces. `X-Signature` is computed as:
 
 ```text
 bodyHash      = SHA-256(bodyBytes)
@@ -412,11 +412,11 @@ expectedMac   = HMAC-SHA256(secretForExactKeyId, canonical)
 signatureHex  = lowercaseHex(expectedMac)
 ```
 
-Một request `POST /internal/payments` không phù hợp V1 ngay cả khi body, timestamp và Key ID giống hệt; backend không được đổi `rawPath` thành `/api/payments` để cho qua trừ khi có trusted transformation như chiến lược C.
+A `POST /internal/payments` request does not conform to V1 even when body, timestamp, and Key ID match identically; the backend must not rewrite `rawPath` to `/api/payments` to let it pass unless a trusted transformation like Strategy C is used.
 
-### 7.2 Path binding không thay chống replay và phân quyền
+### 7.2 Path Binding Does Not Replace Anti-Replay and Authorization
 
-Xác minh HMAC phải phối hợp:
+HMAC verification must coordinate:
 
 ```text
 HTTP framing/size/duplicate header checks
@@ -429,13 +429,13 @@ HTTP framing/size/duplicate header checks
     -> authorization + per-client rate policy + business idempotency
 ```
 
-Nếu proxy làm mất `/api`, việc lưu nonce hoặc tạo signature mới ở backend **không sửa được path mismatch**. Ngược lại, một request đã verify path đúng nhưng có secret bị revoke vẫn phải **reject**. HMAC xác minh **ai nắm secret và signed request không bị thay đổi**; authorization quyết định principal có quyền trên payment/resource hay không.
+If a proxy strips `/api`, storing nonces or generating new signatures at the backend **does not fix the path mismatch**. Conversely, a request verifying the right path with a revoked secret must still be **rejected**. HMAC proves **who holds the secret and that the signed request was not altered**; authorization determines whether the principal has permissions on the payment/resource.
 
-## 8. Java 17: kiểm tra canonical path bằng một verifier rõ contract
+## 8. Java 17: Verifying the Canonical Path With a Strict Contract Verifier
 
-Mã mẫu sau dùng **JCA `Mac`**, credential lookup, fixed-clock-friendly interface và nonce store, không phụ thuộc thư viện HMAC bên ngoài. Nó giúp thấy chính xác **raw path** nằm ở đâu trong chữ ký. `RequestView` là snapshot **đã được trusted HTTP adapter chuẩn hóa theo contract** (không phải object parse raw Internet tùy ý); adapter phải chặn duplicate signed field lines **trước khi merge**.
+The sample code below uses **JCA `Mac`**, credential lookup, a fixed-clock-friendly interface, and a nonce store with no external HMAC libraries. It highlights exactly where **raw path** sits inside the signature. `RequestView` is a snapshot **already normalized per contract by a trusted HTTP adapter** (not an arbitrary raw Internet parse); the adapter must reject duplicate signed field lines **before merging**.
 
-**Phạm vi mã mẫu:** API chỉ nhận `POST /api/payments` không query; path ASCII cố định; body tối đa 1 MiB; HMAC SHA-256, test/profile V1. Các kiểm tra về HTTP framing, Content-Encoding, body buffering và Spring Security filter chain được đặt tại ingress/Servlet adapter. Đây không phải một production gateway implementation.
+**Sample code scope:** API accepts only `POST /api/payments` with no query; fixed ASCII path; max 1 MiB body; HMAC-SHA256, test/profile V1. HTTP framing, `Content-Encoding`, body buffering, and Spring Security filter-chain checks belong in the ingress/Servlet adapter. This is not a production gateway implementation.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -475,7 +475,7 @@ public final class HmacPathV1 {
         @Override public byte[] body() { return body.clone(); }
     }
 
-    // Chỉ metadata SERVER, không khởi tạo từ X-Client-Id tự khai.
+    // SERVER metadata only; never construct from self-declared X-Client-Id.
     public record Credential(
             String keyId, String credentialId,
             String clientId, String principalId,
@@ -496,8 +496,8 @@ public final class HmacPathV1 {
             String clientId, String principalId, String credentialId,
             Set<String> authorities, String idempotencyKey) {}
 
-    // Nhiều deployments: registry và nonce store phải chia sẻ một
-    // consistency contract; không dùng local HashMap production.
+    // Multi-instance deployments: registry and nonce store must share a
+    // consistency contract; never use local HashMaps in production.
     public interface CredentialRepository {
         Credential findExact(String keyId) throws DependencyUnavailable;
     }
@@ -561,7 +561,7 @@ public final class HmacPathV1 {
                 "HMAC-PATH-V1",
                 request.method(),
                 AUDIENCE,
-                request.path(), // BẤT BIẾN: signed public path.
+                request.path(), // INVARIANT: signed public path.
                 "content-type:" + h.get("content-type"),
                 "idempotency-key:" + h.get("idempotency-key"),
                 "x-key-id:" + h.get("x-key-id"),
@@ -603,7 +603,7 @@ public final class HmacPathV1 {
         Objects.requireNonNull(replay);
         Objects.requireNonNull(clock);
 
-        // Không "sửa" path nhận được cho khớp public path.
+        // Never "fix" received path to match public path.
         if (!"POST".equals(request.method())
                 || !PATH.equals(request.path())
                 || request.query() != null
@@ -664,12 +664,12 @@ public final class HmacPathV1 {
                 || !MessageDigest.isEqual(expected, received)) {
             return Optional.empty();
         }
-        // Thời gian của client phải đã được HMAC ký.
+        // Client timestamp must already have been HMAC-signed.
         if (issuedAt.isBefore(now.minus(MAX_AGE))
                 || issuedAt.isAfter(now.plus(FUTURE_SKEW))) {
             return Optional.empty();
         }
-        // Claim nonce sau policy/MAC/time; storage UNKNOWN -> throw.
+        // Claim nonce after policy/MAC/time; storage UNKNOWN -> throw.
         if (!replay.claim(
                 c.credentialId(), nonce, now, NONCE_TTL)) {
             return Optional.empty();
@@ -681,9 +681,9 @@ public final class HmacPathV1 {
 }
 ```
 
-### 8.1 Đọc ví dụ dưới góc độ path
+### 8.1 Reading the Example Through the Lens of Path
 
-Phép so sánh:
+The comparison:
 
 ```java
 if (!PATH.equals(request.path())) {
@@ -691,41 +691,41 @@ if (!PATH.equals(request.path())) {
 }
 ```
 
-không được thay bằng:
+must never be replaced with:
 
 ```java
-// SAI: bỏ một prefix một cách âm thầm để "cứu" HMAC.
+// WRONG: silently stripping a prefix to "rescue" HMAC.
 String pathToSign = request.path().replaceFirst("^/internal", "");
 
-// SAI: URLDecoder có thể biến %2F thành "/" và đổi segment.
+// WRONG: URLDecoder can turn %2F into "/" and alter segments.
 String pathToSign = URLDecoder.decode(
         request.path(), StandardCharsets.UTF_8);
 
-// SAI: signed target do attacker có thể tự khai.
+// WRONG: signed target supplied arbitrarily by an attacker.
 String pathToSign = requestHeader("X-Original-URI");
 ```
 
-Trong V1, verifier chỉ chấp nhận **đúng một path**. Mọi biến thể ngoài contract phải bị reject. Với endpoint có path parameter hoặc query thực tế, vẫn giữ nguyên nguyên tắc: canonical target phải lấy từ **snapshot đáng tin có đúng encoding đã thỏa thuận**, được ký đầy đủ; không thay raw target bằng một route pattern như `/api/payments/{id}` trong HMAC nếu ID có ảnh hưởng tới resource.
+In V1, the verifier accepts **exactly one path**. Any variant outside the contract must be rejected. For real endpoints with path parameters or queries, preserve the principle: the canonical target must come from a **trusted snapshot carrying the agreed encoding**, fully signed; never replace the raw target with a route pattern like `/api/payments/{id}` in HMAC if the ID affects the resource.
 
-### 8.2 Lưu ý nhỏ nhưng rất quan trọng về Java string escape
+### 8.2 Small Yet Crucial Note on Java String Escaping
 
-Để nối các dòng bằng LF, Java phải dùng:
+To join lines with LF, Java must use:
 
 ```java
 String canonical = String.join("\n", line1, line2);
 ```
 
-Trong mã Java thực, literal trên biểu diễn đúng **ký tự xuống dòng** (0A), **không phải hai ký tự backslash + n**. Nếu implementation dùng `"\\n"` trong Java source, nó tạo backslash và chữ `n`, và HMAC sẽ khác mọi golden fixture ký LF. Tương tự, không dùng `System.lineSeparator()`: Windows CRLF sẽ làm chữ ký khác trên Linux.
+In real Java source, that literal represents a single **newline character** (`0A`), **not two characters backslash + n**. Using `"\\n"` in Java source produces a backslash followed by `n`, causing HMACs to diverge from every LF-signed golden fixture. Likewise, never use `System.lineSeparator()`: Windows CRLF will produce different signatures than Linux.
 
-### 8.3 Error mapping và bảo mật
+### 8.3 Error Mapping and Security
 
-Ví dụ verifier trả `Optional.empty()` cho credential invalid, path khác, MAC sai, stale timestamp hoặc replay. HTTP adapter có thể map các lỗi **signed request malformed** sang `400`, credential/MAC/replay thất bại sang `401`, storage/crypto unavailable sang `503` (fail closed). Không leak “Key ID có tồn tại hay không” ra public response. MAC comparison dùng `MessageDigest.isEqual` trên 32 bytes; nó không tự làm **toàn bộ pipeline constant-time**.
+This example verifier returns `Optional.empty()` for invalid credentials, mismatched paths, wrong MACs, stale timestamps, or replays. The HTTP adapter may map **malformed signed requests** to `400`, credential/MAC/replay failures to `401`, and storage/crypto unavailability to `503` (fail closed). Never leak "whether a Key ID exists" in public responses. MAC comparison uses `MessageDigest.isEqual` over 32 bytes; that alone does not make **the entire pipeline constant-time**.
 
-Khi verify PASS, trả **verified client/principal từ server-side registry**. Không tự nhận principal từ `X-Key-Id` như một role, và không suy `payments:write` từ HTTP caller. Filter/Spring Security tiếp tục phân quyền bằng authorities và kiểm tra quyền trên payment/tenant.
+When verification passes, return the **verified client/principal from the server-side registry**. Never treat `X-Key-Id` itself as a principal/role, and never infer `payments:write` from the HTTP caller. Filters and Spring Security proceed to authorize using server-granted authorities and payment/tenant ownership checks.
 
-## 9. Spring MVC/Servlet: lấy path nào để đưa vào HMAC verifier?
+## 9. Spring MVC/Servlet: Which Path Should Be Passed to the HMAC Verifier?
 
-Spring Boot 3 / Spring Security 6 Servlet stack dùng `HttpServletRequest`. Với profile V1, adapter nên có một **đường đi duy nhất** để đọc raw path container nhìn thấy và **không âm thầm rewrite**:
+The Spring Boot 3 / Spring Security 6 Servlet stack uses `HttpServletRequest`. For profile V1, the adapter should have a **single path** to read the container-observed raw path **without silent rewriting**:
 
 ```java
 String receivedPath = request.getRequestURI();
@@ -735,29 +735,29 @@ String contextPath = request.getContextPath();
 if (!contextPath.isEmpty()
         || !"/api/payments".equals(receivedPath)
         || receivedQuery != null) {
-    // Không dùng X-Original-URI do client tự khai để chữa lỗi.
+    // Do not use client-declared X-Original-URI to patch mismatches.
     rejectRequest();
 }
 ```
 
-**Đây là lựa chọn strict cho một profile đơn giản**, không phải mọi Servlet deployment đều phải có context path rỗng. Nếu ứng dụng được mount dưới `/payments-service`, hãy **thiết kế và test lại contract/gateway topology** thay vì cứ `substring(contextPath.length())` để sửa path.
+**This is a strict choice for a simple profile**; not every Servlet deployment must have an empty context path. If an app is mounted under `/payments-service`, **redesign and re-test the contract/gateway topology** rather than calling `substring(contextPath.length())` to patch the path.
 
-### 9.1 Vì sao không dùng các API path khác thay thế một cách tùy ý?
+### 9.1 Why Should Other Path APIs Not Be Substituted Arbitrarily?
 
-| API/giá trị | Công dụng chính | Cảnh báo cho path-bound HMAC |
+| API / value | Primary purpose | Warning for path-bound HMAC |
 | --- | --- | --- |
-| `getRequestURI()` | Path mà container nhận sau routing upstream. | Không gồm query và có thể khác public request target do proxy. |
-| `getQueryString()` | Raw query representation theo container. | Phải được ký/kiểm tra theo contract; V1 này reject nếu không null. |
-| `getContextPath()` | Servlet application mount prefix. | Có thể thay public path và route comparison khi deploy. |
-| `getServletPath()` | Path dùng cho servlet mapping. | Không chắc trùng raw target; có thể đã tách/giải mã. |
-| `getPathInfo()` | Phần path thêm sau servlet mapping. | Phụ thuộc mapping và không phải original full target. |
-| Spring MVC `@PathVariable` | Giá trị đã qua route matching/binding. | Chỉ là resource parameter đã parse, không phải byte representation đã ký. |
-| `getRequestURL()` | URL được container dựng từ scheme/host/port/path. | Có thể dựa trên Host/forwarded metadata, không nên thay trusted audience. |
-| `getHeader("X-Original-URI")` | Một HTTP header. | Chưa được tin cậy, trừ khi **gateway tạo, bảo vệ và backend xác thực**. |
+| `getRequestURI()` | Path received by container after upstream routing. | Excludes query and may differ from public request target due to proxies. |
+| `getQueryString()` | Raw query representation per container. | Must be signed/checked per contract; V1 rejects if non-null. |
+| `getContextPath()` | Servlet application mount prefix. | Can shift public paths and route comparisons upon deployment. |
+| `getServletPath()` | Path used for servlet mapping. | Not guaranteed to match raw target; may already be split/decoded. |
+| `getPathInfo()` | Extra path after servlet mapping. | Depends on mapping and is not the full original target. |
+| Spring MVC `@PathVariable` | Value after route matching and binding. | Parsed resource parameter only, not the signed byte representation. |
+| `getRequestURL()` | URL built by container from scheme/host/port/path. | May rely on Host/forwarded metadata; should not replace trusted audience. |
+| `getHeader("X-Original-URI")` | An HTTP header. | Untrusted unless **created by a gateway, protected, and authenticated by backend**. |
 
-### 9.2 Mẫu custom filter nhỏ theo profile V1
+### 9.2 Small Custom Filter Example Following Profile V1
 
-Mã sau minh họa wiring với `HmacPathV1.verify` ở phần 8. Nó không tự động sửa path, đọc signed headers **một giá trị duy nhất** và tạo repeatable body wrapper có size cap. Đây là **ví dụ đồng bộ**; production cần cấu hình ingress reject ambiguous HTTP framing/headers trước Servlet và đánh giá async/body streaming riêng.
+The code below illustrates wiring with `HmacPathV1.verify` from Section 8. It does not auto-fix paths, reads signed headers as **a single unique value**, and creates a size-capped repeatable body wrapper. This is a **synchronous example**; production needs ingress rules rejecting ambiguous HTTP framing/headers before Servlet and dedicated async/body-streaming evaluation.
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -812,8 +812,8 @@ public final class StrictPathHmacFilter extends OncePerRequestFilter {
         this.entryPoint = entryPoint;
     }
 
-    // Chỉ chấp nhận ASCII visible value sau khi loại OWS hai rìa.
-    // Không tự trim CR/LF trước khi kiểm tra control characters.
+    // Accept only visible ASCII values after stripping leading/trailing OWS.
+    // Never trim CR/LF before checking control characters.
     private static String oneSignedHeader(
             HttpServletRequest req, String name) {
         Enumeration<String> values = req.getHeaders(name);
@@ -853,7 +853,7 @@ public final class StrictPathHmacFilter extends OncePerRequestFilter {
         return Map.copyOf(fields);
     }
 
-    // Giữ nguyên body bytes đã được HMAC verify cho downstream.
+    // Preserve verified body bytes for downstream handlers.
     private static final class CachedBody
             extends HttpServletRequestWrapper {
         final byte[] bytes;
@@ -889,10 +889,10 @@ public final class StrictPathHmacFilter extends OncePerRequestFilter {
     @Override protected void doFilterInternal(
             HttpServletRequest req, HttpServletResponse resp,
             FilterChain chain) throws ServletException, IOException {
-        // HMAC-only chain; không được thừa hưởng context cũ.
+        // HMAC-only chain; must not inherit any prior context.
         SecurityContextHolder.clearContext();
 
-        // Reject sớm; KHÔNG rewrite path thành public path.
+        // Reject early; DO NOT rewrite path into the public path.
         if (!req.getContextPath().isEmpty()
                 || !"POST".equals(req.getMethod())
                 || !HmacPathV1.PATH.equals(req.getRequestURI())
@@ -935,7 +935,7 @@ public final class StrictPathHmacFilter extends OncePerRequestFilter {
             return;
         } catch (HmacPathV1.DependencyUnavailable
                  | GeneralSecurityException unavailable) {
-            // Không fallback sang default key/anonymous.
+            // Never fall back to a default key or anonymous user.
             resp.sendError(
                     HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             return;
@@ -965,11 +965,11 @@ public final class StrictPathHmacFilter extends OncePerRequestFilter {
 }
 ```
 
-### 9.3 Một điểm cực kỳ quan trọng: đừng để security matcher bỏ qua path sau rewrite
+### 9.3 Crucial Point: Do Not Let Security Matchers Skip the Rewritten Path
 
-Nếu backend **chỉ** có một `SecurityFilterChain` áp dụng cho `/api/**`, nhưng gateway rewrite `/api/payments` thành `/internal/payments`, thì chain đó **có thể không được chọn**, tức custom HMAC filter không chạy. Một thiết kế `shouldNotFilter("/api/**")` quá hẹp cũng có nguy cơ tương tự.
+If the backend has **only** a `SecurityFilterChain` matching `/api/**`, while the gateway rewrites `/api/payments` to `/internal/payments`, that chain **may not be selected**, meaning the custom HMAC filter never runs. An overly narrow `shouldNotFilter("/api/**")` creates the same risk.
 
-Do đó, **ngay cả trước khi sửa MAC mismatch**, phải bảo đảm có **default-deny chain** bao trùm mọi internal routes và không có `permitAll` path vô tình cho phép request đã rewrite. Ví dụ cho một dịch vụ HMAC-only nhận đúng một protected endpoint:
+Therefore, **even before fixing a MAC mismatch**, ensure a **default-deny chain** covers all internal routes and no `permitAll` rule accidentally admits rewritten requests. Example for an HMAC-only service exposing a single protected endpoint:
 
 ```java
 @Bean
@@ -982,7 +982,7 @@ SecurityFilterChain protectedApp(
     StrictPathHmacFilter filter =
             new StrictPathHmacFilter(registry, nonceStore, clock, entryPoint);
     return http
-            .securityMatcher("/**") // toàn bộ service demo
+            .securityMatcher("/**") // entire demo service
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(s -> s.sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
@@ -998,23 +998,23 @@ SecurityFilterChain protectedApp(
 }
 ```
 
-Đây là **một trích đoạn cấu hình**, import của `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `SessionCreationPolicy` và `AbstractHttpConfigurer` dùng từ Spring Security 6/Spring Framework. Với deployment có nhiều chains, kiểm thử `@Order` và `securityMatcher` cho từng route. Tắt CSRF ở đây chỉ hợp lý nếu dịch vụ là **machine-to-machine HMAC stateless không dùng browser cookie credentials**, không phải lựa chọn mặc định cho mọi UI.
+This is a **configuration snippet**, importing `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `SessionCreationPolicy`, and `AbstractHttpConfigurer` from Spring Security 6 / Spring Framework. In multi-chain deployments, test `@Order` and `securityMatcher` per route. Disabling CSRF here makes sense only because the service is **stateless machine-to-machine HMAC without browser cookie credentials**—it is not a safe default for browser UIs.
 
-**Cảnh báo:** không annotate `StrictPathHmacFilter` là Servlet `@Component`/`@Bean` và vừa thêm vào security chain nếu điều đó khiến filter **auto-register hai lần**. Demo tạo filter trong `SecurityFilterChain`; nếu cần filter bean, disable servlet auto-registration bằng `FilterRegistrationBean#setEnabled(false)`. Filter xác thực chạy trước authorization và phải tự gọi `AuthenticationEntryPoint` ở vị trí chưa được `ExceptionTranslationFilter` phía sau bắt lỗi.
+**Warning:** do not annotate `StrictPathHmacFilter` as a Servlet `@Component`/`@Bean` while also adding it to the security chain if that causes the filter to **auto-register twice**. The demo instantiates the filter inside `SecurityFilterChain`; if you need a filter bean, disable Servlet auto-registration via `FilterRegistrationBean#setEnabled(false)`. The authentication filter runs before authorization and must invoke `AuthenticationEntryPoint` explicitly when placed before downstream `ExceptionTranslationFilter` catches errors.
 
-### 9.4 Verified principal không phải business authorization
+### 9.4 A Verified Principal Is Not Business Authorization
 
-Filter tạo `Authentication` chỉ khi HMAC, key policy, timestamp và nonce đạt. `payments:write` có thể cho phép gọi route, nhưng controller/service vẫn phải kiểm tra payment có thuộc principal/tenant này không, idempotency key có tương ứng cùng logical payment không, và các điều kiện nghiệp vụ.
+The filter creates `Authentication` only once HMAC, key policy, timestamp, and nonce pass. `payments:write` may permit calling the route, yet controllers/services must still verify whether the payment belongs to this principal/tenant, whether the idempotency key corresponds to the same logical payment, and all business preconditions.
 
-**Không tin** một `X-Tenant-Id` hay `X-Authorized-Route` tự khai vì client có thể tự ký các chuỗi đó bằng secret của chính mình; signature chứng minh **client đã chọn giá trị**, không chứng minh client **được phép dùng giá trị đó**.
+**Never trust** a self-declared `X-Tenant-Id` or `X-Authorized-Route` because a client can sign those strings with its own secret; a signature proves **the client chose the value**, not that the client **is authorized to use that value**.
 
-## 10. Unit tests: cùng chữ ký nhưng proxy đã đổi path
+## 10. Unit Tests: Same Signature After Proxy Changes the Path
 
-Đây là lớp kiểm thử quan trọng nhất của bài. Test cần chứng minh **request ký đúng path A, proxy chuyển tới path B → backend reject**, chứ không chỉ khẳng định HMAC-SHA256 tự sinh ra 32 bytes.
+This is the most important test layer of the lesson. Tests must prove that **a request signed for path A and forwarded by a proxy to path B → backend rejects**, rather than merely confirming HMAC-SHA256 outputs 32 bytes.
 
-### 10.1 Java 17/JUnit 5: golden request, key test và fake nonce store
+### 10.1 Java 17/JUnit 5: Golden Request, Test Key, and Fake Nonce Store
 
-Đoạn test dưới tạo một **test-only shared secret 32 byte**, Key ID/nonce đúng Base64URL grammar, timestamp cố định và body UTF-8. Client test signer được triển khai **độc lập** bằng JCA; production secret không xuất hiện trong fixture.
+The test below defines a **test-only 32-byte shared secret**, Key ID/nonce matching the Base64URL grammar, a fixed timestamp, and a UTF-8 body. The client test signer is implemented **independently** via JCA; no production secrets appear in the fixture.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1065,7 +1065,7 @@ class HmacPathContractTest {
                 Set.of("payments:write"));
     }
 
-    // Independent client signer: canonical target cố định ở bên client.
+    // Independent client signer: canonical target fixed on the client side.
     static String testSignature(
             String signedPath, byte[] body,
             String nonce, String timestamp) throws Exception {
@@ -1109,7 +1109,7 @@ class HmacPathContractTest {
     }
 
     static HmacPathV1.NonceStore localTestNonceStore() {
-        // Chỉ dùng trong unit test, không dùng production distributed.
+        // Unit tests only; never use in distributed production.
         Set<String> used = ConcurrentHashMap.newKeySet();
         return (credentialId, nonce, now, ttl) ->
                 used.add(credentialId + ":" + nonce);
@@ -1129,8 +1129,8 @@ class HmacPathContractTest {
 
     @Test void strippedPrefixCannotReusePublicSignature()
             throws Exception {
-        // Client đã ký /api/payments.
-        // Proxy strip /api trước khi backend thấy request.
+        // Client signed /api/payments.
+        // Proxy stripped /api before the backend observed the request.
         var request = requestAsSeenByBackend(
                 "/payments", "/api/payments");
         var verdict = HmacPathV1.verify(
@@ -1163,8 +1163,8 @@ class HmacPathContractTest {
         String internalPathSignature = testSignature(
                 "/internal/payments", BODY, NONCE, NOW.toString());
         assertNotEquals(publicPathSignature, internalPathSignature);
-        // Không chỉ strict allowed-path guard:
-        // canonical message thực sự chứa path bytes.
+        // Not merely a strict allowed-path guard:
+        // canonical message genuinely includes path bytes.
     }
 
     @Test void sameSignedAttemptIsRejectedAsReplay() throws Exception {
@@ -1179,11 +1179,11 @@ class HmacPathContractTest {
 }
 ```
 
-**Giới hạn test:** `localTestNonceStore()` không có TTL để đơn giản hóa unit test, nhưng interface production yêu cầu atomic claim có TTL đủ bao phủ freshness window. Các ca `@ValueSource` kiểm tra **strict profile V1**; ở server/proxy thực, một số encoded path có thể đã bị container reject/normalize **trước khi** thành `RequestView`, do đó cần test wire-level riêng.
+**Test limitations:** `localTestNonceStore()` omits TTL to keep the unit test simple, whereas production requires atomic claims with a TTL covering the full freshness window. The `@ValueSource` cases exercise **strict profile V1**; behind real servers/proxies, some encoded paths may already be rejected or normalized by the container **before** reaching `RequestView`, requiring dedicated wire-level tests.
 
-### 10.2 Đừng viết negative test khiến signer phá path test
+### 10.2 Do Not Write Negative Tests Where the Signer Defeats the Path Test
 
-Ví dụ test sai:
+Bad test example:
 
 ```text
 Want to test: proxy changes public /api/payments -> /payments
@@ -1191,11 +1191,11 @@ But test signs: /payments
 Then backend verifies: /payments
 ```
 
-Nó **không còn kiểm tra request bị proxy sửa**; nó chỉ kiểm tra client đã ký path downstream. Cần giữ **canonical path của client** cố định `/api/payments`, rồi mô phỏng hop làm đổi `downstreamPath` **sau khi ký**. Ngoài ra, strict path reject `/payments` không đủ chứng minh canonicalizer thực sự đưa path vào MAC: phải có test hai signatures khác nhau cho hai signed paths, như `hmacIsActuallyBoundToPathBytes`.
+That **no longer tests a proxy-modified request**; it merely tests a client signing the downstream path. Keep the **client's canonical path** fixed at `/api/payments`, then simulate a hop altering `downstreamPath` **after signing**. Also, rejecting `/payments` via a strict path guard does not alone prove the canonicalizer puts the path in the MAC: add a test verifying two different signatures for two signed paths, like `hmacIsActuallyBoundToPathBytes`.
 
-### 10.3 Mock Servlet request cho path backend nhìn thấy
+### 10.3 Mocking Servlet Requests for the Path Observed by the Backend
 
-`MockHttpServletRequest` có thể mô phỏng:
+`MockHttpServletRequest` can simulate:
 
 ```java
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -1207,13 +1207,13 @@ assertEquals("/internal/payments", request.getRequestURI());
 assertNotEquals("/api/payments", request.getRequestURI());
 ```
 
-Trong integration test Spring Security, request kiểu này phải **không bypass HMAC filter** bằng cách match một chain `permitAll` khác. Dùng `MockMvc` có **real `springSecurityFilterChain`**, không dùng standalone controller test thiếu security filters. Tuy nhiên MockMvc **không tự chứng minh NGINX có thật sự forward path ra sao**; đó là phần kiểm thử tiếp theo.
+In Spring Security integration tests, requests like this must **not bypass the HMAC filter** by matching another `permitAll` chain. Use `MockMvc` configured with the **real `springSecurityFilterChain`**, rather than standalone controller tests lacking security filters. Nevertheless, MockMvc **does not prove how NGINX actually forwards paths**; that requires the next testing layer.
 
-## 11. Golden fixtures cho path và HTTP wire-level test
+## 11. Golden Fixtures for Paths and Wire-Level HTTP Tests
 
-### 11.1 Bộ fixture không được thiếu byte representation
+### 11.1 Fixture Suites Must Include Byte Representations
 
-Một bộ fixture test-only nên chứa:
+A test-only fixture suite should include:
 
 ```yaml
 profile: hmac-path-v1
@@ -1236,9 +1236,9 @@ signatureHex: "<expected HMAC-SHA256 hex>"
 expectedAuthVerdict: "PASS"
 ```
 
-**Các góc nhọn là placeholders**, không phải vectors có thể ký/verify trực tiếp. Tạo fixture chuẩn độc lập với verifier, rồi lưu `canonicalBytesHex` đã biết đúng. Khi đổi NGINX/ingress, so sánh input public target ở edge với target mà backend nhìn thấy và với expected canonical bytes. Đừng chỉ so JSON đã parse hoặc handler name.
+**Angle-bracket strings are placeholders**, not directly signable/verifiable vectors. Generate canonical fixtures independently of the verifier, then record known-good `canonicalBytesHex`. When changing NGINX/ingress, compare the public target at the edge against the target observed by the backend and the expected canonical bytes. Never compare only parsed JSON or handler names.
 
-### 11.2 Phân biệt test “preserve” và test “rewrite”
+### 11.2 Distinguishing "Preserve" Tests From "Rewrite" Tests
 
 ```text
 Fixture A:
@@ -1269,31 +1269,31 @@ Fixture D:
   expected             = reject, not trusted original-target
 ```
 
-**Fixture C là một protocol khác về điểm đặt verifier**, không có nghĩa backend `HmacPathV1.verify` trong strategy B tự accept `/internal/payments`. Khi thiết kế gateway-trusted metadata, test riêng issuer authentication, request binding, replay và unauthorized downstream route mapping.
+**Fixture C is a different protocol regarding verifier placement**; it does not mean backend `HmacPathV1.verify` under Strategy B accepts `/internal/payments`. When designing gateway-trusted metadata, separately test issuer authentication, request binding, replay protection, and unauthorized downstream route mappings.
 
-### 11.3 Gửi raw path qua HTTP thật
+### 11.3 Sending Raw Paths Over Real HTTP
 
-Trên môi trường staging cô lập, dùng một HTTP client có thể bảo toàn target hoặc request generator hỗ trợ kiểm soát HTTP/1.1 request line/HTTP/2 `:path`. Với `curl`, tùy chọn `--path-as-is` hữu ích khi **không muốn curl tự xử lý một số dot segments** trước khi gửi:
+In an isolated staging environment, use an HTTP client that preserves the exact target or a request generator controlling the HTTP/1.1 request-line / HTTP/2 `:path`. With `curl`, `--path-as-is` is useful when you **do not want curl to resolve dot segments** before sending:
 
 ```bash
-# Minh họa kiểm tra HTTP routing; không phải request HMAC hợp lệ
-# nếu chưa có timestamp/nonce/signature được ký đúng bytes.
-curl --http1.1 --path-as-is \\
-  --silent --show-error -D - \\
+# Illustrative HTTP routing test; not a valid HMAC request
+# without timestamp/nonce/signature computed over exact bytes.
+curl --http1.1 --path-as-is \
+  --silent --show-error -D - \
   'https://api.example.test/api/./payments'
 
-curl --http1.1 --path-as-is \\
-  --silent --show-error -D - \\
+curl --http1.1 --path-as-is \
+  --silent --show-error -D - \
   'https://api.example.test/api//payments'
 ```
 
-**Không dùng `-k` để bỏ xác minh TLS** khi đánh giá hệ thống thật. Với test end-to-end HMAC, helper signer phải ký **exact public request target** mà HTTP client gửi. Nếu HTTP client tự rewrite target trước khi gửi, test phải phát hiện lỗi ngay ở client stage; không quy mọi mismatch cho proxy.
+**Never use `-k` to skip TLS verification** when evaluating a real system. For end-to-end HMAC tests, the test signer must sign the **exact public request target** sent by the HTTP client. If the HTTP client rewrites the target before sending, the test must catch that at the client stage rather than blaming the proxy for every mismatch.
 
-Trong môi trường test có quyền truy cập gateway và backend, có thể dùng endpoint diagnostic **nội bộ, bảo vệ truy cập** trả một **opaque test marker** hoặc kết quả so khớp target (không trả raw headers/secrets). Một cấu hình log test-only ở gateway có thể ghi `$request_uri` và `$uri` đã redact, cùng một request correlation ID. Không bật công khai endpoint cho phép attacker xem mọi route/parser behavior.
+In test environments where you control both gateway and backend, an **internal, access-restricted** diagnostic endpoint may return an **opaque test marker** or target-match verdict (never raw headers or secrets). A test-only gateway logging config can record redacted `$request_uri` and `$uri` along with a request correlation ID. Never expose public endpoints that let attackers probe all routing/parser behaviors.
 
-### 11.4 Matched endpoints và upstream probes
+### 11.4 Matched Endpoints and Upstream Probes
 
-Một bài test tốt ghi nhận độc lập:
+A strong test captures independently:
 
 ```text
 clientRequestTarget
@@ -1308,83 +1308,83 @@ authorizationVerdict
 businessHandlerCalled
 ```
 
-Khi ký `/api/payments` nhưng backend thấy `/payments`, hãy xác định hop nào biến đổi **trước khi** đổi code verifier. Nếu tất cả path đều đúng nhưng MAC vẫn sai, tiếp tục so timestamp format, header values, body digest và secret byte representations; không bỏ kiểm tra path chỉ vì muốn “sửa nhanh” 401.
+When `/api/payments` is signed yet the backend sees `/payments`, identify which hop transformed it **before** editing verifier code. If all paths match yet the MAC still fails, inspect timestamp formatting, header values, body digests, and secret byte representations; never drop path verification just to "quickly fix" a 401.
 
-## 12. Ma trận kiểm thử preserve-path và HMAC qua proxy
+## 12. Test Matrix for Path Preservation and HMAC Across Proxies
 
-### 12.1 Path normalization và routing
+### 12.1 Path Normalization and Routing
 
-| ID | Public request target được ký | Backend thấy / tình huống | Kỳ vọng với V1 |
+| ID | Signed public request target | Backend observes / scenario | Expectation under V1 |
 | --- | --- | --- | --- |
-| P01 | `/api/payments` | `/api/payments` | Có thể PASS khi các lớp HMAC khác đều đúng. |
-| P02 | `/api/payments` | `/payments` do strip prefix | FAIL; không tự thêm `/api` trong verifier. |
-| P03 | `/api/payments` | `/internal/payments` do rewrite | FAIL dưới strategy B; cần A hoặc C có bảo vệ. |
-| P04 | `/api/payments` | `/service/api/payments` do context path | FAIL nếu V1 chỉ nhận context path rỗng. |
-| P05 | `/api/payments/` | Proxy tự bỏ slash cuối | Reject nếu path chưa được sign đúng/hợp đồng không cho. |
-| P06 | `/api//payments` | Proxy merge slashes | Reject ambiguity; không cho “normalize đến đúng target” để bypass. |
-| P07 | `/api/./payments` | Proxy remove dot segment | Reject ngoài V1; kiểm thử `--path-as-is`. |
-| P08 | `/api/a/../payments` | Proxy resolve traversal | Reject ngoài V1; không ký resource khác sau normalization. |
-| P09 | `/api/%70ayments` | Proxy decode percent-encoded `p` | Reject ngoài V1; dù handler có thể coi tương đương. |
-| P10 | `/api/payments%2F` | Proxy decode encoded slash | Reject; không biến một segment thành hai. |
-| P11 | `/api/%252e%252e/payments` | Double decoding qua hai hops | Reject; test parser differential/double decode. |
-| P12 | `/api/payments?dryRun=1` | Proxy bỏ query | Reject; V1 không nhận query. |
-| P13 | `/api/payments` | Proxy thêm `?debug=true` | Reject theo contract; request semantics thay đổi. |
-| P14 | `/api/payments` | Upstream route `/api/payments`, nhưng Spring handler khác via internal dispatch | Không được thực thi operation khác signed/authorized. |
-| P15 | `/api/payments` | Host header bị đổi nhưng trusted audience vẫn đúng | Signature không phụ thuộc Host tự khai; vhost/ingress vẫn phải validate audience routing. |
-| P16 | `/api/payments` | HTTP/2 `:path=/api/payments` qua HTTP/1.1 upstream | Có thể PASS khi logical target/headers/body giữ nguyên. |
-| P17 | `/api/payments` | `X-Original-URI` client tự khai trỏ sang route khác | Không đổi HMAC target hoặc authorization. |
-| P18 | `/api/payments` | Gateway gắn trusted original target nhưng assertion bị sửa | Backend phải reject assertion tampered/issuer sai. |
-| P19 | `/api/payments` | Gateway verify trước rewrite rồi mTLS tới `/internal/payments` | Chỉ có thể PASS theo strategy A với trusted context và route binding. |
-| P20 | `/api/payments` | Gateway rewrite, backend nhận plain untrusted `X-Original-URI` | Reject, không tin caller-provided original target. |
+| P01 | `/api/payments` | `/api/payments` | Can PASS when all other HMAC layers pass. |
+| P02 | `/api/payments` | `/payments` due to prefix strip | FAIL; never prepend `/api` inside the verifier. |
+| P03 | `/api/payments` | `/internal/payments` due to rewrite | FAIL under Strategy B; requires protected Strategy A or C. |
+| P04 | `/api/payments` | `/service/api/payments` due to context path | FAIL if V1 permits only an empty context path. |
+| P05 | `/api/payments/` | Proxy strips trailing slash | Reject unless path was properly signed and permitted by contract. |
+| P06 | `/api//payments` | Proxy collapses slashes | Reject ambiguity; never allow "normalizing to the right target" as a bypass. |
+| P07 | `/api/./payments` | Proxy removes dot segment | Reject outside V1; test with `--path-as-is`. |
+| P08 | `/api/a/../payments` | Proxy resolves traversal | Reject outside V1; do not sign a different resource post-normalization. |
+| P09 | `/api/%70ayments` | Proxy decodes percent-encoded `p` | Reject outside V1 even if handlers treat them equivalently. |
+| P10 | `/api/payments%2F` | Proxy decodes encoded slash | Reject; do not turn one segment into two. |
+| P11 | `/api/%252e%252e/payments` | Double decoding across two hops | Reject; test parser differentials and double decoding. |
+| P12 | `/api/payments?dryRun=1` | Proxy strips query | Reject; V1 rejects queries. |
+| P13 | `/api/payments` | Proxy adds `?debug=true` | Reject per contract; request semantics changed. |
+| P14 | `/api/payments` | Upstream routes `/api/payments`, but internal dispatch hits another Spring handler | Must not execute an operation different from the signed/authorized one. |
+| P15 | `/api/payments` | Host header changed while trusted audience remains valid | Signature does not depend on self-declared Host; vhost/ingress still validates audience routing. |
+| P16 | `/api/payments` | HTTP/2 `:path=/api/payments` over HTTP/1.1 upstream | Can PASS when logical target/headers/body remain intact. |
+| P17 | `/api/payments` | Client-supplied `X-Original-URI` points to another route | Cannot change HMAC target or authorization. |
+| P18 | `/api/payments` | Gateway attaches trusted original target, assertion tampered | Backend must reject tampered assertion or wrong issuer. |
+| P19 | `/api/payments` | Gateway verifies before rewrite then mTLS to `/internal/payments` | Can PASS only under Strategy A with trusted context and route binding. |
+| P20 | `/api/payments` | Gateway rewrites, backend receives plain untrusted `X-Original-URI` | Reject; never trust caller-provided original targets. |
 
-### 12.2 HMAC và HTTP security kèm theo path
+### 12.2 HMAC and HTTP Security Alongside Paths
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| H01 | Key ID hợp lệ, MAC đúng, path đúng. | Verified principal sau timestamp/nonce và credential policy. |
-| H02 | Đổi path sau khi ký, giữ MAC và các headers. | Reject trước khi handler chạy. |
-| H03 | MAC ký với path khác nhưng proxy “sửa” path thành public target. | Không dựa vào sửa path để cho qua; test xác định nguồn canonical. |
-| H04 | Key ID trong header đổi sang ID2 nhưng MAC ký bằng secret ID1. | Reject, không fallback sang key khác. |
-| H05 | Credential SUSPENDED/REVOKED nhưng MAC/path đều đúng. | Reject credential policy, không cấp identity. |
-| H06 | ID1/K1 và ID2/K2 trong key rotation cùng logical client. | Mỗi Key ID lookup exact, cùng principal nếu registry định nghĩa vậy. |
-| H07 | Timestamp cũ quá 300s, path và MAC đúng. | Reject freshness, không claim nonce. |
-| H08 | Timestamp tương lai hơn 30s, path và MAC đúng. | Reject freshness. |
-| H09 | Gửi lại đúng signed request path hợp lệ. | Nonce duplicate reject. |
-| H10 | Hai JVM cùng nhận một nonce nhưng dùng local replay cache riêng. | Test phải phát hiện thiếu global replay protection. |
-| H11 | Nonce store timeout sau HMAC/path PASS. | Fail closed, không gọi controller. |
-| H12 | Valid HMAC nhưng principal thiếu `payments:write`. | **403** authorization, không lẫn authentication. |
-| H13 | Valid HMAC, đúng authority nhưng payment thuộc merchant khác. | Business resource authorization reject. |
-| H14 | Valid HMAC nhưng request bị per-client rate limit sau nonce claim. | **429**; client retry ký attempt mới, giữ business idempotency key. |
-| H15 | Body bị proxy reserialize JSON. | HMAC mismatch hoặc reject profile; không chuyển body khác xuống handler. |
-| H16 | Duplicate `X-Key-Id` khác case ở ingress. | Reject trước merge; không chọn first/last. |
-| H17 | `Content-Type` có charset không được V1 công bố. | Reject strict header contract. |
-| H18 | Proxy gửi `X-Verified-Principal: admin` mà không có authenticated assertion. | Backend không tạo principal admin. |
-| H19 | Filter chain chỉ match `/api/**`; proxy rewrite thành `/internal/**`. | Integration test phát hiện bypass và bảo đảm deny-all. |
-| H20 | Filter/Servlet parser đọc body hai lần khác nhau. | Test phát hiện snapshot mismatch, request bị chặn. |
+| H01 | Valid Key ID, valid MAC, valid path. | Verified principal after timestamp/nonce and credential policy. |
+| H02 | Path modified after signing, preserving MAC and headers. | Reject before handler runs. |
+| H03 | MAC signed with another path, yet proxy "fixes" path to public target. | Never rely on path patching to pass; tests must validate canonical provenance. |
+| H04 | Key ID in header swapped to ID2 while MAC signed with ID1 secret. | Reject; never fall back to another key. |
+| H05 | Credential SUSPENDED/REVOKED while MAC and path are valid. | Reject per credential policy; issue no identity. |
+| H06 | ID1/K1 and ID2/K2 during key rotation for same logical client. | Each Key ID performs exact lookup, resolving same principal if registry defines so. |
+| H07 | Timestamp older than 300s, valid path and MAC. | Reject freshness; do not claim nonce. |
+| H08 | Timestamp more than 30s in future, valid path and MAC. | Reject freshness. |
+| H09 | Replay identical signed request with valid path. | Duplicate nonce rejected. |
+| H10 | Two JVMs receive same nonce using separate local replay caches. | Test must detect missing global replay protection. |
+| H11 | Nonce store times out after HMAC/path pass. | Fail closed; controller never called. |
+| H12 | Valid HMAC, principal lacks `payments:write`. | **403** authorization failure; never conflate with authentication. |
+| H13 | Valid HMAC, right authority, payment belongs to another merchant. | Rejected by business resource authorization. |
+| H14 | Valid HMAC, request hit per-client rate limit after nonce claim. | **429**; client retries by signing a new attempt with the same business idempotency key. |
+| H15 | Body re-serialized as JSON by proxy. | HMAC mismatch or profile rejection; never pass altered body to handler. |
+| H16 | Duplicate `X-Key-Id` with differing casing at ingress. | Reject before merge; never pick first or last. |
+| H17 | `Content-Type` includes charset not permitted by V1. | Reject per strict header contract. |
+| H18 | Proxy sends `X-Verified-Principal: admin` without authenticated assertion. | Backend never constructs admin principal. |
+| H19 | Filter chain matches `/api/**` only; proxy rewrites to `/internal/**`. | Integration test detects bypass and enforces deny-all. |
+| H20 | Filter/Servlet parser reads body twice differently. | Test catches snapshot mismatch; request blocked. |
 
-### 12.3 Deployment, rollout và rủi ro phân tán
+### 12.3 Deployment, Rollout, and Distributed Risks
 
-| ID | Điều kiện triển khai | Kiểm thử và tiêu chí |
+| ID | Deployment condition | Tests and criteria |
 | --- | --- | --- |
-| D01 | NGINX `proxy_pass http://upstream;` không suffix. | Real upstream nhận path mong đợi khi không rewrite đặc biệt. |
-| D02 | NGINX `proxy_pass http://upstream/;` có suffix. | Test phát hiện prefix replacement; không deploy cùng profile B nếu mất path. |
-| D03 | Thêm `rewrite` trong `location`. | So ingress `$request_uri`, current `$uri` và backend URI được bảo vệ. |
-| D04 | Ingress controller upgrade. | Chạy lại golden path fixtures qua topology mới. |
-| D05 | HTTP/1.1 → HTTP/2 → HTTP/1.1. | Header name case thay đổi được, signed values và logical target không đổi. |
-| D06 | Hops xử lý encoded slash/dot segments khác nhau. | Reject ambiguous targets, không route tới resource khác. |
-| D07 | Backend được expose public ngoài gateway. | Security test không thể bypass HMAC/gateway context. |
-| D08 | Gateway trust forwarded-host từ Internet. | Test spoof Host/`X-Forwarded-Host` không đổi audience/tenant. |
-| D09 | Key revoke đến region A trước B. | Xác nhận propagation SLA/policy revision hoặc fail closed nếu state stale. |
-| D10 | Edge A/B claim cùng nonce. | Chỉ một winner trong consistency scope; không local-only replay cache. |
-| D11 | Path mismatch flood xảy ra khi rollout. | Alerts và canary rollback, không tự tắt signed path. |
-| D12 | Gateway cache phản hồi riêng tư theo URL chung. | Không trả phản hồi của client A cho client B trước authentication. |
-| D13 | Header/request logging bật ở edge. | Không lộ shared secret, signature đầy đủ, body tài chính hoặc query nhạy cảm. |
-| D14 | Backend handler bị chuyển từ `/api/payments` sang `/internal/payments`. | Review topology, strategy A/C hoặc giữ route public; không chỉ đổi `getRequestURI` normalization. |
-| D15 | Proxy store/secret manager unavailable. | Không fail open sang bypass HMAC hoặc default secret. |
+| D01 | NGINX `proxy_pass http://upstream;` without suffix. | Real upstream receives expected path absent special rewrites. |
+| D02 | NGINX `proxy_pass http://upstream/;` with suffix. | Test detects prefix replacement; never deploy with Strategy B if path is lost. |
+| D03 | `rewrite` added inside `location`. | Compare ingress `$request_uri`, current `$uri`, and protected backend URI. |
+| D04 | Ingress controller upgrade. | Re-run golden path fixtures across new topology. |
+| D05 | HTTP/1.1 → HTTP/2 → HTTP/1.1. | Header name casing may change; signed values and logical target remain unchanged. |
+| D06 | Hops handle encoded slashes/dot segments differently. | Reject ambiguous targets; never route to another resource. |
+| D07 | Backend exposed publicly outside gateway. | Security test cannot bypass HMAC/gateway context. |
+| D08 | Gateway trusts forwarded-host from Internet. | Spoofing Host/`X-Forwarded-Host` cannot alter audience/tenant. |
+| D09 | Key revocation reaches region A before B. | Verify propagation SLA/policy revision or fail closed on stale state. |
+| D10 | Edge A/B claim the same nonce. | Only one winner within consistency scope; no local-only replay cache. |
+| D11 | Path mismatch flood occurs during rollout. | Alerts and canary rollback; never disable signed path checks. |
+| D12 | Gateway caches private responses keyed only by shared URL. | Never serve client A's response to client B prior to authentication. |
+| D13 | Header/request logging enabled at edge. | Never leak shared secrets, full signatures, financial bodies, or sensitive queries. |
+| D14 | Backend handler moved from `/api/payments` to `/internal/payments`. | Review topology, Strategy A/C, or preserve public route; do not just patch `getRequestURI` normalization. |
+| D15 | Proxy store/secret manager unavailable. | Never fail open into HMAC bypass or default secrets. |
 
-### Đừng chỉ assert HTTP status
+### Do Not Assert Only HTTP Status
 
-Một negative test bảo mật cần xác nhận thêm:
+A security negative test must also confirm:
 
 ```text
 expectedAuthenticationVerdict
@@ -1397,44 +1397,44 @@ controllerInvocationCount
 businessSideEffectCount
 ```
 
-Ví dụ test “proxy strip prefix bị reject” trả 404 từ router nhưng **không chạy HMAC filter** chưa chắc chứng minh được hệ thống an toàn: nếu một handler khác trên cùng path được phép `permitAll`, attacker có thể đạt được side effect. Hãy assert **không có route nào xử lý request chưa xác thực** và có default-deny coverage. Nếu lý do reject được giấu khỏi HTTP client, test có thể xem **mã nguyên nhân nội bộ qua spy/telemetry được ủy quyền**, không mở thêm endpoint công khai tiết lộ Key ID.
+For example, a test where "proxy prefix strip is rejected" returning 404 from the router **without running the HMAC filter** does not prove security: if a handler is later added to that path with `permitAll`, attackers gain side effects. Assert **no route processes unauthenticated requests** and verify default-deny coverage. If rejection reasons are hidden from HTTP clients, tests can inspect **internal reason codes via authorized spies/telemetry**, without opening public endpoints that leak Key ID existence.
 
-## 13. Chẩn đoán path mismatch mà không làm rò chữ ký hoặc dữ liệu
+## 13. Diagnosing Path Mismatches Without Leaking Signatures or Data
 
-### 13.1 Điều tra theo thứ tự từ ngoài vào trong
+### 13.1 Outside-In Investigation Order
 
-Khi request ký hợp lệ ở môi trường local nhưng trả lỗi khi qua gateway, có thể thực hiện quy trình:
+When a request signs cleanly locally yet fails through a gateway, investigate in order:
 
-1. **Kiểm tra HTTP method và public target của client**: SDK ký path nào? Có tự thêm slash/query/percent encoding không? HTTP client có normalize URL trước khi gửi không?
-2. **Kiểm tra hop ingress đầu tiên**: nó nhận request target nào từ HTTP/1.1 request line hay HTTP/2 `:path`? Có reject ambiguous path không?
-3. **Kiểm tra route/rewrite config**: NGINX `proxy_pass` có slash suffix, `rewrite`, `location` regex, ingress annotation hoặc service mesh path rewrite nào không?
-4. **Kiểm tra upstream target**: HTTP client ở proxy thực sự forward path/query gì tới Servlet? Đừng suy từ tên route template.
-5. **Kiểm tra Spring Servlet**: `getRequestURI()`, `getContextPath()`, `getQueryString()` mà HMAC adapter nhận được là gì? Các `ForwardedHeaderFilter`/container settings có làm đổi cách suy scheme/audience không?
-6. **Kiểm tra canonical bytes** bằng **test-only fixtures đã được phê duyệt**: dòng path, LF, signed headers và body hash có đúng không? Không gửi expected MAC hoặc raw secret vào production logs.
-7. **Kiểm tra credential state, timestamp/nonce và authorization** nếu path khớp: không quy mọi `401` là do proxy.
+1. **Inspect client HTTP method and public target:** which path did the SDK sign? Did it append slashes, queries, or percent-encoding? Did the HTTP client normalize the URL before sending?
+2. **Inspect the first ingress hop:** which request-target did it receive from the HTTP/1.1 request-line or HTTP/2 `:path`? Does it reject ambiguous paths?
+3. **Inspect route/rewrite config:** does NGINX `proxy_pass` have a trailing slash suffix, `rewrite`, regex `location`, ingress annotation, or service-mesh path rewrite?
+4. **Inspect the upstream target:** what path and query does the proxy's HTTP client actually forward to Servlet? Never infer from route template names.
+5. **Inspect Spring Servlet:** what are `getRequestURI()`, `getContextPath()`, and `getQueryString()` as received by the HMAC adapter? Do `ForwardedHeaderFilter` or container settings alter inferred scheme/audience?
+6. **Inspect canonical bytes** using **approved test-only fixtures**: do path line, LF delimiters, signed headers, and body hash match? Never send expected MACs or raw secrets to production logs.
+7. **Inspect credential state, timestamp/nonce, and authorization** if paths match: do not blame the proxy for every `401`.
 
-### 13.2 Triệu chứng → nguyên nhân → biện pháp
+### 13.2 Symptoms → Causes → Mitigations
 
-| Triệu chứng | Giả thuyết | Kiểm chứng | Cách xử lý |
+| Symptom | Hypothesis | Verification | Remediation |
 | --- | --- | --- | --- |
-| Local `POST /api/payments` PASS, qua gateway luôn 401. | Proxy strip `/api`. | So public/upstream URI và NGINX `proxy_pass` suffix. | Preserve target hoặc verify trước rewrite. |
-| Một số request với trailing slash fail, còn path không slash PASS. | Client SDK/router redirect hoặc slash normalization khác nhau. | Golden fixtures cho cả hai variants. | Chốt một canonical path, reject/redirect **trước khi ký** theo client contract. |
-| Chỉ URL có `%2F`, `%2e` hoặc repeated slash fail. | Proxy và Servlet parse/normalize khác nhau. | Raw HTTP wire-level test từng hop. | Reject ambiguity hoặc version hóa normalization được kiểm chứng. |
-| Chỉ staging có context path `/app` fail. | `getRequestURI` chứa thêm context prefix. | Inspect container/route topology. | Điều chỉnh deployed route hoặc profile/adapter có contract rõ. |
-| HTTP/2 fail nhưng HTTP/1.1 PASS. | `:path`/header handling, gateway translation. | So logical target, headers, pseudo-headers và body across hops. | Cấu hình canonical semantics giống nhau và test lại. |
-| Proxy bảo `$request_uri` đúng nhưng backend sai. | Rewrite xảy ra sau khi proxy nhận raw URI. | So `$request_uri`, `$uri` tại đúng phase và upstream target. | Sửa rewrite/forwarding hoặc chuyển điểm verify. |
-| HMAC PASS sau khi bật `X-Original-URI` từ client. | Backend tin untrusted original-target. | Gửi header giả tới đường dẫn khác và kiểm tra handler. | Xóa bypass, chỉ dùng authenticated gateway-minted metadata. |
-| Chỉ 403 sau khi HMAC đã PASS. | Không có authority/resource ownership. | Kiểm tra verified principal, Spring authorities, tenant policy. | Sửa authorization policy hợp lệ; không đổi canonical path để né 403. |
-| Response 404 thay vì 401 sau gateway rewrite. | Security matcher/router không còn khớp route. | Xem chain được chọn và controller invocation. | Default deny, sửa path preservation và HMAC chain coverage. |
-| Sau rotation mới có lỗi path lúc một số keys dùng SDK mới. | SDK đổi URI encoding hoặc signing version. | Golden fixtures theo SDK/credential version. | Điều chỉnh SDK contract, rollout compatibility với version rõ. |
-| Request timeout và client retry gây nonce duplicate. | Proxy retry nguyên signed request hoặc filter chạy hai lần. | Đếm HTTP attempts, nonce claims, filter invocation. | Client phải ký lại attempts; tránh upstream auto-retry unsafe POST. |
-| Body JSON bị gateway reformat, path vẫn đúng. | Body bytes khác. | So test-only body SHA-256 tại client và server. | Preserve signed bytes hoặc thiết kế signature profile khác. |
+| Local `POST /api/payments` passes; via gateway always 401. | Proxy strips `/api`. | Compare public/upstream URIs and NGINX `proxy_pass` suffix. | Preserve target or verify before rewrite. |
+| Trailing-slash requests fail while non-slash passes. | Client SDK/router redirect or slash normalization differs. | Golden fixtures for both variants. | Fix one canonical path; reject/redirect **before signing** per client contract. |
+| Fails only on URLs with `%2F`, `%2e`, or repeated slashes. | Proxy and Servlet parse/normalize differently. | Raw HTTP wire-level test at each hop. | Reject ambiguity or version a verified normalization rule. |
+| Fails only on staging with `/app` context path. | `getRequestURI` includes context prefix. | Inspect container/route topology. | Adjust deployed route or use an explicit-contract profile/adapter. |
+| HTTP/2 fails while HTTP/1.1 passes. | `:path`/header handling, gateway translation. | Compare logical target, headers, pseudo-headers, and body across hops. | Align canonical semantics across versions and re-test. |
+| Proxy claims `$request_uri` is right yet backend disagrees. | Rewrite occurs after proxy records raw URI. | Compare `$request_uri`, `$uri` at the exact phase, and upstream target. | Fix rewrite/forwarding or move verification point. |
+| HMAC passes after enabling client-sent `X-Original-URI`. | Backend trusts untrusted original-target. | Send forged header to another path and inspect handler calls. | Remove bypass; use only authenticated gateway-minted metadata. |
+| 403 after HMAC passes. | Missing authority or resource ownership. | Inspect verified principal, Spring authorities, tenant policy. | Fix legitimate authorization policy; never change canonical paths to evade 403. |
+| 404 instead of 401 after gateway rewrite. | Security matcher/router no longer matches route. | Inspect selected chain and controller invocation. | Enforce default-deny, fix path preservation, and ensure HMAC chain coverage. |
+| Path failures appear after rotation while some keys use a new SDK. | SDK changed URI encoding or signing version. | Golden fixtures per SDK/credential version. | Align SDK contract and roll out explicitly versioned compatibility. |
+| Request timeouts and client retries cause duplicate nonces. | Proxy retries exact signed request or filter runs twice. | Count HTTP attempts, nonce claims, filter invocations. | Clients must re-sign attempts; avoid unsafe auto-retries of POSTs upstream. |
+| JSON body reformatted by gateway while path matches. | Body bytes differ. | Compare test-only body SHA-256 at client and server. | Preserve signed bytes or design a different signature profile. |
 
-### 13.3 Logging an toàn khi cần xác nhận path
+### 13.3 Safe Logging When Confirming Paths
 
-Trên môi trường test cô lập, có thể ghi `publicPath`, `upstreamPath`, `servletPath` đã được làm sạch **với fixtures không chứa dữ liệu nhạy cảm**. Trong production, raw URL/query có thể chứa personal data, secret hoặc access token; không nên ghi trực tiếp vào logs mặc định.
+In isolated test environments, you may log sanitized `publicPath`, `upstreamPath`, and `servletPath` **for fixtures containing no sensitive data**. In production, raw URLs/queries may contain personal data, secrets, or access tokens and should not be logged verbatim by default.
 
-Telemetry tốt hơn có thể dùng:
+Better telemetry uses:
 
 ```text
 requestCorrelationId = opaque random ID
@@ -1446,47 +1446,47 @@ failureClass         = MALFORMED | AUTH_FAIL | STORE_UNAVAILABLE
 authorizationResult  = ALLOW | DENY | NOT_EVALUATED
 ```
 
-Nếu dùng digest/hashed path để correlate, phải xem path có tính dễ đoán và có lộ qua hash không; **hash không tự động là anonymization**. Dùng dimension/route IDs hạn chế cardinality; không gắn full path có random query vào label của Prometheus. Tuyệt đối không log raw shared secret, expected MAC, full signature, payment body hoặc Bearer tokens.
+If hashing paths for correlation, assess whether paths are guessable and leak via hashes; **hashing is not automatically anonymization**. Use low-cardinality dimensions/route IDs; never attach full paths with arbitrary queries as Prometheus labels. Never log raw shared secrets, expected MACs, full signatures, payment bodies, or Bearer tokens.
 
-### 13.4 Metrics hữu ích cho rollout
+### 13.4 Useful Metrics for Rollout
 
-| Metric / tín hiệu | Mục đích |
+| Metric / signal | Purpose |
 | --- | --- |
-| `hmac_path_mismatch_total` | Phát hiện proxy rewrite/normalization không tương thích signature contract. |
-| `hmac_auth_failure_by_profile` | Phân biệt V1 với phiên bản mới khi migration. |
-| `ingress_rejected_ambiguous_target_total` | Số requests bị loại do encoded slash/dot segments/duplicate framing. |
-| `gateway_route_binding_failure_total` | Gateway assertion không khớp downstream operation. |
-| `hmac_replay_rejected_total` | Nonce reuse, double filter registration hoặc proxy retry. |
-| `credential_policy_version_lag` | Stale ACTIVE/revoke/rotation state giữa các regions. |
-| `security_chain_unmatched_protected_routes` | Protected endpoints có nguy cơ bypass do matcher/prefix mismatch. |
-| `business_handler_invocations_after_auth_failure` | Bất biến phải bằng zero trong security integration tests. |
+| `hmac_path_mismatch_total` | Detects proxy rewrites or normalizations incompatible with the signature contract. |
+| `hmac_auth_failure_by_profile` | Separates V1 from newer versions during migrations. |
+| `ingress_rejected_ambiguous_target_total` | Counts requests rejected for encoded slashes, dot segments, or duplicate framing. |
+| `gateway_route_binding_failure_total` | Gateway assertion mismatches downstream operation. |
+| `hmac_replay_rejected_total` | Nonce reuse, double filter registration, or proxy retries. |
+| `credential_policy_version_lag` | Stale ACTIVE/revocation/rotation state across regions. |
+| `security_chain_unmatched_protected_routes` | Protected endpoints at risk of bypass from matcher/prefix mismatches. |
+| `business_handler_invocations_after_auth_failure` | Invariant that must equal zero in security integration tests. |
 
-**Không giả định metric tên như trên được Spring cung cấp sẵn**. Đây là tên minh họa để đội triển khai instrument test/runbook, kiểm tra cardinality/permission và không lộ dữ liệu.
+**Do not assume Spring provides metrics with these exact names.** These are illustrative names for teams to instrument tests and runbooks, checking cardinality/permissions and avoiding data leaks.
 
-## 14. Những “cách sửa nhanh” nguy hiểm phải tránh
+## 14. Dangerous "Quick Fixes" to Avoid
 
-| Sửa nhanh | Vì sao nguy hiểm | Lựa chọn an toàn |
+| Quick fix | Why it is dangerous | Safe alternative |
 | --- | --- | --- |
-| Bỏ path khỏi canonical request. | Chữ ký không còn ràng buộc route/resource; tăng nguy cơ reuse. | Preserve path hoặc authenticated original-target. |
-| Chỉ dùng route template `/api/payments/{id}` thay raw target. | Hai resource IDs khác nhau có thể cùng canonical template. | Ký actual target bytes (hoặc normalized resource identity theo profile chặt chẽ). |
-| Lấy `X-Original-URI` từ Internet làm signed path. | Caller điều khiển what-was-signed độc lập what-is-executed. | Strip, gateway mint và authenticate nội bộ. |
-| `replace("/internal", "")` cho mọi request ở verifier. | Có thể rewrite nhiều chuỗi, mất segment boundary hoặc đổi route bất ngờ. | Trusted route mapping cố định với explicit authorization. |
-| `URLDecoder.decode(path)` trước MAC. | Percent/plus/encoded slash/double decode khác nhau qua hops. | Strict canonicalization riêng phiên bản, reject ambiguity. |
-| Lowercase toàn path. | HTTP path có thể case-sensitive; resource names đổi. | Bảo toàn case theo contract. |
-| Tin `Host` hoặc `X-Forwarded-Host` để chọn HMAC audience/secret. | Virtual-host spoofing/tenant confusion. | Audience do ingress/service config quyết định, validate authority ở edge. |
-| Chuyển filter sang `permitAll` để tránh 401. | Vô hiệu authentication, có thể bypass toàn service. | Sửa topology/contract, duy trì default-deny. |
-| Tăng freshness window vô hạn cho proxy retries. | Tăng thời gian replay, không sửa path mismatch. | Giữ timestamp/nonce contract, retry phải ký attempt mới. |
-| Cho phép alternate Key ID nếu MAC không khớp. | Credential lookup không còn exact, suy yếu rotation/identity. | Lookup một Key ID duy nhất, fail closed. |
-| Tin URL handler đã normalize rồi cho qua HMAC. | Authn và authz có thể dùng resource identifiers khác nhau. | Ràng buộc signed target và actual route/resource. |
-| Cài debug endpoint trả canonical message + expected MAC ra Internet. | Lộ dữ liệu hỗ trợ tấn công hoặc secret metadata. | Test-only fixtures và protected internal diagnostics. |
+| Drop path from canonical request. | Signature no longer binds route/resource; increases reuse risk. | Preserve path or use authenticated original-target. |
+| Sign only route template `/api/payments/{id}` instead of raw target. | Different resource IDs share the same canonical template. | Sign actual target bytes (or a strictly specified normalized resource identity). |
+| Read `X-Original-URI` from the Internet as signed path. | Caller controls what-was-signed independently of what-is-executed. | Strip, mint at gateway, and authenticate internally. |
+| `replace("/internal", "")` on all requests in verifier. | Can rewrite multiple occurrences, lose segment boundaries, or alter routes unexpectedly. | Fixed trusted route mapping with explicit authorization. |
+| `URLDecoder.decode(path)` before MAC. | Percent/plus/encoded-slash/double-decoding differ across hops. | Strict versioned canonicalization; reject ambiguity. |
+| Lowercase the entire path. | HTTP paths can be case-sensitive; resource names change. | Preserve casing per contract. |
+| Trust `Host` or `X-Forwarded-Host` to select HMAC audience/secret. | Virtual-host spoofing and tenant confusion. | Audience determined by ingress/service config; validate authority at edge. |
+| Switch filter to `permitAll` to stop 401s. | Disables authentication and can bypass the entire service. | Fix topology/contract while maintaining default-deny. |
+| Expand freshness window indefinitely for proxy retries. | Extends replay window without fixing path mismatch. | Keep timestamp/nonce contract; retries must sign new attempts. |
+| Allow fallback Key IDs when MAC fails. | Credential lookup is no longer exact, weakening rotation/identity. | Look up one exact Key ID; fail closed. |
+| Trust handler-normalized URL and bypass HMAC. | Authn and authz may resolve different resource identifiers. | Bind signed target to actual route/resource. |
+| Add a debug endpoint returning canonical message + expected MAC to the Internet. | Leaks data aiding attacks or secret metadata. | Test-only fixtures and access-restricted internal diagnostics. |
 
-**Lưu ý về redirects:** Nếu public API muốn chuyển `/api/payments/` sang `/api/payments`, tốt nhất client SDK phải tạo/ký **final target** được công bố ngay từ đầu. Một HTTP redirect có thể thay method/body tùy status/client behavior và tự động gửi lại signed headers cho host/route khác; không mặc định HTTP client sẽ ký lại HMAC sau redirect. Với POST nhạy cảm, hãy định nghĩa chính sách rõ, ưu tiên reject path không canonical để tránh replay/cross-origin forwarding.
+**Note on redirects:** if a public API wishes to move `/api/payments/` to `/api/payments`, the client SDK should generate and sign the published **final target** from the start. An HTTP redirect can change method/body depending on status and client behavior and automatically resend signed headers to another host or route; never assume HTTP clients re-sign HMAC after redirects. For sensitive POSTs, define clear policies favoring rejection of non-canonical paths to avoid replay or cross-origin forwarding.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập A — Tìm bug trong `proxy_pass`
+### Exercise A — Find the Bug in `proxy_pass`
 
-Client ký `POST /api/payments`, backend HMAC filter nhận `getRequestURI()="/payments"`. NGINX đang cấu hình:
+A client signs `POST /api/payments`; the backend HMAC filter receives `getRequestURI()="/payments"`. NGINX is configured as:
 
 ```nginx
 location /api/ {
@@ -1494,19 +1494,19 @@ location /api/ {
 }
 ```
 
-Hãy:
+Tasks:
 
-1. Giải thích vì sao suffix `/` có thể làm NGINX **thay location prefix** `/api/`.
-2. Sửa cấu hình để **không rewrite path** trong topology minh họa.
-3. Chạy test qua **HTTP server/gateway thật** để xác nhận upstream target.
-4. Chứng minh HMAC filter và handler cùng xử lý `/api/payments`.
-5. Nêu vì sao chỉ đổi `String path = "/api/payments"` cố định trong verifier để “cho qua” là sai nếu handler vẫn nhận một route khác.
+1. Explain why the trailing `/` suffix can cause NGINX to **replace the `/api/` location prefix**.
+2. Fix the configuration so it **does not rewrite the path** in this illustrative topology.
+3. Run a test through a **real HTTP server/gateway** to verify the upstream target.
+4. Prove the HMAC filter and handler both process `/api/payments`.
+5. Explain why hardcoding `String path = "/api/payments"` inside the verifier to "pass" is wrong if the handler still runs on another route.
 
-**Gợi ý:** bắt đầu từ chiến lược B và so `$request_uri`, `$uri`, actual upstream request target. Không mặc định cấu hình được minh họa bao trùm mọi trường hợp `rewrite`/regex location.
+**Hint:** start from Strategy B and compare `$request_uri`, `$uri`, and the actual upstream request target. Do not assume this snippet covers every `rewrite` or regex location case.
 
-### Bài tập B — Percent-encoding và encoded slash
+### Exercise B — Percent-Encoding and Encoded Slashes
 
-Cho ba URL:
+Given three URLs:
 
 ```text
 /api/payments
@@ -1514,43 +1514,43 @@ Cho ba URL:
 /api/payments%2Fdetails
 ```
 
-Hãy chỉ ra:
+Identify:
 
-- Raw path bytes nào khác nhau?
-- Khi proxy/router decode percent encoding, paths có thể trở thành gì?
-- Vì sao `%2F` có thể đổi số lượng path segments?
-- Nếu API chỉ hỗ trợ path fixed `/api/payments`, mỗi biến thể có nên được accept không?
-- Test nào chỉ dùng MockMvc là đủ, test nào cần raw HTTP qua proxy?
+- Which raw path bytes differ?
+- When proxies/routers decode percent-encoding, what can the paths become?
+- Why can `%2F` change the number of path segments?
+- If the API supports only the fixed path `/api/payments`, should each variant be accepted?
+- Which tests need only MockMvc, and which require raw HTTP through a proxy?
 
-**Đáp án định hướng:** dưới profile strict V1, chỉ exact `/api/payments` được phép. Việc một router nào đó coi các path tương đương **không cho phép verifier tự normalize ngoài contract**.
+**Expected answer:** under strict profile V1, only exact `/api/payments` is allowed. That a router treats paths as equivalent **does not allow the verifier to normalize outside the contract**.
 
-### Bài tập C — `X-Original-URI` bị attacker khai giả
+### Exercise C — Attacker Spoofs `X-Original-URI`
 
-Gateway strip prefix trước backend. Dev sửa code:
+The gateway strips a prefix before the backend. A developer patches the code:
 
 ```java
 String signedPath = request.getHeader("X-Original-URI");
 ```
 
-Một attacker gửi:
+An attacker sends:
 
 ```http
 POST /internal/refunds HTTP/1.1
 X-Original-URI: /api/payments
 ```
 
-Giải thích sự khác nhau giữa target được HMAC ký và **route thực tế được xử lý**. Hãy thiết kế test chứng minh `X-Original-URI` từ caller **không thể quyết định signed path**, và đề xuất một authenticated gateway assertion với method, original target, body binding, downstream route, audience và expiry.
+Explain the difference between the HMAC-signed target and **the actual executed route**. Design a test proving a caller-supplied `X-Original-URI` **cannot dictate the signed path**, and propose an authenticated gateway assertion carrying method, original target, body binding, downstream route, audience, and expiry.
 
-### Bài tập D — Migrate ứng dụng sang context path khác
+### Exercise D — Migrating an Application to a Different Context Path
 
-Trước deploy:
+Before deployment:
 
 ```text
 public:  /api/payments
 servlet: /api/payments
 ```
 
-Sau deploy:
+After deployment:
 
 ```text
 public:        /api/payments
@@ -1558,24 +1558,24 @@ servlet URI:   /service/api/payments
 contextPath:   /service
 ```
 
-Hãy xác định vị trí nên thay đổi để vừa giữ client signature contract vừa giữ resource authorization. So sánh lựa chọn (a) deployment giữ upstream public path và context rỗng, (b) gateway verify trước route rewrite, (c) authenticated original-target metadata. Không tự suy rằng `getServletPath()` luôn là exact public path.
+Determine where changes should be made to preserve both the client signature contract and resource authorization. Compare options (a) deployment keeping upstream public path and empty context path, (b) gateway verifying before route rewrite, and (c) authenticated original-target metadata. Never assume `getServletPath()` always equals the exact public path.
 
-### Bài tập E — HMAC PASS nhưng route authorization FAIL
+### Exercise E — HMAC Passes Yet Route Authorization Fails
 
-Client A ký `POST /api/merchants/A/payments/42` bằng một profile hỗ trợ path parameter. Gateway rewrite đến `/internal/payments/42`; backend có quyền merchant A nhưng payment 42 thực ra thuộc merchant B.
+Client A signs `POST /api/merchants/A/payments/42` under a profile supporting path parameters. The gateway rewrites to `/internal/payments/42`; the backend sees merchant A credentials, yet payment 42 actually belongs to merchant B.
 
-Hãy phân biệt:
+Distinguish:
 
-1. HMAC cần ký exact public target hay một normalized target được version hóa?
-2. Gateway map public target sang trusted internal operation thế nào?
-3. Business authorization phải kiểm tra principal/tenant và actual payment ownership thế nào?
-4. Vì sao chỉ kiểm tra `hasAuthority("payments:write")` không đủ?
+1. Should HMAC sign the exact public target or a versioned normalized target?
+2. How does the gateway map the public target to a trusted internal operation?
+3. How must business authorization check principal/tenant and actual payment ownership?
+4. Why is checking only `hasAuthority("payments:write")` insufficient?
 
-**Gợi ý:** chữ ký chứng minh người có secret đã chọn resource ID, **không** chứng minh resource thuộc người đó.
+**Hint:** the signature proves the secret holder selected the resource ID, **not** that the resource belongs to them.
 
-### Bài tập F — HTTP/2 và header normalization
+### Exercise F — HTTP/2 and Header Normalization
 
-Client gửi HTTP/2:
+Client sends HTTP/2:
 
 ```text
 :method = POST
@@ -1585,50 +1585,50 @@ Client gửi HTTP/2:
 x-key-id = kid_...
 ```
 
-Gateway chuyển sang HTTP/1.1, backend nhận `POST /api/payments`. Hãy giải thích vì sao header **names** đổi case có thể hợp lệ, còn Key ID **value** không được lowercase. Nếu gateway làm `:path = /api/payments?x=1` trong khi V1 không hỗ trợ query, verdict là gì? Thiết kế test cả request target và virtual-host audience validation.
+The gateway translates to HTTP/1.1, and the backend receives `POST /api/payments`. Explain why changing header **name** casing can be valid while the Key ID **value** must not be lowercased. If the gateway sets `:path = /api/payments?x=1` when V1 forbids queries, what is the verdict? Design tests covering both request targets and virtual-host audience validation.
 
-### Bài tập G — Proxy retry và nonce
+### Exercise G — Proxy Retry and Nonce
 
-Gateway tự retry `POST /api/payments` sau network timeout bằng cách gửi lại **nguyên signed HTTP attempt**. Giả sử lần đầu đã vượt HMAC và claim nonce, sau đó kết nối upstream đứt.
+The gateway automatically retries `POST /api/payments` after a network timeout by resending **the exact same signed HTTP attempt**. Suppose the first attempt already passed HMAC and claimed the nonce before the upstream connection dropped.
 
-Hãy giải thích:
+Explain:
 
-- Vì sao lần retry cùng nonce bị replay reject?
-- Tại sao gateway không được tự sửa `X-Nonce` mà giữ MAC cũ?
-- Nếu client retry, cần tạo timestamp/nonce/signature mới và giữ idempotency key nào?
-- Nếu payment lần đầu đã commit nhưng response mất, cơ chế business nào ngăn tạo hai payments?
-- Thay đổi path qua một redirect/rewrite trong lúc retry ảnh hưởng HMAC ra sao?
+- Why is the retry with the same nonce rejected as a replay?
+- Why must the gateway never swap `X-Nonce` while retaining the old MAC?
+- When the client retries, what fresh timestamp/nonce/signature and preserved idempotency key are needed?
+- If the first payment already committed while the response dropped, which business mechanism prevents creating two payments?
+- How does a path change from a redirect/rewrite during retry affect HMAC?
 
-### Bài tập H — Thiết kế integration test tối thiểu
+### Exercise H — Designing Minimum Integration Tests
 
-Một service có NGINX + Spring Boot + Redis nonce store, hai backend instances và một route `/api/payments`. Hãy lập test plan gồm:
+A service runs NGINX + Spring Boot + a Redis nonce store, two backend instances, and route `/api/payments`. Create a test plan covering:
 
-1. Golden Java signer fixture chứa canonical bytes và expected MAC.
-2. Preservation E2E cho exact public path.
-3. Negative tests cho prefix strip, add prefix, trailing slash, `%2F`, dot segments và query.
-4. HTTP/1.1/2, duplicate signed headers và spoofed `X-Original-URI`.
-5. SecurityFilterChain coverage khi đường dẫn bị rewrite.
-6. Hai instances claim cùng nonce và rotation key trạng thái khác nhau.
-7. Phản hồi lỗi, absence of side effects và redaction trong logs.
+1. Golden Java signer fixture with canonical bytes and expected MAC.
+2. E2E preservation for the exact public path.
+3. Negative tests for prefix stripping, prefix addition, trailing slash, `%2F`, dot segments, and queries.
+4. HTTP/1.1 vs. HTTP/2, duplicate signed headers, and spoofed `X-Original-URI`.
+5. `SecurityFilterChain` coverage when paths are rewritten.
+6. Two instances claiming the same nonce and rotating keys in different states.
+7. Error responses, absence of side effects, and log redaction.
 
-Trình bày mỗi test bằng **input target, expected backend target, expected HMAC verdict, expected authorization verdict và evidence**. Không chỉ ghi “API nên trả 401”.
+Specify each test by **input target, expected backend target, expected HMAC verdict, expected authorization verdict, and evidence**. Do not write only "API should return 401."
 
-### Bài tập I — Đổi gateway strategy
+### Exercise I — Changing Gateway Strategy
 
-Nhóm quyết định chuyển từ **B: preserve path** sang **A: verify tại gateway trước rewrite**. Viết threat model của migration:
+The team decides to switch from **B: preserve path** to **A: verify at gateway before rewrite**. Write the migration threat model:
 
-- Gateway cần secrets/secret service và credential lifecycle data nào?
-- Nonce được claim ở đâu, làm sao tránh hai tầng cùng claim một nonce?
-- Verified identity/target được truyền nội bộ ra sao?
-- Backend bị lộ public port sẽ tạo bypass nào?
-- Nếu gateway assertion bị copy sang request khác hoặc service khác, có replay/cross-audience issue nào?
-- Release gate nào bảo đảm route mapping public→internal khớp authorization?
+- Which secrets/secret service and credential lifecycle data does the gateway need?
+- Where is the nonce claimed, and how do you avoid both layers claiming the same nonce?
+- How is verified identity/target transmitted internally?
+- What bypass opens if a public backend port is exposed?
+- If a gateway assertion is copied to another request or service, what replay/cross-audience issues arise?
+- What release gate ensures public → internal route mappings match authorization?
 
-**Tiêu chí:** không chấp nhận “gateway trusted” chỉ vì một header tên `X-Verified-Client`; phải chứng minh issuer, audience, request binding và network isolation.
+**Acceptance criterion:** never accept "trusted gateway" based solely on an `X-Verified-Client` header; prove issuer, audience, request binding, and network isolation.
 
-### Bài tập J — Diễn giải ba HTTP status khác nhau
+### Exercise J — Interpreting Three Different HTTP Statuses
 
-Trong một deploy vừa đổi proxy:
+During a deploy that changed proxy config:
 
 ```text
 Request #1: POST /api/payments, wrong HMAC        -> 401
@@ -1637,74 +1637,74 @@ Request #3: POST /api/payments, valid HMAC
             but missing payments:write            -> 403
 ```
 
-Hãy chỉ ra vì sao request #2 **không chứng minh đã có bảo vệ HMAC** chỉ vì trả 404. Viết test chứng minh nếu một handler sau này được thêm vào `/payments`, request không xác thực vẫn bị default-deny. Nêu lý do không nên sửa #3 bằng cách bypass authorization.
+Explain why request #2 **does not prove HMAC protection exists** merely because it returned 404. Write a test proving that if a handler is later mounted at `/payments`, unauthenticated requests are still blocked by default-deny. Explain why #3 must not be fixed by bypassing authorization.
 
-## 16. Checklist triển khai “Proxy giữ nguyên path”
+## 16. Checklist for Implementing "Proxy Path Preservation"
 
-### A. Hợp đồng HMAC
+### A. HMAC Contract
 
-- [ ] Đã ghi chính xác **path representation được ký** (raw target, normalized target hoặc path+canonical query riêng), method, audience, signed headers, body digest, separators và encoding.
-- [ ] Signature profile có **version**; không thay URI canonicalization giữa hai lần deploy mà vẫn gọi chung một version.
-- [ ] Cùng một fixture cho client signer, gateway HMAC adapter, backend verifier và SDKs khác ngôn ngữ.
-- [ ] Ký **actual resource path** hoặc normalized resource representation được công bố, không chỉ route template bỏ resource ID.
-- [ ] Không bỏ path/method khỏi canonical message để né lỗi proxy rewrite.
-- [ ] Với V1 strict, chỉ chấp nhận `POST /api/payments` không query; encoded/dot-segment/trailing-slash variants ngoài profile bị reject.
-- [ ] Canonical byte encoding thống nhất UTF-8, LF `0A`, không LF cuối; body SHA-256 của exact bytes.
-- [ ] HMAC-SHA256 dùng đúng shared-secret bytes, full 32-byte MAC, constant-time byte comparison; strict signature encoding.
+- [ ] Documented the exact **signed path representation** (raw target, normalized target, or path + separate canonical query), method, audience, signed headers, body digest, separators, and encoding.
+- [ ] Signature profile is **versioned**; never change URI canonicalization across deploys under the same version name.
+- [ ] Single shared fixture across client signer, gateway HMAC adapter, backend verifier, and multi-language SDKs.
+- [ ] Sign **actual resource paths** or a published normalized resource representation, not a route template omitting resource IDs.
+- [ ] Never omit path/method from the canonical message to evade proxy rewrite bugs.
+- [ ] Under strict V1, accept only `POST /api/payments` with no query; reject out-of-profile encoded, dot-segment, or trailing-slash variants.
+- [ ] Canonical byte encoding aligned on UTF-8, LF `0A`, no trailing LF; body SHA-256 over exact bytes.
+- [ ] HMAC-SHA256 uses exact shared-secret bytes, full 32-byte MAC, constant-time byte comparison, and strict signature encoding.
 
-### B. Reverse proxy và HTTP ingress
+### B. Reverse Proxy and HTTP Ingress
 
-- [ ] Có sơ đồ **public path → từng hop → upstream path → Servlet path → business route** cho mọi protected endpoint.
-- [ ] Đã xác định rõ strategy A, B hoặc C; không âm thầm pha trộn original-target header chưa xác thực với downstream URI.
-- [ ] Nếu chọn **B**, proxy không thêm/bỏ prefix, slash, dot segments, percent encoding hoặc transform query/body ngoài contract.
-- [ ] NGINX `proxy_pass` với/không URI suffix được test tại cấu hình **thực chạy**, có xem xét `rewrite`, regex locations, variables và normalized URI.
-- [ ] Path normalization của WAF/CDN, ingress controller, service mesh và Servlet container được kiểm chứng tương thích.
-- [ ] Ingress reject duplicate signed header lines, malformed HTTP framing và request smuggling trước khi backend mất raw evidence.
-- [ ] Forwarded headers `X-Original-URI`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Verified-Client` do caller gửi bị strip/reject trước khi tạo internal trusted metadata.
-- [ ] Audience/virtual host từ **trusted ingress/service configuration** và được kiểm tra trước routing, không từ forwarded headers tự khai.
-- [ ] HTTP/1.1 request target và HTTP/2 `:path` được test qua gateway/protocol conversion; header names case insensitive, values đúng bytes đã ký.
-- [ ] Không cho proxy tự retry POST signed attempt rồi assume nonce sẽ còn hợp lệ; retry policy được định nghĩa theo contract.
+- [ ] Diagrammed **public path → each hop → upstream path → Servlet path → business route** for every protected endpoint.
+- [ ] Explicitly selected Strategy A, B, or C; never silently mix untrusted original-target headers with downstream URIs.
+- [ ] If choosing **B**, proxies neither strip/add prefixes, slashes, dot segments, percent-encoding, nor transform queries/bodies outside contract.
+- [ ] NGINX `proxy_pass` with/without URI suffix tested in the **live running config**, accounting for `rewrite`, regex locations, variables, and normalized URIs.
+- [ ] Path normalization across WAF/CDN, ingress controller, service mesh, and Servlet container verified compatible.
+- [ ] Ingress rejects duplicate signed header lines, malformed HTTP framing, and request smuggling before the backend loses raw evidence.
+- [ ] Caller-supplied `X-Original-URI`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Verified-Client` are stripped/rejected before generating internal trusted metadata.
+- [ ] Audience/virtual host comes from **trusted ingress/service configuration** and is validated prior to routing, never from self-declared forwarded headers.
+- [ ] HTTP/1.1 request-target and HTTP/2 `:path` tested through gateway/protocol translation; header names case-insensitive, values byte-exact.
+- [ ] Proxies must not auto-retry signed POST attempts assuming nonces remain valid; retry policy matches contract.
 
-### C. Java Servlet/Spring Security
+### C. Java Servlet / Spring Security
 
-- [ ] `getRequestURI()`, `getQueryString()` và `getContextPath()` được dùng **có ý thức** theo deployment contract.
-- [ ] Không tự `URLDecoder.decode`, lowercase toàn path, strip prefix bằng `replace` hoặc serialize lại body để “chữa” HMAC.
-- [ ] Có bounded body buffering nếu filter phải đọc body; controller nhận đúng snapshot đã verified.
-- [ ] Custom filter chạy trước authorization; có `SecurityFilterChain` phù hợp và **catch-all/default-deny** bảo vệ path sau rewrite.
-- [ ] Không đăng ký custom filter hai lần ở servlet container và Spring Security chain; test số lần HMAC verify/nonce claim.
-- [ ] Không cho `getRequestURL()` hoặc forwarded-header machinery vô tình thay trusted HMAC audience.
-- [ ] Context path/mount prefix thay đổi phải có review signature protocol/gateway topology, không chỉ thay code router.
-- [ ] Verified principal/authorities lấy từ server-side credential registry, **không** từ Key ID/tenant/role tự khai.
-- [ ] `SecurityContextHolder` được clear đúng lifecycle và bảo vệ async/error dispatch theo contract.
-- [ ] Handler/business authorization nhìn đúng resource/operation được ký hoặc một verified route transformation.
+- [ ] `getRequestURI()`, `getQueryString()`, and `getContextPath()` used **deliberately** per deployment contract.
+- [ ] Never use `URLDecoder.decode`, lowercase the whole path, strip prefixes with `replace`, or re-serialize bodies to "fix" HMAC.
+- [ ] Bounded body buffering implemented when filters read bodies; controllers receive the exact verified snapshot.
+- [ ] Custom filter runs before authorization; appropriate `SecurityFilterChain` and **catch-all/default-deny** protect post-rewrite paths.
+- [ ] Custom filter is not registered twice in both Servlet container and Spring Security chain; test HMAC verification/nonce claim counts.
+- [ ] Prevent `getRequestURL()` or forwarded-header machinery from silently altering the trusted HMAC audience.
+- [ ] Changing context path/mount prefix triggers review of signing protocol and gateway topology, not just router code edits.
+- [ ] Verified principal and authorities derive from the server-side credential registry, **never** from self-declared Key ID, tenant, or roles.
+- [ ] `SecurityContextHolder` cleared cleanly across lifecycle, guarding async/error dispatches per contract.
+- [ ] Handler/business authorization evaluates the exact signed resource/operation or a verified route transformation.
 
-### D. Credential lifecycle, replay và lỗi
+### D. Credential Lifecycle, Replay, and Errors
 
-- [ ] Exact Key ID lookup và lifecycle ACTIVE/SUSPENDED/REVOKED, `notBefore`, `expiresAt`, allowed route/audience/profile được kiểm tra độc lập path.
-- [ ] Rotation hai Key IDs không làm backend thử secret sai hoặc nhận lại revoked key.
-- [ ] Timestamp UTC/freshness có bound hai phía; nonce mới mỗi attempt, atomic shared claim kèm TTL đủ cho cửa sổ replay.
-- [ ] Bad MAC/path/stale timestamp không cấp authenticated identity; replay store không thể quyết định thì **fail closed**.
-- [ ] HTTP 400/401/403/413/429/503 được map theo contract, không nhầm authn với authz hoặc global rate limit.
-- [ ] Retry payment giữ idempotency key cho logical operation nhưng tạo timestamp/nonce/MAC mới; không thực thi business side effects trùng.
-- [ ] Rate limiting trước crypto bảo vệ tài nguyên bằng tín hiệu pre-auth, nhưng không trừ per-client quota theo public Key ID chưa verified.
-- [ ] Khi gateway verify trước rewrite, backend kiểm tra authenticated context và chặn direct access; trusted assertion có audience, request/route binding và freshness.
+- [ ] Exact Key ID lookup and ACTIVE/SUSPENDED/REVOKED lifecycle, `notBefore`, `expiresAt`, allowed routes, audience, and profile checked independently of path.
+- [ ] Rotation across two Key IDs never lets the backend try wrong secrets or accept revoked keys.
+- [ ] UTC/freshness timestamp bounded on both sides; fresh nonce per attempt; atomic shared claim with TTL spanning the replay window.
+- [ ] Invalid MAC, path, or stale timestamp grants no authenticated identity; unavailable replay store **fails closed**.
+- [ ] HTTP 400/401/403/413/429/503 mapped per contract without conflating authn, authz, and global rate limits.
+- [ ] Payment retries preserve the logical idempotency key while generating fresh timestamp/nonce/MAC; zero duplicate business side effects.
+- [ ] Pre-crypto rate limiting protects resources using pre-auth signals without deducting per-client quotas based on unverified public Key IDs.
+- [ ] When the gateway verifies before rewrite, the backend checks authenticated context and blocks direct access; trusted assertions bind audience, request/route, and freshness.
 
-### E. Kiểm thử và vận hành
+### E. Testing and Operations
 
-- [ ] Có golden fixture **client-signed-path vs backend-observed-path** và HMAC bytes độc lập implementation.
-- [ ] Positive case preserve `/api/payments` có thể authenticate; negative cases strip/add prefix, trailing slash, doubled slash, percent-encoding, encoded slash, dot segments, unexpected query bị reject.
-- [ ] Có test **HMAC signature thực sự thay đổi khi signed path thay đổi**, không chỉ test fixed-path allowlist.
-- [ ] `MockMvc` kiểm tra HMAC filter, Spring Security Context, authorization và no-handler side effects; **không coi MockMvc là test raw proxy behavior**.
-- [ ] Real HTTP tests qua NGINX/ingress và HTTP/1.1/2 xác nhận same target across hops.
-- [ ] Test header spoofing, trusted original-path assertions, internal gateway issuer, backend bypass và route binding khi chọn strategy A/C.
-- [ ] Multi-instance/multi-region replay, stale credential policy, gateway failover và outage được test theo consistency guarantee đã cam kết.
-- [ ] Log/metrics đủ xác định **hop nào làm mismatch** nhưng không lộ query nhạy cảm, raw secret, expected MAC, signature đầy đủ hoặc body.
-- [ ] Canary rollout dừng/rollback nếu path mismatch hoặc security chain bypass tăng; không tự vô hiệu signature path check để vượt release.
+- [ ] Golden fixtures cover **client-signed-path vs. backend-observed-path** and independently computed HMAC bytes.
+- [ ] Positive case preserving `/api/payments` authenticates; negative cases for strip/add prefix, trailing slash, doubled slash, percent-encoding, encoded slash, dot segments, and unexpected queries are rejected.
+- [ ] Tests confirm **the HMAC signature actually changes when the signed path changes**, not merely a fixed-path allowlist.
+- [ ] `MockMvc` validates HMAC filter, Spring Security Context, authorization, and zero handler side effects; **never treat MockMvc as proof of raw proxy behavior**.
+- [ ] Real HTTP tests through NGINX/ingress and HTTP/1.1/2 confirm identical targets across hops.
+- [ ] Tests cover header spoofing, trusted original-path assertions, internal gateway issuers, backend bypass, and route binding for Strategies A/C.
+- [ ] Multi-instance/multi-region replays, stale credential policies, gateway failovers, and outages are tested per consistency SLAs.
+- [ ] Logs and metrics identify **which hop caused a mismatch** without leaking sensitive queries, raw secrets, expected MACs, full signatures, or bodies.
+- [ ] Canary rollouts halt/rollback if path mismatches or security-chain bypasses spike; never disable signature path checks to push a release through.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Proxy giữ nguyên path** là một phần của **hợp đồng xác thực HMAC**, không chỉ là việc URL ở hai đầu cùng mở được một trang. Trong kiến trúc có gateway, một path có thể tồn tại ở dạng public request target, URI sau rewrite, Servlet `getRequestURI()` và Spring route. Nếu verifier tính HMAC trên **path khác với path client đã ký**, request hợp lệ sẽ thất bại; nếu cố bỏ path hoặc tin original-path header tự khai, hệ thống có thể tạo **authentication/authorization confusion** nghiêm trọng.
+**Proxy path preservation** is part of the **HMAC authentication contract**, not merely ensuring URLs at both ends open the same page. Behind gateways, a path can exist as a public request target, a post-rewrite URI, Servlet's `getRequestURI()`, and a Spring route. If the verifier computes HMAC over a **path different from what the client signed**, valid requests fail; if you drop the path or trust self-declared original-path headers, severe **authentication/authorization confusion** follows.
 
-Có ba phương án đúng về mặt kiến trúc khi được triển khai và kiểm chứng đầy đủ: **verify tại gateway trước rewrite**, **preserve public path xuyên proxy đến verifier**, hoặc **truyền original target qua một authenticated internal assertion** được ràng buộc với actual request/route. Với phương án preserve path, phải test cả cấu hình `proxy_pass`, path prefixes, encoded characters, HTTP/2 `:path`, Servlet context path và **SecurityFilterChain matchers**.
+Three architecturally sound approaches exist when fully implemented and tested: **verifying at the gateway before rewrite**, **preserving the public path through proxies to the verifier**, or **conveying the original target via an authenticated internal assertion** bound to the actual request/route. With path preservation, test `proxy_pass` configurations, path prefixes, encoded characters, HTTP/2 `:path`, Servlet context paths, and **`SecurityFilterChain` matchers**.
 
-**Điểm cần nhớ:** **HMAC phải ràng buộc đúng target mà authorization và business thực sự hiểu**, hoặc một transformation có tính xác thực và được cho phép rõ ràng. Không tự normalize/strip prefix, không tin `X-Original-URI` từ Internet, không tắt HMAC khi gateway rewrite. Giữ đồng thời credential lifecycle, timestamp/nonce chống replay, key rotation, default-deny Spring Security và kiểm thử end-to-end trên proxy thực tế.
+**Key takeaway:** **HMAC must bind the exact target interpreted by authorization and business logic**, or an explicitly authenticated and permitted transformation of it. Never auto-normalize or strip prefixes, never trust Internet-supplied `X-Original-URI`, and never disable HMAC on gateway rewrites. Maintain credential lifecycles, timestamp/nonce anti-replay, key rotation, default-deny Spring Security, and end-to-end tests through real proxies simultaneously.

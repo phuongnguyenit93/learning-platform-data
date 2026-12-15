@@ -1,236 +1,236 @@
-# Phát hiện lateral movement qua network
+# Detecting Lateral Movement Over the Network
 
-## 1. Lateral movement là gì và vì sao phải quan sát ở lớp mạng?
+## 1. What Is Lateral Movement and Why Observe It at the Network Layer?
 
-**Lateral movement (di chuyển ngang)** là quá trình kẻ tấn công sau khi có chỗ đứng ban đầu tìm cách truy cập hoặc kiểm soát thêm tài khoản, máy chủ, máy trạm hay vùng mạng khác. Mục đích có thể là mở rộng quyền truy cập, tiếp cận hệ thống chứa dữ liệu quan trọng, vượt qua phân đoạn mạng hoặc tiến đến mã hóa, phá hoại hay đánh cắp dữ liệu.
+**Lateral movement** is the process by which an attacker, after gaining an initial foothold, attempts to access or take control of additional accounts, servers, workstations, or network zones. The objective may be expanding privileges, reaching systems holding sensitive data, bypassing network segmentation, or progressing toward encryption, sabotage, or data theft.
 
-Trong điều tra số trên mạng (*network forensics*), ta tìm **chuỗi kết nối và hoạt động xác thực giữa các tài sản** giúp tái dựng đường đi của kẻ tấn công. Khác với lưu lượng từ Internet vào dịch vụ công khai (*north-south*), lateral movement thường tạo ra dấu vết **east-west**: máy nội bộ nói chuyện với máy nội bộ khác, nhiều khi sử dụng giao thức quản trị hợp lệ như SMB, RDP, SSH, WinRM, RPC hoặc API quản lý cloud.
+In *network forensics*, we look for **sequences of connections and authentication activity between assets** that help reconstruct the attacker's path. Unlike traffic entering public-facing services from the Internet (*north-south*), lateral movement typically leaves **east-west** traces: internal hosts talking to other internal hosts, frequently using legitimate administrative protocols such as SMB, RDP, SSH, WinRM, RPC, or cloud management APIs.
 
-Ví dụ:
+For example:
 
-1. Một máy trạm bị kiểm soát gửi yêu cầu kết nối tới nhiều máy trong VLAN máy chủ.
-2. Cùng tài khoản xuất hiện trong các phiên đăng nhập đến nhiều đích mới.
-3. Sau một phiên SMB/RPC, một máy chủ bắt đầu chạy dịch vụ hoặc tác vụ từ xa khác thường.
-4. Từ máy chủ vừa bị truy cập, các kết nối mới tiếp tục mở sang máy thứ ba.
+1. A compromised workstation initiates connection requests to multiple hosts in a server VLAN.
+2. The same account appears in login sessions across multiple new targets.
+3. After an SMB/RPC session, a server starts running an unusual remote service or task.
+4. From the newly accessed server, new connections open onward to a third host.
 
-Đáng chú ý, **mỗi kết nối riêng lẻ đều có thể trông hợp lệ**. Điều đáng nghi xuất hiện khi nối các sự kiện theo *nguồn → tài khoản → đích → thời gian → hành động → đích tiếp theo*.
+Notably, **each individual connection may look legitimate**. Suspicion arises when linking events by *source → account → destination → timestamp → action → next destination*.
 
-Bài học áp dụng trong module **SECURITY_NETWORK_SECURITY**: kết hợp giám sát lưu lượng, phân đoạn, firewall, VPN, IDS/IPS, DNS, mạng không dây và mạng cloud với log danh tính và máy đích để phát hiện di chuyển ngang, xác định phạm vi và hỗ trợ kiến trúc mạng an toàn.
+This lesson applies within the **SECURITY_NETWORK_SECURITY** module: combining traffic monitoring, segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless networks, and cloud networks with identity and target-host logs to detect lateral movement, determine scope, and support secure network architecture.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Nhận ra các dấu hiệu mạng của lateral movement trên Windows, Linux và môi trường cloud/hybrid.
-- Tương quan lưu lượng, đăng nhập, tài khoản, tài sản và thay đổi dịch vụ để phân biệt quản trị hợp lệ với truy cập trái phép.
-- Dùng flow log, DNS, Zeek, PCAP, IDS/IPS và log hệ điều hành để dựng dòng thời gian di chuyển ngang.
-- Xây dựng truy vấn phát hiện có ngữ cảnh, đặt ngưỡng và giảm dương tính giả.
-- Ghi nhận kết luận với mức độ chắc chắn thích hợp, bảo toàn bằng chứng và đề xuất hành động ứng phó.
+- Recognize network indicators of lateral movement across Windows, Linux, and cloud/hybrid environments.
+- Correlate traffic, logins, accounts, assets, and service changes to distinguish legitimate administration from unauthorized access.
+- Use flow logs, DNS, Zeek, PCAPs, IDS/IPS, and OS logs to build a lateral movement timeline.
+- Build context-aware detection queries, set thresholds, and reduce false positives.
+- Document conclusions with appropriate confidence levels, preserve evidence, and recommend response actions.
 
-## 2. Phân biệt lateral movement với hoạt động mạng khác
+## 2. Distinguishing Lateral Movement from Other Network Activity
 
-| Hiện tượng | Đặc trưng | Vì sao chưa đủ để kết luận lateral movement? |
+| Phenomenon | Characteristics | Why It Is Insufficient to Conclude Lateral Movement |
 |---|---|---|
-| **Network discovery / scanning** | Một nguồn thăm dò nhiều IP/cổng | Có thể là kiểm kê, máy quét được phê duyệt hoặc giai đoạn trinh sát chưa truy cập thành công |
-| **Đăng nhập quản trị từ xa** | Kết nối SSH/RDP/WinRM/SMB có xác thực | Quản trị viên, hệ thống triển khai phần mềm và bộ công cụ vận hành dùng các giao thức này hằng ngày |
-| **Lateral movement nghi ngờ** | Đường đi liên tiếp, tài khoản/nguồn bất thường, quan hệ mới, dấu hiệu truy cập hoặc thực thi từ xa | Cần kiểm tra định danh, phê duyệt, kết quả xác thực và hoạt động sau kết nối |
-| **Lateral movement đã được củng cố bằng chứng** | Có dấu vết dùng quyền trái phép trên đích, thực thi từ xa, rồi mở thêm kết nối tới đích khác | Vẫn cần mô tả chính xác phạm vi đã chứng minh và điểm chưa xác minh |
-| **Exfiltration** | Dữ liệu đi tới nơi không được phép | Có thể diễn ra sau lateral movement nhưng không đồng nghĩa với di chuyển ngang |
-| **Command and control (C2)** | Máy bị kiểm soát liên lạc tới hạ tầng điều khiển | Có thể tạo chỗ đứng hoặc thực thi lệnh; không nhất thiết có thêm tài sản nội bộ bị truy cập |
+| **Network discovery / scanning** | One source probes multiple IPs/ports | Could be asset inventory, an approved scanner, or reconnaissance without successful access |
+| **Remote administrative login** | Authenticated SSH/RDP/WinRM/SMB connections | Administrators, software deployment tools, and ops toolkits use these protocols daily |
+| **Suspected lateral movement** | Sequential paths, unusual accounts/sources, new relationships, signs of access or remote execution | Must check identity, approvals, authentication results, and post-connection activity |
+| **Corroborated lateral movement** | Evidence of unauthorized privilege use on target, remote execution, followed by onward connections | Still must state exact proven scope and unverified gaps |
+| **Exfiltration** | Data leaving to an unauthorized location | May follow lateral movement, but is not synonymous with lateral movement |
+| **Command and control (C2)** | Controlled host communicates with C2 infrastructure | May establish foothold or execute commands without accessing additional internal assets |
 
-Hai thuật ngữ hữu ích:
+Two useful terms:
 
-- **Bàn đạp (*pivot*)**: một máy trung gian bị lợi dụng để kết nối đến tài sản khác hoặc chuyển tiếp lưu lượng.
-- **Đường di chuyển (*path*)**: chuỗi các cạnh quan sát được, chẳng hạn \`WS-23 → APP-02 → DB-01\`. Một cạnh kết nối **không tự chứng minh** tài sản đích đã bị chiếm.
+- **Pivot:** an intermediate host leveraged to connect to other assets or forward traffic.
+- **Path:** a sequence of observed edges, such as `WS-23 → APP-02 → DB-01`. A connection edge **does not by itself prove** the target asset was compromised.
 
-Lateral movement có thể sử dụng tài khoản hợp lệ, chứng chỉ, token, khóa SSH hoặc phiên truy cập đã bị đánh cắp. Vì thế, phương pháp chỉ dò mã độc hoặc IP độc hại sẽ bỏ sót nhiều trường hợp.
+Lateral movement can use valid accounts, certificates, tokens, SSH keys, or stolen access sessions. Consequently, approaches that only look for malware or malicious IPs miss many cases.
 
-## 3. Các phương thức và dấu vết mạng thường gặp
+## 3. Common Methods and Network Traces
 
-Cổng mặc định chỉ là **gợi ý ban đầu**: dịch vụ có thể đổi cổng, được chuyển tiếp qua proxy/tunnel hoặc được mã hóa. Nhận diện nên kết hợp fingerprint giao thức, hướng kết nối, ngữ cảnh và log máy đích.
+Default ports are only an **initial hint**: services can run on non-standard ports, be forwarded through proxies/tunnels, or be encrypted. Identification should combine protocol fingerprinting, connection direction, context, and target-host logs.
 
-| Đường di chuyển | Giao thức/cổng thường gặp | Dấu vết mạng cần chú ý | Bằng chứng bổ sung hữu ích |
+| Movement Method | Common Protocols/Ports | Network Traces to Watch | Useful Supplementary Evidence |
 |---|---|---|---|
-| **Remote Desktop (RDP)** | TCP/UDP 3389 | Máy trạm bất thường kết nối đến nhiều máy quản trị; phiên RDP lần đầu giữa hai máy | Windows Security 4624 logon type 10; TerminalServices logs, chính sách jump host |
-| **SMB / Windows Admin Shares** | TCP 445, đôi khi 139 | SMB giữa các máy không có quan hệ trước đây; truy cập ADMIN$, C$, IPC$; SMB nối tiếp RPC | 4624 type 3, 5140/5145 nếu bật audit, truy cập file, tạo service |
-| **WinRM / PowerShell Remoting** | TCP 5985 (HTTP), 5986 (HTTPS) | Máy nguồn mới mở nhiều phiên quản trị đến đích khác thường | WinRM/PowerShell operational logs, 4624, log script và process tree |
-| **WMI / DCOM / RPC** | TCP 135 và cổng RPC động | Kết nối RPC từ máy không có chức năng quản trị, sau đó hành động từ xa | WMI-Activity, process creation, 4624, các thay đổi dịch vụ |
-| **Remote service / PsExec-like** | SMB và RPC; cổng tùy môi trường | Ghi file qua SMB rồi điều khiển dịch vụ từ xa | Windows System 7045, Security 4697 khi có audit, 5145, process creation |
-| **SSH** | TCP 22 | Máy vừa bị truy cập mở SSH tới nhiều máy khác; nguồn/đích lần đầu liên lạc | \`sshd\`/journal logs, \`authorized_keys\`, sudo, process tree |
-| **RDP/SSH qua jump host** | Cổng trực tiếp hoặc cổng được chuyển tiếp | Các kết nối bắt nguồn từ bastion; chuỗi truy cập không đúng lịch/đúng người | Session recording, PAM, bastion audit, IAM |
-| **Truy cập quản trị cloud/hybrid** | HTTPS 443, private endpoints, VPN | API thay đổi quyền, mở kết nối sang subnet/VPC khác, dùng cùng principal trên nhiều tài nguyên | Cloud control-plane audit, IAM, security group, VPC/NSG flow logs |
+| **Remote Desktop (RDP)** | TCP/UDP 3389 | Unusual workstation connecting to multiple admin hosts; first-time RDP session between two machines | Windows Security 4624 logon type 10; TerminalServices logs, jump host policy |
+| **SMB / Windows Admin Shares** | TCP 445, sometimes 139 | SMB between hosts with no prior relationship; access to ADMIN$, C$, IPC$; SMB followed by RPC | 4624 type 3, 5140/5145 if auditing enabled, file access, service creation |
+| **WinRM / PowerShell Remoting** | TCP 5985 (HTTP), 5986 (HTTPS) | New source host opening multiple admin sessions to unusual targets | WinRM/PowerShell operational logs, 4624, script logs, and process trees |
+| **WMI / DCOM / RPC** | TCP 135 and dynamic RPC ports | RPC connections from non-administrative hosts followed by remote actions | WMI-Activity, process creation, 4624, service changes |
+| **Remote service / PsExec-like** | SMB and RPC; ports vary by environment | Writing a file over SMB then controlling a service remotely | Windows System 7045, Security 4697 if audited, 5145, process creation |
+| **SSH** | TCP 22 | Newly accessed host opening SSH to many others; first-time source/target communication | `sshd`/journal logs, `authorized_keys`, sudo, process trees |
+| **RDP/SSH via jump host** | Direct or forwarded ports | Connections originating from a bastion; out-of-schedule or wrong-user access chains | Session recordings, PAM, bastion audits, IAM |
+| **Cloud/hybrid admin access** | HTTPS 443, private endpoints, VPN | APIs altering permissions, opening connections to other subnets/VPCs, same principal across resources | Cloud control-plane audits, IAM, security groups, VPC/NSG flow logs |
 
-Một số ánh xạ với **MITRE ATT&CK** có thể giúp gắn nhãn hành vi: **T1021 Remote Services** (T1021.001 RDP, T1021.002 SMB/Windows Admin Shares, T1021.004 SSH, T1021.006 Windows Remote Management), **T1047 WMI**, **T1569.002 Service Execution**, **T1078 Valid Accounts**. Các mã này là cách mô tả kỹ thuật, không thay thế bằng chứng tại hiện trường.
+Mappings to **MITRE ATT&CK** can help label behaviors: **T1021 Remote Services** (T1021.001 RDP, T1021.002 SMB/Windows Admin Shares, T1021.004 SSH, T1021.006 Windows Remote Management), **T1047 WMI**, **T1569.002 Service Execution**, **T1078 Valid Accounts**. These IDs describe techniques; they do not replace scene evidence.
 
-### Vì sao không nên chỉ lọc port 445 hoặc 3389?
+### Why Not Just Filter Port 445 or 3389?
 
-Một kết nối đến cổng 445 có thể do file sharing, GPO, cập nhật hoặc quản trị từ xa. Một kẻ tấn công có thể dùng SSH trên cổng không mặc định hoặc gọi API qua HTTPS; nhiều kết nối RDP hợp lệ cũng diễn ra trong môi trường vận hành. Quy tắc có hiệu quả thường phát hiện **sự lệch chuẩn trong quan hệ máy–máy và tài khoản–máy**, sau đó tìm các sự kiện củng cố.
+A connection to port 445 may be file sharing, GPO updates, patching, or remote administration. An attacker may run SSH on a non-standard port or call APIs over HTTPS; many legitimate RDP sessions also occur in operations. Effective rules detect **deviations from normal host-to-host and account-to-host baselines**, then look for corroborating events.
 
-## 4. Dữ liệu cần có để điều tra qua network
+## 4. Data Required for Network-Based Investigation
 
-### 4.1. Flow, metadata, nội dung gói tin
+### 4.1. Flows, Metadata, and Packet Contents
 
-| Nguồn | Trường nên thu thập | Giá trị và giới hạn |
+| Source | Fields to Collect | Value and Limitations |
 |---|---|---|
-| **NetFlow/IPFIX/sFlow** | Thời gian, IP nguồn/đích, port, giao thức, chiều, bytes, packets | Dựng quan hệ kết nối ở quy mô lớn; không xác nhận danh tính hay xác thực thành công; sFlow có thể lấy mẫu |
-| **Firewall east-west / microsegmentation** | Rule, action allow/deny, zone, IP, port, NAT, thời gian | Biết kết nối có bị chặn ở điểm thực thi đó không; \`allow\` không có nghĩa là phiên ứng dụng thành công |
-| **Zeek \`conn.log\`** | \`ts\`, \`uid\`, \`id.orig_h\`, \`id.resp_h\`, \`id.resp_p\`, \`service\`, \`conn_state\`, bytes | Liên kết kết nối với log giao thức; \`SF\` cho biết trạng thái kết nối, không xác minh người dùng đăng nhập |
-| **Zeek log giao thức (SMB, Kerberos, NTLM, RDP, DCE/RPC...)** | Tên tài nguyên, hoạt động, định danh quan sát được tùy giao thức và phiên bản | Bổ sung ngữ nghĩa; khả năng phân giải khác nhau theo TLS, phiên bản giao thức, cấu hình sensor |
-| **PCAP/PCAPNG** | Gói tin, thứ tự, TCP flags, dữ liệu không mã hóa khi có quyền phân tích | Phục dựng phiên chi tiết; bắt gói tại sai vị trí hoặc sau thời điểm xảy ra sẽ có điểm mù |
-| **IDS/IPS** | Signature, nội dung/tham chiếu cảnh báo, IP/port, thời điểm, verdict | Phát hiện chuỗi hành vi được nhận diện; một alert đơn lẻ không chứng minh truy cập trái phép |
+| **NetFlow/IPFIX/sFlow** | Timestamps, src/dst IP, ports, protocol, direction, bytes, packets | Maps connection relationships at scale; does not prove identity or successful auth; sFlow may sample |
+| **East-west / microsegmentation firewall** | Rule, allow/deny action, zone, IP, port, NAT, timestamp | Shows whether that enforcement point blocked traffic; `allow` does not mean application session succeeded |
+| **Zeek `conn.log`** | `ts`, `uid`, `id.orig_h`, `id.resp_h`, `id.resp_p`, `service`, `conn_state`, bytes | Links connections to protocol logs; `SF` indicates connection state, not user login verification |
+| **Zeek protocol logs (SMB, Kerberos, NTLM, RDP, DCE/RPC...)** | Resource names, operations, observed identifiers per protocol/version | Adds semantics; parsing visibility varies with TLS, protocol version, and sensor config |
+| **PCAP/PCAPNG** | Packets, ordering, TCP flags, unencrypted data when authorized | Reconstructs detailed sessions; capturing at wrong vantage or post-incident leaves blind spots |
+| **IDS/IPS** | Signature, alert payload/reference, IP/port, timestamp, verdict | Detects recognized activity sequences; a single alert does not prove unauthorized access |
 
-Trong hệ thống cloud, VPC Flow Logs / NSG Flow Logs hỗ trợ quan sát đường truyền nội bộ theo điểm thu thập. Chúng thường **không** mang username hoặc lệnh được thực thi. Vì vậy phải kết nối với control-plane audit, IdP và log workload.
+In cloud environments, VPC Flow Logs / NSG Flow Logs help observe internal paths per collection point. They typically **do not** carry usernames or executed commands, so they must be joined with control-plane audits, IdP logs, and workload logs.
 
-### 4.2. Dữ liệu bổ sung để chứng minh hành vi
+### 4.2. Supplementary Data to Prove Behavior
 
 **Windows:**
 
-- **4624**: đăng nhập thành công; logon type **3** thường liên quan truy cập qua mạng, type **10** liên quan RemoteInteractive/RDP. Không dùng type đơn lẻ để quy kết độc hại.
-- **4625**: đăng nhập thất bại, hữu ích khi tìm thử nhiều tài khoản hoặc nhiều đích.
-- **4648**: đăng nhập bằng thông tin xác thực được cung cấp tường minh; cần xem tài khoản, nguồn và tình huống.
-- **4672**: quyền đặc biệt được gán cho một phiên đăng nhập; thường xuất hiện ở các hoạt động quản trị hợp lệ.
-- **4768/4769**: yêu cầu Kerberos TGT/service ticket tại DC trong môi trường Active Directory; service ticket **không** chứng minh đã mở phiên tới dịch vụ.
-- **4776**: xác thực NTLM được kiểm tra bởi máy có thẩm quyền; không nhất thiết cho biết toàn bộ đường kết nối.
-- **5140/5145**: truy cập share/check truy cập nếu bật auditing thích hợp.
-- **7045** (System): service mới được cài đặt; **4697** nếu bật chính sách audit liên quan.
-- **Sysmon Event ID 3** (nếu bật cấu hình tương ứng): kết nối mạng gắn với tiến trình; hữu ích để kết nối IP/port với hành vi trên host.
+- **4624:** successful logon; logon type **3** typically indicates network access, type **10** indicates RemoteInteractive/RDP. Never treat a logon type alone as malicious.
+- **4625:** failed logon, useful for spotting password spraying across accounts or targets.
+- **4648:** logon using explicit credentials; inspect account, source, and context.
+- **4672:** special privileges assigned to a new logon; frequently appears in legitimate admin activity.
+- **4768/4769:** Kerberos TGT/service ticket requests at the DC in Active Directory; a service ticket **does not** prove a session was opened to the service.
+- **4776:** NTLM authentication validated by an authoritative machine; does not necessarily show the entire connection path.
+- **5140/5145:** share access / access checks if appropriate auditing is enabled.
+- **7045** (System): new service installed; **4697** if corresponding audit policy is enabled.
+- **Sysmon Event ID 3** (if configured): network connections bound to processes; useful for tying IP/port to host behavior.
 
-**Linux:** \`sshd\` và systemd journal, PAM, \`sudo\`, \`auditd\`/process telemetry, lịch sử thay đổi SSH key và cấu hình. Cần phân biệt một phiên TCP established với sự kiện “Accepted publickey/password” trong log xác thực.
+**Linux:** `sshd` and systemd journal, PAM, `sudo`, `auditd`/process telemetry, SSH key change history, and configuration changes. Distinguish an established TCP session from an "Accepted publickey/password" entry in authentication logs.
 
-**Cloud/identity:** IAM sign-in, hoạt động tạo/giả định role, thay đổi network policy, remote management/session service, Kubernetes API audit, container exec, bastion/session manager. Cần biết danh tính logic của workload, không chỉ IP của node.
+**Cloud/identity:** IAM sign-ins, role creation/assumption, network policy modifications, remote management/session services, Kubernetes API audits, container exec, bastion/session manager logs. Identify the logical identity of workloads, not just node IPs.
 
-### 4.3. Bản đồ bối cảnh tối thiểu
+### 4.3. Minimum Context Map
 
-Muốn phát hiện một kết nối “lạ” phải biết thế nào là “bình thường”:
+To recognize an "unusual" connection, you must know what "normal" looks like:
 
-- Danh mục tài sản: hostname, IP hiện tại, lease DHCP, owner, vai trò (workstation, DC, application, database, backup, jump host).
-- Sơ đồ subnet, VLAN, VPC, routing và vùng tin cậy; tài sản nào được phép quản trị tài sản nào.
-- Danh sách máy quản trị, hệ thống quét, phần mềm triển khai, backup, patch management, lịch bảo trì và change ticket.
-- Quan hệ tài khoản → nhóm quyền → thiết bị → thời gian sử dụng hợp lệ.
-- Điểm đặt sensor và tỷ lệ bao phủ lưu lượng east-west; các vùng không nhìn thấy vì switch, overlay, encryption hoặc thiết kế cloud.
+- Asset inventory: hostname, current IP, DHCP leases, owner, role (workstation, DC, application, database, backup, jump host).
+- Subnet, VLAN, VPC, routing, and trust-zone diagrams; which assets are authorized to administer which assets.
+- Lists of admin hosts, vulnerability scanners, software deployment servers, backup systems, patch management, maintenance windows, and change tickets.
+- Account → privilege group → device → authorized usage schedule mappings.
+- Sensor placement and east-west traffic coverage; blind spots caused by switches, overlays, encryption, or cloud architecture.
 
-**Giới hạn quan sát:** NAT, DHCP, proxy, IPv6 privacy address, pod/container IP và load balancer làm thay đổi ý nghĩa của địa chỉ nguồn. Không gán ngay một IP cho một người hay một thiết bị trước khi kiểm tra nhật ký ánh xạ theo thời gian.
+**Observability limits:** NAT, DHCP, proxies, IPv6 privacy addresses, pod/container IPs, and load balancers alter the meaning of source addresses. Never immediately assign an IP to a person or device without checking timestamped mapping logs.
 
-## 5. Các mẫu phát hiện lateral movement
+## 5. Lateral Movement Detection Patterns
 
-Phương pháp hiệu quả kết hợp nhiều tín hiệu thành một chuỗi. Có thể phân chia theo mục tiêu của mỗi truy vấn.
+Effective detection combines multiple signals into a sequence, categorized by each query's goal.
 
-### Mẫu A — Fan-out đến nhiều đích quản trị
+### Pattern A — Fan-Out to Multiple Administrative Targets
 
-Một máy trạm thông thường lần đầu khởi tạo kết nối tới nhiều máy khác qua SMB, RDP, WinRM hoặc SSH trong khoảng ngắn.
+A regular workstation initiates connections for the first time to multiple hosts over SMB, RDP, WinRM, or SSH within a short window.
 
-**Đầu vào:** \`src_host\`, \`dst_host\`, \`dst_port\`, time window, role, allowlist và baseline. Ví dụ ngưỡng khởi đầu cho môi trường nhỏ: **ít nhất 5 đích mới trong 10 phút** qua một hoặc nhiều dịch vụ quản trị; hiệu chỉnh dựa trên phân phối nền thực tế.
+**Inputs:** `src_host`, `dst_host`, `dst_port`, time window, role, allowlist, and baseline. Example starting threshold for a small environment: **at least 5 new targets within 10 minutes** across one or more admin services; tune based on actual baseline distribution.
 
-**Dễ nhầm với:** vulnerability scanner, phần mềm triển khai, jump host, backup, kiểm kê endpoint. Tìm dấu hiệu xác thực thành công/thất bại và hành vi tiếp theo.
+**Often confused with:** vulnerability scanners, software deployment tools, jump hosts, backups, endpoint inventory tools. Look for authentication success/failure signals and follow-on activity.
 
-### Mẫu B — Chuỗi nhảy nhiều máy (multi-hop)
+### Pattern B — Multi-Hop Movement Chain
 
-Tài sản A khởi tạo kết nối tới B; sau đó **B bắt đầu** liên lạc đến C bằng giao thức quản trị chưa từng dùng. Quan sát B như điểm pivot thay vì chỉ xem A là nguồn ban đầu.
+Asset A initiates a connection to B; subsequently, **B begins** contacting C using an administrative protocol it has not used before. Watch B as a pivot rather than looking solely at A as the initial source.
 
-**Đầu vào:** đồ thị các cạnh kết nối theo thời gian và các sự kiện đăng nhập/thực thi trên từng đích.
+**Inputs:** time-ordered graph of connection edges and login/execution events on each target.
 
-**Điểm cần xác minh:** một phiên RDP từ A đến B không chứng minh rằng kết nối B → C do kẻ tấn công điều khiển. Cần tìm phiên người dùng, tiến trình tạo kết nối và bối cảnh thay đổi được phê duyệt.
+**What to verify:** an RDP session from A to B does not prove the B → C connection is attacker-controlled. Check the user session, the process initiating the connection, and approved change context.
 
-### Mẫu C — Tài khoản xuất hiện trên nhiều đích
+### Pattern C — Same Account Appearing on Multiple Targets
 
-Cùng tài khoản dùng phiên đăng nhập thành công ở nhiều máy khác nhau trong khoảng thời gian ngắn, đặc biệt tài khoản đặc quyền hoặc không có nhiệm vụ quản trị các máy đó.
+The same account records successful logins on multiple distinct hosts in a short period—especially privileged accounts or accounts with no administrative duties on those machines.
 
-**Đầu vào:** 4624/IdP/VPN/\`sshd\` log, định danh người dùng, máy đích, nguồn thực tế, logon type, kết quả xác thực. Có thể ưu tiên \`first_seen(account, host)\`.
+**Inputs:** 4624/IdP/VPN/`sshd` logs, user identity, target host, actual source, logon type, authentication outcome. Can prioritize `first_seen(account, host)`.
 
-**Dễ nhầm với:** service account, cơ chế single sign-on, tác vụ phân phối, quy trình quản trị theo nhóm hoặc hệ thống có ủy quyền đăng nhập.
+**Often confused with:** service accounts, single sign-on mechanisms, distributed jobs, team admin workflows, or delegated login systems.
 
-### Mẫu D — SMB kết hợp RPC/service execution
+### Pattern D — SMB Combined with RPC/Service Execution
 
-Máy X kết nối SMB đến máy Y, có truy cập tài nguyên quản trị, sau đó Y ghi nhận tạo service hoặc tiến trình bất thường; X tiếp tục thực hiện chuỗi tương tự với nhiều máy.
+Host X connects over SMB to host Y, accesses administrative shares, and Y then logs service creation or unusual process execution; X repeats this sequence across multiple machines.
 
-**Độ mạnh của bằng chứng:** cao hơn so với chỉ thấy TCP/445. Kết luận remote execution cần bằng chứng từ log dịch vụ/tiến trình hoặc lưu lượng cho phép phân tích được thao tác tương ứng.
+**Evidentiary strength:** stronger than seeing TCP/445 alone. Concluding remote execution requires evidence from service/process logs or traffic capable of exposing the corresponding operation.
 
-### Mẫu E — Di chuyển ngang vượt phân đoạn
+### Pattern E — Cross-Segment Lateral Movement
 
-Nguồn thuộc VLAN người dùng bất ngờ truy cập TCP/3389, 445, 5985/5986 hoặc SSH đến subnet sản xuất vốn không có quan hệ quản trị. Firewall cho phép do rule rộng, hoặc có thay đổi ACL/security group gần thời điểm đó.
+A source in a user VLAN unexpectedly accesses TCP/3389, 445, 5985/5986, or SSH in a production subnet with which it has no administrative relationship. Firewalls permit it via overly broad rules, or an ACL/security group was recently modified.
 
-**Ưu tiên:** tăng khi đích là domain controller, máy giữ khóa/bí mật, hệ thống backup, DNS lõi, firewall/VPN manager hoặc máy chủ dữ liệu nhạy cảm.
+**Priority:** increases when targets are domain controllers, secret/key stores, backup systems, core DNS, firewall/VPN managers, or sensitive data servers.
 
-### Mẫu F — Xác thực bất thường đi kèm kết nối hợp lệ
+### Pattern F — Anomalous Authentication Paired with Valid Connections
 
-Có nhiều lần đăng nhập thất bại vào các đích khác nhau, sau đó một lần đăng nhập thành công từ cùng nguồn/tài khoản hoặc một tài khoản liên quan. Ngay sau đó xuất hiện đăng nhập mới từ máy đích.
+Multiple failed logins across different targets are followed by a successful login from the same source/account or a related account, immediately followed by new logins originating from the target host.
 
-**Lưu ý:** thất bại rồi thành công có thể do mật khẩu thay đổi. Phải phân tích số lượng, nhịp, đích, đặc quyền và hành vi sau xác thực.
+**Note:** failures followed by success can happen after a password change. Analyze volume, cadence, targets, privileges, and post-auth behavior.
 
-### Mẫu G — Hoạt động cloud/hybrid
+### Pattern G — Cloud/Hybrid Activity
 
-Một danh tính hoặc instance vừa đăng nhập qua VPN hay được cấp role mới, sau đó gọi API quản lý tài nguyên trên vùng khác, mở firewall/security group và thực hiện kết nối quản trị tới các workload trước đó không liên quan.
+An identity or instance recently logged in via VPN or assumed a new role, then calls resource-management APIs in another region, opens a firewall/security group, and initiates administrative connections to previously unrelated workloads.
 
-**Lưu ý:** luồng HTTPS/API có thể che giấu hành động quản trị; đòi hỏi cloud audit để xác định principal, API action và đối tượng bị thay đổi.
+**Note:** HTTPS/API flows can conceal administrative actions; cloud audits are required to identify the principal, API action, and modified resource.
 
-## 6. Quy trình điều tra theo dòng thời gian
+## 6. Timeline-Driven Investigation Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Nhận alert về east-west traffic hoặc đăng nhập bất thường"] --> B["Xác minh thời gian, nguồn quan sát, mapping IP/hostname"]
-  B --> C["Dựng baseline theo vai trò tài sản và thay đổi hợp lệ"]
-  C --> D{"Kết nối có bất thường so với ngữ cảnh?"}
-  D -->|Không| E["Lưu dấu vết, đóng/điều chỉnh rule nếu hợp lý"]
-  D -->|Có| F["Tương quan xác thực và hành động trên máy đích"]
-  F --> G{"Có bằng chứng truy cập/thực thi trái phép?"}
-  G -->|Chưa rõ| H["Triage có owner, thời hạn và giả thuyết cần kiểm chứng"]
-  H --> I["Bổ sung log máy đích, PCAP, danh tính, change ticket"]
+  A["Receive alert for east-west traffic or anomalous login"] --> B["Verify timestamps, observation sources, IP/hostname mappings"]
+  B --> C["Establish baseline by asset role and approved changes"]
+  C --> D{"Is connection anomalous given context?"}
+  D -->|No| E["Record findings, close or tune rule if justified"]
+  D -->|Yes| F["Correlate authentication and actions on target host"]
+  F --> G{"Evidence of unauthorized access/execution?"}
+  G -->|Unclear| H["Triage with owner, deadline, and hypotheses to test"]
+  H --> I["Gather target host logs, PCAP, identity, change tickets"]
   I --> G
-  G -->|Có hoặc nghi ngờ đáng tin với tác động lớn| J["Mở hoặc nâng security incident"]
-  J --> K["Xác định các bước nhảy, tài sản, tài khoản và phạm vi"]
-  K --> L["Bảo toàn bằng chứng và điều phối ngăn chặn theo runbook"]
-  L --> M["Cập nhật timeline, mức chắc chắn và biện pháp phòng ngừa"]
+  G -->|Yes or credible suspicion with high impact| J["Open or escalate security incident"]
+  J --> K["Identify hops, assets, accounts, and scope"]
+  K --> L["Preserve evidence and coordinate containment per runbook"]
+  L --> M["Update timeline, confidence, and preventive controls"]
 ~~~
 
-Thực hành theo các bước:
+Follow these steps:
 
-1. **Chốt khoảng thời gian và giả thuyết:** alert bắt đầu lúc nào? Đã có tín hiệu trước đó bao lâu? Tất cả timestamp nên quy đổi về UTC trong hệ thống phân tích, đồng thời giữ nguyên múi giờ của bản gốc.
-2. **Định danh nguồn và đích:** đối chiếu lease DHCP, NAT translation, CMDB, VPN/session, cloud instance ID, container ID theo *đúng thời điểm xảy ra*.
-3. **Tìm phiên làm điểm xuất phát:** đăng nhập bất thường, truy cập từ máy chưa từng đóng vai trò quản trị, hoạt động trên endpoint hoặc mốc xâm nhập ban đầu nếu đã biết.
-4. **Dựng các cạnh east-west:** nhóm theo bộ \`source → destination → protocol/port → timestamp\`, xác định kết nối mới, tập đích, lượt thử và lượt có phản hồi.
-5. **Tìm bằng chứng xác thực và hành động:** 4624/4625, Kerberos/NTLM, SSH, RDP, WinRM, service, file access, process creation. Kiểm tra sự khớp thời gian và định danh; tránh diễn giải “TCP accepted” thành “login success”.
-6. **Tiếp tục từ mỗi đích đã truy cập:** xét có phiên outbound mới bắt nguồn từ đích, tạo thành A → B → C hay không; tìm thêm nhánh song song.
-7. **Xác định mức ảnh hưởng:** tài sản trọng yếu, quyền tài khoản, dữ liệu, số phân đoạn, dấu hiệu persistence hoặc exfiltration; phân biệt đã xác minh với nghi ngờ.
-8. **Báo cáo và điều phối:** lưu chứng cứ, thông báo SOC/IR; đánh giá cô lập, thu hồi phiên/quyền, siết phân đoạn và bảo toàn khả năng phục hồi dịch vụ theo thẩm quyền.
+1. **Lock timeframe and hypothesis:** when did the alert begin? How far back do earlier signals go? Convert all timestamps to UTC in the analysis platform while keeping original timezone values intact.
+2. **Identify source and destination:** cross-check DHCP leases, NAT translations, CMDB, VPN/sessions, cloud instance IDs, and container IDs at the *exact time of occurrence*.
+3. **Locate the starting session:** unusual logins, access from a non-admin workstation, endpoint activity, or initial compromise point if known.
+4. **Construct east-west edges:** group by `source → destination → protocol/port → timestamp`, noting new relationships, target sets, attempts, and responses.
+5. **Gather authentication and execution evidence:** 4624/4625, Kerberos/NTLM, SSH, RDP, WinRM, services, file access, process creation. Verify alignment of time and identity; avoid reading "TCP accepted" as "login success".
+6. **Follow onward from each accessed target:** check for new outbound sessions originating from the target forming A → B → C; look for parallel branches.
+7. **Determine impact scope:** critical assets, account privileges, data exposure, number of segments, persistence or exfiltration indicators; distinguish verified facts from suspicions.
+8. **Report and coordinate:** preserve evidence, notify SOC/IR; evaluate isolation, session/privilege revocation, segmentation tightening, and service resilience per authority.
 
-### Sơ đồ quan hệ cần tái dựng
+### Relationship Graph to Reconstruct
 
 ~~~mermaid
 graph LR
-  U["WS-23\nMáy trạm bị nghi chiếm"] -->|"09:12 SMB/445 + auth"| A["APP-02\nỨng dụng nội bộ"]
-  U -->|"09:13 RDP/3389"| B["ADMIN-01\nMáy quản trị"]
-  A -->|"09:19 WinRM/5985"| C["DB-01\nCơ sở dữ liệu"]
-  B -->|"09:22 SSH/22"| D["BACKUP-01\nMáy sao lưu"]
+  U["WS-23\nSuspected compromised workstation"] -->|"09:12 SMB/445 + auth"| A["APP-02\nInternal application"]
+  U -->|"09:13 RDP/3389"| B["ADMIN-01\nAdmin host"]
+  A -->|"09:19 WinRM/5985"| C["DB-01\nDatabase"]
+  B -->|"09:22 SSH/22"| D["BACKUP-01\nBackup server"]
 ~~~
 
-Sơ đồ chỉ là ví dụ về **các cạnh được quan sát**. Để gọi A hay B là máy đã bị chiếm, phải bổ sung chứng cứ về phiên, tiến trình hoặc hành động trái phép ở các máy đó.
+This diagram illustrates only **observed edges**. Calling A or B compromised requires additional evidence of unauthorized sessions, processes, or actions on those hosts.
 
-## 7. Phân tích mẫu log mạng
+## 7. Analyzing Sample Network Logs
 
-Giả sử hệ thống SIEM chuẩn hóa flow, authentication và hoạt động trên máy. Dữ liệu minh họa sau dùng địa chỉ private nội bộ và thời gian có múi giờ.
+Suppose the SIEM normalizes flows, authentication, and host activity. The illustrative dataset below uses internal private addresses and timezone-aware timestamps.
 
-| Thời gian | Nguồn | Đích | Quan sát | Diễn giải ban đầu |
+| Time | Source | Destination | Observation | Initial Interpretation |
 |---|---|---|---|---|
-| 09:10:12 | 10.20.5.23 (WS-23) | 10.30.8.12 (APP-02) | TCP/445 established | Có phiên SMB; chưa xác minh đăng nhập |
-| 09:10:14 | WS-23 | APP-02 | Security 4624, type 3, tài khoản \`corp\\helpdesk2\` | Có đăng nhập qua mạng; cần xác minh tính hợp lệ |
-| 09:10:30 | APP-02 | APP-02 | System 7045: service mới ngoài thay đổi cho phép | Tăng mạnh mức nghi ngờ remote execution; kiểm tra origin |
-| 09:11:07 | 10.30.8.12 (APP-02) | 10.40.1.30 (DB-01) | TCP/5985, chưa có trong baseline | Xuất hiện cạnh mới APP-02 → DB-01 |
-| 09:11:09 | APP-02 | DB-01 | 4624 type 3 và log WinRM | Có phiên quản trị từ xa phù hợp với cạnh mạng |
-| 09:12:02 | DB-01 | 10.40.2.9 (BACKUP-01) | TCP/445 + log truy cập share mới | Có thêm bước đi; chưa chứng minh mã độc hoặc xâm nhập backup |
+| 09:10:12 | 10.20.5.23 (WS-23) | 10.30.8.12 (APP-02) | TCP/445 established | SMB session present; login unverified |
+| 09:10:14 | WS-23 | APP-02 | Security 4624, type 3, account `corp\helpdesk2` | Network logon observed; verify legitimacy |
+| 09:10:30 | APP-02 | APP-02 | System 7045: new service outside approved changes | Strongly raises suspicion of remote execution; check origin |
+| 09:11:07 | 10.30.8.12 (APP-02) | 10.40.1.30 (DB-01) | TCP/5985, absent from baseline | New edge APP-02 → DB-01 appeared |
+| 09:11:09 | APP-02 | DB-01 | 4624 type 3 and WinRM log | Remote management session matches network edge |
+| 09:12:02 | DB-01 | 10.40.2.9 (BACKUP-01) | TCP/445 + new share access log | Further hop observed; does not yet prove malware or backup compromise |
 
-**Phân tích:**
+**Analysis:**
 
-- Một đường đi thời gian có thể là **WS-23 → APP-02 → DB-01 → BACKUP-01**.
-- Tín hiệu mạnh nằm ở **quan hệ lần đầu**, tài khoản quản trị không phù hợp vai trò, **dịch vụ mới trên APP-02** và **chuỗi kết nối tiếp diễn**.
-- Cần xác minh tài khoản \`helpdesk2\` có đang thực hiện tác vụ hợp lệ, service mới do ai tạo và tiến trình nào tại APP-02 mở WinRM.
-- Không kết luận DB-01 hoặc BACKUP-01 đã bị chiếm chỉ dựa trên các dòng mạng; phải tìm bằng chứng ứng dụng và endpoint tại các đích.
+- A plausible chronological path is **WS-23 → APP-02 → DB-01 → BACKUP-01**.
+- Strong signals lie in **first-seen relationships**, an admin account misaligned with role, **new service creation on APP-02**, and the **continuing connection chain**.
+- Verify whether `helpdesk2` was executing an approved task, who created the new service, and which process on APP-02 opened WinRM.
+- Do not conclude DB-01 or BACKUP-01 were compromised solely from network entries; seek application and endpoint evidence on those targets.
 
-### Truy vấn 1 — Phát hiện một nguồn mở kết nối tới nhiều đích quản trị
+### Query 1 — Detecting One Source Connecting to Multiple Admin Targets
 
-Đây là **SQL khái niệm** trên bảng telemetry đã chuẩn hóa. Tên cột, phép chia khung thời gian và hàm SQL sẽ khác tùy SIEM hoặc cơ sở dữ liệu.
+This is **conceptual SQL** over a normalized telemetry table. Column names, time bucketing, and SQL functions vary by SIEM or database.
 
 ~~~sql
--- schema giả định: network_flows(ts, src_host, dst_host, dst_port, action)
+-- assumed schema: network_flows(ts, src_host, dst_host, dst_port, action)
 WITH admin_connections AS (
   SELECT
     FLOOR(EXTRACT(EPOCH FROM ts) / 600) AS window_10m,
@@ -251,13 +251,13 @@ HAVING COUNT(DISTINCT dst_host) >= 5
 ORDER BY distinct_targets DESC;
 ~~~
 
-**Ý nghĩa:** tìm *fan-out*, không xác nhận truy cập thành công. Sau khi tìm được nguồn bất thường, đối chiếu danh sách máy quét/quản trị được phép và xác thực đến từng đích.
+**Meaning:** detects *fan-out*, does not confirm successful access. Once an unusual source is flagged, cross-check approved scanners/admin hosts and authentication outcomes on each target.
 
-### Truy vấn 2 — Tìm quan hệ máy–máy lần đầu trong 30 ngày
+### Query 2 — Finding First-Time Host-to-Host Relationships in 30 Days
 
 ~~~sql
--- schema giả định: network_flows(ts, src_host, dst_host, dst_port, action)
--- giả sử :analysis_start là ngày bắt đầu phân tích
+-- assumed schema: network_flows(ts, src_host, dst_host, dst_port, action)
+-- assume :analysis_start is the start date of the analysis window
 WITH history AS (
   SELECT DISTINCT src_host, dst_host, dst_port
   FROM network_flows
@@ -281,12 +281,12 @@ LEFT JOIN history h
 WHERE h.src_host IS NULL;
 ~~~
 
-Các quan hệ mới được tìm ra nên được xếp hạng theo vai trò máy nguồn/đích, mức đặc quyền, thời điểm và kết quả xác thực. Việc không có log trong 30 ngày có thể do hệ thống mới, mất log hoặc lượng traffic quá thấp; **“first seen” là thuộc tính của dữ liệu đang có**, không phải khẳng định trong lịch sử chưa từng xảy ra.
+Newly discovered edges should be ranked by source/destination host roles, privilege tiers, timing, and authentication outcomes. Absence of logs in the prior 30 days could reflect a new system, log loss, or very infrequent traffic; **"first seen" is a property of available data**, not proof it never occurred historically.
 
-### Truy vấn 3 — Trích xuất kết nối từ PCAP bằng Wireshark/TShark
+### Query 3 — Extracting Connections from PCAP via Wireshark/TShark
 
 ~~~bash
-# Phân tích offline một PCAP đã thu thập hợp lệ; không đụng tới mạng trực tiếp.
+# Analyze a lawfully collected PCAP offline; never touch live network traffic.
 tshark -r incident.pcapng \
   -Y "tcp.port == 445 || tcp.port == 3389 || tcp.port == 5985 || tcp.port == 5986 || tcp.port == 22" \
   -T fields \
@@ -294,113 +294,113 @@ tshark -r incident.pcapng \
   -e tcp.srcport -e tcp.dstport -e tcp.flags.syn -e tcp.flags.ack
 ~~~
 
-Bộ lọc trên giúp định vị phiên cần xem, **không tự phân loại lateral movement**. Với SMB, RDP, SSH hoặc WinRM qua TLS, dữ liệu ứng dụng có thể được bảo vệ bằng mã hóa; analyst thường cần log xác thực và endpoint. Nếu môi trường dùng IPv6, bổ sung các trường và filter IPv6; nếu giao thức chạy ở cổng khác, sử dụng dấu hiệu giao thức hoặc log tương ứng.
+This filter locates sessions to inspect; **it does not classify lateral movement on its own**. When SMB, RDP, SSH, or WinRM runs over TLS/encryption, application payloads are protected; analysts typically need authentication and endpoint logs. If the environment uses IPv6, add IPv6 fields and filters; if protocols run on non-standard ports, inspect protocol dissectors or corresponding logs.
 
-### Truy vấn 4 — Tương quan định danh, đăng nhập và flow
+### Query 4 — Correlating Identity, Logins, and Flows
 
-Có thể biểu diễn một detector theo logic:
+A detector logic can be expressed as:
 
 ~~~text
-Trong cửa sổ 15 phút:
-  (1) Host nguồn không thuộc danh sách máy quản trị
-  (2) Có kết nối mới sang >= 3 host qua dịch vụ điều khiển từ xa
-  (3) Tại >= 1 host đích có đăng nhập thành công
-  (4) Có thêm một trong các dấu hiệu:
-      - tài khoản không thường dùng trên host đích
-      - service/process mới bất thường tại host đích
-      - đích bắt đầu kết nối sang host thứ ba
-      - lưu lượng vượt vùng mạng được phép
-=> Tạo case ưu tiên cao để analyst kiểm tra.
+Within a 15-minute window:
+  (1) Source host is not on the approved admin-host list
+  (2) New connections opened to >= 3 hosts over remote-admin services
+  (3) Successful login recorded on >= 1 target host
+  (4) At least one additional signal is present:
+      - account rarely or never seen on target host
+      - unusual new service/process created on target host
+      - target host initiates connections onward to a third host
+      - traffic crosses unauthorized network segment boundaries
+=> Generate high-priority case for analyst review.
 ~~~
 
-Các con số chỉ là **giá trị khởi đầu minh họa**. Mỗi môi trường phải điều chỉnh theo baseline và yêu cầu phát hiện. Ngưỡng quá thấp sẽ gây nhiễu; ngưỡng quá cao sẽ bỏ sót kẻ tấn công di chuyển chậm qua một đích.
+These numbers are **illustrative starting thresholds**. Every environment must tune them to its baseline and detection goals. Thresholds too low cause alert fatigue; thresholds too high miss slow attackers moving one host at a time.
 
-## 8. Case study: phát hiện di chuyển ngang từ máy trạm lên máy chủ
+## 8. Case Study: Detecting Lateral Movement from Workstation to Servers
 
-### Bối cảnh
+### Context
 
-Doanh nghiệp có ba vùng mạng:
+An enterprise has three network zones:
 
-- \`10.20.5.0/24\`: máy trạm của nhân viên.
-- \`10.30.8.0/24\`: máy chủ ứng dụng nội bộ.
-- \`10.40.1.0/24\`: cơ sở dữ liệu và hệ thống trọng yếu.
+- `10.20.5.0/24`: employee workstations.
+- `10.30.8.0/24`: internal application servers.
+- `10.40.1.0/24`: databases and critical systems.
 
-Quản trị từ xa qua RDP/WinRM đến máy chủ được thiết kế đi qua jump host, nhưng có một rule firewall cũ cho phép một số kết nối trực tiếp từ VLAN người dùng.
+Remote administration via RDP/WinRM to servers is designed to traverse a jump host, yet a legacy firewall rule still permits certain direct connections from the user VLAN.
 
-SOC nhận cảnh báo từ flow analytics: \`WS-23\` mở các phiên TCP/445 đến 7 máy ứng dụng trong 6 phút, trong khi baseline tháng trước chỉ truy cập file server. Một số máy từ chối kết nối; một máy \`APP-02\` có phiên TCP hoàn chỉnh.
+The SOC receives a flow analytics alert: `WS-23` opened TCP/445 sessions to 7 application servers within 6 minutes, whereas its prior-month baseline showed only file-server access. Several hosts refused connections; one host `APP-02` completed a full TCP session.
 
-### Từng bước phân tích
+### Step-by-Step Analysis
 
-**Bước 1 — Xác minh nguồn:** ánh xạ \`10.20.5.23\` vào \`WS-23\` theo DHCP tại thời gian xảy ra. Kiểm tra VPN và EDR để tránh nhầm với tài khoản dùng laptop khác.
+**Step 1 — Verify source:** map `10.20.5.23` to `WS-23` via DHCP at event time. Check VPN and EDR to avoid confusing it with another user/laptop.
 
-**Bước 2 — Tách quét với truy cập:** log firewall cho thấy nhiều đích không có phiên thành công. Trên \`APP-02\`, Windows Security có logon type 3 với tài khoản có quyền quản trị máy và không có change ticket liên quan.
+**Step 2 — Separate scanning from access:** firewall logs show multiple targets had no completed sessions. On `APP-02`, Windows Security logs show logon type 3 using an account with local admin rights and no associated change ticket.
 
-**Bước 3 — Kiểm tra tác động trên đích:** log System 7045 ghi nhận dịch vụ mới; EDR cho thấy tiến trình phục vụ service sinh lệnh quản trị. Tên service hoặc đường dẫn riêng lẻ có thể trùng với công cụ hợp lệ, vì vậy SOC kiểm tra hash, tài khoản tạo, mốc thời gian và chủ hệ thống.
+**Step 3 — Check impact on target:** System log 7045 records a new service; EDR shows the service process spawning administrative commands. Service names or paths alone can match legitimate tools, so the SOC inspects file hashes, creator account, timestamps, and system owner.
 
-**Bước 4 — Tìm pivot:** flow cho thấy \`APP-02\` gọi WinRM sang \`DB-01\` vài phút sau. Log WinRM và logon trên \`DB-01\` ghi nhận phiên cùng thời điểm. Tại đây, không có bằng chứng thực thi độc hại hay truy cập dữ liệu bất thường.
+**Step 4 — Hunt for pivots:** flows show `APP-02` calling WinRM to `DB-01` minutes later. WinRM and logon logs on `DB-01` record a session at the same time. On `DB-01`, no malicious execution or anomalous data access is evidenced yet.
 
-**Bước 5 — Ra quyết định:** chuỗi xác thực trái thẩm quyền, thực thi từ xa và pivot đủ cơ sở để mở **suspected/confirmed security incident** theo mức xác minh của tổ chức. Phạm vi xác nhận bao gồm hành vi trên \`WS-23\`, \`APP-02\` và kết nối/phiên vào \`DB-01\`; mức độ kiểm soát thực tế của \`DB-01\` còn cần điều tra.
+**Step 5 — Decide:** unauthorized authentication, remote execution, and pivoting provide grounds to open a **suspected/confirmed security incident** per organizational verification tiers. Confirmed scope covers activity on `WS-23`, `APP-02`, and the connection/session into `DB-01`; the degree of actual control over `DB-01` remains under investigation.
 
-**Bước 6 — Ứng phó:** theo thẩm quyền và runbook, đội ứng phó lưu log/PCAP, cô lập điểm xuất phát hoặc ngắt phiên nguy hiểm nếu thích hợp, bảo vệ tài khoản liên quan, rà kiểm các máy trong đường đi và khắc phục rule phân đoạn cho phép truy cập trái dự kiến.
+**Step 6 — Respond:** per authority and runbook, responders preserve logs/PCAP, isolate the origin or terminate risky sessions where appropriate, secure involved accounts, audit all hosts along the path, and remediate the segmentation rule permitting unintended direct access.
 
-### Vì sao đây là tín hiệu tốt hơn một cảnh báo SMB đơn lẻ?
+### Why Is This Better Than a Standalone SMB Alert?
 
-Cảnh báo đã liên kết được **mẫu fan-out → đăng nhập thành công bất thường → service mới → phiên quản trị từ đích sang máy khác**. Đây là mối quan hệ thời gian, danh tính và hành vi. Tuy nhiên, không nên tự suy ra đánh cắp dữ liệu, chiếm toàn bộ mạng hoặc danh tính kẻ tấn công nếu thiếu chứng cứ tương ứng.
+The alert chained **fan-out pattern → unusual successful login → new service → remote admin session from target to another host**. That links timing, identity, and behavior. Still, do not infer data theft, total network compromise, or attacker identity without matching evidence.
 
-## 9. Giảm dương tính giả mà không đánh mất độ nhạy
+## 9. Reducing False Positives Without Losing Sensitivity
 
-| Hoạt động hợp lệ có thể giống lateral movement | Cách xác minh | Điều chỉnh detector |
+| Benign Activity That Resembles Lateral Movement | How to Verify | Detector Tuning |
 |---|---|---|
-| Triển khai phần mềm, patching, orchestration | Danh sách server được ủy quyền, change ticket, khung giờ, service account | Đưa nguồn/identity đúng vai trò vào baseline theo phạm vi, không bỏ qua mọi hành vi từ đó |
-| Quét lỗ hổng, kiểm kê tài sản | Job ID, lịch scan, IP scanner, chữ ký ứng dụng | Gắn nhãn hoạt động đã phê duyệt; báo riêng nếu vượt phạm vi hoặc nguồn bất thường |
-| Backup và phục hồi | Dịch vụ backup, đích, lịch và kích thước lưu lượng | Baseline theo khung giờ và nhóm máy, phát hiện hành vi mới ở máy backup |
-| Quản trị qua jump host/bastion | Bastion audit, tài khoản, session recording, phiếu yêu cầu | Xếp hạng cao phiên đi vòng jump host hoặc dùng principal mới |
-| Tác vụ hàng loạt với service account | Công việc định kỳ, máy thực thi, vault và chính sách quyền | Theo dõi đích mới, giờ mới, hành vi khác công việc thường lệ |
-| Ứng dụng nội bộ truy cập SMB hoặc API | Chủ ứng dụng, dependency map, release/deployment | So sánh với sơ đồ phụ thuộc và trạng thái phát hành |
+| Software deployment, patching, orchestration | Authorized server list, change tickets, maintenance window, service account | Baseline scoped source/identity roles instead of suppressing all activity from them |
+| Vulnerability scanning, asset inventory | Job ID, scan schedule, scanner IP, app signature | Tag approved activity; alert separately if out of scope or from unexpected source |
+| Backup and recovery | Backup service, targets, schedule, traffic volume | Baseline by time window and host group; detect new behavior on backup hosts |
+| Admin via jump host/bastion | Bastion audit, account, session recording, request ticket | Rank higher any sessions bypassing jump host or using new principals |
+| Batch jobs with service accounts | Scheduled jobs, execution host, vault, privilege policy | Monitor new targets, unusual hours, or actions outside routine job profile |
+| Internal apps calling SMB or APIs | App owner, dependency map, release/deployment | Compare against dependency graph and release state |
 
-Ba nguyên tắc chính:
+Three core principles:
 
-1. **Dùng allowlist có phạm vi:** cho phép theo cặp \`principal + source role + destination scope + protocol + timeframe\`; không loại trừ toàn bộ một subnet, tài khoản hoặc jump host.
-2. **Tách quan sát và xác nhận:** “SMB thành công” có thể chỉ là bắt tay TCP; “4624 thành công” chưa nói lệnh quản trị hay mã độc đã chạy.
-3. **Phát hiện cả hành vi chậm:** rule theo cửa sổ 5–15 phút cần bổ sung phân tích 24 giờ, nhiều ngày và các cạnh hiếm cho đối tượng âm thầm di chuyển qua ít máy.
+1. **Use scoped allowlists:** allow by `principal + source role + destination scope + protocol + timeframe`; never exclude an entire subnet, account, or jump host globally.
+2. **Separate observation from confirmation:** "SMB succeeded" may be just a TCP handshake; "4624 succeeded" does not say admin commands or malware ran.
+3. **Detect slow-and-low behavior:** pair 5–15 minute rules with 24-hour, multi-day, and rare-edge analytics to catch adversaries moving slowly across few hosts.
 
-Có thể dùng điểm rủi ro cho từng chuỗi, ví dụ:
+Risk scoring can prioritize sequences, for example:
 
 ~~~text
-+2: máy nguồn là workstation, không nằm trong nhóm quản trị
-+2: nhiều đích mới qua giao thức quản trị
-+3: xác thực thành công bằng tài khoản đặc quyền không thường dùng
-+4: tạo service hoặc thực thi từ xa bất thường trên đích
-+3: đích vừa được truy cập trở thành nguồn tới máy thứ ba
-+3: vượt ranh giới phân đoạn tới tài sản trọng yếu
--2: có change ticket hợp lệ khớp nguồn, danh tính, phạm vi và thời gian
++2: source host is a workstation, outside admin groups
++2: multiple new destinations over administrative protocols
++3: successful auth with privileged account unusual on target
++4: anomalous service creation or remote execution on target
++3: newly accessed target becomes source to a third host
++3: crosses segmentation boundary to critical asset
+-2: valid change ticket matches source, identity, scope, and time
 ~~~
 
-Bảng điểm chỉ là thiết kế minh họa. Điểm số không tự chứng minh hành vi ác ý; đặc biệt, **một change ticket không xóa bỏ chứng cứ xâm nhập** nếu hành vi thực tế nằm ngoài phạm vi đã duyệt.
+This scoring table is solely an illustrative design. Scores do not prove malicious intent; crucially, **a change ticket does not erase evidence of compromise** if actual actions fall outside approved scope.
 
-## 10. Giới hạn trong môi trường mã hóa, cloud và mạng hiện đại
+## 10. Limitations in Encrypted, Cloud, and Modern Networks
 
-- **SMB encryption, SSH, RDP, WinRM qua HTTPS:** PCAP có thể nhìn thấy metadata phiên nhưng không thấy lệnh hoặc nội dung. Dùng host logs, PAM, session audit và EDR bổ sung.
-- **Overlay, container, service mesh:** IP gốc của pod hoặc workload có thể bị che bởi node, sidecar, SNAT; cần liên kết Kubernetes audit, workload identity và network policy logs.
-- **Cloud control plane:** truy cập và thay đổi quyền có thể diễn ra qua API HTTPS, không xuất hiện như kết nối SSH/SMB truyền thống.
-- **East-west traffic bị thiếu:** một sensor ở internet gateway có thể hoàn toàn không thấy lưu lượng trong cùng VLAN/VPC; bố trí sensor hoặc flow export đúng vị trí.
-- **Log không đồng bộ thời gian:** khi hệ thống lệch vài phút, thứ tự A → B → C có thể bị đảo; luôn ghi clock offset và độ chính xác của timestamp.
-- **Không thể kết luận sự vắng mặt:** thiếu log không chứng minh rằng không có lateral movement. Báo cáo cần tách “không quan sát thấy” với “đã loại trừ”.
+- **Encrypted SMB, SSH, RDP, WinRM over HTTPS:** PCAPs show session metadata, not commands or content. Supplement with host logs, PAM, session audits, and EDR.
+- **Overlays, containers, service mesh:** original pod or workload IPs may be hidden by nodes, sidecars, or SNAT; correlate Kubernetes audits, workload identities, and network policy logs.
+- **Cloud control plane:** access and privilege changes can happen via HTTPS APIs rather than traditional SSH/SMB connections.
+- **Missing east-west traffic:** a sensor at the Internet gateway may see zero traffic within a VLAN/VPC; place sensors or flow exporters appropriately.
+- **Unsynchronized log clocks:** when systems drift by minutes, A → B → C ordering can invert; always record clock offsets and timestamp accuracy.
+- **Cannot prove absence:** missing logs do not prove lateral movement did not occur. Reports must separate "not observed" from "ruled out".
 
-Khi đề xuất kiến trúc phòng vệ, kết hợp **phân đoạn/microsegmentation**, nguyên tắc least privilege, xác thực mạnh, jump host, hạn chế giao thức quản trị, bảo vệ DNS và lưu log tập trung. Detection kiểm tra xem các lớp bảo vệ có bị vượt qua; firewall/VPN/IDS/IPS giảm mặt tấn công và cung cấp ngữ cảnh cho điều tra.
+When recommending defensive architecture, combine **segmentation/microsegmentation**, least privilege, strong authentication, jump hosts, restricted admin protocols, DNS protection, and centralized logging. Detection checks whether preventive layers were bypassed; firewalls/VPNs/IDS/IPS shrink the attack surface and provide investigative context.
 
-## 11. Thu thập và bảo toàn chứng cứ
+## 11. Collecting and Preserving Evidence
 
-Để một phát hiện hỗ trợ điều tra lại được:
+To make a finding reproducible:
 
-1. **Giữ nguồn dữ liệu và tính toàn vẹn:** lưu bản gốc log/PCAP hoặc bản export có metadata, hash và ghi nhận người thực hiện, thời điểm, nơi lưu; hạn chế sửa file sau thu thập.
-2. **Ghi chính xác điểm quan sát:** tên sensor, interface, network tap/SPAN, VPC mirror, network zone; ghi thời gian đồng hồ, tỷ lệ drop/sampling và tình trạng capture.
-3. **Thu thập có giới hạn hợp lý:** chọn phạm vi thời gian, IP/asset, loại log liên quan; tôn trọng phân quyền, dữ liệu cá nhân và chính sách lưu giữ.
-4. **Giữ khả năng nối nguồn–đích:** bảo toàn DHCP lease, NAT mapping, cloud ENI/instance mapping, DNS, hostname và identity ở thời điểm liên quan.
-5. **Xây dựng timeline có nguồn dẫn:** mỗi quan sát ghi \`timestamp | source | destination | principal | evidence_ref | observation | confidence\`; tách giả thuyết khỏi chứng cứ.
-6. **Nhận diện điểm mù:** sensor không thấy hết mạng, log chưa bật, tài khoản dùng chung, phiên mã hóa; ghi chúng trong kết luận và đề xuất bổ sung.
+1. **Preserve data sources and integrity:** save raw logs/PCAPs or exports with metadata, hashes, collector, timestamp, and storage location; restrict edits post-collection.
+2. **Record exact observation points:** sensor name, interface, network TAP/SPAN, VPC mirror, network zone; record clock state, drop/sampling rates, and capture health.
+3. **Collect within reasonable bounds:** scope time ranges, IPs/assets, and relevant log types; respect access controls, personal data rules, and retention policies.
+4. **Preserve source–destination linkage:** retain DHCP leases, NAT mappings, cloud ENI/instance mappings, DNS, hostnames, and identities at the relevant timestamps.
+5. **Build a cited timeline:** each observation records `timestamp | source | destination | principal | evidence_ref | observation | confidence`; separate hypotheses from evidence.
+6. **Document blind spots:** incomplete sensor coverage, unenabled logging, shared accounts, encrypted sessions; state them in conclusions and remediation plans.
 
-Ví dụ bản ghi tối thiểu cho một bước nhảy:
+Minimum example record for one hop:
 
 ~~~yaml
 edge_id: "edge-03"
@@ -422,33 +422,33 @@ authentication:
 related_evidence:
   - "flow-uid-abcd"
   - "winrm-log-008"
-interpretation: "Ứng viên bước di chuyển ngang; kiểm tra quyền và tính hợp lệ"
+interpretation: "Candidate lateral movement step; verify authorization and legitimacy"
 confidence: "medium"
 ~~~
 
-Bản ghi ví dụ không chứa mật khẩu, token, bí mật vận hành hoặc nội dung nhạy cảm của phiên.
+The sample record contains no passwords, tokens, operational secrets, or sensitive session payloads.
 
-## 12. Checklist cho SOC, NOC và đội điều tra
+## 12. Checklist for SOC, NOC, and Investigative Teams
 
-- [ ] Đã xác định danh tính tài sản nguồn/đích đúng theo thời gian và xử lý NAT/DHCP/VPN chưa?
-- [ ] Đã đánh giá **vai trò**, **quan hệ nền** và **phân đoạn mạng** của hai phía chưa?
-- [ ] Có fan-out, nhiều đích mới, nhiều đăng nhập, di chuyển giữa subnet hoặc chuỗi A → B → C không?
-- [ ] Đã kiểm tra kết quả xác thực trên **máy đích**, không chỉ TCP established hay firewall allow chưa?
-- [ ] Đã tìm dấu vết service, process, WMI/WinRM, SSH, RDP hoặc truy cập share sau kết nối chưa?
-- [ ] Đã kiểm tra change ticket, patching, scanner, backup và bastion audit liên quan chưa?
-- [ ] Đã khoanh phạm vi tài sản, danh tính đặc quyền và tài sản trọng yếu chưa?
-- [ ] Đã lưu log/PCAP, mapping định danh, timeline và các giới hạn quan sát chưa?
-- [ ] Có chủ sở hữu case, mức độ ưu tiên, mốc cập nhật và tiêu chí nâng thành security incident chưa?
-- [ ] Các hành động cô lập, thu hồi quyền, chỉnh ACL hoặc khôi phục có được điều phối để tránh làm mất chứng cứ hay gây gián đoạn không?
+- [ ] Identified source/destination asset identities accurately in time, resolving NAT/DHCP/VPN?
+- [ ] Assessed **roles**, **baseline relationships**, and **network segmentation** on both sides?
+- [ ] Checked for fan-out, new targets, multiple logins, cross-subnet movement, or A → B → C chains?
+- [ ] Checked authentication outcomes on the **target host**, not merely TCP established or firewall allow?
+- [ ] Searched for service, process, WMI/WinRM, SSH, RDP, or share-access traces post-connection?
+- [ ] Checked relevant change tickets, patching, scanners, backups, and bastion audits?
+- [ ] Scoped affected assets, privileged identities, and critical systems?
+- [ ] Preserved logs/PCAPs, identity mappings, timeline, and observation limits?
+- [ ] Assigned case owner, priority, update cadence, and criteria for escalating to a security incident?
+- [ ] Coordinated isolation, credential revocation, ACL edits, or recovery to avoid destroying evidence or causing outages?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao 20 kết nối TCP/445 từ một máy trạm đến nhiều máy chủ chưa đủ kết luận lateral movement? Bạn sẽ thu thập thêm hai loại chứng cứ gì?
-2. Phân biệt tín hiệu *fan-out* và *multi-hop*. Mỗi loại dễ bị nhầm với hoạt động quản trị hợp lệ nào?
-3. Trong Active Directory, log 4769 trên DC và 4624 type 3 trên máy đích đóng vai trò khác nhau thế nào khi dựng một bước nhảy?
-4. Tại sao kết nối WinRM trên port 5985 từ APP-02 sang DB-01 không chứng minh được APP-02 đã bị chiếm quyền điều khiển?
-5. Nếu VPC Flow Logs không cung cấp tên người dùng, bạn phải kết hợp thêm loại log nào để xác định principal thực hiện các thay đổi quản trị?
-6. Nêu ba điểm mù thường gặp khi phân tích PCAP trong môi trường có TLS, overlay và NAT.
-7. Hãy đề xuất detector phát hiện cả trường hợp kẻ tấn công đi chậm qua chỉ hai máy trong một ngày; bạn sẽ giảm dương tính giả ra sao?
+1. Why are 20 TCP/445 connections from a workstation to multiple servers insufficient to conclude lateral movement? What two additional types of evidence would you collect?
+2. Distinguish *fan-out* and *multi-hop* signals. Which legitimate administrative tasks can each be confused with?
+3. In Active Directory, how do Event 4769 on the DC and Event 4624 type 3 on the target host play different roles when reconstructing a hop?
+4. Why does a WinRM connection on port 5985 from APP-02 to DB-01 not prove APP-02 was compromised?
+5. If VPC Flow Logs lack usernames, which additional logs must you combine to identify the principal executing administrative changes?
+6. Name three common blind spots when analyzing PCAPs in environments with TLS, overlays, and NAT.
+7. Propose a detector that catches an attacker moving slowly across only two hosts in a single day; how would you keep false positives low?
 
-**Điểm cần nhớ:** Phát hiện lateral movement qua network là công việc **liên kết nhiều bằng chứng**: một đường kết nối mới, một danh tính không phù hợp, một phiên xác thực thành công và một hành động từ xa đáng nghi. Chỉ khi ghép các cạnh theo thời gian và xác minh tại đích, đội điều tra mới có thể dựng được đường di chuyển, mức độ ảnh hưởng và cơ sở để ứng phó.
+**Key takeaway:** Detecting lateral movement over the network is a practice of **linking multiple pieces of evidence**: a new connection path, an unexpected identity, a successful authentication, and suspicious remote execution. Only by chaining edges chronologically and verifying on the targets can investigators map the movement path, assess impact, and establish grounds for response.

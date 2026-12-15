@@ -1,59 +1,59 @@
-# Truy vết hostname, IP và certificate trong điều tra số trên mạng
+# Tracing Hostnames, IPs, and Certificates in Network Forensics
 
-Một SOC nhận cảnh báo máy chủ ứng dụng gửi nhiều kết nối TLS đến địa chỉ IP chưa có trong dependency inventory. Trong PCAP chỉ thấy địa chỉ nguồn, IP đích, cổng 443 và vài thông tin handshake. Người điều tra tra IP rồi thấy một nhà cung cấp CDN, kiểm tra DNS hiện tại thì một hostname lạ đang trỏ đến IP đó, trong khi công cụ tìm certificate lại trả nhiều tên miền khác nhau. **Có thể kết luận hostname lạ là đích truy cập thực tế, chủ sở hữu IP là kẻ tấn công và mọi domain trong certificate đều liên quan đến sự cố không?**
+A SOC receives an alert that an application server is sending numerous TLS connections to an IP address not listed in the dependency inventory. The PCAP shows only source address, destination IP, port 443, and a few handshake details. The investigator looks up the IP and finds a CDN provider, checks current DNS to see an unfamiliar hostname pointing to that IP, while a certificate lookup tool returns multiple unrelated domains. **Can one conclude that the unfamiliar hostname was the actual destination accessed, that the IP owner is the attacker, and that every domain in the certificate is tied to the incident?**
 
-**Không thể kết luận như vậy chỉ từ một ánh xạ tĩnh.** Trong mạng hiện đại, quan hệ giữa **hostname ↔ DNS response ↔ IP ↔ TLS endpoint ↔ certificate ↔ workload/user** là quan hệ **phụ thuộc thời điểm, điểm quan sát và cơ chế chia sẻ hạ tầng**. Cloud load balancer, CDN, NAT, DNS split-horizon, IPv6, virtual hosting, QUIC và TLS 1.3 đều có thể làm bằng chứng trông khác kỳ vọng.
+**No such conclusion can be drawn from a single static mapping.** In modern networks, the relationship between **hostname ↔ DNS response ↔ IP ↔ TLS endpoint ↔ certificate ↔ workload/user** is **dependent on time, vantage point, and shared-infrastructure mechanisms**. Cloud load balancers, CDNs, NAT, split-horizon DNS, IPv6, virtual hosting, QUIC, and TLS 1.3 can all make evidence appear different from expectations.
 
-Bài học này hướng dẫn cách **truy vết và tương quan nhiều nguồn chứng cứ** nhằm trả lời những câu hỏi cụ thể:
+This lesson explains how to **trace and correlate multiple evidence sources** to answer specific questions:
 
-- Hostname nào được client hỏi hoặc có ý định kết nối?
-- Resolver đã trả lời IP nào **tại thời điểm sự cố**?
-- Flow từ workload nào đã kết nối tới IP:port nào, trước/sau NAT?
-- Client đã đề nghị hostname nào trong TLS SNI, nếu có và nếu quan sát được?
-- Server đã trình bày certificate nào, chứng chỉ đó chứa những danh tính nào và có xác minh được không?
-- Các dấu vết này chứng minh điều gì, **chưa chứng minh điều gì**, và phải bổ sung nguồn nào?
+- Which hostname did the client query or intend to connect to?
+- Which IP did the resolver return **at the time of the incident**?
+- A flow from which workload connected to which IP:port, before/after NAT?
+- Which hostname did the client propose in TLS SNI, if any and if observable?
+- Which certificate did the server present, which identities does that certificate contain, and could it be verified?
+- What do these traces prove, **what do they fail to prove**, and which additional sources are needed?
 
-Chủ đề thuộc chương **Điều tra số trên mạng** của module **SECURITY_NETWORK_SECURITY**, gắn với bảo vệ DNS, TLS/PKI, firewall, VPN, phân đoạn mạng, IDS/IPS, network telemetry, packet capture, cloud và ứng phó sự cố.
+This topic belongs to the **Network Forensics** chapter of the **SECURITY_NETWORK_SECURITY** module, connecting DNS protection, TLS/PKI, firewalls, VPNs, network segmentation, IDS/IPS, network telemetry, packet capture, cloud, and incident response.
 
-> **Nguyên tắc quan trọng:** **Một hostname, một IP hay một certificate không tự định danh kẻ tấn công.** Chỉ đưa ra kết luận ở mức bằng chứng cho phép, ghi rõ thời gian, vantage point, nguồn dữ liệu và các cách giải thích thay thế.
+> **Key Principle:** **A hostname, an IP, or a certificate does not by itself identify an attacker.** Draw conclusions only to the extent the evidence supports, clearly recording timestamps, vantage points, data sources, and alternative explanations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ quan hệ nhiều–nhiều và biến đổi theo thời gian giữa **hostname, DNS records, IP, TLS SNI và certificate**.
-2. Phân biệt **hostname được truy vấn**, **DNS answer**, **hostname trong URL/HTTP Host**, **TLS SNI** và **Subject Alternative Name (SAN)**.
-3. Thu thập bằng chứng từ **resolver logs, authoritative DNS, passive DNS, endpoint DNS cache, network flows, proxy, TLS logs, certificate inventory và Certificate Transparency (CT)** theo đúng phạm vi.
-4. Giải thích vì sao **PTR/reverse DNS, ASN, WHOIS/RDAP, cùng IP, cùng certificate hoặc trùng CA issuer** không tự chứng minh quan hệ sở hữu hay actor attribution.
-5. Đọc đúng certificate **subject/SAN, issuer, serial, validity, key usage/EKU, public key/SPKI, SHA-256 fingerprint và chain**.
-6. Hiểu giới hạn quan sát **TLS 1.2 so với TLS 1.3, ECH, QUIC/HTTP/3, session resumption, proxy và mTLS**.
-7. Dựng **timeline và correlation graph** nối DNS → flow → TLS → application → workload/identity với confidence và chain of custody.
-8. Dùng các lệnh **chỉ đọc và ví dụ lab** để kiểm tra DNS, certificate và PCAP mà không mở rộng giám sát ngoài quyền.
-9. Đánh giá IOC và threat intelligence bằng **time window, shared infrastructure, false positives, lifecycle changes và privacy**.
-10. Viết báo cáo forensics có thể kiểm chứng, liệt kê giới hạn và đề xuất kiểm soát/điều tra tiếp.
+1. Diagram the many-to-many, time-varying relationships among **hostnames, DNS records, IPs, TLS SNI, and certificates**.
+2. Distinguish **queried hostname**, **DNS answer**, **hostname in URL/HTTP Host**, **TLS SNI**, and **Subject Alternative Name (SAN)**.
+3. Collect evidence from **resolver logs, authoritative DNS, passive DNS, endpoint DNS caches, network flows, proxies, TLS logs, certificate inventories, and Certificate Transparency (CT)** within authorized scope.
+4. Explain why **PTR/reverse DNS, ASN, WHOIS/RDAP, shared IP, shared certificate, or shared CA issuer** do not automatically prove ownership or actor attribution.
+5. Correctly read certificate **subject/SAN, issuer, serial, validity, key usage/EKU, public key/SPKI, SHA-256 fingerprint, and chain**.
+6. Understand observability differences between **TLS 1.2 vs. TLS 1.3, ECH, QUIC/HTTP/3, session resumption, proxies, and mTLS**.
+7. Construct a **timeline and correlation graph** linking DNS → flow → TLS → application → workload/identity with confidence levels and chain of custody.
+8. Use **read-only commands and lab examples** to inspect DNS, certificates, and PCAPs without expanding monitoring beyond authorization.
+9. Evaluate IOCs and threat intelligence using **time windows, shared infrastructure, false positives, lifecycle changes, and privacy**.
+10. Write verifiable forensic reports listing limitations and recommending controls/next investigative steps.
 
-## 2. Trước tiên: ta đang truy vết loại danh tính nào?
+## 2. First: What Kind of Identity Are We Tracing?
 
-| Dấu vết | Ý nghĩa khi quan sát | Không tự chứng minh |
+| Trace | Meaning When Observed | Does Not By Itself Prove |
 |---|---|---|
-| **FQDN/hostname** | Tên mà một ứng dụng, người dùng hoặc resolver nhắc đến | Server nào thực sự nhận request hoặc ai sở hữu nội dung |
-| **DNS QNAME/QTYPE** | Tên và kiểu bản ghi mà client/resolver truy vấn | Kết nối đã diễn ra hay client đã dùng DNS answer đó |
-| **DNS answer** | Địa chỉ/alias được trả theo thời điểm và resolver | IP vẫn giống ở thời điểm khác, hoặc toàn bộ traffic đi qua IP ấy |
-| **Destination IP:port** | Đích network tại một capture point | Hostname/virtual host thực hoặc URL đã gọi |
-| **TLS SNI** | Tên server client khai báo trong handshake khi có/quan sát được | Hostname đã được server xác thực hoặc user thực là ai |
-| **Certificate SAN** | Tên DNS/IP mà certificate yêu cầu được xác thực khi có trust validation phù hợp | Tất cả tên đó cùng đang phục vụ tại một IP |
-| **Certificate fingerprint** | Digest của DER certificate cụ thể | Chủ vận hành không thay đổi hoặc cert đang được deploy ở thời điểm khác |
-| **SPKI/public key hash** | Dấu vết public key của một certificate/key pair | Một tổ chức hay actor duy nhất sở hữu key đó trong mọi bối cảnh |
-| **HTTP Host / :authority** | Tên virtual host ở HTTP layer nếu quan sát được | Được client gửi trung thực hoặc backend đã cho phép truy cập |
-| **Cloud account/workload ID** | Danh tính infrastructure/workload từ inventory/audit | Một hành động là do người hợp lệ hay attacker điều khiển credential |
+| **FQDN/hostname** | Name referenced by an application, user, or resolver | Which server actually received the request or who owns the content |
+| **DNS QNAME/QTYPE** | Name and record type queried by a client/resolver | That a connection occurred or that the client used that DNS answer |
+| **DNS answer** | Address/alias returned for a specific time and resolver | That the IP remains the same at another time, or that all traffic went to that IP |
+| **Destination IP:port** | Network destination at a specific capture point | The actual hostname/virtual host or URL invoked |
+| **TLS SNI** | Server name declared by the client during handshake when present/observable | That the hostname was validated by the server or who the real user is |
+| **Certificate SAN** | DNS/IP identities the certificate claims to authenticate under proper trust validation | That all listed names are simultaneously served at one IP |
+| **Certificate fingerprint** | Digest of a specific DER certificate | That the operator has not changed or that the cert was deployed at another time |
+| **SPKI/public key hash** | Fingerprint of a certificate/key pair's public key | That a single organization or actor owns that key in all contexts |
+| **HTTP Host / :authority** | Virtual host name at the HTTP layer if observable | That the client sent it honestly or that the backend authorized access |
+| **Cloud account/workload ID** | Infrastructure/workload identity from inventory/audit | Whether an action was performed by a legitimate user or an attacker controlling credentials |
 
-**Tách danh tính định tuyến với danh tính an ninh**: hostname và IP hỗ trợ tìm đường tới endpoint; certificate xác minh một danh tính TLS khi validation đúng; người dùng và workload còn cần **IdP, IAM, service identity, application logs và evidence khác**.
+**Separate routing identity from security identity:** hostnames and IPs help locate an endpoint; certificates verify a TLS identity when validated properly; identifying users and workloads additionally requires **IdP, IAM, service identity, application logs, and other evidence**.
 
-### 2.1. Một mapping không phải một chiều
+### 2.1. Not a One-Way Mapping
 
 ~~~mermaid
 flowchart LR
-    A["api.orders.example.test"] --> D["DNS CNAME / A / AAAA theo thời gian"]
+    A["api.orders.example.test"] --> D["DNS CNAME / A / AAAA over time"]
     B["static.orders.example.test"] --> D
     D --> I1["203.0.113.20"]
     D --> I2["2001:db8:20::20"]
@@ -65,29 +65,29 @@ flowchart LR
     C2 -.-> HOST
 ~~~
 
-Sơ đồ minh họa, không phải topology thật. **Một hostname có nhiều A/AAAA**, một IP có thể phục vụ nhiều hostname/certificates, một certificate có nhiều SAN và một endpoint có thể đổi certificate khi rotate.
+Illustrative diagram, not a real topology. **One hostname can have multiple A/AAAA records**, one IP can serve many hostnames/certificates, one certificate can carry multiple SANs, and one endpoint can rotate certificates.
 
-### 2.2. Ba câu hỏi điều tra khác nhau
+### 2.2. Three Distinct Investigative Questions
 
-1. **Network destination:** “Flow A đã gửi packet tới IP B:443 lúc 12:34 UTC?” — có thể xác minh bằng logs/PCAP ở đúng vantage point.
-2. **Application destination:** “Client dự định nói với `api.orders.example.test`?” — cần DNS/SNI/proxy/app logs, và vẫn phải xét split DNS/redirect/proxy.
-3. **Actor attribution:** “Ai điều khiển backend và vì sao traffic diễn ra?” — cần account/infrastructure ownership, endpoint/process evidence và hành vi, không đủ từ IP/ASN/certificate.
+1. **Network destination:** "Did Flow A send packets to IP B:443 at 12:34 UTC?" — verifiable via logs/PCAP at the proper vantage point.
+2. **Application destination:** "Did the client intend to speak to `api.orders.example.test`?" — requires DNS/SNI/proxy/app logs, while still accounting for split DNS/redirects/proxies.
+3. **Actor attribution:** "Who controls the backend and why did the traffic occur?" — requires account/infrastructure ownership, endpoint/process evidence, and behavior, never IP/ASN/certificate alone.
 
-Lẫn lộn ba câu hỏi sẽ dẫn đến **chặn nhầm shared CDN**, quy sai một tên miền vô tội hoặc bỏ sót endpoint thực.
+Conflating these three questions leads to **blocking shared CDNs by mistake**, misattributing an innocent domain, or missing the true endpoint.
 
-## 3. Quy trình điều tra theo thời gian, không theo ảnh chụp DNS hiện tại
+## 3. Time-Based Investigation, Not Current DNS Snapshots
 
-### 3.1. Vì sao thời gian quan trọng?
+### 3.1. Why Does Time Matter?
 
-Một hostname có thể trỏ tới `203.0.113.20` lúc 09:00 và `203.0.113.21` lúc 10:00 vì CDN failover, autoscaling, change hoặc TTL. Khi sự cố xảy ra lúc 09:15, lệnh DNS lookup lúc 15:00 **không phải bằng chứng xác nhận DNS response lúc 09:15**.
+A hostname may point to `203.0.113.20` at 09:00 and `203.0.113.21` at 10:00 due to CDN failover, autoscaling, DNS changes, or TTL expiration. When an incident happened at 09:15, a DNS lookup run at 15:00 **is not proof confirming the DNS response at 09:15**.
 
-Điều quan trọng không chỉ là record đang tồn tại, mà là:
+What matters is not just which records exist now, but:
 
-- **Timestamp** của query, response, connect, handshake, log và certificate observation.
-- Resolver/view được dùng: corporate resolver, cloud private zone, public recursive hoặc local cache.
-- Câu trả lời DNS thực tế, TTL, CNAME/HTTPS/SVCB chain khi liên quan.
-- IP family IPv4/IPv6, DNS cache/happy-eyeballs và network path.
-- DNS records **thay đổi theo thời gian** và certificate cũng có thể rotate.
+- **Timestamps** of the query, response, connection, handshake, logs, and certificate observations.
+- Resolver/view used: corporate resolver, cloud private zone, public recursive, or local cache.
+- Actual DNS answer, TTL, and CNAME/HTTPS/SVCB chain when relevant.
+- IPv4/IPv6 address family, DNS caching/Happy Eyeballs, and network path.
+- That DNS records **change over time** and certificates can also rotate.
 
 ~~~mermaid
 sequenceDiagram
@@ -96,45 +96,45 @@ sequenceDiagram
     participant D as Authoritative DNS
     participant E as CDN / endpoint
     C->>R: T0: A/AAAA lookup host H
-    R->>D: Lookup nếu cache miss
+    R->>D: Lookup on cache miss
     D-->>R: A/AAAA/CNAME, TTL
-    R-->>C: T1: DNS answer có hiệu lực theo cache
-    C->>E: T2: TCP/QUIC connect tới IP được chọn
-    C->>E: T3: TLS handshake (SNI nếu có)
+    R-->>C: T1: DNS answer valid per cache
+    C->>E: T2: TCP/QUIC connect to selected IP
+    C->>E: T3: TLS handshake (SNI if present)
     E-->>C: Certificate/handshake; TLS validation
-    C->>E: T4: HTTP/API request qua kênh bảo vệ
-    Note over C,E: Các mốc trên không tự xuất hiện đầy đủ ở một PCAP
+    C->>E: T4: HTTP/API request over protected channel
+    Note over C,E: These milestones do not all appear automatically in one PCAP
 ~~~
 
-### 3.2. Lịch sử DNS không thể suy hoàn toàn từ một lần query
+### 3.2. DNS History Cannot Be Fully Inferred from One Query
 
-- **Recursive resolver cache:** response có thể đến từ cache, không tạo truy vấn lên authoritative lúc client gọi.
-- **Client-side cache:** ứng dụng/OS/browser giữ kết quả; resolver log có thể không ghi request mới.
-- **Negative caching:** NXDOMAIN/NODATA cũng có thời hạn cache theo DNS semantics; không suy rằng client luôn hỏi lại.
-- **Split-horizon/private DNS:** cùng tên có thể trả địa chỉ khác cho các mạng, tài khoản hoặc resolver.
-- **Geo/latency-aware CDN:** resolver ở hai vùng có thể nhận answers khác nhau.
-- **Round-robin/weighted records:** client có thể chọn một trong nhiều IP.
-- **DoH/DoT/DoQ hoặc hard-coded IP:** traditional UDP/53 logs có thể không thấy truy vấn.
-- **Hosts file/service discovery:** một số ứng dụng không cần truy vấn DNS mạng để có IP.
+- **Recursive resolver cache:** responses may be served from cache without generating an upstream authoritative query at call time.
+- **Client-side cache:** applications/OS/browsers cache results; resolver logs may not record a fresh request.
+- **Negative caching:** NXDOMAIN/NODATA responses also have cache lifetimes per DNS semantics; do not assume clients always re-query.
+- **Split-horizon/private DNS:** the same name can return different addresses across networks, accounts, or resolvers.
+- **Geo/latency-aware CDN:** resolvers in two regions can receive different answers.
+- **Round-robin/weighted records:** clients may pick one of several returned IPs.
+- **DoH/DoT/DoQ or hard-coded IPs:** traditional UDP/53 logs may not see the query.
+- **Hosts files/service discovery:** some applications obtain IPs without network DNS queries.
 
-**Khi thiếu historical DNS logs**, ghi rõ **không có bằng chứng về DNS answer thời điểm đó** thay vì dùng query hiện tại làm sự thật lịch sử.
+**When historical DNS logs are missing**, state clearly that **no evidence exists for the DNS answer at that time** rather than treating a current query as historical truth.
 
-## 4. Chọn nguồn chứng cứ và điểm quan sát
+## 4. Choosing Evidence Sources and Vantage Points
 
-| Nguồn | Có thể trả lời | Điểm mù |
+| Source | Can Answer | Blind Spots |
 |---|---|---|
-| **Endpoint resolver cache/logs** | Process/host hỏi hostname nào, response/TTL khi hỗ trợ | Cache chỉ là trạng thái gần đây, có thể bị xóa/ghi đè |
-| **Recursive DNS logs** | QNAME/QTYPE, client/resolver identity, response codes/answers theo cấu hình | Không thấy browser DoH ngoài resolver, client cache hits |
-| **Authoritative DNS logs/history** | Tên và records được phục vụ theo thời điểm | Không tự biết client nào dùng answer hoặc đã kết nối |
-| **Passive DNS** | Quan sát lịch sử domain→IP ở các sensor | Dữ liệu thiếu vùng/private DNS, collection bias và timestamps |
-| **PCAP/flow logs** | Source/destination IP, port, protocol, bytes, thời gian | Không tự biết hostname và identity; NAT/overlay có thể đổi view |
-| **TLS proxy/ingress logs** | SNI, certificate/client auth, connection status khi nền tảng hỗ trợ | Có thể chỉ thấy proxy, không phải origin thật |
-| **Application HTTP logs** | Host/:authority, URL/path, caller, request ID khi được ghi | Địa chỉ ở header có thể do client gửi; payload TLS cần endpoint logs |
-| **Certificate Transparency** | Một chứng chỉ public-trust đã được ghi nhận trong CT | Không chứng minh cert từng được deploy, IP đích hay traffic đã xảy ra |
-| **RDAP/registry/ASN/cloud inventory** | Allocation, routing organization, cloud resource ownership theo nguồn | Không gắn chắc một IP với actor hoặc tenant |
-| **IdP/IAM/EDR/CNI** | User/workload/process/role và network context | Không giải thích hết một flow nếu telemetry thiếu |
+| **Endpoint resolver cache/logs** | Which process/host queried which hostname, responses/TTLs when supported | Cache reflects only recent state and can be cleared/overwritten |
+| **Recursive DNS logs** | QNAME/QTYPE, client/resolver identity, response codes/answers per config | Misses external browser DoH outside resolver and client cache hits |
+| **Authoritative DNS logs/history** | Names and records served over time | Does not itself show which client used the answer or connected |
+| **Passive DNS** | Historical domain→IP observations at participating sensors | Gaps in regions/private DNS, collection bias, and coarse timestamps |
+| **PCAP/flow logs** | Source/destination IP, port, protocol, bytes, timestamps | Does not itself reveal hostname or identity; NAT/overlay may alter view |
+| **TLS proxy/ingress logs** | SNI, certificate/client auth, connection status where platform supports | May see only the proxy rather than the real origin |
+| **Application HTTP logs** | Host/:authority, URL/path, caller, request ID when logged | Header values may be client-supplied; TLS payloads require endpoint logs |
+| **Certificate Transparency** | That a publicly trusted certificate was logged in CT | Does not prove the cert was ever deployed, destination IP, or traffic occurred |
+| **RDAP/registry/ASN/cloud inventory** | Allocation, routing organization, cloud resource ownership per source | Does not firmly bind an IP to an actor or tenant |
+| **IdP/IAM/EDR/CNI** | User/workload/process/role and network context | Does not explain an entire flow if telemetry is missing |
 
-### 4.1. View trước và sau NAT
+### 4.1. Pre-NAT vs. Post-NAT View
 
 ~~~mermaid
 flowchart LR
@@ -146,13 +146,13 @@ flowchart LR
     APP["App/proxy: hostname + request ID"] -.-> POD
 ~~~
 
-Các địa chỉ là ví dụ thuộc dải documentation. Nếu chỉ có cloud flow log ở sau SNAT, một IP public có thể đại diện cho **nhiều Pods hoặc máy chủ**. Muốn quy về đúng source cần **translation logs, port/time window, CNI/workload identity hoặc application trace**, không gán cả NAT IP cho một Pod.
+Addresses are documentation-range examples. If only cloud flow logs behind SNAT are available, one public IP can represent **many Pods or servers**. Identifying the true source requires **translation logs, port/time windows, CNI/workload identity, or application traces**—never attribute an entire NAT IP to a single Pod.
 
-### 4.2. Điểm quan sát trước và sau proxy
+### 4.2. Vantage Points Before and After a Proxy
 
-Một browser có thể gửi TLS tới **corporate proxy**, proxy lại thiết lập kết nối khác tới origin. PCAP trên client cho thấy IP của proxy, chứ không phải IP đích origin. Nếu proxy chấm dứt TLS, **hai kết nối có thể dùng certificates khác nhau** và HTTP Host headers có thể được gateway xử lý.
+A browser may send TLS to a **corporate proxy**, and the proxy establishes a separate connection to the origin. Client-side PCAP shows the proxy's IP, not the origin's destination IP. If the proxy terminates TLS, **the two connections can use different certificates** and HTTP Host headers may be rewritten by the gateway.
 
-Vì vậy, sơ đồ hành trình cần tách:
+Therefore, trace diagrams must separate hops:
 
 ~~~text
 Client
@@ -160,32 +160,32 @@ Client
   -> [TLS hop 2 or upstream connection] load balancer/CDN/origin
   -> application
 
-Hostname/IP/certificate mỗi hop có thể khác nhau.
-Luôn ghi hop nào tạo observation.
+Hostname/IP/certificate at each hop can differ.
+Always record which hop produced the observation.
 ~~~
 
-Không trộn certificate của proxy vào kết luận “origin đang dùng certificate này” nếu chưa có xác minh upstream.
+Never blend the proxy's certificate into a conclusion stating "the origin used this certificate" without upstream verification.
 
-## 5. Truy vết hostname qua DNS
+## 5. Tracing Hostnames Through DNS
 
-### 5.1. Các record hay gặp
+### 5.1. Common Record Types
 
-| Record | Vai trò | Cảnh báo khi diễn giải |
+| Record | Role | Interpretation Caveats |
 |---|---|---|
-| **A** | IPv4 address cho tên | Nhiều A records, TTL/cache, CDN rotation |
-| **AAAA** | IPv6 address | Nếu chỉ xem A sẽ bỏ lỡ IPv6 flows |
-| **CNAME** | Alias canonical name theo DNS | Không tự chỉ owner của destination; cần theo chain |
-| **PTR** | Reverse mapping IP→name | Chủ reverse zone có thể đặt tên khác; PTR không xác nhận forward DNS |
-| **NS/SOA** | Delegation, authoritative zone metadata | DNS provider không nhất thiết là chủ nội dung ứng dụng |
-| **MX** | Mail routing | Không phải endpoint HTTPS chính của domain |
-| **TXT** | Metadata/SPF/verification và dữ liệu khác | TXT có thể chứa ngẫu nhiên, không tự chứng minh exfiltration |
-| **CAA** | Gợi ý/quy tắc CA có thể cấp cert cho DNS name | Không chứng minh cert cụ thể đã phát hay server đang dùng cert |
-| **HTTPS/SVCB** | Service binding, có thể chỉ endpoint/parameters hỗ trợ | Client support và resolution path phải được kiểm tra |
-| **DS/DNSKEY/RRSIG** | DNSSEC signing/validation khi triển khai | DNSSEC xác thực DNS response chain, không xác định mục đích hợp pháp của server |
+| **A** | IPv4 address for a name | Multiple A records, TTL/caching, CDN rotation |
+| **AAAA** | IPv6 address | Checking only A records misses IPv6 flows |
+| **CNAME** | Canonical name alias in DNS | Does not by itself identify destination owner; follow the chain |
+| **PTR** | Reverse mapping IP→name | Reverse zone owner may set any name; PTR does not confirm forward DNS |
+| **NS/SOA** | Delegation, authoritative zone metadata | DNS provider is not necessarily the application content owner |
+| **MX** | Mail routing | Not the primary HTTPS endpoint of a domain |
+| **TXT** | Metadata/SPF/verification and other data | TXT may hold arbitrary strings; does not automatically prove exfiltration |
+| **CAA** | Hints/rules on which CAs may issue certs for a DNS name | Does not prove a specific cert was issued or is in use by a server |
+| **HTTPS/SVCB** | Service binding, may advertise endpoints/supported parameters | Client support and actual resolution path must be verified |
+| **DS/DNSKEY/RRSIG** | DNSSEC signing/validation where deployed | DNSSEC authenticates the DNS response chain, not the benign intent of the server |
 
-Không đánh đồng CNAME target với hostname được người dùng nhập hoặc HTTP virtual host cuối cùng. Khi theo chain, ghi **từng record và thời gian nhận**.
+Do not equate a CNAME target with the hostname typed by the user or the final HTTP virtual host. When tracing a chain, record **each record and observation timestamp**.
 
-### 5.2. CNAME chain có thể dẫn tới shared infrastructure
+### 5.2. CNAME Chains Can Lead to Shared Infrastructure
 
 ~~~text
 api.billing.example.test
@@ -194,125 +194,125 @@ api.billing.example.test
   A     203.0.113.20
   AAAA  2001:db8:20::20
 
-Ví dụ giả định trong môi trường lab.
-Tên CDN trong chain chưa chứng minh CDN vận hành ứng dụng.
+Hypothetical lab example.
+A CDN name in the chain does not prove the CDN operates the application.
 ~~~
 
-Một endpoint IP có thể phục vụ hàng trăm tenants. **Sự xuất hiện cùng CDN, ASN hoặc certificate issuer** thường là chỉ báo shared infrastructure, không phải bằng chứng các tên liên quan cùng actor.
+One endpoint IP can serve hundreds of tenants. **Sharing the same CDN, ASN, or certificate issuer** is typically an indicator of shared infrastructure, not proof that the associated names belong to the same actor.
 
-### 5.3. Forward lookup và reverse lookup là hai phép khác
+### 5.3. Forward Lookup and Reverse Lookup Are Separate Operations
 
 - **Forward DNS:** hostname → A/AAAA/CNAME.
-- **Reverse DNS (PTR):** IP → một tên do zone reverse được quản lý.
+- **Reverse DNS (PTR):** IP → a name configured by whoever manages the reverse zone.
 
-Một PTR trả `node-123.cloud.example.test` **không chứng minh** flow đã gửi tới hostname đó, cũng không chứng minh hostname ban đầu đã resolve tới IP. **Forward-confirmed reverse DNS** có thể kiểm tra một phần nhất quán trong ngữ cảnh cụ thể, nhưng không biến PTR thành chứng thực quyền sở hữu hay danh tính ứng dụng.
+A PTR returning `node-123.cloud.example.test` **does not prove** the flow was sent to that hostname, nor does it prove the original hostname resolved to that IP. **Forward-confirmed reverse DNS** checks partial consistency in specific contexts, but does not turn PTR into proof of ownership or application identity.
 
-### 5.4. Passive DNS và giới hạn lịch sử
+### 5.4. Passive DNS and Historical Limits
 
-Passive DNS services tổng hợp records đã được quan sát theo thời gian. Dữ liệu có thể hỗ trợ:
+Passive DNS services aggregate records observed over time. They can help answer:
 
-- Khi nào một tên **được sensor nào thấy** trỏ tới một IP.
-- Domain có từng trỏ tới nhiều địa chỉ, quốc gia/ASN hoặc CDN khác không.
-- Những hostname khác cùng chia sẻ một IP trong **time window** nào.
-- Khi incident xảy ra, DNS response nào là **ứng viên** cần kiểm tra.
+- When a name was **seen by a given sensor** pointing to an IP.
+- Whether a domain previously pointed to other addresses, countries/ASNs, or CDNs.
+- Which other hostnames shared an IP during a **time window**.
+- Which DNS responses are **candidates** to examine for an incident timeframe.
 
-Nhưng **first seen/last seen của một nguồn passive DNS không nhất thiết là ngày bản ghi được tạo/xóa**. Nó chỉ thể hiện khi nguồn đó quan sát được. Private zones, internal resolvers, cache, geographic differences và missing collection có thể tạo khoảng trống.
+However, **first seen / last seen in a passive DNS source is not necessarily when a record was created or deleted**. It only reflects when that sensor observed it. Private zones, internal resolvers, caching, geographic differences, and collection gaps create blind spots.
 
-### 5.5. Chỉ tra cứu domain được phê duyệt
+### 5.5. Query Only Approved Domains
 
-Để thực hành, dùng zone do bạn quản lý hoặc tên thuộc **`example.test`** và resolver lab. Không cần quét hàng loạt tên miền thật, gửi hostname nhạy cảm tới dịch vụ public hoặc thu thập DNS của người khác chỉ để học kỹ thuật.
+For hands-on practice, use zones you manage or names under **`example.test`** with a lab resolver. Never scan real domains in bulk, submit sensitive hostnames to public services, or harvest others' DNS data just to practice techniques.
 
 ~~~bash
-# Cú pháp dig tham khảo — chỉ chạy khi đã có resolver lab tại localhost.
-# Các kết quả dưới đây có thể rỗng nếu lab chưa cấu hình zone .test.
+# Reference dig syntax — run only against an existing localhost lab resolver.
+# Output below will be empty if the lab has not configured the .test zone.
 dig @127.0.0.1 api.billing.example.test A +noall +answer
 dig @127.0.0.1 api.billing.example.test AAAA +noall +answer
 dig @127.0.0.1 api.billing.example.test CNAME +noall +answer
 dig @127.0.0.1 api.billing.example.test HTTPS +noall +answer
 ~~~
 
-Lệnh hiển thị answers của resolver lab **tại lúc chạy**, không dựng lại lịch sử DNS trong incident. Kết quả âm tính cũng cần xét negative caching, DNS policy và authority.
+This command shows the lab resolver's answers **at runtime**, not historical DNS from an incident. Negative results must also account for negative caching, DNS policies, and authority.
 
-## 6. Truy vết IP: đích network, hạ tầng chia sẻ và sự biến động
+## 6. Tracing IPs: Network Destinations, Shared Infrastructure, and Churn
 
-### 6.1. IP là thuộc tính mạng, không phải định danh người điều khiển
+### 6.1. An IP Is a Network Attribute, Not an Operator Identity
 
-Một IP có thể:
+An IP address can:
 
-- Phục vụ **nhiều virtual hosts** qua SNI/HTTP Host.
-- Là anycast IP của CDN/DNS, nhiều địa điểm mạng cùng công bố.
-- Là egress NAT đại diện nhiều máy/Pods/tenants.
-- Được cloud provider cấp lại cho tài khoản khác sau một thời gian.
-- Là địa chỉ private trùng ở hai VPC/VNet độc lập.
-- Có thể đổi vai trò từ load balancer sang một dịch vụ khác sau khi release.
+- Serve **multiple virtual hosts** via SNI/HTTP Host.
+- Be a CDN/DNS anycast IP announced simultaneously from many network locations.
+- Be an egress NAT gateway representing many hosts/Pods/tenants.
+- Be reallocated by a cloud provider to another account later.
+- Be an overlapping private address across two independent VPCs/VNets.
+- Shift roles from a load balancer to another service after release.
 
-Không suy một IP là “địa chỉ C2” vĩnh viễn từ một report cũ khi không có time window, ASN/cloud account và evidence bổ sung.
+Never treat an IP as a permanent "C2 address" from an old report without checking time windows, ASN/cloud account records, and corroborating evidence.
 
-### 6.2. RDAP, ASN, WHOIS và route announcements
+### 6.2. RDAP, ASN, WHOIS, and Route Announcements
 
-Thông tin từ registry/RDAP/ASN giúp xác định **đơn vị cấp phát và có thể là nhà mạng/cloud provider**, nhưng thường không chỉ rõ **tenant hoặc ứng dụng cụ thể**.
+Registry/RDAP/ASN data helps identify the **allocating entity and potentially the ISP/cloud provider**, but rarely identifies the **specific tenant or application**.
 
-| Dữ liệu | Cho biết | Không cho biết chắc |
+| Data | Reveals | Cannot Reliably Reveal |
 |---|---|---|
-| RDAP/IP allocation | Dải địa chỉ và registry/organization | Actor đã phát request |
-| ASN/BGP path | Đường routing hoặc mạng công bố prefix | Người sở hữu dữ liệu/ứng dụng sau proxy |
-| GeoIP | Vị trí ước lượng theo dataset | Vị trí vật lý chính xác hoặc danh tính user |
-| Passive DNS same-IP | Những domain từng xuất hiện cùng IP | Có liên hệ kiểm soát hay cùng chiến dịch |
-| Cloud resource inventory | Owner của IP/ENI/LB trong tài khoản bạn quản lý | Client bên ngoài hoặc actor đằng sau compromised role |
+| RDAP/IP allocation | Address block and registry/organization | Which actor issued the request |
+| ASN/BGP path | Routing path or network announcing prefix | Who owns the data/application behind a proxy |
+| GeoIP | Estimated location per dataset | Exact physical location or user identity |
+| Passive DNS same-IP | Domains observed on the same IP | Whether they share control or belong to the same campaign |
+| Cloud resource inventory | Owner of IP/ENI/LB in accounts you manage | External client or actor behind a compromised role |
 
-**Quan hệ sở hữu IP, quyền điều khiển ứng dụng và actor attribution là ba cấp bằng chứng khác nhau**. Nếu cần kết luận quy trách nhiệm, phải phối hợp asset owner, provider, IAM/audit, application records và quy trình pháp lý/IR phù hợp.
+**IP ownership, application control, and actor attribution are three distinct evidentiary levels.** Attribution requires coordinating with asset owners, providers, IAM/audit logs, application records, and appropriate legal/IR procedures.
 
-### 6.3. IP family và NAT64
+### 6.3. IP Families and NAT64
 
-Các luồng cần xét:
+Flows to check include:
 
-- IPv4 A response và TCP/UDP IPv4 flow.
-- IPv6 AAAA response và TCP/UDP IPv6 flow.
-- Dual-stack Happy Eyeballs có thể thử/vào một address family khác với dự kiến.
-- DNS64/NAT64 có thể tạo AAAA synthesis và translation, khiến IP ở client khác IP ở server.
-- Load balancer/NAT theo từng chiều có thể tạo khác biệt giữa IP client, proxy và backend.
+- IPv4 A responses and TCP/UDP IPv4 flows.
+- IPv6 AAAA responses and TCP/UDP IPv6 flows.
+- Dual-stack Happy Eyeballs may attempt/choose a different address family than expected.
+- DNS64/NAT64 can synthesize AAAA records and translate traffic, making client-side IPs differ from server-side IPs.
+- Per-direction load balancers/NATs can create discrepancies between client, proxy, and backend IPs.
 
-Vì vậy, dùng **A-only + IPv4-only PCAP** để kết luận “không có kết nối” là thiếu bằng chứng với ứng dụng dual-stack.
+Therefore, using **A-only + IPv4-only PCAP** to conclude "no connection occurred" lacks evidence for dual-stack applications.
 
-### 6.4. Khoảng thời gian và reuse
+### 6.4. Time Windows and Reuse
 
-Khi IP bị cấp lại, một IOC theo IP có thể trở nên **lỗi thời**. Tổ chức cần:
+When an IP is reassigned, an IP-based IOC can become **stale**. Organizations should:
 
-1. Gắn IOC với **first known seen, last known seen, confidence, source**.
-2. Ghi hostname, certificate/flow/application context tại thời điểm đó.
-3. Có thời hạn review/expire và biết rủi ro block shared resources.
-4. Kết hợp nhiều tín hiệu (principal, process, URL, resource ID, SNI, flow pattern) trước khi chặn.
+1. Tag IOCs with **first known seen, last known seen, confidence, and source**.
+2. Record hostname, certificate/flow/application context at that time.
+3. Enforce review/expiration dates and evaluate risks of blocking shared resources.
+4. Combine multiple signals (principal, process, URL, resource ID, SNI, flow pattern) before blocking.
 
-Không áp một IP block vĩnh viễn chỉ vì danh sách đen bên ngoài từng đánh dấu nó ở quá khứ.
+Never apply permanent IP blocks solely because an external blacklist flagged an IP in the past.
 
-## 7. Certificate giúp xác minh điều gì?
+## 7. What Does a Certificate Help Verify?
 
-Trong TLS, certificate thường gắn **public key** với **các danh tính được nêu trong chứng chỉ** và được cấp/chứng thực bởi CA hoặc PKI theo mô hình tin cậy. Với HTTPS thông thường, client cần kiểm tra **certificate chain**, **hostname match**, **validity**, **mục đích sử dụng** và các điều kiện trust/revocation phù hợp với chính sách.
+In TLS, a certificate typically binds a **public key** to **identities listed in the certificate** and is issued/signed by a CA or PKI under a trust model. For standard HTTPS, the client must verify the **certificate chain**, **hostname match**, **validity period**, **intended usage**, and applicable trust/revocation rules per policy.
 
-Một certificate được trình bày trên một kết nối **không tự chứng minh người vận hành endpoint là ai**, cũng không khẳng định đích không chứa mã độc. Kẻ tấn công cũng có thể sở hữu domain riêng, xin một TLS certificate hợp lệ và triển khai phishing/C2 qua HTTPS.
+A certificate presented on a connection **does not prove who operates the endpoint**, nor does it guarantee the destination is free of malware. Attackers can register their own domains, obtain valid TLS certificates, and host phishing/C2 over HTTPS.
 
-### 7.1. Những trường quan trọng khi phân tích X.509
+### 7.1. Important X.509 Fields to Analyze
 
-| Trường / thuộc tính | Mục đích điều tra | Sai lầm thường gặp |
+| Field / Attribute | Investigative Purpose | Common Mistake |
 |---|---|---|
-| **Subject** | Các thuộc tính chủ thể được certificate ghi | Dùng CN làm nguồn matching chính thay SAN |
-| **SAN dNSName / iPAddress** | Danh tính DNS/IP certificate yêu cầu xác thực | Coi mọi SAN là domain đã được server phục vụ/đã kết nối |
-| **Issuer** | Tên đơn vị ký theo chain | Cho rằng hai cert cùng CA thuộc một actor |
-| **Serial number** | Số serial do issuer gán | Coi serial duy nhất toàn Internet không xét issuer |
-| **Not Before / Not After** | Khoảng hiệu lực chứng chỉ được khai báo | Dùng hiệu lực để suy cert đã deploy vào thời điểm đó |
-| **Basic Constraints** | CA hay end-entity certificate | Tin một root/intermediate như leaf server cert |
-| **Key Usage / EKU** | Khả năng sử dụng key và `serverAuth`/`clientAuth` khi cần | Chỉ nhìn hostname match, bỏ usage/trust policy |
-| **Subject Public Key Info (SPKI)** | Thuật toán/key công khai và dấu vết key | Trùng public key = cùng người điều khiển chắc chắn |
-| **Authority/Subject Key ID** | Gợi ý liên kết chain/khóa | Dùng như bằng chứng duy nhất về nguồn gốc |
-| **AIA / CRL Distribution Points** | Metadata hỗ trợ tìm issuer/revocation | Suy chắc revocation status từ sự hiện diện URL |
-| **SCT/CT-related evidence** | Quan sát issuance/logging trong CT ecosystem | Suy chứng chỉ đã từng được dùng tại IP quan sát |
-| **SHA-256 fingerprint** | Nhận diện bytes của DER certificate cụ thể | Coi fingerprint không đổi sau certificate renewal |
+| **Subject** | Subject attributes recorded in the certificate | Using CN as primary matching source instead of SAN |
+| **SAN dNSName / iPAddress** | DNS/IP identities the certificate claims for verification | Treating every SAN as actively served/connected at the server |
+| **Issuer** | Signing entity name in the chain | Assuming two certs from the same CA belong to one actor |
+| **Serial number** | Serial assigned by the issuer | Treating serials as globally unique without checking issuer |
+| **Not Before / Not After** | Declared certificate validity period | Inferring from validity dates that the cert was deployed at incident time |
+| **Basic Constraints** | CA vs. end-entity certificate | Trusting a root/intermediate as a leaf server cert |
+| **Key Usage / EKU** | Key capabilities and `serverAuth`/`clientAuth` as needed | Checking hostname match while ignoring usage/trust policy |
+| **Subject Public Key Info (SPKI)** | Public key/algorithm and key fingerprint | Assuming identical public keys guarantee identical operators |
+| **Authority/Subject Key ID** | Hints linking chains/keys | Using as sole proof of provenance |
+| **AIA / CRL Distribution Points** | Metadata aiding issuer/revocation lookup | Assuming revocation status solely from URL presence |
+| **SCT/CT-related evidence** | Issuance/logging observation in the CT ecosystem | Inferring the cert was actively used at an observed IP |
+| **SHA-256 fingerprint** | Identifies bytes of a specific DER certificate | Assuming fingerprints remain unchanged after certificate renewal |
 
-**Trạng thái validation không thể suy từ một trường duy nhất.** Phải xét chain trust tới một trust anchor chấp nhận được, thời gian xác thực, hostname, usage, critical extensions và yêu cầu của ứng dụng/client.
+**Validation status cannot be inferred from a single field.** You must assess the trust chain up to an acceptable trust anchor, verification time, hostname, usage, critical extensions, and application/client requirements.
 
-### 7.2. SAN mới là trọng tâm hostname verification
+### 7.2. SAN Is Central to Hostname Verification
 
-Một certificate lab có thể có:
+A lab certificate might look like:
 
 ~~~text
 Subject: CN=api.billing.example.test
@@ -325,236 +325,236 @@ Not After : 2027-01-01 00:00:00 UTC
 Issuer   : Example Lab CA
 ~~~
 
-Ví dụ chỉ để đọc cấu trúc; **không phải certificate thật** và không chứng minh CA lab nằm trong trust store.
+This example is purely structural; **it is not a real certificate** and does not mean the lab CA resides in any trust store.
 
-- **DNS SAN** dùng cho DNS name matching.
-- **IP SAN** dùng cho việc xác minh địa chỉ IP khi client thực sự kết nối bằng IP và profile yêu cầu.
-- **CN** không nên được coi là nguồn chính thay SAN trong TLS hostname verification hiện đại.
-- **Wildcard `*.example.test`** không phải quyền xác thực mọi tên ở mọi độ sâu và không tự match apex `example.test`; quy tắc cụ thể phụ thuộc tiêu chuẩn/ứng dụng.
-- Có SAN không có nghĩa server IP mà bạn nhìn thấy **đã phục vụ SAN đó** trong sự cố.
+- **DNS SAN** is used for DNS name matching.
+- **IP SAN** is used for IP address verification when a client connects by IP literal and the profile requires it.
+- **CN** should not be treated as primary over SAN in modern TLS hostname verification.
+- **Wildcard `*.example.test`** does not validate arbitrary subdomain depths or automatically match the apex `example.test`; exact matching rules depend on standards/applications.
+- Having a SAN does not mean the server IP you observed **actually served that SAN** during the incident.
 
-### 7.3. Kiểm tra chữ ký và chain không phải “certificate có issuer name đẹp”
+### 7.3. Checking Signatures and Chains Is Not "Having a Nice Issuer Name"
 
-Một chain thường có:
+A chain typically looks like:
 
 ~~~mermaid
 flowchart TD
     ROOT["Root CA / trust anchor"]
     INT["Intermediate CA"]
     LEAF["Leaf server certificate: SAN api.billing.example.test"]
-    ROOT -->|"Ký intermediate theo chain"| INT
-    INT -->|"Ký leaf theo chain"| LEAF
+    ROOT -->|"Signs intermediate per chain"| INT
+    INT -->|"Signs leaf per chain"| LEAF
     CLIENT["TLS client trust policy"] -.->|"Validate chain, identity, time, usage"| LEAF
 ~~~
 
-Trong PKI:
+In PKI:
 
-1. Certificate **leaf** mang public key dùng trong cơ chế xác thực endpoint.
-2. Intermediate/root được đánh giá theo **đường dẫn chứng thực** và trust anchors được client chấp nhận.
-3. Một attacker có thể gửi certificate chain giả; client không được chỉ tin chuỗi dữ liệu do server tự khai.
-4. Certificate tự ký **có thể hợp lệ trong private PKI/lab** nếu được trust theo chính sách, nhưng không được mặc định tin trên Internet.
-5. Certificate **đang trong thời hạn** chưa chắc valid nếu hostname sai, chain không được tin, usage không phù hợp hoặc revocation policy không đạt.
+1. The **leaf** certificate carries the public key used in endpoint authentication.
+2. Intermediates/roots are evaluated by **certification path validation** against trust anchors accepted by the client.
+3. An attacker can send a forged certificate chain; clients must never blindly trust whatever chain a server supplies.
+4. Self-signed certificates **can be valid in private PKIs/labs** if explicitly trusted by policy, but must not be trusted by default on the Internet.
+5. An **unexpired** certificate is not necessarily valid if the hostname mismatches, the chain is untrusted, usage is inappropriate, or revocation policy fails.
 
-**Không tắt hostname/certificate verification** để làm evidence “TLS kết nối thành công”: nó chỉ chứng minh có thể thiết lập một kênh dưới các kiểm tra đã bị bỏ, không chứng minh danh tính peer.
+**Never disable hostname/certificate verification** to claim "TLS connected successfully": that only proves a channel could be established with checks bypassed, not that the peer identity was verified.
 
-## 8. Fingerprint, SPKI và certificate rotation
+## 8. Fingerprints, SPKI, and Certificate Rotation
 
-### 8.1. Fingerprint của certificate
+### 8.1. Certificate Fingerprint
 
-SHA-256 fingerprint là hash của **DER-encoded certificate**. Thay đổi bất kỳ byte nào trong cert (ví dụ serial, SAN, validity, signature) thường làm fingerprint khác.
+A SHA-256 fingerprint is the hash of the **DER-encoded certificate**. Changing any byte in the cert (e.g., serial, SAN, validity, signature) changes the fingerprint.
 
 ~~~text
 Certificate v1 (serial A, validity X): fingerprint F1
 Certificate v2 (serial B, validity Y): fingerprint F2
 
-Có thể:
-  SPKI v1 == SPKI v2 nếu cùng public key được tái sử dụng.
-  F1 != F2 vì certificate được cấp mới.
+Possible:
+  SPKI v1 == SPKI v2 if the same public key is reused.
+  F1 != F2 because the certificate was reissued.
 ~~~
 
-Một IOC dựa hoàn toàn vào fingerprint leaf certificate có thể **hết phù hợp sau renewal**. Ngược lại, fingerprint giống nhau chứng minh bytes của certificate khớp, **không chứng minh một endpoint hiện tại vẫn đang dùng cert đó**, và private key tương ứng có thể đã bị sao chép.
+An IOC relying solely on a leaf certificate fingerprint can **lose relevance after renewal**. Conversely, matching fingerprints prove certificate bytes match, **not that an endpoint currently serves that cert**, and the corresponding private key could have been copied.
 
-### 8.2. SPKI hash và những gì nó bổ sung
+### 8.2. SPKI Hash and What It Adds
 
-Hash SPKI có thể giúp tìm các certificate khác nhau cùng sử dụng một public key. Nó hữu ích khi nghiên cứu rotation/reissue hoặc kiểm tra pinning, nhưng:
+An SPKI hash helps locate different certificates that share the same public key. It is useful for studying rotation/reissuance or checking pinning, but:
 
-- Tái sử dụng key có thể là chính sách vận hành không tốt, chứ không tự là hành vi malicious.
-- Một public key có thể được sao chép/khôi phục từ backup hoặc được dùng bởi nhiều endpoints dưới cùng owner.
-- Nhiều certificates khác nhau có thể có key khác nhau nhưng vẫn phục vụ **cùng ứng dụng**.
-- Cần phân biệt **certificate fingerprint** với **SPKI fingerprint** trong mọi báo cáo.
+- Key reuse may reflect poor operational hygiene rather than malicious activity.
+- A public key may be copied/restored from backups or shared across multiple endpoints under the same owner.
+- Different certificates may use different keys while still serving the **same application**.
+- Always distinguish **certificate fingerprint** from **SPKI fingerprint** in every report.
 
-### 8.3. Serial và issuer
+### 8.3. Serial and Issuer
 
-Certificate serial được diễn giải trong **phạm vi issuer**. Không liên kết hai cert bằng serial mà bỏ issuer/public key/chain. Một số nguồn lưu serial theo biểu diễn hex/decimal khác nhau; chuẩn hóa định dạng khi correlation.
+Certificate serial numbers are interpreted **within an issuer's scope**. Never link two certificates by serial alone while ignoring issuer/public key/chain. Some sources display serials in hex vs. decimal; normalize formatting during correlation.
 
 ### 8.4. Certificate Transparency (CT)
 
-CT logs ghi nhận certificate/precertificate của hệ sinh thái public trust theo các quy tắc riêng, giúp phát hiện certificate issuance bất thường hoặc lịch sử SAN.
+CT logs record certificates/precertificates in the public-trust ecosystem according to their rules, helping detect unusual certificate issuance or SAN history.
 
-Một entry CT có thể hỗ trợ:
+A CT entry can help show:
 
-- Certificate mang **SAN nào** và key/issuer/validity ra sao.
-- **Thời gian log** ghi nhận entry, phục vụ điều tra issuance history.
-- Một domain từng có certificate khác trước/sau một mốc thay đổi.
+- Which **SANs** a certificate carried and its key/issuer/validity.
+- The **log timestamp** of the entry, aiding issuance-history investigations.
+- Whether a domain had different certificates before/after a change point.
 
-Nhưng **CT không chứng minh**:
+However, **CT does not prove**:
 
-- Client thực tế đã kết nối tới domain.
-- Certificate đã được deploy trên IP đang điều tra.
-- Website tại domain đã tồn tại hoặc đã phục vụ nội dung.
-- Domain/certificate nằm trong một chiến dịch tấn công.
-- Private enterprise PKI được ghi public CT; đa số private certificates không nằm ở CT công cộng.
+- That a client actually connected to the domain.
+- That the certificate was deployed on the investigated IP.
+- That a website at the domain existed or served content.
+- That the domain/certificate is part of an attack campaign.
+- That private enterprise PKI is logged in public CT; most private certificates do not appear in public CT.
 
-**CT là chứng cứ về issuance/logging, không phải chứng cứ network flow hoặc deploy state.** Cần kết hợp DNS lịch sử, TLS observation và infrastructure audit.
+**CT is evidence of issuance/logging, not evidence of network flows or deployment state.** Combine it with historical DNS, TLS observations, and infrastructure audits.
 
-## 9. TLS SNI, HTTP Host và certificate: ba lớp cần phân biệt
+## 9. TLS SNI, HTTP Host, and Certificate: Three Layers to Distinguish
 
-Một request HTTPS thường có:
+An HTTPS request typically involves:
 
 ~~~text
 DNS query:         api.billing.example.test A/AAAA
 DNS answer:        203.0.113.20
 Network connect:   203.0.113.20:443
-TLS ClientHello:   SNI api.billing.example.test (nếu gửi và quan sát được)
+TLS ClientHello:   SNI api.billing.example.test (if sent and observable)
 TLS server:        certificate SAN api.billing.example.test
-HTTP request:      Host/:authority api.billing.example.test (bên trong TLS)
+HTTP request:      Host/:authority api.billing.example.test (inside TLS)
 Application:       route /payments, user/workload authorization
 ~~~
 
-Đây là đường lý tưởng để minh họa, không phải lời hứa mọi field đều thấy được từ một PCAP.
+This illustrates the ideal flow, not a promise that every field will appear in a single PCAP.
 
-### 9.1. TLS SNI là ý định khai báo của client, chưa phải xác minh server
+### 9.1. TLS SNI Is Client-Declared Intent, Not Server Verification
 
-**Server Name Indication (SNI)** trong ClientHello giúp server chọn virtual host/certificate. Nếu thấy SNI `api.billing.example.test` trong một ClientHello, có thể kết luận **client đã khai báo tên đó trong handshake được quan sát**. Tuy nhiên:
+**Server Name Indication (SNI)** in ClientHello helps the server choose a virtual host/certificate. Seeing SNI `api.billing.example.test` in a ClientHello lets you conclude **the client declared that name in the observed handshake**. However:
 
-- Client có thể gửi SNI không đúng hoặc không gửi SNI.
-- Server có thể trả default certificate, reject handshake hoặc chọn routing khác.
-- Một proxy có thể gửi **SNI khác** trên hop upstream.
-- ECH có thể che tên đích bên trong ClientHello; tên thấy được là **outer SNI**, không nhất thiết là inner target.
-- QUIC/TLS có khác biệt transport và khả năng giải mã handshake.
+- Clients may send an inaccurate SNI or omit SNI altogether.
+- Servers may return a default certificate, reject the handshake, or route differently.
+- A proxy may send a **different SNI** on the upstream hop.
+- ECH may conceal the target name inside ClientHello; the visible name is the **outer SNI**, not necessarily the inner target.
+- QUIC/TLS has transport and handshake-decryption differences.
 
-**SNI không tự là bằng chứng certificate đã được xác minh.**
+**SNI alone is not proof that a certificate was verified.**
 
-### 9.2. HTTP Host hoặc HTTP/2/3 :authority
+### 9.2. HTTP Host or HTTP/2/3 :authority
 
-Tên HTTP authority thường nằm **bên trong phần dữ liệu ứng dụng được bảo vệ bởi TLS**, vì vậy một observer trên mạng **không thể đọc trực tiếp nó trong HTTPS đúng triển khai** nếu không phải TLS endpoint hoặc không có quyền giải mã.
+The HTTP authority sits **inside TLS-protected application data**, so a passive network observer **cannot read it directly in properly implemented HTTPS** without being a TLS endpoint or holding decryption authorization.
 
-Với reverse proxy, gateway hay app logs đáng tin, ta có thể thấy HTTP authority, nhưng phải:
+With trustworthy reverse proxy, gateway, or application logs, HTTP authority may be visible, provided you:
 
-- Biết header đến từ **client**, proxy hay trusted server.
-- Biết gateway có **overwrite/normalize** những forwarded headers không tin cậy hay không.
-- Ghép request ID, upstream route và actual backend.
-- Không dùng raw `X-Forwarded-Host` hoặc `X-User` từ Internet làm danh tính đã xác thực.
+- Know whether the header came from the **client**, proxy, or trusted server.
+- Know whether the gateway **overwrites/normalizes** untrusted forwarded headers.
+- Correlate request IDs, upstream routes, and actual backends.
+- Never treat raw `X-Forwarded-Host` or `X-User` from the Internet as authenticated identity.
 
-### 9.3. Certificate SAN và SNI có thể không khớp
+### 9.3. Certificate SAN and SNI May Mismatch
 
-Một SNI tên H đi kèm cert SAN không có H có thể dẫn tới **hostname validation failure** ở client có kiểm tra đúng. Nó cũng có thể là sự kiện probe, client bug, proxy config, load balancer default cert hoặc một nỗ lực tương tác với virtual hosting.
+An SNI H paired with a certificate SAN lacking H typically causes a **hostname validation failure** on a properly verifying client. It may also reflect probing, a client bug, proxy configuration, a load balancer's default cert, or virtual-hosting interaction.
 
-**Đừng kết luận MITM hoặc phishing chỉ từ sự khác nhau** nếu chưa có logs/chain validation, vị trí TLS termination và cấu hình server.
+**Do not conclude MITM or phishing solely from a mismatch** without checking chain validation logs, TLS termination points, and server configuration.
 
-## 10. Khả năng quan sát khác nhau giữa TLS 1.2, TLS 1.3 và QUIC
+## 10. Observability Differences Across TLS 1.2, TLS 1.3, and QUIC
 
-Đây là điểm quan trọng trong network forensics: không phải mọi packet capture chứa cùng lượng thông tin certificate.
+This is critical in network forensics: not all packet captures contain the same certificate visibility.
 
-| Trường / tín hiệu | TLS 1.2 full handshake (thường) | TLS 1.3 full handshake | QUIC với TLS 1.3 |
+| Field / Signal | TLS 1.2 Full Handshake (Typical) | TLS 1.3 Full Handshake | QUIC with TLS 1.3 |
 |---|---|---|---|
-| IP/UDP/TCP và timing | Thấy ở layer mạng theo vantage point | Thấy theo vantage point | Thấy UDP/QUIC outer metadata |
-| SNI trong ClientHello không dùng ECH | Thường có thể nhìn trong passive capture | Thường có thể nhìn ClientHello trước ECH | Có thể phân tích QUIC Initial khi cấu hình/format hỗ trợ; ECH giới hạn inner name |
-| Server certificate từ passive PCAP | **Thường nhìn được** trong full TLS 1.2 handshake khi chưa có cơ chế đặc biệt | **Bị mã hóa** trong handshake; không đọc được từ passive PCAP thông thường | TLS certificate được bảo vệ; không tự đọc được từ packet capture thông thường |
-| Application HTTP Host/path/body | Mã hóa sau TLS establishment | Mã hóa | Mã hóa |
-| Session resumption / 0-RTT | Có thể không có full certificate message | Có thể không có full certificate message, 0-RTT theo điều kiện | Có thể có resumption/0-RTT; yêu cầu decode đúng |
-| Quan sát khi đứng ở TLS endpoint | Có thể xem cert/session details theo quyền | Có thể xem cert/session details theo quyền | Có thể xem cert/session details nếu endpoint logs hỗ trợ |
+| IP/UDP/TCP and timing | Visible at network layer per vantage point | Visible per vantage point | UDP/QUIC outer metadata visible |
+| SNI in ClientHello without ECH | Usually visible in passive capture | Usually visible in ClientHello unless ECH | QUIC Initial may be parsed where config/format permits; ECH hides inner name |
+| Server certificate from passive PCAP | **Usually visible** in full TLS 1.2 handshake unless special mechanisms apply | **Encrypted** in handshake; unreadable from ordinary passive PCAP | TLS certificate is protected; unreadable from ordinary packet capture |
+| Application HTTP Host/path/body | Encrypted after TLS establishment | Encrypted | Encrypted |
+| Session resumption / 0-RTT | May omit full certificate message | May omit full certificate message; 0-RTT conditional | May use resumption/0-RTT; requires proper decoding |
+| Observation at TLS endpoint | Cert/session details visible per permissions | Cert/session details visible per permissions | Cert/session details visible if endpoint logs support |
 
-### 10.1. TLS 1.2: certificate thường có thể nhìn trên wire
+### 10.1. TLS 1.2: Certificate Often Visible on the Wire
 
-Trong một **full TLS 1.2 handshake**, server certificate message thường được gửi trước khi handshake encryption hoàn tất, nên có thể được phân tích từ PCAP nếu:
+In a **full TLS 1.2 handshake**, the server Certificate message is normally sent before handshake encryption begins, so it can be parsed from PCAP if:
 
-- Capture có **đúng connection và phần đầu handshake**, không bỏ gói.
-- Có đủ packet bytes, không bị snaplen truncation.
-- Chưa bị proxy/tunnel encapsulation che mất inner TLS flow.
-- Không phải một resumed handshake không gửi lại full certificate.
+- The capture has the **exact connection and start of handshake**, with no dropped packets.
+- Sufficient packet bytes are captured without snaplen truncation.
+- Proxy/tunnel encapsulation does not obscure the inner TLS flow.
+- It is not a resumed handshake omitting the full certificate.
 
-**Không thấy certificate trong TLS 1.2 PCAP** có thể do captured window, session resumption, wrong decode, NAT/packet loss hoặc traffic không phải TLS như dự kiến. Không tự kết luận “server không có certificate”.
+**Absence of a certificate in a TLS 1.2 PCAP** may result from capture window boundaries, session resumption, wrong decoding, NAT/packet loss, or non-TLS traffic. Never jump to "the server has no certificate".
 
-### 10.2. TLS 1.3: Certificate message được mã hóa
+### 10.2. TLS 1.3: Certificate Message Is Encrypted
 
-Trong TLS 1.3, phần lớn server handshake messages **sau ServerHello**, bao gồm **Certificate**, được mã hóa bằng handshake traffic keys. Một observer chỉ có PCAP thụ động thông thường **không giải mã/đọc trực tiếp server certificate**.
+In TLS 1.3, most server handshake messages **after ServerHello**, including **Certificate**, are encrypted with handshake traffic keys. An observer with only an ordinary passive PCAP **cannot directly read/decrypt the server certificate**.
 
-Muốn biết certificate TLS 1.3 endpoint thực sự trình bày, có thể dùng:
+To determine which certificate a TLS 1.3 endpoint actually presented, use:
 
-- **TLS endpoint/reverse proxy logs** được phê duyệt.
-- **Certificate inventory/deployment records** của host/load balancer.
-- **Active TLS verification** tới endpoint lab/asset thuộc quyền, ghi rõ thời gian và SNI.
-- PCAP có bí mật phiên chỉ trong trường hợp forensic authority cho phép và data handling được kiểm soát; không yêu cầu dump secrets tùy tiện.
+- Approved **TLS endpoint/reverse proxy logs**.
+- Host/load balancer **certificate inventory/deployment records**.
+- **Active TLS verification** against an authorized lab endpoint/asset, recording timestamp and SNI.
+- PCAP paired with session secrets only when forensic authority permits and key-handling controls are enforced; never request arbitrary secret dumps.
 
-**Không dùng `tshark -r file.pcapng` để khẳng định chắc sẽ trích được certificate server TLS 1.3 khi không có key material.**
+**Do not run `tshark -r file.pcapng` expecting to extract TLS 1.3 server certificates without key material.**
 
-### 10.3. QUIC và HTTP/3
+### 10.3. QUIC and HTTP/3
 
-QUIC chạy trên UDP, thường cổng 443 nhưng **port không chứng minh QUIC**. QUIC Initial packets có cơ chế bảo vệ khóa có thể được phân tích bởi dissector phù hợp, giúp nhìn một phần TLS ClientHello khi không ECH và không có giới hạn capture. Phần ứng dụng HTTP/3 và TLS certificate **không tự hiện plaintext** trong passive PCAP thông thường.
+QUIC runs over UDP, commonly on port 443, though **port alone does not prove QUIC**. QUIC Initial packets use standardized key-protection derivation from public packet fields and can be decoded by compatible dissectors, revealing parts of TLS ClientHello when ECH is absent and capture is intact. HTTP/3 application payloads and TLS certificates **do not appear in plaintext** in ordinary passive PCAPs.
 
-Không dùng capture filter chỉ `tcp port 443` rồi tuyên bố không có HTTPS; HTTP/3 có thể chạy qua **UDP/443**, và ứng dụng có thể dùng port khác.
+Do not use a `tcp port 443` capture filter and declare there is no HTTPS; HTTP/3 can run over **UDP/443**, and applications can use non-standard ports.
 
-### 10.4. ECH và outer/inner SNI
+### 10.4. ECH and Outer/Inner SNI
 
-**Encrypted ClientHello (ECH)**, khi thực sự được client/server hỗ trợ và đàm phán thành công, che những phần nhạy cảm của ClientHello, bao gồm **inner server name**; outer ClientHello có thể mang một tên public khác.
+**Encrypted ClientHello (ECH)**, when supported and successfully negotiated by client and server, hides sensitive parts of ClientHello—including the **inner server name**; the outer ClientHello may carry a different public cover name.
 
-Vì vậy:
+Therefore:
 
-- Observer không nên coi outer SNI là hostname ứng dụng cuối cùng.
-- Không có ECH ở một kết nối không có nghĩa hostname chắc được ghi ở mọi sensor.
-- DNS HTTPS/SVCB records có thể mang thông tin ECH config trong những triển khai hỗ trợ, nhưng record **không chứng minh một phiên đã dùng ECH**.
-- Muốn xác định origin/authority có thể cần endpoint, proxy/app logs và permission tương ứng.
+- Observers must not treat outer SNI as the final application hostname.
+- Lack of ECH on one connection does not mean hostnames are logged at every sensor.
+- DNS HTTPS/SVCB records may carry ECH config in supporting deployments, but a record **does not prove a session used ECH**.
+- Determining origin/authority may require authorized endpoint, proxy, or app logs.
 
-### 10.5. mTLS và proxy TLS termination
+### 10.5. mTLS and Proxy TLS Termination
 
-Nếu client và server dùng mTLS, cả hai có thể dùng certificates để xác thực peer. Nhưng trong TLS 1.3, client/server certificate messages cũng có thể không đọc được từ passive PCAP. Một request qua service mesh sidecar, ingress gateway hoặc ZTNA connector có **nhiều TLS endpoints**:
+When client and server use mTLS, both may use certificates to authenticate peers. In TLS 1.3, client/server certificate messages may also be unreadable from passive PCAPs. A request traversing a service mesh sidecar, ingress gateway, or ZTNA connector has **multiple TLS endpoints**:
 
 ~~~mermaid
 flowchart LR
-    B["Browser"] -->|"TLS A: cert Gateway"| G["Ingress / ZTNA Gateway"]
+    B["Browser"] -->|"TLS A: Gateway cert"| G["Ingress / ZTNA Gateway"]
     G -->|"mTLS B: workloads cert"| P["Service mesh proxy"]
     P -->|"Local / application connection"| APP["Application"]
     C1["Certificate A"] -.-> G
     C2["Certificate B"] -.-> P
 ~~~
 
-**Chỉ certificate của gateway được browser xác minh không chứng minh hop gateway→service được bảo vệ bằng mTLS.** Cũng không được suy certificate trên mTLS proxy là certificate mà browser đã thấy.
+**The browser verifying the gateway certificate does not prove the gateway→service hop is protected by mTLS.** Likewise, do not assume the mTLS proxy certificate is the certificate the browser saw.
 
-## 11. Kết luận về certificate: phân biệt các mức độ bằng chứng
+## 11. Certificate Conclusions: Distinguishing Evidentiary Levels
 
-| Bằng chứng có được | Kết luận có thể nêu | Không được nâng thành |
+| Evidence Available | Valid Conclusion | Must Not Be Escalated To |
 |---|---|---|
-| CT entry cho SAN H | Certificate/precertificate mang H đã được CT ghi nhận | H đã deploy/có traffic với IP X |
-| Certificate file trong inventory | Tài sản có artifact certificate đó | Endpoint thực đang phục vụ cert lúc incident |
-| TLS 1.2 PCAP full handshake có cert F | Server hop quan sát đã gửi bytes certificate F | Client đã validate thành công |
-| Active TLS connection lab với SNI H trả cert F | Endpoint tại thời điểm kiểm tra trình bày F | Incident lịch sử đã dùng cùng F |
-| Client log xác nhận chain + H được verify | Client đã xác minh theo trust policy tại thời điểm log | Ứng dụng an toàn, không bị chiếm |
-| Same certificate xuất hiện trên nhiều hosts | Có thể chia sẻ cert/key hoặc shared hosting | Tất cả hosts do cùng attacker điều khiển |
-| Certificate hết hạn ở inventory | Artifact hết hạn | Mọi client kết nối đều đã nhận cert đó và thất bại |
-| Certificate fingerprint đổi | Artifact certificate đã đổi | Chắc chắn server ownership đổi |
+| CT entry for SAN H | A certificate/precertificate bearing H was logged in CT | H was deployed on or exchanged traffic with IP X |
+| Certificate file in inventory | The asset holds that certificate artifact | The live endpoint served that cert at incident time |
+| TLS 1.2 PCAP full handshake with cert F | The observed server hop sent bytes of certificate F | The client validated it successfully |
+| Lab active TLS check with SNI H returns cert F | The endpoint presented F at the time of testing | The historical incident used the same F |
+| Client log confirms chain + H verified | The client verified per trust policy at log time | The application is secure and uncompromised |
+| Same certificate appears on multiple hosts | Shared cert/key or shared hosting possible | All hosts are controlled by the same attacker |
+| Expired certificate in inventory | Expired artifact | Every connecting client received that cert and failed |
+| Certificate fingerprint changed | Certificate artifact changed | Server ownership definitely changed |
 
-Trong báo cáo forensics, dùng đúng động từ: **“đã quan sát”, “đã xác minh tại thời điểm T”, “có tương quan”, “phù hợp với giả thuyết”**. Không dùng “chứng minh actor X” khi evidence mới là shared CDN và một certificate có issuer phổ biến.
+In forensic reports, use precise verbs: **"observed", "verified at time T", "correlates with", "consistent with hypothesis"**. Never write "proves actor X" when evidence consists only of a shared CDN and a certificate from a common issuer.
 
-## 12. Thu thập chứng cứ: ưu tiên dữ liệu có sẵn, kiểm soát hành động chủ động
+## 12. Evidence Collection: Prioritize Existing Data, Control Active Actions
 
-**Digital forensics** cần dữ liệu nguyên gốc, nguồn đáng tin và quá trình xử lý có thể giải thích. Chọn **read-only logs/PCAP đã tồn tại** trước khi tạo network queries mới; mỗi active DNS/TLS check chỉ phản ánh **thời điểm truy vấn hiện tại**, và có thể tạo log/network traffic mới.
+**Digital forensics** requires original data, trustworthy sources, and explainable processing. Prefer **existing read-only logs/PCAPs** before generating new network queries; every active DNS/TLS check reflects only **current query time** and generates new logs/traffic.
 
-### 12.1. Quy trình thu thập được ủy quyền
+### 12.1. Authorized Collection Workflow
 
-1. Tạo incident/ticket ID, nêu câu hỏi và phạm vi assets/accounts được phép.
-2. Ghi thời điểm, timezone, clock offset, collector và quyền thu thập.
-3. Xác định logs có vòng đời ngắn cần export sớm: recursive DNS, VPC flow, proxy, edge, CNI, TLS gateway.
-4. Bảo toàn raw evidence trong kho access-controlled, có hash, retention và access audit.
-5. Phân tích trên **bản sao**, không chỉnh sửa raw PCAP, certificate hoặc logs gốc.
-6. Liên kết evidence bằng nguồn, asset ID, timestamp, client connection/request ID và IP/port translations.
-7. Phân biệt active observations mới với historical logs từ thời điểm incident.
-8. Ghi gaps và alternative explanations; tránh bù chỗ trống bằng truy vấn DNS/CT hiện tại.
+1. Create an incident/ticket ID, defining the question and authorized scope of assets/accounts.
+2. Record timestamps, timezones, clock offsets, collector identity, and collection authority.
+3. Identify short-TTL logs needing early export: recursive DNS, VPC flow, proxy, edge, CNI, TLS gateways.
+4. Preserve raw evidence in an access-controlled vault with hashes, retention, and access audits.
+5. Analyze on **copies**; never alter raw PCAPs, certificates, or original logs.
+6. Link evidence by source, asset ID, timestamp, client connection/request ID, and IP/port translations.
+7. Separate new active observations from historical logs recorded at incident time.
+8. Document gaps and alternative explanations; avoid patching gaps with current DNS/CT lookups.
 
-### 12.2. Evidence record nên có những trường nào?
+### 12.2. Fields an Evidence Record Should Contain
 
 ~~~yaml
-# Dữ liệu minh họa, không phải schema bắt buộc của SIEM.
+# Illustrative data, not a mandatory SIEM schema.
 incidentId: NET-FOR-EXAMPLE-004
 evidenceId: E07
 sourceType: recursive-dns-log
@@ -578,57 +578,57 @@ limitations:
 dataSensitivity: internal-confidential
 ~~~
 
-Ở hồ sơ evidence thật, trường hash cần **giá trị SHA-256 thực tế**, không dùng mô tả “recorded separately” thay digest. Không ghi raw access token, session cookie hoặc private key trong metadata.
+In real evidence records, the hash field needs the **actual SHA-256 value**, not prose like "recorded separately" instead of a digest. Never store raw access tokens, session cookies, or private keys in metadata.
 
-## 13. Các lệnh DNS chỉ đọc cho môi trường lab
+## 13. Read-Only DNS Commands for Lab Environments
 
-Các ví dụ sử dụng **zone `example.test`, IP documentation và resolver localhost**. Chỉ dùng trên tài sản/lab được cấp quyền. Chúng **không được thực thi trong quá trình biên soạn bài**. Active DNS queries vẫn tạo mạng traffic nên không dùng để dò quét domain không thuộc quyền.
+Examples use the **`example.test` zone, documentation IPs, and a localhost resolver**. Use only on authorized assets/labs. They **were not executed during the writing of this lesson**. Active DNS queries still generate network traffic, so never use them to probe unauthorized domains.
 
-### 13.1. Linux: truy vấn resolver chỉ định
+### 13.1. Linux: Querying a Designated Resolver
 
 ~~~bash
-# Chỉ đọc answer của resolver DNS lab nếu đã cấu hình localhost:53.
-# Không khẳng định kết quả là bản ghi tại thời điểm sự cố trong quá khứ.
+# Read-only query against a lab DNS resolver if configured on localhost:53.
+# Do not assert results represent historical incident records.
 dig @127.0.0.1 api.billing.example.test A +noall +answer
 dig @127.0.0.1 api.billing.example.test AAAA +noall +answer
 dig @127.0.0.1 api.billing.example.test CNAME +noall +answer
 dig @127.0.0.1 api.billing.example.test HTTPS +noall +answer
 
-# PTR cho một IPv4 lab/documentation address:
+# PTR for a lab/documentation IPv4 address:
 dig @127.0.0.1 -x 192.0.2.20 +noall +answer
 ~~~
 
-Muốn thấy status/TTL/answer context:
+To view status/TTL/answer context:
 
 ~~~bash
-# Không dùng +short nếu cần đọc response code/flags trong điều tra.
+# Avoid +short if you need response codes/flags during investigation.
 dig @127.0.0.1 api.billing.example.test A +noall +comments +answer
 
-# Truy vấn kiểu TXT trong lab khi được phép.
+# Query TXT records in a lab when authorized.
 dig @127.0.0.1 api.billing.example.test TXT +noall +answer
 ~~~
 
-**DNS response từ resolver `127.0.0.1` chỉ có ý nghĩa nếu một DNS service lab thực sự đang lắng nghe ở đó.** Không có record hoặc resolver không chạy là kết quả bình thường của ví dụ, không phải bằng chứng DNS server production hỏng.
+**DNS responses from `127.0.0.1` are meaningful only if a lab DNS service is actually listening there.** Empty answers or an inactive resolver are normal in standalone examples, not evidence of a broken production DNS server.
 
-### 13.2. Windows PowerShell: resolver và cache
+### 13.2. Windows PowerShell: Resolvers and Cache
 
 ~~~powershell
-# Một số lệnh cần OS/version phù hợp; chỉ đọc.
+# Some cmdlets require appropriate OS/versions; read-only.
 Get-DnsClientServerAddress
 Get-DnsClientCache
 
-# Truy vấn DNS server lab tại localhost, nếu có.
+# Query the localhost lab DNS server, if present.
 Resolve-DnsName -Name "api.billing.example.test" -Type A -Server 127.0.0.1
 Resolve-DnsName -Name "api.billing.example.test" -Type AAAA -Server 127.0.0.1
 Resolve-DnsName -Name "api.billing.example.test" -Type CNAME -Server 127.0.0.1
 ~~~
 
-**Giới hạn:** browser/app có thể có DNS cache riêng hoặc dùng DoH; `Get-DnsClientCache` không chắc hiện mọi ánh xạ đã dùng. Tránh làm sạch cache (`ipconfig /flushdns`) trước khi thu bằng chứng nếu có thể làm mất state đang cần điều tra.
+**Limitation:** browsers/apps may maintain separate DNS caches or use DoH; `Get-DnsClientCache` may not show all mappings used. Avoid flushing caches (`ipconfig /flushdns`) before collecting evidence if doing so would destroy needed state.
 
-### 13.3. Xem đường mạng tại host
+### 13.3. Inspecting Network Paths on a Host
 
 ~~~bash
-# Không thay route/NIC; chỉ xem trạng thái trên Linux.
+# Do not alter routes/NICs; read-only state inspection on Linux.
 ip -br address
 ip -4 route show
 ip -6 route show
@@ -637,58 +637,58 @@ ss -tan
 ~~~
 
 ~~~powershell
-# Không thay firewall/VPN route.
+# Do not alter firewall/VPN routes.
 Get-NetIPConfiguration
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric
 Get-NetTCPConnection | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, State
 Get-Date -Format o
 ~~~
 
-Một socket chỉ có `RemoteAddress` và port **không khẳng định hostname**. Để gắn đúng tiến trình/user, dùng endpoint/EDR/process telemetry có quyền và log correlation; PID có thể tái sử dụng, cần timestamp và process instance identity.
+A socket showing only `RemoteAddress` and port **does not prove a hostname**. To bind to the right process/user, use authorized endpoint/EDR/process telemetry and log correlation; PIDs can be reused, so timestamps and process instance identities are needed.
 
-## 14. Các lệnh chỉ đọc để kiểm tra certificate lab
+## 14. Read-Only Commands for Inspecting Lab Certificates
 
-### 14.1. Phân tích một file X.509 đã được phê duyệt
+### 14.1. Analyzing an Approved X.509 File
 
-Giả sử có file **`./approved-lab-server.pem`** do nhóm lab cung cấp; không đưa certificate private key hoặc credential vào bài thực hành.
+Assume an authorized **`./approved-lab-server.pem`** provided by the lab team; never place certificate private keys or credentials into exercises.
 
 ~~~bash
-# Thông tin định danh leaf certificate và hash certificate.
+# Leaf certificate identity fields and certificate hash.
 openssl x509 \
   -in ./approved-lab-server.pem \
   -noout \
   -subject -issuer -serial -dates -fingerprint -sha256
 
-# Hiển thị Subject Alternative Names riêng.
+# Display Subject Alternative Names specifically.
 openssl x509 \
   -in ./approved-lab-server.pem \
   -noout -ext subjectAltName
 
-# Thông tin chi tiết về extensions/chain-related fields:
+# Detailed extension/chain-related fields:
 openssl x509 \
   -in ./approved-lab-server.pem \
   -noout -text
 ~~~
 
-**`-text` có thể in toàn bộ certificate public contents và định danh**, cần xem sensitivity trước khi đưa output vào ticket. Certificate public không phải private key, nhưng SANs/organization metadata vẫn có thể lộ topology hoặc môi trường nội bộ.
+**`-text` prints full public certificate contents and identifiers**, so check sensitivity before pasting output into tickets. Public certificates are not private keys, yet SANs/organization metadata can expose internal topology or environments.
 
-### 14.2. Tính SPKI SHA-256 khác certificate fingerprint
+### 14.2. Computing SPKI SHA-256 vs. Certificate Fingerprint
 
 ~~~bash
-# Extract public key/SPKI của certificate rồi hash bản DER SPKI.
-# Không in hoặc đọc private key.
+# Extract certificate public key/SPKI and hash DER SPKI.
+# Does not print or read any private key.
 openssl x509 -in ./approved-lab-server.pem -pubkey -noout |
   openssl pkey -pubin -outform DER |
   openssl dgst -sha256
 ~~~
 
-**`openssl x509 -fingerprint -sha256` hash certificate**, còn pipeline trên hash **public key/SPKI**. Không dùng chung một trường `fingerprint` không ghi rõ loại.
+**`openssl x509 -fingerprint -sha256` hashes the certificate**, whereas the pipeline above hashes the **public key/SPKI**. Never use an ambiguous `fingerprint` field without stating which object was hashed.
 
-### 14.3. Xác minh TLS với endpoint lab hiện tại
+### 14.3. Verifying TLS Against a Live Lab Endpoint
 
 ~~~bash
-# Chỉ dùng trên TLS server lab tại localhost:8443 do bạn quản lý.
-# CA file chứa certificate CA lab đã được phê duyệt; không có private keys.
+# Use only against a lab TLS server on localhost:8443 that you manage.
+# CA file holds an approved lab CA certificate; contains no private keys.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername api.billing.example.test \
@@ -698,46 +698,46 @@ openssl s_client \
   -showcerts < /dev/null
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- Cần kiểm tra cả **verify return code/handshake result**, chain, certificate validity, hostname, trust policy và endpoint đang phục vụ; một command exit code không phản ánh mọi policy của ứng dụng.
-- `-servername` đặt SNI; `-verify_hostname` yêu cầu xác minh hostname; đây là **hai chức năng khác nhau**.
-- `-CAfile` sử dụng một CA lab chấp nhận được; không nên thay nó bằng bất cứ certificate ngẫu nhiên nào chỉ để “PASS”.
-- Kiểm tra ở **thời điểm hiện tại** không chứng minh cùng certificate đã được server dùng tại thời điểm incident cũ.
-- Nếu hệ thống yêu cầu client certificate/mTLS, lab phải cung cấp một identity được phê duyệt; không vô hiệu xác thực để thử.
-- Việc `-showcerts` hiển thị chuỗi certificate do endpoint gửi **không tự chứng minh toàn chain trusted**; phải xem kết quả validation.
+- Inspect **verify return code/handshake result**, chain, certificate validity, hostname, trust policy, and active endpoint; a command exit code does not reflect every application policy.
+- `-servername` sets SNI; `-verify_hostname` enforces hostname verification; these are **two separate functions**.
+- `-CAfile` uses an acceptable lab CA; never swap in arbitrary certificates just to force a "PASS".
+- Checking **at current time** does not prove the same certificate was served during a past incident.
+- If the system requires client certificates/mTLS, the lab must supply an approved identity; never disable authentication to test.
+- `-showcerts` printing the chain sent by the endpoint **does not prove the whole chain is trusted**; check the validation outcome.
 
-### 14.4. Windows: hash và lưu evidence an toàn
+### 14.4. Windows: Hashing and Storing Evidence Safely
 
 ~~~powershell
-# Bảo toàn file PEM được phép, hash để đối chiếu tính toàn vẹn.
+# Preserve authorized PEM file and hash for integrity verification.
 Get-FileHash -LiteralPath ".\approved-lab-server.pem" -Algorithm SHA256
 
-# Hiển thị thời điểm thu evidence của workstation.
+# Record workstation evidence collection timestamp.
 Get-Date -Format o
 ~~~
 
-**SHA-256 của file PEM** (bao gồm text/base64/newlines) có thể **khác SHA-256 fingerprint của DER certificate** nếu PEM formatting thay đổi. Trong báo cáo ghi chính xác **đối tượng đã hash**: raw evidence file, DER cert hay DER SPKI.
+**The SHA-256 of a PEM file** (including text/base64/newlines) can **differ from the SHA-256 fingerprint of the DER certificate** if PEM formatting changes. In reports, specify the exact **hashed target**: raw evidence file, DER cert, or DER SPKI.
 
-## 15. Phân tích DNS/TLS từ PCAP có sẵn
+## 15. Analyzing DNS/TLS from Existing PCAPs
 
-Chỉ làm với **PCAP/PCAPNG đã được thu thập hợp lệ** và lưu trong kho được phép. Không tự bắt thêm toàn bộ network traffic hoặc giải mã sessions không có authorization.
+Work only with **lawfully collected PCAP/PCAPNG files** stored in an authorized vault. Never start unauthorized broad network captures or decrypt traffic without authorization.
 
-### 15.1. Đọc flow summary bằng tcpdump
+### 15.1. Reading Flow Summaries with tcpdump
 
 ~~~bash
-# PCAP lab đã có; chỉ đọc file, không bắt live traffic.
+# Existing lab PCAP; read-only file inspection, no live traffic capture.
 tcpdump -nn -r ./approved-lab-traffic.pcap \
   'host 192.0.2.10 and host 203.0.113.20 and (tcp port 443 or udp port 443)'
 ~~~
 
-Không dùng display/capture filter quá hẹp làm bằng chứng phủ định cho những packet đã bị loại **trong quá trình thu ban đầu**. PCAP trống có thể do wrong interface, wrong filter, NAT, fragmentation, IPv6 hoặc packet loss.
+Do not use narrow display/capture filters as negative proof against packets already excluded **during initial capture**. An empty PCAP can result from the wrong interface, wrong filter, NAT, fragmentation, IPv6, or packet loss.
 
-### 15.2. Xem DNS fields từ PCAP lab bằng TShark
+### 15.2. Inspecting DNS Fields in a Lab PCAP with TShark
 
 ~~~bash
-# -Y là display filter trên file đã có; không thay bytes file gốc.
-# QNAME có thể có cả query và response, cần xét dns.flags.response.
+# -Y is a display filter on an existing file; does not alter original bytes.
+# QNAME can appear in both queries and responses; inspect dns.flags.response.
 tshark -r ./approved-lab-traffic.pcap \
   -Y 'dns' \
   -T fields \
@@ -748,13 +748,13 @@ tshark -r ./approved-lab-traffic.pcap \
   -e dns.a -e dns.aaaa -e dns.cname
 ~~~
 
-**Giới hạn:** fields có thể trống khi traffic là IPv6, protocol không decode được, gói bị cắt hoặc DNS đi trong DoH/DoT/DoQ. Với IPv6 cần thêm `ipv6.src`/`ipv6.dst`. Không dùng một dòng output của TShark để kết luận cả historical DNS timeline nếu capture không bao phủ.
+**Limitations:** fields may be blank for IPv6 traffic, undecodable protocols, truncated frames, or DNS carried inside DoH/DoT/DoQ. Add `ipv6.src`/`ipv6.dst` for IPv6. Do not rely on a single TShark output line to summarize an entire historical DNS timeline if capture coverage is partial.
 
-### 15.3. Xem TLS ClientHello/SNI từ PCAP lab
+### 15.3. Inspecting TLS ClientHello/SNI in a Lab PCAP
 
 ~~~bash
-# Chỉ hiển thị những ClientHello có thể được dissector nhận dạng.
-# Với ECH, trường này có thể là outer name hoặc không có inner name.
+# Displays only ClientHello packets recognized by the dissector.
+# Under ECH, this field may be the outer name or omit the inner name.
 tshark -r ./approved-lab-traffic.pcap \
   -Y 'tls.handshake.type == 1' \
   -T fields \
@@ -764,76 +764,76 @@ tshark -r ./approved-lab-traffic.pcap \
   -e tls.handshake.extensions_server_name
 ~~~
 
-Các trường là ví dụ thông dụng, **tên field và khả năng decode phụ thuộc phiên bản Wireshark/TShark, packet capture và protocol**. Output trống không có nghĩa client không dùng TLS hoặc “không gửi SNI”; có thể PCAP không chứa ClientHello, ECH đang che tên, traffic là QUIC hoặc dissector chưa nhận dạng.
+These field names are common examples; **field names and decoding capability depend on Wireshark/TShark version, capture contents, and protocol**. Empty output does not mean the client did not use TLS or "sent no SNI"; the PCAP may lack ClientHello, ECH may hide the name, traffic may use QUIC, or the dissector may not recognize it.
 
-### 15.4. Không trích certificate TLS 1.3 bằng cách suy từ handshake cũ
+### 15.4. Do Not Assume Old Handshake Extraction Works for TLS 1.3 Certificates
 
-Trước khi cố đọc certificate trong PCAP, xác định:
+Before attempting to read a certificate from PCAP, verify:
 
-1. Flow là **TLS 1.2 hay 1.3**, TCP hay QUIC, có proxy/tunnel không?
-2. Đã thu **full handshake** hay chỉ connection đã tồn tại?
-3. TLS 1.3 certificate bị mã hóa — observer không có keys/endpoint logs thì không đọc plaintext cert.
-4. Nếu TLS 1.2, có Certificate handshake message đầy đủ không, file có bị snaplen/truncation/drop?
-5. Nếu có nhiều proxy hops, cert nhìn thấy thuộc **hop nào**?
+1. Is the flow **TLS 1.2 or 1.3**, TCP or QUIC, and are proxies/tunnels involved?
+2. Was a **full handshake** captured or only an existing connection?
+3. TLS 1.3 certificates are encrypted—observers without keys/endpoint logs cannot read plaintext certs.
+4. If TLS 1.2, is the complete Certificate handshake message present without snaplen truncation or drops?
+5. Across multiple proxy hops, **which hop** does an observed certificate belong to?
 
-**Không dùng công cụ tự động báo “unknown cert” làm bằng chứng server không có chứng chỉ**.
+**Never treat automated tool output saying "unknown cert" as proof the server lacked a certificate.**
 
-### 15.5. Có thể khớp flow và DNS bằng 5-tuple như thế nào?
+### 15.5. How Can Flows and DNS Be Matched Using 5-Tuples?
 
-Một flow network thường được mô tả bằng:
+A network flow is commonly described by:
 
 ~~~text
 Transport protocol:
-  TCP hoặc UDP
+  TCP or UDP
 Source IP / port:
   192.0.2.10:51324
 Destination IP / port:
   203.0.113.20:443
 Start/end times:
-  timestamps có timezone
+  timestamps with timezone
 Network vantage:
   before-NAT client NIC / after-NAT gateway / cloud flow logger
 ~~~
 
-DNS log không chứa TCP source port của flow; cần **client identity/process logs, timing và address selection** để nối. Trong mạng có shared DNS resolver, hàng nghìn clients hỏi cùng tên, nên **QNAME cùng IP trong vài giây không đủ để khẳng định cùng user**.
+DNS logs lack the flow's TCP source port; linking them requires **client identity/process logs, timing, and address selection**. On a shared DNS resolver where thousands of clients query the same domain, **matching QNAME and IP within a few seconds is not enough to prove the same user**.
 
-## 16. Dựng correlation timeline: từ rời rạc thành lập luận
+## 16. Building a Correlation Timeline: From Fragments to Argument
 
-### 16.1. Case study mô phỏng
+### 16.1. Simulated Case Study
 
-Tất cả dữ liệu dưới đây **hư cấu**, sử dụng IP/tên dành cho tài liệu:
+All data below is **fictional**, using documentation IPs and names:
 
-| UTC | Nguồn | Observation |
+| UTC | Source | Observation |
 |---|---|---|
-| 09:12:03.240 | Corporate DNS resolver | Client asset A hỏi `api.billing.example.test A` |
-| 09:12:03.251 | Resolver response | CNAME tới `region-a.cdn.example.test`; A `203.0.113.20`, TTL quan sát là 60s |
-| 09:12:04.010 | Endpoint process telemetry | Process `orders-api` của asset A mở TCP connection |
-| 09:12:04.025 | Egress firewall | Source trước NAT là asset A, destination `203.0.113.20:443`, allow |
-| 09:12:04.032 | Client-side PCAP | TLS ClientHello có SNI `api.billing.example.test` (không ECH trong lab) |
-| 09:12:04.090 | TLS client/gateway log | Handshake validation thành công, certificate fingerprint SHA-256 được ghi |
-| 09:12:04.150 | Application trace | Request ID `req-lab-901` tới billing API, response 200 |
-| 11:30:00.000 | Active DNS lookup mới | Hostname đã chuyển sang một IP khác |
+| 09:12:03.240 | Corporate DNS resolver | Client asset A queried `api.billing.example.test A` |
+| 09:12:03.251 | Resolver response | CNAME to `region-a.cdn.example.test`; A `203.0.113.20`, observed TTL 60s |
+| 09:12:04.010 | Endpoint process telemetry | Process `orders-api` on asset A opened a TCP connection |
+| 09:12:04.025 | Egress firewall | Pre-NAT source asset A, destination `203.0.113.20:443`, allow |
+| 09:12:04.032 | Client-side PCAP | TLS ClientHello with SNI `api.billing.example.test` (no ECH in lab) |
+| 09:12:04.090 | TLS client/gateway log | Handshake validation succeeded; SHA-256 certificate fingerprint logged |
+| 09:12:04.150 | Application trace | Request ID `req-lab-901` to billing API, response 200 |
+| 11:30:00.000 | New active DNS lookup | Hostname now resolves to a different IP |
 
-**Phân tích thận trọng:**
+**Cautious Analysis:**
 
-1. Resolver đã trả `203.0.113.20` cho client A tại 09:12:03, theo log trong phạm vi.
-2. Process `orders-api` trên asset A đã mở kết nối tới `203.0.113.20:443` ngay sau đó, có sự phù hợp về thời gian và đích.
-3. ClientHello khai báo SNI `api.billing.example.test` trên flow quan sát, tăng khả năng hostname đó liên quan kết nối.
-4. TLS gateway/client log ghi validation và certificate fingerprint; **không được đọc fingerprint từ passive TLS 1.3 PCAP** nếu chưa có keys.
-5. Application trace nối request ID tới hành vi nghiệp vụ; giờ đây có evidence tốt hơn chỉ IP/hostname.
-6. DNS lookup mới lúc 11:30 **không phủ định** answer 09:12; đó có thể là CDN rotation.
+1. The resolver returned `203.0.113.20` to client A at 09:12:03, per in-scope logs.
+2. Process `orders-api` on asset A opened a connection to `203.0.113.20:443` immediately afterward, matching time and destination.
+3. ClientHello declared SNI `api.billing.example.test` on the observed flow, strengthening alignment between the hostname and connection.
+4. TLS gateway/client logs recorded validation and certificate fingerprint; **fingerprints cannot be read from passive TLS 1.3 PCAP** without keys.
+5. Application trace links request ID to business behavior, providing stronger evidence than IP/hostname alone.
+6. The fresh DNS lookup at 11:30 **does not invalidate** the 09:12 answer; it may simply reflect CDN rotation.
 
-### 16.2. Những điều case study vẫn không chứng minh
+### 16.2. What the Case Study Still Does Not Prove
 
-- Owner của CDN IP chính là chủ sản phẩm hoặc actor đứng sau mọi tenant trên IP.
-- Không có request khác trên host khi telemetry chỉ nhìn một process/session.
-- Toàn bộ payload đã đến origin không thay đổi khi có gateway/proxy có quyền xử lý.
-- Token/user ở request đã được cấp quyền nghiệp vụ chỉ vì TLS thành công.
-- Không có exfiltration nếu chỉ biết HTTP 200 và một flow.
+- That the CDN IP owner is the product owner or the actor behind every tenant on that IP.
+- That no other requests occurred on the host if telemetry covers only one process/session.
+- That the entire payload reached the origin unchanged if a gateway/proxy is authorized to process it.
+- That the token/user in the request was business-authorized merely because TLS succeeded.
+- That no exfiltration occurred based solely on HTTP 200 and a single flow.
 
-Muốn nâng confidence về **data impact**, cần application/DB audit, data classification, endpoint process context và identity events.
+Increasing confidence in **data impact** requires application/DB audits, data classification, endpoint process context, and identity events.
 
-### 16.3. Correlation graph
+### 16.3. Correlation Graph
 
 ~~~mermaid
 flowchart TD
@@ -847,80 +847,80 @@ flowchart TD
     CT["CT historical certificate entry"] -.->|"Issuance context only"| TLS
 ~~~
 
-Solid lines minh họa **liên kết theo evidence cụ thể** trong lab; dashed line thể hiện CT chỉ bổ sung issuance context. Khi triển khai thật, mỗi cạnh cần provenance, thời gian, phương pháp matching và alternative explanations.
+Solid lines illustrate **evidence-backed links** in the lab; the dashed line indicates CT supplies issuance context only. In real investigations, every edge requires provenance, timestamps, matching methodology, and alternative explanations.
 
-## 17. Confidence và provenance: tránh nhảy cóc trong kết luận
+## 17. Confidence and Provenance: Avoiding Leaps in Conclusions
 
-Đề xuất dùng mức định tính **Low/Medium/High** để trao đổi (không phải thang điểm chuẩn):
+Use qualitative levels **Low/Medium/High** for communication (not a standardized scoring scale):
 
-| Kết luận | Bằng chứng | Confidence minh họa |
+| Conclusion | Evidence | Illustrative Confidence |
 |---|---|---|
-| “Có một record DNS hiện tại trỏ tới IP B” | Một query active ở resolver R | Cao **chỉ tại R và thời điểm query**, không nói lịch sử |
-| “Client A nhận DNS answer H→B tại T” | Resolver log có source client, answer và timestamp | Cao nếu logs/clock/scope đáng tin |
-| “Client A đã kết nối IP B:443” | Endpoint flow + firewall logs khớp trước/sau NAT | Cao nếu 5-tuple và time đồng bộ |
-| “Flow dùng hostname H” | DNS H→B gần T + SNI H + app request ID | Cao hơn từng tín hiệu đơn lẻ, vẫn xét proxy/ECH |
-| “Server trình bày cert F tại T” | TLS endpoint log hoặc TLS 1.2 full handshake có F | Phụ thuộc hop, collection và log trust |
-| “Cert F được CA/hostname validation PASS” | Client verification record và trust policy | Cao theo policy của client tại T |
-| “IP B thuộc actor X” | Chỉ RDAP/ASN hoặc same-IP passive DNS | **Thấp/không đủ** để quy actor |
-| “Có data exfiltration” | Chỉ outbound bytes tới B | **Không đủ**; cần app/data/process evidence |
+| "A current DNS record points to IP B" | One active query at resolver R | High **only at R and query time**, says nothing about history |
+| "Client A received DNS answer H→B at T" | Resolver log with source client, answer, and timestamp | High if logs/clocks/scope are trustworthy |
+| "Client A connected to IP B:443" | Endpoint flow + firewall logs matching pre/post NAT | High if 5-tuple and times align |
+| "Flow used hostname H" | DNS H→B near T + SNI H + app request ID | Higher than single signals, still check proxy/ECH |
+| "Server presented cert F at T" | TLS endpoint log or TLS 1.2 full handshake with F | Depends on hop, collection, and log trust |
+| "Cert F passed CA/hostname validation" | Client verification record and trust policy | High per client policy at T |
+| "IP B belongs to actor X" | Only RDAP/ASN or same-IP passive DNS | **Low/insufficient** for actor attribution |
+| "Data exfiltration occurred" | Only outbound bytes to B | **Insufficient**; requires app/data/process evidence |
 
-### 17.1. Công thức tư duy
+### 17.1. Reasoning Formula
 
 ~~~text
 Observation
-  + timestamp và time uncertainty
+  + timestamp and time uncertainty
   + vantage point
   + evidence integrity/source reliability
   + matching identifiers
   + negative/alternative hypotheses
-  = justified inference (không tự là actor attribution)
+  = justified inference (not automatically actor attribution)
 ~~~
 
-Đây là checklist lập luận, không phải phép toán xác suất. **Confidence** được củng cố khi có **nhiều nguồn độc lập tương quan**; hai dashboard cùng lấy một log feed không phải hai nguồn độc lập.
+This is a reasoning checklist, not a probability equation. **Confidence** increases through **multiple independently corroborated sources**; two dashboards pulling from the same log feed are not two independent sources.
 
-### 17.2. Khi gặp chứng cứ mâu thuẫn
+### 17.2. When Evidence Conflicts
 
-Ví dụ DNS resolver log cho H→B, nhưng application trace nói request tới H2:
+For example, DNS resolver logs show H→B, while an application trace says the request went to H2:
 
-- Browser/client có dùng cache hoặc DoH riêng không?
-- Proxy upstream đã rewrite Host/SNI hoặc route sang H2 không?
-- DNS query H có phải của **cùng process/request** không?
-- Hai logs đã được chuẩn hóa timezone và NAT source chưa?
-- Trên cùng IP có nhiều virtual hosts không?
-- Có redirection, Alt-Svc, HTTPS/SVCB record hoặc connection coalescing (khi client/protocol cho phép) không?
+- Did the browser/client use its own cache or DoH?
+- Did an upstream proxy rewrite Host/SNI or route to H2?
+- Did DNS query H belong to the **same process/request**?
+- Were both logs normalized for timezone and NAT source?
+- Are multiple virtual hosts served on the same IP?
+- Were redirects, Alt-Svc, HTTPS/SVCB records, or connection coalescing (where permitted by client/protocol) involved?
 
-**Không chọn evidence “đẹp nhất” rồi bỏ log trái ngược**. Ghi rõ conflict, đưa giả thuyết cần kiểm tra và giữ confidence tương ứng.
+**Never cherry-pick the "cleanest" evidence and discard contradicting logs.** Document the conflict, propose testable hypotheses, and lower confidence accordingly.
 
-## 18. Chain of custody và đạo đức điều tra
+## 18. Chain of Custody and Investigative Ethics
 
-### 18.1. Bảo vệ dữ liệu network forensics
+### 18.1. Protecting Network Forensics Data
 
-DNS, TLS metadata và PCAP đều có thể nhạy cảm: tên miền truy cập có thể tiết lộ hoạt động nhân viên, địa chỉ nội bộ/topology, tenant IDs; certificates có thể lộ SANs của hệ thống chưa công khai.
+DNS, TLS metadata, and PCAPs can be sensitive: queried domains can reveal employee activity, internal addresses/topology, and tenant IDs; certificates can expose SANs of unpublished systems.
 
-- Dùng **scope/approval** cho tài sản và thời gian, không quét domain/host của bên khác.
-- Ưu tiên **flow/metadata và logs được giới hạn** thay raw payload nếu đủ câu trả lời.
-- Không đưa access tokens, cookies, TLS private keys, session key logs hoặc PII vào chat/ticket mở.
-- Lưu evidence trong kho có encryption, RBAC, access audit và retention.
-- Tạo SHA-256 digest của **raw artifact**, ghi hash source và mọi lần chuyển giao.
-- Phân tích trên bản sao, không sửa PCAP/logs/cert gốc để hợp một giả thuyết.
-- Nếu có legal hold hoặc nghĩa vụ privacy, phối hợp bộ phận có thẩm quyền.
+- Enforce **scope/approval** for assets and timeframes; never scan third-party domains/hosts.
+- Prefer **scoped flows/metadata and logs** over raw payloads when sufficient to answer questions.
+- Never paste access tokens, cookies, TLS private keys, session key logs, or PII into open chats/tickets.
+- Store evidence in repositories with encryption, RBAC, access audits, and retention limits.
+- Generate SHA-256 digests of **raw artifacts**, recording source hashes and every transfer.
+- Analyze on copies; never alter original PCAPs/logs/certs to fit a hypothesis.
+- Coordinate with appropriate authorities when legal holds or privacy obligations apply.
 
-### 18.2. Vì sao redaction có giới hạn?
+### 18.2. Why Redaction Has Limits
 
-Thay IP bằng giá trị băm hoặc xóa hostname ở một báo cáo có thể không đảm bảo ẩn danh:
+Hashing IPs or stripping hostnames in a report may not guarantee anonymization:
 
-- Các mốc thời gian và lưu lượng có thể tái liên kết với user.
-- ASN/domain/path/metadata khác còn đủ suy danh tính.
-- Hash IP trong không gian nhỏ dễ bị brute force nếu không có bảo vệ thích hợp.
-- Cắt nội dung gói có thể làm mất evidence/offset và tạo sai khác forensic.
+- Timestamps and traffic volumes can enable re-identification of users.
+- Remaining ASNs/domains/paths/metadata may still reveal identities.
+- IP hashes over a small address space are easily brute-forced without proper protection.
+- Truncating packet contents can remove forensic evidence/offsets and introduce discrepancies.
 
-Hãy tách **bản gốc được bảo quản** với **bản chia sẻ được rút gọn**, ghi rõ các trường bị xóa và tác động đến kết luận.
+Keep **preserved originals** separate from **redacted shared copies**, documenting removed fields and their impact on conclusions.
 
-## 19. Những trường hợp đặc biệt thường dẫn tới quy kết nhầm
+## 19. Special Cases That Often Lead to Misattribution
 
-### 19.1. Cùng một IP nhưng khác tenant
+### 19.1. Same IP, Different Tenants
 
-Một IP CDN có thể được dùng đồng thời bởi:
+A single CDN IP can simultaneously serve:
 
 ~~~text
 cdn IP 203.0.113.20
@@ -929,102 +929,102 @@ cdn IP 203.0.113.20
   - api.billing.example.test
 ~~~
 
-Nếu DNS/CT cho thấy ba tên liên quan cùng IP, **chúng không tự thuộc một tổ chức hoặc actor**. Trên CDN dùng SNI/Host routing, client gọi một tenant cụ thể cần được chứng minh bằng request/proxy logs hoặc các tín hiệu TLS phù hợp.
+If DNS/CT shows three names sharing an IP, **they do not automatically belong to one organization or actor**. On SNI/Host-routed CDNs, proving a client called a specific tenant requires request/proxy logs or appropriate TLS signals.
 
-**Hệ quả khi containment:** block toàn bộ IP có thể ảnh hưởng nhiều ứng dụng hợp lệ. Với một hostname nghi độc hại, chỉ sử dụng DNS/proxy/application policy hoặc IP block sau đánh giá phạm vi và khả năng chia sẻ hạ tầng.
+**Containment impact:** blocking the entire IP can disrupt many legitimate applications. For a suspicious hostname, apply DNS/proxy/application policy or IP blocks only after assessing scope and shared infrastructure.
 
-### 19.2. Cùng certificate nhưng không cùng backend
+### 19.2. Same Certificate, Different Backends
 
-Một wildcard certificate có thể được triển khai trên nhiều server/regions; cert bị copy cũng có thể xuất hiện trên hệ thống không thuộc owner. Cùng certificate có thể giúp liên kết **credential artifact** nhưng không tự chứng minh mọi IP cùng backend hoặc cùng kẻ điều khiển.
+A wildcard certificate can be deployed across many servers/regions, and copied certs can appear on unauthorized systems. Sharing a certificate links a **credential artifact**, not necessarily the same backend or operator across all IPs.
 
-Ngược lại, một service có thể dùng **certificates khác nhau ở nhiều edge nodes**, nên fingerprint khác nhau không phải chắc domain đã bị chiếm.
+Conversely, a service may deploy **different certificates across edge nodes**, so differing fingerprints do not automatically mean a domain was hijacked.
 
-### 19.3. DNS rebinding
+### 19.3. DNS Rebinding
 
-DNS rebinding là một lớp kỹ thuật trong đó DNS name có thể trả **địa chỉ khác theo thời gian**, gây vấn đề khi một ứng dụng gắn quyền truy cập vào hostname nhưng không bảo vệ đích IP/tài nguyên tương ứng. Trong điều tra:
+DNS rebinding is a class of techniques where a DNS name returns **different addresses over time**, causing issues when an application ties access control to a hostname without protecting the resolved IP/target resource. During investigation:
 
-- Cần historical DNS responses, TTL và thời gian connection.
-- Không suy một domain “an toàn” hiện tại vì query hôm nay trả public IP.
-- Kiểm tra ứng dụng có **kiểm tra lại đích sau resolution/redirect** và bảo vệ SSRF hay không.
-- Không coi mọi IP rotation/CDN behavior là malicious rebinding.
+- Check historical DNS responses, TTLs, and connection timestamps.
+- Never assume a domain is currently "safe" because today's query returns a public IP.
+- Check whether the application **re-validates targets after resolution/redirects** and enforces SSRF defenses.
+- Do not treat every IP rotation/CDN behavior as malicious rebinding.
 
-### 19.4. Domain fronting và sai khác SNI/HTTP authority
+### 19.4. Domain Fronting and SNI/HTTP Authority Mismatch
 
-Một số cấu hình proxy/CDN và clients có thể khiến **SNI, HTTP authority và backend route** khác nhau. Đây có thể là cấu hình hợp pháp hoặc bị lạm dụng:
+Certain proxy/CDN configurations and clients allow **SNI, HTTP authority, and backend route** to differ. This can be legitimate or abused:
 
-- Passive network observer thường chỉ thấy một phần ClientHello, không thấy HTTP authority trong TLS.
-- Tại TLS termination, logs/route tables có thể tiết lộ authority thực tế nếu được ghi.
-- Không áp luật “SNI ≠ Host nghĩa là attacker” khi chưa xét reverse proxy, connection coalescing và policy.
-- Những giải pháp chặn domain fronting cần cân nhắc false positives với CDN/shared hosting.
+- Passive network observers typically see only part of ClientHello, not the TLS-protected HTTP authority.
+- At TLS termination, logs/routing tables may expose actual authority if recorded.
+- Do not apply a rule "SNI ≠ Host means attacker" without accounting for reverse proxies, connection coalescing, and policies.
+- Controls blocking domain fronting must account for false positives on CDNs/shared hosting.
 
-### 19.5. CNAME cloaking
+### 19.5. CNAME Cloaking
 
-Một hostname bên dưới tên miền của tổ chức có thể là CNAME tới third-party service. Điều này **không tự là xấu**, nhưng có thể khiến network monitoring nhìn tên giống first-party dù backend do một vendor xử lý.
+A hostname under an organization's domain may be a CNAME pointing to a third-party service. This **is not inherently malicious**, yet can make network monitoring treat the name as first-party while a vendor backend processes traffic.
 
-Cần:
+Required steps:
 
-1. Theo CNAME chain cùng thời gian, kiểm tra owner của từng dependency.
-2. Đánh giá dữ liệu nào được gửi tới third-party backend và pháp lý/privacy.
-3. Phân biệt DNS configuration legitimate với attacker-controlled DNS change.
-4. Không suy cùng domain suffix đồng nghĩa cùng trust boundary.
+1. Trace the CNAME chain over time and verify the owner of each dependency.
+2. Assess what data reaches the third-party backend and review legal/privacy obligations.
+3. Distinguish legitimate DNS configurations from attacker-controlled DNS changes.
+4. Never assume the same domain suffix implies the same trust boundary.
 
-### 19.6. Mã hóa hoặc cache che mất hostname
+### 19.6. Encryption or Caching Hiding the Hostname
 
-Không thấy SNI/DNS trong một PCAP không chứng minh client không dùng hostname:
+Absence of SNI/DNS in a PCAP does not prove the client used no hostname:
 
-- DNS đã được cache trên host, browser hoặc resolver.
-- Ứng dụng dùng DoH/DoT hoặc OS proxy.
-- Client gửi TLS 1.3 với ECH, inner name bị che.
-- Session đã tồn tại trước capture; không có ClientHello trong cửa sổ.
-- Client kết nối tới proxy/VPN endpoint thay vì origin.
-- Traffic dùng HTTP/3 qua QUIC UDP.
+- DNS was cached by the host, browser, or resolver.
+- The application used DoH/DoT or an OS proxy.
+- The client sent TLS 1.3 with ECH, hiding the inner name.
+- The session started before capture; no ClientHello fell inside the window.
+- The client connected to a proxy/VPN endpoint instead of the origin.
+- Traffic used HTTP/3 over QUIC UDP.
 
-Trong báo cáo hãy ghi “**hostname không quan sát được từ nguồn X**”, không viết “kết nối không có hostname” nếu chưa có endpoint evidence.
+Write "**hostname not observed in source X**" rather than "connection had no hostname" unless endpoint evidence supports it.
 
-## 20. Threat model: 26 rủi ro trong truy vết DNS–IP–certificate
+## 20. Threat Model: 26 Pitfalls in DNS–IP–Certificate Tracing
 
-| ID | Rủi ro | Hậu quả | Bằng chứng/biện pháp kiểm soát |
+| ID | Risk | Consequence | Evidence / Control |
 |---|---|---|---|
-| F01 | **Dùng DNS lookup hiện tại thay lịch sử** | Quy sai IP tại thời điểm incident | Resolver/passive DNS logs có timestamp |
-| F02 | **Tin PTR là hostname request** | Gán sai ứng dụng/tenant | Forward/resolver records, SNI/app logs |
-| F03 | **Quy một CDN IP cho một actor** | Block nhầm shared users | Tenant/SNI/request context và ownership |
-| F04 | **Bỏ qua NAT/SNAT** | Gán sai nguồn kết nối | NAT mapping, time+port, CNI/process evidence |
-| F05 | **Không xét IPv6** | Mất một phần flow/hostname answers | A+AAAA, IPv6 logs, dual-stack tests |
-| F06 | **Chỉ quan sát UDP/53** | Bỏ DNS cache/DoH/DoT | Endpoint/browser/resolver visibility |
-| F07 | **Trộn nhiều recursive DNS views** | Suy IP của resolver khác cho client | Record source resolver/view and time |
-| F08 | **CT được coi là deployment evidence** | Gán sai cert/IP lịch sử | TLS endpoint observation at incident time |
-| F09 | **Trùng issuer được coi cùng actor** | False linkage quy mô lớn | SAN, cert/key, infrastructure audit |
-| F10 | **Trùng SAN được coi cùng live server** | Shared artifact bị quy kết nhầm | Per-hop live cert and flow evidence |
-| F11 | **Không phân biệt cert vs SPKI hash** | Sai IOC và rotation timeline | Artifact type, hash algorithm/input |
-| F12 | **Serial thiếu issuer** | Ghép nhầm certificates | Issuer + serial + certificate fingerprint |
-| F13 | **CN thay SAN** | Hostname verification sai | SAN matching + client validation |
-| F14 | **Tin cert validity đủ để xác minh** | Chấp nhận chain/hostname lỗi | Full trust/usage/time/revocation policy |
-| F15 | **Đọc TLS 1.3 cert từ PCAP thụ động** | Kết luận sai hoặc bịa evidence | Endpoint logs; hiểu encrypted handshake |
-| F16 | **Không xét session resumption** | Không thấy cert rồi suy không có TLS | Client/proxy session context |
-| F17 | **Dùng outer ECH SNI như đích thật** | Gán nhầm hostname inner | Proxy/client/app logs, ECH caveat |
-| F18 | **Bỏ UDP/443/QUIC** | Sai flow coverage | Dual TCP/UDP telemetry and decoding |
-| F19 | **Sai TLS hop ở gateway/service mesh** | Gắn gateway cert cho origin | Hop diagram and endpoint logs |
-| F20 | **Packet capture thiếu chiều/gói** | Sai handshake/network interpretation | Sensor drops, vantage, filters, timeline |
-| F21 | **Clock skew và stale PID** | Ghép nhầm process↔flow | Clock offsets, process instance IDs |
-| F22 | **Tin forwarded hostname header** | Bị spoof hoặc gán sai user/route | Trusted gateway rewriting and app audit |
-| F23 | **Hash dữ liệu được coi là mã hóa** | Rò rỉ raw PCAP/cert inventory | Encrypted evidence vault and RBAC |
-| F24 | **Không quản lý IOC expiration** | IP block stale, false positive | First/last seen, review/expiry |
-| F25 | **Quy actor chỉ từ IP/ASN** | Sai attribution và escalation | Independent IAM/process/provider evidence |
-| F26 | **Active scans ngoài phạm vi** | Xâm phạm riêng tư hoặc thay đổi trạng thái đích | Written scope, lab-only probes, owner approval |
+| F01 | **Using current DNS lookup as history** | Wrong IP attributed at incident time | Timestamped resolver/passive DNS logs |
+| F02 | **Treating PTR as requested hostname** | Misattributed application/tenant | Forward/resolver records, SNI/app logs |
+| F03 | **Attributing a CDN IP to one actor** | Collateral blocking of shared users | Tenant/SNI/request context and ownership |
+| F04 | **Ignoring NAT/SNAT** | Wrong source host attributed | NAT mapping, time+port, CNI/process evidence |
+| F05 | **Ignoring IPv6** | Missing flows/hostname answers | A+AAAA, IPv6 logs, dual-stack tests |
+| F06 | **Monitoring only UDP/53** | Blind to DNS cache/DoH/DoT | Endpoint/browser/resolver visibility |
+| F07 | **Mixing recursive DNS views** | Attributing another resolver's IP to client | Record source resolver/view and time |
+| F08 | **Treating CT as deployment evidence** | Wrong historical cert/IP attribution | TLS endpoint observation at incident time |
+| F09 | **Shared issuer treated as shared actor** | Large-scale false linkage | SAN, cert/key, infrastructure audit |
+| F10 | **Shared SAN treated as same live server** | Misattributed shared artifacts | Per-hop live cert and flow evidence |
+| F11 | **Confusing cert vs. SPKI hash** | Broken IOCs and rotation timelines | Artifact type, hash algorithm/input |
+| F12 | **Serial without issuer** | Mis-correlated certificates | Issuer + serial + certificate fingerprint |
+| F13 | **CN instead of SAN** | Incorrect hostname verification | SAN matching + client validation |
+| F14 | **Assuming cert validity equals verification** | Accepting invalid chains/hostnames | Full trust/usage/time/revocation policy |
+| F15 | **Trying to read TLS 1.3 certs from passive PCAP** | False conclusions or fabricated evidence | Endpoint logs; understand encrypted handshake |
+| F16 | **Ignoring session resumption** | Seeing no cert and assuming no TLS | Client/proxy session context |
+| F17 | **Treating outer ECH SNI as real target** | Misattributed inner hostname | Proxy/client/app logs, ECH caveat |
+| F18 | **Omitting UDP/443/QUIC** | Incomplete flow coverage | Dual TCP/UDP telemetry and decoding |
+| F19 | **Confusing TLS hops at gateway/mesh** | Attributing gateway cert to origin | Hop diagram and endpoint logs |
+| F20 | **Incomplete/unidirectional PCAP** | Wrong handshake/network interpretation | Sensor drops, vantage, filters, timeline |
+| F21 | **Clock skew and stale PIDs** | Mismatched process↔flow | Clock offsets, process instance IDs |
+| F22 | **Trusting forwarded hostname headers** | Spoofing or misattributed user/route | Trusted gateway rewriting and app audit |
+| F23 | **Treating hashed data as encrypted** | Exposure of raw PCAP/cert inventories | Encrypted evidence vault and RBAC |
+| F24 | **Failing to expire IOCs** | Stale IP blocks, false positives | First/last seen, review/expiry |
+| F25 | **Actor attribution from IP/ASN alone** | Wrong attribution and escalation | Independent IAM/process/provider evidence |
+| F26 | **Out-of-scope active scans** | Privacy breach or target state alteration | Written scope, lab-only probes, owner approval |
 
-### 20.1. Mức độ ưu tiên theo nguy cơ thật
+### 20.1. Prioritizing by Real Risk
 
-Một sai lầm về **TLS chain/hostname verification** có thể dẫn đến bỏ qua MITM hoặc chấp nhận endpoint giả. Một sai lầm về **CDN shared IP** có thể khiến incident containment chặn nhiều tenant hợp lệ. Một sai lầm về **source IP sau NAT** có thể gây cô lập sai hệ thống. Ưu tiên phụ thuộc **impact, khả năng diễn ra, blast radius và chất lượng bằng chứng**, không phải mức độ bí ẩn của hostname.
+An error in **TLS chain/hostname verification** can miss MITM attacks or trust fake endpoints. An error involving a **CDN shared IP** can block numerous legitimate tenants during containment. An error in **post-NAT source IPs** can isolate the wrong host. Prioritize by **impact, likelihood, blast radius, and evidence quality**, not how mysterious a hostname looks.
 
-### 20.2. Không dùng một IOC như chữ ký tuyệt đối
+### 20.2. Never Treat a Single IOC as an Absolute Signature
 
-IOC về hostname/IP/certificate fingerprint cần:
+IOCs for hostnames/IPs/certificate fingerprints need:
 
 ~~~text
 type:
   hostname / IP / certificate SHA-256 / SPKI SHA-256
 value:
-  artifact được chuẩn hóa, đúng loại
+  normalized artifact, exact type
 observedAt:
   time range, source logs
 vantage:
@@ -1034,219 +1034,219 @@ confidence:
 expiration:
   reassessment window
 alternativeExplanations:
-  CDN/hosting/NAT/proxy/rotation hợp lệ?
+  legitimate CDN/hosting/NAT/proxy/rotation?
 action:
-  observe / enrich / alert / block sau approval
+  observe / enrich / alert / block after approval
 ~~~
 
-**IOC enrichment không tự là incident response decision**. Hành động chặn cần biết hệ thống nào chịu ảnh hưởng và có rollback.
+**IOC enrichment is not an incident response decision.** Blocking requires knowing impacted systems and having a rollback plan.
 
-## 21. Ma trận kiểm thử positive/negative cho correlation
+## 21. Positive/Negative Correlation Test Matrix
 
-Những phép thử sau dùng **PCAP/logs/certificates trong lab được ủy quyền**, không thu traffic của người khác hoặc thực hiện active scan trên domain không thuộc phạm vi.
+The tests below use **PCAPs/logs/certificates in an authorized lab**, without capturing third-party traffic or running active scans on out-of-scope domains.
 
-| ID | Tình huống | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected Outcome | Evidence |
 |---|---|---|---|
-| P01 | DNS A H→B tại T0, flow A→B tại T1 | Ghép đúng time/source | DNS answer + 5-tuple |
-| N01 | DNS lookup H→C sau incident | Không thay bằng lịch sử H→B | Two timestamps + source views |
-| P02 | DNS CNAME chain H→Alias→B | Lưu từng link và TTL | Resolver response records |
-| N02 | PTR(B) trả tên khác H | Không tự suy H đã bị thay | PTR/forward/SNI distinction |
-| P03 | H có A và AAAA | Xem cả IPv4/IPv6 candidates | Dual-stack DNS logs |
-| N03 | Chỉ có IPv4 capture trên IPv6 flow | Report coverage gap, không kết luận không có traffic | IPv6 control |
-| P04 | Endpoint process A mở connection B:443 | Kết hợp process/time/flow | EDR + firewall logs |
-| N04 | NAT public source đại diện nhiều Pods | Không quy flow cho Pod khi thiếu translation | NAT and CNI logs |
-| N05 | Shared CDN IP có 3 hostnames | Không khẳng định cùng tenant/actor | Tenant/Host context |
-| P05 | TLS 1.2 full handshake có leaf cert F | Nhận dạng đúng certificate/hop | PCAP handshake bytes and fingerprint |
-| N06 | TLS 1.3 passive capture không có cert plaintext | Không suy server thiếu certificate | Protocol version and endpoint logs |
-| N07 | TLS resumption không gửi full cert | Tránh false absence-of-certificate | Session/handshake status |
-| P06 | Client SNI H, server SAN H, verification PASS | Ghi identity validation có điều kiện | Client/proxy verification log |
-| N08 | Client SNI H nhưng cert SAN không chứa H | Hostname mismatch được chỉ ra | TLS validation denial |
-| N09 | Certificate còn hiệu lực nhưng chain không trusted | Không gọi cert valid cho client | Chain validation result |
-| N10 | Leaf cert fingerprint đổi sau renewal | Không suy owner đã đổi | Cert version and SPKI comparison |
-| P07 | Cert v1/v2 dùng cùng key | SPKI hash giống, cert fingerprint khác | DER cert/SPKI hashes |
-| N11 | Trùng certificate issuer phổ biến | Không suy actor chung | Multiple independent leafs |
-| N12 | CT entry chứa H | Chỉ kết luận certificate logged, không suy deploy | CT source metadata |
-| P08 | TLS client log có fingerprint F tại T | Gắn cert F với đúng TLS hop/time | Endpoint log and flow ID |
-| N13 | Proxy và origin cert khác | Không gán proxy cert cho origin | Per-hop trace |
-| N14 | Outer ECH SNI khác inner | Không coi outer name là target chắc chắn | ECH capability/endpoint log |
-| P09 | HTTP request ID nối được TLS/flow | Correlation rõ nguồn và timestamp | Request ID/proxy logs |
-| N15 | Client gửi raw `X-Forwarded-Host` giả | Không tin header là authenticated identity | Gateway sanitation and route |
-| N16 | DNS over HTTPS ngoài resolver corp | Không suy thiếu DNS chỉ từ port 53 | Client/DoH usage evidence |
-| N17 | QUIC UDP/443 nhưng capture chỉ TCP/443 | Phát hiện thiếu coverage | UDP/QUIC lab packet control |
-| P10 | Multi-resolver split DNS H | Hiển thị đúng view/source của từng answer | Resolver ID/namespace |
-| N18 | Two sensors lệch 30 giây | Không ghép nhầm unrelated flows | Clock offset correction |
-| N19 | Same IP reused ở thời điểm khác | IOC hết hạn được review | Time-bounded asset allocation |
-| P11 | Raw evidence hash check PASS | Artifact đã chuyển không đổi bytes | SHA-256 of source/target |
-| N20 | Hash PEM file khác DER cert fingerprint | Không đánh đồng hai loại hash | Hash target documentation |
-| N21 | Raw PCAP được chia sẻ không có quyền | Bị ngăn, chỉ cung cấp extract đã duyệt | RBAC and download audit |
-| N22 | PCAP không thấy SNI do bắt giữa flow | Không kết luận “client không gửi SNI” | Capture window and session |
-| N23 | App data-exfil nghi từ một IP | Không tuyên bố exfil chỉ từ network flow | App/DB audit correlation |
-| P12 | Source workload+DNS+flow+SNI+app log khớp | Báo confidence với provenance | Multi-source timeline |
-| N24 | Một evidence field không có timezone | Không ghép tự động như UTC | Timestamp normalization rule |
-| N25 | DNS/CT provider “first seen” muộn | Không coi là ngày tạo domain | Source semantics/coverage |
-| N26 | Authorized active TLS check hôm nay khác log cũ | Giữ kết luận riêng từng thời điểm | Live check timestamp and archive |
+| P01 | DNS A H→B at T0, flow A→B at T1 | Correlate time/source accurately | DNS answer + 5-tuple |
+| N01 | DNS lookup H→C after incident | Do not overwrite historical H→B | Two timestamps + source views |
+| P02 | DNS CNAME chain H→Alias→B | Preserve every link and TTL | Resolver response records |
+| N02 | PTR(B) returns name other than H | Do not assume H was replaced | PTR/forward/SNI distinction |
+| P03 | H has A and AAAA | Inspect both IPv4/IPv6 candidates | Dual-stack DNS logs |
+| N03 | Only IPv4 capture on IPv6 flow | Report coverage gap, not absence of traffic | IPv6 control |
+| P04 | Endpoint process A opens connection B:443 | Correlate process/time/flow | EDR + firewall logs |
+| N04 | NAT public source represents many Pods | Do not attribute flow to a Pod without translation | NAT and CNI logs |
+| N05 | Shared CDN IP has 3 hostnames | Do not assert same tenant/actor | Tenant/Host context |
+| P05 | TLS 1.2 full handshake with leaf cert F | Identify certificate/hop accurately | PCAP handshake bytes and fingerprint |
+| N06 | TLS 1.3 passive capture lacks plaintext cert | Do not assume server lacks certificate | Protocol version and endpoint logs |
+| N07 | TLS resumption sends no full cert | Avoid false absence-of-certificate | Session/handshake status |
+| P06 | Client SNI H, server SAN H, verification PASS | Record conditional identity validation | Client/proxy verification log |
+| N08 | Client SNI H but cert SAN lacks H | Hostname mismatch flagged | TLS validation denial |
+| N09 | Valid-dates cert with untrusted chain | Do not call cert valid for client | Chain validation result |
+| N10 | Leaf cert fingerprint changes on renewal | Do not assume owner changed | Cert version and SPKI comparison |
+| P07 | Cert v1/v2 reuse same key | Same SPKI hash, different cert fingerprint | DER cert/SPKI hashes |
+| N11 | Common certificate issuer shared | Do not infer common actor | Multiple independent leafs |
+| N12 | CT entry includes H | Conclude only cert logged, not deployed | CT source metadata |
+| P08 | TLS client log records fingerprint F at T | Bind cert F to exact TLS hop/time | Endpoint log and flow ID |
+| N13 | Proxy and origin certs differ | Do not attribute proxy cert to origin | Per-hop trace |
+| N14 | Outer ECH SNI differs from inner | Do not treat outer name as certain target | ECH capability/endpoint log |
+| P09 | HTTP request ID links TLS/flow | Clear source and timestamp correlation | Request ID/proxy logs |
+| N15 | Client sends forged raw `X-Forwarded-Host` | Do not trust header as authenticated identity | Gateway sanitation and route |
+| N16 | DNS over HTTPS outside corp resolver | Do not infer lack of DNS from port 53 | Client/DoH usage evidence |
+| N17 | QUIC UDP/443 while capture is TCP/443 only | Detect coverage gap | UDP/QUIC lab packet control |
+| P10 | Multi-resolver split DNS H | Show exact view/source for each answer | Resolver ID/namespace |
+| N18 | Two sensors skewed by 30 seconds | Do not mis-correlate unrelated flows | Clock offset correction |
+| N19 | Same IP reused at different time | Expired IOC flagged for review | Time-bounded asset allocation |
+| P11 | Raw evidence hash check PASS | Transferred artifact unchanged byte-for-byte | SHA-256 of source/target |
+| N20 | PEM file hash differs from DER cert fingerprint | Do not conflate two hash types | Hash target documentation |
+| N21 | Unauthorized raw PCAP sharing attempted | Blocked; provide approved extract only | RBAC and download audit |
+| N22 | PCAP misses SNI due to mid-flow capture | Do not conclude "client sent no SNI" | Capture window and session |
+| N23 | Data-exfil suspected to an IP | Do not declare exfil from network flow alone | App/DB audit correlation |
+| P12 | Workload + DNS + flow + SNI + app logs match | Report confidence with provenance | Multi-source timeline |
+| N24 | Evidence field lacks timezone | Do not auto-assume UTC | Timestamp normalization rule |
+| N25 | DNS/CT provider "first seen" is late | Do not treat as domain creation date | Source semantics/coverage |
+| N26 | Authorized active TLS check today differs from old log | Keep conclusions separate by timestamp | Live check timestamp and archive |
 
-### 21.1. Test một negative conclusion phải có positive control
+### 21.1. Testing a Negative Conclusion Requires Positive Controls
 
-Ví dụ “client không truy cập hostname H” chỉ từ việc **không thấy H trong DNS logs** là quá mạnh. Cần xem:
+For example, claiming "client never accessed hostname H" solely from **absence of H in DNS logs** is overreaching. Check:
 
-- Resolver có đang nhận queries từ **client A**, và có known-good event trong cùng window không?
-- Client có local/browser cache, hosts file hoặc DoH không?
-- Địa chỉ đích có trùng với H trong historical DNS hay shared CDN không?
-- Traffic có qua proxy hoặc đã mở connection trước capture không?
-- Nếu có ECH, SNI observer nhìn thấy có phải outer name không?
+- Was the resolver actively receiving queries from **client A**, with known-good events in the same window?
+- Does the client have local/browser cache, a hosts file, or DoH?
+- Does the destination IP match H in historical DNS or a shared CDN?
+- Did traffic traverse a proxy or open connections prior to capture?
+- Under ECH, is the SNI seen by the observer merely the outer name?
 
-**Absence of an observed hostname** chỉ có thể được phát biểu theo **nguồn và phạm vi**: “Trong resolver R từ T0 đến T1 không thấy query H từ client A, với visibility đã mô tả.”
+**Absence of an observed hostname** can only be stated relative to **source and scope**: "In resolver R from T0 to T1, no query for H from client A was observed, subject to the described visibility."
 
-## 22. Quy trình điều tra 10 bước từ alert tới kết luận
+## 22. 10-Step Investigation Workflow from Alert to Conclusion
 
-### Bước 1 — Đặt câu hỏi và phạm vi
+### Step 1 — Define Question and Scope
 
-Ví dụ: “Process `orders-api` trên host A đã kết nối tới domain `api.billing.example.test` hoặc một endpoint khác lúc 09:12 UTC hay chưa?” Xác định asset, source identity, thời gian, protocol và mục đích.
+Example: "Did process `orders-api` on host A connect to `api.billing.example.test` or another endpoint at 09:12 UTC?" Identify asset, source identity, timeframe, protocol, and objective.
 
-### Bước 2 — Bảo toàn bằng chứng dễ biến mất
+### Step 2 — Preserve Volatile Evidence
 
-Thu có quyền các logs TTL ngắn: resolver, proxy, flow, CNI, host process, cloud audit, TLS gateways. Lưu raw evidence và chain-of-custody, đồng thời ghi sensor health.
+Collect authorized short-TTL logs: resolver, proxy, flow, CNI, host process, cloud audit, and TLS gateways. Store raw evidence with chain of custody, recording sensor health.
 
-### Bước 3 — Dựng topology và TLS hops
+### Step 3 — Map Topology and TLS Hops
 
-Vẽ client → resolver, NAT, proxy, CDN/LB, origin và nơi terminate TLS. Ghi vPC/VNet, subnet, namespace, IPv4/IPv6, DNS view.
+Diagram client → resolver, NAT, proxy, CDN/LB, origin, and TLS termination points. Note VPC/VNet, subnet, namespace, IPv4/IPv6, and DNS view.
 
-### Bước 4 — Tìm historical DNS answer
+### Step 4 — Retrieve Historical DNS Answers
 
-Lấy QNAME/QTYPE, answers, CNAME chain, TTL, resolver source, cache/DoH caveats tại thời điểm incident. **Không dùng current lookup thay logs cũ**.
+Obtain QNAME/QTYPE, answers, CNAME chains, TTLs, resolver source, and cache/DoH caveats at incident time. **Never substitute current lookups for old logs.**
 
-### Bước 5 — Nối source identity với network flow
+### Step 5 — Link Source Identity to Network Flow
 
-Từ EDR/application/CNI, nối process/workload tới 5-tuple; điều chỉnh NAT/IP translation. Ghi observation ID và timestamp/time uncertainty.
+From EDR/application/CNI, bind process/workload to the 5-tuple; account for NAT/IP translation. Record observation IDs and timestamps/time uncertainty.
 
-### Bước 6 — Phân tích TLS/protocol
+### Step 6 — Analyze TLS/Protocol
 
-Nếu có TLS ClientHello/SNI, ghi đúng hop và khả năng ECH. Xác định TLS version/TCP/QUIC, full handshake hay resume; không yêu cầu decrypt không được phép.
+If TLS ClientHello/SNI exists, record exact hop and ECH possibility. Determine TLS version/TCP/QUIC, full handshake vs. resumption; never request unauthorized decryption.
 
-### Bước 7 — Đối chiếu certificate
+### Step 7 — Cross-Check Certificates
 
-Lấy certificate từ TLS 1.2 full handshake (nếu có) hoặc endpoint/proxy log/inventory/lab check, ghi issuer/serial/SAN/fingerprint/SPKI. Xác minh trust/hostname/validity theo policy, phân biệt thời gian hiện tại với incident.
+Obtain certificates from TLS 1.2 full handshakes (if present) or endpoint/proxy logs/inventory/lab checks; record issuer/serial/SAN/fingerprint/SPKI. Verify trust/hostname/validity per policy, distinguishing current time from incident time.
 
-### Bước 8 — Enrich một cách thận trọng
+### Step 8 — Enrich Cautiously
 
-Dùng internal asset inventory, passive DNS/CT/ASN/RDAP theo quyền và privacy review. Ghi rõ **shared infrastructure, allocation timing và telemetry coverage**.
+Use internal asset inventory and passive DNS/CT/ASN/RDAP subject to authorization and privacy review. Explicitly note **shared infrastructure, allocation timing, and telemetry coverage**.
 
-### Bước 9 — Kiểm tra hành vi và tác động
+### Step 9 — Assess Behavior and Impact
 
-Correlate request IDs, app/DB audit, user/workload identity và data access; nếu nghi malicious, phối hợp IR/Legal trước containment/attribution.
+Correlate request IDs, app/DB audits, user/workload identity, and data access; if malicious activity is suspected, coordinate with IR/Legal prior to containment/attribution.
 
-### Bước 10 — Báo cáo kết luận và giới hạn
+### Step 10 — Report Conclusions and Limitations
 
-Ghi **confirmed observations, supported inferences, unverified hypotheses, data gaps, owner, next steps và recommended controls**. Không công bố actor attribution hoặc data breach khi không có evidence đủ.
+Document **confirmed observations, supported inferences, unverified hypotheses, data gaps, owners, next steps, and recommended controls**. Never publish actor attribution or data-breach claims without sufficient evidence.
 
-## 23. Playbook tình huống: hostname lạ trên IP cloud shared
+## 23. Scenario Playbook: Unfamiliar Hostname on Shared Cloud IP
 
-### 23.1. Kịch bản giả định
+### 23.1. Hypothetical Scenario
 
-Cloud flow logs báo workload `analytics-job` kết nối TCP/443 tới `203.0.113.20`. Một threat intelligence feed đánh dấu IP này từng liên quan phishing. Một nhà phân tích thấy DNS hiện tại của `login-alert.example.test` trỏ tới IP ấy và CT logs có certificate SAN `login-alert.example.test`.
+Cloud flow logs report workload `analytics-job` connecting over TCP/443 to `203.0.113.20`. A threat intelligence feed flags this IP for past phishing activity. An analyst runs a current DNS lookup showing `login-alert.example.test` pointing to that IP, and CT logs show a certificate with SAN `login-alert.example.test`.
 
-**Những dữ kiện còn thiếu:** DNS queries của workload lúc incident, SNI/HTTP Host của flow, certificate thực sự được server trình bày trên hop, process/API call context và owner của IP theo thời điểm.
+**Missing facts:** DNS queries from the workload at incident time, SNI/HTTP Host of the flow, the certificate actually presented by the server on that hop, process/API call context, and time-bounded ownership of the IP.
 
-### 23.2. Ba giả thuyết cạnh tranh
+### 23.2. Three Competing Hypotheses
 
-| Giả thuyết | Bằng chứng cần có | Điều phản bác |
+| Hypothesis | Required Evidence | What Disproves It |
 |---|---|---|
-| **H1: analytics-job gọi phishing endpoint** | Historical resolver answer, flow + SNI/Host, app/process/network audit | App logs chỉ ra một endpoint hợp lệ khác |
-| **H2: workload gọi ứng dụng hợp lệ trên cùng CDN IP** | App request ID, DNS history của tên hợp lệ, verified cert | SNI/Host thật là domain nghi vấn và app context bất thường |
-| **H3: IP/CNAME đã đổi tenant sau incident** | Time-bounded passive DNS, allocation/CT and deploy records | Historical logs xác nhận domain nghi vấn đã liên quan flow |
+| **H1: analytics-job called the phishing endpoint** | Historical resolver answer, flow + SNI/Host, app/process/network audit | App logs show a different legitimate endpoint |
+| **H2: workload called a legitimate app on the same CDN IP** | App request ID, DNS history of legitimate name, verified cert | Real SNI/Host is the suspicious domain and app context is anomalous |
+| **H3: IP/CNAME changed tenant after the incident** | Time-bounded passive DNS, allocation/CT and deploy records | Historical logs confirm suspicious domain was tied to the flow |
 
-### 23.3. Hướng điều tra hợp lý
+### 23.3. Sound Investigation Path
 
-1. **Không block IP toàn cloud region ngay** chỉ vì threat intelligence feed, trừ trường hợp urgent containment đã được phê duyệt với assessment blast radius.
-2. Thu flow 5-tuple/time và resolve source Pod/process qua NAT/CNI.
-3. Kiểm tra DNS/cache/proxy logs cùng time window, cả A/AAAA/DoH possibilities.
-4. Kiểm tra SNI từ capture nếu có, chú ý ECH và TLS version; cần endpoint logs nếu cert bị mã hóa.
-5. Đối chiếu app request IDs, user/workload entitlements và business dependency.
-6. Xác định **confidence và mức độ ảnh hưởng** trước khi chuyển IOC sang deny policy.
-7. Nếu xác nhận malicious behavior, phối hợp IR containment có scope và giữ evidence.
+1. **Do not block the IP across the entire cloud region immediately** based solely on a TI feed, unless urgent containment is approved after blast-radius assessment.
+2. Gather flow 5-tuple/time and resolve source Pod/process via NAT/CNI.
+3. Inspect DNS/cache/proxy logs in the same time window, including A/AAAA/DoH possibilities.
+4. Check SNI from captures if available, noting ECH and TLS version; obtain endpoint logs if certs are encrypted.
+5. Correlate app request IDs, user/workload entitlements, and business dependencies.
+6. Establish **confidence and impact** before turning IOCs into deny policies.
+7. If malicious behavior is confirmed, coordinate scoped IR containment and preserve evidence.
 
-### 23.4. Kết luận minh họa
+### 23.4. Illustrative Conclusion
 
-> “Tại 09:12 UTC, workload analytics-job đã kết nối tới 203.0.113.20:443 (flow và CNI logs đã đối chiếu). Chưa có bằng chứng xác nhận hostname `login-alert.example.test` được dùng trong flow này; DNS lookup hiện tại và certificate CT chỉ phản ánh lịch sử/tình trạng khác. IP thuộc shared infrastructure theo inventory. Đang đối chiếu TLS proxy và application logs để xác định virtual host đích trước khi xem xét chặn.”
+> "At 09:12 UTC, workload analytics-job connected to 203.0.113.20:443 (flow and CNI logs correlated). No evidence confirms hostname `login-alert.example.test` was used in this flow; the current DNS lookup and CT certificate reflect separate state/history. The IP belongs to shared infrastructure per inventory. Correlating TLS proxy and application logs to identify the target virtual host before considering blocks."
 
-Đây là **kết luận có điều kiện**, không bao che nguy cơ. Nó tránh **nâng correlation thành quy kết** khi dữ liệu còn thiếu.
+This is a **qualified conclusion**, not downplaying risk. It avoids **elevating correlation to attribution** while data is missing.
 
-## 24. Khi tìm thấy bằng chứng compromise thật
+## 24. When Evidence of Real Compromise Is Found
 
-Giả sử EDR xác nhận một process không thuộc baseline chạy dưới service account của workload, application logs ghi request tới URL nằm ngoài dependencies, TLS gateway log xác nhận target hostname H, và data audit cho thấy dữ liệu bí mật được đọc ngay trước outbound burst.
+Suppose EDR confirms an out-of-baseline process running under the workload's service account, application logs show requests to an unapproved external URL, TLS gateway logs confirm target hostname H, and data audits show confidential data read right before an outbound burst.
 
-Khi đó cần **chuyển từ forensics sang incident response**:
+At that point, **transition from forensics to incident response**:
 
-1. Xác định incident commander, severity, scope và privacy/data owners.
-2. Bảo toàn evidence và phân quyền truy cập dữ liệu nhạy cảm.
-3. Cân nhắc cô lập host/workload hoặc chặn egress destination **có phạm vi** theo delegated authority.
-4. Thu hồi/rotate account credentials và active sessions có rủi ro, xác minh revoke.
-5. Phân tích lateral movement, DNS/egress alternatives và impacted tenants/data.
-6. Remediate compromised host/app/CI, rebuild từ trusted source và khắc phục root cause.
-7. Recovery theo canary, positive/negative tests và enhanced monitoring.
-8. Post-incident review: vì sao telemetry hoặc policy không chặn/phát hiện sớm.
+1. Identify incident commander, severity, scope, and privacy/data owners.
+2. Preserve evidence and restrict access to sensitive data.
+3. Consider **scoped** host/workload isolation or egress destination blocking under delegated authority.
+4. Revoke/rotate at-risk account credentials and active sessions, verifying revocation.
+5. Analyze lateral movement, alternative DNS/egress paths, and impacted tenants/data.
+6. Remediate compromised hosts/apps/CI, rebuild from trusted sources, and fix root cause.
+7. Recover via canarying, positive/negative tests, and enhanced monitoring.
+8. Post-incident review: why telemetry or policy failed to block or detect earlier.
 
-**Một hostname/IP/certificate IOC là đầu mối điều tra**, không thay việc chứng minh unauthorized access hay dữ liệu đã rời môi trường.
+**A hostname/IP/certificate IOC is an investigative lead**, not a substitute for proving unauthorized access or data leaving the environment.
 
-## 25. Troubleshooting: vì sao kết quả hostname/IP/certificate không khớp?
+## 25. Troubleshooting: Why Do Hostname/IP/Certificate Results Mismatch?
 
-| Triệu chứng | Khả năng cần phân biệt | Bằng chứng ưu tiên |
+| Symptom | Possibilities to Distinguish | Priority Evidence |
 |---|---|---|
-| DNS hiện tại khác IP trong flow lịch sử | TTL/CDN rotation, failover, allocation change | Historical resolver logs và event timestamps |
-| Resolver log không có QNAME nhưng có TCP/443 | Cache, DoH, hosts file, hard-coded IP, proxy | Client/EDR DNS cache, app/proxy logs |
-| A record đúng nhưng client kết nối IPv6 | AAAA/Happy Eyeballs | Dual-stack DNS+flow logs |
-| PTR trỏ hostname lạ | Reverse zone đặt tên khác forward lookup | PTR vs SNI/Host/forward DNS |
-| Một IP match nhiều unrelated domains | CDN/virtual hosting | SNI/Host, app request ID, tenant/backend audit |
-| Flow source IP không nằm trong asset inventory | SNAT, NAT64, VPN/proxy, reassigned IP | NAT translation, CNI, session records |
-| Hostname H có CNAME tới bên thứ ba | CDN/service vendor hoặc CNAME cloaking | Chain, asset owner, vendor relationship |
-| TShark không hiện TLS server certificate | TLS 1.3 encryption, resumption, capture truncation | TLS version và endpoint/proxy certificate logs |
-| ClientHello không có SNI | ECH, no SNI, wrong capture point, incomplete handshake | Endpoint logs, ECH context, packet completeness |
-| SNI và HTTP Host khác nhau | Proxy route, connection coalescing, misconfig, fronting | TLS endpoint/app logs, gateway route |
-| Server trả cert khác khi đổi SNI | Virtual host cert selection | Active lab test đúng SNI và per-host config |
-| Cert SAN chứa domain nhưng không thấy network traffic | Certificate issuance không đồng nghĩa deployment | Endpoint logs/flows, không chỉ CT |
-| Cert fingerprint đổi nhưng SPKI giống | Certificate reissuance cùng key | DER certificate & SPKI hash |
-| Hash PEM file khác fingerprint | Đối tượng hash khác nhau | Raw PEM vs DER X.509 |
-| Cùng issuer xuất hiện ở nhiều hosts | CA phổ biến | Leaf certificate/tenant context |
-| Hostname verification FAIL dù certificate “còn hạn” | SAN/chain/usage/clock/revocation sai | Validation reason, trust policy |
-| Active TLS check hôm nay trả cert F2, incident ghi F1 | Renewal, failover, different edge, session time | Historical deployment/handshake evidence |
-| Cloud flow cho IP nguồn là NAT gateway | Egress SNAT của nhiều Pods | NAT port/time mapping, CNI identity |
-| Không thấy HTTP path trong HTTPS PCAP | HTTP nằm trong TLS encrypted records | Authorized application/proxy logs |
-| CT log có cert mà DNS không có record | Cert chưa deploy, removed DNS, wildcard, preview | CT vs DNS historical comparison |
-| Dữ liệu threat intel gắn IP “malicious” đã cũ | IP reuse, CDN sharing, false positives | Indicator time/expiry/source |
-| Một PCAP không có TLS handshake | Capture bắt đầu muộn, connection reused | Flow start time, endpoint logs |
-| Không có flow tại một sensor | Wrong NIC, asymmetric routing, tunnel, drops | Vantage and sensor health |
-| Logs trái nhau vài giây | Clock skew, delayed ingestion, different timezones | Raw UTC/offset and receive time |
+| Current DNS differs from historical flow IP | TTL/CDN rotation, failover, allocation change | Historical resolver logs and event timestamps |
+| Resolver log lacks QNAME despite TCP/443 | Cache, DoH, hosts file, hard-coded IP, proxy | Client/EDR DNS cache, app/proxy logs |
+| A record matches, yet client used IPv6 | AAAA/Happy Eyeballs | Dual-stack DNS + flow logs |
+| PTR points to unfamiliar hostname | Reverse zone named differently from forward lookup | PTR vs. SNI/Host/forward DNS |
+| One IP matches many unrelated domains | CDN/virtual hosting | SNI/Host, app request ID, tenant/backend audit |
+| Flow source IP absent from asset inventory | SNAT, NAT64, VPN/proxy, reassigned IP | NAT translation, CNI, session records |
+| Hostname H has CNAME to third party | CDN/service vendor or CNAME cloaking | Chain, asset owner, vendor relationship |
+| TShark hides TLS server certificate | TLS 1.3 encryption, resumption, capture truncation | TLS version and endpoint/proxy certificate logs |
+| ClientHello lacks SNI | ECH, no SNI, wrong capture point, incomplete handshake | Endpoint logs, ECH context, packet completeness |
+| SNI and HTTP Host differ | Proxy routing, connection coalescing, misconfig, fronting | TLS endpoint/app logs, gateway route |
+| Server returns different cert when SNI changes | Virtual host cert selection | Active lab test with proper SNI and per-host config |
+| Cert SAN lists domain with no network traffic | Certificate issuance does not equal deployment | Endpoint logs/flows, not just CT |
+| Cert fingerprint changed while SPKI stayed same | Certificate reissuance with same key | DER certificate & SPKI hash |
+| PEM file hash differs from fingerprint | Different hashed objects | Raw PEM vs. DER X.509 |
+| Same issuer appears across many hosts | Common CA | Leaf certificate/tenant context |
+| Hostname verification FAIL despite valid dates | Wrong SAN/chain/usage/clock/revocation | Validation reason, trust policy |
+| Today's active TLS check returns cert F2 vs. F1 in incident | Renewal, failover, different edge, session time | Historical deployment/handshake evidence |
+| Cloud flow source IP is NAT gateway | Egress SNAT of multiple Pods | NAT port/time mapping, CNI identity |
+| No HTTP path in HTTPS PCAP | HTTP lies inside TLS encrypted records | Authorized application/proxy logs |
+| CT log has cert without DNS record | Undeployed cert, removed DNS, wildcard, preview | CT vs. DNS historical comparison |
+| Threat intel marks IP "malicious" from old data | IP reuse, CDN sharing, false positives | Indicator time/expiry/source |
+| PCAP lacks TLS handshake | Capture started late, connection reused | Flow start time, endpoint logs |
+| Flow missing at a sensor | Wrong NIC, asymmetric routing, tunnel, drops | Vantage and sensor health |
+| Logs differ by a few seconds | Clock skew, delayed ingestion, different timezones | Raw UTC/offset and receive time |
 
-### 25.1. Không “sửa” bất nhất bằng cách chọn một bằng chứng đẹp
+### 25.1. Never "Fix" Inconsistencies by Picking the Nicest Evidence
 
-Một DNS response có thể liên quan hostname H nhưng application trace nói request dùng H2. Cần kiểm tra:
+A DNS response may point to hostname H while an application trace shows request H2. Check:
 
-1. Flow A và DNS event có cùng **process/client identity**, không chỉ cùng NAT IP?
-2. DNS record do resolver R trả có thực sự được **client sử dụng** không?
-3. Có redirect, proxy rewrite, virtual hosting hoặc connection reuse không?
-4. Logs ghi event time hay ingest time, clock offset bao nhiêu?
-5. Hostname H2 có chung IP vì CDN, không hề liên quan H trong ứng dụng?
+1. Do Flow A and the DNS event share the same **process/client identity**, not just the same NAT IP?
+2. Was the DNS record returned by resolver R actually **used by the client**?
+3. Were redirects, proxy rewrites, virtual hosting, or connection reuse involved?
+4. Do logs record event time or ingest time, and what is the clock offset?
+5. Did hostname H2 merely share the IP via CDN with no application relationship to H?
 
-Nếu còn mâu thuẫn, ghi **unresolved correlation** và mức confidence thấp hơn, không tạo ra một câu chuyện tuyến tính không có dữ liệu.
+If conflict persists, record **unresolved correlation** and lower confidence rather than inventing a neat linear story unsupported by data.
 
-## 26. Mẫu báo cáo network forensics có thể kiểm toán
+## 26. Auditable Network Forensics Report Template
 
-Một báo cáo hữu ích nên tách bạch các phần:
+A useful report cleanly separates sections:
 
 ~~~text
 CASE: NET-FOR-EXAMPLE-004
 Analyst / evidence custodian:
 Authorization / scope:
-Assets, accounts, networks và time window được phép:
+Authorized assets, accounts, networks, and time window:
 
 INVESTIGATION QUESTION
-Workload A đã kết nối tới hostname H qua IP B tại T hay chưa?
+Did workload A connect to hostname H via IP B at T?
 
 CONFIRMED OBSERVATIONS
 E1: Resolver R response at T0, H -> B (TTL; view)
 E2: Workload/process A flow to B:443 at T1 (before NAT)
-E3: TLS ClientHello SNI H at T2 (nếu được quan sát)
+E3: TLS ClientHello SNI H at T2 (if observed)
 E4: TLS endpoint verified SAN H with cert F at T3
 E5: Application trace request ID X at T4
 
@@ -1275,58 +1275,58 @@ Artifact ID, digest, raw file location, collector, custody,
 time/version, retention.
 ~~~
 
-### 26.1. Ngôn ngữ kết luận đúng và sai
+### 26.1. Correct vs. Overstated Conclusion Language
 
-| Cách viết quá mức | Cách viết dựa trên bằng chứng |
+| Overstated Phrasing | Evidence-Based Phrasing |
 |---|---|
-| “IP này chắc chắn của attacker X.” | “Theo registry tại thời điểm tra, IP thuộc dải do organization Y công bố; chưa có chứng cứ đủ để gán actor.” |
-| “Hostname này đã được client gọi vì DNS hiện tại trỏ tới IP đó.” | “DNS hiện tại trỏ tới IP đó, nhưng chưa có historical answer/client connection evidence tại incident time.” |
-| “CT thấy cert này nên server đã dùng nó.” | “CT ghi nhận certificate issuance/logging; deployment status chưa được xác nhận.” |
-| “Không thấy cert trong PCAP nên server không có cert.” | “PCAP TLS 1.3 thụ động không cho thấy Certificate message plaintext; cần endpoint logs.” |
-| “Cùng SAN là cùng chiến dịch tấn công.” | “Các certificates có SAN trùng, là tín hiệu correlation cần kiểm tra infrastructure/actor evidence.” |
-| “Không thấy DNS query tức không có hostname.” | “Resolver R không quan sát được query trong window; cần xét cache/DoH/hosts/proxy.” |
-| “Có HTTPS egress lớn nên đã exfiltrate.” | “Đã quan sát outbound bytes; chưa xác định được object/data nội dung hoặc tính trái phép.” |
+| "This IP definitely belongs to attacker X." | "Per registry records at lookup time, the IP falls in an allocation announced by organization Y; evidence is insufficient for actor attribution." |
+| "The client called this hostname because current DNS points to that IP." | "Current DNS resolves to that IP, but historical answer/client connection evidence at incident time is unavailable." |
+| "CT shows this cert, so the server used it." | "CT logged certificate issuance; deployment status is unconfirmed." |
+| "No cert in PCAP means the server has no cert." | "Passive TLS 1.3 PCAP does not expose plaintext Certificate messages; endpoint logs are needed." |
+| "Same SAN means same attack campaign." | "Certificates share a SAN, a correlation signal requiring infrastructure/actor evidence verification." |
+| "No DNS query means no hostname." | "Resolver R observed no query in the window; caching/DoH/hosts/proxies must be considered." |
+| "Large HTTPS egress means data was exfiltrated." | "Outbound bytes were observed; object/data content and unauthorized nature are not established." |
 
-## 27. Bài tập tự đánh giá
+## 27. Self-Assessment Exercises
 
-### 27.1. Câu hỏi
+### 27.1. Questions
 
-1. Vì sao một kết quả `dig` ở hiện tại không thể xác minh hostname đã trỏ tới IP ấy ba giờ trước?
-2. Trong resolver log thấy CNAME H→C→B và flow tới B:443. Cần thêm gì để gắn flow với hostname H?
-3. PTR(B) trả R, trong khi TLS SNI là H. Có mâu thuẫn bảo mật chắc chắn không?
-4. Khi một IP CDN phục vụ ba tenants, dùng IP IOC để block có nguy cơ gì?
-5. So sánh **DNS QNAME**, **TLS SNI**, **HTTP Host**, **certificate SAN** về ý nghĩa và mức quan sát.
-6. Vì sao cùng certificate fingerprint không chứng minh các endpoints cùng actor?
-7. Vì sao cert fingerprint đổi sau renewal mà public key/SPKI hash có thể giữ nguyên?
-8. Phân biệt **hash file PEM**, **fingerprint DER certificate** và **hash SPKI**.
-9. Vì sao một passive TLS 1.3 PCAP không cho phép trích plain certificate nếu không có endpoint/key context?
-10. Khi ECH được sử dụng, outer SNI cho biết gì và không cho biết gì?
-11. Một cuộc gọi HTTP/3 dùng transport nào và vì sao filter `tcp port 443` có thể không thấy?
-12. Khi flow log sau SNAT chỉ có public IP, làm sao xác định đúng Pod/process?
-13. Nếu device hỗ trợ DoH, có thể không thấy query ở resolver doanh nghiệp nhưng client vẫn truy cập một hostname không?
-14. CT entry cho tên H giúp điều tra điều gì, và không chứng minh điều gì?
-15. Nếu TLS client log cho “certificate verify PASS”, tại sao vẫn phải kiểm tra app-level AuthZ?
-16. Một IP bị gắn IOC “malicious” từ năm trước có nên block hôm nay không? Điều kiện gì cần review?
-17. Nêu ba loại **negative evidence** có thể bị hiểu sai là “không có traffic”.
-18. Nêu ba trường cần lưu trong chain-of-custody của file PCAP.
-19. Một active TLS check tới IP B trả cert F hôm nay có chứng minh incident cũ dùng cert F không?
-20. Soạn một kết luận một đoạn với confidence và limits khi chỉ có flow B:443 và passive DNS/CT.
+1. Why cannot a current `dig` output verify which IP a hostname pointed to three hours ago?
+2. Resolver logs show CNAME H→C→B and flows go to B:443. What else is needed to tie the flow to hostname H?
+3. PTR(B) returns R while TLS SNI is H. Is that necessarily a security conflict?
+4. When a CDN IP serves three tenants, what risk arises from blocking based on the IP IOC?
+5. Compare **DNS QNAME**, **TLS SNI**, **HTTP Host**, and **certificate SAN** in meaning and observability.
+6. Why does the same certificate fingerprint not prove two endpoints share the same actor?
+7. Why can a cert fingerprint change after renewal while the public key/SPKI hash remains identical?
+8. Distinguish **PEM file hash**, **DER certificate fingerprint**, and **SPKI hash**.
+9. Why does a passive TLS 1.3 PCAP not allow extracting a plaintext certificate without endpoint/key context?
+10. When ECH is active, what does outer SNI reveal and what does it hide?
+11. Which transport does HTTP/3 use, and why might a `tcp port 443` filter miss it?
+12. When post-SNAT flow logs show only a public IP, how do you identify the right Pod/process?
+13. If a device supports DoH, can corporate resolver logs miss queries while the client still reaches a hostname?
+14. What does a CT entry for name H assist with, and what does it fail to prove?
+15. If TLS client logs report "certificate verify PASS", why must app-level AuthZ still be verified?
+16. Should an IP flagged "malicious" last year be blocked today? What conditions require review?
+17. List three types of **negative evidence** often misread as "no traffic".
+18. List three fields to record in the chain of custody for a PCAP file.
+19. Does an active TLS check to IP B returning cert F today prove an earlier incident used cert F?
+20. Draft a one-paragraph conclusion with confidence and limits when you have only flow B:443 and passive DNS/CT.
 
-### 27.2. Gợi ý đáp án trọng tâm
+### 27.2. Key Answer Hints
 
-- **DNS lịch sử:** phải dùng resolver logs/passive DNS/authoritative history tại **cùng thời điểm và đúng view**; current lookup chỉ bổ sung current state.
-- **Truy vết hostname:** kết hợp client identity, DNS answer, NAT/flow 5-tuple/time, ClientHello SNI khi có, proxy/HTTP request logs.
-- **PTR:** là reverse name record, không xác minh tên client đã yêu cầu.
-- **TLS certificate:** SAN hỗ trợ hostname matching; fingerprint định danh cert bytes; SPKI hash định danh key data; certificate issuer không xác minh actor.
-- **TLS 1.3:** Certificate message được mã hóa trong full handshake; passive PCAP thông thường không thấy plain certificate, dù một số ClientHello metadata có thể thấy.
-- **IP shared:** source/destination có thể là shared CDN/NAT; một IOC IP cần scope/time/tenant context.
-- **NAT:** dùng translation logs, network time, ports, CNI/EDR/process evidence và không gán cả egress IP cho một workload.
-- **Data exfiltration:** outbound network bytes chưa đủ; cần app/DB/data access và owner/authorization context.
-- **Evidence:** giữ raw artifacts, hash đúng loại bytes, UTC/clock offsets, custody và phân biệt observation với inference.
+- **Historical DNS:** must use resolver logs/passive DNS/authoritative history at the **same time and right view**; current lookups add only current state.
+- **Hostname tracing:** combine client identity, DNS answers, NAT/flow 5-tuples/time, ClientHello SNI when available, and proxy/HTTP request logs.
+- **PTR:** a reverse name record that does not verify what name the client requested.
+- **TLS certificates:** SAN supports hostname matching; fingerprint identifies cert bytes; SPKI hash identifies key data; certificate issuer does not identify an actor.
+- **TLS 1.3:** Certificate message is encrypted in full handshakes; ordinary passive PCAP misses plaintext certificates, though some ClientHello metadata may appear.
+- **Shared IPs:** source/destination may be shared CDN/NAT; IP IOCs require scope/time/tenant context.
+- **NAT:** use translation logs, network timestamps, ports, and CNI/EDR/process evidence—never attribute a whole egress IP to one workload.
+- **Data exfiltration:** outbound network bytes are insufficient; app/DB/data access and owner/authorization context are needed.
+- **Evidence:** retain raw artifacts, exact byte-target hashes, UTC/clock offsets, custody, and distinguish observations from inferences.
 
-### 27.3. Bài tập lab theo nhóm
+### 27.3. Group Lab Exercise
 
-Tạo một **dữ liệu mô phỏng được phê duyệt**:
+Create an **approved simulated dataset**:
 
 ~~~text
 Resolver response R1:
@@ -1350,60 +1350,60 @@ CT record C1:
   SAN includes H2
 ~~~
 
-**Nhiệm vụ:** xây evidence table, correlation graph, confidence và limitations. **Kết luận mong muốn:** workload A có bằng chứng tốt cho flow tới H1 khi có TLS log T1, còn H2 cùng IP/CT SAN không chứng minh H2 là đích F1. Cần ghi rõ nguồn nào là historical log, nguồn nào là issuance record.
+**Task:** build an evidence table, correlation graph, confidence ratings, and limitations. **Expected conclusion:** workload A has strong evidence for a flow to H1 given TLS log T1, whereas H2 sharing the IP/CT SAN does not prove H2 was F1's target. Clearly separate historical logs from issuance records.
 
-## 28. Checklist trước–trong–sau truy vết hostname, IP và certificate
+## 28. Pre–During–Post Checklist for Tracing Hostnames, IPs, and Certificates
 
-### 28.1. Trước khi truy vết
+### 28.1. Before Tracing
 
-- [ ] Có incident/ticket ID, câu hỏi, time window và assets được phê duyệt.
-- [ ] Có owner/chủ evidence, quy tắc privacy, retention và quyền truy cập kho dữ liệu.
-- [ ] Đã inventory DNS views, resolvers, proxies, VPN/NAT, CDN, cloud/LB và TLS termination points.
-- [ ] Biết cách ánh xạ process/workload identity với traffic qua NAT/IPv6.
-- [ ] Có thời gian UTC/clock offset và biết event time khác ingestion time.
-- [ ] Đã xác định raw logs/PCAP có thể chứa dữ liệu nhạy cảm.
-- [ ] Biết kết quả active DNS/TLS lookup **không thay thế historical evidence**.
+- [ ] Incident/ticket ID, investigative question, time window, and approved assets established.
+- [ ] Evidence owner, privacy rules, retention, and repository permissions assigned.
+- [ ] DNS views, resolvers, proxies, VPN/NAT, CDN, cloud/LBs, and TLS termination points inventoried.
+- [ ] Method defined to map process/workload identity to traffic across NAT/IPv6.
+- [ ] UTC/clock offsets established and event time distinguished from ingestion time.
+- [ ] Identified that raw logs/PCAPs may contain sensitive data.
+- [ ] Recognized that active DNS/TLS lookups **do not replace historical evidence**.
 
-### 28.2. Khi phân tích DNS và IP
+### 28.2. When Analyzing DNS and IPs
 
-- [ ] Phân biệt QNAME/QTYPE, CNAME chain, A/AAAA, HTTPS/SVCB và TTL.
-- [ ] Ghi resolver/source view, response timestamp và DNS cache caveats.
-- [ ] Kiểm tra private/split DNS, DoH/DoT/DoQ, client cache và hosts file khi phù hợp.
-- [ ] Không xem PTR là hostname client đã truy cập.
-- [ ] Có network flow 5-tuple, source/destination trước/sau NAT và IP family.
-- [ ] Đã xem shared CDN/anycast/load balancer/NAT64/IP reuse trước khi quy kết IP.
-- [ ] Không dùng RDAP/ASN/GeoIP như chứng minh identity một actor cụ thể.
-- [ ] Không lấy passive DNS first/last seen làm ngày tạo/xóa DNS record chắc chắn.
-- [ ] Không gán IP hiện tại cho flow lịch sử mà không có time-specific corroboration.
+- [ ] Distinguished QNAME/QTYPE, CNAME chains, A/AAAA, HTTPS/SVCB, and TTLs.
+- [ ] Recorded resolver/source view, response timestamps, and DNS cache caveats.
+- [ ] Checked private/split DNS, DoH/DoT/DoQ, client caches, and hosts files where relevant.
+- [ ] Avoided treating PTR as the hostname accessed by the client.
+- [ ] Obtained network flow 5-tuples, pre/post-NAT source/destination, and IP family.
+- [ ] Accounted for shared CDN/anycast/load balancers/NAT64/IP reuse before attributing IPs.
+- [ ] Avoided using RDAP/ASN/GeoIP as proof of a specific actor's identity.
+- [ ] Avoided treating passive DNS first/last seen as definitive record creation/deletion dates.
+- [ ] Avoided attributing current IPs to historical flows without time-specific corroboration.
 
-### 28.3. Khi phân tích TLS và certificate
+### 28.3. When Analyzing TLS and Certificates
 
-- [ ] Đã phân biệt TLS SNI, HTTP Host/:authority, DNS hostname và SAN.
-- [ ] Biết SNI có thể bị thiếu/khác do ECH, proxy, QUIC hoặc session capture window.
-- [ ] Xác định đúng **TLS hop**: client→gateway, gateway→origin hoặc mesh workload.
-- [ ] Đã xác định TLS 1.2 hay TLS 1.3, full handshake hay session resumption.
-- [ ] Không đòi plain TLS 1.3 Certificate message từ passive PCAP thông thường.
-- [ ] Certificate fields được đọc đủ: SAN, issuer, serial, validity, usage/EKU và chain.
-- [ ] Xác minh hostname, trust anchor, thời gian, chain/usage theo client policy.
-- [ ] Không thay certificate validation bằng `--insecure` hoặc bỏ hostname verification.
-- [ ] Ghi rõ hash là file PEM, DER leaf certificate hay DER SPKI.
-- [ ] Hiểu fingerprint cert đổi khi reissue; cùng key/SPKI không chắc là cùng actor.
-- [ ] CT được dùng cho issuance history, không như bằng chứng endpoint đang deploy cert.
-- [ ] Nếu có mTLS, tách workload peer identities với user/app authorization.
+- [ ] Distinguished TLS SNI, HTTP Host/:authority, DNS hostname, and SAN.
+- [ ] Recognized SNI may be absent/altered due to ECH, proxies, QUIC, or capture windows.
+- [ ] Identified the exact **TLS hop**: client→gateway, gateway→origin, or mesh workload.
+- [ ] Determined TLS 1.2 vs. TLS 1.3, and full handshake vs. session resumption.
+- [ ] Avoided demanding plaintext TLS 1.3 Certificate messages from ordinary passive PCAP.
+- [ ] Read full certificate fields: SAN, issuer, serial, validity, usage/EKU, and chain.
+- [ ] Verified hostname, trust anchor, validity time, and chain/usage per client policy.
+- [ ] Avoided replacing certificate validation with `--insecure` or skipping hostname verification.
+- [ ] Specified whether hashes cover PEM file, DER leaf certificate, or DER SPKI.
+- [ ] Accounted for cert fingerprints changing on renewal; shared key/SPKI does not guarantee shared actor.
+- [ ] Used CT for issuance history, not as proof of endpoint deployment.
+- [ ] Where mTLS is present, separated workload peer identities from user/app authorization.
 
-### 28.4. Khi tương quan và kết luận
+### 28.4. When Correlating and Concluding
 
-- [ ] Mỗi correlation edge có source ID, timestamp, vantage point và giới hạn quan sát.
-- [ ] Đã so tình huống có proxy/NAT/tenant sharing/certificate renewal.
-- [ ] Đã đối chiếu thông tin trái nhau thay vì chọn chỉ một log thuận giả thuyết.
-- [ ] Đã xét positive controls và sensor health trước khi suy “không thấy nên không xảy ra”.
-- [ ] Chưa quy actor hoặc khẳng định exfiltration chỉ từ hostname/IP/certificate.
-- [ ] Có app/DB/identity/process evidence nếu muốn kết luận impact hoặc unauthorized action.
-- [ ] Confidence được ghi theo **từng kết luận**, không chỉ một nhãn chung cho cả incident.
-- [ ] Mọi yêu cầu mở rộng telemetry/active probes đều có approval và mục đích.
-- [ ] Raw PCAP/cert/logs được bảo vệ, hash/custody và chia sẻ tối thiểu.
-- [ ] Indicators có time range, expiry/review và blast-radius assessment trước khi block.
-- [ ] Báo cáo phân biệt confirmed observations, inferences, hypotheses và unknowns.
-- [ ] Có owner, next steps, recovery/incident escalation và thời hạn quản lý evidence.
+- [ ] Every correlation edge carries source ID, timestamp, vantage point, and observation limits.
+- [ ] Evaluated scenarios involving proxies/NAT/tenant sharing/certificate renewal.
+- [ ] Addressed conflicting evidence instead of selecting only logs favoring a hypothesis.
+- [ ] Checked positive controls and sensor health before concluding "not seen means did not happen".
+- [ ] Avoided attributing actors or asserting exfiltration solely from hostnames/IPs/certificates.
+- [ ] Included app/DB/identity/process evidence before concluding impact or unauthorized actions.
+- [ ] Assigned confidence **per conclusion**, not a single global label for the entire incident.
+- [ ] Obtained approvals and clear purposes for any telemetry expansion or active probes.
+- [ ] Protected raw PCAPs/certs/logs with hashes/custody and minimal sharing.
+- [ ] Attached time ranges, expiry/review, and blast-radius assessments to indicators before blocking.
+- [ ] Report separates confirmed observations, inferences, hypotheses, and unknowns.
+- [ ] Assigned owners, next steps, recovery/incident escalation, and evidence retention timelines.
 
-**Ghi nhớ:** **Truy vết hostname, IP và certificate là quá trình ghép chứng cứ có thời gian và nguồn, không phải một phép lookup đơn giản.** DNS answer phản ánh một resolver/view tại một thời điểm; IP có thể là NAT hoặc shared CDN; SNI là tên client khai báo khi thấy được; certificate SAN và fingerprint giúp kiểm tra peer/artifact nhưng không tự định danh actor hay dữ liệu đã truy cập. Một kết luận vững cần **resolver history + network flow + NAT/process context + TLS endpoint/certificate validation + application/identity evidence**, kèm **clock accuracy, chain of custody, mức tin cậy và những giới hạn quan sát**. Không nâng quan hệ “cùng IP/cùng issuer/cùng certificate” thành lời buộc tội hay containment diện rộng khi chưa có bằng chứng tương xứng.
+**Remember:** **Tracing hostnames, IPs, and certificates is a process of stitching together time-bounded, source-attributed evidence, not a simple lookup.** DNS answers reflect a resolver/view at a point in time; IPs may belong to NAT or shared CDNs; SNI is a client-declared name when observable; certificate SANs and fingerprints verify peers/artifacts without automatically identifying actors or accessed data. Solid conclusions require **resolver history + network flow + NAT/process context + TLS endpoint/certificate validation + application/identity evidence**, backed by **clock accuracy, chain of custody, confidence ratings, and stated observation limits**. Never escalate "same IP / same issuer / same certificate" into accusations or broad containment without matching proof.

@@ -1,175 +1,175 @@
 # IAL1
 
-Một ứng dụng có thể nhận diện ổn định một account, xác thực bằng phương thức mạnh và kiểm soát quyền chặt chẽ mà vẫn chưa xác minh người sử dụng account là ai trong đời thực.
+An application can stably identify an account, authenticate with a strong method, and enforce strict permissions while still not having verified who the account user is in the real world.
 
-Ví dụ, Lan đăng ký một diễn đàn bằng biệt danh, xác nhận email rồi liên kết một khóa bảo mật. Hệ thống có bằng chứng về quyền kiểm soát phương thức đăng nhập, nhưng điều đó không tự chứng minh tên pháp lý, nơi làm việc hoặc quan hệ đại diện mà Lan khai báo.
+For example, Lan registers on a forum using a pseudonym, confirms an email, and then binds a security key. The system has evidence of control over the sign-in method, yet that does not by itself prove the legal name, workplace, or representative relationship Lan claimed.
 
-**Identity Assurance Level — IAL** mô tả mức bảo đảm của việc xác lập danh tính theo một khuôn khổ cụ thể. Hiểu IAL1 giúp phân biệt dữ liệu tự khai báo với danh tính đã được kiểm chứng, đồng thời tránh dùng kết quả đăng nhập để suy ra những sự thật chưa được chứng minh.
+**Identity Assurance Level — IAL** describes the assurance level of establishing identity under a specific framework. Understanding IAL1 helps distinguish self-asserted data from verified identity, while avoiding using sign-in results to infer unproven facts.
 
-## 1. Phạm vi phiên bản và ý nghĩa IAL1 trong bài
+## 1. Version Scope and Meaning of IAL1 in This Lesson
 
-### 1.1. Nhãn assurance phải đi cùng chuẩn và phiên bản
+### 1.1. Assurance Labels Must Accompany Standard and Version
 
-Một giá trị như `IAL1` không nên được lưu hoặc diễn giải mà thiếu khuôn khổ áp dụng. Yêu cầu của một mức assurance có thể thay đổi theo chuẩn, phiên bản hoặc profile triển khai.
+A value like `IAL1` should not be stored or interpreted without the applicable framework. The requirements for an assurance level can change across standards, versions, or deployment profiles.
 
-**Bài này sử dụng ý nghĩa IAL1 trong NIST SP 800-63-3 để giải thích mô hình không yêu cầu identity proofing liên kết người đăng ký với danh tính đời thực.** Bài không khẳng định đây là định nghĩa của mọi phiên bản khác, cũng không dùng nội dung này để tuyên bố tuân thủ một bộ yêu cầu chưa được xác định.
+**This lesson uses the meaning of IAL1 in NIST SP 800-63-3 to explain the model that does not require identity proofing linking an applicant to a real-world identity.** This lesson does not claim this is the definition for every other version, nor does it use this content to declare compliance with an unspecified requirement set.
 
-Khi một dự án áp dụng phiên bản khác, phải xác định lại yêu cầu của phiên bản đó. Không chuyển nguyên kết luận “IAL1 không yêu cầu proofing” sang một phiên bản khác chỉ vì nhãn vẫn có số 1.
+When a project applies another version, the requirements of that version must be re-determined. Do not carry over the conclusion "IAL1 does not require proofing" to another version just because the label still contains the number 1.
 
-Trong mô hình dữ liệu và hợp đồng liên kết danh tính, nên giữ được ít nhất:
+In data models and identity federation agreements, at least the following should be retained:
 
 ```text
 assurance_framework
 assurance_version
-assurance_profile, nếu có
+assurance_profile, if applicable
 assurance_level
-căn cứ hoặc tham chiếu kết quả đánh giá
+basis or reference to evaluation result
 ```
 
-Các tên field trên chỉ là gợi ý mô hình, không phải bộ claim chuẩn bắt buộc.
+The field names above are only modeling suggestions, not a mandatory standard claim set.
 
-### 1.2. IAL1 theo phạm vi đã chọn
+### 1.2. IAL1 Under the Selected Scope
 
-Theo cách phân loại của NIST SP 800-63-3 được dùng trong bài:
+According to the NIST SP 800-63-3 classification used in this lesson:
 
-- Không yêu cầu liên kết người đăng ký với một danh tính đời thực cụ thể bằng identity proofing.
-- Thuộc tính do người đăng ký cung cấp không tự được coi là thông tin đã được kiểm chứng về danh tính đời thực.
-- Hệ thống vẫn có thể tạo account, đăng ký phương tiện xác thực và quản lý truy cập.
-- Người sử dụng có thể dùng biệt danh hoặc một biểu diễn không công khai tên thật.
+- Linking the applicant to a specific real-world identity via identity proofing is not required.
+- Attributes supplied by the applicant are not automatically treated as verified information about a real-world identity.
+- The system can still create an account, enroll authenticators, and manage access.
+- Users may use a pseudonym or a representation that does not disclose a real name.
 
-Kết luận cần giữ là: **hệ thống không có căn cứ từ mức IAL1 này để khẳng định account tương ứng với một danh tính đời thực đã được kiểm chứng**.
+The conclusion to retain is: **the system has no basis from this IAL1 level to assert that the account corresponds to a verified real-world identity**.
 
-Không suy ra account không có chủ thể, không có lịch sử hoặc không cần bảo vệ. Cũng không suy ra ứng dụng phải thu thập giấy tờ để được tạo mọi loại account.
+Do not infer that the account has no subject, has no history, or needs no protection. Also do not infer that the application must collect identity documents in order to create every type of account.
 
-### 1.3. Thông tin cá nhân có mặt không có nghĩa đã được xác minh
+### 1.3. Presence of Personal Information Does Not Mean Verified
 
-Một biểu mẫu có các field tên, ngày sinh, công ty và chức danh vẫn có thể chỉ chứa dữ liệu tự khai báo.
+A form with fields for name, birth date, company, and job title may still contain only self-asserted data.
 
-Số lượng field không quyết định mức bảo đảm. Điều quan trọng là nguồn, bằng chứng, quy trình kiểm tra và mối liên hệ giữa bằng chứng với người đăng ký theo khuôn khổ áp dụng.
+The number of fields does not determine the assurance level. What matters are the source, evidence, checking process, and relationship between the evidence and the applicant under the applicable framework.
 
-Ví dụ:
+For example:
 
 ```text
-Tên hiển thị: Nguyễn Lan
-Công ty: Công ty A
-Chức danh: Quản trị viên
+Display name: Nguyễn Lan
+Company: Company A
+Title: Administrator
 ```
 
-Nếu ba giá trị do người dùng tự nhập, ứng dụng chưa có đủ căn cứ coi đó là nhân viên Công ty A hoặc quản trị viên của tổ chức.
+If these three values were self-entered by the user, the application does not yet have sufficient basis to treat them as an employee of Company A or an administrator of the organization.
 
-## 2. Tách identity assurance khỏi authentication và authorization
+## 2. Separating Identity Assurance from Authentication and Authorization
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three Different Questions
 
-| Khía cạnh | Câu hỏi chính | Ví dụ |
+| Aspect | Primary Question | Example |
 |---|---|---|
-| Identity assurance | Đã có căn cứ gì cho sự liên hệ với danh tính được khai báo? | Người đăng ký có được liên kết với danh tính đời thực theo quy trình proofing không? |
-| Authentication assurance | Bên truy cập chứng minh quyền kiểm soát phương tiện xác thực với mức bảo đảm nào? | Phiên có đáp ứng yêu cầu xác thực của ứng dụng không? |
-| Authorization | Chủ thể có được thực hiện hành động trên tài nguyên không? | Account có quyền sửa bản nháp của mình không? |
+| Identity assurance | What basis exists for the link to the claimed identity? | Was the applicant linked to a real-world identity via a proofing process? |
+| Authentication assurance | With what assurance level does the accessing party prove control over the authenticator? | Does the session satisfy the application's authentication requirements? |
+| Authorization | Is the subject allowed to perform the action on the resource? | Does the account have permission to edit its own draft? |
 
-Trong các khuôn khổ có phân loại tương ứng, IAL, AAL và FAL mô tả những chiều khác nhau: danh tính, xác thực và liên kết danh tính. Không nên cộng chúng thành một điểm tổng duy nhất hoặc thay thế lẫn nhau.
+In frameworks with corresponding classifications, IAL, AAL, and FAL describe different dimensions: identity, authentication, and federation. They should not be summed into a single total score or substituted for one another.
 
-Bài này chỉ giải thích ranh giới khái niệm; không suy ra một mức AAL hay FAL cụ thể từ tên một phương thức hoặc một loại token.
+This lesson only explains conceptual boundaries; do not infer a specific AAL or FAL from the name of a method or a type of token.
 
-### 2.2. MFA không tự nâng identity assurance
+### 2.2. MFA Does Not Automatically Raise Identity Assurance
 
-Lan có thể đăng ký account bằng biệt danh rồi sử dụng MFA.
+Lan can register an account with a pseudonym and then use MFA.
 
-MFA hỗ trợ mức bảo đảm của xác thực theo cơ chế và chính sách được đáp ứng. Nó không tự chứng minh biệt danh là tên thật, email thuộc nhân viên đang làm việc hoặc người sử dụng là chủ của một hồ sơ bên ngoài.
+MFA supports authentication assurance according to the mechanism and policy satisfied. It does not by itself prove the pseudonym is a legal name, the email belongs to a current employee, or the user owns an external profile.
 
-Ngược lại, một quy trình proofing tốt không miễn yêu cầu bảo vệ đăng nhập và phiên. Một account đã được proofing vẫn có thể bị chiếm nếu credential hoặc quy trình khôi phục không được bảo vệ.
+Conversely, a strong proofing process does not waive login and session protection requirements. A proofed account can still be compromised if credentials or recovery workflows are unprotected.
 
-Vì vậy, không dùng quy tắc:
-
-```text
-Đã bật MFA
-    → danh tính đời thực đã được kiểm chứng
-```
-
-Cũng không gán một mức AAL chỉ vì giao diện có thêm bước nhập mã. Việc phân loại chính thức cần đáp ứng toàn bộ yêu cầu của chuẩn và phiên bản áp dụng.
-
-### 2.3. IAL1 không cấp hay cấm một role theo mặc định
-
-IAL là thông tin về mức bảo đảm danh tính, không phải một role như `viewer` hoặc `administrator`.
-
-Một account trong mô hình không proofing vẫn có thể sở hữu nội dung tự tạo và được quyền quản lý nội dung đó theo chính sách.
-
-Tuy nhiên, một chức năng yêu cầu biết người thực sự có thẩm quyền đại diện tổ chức không thể được đáp ứng chỉ bằng role do người dùng tự khai báo.
-
-Cần đánh giá đồng thời:
+Therefore, do not use the rule:
 
 ```text
-Quyền được cấp đúng phạm vi
-+ mức bảo đảm danh tính cần thiết
-+ ngữ cảnh xác thực phù hợp
-+ trạng thái account và tài nguyên
-→ quyết định truy cập
+MFA enabled
+    → real-world identity verified
 ```
 
-Không dùng một cờ `trusted_user=true` để thay tất cả các chiều này.
+Also do not assign an AAL simply because the interface has an extra code-entry step. Formal classification must satisfy all requirements of the applicable standard and version.
 
-## 3. Những kết luận nào có thể và chưa thể đưa ra?
+### 2.3. IAL1 Does Not Grant or Forbid a Role by Default
 
-### 3.1. Nhận diện account là một kết luận có giới hạn
+IAL is information about identity assurance level, not a role like `viewer` or `administrator`.
 
-Nếu hệ thống tạo account `account-2048` và quản lý liên kết xác thực đúng, nó có thể phân biệt account đó với account khác.
+An account in a non-proofing model can still own self-created content and have permission to manage that content under policy.
 
-Sau một lần xác thực hợp lệ, hệ thống có căn cứ thiết lập principal của account theo cơ chế được dùng.
+However, a function requiring knowledge of someone genuinely authorized to represent an organization cannot be satisfied solely by a user-self-asserted role.
 
-Nhưng identifier ổn định của account không tự chứng minh người dùng là một cá nhân có tên hoặc vị trí cụ thể ngoài hệ thống.
+All must be evaluated concurrently:
 
 ```text
-Có thể:
-  “Yêu cầu này thuộc ngữ cảnh xác thực của account-2048.”
-
-Không tự suy ra:
-  “Người gửi là Nguyễn Lan, nhân viên phòng tài chính Công ty A.”
+Appropriately scoped granted permissions
++ required identity assurance level
++ appropriate authentication context
++ account and resource status
+→ access decision
 ```
 
-Kết luận thứ hai cần căn cứ riêng cho các thuộc tính và quan hệ được nêu.
+Do not use a single `trusted_user=true` flag to replace all of these dimensions.
 
-### 3.2. Xác nhận email chứng minh điều gì?
+## 3. Which Conclusions Can and Cannot Yet Be Drawn?
 
-Một quy trình xác nhận email có thể cung cấp bằng chứng về khả năng kiểm soát địa chỉ tại thời điểm kiểm tra, trong điều kiện của quy trình.
+### 3.1. Identifying an Account Is a Limited Conclusion
 
-Nó không tự chứng minh:
+If the system creates account `account-2048` and properly manages authentication bindings, it can distinguish that account from other accounts.
 
-- Tên pháp lý của người kiểm soát địa chỉ.
-- Người đó là cá nhân duy nhất có thể dùng hộp thư.
-- Quan hệ lao động hiện hành.
-- Quyền quản trị một tổ chức.
-- Quyền sở hữu mọi hồ sơ có cùng email.
-- Các thuộc tính khác trong biểu mẫu.
+After a valid authentication event, the system has a basis to establish the account's principal according to the mechanism used.
 
-Email vẫn là thuộc tính hữu ích cho liên hệ và một số luồng account. Cần dùng đúng phạm vi kết luận.
-
-### 3.3. Thời gian sử dụng không thay thế proofing
-
-Một account hoạt động lâu hoặc có nhiều nội dung không tự chuyển thành danh tính đã được kiểm chứng.
-
-Hệ thống có thể có uy tín, lịch sử hoặc điểm rủi ro của account. Đây là các tín hiệu khác, có thể hỗ trợ quyết định vận hành nhưng không tự đáp ứng một quy trình identity proofing cụ thể.
-
-Tương tự, CAPTCHA, số lần đăng nhập hoặc thiết bị thường dùng không tự chứng minh tên và thẩm quyền của người sử dụng.
-
-### 3.4. Một account không nhất thiết là một người duy nhất
-
-Nếu chưa có cơ chế phù hợp, không thể coi:
+Yet a stable account identifier does not by itself prove the user is an individual with a specific name or position outside the system.
 
 ```text
-mỗi account = một con người duy nhất trong đời thực
+Valid:
+  "This request belongs to the authenticated context of account-2048."
+
+Do not automatically infer:
+  "The sender is Nguyễn Lan, an employee of Company A's finance department."
 ```
 
-Một người có thể tạo nhiều account; nhiều người có thể dùng chung một account; credential có thể bị chuyển giao hoặc đánh cắp.
+The second conclusion requires a separate basis for the stated attributes and relationships.
 
-Điều này ảnh hưởng tới các chức năng như giới hạn “mỗi người một lần”, phân biệt người đại diện tổ chức hoặc hợp nhất hồ sơ.
+### 3.2. What Does Email Confirmation Prove?
 
-Không giải quyết các yêu cầu ấy chỉ bằng một identifier nội bộ hoặc email được tự khai báo.
+An email confirmation workflow can provide evidence of control over the address at the time of checking, under the conditions of the workflow.
 
-## 4. Biểu diễn mức bảo đảm và nguồn thuộc tính
+It does not by itself prove:
 
-### 4.1. Lưu căn cứ thay vì một số đơn lẻ
+- The legal name of the person controlling the address.
+- That the person is the sole individual able to use the mailbox.
+- Current employment status.
+- Administrative authority over an organization.
+- Ownership of every profile sharing the same email.
+- Other attributes in the form.
 
-Một mô hình minh họa cho phạm vi SP 800-63-3 của bài:
+Email remains a useful attribute for contact and certain account flows. Conclusions must stay within its proper scope.
+
+### 3.3. Account Age Does Not Replace Proofing
+
+An account that has been active for a long time or has abundant content does not automatically become a verified identity.
+
+The system may track account reputation, history, or risk scores. These are different signals that can aid operational decisions, but do not automatically satisfy a specific identity proofing process.
+
+Similarly, CAPTCHA, login count, or usual device do not by themselves prove the name and authority of the user.
+
+### 3.4. One Account Is Not Necessarily One Unique Person
+
+Without suitable mechanisms, one cannot treat:
+
+```text
+each account = one unique human being in the real world
+```
+
+One person may create multiple accounts; multiple people may share one account; credentials may be transferred or stolen.
+
+This impacts features such as "once per person" limits, identifying organizational representatives, or merging profiles.
+
+Those requirements cannot be solved merely with an internal identifier or a self-asserted email.
+
+## 4. Representing Assurance Levels and Attribute Provenance
+
+### 4.1. Storing the Basis Instead of a Lone Number
+
+An illustrative model for the SP 800-63-3 scope of this lesson:
 
 ```json
 {
@@ -200,273 +200,273 @@ Một mô hình minh họa cho phạm vi SP 800-63-3 của bài:
 }
 ```
 
-Các tên field là lựa chọn nội bộ minh họa. Bản ghi không phải chứng nhận tuân thủ và không mô tả yêu cầu của phiên bản khác.
+The field names are illustrative internal choices. The record is not a compliance attestation and does not describe requirements of other versions.
 
-Đặc biệt, trạng thái xác nhận liên hệ được tách khỏi trạng thái proofing. Không dùng một field chung `verified=true` khiến các thành phần hiểu thành “mọi thông tin về người dùng đều đã được kiểm chứng”.
+In particular, contact confirmation status is separated from proofing status. Do not use a generic `verified=true` field that leads components to interpret it as "all information about the user has been verified."
 
-### 4.2. Những trường hợp cần tách biệt
+### 4.2. Cases That Must Be Kept Separate
 
-| Dữ liệu hoặc kết quả | Ý nghĩa cần ghi rõ |
+| Data or Outcome | Meaning to State Clearly |
 |---|---|
-| Tên hiển thị tự nhập | Thông tin tự khai báo phục vụ hồ sơ |
-| Email đã xác nhận | Kết quả của quy trình xác nhận liên hệ |
-| Khóa xác thực đã đăng ký | Phương tiện được liên kết với account theo quy trình |
-| Một lần xác thực thành công | Sự kiện xác thực của phiên hoặc yêu cầu |
-| Kết quả identity proofing | Kết quả theo chuẩn, phiên bản và profile xác định |
-| Membership tổ chức | Quan hệ cần có nguồn hoặc quy trình cấp phù hợp |
-| Role ứng dụng | Quyền được cấp trong phạm vi cụ thể |
+| Self-entered display name | Self-asserted information for profile display |
+| Confirmed email | Outcome of a contact confirmation process |
+| Registered security key | Authenticator bound to the account via a process |
+| A successful login | Authentication event for a session or request |
+| Identity proofing result | Outcome under a specified standard, version, and profile |
+| Organization membership | Relationship requiring an appropriate authoritative source or grant workflow |
+| Application role | Permission granted within a specific scope |
 
-Các kết quả có thể liên quan nhưng không được thay thế nhau chỉ vì cùng có từ “xác minh”.
+Outcomes may relate to one another, but must not substitute for each other merely because they share the word "verified".
 
-### 4.3. Nguồn có thẩm quyền cho từng thuộc tính
+### 4.3. Authoritative Sources for Each Attribute
 
-Người dùng có thể tự quản lý tên hiển thị, nhưng không nhất thiết được tự thay thuộc tính phòng ban dùng để cấp quyền.
+Users may self-manage their display name, but should not necessarily self-modify a department attribute used to grant permissions.
 
-Một hệ thống nhân sự có thể là nguồn có thẩm quyền cho trạng thái nhân viên. Một lời mời do người quản trị tenant có quyền gửi có thể là căn cứ tạo membership theo chính sách.
+An HR system may be the authoritative source for employee status. An invitation sent by an authorized tenant administrator may serve as the basis for creating membership under policy.
 
-Các quy trình ấy cung cấp căn cứ cho một thuộc tính hoặc quan hệ cụ thể. Không nên tự suy rằng toàn bộ account đã đạt một mức IAL cao hơn nếu chưa đáp ứng yêu cầu đầy đủ của khuôn khổ được chọn.
+Such processes provide a basis for a specific attribute or relationship. One should not automatically infer that the whole account has achieved a higher IAL if the full requirements of the chosen framework have not been met.
 
-Mức bảo đảm danh tính, nguồn thuộc tính và nguồn quyền cần có cách mô tả riêng.
+Identity assurance level, attribute provenance, and permission provenance must each be described distinctly.
 
-## 5. Đăng ký và xác thực account trong mô hình không proofing
+## 5. Account Registration and Authentication in a Non-Proofing Model
 
-### 5.1. Một luồng đăng ký minh họa
+### 5.1. An Illustrative Registration Flow
 
 ```mermaid
 flowchart TD
-    A[Người dùng cung cấp thông tin đăng ký] --> B[Kiểm tra đầu vào và điều kiện sử dụng]
-    B --> C[Tạo identifier account ổn định]
-    C --> D[Xác nhận kênh liên hệ nếu chức năng cần]
-    D --> E[Liên kết phương tiện xác thực theo chính sách]
-    E --> F[Ghi rõ thuộc tính tự khai báo và nguồn dữ liệu]
-    F --> G[Cấp quyền khởi tạo tối thiểu]
-    G --> H[Quản lý phiên và vòng đời account]
+    A[User supplies registration info] --> B[Validate inputs and usage conditions]
+    B --> C[Create stable account identifier]
+    C --> D[Confirm contact channel if feature requires]
+    D --> E[Bind authenticator per policy]
+    E --> F[Record self-asserted attributes and data source]
+    F --> G[Grant minimal initial permissions]
+    G --> H[Manage session and account lifecycle]
 ```
 
-Luồng này không chứa một bước tự động chứng minh danh tính đời thực. Việc xác nhận liên hệ hoặc đăng ký authenticator không được đổi tên thành proofing chỉ để nâng nhãn assurance.
+This flow does not contain a step automatically proving real-world identity. Contact confirmation or authenticator enrollment must not be renamed to proofing merely to raise an assurance label.
 
-Các bước cụ thể phụ thuộc sản phẩm. Không phải mọi ứng dụng đều cần cùng một tập thuộc tính hoặc cùng cơ chế đăng ký.
+Specific steps depend on the product. Not every application needs the same set of attributes or the same registration mechanism.
 
-### 5.2. Giữ identifier ổn định
+### 5.2. Keeping Identifiers Stable
 
-Account cần identifier riêng để gắn nội dung, quyền và lịch sử. Tên hoặc email có thể thay đổi mà không làm các quan hệ đó tự chuyển sang người khác.
+An account needs its own identifier to attach content, permissions, and history. Names or emails can change without automatically transferring those relationships to someone else.
 
-Khi account bị xóa hoặc ngừng sử dụng, không tái cấp identifier cũ tùy tiện cho một người đăng ký mới có cùng email.
+When an account is deleted or retired, do not arbitrarily re-assign the old identifier to a new registrant with the same email.
 
-Nếu địa chỉ email được tái cấp, quyền kiểm soát địa chỉ ở thời điểm mới không tự chứng minh người mới là chủ của mọi dữ liệu account cũ.
+If an email address is reassigned, control over the address at a later time does not by itself prove the new person owns all data from the old account.
 
-### 5.3. Bảo vệ account vẫn là yêu cầu thực tế
+### 5.3. Account Protection Remains a Practical Requirement
 
-Trong mô hình IAL1 của bài, hệ thống vẫn cần thiết kế:
+In the IAL1 model of this lesson, the system still needs to design:
 
-- Phương thức xác thực phù hợp rủi ro.
-- Bảo vệ credential và cơ chế đăng ký phương thức mới.
-- Hạn chế thử đăng nhập và lạm dụng.
-- Bảo vệ phiên và thao tác thay đổi trạng thái.
-- Cơ chế khóa, thu hồi và khôi phục.
-- Quyền đối với tài nguyên của account.
-- Kiểm toán các thay đổi có ảnh hưởng bảo mật.
+- Authentication methods suited to risk.
+- Credential protection and mechanisms for enrolling new methods.
+- Login attempt throttling and abuse controls.
+- Session protection and state-changing operation protection.
+- Lock, revocation, and recovery mechanisms.
+- Permissions over the account's resources.
+- Auditing of security-relevant changes.
 
-Việc chưa proofing danh tính đời thực không làm credential trở thành dữ liệu công khai hoặc khiến tài nguyên riêng của account mất quyền bảo vệ.
+Not proofing real-world identity does not make credentials public data or strip an account's private resources of protection.
 
-Một diễn đàn dùng biệt danh vẫn cần ngăn account khác sửa nội dung của người dùng. Một kho ghi chú vẫn cần kiểm tra quyền sở hữu tài nguyên, dù không thu thập tên pháp lý.
+A pseudonymous forum still needs to prevent other accounts from editing a user's content. A personal notes store still needs to check resource ownership, even without collecting legal names.
 
-### 5.4. Không suy mức xác thực từ mức IAL
+### 5.4. Do Not Infer Authentication Level from IAL
 
-Một account không proofing có thể sử dụng phương thức xác thực mạnh hơn yêu cầu tối thiểu của một chức năng ít rủi ro.
+An unproofed account can use a stronger authentication method than the minimum required by a low-risk function.
 
-Ngược lại, account đã proofing cũng có thể sử dụng một phiên không đủ điều kiện cho thao tác nhạy cảm.
+Conversely, a proofed account may also use a session insufficient for sensitive operations.
 
-Chính sách cần đánh giá đúng các chiều:
+Policy must evaluate the proper dimensions:
 
 ```text
-identity_assurance đáp ứng yêu cầu của chức năng?
-authentication_context đáp ứng yêu cầu của phiên?
-authorization đáp ứng action và resource?
+Does identity_assurance meet the function's requirement?
+Does authentication_context meet the session's requirement?
+Does authorization cover the action and resource?
 ```
 
-Không gộp chúng thành một so sánh số như `user.level >= 2` mà không biết số đó thuộc chiều và phiên bản nào.
+Do not merge them into a numeric comparison like `user.level >= 2` without knowing which dimension and version the number belongs to.
 
-## 6. Khôi phục account và liên kết đăng nhập
+## 6. Account Recovery and Sign-In Linking
 
-### 6.1. Khôi phục phải dựa trên căn cứ đã được thiết lập
+### 6.1. Recovery Must Rely on Previously Established Bases
 
-Nếu account chỉ có dữ liệu tự khai báo, bộ phận hỗ trợ không thể dùng việc người liên hệ nhắc lại tên, ngày sinh hoặc công ty để kết luận chắc chắn họ là chủ account.
+If an account only holds self-asserted data, support staff cannot use a caller reciting a name, birth date, or company to conclude with certainty that they own the account.
 
-Thông tin có thể công khai, dễ đoán hoặc do người khác biết. Một câu trả lời khớp hồ sơ chưa chứng minh quyền kiểm soát account.
+Such information may be public, guessable, or known by others. An answer matching the profile does not prove account control.
 
-Cơ chế khôi phục cần được thiết kế từ trước, chẳng hạn thông qua các phương tiện, mã hoặc kênh đã được liên kết và bảo vệ theo chính sách.
+Recovery mechanisms must be designed beforehand—for example, through authenticators, codes, or channels previously bound and protected under policy.
 
-Không nên tạo một đường khôi phục yếu hơn nhiều so với đăng nhập thông thường rồi coi MFA là đã đủ bảo vệ account.
+Do not create a recovery path much weaker than normal sign-in and then assume MFA is sufficient to protect the account.
 
-### 6.2. Mất mọi phương tiện có thể không còn đủ căn cứ khôi phục
+### 6.2. Losing All Authenticators May Leave Insufficient Basis for Recovery
 
-Nếu ứng dụng không có proofing danh tính đời thực và người dùng mất tất cả phương tiện khôi phục đã thiết lập, có thể không còn cách đáng tin để phân biệt họ với người khác.
+If the application lacks real-world identity proofing and the user loses every established recovery method, there may be no reliable way to distinguish them from someone else.
 
-Không nên giải quyết bằng cách yêu cầu một tài liệu bất kỳ rồi tự động coi người gửi là chủ account cũ. Tài liệu cần được đánh giá và liên kết theo một quy trình phù hợp; sự xuất hiện của tên trùng nhau chưa đủ.
+Do not solve this by asking for an arbitrary document and automatically treating the sender as the old account owner. Documents must be evaluated and linked via an appropriate process; matching names alone are insufficient.
 
-Thiết kế sản phẩm cần làm rõ giới hạn khôi phục và khuyến khích chuẩn bị phương tiện phù hợp, thay vì hứa khả năng lấy lại account trong mọi trường hợp.
+Product design must clarify recovery limits and encourage preparing suitable methods, rather than promising account recovery in all circumstances.
 
-### 6.3. Liên kết thêm một nguồn đăng nhập là thay đổi quyền kiểm soát
+### 6.3. Linking Another Sign-In Source Is a Change in Control
 
-Nếu account được liên kết với một nhà cung cấp danh tính mới, người kiểm soát danh tính ngoài đó có thể có thêm đường truy cập account.
+If an account is linked to a new identity provider, whoever controls that external identity gains another path to access the account.
 
-Vì vậy, cần kiểm tra quyền của bên thực hiện và bằng chứng liên kết theo chính sách. Không gộp hai account tự động chỉ vì cùng tên hoặc cùng email.
+Therefore, check the authority of the acting party and linking evidence under policy. Do not automatically merge two accounts solely based on matching name or email.
 
-Việc nguồn đăng nhập mới sử dụng MFA cũng không tự chứng minh liên kết đang trỏ tới đúng người trong đời thực.
+The new login source using MFA also does not by itself prove the link points to the same person in the real world.
 
-### 6.4. SSO không tự nâng IAL
+### 6.4. SSO Does Not Automatically Elevate IAL
 
-Khi RP nhận kết quả đăng nhập từ một IdP hoặc OP, nó cần hiểu nguồn đó khẳng định điều gì và theo khuôn khổ nào.
+When an RP receives a login result from an IdP or OP, it must understand what that source asserts and under which framework.
 
-Một kết quả OIDC hợp lệ có thể giúp thiết lập issuer và subject cho account. Nó không tự khẳng định subject đã được proofing ở một mức cụ thể.
+A valid OIDC result can establish the issuer and subject for an account. It does not by itself assert that the subject was proofed at a specific level.
 
-Những claim như `acr`, `amr` hoặc `email_verified` không nên được diễn giải tùy ý thành IAL. Nếu một profile có quy ước truyền thông tin assurance, RP cần quan hệ tin cậy và ánh xạ rõ về chuẩn, phiên bản, phạm vi cùng căn cứ.
+Claims such as `acr`, `amr`, or `email_verified` should not be arbitrarily interpreted as IAL. If a profile specifies conventions for passing assurance information, the RP needs a trust relationship and clear mapping for standard, version, scope, and basis.
 
-Không so sánh một chuỗi có số 2 từ một issuer với một chuỗi có số 1 từ issuer khác rồi kết luận danh tính thứ nhất “đáng tin hơn” cho mọi mục đích.
+Do not compare a string containing the number 2 from one issuer against a string containing the number 1 from another issuer and conclude the first identity is "more trustworthy" for all purposes.
 
-## 7. Sử dụng assurance trong quyết định truy cập
+## 7. Using Assurance in Access Decisions
 
-### 7.1. Phân loại nhu cầu theo điều cần biết
+### 7.1. Classifying Needs by What Must Be Known
 
-Câu hỏi thiết kế không chỉ là “ứng dụng có đăng nhập không?” mà còn là:
+The design question is not merely "does the app have login?" but also:
 
-- Chỉ cần biết account nào đang thao tác?
-- Cần biết người đó có quan hệ với một tổ chức không?
-- Cần chứng minh người sử dụng tương ứng với một danh tính đời thực cụ thể không?
-- Cần chứng minh quyền đại diện hoặc thẩm quyền thực hiện hành động không?
+- Is it enough to know which account is acting?
+- Is it necessary to know whether the person is affiliated with an organization?
+- Is it necessary to prove the user corresponds to a specific real-world identity?
+- Is it necessary to prove delegation or authority to perform the action?
 
-Những nhu cầu này cần các căn cứ khác nhau.
+These needs require different bases.
 
-Một chức năng cho account quản lý nội dung tự tạo có thể không cần biết tên pháp lý của người dùng. Chức năng liên kết một hồ sơ sẵn có của người khác lại không thể dựa vào tên tự khai báo.
+A feature letting an account manage self-created content may not need the user's legal name. A feature linking an existing profile belonging to someone else cannot rely on a self-asserted name.
 
-Các ví dụ chỉ minh họa cách phân tích; việc chọn mức bảo đảm chính thức cần đánh giá rủi ro và yêu cầu của hệ thống.
+Examples only illustrate how to analyze; formal assurance selection requires evaluating system risk and requirements.
 
-### 7.2. RBAC không làm thuộc tính tự khai báo trở thành đáng tin
+### 7.2. RBAC Does Not Make Self-Asserted Attributes Trustworthy
 
-Nếu người đăng ký nhập `role=administrator`, ứng dụng không được cấp role đó chỉ vì dữ liệu có mặt.
+If an applicant inputs `role=administrator`, the application must not grant that role simply because the data is present.
 
-Role phải được cấp bởi nguồn hoặc quy trình có thẩm quyền, có phạm vi và vòng đời phù hợp.
+Roles must be granted by an authoritative source or process, with appropriate scope and lifecycle.
 
-Một account chưa proofing vẫn có thể nhận một quyền qua quy trình được thiết kế, nhưng phải hiểu căn cứ của việc cấp đó. Không biến nhãn IAL thành cơ chế tự động suy ra mọi role.
+An unproofed account can still receive a permission through a designed workflow, provided the basis for that grant is understood. Do not turn an IAL label into a mechanism that automatically infers all roles.
 
-### 7.3. ABAC phải giữ nguồn và phạm vi thuộc tính
+### 7.3. ABAC Must Preserve Attribute Provenance and Scope
 
-Một policy dùng `subject.department == resource.department` sẽ không có ý nghĩa bảo vệ như mong đợi nếu subject tự sửa được `department`.
+A policy using `subject.department == resource.department` will not provide the expected protection if the subject can edit their own `department`.
 
-Cần xác định nguồn có thẩm quyền cho thuộc tính và cách cập nhật. Khi chỉ có dữ liệu tự khai báo, policy không được diễn giải nó như thuộc tính tổ chức đã xác nhận.
+Authoritative sources for attributes and update methods must be defined. When only self-asserted data exists, policy must not interpret it as a verified organizational attribute.
 
-Ví dụ:
+For example:
 
 ```text
 display_name:
-  có thể dùng cho giao diện
+  can be used for UI display
 
 self_asserted_company:
-  không tự tạo membership doanh nghiệp
+  does not automatically create enterprise membership
 
-membership từ quy trình được phép:
-  có thể dùng theo policy và phạm vi đã thiết kế
+membership from an authorized workflow:
+  can be used per designed policy and scope
 ```
 
-### 7.4. Workload không nên nhận nhãn IAL chỉ vì dùng credential
+### 7.4. Workloads Should Not Receive an IAL Label Simply for Holding Credentials
 
-Một service chứng minh quyền sử dụng khóa hoặc nhận danh tính từ nền tảng là một bài toán xác thực workload.
+A service proving key usage or receiving identity from a platform is a workload authentication problem.
 
-Không tự gán `IAL1` hoặc một mức IAL dành cho proofing con người chỉ vì service có client secret hay access token.
+Do not automatically assign `IAL1` or a human-proofing IAL simply because the service has a client secret or access token.
 
-Mô hình service cần quản lý chủ sở hữu, nguồn cấp danh tính, môi trường, quyền và credential theo cơ chế phù hợp. Những căn cứ đó không đồng nhất với việc xác lập danh tính đời thực của một người đăng ký.
+A service model must manage owner, identity issuer, environment, permissions, and credentials via suitable mechanisms. Those bases are not identical to establishing a human applicant's real-world identity.
 
-## 8. Khi chức năng cần mức bảo đảm cao hơn
+## 8. When a Feature Requires Higher Assurance
 
-### 8.1. Xác định yêu cầu trước khi thu thập bằng chứng
+### 8.1. Define Requirements Before Collecting Evidence
 
-Nếu một chức năng cần căn cứ danh tính mạnh hơn mô hình đang có, hệ thống phải xác định chuẩn, phiên bản và profile đích.
+If a feature requires a stronger identity basis than the current model, the system must determine the target standard, version, and profile.
 
-Sau đó mới thiết kế quy trình đáp ứng yêu cầu, gồm nguồn dữ liệu, bằng chứng, cách kiểm tra, mối liên hệ với người đăng ký và các kiểm soát liên quan.
+Only then should it design a process satisfying those requirements, including data sources, evidence, checking methods, relationship to the applicant, and related controls.
 
-Không nâng nhãn assurance chỉ vì:
+Do not elevate an assurance label simply because:
 
-- Người dùng gửi một tệp ảnh.
-- Bộ phận hỗ trợ nhìn thấy tên giống hồ sơ.
-- Account đã tồn tại đủ lâu.
-- Đã bật MFA.
-- Người dùng trả thêm một thuộc tính tự khai báo.
+- The user uploaded an image file.
+- Support staff saw a name matching the profile.
+- The account has existed long enough.
+- MFA was enabled.
+- The user answered an extra self-asserted attribute.
 
-Một ảnh tài liệu không tự nói rằng tài liệu hợp lệ, thuộc về người gửi hoặc đã được kiểm tra theo yêu cầu.
+A document image does not by itself state that the document is valid, belongs to the sender, or was checked per requirements.
 
-### 8.2. Nâng mức cần giữ đúng liên kết account
+### 8.2. Elevation Must Preserve Accurate Account Binding
 
-Khi hoàn tất một quy trình proofing, phải liên kết kết quả với đúng account và đúng giao dịch.
+Upon completing a proofing process, the result must be bound to the exact account and exact transaction.
 
-Nếu người thực hiện quy trình không kiểm soát account đang được nâng mức, hệ thống có thể gắn danh tính thật của một người vào account của người khác.
+If the person executing the process does not control the account being elevated, the system could bind one person's real identity to someone else's account.
 
-Cần bảo vệ cả:
+All of the following must be protected:
 
-- Khả năng truy cập account ở thời điểm bắt đầu.
-- Giao dịch proofing và kết quả trả về.
-- Quy tắc liên kết hoặc xử lý xung đột.
-- Bên có quyền ghi trạng thái assurance.
-- Dấu vết của thay đổi.
+- Access to the account at initiation time.
+- The proofing transaction and returned outcome.
+- Linking rules or conflict handling.
+- Which party is permitted to write assurance state.
+- Audit trail of changes.
 
-Không gộp quyền của hai account chỉ vì quy trình xác định chúng liên quan tới cùng một người. Tài khoản thường và tài khoản đặc quyền vẫn có thể cần tách biệt.
+Do not merge permissions of two accounts simply because a process identifies them as belonging to the same person. Regular accounts and privileged accounts may still need separation.
 
-### 8.3. Cập nhật kết quả có căn cứ
+### 8.3. Updating Substantiated Outcomes
 
-Một bản ghi kết quả có thể cần giữ:
+An outcome record may need to retain:
 
 ```text
-Chuẩn, phiên bản và profile
-Mức hoặc trạng thái đánh giá
-Nguồn thực hiện đánh giá
-Thời điểm hoàn tất
-Tham chiếu kết quả, hạn chế chứa dữ liệu nhạy cảm
-Account được liên kết
-Điều kiện rà soát hoặc hiệu lực theo chính sách
+Standard, version, and profile
+Evaluated level or status
+Source performing evaluation
+Completion timestamp
+Outcome reference, minimizing sensitive data
+Linked account
+Review or validity conditions per policy
 ```
 
-Đây là thông tin khái niệm, không phải danh sách yêu cầu của một mức IAL cao hơn.
+This is conceptual information, not a checklist of requirements for a higher IAL.
 
-Không dùng một phép gán `ial = 2` như thay thế cho quy trình. Phép gán chỉ nên phản ánh một kết quả đã có căn cứ và được ghi nhận đúng.
+Do not use an assignment `ial = 2` as a substitute for the process. An assignment should only reflect a result that has been substantiated and properly recorded.
 
-### 8.4. Thay đổi và thu hồi cần đúng phạm vi
+### 8.4. Changes and Revocation Require Proper Scope
 
-Một kết quả proofing, một trạng thái liên hệ và một quan hệ làm việc có vòng đời khác nhau.
+A proofing outcome, a contact status, and an employment relationship have different lifecycles.
 
-Email thay đổi có thể cần xác nhận lại email. Chuyển việc có thể cần cập nhật membership. Credential bị lộ có thể cần thu hồi và khôi phục.
+An email change may require email re-confirmation. Changing jobs may require updating membership. Compromised credentials may require revocation and recovery.
 
-Không nên tự cho rằng mọi sự kiện đều xóa cùng một kết quả assurance, hoặc không sự kiện nào có ảnh hưởng. Cách xử lý phải theo yêu cầu và chính sách của profile đang áp dụng.
+Do not assume every event erases the same assurance result, or that no event has an effect. Handling must follow the requirements and policy of the active profile.
 
-Lịch sử kết quả cũng cần được phân biệt với mức đủ điều kiện cho một quyết định hiện tại. Có một sự kiện kiểm tra trong quá khứ không tự chứng minh mọi điều kiện hiện tại vẫn đáp ứng.
+Outcome history must also be separated from current eligibility for a decision. A historical verification event does not automatically prove all current conditions remain met.
 
-## 9. Tối thiểu hóa dữ liệu và kiểm toán
+## 9. Data Minimization and Auditing
 
-### 9.1. Không thu thập thêm dữ liệu chỉ để account trông đáng tin
+### 9.1. Do Not Collect Extra Data Just to Make an Account Look Trustworthy
 
-Nếu chức năng không cần chứng minh danh tính đời thực, việc yêu cầu nhiều thông tin cá nhân có thể làm tăng rủi ro dữ liệu mà không cung cấp căn cứ cần thiết.
+If a feature does not need to prove real-world identity, requesting excessive personal information can increase data risk without providing the needed basis.
 
-Với mỗi thuộc tính, cần xác định:
+For each attribute, determine:
 
-- Dùng cho mục đích nào.
-- Có cần xác minh không và xác minh điều gì.
-- Nguồn nào quản lý.
-- Ai có thể đọc hoặc thay đổi.
-- Lưu trong bao lâu.
-- Khi thiếu hoặc thay đổi, hành vi nào bị ảnh hưởng.
+- What purpose it serves.
+- Whether it needs verification and what is verified.
+- Which source manages it.
+- Who can read or modify it.
+- How long it is retained.
+- When missing or changed, which behaviors are affected.
 
-Một mô hình không proofing có thể vẫn lưu dữ liệu nhạy cảm do người dùng nhập. “Chưa xác minh” không đồng nghĩa “không cần bảo vệ”.
+A non-proofing model may still store sensitive data entered by users. "Unverified" does not mean "needs no protection."
 
-### 9.2. Biệt danh không bảo đảm ẩn danh tuyệt đối
+### 9.2. Pseudonyms Do Not Guarantee Absolute Anonymity
 
-Account dùng biệt danh có thể có identifier ổn định, email, log truy cập và lịch sử hoạt động.
+A pseudonymous account may have a stable identifier, email, access logs, and activity history.
 
-Những dữ liệu đó có thể cho phép liên kết hoạt động hoặc nhận diện người dùng trong một số bối cảnh.
+That data can allow linking activity or identifying the user in certain contexts.
 
-Do đó, không mô tả IAL1 trong phạm vi bài là một cam kết không thể truy vết. Nó mô tả giới hạn về identity proofing, không phải toàn bộ tính chất riêng tư của hệ thống.
+Therefore, do not describe IAL1 in this lesson's scope as a guarantee of untraceability. It describes limits on identity proofing, not the entirety of the system's privacy properties.
 
-### 9.3. Ghi nhận kết luận đúng phạm vi
+### 9.3. Recording Conclusions Within Proper Scope
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -487,90 +487,90 @@ Một sự kiện minh họa:
 }
 ```
 
-Schema chỉ minh họa cách tách căn cứ danh tính, ngữ cảnh xác thực và lý do cấp quyền. Nó không mô tả một bằng chứng tuân thủ đầy đủ.
+The schema only illustrates separating identity basis, authentication context, and authorization reason. It does not describe complete compliance evidence.
 
-Log có thể nói account được phép đọc tài nguyên do chính account sở hữu. Không nên ghi “Nguyễn Lan đã được xác minh đọc tài liệu” nếu hệ thống chỉ có tên tự khai báo.
+Logs can state that the account was allowed to read a resource owned by that account. Do not log "Verified Nguyễn Lan read the document" if the system only has a self-asserted name.
 
-Không ghi mật khẩu, khóa riêng, session cookie, recovery code hoặc toàn bộ token. Nếu cần tham chiếu kết quả proofing, bảo vệ các tham chiếu và dữ liệu liên quan theo mục đích sử dụng.
+Do not log passwords, private keys, session cookies, recovery codes, or full tokens. If referencing proofing results is needed, protect references and related data according to their usage purpose.
 
-## 10. Ví dụ áp dụng và cách suy luận
+## 10. Application Examples and Reasoning
 
-### 10.1. Diễn đàn dùng biệt danh và khóa bảo mật
+### 10.1. Forum Using Pseudonyms and Security Keys
 
-Người dùng đăng ký với biệt danh, xác nhận email rồi đăng nhập bằng một phương thức mạnh.
+A user registers with a pseudonym, confirms an email, and signs in using a strong method.
 
-**Phân tích:** hệ thống có thể quản lý account và xác thực theo cơ chế của nó. Trong mô hình SP 800-63-3 của bài, chưa có quy trình liên kết người đăng ký với danh tính đời thực thì không được coi tên tự khai báo là đã được kiểm chứng.
+**Analysis:** the system can manage accounts and authentication per its mechanisms. Under the SP 800-63-3 model of this lesson, without a process linking the applicant to a real-world identity, self-asserted names must not be treated as verified.
 
-Phương thức đăng nhập mạnh bảo vệ việc kiểm soát account; nó không tự xác minh nghề nghiệp hoặc tên pháp lý.
+Strong sign-in protects account control; it does not verify occupation or legal name.
 
-### 10.2. Kho ghi chú cá nhân
+### 10.2. Personal Notes Store
 
-Một account tạo ghi chú riêng. API lấy subject từ phiên hợp lệ và kiểm tra account sở hữu ghi chú trước khi trả dữ liệu.
+An account creates private notes. The API obtains the subject from a valid session and checks that the account owns the note before returning data.
 
-**Phân tích:** quyền dựa trên quan hệ nội bộ giữa account và tài nguyên. Ứng dụng có thể kiểm soát quyền đó mà không cần dùng tên thật làm khóa sở hữu.
+**Analysis:** permission relies on an internal relationship between the account and the resource. The application can enforce that permission without needing a real name as the ownership key.
 
-Tuy nhiên, vẫn phải đánh giá rủi ro của dữ liệu, bảo vệ account, khôi phục và phiên. Không suy từ ví dụ rằng mọi loại dữ liệu đều phù hợp với cùng mức bảo đảm.
+However, one must still evaluate data risk, protect the account, recovery, and sessions. Do not infer from the example that every type of data suits the same assurance level.
 
-### 10.3. Người đăng ký tự khai là nhân viên
+### 10.3. Registrant Self-Claims to Be an Employee
 
-Người dùng nhập tên một công ty và yêu cầu đọc tài liệu nội bộ của công ty đó.
+A user enters a company name and requests to read internal documents of that company.
 
-**Phân tích:** thông tin tự khai báo chưa đủ để tạo membership hoặc cấp role. Cần một nguồn hoặc quy trình có thẩm quyền cho quan hệ tổ chức theo chính sách.
+**Analysis:** self-asserted information is insufficient to establish membership or grant a role. An authoritative source or process is needed for organizational affiliation per policy.
 
-Xác nhận email cũng không tự thay toàn bộ kiểm tra quan hệ và quyền. Cần xác định chính xác điều gì được nguồn email hoặc quy trình lời mời bảo đảm.
+Email confirmation also does not replace all relationship and permission checks. What the email source or invitation process guarantees must be precisely determined.
 
-### 10.4. SSO có claim email_verified
+### 10.4. SSO with the `email_verified` Claim
 
-RP nhận kết quả đăng nhập OIDC hợp lệ với thông tin email đã được xác nhận.
+The RP receives a valid OIDC login result with confirmed email information.
 
-**Phân tích:** RP cần diễn giải claim theo nguồn và hợp đồng áp dụng. Không chuyển nó thành “danh tính đã được proofing ở mức cao hơn” nếu không có căn cứ.
+**Analysis:** the RP must interpret the claim according to the source and applicable agreement. Do not convert it into "identity proofed at a higher level" without basis.
 
-Liên kết account phải dùng định danh có phạm vi và quy trình thích hợp. Nếu cần mức assurance cụ thể, phải có cách truyền, kiểm tra và ánh xạ mức đó theo chuẩn cùng phiên bản được chấp nhận.
+Account linking must use scoped identifiers and suitable workflows. If a specific assurance level is required, there must be a way to transmit, verify, and map that level under the accepted standard and version.
 
-### 10.5. Nhập dữ liệu từ hệ thống cũ có cờ verified
+### 10.5. Importing Data from a Legacy System with a `verified` Flag
 
-Một hệ thống cũ xuất dữ liệu với `verified=true`, nhưng không mô tả cờ đó nghĩa là email đã xác nhận, hỗ trợ đã xem hồ sơ hay đã hoàn tất proofing.
+A legacy system exports data with `verified=true`, without documenting whether that flag means confirmed email, support reviewing a profile, or completed proofing.
 
-**Phân tích:** không đủ căn cứ ánh xạ cờ đó thành một mức IAL. Cần làm rõ ý nghĩa và lịch sử nguồn.
+**Analysis:** there is insufficient basis to map that flag to an IAL. Meaning and source provenance must be clarified.
 
-Nếu không có căn cứ, giữ trạng thái chưa xác định theo chính sách thay vì tự tạo một mức assurance cao. Đánh mất thông tin nguồn trong quá trình chuyển đổi có thể khiến hệ thống mới tin nhiều hơn điều hệ thống cũ thực sự biết.
+Without a basis, retain an undetermined state per policy rather than fabricating a high assurance level. Losing provenance during migration can lead the new system to trust more than the legacy system actually knew.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate Design |
 |---|---|---|
-| Dùng IAL1 mà không ghi chuẩn và phiên bản | Diễn giải sai yêu cầu giữa hệ thống hoặc thời điểm | Giữ framework, version, profile và căn cứ |
-| Coi IAL1 luôn có cùng nghĩa ở mọi phiên bản | Áp dụng một định nghĩa ngoài phạm vi | Đối chiếu đúng phiên bản được chọn |
-| Có nhiều thông tin cá nhân thì coi là đã proofing | Thuộc tính tự khai báo được tin quá mức | Ghi nguồn và kết quả kiểm tra rõ ràng |
-| Email xác nhận thì coi mọi thuộc tính đúng | Cấp quyền từ kết luận vượt bằng chứng | Tách xác nhận liên hệ khỏi proofing |
-| Bật MFA thì nâng IAL | Nhầm identity assurance với authentication | Quản lý hai chiều riêng |
-| Account lâu năm thì tự nâng mức | Lịch sử bị dùng thay quy trình | Giữ uy tín và proofing là các loại căn cứ khác nhau |
-| Dùng tên tự khai báo để khôi phục account | Người khác có thể chiếm quyền điều khiển | Khôi phục theo phương tiện và quy trình đã thiết lập |
-| Nhận SSO thì tin mọi role | Mở rộng quyền từ nguồn không có thẩm quyền | Kiểm tra nguồn, mapping và phạm vi |
-| Dùng một cờ verified cho mọi việc | Thành phần hiểu sai ý nghĩa xác minh | Có trạng thái riêng cho từng kết quả |
-| Proofing thành công thì cấp quản trị | Mức bảo đảm bị biến thành entitlement | Cấp role theo quy trình quyền độc lập |
-| Gán IAL của con người cho service chỉ vì có token | Sai loại assurance | Dùng mô hình danh tính workload phù hợp |
-| Không proofing thì không bảo vệ dữ liệu | Account và nội dung bị truy cập trái phép | Vẫn thực thi xác thực, phiên và quyền tài nguyên |
+| Using IAL1 without recording standard and version | Misinterpreting requirements across systems or time | Retain framework, version, profile, and basis |
+| Assuming IAL1 always means the same across every version | Applying an out-of-scope definition | Reference the exact chosen version |
+| Having lots of personal info means proofed | Self-asserted attributes are over-trusted | Explicitly record source and verification results |
+| Confirmed email means all attributes are true | Granting permissions on conclusions exceeding evidence | Separate contact confirmation from proofing |
+| Enabling MFA raises IAL | Confusing identity assurance with authentication | Manage the two dimensions separately |
+| Long-lived account automatically gets promoted | History used as a substitute for process | Keep reputation and proofing as distinct evidence types |
+| Using self-asserted names to recover accounts | Others can take over control | Recover using established methods and processes |
+| Receiving SSO means trusting all roles | Expanding permissions from non-authoritative sources | Verify source, mapping, and scope |
+| Using one `verified` flag for everything | Components misunderstand verification meaning | Maintain separate status per outcome |
+| Proofing success grants admin rights | Assurance level turned into entitlement | Grant roles via independent authorization workflows |
+| Assigning human IAL to a service just for having a token | Wrong type of assurance | Use an appropriate workload identity model |
+| No proofing means not protecting data | Accounts and content accessed without authorization | Still enforce authentication, sessions, and resource permissions |
 
-## 12. Các câu hỏi cần trả lời khi thiết kế
+## 12. Design Questions to Answer
 
-1. Nhãn IAL đang thuộc chuẩn, phiên bản và profile nào?
-2. Chức năng chỉ cần nhận diện account hay cần căn cứ về danh tính đời thực?
-3. Thuộc tính nào là tự khai báo, thuộc tính nào đã được kiểm tra, và kiểm tra điều gì?
-4. Xác nhận email hoặc số liên hệ được diễn giải trong phạm vi nào?
-5. Mức xác thực của phiên được quản lý tách biệt với identity assurance ra sao?
-6. Quyền và membership do nguồn nào cấp, có phạm vi gì?
-7. Khôi phục account dựa trên căn cứ nào khi không có proofing đời thực?
-8. Khi liên kết thêm IdP hoặc phương thức đăng nhập, bên nào có thể nhận quyền kiểm soát account?
-9. Nếu cần assurance cao hơn, quy trình đích được xác định và gắn với account thế nào?
-10. Hệ thống có lưu đủ nguồn và thời điểm để không nâng nhãn chỉ bằng một phép gán không?
-11. Log có phản ánh giới hạn của kết luận danh tính không?
-12. Dữ liệu cá nhân nào thật sự cần được thu thập và lưu giữ?
+1. Which standard, version, and profile does the IAL label belong to?
+2. Does the feature only need account identification or real-world identity evidence?
+3. Which attributes are self-asserted, which were checked, and what was checked?
+4. Within what scope is email or contact number confirmation interpreted?
+5. How is session authentication level managed separately from identity assurance?
+6. Which source grants permissions and memberships, and with what scope?
+7. On what basis does account recovery rely when there is no real-world proofing?
+8. When linking an additional IdP or login method, who might gain control over the account?
+9. If higher assurance is needed, how is the target process defined and bound to the account?
+10. Does the system retain enough provenance and timestamps so labels are not raised by a simple assignment?
+11. Do logs reflect the boundaries of identity conclusions?
+12. What personal data genuinely needs to be collected and stored?
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key Takeaways
 
-Trong phạm vi NIST SP 800-63-3 được chọn cho bài, IAL1 không yêu cầu identity proofing liên kết người đăng ký với một danh tính đời thực cụ thể. Các thông tin tự khai báo không tự trở thành thuộc tính đã được kiểm chứng.
+Within the NIST SP 800-63-3 scope chosen for this lesson, IAL1 does not require identity proofing linking an applicant to a specific real-world identity. Self-asserted information does not automatically become verified attributes.
 
-Đây không phải kết luận account không cần bảo vệ hoặc không thể xác thực mạnh. Identity assurance, authentication assurance và authorization trả lời các câu hỏi khác nhau; email đã xác nhận, MFA hoặc SSO không tự thay thế proofing.
+This does not mean the account needs no protection or cannot use strong authentication. Identity assurance, authentication assurance, and authorization answer different questions; confirmed email, MFA, or SSO do not replace proofing.
 
-Mọi nhãn assurance cần đi cùng chuẩn, phiên bản và căn cứ. Khi yêu cầu áp dụng thuộc phiên bản khác, phải xác định lại ngữ nghĩa cùng các yêu cầu tương ứng trước khi đưa ra kết luận hoặc tuyên bố đáp ứng.
+Every assurance label must accompany its standard, version, and basis. When applicable requirements belong to another version, semantics and corresponding requirements must be re-established before drawing conclusions or declaring compliance.

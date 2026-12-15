@@ -1,571 +1,571 @@
-# Login usability — Thiết kế trải nghiệm đăng nhập an toàn, rõ ràng và dễ tiếp cận
+# Login usability — Designing a secure, clear, and accessible sign-in experience
 
-> **Chương:** Trải nghiệm người dùng  
-> **Chủ đề:** Login usability  
-> **Phạm vi:** Security Authentication Fundamentals — thiết kế trải nghiệm đăng nhập cho web, mobile và ứng dụng doanh nghiệp; giảm nhầm lẫn và thao tác thừa, hỗ trợ password manager, passkey, MFA, bảo vệ quyền riêng tư và accessibility, đồng thời giữ nguyên yêu cầu xác thực của hệ thống.
+> **Chapter:** User Experience  
+> **Topic:** Login usability  
+> **Scope:** Security Authentication Fundamentals — designing sign-in experiences for web, mobile, and enterprise applications; reducing confusion and unnecessary steps, supporting password managers, passkeys, and MFA, protecting privacy and accessibility, while preserving system authentication requirements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt usability, accessibility và security trong luồng đăng nhập.
-2. Mô hình hóa hành trình từ mở trang login tới khi người dùng vào đúng account và resource.
-3. Thiết kế form, label, input type và autocomplete phù hợp với browser/password manager.
-4. Giảm lỗi nhập password mà không làm yếu credential policy.
-5. Thiết kế MFA, passkey và federation với hướng dẫn dễ hiểu, có thể khôi phục.
-6. Viết thông báo lỗi hữu ích mà không tiết lộ account existence hoặc thông tin bảo mật.
-7. Thiết kế session, remember-me và step-up authentication theo risk.
-8. Đảm bảo keyboard navigation, screen reader, contrast, focus và responsive layout.
-9. Đo lường tỷ lệ hoàn tất, lỗi, abandon, recovery và support contact mà vẫn bảo vệ privacy.
-10. Kiểm thử login usability bằng task-based test, assistive technology và thiết bị thực tế.
+1. Distinguish usability, accessibility, and security in a sign-in flow.
+2. Model the journey from opening the login page to the user entering the right account and resource.
+3. Design forms, labels, input types, and autocomplete attributes compatible with browsers/password managers.
+4. Reduce password entry errors without weakening the credential policy.
+5. Design MFA, passkeys, and federation with clear, recoverable guidance.
+6. Write helpful error messages without disclosing account existence or security details.
+7. Design sessions, remember-me, and risk-based step-up authentication.
+8. Ensure keyboard navigation, screen reader support, contrast, focus management, and responsive layout.
+9. Measure completion rate, errors, abandonment, recovery, and support contact while protecting privacy.
+10. Test login usability using task-based tests, assistive technology, and real devices.
 
-## 1. Login usability là gì?
+## 1. What is login usability?
 
-**Login usability** là mức độ người dùng có thể hoàn thành xác thực một cách dễ hiểu, hiệu quả, ít lỗi và phù hợp với nhu cầu của họ. Một luồng đăng nhập tốt giúp người dùng biết mình cần làm gì, hiểu kết quả của thao tác, xử lý lỗi và tiếp tục an toàn trên thiết bị hoặc phương thức xác thực phù hợp.
+**Login usability** is the degree to which users can complete authentication in an understandable, efficient, low-error manner suited to their needs. A good sign-in flow helps users know what they need to do, understand the outcome of their actions, handle errors, and proceed safely on the appropriate device or authentication method.
 
-Đăng nhập là điểm tiếp xúc quan trọng giữa người dùng và ranh giới tin cậy của ứng dụng. Thiết kế quá khó có thể khiến người dùng chọn password yếu, chia sẻ OTP, bỏ qua cảnh báo hoặc tìm cách né quy trình. Thiết kế quá dễ dãi lại có thể tạo đường bypass MFA, recovery hoặc session policy.
+Sign-in is a critical touchpoint between the user and the application's trust boundary. An overly difficult design can drive users to choose weak passwords, share OTPs, ignore warnings, or try to bypass procedures. An overly permissive design can create bypass paths around MFA, recovery, or session policies.
 
-### Bốn mục tiêu cần cân bằng
+### Four goals to balance
 
-| Mục tiêu | Câu hỏi |
+| Goal | Question |
 | --- | --- |
-| Usability | Người dùng có hiểu và hoàn thành flow không? |
-| Accessibility | Người dùng có thể sử dụng bằng bàn phím, screen reader, zoom hoặc công nghệ hỗ trợ không? |
-| Security | Flow có xác minh đúng danh tính và chống lạm dụng không? |
-| Privacy | UI có tiết lộ dữ liệu account hoặc thu thập dữ liệu không cần thiết không? |
+| Usability | Do users understand and complete the flow? |
+| Accessibility | Can users operate it with a keyboard, screen reader, zoom, or assistive technology? |
+| Security | Does the flow verify identity properly and resist abuse? |
+| Privacy | Does the UI disclose account data or collect unnecessary data? |
 
-Không nên xem số bước ít nhất là trải nghiệm tốt nhất. Một bước xác nhận thêm có thể cần thiết cho thao tác rủi ro cao; ngược lại, yêu cầu MFA lặp lại không có lý do có thể làm người dùng mệt mỏi và tăng nguy cơ approve nhầm.
+The fewest steps should not automatically be treated as the best experience. An extra confirmation step may be necessary for high-risk actions; conversely, prompting for MFA repeatedly without reason can cause fatigue and increase the risk of accidental approvals.
 
-## 2. Xác định người dùng và hành trình đăng nhập
+## 2. Identifying users and the sign-in journey
 
-Trước khi thiết kế màn hình, cần hiểu ai đang đăng nhập, từ đâu và để làm gì.
+Before designing screens, you need to understand who is signing in, from where, and for what purpose.
 
-### Nhóm người dùng
+### User groups
 
-- Người dùng cá nhân đăng nhập bằng email hoặc số điện thoại;
-- Nhân viên dùng tài khoản doanh nghiệp và SSO;
-- Quản trị viên có quyền cao;
-- Khách hàng sử dụng mobile app;
-- Người dùng chỉ có passkey hoặc passwordless;
-- Người dùng cần hỗ trợ công nghệ tiếp cận;
-- Người dùng đang ở thiết bị mới hoặc thiết bị dùng chung;
-- Người dùng đang khôi phục account hoặc thay đổi factor.
+- Individual users signing in with an email or phone number;
+- Employees using enterprise accounts and SSO;
+- High-privilege administrators;
+- Customers using a mobile app;
+- Passkey-only or passwordless users;
+- Users needing assistive technology support;
+- Users on a new device or a shared device;
+- Users recovering an account or changing factors.
 
-Mỗi nhóm có kiến thức, thiết bị, ngôn ngữ và mức assurance khác nhau. Không mặc định mọi người đều có smartphone, có thể nhận SMS hoặc có quyền cài ứng dụng authenticator.
+Each group has different knowledge, devices, languages, and assurance levels. Do not assume everyone owns a smartphone, can receive SMS, or has permission to install an authenticator app.
 
-### Hành trình cơ bản
+### Core journey
 
-1. Người dùng mở ứng dụng hoặc theo một link hợp lệ;
-2. Xác định đúng website/app và account context;
-3. Chọn hoặc nhập identifier;
-4. Chọn phương thức xác thực;
-5. Hoàn tất password, passkey, MFA hoặc federation;
-6. Xử lý challenge hoặc lỗi nếu có;
-7. Nhận xác nhận đăng nhập thành công;
-8. Được đưa tới đúng trang đích;
-9. Duy trì session theo policy;
-10. Có thể xem thiết bị/session và đăng xuất khi cần.
+1. The user opens the application or follows a valid link;
+2. Identifies the correct website/app and account context;
+3. Selects or enters an identifier;
+4. Chooses an authentication method;
+5. Completes password, passkey, MFA, or federation;
+6. Handles a challenge or error if one occurs;
+7. Receives confirmation of successful sign-in;
+8. Is directed to the right destination page;
+9. Maintains the session according to policy;
+10. Can view devices/sessions and sign out when needed.
 
-### Hành trình thay thế
+### Alternative journeys
 
-Phải thiết kế cả các trường hợp:
+You must also design for these cases:
 
-- Quên password;
-- Mất điện thoại hoặc authenticator;
-- Không có mạng hoặc không nhận được OTP;
-- Passkey không khả dụng trên thiết bị;
-- Người dùng hủy challenge;
-- IdP bên ngoài không phản hồi;
-- Session hết hạn khi đang làm việc;
-- Account đang bị khóa hoặc cần xác minh thêm;
-- Người dùng đăng nhập nhầm tenant/account.
+- Forgotten password;
+- Lost phone or authenticator;
+- No network connectivity or OTP not received;
+- Passkey unavailable on the device;
+- User cancels the challenge;
+- External IdP does not respond;
+- Session expires while working;
+- Account is locked or requires additional verification;
+- User signs in to the wrong tenant/account.
 
-Một flow chỉ được xem là hoàn chỉnh khi cả đường thành công và các đường lỗi/khôi phục đều có hướng dẫn rõ ràng.
+A flow is complete only when both the happy path and the error/recovery paths have clear guidance.
 
-## 3. Nguyên tắc thiết kế màn hình đăng nhập
+## 3. Principles for designing sign-in screens
 
-### Một màn hình, một mục tiêu chính
+### One screen, one primary goal
 
-Mỗi bước nên có mục tiêu rõ:
+Each step should have a clear objective:
 
-- Nhập identifier;
-- Chọn phương thức;
-- Xác minh factor;
-- Xác nhận recovery;
-- Hoàn tất đăng nhập.
+- Enter identifier;
+- Choose method;
+- Verify factor;
+- Confirm recovery;
+- Complete sign-in.
 
-Tránh hiển thị cùng lúc quá nhiều lựa chọn, thông tin marketing, banner, form đăng ký, recovery và cảnh báo không liên quan. Nếu có nhiều phương thức, sắp xếp theo phương thức được hỗ trợ và phù hợp với user, nhưng luôn cung cấp đường thay thế đã được phê duyệt.
+Avoid displaying too many choices, marketing content, banners, registration forms, recovery options, and unrelated warnings at the same time. If multiple methods exist, order them by supported methods suited to the user, while always providing an approved alternative path.
 
-### Nội dung cần có
+### Required content
 
-- Tên ứng dụng/tổ chức và ngữ cảnh domain;
-- Tiêu đề mô tả hành động;
-- Label rõ cho từng input;
-- Nút hành động chính có tên cụ thể;
-- Link trợ giúp hoặc recovery dễ tìm;
-- Thông báo lỗi cạnh trường liên quan và summary khi cần;
-- Chỉ dẫn về SSO/passkey/MFA khi flow yêu cầu.
+- Application/organization name and domain context;
+- Heading describing the action;
+- Clear label for each input;
+- Specifically named primary action button;
+- Easy-to-find help or recovery link;
+- Error messages next to the relevant field and a summary when needed;
+- Guidance on SSO/passkey/MFA when required by the flow.
 
-### Không làm người dùng mất ngữ cảnh
+### Do not let users lose context
 
-Khi chuyển sang MFA hoặc external identity provider, cần cho người dùng biết:
+When transitioning to MFA or an external identity provider, let users know:
 
-- Họ đang xác minh cho ứng dụng nào;
-- Vì sao cần thêm bước;
-- Họ cần thao tác trên thiết bị nào;
-- Có thể quay lại hoặc chọn cách khác ra sao;
-- Điều gì xảy ra nếu hủy.
+- Which application they are verifying for;
+- Why an additional step is needed;
+- Which device they need to act on;
+- How they can go back or choose another method;
+- What happens if they cancel.
 
-Không hiển thị chi tiết nội bộ như issuer URL, client secret, signing key hoặc policy rule.
+Do not display internal details such as issuer URL, client secret, signing key, or policy rules.
 
-## 4. Identifier và cách nhập liệu
+## 4. Identifiers and input handling
 
-Identifier có thể là email, username, số điện thoại hoặc enterprise identity. Label và validation cần phản ánh chính xác dữ liệu mà hệ thống chấp nhận.
+An identifier can be an email, username, phone number, or enterprise identity. Labels and validation must accurately reflect the data the system accepts.
 
-### Label rõ ràng
+### Clear labels
 
-Nên dùng label như:
+Use labels such as:
 
-- Email hoặc tên đăng nhập;
-- Số điện thoại đã đăng ký;
-- Tài khoản công ty;
-- Mã nhân viên nếu đây thực sự là identifier được hỗ trợ.
+- Email or username;
+- Registered phone number;
+- Work account;
+- Employee ID, if that is actually a supported identifier.
 
-Không dùng placeholder làm label duy nhất. Placeholder biến mất khi người dùng nhập và có thể không được screen reader nhận diện như label.
+Do not use a placeholder as the sole label. Placeholders disappear when the user types and may not be recognized as labels by screen readers.
 
-### Chuẩn hóa input
+### Input normalization
 
-- Trim khoảng trắng ở đầu/cuối nếu semantics cho phép;
-- Không tự ý đổi chữ hoa/thường của identifier nếu hệ thống phân biệt;
-- Hỗ trợ paste;
-- Không áp dụng mask gây cản trở password manager;
-- Không từ chối ký tự hợp lệ chỉ vì regex quá hẹp;
-- Không cắt chuỗi identifier một cách im lặng;
-- Hiển thị định dạng ví dụ nếu có yêu cầu cụ thể.
+- Trim leading/trailing whitespace if semantics allow;
+- Do not arbitrarily change identifier letter casing if the system is case-sensitive;
+- Support paste;
+- Do not apply input masks that interfere with password managers;
+- Do not reject valid characters because of an overly narrow regex;
+- Do not silently truncate identifier strings;
+- Show an example format if specific formatting is required.
 
 ### Validation
 
-Client-side validation giúp người dùng sửa lỗi sớm, nhưng server vẫn là nguồn quyết định cuối cùng. Không dùng lỗi client để tiết lộ account có tồn tại hay không.
+Client-side validation helps users fix mistakes early, but the server remains the final authority. Do not use client-side errors to reveal whether an account exists.
 
-Ví dụ, lỗi định dạng email có thể hiển thị trước khi submit. Nhưng sau khi submit, thông báo account không tồn tại nên được thiết kế nhất quán với policy chống enumeration.
+For example, an email format error can be shown before submission. After submission, however, messages for a nonexistent account should be designed consistently with the anti-enumeration policy.
 
-## 5. Password input và password manager
+## 5. Password inputs and password managers
 
-Password manager và autofill giúp người dùng dùng password dài, duy nhất. Form login cần hỗ trợ chúng thay vì cản trở.
+Password managers and autofill help users adopt long, unique passwords. Login forms should support them rather than obstruct them.
 
-### HTML input phù hợp
+### Proper HTML inputs
 
     <form method="post" action="/session">
-      <label for="username">Email hoặc tên đăng nhập</label>
+      <label for="username">Email or username</label>
       <input id="username" name="username" type="text"
              autocomplete="username" required />
-      <label for="password">Mật khẩu</label>
+      <label for="password">Password</label>
       <input id="password" name="password" type="password"
              autocomplete="current-password" required />
-      <button type="submit">Đăng nhập</button>
+      <button type="submit">Sign in</button>
     </form>
 
-Ví dụ chỉ minh họa semantic form và autocomplete. Production cần HTTPS, CSRF protection phù hợp, server-side validation, secure session handling và rate limiting.
+This example only illustrates semantic forms and autocomplete. Production requires HTTPS, appropriate CSRF protection, server-side validation, secure session handling, and rate limiting.
 
-### Các thuộc tính quan trọng
+### Important attributes
 
-- Username field dùng autocomplete=username;
-- Password đăng nhập dùng autocomplete=current-password;
-- Password tạo mới dùng autocomplete=new-password;
-- OTP có thể dùng autocomplete=one-time-code khi phù hợp;
-- Form có label liên kết với input;
-- Không tắt paste hoặc autofill;
-- Không chặn password manager bằng JavaScript tùy tiện.
+- Username field uses `autocomplete=username`;
+- Sign-in password uses `autocomplete=current-password`;
+- Newly created password uses `autocomplete=new-password`;
+- OTP can use `autocomplete=one-time-code` when appropriate;
+- Forms have labels associated with inputs;
+- Do not disable paste or autofill;
+- Do not block password managers with arbitrary JavaScript.
 
 ### Show/hide password
 
-Nút hiện/ẩn password có thể giúp người dùng phát hiện lỗi gõ, đặc biệt trên mobile. Nút phải có accessible name, trạng thái được thông báo cho assistive technology và không làm mất giá trị input.
+A show/hide password button helps users spot typing errors, especially on mobile. The button must have an accessible name, announce its state to assistive technology, and preserve the input value.
 
-Không tự động hiển thị password. Khi bật hiển thị, nên giữ trạng thái có thể kiểm soát và tránh làm password lộ khi màn hình đang được chia sẻ hoặc thiết bị dùng chung.
+Do not show passwords by default. When visibility is toggled on, keep the state controllable and avoid exposing the password during screen sharing or on shared devices.
 
-### Không áp đặt quy tắc nhập gây khó
+### Do not impose frustrating input rules
 
-- Không giới hạn password ở độ dài thấp;
-- Không tự trim hoặc sửa password;
-- Không yêu cầu người dùng tự nhớ nhiều quy tắc ký tự không cần thiết;
-- Không bắt đổi password định kỳ nếu không có căn cứ rủi ro/chính sách;
-- Không chặn password dài hoặc passphrase hợp lệ;
-- Không buộc người dùng gõ lại password chỉ vì một lỗi mạng có thể retry an toàn.
+- Do not cap passwords at a low maximum length;
+- Do not automatically trim or alter passwords;
+- Do not force users to memorize unnecessary character-composition rules;
+- Do not force periodic password rotation without a risk or policy basis;
+- Do not block long passwords or valid passphrases;
+- Do not force users to retype their password because of a safely retryable network error.
 
-### Copy và paste
+### Copy and paste
 
-Cho phép paste password và OTP khi phù hợp. Chặn paste thường làm password manager, assistive technology và người dùng khuyết tật khó sử dụng hơn, đồng thời không ngăn được attacker có credential.
+Allow pasting passwords and OTPs when appropriate. Blocking paste makes life harder for password managers, assistive technology, and users with disabilities, while failing to stop attackers who already have credentials.
 
-## 6. Thông báo lỗi hữu ích và an toàn
+## 6. Helpful and safe error messages
 
-Thông báo lỗi nên nói người dùng có thể làm gì tiếp theo, nhưng không tiết lộ account state, credential policy nội bộ hoặc tín hiệu giúp attacker dò account.
+Error messages should tell users what they can do next without disclosing account state, internal credential policies, or signals that help attackers enumerate accounts.
 
-### Nguyên tắc
+### Principles
 
-- Dùng ngôn ngữ dễ hiểu;
-- Tránh mã lỗi kỹ thuật;
-- Nêu bước tiếp theo;
-- Giữ thông báo nhất quán khi cần chống enumeration;
-- Không đổ lỗi hoặc làm người dùng xấu hổ;
-- Không đưa dữ liệu nhạy cảm vào message;
-- Đặt focus và thông báo lỗi cho screen reader.
+- Use plain, understandable language;
+- Avoid technical error codes;
+- State the next step;
+- Keep messages consistent when anti-enumeration is required;
+- Do not blame or shame the user;
+- Do not include sensitive data in messages;
+- Manage focus and announce errors to screen readers.
 
-### Ví dụ
+### Examples
 
-| Tình huống | Thông báo gợi ý |
+| Situation | Suggested message |
 | --- | --- |
-| Credential không hợp lệ | “Email hoặc mật khẩu chưa đúng. Hãy kiểm tra và thử lại.” |
-| Rate limit | “Bạn đã thử quá nhiều lần. Vui lòng chờ một lúc rồi thử lại.” |
-| MFA timeout | “Mã xác minh đã hết hạn. Hãy yêu cầu mã mới.” |
-| Push challenge pending | “Hãy mở ứng dụng xác thực đã đăng ký và kiểm tra yêu cầu đăng nhập.” |
-| Passkey unavailable | “Không tìm thấy passkey phù hợp trên thiết bị này. Bạn có thể thử cách xác minh khác.” |
-| Service unavailable | “Hiện chưa thể đăng nhập. Thông tin của bạn chưa được xác minh; vui lòng thử lại sau.” |
-| Recovery request | “Nếu thông tin phù hợp với một tài khoản, chúng tôi sẽ gửi hướng dẫn tới kênh đã đăng ký.” |
+| Invalid credentials | “That email or password didn’t match. Please check and try again.” |
+| Rate limit | “Too many attempts. Please wait a moment and try again.” |
+| MFA timeout | “The verification code has expired. Please request a new code.” |
+| Push challenge pending | “Open your registered authenticator app and check the sign-in request.” |
+| Passkey unavailable | “No matching passkey was found on this device. You can try another verification method.” |
+| Service unavailable | “Unable to sign in right now. Your details have not been verified; please try again later.” |
+| Recovery request | “If those details match an account, we will send instructions to the registered channel.” |
 
-### Không nhầm lỗi hệ thống với credential sai
+### Do not confuse system errors with wrong credentials
 
-Nếu token endpoint, database hoặc MFA provider bị lỗi, không hiển thị “mật khẩu sai”. Thông báo sai khiến người dùng đổi password không cần thiết, làm tăng support load và che giấu outage.
+If the token endpoint, database, or MFA provider fails, do not display “incorrect password.” Misleading messages cause users to reset passwords unnecessarily, increase support load, and mask outages.
 
-### Error summary và inline error
+### Error summary and inline errors
 
-Với form nhiều trường:
+For multi-field forms:
 
-- Hiển thị summary ở đầu form khi submit thất bại;
-- Liên kết từng lỗi với input tương ứng;
-- Không chỉ dùng màu đỏ để truyền đạt lỗi;
-- Giữ giá trị identifier nếu an toàn và hữu ích;
-- Không giữ password sau lỗi theo policy;
-- Đưa focus tới summary hoặc trường lỗi theo hành vi dễ hiểu.
+- Show a summary at the top of the form when submission fails;
+- Associate each error with its corresponding input;
+- Do not rely solely on red color to convey errors;
+- Retain the identifier value when safe and helpful;
+- Do not retain the password after an error according to policy;
+- Move focus to the summary or the erroneous field with predictable behavior.
 
 ## 7. MFA usability
 
-MFA là một bước bổ sung có thể làm tăng assurance nhưng cũng tăng friction. Hướng dẫn cần đủ rõ để người dùng biết challenge thuộc login nào và thao tác đúng.
+MFA is an additional step that increases assurance but also adds friction. Instructions must be clear enough for users to know which login a challenge belongs to and how to act correctly.
 
-### Trước khi gửi challenge
+### Before sending a challenge
 
-- Nêu lý do yêu cầu MFA;
-- Cho biết factor sẽ được dùng, ví dụ authenticator hoặc security key;
-- Không tiết lộ toàn bộ số điện thoại/email recovery;
-- Không gửi challenge lặp khi user chưa yêu cầu;
-- Hiển thị trạng thái đang chờ và cách hủy.
+- State why MFA is required;
+- Indicate which factor will be used, such as an authenticator app or security key;
+- Do not expose full recovery phone numbers or email addresses;
+- Do not send repeated challenges without user action;
+- Display the pending status and how to cancel.
 
 ### OTP
 
-- Cho phép paste và autofill;
-- Hỗ trợ nhập mã bằng một field khi phù hợp với password manager/OS;
-- Không ép chia thành nhiều ô nếu gây khó cho screen reader hoặc paste;
-- Nêu số chữ số và thời hạn khi cần;
-- Không hiển thị OTP đã nhập sau submit;
-- Có resend cooldown và thông báo rõ;
-- Không cho phép resend vô hạn.
+- Allow paste and autofill;
+- Support entering the code in a single field when compatible with password managers/OSes;
+- Do not force splitting into multiple boxes if it harms screen readers or pasting;
+- State the digit count and expiration window when needed;
+- Do not display the entered OTP after submission;
+- Provide a resend cooldown with clear feedback;
+- Do not allow unlimited resends.
 
-### Push notification
+### Push notifications
 
-- Hiển thị tên dịch vụ và context đăng nhập;
-- Dùng number matching hoặc transaction context khi có;
-- Cho phép deny dễ dàng;
-- Hướng dẫn người dùng từ chối nếu họ không tự khởi tạo;
-- Không dùng wording gây áp lực như “Approve ngay để tránh khóa account”;
-- Có cách báo cáo prompt không mong muốn.
+- Display the service name and sign-in context;
+- Use number matching or transaction context when available;
+- Make denying easy;
+- Instruct users to deny if they did not initiate the request;
+- Avoid pressuring wording such as “Approve immediately to prevent account lock”;
+- Provide a way to report unwanted prompts.
 
 ### Factor fallback
 
-Fallback phải được xác định theo assurance policy. Không tự động hạ xuống SMS/email chỉ vì factor mạnh đang lỗi. Nếu cần phương thức thay thế, giải thích lý do và áp dụng risk control phù hợp.
+Fallbacks must be defined by the assurance policy. Do not automatically downgrade to SMS/email just because a strong factor failed. If an alternative method is needed, explain why and apply appropriate risk controls.
 
 ## 8. Passkey usability
 
-Passkey có thể giảm thao tác nhập password và chống phishing nhờ credential gắn với relying party. Tuy vậy, trải nghiệm cần giải thích được hành động và hỗ trợ nhiều thiết bị.
+Passkeys reduce password typing and resist phishing thanks to relying-party-bound credentials. However, the experience must explain the action clearly and support multiple devices.
 
-### Đăng nhập
+### Sign-in
 
-- Dùng nhãn quen thuộc như “Đăng nhập bằng passkey”;
-- Cho biết người dùng có thể dùng thiết bị/security key đã đăng ký;
-- Kích hoạt platform/browser UI đúng cách;
-- Không bắt người dùng hiểu thuật ngữ WebAuthn, RP ID hoặc challenge;
-- Có fallback an toàn nếu passkey không khả dụng;
-- Không coi lỗi platform prompt là password sai.
+- Use familiar labels such as “Sign in with a passkey”;
+- Inform users they can use a registered device/security key;
+- Invoke the platform/browser UI properly;
+- Do not require users to understand WebAuthn, RP ID, or challenge terminology;
+- Provide a safe fallback if a passkey is unavailable;
+- Do not treat a platform prompt error as an incorrect password.
 
-### Đăng ký
+### Registration
 
-- Giải thích lợi ích và thiết bị được dùng;
-- Yêu cầu xác thực hiện tại đủ mạnh trước khi thêm credential;
-- Xác nhận tên thiết bị thân thiện, không lộ metadata nhạy cảm;
-- Cho phép quản lý và xóa passkey;
-- Thông báo khi có credential mới được thêm;
-- Cung cấp recovery path không làm yếu bảo mật.
+- Explain the benefits and the device being used;
+- Require sufficiently strong current authentication before adding a credential;
+- Confirm a friendly device name without exposing sensitive metadata;
+- Allow managing and deleting passkeys;
+- Notify users when a new credential is added;
+- Provide a recovery path that does not weaken security.
 
-### Nhiều thiết bị
+### Multiple devices
 
-Người dùng có thể có passkey đồng bộ hoặc passkey gắn thiết bị. UI nên tránh khẳng định “passkey chỉ nằm trên thiết bị này” nếu không biết chính xác loại credential. Cung cấp thông tin quản lý credential dựa trên metadata mà server thực sự có.
+Users may have synced passkeys or device-bound passkeys. The UI should avoid claiming “this passkey is stored only on this device” unless the exact credential type is known. Provide credential management details based only on metadata the server actually possesses.
 
-### Không ép dùng passkey trong mọi tình huống
+### Do not force passkeys in every situation
 
-Nếu người dùng đang ở thiết bị không hỗ trợ hoặc không có credential phù hợp, cung cấp đường thay thế đã được policy cho phép. Không tạo fallback yếu đến mức vô hiệu hóa lợi ích của passkey.
+If a user is on an unsupported device or lacks a matching credential, offer a policy-approved alternative path. Do not create a fallback so weak that it nullifies the benefits of passkeys.
 
-## 9. SSO và federation usability
+## 9. SSO and federation usability
 
-Đăng nhập liên kết chuyển người dùng tới identity provider khác. UI phải giúp người dùng hiểu họ đang rời ứng dụng nào và đăng nhập ở đâu.
+Federated sign-in redirects users to another identity provider. The UI must help users understand which application they are leaving and where they are signing in.
 
-### Nội dung nút
+### Button copy
 
-Ưu tiên nhãn cụ thể:
+Prefer specific labels:
 
-- “Tiếp tục với tài khoản công ty”;
-- “Đăng nhập qua Microsoft Entra ID” nếu đúng provider;
-- “Đăng nhập bằng tài khoản tổ chức”.
+- “Continue with work account”;
+- “Sign in with Microsoft Entra ID” if that is the actual provider;
+- “Sign in with organization account”.
 
-Tránh nút chung chung như “Continue” khi có nhiều IdP.
+Avoid generic buttons like “Continue” when multiple IdPs are present.
 
-### Chuyển hướng
+### Redirection
 
-- Nêu rõ người dùng sẽ được chuyển tới trang đăng nhập của tổ chức;
-- Dùng domain/brand đã được xác minh;
-- Không nhúng form password của IdP vào WebView không tin cậy;
-- Giữ transaction context và quay lại đúng ứng dụng;
-- Xử lý cancel, timeout và state mismatch rõ ràng;
-- Không hiển thị raw protocol error hoặc issuer URL cho người dùng.
+- Clearly state that the user will be redirected to their organization’s sign-in page;
+- Use a verified domain/brand;
+- Do not embed an IdP password form inside an untrusted WebView;
+- Preserve transaction context and return to the right application;
+- Handle cancellation, timeout, and state mismatch clearly;
+- Do not display raw protocol errors or issuer URLs to users.
 
-### Nhiều tổ chức/tenant
+### Multiple organizations/tenants
 
-Nếu người dùng cần chọn organization, hiển thị tên dễ nhận biết và có thể xác minh. Không để query parameter tùy ý quyết định tenant mà không kiểm tra server-side.
+If users must choose an organization, display recognizable and verifiable names. Do not let an arbitrary query parameter decide the tenant without server-side validation.
 
-## 10. Account recovery và quên mật khẩu
+## 10. Account recovery and forgotten passwords
 
-Recovery thường là lúc người dùng dễ căng thẳng và ít kiên nhẫn. Flow cần rõ ràng, nhất quán và không tạo lối bypass.
+Recovery is often when users are stressed and impatient. The flow must be clear, consistent, and free of bypass paths.
 
 ### Recovery UX
 
-- Link “Quên mật khẩu?” dễ tìm;
-- Hướng dẫn người dùng nhập identifier;
-- Thông báo nhất quán để tránh account enumeration;
-- Giải thích thời hạn link và cách yêu cầu link mới;
-- Nêu kênh hỗ trợ chính thức;
-- Cung cấp hướng dẫn khi mất MFA/passkey;
-- Sau recovery, xác nhận thay đổi và hướng dẫn kiểm tra session.
+- An easy-to-find “Forgot password?” link;
+- Guidance for entering an identifier;
+- Consistent messaging to prevent account enumeration;
+- Explanation of link expiration and how to request a new link;
+- Official support channels clearly stated;
+- Guidance for lost MFA/passkeys;
+- After recovery, confirm changes and prompt session review.
 
 ### Recovery security
 
-- Token entropy cao, purpose-bound, short-lived và single-use;
-- GET không tự hoàn tất side effect nhạy cảm khi có nguy cơ email scanner/prefetch;
-- Token không bị ghi vào log hoặc analytics;
-- Thay đổi factor yêu cầu assurance phù hợp;
-- Revoke session/token cũ theo policy;
-- Gửi notification qua kênh tin cậy;
-- Không dùng email/phone đang bị nghi compromise làm bằng chứng duy nhất.
+- High-entropy, purpose-bound, short-lived, single-use tokens;
+- GET requests must not automatically complete sensitive side effects where email scanners/prefetching pose a risk;
+- Tokens must not be written to logs or analytics;
+- Factor changes require appropriate assurance;
+- Revoke old sessions/tokens according to policy;
+- Send notifications via trusted channels;
+- Do not use an email/phone suspected of compromise as sole proof.
 
-### Hướng dẫn người dùng
+### User guidance
 
-Không yêu cầu người dùng gửi password, OTP hoặc recovery code cho support. Support không nên hỏi bí mật để xác minh account; dùng quy trình identity proofing và ticket có audit.
+Never ask users to send passwords, OTPs, or recovery codes to support. Support should not ask for secrets to verify an account; use identity proofing procedures and audited tickets.
 
-## 11. Session, remember me và thiết bị tin cậy
+## 11. Sessions, remember me, and trusted devices
 
-Người dùng muốn tránh đăng nhập lặp lại, nhưng session dài hạn làm tăng tác động nếu thiết bị hoặc cookie bị mất.
+Users want to avoid repeated logins, but long-lived sessions increase impact if a device or cookie is lost.
 
 ### Remember me
 
-Nhãn “Giữ đăng nhập” cần giải thích ý nghĩa phù hợp:
+A “Keep me signed in” label should clearly explain what it means:
 
-- Có thể duy trì session trên thiết bị này;
-- Không nên bật mặc định trên thiết bị dùng chung;
-- Có thể đăng xuất từ danh sách thiết bị/session;
-- Một số thao tác nhạy cảm vẫn yêu cầu xác minh lại.
+- May maintain the session on this device;
+- Should not be enabled by default on shared devices;
+- Can be signed out from the devices/sessions list;
+- Certain sensitive actions still require re-verification.
 
-Không dùng remember-me token không hết hạn hoặc cookie không có rotation/revocation policy.
+Do not use non-expiring remember-me tokens or cookies without a rotation/revocation policy.
 
 ### Session visibility
 
-Cho phép người dùng xem:
+Allow users to view:
 
-- Thiết bị hoặc browser đã đăng nhập;
-- Thời điểm hoạt động gần nhất;
-- Session hiện tại;
-- Hành động đăng xuất thiết bị khác;
-- Thông tin bảo mật ở mức đủ hiểu, không hiển thị raw session ID.
+- Signed-in devices or browsers;
+- Most recent activity time;
+- Current session;
+- An action to sign out other devices;
+- Understandable security details without displaying raw session IDs.
 
 ### Reauthentication
 
-Yêu cầu xác minh lại khi:
+Require re-verification when:
 
-- Thay đổi password hoặc MFA;
-- Thêm/xóa passkey;
-- Thay email/phone recovery;
-- Xem hoặc export dữ liệu nhạy cảm;
-- Thực hiện giao dịch có rủi ro cao;
-- Thay đổi quyền hoặc liên kết account.
+- Changing passwords or MFA;
+- Adding/removing passkeys;
+- Changing recovery email/phone;
+- Viewing or exporting sensitive data;
+- Performing high-risk transactions;
+- Changing permissions or account links.
 
-Giải thích tại sao cần xác minh lại và factor nào được chấp nhận.
+Explain why re-verification is needed and which factors are accepted.
 
-## 12. Risk-based login và step-up
+## 12. Risk-based login and step-up
 
-Risk-based authentication có thể thay đổi mức xác minh dựa trên context, nhưng UI phải minh bạch và tránh tạo bất ngờ.
+Risk-based authentication can adjust verification levels based on context, but the UI must be transparent and avoid surprises.
 
-### Tín hiệu có thể dùng
+### Signals that may be used
 
-- Thiết bị mới hoặc browser mới;
-- Vị trí/network bất thường;
-- Credential failure trước login;
-- Thay đổi account gần đây;
-- Hành động nhạy cảm;
-- Session age và authentication age;
-- Risk signal từ IdP hoặc device posture.
+- New device or new browser;
+- Unusual location/network;
+- Credential failures prior to login;
+- Recent account changes;
+- Sensitive actions;
+- Session age and authentication age;
+- Risk signals from an IdP or device posture.
 
-Tín hiệu không nên được xem như bằng chứng danh tính độc lập. IP/geolocation có thể sai do VPN, roaming hoặc shared network.
+Signals must not be treated as standalone proof of identity. IP/geolocation can be inaccurate due to VPNs, roaming, or shared networks.
 
 ### Step-up UX
 
-- Nêu hành động cần xác minh thêm;
-- Không yêu cầu user đoán lý do;
-- Hiển thị factor được hỗ trợ;
-- Giữ nguyên công việc chưa submit nếu an toàn;
-- Có timeout và cách tiếp tục;
-- Không làm lộ rule risk hoặc thông tin phát hiện nội bộ.
+- State the action requiring additional verification;
+- Do not force users to guess the reason;
+- Show supported factors;
+- Preserve unsubmitted work if safe to do so;
+- Provide a timeout and a way to continue;
+- Do not expose risk rules or internal detection details.
 
-### Tránh MFA fatigue
+### Avoiding MFA fatigue
 
-Không yêu cầu người dùng approve challenge không có transaction rõ ràng. Với push flow, cung cấp context và khả năng deny; không tự động gửi nhiều prompt do retry.
+Do not ask users to approve challenges without a clear transaction. For push flows, provide context and a deny option; do not automatically send multiple prompts on retries.
 
-## 13. Accessibility cho login
+## 13. Accessibility for login
 
-Login là chức năng thiết yếu; người dùng phải có thể hoàn thành bằng nhiều cách tương tác.
+Login is an essential function; users must be able to complete it using diverse interaction methods.
 
 ### Keyboard
 
-- Tất cả input, button và link có thể truy cập bằng Tab/Shift+Tab;
-- Focus order theo thứ tự đọc và thao tác;
-- Focus indicator rõ;
-- Không tạo keyboard trap;
-- Enter/Space hoạt động đúng theo loại control;
-- Không tự chuyển focus bất ngờ khi user đang nhập.
+- All inputs, buttons, and links reachable via Tab/Shift+Tab;
+- Focus order follows reading and interaction order;
+- Clear focus indicator;
+- No keyboard traps;
+- Enter/Space operate appropriately for each control type;
+- Do not move focus unexpectedly while the user is typing.
 
 ### Screen reader
 
-- Mỗi input có accessible name/label;
-- Hint và error được liên kết với input;
-- Trạng thái loading/challenge được thông báo;
-- Error summary có thể được focus;
-- Toggle show/hide password có tên và trạng thái;
-- Không chỉ truyền đạt trạng thái bằng màu hoặc icon;
-- OTP field không bị đọc thành nhiều phần khó hiểu.
+- Every input has an accessible name/label;
+- Hints and errors are associated with the input;
+- Loading/challenge states are announced;
+- Error summaries can receive focus;
+- Show/hide password toggle has a name and state;
+- Do not convey state solely by color or icon;
+- OTP fields are not read out as confusing fragments.
 
 ### Visual accessibility
 
-- Contrast văn bản và control đủ theo tiêu chuẩn áp dụng;
-- Zoom/reflow không làm mất nút hoặc input;
-- Không dùng màu làm tín hiệu duy nhất;
-- Text không bị cắt khi tăng font;
-- Focus không bị che bởi sticky footer/dialog;
-- Error message có vị trí và wording rõ.
+- Text and control contrast meets applicable standards;
+- Zoom/reflow does not hide buttons or inputs;
+- Do not use color as the sole signal;
+- Text is not clipped when font size increases;
+- Focus is not obscured by sticky footers/dialogs;
+- Error messages have clear placement and wording.
 
 ### Cognitive accessibility
 
-- Hướng dẫn ngắn, trực tiếp;
-- Tránh thuật ngữ nội bộ;
-- Không yêu cầu ghi nhớ mã hoặc bước không cần thiết;
-- Giữ tiến trình khi có thể;
-- Cho phép xem lại identifier đã nhập;
-- Dùng timeout có cảnh báo và cách gia hạn hợp lý nếu policy cho phép.
+- Short, direct instructions;
+- Avoid internal jargon;
+- Do not require memorizing codes or unnecessary steps;
+- Preserve progress when possible;
+- Allow reviewing the entered identifier;
+- Use timeouts with warnings and reasonable extensions if policy permits.
 
-### Motion và timing
+### Motion and timing
 
-Không tự động chuyển màn hình quá nhanh. Người dùng cần thời gian đọc và thao tác. Nếu challenge hết hạn, thông báo trước khi hết hạn khi có thể và cho phép yêu cầu lại.
+Do not auto-advance screens too quickly. Users need time to read and act. If a challenge expires, warn before expiration when possible and allow requesting a new one.
 
-## 14. Responsive và mobile usability
+## 14. Responsive and mobile usability
 
-Mobile login cần tính đến bàn phím ảo, màn hình nhỏ, autofill, camera/passkey prompt, app switching và mạng không ổn định.
+Mobile login must account for virtual keyboards, small screens, autofill, camera/passkey prompts, app switching, and unstable networks.
 
-### Form mobile
+### Mobile forms
 
-- Input đủ lớn để chạm;
-- Label luôn nhìn thấy;
-- Bàn phím phù hợp với loại input;
-- Không che nút submit;
-- Không yêu cầu nhập lại thông tin không cần;
-- Cho phép paste và autofill;
-- Hỗ trợ landscape/zoom;
-- Tránh layout nhảy khi keyboard hoặc browser chrome xuất hiện.
+- Touch targets large enough to tap;
+- Labels remain visible;
+- Appropriate keyboard for the input type;
+- Do not obscure the submit button;
+- Do not require re-entering information unnecessarily;
+- Allow paste and autofill;
+- Support landscape mode/zoom;
+- Avoid layout jumps when the keyboard or browser chrome appears.
 
 ### App switching
 
-MFA hoặc federation có thể chuyển người dùng sang authenticator/browser khác. Khi quay lại:
+MFA or federation may switch the user to another authenticator/browser. Upon return:
 
-- Khôi phục transaction state an toàn;
-- Không mất identifier đã nhập nếu policy cho phép;
-- Hiển thị trạng thái challenge;
-- Xử lý callback đến trễ hoặc trùng;
-- Không hoàn tất transaction hai lần;
-- Cho phép user hủy hoặc thử lại.
+- Restore transaction state safely;
+- Retain the entered identifier if policy permits;
+- Display the challenge status;
+- Handle late or duplicate callbacks;
+- Do not complete a transaction twice;
+- Allow the user to cancel or retry.
 
-### Mạng yếu
+### Weak networks
 
-- Phân biệt timeout với credential failure;
-- Hiển thị trạng thái đang gửi;
-- Ngăn double-submit;
-- Retry chỉ khi operation có semantics an toàn;
-- Không gửi lại OTP hoặc password vô hạn;
-- Giữ thông tin form không nhạy cảm nếu an toàn.
+- Distinguish timeouts from credential failures;
+- Display sending/submitting status;
+- Prevent double-submission;
+- Retry only when the operation has safe semantics;
+- Do not resend OTPs or passwords endlessly;
+- Retain non-sensitive form info when safe.
 
-## 15. Localization và nội dung dễ hiểu
+## 15. Localization and plain language
 
-Authentication UX thường dùng từ ngữ có ý nghĩa bảo mật. Dịch máy móc có thể làm người dùng hiểu sai hành động.
+Authentication UX often uses terms with security implications. Literal machine translation can cause users to misunderstand an action.
 
-### Nội dung cần bản địa hóa
+### Content requiring localization
 
-- Label, button và helper text;
-- Error, recovery và MFA instructions;
-- Thời hạn và định dạng ngày giờ;
-- Tên phương thức xác thực;
-- Hướng dẫn thiết bị và accessibility;
-- Notification đăng nhập/factor change;
-- Support channel và policy.
+- Labels, buttons, and helper text;
+- Error, recovery, and MFA instructions;
+- Expirations and date/time formats;
+- Authentication method names;
+- Device and accessibility instructions;
+- Sign-in/factor-change notifications;
+- Support channels and policies.
 
-### Nguyên tắc
+### Principles
 
-- Dùng từ phổ biến, tránh thuật ngữ kỹ thuật;
-- Không dịch khác nhau cùng một khái niệm ở các màn hình;
-- Không ghép chuỗi theo ngữ pháp tiếng Anh;
-- Hỗ trợ text expansion;
-- Không giả định định dạng ngày, số điện thoại hoặc tên;
-- Không dùng icon/flag để thay tên ngôn ngữ;
-- Kiểm tra bản dịch với người dùng thực tế.
+- Use common words and avoid technical jargon;
+- Do not translate the same concept differently across screens;
+- Do not concatenate strings following English grammar;
+- Support text expansion;
+- Do not assume date, phone number, or name formats;
+- Do not use flag icons in place of language names;
+- Test translations with real users.
 
-### Ví dụ wording
+### Wording examples
 
-Thay vì “Invalid authentication factor”, dùng “Mã xác minh chưa đúng hoặc đã hết hạn. Hãy kiểm tra và thử lại.” Thay vì “OIDC provider unavailable”, dùng “Dịch vụ đăng nhập của tổ chức hiện chưa phản hồi. Bạn có thể thử lại sau.”
+Instead of “Invalid authentication factor”, use “The verification code is incorrect or expired. Please check and try again.” Instead of “OIDC provider unavailable”, use “Your organization’s sign-in service is not responding right now. You can try again later.”
 
-## 16. Privacy và trust signals
+## 16. Privacy and trust signals
 
-Người dùng cần nhận biết họ đang đăng nhập đúng ứng dụng và dữ liệu của họ được xử lý có trách nhiệm.
+Users need to recognize they are signing in to the right application and that their data is handled responsibly.
 
-### Trust signals hữu ích
+### Useful trust signals
 
-- Domain/app identity rõ ràng;
-- Tên tổ chức/tenant đúng;
-- HTTPS và browser security indicator do nền tảng hiển thị;
-- Thông báo khi thêm factor hoặc đăng nhập từ thiết bị mới;
-- Trang quản lý session và credential;
-- Kênh support chính thức.
+- Clear domain/app identity;
+- Accurate organization/tenant name;
+- HTTPS and platform-rendered browser security indicators;
+- Notifications when a factor is added or sign-in occurs from a new device;
+- Session and credential management page;
+- Official support channels.
 
-Không tự vẽ biểu tượng khóa hoặc tuyên bố “100% an toàn” để thay thế trust indicator của browser/OS.
+Do not draw fake padlock icons or claim “100% secure” to replace browser/OS trust indicators.
 
 ### Privacy
 
-- Không hiển thị email/phone đầy đủ khi không cần;
-- Không tiết lộ account tồn tại trong recovery;
-- Không gửi thông tin đăng nhập vào analytics;
-- Không hiển thị sensitive claim trên notification lock screen;
-- Không thu thập device fingerprint vượt mục đích;
-- Nêu rõ khi chuyển sang external IdP;
-- Cung cấp privacy notice ở nơi phù hợp, không làm rối màn hình login.
+- Do not show full email/phone unnecessarily;
+- Do not reveal account existence during recovery;
+- Do not send sign-in details to analytics;
+- Do not display sensitive claims on lock-screen notifications;
+- Do not collect device fingerprints beyond stated purpose;
+- Clearly state when redirecting to an external IdP;
+- Provide privacy notices where appropriate without cluttering the login screen.
 
-### Shared device
+### Shared devices
 
-Trên thiết bị dùng chung, tránh tự động lưu identifier hoặc bật remember-me. Cung cấp tùy chọn đăng xuất rõ ràng và nhắc người dùng đóng session khi hoàn tất.
+On shared devices, avoid auto-saving identifiers or enabling remember-me. Provide a clear sign-out option and remind users to close their session when finished.
 
-## 17. Performance và resilience
+## 17. Performance and resilience
 
-Login UX bị ảnh hưởng bởi latency, dependency outage và retry behavior.
+Login UX is affected by latency, dependency outages, and retry behavior.
 
-### Trạng thái rõ ràng
+### Clear states
 
 - Idle;
 - Submitting;
@@ -575,149 +575,149 @@ Login UX bị ảnh hưởng bởi latency, dependency outage và retry behavior
 - Recoverable error;
 - Service unavailable.
 
-Button cần ngăn double-submit khi request đang chạy. Loading state không nên kéo dài vô hạn; có timeout và cách thử lại rõ ràng.
+Buttons must prevent double-submission while a request is in flight. Loading states should not hang indefinitely; provide timeouts and clear retry paths.
 
-### Retry an toàn
+### Safe retries
 
-- Không retry tự động password submit vô hạn;
-- Không tạo nhiều MFA challenge khi user bấm nhiều lần;
-- Không gửi lại authorization request khi transaction cũ còn pending;
-- Với timeout không rõ server đã xử lý hay chưa, kiểm tra trạng thái transaction trước khi tạo transaction mới;
-- Dùng backoff khi dependency tạm unavailable.
+- Do not automatically retry password submissions endlessly;
+- Do not generate multiple MFA challenges when the user clicks repeatedly;
+- Do not resend an authorization request while an old transaction is still pending;
+- For timeouts where it is unclear whether the server processed the request, check transaction status before creating a new transaction;
+- Use backoff when a dependency is temporarily unavailable.
 
 ### Graceful degradation
 
-Nếu passkey platform API lỗi, có thể hiển thị phương thức thay thế đã được policy cho phép. Nếu MFA provider outage, không tự động bỏ MFA cho action cần assurance cao. Nếu IdP unavailable, hiển thị trạng thái service issue thay vì yêu cầu người dùng đổi password.
+If the passkey platform API fails, you may display a policy-approved alternative method. If the MFA provider has an outage, do not automatically skip MFA for high-assurance actions. If an IdP is unavailable, show a service-issue status instead of telling the user to change their password.
 
-## 18. Telemetry về usability và privacy
+## 18. Usability telemetry and privacy
 
-Đo lường giúp tìm friction, nhưng event cần được tối thiểu hóa và không chứa credential.
+Measurement helps locate friction, but events must be minimized and must never contain credentials.
 
-### Metric hữu ích
+### Useful metrics
 
 - Login completion rate;
 - Time to complete;
-- Abandonment theo bước;
-- Error rate theo reason family;
+- Abandonment by step;
+- Error rate by reason family;
 - Password reset initiation/completion;
 - MFA challenge success/timeout/deny;
-- Passkey availability và completion;
+- Passkey availability and completion;
 - SSO redirect success/failure;
 - Recovery support contact rate;
-- Login failure do service dependency;
+- Login failures caused by service dependencies;
 - Accessibility task completion.
 
-### Event gợi ý
+### Suggested events
 
-| Event | Dữ liệu tối thiểu |
+| Event | Minimal data |
 | --- | --- |
 | login.viewed | Flow ID, client, locale |
 | login.method.selected | Method class, flow ID |
 | login.submitted | Flow ID, method, outcome pending |
 | login.completed | Flow ID, duration bucket, method |
-| login.failed | Reason family, không có raw credential |
+| login.failed | Reason family, no raw credential |
 | mfa.started | Factor type, flow reference |
 | mfa.completed | Outcome, duration bucket |
 | passkey.started | Platform class, browser/app version |
 | passkey.completed | Outcome, flow reference |
 | recovery.completed | Purpose, outcome, duration bucket |
 
-### Không thu thập
+### Do not collect
 
-- Password, OTP, recovery code;
-- Raw access/refresh/ID token;
-- Session cookie;
-- Full email/phone nếu không cần;
-- Sensitive claim;
-- Raw WebAuthn assertion;
-- Nội dung người dùng nhập vào form.
+- Passwords, OTPs, recovery codes;
+- Raw access/refresh/ID tokens;
+- Session cookies;
+- Full email/phone unless necessary;
+- Sensitive claims;
+- Raw WebAuthn assertions;
+- Raw user form input.
 
-Dùng pseudonymous flow reference và aggregate metric. Tránh label cardinality cao như user ID/session ID trong metric system.
+Use pseudonymous flow references and aggregate metrics. Avoid high-cardinality labels like user ID/session ID in metric systems.
 
-## 19. Usability testing và nghiên cứu người dùng
+## 19. Usability testing and user research
 
-Không thể kết luận login dễ dùng chỉ bằng review giao diện. Cần quan sát người dùng hoàn thành task.
+You cannot conclude a login flow is usable from a UI review alone. You must observe users completing tasks.
 
 ### Task-based testing
 
-Ví dụ task:
+Example tasks:
 
-- Đăng nhập bằng password manager;
-- Đăng nhập bằng passkey trên thiết bị có credential;
-- Dùng security key hoặc authenticator;
-- Hoàn tất SSO và quay lại app;
-- Khôi phục password;
-- Đổi hoặc xóa passkey;
-- Đăng xuất khỏi thiết bị khác;
-- Xử lý MFA prompt không do mình khởi tạo;
-- Hoàn thành login bằng keyboard/screen reader.
+- Sign in using a password manager;
+- Sign in using a passkey on a device with a credential;
+- Use a security key or authenticator app;
+- Complete SSO and return to the app;
+- Recover a password;
+- Change or delete a passkey;
+- Sign out from another device;
+- Handle an uninitiated MFA prompt;
+- Complete login using a keyboard/screen reader.
 
-### Quan sát
+### Observations
 
 - Task completion rate;
-- Thời gian hoàn tất;
-- Số lần nhập sai;
-- Số lần back/forward;
-- Điểm người dùng bị mắc kẹt;
-- Tỷ lệ cần trợ giúp;
-- Mức độ hiểu thông báo lỗi;
-- Khả năng nhận diện domain/tenant;
-- Khả năng phân biệt MFA prompt thật và không mong muốn.
+- Time to complete;
+- Number of entry errors;
+- Number of back/forward navigations;
+- Points where users get stuck;
+- Rate of needing assistance;
+- Comprehension of error messages;
+- Ability to recognize domain/tenant;
+- Ability to distinguish legitimate vs. unwanted MFA prompts.
 
 ### Participant diversity
 
-Bao gồm người dùng mới và quen thuộc, thiết bị cũ/mới, màn hình nhỏ, mạng yếu, người dùng keyboard-only và screen reader. Không chỉ test với nhân viên kỹ thuật đã quen hệ thống.
+Include new and experienced users, old/new devices, small screens, weak networks, keyboard-only users, and screen reader users. Do not test only with technical staff already familiar with the system.
 
 ### Moderation
 
-Yêu cầu người tham gia nói suy nghĩ khi thao tác, nhưng không yêu cầu họ dùng password thật. Dùng account test, dữ liệu giả và môi trường không có quyền truy cập production.
+Ask participants to think aloud while operating, but never ask them to use real passwords. Use test accounts, mock data, and an environment without access to production.
 
 ## 20. Common usability failures
 
-| Lỗi thiết kế | Tác động | Cải thiện |
+| Design flaw | Impact | Improvement |
 | --- | --- | --- |
-| Placeholder là label duy nhất | Người dùng quên ý nghĩa field sau khi nhập | Label cố định và accessible name |
-| Chặn paste | Password manager/assistive tech khó dùng | Cho phép paste và autofill |
-| Tắt autocomplete | Người dùng phải nhớ password | Dùng autocomplete token đúng |
-| Error “Something went wrong” | Không biết bước tiếp theo | Message theo reason family và action |
-| Tiết lộ email tồn tại | Account enumeration | Response nhất quán |
-| MFA prompt không context | User dễ approve nhầm | Nêu service/context và number matching |
-| Nhiều ô OTP khó thao tác | Screen reader/paste gặp vấn đề | Một input semantic khi phù hợp |
-| Không có fallback passkey | Người dùng bị khóa ngoài account | Fallback theo assurance policy |
-| Recovery chỉ qua email yếu | Bypass MFA | Recovery proof độc lập và audit |
-| Session hết hạn đột ngột | Mất công việc | Cảnh báo và xử lý session expiry rõ |
-| Remember-me bật mặc định | Rủi ro thiết bị dùng chung | Tùy chọn rõ, không preselect |
-| Chỉ báo lỗi bằng màu | Người dùng mù màu không nhận biết | Text/icon/ARIA |
-| Focus bị mất sau lỗi | Keyboard user khó tiếp tục | Focus management có chủ đích |
-| Redirect không giải thích | User tưởng bị phishing | Nêu IdP/organization rõ |
-| Retry vô hạn | Tạo load và challenge trùng | Timeout, backoff, transaction state |
+| Placeholder as sole label | Users forget field purpose after typing | Persistent label and accessible name |
+| Blocking paste | Hard for password managers/assistive tech | Allow paste and autofill |
+| Disabling autocomplete | Users have to memorize passwords | Use proper autocomplete tokens |
+| “Something went wrong” error | Users do not know the next step | Messages by reason family and action |
+| Revealing email existence | Account enumeration | Consistent public responses |
+| Contextless MFA prompt | Users easily approve by mistake | Show service/context and number matching |
+| Hard-to-use multi-box OTP | Screen reader/paste issues | Single semantic input when appropriate |
+| No passkey fallback | Users locked out of account | Policy-aligned fallback |
+| Recovery via weak email only | MFA bypass | Independent recovery proof and audit |
+| Abrupt session expiration | Lost work | Warnings and clear session expiry handling |
+| Remember-me enabled by default | Shared-device risk | Clear option, not preselected |
+| Error indicated only by color | Color-blind users miss it | Text/icon/ARIA |
+| Focus lost after error | Keyboard users struggle to continue | Deliberate focus management |
+| Unexplained redirect | Users suspect phishing | Clearly name IdP/organization |
+| Infinite retries | Generates load and duplicate challenges | Timeout, backoff, transaction state |
 
-## 21. Ví dụ đặc tả login flow
+## 21. Example login flow specification
 
-Một ứng dụng doanh nghiệp hỗ trợ password, passkey và SSO.
+An enterprise application supports passwords, passkeys, and SSO.
 
 ### Entry screen
 
-- Tiêu đề: “Đăng nhập vào tài khoản của bạn”;
-- Identifier field: “Email hoặc tài khoản công ty”;
-- Primary action: “Tiếp tục”;
-- Alternative: “Đăng nhập bằng passkey”;
-- Enterprise option: “Đăng nhập bằng tài khoản tổ chức”;
-- Recovery link: “Không truy cập được tài khoản?”.
+- Heading: “Sign in to your account”;
+- Identifier field: “Email or work account”;
+- Primary action: “Continue”;
+- Alternative: “Sign in with a passkey”;
+- Enterprise option: “Sign in with organization account”;
+- Recovery link: “Can’t access your account?”.
 
 ### Behavior
 
-1. Người dùng nhập identifier và chọn Continue;
-2. Server trả phương thức được phép cho account/tenant mà không tiết lộ account existence qua response công khai;
-3. Nếu password flow, hiển thị password field với current-password autocomplete;
-4. Nếu passkey flow, gọi platform/browser API và hiển thị prompt hệ thống;
-5. Nếu SSO, chuyển qua external user-agent tới IdP đã cấu hình;
-6. Nếu policy yêu cầu MFA/step-up, hiển thị context và factor;
-7. Sau success, hiển thị trạng thái đăng nhập và route tới destination đã được allowlist;
-8. Nếu lỗi, message đưa ra next step phù hợp;
-9. Recovery và factor changes được xử lý bằng flow riêng có assurance tương ứng.
+1. The user enters an identifier and selects Continue;
+2. The server returns permitted methods for the account/tenant without revealing account existence via public responses;
+3. If password flow, show the password field with `current-password` autocomplete;
+4. If passkey flow, invoke the platform/browser API and display the system prompt;
+5. If SSO, redirect via an external user-agent to the configured IdP;
+6. If policy requires MFA/step-up, display context and factors;
+7. On success, show signed-in status and route to an allowlisted destination;
+8. On error, the message provides an appropriate next step;
+9. Recovery and factor changes are handled in separate flows with corresponding assurance.
 
-### Sơ đồ
+### Diagram
 
     flowchart TD
         A["Open sign-in"] --> B["Enter identifier or choose passkey"]
@@ -736,100 +736,100 @@ Một ứng dụng doanh nghiệp hỗ trợ password, passkey và SSO.
         K --> L
         L --> M["Show success and safe destination"]
 
-### Error state
+### Error states
 
-- Identifier format sai: chỉ dẫn sửa field;
-- Credential không hợp lệ: thông báo chung, không tiết lộ account existence;
-- Passkey không khả dụng: gợi ý phương thức thay thế;
-- MFA timeout: cho phép yêu cầu challenge mới theo cooldown;
-- IdP unavailable: thông báo service issue;
-- Rate limited: nêu thời gian chờ nếu policy cho phép;
-- Session expired: đưa tới login và giữ destination an toàn.
+- Invalid identifier format: guide user to fix the field;
+- Invalid credentials: generic message, do not reveal account existence;
+- Passkey unavailable: suggest alternative methods;
+- MFA timeout: allow requesting a new challenge subject to cooldown;
+- IdP unavailable: report a service issue;
+- Rate limited: state wait time if policy permits;
+- Session expired: direct to login and preserve a safe destination.
 
-## 22. Bộ kiểm thử chấp nhận
+## 22. Acceptance test suite
 
-| Trường hợp | Cách kiểm tra | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| Label semantics | Dùng screen reader đọc form | Mỗi input có label rõ |
-| Placeholder | Xóa nội dung input | Label vẫn nhìn thấy |
-| Keyboard order | Tab qua toàn form | Focus order hợp lý |
-| Focus indicator | Điều hướng keyboard | Focus luôn nhìn thấy |
-| Keyboard trap | Dùng Tab/Shift+Tab trong dialog | Có thể thoát và quay lại |
-| Screen reader error | Submit form lỗi | Error được thông báo và liên kết field |
-| Contrast | Kiểm tra text/control | Đạt tiêu chuẩn contrast áp dụng |
-| Zoom/reflow | Phóng to 200%/400% | Không mất chức năng chính |
-| Mobile keyboard | Mở identifier/password | Keyboard phù hợp, không che submit |
-| Password manager | Autofill login | Username/password được nhận diện |
-| Paste password | Paste password dài | Không bị chặn hoặc cắt |
-| Current password autocomplete | Kiểm tra input | Dùng current-password |
-| New password autocomplete | Kiểm tra reset form | Dùng new-password |
-| OTP autofill | Nhận OTP trên thiết bị hỗ trợ | Có thể autofill/paste |
-| Show password | Bật/tắt visibility | Accessible name/state đúng |
-| Double submit | Bấm nút nhiều lần | Không tạo nhiều login transaction |
-| Wrong credential | Submit password sai | Message hữu ích, không enumeration |
-| Unknown account | Submit identifier không tồn tại | Response công khai nhất quán |
-| Rate limit | Thử quá nhiều lần | Thông báo chờ và không lộ policy nội bộ |
-| MFA context | Gửi push challenge | User biết dịch vụ và transaction |
-| MFA deny | Từ chối prompt không yêu cầu | Có hướng dẫn và event phù hợp |
-| MFA timeout | Để challenge hết hạn | Có thể yêu cầu lại theo cooldown |
-| MFA outage | Provider không phản hồi | Không báo password sai hoặc bypass MFA |
-| Passkey available | Login trên thiết bị có passkey | Flow hoàn tất rõ ràng |
-| Passkey unavailable | Thiết bị không có credential | Fallback an toàn hiển thị |
-| Passkey registration | Thêm credential mới | Reauthentication, confirm và audit |
-| SSO redirect | Chọn tổ chức | Domain/provider rõ ràng |
-| SSO cancel | Người dùng hủy tại IdP | Quay lại app với message hữu ích |
-| SSO outage | IdP timeout | Service error, không lộ protocol detail |
-| Recovery enumeration | Thử email tồn tại/không tồn tại | Response công khai nhất quán |
-| Recovery scanner | Email scanner mở link | GET không consume action nhạy cảm |
-| Recovery replay | Dùng link đã consume | Bị từ chối và hướng dẫn an toàn |
-| Remember me | Đăng nhập trên thiết bị dùng chung | Không bật mặc định |
-| Session visibility | Xem thiết bị/session | Không lộ raw session ID |
-| Logout other sessions | Revoke session khác | Session bị thu hồi theo SLA |
-| Step-up | Thực hiện action nhạy cảm | Yêu cầu factor phù hợp |
-| Destination | Login với return path lạ | Redirect chỉ tới destination được phép |
-| Localization | Chuyển locale | Wording và layout không lỗi |
-| Privacy | Kiểm tra analytics/log | Không có password, OTP hoặc token |
-| Network timeout | Ngắt mạng khi submit | Không retry vô hạn hoặc tạo challenge trùng |
-| App switching | Chuyển sang authenticator rồi quay lại | Transaction được khôi phục an toàn |
-| Shared device | Logout rồi mở lại app | Không còn thông tin account cũ |
-| User research | Quan sát task với participant đa dạng | Task completion và friction được đo |
+| Label semantics | Read form with screen reader | Every input has a clear label |
+| Placeholder | Clear input content | Label remains visible |
+| Keyboard order | Tab through entire form | Logical focus order |
+| Focus indicator | Navigate with keyboard | Focus is always visible |
+| Keyboard trap | Use Tab/Shift+Tab in dialogs | Can exit and return |
+| Screen reader error | Submit form with errors | Errors announced and linked to fields |
+| Contrast | Check text/controls | Meets applicable contrast standards |
+| Zoom/reflow | Zoom to 200%/400% | No loss of primary functionality |
+| Mobile keyboard | Open identifier/password | Appropriate keyboard, does not cover submit |
+| Password manager | Autofill login | Username/password recognized |
+| Paste password | Paste long password | Not blocked or truncated |
+| Current password autocomplete | Inspect input | Uses `current-password` |
+| New password autocomplete | Inspect reset form | Uses `new-password` |
+| OTP autofill | Receive OTP on supported device | Can autofill/paste |
+| Show password | Toggle visibility | Correct accessible name/state |
+| Double submit | Click button multiple times | Does not create multiple login transactions |
+| Wrong credential | Submit wrong password | Helpful message, no enumeration |
+| Unknown account | Submit nonexistent identifier | Consistent public response |
+| Rate limit | Too many attempts | Wait notice without leaking internal policy |
+| MFA context | Send push challenge | User knows service and transaction |
+| MFA deny | Reject uninitiated prompt | Clear guidance and appropriate event |
+| MFA timeout | Let challenge expire | Can request again subject to cooldown |
+| MFA outage | Provider unresponsive | Does not report wrong password or bypass MFA |
+| Passkey available | Log in on device with passkey | Flow completes clearly |
+| Passkey unavailable | Device lacks credential | Safe fallback displayed |
+| Passkey registration | Add new credential | Reauthentication, confirmation, and audit |
+| SSO redirect | Select organization | Domain/provider clearly shown |
+| SSO cancel | User cancels at IdP | Returns to app with helpful message |
+| SSO outage | IdP timeout | Service error, no protocol details leaked |
+| Recovery enumeration | Test existing/nonexistent email | Consistent public response |
+| Recovery scanner | Email scanner opens link | GET does not consume sensitive action |
+| Recovery replay | Reuse consumed link | Rejected with safe guidance |
+| Remember me | Log in on shared device | Not enabled by default |
+| Session visibility | View devices/sessions | No raw session IDs exposed |
+| Logout other sessions | Revoke other sessions | Sessions revoked within SLA |
+| Step-up | Perform sensitive action | Appropriate factor required |
+| Destination | Log in with unfamiliar return path | Redirects only to allowed destination |
+| Localization | Switch locale | Wording and layout intact |
+| Privacy | Inspect analytics/logs | No passwords, OTPs, or tokens |
+| Network timeout | Drop network on submit | No infinite retries or duplicate challenges |
+| App switching | Switch to authenticator and back | Transaction safely restored |
+| Shared device | Log out and reopen app | No leftover old account info |
+| User research | Observe tasks with diverse participants | Task completion and friction measured |
 
-Kiểm thử cần có browser/OS thật, password manager phổ biến, screen reader, keyboard-only, mobile app và external IdP. Automated accessibility scan không thay thế usability test với người dùng.
+Testing must include real browsers/OSes, common password managers, screen readers, keyboard-only navigation, mobile apps, and external IdPs. Automated accessibility scans do not replace usability testing with users.
 
-## 23. Checklist thiết kế Login usability
+## 23. Login usability design checklist
 
-- **User context:** Đã xác định user type, device, tenant, language và task?
-- **Flow:** Có đường thành công, cancel, timeout, recovery và fallback?
-- **Form:** Label, input type, autocomplete và validation đúng?
-- **Password:** Password manager, paste, show/hide và password length được hỗ trợ?
-- **Errors:** Thông báo hữu ích, không lộ account existence hoặc secret?
-- **MFA:** Challenge có context, cooldown, deny và fallback theo policy?
-- **Passkey:** Registration/login/management và recovery rõ ràng?
-- **SSO:** Provider/domain, redirect, cancel và error được giải thích?
-- **Recovery:** Có purpose-bound token, single-use, expiry và notification?
-- **Session:** Remember-me, timeout, device visibility, logout và reauthentication?
-- **Risk-based:** Step-up có lý do và không tạo MFA fatigue?
-- **Accessibility:** Keyboard, focus, screen reader, contrast, zoom và timing?
-- **Mobile:** Autofill, app switching, keyboard, network và deep link?
-- **Localization:** Wording, date/time, layout và text expansion?
-- **Privacy:** Không lộ identifier/claim/token; analytics tối thiểu?
-- **Resilience:** Loading, retry, timeout và dependency outage được phân biệt?
-- **Measurement:** Completion, abandon, duration, error và support contact được đo?
-- **Testing:** Có usability test với người dùng đa dạng và thiết bị thực?
+- **User context:** Are user types, devices, tenants, languages, and tasks identified?
+- **Flow:** Are success, cancel, timeout, recovery, and fallback paths covered?
+- **Form:** Are labels, input types, autocomplete, and validation accurate?
+- **Password:** Are password managers, paste, show/hide, and password length supported?
+- **Errors:** Are messages helpful without disclosing account existence or secrets?
+- **MFA:** Do challenges include context, cooldowns, deny options, and policy-compliant fallbacks?
+- **Passkey:** Are registration/login/management and recovery clear?
+- **SSO:** Are provider/domain, redirects, cancellations, and errors explained?
+- **Recovery:** Are tokens purpose-bound, single-use, expiring, with notifications?
+- **Session:** Are remember-me, timeouts, device visibility, logout, and reauthentication covered?
+- **Risk-based:** Does step-up explain reasons and avoid MFA fatigue?
+- **Accessibility:** Are keyboard, focus, screen reader, contrast, zoom, and timing addressed?
+- **Mobile:** Are autofill, app switching, keyboards, network handling, and deep links supported?
+- **Localization:** Are wording, date/time, layout, and text expansion handled?
+- **Privacy:** Are identifiers/claims/tokens protected with minimal analytics?
+- **Resilience:** Are loading, retry, timeout, and dependency outages distinguished?
+- **Measurement:** Are completion, abandonment, duration, errors, and support contacts measured?
+- **Testing:** Is usability testing conducted with diverse users and real devices?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao placeholder không thể thay thế label?
-2. Password manager và paste hỗ trợ cả usability lẫn security như thế nào?
-3. Vì sao login error cần cân bằng tính hữu ích với chống account enumeration?
-4. MFA push cần context gì để giảm approve nhầm?
-5. Passkey UX cần xử lý thế nào khi thiết bị không có credential?
-6. Vì sao recovery cần được xem là một phần của login usability?
-7. Khi nào cần step-up và cách giải thích với người dùng?
-8. Những kiểm tra accessibility nào cần làm bằng keyboard và screen reader?
-9. Vì sao không tự động bỏ MFA khi provider gặp outage?
-10. Metric nào đo friction mà không thu thập password hoặc token?
+1. Why cannot placeholders replace labels?
+2. How do password managers and paste support both usability and security?
+3. Why must login errors balance helpfulness with anti-account-enumeration?
+4. What context does an MFA push need to reduce accidental approvals?
+5. How should passkey UX handle a device without credentials?
+6. Why must recovery be treated as part of login usability?
+7. When is step-up needed and how should it be explained to users?
+8. What accessibility checks must be run with keyboard and screen reader?
+9. Why should MFA not be automatically skipped when a provider suffers an outage?
+10. What metrics measure friction without collecting passwords or tokens?
 
-## Kết luận
+## Conclusion
 
-**Login usability tốt giúp người dùng hoàn thành xác thực đúng cách, hiểu điều đang xảy ra và xử lý được lỗi mà không phải hy sinh trust boundary.** Thiết kế cần hỗ trợ password manager, passkey, MFA, SSO và recovery; thông báo lỗi phải hữu ích nhưng không tiết lộ account state; session và step-up cần phản ánh risk. Accessibility, responsive behavior, localization và privacy phải được xem xét ngay từ đầu. Cuối cùng, cần đo task completion, abandonment, lỗi và support burden bằng telemetry tối thiểu, rồi kiểm thử với browser, thiết bị và người dùng đa dạng. Một luồng login chỉ thực sự usable khi người dùng hợp lệ có thể hoàn tất, người dùng gặp sự cố có đường hỗ trợ rõ, và attacker không có thêm con đường vượt xác thực.
+**Good login usability helps users complete authentication properly, understand what is happening, and recover from errors without sacrificing trust boundaries.** Designs must support password managers, passkeys, MFA, SSO, and recovery; error messages must be helpful without revealing account state; sessions and step-up must reflect risk. Accessibility, responsive behavior, localization, and privacy must be considered from the outset. Finally, measure task completion, abandonment, errors, and support burden with minimal telemetry, then test across diverse browsers, devices, and users. A login flow is truly usable only when legitimate users can complete it, users facing issues have clear support paths, and attackers gain no new bypass routes.

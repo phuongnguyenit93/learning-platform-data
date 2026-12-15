@@ -1,140 +1,140 @@
-# Separation of duties (bổ sung 2) — Phân tách nhiệm vụ trong quy trình phân quyền và phê duyệt
+# Separation of duties (supplement 2) — Separating duties in authorization and approval workflows
 
-> **Chương:** Governance  
-> **Học phần:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — phân quyền theo **subject, action, resource, context**, phân biệt authentication và authorization; thực hành RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi ở server, quản trị chính sách, kiểm toán và kiểm thử truy cập.
+> **Chapter:** Governance  
+> **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — authorization across **subject, action, resource, context**, distinguishing authentication from authorization; practicing RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy governance, auditing, and access testing.
 
-Một ứng dụng có thể áp dụng RBAC đúng cho từng endpoint nhưng vẫn thiếu kiểm soát quan trọng: người tạo giao dịch lại có thể tự phê duyệt chính giao dịch đó. Chẳng hạn An được phép tạo yêu cầu hoàn tiền và cũng có quyền phê duyệt. Nếu An được tự tạo yêu cầu 30 triệu đồng, tự duyệt và tự kích hoạt thanh toán, rủi ro gian lận hoặc sai sót không được kiểm soát bởi bất kỳ người độc lập nào.
+An application may enforce RBAC accurately on every endpoint yet still lack a critical control: the creator of a transaction can self-approve that very transaction. For instance, An is permitted to create refund requests and also permitted to approve them. If An can create a 30-million-VND request, self-approve it, and trigger payout, fraud or error risk goes unchecked by any independent person.
 
-**Separation of duties (SoD)** — phân tách nhiệm vụ — ngăn một chủ thể nắm toàn bộ những bước có thể xung đột lợi ích. Bài **bổ sung 2** đi sâu vào cách thực thi SoD trong hệ thống đa tenant: phân tách quyền được gán và quyền đang sử dụng, maker–checker, quorum, phê duyệt theo phiên bản tài nguyên, ủy nhiệm, quyền khẩn cấp, tính nhất quán giao dịch và kiểm thử.
+**Separation of duties (SoD)** prevents one principal from controlling all steps that create a conflict of interest. **Supplement 2** dives into enforcing SoD in multi-tenant systems: separating assigned vs. active permissions, maker–checker, quorum, resource-version-bound approvals, delegation, emergency access, transactional consistency, and testing.
 
-SoD bổ sung cho least privilege, RBAC, ABAC và quyền cấp đối tượng. Không thể thay bằng việc ẩn nút trong giao diện, thêm MFA cho một người hoặc kiểm tra role đơn thuần.
+SoD complements least privilege, RBAC, ABAC, and object-level permissions. It cannot be replaced by hiding UI buttons, adding MFA for one user, or naive role checks alone.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Hoàn thành bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **Static Separation of Duties (SSD)**, **Dynamic Separation of Duties (DSD)** và SoD dựa trên lịch sử thao tác/giao dịch.
-2. Thiết kế maker–checker, quy tắc bốn mắt và quorum phê duyệt theo mức độ rủi ro.
-3. Mô hình hóa xung đột qua **subject–action–resource–context**, role hierarchy, role theo tenant, ACL và ủy quyền tạm thời.
-4. Ngăn self-approval, tự nâng vai trò, đếm trùng phê duyệt và sửa nội dung sau khi phê duyệt.
-5. Thực thi SoD tại API/service, trong database transaction và ở worker nền mà không tạo race condition.
-6. Thiết kế ngoại lệ break-glass, audit và quy trình quản trị thay đổi SoD.
-7. Xây dựng test âm tính, test đồng thời, test thu hồi quyền và test side effect.
+1. Distinguish **Static Separation of Duties (SSD)**, **Dynamic Separation of Duties (DSD)**, and history/transaction-based SoD.
+2. Design maker–checker, four-eyes principles, and risk-tiered approval quorums.
+3. Model conflicts across **subject–action–resource–context**, role hierarchies, tenant-scoped roles, ACLs, and temporary delegations.
+4. Prevent self-approval, role self-elevation, duplicate approval counting, and post-approval content tampering.
+5. Enforce SoD in APIs/services, database transactions, and background workers without race conditions.
+6. Design break-glass exceptions, audits, and change-management processes for SoD policies themselves.
+7. Build negative tests, concurrency tests, revocation tests, and side-effect assertions.
 
-## 2. SoD giải quyết vấn đề gì?
+## 2. What problem does SoD solve?
 
-**Authorization** kiểm tra một subject có thể thực hiện action trên resource trong context hiện tại không. **SoD** còn kiểm tra sự kết hợp giữa các hành động và actor trong một quy trình có vi phạm ranh giới trách nhiệm không.
+**Authorization** checks whether a subject may perform an action on a resource in the current context. **SoD** additionally checks whether the combination of actions and actors across a workflow violates accountability boundaries.
 
-Ví dụ, Bình có quyền `refunds:approve`. Bình cũng là người tạo refund R27. Nếu chỉ xét permission, Bình có thể qua kiểm tra; nếu xét SoD, Bình **không được duyệt R27 do mình tạo**.
+For example, Binh holds `refunds:approve`. Binh is also the creator of refund `R27`. Checking permissions alone passes Binh; checking SoD ensures Binh **cannot approve `R27` which he created**.
 
-| Quy trình | Chức năng cần tách | Điều cần tránh |
-|---|---|---|
-| Hoàn tiền | Tạo yêu cầu, duyệt, thực thi | Một người tự hoàn tất khoản hoàn tiền |
-| Mua sắm | Đề nghị, duyệt nhà cung cấp, chi trả | Tự giao dịch với bên có liên quan |
-| Quản lý tài khoản | Yêu cầu role, phê duyệt, cấp role | Người đề xuất tự cấp đặc quyền |
-| Thay đổi policy | Soạn, review, triển khai | Tự đưa rule cấp quyền quá rộng lên production |
-| Triển khai phần mềm | Viết mã, review, phát hành | Bỏ kiểm soát độc lập cho thay đổi nhạy cảm |
-| Xuất dữ liệu | Yêu cầu export, duyệt, tải | Tự lấy dữ liệu vượt mục đích được phê duyệt |
-| Kiểm toán | Thực hiện giao dịch, đối soát, xóa log | Che giấu thay đổi của chính mình |
+| Workflow | Functions to separate | What to prevent |
+| --- | --- | --- |
+| Refunds | Create request, approve, execute | One person completing an entire refund unilaterally |
+| Procurement | Propose, approve vendor, disburse | Self-dealing with related parties |
+| Account management | Request role, approve, provision role | Requester self-granting privileges |
+| Policy changes | Author, review, deploy | Pushing overly broad permit rules to production alone |
+| Software delivery | Write code, review, release | Bypassing independent review on sensitive changes |
+| Data export | Request export, approve, download | Extracting data beyond approved purpose |
+| Audit | Execute transaction, reconcile, delete logs | Concealing one's own mutations |
 
-**Authentication khác SoD.** Đăng nhập hợp lệ và xác thực MFA chứng minh người đang hành động (trong phạm vi bảo đảm của phương pháp xác thực); hai lần MFA của một người không tạo thành hai người phê duyệt độc lập.
+**Authentication differs from SoD.** Valid login and MFA verify who is acting (within the method's assurance guarantees); one person completing MFA twice does not make two independent approvers.
 
-**Least privilege cũng khác SoD.** Least privilege giảm tập quyền mỗi người được giữ; SoD kiểm soát các tổ hợp quyền và chuỗi hành động nguy hiểm ngay cả khi từng quyền riêng lẻ đều có lý do nghiệp vụ.
+**Least privilege also differs from SoD.** Least privilege minimizes each person's permission set; SoD governs toxic combinations and sequences of actions even when each individual permission is justified.
 
-## 3. Ba mô hình SoD cần phân biệt
+## 3. Three SoD models to distinguish
 
 ### 3.1. Static Separation of Duties (SSD)
 
-SSD cấm một subject được **gán đồng thời** những role hoặc quyền có xung đột trong cùng phạm vi.
+SSD prohibits a subject from being **simultaneously assigned** conflicting roles or permissions within the same scope.
 
 ```text
-Quy tắc SSD:
-Trong cùng tenant, một người không đồng thời giữ
+SSD Rule:
+Within the same tenant, one person cannot simultaneously hold
   payment_creator
-và
+and
   payment_reconciler
-nếu hai vai trò có thể tự tạo và tự che giấu giao dịch.
+if the two roles could create and conceal a transaction.
 ```
 
-Quy tắc này được đánh giá khi tạo role assignment, khi thêm group, khi role hierarchy thay đổi và trong đợt access review. Không chỉ kiểm tra hai role được gán trực tiếp: một role cao hơn có thể **kế thừa** cả hai permission bị xung đột.
+This rule is evaluated during role assignment, group addition, role-hierarchy changes, and access reviews. Check more than directly assigned role names: a higher role may **inherit** both conflicting permissions.
 
-SSD phù hợp với những trách nhiệm mang tính cấu trúc, nhưng đôi khi gây cản trở nếu một chuyên viên hợp pháp cần tạo giao dịch A và phê duyệt giao dịch B.
+SSD suits structural separations, though it can be restrictive when a legitimate specialist needs to create transaction A and approve transaction B.
 
 ### 3.2. Dynamic Separation of Duties (DSD)
 
-DSD cho phép một người có nhiều vai trò nhưng **không được kích hoạt đồng thời** những role xung đột trong một phiên hoặc bối cảnh làm việc.
+DSD lets one person hold multiple roles yet **prohibits activating conflicting roles simultaneously** within a single session or working context.
 
 ```text
-User được gán: requester, approver
-Session 1: chỉ kích hoạt requester
-Session 2: chỉ kích hoạt approver
+User assigned: requester, approver
+Session 1: activates requester only
+Session 2: activates approver only
 ```
 
-DSD cần được thực thi ở server. Client gửi danh sách `activeRoles` không thể là chứng cứ đủ để cấp quyền. Phải làm rõ việc kích hoạt vai trò trong nhiều session đồng thời; nếu user tạo giao dịch ở session 1 rồi duyệt ở session 2, **DSD theo phiên đơn thuần chưa ngăn được self-approval**.
+DSD must be enforced server-side. Client-sent `activeRoles` lists are never sufficient authorization proof. Address multi-session activation explicitly: if a user creates a transaction in session 1 and approves it in session 2, **session-level DSD alone fails to stop self-approval**.
 
-### 3.3. History-based hoặc workflow-based SoD
+### 3.3. History-based or workflow-based SoD
 
-Hình thức này xem **lịch sử trên một đối tượng cụ thể**. Một người có thể được tạo và duyệt những giao dịch khác nhau, nhưng không được làm cả hai trên **cùng giao dịch**.
+This model inspects **history on a specific object**. One person may create and approve different transactions, yet never perform both on **the same transaction**.
 
 ```text
 canApprove(refund, actor) =
   hasPermission(actor, "refunds:approve")
   AND actor.id != refund.createdBy
-  AND actor.id chưa nằm trong các approver của refund này
+  AND actor.id not already among approvers of this refund
   AND refund.status == "submitted"
-  AND các điều kiện tenant, object, context đều hợp lệ
+  AND all tenant, object, context conditions hold
 ```
 
-Một số tổ chức còn áp dụng **temporal SoD**: chẳng hạn người vừa thay đổi thông tin người thụ hưởng không được duyệt khoản chi dùng thông tin đó trong khoảng thời gian nhất định. Quy tắc này dựa trên dấu vết thao tác và mốc thời gian đã xác minh.
+Some organizations also apply **temporal SoD**: for instance, someone who just edited beneficiary details cannot approve a disbursement using those details within a cooldown window. This relies on verified action trails and trusted timestamps.
 
-| Hình thức | Đánh giá lúc nào? | Điểm mạnh | Giới hạn |
+| Model | When evaluated? | Strength | Limitation |
 |---|---|---|---|
-| SSD | Gán role/grant | Ngăn xung đột từ đầu | Có thể quá cứng với nhiệm vụ linh hoạt |
-| DSD | Kích hoạt role/phiên | Linh hoạt, giảm đồng thời quyền | Có thể bị lách qua nhiều phiên nếu không gắn giao dịch |
-| Workflow SoD | Mỗi bước của một resource | Ngăn self-approval cụ thể | Cần lịch sử bất biến và transaction |
-| Temporal SoD | Dựa vào thời gian/hành động trước | Giảm xung đột sau sửa dữ liệu | Cần nguồn thời gian và audit đáng tin |
+| SSD | Role/grant assignment | Prevents conflicts upfront | Can be rigid for flexible duties |
+| DSD | Role/session activation | Flexible, limits concurrent active rights | Bypassable across sessions unless bound to transactions |
+| Workflow SoD | Each step on a resource | Prevents specific self-approval | Requires immutable history and transactions |
+| Temporal SoD | Based on elapsed time / prior action | Reduces post-edit conflicts | Needs trusted clock and audit trail |
 
-Một hệ thống rủi ro cao có thể dùng đồng thời nhiều hình thức.
+High-risk systems often combine multiple models simultaneously.
 
-## 4. Maker–checker và nguyên tắc bốn mắt
+## 4. Maker–checker and the four-eyes principle
 
-**Maker** tạo hoặc đề xuất giao dịch. **Checker** kiểm tra và phê duyệt độc lập. Worker hoặc executor có thể là bên thứ ba thực thi sau phê duyệt.
+**Maker** creates or proposes a transaction. **Checker** inspects and independently approves it. A worker or executor may be a third party acting post-approval.
 
-- **Four-eyes principle** thường yêu cầu ít nhất một checker độc lập khác maker.
-- **Dual control** có thể yêu cầu hai principal cùng tham gia một thao tác nhạy cảm theo giao thức xác định.
-- **Quorum approval** yêu cầu một số phê duyệt hợp lệ, ví dụ hai checker khác nhau trong ba người được ủy quyền.
-- **Approval chain** có thể yêu cầu các cấp vai trò khác nhau; không chỉ số lượng người.
+- **Four-eyes principle** typically requires at least one independent checker distinct from the maker.
+- **Dual control** may require two principals jointly participating in a sensitive operation per protocol.
+- **Quorum approval** requires a threshold of valid approvals, such as two distinct checkers out of three authorized reviewers.
+- **Approval chain** may mandate specific role tiers, not merely headcount.
 
-Ví dụ minh họa trong tenant A:
+Illustrative example in tenant A:
 
-| Số tiền hoàn | Điều kiện phê duyệt được đề xuất |
+| Refund amount | Proposed approval condition |
 |---|---|
-| Dưới 5 triệu VND | Một checker khác maker |
-| Từ 5 triệu đến dưới 50 triệu VND | Hai checker độc lập, khác maker |
-| Từ 50 triệu VND trở lên | Hai checker và bước quản trị rủi ro bổ sung |
+| Under 5 million VND | One checker distinct from maker |
+| 5 million to under 50 million VND | Two independent checkers, distinct from maker |
+| 50 million VND and above | Two checkers plus an additional risk-governance step |
 
-Các ngưỡng chỉ để học thiết kế policy; không phải tiêu chuẩn pháp lý hay quy định chung.
+These thresholds are solely for policy-design study, not legal or universal standards.
 
-### 4.1. Đếm người độc lập, không đếm lần nhấn nút
+### 4.1. Count independent humans, not button clicks
 
-| Maker | Approval 1 | Approval 2 | Có đủ hai checker độc lập? |
+| Maker | Approval 1 | Approval 2 | Sufficient for two independent checkers? |
 |---|---|---|---|
-| An | Bình | Chi | Có thể, nếu cả hai đủ quyền |
-| An | Bình | Bình | Không |
-| An | An | Chi | Không; approval của maker không hợp lệ |
-| An | Bình | Tài khoản thứ hai cũng thuộc Bình | Không nếu yêu cầu hai người thật |
-| An | Bình | Worker ký thay Bình | Không tự tạo ra checker độc lập |
-| An | Bình | Người được Bình ủy nhiệm | Phụ thuộc quy tắc independence/delegation đã phê duyệt |
+| An | Binh | Chi | Potentially, if both hold proper permissions |
+| An | Binh | Binh | No |
+| An | An | Chi | No; maker's approval is invalid |
+| An | Binh | Second account also owned by Binh | No if two real people are required |
+| An | Binh | Worker signing on Binh's behalf | Does not create an independent checker |
+| An | Binh | Delegate authorized by Binh | Depends on approved independence/delegation rules |
 
-**ID tài khoản khác nhau chưa chắc là hai người độc lập.** Hệ thống có thể cần identity linking và dữ liệu tổ chức đáng tin cậy nếu chính sách yêu cầu tách theo người thật, bộ phận hoặc quan hệ lợi ích. Chỉ thu thập thuộc tính thật sự cần cho kiểm soát.
+**Distinct account IDs do not guarantee two independent people.** Systems may need identity linking and trusted org data if policy requires separation by real human, department, or conflict of interest. Collect only attributes strictly necessary for enforcement.
 
-### 4.2. Quorum không thay cho phân quyền
+### 4.2. Quorum does not replace authorization
 
-Hai người tự nhận mình là checker không đủ. Mỗi approval còn phải kiểm tra permission, tenant, phạm vi resource, trạng thái actor, MFA/approval context nếu có, và phiên bản nội dung được duyệt. Nếu một checker thiếu `refunds:approve`, approval của họ không hợp lệ.
+Two people claiming to be checkers is not enough. Every approval must also verify permission, tenant, resource scope, actor status, MFA/approval context if applicable, and the approved content version. If a checker lacks `refunds:approve`, their approval is invalid.
 
-## 5. Mô hình SoD theo subject–action–resource–context
+## 5. Modeling SoD with subject–action–resource–context
 
-Một yêu cầu phê duyệt minh họa:
+An illustrative approval request:
 
 ```json
 {
@@ -159,112 +159,112 @@ Một yêu cầu phê duyệt minh họa:
 }
 ```
 
-| Thành phần | Điều phải kiểm tra | Nguồn đáng tin |
+| Component | What to check | Trusted source |
 |---|---|---|
-| **Subject** | ID ổn định, active membership, quyền hiệu lực | Identity và entitlement store |
-| **Action** | Create/approve/execute/role grant | Mapping endpoint phía server |
-| **Resource** | Tenant, maker, amount, version, trạng thái | Database workflow |
-| **History** | Các approver, người sửa nội dung, người thực thi | Event/audit/workflow store |
-| **Context** | MFA, thời gian, purpose, incident, delegation | Session/approval provider đáng tin |
-| **Obligation** | Audit, quorum, expiration, thông báo | Chính sách và service thực thi |
+| **Subject** | Stable ID, active membership, effective permissions | Identity and entitlement stores |
+| **Action** | Create/approve/execute/role grant | Server-side endpoint mapping |
+| **Resource** | Tenant, maker, amount, version, status | Workflow database |
+| **History** | Prior approvers, editors, executors | Event/audit/workflow store |
+| **Context** | MFA, time, purpose, incident, delegation | Trusted session/approval providers |
+| **Obligation** | Audit, quorum, expiration, notifications | Policy and enforcing service |
 
-Không dùng `subjectId` từ body để xác định checker. Server phải lấy actor từ danh tính đã xác thực. Tương tự, không tin `approved: true`, `tenantId` hoặc `role` do client tự khai như bằng chứng quyền.
+Never use `subjectId` from the request body to identify the checker. The server must resolve the actor from verified authentication. Similarly, never trust client-declared `approved: true`, `tenantId`, or `role` as authorization proof.
 
-### 5.1. Chính sách quyền và chính sách SoD phải kết hợp
+### 5.1. Authorization policy and SoD policy must combine
 
 ```text
-ALLOW approve nếu:
-    identity và token hợp lệ
-AND actor còn hoạt động
-AND actor có refunds:approve trong đúng tenant
-AND actor có quyền trên refund cụ thể
-AND refund đang chờ phê duyệt
-AND actor khác maker
-AND actor chưa tạo approval hợp lệ trên phiên bản này
-AND context/điều kiện bổ sung được thỏa
-AND không có deny rule bắt buộc
+ALLOW approve if:
+    identity and token are valid
+AND actor is active
+AND actor holds refunds:approve in exact tenant
+AND actor is authorized for the specific refund
+AND refund is pending approval
+AND actor differs from maker
+AND actor has not already approved this version
+AND context/additional conditions hold
+AND no mandatory deny rule applies
 ```
 
-SoD không phải một nhánh `OR` tách rời có thể cho qua toàn bộ kiểm tra tenant/ACL. Trong các policy engine có nhiều rule, thuật toán tổng hợp allow/deny phải được xác nhận và kiểm thử đúng ngữ nghĩa engine đang dùng.
+SoD is not a standalone `OR` branch bypassing tenant/ACL checks. In multi-rule policy engines, verify and test the exact allow/deny combining algorithm used by your engine.
 
-## 6. Role hierarchy, group và phạm vi tenant
+## 6. Role hierarchies, groups, and tenant scopes
 
-### 6.1. Xung đột quyền gián tiếp
+### 6.1. Indirect permission conflicts
 
-Giả sử SSD cấm role `maker` và `checker`. Một role `finance_manager` kế thừa cả hai permission có thể vi phạm SSD dù user chỉ được gán một tên role. Kiểm soát phải tính **effective permissions**, bao gồm role hierarchy, group membership, grant trực tiếp và grant tạm thời.
+Suppose SSD prohibits holding `maker` and `checker`. A `finance_manager` role inheriting both permissions violates SSD even though the user was assigned only one role name. Controls must compute **effective permissions**, including role hierarchies, group memberships, direct grants, and temporary grants.
 
-| Nguồn quyền | Đường tạo xung đột | Kiểm soát |
+| Permission source | Conflict path | Control |
 |---|---|---|
-| Gán hai role trực tiếp | Maker + checker | Kiểm tra SSD khi gán |
-| Role kế thừa | Manager có cả create/approve | Kiểm tra effective permissions |
-| Group membership | Group A và B cấp quyền xung đột | Kiểm tra khi đồng bộ group |
-| Direct permission | Grant riêng bỏ qua kiểm tra role | Dùng chung conflict policy |
-| Delegation | Maker được ủy quyền của checker | Kiểm tra actor và principal được đại diện |
-| Temporary elevation | Quyền 30 phút tạo xung đột SSD | Kiểm tra khi cấp, kích hoạt và gia hạn |
-| Service account | Job dùng quyền rộng để tự phê duyệt | Giới hạn nhiệm vụ và authorization nghiệp vụ |
+| Assigning two direct roles | Maker + checker | Check SSD at assignment |
+| Inherited role | Manager holds both create/approve | Check effective permissions |
+| Group membership | Groups A and B grant conflicting rights | Check during group sync |
+| Direct permission | Ad-hoc grant bypasses role check | Share unified conflict policy |
+| Delegation | Maker receives checker's delegation | Check both actor and represented principal |
+| Temporary elevation | 30-minute privilege creates SSD conflict | Check at grant, activation, and renewal |
+| Service account | Job uses broad rights to self-approve | Scope duties and business authorization |
 
 ### 6.2. Multi-tenant SoD
 
-User có thể giữ role maker trong tenant A và checker trong tenant B. Không tự động coi hai role thuộc hai tenant là xung đột; phải xem **phạm vi chính sách**. Nhưng user không được dùng quyền checker của tenant B để duyệt refund tenant A.
+A user may hold `maker` in tenant A and `checker` in tenant B. Do not automatically treat roles in two separate tenants as conflicting; check **policy scope**. However, the user must never use tenant B's checker rights to approve tenant A's refund.
 
-Mỗi request cần xác minh active tenant, membership/permission ở tenant đó và tenant thực của resource. Với giao dịch liên tenant có chia sẻ/ủy quyền hợp lệ, policy phải định nghĩa rõ bên nào được phê duyệt; không dựa vào một header tùy ý do client gửi.
+Every request must verify the active tenant, membership/permissions in that tenant, and the resource's real tenant. For legitimate shared/delegated cross-tenant transactions, policy must define who may approve; never rely on an arbitrary client-sent header.
 
-### 6.3. Platform admin không mặc nhiên được miễn SoD
+### 6.3. Platform admins are not inherently exempt from SoD
 
-Role vận hành toàn nền tảng có thể có quyền kỹ thuật nhưng vẫn cần phê duyệt độc lập khi sửa policy, cấp đặc quyền hoặc xuất dữ liệu khách hàng. Nếu có ngoại lệ, ngoại lệ phải được thiết kế, ghi thời hạn, phạm vi, lý do và audit; tránh điều kiện chung `if isAdmin then allow`.
+Platform-wide operational roles may carry technical access yet still require independent approval to edit policies, grant privileges, or export customer data. Any exception must be explicitly designed, time-bounded, scoped, justified, and audited—never `if isAdmin then allow`.
 
-## 7. Workflow state machine và nội dung đã được duyệt
+## 7. Workflow state machine and approved content
 
 ```mermaid
 flowchart TD
-    A[Draft] --> B[Submitted - khóa phiên bản nội dung]
-    B --> C{Checker độc lập và đủ quyền?}
-    C -->|Không| X[Deny và audit]
-    C -->|Có| D[Approval gắn request/version]
-    D --> E{Đủ quorum độc lập?}
-    E -->|Chưa| B
-    E -->|Đủ| F[Approved]
-    F --> G{Worker còn quyền/grant và đúng version?}
-    G -->|Không| Y[Block, yêu cầu review lại]
-    G -->|Có| H[Executing]
-    H --> I[Executed và audit]
+    A[Draft] --> B[Submitted - lock content version]
+    B --> C{Independent & authorized checker?}
+    C -->|No| X[Deny and audit]
+    C -->|Yes| D[Record approval bound to request/version]
+    D --> E{Independent quorum met?}
+    E -->|Not yet| B
+    E -->|Met| F[Approved]
+    F --> G{Worker still authorized & version matches?}
+    G -->|No| Y[Block, require re-review]
+    G -->|Yes| H[Executing]
+    H --> I[Executed and audited]
     B --> J[Cancelled]
 ```
 
-Ví dụ các transition:
+Example transitions:
 
-| Từ trạng thái | Action | Điều kiện | Sang trạng thái |
+| From state | Action | Condition | To state |
 |---|---|---|---|
-| Draft | Submit | Maker có quyền, dữ liệu hợp lệ | Submitted |
-| Submitted | Approve | Checker khác maker, đúng tenant/ACL, version | Submitted hoặc Approved |
-| Submitted | Edit | Actor được phép sửa | Draft phiên bản mới, hủy approval trước |
-| Approved | Execute | Quorum còn hiệu lực, nội dung/version không đổi | Executing |
-| Executing | Complete | Giao dịch ngoài thành công và idempotent | Executed |
-| Approved | Change beneficiary | Không được đổi âm thầm | Quay lại kiểm tra và phê duyệt |
-| Executed | Approve/Edit | Không hợp lệ | Deny |
+| Draft | Submit | Maker authorized, valid data | Submitted |
+| Submitted | Approve | Checker ≠ maker, valid tenant/ACL, version | Submitted or Approved |
+| Submitted | Edit | Authorized actor edits | New Draft version, void prior approvals |
+| Approved | Execute | Quorum still valid, content/version unchanged | Executing |
+| Executing | Complete | External transaction succeeds idempotently | Executed |
+| Approved | Change beneficiary | Cannot edit silently | Return to inspection and re-approval |
+| Executed | Approve/Edit | Invalid | Deny |
 
-### 7.1. Ngăn sửa dữ liệu sau phê duyệt
+### 7.1. Preventing post-approval data tampering
 
-Nếu checker duyệt 2 triệu cho beneficiary X, maker không được thay thành 200 triệu cho beneficiary Y rồi giữ trạng thái approved.
+If a checker approves 2 million for beneficiary X, the maker must not be able to change it to 200 million for beneficiary Y while keeping `approved` status.
 
-Cách bảo vệ:
+Protections:
 
-1. Mọi trường có ý nghĩa nghiệp vụ được lưu cùng request version.
-2. Khi submit, server tạo snapshot hoặc digest từ payload đã chuẩn hóa.
-3. Approval tham chiếu đúng request ID, version và digest/snapshot.
-4. Thay amount, beneficiary hoặc điều kiện quan trọng làm tăng version và vô hiệu hóa approval cũ.
-5. Worker so khớp version/digest trước khi thực thi; mismatched thì từ chối.
-6. Ghi audit lịch sử sửa đổi và version được duyệt.
+1. Store all business-significant fields with a request version.
+2. Upon submission, have the server compute a snapshot or digest from canonicalized payload data.
+3. Approvals reference exact request ID, version, and digest/snapshot.
+4. Altering amount, beneficiary, or critical conditions increments the version and invalidates prior approvals.
+5. Workers verify version/digest before execution; reject mismatches.
+6. Audit revision history and approved versions.
 
-Digest do server tính từ một biểu diễn chuẩn xác; không chấp nhận digest do client cung cấp làm bằng chứng độc lập. Số tiền cần kiểu chính xác, tránh lỗi floating-point trong phép tính tài chính.
+Digests must be computed server-side from a canonical representation; never accept a client-supplied digest as independent proof. Monetary amounts need exact integer/decimal types to avoid floating-point errors.
 
-### 7.2. Thời hạn và thu hồi approval
+### 7.2. Approval expiration and revocation
 
-Approval có thể hết hạn hoặc bị thu hồi. Chính sách cần nêu liệu approval đã hợp lệ tại thời điểm duyệt có còn hiệu lực khi quyền checker bị thu hồi trước lúc execute hay không. Không có quy tắc duy nhất cho mọi doanh nghiệp; quan trọng là xác định mô hình nhất quán và test đúng quy định. Boolean `approved=true` không chứa actor, timestamp hay version thường không đủ chứng minh SoD.
+Approvals may expire or be revoked. Policy must specify whether an approval valid at decision time stays valid if the checker's permissions are revoked before execution. There is no single rule for every business; define a consistent model and test it accordingly. A boolean `approved=true` lacking actor, timestamp, or version rarely proves SoD.
 
-## 8. TypeScript: policy SoD có kiểu và fail-closed
+## 8. TypeScript: Typed, fail-closed SoD policy
 
-Đây là ví dụ logic policy độc lập, không phải một framework hoàn chỉnh. Input về actor, resource và approval phải được server tải từ nguồn tin cậy.
+This is standalone policy-logic example code, not a full framework. Inputs for actor, resource, and approvals must be loaded server-side from trusted sources.
 
 ```ts
 type Permission =
@@ -373,11 +373,11 @@ function independentApprovalCount(
 }
 ```
 
-**Giới hạn mô hình:** hàm trên mới kiểm tra độc lập theo actor ID. Nếu cần phân biệt con người thật hoặc bộ phận, phải thêm relationship/conflict checks. Quyền trên object/ACL phải được xác minh trước khi áp dụng hàm; việc chỉ có đúng tenant không đủ. Ngưỡng 5 triệu là giả định minh họa, cần lấy từ policy version thực tế. `mfaFresh` phải do server xác minh, không phải boolean từ request body.
+**Model limitations:** this function checks independence by actor ID only. If real-person or department separation is required, add relationship/conflict checks. Object/ACL permissions must also be verified before applying this function; matching tenant alone is insufficient. The 5-million threshold is illustrative and should come from active policy versions. `mfaFresh` must be server-verified, not a request-body boolean.
 
-### 8.1. Quy tắc hành động được xác định trên server
+### 8.1. Action rules determined on the server
 
-API không được tin payload như:
+APIs must not trust payloads like:
 
 ```json
 {
@@ -387,13 +387,13 @@ API không được tin payload như:
 }
 ```
 
-Một client có thể tự ghi dữ liệu đó. Server xác định actor từ session/token đã xác minh, truy vấn permission, tenant, lịch sử approval và trạng thái refund, rồi mới ghi approval nếu mọi điều kiện đúng.
+A client can fabricate that payload. The server identifies the actor from verified session/token data, queries permissions, tenant, approval history, and refund state, and records the approval only when every check passes.
 
-## 9. Transaction, unique constraints và chống race condition
+## 9. Transactions, unique constraints, and race prevention
 
-Hai request cùng actor gửi đồng thời có thể cùng đọc “chưa được phê duyệt” rồi cả hai ghi approval. Nếu hệ thống đếm row, một người có thể được tính thành hai checker.
+Two concurrent requests from the same actor could both read "not yet approved" and both insert approvals. If the system counts rows naively, one person could count as two checkers.
 
-### 9.1. Schema ví dụ PostgreSQL
+### 9.1. PostgreSQL example schema
 
 ```sql
 CREATE TABLE refund_requests (
@@ -422,9 +422,9 @@ CREATE TABLE refund_approvals (
 );
 ```
 
-Unique constraint chống **hai approval của cùng actor trên cùng request-version** ở database; nó không tự biết actor là maker hay đủ role. Những ràng buộc nghiệp vụ đó phải có trong policy/service. Nếu workflow cho phép thu hồi và duyệt lại, cần mô hình lịch sử/revision phù hợp thay vì xóa dấu vết audit.
+The unique constraint prevents **two approvals from the same actor on the same request version** at the database layer; it does not inherently know whether the actor is the maker or holds the right role. Those business rules belong in policy/service logic. If workflows support revoking and re-approving, model history/revisions cleanly instead of deleting audit traces.
 
-### 9.2. Pseudocode cho transaction
+### 9.2. Transaction pseudocode
 
 ```ts
 async function approveRefund(
@@ -439,7 +439,7 @@ async function approveRefund(
     );
     if (!actor) throw new HttpError(403, "Forbidden");
 
-    // SELECT ... FOR UPDATE; tenant bắt buộc ở predicate.
+    // SELECT ... FOR UPDATE; tenant predicate is mandatory.
     const refund = await loadRefundForUpdate(
       tx, requestedTenantId, refundId
     );
@@ -482,103 +482,103 @@ async function approveRefund(
 }
 ```
 
-Trong hệ thống thật cần khóa/transaction isolation, xử lý conflict unique và version rõ ràng. Nếu entitlement hoặc approval provider nằm ngoài database, transaction không tự bảo đảm dữ liệu nguồn còn hiệu lực; cần thiết kế consistency và revalidation phù hợp. Audit quyết định bị từ chối cần ghi ngoài transaction bị rollback nếu tổ chức yêu cầu lưu deny events. Worker thực thi tiền có thể cần transactional outbox và idempotency để không gửi lệnh lặp.
+Production systems need explicit locking/transaction isolation and unique/version conflict handling. If entitlement or approval providers live outside the database, local transactions do not automatically guarantee source data stays valid; design consistency and revalidation accordingly. Denied-decision audits must be written outside rolled-back transactions if policy requires logging denials. Payout workers may need transactional outboxes and idempotency to avoid duplicate disbursements.
 
-### 9.3. Quorum dựa trên actor độc lập
+### 9.3. Quorum based on independent actors
 
-Không dùng số lần gọi API làm số phiếu. Cần đếm distinct eligible principals trên **cùng version**, không bị revoke, chưa hết hạn, không phải maker và đủ các điều kiện conflict-of-interest. Với trường hợp yêu cầu 2/3 hoặc một checker thuộc bộ phận kiểm toán, đếm distinct actor chỉ là bước đầu.
+Never use API call counts as vote counts. Count distinct eligible principals on the **exact same version**, unrevoked, unexpired, distinct from maker, and satisfying conflict-of-interest rules. When policies require 2-of-3 or an auditor sign-off, counting distinct actors is only the first step.
 
-## 10. TOCTOU: quyền và dữ liệu thay đổi trước khi thực thi
+## 10. TOCTOU: Permissions or data changing before execution
 
-**Time-of-check/time-of-use** xảy ra khi điều kiện quyền thay đổi giữa thời điểm phê duyệt và thời điểm hành động thực tế.
+**Time-of-check/time-of-use** occurs when authorization conditions change between approval and execution.
 
 ```text
-10:00 An tạo refund R27, 2 triệu VND, beneficiary X
-10:03 Bình duyệt R27, version 2
-10:04 An thay beneficiary thành Y mà không tăng version
-10:05 Worker thực thi theo dữ liệu mới
+10:00 An creates refund R27, 2 million VND, beneficiary X
+10:03 Binh approves R27, version 2
+10:04 An edits beneficiary to Y without bumping version
+10:05 Worker executes using the modified data
 ```
 
-Để ngăn:
+To prevent this:
 
-- Sau submit, không cho sửa trường nhạy cảm; hoặc sửa thì tạo version mới và hủy approval cũ.
-- Approval phải tham chiếu version/digest đã được server xác nhận.
-- Worker kiểm tra lại state, tenant, phạm vi, version, quorum và hiệu lực approval.
-- Transition sang executing phải atomic; không cho hai worker thực thi một refund hai lần.
-- Sử dụng idempotency key có phạm vi tenant/request/version cho lệnh bên ngoài.
-- Liên kết actor nghiệp vụ, checker và executor trong audit.
+- Post-submission, block editing sensitive fields—or force edits to create a new version and void prior approvals.
+- Approvals must reference a server-verified version/digest.
+- Workers re-verify state, tenant, scope, version, quorum, and approval validity.
+- Transitioning to `executing` must be atomic so two workers never execute one refund twice.
+- Use idempotency keys scoped by tenant/request/version for external calls.
+- Link business actor, checkers, and executor in audit logs.
 
-ServiceAccount của worker có thể có quyền kỹ thuật truy cập database, nhưng **không là một checker độc lập** và không được bỏ qua ủy quyền nghiệp vụ của job. Job cần mang reference tới grant có scope/thời hạn hoặc phải được re-authorize khi thực thi.
+A worker's `ServiceAccount` may have technical database privileges, yet **is not an independent checker** and must not bypass job business authorization. Jobs must carry references to scoped/time-bounded grants or be re-authorized at execution time.
 
-## 11. Delegation và conflict of interest
+## 11. Delegation and conflict of interest
 
-**Delegation** cho phép một principal thực hiện một số nhiệm vụ thay mặt principal khác, trong giới hạn đã phê duyệt. Điều này tạo nguy cơ SoD: người tạo có thể nhận ủy nhiệm từ checker, hoặc hai approver thực chất là cùng một principal.
+**Delegation** lets one principal perform tasks on behalf of another within approved limits. This introduces SoD hazards: a maker might receive delegation from a checker, or two approvers might effectively represent the same principal.
 
-Một bản ghi delegation nên có:
+A delegation record should include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Delegator | Principal cấp ủy nhiệm |
-| Delegatee | Principal nhận ủy nhiệm |
-| Tenant | Phạm vi tenant |
-| Actions/resources | Những quyền cụ thể được ủy nhiệm |
-| Start/expiry | Thời gian hiệu lực |
-| ApprovedBy | Người duyệt độc lập khi cần |
-| RevokedAt | Trạng thái thu hồi |
-| Reason/policyVersion | Lý do và policy áp dụng |
+| Delegator | Principal granting delegation |
+| Delegatee | Principal receiving delegation |
+| Tenant | Tenant scope |
+| Actions/resources | Specific delegated permissions |
+| Start/expiry | Effective time window |
+| ApprovedBy | Independent approver when required |
+| RevokedAt | Revocation state |
+| Reason/policyVersion | Rationale and governing policy |
 
-Các quy tắc nên đánh giá:
+Rules to evaluate:
 
-- Không ủy nhiệm vượt quyền hiện có của delegator hoặc sang tenant khác.
-- Không cho maker tự trở thành checker qua delegation.
-- Khi delegatee phê duyệt, audit cả **actor thật** và **người được đại diện**.
-- Nếu checker khác nhưng cùng principal được đại diện, không tự đếm thành hai checker độc lập.
-- Kiểm tra conflict-of-interest theo những thuộc tính tổ chức đã được quy định; không suy đoán quan hệ cá nhân.
-- Thu hồi quyền gốc có thể làm delegation mất hiệu lực theo mô hình quyền đã chọn.
+- Never delegate above the delegator's current permissions or across tenants.
+- Never allow a maker to become checker via delegation.
+- When a delegatee approves, audit both the **real actor** and the **represented principal**.
+- If two different actors represent the same underlying principal, do not count them as two independent checkers.
+- Check conflicts of interest using defined organizational attributes; never guess personal relationships.
+- Revoking underlying source permissions may invalidate delegations under the chosen authorization model.
 
-### 11.1. Độc lập theo cá nhân hoặc tổ chức
+### 11.1. Individual vs. organizational independence
 
-Hai tài khoản thuộc cùng một người có thể cùng thỏa phép so `actorId !== makerId` nhưng không bảo đảm tính độc lập. Với giao dịch nhạy cảm, cần quản trị vòng đời identity và liên kết tài khoản nếu có hai tài khoản làm việc. Một số tổ chức còn yêu cầu approver thuộc bộ phận khác, nhưng phải quy định rõ và dùng dữ liệu đủ tin cậy.
+Two accounts owned by one human can both pass `actorId !== makerId` without achieving real independence. For sensitive transactions, manage identity lifecycle and account linking when someone holds two work accounts. Some organizations also require approvers from a separate department, which must be defined clearly using trusted data.
 
-## 12. Break-glass và quyền tạm thời
+## 12. Break-glass and temporary privileges
 
-Trong sự cố, có thể không đủ người phê duyệt. **Break-glass** là ngoại lệ có kiểm soát và được định nghĩa trước, không phải nhánh `if emergency then allow all`.
+During emergencies, sufficient approvers may be unavailable. **Break-glass** is a pre-defined controlled exception, not an `if emergency then allow all` branch.
 
-Một đường khẩn cấp hợp lệ nên quy định:
+A valid emergency path should specify:
 
-1. Ai có thể yêu cầu và kích hoạt quyền khẩn cấp.
-2. Lý do/incident ID và phạm vi action, tenant, resource.
-3. MFA hoặc xác minh bổ sung khi khả thi.
-4. Thời hạn ngắn, giới hạn số lần thực thi và điều kiện thu hồi.
-5. Audit bền vững, cảnh báo tức thì cho người giám sát độc lập.
-6. Review sau sự kiện và xác nhận đã thu hồi grant, token/cache liên quan.
-7. Không được tắt audit hoặc mở quyền toàn nền tảng ngoài phạm vi incident.
+1. Who may request and activate emergency permissions.
+2. Justification/incident ID and action, tenant, and resource scope.
+3. MFA or additional verification where feasible.
+4. Short TTL, execution limits, and revocation conditions.
+5. Durable auditing and immediate alerts to independent monitors.
+6. Post-incident review and verification that related grants and tokens/caches are revoked.
+7. No disabling auditing or opening platform-wide access beyond incident scope.
 
-Grant tạm thời cũng có thể vi phạm SSD: một người đang giữ role maker có thể nhận checker trong 15 phút. Phải kiểm tra xung đột **ngay khi cấp**, không đợi đến lúc role hết hạn. Cached allow không được tồn tại quá hạn grant hoặc quá điều kiện phê duyệt.
+Temporary grants can also violate SSD: someone holding `maker` could receive `checker` for 15 minutes. Check conflicts **at grant time**, without waiting for the role to expire. Cached allows must never outlive grant expiry or approval conditions.
 
-## 13. Governance cho chính chính sách SoD
+## 13. Governance for SoD policies themselves
 
-Nếu cùng một kỹ sư có thể viết, tự duyệt và triển khai policy xóa ràng buộc SoD, quy trình quản trị policy cũng mất kiểm soát.
+If the same engineer can author, self-approve, and deploy a policy removing SoD checks, policy governance itself breaks down.
 
-| Giai đoạn | Người chịu trách nhiệm | Bằng chứng |
+| Stage | Accountable party | Evidence |
 |---|---|---|
-| Đề xuất | Owner nghiệp vụ mô tả rủi ro | Ticket, risk analysis |
-| Thiết kế | Security/architect định nghĩa conflict matrix | Policy specification |
-| Hiện thực | Engineer viết rule/test | Diff, test matrix |
-| Review | Reviewer độc lập | Approval record |
-| Triển khai | Release owner áp artifact đã duyệt | Version, digest, rollout log |
-| Theo dõi | Ops/security xem quyết định và lỗi | Metrics, audit |
-| Rà soát | Owner kiểm tra role/grant và exception | Access recertification |
+| Propose | Business owner describes risk | Ticket, risk analysis |
+| Design | Security/architect defines conflict matrix | Policy specification |
+| Implement | Engineer writes rules/tests | Diff, test matrix |
+| Review | Independent reviewer | Approval record |
+| Deploy | Release owner applies approved artifact | Version, digest, rollout log |
+| Monitor | Ops/security review decisions and errors | Metrics, audit |
+| Recertify | Owner inspects roles/grants and exceptions | Access recertification |
 
-Một thay đổi policy có thể mở rộng tập request `allow` mà không cấp role mới. Review cần so sánh các trường hợp allow/deny trước–sau, đặc biệt maker tự duyệt, cross-tenant và cách xử lý approval cũ.
+A policy edit can expand the `allow` set without granting any new roles. Reviews must compare before/after allow/deny outcomes—especially maker self-approval, cross-tenant behavior, and handling of pending approvals.
 
-### 13.1. Metrics vận hành
+### 13.1. Operational metrics
 
-Theo dõi xung đột SSD khi cấp role, số self-approval bị deny, quorum chưa đủ, approval hết hạn, break-glass đang hiệu lực/quá hạn, p95 thời gian phê duyệt và các workflow thiếu audit. Nếu phê duyệt quá chậm, điều chỉnh năng lực checker hoặc delegation an toàn; không tự tắt SoD để cải thiện throughput.
+Track SSD conflicts at role assignment, denied self-approvals, unmet quorums, expired approvals, active/overdue break-glass grants, p95 approval latency, and workflows missing audit. If approvals are too slow, increase checker capacity or safe delegation—never turn off SoD to boost throughput.
 
-## 14. Audit chứng minh người tạo, duyệt và thực thi
+## 14. Audits proving maker, checker, and executor
 
-Một audit event cần cho phép truy vết identity thật, tenant, action, resource, version, quyết định và kết quả. Ví dụ:
+An audit event must trace real identity, tenant, action, resource, version, decision, and outcome. Example:
 
 ```json
 {
@@ -596,58 +596,58 @@ Một audit event cần cho phép truy vết identity thật, tenant, action, re
 }
 ```
 
-Tách **authorization decision** khỏi **workflow transition** và **side effect**:
+Separate **authorization decisions** from **workflow transitions** and **side effects**:
 
-- Decision có thể deny mà DB vẫn bị sửa do lỗi thứ tự kiểm tra — đây vẫn là vi phạm.
-- Approval có thể được ghi thành công nhưng lệnh thực thi bên ngoài thất bại — cần biết trạng thái thực tế.
-- Worker có thể retry; audit phải cho thấy liệu tiền đã được chuyển một lần hay nhiều lần.
-- Không ghi raw access token, bí mật, dữ liệu thanh toán đầy đủ hoặc thông tin cá nhân không cần thiết.
-- Audit log phải được bảo vệ chống sửa/xóa trái phép và có retention phù hợp.
+- A decision might be `deny` yet the DB still mutated due to misordered checks—this remains a violation.
+- An approval might commit while an external execution fails—you need visibility into true state.
+- Workers may retry; audit must show whether funds moved once or multiple times.
+- Never log raw access tokens, secrets, full payment details, or unnecessary personal data.
+- Audit logs must be protected against unauthorized editing/deletion with proper retention.
 
-Người checker cần thấy đúng version nội dung đang duyệt, bao gồm số tiền, người hưởng, lý do và thay đổi gần nhất; UI hỗ trợ nhận biết, còn server bảo đảm tính đúng đắn.
+Checkers must see the exact content version they are approving, including amount, beneficiary, rationale, and recent edits; the UI helps visibility, while the server guarantees integrity.
 
-## 15. Ma trận kiểm thử SoD nâng cao
+## 15. Advanced SoD testing matrix
 
-Fixture gồm tenant A/B; An là maker; Bình và Chi là checker; user có role đa tenant; một worker có service identity; refund R27 thuộc tenant A.
+Fixtures include tenants A/B; An as maker; Binh and Chi as checkers; a user with multi-tenant roles; a worker with a service identity; refund `R27` in tenant A.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Positive control | Bình đủ quyền duyệt R27 do An tạo | Allow |
-| Self-approval | An có permission approve và là maker | Deny |
-| Thiếu permission | Bình khác An nhưng thiếu approve permission | Deny |
-| Sai tenant | Checker tenant B duyệt refund tenant A | Deny |
-| Sai object grant | Role đủ nhưng ACL không cho refund này | Deny |
-| Duplicate | Bình approve cùng version hai lần | Một phiếu hợp lệ |
-| Quorum | Bình approve hai lần, chưa có Chi | Chưa đủ hai checker |
-| Quorum hợp lệ | Bình và Chi đủ quyền, cùng version | Đủ số checker |
-| Hai tài khoản cùng người | Checker IDs khác nhưng linked identity trùng | Deny nếu policy yêu cầu hai người thật |
-| Role hierarchy | Manager gián tiếp giữ hai quyền SSD xung đột | Chặn grant/activation phù hợp |
-| DSD nhiều phiên | Maker tạo ở session A, duyệt ở B | Không bypass SoD giao dịch |
-| Role theo tenant | Approver ở B cố áp role sang A | Deny |
-| Amount sửa sau duyệt | Version tăng | Approval cũ không được tính |
-| Beneficiary sửa sau duyệt | Digest khác | Không execute |
-| Approval hết hạn | now lớn hơn hoặc bằng expiresAt | Không tính |
-| Revoke approval | Approval đã bị thu hồi | Không tính |
-| Revoke role | Checker mất quyền trước request mới | Deny |
-| Delegation | Maker được ủy nhiệm checker | Không bypass self-approval |
-| Provider lỗi | Không tải được ACL hoặc approval history | Fail-closed |
-| Race | Hai request Bình approve đồng thời | Unique/transaction bảo vệ |
-| Worker retry | Execute message gửi hai lần | Không chuyển tiền hai lần |
-| Break-glass hết hạn | Cached allow vẫn tồn tại | Không thực thi |
-| Side effect khi deny | API trả 403 cho An tự approve | Không đổi DB/job/event |
+| Positive control | Authorized Binh approves `R27` created by An | Allow |
+| Self-approval | An holds approve permission and is maker | Deny |
+| Missing permission | Binh differs from An yet lacks approve permission | Deny |
+| Wrong tenant | Tenant B checker approves tenant A refund | Deny |
+| Wrong object grant | Role sufficient yet ACL excludes this refund | Deny |
+| Duplicate | Binh approves same version twice | Counts as one valid vote |
+| Quorum | Binh approves twice, Chi absent | Two-checker threshold unmet |
+| Valid quorum | Authorized Binh and Chi on same version | Threshold met |
+| Two accounts, one person | Distinct checker IDs sharing linked human identity | Deny if policy requires two humans |
+| Role hierarchy | Manager indirectly holds two SSD-conflicting rights | Block grant/activation accordingly |
+| Multi-session DSD | Maker creates in session A, approves in B | Does not bypass transaction SoD |
+| Tenant-scoped role | Approver in B tries applying role to A | Deny |
+| Amount edited post-approval | Version increments | Old approval ignored |
+| Beneficiary edited post-approval | Digest differs | Does not execute |
+| Expired approval | `now >= expiresAt` | Ignored |
+| Revoked approval | Approval was revoked | Ignored |
+| Role revoked | Checker loses permission before new request | Deny |
+| Delegation | Maker delegated by checker | Does not bypass self-approval |
+| Provider outage | Unable to load ACL or approval history | Fail-closed |
+| Race | Two concurrent Binh approve requests | Unique/transaction prevents double vote |
+| Worker retry | Execute message delivered twice | Does not disburse twice |
+| Expired break-glass | Cached allow still lingers | Does not execute |
+| Side effects on deny | API returns 403 for An self-approving | No DB/job/event changes |
 
-### 15.1. Positive control rất quan trọng
+### 15.1. Positive controls are crucial
 
-Nếu dùng token hết hạn của maker, request có thể nhận 401 nhưng **không chứng minh** hệ thống kiểm tra self-approval. Test tốt cần:
+Using an expired maker token might return `401`, which **fails to prove** the system enforces self-approval checks. Good tests ensure:
 
-1. Token maker hợp lệ, có quyền approve trên refund **do người khác tạo**.
-2. Maker gọi approve một refund do chính mình tạo.
-3. Kết quả bị deny do SoD, không phải do authentication hay schema lỗi.
-4. Không có approval, state transition, event hoặc job trái quyền.
+1. Valid maker token, authorized to approve refunds **created by others**.
+2. Maker calls approve on a refund they created themselves.
+3. Outcome is denied due to SoD, not authentication or schema errors.
+4. No unauthorized approval, state transition, event, or job occurs.
 
-## 16. Unit test và integration test minh họa
+## 16. Illustrative unit and integration tests
 
-Mã dưới sử dụng kiểu Jest; fixture và HTTP client là giả định, cần nối vào ứng dụng thực.
+The code uses Jest style; fixtures and HTTP clients are hypothetical and must connect to real application components.
 
 ```ts
 const NOW = Date.parse("2026-11-28T09:00:00Z");
@@ -677,23 +677,23 @@ const refund: Refund = {
 const context: TrustedContext = { nowMs: NOW, mfaFresh: true };
 
 describe("refund separation of duties", () => {
-  it("từ chối maker tự duyệt", () => {
+  it("denies maker self-approval", () => {
     expect(authorizeApproval(maker, refund, context).allow)
       .toBe(false);
   });
 
-  it("cho checker độc lập duyệt", () => {
+  it("allows independent checker approval", () => {
     expect(authorizeApproval(checker, refund, context).allow)
       .toBe(true);
   });
 
-  it("từ chối checker khác tenant", () => {
+  it("denies checker from another tenant", () => {
     const other = { ...checker, tenantId: "tenant_B" };
     expect(authorizeApproval(other, refund, context).allow)
       .toBe(false);
   });
 
-  it("không đếm hai approval của cùng người", () => {
+  it("does not count two approvals from the same person", () => {
     const approval: Approval = {
       actorId: checker.id,
       tenantId: refund.tenantId,
@@ -707,7 +707,7 @@ describe("refund separation of duties", () => {
     )).toBe(1);
   });
 
-  it("không đếm approval cho version cũ", () => {
+  it("does not count approvals for an old version", () => {
     const oldApproval: Approval = {
       actorId: checker.id,
       tenantId: refund.tenantId,
@@ -723,11 +723,11 @@ describe("refund separation of duties", () => {
 });
 ```
 
-Với integration test, hãy gọi API bằng token thật của fixture, kiểm tra positive/negative controls và đọc lại DB sau request. Thêm test đồng thời khi hai checker approve, khi maker sửa amount giữa check/commit, khi quyền bị thu hồi và khi worker retry. Unit test pure policy không chứng minh endpoint luôn gọi PEP.
+For integration tests, call APIs with real fixture tokens, test positive/negative controls, and inspect the DB after each request. Add concurrency tests when two checkers approve, when a maker edits amount between check and commit, when permissions are revoked, and when workers retry. Pure policy unit tests do not prove endpoints actually invoke the PEP.
 
-## 17. Bài thực hành: SoD trong SaaS tài chính nhiều tenant
+## 17. Lab exercise: SoD in a multi-tenant financial SaaS
 
-**Bối cảnh:** nền tảng có `viewer`, `finance_operator`, `finance_approver`, `tenant_admin`, `platform_admin`. Các API:
+**Context:** Platform has `viewer`, `finance_operator`, `finance_approver`, `tenant_admin`, and `platform_admin`. APIs:
 
 ```text
 POST /tenants/{tenantId}/refunds
@@ -738,31 +738,30 @@ POST /tenants/{tenantId}/role-requests
 POST /tenants/{tenantId}/role-requests/{id}/approve
 ```
 
-Quy tắc giả định: maker không tự duyệt; hoàn tiền từ 5 triệu cần hai checker độc lập; sửa amount/beneficiary làm mất hiệu lực approval; cấp quyền admin cần quy trình riêng; ngoại lệ khẩn cấp phải được ghi nhận và hậu kiểm.
+Hypothetical rules: makers cannot self-approve; refunds of 5 million or more require two independent checkers; editing amount/beneficiary invalidates approvals; granting admin roles follows a separate workflow; emergency exceptions must be logged and post-reviewed.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Viết ma trận SSD, DSD và workflow SoD cho các quyền quan trọng.
-2. Mô hình hóa subject–action–resource–context của từng endpoint; xác định nguồn dữ liệu tin cậy.
-3. Vẽ state machine và điều kiện chuyển trạng thái với version/approval.
-4. Thiết kế approval table, unique constraint, kiểm tra quorum và cách thu hồi.
-5. Viết policy ngăn self-approval, cross-tenant approval, role hierarchy xung đột và ủy nhiệm sai.
-6. Thiết kế transaction để hai request approve đồng thời không tạo hai phiếu.
-7. Gắn approval với nội dung/version để worker không thể thực thi payload đã bị sửa.
-8. Thiết kế idempotency khi worker nhận lệnh thực thi hai lần.
-9. Mô tả break-glass có TTL, cảnh báo và kiểm toán độc lập.
-10. Viết test dương/âm, concurrency test và kiểm tra DB, queue, event, audit sau mỗi request.
+1. Write SSD, DSD, and workflow SoD matrices for critical permissions.
+2. Model subject–action–resource–context for each endpoint; identify trusted data sources.
+3. Draw the state machine and transition conditions covering versions/approvals.
+4. Design the approval table, unique constraints, quorum checks, and revocation handling.
+5. Write policies blocking self-approval, cross-tenant approval, conflicting role hierarchies, and improper delegation.
+6. Design transactions so two concurrent approve requests cannot create two votes.
+7. Bind approvals to content/version so workers cannot execute modified payloads.
+8. Design idempotency when workers receive duplicate execute commands.
+9. Describe break-glass with TTL, alerts, and independent auditing.
+10. Write positive/negative tests, concurrency tests, and DB, queue, event, and audit assertions after each request.
 
-**Tiêu chí hoàn thành:** người tạo không thể tự hoàn tất giao dịch rủi ro; mọi approval phải đến từ checker hợp lệ, độc lập theo policy, đúng tenant/resource/version; worker chỉ thực thi khi đủ bằng chứng còn hiệu lực; ngoại lệ có scope, thời hạn và audit.
+**Completion criteria:** creators cannot unilaterally complete risky transactions; every approval comes from a valid, policy-independent checker in the right tenant/resource/version; workers execute only with valid live evidence; exceptions have scope, duration, and audit.
 
-## 18. Những nguyên tắc cần nhớ
+## 18. Key principles to remember
 
-1. **SoD kiểm soát tổ hợp quyền và trình tự hành động**, bổ sung cho RBAC, ABAC, ACL, tenant isolation và least privilege.
-2. **SSD kiểm soát quyền được gán, DSD kiểm soát quyền kích hoạt, workflow SoD kiểm soát ai đã làm gì trên từng đối tượng.**
-3. **MFA hoặc hai tài khoản không tự tạo hai người duyệt độc lập**; quorum phải đếm checker hợp lệ theo tiêu chí nghiệp vụ.
-4. **Một quyền approve hợp lệ chưa đủ:** vẫn phải kiểm tra maker, object, tenant, version, trạng thái và context.
-5. **Approval phải gắn với nội dung đã duyệt**, và thay đổi nội dung nhạy cảm phải làm mất hiệu lực approval cũ.
-6. **Transaction, unique constraint, version và idempotency** ngăn duplicate approvals, TOCTOU và thực thi lặp.
-7. **Delegation, role hierarchy, service account, break-glass và cache** có thể tạo đường lách SoD nếu không được đưa vào threat model.
-8. **Governance phải có review độc lập, audit và kiểm thử hồi quy**; một hàm so ID ở UI không thể thay thế ràng buộc server.
-
+1. **SoD governs permission combinations and action sequences**, complementing RBAC, ABAC, ACLs, tenant isolation, and least privilege.
+2. **SSD governs assigned permissions, DSD governs activated permissions, and workflow SoD governs who acted on each object.**
+3. **MFA or two accounts do not automatically create two independent approvers**; quorums must count valid checkers per business criteria.
+4. **Holding a valid approve permission is not enough:** you must still check maker, object, tenant, version, state, and context.
+5. **Approvals must bind to approved content**, and sensitive edits must invalidate prior approvals.
+6. **Transactions, unique constraints, versions, and idempotency** prevent duplicate approvals, TOCTOU, and repeated execution.
+7. **Delegation, role hierarchies, service accounts, break-glass, and caches** can create SoD bypass paths unless threat-modeled.
+8. **Governance requires independent reviews, auditing, and regression testing**; a UI ID comparison never replaces server-side constraints.

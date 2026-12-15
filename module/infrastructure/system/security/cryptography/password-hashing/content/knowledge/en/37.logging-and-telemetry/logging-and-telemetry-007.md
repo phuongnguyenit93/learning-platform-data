@@ -1,48 +1,48 @@
-# Alert đăng nhập bất thường: phát hiện và phản ứng với hành vi đáng ngờ
+# Anomalous Login Alerts: Detecting and Responding to Suspicious Behavior
 
-## 1. Mục tiêu của alert đăng nhập bất thường
+## 1. Objective of Anomalous Login Alerts
 
-Password hashing bảo vệ **password verifier đã lưu** trước nguy cơ dò đoán ngoại tuyến. Argon2id, bcrypt, scrypt và PBKDF2 với salt riêng cùng work factor phù hợp làm tăng chi phí cho mỗi lần thử mật khẩu ứng viên. Tuy nhiên, KDF không ngăn mọi cuộc tấn công vào endpoint đăng nhập:
+Password hashing protects **stored password verifiers** against offline guessing. Argon2id, bcrypt, scrypt, and PBKDF2 with unique salts and appropriate work factors raise the cost of testing each candidate password. Yet KDFs do not stop every attack against the login endpoint:
 
-- **Brute force:** thử nhiều mật khẩu vào một tài khoản.
-- **Password spraying:** thử một vài mật khẩu phổ biến trên nhiều tài khoản.
-- **Credential stuffing:** dùng cặp username/password đã lộ ở dịch vụ khác.
-- **Distributed guessing:** phân tán request qua nhiều IP, thiết bị hoặc mạng để né giới hạn đơn giản.
-- **Account takeover:** có đăng nhập thành công từ bối cảnh lạ, sau đó đổi password, MFA hoặc recovery channel.
-- **MFA fatigue:** tạo nhiều yêu cầu xác thực để người dùng mệt mỏi và chấp thuận nhầm.
+- **Brute force:** trying many passwords against a single account.
+- **Password spraying:** trying a handful of common passwords across many accounts.
+- **Credential stuffing:** replaying username/password pairs leaked from other services.
+- **Distributed guessing:** spreading requests across many IPs, devices, or networks to evade simple limits.
+- **Account takeover:** successful login from an unfamiliar context followed by changing the password, MFA, or recovery channel.
+- **MFA fatigue:** triggering repeated authentication prompts until the user gets tired and approves by mistake.
 
-**Alert đăng nhập bất thường** là cơ chế thu thập sự kiện xác thực, phân tích mẫu hành vi theo thời gian và báo cho đội vận hành khi có dấu hiệu cần điều tra hoặc phản ứng. Mục tiêu không phải cảnh báo mọi lần nhập sai; mục tiêu là phát hiện **mẫu có ý nghĩa**, đủ sớm để giảm nguy cơ chiếm tài khoản mà không làm gián đoạn người dùng hợp lệ.
+**Anomalous login alerting** collects authentication events, analyzes behavioral patterns over time, and notifies operations when signals warrant investigation or response. The goal is not alerting on every typo; it is spotting **meaningful patterns** early enough to reduce account-takeover risk without disrupting legitimate users.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, log và telemetry hỗ trợ bảo vệ luồng đăng nhập, nâng cấp hash và xử lý lỗi KDF. Nhưng log cũng có thể trở thành nguồn rò rỉ password nếu ghi request body, token hoặc verifier. Một hệ thống alert tốt phải:
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, logs and telemetry help protect login flows, hash upgrades, and KDF error handling. Yet logs can also become a password leak channel if they record request bodies, tokens, or verifiers. A well-built alerting system must:
 
-1. Quan sát được hành vi xác thực ở mức đủ để phát hiện tấn công.
-2. **Không ghi password plaintext, password hash đầy đủ, salt, pepper hay token bí mật.**
-3. Phân biệt **password sai** với **lỗi KDF, database hoặc hạ tầng**.
-4. Kết hợp rate limit, MFA/step-up, session revocation và quy trình phản ứng.
-5. Đo false positive, quyền riêng tư, retention và khả năng vận hành.
+1. Observe authentication behavior at sufficient granularity to spot attacks.
+2. **Never log plaintext passwords, full password hashes, salts, peppers, or secret tokens.**
+3. Separate **wrong passwords** from **KDF, database, or infrastructure failures**.
+4. Integrate with rate limiting, MFA/step-up, session revocation, and response workflows.
+5. Account for false positives, privacy, retention, and operational sustainability.
 
-> **Nguyên tắc:** Log **sự kiện và kết quả**, không log **bí mật được dùng để tạo kết quả**. Một alert tốt dựa trên nhiều tín hiệu và bối cảnh, không kết luận chiếm tài khoản chỉ từ một IP hoặc một lần nhập sai.
+> **Principle:** Log **events and outcomes**, never the **secrets used to produce those outcomes**. Effective alerts combine multiple signals and context rather than concluding compromise from a single IP or a single failed attempt.
 
-## 2. Phân biệt log, metric, trace và alert
+## 2. Distinguishing Logs, Metrics, Traces, and Alerts
 
-| Loại | Trả lời câu hỏi | Ví dụ trong đăng nhập |
+| Type | Question Answered | Login Examples |
 | --- | --- | --- |
-| **Log / event** | Điều gì đã xảy ra trong một lần xử lý? | Login thất bại, KDF verify thành công, MFA bị từ chối |
-| **Metric** | Hành vi xảy ra bao nhiêu lần, có xu hướng gì? | Số lần login thất bại/phút, tỷ lệ thành công, p95 KDF |
-| **Trace** | Request đi qua thành phần nào, tốn thời gian ở đâu? | Gateway → auth API → DB lookup → KDF → session service |
-| **Alert** | Khi nào cần người hoặc hệ thống phản ứng? | Password spraying tăng bất thường trong 10 phút |
-| **Audit record** | Ai/workload nào thực hiện thay đổi nhạy cảm? | Password reset, MFA enrollment, session revoke |
+| **Log / event** | What happened during a single execution? | Login failure, KDF verify match, MFA denied |
+| **Metric** | How often does a behavior happen, and what is the trend? | Failed logins/minute, success rate, KDF p95 |
+| **Trace** | Which components did the request traverse, and where did time go? | Gateway → auth API → DB lookup → KDF → session service |
+| **Alert** | When do humans or automated systems need to respond? | Unusual password-spraying spike over 10 minutes |
+| **Audit record** | Who/which workload made a sensitive change? | Password reset, MFA enrollment, session revocation |
 
-Không nên dùng một loại thay cho tất cả:
+No single type replaces all others:
 
-- Metric tổng hợp không đủ để điều tra một account cụ thể.
-- Log từng request có thể tạo cardinality và dữ liệu cá nhân quá lớn.
-- Trace sampling có thể bỏ qua request hiếm nhưng quan trọng.
-- Alert không phải audit trail đầy đủ.
+- Aggregate metrics lack the detail to investigate a specific account.
+- Per-request logs can create excessive cardinality and personal data volume.
+- Trace sampling can drop rare yet important requests.
+- Alerts are not a complete audit trail.
 
-Với sự kiện **password reset, MFA change, credential update và session revoke**, cần audit record đáng tin cậy, retention phù hợp và cơ chế không làm mất sự kiện quan trọng khi telemetry pipeline quá tải.
+Events such as **password resets, MFA changes, credential updates, and session revocations** require durable audit records, appropriate retention, and safeguards against dropping critical events when the telemetry pipeline is overloaded.
 
-## 3. Mô hình sự kiện từ request đến session
+## 3. Event Model from Request to Session
 
 ~~~mermaid
 flowchart TD
@@ -67,57 +67,57 @@ flowchart TD
     P --> N
 ~~~
 
-Một request có thể bị từ chối **trước khi KDF chạy** vì rate limit, input quá lớn hoặc account policy. Đừng ghi mọi trường hợp đó thành “password sai”: mật khẩu chưa được xác minh.
+A request may be rejected **before the KDF runs** due to rate limits, oversized inputs, or account policies. Never log all such rejections as "wrong password": the password was never verified.
 
-| Event outcome | Ý nghĩa |
+| Event Outcome | Meaning |
 | --- | --- |
-| `invalid_credentials` | Verifier hợp lệ nhưng password không khớp, hoặc thông tin không đủ để xác thực theo policy |
-| `rate_limited` | Request bị chặn trước khi chạy KDF |
-| `input_rejected` | Request sai cấu trúc, kích thước hoặc encoding |
-| `account_not_allowed` | Account state hoặc policy không cho cấp phiên |
-| `mfa_required` / `mfa_failed` | Mật khẩu có thể đã đúng nhưng bước xác thực bổ sung chưa hoàn tất |
-| `credential_integrity_error` | Verifier hỏng, format hoặc cost ngoài allowlist |
-| `kdf_unavailable` | KDF không thể hoàn tất đáng tin cậy |
-| `dependency_unavailable` | DB, session store hoặc risk engine gặp lỗi |
-| `authenticated` | Các bước bắt buộc hoàn tất và ứng dụng chấp nhận xác thực |
+| `invalid_credentials` | Verifier was valid yet password did not match, or supplied proof was insufficient per policy |
+| `rate_limited` | Request blocked prior to running the KDF |
+| `input_rejected` | Request failed structure, size, or encoding checks |
+| `account_not_allowed` | Account state or policy disallows issuing a session |
+| `mfa_required` / `mfa_failed` | Password may have matched, yet additional authentication remains incomplete |
+| `credential_integrity_error` | Corrupted verifier, or format/cost outside allowlist |
+| `kdf_unavailable` | KDF could not complete reliably |
+| `dependency_unavailable` | DB, session store, or risk engine failed |
+| `authenticated` | Mandatory steps completed and the app accepted authentication |
 
-**Không gộp KDF error vào invalid password** trong telemetry nội bộ. Nếu thư viện không thể xác minh, hệ thống phải fail closed; lỗi đó cần alert vận hành, không được tính như một lần người dùng gõ sai thông thường.
+**Never merge KDF errors into `invalid_password`** in internal telemetry. When the library cannot verify, the system must fail closed; that failure demands an operational alert, not counting toward normal user typos.
 
-## 4. Dấu hiệu đăng nhập bất thường cần theo dõi
+## 4. Suspicious Login Signals to Track
 
-Một tín hiệu đơn lẻ hiếm khi đủ kết luận. Nên kết hợp **tần suất, phạm vi tài khoản, phân bố nguồn, thời gian, thiết bị và kết quả xác thực**.
+A single signal rarely suffices for certainty. Combine **frequency, account spread, source distribution, timing, device context, and authentication outcomes**.
 
-| Mẫu hành vi | Dấu hiệu quan sát | Có thể gợi ý |
+| Behavioral Pattern | Observable Signals | Possible Meaning |
 | --- | --- | --- |
-| **Brute force nhắm một account** | Nhiều lần thất bại cho cùng account trong cửa sổ ngắn | Thử mật khẩu liên tục |
-| **Password spraying** | Một nguồn thử ít password trên nhiều account | Né giới hạn chỉ theo account |
-| **Credential stuffing** | Nhiều login thất bại hoặc thành công theo danh sách account phân tán | Dùng cặp credential bị lộ |
-| **Distributed guessing** | Một account bị thử từ nhiều IP/ASN/thiết bị | Phân tán nguồn để né IP rate limit |
-| **Success after failures** | Chuỗi thất bại rồi thành công trong cùng account hoặc cụm nguồn | Có thể đã đoán đúng hoặc credential hợp lệ bị dùng |
-| **New device/context** | Login thành công từ thiết bị/bối cảnh ít gặp | Có thể là người dùng đi du lịch hoặc account takeover |
-| **Unusual ASN/network** | Đột ngột xuất hiện mạng hosting/proxy/VPN không quen | Cần xem cùng tín hiệu khác; VPN hợp lệ cũng phổ biến |
-| **Impossible travel / velocity** | Vị trí suy ra thay đổi nhanh bất khả thi theo mô hình | Có thể là chia sẻ/chiếm credential; geolocation có sai số |
-| **MFA fatigue** | Nhiều challenge bị từ chối/hết hạn rồi có lần được chấp nhận | Người dùng bị làm phiền để bấm chấp thuận |
-| **Password reset then login** | Reset, đổi MFA hoặc recovery channel rồi login từ context mới | Có thể là takeover hoặc thay đổi hợp lệ |
-| **Dormant account wakes up** | Account lâu không hoạt động bỗng login, đổi thông tin nhạy cảm | Cần risk check theo loại account |
-| **Session anomaly** | Refresh token replay, nhiều thiết bị mới, session context khác | Có thể lộ token hoặc thiết bị |
-| **Auth service degradation** | KDF exception, OOM, DB timeout, latency tăng trên nhiều account | Sự cố vận hành hoặc DoS, không nhất thiết credential attack |
+| **Single-account brute force** | Many failures on the same account in a short window | Repeated password guessing |
+| **Password spraying** | One source tries a few passwords across many accounts | Evading per-account limits |
+| **Credential stuffing** | Many failed or successful logins across distributed accounts | Replaying leaked credential pairs |
+| **Distributed guessing** | One account probed across many IPs/ASNs/devices | Spreading sources to dodge IP rate limits |
+| **Success after failures** | Failure burst followed by success on the same account or source cluster | Password guessed or valid credentials eventually tried |
+| **New device/context** | Successful login from a rarely seen device or context | User traveling or account takeover |
+| **Unusual ASN/network** | Sudden traffic from unfamiliar hosting/proxy/VPN networks | Evaluate with other signals; legitimate VPNs are common |
+| **Impossible travel / velocity** | Inferred location changes faster than model allows | Shared/stolen credentials; geolocation carries error |
+| **MFA fatigue** | Repeated denied/expired challenges followed by an approval | User harassed into approving a prompt |
+| **Password reset then login** | Reset, MFA change, or recovery update followed by login from new context | Possible takeover or legitimate recovery |
+| **Dormant account wakes up** | Long-inactive account suddenly logs in and edits sensitive info | Warrants risk checks based on account tier |
+| **Session anomaly** | Refresh-token replay, multiple new devices, shifting session context | Possible stolen token or device |
+| **Auth service degradation** | KDF exceptions, OOMs, DB timeouts, rising latency across many accounts | Operational outage or DoS, not necessarily credential attack |
 
-### Tín hiệu liên quan password KDF
+### Password KDF-Related Signals
 
-Không cần ghi full verifier để phát hiện bất thường. Có thể theo dõi **scheme family và cost bucket ở dạng metric tổng hợp**, cùng:
+Full verifiers are unnecessary for detecting anomalies. Track **scheme family and cost buckets as aggregate metrics**, alongside:
 
-- p50/p95/p99 thời gian verify theo scheme/cost bucket.
-- Tỷ lệ `needs_rehash` và số login chạy **verify cũ + hash mới**.
-- Số lỗi malformed verifier, cost ngoài allowlist hoặc unsupported scheme.
-- Số KDF đồng thời, queue wait, CPU/RAM và OOM.
-- Tỷ lệ verify mismatch so với dependency/KDF errors.
+- p50/p95/p99 verify duration by scheme/cost bucket.
+- `needs_rehash` rate and logins running **verify old + hash new**.
+- Counts of malformed verifiers, out-of-allowlist costs, and unsupported schemes.
+- Concurrent KDF operations, queue wait, CPU/RAM, and OOMs.
+- Ratio of verify mismatches vs. dependency/KDF errors.
 
-Nếu KDF errors tăng đồng loạt trên nhiều account, hãy điều tra **dependency, DB, deployment hoặc quá tải** trước khi kết luận người dùng nhập sai hàng loạt.
+If KDF errors rise simultaneously across many accounts, investigate **dependencies, DB, deployments, or overload** before assuming mass user typos.
 
-## 5. Event schema tối thiểu và an toàn
+## 5. Minimal, Safe Event Schema
 
-Một event login có thể ghi:
+A login event may record:
 
 ~~~json
 {
@@ -138,57 +138,57 @@ Một event login có thể ghi:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải tiêu chuẩn bắt buộc. `account_ref` và `source_ref` là pseudonymous reference, không phải hash password. Nếu cần liên kết sự kiện, tạo chúng bằng cơ chế phù hợp và quản lý key riêng.
+This is an **illustrative schema**, not a mandatory standard. `account_ref` and `source_ref` are pseudonymous references, not password hashes. When event correlation is needed, generate them using an appropriate mechanism with separate key management.
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `event_name` | Loại sự kiện có version | Dùng danh mục thống nhất |
-| `occurred_at` | Thời gian UTC | Đồng bộ clock của node |
-| `request_id` / `trace_id` | Correlation | Không chứa email/token |
-| `service` / `environment` | Nguồn tạo event | Tách dev/staging/prod |
-| `outcome` | Kết quả xác thực | Phân biệt mismatch/rate limit/KDF error |
-| `account_ref` | Định danh pseudonymous | HMAC bằng key dành riêng cho telemetry |
-| `source_ref` | Nguồn mạng pseudonymous | IP là dữ liệu nhạy cảm; hạn chế retention |
-| `device_trust` | Nhóm độ tin cậy thiết bị | Tránh fingerprinting quá mức |
-| `mfa_state` | Trạng thái MFA | Không ghi seed, OTP hoặc recovery code |
-| `risk_signals` | Tín hiệu đã phát hiện | Danh mục hữu hạn, không free-form secret |
-| `latency_ms` | Thời gian xử lý | Có thể dùng metric nếu không cần event chi tiết |
-| `correlation_group` | Cụm điều tra/alert ID | Dùng ID ngẫu nhiên |
+| `event_name` | Versioned event type | Use a consistent catalog |
+| `occurred_at` | UTC timestamp | Synchronize node clocks |
+| `request_id` / `trace_id` | Correlation | Contains no email or token |
+| `service` / `environment` | Event origin | Separate dev/staging/prod |
+| `outcome` | Authentication outcome | Distinguish mismatch / rate limit / KDF error |
+| `account_ref` | Pseudonymous identifier | HMAC with a telemetry-dedicated key |
+| `source_ref` | Pseudonymous network source | IP is sensitive data; bound retention |
+| `device_trust` | Device trust tier | Avoid excessive fingerprinting |
+| `mfa_state` | MFA status | Never record seeds, OTPs, or recovery codes |
+| `risk_signals` | Detected signals | Finite vocabulary, no free-form secrets |
+| `latency_ms` | Processing time | Prefer metrics if event-level detail is unnecessary |
+| `correlation_group` | Investigation cluster / alert ID | Use random IDs |
 
-Không phải mọi field đều cần có ở mọi event. **Data minimization** là chỉ ghi thông tin cần cho mục tiêu cụ thể, không thu thập toàn bộ request “để sau này có thể hữu ích”.
+Not every field belongs in every event. **Data minimization** means logging only what a specific purpose requires, never dumping full requests "in case it helps later."
 
-## 6. Dữ liệu không được ghi vào log/telemetry
+## 6. Data That Must Never Enter Logs or Telemetry
 
-Các dữ liệu sau không nên xuất hiện trong log thường, metric label, trace attribute, crash report hoặc alert payload:
+The following must not appear in routine logs, metric labels, trace attributes, crash reports, or alert payloads:
 
-| Không ghi | Vì sao |
+| Never Log | Why |
 | --- | --- |
-| **Password plaintext** | Bí mật đăng nhập trực tiếp; log có thể tồn tại lâu và có nhiều bản sao |
-| **Normalized password / UTF-8 bytes** | Vẫn là password có thể dùng đăng nhập |
-| **Full encoded password verifier** | Có thể bị dùng để dò đoán offline; chứa salt/cost/tag |
-| **Derived key hoặc digest password** | Có thể trở thành verifier hoặc thông tin hữu ích cho tấn công |
-| **Pepper, HMAC key, KMS secret** | Bí mật hệ thống; có thể làm mất lớp bảo vệ bổ sung |
-| **Reset token thô** | Bearer secret cho phép thay password |
-| **Session/access/refresh token** | Có thể cho phép truy cập tài khoản |
-| **MFA seed, OTP, recovery code** | Có thể vượt qua yếu tố xác thực bổ sung |
-| **Authorization/Cookie header** | Thường chứa token/session |
-| **Toàn bộ request/response body** | Có thể chứa password, token hoặc dữ liệu cá nhân |
-| **Raw exception không rà soát** | Message/stack/params có thể chứa secret hoặc query data |
+| **Plaintext password** | Direct login secret; logs persist long and replicate widely |
+| **Normalized password / UTF-8 bytes** | Still a usable password for signing in |
+| **Full encoded password verifier** | Can be used for offline guessing; exposes salt/cost/tag |
+| **Derived key or password digest** | Can serve as a verifier or aid attacks |
+| **Pepper, HMAC key, KMS secret** | System secrets; compromises extra protection layers |
+| **Raw reset token** | Bearer secret allowing password replacement |
+| **Session/access/refresh token** | Can grant direct account access |
+| **MFA seed, OTP, recovery code** | Can bypass secondary authentication factors |
+| **`Authorization`/`Cookie` headers** | Typically carry tokens/sessions |
+| **Full request/response body** | May hold passwords, tokens, or personal data |
+| **Unvetted raw exceptions** | Messages/stacks/parameters may hold secrets or query data |
 
-### Có nên log email/username?
+### Should Emails or Usernames Be Logged?
 
-Không mặc định. Email và username có thể là dữ liệu cá nhân, đồng thời bị dùng để liệt kê tài khoản. Nếu cần tương quan sự kiện:
+Not by default. Emails and usernames can be personal data and enable account enumeration. When correlation across events is needed:
 
-- Dùng **pseudonymous identifier** tạo bằng HMAC với key dành riêng cho telemetry.
-- Chỉ role điều tra được ủy quyền mới có thể ánh xạ reference về account, nếu thật sự cần.
-- Đặt thời hạn lưu và lịch xoay key; cân nhắc mất khả năng tương quan khi key được xoay.
-- Không dùng SHA-256(email) không khóa làm pseudonym nếu identifier dễ đoán; attacker có thể tạo bảng tra ngược.
+- Use a **pseudonymous identifier** produced by HMAC with a telemetry-dedicated key.
+- Only authorized investigative roles should be able to map references back to accounts, when genuinely necessary.
+- Define retention limits and key rotation schedules; account for broken correlation across key rotations.
+- Never use unkeyed `SHA-256(email)` as a pseudonym if identifiers are guessable; attackers can build reverse lookup tables.
 
-**Pseudonymization không phải anonymization tuyệt đối.** Nếu có thể liên kết về một người bằng key hoặc dữ liệu khác, vẫn cần xử lý theo chính sách dữ liệu cá nhân.
+**Pseudonymization is not absolute anonymization.** If records can still be linked back to an individual via keys or auxiliary data, handle them under personal-data policies.
 
-## 7. Pseudonym hóa account và source IP
+## 7. Pseudonymizing Accounts and Source IPs
 
-Một cách tạo reference tương quan là HMAC:
+One way to construct correlation references is HMAC:
 
 ~~~python
 import hashlib
@@ -201,9 +201,9 @@ def telemetry_ref(key: bytes, namespace: str, value: str) -> str:
     return digest[:32]
 
 
-# Key lấy từ secret manager/KMS; không hardcode trong source.
-# Dùng key riêng cho telemetry; không tái sử dụng password pepper.
-# Không ghi input value hoặc key ra log.
+# Fetch key from secret manager/KMS; never hardcode in source.
+# Use a key dedicated to telemetry; never reuse the password pepper.
+# Never log the input value or the key.
 account_ref = telemetry_ref(
     telemetry_key, "account", internal_account_id
 )
@@ -212,76 +212,76 @@ source_ref = telemetry_ref(
 )
 ~~~
 
-Đoạn mã chỉ minh họa ý tưởng; production cần xử lý **key rotation, namespace, tenant scope, encoding, IP normalization và quyền truy cập**. Không dùng lại pepper của password KDF hoặc key ký session cho mục đích này.
+This snippet only illustrates the concept; production requires **key rotation, namespacing, tenant scoping, encoding, IP normalization, and access control**. Never reuse the password KDF pepper or session-signing keys for this purpose.
 
-Một key giữ quá lâu làm reference liên kết được dữ liệu trong thời gian dài; key xoay quá thường xuyên lại làm mất khả năng phát hiện mẫu dài hạn. Chọn **rotation window theo mục tiêu điều tra và retention**, lưu key trong secret manager và phân quyền riêng.
+Keeping a key too long allows long-term activity linkage; rotating it too frequently breaks detection of slow multi-day patterns. Pick a **rotation window aligned with investigation goals and retention**, store keys in a secret manager, and isolate access permissions.
 
-### IP và thiết bị
+### IPs and Devices
 
-- IP có thể thay đổi, được chia sẻ qua NAT, proxy hoặc mạng di động; không coi một IP là một người.
-- Geolocation chỉ là ước lượng; VPN, roaming và carrier NAT tạo false positive.
-- Device fingerprint có thể xâm phạm quyền riêng tư và dễ thay đổi; ưu tiên tín hiệu thiết bị đã được ứng dụng tin cậy quản lý.
-- Nếu lưu IP đầy đủ vì nhu cầu điều tra, cần purpose, access control, retention và audit rõ ràng.
+- IPs shift and are shared across NAT, proxies, and mobile carriers; never equate one IP with one person.
+- Geolocation is approximate; VPNs, roaming, and carrier NAT create false positives.
+- Device fingerprints can be privacy-invasive and volatile; prefer device signals managed by trusted applications.
+- If raw IPs are stored for investigations, enforce clear purpose, access control, retention, and auditing.
 
-## 8. Metrics cho login và password KDF
+## 8. Metrics for Login and Password KDFs
 
-| Metric khái niệm | Nhãn an toàn gợi ý | Cách sử dụng |
+| Conceptual Metric | Recommended Safe Labels | Usage |
 | --- | --- | --- |
-| `auth_login_attempts_total` | outcome, service, environment | Tổng login được xử lý |
-| `auth_login_failures_total` | failure_class, service | Tách mismatch khỏi rate limit và lỗi hạ tầng |
-| `auth_login_success_total` | service, environment, auth_method | Xu hướng thành công |
-| `auth_rate_limited_total` | limiter_scope, service | Theo dõi chặn trước KDF |
-| `auth_mfa_challenges_total` | outcome, factor_type | Theo dõi challenge và MFA fatigue |
-| `password_kdf_duration_seconds` | scheme_family, operation | Histogram latency hash/verify |
-| `password_kdf_errors_total` | error_class, scheme_family | Phát hiện lỗi dependency/integrity |
-| `password_rehash_total` | source_scheme, target_scheme, result | Tiến độ nâng cấp |
-| `password_rehash_needed` | scheme_family, cost_bucket | Số record cần nâng ở dạng tổng hợp |
-| `auth_active_kdf_operations` | service, pool | Số phép KDF đang chạy |
-| `auth_dependency_errors_total` | dependency, error_class | DB/session/secret manager |
-| `auth_session_revocations_total` | reason, result | Theo dõi thu hồi phiên |
+| `auth_login_attempts_total` | `outcome`, `service`, `environment` | Overall processed logins |
+| `auth_login_failures_total` | `failure_class`, `service` | Separates mismatch from rate limits and infra errors |
+| `auth_login_success_total` | `service`, `environment`, `auth_method` | Success trends |
+| `auth_rate_limited_total` | `limiter_scope`, `service` | Tracks pre-KDF blocking |
+| `auth_mfa_challenges_total` | `outcome`, `factor_type` | Tracks challenges and MFA fatigue |
+| `password_kdf_duration_seconds` | `scheme_family`, `operation` | Hash/verify latency histogram |
+| `password_kdf_errors_total` | `error_class`, `scheme_family` | Detects dependency/integrity failures |
+| `password_rehash_total` | `source_scheme`, `target_scheme`, `result` | Upgrade progress |
+| `password_rehash_needed` | `scheme_family`, `cost_bucket` | Aggregate count of records needing upgrade |
+| `auth_active_kdf_operations` | `service`, `pool` | In-flight KDF count |
+| `auth_dependency_errors_total` | `dependency`, `error_class` | DB/session/secret manager health |
+| `auth_session_revocations_total` | `reason`, `result` | Tracks session revocations |
 
-### Cardinality: không đưa account ID vào metric label
+### Cardinality: Never Put Account IDs into Metric Labels
 
-Đừng tạo metric label bằng email, user ID, IP hoặc device ID. Điều đó tạo **cardinality rất cao**, làm metric backend tốn bộ nhớ, truy vấn chậm và biến nơi lưu metric thành kho dữ liệu cá nhân.
+Never create metric labels from emails, user IDs, IPs, or device IDs. Doing so causes **extreme cardinality**, bloating metric backend memory, slowing queries, and turning metrics storage into a store of personal data.
 
-Dùng label có **tập giá trị hữu hạn** như `outcome=success|failure|rate_limited`, `scheme_family=argon2id|bcrypt|scrypt|pbkdf2` hoặc `error_class=malformed|unavailable|resource_limit`. Chi tiết theo account/source nên nằm trong event store có kiểm soát, không phải label metric.
+Use **finite-set labels** such as `outcome=success|failure|rate_limited`, `scheme_family=argon2id|bcrypt|scrypt|pbkdf2`, or `error_class=malformed|unavailable|resource_limit`. Per-account and per-source detail belongs in a controlled event store, not metric labels.
 
-## 9. Xây baseline trước khi đặt alert
+## 9. Building Baselines Before Setting Alerts
 
-Rule kiểu “5 lần thất bại thì alert” có thể phù hợp với một sản phẩm nhỏ nhưng gây ồn ở dịch vụ lớn, hoặc bỏ sót bot phân tán. Cần hiểu hành vi bình thường:
+A rule like "alert after 5 failures" may fit a small app yet flood a large service with noise—or miss distributed bots completely. Understand normal behavior first:
 
-- Tỷ lệ login success/failure theo giờ và ngày.
-- Mẫu theo tenant, khu vực, loại tài khoản và phương thức xác thực.
-- Khác biệt giữa giờ cao điểm, chiến dịch hoặc đợt phát hành.
-- Lưu lượng từ mạng di động, NAT doanh nghiệp, VPN và provider hợp lệ.
-- Số tài khoản người dùng thật thường đăng nhập từ một nguồn mạng.
-- Tỷ lệ password reset, MFA challenge và login từ thiết bị mới.
-- Tỷ lệ lỗi KDF/DB trong điều kiện bình thường.
+- Hourly and daily login success/failure ratios.
+- Patterns by tenant, region, account tier, and authentication method.
+- Differences across peak hours, marketing campaigns, or releases.
+- Traffic from mobile networks, enterprise NAT, VPNs, and legitimate providers.
+- Typical count of real user accounts signing in from a single network source.
+- Baseline rates of password resets, MFA challenges, and new-device logins.
+- Normal KDF/DB error rates under steady operations.
 
-| Kiểu baseline | Ưu điểm | Rủi ro |
+| Baseline Approach | Strengths | Risks |
 | --- | --- | --- |
-| **Ngưỡng tĩnh** | Dễ hiểu, kiểm thử và audit | Có thể không phù hợp khi lưu lượng thay đổi |
-| **Ngưỡng theo baseline** | Nhận ra độ lệch so với hành vi trước | Baseline có thể bị đầu độc |
-| **Risk score nhiều tín hiệu** | Có thể phân biệt bối cảnh | Khó giải thích nếu model không minh bạch |
-| **Rule kết hợp** | Bắt mẫu đã biết, dễ review | Cần owner và lịch rà soát |
+| **Static thresholds** | Easy to understand, test, and audit | Can go stale as traffic shifts |
+| **Baseline-relative thresholds** | Spots deviations from historical norms | Baselines can be poisoned |
+| **Multi-signal risk scoring** | Distinguishes nuanced context | Hard to explain if models are opaque |
+| **Composite rules** | Catches known patterns, easy to review | Needs owners and scheduled reviews |
 
-Baseline nên đánh dấu hoặc loại trừ các giai đoạn incident, tránh để một cuộc tấn công kéo dài trở thành chuẩn mới. Thay đổi ngưỡng cần có version, người duyệt và khả năng rollback.
+Baselines should exclude or tag incident periods so prolonged attacks do not become the "new normal." Threshold changes require versioning, sign-off, and rollback capability.
 
-## 10. Alert password spraying
+## 10. Password-Spraying Alerts
 
-**Password spraying** thường thử một hoặc vài mật khẩu phổ biến trên nhiều tài khoản thay vì thử hàng trăm mật khẩu vào một account. Rule chỉ nhìn thất bại trên cùng user có thể bỏ sót.
+**Password spraying** tries one or a few common passwords across many accounts rather than hammering hundreds of guesses on one account. Rules watching only per-user failures miss it.
 
-Tín hiệu:
+Signals:
 
-- Một source hoặc cụm source thử **nhiều account_ref khác nhau** trong cửa sổ ngắn.
-- Số lần thất bại trên mỗi account có thể thấp.
-- Tỷ lệ lỗi trên nhiều account tăng so với baseline.
-- Có thể có một vài lần thành công xen giữa thất bại.
+- One source or source cluster probes **many distinct `account_ref` values** in a short window.
+- Failure counts per individual account remain low.
+- Multi-account error rates rise above baseline.
+- Occasional successes may appear amid the failures.
 
-Pseudo-rule minh họa:
+Illustrative pseudo-rule:
 
 ~~~sql
--- PSEUDOSQL: điều chỉnh theo schema, SIEM và cửa sổ thực tế.
+-- PSEUDOSQL: adapt to actual schema, SIEM, and windowing.
 SELECT
     source_ref,
     COUNT(*) AS attempts,
@@ -295,14 +295,14 @@ HAVING COUNT(DISTINCT account_ref) >= 20
    AND SUM(CASE WHEN outcome = 'invalid_credentials' THEN 1 ELSE 0 END) >= 20;
 ~~~
 
-Các số **20 account / 10 phút** chỉ là ví dụ để giải thích logic, không phải ngưỡng phổ quát. Hiệu chỉnh theo lượng người dùng, NAT, proxy và baseline. Nếu chỉ có IP pseudonym, tấn công phân tán qua nhiều nguồn có thể không hiện ra trong rule đơn nguồn; cần phân tích nhiều chiều.
+Numbers like **20 accounts / 10 minutes** illustrate the logic, not universal thresholds. Tune for user population, NAT, proxies, and baselines. With pseudonymized IPs alone, attacks spread across many sources will evade single-source rules; multi-dimensional analysis is required.
 
-## 11. Alert brute force nhắm một account
+## 11. Single-Account Brute-Force Alerts
 
-Mẫu này thường có nhiều lần thất bại nhắm vào cùng account reference:
+This pattern shows repeated failures targeting the same account reference:
 
 ~~~sql
--- PSEUDOSQL: phát hiện burst thất bại trên cùng account.
+-- PSEUDOSQL: detect failure bursts on a single account.
 SELECT
     account_ref,
     COUNT(*) AS failed_attempts,
@@ -314,27 +314,27 @@ GROUP BY account_ref
 HAVING COUNT(*) >= 10;
 ~~~
 
-Kết hợp thêm:
+Combine with:
 
-- Có nhiều source khác nhau hay chỉ một mạng?
-- Có login thành công ngay sau burst thất bại không?
-- Account có quyền cao hoặc dữ liệu nhạy cảm không?
-- Các lần thất bại có cùng device context hay phân tán?
-- Có sự kiện password reset hoặc MFA change ngay sau đó?
+- Did attempts arrive from many sources or a single network?
+- Did a successful login occur right after the failure burst?
+- Does the account hold high privileges or sensitive data?
+- Do failures share device context or vary widely?
+- Did a password reset or MFA change follow shortly after?
 
-**Không tự động khóa vĩnh viễn account chỉ vì số lần thất bại đạt ngưỡng.** Attacker có thể cố tình gây lockout cho nạn nhân. Cân nhắc progressive delay, challenge, step-up hoặc giới hạn theo nguồn và account với cơ chế phục hồi an toàn.
+**Never permanently lock out accounts solely because a failure threshold tripped.** Attackers can intentionally trigger lockouts against victims. Favor progressive delays, challenges, step-up, or source-and-account limits paired with safe recovery mechanisms.
 
-## 12. Alert credential stuffing và tấn công phân tán
+## 12. Credential-Stuffing and Distributed-Attack Alerts
 
-Credential stuffing có thể xuất hiện từ nhiều IP, thiết bị và vùng. Một nguồn IP đơn lẻ có thể không đạt ngưỡng.
+Credential stuffing often spans many IPs, devices, and regions. No single IP may cross a threshold on its own.
 
-Tín hiệu hữu ích:
+Useful signals:
 
-1. Tỷ lệ login thất bại tăng đồng thời trên nhiều account.
-2. Một số account có lần đăng nhập thành công từ nguồn/thiết bị ít gặp.
-3. Nhiều account có pattern request tương tự hoặc automation signal giống nhau.
-4. Login thành công sau chuỗi thất bại hoặc từ source có nhiều thất bại trên account khác.
-5. Tỷ lệ password reset hoặc MFA challenge tăng theo sau.
+1. Simultaneous spike in failed login rates across many accounts.
+2. Subset of accounts showing successful logins from unfamiliar sources or devices.
+3. Many accounts exhibiting similar request patterns or automation signals.
+4. Logins succeeding after failure chains, or arriving from sources with many failures on other accounts.
+5. Downstream increases in password resets or MFA challenges.
 
 ~~~text
 Window = 15 minutes
@@ -346,11 +346,11 @@ THEN raise "possible_credential_stuffing"
 AND attach source clusters, affected account refs, timeline
 ~~~
 
-Rule nhiều chiều nên tránh phụ thuộc vào một IP. Với botnet, có thể cần **source network class, ASN, device trust, request cadence và threat intelligence**. Các trường này phải có nguồn đáng tin, mục đích sử dụng rõ và kiểm soát false positive.
+Multi-dimensional rules avoid relying on a single IP. For botnets, signals may include **source network class, ASN, device trust, request cadence, and threat intelligence**. Those fields require trustworthy sources, clear purpose, and false-positive controls.
 
-## 13. Alert “thất bại rồi thành công”
+## 13. "Success After Failures" Alerts
 
-Một lần login thành công sau nhiều lần sai có thể là người dùng nhớ lại mật khẩu. Nhưng nếu cùng lúc xuất hiện **source mới, device mới, ASN lạ hoặc MFA bất thường**, rủi ro tăng.
+A successful login following several errors may simply be a user recalling their password. Yet when paired with a **new source, new device, unfamiliar ASN, or unusual MFA behavior**, risk rises.
 
 ~~~text
 For each account_ref:
@@ -364,146 +364,146 @@ Raise risk if:
   AND context_is_unfamiliar = true
 ~~~
 
-Alert nên chứa account reference pseudonymous, mốc thời gian burst thất bại/login thành công, số nguồn khác nhau, context mới/quen ở mức được phép, MFA state và session issuance result. Không đưa password, verifier, cookie hoặc token vào alert.
+Alerts should carry the pseudonymous account reference, timestamps for the failure burst and login success, distinct source count, unfamiliar/known context at a safe granularity, MFA state, and session issuance outcome. Never include passwords, verifiers, cookies, or tokens.
 
-**Alert là thông tin điều tra**, không phải nơi gửi toàn bộ dữ liệu request.
+**Alerts are investigative leads**, not a dumping ground for full request payloads.
 
-## 14. Impossible travel, ASN và geolocation có giới hạn
+## 14. Limits of Impossible Travel, ASNs, and Geolocation
 
-Một account đăng nhập từ hai quốc gia cách xa nhau trong vài phút có thể gợi ý chia sẻ hoặc đánh cắp credential. Nhưng định vị IP không chính xác tuyệt đối:
+An account signing in from two distant countries within minutes can suggest credential sharing or theft. Yet IP geolocation is inherently imprecise:
 
-- VPN có thể khiến IP ở quốc gia khác.
-- Nhà mạng di động có thể định tuyến qua vùng khác.
-- Corporate proxy hoặc egress NAT có thể tập trung lưu lượng.
-- Geolocation database có thể cũ hoặc sai.
-- Người dùng có thể dùng nhiều thiết bị hoặc roaming.
+- VPNs can place an IP in another country.
+- Mobile carriers may route traffic through different regions.
+- Corporate proxies or egress NAT concentrate traffic.
+- Geolocation databases may be stale or inaccurate.
+- Users may carry multiple devices or roam internationally.
 
-Vì vậy:
+Therefore:
 
-- Dùng **impossible travel như risk signal**, không phải bằng chứng độc lập.
-- Xem xét độ chính xác và nguồn dữ liệu vị trí.
-- Ưu tiên step-up/MFA hoặc xác nhận thiết bị hơn là khóa account ngay.
-- Không lưu lịch sử vị trí chính xác lâu hơn nhu cầu điều tra.
-- Cho phép người dùng báo “đó là tôi” qua kênh đã xác minh, không qua liên kết không tin cậy trong alert.
+- Treat **impossible travel as a risk signal**, never standalone proof.
+- Account for location data precision and source quality.
+- Prefer MFA/step-up or device verification over immediate account lockouts.
+- Never retain fine-grained location history longer than investigative needs require.
+- Let users confirm "this was me" through verified channels, never via untrusted links inside alerts.
 
-## 15. MFA fatigue và thay đổi credential sau login
+## 15. MFA Fatigue and Post-Login Credential Changes
 
-Attacker có password hợp lệ hoặc session tạm thời có thể cố gây nhiều MFA prompt để người dùng chấp thuận. Một account bị takeover cũng có thể bị thay thông tin phục hồi.
+Attackers holding a valid password or temporary session may spam MFA prompts hoping the user approves one. Compromised accounts may also have their recovery info altered.
 
-| Event | Tín hiệu |
+| Event | Signal |
 | --- | --- |
-| `auth.mfa.challenge.created` | Nhiều challenge trong thời gian ngắn |
-| `auth.mfa.challenge.denied` | Người dùng liên tục từ chối |
-| `auth.mfa.challenge.expired` | Challenge hết hạn liên tục |
-| `auth.mfa.challenge.approved` | Có lần approve sau burst bất thường |
-| `credential.password.changed` | Password vừa được thay |
-| `credential.reset.completed` | Reset đã hoàn tất |
-| `auth.factor.enrolled` | Thêm factor mới |
-| `auth.recovery_channel.changed` | Thay email/phone phục hồi |
-| `auth.session.created` | Tạo session mới |
+| `auth.mfa.challenge.created` | Burst of challenges in a short window |
+| `auth.mfa.challenge.denied` | Repeated user denials |
+| `auth.mfa.challenge.expired` | Repeated expired challenges |
+| `auth.mfa.challenge.approved` | Approval following an anomalous burst |
+| `credential.password.changed` | Password recently changed |
+| `credential.reset.completed` | Reset completed |
+| `auth.factor.enrolled` | New MFA factor added |
+| `auth.recovery_channel.changed` | Recovery email/phone changed |
+| `auth.session.created` | New session issued |
 
-**Tín hiệu rủi ro cao** có thể là: password login thành công từ context lạ → nhiều MFA challenge → challenge được approve → đổi recovery channel hoặc thêm factor → tạo session. Hệ thống nên có step-up, thông báo bảo mật, thời gian chờ hoặc xác minh bổ sung cho thay đổi nhạy cảm.
+A **high-risk sequence** looks like: password login from unfamiliar context → burst of MFA challenges → approval → recovery channel change or new factor → session creation. Enforce step-up verification, security notifications, waiting periods, or secondary verification for sensitive changes.
 
-Không log OTP, seed, recovery code hoặc raw factor secret. Chỉ ghi **loại factor, outcome và event ID**.
+Never log OTPs, seeds, recovery codes, or raw factor secrets. Record only **factor type, outcome, and event ID**.
 
-## 16. Alert cho lỗi KDF, malformed verifier và quá tải
+## 16. Alerts for KDF Errors, Malformed Verifiers, and Overload
 
-Alert đăng nhập bất thường cũng cần phân biệt **tấn công credential** với **sự cố xử lý password**.
+Anomalous login alerts must also distinguish **credential attacks** from **password-processing failures**.
 
-| Tín hiệu | Cách diễn giải ban đầu |
+| Signal | Initial Interpretation |
 | --- | --- |
-| `invalid_credentials` tăng, KDF latency ổn định | Có thể guessing/stuffing hoặc người dùng nhập sai |
-| `rate_limited` tăng | Request vượt quota; có thể bot hoặc rule quá chặt |
-| `credential_integrity_error` tăng | Verifier hỏng, migration bug, dữ liệu bị sửa hoặc format không hỗ trợ |
-| `kdf_unavailable` tăng trên nhiều account | Native library, host, memory hoặc dependency lỗi |
-| `db_unavailable` tăng | Sự cố database/network/connection pool |
-| KDF duration p99 tăng nhưng attempt rate bình thường | Cost/config thay đổi, CPU contention hoặc hạ tầng suy giảm |
-| `password_rehash` tăng đột biến | Rollout writer mới, migration hoặc bug needs-rehash |
-| `session_store_error` tăng | Xác thực có thể đúng nhưng chưa thể cấp/revoke phiên an toàn |
+| `invalid_credentials` rising, KDF latency steady | Possible guessing/stuffing or user mistakes |
+| `rate_limited` rising | Traffic exceeding quotas; bot activity or overly tight rules |
+| `credential_integrity_error` rising | Corrupted verifiers, migration bug, tampering, or unsupported format |
+| `kdf_unavailable` rising across many accounts | Native library, host, memory, or dependency failure |
+| `db_unavailable` rising | Database, network, or connection-pool issue |
+| KDF p99 rising while attempt rate stays normal | Cost/config change, CPU contention, or degraded infrastructure |
+| Sudden spike in `password_rehash` | New writer rollout, migration, or `needs-rehash` bug |
+| `session_store_error` rising | Auth may have passed, yet sessions cannot be safely issued/revoked |
 
-### Không giải quyết KDF error bằng fail-open
+### Never Solve KDF Errors by Failing Open
 
-Nếu Argon2id/bcrypt/scrypt/PBKDF2 không thể verify đáng tin cậy, **không cấp session**. Không fallback sang SHA-256 trực tiếp, không bỏ qua MFA và không coi dependency timeout là account không tồn tại.
+If Argon2id, bcrypt, scrypt, or PBKDF2 cannot verify reliably, **never issue a session**. Never fall back to raw SHA-256, never skip MFA, and never report a dependency timeout as a nonexistent account.
 
-Lỗi toàn hệ thống có thể cần alert mức dịch vụ và response 503 với backoff; lỗi riêng một verifier có thể cần response công khai chung để tránh account enumeration, đồng thời tạo alert nội bộ đã lọc secret.
+System-wide outages warrant service-level alerts and 503 responses with backoff; single-verifier corruption warrants a generic public response to prevent account enumeration alongside a secret-scrubbed internal alert.
 
-## 17. Risk score: kết hợp nhiều tín hiệu
+## 17. Risk Scoring: Combining Multiple Signals
 
-Một mô hình minh họa:
+An illustrative model:
 
-| Signal | Điểm minh họa |
+| Signal | Illustrative Score |
 | --- | ---: |
-| Burst thất bại trên một account | +2 |
-| Một nguồn thử nhiều account | +3 |
-| Login thành công từ device trust mới | +2 |
-| Success ngay sau burst thất bại | +2 |
-| MFA challenge bị từ chối liên tục | +2 |
-| Reset/factor change ngay sau login lạ | +4 |
-| Nguồn có threat intelligence đáng tin | +3 |
-| Device đã xác minh gần đây và MFA mạnh | -2 |
+| Failure burst on a single account | +2 |
+| Single source probing many accounts | +3 |
+| Successful login from unfamiliar device trust | +2 |
+| Success immediately after failure burst | +2 |
+| Repeatedly denied MFA challenges | +2 |
+| Reset/factor change right after unfamiliar login | +4 |
+| Source flagged by reliable threat intelligence | +3 |
+| Recently verified device with strong MFA | -2 |
 
-Các điểm chỉ minh họa **cách kết hợp**, không phải mô hình production đã thẩm định. Có thể phân mức:
+These weights illustrate **composition logic**, not a validated production model. Tiers can be structured as:
 
-- **Low:** ghi metric, không cần hành động.
-- **Medium:** yêu cầu step-up hoặc challenge bổ sung.
-- **High:** giới hạn request, xác minh ngoài băng đã đăng ký, tạm giữ thay đổi nhạy cảm hoặc thu hồi session có bằng chứng.
-- **Critical:** kích hoạt incident response và phối hợp security/on-call.
+- **Low:** record metrics, no intervention.
+- **Medium:** require step-up or an extra challenge.
+- **High:** throttle requests, verify out-of-band via registered channels, hold sensitive changes, or revoke sessions when supported by evidence.
+- **Critical:** trigger incident response and coordinate security/on-call teams.
 
-### Không tự động chặn chỉ vì score cao
+### Never Auto-Block Solely on a High Score
 
-Risk engine có thể sai do VPN, NAT, roaming, thiết bị mới hoặc event đồng bộ trễ. Hành động nên tương ứng độ tin cậy:
+Risk engines can misclassify VPNs, NAT, roaming, new devices, or delayed events. Responses should match confidence:
 
-- Chặn **nguồn request** trước KDF nếu có mẫu abuse rõ.
-- Yêu cầu **MFA/step-up** khi password có thể đúng nhưng context lạ.
-- Tạm giữ **thay đổi nhạy cảm** cho tới khi xác minh đủ.
-- Thu hồi **session cụ thể** khi có bằng chứng replay/compromise và có quy trình khôi phục.
-- Dùng account lockout thận trọng để không biến alert thành công cụ DoS.
+- Throttle **request sources** before the KDF when abuse patterns are clear.
+- Require **MFA/step-up** when the password may be valid yet context looks unfamiliar.
+- Place a **hold on sensitive changes** until verification completes.
+- Revoke **specific sessions** when replay/compromise is evidenced and recovery paths exist.
+- Apply account lockouts cautiously so alerts do not become a DoS weapon.
 
-## 18. Đặt ngưỡng alert: ví dụ cần hiệu chỉnh
+## 18. Setting Alert Thresholds: Examples Requiring Calibration
 
-| Rule | Cửa sổ ví dụ | Ngưỡng ví dụ | Phản ứng ban đầu |
+| Rule | Example Window | Example Threshold | Initial Response |
 | --- | --- | --- | --- |
-| Nhiều lần sai cùng account | 5 phút | 10 lần | Medium; step-up/progressive delay |
-| Một nguồn thử nhiều account | 10 phút | 20 account | High; source throttle/investigate |
-| Một account từ nhiều nguồn | 15 phút | 5 source | Medium/High tùy baseline |
-| Thất bại tăng toàn dịch vụ | 5 phút | Trên baseline p99 và đủ volume | High; kiểm tra stuffing/DoS |
-| Success sau burst từ context lạ | 30 phút | 1 chuỗi đủ điều kiện | High; step-up/session review |
-| MFA denied liên tiếp | 10 phút | 5 challenge | Medium/High; MFA fatigue check |
-| KDF/dependency errors | 5 phút | Vượt error budget | Service alert; fail closed |
+| Repeated failures on one account | 5 minutes | 10 attempts | Medium; step-up/progressive delay |
+| Single source probing many accounts | 10 minutes | 20 accounts | High; source throttle/investigate |
+| Single account from many sources | 15 minutes | 5 sources | Medium/High per baseline |
+| Service-wide failure surge | 5 minutes | Above p99 baseline with adequate volume | High; check stuffing/DoS |
+| Success after burst from unfamiliar context | 30 minutes | 1 qualifying sequence | High; step-up/session review |
+| Consecutive denied MFA challenges | 10 minutes | 5 challenges | Medium/High; MFA fatigue check |
+| KDF/dependency errors | 5 minutes | Exceeds error budget | Service alert; fail closed |
 
-**Đây không phải cấu hình an toàn phổ quát.** Trước khi bật hành động tự động:
+**These are not universal safe defaults.** Before enabling automated enforcement:
 
-1. Chạy rule ở **monitor-only**.
-2. Đo alert volume và false positive theo giờ/ngày/tenant.
-3. Kiểm tra ảnh hưởng NAT, VPN, mạng di động và doanh nghiệp.
-4. Chọn ngưỡng theo baseline, mức rủi ro account và năng lực đội phản ứng.
-5. Đặt owner, version, change record và ngày review.
-6. Có kill switch/rollback cho rule gây chặn nhầm diện rộng.
+1. Run rules in **monitor-only** mode.
+2. Measure alert volume and false positives across hours, days, and tenants.
+3. Evaluate impacts on NAT, VPNs, mobile carriers, and enterprise networks.
+4. Tune thresholds against baselines, account risk levels, and responder capacity.
+5. Assign an owner, version, change record, and review date.
+6. Maintain a kill switch/rollback for any rule causing broad false blocks.
 
-Không khóa tài khoản vô thời hạn chỉ theo một ngưỡng thất bại tĩnh.
+Never lock accounts indefinitely based on a single static failure threshold.
 
-## 19. Phân biệt rate limiting với alerting
+## 19. Distinguishing Rate Limiting from Alerting
 
-| Cơ chế | Mục tiêu | Thời điểm |
+| Mechanism | Purpose | Timing |
 | --- | --- | --- |
-| **Rate limiting** | Bảo vệ tài nguyên và làm chậm hành vi lạm dụng | Trên request path, thường trước KDF |
-| **Alerting** | Phát hiện mẫu, cung cấp bối cảnh và yêu cầu phản ứng | Sau khi event/metric được xử lý |
-| **Account risk policy** | Quyết định step-up, challenge, hold hoặc revoke | Trước cấp session/thao tác nhạy cảm |
-| **Incident response** | Điều tra, khoanh vùng, khắc phục và phục hồi | Khi rủi ro/ảnh hưởng vượt ngưỡng |
+| **Rate limiting** | Protect resources and slow down abuse | On the request path, typically before the KDF |
+| **Alerting** | Detect patterns, provide context, trigger investigation | After events/metrics are processed |
+| **Account risk policy** | Decide step-up, challenges, holds, or revocations | Prior to session issuance or sensitive actions |
+| **Incident response** | Investigate, contain, remediate, and recover | When risk or impact crosses thresholds |
 
-Không đợi SIEM phát alert rồi mới rate limit nếu request đang gây quá tải. Ngược lại, không cho rằng một request bị 429 đã chứng minh password sai hoặc account bị chiếm.
+Do not wait for a SIEM alert before rate limiting when traffic is overloading the system. Conversely, never assume a 429 proves a password was wrong or an account was compromised.
 
-Rate limiter cần nhiều chiều:
+Rate limiters require multiple dimensions:
 
-- IP/source network từ proxy đáng tin.
-- Pseudonymous account identifier, kể cả account không tồn tại.
-- Cặp source-account.
-- Tenant/global quota.
-- Device/session risk nếu có cơ sở pháp lý và kỹ thuật.
+- IP/source network from trusted proxies.
+- Pseudonymous account identifier, including nonexistent accounts.
+- Source–account pairs.
+- Tenant/global quotas.
+- Device/session risk where legally and technically supported.
 
-Không tin `X-Forwarded-For` do client tự gửi nếu gateway chưa xác thực proxy chain; nếu không attacker có thể đổi IP label để né quota.
+Never trust client-supplied `X-Forwarded-For` unless the gateway validates the proxy chain; otherwise attackers can spoof IP labels to evade quotas.
 
-## 20. Telemetry pipeline: thu thập, truyền và lưu an toàn
+## 20. Telemetry Pipeline: Safe Collection, Transport, and Storage
 
 ~~~mermaid
 flowchart LR
@@ -517,54 +517,54 @@ flowchart LR
     B -. "Secrets prohibited" .-> X["No password/token/hash in event"]
 ~~~
 
-Các điểm cần kiểm soát:
+Controls required:
 
-1. Tạo event có cấu trúc thay vì nối chuỗi message tự do.
-2. **Redact tại nguồn** trước khi event rời process; không đợi dashboard mới xóa password.
-3. Validate schema và giới hạn độ dài field; ngăn log injection qua username/user-agent.
-4. Dùng transport có xác thực, TLS và quyền publish/consume riêng.
-5. Queue/collector cần retention, access control, encryption và retry/backpressure.
-6. Alert routing dùng nhóm người nhận theo mức độ, không gửi full context nhạy cảm qua email/chat rộng.
-7. Khi pipeline lỗi, giữ security event quan trọng bằng durable/outbox hoặc fallback an toàn; tránh chặn login vô hạn chỉ vì logging vendor tạm lỗi.
+1. Build structured events rather than concatenating free-form log strings.
+2. **Redact at the source** before events leave the process; never wait for dashboards to hide passwords.
+3. Validate schemas and bound field lengths; block log injection via usernames or user-agents.
+4. Use authenticated, TLS-encrypted transport with scoped publish/consume permissions.
+5. Configure retention, access control, encryption, and retry/backpressure on queues and collectors.
+6. Route alerts to severity-appropriate recipient groups without broadcasting sensitive context to broad email/chat channels.
+7. When the pipeline degrades, preserve critical security events via durable outboxes or safe fallbacks; avoid stalling logins indefinitely because a logging vendor is temporarily down.
 
-### Không sampling bừa security events
+### Never Blindly Sample Security Events
 
-Trace thông thường có thể sampling để tiết kiệm chi phí, nhưng nếu sampling bỏ qua login failure hoặc reset event, hệ thống có thể mất dấu tấn công tần suất thấp. Có thể:
+General traces may be sampled to control costs, yet dropping login failures or reset events can blind detection to low-and-slow attacks. Instead:
 
-- Giữ **security audit events** theo chính sách không sampling hoặc sampling được kiểm soát.
-- Sampling trace hiệu năng riêng, nhưng giữ correlation ID để nối với event bảo mật.
-- Khi burst lớn, dùng metric/counter tổng hợp và giữ tập event đại diện có kiểm soát.
-- Không để log flood làm sự kiện thật bị drop mà không có alert về pipeline saturation.
+- Retain **security audit events** under a zero-sampling or strictly controlled sampling policy.
+- Sample performance traces separately while preserving correlation IDs linking to security events.
+- During large bursts, rely on aggregate metrics/counters alongside a controlled representative sample of events.
+- Ensure log floods do not silently drop real events without raising a pipeline-saturation alert.
 
-## 21. Correlation ID, trace và OpenTelemetry
+## 21. Correlation IDs, Traces, and OpenTelemetry
 
-Một request login có thể qua gateway, auth API, credential repository, KDF worker và session service. Correlation giúp điều tra latency hoặc lỗi giữa các tầng.
+A login request can cross gateways, auth APIs, credential repositories, KDF workers, and session services. Correlation aids debugging latency and errors across layers.
 
-Nên truyền:
+Safe to propagate:
 
-- Request ID/trace ID ngẫu nhiên, không nhúng email hoặc token.
+- Random request/trace ID without embedded emails or tokens.
 - Service name, deployment version, environment.
-- Operation name khái quát: `credential.lookup`, `password.verify`, `session.issue`.
-- Outcome class và duration.
-- Error category đã được lọc.
+- Generic operation names: `credential.lookup`, `password.verify`, `session.issue`.
+- Outcome class and duration.
+- Sanitized error category.
 
-Không gắn vào span attribute:
+Never attach to span attributes:
 
-- Password, password bytes, full verifier.
-- Cookie, Authorization header, reset token.
-- Raw request body.
-- Email/username không có mục đích rõ.
-- SQL bind parameters chứa credential.
+- Passwords, password bytes, full verifiers.
+- Cookies, `Authorization` headers, reset tokens.
+- Raw request bodies.
+- Emails/usernames without an explicit authorized purpose.
+- SQL bind parameters containing credentials.
 
-### Auto-instrumentation có thể thu thập quá nhiều
+### Auto-Instrumentation Can Capture Too Much
 
-Agent tracing có thể tự động capture HTTP header/body, SQL statement hoặc database parameters. Cần **kiểm tra cấu hình thực tế**, đặc biệt khi nâng phiên bản agent/framework. Redaction nên chạy trước export tới collector.
+Tracing agents can automatically record HTTP headers/bodies, SQL statements, or database parameters. **Verify the live configuration**, especially after upgrading agents or frameworks. Redaction must execute prior to exporting to collectors.
 
-Nếu SQL statement được log, cần biết driver có đưa parameter vào log không. Không giả định “chỉ log query template” khi middleware khác có thể log parameter values.
+If SQL statements are logged, check whether the driver includes parameter values. Never assume "only query templates are logged" when another middleware layer captures bind parameters.
 
-## 22. Alert payload và routing cho người trực
+## 22. Alert Payloads and On-Call Routing
 
-Một alert hữu ích phải giúp người trực biết **điều gì xảy ra, mức độ, phạm vi, bằng chứng và hành động tiếp theo** mà không đưa secret vào thông báo.
+An actionable alert must tell responders **what happened, severity, scope, evidence, and next steps** without putting secrets into notifications.
 
 ~~~json
 {
@@ -587,90 +587,90 @@ Một alert hữu ích phải giúp người trực biết **điều gì xảy r
 }
 ~~~
 
-Không đính kèm password, hash, token, email danh sách đầy đủ hoặc IP thô nếu alert channel không được phép xử lý chúng. Dùng link tới **hệ thống điều tra có kiểm soát quyền** để người có thẩm quyền xem chi tiết cần thiết.
+Never attach passwords, hashes, tokens, full email lists, or raw IPs when the alert channel is not authorized to handle them. Link instead to an **access-controlled investigation platform** where authorized responders can inspect needed details.
 
-| Severity | Ví dụ | Routing |
+| Severity | Examples | Routing |
 | --- | --- | --- |
-| **Low / informational** | Một account có vài lần sai | Dashboard/metric, không cần đánh thức on-call |
-| **Medium** | Burst theo account hoặc device lạ | Security queue, điều tra trong giờ trực |
-| **High** | Spraying/stuffing có login thành công hoặc MFA fatigue | On-call security/identity, phản ứng nhanh |
-| **Critical** | Nhiều account takeover, credential store bị truy cập trái phép | Incident commander, security, platform và nhóm liên quan |
+| **Low / informational** | A few failures on a single account | Dashboard/metrics; no paging |
+| **Medium** | Per-account burst or unfamiliar device | Security queue; handled on-shift |
+| **High** | Spraying/stuffing with successful logins or MFA fatigue | On-call security/identity; rapid response |
+| **Critical** | Multiple takeovers or unauthorized credential-store access | Incident commander, security, platform, and impacted teams |
 
-Mức độ dựa trên **ảnh hưởng và độ tin cậy tín hiệu**, không chỉ số lần thất bại. DB outage toàn hệ thống có thể là incident availability nhưng không phải credential compromise.
+Assign severity based on **impact and signal confidence**, not raw failure counts alone. A system-wide DB outage is an availability incident, not necessarily credential compromise.
 
-## 23. Phản ứng khi alert được kích hoạt
+## 23. Responding When an Alert Fires
 
-Playbook cơ bản:
+Basic playbook:
 
-1. **Xác nhận tín hiệu:** rule nào kích hoạt, dữ liệu đủ không, pipeline có trễ/lỗi không?
-2. **Khoanh vùng:** một account, nhiều account, một source cluster hay toàn dịch vụ? Có success/MFA/reset/session event không?
-3. **Phân loại:** brute force, spraying, stuffing, MFA fatigue, takeover hay sự cố hạ tầng?
-4. **Bảo vệ tài nguyên:** rate limit/temporary throttle cho nguồn hoặc cụm phù hợp, bảo vệ KDF capacity.
-5. **Bảo vệ tài khoản:** step-up/MFA, xác minh ngoài băng đã đăng ký, tạm giữ thay đổi nhạy cảm hoặc thu hồi session có bằng chứng.
-6. **Điều tra timeline:** login failures/success, device/source context, password reset, factor changes, session creation/replay.
-7. **Khôi phục:** yêu cầu đổi password nếu credential bị lộ, reset MFA nếu factor bị chiếm, thu hồi token/session và hướng dẫn người dùng.
-8. **Ghi nhận và cải thiện:** root cause, false positive, rule tuning, control gap và bằng chứng đóng incident.
+1. **Validate the signal:** which rule fired, is data complete, and is the pipeline lagged or failing?
+2. **Scope the incident:** one account, many accounts, one source cluster, or service-wide? Were there successes, MFA events, resets, or session creations?
+3. **Classify:** brute force, spraying, stuffing, MFA fatigue, takeover, or infrastructure outage?
+4. **Protect resources:** apply source/cluster throttling as appropriate and safeguard KDF capacity.
+5. **Protect accounts:** require step-up/MFA, verify out-of-band via registered channels, hold sensitive edits, or revoke sessions supported by evidence.
+6. **Reconstruct timeline:** review login failures/successes, device/source context, resets, factor edits, and session creations/replays.
+7. **Remediate:** force password changes if credentials were exposed, reset compromised MFA factors, revoke tokens/sessions, and guide affected users.
+8. **Document and improve:** record root cause, false positives, rule tuning, control gaps, and closure evidence.
 
-Không khóa account vĩnh viễn chỉ dựa trên IP lạ; không buộc mọi người đổi password chỉ vì global failure tăng nếu chưa xác định credential exposure; không reset MFA factor khi chưa xác minh quyền; không gửi reset link tới email vừa bị thay trong phiên đáng ngờ mà chưa xác minh bổ sung.
+Never permanently lock accounts from an unfamiliar IP alone; never force everyone to change passwords solely due to a global failure spike without confirmed credential exposure; never reset MFA factors without verifying ownership; and never email reset links to an address changed during a suspicious session without additional verification.
 
-### Khi nào cần thu hồi session?
+### When Should Sessions Be Revoked?
 
-Nếu có bằng chứng session/token bị replay, account takeover hoặc thay đổi credential trái phép, có thể cần thu hồi session/refresh token theo phạm vi. Alert “new device” đơn lẻ thường phù hợp với step-up hơn là revoke toàn bộ session ngay.
+If evidence shows session/token replay, account takeover, or unauthorized credential modification, revoke affected sessions/refresh tokens within scope. An isolated "new device" alert usually calls for step-up rather than immediately revoking every session.
 
-## 24. Privacy, retention và quyền truy cập telemetry
+## 24. Privacy, Retention, and Telemetry Access Rights
 
-Log đăng nhập có thể cho biết hành vi, vị trí ước lượng, thiết bị, giờ hoạt động và quan hệ giữa account. Đây có thể là **dữ liệu cá nhân hoặc dữ liệu nhạy cảm theo chính sách tổ chức**.
+Login logs reveal user habits, approximate locations, devices, active hours, and links between accounts. This may constitute **personal or sensitive data under organizational policy**.
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 | --- | --- |
-| **Purpose** | Dữ liệu thu để chống brute force, incident response hay analytics? |
-| **Minimization** | Có cần IP đầy đủ, user-agent đầy đủ hoặc vị trí chính xác? |
-| **Access control** | Ai xem được account/source references và raw events? |
-| **Retention** | Giữ từng loại event bao lâu? Có thời hạn xóa rõ không? |
-| **Key management** | HMAC pseudonym key lưu đâu, ai dùng, xoay ra sao? |
-| **Data residency** | Log/alert đi qua region hoặc vendor nào? |
-| **Export/sharing** | Alert có được gửi sang email/chat/vendor ngoài không? |
-| **Subject access/deletion** | Khi có yêu cầu dữ liệu, xử lý log/audit theo luật/chính sách thế nào? |
+| **Purpose** | Is the data collected for anti-brute-force, incident response, or analytics? |
+| **Minimization** | Are full IPs, full user-agents, or precise locations genuinely needed? |
+| **Access control** | Who can read account/source references and raw events? |
+| **Retention** | How long is each event type kept, with explicit expiration? |
+| **Key management** | Where are HMAC pseudonym keys stored, who uses them, and how do they rotate? |
+| **Data residency** | Which regions or vendors process logs and alerts? |
+| **Export/sharing** | Are alerts forwarded to email, chat, or external vendors? |
+| **Subject access/deletion** | How are logs/audits handled under legal/policy data requests? |
 
-Không có một thời hạn retention duy nhất đúng cho mọi hệ thống. Chọn theo **mục đích, threat model, yêu cầu pháp lý và khả năng điều tra**, sau đó thực thi xóa/ẩn danh có kiểm chứng.
+No single retention period fits every system. Choose durations based on **purpose, threat model, legal obligations, and investigative needs**, then enforce verifiable deletion or anonymization.
 
-Người xem log không mặc định được đọc credential database. DBA cũng không nhất thiết cần quyền xem toàn bộ telemetry người dùng. Tách role, audit truy cập và hạn chế export giúp giảm blast radius.
+Log viewers should not automatically get read access to the credential database, nor do DBAs necessarily need access to all user telemetry. Separating roles, auditing access, and restricting exports minimize blast radius.
 
-## 25. Kiểm thử rule alert trước khi bật enforcement
+## 25. Testing Alert Rules Before Enabling Enforcement
 
-| Nhóm test | Dữ liệu giả lập | Kết quả mong đợi |
+| Test Category | Simulated Data | Expected Result |
 | --- | --- | --- |
-| **Brute force** | Nhiều failure trên một account | Rule theo account kích hoạt |
-| **Password spraying** | Một source, nhiều account, ít lần mỗi account | Rule theo distinct accounts kích hoạt |
-| **Distributed stuffing** | Nhiều source, nhiều account, một số success | Rule nhiều chiều phát hiện cụm |
-| **Success after failures** | Failures rồi success từ context mới | Tăng risk/step-up |
-| **False positive NAT** | Nhiều người dùng hợp lệ chung một IP | Không khóa tất cả account |
-| **VPN/mobile roaming** | IP geolocation thay đổi hợp lệ | Impossible travel không tự động khóa |
-| **MFA fatigue** | Nhiều challenge denied/expired rồi approve | Alert và policy phù hợp |
-| **Account reset** | Reset, factor change, login mới | Event correlation tạo timeline |
-| **KDF outage** | Mock library/DB unavailable | Alert service, không tính thành password failure |
-| **Malformed verifier** | Cost/prefix sai | Integrity alert, không fallback |
-| **Rate limit** | Request bị chặn trước KDF | `rate_limited`, không ghi `invalid_credentials` |
-| **Log redaction** | Marker giả trong password/token/header | Marker không xuất hiện trong log/trace/alert |
-| **Pipeline outage** | Collector/queue unavailable | Security event quan trọng không âm thầm mất |
-| **Clock skew** | Node lệch thời gian | Detection không ghép sai thứ tự hoặc phát alert giả |
-| **Rule volume** | Replay traffic bình thường giờ cao điểm | Alert volume trong năng lực on-call |
+| **Brute force** | Many failures on one account | Per-account rule triggers |
+| **Password spraying** | One source, many accounts, few attempts each | Distinct-accounts rule triggers |
+| **Distributed stuffing** | Many sources, many accounts, some successes | Multi-dimensional rule detects cluster |
+| **Success after failures** | Failures then success from new context | Risk increases / step-up triggers |
+| **NAT false positive** | Many legitimate users behind one IP | Does not lock out all accounts |
+| **VPN/mobile roaming** | Legitimate IP geolocation shift | Impossible travel does not auto-lock |
+| **MFA fatigue** | Repeated denied/expired challenges then approval | Alert and policy fire appropriately |
+| **Account reset** | Reset, factor change, new login | Event correlation builds timeline |
+| **KDF outage** | Mock library/DB unavailable | Service alert fires; not counted as password failures |
+| **Malformed verifier** | Invalid cost/prefix | Integrity alert fires; no fallback |
+| **Rate limit** | Request blocked before KDF | `rate_limited`, never logged as `invalid_credentials` |
+| **Log redaction** | Synthetic marker in password/token/headers | Marker absent from logs, traces, and alerts |
+| **Pipeline outage** | Collector/queue unavailable | Critical security events not silently lost |
+| **Clock skew** | Node clock drift | Detection neither misorders events nor misfires |
+| **Rule volume** | Replay normal peak-hour traffic | Alert volume stays within on-call capacity |
 
-### Chạy monitor-only
+### Running in Monitor-Only Mode
 
-Trước khi tự động khóa/chặn:
+Before enabling automated locks or blocks:
 
-1. Chạy rule trên dữ liệu thử hoặc **shadow/monitor-only**.
-2. So sánh với incident đã biết và hoạt động người dùng bình thường.
-3. Đo false positive/false negative bằng sample được ủy quyền.
-4. Review bởi identity/security/on-call.
-5. Chỉ bật enforcement có phạm vi, rollback và audit.
+1. Run rules against test data or in **shadow/monitor-only** mode.
+2. Compare outputs against known incidents and normal user behavior.
+3. Measure false positives and false negatives using authorized samples.
+4. Review with identity, security, and on-call teams.
+5. Enable scoped enforcement only with rollback and auditing.
 
-**Không dùng dữ liệu credential bị lộ của người khác để thử rule**; tạo fixture synthetic và event giả.
+**Never test detection rules using real leaked third-party credentials**; generate synthetic fixtures and mock events.
 
-## 26. Python minh họa: tổng hợp event thất bại theo account và source
+## 26. Python Illustration: Aggregating Failure Events by Account and Source
 
-Ví dụ dùng event đã pseudonymize, không dùng email, password hoặc token. Mã minh họa **aggregation logic trong một cửa sổ đã chọn**; production cần streaming/window store, clock handling, tenant scope, baseline và giới hạn bộ nhớ.
+This example uses pseudonymized events with zero emails, passwords, or tokens. The code illustrates **windowed aggregation logic**; production systems need streaming/window stores, clock handling, tenant scoping, baselines, and bounded memory.
 
 ~~~python
 from collections import defaultdict
@@ -754,109 +754,109 @@ assert result["account_bursts"] == []
 assert result["source_sprays"] == []
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Event phải được tạo **sau redaction**; hàm không tự bảo đảm input không chứa secret.
-- Ví dụ bỏ qua event trễ, duplicate, clock skew, distributed state và baseline.
-- Threshold chỉ minh họa, không phải ngưỡng production.
-- Chỉ đếm `invalid_credentials`; rate-limited và KDF error được giữ riêng.
-- Reference giả định đã HMAC/pseudonymize ở nơi tạo event.
-- Không tự động khóa account hay revoke session; rule chỉ **tạo tín hiệu** để risk policy/đội phản ứng xử lý.
+- Events must arrive **post-redaction**; the function does not verify that inputs lack secrets.
+- The snippet omits late-arriving events, duplicates, clock skew, distributed state, and baselines.
+- Thresholds are illustrative only, not production values.
+- Counts only `invalid_credentials`; rate-limited and KDF errors remain separate.
+- References are assumed to be HMAC-pseudonymized at event creation.
+- Does not auto-lock accounts or revoke sessions; rules only **emit signals** for risk policies or responders to act on.
 
-## 27. Dashboard nên trả lời câu hỏi vận hành nào?
+## 27. What Operational Questions Should Dashboards Answer?
 
-| Dashboard | Câu hỏi |
+| Dashboard | Questions |
 | --- | --- |
-| **Login health** | Tỷ lệ success/failure/429/5xx thay đổi ra sao? |
-| **Attack patterns** | Có burst theo account, source cluster hoặc nhiều tenant không? |
-| **MFA risk** | Challenge denied/expired/approved có mẫu bất thường không? |
-| **KDF health** | Latency theo scheme/cost, OOM, queue và concurrency ra sao? |
-| **Credential migration** | Bao nhiêu record còn legacy, needs-rehash, CAS conflict? |
-| **Session security** | Session create/revoke/replay và refresh anomaly thế nào? |
-| **Telemetry pipeline** | Event lag, dropped events, collector errors, queue depth? |
-| **Alert quality** | Alert count, acknowledge time, false positive, incident conversion? |
+| **Login health** | How are success/failure/429/5xx rates trending? |
+| **Attack patterns** | Are there per-account, source-cluster, or multi-tenant bursts? |
+| **MFA risk** | Are denied/expired/approved challenges showing anomalous patterns? |
+| **KDF health** | How are latency by scheme/cost, OOMs, queues, and concurrency behaving? |
+| **Credential migration** | How many records remain legacy, `needs-rehash`, or hitting CAS conflicts? |
+| **Session security** | What do session creations, revocations, replays, and refresh anomalies look like? |
+| **Telemetry pipeline** | What are event lag, dropped events, collector errors, and queue depth? |
+| **Alert quality** | What are alert volume, acknowledgement time, false positives, and incident conversion? |
 
-Không hiển thị password, hash, reset token hoặc session token; không dùng email/user ID làm label metric cardinality cao; hạn chế quyền drill-down tới event chi tiết và audit việc truy cập.
+Never display passwords, hashes, reset tokens, or session tokens; never put emails or user IDs into high-cardinality metric labels; restrict drill-downs to detailed events and audit all access.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-**“Chỉ log mỗi lần password sai là đủ.”** Sai. Password spraying và credential stuffing có thể phân tán qua nhiều account/IP; cần correlation nhiều chiều.
+**"Logging only wrong-password attempts is enough."** Wrong. Password spraying and credential stuffing spread across accounts and IPs; multi-dimensional correlation is required.
 
-**“Một IP lạ chắc chắn là attacker.”** Sai. VPN, roaming, NAT và mạng di động tạo context mới hợp lệ.
+**"An unfamiliar IP guarantees an attacker."** Wrong. VPNs, roaming, NAT, and mobile networks create legitimate new contexts.
 
-**“Log toàn bộ request body để điều tra dễ hơn.”** Sai. Body có thể chứa plaintext password, token và dữ liệu cá nhân.
+**"Logging full request bodies makes investigations easier."** Wrong. Bodies may contain plaintext passwords, tokens, and personal data.
 
-**“Password hash không phải plaintext nên có thể đưa vào alert.”** Sai. Verifier bị lộ có thể hỗ trợ dò đoán offline.
+**"Password hashes aren't plaintext so they can go into alerts."** Wrong. Exposed verifiers can be attacked offline.
 
-**“SHA-256(email) là ẩn danh account.”** Không đảm bảo. Email dễ đoán; dùng HMAC với key telemetry riêng nếu cần pseudonymization.
+**"SHA-256(email) anonymizes the account."** Not guaranteed. Emails are easily guessable; use keyed HMAC with a dedicated telemetry key when pseudonymization is needed.
 
-**“Mỗi account/IP là một metric label được.”** Sai. Cardinality và dữ liệu cá nhân có thể tăng mạnh.
+**"Every account/IP can be a metric label."** Wrong. Cardinality and personal-data exposure can escalate rapidly.
 
-**“Trace sampling không ảnh hưởng bảo mật.”** Sai. Sampling có thể làm mất sự kiện hiếm quan trọng; audit/security events cần policy riêng.
+**"Trace sampling doesn't affect security."** Wrong. Sampling can drop rare critical events; security audits require their own policy.
 
-**“KDF error nghĩa là người dùng nhập sai.”** Sai. Lỗi thư viện, malformed verifier, OOM hoặc DB outage là operational/integrity failure.
+**"A KDF error means the user typed the wrong password."** Wrong. Library bugs, malformed verifiers, OOMs, and DB outages are operational or integrity failures.
 
-**“Tăng iterations chống credential stuffing.”** Không đủ. Nếu attacker đã có password đúng, họ không cần dò hash; cần MFA, rate limit và risk controls.
+**"Increasing PBKDF2 iterations stops credential stuffing."** Insufficient. If the attacker already holds the right password, they do not need to crack the hash; MFA, rate limits, and risk controls are required.
 
-**“Một ngưỡng thất bại tĩnh phù hợp với mọi tenant.”** Sai. Baseline, NAT, giờ hoạt động và quy mô khác nhau.
+**"One static failure threshold fits every tenant."** Wrong. Baselines, NAT patterns, active hours, and scale differ.
 
-**“Alert high severity phải tự động khóa account.”** Không mặc định. Có thể tạo DoS cho nạn nhân; dùng step-up/throttle và bằng chứng theo risk.
+**"High-severity alerts must auto-lock accounts."** Not by default. That can DoS victims; use risk-proportional step-up, throttling, and evidence.
 
-**“Một lần impossible travel chứng minh account takeover.”** Sai. Geolocation có sai số và VPN/roaming phổ biến.
+**"A single impossible-travel hit proves account takeover."** Wrong. Geolocation is imprecise and VPN/roaming are common.
 
-**“Event đã gửi vào collector chắc chắn được lưu.”** Sai. Queue/collector có thể lỗi, drop, retry hoặc quá tải; cần theo dõi delivery.
+**"Once an event enters the collector, it is guaranteed to be saved."** Wrong. Queues and collectors can fail, drop, retry, or overload; monitor delivery.
 
-**“Alert chat có thể chứa full email/IP/token để tiện xử lý.”** Sai. Alert channel có nhiều người nhận và retention khác nhau; chỉ gửi metadata tối thiểu.
+**"Alert chat messages can include full emails/IPs/tokens for convenience."** Wrong. Alert channels reach broad audiences with varying retention; send minimal metadata only.
 
-**“Nếu collector lỗi thì bỏ security events.”** Không. Cần durable/outbox/fallback phù hợp và alert về pipeline health.
+**"If the collector goes down, just drop security events."** No. Maintain appropriate durable/outbox/fallback paths and alert on pipeline health.
 
-## 29. Checklist triển khai Alert đăng nhập bất thường
+## 29. Anomalous Login Alert Implementation Checklist
 
-- [ ] Có event schema versioned cho login success/failure, rate limit, MFA, reset, KDF error và session.
-- [ ] Phân biệt password mismatch với input rejected, rate limited, malformed verifier và dependency unavailable.
-- [ ] Không log plaintext/normalized password, password bytes, full verifier, derived key, pepper, OTP hoặc token.
-- [ ] Không ghi toàn bộ HTTP body, Authorization/Cookie header hoặc SQL bind values.
-- [ ] Dùng structured logging, redaction tại nguồn và validate field length để chống log injection.
-- [ ] Pseudonymize account/source bằng HMAC key riêng nếu cần correlation; quản lý rotation và retention.
-- [ ] Không dùng account/IP/device ID làm metric label cardinality cao.
-- [ ] Theo dõi login success/failure, KDF latency/errors, rehash, concurrency, rate limit, MFA và session revoke.
-- [ ] Xây baseline theo tenant, thời gian, mạng và phương thức xác thực; đánh dấu giai đoạn incident.
-- [ ] Có rule cho brute force, spraying, stuffing, distributed guessing và success-after-fail.
-- [ ] Correlate password reset, MFA changes, recovery channel và session creation.
-- [ ] Dùng IP/ASN/geolocation/device như tín hiệu có giới hạn, không phải bằng chứng độc lập.
-- [ ] Hiệu chỉnh thresholds bằng monitor-only, false-positive review và owner/version.
-- [ ] Kết hợp rate limit trước KDF với alerting; không đợi SIEM để bảo vệ tài nguyên.
-- [ ] Giới hạn KDF concurrency; phân biệt KDF/DB outage với attack traffic.
-- [ ] Có severity, routing, on-call owner, playbook và rollback cho enforcement.
-- [ ] Không tự động lockout vô thời hạn chỉ theo số lần thất bại.
-- [ ] Có quy trình step-up/MFA, session revocation, reset credential và user recovery.
-- [ ] Theo dõi event pipeline lag/drop/queue depth; không sampling security audit events tùy tiện.
-- [ ] Kiểm tra auto-instrumentation/APM/trace không capture body, token hoặc SQL parameters.
-- [ ] Có retention, access control, audit và quy trình xóa cho log/telemetry.
-- [ ] Test NAT/VPN/mobile roaming, distributed attacks, clock skew và collector outage.
-- [ ] Kiểm tra alert payload chỉ chứa pseudonymous reference và dữ liệu tối thiểu.
+- [ ] Versioned event schemas exist for login success/failure, rate limits, MFA, resets, KDF errors, and sessions.
+- [ ] Password mismatch is separated from input rejected, rate limited, malformed verifier, and dependency unavailable.
+- [ ] Plaintext/normalized passwords, password bytes, full verifiers, derived keys, peppers, OTPs, and tokens are never logged.
+- [ ] Full HTTP bodies, `Authorization`/`Cookie` headers, and SQL bind values are never recorded.
+- [ ] Structured logging, source redaction, and field-length validation block log injection.
+- [ ] Accounts/sources are pseudonymized with a dedicated HMAC key when correlation is needed, with managed rotation and retention.
+- [ ] Account/IP/device IDs are excluded from high-cardinality metric labels.
+- [ ] Login success/failure, KDF latency/errors, rehashes, concurrency, rate limits, MFA, and session revocations are monitored.
+- [ ] Baselines are built by tenant, time, network, and auth method, with incident windows marked.
+- [ ] Rules exist for brute force, spraying, stuffing, distributed guessing, and success-after-failures.
+- [ ] Password resets, MFA changes, recovery channels, and session creations are correlated.
+- [ ] IP/ASN/geolocation/device serve as bounded signals, never standalone proof.
+- [ ] Thresholds are calibrated via monitor-only mode, false-positive reviews, and assigned owners/versions.
+- [ ] Pre-KDF rate limiting pairs with alerting; resource protection never waits for the SIEM.
+- [ ] KDF concurrency is bounded; KDF/DB outages are separated from attack traffic.
+- [ ] Severities, routing, on-call owners, playbooks, and rollbacks exist for enforcement.
+- [ ] Indefinite automatic lockouts based solely on failure counts are prohibited.
+- [ ] Step-up/MFA, session revocation, credential resets, and user recovery procedures are in place.
+- [ ] Event pipeline lag/drops/queue depth are monitored; security audit events are never arbitrarily sampled.
+- [ ] Auto-instrumentation/APM/tracing do not capture bodies, tokens, or SQL parameters.
+- [ ] Retention, access control, auditing, and deletion workflows cover logs and telemetry.
+- [ ] Tests cover NAT/VPN/mobile roaming, distributed attacks, clock skew, and collector outages.
+- [ ] Alert payloads contain only pseudonymous references and minimal metadata.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. **Password hashing giúp chống điều gì khi database bị lộ?** Tăng chi phí thử đoán mật khẩu ngoại tuyến trên verifier.
-2. **Vì sao Argon2id không ngăn password spraying?** Spraying tấn công endpoint login trực tuyến bằng nhiều account; KDF không thay rate limit và MFA.
-3. **Password spraying khác brute force nhắm một account thế nào?** Spraying thử ít password trên nhiều account; brute force thường thử nhiều ứng viên vào một account.
-4. **Tại sao phải phân biệt `invalid_credentials` với `kdf_unavailable`?** Một bên là kết quả xác minh; bên kia là lỗi hạ tầng/implementation và cần alert vận hành.
-5. **Vì sao không ghi full PHC string vào log?** Nó chứa verifier có thể bị dùng để dò offline.
-6. **Tại sao SHA-256(email) không phải pseudonym tốt?** Identifier dễ đoán và có thể dò ngược; HMAC với key riêng phù hợp hơn cho correlation.
-7. **Một IP có nhiều login thất bại có đủ kết luận tấn công không?** Không; NAT/VPN/nhà trường/doanh nghiệp có thể chia sẻ IP.
-8. **Rule spraying nên quan sát điều gì ngoài tổng số lần sai?** Số account khác nhau, nguồn, cửa sổ thời gian và kết quả thành công.
-9. **Vì sao cần theo dõi success sau failure burst?** Có thể là credential đã bị đoán đúng, nhất là khi context mới xuất hiện.
-10. **Impossible travel có thể tạo false positive do đâu?** VPN, roaming, mobile carrier, proxy và dữ liệu geolocation sai số.
-11. **Tại sao không đưa email/IP thô vào mọi alert?** Alert có thể được gửi rộng và lưu lâu; dùng reference/metadata tối thiểu.
-12. **Metric label có nên chứa user ID?** Không mặc định; cardinality cao và có thể làm lộ dữ liệu cá nhân.
-13. **Nếu rate limiter chặn request trước KDF, có phải password đã sai?** Không; password chưa được xác minh.
-14. **Tại sao trace sampling cần policy riêng cho security events?** Có thể bỏ qua sự kiện hiếm quan trọng hoặc làm mất audit trail.
-15. **Khi nào step-up phù hợp hơn khóa account?** Khi context lạ hoặc risk tăng nhưng chưa đủ bằng chứng takeover; step-up giúp xác minh thêm mà tránh DoS cho nạn nhân.
-16. **Nếu KDF errors tăng trên mọi account, nên điều tra gì trước?** Library/native backend, memory/CPU, deployment, database và dependency health.
-17. **Tăng PBKDF2 iterations có ngăn attacker dùng password đã biết không?** Không; nếu password đúng, attacker không phải đoán hash.
-18. **Alert high severity có nên tự động revoke mọi session không?** Không mặc định; hành động cần dựa trên bằng chứng, phạm vi và playbook.
-19. **Tại sao pipeline event phải theo dõi dropped events?** Nếu collector/queue drop event, hệ thống có thể mù trước tấn công dù auth service vẫn hoạt động.
-20. **Một alert tốt cần chứa gì?** Rule/severity, cửa sổ thời gian, phạm vi, pseudonymous references, bằng chứng tổng hợp và hành động tiếp theo — không có bí mật xác thực.
+1. **What does password hashing protect against if a database leaks?** It raises the cost of offline password guessing against stored verifiers.
+2. **Why doesn't Argon2id stop password spraying?** Spraying attacks the online login endpoint across many accounts; KDFs do not replace rate limits and MFA.
+3. **How does password spraying differ from single-account brute force?** Spraying tries a few passwords across many accounts; brute force tries many candidates against one account.
+4. **Why separate `invalid_credentials` from `kdf_unavailable`?** One is a verification outcome; the other is an infrastructure/implementation error needing an operational alert.
+5. **Why not log full PHC strings?** They contain verifiers that can be attacked offline.
+6. **Why is `SHA-256(email)` a poor pseudonym?** Identifiers are guessable and reversible; keyed HMAC with a dedicated key is better suited for correlation.
+7. **Is one IP generating many failed logins proof of an attack?** No; NAT, VPNs, schools, and corporate networks share IPs.
+8. **What should spraying rules observe besides total failure counts?** Distinct accounts, sources, time windows, and successful outcomes.
+9. **Why monitor success after a failure burst?** It may indicate guessed credentials, especially alongside unfamiliar context.
+10. **What causes false positives in impossible travel?** VPNs, roaming, mobile carriers, proxies, and inaccurate geolocation data.
+11. **Why omit raw emails/IPs from general alerts?** Alerts may be broadcast widely and retained long-term; use references and minimal metadata.
+12. **Should metric labels hold user IDs?** Not by default; high cardinality and personal-data leakage risks arise.
+13. **If a rate limiter blocks a request before the KDF, was the password wrong?** No; the password was never verified.
+14. **Why do security events need a separate trace-sampling policy?** Sampling can drop rare critical events or break the audit trail.
+15. **When is step-up preferable to locking an account?** When context is unfamiliar or risk rises without clear proof of takeover; step-up adds verification while avoiding victim DoS.
+16. **If KDF errors spike across all accounts, what should you inspect first?** Libraries/native backends, memory/CPU, deployments, databases, and dependency health.
+17. **Does increasing PBKDF2 iterations stop attackers who already know the password?** No; with the right password, attackers do not need to crack the hash.
+18. **Should high-severity alerts automatically revoke all sessions?** Not by default; actions must follow evidence, scope, and playbooks.
+19. **Why must event pipelines track dropped events?** If collectors or queues drop events, the system goes blind to attacks while the auth service keeps running.
+20. **What belongs in a good alert?** Rule/severity, time window, scope, pseudonymous references, aggregate evidence, and next steps—with zero authentication secrets.
 
-**Ghi nhớ:** **Alert đăng nhập bất thường** dựa trên event có cấu trúc, metric, baseline và correlation để phát hiện brute force, password spraying, credential stuffing, MFA fatigue và account takeover. Hệ thống cần phân biệt **password mismatch** với **KDF/DB failure**, kết hợp rate limit trước KDF, step-up/MFA và session response. **Không ghi password plaintext, full password verifier, pepper hoặc token** vào log, metric, trace hay alert. Pseudonymization, data minimization, retention, quyền truy cập telemetry và kiểm thử false positive quan trọng không kém rule phát hiện. KDF mạnh bảo vệ hash đã lưu; quan sát và phản ứng đúng bảo vệ **luồng đăng nhập đang diễn ra**.
+**Takeaway:** **Anomalous login alerting** relies on structured events, metrics, baselines, and correlation to detect brute force, password spraying, credential stuffing, MFA fatigue, and account takeover. Systems must separate **password mismatches** from **KDF/DB failures**, pairing pre-KDF rate limits with step-up/MFA and session responses. **Never write plaintext passwords, full password verifiers, peppers, or tokens** into logs, metrics, traces, or alerts. Pseudonymization, data minimization, retention, telemetry access controls, and false-positive testing matter just as much as detection rules. Strong KDFs protect stored hashes; proper observability and response protect **live authentication flows**.

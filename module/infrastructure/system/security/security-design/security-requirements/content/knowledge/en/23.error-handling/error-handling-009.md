@@ -1,615 +1,615 @@
-# Fail open có kiểm soát
+# Controlled fail open
 
-## 1. Lỗi của một kiểm soát không tự tạo ra quyền truy cập
+## 1. Failure of a control does not automatically grant access rights
 
-Fail open là hành vi tiếp tục cho phép một hoạt động khi một kiểm soát vốn tham gia quyết định không thể thực hiện đầy đủ. Hành vi đó có thể xuất hiện do chủ ý thiết kế hoặc do lỗi như trả về true trong một khối xử lý ngoại lệ.
+Fail open is the behavior of continuing to permit an activity when a control that participates in the decision cannot execute fully. That behavior can arise from intentional design or from bugs such as returning true in an exception-handling block.
 
-Ví dụ, dịch vụ đánh giá rủi ro bổ sung không phản hồi. Ứng dụng tiếp tục cho phép một số thao tác thay vì chặn toàn bộ. Câu hỏi bảo mật là: thao tác nào, với bằng chứng gì, trong bao lâu và dưới giới hạn nào?
+For example, a supplemental risk-scoring service stops responding. The application continues allowing certain operations instead of blocking everything. The security questions are: which operations, with what evidence, for how long, and under what limits?
 
-“Có kiểm soát” phải được thể hiện thành điều kiện thực thi. Một cờ cấu hình cho phép bỏ qua dịch vụ không tự trở thành một thiết kế có kiểm soát.
+"Controlled" must be expressed as enforceable execution conditions. A configuration flag allowing a service to be skipped does not by itself become a controlled design.
 
-MITRE mô tả CWE-636 là tình huống lỗi làm sản phẩm chuyển sang trạng thái kém an toàn hơn các lựa chọn sẵn có. Đây là rủi ro cần nhận diện, không phải một đặc tính tự được chấp nhận vì giúp hệ thống tiếp tục hoạt động. [MITRE CWE-636](https://cwe.mitre.org/data/definitions/636.html).
+MITRE describes CWE-636 as a failure condition that transitions a product into a less secure state than available alternatives. It is a risk to recognize, not an automatically acceptable feature merely because it keeps the system running. [MITRE CWE-636](https://cwe.mitre.org/data/definitions/636.html).
 
-Trong bài này, fail open có kiểm soát là một ngoại lệ đã được xác định trước cho đúng kiểm soát, đúng hoạt động và đúng điều kiện. Ngoại lệ có giới hạn thời gian, khối lượng, phạm vi dữ liệu, cách quan sát và cách chấm dứt. Rủi ro còn lại phải được nêu rõ.
+In this lesson, controlled fail open is a predefined exception for a specific control, specific activity, and specific conditions. The exception has bounds on time, volume, data scope, observability, and termination. Residual risk must be stated explicitly.
 
-Mục tiêu của bài là chuyển nhu cầu duy trì dịch vụ khi lỗi thành yêu cầu bảo mật cụ thể, đo được và kiểm chứng được.
+The objective of this lesson is to turn service-continuity needs during failures into concrete, measurable, and verifiable security requirements.
 
-## 2. Phân biệt các cách phản ứng khi kiểm soát gặp lỗi
+## 2. Distinguishing reactions when a control fails
 
-| Cách phản ứng | Ý nghĩa | Điều phải làm rõ |
+| Reaction | Meaning | What must be clarified |
 | --- | --- | --- |
-| Fail closed | Không cho hoạt động khi thiếu điều kiện bắt buộc | Kết quả từ chối, retry và ảnh hưởng nghiệp vụ |
-| Fail open | Cho hoạt động dù thiếu một kiểm soát dự kiến | Kiểm soát nào bị thiếu và rủi ro tăng thêm |
-| Graceful degradation | Giảm chức năng hoặc chất lượng phục vụ | Có làm yếu bảo đảm bảo mật nào hay không |
-| Dùng bằng chứng còn hiệu lực | Quyết định từ nguồn hoặc bản sao được chính sách cho phép | Phạm vi, độ mới, thời hạn và tính toàn vẹn |
-| Dùng thông tin cũ vượt yêu cầu bình thường | Chấp nhận thêm rủi ro dữ liệu trạng thái | Cửa sổ rủi ro, điều kiện giới hạn và dừng |
-| Xử lý trì hoãn | Tiếp nhận công việc nhưng chưa thực hiện tác động | Trạng thái chờ, bảo vệ dữ liệu và điều kiện thực thi sau |
-| Circuit breaker | Ngừng gọi một phụ thuộc theo trạng thái sức khỏe | Không tự quyết định request được cấp quyền |
-| Break-glass | Đường truy cập khẩn cấp theo chính sách riêng | Actor, quyền, thời hạn, lý do và audit |
+| Fail closed | Disallow activity when mandatory conditions are missing | Denial results, retries, and business impact |
+| Fail open | Allow activity despite a missing expected control | Which control is absent and what additional risk arises |
+| Graceful degradation | Reduce features or service quality | Whether any security guarantee is weakened |
+| Use still-valid evidence | Decide from a policy-permitted source or copy | Scope, freshness, duration, and integrity |
+| Use stale info beyond normal requirements | Accept added state-data risk | Risk window, bounding conditions, and stop triggers |
+| Deferred processing | Accept work without yet applying side effects | Pending state, data protection, and later execution conditions |
+| Circuit breaker | Stop calling a dependency based on health state | Does not itself decide whether a request is authorized |
+| Break-glass | Emergency access path under separate policy | Actor, scope, duration, reason, and audit |
 
-### 2.1. Suy giảm chức năng không nhất thiết là fail open
+### 2.1. Functional degradation is not necessarily failing open
 
-Nếu dịch vụ gợi ý không hoạt động và trang bỏ phần gợi ý, ứng dụng có thể chỉ mất tính năng.
+If a recommendation service is down and a page omits the recommendations section, the application may simply lose a feature.
 
-Nếu bộ kiểm tra quyền không hoạt động và ứng dụng cho mọi người xem tài nguyên, ứng dụng đã bỏ qua một điều kiện bảo mật.
+If the authorization checker is down and the application lets everyone view resources, the application has bypassed a security precondition.
 
-Hai trường hợp cần yêu cầu khác nhau. Không gọi mọi fallback là fail open, cũng không dùng tên graceful degradation để che việc mở rộng quyền.
+The two cases need different requirements. Do not label every fallback as fail open, nor use the term graceful degradation to disguise privilege expansion.
 
-### 2.2. Bản cache không tự trở thành bằng chứng hợp lệ
+### 2.2. Cached entries do not automatically become valid evidence
 
-Một quyết định được cache có thể vẫn đáp ứng hợp đồng bảo mật, nếu nó còn trong phạm vi và độ mới được phép. Khi đó, hệ thống đang sử dụng bằng chứng hợp lệ theo thiết kế.
+A cached decision can still meet the security contract if it remains within permitted scope and freshness. In that case, the system is using valid evidence by design.
 
-Nếu dùng quá giới hạn độ mới cần thiết, hệ thống đã thay đổi mức bảo đảm. Cần đặc tả ngoại lệ và rủi ro, không chỉ nói “đã có cache”.
+If used beyond required freshness limits, the system has changed its assurance level. Specify the exception and risk rather than simply saying "we have a cache."
 
-Token còn hạn cũng không tự chứng minh mọi điều kiện phân quyền và thu hồi vẫn đúng. Phải xét những điều kiện mà hệ thống thực sự cam kết kiểm tra.
+An unexpired token also does not prove all authorization and revocation conditions still hold. Examine the conditions the system actually commits to checking.
 
-### 2.3. Nguyên tắc mặc định của kiểm soát truy cập
+### 2.3. Default principle of access control
 
-OWASP khuyến nghị deny by default và xử lý an toàn khi kiểm tra phân quyền thất bại. Việc xử lý ngoại lệ không được tạo đường bypass phân quyền. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends deny by default and failing safely when authorization checks fail. Exception handling must never create an authorization bypass. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Vì vậy, ngoại lệ trong bài không có nghĩa một lỗi bất kỳ được phép biến thành ALLOW. Cần xác định rõ kiểm soát bổ sung nào được nới, trong khi những điều kiện bắt buộc khác vẫn được chứng minh.
+Therefore, the exception in this lesson never means an arbitrary error may turn into ALLOW. Specify clearly which supplemental control is relaxed while mandatory baseline preconditions remain proven.
 
-## 3. Bắt đầu từ mục tiêu và rủi ro
+## 3. Starting from objectives and risks
 
-### 3.1. Tại sao hệ thống muốn tiếp tục hoạt động?
+### 3.1. Why would a system want to keep operating?
 
-Một phụ thuộc có thể không sẵn sàng vì timeout, lỗi mạng, quá tải hoặc sự cố triển khai. Chặn mọi thao tác có thể gây gián đoạn lớn hơn mức cần thiết nếu chỉ một chức năng bổ sung bị lỗi.
+A dependency can become unavailable due to timeouts, network errors, overload, or deployment incidents. Blocking all operations can cause wider disruption than necessary if only a supplemental check fails.
 
-Tuy nhiên, kẻ tấn công cũng có thể gây hoặc tận dụng sự cố đó. Mô hình đe dọa phải xem xét đường “làm phụ thuộc hỏng rồi thực hiện hành động” thay vì chỉ coi lỗi là ngẫu nhiên.
+However, attackers can also induce or exploit that outage. Threat models must examine the path "break the dependency then execute the action" rather than treating failures solely as random events.
 
-Cần xác định tài sản, tác động của việc cho phép sai, khả năng hoàn tác và giới hạn ảnh hưởng.
+Identify assets, impact of false allowances, reversibility, and blast-radius limits.
 
-### 3.2. Bảng rủi ro minh họa
+### 3.2. Illustrative risk table
 
-| Đe dọa hoặc sai sót | Hậu quả | Hành vi cần đặc tả |
+| Threat or flaw | Consequence | Behavior to specify |
 | --- | --- | --- |
-| Mọi exception đều trở thành cho phép | Bypass cả kiểm soát không liên quan | Chỉ lớp lỗi đã xác định mới đủ điều kiện xét ngoại lệ |
-| Kết quả DENY bị hiểu là lỗi dịch vụ | Người bị từ chối vẫn truy cập | Tách từ chối hợp lệ khỏi không có kết quả |
-| Gây timeout để bật fallback | Chủ động hạ mức bảo vệ | Điều kiện độc lập, hạn mức và phát hiện lạm dụng |
-| Cờ áp dụng cho toàn bộ route | Thao tác nhạy cảm được mở ngoài ý định | Allowlist theo hành động và loại tài nguyên |
-| Cache không ràng buộc tenant | Dùng quyết định của người hoặc tổ chức khác | Kiểm tra ngữ cảnh và khóa cache đầy đủ |
-| Mỗi request reset thời hạn | Ngoại lệ kéo dài vô hạn | Mốc bắt đầu và deadline của đợt sự cố không bị reset |
-| Scale thêm node làm tăng hạn mức | Vượt ngân sách rủi ro | Quota theo phạm vi toàn cục hoặc phân bổ có chứng minh |
-| Mất audit vẫn cho phép | Không thể điều tra phần đã mở | Hành vi khi thiếu bằng chứng bắt buộc |
-| Phụ thuộc chập chờn | Lặp mở và reset giới hạn | Điều kiện phục hồi ổn định và quản lý đợt |
-| Restart phục hồi cờ cũ | Hệ thống mở lại sau hạn | Trạng thái bền vững và khởi động mặc định an toàn |
+| Every exception becomes an allowance | Bypasses unrelated controls too | Only defined error classes qualify for exception consideration |
+| DENY result treated as service error | Denied callers still gain access | Separate valid denials from unavailable results |
+| Inducing timeouts to trigger fallback | Deliberately lowers protection level | Independent conditions, rate quotas, and abuse detection |
+| Flag applies across all routes | Sensitive operations opened unintentionally | Allowlist by action and resource type |
+| Cache unbound to tenant | Uses another person's or org's decision | Context verification and complete cache keys |
+| Each request resets timer | Exception extends indefinitely | Incident episode start and deadline are never reset |
+| Adding nodes scales quota | Exceeds risk budget | Global quota or provably bounded allocation |
+| Lost audit still permits | Unable to investigate opened window | Behavior when mandatory evidence is missing |
+| Flapping dependency | Repeatedly opens and resets limits | Stable recovery criteria and episode management |
+| Restart restores old flags | System reopens past expiration | Durable state and safe default startup |
 
-Mỗi ngoại lệ cần owner và lý do gắn với các rủi ro này. Tối ưu tỷ lệ thành công không thay thế việc xác định giới hạn chấp nhận.
+Each exception needs an owner and rationale tied to these risks. Optimizing success rates does not replace defining acceptable limits.
 
-## 4. Xác định ranh giới được phép nới
+## 4. Defining the boundaries permitted for relaxation
 
-### 4.1. Tách điều kiện bắt buộc và kiểm soát được xét ngoại lệ
+### 4.1. Separating mandatory conditions from controls eligible for exception
 
-Đối với từng hành động, cần phân biệt:
+For each action, distinguish:
 
-- Danh tính và credential phải được xác minh.
-- Quyền đối với hành động, tài nguyên và tenant phải đủ căn cứ.
-- Giới hạn dữ liệu và trạng thái nghiệp vụ phải được kiểm tra.
-- Kiểm soát bổ sung nào có thể không được thực hiện trong ngoại lệ.
-- Những điều kiện bổ sung để bù phần bảo đảm bị thiếu.
+- Identity and credentials must be verified.
+- Permissions for action, resource, and tenant must have sufficient basis.
+- Data bounds and business state must be checked.
+- Which supplemental control may be skipped during an exception.
+- Additional compensating conditions to offset missing assurance.
 
-Việc phân loại phải dựa vào yêu cầu hệ thống, không phải việc thư viện đang hỗ trợ tùy chọn fail-open nào.
+Classification must rest on system requirements, not on whichever fail-open option a library exposes.
 
-Nếu một điều kiện là bắt buộc theo nguồn yêu cầu đang áp dụng, không được đổi tên nó thành “bổ sung” để bỏ qua khi lỗi.
+If a condition is mandatory per applicable requirements sources, never relabel it "supplemental" just to skip it on error.
 
-### 4.2. Phạm vi theo ngữ nghĩa, không chỉ HTTP method
+### 4.2. Scope by semantics, not just HTTP method
 
-“Chỉ cho GET” không đủ. Một request GET có thể export dữ liệu, đọc thông tin nhạy cảm hoặc tạo tác động qua một thiết kế sai.
+"GET only" is insufficient. A GET request can export data, read sensitive information, or trigger side effects through poor design.
 
-Cần xác định hành động cụ thể, loại tài nguyên, tập trường trả về, quan hệ sở hữu và khối lượng. Một truy vấn đọc hàng loạt có rủi ro khác đọc một phần hồ sơ của chính người gọi.
+Specify exact action, resource type, returned field set, ownership relation, and volume. A bulk read query carries different risk than reading part of the caller's own profile.
 
-Các thao tác như cấp quyền, thay thông tin khôi phục, export diện rộng hoặc tạo credential cần được đánh giá riêng. Chúng không tự được hưởng ngoại lệ của một màn hình đọc rủi ro thấp.
+Operations such as granting privileges, changing recovery info, bulk exports, or minting credentials require separate assessment. They do not inherit exceptions from a low-risk self-profile read screen.
 
-### 4.3. Không biến trạng thái không biết thành trạng thái tốt
+### 4.3. Do not turn unknown state into good state
 
-Thiếu thông tin không đồng nghĩa tài khoản đang hoạt động, token chưa bị thu hồi hoặc chủ thể không bị chặn.
+Missing information does not mean an account is active, a token is unrevoked, or a principal is unblocked.
 
-Thiết kế phải nêu bằng chứng nào vẫn đủ để quyết định. Nếu không chứng minh được điều kiện bắt buộc, kết quả là không thực hiện hành động đó theo chính sách lỗi.
+Designs must state what evidence remains sufficient to decide. If mandatory preconditions cannot be proven, the result is not executing that action under the error policy.
 
-Một ngoại lệ hợp lệ vẫn có thể tăng rủi ro. Biện pháp giới hạn giúp kiểm soát mức tăng này, không làm nó biến mất.
+Even a valid exception increases risk. Bounding measures control that risk increase; they do not eliminate it.
 
-## 5. Tình huống minh họa: thiếu một lớp đánh giá rủi ro bổ sung
+## 5. Illustrative scenario: missing one supplemental risk-evaluation layer
 
-### 5.1. Điều kiện bình thường
+### 5.1. Normal conditions
 
-Giả sử một ứng dụng có hành động READ_SELF_BASIC_PROFILE: người đã xác thực đọc tên hiển thị và ngôn ngữ của chính mình trong đúng tenant.
+Suppose an application has an action `READ_SELF_BASIC_PROFILE`: an authenticated user reads their own display name and language within the correct tenant.
 
-Ứng dụng vẫn kiểm tra credential, quyền trên tài nguyên, trạng thái tài khoản bắt buộc, quan hệ tenant và giới hạn dữ liệu. Một dịch vụ chấm điểm rủi ro bổ sung có thể từ chối request khi phát hiện dấu hiệu bất thường.
+The application still verifies credentials, resource permissions, mandatory account state, tenant relationship, and data bounds. A supplemental risk-scoring service may deny requests upon detecting anomalous signals.
 
-Tổ chức quyết định xét ngoại lệ khi riêng dịch vụ bổ sung này không sẵn sàng. Những phụ thuộc dùng để chứng minh các điều kiện bắt buộc vẫn phải đáp ứng hợp đồng của chúng.
+The organization decides to consider an exception solely when this supplemental service is unavailable. Dependencies used to prove mandatory baseline conditions must still satisfy their contracts.
 
-Nếu đường kiểm tra trạng thái thu hồi bắt buộc cũng lỗi, request không được tiếp tục chỉ vì dịch vụ chấm điểm đang lỗi.
+If the mandatory revocation-status path also fails, requests must not continue merely because the scoring service is down.
 
-### 5.2. Phạm vi ngoại lệ
+### 5.2. Exception scope
 
-Trong ví dụ, chỉ cho phép:
+In the example, permit only:
 
-- Hành động READ_SELF_BASIC_PROFILE đã được định danh rõ.
-- Đọc tài nguyên của chính chủ thể trong đúng tenant.
-- Trả tập trường cố định, không có mở rộng qua tham số.
-- Request đáp ứng mọi kiểm tra bắt buộc còn lại.
-- Có chính sách ngoại lệ còn hiệu lực, ngân sách còn và audit được ghi nhận.
-- Lỗi thuộc nhóm không sẵn sàng đã xác định.
+- The explicitly identified `READ_SELF_BASIC_PROFILE` action.
+- Reading the principal's own resource within the exact tenant.
+- Returning a fixed field set with no parameter-driven expansion.
+- Requests passing all remaining mandatory checks.
+- An active exception policy, remaining budget, and recorded audit.
+- Errors belonging to the defined unavailability group.
 
-Không cho phép tạo phiên mới, cấp quyền, export, đọc hồ sơ người khác hoặc đổi thông tin bảo mật.
+Prohibit creating new sessions, granting roles, exporting, reading others' profiles, or modifying security settings.
 
-Phạm vi này chỉ là giả định để học phương pháp đặc tả, không phải khuyến nghị rằng mọi hệ thống nên cho phép hành động tương tự khi thiếu đánh giá rủi ro.
+This scope is purely hypothetical for learning specification methodology, not a recommendation that every system permit similar actions without risk scoring.
 
-### 5.3. Nhóm kết quả phải được phân biệt
+### 5.3. Result groups that must be distinguished
 
-| Kết quả kiểm soát bổ sung | Xử lý trong ví dụ |
+| Supplemental control outcome | Handling in the example |
 | --- | --- |
-| ALLOW hợp lệ | Tiếp tục qua các kiểm tra còn lại |
-| DENY hợp lệ | Từ chối; không chuyển sang ngoại lệ |
-| Timeout hoặc không kết nối thuộc nhóm được phép | Xét điều kiện ngoại lệ |
-| Chữ ký, chứng chỉ hoặc nguồn phản hồi không hợp lệ | Không coi là timeout thông thường; dừng theo chính sách lỗi |
-| Payload sai cấu trúc, phiên bản không hỗ trợ hoặc null ngoài hợp đồng | Không tự cho phép; ghi lỗi và xử lý theo chính sách |
-| Lỗi trong kiểm tra danh tính hoặc tenant | Không thuộc ngoại lệ |
-| Hết hạn credential, thiếu quyền hoặc tài khoản bị chặn | Từ chối |
+| Valid ALLOW | Continue through remaining checks |
+| Valid DENY | Deny; do not enter exception path |
+| Permitted timeout or unavailable connection | Evaluate exception conditions |
+| Invalid signature, certificate, or response origin | Do not treat as normal timeout; stop per error policy |
+| Malformed payload, unsupported version, or out-of-contract null | Do not auto-permit; log error and handle per policy |
+| Error in identity or tenant verification | Excluded from exception |
+| Expired credential, missing permission, or blocked account | Deny |
 
-Một timeout có thể làm kết quả cuối cùng đến muộn. Nếu DENY hợp lệ đã được nhận trước điểm quyết định thực hiện, nó không được bỏ qua chỉ vì nhánh fallback đã bắt đầu.
+A timeout may cause the final result to arrive late. If a valid DENY arrives before the execution decision point, it must not be ignored simply because the fallback branch started.
 
-Nếu kết quả đến sau tác động đã xảy ra, hệ thống cần ghi nhận và xử lý theo yêu cầu riêng. Nó không thể cam kết tự đảo ngược mọi tác động đã hoàn tất.
+If results arrive after side effects occurred, the system must log and handle per separate requirements. It cannot promise to automatically undo completed effects.
 
-## 6. Mô hình trạng thái và quyền chuyển chế độ
+## 6. State model and mode-transition authority
 
-### 6.1. Trạng thái phải có ngữ nghĩa rõ
+### 6.1. States must have clear semantics
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> LIMITED_OPEN: Lỗi đủ điều kiện và mọi ràng buộc đạt
-    NORMAL --> CLOSED: Không đủ điều kiện bắt buộc
-    LIMITED_OPEN --> CLOSED: Hết hạn, hết ngân sách hoặc có lệnh dừng
-    LIMITED_OPEN --> RECOVERING: Phụ thuộc có dấu hiệu phục hồi
-    RECOVERING --> NORMAL: Đáp ứng điều kiện ổn định
-    RECOVERING --> CLOSED: Không còn đủ điều kiện ngoại lệ
-    CLOSED --> NORMAL: Phục hồi đã được xác minh
+    NORMAL --> LIMITED_OPEN: Qualifying failure and all constraints met
+    NORMAL --> CLOSED: Mandatory prerequisites unmet
+    LIMITED_OPEN --> CLOSED: Expired, budget exhausted, or stop command issued
+    LIMITED_OPEN --> RECOVERING: Dependency shows recovery signals
+    RECOVERING --> NORMAL: Stability criteria satisfied
+    RECOVERING --> CLOSED: Exception conditions no longer met
+    CLOSED --> NORMAL: Verified recovery
 ~~~
 
-Sơ đồ là mô hình khái niệm. Một lỗi tại một hành động không nhất thiết đóng toàn ứng dụng. Phạm vi trạng thái cần được xác định, chẳng hạn tenant, hành động và kiểm soát phụ thuộc.
+The diagram is a conceptual model. A failure on one action need not close the entire application. State scope must be defined, such as tenant, action, and dependent control.
 
-LIMITED_OPEN không có nghĩa mọi request đều được cho phép. Mỗi request vẫn phải qua các điều kiện và hạn mức.
+`LIMITED_OPEN` does not mean all requests are permitted. Every request must still pass preconditions and quotas.
 
-### 6.2. Kích hoạt theo chính sách, không theo yêu cầu của caller
+### 6.2. Triggered by policy, not by caller demand
 
-Caller không được tự bật ngoại lệ bằng header, query parameter, một mã lỗi tự khai hoặc cờ debug.
+Callers must never activate exceptions via headers, query parameters, self-asserted error codes, or debug flags.
 
-Có thể có kích hoạt tự động theo chính sách đã được chấp thuận trước, hoặc thao tác vận hành có quyền. Hai cách đều cần phạm vi, thời hạn và bằng chứng.
+Automatic activation may follow pre-approved policy, or authorized operational action. Both require scope, duration, and evidence.
 
-Người sửa chính sách hoặc kéo dài ngoại lệ phải có quyền tương ứng. Quyền xem dashboard không tự bao gồm quyền mở rộng phạm vi bảo mật.
+Anyone modifying policy or extending exceptions must hold corresponding authority. Dashboard viewing rights do not include expanding security scope.
 
-### 6.3. Circuit breaker không phải bộ cấp quyền
+### 6.3. Circuit breakers are not authorizers
 
-Breaker có thể báo không nên gọi dịch vụ đang lỗi. Nhánh xử lý sau đó vẫn phải quyết định từ chối, trì hoãn hoặc xét một ngoại lệ cụ thể.
+A breaker can signal not to call a failing service. The downstream branch must still decide whether to deny, defer, or evaluate a specific exception.
 
-Nếu mọi trạng thái open của breaker đều trả ALLOW thì cơ chế chống quá tải đã trở thành đường bỏ kiểm soát.
+If every open-breaker state returns ALLOW, the overload-protection mechanism has become a control-bypass path.
 
-Các health probe cũng không tự chứng minh kiểm soát hoạt động đúng. Kết nối TCP thành công hoặc endpoint health trả 200 có thể chưa bảo đảm hệ thống đã đưa ra quyết định hợp lệ.
+Health probes likewise do not prove a control operates properly. Successful TCP connections or health endpoints returning 200 do not guarantee the system is making valid security decisions.
 
-## 7. Thời gian, độ mới và vòng đời đợt sự cố
+## 7. Time, freshness, and episode lifecycle
 
-### 7.1. Chọn mốc không bị reset
+### 7.1. Choosing a non-resetting anchor
 
-Trong ví dụ, chọn:
+In the example, choose:
 
 ~~~text
-T_start: lần đầu ghi nhận lỗi đủ điều kiện của đợt trong nguồn điều phối
-T_deadline: T_start + 120 giây
+T_start: first qualifying failure of the episode recorded in the coordinator source
+T_deadline: T_start + 120 seconds
 
-Chỉ xét ngoại lệ khi:
+Consider exception only when:
 T_decision < T_deadline
 ~~~
 
-Mốc áp dụng cho toàn phạm vi đã định, không phải mỗi request hoặc mỗi node tự bắt đầu một đồng hồ mới.
+The anchor applies across the entire defined scope, not per request or per node starting a fresh clock.
 
-Tại đúng deadline, nhánh ngoại lệ không còn được sử dụng. Các điều kiện khác có thể làm nó dừng sớm hơn.
+At the exact deadline, the exception branch can no longer be used. Other conditions may terminate it earlier.
 
-### 7.2. Deadline thực tế là giới hạn chặt nhất
+### 7.2. Effective deadline is the tightest bound
 
-Có thể diễn đạt:
+This can be expressed as:
 
 ~~~text
 effective_deadline =
     min(
-        deadline của đợt,
-        thời điểm chính sách hết hiệu lực,
-        thời điểm bằng chứng bắt buộc hết hiệu lực,
-        các giới hạn thời gian khác đang áp dụng
+        episode deadline,
+        policy expiration time,
+        mandatory evidence expiration time,
+        other applicable time bounds
     )
 ~~~
 
-Thời hạn ngoại lệ không gia hạn credential. Cũng không gia hạn một quyết định phân quyền hoặc thông tin thu hồi vượt hợp đồng của chúng.
+Exception duration never extends credentials. Nor does it extend authorization decisions or revocation info beyond their contracts.
 
-Ví dụ, nếu một cam kết thu hồi yêu cầu chặn trong 60 giây, không thể dùng bản trạng thái cũ 5 phút mà vẫn tuyên bố đáp ứng cam kết đó khi không có cơ chế khác.
+For example, if a revocation commitment requires blocking within 60 seconds, you cannot serve 5-minute-old state and still claim compliance when no other mechanism exists.
 
-### 7.3. Restart và đồng hồ
+### 7.3. Restarts and clocks
 
-Restart không được tạo lại 120 giây từ đầu. Node mới phải biết đợt đang có hiệu lực và deadline đã được xác lập.
+Restarts must not mint a fresh 120 seconds from zero. New nodes must learn the active episode and established deadline.
 
-Cần quy định nguồn thời gian, sai lệch và cách phát hiện trạng thái không thể tin cậy. Một thay đổi đồng hồ không được biến thời hạn đã hết thành còn hạn.
+Specify time sources, acceptable skew, and detection of untrustworthy state. A clock shift must never turn an expired window back into an active one.
 
-Nếu không xác minh được deadline hoặc phiên bản đợt, request không được dùng ngoại lệ trong ví dụ này.
+If the deadline or episode version cannot be verified, requests must not use the exception in this example.
 
-### 7.4. Chập chờn không được kéo dài vô hạn
+### 7.4. Flapping must not extend indefinitely
 
-Một lần gọi thành công không tự kết thúc đợt để lần timeout kế tiếp nhận ngân sách mới.
+A single successful call does not end the episode so that the next timeout gets a fresh budget.
 
-Ví dụ có thể yêu cầu 60 giây phục hồi ổn định, với các phản hồi kiểm soát hợp lệ theo phạm vi quan sát đã chọn, trước khi đóng đợt và về NORMAL. Các con số là giả định cần được kiểm chứng với hệ thống thực tế.
+For example, require 60 seconds of stable recovery with valid control responses across the chosen observation scope before closing the episode and returning to NORMAL. Numbers are assumptions needing verification against the real system.
 
-Trong RECOVERING, request nào đã lấy được quyết định bình thường thì phải tôn trọng quyết định đó. Request dùng ngoại lệ vẫn chịu deadline và ngân sách cũ.
+During RECOVERING, any request obtaining a normal decision must honor that decision. Requests using the exception remain subject to the original deadline and budget.
 
-Khi đã hết deadline mà chưa phục hồi, không tự gia hạn vì dịch vụ vẫn lỗi. Một quyết định ngoại lệ mới, nếu chính sách cho phép, phải có thẩm quyền, phạm vi và bằng chứng riêng.
+When the deadline expires without recovery, never auto-extend because the service is still broken. A new exception decision, if policy permits, requires separate authority, scope, and evidence.
 
-## 8. Hạn mức và cách giới hạn phạm vi ảnh hưởng
+## 8. Quotas and limiting blast radius
 
-### 8.1. Ngân sách phải được thực thi trước tác động
+### 8.1. Budgets must be enforced prior to effects
 
-Giả sử ví dụ chọn:
+Suppose the example chooses:
 
-- Tối đa 100 quyết định cho phép theo ngoại lệ cho mỗi tenant trong một đợt.
-- Tối đa 10 cho mỗi principal trong cùng đợt.
-- Tối đa 200 cho mỗi tenant trong cửa sổ trượt 3.600 giây, tính cả các đợt.
+- At most 100 exception-permitted decisions per tenant per episode.
+- At most 10 per principal within the same episode.
+- At most 200 per tenant over a sliding 3,600-second window across episodes.
 
-Mỗi quyết định ngoại lệ phải giữ được phần ngân sách cần thiết bằng cơ chế nguyên tử trước khi thực hiện. Không kiểm tra số đếm rồi tăng sau ở nhiều node độc lập.
+Each exception decision must atomically reserve its required budget before execution. Never check counts and increment afterward across independent nodes.
 
-Hết một giới hạn là dừng, dù thời gian còn. Retry không được tự hoàn lại ngân sách để tạo đường sử dụng không giới hạn.
+Exhausting any limit stops the exception, even if time remains. Retries must not refund budget to create unlimited usage paths.
 
-### 8.2. Local quota không tự là global quota
+### 8.2. Local quotas are not automatically global quotas
 
-Nếu mỗi node được cho phép q lần và có N node độc lập, mức cho phép có thể tăng theo N nhân q trong phạm vi đo tương ứng.
+If each node allows $q$ calls and there are $N$ independent nodes, total allowances can scale by $N \times q$ within the corresponding measurement scope.
 
-Scale thêm node, đổi định danh node hoặc restart bộ đếm có thể phá giới hạn đã công bố. Vì vậy cần bộ đếm chung hoặc phân bổ ngân sách có chứng minh không cấp trùng và không reset.
+Scaling out nodes, changing node IDs, or resetting counters can break published limits. Therefore, use shared counters or provably non-overlapping, non-resetting budget allocations.
 
-Trong ví dụ, nguồn quản lý ngân sách độc lập vẫn phải sẵn sàng. Nếu nó cũng lỗi hoặc không chứng minh được số dư, ngoại lệ dừng. Không dùng sự cố của một kiểm soát để cho phép bỏ thêm kiểm soát giới hạn.
+In the example, the independent budget-management source must remain available. If it also fails or cannot prove remaining balance, the exception stops. Never use one control's outage to justify dropping quota controls as well.
 
-### 8.3. Đọc ít vẫn cần giới hạn dữ liệu
+### 8.3. Small reads still require data limits
 
-Read-only không tự có nghĩa rủi ro thấp. Phạm vi phải giới hạn tài nguyên, tập trường, số đối tượng và khả năng lặp để thu thập dữ liệu.
+Read-only does not automatically mean low risk. Scope must restrict resources, field sets, object counts, and repetition for data harvesting.
 
-Một endpoint đọc một phần hồ sơ không được biến thành tìm kiếm hoặc export nhờ tham số tùy chọn trong chế độ ngoại lệ.
+An endpoint reading part of a profile must not turn into search or export via optional parameters during exception mode.
 
-Giới hạn theo thời gian và request không thay thế phân quyền. Kẻ tấn công chỉ cần một lần đọc sai cũng có thể gây lộ dữ liệu.
+Time and request limits do not replace authorization. An attacker needs only one unauthorized read to leak data.
 
-## 9. Đặc tả đường quyết định để không che lỗi bằng ALLOW
+## 9. Specifying decision paths so errors are not masked by ALLOW
 
-### 9.1. Tránh một giá trị boolean cho mọi tình huống
+### 9.1. Avoid a single boolean for all situations
 
-Nếu hàm kiểm tra chỉ trả true hoặc false rồi exception cũng được chuyển thành true, bên gọi không biết request được chấp nhận theo căn cứ nào.
+If a check returns only true or false and exceptions also turn into true, callers cannot tell on what basis a request was accepted.
 
-Nên mô tả kết quả theo ngữ nghĩa: cho phép bình thường, từ chối, lỗi đủ điều kiện xét ngoại lệ, lỗi không đủ điều kiện hoặc không thể xác minh điều kiện bắt buộc.
+Represent outcomes semantically: normal allow, deny, qualifying exception error, non-qualifying error, or inability to verify mandatory preconditions.
 
-Không gộp phản hồi 4xx, 5xx, timeout, lỗi giải mã và lỗi kiểm tra chữ ký thành một nhánh “dịch vụ không hoạt động”.
+Never collapse 4xx, 5xx, timeouts, decoding errors, and signature failures into one "service unavailable" branch.
 
-### 9.2. Mã giả ở mức yêu cầu
+### 9.2. Requirement-level pseudocode
 
 ~~~text
 decide(request):
 
-    context = xác lập danh tính, tenant, tài nguyên và hành động đáng tin cậy
+    context = establish trusted identity, tenant, resource, and action
 
-    nếu không chứng minh được điều kiện bảo mật bắt buộc:
-        không thực hiện hành động
+    if mandatory security preconditions cannot be proven:
+        do not execute action
 
-    result = gọi kiểm soát bổ sung với timeout đã xác định
+    result = call supplemental control with defined timeout
 
-    nếu result là DENY hợp lệ:
-        từ chối
+    if result is valid DENY:
+        deny
 
-    nếu result là ALLOW hợp lệ:
-        quyết định theo chính sách bình thường
+    if result is valid ALLOW:
+        decide per normal policy
 
-    nếu result không thuộc nhóm lỗi được phép:
-        không dùng ngoại lệ
+    if result is not in permitted failure group:
+        do not use exception
 
-    policy = lấy chính sách ngoại lệ có thẩm quyền
-    episode = lấy đợt và deadline đã được xác lập
+    policy = fetch authoritative exception policy
+    episode = fetch established episode and deadline
 
-    nếu sai phạm vi, hết hạn hoặc không có tín hiệu cho phép còn hiệu lực:
-        không dùng ngoại lệ
+    if wrong scope, expired, or no valid permit signal:
+        do not use exception
 
-    nếu không giữ được ngân sách bằng cơ chế được cam kết:
-        không dùng ngoại lệ
+    if unable to reserve budget via committed mechanism:
+        do not use exception
 
-    nếu không ghi bền được ngữ cảnh quyết định bắt buộc:
-        không dùng ngoại lệ
+    if unable to durably record mandatory decision context:
+        do not use exception
 
-    tại điểm quyết định đã quy định:
-        kiểm tra lại thời hạn và điều kiện cần còn hiệu lực
-        tôn trọng kết quả DENY đã biết trước điểm này
+    at the specified decision point:
+        re-verify deadline and required preconditions remain valid
+        honor any valid DENY known prior to this point
 
-    chỉ thực hiện hành động và tập dữ liệu đã được giới hạn
-    ghi nhận kết quả và đối soát theo chính sách
+    execute only the bounded action and data set
+    record outcome and reconcile per policy
 ~~~
 
-Đây là mã giả mô tả yêu cầu, không phải một triển khai giao dịch phân tán. Kiến trúc phải chứng minh các điều kiện tại điểm quyết định và xử lý các cuộc đua tương ứng.
+This pseudocode describes requirements, not a distributed transaction implementation. Architecture must prove preconditions at decision points and handle corresponding races.
 
-Không dùng sơ đồ này để khẳng định một lần kiểm tra ở đầu request bảo vệ mọi tác động xảy ra nhiều phút sau.
+Do not use this diagram to claim one check at request start protects every side effect occurring minutes later.
 
-### 9.3. Request bị đổi ngữ cảnh sau kiểm tra
+### 9.3. Requests whose context changes after checking
 
-Nếu gateway đã kiểm tra hành động đọc hồ sơ nhưng downstream đổi route, tài nguyên hoặc tập trường, quyết định trước đó có thể không còn áp dụng.
+If a gateway checked a profile-read action, but downstream changes the route, resource, or field set, the prior decision may no longer apply.
 
-Cần ràng buộc ngữ cảnh đã kiểm tra với hành động thực tế. Các bước mở rộng tài nguyên, chuyển tenant hoặc tạo tác động mới phải được đánh giá theo yêu cầu tương ứng.
+Bind checked context to the actual executed action. Expanding resources, switching tenants, or triggering new side effects must be evaluated against corresponding requirements.
 
-Một mã ALLOW_LIMITED không được dùng như quyền chung cho các thao tác khác trong cùng phiên.
+An `ALLOW_LIMITED` code must never act as a blanket permission for other operations in the same session.
 
-### 9.4. Không dùng ngoại lệ để che lỗi lập trình
+### 9.4. Never use exceptions to mask programming bugs
 
-Lỗi null, dữ liệu sai kiểu hoặc lỗi deserialize bất ngờ có thể cho thấy hợp đồng bị phá. Không mặc định chúng là tín hiệu được phép nới kiểm soát.
+Null errors, type mismatches, or unexpected deserialization errors may indicate a broken contract. Never treat them by default as signals to relax controls.
 
-Phân loại lỗi phải rõ và có kiểm thử. Nhánh xử lý cuối cho tình huống chưa biết phải dẫn tới hành vi an toàn đã định, không phải cho phép toàn bộ.
+Error classification must be explicit and tested. The final fallback for unknown conditions must lead to a defined safe behavior, never full allowance.
 
-Phản hồi cho caller không nên lộ stack trace, secret hoặc chi tiết có thể giúp ép hệ thống vào nhánh ngoại lệ.
+Responses to callers must not leak stack traces, secrets, or details enabling them to force the system into the exception branch.
 
-## 10. Quan sát và audit là một phần điều kiện hoạt động
+## 10. Observability and audit as operating prerequisites
 
-### 10.1. Ghi được lý do và phạm vi
+### 10.1. Recording rationale and scope
 
-Một bản ghi hữu ích có thể có:
+A useful record may contain:
 
-- Mã request và mã đợt.
-- Actor hoặc mã tham chiếu phù hợp, tenant và hành động.
-- Kiểm soát bị lỗi và loại lỗi đã phân loại.
-- Phiên bản chính sách và nguồn quyết định.
-- Mốc bắt đầu, deadline và thời điểm quyết định.
-- Ngân sách được sử dụng và phạm vi dữ liệu.
-- Kết quả cho phép giới hạn, từ chối hoặc chưa xác minh.
+- Request ID and episode ID.
+- Actor or appropriate reference, tenant, and action.
+- Failing control and classified error type.
+- Policy version and decision source.
+- Episode start, deadline, and decision timestamp.
+- Budget consumed and data scope.
+- Outcome: limited allow, deny, or unverified.
 
-Không ghi credential nguyên giá trị hoặc toàn bộ dữ liệu phản hồi vào log.
+Never write raw credentials or full response data to logs.
 
-Cần phân biệt ý định cấp phép, quyết định và kết quả thực thi. Một bản ghi chuẩn bị hành động không chứng minh hành động đã hoàn thành.
+Distinguish permit intent, decision, and execution outcome. A pre-action record does not prove the action finished.
 
-### 10.2. Nếu hệ thống log tập trung cũng lỗi
+### 10.2. If centralized logging also fails
 
-Có thể dùng bộ đệm bền vững được bảo vệ nếu chính sách cho phép. Phải xác định dung lượng, quyền đọc, thời gian giữ, chuyển tiếp và xử lý đầy bộ đệm.
+Protected durable buffers may be used if policy allows. Specify capacity, read permissions, retention, forwarding, and buffer-full behavior.
 
-Trong ví dụ, nếu không ghi được bằng chứng bắt buộc theo mô hình độ bền đã chọn, không tiếp tục cấp phép theo ngoại lệ. Không chuyển sang “cho phép nhưng không log” như một ngoại lệ thứ hai ngầm định.
+In the example, if mandatory evidence cannot be recorded under the chosen durability model, do not proceed with exception allowances. Never silently switch to "allow without logging" as an implicit second exception.
 
-Độ bền phải gắn với mô hình sự cố. Ghi vào RAM hoặc chỉ xác nhận đã đưa vào hàng chờ trong bộ nhớ không chứng minh có thể điều tra sau restart.
+Durability must match the failure model. Writing to RAM or merely acknowledging an in-memory queue does not prove post-restart investigability.
 
-### 10.3. Cảnh báo không thay thế giới hạn
+### 10.3. Alerts do not replace limits
 
-Có cảnh báo không ngăn request vượt phạm vi hoặc vượt deadline. Các điều kiện phải được thực thi trên đường quyết định.
+Having alerts does not stop requests from exceeding scope or deadlines. Constraints must be enforced directly on the decision path.
 
-Ví dụ, có thể đặt mục tiêu cảnh báo trong 30 giây từ khi vào LIMITED_OPEN. Nếu không đáp ứng, cần ghi nhận vi phạm quan sát; nhưng cảnh báo chậm không được tự kéo dài deadline.
+For instance, set an alert target of 30 seconds from entering `LIMITED_OPEN`. If missed, record an observability violation; delayed alerts must never automatically extend deadlines.
 
-Không coi tất cả request trả thành công là dấu hiệu hệ thống khỏe khi chúng đang sử dụng mức bảo đảm thấp hơn.
+Never treat all requests returning success as proof of system health while running at a reduced assurance level.
 
-## 11. Dừng khẩn cấp, phục hồi và khởi động lại
+## 11. Emergency stop, recovery, and restarts
 
-### 11.1. Tín hiệu dừng phải có giới hạn độ trễ
+### 11.1. Stop signals must have bounded latency
 
-Cần một cơ chế có quyền để dừng ngoại lệ theo toàn hệ thống hoặc phạm vi bị ảnh hưởng.
+Provide an authorized mechanism to halt exceptions system-wide or for affected scopes.
 
-Giả sử yêu cầu dừng có hiệu lực trong tối đa 5 giây từ khi nguồn điều khiển ghi bền. Một cách thiết kế là yêu cầu quyền sử dụng ngoại lệ dưới dạng lease ngắn, có nguồn đáng tin cậy và thời hạn phù hợp.
+Suppose stop commands must take effect within 5 seconds of durable write by the control plane. One design pattern requires exception authority as short-lived leases from a trusted source with matching TTLs.
 
-Node không thể làm mới điều kiện này phải dừng dùng ngoại lệ khi lease hết hạn. Không dùng bản cấu hình “đang cho phép” vô thời hạn nếu đã mất liên lạc với nguồn dừng.
+Nodes unable to renew this condition must stop using the exception upon lease expiry. Never retain an "allowing" config indefinitely after losing contact with the stop source.
 
-Giới hạn phải bao gồm polling, cache, truyền trạng thái và sai lệch đồng hồ. “Có nút tắt” chưa chứng minh được thời gian tắt.
+Bounds must account for polling, caches, state propagation, and clock skew. Having an "off switch" does not prove shutoff latency.
 
-### 11.2. Phục hồi phải chứng minh hơn khả năng kết nối
+### 11.2. Recovery must prove more than connectivity
 
-Điều kiện về NORMAL có thể cần:
+Returning to NORMAL may require:
 
-- Phản hồi hợp lệ từ kiểm soát thực tế.
-- Phiên bản chính sách và trạng thái cần thiết đã sẵn sàng.
-- Giai đoạn ổn định theo tiêu chí đã chọn.
-- Không còn tín hiệu buộc dừng hoặc sự cố chưa đối soát.
-- Kết thúc đợt được ghi nhận trong nguồn có thẩm quyền.
+- Valid responses from the actual control.
+- Required policy version and state ready.
+- Stability window matching chosen criteria.
+- No active stop signal or unreconciled incident.
+- Episode closure recorded in the authoritative source.
 
-Không reset trạng thái chỉ vì một health endpoint thành công. Cũng không tiếp tục bỏ qua một DENY sau khi dịch vụ đã phục hồi.
+Never reset state just because a health endpoint passes. Likewise, never keep overriding a DENY after the service recovers.
 
-Nếu nghi ngờ lỗi do tấn công hoặc giả mạo phản hồi, quá trình trở lại bình thường cần theo quy trình xử lý sự cố phù hợp, không chỉ kiểm tra mạng.
+If failure is suspected to involve attacks or spoofed responses, returning to normal must follow proper incident-response procedures, not merely network checks.
 
-### 11.3. Khởi động mới phải bảo toàn giới hạn
+### 11.3. Restarts must preserve limits
 
-Node khởi động lại cần biết deadline, ngân sách và phiên bản đợt hiện hành. Nếu không có bằng chứng cần thiết, nó không bắt đầu một đợt mới độc lập.
+Restarting nodes must learn the current deadline, budget, and active episode version. Without necessary evidence, they must not start an independent new episode.
 
-Autoscaling và failover phải được xét trong mô hình hạn mức. Một cơ chế chỉ đúng khi có một node không tự đúng trong cụm.
+Autoscaling and failover must be modeled in quota enforcement. A mechanism correct for a single node fails across a cluster.
 
-Cấu hình debug hoặc cờ môi trường không được vô tình mở ngoại lệ ở môi trường thật. Giá trị thiếu hoặc không hợp lệ phải có hành vi được định trước.
+Debug configs or environment flags must never accidentally unlock exceptions in real environments. Missing or invalid values must have predefined behavior.
 
-### 11.4. Công việc đã tiếp nhận và công việc đang chạy
+### 11.4. Accepted work vs running work
 
-Một request có thể được nhận trước deadline nhưng chỉ thực hiện sau deadline. Cần xác định điểm mà điều kiện ngoại lệ phải còn hiệu lực.
+A request may arrive before the deadline yet execute afterward. Specify the exact point where exception conditions must still hold.
 
-Trong ví dụ đọc hồ sơ, áp dụng tại quyết định cấp dữ liệu. Với job hoặc stream, có thể cần kiểm tra trước từng tác động hoặc theo chu kỳ có giới hạn.
+In the profile-read example, enforce at the data-granting decision. For jobs or streams, re-checking before each effect or on bounded intervals may be required.
 
-Không đưa công việc vào queue dưới nhãn “đã được cho phép” rồi thực thi vô hạn về sau. Nếu muốn trì hoãn, phải phân biệt tiếp nhận với cấp quyền thực hiện.
+Never enqueue work labeled "already permitted" and execute it indefinitely later. To defer work, separate acceptance from execution authorization.
 
-Ngoại lệ cũng không tự hoàn tác hoạt động đã hoàn thành. Yêu cầu hậu xử lý, bù trừ hoặc thông báo phải được xác định riêng.
+Exceptions also do not undo completed activities. Post-processing, compensation, or notifications must be specified separately.
 
-## 12. Bộ yêu cầu đo được cho tình huống minh họa
+## 12. Measurable requirements suite for the illustrative scenario
 
-### 12.1. Phạm vi và nguồn giả định
+### 12.1. Scope and assumed parameters
 
-Bộ yêu cầu sau áp dụng cho ngoại lệ của kiểm soát chấm điểm rủi ro bổ sung trong hành động READ_SELF_BASIC_PROFILE đã mô tả.
+The following requirements apply to the exception for the supplemental risk-scoring control in the described `READ_SELF_BASIC_PROFILE` action.
 
-Các ngưỡng 120 giây, 100 request, 10 request, 200 request, 5 giây, 30 giây và 60 giây chỉ là giả định học tập. Hệ thống thực tế phải chọn giới hạn theo rủi ro, nguồn yêu cầu và khả năng thực thi.
+Thresholds of 120 seconds, 100 requests, 10 requests, 200 requests, 5 seconds, 30 seconds, and 60 seconds are purely educational assumptions. Real systems must select bounds based on risk, demand, and enforcement capability.
 
-Các cơ chế xác thực, phân quyền bắt buộc, tenant, quản lý ngân sách, tín hiệu dừng và ghi bằng chứng vẫn phải hoạt động theo hợp đồng của chúng. Ngoại lệ không bao phủ lỗi của mọi phụ thuộc.
+Authentication, mandatory authorization, tenant isolation, budget management, stop signals, and evidence recording must still obey their own contracts. The exception does not cover failures of all dependencies.
 
-Trong các yêu cầu này, CLOSED là đóng đường ngoại lệ của phạm vi liên quan. Nó không tự cấm một request có đầy đủ quyết định bình thường hợp lệ và đáp ứng mọi điều kiện khác.
+In these requirements, CLOSED closes the exception path for the relevant scope. It does not prohibit requests carrying valid normal decisions and meeting all other preconditions.
 
-### 12.2. Ma trận yêu cầu và tiêu chí chấp nhận
+### 12.2. Matrix of requirements and acceptance criteria
 
-| ID | Yêu cầu bảo mật | Tiêu chí chấp nhận |
+| ID | Security requirement | Acceptance criteria |
 | --- | --- | --- |
-| FO-01 | Chỉ hành động, tài nguyên, tập trường và tenant được allowlist mới được xét ngoại lệ | Route mới, export, đọc người khác hoặc thêm trường không tự được chấp nhận |
-| FO-02 | Mọi điều kiện bảo mật bắt buộc vẫn phải có bằng chứng đủ hiệu lực | Thiếu danh tính, sai tenant, credential hết hạn, thiếu quyền hoặc trạng thái bắt buộc không xác minh được đều không được dùng ngoại lệ |
-| FO-03 | Chỉ lỗi không sẵn sàng đã phân loại của đúng kiểm soát bổ sung mới đủ điều kiện | DENY, phản hồi giả mạo, lỗi cấu trúc hoặc lỗi lập trình không chuyển thành ALLOW_LIMITED |
-| FO-04 | Ngoại lệ kết thúc trước hoặc tại T_start cộng 120 giây của cùng đợt | Request tại ranh giới và sau ranh giới không dùng ngoại lệ; restart hoặc retry không reset mốc |
-| FO-05 | Không vượt 100 quyết định mỗi tenant mỗi đợt, 10 mỗi principal mỗi đợt và 200 mỗi tenant trong 3.600 giây trượt | Request đồng thời ở mọi node không vượt bất kỳ hạn mức; không giữ được ngân sách thì không thực hiện |
-| FO-06 | Lệnh dừng có hiệu lực trong tối đa 5 giây từ khi được ghi bền | Cache nóng, mất kết nối cập nhật và node mới không tiếp tục sử dụng lease ngoại lệ sau giới hạn |
-| FO-07 | Mọi quyết định ngoại lệ phải có ngữ cảnh audit bền vững bắt buộc | Không ghi được bằng chứng hoặc bộ đệm đầy thì không cấp phép theo ngoại lệ; không chứa credential nguyên giá trị |
-| FO-08 | Vào LIMITED_OPEN phải phát cảnh báo trong tối đa 30 giây từ T_start | Đối chiếu mốc đợt, phát hiện và nhận cảnh báo theo phạm vi đã chọn; lỗi cảnh báo không gia hạn ngoại lệ |
-| FO-09 | Chỉ kết thúc đợt sau điều kiện phục hồi ổn định 60 giây theo đường kiểm soát thực tế | Có kiểm tra mỗi 10 giây qua các đường thuộc inventory, phản hồi hợp lệ và không có lỗi không sẵn sàng xen kẽ trong cửa sổ; không chỉ dùng health 200 |
-| FO-10 | Autoscaling, failover và rollback không mở thêm phạm vi hoặc reset ngân sách | Node mới sử dụng cùng đợt và giới hạn; thiếu trạng thái có thẩm quyền dẫn tới không dùng ngoại lệ |
-| FO-11 | Thiếu chính sách, deadline, ngân sách hoặc tín hiệu dừng đủ mới không được tự cho phép | Gây lỗi riêng và đồng thời từng thành phần; không có chuỗi fallback bỏ qua thêm kiểm soát |
-| FO-12 | Chính sách và trạng thái ngoại lệ chỉ được thay đổi bởi actor có quyền, có phiên bản và audit | Caller không bật bằng tham số; sửa phạm vi, kéo dài thời hạn hoặc thay quota ngoài quyền bị từ chối |
+| FO-01 | Only allowlisted actions, resources, field sets, and tenants qualify for the exception | New routes, exports, reading others' data, or extra fields are not auto-accepted |
+| FO-02 | All mandatory baseline security preconditions must still have valid evidence | Missing identity, wrong tenant, expired credentials, missing permissions, or unverifiable mandatory state disqualify exception use |
+| FO-03 | Only classified unavailability errors of the exact supplemental control qualify | DENY, spoofed responses, structural errors, or programming bugs never become `ALLOW_LIMITED` |
+| FO-04 | Exception ends at or before `T_start` plus 120 seconds of the same episode | Requests at and past boundary cannot use exception; restarts or retries never reset anchor |
+| FO-05 | Never exceed 100 decisions per tenant per episode, 10 per principal per episode, or 200 per tenant in a sliding 3,600-second window | Concurrent requests across all nodes never exceed any cap; failure to reserve budget blocks execution |
+| FO-06 | Stop commands take effect within 5 seconds of durable recording | Warm caches, lost update feeds, and new nodes stop using exception leases past limit |
+| FO-07 | Every exception decision must have mandatory durable audit context | Unwritable evidence or full buffers stop exception allowances; logs exclude raw credentials |
+| FO-08 | Entering `LIMITED_OPEN` triggers an alert within 30 seconds of `T_start` | Correlate episode start, detection, and alert delivery in chosen scope; alert failure never extends deadlines |
+| FO-09 | Close episodes only after 60 seconds of stable recovery along actual control paths | Checks every 10 seconds across inventory routes show valid responses with no interspersed unavailability errors in window; never rely solely on health 200 |
+| FO-10 | Autoscaling, failover, and rollbacks never widen scope or reset budgets | New nodes share active episode and caps; missing authoritative state disables exception use |
+| FO-11 | Missing policy, deadline, budget, or fresh stop signal never auto-permits | Fail components individually and simultaneously; no fallback chain skips additional controls |
+| FO-12 | Exception policies and state change only via authorized actors, with versioning and audit | Callers cannot toggle via parameters; unauthorized scope, deadline, or quota edits rejected |
 
-FO-09 là điều kiện đóng đợt và xác nhận phục hồi, không cấp quyền vượt FO-04 trong lúc chờ ổn định.
+FO-09 governs episode closure and recovery verification; it grants no authority to exceed FO-04 while awaiting stability.
 
-FO-05 yêu cầu đo trên phạm vi chia sẻ thực tế. Nếu chỉ có bộ đếm cục bộ và không chứng minh tổng phân bổ, không được báo đạt hạn mức toàn tenant.
+FO-05 requires measuring across actual shared scope. With only local counters and no proven aggregate allocation, do not claim tenant-wide quotas are met.
 
-### 12.3. Ví dụ đặc tả có truy vết
+### 12.3. Example traceable specification
 
 ~~~yaml
 requirement_id: FO-04
 risk_id: TH-ERROR-07
-risk: Ngoại lệ tiếp tục vô hạn do retry, restart hoặc trạng thái chập chờn
-control_scope: Kiểm soát chấm điểm rủi ro bổ sung
+risk: Exception continues indefinitely due to retries, restarts, or flapping state
+control_scope: Supplemental risk-scoring control
 allowed_action: READ_SELF_BASIC_PROFILE
-allowed_resource_relation: Hồ sơ của chính chủ thể trong đúng tenant
+allowed_resource_relation: Principal's own profile within exact tenant
 required_baseline:
-  - Danh tính và credential được xác minh
-  - Phân quyền bắt buộc và tenant đủ căn cứ
-  - Trạng thái bảo mật bắt buộc đáp ứng hợp đồng
-  - Tập trường trả về được giới hạn
-trigger: Lỗi không sẵn sàng thuộc nhóm được chính sách cho phép
-episode_start: Mốc đầu tiên được nguồn điều phối có thẩm quyền ghi nhận
+  - Identity and credentials verified
+  - Mandatory authorization and tenant grounded
+  - Mandatory security state meets contract
+  - Returned field set bounded
+trigger: Unavailability error belonging to policy-permitted group
+episode_start: First timestamp recorded by authoritative coordinator source
 maximum_episode_seconds: 120
-decision_boundary: Chỉ dùng ngoại lệ khi thời điểm quyết định nhỏ hơn deadline
+decision_boundary: Use exception only when decision timestamp is less than deadline
 earlier_stop_conditions:
-  - Chính sách hoặc bằng chứng bắt buộc hết hiệu lực
-  - Có DENY hợp lệ áp dụng trước điểm quyết định
-  - Hết ngân sách
-  - Không có tín hiệu cho phép còn hiệu lực
-  - Không ghi được audit bắt buộc
-failure_behavior: Không thực hiện qua đường ngoại lệ
+  - Policy or mandatory evidence expires
+  - Valid DENY applies before decision point
+  - Budget exhausted
+  - No valid permit signal
+  - Unable to record mandatory audit
+failure_behavior: Do not execute via exception path
 verification:
-  - Kiểm tra ngay trước, tại và sau deadline
-  - Restart và thêm node không tạo deadline mới
-  - Phụ thuộc chập chờn không reset đợt
+  - Check immediately before, at, and after deadline
+  - Restarts and added nodes create no fresh deadline
+  - Flapping dependency does not reset episode
 evidence:
-  - Mã đợt, phiên bản chính sách và mốc bắt đầu
-  - Nguồn thời gian và sai lệch được chấp nhận
-  - Kết quả tại từng điểm thực thi
-owner: Nhóm ứng dụng, nhóm identity và nhóm vận hành
+  - Episode ID, policy version, and start timestamp
+  - Time source and acceptable skew
+  - Outcomes at each enforcement point
+owner: Application, identity, and operations teams
 ~~~
 
-Đây là đặc tả minh họa, không phải cấu hình của một framework. Trong hồ sơ thực tế cần thay các phạm vi khái niệm bằng inventory, nguồn chính sách và phương pháp kiểm chứng cụ thể.
+This is an illustrative specification, not a framework configuration. In real dossiers, replace conceptual scopes with concrete inventories, policy sources, and verification methods.
 
-### 12.4. Một ví dụ ngân sách dừng trước deadline
+### 12.4. An example where budget stops before deadline
 
 ~~~text
-T0       Đợt lỗi đủ điều kiện được ghi nhận
-T0+30s   Hạn phát cảnh báo của ví dụ
-T0+75s   Tenant đã dùng hết 100 quyết định ngoại lệ
-T0+75s   Đường ngoại lệ phải dừng dù chưa hết 120 giây
-T0+120s  Không còn request nào được dùng deadline của đợt này
+T0       Qualifying error episode recorded
+T0+30s   Example alert deadline
+T0+75s   Tenant exhausts all 100 exception decisions
+T0+75s   Exception path must stop even before 120 seconds elapse
+T0+120s  No request may use this episode's deadline anymore
 ~~~
 
-Nếu một principal dùng đủ 10 lần sớm hơn, principal đó dừng sớm hơn. Nếu ngân sách cửa sổ trượt đã hết từ các đợt trước, đợt mới cũng không có quyền vượt nó.
+If a principal hits 10 uses earlier, that principal stops earlier. If the sliding-window budget was already exhausted by prior episodes, new episodes cannot exceed it either.
 
-Các giới hạn là điều kiện đồng thời, không phải những lựa chọn có thể lấy điều dễ đáp ứng nhất.
+Limits are simultaneous constraints, not options where the easiest one to satisfy wins.
 
-## 13. Thiết kế kiểm chứng theo rủi ro
+## 13. Risk-based verification design
 
-### 13.1. Ca nền và bằng chứng nguyên nhân
+### 13.1. Baseline cases and causal evidence
 
-Dùng danh tính, tenant và dữ liệu tổng hợp trong môi trường kiểm chứng.
+Use synthetic identities, tenants, and data in verification environments.
 
-Trước khi tạo lỗi, cần chứng minh request hợp lệ đi theo đường bình thường và request thiếu quyền bị từ chối. Nếu mọi request vốn đã lỗi mạng, kết quả sau đó không chứng minh nhánh bảo mật hoạt động.
+Before injecting faults, prove valid requests take the normal path and unauthorized requests are denied. If all requests already fail networking, subsequent results prove nothing about security branches.
 
-Với mỗi quyết định, cần biết nó là ALLOW bình thường, ALLOW_LIMITED, DENY hay lỗi không thực hiện. Không dùng mã HTTP thành công làm bằng chứng duy nhất của nguyên nhân.
+For each decision, verify whether it was normal ALLOW, `ALLOW_LIMITED`, DENY, or blocked failure. Never use HTTP success status as sole proof of cause.
 
-Phản hồi công khai cần theo hợp đồng API và tránh lộ chi tiết nội bộ. Phân loại chính xác có thể nằm trong audit được bảo vệ.
+Public responses must obey API contracts and avoid leaking internal details. Exact classification may live in protected audits.
 
-### 13.2. Ma trận lỗi và từ chối
+### 13.2. Failure and denial matrix
 
-Kiểm tra riêng:
+Test separately:
 
-- Timeout đủ điều kiện.
-- Kết nối không sẵn sàng thuộc nhóm cho phép.
-- Phản hồi DENY hợp lệ.
-- Phản hồi sai nguồn hoặc sai chữ ký.
-- Chứng chỉ không hợp lệ.
-- Payload thiếu trường, sai kiểu hoặc phiên bản không hỗ trợ.
-- Lỗi lập trình trong adapter.
-- Lỗi của một kiểm soát bắt buộc khác.
+- Qualifying timeouts.
+- Permitted unavailable connections.
+- Valid DENY responses.
+- Invalid origin or invalid signature responses.
+- Invalid certificates.
+- Payloads missing fields, mistyped, or unsupported versions.
+- Programming bugs inside adapters.
+- Failures of another mandatory control.
 
-Mục tiêu là chứng minh chỉ đúng lớp lỗi mới đi tới bước xét ngoại lệ. Không chỉ kiểm thử một exception được cố ý ném ra rồi kết luận mọi đường lỗi an toàn.
+The goal is proving only the exact error class reaches exception evaluation. Never test a single thrown exception and conclude all error paths are safe.
 
-Thêm ca phản hồi DENY đến trong lúc request đang chuẩn bị quyết định ngoại lệ. Hành vi phải theo điểm quyết định đã đặc tả, không ngẫu nhiên do nhánh nào chạy trước.
+Add tests where a DENY arrives while a request is preparing an exception decision. Behavior must follow the specified decision point, not whichever thread wins a race.
 
-### 13.3. Ranh giới thời gian và khởi động lại
+### 13.3. Time boundaries and restarts
 
-Kiểm tra ngay trước, đúng tại và sau deadline; credential hết hạn sớm hơn; chính sách hết hiệu lực; lease dừng hết hạn; và nguồn thời gian không đáng tin cậy.
+Test immediately before, exactly at, and after deadlines; earlier credential expiration; policy expiration; expired stop leases; and untrustworthy time sources.
 
-Restart node giữa đợt, thêm node hoặc chuyển vùng phục vụ không được tạo mốc mới.
+Node restarts mid-episode, added nodes, or region failovers must never mint fresh anchors.
 
-Trong môi trường kiểm chứng có thể dùng cơ chế kiểm soát thời gian phù hợp. Không thay đồng hồ hệ thống đang phục vụ thật chỉ để chạy ca thử.
+In verification environments, use appropriate controlled-time mechanisms. Never alter live production clocks solely to run test cases.
 
-Cần đo tại điểm cấp quyền hoặc tác động đã chọn, không chỉ thời điểm một task dọn cờ chạy.
+Measure at the chosen grant or effect point, not only when a background flag-cleanup job runs.
 
-### 13.4. Ngân sách và đồng thời
+### 13.4. Budgets and concurrency
 
-Gửi request đồng thời tới nhiều điểm thực thi trong phạm vi thử.
+Send concurrent requests across multiple enforcement points in test scope.
 
-Đối chiếu tổng quyết định ngoại lệ, ngân sách mỗi principal, mỗi tenant, mỗi đợt và cửa sổ trượt. Ca cuối cùng ở ranh giới không được vượt số lượng do nhiều request cùng thấy “còn một”.
+Reconcile total exception decisions against per-principal, per-tenant, per-episode, and sliding-window caps. The final boundary call must not overshoot due to concurrent requests seeing "one remaining."
 
-Thử restart bộ đếm cục bộ, thay định danh node và scale pool. Nếu kiến trúc dùng phân bổ, cần chứng minh không cấp lại phần đã được dùng hoặc đang giữ.
+Test restarting local counters, changing node IDs, and scaling pools. If architectures allocate sub-budgets, prove released or in-flight portions cannot be double-spent.
 
-Mô phỏng nguồn ngân sách không sẵn sàng. Hệ thống phải dừng xét ngoại lệ theo FO-11 thay vì mặc định số dư vô hạn.
+Simulate unavailable budget sources. The system must stop exception evaluation per FO-11 rather than assuming infinite balance.
 
-### 13.5. Lạm dụng có chủ đích
+### 13.5. Intentional abuse
 
-Kiểm tra khả năng caller ép timeout, lặp retry, đổi request ID hoặc chuyển tenant để nhận ngân sách mới ngoài quyền.
+Test whether callers can force timeouts, spam retries, rotate request IDs, or switch tenants to obtain extra unauthorized budgets.
 
-Không cần tấn công hệ thống của bên khác. Dùng fault injection và tải thử trong phạm vi được phép.
+Do not attack third-party systems. Use fault injection and load tests within authorized scope.
 
-Giới hạn chỉ có tác dụng nếu điểm thực thi không thể bị bypass bằng route phụ, tác vụ nền, proxy khác hoặc tham số mở rộng dữ liệu.
+Limits hold only if enforcement points cannot be bypassed via secondary routes, background jobs, alternate proxies, or data-expansion parameters.
 
-### 13.6. Dừng, phục hồi và audit lỗi
+### 13.6. Stopping, recovery, and audit failures
 
-Kiểm tra tín hiệu dừng với cache nóng, node mất cập nhật và request đang chờ.
+Test stop signals with warm caches, nodes missing updates, and pending requests.
 
-Mô phỏng dịch vụ chập chờn để chứng minh cửa sổ ổn định không reset đợt sớm. Phản hồi DENY hợp lệ sau khi dịch vụ phục hồi phải được tôn trọng.
+Simulate flapping services to prove stability windows do not reset episodes early. Valid DENY responses after service recovery must be honored.
 
-Làm đầy bộ đệm audit, mất kết nối log tập trung và restart tiến trình. Kết quả phải phù hợp mô hình độ bền được cam kết.
+Fill audit buffers, disconnect central logging, and restart processes. Outcomes must match the committed durability model.
 
-Một lần diễn tập cần có bằng chứng tại các điểm thực thi trong inventory. Một node đạt không chứng minh toàn cụm đạt.
+A drill needs evidence across all enforcement points in the inventory. One passing node does not prove the whole cluster passes.
 
-## 14. Vận hành và báo cáo mức bảo đảm
+## 14. Operations and assurance-level reporting
 
-Các số liệu hữu ích gồm:
+Useful metrics include:
 
-| Số liệu | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Số quyết định ALLOW_LIMITED theo hành động, tenant và đợt | Biết phạm vi đang dùng ngoại lệ |
-| Độ tuổi đợt và thời gian còn lại | Phát hiện nguy cơ vượt deadline |
-| Ngân sách còn và số lần bị chặn | Đối soát giới hạn khối lượng |
-| Loại lỗi kích hoạt | Phát hiện phân loại sai hoặc tấn công ép lỗi |
-| Độ trễ tín hiệu dừng theo điểm thực thi | Kiểm tra khả năng đóng ngoại lệ |
-| Node không biết trạng thái hoặc lệch phiên bản | Nhận diện phần chưa đủ bằng chứng |
-| Audit tồn đọng, mất hoặc không đối soát được | Đánh giá chất lượng điều tra |
-| Số lần mở lại và tổng sử dụng qua nhiều đợt | Phát hiện việc sống lâu trong chế độ suy giảm |
+| `ALLOW_LIMITED` decisions by action, tenant, and episode | Understand active exception scope |
+| Episode age and remaining time | Detect risk of deadline overrun |
+| Remaining budget and blocked counts | Reconcile volume limits |
+| Triggering error categories | Catch misclassifications or fault-forcing attacks |
+| Stop-signal latency per enforcement point | Verify ability to halt exceptions |
+| Nodes with unknown state or version skew | Identify areas lacking sufficient evidence |
+| Audit backlog, drops, or unreconciled records | Assess investigative quality |
+| Reopen count and cumulative use across episodes | Detect living long-term in degraded mode |
 
-Nếu yêu cầu là giới hạn tối đa, p95 hoặc số trung bình không chứng minh mọi request đều đạt. Cần thống kê vi phạm và phần không quan sát được.
+When requirements specify maximum bounds, p95 or averages do not prove every request complied. Report violations and unobservable segments.
 
-Báo cáo phải phân biệt dịch vụ còn trả được kết quả với dịch vụ đang duy trì đầy đủ mức bảo đảm bình thường. Không ghi “mọi kiểm soát hoạt động” khi một lớp đang được nới có chủ đích.
+Reports must distinguish a service returning results from a service maintaining full baseline assurance. Never report "all controls active" while a layer is deliberately relaxed.
 
-Ngoại lệ sử dụng thường xuyên có thể cho thấy kiến trúc phụ thuộc hoặc mục tiêu ban đầu không phù hợp. Cần xử lý nguyên nhân, không chỉ tăng quota hoặc deadline để làm cảnh báo biến mất.
+Frequent exception usage may indicate unsuitable dependency architecture or unrealistic initial targets. Fix root causes rather than bumping quotas or deadlines to silence alerts.
 
-Quyết định chấp nhận rủi ro cũng có phạm vi và thời hạn. Thay loại dữ liệu, mức quyền hoặc chức năng phải được đánh giá lại, không tự kế thừa ngoại lệ cũ.
+Risk-acceptance decisions also carry scope and expiration. Changing data types, privilege levels, or features requires re-evaluation rather than inheriting old exceptions.
 
-## 15. Những cách viết yêu cầu dễ gây bypass
+## 15. Requirement phrasings that easily cause bypasses
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient phrasing | Problem | Clarification |
 | --- | --- | --- |
-| Khi dịch vụ lỗi thì cho qua | Không biết lỗi nào, điều kiện nào bị bỏ | Phân loại kết quả và chỉ rõ kiểm soát được xét ngoại lệ |
-| Chỉ mở tạm thời | Không có mốc và deadline | Định nghĩa đợt, nguồn thời gian và điểm quyết định |
-| Chỉ cho GET nên an toàn | GET có thể đọc dữ liệu nhạy cảm hoặc diện rộng | Giới hạn hành động, tài nguyên và tập trường |
-| Có cache nên vẫn đủ quyền | Cache có thể cũ hoặc sai ngữ cảnh | Ràng buộc subject, tenant, action, resource và độ mới |
-| Breaker mở thì trả ALLOW | Nhầm cơ chế bảo vệ phụ thuộc với cấp quyền | Tách breaker khỏi chính sách quyết định |
-| Mỗi node chỉ cho ít request | Tổng cụm và autoscaling có thể vượt giới hạn | Ngân sách dùng chung hoặc phân bổ có chứng minh |
-| Restart để bắt đầu lại thời gian | Ngoại lệ có thể kéo dài vô hạn | Giữ deadline và ngân sách của cùng đợt |
-| Có cảnh báo là đủ kiểm soát | Cảnh báo không chặn hành động | Điều kiện dừng thực thi trên đường quyết định |
-| Chưa ghi được log thì ghi sau | Có thể mất bằng chứng bắt buộc | Bộ đệm bền vững có giới hạn hoặc ngừng ngoại lệ |
-| Health 200 là đã phục hồi | Kiểm soát thực tế có thể vẫn sai | Điều kiện phản hồi hợp lệ và cửa sổ ổn định |
-| Mọi sự cố đều nhận cùng ngoại lệ | Bỏ thêm kiểm soát ngoài dự kiến | Chỉ đúng phụ thuộc và lớp lỗi đã đánh giá |
-| Hết hạn thì tự gia hạn nếu còn lỗi | Biến ngoại lệ thành trạng thái thường trực | Dừng và xử lý theo thẩm quyền, không tự reset |
+| Let through when service fails | Unclear which errors, which conditions skipped | Classify outcomes and name controls eligible for exception |
+| Open temporarily only | No anchor or deadline | Define episodes, time source, and decision points |
+| GET-only so safe | GET can read sensitive or broad data | Restrict actions, resources, and field sets |
+| Cached so still authorized | Cache may be stale or wrong context | Bind subject, tenant, action, resource, and freshness |
+| Open breaker returns ALLOW | Confuses dependency protection with authorization | Separate breakers from decision policy |
+| Each node allows only a few requests | Cluster total and autoscaling can exceed caps | Shared budget or provably bounded allocation |
+| Restart resets timer | Exception can stretch indefinitely | Preserve episode deadline and budget |
+| Alerting is enough control | Alerts do not block requests | Enforce stop conditions on decision path |
+| Log later if unavailable now | Can lose mandatory evidence | Bounded durable buffer or stop exceptions |
+| Health 200 means recovered | Actual control may still be broken | Valid response criteria and stability window |
+| All incidents get same exception | Skips extra controls unexpectedly | Restrict strictly to evaluated dependencies and error classes |
+| Auto-extend on expiry if still failing | Turns exception into permanent state | Stop and escalate under authority; never auto-reset |
 
-Fail open có kiểm soát cần một lập luận rủi ro và một tập ràng buộc được thực thi đồng thời. Có thể kiểm chứng được hành động nào còn được phép, vì sao, đến khi nào, trong khối lượng bao nhiêu và bằng chứng nào cho thấy ngoại lệ đã dừng mới là cơ sở để chấp nhận thiết kế đó.
+Controlled fail open requires both a risk argument and simultaneously enforced constraints. Only when it is verifiable which actions remain allowed, why, until when, in what volume, and with what evidence showing the exception stopped is there a basis to accept that design.

@@ -1,16 +1,16 @@
 # Verifier storage in the client
 
-Trong luồng **OAuth 2.0 Authorization Code + PKCE** (*Proof Key for Code Exchange*), client tạo một giá trị ngẫu nhiên bí mật gọi là **`code_verifier`**, tính `code_challenge` và gửi **challenge** trong authorization request. Sau khi user hoàn thành đăng nhập/consent ở Authorization Server (AS), client nhận **authorization code** qua redirect và phải gửi **chính verifier ban đầu** tới token endpoint để đổi code lấy token.
+In the **OAuth 2.0 Authorization Code + PKCE** (*Proof Key for Code Exchange*) flow, the client generates a random secret value called **`code_verifier`**, computes `code_challenge`, and sends the **challenge** in the authorization request. After the user finishes signing in/consenting at the Authorization Server (AS), the client receives an **authorization code** via redirect and must send the **exact original verifier** to the token endpoint to exchange the code for tokens.
 
-Thách thức: giữa hai bước đó, ứng dụng có thể **rời trang, reload, mở nhiều tab, mất phiên hoặc bị hệ điều hành dừng tiến trình**. Nếu verifier biến mất, code không đổi được. Nếu verifier bị lưu trong URL/log hoặc ở một kho sai, attacker có thể lấy nó cùng authorization code. Vì thế, **“Verifier storage in the client”** là bài toán về **bí mật, tuổi thọ và liên kết transaction**, không đơn giản là chọn API lưu trữ.
+Challenge: between those two steps, the application may **navigate away, reload, open multiple tabs, lose its session, or have its process killed by the OS**. If the verifier disappears, the code cannot be exchanged. If the verifier is stored in URLs/logs or the wrong store, an attacker can grab it alongside the authorization code. Therefore, **“Verifier storage in the client”** is a problem of **secrecy, lifetime, and transaction correlation**, not merely picking a storage API.
 
-Bài học thuộc chương **PKCE** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, kết nối OAuth 2.0/OIDC với mô hình tin cậy, JWT/opaque token, access/refresh token, claims, scope, audience, lưu trữ, thu hồi và chống đánh cắp/phát lại.
+This lesson belongs to the **PKCE** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, connecting OAuth 2.0/OIDC with trust models, JWT/opaque tokens, access/refresh tokens, claims, scope, audience, storage, revocation, and preventing theft/replay.
 
-**Nguyên tắc:** giữ `code_verifier` **chỉ trong thời gian cần thiết, chỉ cho một authorization transaction, gắn với đúng `state`/issuer/client/redirect**, không đưa vào authorization URL và không ghi log. Khi callback hoàn tất, lỗi hoặc hết hạn, phải **xóa transaction**.
+**Principle:** retain `code_verifier` **only as long as necessary, strictly for one authorization transaction, bound to the right `state`/issuer/client/redirect**, never put it in authorization URLs, and never log it. Once the callback completes, fails, or expires, **delete the transaction**.
 
-## 1. Vì sao client cần giữ verifier đến khi callback?
+## 1. Why must the client retain the verifier until callback?
 
-PKCE theo [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636) bảo vệ việc đổi code trước tình huống attacker chỉ có authorization code bị chặn bắt. Client gửi **challenge công khai** khi bắt đầu và **verifier bí mật** khi đổi code.
+PKCE per [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636) protects code exchange when an attacker obtains only an intercepted authorization code. The client sends a **public challenge** at the start and the **secret verifier** when exchanging the code.
 
 ~~~mermaid
 sequenceDiagram
@@ -20,24 +20,24 @@ sequenceDiagram
     participant B as Browser
     participant AS as Authorization Server
 
-    C->>C: Tạo verifier V, state S, challenge C=S256(V)
-    C->>S: Lưu V gắn state S và issuer/context
-    C->>B: Mở authorization URL chứa C và S
+    C->>C: Create verifier V, state S, challenge C=S256(V)
+    C->>S: Store V bound to state S and issuer/context
+    C->>B: Open authorization URL with C and S
     B->>AS: GET /authorize
     AS->>AS: User authentication / consent
-    AS->>AS: Gắn challenge C với code K
-    AS-->>B: Redirect code=K và state=S
+    AS->>AS: Bind challenge C to code K
+    AS-->>B: Redirect code=K and state=S
     B-->>C: Callback
-    C->>S: Tra đúng S, consume transaction
-    S-->>C: V và metadata đã lưu
-    C->>C: Kiểm tra state và issuer/context
-    C->>AS: POST /token với K và V
+    C->>S: Lookup exact S, consume transaction
+    S-->>C: V and stored metadata
+    C->>C: Verify state and issuer/context
+    C->>AS: POST /token with K and V
     AS->>AS: Verify code, client, redirect, S256(V), grant
-    AS-->>C: Token response hoặc invalid_grant
-    C->>C: Dọn verifier và transaction
+    AS-->>C: Token response or invalid_grant
+    C->>C: Clean up verifier and transaction
 ~~~
 
-Với PKCE S256:
+With PKCE S256:
 
 ~~~text
 code_challenge = BASE64URL-ENCODE(
@@ -46,62 +46,62 @@ code_challenge = BASE64URL-ENCODE(
 code_challenge_method = S256
 ~~~
 
-`code_verifier` theo RFC 7636 có **43–128 ký tự** thuộc tập unreserved `A-Z a-z 0-9 - . _ ~`, được sinh đủ entropy. Phương pháp phổ biến: tạo **32 byte CSPRNG**, mã hóa Base64url không padding thành **43 ký tự**.
+Per RFC 7636, `code_verifier` has **43–128 characters** from the unreserved set `A-Z a-z 0-9 - . _ ~`, generated with sufficient entropy. Common approach: generate **32 CSPRNG bytes**, Base64url-encode without padding into **43 characters**.
 
-**Phải giữ verifier gốc**, không thể chỉ lưu `code_challenge` rồi gửi challenge như verifier. AS sẽ tính S256 trên giá trị client trình và so với challenge đã gắn với code.
+**The original verifier must be kept**; you cannot store only `code_challenge` and send the challenge as the verifier. The AS computes S256 over the value presented by the client and compares it against the challenge bound to the code.
 
-## 2. Verifier là loại bí mật gì?
+## 2. What kind of secret is the verifier?
 
-| Giá trị | Mục đích | Được gửi ở đâu? | Rủi ro nếu lộ |
+| Value | Purpose | Where is it sent? | Risk if exposed |
 |---|---|---|---|
-| **`code_verifier`** | Proof của một transaction | Chỉ ở token request `/token` | Bị lợi dụng khi attacker cũng có code và vượt được ràng buộc khác |
-| **`code_challenge`** | Cam kết một chiều từ verifier | `/authorize` qua browser | Một mình nó không đủ tìm verifier entropy cao |
-| **`state`** | Liên kết callback với authorization transaction, chống CSRF | `/authorize` và callback | Không phải bearer token; vẫn cần giữ khỏi rò/giả mạo theo threat model |
-| **Authorization code** | Grant tạm thời, dùng một lần | Callback rồi token endpoint | Bị đổi nếu không có PKCE/client binding đúng |
-| **Access token** | Gọi API đúng audience/scope | Resource Server | Bearer token bị sao chép có thể replay |
-| **Refresh token** | Xin token mới theo grant | AS token endpoint | Có thể kéo dài quyền truy cập |
-| **ID token (OIDC)** | Authentication event cho client | OIDC client | Lộ claims hoặc bị dùng sai mục đích |
+| **`code_verifier`** | Proof of a single transaction | Token request `/token` only | Abusable if attacker also holds code and clears other bindings |
+| **`code_challenge`** | One-way commitment from verifier | `/authorize` via browser | Alone insufficient to recover a high-entropy verifier |
+| **`state`** | Correlates callback with authorization transaction, prevents CSRF | `/authorize` and callback | Not a bearer token; still prevent leakage/forging per threat model |
+| **Authorization code** | Temporary, single-use grant | Callback then token endpoint | Exchangeable if PKCE/client binding is weak |
+| **Access token** | Calls APIs with right audience/scope | Resource Server | Copied bearer token can be replayed |
+| **Refresh token** | Obtains new tokens per grant | AS token endpoint | Can prolong access |
+| **ID token (OIDC)** | Authentication event for client | OIDC client | Claims exposure or misuse |
 
-**Verifier không phải client secret hoặc password lâu dài**. Việc lộ riêng verifier chưa tự tạo quyền gọi API; attacker cần code tương ứng, và với confidential client còn phải vượt client authentication. Nhưng không vì vậy mà được đưa verifier vào log hoặc front channel.
+**The verifier is not a client secret or long-term password**. Exposing the verifier alone does not grant API access; an attacker still needs the matching code and, for confidential clients, must pass client authentication. Still, that never justifies putting the verifier into logs or the front channel.
 
-**PKCE không mã hóa code, không thay user authentication, client authentication hay kiểm tra access token tại API.** Nó là ràng buộc proof-of-possession của lần **authorization code exchange**.
+**PKCE does not encrypt codes, nor replace user authentication, client authentication, or access token checks at APIs.** It is a proof-of-possession binding for the **authorization code exchange** step.
 
-## 3. Hai yêu cầu đối lập: giữ bí mật và không làm mất transaction
+## 3. Two competing requirements: secrecy and transaction continuity
 
-Verifier storage phải đạt cả hai:
+Verifier storage must achieve both:
 
-1. **Confidentiality:** không lộ cho bên không cần biết, không gửi qua URL, redirect, analytics, third-party script, log hay API nghiệp vụ.
-2. **Continuity:** client vẫn lấy được đúng verifier khi browser quay về, dù document JavaScript bị reload, app di chuyển qua system browser hoặc process được khởi tạo lại.
+1. **Confidentiality:** never exposed to parties that do not need it; never sent in URLs, redirects, analytics, third-party scripts, logs, or business APIs.
+2. **Continuity:** the client can still retrieve the exact verifier when the browser returns, even if the JavaScript document reloads, the app switches via the system browser, or the process restarts.
 
-Cùng một giải pháp không phù hợp mọi môi trường:
+The same solution does not fit every environment:
 
-- **Backend/BFF:** có thể giữ verifier **server-side**, browser chỉ mang cookie phiên và `state`.
-- **SPA:** full-page redirect thường hủy memory JS; OAuth SDK có thể cần `sessionStorage` hoặc cơ chế transaction ngắn hạn.
-- **Mobile:** OS có thể kill app trong lúc system browser đang login; memory đôi khi không đủ, cần protected temporary storage.
-- **Desktop:** external browser/loopback callback và app restart có vấn đề tương tự mobile.
+- **Backend/BFF:** can keep the verifier **server-side**; the browser carries only a session cookie and `state`.
+- **SPA:** full-page redirects destroy JS memory; an OAuth SDK may need `sessionStorage` or a short-lived transaction mechanism.
+- **Mobile:** the OS may kill the app while the system browser handles login; memory alone is sometimes insufficient, requiring protected temporary storage.
+- **Desktop:** external browsers/loopback callbacks and app restarts face issues similar to mobile.
 
-**Memory-only** giảm tồn tại at rest nhưng mất khi process/tab thay đổi. **Persist dài hạn** tăng bề mặt rò và dễ gây stale transaction. Thiết kế tốt giữ **ít và ngắn**, nhưng không để client phải bỏ PKCE để “cho login thành công”.
+**Memory-only** minimizes persistence at rest yet disappears across process/tab boundaries. **Long-term persistence** widens the leak surface and invites stale transactions. Good design keeps **little and briefly**, without forcing the client to drop PKCE just "so login succeeds".
 
-## 4. Threat model của verifier storage
+## 4. Verifier storage threat model
 
-| Bối cảnh | Lỗi có thể xuất hiện | Biện pháp |
+| Context | Potential flaw | Countermeasure |
 |---|---|---|
-| XSS trong SPA | JS cùng origin đọc `sessionStorage`/`localStorage` | Chống XSS, CSP, giảm third-party JS, cân nhắc BFF |
-| Verifier trong localStorage | Tồn tại lâu qua restart và nhiều tab | Ưu tiên transaction storage ngắn hạn, cleanup |
-| Nhiều login song song | Một `currentVerifier` global bị flow khác ghi đè | Lưu record theo state/transaction |
-| Callback giả hoặc issuer sai | Dùng verifier cho code/AS không thuộc giao dịch | Bind state, browser session, issuer, redirect và client |
-| Mobile process death | Callback tới sau khi RAM mất | Persist tạm có bảo vệ nếu cần, TTL và khôi phục theo state |
-| Backup/restore thiết bị | Record cũ sang device/context khác | Backup exclusion, device-only và reject stale flow |
-| Crash/error reporting | Serialized transaction bị ghi log | Redaction/allowlist fields, không in verifier |
-| Có cả code và verifier | PKCE không còn chặn riêng bằng proof | Code TTL/one-time, client auth nếu áp dụng, điều tra |
-| Trộn tab/account | Token user A gắn vào phiên B | Transaction ownership, account/session binding |
-| Bị giả mạo token endpoint | Verifier được gửi sang attacker | Chỉ dùng endpoint issuer cấu hình tin cậy |
+| XSS in SPA | Same-origin JS reads `sessionStorage`/`localStorage` | Mitigate XSS, CSP, minimize third-party JS, consider BFF |
+| Verifier in localStorage | Persists across restarts and tabs | Prefer short-lived transaction storage, cleanup |
+| Concurrent logins | Global `currentVerifier` overwritten by another flow | Store records keyed by state/transaction |
+| Forged callback or wrong issuer | Using verifier for code/AS outside transaction | Bind state, browser session, issuer, redirect, and client |
+| Mobile process death | Callback arrives after RAM is cleared | Protected temporary persistence if needed, TTL, state-based recovery |
+| Device backup/restore | Old record restored onto different device/context | Backup exclusion, device-only protection, reject stale flows |
+| Crash/error reporting | Serialized transaction written to logs | Redaction/field allowlisting, never print verifier |
+| Both code and verifier stolen | PKCE alone cannot stop exchange via proof | Code TTL/one-time, client auth if applicable, investigation |
+| Tab/account mix-up | User A's token attached to B's session | Transaction ownership, account/session binding |
+| Spoofed token endpoint | Verifier sent to attacker | Use only trusted configured issuer endpoints |
 
-**Giới hạn cần nêu rõ:** nếu attacker đã kiểm soát tiến trình client hoặc JavaScript origin, họ có thể đọc verifier khi client cần sử dụng, bất kể storage được mã hóa at rest. Secure storage giúp giảm nhiều đường rò, **không bảo đảm an toàn tuyệt đối trước runtime compromise**.
+**Explicit limitation:** if an attacker already controls the client process or origin JavaScript, they can read the verifier when the client needs to use it, regardless of at-rest storage encryption. Secure storage closes many leak paths, **yet cannot guarantee absolute safety under runtime compromise**.
 
-## 5. Mỗi authorization request cần record riêng
+## 5. Every authorization request needs its own record
 
-Một transaction điển hình mang thông tin sau (JSON **minh họa nội bộ**, **tuyệt đối không log nguyên record**):
+A typical transaction holds the following details (internal **illustrative JSON**, **never log the full record**):
 
 ~~~json
 {
@@ -117,20 +117,20 @@ Một transaction điển hình mang thông tin sau (JSON **minh họa nội b�
 }
 ~~~
 
-Record cần giữ:
+The record should preserve:
 
-- `state` ngẫu nhiên mạnh, làm khóa lookup và liên kết với phiên client/browser đang khởi tạo flow.
-- `code_verifier` được sinh **mới cho mỗi flow**, không dùng chung với state.
-- Issuer/redirect URI/client ID, token endpoint tham chiếu **cấu hình tin cậy**, không nhận từ query callback.
-- `created_at`/`expires_at` cho **transaction TTL phía client**.
-- Trạng thái consumed/used, đủ để chống callback xử lý trùng.
-- `nonce` OIDC nếu client sử dụng và profile yêu cầu kiểm tra ID token.
+- Strong random `state`, serving as lookup key and bound to the initiating client/browser session.
+- `code_verifier` generated **fresh per flow**, never shared with state.
+- Issuer/redirect URI/client ID and token endpoint referencing **trusted configuration**, never taken from callback query params.
+- `created_at`/`expires_at` for **client-side transaction TTL**.
+- Consumed/used flag, sufficient to block duplicate callback processing.
+- OIDC `nonce` if used by the client and ID token checks are required by profile.
 
-**Transaction TTL không phải authorization code TTL.** Client tạo verifier trước khi user login, còn AS chỉ phát code sau khi authorization hoàn tất. TTL code tính từ **thời điểm AS phát hành code**, không phải lúc client tạo verifier.
+**Transaction TTL is not authorization code TTL.** The client creates the verifier before user login, whereas the AS issues the code only after authorization completes. Code TTL starts **when the AS issues the code**, not when the client created the verifier.
 
-## 6. State key, session binding và issuer binding
+## 6. State key, session binding, and issuer binding
 
-Khi có hai flow song song:
+With two parallel flows:
 
 ~~~text
 Flow A:
@@ -144,67 +144,67 @@ Flow B:
     expectedIssuer = AS_1
 
 Callback code=K_A&state=S_A
-    -> chỉ lấy V_A
-    -> chỉ gửi tới token endpoint AS_1
+    -> retrieve V_A only
+    -> send only to AS_1 token endpoint
 
 Callback code=K_B&state=S_B
-    -> chỉ lấy V_B
-    -> chỉ gửi tới token endpoint AS_1
+    -> retrieve V_B only
+    -> send only to AS_1 token endpoint
 ~~~
 
-Một biến `pkceVerifier` duy nhất ở app-global scope sẽ bị ghi đè; callback A có thể dùng V_B và nhận `invalid_grant`. Ngoài lỗi khả dụng, cách liên kết tùy tiện còn tạo bề mặt confusion khi có nhiều issuer/client.
+A single app-global `pkceVerifier` variable gets overwritten; callback A ends up using V_B and receiving `invalid_grant`. Beyond availability bugs, loose correlation creates confusion surfaces when multiple issuers/clients exist.
 
-**State một mình không đủ làm quyền truy xuất verifier trong kho server toàn cục.** Với BFF, callback cần đúng **browser session** và record state thuộc phiên đó. Với SPA, transaction store/SDK cần giới hạn đúng origin, context/tab hoặc popup.
+**State alone is insufficient authorization to retrieve a verifier from a global server store.** For a BFF, the callback needs the right **browser session** and a state record belonging to that session. For an SPA, the transaction store/SDK must scope strictly to origin, context/tab, or popup.
 
-### Khi có nhiều Authorization Server
+### With multiple Authorization Servers
 
-Client phải lưu **issuer dự kiến** và dùng token endpoint lấy từ registration/metadata tin cậy. Trong callback, so khớp state và issuer (`iss` RFC 9207 khi hỗ trợ); nếu profile cấu hình yêu cầu `iss` mà thiếu nó cũng phải từ chối.
+The client must store the **expected issuer** and use the token endpoint from trusted registration/metadata. On callback, match state and issuer (`iss` RFC 9207 when supported); if the configured profile requires `iss`, reject if missing too.
 
-Không nhận `token_endpoint` do attacker chèn vào URL callback rồi gửi verifier đến đó. **Phòng AS mix-up là lớp bảo vệ bổ sung, không phải chức năng của storage encryption.**
+Never accept a `token_endpoint` injected into the callback URL by an attacker and send the verifier there. **AS mix-up defense is a complementary protection layer, not a feature of storage encryption.**
 
-## 7. Vòng đời lưu, lấy và xóa verifier
+## 7. Lifecycle: storing, retrieving, and deleting the verifier
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> CREATED: Sinh state + verifier + challenge
-    CREATED --> STORED: Lưu record theo state
-    STORED --> AUTHORIZING: Mở authorization URL
+    [*] --> CREATED: Generate state + verifier + challenge
+    CREATED --> STORED: Save record by state
+    STORED --> AUTHORIZING: Open authorization URL
     AUTHORIZING --> RETURNED: Callback code + state
-    AUTHORIZING --> EXPIRED: User bỏ dở/transaction TTL
-    RETURNED --> CONSUMED: Xác minh context, atomic takeOnce
-    RETURNED --> REJECTED: State/issuer sai
-    CONSUMED --> EXCHANGED: POST token endpoint thành công
-    CONSUMED --> FAILED: POST token endpoint lỗi
-    EXCHANGED --> CLEANED: Dọn verifier
-    FAILED --> CLEANED: Dọn hoặc xử lý policy an toàn
-    REJECTED --> CLEANED: Không làm lộ verifier
-    EXPIRED --> CLEANED: Xóa record cũ
+    AUTHORIZING --> EXPIRED: User abandons/transaction TTL
+    RETURNED --> CONSUMED: Verify context, atomic takeOnce
+    RETURNED --> REJECTED: State/issuer invalid
+    CONSUMED --> EXCHANGED: POST token endpoint succeeds
+    CONSUMED --> FAILED: POST token endpoint fails
+    EXCHANGED --> CLEANED: Wipe verifier
+    FAILED --> CLEANED: Wipe or apply safe policy
+    REJECTED --> CLEANED: Do not leak verifier
+    EXPIRED --> CLEANED: Delete stale record
     CLEANED --> [*]
 ~~~
 
-**Lưu trước khi điều hướng.** Nếu app gọi `location.assign()` rồi mới lưu verifier, trang có thể rời origin trước khi thao tác lưu hoàn tất.
+**Store before navigating.** If the app calls `location.assign()` before saving the verifier, the page may leave the origin before the write finishes.
 
-**Xóa sau khi hoàn tất, thất bại hoặc hết hạn.** Khi response `/token` bị mất, AS có thể đã tiêu thụ code, nên không coi verifier còn trong storage là giấy phép retry vô hạn cùng code. Hướng phục hồi thường là **authorization flow mới**.
+**Delete upon completion, failure, or expiration.** When a `/token` response is lost, the AS may have already consumed the code, so never treat a remaining verifier in storage as permission to retry the same code endlessly. Recovery typically means starting a **new authorization flow**.
 
-**Lấy một lần** (atomic get-and-delete) phù hợp khi callback có thể trùng hoặc tới đồng thời. BFF đa node cần storage có consistency; mutex nội bộ một JVM không đủ.
+**Single-retrieval** (atomic get-and-delete) is ideal when callbacks may duplicate or arrive concurrently. Multi-node BFFs need consistent storage; an in-JVM mutex is not enough.
 
-## 8. Bảng chọn storage theo kiến trúc client
+## 8. Storage selection table by client architecture
 
-| Kiến trúc | Nơi lưu phù hợp | Qua redirect/process death | Nguy cơ còn lại |
+| Architecture | Suitable storage | Survives redirect/process death? | Remaining risks |
 |---|---|---|---|
-| **BFF/confidential web backend** | Server-side session/transaction store | Có nếu backend store ổn định | Session fixation, stale session, log/backup server |
-| **SPA full-page redirect** | SDK transaction store ngắn hạn; có thể `sessionStorage` | Cùng tab/origin, thường qua navigation/reload | XSS/third-party JS có thể đọc |
-| **SPA popup** | Parent-window memory + message protocol được bảo vệ | Parent phải còn sống | `postMessage` sai targetOrigin/source, popup lifecycle |
-| **iOS native** | Memory; Keychain item tạm khi cần qua process restart | Keychain có thể tồn tại lâu hơn process | Entitlement, access class, reinstall/restore |
-| **Android native** | Memory; Keystore-backed encrypted app-private record | Ciphertext sống qua process restart | Key invalidation, backup mismatch |
-| **Desktop** | Memory; OS credential storage khi cần | Phụ thuộc app lifecycle | File cấu hình plaintext, crash dump |
-| **BFF browser cookie** | **Chỉ opaque session ID**, verifier nằm server | Cookie liên kết browser session | CSRF, session fixation, session theft |
+| **BFF/confidential web backend** | Server-side session/transaction store | Yes if backend store is stable | Session fixation, stale sessions, server logs/backups |
+| **SPA full-page redirect** | Short-lived SDK transaction store; `sessionStorage` possible | Same tab/origin, normally across navigation/reload | XSS/third-party JS can read it |
+| **SPA popup** | Parent-window memory + protected message protocol | Parent must remain alive | Wrong `postMessage` targetOrigin/source, popup lifecycle |
+| **iOS native** | Memory; temporary Keychain item when needed across process restart | Keychain can outlive process | Entitlements, access classes, reinstall/restore |
+| **Android native** | Memory; Keystore-backed encrypted app-private record | Ciphertext survives process restart | Key invalidation, backup mismatch |
+| **Desktop** | Memory; OS credential storage when needed | Depends on app lifecycle | Plaintext config files, crash dumps |
+| **BFF browser cookie** | **Opaque session ID only**; verifier stays on server | Cookie correlates browser session | CSRF, session fixation, session theft |
 
-**Không có “luôn dùng Keychain” hoặc “luôn dùng sessionStorage”** cho mọi ứng dụng. Cân bằng yếu tố cần survive navigation, khả năng chống XSS/malware, deadline, backup và user experience.
+There is **no "always use Keychain" or "always use sessionStorage"** rule for all apps. Balance navigation survival needs, resistance to XSS/malware, deadlines, backups, and user experience.
 
-## 9. BFF: giữ verifier server-side, browser chỉ giữ session
+## 9. BFF: keeping the verifier server-side, browser holds only session
 
-BFF là lựa chọn dễ tách bí mật khỏi JavaScript của browser. Backend sinh verifier và state; chỉ challenge/state qua browser. Token exchange từ backend tới AS, theo client authentication khi confidential client.
+A BFF cleanly separates secrets from browser JavaScript. The backend generates verifier and state; only challenge/state pass through the browser. Token exchange goes directly from backend to AS, with client authentication for confidential clients.
 
 ~~~mermaid
 flowchart LR
@@ -215,32 +215,32 @@ flowchart LR
     API["Orders Resource Server"]
 
     B -->|"GET /login"| C
-    C -->|"Lưu state → verifier + expiry + issuer"| S
+    C -->|"Store state → verifier + expiry + issuer"| S
     C -->|"Authorization URL challenge + state"| B
     B -->|"GET /authorize"| AS
     AS -->|"Redirect code + state"| B
     B -->|"GET /callback + session cookie"| C
     C -->|"Atomic take session + state"| S
     C -->|"POST /token + verifier + client auth"| AS
-    AS -->|"Tokens nếu grant hợp lệ"| C
-    C -->|"Gọi API với access token"| API
-    C -->|"Session cookie an toàn"| B
+    AS -->|"Tokens if grant valid"| C
+    C -->|"Call API with access token"| API
+    C -->|"Secure session cookie"| B
 ~~~
 
-### Session store phải đảm bảo
+### Session store guarantees
 
-1. Record được khóa logic bởi **browser session reference + state**, tránh nhầm user/tab/tenant.
-2. `code_verifier`, issuer, redirect URI và TTL nằm server-side, không ghi vào cookie client-side hoặc HTML.
-3. `takeOnce` được bảo vệ atomicity/transaction trên các backend instances.
-4. Session cookie là giá trị khó đoán, có `Secure`/`HttpOnly`/`SameSite` và hạn phù hợp.
-5. Với authorization callback top-level **GET**, `SameSite=Lax` thường hoạt động; nếu dùng cross-site `form_post` cần xem lại cookie policy và CSRF, không tắt bảo mật tùy tiện.
-6. BFF vẫn cần chống session fixation, xử lý logout/cancel và không log raw transaction.
+1. Records are logically keyed by **browser session reference + state**, avoiding user/tab/tenant mix-ups.
+2. `code_verifier`, issuer, redirect URI, and TTL stay server-side, never written to client-side cookies or HTML.
+3. `takeOnce` enforces atomicity/transactions across backend instances.
+4. Session cookies use unpredictable values with `Secure`/`HttpOnly`/`SameSite` and suitable lifetimes.
+5. For top-level **GET** authorization callbacks, `SameSite=Lax` generally works; if using cross-site `form_post`, review cookie policy and CSRF rather than disabling security arbitrarily.
+6. The BFF still needs session fixation defense, logout/cancel handling, and no raw transaction logging.
 
-**HttpOnly cookie không phải nơi để SPA đọc verifier.** Với BFF, cookie chỉ giúp backend tìm **server-side** record.
+**An HttpOnly cookie is not a place for an SPA to read a verifier.** With a BFF, the cookie merely lets the backend look up the **server-side** record.
 
-## 10. Java 17: mô hình transaction store theo state và session
+## 10. Java 17: state- and session-bound transaction store model
 
-Đoạn Java 17 dưới đây minh họa cách sinh verifier/challenge và ràng buộc verifier với session, state, issuer và deadline. `Store` chỉ là **interface**, không phải triển khai database/Redis sản xuất.
+The Java 17 snippet below illustrates generating verifier/challenge and binding the verifier to session, state, issuer, and deadline. `Store` is merely an **interface**, not a production database/Redis implementation.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -257,7 +257,7 @@ public final class PkceTransactionService {
     private static final Base64.Encoder BASE64URL =
             Base64.getUrlEncoder().withoutPadding();
 
-    // Đây là TTL phía client, không phải authorization code TTL.
+    // This is the client-side TTL, not the authorization code TTL.
     private static final Duration TRANSACTION_TTL =
             Duration.ofMinutes(5);
 
@@ -275,7 +275,7 @@ public final class PkceTransactionService {
         void save(String sessionRef, String state,
                   PendingTransaction pending);
 
-        // Phải lấy và xóa atomically trong server-side store.
+        // Must retrieve and delete atomically in the server-side store.
         PendingTransaction takeOnce(String sessionRef, String state);
     }
 
@@ -309,7 +309,7 @@ public final class PkceTransactionService {
                 "https://app.example.test/auth/callback",
                 clock.instant().plus(TRANSACTION_TTL)
         );
-        store.save(sessionRef, state, tx); // trước redirect
+        store.save(sessionRef, state, tx); // before redirect
         return new Start(state, challenge(verifier));
     }
 
@@ -327,49 +327,49 @@ public final class PkceTransactionService {
         }
 
         return tx;
-        // Caller phải kiểm tra issuer/redirect/client context,
-        // đổi code tại token endpoint của đúng AS,
-        // xác thực confidential client theo registration.
+        // Caller must verify issuer/redirect/client context,
+        // exchange code at the right AS token endpoint,
+        // and authenticate confidential client per registration.
     }
 
     private PkceTransactionService() {}
 }
 ~~~
 
-**Giới hạn bảo mật của ví dụ:**
+**Security limitations of the example:**
 
-- `Store.save/takeOnce` phải có implementation đáng tin, TTL, giới hạn transaction và **atomic consume trên toàn bộ node**.
-- `sessionRef` lấy từ server-side browser session được bảo vệ, **không lấy từ query** do client tự khai.
-- `finish` chỉ lấy record; **chưa kiểm tra code, response issuer, token endpoint, PKCE server-side hoặc quyền API**. Phần này do OAuth client SDK và AS xử lý.
-- `String` giữ verifier trong heap; không đảm bảo zeroize. Tránh debug serialization/log/snapshot và giữ lifetime ngắn.
-- Khi thiếu/expired state, không tạo verifier mới cho cùng code; bắt đầu authorization transaction mới.
+- `Store.save/takeOnce` needs a trustworthy implementation, TTL, bounded transaction count, and **atomic consumption across all nodes**.
+- `sessionRef` comes from a protected server-side browser session, **never from a client-supplied query parameter**.
+- `finish` only retrieves the record; **it does not yet validate the code, response issuer, token endpoint, server-side PKCE, or API permissions**. Those are handled by the OAuth client SDK and AS.
+- `String` holds the verifier on the heap; zeroization is not guaranteed. Avoid debug serialization/logs/snapshots and keep lifetimes short.
+- On missing/expired state, never invent a new verifier for the old code; start a fresh authorization transaction.
 
-## 11. SPA: memory, sessionStorage và localStorage
+## 11. SPA: memory, sessionStorage, and localStorage
 
-Với SPA public client, browser redirect thường làm document unload nên biến JS có thể biến mất. OAuth SDK có thể lưu verifier ngắn hạn trong `sessionStorage` để callback trong cùng tab lấy lại.
+For a public SPA client, browser redirects typically unload the document, wiping JS variables. An OAuth SDK may store the verifier briefly in `sessionStorage` so the callback in the same tab can retrieve it.
 
-| Nơi lưu | Sống qua full redirect? | Ai đọc được? | Đánh giá |
+| Location | Survives full redirect? | Who can read it? | Assessment |
 |---|---|---|---|
-| **JS memory** | Thường không nếu document bị thay | JS trong context đó | Tốt nếu parent window/popup còn sống |
-| **`sessionStorage`** | Thường có trong cùng tab + origin | JS cùng origin/tab | Thực dụng cho transaction ngắn hạn, **không chống XSS** |
-| **`localStorage`** | Có qua restart/tab | JS cùng origin | Không ưu tiên: tồn tại lâu và dễ bỏ sót cleanup |
-| **IndexedDB** | Bền vững | JS cùng origin | Không tự bảo vệ khỏi XSS; thường không cần cho PKCE |
-| **JS-readable cookie** | Tùy cookie policy | JS và request đúng scope | Không phù hợp để chứa raw verifier |
-| **HttpOnly cookie** | Có thể qua redirect | JS không đọc | Phù hợp session BFF, không thể dùng SPA thuần lấy verifier |
-| **URL query/fragment/state** | Có thể đi qua browser | JS, history, telemetry và một số log | **Không dùng lưu verifier** |
+| **JS memory** | Typically no if document is replaced | JS in that context | Good if parent window/popup stays alive |
+| **`sessionStorage`** | Typically yes within same tab + origin | Same-origin/tab JS | Pragmatic for short transactions, **does not stop XSS** |
+| **`localStorage`** | Yes across restarts/tabs | Same-origin JS | Discouraged: persists too long and cleanup is easily missed |
+| **IndexedDB** | Persistent | Same-origin JS | No built-in XSS protection; usually unneeded for PKCE |
+| **JS-readable cookie** | Depends on cookie policy | JS and matching-scope requests | Unsuitable for holding raw verifier |
+| **HttpOnly cookie** | Can survive redirects | JS cannot read | Fits BFF sessions; unusable by pure SPA to read verifier |
+| **URL query/fragment/state** | Can traverse browser | JS, history, telemetry, and some logs | **Never use to store verifier** |
 
-**`sessionStorage` là giải pháp tồn tại qua navigation, không phải kho bí mật an toàn tuyệt đối.** Script cùng origin (kể cả script bên thứ ba được nhúng trong document) có thể đọc. Browser có thể khôi phục sessionStorage sau session restore, và opener có thể ảnh hưởng initial storage của tab mới. Cần TTL/callback context và kiểm thử browser thực tế.
+**`sessionStorage` is a persistence mechanism across navigation, not an impenetrable secret vault.** Any same-origin script (including embedded third-party scripts) can read it. Browsers may restore sessionStorage after session restore, and an opener may influence initial storage of a new tab. Enforce TTL/callback context and test real browser behavior.
 
-### Hạn chế XSS
+### Mitigating XSS
 
-- Giảm third-party scripts ở login/callback, dùng CSP phù hợp và xử lý input/output chống XSS.
-- Không chạy analytics trước callback cleanup; không gửi raw URL/verifier cho crash reporter.
-- Nếu threat model không chấp nhận việc JS thấy refresh/access token, cân nhắc BFF. PKCE không làm client thành confidential client.
-- Không chuyển verifier sang `localStorage` chỉ vì `sessionStorage` có thể bị mất; xử lý missing transaction như lỗi flow và restart an toàn.
+- Minimize third-party scripts on login/callback pages, apply suitable CSP, and sanitize/encode outputs against XSS.
+- Do not run analytics before callback cleanup; never send raw URLs/verifiers to crash reporters.
+- If the threat model cannot tolerate JS seeing refresh/access tokens, consider a BFF. PKCE does not make a client confidential.
+- Never move the verifier to `localStorage` just because `sessionStorage` might be cleared; handle missing transactions as flow errors and restart safely.
 
-## 12. JavaScript: lưu verifier theo state trong sessionStorage
+## 12. JavaScript: storing verifier by state in sessionStorage
 
-Ví dụ JavaScript dưới đây minh họa public SPA với Authorization Code + PKCE S256. Nó **chỉ tập trung vào transaction storage và callback**, không phải OAuth SDK hoàn chỉnh. AS phải hỗ trợ public client và CORS tương ứng ở token endpoint.
+The JavaScript snippet below demonstrates a public SPA with Authorization Code + PKCE S256. It **focuses solely on transaction storage and callback**, not a complete OAuth SDK. The AS must support public clients and matching CORS on the token endpoint.
 
 ~~~javascript
 const AUTH = Object.freeze({
@@ -413,7 +413,7 @@ async function beginAuthorization() {
         issuer: AUTH.issuer,
         redirectUri: AUTH.redirectUri,
         expiresAt: Date.now() + TX_TTL_MS
-    }));  // Lưu trước khi rời trang; fail nếu storage bị chặn.
+    }));  // Store before leaving page; fail if storage is blocked.
 
     const url = new URL(AUTH.authorize);
     url.searchParams.set("response_type", "code");
@@ -434,7 +434,7 @@ async function finishAuthorization() {
     const error = callback.searchParams.get("error");
     const responseIssuer = callback.searchParams.get("iss");
 
-    // Bỏ query nhạy cảm khỏi URL hiện tại càng sớm càng tốt.
+    // Strip sensitive query params from current URL as early as possible.
     window.history.replaceState(null, "", "/auth/processing");
 
     if (!state || !/^[A-Za-z0-9_-]{43}$/.test(state)) {
@@ -443,7 +443,7 @@ async function finishAuthorization() {
 
     const key = txKey(state);
     const raw = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key); // Consume một lần.
+    sessionStorage.removeItem(key); // Consume once.
     if (!raw) {
         throw new Error("Missing OAuth transaction");
     }
@@ -462,8 +462,8 @@ async function finishAuthorization() {
         throw new Error("Mismatched or expired OAuth transaction");
     }
 
-    // Nếu AS/profile yêu cầu RFC 9207 iss, cũng phải reject
-    // nếu trường iss bị thiếu, không chỉ khi giá trị khác.
+    // If AS/profile requires RFC 9207 iss, also reject
+    // when the iss field is missing, not just when values differ.
     if (responseIssuer !== null
             && responseIssuer !== tx.issuer) {
         throw new Error("Issuer mismatch");
@@ -495,75 +495,75 @@ async function finishAuthorization() {
     });
 
     if (!response.ok) {
-        // Không log token endpoint response/raw request body.
+        // Never log token endpoint response or raw request body.
         throw new Error("Token exchange failed");
     }
 
     const tokens = await response.json();
-    // SDK/auth state chịu trách nhiệm kiểm tra và lưu token.
-    // KHÔNG đưa tokens vào URL/sessionStorage/localStorage.
+    // SDK/auth state is responsible for verifying and storing tokens.
+    // DO NOT put tokens in URL/sessionStorage/localStorage.
     return tokens;
 }
 ~~~
 
-### Giới hạn và việc cần bổ sung
+### Limitations and necessary additions
 
-1. `txKey` giúp nhiều giao dịch trong cùng tab không ghi đè. Nhưng callback ở **tab khác** có thể không thấy sessionStorage; SDK cần cơ chế phù hợp hoặc restart.
-2. Nếu sessionStorage bị chặn, `setItem` có thể throw. **Không fallback đưa verifier vào URL**.
-3. `sessionStorage` **JS-readable**, nên không bảo vệ khỏi XSS/third-party script. Đây là trade-off có chủ đích cho một public SPA.
-4. `expiresAt` là deadline **transaction client**, không phải code expiry do AS kiểm tra.
-5. Nếu AS bắt buộc `iss` trong authorization response, phải kiểm tra cả **sự hiện diện**; ví dụ hiện chỉ đối chiếu khi có.
-6. Sau `removeItem`, nếu AS đã consume code nhưng response mất, retry cùng code không đáng tin. Không giữ verifier vĩnh viễn để thử lại.
-7. Khi dùng OIDC, client phải kiểm tra `id_token` đúng issuer, audience và nonce/profile; không coi `return tokens` là đủ để tạo authenticated session.
-8. Nên dùng OAuth/OIDC SDK được bảo trì cho CSRF, issuer mix-up, multi-tab, token lifecycle, SDK callback parsing và network errors; snippet chỉ minh họa lưu verifier.
+1. `txKey` prevents concurrent transactions in the same tab from overwriting each other. Yet a callback landing in **another tab** cannot see sessionStorage; the SDK needs an appropriate mechanism or restart.
+2. If sessionStorage is blocked, `setItem` may throw. **Never fall back to putting the verifier in the URL**.
+3. `sessionStorage` is **JS-readable**, offering no defense against XSS/third-party scripts. That is an intentional trade-off for a public SPA.
+4. `expiresAt` is the **client transaction** deadline, not the code expiry enforced by the AS.
+5. If the AS mandates `iss` in the authorization response, verify its **presence** too; this snippet only compares when present.
+6. After `removeItem`, if the AS consumed the code yet the response was lost, retrying the same code is unreliable. Do not keep the verifier forever for retries.
+7. When using OIDC, the client must verify `id_token` for right issuer, audience, and nonce/profile; do not treat `return tokens` as sufficient for an authenticated session.
+8. Use a maintained OAuth/OIDC SDK for CSRF, issuer mix-up, multi-tab, token lifecycle, SDK callback parsing, and network errors; this snippet only illustrates verifier storage.
 
-## 13. Multi-tab, popup và postMessage
+## 13. Multi-tab, popups, and postMessage
 
-### Flow song song trong cùng tab
+### Parallel flows in the same tab
 
-Nếu user bấm login hai lần, mỗi flow phải có **state/verifier riêng**. SDK có thể hỗ trợ nhiều pending transactions hoặc hủy flow cũ theo policy; không dùng một key global `pkce_verifier`.
+If a user clicks login twice, each flow must have its **own state/verifier**. The SDK may support multiple pending transactions or cancel older flows per policy; never use a global `pkce_verifier` key.
 
-### Callback trở về tab khác
+### Callback returning to a different tab
 
-`sessionStorage` được phân vùng theo origin/top-level browsing context nên **không thể giả định tab B thấy dữ liệu của tab A**. Một số trình duyệt có thể sao chép initial storage từ opener; đó không phải giao thức chia sẻ verifier an toàn.
+`sessionStorage` is partitioned by origin/top-level browsing context, so **never assume Tab B sees Tab A's data**. Some browsers copy initial storage from an opener; that is not a reliable protocol for sharing verifiers.
 
 ### Popup flow
 
-Khi parent window còn sống, parent có thể giữ verifier trong memory; popup chuyển code+state cho parent bằng `postMessage` với xác thực:
+While the parent window stays alive, the parent can hold the verifier in memory; the popup passes code+state back to the parent via `postMessage` with validation:
 
-- Kiểm tra `event.origin` đúng origin của callback và `event.source` đúng popup.
-- Gửi với `targetOrigin` cụ thể, không dùng `"*"`.
-- Parent đối chiếu `state`, rồi exchange bằng verifier đã lưu.
-- Không gửi verifier sang popup hoặc nguồn bên thứ ba nếu không cần.
-- Khi parent đóng hoặc popup không liên lạc được, hủy flow an toàn.
+- Verify `event.origin` matches the callback's origin and `event.source` is the popup.
+- Send with an explicit `targetOrigin`, never `"*"`.
+- Parent matches `state`, then exchanges using the stored verifier.
+- Never send the verifier to the popup or third-party origins unnecessarily.
+- If the parent closes or the popup becomes unreachable, abort the flow safely.
 
-Cross-Origin-Opener-Policy, popup blockers và browser behavior có thể ảnh hưởng thiết kế. **Dùng SDK đã xử lý các góc cạnh này** nếu sản phẩm không chủ đích triển khai giao thức tương tác cửa sổ.
+Cross-Origin-Opener-Policy, popup blockers, and browser quirks can affect this design. **Use an SDK that handles these edge cases** unless the product intentionally implements cross-window interaction protocols.
 
-## 14. Native mobile: OS có thể kill app khi browser login
+## 14. Native mobile: OS can kill the app during browser login
 
-Native app nên dùng external/system browser theo [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252). OS có thể dừng app khi user đang nhập MFA ở browser; callback qua App Link/Universal Link/custom scheme sau đó mở một process mới.
+Native apps should use an external/system browser per [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252). The OS may kill the app while the user enters MFA in the browser; the callback via App Link/Universal Link/custom scheme then launches a fresh process.
 
 ### iOS/iPadOS
 
-- Khi process vẫn sống: giữ verifier trong memory/authorization session object và xóa sau exchange.
-- Khi cần survive termination: lưu một **Keychain item tạm** với access class phù hợp, chẳng hạn `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` cho flow foreground; gắn state + issuer + expiry.
-- Không lưu trong `UserDefaults` hoặc file plaintext.
-- Keychain có thể tồn tại qua uninstall/reinstall ở một số trường hợp; cleanup bằng TTL, account/session binding và first-run logic để tránh dùng stale verifier.
-- Nếu restore sang thiết bị khác làm item không còn, **bắt đầu login mới**, không lấy verifier từ URL.
+- When the process stays alive: keep the verifier in memory/authorization session object and delete after exchange.
+- When needing to survive termination: store a **temporary Keychain item** with an appropriate access class, such as `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` for foreground flows; bind state + issuer + expiry.
+- Never store in `UserDefaults` or plaintext files.
+- Keychain entries can persist across uninstall/reinstall in some cases; enforce cleanup via TTL, account/session binding, and first-run logic to avoid stale verifiers.
+- If restoring onto another device leaves the item missing, **start a fresh login**, never reading the verifier from URLs.
 
 ### Android
 
-- Khi không cần survive process death: giữ verifier memory.
-- Khi cần persist: mã hóa record bằng authenticated encryption với key trong **Android Keystore**, lưu ciphertext trong app-private storage; có TTL và backup exclusion phù hợp.
-- Không ghi raw verifier vào `SharedPreferences`/DataStore, deep link URI, `Intent` extras hoặc `SavedStateHandle` như chiến lược lưu secret mặc định.
-- Khi restore ciphertext mà key không có, hoặc key invalidated, **không fallback plaintext**; xóa transaction và restart login.
-- Nếu nhiều Activity/process, repository cần lookup/consume đúng state có đồng bộ.
+- When process-death survival is unneeded: keep verifier in memory.
+- When persistence is needed: encrypt the record using authenticated encryption with a key in **Android Keystore**, storing ciphertext in app-private storage; enforce TTL and backup exclusions.
+- Never write raw verifiers to `SharedPreferences`/DataStore, deep link URIs, `Intent` extras, or `SavedStateHandle` as a default secret-storage strategy.
+- If restoring ciphertext fails because the key is missing or invalidated, **never fall back to plaintext**; clear the transaction and restart login.
+- Across multiple Activities/processes, the repository needs synchronized state lookup/consumption.
 
-**Refresh token và PKCE verifier khác vòng đời.** Refresh token có thể được lưu dài hạn theo grant policy; verifier chỉ tồn tại qua **một authorization code flow**, không được backup/migrate nhiều ngày.
+**Refresh tokens and PKCE verifiers have different lifecycles.** Refresh tokens may be stored long-term per grant policy; verifiers exist only across **one authorization code flow** and must never be backed up or migrated for days.
 
-## 15. Kotlin: contract cho protected ephemeral transaction storage
+## 15. Kotlin: contract for protected ephemeral transaction storage
 
-Ví dụ Kotlin cho mobile callback. Interface `ProtectedTransactionStore` phải được triển khai bằng secure mechanism của platform; **đoạn mã không tự mã hóa**.
+Kotlin example for mobile callbacks. The `ProtectedTransactionStore` interface must be backed by the platform's secure mechanism; **this snippet does not encrypt by itself**.
 
 ~~~kotlin
 import java.time.Clock
@@ -608,7 +608,7 @@ suspend fun resolveCallback(
         return CallbackDecision.RestartAuthorization
     }
 
-    // Nếu AS bắt buộc RFC 9207 iss, kiểm tra cả trường hợp thiếu.
+    // If AS mandates RFC 9207 iss, check missing case as well.
     if (issuerFromRedirect != null &&
         issuerFromRedirect != pending.expectedIssuer
     ) {
@@ -619,80 +619,80 @@ suspend fun resolveCallback(
 }
 ~~~
 
-Bên xử lý `Continue` còn phải:
+The party handling `Continue` must also:
 
-1. Kiểm tra redirect URI/client/context và issuer theo profile.
-2. Đổi code **tại token endpoint đã đăng ký của issuer** với `pending.verifier` qua HTTPS.
-3. Với OIDC, kiểm tra ID token/nonce sau response; với API dùng access token đúng audience/scope.
-4. Không log code, verifier hoặc token; không cho callback thứ hai reuse record.
-5. Nếu missing/expired, bắt đầu flow mới với state/verifier mới.
+1. Verify redirect URI/client/context and issuer per profile.
+2. Exchange the code **at the issuer's registered token endpoint** with `pending.verifier` over HTTPS.
+3. For OIDC, verify ID token/nonce after response; for APIs, use the access token with right audience/scope.
+4. Never log codes, verifiers, or tokens; never let a second callback reuse the record.
+5. If missing/expired, start a new flow with a new state/verifier.
 
-**`takeOnce` phải nguyên tử** nếu nhiều callback/process có thể cạnh tranh. Hợp đồng này không tự xử lý lỗi mạng, rollback storage, refresh token hoặc AS single-use code; đó là những lớp riêng.
+**`takeOnce` must be atomic** if multiple callbacks/processes can race. This contract does not by itself handle network errors, storage rollbacks, refresh tokens, or AS single-use codes; those belong to separate layers.
 
-## 16. Desktop native và loopback callback
+## 16. Desktop native and loopback callbacks
 
-Ứng dụng desktop có thể mở browser ngoài rồi nhận callback qua loopback redirect hoặc URI scheme theo profile. Nếu app bị đóng giữa flow, memory-only verifier biến mất.
+Desktop apps may open an external browser and receive callbacks via loopback redirects or URI schemes per profile. If the app closes mid-flow, a memory-only verifier vanishes.
 
-- Nếu sản phẩm chấp nhận restart login: giữ verifier memory và bắt đầu transaction mới sau crash.
-- Nếu cần phục hồi: OS credential store/encrypted app-private state ngắn hạn, không lưu trong plaintext config, command-line args hoặc URI.
-- Listener callback phải kiểm tra **state + expected issuer + redirect** trước khi dùng verifier.
-- Nhiều app windows/instances cần định danh transaction owner.
-- Không dùng verifier sau khi đã có access token/refresh token để “đăng nhập nhanh” những lần sau.
+- If the product accepts restarting login: keep the verifier in memory and start a new transaction after a crash.
+- If recovery is required: use short-lived OS credential stores/encrypted app-private state, never plaintext configs, command-line args, or URIs.
+- The callback listener must verify **state + expected issuer + redirect** before using the verifier.
+- Multiple app windows/instances need transaction owner identification.
+- Never reuse the verifier after receiving access/refresh tokens to "quick-login" later.
 
-**Không biến code_verifier thành khóa đăng nhập dài hạn**. PKCE được thiết kế cho **một vòng code exchange**, không phải session credential.
+**Never turn `code_verifier` into a long-lived login key**. PKCE is designed for **one code exchange round**, not as a session credential.
 
-## 17. Khi nào xóa verifier và xử lý lỗi thế nào?
+## 17. When to delete the verifier and how to handle errors?
 
-| Tình huống | Hành động với transaction | Lý do |
+| Scenario | Transaction action | Reason |
 |---|---|---|
-| Callback state/issuer sai | Không dùng verifier, xử lý deny/cleanup theo policy | Chặn CSRF/mix-up |
-| Callback trả `error` | Dọn flow liên quan | Không có code để exchange |
-| Code exchange thành công | Xóa verifier và record | Không cần dùng lại |
-| AS trả `invalid_grant` | Dọn; tạo authorization flow mới khi cần | Code đã dùng/hết hạn/PKCE sai |
-| Token request timeout | Không mặc định retry cùng code | AS có thể đã tiêu thụ code |
-| User cancel login | Dọn nếu app biết; TTL dọn khi bỏ dở | Tránh stale records |
-| Logout/switch account | Dọn pending flows gắn phiên/account | Không cho callback cũ đăng nhập nhầm |
-| App restart | Khôi phục chỉ nếu TTL/context hợp lệ | Không dùng stale verifier |
-| Backup/restore | Nếu key/context không hợp lệ, restart login | Không hạ cấp storage |
-| Duplicate callback | Chỉ một handler lấy được record | Không gửi code hai lần |
+| Wrong callback state/issuer | Do not use verifier, deny/cleanup per policy | Block CSRF/mix-up |
+| Callback returns `error` | Clean up related flow | No code to exchange |
+| Code exchange succeeds | Delete verifier and record | No need to reuse |
+| AS returns `invalid_grant` | Clean up; start new authorization flow if needed | Code already used/expired/PKCE wrong |
+| Token request times out | Do not retry same code by default | AS may have already consumed code |
+| User cancels login | Clean up if app detects; TTL cleans abandoned flows | Avoid stale records |
+| Logout/account switch | Clean up pending flows tied to session/account | Prevent stale callback logging into wrong account |
+| App restart | Restore only if TTL/context valid | Avoid stale verifiers |
+| Backup/restore | If key/context invalid, restart login | Never downgrade storage |
+| Duplicate callback | Only one handler retrieves record | Avoid submitting code twice |
 
-**Không dọn quá sớm:** nếu xóa record trước khi lấy verifier vào memory cho token exchange, flow hợp lệ thất bại. **Không dọn quá muộn:** callback đã xử lý xong không cần giữ verifier qua ngày.
+**Do not delete too early:** deleting the record before loading the verifier into memory for token exchange causes valid flows to fail. **Do not delete too late:** completed callbacks should not keep verifiers sitting around for days.
 
-### TTL của client transaction
+### Client transaction TTL
 
-RFC 7636 không ấn định TTL của **verifier storage phía client**. Ví dụ 5 phút là **policy minh họa**. Thời gian người dùng nhập MFA/consent diễn ra **trước khi AS phát code**, nên không được nhầm TTL transaction với code TTL.
+RFC 7636 does not mandate a specific TTL for **client-side verifier storage**. The 5-minute example is an **illustrative policy**. Because user MFA/consent occurs **before the AS issues the code**, never confuse transaction TTL with code TTL.
 
-Cần giới hạn số record pending, dọn expired lúc app startup, ghi reason codes an toàn và tạo transaction mới nếu đã hết thời hạn.
+Bound the number of pending records, purge expired entries at app startup, log safe reason codes, and start a fresh transaction if expired.
 
-## 18. Các anti-pattern cần tránh
+## 18. Anti-patterns to avoid
 
-**Đặt verifier trong `state`, query hoặc fragment.** `state` đi qua front channel và có thể bị log; Base64 hay obfuscation không làm verifier bí mật. Không “mã hóa tạm” vào URL trừ một kiến trúc được kiểm toán nghiêm ngặt; thông thường nên tránh.
+**Putting the verifier inside `state`, query, or fragment.** `state` travels over the front channel and can be logged; Base64 or obfuscation does not make the verifier secret. Avoid "temporarily encrypting" it in the URL unless backed by a rigorously audited architecture; generally avoid altogether.
 
-**Gửi verifier ở `/authorize`.** Authorization request chỉ nên mang challenge; verifier gốc dùng ở `/token`.
+**Sending the verifier to `/authorize`.** The authorization request should carry only the challenge; the raw verifier belongs at `/token`.
 
-**Dùng cùng verifier cho mọi lần login.** Vi phạm mục tiêu transaction-scoped, tăng hậu quả nếu lộ và gây confusion nhiều tab.
+**Using the same verifier for all logins.** Violates transaction-scoped design, amplifies leak impact, and causes multi-tab confusion.
 
-**Chuyển verifier giữa tab qua localStorage dài hạn.** Dữ liệu dễ sống quá lâu và bị script cùng origin đọc. Dùng SDK/cấu trúc popup hoặc restart flow.
+**Sharing verifiers across tabs via long-lived localStorage.** Data lives too long and can be read by same-origin scripts. Use SDK/popup structures or restart the flow.
 
-**Lưu verifier chung với refresh token dài hạn.** Hai hiện vật có threat model và lifetime khác nhau. Không cần giữ verifier sau khi refresh token đã được cấp.
+**Storing the verifier alongside long-lived refresh tokens.** These two artifacts have different threat models and lifetimes. There is no reason to retain the verifier once a refresh token is issued.
 
-**Dùng `code_challenge` thay verifier.** AS sẽ tính S256 sai; không thể khôi phục verifier từ challenge.
+**Using `code_challenge` as the verifier.** The AS will compute S256 incorrectly; the verifier cannot be recovered from the challenge.
 
-**Bỏ PKCE khi không tìm thấy verifier.** Đây là downgrade nguy hiểm. Flow phải fail closed hoặc bắt đầu authorization mới.
+**Skipping PKCE when the verifier is missing.** This is a dangerous downgrade. Flows must fail closed or start a fresh authorization.
 
-**Nhầm storage an toàn với API authorization.** Sau token issuance, Resource Server vẫn kiểm tra JWT signature/claims hoặc opaque introspection, issuer, audience, scope và object/tenant policy. Verifier tốt không tự cho user quyền đọc mọi dữ liệu.
+**Confusing secure storage with API authorization.** After token issuance, the Resource Server still validates JWT signature/claims or opaque introspection, issuer, audience, scope, and object/tenant policies. A solid verifier never grants the user permission to read all data.
 
-## 19. Logging, telemetry và backup
+## 19. Logging, telemetry, and backups
 
-Verifier có thể bị lộ ngoài storage qua debug tooling hoặc SDK thu thập dữ liệu. Không log:
+Verifiers can leak outside storage via debug tooling or SDK telemetry. Never log:
 
-- Raw `code_verifier`, authorization code, access/refresh/ID token, client secret, raw token endpoint body.
-- `state`/`nonce` đầy đủ hoặc serialized pending transaction khi không cần.
-- Full URL callback, JavaScript state dump, network interceptor output, HAR production có credential.
-- App crash data/analytics được phép tự chụp `sessionStorage` hoặc request payload nhạy cảm.
-- Mobile cloud backup chứa pending transaction hoặc key material.
+- Raw `code_verifier`, authorization codes, access/refresh/ID tokens, client secrets, or raw token endpoint bodies.
+- Full `state`/`nonce` or serialized pending transactions unnecessarily.
+- Full callback URLs, JavaScript state dumps, network interceptor outputs, or production HARs with credentials.
+- App crash data/analytics configured to auto-capture `sessionStorage` or sensitive request payloads.
+- Mobile cloud backups containing pending transactions or key material.
 
-Thay bằng **audit allowlist**: transaction reference pseudonym, issuer/client được xác minh, PKCE method, outcome, latency, error category, timestamp. Ví dụ JSON **không có verifier**:
+Instead use an **audit allowlist**: pseudonymous transaction reference, verified issuer/client, PKCE method, outcome, latency, error category, and timestamp. Example JSON **without verifier**:
 
 ~~~json
 {
@@ -708,102 +708,102 @@ Thay bằng **audit allowlist**: transaction reference pseudonym, issuer/client 
 }
 ~~~
 
-Trường `raw_verifier_logged=false` là **mô tả minh họa**, không chứng minh hệ thống logs toàn bộ an toàn. Phải kiểm thử bằng canary giả ở CDN, proxy, APM, SDK analytics, mobile logs và crash reporting.
+`raw_verifier_logged=false` is an **illustrative field**, not proof that all system logs are clean. Verify using synthetic canary verifiers across CDNs, proxies, APM, SDK analytics, mobile logs, and crash reporting.
 
-**Backup/restore:** PKCE verifier không cần đồng bộ xuyên thiết bị. Nếu bị mất sau restore, khởi tạo authorization flow mới hợp lý hơn việc hạ cấp bí mật.
+**Backup/restore:** PKCE verifiers do not need cross-device synchronization. If lost after a restore, starting a fresh authorization flow makes far more sense than downgrading secrecy.
 
-## 20. Case study: SPA hai tab và mobile process death
+## 20. Case study: two-tab SPA and mobile process death
 
-Giả sử `orders-spa` và `orders-mobile` cùng dùng AS `https://auth.example.test` để xin access token scope `orders:read` cho Orders API.
+Suppose `orders-spa` and `orders-mobile` both use AS `https://auth.example.test` to request an access token with `orders:read` for Orders API.
 
-### Trường hợp SPA
+### SPA case
 
-| Lúc | Sự kiện | Một key global (sai) | State-keyed transaction (đúng) |
+| Time | Event | Single global key (wrong) | State-keyed transaction (right) |
 |---|---|---|---|
-| 10:00 | Tab A tạo state SA/verifier VA | Ghi `pkce.verifier=VA` | Lưu record SA → VA |
-| 10:01 | Tab B tạo state SB/verifier VB | Ghi đè key thành VB | Lưu record SB → VB riêng |
-| 10:02 | Callback A trở lại | Dùng VB, `invalid_grant` | Dùng VA từ SA đúng context |
-| 10:03 | Callback B trở lại | Verifier bị lẫn/xóa | Dùng VB từ SB |
-| 10:04 | Callback A reload | Retry code đã dùng | Record A consumed, không replay |
+| 10:00 | Tab A creates state SA/verifier VA | Writes `pkce.verifier=VA` | Stores record SA → VA |
+| 10:01 | Tab B creates state SB/verifier VB | Overwrites key to VB | Stores separate record SB → VB |
+| 10:02 | Callback A returns | Uses VB, `invalid_grant` | Uses VA from SA in right context |
+| 10:03 | Callback B returns | Verifier mixed/deleted | Uses VB from SB |
+| 10:04 | Callback A reloads | Retries consumed code | Record A consumed, no replay |
 
-Nếu hai tab có `sessionStorage` riêng, chúng **không tự chia sẻ** verifier. Điểm cốt lõi vẫn là **context ownership và state binding**, không chỉ cấu trúc key.
+If two tabs have separate `sessionStorage`, they **do not automatically share** verifiers. The core principle remains **context ownership and state binding**, not merely key naming.
 
-### Trường hợp mobile
+### Mobile case
 
-| Lúc | Sự kiện | Chỉ memory | Protected temporary storage |
+| Time | Event | Memory only | Protected temporary storage |
 |---|---|---|---|
-| 10:00 | App tạo SM/VM, mở browser | VM còn | Lưu record trước browser |
-| 10:01 | OS hủy app | VM mất | Ciphertext record có thể còn |
-| 10:02 | Callback mở process mới | Không exchange được | Lấy đúng SM nếu TTL/context đúng |
-| 10:03 | AS cấp token | Phải restart flow | Xóa VM; lưu token theo policy riêng |
-| 10:04 | Device restore không có encryption key | Không record | Không decrypt, restart login |
+| 10:00 | App creates SM/VM, opens browser | VM present | Saves record before browser |
+| 10:01 | OS kills app | VM lost | Ciphertext record may survive |
+| 10:02 | Callback starts new process | Cannot exchange | Retrieves right SM if TTL/context valid |
+| 10:03 | AS issues tokens | Must restart flow | Deletes VM; stores tokens per separate policy |
+| 10:04 | Device restore without encryption key | No record | Cannot decrypt, restarts login |
 
-**Bài học:** secure temporary storage chỉ giúp **hoàn tất một authorization transaction**. Không được coi verifier như phương tiện đăng nhập dài hạn hoặc tự gia hạn code đã hết hạn.
+**Lesson:** secure temporary storage only helps **complete a single authorization transaction**. Never treat a verifier as a long-term login mechanism or attempt to renew expired codes.
 
-## 21. Ma trận kiểm thử verifier storage
+## 21. Verifier storage test matrix
 
-| Test | Đầu vào/thao tác | Kết quả mong đợi |
+| Test | Input/action | Expected outcome |
 |---|---|---|
-| **T1 — Randomness** | Sinh verifier cho 100 flow test | Mỗi verifier khác nhau, đúng 43–128 chars, CSPRNG |
-| **T2 — S256 vector** | Test vector RFC 7636 | Challenge đúng Base64url(SHA256(ASCII(verifier))) |
-| **T3 — Store before redirect** | Redirect ngay sau tạo verifier | Record tồn tại trước navigation |
-| **T4 — No verifier in URL** | Inspect `/authorize`, callback | Chỉ có challenge, không có raw verifier |
-| **T5 — BFF cookie** | Inspect browser cookie/session | Không có raw verifier client-side |
-| **T6 — BFF cross-session** | State A trên browser session B | Không lấy được verifier A |
-| **T7 — SPA redirect** | Callback cùng tab sau full reload | Lấy đúng transaction nếu chưa hết hạn |
-| **T8 — SPA XSS test** | Kiểm tra khả năng JS đọc sessionStorage trong staging | Ghi nhận rủi ro, không tuyên bố secret chống XSS |
-| **T9 — Multi-tab** | Hai flow đồng thời | Không ghi đè hoặc đổi chéo verifier |
-| **T10 — Popup origin** | Giả postMessage từ origin/source lạ | Parent từ chối |
-| **T11 — Missing record** | Callback có state nhưng không có record | Fail closed; không generate verifier mới cho code cũ |
-| **T12 — Expired transaction** | Callback sau client TTL | Từ chối/cleanup |
-| **T13 — Duplicate callback** | Hai callback cùng state | At most one consume; không đổi code hai lần |
-| **T14 — Wrong issuer** | Response từ AS khác | Không gửi verifier sang endpoint lạ |
-| **T15 — Wrong client/redirect** | Metadata callback bị tráo | Client/AS từ chối |
-| **T16 — PKCE mismatch** | Token request dùng verifier sai | AS từ chối `invalid_grant` |
-| **T17 — Android process death** | Kill app khi system browser login | Khôi phục an toàn hoặc restart |
-| **T18 — iOS termination** | Callback mở app process mới | Lookup đúng record hoặc restart |
-| **T19 — Backup without key** | Restore ciphertext sang device mới | Không fallback plaintext |
-| **T20 — Token request timeout** | AS có thể đã consume code | Không retry vô hạn bằng code cũ |
-| **T21 — Logout/account switch** | Thay user khi pending flow | Không dùng verifier của user cũ |
-| **T22 — Log canary** | Verifier giả trong staging | Không lộ trong log/APM/analytics |
-| **T23 — Stale cleanup** | User bỏ dở nhiều flow | TTL và giới hạn số records |
-| **T24 — Refresh grant** | Xin access token bằng refresh token sau login | Không dùng lại PKCE verifier cũ |
-| **T25 — API validation** | Access token sai audience/scope | API từ chối dù PKCE thành công |
+| **T1 — Randomness** | Generate verifiers for 100 test flows | Distinct verifiers, 43–128 chars, CSPRNG |
+| **T2 — S256 vector** | RFC 7636 test vector | Challenge matches Base64url(SHA256(ASCII(verifier))) |
+| **T3 — Store before redirect** | Redirect immediately after verifier creation | Record exists before navigation |
+| **T4 — No verifier in URL** | Inspect `/authorize`, callbacks | Only challenge present, no raw verifier |
+| **T5 — BFF cookie** | Inspect browser cookies/session | No raw verifier client-side |
+| **T6 — BFF cross-session** | State A on browser session B | Cannot retrieve verifier A |
+| **T7 — SPA redirect** | Callback in same tab after full reload | Retrieves right transaction if unexpired |
+| **T8 — SPA XSS test** | Check whether JS can read sessionStorage in staging | Document risk, never claim storage resists XSS |
+| **T9 — Multi-tab** | Two concurrent flows | No overwriting or cross-using verifiers |
+| **T10 — Popup origin** | Spoofed postMessage from unknown origin/source | Parent rejects |
+| **T11 — Missing record** | Callback has state without record | Fail closed; never generate new verifier for old code |
+| **T12 — Expired transaction** | Callback after client TTL | Rejected/cleaned up |
+| **T13 — Duplicate callback** | Two callbacks with same state | At most one consume; code not exchanged twice |
+| **T14 — Wrong issuer** | Response from different AS | Verifier not sent to unknown endpoint |
+| **T15 — Wrong client/redirect** | Tampered callback metadata | Client/AS rejects |
+| **T16 — PKCE mismatch** | Token request sends wrong verifier | AS rejects `invalid_grant` |
+| **T17 — Android process death** | Kill app during system browser login | Safe recovery or restart |
+| **T18 — iOS termination** | Callback opens new app process | Lookup right record or restart |
+| **T19 — Backup without key** | Restore ciphertext onto new device | No plaintext fallback |
+| **T20 — Token request timeout** | AS may have already consumed code | No infinite retries with old code |
+| **T21 — Logout/account switch** | Switch user during pending flow | Never use previous user's verifier |
+| **T22 — Log canary** | Synthetic verifier in staging | Never exposed in logs/APM/analytics |
+| **T23 — Stale cleanup** | User abandons many flows | TTL and record count limits enforced |
+| **T24 — Refresh grant** | Request access token via refresh token post-login | Never reuses old PKCE verifier |
+| **T25 — API validation** | Access token has wrong audience/scope | API rejects despite successful PKCE |
 
-**Không đưa verifier/code/token production thật** vào HAR, CI log, screenshot hay security-test report; dùng staging/canary giả.
+**Never put real production verifiers/codes/tokens** into HARs, CI logs, screenshots, or security-test reports; use staging/synthetic canaries.
 
-## 22. Checklist triển khai
+## 22. Implementation checklist
 
-1. **Sinh verifier ngẫu nhiên mới cho từng flow** từ CSPRNG, đúng 43–128 unreserved chars, ưu tiên S256.
-2. **Gửi challenge trong authorization request**, giữ verifier gốc chỉ để POST tới token endpoint.
-3. **Không cho verifier vào URL, state, nonce, logs, analytics, exception, JS global debug hoặc persistent config**.
-4. **Lưu transaction theo state + browser/app context**, gắn client, issuer, redirect, timestamp và nonce OIDC nếu dùng.
-5. **Phân biệt client transaction TTL với code lifetime của AS**; code chỉ tồn tại sau issuance.
-6. **BFF:** giữ verifier server-side, cookie giữ opaque session ID có Secure/HttpOnly/SameSite phù hợp.
-7. **SPA:** dùng SDK transaction store ngắn hạn, `sessionStorage` khi cần qua redirect; hiểu rõ XSS, origin/tab và popup.
-8. **Mobile/desktop:** ưu tiên memory; khi cần survive restart, dùng OS protected temporary storage và backup exclusions.
-9. **Lưu record trước navigation** và consume một lần đúng state/session; đa node/process cần atomicity.
-10. **Kiểm tra issuer/token endpoint/redirect context**, không tin URL do callback cung cấp để chọn AS.
-11. **Không fallback khi thiếu verifier**: không đổi code cũ với verifier mới, không hạ cấp `plain`/không PKCE.
-12. **Dọn transaction đúng lúc:** success, failure, cancel, logout, account switch, expired.
-13. **Giảm thời gian sống secret trong memory**, không sao chép sang request/log ngoài token endpoint.
-14. **Xử lý code replay/response lost** theo policy, thường restart authorization flow; không retry vô hạn.
-15. **Bảo vệ token sau khi cấp** bằng storage/TTL/rotation/revoke riêng; API vẫn phải kiểm tra issuer, audience, scope, object policy.
-16. **Kiểm thử negative paths**: XSS, cross-session/issuer/tab, duplicate callback, process death, restore và logging leak.
+1. **Generate a fresh random verifier per flow** from CSPRNG, 43–128 unreserved chars, preferring S256.
+2. **Send challenge in authorization request**, keeping original verifier solely to POST to the token endpoint.
+3. **Never place verifier in URLs, state, nonce, logs, analytics, exceptions, global JS debug objects, or persistent configs**.
+4. **Store transaction by state + browser/app context**, binding client, issuer, redirect, timestamp, and OIDC nonce if used.
+5. **Distinguish client transaction TTL from AS code lifetime**; the code exists only post-issuance.
+6. **BFF:** keep verifier server-side; cookies hold only opaque session IDs with appropriate Secure/HttpOnly/SameSite.
+7. **SPA:** use short-lived SDK transaction stores, `sessionStorage` when needed across redirects; recognize XSS, origin/tab, and popup boundaries.
+8. **Mobile/desktop:** prefer memory; when process-restart survival is needed, use OS-protected temporary storage with backup exclusions.
+9. **Persist record before navigating** and consume once per state/session; multi-node/process setups require atomicity.
+10. **Verify issuer/token endpoint/redirect context**; never trust callback-provided URLs to choose the AS.
+11. **Never fall back on missing verifier**: never exchange an old code with a new verifier or downgrade to `plain`/no-PKCE.
+12. **Clean up transactions promptly:** success, failure, cancel, logout, account switch, expired.
+13. **Minimize secret lifetime in memory**, never copying to requests/logs outside the token endpoint.
+14. **Handle code replay/lost responses** per policy, usually restarting the authorization flow; never retry endlessly.
+15. **Protect issued tokens** via dedicated storage/TTL/rotation/revocation; APIs must still validate issuer, audience, scope, and object policies.
+16. **Test negative paths**: XSS, cross-session/issuer/tab, duplicate callbacks, process death, restore, and logging leaks.
 
-**Kết luận:** `code_verifier` cần tồn tại **từ lúc client khởi tạo PKCE cho đến khi đổi authorization code**, không lâu hơn. Lưu đúng nơi tùy kiến trúc: **BFF giữ server-side**, **SPA dùng transaction storage ngắn hạn và chấp nhận/giảm rủi ro XSS**, **mobile/desktop dùng memory hoặc protected temporary storage khi cần qua process restart**. Điều quan trọng nhất là **một verifier gắn đúng một state/issuer/client/redirect**, được consume đúng giao dịch và xóa kịp thời.
+**Conclusion:** `code_verifier` needs to live **from the moment the client initiates PKCE until the authorization code is exchanged**, and no longer. Store it in the right place per architecture: **BFFs keep it server-side**, **SPAs use short-lived transaction storage while mitigating/accepting XSS exposure**, and **mobile/desktop apps use memory or protected temporary storage when process-restart survival is required**. Above all, **one verifier must bind strictly to one state/issuer/client/redirect**, be consumed for that exact transaction, and be deleted promptly.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): verifier, S256, flow và chống code interception.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): PKCE, chống downgrade, token security.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Authorization Code flow, state và token endpoint.
-- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): external browser và redirect native.
-- [RFC 9207 — Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer binding và chống AS mix-up.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC ID token và nonce.
-- [MDN — Window.sessionStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage): tab/origin và vòng đời session storage.
-- [MDN — Web Crypto API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API): CSPRNG và SHA-256.
-- [Apple — Keychain Services](https://developer.apple.com/documentation/security/keychain-services): lưu bí mật tạm trên iOS.
-- [Android Developers — Keystore](https://developer.android.com/privacy-and-security/keystore): bảo vệ khóa mã hóa dữ liệu.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): kiểm soát OAuth client.
-- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): giới hạn Web Storage.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): verifier, S256, flow, and preventing code interception.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): PKCE, downgrade prevention, token security.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Authorization Code flow, state, and token endpoint.
+- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): external browser and native redirects.
+- [RFC 9207 — Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer binding and preventing AS mix-up.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC ID token and nonce.
+- [MDN — Window.sessionStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage): tab/origin and session storage lifecycle.
+- [MDN — Web Crypto API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API): CSPRNG and SHA-256.
+- [Apple — Keychain Services](https://developer.apple.com/documentation/security/keychain-services): storing ephemeral secrets on iOS.
+- [Android Developers — Keystore](https://developer.android.com/privacy-and-security/keystore): protecting data encryption keys.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): OAuth client controls.
+- [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): Web Storage limitations.

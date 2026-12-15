@@ -1,84 +1,84 @@
 # API authentication policy
 
-## 1. API authentication policy là gì?
+## 1. What is an API authentication policy?
 
-**API authentication policy** là tập quy tắc xác định bằng chứng danh tính nào một API chấp nhận, mức xác thực nào cần thiết và điều kiện nào phải được đáp ứng trước khi request được xử lý. Policy có thể khác nhau theo caller, loại API, dữ liệu, hành động, thiết bị, môi trường và rủi ro tại thời điểm request.
+An **API authentication policy** is the set of rules defining what identity evidence an API accepts, what authentication strength is required, and which conditions must be met before a request is processed. Policies may vary by caller, API type, data sensitivity, action, device, environment, and risk at the time of the request.
 
-Một API công khai chỉ đọc nội dung có thể không yêu cầu đăng nhập. API xem hồ sơ khách hàng có thể yêu cầu access token của người dùng với scope phù hợp. API quản trị có thể yêu cầu passkey hoặc MFA chống phishing gần đây. API nội bộ giữa hai workload có thể yêu cầu workload identity hoặc mTLS. Các quyết định này cần được mô tả thành policy có thể kiểm tra và thực thi nhất quán.
+A public read-only API may require no sign-in. An API viewing customer profiles may require a user access token with matching scopes. An administrative API may require a recent phishing-resistant passkey or MFA. An internal API between two workloads may require workload identity or mTLS. These decisions must be expressed as testable, consistently enforced policies.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, API authentication policy kết nối credential, token, session, assurance, service identity, authorization và trust boundary. Policy tốt xác định rõ ai đang gọi, họ đại diện cho ai, bằng chứng có đủ mạnh và đủ mới không, token dành cho API nào, quyền có bao phủ resource/action hay không và điều gì xảy ra khi context thiếu hoặc không đáng tin.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, API authentication policy ties together credentials, tokens, sessions, assurance, service identity, authorization, and trust boundaries. A strong policy makes clear who is calling, whom they represent, whether the evidence is strong and fresh enough, which API the token belongs to, whether permissions cover the resource/action, and what happens when context is missing or untrustworthy.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt authentication policy với authorization policy.
-- Mô hình hóa quyết định theo principal, client, tenant, resource, action và context.
-- Chọn authentication method, assurance và freshness theo rủi ro.
-- Xác định yêu cầu issuer, audience, token type, scope và claim.
-- Áp dụng RBAC, ABAC và relationship-based authorization.
-- Phân chia Policy Administration, Decision, Enforcement và Information Point.
-- Thiết kế default-deny, least privilege và step-up.
-- Quản lý policy version, cache, revocation và thay đổi quyền.
-- Ghi audit có ích mà không làm lộ credential hoặc dữ liệu nhạy cảm.
-- Kiểm thử policy với request hợp lệ, sai context, thiếu quyền và tình huống phân tán.
+- Distinguish authentication policy from authorization policy.
+- Model decisions across principal, client, tenant, resource, action, and context.
+- Choose authentication methods, assurance, and freshness according to risk.
+- Define requirements for issuer, audience, token type, scope, and claims.
+- Apply RBAC, ABAC, and relationship-based authorization.
+- Separate Policy Administration, Decision, Enforcement, and Information Points.
+- Design default-deny, least privilege, and step-up.
+- Manage policy versions, caching, revocation, and permission changes.
+- Emit useful audit logs without exposing credentials or sensitive data.
+- Test policies with valid requests, wrong contexts, missing permissions, and distributed edge cases.
 
-## 2. Authentication policy khác authorization policy
+## 2. Authentication policy vs. authorization policy
 
-Hai loại policy thường phối hợp nhưng trả lời hai câu hỏi khác nhau.
+The two policies work together while answering different questions.
 
-- **Authentication policy:** bằng chứng nào được chấp nhận để xác minh caller hoặc user? Có cần MFA, passkey, certificate, reauthentication hay freshness giới hạn không?
-- **Authorization policy:** principal đã xác minh được phép thực hiện hành động nào trên resource nào, trong tenant và context nào?
+- **Authentication policy:** what evidence is accepted to verify the caller or user? Are MFA, passkeys, certificates, reauthentication, or tight freshness bounds required?
+- **Authorization policy:** what actions is the verified principal permitted to perform on which resources, within which tenant and context?
 
-Ví dụ, một nhân viên hỗ trợ có thể đăng nhập thành công bằng passkey. Authentication policy kết luận principal đã được xác minh với assurance phù hợp. Authorization policy vẫn phải kiểm tra nhân viên có được giao case khách hàng đó, có quyền xem trường dữ liệu cần thiết và purpose có hợp lệ hay không.
+For example, a support agent may sign in successfully using a passkey. Authentication policy concludes the principal is verified with sufficient assurance. Authorization policy must still verify whether the agent is assigned to that customer case, allowed to view the requested fields, and operating under a valid purpose.
 
-| Tình huống | Authentication policy | Authorization policy |
+| Scenario | Authentication policy | Authorization policy |
 | --- | --- | --- |
-| Đọc hồ sơ khách hàng | Token từ issuer tin cậy, user session hợp lệ | Có quyền đọc đúng khách hàng/case |
-| Xuất báo cáo tài chính | MFA chống phishing mới gần đây | Role export, tenant và phạm vi báo cáo được phép |
-| Service gọi API inventory | Workload identity hoặc client certificate hợp lệ | Scope reserve và quyền trên stock resource |
-| Xóa API key | Reauthentication hoặc step-up | Chỉ owner/admin được phép thu hồi key |
-| Truy cập API public | Có thể không cần identity | Chỉ trả nội dung công khai và áp dụng quota |
+| Reading a customer profile | Token from trusted issuer, valid user session | Permission to read that specific customer/case |
+| Exporting financial reports | Recent phishing-resistant MFA | Export role, tenant, and permitted report scope |
+| Service calling inventory API | Valid workload identity or client certificate | `reserve` scope and stock resource permission |
+| Deleting an API key | Reauthentication or step-up | Only owner/admin may revoke the key |
+| Accessing public API | May require no identity | Return only public content and enforce quotas |
 
-Không dùng authentication thành công để thay thế kiểm tra quyền. Ngược lại, role hoặc scope do caller tự khai không thể thay bằng chứng xác thực.
+Never treat successful authentication as a substitute for permission checks. Conversely, caller-supplied roles or scopes can never substitute for authentication evidence.
 
-## 3. Policy phải xác định principal và caller context
+## 3. Policies must identify the principal and caller context
 
-Một request có thể mang nhiều danh tính. Policy cần phân biệt chúng thay vì gộp thành một user ID.
+A single request may carry multiple identities. Policies must distinguish them instead of collapsing them into one user ID.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-- **Principal/subject:** người dùng hoặc workload đã được xác minh.
-- **Client:** ứng dụng OAuth hoặc integration gửi request.
-- **Actor:** thành phần thực hiện hành động trực tiếp.
-- **Tenant:** tổ chức hoặc phạm vi dữ liệu.
-- **Issuer:** hệ thống phát hành token hoặc assertion.
-- **Audience:** API/resource server dự kiến nhận token.
-- **Authentication context:** phương thức, thời điểm, assurance và MFA.
-- **Device/workload context:** thiết bị, namespace, service account hoặc posture.
-- **Network context:** nguồn mạng, proxy, vị trí ước lượng hoặc risk signal.
-- **Resource/action:** đối tượng và thao tác đang được yêu cầu.
-- **Purpose:** mục đích nghiệp vụ được phép nếu domain yêu cầu.
+- **Principal/subject:** verified user or workload.
+- **Client:** OAuth application or integration sending the request.
+- **Actor:** component directly executing the action.
+- **Tenant:** organization or data partition.
+- **Issuer:** system that issued the token or assertion.
+- **Audience:** target API/resource server intended to receive the token.
+- **Authentication context:** method, timestamp, assurance, and MFA.
+- **Device/workload context:** device, namespace, service account, or posture.
+- **Network context:** network source, proxy, estimated location, or risk signals.
+- **Resource/action:** target object and requested operation.
+- **Purpose:** permitted business purpose if required by the domain.
 
-Không tin giá trị tenant, role, device trust hoặc user ID chỉ vì nó xuất hiện trong JSON hoặc header. Thuộc tính phải đến từ token đã xác minh, registry nội bộ, policy information point hoặc kênh đã được xác thực.
+Never trust tenant, role, device trust, or user ID values merely because they appear in JSON or headers. Attributes must originate from verified tokens, internal registries, policy information points, or authenticated channels.
 
-### 3.1. Subject, actor và client
+### 3.1. Subject, actor, and client
 
-Một backend có thể gọi API thay mặt user. Khi đó:
-- Subject là người dùng mà quyền được ủy quyền.
-- Actor là service thực hiện request.
-- Client là ứng dụng đã khởi tạo flow.
-- Audience là resource server nhận token.
+A backend may call an API on behalf of a user. In that case:
+- Subject is the user whose authority is delegated.
+- Actor is the service making the request.
+- Client is the application that initiated the flow.
+- Audience is the resource server receiving the token.
 
-Policy có thể yêu cầu cả subject và actor đều được phép. Ví dụ, user được xem hồ sơ nhưng service gọi thay họ phải thuộc danh sách integration được tin cậy. Không tự thêm user ID vào header để giả lập delegation.
+Policy may require both subject and actor to be authorized. For instance, the user may view profiles, yet the service calling on their behalf must belong to a trusted integration allowlist. Never inject a user ID into a header to simulate delegation.
 
 ### 3.2. Tenant binding
 
-Trong SaaS đa tenant, tenant là một ranh giới authorization quan trọng. Policy cần xác minh principal có membership trong tenant, resource thuộc tenant đó và client được phép hoạt động trong tenant tương ứng.
+In multi-tenant SaaS, tenant is a critical authorization boundary. Policy must verify the principal holds membership in the tenant, the resource belongs to that tenant, and the client is allowed to operate in that tenant.
 
-Không lấy tenant ID từ query string rồi tin ngay. Nếu API hỗ trợ tenant parameter, server phải đối chiếu với membership/organization context đã xác minh. Không để token của tenant A truy cập resource thuộc tenant B chỉ vì caller thay ID.
+Never trust a tenant ID read from a query string unchecked. If the API accepts a tenant parameter, the server must cross-check it against verified membership/organization context. Never allow a token for tenant A to access resources in tenant B simply because the caller swapped an ID.
 
-## 4. Xây dựng quyết định policy
+## 4. Constructing policy decisions
 
-Một quyết định API thường cần xét nhiều thuộc tính. Có thể mô tả logic khái niệm:
+An API decision typically evaluates multiple attributes. Conceptually:
 
 ~~~text
 allow_request =
@@ -95,176 +95,176 @@ allow_request =
     AND risk_policy_allows
 ~~~
 
-Nếu một điều kiện bắt buộc không đạt hoặc không thể xác minh, policy phải có kết quả xác định: deny, challenge/step-up hoặc chuyển sang xử lý lỗi theo contract. Không mặc định cho phép vì policy service timeout hoặc claim bị thiếu.
+If any mandatory condition fails or cannot be verified, the policy must produce a deterministic outcome: deny, challenge/step-up, or contract-defined error handling. Never permit by default when a policy service times out or a claim is missing.
 
-### 4.1. Policy decision theo từng request
+### 4.1. Per-request policy decisions
 
-Không nên quyết định quyền chỉ một lần khi người dùng đăng nhập rồi dùng mãi cho mọi API. Quyền có thể thay đổi, session có thể bị revoke, resource có thể đổi owner và risk context có thể tăng.
+Permissions must not be evaluated once at login and cached forever across all APIs. Permissions change, sessions get revoked, resources change owners, and risk context rises.
 
-Với mỗi request, API cần:
-1. Xác minh credential/token/session.
-2. Resolve principal và context.
-3. Xác định resource/action cụ thể.
-4. Đánh giá policy hiện hành.
-5. Thực thi hoặc từ chối.
-6. Ghi audit theo mức cần thiết.
+On every request, the API must:
+1. Verify credential/token/session.
+2. Resolve principal and context.
+3. Identify the specific resource/action.
+4. Evaluate current policy.
+5. Enforce allow or deny.
+6. Emit appropriate audit logs.
 
-Có thể cache một số quyết định để giảm latency, nhưng cache cần gắn với principal, resource, action, tenant, policy version và thời hạn phù hợp. Phần cache sẽ được bàn ở mục riêng.
+Decisions may be cached briefly to reduce latency, provided cache keys bind principal, resource, action, tenant, policy version, and a suitable expiry. Caching is discussed in its own section.
 
-### 4.2. Policy outcome
+### 4.2. Policy outcomes
 
-Không phải mọi request đều chỉ có allow hoặc deny. Một policy engine có thể trả:
-- **Permit:** request được tiếp tục trong phạm vi xác định.
-- **Deny:** request bị từ chối.
-- **Challenge/Step-up:** cần bằng chứng mạnh hơn hoặc mới hơn.
-- **Not applicable:** policy này không áp dụng; cần xử lý theo composition rule.
-- **Indeterminate:** không thể đưa ra quyết định đáng tin do lỗi hoặc thiếu dữ liệu.
+Not every request yields only allow or deny. A policy engine may return:
+- **Permit:** request proceeds within defined bounds.
+- **Deny:** request is rejected.
+- **Challenge/Step-up:** stronger or fresher proof is required.
+- **Not applicable:** this policy does not apply; evaluate composition rules.
+- **Indeterminate:** unable to reach a reliable decision due to errors or missing data.
 
-API phải định nghĩa cách xử lý từng outcome. Đặc biệt, indeterminate do lỗi dependency không nên biến thành permit.
+The API must specify how each outcome is handled. In particular, an indeterminate outcome caused by a dependency error must never become a permit.
 
-## 5. Authentication requirements theo rủi ro
+## 5. Risk-based authentication requirements
 
-Không phải endpoint nào cũng cần cùng mức xác thực. Policy có thể phân loại theo tác động nếu request bị chiếm quyền.
+Not all endpoints demand identical authentication rigor. Policies can classify endpoints by the impact of compromise.
 
-| Nhóm API/action | Authentication requirement có thể cân nhắc |
+| API/action category | Authentication requirements to consider |
 | --- | --- |
-| Nội dung public | Không yêu cầu user authentication; vẫn áp dụng abuse controls |
-| Hồ sơ người dùng thông thường | Session/token hợp lệ, audience và scope phù hợp |
-| Dữ liệu cá nhân nhạy cảm | Authentication mới hơn, assurance phù hợp và risk check |
-| Xuất dữ liệu hàng loạt | Step-up, purpose, quota và có thể approval |
-| Thay đổi email/recovery/MFA | Reauthentication mạnh và thông báo bảo mật |
-| Thao tác quản trị | Phishing-resistant MFA, device/workload trust và session ngắn hơn |
-| Service-to-service | Workload identity, mTLS hoặc client authentication phù hợp |
+| Public content | No user authentication required; still enforce abuse controls |
+| Routine user profiles | Valid session/token, matching audience and scope |
+| Sensitive personal data | Recent authentication, appropriate assurance, and risk checks |
+| Bulk data export | Step-up, explicit purpose, quotas, and possibly approval |
+| Changing email/recovery/MFA | Strong reauthentication and security notifications |
+| Administrative operations | Phishing-resistant MFA, device/workload trust, and shorter sessions |
+| Service-to-service | Workload identity, mTLS, or appropriate client authentication |
 
-Đây là cách phân loại minh họa. Owner của API và dữ liệu phải xác định requirement theo threat model, luật, hợp đồng và tác động nghiệp vụ.
+This classification is illustrative. API and data owners must establish requirements based on threat models, laws, contracts, and business impact.
 
-### 5.1. Assurance và authentication method
+### 5.1. Assurance and authentication methods
 
-Policy không nên chỉ kiểm tra một cờ mơ hồ như authenticated=true. Cần mapping rõ phương thức và assurance:
-- Password đơn lẻ.
-- Password kết hợp TOTP hoặc push.
-- Passkey/WebAuthn với user verification.
-- Security key FIDO2 chống phishing.
-- Client certificate/mTLS cho workload.
-- Federation assertion từ issuer được tin cậy.
+Policies should never inspect merely a vague flag like `authenticated=true`. Map methods and assurance explicitly:
+- Password alone.
+- Password paired with TOTP or push.
+- Passkey/WebAuthn with user verification.
+- Phishing-resistant FIDO2 security key.
+- Client certificate/mTLS for workloads.
+- Federation assertion from a trusted issuer.
 
-Không phải mọi MFA đều chống phishing. SMS/TOTP có thể bị relay; push có thể bị fatigue. Với hành động có tác động cao, policy nên ưu tiên phương thức có origin binding hoặc proof-of-possession phù hợp.
+Not all MFA resists phishing. SMS/TOTP can be relayed; push notifications suffer from fatigue. For high-impact actions, policy should prefer methods with origin binding or proof-of-possession.
 
-Nếu dùng ACR/AMR, cần hiểu semantics của issuer và mapping nội bộ. Không suy luận mọi giá trị AMR "mfa" đều tương đương cùng assurance. Chỉ tin claim từ issuer được cấu hình và có hợp đồng.
+When using `ACR`/`AMR`, understand the issuer's semantics and internal mappings. Never assume every `AMR` value `"mfa"` carries identical assurance. Trust claims only from configured issuers with explicit contracts.
 
-### 5.2. Freshness và reauthentication
+### 5.2. Freshness and reauthentication
 
-Một session hợp lệ có thể chứa authentication event đã quá cũ cho hành động nhạy cảm. Policy có thể yêu cầu authentication time nằm trong freshness window và phương thức đạt assurance.
+A valid session may rely on an authentication event too old for sensitive actions. Policies can require authentication time within a freshness window alongside an assurance level.
 
-Cần phân biệt:
+Distinguish:
 - Token issue time.
 - User authentication time.
 - Session creation time.
-- Last activity.
+- Last activity time.
 - MFA completion time.
 - Credential enrollment/change time.
 
-Refresh token có thể tạo access token mới mà không có user reauthentication. Token mới không tự chứng minh người dùng vừa xác thực. Dùng claim/event phù hợp như auth_time hoặc server-side authentication context đã xác minh.
+A refresh token can mint a fresh access token without user reauthentication. A newly minted token does not prove the user just authenticated. Rely on appropriate claims/events such as `auth_time` or verified server-side authentication context.
 
 ### 5.3. Step-up
 
-Nếu context hiện tại không đạt, API có thể trả challenge hoặc trạng thái yêu cầu step-up. Sau khi user hoàn tất, server cần:
-- Xác minh kết quả từ issuer.
-- Ràng buộc với principal và session.
-- Kiểm tra freshness, assurance và method.
-- Ràng buộc với action/resource/transaction khi cần.
-- Chạy lại authorization.
-- Không tiết lộ dữ liệu trước khi quyết định cuối cùng là permit.
+If the current context falls short, the API can return a challenge or step-up-required state. Once the user completes step-up, the server must:
+- Verify the result from the issuer.
+- Bind it to the principal and session.
+- Check freshness, assurance, and method.
+- Bind it to the action/resource/transaction when needed.
+- Re-evaluate authorization.
+- Never disclose data before the final decision is permit.
 
-Step-up chỉ nâng chất lượng authentication context. Nó không cấp thêm quyền trên resource.
+Step-up only strengthens authentication context. It never grants extra resource permissions.
 
-## 6. Token policy: issuer, audience, type và claims
+## 6. Token policy: issuer, audience, type, and claims
 
-Token là một phần của authentication context, nhưng token hợp lệ về chữ ký chưa đủ. Policy cần xác định token profile nào được chấp nhận.
+Tokens form part of the authentication context, yet a valid signature alone is insufficient. Policy must specify which token profiles are accepted.
 
-| Thuộc tính | Câu hỏi policy |
+| Attribute | Policy question |
 | --- | --- |
-| Issuer | Token đến từ authorization server nào? |
-| Audience | Token được phát hành cho API/resource server nào? |
-| Token type/profile | Access token, ID token, client assertion hay loại khác? |
-| Subject | Token đại diện cho user hay service? |
-| Client ID | Ứng dụng nào nhận token? |
-| Scope/role | Token có quyền coarse-grained nào? |
-| Expiry/nbf | Token đang trong thời hạn hiệu lực không? |
-| Authentication context | Phương thức, assurance và auth time nào được khẳng định? |
-| Tenant | Token/context có gắn đúng tổ chức không? |
-| Confirmation/sender constraint | Token có bị ràng buộc với key/certificate của caller không? |
+| Issuer | Which authorization server issued the token? |
+| Audience | Which API/resource server was the token minted for? |
+| Token type/profile | Is it an access token, ID token, client assertion, or another type? |
+| Subject | Does the token represent a user or a service? |
+| Client ID | Which application received the token? |
+| Scope/role | Which coarse-grained permissions does the token carry? |
+| Expiry/`nbf` | Is the token currently within its validity window? |
+| Authentication context | Which method, assurance, and auth time are asserted? |
+| Tenant | Is the token/context bound to the right organization? |
+| Confirmation/sender constraint | Is the token bound to the caller's key/certificate? |
 
 ### 6.1. Issuer allowlist
 
-Chỉ chấp nhận issuer đã được cấu hình. Không tự động tin issuer từ claim hoặc metadata do client gửi. Khi nhiều issuer cùng phục vụ một API, mapping subject phải giữ issuer context để tránh trộn hai principal có cùng sub.
+Accept only configured issuers. Never automatically trust an issuer from client-supplied claims or metadata. When multiple issuers serve an API, subject mappings must preserve issuer context so two principals sharing the same `sub` are never conflated.
 
-### 6.2. Audience và token type
+### 6.2. Audience and token type
 
-Audience phải xác định API hiện tại là consumer hợp lệ. Token dành cho reporting API không được chấp nhận ở payroll API chỉ vì cùng issuer ký. Resource server cũng phải phân biệt ID token với access token theo profile.
+Audience must identify the current API as an intended consumer. A token issued for the reporting API must not be accepted at the payroll API simply because the same issuer signed it. Resource servers must also separate ID tokens from access tokens per profile.
 
-Không chấp nhận token có audience wildcard hoặc thiếu audience nếu profile yêu cầu audience cụ thể. Không tự suy đoán token type chỉ từ việc payload là JWT.
+Reject wildcard audiences or missing audiences when the profile requires explicit audiences. Never guess token types solely because a payload parses as JWT.
 
-### 6.3. Scope không phải policy đầy đủ
+### 6.3. Scope is not a complete policy
 
-Scope thường mô tả quyền ở mức API hoặc nhóm action. Nó không chứng minh principal có quan hệ với resource cụ thể. Một token có scope customer:read vẫn không được phép đọc mọi khách hàng nếu object-level policy không cho phép.
+Scopes usually express API-level or action-group permissions. They do not prove the principal has a relationship to a specific resource. A token carrying scope `customer:read` still cannot read every customer unless object-level policies permit it.
 
-Scope cần được kết hợp với tenant, resource ownership, relationship, purpose và business state.
+Scopes must combine with tenant, resource ownership, relationships, purpose, and business state.
 
-## 7. Authorization models: RBAC, ABAC và ReBAC
+## 7. Authorization models: RBAC, ABAC, and ReBAC
 
-API policy thường dùng một hoặc nhiều mô hình authorization.
+API policies commonly use one or more authorization models.
 
 ### 7.1. RBAC — Role-Based Access Control
 
-RBAC cấp quyền thông qua role. Ví dụ:
-- support-agent có thể đọc ticket được giao.
-- finance-analyst có thể xem báo cáo trong đơn vị.
-- security-admin có thể quản lý policy bảo mật.
+RBAC assigns permissions via roles. Examples:
+- `support-agent` can read assigned tickets.
+- `finance-analyst` can view reports within their unit.
+- `security-admin` can manage security policies.
 
-Ưu điểm là dễ quản lý và review. Rủi ro là role phình to, cấp sai theo job title hoặc quyền quá rộng. Role phải có owner, scope, approval và review định kỳ.
+RBAC is straightforward to manage and review. Risks include role bloat, misassignment by job title, or overly broad privileges. Roles need owners, clear scope, approval workflows, and periodic reviews.
 
 ### 7.2. ABAC — Attribute-Based Access Control
 
-ABAC quyết định dựa trên thuộc tính của subject, resource, action và environment.
+ABAC makes decisions from attributes of the subject, resource, action, and environment.
 
-Ví dụ:
-- Subject.department = support.
-- Resource.tenant = tenant-A.
-- Action = read.
-- Environment.device_posture = managed.
-- Request.purpose = assigned_case.
+Example:
+- `Subject.department = support`.
+- `Resource.tenant = tenant-A`.
+- `Action = read`.
+- `Environment.device_posture = managed`.
+- `Request.purpose = assigned_case`.
 
-Policy có thể cho phép nếu tất cả điều kiện bắt buộc đạt. ABAC linh hoạt nhưng cần quản lý chất lượng thuộc tính, nguồn dữ liệu, freshness và cách xử lý missing value.
+Policy permits access when all mandatory conditions hold. ABAC is flexible but demands rigorous management of attribute quality, authoritative sources, freshness, and missing-value handling.
 
 ### 7.3. ReBAC — Relationship-Based Access Control
 
-ReBAC dựa trên quan hệ giữa principal và resource. Ví dụ:
-- User được assign vào support case.
-- Manager quản lý nhân viên.
-- User là owner của document.
-- Service thuộc project có quyền đọc repository.
+ReBAC evaluates relationships between principals and resources. Examples:
+- User is assigned to a support case.
+- Manager oversees an employee.
+- User is the owner of a document.
+- Service belongs to a project authorized to read a repository.
 
-Relationship cần được quản lý bởi nguồn đáng tin và có lifecycle. Không suy ra quan hệ chỉ từ email hoặc tên hiển thị.
+Relationships must be maintained by authoritative sources with full lifecycles. Never infer relationships merely from email domains or display names.
 
-### 7.4. Kết hợp mô hình
+### 7.4. Combining models
 
-Một policy có thể dùng role để xác định chức năng, ABAC để giới hạn tenant/device/time và ReBAC để kiểm tra quan hệ với object.
+A policy may use roles to express job functions, ABAC to constrain tenant/device/time, and ReBAC to verify object relationships.
 
-Ví dụ: user có role support-agent, thuộc tenant A, được assign vào case 123 và session đạt assurance. Chỉ khi các điều kiện đều đạt mới cho đọc hồ sơ khách hàng gắn với case đó.
+Example: user holds role `support-agent`, belongs to tenant A, is assigned to case 123, and holds a session meeting required assurance. Only when every condition holds may the user read customer profiles linked to that case.
 
-## 8. Policy architecture: PAP, PDP, PEP và PIP
+## 8. Policy architecture: PAP, PDP, PEP, and PIP
 
-Một kiến trúc policy thường tách nơi quản lý quy tắc, nơi quyết định và nơi thực thi.
+Policy architectures typically separate rule authoring, decision evaluation, and enforcement.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **PAP — Policy Administration Point** | Tạo, review, version và publish policy |
-| **PDP — Policy Decision Point** | Đánh giá request/context và trả decision |
-| **PEP — Policy Enforcement Point** | Chặn hoặc cho request đi tiếp theo decision |
-| **PIP — Policy Information Point** | Cung cấp thuộc tính như membership, device posture, resource owner hoặc risk |
-| **Policy store** | Lưu policy version và metadata |
-| **Audit/decision log** | Ghi decision, policy version và reason code |
+| **PAP — Policy Administration Point** | Author, review, version, and publish policies |
+| **PDP — Policy Decision Point** | Evaluate requests/contexts and return decisions |
+| **PEP — Policy Enforcement Point** | Block or allow requests based on decisions |
+| **PIP — Policy Information Point** | Supply attributes such as memberships, device posture, resource owners, or risk |
+| **Policy store** | Persist policy versions and metadata |
+| **Audit/decision log** | Record decisions, policy versions, and reason codes |
 
 ~~~mermaid
 flowchart LR
@@ -279,48 +279,48 @@ flowchart LR
     PDP --> L[Decision audit]
 ~~~
 
-### 8.1. PEP phải fail safely
+### 8.1. PEPs must fail safely
 
-PEP là nơi thực thi cuối cùng. Nếu PDP timeout hoặc không thể xác minh thuộc tính bắt buộc, PEP cần theo policy rõ ràng. Với dữ liệu nhạy cảm, default thường là deny hoặc yêu cầu retry/step-up an toàn. Không permit chỉ vì policy engine không phản hồi.
+The PEP is the final enforcement point. If the PDP times out or mandatory attributes cannot be verified, the PEP must follow an explicit policy. For sensitive data, the default is typically deny or safe retry/step-up. Never permit requests merely because the policy engine failed to respond.
 
-Có thể dùng cached decision trong thời gian ngắn nếu policy định nghĩa rõ điều kiện và stale tolerance. Không dùng cache cũ vô thời hạn để thay quyết định hiện tại.
+Short-lived cached decisions may be used when policy explicitly defines eligibility and stale tolerances. Never rely on indefinitely stale caches in place of current evaluations.
 
 ### 8.2. Policy composition
 
-Một request có thể chịu nhiều policy: organization baseline, API-specific rule, tenant policy, resource owner policy và emergency restriction. Cần quy định precedence và cách kết hợp. Ví dụ, explicit deny có thể thắng permit; nhưng phải định nghĩa rõ để tránh hai service diễn giải khác nhau.
+A single request may fall under multiple policies: organization baseline, API-specific rules, tenant policies, resource-owner rules, and emergency restrictions. Define precedence and combination rules explicitly. For example, explicit deny overrides permit—yet this must be clearly specified so two services never interpret conflicts differently.
 
-Không phụ thuộc thứ tự evaluation ngẫu nhiên. Policy conflict phải được phát hiện khi publish hoặc kiểm thử.
+Never depend on arbitrary evaluation ordering. Policy conflicts should be caught during publication or testing.
 
-## 9. Default-deny và least privilege
+## 9. Default-deny and least privilege
 
-Default-deny nghĩa là request chỉ được phép khi có rule rõ ràng cho phép. Nếu không có policy, policy không khớp hoặc thuộc tính bắt buộc không xác minh được, request bị từ chối.
+Default-deny means a request is allowed only when an explicit rule permits it. If no policy exists, no rule matches, or mandatory attributes cannot be verified, the request is denied.
 
-Least privilege giới hạn quyền theo:
-- Principal cụ thể.
-- Client/workload cụ thể.
-- Audience/resource server.
-- Scope/action.
-- Resource/tenant.
-- Thời gian và purpose.
-- Authentication assurance khi cần.
+Least privilege restricts authority by:
+- Specific principal.
+- Specific client/workload.
+- Specific audience/resource server.
+- Specific scope/action.
+- Specific resource/tenant.
+- Time and purpose.
+- Authentication assurance where required.
 
-Tránh:
-- Wildcard scope cho mọi API.
-- Role admin mặc định cho service.
-- Tin mọi user cùng domain email.
-- Cho phép resource ID bất kỳ chỉ vì token hợp lệ.
-- Cho quyền tạm thời mà không có expiry.
-- Dùng policy "allow all internal network".
+Avoid:
+- Wildcard scopes across all APIs.
+- Default admin roles for services.
+- Trusting all users sharing an email domain.
+- Allowing arbitrary resource IDs simply because a token is valid.
+- Granting temporary permissions without expiration.
+- "Allow all internal network" policies.
 
-### 9.1. Explicit deny và deny reason
+### 9.1. Explicit deny and deny reasons
 
-Explicit deny hữu ích cho tình huống như account suspended, tenant disabled, resource restricted hoặc incident lock. Deny reason nên được giữ nội bộ với mã có cấu trúc; response bên ngoài không cần tiết lộ chi tiết nhạy cảm.
+Explicit denies are valuable for suspended accounts, disabled tenants, restricted resources, or incident locks. Keep structured deny reasons internal; external responses must not leak sensitive details.
 
-Không trả thông tin kiểu "user tồn tại nhưng đang suspended" cho caller chưa được xác thực nếu điều đó tạo enumeration.
+Never tell unauthenticated callers "user exists but is suspended" if doing so enables account enumeration.
 
-## 10. Policy theo resource và action
+## 10. Policies by resource and action
 
-Policy nên đánh giá resource/action cụ thể. Các action có mức tác động khác nhau:
+Policies must evaluate exact resources and actions. Different actions carry different impacts:
 - read metadata.
 - read sensitive fields.
 - create.
@@ -331,198 +331,198 @@ Policy nên đánh giá resource/action cụ thể. Các action có mức tác �
 - approve.
 - administer.
 
-Cùng một role không nhất thiết được phép thực hiện mọi action trên resource. Ví dụ support-agent có thể xem trạng thái đơn hàng nhưng không được export toàn bộ lịch sử thanh toán hoặc thay đổi chủ tài khoản.
+Holding a role does not imply access to every action on a resource. For example, a `support-agent` may view order status without permission to export full payment histories or change account ownership.
 
 ### 10.1. Object-level authorization
 
-Một lỗi phổ biến là API chỉ kiểm tra scope hoặc role ở cấp route rồi dùng ID do client gửi để lấy object. Attacker đổi ID có thể truy cập dữ liệu của người khác (BOLA/IDOR).
+A common vulnerability arises when APIs check scopes or roles only at the route level and then fetch objects by client-supplied IDs. An attacker swaps the ID to access someone else's data (BOLA/IDOR).
 
-Backend phải:
-1. Resolve principal đã xác minh.
-2. Load resource theo tenant/partition an toàn.
-3. Kiểm tra relationship/ownership.
-4. Kiểm tra action.
-5. Áp dụng field-level policy nếu cần.
-6. Trả đúng dữ liệu được phép.
+The backend must:
+1. Resolve the verified principal.
+2. Load the resource within safe tenant/partition bounds.
+3. Verify relationship/ownership.
+4. Check the action.
+5. Apply field-level policies if needed.
+6. Return only permitted data.
 
-Không tải toàn bộ dữ liệu nhạy cảm rồi che ở frontend. Authorization cần xảy ra trước khi response chứa dữ liệu được gửi đi.
+Never load all sensitive data and hide fields in the frontend. Authorization must occur before responses containing data leave the server.
 
 ### 10.2. Field-level policy
 
-Một user có thể được đọc tên và trạng thái nhưng không được xem số định danh, thông tin thanh toán hoặc hồ sơ sức khỏe. API nên chọn projection/field ở backend theo policy. Không dựa vào CSS, JavaScript hoặc hidden field để bảo vệ dữ liệu đã gửi tới browser.
+A user may be allowed to read names and statuses while barred from national IDs, payment details, or health records. The API must project/select permitted fields on the backend according to policy. Never rely on CSS, JavaScript, or hidden fields to protect data already sent to the browser.
 
-## 11. Contextual và risk-based policy
+## 11. Contextual and risk-based policies
 
-API có thể đánh giá thêm context:
-- Authentication freshness và assurance.
-- Device managed/compliant.
-- Workload identity và deployment environment.
-- Source network hoặc anomaly signal.
-- Thời điểm và hành vi request.
-- Transaction amount hoặc data volume.
-- Credential vừa được đổi/recover.
+APIs may evaluate additional context:
+- Authentication freshness and assurance.
+- Managed/compliant device status.
+- Workload identity and deployment environment.
+- Source network or anomaly signals.
+- Request time and behavioral patterns.
+- Transaction amount or data volume.
+- Recently changed/recovered credentials.
 - Account/session risk state.
 
-Risk signal không phải lúc nào cũng chắc chắn. Policy cần định nghĩa cách xử lý missing, stale hoặc conflicting signal. Không biến vị trí IP thành bằng chứng danh tính. Dùng signal như một thuộc tính bổ sung và cân nhắc privacy.
+Risk signals are not always definitive. Policies must define how missing, stale, or conflicting signals are handled. Never treat IP geolocation as identity proof. Use signals as supplementary attributes with privacy considerations.
 
-### 11.1. Step-up theo hành động
+### 11.1. Action-driven step-up
 
-Ví dụ:
-- GET profile thông thường: session hợp lệ và quyền read.
-- GET payment details: authentication mới trong khoảng policy và assurance đủ.
-- POST change recovery email: reauthentication mạnh, transaction binding và notification.
-- POST bulk export: step-up, purpose, quota và approval bổ sung.
+Examples:
+- `GET` routine profile: valid session and read permission.
+- `GET` payment details: recent authentication within policy window and sufficient assurance.
+- `POST` change recovery email: strong reauthentication, transaction binding, and notification.
+- `POST` bulk export: step-up, purpose, quota, and additional approval.
 
-Sau step-up, chạy lại policy trên resource/action. Không tự động nâng role hoặc scope vĩnh viễn.
+After step-up, re-run policy against the resource/action. Never permanently elevate roles or scopes.
 
-### 11.2. Risk-based không có nghĩa tùy tiện
+### 11.2. Risk-based does not mean arbitrary
 
-Decision cần có reason code và policy version để có thể giải thích, audit và tái hiện. Không để một model hoặc risk score không kiểm soát tự cấp quyền quản trị. Đặt ngưỡng, owner, review, fallback và quy trình override được kiểm soát.
+Decisions require reason codes and policy versions so they remain explainable, auditable, and reproducible. Never let an unchecked model or risk score automatically grant administrative access. Define thresholds, owners, reviews, fallbacks, and controlled override workflows.
 
-## 12. Policy cache, freshness và revocation
+## 12. Policy caching, freshness, and revocation
 
-Policy decision caching giúp giảm latency nhưng có thể khiến quyền đã thu hồi vẫn còn hiệu lực.
+Caching policy decisions lowers latency, yet risks keeping revoked permissions active.
 
-Cache key nên bao gồm các yếu tố ảnh hưởng decision như:
+Cache keys must include all factors shaping the decision:
 - Principal/subject.
 - Issuer/client.
 - Tenant.
-- Resource/action hoặc policy route.
+- Resource/action or policy route.
 - Relevant context.
 - Policy version.
-- Resource/relationship version nếu có.
+- Resource/relationship version if applicable.
 
-TTL phải phù hợp rủi ro. Quyền quản trị, dữ liệu nhạy cảm và account disable có thể cần kiểm tra mới hơn hoặc invalidation event.
+TTLs must match risk. Admin privileges, sensitive data, and account disablements may require fresher checks or invalidation events.
 
 ### 12.1. Cache invalidation
 
-Khi role, membership, resource owner hoặc policy thay đổi:
-- Phát event invalidation.
-- Tăng version của subject/resource/policy.
-- Giảm TTL cho quyết định nhạy cảm.
-- Có thể kiểm tra trực tiếp trạng thái revoke ở mỗi request rủi ro cao.
-- Theo dõi propagation delay giữa region.
+When roles, memberships, resource owners, or policies change:
+- Emit invalidation events.
+- Increment subject/resource/policy versions.
+- Shorten TTLs for sensitive decisions.
+- Check revocation state directly on high-risk requests if needed.
+- Monitor cross-region propagation delays.
 
-Không giả định event bus luôn giao ngay. Cần có reconciliation hoặc maximum stale period.
+Never assume event buses deliver instantaneously. Maintain reconciliation or bounded maximum staleness windows.
 
-### 12.2. Token claims có thể cũ
+### 12.2. Token claims can become stale
 
-Một token đã phát hành có thể chứa role/scope snapshot. Nếu quyền bị thu hồi sau đó, API cần strategy: token lifetime ngắn, introspection, denylist, policy lookup hoặc revocation event. Quyết định chọn phụ thuộc latency và yêu cầu revoke.
+Issued tokens can hold role/scope snapshots. If permissions are revoked afterward, the API needs a strategy: short token lifetimes, introspection, denylists, policy lookups, or revocation events. The choice depends on latency budgets and revocation SLAs.
 
-Không dùng access token dài hạn làm kho quyền duy nhất cho hành động có tác động lớn.
+Never rely on long-lived access tokens as the sole source of permissions for high-impact actions.
 
-## 13. API policy cho service-to-service
+## 13. API policies for service-to-service traffic
 
-Service-to-service policy cần xác minh workload và giới hạn quyền theo nhiệm vụ.
+Service-to-service policies verify workloads and limit privileges to their intended tasks.
 
-Một request có thể yêu cầu:
-- Workload identity từ issuer tin cậy.
-- Audience đúng API.
-- Scope hẹp.
-- mTLS hoặc sender-constrained token.
-- Environment và namespace đúng.
-- Service owner còn active.
-- Resource/action trong phạm vi workload.
-- Không có delegation ngoài policy.
+A request may require:
+- Workload identity from a trusted issuer.
+- Exact API audience.
+- Narrow scopes.
+- mTLS or sender-constrained tokens.
+- Matching environment and namespace.
+- Active service owner.
+- Resource/action within the workload's scope.
+- No out-of-policy delegation.
 
-Ví dụ:
-- order-worker được reserve stock, không được xóa inventory.
-- reporting-job chỉ đọc dữ liệu tổng hợp.
-- backup-agent ghi vào backup store nhưng không được xóa bản backup immutable.
-- CI deployer chỉ cập nhật môi trường staging; production cần approval và identity riêng.
+Examples:
+- `order-worker` may reserve stock, not delete inventory.
+- `reporting-job` reads aggregated data only.
+- `backup-agent` writes to backup stores, cannot delete immutable backups.
+- `CI deployer` updates staging only; production requires separate approval and identity.
 
-Không dùng network zone làm policy duy nhất. Workload nội bộ có thể bị compromise; identity và authorization vẫn cần thiết.
+Never rely on network zones as the sole policy. Internal workloads can be compromised; identity and authorization remain mandatory.
 
-## 14. Policy cho delegated API và confused deputy
+## 14. Policies for delegated APIs and confused deputies
 
-Khi service hành động thay user, policy cần giữ cả user subject và service actor. Một service token riêng không tự chứng minh quyền delegated.
+When a service acts on behalf of a user, policies must track both user subject and service actor. A standalone service token does not prove delegated user authority.
 
-Kiểm tra:
-- User đã được xác thực và còn active.
-- Client/service được phép thực hiện delegation.
-- Delegation scope và audience phù hợp.
-- User có quyền trên resource/action.
-- Service có quyền kỹ thuật thực hiện thao tác.
-- Context và transaction được ràng buộc.
-- Audit ghi cả subject lẫn actor.
+Verify:
+- User is authenticated and active.
+- Client/service is authorized to perform delegation.
+- Delegation scope and audience match.
+- User holds permission on the resource/action.
+- Service holds technical permission to execute the operation.
+- Context and transaction are bound.
+- Audit records both subject and actor.
 
-Confused deputy xảy ra khi service có quyền cao thực hiện request mà caller không đủ quyền. Tránh bằng cách không dùng quyền service để bỏ qua authorization của user và không tin user ID do caller tự khai.
+Confused deputy attacks happen when a privileged service executes requests for an under-privileged caller. Prevent this by never using service privileges to bypass user authorization and never trusting client-supplied user IDs.
 
-## 15. Policy change, versioning và governance
+## 15. Policy changes, versioning, and governance
 
-Policy là mã điều khiển quyền truy cập. Một thay đổi sai có thể mở dữ liệu cho nhiều principal hoặc làm ngừng toàn bộ API.
+Policies are access-control code. A flawed change can expose data to unintended principals or break the entire API.
 
-Governance nên có:
-- Owner cho từng policy/domain.
-- Version và changelog.
-- Review/approval trước publish.
-- Test cases gắn với policy.
-- Static validation và conflict detection.
-- Rollout có kiểm soát.
-- Rollback version.
-- Audit người thay đổi và thời điểm.
-- Access review định kỳ.
-- Emergency deny/revoke path có kiểm soát.
+Governance should include:
+- Owners for each policy/domain.
+- Versioning and changelogs.
+- Review/approval prior to publishing.
+- Automated test cases attached to policies.
+- Static validation and conflict detection.
+- Controlled rollouts.
+- Version rollback capabilities.
+- Audit trails of who changed what and when.
+- Periodic access reviews.
+- Controlled emergency deny/revoke paths.
 
-Không chỉnh trực tiếp policy production mà không có traceability. Thay đổi policy cần được kiểm tra cả permit và deny cases.
+Never edit production policies directly without traceability. Policy changes must be tested for both permit and deny cases.
 
 ### 15.1. Policy as code
 
-Policy-as-code có thể dùng ngôn ngữ hoặc engine chuyên dụng để lưu policy trong version control, review như code và chạy test tự động. Ví dụ, policy engine có thể đánh giá input principal/resource/action/context rồi trả decision có cấu trúc.
+Policy-as-code uses dedicated languages or engines to store policies in version control, review them like code, and run automated tests. For example, a policy engine evaluates principal/resource/action/context inputs and returns structured decisions.
 
-Không để policy engine trở thành nơi chứa secret. Dữ liệu đầu vào phải được xác minh trước; policy chỉ nên quyết định trên context có nguồn gốc và integrity rõ ràng.
+Never store secrets inside policy engines. Inputs must be verified beforehand; policies should decide solely on context with clear provenance and integrity.
 
-## 16. Audit, privacy và khả năng giải thích
+## 16. Auditing, privacy, and explainability
 
-Một decision log hữu ích nên trả lời:
-- Ai yêu cầu?
-- Client/service nào gửi?
-- Resource/action nào?
-- Tenant nào?
-- Policy version nào?
-- Decision là permit, deny hay challenge?
-- Reason code nào?
-- Authentication context nào được dùng?
-- Thuộc tính nào đến từ nguồn nào?
-- Correlation ID nào liên kết các service?
+Useful decision logs answer:
+- Who made the request?
+- Which client/service sent it?
+- Which resource/action?
+- Which tenant?
+- Which policy version?
+- Was the decision permit, deny, or challenge?
+- Which reason code?
+- Which authentication context was used?
+- Which attributes came from which sources?
+- Which correlation ID links the services?
 
-Không ghi password, token thô, cookie, private key, OTP hoặc dữ liệu nhạy cảm đầy đủ. Dùng principal reference, token ID/keyed reference và resource ID đã giảm nhạy cảm theo policy. Giới hạn quyền đọc log và đặt retention.
+Never log passwords, raw tokens, cookies, private keys, OTPs, or full sensitive payloads. Use principal references, token IDs/keyed references, and privacy-minimized resource IDs per policy. Restrict log read access and set retention policies.
 
-Người dùng có thể cần thông báo rằng hành động bị yêu cầu step-up hoặc bị từ chối. Thông báo bên ngoài cần đủ hướng dẫn nhưng không tiết lộ policy nội bộ, trạng thái tài khoản người khác hoặc tín hiệu phát hiện fraud.
+Users may need notification when actions require step-up or are denied. External messages should give helpful guidance without disclosing internal policies, other users' account states, or fraud detection signals.
 
-## 17. Threat model và lỗi policy thường gặp
+## 17. Threat model and common policy mistakes
 
-| Mối đe dọa/lỗi | Cách xảy ra | Kiểm soát |
+| Threat/mistake | How it happens | Controls |
 | --- | --- | --- |
-| **Authentication bypass** | Route quên middleware hoặc endpoint phụ không áp policy | Route inventory, default-deny và negative tests |
-| **Overbroad scope** | Token có quyền rộng hơn nhiệm vụ | Scope nhỏ, audience riêng và least privilege |
-| **BOLA/IDOR** | Principal đổi resource ID | Object-level authorization ở backend |
-| **Tenant confusion** | Client tự đổi tenant context | Membership và resource tenant binding |
-| **Role spoofing** | Header/claim không tin cậy được coi là role | Verified issuer, strip external headers và trusted attributes |
-| **Stale authorization** | Cache/token giữ quyền đã thu hồi | TTL, invalidation, version và revoke strategy |
-| **Weak MFA policy** | Mọi AMR=mfa được coi như assurance giống nhau | Issuer mapping, phishing-resistant requirement và review |
-| **Step-up bypass** | API trả dữ liệu trước challenge hoặc dùng grant sai resource | Backend gate và transaction binding |
-| **PDP outage fail-open** | Policy engine lỗi nhưng PEP cho phép | Default-deny hoặc fallback có giới hạn |
-| **Policy conflict** | Rule permit/deny không có precedence rõ | Composition semantics và conflict test |
-| **Confused deputy** | Service quyền rộng hành động thay user | Subject/actor binding và delegated authorization |
-| **Policy cache leak** | Cache key bỏ tenant hoặc resource | Cache key đầy đủ và partitioning |
-| **Claim injection** | Caller tự gửi role/tenant/device claim | Chỉ dùng nguồn đã xác minh |
-| **Insider policy abuse** | Admin sửa policy để cấp quyền trái phép | Separation of duties, approval và audit |
-| **Information disclosure** | Error nói rõ account/resource tồn tại | Response normalization và reason code nội bộ |
-| **Risk signal manipulation** | Caller giả device/network context | Trusted PIP, freshness và integrity |
+| **Authentication bypass** | Route misses middleware or secondary endpoint skips policy | Route inventory, default-deny, and negative tests |
+| **Overbroad scope** | Token carries wider permissions than needed | Narrow scopes, dedicated audiences, least privilege |
+| **BOLA/IDOR** | Principal swaps resource ID | Backend object-level authorization |
+| **Tenant confusion** | Client alters tenant context | Membership and resource tenant binding |
+| **Role spoofing** | Untrusted header/claim treated as role | Verified issuer, strip external headers, trusted attributes |
+| **Stale authorization** | Cache/token retains revoked permissions | TTLs, invalidation, versioning, and revocation strategy |
+| **Weak MFA policy** | Every `AMR=mfa` treated as equivalent assurance | Issuer mapping, phishing-resistant rules, reviews |
+| **Step-up bypass** | API returns data before challenge or accepts wrong-resource grant | Backend gates and transaction binding |
+| **PDP outage fail-open** | Policy engine fails and PEP permits | Default-deny or bounded fallback |
+| **Policy conflict** | Permit/deny rules lack clear precedence | Composition semantics and conflict tests |
+| **Confused deputy** | High-privilege service acts for user | Subject/actor binding and delegated authorization |
+| **Policy cache leak** | Cache key omits tenant or resource | Complete cache keys and partitioning |
+| **Claim injection** | Caller supplies role/tenant/device claims | Use verified sources only |
+| **Insider policy abuse** | Admin edits policy for unauthorized access | Separation of duties, approvals, and auditing |
+| **Information disclosure** | Errors reveal account/resource existence | Response normalization and internal reason codes |
+| **Risk signal manipulation** | Caller spoofs device/network context | Trusted PIP, freshness, and integrity |
 
-## 18. Ví dụ: policy cho API truy cập dữ liệu khách hàng
+## 18. Example: policy for an API accessing customer data
 
-Một ứng dụng hỗ trợ khách hàng gọi API đọc hồ sơ. Policy yêu cầu:
-- User token từ issuer nội bộ.
-- Audience là customer API.
-- Authentication gần đây và MFA phù hợp khi đọc trường nhạy cảm.
-- Client là support portal đã đăng ký.
-- User có role support-agent.
-- User được assign vào case đang hoạt động.
-- Customer record thuộc tenant của case.
-- Purpose là xử lý case.
-- Chỉ trả field cần thiết.
+A customer support application calls an API to read profiles. Policy requires:
+- User token from internal issuer.
+- Audience is customer API.
+- Recent authentication and suitable MFA when reading sensitive fields.
+- Client is the registered support portal.
+- User holds role `support-agent`.
+- User is assigned to the active case.
+- Customer record belongs to the case's tenant.
+- Purpose is case handling.
+- Return only necessary fields.
 
 ~~~mermaid
 flowchart TD
@@ -544,107 +544,107 @@ flowchart TD
     L -- Yes --> H
 ~~~
 
-Nếu user vừa hoàn tất MFA nhưng không được assign vào case, policy vẫn deny. Nếu user có case assignment nhưng authentication quá cũ để đọc trường nhạy cảm, policy yêu cầu step-up. Sau step-up, API chạy lại authorization và chỉ trả projection được phép.
+If the user just completed MFA but is not assigned to the case, the policy still denies. If the user holds the case assignment but authentication is too old for sensitive fields, the policy requires step-up. After step-up, the API re-evaluates authorization and returns only the permitted projection.
 
-## 19. Kiểm thử API authentication policy
+## 19. Testing API authentication policies
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Token issuer đúng, audience đúng, scope đủ và resource được phép | Permit |
-| Token chữ ký đúng nhưng issuer không được tin | Deny |
-| Token audience dành cho API khác | Deny |
-| ID token gửi tới resource API | Deny theo profile |
-| Token hết hạn hoặc nbf chưa tới | Deny |
-| Token hợp lệ nhưng thiếu scope | Deny |
-| Scope đủ nhưng resource thuộc tenant khác | Deny |
-| Role đúng nhưng không có relationship với object | Deny |
-| User có quyền nhưng auth freshness quá cũ | Step-up |
-| MFA claim từ issuer không được tin | Không nâng assurance |
-| Step-up đúng principal nhưng sai transaction/resource | Deny |
-| Account bị suspended sau khi token phát hành | Deny theo revocation policy |
-| PDP timeout | Fail-safe theo policy; không permit mặc định |
-| PIP trả thuộc tính stale/unknown | Deny hoặc challenge theo rule |
-| Policy cache cũ sau revoke | Invalidation hoặc TTL ngăn quyền cũ kéo dài quá mức |
-| Hai policy xung đột | Kết quả theo precedence đã định nghĩa |
-| Client gửi X-Role/X-Tenant giả | Bị strip/ignore |
-| Service token gọi API ngoài audience | Deny |
-| Delegated request thiếu actor context | Deny |
-| User được phép nhưng service actor không được phép | Deny |
-| Resource ID thay đổi sau step-up | Transaction binding ngăn reuse |
-| Policy version rollout lỗi | Rollback và audit |
-| Error response | Không lộ account/resource/policy secret |
-| Audit event | Có subject, actor, action, decision và policy version; không có token thô |
+| Valid issuer, valid audience, sufficient scope, permitted resource | Permit |
+| Valid signature from untrusted issuer | Deny |
+| Token audience for another API | Deny |
+| ID token sent to resource API | Deny per profile |
+| Token expired or before `nbf` | Deny |
+| Valid token missing scope | Deny |
+| Sufficient scope but resource belongs to another tenant | Deny |
+| Correct role without object relationship | Deny |
+| Authorized user with stale auth freshness | Step-up |
+| MFA claim from untrusted issuer | Does not raise assurance |
+| Step-up matches principal but wrong transaction/resource | Deny |
+| Account suspended after token issuance | Deny per revocation policy |
+| PDP timeout | Fail-safe per policy; never permit by default |
+| PIP returns stale/unknown attributes | Deny or challenge per rule |
+| Stale policy cache after revocation | Invalidation or TTL prevents prolonged stale access |
+| Two conflicting policies | Outcome follows defined precedence |
+| Client sends spoofed `X-Role`/`X-Tenant` | Stripped/ignored |
+| Service token calling out-of-audience API | Deny |
+| Delegated request missing actor context | Deny |
+| User authorized but service actor unauthorized | Deny |
+| Resource ID altered after step-up | Transaction binding blocks reuse |
+| Faulty policy version rollout | Rollback and audit |
+| Error response | No account/resource/policy secrets disclosed |
+| Audit event | Contains subject, actor, action, decision, policy version; no raw tokens |
 
-### 19.1. Test matrix theo chiều policy
+### 19.1. Combinatorial policy test matrix
 
-Ngoài test từng điều kiện, cần kiểm tra kết hợp thuộc tính:
-- Principal hợp lệ + tenant đúng + resource đúng.
-- Principal hợp lệ + tenant sai.
-- Role hợp lệ + relationship thiếu.
-- Scope đủ + audience sai.
-- Assurance đủ + freshness hết hạn.
-- Freshness đủ + assurance thấp.
-- User hợp lệ + client không được phép.
-- Workload hợp lệ + environment sai.
-- PDP thành công + PIP stale.
-- Permit cache + policy mới explicit deny.
+Beyond testing single conditions, verify attribute combinations:
+- Valid principal + right tenant + right resource.
+- Valid principal + wrong tenant.
+- Valid role + missing relationship.
+- Sufficient scope + wrong audience.
+- Sufficient assurance + expired freshness.
+- Sufficient freshness + low assurance.
+- Valid user + disallowed client.
+- Valid workload + wrong environment.
+- PDP succeeds + PIP stale.
+- Cached permit + new explicit deny policy.
 
-Policy test nên có cả positive và negative cases. Đừng chỉ kiểm tra một happy path.
+Policy tests must include both positive and negative cases. Never test only a single happy path.
 
-## 20. Checklist review policy
+## 20. Policy review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Authentication và authorization được tách? | Bằng chứng identity khác với quyết định quyền |
-| Principal/client/actor có rõ? | Delegation không bị nhập nhằng |
-| Tenant/resource/action được ràng buộc? | Không tin ID do caller tự khai |
-| Issuer/audience/token type có allowlist? | Token dành đúng resource server |
-| Assurance/freshness có yêu cầu theo rủi ro? | Endpoint nhạy cảm có policy riêng |
-| MFA method được mapping đúng? | Không coi mọi MFA là tương đương |
-| RBAC/ABAC/ReBAC có owner? | Role, attributes và relationships có nguồn tin cậy |
-| PDP/PEP/PIP/PAP có trách nhiệm rõ? | Decision và enforcement không bị bỏ trống |
-| Default-deny được áp dụng? | Missing/unknown không tự thành permit |
-| Object/field-level authorization có? | Backend kiểm tra trước khi trả dữ liệu |
-| Step-up có transaction binding? | Cùng principal, resource, action và expiry |
-| Cache có version và invalidation? | Revoke/policy change lan truyền theo SLA |
-| PDP/PIP outage có fallback? | Fail-safe và có giới hạn stale context |
-| Policy change được review? | Version, approval, test và rollback |
-| Audit đủ để điều tra? | Decision, reason, actor và policy version |
-| Privacy được bảo vệ? | Không log token/secret hoặc dữ liệu dư thừa |
-| Có negative/combinatorial tests? | Wrong tenant, audience, relationship, stale context và outage |
+| Are authentication and authorization separated? | Identity proof differs from permission decisions |
+| Are principal/client/actor explicit? | Delegation has no ambiguity |
+| Are tenant/resource/action bound? | Caller-supplied IDs are never blindly trusted |
+| Are issuer/audience/token type allowlisted? | Tokens match the intended resource server |
+| Are assurance/freshness tiered by risk? | Sensitive endpoints enforce dedicated policies |
+| Are MFA methods properly mapped? | Not all MFA treated as equivalent |
+| Do RBAC/ABAC/ReBAC have owners? | Roles, attributes, and relationships come from trusted sources |
+| Are PDP/PEP/PIP/PAP responsibilities clear? | No gaps in decision or enforcement |
+| Is default-deny enforced? | Missing/unknown never defaults to permit |
+| Is object/field-level authorization enforced? | Backend validates before returning data |
+| Does step-up bind to transactions? | Same principal, resource, action, and expiry |
+| Do caches include versioning and invalidation? | Revocations/policy changes propagate within SLA |
+| Do PDP/PIP outages have fallbacks? | Fail-safe with bounded stale-context tolerance |
+| Are policy changes reviewed? | Versioning, approvals, tests, and rollbacks |
+| Are audit logs sufficient for investigation? | Decisions, reasons, actors, and policy versions recorded |
+| Is privacy protected? | No tokens/secrets or excessive data logged |
+| Are negative/combinatorial tests present? | Wrong tenant, audience, relationship, stale context, and outages |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Người dùng có token hợp lệ và scope customer:read. Có thể đọc mọi hồ sơ khách hàng không?
+**Scenario 1:** A user has a valid token and scope `customer:read`. Can they read every customer profile?
 
-**Trả lời:** Không. API phải kiểm tra tenant, relationship, ownership/case assignment và field-level policy cho resource cụ thể.
+**Answer:** No. The API must still verify tenant, relationship, ownership/case assignment, and field-level policies for the specific resource.
 
-**Tình huống 2:** API yêu cầu MFA. Mọi giá trị AMR chứa mfa có thể được coi là chống phishing không?
+**Scenario 2:** An API requires MFA. Can any `AMR` value containing `mfa` be treated as phishing-resistant?
 
-**Trả lời:** Không. Cần hiểu semantics của issuer và phương thức thực tế. TOTP hoặc SMS vẫn có thể bị phishing/relay; policy nhạy cảm có thể yêu cầu passkey/security key phù hợp.
+**Answer:** No. You must understand the issuer's semantics and actual method. TOTP or SMS can still be phished/relayed; sensitive policies may require appropriate passkeys/security keys.
 
-**Tình huống 3:** PDP timeout. Có nên cho request tiếp tục vì user đã đăng nhập thành công?
+**Scenario 3:** The PDP times out. Should the request proceed because the user already signed in successfully?
 
-**Trả lời:** Không mặc định. Authentication không thay authorization. PEP phải dùng fallback đã định nghĩa, thường deny hoặc retry với dữ liệu nhạy cảm.
+**Answer:** Not by default. Authentication does not replace authorization. The PEP must apply the defined fallback—typically deny or retry for sensitive data.
 
-**Tình huống 4:** User vừa step-up để xem hồ sơ A, sau đó đổi resource ID sang hồ sơ B. Có được dùng lại grant không?
+**Scenario 4:** A user just completed step-up to view profile A, then switches the resource ID to profile B. Can the grant be reused?
 
-**Trả lời:** Không nếu grant ràng buộc resource/transaction. Backend cần kiểm tra lại authorization cho B.
+**Answer:** No, if the grant is bound to the resource/transaction. The backend must re-evaluate authorization for B.
 
-**Tình huống 5:** Policy cache cho phép truy cập, nhưng manager vừa thu hồi role. Có thể dùng cache cũ vô thời hạn không?
+**Scenario 5:** A policy cache permits access, yet a manager just revoked the role. Can the stale cache be used indefinitely?
 
-**Trả lời:** Không. Cần TTL, invalidation/version và maximum stale period phù hợp rủi ro.
+**Answer:** No. You need risk-aligned TTLs, invalidation/versioning, and a maximum staleness period.
 
-**Tình huống 6:** Service có quyền đọc mọi hồ sơ. User gọi service yêu cầu đọc hồ sơ người khác. Service có thể dùng quyền riêng của mình để cho phép không?
+**Scenario 6:** A service has permission to read all profiles. A user calls the service requesting someone else's profile. Can the service use its own privileges to allow it?
 
-**Trả lời:** Không. Cần kiểm tra quyền delegated của user và service actor; tránh confused deputy.
+**Answer:** No. You must check delegated permissions of both user and service actor to prevent confused deputy attacks.
 
-**Tình huống 7:** Client gửi tenant ID hợp lệ trong request nhưng principal không có membership. Policy có permit không?
+**Scenario 7:** A client sends a valid tenant ID in a request, yet the principal lacks membership. Does the policy permit access?
 
-**Trả lời:** Không. Tenant phải được xác minh qua membership/issuer context và resource binding, không chỉ vì ID tồn tại.
+**Answer:** No. Tenant must be verified through membership/issuer context and resource binding, not merely because the ID exists.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-**API authentication policy quy định bằng chứng danh tính và context cần có trước khi request được xử lý; authorization policy quyết định principal được làm gì trên resource cụ thể.** Một policy đầy đủ xét principal, client/actor, issuer, audience, assurance, freshness, tenant, resource, action, purpose và risk context.
+**API authentication policy defines the identity evidence and context required before a request is processed; authorization policy determines what the principal may do on a specific resource.** A complete policy evaluates principal, client/actor, issuer, audience, assurance, freshness, tenant, resource, action, purpose, and risk context.
 
-Dùng RBAC/ABAC/ReBAC phù hợp, phân chia PAP/PDP/PEP/PIP rõ ràng, áp dụng default-deny và least privilege. Gateway có thể xác minh token và route-level scope nhưng backend vẫn phải kiểm tra object/field-level authorization. Step-up chỉ nâng authentication context, không cấp quyền. Quản lý policy version, cache invalidation, revocation, audit và test kết hợp để quyền truy cập nhất quán ngay cả khi hệ thống phân tán hoặc dependency gặp lỗi.
+Combine RBAC/ABAC/ReBAC appropriately, separate PAP/PDP/PEP/PIP clearly, and enforce default-deny and least privilege. Gateways can validate tokens and route-level scopes, yet backends must still enforce object/field-level authorization. Step-up elevates authentication context only—it does not grant permissions. Manage policy versioning, cache invalidation, revocation, auditing, and combinatorial tests so access remains consistent even across distributed failures or dependency outages.

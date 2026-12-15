@@ -1,257 +1,257 @@
-# Default field tối thiểu: Thiết kế dữ liệu mặc định theo Privacy by Design
+# Minimal default fields: Designing default data under Privacy by Design
 
-> **Chương:** Privacy by design  
-> **Bài học:** Default field tối thiểu  
-> **Bối cảnh:** Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ lúc kiểm kê, xác định mục đích, thu thập và gắn nhãn, đến truy cập, masking, chia sẻ, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Privacy by design  
+> **Lesson:** Minimal default fields  
+> **Context:** Designing data classification and minimization policies from inventorying, purpose definition, collection, and labeling to access, masking, sharing, retention, deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **default field tối thiểu** dưới góc nhìn **privacy by design** và **privacy by default**, phân biệt giá trị mặc định của UI với chính sách thu thập, truy cập và lưu trữ thực sự.
-2. Xác định **tập field tối thiểu cho mỗi mục đích và trạng thái workflow**, thay vì sử dụng một biểu mẫu hoặc domain object chứa mọi thông tin có thể cần trong tương lai.
-3. Phân biệt **required, optional, conditionally required, derived và do_not_collect**, cùng ngữ nghĩa của trường **bị bỏ qua, null, chuỗi rỗng, false và giá trị mặc định**.
-4. Thiết kế form, API, DTO, ORM và database sao cho **không thu, không tự điền và không lưu** giá trị không cần ngay từ đầu; hiểu vai trò của allowlist, schema validation và các điểm thực thi server-side.
-5. Áp dụng nguyên tắc **mặc định ít tiết lộ** cho API response, event, export, log, metrics, analytics, bên nhận thứ ba, AI/OCR và dữ liệu phi cấu trúc.
-6. Quy định **mặc định quyền tối thiểu, mục đích rõ, retention theo bản sao**, kiểm soát hành vi khi thiếu nhãn, lỗi cấu hình và thay đổi schema.
-7. Viết pseudo policy-as-code, ví dụ JSON Schema, đoạn Java/Spring Boot minh họa và bộ kiểm thử để chứng minh cấu hình mặc định không tạo thêm dữ liệu không cần thiết.
-8. Phân tích trade-off giữa dữ liệu cần cho hoạt động an toàn, khả năng truy cập, trải nghiệm người dùng và quyền riêng tư mà không áp dụng cách cắt giảm máy móc.
+1. Explain **minimal default fields** from **privacy by design** and **privacy by default** perspectives, distinguishing UI defaults from actual collection, access, and storage policies.
+2. Determine the **minimum field set for each purpose and workflow state**, rather than passing a single form or domain object carrying every attribute potentially useful later.
+3. Distinguish **required, optional, conditionally required, derived, and do_not_collect**, alongside the semantics of **omitted fields, null, empty strings, false, and default values**.
+4. Design forms, APIs, DTOs, ORMs, and databases so unneeded values are **never collected, auto-filled, or stored** from the outset; understand allowlists, schema validation, and server-side enforcement points.
+5. Apply **minimal-disclosure defaults** across API responses, events, exports, logs, metrics, analytics, third-party recipients, AI/OCR, and unstructured data.
+6. Establish **least-privilege defaults, explicit purposes, per-copy retention**, and safe behavior for missing labels, config errors, and schema evolution.
+7. Write pseudo policy-as-code, JSON Schema examples, Java/Spring Boot snippets, and test suites proving default configurations create no unnecessary data.
+8. Analyze trade-offs across data needed for safe operations, accessibility, user experience, and privacy without applying rigid blind reductions.
 
-## 1. Default field tối thiểu là gì?
+## 1. What are minimal default fields?
 
-**Default field tối thiểu** là nguyên tắc chọn **tập dữ liệu nhỏ nhất đáp ứng mục đích đã được xác định trong trạng thái bình thường của hệ thống**, để người dùng hoặc dịch vụ không phải chủ động tắt bớt những trường thừa sau khi thông tin đã được thu thập hoặc chia sẻ.
+**Minimal default fields** is the principle of choosing **the smallest set of data needed to satisfy a defined purpose during normal system operation**, so users or services do not have to manually turn off excess fields after information has already been collected or shared.
 
-Ví dụ, khi một người đăng ký tài khoản chỉ để nhận thông báo trạng thái đơn:
+For instance, when someone registers an account solely to receive order status updates:
 
-- Form không tự yêu cầu **ngày sinh, giới tính, địa chỉ thường trú** nếu nhiệm vụ hiện tại không cần.
-- Backend không ghi các thuộc tính chưa được cung cấp dưới dạng chuỗi giả, giá trị suy diễn hoặc dữ liệu lấy ngầm từ nguồn khác.
-- API không mặc định trả **CustomerProfile** đầy đủ khi một dịch vụ chỉ cần **accountRef và notificationStatus**.
-- Event, logger và analytics không tự chép toàn bộ request body chỉ vì đã có dữ liệu.
-- Một field nhạy cảm chỉ được bổ sung ở **workflow cần thiết**, với quyền, mục đích và vòng đời cụ thể.
+- Forms do not automatically ask for **date of birth, gender, or permanent home address** if the current task does not need them.
+- The backend never writes unprovided attributes as dummy strings, inferred values, or quietly pulled data from external profiles.
+- APIs do not return a full `CustomerProfile` by default when a service needs only `accountRef` and `notificationStatus`.
+- Events, loggers, and analytics do not blindly copy full request bodies simply because the data arrived.
+- Sensitive fields are introduced only within **specific workflows that require them**, backed by dedicated permissions, purposes, and lifecycles.
 
-Nguyên tắc ở đây không phải “càng ít byte càng tốt”, mà là **chỉ xử lý dữ liệu thực sự cần và đủ để hoàn thành nhiệm vụ hợp lệ**.
+The rule here is not “fewest bytes possible,” but **processing only the data genuinely necessary and sufficient to complete a valid task**.
 
-### 1.1. Privacy by design và privacy by default
+### 1.1. Privacy by design and privacy by default
 
-**Privacy by design** đưa các yêu cầu bảo vệ dữ liệu vào kiến trúc, thiết kế trải nghiệm, vòng đời và quy trình phát triển từ đầu, thay vì chỉ bổ sung kiểm soát khi đã có sự cố.
+**Privacy by design** embeds data protection requirements into architecture, user experience, lifecycles, and engineering processes upfront, rather than adding controls after incidents happen.
 
-**Privacy by default** nhấn mạnh rằng khi người dùng chưa cấu hình gì thêm, hệ thống đã vận hành ở trạng thái **không thu, không chia sẻ, không giữ và không mở quyền đối với dữ liệu ngoài phạm vi cần thiết**.
+**Privacy by default** emphasizes that when users configure nothing extra, the system already runs in a state that **does not collect, share, retain, or grant access to data beyond necessary scope**.
 
-Một form chỉ gắn chữ “không bắt buộc” lên ngày sinh, nhưng vẫn yêu cầu backend nhận ngày sinh và giữ dữ liệu vô thời hạn khi người dùng tự nhập, **chưa chứng minh có một default tối thiểu**. Cần trả lời tại sao trường ấy hiện diện, có được dùng cho mục đích nào, điều kiện ra sao và người dùng có quyền kiểm soát gì.
+A form merely labeling date of birth as “(optional)” while letting the backend ingest and keep it indefinitely whenever entered **does not prove minimal defaults**. You must still explain why the field is present, for what purpose it may be used, under which conditions, and what controls users have.
 
-### 1.2. Default không chỉ là giá trị của một ô
+### 1.2. Defaults go beyond input-box values
 
-Từ **default** có thể chỉ:
+The word **default** can refer to:
 
-- Tập trường được **hỏi** khi trang mở lần đầu.
-- Tập trường được **API chấp nhận** nếu không có cấu hình đặc biệt.
-- Tập trường được **service tự điền, suy ra hoặc lấy thêm**.
-- Tập trường được **database lưu**.
-- Tập trường **response/event/export** chia sẻ ra ngoài.
-- Quyền truy cập được cấp cho **role/service mới**.
-- **Mục đích tùy chọn**, analytics, profiling hay secondary use có được bật sẵn không.
-- Khoảng **thời gian giữ** dữ liệu và bản sao.
+- Which fields are **requested** when a page first loads.
+- Which fields an **API accepts** without special configuration.
+- Which fields a **service auto-fills, infers, or fetches additionally**.
+- Which fields the **database persists**.
+- Which fields **responses, events, or exports** disclose externally.
+- Which access rights are granted to **new roles or services**.
+- Whether **optional purposes**, analytics, profiling, or secondary uses are pre-enabled.
+- How **long** data and copies are retained.
 
-Vì vậy, privacy by default phải được kiểm tra **xuyên suốt hệ thống**, không chỉ ở lớp UI.
+Accordingly, privacy by default must be verified **end-to-end across the system**, never at the UI layer alone.
 
-## 2. Phân biệt ba câu hỏi dễ bị trộn lẫn
+## 2. Distinguishing three commonly conflated questions
 
-Một thiết kế thường thất bại vì gộp “có trường”, “cần trường” và “được phép xử lý trường” thành một.
+Designs often fail by collapsing “can hold a field,” “needs a field,” and “permitted to process a field” into one question.
 
-| Câu hỏi | Ví dụ | Cách giải thích |
-| --- | --- | --- |
-| **Có thể chứa?** | Database có cột birth_date | Đây là khả năng kỹ thuật, không chứng minh cần thu |
-| **Cần để làm gì?** | Xác minh người dùng đáp ứng điều kiện tuổi | Có thể chỉ cần cờ eligibility thay ngày sinh gốc |
-| **Có điều kiện xử lý phù hợp?** | Thu thập/kiểm tra/lưu dữ liệu cho mục đích xác minh | Phải đối chiếu chính sách, quyền, nghĩa vụ và bối cảnh áp dụng |
+| Question | Example | How to interpret |
+|---|---|---|
+| **Can store it?** | Database has a `birth_date` column | Technical capability—does not prove collection is needed |
+| **Needed for what?** | Verify user meets age eligibility | An eligibility flag may suffice instead of raw birth date |
+| **Proper processing conditions?** | Collect/check/store data for verification | Must check policies, permissions, obligations, and context |
 
-Một trường có thể **hợp lệ để xử lý trong một workflow** nhưng **không cần hiện mặc định ở workflow khác**. Ngược lại, một trường có vẻ optional nhưng lại **thiết yếu cho một nhóm trường hợp** như liên hệ trong nhiệm vụ an toàn đã được xác định. Không được tự áp nguyên tắc cắt mọi trường ít sử dụng.
+A field may be **valid to process in one workflow** yet **unneeded by default in another**. Conversely, a seemingly optional field may be **vital for specific cases** such as safety-critical contacts. Never blindly strip rarely used fields.
 
-### 2.1. Một phép thử thực hành
+### 2.1. A practical litmus test
 
-Với mỗi field, đặt câu hỏi:
+For each field, ask:
 
-> Nếu không hỏi hoặc không truyền field này ở thời điểm hiện tại, nhiệm vụ có vẫn hoàn thành chính xác, an toàn và đúng điều kiện đã duyệt không?
+> Without asking for or transmitting this field right now, can the task still succeed accurately, safely, and under approved conditions?
 
-Nếu **có**, default nên **không thu/không truyền** field đó. Nếu chỉ **cần ở một nhánh**, thiết kế **thu thập có điều kiện hoặc theo nhu cầu**. Nếu **thực sự bắt buộc cho mọi trường hợp**, xác nhận lý do và kiểm soát tương ứng thay vì tự bỏ.
+If **yes**, the default should **not collect or transmit** that field. If **needed only on one branch**, design **conditional or on-demand collection**. If **genuinely required for all cases**, verify the rationale and controls rather than removing it arbitrarily.
 
-## 3. Mô hình dữ liệu mặc định từ thiết kế đến runtime
+## 3. Default data model from design to runtime
 
-Một field có thể bị loại ở frontend nhưng vẫn được tiếp nhận ở API, sinh bởi service, log bởi middleware hoặc lưu trong backup. Hãy xem chuỗi end-to-end:
+A field dropped in the frontend can still be accepted by APIs, generated by services, logged by middleware, or stored in backups. Trace the end-to-end chain:
 
 ~~~mermaid
 flowchart TD
-    A[Task và mục đích đã xác định] --> B[Field necessity review]
-    B --> C[UI chỉ hỏi dữ liệu cần]
+    A[Defined task and purpose] --> B[Field necessity review]
+    B --> C[UI asks only needed data]
     C --> D[API allowlist + schema validation]
-    D --> E[Service kiểm tra nhánh workflow]
-    E --> F[DTO/projection không có field thừa]
-    F --> G[(Storage đúng phạm vi + lifecycle)]
-    F --> H[Event/response theo đúng recipient]
-    E --> I[Log/metrics chỉ metadata cần]
-    G --> J[Retention, xóa, backup và restore]
-    H --> K[Recipient/copy downstream]
-    K --> L[Quyền sử dụng và vòng đời riêng]
+    D --> E[Service checks workflow branch]
+    E --> F[DTO/projection with zero excess fields]
+    F --> G[(Scoped storage + lifecycle)]
+    F --> H[Recipient-matched event/response]
+    E --> I[Logs/metrics hold needed metadata only]
+    G --> J[Retention, deletion, backups, and restores]
+    H --> K[Downstream recipients/copies]
+    K --> L[Dedicated usage rights and lifecycle]
 ~~~
 
-Ở từng mũi tên, cần chứng minh **đầu ra không chứa thông tin hơn mức đã phê duyệt**. Privacy by default có thể hỏng ở bất kỳ tầng nào nếu bộ chuyển đổi sử dụng entity rộng, middleware ghi raw payload hoặc một consumer tự lưu tất cả trường.
+At every arrow, prove **outputs contain no more information than approved**. Privacy by default breaks at any layer if mappers use wide entities, middleware logs raw payloads, or consumers persist all fields indiscriminately.
 
-### 3.1. Mặc định cần có chủ trách nhiệm
+### 3.1. Defaults need accountable owners
 
-Không thể gắn một cấu hình “minimal=true” rồi coi mọi luồng là tối thiểu. Mỗi luồng cần:
+You cannot set `minimal=true` globally and declare every flow minimal. Every flow requires:
 
-- Purpose và owner;
-- asset/field ID ổn định, category và nhãn;
-- điều kiện required/optional/conditional;
-- trường thực tế được nhận, lưu, chia sẻ;
-- người nhận, quyền và thời gian hiệu lực;
-- retention và ngoại lệ được xác minh;
-- test/evidence theo policy/schema version.
+- Purpose and owner;
+- stable asset/field IDs, categories, and labels;
+- required/optional/conditional criteria;
+- exact fields accepted, stored, and shared;
+- recipients, permissions, and validity windows;
+- verified retention and exceptions;
+- tests and evidence tied to policy/schema versions.
 
-## 4. Năm trạng thái field trong privacy by default
+## 4. Five field states under privacy by default
 
-| Trạng thái | Nghĩa trong một task | Hành vi mặc định |
-| --- | --- | --- |
-| **Required** | Cần trong mọi trường hợp hợp lệ của task | Hỏi/nhận sau khi kiểm tra nguồn và điều kiện |
-| **Optional** | Tác vụ vẫn hoàn thành nếu thiếu; một tiện ích cụ thể có thể cần | Không tự điền, không buộc cung cấp, không dùng cho mục đích mới |
-| **Conditionally required** | Chỉ cần khi workflow đi vào một nhánh được xác minh | Chỉ hỏi/nhận sau khi điều kiện xảy ra |
-| **Derived** | Có thể tính từ dữ liệu đang được phép xử lý | Không thu thêm giá trị gốc nếu kết quả ít dữ liệu đủ dùng |
-| **Do not collect** | Không có mục đích hiện tại phù hợp hoặc rủi ro ngoài nhu cầu | Không hiển thị, không nhận/lưu/chuyển qua đường mới |
+| State | Meaning within a task | Default behavior |
+|---|---|---|
+| **Required** | Needed in every valid instance of the task | Ask/accept after checking source and conditions |
+| **Optional** | Task succeeds if omitted; specific convenience may use it | Never auto-fill, never coerce entry, never repurpose |
+| **Conditionally required** | Needed only when the workflow enters a verified branch | Ask/accept only after the condition occurs |
+| **Derived** | Computable from already-authorized data | Do not collect extra raw values if a lower-data result suffices |
+| **Do not collect** | Lacks valid current purpose or carries unnecessary risk | Hide, reject/strip on intake, never store or forward |
 
-Ví dụ trong checkout:
+Checkout example:
 
-| Field | Nhánh PICKUP | Nhánh DELIVERY | Lý do |
-| --- | --- | --- | --- |
-| orderRef | Required | Required | Xác định đúng đơn |
-| pickupPointRef | Required | Không thu | Chọn điểm nhận |
-| deliveryAddress | Không thu | Required | Chỉ cần cho giao tận nơi |
-| apartmentUnit | Không thu | Conditional | Chỉ khi loại địa chỉ đòi hỏi |
-| deliveryNote | Không thu nếu không liên quan | Optional | Chỉ dẫn nếu thực sự cần |
-| birthDate | Do not collect | Do not collect | Không phục vụ checkout thông thường |
-| phoneRelayRef | Tùy nhánh tác vụ | Conditional | Thay số gốc nếu giải pháp relay đủ |
+| Field | `PICKUP` branch | `DELIVERY` branch | Rationale |
+|---|---|---|---|
+| `orderRef` | Required | Required | Identify the exact order |
+| `pickupPointRef` | Required | Do not collect | Select pickup location |
+| `deliveryAddress` | Do not collect | Required | Needed only for home delivery |
+| `apartmentUnit` | Do not collect | Conditional | Only when address type requires it |
+| `deliveryNote` | Do not collect if irrelevant | Optional | Instructions only if genuinely needed |
+| `birthDate` | Do not collect | Do not collect | Does not serve standard checkout |
+| `phoneRelayRef` | Task-branch dependent | Conditional | Replaces raw number if relay solution suffices |
 
-**Không có trạng thái vĩnh viễn cho tên trường.** Một field có thể required ở tác vụ A, conditional ở B và do_not_collect ở C. Quyết định phải gắn với **task, purpose, recipient, version và thời điểm**.
+**Field names have no permanent static state.** One field can be required in task A, conditional in B, and `do_not_collect` in C. Decisions bind to **task, purpose, recipient, version, and time**.
 
-## 5. Chuẩn hóa field inventory và ma trận necessity
+## 5. Standardizing field inventories and necessity matrices
 
-Trước khi triển khai default, nên có bảng mô tả tính cần thiết:
+Before implementing defaults, document necessity:
 
-| Metadata | Ý nghĩa |
-| --- | --- |
-| asset_id / field_path | Xác định tài sản ở hệ thống, object, field nào |
-| data_category | Liên hệ, tài chính, sức khỏe, định danh, vị trí, free text... |
-| classification | Mức bảo vệ theo taxonomy đã duyệt |
-| purpose_ref | Mục đích nào thực sự cần trường |
-| collection_state | Required, Optional, Conditional, Derived, Do not collect |
-| trigger / workflow_state | Khi nào trường được hỏi hoặc truyền |
-| precision | Raw, masked, coarse, status, aggregate |
-| source | Người dùng cung cấp, hệ thống suy ra, nhà cung cấp được phép |
-| actor / recipient | Ai nhận hoặc xử lý giá trị |
-| storage / copies | DB, event, cache, logs, exports, backup, test |
-| retention_rule_ref | Vòng đời của giá trị/bản sao |
-| owner / evidence | Người duyệt và căn cứ nhu cầu |
-| review_trigger | Schema, purpose, recipient hoặc hệ thống thay đổi |
+| Metadata | Meaning |
+|---|---|
+| `asset_id` / `field_path` | Identifies exact system, object, and field |
+| `data_category` | Contact, financial, health, identity, location, free text… |
+| `classification` | Protection tier under approved taxonomy |
+| `purpose_ref` | Which purpose genuinely requires the field |
+| `collection_state` | Required, Optional, Conditional, Derived, Do not collect |
+| `trigger` / `workflow_state` | When the field is prompted or transmitted |
+| `precision` | Raw, masked, coarse, status, aggregate |
+| `source` | User-supplied, system-derived, authorized provider |
+| `actor` / `recipient` | Who receives or processes the value |
+| `storage` / `copies` | DB, events, caches, logs, exports, backups, tests |
+| `retention_rule_ref` | Lifecycle of the value and copies |
+| `owner` / `evidence` | Approver and necessity justification |
+| `review_trigger` | Schema, purpose, recipient, or system changes |
 
-Chỉ nên lưu **metadata và tham chiếu bằng chứng** trong inventory; đừng đính kèm giá trị cá nhân gốc vào bảng chỉ để chứng minh field có tồn tại.
+Store only **metadata and evidence references** in inventories; never attach real personal values just to prove a field exists.
 
-### 5.1. Default theo từng đối tượng, không theo bảng lớn
+### 5.1. Default per operation, not per giant table
 
-Một object **CustomerProfile** có thể chứa hàng chục thuộc tính vì phục vụ nhiều use case lịch sử. Tập field mặc định cho **tạo tài khoản, xem trạng thái, giao nhận, hỗ trợ, thống kê** nên khác nhau. Một DTO dùng chung toàn tổ chức thường là dấu hiệu cần kiểm tra xem các use case đang thu/chia sẻ thừa dữ liệu không.
+A `CustomerProfile` object may accumulate dozens of properties serving historical use cases. Default field sets for **account creation, status lookup, delivery, support, and statistics** must differ. One organization-wide shared DTO usually signals that flows are collecting or sharing excess fields.
 
-## 6. Default của UI: Không hỏi trước thứ chưa cần
+## 6. UI defaults: do not ask upfront for what isn’t needed yet
 
-Thiết kế UI privacy by default ưu tiên **ít câu hỏi hơn trong trạng thái ban đầu**. Những trường không cần cho mục đích chính không nên xuất hiện chỉ vì có chỗ trên form.
+Privacy-by-default UI design favors **fewer questions initially**. Unneeded fields must not appear merely because screen space is available.
 
-Thực hành:
+Practices:
 
-1. Tách **mục tiêu chính** khỏi tiện ích tùy chọn.
-2. Chỉ hiển thị field khi task và nhánh nghiệp vụ khiến nó cần thiết.
-3. Giải thích ngắn gọn trường dùng để làm gì.
-4. Cho phép bỏ qua trường optional một cách thực chất.
-5. Không tự điền giá trị không rõ nguồn hoặc suy diễn dữ liệu nhạy cảm.
-6. Không mở rộng quyền, thông báo hoặc chia sẻ phụ dưới dạng preselected.
-7. Kiểm tra UI trên mobile, keyboard, screen reader và trình duyệt có autofill.
-8. Không giữ giá trị nhập chưa gửi quá nhu cầu trong local storage, analytics hoặc crash logs.
+1. Separate the **core goal** from optional conveniences.
+2. Display fields only when the task and business branch demand them.
+3. Briefly explain why a field is requested.
+4. Let users genuinely skip optional fields.
+5. Never auto-fill values from unclear sources or infer sensitive data.
+6. Never pre-select expanded permissions, notifications, or secondary sharing.
+7. Test UIs across mobile, keyboards, screen readers, and browser autofill.
+8. Never retain unsent draft inputs beyond need in local storage, analytics, or crash logs.
 
-### 6.1. “Optional” trên giao diện không đủ
+### 6.1. “Optional” in the UI alone is insufficient
 
-Nếu một field không có dấu * nhưng backend lại trả lỗi **field required**, nó không optional thực tế. Nếu người dùng bỏ qua phone phụ nhưng service tự copy phone chính vào phone phụ, backend đã tạo một bản ghi mang nghĩa sai.
+If a field lacks an asterisk yet the backend throws **field required**, it is not truly optional. If a user skips secondary phone and the service copies primary phone into it, the backend created a misleading record.
 
-Kiểm tra sự nhất quán giữa **label UI, validation API, business logic và database**.
+Verify consistency across **UI labels, API validation, business logic, and database constraints**.
 
-### 6.2. Prefill và autocomplete
+### 6.2. Prefill and autocomplete
 
-Prefill có thể giảm thao tác nhưng đồng thời làm lộ dữ liệu cũ cho người đang dùng thiết bị chung hoặc khiến hệ thống tiếp tục sử dụng giá trị không còn đúng mục đích. Không prefill nhạy cảm chỉ vì có sẵn trong kho; đánh giá:
+Prefilling saves typing yet risks exposing old data on shared devices or reusing values out of purpose. Do not prefill sensitive data just because it sits in storage; verify:
 
-- actor đã xác thực và được phép xem giá trị;
-- form thực sự cần field đó;
-- rủi ro màn hình dùng chung, trình duyệt và auto-save;
-- hành vi khi giá trị cũ không còn chính xác;
-- việc prefill có tạo ra một mục đích xử lý mới không.
+- actor is authenticated and authorized to view the value;
+- the form genuinely needs that field;
+- risks of shared screens, browsers, and auto-save;
+- behavior when stale values are inaccurate;
+- whether prefilling constitutes a new processing purpose.
 
-Một số UI có thể hiển thị giá trị đã che hoặc trạng thái “đã xác minh” thay raw data.
+Some UIs can display masked values or a “verified” status instead of raw data.
 
-## 7. Default của lựa chọn người dùng và mục đích thứ cấp
+## 7. Defaults for user choices and secondary purposes
 
-Một checkbox bật sẵn cho **nhận tiếp thị, chia sẻ với bên thứ ba, phân tích ngoài chức năng chính hoặc tham gia một tính năng phụ** có thể làm hệ thống xử lý nhiều dữ liệu hơn mức người dùng trông đợi.
+Pre-checked boxes for **marketing, third-party sharing, non-core analytics, or secondary features** cause systems to process more data than users expect.
 
-Nếu hoạt động **thực sự dựa trên cơ chế đồng ý**, thiết kế lựa chọn phải được đánh giá theo điều kiện pháp lý áp dụng; một lựa chọn được đánh dấu sẵn có thể không phù hợp với yêu cầu về hành động chủ động, rõ mục đích. Tuy nhiên, **không phải mọi xử lý dữ liệu đều dựa trên cùng cơ chế đồng ý**, nên không dùng câu “mọi dữ liệu phải có opt-in” như một quy tắc phổ quát.
+Where an activity **truly relies on consent**, choice design must meet applicable legal conditions; pre-checked options may violate requirements for active, purpose-specific action. Yet **not all processing relies on consent**, so avoid treating “every field needs opt-in” as a universal rule.
 
-### 7.1. Tách purpose chính với phụ
+### 7.1. Separating primary and secondary purposes
 
-| Hoạt động | Hành vi default cần đánh giá |
-| --- | --- |
-| Xử lý thông tin để giao hàng theo giao dịch | Chỉ dữ liệu cần cho tác vụ đã xác định |
-| Thông báo trạng thái đơn theo kênh được chọn | Đúng kênh và contact reference |
-| Đăng ký thông báo quảng cáo | Không tự suy từ nhu cầu giao hàng |
-| Phân tích hiệu suất kỹ thuật | Telemetry tối thiểu, tránh raw personal values |
-| Cá nhân hóa nâng cao | Đánh giá mục đích và nhu cầu trước khi kích hoạt |
-| Cung cấp dữ liệu cho provider mới | Không mở rộng recipient chỉ vì đã có kết nối |
-| Dùng dữ liệu thật cho huấn luyện AI | Không tự kế thừa từ mục đích xử lý ban đầu |
+| Activity | Default behavior to evaluate |
+|---|---|
+| Processing delivery info for transaction | Only data needed for the defined fulfillment task |
+| Order status alerts on chosen channel | Exact channel and contact reference |
+| Promotional message subscription | Never infer from delivery need |
+| Technical performance metrics | Minimal telemetry; avoid raw personal values |
+| Advanced personalization | Assess purpose and need before enabling |
+| Supplying data to a new provider | Never widen recipients merely because connectivity exists |
+| Using real data for AI training | Never inherit from original service purpose |
 
-**Privacy by default không làm mất khả năng chọn các tiện ích hợp lệ.** Nó bảo đảm mở rộng xử lý là **quyết định có điều kiện và được kiểm soát**, thay vì hậu quả âm thầm của cấu hình mặc định.
+**Privacy by default does not eliminate legitimate optional conveniences.** It ensures expanding processing is a **conditional, controlled decision**, never a silent side effect of defaults.
 
-## 8. Progressive collection: Hỏi dữ liệu đúng lúc
+## 8. Progressive collection: asking at the right moment
 
-**Progressive collection** là thu thập theo tiến trình, khi một nhánh nghiệp vụ xuất hiện, thay vì hỏi toàn bộ hồ sơ ngay khi người dùng bắt đầu.
+**Progressive collection** gathers data incrementally when a branch triggers, rather than demanding an entire profile at start.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng bắt đầu checkout] --> B[Chọn hình thức nhận]
-    B --> C{Pickup hay Delivery?}
-    C -->|Pickup| D[Chỉ chọn pickupPointRef]
-    C -->|Delivery| E[Hỏi deliveryAddress đủ để giao]
-    E --> F{Địa chỉ có cần thông tin bổ sung?}
-    F -->|Không| G[Không hỏi apartmentUnit]
-    F -->|Có| H[Hỏi thông tin bổ sung cần thiết]
-    D --> I[Server xác minh và lưu subset]
+    A[User starts checkout] --> B[Choose fulfillment mode]
+    B --> C{Pickup or Delivery?}
+    C -->|Pickup| D[Select pickupPointRef only]
+    C -->|Delivery| E[Ask deliveryAddress sufficient to deliver]
+    E --> F{Does address need extra details?}
+    F -->|No| G[Do not ask apartmentUnit]
+    F -->|Yes| H[Ask needed extra details]
+    D --> I[Server validates and persists subset]
     G --> I
     H --> I
-    I --> J[Phát event theo recipient/purpose]
+    I --> J[Emit events per recipient/purpose]
 ~~~
 
-### 8.1. Điều kiện phải kiểm tra ở server
+### 8.1. Conditions must be checked server-side
 
-Ẩn deliveryAddress ở UI khi chọn Pickup không đủ nếu API vẫn nhận giá trị do client tự gửi. Server phải kiểm tra **fulfillmentMode và trạng thái workflow** từ nguồn đáng tin; nếu payload chứa trường ngoài nhánh, **từ chối hoặc loại bỏ trước khi xử lý/ghi log theo contract đã duyệt**.
+Hiding `deliveryAddress` in the UI on Pickup fails if the API still accepts client-submitted values. The server must check **`fulfillmentMode` and workflow state** from trusted state; if payloads carry out-of-branch fields, **reject or strip before processing/logging per approved contract**.
 
-### 8.2. Khi conditional collection không phù hợp
+### 8.2. When conditional collection is inappropriate
 
-Một bước xác minh hoặc thông tin liên hệ an toàn có thể cần được lấy sớm để tránh mất khả năng phục vụ trong tình huống khẩn cấp. Cần đánh giá:
+Verification steps or safety contacts may need early capture to preserve service in emergencies. Evaluate:
 
-- nguy cơ khi thiếu trường ở thời điểm quan trọng;
-- tác động đối với người cần hỗ trợ;
-- đường dự phòng;
-- khả năng truy cập nếu offline;
-- cách chỉ giữ hoặc công bố thông tin trong phạm vi thiết yếu.
+- risk if a critical field is absent at a vital moment;
+- impact on users needing assistance;
+- fallback paths;
+- offline availability;
+- how to store or disclose only essential scope.
 
-Mục tiêu là **thu đúng lúc, đúng lượng**, không phải trì hoãn mọi trường trong mọi bối cảnh.
+The goal is **collecting at the right time and amount**, not blindly delaying every field everywhere.
 
-## 9. Default của hợp đồng API: Allowlist trước, mở rộng sau
+## 9. API contract defaults: allowlist first, expand deliberately
 
-API nên **định nghĩa rõ tập field được phép nhận** cho từng operation, thay vì nhận một map hoặc entity chứa mọi giá trị có thể được client gửi.
+APIs should **explicitly define allowed fields** per operation instead of accepting arbitrary maps or entities.
 
-Ví dụ request trong nhánh pickup:
+Pickup branch request example:
 
 ~~~json
 {
@@ -261,7 +261,7 @@ Ví dụ request trong nhánh pickup:
 }
 ~~~
 
-Nhánh delivery:
+Delivery branch request:
 
 ~~~json
 {
@@ -274,23 +274,23 @@ Nhánh delivery:
 }
 ~~~
 
-Không nên cho client gửi thêm **birthDate, fullCustomerProfile, marketingOptIn hay paymentDetails** vào operation chỉ chọn phương thức nhận đơn. Những thông tin này, nếu có use case hợp lệ riêng, phải nằm trong contract và review của luồng đó.
+Never let clients send `birthDate`, `fullCustomerProfile`, `marketingOptIn`, or `paymentDetails` to an endpoint meant solely to select fulfillment mode. Any valid separate use case belongs in its own reviewed contract.
 
-### 9.1. Unknown fields: reject hay strip?
+### 9.1. Unknown fields: reject or strip?
 
-Hai chiến lược có thể được chấp nhận nếu thực thi đúng ranh giới:
+Either strategy is acceptable when enforced consistently at the boundary:
 
-| Chiến lược | Khi phù hợp | Điểm kiểm soát |
-| --- | --- | --- |
-| **Reject unknown fields** | API có contract rõ, cần phát hiện client gửi thừa | Không phản chiếu raw value trong lỗi |
-| **Strip at ingress** | Cần tương thích có kiểm soát với client cũ | Loại trước business logic/logging, ghi metadata tối thiểu |
-| **Accept arbitrary fields** | Không thích hợp làm default cho dữ liệu nhạy cảm | Dễ tạo shadow schema và bản sao ngoài kiểm kê |
+| Strategy | When suitable | Control point |
+|---|---|---|
+| **Reject unknown fields** | Clear API contracts needing to catch over-sending clients | Never echo raw values in error messages |
+| **Strip at ingress** | Controlled backward compatibility with older clients | Strip before business logic/logging; log minimal metadata |
+| **Accept arbitrary fields** | Unsuitable as a default for sensitive data | Creates shadow schemas and uninventoried copies |
 
-Không dùng dữ liệu “được client gửi thêm” làm nguồn mới trong database mà chưa có mục đích/owner. **Khả năng nhận JSON tùy ý là năng lực kỹ thuật, không phải sự phê duyệt dữ liệu.**
+Never treat “extra client-sent fields” as a new database source without purpose and ownership. **Ability to parse arbitrary JSON is a technical capability, not data approval.**
 
-## 10. JSON Schema: Xác minh required theo nhánh
+## 10. JSON Schema: enforcing branch-conditional requirements
 
-Ví dụ minh họa sử dụng JSON Schema Draft 2020-12:
+Illustrative JSON Schema Draft 2020-12:
 
 ~~~json
 {
@@ -340,19 +340,19 @@ Ví dụ minh họa sử dụng JSON Schema Draft 2020-12:
 }
 ~~~
 
-Tính **additionalProperties=false** chỉ có tác dụng tại object nơi nó được đặt; cần kiểm tra cả nested objects. Schema kiểm tra cấu trúc nhưng **không tự xác minh quyền của actor đối với orderRef, pickupPointRef, địa chỉ hay purpose**. Những điều kiện đó phải được xác minh ở backend.
+`additionalProperties=false` applies only to the object where declared; check nested objects too. Schema validation verifies structure, yet **cannot verify actor authority over `orderRef`, `pickupPointRef`, addresses, or purpose**. Enforce those in backend logic.
 
-### 10.1. Không để schema phình theo domain entity
+### 10.1. Prevent schemas from bloating with domain entities
 
-Một schema của **UserEntity** hoặc **OrderEntity** có thể chứa hàng chục trường vì nhiều use case. Schema đầu vào/đầu ra của từng endpoint nên chỉ chứa **field liên quan trực tiếp**. Khi bổ sung cột database, nó không tự xuất hiện trong request hoặc response của API hiện có.
+A `UserEntity` or `OrderEntity` schema may carry dozens of columns across use cases. Each endpoint’s input/output schemas must include **only directly relevant fields**. Adding a DB column must never auto-expose it in existing API requests or responses.
 
-## 11. Default trong Spring Boot: DTO tách khỏi entity
+## 11. Spring Boot defaults: separating DTOs from entities
 
-Trong ứng dụng Spring Boot, có thể dùng một **record/DTO hẹp** cho operation thay vì nhận entity JPA hoặc Map tùy ý. Mẫu dưới đây minh họa cấu trúc cơ bản:
+In Spring Boot, use **narrow records/DTOs** per operation rather than accepting JPA entities or generic Maps. Simplified structure:
 
 ~~~java
-// Ví dụ đơn giản; validation và authorization đầy đủ
-// cần được thực hiện trong service và cấu hình thực tế.
+// Simplified example; full validation and authorization
+// must be implemented in real services and configuration.
 public record DeliveryAddressInput(
     String regionCode,
     String streetDetail,
@@ -373,7 +373,7 @@ public record FulfillmentResult(
 ) {}
 ~~~
 
-Service nghiệp vụ:
+Business service:
 
 ~~~java
 public FulfillmentResult chooseFulfillment(
@@ -399,18 +399,18 @@ public FulfillmentResult chooseFulfillment(
         throw new BadRequestException("Unsupported mode");
     }
 
-    // Không return toàn OrderEntity/CustomerEntity.
+    // Never return the full OrderEntity or CustomerEntity.
     return new FulfillmentResult(
         order.ref(), input.fulfillmentMode(), "ACCEPTED"
     );
 }
 ~~~
 
-Các kiểu và hàm kiểm tra như **AuthenticatedActor, orders, requireAllowed** chỉ là minh họa, chưa phải ví dụ có thể biên dịch độc lập. Nhiệm vụ thực tế phải có xác thực, phân quyền, kiểm tra trạng thái đơn, xử lý concurrency và kiểm thử.
+Types and helpers like `AuthenticatedActor`, `orders`, and `requireAllowed` are illustrative, not standalone compilable code. Real implementations need authentication, authorization, order-state checks, concurrency handling, and tests.
 
-### 11.1. Cấu hình không nhận unknown property
+### 11.1. Rejecting unknown properties in config
 
-Tùy Jackson và cấu hình framework, việc nhận thuộc tính JSON ngoài DTO có thể bị bỏ qua. Một cấu hình Spring Boot minh họa để yêu cầu báo lỗi khi deserialization gặp unknown property:
+Depending on Jackson and framework defaults, unknown JSON properties may be silently ignored. An illustrative Spring Boot setting to fail deserialization on unknown properties:
 
 ~~~yaml
 spring:
@@ -419,40 +419,40 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Phải xác minh property được phiên bản framework đang sử dụng hỗ trợ và kiểm thử thực tế. Nếu ứng dụng dùng mapper tùy chỉnh, request wrapper hoặc thư viện binding khác, cần kiểm tra các đường đó riêng. **Bảo vệ từ cấu hình deserializer không thay thế field allowlist khi tạo response/event/export.**
+Verify support in your exact framework version and test thoroughly. If the app uses custom mappers, request wrappers, or alternate binding libraries, check those paths separately. **Deserializer protection never replaces field allowlists when building responses, events, or exports.**
 
-### 11.2. Mass assignment và over-posting
+### 11.2. Mass assignment and over-posting
 
-Nếu API nhận trực tiếp entity như **CustomerEntity**, client có thể gửi field không nên tự sửa: **role, clearance, verified, tenantId, privacySetting, marketingScope**. Ngăn bằng DTO chỉ chứa field được phép cho operation, mapping có allowlist và authorization trên những field nhạy cảm.
+If an API binds directly to entities like `CustomerEntity`, clients can inject fields they shouldn’t alter: `role`, `clearance`, `verified`, `tenantId`, `privacySetting`, `marketingScope`. Prevent this via operation-specific DTOs, allowlisted mapping, and field-level authorization.
 
-Không cần tin giá trị **purposeApproved=true** hay **fieldClassification=Public** từ client. Các thuộc tính chính sách phải đến từ registry và workflow đáng tin.
+Never trust client-sent `purposeApproved=true` or `fieldClassification=Public`. Policy attributes must come from trusted registries and workflows.
 
-## 12. Missing, null, empty, false và default value
+## 12. Missing, null, empty, false, and default values
 
-Mặc định ở tầng dữ liệu dễ tạo sai nghĩa khi không phân biệt **vắng mặt** với **giá trị thực sự được gửi**.
+Data-layer defaults distort meaning when **absence** is confused with **explicitly submitted values**.
 
-| Trạng thái | Ví dụ | Có thể mang nghĩa |
-| --- | --- | --- |
-| Missing key | Không có trường marketingOptIn | Chưa được hỏi hoặc không có tín hiệu mới |
-| Explicit null | "deliveryNote": null | Có thể là xóa giá trị trong PATCH nếu contract quy định |
-| Empty string | "deliveryNote": "" | Người dùng để trống; cần chuẩn hóa theo nghiệp vụ |
-| Whitespace-only | "deliveryNote": "   " | Có thể phải coi là không có nội dung hữu ích |
-| False | "marketingOptIn": false | Giá trị từ chối, không giống không được hỏi |
-| Zero | "itemCount": 0 | Giá trị số; không tự là missing |
-| Default ở database | Trường được DB tự gán | Không chứng minh người dùng đã cung cấp |
-| Existing stored value | Giá trị còn từ phiên bản cũ | Không tự được tái dùng cho mọi purpose |
+| State | Example | Possible meaning |
+|---|---|---|
+| Missing key | `marketingOptIn` absent | Never asked or no new signal |
+| Explicit null | `"deliveryNote": null` | May signify clearing value in `PATCH` if contract defines it |
+| Empty string | `"deliveryNote": ""` | User left blank; normalize per business rules |
+| Whitespace-only | `"deliveryNote": "   "` | Likely treat as no meaningful content |
+| False | `"marketingOptIn": false` | Explicit refusal—distinct from unasked |
+| Zero | `"itemCount": 0` | Numeric value—never treat as missing |
+| Database default | Column auto-filled by DB | Does not prove user supplied it |
+| Existing stored value | Value remaining from prior version | Not auto-reusable for every purpose |
 
-### 12.1. Tránh logic truthiness
+### 12.1. Avoid truthiness checks
 
-Không dùng một phép kiểm tra kiểu **if(value)** để phân biệt người dùng đã cung cấp thông tin chưa: **false** và **0** là những giá trị hợp lệ. Với update, phải kiểm tra **sự hiện diện của key** và ngữ nghĩa của chính operation.
+Never use `if (value)` to check whether a user supplied input: `false` and `0` are valid values. On updates, check **key presence** and operation semantics.
 
-### 12.2. POST, PUT và PATCH không giống nhau
+### 12.2. POST, PUT, and PATCH behave differently
 
-- **POST tạo mới:** field không có trong request thường không nên tự được lưu bằng giá trị giả.
-- **PUT thay thế toàn phần:** có thể áp nghĩa “representation hoàn chỉnh”; contract phải định nghĩa rõ những field nào thuộc representation đó.
-- **PATCH cập nhật một phần:** field missing thường không thay đổi; explicit null có thể biểu thị xóa nếu đã được xác định trong contract.
+- **`POST` create:** omitted fields should not be persisted with fabricated values.
+- **`PUT` full replace:** may represent “complete representation”; contracts must specify which fields belong.
+- **`PATCH` partial update:** missing fields stay unchanged; explicit `null` may mean deletion if specified by contract.
 
-Ví dụ giả mã:
+Pseudocode:
 
 ~~~text
 if patchBody does not contain "deliveryNote":
@@ -463,49 +463,49 @@ else:
     validate_need_length_and_type()
     update_only_that_field()
 
-# Không log nguyên giá trị khi validation thất bại.
-# Không để null/missing tự chuyển thành "unknown" trong DB.
+# Never log raw values on validation failure.
+# Never convert null/missing into "unknown" strings in DB.
 ~~~
 
-Một hành vi tự xóa dữ liệu cần kiểm tra quyền và nghĩa vụ giữ phù hợp; không được tự suy rằng mọi giá trị null đều là yêu cầu xóa có thể thực hiện ngay.
+Auto-deleting data must verify permissions and retention duties; never assume every `null` equals an immediately executable erasure request.
 
-## 13. Database default: Không tạo dữ liệu giả hoặc giữ thừa
+## 13. Database defaults: do not fabricate data or hoard columns
 
-Một cột **NOT NULL** hoặc **DEFAULT** trong database có thể vô tình ép service tạo giá trị không có thật:
+`NOT NULL` or `DEFAULT` constraints can pressure services into inventing fake data:
 
-- Để đáp ứng cột ngày sinh không null, backend ghi ngày giả.
-- Field liên hệ thứ hai mặc định copy từ số chính.
-- Cờ **consent=true** được set khi chưa có sự kiện tương ứng.
-- Một thuộc tính không còn dùng vẫn tồn tại qua các lần migrate.
-- Một cột JSON mở rộng lưu mọi field client gửi dù không có owner.
+- Filling a dummy date to satisfy non-null `birth_date`.
+- Copying primary phone into secondary phone by default.
+- Setting `consent=true` by default before any user action.
+- Keeping retired columns across migrations.
+- Creating catch-all JSON columns storing every client-sent field without ownership.
 
-### 13.1. Default phù hợp với ý nghĩa
+### 13.1. Semantically sound defaults
 
-**Default giá trị nghiệp vụ** chỉ nên dùng khi có ý nghĩa rõ, không làm sai sự thật và không chuyển đổi “chưa biết” thành “đã được xác minh”. Ví dụ, trạng thái kỹ thuật của một job mới có thể được khởi tạo **PENDING** theo workflow; nhưng **đồng ý cho một mục đích** không được tự coi là đã có chỉ nhờ một giá trị DB default.
+**Business defaults** belong only where meaningful, truthful, and never turning “unknown” into “verified.” For instance, a new job’s technical status may initialize to `PENDING`; **consent for a purpose** must never be treated as granted via a DB default.
 
-### 13.2. Nullable không có nghĩa tự động là tốt
+### 13.2. Nullable is not automatically good
 
-Một cột nullable cho phép lưu thiếu, nhưng không trả lời **field có thật sự cần giữ không**. Ngược lại, một cột required hợp lệ có thể cần NOT NULL để bảo đảm toàn vẹn. Điều quan trọng là **schema phản ánh chính xác necessity của một workflow và nguồn dữ liệu**.
+Nullable columns allow omitting values, yet do not answer **whether the field belongs at all**. Conversely, valid required fields may warrant `NOT NULL` for integrity. What matters is **schemas accurately reflecting workflow necessity and provenance**.
 
-### 13.3. Đừng dùng SELECT * trong đường tối thiểu
+### 13.3. Ban `SELECT *` on minimal paths
 
-Khi chỉ cần mã đơn và trạng thái, truy vấn nên chủ động chọn cột:
+When only order ref and status are needed, explicitly select columns:
 
 ~~~sql
--- Minh họa: quyền tenant/record phải được xác minh.
+-- Illustrative: tenant/record permissions must be verified.
 SELECT order_ref, status, delivery_window
 FROM orders
 WHERE tenant_id = :trusted_tenant_id
   AND order_ref = :approved_order_ref;
 ~~~
 
-Một service có thể đọc nguyên entity rồi trả DTO ít field, nhưng raw data đã đi qua vùng nhớ, serializer/debugger hoặc interceptor. **Projection càng sớm càng giảm diện tích dữ liệu phải bảo vệ**, dù vẫn cần kiểm soát database và service account.
+A service might load a full entity and return a slim DTO, yet raw data still entered memory, serializers/debuggers, and interceptors. **Projecting as early as possible shrinks the protected surface**, alongside DB and service-account controls.
 
-## 14. Privacy-by-default ở API response và GraphQL
+## 14. Privacy-by-default in API responses and GraphQL
 
-Một lỗi phổ biến: API request chỉ thu dữ liệu tối thiểu, nhưng **response mặc định trả nhiều dữ liệu hơn người nhận cần**.
+A frequent flaw: intake APIs minimize collection, while **responses return far more data than recipients need**.
 
-Ví dụ response dùng cho màn hình status:
+Example status-screen response:
 
 ~~~json
 {
@@ -515,81 +515,81 @@ Ví dụ response dùng cho màn hình status:
 }
 ~~~
 
-Không tự đưa **recipientPhone, fullAddress, paymentMethod, freeTextNote, identityDocumentRef** vào response vì chúng tồn tại trong OrderEntity.
+Never include `recipientPhone`, `fullAddress`, `paymentMethod`, `freeTextNote`, or `identityDocumentRef` simply because `OrderEntity` has them.
 
-### 14.1. Field-level và row-level authorization
+### 14.1. Field-level and row-level authorization
 
-- **Record/row:** actor được xem đơn nào, thuộc tenant và assignment nào?
-- **Field:** trong bản ghi được phép, actor có thể xem trường nào, ở dạng raw, masked hay aggregate?
-- **Action:** read_summary khác read_raw, export hay share_external.
-- **Purpose:** thao tác gắn với nhiệm vụ nào được duyệt?
+- **Record/row:** which orders, tenants, and assignments may the actor view?
+- **Field:** within an authorized record, which fields may the actor see—raw, masked, or aggregated?
+- **Action:** `read_summary` differs from `read_raw`, `export`, or `share_external`.
+- **Purpose:** which approved task justifies the operation?
 
-Một người có quyền xem một record không nhất thiết được xem **mọi field** trong record đó. Một người có quyền xem field Confidential ở một vụ việc không tự có quyền xuất **mọi record Confidential**.
+Permission to view a record does not entitle viewing **every field** on it. Permission to read a Confidential field on one case does not grant exporting **all Confidential records**.
 
-### 14.2. GraphQL không tự giảm quyền
+### 14.2. GraphQL does not automatically minimize access
 
-GraphQL cho client chọn field, nhưng **không vì client yêu cầu mà resolver được phép trả**. Thực hiện authorization ở field/record resolver, quản trị depth/complexity/batching và không để introspection hay schema evolution tạo đường lấy trường nhạy cảm trái policy.
+GraphQL lets clients pick fields, yet **resolvers must not return fields merely because requested**. Enforce authorization inside field/record resolvers, control depth/complexity/batching, and prevent introspection or schema growth from opening unauthorized paths.
 
-## 15. Default masking và phản hồi ít dữ liệu
+## 15. Default masking and low-data responses
 
-Nếu người dùng chỉ cần **nhận biết một tài khoản**, có thể hiển thị masked email/phone, mã tham chiếu hoặc trạng thái. Không nên gửi raw value tới browser rồi dùng CSS để che; trình duyệt vẫn nhận nội dung qua network.
+When users only need to **recognize an account**, display masked email/phone, reference IDs, or statuses. Never ship raw values to browsers and mask with CSS; network traffic still carries plaintext.
 
-| Người nhận | Nhu cầu có thể có | Default đầu ra minh họa |
-| --- | --- | --- |
-| Support được phân công | Xác nhận đúng đơn | orderRef, status, số liên hệ đã che |
-| Shipping đang thực hiện chuyến | Liên hệ người nhận | Contact relay hoặc raw giới hạn khi cần |
-| Analytics | Đếm số đơn theo vùng | Aggregate và regionCode |
-| Notification | Biết cần gửi trạng thái | notificationRef, status |
-| SRE | Chẩn đoán lỗi | Correlation ID, error type |
-| QA | Kiểm thử hợp đồng | Synthetic fixtures |
-| Bên nhận chứng từ hợp lệ | Tài liệu đúng phạm vi | Bản chứng từ cần, đã review redaction |
+| Recipient | Likely need | Illustrative default output |
+|---|---|---|
+| Assigned Support | Confirm right order | `orderRef`, status, masked contact number |
+| Active Shipping | Contact recipient | Contact relay or bounded raw number when needed |
+| Analytics | Count orders per region | Aggregates and `regionCode` |
+| Notification | Know status notification needed | `notificationRef`, status |
+| SRE | Diagnose failures | Correlation ID, error type |
+| QA | Test contracts | Synthetic fixtures |
+| Authorized document recipient | Exact scoped document | Needed document copy, redaction reviewed |
 
-**Masking không có nghĩa là đã ẩn danh**. Vài ký tự cuối, mã tham chiếu hoặc cờ trạng thái vẫn có thể liên kết đến cá nhân. Phải quản trị nhãn và quyền dựa trên nội dung dẫn xuất thực tế.
+**Masking is not anonymization.** Trailing digits, reference IDs, or status flags can still link back to individuals. Govern labels and permissions based on actual derived contents.
 
-## 16. Event, queue và webhook: Default chỉ phát trường cần
+## 16. Events, queues, and webhooks: emit only needed fields by default
 
-Event thường được thiết kế để tái sử dụng; nếu producer phát nguyên domain object, các subscriber có thể nhận thông tin ngoài nhiệm vụ.
+Events are often designed for reuse; if producers broadcast full domain objects, subscribers receive out-of-scope details.
 
 ~~~mermaid
 flowchart LR
-    A[(Order DB có nhãn)] --> B[Order Service]
+    A[(Labeled Order DB)] --> B[Order Service]
     B --> C[OrderStatusChanged: ref + status]
     B --> D[DeliveryAssigned: scoped refs]
     B --> E[RegionSummary: aggregate]
     C --> F[Notification Service]
     D --> G[Assigned Shipping]
     E --> H[Analytics]
-    B --> I[Audit chỉ metadata]
+    B --> I[Metadata-only Audit]
 ~~~
 
-### 16.1. Đừng chuyển toàn bộ raw payload cho consumer tự bỏ
+### 16.1. Never ship full raw payloads for consumers to strip
 
-Nếu event gửi full address/phone rồi Notification Service xóa hai field trước khi lưu, dữ liệu vẫn đã đi qua broker, retry, DLQ và trace. **Tối thiểu hóa phải xảy ra trước egress**, tại producer hoặc một điểm được kiểm soát trước khi chia sẻ.
+If an event sends full address/phone and Notification Service drops them before saving, the data already crossed brokers, retries, DLQs, and traces. **Minimization must happen before egress**, at the producer or a controlled pre-sharing boundary.
 
-### 16.2. Default khi thêm subscriber mới
+### 16.2. Defaults when adding new subscribers
 
-Một subscriber mới **không tự được quyền xem mọi topic**, nhất là backlog event có dữ liệu theo policy cũ. Cần review recipient, purpose, schema, topic retention, replay, nhóm consumer và nơi lưu mới.
+New subscribers **do not automatically inherit access to every topic**, especially historical backlogs recorded under older policies. Review recipient, purpose, schema, topic retention, replays, consumer groups, and destination storage.
 
-### 16.3. File/attachments trong event
+### 16.3. Files/attachments in events
 
-Không nhét file ảnh, PDF hoặc OCR text vào message chỉ để giảm số lần gọi API nếu consumer không cần nội dung. Có thể dùng **documentRef và đường truy cập có phân quyền, có thời hạn**, đánh giá khả năng hoạt động offline khi cần.
+Do not stuff images, PDFs, or OCR text into messages just to avoid API calls if consumers don’t need the content. Use **`documentRef` and time-bounded authorized retrieval paths**, evaluating offline needs when applicable.
 
-## 17. Default log, trace, APM và telemetry
+## 17. Default logs, traces, APM, and telemetry
 
-Một hệ thống có form tối giản vẫn có thể làm lộ dữ liệu nếu gateway hoặc logger **ghi nguyên request/response body theo mặc định**.
+A system with minimal forms still leaks data if gateways or loggers **capture raw request/response bodies by default**.
 
-Các điểm thường bị bỏ quên:
+Commonly missed points:
 
-- Reverse proxy/gateway bật body capture.
-- Exception handler in request DTO hoặc entity.
-- Logging interceptor ghi JSON trước validation.
-- APM lưu query string, HTTP headers hoặc span attributes có PII.
-- Retry job và DLQ lưu bản copy raw event.
-- Metrics labels dùng email, số điện thoại hoặc token người dùng.
-- Debugging đính kèm payload production vào ticket.
-- CI artifact hoặc screenshot lưu dữ liệu người dùng thật.
+- Reverse proxies/gateways with body capture enabled.
+- Exception handlers printing request DTOs or entities.
+- Logging interceptors dumping JSON before validation.
+- APM recording query strings, HTTP headers, or span attributes with PII.
+- Retry jobs and DLQs storing raw event copies.
+- Metric labels carrying emails, phone numbers, or user tokens.
+- Debugging pasting production payloads into tickets.
+- CI artifacts or screenshots saving real user data.
 
-### 17.1. Audit tối thiểu nhưng đủ giải trình
+### 17.1. Minimal yet accountable audits
 
 ~~~json
 {
@@ -602,107 +602,107 @@ Các điểm thường bị bỏ quên:
 }
 ~~~
 
-Đừng echo raw field value hoặc toàn request trong lỗi. Ngay cả orderRef/correlationRef cũng có thể liên kết tới hồ sơ, nên audit có quyền, purpose và retention riêng.
+Never echo raw field values or entire requests in errors. Because `orderRef`/`correlationRef` can still link to records, audits need dedicated access controls, purposes, and retention.
 
-### 17.2. Telemetry chỉ đo điều cần đo
+### 17.2. Telemetry measures only what needs measuring
 
-Nếu muốn biết người dùng có bỏ qua trường optional hay không, có thể dùng **bộ đếm tổng hợp** hoặc sự kiện metadata được đánh giá. Không gửi **giá trị của field** vào analytics chỉ để đo tỷ lệ điền. Khi đo lường tạo lịch sử cá nhân, cần xem lại mục đích và tính cần thiết của bản thân telemetry.
+To see if users skip optional fields, use **aggregated counters** or evaluated metadata events. Never send **field values** into analytics just to measure completion rates. When measurement builds individual histories, review telemetry’s own purpose and necessity.
 
-## 18. Retention mặc định không phải “giữ đến khi cần”
+## 18. Default retention is not “keep until needed”
 
-Tập field tối thiểu còn phải có **thời gian giữ tối thiểu phù hợp nhiệm vụ**. Một trường cần ở bước giao hàng có thể hết mục đích trước bản ghi giao dịch được lưu theo nghĩa vụ riêng.
+Minimal field sets also require **task-appropriate minimum lifespans**. A field needed for delivery may finish its purpose long before transaction records governed by separate retention duties.
 
-| Bản sao | Mục đích | Default cần xem xét |
-| --- | --- | --- |
-| Dữ liệu nghiệp vụ trong DB | Hoàn thành và chứng minh nhiệm vụ | Lifecycle theo loại hồ sơ và nghĩa vụ đã duyệt |
-| Field optional | Tiện ích cho một workflow | Kết thúc cùng mục đích, không tự kéo dài theo toàn profile |
-| Session/cache | Xử lý request hoặc trạng thái tạm | TTL và invalidation rõ |
-| Temporary upload | OCR/xác minh | Cleanup khi hoàn tất, hủy hoặc lỗi |
-| Event/DLQ | Truyền và retry | TTL, không giữ raw thừa |
-| Audit/log | An ninh và chẩn đoán | Metadata tối thiểu, lịch riêng |
-| Export/email | Cung cấp bản sao cho recipient | Recipient, hạn dùng và quyền tải riêng |
-| Backup/object version | Phục hồi hệ thống | Lịch backup, ngăn dữ liệu đã hết hạn bị dùng lại |
-| Test/CI | Xác minh phần mềm | Synthetic data, cleanup artifacts |
-| External provider | Dịch vụ được phê duyệt | Purpose, onward sharing, retention và điều kiện kết thúc |
+| Copy | Purpose | Default to consider |
+|---|---|---|
+| Business data in DB | Complete and evidence tasks | Lifecycle per record class and approved obligations |
+| Optional fields | Convenience for one workflow | End with purpose; never auto-extend with full profile |
+| Sessions/caches | Request handling or temp state | Explicit TTLs and invalidation |
+| Temporary uploads | OCR/verification | Cleanup on completion, cancellation, or error |
+| Events/DLQs | Delivery and retries | TTLs; no excess raw retention |
+| Audits/logs | Security and diagnostics | Minimal metadata, separate schedule |
+| Exports/emails | Deliver copies to recipients | Recipient bounds, expiry, separate download rights |
+| Backups/object versions | System recovery | Backup schedule; prevent expired data reuse |
+| Test/CI | Software verification | Synthetic data, artifact cleanup |
+| External providers | Approved services | Purpose, onward sharing, retention, exit rules |
 
-Không đặt số ngày giả định là nghĩa vụ pháp lý chung. Việc xác định thời hạn phụ thuộc purpose, loại tài sản, nghĩa vụ hoặc ngoại lệ đã được xác minh.
+Never state hypothetical day counts as universal legal mandates. Retention depends on purpose, asset type, obligations, and verified exceptions.
 
-### 18.1. Default “không thu thêm” khi chưa rõ thời hạn
+### 18.1. Default “do not collect more” when retention is unclear
 
-Nếu một field mới chưa xác định được mục đích, owner và retention, không nên mở đường thu mới chỉ vì database còn dung lượng. Một quyết định **Needs review** là trạng thái quản trị có ý nghĩa; đừng biến thành **Keep indefinitely**.
+If a new field lacks purpose, owner, and retention, never open intake just because disk space exists. `Needs review` is an actionable governance state—never turn it into `Keep indefinitely`.
 
-## 19. Default trong backup, restore và nonproduction
+## 19. Defaults in backups, restores, and non-production
 
-### 19.1. Backup
+### 19.1. Backups
 
-Backup cần để khôi phục có thể chứa dữ liệu có nhãn nhạy cảm. Privacy by default không nhất thiết loại bỏ backup cần cho tính sẵn sàng, nhưng đòi hỏi:
+Recovery backups may hold sensitively labeled data. Privacy by default does not eliminate backups needed for availability, yet requires:
 
-- quyền truy cập backup hạn chế theo nhiệm vụ;
-- không dùng backup như nguồn phân tích, test hoặc export chung;
-- vòng đời, versioning và restore đã được xét;
-- sau restore, quyền, nhãn, trạng thái xóa/hạn chế xử lý được đối soát;
-- không phát lại file export hoặc dữ liệu đã hết hạn chỉ vì nó xuất hiện trong snapshot cũ.
+- role-restricted backup access;
+- never using backups as general analytics, test, or export sources;
+- documented lifecycles, versioning, and restore procedures;
+- post-restore reconciliation of permissions, labels, and deletion/restriction states;
+- never re-sending old exports or expired data merely because they sat in a snapshot.
 
-### 19.2. Dev, staging và QA
+### 19.2. Dev, staging, and QA
 
-Mặc định **synthetic/test fixtures** với trường và tình huống tương đương, không tự copy dữ liệu production sang test. Nếu một ngoại lệ hợp lệ đòi dùng dữ liệu thật, phải có owner, purpose, giảm dữ liệu, quyền, log, thời hạn và cleanup theo chính sách riêng. Nhãn **test_only** không tự biến bản copy production thành dữ liệu giả.
+Default to **synthetic/test fixtures** matching schema and edge cases, rather than auto-copying production into test. When valid exceptions require real data, enforce owners, purposes, data reduction, access controls, logging limits, expiry, and cleanup per dedicated policy. Labeling something `test_only` does not sanitize a production copy.
 
-### 19.3. Dữ liệu đã xóa vẫn có thể tồn tại ở bản sao
+### 19.3. Deleted data may survive in copies
 
-Xóa field trong DB chính không tự xóa cache, export, event cũ, backup, provider hay file người dùng đã tải. Phải định nghĩa **phạm vi xóa, ngoại lệ và trạng thái xử lý từng bản sao**, tránh hứa “xóa toàn bộ ngay lập tức” khi chưa có bằng chứng.
+Removing a field from the primary DB does not automatically purge caches, exports, old events, backups, providers, or user-downloaded files. Define **deletion scope, exceptions, and per-copy status** rather than promising “instant total erasure” unverified.
 
-## 20. Trường free text và file upload: Default có mức rủi ro khác
+## 20. Free-text fields and file uploads: defaults with different risk
 
-Một text box **“Ghi chú khác”** có thể nhận thông tin thẻ, sức khỏe, giấy tờ định danh hoặc dữ liệu của bên thứ ba mà schema không dự đoán được. Một file upload “không bắt buộc” có thể chứa khuôn mặt, chữ ký, QR, EXIF GPS, thumbnail và text OCR.
+An “Additional notes” text box can capture card numbers, health details, IDs, or third-party data never anticipated by schemas. An “optional” upload can contain faces, signatures, QR codes, EXIF GPS, thumbnails, and OCR text.
 
-### 20.1. Default an toàn cho free text
+### 20.1. Safe defaults for free text
 
-- Ưu tiên **tùy chọn có cấu trúc** nếu đáp ứng được nghiệp vụ.
-- Chỉ mở text tự do ở task thực sự cần.
-- Giới hạn độ dài, người nhận và thời hạn.
-- Hướng dẫn không nhập dữ liệu không liên quan.
-- Kiểm tra classification ở mức phù hợp, thừa nhận sai số scanner.
-- Không tự gửi raw note vào event, log, analytics hoặc AI provider.
-- Không dùng text tự do như nguồn huấn luyện sản phẩm khác khi chưa đánh giá.
+- Prefer **structured choices** whenever business needs allow.
+- Enable free text only on tasks genuinely needing it.
+- Cap length, recipients, and lifespan.
+- Instruct users not to enter unrelated data.
+- Classify appropriately, acknowledging scanner error rates.
+- Never forward raw notes to events, logs, analytics, or AI providers automatically.
+- Never use free text to train unrelated models without separate evaluation.
 
-### 20.2. Default cho file upload và OCR
+### 20.2. Defaults for file uploads and OCR
 
-- Không yêu cầu ảnh giấy tờ chỉ vì “có thể hữu ích”.
-- Nếu có bước cần tài liệu, làm rõ **loại tài liệu, vùng cần xem, người nhận và thời gian giữ**.
-- Xem liệu kết quả xác minh hoặc thuộc tính ít dữ liệu hơn có đủ cho consumer không.
-- Nếu crop/redact, kiểm chứng pixel, lớp text, annotation và metadata.
-- Quản lý ảnh nguồn, bản crop, OCR text, preview, embedding, cache và provider logs như các tài sản/bản sao riêng.
-- Không cho client chỉ che bằng CSS rồi tải raw image/PDF xuống.
+- Never demand ID photos “just in case.”
+- When documents are needed, clarify **document type, visible region needed, recipients, and retention**.
+- Check whether a verification outcome or lower-data attribute satisfies consumers.
+- When cropping/redacting, verify pixels, text layers, annotations, and metadata.
+- Govern source images, crops, OCR text, previews, embeddings, caches, and provider logs as distinct assets/copies.
+- Never let clients mask via CSS while downloading raw images/PDFs underneath.
 
-**Không tìm thấy dữ liệu nhạy cảm trong OCR không chứng minh file Public.** Độ bao phủ ảnh, chữ viết tay và yếu tố phi văn bản phải được review.
+**Finding no sensitive text via OCR does not prove a file is Public.** Inspect image coverage, handwriting, and non-textual elements.
 
-## 21. Field-level default và quyền theo nhãn
+## 21. Field-level defaults and label-based access
 
-Một nguyên tắc privacy by default hữu ích là **quyền đọc một tài sản không tự mở quyền xem mọi field**.
+A helpful privacy-by-default rule: **permission to read an asset does not grant viewing every field**.
 
-Ví dụ:
+Example:
 
-| Vai trò/tác vụ | Dữ liệu được trả mặc định | Khi nào có thể xem raw |
-| --- | --- | --- |
-| Support xử lý trạng thái | orderRef, status, masked phone nếu cần | Chỉ nếu task riêng yêu cầu và có quyền |
-| Shipping đang giao | Thông tin cần cho đơn được giao | Trong workflow, theo quan hệ và thời gian |
-| Operations analytics | Chỉ báo cáo aggregate | Không mặc định cần raw customer fields |
-| SRE | Mã lỗi, traceRef, service status | Không đọc raw body chỉ để debug |
-| Data reviewer | Metadata, nhãn, evidence refs | Raw sample chỉ trong viewer và quyền được duyệt |
-| QA | Dữ liệu giả | Không tự dùng production |
-| External document recipient | Bản tài liệu đúng phạm vi | Theo yêu cầu/chính sách riêng |
+| Role / task | Default returned data | When raw view may apply |
+|---|---|---|
+| Support checking status | `orderRef`, status, masked phone if needed | Only if separate task requires it with authorization |
+| Active Shipping | Info needed for assigned order | Within workflow, scoped by relation and time |
+| Operations analytics | Aggregated reports only | No raw customer fields by default |
+| SRE | Error codes, `traceRef`, service status | Never read raw bodies merely to debug |
+| Data reviewer | Metadata, labels, evidence refs | Raw samples only inside authorized viewer/permissions |
+| QA | Synthetic data | No real production data by default |
+| External document recipient | Exact scoped document | Per dedicated request/policy |
 
-### 21.1. Default-deny trong authorization không đồng nghĩa “không thể phục vụ”
+### 21.1. Default-deny in authorization does not mean “cannot serve”
 
-Nếu policy thiếu nhãn hoặc PDP không truy cập được PIP, không nên **mở quyền raw** vì tiện. Nhưng một chức năng liên quan an toàn có thể cần đường xử lý khẩn cấp được phê duyệt và giám sát. Cần **break-glass có giới hạn, xác thực, mục đích, thời hạn và audit**, không để client tự bật cờ emergency.
+If policies lack labels or the PDP cannot reach the PIP, never **fall back to raw access** for convenience. Yet safety-critical operations may need approved, monitored emergency paths. Build **bounded, authenticated, purpose-scoped, time-limited, audited break-glass**, never letting clients toggle an emergency flag.
 
-### 21.2. Không hợp nhất danh sách người nhận khi conflict
+### 21.2. Never merge recipient lists on conflict
 
-Nếu hai policy khác nhau về recipient hoặc purpose, không chọn hợp nhất toàn bộ danh sách để giảm lỗi tích hợp. Phải review nguồn và phạm vi. Nếu classification có thứ tự trong cùng taxonomy mâu thuẫn, có thể áp mức bảo vệ tạm chặt hơn nhưng **không coi đó là quyết định phê duyệt cuối**.
+If two policies disagree on recipients or purposes, never union both lists just to avoid integration errors. Review sources and scopes. If conflicting labels exist within one ordered taxonomy, apply the stricter protection temporarily **without treating it as final approval**.
 
-## 22. Policy-as-code: Mặc định ít field
+## 22. Policy-as-code: minimal fields by default
 
-Pseudo YAML dưới đây là **đặc tả nguyên tắc**, không phải cú pháp sẵn có của một policy engine.
+The pseudo YAML below is a **principle specification**, not native syntax for any specific policy engine.
 
 ~~~yaml
 policy_id: privacy_default_minimum_fields
@@ -749,13 +749,13 @@ governance:
   require_runtime_reverification: true
 ~~~
 
-### 22.1. Những giới hạn của pseudo policy
+### 22.1. Limits of pseudo policies
 
-Các danh sách field cần **định nghĩa nested paths** rõ (ví dụ deliveryAddress.apartmentUnit) trong engine thật. Policy phải kết nối với DTO, schema validation, API, DB projection, event producer, logger và lifecycle. **Chỉ tạo YAML không làm backend tự thực thi.**
+Real engines must specify **exact nested paths** (e.g., `deliveryAddress.apartmentUnit`). Policies must integrate with DTOs, schema validation, APIs, DB projections, event producers, loggers, and lifecycles. **Writing YAML alone does not make backends enforce anything.**
 
-Không có quy tắc phổ quát rằng mọi chức năng đều phải bật/tắt bằng consent. Khi cấu hình một mục đích thứ cấp, phải tham chiếu điều kiện xử lý phù hợp với trường hợp cụ thể.
+No universal rule says every feature toggles via consent. When configuring secondary purposes, reference processing conditions appropriate to that specific case.
 
-## 23. Giả mã enforcement tại điểm thu và điểm chia sẻ
+## 23. Enforcement pseudocode at intake and sharing boundaries
 
 ~~~text
 function processTaskRequest(actorToken, taskRef, requestBody):
@@ -798,140 +798,140 @@ function processTaskRequest(actorToken, taskRef, requestBody):
     auditMetadataOnly(actor, workflow, policy, result)
     return output
 
-# Phải xử lý nested fields, null/missing, concurrency,
-# request-body logging ở ingress và lỗi từ các provider.
+# Must handle nested fields, null/missing, concurrency,
+# ingress request-body logging, and provider failures.
 ~~~
 
-### 23.1. Quy tắc quan trọng: Giảm trước khi xử lý
+### 23.1. Golden rule: minimize before processing
 
-Nếu middleware ghi toàn body **trước** khi bước project/validate chạy, dữ liệu thừa đã bị thu vào log. Vì vậy cấu hình logging ở ingress, reverse proxy, APM và error handlers là một phần của privacy by default, không thể giao tất cả cho service layer.
+If middleware logs full request bodies **before** projection/validation runs, excess data already entered logs. Logging configuration at ingress, reverse proxies, APM, and error handlers is therefore part of privacy by default—not something left solely to the service layer.
 
-### 23.2. Không coi không có field là không có dữ liệu
+### 23.2. Absent input does not mean absent data
 
-Một field bị bỏ trong request vẫn có thể được service **suy ra, lấy từ profile khác, gán mặc định hoặc tái sử dụng từ cache**. Phải kiểm tra code paths tạo dữ liệu mới và quyền truy cập các nguồn liên quan.
+A field omitted from a request may still be **inferred, pulled from another profile, defaulted, or reused from cache** by the service. Audit code paths generating data and permissions on connected sources.
 
-## 24. Chặn thay đổi mặc định khi phát triển tính năng
+## 24. Blocking default drift during feature development
 
-Một thay đổi có thể làm hệ thống thu thêm dữ liệu mà không ai sửa form:
+Changes can quietly expand collected data without anyone editing a form:
 
-- Thêm field vào entity rồi tự serialize ở API response.
-- Bật auto-collect request headers/query strings trong APM.
-- SDK analytics nâng phiên bản, tự thêm user properties.
-- Bật một feature flag dẫn tới field được prefill hoặc yêu cầu mới.
-- Dùng DTO mới chia sẻ nhiều operation hơn dự kiến.
-- Event schema thêm raw field cho mọi subscriber.
-- Thêm consumer vào topic chứa dữ liệu lịch sử.
-- Thay DB default từ null sang một giá trị nghiệp vụ gây suy diễn.
-- Chuyển dữ liệu thật sang staging để test một trường mới.
-- Worker export dùng SELECT * sau schema migration.
-- Dùng upload/AI provider khác với chính sách lưu mới.
+- Adding a field to an entity that auto-serializes into API responses.
+- Enabling auto-capture of request headers/query strings in APM.
+- Upgrading analytics SDKs that auto-collect extra user properties.
+- Flipping a feature flag that enables prefill or new requirements.
+- Sharing a new DTO across more operations than intended.
+- Adding raw fields to an event schema for all subscribers.
+- Subscribing a new consumer to a topic holding historical payloads.
+- Changing a DB default from null to an inference-causing business value.
+- Copying real data to staging to test a new field.
+- Export workers running `SELECT *` after schema migrations.
+- Switching upload/AI providers with differing retention policies.
 
-Vì vậy, **thay đổi schema, default UI, data contract, telemetry, recipient và retention** nên kích hoạt review, không chỉ những PR có nhãn “security”.
+Consequently, **changes to schemas, UI defaults, data contracts, telemetry, recipients, and retention** must trigger review—not only PRs tagged “security.”
 
-### 24.1. Review ở pull request
+### 24.1. Pull request reviews
 
-Một checklist PR nên yêu cầu trả lời:
+A PR checklist should answer:
 
-1. Field mới phục vụ mục đích và workflow nào?
-2. Có thể derive, giảm precision hoặc hoãn thu thập không?
-3. UI có làm field thành required hoặc prefilled mặc định?
-4. API có nhận field thừa hoặc serialize nguyên entity?
-5. Những người nhận và bản sao nào được thêm?
-6. Nơi lưu/retention/xóa thay đổi ra sao?
-7. Có ảnh hưởng tới consent, quyền người dùng hoặc ngoại lệ đã xác minh không?
-8. Test đã chứng minh field **không xuất hiện ngoài contract** chưa?
+1. Which purpose and workflow does the new field serve?
+2. Can it be derived, coarsened, or deferred?
+3. Does the UI make it required or prefilled by default?
+4. Does the API accept excess fields or serialize whole entities?
+5. Which new recipients and copies are introduced?
+6. How do storage, retention, and deletion change?
+7. Does it affect consent, user rights, or verified exceptions?
+8. Do tests prove the field **never leaks outside its contract**?
 
-Review phải có owner và evidence, không chỉ tick checkbox theo thói quen.
+Reviews require owners and evidence, not reflexive checkbox ticking.
 
-## 25. Kiểm thử privacy-by-default từ UI tới hệ thống phụ
+## 25. Testing privacy-by-default from UI to subsystems
 
-Một bộ test cần kiểm tra **trạng thái mặc định khi người dùng chưa cấu hình gì và khi field bị bỏ qua**.
+Test suites must verify **default states when users touch nothing and when optional fields are skipped**.
 
-| Test case | Kỳ vọng |
-| --- | --- |
-| Người mới mở form đăng ký | Chỉ trường cần cho purpose hiện tại |
-| Người dùng không điền optional field | Form và API hoàn tất nhiệm vụ hợp lệ |
-| Trường không cần bị ẩn ở UI | API vẫn từ chối hoặc loại trước xử lý |
-| Client gửi thêm birthDate trong checkout | Không lưu/phát ra ngoài, lỗi không echo giá trị |
-| Nhánh PICKUP nhận deliveryAddress | Không xử lý trường ngoài nhánh |
-| Nhánh DELIVERY thiếu address cần thiết | Validation chính xác nhưng không log raw body |
-| Optional boolean = false | Không bị coi là missing |
-| Optional numeric = 0 | Xử lý theo validation, không truthiness |
-| PATCH thiếu key | Không tự xóa giá trị đang tồn tại nếu contract quy định giữ |
-| PATCH explicit null | Thực thi ngữ nghĩa đã duyệt và kiểm tra quyền |
-| DB default cho trường nhạy cảm | Không tự tạo giá trị giả hoặc trạng thái đồng ý |
-| Role mới được tạo | Không tự có raw/bulk/export privileges |
-| Response cho notification | Không kèm phone, address, payment |
-| Event producer thêm field mới | Field không tự chảy vào mọi recipient |
-| Analytics SDK hoạt động | Không thu optional values không có mục đích |
-| Error handler và gateway | Không ghi raw request/response |
-| Free text ghi chú | Giới hạn độ dài/người nhận/log |
-| Ảnh đã che ở UI | Không để browser tải raw file trái quyền |
-| Job export | Không tự thêm column mới qua SELECT * |
-| Restore backup cũ | Không tái phát dữ liệu đã hết hạn hoặc bị hạn chế |
-| Staging/CI | Không dùng production snapshot mặc định |
-| Policy unknown/label conflict | Không tự coi Public và mở quyền |
-| Lựa chọn phụ bị tắt | Không xử lý mục đích phụ chỉ vì dữ liệu đã có |
-| Tính năng thiết yếu/khẩn cấp | Đường dự phòng được duyệt có kiểm soát và kiểm thử |
+| Test case | Expectation |
+|---|---|
+| New user opens registration form | Only fields needed for current purpose |
+| User skips optional fields | Form and API complete valid task cleanly |
+| Unneeded field hidden in UI | API still rejects or strips prior to processing |
+| Client injects `birthDate` in checkout | Never stored/emitted; errors never echo values |
+| `PICKUP` branch receives `deliveryAddress` | Out-of-branch field never processed |
+| `DELIVERY` branch misses required address | Accurate validation without logging raw body |
+| Optional boolean = `false` | Not treated as missing |
+| Optional numeric = `0` | Handled by validation, not truthiness |
+| `PATCH` omits key | Preserves existing value if contract specifies |
+| `PATCH` passes explicit `null` | Executes approved semantics and checks authority |
+| DB default on sensitive column | Never fabricates dummy values or consent states |
+| Newly created role | Lacks raw/bulk/export rights by default |
+| Notification response | Omits phone, address, payment |
+| Event producer adds new field | Never auto-flows to existing recipients |
+| Active analytics SDK | Captures no out-of-purpose optional values |
+| Error handlers and gateways | Log zero raw requests/responses |
+| Free-text notes | Enforces length, recipient, and log limits |
+| UI-masked images | Browser never downloads raw files out of scope |
+| Export jobs | Never pick up new columns via `SELECT *` |
+| Old backup restored | Does not resurface expired or restricted data |
+| Staging/CI | Uses no production snapshots by default |
+| Unknown policy / label conflict | Never treats as Public or opens access |
+| Secondary option off | Never executes secondary purpose merely because data exists |
+| Critical/emergency feature | Approved fallback path controlled and tested |
 
-### 25.1. Given–When–Then cho form mặc định
+### 25.1. Given–When–Then for default forms
 
 ~~~text
 Given:
-  - người dùng chọn PICKUP
-  - contract chỉ cho orderRef, fulfillmentMode, pickupPointRef
+  - user selects PICKUP
+  - contract allows only orderRef, fulfillmentMode, pickupPointRef
 When:
-  - client gửi thêm deliveryAddress và birthDate
+  - client also sends deliveryAddress and birthDate
 Then:
-  - server không lưu hoặc chuyển hai field thừa
-  - policy từ chối hoặc loại theo contract đã duyệt
-  - logger, event, trace và audit không chứa raw values
-  - client không được mở rộng schema bằng trường tự khai
+  - server neither persists nor forwards the two extra fields
+  - policy rejects or strips per approved contract
+  - loggers, events, traces, and audits hold zero raw values
+  - client cannot expand schema via self-asserted fields
 
 Given:
-  - người dùng để trống deliveryNote trong nhánh DELIVERY
+  - user leaves deliveryNote blank in DELIVERY branch
 When:
-  - checkout hoàn tất
+  - checkout completes
 Then:
-  - không có note giả tự được điền
-  - API không bắt người dùng nhập bổ sung ngoài nhu cầu
-  - không có note ở event nhận bởi analytics
+  - no dummy note is fabricated
+  - API does not force unnecessary input
+  - no note appears in analytics events
 
 Given:
-  - service notification chỉ được nhận trạng thái
-  - OrderEntity vừa thêm trường healthNote
+  - notification service is allowed status only
+  - OrderEntity adds healthNote column
 When:
-  - OrderStatusChanged được phát
+  - OrderStatusChanged is emitted
 Then:
-  - notification payload không tự có healthNote
-  - thay đổi ngoài allowlist phải qua review contract
+  - notification payload excludes healthNote
+  - additions outside allowlist require contract review
 ~~~
 
-### 25.2. Test cả đường lỗi và middleware
+### 25.2. Test error paths and middleware too
 
-Một unit test cho DTO chưa đủ. Cần kiểm tra ingress logging, serializer, database writes, event payload, queue/DLQ, APM, file tạm, export, error response và backup/test fixtures. **Dữ liệu giả có pattern đặc trưng** giúp phát hiện rò rỉ trong môi trường kiểm thử mà không dùng PII thật.
+Unit-testing a DTO is insufficient. Inspect ingress logging, serializers, DB writes, event payloads, queues/DLQs, APM, temp files, exports, error responses, and backup/test fixtures. **Distinctive synthetic patterns** spot leaks in test environments without using real PII.
 
-## 26. Kiểm thử tính cần thiết chứ không chỉ kỹ thuật
+## 26. Testing necessity, not just technical syntax
 
-Một hệ thống có thể hoàn toàn tuân theo schema nhưng schema lại chứa trường không cần. Vì thế cần kiểm thử **lý do tồn tại của field**.
+A system can strictly follow a schema while the schema itself holds unneeded fields. Therefore, test **why each field exists**.
 
-### 26.1. Những câu hỏi để phản biện necessity
+### 26.1. Questions challenging necessity
 
-- Có chức năng cụ thể đã được triển khai dùng trường này chưa?
-- Người dùng bỏ qua field thì kết quả chính có thất bại thật không?
-- Có cách đo ít dữ liệu hơn thay vì nhận giá trị gốc không?
-- Có phụ thuộc kỹ thuật nào khiến field bị xem là required dù nghiệp vụ không cần?
-- Dữ liệu có được thu chỉ vì “để dùng cho AI/analytics sau này” không?
-- Nếu field thuộc nhóm nhạy cảm, hậu quả khi sai hoặc lộ có vượt nhu cầu không?
-- Người nhận nào thực sự cần field, thời gian bao lâu?
-- Có khả năng sửa một mô hình dữ liệu rộng thành nhiều contract nhỏ không?
-- Có phục vụ các nhóm người dùng có nhu cầu đặc biệt hoặc liên quan an toàn không?
+- Does an already-implemented feature genuinely consume this field?
+- If users skip it, does the core outcome truly fail?
+- Can a lower-data measurement replace raw values?
+- Does a technical dependency falsely mark a field required despite no business need?
+- Was data collected merely “for future AI/analytics”?
+- For sensitive fields, do error/leak consequences outweigh value?
+- Which recipients truly need the field, and for how long?
+- Can one wide data model split into smaller contracts?
+- Does it serve special accessibility or safety-critical user groups?
 
-Một trường **ít được sử dụng** chưa chắc không cần; có thể cực kỳ quan trọng trong một tình huống hiếm. Mặt khác, **tỷ lệ điền cao** không chứng minh tính cần thiết nếu UI đặt field nổi bật hoặc autofill.
+A **rarely used** field is not automatically unneeded; it may be vital in rare emergencies. Conversely, a **high fill rate** does not prove necessity if the UI highlights or autofills it.
 
-### 26.2. Đánh giá quyết định theo bằng chứng
+### 26.2. Evidence-based review decisions
 
-Kết quả review có thể là:
+Review outcomes may be:
 
 ~~~text
 KEEP_REQUIRED
@@ -943,130 +943,130 @@ REMOVE_FROM_EGRESS
 NEEDS_EVIDENCE_OR_SPECIALIST_REVIEW
 ~~~
 
-Các trạng thái này là quyết định governance. Chúng cần chỉ tới **asset, workflow, purpose, owner và policy version**, tránh một nhãn “optional” không có ngữ cảnh.
+These are governance decisions. Link them to **asset, workflow, purpose, owner, and policy version**, avoiding context-free “optional” tags.
 
-## 27. Metrics: Đo hiệu quả default mà không tạo thêm dữ liệu
+## 27. Metrics: measuring default effectiveness without collecting extra data
 
-| Metric | Câu hỏi giải đáp | Cần thận trọng |
-| --- | --- | --- |
-| Số field mặc định ở từng workflow | Form/API có phình rộng không? | Đếm field không đo đầy đủ rủi ro |
-| Số field không có purpose/owner | Có khoảng trống governance không? | Metadata đủ chưa chứng minh thực thi |
-| Tỷ lệ tác vụ hoàn tất khi bỏ optional | Optional có thật sự optional không? | Phải tách nhóm trường hợp đặc thù |
-| Số field raw đã thay bằng status/aggregate | Có giảm độ chi tiết không? | Kiểm tra dẫn xuất có thể tái nhận diện |
-| Tỷ lệ request bị chặn unknown fields | Có client gửi dữ liệu ngoài contract không? | Không log giá trị thừa để đo |
-| Số response/event chứa field ngoài allowlist | Có drift khi schema đổi không? | Phụ thuộc độ bao phủ giám sát |
-| Số telemetry properties có PII | Analytics có thu ngoài mục đích? | Cần kiểm tra SDK thực tế |
-| Số bản sao test/backup quá hạn | Có tuân theo lifecycle không? | Không thể suy từ DB chính |
-| Số quyền raw/export cấp mặc định | Mức độ tối thiểu quyền có hiệu lực? | Phải xem relationship và thời gian |
-| Kết quả kiểm thử khi field missing | Hệ thống chịu được thiếu trường? | Không thay kiểm tra nhu cầu nghiệp vụ |
-| Số thay đổi field được review | Có kiểm soát thay đổi? | Tránh review hình thức |
-| Số ngoại lệ còn mở | Những trường hợp chưa rõ căn cứ? | Theo dõi owner, hạn xem lại |
+| Metric | Question answered | Caveat |
+|---|---|---|
+| Default field count per workflow | Are forms/APIs bloating? | Counting fields alone does not capture risk |
+| Fields lacking purpose/owner | Where are governance gaps? | Complete metadata doesn’t prove runtime enforcement |
+| Task completion rate skipping optionals | Are optionals truly optional? | Segment special edge cases separately |
+| Raw fields replaced by status/aggregates | Is granularity shrinking? | Check derived outputs for re-identification |
+| Requests blocked for unknown fields | Are clients over-sending? | Never log raw rejected values to count |
+| Responses/events leaking unlisted fields | Is schema change causing drift? | Depends on monitoring coverage |
+| Telemetry properties holding PII | Is analytics drifting out of purpose? | Inspect live SDK traffic |
+| Overdue test/backup copies | Are lifecycles honored? | Cannot be inferred from primary DB alone |
+| Default-granted raw/export privileges | Is least privilege holding? | Consider relationships and duration |
+| Test pass rate with missing fields | Can the system tolerate omissions? | Does not replace business-need review |
+| % of field changes reviewed | Is change governance active? | Avoid rubber-stamp reviews |
+| Open exceptions | Where are bases still unclear? | Track owners and review dates |
 
-Không nên tối ưu bằng cách **xóa nhiều field nhất** nếu làm giảm tính đúng, khả năng tiếp cận hoặc an toàn. Đo **dữ liệu không cần đã được loại** và **nhiệm vụ hợp lệ vẫn hoàn thành**.
+Never optimize by **deleting the most fields** if doing so harms accuracy, accessibility, or safety. Measure **unneeded data eliminated** alongside **valid tasks succeeding**.
 
-### 27.1. Một metric cũng là hoạt động xử lý dữ liệu
+### 27.1. Metrics themselves are data processing
 
-Nếu muốn đo tỷ lệ bỏ qua ngày sinh, tránh ghi chính ngày sinh vào analytics. Nếu cần phân tích theo nhóm người dùng, xét xem nhóm có quá nhỏ hoặc có thể liên kết tới cá nhân không. **Telemetry phải tuân cùng nguyên tắc minimization**.
+To measure how often users skip birth date, never send the actual birth date to analytics. When segmenting by cohorts, check for tiny groups or personal linkability. **Telemetry must obey the same minimization rules.**
 
-## 28. Trường hợp ngoại lệ, legacy và migration
+## 28. Exceptions, legacy fields, and migrations
 
-Nhiều hệ thống đã có các trường thừa từ trước. Đổi default cần lộ trình, không chỉ sửa placeholder.
+Many systems carry legacy excess fields. Switching defaults needs a roadmap, not just editing UI placeholders.
 
-1. Lập inventory field và các đường thu/đọc/lưu/chia sẻ.
-2. Xác định trường không còn purpose hoặc chỉ cần ở nhánh cụ thể.
-3. Ghi quyết định của owner và đánh giá nghĩa vụ/ngoại lệ cho dữ liệu đã có.
-4. Xóa câu hỏi khỏi UI hoặc chuyển sang progressive collection.
-5. Cập nhật API contracts, deserializer, DTO, validation và service.
-6. Chặn client cũ/webhook/import tiếp tục ghi field.
-7. Sửa event, export, log, analytics, dashboard và provider integrations.
-8. Đối soát database, cache, index, file, backup và staging.
-9. Xử lý dữ liệu lịch sử theo lifecycle và điều kiện được duyệt; không DROP COLUMN mù quáng.
-10. Kiểm chứng hành vi với schema version cũ và mới, rollback và restore.
-11. Theo dõi những luồng còn dùng field để quyết định migration tiếp.
-12. Chỉ đóng finding khi **hệ thống không còn thu/phát field sai** trong phạm vi đã kiểm tra.
+1. Inventory fields and all collection, read, storage, and sharing paths.
+2. Identify fields lacking purpose or needed only on specific branches.
+3. Record owner decisions and evaluate obligations/exceptions for existing data.
+4. Remove prompts from UI or convert to progressive collection.
+5. Update API contracts, deserializers, DTOs, validation, and services.
+6. Block legacy clients, webhooks, and importers from writing retired fields.
+7. Update events, exports, logs, analytics, dashboards, and vendor integrations.
+8. Reconcile databases, caches, indexes, files, backups, and staging.
+9. Handle historical data under approved lifecycles and conditions—never `DROP COLUMN` blindly.
+10. Verify behavior across old and new schema versions, rollbacks, and restores.
+11. Monitor remaining consumers to guide follow-up migrations.
+12. Close findings only when **no invalid collection or emission persists** within tested scope.
 
 ### 28.1. Legacy clients
 
-Một app mobile phiên bản cũ có thể tiếp tục gửi field đã bị loại khỏi UI mới. Policy nên xác định **reject hoặc strip có kiểm soát**, tương thích phiên bản trong thời gian có hạn nếu thực sự cần, và kế hoạch kết thúc. Không để “backward compatibility” biến thành quyền thu dữ liệu vô thời hạn.
+Older mobile apps may continue sending fields dropped from newer UIs. Policies must define **rejection or controlled stripping**, time-bounded backward compatibility if genuinely needed, and deprecation plans. Never let “backward compatibility” become an eternal license to overcollect.
 
-### 28.2. Khả năng phục hồi khi thay đổi default
+### 28.2. Resilience when changing defaults
 
-Với một field có ảnh hưởng hoạt động thiết yếu, rollout có thể cần monitor, canary hoặc đường dự phòng. Nếu buộc giữ một dữ liệu cho tình huống đặc thù, hãy **tách điều kiện và owner**, không để nó lại thành required toàn bộ người dùng.
+When changing defaults on critical workflows, roll out with monitoring, canaries, or fallbacks. If data must be kept for rare edge cases, **isolate the condition and owner** rather than making it universally required.
 
-## 29. Những sai lầm điển hình
+## 29. Typical mistakes
 
-**Sai lầm 1: “Optional nghĩa là mặc định riêng tư.”**  
-Một trường optional vẫn có thể không cần, được prefill hoặc tự gửi sang hệ thống khác.
+**Mistake 1: “Optional means private by default.”**  
+An optional field can still be unneeded, prefilled, or forwarded elsewhere automatically.
 
-**Sai lầm 2: “Ẩn ở UI là không thu.”**  
-API, middleware, SDK, webhook và client cũ vẫn có thể gửi field.
+**Mistake 2: “Hidden in UI means uncollected.”**  
+APIs, middleware, SDKs, webhooks, and legacy clients can still transmit it.
 
-**Sai lầm 3: “Có DB DEFAULT thì dữ liệu hợp lệ.”**  
-Giá trị mặc định có thể tạo một sự thật giả hoặc một tín hiệu đồng ý không có căn cứ.
+**Mistake 3: “DB DEFAULT makes data valid.”**  
+Defaults can fabricate false facts or baseless consent signals.
 
-**Sai lầm 4: “Null, missing, false và zero đều giống nhau.”**  
-Cách hiểu sai có thể tạo dữ liệu, xóa nhầm hoặc kích hoạt mục đích phụ.
+**Mistake 4: “Null, missing, false, and zero mean the same thing.”**  
+Misreading them fabricates records, deletes wrongly, or triggers secondary purposes.
 
-**Sai lầm 5: “Mask sau khi gửi vẫn an toàn.”**  
-Raw value đã đến browser/consumer và có thể bị sao chép ở các điểm trung gian.
+**Mistake 5: “Masking after transmission is safe.”**  
+Plaintext already reached browsers/consumers and intermediate logs/caches.
 
-**Sai lầm 6: “Đã mã hóa thì cứ thu đủ cho tương lai.”**  
-Mã hóa không chứng minh tính cần thiết hoặc hợp thức hóa purpose mới.
+**Mistake 6: “It’s encrypted, so collect everything for later.”**  
+Encryption neither proves necessity nor authorizes new purposes.
 
-**Sai lầm 7: “Role nội bộ được xem mọi field.”**  
-Vẫn phải có row, field, action, relationship và purpose phù hợp.
+**Mistake 7: “Internal roles can view all fields.”**  
+Row, field, action, relationship, and purpose limits still apply.
 
-**Sai lầm 8: “Khả năng xuất CSV đi kèm với quyền đọc.”**  
-Export tạo bản sao mới, người nhận và retention riêng.
+**Mistake 8: “CSV export rights come with read rights.”**  
+Exports create new copies, recipients, and lifecycles.
 
-**Sai lầm 9: “Một DTO dùng chung giúp nhất quán nên luôn tốt.”**  
-Có thể vô tình mở rộng field cho mọi use case khi schema thay đổi.
+**Mistake 9: “One shared DTO keeps things consistent so it’s always better.”**  
+Schema changes silently widen fields exposed to unrelated use cases.
 
-**Sai lầm 10: “Bỏ khỏi database chính là đã xóa mọi nơi.”**  
-Cache, event, provider, export, test, backup và file tải vẫn có thể tồn tại.
+**Mistake 10: “Removing from primary DB deletes everywhere.”**  
+Caches, events, providers, exports, tests, backups, and downloads persist.
 
-**Sai lầm 11: “Aggregate hoặc token đồng nghĩa Public.”**  
-Cần đánh giá khả năng liên kết và suy luận.
+**Mistake 11: “Aggregates or tokens automatically mean Public.”**  
+Linkability and inference still require assessment.
 
-**Sai lầm 12: “Cắt mọi thông tin nhạy cảm là bảo vệ người dùng.”**  
-Thiếu dữ liệu thiết yếu ở một tác vụ an toàn có thể gây hại; cần đánh giá tình huống và giải pháp có điều kiện.
+**Mistake 12: “Stripping all sensitive data protects users.”**  
+Removing vital info from safety-critical workflows causes harm; design conditional solutions carefully.
 
-## 30. Tình huống xuyên suốt: Thiết kế lại default cho ứng dụng bán hàng
+## 30. End-to-end scenario: redesigning defaults for a retail app
 
-Một nền tảng có chức năng **đăng ký, checkout, giao hàng, thông báo và báo cáo**. Bản hiện tại:
+A platform handles **registration, checkout, delivery, notifications, and reporting**. Current state:
 
-- Form đăng ký hỏi **fullName, email, phone, birthDate, gender, homeAddress** dù tính năng chính chưa dùng hết.
-- Trường **marketingUpdates** mặc định bật, và email giao dịch dùng chung danh sách với email chiến dịch.
-- Checkout yêu cầu **deliveryAddress** cho cả giao tận nơi lẫn nhận tại điểm.
-- Người dùng không nhập **secondaryPhone**, backend tự copy từ primaryPhone.
-- Trường **deliveryNote** không giới hạn độ dài.
-- API nhận trực tiếp CustomerEntity và trả lại toàn bộ object.
-- Event **OrderCreated** chứa raw profile, payment reference và free text cho Notification, Shipping và Analytics.
-- APM ghi raw request khi lỗi. Staging dùng bản snapshot production.
-- Một job export toàn bộ profile ra CSV cho dashboard nội bộ.
-- Retention của notes, cache, logs và chứng từ bị dùng chung một thời hạn.
-- Ảnh giấy tờ được gửi sang provider OCR ngay khi người dùng tải lên, kể cả khi chưa có bước xác minh được duyệt.
+- Registration asks `fullName`, `email`, `phone`, `birthDate`, `gender`, `homeAddress` even when unused by core features.
+- `marketingUpdates` defaults to on, sharing one list with transactional emails.
+- Checkout mandates `deliveryAddress` for both home delivery and store pickup.
+- When users skip `secondaryPhone`, backend copies `primaryPhone`.
+- `deliveryNote` has unlimited length.
+- APIs bind `CustomerEntity` directly and return full objects.
+- `OrderCreated` events carry raw profiles, payment refs, and free text to Notification, Shipping, and Analytics.
+- APM logs raw requests on errors; staging uses production snapshots.
+- A job exports full profiles to CSV for an internal dashboard.
+- Notes, caches, logs, and documents share one flat retention period.
+- ID photos are sent to an OCR vendor on upload even when no verification step is approved.
 
-### 30.1. Phân tích từng vấn đề
+### 30.1. Issue-by-issue analysis
 
-| Hiện trạng | Vấn đề privacy by default | Thiết kế lại |
-| --- | --- | --- |
-| Hỏi nhiều thông tin ở signup | Thu trước nhu cầu | Giảm field theo phương thức đăng ký được duyệt |
-| marketingUpdates bật sẵn | Mở mục đích phụ mặc định | Phân biệt purpose; cơ chế lựa chọn phù hợp điều kiện áp dụng |
-| DeliveryAddress luôn required | Không phân biệt workflow | Conditional cho DELIVERY, không thu ở PICKUP |
-| Copy secondaryPhone | Tạo giá trị giả | Không tạo field khi không có nhu cầu và nguồn hợp lệ |
-| Free text không giới hạn | Có thể thu nhiều dữ liệu nhạy cảm | Structured options, giới hạn, recipient/TTL |
-| CustomerEntity làm DTO | Over-posting và oversharing | DTO/projection riêng cho mỗi operation |
-| Full OrderCreated đến mọi consumer | Bản sao vượt mục đích | Event contracts theo từng recipient |
-| Raw APM logging | Thu ngầm dữ liệu vào observability | Metadata-only, tắt/cấu hình body capture |
-| CSV toàn bộ profile | Export ngoài phạm vi | Aggregate/report theo purpose, field/row allowlist |
-| Staging copy production | Bản sao mới thiếu kiểm soát | Synthetic data, ngoại lệ có kiểm tra nếu cần |
-| Chung retention | Giữ quá mức hoặc xóa sai hồ sơ | Lifecycle theo field/copy/purpose/nghĩa vụ |
-| OCR mọi ảnh | Chia sẻ và lưu file ngoài nhu cầu | Chỉ xử lý khi có bước xác minh, input tối thiểu |
+| Current state | Privacy-by-default flaw | Redesign |
+|---|---|---|
+| Asking extensive info at signup | Collects before need exists | Minimize fields per approved registration method |
+| `marketingUpdates` pre-enabled | Enables secondary purpose by default | Separate purposes; choice mechanism fit for applicable conditions |
+| `deliveryAddress` always required | Ignores workflow branch | Conditional on `DELIVERY`; uncollected on `PICKUP` |
+| Copying `secondaryPhone` | Fabricates fake data | Leave absent without valid need and source |
+| Unlimited free text | Captures excess sensitive info | Structured options, bounds, recipient/TTL controls |
+| `CustomerEntity` as DTO | Over-posting and oversharing | Operation-specific DTOs and projections |
+| Full `OrderCreated` to all consumers | Copies exceed purpose | Per-recipient event contracts |
+| Raw APM logging | Shadow collection in observability | Metadata-only; configure/disable body capture |
+| Full-profile CSV | Out-of-scope export | Purpose-fit aggregates/reports, field/row allowlists |
+| Staging copies prod | Uncontrolled copies | Synthetic data; reviewed exceptions if needed |
+| Uniform retention | Over-retains or mis-deletes | Lifecycles by field, copy, purpose, and obligations |
+| OCR on every photo | Out-of-need sharing and storage | Process only in verified step with minimal inputs |
 
-### 30.2. Mẫu contract tối thiểu
+### 30.2. Minimal contract examples
 
-**Signup** — một ví dụ khi kênh liên hệ đã được lựa chọn:
+**Signup** — when email contact channel is chosen:
 
 ~~~json
 {
@@ -1075,7 +1075,7 @@ Một nền tảng có chức năng **đăng ký, checkout, giao hàng, thông b
 }
 ~~~
 
-Ví dụ này không có birthDate, gender, homeAddress hoặc tài liệu định danh. Địa chỉ email là dữ liệu giả trong miền được dành cho ví dụ.
+Omits `birthDate`, `gender`, `homeAddress`, and ID documents. The email uses a synthetic example domain.
 
 **Checkout PICKUP**:
 
@@ -1122,102 +1122,101 @@ Ví dụ này không có birthDate, gender, homeAddress hoặc tài liệu đị
 }
 ~~~
 
-Từng mẫu chỉ hợp lệ nếu đúng workflow/recipient và quyền liên quan. Đối với nhóm nhỏ, aggregate có thể cần đánh giá khả năng nhận diện trước khi chia sẻ.
+Each sample is valid only for its matching workflow, recipient, and authorization. For small cohorts, aggregates still require identifiability evaluation before sharing.
 
-### 30.3. Bài toán nâng cao: Người giao hàng cần dữ liệu khi offline
+### 30.3. Advanced case: couriers needing offline data
 
-Giảm chia sẻ không có nghĩa cấm mọi local cache. Một người giao hàng có thể cần địa điểm và kênh liên lạc của **các đơn đã được giao**, ngay cả khi mất kết nối. Thiết kế cần:
+Minimizing sharing does not ban all local caching. A courier may need destinations and contact channels for **assigned orders** even offline. Design controls:
 
-- giới hạn đơn theo assignment hiện tại;
-- chỉ cache đúng field phục vụ chuyến;
-- bảo vệ dữ liệu trên thiết bị theo mô hình rủi ro;
-- không lưu payment method hoặc hồ sơ khách ngoài nhiệm vụ;
-- TTL/cleanup khi kết thúc chuyến hoặc đổi ca;
-- tránh raw data trong crash logs, debug telemetry và file export;
-- quy trình xử lý thiết bị thất lạc hoặc assignment bị thu hồi;
-- phương án an toàn khi cần xử lý một nhiệm vụ thiết yếu mà mạng không sẵn.
+- scope orders strictly to current assignments;
+- cache only fields required for the route;
+- protect on-device storage per threat model;
+- exclude payment methods and unrelated customer histories;
+- enforce TTL/cleanup at shift end or reassignment;
+- exclude raw data from crash logs, debug telemetry, and exports;
+- define workflows for lost devices or revoked assignments;
+- provide safe fallbacks for essential tasks without connectivity.
 
-Đây là **minimization theo ngữ cảnh**, không phải cắt giảm mù quáng.
+This is **contextual minimization**, not blind cutting.
 
-### 30.4. Kế hoạch chuyển đổi
+### 30.4. Transition plan
 
-1. **Inventory** toàn bộ field và bản sao; phân loại nhạy cảm và ghi rõ purpose.
-2. Định nghĩa các trạng thái Required/Optional/Conditional/Derived/Do not collect theo task.
-3. Review riêng signup, pickup, delivery, notification, shipping và analytics.
-4. Sửa UI, microcopy, validation, feature defaults và prefill.
-5. Tách DTO/JSON Schema; chặn mass assignment và unknown fields.
-6. Tạo projection/server-side masking theo actor, row, field và purpose.
-7. Tách event schema theo recipient; không serialize nguyên entity.
-8. Giảm logging/APM và sửa các đường lỗi đã ghi raw payload.
-9. Giảm export, thu hẹp người nhận, bảo vệ file và signed URL nếu có.
-10. Dùng synthetic fixtures trong CI/staging.
-11. Xác minh vòng đời DB/cache/event/log/backup/OCR/export, xử lý dữ liệu lịch sử theo policy.
-12. Kiểm thử end-to-end, theo dõi số field và bản sao còn vượt scope.
-13. Ghi owner, version, quyết định và trigger review lại.
+1. **Inventory** all fields and copies; classify sensitivity and record purposes.
+2. Assign Required/Optional/Conditional/Derived/Do not collect per task.
+3. Review signup, pickup, delivery, notification, shipping, and analytics separately.
+4. Fix UIs, microcopy, validation, defaults, and prefill.
+5. Split DTOs/JSON Schemas; block mass assignment and unknown fields.
+6. Build server-side projections/masking by actor, row, field, and purpose.
+7. Split event schemas per recipient; never serialize raw entities.
+8. Trim logging/APM and fix error paths dumping payloads.
+9. Shrink exports, narrow recipients, protect files and signed URLs.
+10. Switch CI/staging to synthetic fixtures.
+11. Verify lifecycles across DB/cache/events/logs/backups/OCR/exports; handle historical data per policy.
+12. Test end-to-end and track remaining out-of-scope fields and copies.
+13. Record owners, versions, decisions, and review triggers.
 
-### 30.5. Tiêu chí nghiệm thu
+### 30.5. Acceptance criteria
 
-- Trên form mặc định chỉ xuất hiện field phục vụ tác vụ tương ứng.
-- Người dùng có thể bỏ qua optional fields mà vẫn hoàn thành nhiệm vụ chính.
-- Server không nhận/lưu field ngoài contract hoặc nhánh workflow.
-- Không có giá trị giả tự sinh cho optional personal fields.
-- Default của mục đích thứ cấp tuân thủ điều kiện xử lý và lựa chọn phù hợp.
-- API/event/export không rò trường mới khi entity/schema thay đổi.
-- Mỗi recipient nhận đúng subset; raw values không xuất hiện trong log và APM.
-- Retention và deletion áp đúng bản sao, có ngoại lệ được duyệt nếu cần.
-- Các quyền raw/export/bulk không được cấp rộng mặc định.
-- Tính năng cần dữ liệu trong trường hợp đặc thù hoặc an toàn vẫn hoạt động theo thiết kế có điều kiện.
-- Kết quả review có bằng chứng runtime và phạm vi chưa kiểm tra rõ ràng.
+- Default forms display only fields serving the active task.
+- Users can skip optional fields and still complete core tasks.
+- Server rejects or strips out-of-contract or out-of-branch fields.
+- No fabricated dummy values generated for omitted personal fields.
+- Secondary-purpose defaults respect processing conditions and proper choices.
+- APIs/events/exports do not leak new fields when entities/schemas change.
+- Recipients receive exact subsets; raw values stay out of logs and APM.
+- Retention and deletion cover copies, with approved exceptions where needed.
+- Raw/export/bulk permissions are never granted broadly by default.
+- Special or safety-critical features remain operational under conditional design.
+- Review outcomes include runtime evidence and clear unexamined-scope notes.
 
-### 30.6. Câu hỏi tự kiểm tra
+### 30.6. Self-check questions
 
-1. Khác biệt giữa privacy by design và privacy by default là gì?
-2. Vì sao một field ghi Optional vẫn có thể vi phạm nguyên tắc tối thiểu?
-3. Lớp nào có thể tự thu thêm dữ liệu dù UI không hiển thị trường?
-4. Khi nào nên dùng conditionally required thay required?
-5. Tại sao prefill thông tin nhạy cảm có thể tăng rủi ro?
-6. Vì sao **false**, **0**, **null** và **missing** không đồng nghĩa?
-7. Cột DB DEFAULT có thể tạo tín hiệu đồng ý sai như thế nào?
-8. Vì sao DTO hẹp và field projection có giá trị hơn trả nguyên entity?
-9. Một event ít field nhưng gửi toàn bộ khách hàng có chắc tối thiểu không?
-10. Vì sao chỉ xóa field khỏi database nguồn chưa kết thúc vòng đời dữ liệu?
-11. Khi nào một lựa chọn mục đích phụ không nên bật sẵn?
-12. Làm sao chứng minh default tối thiểu qua log, event, test và backup?
-13. Tại sao một chức năng an toàn cần dữ liệu hiếm không nên bị loại chỉ vì ít người dùng?
-14. Cần kiểm tra gì khi schema hoặc analytics SDK thay đổi?
+1. How do privacy by design and privacy by default differ?
+2. Why can a field labeled Optional still violate minimization?
+3. Which layers can auto-collect extra data even when the UI hides a field?
+4. When should conditionally required be used instead of required?
+5. Why can prefilling sensitive info elevate risk?
+6. Why are `false`, `0`, `null`, and missing not equivalent?
+7. How can a DB `DEFAULT` fabricate a false consent signal?
+8. Why are narrow DTOs and field projections better than returning full entities?
+9. Is an event with few fields guaranteed minimal if sent for every customer?
+10. Why does deleting a field from the primary DB not end its lifecycle?
+11. When must a secondary-purpose option never be pre-enabled?
+12. How do you prove minimal defaults across logs, events, tests, and backups?
+13. Why shouldn’t a safety-critical field used rarely be removed solely for low usage?
+14. What must be checked when schemas or analytics SDKs update?
 
-## 31. Checklist thiết kế Default field tối thiểu
+## 31. Minimal default fields design checklist
 
-Trước khi chấp thuận một flow mới hoặc thay đổi default, kiểm tra:
+Before approving a new flow or default change, verify:
 
-- **Purpose:** Nhiệm vụ có mục đích cụ thể, owner và điều kiện xử lý phù hợp.
-- **Necessity:** Mỗi field có lý do; đã thử status/reference/aggregate/coarse thay raw.
-- **Workflow:** Required, Conditional, Optional, Derived và Do not collect được phân biệt.
-- **UI default:** Không hỏi trước, không prefill thừa, không thúc ép optional.
-- **Purpose phụ:** Không tự bật thêm xử lý ngoài mục đích chính; đánh giá cơ chế lựa chọn.
-- **API ingress:** Chỉ nhận allowlist, kiểm soát unknown và nested fields.
-- **Value semantics:** Phân biệt missing/null/false/zero/default khi create/update.
-- **DTO:** Không dùng entity quá rộng cho request/response.
-- **Database:** Không tạo giá trị giả hoặc lưu cột không còn nhu cầu.
-- **Labels:** Category/classification, provenance và conflict được xem xét.
-- **Access:** Role, tenant, case, action và field/row authorization tại server.
-- **Response:** Không trả thông tin ngoài nhu cầu recipient.
-- **Event:** Producer giảm field trước egress; subscriber mới được review.
-- **Files:** PDF/ảnh OCR/redaction đúng, CSV/XLSX không chứa nội dung ẩn thừa.
-- **Logs:** Gateway, middleware, APM và errors không tự ghi raw payload.
-- **Analytics:** Metrics ít dữ liệu, không dùng personal values làm labels.
-- **Nonproduction:** Synthetic fixtures, không copy production mặc định.
-- **Retention:** Từng field và bản sao có vòng đời, ngoại lệ nếu phù hợp.
-- **Deletion:** Có quy trình cho cache/export/provider/backup và trạng thái sau restore.
-- **Changes:** Schema, flags, SDK, recipient, purpose mới kích hoạt review.
-- **Testing:** Có test default khi không thao tác, thiếu field, gửi thừa, lỗi, replay.
-- **Evidence:** Có policy version, quyết định owner và bằng chứng runtime.
+- **Purpose:** task has a specific purpose, owner, and fitting processing conditions.
+- **Necessity:** every field has justification; status/reference/aggregate/coarsened options tried first.
+- **Workflow:** Required, Conditional, Optional, Derived, and Do not collect separated.
+- **UI defaults:** no premature prompts, excess prefill, or coerced optionals.
+- **Secondary purposes:** never auto-enabled beyond primary purpose; choice mechanisms assessed.
+- **API ingress:** allowlists enforced; unknown and nested fields controlled.
+- **Value semantics:** missing/null/false/zero/defaults distinguished on create and update.
+- **DTOs:** no broad entities used for requests or responses.
+- **Database:** no fabricated dummy values or retired columns kept needlessly.
+- **Labels:** categories/classifications, provenance, and conflicts evaluated.
+- **Access:** server-side role, tenant, case, action, and field/row authorization.
+- **Responses:** never return info beyond recipient need.
+- **Events:** producers minimize before egress; new subscribers reviewed.
+- **Files:** PDF/image OCR/redaction accurate; CSV/XLSX free of hidden excess data.
+- **Logs:** gateways, middleware, APM, and errors never auto-dump raw payloads.
+- **Analytics:** minimal metrics; no personal values in labels.
+- **Non-production:** synthetic fixtures; no default production copies.
+- **Retention:** per-field and per-copy lifecycles, plus exceptions where warranted.
+- **Deletion:** workflows cover caches, exports, providers, backups, and post-restore states.
+- **Changes:** new schemas, flags, SDKs, recipients, and purposes trigger reviews.
+- **Testing:** default untouched states, missing fields, extra fields, errors, and replays tested.
+- **Evidence:** policy versions, owner decisions, and runtime proof recorded.
 
-## 32. Tổng kết
+## 32. Summary
 
-**Default field tối thiểu** biến Privacy by Design thành một tiêu chí có thể triển khai và kiểm chứng: trong trạng thái bình thường, hệ thống **chỉ hỏi, nhận, tạo, lưu, trả và chia sẻ những thuộc tính cần thiết cho nhiệm vụ và mục đích đã được xác định**. Những gì chỉ cần ở một nhánh phải được kích hoạt có điều kiện; những gì có thể thay bằng trạng thái, mã tham chiếu hoặc số liệu tổng hợp không cần mặc định sao chép giá trị gốc.
+**Minimal default fields** turns Privacy by Design into an implementable, testable bar: under normal defaults, the system **prompts, accepts, generates, stores, returns, and shares only attributes essential to the defined task and purpose**. Branch-specific fields activate conditionally; what can be represented by statuses, reference IDs, or aggregates avoids copying raw values by default.
 
-Chuỗi thực hành là **xác định purpose → rà soát field necessity → chọn default UI và hành vi API tối thiểu → dùng DTO/schema/projection có allowlist → thực thi quyền theo field/record/recipient → giảm event/log/export → quản trị retention, xóa, backup, test → kiểm thử và xem xét lại khi thay đổi**.
+The practical chain runs: **define purpose → review field necessity → pick minimal UI defaults and API behavior → enforce allowlisted DTOs/schemas/projections → enforce field/record/recipient permissions → minimize events/logs/exports → govern retention, deletion, backups, and tests → verify and re-review on change**.
 
-Kết quả mong muốn không chỉ là một form gọn gàng, mà là một hệ thống có **mặc định bảo vệ quyền riêng tư ở mọi tầng dữ liệu**, phục vụ đủ các tác vụ hợp lệ nhưng không âm thầm tích lũy hoặc lan truyền thông tin ngoài nhu cầu, với bằng chứng thực thi và vòng đời rõ ràng.
-
+The target outcome is not just a tidy form, but a system delivering **privacy-protective defaults across every data tier**, supporting legitimate tasks smoothly without silently accumulating or spreading excess data—backed by concrete enforcement evidence and clear lifecycles.

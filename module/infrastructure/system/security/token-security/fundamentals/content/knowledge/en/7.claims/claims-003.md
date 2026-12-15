@@ -1,18 +1,18 @@
-# Subject và định danh principal
+# Subject and Principal Identification
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **subject (sub)** là gì, vì sao một định danh trong token không tự chứng minh quyền truy cập và không nhất thiết đại diện cho người dùng.
-- Phân biệt **subject**, **principal**, **user/account**, **client**, **actor** và **tenant** trong hệ thống OAuth 2.0/OpenID Connect (OIDC).
-- Nhận diện sự cần thiết của khóa định danh **(issuer, subject)** và cách ánh xạ an toàn sang principal nội bộ.
-- Hiểu sự khác nhau giữa subject trong ID token OIDC, access token của người dùng và access token của dịch vụ.
-- Thiết kế các bước kiểm tra token, xác định principal, kiểm tra quyền hiện hành và phòng tránh nhầm danh tính giữa issuer/tenant.
+- Explain what a **subject (`sub`)** is, why an identifier in a token does not by itself prove access permission, and why it does not necessarily represent a human user.
+- Distinguish **subject**, **principal**, **user/account**, **client**, **actor**, and **tenant** in OAuth 2.0/OpenID Connect (OIDC) systems.
+- Recognize the necessity of the **(issuer, subject)** identity key and how to safely map it to an internal principal.
+- Understand the difference between a subject in an OIDC ID token, a user access token, and a service access token.
+- Design steps to validate tokens, resolve principals, check current permissions, and prevent identity confusion across issuers/tenants.
 
-## 1. Vì sao một chuỗi sub chưa trả lời đầy đủ câu hỏi “ai?”
+## 1. Why a `sub` String Does Not Fully Answer "Who?"
 
-Một ứng dụng nhận token có payload minh họa:
+An application receives a token with an illustrative payload:
 
 ~~~json
 {
@@ -24,41 +24,41 @@ Một ứng dụng nhận token có payload minh họa:
 }
 ~~~
 
-Đây chỉ là **payload JSON giả lập**, chưa phải JWT hoàn chỉnh và không chứa định danh người dùng thật.
+This is only a **mock JSON payload**, not a complete JWT, and it does not contain a real user identifier.
 
-Khi Resource Server thấy **sub = account-42**, nó cần trả lời nhiều câu hỏi hơn là chỉ đọc một chuỗi:
+When the Resource Server sees **sub = account-42**, it must answer several questions rather than just reading a string:
 
-1. Token do **issuer (iss)** nào phát hành, có đáng tin và dành cho API hiện tại không?
-2. **sub** trong loại token này chỉ một người dùng, ứng dụng hay một thực thể khác?
-3. Subject được ánh xạ thành **principal nội bộ** nào và account đó có còn hoạt động không?
-4. Yêu cầu đang nhắm đến tài nguyên của **tenant** nào?
-5. Principal đó có quyền thực hiện hành động cụ thể **tại thời điểm này** không?
+1. Which **issuer (`iss`)** issued the token, is it trusted, and is it intended for the current API?
+2. Does **`sub`** in this token type refer to a user, an application, or another entity?
+3. Which **internal principal** does the subject map to, and is that account still active?
+4. Which **tenant**'s resource is the request targeting?
+5. Does that principal have permission to perform the specific action **at this point in time**?
 
-Nếu bỏ qua các câu hỏi đó, một token có chữ ký hợp lệ vẫn có thể bị dùng sai mục đích hoặc bị ánh xạ tới sai tài khoản.
+If these questions are skipped, a token with a valid signature can still be misused or mapped to the wrong account.
 
-> **Nguyên tắc:** Subject là thông tin định danh được bên phát hành khẳng định trong một phạm vi nhất định. Principal là thực thể mà ứng dụng đã nhận diện và dùng trong ngữ cảnh xử lý. Cả hai đều chưa thay thế quyết định phân quyền.
+> **Principle:** A subject is identifying information asserted by an issuer within a specific scope. A principal is the entity recognized by the application and used within the processing context. Neither replaces the authorization decision.
 
-## 2. Phân biệt subject, principal và những thực thể liên quan
+## 2. Distinguishing Subject, Principal, and Related Entities
 
-| Khái niệm | Ý nghĩa | Ví dụ | Sai lầm cần tránh |
-| --- | --- | --- | --- |
-| **Subject** | Chủ thể mà token hoặc một assertion đang nói đến theo ngữ nghĩa của issuer. | subject: user-42 | Coi chuỗi này là duy nhất trên toàn Internet. |
-| **Issuer** | Thành phần phát hành và chịu trách nhiệm về claims. | https://idp-a.example.test | Bỏ qua issuer khi tra cứu user. |
-| **Principal** | Thực thể được hệ thống nhận diện trong ngữ cảnh xác thực. | UserPrincipal(id=781) | Cấp quyền chỉ vì biết username hay subject. |
-| **Account** | Bản ghi tài khoản mà ứng dụng/IAM quản lý. | internal user 781 | Đồng nhất account nội bộ với external subject không qua mapping. |
-| **Client** | Ứng dụng yêu cầu và sử dụng quyền truy cập. | dashboard-client | Coi client và người dùng là một. |
-| **Actor** | Thành phần thực hiện hành động, có thể khác chủ thể mà hành động được ủy quyền thay mặt. | orders-worker acting for user | Không ghi nhận chuỗi ủy quyền trong audit. |
-| **Tenant** | Phạm vi tổ chức/dữ liệu nơi chính sách áp dụng. | tenant-blue | Dùng role ở tenant A để thao tác tenant B. |
+| Concept | Meaning | Example | Pitfall to Avoid |
+|---|---|---|---|
+| **Subject** | The entity a token or assertion refers to according to the issuer's semantics. | subject: user-42 | Treating this string as globally unique across the entire Internet. |
+| **Issuer** | The component issuing and responsible for the claims. | https://idp-a.example.test | Ignoring the issuer when looking up a user. |
+| **Principal** | The entity recognized by the system in an authentication context. | UserPrincipal(id=781) | Granting access merely because a username or subject is known. |
+| **Account** | An account record managed by the application/IAM. | internal user 781 | Equating an internal account directly with an external subject without mapping. |
+| **Client** | The application requesting and using access. | dashboard-client | Treating the client and the user as the same entity. |
+| **Actor** | The component performing an action, which may differ from the subject on whose behalf the action is delegated. | orders-worker acting for user | Failing to record the delegation chain in audit logs. |
+| **Tenant** | The organizational/data boundary where policies apply. | tenant-blue | Using a role in tenant A to operate on tenant B. |
 
-Trong một framework, đối tượng tên **Principal** có thể chứa internal user ID, loại principal, các thuộc tính từ phiên/identity và ngữ cảnh xác thực. Nó không nhất thiết có cấu trúc giống JWT và không nhất thiết là một người tự nhiên.
+In a framework, a **Principal** object may hold an internal user ID, principal type, session/identity attributes, and authentication context. It does not necessarily have the same structure as a JWT and does not have to be a natural person.
 
-**Xác thực (authentication)** giúp nhận diện thực thể và xác minh bằng chứng. **Phân quyền (authorization)** quyết định thực thể đó được làm gì đối với tài nguyên nào. Một subject đã được xác minh vẫn cần qua bước phân quyền.
+**Authentication** identifies the entity and verifies evidence. **Authorization** decides what that entity is allowed to do to which resources. A verified subject must still go through the authorization step.
 
-## 3. sub trong JWT: phạm vi duy nhất và cách so sánh
+## 3. `sub` in JWT: Uniqueness Scope and Comparison Rules
 
-Theo RFC 7519, claim **sub** xác định subject mà JWT đề cập. Giá trị **sub** là một chuỗi, với yêu cầu duy nhất theo phạm vi của issuer hoặc một phạm vi toàn cục được thiết kế rõ. Không thể suy ra một subject ngắn như **42** chỉ tồn tại cho một người trên mọi nhà cung cấp danh tính.
+According to RFC 7519, the **`sub`** claim identifies the principal that is the subject of the JWT. The **`sub`** value is a string, required to be unique within the issuer's context or within a clearly designed global scope. You cannot infer that a short subject like **42** exists for only one person across all identity providers.
 
-Hai issuer có thể phát hành:
+Two issuers can issue:
 
 ~~~text
 Issuer A:
@@ -70,9 +70,9 @@ Issuer B:
     sub = 42
 ~~~
 
-Hai subject này **không mặc nhiên cùng một người**.
+These two subjects are **not inherently the same person**.
 
-Vì vậy, với hệ thống tin cậy nhiều issuer, một khóa ánh xạ thường được xây dựng từ:
+Therefore, for systems trusting multiple issuers, a mapping key is typically built from:
 
 ~~~text
 externalIdentityKey = (verifiedIssuer, verifiedSubject)
@@ -81,26 +81,26 @@ externalIdentityKey = (verifiedIssuer, verifiedSubject)
 (idp-b.example.test, 42)  -> internalPrincipalId = 994
 ~~~
 
-**(iss, sub)** là cơ sở định danh phù hợp, nhưng chỉ được sử dụng sau khi token được xác minh theo đúng loại/profile. API còn phải kiểm tra audience, thời hạn và bối cảnh cần thiết; không được coi cặp này là giấy phép truy cập.
+**(iss, sub)** is an appropriate basis for identification, but it must only be used after the token is verified according to its exact type/profile. The API must still check audience, expiration, and required context; this pair must not be treated as an access permit.
 
-### Subject là giá trị opaque đối với ứng dụng nhận token
+### Subject Is an Opaque Value to the Receiving Application
 
-Trong phần lớn tích hợp, ứng dụng không cần biết issuer tạo subject bằng thuật toán nào. Tránh:
+In most integrations, the receiving application does not need to know the algorithm the issuer used to generate the subject. Avoid:
 
-- Chuyển chuỗi **0042** thành số **42**, làm mất các ký tự có ý nghĩa.
-- Tự chuyển toàn bộ subject sang chữ thường hoặc cắt khoảng trắng khi hợp đồng không cho phép.
-- Tách subject theo dấu gạch ngang để suy đoán mã phòng ban, tenant hoặc vai trò.
-- Giả định subject có dạng email luôn là email hiện tại hoặc đã được xác minh.
-- Coi cấu trúc có vẻ giống UUID là dấu hiệu một token đáng tin.
-- Dùng chuỗi subject client tự truyền trong query/header thay cho subject của token đã được xác minh.
+- Converting the string **0042** into the number **42**, losing meaningful characters.
+- Lowercasing the entire subject or trimming whitespace when the contract does not permit it.
+- Splitting the subject on hyphens to guess department codes, tenants, or roles.
+- Assuming an email-formatted subject is always the current or verified email.
+- Treating a UUID-like structure as a sign that a token is trustworthy.
+- Using a client-supplied subject string in a query/header instead of the subject from a verified token.
 
-Khi so khớp định danh, cần tuân thủ kiểu dữ liệu và quy tắc so sánh của issuer/profile. Hai giá trị nhìn gần giống nhau chưa chắc cùng một subject.
+When matching identifiers, follow the issuer/profile's data type and comparison rules. Two values that look similar are not necessarily the same subject.
 
-## 4. Trong OIDC, sub là định danh End-User được cấp cho client
+## 4. In OIDC, `sub` Is the End-User Identifier Issued to the Client
 
-Trong OpenID Connect, **ID token** được OpenID Provider phát hành cho **relying party/client** để cung cấp thông tin về sự kiện xác thực và End-User.
+In OpenID Connect, an **ID token** is issued by the OpenID Provider to the **relying party/client** to provide information about the authentication event and the End-User.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -113,22 +113,22 @@ Ví dụ:
 }
 ~~~
 
-Đây là payload ID token minh họa, không phải token hoàn chỉnh.
+This is an illustrative ID token payload, not a complete token.
 
-**iss** xác định OpenID Provider, **sub** xác định End-User theo issuer, **aud** là client nhận ID token, **iat** là thời điểm phát hành. Claim **auth_time**, nếu có, chỉ thời điểm xác thực người dùng; không đồng nghĩa với thời điểm token được phát hành.
+**`iss`** identifies the OpenID Provider, **`sub`** identifies the End-User relative to the issuer, **`aud`** is the client receiving the ID token, and **`iat`** is the issuance time. The **`auth_time`** claim, if present, indicates when user authentication occurred; it is not synonymous with when the token was issued.
 
-Vì audience của ID token thường là **client**, Resource Server không được chấp nhận ID token thay access token chỉ vì cả hai cùng chứa **sub**, **iss** hoặc email. API phải yêu cầu access token đúng loại, đúng issuer và đúng audience.
+Because the audience of an ID token is typically the **client**, a Resource Server must not accept an ID token in place of an access token simply because both contain **`sub`**, **`iss`**, or email. The API must require an access token of the right type, issuer, and audience.
 
-### Public và pairwise subject identifier
+### Public and Pairwise Subject Identifiers
 
-OIDC phân biệt hai cách phát hành subject identifier:
+OIDC distinguishes two ways of issuing subject identifiers:
 
-| Kiểu | Đặc điểm | Hệ quả thiết kế |
-| --- | --- | --- |
-| **Public subject identifier** | Cùng End-User có thể nhận cùng subject từ một issuer tại nhiều client. | Các client có thể liên kết dữ liệu theo subject khi chia sẻ thông tin. |
-| **Pairwise subject identifier** | Identifier được tính theo **sector identifier** của relying party. | Các sector khác nhau thường thấy subject khác nhau dù là cùng End-User. |
+| Type | Characteristics | Design Consequence |
+|---|---|---|
+| **Public subject identifier** | The same End-User may receive the same subject from an issuer across multiple clients. | Clients can correlate data by subject if they share information. |
+| **Pairwise subject identifier** | The identifier is calculated per the relying party's **sector identifier**. | Different sectors generally see different subjects even for the same End-User. |
 
-Ví dụ một người dùng trong hệ thống cấp pairwise identifier:
+Example of a user in a system issuing pairwise identifiers:
 
 ~~~text
 Issuer: https://login.example.test
@@ -137,21 +137,21 @@ Sector A: app-a.example.test  -> sub = pairwise-7xA
 Sector B: app-b.example.test  -> sub = pairwise-9Qk
 ~~~
 
-Việc hai giá trị sub khác nhau **không chứng minh hai người dùng khác nhau**. Cũng không được ghép chúng thành một chỉ bằng cách đoán cấu trúc chuỗi. OIDC định nghĩa sự ổn định và không tái gán subject trong phạm vi issuer; quy tắc pairwise phục vụ hạn chế liên kết danh tính giữa các sector.
+Having two different `sub` values **does not prove two different users**. Nor may you merge them into one simply by guessing string patterns. OIDC specifies stability and non-reassignment of subjects within an issuer's scope; pairwise rules serve to restrict identity correlation across sectors.
 
-### UserInfo phải khớp sub với ID token
+### UserInfo Must Match `sub` with the ID Token
 
-OIDC cho phép lấy thêm claims từ **UserInfo endpoint**. Client phải đối chiếu **sub** trả về từ UserInfo với **sub** của ID token đã được xác minh. Nếu không khớp, thông tin UserInfo không được dùng cho phiên đó. Việc so khớp này ngăn trộn dữ liệu của hai người dùng hoặc hai phiên khác nhau.
+OIDC allows retrieving additional claims from the **UserInfo endpoint**. The client must compare the **`sub`** returned by UserInfo against the **`sub`** of the verified ID token. If they do not match, the UserInfo data must not be used for that session. This comparison prevents mixing data from two different users or sessions.
 
-**Email, name và picture** từ UserInfo là dữ liệu hồ sơ, không thay thế subject đã được xác minh.
+**Email, name, and picture** from UserInfo are profile data, not a replacement for a verified subject.
 
-## 5. sub trong access token: người dùng hay dịch vụ?
+## 5. `sub` in Access Tokens: User or Service?
 
-OAuth 2.0 giải quyết việc ủy quyền cho client gọi tài nguyên. Access token có thể được cấp trong nhiều luồng; vì thế Resource Server không nên có giả định rằng **mọi sub đều là người đăng nhập bằng trình duyệt**.
+OAuth 2.0 addresses authorizing a client to call resources. Access tokens can be issued in various flows; therefore, a Resource Server should not assume that **every `sub` is a browser-logged-in human user**.
 
-### Trường hợp A: truy cập thay mặt người dùng
+### Case A: Access on Behalf of a User
 
-Một dashboard được ủy quyền đọc đơn hàng của người dùng:
+A dashboard is authorized to read a user's orders:
 
 ~~~json
 {
@@ -164,13 +164,13 @@ Một dashboard được ủy quyền đọc đơn hàng của người dùng:
 }
 ~~~
 
-Theo hợp đồng của JWT access token được minh họa, **sub** xác định người dùng/resource owner và **client_id** xác định ứng dụng được cấp quyền. Hai thực thể này khác nhau.
+Under the illustrated JWT access token contract, **`sub`** identifies the user/resource owner and **`client_id`** identifies the authorized application. These two entities are distinct.
 
-Ngay cả khi người dùng có permission cập nhật đơn hàng, một client chỉ nhận scope **orders:read** cũng không được thực hiện thao tác ghi qua token đó.
+Even if the user has permission to update orders, a client granted only the **`orders:read`** scope must not perform write operations through that token.
 
-### Trường hợp B: client credentials, không có người dùng cuối
+### Case B: Client Credentials, No End User
 
-Một worker tự động đồng bộ dữ liệu nhận access token theo quyền của chính ứng dụng:
+An automated data-sync worker receives an access token under the application's own authority:
 
 ~~~json
 {
@@ -183,34 +183,34 @@ Một worker tự động đồng bộ dữ liệu nhận access token theo quy�
 }
 ~~~
 
-Đây là ví dụ theo **profile access token cụ thể**. Trong RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), subject của access token cấp theo client credentials có thể tương ứng với định danh client theo yêu cầu profile. Các hệ thống/profiles khác có thể có quy tắc riêng; phải dựa vào hợp đồng issuer để hiểu **sub**.
+This is an example under a **specific access token profile**. In RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), the subject of an access token issued via client credentials may correspond to the client identifier per profile requirements. Other systems/profiles may have their own rules; you must rely on the issuer contract to interpret **`sub`**.
 
-Lỗi nguy hiểm là triển khai chung:
+A dangerous mistake is a generic implementation like:
 
 ~~~text
 user = loadUserById(token.sub)
 authorizeUsingUserRoles(user)
 ~~~
 
-Nếu token thực tế đại diện một workload, API có thể ánh xạ nhầm sang user có ID trùng tên. Cần nhận diện loại principal và cách cấp token trước khi quyết định quyền.
+If the token actually represents a workload, the API could mistakenly map it to a human user with a colliding ID. You must identify the principal type and grant flow before making authorization decisions.
 
-### Trường hợp C: ứng dụng hoặc dịch vụ hành động thay mặt chủ thể
+### Case C: Application or Service Acting on Behalf of a Subject
 
-Trong kiến trúc nhiều service, có thể tồn tại đồng thời:
+In a multi-service architecture, the following may exist simultaneously:
 
 ~~~text
-End-User        = nhân viên A
+End-User        = employee A
 OAuth Client    = dashboard-client
 Calling Service = orders-worker
 Target API      = billing-api
-Action          = tạo yêu cầu hoàn tiền
+Action          = create refund request
 ~~~
 
-Người dùng, client và service là **những thực thể khác nhau**. Nếu hệ thống hỗ trợ token exchange/delegation, hợp đồng token có thể mô tả quan hệ subject–actor. Không được tự đoán chuỗi ủy quyền dựa vào sub hoặc do client nói “tôi hành động thay A”. Chỉ tin các thuộc tính được xác minh theo profile ủy quyền tương ứng.
+The user, client, and service are **distinct entities**. If the system supports token exchange/delegation, the token contract may describe a subject–actor relationship. Do not guess the delegation chain from `sub` or because a client claims "I am acting on behalf of A." Only trust attributes verified under the corresponding delegation profile.
 
-## 6. Subject không thay thế role, permission, scope và audience
+## 6. Subject Does Not Replace Role, Permission, Scope, and Audience
 
-Giả sử access token đã xác minh chứa:
+Suppose a verified access token contains:
 
 ~~~json
 {
@@ -224,18 +224,18 @@ Giả sử access token đã xác minh chứa:
 }
 ~~~
 
-**tenant_id** và **roles** ở ví dụ này là các claim riêng theo hợp đồng issuer, không phải các claim chuẩn bắt buộc của mọi access token.
+**`tenant_id`** and **`roles`** in this example are custom claims under the issuer's contract, not mandatory standard claims of every access token.
 
-| Thông tin | Có thể dùng để làm gì? | Không tự chứng minh |
-| --- | --- | --- |
-| **sub** | Xác định chủ thể trong phạm vi issuer. | Được phép truy cập mọi bản ghi của chủ thể hoặc tenant. |
-| **iss** | Kiểm tra nguồn phát hành. | Token dành cho chính API hiện tại. |
-| **aud** | Kiểm tra API/đối tượng nhận. | Principal có permission nghiệp vụ. |
-| **scope** | Kiểm tra phạm vi OAuth được cấp. | Chủ thể có quyền trên từng tài nguyên cụ thể. |
-| **roles** | Đầu vào chính sách nếu hợp đồng có hỗ trợ. | Role còn hiệu lực và áp dụng cho mọi tenant. |
-| **tenant_id** | Bổ sung ngữ cảnh tenant khi được xác minh đúng. | Tài nguyên được client yêu cầu thực sự thuộc tenant đó. |
+| Information | What Can It Be Used For? | What It Does Not Prove by Itself |
+|---|---|---|
+| **`sub`** | Identify the subject within the issuer's scope. | Permission to access every record of that subject or tenant. |
+| **`iss`** | Verify the issuing source. | That the token is intended for the current API. |
+| **`aud`** | Verify the target API/recipient. | That the principal holds business permissions. |
+| **`scope`** | Verify the granted OAuth scope. | That the subject has permission on each specific resource. |
+| **`roles`** | Policy input if supported by the contract. | That the role is still active and applies to every tenant. |
+| **`tenant_id`** | Supplement tenant context when properly verified. | That the client-requested resource actually belongs to that tenant. |
 
-Một quyết định truy cập phù hợp có thể là:
+An appropriate access decision might look like:
 
 ~~~text
 ALLOW only if:
@@ -247,11 +247,11 @@ ALLOW only if:
     AND business_policy_allows_read(order)
 ~~~
 
-**Cả token hợp lệ lẫn subject ổn định đều không tự động cấp quyền.** Hệ thống phải kiểm tra quyền nghiệp vụ theo thời điểm và tài nguyên phù hợp.
+**Neither a valid token nor a stable subject automatically grants access.** The system must evaluate business permissions against the current time and specific resource.
 
-## 7. Từ claim đến principal đã xác minh: các bước kiểm tra
+## 7. From Claims to Verified Principal: Verification Steps
 
-Quy trình thực hiện cần phân biệt **dữ liệu từ request** với **ngữ cảnh đáng tin đã được server xác minh**.
+The processing pipeline must separate **data from the request** from **trusted context verified by the server**.
 
 ~~~mermaid
 sequenceDiagram
@@ -262,31 +262,31 @@ sequenceDiagram
     participant POL as Policy store
 
     C->>API: Request + access token
-    API->>AS: Xác minh token theo profile (hoặc dùng khóa tin cậy cục bộ)
-    AS-->>API: Claims và trạng thái được xác minh
-    API->>API: Kiểm iss, aud, loại token, exp/nbf, scope
+    API->>AS: Verify token per profile (or use local trusted keys)
+    AS-->>API: Verified claims and status
+    API->>API: Check iss, aud, token type, exp/nbf, scope
     API->>DIR: Resolve (verified iss, verified sub, principal type)
-    DIR-->>API: Internal principal và trạng thái
-    API->>POL: Kiểm quyền với tenant/tài nguyên
-    POL-->>API: ALLOW hoặc DENY
-    API-->>C: Phản hồi
+    DIR-->>API: Internal principal and status
+    API->>POL: Check permissions against tenant/resource
+    POL-->>API: ALLOW or DENY
+    API-->>C: Response
 ~~~
 
-Với JWT ký số, Resource Server có thể xác minh **cục bộ** bằng khóa và issuer tin cậy, không bắt buộc gửi RPC tới AS mỗi lần. Với opaque token, có thể cần introspection (RFC 7662). Sơ đồ mô tả trách nhiệm, không bắt buộc một triển khai cụ thể.
+For digitally signed JWTs, the Resource Server can verify **locally** using trusted keys and issuer configuration, without necessarily making an RPC to the AS on every request. For opaque tokens, introspection (RFC 7662) may be required. The diagram illustrates responsibilities rather than mandating one specific implementation.
 
-Các lớp:
+The layers:
 
-1. **Token validation:** xác nhận chữ ký JWT hoặc introspection, issuer đáng tin, audience chính xác, loại token/profile, thuật toán/khóa và hiệu lực thời gian.
-2. **Claim interpretation:** hiểu sub, client_id, scope và các claim đặc thù theo đúng loại token và luồng cấp.
-3. **Principal resolution:** ánh xạ subject đã xác minh vào account/workload nội bộ, với principal type và trạng thái.
-4. **Authorization:** kiểm tra scope, permission, tenant, quan hệ tài nguyên và điều kiện hiện hành.
-5. **Audit:** ghi định danh/trạng thái cần thiết một cách có kiểm soát, không ghi nguyên văn bearer token.
+1. **Token validation:** confirm JWT signature or introspection, trusted issuer, exact audience, token type/profile, algorithm/keys, and time validity.
+2. **Claim interpretation:** interpret `sub`, `client_id`, `scope`, and custom claims according to the exact token type and grant flow.
+3. **Principal resolution:** map the verified subject to an internal account/workload, with principal type and status.
+4. **Authorization:** check scope, permissions, tenant, resource relationship, and current conditions.
+5. **Audit:** record necessary identifiers/status in a controlled manner, without logging raw bearer tokens.
 
-Đặc biệt, **JWT payload chưa kiểm chữ ký chỉ là dữ liệu không đáng tin**; không thể dùng sub từ payload đó để tìm user và cấp quyền trước khi token hợp lệ.
+In particular, **an unsigned-checked JWT payload is untrusted data**; you cannot use `sub` from that payload to look up a user and grant access before the token is validated.
 
-## 8. Thiết kế mapping subject sang principal nội bộ
+## 8. Designing Subject-to-Internal-Principal Mapping
 
-Khi tích hợp nhiều issuer, nên lưu định danh bên ngoài tách biệt với ID nghiệp vụ nội bộ:
+When integrating multiple issuers, store external identifiers separately from internal business IDs:
 
 ~~~text
 InternalPrincipal
@@ -307,31 +307,31 @@ TenantMembership
     status: ACTIVE
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- **ExternalIdentity** chỉ được tạo/liên kết qua quy trình xác minh issuer và subject.
-- Một **internal principal ID ổn định** giúp ứng dụng không phụ thuộc username hoặc email có thể thay đổi.
-- **Principal type** giúp tránh đối xử service token như tài khoản người dùng.
-- **Membership theo tenant** nằm ở quan hệ/phân quyền rõ ràng thay vì suy luận từ chuỗi subject.
-- Khi account bị khóa hoặc xóa, mapping phải được quản lý để chủ thể khác không kế thừa quyền/tài nguyên cũ.
-- Nếu một principal được liên kết với nhiều external identities, từng liên kết phải được xác minh và lưu lịch sử cần thiết.
+- **ExternalIdentity** is only created/linked through an issuer and subject verification process.
+- A stable **internal principal ID** prevents the application from depending on mutable usernames or emails.
+- **Principal type** prevents treating a service token as a human user account.
+- **Tenant membership** lives in explicit relationship/authorization tables rather than being inferred from the subject string.
+- When an account is locked or deleted, the mapping must be managed so another entity cannot inherit old permissions/resources.
+- If one principal is linked to multiple external identities, each link must be verified and necessary history retained.
 
-### Có nên dùng email làm khóa định danh?
+### Should Email Be Used as an Identity Key?
 
-Thông thường **không**. Email có thể đổi, được tái sử dụng, chưa được xác minh hoặc trùng giữa các issuer. Ví dụ:
+Generally **no**. Email can change, be recycled, remain unverified, or collide across issuers. Example:
 
 ~~~text
 issuer = idp-a, sub = u-17, email = alex@example.test
 issuer = idp-b, sub = u-91, email = alex@example.test
 ~~~
 
-Không tự gộp hai subject thành một user chỉ vì email giống nhau, kể cả khi từng token chứa **email_verified**. Claim xác minh email có ý nghĩa trong phạm vi issuer và thời điểm xác minh; không tự chứng minh hai subject là cùng một chủ thể.
+Do not automatically merge two subjects into one user solely because the emails match, even if each token contains **`email_verified`**. The email verification claim has meaning within the issuer's scope and at the time of verification; it does not by itself prove the two subjects are the same entity.
 
-Một quy trình **account linking** cần sự xác minh phù hợp của các tài khoản tham gia và chính sách chống chiếm quyền.
+An **account linking** workflow requires proper verification of the participating accounts and anti-takeover policies.
 
-## 9. Multi-tenant: cùng principal, quyền khác nhau theo tổ chức
+## 9. Multi-Tenant: Same Principal, Different Permissions per Organization
 
-Giả sử user-42 đã được ánh xạ đúng vào principal 781:
+Suppose `user-42` has been properly mapped to principal `781`:
 
 ~~~text
 principal 781
@@ -339,7 +339,7 @@ principal 781
     tenant-green -> order_viewer
 ~~~
 
-Một yêu cầu cập nhật đơn hàng trong tenant-green đến API:
+A request to update an order in `tenant-green` arrives at the API:
 
 ~~~http
 PUT /tenants/tenant-green/orders/123 HTTP/1.1
@@ -350,22 +350,22 @@ Content-Type: application/json
 {"status": "approved"}
 ~~~
 
-Ngay cả khi token có scope **orders:write**, principal chưa chắc có permission **order:update** tại tenant-green. API phải kiểm tra **tenant thật của đơn hàng** từ database/trạng thái server cùng role/permission ở đúng tenant.
+Even if the token has the **`orders:write`** scope, the principal may not have the **`order:update`** permission in `tenant-green`. The API must check the **actual tenant of the order** from the database/server state along with the role/permission in that exact tenant.
 
-Nếu chỉ kiểm sub và vai trò order_manager của tenant-blue rồi cho sửa đơn hàng thuộc tenant-green, hệ thống có thể mắc lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+If you only check `sub` and the `order_manager` role in `tenant-blue` and then allow modifying an order belonging to `tenant-green`, the system suffers from **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Tại bước authorization, cần phân biệt:
+At the authorization step, distinguish:
 
-- Subject của token đã xác minh là ai?
-- Principal nội bộ tương ứng có đang hoạt động không?
-- Tenant của tài nguyên là tenant nào từ nguồn dữ liệu đáng tin?
-- Principal có membership và permission hiện hành ở tenant đó không?
-- Scope của token có cho phép client yêu cầu hành động đó không?
-- Hành động có còn hợp lệ theo trạng thái nghiệp vụ không?
+- Who is the verified token's subject?
+- Is the corresponding internal principal active?
+- Which tenant does the resource belong to according to a trusted data source?
+- Does the principal have active membership and current permission in that tenant?
+- Does the token's scope allow the client to request that action?
+- Is the action still valid under current business state?
 
-## 10. Pseudocode ánh xạ danh tính và phân quyền
+## 10. Identity Mapping and Authorization Pseudocode
 
-Ví dụ dưới đây là **mã giả mô tả**. Triển khai thực tế cần thư viện/token validator được kiểm chứng và chính sách lỗi rõ ràng:
+The example below is **descriptive pseudocode**. A production implementation requires a vetted token validator/library and clear error policies:
 
 ~~~text
 function getOrder(request, orderId):
@@ -413,75 +413,75 @@ function getOrder(request, orderId):
     return HTTP_200(order.toAuthorizedView())
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-- **validateAccessToken** phải áp dụng hợp đồng issuer/audience, thuật toán/khóa tin cậy hoặc introspection, thời hạn và loại token. Không chọn thuật toán chỉ vì header do người gửi khai.
-- **verifiedSubject** chỉ được lấy từ token đã xác minh. Nếu token/profile không có subject theo schema API yêu cầu, phải từ chối hoặc xử lý bằng hợp đồng riêng; không tự đoán danh tính.
-- **resolveIdentity** không gộp các issuer chỉ vì sub giống nhau; cần xét loại principal đã xác minh.
-- **order.tenantId** lấy từ dữ liệu server, không chỉ từ URL/header do client tự gửi.
-- **policyEngine** xem xét trạng thái tài khoản và quyền hiện hành. Nếu cần kiểm trạng thái bị thu hồi, hệ thống phải thiết kế SLA phù hợp.
-- Với hệ thống có policy store tập trung, lỗi mạng cần xử lý theo chính sách; API nhạy cảm không được tự động mở quyền chỉ vì thiếu thông tin.
+- **`validateAccessToken`** must enforce the issuer/audience contract, trusted algorithms/keys or introspection, expiration, and token type. Never choose an algorithm simply because the sender declared it in the header.
+- **`verifiedSubject`** must only come from a verified token. If a token/profile lacks a subject required by the API schema, reject it or handle it under an explicit contract; never guess identity.
+- **`resolveIdentity`** must not merge issuers simply because `sub` matches; it must inspect the verified principal type.
+- **`order.tenantId`** comes from server data, not merely from a client-supplied URL/header.
+- **`policyEngine`** evaluates account status and current permissions. If revocation checks are needed, the system must design an appropriate SLA.
+- In systems with a centralized policy store, network errors must be handled by policy; sensitive APIs must never fail open simply due to missing data.
 
-## 11. Các lỗi bảo mật quanh subject và principal
+## 11. Security Vulnerabilities Around Subject and Principal
 
-| Lỗi | Hậu quả | Biện pháp |
-| --- | --- | --- |
-| Dùng sub làm khóa duy nhất, bỏ issuer. | Token từ issuer B có thể khớp account issuer A. | Khóa mapping theo issuer đã xác minh và subject. |
-| Tin sub trước khi kiểm chữ ký hoặc trạng thái token. | Payload giả có thể gắn vào user đặc quyền. | Xác minh token theo profile trước khi đọc claims làm bằng chứng. |
-| Cho ID token gọi Resource Server. | Nhầm audience và mục đích token. | API chỉ chấp nhận access token đúng loại/audience. |
-| Nhầm client credentials sub thành end-user. | Token dịch vụ có thể dùng quyền tài khoản người dùng. | Phân biệt grant/profile, principal type và client. |
-| Ghép user theo email giống nhau. | Account takeover hoặc liên kết sai chủ thể. | Account linking có xác minh độc lập. |
-| Tái sử dụng internal ID cho account khác. | Chủ thể mới có thể kế thừa dữ liệu/quyền cũ. | Định danh nội bộ ổn định, chính sách xóa và lifecycle rõ ràng. |
-| Áp role người dùng ở mọi tenant. | Truy cập chéo tổ chức. | Kiểm quyền trên tenant thật của tài nguyên. |
-| Tin X-User-Id từ request công khai. | Client tự đặt danh tính bất kỳ. | Chỉ dùng ngữ cảnh xác thực từ thành phần proxy/gateway đáng tin, được bảo vệ. |
-| Cache principal chỉ theo sub. | Kết quả từ issuer khác có thể bị dùng nhầm. | Cache key theo issuer, subject và ngữ cảnh cần thiết. |
-| Ghi nguyên access token vào log. | Token bearer có thể bị lấy và dùng lại. | Che/redact token, chỉ ghi metadata đã xác minh cần thiết. |
+| Bug | Consequence | Mitigation |
+|---|---|---|
+| Using `sub` as a unique key, ignoring issuer. | Token from issuer B can match an account from issuer A. | Key mappings by verified issuer and subject. |
+| Trusting `sub` before checking signature or token status. | Forged payload can impersonate a privileged user. | Verify token per profile before reading claims as evidence. |
+| Letting an ID token call a Resource Server. | Audience and token-purpose confusion. | APIs accept only access tokens of the right type/audience. |
+| Confusing a client-credentials `sub` with an end-user. | A service token could exercise user account permissions. | Distinguish grant/profile, principal type, and client. |
+| Merging users by matching email. | Account takeover or wrong entity linking. | Account linking with independent verification. |
+| Reusing an internal ID for another account. | A new entity may inherit old data/permissions. | Stable internal identifiers, clear deletion and lifecycle policies. |
+| Applying a user's role across all tenants. | Cross-organization access. | Check permissions against the resource's actual tenant. |
+| Trusting `X-User-Id` from public requests. | Clients can set any arbitrary identity. | Only consume authentication context from a trusted, protected proxy/gateway. |
+| Caching principals solely by `sub`. | Results from another issuer may be served by mistake. | Key caches by issuer, subject, and required context. |
+| Logging raw access tokens. | Bearer tokens can be stolen and reused. | Mask/redact tokens; log only necessary verified metadata. |
 
-### Token substitution và confused identity
+### Token Substitution and Confused Identity
 
-**Token substitution** xảy ra khi một token hợp lệ ở một mục đích bị chấp nhận sai ở mục đích khác. Ví dụ, token có **aud=dashboard-client** không được coi là access token của **orders-api**, dù sub đúng và chữ ký có thể xác minh.
+**Token substitution** occurs when a token valid for one purpose is wrongly accepted for another purpose. For example, a token with **`aud=dashboard-client`** must not be treated as an access token for **`orders-api`**, even if `sub` is valid and the signature verifies.
 
-**Identity confusion** có thể xảy ra khi gateway, ứng dụng và cơ sở dữ liệu dùng các khóa khác nhau, chẳng hạn gateway kiểm issuer nhưng API cache user theo mỗi sub. Để tránh, mọi lớp phải thống nhất cấu trúc định danh và phạm vi tin cậy.
+**Identity confusion** can arise when the gateway, application, and database use different keys—for instance, the gateway validates the issuer, but the API caches users solely by `sub`. To prevent this, all layers must agree on identifier structure and trust boundaries.
 
-## 12. Vòng đời định danh khác với vòng đời quyền truy cập
+## 12. Identity Lifecycle Differs from Access-Permission Lifecycle
 
-Một subject có thể tồn tại ổn định nhiều năm, nhưng trạng thái và quyền của principal thay đổi thường xuyên:
+A subject can remain stable for years, while a principal's status and permissions change frequently:
 
-1. Issuer cấp một subject cho tài khoản.
-2. Ứng dụng ánh xạ subject vào principal và gán quyền theo tenant.
-3. Quản trị viên rút role hoặc khóa account.
-4. Access token đã phát hành vẫn có thể chưa đến hạn hết hiệu lực.
-5. Resource Server phải thực thi chính sách thu hồi và kiểm quyền hiện hành theo yêu cầu rủi ro.
+1. The issuer assigns a subject to an account.
+2. The application maps the subject to a principal and assigns roles per tenant.
+3. An administrator revokes a role or locks the account.
+4. An already-issued access token may not yet have reached its expiration time.
+5. The Resource Server must enforce revocation policies and current-permission checks according to risk requirements.
 
-**Định danh ổn định không đồng nghĩa quyền truy cập vĩnh viễn.**
+**A stable identity does not mean permanent access rights.**
 
-Khi dùng JWT tự xác minh ngoại tuyến, chữ ký hợp lệ không nói rằng role/permission trong token vẫn còn mới. Để khóa quyền nhanh, có thể dùng kiểm trạng thái principal, introspection, denylist hoặc cơ chế đồng bộ trạng thái. Opaque token cũng chịu độ trễ cache và mạng nếu dùng introspection.
+When using offline self-verified JWTs, a valid signature does not indicate that `roles`/`permissions` in the token are still fresh. To revoke access rapidly, you can use principal status checks, introspection, denylists, or state synchronization mechanisms. Opaque tokens also incur cache and network latency when using introspection.
 
-Các tình huống cần quy tắc riêng:
+Scenarios requiring specific rules:
 
-- **Đổi email hoặc tên hiển thị:** không tự thay external subject mapping.
-- **Migration giữa các issuer:** cần quy trình liên kết/tái định danh có xác minh, không gộp bằng email.
-- **Vô hiệu account:** giữ mapping phục vụ audit khi phù hợp nhưng không cho principal đã vô hiệu tiếp tục dùng quyền.
-- **Xóa dữ liệu người dùng:** không tái gán subject/internal ID khiến chủ thể mới được quyền với dữ liệu cũ.
-- **Thiết bị/phiên bị chiếm quyền:** cần thu hồi refresh token/phiên và kiểm soát access token đang lưu hành theo chính sách.
+- **Email or display name change:** do not automatically alter the external subject mapping.
+- **Migration between issuers:** requires a verified identity linking/re-identification workflow, never merging by email.
+- **Account deactivation:** retain the mapping for auditing where appropriate, but prevent deactivated principals from continuing to use permissions.
+- **User data deletion:** never reassign a subject/internal ID in a way that grants a new entity access to old data.
+- **Compromised device/session:** revoke refresh tokens/sessions and control circulating access tokens per policy.
 
-## 13. Quyền riêng tư của subject
+## 13. Subject Privacy
 
-Một subject dạng chuỗi ngẫu nhiên vẫn có thể là **định danh có khả năng liên hệ tới người dùng**. Vì thế không nên coi việc không chứa email là đủ để chia sẻ subject rộng rãi.
+Even a random-string subject can be a **personally correlatable identifier**. Therefore, merely omitting an email address is not a reason to share `sub` broadly.
 
-- Hạn chế claims trong token theo nhu cầu thực; Orders API thường không cần ngày sinh hoặc địa chỉ.
-- Tránh đưa email, số nhân viên hoặc các thông tin cá nhân nhạy cảm vào subject nếu có thể dùng định danh opaque ổn định.
-- Với OIDC, **pairwise subject** giúp giảm khả năng các client khác sector liên kết dữ liệu chỉ qua sub.
-- Kiểm soát quyền truy cập vào bảng external identity mapping, vì bảng này có thể liên kết nhiều danh tính của một người.
-- Giảm xuất hiện subject trong URL, telemetry, log và bản export; chỉ ghi metadata cần thiết cho vận hành/audit.
+- Minimize claims in tokens to actual needs; Orders API typically does not need date of birth or street address.
+- Avoid putting emails, employee numbers, or sensitive personal data into `sub` when a stable opaque identifier can be used.
+- In OIDC, **pairwise subjects** reduce the ability of clients in different sectors to correlate data solely via `sub`.
+- Restrict access to external identity mapping tables, as they can link multiple identities belonging to one person.
+- Minimize exposing `sub` in URLs, telemetry, logs, and exports; log only metadata necessary for operations/audits.
 
-Pairwise subject **không bảo đảm ẩn danh tuyệt đối**. Client có thể nối dữ liệu bằng những thuộc tính khác nếu nhận được; cần đánh giá toàn bộ luồng dữ liệu.
+Pairwise subjects **do not guarantee complete anonymity**. Clients may still correlate users via other attributes if received; the full data flow must be evaluated.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-Giả sử ba yêu cầu sau dùng access token đã được xác minh chữ ký, thời hạn và audience hợp lệ, nhưng có ngữ cảnh khác nhau:
+Assume the following three requests use access tokens with verified signatures, valid timestamps, and valid audiences, but different contexts:
 
-**Tình huống A.**
+**Scenario A.**
 
 ~~~text
 iss = https://idp-a.example.test
@@ -489,7 +489,7 @@ sub = 42
 client_id = dashboard
 ~~~
 
-**Tình huống B.**
+**Scenario B.**
 
 ~~~text
 iss = https://idp-b.example.test
@@ -497,45 +497,45 @@ sub = 42
 client_id = dashboard
 ~~~
 
-**Tình huống C.**
+**Scenario C.**
 
 ~~~text
 iss = https://idp-a.example.test
 sub = nightly-sync-service
 client_id = nightly-sync-service
-grant = client_credentials theo profile issuer
+grant = client_credentials per issuer profile
 ~~~
 
-Hãy đánh giá:
+Evaluate:
 
-1. **A và B có chắc cùng người?** Không. Trùng sub nhưng khác issuer không đủ chứng minh cùng chủ thể.
-2. **C có phải người dùng cuối?** Không nên giả định vậy. Theo mô hình client credentials minh họa, đây là principal dịch vụ/client và phải áp chính sách tương ứng.
-3. **Nếu A có role manager ở tenant-blue, có được sửa đơn hàng tenant-green không?** Chỉ khi policy hiện hành cho phép; role ở một tenant không tự mở rộng sang tenant khác.
-4. **Nếu B có email giống A, có thể tự hợp nhất hai account không?** Không. Cần liên kết danh tính đã được xác minh và chính sách riêng.
-5. **Nếu sub đúng nhưng token hết hạn, API có thể cấp quyền không?** Không; token phải được chấp nhận trước khi dựng principal từ claims.
+1. **Are A and B definitely the same person?** No. Matching `sub` across different issuers does not prove the same entity.
+2. **Is C an end user?** Do not assume so. Under the illustrated client-credentials model, this is a service/client principal and corresponding policies must apply.
+3. **If A has the `manager` role in `tenant-blue`, can A edit `tenant-green` orders?** Only if current policy permits it; a role in one tenant does not automatically extend to another tenant.
+4. **If B has the same email as A, can the two accounts be automatically merged?** No. Verified identity linking and explicit policies are required.
+5. **If `sub` is valid but the token is expired, can the API grant access?** No; the token must be accepted before constructing a principal from its claims.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Khi xây dựng hoặc review bảo mật token và định danh principal:
+When building or reviewing token security and principal identification:
 
-- **Nguồn token:** kiểm issuer, audience, loại/profile, hạn dùng và chữ ký/khóa tin cậy hoặc introspection.
-- **Subject:** hiểu đúng ngữ nghĩa sub theo từng issuer, loại token và grant; không tự biến đổi chuỗi.
-- **Khóa định danh:** ánh xạ theo issuer và subject, cộng ngữ cảnh được hợp đồng yêu cầu; có quy tắc migrate và không tái gán ID.
-- **Principal type:** phân biệt user, service, client và actor/delegation khi cần.
-- **OIDC:** kiểm ID token đúng audience client; khi dùng UserInfo phải so khớp sub; xem xét public/pairwise identifiers.
-- **Liên kết account:** không tự gộp chỉ vì email, username hoặc số điện thoại giống nhau.
-- **Multi-tenant:** xác định tenant tài nguyên từ nguồn server và kiểm role/permission hiện hành tại tenant đó.
-- **Vòng đời:** account lock, thu hồi quyền và token/phiên có thời gian hiệu lực được định nghĩa.
-- **Audit:** tránh ghi token nguyên văn, bảo vệ dữ liệu mapping, lưu truy vết đủ để phân tích sự cố.
-- **Kiểm thử:** thử hai issuer cùng sub, leading-zero subject, ID token sai mục đích, service token giả user, đổi quyền giữa phiên và truy cập chéo tenant.
+- **Token source:** check issuer, audience, type/profile, expiration, and signature/trusted key or introspection.
+- **Subject:** understand `sub` semantics per issuer, token type, and grant; do not mutate the string.
+- **Identity key:** map by issuer and subject, plus contract-required context; maintain migration rules and never reassign IDs.
+- **Principal type:** distinguish user, service, client, and actor/delegation when needed.
+- **OIDC:** verify ID token against client audience; match `sub` when calling UserInfo; consider public/pairwise identifiers.
+- **Account linking:** never auto-merge solely because of matching email, username, or phone number.
+- **Multi-tenant:** determine the resource's tenant from a server source and check current roles/permissions in that tenant.
+- **Lifecycle:** account locking, permission revocation, and bounded token/session lifetimes.
+- **Audit:** avoid logging raw tokens, protect mapping data, and retain sufficient trace for incident analysis.
+- **Testing:** test two issuers with the same `sub`, leading-zero subjects, misused ID tokens, service tokens impersonating users, mid-session permission changes, and cross-tenant access.
 
-## Kết luận
+## Conclusion
 
-**Subject (sub)** mô tả chủ thể theo issuer và ngữ nghĩa của token, còn **principal** là thực thể mà hệ thống xác định từ bằng chứng đã xác minh và dùng trong ngữ cảnh xử lý. Trong OIDC, sub của ID token nhận diện End-User với issuer và dành cho client. Trong access token OAuth 2.0, sub có thể đại diện người dùng hoặc dịch vụ tùy luồng và profile.
+**Subject (`sub`)** describes the subject according to the issuer and token semantics, while **principal** is the entity the system resolves from verified evidence and uses in the processing context. In OIDC, the ID token `sub` identifies the End-User to the issuer and is intended for the client. In OAuth 2.0 access tokens, `sub` may represent a user or a service depending on the flow and profile.
 
-Để xử lý an toàn, Resource Server cần **xác minh token trước khi tin claims**, ánh xạ định danh bên ngoài bằng **(iss, sub)** trong phạm vi phù hợp, phân biệt loại principal, rồi kiểm scope, quyền hiện hành và tenant/tài nguyên thực. Định danh chính xác là điều kiện cần cho phân quyền, nhưng không thay thế chính sách truy cập.
+For secure handling, a Resource Server must **verify the token before trusting claims**, map external identities using **`(iss, sub)`** within the proper scope, distinguish principal types, and then check scope, current permissions, and actual tenant/resource rules. Accurate identification is a necessary condition for authorization, but it does not replace access control policy.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7519 — JSON Web Token (JWT), Section 4.1.2: Subject](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.2)
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725)

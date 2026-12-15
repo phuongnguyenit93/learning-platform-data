@@ -1,320 +1,320 @@
-# Mục tiêu giảm blast radius
+# The Goal of Reducing Blast Radius
 
-## 1. Vì sao PAM phải quan tâm đến phạm vi thiệt hại?
+## 1. Why Must PAM Care About Damage Scope?
 
-Trong quản trị truy cập đặc quyền, **blast radius** là phạm vi tài nguyên, dữ liệu, chức năng và hoạt động kinh doanh có thể bị ảnh hưởng từ một sự cố ban đầu. Sự cố đó có thể là tài khoản quản trị bị chiếm dụng, credential của dịch vụ bị lộ, một phiên đặc quyền bị điều khiển hoặc một thao tác quản trị sai.
+In privileged access management, **blast radius** is the scope of resources, data, functions, and business operations that can be affected by an initial incident. That incident could be a compromised administrative account, an exposed service credential, a hijacked privileged session, or an erroneous administrative action.
 
-Ví dụ, một kỹ sư chỉ cần khởi động lại dịch vụ thanh toán ở môi trường thử nghiệm nhưng đang giữ tài khoản quản trị dùng chung cho toàn bộ máy chủ. Nếu tài khoản này bị đánh cắp, hậu quả có thể vượt xa dịch vụ ban đầu: kẻ tấn công sửa cấu hình production, lấy secret của cơ sở dữ liệu và can thiệp hệ thống sao lưu. Khoảng cách giữa **nhu cầu thực tế của công việc** và **quyền có thể sử dụng** chính là một nguồn làm blast radius lớn hơn.
+For example, an engineer only needs to restart a payment service in a testing environment but holds a shared administrative account across all servers. If this account is stolen, the consequences can go far beyond the original service: an attacker could alter production configurations, extract database secrets, and tamper with the backup system. The gap between **actual task needs** and **usable permissions** is a key source of an enlarged blast radius.
 
-PAM, viết đầy đủ là Privileged Access Management, giúp kiểm soát quyền truy cập đặc biệt của con người và máy móc. Một mục tiêu quan trọng của PAM là: **khi một danh tính, credential hoặc phiên bị xâm phạm, sự cố chỉ gây ảnh hưởng trong phạm vi nhỏ nhất cần thiết và có thể được khoanh vùng kịp thời**.
+PAM, short for Privileged Access Management, helps control special access rights for humans and machines. A primary goal of PAM is: **when an identity, credential, or session is compromised, the incident causes impact only within the smallest necessary scope and can be contained promptly**.
 
-PAM không bảo đảm rằng sự cố sẽ không xảy ra. Thiết kế tốt phải tính cả trường hợp kẻ tấn công đã có một credential hợp lệ hoặc người vận hành đã được cấp quyền nhưng thao tác sai.
+PAM does not guarantee that incidents will never happen. A sound design must account for cases where an attacker already holds a valid credential or an authorized operator makes a mistake.
 
-### Phân biệt hai mục tiêu liên quan
+### Distinguishing Two Related Goals
 
-| Mục tiêu | Câu hỏi trọng tâm | Ví dụ biện pháp |
+| Goal | Core Question | Example Measures |
 |---|---|---|
-| Giảm khả năng truy cập trái phép ban đầu | Làm sao ngăn người không hợp lệ bắt đầu phiên? | Xác thực mạnh, kiểm tra thiết bị, hạn chế đường đăng nhập |
-| Giảm blast radius khi sự cố xảy ra | Nếu một phiên hoặc danh tính đã bị chiếm dụng, đối tượng đó làm được gì và đi tiếp đến đâu? | Quyền theo tài nguyên, JIT/JEA, phân tách môi trường, credential riêng, chặn đường leo thang |
+| Reduce likelihood of initial unauthorized access | How do we prevent unauthorized actors from starting a session? | Strong authentication, device checks, restricting login paths |
+| Reduce blast radius when an incident occurs | If a session or identity is already compromised, what can that actor do and where can they pivot next? | Resource-scoped permissions, JIT/JEA, environment separation, dedicated credentials, blocking escalation paths |
 
-Một biện pháp có thể hỗ trợ cả hai mục tiêu. Tuy nhiên, chỉ tăng độ mạnh của đăng nhập mà giữ nguyên quyền quản trị toàn hệ thống sẽ chưa giải quyết đầy đủ blast radius.
+A single measure may support both goals. However, merely strengthening login while retaining system-wide administrative privileges does not adequately address blast radius.
 
-## 2. Blast radius gồm những chiều nào?
+## 2. What Dimensions Make Up Blast Radius?
 
-Không nên chỉ đếm số máy chủ mà một tài khoản đăng nhập được. Một danh tính chỉ quản lý một hệ thống nhận dạng trung tâm vẫn có thể gây ảnh hưởng lớn nếu nó được phép cấp quyền cho mọi người khác.
+Do not merely count how many servers an account can log into. An identity administering only a central identity system can still cause massive impact if it is allowed to grant permissions to everyone else.
 
-| Chiều cần đánh giá | Câu hỏi phải trả lời | Ví dụ phạm vi nên giới hạn |
+| Dimension to Evaluate | Question to Answer | Example of Scope to Restrict |
 |---|---|---|
-| Tài nguyên | Danh tính tác động được lên những tài nguyên nào? | Một cụm hoặc một ứng dụng thay vì toàn bộ hạ tầng |
-| Hành động | Nó được đọc, sửa, xóa, triển khai hay cấp quyền gì? | Khởi động lại một dịch vụ thay vì mở shell quản trị |
-| Dữ liệu | Nó có thể xem, xuất, sửa hoặc hủy dữ liệu nào? | Chỉ dữ liệu vận hành cần thiết cho nhiệm vụ |
-| Thời gian | Quyền hoặc phiên có thể dùng trong bao lâu? | Cấp quyền cho một cửa sổ bảo trì cụ thể |
-| Môi trường và tenant | Quyền có vượt sang production, tài khoản cloud khác hoặc khách hàng khác không? | Tách danh tính và chính sách theo môi trường, phạm vi khách hàng |
-| Quyền gián tiếp | Nó có thể tạo danh tính khác, lấy secret, đổi policy hoặc sửa pipeline không? | Không cho phép vai trò vận hành tự cấp thêm quyền |
-| Khả năng phục hồi | Nó có thể xóa bản sao lưu, tắt log hoặc phá công cụ ứng cứu không? | Tách quyền vận hành khỏi quyền quản lý bằng chứng và khôi phục |
+| Resources | Which resources can the identity affect? | One cluster or one application rather than the entire infrastructure |
+| Actions | What can it read, modify, delete, deploy, or grant? | Restarting a single service rather than opening an administrative shell |
+| Data | What data can it view, export, modify, or destroy? | Only operational data necessary for the task |
+| Time | How long can the permission or session be used? | Granting access for a specific maintenance window |
+| Environment and tenant | Do permissions cross into production, other cloud accounts, or other customers? | Separating identities and policies by environment and customer scope |
+| Indirect privileges | Can it create other identities, retrieve secrets, alter policies, or edit pipelines? | Preventing operational roles from granting themselves additional permissions |
+| Recovery capability | Can it delete backups, disable logs, or break response tools? | Separating operational rights from evidence and recovery management rights |
 
-Các chiều này phải được xem cùng nhau. Một credential chỉ sống năm phút nhưng có quyền xóa toàn bộ bản sao lưu vẫn có blast radius nghiêm trọng. Ngược lại, quyền chỉ đọc cũng có thể làm lộ dữ liệu nhạy cảm trên diện rộng.
+These dimensions must be evaluated together. A credential that lives for only five minutes but has permission to delete all backups still carries a severe blast radius. Conversely, read-only permissions can expose sensitive data on a massive scale.
 
-### Phạm vi được khai báo và phạm vi thực tế
+### Declared Scope vs. Effective Scope
 
-Phạm vi được khai báo là giới hạn nhìn thấy trong một role hoặc policy. Phạm vi thực tế bao gồm các đường đi mà người giữ quyền có thể tận dụng để đạt quyền mới.
+Declared scope is the boundary visible inside a role or policy. Effective scope includes the paths a permission holder can leverage to gain new privileges.
 
-Ví dụ, role mang tên `app-operator` chỉ có quyền sửa cấu hình ứng dụng. Nếu cấu hình đó cho phép thay đổi đoạn mã chạy dưới một service account có quyền đọc mọi secret, role này có đường gián tiếp đến nhiều quyền hơn tên gọi của nó. Tương tự, khả năng thay đổi thành viên nhóm quản trị, gán danh tính cho workload hoặc sửa cấu hình cấp credential có thể mở rộng blast radius.
+For example, a role named `app-operator` only has permission to edit application configurations. If that configuration allows altering code that runs under a service account able to read all secrets, this role has an indirect path to far more permissions than its name suggests. Similarly, abilities to change admin group membership, assign identities to workloads, or modify credential issuance settings can expand blast radius.
 
-Vì vậy, hãy đánh giá **khả năng hiệu lực**, không chỉ nhãn role hay số quyền được liệt kê.
+Therefore, evaluate **effective capabilities**, not just role labels or listed permission counts.
 
-## 3. Từ một điểm xâm nhập đến chuỗi lan rộng
+## 3. From One Entry Point to a Lateral Spread Chain
 
-Một sự cố đặc quyền thường có thể được mô tả theo chuỗi:
+A privileged incident can often be described as a chain:
 
 ```text
-Credential hoặc phiên bị chiếm dụng
-    -> Thực hiện hành động đang được phép
-    -> Tìm thêm secret, quyền hoặc quan hệ tin cậy
-    -> Di chuyển sang tài nguyên khác hoặc nâng quyền
-    -> Tác động lên dữ liệu và hoạt động kinh doanh
+Compromised credential or session
+    -> Perform currently permitted actions
+    -> Search for additional secrets, permissions, or trust relationships
+    -> Move to other resources or escalate privileges
+    -> Impact data and business operations
 ```
 
-Không phải sự cố nào cũng đi qua đủ các bước. Một tài khoản đã có quyền rất cao có thể gây thiệt hại ngay ở bước đầu.
+Not every incident passes through all steps. An account that already holds very high permissions can cause damage at the very first step.
 
-Xét một máy chủ ứng dụng bị xâm nhập. Nếu trên máy có credential quản trị dùng lại ở nhiều nơi, kẻ tấn công có thể sử dụng credential đó để truy cập các máy khác. Nếu máy chủ được quyền lấy secret cơ sở dữ liệu của nhiều ứng dụng từ vault, việc đưa secret vào vault chưa tạo ra ranh giới đủ hẹp: danh tính của máy vẫn được phép lấy quá nhiều secret.
+Consider a compromised application server. If the server holds an administrative credential reused in many places, an attacker can use that credential to access other machines. If the server is authorized to fetch database secrets for multiple applications from a vault, placing secrets in the vault has not created a sufficiently narrow boundary: the machine's identity is still permitted to retrieve too many secrets.
 
-Muốn giảm blast radius, cần cắt các đường đi cụ thể:
+To reduce blast radius, specific paths must be cut:
 
-- Không tái sử dụng credential quản trị giữa các nhóm tài nguyên độc lập.
-- Chỉ cho workload lấy đúng secret hoặc credential cần cho chức năng của nó.
-- Không cho vai trò vận hành tự thay đổi chính sách cấp quyền của chính mình.
-- Tách quyền kiểm soát ứng dụng khỏi quyền kiểm soát hệ thống nhận dạng, bản sao lưu và log bảo mật.
-- Hạn chế kết nối quản trị và quan hệ tin cậy để một điểm bị chiếm dụng không tự trở thành bàn đạp sang vùng khác.
+- Do not reuse administrative credentials across independent resource groups.
+- Allow workloads to retrieve only the exact secrets or credentials required for their functions.
+- Prevent operational roles from modifying their own authorization policies.
+- Separate application control permissions from control over identity systems, backups, and security logs.
+- Restrict administrative connections and trust relationships so one compromised point does not become a stepping stone into other zones.
 
-Các ranh giới cần được thực thi bằng chính sách trên hệ thống đích, cấu hình danh tính và kiểm soát kết nối phù hợp. Một quy ước đặt tên hoặc yêu cầu trong tài liệu vận hành tự nó không ngăn được truy cập.
+Boundaries must be enforced via policies on target systems, identity configurations, and appropriate connection controls. A naming convention or a rule in operational documentation cannot block access by itself.
 
-## 4. Các cơ chế PAM làm nhỏ blast radius như thế nào?
+## 4. How Do PAM Mechanisms Shrink Blast Radius?
 
-### 4.1. Kiểm kê đặc quyền để biết cần khoanh vùng cái gì
+### 4.1. Privilege Inventory to Know What to Contain
 
-Không thể giới hạn đầy đủ các quyền chưa được nhận diện. Kiểm kê cần bao gồm tài khoản quản trị của con người, tài khoản dịch vụ, danh tính workload, credential trong công cụ triển khai và các cơ chế truy cập khẩn cấp.
+You cannot fully restrict unidentified permissions. Inventories must cover human admin accounts, service accounts, workload identities, credentials in deployment tools, and emergency access mechanisms.
 
-Với mỗi danh tính đặc quyền, tối thiểu cần biết:
+For each privileged identity, you should know at minimum:
 
-- Chủ sở hữu và mục đích nghiệp vụ.
-- Tài nguyên, môi trường, dữ liệu và hành động được phép.
-- Cách xác thực, nơi lưu hoặc nơi cấp credential.
-- Những đường có thể cấp thêm quyền, truy cập secret hoặc chuyển sang danh tính khác.
-- Cách thu hồi, các phụ thuộc và người chịu trách nhiệm khi có sự cố.
+- Owner and business purpose.
+- Permitted resources, environments, data, and actions.
+- Authentication method and where credentials are stored or issued.
+- Paths that could grant additional permissions, access secrets, or switch to other identities.
+- Revocation methods, dependencies, and incident response contacts.
 
-Tài khoản không còn chủ sở hữu, credential dùng chung giữa nhiều ứng dụng hoặc quyền cấp tạm nhưng không có hạn kết thúc là những dấu hiệu cần xem xét trước. Mục tiêu không chỉ là giảm số lượng tài khoản; mục tiêu là giảm các khả năng vượt quá công việc cần thực hiện.
+Accounts without owners, credentials shared across multiple applications, or temporary grants with no end date are top indicators to review first. The goal is not merely reducing account counts; the goal is reducing capabilities beyond what the job requires.
 
-### 4.2. Least privilege: thu hẹp quyền thường trực
+### 4.2. Least Privilege: Narrowing Standing Permissions
 
-**Least privilege** là chỉ cấp các quyền tối thiểu cần thiết cho một nhiệm vụ trong phạm vi phù hợp. Với blast radius, điều này giới hạn những hành động kẻ tấn công có thể thực hiện ngay sau khi lấy được danh tính.
+**Least privilege** means granting only the minimum permissions necessary for a task within an appropriate scope. Regarding blast radius, this limits the actions an attacker can perform immediately after acquiring an identity.
 
-Ví dụ, một tác vụ kiểm tra sức khỏe ứng dụng có thể cần xem trạng thái và đọc một phần log vận hành. Nó không vì thế cần quyền sửa cấu hình mạng, đọc secret ứng dụng khác hay thêm thành viên vào nhóm quản trị.
+For example, an application health-check job may need to inspect status and read a subset of operational logs. It does not thereby need permissions to alter network configs, read another app's secrets, or add members to admin groups.
 
-Khi phân rã quyền, cần kiểm tra cả quyền trực tiếp lẫn quyền gián tiếp. Quyền sửa một script sẽ được chạy với quyền cao có thể tương đương khả năng thực thi mã dưới quyền cao đó. Việc chỉ loại bỏ quyền đăng nhập trực tiếp chưa chắc đã cắt đường leo thang này.
+When decomposing permissions, inspect both direct and indirect rights. Permission to edit a script that runs under high privileges can equal the ability to execute code under those high privileges. Removing direct login access alone may not sever this escalation path.
 
-### 4.3. JIT: thu hẹp cửa sổ có đặc quyền
+### 4.3. JIT: Narrowing the Window of Privilege
 
-**Just-in-time access — JIT** là cấp quyền hoặc cho phép truy cập tại thời điểm có nhu cầu, với thời hạn rõ ràng, thay vì duy trì đặc quyền liên tục.
+**Just-in-time access — JIT** grants permissions or allows access at the moment of need, with an explicit expiration, instead of maintaining continuous privileges.
 
-Một kỹ sư được phép yêu cầu role vận hành production trong 20 phút sau khi đáp ứng điều kiện truy cập. Ngoài cửa sổ đó, danh tính làm việc hằng ngày không giữ sẵn role này. Điều đó làm giảm thời gian mà credential hằng ngày có thể trực tiếp sử dụng đặc quyền.
+An engineer is permitted to request a production operations role for 20 minutes after satisfying access conditions. Outside that window, their daily work identity does not hold the role. This reduces the time during which daily credentials can directly exercise privileges.
 
-JIT cần kiểm soát cả **khả năng yêu cầu quyền**. Nếu một danh tính bị chiếm dụng có thể tự yêu cầu mọi role, tự phê duyệt và kéo dài vô hạn, hệ thống vẫn có đường mở rộng blast radius. Tùy mức rủi ro, điều kiện cấp quyền có thể bao gồm nhiệm vụ hợp lệ, phạm vi tài nguyên, xác thực lại hoặc người phê duyệt độc lập.
+JIT must also control **the ability to request permissions**. If a compromised identity can self-request any role, self-approve, and extend indefinitely, the system still has a path to expand blast radius. Depending on risk, granting conditions may include a valid task, resource scope, re-authentication, or an independent approver.
 
-Đặc biệt, phải phân biệt thời hạn của quyền với vòng đời của phiên và token. Quyền hết hạn chưa chắc làm phiên đang mở kết thúc hoặc vô hiệu hóa credential đã được sao chép. Cơ chế thực tế của hệ thống đích phải hỗ trợ việc kết thúc quyền sử dụng tại các điểm cần thiết.
+In particular, distinguish permission expiration from session and token lifecycles. Role expiration does not necessarily terminate open sessions or invalidate copied credentials. Actual target system mechanisms must support terminating access at the necessary points.
 
-### 4.4. JEA: thu hẹp điều được làm trong phiên
+### 4.4. JEA: Narrowing What Can Be Done in a Session
 
-**Just-enough administration — JEA** giới hạn khả năng quản trị ở đúng các tác vụ cần thiết. Ví dụ, người trực vận hành được chạy thao tác khởi động lại một dịch vụ được chỉ định và xem trạng thái của nó, thay vì nhận shell quản trị toàn máy.
+**Just-enough administration — JEA** restricts administrative capability to the exact tasks required. For example, an on-call operator can run an action to restart a designated service and view its status, instead of receiving a full-machine administrative shell.
 
-Giới hạn phải xét cả tham số và đường vòng. Một lệnh được cho phép nhưng nhận đường dẫn tùy ý, tải plugin tùy ý hoặc gọi tiến trình con có thể mở ra khả năng rộng hơn dự kiến. Khi dùng endpoint quản trị hạn chế, cần bảo vệ cả cấu hình endpoint và các script mà nó thực thi.
+Restrictions must account for parameters and bypasses. An allowed command that accepts arbitrary paths, loads arbitrary plugins, or spawns child processes can open wider capabilities than intended. When using constrained admin endpoints, both the endpoint configuration and the scripts it executes must be protected.
 
-JIT trả lời “khi nào có quyền”, còn JEA trả lời “có thể thực hiện đúng những việc gì”. Kết hợp hai cơ chế giúp giới hạn đồng thời thời gian và khả năng tác động.
+JIT answers "when is access granted", while JEA answers "what exact actions can be performed". Combining both limits duration and impact capability simultaneously.
 
-### 4.5. Vault và credential riêng: hạn chế secret có thể bị lấy và dùng lại
+### 4.5. Vaults and Dedicated Credentials: Limiting Secret Extraction and Reuse
 
-Vault giúp quản lý tập trung việc lưu, cấp và kiểm soát secret. Trong thiết kế phù hợp, người dùng có thể mở phiên qua cơ chế trung gian mà không cần biết trực tiếp mật khẩu của tài khoản đích. Điều này giảm việc sao chép credential vào máy cá nhân, tệp cấu hình hoặc hội thoại.
+Vaults centralize the storage, issuance, and control of secrets. In a suitable design, users can open sessions through a broker without directly knowing the target account's password. This reduces copying credentials onto personal devices, config files, or chats.
 
-Tuy nhiên, vault chỉ làm giảm blast radius khi quyền lấy secret hoặc mở phiên cũng được thu hẹp. Một role đọc toàn bộ secret trong vault vẫn có phạm vi ảnh hưởng rất lớn nếu bị chiếm dụng.
+However, a vault reduces blast radius only when permissions to fetch secrets or open sessions are also narrowed. A role able to read every secret in a vault still carries a huge impact scope if compromised.
 
-Các nguyên tắc cần gắn với nhau:
+Principles must tie together:
 
-- Tách credential theo ứng dụng, môi trường hoặc ranh giới quản trị có ý nghĩa.
-- Cho phép mỗi danh tính truy cập đúng tập secret cần thiết.
-- Dùng credential ngắn hạn hoặc cấp động nếu hệ thống đích hỗ trợ phù hợp.
-- Luân chuyển credential theo chính sách và sau các sự kiện cần thu hồi.
-- Kiểm tra các phụ thuộc để việc thay credential không làm gián đoạn dịch vụ ngoài dự kiến.
+- Separate credentials by application, environment, or meaningful administrative boundary.
+- Allow each identity to access only the exact set of secrets required.
+- Use short-lived or dynamically issued credentials when target systems support them appropriately.
+- Rotate credentials per policy and after revocation-triggering events.
+- Check dependencies so changing credentials does not cause unexpected service disruptions.
 
-Luân chuyển mật khẩu không tự động thu hồi mọi phiên đã đăng nhập hoặc mọi token được phát hành từ trước. Việc thu hồi phải bao quát đúng loại credential, token, phiên và cơ chế lưu đệm liên quan.
+Password rotation does not automatically revoke all logged-in sessions or previously issued tokens. Revocation must cover the appropriate credential types, tokens, sessions, and related caching mechanisms.
 
-### 4.6. Giám sát phiên: phát hiện và hỗ trợ khoanh vùng sớm
+### 4.6. Session Monitoring: Detecting and Supporting Early Containment
 
-Nhật ký và ghi hình phiên có thể giúp phát hiện hành vi bất thường, xác định thao tác đã thực hiện và hỗ trợ điều tra. Khi có cơ chế phản ứng phù hợp, hệ thống có thể ngắt một phiên nghi vấn hoặc chặn yêu cầu tiếp theo để hạn chế ảnh hưởng tiếp diễn.
+Session logs and recordings help detect anomalous behavior, identify executed actions, and support investigations. With appropriate response mechanisms, systems can terminate a suspect session or block subsequent requests to limit ongoing impact.
 
-Ghi lại phiên tự nó không ngăn được lệnh phá hoại. Một thao tác xóa dữ liệu có thể hoàn thành trước khi người giám sát kịp phản ứng. Vì vậy, giám sát phải đi cùng giới hạn quyền, kiểm soát thao tác nguy hiểm và quy trình ứng cứu đủ nhanh.
+Recording a session does not stop destructive commands by itself. A data deletion command can finish before a monitor reacts. Thus, monitoring must pair with permission limits, dangerous action controls, and sufficiently fast response workflows.
 
-Việc ghi nhận cũng cần có phạm vi rõ ràng: những giao thức, đường truy cập và loại thao tác nào được bao phủ? Nếu đường quản trị trực tiếp vẫn tồn tại bên ngoài PAM, chỉ quan sát các phiên đi qua PAM sẽ để lại khoảng trống.
+Recording must also have an explicit scope: which protocols, access paths, and action types are covered? If direct administrative paths still exist outside PAM, observing only sessions passing through PAM leaves blind spots.
 
-### 4.7. Phân tách miền quản trị và bảo vệ chính PAM
+### 4.7. Administrative Domain Separation and Protecting PAM Itself
 
-Một hệ thống PAM hoặc vault có thể tập trung quyền truy cập đến rất nhiều tài nguyên. Nếu tài khoản quản trị của nền tảng này bị chiếm dụng, phạm vi ảnh hưởng có thể lớn hơn một tài khoản quản trị ứng dụng đơn lẻ.
+A PAM system or vault can concentrate access to a vast number of resources. If an administrative account on that platform is compromised, the impact scope can exceed that of a single application admin account.
 
-Cần phân tách hợp lý các quyền quản lý nền tảng, sửa policy, duyệt yêu cầu, sử dụng credential và truy cập bằng chứng. Các thao tác rủi ro cao như mở rộng phạm vi secret, tắt giám sát hoặc thay đổi quyền khẩn cấp cần được kiểm soát tương xứng.
+Appropriately separate rights to manage the platform, edit policies, approve requests, use credentials, and access evidence. High-risk actions like expanding secret scope, disabling monitoring, or altering emergency access need commensurate controls.
 
-Tách môi trường chỉ có ý nghĩa khi cả danh tính, đường kết nối và quan hệ tin cậy đều phù hợp với ranh giới đó. Dùng một credential quản trị chung cho development và production có thể làm mất tác dụng của sự phân tách về tên gọi.
+Environment separation is meaningful only when identities, connection paths, and trust relationships align with those boundaries. Using a shared administrative credential for development and production undermines separation in name.
 
-## 5. Ví dụ: khoanh vùng tác vụ khởi động lại dịch vụ
+## 5. Example: Containing a Service Restart Task
 
-Giả sử hệ thống có ba ứng dụng: thanh toán, báo cáo và quản lý khách hàng. Mỗi ứng dụng có môi trường thử nghiệm và production. Nhóm vận hành cần khởi động lại dịch vụ thanh toán production khi xử lý một lỗi đã xác định.
+Suppose a system has three applications: payments, reporting, and customer management. Each application has testing and production environments. The operations team needs to restart the production payment service while resolving an identified bug.
 
-### Trạng thái ban đầu
+### Initial State
 
-- Một tài khoản quản trị dùng chung được sử dụng trên các máy chủ của cả ba ứng dụng.
-- Mật khẩu tồn tại trong tệp ghi chú của nhiều người trực.
-- Người vận hành mở shell có quyền cao để khởi động lại dịch vụ.
-- Tài khoản này có thể đọc các tệp cấu hình chứa credential kết nối cơ sở dữ liệu.
-- Chưa liên kết rõ thao tác với danh tính cá nhân và nhiệm vụ vận hành.
+- One shared administrative account is used across servers of all three applications.
+- The password exists in notes files of multiple on-call engineers.
+- Operators open high-privilege shells to restart the service.
+- This account can read config files containing database connection credentials.
+- Actions are not clearly linked to personal identities and operational tasks.
 
-Nếu mật khẩu bị lộ, người giữ mật khẩu có thể vượt khỏi tác vụ khởi động lại dịch vụ, dùng lại credential trên nhiều máy và tìm thêm secret. Thiệt hại tiềm tàng không còn giới hạn ở ứng dụng thanh toán.
+If the password is exposed, anyone holding it can go beyond restarting the service, reuse the credential across servers, and harvest additional secrets. Potential damage is no longer confined to the payment application.
 
-### Thiết kế sau khi áp dụng các ranh giới
+### Design After Applying Boundaries
 
-| Thành phần | Giới hạn được thiết kế | Tác dụng đối với blast radius |
+| Component | Designed Constraint | Effect on Blast Radius |
 |---|---|---|
-| Danh tính người vận hành | Xác thực bằng tài khoản cá nhân, tách khỏi tài khoản quản trị đích | Liên kết yêu cầu và phiên với người thực hiện; hỗ trợ thu hồi đúng đối tượng |
-| Phạm vi tài nguyên | Chỉ nhóm dịch vụ thanh toán production được chỉ định | Hạn chế tác động trực tiếp sang ứng dụng và môi trường khác |
-| Vai trò tác vụ | Xem trạng thái và khởi động lại dịch vụ đã xác định | Giảm khả năng đọc secret, sửa tài khoản hoặc thay cấu hình tùy ý |
-| Thời gian | Yêu cầu quyền cho cửa sổ 20 phút, có điều kiện cấp quyền | Giảm thời gian duy trì đặc quyền ngoài nhu cầu |
-| Credential đích | Do PAM quản lý, không hiển thị cho người vận hành khi cơ chế tích hợp cho phép | Giảm cơ hội sao chép và tái sử dụng credential ngoài phiên |
-| Đường truy cập | Đi qua điểm kiểm soát được giám sát; hạn chế đường quản trị thay thế | Giúp các giới hạn của PAM được áp dụng nhất quán |
-| Thu hồi | Có khả năng dừng phiên và vô hiệu hóa các quyền, credential liên quan theo cơ chế của hệ thống | Hạn chế hoạt động mới sau khi phát hiện sự cố |
-| Bằng chứng | Ghi nhận yêu cầu, người duyệt nếu có, phiên và thao tác; lưu tại nơi được bảo vệ | Hỗ trợ xác định phạm vi ảnh hưởng và kiểm toán |
+| Operator identity | Authenticate with personal account, separate from target admin account | Links requests and sessions to the actor; supports revoking the right person |
+| Resource scope | Only the designated production payment service group | Limits direct impact onto other apps and environments |
+| Task role | View status and restart the designated service | Reduces ability to read secrets, alter accounts, or make arbitrary config changes |
+| Time | Request access for a 20-minute window, with granting conditions | Reduces time standing privileges are maintained unnecessarily |
+| Target credential | Managed by PAM, hidden from the operator when integration allows | Reduces opportunity to copy and reuse credentials outside sessions |
+| Access path | Passes through monitored control point; alternate admin paths restricted | Ensures PAM boundaries are enforced consistently |
+| Revocation | Capable of stopping sessions and invalidating related permissions/credentials per system mechanisms | Limits new activity after incident detection |
+| Evidence | Records request, approver if any, session, and actions; stored in protected location | Helps determine impact scope and supports audits |
 
-Sơ đồ phạm vi mong muốn:
+Desired scope diagram:
 
 ```text
-Danh tính người trực
+On-call person's identity
     |
-    | yêu cầu hợp lệ, giới hạn 20 phút
+    | valid request, 20-minute limit
     v
-PAM / endpoint quản trị hạn chế
+PAM / constrained admin endpoint
     |
-    +-- ĐƯỢC PHÉP: xem trạng thái, khởi động lại dịch vụ thanh toán đã chỉ định
+    +-- ALLOWED: view status, restart designated payment service
     |
-    +-- BỊ CHẶN: mở shell quản trị tùy ý hoặc đọc secret ngoài nhiệm vụ
+    +-- BLOCKED: open arbitrary admin shell or read out-of-task secrets
     |
-    +-- BỊ CHẶN: quản trị ứng dụng báo cáo, ứng dụng khách hàng hoặc môi trường khác
+    +-- BLOCKED: administer reporting app, customer app, or other environments
 ```
 
-Các dòng “bị chặn” là yêu cầu thiết kế cần được thực thi và xác minh, không phải khả năng tự động có ở mọi sản phẩm PAM.
+The "BLOCKED" lines are design requirements that must be enforced and verified, not capabilities automatically present in every PAM product.
 
-### Rủi ro còn lại của ví dụ
+### Residual Risks of the Example
 
-Ngay cả quyền khởi động lại một dịch vụ cũng có thể gây gián đoạn, nhất là khi thao tác lặp lại hoặc thực hiện sai thời điểm. Vì thế, còn cần cân nhắc điều kiện vận hành, tần suất thao tác, khả năng chịu lỗi và cách phục hồi của ứng dụng.
+Even permission to restart a single service can cause outages, especially if repeated or executed at the wrong time. Therefore, operational conditions, action frequency, fault tolerance, and application recovery must also be considered.
 
-Nếu endpoint giới hạn vẫn chạy trên máy đã bị kiểm soát hoàn toàn, việc không hiển thị mật khẩu cho người vận hành cũng không đồng nghĩa mọi credential trên máy đều được bảo vệ. PAM cần phối hợp với bảo vệ máy chủ, phân đoạn kết nối và kiểm soát danh tính workload.
+If the constrained endpoint still runs on a fully compromised host, hiding the password from the operator does not mean every credential on that host is protected. PAM must work alongside host protection, connection segmentation, and workload identity controls.
 
-Con số 20 phút trong ví dụ là một lựa chọn minh họa. Thời hạn thực tế phải dựa trên nhiệm vụ, hậu quả có thể xảy ra và khả năng thu hồi của hệ thống.
+The 20-minute figure in the example is an illustrative choice. Actual duration must be based on the task, potential consequences, and system revocation capabilities.
 
-## 6. Áp dụng cho tài khoản dịch vụ và hạ tầng nhạy cảm
+## 6. Applying to Service Accounts and Sensitive Infrastructure
 
-Tài khoản dịch vụ thường chạy liên tục và không có người tương tác để xác thực lại mỗi lần. Vì vậy, không nên sao chép nguyên quy trình cấp quyền dành cho con người rồi coi như đã xử lý xong.
+Service accounts typically run continuously without an interactive human to re-authenticate each time. Therefore, do not blindly copy human authorization workflows and consider the matter closed.
 
-Ví dụ, một tiến trình sao lưu cơ sở dữ liệu cần đọc dữ liệu nguồn và ghi bản sao vào kho lưu trữ được chỉ định. Nếu nó đồng thời được phép xóa toàn bộ lịch sử sao lưu, thay chính sách lưu giữ và sửa log kiểm toán, việc chiếm dụng tiến trình có thể phá cả dữ liệu lẫn khả năng phục hồi.
+For example, a database backup process needs to read source data and write copies to a designated archive. If it is simultaneously allowed to delete all backup history, alter retention policies, and modify audit logs, compromising that process could destroy both data and recovery capability.
 
-Thiết kế giảm blast radius có thể bao gồm:
+A blast-radius-reducing design may include:
 
-- Gắn danh tính riêng với tác vụ và phạm vi dữ liệu cần sao lưu.
-- Tách quyền ghi bản sao mới khỏi quyền thay đổi chính sách bảo vệ hoặc xóa lịch sử khi nền tảng hỗ trợ.
-- Cho workload nhận credential qua cơ chế danh tính phù hợp, thay vì dùng secret quản trị chung nhúng trong mã nguồn.
-- Giới hạn quyền lấy credential và khả năng gán hoặc giả lập danh tính có quyền cao hơn.
-- Phối hợp luân chuyển và thu hồi với lịch chạy, cơ chế kết nối lại và yêu cầu liên tục của dịch vụ.
+- Assigning a dedicated identity tied to the job and the data scope needing backup.
+- Separating permissions to write new backups from permissions to alter protection policies or delete history when the platform supports it.
+- Having the workload obtain credentials through an appropriate identity mechanism instead of using shared admin secrets embedded in source code.
+- Restricting credential retrieval rights and abilities to assign or impersonate higher-privilege identities.
+- Coordinating rotation and revocation with run schedules, reconnection logic, and service continuity requirements.
 
-Đối với hạ tầng như hệ thống nhận dạng, công cụ triển khai, nền tảng ảo hóa, kho secret và hệ thống sao lưu, cần đánh giá quyền điều khiển gián tiếp. Quyền thay một pipeline triển khai có thể dẫn đến thực thi mã ở production; quyền sửa cơ chế cấp danh tính có thể ảnh hưởng đến nhiều ứng dụng cùng lúc.
+For infrastructure like identity systems, deployment tools, virtualization platforms, secret vaults, and backup systems, evaluate indirect control privileges. Permission to alter a deployment pipeline can lead to code execution in production; permission to alter identity issuance mechanisms can affect many applications simultaneously.
 
-Điểm cần kiểm tra không chỉ là “tài khoản này truy cập được mấy máy”, mà còn là “nó có thể thay đổi quyền của bao nhiêu danh tính và làm mất bao nhiêu khả năng phục hồi”.
+The check should not be just "how many servers can this account access", but also "how many identities' permissions can it alter, and how much recovery capability can it destroy?".
 
-## 7. Khoanh vùng sự cố: thu hồi phải khớp với loại quyền bị lộ
+## 7. Incident Containment: Revocation Must Match the Compromised Privilege Type
 
-Khi có dấu hiệu một tài khoản đặc quyền bị chiếm dụng, thao tác khóa tài khoản là một bước quan trọng nhưng chưa chắc đủ để dừng mọi khả năng truy cập.
+When signs indicate a privileged account is compromised, locking the account is an important step but may not suffice to halt all access capabilities.
 
-| Đối tượng có thể bị lộ hoặc bị chiếm dụng | Điều cần xem xét khi khoanh vùng |
+| Potentially Exposed or Compromised Object | Considerations During Containment |
 |---|---|
-| Mật khẩu hoặc khóa dài hạn | Vô hiệu hóa hoặc luân chuyển tại đúng hệ thống; cập nhật phụ thuộc hợp lệ |
-| Phiên đang hoạt động | Khả năng ngắt phiên tại PAM và hệ thống đích; các kết nối tiếp tục tồn tại |
-| Token hoặc credential ngắn hạn | Khả năng thu hồi, thời điểm hết hạn, cơ chế xác thực lại và lưu đệm |
-| Quyền được cấp qua role hoặc nhóm | Loại bỏ quyền và xác định khi nào thay đổi có hiệu lực ở hệ thống đích |
-| Secret thứ cấp đã được đọc | Xác định secret nào có thể đã bị lấy và thu hồi theo phạm vi liên quan |
-| Danh tính hoặc quyền mới do kẻ tấn công tạo | Kiểm tra đường duy trì truy cập, thay đổi policy và các cơ chế tự cấp lại quyền |
+| Password or long-lived key | Invalidate or rotate on the exact system; update legitimate dependencies |
+| Active session | Ability to terminate sessions at PAM and target systems; persistent connections |
+| Token or short-lived credential | Revocation ability, expiration time, re-authentication mechanisms, and caching |
+| Permissions granted via roles or groups | Remove permissions and determine when changes take effect at target systems |
+| Secondary secrets that were read | Identify which secrets may have been extracted and revoke across related scopes |
+| New identities or permissions created by attacker | Check persistence paths, policy modifications, and self-regranting mechanisms |
 
-Thời hạn ngắn giúp giảm một phần cửa sổ lạm dụng nhưng không đảo ngược thao tác đã hoàn tất. Dữ liệu đã bị xuất ra ngoài không tự trở lại an toàn khi token hết hạn. Dữ liệu bị xóa cũng cần cơ chế khôi phục riêng.
+Short lifetimes reduce part of the abuse window but do not reverse completed actions. Exfiltrated data does not return to safety when a token expires. Deleted data also requires separate recovery mechanisms.
 
-Một quy trình ứng cứu hữu ích cần liên kết được danh tính người dùng, tài khoản đích, phiên, quyền được cấp và sự kiện trên tài nguyên. Khi bằng chứng không đủ để loại trừ việc truy cập một tài nguyên, cần ghi nhận rõ mức độ chưa xác định thay vì khẳng định tài nguyên đó không bị ảnh hưởng.
+A useful response workflow must correlate user identity, target account, session, granted permissions, and resource events. When evidence is insufficient to rule out access to a resource, explicitly record that uncertainty rather than asserting the resource was unaffected.
 
-## 8. Làm sao biết blast radius đã giảm?
+## 8. How Do We Know Blast Radius Has Been Reduced?
 
-Không thể kết luận chỉ từ số tài khoản đã đưa vào vault hoặc số phiên đã ghi hình. Cần kiểm tra các khả năng mà một danh tính bị chiếm dụng thực sự có thể sử dụng.
+You cannot conclude solely from the number of accounts placed in a vault or the number of recorded sessions. You must verify the capabilities a compromised identity can actually exercise.
 
-### 8.1. Viết mục tiêu có thể kiểm chứng
+### 8.1. Write Verifiable Objectives
 
-Một mục tiêu quá chung như “tăng bảo mật PAM” khó đánh giá. Một mục tiêu cụ thể hơn là:
+An overly generic goal like "improve PAM security" is hard to evaluate. A more concrete objective is:
 
-> Nếu danh tính vận hành của ứng dụng thanh toán bị chiếm dụng, đối tượng đó chỉ có thể thực hiện tác vụ đã cấp trên nhóm tài nguyên được chỉ định trong cửa sổ cho phép; không được dùng danh tính này để lấy secret của ứng dụng khác, tự nâng quyền hoặc xóa bằng chứng trung tâm.
+> If the payment application's operational identity is compromised, that actor can only execute granted tasks on designated resource groups within the allowed window; this identity cannot be used to retrieve secrets of other apps, self-escalate privileges, or delete central evidence.
 
-Mục tiêu trên phải đi kèm giả định. Chẳng hạn, hệ thống nhận dạng và điểm thực thi PAM chưa bị chiếm dụng; nếu một trong hai cũng mất kiểm soát, cần một kịch bản đánh giá khác.
+Such an objective must include assumptions. For instance, that the identity system and PAM enforcement point remain uncompromised; if either also loses control, a different evaluation scenario is needed.
 
-### 8.2. Dùng chỉ số gắn với từng chiều ảnh hưởng
+### 8.2. Use Metrics Tied to Each Impact Dimension
 
-| Chỉ số hoặc bằng chứng | Ý nghĩa | Giới hạn khi diễn giải |
+| Metric or Evidence | Meaning | Limits When Interpreting |
 |---|---|---|
-| Số tài nguyên và miền quản trị một danh tính có thể tác động | Đo độ rộng của quyền và quan hệ tin cậy | Một tài nguyên điều khiển trung tâm có thể quan trọng hơn nhiều máy chủ thông thường |
-| Các hành động nhạy cảm có thể thực hiện | Cho thấy khả năng đọc dữ liệu, phá hủy, cấp quyền hoặc tắt bảo vệ | Cần xét tổ hợp quyền và đường leo thang gián tiếp |
-| Tỷ lệ danh tính còn đặc quyền thường trực | Phản ánh cơ hội chuyển sang JIT | Chuyển sang JIT chưa bảo đảm phạm vi role đã phù hợp |
-| Số danh tính hoặc tài nguyên dùng chung một credential | Cho thấy mức độ liên đới khi credential lộ | Credential riêng vẫn có thể có policy quá rộng |
-| Thời gian từ phát hiện đến chặn hoạt động đặc quyền mới | Đánh giá khả năng khoanh vùng thực tế | Phải chỉ rõ loại phiên, token và hệ thống được đo |
-| Các đường quản trị đi vòng PAM đã biết | Phản ánh độ bao phủ của điểm kiểm soát | Không phát hiện đường đi vòng chưa có nghĩa là không tồn tại |
-| Khả năng bảo toàn log và khôi phục sau thao tác trái phép | Đánh giá sức chịu đựng của vùng bị tác động | Có bản sao lưu chưa đồng nghĩa đã khôi phục thành công |
+| Number of resources and admin domains an identity can affect | Measures breadth of permissions and trust relationships | One central control resource can outweigh many standard servers |
+| Sensitive actions executable | Shows ability to read data, destroy, grant permissions, or disable protections | Must consider permission combinations and indirect escalation paths |
+| Percentage of identities still holding standing privileges | Reflects opportunity to transition to JIT | Moving to JIT does not guarantee role scope is appropriate |
+| Number of identities or resources sharing one credential | Shows blast linkage if the credential leaks | Dedicated credentials can still carry overly broad policies |
+| Time from detection to blocking new privileged activity | Evaluates real containment capability | Must specify session types, tokens, and systems measured |
+| Known admin paths bypassing PAM | Reflects enforcement point coverage | Finding no bypass paths does not mean none exist |
+| Log preservation and recovery capability post-unauthorized action | Evaluates resilience of affected zones | Having backups does not equal successful recovery |
 
-Không nên nhân tùy ý số tài nguyên với thời gian tồn tại của quyền để công bố một phần trăm giảm rủi ro. Độ nhạy cảm dữ liệu, hậu quả nghiệp vụ, quyền gián tiếp và khả năng phục hồi không được phản ánh đầy đủ trong phép tính đơn giản đó.
+Do not arbitrarily multiply resource count by permission lifetime to publish a percentage risk reduction. Data sensitivity, business consequences, indirect privileges, and recovery capabilities are not fully captured in that simple math.
 
-### 8.3. Kiểm chứng bằng kịch bản được cho phép
+### 8.3. Verify Using Authorized Scenarios
 
-Trong một môi trường kiểm thử hoặc một đợt diễn tập có phạm vi được phê duyệt, có thể xây dựng các tình huống sau để đánh giá ranh giới:
+In a testing environment or an approved drill scope, construct the following scenarios to evaluate boundaries:
 
-| Tình huống kiểm chứng | Kết quả mong đợi | Bằng chứng cần giữ |
+| Verification Scenario | Expected Outcome | Evidence to Retain |
 |---|---|---|
-| Thực hiện tác vụ được giao trên đúng tài nguyên | Thành công theo điều kiện cấp quyền | Yêu cầu truy cập, quyền hiệu lực, sự kiện thực thi |
-| Dùng cùng danh tính để truy cập ứng dụng hoặc môi trường khác | Bị từ chối tại điểm thực thi phù hợp | Sự kiện từ chối và policy liên quan |
-| Tìm cách lấy secret ngoài phạm vi hoặc tự gán role cao hơn | Bị từ chối, có dấu vết truy vết | Nhật ký truy cập secret hoặc thay đổi quyền |
-| Quyền hết hạn hoặc bị thu hồi khi còn phiên hoạt động | Hành vi phù hợp với mục tiêu đã công bố cho từng loại phiên | Mốc thời gian, trạng thái phiên và thao tác sau thu hồi |
-| Danh tính vận hành cố thay đổi log hoặc chính sách sao lưu | Không vượt qua ranh giới quản trị đã đặt | Sự kiện từ chối, cấu hình bảo vệ liên quan |
+| Perform assigned task on the right resource | Succeeds under access grant conditions | Access request, effective permissions, execution events |
+| Use the same identity to access another app or environment | Denied at appropriate enforcement point | Denial event and related policy |
+| Attempt to fetch out-of-scope secrets or self-assign higher roles | Denied, with audit trail | Secret access logs or permission change logs |
+| Permissions expire or are revoked while a session is active | Behavior matches stated requirement for each session type | Timestamps, session status, and post-revocation attempts |
+| Operational identity attempts to modify logs or backup policies | Cannot cross established administrative boundaries | Denial event, related protection configs |
 
-Bảng này mô tả cách đánh giá thiết kế, không phải tuyên bố các kiểm thử đã được thực hiện. Nếu kết quả thực tế khác mong đợi, cần ghi lại đường vượt ranh giới và điều chỉnh kiểm soát trước khi coi mục tiêu đã đạt.
+This table describes how to evaluate a design, not a claim that tests have been performed. If actual results differ from expectations, document the boundary bypass path and adjust controls before considering the goal met.
 
-## 9. Những cách hiểu dễ dẫn đến blast radius lớn
+## 9. Misunderstandings That Commonly Lead to Large Blast Radius
 
-### “Đã có MFA thì không cần thu hẹp quyền”
+### "With MFA, Narrowing Permissions Is Unnecessary"
 
-MFA làm mạnh thêm xác thực nhưng không tự hạn chế hành động sau đăng nhập. Phiên hợp lệ bị chiếm dụng hoặc người quản trị thao tác sai vẫn có thể gây hậu quả trong toàn bộ phạm vi quyền đang có.
+MFA strengthens authentication but does not automatically limit actions after login. A hijacked valid session or an operator mistake can still cause damage across the full scope of active permissions.
 
-### “Mọi secret ở trong vault là đã được khoanh vùng”
+### "Any Secret Inside a Vault Is Contained"
 
-Nếu một role được đọc toàn bộ secret, việc chiếm role đó vẫn có thể mở đường đến nhiều hệ thống. Cần thu hẹp quyền sử dụng vault và bảo vệ tài khoản quản trị vault.
+If a role can read all secrets, compromising that role can still open paths to numerous systems. Vault usage permissions must be narrowed and vault admin accounts protected.
 
-### “Credential hết hạn nhanh thì tác động chắc chắn nhỏ”
+### "If Credentials Expire Quickly, Impact Is Definitely Small"
 
-Một hành động nguy hiểm có thể hoàn tất rất nhanh. Phải giảm cả quyền được phép và tài nguyên có thể tác động, đồng thời hiểu vòng đời phiên, token và khả năng thu hồi thực tế.
+A dangerous action can finish very quickly. Both permitted actions and affectable resources must be reduced, alongside understanding session/token lifecycles and actual revocation capabilities.
 
-### “Có ghi hình phiên là đủ ngăn hành vi xấu”
+### "Session Recording Alone Stops Bad Behavior"
 
-Ghi hình hỗ trợ quan sát và điều tra. Muốn hạn chế thiệt hại còn cần giới hạn thao tác, phát hiện phù hợp và phản ứng có hiệu lực trên hệ thống đích.
+Recording aids observation and investigation. Limiting damage still requires action restrictions, appropriate detection, and effective response on target systems.
 
-### “Chỉ cần chặn đăng nhập trực tiếp của con người”
+### "Only Human Direct Logins Need Blocking"
 
-Credential của dịch vụ, pipeline triển khai, workload và các tích hợp quản trị cũng có thể là đường đặc quyền. Nếu những đường này vẫn dùng quyền rộng, blast radius vẫn lớn.
+Service credentials, deployment pipelines, workloads, and administrative integrations can also be privileged paths. If these paths retain broad permissions, blast radius stays large.
 
-### “Tài khoản khẩn cấp có thể dùng chung cho mọi việc”
+### "Emergency Accounts Can Be Shared for Everything"
 
-Truy cập khẩn cấp cần đủ khả năng phục hồi hệ thống trong tình huống đã dự kiến, đồng thời có điều kiện sử dụng, giám sát, trách nhiệm rõ ràng và xử lý credential sau sử dụng. Một đường khẩn cấp thường trực, ít được quan sát và có quyền quá rộng có thể phá vỡ các giới hạn của luồng truy cập thông thường.
+Emergency access must provide sufficient capability to recover systems in foreseen scenarios while enforcing usage conditions, monitoring, clear accountability, and post-use credential handling. A standing, poorly observed, overly broad emergency path can undermine all standard access boundaries.
 
-## 10. Tình huống tự luyện
+## 10. Practice Scenario
 
-Một công ty có tài khoản dịch vụ `deploy-prod` dùng chung cho năm ứng dụng. Credential được lưu trong vault, tự luân chuyển định kỳ và được pipeline lấy khi triển khai. Tài khoản có quyền cập nhật ứng dụng, đọc tất cả secret production và sửa danh sách thành viên nhóm quản trị. Các phiên đăng nhập của con người đều được ghi nhận qua PAM.
+A company has a service account `deploy-prod` shared across five applications. Its credential is stored in a vault, automatically rotated periodically, and retrieved by pipelines during deployment. The account has permissions to update applications, read all production secrets, and edit admin group membership. Human login sessions are all recorded through PAM.
 
-Hãy phân tích:
+Analyze:
 
-1. Nếu một pipeline bị chiếm dụng, những tài nguyên và danh tính nào có thể bị ảnh hưởng?
-2. Vault và luân chuyển credential đã giải quyết phần nào của vấn đề? Những quyền nào vẫn làm blast radius lớn?
-3. Việc ghi nhận phiên của con người có bao phủ hành vi của pipeline hay không?
-4. Nếu chỉ tách `deploy-prod` thành năm tài khoản nhưng giữ nguyên quyền đọc mọi secret và sửa nhóm quản trị, ranh giới đã thay đổi đến đâu?
-5. Cần những bằng chứng nào để kết luận một pipeline chỉ triển khai được đúng ứng dụng của nó?
+1. If one pipeline is compromised, which resources and identities could be affected?
+2. Which part of the problem did vaulting and credential rotation solve? Which permissions still keep the blast radius large?
+3. Does human session recording cover pipeline behavior?
+4. If `deploy-prod` is merely split into five accounts while keeping permissions to read all secrets and edit admin groups, how much has the boundary changed?
+5. What evidence is needed to conclude that a pipeline can deploy only its own application?
 
-Gợi ý phân tích: bắt đầu từ đường cấp credential, quyền hiệu lực trên ứng dụng, quyền truy cập secret và khả năng thay đổi danh tính. Ưu tiên cắt đường tự nâng quyền, giới hạn credential và role theo từng phạm vi triển khai, đồng thời bảo vệ nơi sửa mã pipeline và chính sách cấp credential. Việc tách tài khoản chỉ có giá trị khoanh vùng khi policy và quan hệ tin cậy cũng được giới hạn tương ứng.
+Analysis hints: start from credential issuance paths, effective application permissions, secret access permissions, and ability to modify identities. Prioritize cutting self-escalation paths, scoping credentials and roles per deployment boundary, and protecting where pipeline code and credential issuance policies are edited. Splitting accounts provides containment value only when policies and trust relationships are narrowed correspondingly.
 
-## 11. Ghi nhớ khi thiết kế PAM
+## 11. Takeaways When Designing PAM
 
-Giảm blast radius nghĩa là thiết kế cho tình huống một điểm đặc quyền đã bị mất kiểm soát. Với mỗi tài khoản, workload hoặc phiên, cần trả lời được bốn câu hỏi: **tác động được vào đâu, làm được gì, trong bao lâu và có thể đi tiếp bằng đường nào**.
+Reducing blast radius means designing for the situation where a privileged point has lost control. For every account, workload, or session, answer four questions: **where can it impact, what can it do, for how long, and what paths can it pivot through next**.
 
-Least privilege và JEA giới hạn khả năng hành động; JIT giới hạn cửa sổ sử dụng; vault cùng quản lý vòng đời credential giảm khả năng lộ và tái sử dụng secret; giám sát cùng thu hồi hỗ trợ khoanh vùng sự cố. Các cơ chế này cần được gắn với ranh giới tài nguyên, môi trường, danh tính và khả năng phục hồi.
+Least privilege and JEA limit action capabilities; JIT limits usage windows; vaults and credential lifecycle management reduce exposure and secret reuse; monitoring and revocation support incident containment. These mechanisms must tie directly to boundaries of resources, environments, identities, and recovery capabilities.
 
-Một thiết kế PAM đạt mục tiêu khi có bằng chứng cho thấy tác vụ hợp lệ vẫn thực hiện được, các đường vượt phạm vi bị kiểm soát và đội ứng cứu biết cách dừng khả năng truy cập còn tồn tại khi sự cố xảy ra.
+A PAM design achieves its objective when evidence shows legitimate tasks still succeed, out-of-scope paths are controlled, and response teams know how to terminate remaining access when an incident occurs.

@@ -1,135 +1,135 @@
-# Đã kiểm tra function-level: checklist xác nhận phân quyền chức năng trước production
+# Function-Level Checked: Production Checklist for Confirming Function-Level Authorization
 
-## 1. “Đã kiểm tra function-level” có nghĩa gì?
+## 1. What Does “Function-Level Checked” Mean?
 
-Một hệ thống có thể xác thực token chính xác, phân tách tenant trong database và ẩn nút quản trị trên giao diện nhưng vẫn tồn tại lỗ hổng **Broken Function Level Authorization (BFLA)**: người dùng đã đăng nhập gọi trực tiếp một chức năng mà họ không có quyền thực hiện. Ví dụ, tài khoản `viewer` gửi `POST /invoices/{id}/approve`, `DELETE /documents/{id}` hoặc `PATCH /tenants/{id}/members/{id}/role` và server vẫn thi hành vì endpoint chỉ dùng `requireAuthenticated`.
+A system may verify tokens accurately, isolate tenants in the database, and hide admin buttons in the UI, yet still suffer from **Broken Function Level Authorization (BFLA)**: a logged-in user directly invokes a function they lack permission to perform. For example, a `viewer` account sends `POST /invoices/{id}/approve`, `DELETE /documents/{id}`, or `PATCH /tenants/{id}/members/{id}/role`, and the server still executes it because the endpoint only uses `requireAuthenticated`.
 
-Trong chương **Checklist production** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, mục **“Đã kiểm tra function-level”** không phải là ô đánh dấu theo cảm tính. Nó là **tiêu chí phát hành có bằng chứng**: mọi hành động nghiệp vụ nhạy cảm đã có chính sách quyền rõ ràng, các đường thực thi thực sự chặn truy cập trái quyền, các trường hợp cho phép/từ chối đã được kiểm thử và nguy cơ còn lại có chủ sở hữu.
+In the **Production Checklist** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, **“Function-level checked”** is not a gut-feel checkbox. It is an **evidence-backed release criterion**: every sensitive business action has an explicit authorization policy, execution paths genuinely block unauthorized access, allow/deny cases have been tested, and remaining risks have an owner.
 
-Mô hình đánh giá vẫn là **subject (chủ thể), action (hành động), resource (tài nguyên), context (ngữ cảnh)**. RBAC thường xác định permission theo vai trò; ABAC bổ sung điều kiện như tenant, MFA, trạng thái giao dịch hoặc thời gian; object-level authorization xác định chủ thể có quyền trên **đối tượng cụ thể**. Việc kiểm tra chức năng là một lớp riêng, **không thay thế** kiểm tra quyền đối tượng và tenant.
+The evaluation model remains **subject, action, resource, and context**. RBAC typically defines permissions by role; ABAC adds conditions such as tenant, MFA, transaction state, or time; object-level authorization determines whether the subject has permission on a **specific object**. Function checks are a separate layer and **do not replace** object-level and tenant checks.
 
-Mục tiêu bài học: biết cách lập inventory chức năng, chuẩn hóa permission, xác định nơi có PEP/PDP, thiết kế ma trận test, thu thập bằng chứng và đưa ra quyết định **GO / NO-GO** trước khi đưa hệ thống lên production.
+Lesson goal: learn how to build a function inventory, standardize permissions, identify PEP/PDP locations, design a test matrix, gather evidence, and make a **GO / NO-GO** decision before putting the system into production.
 
-## 2. Phân biệt chức năng, đối tượng, xác thực và phạm vi tenant
+## 2. Distinguishing Function, Object, Authentication, and Tenant Scope
 
-| Câu hỏi | Phép kiểm tra | Sai lầm điển hình |
+| Question | Check | Typical Mistake |
 |---|---|---|
-| **Ai đang gọi?** | Authentication: token/session và workload identity có hợp lệ không? | Coi `authenticated=true` là quyền dùng mọi API. |
-| **Có được thực hiện chức năng?** | **Function-level authorization:** action/permission được cấp theo subject và context không? | Viewer gọi được API phê duyệt dù UI không hiện nút. |
-| **Có quyền trên đối tượng này?** | Object-level authorization: owner, ACL, relationship, classification | Editor sửa document của người khác bằng cách đổi ID. |
-| **Đúng phạm vi nào?** | Tenant/project/organization boundary | Admin tenant A quản lý user tenant B. |
-| **Trong điều kiện hiện tại có còn được?** | ABAC: trạng thái tài nguyên, MFA, thời điểm, separation of duties | Approver tự duyệt giao dịch do mình tạo, hoặc duyệt hóa đơn đã khóa. |
+| **Who is calling?** | Authentication: are token/session and workload identity valid? | Treating `authenticated=true` as permission to call any API. |
+| **Allowed to perform the function?** | **Function-level authorization:** is the action/permission granted given subject and context? | Viewer calls approval API even though UI hides the button. |
+| **Permitted on this object?** | Object-level authorization: owner, ACL, relationship, classification | Editor modifies someone else's document by swapping IDs. |
+| **Within which scope?** | Tenant/project/organization boundary | Tenant A admin manages tenant B users. |
+| **Still allowed under current conditions?** | ABAC: resource state, MFA, time, separation of duties | Approver self-approves a transaction they created, or approves a locked invoice. |
 
-**BFLA** chủ yếu là sai ở chức năng được phép gọi; **BOLA/IDOR** chủ yếu là sai ở quyền trên object được chỉ định. Chúng có thể cùng xuất hiện: một API thiếu quyền `report:export` **và** thiếu kiểm tra tenant của report. Một test BOLA thành công chưa chứng minh mọi function được bảo vệ; một test RBAC ở route cũng chưa chứng minh không lộ dữ liệu chéo tenant.
+**BFLA** primarily involves being wrong about which functions can be called; **BOLA/IDOR** primarily involves being wrong about permissions on the targeted object. They can co-occur: an API missing `report:export` permission **and** missing a report tenant check. Passing a BOLA test does not prove all functions are protected; passing an RBAC route test does not prove no cross-tenant data leak exists.
 
-Nguyên tắc để release: quyền được kiểm tra ở **server** theo hành động nghiệp vụ, không dựa vào menu, frontend routing, HTTP method, tên URL hay sự “bí mật” của endpoint. Nếu không có rule cho phép hợp lệ thì mặc định **DENY**; nếu policy không thể đánh giá thì **ERROR/INDETERMINATE phải fail closed** tại PEP.
+Principle for release: permissions are checked on the **server** by business action, not relying on menus, frontend routing, HTTP methods, URL names, or endpoint “secrecy”. If no valid allow rule exists, default to **DENY**; if policy cannot be evaluated, **ERROR/INDETERMINATE must fail closed** at the PEP.
 
-## 3. Đầu tiên phải có inventory mọi chức năng thực sự tồn tại
+## 3. First, Inventory All Functions That Actually Exist
 
-Trước khi hỏi “đã đặt middleware chưa?”, hãy liệt kê **toàn bộ đường có thể kích hoạt cùng một thao tác**. Một chức năng phê duyệt có thể tồn tại ở REST, GraphQL, gRPC, worker, CLI quản trị và scheduled job. Chỉ kiểm tra đường phổ biến nhất không đủ.
+Before asking “is middleware in place?”, list **every path capable of triggering the same operation**. An approval function might exist in REST, GraphQL, gRPC, workers, admin CLIs, and scheduled jobs. Checking only the most common path is insufficient.
 
-| Entry point | Hành động nghiệp vụ | Permission cần kiểm tra | Nơi thực thi PEP | Bằng chứng tối thiểu |
+| Entry point | Business Action | Permission to Check | PEP Enforcement Point | Minimum Evidence |
 |---|---|---|---|---|
-| `GET /documents/{id}` | Xem document | `document:read` + object/tenant | Document service/repository | Negative test khác owner/tenant. |
-| `PATCH /documents/{id}` | Sửa document | `document:update` + trạng thái/ACL | Document service | Test viewer không sửa và không side effect. |
-| `POST /invoices/{id}/approve` | Duyệt invoice | `invoice:approve` + SoD | Billing service | Viewer bị chặn; approver đúng phạm vi thành công. |
-| `POST /reports/{id}/exports` | Xuất report | `report:export` + scope dữ liệu | API và export worker | Không tạo CSV trái quyền; download cũng được kiểm tra. |
-| `PATCH /tenants/{t}/members/{u}/role` | Gán role | `tenant:role:assign` + grant constraints | Membership service | Chặn self-escalation và admin chéo tenant. |
-| `POST /policies/{id}/activate` | Kích hoạt policy | `policy:activate` + approval | Policy management API | Không được kích hoạt policy bởi developer thường. |
-| GraphQL `approveInvoice` | Cùng chức năng duyệt | `invoice:approve` | Resolver hoặc service dùng chung | Không bypass qua mutation. |
-| Worker nhận `ExportRequested` | Thực thi export | Chính sách actor/delegation + `report:export` | Worker trước đọc DB | Message giả hoặc quyền thu hồi bị chặn. |
-| Admin CLI/gRPC | Thao tác đặc quyền | Permission theo hành vi thực tế | Handler/service chung | Service account không mặc nhiên toàn quyền. |
+| `GET /documents/{id}` | View document | `document:read` + object/tenant | Document service/repository | Cross-owner/cross-tenant negative tests. |
+| `PATCH /documents/{id}` | Edit document | `document:update` + state/ACL | Document service | Test viewer cannot edit and causes no side effects. |
+| `POST /invoices/{id}/approve` | Approve invoice | `invoice:approve` + SoD | Billing service | Viewer blocked; properly scoped approver succeeds. |
+| `POST /reports/{id}/exports` | Export report | `report:export` + data scope | API and export worker | No unauthorized CSV created; download also checked. |
+| `PATCH /tenants/{t}/members/{u}/role` | Assign role | `tenant:role:assign` + grant constraints | Membership service | Block self-escalation and cross-tenant admins. |
+| `POST /policies/{id}/activate` | Activate policy | `policy:activate` + approval | Policy management API | Ordinary developers cannot activate policies. |
+| GraphQL `approveInvoice` | Same approval function | `invoice:approve` | Shared resolver or service | Cannot bypass via mutation. |
+| Worker receiving `ExportRequested` | Execute export | Actor/delegation policy + `report:export` | Worker before DB read | Forged messages or revoked permissions are blocked. |
+| Admin CLI/gRPC | Privileged operations | Permission matching actual behavior | Shared handler/service | Service accounts do not implicitly have full power. |
 
-Trong dự án thật, inventory nên lưu thêm **route/method/operation ID, owner, độ nhạy, resource type, tenant scope, identity nguồn, policy ID/version, test ID và exception**. Tìm cả API phiên bản cũ, bulk endpoint, file download, search, WebSocket message, scheduled task, dashboard nội bộ và feature flag còn bật. Không suy đoán mọi chức năng đã được biết chỉ từ danh sách màn hình.
+In a real project, the inventory should also record **route/method/operation ID, owner, sensitivity, resource type, tenant scope, identity source, policy ID/version, test IDs, and exceptions**. Look for legacy API versions, bulk endpoints, file downloads, search, WebSocket messages, scheduled tasks, internal dashboards, and still-enabled feature flags. Never assume all functions are known just from a list of UI screens.
 
-### Cách review coverage
+### How to Review Coverage
 
 ```mermaid
 flowchart LR
-  I[Inventory chức năng và entrypoints] --> M[Mapping operation → action]
+  I[Function and entrypoint inventory] --> M[Mapping operation → action]
   M --> P[Policy: RBAC / ABAC / tenant / object]
-  P --> E[PEP tại từng đường thực thi]
-  E --> T[Test positive + negative + side effect]
-  T --> V[Audit, evidence và owner]
-  V --> G{Đạt release gate?}
-  G -->|Đạt| A[GO có phê duyệt]
-  G -->|Chưa đạt| B[NO-GO / sửa và test lại]
+  P --> E[PEP at each execution path]
+  E --> T[Positive + negative + side-effect tests]
+  T --> V[Audit, evidence, and owners]
+  V --> G{Passes release gate?}
+  G -->|Passes| A[Approved GO]
+  G -->|Fails| B[NO-GO / fix and retest]
 ```
 
-Một inventory có dòng **“PEP: chưa rõ”**, **“policy: inherited admin”** hoặc **“negative test: không có”** là công việc chưa hoàn thành, không nên đánh dấu release gate đã đạt.
+An inventory with rows saying **“PEP: unclear”**, **“policy: inherited admin”**, or **“negative test: none”** represents unfinished work and must not be marked as passing the release gate.
 
-## 4. Định nghĩa permission đúng hành vi nghiệp vụ
+## 4. Defining Permissions by Business Behavior
 
-Không nên ánh xạ mọi `GET` thành `read` hoặc mọi `POST` thành `write`: `POST /invoices/{id}/approve`, `POST /users/{id}/reset-mfa` và `POST /reports/export` có rủi ro khác nhau. Cần một **tên action nhất quán** được gắn với chức năng và policy owner phê duyệt.
+Do not map every `GET` to `read` or every `POST` to `write`: `POST /invoices/{id}/approve`, `POST /users/{id}/reset-mfa`, and `POST /reports/export` carry different risks. You need a **consistent action naming scheme** tied to the function and approved by the policy owner.
 
-Ví dụ ma trận RBAC **minh họa** cho một SaaS đa tenant:
+**Illustrative** RBAC matrix for a multi-tenant SaaS:
 
-| Role trong tenant đang hoạt động | `document:read` | `document:update` | `invoice:approve` | `tenant:role:assign` | `policy:activate` |
+| Role in Active Tenant | `document:read` | `document:update` | `invoice:approve` | `tenant:role:assign` | `policy:activate` |
 |---|---|---|---|---|---|
-| `viewer` | Có nếu object cho phép | Không | Không | Không | Không |
-| `editor` | Có nếu object cho phép | Có nếu object/context cho phép | Không | Không | Không |
-| `approver` | Theo quyền riêng | Theo quyền riêng | Có nếu invoice/context phù hợp | Không | Không |
-| `tenant-admin` | Theo policy | Theo policy | Không mặc định | Có trong tenant và role được phép gán | Không mặc định |
-| `policy-operator` có approval | Theo role khác | Theo role khác | Không mặc định | Không mặc định | Có theo scope và quy trình duyệt |
+| `viewer` | Yes if object permits | No | No | No | No |
+| `editor` | Yes if object permits | Yes if object/context permits | No | No | No |
+| `approver` | Per separate permission | Per separate permission | Yes if invoice/context fits | No | No |
+| `tenant-admin` | Per policy | Per policy | Not by default | Yes within tenant for grantable roles | Not by default |
+| `policy-operator` with approval | Per other roles | Per other roles | Not by default | Not by default | Yes per scope and approval process |
 
-Không dùng bảng này làm chuẩn mặc định cho mọi công ty. Người sở hữu nghiệp vụ phải chốt **mức đặc quyền thực tế**. Đặc biệt, permission cấp role cần ràng buộc **role đích**, không mặc nhiên cho `tenant-admin` cấp mọi role, và quyền kích hoạt policy không được suy ra từ quyền sửa cấu hình thông thường.
+Do not treat this table as a universal default for every company. Business owners must finalize **actual privilege levels**. In particular, role-granting permissions must constrain the **target role**, never implicitly letting `tenant-admin` grant every role, and policy-activation permission must not be inferred from ordinary configuration-editing permissions.
 
-### Decision matrix cho hành động gán role
+### Decision Matrix for Role Assignment Action
 
-Giả sử quy tắc sản phẩm: chỉ `tenant-admin` đã xác minh trong **cùng tenant** được gán các role theo allowlist; không tự tăng quyền; role đặc quyền cần MFA cấp 2; target membership đang hoạt động.
+Suppose product rules state: only a verified `tenant-admin` in the **same tenant** may assign roles from an allowlist; no self-escalation; privileged roles require MFA level 2; target membership is active.
 
-| Ca | Caller / yêu cầu | Kỳ vọng |
+| Case | Caller / Request | Expected |
 |---|---|---|
-| F1 | Tenant admin A gán `viewer` cho thành viên A | `ALLOW` nếu các điều kiện khác hợp lệ. |
-| F2 | Viewer A gán `editor` cho thành viên A | `DENY: FUNCTION_PERMISSION_MISSING`. |
-| F3 | Admin A gán role cho thành viên tenant B | `DENY: TENANT_MISMATCH`. |
-| F4 | Admin A thử tự gán role đặc quyền hơn | `DENY: SELF_ESCALATION`. |
-| F5 | Admin A gán role ngoài allowlist được duyệt | `DENY: ROLE_NOT_GRANTABLE`. |
-| F6 | Admin A thiếu MFA theo yêu cầu cho role nhạy cảm | `DENY: MFA_REQUIRED`. |
-| F7 | Admin A đổi role cho thành viên đã bị khóa | `DENY: TARGET_INACTIVE` theo chính sách ví dụ. |
-| F8 | Entitlement store timeout | `ERROR`, PEP chặn; không sửa membership. |
-| F9 | Policy hợp lệ nhưng permission đã bị thu hồi ngay trước cập nhật | Không hoàn tất thay đổi trái quyền; kiểm tra consistency/TOCTOU. |
+| F1 | Tenant admin A assigns `viewer` to member A | `ALLOW` if other conditions are valid. |
+| F2 | Viewer A assigns `editor` to member A | `DENY: FUNCTION_PERMISSION_MISSING`. |
+| F3 | Admin A assigns role to tenant B member | `DENY: TENANT_MISMATCH`. |
+| F4 | Admin A attempts to self-assign a higher-privilege role | `DENY: SELF_ESCALATION`. |
+| F5 | Admin A assigns role outside approved allowlist | `DENY: ROLE_NOT_GRANTABLE`. |
+| F6 | Admin A lacks required MFA for sensitive role | `DENY: MFA_REQUIRED`. |
+| F7 | Admin A changes role for a locked/inactive member | `DENY: TARGET_INACTIVE` per example policy. |
+| F8 | Entitlement store times out | `ERROR`, PEP blocks; membership unmodified. |
+| F9 | Policy valid, but permission was revoked right before update | Unauthorized change does not complete; check consistency/TOCTOU. |
 
-Chọn kỳ vọng từ **đặc tả được duyệt**, không tính expected result bằng chính biểu thức trong code đang kiểm thử. Với mỗi ca `DENY`, giữ các điều kiện khác hợp lệ để xác nhận chính guard đó có tác dụng.
+Derive expectations from an **approved specification**, rather than computing expected results using the exact expression in the code under test. For each `DENY` case, keep other conditions valid to verify that specific guard works.
 
-## 5. Nguồn gốc đáng tin cậy của subject, action, resource, context
+## 5. Trusted Provenance of Subject, Action, Resource, and Context
 
-Một endpoint có check permission nhưng lấy dữ liệu quyền từ client vẫn có thể bị BFLA.
+An endpoint with a permission check that pulls permission data from the client can still suffer from BFLA.
 
-| Đầu vào | Nguồn an toàn hơn | Không được tin trực tiếp |
+| Input | Safer Source | Must Not Be Trusted Directly |
 |---|---|---|
-| `subject.id` | Principal từ token/session đã verify hoặc workload identity | `userId` trong body, `X-User-Id` do client tự gửi. |
-| `subject.roles` | Entitlement/role resolver đúng tenant, phiên bản và hiệu lực | `role=admin`, `canApprove=true` từ frontend. |
-| `action` | Operation do service/handler xác định | Trường `action` user tự chọn để dùng policy dễ hơn. |
-| `resource.owner/tenant/status` | Repository/authorization data store đáng tin | Owner hoặc tenant do request tự khai mà không kiểm tra. |
-| `context.mfa/approval` | Authentication/session assurance, workflow control plane | `mfaPassed=true`, `approved=true` từ JSON. |
-| `tenant hiện hành` | Tenant đã xác minh membership/delegation của principal | `?tenantId=...` được dùng như thẩm quyền. |
+| `subject.id` | Principal from verified token/session or workload identity | `userId` in body, client-sent `X-User-Id`. |
+| `subject.roles` | Entitlement/role resolver for exact tenant, version, and validity | `role=admin`, `canApprove=true` from frontend. |
+| `action` | Operation determined by service/handler | User-selected `action` field used to game policy. |
+| `resource.owner/tenant/status` | Trusted repository / authorization data store | Self-declared owner or tenant in request without verification. |
+| `context.mfa/approval` | Authentication/session assurance, workflow control plane | `mfaPassed=true`, `approved=true` from JSON. |
+| `active tenant` | Tenant whose membership/delegation is verified for principal | `?tenantId=...` treated as authority. |
 
-Trong server-to-server, token đúng **issuer, audience, loại token và scope** vẫn phải đi kèm kiểm tra chức năng. Service account được quyền gọi billing API không mặc nhiên có quyền duyệt mọi invoice cho mọi user. Nếu service thực hiện thay requester, cần xác thực được cả **actor** và **quyền được ủy quyền**; tránh lỗi *confused deputy*.
+In server-to-server calls, a token with valid **issuer, audience, token type, and scope** must still be accompanied by function-level checks. A service account allowed to call the billing API does not automatically have permission to approve every invoice for every user. If a service acts on a requester's behalf, both the **actor** and **delegated permissions** must be verified to avoid *confused deputy* flaws.
 
-## 6. PEP phải chặn trước mọi side effect
+## 6. PEP Must Block Before Any Side Effects
 
-Không chỉ tìm chuỗi `authorize(...)` trong code; hãy đọc **đường thực thi đầy đủ** từ entry point đến side effect. Một policy evaluator trả `DENY` không có giá trị nếu handler vẫn gọi `repository.update`, phát event hoặc tạo file sau đó.
+Do not merely grep for `authorize(...)` in code; read the **complete execution path** from entry point to side effects. A policy evaluator returning `DENY` has no value if the handler still calls `repository.update`, emits events, or creates files afterward.
 
 ```mermaid
 flowchart TD
   Q[Request / job / mutation] --> A[Authentication + trusted principal]
   A --> R[Load trusted target resource + tenant]
-  R --> P[PEP gọi PDP với subject/action/resource/context]
+  R --> P[PEP calls PDP with subject/action/resource/context]
   P --> C{Decision}
   C -->|ALLOW| U[Repository: check current state / transaction]
-  C -->|DENY| D[Chặn - không side effect]
-  C -->|ERROR / unknown| F[Fail closed - ghi lỗi]
-  U --> O[Thực hiện chức năng + audit kết quả]
+  C -->|DENY| D[Block - no side effects]
+  C -->|ERROR / unknown| F[Fail closed - log error]
+  U --> O[Execute function + audit outcome]
 ```
 
-**Fail closed** có nghĩa không thực hiện hành động nếu chưa chứng minh được quyền. `DENY` vì thiếu permission khác với `ERROR` do PDP/entitlement store lỗi; API có thể ánh xạ theo hợp đồng `403`/`404` hoặc `503`, nhưng trong cả hai trường hợp đều không thực hiện thay đổi dữ liệu.
+**Fail closed** means not executing the action unless permission has been proven. A `DENY` due to missing permission differs from an `ERROR` due to PDP/entitlement store failure; the API may map them to `403`/`404` or `503` per contract, but in both cases no data modification occurs.
 
-Đừng coi kiểm tra middleware tại edge là đủ khi method service còn được dùng bởi worker, GraphQL, gRPC hoặc test-only admin endpoint. Đặt PEP ở entrypoint dùng chung của nghiệp vụ hoặc bảo vệ độc lập mọi đường thực thi; không dùng `skipAuthorization=true` làm đường tắt không có chính sách rõ.
+Do not assume edge middleware checks are sufficient if service methods are also invoked by workers, GraphQL, gRPC, or test-only admin endpoints. Place the PEP at a shared business entrypoint or protect every execution path independently; never use `skipAuthorization=true` as an unruled shortcut.
 
-## 7. Mẫu code: chức năng gán role với kiểm tra function-level
+## 7. Code Pattern: Role Assignment Function with Function-Level Check
 
-Đoạn TypeScript sau là **ví dụ kiến trúc**, không phải thư viện chạy độc lập. Nó minh họa chỗ cần đánh giá và thực thi chính sách, không giả định dữ liệu client đủ làm quyền. Các adapter `membershipRepository`, `policyEngine`, `authorizationAudit` và exception phải được triển khai/test riêng.
+The following TypeScript snippet is an **architectural example**, not a standalone library. It illustrates where to evaluate and enforce policies without assuming client data grants permission. Adapters `membershipRepository`, `policyEngine`, `authorizationAudit`, and exceptions must be implemented and tested separately.
 
 ```ts
 type VerifiedPrincipal = {
@@ -154,8 +154,8 @@ type Decision = {
 
 async function assignTenantRole(input: {
   principal: VerifiedPrincipal;
-  targetUserId: string;      // ID từ route, chưa tạo quyền
-  newRole: string;           // giá trị client, phải được policy xét
+  targetUserId: string;      // ID from route, grants no permission
+  newRole: string;           // client value, must be evaluated by policy
   requestId: string;
 }) {
   const target: TargetMembership | null =
@@ -166,7 +166,7 @@ async function assignTenantRole(input: {
   try {
     decision = await policyEngine.evaluate({
       subject: input.principal,
-      action: "tenant:role:assign", // do server gán theo operation
+      action: "tenant:role:assign", // server-assigned by operation
       resource: {
         type: "tenant-membership",
         subjectId: target.subjectId,
@@ -200,12 +200,12 @@ async function assignTenantRole(input: {
     policyVersion: decision.policyVersion
   });
 
-  // PEP chặn trước thao tác ghi hoặc phát event.
+  // PEP blocks before write operations or emitting events.
   if (decision.effect === "ERROR") throw new ServiceUnavailableError();
   if (decision.effect !== "ALLOW") throw new ForbiddenError();
 
-  // Repository thực thi trong transaction với predicate tenant/version
-  // và xác minh lại quyền actor còn hiệu lực theo policy/contract.
+  // Repository executes inside a transaction with tenant/version predicates
+  // and re-verifies actor permission remains valid per policy/contract.
   const changed = await membershipRepository.assignRoleAtomically({
     actorId: input.principal.subjectId,
     verifiedActorTenantId: input.principal.activeTenantId,
@@ -220,9 +220,9 @@ async function assignTenantRole(input: {
 }
 ```
 
-Để an toàn, `policyEngine.evaluate` phải thực sự kiểm tra **permission theo tenant, role đích, self-escalation, MFA, trạng thái target và explicit deny** theo đặc tả. `assignRoleAtomically` phải xác minh lại các điều kiện động của actor/target theo cơ chế consistency đã chọn; chỉ đặt tên `Atomically` hoặc truyền `requiredPermission` **không có giá trị bảo mật** nếu database vẫn thực hiện `UPDATE` vô điều kiện. Nếu cập nhật làm phát event, cần transaction/outbox hoặc cơ chế tương đương để không phát tín hiệu thành công trước khi commit.
+To be safe, `policyEngine.evaluate` must genuinely check **tenant permission, target role, self-escalation, MFA, target state, and explicit deny** per specification. `assignRoleAtomically` must re-verify dynamic actor/target conditions per the chosen consistency mechanism; merely naming a method `Atomically` or passing `requiredPermission` **has no security value** if the database still executes an unconditional `UPDATE`. If the update emits an event, use a transaction/outbox or equivalent mechanism so success signals are never emitted before commit.
 
-Một lớp kiểm soát tại DB cho phép chống cạnh tranh trên target:
+A DB-layer control protecting against races on the target:
 
 ```sql
 UPDATE tenant_memberships
@@ -233,30 +233,30 @@ WHERE tenant_id = :verified_tenant_id
   AND authz_version = :expected_authz_version;
 ```
 
-SQL trên **chưa tự kiểm tra** permission cấp role của actor; chỉ là phần guard trạng thái/resource. Cần ràng buộc quyền actor tại transaction, hoặc sử dụng một consistency/authorization pattern đã kiểm chứng. Chính đây là bài học quan trọng của checklist production: **action permission và object/tenant predicate phải cùng đúng**, không thể dùng cái này thay cái kia.
+The SQL above **does not by itself check** the actor's role-granting permission; it is only a state/resource guard. The actor's permission must be bound within the transaction, or a verified consistency/authorization pattern used. This is a key lesson of the production checklist: **action permissions and object/tenant predicates must both hold**, and neither substitutes for the other.
 
-## 8. Bộ kiểm thử bắt buộc: được phép, bị từ chối và lỗi hệ thống
+## 8. Mandatory Test Suite: Allowed, Denied, and System Errors
 
-Một gate đáng tin cậy cần cả **policy unit test** lẫn **integration test trên endpoint thực**. Unit test xác nhận logic quyết định; integration test xác nhận entrypoint có gọi PEP và không thực hiện side effect sau từ chối.
+A trustworthy gate needs both **policy unit tests** and **integration tests on real endpoints**. Unit tests verify decision logic; integration tests verify the entrypoint invokes the PEP and produces no side effects after denial.
 
-| Nhóm | Ví dụ case | Bằng chứng bắt buộc |
+| Group | Example Case | Mandatory Evidence |
 |---|---|---|
-| Positive | Admin đúng tenant gán role được phép | `ALLOW`, DB đổi chính xác, có audit. |
-| Function negative | Viewer gọi `tenant:role:assign` | `DENY`; membership không đổi. |
-| Action escalation | Editor gọi `document:delete` khi chỉ được `update` | `DENY`; không xóa dữ liệu. |
-| Privilege escalation | Admin tự gán role đặc quyền hoặc grant role ngoài allowlist | `DENY`; không tạo role/entitlement mới. |
-| Tenant negative | Admin A gán role cho user B | `DENY`; dữ liệu tenant B giữ nguyên. |
-| Object negative | User có action nhưng chọn resource ngoài ACL/owner | `DENY`; không lộ hoặc sửa resource. |
-| ABAC negative | MFA thấp, resource bị khóa, workflow chưa duyệt | `DENY`; không có side effect. |
-| Missing context | Role resolver timeout, resource metadata không có | `ERROR`/fail closed; không phát event. |
-| Alternate entrypoint | GraphQL/gRPC/worker gọi cùng business method | Cùng kiểm soát function-level và object/tenant. |
-| Legacy/feature flag | Endpoint phiên bản cũ, method khác, bulk endpoint | Không có đường vòng khi UI ẩn hoặc feature tắt. |
-| Revoke/race | Role bị thu hồi trước commit; target status đổi | Không hoàn tất giao dịch trái quyền theo contract. |
-| Cache | Cached `ALLOW` trước thay role/policy | Cache invalidation/versioning đáp ứng yêu cầu thu hồi. |
+| Positive | Admin in right tenant assigns allowed role | `ALLOW`, DB updates accurately, audit exists. |
+| Function negative | Viewer calls `tenant:role:assign` | `DENY`; membership unchanged. |
+| Action escalation | Editor calls `document:delete` when only `update` allowed | `DENY`; data not deleted. |
+| Privilege escalation | Admin self-assigns privileged role or grants role outside allowlist | `DENY`; no new role/entitlement created. |
+| Tenant negative | Admin A assigns role for user B | `DENY`; tenant B data untouched. |
+| Object negative | User has action but picks resource outside ACL/owner | `DENY`; resource neither exposed nor modified. |
+| ABAC negative | Low MFA, locked resource, unapproved workflow | `DENY`; no side effects. |
+| Missing context | Role resolver timeout, missing resource metadata | `ERROR`/fail closed; no events emitted. |
+| Alternate entrypoint | GraphQL/gRPC/worker invokes same business method | Same function-level and object/tenant controls. |
+| Legacy/feature flag | Older API version, alternate HTTP method, bulk endpoint | No bypass when UI hides or feature is off. |
+| Revoke/race | Role revoked before commit; target status changes | Unauthorized transaction fails to complete per contract. |
+| Cache | Cached `ALLOW` before role/policy change | Cache invalidation/versioning meets revocation requirements. |
 
-### Test policy theo ma trận, không theo implementation
+### Test Policy Against Matrix, Not Implementation
 
-Ví dụ Vitest giả định `evaluateRoleAssignment` được triển khai theo policy đã thống nhất:
+Hypothetical Vitest example assuming `evaluateRoleAssignment` is implemented per agreed policy:
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -277,30 +277,30 @@ function validRequest() {
 }
 
 describe("tenant:role:assign", () => {
-  it("ALLOW với admin đúng tenant và role grantable", () => {
+  it("ALLOWs admin in right tenant with grantable role", () => {
     expect(evaluateRoleAssignment(validRequest()).effect).toBe("ALLOW");
   });
 
-  it("DENY khi không có quyền chức năng", () => {
+  it("DENYs when lacking function permission", () => {
     const req = validRequest();
     req.subject.role = "viewer";
     expect(evaluateRoleAssignment(req).effect).toBe("DENY");
   });
 
-  it("DENY khi resource thuộc tenant khác", () => {
+  it("DENYs when resource belongs to another tenant", () => {
     const req = validRequest();
     req.resource.tenantId = "tenant-B";
     expect(evaluateRoleAssignment(req).effect).toBe("DENY");
   });
 
-  it("DENY khi caller tự nâng quyền", () => {
+  it("DENYs when caller self-escalates", () => {
     const req = validRequest();
     req.resource.targetId = "admin-A";
     req.context.requestedRole = "tenant-owner";
     expect(evaluateRoleAssignment(req).effect).toBe("DENY");
   });
 
-  it("DENY khi action khác được gửi tới policy này", () => {
+  it("DENYs when a different action is sent to this policy", () => {
     const req = validRequest();
     req.action = "policy:activate";
     expect(evaluateRoleAssignment(req).effect).toBe("DENY");
@@ -308,13 +308,13 @@ describe("tenant:role:assign", () => {
 });
 ```
 
-Đây là **mẫu test định hướng**, không phải mã runnable độc lập khi chưa có evaluator thật. Với kiểm thử thực tế, thêm case `ERROR`, `unknown`, explicit deny, phạm vi role/tenant và tất cả ranh giới MFA/approval theo chính sách. Kỳ vọng không được sinh bằng cách lặp lại thuật toán `evaluateRoleAssignment` vì test và code có thể mắc cùng lỗi.
+This is a **directional test template**, not standalone runnable code without a real evaluator. In real testing, add cases for `ERROR`, `unknown`, explicit deny, role/tenant scope, and all MFA/approval boundaries per policy. Expectations must not be generated by repeating the `evaluateRoleAssignment` algorithm, as test and code could share the same bug.
 
-### Integration test phải kiểm tra side effect
+### Integration Tests Must Verify Side Effects
 
 ```ts
-// app, testTokens, seedMembership, testDb, testOutbox là fixture giả định.
-it("viewer không gán được role dù gọi API trực tiếp", async () => {
+// app, testTokens, seedMembership, testDb, testOutbox are hypothetical fixtures.
+it("viewer cannot assign role even via direct API call", async () => {
   const member = await seedMembership({
     tenantId: "tenant-A", subjectId: "member-A", role: "viewer"
   });
@@ -331,31 +331,31 @@ it("viewer không gán được role dù gọi API trực tiếp", async () => {
 });
 ```
 
-Code test minh họa dùng framework Supertest, chưa đầy đủ phần import/setup. Trong hệ thống thật, kiểm tra **cả DB, outbox, event, file, audit và tác động xuống service khác** khi cần. API trả `403` nhưng đã cập nhật role hoặc phát `RoleChanged` trước đó vẫn là lỗi production.
+Illustrative test code uses the Supertest framework and omits full imports/setup. In a real system, check **DB, outbox, events, files, audits, and downstream service impacts** where relevant. An API returning `403` after already updating the role or emitting `RoleChanged` is still a production vulnerability.
 
-## 9. Các đường vòng đặc biệt phải review trước GO
+## 9. Special Bypass Paths to Review Before GO
 
-### 9.1. Bulk, search, export và download
+### 9.1. Bulk, Search, Export, and Download
 
-`POST /documents/bulk-delete` không được kiểm tra quyền trên một document rồi xóa cả danh sách; kiểm tra mỗi object hoặc toàn tập bằng policy tương đương, xác định hợp đồng thành công một phần. `report:export` và `audit:export` là **action riêng**, không tự suy ra từ `read`; kết quả phải được lọc theo tenant và quyền object. Quyền tải file export cần kiểm tra lại ở download endpoint hoặc capability có phạm vi, thời hạn và điều kiện thu hồi rõ.
+`POST /documents/bulk-delete` must not check permission on one document and delete the entire list; check each object or the whole set via an equivalent policy, defining partial-success contracts. `report:export` and `audit:export` are **separate actions**, not inferred from `read`; results must be filtered by tenant and object permissions. Permission to download the export file must be rechecked at the download endpoint or via a capability with clear scope, expiration, and revocation conditions.
 
-### 9.2. Async job và service-to-service
+### 9.2. Async Jobs and Service-to-Service
 
-Worker có credential kỹ thuật mạnh không đồng nghĩa user tạo job được dùng mọi chức năng. Job phải gắn requester, actor/workload, action, tenant, resource, thời điểm hiệu lực và nguồn gốc đáng tin. Với chức năng nhạy cảm, xác minh lại quyền lúc worker chạy; đừng tin boolean `authorized=true` trong message chưa bảo vệ. Token từ API A gọi API B cần issuer/audience/scope phù hợp, không tin “nội bộ” như permission chung.
+A worker holding strong technical credentials does not mean the user creating the job can invoke any function. Jobs must bind requester, actor/workload, action, tenant, resource, effective timestamp, and trusted origin. For sensitive functions, re-verify permissions when the worker runs; never trust an `authorized=true` boolean in an unprotected message. A token from API A calling API B needs appropriate issuer/audience/scope—never trust “internal” as blanket permission.
 
-### 9.3. Admin và IAM/policy management
+### 9.3. Admin and IAM/Policy Management
 
-Các thao tác `role:grant`, `policy:activate`, `secret:read`, `audit:delete` phải có action riêng, separation of duties và approval khi cần. Một admin trong tenant A không được tự động có quyền ở tenant B. Không cho phép caller tự sửa role/ACL của mình nếu điều đó làm tăng quyền trái quy trình; kiểm thử **quyền của role đích** và đường gán quyền gián tiếp.
+Operations like `role:grant`, `policy:activate`, `secret:read`, `audit:delete` require distinct actions, separation of duties, and approvals where needed. An admin in tenant A must not automatically have privileges in tenant B. Disallow callers from altering their own role/ACL if doing so bypasses escalation processes; test **target role permissions** and indirect privilege-granting paths.
 
-### 9.4. GraphQL, gRPC, WebSocket và legacy endpoints
+### 9.4. GraphQL, gRPC, WebSocket, and Legacy Endpoints
 
-Với GraphQL, bảo vệ **mutation/resolver/field** thực hiện action, không chỉ HTTP `/graphql`. Với WebSocket, authentication khi handshake không thay thế authorization trên từng command/resource. Với gRPC hoặc CLI, kiểm tra method/action và caller workload. Tắt một nút trên frontend hoặc đặt feature flag không chứng minh endpoint cũ đã bị chặn.
+For GraphQL, protect the **mutation/resolver/field** performing the action, not only HTTP `/graphql`. For WebSocket, handshake authentication does not replace authorization on each command/resource. For gRPC or CLI, check the method/action and caller workload. Disabling a frontend button or toggling a feature flag does not prove a legacy endpoint is blocked.
 
-## 10. Review static checks và CI/CD release gate
+## 10. Static Review Checks and CI/CD Release Gates
 
-Không có công cụ static nào chứng minh 100% mọi endpoint đúng quyền. Nhưng có thể giảm nguy cơ bỏ sót bằng **route-to-action registry**, linter hoặc test sinh từ inventory, và quy trình phê duyệt thay đổi hành vi.
+No static tool proves 100% of endpoints have correct permissions. However, omissions can be reduced with a **route-to-action registry**, linters or tests generated from the inventory, and an approval process for behavioral changes.
 
-Một bản kê khai YAML để reviewer đối chiếu (định dạng **minh họa**, không phải chuẩn bắt buộc):
+An **illustrative** YAML manifest for reviewers to cross-check (not a mandatory format):
 
 ```yaml
 functions:
@@ -378,13 +378,13 @@ functions:
     last_reviewed_policy_version: v4
 ```
 
-Một pipeline CI có thể kiểm tra: function nhạy cảm mới có action mapping chưa; handler có dùng đúng enforcement facade chưa; policy version có test regression chưa; negative tests có chạy trên chính endpoint không; reviewer đã xem thay đổi `DENY → ALLOW` chưa. Với chức năng được truy cập qua nhiều đường, **thiếu một entrypoint trong inventory** phải được xem là gap cần xử lý, không tự đánh dấu pass.
+A CI pipeline can verify: whether new sensitive functions have an action mapping; whether handlers use the proper enforcement facade; whether policy versions have regression tests; whether negative tests run against the real endpoint; and whether reviewers inspected `DENY → ALLOW` changes. For functions reachable via multiple paths, **omitting any entrypoint from the inventory** must be treated as a gap to resolve, not self-marked as pass.
 
-Khi rollout policy, có thể dùng shadow evaluation/canary để so sánh `ALLOW/DENY`, nhưng kết quả shadow **không được dùng để cấp quyền** nếu chưa được phê duyệt. Rollback policy cũ có thể mở lại quyền đã bị thu hồi; cần đánh giá rủi ro trước, không coi rollback là cách cứu availability mặc định.
+During policy rollout, shadow evaluation/canary can compare `ALLOW/DENY`, but shadow results **must not be used to grant permissions** prior to approval. Rolling back to an older policy can reopen previously revoked permissions; assess risks first instead of treating rollback as a default availability rescue.
 
-## 11. Audit và quan sát: chứng minh PEP thực sự chặn
+## 11. Audit and Observability: Proving PEP Actually Blocks
 
-Audit không thay thế enforcement nhưng cung cấp bằng chứng truy vết. Ghi **caller/actor, action, resource, tenant, quyết định, reason code, policy version, điểm PEP, request/trace ID và kết quả thực thi**. Không ghi raw JWT, API key, session cookie hoặc payload chứa secret.
+Auditing does not replace enforcement, but provides traceable evidence. Log **caller/actor, action, resource, tenant, decision, reason code, policy version, PEP point, request/trace ID, and enforcement result**. Never log raw JWTs, API keys, session cookies, or payloads containing secrets.
 
 ```json
 {
@@ -405,92 +405,92 @@ Audit không thay thế enforcement nhưng cung cấp bằng chứng truy vết.
 }
 ```
 
-Phân biệt `DENY` do quyền không đạt với `ERROR` vì không tra cứu được policy/entitlement. Nếu release tạo ra tỷ lệ `DENY` hoặc `ERROR` đột biến, có thể policy bị lỗi, user behavior đổi, hoặc một client cũ đang gọi chức năng đã bị thu hồi. Điều tra dựa trên audit + request log + DB/event evidence; không tự kết luận mọi `DENY` là hành vi tấn công.
+Distinguish `DENY` due to unmet permissions from `ERROR` due to policy/entitlement lookup failure. If a release causes a sudden spike in `DENY` or `ERROR`, the policy might be faulty, user behavior shifted, or an older client is calling a revoked function. Investigate using audit + request logs + DB/event evidence; do not assume every `DENY` is an attack.
 
-Với quyền có cache, lưu `policy_version`, `entitlement_version` và `resource_authz_version` khi cần để phát hiện stale `ALLOW`. Theo dõi lag khi revoke role/ACL và những PEP còn chạy chính sách cũ. Những chức năng yêu cầu thu hồi tức thì không thể dựa vào cached allow không giới hạn hoặc LKG vô hạn.
+For cached permissions, store `policy_version`, `entitlement_version`, and `resource_authz_version` where needed to detect stale `ALLOW`s. Monitor lag when revoking roles/ACLs and PEPs still running older policies. Functions requiring immediate revocation cannot rely on unbounded cached allows or indefinite LKG.
 
-## 12. Evidence package để xác nhận “đã kiểm tra”
+## 12. Evidence Package to Confirm “Checked”
 
-Trước khi ký duyệt, nhóm phát triển nên đính kèm các bằng chứng có thể tra cứu lại:
+Before sign-off, the development team should attach traceable evidence:
 
-| Bằng chứng | Chứng minh điều gì? | Chủ sở hữu đề xuất |
+| Evidence | What It Proves | Suggested Owner |
 |---|---|---|
-| Inventory chức năng/entrypoint và action mapping | Không bỏ quên route, mutation, worker, admin API | Tech lead / API owner |
-| Permission/decision matrix được xác nhận | Quyền theo role, tenant, object và ABAC là đúng nghiệp vụ | Business/policy owner |
-| PR diff và vị trí PEP/PDP | Check quyền được thực thi trước mọi side effect | Developer / reviewer |
-| Kết quả unit test policy | Rule allow/deny/error, default deny, boundary | Developer |
-| Kết quả integration/security test | Endpoint thực sự chặn và dữ liệu không đổi sau từ chối | QA/security engineer |
-| Test cross-tenant và privilege escalation | Role không vượt scope, không tự tăng quyền | Security champion |
-| Test đường phụ và job nền | GraphQL/gRPC/worker/search/export không bypass | Service/platform owner |
-| Audit/caching/rollback plan | Phát hiện rủi ro khi quyền thay đổi sau deploy | SRE/platform/policy owner |
-| Ngoại lệ được duyệt, có hạn xử lý | Rủi ro tồn đọng minh bạch, có trách nhiệm | Risk owner/security |
+| Function/entrypoint inventory and action mapping | No missed routes, mutations, workers, admin APIs | Tech lead / API owner |
+| Confirmed permission/decision matrix | Role, tenant, object, and ABAC permissions match business intent | Business/policy owner |
+| PR diffs and PEP/PDP placement | Permission checks execute before any side effects | Developer / reviewer |
+| Policy unit test results | Allow/deny/error rules, default deny, boundaries | Developer |
+| Integration/security test results | Endpoints genuinely block and data remains unchanged after denial | QA/security engineer |
+| Cross-tenant and privilege escalation tests | Roles stay within scope, no self-elevation | Security champion |
+| Secondary path and background job tests | GraphQL/gRPC/workers/search/exports cannot bypass | Service/platform owner |
+| Audit/caching/rollback plan | Detects risks when permissions change post-deploy | SRE/platform/policy owner |
+| Approved exceptions with deadlines | Residual risks are transparent and accountable | Risk owner/security |
 
-Không nộp tài liệu chứa token, secret hoặc dữ liệu production làm evidence. Các log/test report cũng phải được kiểm soát truy cập và giữ trong thời hạn phù hợp. Một checkbox được tích nhưng **không có bằng chứng** nên được xem là chưa xác minh, đặc biệt với các action đặc quyền.
+Do not submit documents containing tokens, secrets, or production data as evidence. Logs/test reports must also be access-controlled and retained appropriately. A checked box **without evidence** must be treated as unverified, especially for privileged actions.
 
-## 13. Tiêu chí GO / NO-GO cho function-level authorization
+## 13. GO / NO-GO Criteria for Function-Level Authorization
 
-**GO** chỉ khi ít nhất những điều kiện sau đã được xác nhận theo phạm vi release:
+**GO** only when at least the following conditions are confirmed for the release scope:
 
-1. Inventory mọi hành động/đường vào nhạy cảm trong phạm vi thay đổi đã được owner rà soát.
-2. Mỗi operation có action permission rõ, policy owner duyệt, và PEP ở server hoặc service layer phù hợp.
-3. RBAC đúng tenant, ABAC đúng context, quyền object/target role không bị bỏ qua và default deny hoạt động.
-4. Unit + integration test có case **ALLOW, DENY, ERROR**, cross-tenant, tự nâng quyền, alternate path và test side effect.
-5. Policy/entitlement/ACL cache không cấp `ALLOW` stale ngoài hợp đồng; thay đổi policy version có kiểm thử regression.
-6. Audit decision và enforcement có thể truy vết, không tiết lộ secret; monitoring và rollback/mitigation có owner.
-7. Không có lỗ hổng function-level nghiêm trọng chưa xử lý mà vẫn được đánh dấu hoàn thành. Ngoại lệ nếu được phép theo quy trình quản trị phải có risk acceptance **tường minh**, phạm vi, thời hạn và biện pháp giảm thiểu; không dùng để hợp thức hóa quyền truy cập nguy hiểm chưa kiểm soát.
+1. Inventory of all sensitive actions/entry points in change scope has been reviewed by owners.
+2. Every operation has an explicit action permission, approved by the policy owner, with a PEP at the server or appropriate service layer.
+3. RBAC is tenant-scoped, ABAC uses valid context, object/target-role permissions are not skipped, and default deny works.
+4. Unit + integration tests include **ALLOW, DENY, ERROR**, cross-tenant, self-escalation, alternate paths, and side-effect assertions.
+5. Policy/entitlement/ACL caches do not issue stale `ALLOW`s outside contract; policy version changes have regression tests.
+6. Decision and enforcement audits are traceable without leaking secrets; monitoring and rollback/mitigation have owners.
+7. No unresolved severe function-level vulnerabilities remain marked complete. Exceptions if permitted by governance must have **explicit** risk acceptance, scope, deadline, and mitigations—never used to legitimize uncontrolled dangerous access.
 
-**NO-GO** khi có endpoint đặc quyền chỉ dùng `requireLogin`, không kiểm tra role theo tenant, người dùng thường gán được role cao hơn, `DENY` vẫn ghi DB/phát event, worker có đường bypass hoặc PEP fail-open khi PDP timeout. Một tình huống chưa có test không nhất thiết chứng minh lỗ hổng, nhưng không đủ bằng chứng để khẳng định checklist đã đạt; cần test/đánh giá bổ sung trước khi xác nhận.
+**NO-GO** when a privileged endpoint uses only `requireLogin`, fails to check role by tenant, lets normal users assign higher roles, still writes DB/emits events on `DENY`, has a worker bypass path, or has a PEP that fails open on PDP timeout. An untested case does not necessarily prove a vulnerability, yet lacks sufficient evidence to claim the checklist passed; additional testing/assessment is required before confirming.
 
-### Hợp đồng quản trị và trách nhiệm ký duyệt
+### Governance Contract and Sign-Off Responsibilities
 
-Tech lead xác nhận inventory và code path, policy/business owner xác nhận mô hình quyền, QA/security reviewer xác nhận negative tests và phạm vi rủi ro, SRE/platform xác nhận cache/freshness/monitoring khi liên quan. Người chịu trách nhiệm release đưa ra quyết định dựa trên **bằng chứng thực tế**, không dựa vào việc một nhóm riêng tự nói “phân quyền đã đủ”.
+The tech lead confirms inventory and code paths, policy/business owner confirms the permission model, QA/security reviewer confirms negative tests and risk scope, and SRE/platform confirms cache/freshness/monitoring where applicable. The release owner decides based on **real evidence**, not merely a single group claiming “authorization is enough”.
 
-## 14. Bài thực hành: phát hiện checklist đã được đánh dấu sai
+## 14. Practice Exercise: Detecting an Improperly Checked Checklist
 
-Một dự án sắp triển khai có ba chức năng:
+A project about to deploy has three features:
 
 ```text
 1. POST /reports/{id}/export
-   - Frontend chỉ hiện nút cho role reporter.
-   - Backend chỉ kiểm tra session; worker nhận reportId và tenantId từ job.
+   - Frontend only shows the button for the reporter role.
+   - Backend checks only session; worker receives reportId and tenantId from job.
 
 2. PATCH /tenants/{tenant}/members/{user}/role
-   - API kiểm tra caller có role tenant-admin nhưng không đối chiếu tenant.
-   - User được phép tự chọn role đích, kể cả tenant-owner.
+   - API checks caller has tenant-admin role without cross-checking tenant.
+   - User can specify any target role, including tenant-owner.
 
 3. POST /invoices/{id}/approve
-   - API có policy invoice:approve theo tenant, object, workflow.
-   - GraphQL mutation approveInvoice gọi thẳng repository.
+   - API has invoice:approve policy by tenant, object, workflow.
+   - GraphQL mutation approveInvoice calls repository directly.
 ```
 
-Team báo cáo: “Đã kiểm tra function-level: YES, vì API có `requireLogin`, vài route có `requireRole` và frontend đã ẩn chức năng không phù hợp.”
+The team reports: “Function-level checked: YES, because the API has `requireLogin`, several routes have `requireRole`, and the frontend hid inappropriate features.”
 
-**Yêu cầu:** xác định từng lỗ hổng, lập ba ca negative quan trọng nhất và đưa ra quyết định release. Cần bằng chứng gì để thay `NO-GO` thành `GO`?
+**Task:** identify each vulnerability, design the three most critical negative tests, and make a release decision. What evidence is required to change `NO-GO` to `GO`?
 
-**Gợi ý đáp án:**
+**Reference Answer:**
 
-- `report:export` có **BFLA** và có thể có **BOLA/cross-tenant** hoặc confused deputy: user thường gọi thẳng API, worker dùng quyền mạnh để xuất dữ liệu theo ID chưa xác minh. Test viewer không export; user A không xuất report B; worker không tạo CSV hoặc link tải khi quyền bị từ chối.
-- `tenant:role:assign` thiếu tenant/role-grant constraint: admin A có thể sửa membership tenant B và tự tăng lên tenant-owner. Test chéo tenant, self-escalation, role không nằm trong allowlist và database không thay đổi.
-- `invoice:approve` có một đường **GraphQL bypass PEP**. Test gọi mutation bằng viewer, so DB/outbox, khôi phục enforcement ở shared service hoặc resolver phù hợp.
-- **Quyết định: NO-GO** cho đến khi các đường vào đều có policy/function guard, có evidence unit/integration tests và xác minh không side effect trái quyền. `requireLogin`, ẩn nút UI và role check không xét tenant **không phải bằng chứng đủ**.
+- `report:export` has **BFLA** and potentially **BOLA/cross-tenant** or confused deputy: ordinary users call the API directly, and the worker uses broad privileges to export data by unverified ID. Test viewer cannot export; user A cannot export B's report; worker creates neither CSV nor download link when denied.
+- `tenant:role:assign` lacks tenant/role-grant constraints: admin A can modify tenant B memberships and self-elevate to tenant-owner. Test cross-tenant, self-escalation, unallowlisted target roles, and unchanged database.
+- `invoice:approve` has a **GraphQL PEP bypass**. Test calling the mutation as a viewer, check DB/outbox, and restore enforcement in the shared service or proper resolver.
+- **Decision: NO-GO** until all entry points have policy/function guards, unit/integration test evidence, and verified absence of unauthorized side effects. `requireLogin`, hiding UI buttons, and tenant-unaware role checks **are insufficient evidence**.
 
-## 15. Checklist thực hành có thể đưa vào PR/release review
+## 15. Practical Checklist for PR/Release Reviews
 
 ```markdown
 ### Production authorization — function-level
-- [ ] Đã liệt kê mọi operation và đường vào (REST, GraphQL, RPC, job, CLI).
-- [ ] Mỗi operation nhạy cảm được ánh xạ tới action/permission nghiệp vụ.
-- [ ] Policy owner đã duyệt ma trận role/action/tenant và các điều kiện ABAC.
-- [ ] Principal/tenant/role từ nguồn đáng tin; client không tự cấp quyền.
-- [ ] PEP ở server chặn DENY/ERROR trước DB, event, job và export.
-- [ ] Đã kiểm tra cả quyền function lẫn quyền object/target và tenant.
-- [ ] Đã kiểm tra self-escalation, grant role cao, SoD và MFA khi cần.
-- [ ] Đã thử đường phụ: bulk/search/export/download/worker/legacy API.
-- [ ] Unit test và integration test negative/positive đã chạy đạt.
-- [ ] Với DENY/ERROR, DB, outbox, file và side effect khác không đổi.
-- [ ] Đã kiểm thử policy/role revocation, cache freshness và TOCTOU phù hợp.
-- [ ] Có audit reason/version/PEP, kiểm soát log và kế hoạch giám sát.
-- [ ] Có link evidence, reviewer, owner và quyết định GO/NO-GO rõ ràng.
+- [ ] Inventoried all operations and entry points (REST, GraphQL, RPC, job, CLI).
+- [ ] Every sensitive operation is mapped to a business action/permission.
+- [ ] Policy owner approved the role/action/tenant matrix and ABAC conditions.
+- [ ] Principal/tenant/roles come from trusted sources; client cannot self-grant permissions.
+- [ ] Server-side PEP blocks DENY/ERROR before DB, events, jobs, and exports.
+- [ ] Checked both function permissions and object/target and tenant permissions.
+- [ ] Checked self-escalation, high-role grants, SoD, and MFA where needed.
+- [ ] Tested secondary paths: bulk/search/export/download/worker/legacy API.
+- [ ] Unit tests and negative/positive integration tests ran and passed.
+- [ ] On DENY/ERROR, DB, outbox, files, and other side effects remain unchanged.
+- [ ] Tested policy/role revocation, cache freshness, and TOCTOU appropriately.
+- [ ] Audit has reason/version/PEP, log access controls, and monitoring plan.
+- [ ] Evidence links, reviewer, owner, and clear GO/NO-GO decision exist.
 ```
 
-**“Đã kiểm tra function-level”** chỉ nên đánh dấu khi có thể chứng minh rằng **không một caller thiếu quyền nào thực hiện được action nhạy cảm qua bất kỳ entrypoint liên quan**, trong phạm vi role, tenant, object và context đã định nghĩa. Đây là tiêu chí kỹ thuật và quản trị trước production: xác minh policy đúng, PEP thực sự chặn, kiểm thử chứng minh không side effect, và có người chịu trách nhiệm cho những rủi ro còn lại.
+**“Function-level checked”** should only be marked when it can be proven that **no under-privileged caller can execute a sensitive action through any related entrypoint**, within the defined role, tenant, object, and context scope. This is both a technical and governance criterion before production: verifying policy accuracy, proving PEP genuinely blocks, testing for zero side effects, and assigning accountability for any residual risks.

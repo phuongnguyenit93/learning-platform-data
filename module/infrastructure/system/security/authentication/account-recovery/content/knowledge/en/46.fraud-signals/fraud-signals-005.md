@@ -1,108 +1,108 @@
-# Mailbox compromise signal: dấu hiệu hộp thư bị xâm nhập trong khôi phục tài khoản
+# Mailbox compromise signal: signs of a compromised mailbox in account recovery
 
-## 1. Vì sao hộp thư là một điểm tin cậy nhạy cảm?
+## 1. Why is a mailbox a sensitive trust point?
 
-Nhiều hệ thống dùng email để gửi liên kết đặt lại mật khẩu, mã xác minh, thông báo đổi MFA và cảnh báo đăng nhập. Khi hộp thư bị xâm nhập, kẻ tấn công có thể tiếp cận các thông điệp này và lợi dụng chính luồng khôi phục để giành quyền truy cập dịch vụ khác.
+Many systems use email to send password reset links, verification codes, MFA change notices, and sign-in alerts. When a mailbox is compromised, an attacker can access these messages and exploit the recovery flow itself to gain access to other services.
 
-**Mailbox compromise signal** là tín hiệu cho biết hộp thư gắn với tài khoản có thể đang bị một bên không được phép đọc, sử dụng hoặc điều khiển. Tín hiệu này thay đổi mức tin cậy của kênh email trong quyết định khôi phục.
+**Mailbox compromise signal** is a signal indicating that a mailbox associated with an account may be read, used, or controlled by an unauthorized party. This signal changes the level of trust placed in the email channel during recovery decisions.
 
-Ví dụ, Mai vẫn đăng nhập được vào email, nhưng một ứng dụng không được phép có quyền đọc thư. Kẻ tấn công có thể đọc liên kết khôi phục tài khoản học tập mà Mai không biết. Việc Mai tiếp tục sử dụng hộp thư bình thường không loại trừ khả năng có người khác cùng truy cập.
+For example, Mai can still log in to her email, yet an unauthorized application holds mail-reading permissions. An attacker can read an educational platform's recovery link without Mai knowing. Mai's continued normal use of her mailbox does not rule out concurrent access by someone else.
 
-Cần tách ba kết luận:
+Three conclusions must be separated:
 
-- **Hộp thư đang có dấu hiệu bất thường:** cần đánh giá thêm trước khi tin vào kênh email.
-- **Có bằng chứng hộp thư bị xâm nhập:** cần ngừng dùng riêng kênh đó để phê duyệt các thay đổi nhạy cảm.
-- **Tài khoản tại dịch vụ đang bị chiếm quyền:** là kết luận khác, cần bằng chứng về chính dịch vụ đó.
+- **Mailbox shows anomalous signs:** requires further evaluation before trusting the email channel.
+- **Evidence exists that the mailbox is compromised:** stop relying solely on that channel to approve sensitive changes.
+- **The account on this service is compromised:** a separate conclusion requiring evidence about this service itself.
 
-Một hộp thư bị xâm nhập có thể dẫn đến chiếm đoạt tài khoản, nhưng không nên gộp mọi trạng thái thành một cờ “người dùng gian lận”.
+A compromised mailbox can lead to account takeover, but all states should not be lumped into a single "fraudulent user" flag.
 
-## 2. Điều gì có thể bị mất khi email không còn đáng tin?
+## 2. What can be lost when email is no longer trustworthy?
 
-Kẻ tấn công không nhất thiết phải đổi mật khẩu hộp thư. Một phiên đăng nhập bị đánh cắp, quyền đọc thư của ứng dụng, quyền ủy quyền hoặc quy tắc chuyển tiếp cũng có thể làm lộ thông điệp khôi phục.
+An attacker does not necessarily have to change the mailbox password. A stolen sign-in session, app mail-read permission, delegated access, or forwarding rule can also expose recovery messages.
 
-Trong luồng đặt lại mật khẩu, có thể xảy ra chuỗi sự kiện sau:
+In a password reset flow, the following sequence can occur:
 
-1. Kẻ tấn công tiếp cận thư mới của nạn nhân.
-2. Kẻ tấn công yêu cầu dịch vụ gửi liên kết khôi phục.
-3. Liên kết được đọc từ hộp thư hoặc bản sao chuyển tiếp.
-4. Kẻ tấn công sử dụng liên kết trước chủ tài khoản.
-5. Kẻ tấn công thay mật khẩu, rồi tìm cách thay MFA hoặc địa chỉ khôi phục.
-6. Thông báo bảo mật bị đọc, di chuyển hoặc xóa để giảm khả năng chủ tài khoản phát hiện.
+1. The attacker gains access to the victim's incoming mail.
+2. The attacker requests the service to send a recovery link.
+3. The link is read from the mailbox or a forwarded copy.
+4. The attacker uses the link before the account owner does.
+5. The attacker changes the password, then attempts to replace MFA or recovery addresses.
+6. Security notifications are read, moved, or deleted to reduce the chance the owner notices.
 
-Token ngẫu nhiên, thời hạn ngắn và tính dùng một lần vẫn cần thiết, nhưng các thuộc tính đó không chứng minh người nhận token là chủ tài khoản khi kênh nhận đã bị xâm nhập. Token dùng một lần có thể bị người không được phép sử dụng lần đầu tiên.
+Random tokens, short lifetimes, and single-use behavior remain necessary, yet those properties do not prove the token recipient is the account owner when the delivery channel is compromised. A single-use token can be used for the first time by an unauthorized party.
 
-Theo OWASP, khi nghi ngờ chiếm quyền, việc khôi phục cần xem xét bằng chứng độc lập đã được thiết lập trước đó và không chỉ dựa vào thông tin khôi phục vừa thay đổi. Điều này hỗ trợ nguyên tắc không dùng một kênh đang bị nghi ngờ để tự xác nhận rằng kênh ấy an toàn. [OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
+According to OWASP, when compromise is suspected, recovery needs to consider independent evidence established beforehand and not rely solely on recently changed recovery details. This supports the principle of not using a suspected channel to self-confirm that the channel is safe. [OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
 
-## 3. Các nhóm dấu hiệu và giới hạn của từng nhóm
+## 3. Signal categories and limits of each category
 
-### 3.1. Thay đổi trong hộp thư
+### 3.1. Changes inside the mailbox
 
-Microsoft liệt kê quy tắc hộp thư đáng ngờ, thư bị mất hoặc xóa, thông điệp lạ trong thư đã gửi và chuyển tiếp ra bên ngoài mới được thêm là những triệu chứng có thể liên quan đến hộp thư bị xâm nhập. Đây là dấu hiệu cần điều tra, không phải mọi quy tắc chuyển tiếp đều độc hại. [Microsoft Learn, Common symptoms of a compromised email account](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account#common-symptoms-of-a-compromised-microsoft-365-email-account)
+Microsoft lists suspicious mailbox rules, missing or deleted mail, unfamiliar messages in Sent Items, and newly added external forwarding as symptoms potentially linked to a compromised mailbox. These are signs warranting investigation; not every forwarding rule is malicious. [Microsoft Learn, Common symptoms of a compromised email account](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account#common-symptoms-of-a-compromised-microsoft-365-email-account)
 
-Các quan sát này đặc biệt có ý nghĩa khi có nguồn dữ liệu quản trị đáng tin, biết ai thực hiện thay đổi và có thể so sánh với mục đích sử dụng hợp lệ.
+These observations are especially meaningful when backed by a trusted administrative source that knows who made the change and can compare it against legitimate usage.
 
-Ví dụ, quy tắc chuyển thư từ địa chỉ bảo mật của dịch vụ sang thư mục ít được chú ý có thể làm giảm khả năng phát hiện khôi phục trái phép. Tuy nhiên, người dùng cũng có thể chủ động sắp xếp thư theo cùng cách. Hệ thống cần ngữ cảnh và bằng chứng bổ sung.
+For instance, a rule moving mail from a service's security address into an obscure folder can hinder detection of unauthorized recovery. However, a user might also organize mail that way intentionally. The system needs context and additional evidence.
 
-### 3.2. Thay đổi quyền truy cập hoặc bảo mật
+### 3.2. Access or security changes
 
-Một cảnh báo có thể liên quan đến:
+An alert may involve:
 
-- Phương thức xác thực mới mà chủ tài khoản không nhận ra.
-- Thay đổi thông tin khôi phục của chính tài khoản email.
-- Ứng dụng hoặc người được ủy quyền có quyền truy cập hộp thư ngoài dự kiến.
-- Hoạt động truy cập do nhà cung cấp email xác định là đáng ngờ.
-- Báo cáo từ đội an ninh rằng một danh tính doanh nghiệp đang trong quá trình xử lý xâm nhập.
+- A new authentication method the account owner does not recognize.
+- Changes to the email account's own recovery information.
+- Unexpected applications or delegates holding mailbox access.
+- Access activity identified as suspicious by the email provider.
+- A report from a security team that an enterprise identity is under active compromise response.
 
-Mỗi loại dữ liệu có độ bao phủ khác nhau. Một danh sách đăng nhập không bất thường chưa loại trừ việc thư bị đọc qua ứng dụng đã được cấp quyền từ trước.
+Each data type has different coverage. An unremarkable sign-in list does not rule out mail being read via an app granted access earlier.
 
-### 3.3. Dấu hiệu quan sát tại dịch vụ cần khôi phục
+### 3.3. Signs observed at the service undergoing recovery
 
-Dịch vụ bên ngoài thường chỉ thấy yêu cầu gửi email, việc xuất trình token và các thay đổi trên tài khoản của mình. Nó có thể nhận ra một mẫu bất thường như đặt lại mật khẩu rồi yêu cầu gỡ MFA từ môi trường mới.
+An external service typically sees only email-send requests, token presentations, and changes on its own account. It may notice an anomalous pattern such as resetting a password and then requesting MFA removal from a new environment.
 
-Những quan sát này gợi ý rủi ro đối với giao dịch khôi phục; chúng chưa đủ để kết luận hộp thư đã bị xâm nhập. Tên tín hiệu nội bộ cần phản ánh đúng mức suy luận, chẳng hạn RECOVERY_PATTERN_ANOMALY thay vì CONFIRMED_MAILBOX_COMPROMISE.
+These observations suggest risk to the recovery transaction; they are not sufficient to conclude the mailbox is compromised. Internal signal names should reflect the actual inference level, such as RECOVERY_PATTERN_ANOMALY rather than CONFIRMED_MAILBOX_COMPROMISE.
 
-| Quan sát | Có thể gợi ý điều gì? | Chưa chứng minh điều gì? |
+| Observation | What may it suggest? | What has it not proven? |
 | --- | --- | --- |
-| Quy tắc chuyển tiếp mới chưa giải thích được | Thư có thể được chuyển sang bên khác | Người tạo quy tắc chắc chắn là kẻ tấn công |
-| Chủ tài khoản báo không gửi một email | Có thể có truy cập trái phép hoặc giả mạo | Hộp thư đã bị truy cập nếu chưa phân biệt được giả mạo người gửi |
-| Token được dùng rất nhanh | Có thể có tự động hóa hoặc người theo dõi hộp thư | Chắc chắn có xâm nhập; bộ quét liên kết cũng có thể truy cập URL |
-| Không nhận được thư cảnh báo | Có thể có lọc thư, lỗi chuyển phát hoặc hành vi che giấu | Thư chắc chắn đã bị kẻ tấn công xóa |
-| Đổi mật khẩu rồi yêu cầu thay MFA | Có thể là chuỗi chiếm quyền hoặc người dùng mất thiết bị | Hộp thư là điểm xâm nhập ban đầu |
-| Nhà cung cấp xác nhận sự cố đúng hộp thư | Có bằng chứng mạnh về kênh bị ảnh hưởng | Mọi tài khoản dùng địa chỉ đó đều đã bị chiếm quyền |
+| Unexplained new forwarding rule | Mail may be forwarded to another party | The rule creator is definitely an attacker |
+| Account owner reports not sending an email | Possible unauthorized access or spoofing | Mailbox was accessed if sender spoofing has not been ruled out |
+| Token used very rapidly | Possible automation or mailbox monitoring | Definite compromise; link scanners can also fetch URLs |
+| Alert emails not received | Possible filtering, delivery failure, or hiding behavior | Emails were definitely deleted by an attacker |
+| Password changed followed by MFA replacement request | Possible takeover chain or user lost device | Mailbox was the initial entry point |
+| Provider confirms incident on that exact mailbox | Strong evidence of affected channel | Every account using that address has been taken over |
 
-## 4. Dịch vụ thực sự nhìn thấy được những gì?
+## 4. What does the service actually see?
 
-Khả năng quan sát là ràng buộc quan trọng khi thiết kế tín hiệu.
+Observability is a critical constraint when designing signals.
 
-### 4.1. Hộp thư thuộc môi trường doanh nghiệp có tích hợp
+### 4.1. Mailboxes in an integrated enterprise environment
 
-Một tổ chức có thể có dữ liệu từ nhà cung cấp danh tính, nền tảng email hoặc đội ứng cứu. Việc tích hợp cần quyền phù hợp, ràng buộc tenant và ánh xạ danh tính rõ ràng.
+An organization may have data from an identity provider, email platform, or incident response team. Integration requires appropriate permissions, tenant binding, and clear identity mapping.
 
-Không nên giả định một sự kiện cho người dùng trong tenant A có thể áp dụng cho cùng chuỗi email ở tenant B. Nếu địa chỉ email được đổi tên hoặc tái cấp cho người khác, hệ thống cần quan tâm danh tính nhà cung cấp và lịch sử ràng buộc, không chỉ so sánh chuỗi địa chỉ.
+Never assume an event for a user in tenant A applies to the same email string in tenant B. If an email address is renamed or reassigned to someone else, the system must check provider identity and binding history, not merely match address strings.
 
-### 4.2. Hộp thư cá nhân bên ngoài
+### 4.2. External personal mailboxes
 
-Một website thông thường không tự biết quy tắc chuyển tiếp, danh sách phiên hoặc ứng dụng có quyền đọc Gmail của người dùng. Nếu không có tích hợp được cho phép, trạng thái đó là **không quan sát được**, không phải “đã kiểm tra và an toàn”.
+A typical website does not automatically know forwarding rules, session lists, or apps authorized to read a user's Gmail. Without an authorized integration, that state is **unobservable**, not "checked and safe".
 
-Không yêu cầu người dùng đưa mật khẩu hộp thư hoặc gửi mã đăng nhập email cho nhân viên hỗ trợ để kiểm tra. Không thu thập toàn bộ nội dung thư chỉ để xây dựng một tín hiệu rủi ro khi không có nhu cầu và quyền truy cập tương ứng.
+Do not ask users to hand over mailbox passwords or send email login codes to support staff for inspection. Do not collect full email contents solely to build a risk signal when there is no corresponding need and authorization.
 
-Trong nhiều trường hợp, lựa chọn thực tế là tiếp nhận báo cáo, hướng dẫn người dùng xử lý email với nhà cung cấp và yêu cầu bằng chứng khôi phục độc lập cho tài khoản của dịch vụ.
+In many cases, the practical choice is to accept the report, guide the user to secure their email with the provider, and require independent recovery evidence for the service's account.
 
-### 4.3. Email được xác minh từ trước
+### 4.3. Previously verified email
 
-Trạng thái email_verified=true ghi nhận một điều kiện đã được xác minh theo cơ chế của hệ thống tại một thời điểm. Nó không chứng minh hộp thư chưa từng bị xâm nhập hoặc hiện chỉ có chủ tài khoản truy cập.
+The email_verified=true status records a condition verified under the system's mechanism at a point in time. It does not prove the mailbox has never been compromised or is currently accessed only by the account owner.
 
-Tương tự:
+Similarly:
 
-- SMTP chấp nhận thư không chứng minh người nhận hợp lệ đã đọc thư.
-- Sự kiện mở email không phải bằng chứng xác thực danh tính.
-- SPF, DKIM và DMARC không xác nhận hộp thư người nhận an toàn.
-- Hai địa chỉ email cùng chuyển về một hộp thư không phải hai kênh độc lập.
-- Thay địa chỉ sang một hộp thư vừa được khai báo không tự giải quyết vấn đề chứng minh quyền sở hữu tài khoản.
+- SMTP acceptance does not prove the legitimate recipient read the message.
+- Email open events are not identity authentication evidence.
+- SPF, DKIM, and DMARC do not confirm the recipient mailbox is safe.
+- Two email addresses forwarding into the same mailbox are not two independent channels.
+- Changing the address to a newly declared mailbox does not by itself solve proving account ownership.
 
-## 5. Biểu diễn tín hiệu có nguồn gốc và thời gian
+## 5. Representing signals with provenance and timestamps
 
-Một cờ mailboxCompromised=true thiếu dữ liệu để giải thích, sửa sai và xử lý sự kiện đến muộn. Có thể thiết kế bản ghi tín hiệu như sau:
+A mailboxCompromised=true flag lacks data for explainability, correction, and late-event handling. A signal record can be designed as follows:
 
 ~~~text
 MailboxRiskSignal
@@ -123,97 +123,97 @@ MailboxRiskSignal
   status
 ~~~
 
-Các trường trong ví dụ có mục đích khác nhau:
+Fields in the example serve distinct purposes:
 
-- **eventTime:** thời điểm sự kiện xảy ra theo nguồn cung cấp.
-- **receivedTime:** thời điểm hệ thống nhận được sự kiện.
-- **validUntil:** giới hạn độ mới của thông tin dùng trong một quyết định.
-- **recoveryChannelVersion:** phiên bản ràng buộc kênh, giúp tránh áp dụng sự kiện cho sai địa chỉ sau khi đổi kênh.
-- **evidenceReference:** tham chiếu tới bằng chứng được bảo vệ, không nhúng token hay nội dung thư vào log vận hành.
-- **confidence:** mức độ tin cậy của kết luận dựa trên nguồn và quá trình xác minh.
+- **eventTime:** when the event occurred according to the provider source.
+- **receivedTime:** when the system received the event.
+- **validUntil:** freshness limit of the information used in a decision.
+- **recoveryChannelVersion:** channel binding version, preventing an event from being applied to the wrong address after a channel change.
+- **evidenceReference:** reference to protected evidence without embedding tokens or mail contents in operational logs.
+- **confidence:** confidence level of the conclusion based on source and verification process.
 
-Độ nghiêm trọng và độ tin cậy là hai chiều khác nhau. Một lời khai “email bị chiếm quyền” mô tả hậu quả nghiêm trọng, nhưng lời khai chưa xác thực có độ tin cậy khác với sự kiện đã được nhà cung cấp và đội xử lý sự cố xác nhận.
+Severity and confidence are two separate dimensions. A claim that "my email was hacked" describes a severe consequence, yet an unverified claim has different confidence than an event confirmed by the provider and incident response team.
 
-Bản ghi cũng cần cho biết dữ liệu có sẵn hay không. Có thể tách trạng thái quan sát thành AVAILABLE, UNAVAILABLE và NOT_INTEGRATED. Không gán UNAVAILABLE thành “không có rủi ro”.
+The record must also indicate whether data is available. Observation availability can be separated into AVAILABLE, UNAVAILABLE, and NOT_INTEGRATED. Never map UNAVAILABLE to "no risk".
 
-## 6. Xác thực sự kiện trước khi tác động tài khoản
+## 6. Authenticating events before affecting accounts
 
-Nguồn tín hiệu có thể trở thành một đường tấn công nếu bất kỳ ai cũng gửi được cảnh báo giả để khóa tài khoản người khác.
+A signal source can become an attack vector if anyone can send spoofed alerts to lock other people's accounts.
 
-Với tích hợp sự kiện, các bước kiểm soát có thể gồm:
+For event integrations, controls can include:
 
-1. Xác minh bên phát hành theo giao thức tích hợp, bao gồm chữ ký, xác thực kết nối hoặc cơ chế tương ứng.
-2. Kiểm tra đúng đối tượng nhận, tenant và phạm vi quyền của nguồn.
-3. Ánh xạ sự kiện tới danh tính và kênh khôi phục đúng phiên bản.
-4. Chống xử lý lặp bằng định danh sự kiện của nguồn.
-5. Đánh giá thời gian, độ trễ và thứ tự sự kiện trước khi cập nhật trạng thái.
-6. Ghi lại quyết định xử lý để có thể truy vết mà không làm lộ bí mật.
+1. Verify the issuer per the integration protocol, including signatures, connection authentication, or equivalent mechanisms.
+2. Check the exact recipient, tenant, and source permission scope.
+3. Map the event to the right identity and recovery channel version.
+4. Prevent duplicate processing using the source's event identifier.
+5. Evaluate timestamps, lag, and event ordering before updating state.
+6. Record the processing decision for traceability without exposing secrets.
 
-Không phải mọi nguồn đều có chữ ký sự kiện giống nhau. Cơ chế phải dựa trên hợp đồng của tích hợp thực tế; một trường issuer trong JSON do bên gửi tự khai không thay thế việc xác thực nguồn.
+Not every source signs events the same way. Mechanisms must match the actual integration contract; a self-asserted issuer field in JSON from the sender does not replace source authentication.
 
-Ví dụ, nếu cảnh báo xâm nhập xảy ra lúc 09:00 nhưng đến 09:10 mới được nhận, hệ thống cần xem lại các grant phát hành trong khoảng đó. Nếu sự kiện khắc phục xảy ra lúc 09:30 đã được xử lý, một cảnh báo cũ đến lúc 09:40 không được mù quáng ghi đè toàn bộ lịch sử mà bỏ qua thứ tự sự cố.
+For example, if a compromise alert occurred at 09:00 but arrived at 09:10, the system should review grants issued during that window. If a remediation event occurred at 09:30 and has already been processed, an older alert arriving at 09:40 must not blindly overwrite the entire history while ignoring incident order.
 
-Ngược lại, sự kiện khắc phục cũ không được xóa một cảnh báo xâm nhập mới hơn. Có thể quản lý theo incidentId, phiên bản hoặc cơ chế đối chiếu thứ tự riêng của nguồn.
+Conversely, an old remediation event must not clear a newer compromise alert. This can be managed via incidentId, versioning, or the source's own ordering comparison mechanism.
 
-## 7. Chuyển tín hiệu thành chính sách khôi phục
+## 7. Turning signals into recovery policy
 
-Một chính sách minh họa có thể phân biệt các tình huống sau:
+An illustrative policy can distinguish the following situations:
 
-| Trạng thái của kênh email | Quyết định đối với khôi phục chỉ dựa vào email | Đường xử lý tiếp theo |
+| Email channel status | Decision for email-only recovery | Next handling path |
 | --- | --- | --- |
-| Chưa tích hợp dữ liệu nhà cung cấp | Áp dụng chính sách nền, không tự cộng tín nhiệm vì thiếu cảnh báo | Đánh giá bằng chứng và rủi ro của hành động |
-| Báo cáo chưa xác thực | Ghi nhận và hạn chế nguy cơ lạm dụng báo cáo | Đề nghị bằng chứng bổ sung phù hợp |
-| Có dấu hiệu đáng ngờ đã được đối chiếu | Tạm ngừng nhánh nhanh cho hành động nhạy cảm | Xác minh qua phương thức độc lập |
-| Xác nhận hộp thư bị xâm nhập | Không phê duyệt chỉ bằng token gửi vào hộp thư đó | Xử lý sự cố và dùng quy trình phục hồi khác |
-| Có bằng chứng khắc phục phù hợp | Đánh giá lại điều kiện sử dụng kênh | Không tự phục hồi token cũ đã bị thu hồi |
+| Provider data not integrated | Apply baseline policy; do not auto-add trust due to lack of alerts | Evaluate evidence and operation risk |
+| Unverified report | Record and limit report-abuse risk | Request appropriate additional evidence |
+| Corroborated suspicious signs | Pause fast path for sensitive actions | Verify via an independent method |
+| Confirmed mailbox compromise | Do not approve using only a token sent to that mailbox | Handle incident and use another recovery flow |
+| Appropriate remediation evidence exists | Re-evaluate channel eligibility conditions | Do not auto-restore previously revoked old tokens |
 
-Bảng này là ví dụ thiết kế, không phải một tiêu chuẩn ngưỡng áp dụng cho mọi sản phẩm.
+This table is a design example, not a threshold standard for every product.
 
-Một tín hiệu mạnh về kênh bị xâm nhập nên là điều kiện chặn việc dùng riêng kênh ấy cho hành động nhạy cảm. Không nên để nhiều tín hiệu yếu như IP quen, giờ sử dụng quen hoặc cookie cũ cộng điểm rồi vô hiệu hóa điều kiện chặn đó.
+A strong signal of channel compromise should block relying solely on that channel for sensitive actions. Multiple weak signals like a familiar IP, familiar usage hour, or old cookie should not sum points to override that block.
 
-Đối với báo cáo chưa xác thực, cần tránh biến endpoint “báo email bị hack” thành công cụ khóa tài khoản tùy ý. Có thể yêu cầu thêm xác minh hoặc ngừng một giao dịch rủi ro cụ thể thay vì vô hiệu hóa toàn bộ quyền đăng nhập hợp lệ.
+For unverified reports, avoid turning a "report hacked email" endpoint into an arbitrary account-lockout tool. Additional verification can be required or a specific risky transaction halted instead of disabling all legitimate sign-in access.
 
-Quyết định cần gắn với hành động. Dừng việc gỡ MFA qua email không đồng nghĩa phải từ chối mọi truy cập bằng khóa bảo mật còn hợp lệ.
+Decisions should be tied to the action. Stopping MFA removal via email does not mean rejecting all access via a still-valid security key.
 
-## 8. Bằng chứng thay thế phải độc lập
+## 8. Alternative evidence must be independent
 
-Khi email đáng ngờ, hệ thống có thể xem xét phương thức đã thiết lập từ trước, phù hợp với mức bảo đảm của tài khoản và hành động:
+When email is suspect, the system can consider previously established methods suited to the account and operation assurance level:
 
-- Khóa bảo mật hoặc passkey khác còn kiểm soát được.
-- Mã khôi phục đã cấp trước sự cố, chưa sử dụng.
-- Quy trình quản trị hoặc hỗ trợ có xác minh danh tính theo chính sách.
-- Kênh khôi phục khác đã được ràng buộc an toàn và không cùng phụ thuộc vào hộp thư bị ảnh hưởng.
+- Another still-controlled security key or passkey.
+- Unused recovery codes issued prior to the incident.
+- Administrative or support process with identity verification per policy.
+- Another securely bound recovery channel that does not share dependency on the affected mailbox.
 
-Không xem hai mã cùng gửi vào một hộp thư là hai bằng chứng độc lập. Đọc email rồi nhập OTP trong email vẫn dựa trên cùng một khả năng truy cập thư.
+Do not treat two codes sent to the same mailbox as two independent pieces of evidence. Reading an email and entering an email OTP still rely on the same mail access.
 
-Cần xem cả phụ thuộc gián tiếp. Một địa chỉ dự phòng tự chuyển tiếp về hộp thư bị xâm nhập có thể không độc lập. Một phương thức được đăng ký sau khi kẻ tấn công đã có quyền kiểm soát cũng không nên tự động được coi là bằng chứng lịch sử của chủ tài khoản.
+Indirect dependencies must also be checked. A backup address that auto-forwards to the compromised mailbox may not be independent. A method registered after an attacker gained control should not automatically count as historical evidence of the account owner.
 
-Nếu chọn passkey làm bằng chứng thay thế, cần đánh giá mô hình lưu trữ, đồng bộ và ràng buộc thực tế. Không chỉ dựa vào tên loại phương thức để khẳng định nó nằm ngoài cùng phạm vi xâm nhập.
+If a passkey is chosen as alternative evidence, evaluate its storage model, sync behavior, and actual bindings. Do not assert it lies outside the same compromise scope merely from the method's category name.
 
-## 9. Xử lý grant đang chờ và cuộc đua với sự kiện mới
+## 9. Handling pending grants and races with new events
 
-Tín hiệu có thể xuất hiện sau khi email đặt lại đã được gửi. Khi đó, chỉ chặn việc phát hành token mới là chưa đủ.
+A signal can arrive after a reset email has already been sent. In that case, blocking only new token issuance is insufficient.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant R as Dịch vụ khôi phục
-    participant S as Trạng thái bảo mật
-    participant E as Nguồn tín hiệu email
-    U->>R: Bắt đầu đặt lại mật khẩu
-    R->>S: Đọc phiên bản và chính sách kênh
-    R-->>U: Phát hành grant có giới hạn
-    E->>S: Sự kiện xâm nhập được xác thực
-    S->>S: Cập nhật trạng thái và phiên bản
-    U->>R: Xuất trình token để hoàn tất
-    R->>S: Kiểm tra lại grant và trạng thái hiện tại
-    S-->>R: Kênh không còn đủ tin cậy
-    R-->>U: Yêu cầu phương thức xác minh khác
+    participant U as Requester
+    participant R as Recovery service
+    participant S as Security state
+    participant E as Email signal source
+    U->>R: Start password reset
+    R->>S: Read version and channel policy
+    R-->>U: Issue scoped grant
+    E->>S: Verified compromise event
+    S->>S: Update state and version
+    U->>R: Present token to complete
+    R->>S: Recheck grant and current state
+    S-->>R: Channel no longer sufficiently trusted
+    R-->>U: Require another verification method
 ~~~
 
-Một cách thiết kế là gắn grant với phiên bản trạng thái bảo mật của tài khoản và kênh. Khi nhận sự kiện đủ mức tác động, hệ thống cập nhật phiên bản hoặc thu hồi các grant liên quan.
+One design approach is binding grants to the security state version of the account and channel. Upon receiving an impactful event, the system increments the version or revokes related grants.
 
-Mã giả cho bước hoàn tất:
+Pseudocode for the completion step:
 
 ~~~text
 completeRecovery(rawToken, requestedAction):
@@ -242,66 +242,66 @@ completeRecovery(rawToken, requestedAction):
     commit transaction
 ~~~
 
-Việc đọc ban đầu có thể hỗ trợ tra cứu, nhưng các điều kiện quyết định cần được kiểm tra lại trong cơ chế đồng bộ bảo vệ thay đổi. Kiểm tra một lần rồi dùng kết quả đó mãi sẽ tạo khoảng trống giữa đánh giá và thực thi.
+An initial read can support lookup, but decision conditions must be rechecked inside the concurrency mechanism guarding the mutation. Checking once and reusing that result indefinitely leaves a gap between evaluation and execution.
 
-Trong kiến trúc phân tán, nguồn tín hiệu, cơ sở dữ liệu khôi phục và session có thể không cập nhật cùng lúc. Cần xác định cửa sổ trễ, cách đánh dấu dữ liệu cũ và cơ chế kiểm tra phiên bản hoặc thu hồi phù hợp. Sơ đồ không tự bảo đảm mọi sự kiện bên ngoài đã được biết ngay lập tức.
+In distributed architectures, signal sources, recovery databases, and sessions may not update simultaneously. Define lag windows, staleness markers, and appropriate version or revocation checks. Diagrams do not guarantee all external events are known instantaneously.
 
-## 10. Khắc phục hộp thư và khôi phục tài khoản là hai phạm vi
+## 10. Mailbox remediation and account recovery are two separate scopes
 
-Chủ tài khoản cần xử lý hộp thư với nhà cung cấp hoặc đội quản trị email có thẩm quyền. Google hướng dẫn xem lại sự kiện bảo mật, thiết bị và các thiết lập Gmail như bộ lọc hoặc quy tắc chuyển tiếp không do người dùng tạo. [Google Account Help, Secure a hacked or compromised Google Account](https://support.google.com/accounts/answer/6294825)
+The account owner must address the mailbox with the email provider or authorized mail administration team. Google advises reviewing security events, devices, and Gmail settings such as filters or forwarding rules not created by the user. [Google Account Help, Secure a hacked or compromised Google Account](https://support.google.com/accounts/answer/6294825)
 
-Dịch vụ cần khôi phục không nên tự tuyên bố hộp thư an toàn chỉ vì người dùng nhấn “Tôi đã đổi mật khẩu email”. Tuyên bố đó là một đầu vào cần đánh giá; điều kiện tái tin cậy phải phù hợp với mức bảo đảm và khả năng quan sát thực tế.
+The service undergoing recovery should not declare the mailbox safe merely because the user clicks "I changed my email password". That statement is an input to evaluate; re-trust conditions must fit assurance levels and actual observability.
 
-Microsoft đưa việc thu hồi truy cập, xem lại phương thức MFA và ứng dụng được cấp quyền vào quy trình ứng phó tài khoản email bị xâm nhập. Điều này cho thấy đổi mật khẩu chỉ là một phần của quá trình khắc phục. [Microsoft Learn, Secure and restore email functionality](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account#secure-and-restore-email-functionality-for-a-compromised-microsoft-365-mail-enabled-account)
+Microsoft includes revoking access, reviewing MFA methods, and checking authorized apps in its compromised email response workflow. This shows password rotation is only one part of remediation. [Microsoft Learn, Secure and restore email functionality](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account#secure-and-restore-email-functionality-for-a-compromised-microsoft-365-mail-enabled-account)
 
-Tại chính dịch vụ của mình, sau khi xác minh chủ tài khoản bằng quy trình phù hợp, có thể cần:
+On the service itself, after verifying the account owner via an appropriate process, it may be necessary to:
 
-- Thu hồi session và refresh token trong phạm vi sự cố.
-- Vô hiệu hóa các liên kết hoặc grant khôi phục còn tồn đọng.
-- Xem lại phương thức xác thực và kênh khôi phục bị thay đổi trái phép.
-- Đăng ký lại kênh theo quy trình có tái xác thực và thông báo thích hợp.
-- Ghi nhận lý do cho phép sử dụng lại kênh và phạm vi quyết định.
+- Revoke sessions and refresh tokens within the incident scope.
+- Invalidate outstanding recovery links or grants.
+- Review authentication methods and recovery channels altered without authorization.
+- Re-register channels through a flow with re-authentication and appropriate notifications.
+- Record the rationale for re-enabling channel usage and the decision scope.
 
-Không khôi phục tự động một địa chỉ cũ chỉ vì nó từng tồn tại. Địa chỉ đó có thể đã bị bỏ, tái cấp hoặc thay đổi vì sự cố trước đây. Không gửi bí mật khôi phục mới vào kênh đang bị nghi ngờ để làm bước xác minh duy nhất.
+Do not automatically restore an old address just because it previously existed. That address may have been abandoned, reassigned, or changed due to a prior incident. Do not send new recovery secrets to a suspected channel as the sole verification step.
 
-Khoảng chờ có thể hỗ trợ vận hành, nhưng thời gian tự trôi qua không chứng minh xâm nhập đã chấm dứt.
+Waiting periods can aid operations, but elapsed time alone does not prove the compromise has ended.
 
-## 11. Thông báo, quyền riêng tư và vận hành
+## 11. Notifications, privacy, and operations
 
-Thông báo gửi tới hộp thư đáng ngờ có thể vẫn hữu ích theo chính sách, nhưng không được coi việc không phản hồi là đồng ý. Kẻ tấn công có thể đọc hoặc che giấu thông báo.
+Notifications sent to a suspected mailbox may still be useful per policy, but non-response must not be treated as consent. An attacker can read or hide notifications.
 
-Nếu có kênh thông báo khác đã đăng ký và còn phù hợp, hệ thống có thể dùng để hướng dẫn chủ tài khoản xử lý. Nội dung thông báo cần tránh lộ token, địa chỉ đầy đủ của các kênh khác hoặc các chi tiết giúp người không được phép mở rộng truy cập.
+If another registered and eligible notification channel exists, the system can use it to guide the account owner on next steps. Notification content should avoid exposing tokens, full addresses of other channels, or details helping unauthorized parties expand access.
 
-Giao diện công khai nên diễn đạt kết quả theo phạm vi:
+Public interfaces should express outcomes in scoped terms:
 
-> Yêu cầu này cần thêm một phương thức xác minh đã đăng ký. Hãy tiếp tục bằng lựa chọn bảo mật khả dụng hoặc quy trình hỗ trợ.
+> This request requires an additional registered verification method. Please continue with an available security option or the support recovery process.
 
-Không cần trả cho người chưa xác thực thông tin chi tiết rằng nhà cung cấp đã phát hiện ứng dụng đọc thư nào, hộp thư thuộc tenant nào hoặc tài khoản có tồn tại hay không.
+Do not tell unverified parties specifics such as which mail-reading app the provider detected, which tenant the mailbox belongs to, or whether the account exists.
 
-Dữ liệu vận hành nên tập trung vào mã sự kiện, nguồn, thời gian, phạm vi kênh và lý do quyết định. Chỉ lưu nội dung thư hoặc dữ liệu nhạy cảm khi có mục đích rõ ràng, quyền truy cập phù hợp và chính sách lưu giữ.
+Operational data should focus on event IDs, source, timestamps, channel scope, and decision reasons. Store email contents or sensitive data only when there is a clear purpose, proper access control, and retention policy.
 
-Các chỉ số có ích gồm:
+Useful metrics include:
 
-- Độ trễ từ lúc nhận tín hiệu đến lúc ngừng chấp nhận grant liên quan.
-- Số lần hoàn tất bị chặn vì trạng thái kênh thay đổi.
-- Tỷ lệ báo cáo được xác minh và tỷ lệ chuyển nhánh nhầm.
-- Số tài khoản bị ảnh hưởng bởi sự kiện không ánh xạ được đúng danh tính.
-- Thời gian người dùng hợp lệ hoàn tất qua phương thức thay thế.
+- Latency from receiving a signal to stopping acceptance of related grants.
+- Number of completions blocked due to channel state changes.
+- Rate of verified reports and rate of misrouted cases.
+- Number of accounts affected by events that could not be mapped to the right identity.
+- Time taken by legitimate users to complete recovery via alternative methods.
 
-Một hệ thống chặn nhiều yêu cầu chưa chắc đã phát hiện tốt. Cần xem cả khả năng người dùng hợp lệ tiếp tục khôi phục và khả năng kẻ tấn công dùng cảnh báo giả để gây gián đoạn.
+A system that blocks many requests is not necessarily detecting well. Monitor both legitimate users' ability to finish recovery and attackers' ability to cause disruption via false alerts.
 
-## 12. Tình huống thực hành
+## 12. Practice scenario
 
-Tài khoản của An dùng một địa chỉ email đã xác minh. Lúc 08:00, dịch vụ phát hành liên kết đặt lại mật khẩu. Lúc 08:03, hệ thống quản trị nhận sự kiện đã được đối chiếu cho thấy hộp thư có quyền truy cập trái phép; sự kiện được dịch vụ khôi phục tiếp nhận lúc 08:05. Lúc 08:06, một bên xuất trình token đặt lại hợp lệ và yêu cầu gỡ MFA.
+An's account uses a verified email address. At 08:00, the service issues a password reset link. At 08:03, the administration system receives a corroborated event indicating unauthorized mailbox access; the recovery service receives the event at 08:05. At 08:06, a party presents the valid reset token and requests MFA removal.
 
-Hãy phân tích:
+Analyze:
 
-1. Token hợp lệ chứng minh điều gì trong tình huống này?
-2. Quyền đặt lại mật khẩu có cho phép gỡ MFA không?
-3. Grant phát hành lúc 08:00 cần được xử lý thế nào khi nhận sự kiện lúc 08:05?
-4. Nếu An vẫn có khóa bảo mật đăng ký từ trước, cần điều kiện gì để dùng phương thức đó?
-5. Một email dự phòng tự chuyển tiếp về hộp thư bị ảnh hưởng có độc lập không?
-6. Nếu An báo đã đổi mật khẩu email, hệ thống còn cần quyết định gì trước khi tái sử dụng kênh?
-7. Nếu cảnh báo đến muộn sau khi tài khoản đã thay đổi, cần xem lại các session và thay đổi nào?
+1. What does the valid token prove in this scenario?
+2. Does password reset authority permit removing MFA?
+3. How should the grant issued at 08:00 be handled when the event arrives at 08:05?
+4. If An still has a previously registered security key, what conditions are required to use that method?
+5. Is a backup email that auto-forwards to the affected mailbox independent?
+6. If An reports having changed the email password, what else must the system decide before reusing the channel?
+7. If the alert arrived late after account changes occurred, which sessions and changes need review?
 
-Thiết kế cần nêu rõ nguồn tín hiệu, mức tin cậy, hành động bị hạn chế, bằng chứng thay thế và cách xử lý giao dịch đang chờ. Việc ghi thêm một cờ cảnh báo mà không thay đổi quyết định cấp quyền chưa ngăn được chiếm đoạt tài khoản qua hộp thư.
+Designs must clearly state signal sources, confidence levels, restricted actions, alternative evidence, and pending-transaction handling. Adding an alert flag without changing authorization decisions will not prevent account takeover through a mailbox.

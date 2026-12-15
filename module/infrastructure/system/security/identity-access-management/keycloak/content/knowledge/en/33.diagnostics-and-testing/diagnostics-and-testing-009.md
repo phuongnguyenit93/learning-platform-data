@@ -1,210 +1,210 @@
-# SAML sai chữ ký, metadata, audience hoặc thời gian
+# SAML invalid signature, metadata, audience, or timing errors
 
-## 1. Mục tiêu và cách tiếp cận
+## 1. Objectives and approach
 
-Một giao dịch SAML có thể thất bại dù người dùng đã xác thực thành công ở nhà cung cấp danh tính. Ứng dụng có thể báo chữ ký không hợp lệ, assertion không dành cho mình, response đã hết hạn hoặc không tìm thấy yêu cầu đăng nhập tương ứng.
+A SAML transaction can fail even after the user authenticated successfully at the identity provider. The application may report an invalid signature, an assertion not intended for it, an expired response, or no matching login request.
 
-Các lỗi này xuất hiện ở những lớp kiểm tra khác nhau. Thay đổi khóa không giải quyết audience sai; tăng sai lệch đồng hồ không sửa được metadata cũ; tắt kiểm tra chữ ký chỉ che lỗi bằng cách phá vỡ quan hệ tin cậy.
+These errors occur at distinct validation layers. Rotating keys does not fix a wrong audience; increasing clock skew does not fix stale metadata; disabling signature verification merely hides the error by breaking the trust relationship.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-- Xác định Keycloak đang là Identity Provider hay đang tiếp nhận SAML từ IdP bên ngoài.
-- Phân biệt chữ ký Response, chữ ký Assertion, mã hóa và chữ ký theo binding.
-- Đối chiếu metadata, entity ID, endpoint và khóa được tin.
-- Kiểm tra audience, recipient, destination và liên kết request/response.
-- Phân tích thời gian hiệu lực, đồng hồ và chống replay.
-- Xây dựng kiểm thử hợp lệ và kiểm thử phải bị từ chối.
+- Determine whether Keycloak is acting as the Identity Provider or ingesting SAML from an external IdP.
+- Distinguish Response signatures, Assertion signatures, encryption, and binding-specific signatures.
+- Compare metadata, entity IDs, endpoints, and trusted keys.
+- Verify audience, recipient, destination, and request/response correlation.
+- Analyze validity windows, clocks, and replay prevention.
+- Build valid test cases and cases that must be rejected.
 
-Nội dung sử dụng mô hình SAML chung và cấu hình IAM, không phụ thuộc ngôn ngữ lập trình hoặc framework ứng dụng.
+The content uses general SAML models and IAM configurations, independent of programming language or application framework.
 
-## 2. Xác định bên phát và bên kiểm tra
+## 2. Identifying the issuer and the verifier
 
-Trong SAML, Identity Provider (IdP) xác thực người dùng và phát hành thông tin xác thực; Service Provider (SP) tiếp nhận bằng chứng đó để tạo phiên của ứng dụng.
+In SAML, the Identity Provider (IdP) authenticates the user and issues authentication assertions; the Service Provider (SP) consumes that evidence to create an application session.
 
-Keycloak có thể tham gia theo những vai trò khác nhau:
+Keycloak can participate in different roles:
 
-| Tình huống | Vai trò Keycloak | Bên cần kiểm tra bằng chứng |
+| Situation | Keycloak role | Party whose evidence/checks to inspect |
 |---|---|---|
-| Ứng dụng dùng client SAML trong Keycloak | IdP | Ứng dụng SP kiểm tra response/assertion do Keycloak phát hành |
-| Keycloak liên kết một IdP SAML bên ngoài | SP trong giao dịch broker | Keycloak kiểm tra response/assertion của IdP bên ngoài |
-| SP ký AuthnRequest gửi đến Keycloak | IdP nhận yêu cầu có chữ ký | Keycloak kiểm tra chữ ký request theo cấu hình |
-| Keycloak gửi AuthnRequest có chữ ký đến IdP ngoài | SP phát request | IdP ngoài kiểm tra chữ ký request của Keycloak |
+| App uses a SAML client in Keycloak | IdP | App SP validating response/assertion issued by Keycloak |
+| Keycloak federates an external SAML IdP | SP in broker transaction | Keycloak validating external IdP response/assertion |
+| SP signs AuthnRequest sent to Keycloak | IdP receiving signed request | Keycloak validating request signature per config |
+| Keycloak sends signed AuthnRequest to external IdP | SP issuing request | External IdP validating Keycloak's request signature |
 
-Trước khi sửa, ghi rõ: **đối tượng nào bị từ chối, ai phát hành và ai đang kiểm tra?**
+Before editing, explicitly record: **what object was rejected, who issued it, and who is validating it?**
 
-Một thông báo “signature invalid” ở ứng dụng không mặc nhiên là lỗi broker của Keycloak. Ngược lại, nếu Keycloak từ chối assertion từ IdP ngoài, thay khóa mà SP ứng dụng dùng để tin Keycloak có thể không liên quan.
+A "signature invalid" message in an application is not automatically a Keycloak broker bug. Conversely, if Keycloak rejects an assertion from an external IdP, rotating the key the app SP uses to trust Keycloak may be irrelevant.
 
-## 3. Luồng SAML và các điểm kiểm tra
+## 3. SAML flow and checkpoints
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant S as Service Provider
     participant I as Identity Provider
-    B->>S: Mở tài nguyên cần xác thực
-    S-->>B: AuthnRequest và trạng thái giao dịch
-    B->>I: Gửi AuthnRequest theo binding
-    I->>I: Kiểm tra request và xác thực người dùng
-    I-->>B: SAMLResponse chứa Assertion
-    B->>S: Gửi response tới ACS
-    S->>S: Kiểm tra cấu trúc, trust, chữ ký và điều kiện
-    S->>S: Kiểm tra request correlation và chống replay
-    S-->>B: Tạo phiên ứng dụng hoặc từ chối
+    B->>S: Access protected resource
+    S-->>B: AuthnRequest and transaction state
+    B->>I: Send AuthnRequest per binding
+    I->>I: Validate request and authenticate user
+    I-->>B: SAMLResponse containing Assertion
+    B->>S: Post response to ACS
+    S->>S: Validate structure, trust, signature, and conditions
+    S->>S: Validate request correlation and replay protection
+    S-->>B: Establish application session or reject
 ```
 
-ACS là Assertion Consumer Service, endpoint SP nhận response xác thực. Endpoint SSO của IdP và ACS của SP có vai trò khác nhau.
+ACS is the Assertion Consumer Service, the SP endpoint receiving authentication responses. The IdP SSO endpoint and SP ACS serve distinct roles.
 
-Một SAMLResponse có trạng thái giao thức thành công chưa bảo đảm nó được SP chấp nhận. SP vẫn phải kiểm tra mật mã và toàn bộ điều kiện cần thiết trước khi dùng thông tin trong assertion.
+A SAMLResponse carrying a protocol success status does not guarantee SP acceptance. The SP must still verify cryptography and all required conditions before trusting information inside the assertion.
 
-## 4. Thu thập dữ liệu chẩn đoán an toàn
+## 4. Collecting diagnostic data safely
 
-Một response SAML thường chứa thông tin nhận dạng và thuộc tính người dùng. Base64 là cách biểu diễn dữ liệu, không phải mã hóa bảo mật. Không dán response thật vào công cụ giải mã công khai.
+A SAML response typically contains user identity details and attributes. Base64 is a data encoding, not security encryption. Never paste real responses into public decoding websites.
 
-Thu thập có giới hạn:
+Collect within strict bounds:
 
-- Phiên bản và bản phân phối Keycloak.
-- Realm, client hoặc Identity Provider alias liên quan.
-- Entity ID dự kiến của IdP và SP.
-- Binding được sử dụng ở từng chiều.
-- Endpoint SSO, ACS và URL công khai thực tế.
-- Mã giao dịch hoặc request ID đã được xử lý theo chính sách dữ liệu.
-- Lỗi đầu tiên từ bên kiểm tra, thời điểm và instance xử lý.
-- Metadata tin cậy cùng thời điểm cập nhật gần nhất.
-- Dấu vân tay khóa/chứng chỉ dự kiến, không lấy private key.
-- Thay đổi gần đây về khóa, proxy, hostname, thời gian hoặc phiên bản.
+- Keycloak version and distribution.
+- Relevant realm, client, or Identity Provider alias.
+- Expected Entity IDs of the IdP and SP.
+- Binding used in each direction.
+- Actual SSO endpoint, ACS, and public URLs.
+- Transaction or request IDs handled per data policy.
+- First error from the validating party, timestamp, and handling instance.
+- Trusted metadata and its most recent update timestamp.
+- Expected key/certificate fingerprints, never private keys.
+- Recent changes to keys, proxies, hostnames, time sync, or versions.
 
-Công cụ mạng trình duyệt có thể giúp lần theo form POST hoặc redirect. HAR và log có thể chứa assertion, cookie, RelayState và các thuộc tính cá nhân; chỉ chia sẻ bản đã làm sạch trong phạm vi được phép.
+Browser network tools help trace form POSTs or redirects. HAR files and logs can contain assertions, cookies, RelayState, and personal attributes; share only sanitized copies within authorized scope.
 
-Để kiểm tra chữ ký, cần bảo toàn dữ liệu gốc và dùng thư viện/công cụ SAML đã được lựa chọn. Một bản XML đã được chỉnh sửa cho dễ đọc chỉ nên dùng để quan sát, không thay thế bản gốc trong phép kiểm chứng.
+To verify signatures, preserve the raw payload and use the chosen SAML library/tool. Pretty-printed XML edited for readability should only be used for inspection, not in place of the original payload for signature checks.
 
-## 5. Metadata là hợp đồng liên kết
+## 5. Metadata as the federation contract
 
-Metadata mô tả các định danh, vai trò, endpoint, binding và khóa mà hai bên sử dụng để thiết lập trust. Có một file metadata đúng cấu trúc XML chưa chứng minh nội dung của nó đúng hoặc đáng tin.
+Metadata describes identifiers, roles, endpoints, bindings, and keys used by both parties to establish trust. Having a syntactically valid XML metadata file does not prove its contents are accurate or trustworthy.
 
-Các thành phần cần đối chiếu:
+Elements to compare:
 
-| Thông tin | Cần kiểm tra |
+| Information | What to check |
 |---|---|
-| `entityID` | Có đúng thực thể IdP/SP theo hợp đồng không? |
-| Vai trò IdP/SP | Metadata có mô tả đúng vai trò đang cấu hình không? |
-| Endpoint | Host, scheme, port, path và môi trường có đúng không? |
-| Binding | Hai bên có hỗ trợ đúng binding đã chọn không? |
-| ACS và lựa chọn endpoint | Có dùng đúng địa chỉ, index hoặc mặc định theo cấu hình không? |
-| Khóa ký | Có chứa khóa được phép xác minh chữ ký hiện tại không? |
-| Khóa mã hóa | Có đúng khóa dành cho bên nhận cần giải mã không? |
-| Hạn hoặc chính sách làm mới metadata | Metadata có còn phù hợp và được cập nhật theo chính sách không? |
+| `entityID` | Matches the IdP/SP entity per contract? |
+| IdP/SP role | Does metadata describe the exact role being configured? |
+| Endpoints | Are host, scheme, port, path, and environment accurate? |
+| Bindings | Do both sides support the chosen bindings? |
+| ACS and endpoint selection | Using right address, index, or default per configuration? |
+| Signing keys | Contains keys authorized to verify active signatures? |
+| Encryption keys | Right key intended for the decrypting recipient? |
+| Metadata expiration or refresh policy | Is metadata still current and refreshed per policy? |
 
-### 5.1. Entity ID không phải tên hiển thị
+### 5.1. Entity ID is not a display name
 
-Entity ID là định danh giao thức. Nó có thể trông giống URL nhưng không nên tự suy ra từ tên ứng dụng, URL trang chủ hoặc tên realm.
+Entity ID is a protocol identifier. It may look like a URL, yet must not be guessed from application names, homepage URLs, or realm names.
 
-Khi Keycloak làm IdP cho một client SAML, Client ID thường cần khớp entity ID mà SP sử dụng theo cấu hình liên kết. Khi Keycloak làm SP trong broker, lấy SP entity ID và endpoint từ cấu hình/metadata của chính tích hợp đó.
+When Keycloak acts as IdP for a SAML client, the Client ID typically needs to match the entity ID used by the SP per federation config. When Keycloak acts as SP in a broker, take the SP entity ID and endpoints from that integration's configuration/metadata.
 
-Không giả định entity ID SAML luôn bằng issuer OIDC hoặc bằng một endpoint đăng nhập cụ thể. Dùng giá trị mà hai bên đã công bố và tin cậy cho giao dịch SAML.
+Do not assume a SAML entity ID always equals an OIDC issuer or a specific login endpoint. Use the exact value published and trusted by both parties for the SAML integration.
 
-### 5.2. Metadata phải có nguồn tin cậy
+### 5.2. Metadata must come from a trusted source
 
-Không tải metadata từ một URL do request không tin cậy tự cung cấp rồi dùng ngay khóa bên trong. Quy trình nhập hoặc làm mới metadata cần xác thực nguồn theo cơ chế đã chọn, chẳng hạn kênh quản trị được bảo vệ hoặc chữ ký metadata với khóa tin cậy.
+Do not fetch metadata from an untrusted request-supplied URL and immediately trust keys inside it. Metadata import or refresh workflows must authenticate the source via a chosen mechanism, such as a protected admin channel or signed metadata verified with a trusted key.
 
-Nếu import metadata chỉ tạo cấu hình tại một thời điểm, thay đổi metadata ở phía phát chưa chắc tự cập nhật cấu hình phía nhận. Cần biết bản triển khai dùng import tĩnh hay làm mới tự động, với chu kỳ và chính sách lỗi nào.
+If importing metadata only snapshots configuration at a point in time, metadata changes at the publisher will not automatically update the consumer. Know whether the deployment uses static imports or automated refresh, with what schedule and failure policy.
 
-Metadata có nhiều entity cũng cần chọn đúng entity. Không lấy khóa đầu tiên trong file rồi coi đó là khóa của đối tác cần kiểm tra.
+Multi-entity metadata files also require selecting the exact entity. Do not grab the first key in the file and assume it belongs to the partner under check.
 
-## 6. Chữ ký Response và chữ ký Assertion
+## 6. Response signatures vs. Assertion signatures
 
-Một SAMLResponse có thể bao bọc một hoặc nhiều Assertion. Response và Assertion là các đối tượng khác nhau và có thể có chữ ký độc lập.
+A SAMLResponse can wrap one or more Assertions. Response and Assertion are distinct objects and can carry independent signatures.
 
-| Đối tượng có chữ ký | Ý nghĩa cần đánh giá |
+| Signed object | Meaning to evaluate |
 |---|---|
-| Response | Bảo vệ đối tượng Response theo tham chiếu và quy tắc chữ ký |
-| Assertion | Bảo vệ Assertion cụ thể được ký |
-| Cả hai | Mỗi chữ ký cần được xử lý theo chính sách và thư viện sử dụng |
+| Response | Protects the Response object per signature reference and rules |
+| Assertion | Protects the specific signed Assertion |
+| Both | Each signature must be processed per policy and library in use |
 
-Hai bên phải thống nhất đối tượng nào cần ký và bên nhận yêu cầu gì. Nếu SP yêu cầu Assertion có chữ ký nhưng IdP chỉ ký Response, lỗi không nhất thiết do sai khóa; có thể do chính sách ký không khớp.
+Both parties must agree on what needs signing and what the verifier requires. If the SP requires a signed Assertion while the IdP only signs the Response, the failure is not necessarily a wrong key; it may be a mismatched signing policy.
 
-Ngược lại, “tìm thấy một chữ ký hợp lệ ở đâu đó trong XML” không đủ. Thư viện phải bảo đảm phần dữ liệu mà ứng dụng sử dụng là đúng đối tượng đã được xác minh, tránh nhầm tham chiếu hoặc tấn công chèn/wrapping chữ ký.
+Conversely, "found a valid signature somewhere in the XML" is insufficient. The library must ensure the data the application consumes is the exact signed object verified, preventing reference confusion or signature-wrapping attacks.
 
-Không tự xây bộ kiểm tra XML Signature bằng cách tìm thẻ `Signature` rồi xác minh một chuỗi tùy ý. Sử dụng thư viện SAML được duy trì, cấu hình an toàn và giới hạn kiểu thông điệp được chấp nhận.
+Do not build custom XML Signature validators by scanning for a `Signature` tag and validating an arbitrary substring. Use a maintained SAML library, configure it securely, and restrict accepted message types.
 
-### 6.1. Chứng chỉ trong message không tự tạo trust
+### 6.1. Certificates inside messages do not establish trust
 
-Một message có thể chứa thông tin khóa trong `KeyInfo`. Điều đó có thể giúp lựa chọn khóa, nhưng không có nghĩa bất kỳ chứng chỉ nào được nhúng cũng được tin.
+A message can carry key material inside `KeyInfo`. That can assist key selection, but does not mean any embedded certificate should be trusted.
 
-Bên nhận phải xác định khóa hợp lệ theo metadata hoặc cơ chế trust đã cấu hình. Nếu chỉ dùng khóa do chính message cung cấp mà không kiểm tra quan hệ tin cậy, một bên không được phép cũng có thể tự ký message của mình.
+The verifier must identify valid keys from trusted metadata or configured trust stores. Relying solely on a key supplied by the message itself without trust verification lets an unauthorized party self-sign its own messages.
 
-### 6.2. Mã hóa và ký có mục đích khác nhau
+### 6.2. Encryption and signing serve different goals
 
-Mã hóa assertion nhằm hạn chế bên có thể đọc nội dung. Chữ ký giúp xác thực nguồn và toàn vẹn theo trust đã thiết lập.
+Assertion encryption restricts who can read the contents. Signatures authenticate origin and integrity under established trust.
 
-Giải mã thành công không thay thế kiểm tra chữ ký và điều kiện assertion. Khóa mã hóa/giải mã cũng không mặc nhiên là khóa ký/xác minh mà cấu hình hiện tại yêu cầu.
+Successful decryption does not replace signature verification and assertion condition checks. Encryption/decryption keys are also not automatically the signing/verification keys required by active config.
 
-## 7. Binding ảnh hưởng cách kiểm tra chữ ký
+## 7. Bindings affect how signatures are verified
 
 ### 7.1. HTTP-POST
 
-Trong các luồng phổ biến, SAMLResponse được Base64 rồi gửi trong form POST đến ACS. Chữ ký XML bên trong đối tượng được xử lý theo XML Signature và hồ sơ SAML tương ứng.
+In common flows, SAMLResponse is Base64-encoded and sent via form POST to the ACS. Embedded XML signatures are processed per XML Signature and the relevant SAML profile.
 
-Việc Base64 decode giúp đọc XML, nhưng không phải bước xác thực. Không chỉnh sửa nội dung, serialize lại rồi dùng bản mới để kết luận chữ ký của bản gốc sai.
+Base64 decoding makes XML readable, not validated. Do not edit contents, re-serialize, and use the modified copy to claim the original signature was invalid.
 
-XML Signature sử dụng các phép biến đổi và canonicalization đã quy định. Một thay đổi ở nội dung, namespace hoặc cách xử lý XML có thể ảnh hưởng kiểm chứng; một thay đổi hình thức không phải lúc nào cũng có cùng tác động. Hãy dùng dữ liệu gốc cùng công cụ hiểu đúng quy tắc, thay vì suy luận bằng mắt.
+XML Signature relies on specified transforms and canonicalization. Changes to content, namespaces, or XML processing can affect verification; formatting changes do not always behave identically. Use original bytes with tools implementing exact rules rather than eyeballing XML.
 
 ### 7.2. HTTP-Redirect
 
-Với thông điệp được ký theo HTTP-Redirect binding, chữ ký liên quan đến các tham số query theo quy tắc binding, bao gồm dữ liệu SAML, `RelayState` nếu có và `SigAlg` theo thứ tự/cách mã hóa quy định.
+For messages signed under the HTTP-Redirect binding, the signature covers query parameters per binding rules, including SAML payload, `RelayState` if present, and `SigAlg` in specified order/encoding.
 
-Ví dụ hình thức dữ liệu tham gia ký:
+Example signed payload structure:
 
 ```text
 SAMLRequest=...&RelayState=...&SigAlg=...
 ```
 
-Đây không phải chuỗi có thể tùy ý giải mã rồi mã hóa lại. Nếu proxy hoặc middleware thay đổi encoding, thay `+`, khoảng trắng, dấu phần trăm hoặc cách chuyển tiếp tham số, chữ ký có thể không còn khớp.
+This is not a string you can arbitrarily decode and re-encode. If a proxy or middleware alters URL encoding, mutates `+`, spaces, percent signs, or parameter forwarding, the signature may no longer match.
 
-Không dùng quy trình kiểm tra chữ ký XML của POST để thay thế kiểm tra chữ ký query của Redirect. Trước tiên xác định binding và đối tượng thực sự đang bị từ chối.
+Do not apply POST's XML signature verification logic to Redirect query signatures. First identify the binding and exact object being rejected.
 
-## 8. Chẩn đoán lỗi chữ ký theo thứ tự
+## 8. Diagnosing signature errors in order
 
-1. **Đúng message và bên phát:** Response có thực sự đến từ IdP đã cấu hình cho giao dịch này không?
-2. **Đúng chính sách đối tượng ký:** Bên nhận đòi Response ký, Assertion ký hay yêu cầu khác?
-3. **Đúng khóa tin cậy:** Metadata/cấu hình chứa khóa ký hiện tại của bên phát chưa?
-4. **Đúng thuật toán được phép:** Thuật toán chữ ký và digest có phù hợp chính sách hai bên không?
-5. **Đúng binding:** Đang kiểm tra XML Signature hay chữ ký query theo Redirect?
-6. **Dữ liệu không bị biến đổi ngoài giao thức:** Proxy, WAF hoặc middleware có sửa message không?
-7. **Thư viện và cấu hình an toàn:** Có hỗ trợ hồ sơ được sử dụng và đã được cập nhật không?
+1. **Right message and issuer:** Did the response truly come from the IdP configured for this transaction?
+2. **Right signed-object policy:** Does the verifier require a signed Response, signed Assertion, or other requirement?
+3. **Right trusted key:** Does metadata/configuration include the issuer's active signing key?
+4. **Right permitted algorithms:** Do signature and digest algorithms match both parties' policies?
+5. **Right binding:** Verifying an XML Signature or a Redirect query signature?
+6. **Data unmodified outside protocol:** Did a proxy, WAF, or middleware alter the message?
+7. **Secure library and config:** Does it support the profile in use and is it up to date?
 
-Không bật thuật toán yếu chỉ vì một hệ thống cũ vẫn dùng nó. Nếu có yêu cầu tương thích, phải có đánh giá và kế hoạch thay thế đáp ứng chính sách của tổ chức.
+Do not re-enable weak algorithms just because one legacy system still uses them. If compatibility is needed, conduct an assessment and migration plan satisfying organizational policy.
 
-### 8.1. Xoay khóa là nguyên nhân phổ biến
+### 8.1. Key rotation is a common cause
 
-IdP có thể chuyển sang khóa ký mới trong khi SP vẫn giữ chứng chỉ cũ. Ngược lại, metadata mới có thể đã được công bố nhưng cache của một SP hoặc một nút chưa làm mới.
+An IdP may switch to a new signing key while an SP still holds only the old certificate. Conversely, new metadata may be published while one SP's cache or one node has not refreshed.
 
-Một kế hoạch xoay khóa cần bảo đảm:
+A key rotation plan should ensure:
 
-- Bên nhận biết khóa mới trước thời điểm sử dụng theo cơ chế được hỗ trợ.
-- Khóa cũ được giữ đủ lâu để xử lý những message còn hợp lệ trong cửa sổ chuyển đổi.
-- Tất cả nút và đối tác liên quan đã cập nhật.
-- Có cách nhận diện khóa đang được sử dụng mà không lộ private key.
-- Việc loại bỏ khóa cũ tuân theo thời hạn và quy trình đã định.
+- Verifiers learn the new key before activation via supported mechanisms.
+- Old keys remain valid long enough to process valid in-flight messages during the transition window.
+- All participating nodes and partners have updated.
+- Active keys can be identified without exposing private keys.
+- Retiring old keys follows defined lifetimes and procedures.
 
-Chứng chỉ ký SAML và chứng chỉ TLS của website phục vụ mục đích khác nhau. Thay chứng chỉ HTTPS không tự cập nhật khóa SAML được đối tác tin.
+SAML signing certificates and website TLS certificates serve different purposes. Replacing an HTTPS certificate does not automatically update SAML keys trusted by partners.
 
-Thời hạn chứng chỉ và cách kiểm tra chuỗi chứng chỉ còn phụ thuộc mô hình trust và thư viện. Không nhầm thời hạn chứng chỉ với `NotOnOrAfter` của assertion, cũng không giả định mọi triển khai SAML đều sử dụng xác thực PKI giống một trình duyệt HTTPS.
+Certificate validity and chain validation also depend on the trust model and library. Do not confuse certificate expiration with assertion `NotOnOrAfter`, nor assume every SAML setup performs PKI validation identically to an HTTPS browser.
 
-## 9. Audience, issuer, destination và recipient
+## 9. Audience, issuer, destination, and recipient
 
-Các trường này cùng liên quan đến đối tượng nhận nhưng không thể thay thế lẫn nhau.
+These fields all relate to intended recipients yet are not interchangeable.
 
-| Trường | Câu hỏi được kiểm tra |
+| Field | Question checked |
 |---|---|
-| Issuer | Ai phát hành Response hoặc Assertion này? |
-| AudienceRestriction | Assertion được phép sử dụng bởi audience nào? |
-| Destination | Response được gửi đến endpoint nào theo ngữ cảnh giao thức? |
-| SubjectConfirmationData Recipient | Bên nhận bằng chứng subject confirmation là endpoint nào? |
-| `InResponseTo` | Response hoặc bằng chứng này liên quan đến AuthnRequest nào? |
+| Issuer | Who issued this Response or Assertion? |
+| AudienceRestriction | Which audiences are permitted to consume the Assertion? |
+| Destination | To which endpoint was the Response sent per protocol context? |
+| SubjectConfirmationData Recipient | Which endpoint is the recipient of subject confirmation proof? |
+| `InResponseTo` | To which AuthnRequest does this Response or confirmation correspond? |
 
-Trong một liên kết SSO thông thường, audience mong đợi thường là SP entity ID, còn recipient/destination thường liên quan đến ACS. Không điền ACS vào audience chỉ vì đó là URL nhìn thấy trong form POST.
+In typical SSO federations, expected audience is normally the SP entity ID, while recipient/destination normally relate to the ACS. Do not put the ACS into audience simply because it is the URL visible in the form POST.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 IdP entity ID:  https://idp.example.com/entity
@@ -213,35 +213,35 @@ ACS:            https://portal.example.com/saml/acs
 
 Expected issuer:    IdP entity ID
 Expected audience:  SP entity ID
-Expected recipient: ACS phù hợp với giao dịch
+Expected recipient: ACS matching transaction
 ```
 
-Đây là ví dụ giá trị theo hợp đồng, không khẳng định mọi hệ thống phải dùng đường dẫn như trên.
+These are illustrative contract values, not claims that every system must use these paths.
 
-Nếu assertion chứa nhiều `AudienceRestriction`, cần xử lý đúng ngữ nghĩa SAML thay vì coi tất cả audience là một danh sách tùy chọn duy nhất. Thư viện phải thực thi các điều kiện phù hợp; ứng dụng không nên bỏ qua restriction chỉ vì tìm thấy tên mình ở một vị trí nào đó.
+If an assertion contains multiple `AudienceRestriction` elements, apply proper SAML semantics instead of treating all audiences as a single optional list. Libraries must enforce appropriate conditions; applications should not skip restrictions just because they spotted their own name somewhere.
 
-### 9.1. Hostname và reverse proxy
+### 9.1. Hostnames and reverse proxies
 
-Một SP phía sau proxy có thể gửi AuthnRequest với ACS công khai nhưng tự tính expected recipient từ URL nội bộ. Hoặc metadata của Keycloak được tạo với hostname cũ, dẫn đến issuer/endpoint không khớp hợp đồng.
+An SP behind a proxy may send an AuthnRequest with the public ACS while computing its expected recipient from an internal URL. Or Keycloak's metadata may be generated with an old hostname, causing issuer/endpoint contract mismatches.
 
-Đối chiếu scheme, host, port và prefix ở cả hai phía. Không sửa bằng cách bỏ kiểm tra destination hoặc cho phép mọi ACS. Sửa cách mỗi bên nhận biết URL công khai và cấu hình endpoint được phép.
+Compare scheme, host, port, and prefix on both sides. Do not fix by disabling destination validation or allowing all ACS URLs. Fix how each side determines its public URL and configured allowed endpoints.
 
-## 10. Thời gian hiệu lực có nhiều lớp
+## 10. Multi-layered validity windows
 
-Các trường thời gian cần được đọc trong ngữ cảnh của chúng:
+Time fields must be interpreted in their exact contexts:
 
-| Thông tin | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `IssueInstant` | Thời điểm thông điệp hoặc assertion được phát hành |
-| Conditions `NotBefore` | Chưa được sử dụng trước thời điểm này |
-| Conditions `NotOnOrAfter` | Không còn hợp lệ tại hoặc sau thời điểm này |
-| SubjectConfirmationData `NotOnOrAfter` | Giới hạn cho cách xác nhận subject tương ứng |
-| `SessionNotOnOrAfter` nếu có | Giới hạn phiên được mô tả trong ngữ cảnh liên quan |
-| Tuổi request và trạng thái giao dịch tại SP | SP còn chấp nhận response cho request đó không? |
+| `IssueInstant` | When the message or assertion was issued |
+| Conditions `NotBefore` | Must not be used before this instant |
+| Conditions `NotOnOrAfter` | No longer valid at or after this instant |
+| SubjectConfirmationData `NotOnOrAfter` | Limit for the corresponding subject confirmation method |
+| `SessionNotOnOrAfter` if present | Session limit described in relevant context |
+| Request age and SP transaction state | Does the SP still accept responses for that request? |
 
-Một assertion có thể còn nằm trong Conditions nhưng đã vượt giới hạn của SubjectConfirmationData. Không chỉ kiểm tra một mốc thời gian rồi chấp nhận toàn bộ message.
+An assertion can remain within Conditions while already exceeding SubjectConfirmationData limits. Never inspect just one timestamp and accept the entire message.
 
-Ví dụ:
+Example:
 
 ```text
 Conditions:
@@ -251,130 +251,130 @@ Conditions:
 SubjectConfirmationData:
   NotOnOrAfter  = 10:02:00Z
 
-SP nhận lúc 10:03:00Z
+SP receives at 10:03:00Z
 ```
 
-Không thể kết luận “assertion còn hạn đến 10:05” là đủ cho bearer confirmation đang xét. Các điều kiện tương ứng đều cần được đáp ứng.
+You cannot conclude "the assertion is valid until 10:05" is enough for the bearer confirmation under check. Each applicable condition must be met.
 
-### 10.1. Sai lệch đồng hồ
+### 10.1. Clock skew
 
-Kiểm tra đồng hồ thực tế trên IdP, SP và các nút liên quan; xác định chúng có đồng bộ với nguồn thời gian tin cậy không. Timestamp SAML được biểu diễn theo quy tắc giao thức, thường có UTC rõ ràng; không lấy múi giờ hiển thị trên màn hình làm bằng chứng đồng hồ hệ thống đúng.
+Inspect actual system clocks on the IdP, SP, and relevant nodes; verify synchronization against a trusted time source. SAML timestamps follow protocol rules, typically explicit UTC; never treat a UI-displayed timezone as proof of system clock accuracy.
 
-Một khoảng clock skew nhỏ có thể xử lý sai lệch được chấp nhận giữa các hệ thống. Khoảng này phải có chủ đích và được kiểm thử, không dùng để che một đồng hồ lệch nhiều phút hoặc giờ.
+Small clock skew tolerances can absorb acceptable drift between systems. This tolerance must be deliberate and tested, never used to mask clocks drifting by minutes or hours.
 
-Tăng skew làm rộng cửa sổ chấp nhận bằng chứng, nên cần xét cùng chống replay và thời gian hiệu lực. Không tăng hàng giờ chỉ để làm một response cũ được chấp nhận.
+Increasing skew widens the evidence acceptance window, so consider replay protection and lifetimes together. Do not widen skew by hours just to accept a stale response.
 
-### 10.2. Độ trễ và thao tác người dùng
+### 10.2. Latency and user actions
 
-Người dùng có thể để form đăng nhập mở lâu, quay lại tab cũ hoặc gửi lại POST sau khi tải lại trang. Một message được phát hành cho một thời điểm/giao dịch cũ không nên được tái sử dụng tùy ý.
+Users may leave a login form open for a long time, return to an old tab, or resubmit a POST after reloading. A message issued for an old timestamp/transaction must not be arbitrarily reused.
 
-Xác định độ trễ nằm trước hay sau lúc phát assertion. Không phải toàn bộ thời gian người dùng nhập mật khẩu đều nằm trong cùng một cửa sổ assertion, vì thời điểm phát hành phụ thuộc luồng cụ thể.
+Determine whether latency occurs before or after assertion issuance. Not all time spent entering a password falls inside the same assertion window, as issuance timing depends on the specific flow.
 
-## 11. Liên kết giao dịch và chống replay
+## 11. Transaction correlation and replay protection
 
-Trong SP-initiated SSO, SP cần giữ trạng thái AuthnRequest và kiểm tra response theo `InResponseTo` cùng các điều kiện liên quan. Nếu request đã hết hạn, đã được sử dụng hoặc không tồn tại ở nút nhận, một response có chữ ký đúng vẫn có thể bị từ chối.
+In SP-initiated SSO, the SP must track AuthnRequest state and verify responses against `InResponseTo` and related conditions. If a request expired, was already consumed, or does not exist on the receiving node, a validly signed response can still be rejected.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Callback tới nút SP không có trạng thái giao dịch.
-- Kho phiên/giao dịch không được chia sẻ theo kiến trúc cụm.
-- Cookie liên kết phiên không được gửi ở POST từ site khác.
-- Người dùng gửi lại form hoặc quay lại một response cũ.
-- Thời gian sống giao dịch quá ngắn so với yêu cầu thực tế.
+- Callback reaches an SP node lacking the transaction state.
+- Session/transaction store is not shared per cluster architecture.
+- Session-binding cookie is omitted on a cross-site POST.
+- User resubmits a form or revisits an old response.
+- Transaction lifetime is too short for realistic requirements.
 
-IdP-initiated SSO có điều kiện tiếp nhận khác vì có thể không có AuthnRequest trước đó. Chỉ chấp nhận luồng này khi được thiết kế và cấu hình rõ ràng; không tắt kiểm tra correlation cho mọi giao dịch để làm một ca thử hoạt động.
+IdP-initiated SSO has different acceptance rules since there may be no prior AuthnRequest. Allow it only when explicitly designed and configured; never disable correlation checks across all transactions just to make one test pass.
 
-SP cần cơ chế chống sử dụng lại assertion/response theo hồ sơ áp dụng. Trong triển khai nhiều nút, cache chống replay và trạng thái giao dịch phải hoạt động phù hợp trên phạm vi cụm; một message không được chấp nhận lại chỉ vì lần thứ hai đến nút khác.
+SPs need replay protection for assertions/responses per the applicable profile. In multi-node setups, replay caches and transaction state must operate cluster-wide; a message must never be accepted a second time simply because the retry hit a different node.
 
-## 12. Bảng chẩn đoán theo triệu chứng
+## 12. Symptom-based diagnostic table
 
-| Dấu hiệu | Hướng kiểm tra trước |
+| Symptom | Priority investigation direction |
 |---|---|
-| Lỗi ngay sau khi IdP xoay khóa | Metadata, khóa tin cậy, cache và tính đồng nhất giữa các nút |
-| Lỗi yêu cầu assertion phải có chữ ký | Chính sách ký Response/Assertion ở hai phía |
-| Chỉ request Redirect lỗi chữ ký | Query encoding, tham số ký, proxy/WAF và binding |
-| Audience không khớp | SP entity ID, Client ID liên quan và realm/môi trường |
-| Destination hoặc recipient sai | ACS công khai, proxy headers, hostname và prefix |
-| Assertion “not yet valid” | Đồng hồ, NotBefore và skew |
-| Assertion hết hạn | Các giới hạn thời gian, độ trễ và message cũ |
-| Không tìm thấy request | InResponseTo, cookie, kho giao dịch hoặc response không được yêu cầu |
-| Lỗi không đều theo nút | Cấu hình trust, đồng hồ, cache hoặc trạng thái cụm không đồng nhất |
-| Giải mã thất bại | Khóa riêng của bên nhận và khóa mã hóa được bên phát sử dụng |
+| Failure right after IdP key rotation | Metadata, trusted keys, caches, and consistency across nodes |
+| Error requiring assertion to be signed | Response/Assertion signing policy on both sides |
+| Only Redirect requests fail signature | Query encoding, signed params, proxy/WAF, and binding |
+| Audience mismatch | SP entity ID, relevant Client ID, and realm/environment |
+| Wrong destination or recipient | Public ACS, proxy headers, hostname, and prefix |
+| Assertion "not yet valid" | Clocks, NotBefore, and skew |
+| Assertion expired | Validity bounds, latency, and stale messages |
+| Request not found | InResponseTo, cookies, transaction store, or unsolicited response |
+| Intermittent failures per node | Inconsistent trust configs, clocks, caches, or cluster state |
+| Decryption failure | Recipient's private key and encryption key used by issuer |
 
-Không chẩn đoán mọi lỗi thành “SAML cấu hình sai”. Chỉ ra trường hoặc điều kiện đầu tiên bị từ chối giúp thu hẹp sửa đổi và kiểm thử.
+Do not diagnose every failure as "SAML misconfigured." Pinpointing the exact first rejected field or condition narrows both fixes and testing.
 
-## 13. Quy trình xử lý có kiểm soát
+## 13. Controlled remediation workflow
 
-1. Xác định vai trò Keycloak và đối tượng bị từ chối.
-2. Tái hiện một giao dịch mới bằng tài khoản thử nghiệm.
-3. Thu bản gốc cần thiết và thông tin lỗi đã giới hạn dữ liệu.
-4. Đối chiếu metadata, entity ID, endpoint và binding.
-5. Xác minh chính sách ký và khóa được tin theo đúng đối tượng.
-6. Kiểm tra issuer, audience, destination và recipient.
-7. Kiểm tra thời gian, correlation và replay.
-8. Xác nhận mọi nút sử dụng cùng cấu hình phù hợp.
-9. Sửa một nguyên nhân đã có bằng chứng, rồi chạy lại luồng mới.
-10. Chạy cả ca hợp lệ và các ca phải bị từ chối trước khi mở rộng triển khai.
+1. Identify Keycloak's role and the exact rejected object.
+2. Reproduce a fresh transaction using a test account.
+3. Capture necessary raw data and data-minimized error details.
+4. Compare metadata, entity ID, endpoints, and bindings.
+5. Verify signing policy and trusted keys for the exact object.
+6. Verify issuer, audience, destination, and recipient.
+7. Verify timing, correlation, and replay controls.
+8. Confirm all nodes share consistent appropriate configurations.
+9. Fix one evidence-backed cause, then re-run a fresh flow.
+10. Run both valid cases and cases that must be rejected before expanding rollout.
 
-Không replay một assertion thật nhiều lần để chứng minh đăng nhập “đã ổn”. Assertion có thể chỉ được phép dùng trong điều kiện và số lần nhất định; các lần tiếp theo thất bại có thể là hành vi đúng.
+Do not replay a real assertion multiple times to prove login "is stable." Assertions may be restricted in conditions and use counts; subsequent failures may be proper behavior.
 
-## 14. Ma trận kiểm thử sau khi sửa
+## 14. Post-fix test matrix
 
-| Ca kiểm thử | Kết quả cần có |
+| Test case | Expected result |
 |---|---|
-| Message đúng khóa, đúng audience, còn hạn | Được chấp nhận khi các điều kiện còn lại đạt |
-| Message bị sửa ở phần dữ liệu được ký | Bị từ chối |
-| Message ký bằng khóa không được tin | Bị từ chối dù chữ ký mật mã tự thân hợp lệ |
-| Thiếu chữ ký ở đối tượng bắt buộc | Bị từ chối |
-| Audience thuộc SP hoặc tenant khác | Bị từ chối |
-| Recipient/destination ngoài endpoint hợp lệ | Bị từ chối theo hồ sơ và chính sách |
-| Chưa đến NotBefore hoặc đã đến NotOnOrAfter | Xử lý đúng giới hạn và skew đã cấu hình |
-| InResponseTo không thuộc giao dịch hợp lệ | Bị từ chối trong luồng yêu cầu correlation |
-| Gửi lại message đã sử dụng | Bị ngăn theo chính sách chống replay |
-| Xoay khóa trong giai đoạn chuyển tiếp | Khóa được phép hoạt động đúng và khóa bị loại không còn được tin |
-| Chuyển giữa các nút | Trust, thời gian và trạng thái nhất quán |
-| POST từ site khác trong trình duyệt mục tiêu | Cookie/giao dịch được xử lý đúng, không cần bỏ kiểm tra correlation |
+| Message with right key, right audience, within validity | Accepted when remaining conditions pass |
+| Message tampered in signed portion | Rejected |
+| Message signed with untrusted key | Rejected even if mathematically valid signature |
+| Missing signature on required object | Rejected |
+| Audience belonging to another SP or tenant | Rejected |
+| Recipient/destination outside valid endpoints | Rejected per profile and policy |
+| Before NotBefore or at/after NotOnOrAfter | Handled per configured bounds and skew |
+| InResponseTo not belonging to valid transaction | Rejected in flows requiring correlation |
+| Resubmitting already used message | Blocked per replay protection policy |
+| Key rotation during transition window | Allowed keys work properly and retired keys no longer trusted |
+| Switching across nodes | Consistent trust, timing, and state |
+| Cross-site POST in target browsers | Cookies/transactions handled properly without dropping correlation checks |
 
-Nếu có assertion mã hóa, thêm ca dùng đúng/sai khóa giải mã. Nếu dùng cả POST và Redirect, kiểm thử riêng từng binding nằm trong phạm vi hỗ trợ.
+If using encrypted assertions, add tests with valid/invalid decryption keys. If using both POST and Redirect, test each supported binding separately.
 
-## 15. Bài tập phân tích
+## 15. Analysis exercise
 
-Một ứng dụng SAML sử dụng Keycloak làm IdP. Sau khi chuyển sang tên miền mới và xoay khóa, ứng dụng báo lỗi không đều.
+A SAML application uses Keycloak as IdP. After migrating to a new domain and rotating keys, the application reports intermittent errors.
 
-Dữ liệu thu được:
+Collected data:
 
 ```text
-SP entity ID đã cấu hình:
+Configured SP entity ID:
   https://portal.example.com/saml/entity
 
-Audience trong assertion mới:
+Audience in new assertion:
   https://portal-old.example.com/saml/entity
 
-Khóa ký đang dùng tại Keycloak:
-  khóa thế hệ mới
+Active signing key at Keycloak:
+  new generation key
 
-Metadata trên SP node A:
-  có khóa mới
+Metadata on SP node A:
+  contains new key
 
-Metadata trên SP node B:
-  chỉ có khóa cũ
+Metadata on SP node B:
+  contains only old key
 
-Đồng hồ SP:
-  lệch trong phạm vi chính sách cho phép
+SP clocks:
+  drift within permitted policy bounds
 ```
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao cập nhật khóa trên node B chưa đủ để mọi đăng nhập thành công?
-2. Cần thay đổi hợp đồng entity ID ở phía nào và theo quyết định chuyển đổi nào?
-3. Vì sao tăng clock skew không liên quan đến hai sai lệch quan sát được?
-4. Làm sao kiểm thử cả hai nút mà không tắt xác minh chữ ký?
-5. Cần kế hoạch gì để loại bỏ entity ID và khóa cũ sau giai đoạn chuyển tiếp?
+1. Why updating the key on node B alone is insufficient for all logins to succeed?
+2. Which side's entity ID contract must change, and per what migration decision?
+3. Why is increasing clock skew irrelevant to the two observed mismatches?
+4. How do you test both nodes without disabling signature verification?
+5. What plan is needed to retire the old entity ID and old key after the transition window?
 
-Một cách giải quyết hợp lý là tách hai nguyên nhân: trust key không đồng nhất giữa các nút và audience không còn khớp hợp đồng SP. Sửa từng nguyên nhân theo kế hoạch chuyển đổi, rồi xác nhận giao dịch mới trên toàn cụm với đầy đủ kiểm tra.
+A sound resolution separates the two root causes: inconsistent key trust across nodes and an audience no longer matching the SP contract. Fix each cause per the migration plan, then verify fresh transactions cluster-wide with full checks enabled.
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Key principle to remember
 
-SAML được chấp nhận khi đúng nguồn tin, đúng đối tượng được ký, đúng bên nhận, đúng giao dịch và đúng thời điểm. Chữ ký hợp lệ là một điều kiện quan trọng nhưng không bao phủ mọi điều kiện còn lại.
+SAML is accepted only when the trusted origin, signed object, intended recipient, transaction correlation, and validity timing all align. A valid signature is a vital condition, yet does not cover all remaining conditions.
 
-Hãy dùng metadata từ nguồn tin cậy, giữ entity ID và endpoint nhất quán, quản lý xoay khóa, đồng bộ thời gian và kiểm tra chống replay trên toàn cụm. Khi có lỗi, sửa điều kiện bị vi phạm thay vì tắt hàng loạt kiểm tra để làm đăng nhập đi qua.
+Source metadata from trusted channels, keep entity IDs and endpoints consistent, manage key rotation, synchronize clocks, and enforce replay protection cluster-wide. When errors occur, fix the violated condition instead of disabling checks en masse to force login through.

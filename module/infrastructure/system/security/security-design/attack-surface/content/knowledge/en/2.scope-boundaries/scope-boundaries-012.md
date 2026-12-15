@@ -1,187 +1,187 @@
-# Tài sản ngoài phạm vi
+# Out-of-scope assets
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thế nào là tài sản ngoài phạm vi trong một hoạt động đánh giá bảo mật.
-- Phân biệt tài sản trong phạm vi, ngoài phạm vi, có điều kiện và chưa xác minh.
-- Xác định ranh giới dựa trên quyền sở hữu, quyền kiểm soát, kỹ thuật, danh tính, dữ liệu và phương pháp kiểm thử.
-- Ghi nhận lý do loại trừ, người phê duyệt, thời hạn và rủi ro còn lại.
-- Xử lý an toàn khi phát hiện tài sản ngoài phạm vi hoặc khi ranh giới chưa rõ.
-- Duy trì danh sách phạm vi cập nhật trong suốt vòng đời đánh giá attack surface.
+- Explain what constitutes an out-of-scope asset in a security assessment activity.
+- Distinguish in-scope, out-of-scope, conditional, and unverified assets.
+- Define boundaries based on ownership, control authority, technical boundaries, identities, data, and testing methods.
+- Document exclusion rationale, approvers, expiration dates, and residual risks.
+- Handle discoveries of out-of-scope assets or unclear boundaries safely.
+- Maintain an up-to-date scope list throughout the attack surface assessment lifecycle.
 
-## 1. Tài sản ngoài phạm vi là gì?
+## 1. What is an out-of-scope asset?
 
-**Tài sản ngoài phạm vi (out-of-scope asset)** là tài sản không được cho phép đưa vào một hoạt động đánh giá bảo mật cụ thể theo văn bản ủy quyền và tài liệu xác định phạm vi của hoạt động đó.
+An **out-of-scope asset** is an asset not permitted for inclusion in a specific security assessment activity according to the authorization document and scope definition for that engagement.
 
-Tài sản có thể liên quan tới tổ chức, xuất hiện dưới tên miền của tổ chức, nằm trên cùng hạ tầng hoặc có kết nối với hệ thống đang đánh giá nhưng vẫn nằm ngoài phạm vi được phép. Việc nhìn thấy một tài sản trên Internet không tự động tạo quyền kiểm thử tài sản đó.
+An asset may relate to the organization, appear under an organizational domain, sit on the same infrastructure, or connect to the system under assessment while still remaining outside permitted scope. Seeing an asset on the Internet does not automatically grant permission to test it.
 
-Ví dụ:
+Examples:
 
-- Một tên miền thuộc nhà cung cấp SaaS được liên kết từ website của tổ chức.
-- Một địa chỉ IP dùng chung của nhà cung cấp cloud, nơi có nhiều khách hàng cùng vận hành workload.
-- Một hệ thống của khách hàng kết nối tới API của tổ chức.
-- Một môi trường production bị loại khỏi đợt kiểm thử vì có thể ảnh hưởng tới dịch vụ đang hoạt động.
-- Một tên miền của công ty con chưa được đưa vào văn bản ủy quyền.
-- Một thiết bị do nhà thầu quản lý, dù thiết bị đó có kết nối vào mạng doanh nghiệp.
+- A domain belonging to a SaaS vendor linked from the organization's website.
+- A shared cloud provider IP address where multiple customers operate workloads.
+- A customer system connecting to the organization's API.
+- A production environment excluded from a test cycle because it could impact live services.
+- A subsidiary domain not yet included in the authorization document.
+- A contractor-managed device, even if that device connects to the corporate network.
 
-Phạm vi là một ranh giới về quyền và hoạt động. Nó cần được xác định trước khi kiểm thử, được diễn đạt đủ rõ để người thực hiện có thể tuân thủ và được cập nhật khi có thay đổi được phê duyệt.
+Scope is a boundary of authority and operations. It must be defined prior to testing, articulated clearly enough for operators to follow, and updated upon approved changes.
 
-### Phân biệt trạng thái phạm vi
+### Distinguishing scope statuses
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| Trong phạm vi | Tài sản và phương pháp kiểm thử đã được cho phép | Thực hiện theo giới hạn đã phê duyệt |
-| Ngoài phạm vi | Tài sản hoặc hoạt động bị loại trừ rõ ràng | Không thực hiện kiểm thử chủ động |
-| Có điều kiện | Chỉ được kiểm tra theo điều kiện cụ thể | Tuân thủ điều kiện về thời gian, nguồn, phương pháp hoặc mức tác động |
-| Chưa xác minh | Chưa đủ bằng chứng về quyền sở hữu hoặc quyền kiểm thử | Tạm dừng tương tác chủ động và yêu cầu xác minh |
+| In scope | Asset and testing methods are authorized | Execute within approved limits |
+| Out of scope | Asset or activity is explicitly excluded | Do not perform active testing |
+| Conditional | Permitted only under specific conditions | Comply with timing, source, method, or impact conditions |
+| Unverified | Insufficient evidence of ownership or testing authority | Pause active interaction and request verification |
 
-Một tài sản ngoài phạm vi không đồng nghĩa với tài sản an toàn, không quan trọng hoặc không có rủi ro. Trạng thái này chỉ nói rằng hoạt động đánh giá hiện tại không có quyền kiểm thử tài sản đó. Rủi ro có thể cần được báo cho chủ sở hữu hoặc người điều phối để xử lý bằng một quy trình được ủy quyền riêng.
+An out-of-scope asset does not mean the asset is safe, unimportant, or risk-free. This status solely indicates that the current assessment lacks authority to test that asset. Risks may need to be escalated to the owner or coordinator to handle through a separately authorized process.
 
-## 2. Vì sao cần xác định tài sản ngoài phạm vi?
+## 2. Why must out-of-scope assets be defined?
 
-### 2.1. Bảo vệ quyền sở hữu và trách nhiệm pháp lý
+### 2.1. Protecting ownership rights and legal accountability
 
-Hệ thống Internet thường kết nối nhiều tổ chức. Một trang web có thể sử dụng CDN, nền tảng lưu trữ, cổng thanh toán hoặc dịch vụ định danh do bên thứ ba vận hành. Một địa chỉ IP có thể phục vụ nhiều khách hàng. Tên miền của nhà cung cấp xuất hiện trong cấu hình không có nghĩa tổ chức có quyền thực hiện quét hoặc khai thác thử nghiệm trên hạ tầng đó.
+Internet systems frequently interconnect multiple organizations. A website may rely on CDNs, hosting platforms, payment gateways, or third-party identity services. A single IP address may serve multiple customers. Seeing a vendor's domain in configuration does not mean the organization holds rights to scan or attempt exploitation against that infrastructure.
 
-Xác định rõ phạm vi giúp người kiểm thử biết ai có thẩm quyền cho phép, ai chịu trách nhiệm và cần có sự chấp thuận bổ sung nào trước khi tương tác.
+Clearly defining scope helps testers understand who holds authority to permit, who is accountable, and what supplemental approvals are needed before interacting.
 
-### 2.2. Tránh ảnh hưởng tới dịch vụ và dữ liệu
+### 2.2. Avoiding disruption to services and data
 
-Một hệ thống có thể đang phục vụ khách hàng, xử lý thanh toán, lưu dữ liệu nhạy cảm hoặc hỗ trợ hoạt động vận hành liên tục. Các hoạt động như quét cường độ cao, kiểm thử tải, gửi dữ liệu bất thường hoặc thay đổi trạng thái có thể gây gián đoạn.
+A system may be serving customers, processing payments, holding sensitive data, or supporting continuous operations. Activities such as high-intensity scanning, load testing, sending malformed inputs, or altering state can cause outages.
 
-Việc loại trừ hoặc giới hạn một tài sản có thể là biện pháp kiểm soát rủi ro vận hành. Quyết định này cần nêu rõ lý do và biện pháp thay thế để chủ sở hữu vẫn có thể quản lý rủi ro.
+Excluding or constraining an asset can serve as an operational risk control. That decision must state the rationale and alternative measures so the owner can still manage risk.
 
-### 2.3. Giữ kết quả đánh giá chính xác
+### 2.3. Keeping assessment results accurate
 
-Nếu đưa nhầm tài sản của bên thứ ba vào báo cáo, tổ chức có thể gán sai lỗ hổng, chủ sở hữu hoặc mức độ ảnh hưởng. Nếu loại trừ tài sản mà không ghi nhận lý do, báo cáo lại có thể tạo cảm giác rằng toàn bộ môi trường đã được đánh giá.
+Accidentally including third-party assets in reports can misattribute vulnerabilities, owners, or impact severity. Excluding assets without recording rationale can give the false impression that the entire environment was assessed.
 
-Phạm vi rõ ràng giúp người đọc hiểu kết quả bao phủ những gì, còn điểm mù nào và phần nào cần một hoạt động đánh giá khác.
+Clear scope helps readers understand what results cover, where blind spots remain, and which parts require a separate assessment activity.
 
-### 2.4. Hạn chế mở rộng phạm vi ngoài ý muốn
+### 2.4. Preventing unintended scope creep
 
-Trong quá trình khám phá, một tài sản có thể dẫn tới nhiều tài sản khác thông qua DNS, redirect, API, danh tính hoặc kết nối cloud. Nếu không có quy tắc ranh giới, người kiểm thử có thể tiếp tục tương tác với hệ thống chưa được phê duyệt.
+During discovery, one asset can lead to many others via DNS, redirects, APIs, identities, or cloud connections. Without boundary rules, testers might continue interacting with unapproved systems.
 
-Mỗi bước mở rộng cần được đối chiếu với danh sách phạm vi và văn bản ủy quyền. Không suy diễn quyền kiểm thử từ mối liên hệ kỹ thuật.
+Each expansion step must be checked against the scope list and authorization document. Never infer testing permission from technical connectivity.
 
-## 3. Những nguyên nhân thường khiến tài sản nằm ngoài phạm vi
+## 3. Common reasons assets fall out of scope
 
-### 3.1. Tài sản thuộc bên thứ ba
+### 3.1. Third-party assets
 
-Các dịch vụ SaaS, CDN, nền tảng email, cổng thanh toán, dịch vụ chống DDoS và hệ thống của nhà cung cấp có thể xuất hiện trong kiến trúc của tổ chức. Quyền sử dụng dịch vụ không đồng nghĩa với quyền kiểm thử hạ tầng của nhà cung cấp.
+SaaS services, CDNs, email platforms, payment gateways, DDoS mitigation services, and vendor systems can appear in an organization's architecture. Rights to use a service do not equate to rights to test the vendor's infrastructure.
 
-Trong trường hợp này, hoạt động đánh giá thường tập trung vào cấu hình tenant, tài khoản, quyền truy cập và tích hợp thuộc quyền kiểm soát của tổ chức. Kiểm thử hạ tầng dùng chung cần có ủy quyền riêng từ bên có thẩm quyền.
+In these cases, assessments typically focus on tenant configuration, accounts, access permissions, and integrations under organizational control. Testing shared infrastructure requires separate authorization from the party with authority.
 
-### 3.2. Tài sản dùng chung hoặc môi trường đa khách hàng
+### 3.2. Shared assets or multi-tenant environments
 
-Một địa chỉ IP, cluster, máy chủ lưu trữ hoặc nền tảng cloud có thể phục vụ nhiều tổ chức. Quét hoặc kiểm thử ở lớp hạ tầng có nguy cơ chạm tới dữ liệu và dịch vụ của khách hàng khác.
+An IP address, cluster, storage host, or cloud platform may serve multiple organizations. Scanning or testing at the infrastructure layer risks touching other customers' data and services.
 
-Cần phân biệt tài nguyên logic thuộc tenant của tổ chức với lớp hạ tầng vật lý hoặc dịch vụ dùng chung. Phạm vi nên chỉ rõ tài nguyên nào được kiểm tra và lớp nào do nhà cung cấp chịu trách nhiệm.
+Distinguish logical resources belonging to the organization's tenant from physical infrastructure or shared service layers. Scope should specify which resources are tested and which layers are the provider's responsibility.
 
-### 3.3. Tài sản của khách hàng, đối tác hoặc công ty liên kết
+### 3.3. Customer, partner, or affiliate assets
 
-Các hệ thống có thể chia sẻ dữ liệu hoặc kết nối mạng với tổ chức nhưng thuộc quyền quản lý của một pháp nhân khác. Điều này thường gặp trong mô hình dịch vụ quản lý, triển khai tại khách hàng, liên doanh hoặc công ty con.
+Systems may exchange data or share network links with the organization while belonging under another legal entity's control. This commonly occurs in managed service models, on-premises customer deployments, joint ventures, or subsidiaries.
 
-Cần xác minh pháp nhân sở hữu, người có thẩm quyền và phạm vi ủy quyền. Sự đồng ý của một nhóm kỹ thuật không nhất thiết thay thế được sự chấp thuận của chủ sở hữu tài sản.
+Verify the owning legal entity, authorized approver, and authorization scope. Agreement from one engineering team does not necessarily substitute for approval from the asset owner.
 
-### 3.4. Hệ thống trọng yếu hoặc nhạy cảm
+### 3.4. Critical or sensitive systems
 
-Một hệ thống production, hệ thống điều khiển công nghiệp, nền tảng thanh toán hoặc dịch vụ khẩn cấp có thể bị loại khỏi một số kỹ thuật kiểm thử do rủi ro vận hành. Tuy nhiên, loại trừ cần được ghi rõ: toàn bộ tài sản, một số endpoint, một số kỹ thuật hay chỉ một khoảng thời gian.
+A production system, industrial control system, payment platform, or emergency service may be excluded from certain testing techniques due to operational risk. However, exclusions must be stated precisely: entire asset, specific endpoints, specific techniques, or only a specific time window.
 
-Có thể vẫn thực hiện đánh giá cấu hình thụ động, rà soát kiến trúc hoặc xác minh qua chủ sở hữu nếu các hoạt động đó được cho phép.
+Passive configuration reviews, architecture reviews, or owner-assisted verification may still proceed if those activities are authorized.
 
-### 3.5. Tài sản chưa xác minh được quyền sở hữu
+### 3.5. Assets with unverified ownership
 
-Tên miền phụ, IP hoặc endpoint mới được phát hiện có thể chưa được đối chiếu với danh mục tài sản. Nó có thể thuộc một nhóm nội bộ, nhà cung cấp, khách hàng hoặc một tổ chức không liên quan.
+Newly discovered subdomains, IPs, or endpoints may not yet be reconciled against the asset catalog. They could belong to an internal team, vendor, customer, or unrelated organization.
 
-Cho tới khi xác minh xong, hãy giữ trạng thái chưa xác minh. Không dùng tên gọi, logo, chứng thư hoặc vị trí IP làm bằng chứng duy nhất về quyền sở hữu và quyền kiểm thử.
+Until verification finishes, retain unverified status. Do not rely on names, logos, certificates, or IP geolocation as sole proof of ownership and testing authority.
 
-### 3.6. Giới hạn về thời gian và phương pháp
+### 3.6. Time and method restrictions
 
-Một tài sản có thể nằm trong phạm vi về mặt đối tượng nhưng một số hoạt động vẫn bị cấm hoặc giới hạn. Ví dụ, được phép kiểm tra cấu hình HTTPS nhưng không được kiểm thử tải; được phép đánh giá API staging trong khung giờ nhất định nhưng không được tạo hoặc xóa dữ liệu.
+An asset may be in scope as a target while specific activities remain prohibited or limited. For example, checking HTTPS configuration may be allowed while load testing is prohibited; assessing a staging API within specific hours may be allowed while creating or deleting records is prohibited.
 
-Vì vậy, phạm vi không chỉ là danh sách hostname và địa chỉ IP. Nó còn bao gồm phương pháp, danh tính sử dụng, dữ liệu, thời gian và mức độ tác động được cho phép.
+Thus, scope is not just a list of hostnames and IPs. It also encompasses permitted methods, identities, data, timing, and impact levels.
 
-## 4. Xác định ranh giới phạm vi trên nhiều lớp
+## 4. Defining scope boundaries across layers
 
-### 4.1. Ranh giới tổ chức và pháp nhân
+### 4.1. Organizational and legal entity boundaries
 
-Ghi rõ tổ chức hoặc pháp nhân ủy quyền, đơn vị sở hữu tài sản, công ty con, đối tác và nhà cung cấp liên quan. Tên thương hiệu hoặc tên tập đoàn không đủ để chứng minh mọi đơn vị thành viên đều thuộc cùng một quyền ủy quyền.
+Explicitly record the authorizing organization or legal entity, asset-owning unit, subsidiaries, partners, and relevant vendors. Brand names or corporate group names are insufficient to prove every member entity falls under one authorization.
 
-### 4.2. Ranh giới tên miền và DNS
+### 4.2. Domain and DNS boundaries
 
-Cần chỉ rõ tên miền gốc, tên miền phụ, wildcard, bản ghi CNAME và các tên miền bên ngoài có liên quan. Không mặc định mọi tên miền phụ đều thuộc phạm vi chỉ vì chúng nằm dưới một tên miền gốc.
+Specify root domains, subdomains, wildcards, CNAME records, and relevant external domains. Never assume all subdomains belong in scope merely because they sit beneath a root domain.
 
-Ví dụ, phạm vi có thể cho phép kiểm tra **portal.example.com** và **api.example.com**, nhưng loại trừ **mail.example.com** do dịch vụ được vận hành bởi nhà cung cấp. Tên miền **vendor-example.net** có thể xuất hiện trong chuỗi redirect nhưng vẫn thuộc nhà cung cấp.
+For example, scope might permit testing `portal.example.com` and `api.example.com` while excluding `mail.example.com` because that service is vendor-operated. `vendor-example.net` may appear in a redirect chain yet still belong to a vendor.
 
-### 4.3. Ranh giới mạng và hạ tầng
+### 4.3. Network and infrastructure boundaries
 
-Với IP và mạng, cần ghi chính xác dải địa chỉ, môi trường, tài khoản cloud, project, subscription, VPC/VNet, cluster hoặc tài nguyên logic được phép. Không mở rộng từ một IP đã được cho phép sang toàn bộ dải mạng lân cận.
+For IPs and networks, record exact address ranges, environments, cloud accounts, projects, subscriptions, VPCs/VNets, clusters, or permitted logical resources. Do not expand from one permitted IP to neighboring network ranges.
 
-Với hạ tầng dùng chung, cần xác định lớp tài nguyên thuộc tenant và lớp do nhà cung cấp kiểm soát. Nếu không thể tách ranh giới đủ chắc chắn, yêu cầu chủ sở hữu hoặc nhà cung cấp xác nhận trước khi kiểm thử.
+For shared infrastructure, distinguish tenant resource layers from provider-controlled layers. If boundaries cannot be separated reliably, obtain confirmation from the owner or provider prior to testing.
 
-### 4.4. Ranh giới ứng dụng và API
+### 4.4. Application and API boundaries
 
-Phạm vi ứng dụng cần nêu rõ base URL, phiên bản API, endpoint, môi trường và chức năng được phép. Một API công khai có thể gọi tới dịch vụ của đối tác hoặc hệ thống khách hàng. Quyền kiểm thử API không tự động mở rộng sang hệ thống phía sau.
+Application scope must specify base URLs, API versions, endpoints, environments, and permitted functions. A public API may call partner services or customer systems; permission to test the API does not automatically extend to downstream systems.
 
-Cũng cần phân biệt kiểm thử giao diện công khai, API nội bộ, webhook, callback, endpoint quản trị và chức năng xử lý dữ liệu. Mỗi loại có thể có chủ sở hữu hoặc điều kiện kiểm tra khác nhau.
+Distinguish testing public UIs, internal APIs, webhooks, callbacks, administrative endpoints, and data-processing functions. Each category may carry different owners or testing conditions.
 
-### 4.5. Ranh giới danh tính và quyền truy cập
+### 4.5. Identity and access boundaries
 
-Ghi rõ tài khoản thử nghiệm, tenant định danh, vai trò, nhóm người dùng và quyền được phép sử dụng. Không tự ý dùng tài khoản của nhân viên, khách hàng hoặc nhà cung cấp nếu chưa được cho phép.
+Specify test accounts, tenant identifiers, roles, user groups, and permitted privileges. Never unilaterally use employee, customer, or vendor accounts without permission.
 
-Nếu hoạt động kiểm thử yêu cầu tài khoản có quyền cao, phải nêu rõ quyền đó được cấp cho mục đích nào, trong khoảng thời gian nào và ai có thể thu hồi. Token và bí mật dùng trong kiểm thử cần được quản lý theo quy trình an toàn.
+If testing requires elevated accounts, state what purpose those privileges serve, for what duration, and who can revoke them. Tokens and secrets used in testing must follow secure handling procedures.
 
-### 4.6. Ranh giới dữ liệu
+### 4.6. Data boundaries
 
-Xác định loại dữ liệu được phép xem hoặc sử dụng: dữ liệu giả lập, dữ liệu kiểm thử, dữ liệu đã ẩn danh hay dữ liệu production. Ghi rõ các loại dữ liệu không được truy cập, tải xuống, thay đổi hoặc lưu giữ.
+Identify types of data permitted to be viewed or used: mock data, test data, anonymized data, or production data. Specify data types prohibited from access, download, modification, or retention.
 
-Nếu vô tình nhìn thấy dữ liệu nhạy cảm ngoài dự kiến, dừng thao tác liên quan, không sao chép thêm và báo theo kênh đã thống nhất. Chỉ lưu bằng chứng tối thiểu cần thiết, theo quy định xử lý dữ liệu của hoạt động đánh giá.
+If unexpected sensitive data is encountered, stop the relevant operation, make no further copies, and report via agreed channels. Retain only minimum necessary evidence per engagement data-handling rules.
 
-### 4.7. Ranh giới phương pháp và thời gian
+### 4.7. Method and schedule boundaries
 
-Tài liệu phạm vi cần nêu các kỹ thuật được phép, kỹ thuật bị cấm, mức độ tự động hóa, giới hạn tốc độ, thời gian kiểm tra và điều kiện dừng. Một tài sản trong phạm vi không có nghĩa mọi phương pháp đều được phép.
+Scope documents must state allowed techniques, prohibited techniques, automation levels, rate limits, test windows, and stop conditions. An in-scope asset does not imply every method is permitted.
 
-Ví dụ, có thể cho phép xác minh DNS và TLS nhưng cấm thử mật khẩu; cho phép quét nhẹ nhưng không cho phép kiểm thử tải hoặc khai thác làm thay đổi trạng thái hệ thống.
+For example, DNS and TLS verification may be allowed while password guessing is banned; light scanning may be allowed while load testing or state-altering exploitation is prohibited.
 
-## 5. Quy trình xác định và xác nhận tài sản ngoài phạm vi
+## 5. Process for identifying and confirming out-of-scope assets
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Xác định mục tiêu đánh giá:** nêu câu hỏi bảo mật cần trả lời, hệ thống và môi trường liên quan.
-2. **Xác nhận quyền ủy quyền:** xác định người hoặc pháp nhân có thẩm quyền phê duyệt hoạt động.
-3. **Thu thập danh sách tài sản ban đầu:** sử dụng CMDB, DNS, cloud inventory, sơ đồ kiến trúc và thông tin từ chủ sở hữu.
-4. **Đối chiếu quyền sở hữu và quyền kiểm soát:** xác định tài sản thuộc tổ chức, tenant của tổ chức hay bên thứ ba.
-5. **Phân loại phạm vi:** đánh dấu trong phạm vi, ngoài phạm vi, có điều kiện hoặc chưa xác minh.
-6. **Ghi lý do và điều kiện:** mô tả lý do loại trừ, hoạt động bị giới hạn, rủi ro vận hành và biện pháp thay thế.
-7. **Xác nhận với các bên liên quan:** chủ sở hữu hệ thống, đội bảo mật, pháp chế, quản lý nhà cung cấp hoặc người điều phối.
-8. **Phát hành danh sách có phiên bản:** lưu ngày hiệu lực, người phê duyệt, thời hạn và kênh xử lý thay đổi.
-9. **Thiết lập kiểm soát kỹ thuật:** cấu hình allowlist và denylist, giới hạn mục tiêu và kiểm tra trước khi chạy công cụ.
-10. **Rà soát trong quá trình thực hiện:** cập nhật khi phát hiện tài sản mới, thay đổi kiến trúc hoặc có yêu cầu mở rộng phạm vi.
+1. **Define assessment objective:** state the security question to answer, systems, and environments involved.
+2. **Confirm authorization authority:** identify the person or legal entity empowered to approve the activity.
+3. **Gather initial asset list:** use CMDB, DNS, cloud inventories, architecture diagrams, and owner input.
+4. **Reconcile ownership and control:** determine whether assets belong to the organization, the organization's tenant, or third parties.
+5. **Classify scope:** mark in scope, out of scope, conditional, or unverified.
+6. **Record rationale and conditions:** document exclusion reasons, restricted activities, operational risks, and alternative measures.
+7. **Confirm with stakeholders:** system owners, security teams, legal, vendor management, or coordinators.
+8. **Publish versioned list:** store effective date, approver, expiration, and change handling channel.
+9. **Enforce technical controls:** configure allowlists and denylists, restrict targets, and verify before running tools.
+10. **Review during execution:** update upon discovering new assets, architectural shifts, or scope expansion requests.
 
-Phạm vi phải đủ cụ thể để hai người thực hiện độc lập có thể đưa ra cùng một quyết định về việc một tài sản hoặc hành động có được phép hay không.
+Scope must be concrete enough that two independent operators arrive at the exact same decision on whether an asset or action is permitted.
 
-## 6. Quản lý danh sách tài sản ngoài phạm vi
+## 6. Managing the out-of-scope asset list
 
-Danh sách loại trừ nên là một phần của hồ sơ phạm vi, có cấu trúc và có thể kiểm tra lại.
+The exclusion list should form part of the scope record, structured and auditable.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Mã định danh của tài sản |
-| Tài sản | Tên miền, IP, ứng dụng, tenant hoặc dịch vụ |
-| Chủ sở hữu | Pháp nhân, nhóm hoặc nhà cung cấp chịu trách nhiệm |
-| Trạng thái phạm vi | Ngoài phạm vi, có điều kiện hoặc chưa xác minh |
-| Lý do | Cơ sở kỹ thuật, nghiệp vụ, hợp đồng hoặc vận hành |
-| Hoạt động bị loại trừ | Quét, xác thực, khai thác, truy cập dữ liệu hoặc thay đổi cấu hình |
-| Điều kiện thay đổi | Văn bản ủy quyền hoặc xác nhận cần có |
-| Người phê duyệt | Người có thẩm quyền chấp thuận quyết định |
-| Ngày hiệu lực | Thời điểm bắt đầu áp dụng |
-| Ngày rà soát/hết hạn | Thời điểm cần xem xét lại |
-| Biện pháp thay thế | Rà soát cấu hình, xác minh qua owner hoặc đánh giá riêng |
-| Bằng chứng | Nguồn xác nhận và phiên bản tài liệu |
+| Asset ID | Unique identifier of the asset |
+| Asset | Domain, IP, application, tenant, or service |
+| Owner | Accountable legal entity, team, or vendor |
+| Scope status | Out of scope, conditional, or unverified |
+| Rationale | Technical, business, contractual, or operational basis |
+| Excluded activities | Scanning, authentication, exploitation, data access, or configuration changes |
+| Change conditions | Required authorization document or confirmation |
+| Approver | Authorized person approving the decision |
+| Effective date | Start timestamp of enforcement |
+| Review/expiration date | Timestamp when re-evaluation is due |
+| Alternative measures | Configuration review, owner verification, or separate assessment |
+| Evidence | Confirmation source and document version |
 
-Ví dụ dữ liệu minh họa:
+Illustrative example record:
 
 ~~~yaml
 asset_id: EXT-014
@@ -189,7 +189,7 @@ asset: payments.vendor-example.net
 asset_type: external_service
 owner: payment-provider
 scope_status: out_of_scope
-reason: "Hạ tầng do nhà cung cấp vận hành; chưa có ủy quyền kiểm thử"
+reason: "Vendor-operated infrastructure; no testing authorization"
 excluded_activities:
   - infrastructure_scanning
   - vulnerability_exploitation
@@ -206,191 +206,190 @@ evidence:
   - assessment_scope_v2
 ~~~
 
-Ví dụ trên chỉ minh họa cách tổ chức dữ liệu. Trong hồ sơ thật, tên người phê duyệt, ngày tháng và tài liệu phải được lấy từ quy trình của tổ chức. Không dùng một bản ghi ví dụ làm bằng chứng ủy quyền.
+The example above illustrates data structure only. In real records, approver names, dates, and documents must come from organizational workflows. Never use an example record as authorization evidence.
 
-### Lý do loại trừ phải đủ cụ thể
+### Exclusion rationale must be concrete
 
-Các lý do như “không thuộc phạm vi” hoặc “nhạy cảm” chưa đủ để hỗ trợ quyết định. Hãy ghi rõ tài sản nào bị loại trừ, ai sở hữu, hoạt động nào không được phép và điều kiện để xem xét lại.
+Reasons like "not in scope" or "sensitive" are too vague to support decisions. Explicitly state which asset is excluded, who owns it, which actions are prohibited, and under what conditions it may be revisited.
 
-Nếu lý do là rủi ro vận hành, cần ghi hệ thống nào có thể bị ảnh hưởng và biện pháp đánh giá thay thế. Nếu lý do là quyền sở hữu của bên thứ ba, cần chỉ ra bên có thẩm quyền cấp phép bổ sung.
+If the reason is operational risk, specify which systems could be impacted and what alternative assessment applies. If the reason is third-party ownership, identify who holds authority to grant supplemental permission.
 
-## 7. Xử lý khi phát hiện tài sản ngoài phạm vi
+## 7. Handling discoveries of out-of-scope assets
 
-Trong quá trình khám phá attack surface, có thể phát hiện một tên miền, IP hoặc endpoint không có trong danh sách. Cách xử lý an toàn là:
+During attack surface discovery, domains, IPs, or endpoints absent from the list may surface. Safe handling steps are:
 
-1. **Dừng tương tác chủ động:** không tiếp tục quét, thử đăng nhập, khai thác, tải dữ liệu hoặc thay đổi trạng thái tài sản.
-2. **Ghi nhận tối thiểu:** lưu thông tin quan sát cần thiết như tên tài sản, nguồn phát hiện, thời điểm và mối liên hệ ban đầu.
-3. **Đánh dấu chưa xác minh:** không tự kết luận tài sản thuộc tổ chức hoặc thuộc quyền kiểm thử.
-4. **Thông báo người điều phối:** gửi phát hiện cho đầu mối đánh giá hoặc chủ sở hữu phạm vi qua kênh đã thống nhất.
-5. **Xác minh quyền và chủ sở hữu:** để người có thẩm quyền đối chiếu danh mục, hợp đồng và kiến trúc.
-6. **Yêu cầu thay đổi phạm vi nếu cần:** chỉ tiếp tục sau khi có phê duyệt và tài liệu phạm vi được cập nhật.
-7. **Lưu dấu vết quyết định:** ghi người phê duyệt, thời gian, điều kiện và phiên bản phạm vi mới.
+1. **Halt active interaction:** stop scanning, login attempts, exploitation, data downloads, or state modifications.
+2. **Record minimally:** capture essential observations such as asset name, discovery source, timestamp, and initial relationship.
+3. **Mark unverified:** do not conclude the asset belongs to the organization or testing scope.
+4. **Notify coordinator:** send the discovery to the assessment point of contact or scope owner through agreed channels.
+5. **Verify authority and ownership:** let authorized personnel cross-check catalogs, contracts, and architecture.
+6. **Request scope change if needed:** resume only after approval and scope documentation update.
+7. **Preserve decision trail:** record approver, timestamp, conditions, and new scope version.
 
-Nếu phát hiện dấu hiệu rủi ro nghiêm trọng, hãy thông báo qua quy trình báo cáo khẩn cấp đã thống nhất. Việc báo cáo không tạo quyền thực hiện thêm các bước kiểm thử trên tài sản đó.
+If indicators suggest severe risk, report via agreed urgent escalation channels. Reporting does not grant permission to execute further testing steps against that asset.
 
-### Không mở rộng phạm vi theo quan hệ kỹ thuật
+### Do not expand scope along technical links
 
-Một số tình huống thường dẫn tới mở rộng ngoài ý muốn:
+Situations frequently leading to unintended scope creep:
 
-- Một website chuyển hướng tới domain của bên thứ ba.
-- Một bản ghi CNAME trỏ tới nền tảng cloud dùng chung.
-- Một API trả về URL của dịch vụ khác.
-- Một chứng thư TLS chứa nhiều tên miền.
-- Một địa chỉ IP thuộc dải của CDN hoặc nhà cung cấp.
-- Một tài khoản có thể nhìn thấy tenant hoặc workspace khác.
+- A website redirects to a third-party domain.
+- A CNAME record points to a shared cloud platform.
+- An API returns URLs pointing to another service.
+- A TLS certificate lists multiple domain names.
+- An IP address belongs to a CDN or vendor block.
+- An account can see another tenant or workspace.
 
-Những quan hệ này là manh mối để xác minh kiến trúc và quyền sở hữu. Chúng không phải sự cho phép để tiếp tục kiểm thử sang tài sản liên quan.
+These links are clues for verifying architecture and ownership. They are not permission to continue testing into related assets.
 
-## 8. Kiểm soát phạm vi trong công cụ và quy trình kiểm thử
+## 8. Enforcing scope in tools and testing workflows
 
-Phạm vi cần được phản ánh trong cấu hình vận hành, không chỉ nằm trong tài liệu.
+Scope must be reflected in operational tool configurations, not just written documents.
 
-### 8.1. Allowlist và denylist
+### 8.1. Allowlists and denylists
 
-- **Allowlist** xác định rõ các tài sản được phép đưa vào công cụ.
-- **Denylist** xác định tài sản hoặc dải mục tiêu bị loại trừ rõ ràng.
+- **Allowlist** explicitly specifies targets permitted inside tools.
+- **Denylist** explicitly specifies excluded targets or ranges.
 
-Với hoạt động có rủi ro, cần cấu hình cả hai lớp và kiểm tra cách công cụ xử lý redirect, hostname phân giải sang IP mới, wildcard và địa chỉ dùng chung. Không giả định công cụ tự hiểu ranh giới pháp lý hoặc quyền sở hữu.
+For higher-risk activities, configure both layers and inspect how tools handle redirects, hostnames resolving to new IPs, wildcards, and shared addresses. Never assume a tool understands legal boundaries or ownership.
 
-### 8.2. Kiểm tra trước khi thực thi
+### 8.2. Pre-execution checks
 
-Trước mỗi đợt kiểm tra, xác nhận:
+Before each test run, confirm:
 
-- Danh sách mục tiêu khớp với phiên bản phạm vi hiện hành.
-- Tên miền và IP đã được phân loại, kể cả địa chỉ phân giải động.
-- Tài sản bị loại trừ không xuất hiện trong danh sách chạy.
-- Phương pháp, tốc độ và thời gian đúng với phê duyệt.
-- Tài khoản và token sử dụng đúng tenant, vai trò và mục đích.
-- Người điều phối và đầu mối dừng khẩn cấp sẵn sàng.
+- Target list matches the active scope version.
+- Domains and IPs are classified, including dynamically resolved addresses.
+- Excluded assets do not appear in run lists.
+- Methods, rates, and schedules match approvals.
+- Accounts and tokens match the intended tenant, role, and purpose.
+- Coordinators and emergency stop contacts are available.
 
-### 8.3. Kiểm soát khi công cụ tự động theo liên kết
+### 8.3. Controlling tools that follow links automatically
 
-Crawler, scanner và công cụ kiểm thử API có thể theo redirect, tải tài nguyên liên quan hoặc phát hiện endpoint mới. Cần giới hạn phạm vi hostname, tắt tự động theo liên kết ra ngoài khi không được phép và kiểm tra danh sách mục tiêu sau mỗi lần khám phá.
+Crawlers, scanners, and API test tools can follow redirects, fetch linked resources, or discover new endpoints. Restrict hostname scope, disable automatic external link following when unauthorized, and inspect target lists after each discovery pass.
 
-Không dùng kết quả tự động làm căn cứ duy nhất để mở rộng phạm vi. Mọi mục tiêu mới cần được xác minh và phê duyệt trước khi có tương tác chủ động.
+Never use automated discovery output as sole grounds to expand scope. Every new target must be verified and approved before active interaction.
 
-### 8.4. Dừng và xử lý sự cố
+### 8.4. Halting and handling incidents
 
-Quy trình đánh giá cần có điều kiện dừng rõ ràng, chẳng hạn:
+Assessment workflows need clear stop conditions, such as:
 
-- Phát hiện mục tiêu nằm ngoài phạm vi.
-- Có dấu hiệu truy cập nhầm dữ liệu hoặc tenant.
-- Dịch vụ phản hồi bất thường hoặc có nguy cơ gián đoạn.
-- Chủ sở hữu yêu cầu tạm dừng.
-- Phạm vi, quyền ủy quyền hoặc điều kiện kiểm thử hết hiệu lực.
+- Discovering a target lies outside scope.
+- Signs of accessing wrong data or tenant.
+- Service responding anomalously or risking outage.
+- Owner requesting a pause.
+- Scope, authorization, or test conditions expiring.
 
-Khi dừng, ghi lại thời điểm, mục tiêu, thao tác gần nhất và người đã được thông báo. Chỉ tiếp tục sau khi nguyên nhân được xử lý và người có thẩm quyền xác nhận.
+Upon halting, record timestamp, target, last operation, and notified personnel. Resume only after root cause is resolved and an authorized party confirms.
 
-## 9. Quản lý thay đổi và ngoại lệ
+## 9. Managing changes and exceptions
 
-Phạm vi có thể thay đổi khi tổ chức thêm domain, chuyển cloud, thay nhà cung cấp, mua lại công ty, ra mắt API hoặc kết thúc một dịch vụ. Mọi thay đổi ảnh hưởng tới quyền kiểm thử phải được ghi nhận có phiên bản.
+Scope can change when organizations add domains, migrate clouds, switch vendors, acquire companies, launch APIs, or retire services. Every change affecting testing authority must be versioned.
 
-Một yêu cầu mở rộng hoặc thu hẹp phạm vi nên nêu:
+A request to expand or narrow scope should state:
 
-- Tài sản hoặc hoạt động cần thay đổi.
-- Lý do và mục tiêu đánh giá.
-- Chủ sở hữu và bên có quyền phê duyệt.
-- Rủi ro vận hành, dữ liệu và bên thứ ba.
-- Phương pháp, thời gian và giới hạn mới.
-- Ngày hiệu lực và ngày hết hạn.
-- Cập nhật allowlist, denylist và kế hoạch kiểm thử.
+- Assets or activities requiring change.
+- Rationale and assessment objective.
+- Owners and authorized approvers.
+- Operational, data, and third-party risks.
+- New methods, schedule, and limits.
+- Effective date and expiration date.
+- Updates to allowlists, denylists, and test plans.
 
-Không dùng email trao đổi không chính thức hoặc một phát hiện kỹ thuật làm căn cứ thay thế văn bản ủy quyền theo quy trình của tổ chức.
+Do not let informal email threads or technical discoveries replace organizational authorization documents.
 
-Ngoại lệ nên có thời hạn và người chịu trách nhiệm. Khi hết hạn, cần tự động đưa trạng thái về chờ rà soát hoặc loại bỏ quyền kiểm thử tương ứng cho tới khi được gia hạn hợp lệ.
+Exceptions should carry expiration dates and accountable owners. Upon expiration, automatically revert status to pending review or revoke corresponding testing authority until validly renewed.
 
-## 10. Báo cáo độ bao phủ và điểm mù
+## 10. Reporting coverage and blind spots
 
-Báo cáo kết quả phải trình bày rõ ranh giới đánh giá:
+Final reports must present assessment boundaries transparently:
 
-- Tổng số tài sản trong phạm vi theo từng loại.
-- Số tài sản ngoài phạm vi và lý do loại trừ.
-- Số tài sản có điều kiện hoặc chưa xác minh.
-- Các phương pháp đã thực hiện và phương pháp bị giới hạn.
-- Môi trường, thời gian và phiên bản phạm vi được sử dụng.
-- Các phát hiện có liên quan tới tài sản ngoài phạm vi được ghi nhận qua quan sát thụ động hoặc thông tin từ chủ sở hữu.
-- Rủi ro còn lại và hoạt động đánh giá bổ sung được đề xuất.
+- Total in-scope assets by category.
+- Number of out-of-scope assets and exclusion rationales.
+- Number of conditional or unverified assets.
+- Executed methods and restricted methods.
+- Environment, timeframe, and scope version used.
+- Observations relating to out-of-scope assets gathered passively or via owner disclosures.
+- Residual risks and recommended follow-up assessments.
 
-Không tính tài sản ngoài phạm vi là tài sản đã được kiểm thử. Cũng không kết luận một tài sản an toàn chỉ vì nó không xuất hiện trong kết quả. Báo cáo cần phân biệt rõ “không có phát hiện”, “không kiểm tra” và “chưa đủ bằng chứng”.
+Do not count out-of-scope assets as tested assets. Nor conclude an asset is secure merely because it did not appear in findings. Reports must clearly distinguish "no findings," "not tested," and "insufficient evidence."
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ tài sản đã phân loại | Mức độ hoàn thiện của việc xác định trạng thái phạm vi |
-| Số tài sản chưa xác minh | Khối lượng cần làm rõ quyền sở hữu hoặc quyền kiểm thử |
-| Số ngoại lệ còn hiệu lực | Các giới hạn đang được áp dụng |
-| Ngoại lệ quá hạn rà soát | Quyết định loại trừ hoặc giới hạn chưa được xem xét lại đúng hạn |
-| Số lần phát hiện mục tiêu ngoài phạm vi | Mức độ sai lệch giữa danh mục và môi trường quan sát |
-| Thời gian xử lý yêu cầu thay đổi | Khả năng cập nhật phạm vi khi kiến trúc thay đổi |
+| Classified asset ratio | Completeness of scope status determination |
+| Unverified asset count | Volume needing ownership or testing authority clarification |
+| Active exception count | Restrictions currently in force |
+| Overdue exception reviews | Exclusion or restriction decisions not re-evaluated on time |
+| Out-of-scope target detections | Divergence between catalog and observed environment |
+| Change request turnaround | Responsiveness in updating scope as architecture shifts |
 
-Các chỉ số này cần được đọc cùng bối cảnh. Số tài sản ngoài phạm vi tăng có thể phản ánh việc kiểm kê tốt hơn hoặc thay đổi kiến trúc, không nhất thiết là mức bảo mật xấu đi.
+Interpret metrics in context. Rising out-of-scope asset counts may reflect better inventorying or architectural shifts rather than worsening security posture.
 
-## 11. Ví dụ thực tế: API của tổ chức gọi dịch vụ thanh toán bên ngoài
+## 11. Practical example: organizational API calling an external payment service
 
-Một nhóm bảo mật được ủy quyền đánh giá cổng khách hàng và API của tổ chức. Trong lúc lập bản đồ luồng dữ liệu, nhóm phát hiện API gửi yêu cầu tới một domain của nhà cung cấp thanh toán. Domain này không có trong danh sách phạm vi.
+A security team is authorized to assess the organization's customer portal and APIs. While mapping data flows, the team observes the API sending requests to a payment vendor domain absent from the scope list.
 
-Cách xử lý:
+Handling steps:
 
-1. Nhóm ghi nhận hostname, endpoint gọi đi và thời điểm quan sát từ log hoặc tài liệu kiến trúc đã được phép sử dụng.
-2. Nhóm đánh dấu domain nhà cung cấp là chưa xác minh hoặc ngoài phạm vi theo tài liệu hiện hành.
-3. Nhóm không quét domain, thử đăng nhập, gửi payload kiểm thử hoặc đánh giá hạ tầng của nhà cung cấp.
-4. Người điều phối xác nhận domain thuộc nhà cung cấp thanh toán và kiểm tra hợp đồng, điều khoản kiểm thử.
-5. Trong phạm vi hiện tại, nhóm tiếp tục đánh giá cách ứng dụng của tổ chức xác thực yêu cầu, quản lý khóa API, giới hạn quyền và xử lý phản hồi từ nhà cung cấp, nếu các hoạt động này đã được cho phép.
-6. Nếu cần kiểm thử trực tiếp dịch vụ bên ngoài, tổ chức yêu cầu ủy quyền riêng từ nhà cung cấp và cập nhật phạm vi.
-7. Báo cáo ghi rõ phần tích hợp đã được xem xét, phần hạ tầng nhà cung cấp chưa được kiểm thử và rủi ro còn lại.
+1. The team records the hostname, outbound endpoint, and observation timestamp from logs or architecture docs they are authorized to read.
+2. The team marks the vendor domain as unverified or out of scope under the active document.
+3. The team does not scan the domain, attempt logins, send test payloads, or assess vendor infrastructure.
+4. The coordinator confirms the domain belongs to the payment vendor and checks contracts and testing terms.
+5. Within existing scope, the team continues evaluating how the organization's application authenticates requests, manages API keys, restricts permissions, and validates responses from the vendor, provided those activities are permitted.
+6. If direct testing of the external service is needed, the organization requests separate authorization from the vendor and updates scope.
+7. The report clearly records the reviewed integration layer, the untested vendor infrastructure, and residual risks.
 
-Ví dụ này cho thấy có thể đánh giá một ranh giới tích hợp từ phía hệ thống thuộc quyền kiểm soát của tổ chức mà không vượt qua ranh giới quyền kiểm thử.
+This example shows how an integration boundary can be assessed from the side controlled by the organization without crossing testing-authority boundaries.
 
-## 12. Checklist xác nhận phạm vi
+## 12. Scope confirmation checklist
 
-Trước khi bắt đầu và trong mỗi lần thay đổi hoạt động đánh giá, hãy kiểm tra:
+Before starting and upon any change in an assessment activity, verify:
 
-- [ ] Có mục tiêu, pháp nhân ủy quyền và người phê duyệt rõ ràng.
-- [ ] Danh sách tài sản trong phạm vi có định danh cụ thể và phiên bản.
-- [ ] Tài sản ngoài phạm vi có lý do, owner và điều kiện rà soát.
-- [ ] Tài sản có điều kiện được ghi rõ giới hạn về phương pháp, thời gian hoặc quyền.
-- [ ] Tài sản chưa xác minh được giữ ở trạng thái chờ xác nhận.
-- [ ] Domain, IP, cloud tenant, ứng dụng, API và danh tính được phân loại riêng.
-- [ ] Tài sản của khách hàng, nhà cung cấp và hạ tầng dùng chung được xử lý đúng quyền.
-- [ ] Dữ liệu được phép sử dụng và dữ liệu bị loại trừ đã được xác định.
-- [ ] Allowlist, denylist và cấu hình công cụ khớp với tài liệu phạm vi.
-- [ ] Redirect, DNS động và cơ chế tự động khám phá không mở rộng mục tiêu ngoài ý muốn.
-- [ ] Có đầu mối và điều kiện dừng khi phát hiện mục tiêu ngoài phạm vi.
-- [ ] Yêu cầu thay đổi có phê duyệt và được ghi vào phiên bản mới.
-- [ ] Báo cáo phân biệt tài sản đã kiểm thử, bị loại trừ và chưa xác minh.
-- [ ] Ngoại lệ có ngày hết hạn và được rà soát đúng lịch.
+- [ ] Clear objective, authorizing entity, and approver exist.
+- [ ] In-scope asset list uses concrete identifiers and versioning.
+- [ ] Out-of-scope assets carry rationale, owner, and review conditions.
+- [ ] Conditional assets clearly record method, schedule, or privilege limits.
+- [ ] Unverified assets are held pending confirmation.
+- [ ] Domains, IPs, cloud tenants, applications, APIs, and identities are classified separately.
+- [ ] Customer, vendor, and shared infrastructure assets are handled under proper authority.
+- [ ] Permitted data and excluded data are specified.
+- [ ] Allowlists, denylists, and tool configs match the scope document.
+- [ ] Redirects, dynamic DNS, and auto-discovery mechanisms do not expand targets unintentionally.
+- [ ] Contacts and stop conditions exist when encountering out-of-scope targets.
+- [ ] Change requests carry approvals and are recorded in a new version.
+- [ ] Reports distinguish tested, excluded, and unverified assets.
+- [ ] Exceptions have expiration dates and are reviewed on schedule.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-**Coi mọi tài sản cùng tên thương hiệu đều thuộc phạm vi:** thương hiệu có thể được sử dụng bởi nhiều pháp nhân, đối tác hoặc nhà cung cấp. Cần xác minh quyền sở hữu và ủy quyền.
+**Assuming all assets sharing a brand name are in scope:** brands may be used across multiple legal entities, partners, or vendors. Verify ownership and authorization.
 
-**Coi phát hiện DNS là sự cho phép:** DNS, chứng thư và dữ liệu công khai chỉ là nguồn khám phá. Chúng không chứng minh quyền kiểm thử.
+**Treating DNS discovery as permission:** DNS, certificates, and public records are discovery sources only. They do not prove testing authority.
 
-**Chỉ ghi hostname mà không ghi phương pháp:** một tài sản có thể được phép kiểm tra cấu hình nhưng không được phép kiểm thử tải hoặc khai thác. Phải ghi cả giới hạn hoạt động.
+**Listing hostnames without listing methods:** an asset may be authorized for config review while prohibited from load testing or exploitation. Record operational limits as well.
 
-**Dùng denylist thay cho phạm vi rõ ràng:** denylist có thể thiếu mục tiêu mới hoặc không xử lý được redirect và IP dùng chung. Allowlist có giới hạn rõ ràng cần được ưu tiên và kiểm tra cùng denylist.
+**Using denylists instead of clear scope:** denylists can miss new targets or fail on redirects and shared IPs. Prefer well-bounded allowlists verified alongside denylists.
 
-**Không cập nhật khi kiến trúc thay đổi:** tài sản mới, nhà cung cấp mới hoặc việc chuyển môi trường có thể làm phạm vi cũ không còn chính xác.
+**Failing to update when architecture changes:** new assets, new vendors, or environment migrations can render old scope inaccurate.
 
-**Gộp tài sản chưa xác minh vào danh sách được phép:** điều này biến sự không chắc chắn thành quyền kiểm thử không có căn cứ.
+**Merging unverified assets into permitted lists:** this turns uncertainty into unsubstantiated testing permission.
 
-**Báo cáo tài sản ngoài phạm vi như đã đánh giá:** điều này làm sai lệch độ bao phủ và khiến người đọc hiểu nhầm về mức độ bảo đảm.
+**Reporting out-of-scope assets as assessed:** this distorts coverage metrics and misleads readers regarding assurance levels.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Tài sản ngoài phạm vi là một phần thiết yếu của quản lý attack surface vì nó xác định giới hạn quyền và giới hạn tác động của hoạt động đánh giá. Ranh giới cần được xác định theo pháp nhân, quyền sở hữu, hạ tầng, ứng dụng, danh tính, dữ liệu, phương pháp và thời gian.
+Out-of-scope assets are an essential part of attack surface management because they define authority limits and impact boundaries for assessment activities. Boundaries must be established across legal entities, ownership, infrastructure, applications, identities, data, methods, and schedules.
 
-Một quy trình tốt phải ghi rõ lý do loại trừ, người phê duyệt, thời hạn, biện pháp thay thế và cách xử lý khi phát hiện tài sản mới. Khi phạm vi thay đổi, danh sách tài sản, cấu hình công cụ và báo cáo cần được cập nhật đồng bộ. Nhờ vậy, hoạt động đánh giá có thể tập trung vào đúng tài sản được phép, bảo vệ hệ thống liên quan và phản ánh trung thực những gì đã được kiểm tra.
+A sound process documents exclusion rationale, approvers, expirations, alternative measures, and handling when new assets appear. When scope shifts, asset lists, tool configurations, and reports must stay synchronized. This ensures assessments focus on authorized assets, protect connected systems, and truthfully reflect what was examined.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Out-of-scope asset:** tài sản không được phép kiểm thử trong hoạt động đánh giá hiện tại.
-- **Scope boundary:** ranh giới xác định tài sản, phương pháp, danh tính, dữ liệu và thời gian được phép.
-- **Authorization:** sự ủy quyền hợp lệ từ chủ thể có thẩm quyền.
-- **Allowlist:** danh sách mục tiêu được phép đưa vào hoạt động kiểm thử.
-- **Denylist:** danh sách mục tiêu hoặc hoạt động bị loại trừ.
-- **Conditional scope:** phạm vi chỉ được phép khi đáp ứng điều kiện cụ thể.
-- **Shared infrastructure:** hạ tầng dùng chung giữa nhiều tenant hoặc tổ chức.
-- **Scope change:** thay đổi phạm vi có phê duyệt và được ghi nhận theo phiên bản.
-
+- **Out-of-scope asset:** an asset not permitted for testing in the current assessment activity.
+- **Scope boundary:** boundary defining permitted assets, methods, identities, data, and schedule.
+- **Authorization:** valid permission granted by an empowered authority.
+- **Allowlist:** list of targets permitted to enter testing activities.
+- **Denylist:** list of excluded targets or activities.
+- **Conditional scope:** scope permitted only when specific conditions are met.
+- **Shared infrastructure:** infrastructure shared across multiple tenants or organizations.
+- **Scope change:** approved, versioned modification to scope.

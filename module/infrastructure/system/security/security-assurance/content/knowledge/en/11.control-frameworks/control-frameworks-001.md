@@ -1,378 +1,378 @@
-# Control framework là gì?
+# What Is a Control Framework?
 
-Trong chương **Control framework**, **control framework** (khung kiểm soát) là một cấu trúc có tổ chức để xác định, phân loại, triển khai, quản trị và đánh giá các biện pháp kiểm soát nhằm hỗ trợ đạt mục tiêu của tổ chức. Trong an toàn thông tin, framework giúp chuyển câu hỏi chung **“Hệ thống có an toàn không?”** thành những câu hỏi có thể quản lý và kiểm chứng: **“Cần kiểm soát rủi ro nào, control nào phải hoạt động, ai chịu trách nhiệm, đánh giá theo tiêu chí gì và bằng chứng nào chứng minh điều đó?”**
+In the **Control framework** chapter, a **control framework** is an organized structure for identifying, classifying, implementing, governing, and assessing control measures to support achieving an organization's objectives. In information security, a framework helps turn the general question **“Is the system secure?”** into manageable and verifiable questions: **“Which risks need to be controlled, which controls must operate, who is accountable, what criteria are used for assessment, and what evidence proves it?”**
 
-Ví dụ, nền tảng học trực tuyến có mục tiêu ngăn giảng viên truy cập hồ sơ học viên ngoài lớp được phân công. Một framework có thể giúp tổ chức phân loại yêu cầu này vào nhóm quản lý danh tính/quyền truy cập, đặt kỳ vọng về phân quyền và giám sát, và bảo đảm việc đánh giá không chỉ kiểm tra một API riêng lẻ. Tuy nhiên, framework **không tự viết logic authorization, không tự cấp quyền tối thiểu và cũng không tạo ra bằng chứng** rằng API đã đúng. Đội ngũ phải lựa chọn control phù hợp, triển khai tại những điểm cần thiết và xác nhận hiệu quả trong thực tế.
+For example, an online learning platform has the objective of preventing instructors from accessing learner records outside their assigned classes. A framework can help the organization classify this requirement under identity/access management, set expectations for authorization and monitoring, and ensure that the assessment does not inspect only a single isolated API. However, a framework **does not write authorization logic itself, does not automatically grant least privilege, and does not generate evidence** that the API is correct. The team must select appropriate controls, implement them at the necessary points, and verify their effectiveness in practice.
 
-Bài học thuộc module **SECURITY_SECURITY_ASSURANCE**: xây dựng cách đánh giá có bằng chứng rằng hệ thống đạt mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls tới kiểm thử, audit, khắc phục phát hiện và tổ chức security assurance liên tục trong phát triển, vận hành. Vì vậy, trọng tâm của bài không phải thuộc lòng tên các framework, mà là hiểu **framework đóng vai trò gì trong chuỗi risk → requirement → control → test → evidence → conclusion → remediation**.
+This lesson belongs to the **SECURITY_SECURITY_ASSURANCE** module: building an evidence-based way to evaluate whether a system meets security objectives, from risk analysis, requirements, and security controls to testing, audits, remediation of findings, and organizing continuous security assurance in development and operations. Therefore, the focus of this lesson is not memorizing framework names, but understanding **what role a framework plays in the chain risk → requirement → control → test → evidence → conclusion → remediation**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích control framework, mục đích, thành phần và giới hạn của nó trong quản trị bảo mật.
-2. Phân biệt framework, security policy, standard, control objective, control, procedure, control catalog và audit checklist.
-3. Nhận biết vai trò điển hình của NIST Cybersecurity Framework, ISO/IEC 27001–27002, NIST SP 800-53, CIS Controls và các bộ yêu cầu chuyên biệt.
-4. Chọn, điều chỉnh (*tailor*) và ánh xạ framework dựa trên bối cảnh, rủi ro, nghĩa vụ và nguồn lực thực tế.
-5. Xây dựng control register/baseline với owner, scope, tiêu chí đạt, phương pháp kiểm thử, loại bằng chứng và trigger đánh giá lại.
-6. Phân biệt hiệu quả thiết kế, triển khai và vận hành control; tránh suy diễn từ checklist hoàn thành sang mức bảo đảm tuyệt đối.
-7. Sử dụng kết quả đánh giá để quản lý finding, ngoại lệ, residual risk và báo cáo quản trị.
-8. Áp dụng control framework cho hệ thống Java và nền tảng học trực tuyến có cloud, CI/CD, IAM, API, dữ liệu học viên và nhà cung cấp.
+1. Explain what a control framework is, along with its purpose, components, and limitations in security governance.
+2. Distinguish between a framework, security policy, standard, control objective, control, procedure, control catalog, and audit checklist.
+3. Recognize the typical roles of the NIST Cybersecurity Framework, ISO/IEC 27001–27002, NIST SP 800-53, CIS Controls, and specialized requirement sets.
+4. Select, tailor, and map frameworks based on actual context, risks, obligations, and resources.
+5. Build a control register/baseline with owners, scope, passing criteria, testing methods, evidence types, and reassessment triggers.
+6. Distinguish between design, implementation, and operating effectiveness of controls; avoid extrapolating from a completed checklist to absolute assurance.
+7. Use assessment results to manage findings, exceptions, residual risk, and governance reporting.
+8. Apply a control framework to a Java system and an online learning platform involving cloud, CI/CD, IAM, APIs, learner data, and vendors.
 
-## 2. Hiểu đúng bản chất của control framework
+## 2. Understanding the True Nature of a Control Framework
 
-### 2.1. Framework tổ chức cách suy nghĩ, không thay thế thực thi
+### 2.1. A Framework Organizes Thinking, Not Execution
 
-Một framework bảo mật cung cấp **ngôn ngữ chung** để trao đổi về những kết quả hoặc lĩnh vực kiểm soát cần đạt. Tùy bộ framework, nó có thể nêu:
+A security framework provides a **common language** for communicating about the outcomes or control areas that need to be achieved. Depending on the framework, it may specify:
 
-- **Mục tiêu/kết quả mong muốn:** ví dụ hạn chế truy cập trái phép hoặc khôi phục dịch vụ sau gián đoạn.
-- **Lĩnh vực hoặc chức năng:** quản trị, nhận diện tài sản, bảo vệ, phát hiện, ứng phó, phục hồi.
-- **Danh mục control:** tập các yêu cầu, biện pháp hoặc mục tiêu kiểm soát để lựa chọn.
-- **Phân cấp và tham chiếu:** mã định danh, nhóm, mối quan hệ và cấu trúc ánh xạ.
-- **Phương pháp đánh giá hoặc hồ sơ hỗ trợ:** phạm vi áp dụng, tiêu chí, hướng dẫn thực hiện, vai trò và nguồn bằng chứng, nếu framework hoặc tài liệu bổ trợ cung cấp.
-- **Cơ chế cải tiến:** xem xét khoảng cách giữa trạng thái hiện tại và trạng thái mong muốn.
+- **Desired objectives/outcomes:** for example, restricting unauthorized access or recovering services after a disruption.
+- **Domains or functions:** governance, asset identification, protection, detection, response, recovery.
+- **Control catalog:** a set of requirements, measures, or control objectives to select from.
+- **Hierarchy and references:** identifiers, groupings, relationships, and mapping structures.
+- **Assessment methodology or supporting profiles:** scope of applicability, criteria, implementation guidance, roles, and evidence sources, if provided by the framework or supporting documents.
+- **Improvement mechanism:** examining the gap between the current state and the desired state.
 
-Không phải framework nào cũng có đủ các thành phần này. Có framework thiên về **kết quả quản trị**, có bộ thiên về **catalog controls**, có bộ thiên về **hướng dẫn triển khai kỹ thuật** và có tiêu chuẩn nêu **yêu cầu có thể đánh giá chứng nhận** trong phạm vi nhất định.
+Not every framework includes all of these components. Some frameworks focus on **governance outcomes**, some focus on **control catalogs**, some focus on **technical implementation guidance**, and some standards state **requirements that can be assessed for certification** within a defined scope.
 
-**Điểm mấu chốt:** framework chỉ có ích khi được nối với tài sản, mối đe dọa, chính sách, control owner, hiện trạng kỹ thuật và bằng chứng. Việc gắn nhãn “đã áp dụng framework X” không tự chứng minh tổ chức đạt mục tiêu bảo mật.
+**Key takeaway:** a framework is only useful when connected to assets, threats, policies, control owners, actual technical state, and evidence. Simply labeling “framework X adopted” does not by itself prove the organization meets its security objectives.
 
-### 2.2. Vì sao cần khung thay vì các biện pháp rời rạc?
+### 2.2. Why Do We Need a Framework Instead of Isolated Measures?
 
-Một đội phát triển có thể đã bật MFA, dùng WAF và chạy dependency scanner. Dù mỗi biện pháp hữu ích, tổ chức vẫn có thể bỏ sót:
+A development team may have already enabled MFA, deployed a WAF, and run a dependency scanner. While each measure is helpful, the organization can still miss:
 
-- Không có ai chịu trách nhiệm về tài khoản service có quyền lớn.
-- Có alert rule nhưng không có người trực hoặc không biết alert bị ngắt.
-- Có backup hằng ngày nhưng chưa từng kiểm thử restore.
-- Có mã hóa trong truyền nhưng chia sẻ dữ liệu vượt mục đích cần thiết.
-- Có kiểm tra code nhưng sản phẩm vẫn bị lộ dữ liệu chéo tenant do sai business authorization.
-- Có quy trình xử lý lỗ hổng nhưng không xác định được tài sản nào đang chạy phiên bản liên quan.
+- No one is accountable for over-privileged service accounts.
+- Alert rules exist, but no one is on call or knows an alert was disabled.
+- Daily backups exist, but restore has never been tested.
+- Encryption in transit is enabled, but data is shared beyond the necessary purpose.
+- Code checks are run, yet the product still leaks cross-tenant data due to flawed business authorization.
+- A vulnerability management process exists, but it is unclear which assets are running the affected version.
 
-Framework giúp **nhìn xuyên các nhóm hệ thống và vòng đời**: bảo mật không chỉ là tập công cụ phòng ngừa mà còn là phân vai, kiểm tra, phát hiện, ứng phó, phục hồi, nhà cung cấp và quản trị rủi ro.
+A framework helps **look across system layers and lifecycle stages**: security is not just a set of preventive tools, but also role assignment, testing, detection, response, recovery, vendor management, and risk governance.
 
-### 2.3. Kết quả thực tế cần đạt
+### 2.3. Practical Outcomes to Achieve
 
-Một chương trình sử dụng control framework tốt có thể trả lời:
+A well-run control framework program can answer:
 
-1. Những **mục tiêu bảo mật** và rủi ro trọng yếu nào đang được quản lý?
-2. Vì sao từng control được chọn hoặc không áp dụng?
-3. Control thuộc phạm vi **hệ thống, dữ liệu, đội, vendor** nào?
-4. Ai chịu trách nhiệm **thiết kế, vận hành, tạo evidence, đánh giá**?
-5. Điều kiện thế nào mới được gọi là **control đạt**?
-6. Có evidence nào cho thấy control đạt **thiết kế, triển khai và hiệu quả vận hành**?
-7. Những finding/ngoại lệ nào vẫn tồn tại, ai quyết định residual risk?
-8. Khi code, cloud, dữ liệu, quyền và mối đe dọa thay đổi, điều gì sẽ được đánh giá lại?
+1. Which **security objectives** and critical risks are being managed?
+2. Why was each control selected or deemed not applicable?
+3. Which **systems, data, teams, and vendors** fall within the control's scope?
+4. Who is responsible for **designing, operating, producing evidence, and assessing**?
+5. Under what conditions is a **control considered passing**?
+6. What evidence shows the control achieves **design, implementation, and operating effectiveness**?
+7. Which findings/exceptions still exist, and who decides on residual risk?
+8. When code, cloud, data, permissions, and threats change, what will be reassessed?
 
-Đó là cầu nối từ framework tới **security assurance có thể kiểm chứng**.
+That is the bridge from a framework to **verifiable security assurance**.
 
-## 3. Framework khác policy, standard và control thế nào?
+## 3. How Does a Framework Differ from Policy, Standard, and Control?
 
-Các thuật ngữ thường xuất hiện cạnh nhau nhưng phục vụ mục đích khác nhau.
+These terms frequently appear together, yet serve different purposes.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ của nền tảng học trực tuyến |
+| Component | Question Answered | Online Learning Platform Example |
 |---|---|---|
-| **Risk** | Điều gì có thể gây ảnh hưởng và hậu quả là gì? | Giảng viên có thể đọc dữ liệu của lớp khác |
-| **Security objective** | Kết quả bảo vệ nào cần đạt? | Dữ liệu học viên chỉ đến đúng người có quyền |
-| **Control framework** | Những nhóm kết quả/control nào cần được xem xét và quản trị? | Lĩnh vực identity/access, application security, monitoring |
-| **Policy** | Tổ chức tuyên bố nguyên tắc bắt buộc gì? | Dữ liệu học viên chỉ được chia sẻ trong mục đích được phê duyệt |
-| **Standard/baseline** | Tiêu chí tối thiểu, mức và quy tắc áp dụng là gì? | API phải thực thi authorization theo đối tượng ở phía server |
-| **Control objective** | Control cần đạt kết quả cụ thể nào? | Ngăn chủ thể không được cấp quyền đọc bản ghi lớp khác |
-| **Control** | Biện pháp giảm rủi ro cụ thể được thiết kế/vận hành là gì? | Authorization trong service, log truy cập nhạy cảm |
-| **Procedure** | Ai thực hiện bước nào để vận hành control? | Quy trình cấp/thu hồi quyền và review quyền lớp |
-| **Test/assessment** | Kiểm tra control có đúng yêu cầu không? | Negative test truy cập lớp khác, review access |
-| **Evidence** | Dữ liệu nào hỗ trợ kết luận? | Test report gắn build, IAM/config export, audit log |
-| **Finding** | Sai lệch nào được chứng minh? | Worker vẫn tạo file export khi API trả lỗi |
-| **Risk decision** | Residual risk được xử lý thế nào? | Sửa trước release hoặc giới hạn chức năng có điều kiện |
+| **Risk** | What could cause impact, and what are the consequences? | An instructor can read data from another class |
+| **Security objective** | What protection outcome must be achieved? | Learner data reaches only authorized individuals |
+| **Control framework** | Which groups of outcomes/controls need to be considered and governed? | Identity/access, application security, monitoring domains |
+| **Policy** | What mandatory principles does the organization declare? | Learner data may only be shared for approved purposes |
+| **Standard/baseline** | What are the minimum criteria, levels, and rules to apply? | APIs must enforce object-level authorization server-side |
+| **Control objective** | What specific outcome must the control achieve? | Prevent unauthorized subjects from reading another class's records |
+| **Control** | What specific risk-reducing measure is designed/operated? | Authorization in service layer, logging sensitive access |
+| **Procedure** | Who performs which steps to operate the control? | Access grant/revoke procedure and class permission review |
+| **Test/assessment** | Does testing confirm the control meets requirements? | Negative tests accessing another class, access reviews |
+| **Evidence** | What data supports the conclusion? | Build-linked test reports, IAM/config exports, audit logs |
+| **Finding** | What deviation has been demonstrated? | Worker still generates an export file when the API returns an error |
+| **Risk decision** | How is residual risk handled? | Fix before release or conditionally restrict the feature |
 
-### 3.1. Control objective khác control implementation
+### 3.1. Control Objective vs. Control Implementation
 
-**Control objective** nói về **điều cần đạt**, thường bền vững hơn công nghệ. **Control implementation** là cách tổ chức triển khai điều đó.
+A **control objective** describes **what needs to be achieved**, and is usually more durable than specific technology. **Control implementation** is how the organization puts it into practice.
 
-Ví dụ:
+For example:
 
-- Objective: chỉ các tài khoản được cấp quyền hợp lệ mới có thể thao tác quản trị production.
-- Implementation A: cloud IAM roles với quy trình approval và xác thực phù hợp.
-- Implementation B: privileged access management và session auditing.
-- Implementation C: cơ chế break-glass bị giới hạn, được giám sát và kiểm tra sau sử dụng.
+- Objective: only validly authorized accounts may perform production administrative actions.
+- Implementation A: cloud IAM roles with an approval workflow and appropriate authentication.
+- Implementation B: privileged access management and session auditing.
+- Implementation C: restricted break-glass mechanism, monitored and reviewed after use.
 
-Một objective có thể được hỗ trợ bởi **nhiều control**. Một control có thể phục vụ **nhiều objective**. Không nên sao chép tên control vào hồ sơ mà không mô tả tác dụng đối với kịch bản rủi ro.
+One objective can be supported by **multiple controls**. One control can serve **multiple objectives**. Never copy control names into documentation without describing their effect on a risk scenario.
 
-### 3.2. Framework, control catalog và checklist
+### 3.2. Framework, Control Catalog, and Checklist
 
-- **Framework:** cấu trúc tổng thể để phân loại mục tiêu, lĩnh vực hoặc control và điều phối chương trình.
-- **Control catalog:** tập các control hoặc control statements có mã để lựa chọn; có thể là thành phần trong framework.
-- **Checklist:** tập câu hỏi dùng để thu thập/kiểm tra trạng thái; có thể được xây dựng từ framework và catalog.
+- **Framework:** an overarching structure to categorize objectives, domains, or controls and coordinate the program.
+- **Control catalog:** a coded set of controls or control statements for selection; may be a component within a framework.
+- **Checklist:** a list of questions used to gather/check status; may be built from a framework and catalog.
 
-Một checklist 200 câu “Yes/No” không tự trở thành control framework hữu hiệu nếu thiếu phạm vi, lý do áp dụng, owner, phương pháp test và cách xử lý evidence gap. Ngược lại, một framework với danh mục rõ vẫn cần checklist hoặc test plan cụ thể để vận hành.
+A 200-question “Yes/No” checklist does not automatically become an effective control framework if it lacks scope, applicability rationale, owners, testing methods, and handling of evidence gaps. Conversely, a framework with a clear catalog still needs concrete checklists or test plans to operate.
 
-### 3.3. Framework khác compliance
+### 3.3. Framework vs. Compliance
 
-**Compliance** là mức đáp ứng yêu cầu áp dụng từ luật, quy định, hợp đồng, chính sách hoặc một chương trình đánh giá cụ thể. **Security assurance** là mức có cơ sở bằng chứng để tin rằng các mục tiêu bảo mật được đáp ứng trong phạm vi và kỳ kiểm chứng.
+**Compliance** is the degree to which applicable requirements from laws, regulations, contracts, policies, or a specific assessment program are met. **Security assurance** is the evidence-backed confidence that security objectives are satisfied within a defined scope and verification period.
 
-Framework có thể hỗ trợ cả hai, nhưng:
+A framework can support both, however:
 
-- Áp dụng một framework **không tự đồng nghĩa** mọi nghĩa vụ pháp lý đã đáp ứng.
-- Có chứng nhận/báo cáo trong một phạm vi **không chứng minh** mọi sản phẩm và đường tấn công đều an toàn.
-- Đáp ứng một checklist **không loại bỏ** toàn bộ residual risk.
-- Một control được đánh dấu không áp dụng cần **lý do và phê duyệt phù hợp**, không đơn giản vì thiếu nguồn lực.
+- Adopting a framework **does not automatically mean** all legal obligations are met.
+- Holding a certification or report within one scope **does not prove** every product and attack path is secure.
+- Completing a checklist **does not eliminate** all residual risk.
+- A control marked not applicable requires **proper justification and approval**, not simply a lack of resources.
 
-## 4. Các loại control framework và tài liệu tham chiếu
+## 4. Types of Control Frameworks and Reference Documents
 
-Không tồn tại một “framework duy nhất tốt nhất” cho mọi bối cảnh. Cần xác định loại kết quả đang cần: quản trị, hệ thống quản lý, catalog biện pháp, ưu tiên bảo vệ, hay kiểm chứng kỹ thuật.
+There is no single “best framework” for every context. You must determine what kind of outcome is needed: governance, management system, control catalog, defense prioritization, or technical verification.
 
-### 4.1. Các ví dụ thường được dùng
+### 4.1. Commonly Used Examples
 
-| Khung/tiêu chuẩn tham chiếu | Trọng tâm chính | Giá trị đối với security assurance | Điều không nên nhầm |
+| Reference Framework / Standard | Primary Focus | Value for Security Assurance | What Not to Confuse It With |
 |---|---|---|---|
-| **NIST Cybersecurity Framework (CSF)** | Các kết quả an ninh mạng ở cấp tổ chức và cách quản trị rủi ro | Tạo ngôn ngữ chung để nhìn trạng thái hiện tại, mục tiêu và khoảng trống | Không phải một danh sách cấu hình kỹ thuật áp dụng nguyên xi cho mọi máy chủ |
-| **ISO/IEC 27001** | Yêu cầu đối với hệ thống quản lý an toàn thông tin (ISMS) và phương pháp quản trị | Kết nối phạm vi, risk treatment, trách nhiệm, review và cải tiến | Có chứng nhận ISMS trong scope không bảo đảm mọi ứng dụng không có lỗ hổng |
-| **ISO/IEC 27002** | Hướng dẫn về các biện pháp kiểm soát an toàn thông tin | Gợi ý cách hiểu/chọn/triển khai các control phù hợp | Không nên coi tài liệu hướng dẫn tự nó là chứng nhận cho một sản phẩm |
-| **NIST SP 800-53** | Catalog security/privacy controls chi tiết | Hỗ trợ lựa chọn, tailoring và kiểm tra các yêu cầu control | Không mặc nhiên mọi control đều bắt buộc với mọi tổ chức |
-| **CIS Controls** | Tập các biện pháp ưu tiên để cải thiện phòng vệ trước các rủi ro thường gặp | Hỗ trợ lộ trình triển khai và xác minh các safeguards cụ thể | Không thay thế phân tích rủi ro nghiệp vụ và các nghĩa vụ khác |
-| **COBIT** | Quản trị và quản lý thông tin/công nghệ doanh nghiệp | Hỗ trợ trách nhiệm, mục tiêu quản trị, đo lường và kiểm soát | Không phải checklist ứng dụng chuyên sâu cho một API Java |
-| **OWASP ASVS** | Yêu cầu và mức kiểm chứng bảo mật ứng dụng | Hữu ích để định nghĩa yêu cầu/test cho authentication, authorization và các chức năng ứng dụng | Không thay thế toàn bộ quản trị rủi ro tổ chức hoặc ISMS |
-| **CSA Cloud Controls Matrix (CCM)** | Các lĩnh vực/biện pháp kiểm soát phù hợp môi trường cloud | Hỗ trợ đánh giá trách nhiệm, kiểm soát và nhà cung cấp cloud | Cần xác định service/scope, tránh coi mọi cloud control là của nhà cung cấp |
+| **NIST Cybersecurity Framework (CSF)** | Organization-level cybersecurity outcomes and risk governance | Establishes a common language to view current state, targets, and gaps | Not a technical configuration list to apply verbatim to every server |
+| **ISO/IEC 27001** | Requirements for an Information Security Management System (ISMS) and governance approach | Connects scope, risk treatment, accountability, reviews, and improvement | ISMS certification in scope does not guarantee every application is vulnerability-free |
+| **ISO/IEC 27002** | Guidance on information security controls | Suggests how to understand, select, and implement suitable controls | Guidance documentation itself should not be treated as certification for a product |
+| **NIST SP 800-53** | Detailed catalog of security/privacy controls | Supports selection, tailoring, and assessment of control requirements | Not every control is automatically mandatory for every organization |
+| **CIS Controls** | Prioritized set of measures to improve defense against common risks | Supports implementation roadmaps and verification of specific safeguards | Does not replace business risk analysis and other obligations |
+| **COBIT** | Governance and management of enterprise information/technology | Supports accountability, governance objectives, measurement, and control | Not an in-depth application checklist for a Java API |
+| **OWASP ASVS** | Application security verification requirements and levels | Useful for defining requirements/tests for authentication, authorization, and application functions | Does not replace organizational risk governance or an ISMS |
+| **CSA Cloud Controls Matrix (CCM)** | Control domains/measures tailored to cloud environments | Supports assessing responsibilities, controls, and cloud providers | Must define service/scope; avoid assuming all cloud controls belong to the provider |
 
-Các khung trên có **mục đích và cấu trúc khác nhau**. Tùy phiên bản và tài liệu bản quyền, cách đặt tên, phân nhóm, control IDs và yêu cầu có thể thay đổi; khi xây hồ sơ áp dụng thật cần ghi rõ **phiên bản được phê duyệt** và kiểm tra bản gốc tương ứng.
+These frameworks have **different purposes and structures**. Depending on versions and licensed publications, naming, grouping, control IDs, and requirements can change; when building a real adoption record, record the **approved version** and check the corresponding authoritative source.
 
-### 4.2. NIST CSF dưới góc nhìn kết quả
+### 4.2. NIST CSF from an Outcomes Perspective
 
-NIST CSF 2.0 tổ chức các kết quả an ninh mạng trong sáu chức năng cấp cao:
+NIST CSF 2.0 organizes cybersecurity outcomes into six high-level functions:
 
-1. **Govern:** quản trị chiến lược, kỳ vọng, trách nhiệm, chính sách, risk management và giám sát.
-2. **Identify:** hiểu tài sản, bối cảnh, rủi ro và những yếu tố cần bảo vệ.
-3. **Protect:** triển khai biện pháp giảm khả năng/tác động của sự kiện bất lợi.
-4. **Detect:** phát hiện và phân tích những sự kiện hoặc dấu hiệu có thể gây hại.
-5. **Respond:** phản ứng, phối hợp và hạn chế tác động khi có sự cố.
-6. **Recover:** khôi phục tài sản, năng lực và hoạt động sau sự cố.
+1. **Govern:** strategic governance, expectations, accountability, policies, risk management, and oversight.
+2. **Identify:** understanding assets, context, risks, and factors needing protection.
+3. **Protect:** implementing measures to reduce the likelihood/impact of adverse events.
+4. **Detect:** discovering and analyzing potentially harmful events or indicators.
+5. **Respond:** reacting, coordinating, and containing impact during an incident.
+6. **Recover:** restoring assets, capabilities, and operations after an incident.
 
-Một sản phẩm có CI/CD và MFA tốt vẫn có thể có điểm yếu lớn nếu **Detect** không hoạt động, **Recover** chưa test hoặc **Govern** thiếu owner. Các chức năng giúp tránh nhìn bảo mật chỉ là ngăn chặn tấn công.
+A product with strong CI/CD and MFA can still have major weaknesses if **Detect** does not work, **Recover** is untested, or **Govern** lacks owners. These functions prevent viewing security solely as attack prevention.
 
-**Lưu ý:** Chức năng, category/subcategory là cách tổ chức các kết quả trong CSF; đừng tự suy ra đây là một bộ yêu cầu kiểm thử kỹ thuật giống hệt control catalog khác.
+**Note:** Functions, categories, and subcategories are ways to organize outcomes in CSF; do not assume they are a set of technical test requirements identical to another control catalog.
 
-### 4.3. ISO/IEC 27001 và 27002
+### 4.3. ISO/IEC 27001 and 27002
 
-ISO/IEC 27001 giúp tổ chức lập, vận hành, giám sát và cải tiến **Information Security Management System (ISMS)** theo phạm vi xác định. Trong triển khai, tổ chức xác định bối cảnh, yêu cầu liên quan, phân tích và xử lý rủi ro, xác định controls và đánh giá việc thực hiện. Phụ lục A của ISO/IEC 27001 cung cấp tham chiếu control; ISO/IEC 27002 cung cấp hướng dẫn liên quan đến những control này.
+ISO/IEC 27001 helps an organization establish, operate, monitor, and improve an **Information Security Management System (ISMS)** within a defined scope. In practice, the organization defines its context and relevant requirements, analyzes and treats risks, determines controls, and evaluates performance. Annex A of ISO/IEC 27001 provides a control reference; ISO/IEC 27002 provides guidance related to those controls.
 
-Một tài liệu quan trọng khi chọn control trong ISMS là **Statement of Applicability (SoA)**: giải thích các control cần thiết, lý do áp dụng hoặc loại trừ, và trạng thái triển khai theo phương pháp/phiên bản tiêu chuẩn áp dụng.
+A key document when selecting controls in an ISMS is the **Statement of Applicability (SoA)**: it explains which controls are necessary, justifications for inclusion or exclusion, and implementation status according to the applicable standard methodology/version.
 
-SoA **không thay thế evidence**. Control được ghi “implemented” phải được kiểm chứng theo mục tiêu và phạm vi; nếu chỉ có chính sách mà chưa test khả năng vận hành, không nên tuyên bố đã có operating effectiveness.
+An SoA **does not replace evidence**. A control marked “implemented” must be verified against objectives and scope; if only a policy exists without testing operational capability, operating effectiveness should not be claimed.
 
-### 4.4. NIST SP 800-53 và lựa chọn control
+### 4.4. NIST SP 800-53 and Control Selection
 
-NIST SP 800-53 cung cấp một catalog security/privacy controls có cấu trúc phục vụ các quy trình lựa chọn, tailoring và đánh giá. Khi sử dụng, không nên sao chép mọi control vào backlog rồi đòi triển khai tất cả bất kể bối cảnh.
+NIST SP 800-53 provides a structured catalog of security/privacy controls supporting selection, tailoring, and assessment processes. When using it, do not copy every control into a backlog and demand implementing all of them regardless of context.
 
-Cần xác định baseline phù hợp nếu có, điều kiện áp dụng, shared responsibility, thông số cần điền, biện pháp tương đương, phần được kế thừa và các phép đánh giá cần thiết. Một catalog chi tiết hỗ trợ tính nhất quán nhưng **không thay thế phân tích attack path của ứng dụng**.
+You must determine an appropriate baseline if applicable, applicability conditions, shared responsibilities, parameters to fill in, compensating/equivalent measures, inherited parts, and required assessments. A detailed catalog supports consistency but **does not replace application attack-path analysis**.
 
-### 4.5. CIS Controls và triển khai theo ưu tiên
+### 4.5. CIS Controls and Prioritized Implementation
 
-CIS Controls nhấn mạnh những safeguards thực tiễn như kiểm kê tài sản/phần mềm, quản trị cấu hình, truy cập, lỗ hổng, log và khả năng phục hồi. Cách ưu tiên giúp đội còn ít nguồn lực triển khai những biện pháp có giá trị sớm.
+CIS Controls emphasize practical safeguards such as hardware/software asset inventory, configuration management, access control, vulnerability management, logging, and recovery capability. Prioritization helps resource-constrained teams deploy high-value measures early.
 
-Điểm cần nhớ: ưu tiên thực hiện một safeguard không tự có nghĩa safeguard đó **đã đạt trong toàn bộ tài sản**. Cần scope, owner, test và evidence, đồng thời bổ sung control theo rủi ro riêng như phân quyền nghiệp vụ chéo lớp.
+Key reminder: prioritizing a safeguard does not mean that safeguard **already passes across all assets**. It still requires scope, owners, tests, and evidence, alongside controls tailored to specific risks such as cross-class business authorization.
 
-### 4.6. Kết hợp nhiều khung có hợp lý không?
+### 4.6. Does Combining Multiple Frameworks Make Sense?
 
-Có. Một tổ chức có thể:
+Yes. An organization can:
 
-- Sử dụng **NIST CSF** để nói chuyện với lãnh đạo về kết quả tổng thể.
-- Tổ chức chương trình ISMS và risk treatment theo **ISO/IEC 27001** nếu phù hợp.
-- Dùng **NIST SP 800-53/CIS Controls** làm nguồn tham chiếu cho các control cụ thể.
-- Dùng **OWASP ASVS** làm đầu vào cho tiêu chí kiểm chứng bảo mật ứng dụng.
-- Dùng baseline cloud hoặc chính sách nội bộ cho phần thiết kế vận hành đặc thù.
+- Use **NIST CSF** to communicate with leadership about overall outcomes.
+- Organize its ISMS program and risk treatment around **ISO/IEC 27001** if appropriate.
+- Use **NIST SP 800-53/CIS Controls** as reference sources for concrete controls.
+- Use **OWASP ASVS** as input for application security verification criteria.
+- Use cloud baselines or internal policies for specific operational designs.
 
-Nhưng không nên tạo năm checklist độc lập khiến cùng một control bị đánh giá lặp lại mà kết quả không nhất quán. Hãy xây **một control register nội bộ có ID ổn định**, cho phép ánh xạ tới nhiều nguồn yêu cầu, đồng thời giữ được những khác biệt mà các khung đặt ra.
+However, do not create five independent checklists that cause the same control to be assessed repeatedly with inconsistent results. Build **one internal control register with stable IDs**, allowing mappings to multiple requirement sources while preserving the distinctions each framework makes.
 
-## 5. Cấu trúc logic của một chương trình control framework
+## 5. Logical Structure of a Control Framework Program
 
-Một cách nhìn tổng quát:
+An overarching view:
 
 ~~~mermaid
 flowchart TD
-    B["Mục tiêu kinh doanh và tài sản"] --> R["Risk scenarios và nghĩa vụ"]
-    R --> F["Chọn và tailor control framework"]
+    B["Business objectives and assets"] --> R["Risk scenarios and obligations"]
+    R --> F["Select and tailor control framework"]
     F --> S["Security policy, control baseline"]
     S --> C["Control catalog, scope, owners"]
-    C --> I["Triển khai kỹ thuật và quy trình"]
-    I --> E["Kiểm thử, telemetry, evidence"]
-    E --> A{"Assessment có đủ căn cứ?"}
-    A -->|"Đạt theo scope"| Q["Assurance claim và residual risk"]
-    A -->|"Fail/thiếu bằng chứng"| G["Finding, evidence gap, remediation"]
+    C --> I["Technical and procedural implementation"]
+    I --> E["Testing, telemetry, evidence"]
+    E --> A{"Is assessment well-founded?"}
+    A -->|"Pass within scope"| Q["Assurance claim and residual risk"]
+    A -->|"Fail/missing evidence"| G["Finding, evidence gap, remediation"]
     G --> I
-    Q --> D["Báo cáo và quyết định có thẩm quyền"]
+    Q --> D["Reporting and authorized decision"]
     D --> T["Change/incident/threat → reassessment"]
     T --> R
 ~~~
 
-Đường đi này không phải một chuỗi waterfall cứng. Trong thực tế, đội security có thể phát hiện lỗ hổng và bổ sung control ngay, rồi cập nhật risk register, mapping và evidence. Quan trọng là **tính truy vết được bảo toàn**.
+This path is not a rigid waterfall sequence. In practice, the security team may uncover a vulnerability and add a control immediately, then update the risk register, mappings, and evidence. What matters is that **traceability is preserved**.
 
-### 5.1. Framework nguồn và control nội bộ
+### 5.1. Source Frameworks vs. Internal Controls
 
-Không nên gắn trực tiếp mọi logic vận hành với mã điều khoản của một tài liệu bên ngoài, vì các nguồn có thể đổi phiên bản hoặc có nhiều requirement cùng cần một control.
+Do not tie all operational logic directly to clause codes of an external document, because sources can change versions or multiple requirements may rely on the same control.
 
-Một mô hình thường dễ quản trị hơn:
+A model that is usually easier to govern:
 
-- **Source requirement:** yêu cầu từ framework, luật, hợp đồng, audit hoặc chính sách.
-- **Internal control:** biện pháp nội bộ có ID ổn định.
-- **Implementation:** cấu hình hoặc quy trình theo dịch vụ/đơn vị.
-- **Test method:** phương pháp đánh giá tiêu chí control.
-- **Evidence record:** kết quả và nguồn dữ liệu có metadata.
-- **Assessment result:** kết luận có phạm vi, kỳ, mức tin cậy và giới hạn.
-- **Finding/risk:** sai lệch, xử lý và residual risk.
+- **Source requirement:** a requirement from a framework, law, contract, audit, or policy.
+- **Internal control:** an internal measure with a stable ID.
+- **Implementation:** configuration or procedure per service/unit.
+- **Test method:** method for assessing control criteria.
+- **Evidence record:** results and data sources with metadata.
+- **Assessment result:** conclusion with scope, period, confidence level, and limitations.
+- **Finding/risk:** deviations, treatment, and residual risk.
 
-Mối quan hệ có thể là **nhiều-nhiều**: một requirement được hỗ trợ bởi nhiều controls; một control đáp ứng nhiều yêu cầu; một evidence hỗ trợ nhiều kết luận nhưng phải chứng minh từng quan hệ.
+Relationships can be **many-to-many**: one requirement is supported by multiple controls; one control satisfies multiple requirements; one piece of evidence supports multiple conclusions, though each relationship must be substantiated.
 
-### 5.2. Control framework không bằng tập công cụ
+### 5.2. A Control Framework Is Not a Set of Tools
 
-WAF, SIEM, SAST, MFA, vulnerability scanner, secrets manager và backup đều có thể là thành phần của một implementation. Nhưng một control framework còn quan tâm:
+A WAF, SIEM, SAST, MFA, vulnerability scanner, secrets manager, and backup can all be parts of an implementation. Yet a control framework also cares about:
 
-- Ai thiết kế quy tắc và phê duyệt thay đổi?
-- Độ phủ của công cụ là bao nhiêu? Có tài sản bị bỏ sót không?
-- Có đường bypass hoặc tính năng chưa được test không?
-- Khi cảnh báo xuất hiện, ai triage và theo thời hạn nào?
-- Có khả năng phục hồi khi control phòng ngừa thất bại không?
-- Ai đánh giá hiệu quả và xử lý các ngoại lệ?
+- Who designs rules and approves changes?
+- What is the tool's coverage? Are any assets missed?
+- Are there bypass paths or untested features?
+- When an alert fires, who triages it and within what timeframe?
+- Is there recovery capability if a preventive control fails?
+- Who evaluates effectiveness and handles exceptions?
 
-**Công cụ không phải kết quả bảo mật.** Phải đánh giá tác dụng thực tế đối với risk scenario.
+**Tools are not security outcomes.** You must evaluate their actual effect on risk scenarios.
 
-## 6. Các nhóm control và tác động lên rủi ro
+## 6. Control Categories and Impact on Risk
 
-Một cách phân loại hữu ích là theo **thời điểm/tác dụng**:
+A useful classification is by **timing/effect**:
 
-| Loại | Mục tiêu | Ví dụ | Evidence cần xem |
+| Type | Objective | Examples | Evidence to Inspect |
 |---|---|---|---|
-| **Preventive** | Ngăn hoặc giảm khả năng sự kiện xảy ra | Least privilege, authorization, MFA, network segmentation | Cấu hình thực, negative test, review quyền |
-| **Detective** | Phát hiện sự kiện/sai lệch đủ sớm | Audit log, SIEM alert, config drift detection | Test nguồn log, synthetic event, alert ticket |
-| **Corrective** | Sửa nguyên nhân hoặc trạng thái không phù hợp | Patch, rollback, thu hồi quyền, phục hồi cấu hình | Change record, retest, post-fix config |
-| **Responsive** | Hạn chế tác động khi sự cố đang diễn ra | Revoke token, cô lập dịch vụ, incident runbook | Diễn tập, incident record, thời gian xử lý |
-| **Recovery** | Khôi phục dữ liệu/dịch vụ sau sự cố | Backup, restore, DR failover | Restore test, integrity check, RTO/RPO |
-| **Governance/directive** | Xác lập trách nhiệm và điều kiện thực thi | Policy, RACI, approval, training, risk review | Chính sách phê duyệt, sample process records |
+| **Preventive** | Prevent or reduce likelihood of an event occurring | Least privilege, authorization, MFA, network segmentation | Actual config, negative tests, access reviews |
+| **Detective** | Detect events/deviations early enough | Audit logs, SIEM alerts, config drift detection | Log source tests, synthetic events, alert tickets |
+| **Corrective** | Fix root cause or non-conforming state | Patching, rollback, revoking access, restoring config | Change records, retests, post-fix config |
+| **Responsive** | Contain impact while an incident is underway | Token revocation, service isolation, incident runbooks | Drills, incident records, response times |
+| **Recovery** | Restore data/services after an incident | Backups, restore, DR failover | Restore tests, integrity checks, RTO/RPO |
+| **Governance/directive** | Establish accountability and execution conditions | Policies, RACI, approvals, training, risk reviews | Approved policies, sampled process records |
 
-Các nhóm không tách biệt tuyệt đối. Một control có thể vừa phát hiện vừa hỗ trợ ứng phó; một quy trình access review có tác dụng phát hiện quyền dư và kích hoạt thu hồi.
+Categories are not mutually exclusive. One control can both detect and support response; an access review process detects excessive privileges and triggers revocation.
 
-### 6.1. Theo hình thức thực thi
+### 6.1. By Execution Form
 
-- **Technical controls:** phần mềm, cấu hình, network, crypto, automation.
-- **Administrative/organizational controls:** chính sách, quy trình, phê duyệt, phân quyền nhiệm vụ, đào tạo.
-- **Physical controls:** kiểm soát ra vào, bảo vệ thiết bị, môi trường vật lý.
+- **Technical controls:** software, configuration, network, cryptography, automation.
+- **Administrative/organizational controls:** policies, procedures, approvals, segregation of duties, training.
+- **Physical controls:** physical access control, device protection, environmental safeguards.
 
-Framework hiệu quả xem xét **con người, quy trình và công nghệ**. Một control chỉ có quy định nhưng không có người vận hành là lỗ hổng thực thi. Một control chỉ có code mà thiếu ownership và monitoring cũng dễ suy yếu theo thời gian.
+An effective framework considers **people, process, and technology**. A control consisting only of a written rule with no one operating it is an execution gap. A control consisting only of code without ownership and monitoring also degrades over time.
 
-### 6.2. Theo ảnh hưởng tới likelihood và impact
+### 6.2. By Effect on Likelihood and Impact
 
-Ví dụ bảo vệ API export:
+Example of protecting an export API:
 
-- Server-side authorization làm giảm **khả năng truy cập thành công ngoài quyền**.
-- Giới hạn dữ liệu và phân vùng quyền có thể giảm **quy mô/tác động** nếu có xâm nhập.
-- Audit logging và detection không ngăn mọi sự kiện, nhưng giúp **phát hiện và hạn chế tác động**.
-- Cơ chế thu hồi token, tạm dừng export và điều tra giúp **đáp ứng sự cố**.
-- Backup và quy trình khôi phục giúp xử lý một số hậu quả về **toàn vẹn/sẵn sàng**, không thể “thu hồi” dữ liệu đã bị lộ ra ngoài.
+- Server-side authorization reduces the **likelihood of successful unauthorized access**.
+- Data minimization and permission scoping can reduce **blast radius/impact** if compromise occurs.
+- Audit logging and detection do not prevent every event, but help **detect and limit impact**.
+- Token revocation, pausing exports, and investigation support **incident response**.
+- Backups and recovery procedures address some **integrity/availability** consequences, though they cannot “recall” exfiltrated data.
 
-Đánh giá hiệu quả control phải gắn với **risk path**, không chỉ đếm số control.
+Evaluating control effectiveness must be tied to **risk paths**, not simply counting controls.
 
-## 7. Chọn framework theo bối cảnh và mục đích
+## 7. Selecting a Framework by Context and Purpose
 
-Một lựa chọn phù hợp bắt đầu từ **nhu cầu**, không phải tên framework nổi tiếng.
+A sound selection starts with **needs**, not a famous framework name.
 
-### 7.1. Những câu hỏi sàng lọc
+### 7.1. Screening Questions
 
-1. Tổ chức muốn **quản trị rủi ro**, hỗ trợ audit/chứng nhận, thiết kế baseline hay kiểm tra ứng dụng?
-2. Loại hệ thống nào: SaaS, IaaS, ứng dụng Java, thiết bị, OT, dữ liệu đặc biệt?
-3. Dữ liệu và dịch vụ trọng yếu là gì; ảnh hưởng khi mất CIA?
-4. Có nghĩa vụ pháp luật, hợp đồng, ngành hoặc bên quản lý nào áp dụng không?
-5. Framework cần bao phủ toàn tổ chức hay chỉ một sản phẩm/khối hệ thống?
-6. Nguồn lực: owner, nhân sự kỹ thuật, assessor, công cụ và hệ thống evidence có đáp ứng không?
-7. Cần khả năng **mapping giữa nhiều nguồn** hay một baseline duy nhất?
-8. Ai là đối tượng nhận báo cáo: lãnh đạo, risk owner, auditor, khách hàng hay kỹ sư?
-9. Chu kỳ thay đổi hệ thống nhanh đến đâu; automation có thực tế không?
-10. Khả năng duy trì, cập nhật phiên bản và quyền truy cập tài liệu gốc ra sao?
+1. Does the organization want **risk governance**, audit/certification support, baseline design, or application testing?
+2. What system types exist: SaaS, IaaS, Java applications, devices, OT, special data?
+3. What are the critical data and services; what is the impact if CIA is lost?
+4. Do any legal, contractual, industry, or regulatory obligations apply?
+5. Must the framework cover the entire organization or just one product/system group?
+6. Resources: can owners, engineers, assessors, tools, and evidence systems support it?
+7. Is **mapping across multiple sources** needed, or a single baseline?
+8. Who is the reporting audience: executives, risk owners, auditors, customers, or engineers?
+9. How fast is the system change cycle; is automation practical?
+10. What is the capacity to maintain, update versions, and access authoritative source texts?
 
-### 7.2. Ví dụ lựa chọn
+### 7.2. Selection Example
 
-Một công ty mới phát triển hệ thống học trực tuyến có thể chọn một cấu trúc quản trị rủi ro dễ hiểu ở cấp công ty, một catalog control cơ bản cho IAM/cloud/backup/monitoring, và một bộ tiêu chí application security cho API Java. Đây là **ví dụ kiến trúc chương trình**, không phải lời khuyên mặc định rằng mọi công ty phải đồng thời tuân thủ hoặc chứng nhận tất cả các bộ đó.
+A company building an online learning system might pick an understandable company-level risk governance structure, a baseline control catalog for IAM/cloud/backup/monitoring, and an application security criteria set for Java APIs. This is a **program architecture example**, not default advice that every company must simultaneously comply with or certify against all of them.
 
-### 7.3. Framework và nghĩa vụ bắt buộc
+### 7.3. Frameworks and Mandatory Obligations
 
-Luật, hợp đồng hoặc yêu cầu khách hàng có thể đặt nghĩa vụ cụ thể. Khi có sự khác nhau:
+Laws, contracts, or customer requirements can impose specific obligations. When differences arise:
 
-- Xác định **nguồn yêu cầu** và đơn vị có thẩm quyền diễn giải.
-- Không tự cho rằng áp dụng framework là đã đáp ứng pháp luật.
-- Không loại bỏ yêu cầu bắt buộc chỉ vì framework chính không có mục tương ứng.
-- Nếu yêu cầu trùng lặp, mapping về control chung nhưng giữ **tiêu chí riêng** của từng nguồn.
-- Lưu phiên bản của tài liệu áp dụng và lịch review khi thay đổi.
+- Identify the **requirement source** and the authority empowered to interpret it.
+- Do not assume adopting a framework already satisfies legal requirements.
+- Do not drop a mandatory requirement just because the primary framework lacks a matching item.
+- If requirements overlap, map to a shared control while preserving **specific criteria** from each source.
+- Record the version of applicable documents and a review schedule when changes occur.
 
-Khi có yếu tố pháp lý, Legal/Compliance cần tham gia xác định nghĩa vụ; nhóm security không nên tự đưa ra kết luận pháp luật từ một bảng mapping kỹ thuật.
+When legal factors are involved, Legal/Compliance must participate in determining obligations; the security team should not draw legal conclusions solely from a technical mapping table.
 
-## 8. Tailoring: điều chỉnh framework mà không làm mất mục tiêu
+## 8. Tailoring: Adjusting a Framework Without Losing Objectives
 
-**Tailoring** là quá trình lựa chọn, điều chỉnh hoặc bổ sung control theo phạm vi, rủi ro và yêu cầu áp dụng. Nó không có nghĩa tùy ý loại bỏ các control khó triển khai.
+**Tailoring** is the process of selecting, adapting, or supplementing controls according to scope, risk, and applicable requirements. It does not mean arbitrarily removing controls that are hard to implement.
 
-### 8.1. Những quyết định tailoring thường gặp
+### 8.1. Common Tailoring Decisions
 
-- **Áp dụng:** control cần thiết với một số hoặc toàn bộ hệ thống.
-- **Không áp dụng (N/A):** không có đối tượng/điều kiện liên quan trong phạm vi, có căn cứ.
-- **Triển khai theo cách khác:** mục tiêu được đáp ứng bằng một control tương đương hoặc phối hợp nhiều control; phải chứng minh hiệu quả.
-- **Inherited/shared control:** kế thừa một phần từ cloud/vendor hoặc central platform; cần xác định trách nhiệm còn lại.
-- **Bổ sung control:** rủi ro riêng của nghiệp vụ cần control không nêu rõ trong bộ khung nguồn.
-- **Thay mức kiểm tra:** tăng độ phủ hoặc tần suất ở hệ thống trọng yếu, giảm các bước thủ công dư thừa ở nơi ít rủi ro.
-- **Ngoại lệ có điều kiện:** tạm chưa đạt baseline nhưng có quyết định đúng thẩm quyền, risk assessment, giới hạn và theo dõi.
+- **Applicable:** the control is required for some or all systems.
+- **Not applicable (N/A):** no relevant object/condition exists in scope, with justification.
+- **Alternative implementation:** the objective is met by an equivalent control or combination of controls; effectiveness must be proven.
+- **Inherited/shared control:** partially inherited from cloud/vendor or central platform; remaining responsibilities must be defined.
+- **Additional control:** business-specific risks require a control not explicitly stated in the source framework.
+- **Adjusted testing rigor:** increase coverage or frequency on critical systems, reduce redundant manual steps in low-risk areas.
+- **Conditional exception:** temporarily not meeting the baseline, backed by proper authority decision, risk assessment, bounds, and tracking.
 
-### 8.2. Ví dụ tailoring theo tài sản
+### 8.2. Example of Tailoring by Asset
 
-| Control objective | API lưu dữ liệu học viên | Công cụ nội bộ không có dữ liệu thật | Giải thích |
+| Control Objective | API Storing Learner Data | Internal Tool With No Real Data | Explanation |
 |---|---|---|---|
-| Kiểm tra quyền truy cập đối tượng | Bắt buộc theo scope và kịch bản | Có thể khác phạm vi, vẫn phải kiểm tra nhu cầu quyền | Mục tiêu gắn với dữ liệu và actor |
-| Giám sát truy cập nhạy cảm | Ưu tiên cao, bảo vệ audit log | Theo mức rủi ro hoạt động thực tế | Phụ thuộc impact và khả năng điều tra |
-| Backup và restore dữ liệu | Đánh giá theo RPO/RTO đã phê duyệt | Có thể không cần phục hồi cùng mức nếu dữ liệu tái tạo được | Phải có BIA, không đoán |
-| Quy trình phát hành an toàn | Bắt buộc với đường production quan trọng | Có thể dùng gate nhẹ hơn nhưng vẫn có kiểm soát thay đổi phù hợp | Không loại bỏ quản trị chỉ vì ít người dùng |
-| Kiểm soát nhà cung cấp | Áp dụng nếu có vendor xử lý dữ liệu/tính năng | Có thể không áp dụng cho thành phần tự vận hành | Giải thích theo dependency thực |
+| Object-level access control | Mandatory per scope and scenarios | Scope may differ; access need still verified | Objective tied to data and actors |
+| Sensitive access monitoring | High priority; protect audit logs | Based on actual operational risk | Depends on impact and investigation needs |
+| Data backup and restore | Assessed against approved RPO/RTO | May not need same recovery tier if data is reproducible | Requires BIA, not guesswork |
+| Secure release process | Mandatory for critical production paths | Lighter gate possible, still needs appropriate change control | Do not drop governance just for few users |
+| Vendor control | Applicable if vendors process data/features | May not apply to self-operated components | Justified by actual dependencies |
 
-### 8.3. Ghi bằng chứng về quyết định N/A
+### 8.3. Documenting Evidence for N/A Decisions
 
-Một quyết định “không áp dụng” nên bao gồm:
+A “not applicable” decision should include:
 
-- Control/requirement nguồn và phiên bản.
-- Hệ thống, tài sản hoặc hoạt động thuộc phạm vi.
-- Lý do không áp dụng: điều kiện thực tế nào không tồn tại?
-- Bằng chứng về phạm vi và giả định hỗ trợ.
-- Người đề xuất, người phê duyệt, ngày, điều kiện tái đánh giá.
-- Trigger nếu dữ liệu, ứng dụng hoặc kiến trúc thay đổi.
+- Source control/requirement and version.
+- System, asset, or activity in scope.
+- Rationale for non-applicability: which real-world condition does not exist?
+- Evidence of scope and supporting assumptions.
+- Proposer, approver, date, and reassessment conditions.
+- Triggers if data, applications, or architecture change.
 
-Ví dụ không thể ghi “không có dữ liệu cá nhân” nếu sản phẩm mới đã thu thập email học viên nhưng inventory chưa cập nhật. Quyết định N/A phải được sửa khi giả định không còn đúng.
+For instance, you cannot state “no personal data” if a new product already collects learner emails while the inventory has not been updated. N/A decisions must be revised when assumptions no longer hold.
 
-## 9. Xây dựng control baseline và control register
+## 9. Building a Control Baseline and Control Register
 
-Một **control baseline** là tập yêu cầu tối thiểu được tổ chức phê duyệt cho một nhóm tài sản/hoạt động. **Control register** mô tả các control được lựa chọn và cách chúng được sở hữu, áp dụng, kiểm tra.
+A **control baseline** is the organization-approved minimum set of requirements for a group of assets/activities. A **control register** describes the selected controls and how they are owned, applied, and tested.
 
-### 9.1. Trường tối thiểu của một control record
+### 9.1. Minimum Fields of a Control Record
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **Control ID và tên** | Định danh ổn định, tránh trùng lặp |
-| **Objective/risk linkage** | Mục tiêu, kịch bản rủi ro, tài sản nào được bảo vệ |
-| **Framework mappings** | Nguồn yêu cầu, phiên bản, mã tham chiếu phù hợp |
-| **Control statement** | Quy định kết quả hoặc hành vi cần đạt |
-| **Scope/applicability** | Tài sản, môi trường, user, ứng dụng, vendor |
-| **Owner/accountability** | Người vận hành, người quản lý rủi ro và các bên tham gia |
-| **Implementation** | Chính sách, service, config, code và quy trình cụ thể |
-| **Design and acceptance criteria** | Tiêu chí xác nhận control xử lý đúng rủi ro |
-| **Test/assessment method** | Phương pháp, dữ liệu, mức độc lập, chu kỳ/trigger |
-| **Evidence** | Nguồn, loại artifact, metadata, owner và kỳ |
-| **Status** | Đang thiết kế/triển khai/đạt/chưa đạt/thiếu bằng chứng/ngoại lệ theo quy tắc |
-| **Finding/remediation** | Sai lệch, owner, hạn, retest và liên kết |
-| **Residual risk** | Mức rủi ro sau control và thẩm quyền quyết định |
-| **Change history** | Phiên bản, lần cập nhật, thay đổi scope, review |
+| **Control ID and name** | Stable identifier, avoiding duplicates |
+| **Objective/risk linkage** | Which objective, risk scenario, and assets are protected |
+| **Framework mappings** | Requirement source, version, appropriate reference codes |
+| **Control statement** | Specifies the outcome or behavior to achieve |
+| **Scope/applicability** | Assets, environments, users, applications, vendors |
+| **Owner/accountability** | Operator, risk manager, and participating parties |
+| **Implementation** | Specific policies, services, configs, code, and procedures |
+| **Design and acceptance criteria** | Criteria confirming the control properly addresses the risk |
+| **Test/assessment method** | Method, data, independence level, cadence/triggers |
+| **Evidence** | Source, artifact type, metadata, owner, and period |
+| **Status** | Designing/implementing/passing/failing/insufficient evidence/exception per rules |
+| **Finding/remediation** | Deviations, owner, due date, retest, and links |
+| **Residual risk** | Risk level after controls and decision authority |
+| **Change history** | Version, update timestamps, scope changes, reviews |
 
-Điều quan trọng hơn số trường là **trường nào phục vụ quyết định kiểm chứng và có dữ liệu đáng tin**.
+More important than the number of fields is **which fields support verification decisions and hold reliable data**.
 
-### 9.2. Ví dụ control register YAML
+### 9.2. Example Control Register YAML
 
-Mẫu dưới đây dùng **mã nội bộ minh họa**, không giả định có một external control ID cụ thể tương đương hoàn toàn ở các framework.
+The sample below uses **illustrative internal IDs** and does not assume an exact one-to-one external control ID across frameworks.
 
 ~~~yaml
 control_id: CTRL-APP-AUTHZ-01
-name: "Kiểm soát truy cập dữ liệu học viên theo đối tượng"
+name: "Object-level access control for learner data"
 control_objective: >
-  Người dùng chỉ được đọc hoặc xuất dữ liệu lớp học khi có
-  quyền hợp lệ đối với hành động và đối tượng trong phạm vi.
+  Users may only read or export class data when they hold
+  valid authorization for the action and object within scope.
 risk_ids: ["RISK-LEARNER-ACCESS-01"]
 applicability:
   service: "Learning Platform API"
@@ -413,277 +413,277 @@ result: "Pending actual assessment"
 residual_risk: "Determined after reviewing evidence"
 ~~~
 
-**Không được dùng mã control minh họa thay cho việc xác minh nguồn chính thức**. Khi mapping vào một chuẩn bên ngoài, cần lưu phiên bản, điều khoản/control ID thực tế, và lý do nội bộ cho rằng control hỗ trợ yêu cầu đó.
+**Do not use illustrative control IDs in place of verifying official sources.** When mapping to an external standard, record the version, actual clause/control ID, and internal rationale explaining how the control supports that requirement.
 
-### 9.3. Tại sao phải có ID và version?
+### 9.3. Why Are IDs and Versions Necessary?
 
-Nếu dùng tên “kiểm soát truy cập” chung chung, các nhóm có thể hiểu khác nhau và tạo báo cáo trùng lặp. ID ổn định cùng version giúp xác định:
+If generic names like “access control” are used, teams can interpret them differently and produce duplicate reports. Stable IDs and versions help identify:
 
-- Kết quả test thuộc control statement nào.
-- Hệ thống nào áp dụng baseline phiên bản nào.
-- Một finding ảnh hưởng control nào, đã được kiểm tra lại chưa.
-- Khi framework nguồn đổi phiên bản, mapping nào phải cập nhật.
-- Lãnh đạo đang xem **cùng một định nghĩa** giữa các kỳ báo cáo.
+- Which control statement a test result belongs to.
+- Which system applies which baseline version.
+- Which control a finding affects and whether it has been retested.
+- When a source framework changes versions, which mappings must be updated.
+- Whether leadership is viewing **the same definition** across reporting periods.
 
-Đừng đồng nhất **phiên bản framework nguồn**, **phiên bản baseline nội bộ**, **phiên bản implementation**, và **kỳ evidence**. Chúng có thể thay đổi ở các thời điểm khác nhau.
+Do not conflate **source framework version**, **internal baseline version**, **implementation version**, and **evidence period**. They can change at different times.
 
-## 10. Ánh xạ control frameworks: làm một lần, dùng nhiều mục đích
+## 10. Mapping Control Frameworks: Do Once, Use for Many Purposes
 
-### 10.1. Vì sao mapping khó?
+### 10.1. Why Is Mapping Hard?
 
-Các framework có thể mô tả cùng một chủ đề ở **mức trừu tượng khác nhau**.
+Frameworks can describe the same topic at **different levels of abstraction**.
 
-Ví dụ “manage identities and credentials” có thể là một kết quả cấp cao, trong khi một catalog khác chia thành quản lý account, chứng thực, cấp quyền, review và thu hồi. Một requirement ứng dụng còn phải kiểm tra quyền theo **từng đối tượng**, không thể mặc định được bảo vệ chỉ nhờ SSO.
+For example, “manage identities and credentials” may be a high-level outcome, while another catalog splits it into account management, authentication, authorization, review, and revocation. An application requirement must also verify permissions **per object**, which cannot be assumed protected solely by SSO.
 
-Do đó mapping không phải luôn là **một–một hoặc tương đương tuyệt đối**.
+Thus, mapping is not always **one-to-one or strictly equivalent**.
 
-### 10.2. Mẫu bảng mapping
+### 10.2. Sample Mapping Table
 
-| Mục tiêu nội bộ | Nguồn tham chiếu | Control thực thi | Giới hạn mapping | Evidence |
+| Internal Objective | Reference Source | Implemented Control | Mapping Limitations | Evidence |
 |---|---|---|---|---|
-| Quản lý quyền đặc biệt | Khung quản trị và catalog IAM được chọn | IAM approval, least privilege, access review | Cần tách tài khoản con người và workload | IAM export, approval, negative test |
-| Bảo vệ truy cập dữ liệu theo lớp | Nguồn ứng dụng và access-control requirements | Object-level authorization trong Java service | SSO/MFA không thay authorization nghiệp vụ | Authz tests, deploy mapping |
-| Phát hiện hoạt động bất thường | Các kết quả về detection/monitoring | Audit event, rule, alert triage | Có SIEM chưa chứng minh coverage | Synthetic event, log, ticket |
-| Khôi phục dịch vụ | Các kết quả về resilience/recovery | Backup và restore runbook | Backup success chưa chứng minh restore | Restore test, RPO/RTO check |
-| Quản trị bên thứ ba | Kết quả về supplier risk | Supplier tiering, due diligence, contract control | Evidence vendor không bao gồm config phía khách hàng | Supplier record, reviews, test |
+| Manage privileged access | Selected governance framework & IAM catalog | IAM approval, least privilege, access reviews | Must separate human accounts and workloads | IAM export, approvals, negative tests |
+| Protect class-scoped data access | Application source & access-control requirements | Object-level authorization in Java service | SSO/MFA does not replace business authorization | Authz tests, deploy mapping |
+| Detect anomalous activity | Detection/monitoring outcomes | Audit events, rules, alert triage | Having a SIEM does not prove coverage | Synthetic events, logs, tickets |
+| Recover services | Resilience/recovery outcomes | Backups and restore runbook | Backup success does not prove restore | Restore test, RPO/RTO check |
+| Third-party governance | Supplier risk outcomes | Supplier tiering, due diligence, contract controls | Vendor evidence excludes customer-side config | Supplier records, reviews, tests |
 
-### 10.3. Chất lượng mapping
+### 10.3. Mapping Quality
 
-Mỗi mapping nên ghi:
+Each mapping should record:
 
-- Nguồn và phiên bản áp dụng.
-- Mục đích mapping: hỗ trợ thực thi, compliance, báo cáo hay audit.
-- Loại quan hệ: **trực tiếp, hỗ trợ một phần, tổng hợp từ nhiều controls, không tương đương**.
-- Phạm vi và phần chưa được bao phủ.
-- Người review và ngày review.
-- Các bằng chứng để xác minh nội dung mapping khi cần.
+- Applicable source and version.
+- Mapping purpose: execution support, compliance, reporting, or audit.
+- Relationship type: **direct, partially supporting, aggregated from multiple controls, non-equivalent**.
+- Scope and uncovered portions.
+- Reviewer and review date.
+- Evidence to verify mapping substance when needed.
 
-Nếu một câu trong catalog nguồn yêu cầu điều mà control nội bộ chưa đáp ứng, không được đánh dấu “fully mapped” chỉ vì tiêu đề giống nhau.
+If a clause in a source catalog requires something the internal control does not yet satisfy, do not mark it “fully mapped” merely because titles look similar.
 
-### 10.4. Tránh “compliance by spreadsheet”
+### 10.4. Avoiding “Compliance by Spreadsheet”
 
-Một bảng tính có thể ghi 100% các hàng đã được gắn một control nội bộ, nhưng điều đó chỉ cho biết **mapping coverage**, không cho biết **control effectiveness**. Cần phân biệt:
+A spreadsheet may show 100% of rows linked to an internal control, yet that only shows **mapping coverage**, not **control effectiveness**. Distinguish:
 
-1. Requirement được ánh xạ vào control nào?
-2. Control đã được thiết kế đúng chưa?
-3. Control được triển khai ở đâu và có bao phủ scope không?
-4. Control hoạt động đúng trong kỳ không?
-5. Evidence đủ cho claim hay không?
-6. Residual risk và finding còn gì?
+1. Which control is the requirement mapped to?
+2. Is the control properly designed?
+3. Where is the control implemented, and does it cover the scope?
+4. Did the control operate properly during the period?
+5. Is the evidence sufficient for the claim?
+6. What residual risks and findings remain?
 
-## 11. Từ framework sang security requirements có thể kiểm thử
+## 11. From Framework to Testable Security Requirements
 
-Một framework thường mô tả định hướng rộng. Để engineering thực hiện, yêu cầu phải chuyển thành **behavior cụ thể**.
+A framework usually describes broad direction. For engineering execution, requirements must translate into **concrete behavior**.
 
-### 11.1. Phương pháp viết requirement
+### 11.1. How to Write Requirements
 
-Một requirement nên nêu:
+A requirement should specify:
 
-- **Actor/asset:** ai tương tác với dữ liệu hoặc hành động?
-- **Security invariant:** điều gì bắt buộc đúng?
-- **Điểm thực thi:** service, API, IdP, worker, cloud, quy trình?
-- **Scope:** user, tenant, environment, kỳ.
-- **Expected result:** hành vi đạt và hành vi bị từ chối.
-- **Monitoring/exception:** nếu control fail hoặc cần ngoại lệ thì sao?
-- **Testability:** phép thử và nguồn evidence cụ thể.
+- **Actor/asset:** who interacts with the data or action?
+- **Security invariant:** what must hold true?
+- **Enforcement point:** service, API, IdP, worker, cloud, procedure?
+- **Scope:** user, tenant, environment, period.
+- **Expected result:** allowed behavior and denied behavior.
+- **Monitoring/exception:** what happens if the control fails or an exception is needed?
+- **Testability:** specific tests and evidence sources.
 
-**Yêu cầu chưa đủ:** “Ứng dụng phải phân quyền an toàn.”
+**Insufficient requirement:** “The application must perform secure authorization.”
 
-**Yêu cầu kiểm chứng được hơn:**
+**More verifiable requirement:**
 
-> Khi một giảng viên yêu cầu xem hoặc xuất dữ liệu học viên, hệ thống phải xác định quyền với **đúng lớp và hành động** tại phía server; mọi đường truy cập ngoài quyền phải bị từ chối và không tạo file hoặc job xuất dữ liệu ngoài phạm vi; hoạt động nhạy cảm phải được ghi dấu vết theo chính sách.
+> When an instructor requests to view or export learner data, the system must determine authorization for the **exact class and action** on the server side; all unauthorized access paths must be denied without creating out-of-scope export files or jobs; sensitive operations must leave an audit trail per policy.
 
-### 11.2. Kiểm tra end-to-end
+### 11.2. End-to-End Verification
 
-Một control authorization ở API controller chưa chắc bảo vệ **queue, export worker, object storage, download URL**. Cần threat model và data flow để đặt điều kiện kiểm chứng cho từng ranh giới tin cậy. Đây là lý do catalog control và application threat modeling **bổ trợ**, không thay thế nhau.
+An authorization control at the API controller does not automatically protect **queues, export workers, object storage, and download URLs**. Threat models and data flows are needed to place verification conditions at every trust boundary. That is why control catalogs and application threat modeling **complement**, rather than replace, each other.
 
-### 11.3. Tiêu chí không chỉ là “đã bật”
+### 11.3. Criteria Go Beyond “Enabled”
 
-Với một control logging, tiêu chí “log enabled = true” chưa đủ. Có thể cần:
+For a logging control, “log enabled = true” is insufficient. You may need:
 
-- Nguồn sự kiện quan trọng trong scope được ghi.
-- Log có nội dung cần thiết cho điều tra, tránh lộ secret/PII quá mức.
-- Luồng ingest và alert hoạt động; có synthetic test phù hợp.
-- Quyền sửa/xóa và retention được kiểm soát.
-- Có owner nhận và triage khi alert xuất hiện.
-- Khi hệ thống log fail, có health check và quy trình phản hồi.
+- Key event sources in scope are recorded.
+- Logs contain necessary details for investigation without exposing excessive secrets/PII.
+- Ingestion and alerting pipelines work, backed by appropriate synthetic tests.
+- Modification/deletion permissions and retention are controlled.
+- An owner receives and triages alerts when they fire.
+- When logging fails, health checks and response procedures exist.
 
-Như vậy control objective về **khả năng phát hiện** có thể được kiểm thử bằng behavior thay vì sự hiện diện của công cụ.
+This allows a **detection** control objective to be tested by behavior rather than tool presence.
 
-## 12. Kiểm thử control và các lớp effectiveness
+## 12. Control Testing and Layers of Effectiveness
 
-### 12.1. Ba lớp cần phân biệt
+### 12.1. Three Layers to Distinguish
 
-| Lớp | Câu hỏi | Evidence | Không thể kết luận thay |
+| Layer | Question | Evidence | Cannot Conclude In Place Of |
 |---|---|---|---|
-| **Design effectiveness** | Control được thiết kế để giảm đúng rủi ro và không bỏ qua đường quan trọng? | Architecture review, threat model, control design | Chưa chứng minh đã triển khai |
-| **Implementation effectiveness** | Control tồn tại và áp dụng đúng trên hệ thống hiện tại? | Runtime config, code, policy, test theo build | Chưa chắc hoạt động suốt kỳ |
-| **Operating effectiveness** | Control vận hành ổn định theo tiêu chí trong kỳ đánh giá? | History, mẫu giao dịch, access review, log/alert, test định kỳ | Không suy rộng ngoài scope/kỳ được kiểm tra |
+| **Design effectiveness** | Is the control designed to mitigate the right risk without bypassing critical paths? | Architecture review, threat model, control design | Does not prove implementation |
+| **Implementation effectiveness** | Does the control exist and apply properly on the current system? | Runtime config, code, policy, build-linked tests | Does not guarantee continuous operation across a period |
+| **Operating effectiveness** | Did the control operate consistently per criteria during the assessment period? | History, transaction samples, access reviews, logs/alerts, periodic tests | Cannot extrapolate outside tested scope/period |
 
-Ví dụ một chính sách yêu cầu MFA là bằng chứng thiết kế/quản trị. Screenshot MFA của một IdP là bằng chứng cấu hình tại một thời điểm. Để kết luận tất cả tài khoản admin production được bảo vệ cả quý, cần xác nhận **population**, các đường truy cập, lịch sử chính sách và ngoại lệ.
+For example, a policy requiring MFA is design/governance evidence. An IdP MFA screenshot is point-in-time configuration evidence. To conclude all production admin accounts were protected throughout the quarter, you must verify the **population**, access paths, policy history, and exceptions.
 
-### 12.2. Chọn phương pháp test
+### 12.2. Selecting Test Methods
 
-- **Inspection:** xem policy, cấu hình, source code, hồ sơ phê duyệt hoặc data flow.
-- **Interview:** hỏi owner hiểu và thực hiện quy trình ra sao; cần đối chiếu bằng chứng khác cho claim quan trọng.
-- **Observation:** quan sát control hoạt động.
-- **Technical testing:** negative/positive tests, config probe, restore drill, alert test.
-- **Sampling:** kiểm tra population theo phương pháp xác định; không suy rộng tùy tiện.
-- **Automated assessment:** CI/CD, policy-as-code, cloud controls monitoring, IAM diff.
-- **Independent review:** người không trực tiếp vận hành control đánh giá evidence theo phạm vi được giao.
+- **Inspection:** examine policies, configurations, source code, approval records, or data flows.
+- **Interview:** ask owners how they understand and perform the procedure; corroborate with other evidence for key claims.
+- **Observation:** watch the control operating.
+- **Technical testing:** negative/positive tests, config probes, restore drills, alert tests.
+- **Sampling:** inspect a population using a defined method; avoid arbitrary extrapolation.
+- **Automated assessment:** CI/CD, policy-as-code, cloud control monitoring, IAM diffs.
+- **Independent review:** someone not directly operating the control evaluates evidence within an assigned scope.
 
-Một test tool pass không có nghĩa control đạt nếu **tool không nhìn thấy tài sản, quyền scan thiếu, test bị skip hoặc phạm vi thực hiện không tương đương production**.
+A passing test tool does not mean the control passes if **the tool cannot see assets, scan permissions are missing, tests are skipped, or the execution environment does not match production**.
 
-### 12.3. Kết quả đánh giá phải rõ
+### 12.3. Assessment Results Must Be Clear
 
-Có thể dùng bốn trạng thái cơ bản:
+Four basic statuses can be used:
 
-- **Đạt:** tiêu chí được thỏa mãn trong scope/kỳ, evidence đủ và phù hợp.
-- **Không đạt:** có sai lệch được chứng minh.
-- **Chưa đủ bằng chứng:** không có cơ sở kết luận đạt/không đạt với chất lượng cần thiết.
-- **Không áp dụng:** có căn cứ rằng control không liên quan trong phạm vi xác định.
+- **Pass:** criteria are satisfied within scope/period, with sufficient and suitable evidence.
+- **Fail:** a deviation has been demonstrated.
+- **Insufficient evidence:** there is no basis to conclude pass/fail at the required quality.
+- **Not applicable:** there is justification that the control is irrelevant in the defined scope.
 
-**Ngoại lệ được chấp nhận** là một tình trạng quản trị riêng, không tự đổi control fail thành pass. Các nhãn nội bộ phải thống nhất với chương trình audit áp dụng; không dùng từ “compliant” một cách rộng quá phạm vi bằng chứng.
+An **accepted exception** is a separate governance status, and does not automatically turn a failing control into a pass. Internal labels must align with the applicable audit program; do not use the word “compliant” more broadly than the evidence scope.
 
-## 13. Bằng chứng cho control framework
+## 13. Evidence for a Control Framework
 
-Một khung kiểm soát chỉ có giá trị assurance khi mỗi control trọng yếu có **evidence contract**: mô tả bằng chứng cần có để hỗ trợ kết luận.
+A control framework only has assurance value when each critical control has an **evidence contract**: a description of the evidence required to support a conclusion.
 
-### 13.1. Các tiêu chí chất lượng
+### 13.1. Quality Criteria
 
-| Thuộc tính | Câu hỏi đối chiếu | Ví dụ sai thường gặp |
+| Attribute | Verification Question | Common Mistake |
 |---|---|---|
-| **Relevance** | Bằng chứng chứng minh đúng control/claim nào? | Dùng dependency scanner để kết luận phân quyền nghiệp vụ đạt |
-| **Scope/completeness** | Có đủ tài sản, user, môi trường, đường đi trong population? | Chỉ lấy IAM từ một cloud account |
-| **Freshness/period** | Bằng chứng phản ánh đúng thời điểm/kỳ đánh giá? | Screenshot cũ sau nhiều lần thay đổi |
-| **Provenance** | Nguồn, công cụ, người tạo, thời gian, version có rõ? | File “final-audit.pdf” không xác định xuất xứ |
-| **Integrity** | Có thể phát hiện thay đổi trái phép/đối chiếu bản gốc? | Bản sửa tay không còn audit trail |
-| **Accuracy/reliability** | Dữ liệu được thu thập đầy đủ, công cụ chạy đúng scope? | Scanner bỏ sót asset không được tag |
-| **Representativeness** | Sample có đại diện cho kết luận muốn đưa? | Chọn vài ticket đẹp để chứng minh mọi change |
-| **Repeatability/independence** | Người khác có thể kiểm tra lại và tránh xung đột lợi ích phù hợp? | Người viết control tự tuyên bố độc lập đạt |
+| **Relevance** | Which exact control/claim does the evidence prove? | Using a dependency scanner to conclude business authorization passes |
+| **Scope/completeness** | Are all assets, users, environments, and paths in the population included? | Pulling IAM only from one cloud account |
+| **Freshness/period** | Does the evidence reflect the right timestamp/period of assessment? | Old screenshot reused after multiple changes |
+| **Provenance** | Are source, tool, creator, timestamp, and version clear? | A file “final-audit.pdf” with unknown origin |
+| **Integrity** | Can unauthorized modification be detected / verified against the original? | Manually edited sheets with no audit trail |
+| **Accuracy/reliability** | Was data collected completely, and did tools run on the right scope? | Scanner misses untagged assets |
+| **Representativeness** | Is the sample representative of the conclusion being drawn? | Picking a few clean tickets to prove all changes |
+| **Repeatability/independence** | Can others re-verify, with appropriate conflict-of-interest separation? | Control author independently declaring pass |
 
-**Thiếu bằng chứng không đồng nghĩa control chắc chắn thất bại**, nhưng cũng không được dùng sự thiếu đó làm lý do kết luận an toàn. Evidence gap cần có owner và action.
+**Lack of evidence does not mean a control definitely failed**, nor can that gap be used to conclude safety. Evidence gaps require an owner and action.
 
-### 13.2. Evidence catalog mẫu
+### 13.2. Sample Evidence Catalog
 
-| Control | Evidence thiết kế | Evidence triển khai | Evidence vận hành |
+| Control | Design Evidence | Implementation Evidence | Operating Evidence |
 |---|---|---|---|
-| IAM privileged access | IAM policy và mô hình quyền | Runtime role, MFA/SSO config | Access review, cấp/thu hồi, kiểm tra bypass |
-| Secure CI/CD | Release security standard | Pipeline rule, artifact mapping | Build/test/approval records theo release |
-| App authorization | Object authorization requirement, threat model | Code và API/worker implementation | Integration/negative tests, log, incident review |
-| Detection | Monitoring use case, alert criteria | Rule và pipeline config | Synthetic event, alert triage, health checks |
-| Recovery | BIA, RPO/RTO, DR design | Backup/config, quyền khôi phục | Restore drill và integrity verification |
-| Supplier risk | Vendor policy, due diligence criteria | Contract, shared responsibility, tenant config | Assessment, change notice, incidents, remediation |
+| IAM privileged access | IAM policy and permission model | Runtime roles, MFA/SSO config | Access reviews, grants/revokes, bypass checks |
+| Secure CI/CD | Release security standard | Pipeline rules, artifact mapping | Per-release build/test/approval records |
+| App authorization | Object authorization requirement, threat model | Code and API/worker implementation | Integration/negative tests, logs, incident reviews |
+| Detection | Monitoring use cases, alert criteria | Rules and pipeline config | Synthetic events, alert triage, health checks |
+| Recovery | BIA, RPO/RTO, DR design | Backups/config, restore permissions | Restore drills and integrity verification |
+| Supplier risk | Vendor policy, due diligence criteria | Contracts, shared responsibility, tenant config | Assessments, change notices, incidents, remediation |
 
-Không nên áp đặt một dạng evidence cho mọi control. Một policy có thể được đánh giá qua phê duyệt/version và thực hiện, còn authorization cần **hành vi trong request thật hoặc test có ngữ cảnh**.
+Do not force one evidence format onto every control. A policy can be evaluated by approval/version and execution, whereas authorization requires **behavior in real requests or contextualized tests**.
 
-### 13.3. Evidence metadata quan trọng
+### 13.3. Key Evidence Metadata
 
-Tối thiểu ghi control ID, claim, asset/environment, time, period, evidence source, method, tool/version, owner, expected/actual, exceptions, reviewer và links tới risk/finding. Với test CI/CD cần thêm **commit, build, artifact và deployment mapping**. Với log incident có thể cần quy trình bảo quản/chain of custody riêng.
+At minimum, record control ID, claim, asset/environment, timestamp, period, evidence source, method, tool/version, owner, expected/actual, exceptions, reviewer, and links to risks/findings. For CI/CD tests, add **commit, build, artifact, and deployment mapping**. For incident logs, separate preservation/chain-of-custody procedures may apply.
 
-Bằng chứng chứa PII, token, cấu hình mạng hoặc thông tin tấn công cần **phân loại, hạn chế truy cập và retention** phù hợp. Thu thập evidence không được tạo thêm một kho dữ liệu nhạy cảm bị chia sẻ rộng rãi.
+Evidence containing PII, tokens, network configs, or attack details requires appropriate **classification, access restriction, and retention**. Gathering evidence must not create another widely shared sensitive data store.
 
-### 13.4. Không suy diễn từ chứng nhận
+### 13.4. Do Not Extrapolate From Certifications
 
-Một chứng nhận hoặc báo cáo độc lập có thể hỗ trợ claim trong **scope và kỳ được nêu**, nhưng không tự chứng minh control phía tổ chức sử dụng dịch vụ đã đúng. Ví dụ một SaaS có báo cáo assurance không chứng minh khách hàng đã bật MFA cho tenant, cấp OAuth scope tối thiểu hoặc đã tắt tài khoản cũ.
+An independent certification or report can support a claim within the **stated scope and period**, but does not automatically prove controls on the customer's side are configured properly. For instance, a SaaS provider's assurance report does not prove the customer enabled MFA for its tenant, granted minimal OAuth scopes, or disabled old accounts.
 
-## 14. Control owner, risk owner và người đánh giá
+## 14. Control Owner, Risk Owner, and Assessor
 
-### 14.1. Vai trò trong chương trình
+### 14.1. Program Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Ban điều hành/cấp quản trị** | Phê duyệt chiến lược, mức rủi ro chấp nhận, nguồn lực và giám sát |
-| **CISO/GRC** | Chọn/điều phối framework, baseline, chính sách, tiêu chí, đánh giá và báo cáo |
-| **Business/risk owner** | Xác định tác động nghiệp vụ, phương án xử lý và quyết định trong thẩm quyền |
-| **Control owner** | Thiết kế, triển khai/vận hành, ghi trạng thái và khắc phục sai lệch |
-| **Engineering/Platform/Ops** | Thực hiện controls trong ứng dụng, hạ tầng, pipeline và quy trình vận hành |
-| **Evidence producer** | Thu thập artifact, bảo đảm metadata, nguồn và khả năng truy vết |
-| **Assessor/Security assurance** | Xác minh chất lượng evidence và kết luận control theo tiêu chí |
-| **Internal audit** | Đánh giá độc lập theo kế hoạch và phạm vi được giao |
-| **Legal/Compliance/Privacy** | Làm rõ nghĩa vụ áp dụng và các yêu cầu liên quan |
-| **Vendor owner và supplier** | Phân định trách nhiệm và bằng chứng trong quan hệ bên thứ ba |
+| **Executive / governance body** | Approves strategy, risk appetite, resources, and oversight |
+| **CISO / GRC** | Selects/coordinates framework, baseline, policies, criteria, assessments, and reporting |
+| **Business / risk owner** | Determines business impact, treatment options, and decisions within authority |
+| **Control owner** | Designs, implements/operates, records status, and remediates deviations |
+| **Engineering / Platform / Ops** | Implements controls in apps, infrastructure, pipelines, and operational procedures |
+| **Evidence producer** | Collects artifacts, ensures metadata, provenance, and traceability |
+| **Assessor / Security assurance** | Verifies evidence quality and concludes control status against criteria |
+| **Internal audit** | Conducts independent assessment per assigned plan and scope |
+| **Legal / Compliance / Privacy** | Clarifies applicable obligations and related requirements |
+| **Vendor owner and supplier** | Defines responsibilities and evidence in third-party relationships |
 
-Một cá nhân có thể kiêm nhiều vai trò ở công ty nhỏ, nhưng phải công khai **mức độc lập của assessment**. Người trực tiếp vận hành control không nên được mặc định là auditor độc lập của chính mình.
+One individual may hold multiple roles in a small company, provided the **assessment's level of independence** is openly disclosed. The person directly operating a control should not default to being their own independent auditor.
 
-### 14.2. Ví dụ RACI giản lược
+### 14.2. Simplified RACI Example
 
 R = Responsible, A = Accountable, C = Consulted, I = Informed.
 
-| Công việc | CISO/GRC | Control owner | Risk owner | Assessor | Internal audit |
+| Activity | CISO/GRC | Control owner | Risk owner | Assessor | Internal audit |
 |---|---|---|---|---|---|
-| Chọn/tailor baseline nội bộ | A/R theo phân quyền | C | C | C | I |
-| Triển khai control kỹ thuật | C | A/R | I | C | I |
-| Thu thập evidence và tự kiểm | C | A/R | I | C | I |
-| Đánh giá assurance được giao | A hoặc C theo cơ cấu | C | I | R hoặc A/R | I |
-| Quyết định xử lý/chấp nhận residual risk | C, khuyến nghị | C | A/R | C | I |
-| Audit nội bộ độc lập | C | C | I | C | A/R |
+| Select/tailor internal baseline | A/R per delegation | C | C | C | I |
+| Implement technical controls | C | A/R | I | C | I |
+| Collect evidence and self-check | C | A/R | I | C | I |
+| Perform assigned assurance assessment | A or C per structure | C | I | R or A/R | I |
+| Decide treatment/acceptance of residual risk | C, recommend | C | A/R | C | I |
+| Independent internal audit | C | C | I | C | A/R |
 
-Bảng là **minh họa**, không phải một mô hình RACI bắt buộc. Tổ chức phải có cấp phê duyệt rõ và cơ chế escalation khi control trọng yếu fail hoặc rủi ro vượt appetite.
+This table is **illustrative**, not a mandatory RACI model. The organization must define clear approval authority and an escalation path when critical controls fail or risk exceeds appetite.
 
-## 15. Case study: framework cho nền tảng học trực tuyến Java
+## 15. Case Study: Framework for a Java Online Learning Platform
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một nền tảng học có:
+A learning platform has:
 
-- Frontend web/mobile cho học viên và giảng viên.
-- Backend Java xử lý đăng nhập, lớp học, bài nộp, điểm, quyền giáo viên.
-- PostgreSQL lưu dữ liệu học tập và object storage lưu file.
-- Cloud IAM và CI/CD triển khai vào production.
-- Queue/worker tạo file báo cáo.
-- API tích hợp nhà cung cấp email và phân tích học tập.
-- Dashboard vận hành, hệ thống logging và backup.
+- Web/mobile frontend for learners and instructors.
+- Java backend handling login, classes, submissions, grades, and teacher permissions.
+- PostgreSQL storing learning data and object storage storing files.
+- Cloud IAM and CI/CD deploying to production.
+- Queue/worker generating report files.
+- APIs integrating email and learning analytics providers.
+- Operations dashboards, logging system, and backups.
 
-Lãnh đạo yêu cầu: **“Có thể chứng minh rằng những rủi ro bảo mật quan trọng nhất đã được kiểm soát chưa?”**
+Leadership asks: **“Can we prove that the most important security risks are under control?”**
 
-Một framework giúp chuyển câu hỏi thành **các control domains** có chủ sở hữu và test. Nhưng phải bắt đầu từ asset/data flow và risk scenarios, không chỉ mua công cụ.
+A framework helps translate that question into **control domains** with owners and tests. Yet you must start from assets/data flows and risk scenarios, not just buying tools.
 
-### 15.2. Mục tiêu và rủi ro trọng yếu
+### 15.2. Critical Objectives and Risks
 
-| Mục tiêu | Kịch bản rủi ro | Hậu quả |
+| Objective | Risk Scenario | Consequence |
 |---|---|---|
-| Chỉ đúng người có quyền xem dữ liệu học viên | API hoặc worker bỏ qua quyền theo lớp | Lộ thông tin và mất niềm tin |
-| Điểm và kết quả học tập không bị sửa ngoài quyền | Sai quy trình hoặc privilege escalation | Mất tính toàn vẹn dữ liệu |
-| Quyền admin production được kiểm soát | Lộ token, tài khoản thừa quyền, không có MFA phù hợp | Chiếm quyền vận hành hoặc trích xuất dữ liệu |
-| Phát hiện hoạt động bất thường | Thiếu log/alert hoặc rule bị vô hiệu | Không thể nhận ra và điều tra sự cố kịp |
-| Khôi phục hệ thống khi gián đoạn | Backup không dùng được, thiếu khóa giải mã | Mất dữ liệu, gián đoạn hoạt động học |
-| Không chuyển dữ liệu vượt mục đích cho vendor | API key quá rộng, thiếu data minimization | Lộ dữ liệu và nghĩa vụ liên quan |
-| Artifact phát hành có nguồn đáng tin | Dependency hoặc pipeline bị can thiệp | Thực thi code không mong muốn ở production |
+| Only authorized individuals view learner data | API or worker bypasses class-based permissions | Information disclosure and loss of trust |
+| Grades and learning records are not altered without authorization | Flawed workflow or privilege escalation | Loss of data integrity |
+| Production admin access is controlled | Leaked token, over-privileged account, missing appropriate MFA | Operational takeover or data extraction |
+| Anomalous activity is detected | Missing logs/alerts or disabled rules | Inability to recognize and investigate incidents in time |
+| System recovers upon disruption | Unusable backups, missing decryption keys | Data loss, disruption of learning operations |
+| No data sent to vendors beyond purpose | Overly broad API key, lack of data minimization | Data exposure and related obligations |
+| Release artifacts come from trusted sources | Dependency or pipeline tampering | Unwanted code execution in production |
 
-### 15.3. Thiết kế control baseline rút gọn
+### 15.3. Condensed Control Baseline Design
 
-| Control ID | Domain | Control và tiêu chí | Owner | Bằng chứng |
+| Control ID | Domain | Control and Criteria | Owner | Evidence |
 |---|---|---|---|---|
-| CTRL-APP-01 | Application security | Server-side object authorization ở mọi đường dữ liệu học viên; deny ngoài quyền và không có side effect | Backend | Negative tests, worker/file trace, deploy proof |
-| CTRL-IAM-01 | Identity/access | Đặc quyền có owner, approval, xác thực phù hợp và được rà soát | Platform/IAM | Permission export, access review, test login |
-| CTRL-SDLC-01 | Secure delivery | Release qua kiểm tra được phê duyệt và artifact truy vết được | Engineering/DevOps | CI result, approval, artifact/deploy record |
-| CTRL-LOG-01 | Detection | Sự kiện nhạy cảm được ghi và pipeline phát hiện còn hoạt động | SecOps | Log health, synthetic alert, ticket |
-| CTRL-DATA-01 | Data protection | Dữ liệu vendor nhận đúng scope, retention và quyền | Data/Backend + vendor owner | Data flow, payload test, IAM scope, contract |
-| CTRL-DR-01 | Recovery | Dữ liệu/trạng thái khôi phục đạt mục tiêu đã phê duyệt | Operations/DBA | Restore test, integrity, RTO/RPO |
-| CTRL-CHG-01 | Change management | Thay đổi production có owner và approval hoặc ngoại lệ khẩn cấp hợp lệ | Platform/DevOps | Change history, deployment reconciliation |
+| CTRL-APP-01 | Application security | Server-side object authorization across all learner data paths; deny unauthorized access with no side effects | Backend | Negative tests, worker/file trace, deploy proof |
+| CTRL-IAM-01 | Identity/access | Privileged access has owner, approval, appropriate auth, and reviews | Platform/IAM | Permission export, access reviews, login tests |
+| CTRL-SDLC-01 | Secure delivery | Releases pass approved checks with traceable artifacts | Engineering/DevOps | CI results, approvals, artifact/deploy records |
+| CTRL-LOG-01 | Detection | Sensitive events are logged and detection pipeline remains operational | SecOps | Log health, synthetic alerts, tickets |
+| CTRL-DATA-01 | Data protection | Vendors receive only scoped data, with retention and access limits | Data/Backend + vendor owner | Data flow, payload tests, IAM scope, contract |
+| CTRL-DR-01 | Recovery | Data/state recovery meets approved targets | Operations/DBA | Restore tests, integrity, RTO/RPO |
+| CTRL-CHG-01 | Change management | Production changes have owner and approval or valid emergency exception | Platform/DevOps | Change history, deployment reconciliation |
 
-Đây là **baseline minh họa**, không phải bộ control bắt buộc đủ cho mọi nền tảng. Mỗi control cần thêm scope, phân loại rủi ro, tần suất, owner phụ, điều kiện fail và quy trình xử lý.
+This is an **illustrative baseline**, not a complete mandatory control set for every platform. Each control still needs scope, risk rating, frequency, secondary owners, failure conditions, and handling procedures.
 
-### 15.4. Đi sâu vào control authorization
+### 15.4. Deep Dive Into the Authorization Control
 
-**Risk:** một giảng viên có tài khoản hợp lệ gửi yêu cầu xuất dữ liệu lớp khác.
+**Risk:** an instructor with a valid account submits a request to export another class's data.
 
-**Requirement:** chỉ cho phép đọc/xuất dữ liệu đúng lớp mà actor có quyền, ở tất cả đường API, worker và download.
+**Requirement:** allow reading/exporting data only for classes the actor is authorized for, across all API, worker, and download paths.
 
-**Design:** authorization ở backend từ nguồn quyền đáng tin, export job ràng buộc actor/scope, storage private, đường tải được bảo vệ.
+**Design:** backend authorization from a trusted permission source, export jobs bound to actor/scope, private storage, protected download paths.
 
-**Implementation:** code kiểm tra quyền, cấu hình triển khai, phân quyền worker và storage đúng bản.
+**Implementation:** authorization code checks, deployment config, worker permissions, and storage aligned with the release version.
 
-**Tests:** quyền hợp lệ phải hoạt động, quyền ngoài lớp bị deny; đổi quyền hoặc dùng job sai scope không làm lộ file; kiểm tra hậu điều kiện DB/queue/storage.
+**Tests:** authorized access succeeds, out-of-class access is denied; changing permissions or mis-scoping jobs does not leak files; verify DB/queue/storage postconditions.
 
-**Evidence:** danh mục endpoint, test results có build/version và actor/class fixtures, job/file trace, runtime IAM/config, log, deployment record.
+**Evidence:** endpoint inventory, test results with build/version and actor/class fixtures, job/file traces, runtime IAM/config, logs, deployment records.
 
-**Assurance claim:** có thể kết luận trong những đường export production đã được kiểm tra, theo kỳ/bản đã nêu; các đường chưa thuộc phạm vi phải được ghi riêng.
+**Assurance claim:** conclusions can be made for the tested production export paths within the stated period/version; out-of-scope paths must be documented separately.
 
-### 15.5. Control implementation có thể phản ánh bằng mã Java
+### 15.5. Control Implementation Reflected in Java Code
 
-Ví dụ sau chỉ minh họa một biện pháp phía server; không phải đoạn mã hoàn chỉnh cho production:
+The following example illustrates one server-side measure; it is not complete production code:
 
 ~~~java
 public ExportJobId createExport(
@@ -695,343 +695,342 @@ public ExportJobId createExport(
         throw new AccessDeniedException("Export not permitted");
     }
 
-    // Export job, worker và download path cũng phải bảo toàn scope.
+    // Export jobs, workers, and download paths must also preserve scope.
     return exportService.scheduleForAuthorizedScope(
             actor.userId(), classId);
 }
 ~~~
 
-Một rule trong framework có thể dẫn tới requirement và kiểm thử nói trên. Tuy vậy đoạn code chưa chứng minh **authorization ở worker và storage**, chưa nói đến giao dịch đồng thời, thu hồi quyền, quyền service account hoặc logging. Vì thế framework không thay threat modeling và kiểm thử end-to-end.
+A rule in a framework can lead to the requirement and tests above. Yet this snippet does not prove **authorization in workers and storage**, nor does it address concurrent transactions, permission revocation, service account privileges, or logging. Hence frameworks do not replace threat modeling and end-to-end testing.
 
-### 15.6. Khi control thất bại
+### 15.6. When a Control Fails
 
-Giả sử kiểm thử cho thấy endpoint trả 403 nhưng worker vẫn tạo file export lớp khác. Đó là **control failure có bằng chứng**, không phải “đã có authorization nên pass”. Quy trình:
+Suppose testing shows the endpoint returns 403, yet the worker still generates the export file for another class. That is an **evidenced control failure**, not “authorization exists so pass.” Procedure:
 
-1. Ghi finding với actor, request, job trace, file reference và ảnh hưởng.
-2. Đánh giá risk và giới hạn chức năng hoặc khắc phục theo mức ưu tiên.
-3. Giao backend/worker owner sửa nguyên nhân.
-4. Bổ sung test âm cho side effects và các đường tương tự.
-5. Deploy bản sửa qua security gate.
-6. Retest đối với artifact/môi trường đúng scope.
-7. Đánh giá residual risk, cập nhật control record và assurance claim.
+1. Record the finding with actor, request, job trace, file reference, and impact.
+2. Assess risk and restrict functionality or remediate by priority.
+3. Assign backend/worker owner to fix the root cause.
+4. Add negative tests for side effects and similar paths.
+5. Deploy the fix through the security gate.
+6. Retest against the in-scope artifact/environment.
+7. Re-evaluate residual risk, update the control record and assurance claim.
 
-Không đóng finding chỉ vì pull request đã merge hoặc ticket đã chuyển “Done”.
+Do not close a finding simply because a pull request was merged or a ticket moved to “Done”.
 
-## 16. Shared controls và nhà cung cấp
+## 16. Shared Controls and Vendors
 
-Trong hệ thống cloud, nhiều control được chia sẻ giữa **bên dùng dịch vụ, nhà cung cấp nền tảng và các đội nội bộ**.
+In cloud systems, many controls are shared among the **service consumer, platform provider, and internal teams**.
 
-Ví dụ với cloud managed database:
+For a cloud managed database, for example:
 
-- Cloud provider vận hành một số biện pháp vật lý và nền tảng theo hợp đồng.
-- Platform team cấu hình network, access policy, backup option và monitoring thuộc trách nhiệm của bên sử dụng.
-- App team kiểm tra quyền tại endpoint và quyền workload khi truy cập DB.
-- Risk owner chịu trách nhiệm về rủi ro dữ liệu và phương án xử lý theo thẩm quyền.
-- Security assurance đánh giá evidence và các phần không được bao phủ.
+- The cloud provider operates certain physical and platform measures per contract.
+- The platform team configures networking, access policies, backup options, and monitoring under customer responsibility.
+- The app team checks endpoint permissions and workload permissions accessing the DB.
+- The risk owner is accountable for data risk and treatment decisions within authority.
+- Security assurance evaluates evidence and uncovered gaps.
 
-### 16.1. Control kế thừa không có nghĩa bỏ qua kiểm chứng
+### 16.1. Inherited Controls Do Not Mean Skipping Verification
 
-Nếu dựa vào một control inherited/shared, control register cần ghi:
+When relying on an inherited/shared control, the control register should document:
 
-- Nhà cung cấp hoặc team nào thực hiện phần nào?
-- Scope và thời kỳ của báo cáo vendor/bằng chứng nội bộ.
-- Điều khoản trách nhiệm, thay đổi và thông báo sự cố.
-- Những phần do bên mình phải cấu hình hoặc giám sát.
-- Rủi ro khi provider control fail hoặc không có bằng chứng.
-- Khả năng thay thế, cô lập, khôi phục hoặc ngừng tích hợp.
+- Which provider or team performs which part?
+- Scope and period of the vendor report / internal evidence.
+- Clauses on responsibility, changes, and incident notification.
+- Which parts the consumer must configure or monitor.
+- Risk if the provider control fails or lacks evidence.
+- Options to replace, isolate, recover, or disengage integration.
 
-Một chứng nhận ISO hoặc báo cáo SOC 2 của provider có thể hỗ trợ đánh giá trong **scope của báo cáo**, nhưng không chứng minh IAM, dữ liệu và API của mình được cấu hình đúng. Khi provider thay dịch vụ hoặc subprocessor, cần xem lại trách nhiệm và mapping.
+A provider's ISO certification or SOC 2 report can support an assessment within the **report's scope**, yet does not prove our own IAM, data, and APIs are configured properly. When a provider changes services or subprocessors, responsibilities and mappings must be reviewed.
 
-## 17. Kiểm soát thay đổi và continuous assurance
+## 17. Change Control and Continuous Assurance
 
-Framework có xu hướng được phê duyệt theo kỳ, nhưng code, cấu hình cloud, IAM và luồng dữ liệu thay đổi nhanh. Vì vậy cần nối control register với **trigger và bằng chứng đang sống**.
+Frameworks tend to be approved periodically, whereas code, cloud configuration, IAM, and data flows change rapidly. Therefore, connect the control register to **triggers and living evidence**.
 
-### 17.1. Nhịp đánh giá theo vòng đời
+### 17.1. Lifecycle Assessment Cadence
 
-| Thời điểm | Việc phải làm | Evidence/đầu ra |
+| Stage | Required Actions | Evidence / Outputs |
 |---|---|---|
-| Xác định sản phẩm và dữ liệu | Chọn risk scenarios và control baseline ban đầu | Asset inventory, threat model, risk assessment |
-| Thiết kế | Xác định security requirements, owner, testability | Architecture review, control design |
-| Phát triển | Thực hiện controls, test behavior | Code review, integration/security tests |
-| CI/CD và release | Kiểm chứng change, artifact và các gate có liên quan | Build result, approval, deploy mapping |
-| Vận hành | Quan sát log, IAM, drift, lỗ hổng, sự cố | Telemetry, access review, config evidence |
-| Phục hồi/diễn tập | Kiểm tra phản ứng và khôi phục | IR/DR drill, restore report, lessons learned |
-| Audit và đánh giá rủi ro | Đối chiếu hiệu quả, finding, ngoại lệ | Assessment, residual risk, decision record |
-| Khi có thay đổi lớn | Xem lại applicability, mapping, tiêu chí và evidence | Delta assessment, control/test updates |
+| Product & data definition | Select risk scenarios and initial control baseline | Asset inventory, threat model, risk assessment |
+| Design | Define security requirements, owners, testability | Architecture review, control design |
+| Development | Implement controls, test behavior | Code review, integration/security tests |
+| CI/CD & release | Verify changes, artifacts, and relevant gates | Build results, approvals, deploy mapping |
+| Operations | Observe logs, IAM, drift, vulnerabilities, incidents | Telemetry, access reviews, config evidence |
+| Recovery / drills | Test response and recovery | IR/DR drills, restore reports, lessons learned |
+| Audit & risk review | Reconcile effectiveness, findings, exceptions | Assessment, residual risk, decision records |
+| Upon major changes | Revisit applicability, mappings, criteria, and evidence | Delta assessment, control/test updates |
 
-**Continuous** không đồng nghĩa đánh giá mọi control mỗi phút. Tần suất cần dựa vào rủi ro, tốc độ thay đổi và khả năng tự động hóa. Kiểm tra chính sách có thể theo kỳ; policy-as-code có thể chạy mỗi release; diễn tập DR thực hiện theo lịch/trigger thích hợp.
+**Continuous** does not mean assessing every control every minute. Frequency should depend on risk, rate of change, and automation feasibility. Policy reviews can be periodic; policy-as-code can run per release; DR drills run on an appropriate schedule/trigger.
 
-### 17.2. Trigger cần cập nhật control framework nội bộ
+### 17.2. Triggers Requiring Internal Control Framework Updates
 
-- Thêm dữ liệu nhạy cảm, tenant hoặc nhóm người dùng mới.
-- Thay IAM provider, cơ chế phân quyền, gateway, API hoặc network architecture.
-- Thay mô hình cloud, vendor, subprocessor hoặc vùng lưu trữ.
-- Có mối đe dọa mới, CVE ảnh hưởng thành phần trọng yếu, khai thác đã quan sát.
-- Có control failure hoặc incident chứng minh giả định không còn đúng.
-- Có yêu cầu hợp đồng/pháp lý mới hoặc thay risk appetite.
-- Framework nguồn cập nhật phiên bản, nội dung mapping có thay đổi.
-- Có finding quá hạn, ngoại lệ hết hiệu lực hoặc kiểm thử restore thất bại.
+- Adding sensitive data, tenants, or new user groups.
+- Changing IAM provider, authorization mechanism, gateway, API, or network architecture.
+- Changing cloud model, vendors, subprocessors, or storage regions.
+- New threats, CVEs affecting critical components, or observed exploitation.
+- A control failure or incident proving assumptions no longer hold.
+- New contractual/legal requirements or changes in risk appetite.
+- Source framework version updates altering mapping content.
+- Overdue findings, expired exceptions, or failed restore tests.
 
-Khi trigger xuất hiện, đánh giá **những control/claim bị ảnh hưởng**; không cần làm lại toàn bộ chương trình nếu phần lớn không thay đổi, nhưng cũng không được tiếp tục dựa trên evidence đã hết giá trị.
+When a trigger occurs, assess **affected controls/claims**; you do not need to redo the entire program if most areas are unchanged, nor should you continue relying on invalidated evidence.
 
-## 18. Quản lý finding, exception và residual risk
+## 18. Managing Findings, Exceptions, and Residual Risk
 
-### 18.1. Control fail không nhất thiết bằng risk “không chấp nhận được”, nhưng phải đánh giá
+### 18.1. A Control Failure Does Not Automatically Equal “Unacceptable Risk”, Yet Must Be Assessed
 
-Một control fail có thể tạo rủi ro đáng kể hoặc được giảm bởi control khác. Quy trình đúng không phải che kết quả fail, mà:
+A failed control may create major risk or be mitigated by another control. The right process is not hiding failures, but:
 
-1. Xác định **tiêu chí và scope thất bại**.
-2. Đánh giá kịch bản rủi ro và tác động kinh doanh.
-3. Xác nhận những control khác có thực sự giảm đường rủi ro không.
-4. Phân công remediation owner và deadline.
-5. Đề xuất giới hạn chức năng hoặc control bù trừ nếu cần.
-6. Trình residual risk và phương án lên người có thẩm quyền.
-7. Retest sau thay đổi và cập nhật conclusion.
+1. Identify the **failed criteria and scope**.
+2. Assess the risk scenario and business impact.
+3. Verify whether other controls truly reduce the risk path.
+4. Assign a remediation owner and deadline.
+5. Propose feature restrictions or compensating controls if needed.
+6. Submit residual risk and options to the authorized decision-maker.
+7. Retest after changes and update the conclusion.
 
-**Risk acceptance** là quyết định quản trị về rủi ro còn lại, không tự biến test fail thành pass. Nếu một tiêu chí pháp luật/hợp đồng bắt buộc chưa đạt, approval nội bộ không tự miễn nghĩa vụ đó.
+**Risk acceptance** is a governance decision on residual risk, and does not turn a failed test into a pass. If a mandatory legal/contractual criterion is unmet, internal approval does not waive that obligation.
 
-### 18.2. Ngoại lệ nên có gì?
+### 18.2. What Should an Exception Include?
 
-Một exception record tốt gồm **requirement/control ID**, nguồn và phiên bản, scope, lý do sai lệch, current risk, evidence, control bù trừ, người đề nghị, cấp phê duyệt, thời hạn, monitoring, trigger đánh giá lại và remediation plan.
+A good exception record includes **requirement/control ID**, source and version, scope, reason for deviation, current risk, evidence, compensating controls, requester, approval authority, expiration date, monitoring, reassessment triggers, and remediation plan.
 
-Ví dụ môi trường cũ chưa hỗ trợ MFA trực tiếp. Tổ chức có thể đánh giá cơ chế truy cập qua gateway đã có xác thực mạnh và monitoring, đồng thời lên kế hoạch thay thế. Nhưng phải kiểm tra có đường truy cập trực tiếp bypass gateway hay không và liệu ngoại lệ có được phép theo nghĩa vụ áp dụng không.
+For example, a legacy environment may not directly support MFA. The organization can evaluate access via a gateway with strong authentication and monitoring while planning replacement. However, you must check whether direct access paths bypass the gateway and whether such an exception is permitted under applicable obligations.
 
-### 18.3. Trạng thái control và trạng thái risk không giống nhau
+### 18.3. Control Status vs. Risk Status Are Not the Same
 
-| Control assessment | Risk treatment | Giải thích |
+| Control Assessment | Risk Treatment | Explanation |
 |---|---|---|
-| Pass trong scope | Residual risk vẫn có thể tồn tại | Control đạt tiêu chí không làm mọi threat biến mất |
-| Fail | Mitigation cần thực hiện | Có finding và action, không được báo đạt |
-| Insufficient evidence | Điều tra/bổ sung bằng chứng | Không được tự xếp risk thấp |
-| Fail với exception hợp lệ | Risk accepted có điều kiện | Sai lệch vẫn được ghi, giám sát và xem lại |
-| Not applicable có căn cứ | Không xem là coverage thực thi | Cần review nếu scope thay đổi |
+| Pass within scope | Residual risk may still exist | A control meeting criteria does not eliminate all threats |
+| Fail | Mitigation required | Has finding and action; cannot be reported as passing |
+| Insufficient evidence | Investigate/gather evidence | Cannot arbitrarily rate risk as low |
+| Fail with valid exception | Risk conditionally accepted | Deviation stays recorded, monitored, and reviewed |
+| Justified Not Applicable | Not counted as implemented coverage | Must be reviewed if scope changes |
 
-## 19. Đo lường chương trình control framework
+## 19. Measuring the Control Framework Program
 
-### 19.1. Những metric hữu ích
+### 19.1. Useful Metrics
 
-| Metric | Ý nghĩa | Điều có thể làm sai lệch |
+| Metric | Meaning | What Can Distort It |
 |---|---|---|
-| % tài sản trọng yếu có control owner | Độ rõ trách nhiệm | Có tên owner không chứng minh control chạy tốt |
-| % controls có mapping tới risk và requirements | Tính truy vết | Mapping chỉ theo tiêu đề có thể sai |
-| % controls critical có evidence hợp lệ | Độ phủ assurance | Evidence cũ/sai scope làm số liệu đẹp giả |
-| % controls pass / fail / insufficient theo mức rủi ro | Tình trạng thực | Nhiều control ít quan trọng có thể che một lỗi nghiêm trọng |
-| Số finding high quá hạn | Khả năng xử lý sai lệch | Đóng ticket không retest làm giảm giả |
-| % remediation đã retest đạt | Chất lượng khắc phục | Test chỉ ở staging không luôn đủ cho claim production |
-| % release có security gates và artifact mapping | Bảo đảm quy trình phát hành | Gate có thể bị bypass hoặc test bị skip |
-| Tỷ lệ control kế thừa có trách nhiệm rõ | Shared responsibility coverage | Báo cáo vendor không đủ cho config của khách hàng |
-| Số ngoại lệ quá hạn/gia hạn nhiều lần | Nợ kiểm soát | Ít ngoại lệ có thể do không báo sai lệch |
-| Thời gian xử lý khi control fail | Năng lực phản ứng | Chỉ đo những sự kiện được phát hiện |
+| % critical assets with control owner | Clarity of accountability | Having an owner's name does not prove the control runs well |
+| % controls mapped to risks and requirements | Traceability | Title-only mapping may be wrong |
+| % critical controls with valid evidence | Assurance coverage | Stale or mis-scoped evidence inflates numbers |
+| % controls pass / fail / insufficient by risk level | Real status | Many minor controls can mask one critical failure |
+| Overdue high findings count | Deviation handling capability | Closing tickets without retesting artificially lowers count |
+| % remediations retested and passing | Remediation quality | Staging-only tests may not suffice for production claims |
+| % releases with security gates and artifact mapping | Release process assurance | Gates can be bypassed or tests skipped |
+| Share of inherited controls with clear responsibility | Shared responsibility coverage | Vendor reports do not cover customer configs |
+| Overdue / repeatedly renewed exceptions | Control debt | Few exceptions might simply mean under-reporting deviations |
+| Time to handle control failures | Response capability | Measures only detected events |
 
-### 19.2. Không gộp mọi thứ thành “% compliant”
+### 19.2. Do Not Collapse Everything Into “% Compliant”
 
-Một dashboard báo “98% controls passed” cần chú thích:
+A dashboard reporting “98% controls passed” requires qualifiers:
 
-- Mẫu số gồm những control nào; đã xét applicability chưa?
-- Có trọng số theo **risk/criticality** không?
-- Điều kiện “pass” là policy, implementation hay operating effectiveness?
-- Evidence có trong kỳ và đúng scope không?
-- “Not assessed” hoặc “insufficient evidence” có bị coi như pass?
-- Hai control fail có nằm trên một hệ thống quan trọng và tạo đường tấn công không?
-- Chương trình có kiểm tra độc lập với owner ở mức phù hợp không?
+- Which controls are in the denominator; was applicability evaluated?
+- Is it weighted by **risk/criticality**?
+- Does “pass” mean policy, implementation, or operating effectiveness?
+- Is evidence within period and properly scoped?
+- Were “not assessed” or “insufficient evidence” treated as pass?
+- Do two failed controls sit on a critical system and form an attack path?
+- Does the program include appropriate assessor independence from owners?
 
-Không nên biến số lượng control đạt thành xác suất hệ thống an toàn. Một authorization control thất bại trên API học viên có thể quan trọng hơn hàng chục biện pháp quản trị nhỏ đang đạt.
+Do not turn the count of passing controls into a probability that the system is secure. One failed authorization control on the learner API can matter far more than dozens of minor administrative controls passing.
 
-### 19.3. Báo cáo cho lãnh đạo
+### 19.3. Reporting to Leadership
 
-Một báo cáo hữu ích nên nêu **mục tiêu bảo mật trọng yếu, phạm vi, trạng thái control theo rủi ro, xu hướng finding, điều chưa thể chứng minh, residual risk và quyết định cần cấp trên**. Đính kèm links tới hồ sơ nguồn để kiểm chứng, đồng thời bảo vệ thông tin nhạy cảm.
+A useful report states **critical security objectives, scope, risk-weighted control status, finding trends, what cannot yet be proven, residual risk, and decisions needed from leadership**. Attach links to source records for verification while protecting sensitive details.
 
-## 20. Các sai lầm thường gặp khi áp dụng framework
+## 20. Common Pitfalls When Adopting a Framework
 
-### “Chọn framework nổi tiếng là hệ thống đã bảo mật”
+### “Choosing a famous framework makes the system secure”
 
-Không đúng. Framework định hướng tổ chức control; thiết kế, cấu hình, code, vận hành và kiểm thử mới cho biết hiệu quả thực tế.
+Incorrect. Frameworks guide control organization; actual design, configuration, code, operations, and testing reveal true effectiveness.
 
-### “Cứ triển khai toàn bộ control trong catalog là đủ”
+### “Implementing every control in the catalog is enough”
 
-Không luôn hợp lý. Tổ chức cần tailoring theo scope, risk, nghĩa vụ, shared responsibility; có thể phải bổ sung requirement nghiệp vụ không được mô tả đủ chi tiết.
+Not always sensible. Organizations must tailor by scope, risk, obligations, and shared responsibility; business-specific requirements not detailed in the catalog may also need to be added.
 
-### “Mapping một control với một requirement nghĩa là đạt yêu cầu”
+### “Mapping a control to a requirement means the requirement is met”
 
-Mapping là quan hệ thiết kế. Phải kiểm tra control implementation, evidence, scope và operating effectiveness.
+Mapping is a design relationship. Control implementation, evidence, scope, and operating effectiveness must still be checked.
 
-### “Có chứng chỉ là không còn vulnerability”
+### “Having a certificate means zero vulnerabilities”
 
-Chứng nhận có phạm vi, thời điểm và tiêu chí. Nó không chứng minh mọi endpoint mới, dependency hoặc cấu hình đều an toàn.
+Certifications have specific scopes, timestamps, and criteria. They do not prove every new endpoint, dependency, or configuration is secure.
 
-### “Framework chỉ việc của Security/GRC”
+### “Frameworks are only Security/GRC's job”
 
-Control thường được vận hành bởi business, engineering, platform, operations, HR và vendor. Không có owner thực, framework dễ thành tài liệu tĩnh.
+Controls are typically operated by business, engineering, platform, operations, HR, and vendors. Without real owners, frameworks become static documents.
 
-### “MFA giải quyết mọi rủi ro truy cập”
+### “MFA solves all access risks”
 
-MFA hỗ trợ xác thực danh tính, nhưng không tự thay object-level authorization, least privilege, review quyền hoặc giám sát tài khoản dịch vụ.
+MFA supports identity authentication, but does not replace object-level authorization, least privilege, access reviews, or service account monitoring.
 
-### “Kết quả scanner pass nghĩa mọi control đang hoạt động”
+### “Passing scanner results mean all controls work”
 
-Scanner chỉ phát hiện những lớp vấn đề và tài sản được nó kiểm tra. Lỗi nghiệp vụ, quyền, quy trình khẩn cấp, phục hồi và bên thứ ba có thể chưa được bao phủ.
+Scanners detect only the classes of issues and assets they examine. Business logic flaws, permissions, emergency procedures, recovery, and third parties may remain uncovered.
 
-### “Không có alert tức detection hoạt động tốt”
+### “No alerts means detection works well”
 
-Có thể hệ thống không phát hiện vì thiếu log, rule sai hoặc tuyến ingest lỗi. Cần health checks, synthetic tests và đánh giá điều tra thực tế.
+The system might fail to detect due to missing logs, faulty rules, or broken ingestion pipelines. Health checks, synthetic tests, and real investigation reviews are required.
 
-### “Lấy mẫu vài ticket đạt có thể kết luận mọi change đều được phê duyệt”
+### “Sampling a few passing tickets proves every change was approved”
 
-Phải xác định population, cách chọn mẫu, loại change và độ suy rộng. Emergency/manual changes thường cần chú ý riêng.
+Population, sampling method, change types, and generalizability must be defined. Emergency/manual changes often require special attention.
 
-### “Control fail nhưng risk owner chấp nhận thì có thể báo Pass”
+### “Control failed, but risk owner accepted it, so we can mark Pass”
 
-Chấp nhận rủi ro không làm thay đổi bằng chứng thất bại của control. Hãy ghi exception/accepted risk riêng, tiếp tục theo dõi và retest theo yêu cầu.
+Accepting risk does not alter evidence of control failure. Record exceptions/accepted risks separately, continue monitoring, and retest as required.
 
-### “Framework chỉ cần cập nhật vào mùa audit”
+### “Frameworks only need updating during audit season”
 
-Code, cloud, IAM, dữ liệu và mối đe dọa thay đổi liên tục. Framework nội bộ cần trigger reassessment phù hợp.
+Code, cloud, IAM, data, and threats change continuously. Internal frameworks need appropriate reassessment triggers.
 
-### “Một framework áp dụng cho mọi vendor và hệ thống giống nhau”
+### “One framework applies identically to every vendor and system”
 
-Dữ liệu, quyền, mức phụ thuộc và nghĩa vụ khác nhau; shared responsibility và tiering cần phản ánh thực tế.
+Data, permissions, dependency levels, and obligations vary; shared responsibility and tiering must reflect reality.
 
-## 21. Xây chương trình control framework từ đầu
+## 21. Building a Control Framework Program From Scratch
 
-Một lộ trình có thể chia thành sáu bước. Đây là **thứ tự tham khảo**, không phải dự án bắt buộc có thời lượng cố định.
+A roadmap can be split into six steps. This is a **reference sequence**, not a mandatory project with fixed durations.
 
-### Bước 1 — Xác định scope, mục tiêu và risk owners
+### Step 1 — Define Scope, Objectives, and Risk Owners
 
-Liệt kê các dịch vụ, môi trường, dữ liệu, bên thứ ba và hoạt động trọng yếu. Thu thập mục tiêu kinh doanh, kịch bản rủi ro, nghĩa vụ, risk appetite và người có quyền quyết định.
+List critical services, environments, data, third parties, and operations. Gather business objectives, risk scenarios, obligations, risk appetite, and authorized decision-makers.
 
-**Đầu ra:** asset/data-flow inventory tối thiểu, risk scenarios, danh sách owner và mục đích chương trình.
+**Outputs:** minimal asset/data-flow inventory, risk scenarios, owner list, and program purpose.
 
-### Bước 2 — Chọn nguồn framework và phương pháp tailoring
+### Step 2 — Select Framework Sources and Tailoring Approach
 
-Đánh giá framework theo nhu cầu và loại hệ thống. Ghi phiên bản, nguồn yêu cầu, phạm vi, điều khoản bắt buộc, cách xác định N/A và quyền phê duyệt.
+Evaluate frameworks against needs and system types. Document versions, requirement sources, scope, mandatory clauses, N/A criteria, and approval authorities.
 
-**Đầu ra:** framework adoption decision, mapping approach và quy tắc applicability.
+**Outputs:** framework adoption decision, mapping approach, and applicability rules.
 
-### Bước 3 — Lập baseline và control register
+### Step 3 — Establish Baseline and Control Register
 
-Chuyển mục tiêu thành control statements có ID, scope, owner, criteria, evidence type và tần suất. Hợp nhất các requirement tương tự nhưng giữ khác biệt có ý nghĩa.
+Translate objectives into control statements with IDs, scope, owners, criteria, evidence types, and frequency. Consolidate similar requirements while preserving meaningful differences.
 
-**Đầu ra:** approved baseline, control register, RACI và các gap quan trọng.
+**Outputs:** approved baseline, control register, RACI, and major gaps.
 
-### Bước 4 — Triển khai và kiểm thử trên tài sản ưu tiên
+### Step 4 — Implement and Test on Priority Assets
 
-Bắt đầu với IAM, data authorization, backup/restore, secure deployment, log/detection và vendor risk nếu đó là những đường rủi ro trọng yếu của hệ thống. Đánh giá thiết kế trước, rồi triển khai/test.
+Start with IAM, data authorization, backup/restore, secure deployment, logging/detection, and vendor risk if those represent critical system risk paths. Assess design first, then implementation/testing.
 
-**Đầu ra:** technical controls, procedures, test plans và implementation evidence.
+**Outputs:** technical controls, procedures, test plans, and implementation evidence.
 
-### Bước 5 — Thu thập evidence và lập assurance conclusions
+### Step 5 — Collect Evidence and Form Assurance Conclusions
 
-Tự động hóa những nguồn đáng tin, lưu metadata, review chất lượng và trạng thái đạt/không đạt/chưa đủ/N/A. Liên kết finding với owner, hạn và retest.
+Automate reliable sources, store metadata, review quality and pass/fail/insufficient/N/A statuses. Link findings to owners, due dates, and retests.
 
-**Đầu ra:** evidence catalog, assessment record, risk register và executive report.
+**Outputs:** evidence catalog, assessment records, risk register, and executive report.
 
-### Bước 6 — Duy trì theo biến động và cải tiến
+### Step 6 — Maintain Through Changes and Improve
 
-Tích hợp trigger từ CI/CD, IAM, change, vulnerability management, incident và audit. Review framework mapping/phiên bản, baseline, N/A và effectiveness khi có thay đổi.
+Integrate triggers from CI/CD, IAM, change management, vulnerability management, incidents, and audits. Review framework mappings/versions, baselines, N/A decisions, and effectiveness upon change.
 
-**Đầu ra:** continuous assurance cadence, trend metrics, closed-loop remediation và revised risk decisions.
+**Outputs:** continuous assurance cadence, trend metrics, closed-loop remediation, and revised risk decisions.
 
-## 22. Bài tập thực hành
+## 22. Practical Exercises
 
-### Bài tập A — Phân biệt framework, standard và control
+### Exercise A — Distinguish Framework, Standard, and Control
 
-Một tài liệu nội bộ ghi: “Theo framework bảo mật, mọi tài khoản admin phải có MFA”. Nhóm Platform đưa screenshot có nút MFA bật trên IdP và ghi “control passed”.
+An internal document states: “Per the security framework, all admin accounts must have MFA.” The Platform team provides a screenshot showing the MFA toggle enabled on the IdP and marks “control passed.”
 
-Hãy trả lời:
+Answer:
 
-1. Đâu là mục tiêu bảo mật, đâu là requirement và control implementation?
-2. Screenshot hỗ trợ đánh giá **design**, **implementation** hay **operating effectiveness**?
-3. Cần biết gì về population admin, đường đăng nhập, break-glass và account ngoài IdP?
-4. Cần những evidence nào để kết luận cho toàn bộ kỳ?
-5. Những trường hợp nào phải ghi finding hoặc evidence gap thay vì Pass?
+1. Which parts are the security objective, requirement, and control implementation?
+2. Does the screenshot support **design**, **implementation**, or **operating effectiveness**?
+3. What do you need to know about the admin population, login paths, break-glass accounts, and non-IdP accounts?
+4. What evidence is needed to conclude across the whole period?
+5. Which situations require logging a finding or evidence gap instead of Pass?
 
-**Gợi ý:** Danh sách account đặc quyền và các đường đăng nhập thuộc scope phải được đối chiếu từ nguồn thực. Một screenshot chưa đủ cho cả kỳ hoặc cho những hệ thống không dùng cùng IdP.
+**Hint:** The list of privileged accounts and in-scope login paths must be reconciled against authoritative sources. One screenshot is insufficient for an entire period or for systems not using that same IdP.
 
-### Bài tập B — Tailoring framework cho hai dịch vụ
+### Exercise B — Tailoring a Framework for Two Services
 
-Có hai hệ thống: (A) API quản lý điểm học viên chạy production và (B) ứng dụng tạo biểu đồ nội bộ không xử lý dữ liệu thật theo thiết kế. Hãy lập bảng cho năm control objectives: authorization, logging, backup, vulnerability management, change management.
+There are two systems: (A) a production API managing learner grades and (B) an internal chart-generation app processing no real data by design. Create a table for five control objectives: authorization, logging, backup, vulnerability management, change management.
 
-Với từng control:
+For each control:
 
-- Xác định applicability và lý do.
-- Nêu dữ liệu phải xác minh trước khi ghi N/A.
-- Đặt owner và mức kiểm thử.
-- Nêu evidence minh họa.
-- Ghi trigger làm quyết định cần xem lại.
+- Determine applicability and rationale.
+- Specify data to verify before marking N/A.
+- Assign owner and testing level.
+- State illustrative evidence.
+- Note triggers requiring decision review.
 
-**Gợi ý:** Nếu B bắt đầu nhận dữ liệu học viên hoặc kết nối production, assessment trước đó có thể không còn giá trị.
+**Hint:** If B starts receiving learner data or connecting to production, prior assessments may no longer be valid.
 
-### Bài tập C — Mapping nhưng không đánh đồng
+### Exercise C — Mapping Without Equating
 
-Tổ chức dùng khung quản trị chung, catalog IAM và tiêu chí kiểm chứng ứng dụng. Một quản lý cho rằng “đã có SSO và MFA nên mọi yêu cầu authorization đều đạt”.
+The organization uses a general governance framework, an IAM catalog, and application verification criteria. A manager claims “we already have SSO and MFA, so all authorization requirements pass.”
 
-Hãy tạo một mapping ba lớp:
+Build a three-layer mapping:
 
-1. Mục tiêu quản trị quyền ở cấp tổ chức.
-2. Control IAM xác thực và quyền đặc biệt.
-3. Control application object-level authorization cho API dữ liệu học viên.
+1. Organization-level access governance objective.
+2. IAM authentication and privileged access control.
+3. Application object-level authorization control for the learner data API.
 
-Giải thích vì sao một control có thể hỗ trợ nhưng **không thay thế** control khác. Thiết kế negative test cho việc giảng viên lớp 42 cố xuất dữ liệu lớp 43.
+Explain why one control can support but **not replace** another. Design a negative test for an instructor of class 42 attempting to export class 43's data.
 
-### Bài tập D — Từ finding tới residual risk
+### Exercise D — From Finding to Residual Risk
 
-Security test phát hiện worker vẫn tạo file dữ liệu ngoài quyền sau khi controller trả 403. Backend sửa lỗi và đóng ticket. CISO hỏi có thể đánh dấu control Pass chưa.
+A security test finds a worker still generates out-of-scope data files after the controller returns 403. Backend fixes the bug and closes the ticket. The CISO asks if the control can be marked Pass.
 
-Hãy viết quy trình:
+Write a procedure:
 
-- Mô tả finding, attack path, ảnh hưởng và owner.
-- Đề xuất sửa và test end-to-end, gồm side effects.
-- Xác định build và môi trường phải kiểm chứng.
-- Lập evidence plan với expected/actual, job/file trace, deploy record.
-- Kết luận Pass, Fail hay Insufficient evidence theo từng trường hợp.
-- Cập nhật residual risk, risk owner decision và thời điểm review lại.
+- Describe the finding, attack path, impact, and owner.
+- Propose fixes and end-to-end tests, including side effects.
+- Identify the build and environment to verify.
+- Build an evidence plan with expected/actual, job/file trace, deploy record.
+- Conclude Pass, Fail, or Insufficient evidence for each case.
+- Update residual risk, risk owner decision, and next review date.
 
-**Gợi ý:** Ticket Done là trạng thái công việc; không thay bằng chứng retest.
+**Hint:** Ticket Done is a work status; it does not replace retest evidence.
 
-### Bài tập E — Chọn framework theo mục tiêu
+### Exercise E — Choosing a Framework by Objective
 
-Một startup học trực tuyến có ít nhân sự security, khách hàng doanh nghiệp bắt đầu yêu cầu evidence về IAM, secure SDLC, backup và xử lý nhà cung cấp. Hãy đề xuất **cách chọn framework/các nguồn tham chiếu** dựa trên:
+An online learning startup has limited security staff, and enterprise customers begin requesting evidence on IAM, secure SDLC, backup, and vendor handling. Propose **how to choose framework/reference sources** based on:
 
-- Mục tiêu quản trị, loại hệ thống và nghĩa vụ khách hàng.
-- Kiểu control catalog cần cho các nhóm kỹ thuật.
-- Cách tránh nhiều checklist trùng lặp.
-- Control register và evidence catalog tối thiểu.
-- Kế hoạch triển khai theo rủi ro trong ba giai đoạn.
-- Giới hạn của chứng nhận hoặc self-attestation vendor.
+- Governance goals, system types, and customer obligations.
+- The type of control catalog needed by engineering teams.
+- How to avoid multiple duplicate checklists.
+- Minimal control register and evidence catalog.
+- A risk-based three-phase rollout plan.
+- Limitations of vendor certifications or self-attestations.
 
-Không nhất thiết phải chọn nhiều khung. Điều cần chứng minh là phương án đủ bao phủ các rủi ro và yêu cầu, có owner, tiêu chí và cơ chế kiểm tra.
+Choosing many frameworks is unnecessary. What must be demonstrated is an approach covering risks and requirements, with owners, criteria, and verification mechanisms.
 
-## 23. Checklist đánh giá việc sử dụng control framework
+## 23. Checklist for Evaluating Control Framework Usage
 
-Một tổ chức có thể dùng checklist này để xem chương trình đã vận hành thực chất hay chưa. **Tick đủ ô không phải bằng chứng mọi control đạt**.
+An organization can use this checklist to see whether its program operates substantively. **Checking all boxes is not evidence that all controls pass.**
 
-- [ ] Mục tiêu kinh doanh, tài sản và risk scenarios đã được xác định.
-- [ ] Framework nguồn, mục đích, phiên bản và phạm vi áp dụng được ghi rõ.
-- [ ] Nghĩa vụ pháp lý/hợp đồng và nguồn requirement khác đã được nhận diện.
-- [ ] Có phương pháp chọn, tailor, bổ sung và phê duyệt N/A có căn cứ.
-- [ ] Có approved baseline và control register với ID, owner, scope và mappings.
-- [ ] Control statements mô tả kết quả có thể kiểm chứng, không chỉ tên công cụ.
-- [ ] Control objective và implementation được phân biệt rõ.
-- [ ] Có ma trận risk → requirement → control → test → evidence.
-- [ ] Phân định control owner, evidence owner, assessor và risk decision authority.
-- [ ] Đã xác định shared/inherited controls và trách nhiệm vendor.
-- [ ] Có test plan cho design, implementation và operating effectiveness.
-- [ ] Bằng chứng có nguồn, phạm vi, kỳ, integrity và độ phủ phù hợp.
-- [ ] Quy định trạng thái Pass/Fail/Insufficient/N/A và các ngoại lệ.
-- [ ] Finding có owner, deadline, remediation và retest trước khi đóng theo tiêu chí.
-- [ ] Risk acceptance không che giấu control failure hoặc nghĩa vụ bắt buộc.
-- [ ] Có monitoring, trigger thay đổi và lịch reassessment theo rủi ro.
-- [ ] Báo cáo cho lãnh đạo phản ánh residual risk và giới hạn bằng chứng.
-- [ ] Chương trình có cơ chế cải tiến khi audit, incident hoặc framework phiên bản mới xuất hiện.
+- [ ] Business objectives, assets, and risk scenarios have been identified.
+- [ ] Source frameworks, purpose, versions, and applicability scope are documented.
+- [ ] Legal/contractual obligations and other requirement sources are identified.
+- [ ] A method exists to select, tailor, supplement, and justify N/A approvals.
+- [ ] An approved baseline and control register exist with IDs, owners, scope, and mappings.
+- [ ] Control statements describe verifiable outcomes, not just tool names.
+- [ ] Control objectives and implementations are clearly distinguished.
+- [ ] A traceability matrix risk → requirement → control → test → evidence exists.
+- [ ] Control owners, evidence owners, assessors, and risk decision authorities are defined.
+- [ ] Shared/inherited controls and vendor responsibilities are identified.
+- [ ] Test plans cover design, implementation, and operating effectiveness.
+- [ ] Evidence has appropriate provenance, scope, period, integrity, and coverage.
+- [ ] Statuses Pass/Fail/Insufficient/N/A and exceptions are clearly defined.
+- [ ] Findings have owners, deadlines, remediation, and retests before closing per criteria.
+- [ ] Risk acceptance does not mask control failures or mandatory obligations.
+- [ ] Monitoring, change triggers, and risk-based reassessment schedules exist.
+- [ ] Executive reporting reflects residual risk and evidence limitations.
+- [ ] The program has improvement mechanisms when audits, incidents, or new framework versions occur.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Control framework là cấu trúc tổ chức mục tiêu và các biện pháp kiểm soát**, giúp tổ chức quản lý rủi ro bảo mật nhất quán.
-- Framework **không đồng nghĩa** security policy, standard, catalog, checklist, công cụ hay chứng nhận; mỗi thứ giữ một vai trò khác nhau.
-- Không có một framework tốt nhất cho mọi tổ chức: phải **chọn và tailor theo tài sản, rủi ro, nghĩa vụ, thẩm quyền và nguồn lực**.
-- Một control thực chất cần **objective, scope, owner, implementation, criteria, test, evidence và reassessment trigger**.
-- Phân biệt **design, implementation và operating effectiveness**; bằng chứng ở một lớp không tự chứng minh lớp còn lại.
-- **Mapping nhiều framework** chỉ giúp truy vết; không chứng minh các requirement tương đương hoàn toàn hoặc control đã đạt.
-- **Finding, ngoại lệ và residual risk** phải được quản trị trung thực, có remediation/retest và người phê duyệt đúng thẩm quyền.
-- Trong security assurance, framework chỉ tạo giá trị khi được biến thành chuỗi sống **risk → requirement → control → test/evidence → assessment → decision → continuous improvement**.
-
+- **A control framework is a structure organizing security objectives and control measures**, helping an organization manage security risk consistently.
+- A framework **is not synonymous** with a security policy, standard, catalog, checklist, tool, or certification; each plays a distinct role.
+- No single framework fits every organization: you must **select and tailor based on assets, risks, obligations, authority, and resources**.
+- A substantive control requires **objective, scope, owner, implementation, criteria, tests, evidence, and reassessment triggers**.
+- Distinguish **design, implementation, and operating effectiveness**; evidence at one layer does not prove the others.
+- **Multi-framework mapping** aids traceability; it does not prove requirements are identical or controls pass.
+- **Findings, exceptions, and residual risk** must be governed honestly, with remediation/retests and authorized approvers.
+- In security assurance, a framework creates value only when turned into a living chain: **risk → requirement → control → test/evidence → assessment → decision → continuous improvement**.

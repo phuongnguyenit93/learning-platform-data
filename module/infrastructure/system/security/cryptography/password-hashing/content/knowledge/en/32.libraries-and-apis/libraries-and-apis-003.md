@@ -1,71 +1,71 @@
-# API xác minh mật khẩu: dùng thư viện đúng cách và thiết kế luồng đăng nhập an toàn
+# Password Verification APIs: Using Libraries Properly and Designing Secure Login Flows
 
-## 1. API xác minh giải quyết vấn đề gì?
+## 1. What problem does a verification API solve?
 
-**API xác minh mật khẩu** (*password verification API*) là giao diện kiểm tra xem mật khẩu ứng viên do người dùng cung cấp có khớp **password verifier đã lưu** hay không. Ở mức thư viện, nó thường có hình thức `verify(stored_hash, candidate)`, `checkpw(candidate_bytes, stored_hash)` hoặc hàm dẫn xuất khóa kết hợp phép so sánh an toàn. Ở mức ứng dụng, việc xác minh này là **một bước** trong login, đổi mật khẩu, reset mật khẩu và nâng cấp hash — không phải toàn bộ quy trình xác thực.
+A **password verification API** is the interface that checks whether a user-supplied candidate password matches a **stored password verifier**. At the library level, it typically takes the form of `verify(stored_hash, candidate)`, `checkpw(candidate_bytes, stored_hash)`, or a key derivation function combined with a safe comparison. At the application level, this verification is **one step** inside login, password change, password reset, and hash upgrade flows—not the entire authentication process.
 
-Trong chương **Thư viện và API** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là hiểu cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+In the **Libraries and APIs** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is to understand how to securely store and verify passwords against offline guessing threats, distinguish password hashing from general encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, apply salts, tune computational costs, upgrade hashes, and protect login flows.
 
-Ví dụ, database lưu:
+For example, the database stores:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<digest-encoded>
 ```
 
-Đây là **định dạng minh họa**, không phải một verifier hợp lệ vì phần trong dấu ngoặc nhọn chỉ là placeholder. Khi đăng nhập, ứng dụng **không tạo hash mới với salt ngẫu nhiên rồi so hai chuỗi**. Nó gọi API `verify` với **verifier cũ**, để thư viện đọc đúng thuật toán, salt và cost đã mã hóa trong bản ghi; sau đó mới quyết định có cần tạo verifier mới hay không.
+This is an **illustrative format**, not a valid verifier, since the bracketed parts are placeholders. At login, the application **does not create a new hash with a random salt and compare the two strings**. It calls the `verify` API with the **old verifier**, allowing the library to read the exact algorithm, salt, and cost encoded in the record; only afterward does it decide whether a new verifier must be created.
 
-> **Quy tắc:** *Xác minh bằng thông số được lưu; tạo verifier mới bằng chính sách hiện hành.* Đừng thay hash mật khẩu bằng SHA-256/MD5 trực tiếp, đừng tin thuật toán do client chọn và đừng coi `verify=True` là đã đủ để cấp session.
+> **Rule:** *Verify using stored parameters; create new verifiers using current policy.* Do not replace password hashing with direct SHA-256/MD5, do not trust an algorithm chosen by the client, and do not treat `verify=True` as sufficient to issue a session.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **password hashing**, **password verification**, **rehash/migration** và **endpoint đăng nhập**.
-2. Dùng đúng API Argon2id `PasswordHasher.verify`, bcrypt `checkpw`, và xác minh scrypt/PBKDF2 bằng metadata có kiểm soát.
-3. Diễn giải đúng **MATCH, MISMATCH, ERROR**; không coi verifier hỏng hoặc provider lỗi là sai mật khẩu.
-4. Kiểm soát thuật toán, tham số cost, định dạng, độ dài và bộ nhớ để tránh **KDF DoS** từ metadata hỏng hoặc request tự động.
-5. Thiết kế API HTTP chống **account enumeration**, brute force, credential stuffing và rò rỉ dữ liệu qua log.
-6. Thực hiện **rehash sau khi verify thành công**, quản lý xung đột DB và di trú các thuật toán cũ.
-7. Kiểm thử password API trên nhiều thuật toán, phiên bản, Unicode, concurrency, dữ liệu hỏng và rủi ro timing.
+1. Distinguish **password hashing**, **password verification**, **rehashing/migration**, and the **login endpoint**.
+2. Properly use Argon2id `PasswordHasher.verify`, bcrypt `checkpw`, and metadata-controlled scrypt/PBKDF2 verification.
+3. Correctly interpret **MATCH, MISMATCH, ERROR**; never treat a corrupt verifier or provider failure as a wrong password.
+4. Control algorithms, cost parameters, formats, lengths, and memory to prevent **KDF DoS** from corrupt metadata or automated requests.
+5. Design HTTP APIs resistant to **account enumeration**, brute force, credential stuffing, and log data leaks.
+6. Perform **rehashing after successful verification**, manage database conflicts, and migrate legacy algorithms.
+7. Test password APIs across multiple algorithms, versions, Unicode, concurrency, corrupt data, and timing risks.
 
-## 2. Hai tầng API phải tách biệt
+## 2. Two API layers that must remain separate
 
-Tên gọi “API xác minh” có thể chỉ **API thư viện password KDF** hoặc **HTTP API ứng dụng xác thực**. Nhầm hai tầng thường dẫn tới việc biến kết quả của KDF thành quyền truy cập ngay lập tức.
+The term "verification API" can refer to either the **password KDF library API** or the **application authentication HTTP API**. Confusing the two layers often turns a KDF result directly into granted access.
 
-| Tầng | Ví dụ giao diện | Đầu vào | Đầu ra | Điều **không** tự làm |
+| Layer | Example interface | Inputs | Outputs | What it does **not** handle automatically |
 | --- | --- | --- | --- | --- |
-| **Password KDF library** | `PasswordHasher.verify(stored, candidate)` | Verifier đã lưu và mật khẩu nhập | Khớp, không khớp hoặc lỗi format | MFA, rate limit, account policy, session |
-| **Verifier adapter nội bộ** | `verify_password(record, candidate)` | Verifier + metadata tin cậy + input đã giới hạn | `MATCH/MISMATCH/ERROR`, `needs_rehash` | Quyết định đăng nhập cuối cùng |
-| **Auth service** | `authenticate(identifier, password, context)` | Request và risk signals | Kết quả các bước xác thực / step-up | Tự chứng minh challenge/MFA bằng mật khẩu |
-| **HTTP endpoint** | `POST /v1/auth/login` | Payload HTTPS + cookies/headers cần thiết | Response công khai, session sau chính sách | Tiết lộ internal verifier, salt, cost, trạng thái tồn tại account |
+| **Password KDF library** | `PasswordHasher.verify(stored, candidate)` | Stored verifier and candidate password | Match, mismatch, or format error | MFA, rate limits, account policy, sessions |
+| **Internal verifier adapter** | `verify_password(record, candidate)` | Verifier + trusted metadata + bounded input | `MATCH/MISMATCH/ERROR`, `needs_rehash` | Final login authorization decision |
+| **Auth service** | `authenticate(identifier, password, context)` | Request and risk signals | Authentication step outcomes / step-up | Self-proving challenges/MFA via password alone |
+| **HTTP endpoint** | `POST /v1/auth/login` | HTTPS payload + required cookies/headers | Public response, session after policy | Exposing internal verifier, salt, cost, account existence |
 
-**Password verifier** là dữ liệu như Argon2id PHC, bcrypt modular-crypt hay record chứa salt/iterations/digest cho PBKDF2/scrypt; nó **không phải mật khẩu có thể giải mã ngược**. Thư viện so khớp ứng viên bằng phép tính được tham số hóa, không “giải mã hash”.
+A **password verifier** is data such as an Argon2id PHC string, bcrypt modular-crypt string, or a record containing salt/iterations/digest for PBKDF2/scrypt; it is **not an encrypted password that can be decrypted**. The library matches candidates through parameterized computation, not by "decrypting the hash."
 
-### 2.1. Điểm dữ liệu đi qua trong một request
+### 2.1. Data flow within a request
 
 ```mermaid
 flowchart TD
-    A["Client gửi identifier và password qua HTTPS"] --> B["Validate input và rate limit sớm"]
-    B --> C["Tra account hoặc dummy verifier theo policy"]
-    C --> D["Đọc thuật toán, salt, cost từ stored verifier"]
+    A["Client sends identifier and password over HTTPS"] --> B["Validate input and apply early rate limits"]
+    B --> C["Look up account or dummy verifier per policy"]
+    C --> D["Read algorithm, salt, and cost from stored verifier"]
     D --> E["Verifier adapter: MATCH / MISMATCH / ERROR"]
-    E --> F{"Password khớp và account hợp lệ?"}
-    F -- "Không" --> G["Lỗi đăng nhập chung; audit đã lọc"]
-    F -- "Có" --> H["MFA/step-up nếu cần"]
-    H --> I{"Mọi yếu tố và policy đều đạt?"}
-    I -- "Không" --> J["Từ chối/chờ bước xác thực bổ sung"]
-    I -- "Có" --> K["Tạo và commit session an toàn"]
-    E -. "Nếu MATCH + cost cũ" .-> L["Rehash an toàn theo policy, CAS DB"]
-    K --> M["Thông báo kết quả đúng trạng thái"]
+    E --> F{"Password matches and account valid?"}
+    F -- "No" --> G["Generic login error; filtered audit"]
+    F -- "Yes" --> H["MFA/step-up if required"]
+    H --> I{"All factors and policies pass?"}
+    I -- "No" --> J["Deny or await additional auth step"]
+    I -- "Yes" --> K["Create and commit session safely"]
+    E -. "If MATCH + old cost" .-> L["Rehash safely per policy, DB CAS"]
+    K --> M["Return status-appropriate response"]
 ```
 
-Rehash có thể được thực hiện theo transaction riêng hoặc trong luồng được tổ chức phù hợp. Điều bắt buộc là **chỉ rehash một password đã verify đúng**, không biến lỗi rehash thành lý do bỏ qua MFA và không ghi đè verifier vừa được đổi bởi request khác.
+Rehashing may run in a separate transaction or within an appropriately structured flow. The essential requirement is to **only rehash a password that has already verified as correct**, never turn a rehash failure into a reason to bypass MFA, and never overwrite a verifier changed concurrently by another request.
 
-## 3. Khác biệt giữa `hash`, `verify` và `check_needs_rehash`
+## 3. Differences between `hash`, `verify`, and `check_needs_rehash`
 
-### 3.1. Tạo verifier khi đặt mật khẩu mới
+### 3.1. Creating a verifier when setting a new password
 
-Khi người dùng đăng ký, đổi hoặc reset mật khẩu thành công, ứng dụng sử dụng API tạo hash của thư viện:
+When a user registers, changes, or successfully resets a password, the application uses the library's hash creation API:
 
 ```text
 candidate_password  +  fresh random salt  +  approved KDF params
@@ -77,82 +77,82 @@ candidate_password  +  fresh random salt  +  approved KDF params
                        store in database
 ```
 
-Ví dụ Argon2id thường lưu **PHC string** chứa tên thuật toán, version, bộ nhớ `m`, số pass `t`, parallelism `p`, salt và digest. Những trường này không cần giấu như plaintext password, nhưng **toàn bộ verifier là dữ liệu nhạy cảm**, vì kẻ có được nó có thể thử mật khẩu ngoại tuyến.
+For example, Argon2id commonly stores a **PHC string** containing the algorithm name, version, memory `m`, passes `t`, parallelism `p`, salt, and digest. These fields do not need to be hidden like a plaintext password, yet **the full verifier is sensitive data**, because anyone who obtains it can run offline password guessing.
 
-**Không tạo salt thủ công nếu thư viện đã cung cấp generator an toàn**, trừ khi có lý do và contract đã kiểm tra. Salt phải ngẫu nhiên/riêng cho mỗi verifier, không dùng chung hoặc xuất phát từ user ID/timestamp.
+**Do not generate salts manually if the library provides a safe generator**, unless there is a specific reason and an audited contract. Salts must be random and unique per verifier, never shared or derived from user IDs or timestamps.
 
-### 3.2. Xác minh bằng verifier cũ
+### 3.2. Verifying against an existing verifier
 
-Khi login:
+At login:
 
 ```text
 stored_hash = database.password_hash
-candidate   = input password qua HTTPS
+candidate   = input password over HTTPS
 
 MATCH? = KDF_LIBRARY.verify(stored_hash, candidate)
 ```
 
-Không được làm:
+Do not do:
 
 ```python
-# SAI về logic: hash() tạo salt mới, nên hash_new thường khác stored_hash
+# LOGICALLY WRONG: hash() creates a new salt, so hash_new normally differs from stored_hash
 if password_hasher.hash(candidate) == stored_hash:
     authenticated = True
 
-# SAI về bảo mật khi dùng password do người chọn:
+# INSECURE for user-chosen passwords:
 if hashlib.sha256(candidate.encode()).hexdigest() == stored_hash:
     authenticated = True
 ```
 
-Đoạn thứ nhất so sánh hai hash có salt khác nhau; đoạn thứ hai bỏ qua password KDF chậm/memory-hard nếu `stored_hash` là hash nhanh. Nếu hệ thống có định dạng cũ dùng PBKDF2/scrypt, phải **dẫn xuất bằng đúng salt, cost và thuật toán của bản ghi** và so kết quả bằng hàm so sánh phù hợp; không thay ngay bằng chính sách mới trong lúc verify.
+The first snippet compares two hashes with different salts; the second bypasses a slow/memory-hard password KDF if `stored_hash` is a fast hash. If the system has legacy records using PBKDF2/scrypt, it must **derive using the exact salt, cost, and algorithm of that record** and compare with an appropriate comparison function; never substitute the new policy during verification.
 
-### 3.3. Rehash khác verify
+### 3.3. Rehashing is not verifying
 
-Sau khi một mật khẩu được chứng minh đúng với verifier cũ, ứng dụng có thể phát hiện thông số hiện tại đã cũ:
+After a password proves valid against an old verifier, the application may detect that the current parameters are outdated:
 
-- Argon2id từng dùng `m/t/p` thấp hơn policy hiện hành.
-- bcrypt legacy có cost quá thấp hoặc cần di trú sang Argon2id.
-- PBKDF2/scrypt cũ cần chuyển sang format có metadata đầy đủ.
-- Chính sách lưu trữ thêm version/pepper đã thay đổi.
+- Argon2id used `m/t/p` lower than current policy.
+- Legacy bcrypt has too low a cost or needs migration to Argon2id.
+- Older PBKDF2/scrypt needs migration to a format with complete metadata.
+- Storage policies such as versioning or pepper have changed.
 
-**Rehash** nghĩa là tạo *một verifier mới từ mật khẩu rõ vừa được xác minh* bằng salt mới và policy mới, sau đó **ghi có điều kiện** vào DB. Không thể “nâng cost” bằng cách sửa con số `m=...`, `t=...` hoặc iterations trong chuỗi hash cũ.
+**Rehashing** means creating *a new verifier from the newly verified plaintext password* using a fresh salt and the new policy, then **conditionally writing** it to the DB. You cannot "raise the cost" by editing `m=...`, `t=...`, or iteration numbers inside the old hash string.
 
-## 4. Contract nên có của verifier adapter
+## 4. Recommended contract for a verifier adapter
 
-Không nên để mọi endpoint tự bắt các exception và suy diễn thông điệp trả về. Một **verifier adapter** tập trung có thể chuẩn hóa kết quả:
+Do not let every endpoint catch raw exceptions and improvise response messages. A centralized **verifier adapter** can standardize outcomes:
 
 ```text
 VerifyResult {
     status: MATCH | MISMATCH | ERROR
-    needs_rehash: boolean    # chỉ có ý nghĩa sau MATCH
-    error_class?: enum       # chỉ cho audit/operator, KHÔNG ra client
+    needs_rehash: boolean    # meaningful only after MATCH
+    error_class?: enum       # for audit/operators only, NEVER sent to client
 }
 ```
 
-| Trạng thái | Ý nghĩa | Hành động nội bộ | Phản hồi công khai |
+| Status | Meaning | Internal action | Public response |
 | --- | --- | --- | --- |
-| `MATCH` | Mật khẩu ứng viên khớp verifier được hỗ trợ | Kiểm tra account policy, MFA và session; có thể rehash | Không trả “thành công” trước khi hoàn tất các bước khác |
-| `MISMATCH` | Verifier hợp lệ, password không khớp | Tăng bộ đếm/risk signal, audit | Lỗi đăng nhập **chung** |
-| `ERROR` | Format hỏng, thuật toán không hỗ trợ, tham số quá tải, DB/KMS lỗi hoặc thư viện lỗi | Alert, phân loại lỗi, recovery; không bỏ qua | Lỗi an toàn theo policy, không tiết lộ hash/thuật toán/account |
+| `MATCH` | Candidate password matches a supported verifier | Check account policy, MFA, and sessions; may rehash | Do not return "success" before remaining steps complete |
+| `MISMATCH` | Valid verifier, password does not match | Increment counters/risk signals, audit | **Generic** login failure |
+| `ERROR` | Corrupt format, unsupported algorithm, excessive parameters, DB/KMS error, or library error | Alert, classify error, recover; never ignore | Policy-appropriate safe error; never reveal hash/algorithm/account |
 
-**Không coi `ERROR` là `MISMATCH` trong vận hành**. Cả hai có thể cần **cùng thông điệp công khai** để chống enumeration, nhưng hệ thống phải có telemetry khác nhau để nhận ra triển khai hỏng/đường di trú lỗi. Ngược lại, **không coi `ERROR` là match** để giữ “khả dụng”.
+**Never treat `ERROR` as `MISMATCH` operationally.** Both may require **the same public message** to prevent enumeration, yet telemetry must distinguish them to surface broken deployments or faulty migrations. Conversely, **never treat `ERROR` as a match** to preserve "availability."
 
-### 4.1. Trước khi gọi KDF, kiểm tra cái gì?
+### 4.1. What to validate before calling the KDF?
 
-- **Input password:** kiểu dữ liệu, giới hạn kích thước **byte**, không nhận object/danh sách cực lớn; quy tắc UTF-8/Unicode phải nhất quán với lúc tạo verifier.
-- **Stored verifier:** format và version được cho phép; độ dài, ký tự encoding, các trường bắt buộc và chữ ký/cấu trúc nếu format có hỗ trợ.
-- **Resource bounds:** bộ nhớ, iterations, parallelism, cost, `N/r/p` của scrypt; không chạy tham số bất hợp lý chỉ vì chuỗi lưu nói vậy.
-- **Nguồn dữ liệu:** verifier phải đến từ **storage được server quản lý**, không phải giá trị `hash` do client gửi kèm form.
-- **Concurrency:** rate limiter, quota theo account/nguồn/flow, và semaphore/queue giới hạn số KDF song song.
-- **Lỗi**: format không hợp lệ không được dẫn đến fallback sang SHA-1/MD5 hay một thuật toán yếu khác để “thử may”.
+- **Input password:** data type, **byte** size limit, reject objects or oversized lists; UTF-8/Unicode rules must match verifier creation.
+- **Stored verifier:** allowed format and version; length, encoding characters, required fields, and structural checks if supported.
+- **Resource bounds:** memory, iterations, parallelism, cost, scrypt `N/r/p`; never execute unreasonable parameters simply because the stored string says so.
+- **Data source:** the verifier must come from **server-managed storage**, never a `hash` value submitted alongside the client form.
+- **Concurrency:** rate limiters, per-account/source/flow quotas, and semaphores/queues bounding concurrent KDF calls.
+- **Errors:** invalid formats must never trigger fallback to SHA-1/MD5 or another weak algorithm to "try your luck."
 
-Chính sách cho **legacy verifier** và giới hạn chi phí cần quyết định trước, có kiểm thử dữ liệu thực được cấp quyền. Không tự từ chối tất cả hash cũ chỉ vì khác policy mới: hãy có chiến lược di trú có kiểm soát.
+Policies for **legacy verifiers** and cost bounds must be decided in advance and tested against authorized realistic data. Do not reject all old hashes simply because they differ from new policy: establish a controlled migration strategy.
 
-## 5. Argon2id: API `PasswordHasher.verify` của Python
+## 5. Argon2id: Python's `PasswordHasher.verify` API
 
-Một lựa chọn thường dùng khi không có ràng buộc đặc biệt là **Argon2id** với thư viện uy tín. Ví dụ Python dùng `argon2-cffi`, trong đó `PasswordHasher.hash` sinh salt, `verify` đọc tham số từ encoded verifier và `check_needs_rehash` so với cấu hình đang dùng.
+A common default when there are no special constraints is **Argon2id** via a reputable library. In Python using `argon2-cffi`, `PasswordHasher.hash` generates the salt, `verify` reads parameters from the encoded verifier, and `check_needs_rehash` compares against the active configuration.
 
-### 5.1. Ví dụ độc lập minh họa hash, verify, rehash
+### 5.1. Standalone example illustrating hash, verify, rehash
 
 ```bash
 pip install argon2-cffi
@@ -170,11 +170,11 @@ from argon2.exceptions import (
 )
 from argon2.low_level import Type
 
-# Thông số MINH HỌA; production phải benchmark và theo policy.
+# ILLUSTRATIVE parameters; production must benchmark and follow policy.
 CURRENT_HASHER = PasswordHasher(
     type=Type.ID,
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB mỗi lần xử lý theo thư viện.
+    memory_cost=65536,  # KiB = 64 MiB per operation as configured by library.
     parallelism=1,
     hash_len=32,
     salt_len=16,
@@ -195,8 +195,8 @@ class VerifyResult:
 
 
 def verify_argon2id(candidate: str, stored: str) -> VerifyResult:
-    # Hàm này chỉ minh họa adapter. Ở production phải có bộ
-    # prevalidate format/version/m,t,p và resource bounds TRƯỚC KDF.
+    # This function only illustrates an adapter. Production must prevalidate
+    # format/version/m,t,p and resource bounds BEFORE running the KDF.
     if not isinstance(candidate, str) or not isinstance(stored, str):
         return VerifyResult(Status.ERROR, error_class="bad_input_type")
     if len(candidate.encode("utf-8")) > 4096:
@@ -209,8 +209,8 @@ def verify_argon2id(candidate: str, stored: str) -> VerifyResult:
     except VerifyMismatchError:
         return VerifyResult(Status.MISMATCH)
     except (InvalidHashError, VerificationError):
-        # Có thể do encoded hash không hợp lệ hoặc lỗi xác minh.
-        # Không ghi candidate hoặc stored ra log.
+        # Could be due to invalid encoded hash or verification error.
+        # Never log candidate or stored.
         return VerifyResult(Status.ERROR, error_class="verifier_failure")
 
     if not matched:
@@ -219,30 +219,30 @@ def verify_argon2id(candidate: str, stored: str) -> VerifyResult:
     try:
         rehash = CURRENT_HASHER.check_needs_rehash(stored)
     except (InvalidHashError, VerificationError, ValueError):
-        # Hash đã verify nhưng metadata không thể đánh giá; xử lý
-        # minh bạch ở policy nội bộ, không trả "mật khẩu sai".
+        # Hash verified, but metadata could not be evaluated; handle
+        # transparently in internal policy, do not return "wrong password."
         return VerifyResult(Status.ERROR, error_class="rehash_check_failed")
     return VerifyResult(Status.MATCH, needs_rehash=rehash)
 
 
 def create_new_argon2id_hash(new_password: str) -> str:
-    # Chỉ gọi sau khi quyền đổi/reset và chính sách password đã đạt.
+    # Call only after change/reset authority and password policy pass.
     return CURRENT_HASHER.hash(new_password)
 ```
 
-Ví dụ **không** có parser giới hạn tham số `m/t/p` đầy đủ, cơ chế quản lý lỗi tài nguyên, database, rate limiting, MFA hoặc session; do đó **không sao chép nguyên vào login production**. Một stored hash có metadata cực lớn có thể gây áp lực bộ nhớ/CPU **trước khi** code kịp tạo kết quả; cần validate giới hạn cost đáng tin cậy **trước `verify`**, đặt quota/concurrency và quản lý trusted storage.
+This example **lacks** a full `m/t/p` parameter-bounding parser, resource error handling, database persistence, rate limiting, MFA, or sessions; therefore **do not copy it directly into production login**. A stored hash with huge metadata can cause memory/CPU pressure **before** code produces a result; validate trusted cost bounds **before `verify`**, enforce quotas/concurrency, and protect trusted storage.
 
-**Ý nghĩa API:**
+**API semantics:**
 
-- `PasswordHasher.verify(stored, candidate)`: đọc salt và tham số của **stored** rồi kiểm chứng; sai mật khẩu có thể phát `VerifyMismatchError`.
-- `InvalidHashError` và `VerificationError`: vấn đề định dạng/xác minh, khác với mismatch thông thường; cần xử lý như `ERROR`.
-- `check_needs_rehash(stored)`: chỉ dùng **sau khi verify thành công** để đánh giá chênh lệch policy.
-- `hash(candidate)`: tạo verifier với salt mới; **không** dùng hàm này để so trực tiếp hai chuỗi hash.
+- `PasswordHasher.verify(stored, candidate)`: reads salt and parameters from **stored** and verifies; wrong passwords may raise `VerifyMismatchError`.
+- `InvalidHashError` and `VerificationError`: format/verification issues distinct from normal mismatch; handle as `ERROR`.
+- `check_needs_rehash(stored)`: call **only after verification succeeds** to assess policy differences.
+- `hash(candidate)`: creates a verifier with a fresh salt; **never** use this function to directly compare two hash strings.
 
-### 5.2. Kiểm thử nhanh bằng dữ liệu giả
+### 5.2. Quick test using synthetic data
 
 ```python
-# Chỉ dùng chuỗi giả trong môi trường học tập.
+# Use synthetic strings only in learning environments.
 encoded = create_new_argon2id_hash("DEMO_password_for_unit_test_only")
 
 assert encoded.startswith("$argon2id$")
@@ -257,22 +257,22 @@ assert verify_argon2id(
 ).status == Status.ERROR
 ```
 
-Không in `encoded`, password hoặc kết quả có chứa dữ liệu tài khoản thật vào console/CI logs. KDF là công việc tốn tài nguyên; cần giới hạn số bài test chạy song song nếu máy CI nhỏ.
+Never print `encoded`, passwords, or real account test results to console/CI logs. KDFs are resource-intensive; limit parallel test execution on small CI runners.
 
-### 5.3. Vì sao một lần verify thành công không nên rehash bằng `UPDATE` mù?
+### 5.3. Why shouldn't a successful verify rehash with a blind `UPDATE`?
 
-Giả sử request A verify mật khẩu cũ rồi chuẩn bị rehash. Trong lúc đó request B hoàn tất **đổi mật khẩu** và lưu verifier mới. Nếu A ghi đè bằng `UPDATE users SET password_hash=...` không có điều kiện, A có thể **phục hồi mật khẩu cũ**, vi phạm quyền đổi mật khẩu của B.
+Suppose request A verifies the old password and prepares to rehash. Meanwhile, request B completes a **password change** and saves a new verifier. If A runs an unconditional `UPDATE users SET password_hash=...`, A could **restore the old password**, violating B's password change.
 
-Do đó, chỉ ghi rehash nếu bản ghi **chưa bị thay đổi** từ lúc verify, qua version/CAS hoặc điều kiện verifier phù hợp. Thất bại CAS không chứng minh login thất bại; nó báo dữ liệu đã thay đổi và cần xem lại policy/session ở tầng trên.
+Therefore, write a rehash only if the record **has not changed** since verification, using versioning/CAS or an appropriate verifier condition. A CAS failure does not mean login failed; it indicates the data changed and upper layers must re-evaluate policy/session state.
 
-## 6. bcrypt: `checkpw` và khác biệt legacy 72 byte
+## 6. bcrypt: `checkpw` and legacy 72-byte differences
 
-bcrypt có format thường bắt đầu bằng `$2a$`, `$2b$` hoặc biến thể được thư viện hỗ trợ, kèm **cost và salt**. Trong Python, một thư viện phổ biến cung cấp `bcrypt.hashpw` và `bcrypt.checkpw`:
+bcrypt uses a format typically starting with `$2a$`, `$2b$`, or another library-supported variant, carrying **cost and salt**. In Python, a common library provides `bcrypt.hashpw` and `bcrypt.checkpw`:
 
 ```python
 import bcrypt
 
-# Chỉ là dữ liệu học tập, không dùng password người thật.
+# Learning data only; do not use real user passwords.
 candidate = "example-demo-password".encode("utf-8")
 stored_bcrypt = bcrypt.hashpw(candidate, bcrypt.gensalt(rounds=12))
 
@@ -280,35 +280,35 @@ assert bcrypt.checkpw(candidate, stored_bcrypt) is True
 assert bcrypt.checkpw(b"wrong-example", stored_bcrypt) is False
 ```
 
-**Điểm cần kiểm tra trong triển khai thật:**
+**Checks required in real deployments:**
 
-1. `candidate` cần được encode thành **bytes đúng quy tắc lúc tạo hash**; không tự `strip()`, lowercase hoặc đổi Unicode normalization.
-2. Không gọi `gensalt()` rồi `hashpw(candidate, new_salt)` để so với stored hash; `checkpw` đã dùng metadata trong verifier cũ.
-3. Bcrypt lịch sử có hành vi liên quan **72 byte đầu vào**: nhiều phiên bản từng chỉ xét 72 byte, trong khi một số phiên bản mới **từ chối** input quá dài bằng exception. Phải **xác định phiên bản và format legacy** trước khi đổi thư viện.
-4. Nếu gặp input dài/format hỏng, không suy ra mismatch và không tự cắt input ở lớp login mới để “tạo tương thích” khi chưa có kế hoạch.
-5. Giới hạn cost và số lượt verify; không tin chuỗi bcrypt do client gửi.
-6. Nếu cost của verifier cũ không còn phù hợp, chỉ di trú sau khi **checkpw đã khớp** và đã qua các kiểm soát liên quan.
+1. `candidate` must be encoded to **bytes using the exact rule from hash creation**; never arbitrarily `strip()`, lowercase, or change Unicode normalization.
+2. Never call `gensalt()` then `hashpw(candidate, new_salt)` to compare against a stored hash; `checkpw` already reads metadata from the old verifier.
+3. Historically, bcrypt has **72-byte input** behavior: many older versions examined only the first 72 bytes, whereas some newer versions **reject** overlong inputs with an exception. **Identify the version and legacy format** before upgrading libraries.
+4. On overlong inputs or corrupt formats, do not infer a mismatch and do not silently truncate input in the new login layer to "maintain compatibility" without a plan.
+5. Bound costs and verification rates; never trust client-supplied bcrypt strings.
+6. If an old verifier's cost is outdated, migrate only after **`checkpw` matches** and relevant checks pass.
 
-**Bcrypt không nhất thiết là lựa chọn tốt nhất cho hệ thống mới** khi Argon2id đáp ứng hạ tầng/policy, nhưng nhiều hệ thống phải duy trì tương thích bcrypt an toàn trong giai đoạn nâng cấp. Đừng bỏ tài khoản legacy chỉ vì thư viện mới chọn thuật toán khác.
+**bcrypt is not necessarily the best choice for new systems** when Argon2id fits infrastructure and policy, yet many systems must safely preserve bcrypt compatibility during upgrades. Never abandon legacy accounts just because a newer library selects a different algorithm.
 
-## 7. scrypt và PBKDF2: verifier API thường cần tự lưu metadata
+## 7. scrypt and PBKDF2: verifier APIs often require storing metadata manually
 
-Khác với Argon2id PHC string hoặc bcrypt modular crypt, một số API mức thấp của **scrypt** và **PBKDF2-HMAC** trả **derived key bytes** mà không tự tạo một string lưu trữ đầy đủ. Ứng dụng cần thống nhất và **version hóa định dạng record**: tên thuật toán, salt, tham số cost và derived key, cùng cách encode.
+Unlike Argon2id PHC strings or bcrypt modular crypt strings, some low-level **scrypt** and **PBKDF2-HMAC** APIs return **derived key bytes** without producing a complete storage string. The application must standardize and **version the record format**: algorithm name, salt, cost parameters, derived key, and encoding method.
 
-### 7.1. Thiết kế encoded verifier
+### 7.1. Designing an encoded verifier
 
-Ví dụ format **riêng của bài học**, không phải chuẩn chung:
+Lesson-specific **illustrative** formats, not universal standards:
 
 ```text
 pbkdf2_sha256$<iterations>$<salt_base64>$<derived_key_base64>
 scrypt$<N>$<r>$<p>$<salt_base64>$<derived_key_base64>
 ```
 
-Một hệ thống production có thể dùng PHC string cho scrypt hoặc một format chuẩn của framework. **Không trộn format tùy tiện** và không đoán thuật toán chỉ từ số ký tự. Nếu dùng format tự định nghĩa, parser cần kiểm thử kỹ, giới hạn tài nguyên, versioning và hướng di trú.
+A production system may use a PHC string for scrypt or a framework-standard format. **Do not mix formats arbitrarily** and do not guess the algorithm from character count alone. If using a custom format, thoroughly test the parser, bound resources, version the schema, and define a migration path.
 
-### 7.2. Python: xác minh một verifier PBKDF2-HMAC-SHA-256
+### 7.2. Python: verifying a PBKDF2-HMAC-SHA-256 verifier
 
-Ví dụ này trình bày phép verify theo **iterations và salt được lưu**. Khoảng iterations dưới đây là **giới hạn parser minh họa**, không phải đề xuất số vòng PBKDF2 cho hệ thống production hiện hành. Work factor phải theo chuẩn/policy được duyệt và benchmark của môi trường.
+This example demonstrates verification using **stored iterations and salt**. The iteration range below is an **illustrative parser bound**, not a recommended PBKDF2 iteration count for current production systems. Work factors must follow approved standards/policies and environment benchmarks.
 
 ```python
 import base64
@@ -340,7 +340,7 @@ def verify_legacy_pbkdf2_sha256(
         raise InvalidVerifier("iterations_too_large")
 
     iterations = int(iterations_str)
-    # ĐÂY LÀ ví dụ resource bounds. Số vòng production tùy policy.
+    # THIS IS an illustrative resource bound. Production iterations depend on policy.
     if not 100_000 <= iterations <= 2_000_000:
         raise InvalidVerifier("iterations_out_of_bounds")
 
@@ -362,11 +362,11 @@ def verify_legacy_pbkdf2_sha256(
     return hmac.compare_digest(derived, expected)
 ```
 
-`hmac.compare_digest` tránh một số kiểu so sánh **dừng sớm theo byte** khi hai chuỗi bytes có cùng độ dài. Nó không làm **toàn bộ endpoint** constant-time, vì parsing, DB lookup, KDF cost, account state và network vẫn có thể khác. Nếu format bất hợp lệ, raise lỗi nội bộ thay vì trả `False` rồi xem như mật khẩu sai.
+`hmac.compare_digest` avoids certain **byte-wise early-exit** comparisons when comparing two byte strings of equal length. It does not make the **entire endpoint** constant-time, because parsing, DB lookups, KDF costs, account states, and networking can still vary. On invalid formats, raise an internal error rather than returning `False` and treating it as a wrong password.
 
-**Lưu ý phiên bản:** có những bản PBKDF2 cũ dùng PRF/dklen khác, iteration count thấp hoặc encoding legacy. Không tự sửa `pbkdf2_sha256` của bản ghi cũ sang format mới mà không xác minh tương thích và có kế hoạch di trú.
+**Versioning note:** older PBKDF2 records may use different PRFs/dklens, lower iteration counts, or legacy encodings. Do not rewrite `pbkdf2_sha256` on old records to a new format without verifying compatibility and having a migration plan.
 
-### 7.3. Python: kiểm tra scrypt bằng metadata tin cậy
+### 7.3. Python: verifying scrypt using trusted metadata
 
 ```python
 import hashlib
@@ -382,8 +382,8 @@ def verify_scrypt_record(
     r: int,
     p: int,
 ) -> bool:
-    # API minh họa. Chỉ truyền metadata đã parse từ storage đáng tin
-    # và được validate theo policy/version. Không nhận từ client.
+    # Illustrative API. Only pass metadata parsed from trusted storage
+    # and validated per policy/version. Never accept from client.
     if not isinstance(candidate, str) or len(candidate.encode("utf-8")) > 4096:
         raise ValueError("invalid_candidate")
     if not isinstance(salt, bytes) or not 16 <= len(salt) <= 64:
@@ -395,8 +395,8 @@ def verify_scrypt_record(
     if type(r) is not int or type(p) is not int or r < 1 or p < 1:
         raise ValueError("invalid_r_or_p")
 
-    # Ngưỡng chỉ minh họa; phải có policy/limits chính xác trong
-    # hệ thống thật và kiểm soát chi phí n*r*p.
+    # Thresholds are illustrative only; production requires exact policy/limits
+    # and bounds on n*r*p cost.
     if n > (1 << 16) or r > 8 or p > 2:
         raise ValueError("unapproved_resource_cost")
 
@@ -412,17 +412,17 @@ def verify_scrypt_record(
     return hmac.compare_digest(derived, expected_key)
 ```
 
-Đây là ví dụ dùng API thấp để minh họa **không được bỏ metadata và resource bounds**; giá trị `N/r/p`, `maxmem` và độ dài derived key phải được chọn/đánh giá theo policy và backend crypto thực tế. Một số backend/OpenSSL có giới hạn scrypt riêng, có thể raise `ValueError` hoặc lỗi tài nguyên nếu tham số không được hỗ trợ. Đừng chuyển mọi lỗi đó thành “mật khẩu sai” và đừng hạ cost âm thầm để thử lại.
+This example uses a low-level API to emphasize **never omitting metadata and resource bounds**; `N/r/p`, `maxmem`, and derived-key length must be chosen and evaluated according to policy and the actual crypto backend. Some OpenSSL/backends impose their own scrypt limits and may raise `ValueError` or resource errors for unsupported parameters. Do not turn all such errors into "wrong password" and never silently reduce cost to retry.
 
-### 7.4. Không chọn tham số mới để verify hash cũ
+### 7.4. Never verify old hashes using new parameters
 
-Một verifier PBKDF2 lưu `iterations=310000` không thể được verify bằng cách chạy `600000` rồi so với digest cũ. Cũng vậy, một bản scrypt lưu `N=16384` không thể verify với `N=65536` rồi coi mismatch là sai mật khẩu.
+A PBKDF2 verifier storing `iterations=310000` cannot be verified by running `600000` and comparing against the old digest. Similarly, a scrypt record storing `N=16384` cannot be verified with `N=65536` and have the mismatch treated as a wrong password.
 
-**Xác minh:** dùng đúng tham số cũ đã lưu. **Nâng cấp:** sau khi đã match, tạo một verifier mới bằng tham số được duyệt và salt mới, update có điều kiện.
+**Verification:** use the exact stored legacy parameters. **Upgrade:** after a match, create a new verifier using approved parameters and a fresh salt, then conditionally update.
 
-## 8. Registry nhiều thuật toán: dispatch từ dữ liệu server
+## 8. Multi-algorithm registry: dispatching from server data
 
-Một ứng dụng tồn tại lâu có thể có tài khoản dùng Argon2id, bcrypt, PBKDF2-HMAC-SHA-256 và scrypt. Thay vì thử bừa tất cả verifier, hãy dùng **format/version đã được xác định** để chọn đúng adapter.
+A long-lived application may hold accounts using Argon2id, bcrypt, PBKDF2-HMAC-SHA-256, and scrypt. Instead of blindly trying every verifier, use a **verified format/version** to select the right adapter.
 
 ```text
 password_verifier_service.verify(candidate, record)
@@ -442,38 +442,38 @@ password_verifier_service.verify(candidate, record)
     +--> if MATCH and policy differs: needs_rehash
 ```
 
-**Không nhận `algorithm=md5` từ HTTP request** để chọn verify branch. Algorithm được quyết định từ verifier mà server quản lý, qua một registry có version và policy. Những thuật toán không hỗ trợ cần được đưa vào **quy trình di trú/recovery**, không tự bật các hàm hash nhanh.
+**Never accept `algorithm=md5` from an HTTP request** to pick a verification branch. The algorithm is determined by the server-managed verifier via a versioned, policy-driven registry. Unsupported algorithms must enter a **controlled migration/recovery workflow**, never silently fall back to fast hashes.
 
-### 8.1. Self-describing format và giới hạn parser
+### 8.1. Self-describing formats and parser bounds
 
-Một định dạng verifier tốt nên có:
+A good verifier format should include:
 
-- Tên thuật toán/variant (ví dụ **Argon2id**, không chỉ “Argon2” mơ hồ).
-- Phiên bản format và phiên bản thuật toán nếu cần.
-- Salt riêng, digest/derived key, encoding rõ ràng.
-- **Work factor**: Argon2id `m/t/p`; bcrypt cost; scrypt `N/r/p`; PBKDF2 PRF và iterations.
-- Policy/version của ứng dụng khi cần quản lý migration.
-- Ràng buộc kích thước, charset, các trường tùy chọn và **giới hạn tham số chi phí trước khi gọi KDF**.
+- Algorithm/variant name (e.g., **Argon2id**, not an ambiguous "Argon2").
+- Format version and algorithm version where needed.
+- Unique salt, digest/derived key, and explicit encoding.
+- **Work factor:** Argon2id `m/t/p`; bcrypt cost; scrypt `N/r/p`; PBKDF2 PRF and iterations.
+- Application policy/version when migration management is required.
+- Size constraints, charset rules, optional fields, and **cost parameter bounds before invoking the KDF**.
 
-Không tự đoán xem một chuỗi Base64 ngắn là PBKDF2 hay một chuỗi hex là SHA-256 chỉ dựa trên độ dài. Khác định dạng cần metadata rõ hoặc mapping legacy đã được xác minh bằng dữ liệu thử nghiệm.
+Do not guess whether a short Base64 string is PBKDF2 or a hex string is SHA-256 from length alone. Different formats need explicit metadata or legacy mappings verified with test data.
 
-### 8.2. Tránh hash-format injection và resource exhaustion
+### 8.2. Preventing hash-format injection and resource exhaustion
 
-Nếu user có thể ghi đè cột verifier, một chuỗi do đối phương tạo có thể đặt `m` rất lớn hoặc cost bất thường. Một request login có thể làm service cấp lượng RAM/CPU lớn và trở thành điểm DoS.
+If a user can overwrite the verifier column, an attacker-crafted string could set an enormous `m` or abnormal cost. A single login request could force the service to allocate massive RAM/CPU and become a DoS vector.
 
-Để phòng vệ:
+Defenses:
 
-1. Chặn **input có format/algorithm ngoài allowlist** trước khi gọi thư viện.
-2. Giới hạn độ dài và giá trị cost từ storage, cả minimum và maximum theo chính sách migration.
-3. Giới hạn số KDF đồng thời, tổng ngân sách memory, queue depth và timeout request.
-4. Tách lý do `invalid_verifier` khỏi `mismatch` trong audit nội bộ.
-5. Không gửi raw verifier hoặc mật khẩu ra telemetry khi trình parse gặp lỗi.
+1. Block **inputs with formats/algorithms outside the allowlist** before calling the library.
+2. Bound lengths and cost values from storage—both minimum and maximum per migration policy.
+3. Limit concurrent KDFs, total memory budget, queue depth, and request timeouts.
+4. Separate `invalid_verifier` from `mismatch` in internal audits.
+5. Never send raw verifiers or passwords to telemetry on parser errors.
 
-Những giới hạn này **không tự làm DB trusted**: vẫn cần phân quyền ghi, kiểm soát migrations, bảo vệ backup và quy trình response khi DB bị lộ.
+These bounds **do not by themselves make the DB trusted**: write access controls, migration controls, backup protection, and DB compromise response procedures are still required.
 
-## 9. HTTP API đăng nhập: contract công khai không phải verifier API
+## 9. Login HTTP API: public contract vs. verifier API
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ```http
 POST /v1/auth/login HTTP/1.1
@@ -485,20 +485,20 @@ Content-Type: application/json
 }
 ```
 
-Giá trị trong `password` là **placeholder**, không phải mẫu mật khẩu thực. Request gửi qua **HTTPS**, không đưa mật khẩu vào GET/query string, URL fragment, application log hoặc HTTP trace có quyền xem rộng.
+The `password` value is a **placeholder**, not a real password sample. Send requests over **HTTPS**, and never place passwords in GET/query strings, URL fragments, application logs, or broadly readable HTTP traces.
 
-### 9.1. Response nên trả trạng thái nào?
+### 9.1. What statuses should the response return?
 
-| Kết quả | Ví dụ xử lý công khai | Nội bộ có thể biết |
+| Outcome | Example public handling | What internal systems may know |
 | --- | --- | --- |
-| Sai identifier hoặc sai mật khẩu | **Cùng thông điệp chung** như “Thông tin đăng nhập không hợp lệ” | Account existence, KDF mismatch, policy reason được phân quyền |
-| Vượt giới hạn thử/tài nguyên | `429 Too Many Requests` hoặc throttle theo policy | Rate rule, risk bucket, retry window |
-| Cần MFA | Chuyển sang bước MFA theo luồng đã được chứng minh quyền | Which factors, step-up policy |
-| Xác minh mật khẩu đúng và hoàn tất MFA/policy | Tạo session; response auth thành công | Session ID/claims theo quyền |
-| Hash hỏng, KMS/DB lỗi | Thông báo lỗi tạm thời an toàn theo policy | `verifier_error`, provider/KMS category |
-| Tài khoản không được đăng nhập theo policy | Không tiết lộ trạng thái không được phép | Lock state/ban/risk, dùng cho operator được cấp quyền |
+| Unknown identifier or wrong password | **Same generic message**, such as "Invalid login credentials" | Account existence, KDF mismatch, authorized policy reason |
+| Exceeded attempt/resource limits | `429 Too Many Requests` or policy-based throttling | Rate rule, risk bucket, retry window |
+| MFA required | Transition to MFA step under an authorized flow | Required factors, step-up policy |
+| Valid password and MFA/policy passed | Create session; successful auth response | Session ID/claims per authorization |
+| Corrupt hash, KMS/DB failure | Policy-safe temporary error message | `verifier_error`, provider/KMS category |
+| Account disallowed from login per policy | Do not disclose unauthorized account states | Lock state/ban/risk, for authorized operators |
 
-Một API không nên trả:
+An API must never return:
 
 ```json
 {
@@ -510,34 +510,34 @@ Một API không nên trả:
 }
 ```
 
-Đây là **ví dụ phản diện**, không phải schema được đề xuất. Mọi chi tiết trên có thể tiết lộ trạng thái account, dữ liệu verifier hoặc nội bộ bảo mật. Đầu ra **`needs_rehash` chỉ dành cho backend**, không phải client.
+This is an **anti-example**, not a recommended schema. Every detail above exposes account state, verifier data, or security internals. **`needs_rehash` output belongs strictly to the backend**, never the client.
 
-### 9.2. Phòng account enumeration
+### 9.2. Preventing account enumeration
 
-Nếu endpoint trả “Email không tồn tại” cho một trường hợp và “Sai mật khẩu” cho trường hợp còn lại, kẻ xấu có thể dùng login như dịch vụ tra cứu tài khoản.
+If an endpoint returns "Email does not exist" in one case and "Wrong password" in the other, attackers can abuse login as an account-lookup oracle.
 
-Giảm khả năng enumeration:
+Mitigating enumeration:
 
-- Dùng **thông điệp chung**, status code và cấu trúc response được thiết kế nhất quán.
-- Không khác biệt không cần thiết về challenge, lockout, MFA prompt, password reset hint theo **sự tồn tại tài khoản** khi chủ thể chưa được xác minh.
-- Không bỏ qua hoàn toàn công việc KDF cho account không tồn tại nếu điều đó tạo timing oracle dễ khai thác; có thể dùng **dummy verifier hợp lệ** với tham số/cost được kiểm soát.
-- Giới hạn request ngay cả khi identifier không tồn tại; tránh attacker dùng dummy KDF để đốt CPU/RAM.
-- Đo latency trong điều kiện tương tự; **không hứa toàn endpoint constant-time tuyệt đối**, vì DB, OS scheduling, network và cache thay đổi.
+- Use a consistent **generic message**, status code, and response structure.
+- Avoid unnecessary differences in challenges, lockouts, MFA prompts, or password-reset hints based on **account existence** while the subject is unauthenticated.
+- Do not skip KDF work entirely for nonexistent accounts if that creates an exploitable timing oracle; consider a **valid dummy verifier** with bounded parameters/cost.
+- Rate-limit requests even when the identifier does not exist, preventing attackers from abusing dummy KDFs to burn CPU/RAM.
+- Measure latency under realistic conditions; **never promise absolute constant-time across the entire endpoint**, because DB, OS scheduling, network, and caches vary.
 
-### 9.3. Bảo vệ không gian người dùng thật
+### 9.3. Protecting real users' availability
 
-Nếu attacker có thể cố ý nhập sai liên tục cho một tài khoản, việc **khóa cứng tài khoản chỉ vì số lần sai** có thể trở thành DoS nhắm vào nạn nhân. Ưu tiên chính sách cân bằng: rate limit nhiều chiều, risk-based challenge, bảo vệ KDF pool, tín hiệu bất thường và MFA/passkeys.
+If an attacker can intentionally submit repeated wrong guesses for a target account, **hard-locking accounts purely by failed-attempt count** becomes a targeted DoS against victims. Prefer balanced controls: multi-dimensional rate limiting, risk-based challenges, KDF pool protection, anomaly signals, and MFA/passkeys.
 
-MFA không được bỏ qua chỉ vì password KDF trả `MATCH`. Một yếu tố đã xác minh không tự động hoàn tất flow login nếu account yêu cầu các yếu tố khác.
+MFA must never be skipped merely because the password KDF returned `MATCH`. One verified factor does not complete the login flow if the account requires additional factors.
 
-## 10. Constant-time: lớp so sánh nào cần và giới hạn ở đâu?
+## 10. Constant-time: where comparison matters and where its limits lie
 
-### 10.1. Không tự viết loop so mật khẩu
+### 10.1. Do not write custom password comparison loops
 
-Một thuật toán tự viết có thể thoát ngay tại ký tự đầu không khớp:
+A hand-written comparison can exit on the first mismatched byte:
 
 ```python
-# KHÔNG dùng để xác minh bí mật:
+# DO NOT use to verify secrets:
 def unsafe_equal(a: bytes, b: bytes) -> bool:
     if len(a) != len(b):
         return False
@@ -547,26 +547,26 @@ def unsafe_equal(a: bytes, b: bytes) -> bool:
     return True
 ```
 
-Thời gian thực hiện có thể phụ thuộc vào vị trí ký tự sai; trong một số threat model, đối phương đoán được thông tin về tiền tố đúng.
+Execution time can depend on the position of the first mismatched byte; in some threat models, adversaries can infer information about the valid prefix.
 
-### 10.2. Dùng primitive phù hợp
+### 10.2. Use appropriate primitives
 
-- Với **Argon2id** hoặc **bcrypt**, dùng API verify chính thức; không trích digest ra rồi tự so sánh byte bằng loop.
-- Với **PBKDF2/scrypt** khi tự dẫn xuất từ metadata, dùng `hmac.compare_digest` (Python) hoặc `crypto.timingSafeEqual` (Node.js) trên derived bytes có độ dài phù hợp.
-- Đừng tưởng gọi `compare_digest` sẽ khiến **parser, KDF cost, DB lookup và response latency** không phụ thuộc account. Nó bảo vệ một **phép so sánh ở mức bytes**, không bảo đảm cả hệ thống constant-time.
-- Không cung cấp debug endpoint trả vị trí byte đầu tiên sai, digest trung gian hoặc các tham số bí mật.
+- For **Argon2id** or **bcrypt**, use the official verification API; do not extract the digest and compare bytes with a custom loop.
+- For **PBKDF2/scrypt** when deriving manually from metadata, use `hmac.compare_digest` (Python) or `crypto.timingSafeEqual` (Node.js) on derived byte arrays of matching length.
+- Do not assume calling `compare_digest` makes **parsing, KDF cost, DB lookup, and response latency** account-independent. It protects a **byte-level comparison**, not constant-time behavior across the entire system.
+- Never expose debug endpoints returning the first differing byte offset, intermediate digests, or secret parameters.
 
-### 10.3. Khác biệt thời gian do `verify` thành công và thất bại
+### 10.3. Timing differences between successful and failed `verify`
 
-Nếu match thì ứng dụng cần kiểm tra rehash, MFA, session; nếu mismatch thì dừng. Đó là **khác biệt logic hợp lệ** có thể ảnh hưởng timing, không có nghĩa buộc mọi flow thành công/thất bại phải bằng thời gian. Mục tiêu thiết kế là **không tiết lộ bí mật không được phép biết**, đặc biệt là sự tồn tại tài khoản và nội dung mật khẩu. Có thể tối thiểu hóa sự khác biệt rõ rệt trong login failure paths mà không hứa bảo đảm thời gian tuyệt đối.
+On a match, the application evaluates rehash, MFA, and sessions; on a mismatch, it stops. That is a **legitimate logic difference** that can affect timing, and does not imply every success/failure flow must take identical time. The design goal is to **avoid leaking unauthorized secrets**, especially account existence and password contents. Minimize obvious differences along failure paths without claiming absolute timing guarantees.
 
-Ngụy trang bằng `sleep(0.2)` hay jitter ngẫu nhiên **không thay thế** việc dùng verify chuẩn và contract công khai phù hợp.
+Masking with `sleep(0.2)` or random jitter **is no substitute** for standard verification APIs and an appropriate public contract.
 
-## 11. Rehash-on-login và migration có điều kiện
+## 11. Rehash-on-login and conditional migration
 
-Một chiến lược nâng cấp password storage là **rehash khi người dùng đăng nhập hợp lệ**. Vì ứng dụng chỉ thấy mật khẩu rõ trong lần đăng nhập/đổi/reset, đây là thời điểm có thể tạo verifier mới mà không cần lưu mật khẩu rõ.
+A common strategy for upgrading password storage is **rehashing when a user logs in validly**. Because the application sees plaintext only during login, password change, or reset, login is an opportunity to generate a new verifier without storing plaintext.
 
-### 11.1. Chuỗi hành động an toàn
+### 11.1. Safe sequence of actions
 
 ```mermaid
 sequenceDiagram
@@ -574,30 +574,30 @@ sequenceDiagram
     participant S as Auth Service
     participant DB as Database
     C->>S: Login identifier + candidate (HTTPS)
-    S->>DB: Đọc verifier + credential_version
+    S->>DB: Read verifier + credential_version
     DB-->>S: Stored verifier, version=12
     Note over S: Rate limit + parse/bound KDF params
-    Note over S: Verify bằng thuật toán đã lưu
-    alt Mismatch hoặc error
-        S-->>C: Lỗi chung / xử lý lỗi an toàn
+    Note over S: Verify using stored algorithm
+    alt Mismatch or error
+        S-->>C: Generic error / safe error handling
     else Match
-        Note over S: Đánh giá cần rehash
-        opt Cần rehash
-            Note over S: Tạo verifier mới từ candidate, salt mới
-            S->>DB: CAS chỉ nếu credential_version=12
-            DB-->>S: Updated hoặc conflict
+        Note over S: Check if rehash needed
+        opt Needs rehash
+            Note over S: Create new verifier from candidate, fresh salt
+            S->>DB: CAS only if credential_version=12
+            DB-->>S: Updated or conflict
         end
-        Note over S: Kiểm tra MFA, policy và cấp session
-        S-->>C: Thành công chỉ khi các bước auth hoàn tất
+        Note over S: Check MFA, policy, and issue session
+        S-->>C: Succeed only after all auth steps complete
     end
 ```
 
-**Rehash không phải cách chứng minh login thành công**; đó là một thay đổi lưu trữ sau khi password đã được chứng minh đúng. Nếu CAS thất bại vì mật khẩu đã đổi đồng thời, không được ghi đè verifier mới bằng verifier từ mật khẩu cũ. Tầng auth cần đánh giá việc account/credential vừa thay đổi và chính sách có cho cấp session hay không.
+**Rehashing is not proof that login succeeded**; it is a storage update performed after the password is proven valid. If CAS fails because the password changed concurrently, never overwrite the newer verifier with one derived from the old password. The auth layer must check whether the account/credential just changed and whether policy allows issuing a session.
 
-### 11.2. Ví dụ cập nhật có điều kiện
+### 11.2. Conditional update example
 
 ```text
-PSEUDOCODE — transaction logic, không phải SQL copy-paste:
+PSEUDOCODE — transaction logic, not copy-paste SQL:
 
 snapshot = load(user_id)
 result   = verify_password(candidate, snapshot.verifier)
@@ -613,215 +613,215 @@ if result.needs_rehash:
               WHERE id=user_id
                 AND credential_version=snapshot.credential_version
     if updated == 0:
-        # Người khác có thể đã đổi/reset password.
-        # Không ghi đè. Re-evaluate login/session policy.
+        # Another request may have changed/reset the password.
+        # Do not overwrite. Re-evaluate login/session policy.
         recheck_credential_state_if_required()
 
-# Chỉ hoàn tất auth sau khi MFA/policy/session đã thành công.
+# Complete auth only after MFA/policy/session checks succeed.
 ```
 
-Đừng giữ **DB lock dài** trong khi chạy Argon2id hoặc PBKDF2 iterations lớn nếu có thể dùng optimistic concurrency. Cũng đừng retry vô hạn rehash khi có xung đột — điều đó có thể làm cạn KDF pool.
+Do not hold **long DB locks** while running Argon2id or high-iteration PBKDF2 when optimistic concurrency can be used. Also do not infinitely retry rehashing on conflict—that can exhaust the KDF pool.
 
-### 11.3. Một số câu hỏi migration cần được trả lời trước
+### 11.3. Migration questions to answer upfront
 
-- Verifier cũ có **bao nhiêu thuật toán và version**? Có format nào không còn thư viện verify an toàn?
-- Bcrypt legacy có xử lý input **trên 72 byte** như thế nào? Lớp tiền xử lý UTF-8/Unicode có đổi không?
-- Có **pepper** hoặc khóa HMAC được dùng trong hash flow không? Key version và vị trí lưu có hỗ trợ migration không?
-- Có điều kiện **rate limit/KDF cost** để chạy thêm một lượt hash mới trong login không?
-- Có quy tắc **CAS** để tránh ghi đè credential vừa đổi/reset không?
-- Với account không đăng nhập lâu, có quy trình **reset/migration có kiểm soát** thay vì giữ legacy yếu mãi không?
+- How many **algorithms and versions** exist among legacy verifiers? Are any formats lacking a safe verification library?
+- How did legacy bcrypt handle inputs **over 72 bytes**? Did UTF-8/Unicode preprocessing change?
+- Was a **pepper** or HMAC key used in the hashing flow? Do key versions and storage support migration?
+- Do **rate limits and KDF cost budgets** allow running an extra hash creation during login?
+- Are **CAS** rules in place to prevent overwriting concurrent password changes or resets?
+- For accounts that rarely log in, is there a **controlled reset/migration process** instead of keeping weak legacy records indefinitely?
 
-Không cho phép thuật toán cũ yếu hơn trở thành fallback công khai khi xác minh ở hệ thống mới gặp lỗi.
+Never allow weaker legacy algorithms to become a public fallback when verification under the new system fails.
 
-## 12. Pepper, KMS và API xác minh
+## 12. Pepper, KMS, and verification APIs
 
-Pepper là secret bổ sung **khác salt**. Salt thường lưu trong verifier và công khai theo thiết kế; pepper phải được giữ trong secret manager/KMS/HSM với vòng đời/rotation riêng.
+Pepper is an additional secret **distinct from salt**. Salts are normally stored inside the verifier and public by design; peppers must reside in a secret manager/KMS/HSM with an independent lifecycle and rotation schedule.
 
-Một số thiết kế sử dụng **HMAC sau KDF**, số khác sử dụng một bước pre-hash hoặc cấu trúc riêng. Vì vậy adapter phải hiểu **đúng thứ tự phép toán** đã dùng khi tạo verifier; không thể tùy tiện thêm `HMAC(pepper, password)` vào một dữ liệu lịch sử mà vẫn verify được.
+Some designs apply **HMAC after the KDF**, while others use a pre-hash step or custom construction. Therefore, the verification adapter must know **the exact order of operations** used when creating the verifier; you cannot arbitrarily insert `HMAC(pepper, password)` into historical records and expect them to verify.
 
-| Tình huống | API / workflow đúng |
+| Situation | Correct API / workflow |
 | --- | --- |
-| Hệ thống chỉ dùng KDF + salt | Verify bằng thuật toán/param đã lưu |
-| Hệ thống thêm pepper có version | Lấy **đúng key version** theo policy, xử lý trong dịch vụ đáng tin cậy và so theo scheme được ghi nhận |
-| KMS tạm không sẵn sàng | `ERROR/UNAVAILABLE`, không coi là `MISMATCH` hoặc bypass pepper |
-| Cần xoay pepper | Có kế hoạch versioning, rehash-on-verify hoặc reset; không đổi config rồi bỏ key cũ ngay |
-| Pepper nghi bị lộ | Điều tra phạm vi và rotate/recovery theo runbook; không khẳng định tăng cost KDF giải quyết mọi rủi ro |
+| System uses KDF + salt only | Verify with stored algorithm and parameters |
+| System adds versioned pepper | Fetch **exact key version** per policy, process in trusted service, compare per documented scheme |
+| KMS temporarily unavailable | `ERROR/UNAVAILABLE`; never treat as `MISMATCH` or bypass pepper |
+| Pepper rotation needed | Plan versioning, rehash-on-verify, or reset; never change config and immediately drop old keys |
+| Pepper suspected compromised | Investigate scope and rotate/recover per runbook; never claim raising KDF cost solves everything |
 
-Không đưa pepper, key ID bí mật, request KMS có plaintext, password, hash intermediates hoặc raw exception vào log. KMS có thể giữ key không xuất sang RAM của app nếu API thực hiện phép toán trong KMS, nhưng **có những scheme không hỗ trợ trực tiếp**; đánh giá thật thay vì mặc định mọi cách dùng KMS đều tương đương.
+Never put pepper, secret key IDs, plaintext KMS requests, passwords, intermediate hashes, or raw exceptions into logs. KMS can keep keys out of application RAM if the API performs cryptographic operations inside the KMS, though **some schemes do not support that directly**; evaluate carefully rather than assuming every KMS integration is equivalent.
 
-## 13. Logging, audit, metrics và quyền riêng tư
+## 13. Logging, auditing, metrics, and privacy
 
-Đội vận hành cần biết **tỷ lệ match/mismatch/error, KDF cost và độ trễ** để điều tra. Nhưng họ không cần mật khẩu, password hash hoặc token phiên.
+Operations teams need **match/mismatch/error rates, KDF costs, and latency** to investigate issues. They do not need passwords, password hashes, or session tokens.
 
-### 13.1. Event taxonomy khuyến nghị
+### 13.1. Recommended event taxonomy
 
-| Sự kiện nội bộ | Ý nghĩa | Trường nên có |
+| Internal event | Meaning | Recommended fields |
 | --- | --- | --- |
-| `auth.password.verify_completed` | KDF verify đã hoàn tất | Flow ID, outcome enum, algorithm family, latency bucket |
-| `auth.password.verifier_error` | Verifier hỏng/unsupported/cost invalid | Error class, format version, instance; không có raw hash |
-| `auth.password.rehash_needed` | Match nhưng policy lưu trữ cũ | Policy version, algorithm family, flow ID |
-| `auth.password.rehash_completed` | CAS update verifier thành công | Credential version mới, result ID |
-| `auth.password.rehash_conflict` | Verifier vừa thay đổi bởi luồng khác | Conflict category, không ghi candidate |
-| `auth.login.throttled` | Bị hạn chế trước KDF | Rate rule, risk bucket, flow ID |
-| `auth.mfa.verified` | Yếu tố bổ sung đã được xác minh | MFA outcome và policy ref đã giảm thiểu |
-| `auth.session.issued` | Phiên được cấp phát an toàn | Opaque session ref theo quyền; không có raw token |
+| `auth.password.verify_completed` | KDF verification finished | Flow ID, outcome enum, algorithm family, latency bucket |
+| `auth.password.verifier_error` | Corrupt/unsupported verifier or invalid cost | Error class, format version, instance; no raw hash |
+| `auth.password.rehash_needed` | Match, but storage policy is outdated | Policy version, algorithm family, flow ID |
+| `auth.password.rehash_completed` | CAS verifier update succeeded | New credential version, result ID |
+| `auth.password.rehash_conflict` | Verifier modified concurrently by another flow | Conflict category; never log candidate |
+| `auth.login.throttled` | Throttled prior to KDF | Rate rule, risk bucket, flow ID |
+| `auth.mfa.verified` | Additional factor verified | MFA outcome and minimized policy ref |
+| `auth.session.issued` | Session issued safely | Authorized opaque session ref; no raw token |
 
-**Không log:** mật khẩu rõ cũ/mới, Argon2id PHC string, bcrypt hash, PBKDF2/scrypt derived key, salt riêng nếu không cần, pepper, OTP, reset token, bearer token, cookie, raw request body, exception chứa mật khẩu hoặc full KDF inputs.
+**Never log:** old/new plaintext passwords, Argon2id PHC strings, bcrypt hashes, PBKDF2/scrypt derived keys, individual salts when unnecessary, peppers, OTPs, reset tokens, bearer tokens, cookies, raw request bodies, exceptions containing passwords, or full KDF inputs.
 
-### 13.2. Histogram thay vì nhãn chứa bí mật
+### 13.2. Histograms instead of secret-bearing labels
 
-Các metrics hữu ích:
+Useful metrics:
 
-- KDF verify **p50/p95/p99**, CPU, memory allocation, queue depth và limit rejection.
-- Tỷ lệ MATCH/MISMATCH/ERROR theo **nhóm thuật toán**, không theo password hoặc user ID trong label.
-- Rehash needed/completed/conflict; tỷ lệ migration khỏi legacy.
-- Throttle count, brute-force/credential-stuffing signals, số lần xác minh giả cho account không tồn tại.
+- KDF verify **p50/p95/p99**, CPU, memory allocation, queue depth, and limit rejections.
+- MATCH/MISMATCH/ERROR counts by **algorithm family**, never keyed by password or user ID in metric labels.
+- Rehash needed/completed/conflict counts; migration rate off legacy formats.
+- Throttle counts, brute-force/credential-stuffing signals, dummy verifications for nonexistent accounts.
 - Error breakdown: malformed format, unsupported algorithm, exceeded cost bounds, DB/KMS outage.
 
-Metric labels thường có **cardinality và quyền truy cập rộng**, nên không nhét `email`, `password`, `salt`, `hash`, `session_id`, `token` hoặc đầy đủ identifier vào label.
+Metric labels often have **high cardinality and broad read access**, so never put `email`, `password`, `salt`, `hash`, `session_id`, `token`, or full identifiers in labels.
 
-### 13.3. Chẩn đoán không cần xem password
+### 13.3. Diagnosing issues without inspecting passwords
 
-Nếu login chậm, dùng histogram KDF, queue, cost distribution, instance ID và correlation ID do server sinh. Nếu sai mismatch sau deploy, kiểm tra library version, Unicode contract và legacy format **trên dữ liệu giả**. Đừng bật debugger ở production rồi chụp `candidate_password` để tìm lỗi.
+If login is slow, inspect KDF histograms, queues, cost distributions, instance IDs, and server-generated correlation IDs. If mismatches spike after a deploy, inspect library versions, Unicode contracts, and legacy formats **using synthetic data**. Never attach a production debugger to capture `candidate_password` while troubleshooting.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Tạo hash mới bằng salt mới rồi so chuỗi với stored hash | Dùng `verify(stored, candidate)` để thư viện đọc salt/cost cũ |
-| Lưu SHA-1/SHA-256(password) trực tiếp vì nhanh | Lưu password verifier bằng Argon2id/bcrypt/scrypt/PBKDF2 có salt/cost được duyệt |
-| Khi verify lỗi format thì trả `False` như mismatch | Giữ trạng thái `ERROR` riêng cho audit và recovery |
-| Chọn thuật toán từ `algorithm` trong HTTP request | Dispatch từ **stored record** server quản lý và allowlist |
-| Tự set cost mới khi verify dữ liệu cũ | Xác minh bằng tham số cũ; rehash mới sau MATCH |
-| Tin `HTTP 200` của endpoint auth là đủ để tạo session | Xác minh mọi điều kiện auth/MFA/policy và session commit |
-| Trả `account_exists`, `needs_rehash` ra client | Dùng response công khai trung tính; chi tiết chỉ ở backend |
-| Dùng vòng `for` thoát sớm để so PBKDF2 derived key | Dùng `hmac.compare_digest` với bytes hợp lệ cùng độ dài |
-| Cho client gửi hash để server verify thay password | KDF verifier phải được lấy từ trusted storage; không biến API thành oracle |
-| Không kiểm soát `m/t/p`, bcrypt cost, PBKDF2 iterations | Validate format/limits **trước** khi KDF, giới hạn tài nguyên |
-| Bỏ MFA vì password `MATCH` | MATCH mới là một yếu tố; flow còn bước policy/MFA/session |
-| Rehash bằng `UPDATE` không có version/điều kiện | CAS/recheck, không phục hồi password cũ sau concurrent reset |
-| Coi bcrypt xử lý >72 byte giống nhau trên mọi version | Kiểm thử hành vi legacy/phiên bản thư viện |
-| Rehash lỗi thì tạm vô hiệu hóa pepper | `ERROR`, không bỏ cơ chế bảo vệ trong trường hợp khó khăn |
-| Chỉ xóa mật khẩu khỏi app log mà APM vẫn ghi raw body | Kiểm tra toàn chuỗi gateway, traces, crash report, queue và support tooling |
-| Benchmark KDF chỉ lúc một request | Đo tải thực/concurrency, RAM và p95/p99; tránh DoS |
+| Creating a new hash with a new salt and comparing strings against stored hash | Use `verify(stored, candidate)` so the library reads old salt/cost |
+| Storing SHA-1/SHA-256(password) directly for speed | Store password verifiers using Argon2id/bcrypt/scrypt/PBKDF2 with approved salt/cost |
+| Returning `False` on format errors as if mismatch | Keep a distinct `ERROR` state for auditing and recovery |
+| Selecting the algorithm from `algorithm` in the HTTP request | Dispatch from the server-managed **stored record** and allowlist |
+| Applying new cost when verifying legacy records | Verify with legacy parameters; rehash afterward upon MATCH |
+| Treating `HTTP 200` from auth endpoint as enough to issue a session | Verify all auth/MFA/policy conditions and commit the session |
+| Returning `account_exists` or `needs_rehash` to the client | Return neutral public responses; keep details on the backend |
+| Using an early-exit `for` loop to compare PBKDF2 derived keys | Use `hmac.compare_digest` on valid equal-length byte arrays |
+| Letting clients submit hashes for the server to verify instead of passwords | KDF verifiers must come from trusted storage; never turn the API into an oracle |
+| Failing to bound `m/t/p`, bcrypt cost, or PBKDF2 iterations | Validate format/limits **before** the KDF; bound resources |
+| Skipping MFA because password returned `MATCH` | MATCH is only one factor; complete policy/MFA/session steps |
+| Rehashing with an unconditional `UPDATE` lacking version/check | Use CAS/recheck; never restore old passwords after concurrent resets |
+| Assuming bcrypt handles >72 bytes identically across versions | Test legacy and library-version behavior |
+| Temporarily disabling pepper on rehash/KMS errors | Return `ERROR`; never drop protection under failure |
+| Scrubbing passwords from app logs while APM still records raw bodies | Audit the entire chain: gateways, traces, crash reports, queues, and support tools |
+| Benchmarking the KDF only on single requests | Measure realistic load/concurrency, RAM, and p95/p99 to avoid DoS |
 
-## 15. Bài tập tình huống và lời giải
+## 15. Scenario exercises and solutions
 
-### Bài 1 — Hai hash khác nhau
+### Exercise 1 — Two different hashes
 
-**Đề:** Người dùng nhập đúng mật khẩu cũ nhưng code `hash(candidate) == stored_hash` luôn sai. Vì sao?
+**Prompt:** A user enters the exact right old password, yet `hash(candidate) == stored_hash` always evaluates to false. Why?
 
-**Lời giải:** `hash()` sinh salt mới, nên verifier khác dù candidate đúng. Dùng API `verify(stored_hash, candidate)` để đọc salt/cost của verifier cũ.
+**Solution:** `hash()` generates a fresh salt, so the verifier differs even when the candidate is correct. Use `verify(stored_hash, candidate)` so the library uses the stored verifier's salt and cost.
 
-### Bài 2 — Sai mật khẩu hay hash lỗi?
+### Exercise 2 — Wrong password or corrupt hash?
 
-**Đề:** Database chứa một record Argon2id hỏng sau migration. `verify` raise `InvalidHashError`. Dev xử lý bằng `except: return False`. Vấn đề?
+**Prompt:** The database contains a corrupt Argon2id record after a migration. `verify` raises `InvalidHashError`. A developer catches it with `except: return False`. What is wrong?
 
-**Lời giải:** Hash lỗi **không chứng minh mật khẩu sai**. Giữ trạng thái `ERROR`, ghi audit loại lỗi an toàn và kích hoạt recovery. Phản hồi client có thể vẫn trung tính để không tiết lộ tài khoản.
+**Solution:** A corrupt hash **does not prove the password is wrong**. Preserve a distinct `ERROR` status, audit the safe error class, and trigger recovery. The public client response may remain neutral to prevent account enumeration.
 
-### Bài 3 — API bị ép dùng MD5
+### Exercise 3 — API forced to use MD5
 
-**Đề:** Login endpoint chấp nhận JSON `{"algorithm":"md5","password":"..."}` rồi chọn hàm verify. Vì sao thiết kế sai?
+**Prompt:** A login endpoint accepts JSON `{"algorithm":"md5","password":"..."}` and selects the verification function accordingly. Why is this broken?
 
-**Lời giải:** Client không được chọn thuật toán lưu/xác minh. Adapter phải dispatch theo verifier **đã lưu phía server** trên allowlist; MD5/SHA-1 trực tiếp không phải password storage phù hợp.
+**Solution:** Clients must never choose storage or verification algorithms. The adapter must dispatch based on the **server-stored verifier** against an allowlist; direct MD5/SHA-1 is unsuitable for password storage.
 
-### Bài 4 — Đổi iterations trong PBKDF2
+### Exercise 4 — Changing iterations in PBKDF2
 
-**Đề:** Verifier PBKDF2-HMAC-SHA-256 cũ lưu 200.000 iterations. Chính sách mới yêu cầu nhiều vòng hơn. Có thể dùng số mới ngay trong hàm verify rồi so digest cũ không?
+**Prompt:** A legacy PBKDF2-HMAC-SHA-256 verifier stores 200,000 iterations. New policy requires more iterations. Can the new count be passed into verification right away to compare against the old digest?
 
-**Lời giải:** Không. Dùng **iterations cũ để xác minh**, sau MATCH mới tạo verifier mới với cost hiện hành và salt mới. Nếu sửa metadata cũ mà không rehash, mật khẩu đúng sẽ không khớp.
+**Solution:** No. Use the **old iteration count to verify**, then after MATCH generate a new verifier with current cost and a fresh salt. Changing stored metadata without rehashing will cause valid passwords to fail.
 
-### Bài 5 — `compare_digest` giải quyết tất cả timing?
+### Exercise 5 — Does `compare_digest` solve all timing issues?
 
-**Đề:** Dev dùng `hmac.compare_digest` cho PBKDF2 và tuyên bố toàn bộ login API constant-time. Có đủ không?
+**Prompt:** A developer uses `hmac.compare_digest` for PBKDF2 and claims the entire login API is constant-time. Is that sufficient?
 
-**Lời giải:** Không. `compare_digest` chỉ bảo vệ phần so bytes; DB lookup, account existence, KDF cost, parsing, MFA và network vẫn có khác biệt. Cần thiết kế response/timing giảm enumeration theo threat model.
+**Solution:** No. `compare_digest` only protects the byte comparison; DB lookups, account existence, KDF costs, parsing, MFA, and networking still vary. Design responses and timing to mitigate enumeration per the threat model.
 
-### Bài 6 — Bcrypt legacy hơn 72 byte
+### Exercise 6 — Legacy bcrypt over 72 bytes
 
-**Đề:** Sau cập nhật thư viện bcrypt, nhiều tài khoản có passphrase dài bị từ chối hoặc phát lỗi. Nên làm gì?
+**Prompt:** After updating the bcrypt library, many accounts with long passphrases fail or raise errors. What should be done?
 
-**Lời giải:** Kiểm tra phiên bản, behavior 72-byte và quy tắc encode legacy; không tự cắt input một cách âm thầm. Thiết kế migration/recovery có kiểm thử và theo dõi; đưa lỗi format/length vào `ERROR` phù hợp.
+**Solution:** Check the library version, 72-byte behavior, and legacy encoding rules; never silently truncate inputs. Design a tested, monitored migration/recovery plan and classify format/length errors as `ERROR`.
 
-### Bài 7 — Argon2id cost trong DB bất thường
+### Exercise 7 — Abnormal Argon2id cost in DB
 
-**Đề:** Một record PHC bị thay `m` thành rất lớn. Server gọi `verify` ngay, dẫn tới thiếu RAM. Bài học?
+**Prompt:** A PHC record has `m` altered to an enormous value. The server calls `verify` immediately, exhausting RAM. What is the lesson?
 
-**Lời giải:** Stored metadata cũng phải có giới hạn **resource cost/format** trước khi KDF. Cùng với rate limiter, semaphore và memory budget để phòng DoS.
+**Solution:** Stored metadata must also enforce **resource cost and format bounds** before KDF execution, paired with rate limiters, semaphores, and memory budgets to prevent DoS.
 
-### Bài 8 — Rehash và đổi mật khẩu đồng thời
+### Exercise 8 — Concurrent rehash and password change
 
-**Đề:** A verify mật khẩu cũ và chuẩn bị rehash, B reset thành công sang mật khẩu khác, A ghi đè bản hash mới. Sửa?
+**Prompt:** Request A verifies the old password and prepares to rehash; Request B successfully resets to a different password; Request A overwrites the new hash. How to fix?
 
-**Lời giải:** Dùng **credential_version/CAS** hoặc điều kiện so với snapshot, không ghi đè nếu bản ghi thay đổi. Tầng auth cần đánh giá phiên bản credential mới trước khi cấp session.
+**Solution:** Use **`credential_version`/CAS** or a snapshot-matching condition so stale writes never overwrite changed records. The auth layer must evaluate the updated credential state before issuing a session.
 
-### Bài 9 — MATCH chưa phải login thành công
+### Exercise 9 — MATCH is not yet a successful login
 
-**Đề:** User bật MFA; hệ thống cấp session ngay sau `PasswordHasher.verify` trả true. Sai ở đâu?
+**Prompt:** A user has MFA enabled; the system issues a session right after `PasswordHasher.verify` returns true. Where is the bug?
 
-**Lời giải:** Password chỉ là một yếu tố. Phải hoàn tất MFA/step-up, policy tài khoản và transaction cấp session; không ghi `auth.login.succeeded` khi chưa đủ điều kiện.
+**Solution:** Password is only one factor. Complete MFA/step-up, account policy checks, and session-creation transactions; never log `auth.login.succeeded` prematurely.
 
-### Bài 10 — Unknown account và time oracle
+### Exercise 10 — Unknown accounts and timing oracles
 
-**Đề:** Email không có account trả sau 2 ms, email có account nhưng sai mật khẩu trả sau 100 ms. Dù message giống nhau, có thể có rủi ro gì?
+**Prompt:** Nonexistent emails return in 2 ms, while existing accounts with wrong passwords return in 100 ms. Even with identical messages, what is the risk?
 
-**Lời giải:** Khác biệt latency có thể giúp **account enumeration**. Dùng contract phản hồi giống nhau, cân nhắc dummy KDF verify được kiểm soát, hạn chế tải và kiểm thử timing; không hứa constant-time tuyệt đối.
+**Solution:** Latency differences enable **account enumeration**. Use uniform public response contracts, consider bounded dummy KDF verification, limit request load, and test timing—without promising absolute constant-time.
 
-### Bài 11 — KMS outage và pepper
+### Exercise 11 — KMS outage and pepper
 
-**Đề:** KMS trả timeout khi cần khóa pepper; dev bỏ qua pepper và thử verify bằng hash còn lại. Hợp lý không?
+**Prompt:** KMS times out when fetching a pepper key; a developer skips the pepper and tries verifying against the remaining hash. Is this acceptable?
 
-**Lời giải:** Không. Thao tác sẽ khác scheme được phê duyệt, có thể tạo downgrade. Trả `ERROR/UNAVAILABLE`, áp dụng chính sách lỗi/rate limit, cảnh báo và xử lý recovery.
+**Solution:** No. That diverges from the approved scheme and can create a downgrade. Return `ERROR/UNAVAILABLE`, apply error/rate-limit policies, alert, and run recovery procedures.
 
-### Bài 12 — Audit log chứa verifier
+### Exercise 12 — Audit log containing verifiers
 
-**Đề:** Để debug xác minh thất bại, ứng dụng ghi `identifier`, `candidate_password`, `$argon2id$...` và exception. Tác hại chính?
+**Prompt:** To debug failed verifications, the app logs `identifier`, `candidate_password`, `$argon2id$...`, and the exception. What is the main harm?
 
-**Lời giải:** Rò rỉ plaintext password lẫn vật liệu dò offline, có thể bị nhiều người đọc lâu dài. Thay bằng `flow_id`, outcome enum, algorithm family, policy version và latency bucket; kiểm tra cả APM/gateway/trace.
+**Solution:** Exposes both plaintext passwords and offline-cracking material to broad, long-lived log readers. Log `flow_id`, outcome enum, algorithm family, policy version, and latency bucket instead; audit APM/gateways/traces too.
 
-### Bài 13 — Password history nhiều thuật toán
+### Exercise 13 — Multi-algorithm password history
 
-**Đề:** Tài khoản đã chuyển sang Argon2id nhưng history còn bcrypt và PBKDF2. Dev dùng Argon2id `verify` cho mọi record; nếu raise exception thì coi không trùng. Rủi ro?
+**Prompt:** Accounts migrated to Argon2id still have bcrypt and PBKDF2 entries in password history. A developer runs Argon2id `verify` on every history entry and treats exceptions as non-matches. What is the risk?
 
-**Lời giải:** Bỏ qua password reuse ở các verifier legacy. Cần registry verifier đúng format/thuật toán, giới hạn cost và chính sách lỗi; không biến unsupported format thành mismatch.
+**Solution:** Allows password reuse against legacy verifiers. Use a proper multi-format/algorithm verifier registry with cost bounds and explicit error policies; never turn unsupported formats into mismatches.
 
-### Bài 14 — Hệ thống có tải cao
+### Exercise 14 — High-traffic system
 
-**Đề:** Một request login chạy Argon2id với memory cost 64 MiB; có hàng trăm lần verify đồng thời. Vì sao API cần giới hạn tải ngay cả khi mọi hash đều hợp lệ?
+**Prompt:** A login request executes Argon2id with a 64 MiB memory cost; hundreds of concurrent verifications arrive. Why must the API limit load even when every hash is valid?
 
-**Lời giải:** Các lượt KDF có chi phí CPU/RAM thực, có thể làm node thiếu memory hoặc tăng latency. Thiết kế rate limiting nhiều chiều, giới hạn concurrency, queue/backpressure và đo p95/p99; không giảm work factor tùy tiện chỉ để chống tấn công.
+**Solution:** KDF executions consume real CPU and RAM, capable of exhausting node memory or spiking latency. Enforce multi-dimensional rate limits, concurrency caps, queues/backpressure, and p95/p99 monitoring—never lower work factors arbitrarily under attack.
 
-## 16. Checklist triển khai API xác minh
+## 16. Verification API implementation checklist
 
-- [ ] Phân biệt rõ thư viện KDF `verify`, verifier adapter, auth service và HTTP login endpoint.
-- [ ] Verifier lưu trữ có thuật toán/version, salt, cost và digest rõ ràng; không lưu plaintext hoặc hash nhanh trực tiếp.
-- [ ] Dùng `verify(stored, candidate)` hoặc `checkpw` chính thức; không sinh salt mới để so hai chuỗi hash.
-- [ ] Dữ liệu password có giới hạn kích thước byte và contract Unicode/normalization nhất quán.
-- [ ] Thuật toán dispatch từ **stored record server-side** qua allowlist; không tin tham số client.
-- [ ] Kiểm tra metadata format và giới hạn cost/memory **trước KDF**; không chạy verifier có tham số vô lý.
-- [ ] Xử lý riêng MATCH, MISMATCH, ERROR, gồm lỗi format, KMS, DB, thư viện và legacy unsupported.
-- [ ] Xác minh PBKDF2/scrypt dùng salt/iterations/N-r-p **đã lưu** và so derived bytes bằng primitive an toàn.
-- [ ] Bcrypt legacy được kiểm thử với giới hạn 72 byte và thay đổi giữa các phiên bản.
-- [ ] Rehash chỉ sau MATCH, sử dụng policy mới + salt mới; ghi CAS/version có kiểm soát concurrency.
-- [ ] Không coi rehash fail/conflict là tín hiệu password sai hoặc lý do bỏ qua MFA.
-- [ ] Account không tồn tại và sai mật khẩu có response công khai phù hợp để giảm enumeration.
-- [ ] Có rate limiting nhiều chiều, risk signals, hạn chế KDF concurrency/queue/bộ nhớ và phòng credential stuffing.
-- [ ] MFA/passkeys/step-up, account policy và session commit phải hoàn tất mới báo login thành công.
-- [ ] Pepper/KMS secret được quản lý tách DB; outage không gây downgrade hoặc bypass.
-- [ ] Không log plaintext password, verifier, pepper, OTP, session/reset token hoặc raw request/error context.
-- [ ] Có metrics độ trễ KDF, mismatch/error, cost, migration/rehash và tải hệ thống nhưng không gắn PII/bí mật.
-- [ ] Kiểm thử đúng/sai, unknown account, malformed verifier, cost quá mức, Unicode, bcrypt legacy, KMS timeout và concurrent reset.
-- [ ] Có runbook rollback/migration/recovery cho những verifier cũ không còn hỗ trợ, không tự bật thuật toán yếu.
+- [ ] Clearly separate KDF library `verify`, verifier adapter, auth service, and HTTP login endpoint.
+- [ ] Stored verifiers explicitly contain algorithm/version, salt, cost, and digest; never store plaintext or direct fast hashes.
+- [ ] Use official `verify(stored, candidate)` or `checkpw`; never generate a new salt to compare two hashes.
+- [ ] Enforce byte-size limits and consistent Unicode/normalization contracts on password inputs.
+- [ ] Dispatch algorithms from **server-side stored records** via an allowlist; never trust client-supplied parameters.
+- [ ] Validate metadata format and cost/memory bounds **before KDF**; never run verifiers with unreasonable parameters.
+- [ ] Handle MATCH, MISMATCH, and ERROR distinctly, including format, KMS, DB, library, and unsupported-legacy errors.
+- [ ] Verify PBKDF2/scrypt using **stored** salt/iterations/N-r-p and compare derived bytes with a safe primitive.
+- [ ] Test legacy bcrypt against 72-byte limits and version-specific behavior changes.
+- [ ] Rehash only after MATCH using new policy and a fresh salt; update via concurrency-safe CAS/versioning.
+- [ ] Never treat rehash failures/conflicts as wrong passwords or reasons to skip MFA.
+- [ ] Ensure nonexistent accounts and wrong passwords share neutral public responses to mitigate enumeration.
+- [ ] Enforce multi-dimensional rate limiting, risk signals, KDF concurrency/queue/memory limits, and credential-stuffing defenses.
+- [ ] Require MFA/passkeys/step-up, account policy checks, and session commit before declaring login successful.
+- [ ] Manage pepper/KMS secrets outside the DB; outages must never cause downgrades or bypasses.
+- [ ] Never log plaintext passwords, verifiers, peppers, OTPs, session/reset tokens, or raw request/error contexts.
+- [ ] Collect metrics on KDF latency, mismatches/errors, costs, migration/rehashes, and system load without PII/secrets.
+- [ ] Test valid/invalid passwords, unknown accounts, malformed verifiers, excessive costs, Unicode, legacy bcrypt, KMS timeouts, and concurrent resets.
+- [ ] Maintain rollback/migration/recovery runbooks for unsupported legacy verifiers without enabling weak algorithms.
 
-**Tiêu chí hoàn thành:** Bạn triển khai được **API xác minh mật khẩu** có contract rõ ràng: đọc verifier của server, chọn đúng Argon2id/bcrypt/scrypt/PBKDF2 và tham số đã lưu, xử lý MATCH/MISMATCH/ERROR, kiểm soát time/memory và lỗi, nâng cấp hash **chỉ sau verify thành công** bằng CAS, bảo vệ HTTP login khỏi enumeration/brute force và không cấp session trước MFA/policy — đồng thời không rò mật khẩu hoặc verifier qua log, trace hay response.
+**Completion criteria:** You can implement a **password verification API** with a clear contract: read the server's verifier, select the exact stored Argon2id/bcrypt/scrypt/PBKDF2 algorithm and parameters, distinguish MATCH/MISMATCH/ERROR, bound time/memory and failures, upgrade hashes **only after successful verification** using CAS, protect HTTP login against enumeration and brute force, and withhold sessions until MFA/policy complete—all without leaking passwords or verifiers through logs, traces, or responses.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper, lựa chọn tham số và migration.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ login, account enumeration, reauthentication và MFA.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): giảm thử đăng nhập bằng credential bị lộ.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash`, `verify`, `check_needs_rehash` và exception.
-- [pyca/bcrypt](https://github.com/pyca/bcrypt): `hashpw`, `checkpw`, phiên bản và hành vi đầu vào dài.
-- [Python `hashlib`](https://docs.python.org/3/library/hashlib.html): `pbkdf2_hmac`, `scrypt` và tham số API.
-- [Python `hmac.compare_digest`](https://docs.python.org/3/library/hmac.html#hmac.compare_digest): so sánh digest hạn chế rò rỉ theo timing ở mức byte.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu password verifier, blocklist và chống tấn công đăng nhập.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salts, peppers, parameter selection, and migration.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login protection, account enumeration, reauthentication, and MFA.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): mitigating login attempts with leaked credentials.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash`, `verify`, `check_needs_rehash`, and exceptions.
+- [pyca/bcrypt](https://github.com/pyca/bcrypt): `hashpw`, `checkpw`, versions, and long-input behavior.
+- [Python `hashlib`](https://docs.python.org/3/library/hashlib.html): `pbkdf2_hmac`, `scrypt`, and API parameters.
+- [Python `hmac.compare_digest`](https://docs.python.org/3/library/hmac.html#hmac.compare_digest): digest comparison mitigating byte-level timing leaks.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifier requirements, blocklists, and login attack resistance.

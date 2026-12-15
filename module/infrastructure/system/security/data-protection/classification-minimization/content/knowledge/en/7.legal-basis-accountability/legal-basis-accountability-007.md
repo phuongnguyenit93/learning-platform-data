@@ -1,231 +1,231 @@
 # Data owner approval
 
-## 1. Data owner approval là gì và giải quyết vấn đề nào?
+## 1. What is data owner approval and what problem does it solve?
 
-Trong quản trị dữ liệu, **data owner approval** là quyết định của **chủ sở hữu dữ liệu (data owner)** hoặc người được ủy quyền hợp lệ đối với một đề xuất sử dụng, truy cập, chia sẻ, biến đổi, lưu giữ hoặc xóa dữ liệu trong **phạm vi thẩm quyền được giao**. Quyết định phải dựa trên mục đích cụ thể, mức phân loại, tính cần thiết, đối tượng được nhận, rủi ro và các điều kiện bắt buộc khác. Nó phải có thể truy vết và được thực thi bằng kiểm soát kỹ thuật hoặc quy trình vận hành.
+In data governance, **data owner approval** is a decision by the **data owner** or a validly delegated representative regarding a proposal to use, access, share, transform, retain, or delete data within **assigned authority**. Decisions must rest on a concrete purpose, classification tier, necessity, recipients, risk, and other mandatory conditions. They must be traceable and enforced via technical controls or operational procedures.
 
-Chủ đề **“Data owner approval”** nằm trong chương **Cơ sở và trách nhiệm** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung vào thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, masking, giảm thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. Phê duyệt của data owner là **điểm kiểm soát trách nhiệm** để các quyết định sử dụng dữ liệu được ghi nhận và chuyển thành hành vi thực tế của hệ thống.
+The **"Data owner approval"** topic sits in the **Legal Basis and Accountability** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing data classification and minimization policies: inventory, sensitivity labeling, purpose and sharing scope definition, masking, collection reduction, retention, data deletion, and protecting logs, copies, and test data across the full lifecycle. Data owner approval is an **accountability checkpoint** ensuring data-use decisions are recorded and translated into actual system behavior.
 
-Ví dụ, nhóm phân tích yêu cầu sao chép toàn bộ dữ liệu đơn hàng sang công cụ BI. Chủ sở hữu dữ liệu không nên chỉ bấm “Approve” vì nhóm đó thuộc cùng công ty. Người phê duyệt phải biết **công cụ cần đo chỉ số gì, có thật sự cần họ tên và số điện thoại không, bản sao nằm ở đâu, ai được tải, dữ liệu sẽ được giữ bao lâu, và điều kiện xử lý đã được bộ phận có thẩm quyền xác minh hay chưa**.
+For example, the analytics team asks to copy all order data into a BI tool. The data owner must not simply click "Approve" because the team belongs to the same company. The approver must know **which metrics the tool needs to measure, whether full names and phone numbers are truly needed, where copies will reside, who may download, how long data will be kept, and whether processing conditions have been verified by competent functions**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **data owner approval**, **căn cứ/điều kiện xử lý hợp lệ**, **chấp thuận của chủ thể dữ liệu**, **phê duyệt an toàn thông tin** và **quyền kỹ thuật**.
-2. Xác định những thay đổi nào bắt buộc trình data owner và hồ sơ tối thiểu của một yêu cầu.
-3. Xây dựng luồng phê duyệt có kiểm tra mục đích, phân loại, phạm vi chia sẻ, tối thiểu hóa, retention và xử lý bản sao.
-4. Thiết lập thẩm quyền, phân công vai trò, cơ chế xử lý xung đột, ngoại lệ và thời hạn hiệu lực.
-5. Chuyển quyết định được duyệt thành kiểm soát đối với API, IAM, export, log, BI, test, backup và xóa dữ liệu.
-6. Thu thập bằng chứng kiểm chứng và đánh giá lại khi mục đích, dữ liệu hoặc bên nhận thay đổi.
+1. Distinguish **data owner approval**, **valid processing basis/conditions**, **data subject consent**, **information security approval**, and **technical authorization**.
+2. Identify which changes require submission to a data owner and the minimum request record.
+3. Build an approval workflow that checks purpose, classification, sharing scope, minimization, retention, and copy handling.
+4. Establish authority boundaries, role allocation, conflict handling, exceptions, and validity periods.
+5. Translate approved decisions into controls across APIs, IAM, exports, logs, BI, tests, backups, and data deletion.
+6. Collect verification evidence and re-evaluate when purpose, data, or recipients change.
 
-## 2. Trước hết, phân biệt các loại “được phép”
+## 2. First, distinguish the different kinds of "permitted"
 
-Một hoạt động xử lý dữ liệu có thể cần **nhiều điều kiện đồng thời**; việc thỏa mãn một điều kiện không làm những điều kiện còn lại tự động được đáp ứng.
+A data processing activity may require **multiple conditions simultaneously**; satisfying one condition does not automatically satisfy the rest.
 
-| Khái niệm | Câu hỏi cần trả lời | Chủ thể hoặc căn cứ điển hình |
+| Concept | Question to answer | Typical actor or ground |
 | --- | --- | --- |
-| **Business necessity** | Dữ liệu có thực sự cần cho kết quả nghiệp vụ cụ thể? Có cách ít dữ liệu hơn không? | Nhóm đề xuất và data owner, có tư vấn của steward |
-| **Điều kiện/căn cứ xử lý hợp lệ** | Hoạt động có được phép theo chính sách, hợp đồng và pháp luật áp dụng không? | Đánh giá của bộ phận có thẩm quyền, pháp chế/quyền riêng tư khi cần |
-| **Chấp thuận của chủ thể dữ liệu** | Cá nhân có đưa ra sự đồng ý phù hợp trong tình huống pháp luật hoặc chính sách yêu cầu không? | Quy trình lấy và quản lý sự đồng ý theo căn cứ áp dụng |
-| **Data owner approval** | Chủ sở hữu có cho phép sử dụng tài sản này vào mục đích, phạm vi và thời hạn đề xuất không? | Data owner hoặc người được ủy quyền đúng phạm vi |
-| **Security approval / risk acceptance** | Các kiểm soát đã đáp ứng yêu cầu? Ai có thẩm quyền chấp nhận phần rủi ro còn lại? | Security và cấp chấp nhận rủi ro theo quy định nội bộ |
-| **Technical authorization** | Danh tính/tác nhân được truy cập dữ liệu nào trong phiên gọi hiện tại? | IAM, policy engine, ứng dụng, database |
+| **Business necessity** | Is the data genuinely needed for a specific business outcome? Is there a lower-data option? | Requesting team and data owner, advised by steward |
+| **Valid processing basis/condition** | Is the activity permitted under applicable policies, contracts, and laws? | Assessment by competent function, legal/privacy when needed |
+| **Data subject consent** | Did the individual provide appropriate consent where law or policy requires it? | Consent collection and management flow per applicable basis |
+| **Data owner approval** | Does the owner permit using this asset for the proposed purpose, scope, and duration? | Data owner or properly scoped delegate |
+| **Security approval / risk acceptance** | Do controls meet requirements? Who has authority to accept residual risk? | Security and risk-accepting authority per internal rules |
+| **Technical authorization** | Which data may the identity/actor access in the current call? | IAM, policy engine, application, database |
 
-**Data owner approval không tạo ra căn cứ pháp lý**. Phê duyệt nội bộ không thay thế việc xác định nghĩa vụ thông báo, điều kiện xử lý, yêu cầu đối với dữ liệu nhạy cảm hoặc quyền của chủ thể dữ liệu theo quy định áp dụng. Đồng thời, nếu pháp luật cho phép một hoạt động trong điều kiện nhất định, tổ chức vẫn có thể yêu cầu **phê duyệt nội bộ** và kiểm soát rủi ro bổ sung.
+**Data owner approval does not create a lawful basis.** Internal sign-off does not replace identifying notice duties, processing conditions, rules for sensitive data, or data subject rights under applicable law. Meanwhile, even where law permits an activity under certain conditions, an organization may still require **internal approval** and extra risk controls.
 
-Không nên nhầm **data owner** với **người mà dữ liệu cá nhân mô tả**. Trong chính sách quản trị nội bộ, data owner thường là một vai trò chịu trách nhiệm đối với tài sản dữ liệu, còn **chủ thể dữ liệu** là cá nhân có quyền và lợi ích liên quan tới dữ liệu cá nhân của mình. Một quyết định của data owner không thể tự làm mất quyền của cá nhân đó.
+Do not confuse the **data owner** with the **person whom personal data describes**. In internal governance policies, the data owner is typically a role accountable for a data asset, whereas the **data subject** is the individual holding rights and interests over their personal data. A data owner's decision cannot extinguish that individual's rights.
 
-### 2.1. Một phê duyệt tốt chỉ có giá trị trong phạm vi xác định
+### 2.1. Good approval is valid only within a defined scope
 
-So sánh hai quyết định:
+Compare two decisions:
 
-- **Mơ hồ:** “Phê duyệt nhóm Analytics dùng dữ liệu khách hàng”.
-- **Có thể kiểm chứng:** “Phê duyệt job tổng hợp giao nhận theo tỉnh/tháng; chỉ xuất tháng, tỉnh, số đơn giao thành công và thời gian giao trung bình sang workspace BI đã định danh; quyền xem chỉ thuộc nhóm vận hành; không xuất họ tên/điện thoại/địa chỉ, không cho phép chia sẻ tiếp; tuân theo retention đã duyệt; rà soát khi thay công cụ hoặc mục đích”.
+- **Vague:** "Approve Analytics team to use customer data."
+- **Verifiable:** "Approve monthly provincial delivery-aggregation job; export only month, province, completed order count, and average delivery duration to the named BI workspace; view permission restricted to operations team; exclude full names/phones/addresses; no onward sharing; follow approved retention; re-review if tool or purpose changes."
 
-Quyết định thứ hai có **ranh giới để thiết kế API, quyền và bài kiểm thử**. Khi không có ranh giới, một phê duyệt có thể bị hiểu thành quyền sử dụng dữ liệu cho nhiều hoạt động không được xem xét ban đầu.
+The second decision gives **boundaries for designing APIs, permissions, and test cases**. Without boundaries, an approval can be interpreted as permission to use data for activities never examined initially.
 
-## 3. Xác định ai có thẩm quyền phê duyệt
+## 3. Determining who holds approval authority
 
-Không phải người có quyền truy cập dữ liệu đều có quyền cấp phép cho bên khác. Chủ sở hữu dữ liệu cần được **chỉ định rõ** trong data inventory hoặc quy chế quản trị. Tại hệ thống nhiều miền, một dataset có thể kết hợp dữ liệu của nhiều owner; khi đó phải xác định quy trình đồng phê duyệt hoặc một cơ quan quyết định phù hợp.
+Not everyone with read access to data has authority to permit others to use it. Data owners must be **explicitly designated** in the data inventory or governance charter. In multi-domain systems, a dataset may combine data from multiple owners; in that case, define a co-approval workflow or an authorized decision body.
 
-| Vai trò | Phần việc và giới hạn |
+| Role | Responsibilities and limits |
 | --- | --- |
-| **Data owner** | Chịu trách nhiệm về mục đích, mức phân loại, phạm vi sử dụng và quyết định chia sẻ theo ủy quyền; có quyền từ chối hoặc yêu cầu thu hẹp |
-| **Data steward** | Chuẩn hóa hồ sơ, kiểm tra inventory/lineage, đề xuất nhãn, tìm dữ liệu thừa, theo dõi quyết định và bằng chứng |
-| **Business/product owner đề xuất** | Giải thích nhu cầu, kết quả, thời hạn, phương án ít dữ liệu và tác động nếu không được cấp quyền |
-| **Technical owner/custodian** | Đánh giá tính khả thi, nơi dữ liệu cư trú, IAM, API, log, backup, xóa và triển khai kiểm soát được duyệt |
-| **Security** | Đánh giá kịch bản đe dọa, phân quyền, kiểm soát bảo vệ, phần rủi ro còn lại và các trường hợp cần chuyển cấp |
-| **Privacy/legal/compliance** | Tư vấn hoặc xác minh điều kiện/căn cứ xử lý, nghĩa vụ áp dụng, giới hạn mục đích, thỏa thuận với đối tác |
-| **Người có thẩm quyền chấp nhận rủi ro** | Quyết định có chấp nhận ngoại lệ hoặc rủi ro còn lại hay không theo khung quản trị riêng |
-| **Data consumer/bên nhận** | Chứng minh phạm vi dữ liệu cần nhận; chịu trách nhiệm tuân thủ mục đích, giới hạn export và thời hạn giữ |
+| **Data owner** | Accountable for purpose, classification tier, usage scope, and sharing decisions per delegation; has authority to reject or require narrowing |
+| **Data steward** | Standardizes records, checks inventory/lineage, proposes labels, spots excess data, tracks decisions and evidence |
+| **Proposing business/product owner** | Explains need, outcomes, duration, lower-data options, and impact if access is denied |
+| **Technical owner/custodian** | Evaluates feasibility, data residency, IAM, APIs, logs, backups, deletion, and implements approved controls |
+| **Security** | Assesses threat scenarios, authorization, protective controls, residual risk, and escalation cases |
+| **Privacy/legal/compliance** | Advises on or verifies processing conditions/bases, applicable obligations, purpose limits, and partner agreements |
+| **Risk-accepting authority** | Decides whether to accept exceptions or residual risk under a separate governance framework |
+| **Data consumer/recipient** | Proves scope of data needed; accountable for adhering to purpose, export limits, and retention periods |
 
-Với tổ chức nhỏ, một người có thể kiêm nhiều vai trò, nhưng cần ghi **vai trò đang thực hiện khi ra quyết định**. Ví dụ, kỹ sư vận hành có quyền tạo bản sao backup có thể không có quyền phê duyệt việc chuyển dữ liệu đó cho đối tác quảng cáo.
+In smaller organizations, one person may wear multiple hats, yet must record **which role they act in when making a decision**. For instance, an operations engineer authorized to create backup copies may not have authority to approve sending that data to an advertising partner.
 
-### 3.1. Mẫu phân công RACI
+### 3.1. Sample RACI allocation
 
-RACI gồm **R** (Responsible – thực hiện), **A** (Accountable – chịu trách nhiệm cuối cùng), **C** (Consulted – tham vấn) và **I** (Informed – được thông báo).
+RACI stands for **R** (Responsible), **A** (Accountable), **C** (Consulted), and **I** (Informed).
 
-| Hoạt động | Data owner | Data steward | Đội yêu cầu | Security/Privacy | Engineering |
+| Activity | Data owner | Data steward | Requesting team | Security/Privacy | Engineering |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa và chứng minh mục đích | A | C | **R** | C | C |
-| Thu thập metadata và kiểm tra đủ hồ sơ | A | **R** | C | C | C |
-| Đề xuất phân loại và phương án tối thiểu hóa | A | **R** | C | C | C |
-| Đánh giá điều kiện xử lý chuyên môn | C | C | C | **R** theo phân công | I |
-| Phê duyệt phạm vi chia sẻ của tài sản | **A/R** | C | I | C | C |
-| Phê duyệt ngoại lệ vượt ngưỡng rủi ro | C | C | I | C hoặc R | C; cấp được ủy quyền làm A |
-| Thực thi IAM, field scope, TTL, log controls | A | C | C | C | **R** |
-| Kiểm chứng phạm vi sau triển khai và rà soát | A | **R** | C | C | **R** phần kỹ thuật |
+| Define and justify purpose | A | C | **R** | C | C |
+| Gather metadata and check record completeness | A | **R** | C | C | C |
+| Propose classification and minimization options | A | **R** | C | C | C |
+| Assess domain-specific processing conditions | C | C | C | **R** per assignment | I |
+| Approve sharing scope for asset | **A/R** | C | I | C | C |
+| Approve exceptions exceeding risk threshold | C | C | I | C or R | C; delegated authority is A |
+| Implement IAM, field scope, TTL, log controls | A | C | C | C | **R** |
+| Verify post-deployment scope and review | A | **R** | C | C | **R** technical part |
 
-Đây là ví dụ để thiết kế quản trị, không phải quy định bắt buộc. Thẩm quyền thật phải dựa trên quy chế, phân quyền và yêu cầu áp dụng. **Data owner không được tự nhận quyền phê duyệt ngoại lệ pháp lý hoặc chấp nhận rủi ro vượt cấp** nếu tổ chức không giao quyền đó.
+This is a governance design example, not a mandatory rule. Real authority must rest on charters, delegations, and applicable requirements. **A data owner must not assume authority to approve legal exceptions or accept risks above their level** unless the organization explicitly delegates that authority.
 
-## 4. Những tình huống cần data owner approval
+## 4. Situations requiring data owner approval
 
-Không nhất thiết mọi truy vấn thường ngày đều phải mở ticket mới. Tổ chức nên phê duyệt **mục đích, nhóm người dùng, loại xử lý và phạm vi dữ liệu** ở cấp chính sách hoặc yêu cầu, sau đó để hệ thống thực thi từng truy cập trong phạm vi đó. Khi điều kiện quan trọng thay đổi, cần đánh giá lại.
+Every routine query does not need a new ticket. Organizations should approve **purposes, user groups, processing types, and data scopes** at the policy or request level, then let systems enforce individual accesses within those bounds. When material conditions change, re-evaluate.
 
-| Tình huống | Vì sao cần xem xét | Phạm vi cần quyết định |
+| Situation | Why review is needed | Scope requiring decision |
 | --- | --- | --- |
-| **Mục đích xử lý mới** | Có thể ngoài mục đích đã duyệt | Kết quả, căn cứ, trường, người nhận, retention |
-| **Thêm bên nhận/đối tác** | Dữ liệu tới môi trường, quyền và nghĩa vụ mới | Bên nhận, trường/bản ghi, chia sẻ tiếp, vị trí xử lý, xóa |
-| **Mở quyền xem hoặc export hàng loạt** | Tăng lượng dữ liệu mà một tài khoản có thể lấy | Đối tượng, vai trò, hạn mức, lý do, audit |
-| **Dùng dữ liệu thật trong dev/staging** | Tạo bản sao trong môi trường có cấu hình khác | Số dòng, khử nhận dạng, thời hạn và ngoại lệ |
-| **Tạo kho BI, search index, file export mới** | Tăng điểm lưu, rủi ro ghép nối và khó xóa | Schema dẫn xuất, quyền, pipeline, lifecycle |
-| **Thêm trường nhạy cảm hoặc ghép nguồn** | Tác động và khả năng tái nhận dạng thay đổi | Phân loại lại, phép xử lý, kiểm soát |
-| **Kéo dài retention hoặc thay chính sách xóa** | Tăng thời gian dữ liệu tồn tại | Nhu cầu, nghĩa vụ giữ, bản sao, điều kiện hết hạn |
-| **Chuyển vị trí lưu hoặc hạ tầng đối tác** | Ranh giới truy cập, vị trí xử lý và nhà cung cấp đổi | Hạ tầng, khu vực, nghĩa vụ, kiểm soát và hợp đồng |
-| **Ngừng xử lý/xóa dữ liệu nhạy cảm** | Có thể tác động nghiệp vụ, chứng cứ hoặc nghĩa vụ giữ | Kết thúc mục đích, ngoại lệ giữ, cơ chế xóa |
+| **New processing purpose** | May lie outside approved purposes | Outcome, basis, fields, recipients, retention |
+| **Adding recipient/partner** | Data enters new environments, permissions, and obligations | Recipient, fields/records, onward sharing, processing location, deletion |
+| **Opening broad view or bulk export** | Increases volume of data a single account can extract | Subjects, roles, quotas, rationale, audit |
+| **Using real data in dev/staging** | Creates copies in differently configured environments | Row count, de-identification, duration, exceptions |
+| **Creating new BI store, search index, export file** | Adds storage points, linkage risk, and harder deletion | Derived schema, permissions, pipelines, lifecycle |
+| **Adding sensitive fields or joining sources** | Changes impact and re-identification potential | Re-classification, processing operations, controls |
+| **Extending retention or changing deletion policy** | Increases how long data exists | Need, retention duty, copies, expiry conditions |
+| **Changing storage location or partner infra** | Access boundaries, processing location, and provider change | Infrastructure, regions, obligations, controls, contracts |
+| **Stopping processing/deleting sensitive data** | May affect operations, evidence, or retention duties | End of purpose, hold exceptions, deletion mechanism |
 
-Một ví dụ về trường hợp **không cần duyệt thủ công mỗi lần**: nhân viên hỗ trợ đã được cấp quyền đọc những trường cụ thể của **đơn họ đang xử lý**, trong thời hạn và phạm vi chính sách đã phê duyệt. Ứng dụng vẫn phải kiểm tra danh tính và quyền của mỗi request. Nếu nhân viên muốn export **toàn bộ khách hàng** thì đó là thay đổi phạm vi, cần bước kiểm soát tương ứng.
+Example of a case **not needing manual approval every time**: a support agent already granted permission to read specific fields of **orders they are actively handling**, within approved policy duration and scope. The app must still check identity and authorization on every request. If the agent wants to export **all customers**, that is a scope change requiring the corresponding control step.
 
-### 4.1. Tự động hóa dưới một chính sách đã phê duyệt
+### 4.1. Automation under an approved policy
 
-Có thể cho phép các quyết định truy cập thông thường dựa trên **policy-as-code**, ví dụ role, tenant, đơn được phân công và trạng thái đơn. Automation chỉ áp dụng trong ranh giới đã được owner chấp thuận; nó **không thay thế đánh giá mục đích mới** hoặc điều kiện pháp lý.
+Routine access decisions may run via **policy-as-code**, such as role, tenant, assigned order, and order status. Automation applies only within boundaries approved by the owner; it **never replaces assessing new purposes** or legal conditions.
 
-## 5. Hồ sơ yêu cầu phê duyệt phải có những gì?
+## 5. What must an approval request record contain?
 
-Với dữ liệu nhạy cảm, phê duyệt chỉ có giá trị khi người quyết định nhìn thấy thông tin cần thiết để cân nhắc. Tối thiểu gồm:
+For sensitive data, approval is meaningful only when the decision-maker sees the information needed to weigh trade-offs. At minimum:
 
-| Nhóm | Thông tin cần có | Mục đích của thông tin |
+| Group | Required info | Purpose of info |
 | --- | --- | --- |
-| **Định danh** | request_id, ngày, người đề xuất, owner, mục tiêu | Truy vết yêu cầu |
-| **Mục đích** | purpose_id, đầu ra nghiệp vụ, trường hợp sử dụng, thời hạn | Phân biệt nhu cầu cụ thể và mục tiêu chung chung |
-| **Dữ liệu** | asset_id, nhãn phân loại, field scope, record scope | Biết chính xác dữ liệu nào được xử lý |
-| **Thao tác** | đọc, sửa, tổng hợp, truyền, export, tạo bản sao, xóa | Phân quyền phù hợp |
-| **Luồng và lưu trữ** | nguồn, đích, vị trí, hệ thống thứ ba, log/backup/test | Nhìn thấy các điểm phơi lộ mới |
-| **Tối thiểu hóa** | phương án ít dữ liệu hơn, lý do từng trường cần thiết | Tránh cấp thừa |
-| **Điều kiện xử lý** | căn cứ và đánh giá của bộ phận có thẩm quyền, các hạn chế | Không dùng phê duyệt nội bộ thay điều kiện khác |
-| **Kiểm soát** | IAM, masking, encryption, giám sát, giới hạn export | Giảm khả năng và tác động sự cố |
-| **Vòng đời** | retention, thời điểm kết thúc, trigger xóa, backup/đối tác | Tránh dữ liệu tồn tại vô hạn |
-| **Quyết định** | người duyệt, vai trò, trạng thái, điều kiện, hạn hiệu lực, bằng chứng | Chuyển thành chính sách có thể kiểm chứng |
+| **Identity** | request_id, date, requester, owner, objective | Trace the request |
+| **Purpose** | purpose_id, business output, use case, duration | Separate concrete need from vague goals |
+| **Data** | asset_id, classification label, field scope, record scope | Know precisely which data is processed |
+| **Operations** | read, write, aggregate, transmit, export, copy, delete | Grant proportional permissions |
+| **Flows and storage** | source, target, location, third parties, logs/backups/tests | Reveal new exposure points |
+| **Minimization** | lower-data options, necessity rationale per field | Prevent excessive grants |
+| **Processing conditions** | basis and competent function's assessment, restrictions | Avoid substituting internal sign-off for other conditions |
+| **Controls** | IAM, masking, encryption, monitoring, export limits | Reduce likelihood and impact of incidents |
+| **Lifecycle** | retention, end trigger, deletion trigger, backups/partners | Avoid indefinite data persistence |
+| **Decision** | approver, role, status, conditions, validity limit, evidence | Translate into verifiable policy |
 
-Một bản ghi **“approved=true”** không có mục đích, đối tượng, mức dữ liệu hoặc thời hạn là quá yếu để được dùng làm căn cứ thực thi quyền.
+A record saying **"approved=true"** without purpose, subjects, data level, or duration is too weak to serve as grounds for enforcing permissions.
 
-### 5.1. Ví dụ mô tả yêu cầu tốt
+### 5.1. Example of a well-written request description
 
-Đội vận hành muốn đối chiếu tỷ lệ giao thất bại theo **tháng và tỉnh**. Yêu cầu hợp lý có thể nêu:
+Operations wants to track delivery failure rates by **month and province**. A sound request can state:
 
-> Đề nghị cấp cho không gian BI nội bộ một bảng tổng hợp gồm tháng, tỉnh, số đơn hoàn tất, số đơn thất bại và thời gian giao trung bình. Không chuyển họ tên, số điện thoại, địa chỉ chi tiết hay mã định danh khách hàng. Bảng được tái tạo từ nguồn giao dịch và được giữ theo lịch phân tích đã duyệt; quyền xem chỉ dành cho nhóm phụ trách vận hành.
+> Requesting an aggregated table in the internal BI workspace containing month, province, completed order count, failed order count, and average delivery duration. Do not transfer full names, phone numbers, street addresses, or customer IDs. The table is regenerated from the transaction source and kept per the approved analytics schedule; view permissions are restricted to the operations team.
 
-Người duyệt có thể yêu cầu thêm đánh giá **nhóm quá nhỏ** hoặc khả năng suy ra danh tính từ tổ hợp nhiều báo cáo. Điều này cho thấy “dữ liệu tổng hợp” vẫn cần kiểm tra tác động chứ không mặc nhiên là công khai.
+Approvers may request an additional check on **small groups** or inference risks across combined reports. This shows "aggregated data" still needs impact checks rather than defaulting to public.
 
-## 6. Quy trình phê duyệt từ đề xuất tới thực thi
+## 6. Approval workflow from proposal to enforcement
 
 ~~~mermaid
 flowchart TD
-    A[Đề nghị xử lý hoặc chia sẻ dữ liệu] --> B[Data steward kiểm tra hồ sơ và inventory]
-    B --> C{Mục đích, owner, trường và bên nhận đã rõ?}
-    C -->|Chưa| D[Trả yêu cầu bổ sung bằng chứng]
+    A[Proposal to process or share data] --> B[Data steward checks record and inventory]
+    B --> C{Purpose, owner, fields, and recipients clear?}
+    C -->|No| D[Return request for missing evidence]
     D --> B
-    C -->|Rõ| E[Đánh giá tính cần thiết và phương án ít dữ liệu]
-    E --> F[Kiểm tra nhãn, căn cứ xử lý và rủi ro]
-    F --> G{Có điều kiện bắt buộc chưa đáp ứng?}
-    G -->|Có| H[Không triển khai; chuyển nhóm có thẩm quyền]
-    G -->|Không| I[Data owner xét phạm vi và điều kiện]
-    I --> J{Quyết định}
-    J -->|Reject| K[Ghi lý do từ chối]
+    C -->|Clear| E[Assess necessity and lower-data options]
+    E --> F[Check labels, processing basis, and risk]
+    F --> G{Any mandatory conditions unmet?}
+    G -->|Yes| H[Do not deploy; escalate to competent team]
+    G -->|No| I[Data owner evaluates scope and conditions]
+    I --> J{Decision}
+    J -->|Reject| K[Record rejection rationale]
     J -->|Request changes| D
-    J -->|Approve có điều kiện| L[Triển khai kiểm soát và xác minh điều kiện]
+    J -->|Approve with conditions| L[Implement controls and verify conditions]
     J -->|Approve| L
-    L --> M{Kiểm chứng kỹ thuật PASS?}
-    M -->|Không| N[Chặn kích hoạt và sửa lỗi]
+    L --> M{Technical verification PASS?}
+    M -->|No| N[Block activation and fix]
     N --> L
-    M -->|Có| O[Kích hoạt trong phạm vi và thời hạn được duyệt]
-    O --> P[Theo dõi, tái chứng nhận, thu hồi hoặc xóa]
+    M -->|Yes| O[Activate within approved scope and duration]
+    O --> P[Monitor, recertify, revoke, or delete]
 ~~~
 
-### Bước 1 – Nhận yêu cầu
+### Step 1 – Intake
 
-Người đề xuất mô tả **đầu ra mong muốn**, không chỉ gửi danh sách cột muốn tải. Nếu yêu cầu “cần toàn bộ dữ liệu khách hàng để phân tích” thì steward yêu cầu thu hẹp theo loại phân tích, số bản ghi, thời gian, bên nhận và cách biểu diễn dữ liệu.
+The proposer describes the **desired outcome**, rather than just submitting a column list to download. If a request says "need all customer data for analytics", the steward asks to narrow by analysis type, record count, timeframe, recipients, and data representation.
 
-### Bước 2 – Kiểm tra inventory và ranh giới
+### Step 2 – Check inventory and boundaries
 
-Đối chiếu **data asset, owner, mức phân loại, data lineage, nguồn gốc và các bản sao**. Nếu chưa biết ai sở hữu dữ liệu hoặc nó sẽ đi qua những đâu, cần làm rõ trước khi phê duyệt. Tập dữ liệu gộp nhiều miền có thể đòi hỏi sự đồng ý của nhiều owner hoặc hội đồng đã được ủy quyền.
+Cross-check **data asset, owner, classification tier, data lineage, origin, and copies**. If data ownership or travel paths are unknown, clarify before approving. Datasets joining multiple domains may require multi-owner consent or an authorized council.
 
-### Bước 3 – Đánh giá necessity và phương án ít dữ liệu
+### Step 3 – Assess necessity and lower-data alternatives
 
-Yêu cầu giải thích từng nhóm trường hoặc phép xử lý liên quan tới kết quả nghiệp vụ. Đặt câu hỏi: *Có thể tính tại nguồn, tổng hợp trước khi gửi, giới hạn theo đơn/tenant, chỉ chia sẻ mã tham chiếu, rút độ chính xác hoặc dùng dữ liệu giả không?* Nếu phương án ít dữ liệu đáp ứng yêu cầu, cần ưu tiên phương án đó.
+Require justification for each field group or operation tied to business results. Ask: *Can we compute at source, aggregate before sending, scope by order/tenant, share only reference IDs, reduce precision, or use synthetic data?* If a lower-data alternative meets requirements, prioritize it.
 
-### Bước 4 – Xác minh điều kiện xử lý và đánh giá rủi ro
+### Step 4 – Verify processing conditions and assess risk
 
-Nhóm được giao thẩm quyền kiểm tra **điều kiện xử lý**, nghĩa vụ thông báo/chia sẻ, yêu cầu của hợp đồng và đánh giá tác động khi áp dụng. Security đánh giá quyền, điểm phơi lộ, khả năng tái nhận dạng, rủi ro từ bên nhận và kiểm soát tương xứng với nhãn. Nếu thiếu một điều kiện bắt buộc, không thể dùng chữ ký của owner để bỏ qua.
+Assigned competent teams check **processing conditions**, notice/sharing duties, contractual rules, and impact assessments where applicable. Security evaluates permissions, exposure points, re-identification risk, recipient risk, and controls proportional to the label. If a mandatory condition is missing, an owner's signature cannot bypass it.
 
-### Bước 5 – Data owner ra quyết định có ranh giới
+### Step 5 – Data owner issues a bounded decision
 
-Data owner có thể **phê duyệt**, **phê duyệt có điều kiện**, **yêu cầu sửa**, **từ chối** hoặc **chuyển cấp** nếu vượt thẩm quyền. Ghi rõ điều kiện bắt buộc phải đạt **trước khi kích hoạt**; điều kiện chưa hoàn tất không được xem là quyền truy cập đã có hiệu lực.
+The data owner may **approve**, **approve with conditions**, **request changes**, **reject**, or **escalate** if beyond their authority. Clearly record conditions that must pass **before activation**; incomplete conditions do not count as active permission.
 
-### Bước 6 – Technical owner triển khai và kiểm chứng
+### Step 6 – Technical owner implements and verifies
 
-Phê duyệt chỉ chuyển sang trạng thái hoạt động khi IAM/API/data pipeline/log/retention đã đáp ứng các ranh giới đã duyệt, có kiểm thử và bằng chứng. Các tài khoản dịch vụ hoặc công cụ quản trị không được tự động cấp quyền rộng hơn vì “dễ vận hành”.
+Approval moves to active state only once IAM/API/data pipelines/logs/retention satisfy approved boundaries, backed by tests and evidence. Service accounts or admin tools must not automatically receive broader rights for "operational ease".
 
-### Bước 7 – Tái chứng nhận và thu hồi
+### Step 7 – Recertify and revoke
 
-Đặt thời hạn hiệu lực hoặc sự kiện rà soát: hết dự án, đổi đối tác, thêm trường, đổi mục đích, có sự cố, thay vị trí lưu hoặc thay người phụ trách. Nếu hết hạn hoặc mục đích kết thúc, cần **thu hồi quyền, dừng luồng xử lý, xử lý bản sao và lưu bằng chứng** theo lịch/nghĩa vụ áp dụng.
+Set validity periods or review triggers: project end, partner change, added fields, purpose change, incident, storage relocation, or owner change. Upon expiry or end of purpose, **revoke permissions, stop processing flows, handle copies, and store evidence** per applicable schedule/obligations.
 
-## 7. Trạng thái phê duyệt và cách xử lý
+## 7. Approval statuses and handling
 
-| Trạng thái | Ý nghĩa | Hệ quả thực thi |
+| Status | Meaning | Enforcement effect |
 | --- | --- | --- |
-| **DRAFT** | Đang chuẩn bị, chưa đủ hồ sơ | Không cấp quyền |
-| **PENDING_REVIEW** | Đã nộp, đang rà soát | Không cấp quyền mới |
-| **NEEDS_CHANGES** | Cần sửa phạm vi, bổ sung bằng chứng hoặc điều kiện | Không kích hoạt |
-| **APPROVED_CONDITIONAL** | Owner đồng ý nếu thỏa điều kiện được ghi rõ | Chỉ kích hoạt sau khi xác nhận điều kiện và các phê duyệt khác |
-| **APPROVED_ACTIVE** | Quyết định và mọi điều kiện triển khai được kiểm chứng | Chỉ cấp đúng phạm vi và thời hạn |
-| **REJECTED** | Yêu cầu bị từ chối, có lý do | Không cấp quyền |
-| **SUSPENDED** | Tạm dừng vì rủi ro hoặc điều kiện không còn đạt | Thu hồi/tạm chặn quyền tương ứng |
-| **EXPIRED/REVOKED** | Hết hiệu lực hoặc đã thu hồi | Dừng xử lý theo phạm vi cũ; xử lý dữ liệu còn giữ |
+| **DRAFT** | Under preparation, incomplete record | No access granted |
+| **PENDING_REVIEW** | Submitted, under review | No new access granted |
+| **NEEDS_CHANGES** | Scope adjustments, extra evidence, or conditions needed | Not activated |
+| **APPROVED_CONDITIONAL** | Owner agrees provided stated conditions are met | Activate only after verifying conditions and other approvals |
+| **APPROVED_ACTIVE** | Decision and all deployment conditions verified | Grant strictly within scope and duration |
+| **REJECTED** | Request denied with reasons | No access granted |
+| **SUSPENDED** | Paused due to risk or unmet conditions | Revoke/temporarily block matching access |
+| **EXPIRED/REVOKED** | Expired or revoked | Stop old-scope processing; handle remaining data |
 
-Các trạng thái là **mẫu quản trị minh họa**, không phải chuẩn bắt buộc. Điều quan trọng là hệ thống **fail closed**: hồ sơ chờ duyệt, phê duyệt hết hạn hoặc thiếu điều kiện không nên tự được hiểu là quyền hợp lệ.
+These statuses are an **illustrative governance model**, not a mandatory standard. The crucial rule is **fail closed**: pending records, expired approvals, or unmet conditions must never default to valid permission.
 
-## 8. Phê duyệt gắn với data classification và data minimization
+## 8. Approval tied to data classification and data minimization
 
-Nhãn dữ liệu thể hiện hậu quả nếu dữ liệu bị lộ, sửa, sử dụng sai hoặc mất khả dụng; phê duyệt trả lời **ai được sử dụng dữ liệu nào, cho mục đích gì và tới khi nào**.
+Data labels reflect consequences if data is exposed, altered, misused, or unavailable; approvals answer **who may use which data, for what purpose, and until when**.
 
-| Loại dữ liệu/tình huống | Câu hỏi của owner | Ví dụ ranh giới phê duyệt |
+| Data type / scenario | Owner's questions | Example approval boundary |
 | --- | --- | --- |
-| **Thông tin liên hệ người nhận** | Ai thật sự cần số điện thoại và địa chỉ? | Chỉ người giao của đơn được phân công trong giai đoạn giao |
-| **Dữ liệu khách hàng phục vụ BI** | Người xem cần từng khách hay chỉ số liệu? | Chỉ bảng tổng hợp có kiểm tra tái nhận dạng |
-| **Mã xác thực, API key, token** | Có lý do gì cho việc chuyển secret sang hệ khác? | Bí mật ở hệ thống quản lý secret; không chấp nhận ghi vào log hoặc dataset test |
-| **File export dữ liệu Mật** | Cần bao nhiêu dòng, ai nhận, link giữ bao lâu? | Export có kiểm soát, phạm vi cố định, hạn tải và lịch xóa |
-| **Dữ liệu kiểm thử** | Test case nào không thể tái tạo bằng dữ liệu giả? | Synthetic data mặc định; ngoại lệ riêng nếu được duyệt |
-| **Dữ liệu hợp nhất nhiều nguồn** | Ghép nguồn có tiết lộ hành vi hoặc nhận dạng mới không? | Đánh giá lại nhãn, purpose và quyền theo đầu ra dẫn xuất |
-| **Backup và archive** | Cần mức độ phục hồi nào, giữ bao lâu? | Theo mục tiêu khôi phục và lịch đã duyệt; giới hạn quyền restore |
+| **Recipient contact details** | Who genuinely needs phone number and address? | Only the delivery driver assigned to the order during delivery window |
+| **Customer data for BI** | Do viewers need individual customers or just metrics? | Aggregated table only, checked for re-identification |
+| **Credentials, API keys, tokens** | Any reason to move secrets to another system? | Keep secrets in secret manager; never accept logging or test datasets |
+| **Confidential data exports** | How many rows, who receives, how long do links last? | Controlled export, fixed scope, download expiry, deletion schedule |
+| **Test data** | Which test cases cannot use synthetic data? | Synthetic data by default; separate exception if approved |
+| **Merged multi-source data** | Does joining reveal new behaviors or identities? | Re-evaluate labels, purposes, and rights on derived output |
+| **Backups and archives** | What recovery level is needed, for how long? | Per recovery targets and approved schedule; restrict restore access |
 
-**Phê duyệt không làm giảm mức nhạy cảm của dữ liệu**. Một API key được owner phê duyệt sử dụng vẫn phải bảo vệ như secret. Tương tự, mã hóa hoặc masking hiển thị giúp giảm rủi ro nhưng không biến việc sao chép dư thừa thành cần thiết.
+**Approval does not lower data sensitivity.** An API key approved for use by an owner still must be protected as a secret. Similarly, encryption or display masking reduces risk without making redundant copying necessary.
 
-### 8.1. Chấp thuận cấp rộng khác với quyền truy cập cụ thể
+### 8.1. Broad role approval differs from specific access permission
 
-Owner có thể duyệt cho **vai trò delivery-agent** truy cập trường **recipient_phone** để xử lý các đơn được phân công. Điều này **không có nghĩa** mọi người mang role đó được xem toàn bộ số điện thoại. Hệ thống phải áp dụng thêm **record scope** theo đơn, tenant, trạng thái và ngữ cảnh.
+An owner may approve the **delivery-agent role** to access the **recipient_phone** field for assigned shipments. This **does not mean** everyone holding that role can view all phone numbers. The system must also enforce **record scope** by order, tenant, status, and context.
 
-## 9. Đưa quyết định vào hệ thống: approval record và policy
+## 9. Operationalizing decisions: approval records and policies
 
-Một bản ghi quyết định nên liên kết được với **policy**, **data catalog**, **hợp đồng API** và **bằng chứng kiểm thử**. Không lưu dữ liệu cá nhân thật hoặc secret trong hồ sơ phê duyệt.
+A decision record should link to **policies**, the **data catalog**, **API contracts**, and **test evidence**. Do not store real personal data or secrets inside approval records.
 
-### 9.1. Metadata YAML minh họa
+### 9.1. Illustrative YAML metadata
 
 ~~~yaml
 approval_id: appr-delivery-analytics-2026-01
 request_id: req-delivery-analytics-2026-01
 status: APPROVED_CONDITIONAL
 purpose_id: operations.monthly_delivery_performance
-purpose_description: "Báo cáo hiệu suất giao hàng theo tỉnh và tháng"
+purpose_description: "Monthly delivery performance report by province"
 data_assets:
   - asset_id: order.shipment_events
     original_classification: CONFIDENTIAL
@@ -273,11 +273,11 @@ evidence_refs:
   - bi-role-and-export-review
 ~~~
 
-**Đây là dữ liệu giả định phục vụ học tập.** Các giá trị `verified-review-record`, `owner-identity-in-approval-system` hay `approved-operations-report-retention` là chỗ dành cho tham chiếu thật. Không nên khẳng định một phê duyệt đã hoàn tất dựa chỉ vào việc mẫu YAML có trường `approved_by_role`.
+**These are hypothetical values for learning.** Values like `verified-review-record`, `owner-identity-in-approval-system`, or `approved-operations-report-retention` are placeholders for real references. Never assert an approval is complete merely because a YAML template has an `approved_by_role` field.
 
-### 9.2. Policy-as-code minh họa
+### 9.2. Illustrative policy-as-code
 
-Một bộ kiểm soát cấp dữ liệu có thể yêu cầu đồng thời **quyết định đang hiệu lực** và **quyền trên đúng bản ghi**:
+A data-access guard may require both an **active decision** and **exact-record permission**:
 
 ~~~python
 def can_read_delivery_contact(actor, shipment, request_context, approval):
@@ -309,130 +309,130 @@ def delivery_contact_view(actor, shipment, context, approval):
     }
 ~~~
 
-Đây là **pseudocode**, chưa phải triển khai production. Trên hệ thống thật, `request_context.purpose` không được là giá trị client tự khai báo rồi tự đủ điều kiện; server phải ràng buộc purpose với **danh tính, chính sách và quy trình đã duyệt**. Quyền truy cập phải được kiểm tra phía server trên mọi đường đọc, batch, export, công cụ quản trị và job nền.
+This is **pseudocode**, not a production implementation. In real systems, `request_context.purpose` must not be a client-supplied string accepted at face value; the server must bind purpose to **identity, policy, and approved workflows**. Access must be enforced server-side across all read paths, batches, exports, admin tools, and background jobs.
 
-**Một lỗi triển khai thường gặp:** API kiểm tra role nhưng không kiểm tra đúng tenant và bản ghi được phân công. Người dùng có thể đọc dữ liệu ngoài phạm vi dù owner chỉ duyệt truy cập theo đơn. Approval record phải đủ cụ thể để sinh ra các bài kiểm tra phủ định như vậy.
+**A common implementation bug:** the API checks the role yet skips verifying exact tenant and assigned record. Users can read out-of-scope data even though the owner approved per-order access only. Approval records must be concrete enough to generate such negative test cases.
 
-## 10. Điều kiện phê duyệt trong toàn bộ vòng đời dữ liệu
+## 10. Approval conditions across the full data lifecycle
 
-Data owner approval phải bao quát các điểm mà dữ liệu **tồn tại hoặc được chuyển tiếp**, không chỉ màn hình yêu cầu truy cập ban đầu.
+Data owner approval must span all points where data **resides or is forwarded**, not just the initial access request screen.
 
-| Giai đoạn/điểm | Điều owner cần thấy | Kiểm soát và bằng chứng tương ứng |
+| Phase / point | What the owner must see | Corresponding control and evidence |
 | --- | --- | --- |
-| **Thu thập** | Mục đích và trường cần thiết | Schema/biểu mẫu không thu trường dư; kiểm thử validation |
-| **Database nguồn** | Owner, mức nhãn, phạm vi nhóm được đọc | Chính sách IAM, quyền DB, audit theo mức rủi ro |
-| **API/chia sẻ nội bộ** | Consumer, field scope, record scope, thao tác | Contract và kiểm thử quyền/DTO phía server |
-| **Đối tác bên ngoài** | Định danh bên nhận, mục đích, nơi xử lý, chia sẻ tiếp | Quy trình phê duyệt, thỏa thuận, kiểm thử payload |
-| **BI/analytics** | Có cần dữ liệu thô hay chỉ báo cáo tổng hợp? | Query tối thiểu, giới hạn tải, kiểm tra suy luận nhóm nhỏ |
-| **Log/tracing** | Những trường thật sự cần để điều tra lỗi | Không ghi mật khẩu/token/payload thô, kiểm thử log |
-| **Cache/queue/file tạm** | Lý do có bản sao, thời hạn và người đọc | Payload giảm trường, TTL/lifecycle và bằng chứng dọn |
-| **Backup/snapshot** | Mục tiêu phục hồi, số bản, quyền restore | Backup policy, thời hạn hết, kiểm tra restore và xóa |
-| **Staging/test** | Có nhu cầu dùng dữ liệu thật không? | Synthetic data; ngoại lệ riêng có giới hạn và thời hạn |
-| **Xóa/khử nhận dạng** | Hết mục đích hay có nghĩa vụ giữ nào? | Lịch xóa, hệ thống downstream, bằng chứng và ngoại lệ |
+| **Collection** | Purpose and necessary fields | Schemas/forms reject excess fields; validation tests |
+| **Source database** | Owner, label tier, readable subset | IAM policies, DB permissions, risk-appropriate audit |
+| **Internal APIs/sharing** | Consumers, field scope, record scope, actions | Server-side contracts and DTO/permission tests |
+| **External partners** | Recipient identity, purpose, processing location, onward sharing | Approval flow, agreements, payload tests |
+| **BI/analytics** | Need raw data or only aggregated reports? | Minimal queries, download limits, small-group inference checks |
+| **Logs/tracing** | Fields genuinely needed to debug errors | Never log passwords/tokens/raw payloads; log tests |
+| **Caches/queues/temp files** | Reason for copy, lifetime, readers | Field-reduced payloads, TTL/lifecycle, cleanup evidence |
+| **Backups/snapshots** | Recovery objectives, copy count, restore permissions | Backup policy, expiry limits, restore and deletion checks |
+| **Staging/test** | Genuine need for real data? | Synthetic data; separate scoped, time-bound exceptions |
+| **Deletion/de-identification** | End of purpose or retention duty? | Deletion schedules, downstream systems, evidence and exceptions |
 
-Một bản phê duyệt “được dùng dữ liệu gốc để giao hàng” **không tự động cho phép** sao chép toàn bộ database sang staging hoặc ghi payload giao hàng vào log tập trung. Các bản sao và mục đích phụ phải được xem xét độc lập hoặc nằm trong phạm vi đã được đánh giá rõ ràng.
+An approval to "use raw data for delivery" **does not automatically allow** copying the entire database to staging or logging delivery payloads centrally. Copies and secondary purposes must be reviewed independently or explicitly included in evaluated scope.
 
-### 10.1. Quyền và retention của bản sao
+### 10.1. Copy permissions and retention
 
-Cùng một trường địa chỉ giao hàng có thể cần lưu tại database đơn hàng để giải quyết đơn, nhưng **cache chỉ cần vài phút/giờ phù hợp với chức năng**, trong khi backup có thời hạn theo chính sách phục hồi. Data owner cần phê duyệt mục tiêu và các giới hạn; technical owner thực thi TTL, quyền, log và lịch hết hạn.
+The same delivery address field may need retention in the orders database to fulfill orders, yet **caches only need minutes/hours matching functional needs**, while backups follow recovery policy limits. The data owner must approve objectives and boundaries; technical owners implement TTLs, permissions, logs, and expiry schedules.
 
-Đối với **backup bất biến**, xóa từng bản ghi ngay lập tức có thể không khả thi. Quyết định phải ghi rõ lịch hết hạn, hạn chế truy cập, cách tránh phục hồi làm dữ liệu đã xóa ở nguồn sống lại và cách chứng minh việc tuân thủ nghĩa vụ áp dụng.
+For **immutable backups**, immediate per-record deletion may be infeasible. Decisions must specify expiry schedules, access restrictions, how to avoid restores resurrecting source-deleted data, and how compliance with applicable duties is demonstrated.
 
-## 11. Ngoại lệ và xung đột giữa các quyết định
+## 11. Exceptions and conflicts between decisions
 
-Các trường hợp dưới đây cần luồng riêng thay vì tự động ép qua một nút “Approve”:
+The cases below require dedicated workflows rather than pushing through a single "Approve" button:
 
-### 11.1. Không rõ hoặc thiếu data owner
+### 11.1. Unclear or missing data owner
 
-Nếu inventory không có owner hợp lệ, steward phải yêu cầu đơn vị có thẩm quyền phân công. Không sử dụng sự im lặng của owner hoặc việc request đã lâu để suy ra **ngầm phê duyệt**.
+If the inventory lacks a valid owner, the steward must ask competent authorities to assign one. Never treat owner silence or an aging request as **implicit approval**.
 
-### 11.2. Nhiều owner hoặc dữ liệu ghép nguồn
+### 11.2. Multiple owners or joined data
 
-Một bảng kết hợp dữ liệu khách hàng, thanh toán và hành vi có thể chịu nhiều chính sách. Cần xác định owner của **dữ liệu dẫn xuất** và quyền của các owner nguồn. Nếu chưa có cơ chế ủy quyền hợp lệ, phải chuyển hội đồng hoặc bên có thẩm quyền theo chính sách thay vì chọn một người duyệt thay mọi bên.
+A table combining customer, payment, and behavioral data may fall under multiple policies. Determine the owner of the **derived data** and rights of source owners. Lacking valid delegation, escalate to a council or competent authority under policy instead of having one person sign off for all.
 
-### 11.3. Yêu cầu “cấp quyền gấp”
+### 11.3. "Urgent access" requests
 
-Thủ tục khẩn cấp có thể tồn tại, nhưng nên giới hạn mục đích, thời hạn, người được cấp, phạm vi và audit, kèm phê duyệt theo quy định và rà soát sau sự kiện. Không cấp quyền vượt mức phân loại hoặc bỏ điều kiện pháp lý chỉ vì nhãn “urgent”.
+Emergency procedures may exist, yet should limit purpose, duration, grantees, scope, and auditing, alongside proper approvals and post-incident review. Never grant rights above classification rules or skip legal conditions merely because of an "urgent" tag.
 
-### 11.4. Ngoại lệ không đáp ứng đầy đủ kiểm soát
+### 11.4. Exceptions lacking full controls
 
-Nếu môi trường chưa có tính năng lọc trường, chọn phương án giảm rủi ro khác hoặc **hoãn xử lý**. Khi có ngoại lệ được phép, hồ sơ phải ghi người có thẩm quyền chấp nhận, biện pháp bù trừ, thời hạn và kế hoạch khắc phục. Data owner không mặc nhiên có quyền chấp nhận mọi rủi ro bảo mật hoặc vi phạm nghĩa vụ xử lý.
+If an environment lacks field-filtering capabilities, choose a lower-risk option or **defer processing**. When an exception is permitted, records must list the competent risk acceptor, compensating controls, expiry date, and remediation plan. Data owners do not implicitly hold power to accept all security risks or breach processing obligations.
 
-### 11.5. Phê duyệt cũ và mục đích mới
+### 11.5. Old approvals and new purposes
 
-Nhóm marketing muốn dùng số điện thoại thu để giao hàng cho chiến dịch quảng cáo. Đây là **mục đích khác**; phê duyệt giao hàng không bao trùm chiến dịch. Cần xem tính phù hợp của mục đích mới, các điều kiện/căn cứ xử lý, thông báo và quyền liên quan, đồng thời ra quyết định nội bộ trong phạm vi thẩm quyền.
+Marketing wants to use phone numbers collected for delivery in a promotional campaign. This is a **different purpose**; delivery approval does not cover the campaign. Evaluate compatibility of the new purpose, processing conditions/bases, notices, and related rights, alongside internal decisions within delegated authority.
 
-### 11.6. Thu hồi và sự cố
+### 11.6. Revocation and incidents
 
-Khi phát hiện dữ liệu đang bị sử dụng sai phạm vi, có thể cần tạm dừng quyền và xử lý sự cố ngay. Chờ data owner họp kỳ tới không phải cách phù hợp để xử lý token lộ hoặc export nhạy cảm công khai. Sau đó phải cập nhật trạng thái phê duyệt, điều tra phạm vi, xử lý bản sao và điều chỉnh kiểm soát.
+When out-of-scope data usage is discovered, immediate access suspension and incident handling may be needed. Waiting for the next data owner meeting is inappropriate for exposed tokens or public sensitive exports. Afterward, update approval status, investigate scope, remediate copies, and adjust controls.
 
-## 12. Tạo bằng chứng và kiểm tra sau phê duyệt
+## 12. Producing evidence and verifying post-approval
 
-**Approval record không đồng nghĩa việc kiểm soát đã hoạt động.** Để đóng vòng trách nhiệm, cần ghép hồ sơ phê duyệt với dấu vết thực thi:
+**An approval record does not mean controls are working.** To close the accountability loop, pair approval records with execution trails:
 
-| Câu hỏi cần chứng minh | Bằng chứng phù hợp |
+| Question to prove | Appropriate evidence |
 | --- | --- |
-| Ai đã ra quyết định và đúng thẩm quyền chưa? | Danh sách owner/ủy quyền tại thời điểm duyệt, audit log ký số hoặc quy trình phê duyệt |
-| Đề xuất đã được thu hẹp đến mức nào? | So sánh field scope, record scope, consumer, retention trước/sau review |
-| API chỉ trả những trường được duyệt? | Contract test, kiểm thử quyền phủ định và kiểm tra response |
-| Quyền export/nhà cung cấp có bị giới hạn? | IAM, role BI, quyền object storage, chính sách DLP, truy vết luồng |
-| Có dữ liệu nhạy cảm thừa trong log? | Kiểm thử tình huống lỗi và kiểm tra cấu hình lọc |
-| Test có bản production ngoài phạm vi? | Danh mục dataset staging, bằng chứng dữ liệu giả và kiểm thử secret |
-| TTL và xóa có chạy thực tế? | Cấu hình lifecycle, kết quả job, kiểm tra cache/index/downstream |
-| Đã dừng xử lý khi hết hạn hoặc bị thu hồi? | Log thu hồi quyền, dừng job, dọn bản sao, thông báo bên nhận nếu áp dụng |
+| Who decided and did they hold authority? | Owner/delegation list at approval time, signed audit log or approval workflow |
+| How much was the proposal narrowed? | Pre/post-review comparison of field scope, record scope, consumers, retention |
+| Does the API return only approved fields? | Contract tests, negative permission tests, response inspections |
+| Are export/vendor permissions restricted? | IAM, BI roles, object storage permissions, DLP policies, flow traces |
+| Is excess sensitive data in logs? | Error-case tests and filter configuration checks |
+| Are unauthorized production copies in test? | Staging dataset catalog, synthetic data proof, secret checks |
+| Do TTLs and deletions actually run? | Lifecycle configs, job outcomes, cache/index/downstream checks |
+| Did processing stop upon expiry or revocation? | Permission revocation logs, stopped jobs, copy cleanups, partner notices if applicable |
 
-Không cần in nội dung nhạy cảm vào ticket để làm bằng chứng. Có thể lưu ID của test, đường dẫn log đã phân quyền, chữ ký/quyết định và kết quả kiểm tra không lộ dữ liệu gốc.
+Do not paste sensitive content into tickets as evidence. Store test IDs, permissioned log links, signatures/decisions, and check results without exposing raw source data.
 
-### 12.1. Chỉ số vận hành
+### 12.1. Operational metrics
 
-| Chỉ số | Cách theo dõi | Giới hạn |
+| Metric | How tracked | Limitation |
 | --- | --- | --- |
-| **Tỷ lệ luồng nhạy cảm có owner phê duyệt** | Luồng có approval đang hiệu lực / luồng nhạy cảm phát hiện | Mẫu số phải bao gồm luồng ngoài catalog |
-| **Tỷ lệ approval đủ scope** | Hồ sơ có purpose, field/record/recipient/retention / tổng hồ sơ cần kiểm | Phải kiểm tra nội dung thực sự có đủ cụ thể |
-| **Số approval hết hạn vẫn còn quyền** | Quyền thực tế còn hoạt động sau thời điểm hết hiệu lực | Ưu tiên sửa vì có sai lệch giữa chính sách và triển khai |
-| **Thời gian từ duyệt đến xác minh kiểm soát** | Khoảng thời gian quyết định tới khi test/IAM/retention đạt | Chậm trễ có thể gây triển khai không nhất quán |
-| **Số yêu cầu được giảm dữ liệu** | Trường, bản ghi, bản sao hoặc người nhận bị loại sau review | Đo thêm chức năng nghiệp vụ vẫn đạt |
-| **Số ngoại lệ chưa hết hạn hoặc chưa xử lý** | Theo owner, mức nhạy cảm, thời hạn, người chấp nhận | Không dùng số lượng đơn thuần để đánh giá rủi ro |
+| **Share of sensitive flows with owner approval** | Flows with active approval / detected sensitive flows | Denominator must include uncataloged flows |
+| **Share of approvals with full scope** | Records having purpose, field/record/recipient/retention / total reviewed | Must verify content is genuinely specific |
+| **Expired approvals still retaining access** | Active runtime permissions past expiry | High-priority fix due to policy-implementation drift |
+| **Time from approval to control verification** | Time from decision until tests/IAM/retention pass | Delays can cause inconsistent deployments |
+| **Number of data-minimized requests** | Fields, records, copies, or recipients removed after review | Measure alongside business functionality still succeeding |
+| **Open or expired exceptions** | By owner, sensitivity tier, expiry, acceptor | Never use raw counts alone to judge risk |
 
-Đánh giá **chất lượng quyết định và độ khớp của quyền thực tế** quan trọng hơn đếm số nút “Approve” đã được bấm.
+Assessing **decision quality and alignment with runtime permissions** matters more than counting how many "Approve" buttons were clicked.
 
-## 13. Bài tập tình huống: đề nghị dùng dữ liệu giao hàng cho BI
+## 13. Case study exercise: request to use delivery data for BI
 
-**Bối cảnh:** Công ty thương mại điện tử có bảng đơn hàng production chứa mã đơn, họ tên, số điện thoại, email, địa chỉ giao, tỉnh, giá trị đơn, trạng thái và ngày giao. Một nhóm phân tích muốn đồng bộ **toàn bộ bảng** sang SaaS BI bên ngoài để lập báo cáo **tỷ lệ giao thành công theo tỉnh và tháng**. Nhóm xin quyền export cho cả phòng ban, dự kiến giữ dữ liệu BI vô thời hạn. Để “an toàn”, họ đề xuất mã hóa đường truyền và che số điện thoại trên dashboard. Data owner nhận ticket với nút **Approve/Reject** nhưng thiếu danh sách trường, retention, bên nhận và đánh giá điều kiện xử lý.
+**Scenario:** An e-commerce company has a production orders table containing order ID, full name, phone number, email, street address, province, order value, status, and delivery date. An analytics team wants to sync **the entire table** to an external BI SaaS to report **delivery success rate by province and month**. The team asks for export rights for the whole department and plans to keep BI data indefinitely. To make it "safe", they propose encrypting in transit and masking phone numbers on the dashboard. The data owner receives a ticket with **Approve/Reject** buttons, lacking field lists, retention, recipients, and processing-condition assessments.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Nêu ít nhất **sáu điểm thiếu** khiến data owner chưa đủ căn cứ để ra quyết định.
-2. Đề xuất **mục đích cụ thể**, những trường thật sự cần cho dashboard và cách giảm dữ liệu trước khi chia sẻ.
-3. Nêu ai cần được tham vấn và điều kiện nào phải hoàn tất trước khi kích hoạt.
-4. Soạn một quyết định **phê duyệt có điều kiện** với phạm vi, hạn hiệu lực, trách nhiệm và trigger rà soát.
-5. Xác định các kiểm thử chứng minh quyết định đã được thực thi tại pipeline, BI, log, backup và dữ liệu test.
+1. Name at least **six missing items** leaving the data owner with insufficient grounds to decide.
+2. Propose a **specific purpose**, genuinely needed dashboard fields, and how to reduce data before sharing.
+3. State who must be consulted and which conditions must complete before activation.
+4. Draft a **conditional approval** decision with scope, validity limit, responsibilities, and review triggers.
+5. Identify checks proving the decision is enforced across pipeline, BI, logs, backups, and test data.
 
-### 13.1. Đáp án định hướng
+### 13.1. Reference answer guide
 
-**Thiếu căn cứ:** chưa định danh đầy đủ SaaS/bên nhận, chưa mô tả mục đích ở mức thao tác, chưa nêu tính cần thiết của từng trường, chưa giới hạn người được export, chưa xác định retention/xóa, chưa đánh giá bản sao/cache/log tại BI, chưa có rà soát điều kiện xử lý, chưa phân loại dữ liệu dẫn xuất và đánh giá khả năng suy luận. Mã hóa đường truyền và masking dashboard **không giải quyết** việc SaaS vẫn có thể lưu dữ liệu gốc không cần thiết.
+**Missing grounds:** external SaaS/recipient not fully identified, purpose not described at operational level, field-by-field necessity unstated, export audience unrestricted, retention/deletion undefined, BI copies/caches/logs unassessed, processing conditions unreviewed, derived data unclassified, and inference risk unchecked. Transit encryption and dashboard masking **do not resolve** the SaaS storing unnecessary raw source data.
 
-**Phương án giảm dữ liệu:** tính tại nguồn số đơn hoàn tất, số đơn không hoàn tất và tổng số đơn theo tỉnh/tháng; BI chỉ nhận các số liệu tổng hợp cần thiết. Kiểm tra nhóm nhỏ và khả năng ghép nối trước khi coi dữ liệu giảm nhạy cảm. Nếu kết quả chỉ phục vụ báo cáo, **không chuyển họ tên, số điện thoại, email, địa chỉ đầy đủ hay mã khách hàng**.
+**Data reduction option:** compute completed orders, failed orders, and total orders by province/month at source; send only necessary aggregated figures to BI. Check small groups and linkage risks before treating data as lower sensitivity. Since the outcome is purely reporting, **do not transfer full names, phone numbers, emails, full addresses, or customer IDs**.
 
-**Tham vấn và điều kiện:** data steward kiểm tra inventory/lineage; security đánh giá IAM, export, kho BI; privacy/legal kiểm tra điều kiện xử lý và thỏa thuận bên nhận theo bối cảnh; technical owner chứng minh pipeline lọc trường, log không chứa dữ liệu gốc, lịch xóa và môi trường test sử dụng dữ liệu giả.
+**Consultation and conditions:** data steward checks inventory/lineage; security evaluates IAM, exports, BI store; privacy/legal checks contextual processing conditions and recipient agreements; technical owner proves pipeline field filtering, logs free of raw data, deletion schedules, and synthetic test data.
 
-**Quyết định mẫu:** “Chấp thuận có điều kiện việc gửi các chỉ số tổng hợp theo tỉnh và tháng đến workspace BI đã được định danh, chỉ nhóm vận hành được xem, không có quyền truy cập dữ liệu khách hàng chi tiết và không chia sẻ tiếp. Trước khi kích hoạt phải hoàn tất kiểm tra điều kiện xử lý, hợp đồng và quyền với bên nhận, kiểm thử truy vấn tổng hợp/nhóm nhỏ, xác minh log, retention và cơ chế xóa. Hết dự án hoặc khi đổi mục đích, bên nhận, trường dữ liệu hay quy mô lớn phải rà soát lại. Chưa hoàn tất điều kiện thì trạng thái chưa có hiệu lực.”
+**Sample decision:** "Conditionally approve sending monthly provincial aggregated metrics to the named BI workspace, viewable strictly by the operations team, with no access to granular customer data and no onward sharing. Prior to activation, complete processing-condition checks, recipient contract and permission verification, aggregated-query/small-group testing, and verification of logs, retention, and deletion mechanisms. Re-review at project end or upon changes to purpose, recipients, fields, or major scale. Status remains inactive until all conditions complete."
 
-**Kiểm chứng:** test schema dataset BI chỉ có cột được duyệt; kiểm tra phân quyền và export thực tế; test không có dữ liệu nhận dạng cá nhân trong log/payload lỗi; đối chiếu cấu hình retention và backup tại điểm nhận; rà soát dữ liệu test, file tạm, snapshot và thông báo dọn bản sao khi kết thúc.
+**Verification:** test BI dataset schema contains only approved columns; verify actual permissions and exports; test zero personal identifiers in logs/error payloads; reconcile retention and backup configs at destination; review test data, temp files, snapshots, and copy cleanup notices on completion.
 
-## 14. Checklist ra quyết định cho data owner
+## 14. Decision checklist for data owners
 
-- [ ] Chủ sở hữu được ghi nhận trong inventory và có **thẩm quyền duyệt đúng loại xử lý**.
-- [ ] Mục đích **cụ thể, có đầu ra đo được** và phù hợp phạm vi đã được xem xét.
-- [ ] Trường, bản ghi, thao tác và người nhận được mô tả đủ để kiểm thử.
-- [ ] Đã xem phương án **không thu, không chuyển, tổng hợp, pseudonymization hoặc masking phù hợp**.
-- [ ] Đã đánh giá nhãn nhạy cảm, nguy cơ tái nhận dạng và ảnh hưởng của dữ liệu kết hợp.
-- [ ] Điều kiện/căn cứ xử lý, nghĩa vụ chia sẻ và hợp đồng áp dụng được bộ phận có thẩm quyền xác minh.
-- [ ] Đã xét cả log, analytics, cache, queue, file export, backup, test và bản sao của đối tác.
-- [ ] Quyền và kiểm soát kỹ thuật có người thực thi, phương án xác minh và điều kiện trước kích hoạt.
-- [ ] Retention, trigger ngừng xử lý và xóa/khử nhận dạng có tham chiếu đến chính sách được duyệt.
-- [ ] Trạng thái, người duyệt, thời điểm, phạm vi, điều kiện, thời hạn và nguồn bằng chứng được lưu.
-- [ ] Có sự kiện rà soát lại khi thêm trường, đổi mục đích, bên nhận, kiến trúc, vùng lưu hoặc rủi ro.
-- [ ] Đã kiểm tra việc thu hồi quyền và xử lý bản sao khi quyết định hết hiệu lực.
+- [ ] Owner is recorded in inventory and holds **authority to approve that processing type**.
+- [ ] Purpose is **specific, has measurable outputs**, and matches reviewed scope.
+- [ ] Fields, records, operations, and recipients are described concretely enough to test.
+- [ ] Options for **not collecting, not transferring, aggregating, pseudonymizing, or appropriate masking** were examined.
+- [ ] Evaluated sensitivity labels, re-identification risks, and impact of joined data.
+- [ ] Processing conditions/bases, sharing obligations, and applicable contracts verified by competent roles.
+- [ ] Considered logs, analytics, caches, queues, export files, backups, tests, and partner copies.
+- [ ] Permissions and technical controls have implementers, verification plans, and pre-activation gates.
+- [ ] Retention, stop triggers, and deletion/de-identification reference approved policies.
+- [ ] Status, approver, timestamp, scope, conditions, duration, and evidence sources are stored.
+- [ ] Re-review triggers exist when adding fields or changing purposes, recipients, architecture, storage regions, or risk.
+- [ ] Checked permission revocation and copy handling upon decision expiry.
 
-**Ghi nhớ:** data owner approval là **quyết định chịu trách nhiệm trong một phạm vi xác định**, không phải giấy phép sử dụng dữ liệu vô thời hạn và không thay thế căn cứ xử lý hợp lệ. Quy trình có giá trị khi buộc người đề xuất chứng minh sự cần thiết, giới hạn trường/bản ghi/người nhận/thời gian, ghi rõ người quyết định và chuyển những điều kiện ấy thành quyền, kiểm thử, retention và xóa dữ liệu trên toàn bộ vòng đời.
+**Remember:** data owner approval is an **accountable decision within a defined scope**, not an indefinite license to use data and not a substitute for a valid processing basis. The process adds value when it forces proposers to prove necessity, narrows fields/records/recipients/duration, documents decision-makers, and turns those conditions into permissions, tests, retention, and data deletion across the entire lifecycle.

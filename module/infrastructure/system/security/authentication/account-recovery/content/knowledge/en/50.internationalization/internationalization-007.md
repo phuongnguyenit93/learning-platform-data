@@ -1,37 +1,37 @@
-# Right to left recovery layout: bố cục khôi phục tài khoản từ phải sang trái
+# Right to left recovery layout: right-to-left account recovery layout
 
-Một luồng khôi phục tài khoản có thể được sử dụng bằng tiếng Ả Rập, tiếng Hebrew hoặc ngôn ngữ khác có hướng viết chủ đạo từ phải sang trái. Trong cùng một màn hình, người dùng vẫn có thể gặp địa chỉ email, mã xác minh, số điện thoại hoặc tên thiết bị viết từ trái sang phải.
+An account recovery flow may be used in Arabic, Hebrew, or another language whose primary writing direction is right-to-left. On the same screen, users may still encounter email addresses, verification codes, phone numbers, or device names written left-to-right.
 
-**Right to left recovery layout** là cách tổ chức giao diện khôi phục theo hướng đọc phù hợp, đồng thời xử lý chính xác các đoạn văn bản có hướng khác nhau. Đây không phải thao tác lật toàn bộ màn hình như một bức ảnh.
+**Right to left recovery layout** is the practice of organizing the recovery interface according to the appropriate reading direction while handling mixed-direction text segments accurately. It is not the act of flipping the entire screen like a mirror image.
 
-Trong SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, bố cục phải giúp người dùng chọn đúng phương thức, đọc đúng hướng dẫn và nhập đúng bằng chứng khi mất mật khẩu, MFA, passkey hoặc thiết bị. Thay đổi cách trình bày không được thay đổi quyền của token, thời hạn khôi phục hoặc điều kiện xác minh.
+In SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, layouts must help users choose the right method, read instructions accurately, and enter valid evidence when a password, MFA, passkey, or device is lost. Changing presentation must not alter token permissions, recovery lifetimes, or verification requirements.
 
-## 1. Phân biệt hướng viết, căn lề và thứ tự dữ liệu
+## 1. Distinguish writing direction, alignment, and data order
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently confused:
 
-| Khái niệm | Ví dụ | Điều nó quyết định |
+| Concept | Example | What it determines |
 | --- | --- | --- |
-| Hướng cơ sở | `dir="rtl"` | Cách trình duyệt xử lý hướng của nội dung trong phạm vi đó |
-| Căn lề | `text-align: start` | Nội dung được căn về đầu dòng theo ngữ cảnh |
-| Thứ tự logic | Chuỗi mã `012345` và thứ tự phần tử DOM | Giá trị dữ liệu, trình tự đọc và thao tác |
+| Base direction | `dir="rtl"` | How the browser handles directionality of content within that scope |
+| Text alignment | `text-align: start` | Content aligns to the start edge of the line in context |
+| Logical order | Code string `012345` and DOM element order | Data values, reading sequence, and interaction order |
 
-Căn phải một biểu mẫu tiếng Ả Rập chưa đủ để thiết lập hướng viết. Ngược lại, đặt `dir="rtl"` không có nghĩa phải đảo giá trị mã thành `543210`.
+Right-aligning an Arabic form is not enough to set writing direction. Conversely, setting `dir="rtl"` does not mean reversing a code value into `543210`.
 
-Chuỗi trong bộ nhớ và thứ tự hiển thị là hai việc khác nhau. Trình duyệt xử lý văn bản hai chiều dựa trên hướng cơ sở và đặc tính của ký tự. Ứng dụng không nên tự gọi hàm đảo chuỗi để “hỗ trợ RTL”.
+Strings in memory and visual rendering order are two different things. Browsers process bidirectional text based on base direction and character properties. Applications should never call string-reversal functions to "support RTL".
 
-Một giao diện khôi phục đúng cần giữ nguyên:
+A proper recovery UI must preserve:
 
-- Giá trị kỹ thuật của mã, token và định danh giao dịch.
-- Thứ tự các bước xác minh mà máy chủ yêu cầu.
-- Ý nghĩa của hành động tiếp tục, quay lại và dùng phương thức khác.
-- Trình tự truy cập bằng bàn phím và công nghệ hỗ trợ.
+- Technical values of codes, tokens, and transaction identifiers.
+- The sequence of verification steps required by the server.
+- The meaning of continue, back, and try-another-method actions.
+- Keyboard and assistive-technology navigation order.
 
-## 2. Thiết lập hướng ở đúng phạm vi
+## 2. Set direction at the proper scope
 
-### 2.1. Khai báo ngôn ngữ và hướng riêng biệt
+### 2.1. Declare language and direction separately
 
-Ví dụ một trang tiếng Ả Rập:
+Example of an Arabic page:
 
 ```html
 <!doctype html>
@@ -49,11 +49,11 @@ Ví dụ một trang tiếng Ả Rập:
 </html>
 ```
 
-Tiêu đề trong ví dụ có nghĩa là “Khôi phục tài khoản”. `lang="ar"` mô tả ngôn ngữ; `dir="rtl"` thiết lập hướng cơ sở. Một thuộc tính không thay thế thuộc tính còn lại.
+The title in the example means "Account recovery". `lang="ar"` describes language; `dir="rtl"` sets base direction. Neither attribute replaces the other.
 
-[Hướng dẫn cấu trúc RTL của W3C](https://www.w3.org/International/questions/qa-html-dir.en) trình bày cách đặt `dir` ở cấp tài liệu và ghi đè ở phạm vi cần thiết. Ưu tiên thể hiện hướng bằng HTML để ngữ nghĩa không chỉ phụ thuộc vào CSS.
+[W3C structural RTL guidance](https://www.w3.org/International/questions/qa-html-dir.en) explains setting `dir` at the document level and overriding it where needed. Prefer expressing direction in HTML so semantics do not depend solely on CSS.
 
-Với ứng dụng chọn locale từ một catalog được kiểm soát, có thể lưu thông tin ngôn ngữ và hướng cùng cấu hình hiển thị:
+For applications selecting locales from a controlled catalog, language and direction can be stored alongside display configuration:
 
 ```json
 {
@@ -64,23 +64,23 @@ Với ứng dụng chọn locale từ một catalog được kiểm soát, có t
 }
 ```
 
-Đây là bảng minh họa cho một tập ngôn ngữ cụ thể. Với sản phẩm có nhiều hệ chữ hoặc biến thể, hướng cần đi theo cấu hình locale và script thực sự được hỗ trợ, thay vì suy đoán từ ký tự đầu của tên locale.
+This table illustrates a specific set of languages. For products with multiple scripts or variants, direction must follow the configured locale and actually supported script rather than guessing from the first characters of the locale name.
 
-Không lấy một giá trị `direction` tùy ý từ request rồi ghép thành CSS hoặc thuộc tính không kiểm tra.
+Never take an arbitrary `direction` value from a request and interpolate it unchecked into CSS or attributes.
 
-### 2.2. Không dùng hướng tự động cho toàn bộ luồng
+### 2.2. Do not use automatic direction for the entire flow
 
-`dir="auto"` hữu ích cho một vùng văn bản chưa biết trước hướng, chẳng hạn tên thiết bị do người dùng đặt. Nó không phải lựa chọn thay thế cho hướng đã biết của cả màn hình.
+`dir="auto"` is useful for a text region whose direction is unknown ahead of time, such as a user-assigned device name. It is not a substitute for the known direction of an entire screen.
 
-Nếu hướng trang thay đổi chỉ vì tên người dùng bắt đầu bằng chữ Latin, bố cục có thể trở nên thiếu nhất quán. Đặt hướng trang theo ngôn ngữ giao diện; xử lý dữ liệu động trong vùng riêng.
+If page direction shifts just because a username starts with Latin letters, the layout becomes inconsistent. Set page direction from the UI language; isolate dynamic data in dedicated regions.
 
-## 3. Cô lập văn bản có hướng khác nhau
+## 3. Isolate text with different directions
 
-### 3.1. Địa chỉ, tên thiết bị và dấu câu
+### 3.1. Addresses, device names, and punctuation
 
-Trong một câu RTL, dấu ngoặc, dấu hai chấm hoặc phần số nằm cạnh nội dung LTR có thể xuất hiện ở vị trí khó hiểu nếu các vùng không được phân định.
+Inside an RTL sentence, parentheses, colons, or digits adjacent to LTR content can appear in confusing positions if segments are not isolated.
 
-Với dữ liệu có hướng chưa biết, dùng `bdi` hoặc vùng bao phù hợp:
+For data of unknown direction, use `bdi` or an appropriate wrapper:
 
 ```html
 <p lang="ar" dir="rtl">
@@ -89,18 +89,18 @@ Với dữ liệu có hướng chưa biết, dùng `bdi` hoặc vùng bao phù h
 </p>
 ```
 
-Phần nhãn có nghĩa là “Thiết bị”. Ứng dụng có thể điền tên thiết bị dưới dạng văn bản:
+The label means "Device". The application can populate the device name as plain text:
 
 ```javascript
 const deviceNameNode = document.querySelector("#device-name");
 deviceNameNode.textContent = displayDeviceName;
 ```
 
-`displayDeviceName` là dữ liệu đã được phép hiển thị ở bước hiện tại. Dùng `textContent` tránh diễn giải tên như HTML; dùng `bdi` xử lý sự tương tác về hướng với phần câu bên ngoài. Hai cơ chế giải quyết hai vấn đề khác nhau.
+`displayDeviceName` is data permitted for display at the current step. Using `textContent` avoids interpreting the name as HTML; using `bdi` handles directional interaction with the surrounding sentence. The two mechanisms solve two separate problems.
 
-[Hướng dẫn inline bidi của W3C](https://www.w3.org/International/articles/inline-bidi-markup/index.en) giải thích việc bao sát đoạn nội dung khác hướng và dùng `bdi` hoặc `dir="auto"` khi chưa biết hướng của dữ liệu.
+[W3C inline bidi guidance](https://www.w3.org/International/articles/inline-bidi-markup/index.en) explains wrapping opposite-direction segments tightly and using `bdi` or `dir="auto"` when data direction is unknown.
 
-Với một địa chỉ Latin trong ví dụ minh họa, có thể khai báo LTR rõ ràng:
+For a Latin address in an illustrative example, LTR can be declared explicitly:
 
 ```html
 <p lang="ar" dir="rtl">
@@ -109,31 +109,31 @@ Với một địa chỉ Latin trong ví dụ minh họa, có thể khai báo LT
 </p>
 ```
 
-Không mặc định mọi địa chỉ email quốc tế đều chỉ có chữ Latin. Cách nhận, xác minh và trình bày địa chỉ cần thống nhất với phạm vi địa chỉ mà sản phẩm hỗ trợ.
+Do not assume all international email addresses contain only Latin characters. Accepting, verifying, and presenting addresses must match the address scope supported by the product.
 
-Việc che địa chỉ cũng là quyết định bảo mật riêng. Không công khai địa chỉ đã che hoặc tên thiết bị chỉ vì giao diện RTL cần một ví dụ. Chỉ hiển thị thông tin tài khoản khi bước hiện tại được phép tiết lộ thông tin đó.
+Address masking is also a separate security decision. Do not expose masked addresses or device names merely because an RTL UI needs an example. Display account information only when the current step is permitted to disclose it.
 
-### 3.2. Không dùng bidi override để sửa bố cục thông thường
+### 3.2. Do not use bidi override to fix normal layout
 
-Không áp dụng `unicode-bidi: bidi-override` hoặc `bdo` cho toàn bộ biểu mẫu để ép thứ tự ký tự. Cách đó có thể làm mã và thông tin kỹ thuật được trình bày khác với cách người dùng cần đọc.
+Do not apply `unicode-bidi: bidi-override` or `bdo` across an entire form to force character ordering. That can cause codes and technical information to render differently from how users need to read them.
 
-Trong HTML, ưu tiên markup cho phạm vi hướng. [W3C phân biệt markup và ký tự điều khiển bidi](https://www.w3.org/International/questions/qa-bidi-controls.en), trong đó khuyến nghị markup cho những trường hợp có thể biểu diễn bằng markup.
+In HTML, prefer markup for directional scopes. [W3C distinguishes markup and bidi control characters](https://www.w3.org/International/questions/qa-bidi-controls.en), recommending markup wherever markup can express the intent.
 
-Không chèn ký tự điều khiển vô hình vào giá trị token chỉ để đạt hiệu ứng hiển thị. Nếu một định dạng văn bản thuần cần thông tin hướng, phần trình bày đó phải được tách khỏi giá trị bí mật dùng để so khớp.
+Never inject invisible directional control characters into token values solely for visual layout. If a plain-text format requires directional hints, keep that presentation separate from the secret value used for matching.
 
-## 4. Dùng CSS theo trục logic
+## 4. Use logical CSS axes
 
-CSS theo tọa độ vật lý thường dẫn đến nhiều bản sửa riêng cho RTL:
+CSS based on physical coordinates often leads to separate RTL overrides:
 
 ```css
-/* Phụ thuộc vào một phía vật lý của màn hình. */
+/* Depends on a physical side of the screen. */
 .field-message {
   margin-left: 0.75rem;
   border-left: 0.25rem solid #9f1239;
 }
 ```
 
-Có thể diễn đạt theo đầu và cuối của luồng:
+It can be expressed relative to flow start and end:
 
 ```css
 .field-message {
@@ -144,26 +144,26 @@ Có thể diễn đạt theo đầu và cuối của luồng:
 }
 ```
 
-Trong chế độ viết ngang thông thường, đầu inline nằm bên trái với LTR và bên phải với RTL. [CSS Logical Properties and Values của W3C](https://www.w3.org/TR/css-logical-1/) định nghĩa các giá trị và thuộc tính dựa trên luồng thay cho việc luôn gắn với trái hoặc phải.
+In standard horizontal writing modes, inline-start is on the left for LTR and on the right for RTL. [W3C CSS Logical Properties and Values](https://www.w3.org/TR/css-logical-1/) defines flow-relative values and properties instead of always binding to left or right.
 
-Các thuộc tính hữu ích cho biểu mẫu khôi phục gồm:
+Useful properties for recovery forms include:
 
-| Nhu cầu | Thuộc tính theo luồng |
+| Need | Flow-relative property |
 | --- | --- |
-| Khoảng cách đầu hoặc cuối dòng | `margin-inline-start`, `margin-inline-end` |
-| Khoảng đệm hai phía dòng | `padding-inline` |
-| Viền nhấn ở đầu vùng | `border-inline-start` |
-| Căn chữ theo hướng đọc | `text-align: start` |
-| Kích thước theo trục dòng | `inline-size`, `max-inline-size` |
-| Đặt phần tử ở cuối vùng | `inset-inline-end` |
+| Line start or end margin | `margin-inline-start`, `margin-inline-end` |
+| Padding on both inline sides | `padding-inline` |
+| Accent border at region start | `border-inline-start` |
+| Text alignment by reading direction | `text-align: start` |
+| Sizing along the inline axis | `inline-size`, `max-inline-size` |
+| Positioning at region end | `inset-inline-end` |
 
-Không cần thay mọi từ “left” hoặc “right” một cách máy móc. Có thành phần mang ý nghĩa vật lý riêng. Điều cần xác định là vị trí đang biểu đạt “đầu/cuối theo hướng đọc” hay thực sự là “trái/phải của một đối tượng”.
+Do not replace every occurrence of "left" or "right" mechanically. Some components have genuine physical semantics. The key is determining whether a position expresses "start/end in reading flow" or literally "left/right of a physical object".
 
-Tránh `transform: scaleX(-1)` trên cả trang. Phép biến đổi đó có thể lật cả chữ, mã QR, hình thương hiệu và các dấu hiệu cần nhận dạng chính xác.
+Avoid `transform: scaleX(-1)` on an entire page. That transform flips text, QR codes, brand marks, and symbols that must be recognized accurately.
 
-## 5. Biểu mẫu nhập mã trong giao diện RTL
+## 5. Code entry forms in RTL interfaces
 
-Ví dụ sau minh họa một bước đã được phép nhập mã xác minh. Giao diện dùng tiếng Ả Rập, còn trường mã sáu chữ số ASCII được trình bày LTR.
+The following example illustrates an authorized verification code entry step. The UI uses Arabic, while the six-digit ASCII code field is presented LTR.
 
 ```html
 <main lang="ar" dir="rtl" class="recovery-card">
@@ -212,9 +212,9 @@ Ví dụ sau minh họa một bước đã được phép nhập mã xác minh. 
 </main>
 ```
 
-Các nhãn lần lượt diễn đạt: khôi phục tài khoản, nhập mã để tiếp tục, mã xác minh, hướng dẫn nhập sáu chữ số, kiểm tra mã và dùng phương thức khác.
+The labels respectively convey: account recovery, enter verification code to continue, verification code, instructions to enter six digits, verify code, and use another method.
 
-Đoạn HTML là khung minh họa. `{{ csrfToken }}` cần được hệ thống thực tế thay bằng giá trị và escape đúng ngữ cảnh; ví dụ không triển khai CSRF, cấp mã, giới hạn thử hoặc xác minh phía máy chủ.
+The HTML snippet is an illustrative skeleton. `{{ csrfToken }}` must be substituted and context-escaped by the real system; the example does not implement CSRF, code issuance, attempt limits, or server-side verification.
 
 ```css
 .recovery-card {
@@ -273,120 +273,120 @@ Các nhãn lần lượt diễn đạt: khôi phục tài khoản, nhập mã đ
 }
 ```
 
-Thứ tự DOM vẫn là trường mã, nút xác minh và liên kết phương thức khác. Không dùng `row-reverse` hoặc thuộc tính `order` chỉ để đảo lại những phần tử mà hướng của container đã sắp xếp phù hợp.
+DOM order remains code field, verify button, and try-another-method link. Do not use `row-reverse` or the `order` property merely to flip elements that the container's direction already arranges appropriately.
 
-Dùng một trường mã cũng tránh việc phải điều phối sáu ô riêng theo hai hướng đọc. Nếu sản phẩm chọn nhiều ô, cần giải quyết việc dán toàn bộ mã, tự điền, thứ tự focus và vị trí con trỏ như một thành phần tương tác riêng.
+Using a single code field also avoids coordinating six separate boxes across two reading directions. If a product chooses multi-box entry, pasting full codes, autofill, focus order, and caret placement must be solved as a dedicated interactive component.
 
-### Mã số không phải một số để tính toán
+### Numeric codes are not arithmetic numbers
 
-`type="text"` giữ được số 0 ở đầu. `inputmode="numeric"` chỉ gợi ý bàn phím; nó không chứng minh dữ liệu hợp lệ và không buộc mọi thiết bị gửi đúng tập ký tự.
+`type="text"` preserves leading zeros. `inputmode="numeric"` only hints the keyboard; it does not prove valid input and does not force every device to send the exact character set.
 
-Ví dụ dùng `[0-9]{6}` nên chỉ chấp nhận sáu chữ số ASCII ở phía giao diện. Nếu sản phẩm hỗ trợ chữ số Ả Rập hoặc Ba Tư, cần một chính sách chuyển đổi được mô tả rõ và nhất quán với máy chủ. Không tự áp dụng quy tắc đó cho mã dự phòng chứa chữ hoặc token ngẫu nhiên.
+The example uses `[0-9]{6}`, so it accepts only six ASCII digits on the UI side. If a product supports Arabic-Indic or Persian digits, a clear conversion policy consistent with the server is required. Never apply that rule automatically to alphanumeric backup codes or random tokens.
 
-Các thuộc tính giao diện không thay thế kiểm tra mục đích mã, thời hạn, số lần thử hoặc trạng thái dùng một lần.
+UI attributes do not replace checking code purpose, expiration, attempt counts, or single-use state.
 
-## 6. Thứ tự thao tác, điều hướng và biểu tượng
+## 6. Interaction sequence, navigation, and icons
 
-### 6.1. Giữ trình tự có ý nghĩa
+### 6.1. Preserve meaningful sequence
 
-Luồng có thể gồm “Xác định tài khoản → Xác minh → Khôi phục quyền truy cập”. Khi hiển thị RTL, vị trí trực quan của tiến trình có thể đi từ phải sang trái, nhưng thứ tự bước trong dữ liệu vẫn giữ nguyên.
+A flow might consist of "Identify account → Verify → Recover access". When displayed RTL, the visual progression may run right-to-left, while the step order in data stays unchanged.
 
-Có thể dùng danh sách có thứ tự và đánh dấu bước hiện tại bằng `aria-current="step"`. Không đảo mảng các bước rồi đồng thời để container RTL đảo cách bố trí lần nữa.
+An ordered list can be used with the current step marked via `aria-current="step"`. Do not reverse the array of steps while also letting the RTL container reverse the layout a second time.
 
-[W3C WAI về Meaningful Sequence](https://www.w3.org/WAI/WCAG22/Understanding/meaningful-sequence) giải thích yêu cầu duy trì trình tự có thể xác định bằng chương trình khi thứ tự ảnh hưởng đến ý nghĩa. Với biểu mẫu khôi phục, điều này giúp phần hướng dẫn, trường nhập và hành động được hiểu nhất quán.
+[W3C WAI on Meaningful Sequence](https://www.w3.org/WAI/WCAG22/Understanding/meaningful-sequence) explains maintaining a programmatically determinable sequence when order affects meaning. For recovery forms, this ensures instructions, inputs, and actions are understood consistently.
 
-Tránh `tabindex` dương để vá thứ tự focus khác với bố cục. Sắp xếp DOM theo trình tự thao tác có nghĩa, rồi dùng bố cục phù hợp với hướng đọc.
+Avoid positive `tabindex` values to patch focus order to differ from layout. Order the DOM in the meaningful interaction sequence, then style layout to fit reading direction.
 
-### 6.2. Chỉ đổi hướng biểu tượng có ý nghĩa định hướng
+### 6.2. Flip only icons with directional meaning
 
-Một mũi tên thể hiện “quay lại” có thể cần hướng khác khi giao diện chuyển RTL. Cần chọn theo quy ước điều hướng của sản phẩm và đặt tên hành động rõ ràng.
+An arrow indicating "back" may need a different orientation when the UI switches to RTL. Follow the product's navigation conventions and provide clear action labels.
 
-Không tự lật:
+Do not automatically flip:
 
-- Biểu tượng khóa, khiên hoặc dấu xác nhận.
-- Logo, ảnh đại diện và hình thiết bị.
-- Mã QR dùng để thiết lập hoặc xác thực.
-- Hình chứa văn bản hoặc thông tin nhận dạng.
-- Ký hiệu chỉ một đối tượng vật lý có hướng riêng.
+- Lock, shield, or checkmark icons.
+- Logos, avatars, and device illustrations.
+- QR codes used for setup or authentication.
+- Graphics containing text or identifying details.
+- Symbols depicting a physical object with fixed orientation.
 
-Không để mũi tên là cách duy nhất giải thích hành động. Nút cần có tên như “Quay lại đăng nhập” hoặc “Dùng phương thức khác” trong ngôn ngữ giao diện.
+Never leave an arrow as the sole explanation of an action. Buttons need labels such as "Back to sign in" or "Use another method" in the UI language.
 
-Nếu icon chỉ trang trí, có thể đặt `aria-hidden="true"` và giữ văn bản nút là nguồn tên truy cập. Tên truy cập không nên ghi “mũi tên trái” khi ý nghĩa thực tế là quay về bước trước.
+If an icon is purely decorative, set `aria-hidden="true"` and keep button text as the accessible name source. The accessible name should not read "left arrow" when the real meaning is returning to the previous step.
 
-### 6.3. Màn hình hẹp và bàn phím ảo
+### 6.3. Narrow screens and virtual keyboards
 
-Câu dịch có thể dài hơn bản gốc. Hàng nút cần cho phép xuống dòng; vùng nhập không nên bị ép nhỏ chỉ vì còn một liên kết dài bên cạnh.
+Translated sentences can be longer than the original. Button rows must allow wrapping; input areas must not be squeezed just because a long link sits beside them.
 
-Khi bàn phím ảo mở, người dùng vẫn cần đọc được thông báo lỗi và tìm thấy nút tiếp tục. Tránh cố định một thanh hành động che trường mã hoặc hướng dẫn cần thiết.
+When a virtual keyboard opens, users must still be able to read error messages and find the continue button. Avoid fixed action bars that obscure the code input or essential instructions.
 
-Nếu cửa sổ xác thực passkey hoặc ứng dụng xác thực được mở từ luồng, không giả định giao diện hệ điều hành sẽ dùng cùng ngôn ngữ hay cùng hướng với trang. Hướng dẫn trên trang nên nói rõ hành động cần làm và lựa chọn khi không có thiết bị, thay vì dựa hoàn toàn vào vị trí một nút trong cửa sổ bên ngoài.
+If a passkey prompt or authenticator app opens from the flow, do not assume the OS UI uses the same language or direction as the page. On-page instructions should state the required action and options when the device is unavailable, rather than relying entirely on where a button sits in an external dialog.
 
-## 7. Thông báo lỗi và đổi ngôn ngữ giữa luồng
+## 7. Error messages and switching languages mid-flow
 
-Thông báo lỗi thuộc trường mã nên giữ ngôn ngữ RTL của giao diện, trong khi giá trị mã vẫn có hướng riêng.
+Error messages belonging to the code field should keep the RTL UI language, while the code value retains its own direction.
 
-Khi mã không được chấp nhận:
+When a code is rejected:
 
-1. Hiển thị thông báo bằng văn bản gần trường.
-2. Liên kết thông báo với trường qua mô tả truy cập.
-3. Đặt trạng thái không hợp lệ sau khi đã xác định lỗi.
-4. Giữ thứ tự ký tự người dùng đã nhập theo chính sách dữ liệu.
-5. Cung cấp lựa chọn thử lại hoặc lấy mã mới theo chính sách máy chủ.
+1. Display a text message near the field.
+2. Associate the message with the field via accessible description.
+3. Set invalid state only after an error has been determined.
+4. Preserve the character order entered by the user according to data policy.
+5. Offer retry or new-code options per server policy.
 
-Không dùng CSS căn phải để biến một lỗi tiếng Anh chưa dịch thành trải nghiệm RTL hoàn chỉnh. Hướng viết và nội dung ngôn ngữ cần được xử lý cùng nhau.
+Do not use right-aligned CSS to turn an untranslated English error into a complete RTL experience. Writing direction and linguistic content must be handled together.
 
-Với cập nhật không cần chuyển focus, có thể dùng vùng trạng thái. Nếu chủ động đưa focus đến phần tổng hợp lỗi, tránh đồng thời phát lại toàn bộ nội dung đó qua nhiều live region.
+For updates that do not require moving focus, a status region can be used. If actively moving focus to an error summary, avoid simultaneously re-announcing the entire summary across multiple live regions.
 
-Khi người dùng đổi ngôn ngữ trong lúc khôi phục, ứng dụng nên giữ định danh giao dịch hiện tại và cập nhật hướng, nhãn, hướng dẫn cùng nhau. Không tự:
+When the user switches languages during recovery, the application should keep the current transaction identifier and update direction, labels, and instructions together. Never automatically:
 
-- Phát hành token mới chỉ vì đổi hướng hiển thị.
-- Khởi động lại thời hạn hoặc số lần thử.
-- Đánh dấu một bước đã được xác minh.
-- Chuyển địa chỉ nhận mã sang dữ liệu khác.
-- Hạ yêu cầu MFA hoặc lựa chọn bằng chứng.
+- Issue a new token merely for changing display direction.
+- Reset expiration timers or attempt counters.
+- Mark a step as verified.
+- Redirect code delivery to another address.
+- Lower MFA requirements or evidence options.
 
-Nếu giao diện phải dựng lại, cần có chính sách giữ hoặc đặt lại focus ở vị trí hợp lý. Không đưa giá trị mã hay token vào URL đổi ngôn ngữ chỉ để khôi phục trạng thái hiển thị.
+If the UI must re-render, have a policy to preserve or restore focus sensibly. Never put code or token values into a language-switching URL just to restore display state.
 
-## 8. Ranh giới bảo mật của dữ liệu hai chiều
+## 8. Security boundaries of bidirectional data
 
-### 8.1. Cô lập hướng không xác minh danh tính
+### 8.1. Directional isolation does not verify identity
 
-Một tên thiết bị hiển thị gọn nhờ `bdi` vẫn có thể là tên do người khác đặt. Một chuỗi trông giống email quen thuộc không tự trở thành bằng chứng rằng địa chỉ đó thuộc người dùng.
+A device name rendered cleanly with `bdi` can still be a name chosen by someone else. A string that looks like a familiar email does not itself prove the address belongs to the user.
 
-Cần phân biệt:
+Distinguish:
 
-| Lớp xử lý | Trách nhiệm |
+| Processing layer | Responsibility |
 | --- | --- |
-| Bố cục và bidi | Giữ nội dung đọc được trong ngữ cảnh hai chiều |
-| Escape đầu ra | Tránh diễn giải dữ liệu thành markup ngoài ý muốn |
-| Kiểm tra dữ liệu | Áp dụng quy tắc hợp lệ của từng loại trường |
-| Chính sách khôi phục | Quyết định bằng chứng, quyền và mức thông tin được công khai |
+| Layout and bidi | Keep content readable in bidirectional contexts |
+| Output escaping | Prevent data from being interpreted as unintended markup |
+| Input validation | Enforce validity rules for each field type |
+| Recovery policy | Decide evidence, permissions, and disclosable information |
 
-Không dựa vào hình thức hiển thị để quyết định hai token bằng nhau. Không dùng tên hiển thị của phương thức để xác định phương thức; cần định danh kỹ thuật do máy chủ kiểm soát.
+Never rely on visual appearance to decide two tokens are equal. Never use a method's display name to identify the method; use a server-controlled technical identifier.
 
-### 8.2. Ký tự điều khiển và dữ liệu bí mật
+### 8.2. Control characters and secret data
 
-Ký tự điều khiển hướng có thể không nhìn thấy như chữ thông thường. Với trường mã có bảng chữ cái xác định, máy chủ cần kiểm tra theo bảng chữ cái đó. Một ký tự không thuộc định dạng không nên được chấp nhận chỉ vì giao diện không hiển thị nó.
+Directional control characters may be invisible unlike ordinary letters. For code fields with a defined alphabet, the server must validate against that alphabet. A non-conforming character must not be accepted merely because the UI did not render it visibly.
 
-Không áp dụng quy tắc “xóa mọi ký tự Unicode đặc biệt” cho tất cả dữ liệu. Tên người dùng, tên thiết bị và văn bản tự nhiên có nhu cầu khác với token. Chính sách cần theo từng trường và tránh biến hai định danh khác nhau thành một giá trị mà không có chủ đích.
+Do not apply a "strip all special Unicode characters" rule to all data. Usernames, device names, and natural text have different requirements from tokens. Policies must be per-field and avoid collapsing two distinct identifiers into one value unintentionally.
 
-Nếu hướng dẫn lỗi cần nói về một ký tự không hợp lệ, không lặp lại toàn bộ mã bí mật vào thông báo. Cũng không ghi mã thô hoặc URL chứa token vào log để chẩn đoán lỗi RTL.
+If error guidance needs to mention an invalid character, never echo the entire secret code into the message. Also never log raw codes or token-bearing URLs to diagnose RTL bugs.
 
-### 8.3. Đích điều hướng do máy chủ kiểm soát
+### 8.3. Server-controlled navigation targets
 
-Các đường dẫn “Tiếp tục”, “Quay lại” và “Dùng phương thức khác” cần được xác định theo trạng thái giao dịch và cấu hình tin cậy. Không để một chuỗi bản dịch hoặc tên phương thức chứa đích tùy ý.
+"Continue", "Back", and "Use another method" paths must be determined from transaction state and trusted configuration. Never allow a translation string or method name to supply an arbitrary destination.
 
-Việc đổi bố cục không thay đổi origin được phép, quyền của session khôi phục hoặc trạng thái dùng một lần. Một phản hồi từ bước cũ đến muộn cũng không được kéo người dùng về màn hình đã hết hiệu lực chỉ vì hệ thống vừa đổi ngôn ngữ.
+Changing layout does not alter allowed origins, recovery session privileges, or single-use state. A late response from an earlier step must also not pull the user back to an expired screen just because the system switched languages.
 
-## 9. Một diễn tiến cụ thể
+## 9. A concrete progression
 
-Một người dùng chọn giao diện tiếng Ả Rập để khôi phục tài khoản sau khi mất điện thoại:
+A user selects the Arabic interface to recover their account after losing their phone:
 
-1. Trang thiết lập `lang="ar"` và `dir="rtl"`; nhãn và hướng dẫn bắt đầu từ phía phù hợp với hướng đọc.
-2. Sau khi hệ thống cho phép một phương thức khôi phục, màn hình hiển thị bước nhập mã. Mã có định dạng số ASCII nên trường nhập dùng hướng LTR, giữ được số 0 ở đầu.
-3. Tên thiết bị hoặc thông tin liên hệ được phép hiển thị được đặt trong vùng cô lập hướng. Chúng không làm thay đổi hướng cả dòng hay cả trang.
-4. Mã không được chấp nhận. Người dùng nhận thông báo bằng ngôn ngữ giao diện, truy cập lại trường và tiếp tục theo số lần thử mà máy chủ cho phép.
-5. Người dùng chọn phương thức khác. Giao diện dùng thứ tự và nhãn rõ ràng; máy chủ vẫn quyết định phương thức nào đủ điều kiện.
-6. Nếu chuyển sang tiếng Việt, bố cục đổi về LTR nhưng giao dịch, thời hạn và mức xác minh không thay đổi.
+1. The page sets `lang="ar"` and `dir="rtl"`; labels and instructions start from the side matching the reading direction.
+2. Once the system permits a recovery method, the screen shows the code-entry step. The code uses ASCII digits, so the input field uses LTR direction, preserving leading zeros.
+3. Device names or contact hints permitted for display are placed inside directional isolation wrappers. They do not flip the direction of the whole line or page.
+4. The code is rejected. The user receives a message in the UI language, returns to the field, and continues within server-allowed attempts.
+5. The user chooses another method. The UI uses clear ordering and labels; the server still decides which methods are eligible.
+6. If switched to Vietnamese, the layout shifts back to LTR while the transaction, deadline, and verification level remain unchanged.
 
-Trong diễn tiến này, RTL làm thay đổi cách trình bày và cách người dùng định hướng trên màn hình. Giá trị bí mật và quy tắc khôi phục vẫn có một ý nghĩa thống nhất ở mọi ngôn ngữ.
+In this progression, RTL changes presentation and how the user orients on screen. Secret values and recovery rules keep one unified meaning across every language.

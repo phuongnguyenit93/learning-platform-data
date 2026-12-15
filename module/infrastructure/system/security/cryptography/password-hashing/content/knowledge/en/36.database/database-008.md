@@ -1,115 +1,115 @@
-# Audit truy cập bảng xác thực
+# Auditing Authentication Table Access
 
-Một ứng dụng lưu password verifier trong bảng `auth.password_credentials`. Kỹ sư vận hành phát hiện một tài khoản dịch vụ đã thực hiện hàng chục nghìn câu `SELECT` trên bảng này vào ban đêm. Người quản trị kiểm tra nhật ký đăng nhập của ứng dụng và không thấy dấu hiệu bất thường: không ai đăng nhập sai hàng loạt, không có yêu cầu reset password. Vấn đề là **nhật ký đăng nhập không nhất thiết quan sát được truy cập SQL trực tiếp**, nhất là khi truy cập được thực hiện qua tài khoản quản trị DB, công cụ backup, một service bị chiếm hoặc đường replication.
+An application stores password verifiers in `auth.password_credentials`. An operations engineer discovers a service account ran tens of thousands of `SELECT` queries against this table overnight. Administrators check the application login logs and see nothing unusual: no mass failed logins, no password reset spikes. The problem is that **application login logs do not necessarily observe direct SQL access**, especially when queries arrive via DB admin accounts, backup tools, a compromised service, or replication paths.
 
-**Audit truy cập bảng xác thực** là việc ghi nhận, bảo vệ, giám sát và kiểm tra các hành động **đọc, tạo, thay đổi, xóa, xuất hoặc thay quyền truy cập** đối với dữ liệu dùng trong xác thực. Mục tiêu là trả lời được *ai đã truy cập, bằng quyền gì, vào lúc nào, qua đường nào, với mục đích gì, tác động lên phạm vi dữ liệu nào và có phù hợp chính sách không* — mà **không biến audit log thành một bản sao mới của mật khẩu, password hash, reset token hoặc bí mật MFA**.
+**Auditing authentication table access** is the practice of recording, protecting, monitoring, and reviewing **reads, creations, modifications, deletions, exports, and permission changes** touching authentication data. Its goal is answering *who accessed it, under what privileges, when, via which path, for what purpose, across which data scope, and whether it complied with policy*—while **never turning the audit log into another copy of passwords, password hashes, reset tokens, or MFA secrets**.
 
-Bài **“Audit truy cập bảng xác thực”** thuộc chương **Database**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module giúp hiểu cách lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này nối các nguyên tắc đó với **kiểm toán truy cập verifier, phân quyền DB, quan sát thay đổi credential, phát hiện đọc hàng loạt và bảo vệ chính audit trail** trong hệ thống ứng dụng thực tế.
+The article **"Auditing Authentication Table Access"** belongs to the **Database** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module teaches how to store and verify passwords safely against offline guessing, distinguish password hashing from standard encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2, and implement salts, work factors, hash upgrades, and login flow protections. This article bridges those principles to **verifier access auditing, DB permissions, credential mutation tracking, bulk-read detection, and protecting the audit trail itself** in real application systems.
 
-## 1. Phạm vi audit: dữ liệu nào là “bảng xác thực”?
+## 1. Audit Scope: Which Data Counts as "Authentication Tables"?
 
-Không nên chỉ audit một bảng tên `users`. Một ứng dụng có thể tách dữ liệu xác thực ra nhiều nơi:
+Do not audit only a single table named `users`. An application often spreads authentication data across several places:
 
-| Nhóm dữ liệu | Ví dụ trường hoặc bảng | Vì sao nhạy cảm? |
+| Data Group | Example Fields or Tables | Why Is It Sensitive? |
 | --- | --- | --- |
-| **Password verifier** | `password_verifier` chứa chuỗi PHC Argon2id, bcrypt hash hoặc salt + PBKDF2/scrypt derived key | Bị sao chép có thể phục vụ **dò đoán ngoại tuyến** |
-| **Chính sách/phiên bản credential** | `algorithm`, `input_policy`, `credential_version`, `password_changed_at` | Có thể bị sửa để gây hỏng verify, downgrade hoặc ghi đè credential |
-| **Trạng thái tài khoản** | `disabled`, `password_change_required`, `security_event_version` | Nếu bị sửa có thể bỏ chặn account hoặc xóa cảnh báo |
-| **MFA / authenticator binding** | WebAuthn credential metadata/public key, TOTP seed được bảo vệ | Thay binding có thể tạo đường đăng nhập trái phép; seed TOTP là bí mật |
-| **Recovery và reset** | Digest token, token grant, thời hạn, `used_at`, recovery code verifier | Có thể bị dùng lại, tiêu thụ hoặc thay scope ngoài ý muốn |
-| **Session / refresh token** | Opaque session ID digest, `auth_epoch`, revocation state | Bỏ chặn phiên cũ có thể duy trì truy cập sau reset |
-| **Audit / approval / policy** | Sự kiện ai thay credential, lý do, phê duyệt break-glass | Có thể bị xóa/sửa để che hoạt động |
-| **Bản sao gián tiếp** | Backup, snapshot, read replica, CDC stream, Redis verifier cache, data export | Có thể chứa cùng dữ liệu dù không đi qua bảng chính |
+| **Password verifiers** | `password_verifier` holding Argon2id PHC strings, bcrypt hashes, or salted PBKDF2/scrypt derived keys | Copying enables **offline guessing** |
+| **Credential policy/versions** | `algorithm`, `input_policy`, `credential_version`, `password_changed_at` | Tampering can break verification, downgrade KDFs, or overwrite credentials |
+| **Account states** | `disabled`, `password_change_required`, `security_event_version` | Tampering can unblock accounts or clear security flags |
+| **MFA / authenticator bindings** | WebAuthn credential metadata/public keys, protected TOTP seeds | Altering bindings opens unauthorized login paths; TOTP seeds are secrets |
+| **Recovery and resets** | Token digests, token grants, expirations, `used_at`, recovery code verifiers | May be replayed, hijacked, or scope-altered |
+| **Sessions / refresh tokens** | Opaque session ID digests, `auth_epoch`, revocation states | Unblocking old sessions preserves access post-reset |
+| **Audits / approvals / policies** | Records of who changed credentials, reasons, break-glass approvals | Can be deleted/altered to cover tracks |
+| **Indirect copies** | Backups, snapshots, read replicas, CDC streams, Redis verifier caches, data exports | Hold identical data even outside the primary table |
 
-**Salt thường không cần giữ bí mật** nhưng khi lưu cùng derived hash trong một verifier, toàn bộ bản ghi vẫn là tài sản nhạy cảm. **Pepper**, nếu dùng, phải nằm ngoài cơ sở dữ liệu theo thiết kế được đánh giá; audit việc truy cập secret manager/HSM là một phần **bổ sung**, không phải lý do đưa pepper vào audit log.
+**Salt usually does not require secrecy**, yet when stored alongside a derived hash inside a verifier, the whole record remains a sensitive asset. **Pepper**, if used, must stay outside the database per evaluated design; auditing secret-manager/HSM access is a **complementary** control, never a reason to log pepper into audit trails.
 
-### Tại sao truy cập password hash đáng được giám sát?
+### Why Does Reading Password Hashes Warrant Monitoring?
 
-Một kẻ tấn công có thể không cần biết password ngay. Nếu lấy được các hash Argon2id, bcrypt, scrypt hoặc PBKDF2 của nhiều tài khoản, họ có thể thử ứng viên ở **máy của mình**; rate limiting của API đăng nhập không còn áp dụng cho hoạt động này. Salt khác nhau và work factor đúng sẽ tăng chi phí đoán, nhưng **không ngăn được hành vi sao chép bản ghi**.
+An attacker does not need plaintext passwords immediately. Stealing Argon2id, bcrypt, scrypt, or PBKDF2 hashes across many accounts lets them test candidates on **their own hardware**; login API rate limits no longer apply. Distinct salts and proper work factors raise guessing costs, yet **cannot prevent record copying**.
 
-Do đó audit cần hỗ trợ **phát hiện truy cập bất thường và điều tra đường rò rỉ**, song phải đi cùng các lớp ngăn chặn: least privilege, phân vùng mạng, kiểm soát backup/export và quản lý quyền quản trị DB.
+Auditing therefore supports **anomaly detection and leak investigation**, paired with preventive layers: least privilege, network segmentation, backup/export controls, and DB admin governance.
 
-## 2. Phân biệt audit ứng dụng, DB audit và audit hạ tầng
+## 2. Distinguishing Application, DB, and Infrastructure Audits
 
-Ba loại nhật ký trả lời các câu hỏi khác nhau:
+Three log tiers answer different questions:
 
-| Lớp | Quan sát được gì? | Không nhìn thấy đầy đủ điều gì? |
+| Layer | What Can It Observe? | What Does It Miss? |
 | --- | --- | --- |
-| **Application authentication audit** | Login thành công/thất bại, password verify, đổi/reset, MFA, actor business, purpose và request ID | SQL trực tiếp của DBA, ETL, backup, dữ liệu sao chép ngoài app |
-| **Database-native audit** | Session/DB principal, SQL `SELECT/INSERT/UPDATE/DELETE`, DDL, thay quyền, tùy công cụ | Người dùng cuối thực sự sau một DB pool account; các hàng **được trả về** trong từng query không luôn xác định đầy đủ |
-| **Infrastructure/control-plane audit** | Tạo snapshot, export backup, mở network ACL, cấp quyền cloud IAM, truy cập secret, replication/CDC config | Một lần verify password bình thường trong application logic |
+| **Application authentication audit** | Login success/failure, password verify, change/reset, MFA, business actor, purpose, and request ID | Direct SQL by DBAs, ETL, backups, out-of-band data copies |
+| **Database-native audit** | Session/DB principal, SQL `SELECT/INSERT/UPDATE/DELETE`, DDL, privilege changes, depending on tooling | True end user behind a pooled DB account; exact **returned rows** per query are not always determinable |
+| **Infrastructure/control-plane audit** | Snapshot creation, backup exports, network ACL openings, cloud IAM grants, secret access, replication/CDC configs | Normal individual password verifications inside application logic |
 
-**Đừng đánh đồng “đã log user login” với “đã audit bảng password_credentials”.** Có thể không có login nào, nhưng một DBA vẫn dùng `COPY` hoặc một service account có quyền `SELECT` để đọc toàn bộ verifier.
+**Never equate "we logged user logins" with "we audited the `password_credentials` table."** Zero logins might occur while a DBA runs `COPY` or a `SELECT`-privileged service account exfiltrates all verifiers.
 
-Ngược lại, một DB audit có thể ghi được `SELECT` từ role `auth_app` nhưng **không biết chắc request đó do end user nào khởi tạo** nếu hàng nghìn user cùng đi qua một connection pool. Cần **tương quan nhiều nguồn**; không nâng metadata ứng dụng tự khai thành bằng chứng DB-native tuyệt đối.
+Conversely, a DB audit may capture `SELECT` from role `auth_app` yet **cannot identify which end user triggered it** if thousands of users share one connection pool. **Correlate multiple sources** rather than treating self-reported app metadata as absolute DB-native proof.
 
-## 3. Mô hình đe dọa: ai có thể tiếp cận credential?
+## 3. Threat Model: Who Can Touch Credentials?
 
-| Đối tượng/đường truy cập | Tình huống | Tín hiệu audit cần có |
+| Actor / Access Path | Scenario | Required Audit Signals |
 | --- | --- | --- |
-| **Ứng dụng hợp lệ** | Login đọc một credential theo account ID | Service principal, route/purpose, account ref, kết quả truy vấn, trace |
-| **Service bị xâm nhập** | Auth worker đọc/export hàng loạt verifier | Volume, rate, truy cập bất thường theo service và tenant |
-| **Insider/developer** | Dùng SQL console với quyền rộng để `SELECT *` | Human principal, ticket/phê duyệt, thời gian, query class |
-| **DBA/SRE đặc quyền** | Cấp quyền rộng hoặc tắt audit trước khi xuất dữ liệu | Privilege/DDL/config changes, break-glass event |
-| **Công cụ backup/restore** | Snapshot credential database rời tài khoản cloud | Control-plane audit, người yêu cầu, nơi lưu, quyền tải |
-| **Replication / CDC** | Connector stream bảng credential sang analytics | Subscription/publication changes, sink, số lượng dữ liệu |
-| **Ứng dụng nội bộ khác** | Reporting service nhận nhầm quyền đọc verifier | GRANT/ACL drift, truy vấn trái mục đích |
-| **Tác nhân đánh cắp token** | Dùng service credential hợp lệ để query | Bất thường về IP, workload identity, thời gian/khối lượng |
-| **Kẻ thay dữ liệu** | Sửa verifier, algorithm/cost hoặc `auth_epoch` | UPDATE/DELETE, version, actor, nguyên nhân, số bản ghi |
+| **Legitimate application** | Login reads one credential by account ID | Service principal, route/purpose, account ref, query outcome, trace |
+| **Compromised service** | Auth worker bulk-reads/exports verifiers | Volume, rate, anomalous access by service and tenant |
+| **Insider / developer** | Uses broad-privilege SQL console for `SELECT *` | Human principal, ticket/approval, timestamp, query class |
+| **Privileged DBA / SRE** | Grants broad rights or disables auditing before exporting | Privilege/DDL/config changes, break-glass events |
+| **Backup / restore tooling** | Credential database snapshot leaves cloud account | Control-plane audit, requester, destination, download rights |
+| **Replication / CDC** | Connector streams credential table to analytics | Subscription/publication changes, sinks, data volume |
+| **Other internal apps** | Reporting service accidentally receives verifier read grants | GRANT/ACL drift, off-purpose queries |
+| **Token thief** | Abuses valid service credentials to query | Anomalies in IP, workload identity, timing/volume |
+| **Data tamperer** | Alters verifiers, algorithms/costs, or `auth_epoch` | UPDATE/DELETE, versions, actor, reason, affected row count |
 
-Một người quản trị DB ở cấp rất cao có thể đồng thời có quyền **đọc dữ liệu và can thiệp logging**. Vì vậy thiết kế chỉ lưu audit trong cùng DB và cho superuser cùng quyền xóa **không cung cấp bằng chứng chống sửa đổi độc lập**. Cần gửi sự kiện ra hệ thống log có quyền quản trị tách biệt, retention và kiểm soát integrity.
+A top-level DB administrator can hold simultaneous rights to **read data and interfere with logging**. Storing audits inside the same DB where superusers hold `DELETE` rights **provides no independent tamper-evident proof**. Ship events to a log system with separated administrative permissions, retention, and integrity controls.
 
-## 4. Mục tiêu kiểm toán và câu hỏi điều tra
+## 4. Audit Objectives and Investigation Questions
 
-Để audit hữu ích, cần trả lời được:
+To be actionable, audits must answer:
 
-1. **Ai:** DB principal, workload identity, con người được xác thực, phiên break-glass, nguồn quyền.
-2. **Làm gì:** đọc verifier, thay password hash, thay trạng thái account, tạo/xóa backup, thay GRANT/ROLE, tắt audit.
-3. **Trên dữ liệu nào:** hệ thống/tenant/bảng/nhóm trường và **phạm vi ảnh hưởng**, tránh chép nguyên hash vào log.
-4. **Khi nào:** thời điểm server/DB ghi nhận, thời gian bắt đầu và kết thúc nếu có, event ID.
-5. **Từ đâu:** service/host/region/connection identity, không tin IP client tự khai.
-6. **Vì sao:** route nghiệp vụ, purpose code, ticket/approval được xác minh, thay đổi được cho phép hay không.
-7. **Kết quả:** thành công, bị từ chối, rollback, số bản ghi ảnh hưởng hoặc ước lượng phạm vi.
-8. **Có bất thường:** truy vấn hàng loạt, truy cập ngoài giờ, tăng quyền, nhiều failed attempts, dữ liệu gửi tới sink không được phép.
-9. **Có đủ chứng cứ:** audit event đã đến sink tin cậy chưa, có mất message, clock skew hay log tampering không?
+1. **Who:** DB principal, workload identity, authenticated human, break-glass session, privilege source.
+2. **What:** reading verifiers, changing password hashes, altering account state, creating/deleting backups, modifying `GRANT/ROLE`, disabling auditing.
+3. **Which data:** system/tenant/table/field group and **impact scope**, without copying raw hashes into logs.
+4. **When:** server/DB timestamps, start/end times if relevant, event ID.
+5. **From where:** service/host/region/connection identity, never trusting client-asserted IPs.
+6. **Why:** business route, purpose code, verified ticket/approval, whether change was authorized.
+7. **Outcome:** succeeded, denied, rolled back, affected row counts or scope estimates.
+8. **Anomalies:** bulk queries, off-hours access, privilege escalation, failed-attempt bursts, data routed to unauthorized sinks.
+9. **Evidence completeness:** did audit events reach a trusted sink, or were messages dropped, clock-skewed, or tampered with?
 
-**Không phải truy vấn nào cũng xác định chính xác được danh sách row được trả về.** Ví dụ DB-native statement audit có thể ghi `SELECT ... FROM auth.password_credentials WHERE ...` nhưng không tự chứng minh người dùng ứng dụng nào nhận dữ liệu hoặc tất cả row nào thật sự tới client. Đừng tự tuyên bố “row-level SELECT audit” chỉ vì đã bật một plugin ghi SQL statement.
+**Not every query reveals the exact list of returned rows.** For example, DB-native statement audits log `SELECT ... FROM auth.password_credentials WHERE ...` without automatically proving which app user received data or every row returned to clients. Never claim "row-level SELECT auditing" simply for turning on a SQL statement logging plugin.
 
-## 5. Các sự kiện tối thiểu nên audit
+## 5. Minimum Events Worth Auditing
 
-Một taxonomy có thể phân biệt:
+An illustrative taxonomy distinguishes:
 
-| Event code nội bộ (ví dụ) | Trigger nghiệp vụ hoặc hạ tầng | Mức độ |
+| Internal Event Code (Example) | Business or Infrastructure Trigger | Severity |
 | --- | --- | --- |
-| `CREDENTIAL_READ` | Application đọc verifier để xác minh password hoặc vận hành được phê duyệt | Bình thường khi đúng scope; theo dõi pattern |
-| `CREDENTIAL_BULK_READ` | Query/export trả hoặc cố đọc số lượng verifier lớn | Cảnh báo cao |
-| `CREDENTIAL_CREATED` | Tạo password verifier sau register/enrollment | Audit thay đổi |
-| `CREDENTIAL_REHASHED` | Lazy rehash sau verify thành công để tăng Argon2id cost | Audit thay đổi storage; **không phải user đổi password** |
-| `PASSWORD_CHANGED` | User thay password sau reauthentication hợp lệ | Event bảo mật có tác động session |
-| `PASSWORD_RESET` | Reset sau recovery token/proof hợp lệ | Event bảo mật cao |
-| `CREDENTIAL_DELETED` | Xóa credential hoặc account theo policy | Cần bằng chứng quyền |
-| `ACCOUNT_SECURITY_STATE_CHANGED` | Thay `disabled`, forced-change, epoch | Cảnh báo theo loại trạng thái |
-| `AUTHENTICATOR_BOUND/REMOVED` | Thêm/xóa TOTP, passkey, recovery method | Kiểm soát bước xác minh và phiên |
-| `DB_PRIVILEGE_CHANGED` | `GRANT`, `REVOKE`, role membership | Cảnh báo cao |
-| `DB_AUDIT_CONFIG_CHANGED` | Tắt/sửa cấu hình audit, retention, export | Cảnh báo đặc biệt |
-| `BACKUP_EXPORTED` | Snapshot/export/downloading credential-bearing backup | Cảnh báo cao |
-| `CDC_CONFIG_CHANGED` | Thay publication/subscription/consumer | Rủi ro sao chép lâu dài |
-| `BREAK_GLASS_ACCESS` | Quyền truy cập khẩn cấp có thời hạn | Approval + giám sát riêng |
+| `CREDENTIAL_READ` | App reads verifier to check password or authorized operation | Normal when scoped; watch patterns |
+| `CREDENTIAL_BULK_READ` | Query/export returns or attempts reading many verifiers | High alert |
+| `CREDENTIAL_CREATED` | Creates password verifier upon signup/enrollment | Change audit |
+| `CREDENTIAL_REHASHED` | Lazy rehash after match to raise Argon2id cost | Storage audit; **not a user password change** |
+| `PASSWORD_CHANGED` | User changes password after valid reauthentication | Security event impacting sessions |
+| `PASSWORD_RESET` | Reset after valid recovery token/proof | High-severity security event |
+| `CREDENTIAL_DELETED` | Removes credential or account per policy | Requires authorization proof |
+| `ACCOUNT_SECURITY_STATE_CHANGED` | Changes `disabled`, forced-change, epoch | Alert per state class |
+| `AUTHENTICATOR_BOUND/REMOVED` | Adds/removes TOTP, passkeys, recovery methods | Governs verification steps and sessions |
+| `DB_PRIVILEGE_CHANGED` | `GRANT`, `REVOKE`, role membership edits | High alert |
+| `DB_AUDIT_CONFIG_CHANGED` | Disables/edits audit config, retention, exports | Critical alert |
+| `BACKUP_EXPORTED` | Snapshots/exports/downloads credential-bearing backups | High alert |
+| `CDC_CONFIG_CHANGED` | Modifies publications/subscriptions/consumers | Long-term replication risk |
+| `BREAK_GLASS_ACCESS` | Time-bound emergency access | Approval + dedicated review |
 
-**Sự kiện mật khẩu nhập sai** là một authentication event hữu ích, nhưng **không tương đương** với truy cập SQL đọc verifier. Một lần login có thể tạo cả `CREDENTIAL_READ` và `PASSWORD_VERIFY_FAILED`; cần tránh log trùng không kiểm soát, và liên kết chúng bằng trace ID thay vì đặt password/hash vào log.
+**Wrong-password events** are useful authentication signals, yet **not equivalent** to SQL reads of verifiers. One login can emit both `CREDENTIAL_READ` and `PASSWORD_VERIFY_FAILED`; avoid uncontrolled duplicate logging, correlating via trace ID instead of logging passwords or hashes.
 
-## 6. Kiến trúc thu thập audit nhiều lớp
+## 6. Multi-Layered Audit Collection Architecture
 
 ```mermaid
 flowchart TD
-    U[Người dùng / Client] --> API[Auth API qua TLS]
+    U[User / Client] --> API[Auth API over TLS]
     API --> ORCH[Authentication orchestration]
     ORCH --> KDF[Password KDF: Argon2id / legacy]
     ORCH --> DB[(Primary credential DB)]
     ORCH --> APP[App audit: purpose, account ref, outcome]
-    DBA[DBA / SQL console / service khác] --> DB
+    DBA[DBA / SQL console / other services] --> DB
     DB --> DBLOG[DB-native SQL/privilege audit]
-    DB --> OUTBOX[Transactional outbox cho credential changes]
+    DB --> OUTBOX[Transactional outbox for credential changes]
     CLOUD[Backup / Snapshot / IAM / CDC] --> INFRA[Control-plane audit]
     APP --> PIPE[Redaction + bounded log pipeline]
     DBLOG --> PIPE
@@ -119,78 +119,78 @@ flowchart TD
     SINK --> DETECT[Detection, alerting, investigation]
 ```
 
-Đường dữ liệu audit cần tách quyền **ghi sự kiện** và quyền **sửa/xóa lịch sử**. Một ứng dụng bình thường có thể gửi event, nhưng **không được phép xóa event sau khi một sự cố**. Đặt audit sink trong cùng DB với cùng quyền admin có thể giúp debug nhưng không tạo được rào cản chống xóa đáng tin.
+Audit pipelines must separate **event emission** from **history modification/deletion**. Normal applications emit events yet **must never delete events after an incident**. Hosting the audit sink in the same DB under the same admin permissions aids debugging yet offers no reliable anti-deletion barrier.
 
-**Không tạo đường chuyển dữ liệu mật khẩu vào audit.** Log pipeline phải lọc metadata, giới hạn fields cho phép và từ chối những payload như `password`, `password_verifier`, `otp`, `reset_token`, `pepper`.
+**Never route password data into audits.** Log pipelines must filter metadata, allowlist fields, and reject payloads like `password`, `password_verifier`, `otp`, `reset_token`, and `pepper`.
 
-## 7. Hạn chế đặc biệt: trigger SQL không audit được SELECT
+## 7. Key Limitation: SQL Triggers Cannot Audit `SELECT`
 
-Trong PostgreSQL, **trigger DML theo hàng** như `AFTER UPDATE` có thể thấy bản ghi `OLD` và `NEW` của dữ liệu được thay, nhưng **không kích hoạt cho câu SELECT thông thường**.
+In PostgreSQL, **row-level DML triggers** such as `AFTER UPDATE` observe `OLD` and `NEW` rows on mutations, yet **never fire for normal `SELECT` queries**.
 
 ```text
 SELECT password_verifier FROM auth.password_credentials WHERE account_id=...;
-    -> Row-level INSERT/UPDATE/DELETE trigger: KHÔNG CHẠY
+    -> Row-level INSERT/UPDATE/DELETE trigger: DOES NOT RUN
 
 UPDATE auth.password_credentials SET verifier=... WHERE account_id=...;
-    -> AFTER UPDATE trigger: CÓ THỂ CHẠY
+    -> AFTER UPDATE trigger: CAN RUN
 
 DELETE FROM auth.password_credentials WHERE account_id=...;
-    -> AFTER DELETE trigger: CÓ THỂ CHẠY
+    -> AFTER DELETE trigger: CAN RUN
 ```
 
-Vì vậy:
+Therefore:
 
-- Để audit **đọc SQL trực tiếp**, dùng tính năng logging/auditing DB được hỗ trợ (ví dụ extension **pgAudit** ở PostgreSQL nếu môi trường cho phép), proxy/DB access gateway, hoặc cơ chế nhà cung cấp cloud được phê duyệt.
-- Để biết **user ứng dụng nào đã yêu cầu đọc** trong một luồng hợp lệ, ứng dụng cần audit event ở tầng orchestration với identity/purpose đã được xác thực.
-- Để audit **thay đổi dữ liệu**, có thể dùng trigger có payload đã khử nhạy cảm hoặc outbox trong transaction nghiệp vụ.
-- Để audit **backup/snapshot/replication**, cần log control-plane và quyền quản trị tương ứng; trigger bảng không nhận được những đường đọc này.
+- To audit **direct SQL reads**, use supported DB logging/auditing features (e.g., **pgAudit** on PostgreSQL where permitted), DB access proxies/gateways, or approved cloud provider mechanisms.
+- To know **which application user requested a read** in legitimate flows, emit application audits at orchestration with verified identity/purpose.
+- To audit **data mutations**, use sanitized-payload triggers or transactional outboxes in business transactions.
+- To audit **backups/snapshots/replication**, collect control-plane and admin privilege logs; table triggers miss these read paths entirely.
 
-**Không được nói “đã có trigger audit mọi truy cập” nếu trigger chỉ ghi UPDATE/DELETE.** Việc hiểu phạm vi thiếu là quan trọng hơn số lượng log thu thập.
+**Never claim "triggers audit all access" when triggers fire only on UPDATE/DELETE.** Knowing coverage gaps matters more than log volume.
 
-## 8. Identity trong audit: DB role khác người dùng cuối
+## 8. Identity in Audits: DB Roles Differ from End Users
 
-Một web app thường dùng connection pool với role DB chung:
+Web apps commonly pool connections under a shared DB role:
 
 ```text
 End user 123 -> HTTPS -> auth-service Pod A -> DB role auth_runtime
 End user 456 -> HTTPS -> auth-service Pod B -> DB role auth_runtime
-DB audit log: principal auth_runtime cho cả hai.
+DB audit log: principal auth_runtime for both.
 ```
 
-DB-native audit xác định được **DB principal**, connection/session, host/application name tùy cấu hình. Nó **không tự chứng minh** end user là 123 hay 456. Ngược lại, application audit có thể ghi user ID đã resolve và request purpose nhưng nếu app bị chiếm, attacker có thể tạo metadata giả.
+DB-native auditing identifies the **DB principal**, connection/session, and host/application name depending on config. It **cannot prove** whether end user 123 or 456 triggered it. Conversely, application audits record resolved user IDs and request purposes, though compromised apps can forge metadata.
 
-**Mô hình chứng cứ đa nguồn:**
+**Multi-source evidence model:**
 
-| Thuộc tính | Nguồn đáng tin tương ứng | Hạn chế |
+| Attribute | Corresponding Trusted Source | Limitation |
 | --- | --- | --- |
-| `db_principal` | DB server / IAM database authentication | Một role có thể dùng chung |
-| `workload_identity` | Service mesh/identity provider/DB connection policy | Identity bị đánh cắp vẫn có thể dùng trái phép |
-| `actor_user_id` | Authentication/session layer đã kiểm chứng | Không có khi login trước xác thực |
-| `attempted_identifier_ref` | Lookup logic có giới hạn/privacy | Không đồng nghĩa người này sở hữu account |
-| `request_id` / `trace_id` | Gateway/service tạo từ nguồn tin cậy | Có thể bị spoof nếu chấp nhận header client tùy ý |
-| `purpose` | Server-side endpoint/flow policy | Chỉ là claim nếu không kiểm tra quyền thực |
-| `approval_id` | Hệ thống quản lý quyền/ticket phê duyệt | Phải xác minh trạng thái approval, không chỉ nhận chuỗi |
-| `db_session_id` / connection metadata | DB audit và connection telemetry | Có pooling, reuse, transaction boundary |
+| `db_principal` | DB server / IAM database authentication | Shared across pooled users |
+| `workload_identity` | Service mesh / identity provider / DB connection policy | Stolen identities can still be abused |
+| `actor_user_id` | Verified authentication/session layer | Absent prior to login authentication |
+| `attempted_identifier_ref` | Privacy-bounded lookup logic | Does not prove caller owns the account |
+| `request_id` / `trace_id` | Trusted gateway/service generation | Spoofable if arbitrary client headers are accepted |
+| `purpose` | Server-side endpoint/flow policy | Mere claim unless real authorization is checked |
+| `approval_id` | Access management / approval ticketing system | Must verify approval status, not blindly accept strings |
+| `db_session_id` / connection metadata | DB audit and connection telemetry | Pooling, reuse, and transaction boundaries apply |
 
-PostgreSQL có thể nhận `application_name` hoặc session parameter để hỗ trợ correlate, nhưng **giá trị do client kết nối khai báo có thể bị thay**. Không xem riêng `application_name='trusted-auth'` là chữ ký mật mã hoặc bằng chứng người dùng cuối.
+PostgreSQL accepts `application_name` or session parameters to help correlation, yet **values declared by connecting clients can be altered**. Never treat `application_name='trusted-auth'` alone as a cryptographic signature or end-user proof.
 
-## 9. Least privilege là biện pháp phòng ngừa trước audit
+## 9. Least Privilege Comes Before Auditing
 
-Audit **phát hiện và hỗ trợ điều tra**, không ngăn hoàn toàn người có quyền lấy dữ liệu. Trước khi bật nhiều log, phải giảm số principal có thể đọc/xuất verifier:
+Auditing **detects and supports investigations**; it does not stop authorized principals from reading data. Before cranking up logs, minimize who can read/export verifiers:
 
-1. **Tách bảng credential khỏi dữ liệu profile**; reporting, search hoặc analytics không cần cột verifier.
-2. **Tách role theo chức năng**: role đăng nhập chỉ đọc dữ liệu cần verify; role thay credential có quyền UPDATE được quản lý; account admin/backup dùng quyền riêng.
-3. Không cho các ứng dụng dùng DB superuser/owner làm tài khoản runtime.
-4. Cấp quyền theo **schema/table/column** và chỉ các chức năng cần thiết; kiểm tra cả function/procedure có `SECURITY DEFINER` và đường xem dữ liệu qua view.
-5. Quản lý role membership, temporary elevation và break-glass có TTL/phê duyệt.
-6. Giới hạn đường mạng, DB proxy, host và secret rotation; không cho developer mặc định chạy `SELECT *` trên production.
-7. Dùng RLS/tenant isolation nếu phù hợp, nhưng hiểu rõ owner/superuser/`BYPASSRLS` và đường application service có thể vượt một số chính sách.
-8. Review permission drift sau migration và theo chu kỳ, alert khi có `GRANT`/`ALTER ROLE` ngoài change window.
+1. **Separate credential tables from profile data**; reporting, search, and analytics need no verifier columns.
+2. **Split roles by function**: login readers read only verification data; credential writers hold controlled `UPDATE`; admin/backup accounts stay distinct.
+3. Never run application runtimes as DB superuser or table owner.
+4. Grant **schema/table/column** access strictly as needed; inspect `SECURITY DEFINER` functions/procedures and view paths.
+5. Govern role memberships, temporary elevation, and TTL/approved break-glass access.
+6. Restrict network paths, DB proxies, hosts, and secret rotations; forbid default `SELECT *` console access in production.
+7. Apply RLS/tenant isolation where appropriate, accounting for owners/superusers/`BYPASSRLS` and service-layer bypasses.
+8. Review permission drift post-migration and periodically; alert on out-of-window `GRANT`/`ALTER ROLE`.
 
-### PostgreSQL: minh họa quyền tối thiểu
+### PostgreSQL: Least-Privilege Illustration
 
 ```sql
--- SQL minh họa. DBA cần thiết kế role/schema thực tế và thử trên môi trường LAB.
+-- Illustrative SQL. DBAs must design real roles/schemas and test in LAB.
 CREATE SCHEMA IF NOT EXISTS auth;
 
 CREATE TABLE auth.password_credentials (
@@ -201,23 +201,23 @@ CREATE TABLE auth.password_credentials (
     password_changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Tránh cho PUBLIC tự đọc schema/table nhạy cảm.
+-- Prevent PUBLIC from automatically reading sensitive schemas/tables.
 REVOKE ALL ON SCHEMA auth FROM PUBLIC;
 REVOKE ALL ON TABLE auth.password_credentials FROM PUBLIC;
 
--- Các role NOLOGIN dùng làm nhóm quyền trong ví dụ.
+-- NOLOGIN roles acting as permission groups in this example.
 CREATE ROLE auth_credential_reader NOLOGIN;
 CREATE ROLE auth_credential_writer NOLOGIN;
 
 GRANT USAGE ON SCHEMA auth TO auth_credential_reader;
 GRANT USAGE ON SCHEMA auth TO auth_credential_writer;
 
--- Reader chỉ cần đọc một số cột để xác minh credential.
+-- Reader only needs select columns to verify credentials.
 GRANT SELECT (
     account_id, password_verifier, input_policy, credential_version
 ) ON auth.password_credentials TO auth_credential_reader;
 
--- Writer có thể cần đọc version/hash và ghi cột được phép.
+-- Writer may need to read version/hash and update permitted columns.
 GRANT SELECT (
     account_id, password_verifier, input_policy, credential_version
 ) ON auth.password_credentials TO auth_credential_writer;
@@ -226,56 +226,56 @@ GRANT UPDATE (
     password_changed_at
 ) ON auth.password_credentials TO auth_credential_writer;
 
--- KHÔNG GRANT role này cho reporting/analytics/helpdesk mặc định.
--- Quyền INSERT/DELETE cho onboarding/cleanup cần vai trò hoặc stored
--- procedure riêng, có kiểm chứng authorization và audit.
+-- DO NOT GRANT these roles to reporting/analytics/helpdesk by default.
+-- INSERT/DELETE for onboarding/cleanup requires dedicated roles or stored
+-- procedures with verified authorization and auditing.
 ```
 
-SQL chỉ minh họa phân quyền; **không đủ cho production**: account đã có quyền thông qua owner/role membership vẫn cần được kiểm tra; schema/table privilege phụ thuộc migration/ownership; không tự giả định `REVOKE ... FROM PUBLIC` thu hồi mọi quyền đã cấp riêng. Thiết kế thật cần inventory GRANT thực tế, quyền backup/replication, view/function, Row Level Security và enforcement application.
+This SQL only illustrates grants and is **insufficient for production**: accounts holding permissions via owners or role memberships must still be checked; schema/table privileges depend on migration ownership; never assume `REVOKE ... FROM PUBLIC` strips individually granted privileges. Production designs must inventory real grants, backup/replication roles, views/functions, RLS, and application enforcement.
 
-**Phân quyền chỉ theo column không bảo đảm độc lập tenant**. Nếu một reader được phép đọc `password_verifier` của mọi account, một app bị chiếm có thể SELECT hàng loạt. Cần thêm kiểm soát query shape, authorization, DB monitoring hoặc thiết kế tách tenant khi threat model yêu cầu.
+**Column-only permissions do not guarantee tenant isolation.** If a reader can `SELECT password_verifier` across all accounts, a compromised app can bulk-read every row. Add query-shape guards, authorization, DB monitoring, or tenant-isolation architectures when required by the threat model.
 
-## 10. PostgreSQL DB-native auditing: dùng đúng công cụ và giới hạn
+## 10. PostgreSQL DB-Native Auditing: Right Tools and Limitations
 
-Với PostgreSQL, **pgAudit** là một lựa chọn phổ biến để ghi session/object audit cho các lớp câu lệnh SQL. Đây là extension tùy môi trường; trên cloud managed database, khả năng cài/bật và các tham số có thể khác nhau. Luôn theo tài liệu phiên bản PostgreSQL/pgAudit thực tế và phê duyệt của DBA/security team.
+For PostgreSQL, **pgAudit** is a popular extension for session/object auditing across SQL classes. Support, installation, and tunable parameters vary across managed cloud databases. Always consult exact PostgreSQL/pgAudit documentation and obtain DBA/security approval.
 
-Ví dụ cấu hình **minh họa**, không tự ý áp production:
+**Illustrative** configuration example—do not apply blindly to production:
 
 ```text
-# Một số cài đặt pgAudit là cấu hình máy chủ hoặc yêu cầu preload/restart.
-# Bật/tắt phải qua change control và kiểm tra quyền.
+# Some pgAudit settings are server-level or require preload/restart.
+# Toggling must go through change control and permission checks.
 
 shared_preload_libraries = 'pgaudit'
 pgaudit.log = 'read, write, ddl, role'
 pgaudit.log_parameter = off
 
-# Giới hạn log statements/params cần kiểm thử trên đúng phiên bản.
-# "read" có thể sinh log rất lớn khi workload truy cập nhiều.
+# Statement/parameter logging limits must be tested on the exact version.
+# "read" can generate huge log volume under heavy workloads.
 ```
 
-**Phân biệt:**
+**Key distinctions:**
 
-- pgAudit có thể ghi **lệnh/statement và object liên quan** theo cấu hình, giúp phát hiện `SELECT` trực tiếp ngoài ứng dụng.
-- Không được hiểu rằng pgAudit tự ghi **danh sách chính xác mọi row được trả về**. Muốn biết record nào đã được ứng dụng đọc, cần audit ứng dụng/đường truy vấn cụ thể; trường hợp DB console cần điều tra câu lệnh và access logs.
-- `pgaudit.log_parameter` và cấu hình log bind values phải được đánh giá kỹ; mật khẩu rõ, reset token hoặc password verifier mới có thể xuất hiện trong **SQL parameter của INSERT/UPDATE/login** nếu ghi thiếu kiểm soát.
-- Ghi `SELECT *` có thể làm lộ **tên bảng, cấu trúc truy vấn, điều kiện WHERE và đôi khi literal nhạy cảm**. SQL audit log cũng là dữ liệu cần hạn chế quyền.
-- Audit không bảo đảm phát hiện mọi đường đọc file vật lý/snapshot/replication. Kết hợp DB logs với hạ tầng và quản lý quyền.
+- pgAudit records **statements and involved objects** per configuration, helping spot direct `SELECT` queries outside the app.
+- Never assume pgAudit automatically lists **every exact row returned**. Knowing which record an app read requires application/query auditing; direct DB console reads require investigating statements and access logs.
+- Carefully evaluate `pgaudit.log_parameter` and bind-value logging; plaintext passwords, reset tokens, or new password verifiers can appear inside **SQL parameters for INSERT/UPDATE/login** if logged unchecked.
+- Logging `SELECT *` can expose **table names, query structures, WHERE clauses, and occasionally sensitive literals**. SQL audit logs themselves require tight access controls.
+- Auditing cannot detect every physical disk/snapshot/replication read. Combine DB logs with infrastructure controls and access governance.
 
-### `log_statement` không thay thế một kế hoạch audit
+### `log_statement` Does Not Replace an Audit Plan
 
-PostgreSQL có các tùy chọn log SQL statement và truy vấn chậm. Chúng hữu ích cho vận hành nhưng **không nên bật vô điều kiện trên toàn cluster**: có thể log password/reset token được truyền dưới dạng literal/bind, tạo log rất lớn và thêm bề mặt lộ verifier. `pg_stat_statements` giúp thống kê query shape/hiệu năng, **không phải nhật ký truy cập đầy đủ theo từng user và từng bản ghi**.
+PostgreSQL offers SQL statement and slow-query logging options. Useful for operations, yet **never enable unconditionally cluster-wide**: they can log passwords/reset tokens sent as literals or binds, produce massive logs, and widen verifier exposure. `pg_stat_statements` aggregates query shapes and performance, **not per-user, per-record access logs**.
 
-**Cần làm:** thiết kế coverage theo đối tượng, nguyên tắc redact, retention, khả năng điều tra, phân quyền log sink và kiểm thử thực tế với SQL có secret **trước khi triển khai audit logging**.
+**Required actions:** design object coverage, redaction rules, retention, investigation workflows, log-sink permissions, and test against SQL containing secrets **before deploying audit logging**.
 
-## 11. Trigger UPDATE/DELETE: audit thay đổi nhưng tuyệt đối không sao chép hash
+## 11. UPDATE/DELETE Triggers: Audit Changes, Never Copy Hashes
 
-Trigger theo hàng hữu ích khi cần bằng chứng một password verifier bị thay, xóa hoặc cập nhật version. Thiết kế phải **ghi metadata thay đổi**, không chép `OLD.password_verifier` hoặc `NEW.password_verifier` vào bảng audit. Một bảng audit chứa cả hash cũ và hash mới có thể thành **kho dữ liệu cho tấn công dò đoán ngoại tuyến**, thậm chí giữ hash đã bị thu hồi lâu hơn bảng chính.
+Row triggers provide strong evidence when a password verifier changes, is deleted, or updates versions. Designs must **record change metadata**, never copying `OLD.password_verifier` or `NEW.password_verifier` into audit tables. An audit table holding old and new hashes becomes an **offline guessing treasure trove**, often retaining revoked hashes far longer than the live table.
 
-### SQL PostgreSQL minh họa
+### Illustrative PostgreSQL SQL
 
 ```sql
--- Mã học tập. Không chạy nguyên khối trên production nếu chưa review
--- role ownership, search_path, trigger privileges và retention.
+-- Educational code. Do not run verbatim in production without reviewing
+-- role ownership, search_path, trigger privileges, and retention.
 
 CREATE SCHEMA IF NOT EXISTS audit;
 
@@ -293,8 +293,8 @@ CREATE TABLE audit.credential_mutations (
     transaction_id BIGINT NOT NULL
 );
 
--- Hàm được tạo bởi role có quyền giới hạn, chỉ ghi audit schema
--- và không dùng SQL động. schema audit phải có ACL chặt.
+-- Function created by a restricted role writing only to the audit schema
+-- without dynamic SQL. The audit schema must have tight ACLs.
 CREATE OR REPLACE FUNCTION audit.log_credential_mutation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -346,25 +346,25 @@ AFTER UPDATE OR DELETE ON auth.password_credentials
 FOR EACH ROW EXECUTE FUNCTION audit.log_credential_mutation();
 ```
 
-**Đây là ví dụ phạm vi hẹp:**
+**Narrow scope notes:**
 
-- Trigger trên **UPDATE/DELETE**, **không** ghi `SELECT` và chưa audit `INSERT`. Khi triển khai, cần bổ sung event tạo credential (ví dụ qua app/outbox hoặc trigger INSERT riêng), DDL, GRANT và quyền backup.
-- `SECURITY DEFINER` cho phép function dùng quyền của owner. Đây là tính năng nhạy cảm: phải kiểm soát **owner, execute privilege, search_path, schema audit và mọi dependency**, không cho untrusted role sửa function/schema; không dùng dynamic SQL từ input.
-- `session_user` là DB session principal, **không tự cho biết người dùng cuối**. Với connection pool, thường chỉ thấy role ứng dụng.
-- `txid_current()` là định danh transaction hỗ trợ correlate, **không thay thế transaction audit log bất biến**.
-- **Log trigger nằm trong cùng transaction**. Nếu UPDATE rollback, INSERT vào `audit.credential_mutations` cũng rollback. Cần DB-native statement/transaction logging hoặc một kênh độc lập khi muốn điều tra cả những **nỗ lực ghi thất bại**.
-- Trigger không cần lưu `OLD.password_verifier`/`NEW.password_verifier` để biết có thay verifier. Field boolean `verifier_changed` và version trước/sau đủ cho nhiều câu hỏi điều tra.
-- **Không log full SQL UPDATE với bind parameters** ở tầng khác nếu có thể chứa plaintext password, verifier mới hoặc reset token. Trigger an toàn không làm cho mọi logger xung quanh tự an toàn.
+- Trigger covers **UPDATE/DELETE**, **never** `SELECT`, and does not yet audit `INSERT`. In production, cover credential creation (via app/outbox or separate INSERT trigger), DDL, GRANTs, and backup actions.
+- `SECURITY DEFINER` runs under the function owner's privileges—a sensitive feature requiring tight control of **owner, EXECUTE grants, `search_path`, the audit schema, and all dependencies**, preventing untrusted roles from altering functions/schemas and forbidding dynamic SQL from input.
+- `session_user` is the DB session principal, **not automatically the end user**. Under connection pooling, it usually shows only the application role.
+- `txid_current()` supplies a correlation transaction ID, **not a substitute for immutable transaction audit logs**.
+- **Trigger logs share the same transaction.** If UPDATE rolls back, the INSERT into `audit.credential_mutations` rolls back too. Investigating **failed write attempts** requires DB-native statement/transaction logging or an independent channel.
+- Triggers never need `OLD.password_verifier`/`NEW.password_verifier` to detect changes. Boolean `verifier_changed` plus before/after versions answer most forensic questions.
+- **Never log full SQL UPDATEs with bind parameters** elsewhere if they contain plaintext passwords, new verifiers, or reset tokens. A safe trigger does not make surrounding loggers safe.
 
-### Vì sao không lưu “hash cũ để forensic”?
+### Why Avoid Storing "Old Hashes for Forensics"?
 
-Password hash cũ đã bị thay **không còn cần cho đăng nhập** nhưng vẫn là dữ liệu có thể bị crack; nhiều người dùng tái sử dụng password ở nơi khác. Lưu vô thời hạn mọi phiên bản PHC trong bảng audit làm tăng số verifier có thể bị lấy khi audit DB/backup bị xâm nhập. Nếu có yêu cầu giữ chứng cứ, cần **cơ sở pháp lý/chính sách rõ, mã hóa & phân quyền, retention ngắn phù hợp và review bảo mật**, không coi việc giữ toàn bộ hash cũ là cách audit mặc định.
+Replaced old password hashes **are no longer needed for login**, yet remain crackable; many users reuse passwords across services. Retaining every historical PHC string inside audit tables multiplies offline targets if the audit DB/backup is breached. Where forensic evidence is strictly mandated, enforce **explicit legal/policy justification, encryption and strict access, minimal retention, and security review**—never store full old hashes as a default audit habit.
 
-## 12. Audit SELECT ở tầng ứng dụng: actor, purpose và phạm vi
+## 12. Auditing `SELECT` at the Application Tier: Actor, Purpose, and Scope
 
-Một truy vấn đọc verifier để kiểm tra mật khẩu là bình thường trong endpoint login, nhưng app cần có cách liên kết sự kiện với **request mục đích hợp lệ**, nhận biết những đọc bất thường hoặc một luồng support/analytics cố sử dụng lại repository.
+Reading a verifier to check a password is expected at login, yet the app must tie reads to **authorized request purposes**, spotting anomalous reads or support/analytics paths reusing repositories improperly.
 
-Ví dụ Python **mô phỏng API**, các interface `repo`, `audit_sink`, `authorization` là giả định:
+**API-mocked** Python example; `repo`, `audit_sink`, and `authorization` are hypothetical interfaces:
 
 ```python
 from dataclasses import dataclass
@@ -386,7 +386,7 @@ class CredentialReadContext:
     workload_identity: str
     request_id: str
     purpose: CredentialReadPurpose
-    # Không chứa password candidate, token, OTP hoặc verifier.
+    # Must never hold candidate passwords, tokens, OTPs, or verifiers.
 
 
 @dataclass(frozen=True)
@@ -412,8 +412,8 @@ def read_verifier_for_authorized_purpose(
     repo,
     audit_sink: CredentialAuditSink,
 ):
-    # Quyền được kiểm tra tại server từ workload/purpose,
-    # KHÔNG chỉ theo trường purpose do HTTP client tự khai.
+    # Authorization checked server-side from workload/purpose,
+    # NEVER trusting a purpose field self-declared by an HTTP client.
     if not authorization.allows_credential_read(context):
         audit_sink.emit(CredentialAuditEvent(
             event_type="CREDENTIAL_READ",
@@ -428,8 +428,8 @@ def read_verifier_for_authorized_purpose(
         raise PermissionError("credential read denied")
 
     try:
-        # Repository chỉ lấy credential thuộc tenant/account được phép.
-        # Giá trị trả về có verifier nhạy cảm: KHÔNG dump vào log.
+        # Repository fetches only the credential for authorized tenant/account.
+        # Returned value holds sensitive verifier: NEVER dump into logs.
         record = repo.read_credential(
             context.tenant_id, context.target_account_id
         )
@@ -461,24 +461,24 @@ def read_verifier_for_authorized_purpose(
     return record
 ```
 
-**Hạn chế của ví dụ:**
+**Limitations of this example:**
 
-1. Đây là wrapper học tập, **không phải một endpoint đăng nhập hoàn chỉnh**. Authorization, rate limiting, KDF concurrency, MFA và session do tầng khác thực hiện.
-2. Audit event **chỉ chứa metadata**, không có password, PHC verifier, salt, reset token, pepper, TOTP seed hoặc các khóa bí mật.
-3. Dùng `FOUND/NOT_FOUND` trong **audit nội bộ**; response công khai chưa xác thực không được tiết lộ account tồn tại.
-4. `purpose` phải do route/orchestration được phép đặt, **không lấy chuỗi bất kỳ từ client** làm quyền truy cập.
-5. `request_id` được tạo/validate từ hệ thống tin cậy, không lấy nguyên giá trị header client rồi dùng làm bằng chứng không thể giả.
-6. Nếu `audit_sink.emit()` lỗi, code sẽ có hành vi phụ thuộc implement. Production phải định nghĩa **audit availability policy**: có thể cần fail closed đối với privileged/bulk read; với login thường cần bounded queue, alert và kiểm soát mất log theo yêu cầu. Không tự xem mọi event đã được lưu thành công chỉ vì hàm trả về.
-7. Truy vấn DB trực tiếp **không đi qua wrapper**. Chính vì vậy vẫn cần DB-native audit và quản lý quyền.
-8. Các mã exception có thể chứa dữ liệu nhạy cảm từ driver. Không đưa `str(exc)` hoặc SQL bind parameters vào log ngoài khi chưa redact.
+1. Educational wrapper, **not a complete login endpoint**. Authorization, rate limiting, KDF concurrency, MFA, and sessions live in other layers.
+2. Audit events **carry metadata only**—zero passwords, PHC verifiers, salts, reset tokens, pepper, TOTP seeds, or secret keys.
+3. Uses `FOUND/NOT_FOUND` in **internal audits**; unauthenticated public responses must never disclose account existence.
+4. `purpose` must be set by authorized routes/orchestration, **never accepting arbitrary client strings** as authorization.
+5. `request_id` is generated/validated by trusted infrastructure, never blindly adopting raw client headers as tamper-proof evidence.
+6. If `audit_sink.emit()` fails, behavior depends on implementation. Production needs an explicit **audit availability policy**: privileged/bulk reads may require failing closed, while routine logins need bounded queues, alerting, and loss tracking per requirements. Never assume events persisted just because `emit()` returned.
+7. Direct DB queries **bypass the wrapper**, which is why DB-native auditing and access controls remain essential.
+8. Driver exceptions can embed sensitive data. Never log raw `str(exc)` or SQL bind parameters externally without redaction.
 
-### Nên audit từng login bằng một sự kiện riêng?
+### Should Every Login Emit an Individual Audit Event?
 
-Tùy lưu lượng và yêu cầu pháp lý/vận hành. Một hệ thống quy mô lớn có thể cần aggregate metrics cho password verify bình thường và audit theo sampling/các sự kiện nguy cơ, nhưng **không được dùng sampling để thay phần chứng cứ bắt buộc** cho privileged access, đọc hàng loạt hoặc thay đổi credential. Chính sách nên phân định rõ event nào **bắt buộc, lossless** và event nào có thể aggregate, với kiểm tra mất log rõ ràng.
+Depends on traffic scale and regulatory/operational mandates. High-volume systems may aggregate metrics for ordinary password verifications while sampling or logging risk events, yet **never substitute sampling for mandatory evidence** on privileged access, bulk reads, or credential mutations. Clearly distinguish **mandatory lossless** events from aggregatable ones, with explicit log-loss monitoring.
 
-## 13. Thiết kế schema audit event: lưu vừa đủ để điều tra
+## 13. Designing Audit Event Schemas: Just Enough to Investigate
 
-Một schema logic có thể dùng:
+A logical schema might look like:
 
 ```json
 {
@@ -503,55 +503,55 @@ Một schema logic có thể dùng:
 }
 ```
 
-Đây là **ví dụ event metadata tổng hợp**, không phải một event thực hoặc định dạng chuẩn bắt buộc. Trong nhiều hệ thống, `target_account_ref` có thể được biểu diễn bằng identifier giả danh/HMAC với khóa quản lý riêng, giúp nhóm điều tra tương quan nhưng không lộ email/username cho hệ thống log rộng.
+This is a **synthetic metadata example**, not a real event or mandatory standard. Many systems represent `target_account_ref` using pseudonymous/HMAC identifiers with separately managed keys, enabling investigators to correlate without leaking emails/usernames across broad log consumers.
 
-### Trường nên có
+### Fields to Include
 
-| Trường | Ý nghĩa | Lưu ý bảo mật |
+| Field | Meaning | Security Note |
 | --- | --- | --- |
-| `event_id` | Định danh event để dedup/idempotency | Sinh opaque, không dùng password/hash làm ID |
-| `occurred_at`, `received_at` | Thời gian tại nguồn và lúc nhận | Có thể lệch vì clock/network, không dùng timestamp đơn lẻ thay ordering |
-| `actor_type`/`workload_identity` | Phân biệt user, service, DBA, backup job | Phải lấy từ identity tin cậy |
-| `db_principal` | Role kết nối DB | Có thể là role pool dùng chung |
-| `purpose`, `request_id` | Liên kết đường nghiệp vụ và trace | Chỉ nhận purpose do server quyết định |
-| `target_account_ref`/`tenant_ref` | Phạm vi truy cập | Giả danh/phân quyền, không log email nếu không cần |
-| `table`/`operation` | Loại truy vấn hoặc thay đổi | Không đưa raw SQL literal chứa secret |
-| `record_count` | Ước lượng/giá trị số bản ghi truy cập | Phân biệt estimated và actual, tránh suy đoán quá mức |
-| `credential_version` | Kiểm tra CAS/stale read | Không cần toàn bộ verifier |
-| `approval_ref` | Ticket/phiên break-glass | Cần xác minh approval status ngoài event |
-| `outcome`/`error_code` | Authorized, denied, failed, committed, rolled back | Không log exception body nhạy cảm |
+| `event_id` | Event identifier for dedup/idempotency | Generate opaquely; never hash passwords/hashes as IDs |
+| `occurred_at`, `received_at` | Source and ingestion timestamps | Skew across clocks/networks; never use timestamp alone for ordering |
+| `actor_type`/`workload_identity` | Distinguishes user, service, DBA, backup job | Must come from trusted identity |
+| `db_principal` | DB connection role | May be a shared pool role |
+| `purpose`, `request_id` | Links business flow and trace | Accept only server-determined purposes |
+| `target_account_ref`/`tenant_ref` | Access scope | Pseudonymize/restrict; avoid raw emails unless needed |
+| `table`/`operation` | Query or mutation type | Never include raw SQL literals holding secrets |
+| `record_count` | Estimated/actual accessed row count | Distinguish estimated vs. actual; avoid over-claiming |
+| `credential_version` | Tracks CAS/stale reads | No need for full verifier |
+| `approval_ref` | Break-glass ticket/session | Verify approval status externally beyond the event |
+| `outcome`/`error_code` | Authorized, denied, failed, committed, rolled back | Never log sensitive exception bodies |
 
-### Những trường không được đưa vào audit payload
+### Fields That Must Never Enter Audit Payloads
 
-**Không lưu**:
+**Never store**:
 
-- Password rõ ở bất kỳ giai đoạn nào, kể cả sau `NFC` hoặc mã hóa Base64.
-- Toàn bộ PHC hash Argon2id, bcrypt hash, PBKDF2/scrypt derived key hoặc backup chứa những dữ liệu này.
-- Pepper/HSM key, secret JWT signing key, TOTP secret, WebAuthn private key.
-- Raw reset token, recovery code, opaque session/refresh token đang có hiệu lực.
-- SQL query string có literal password hoặc bound parameter chứa bí mật.
-- Request body, Authorization header, Cookie header, stack trace có payload nhạy cảm.
+- Plaintext passwords at any stage, even post-`NFC` or Base64-encoded.
+- Full Argon2id PHC hashes, bcrypt hashes, PBKDF2/scrypt derived keys, or backups holding them.
+- Pepper/HSM keys, secret JWT signing keys, TOTP secrets, WebAuthn private keys.
+- Active raw reset tokens, recovery codes, or opaque session/refresh tokens.
+- SQL strings with password literals or bind parameters holding secrets.
+- Request bodies, Authorization headers, Cookie headers, or stack traces with sensitive payloads.
 
-**Salt không bí mật** nhưng thường không cần xuất sang audit log. Cặp salt+derived hash tạo thành verifier có thể phục vụ brute-force offline, nên **không vì salt công khai mà log cả verifier**.
+**Salt is not secret**, yet usually has no place in audit logs. Together with the derived hash it forms an offline-crackable verifier, so **never use salt's public nature as an excuse to log the whole verifier**.
 
-## 14. Outbox, transaction và khác biệt giữa “attempted” với “committed”
+## 14. Outboxes, Transactions, and "Attempted" vs. "Committed"
 
-Thay password verifier bằng Argon2id hash mới phải là một hành động transaction có kiểm tra quyền. Nếu audit event nói “password changed” trước khi DB commit, rồi transaction rollback, nhật ký có thể **khẳng định sai một thay đổi chưa xảy ra**.
+Replacing a password verifier with a new Argon2id hash must be an authorized transactional action. If an audit event claims "password changed" prior to DB commit and the transaction rolls back, logs **falsely assert a change that never happened**.
 
-Một mẫu:
+Pattern:
 
 ```text
-1. Validate grant/proof và password policy.
-2. Hash password mới bằng Argon2id/scrypt/bcrypt/PBKDF2 thích hợp,
-   tạo salt mới; KHÔNG giữ transaction DB dài qua phép KDF nếu tránh được.
+1. Validate grant/proof and password policy.
+2. Hash new password via appropriate Argon2id/scrypt/bcrypt/PBKDF2
+   with fresh salt; DO NOT hold long DB transactions across KDF work if avoidable.
 3. BEGIN TRANSACTION:
-     - kiểm tra account/credential_version/grant vẫn hợp lệ
+     - verify account/credential_version/grant remain valid
      - UPDATE verifier + input_policy + credential_version
-     - consume reset grant dùng một lần, thay trạng thái/epoch phù hợp
-     - INSERT audit/outbox metadata, không lưu password/hash
+     - consume single-use reset grant, update state/epoch per policy
+     - INSERT audit/outbox metadata, zero passwords/hashes
    COMMIT
-4. Worker gửi event outbox sang audit sink với retry, dedup.
-5. Không công bố PASSWORD_CHANGED đã commit nếu transaction thất bại.
+4. Worker ships outbox events to audit sink with retries and dedup.
+5. Never emit committed PASSWORD_CHANGED if the transaction failed.
 ```
 
 ```mermaid
@@ -561,55 +561,55 @@ sequenceDiagram
     participant DB as Credential DB
     participant O as Outbox publisher
     participant S as Protected audit sink
-    C->>K: Hash password mới (không log plaintext)
-    K-->>C: Verifier mới, salt/params trong PHC
+    C->>K: Hash new password (never log plaintext)
+    K-->>C: New verifier, salt/params inside PHC
     C->>DB: BEGIN + CAS verifier/version + consume grant
     C->>DB: INSERT outbox event (metadata only)
     DB-->>C: COMMIT success
-    C-->>C: Đánh dấu thao tác đã commit
-    O->>DB: Đọc outbox chưa gửi
+    C-->>C: Mark operation committed
+    O->>DB: Read unpublished outbox rows
     O->>S: Publish event_id (idempotent)
     S-->>O: Acknowledged
     O->>DB: Mark published
 ```
 
-**Outbox cung cấp đường giao sự kiện có thể retry**, nhưng không tự biến audit sink thành bên tham gia transaction DB. Phải xử lý **duplicate** (event ID), **out-of-order** (version), **lag** và **publisher outage**; theo dõi tuổi event chưa publish. Một event đã ghi outbox nhưng chưa tới sink cần được báo là **pending**, không được tuyên bố đã có bản sao chống xóa độc lập.
+**Outboxes provide retryable delivery**, yet do not make the audit sink part of the DB transaction. Handle **duplicates** (`event_id`), **out-of-order** arrival (versions), **lag**, and **publisher outages**; monitor unpublished event age. An event in the outbox not yet acked by the sink is **pending**, not yet independently tamper-protected.
 
-### Audit cả nỗ lực bị từ chối hoặc rollback như thế nào?
+### How to Audit Denied or Rolled-Back Attempts
 
-Trigger/outbox cùng transaction sẽ rollback theo thay đổi thất bại. Nếu cần audit “DBA thử sửa verifier nhưng bị deny” hoặc “grant reset sai”, cần **DB-native audit / app security event pipeline riêng** để ghi nỗ lực, không dựa hoàn toàn vào trigger bên trong transaction rollback. Phân biệt:
+Same-transaction triggers and outboxes roll back on failed mutations. To audit "DBA tried updating a verifier and was denied" or "invalid reset grant," use **DB-native audits or a separate app security event pipeline** rather than relying solely on in-transaction triggers. Distinguish:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `CREDENTIAL_UPDATE_ATTEMPTED` | Có nỗ lực được quan sát, **chưa chắc commit** |
-| `CREDENTIAL_UPDATE_DENIED` | Policy/authorization chặn |
-| `CREDENTIAL_UPDATE_FAILED` | Lỗi DB/transaction hoặc dependency |
-| `CREDENTIAL_REHASH_COMMITTED` | Verifier storage đã cập nhật thành công bằng CAS |
-| `PASSWORD_CHANGE_COMMITTED` | Người dùng thực sự đổi bí mật qua flow đủ quyền |
+| `CREDENTIAL_UPDATE_ATTEMPTED` | Attempt observed, **not necessarily committed** |
+| `CREDENTIAL_UPDATE_DENIED` | Blocked by policy/authorization |
+| `CREDENTIAL_UPDATE_FAILED` | DB/transaction or dependency error |
+| `CREDENTIAL_REHASH_COMMITTED` | Storage verifier updated via CAS |
+| `PASSWORD_CHANGE_COMMITTED` | User genuinely changed secret via authorized flow |
 
-Không tạo dashboard đếm mọi attempt như password change thành công. Một lazy rehash cùng mật khẩu cũ để nâng memory cost **không phải sự kiện đổi mật khẩu do người dùng**.
+Never build dashboards counting every attempt as a successful password change. A lazy rehash of the same old password to raise memory cost **is not a user password change event**.
 
-## 15. CAS, rehash và audit credential version
+## 15. CAS, Rehashing, and Auditing Credential Versions
 
-Một hệ thống nâng work factor hoặc chuyển từ bcrypt/PBKDF2 sang Argon2id có thể tạo verifier mới sau login đúng. Cần bảo đảm **audit phản ánh đúng** và không để rehash ghi đè password vừa đổi.
+When raising work factors or moving from bcrypt/PBKDF2 to Argon2id, services create new verifiers after valid logins. Ensure **audits stay accurate** and rehashes never overwrite concurrent password changes.
 
 ```text
 T0: DB verifier H0, credential_version=7.
-T1: Login đọc H0/v7, verify password -> MATCH.
-T2: User reset password bằng recovery hợp lệ -> H2/v8 COMMIT.
-T3: Login tính lazy rehash H1 (của password cũ).
+T1: Login reads H0/v7, verifies password -> MATCH.
+T2: User resets password via valid recovery -> H2/v8 COMMIT.
+T3: Login finishes lazy rehash H1 (for old password).
 
-SAI:
+WRONG:
     UPDATE verifier=H1 WHERE account_id=A;
-    -> Ghi đè H2 và khôi phục password cũ.
+    -> Overwrites H2 and revives old password.
 
-ĐÚNG:
+RIGHT:
     UPDATE verifier=H1 WHERE account_id=A
       AND credential_version=7 AND verifier=H0;
-    -> 0 dòng, không commit H1.
+    -> 0 rows, H1 not committed.
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE auth.password_credentials
@@ -622,118 +622,118 @@ WHERE account_id = :account_id
 RETURNING credential_version;
 ```
 
-**Trong audit:**
+**In audits:**
 
-- CAS thành công → `CREDENTIAL_REHASH_COMMITTED`, ghi algorithm family/`cost_policy_id` nếu cần, `credential_version` trước/sau, **không ghi H0/H1**.
-- CAS 0 dòng → `CREDENTIAL_REHASH_CONFLICT` (metric/event nội bộ), không khẳng định password đã đổi.
-- Password reset H2 thành công → `PASSWORD_RESET_COMMITTED`; có thể tăng `auth_epoch` và thông báo theo policy.
-- **Không sửa `password_changed_at` do lazy rehash**, không xóa cờ forced-change, không gửi email “mật khẩu đã đổi” chỉ vì cải tiến cách lưu.
+- CAS succeeds → `CREDENTIAL_REHASH_COMMITTED`, logging algorithm family/`cost_policy_id` if needed and before/after `credential_version`, **never H0/H1**.
+- CAS 0 rows → `CREDENTIAL_REHASH_CONFLICT` (internal metric/event), never claiming password changed.
+- Password reset H2 succeeds → `PASSWORD_RESET_COMMITTED`; may increment `auth_epoch` and notify per policy.
+- **Never alter `password_changed_at` for a lazy rehash**, clear forced-change flags, or email "your password changed" merely for upgrading storage.
 
-Lưu ý về query logging: SQL có placeholder `:new_phc` an toàn trong tài liệu, nhưng **DB driver có thể ghi bind parameters** nếu cấu hình debug không đúng; khi đó chính chuỗi verifier mới có thể bị đưa vào log. Hãy kiểm thử logging với dữ liệu tổng hợp và tắt/redact parameter logging cho những đường credential nhạy cảm.
+Query logging note: SQL with `:new_phc` placeholders is safe on paper, yet **DB drivers can log bind parameters** when debug logging is misconfigured—leaking the new verifier straight into logs. Test logging with synthetic data and redact/disable parameter logging on sensitive credential paths.
 
-## 16. Bảo vệ integrity: audit không thể bị người đang bị audit xóa
+## 16. Protecting Integrity: Audits Must Not Be Deletable by Audited Principals
 
-Một bảng `audit_log` do cùng DBA sở hữu và có quyền `DELETE` giúp báo cáo nhưng **không đủ** để phát hiện DBA cố xóa dấu vết. Mô hình chống sửa đổi cần tách quyền:
+An `audit_log` table owned by the same DBA holding `DELETE` helps reporting yet **cannot prove integrity** if a DBA tries erasing tracks. Tamper resistance requires separated control:
 
-| Lớp bảo vệ | Mục đích | Giới hạn |
+| Protective Layer | Purpose | Limitation |
 | --- | --- | --- |
-| **Append-only / WORM storage** | Hạn chế sửa/xóa event trong thời hạn retention | Cấu hình đặc quyền/retention phải được audit riêng |
-| **Tách cloud account/project** | Người quản trị DB không tự xóa audit sink | IAM và trust chain vẫn có thể bị chiếm |
-| **Ký số/HMAC sự kiện hoặc batch** | Phát hiện nội dung bị thay sau ký | Khóa ký/verification cần được bảo vệ và rotate |
-| **Hash-chain batches** | Phát hiện thay đổi chuỗi event nếu có anchor đáng tin | Không tự ngăn xóa toàn bộ tail nếu không có anchor độc lập |
-| **Sequence, event ID, count reconciliation** | Phát hiện mất/duplicate/out-of-order | Cần theo dõi gap và nguồn sự thật |
-| **Monitoring audit pipeline** | Cảnh báo publisher/sink outage, backlog bất thường | Không tự khôi phục sự kiện chưa được ghi |
-| **Separation of duties** | Người quản trị production không tự cho phép xóa log | Cần review định kỳ và đường break-glass |
+| **Append-only / WORM storage** | Prevents edits/deletions within retention | Retention/privilege changes must be audited separately |
+| **Separate cloud account/project** | DB admins cannot delete the audit sink | IAM and trust chains can still be compromised |
+| **Digital signatures/HMAC per event or batch** | Detects tampering post-signing | Signing/verification keys require protection and rotation |
+| **Hash-chained batches** | Detects mid-chain edits given a trusted anchor | Cannot alone block tail truncation without an external anchor |
+| **Sequence, event ID, count reconciliation** | Detects drops, duplicates, and reordering | Requires monitoring gaps against source of truth |
+| **Audit pipeline monitoring** | Alerts on publisher/sink outages or backlogs | Cannot recover events never emitted |
+| **Separation of duties** | Production admins cannot self-approve log deletion | Requires periodic reviews and break-glass controls |
 
-**Hash chain không làm audit bất biến “bằng phép màu”.** Nếu attacker có cả quyền sửa log và khóa ký, hoặc xóa segment chưa được anchored ở nơi khác, vẫn có thể làm mất chứng cứ. Cần anchor/đối soát độc lập, quyền truy cập chặt và quy trình ứng phó.
+**Hash chains do not make logs magically immutable.** If attackers control both log edits and signing keys—or delete unanchored tails—evidence can still vanish. Pair external anchors/reconciliation with tight permissions and response workflows.
 
-### Quyền đọc log cũng cần bảo vệ
+### Log Read Access Also Needs Protection
 
-Audit event có thể chứa actor, account reference, IP, thời gian hoạt động, ticket và đường thao tác nhạy cảm. Dù không có password hash, log vẫn có **dữ liệu cá nhân và metadata có thể hỗ trợ reconnaissance**. Chỉ SOC/DB security/auditor được phân quyền mới nên xem các trường cần thiết; truy cập **chính log audit** cũng cần audit.
+Audit events can include actors, account refs, IPs, timestamps, tickets, and sensitive paths. Even without password hashes, logs carry **personal data and reconnaissance metadata**. Only authorized SOC/DB-security/auditor roles should view needed fields; reads of **audit logs themselves** should be audited.
 
-## 17. Phát hiện bất thường: phân tích hành vi thay vì chỉ lưu nhật ký
+## 17. Anomaly Detection: Behavioral Analysis Over Passive Storage
 
-Ghi log mà không có người hoặc hệ thống xem xét phù hợp chỉ tạo một kho dữ liệu. Một lớp detection nên có các quy tắc theo mức độ rủi ro:
+Logging without review creates dead storage. Detection rules should align with risk levels:
 
-| Tín hiệu | Ví dụ | Bước điều tra |
+| Signal | Example | Investigation Step |
 | --- | --- | --- |
-| **Bulk SELECT / export** | Một service đọc số credential tăng mạnh so với baseline | Kiểm tra deployment, export approval, query và scope |
-| **Service sai mục đích** | Reporting role đòi đọc password verifier | Kiểm tra ACL drift và nguồn truy cập |
-| **Ngoài thời gian thay đổi** | DBA đọc bảng credential ngoài maintenance window | Xác minh break-glass, ticket và xác thực DBA |
-| **Nâng quyền rồi đọc** | `GRANT SELECT` theo sau bởi truy vấn bảng credential | Alert chuỗi hành động, review identity |
-| **Audit cấu hình bị tắt** | Giảm scope pgAudit/đổi log sink | Cảnh báo khẩn cấp và bảo toàn chứng cứ |
-| **Nhiều verifier bị UPDATE** | Hàng loạt credential đổi trong thời gian ngắn | Có migration được phê duyệt hay takeover? |
-| **Verifier bị rollback/downgrade** | Argon2id trở thành SHA-256 nhanh hoặc cost thấp không giải thích được | Dừng luồng, điều tra release/insider |
-| **Reset/forced-change bị gỡ** | Xóa security event flag trái policy | Kiểm tra grant/proof và credential version |
-| **Snapshot/export bất thường** | Backup tải về tài khoản mới, region ngoài chính sách | Cloud IAM/control-plane investigation |
-| **CDC sink mới** | Stream bảng auth tới project analytics | Kiểm tra dữ liệu rò rỉ và revoke connector |
-| **Audit pipeline mất sự kiện** | Outbox lag tăng, sink ngắt, gap event ID | Cảnh báo hạ tầng, đối soát và khôi phục |
+| **Bulk SELECT / export** | Service reads far more credentials than baseline | Check deployments, export approvals, queries, and scope |
+| **Off-purpose service** | Reporting role tries reading password verifiers | Check ACL drift and access origin |
+| **Off-hours changes** | DBA reads credential table outside maintenance window | Verify break-glass, tickets, and DBA authentication |
+| **Escalate then read** | `GRANT SELECT` followed by credential table queries | Alert on action sequences; review identity |
+| **Auditing disabled** | Reduced pgAudit scope or rerouted log sink | Emergency alert and evidence preservation |
+| **Mass verifier UPDATEs** | Many credentials change in a short window | Approved migration or account takeover? |
+| **Verifier rollback/downgrade** | Argon2id replaced with fast SHA-256 or unexplained low cost | Halt flow; investigate releases/insiders |
+| **Reset/forced-change cleared** | Security event flags cleared outside policy | Inspect grants/proofs and credential versions |
+| **Anomalous snapshot/export** | Backups downloaded by new accounts or out-of-policy regions | Cloud IAM/control-plane investigation |
+| **New CDC sink** | Auth table streamed to analytics project | Check leaked data and revoke connector |
+| **Audit pipeline dropping events** | Rising outbox lag, broken sink, event ID gaps | Infrastructure alert, reconciliation, recovery |
 
-Một truy vấn bulk hợp lệ (backup, migration, incident response) **vẫn cần approval và dấu vết**, không nên loại khỏi audit chỉ vì nó là job của SRE. Đổi lại, không coi một truy vấn lớn là bằng chứng tấn công chắc chắn: cần baseline, lịch bảo trì, ticket và loại dữ liệu thực sự được truy cập.
+Authorized bulk queries (backups, migrations, incident response) **still require approvals and trails**—never exempt them from auditing just because an SRE runs them. Conversely, do not treat every large query as confirmed attack without checking baselines, maintenance windows, tickets, and actual accessed data.
 
-### Đừng chỉ đếm SQL statements
+### Do Not Count SQL Statements Alone
 
 ```text
 SELECT password_verifier FROM auth.password_credentials
 WHERE account_id = :id;
--- Một truy vấn thường đọc 1 credential.
+-- 1 query typically reading 1 credential.
 
 SELECT password_verifier FROM auth.password_credentials;
--- Một truy vấn có thể trả toàn bộ bảng.
+-- 1 query potentially dumping the entire table.
 ```
 
-Số câu lệnh bằng 1 ở cả hai tình huống, nhưng phạm vi rủi ro khác xa. Cần xem **query shape, row count nếu đo được, bytes exported, role, purpose, nguồn truy cập, thời điểm, tenant và historical baseline**. Một DB audit có thể không biết chính xác rows returned, nên không được tự gán `record_count=1` cho mọi statement chỉ vì một truy vấn thường nhật dùng lookup theo ID.
+Both have statement count = 1, yet wildly different blast radii. Evaluate **query shapes, measurable row counts, bytes exported, roles, purposes, sources, timing, tenants, and historical baselines**. DB audits often do not know exact returned rows, so never automatically record `record_count=1` for statements simply because normal lookups query by ID.
 
-## 18. Những đường rò rỉ ngoài câu SELECT trực tiếp
+## 18. Leak Paths Outside Direct `SELECT` Statements
 
-Một hệ thống có thể audit tất cả `SELECT` ở primary nhưng vẫn để dữ liệu verifier rời hệ thống qua:
+A system can audit every primary `SELECT` and still leak verifiers through:
 
-- **Backups và PITR archive:** bản sao chứa toàn bộ password verifier, có thể được tải trực tiếp từ object storage hoặc khôi phục sang staging thiếu bảo mật.
-- **Snapshot/clone database:** một người có quyền control-plane có thể tạo bản sao mà không truy vấn bảng trong production.
-- **Read replica:** service có thể đọc verifier từ replica với DB role khác; audit chỉ trên primary có thể không thấy câu SELECT đó.
-- **Logical replication/CDC:** connector có thể phát mọi UPDATE/INSERT sang stream chứa full PHC.
-- **ETL/analytics/materialized view:** pipeline vô tình kéo trường verifier vào data lake hoặc dashboard.
-- **Redis/local cache:** cache credential phục vụ login có thể chứa hash đã bị thu hồi, được snapshot hoặc gửi tới node khác.
-- **Debug và exception log:** query result object có thể bị serialize toàn bộ.
-- **ORM lazy loading / SELECT \*:** code lấy cả bản ghi user, vô tình tải cột `password_verifier` cho nhiều service không cần biết.
-- **Support tool/internal API:** endpoint quản trị trả raw user object với trường hash do thiếu serializer allowlist.
+- **Backups and PITR archives:** copies holding full password verifiers, downloadable from object storage or restored to lax staging.
+- **Snapshots/cloned databases:** control-plane permissions creating copies without running SQL queries in production.
+- **Read replicas:** services reading verifiers from replicas under different DB roles missed by primary-only audits.
+- **Logical replication/CDC:** connectors emitting every INSERT/UPDATE with full PHC strings into streams.
+- **ETL/analytics/materialized views:** pipelines accidentally pulling verifier fields into data lakes or dashboards.
+- **Redis/local caches:** login credential caches retaining revoked hashes, snapshotted, or replicated elsewhere.
+- **Debug and exception logs:** full query-result objects serialized automatically.
+- **ORM lazy loading / `SELECT *`:** code loading entire user records and accidentally carrying `password_verifier` to unrelated services.
+- **Support tools/internal APIs:** admin endpoints returning raw user objects including hashes due to missing serializer allowlists.
 
-Audit đầy đủ cần kết hợp **data inventory, quyền truy cập và lineage**. Một truy vấn `SELECT *` từ một service bình thường cũng có thể làm lộ hash nếu object bị đưa vào log/analytics phía sau; vì vậy nên thiết kế **repository chỉ lấy những cột cần thiết** và serializer chủ động loại credential.
+Comprehensive auditing combines **data inventory, access controls, and data lineage**. A routine `SELECT *` in an ordinary service can leak hashes downstream into logs/analytics; design **repositories selecting only required columns** and serializers explicitly stripping credentials.
 
-### Backup chứa hash: audit việc tạo, truy cập và khôi phục
+### Backups Holding Hashes: Audit Creation, Access, and Restores
 
-Backup thường cần toàn bộ bản ghi để restore, nên không thể chỉ bỏ cột hash mà vẫn giả định khả năng recovery giống nhau. Cần mã hóa, quyền truy cập giới hạn, phân vùng tài khoản, retention theo chính sách và audit:
+Backups typically need full records to restore, so you cannot simply omit hash columns and expect identical recovery. Enforce encryption, restricted permissions, account isolation, retention policies, and audit:
 
-1. Ai tạo/lên lịch backup và cho phép export?
-2. Ai tải hoặc sao chép snapshot sang project/region khác?
-3. Có sao chép vào môi trường development hoặc vendor không?
-4. Ai khôi phục dữ liệu, DB role nào có quyền đọc verifier sau restore?
-5. Bản sao cũ có bị xóa đúng retention không?
+1. Who schedules backups and approves exports?
+2. Who downloads or copies snapshots to other projects/regions?
+3. Are copies moved into development or vendor environments?
+4. Who restores data, and which DB roles can read verifiers post-restore?
+5. Are old copies purged according to retention?
 
-**Không lấy production password verifier làm dữ liệu seed cho môi trường phát triển** khi có thể dùng dữ liệu tổng hợp. Nếu cần kiểm thử migration, dùng dataset đã được xử lý theo quy trình bảo mật được phê duyệt, tránh nhân bản PHC vào môi trường quyền rộng.
+**Never seed development environments with production password verifiers** when synthetic data works. Where migration testing genuinely needs representative data, use datasets processed under approved security procedures—never replicate PHC strings into broad-access environments.
 
-## 19. Quyền riêng tư, retention và tính hữu ích của log
+## 19. Privacy, Retention, and Log Utility
 
-Audit không phải lý do thu thập mọi thứ mãi mãi. Cần tối thiểu hóa dữ liệu:
+Auditing does not mean hoarding everything forever. Minimize collected data:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Handling Guidance |
 | --- | --- |
-| Có cần email rõ không? | Thường dùng opaque account ID/giả danh; chỉ reveal theo quyền điều tra |
-| Có cần IP client đầy đủ không? | Đánh giá mục tiêu security, giới hạn truy cập và retention |
-| Có cần raw SQL statement không? | Ưu tiên query class/object/event fields; quản lý SQL logging chứa literal |
-| Có cần lưu full password verifier không? | **Không** cho audit thông thường |
-| Giữ bao lâu? | Theo chính sách/tính chất sự kiện và yêu cầu pháp lý áp dụng, không tự chọn vô hạn |
-| Ai được tìm kiếm audit? | SOC/auditor theo need-to-know, có log truy cập |
-| Khi điều tra xong có xóa mọi dữ liệu không? | Theo retention, hold và nghĩa vụ liên quan; không xóa tùy tiện chứng cứ đang giữ |
-| Dữ liệu audit đa vùng? | Xem xét transfer, residency và access controls |
+| Need plaintext emails? | Often use opaque/pseudonymous account IDs; unmask only under investigation rights |
+| Need full client IPs? | Evaluate security utility, access controls, and retention |
+| Need raw SQL statements? | Prefer query class/object/event fields; lock down SQL literal logging |
+| Need full password verifiers? | **No** for ordinary auditing |
+| How long to retain? | Per policy, event class, and applicable legal mandates—never infinitely by default |
+| Who can search audits? | SOC/auditors on need-to-know, with audited access |
+| Delete everything post-investigation? | Follow retention, legal holds, and obligations; never arbitrarily destroy preserved evidence |
+| Multi-region audit data? | Address transfers, residency, and access controls |
 
-Thời hạn retention khác nhau theo quốc gia, ngành, loại sự kiện và chính sách tổ chức. **Không tự coi một mốc ngày ví dụ là yêu cầu pháp lý chung**. Phân loại log lỗi login đại trà, privileged SQL access, password reset đã commit và incident evidence để đặt retention/permission phù hợp.
+Retention rules vary by jurisdiction, sector, event class, and organizational policy. **Never treat an illustrative number of days as a universal legal standard.** Classify noisy failed-login logs, privileged SQL reads, committed password resets, and incident evidence to assign matching retention and permissions.
 
-**Redaction phải kiểm thử ở đầu vào log pipeline**, không chỉ dựa vào dashboard ẩn cột: một bản plaintext/password hash đã vào queue, broker hoặc backup thì dù UI không hiện, dữ liệu vẫn tồn tại.
+**Test redaction at the ingestion point of the log pipeline**, not merely by hiding columns in dashboards: once plaintext or password hashes enter queues, brokers, or backups, the data persists even when UIs mask it.
 
-## 20. Password hashing service và audit kết quả xác minh
+## 20. Password Hashing Services and Auditing Verification Outcomes
 
-Password hashing service có thể trả kết quả nội bộ như:
+A password hashing service may return internal outcomes like:
 
 ```text
 MATCH
@@ -745,50 +745,50 @@ DEPENDENCY_ERROR
 NEEDS_REHASH
 ```
 
-Ứng dụng có thể audit **mã trạng thái** ở mức thích hợp nhưng **không log password candidate hoặc hash**. Cần phân biệt:
+Applications may audit **status codes** appropriately while **never logging candidate passwords or hashes**. Distinguish:
 
-| Sự kiện | Có nên được nhìn thấy qua audit? | Lưu ý |
+| Event | Visible in Audits? | Notes |
 | --- | --- | --- |
-| Verify đúng và tiếp tục MFA | Có event password step khi policy cần | **Không** được coi là full login success |
-| Verify sai password | Có metric/risk event có giới hạn | Tránh account enumeration trong response |
-| Verifier PHC malformed | Cảnh báo kỹ thuật nội bộ | Không fallback sang SHA-256 hoặc bỏ password |
-| Argon2id `m` quá cao gây COST_REJECTED | Security/operational alert | Không log full PHC; kiểm tra tampering |
-| Lazy rehash thành công | `CREDENTIAL_REHASHED`, version và policy | Không phải thay password |
-| Password reset commit | `PASSWORD_RESET_COMMITTED` | Grant/proof một lần, đổi auth epoch theo policy |
-| MFA hoàn tất | Event riêng cho authenticator | Không lưu OTP/TOTP seed hoặc WebAuthn challenge bí mật |
-| Session cấp và sau đó thu hồi | Session audit/epoch event | Không log full session token |
+| Password verified, proceeding to MFA | Emit password-step event if policy requires | **Never** treat as full login success |
+| Wrong password | Bounded metric/risk event | Prevent account enumeration in responses |
+| Malformed PHC verifier | Internal technical alert | Never fall back to SHA-256 or skip password |
+| Huge Argon2id `m` triggers `COST_REJECTED` | Security/operational alert | Never log full PHC; check for tampering |
+| Lazy rehash succeeded | `CREDENTIAL_REHASHED`, version and policy | Not a password change |
+| Password reset committed | `PASSWORD_RESET_COMMITTED` | Single-use grant/proof, bump auth epoch per policy |
+| MFA completed | Separate authenticator event | Never log OTPs, TOTP seeds, or secret WebAuthn challenges |
+| Session issued and later revoked | Session audit/epoch event | Never log full session tokens |
 
-**Audit không thay thế rate limiting.** Nếu DB verifier bị sao chép, attacker có thể thử password offline không chạm API. Nếu attacker spam login online, cần admission trước Argon2id/scrypt, memory/CPU budget, MFA và chống credential stuffing. Audit hỗ trợ cảnh báo nhưng không phải cơ chế chặn request thời gian thực.
+**Auditing does not replace rate limiting.** If DB verifiers are copied, attackers guess offline without touching APIs. If attackers spam online logins, enforce pre-Argon2id/scrypt admission control, memory/CPU budgets, MFA, and credential-stuffing defenses. Auditing warns you, yet does not throttle requests in real time.
 
-## 21. Audit availability: khi pipeline log bị lỗi thì làm gì?
+## 21. Audit Availability: What When the Log Pipeline Fails?
 
-Một hệ thống bảo mật có thể gặp các lỗi: audit collector hết dung lượng, broker không nhận message, log sink không phản hồi, outbox backlog hoặc DB logging bị tắt sau một lần cấu hình sai. Không có một chiến lược fail mode giống nhau cho mọi đường truy cập.
+Security systems face real failures: full audit collectors, rejecting brokers, unresponsive log sinks, outbox backlogs, or misconfigured DB logging. Not every access path warrants the same fail mode.
 
-| Đường nghiệp vụ | Cân nhắc khi audit unavailable |
+| Business Path | Considerations When Auditing Is Unavailable |
 | --- | --- |
-| **Đăng nhập thông thường** | Có thể dùng bounded local buffering/transport retry theo policy, nhưng phải alert loss/gap; không được bỏ password/MFA |
-| **Đọc verifier hàng loạt cho migration** | Thường nên **chặn hoặc hoãn** khi không chứng minh được approval và audit bắt buộc |
-| **Truy cập DBA break-glass** | Cần kênh phê duyệt, audit độc lập và chế độ ghi nhận khẩn cấp; fail mode theo quy trình đã phê duyệt |
-| **Đổi/reset password** | Cần commit credential + outbox metadata nguyên tử; không báo thành công khi DB transaction thất bại |
-| **Thu hồi credential nghi bị chiếm** | Không nên giữ verifier bị lộ hoạt động chỉ vì sink log tạm lỗi; ưu tiên hạn chế rủi ro, bảo toàn event theo cơ chế đã thiết kế |
-| **Export/backup chứa verifier** | Thường cần yêu cầu audit và approval nghiêm ngặt; không tiếp tục không kiểm soát |
+| **Routine logins** | Bounded local buffering/transport retries may apply per policy, with gap/loss alerts; never drop password/MFA checks |
+| **Bulk verifier reads for migration** | Usually **block or defer** if mandatory approvals and auditing cannot be proven |
+| **DBA break-glass access** | Requires approval channel, independent auditing, and emergency recording; fail mode per approved procedure |
+| **Password change/reset** | Atomic credential + outbox metadata commit; never report success if DB transaction fails |
+| **Revoking suspected compromised credentials** | Never keep exposed verifiers active merely due to sink hiccups; prioritize containment while preserving events per design |
+| **Verifier-bearing exports/backups** | Usually require strict auditing and approvals; never proceed unchecked |
 
-### Mất log không được bị che đi
+### Never Mask Lost Logs
 
-Một số lựa chọn quản trị:
+Governance measures:
 
-1. Phân loại event **must-record** (thay quyền, xuất credential, break-glass, thay verifier, thay audit config) và event có thể aggregate/giới hạn theo policy.
-2. Có **bounded retry/backpressure**, không tích lũy vô hạn request/secret trong RAM hoặc queue.
-3. Ghi trạng thái pipeline `healthy/degraded/unavailable` và cảnh báo độc lập cho security team.
-4. Đối soát số sự kiện ở source/outbox với sink, kiểm tra sequence/gap và thời gian publish.
-5. Với quyền đặc biệt, yêu cầu **nhận audit acknowledgment** hoặc tạm từ chối nếu policy quy định, thay vì chỉ fire-and-forget.
-6. Định nghĩa đường ứng phó khi mất một khoảng log: bảo toàn DB/control-plane evidence, hạn chế tài khoản liên quan và đánh giá quy mô mất chứng cứ.
+1. Classify **must-record** events (privilege changes, credential exports, break-glass, verifier edits, audit config edits) separately from events aggregatable per policy.
+2. Enforce **bounded retries/backpressure** instead of piling infinite requests/secrets in RAM or queues.
+3. Emit independent pipeline `healthy/degraded/unavailable` status alerts to security teams.
+4. Reconcile source/outbox counts against sinks, checking sequence gaps and publish delays.
+5. For privileged operations, require **audit ingestion acknowledgment** or temporarily deny per policy rather than fire-and-forget.
+6. Define playbooks for log gaps: preserve DB/control-plane evidence, restrict impacted accounts, and assess evidence loss.
 
-**Không tạo `audit_event` chứa plaintext password chỉ để “đảm bảo không mất thông tin”.** Quy tắc giảm dữ liệu nhạy cảm vẫn áp dụng trong lúc sự cố.
+**Never embed plaintext passwords in `audit_event` just to "avoid losing information."** Data minimization still applies during outages.
 
-## 22. Hệ thống phân tán: correlation, clock skew và thứ tự sự kiện
+## 22. Distributed Systems: Correlation, Clock Skew, and Event Ordering
 
-Một thao tác đổi password có thể trải qua gateway, auth service, password KDF worker, DB primary, outbox publisher, Redis invalidation worker và session service. Log ở các thành phần có **đồng hồ khác nhau** và có thể đến sink **không đúng thứ tự phát sinh**.
+A password change touches gateways, auth services, KDF workers, DB primaries, outbox publishers, Redis invalidation workers, and session services. Component logs have **skewed clocks** and can reach sinks **out of chronological order**.
 
 ```mermaid
 flowchart LR
@@ -799,115 +799,115 @@ flowchart LR
     C --> F[Cache invalidation / session epoch]
     F --> E
     B --> E
-    E --> G[Investigation theo event_id, version, request_id]
+    E --> G[Investigation by event_id, version, request_id]
 ```
 
-Một số nguyên tắc:
+Key principles:
 
-- `occurred_at` giúp quan sát, `received_at` hỗ trợ đo log lag; **không coi timestamp tự nó là thứ tự tuyệt đối** khi clock skew.
-- `credential_version` tăng đơn điệu và DB transaction commit có thể chứng minh thứ tự thay đổi trên **một credential**, tốt hơn dựa vào timestamp mili giây.
-- `event_id` dùng dedup vì outbox publisher có thể gửi lại event sau timeout; có thể có **at-least-once delivery**, không mặc định exactly-once toàn hệ thống.
-- `request_id` liên kết API và DB session theo tracing; có thể thiếu với DBA query trực tiếp hoặc backup job.
-- Khi cache invalidation đến trễ, **session/token epoch phải vẫn có cơ chế freshness phù hợp**; log “đã publish invalidate” không chứng minh mọi node đã bỏ cache.
-- Khi incident response lấy audit từ nhiều nguồn, cần ghi **mức tin cậy** của từng sự kiện: DB committed, statement attempted, app claim, cloud action.
+- `occurred_at` aids timelines and `received_at` measures log lag; **never rely on timestamps alone for strict ordering** under clock skew.
+- Monotonic `credential_version` and DB commits prove change order for **one credential** far more reliably than millisecond clocks.
+- `event_id` supports deduplication when outbox publishers retry after timeouts; expect **at-least-once delivery**, never assuming global exactly-once.
+- `request_id` correlates APIs and DB sessions in tracing, yet may be missing on direct DBA queries or backup jobs.
+- When cache invalidations arrive late, **session/token epochs must maintain freshness**; logging "published invalidation" does not prove all nodes dropped caches.
+- When incident response combines multi-source logs, record **confidence levels** per event: DB committed, statement attempted, app claim, cloud action.
 
-### Ví dụ: sự kiện đến không đúng thứ tự
+### Example: Out-of-Order Event Arrival
 
 ```text
 Credential version=20: PASSWORD_RESET_COMMITTED
-Credential version=21: CREDENTIAL_REHASHED / UPDATE khác
+Credential version=21: CREDENTIAL_REHASHED / other UPDATE
 
-Do mạng:
-  sink nhận event v21 trước, rồi event v20 sau.
+Due to network delays:
+  sink receives v21 event first, then v20 event later.
 
 Investigation:
-  KHÔNG kết luận v20 xảy ra sau v21 chỉ từ thứ tự sink insert.
-  Dùng DB version + commit evidence và occurred/received timestamps.
+  DO NOT conclude v20 happened after v21 solely from sink insertion order.
+  Use DB version + commit evidence and occurred/received timestamps.
 ```
 
-**Đừng dùng event audit để “undo” password verifier** khi sự kiện đến chậm. Audit là bằng chứng; source of truth cho credential vẫn là DB authority và transaction, không phải message cuối cùng tới dashboard.
+**Never use delayed audit events to "undo" password verifiers.** Audits are evidence; credential truth stays with the DB authority and transactions, not the last message hitting a dashboard.
 
-## 23. Runbook khi phát hiện đọc bảng xác thực bất thường
+## 23. Runbook for Anomalous Authentication Table Reads
 
-Khi phát hiện một DB principal đọc/verifier hàng loạt, cần vừa ngăn tiếp diễn vừa giữ chứng cứ.
+When detecting a DB principal bulk-reading verifiers, stop ongoing leaks while preserving evidence.
 
-### Giai đoạn 1 — Xác nhận và giới hạn truy cập
+### Phase 1 — Confirm and Restrict Access
 
-1. Xác định **DB principal, workload identity, thời điểm, nơi kết nối và phạm vi SQL** từ nguồn log đáng tin.
-2. Kiểm tra **role membership/GRANT**, sự kiện elevation, ticket approval, thay đổi deployment và đường backup/CDC liên quan.
-3. Nếu nghi đang bị khai thác, áp dụng quy trình **containment**: thu hồi/rotate service credential, hạn chế network/role, dừng export/connector theo chính sách incident response.
-4. **Không xóa log, bảng audit hoặc crash dump** trước khi giữ chứng cứ cần thiết. Không đưa verifier vào ticket điều tra mở rộng.
-5. Đối chiếu với IAM/control-plane logs để kiểm tra snapshot hoặc direct object-store access mà DB SELECT audit không thấy.
+1. Identify **DB principal, workload identity, timestamps, connection origins, and SQL scope** from trusted logs.
+2. Inspect **role memberships/`GRANT`s**, elevation events, approval tickets, deployments, and related backup/CDC paths.
+3. If active abuse is suspected, execute **containment**: revoke/rotate service credentials, restrict networks/roles, pause exports/connectors per incident response policy.
+4. **Do not delete logs, audit tables, or crash dumps** before preserving needed evidence. Never paste verifiers into broad incident tickets.
+5. Cross-check IAM/control-plane logs for snapshots or direct object-store downloads invisible to DB `SELECT` audits.
 
-### Giai đoạn 2 — Đánh giá phạm vi và nguy cơ offline cracking
+### Phase 2 — Assess Scope and Offline Cracking Risk
 
-1. Phân biệt attacker **chỉ thấy tên cột/SQL statement** hay thực sự **có bản sao password verifier**.
-2. Xác định thuật toán và cost theo metadata aggregate: Argon2id `m,t,p`, scrypt `N,r,p`, bcrypt cost, PBKDF2 PRF/iterations — **không cần công bố từng PHC trong incident channel**.
-3. Ước lượng nhóm tài khoản ảnh hưởng và thời điểm hash được đọc, gồm tài khoản đặc quyền.
-4. Xem xét liệu mật khẩu yếu hoặc đã lộ trong blocklist có khả năng bị đoán; đánh giá bảo vệ MFA và recovery.
-5. Quyết định reset/step-up/revocation và thông báo dựa trên đánh giá rủi ro, nghĩa vụ áp dụng và bằng chứng, không chỉ từ việc salt lộ.
+1. Distinguish whether attackers **saw only column names/SQL statements** or actually **copied password verifiers**.
+2. Identify algorithms and costs from aggregate metadata: Argon2id `m,t,p`, scrypt `N,r,p`, bcrypt cost, PBKDF2 PRF/iterations—**never posting raw PHC strings in incident channels**.
+3. Estimate affected account populations and read timestamps, including privileged accounts.
+4. Evaluate whether weak or blocklisted passwords are exposed; inspect MFA and recovery protections.
+5. Decide on resets/step-up/revocations and notifications based on risk, obligations, and evidence—not merely salt exposure.
 
-**Một bản sao DB verifier là nguy cơ dò đoán ngoại tuyến:** kẻ tấn công không cần thử API trực tiếp. Rate limiting và CAPTCHA không làm bản sao đó biến mất; việc sử dụng KDF tốt, salt riêng, work factor hợp lý, MFA và password khác sau compromise mới là những lớp liên quan.
+**A copied verifier DB poses an offline guessing threat:** attackers bypass live APIs entirely. Rate limits and CAPTCHAs cannot reach stolen copies; strong KDFs, per-hash salts, appropriate work factors, MFA, and post-compromise password changes are the relevant defenses.
 
-### Giai đoạn 3 — Phục hồi và cải tiến
+### Phase 3 — Recover and Harden
 
-1. Vá đường truy cập không hợp lệ, giảm quyền role, sửa query/export, rotate secret service hoặc pepper theo quy trình riêng nếu bị ảnh hưởng.
-2. Kiểm chứng backup/replica/CDC/cache không còn đường sao chép verifier vượt phạm vi.
-3. Giám sát truy cập bất thường sau containment; đối soát audit pipeline để không có gap không giải thích được.
-4. Nếu yêu cầu đổi mật khẩu, dùng quy trình **reset đủ bằng chứng**, không gửi plaintext password mới qua email và không tự tắt MFA.
-5. Phân biệt **storage rehash** với **đổi password thực**; rehash cùng password bị lộ không chấm dứt compromise.
-6. Cập nhật review quyền, retention, alert thresholds, test concurrency và runbook, sau đó kiểm tra lại bằng tình huống mô phỏng.
+1. Close unauthorized paths, narrow role grants, fix queries/exports, and rotate service secrets or pepper separately if impacted.
+2. Verify backups, replicas, CDC, and caches retain no out-of-scope verifier copy paths.
+3. Monitor post-containment access; reconcile the audit pipeline for unexplained gaps.
+4. Where password changes are required, enforce **verified reset flows**—never emailing new plaintext passwords or auto-disabling MFA.
+5. Distinguish **storage rehashes** from **real password changes**; rehashing an exposed password does not end a compromise.
+6. Update permission reviews, retention, alert thresholds, concurrency tests, and runbooks, then validate via tabletop/simulation drills.
 
-## 24. Kiểm thử kỹ thuật: coverage, integrity và privacy
+## 24. Technical Testing: Coverage, Integrity, and Privacy
 
-Các test nên dùng dữ liệu tổng hợp, môi trường có pgAudit/feature thực sự bật nếu kiểm tra DB-native auditing. **Không chạy thử bằng cách xuất password verifier của production**.
+Tests should use synthetic data in environments with pgAudit/auditing features genuinely enabled when verifying DB-native logs. **Never test by exporting production password verifiers.**
 
-### Bộ kiểm thử gồm 40 tình huống
+### 40-Scenario Test Suite
 
 ```text
-01. Login hợp lệ đọc credential -> app audit đúng account/purpose.
-02. Login sai password -> không ghi plaintext candidate, có mã lỗi.
-03. Account không tồn tại -> API không lộ thông tin qua message/status.
-04. Reader role SELECT đúng bảng/cột được cấp -> DB audit quan sát.
-05. Reporting role SELECT password_verifier -> permission DENIED.
-06. Helpdesk role không được SELECT hash -> bị từ chối.
-07. Direct DBA SELECT không qua API -> DB-native audit ghi nhận.
-08. Trigger UPDATE không ghi SELECT -> coverage test xác nhận.
-09. UPDATE verifier -> trigger ghi metadata, KHÔNG ghi PHC cũ/mới.
-10. DELETE credential -> audit metadata trước/sau theo chính sách.
-11. INSERT credential -> app/outbox hoặc trigger INSERT riêng có event.
-12. DML transaction ROLLBACK -> trigger audit cùng transaction rollback.
-13. UPDATE bị từ chối -> DB/app attempt audit độc lập vẫn ghi được.
-14. SQL bind chứa verifier mới -> DB logging không ghi full parameter.
-15. SQL literal chứa password -> scanner/redaction hoặc coding policy chặn.
-16. Grant SELECT cho role mới -> DB role audit + alert.
-17. Revoke/grant role membership -> audit thay quyền và phê duyệt.
-18. DBA tắt/cắt scope audit -> alert cấu hình từ nguồn độc lập.
-19. App có nhiều end user dùng chung DB role -> correlation đúng giới hạn.
-20. Spoof application_name/request_id -> không xem là identity authority.
-21. Bulk SELECT một statement -> cảnh báo theo scope/query pattern.
-22. Backup snapshot mới -> cloud control-plane event được liên kết.
-23. Restore production backup vào staging -> approval/ACL/audit có hiệu lực.
-24. Read replica SELECT trực tiếp -> phạm vi DB audit bao phủ replica.
-25. CDC connector mới chứa credential -> alert và kiểm soát sink.
-26. Redis verifier cache bị snapshot -> protection/retention được review.
-27. Auth outbox commit -> event phát tới sink với event_id.
-28. Outbox publisher gửi duplicate -> sink dedup/idempotent.
-29. Event v12 đến sau v13 -> điều tra không đảo thứ tự credential change.
-30. Outbox backlog/loss -> alert và đối soát số sự kiện.
-31. Trigger log PHC bằng bug -> kiểm thử privacy thất bại, không deploy.
-32. Lazy rehash thành công -> event REHASH, không phải CHANGE.
-33. Rehash CAS 0 rows -> không báo thay password thành công.
-34. Change/reset concurrent -> CAS không ghi đè verifier mới.
-35. MFA bind/remove -> audit riêng, không log TOTP secret.
-36. Pepper/HSM audit -> chỉ metadata access, không log key.
-37. Audit sink unavailable -> policy fail mode và alert đúng.
-38. DB superuser sửa audit table -> sink độc lập/đối soát có khả năng phát hiện.
-39. Audit retention expiry -> xóa theo policy, không phá legal hold.
-40. Incident drill -> xác định actor/scope/nguồn và phản ứng không lộ hash.
+01. Valid login reads credential -> app audit records right account/purpose.
+02. Wrong password login -> no plaintext candidate logged, safe error code.
+03. Non-existent account -> API leaks nothing via message/status.
+04. Reader role SELECTs granted table/columns -> DB audit observes it.
+05. Reporting role SELECTs password_verifier -> permission DENIED.
+06. Helpdesk role blocked from SELECTing hashes -> denied.
+07. Direct DBA SELECT bypassing API -> DB-native audit records it.
+08. UPDATE trigger does not log SELECT -> coverage test confirms.
+09. UPDATE verifier -> trigger logs metadata, NEVER old/new PHC.
+10. DELETE credential -> before/after metadata audited per policy.
+11. INSERT credential -> app/outbox or separate INSERT trigger logs event.
+12. DML transaction ROLLBACK -> trigger audit rolls back with transaction.
+13. Denied UPDATE -> independent DB/app attempt audit still captures it.
+14. SQL bind holds new verifier -> DB logging omits full parameter.
+15. SQL literal holds password -> scanner/redaction or coding policy blocks it.
+16. Grant SELECT to new role -> DB role audit + alert fires.
+17. Revoke/grant role membership -> privilege change and approval audited.
+18. DBA disables/narrows audit scope -> config alert from independent source.
+19. App shares DB role across end users -> correlation respects limits.
+20. Spoofed application_name/request_id -> never trusted as identity authority.
+21. Single-statement bulk SELECT -> alerts on scope/query pattern.
+22. New backup snapshot -> cloud control-plane event correlated.
+23. Production backup restored to staging -> approvals/ACLs/audits enforced.
+24. Direct read-replica SELECT -> DB audit coverage spans replicas.
+25. New CDC connector includes credentials -> alert and sink controls trigger.
+26. Redis verifier cache snapshotted -> protection/retention reviewed.
+27. Auth outbox commits -> event ships to sink with event_id.
+28. Outbox publisher sends duplicate -> sink deduplicates idempotently.
+29. Event v12 arrives after v13 -> investigation keeps true change order.
+30. Outbox backlog/loss -> alerts and reconciles event counts.
+31. Bug causes trigger to log PHC -> privacy test fails, blocks deploy.
+32. Lazy rehash succeeds -> emits REHASH, not CHANGE.
+33. Rehash CAS hits 0 rows -> never claims password changed.
+34. Concurrent change/reset -> CAS avoids overwriting newer verifier.
+35. MFA bind/remove -> audited separately without logging TOTP secrets.
+36. Pepper/HSM audit -> metadata access only, zero keys logged.
+37. Audit sink unavailable -> fail mode and alerts follow policy.
+38. DB superuser alters audit table -> independent sink/reconciliation detects it.
+39. Audit retention expiry -> purges per policy without breaking legal holds.
+40. Incident drill -> identifies actor/scope/source and responds leak-free.
 ```
 
-### Unit test minh họa: audit payload không chứa bí mật
+### Illustrative Unit Test: Audit Payloads Contain Zero Secrets
 
 ```python
 from dataclasses import asdict
@@ -959,167 +959,167 @@ def test_audit_does_not_include_verifier_bytes():
     assert fake_verifier not in event_text
 ```
 
-**Giới hạn test trên:** assert theo tên field **không chứng minh mọi hệ thống log an toàn**. Một logger có thể ghi cả request body, SQL bind values hoặc exception ngoài cấu trúc event. Cần integration test thực tế với HTTP tracing, DB server logs, message broker, crash/error reporting và sink/backup. Test nên kiểm tra rằng *ngay cả khi request thất bại*, không xuất hiện plaintext hoặc toàn bộ verifier.
+**Limitations of the unit test:** asserting field names **does not prove every logging layer is safe**. A logger elsewhere can dump whole request bodies, SQL bind values, or raw exceptions. Run real integration tests covering HTTP tracing, DB server logs, message brokers, crash/error reporters, and sinks/backups—verifying that *even on failed requests*, zero plaintext or full verifiers leak.
 
-## 25. Tình huống thực tế
+## 25. Real-World Scenarios
 
-### Tình huống A — Chỉ có log đăng nhập, không có DB SELECT audit
+### Scenario A — Only Login Logs, No DB `SELECT` Auditing
 
-Ứng dụng ghi mọi login thành công và thất bại nhưng developer có quyền `SELECT` trực tiếp trên `auth.password_credentials` qua SQL console.
+An app logs every login success and failure, yet developers hold direct `SELECT` access on `auth.password_credentials` via SQL consoles.
 
-**Phân tích:** application audit không nhìn thấy SQL ngoài ứng dụng. Cần giảm quyền trực tiếp, dùng DB-native audit và control-plane logs; người có quyền được cấp tạm phải có approval.
+**Analysis:** application audits miss out-of-band SQL. Revoke standing direct access, add DB-native auditing and control-plane logs, and require approvals for temporary grants.
 
-### Tình huống B — Trigger chép `OLD.password_verifier` vào audit
+### Scenario B — Trigger Copies `OLD.password_verifier` into Audits
 
-Mỗi lần user đổi password, trigger lưu lại toàn bộ verifier cũ và mới. Audit DB giữ dữ liệu 5 năm, nhiều nhóm có quyền xem.
+Whenever users change passwords, a trigger copies both old and new verifiers. Audit DBs retain data 5 years across multiple teams.
 
-**Phân tích:** đã tạo kho password hashes lịch sử có giá trị cho dò đoán offline. Thay bằng metadata `verifier_changed`, `credential_version` và loại sự kiện; xử lý bản sao hash đã tồn tại theo quy trình dọn dữ liệu nhạy cảm và retention.
+**Analysis:** builds a historical password-hash archive ripe for offline guessing. Replace with `verifier_changed` metadata, `credential_version`, and event types; sanitize and expire existing hash copies per policy.
 
-### Tình huống C — pgAudit có log SQL nhưng không biết user cuối
+### Scenario C — pgAudit Logs SQL Yet Misses End Users
 
-DB log cho biết role `auth_runtime` đọc credential lúc 10:00, nhưng không thể xác định user 123 hay 456 đã khởi tạo request.
+DB logs show `auth_runtime` read credentials at 10:00, unable to tell whether user 123 or 456 initiated the request.
 
-**Phân tích:** pool account là DB principal chung. Cần application audit có identity/purpose và trace correlation; không tự coi `application_name` hoặc parameter do client đặt là bằng chứng người dùng cuối.
+**Analysis:** pooled accounts share one DB principal. Pair with application audits holding identity/purpose and trace correlation; never treat client-supplied `application_name` or parameters as end-user proof.
 
-### Tình huống D — Bật toàn bộ SQL parameter logging để audit
+### Scenario D — Enabling Full SQL Parameter Logging to Audit
 
-Tổ chức bật log mọi bind parameter, vô tình ghi password reset token và full Argon2id PHC vào log collector.
+An organization logs every bind parameter, inadvertently recording password reset tokens and full Argon2id PHC strings in the log collector.
 
-**Phân tích:** audit pipeline trở thành đường rò rỉ. Áp parameter redaction/logging scope theo đúng driver/DB version, cấm password literal trong SQL và kiểm thử log thực tế với dữ liệu giả trước rollout.
+**Analysis:** the audit pipeline became a leak path. Enforce parameter redaction/logging scopes per exact driver/DB version, forbid password literals in SQL, and test real logs with synthetic data pre-rollout.
 
-### Tình huống E — Một câu SELECT xuất hàng triệu verifier
+### Scenario E — One `SELECT` Exports Millions of Verifiers
 
-Một tài khoản reporting vốn chỉ dùng để tổng hợp KPI đột nhiên chạy một `SELECT password_verifier FROM auth.password_credentials` không giới hạn.
+A reporting account meant for KPI aggregation suddenly executes an unbounded `SELECT password_verifier FROM auth.password_credentials`.
 
-**Phân tích:** số statement là 1 nhưng phạm vi rủi ro rất lớn. Cần least privilege, phát hiện bulk read dựa trên shape/scope và audit query trực tiếp; không đủ nếu chỉ đếm số lần login.
+**Analysis:** statement count is 1, yet blast radius is huge. Enforce least privilege, shape/scope-based bulk-read detection, and direct-query auditing; counting logins alone misses this completely.
 
-### Tình huống F — DBA tắt audit trước khi truy cập
+### Scenario F — DBA Disables Auditing Before Reading
 
-DBA có quyền tắt extension/logging và xóa bảng audit trong cùng hệ thống.
+A DBA holds permissions to disable audit extensions/logging and truncate audit tables in the same system.
 
-**Phân tích:** hệ thống thiếu separation of duties. Cần audit cấu hình/quyền ở control-plane và sink không thuộc cùng quyền quản trị, bảo vệ integrity/retention, theo dõi gap và kiểm soát break-glass.
+**Analysis:** lacks separation of duties. Audit config/privilege changes via the control plane and ship logs to an isolated sink with retention/integrity checks, gap monitoring, and break-glass governance.
 
-### Tình huống G — Backup rời cloud account nhưng DB SELECT log trống
+### Scenario G — Backup Leaves Cloud Account While DB `SELECT` Logs Are Empty
 
-Một snapshot DB được tạo và tải ra ngoài. Không có câu SELECT credential nào trong audit primary.
+A DB snapshot is created and downloaded externally. Zero credential `SELECT` statements appear in primary audits.
 
-**Phân tích:** snapshot là đường sao chép ngoài statement SQL, không phải pgAudit bị lỗi. Cần cloud control-plane, object storage access và backup/restore audit; kiểm tra nơi dữ liệu clone được khôi phục.
+**Analysis:** snapshots copy bytes outside SQL execution, not a pgAudit failure. Audit cloud control planes, object storage access, and backups/restores; trace where clones were restored.
 
-### Tình huống H — Rehash tạo cảnh báo đổi password hàng loạt
+### Scenario H — Rehashing Triggers Mass Password-Change Alerts
 
-Sau khi tăng Argon2id memory cost, hàng trăm nghìn user có lazy rehash. Dashboard thấy event `PASSWORD_CHANGED` và gửi hàng loạt email cảnh báo.
+After raising Argon2id memory cost, hundreds of thousands of users trigger lazy rehashes. Dashboards see `PASSWORD_CHANGED` and fire mass alert emails.
 
-**Phân tích:** nhầm storage upgrade với password change. Event đúng phải là `CREDENTIAL_REHASHED`, metadata phiên bản/algorithm, không tự đổi `password_changed_at` hay xóa cờ compromise.
+**Analysis:** confuses storage upgrades with password changes. Emit `CREDENTIAL_REHASHED` with version/algorithm metadata, leaving `password_changed_at` and compromise flags intact.
 
-### Tình huống I — App audit nói “password đã đổi”, transaction rollback
+### Scenario I — App Audit Logs "Password Changed" Before Transaction Rolls Back
 
-Ứng dụng ghi event thành công trước khi CAS update credential. DB báo conflict; password cũ vẫn còn, nhưng audit hiển thị đã đổi.
+The app emits success before the CAS credential update. DB reports a conflict; the old password remains, yet audits claim it changed.
 
-**Phân tích:** cần phân biệt attempted và committed; commit thành công rồi publish từ outbox, không tự coi pre-commit log là bằng chứng DB state.
+**Analysis:** distinguish attempted from committed; publish from an outbox post-commit, never treating pre-commit logs as DB state proof.
 
-### Tình huống J — Nhập sai password bị ghi như đọc dữ liệu nhạy cảm thành công
+### Scenario J — Wrong Password Logged as Sensitive Read Success
 
-Trong login, ứng dụng đọc verifier, chạy Argon2id và nhận mismatch. Audit ghi `PASSWORD_LOGIN_SUCCESS` chỉ vì câu SELECT có row.
+During login, the app reads a verifier, runs Argon2id, and gets a mismatch. Logs emit `PASSWORD_LOGIN_SUCCESS` solely because `SELECT` returned a row.
 
-**Phân tích:** đọc được một verifier ≠ xác minh password thành công ≠ hoàn tất MFA. Event taxonomy phải tách `CREDENTIAL_READ`, `PASSWORD_VERIFY_MATCH/MISMATCH` và `AUTH_SESSION_ISSUED`.
+**Analysis:** reading a verifier ≠ matching a password ≠ completing MFA. Event taxonomies must separate `CREDENTIAL_READ`, `PASSWORD_VERIFY_MATCH/MISMATCH`, and `AUTH_SESSION_ISSUED`.
 
-### Tình huống K — Audit sink lỗi nên mở quyền admin tạm
+### Scenario K — Audit Sink Fails, So Admin Access Opens Temporarily
 
-Khi log sink không phản hồi, một tool nội bộ tự bỏ bước approval và audit để DBA “không bị gián đoạn”.
+When the log sink stops responding, an internal tool skips approval and auditing so DBAs "are not blocked."
 
-**Phân tích:** chính sách fail-open làm mất kiểm soát đúng lúc khó điều tra. Với truy cập đặc quyền, nên có kênh khẩn cấp được phê duyệt, audit độc lập và hạn mức; không mặc định bỏ cơ chế kiểm chứng quyền.
+**Analysis:** failing open destroys visibility exactly when forensics matter most. For privileged access, provide approved emergency channels, independent logging, and bounded limits rather than dropping authorization checks.
 
-### Tình huống L — Sự kiện đến sai thứ tự giữa các region
+### Scenario L — Cross-Region Events Arrive Out of Order
 
-Event `PASSWORD_RESET_COMMITTED` (v8) tới audit sink sau event `CREDENTIAL_REHASHED` (v9) vì network lag. Dashboard kết luận reset xảy ra sau rehash.
+`PASSWORD_RESET_COMMITTED` (v8) hits the audit sink after `CREDENTIAL_REHASHED` (v9) due to network lag. Dashboards assume the reset happened after the rehash.
 
-**Phân tích:** thứ tự nhận event không phải thứ tự commit. Dùng credential version, DB evidence và trường `occurred_at/received_at` để điều tra; không dùng event chậm để ghi đè state hiện tại.
+**Analysis:** ingestion order is not commit order. Use credential versions, DB evidence, and `occurred_at/received_at` timestamps; never let late events overwrite current state.
 
-### Tình huống M — Nhân viên hỗ trợ được đọc password verifier
+### Scenario M — Support Staff Allowed to Read Password Verifiers
 
-Một chức năng hỗ trợ “kiểm tra password” trả về cả PHC hash cho helpdesk. Nhân viên không hề cần dữ liệu đó để xác minh account.
+A support "password check" screen returns full PHC hashes to helpdesk staff, who never need hashes to verify accounts.
 
-**Phân tích:** vi phạm nguyên tắc least privilege. Thay bằng workflow recovery/identity proofing không để support xem verifier, loại bỏ trường nhạy cảm khỏi API và kiểm tra các client/log đã lưu.
+**Analysis:** violates least privilege. Replace with recovery/identity-proofing workflows hiding verifiers, strip sensitive fields from APIs, and purge stored client/log copies.
 
-## 26. Các sai lầm phổ biến và cách khắc phục
+## 26. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ audit login của ứng dụng | Bỏ qua SQL console, backup, CDC | DB-native và control-plane audit |
-| Dùng row trigger để tuyên bố audit SELECT | Không ghi truy cập đọc | pgAudit/DB audit phù hợp và app read audit |
-| Ghi full PHC/hash vào bảng audit | Thêm kho verifier dễ bị đánh cắp | Chỉ ghi metadata/version/outcome |
-| Bật log mọi SQL parameter | Có thể lộ password, verifier, reset token | Bảo vệ/redact parameter logging |
-| Dùng DB role admin chung cho mọi service | Không có least privilege, khó quy trách nhiệm | Tách workload identity/role và quyền |
-| Tin client-provided `actor_id`/`purpose` | Có thể giả mạo audit attribution | Identity/purpose phải được server xác minh |
-| Dựa vào `application_name` như identity mạnh | Session parameter có thể bị tự đặt | Tương quan workload IAM/DB logs |
-| Không audit backup/snapshot | Bỏ qua đường sao chép toàn bộ DB | Control-plane/object storage access audit |
-| Chỉ đếm số SELECT | Một truy vấn bulk bị đánh giá thấp | Query shape/bytes/rows/baseline |
-| Giữ hash cũ mãi để forensic | Gia tăng dữ liệu crack offline | Dùng metadata và retention tối thiểu |
-| Cùng DB admin quản lý log và dữ liệu | Có thể xóa lịch sử | Sink tách quyền, retention/integrity |
-| Trigger log rollback như đã commit | Sai hiện trạng nếu không phân biệt | Event attempted vs committed |
-| Outbox thành công nhưng chưa publish đã báo log immutable | Tưởng có chứng cứ ngoài DB | Monitor backlog/ack và sink |
-| Event duplicate/out-of-order gây double action | Sai thống kê hoặc phục hồi sai | Event ID/dedup/versioning |
-| Rehash được ghi là password change | Sai audit, thông báo và policy | Event `CREDENTIAL_REHASHED` riêng |
-| Mật khẩu rõ lộ chỉ tăng work factor | Password vẫn bị biết | Thay password thật, MFA và session review |
-| Tắt audit vì hiệu năng | Mất detection và forensic | Tuning scope, storage/volume planning |
-| Audit pipeline lỗi thì bỏ auth kiểm tra | Fail-open nghiêm trọng | Degraded mode có kiểm soát, không bypass |
-| Không kiểm thử quyền restore | Clone production có thể bị đọc | ACL và audit cả bản sao |
-| Không kiểm tra truy cập vào audit log | Dữ liệu cá nhân bị khai thác | Phân quyền/retention/audit người xem |
+| Auditing only app logins | Misses SQL consoles, backups, CDC | Add DB-native and control-plane audits |
+| Claiming row triggers audit `SELECT` | Read accesses go unrecorded | Use pgAudit/DB audits plus app read audits |
+| Storing full PHC/hashes in audit tables | Creates secondary offline-cracking target | Store metadata/versions/outcomes only |
+| Logging all SQL parameters | Leaks passwords, verifiers, reset tokens | Guard/redact parameter logging |
+| Sharing one admin DB role across services | No least privilege, blurry attribution | Separate workload identities/roles and permissions |
+| Trusting client-supplied `actor_id`/`purpose` | Spoofable audit attribution | Server-verified identity/purpose only |
+| Relying on `application_name` as strong identity | Session parameters are client-settable | Correlate workload IAM and DB logs |
+| Not auditing backups/snapshots | Misses wholesale DB copying | Audit control-plane and object-store access |
+| Counting `SELECT` statements only | Underestimates bulk queries | Monitor query shape/bytes/rows/baselines |
+| Keeping old hashes forever "for forensics" | Expands offline cracking stock | Use metadata and minimal retention |
+| Same DB admin controls data and logs | Can erase evidence | Isolated-permission sink, retention/integrity |
+| Treating rolled-back trigger logs as committed | Misrepresents DB state | Separate attempted vs. committed events |
+| Claiming outbox inserts mean immutable logs | Prematurely assumes off-DB safety | Monitor backlogs/acks and sink delivery |
+| Duplicate/out-of-order events trigger double actions | Skewed metrics or broken state | Event IDs, deduplication, versioning |
+| Logging rehashes as password changes | False audits, alerts, and policy triggers | Dedicated `CREDENTIAL_REHASHED` event |
+| Only raising work factor after plaintext leak | Password remains known | Change real password, review MFA and sessions |
+| Disabling auditing for performance | Blind to breaches and forensics | Tune scope, storage/volume planning |
+| Bypassing auth checks when audit pipeline fails | Severe fail-open flaw | Controlled degraded mode, never bypass |
+| Neglecting restore permission tests | Cloned production becomes readable | Enforce ACLs and audits on copies too |
+| Leaving audit logs unguarded | Personal data abused for recon | Restrict/retain/audit log viewers |
 
-## 27. Bảng kiểm trước production
+## 27. Pre-Production Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Đã inventory bảng, cột và bản sao credential chưa? | Có DB/replica/backup/CDC/cache/secret scope |
-| Có phân biệt password verifier với plaintext password không? | Không log plaintext và không coi PHC vô hại |
-| Có tách app audit và DB-native SELECT audit không? | Không dựa vào trigger cho SELECT |
-| Có kiểm soát DB roles và quyền SQL trực tiếp không? | Least privilege, no runtime superuser |
-| Có quản lý truy cập DBA/break-glass không? | Approval, TTL, audit độc lập |
-| Có phân quyền theo tenant/role/cột khi phù hợp không? | Không để reporting đọc verifier |
-| Có audit GRANT/REVOKE/DDL/config audit không? | Thay quyền/tắt audit gây alert |
-| Có audit backup/snapshot/download/restore không? | Control-plane access có dấu vết |
-| Có audit replication/CDC sink không? | Không copy PHC sang nơi không được phép |
-| Có tránh log PHC/hash/pepper/token trong SQL/app/tracing không? | Test end-to-end redaction đạt |
-| Có log actor/purpose/outcome đáng tin không? | Context từ authentication/workload identity |
-| Có phân biệt FOUND với password MATCH và MFA success không? | Event taxonomy rõ ràng |
-| Có phân biệt attempted, denied, rolled back, committed không? | Dashboard không báo sai DB state |
-| Có outbox metadata trong transaction thay credential không? | CAS + event nhất quán |
-| Có dedup, ordering và monitor outbox lag không? | Không coi message delay là log đã mất |
-| Có dùng CAS/version cho lazy rehash không? | Không ghi đè reset/change mới |
-| Có sink audit với quyền tách biệt không? | DBA không tự xóa toàn bộ chứng cứ |
-| Có retention/WORM/integrity theo threat model không? | Chống sửa đổi và tuân thủ policy |
-| Có privacy/access control cho audit viewer không? | Pseudonymization, need-to-know |
-| Có cảnh báo bulk read/privilege change/audit disable không? | Runbook và responder rõ |
-| Có tài liệu fail mode khi sink/DB lỗi không? | Không fail-open hoặc bỏ MFA |
-| Có kiểm thử đường clone/backup/replica không? | Coverage ngoài primary query log |
-| Có diễn tập sự cố lộ verifier không? | Phân biệt offline cracking với online abuse |
-| Có test concurrency, rollback và log gap không? | Phân biệt attempted với committed |
+| Inventoried credential tables, columns, and copies? | Covers DB/replicas/backups/CDC/caches/secrets |
+| Distinguished password verifiers from plaintext? | Zero plaintext logs; PHC never treated as harmless |
+| Separated app audits from DB-native `SELECT` audits? | Never relies on triggers for `SELECT` |
+| Controlled DB roles and direct SQL access? | Least privilege, zero runtime superusers |
+| Governed DBA/break-glass access? | Approvals, TTLs, independent auditing |
+| Scoped access by tenant/role/column where fitting? | Reporting cannot read verifiers |
+| Audited `GRANT/REVOKE/DDL/audit` config edits? | Permission/audit tampering triggers alerts |
+| Audited backups/snapshots/downloads/restores? | Control-plane access leaves trails |
+| Audited replication/CDC sinks? | No unauthorized PHC copies downstream |
+| Prevented PHC/hash/pepper/token leaks in SQL/app/tracing? | End-to-end redaction tests pass |
+| Logged trustworthy actor/purpose/outcome context? | Sourced from verified auth/workload identity |
+| Separated `FOUND` from password `MATCH` and MFA success? | Explicit event taxonomy |
+| Separated attempted, denied, rolled back, committed? | Dashboards accurately reflect DB state |
+| Used metadata outbox inside credential-change transactions? | Consistent CAS + events |
+| Handled dedup, ordering, and outbox lag alerts? | Delayed messages never misread as lost |
+| Used CAS/versions for lazy rehashes? | Concurrent resets/changes never overwritten |
+| Isolated audit sink permissions from DB admins? | DBAs cannot wipe full trail |
+| Enforced retention/WORM/integrity per threat model? | Tamper-resistant and policy-compliant |
+| Restricted viewer privacy/access on audit logs? | Pseudonymization and need-to-know |
+| Configured alerts on bulk reads, privilege shifts, audit disables? | Clear runbooks and responders |
+| Documented fail modes when sinks/DB fail? | Never fails open or drops MFA |
+| Tested clone/backup/replica access paths? | Coverage beyond primary query logs |
+| Rehearsed verifier-exposure incidents? | Distinguishes offline cracking from online abuse |
+| Tested concurrency, rollbacks, and log gaps? | Separates attempted from committed |
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **Audit truy cập bảng xác thực không chỉ là log đăng nhập.** Cần kết hợp application audit, DB-native audit và control-plane audit để quan sát cả SQL trực tiếp, thay đổi verifier, quyền truy cập, backup và CDC.
-- **Password verifier là dữ liệu nhạy cảm**: Argon2id, bcrypt, scrypt, PBKDF2 với salt/work factor đúng làm tăng chi phí dò đoán nhưng không ngăn sao chép hash. **Không lưu full hash trong audit log**.
-- **Trigger DML không audit SELECT.** Trigger UPDATE/DELETE chỉ nên ghi metadata/version, còn đọc trực tiếp cần DB-native auditing và tương quan với context ứng dụng; công cụ statement audit không tự biết danh sách row được trả về.
-- **Tối thiểu quyền trước, audit sau.** Tách DB role, workload identity, quyền DBA/backup và tenant; kiểm soát cả reporting, view, replica, export và secret manager.
-- **Audit event phải chính xác về ngữ nghĩa**: credential read ≠ password MATCH ≠ MFA hoàn tất ≠ cấp session; lazy rehash ≠ user đổi password; attempted ≠ committed.
-- **Bảo vệ chứng cứ khỏi người có quyền trên nguồn dữ liệu** bằng sink có quyền tách biệt, retention/integrity, outbox reconciliation và alert khi logging thay đổi; không phóng đại bảo đảm của hash chain hoặc pub/sub.
-- **Outbox trong transaction hỗ trợ bằng chứng thay đổi đã commit**, nhưng sự kiện thất bại/được từ chối cần nguồn độc lập; pipeline bất đồng bộ có thể trễ hoặc duplicate.
-- **Khi nghi lộ verifier**, điều tra phạm vi, algorithm/cost, backup/CDC, quyền và audit gap; đánh giá password reset, MFA/session thu hồi theo bằng chứng. Rehash password đã lộ không làm nó bí mật trở lại.
+- **Auditing authentication table access goes beyond login logs.** Combine application audits, DB-native audits, and control-plane audits to observe direct SQL, verifier mutations, permission changes, backups, and CDC.
+- **Password verifiers are sensitive data**: proper Argon2id, bcrypt, scrypt, and PBKDF2 with salts/work factors raise guessing costs yet cannot stop hash copying. **Never store full hashes in audit logs.**
+- **DML triggers do not audit `SELECT`.** UPDATE/DELETE triggers should record metadata/versions only, while direct reads need DB-native auditing correlated with app context; statement auditing alone does not enumerate returned rows.
+- **Minimize privileges first, audit second.** Separate DB roles, workload identities, DBA/backup privileges, and tenants; govern reporting, views, replicas, exports, and secret managers.
+- **Audit events must be semantically exact**: credential read ≠ password MATCH ≠ MFA completion ≠ session issuance; lazy rehash ≠ user password change; attempted ≠ committed.
+- **Protect evidence from source-data admins** via permission-isolated sinks, retention/integrity controls, outbox reconciliation, and alerts on logging changes—without overstating guarantees of hash chains or pub/sub.
+- **In-transaction outboxes prove committed changes**, while failed/denied attempts require independent sources; asynchronous pipelines can lag or duplicate.
+- **Upon suspected verifier exposure**, scope affected populations, algorithms/costs, backups/CDC, permissions, and audit gaps; evaluate password resets and MFA/session revocations per evidence. Rehashing an already-exposed password does not make it secret again.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế security events, dữ liệu không nên log, đồng bộ thời gian, bảo vệ integrity, monitoring.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): salt, pepper, Argon2id/scrypt/bcrypt/PBKDF2, work factor và rủi ro verifier bị lộ.
-- [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html): phân quyền DB, kết nối, bảo vệ database credentials và kiểm soát truy cập.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): password verification, MFA, account enumeration, reauthentication và bảo vệ login.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ pepper/keys và vòng đời bí mật.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifier, authentication lifecycle và quản lý authenticator.
-- [PostgreSQL — CREATE TRIGGER](https://www.postgresql.org/docs/current/sql-createtrigger.html): trigger DML và phạm vi sự kiện trong PostgreSQL.
-- [PostgreSQL — PL/pgSQL Trigger Functions](https://www.postgresql.org/docs/current/plpgsql-trigger.html): `NEW`, `OLD`, `TG_OP` và ngữ nghĩa trigger.
-- [PostgreSQL — Database Roles](https://www.postgresql.org/docs/current/user-manag.html): role, quyền và quản lý principal.
-- [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html): quyền truy cập schema/table/column và role.
-- [PostgreSQL — Function Security](https://www.postgresql.org/docs/current/sql-createfunction.html): `SECURITY DEFINER` và lưu ý bảo vệ function.
-- [pgAudit — PostgreSQL Audit Extension](https://github.com/pgaudit/pgaudit): session/object auditing, các nhóm statement và cấu hình.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction, snapshot, isolation và lưu ý concurrency.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id và tham số chi phí bộ nhớ/thời gian.
-- [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914): memory-hard scrypt, salt và tham số `N,r,p`.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): designing security events, data to exclude from logs, time sync, integrity protection, monitoring.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): salts, pepper, Argon2id/scrypt/bcrypt/PBKDF2, work factors, and exposed verifier risks.
+- [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html): DB permissions, connections, protecting DB credentials, and access controls.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): password verification, MFA, account enumeration, reauthentication, and login protection.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting pepper/keys and secret lifecycles.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifiers, authentication lifecycles, and authenticator management.
+- [PostgreSQL — CREATE TRIGGER](https://www.postgresql.org/docs/current/sql-createtrigger.html): DML triggers and event scopes in PostgreSQL.
+- [PostgreSQL — PL/pgSQL Trigger Functions](https://www.postgresql.org/docs/current/plpgsql-trigger.html): `NEW`, `OLD`, `TG_OP`, and trigger semantics.
+- [PostgreSQL — Database Roles](https://www.postgresql.org/docs/current/user-manag.html): roles, permissions, and principal management.
+- [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html): schema/table/column and role access grants.
+- [PostgreSQL — Function Security](https://www.postgresql.org/docs/current/sql-createfunction.html): `SECURITY DEFINER` and function hardening notes.
+- [pgAudit — PostgreSQL Audit Extension](https://github.com/pgaudit/pgaudit): session/object auditing, statement classes, and configuration.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transactions, snapshots, isolation, and concurrency considerations.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id and memory/time cost parameters.
+- [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914): memory-hard scrypt, salts, and `N,r,p` parameters.

@@ -1,38 +1,38 @@
-# PasswordEncoder integration — Tích hợp lưu mật khẩu trong luồng khôi phục tài khoản
+# PasswordEncoder Integration in Account Recovery Flows
 
-## 1. Đặt PasswordEncoder đúng chỗ trong account recovery
+## 1. Placing PasswordEncoder Correctly in Account Recovery
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, một người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mỗi tình huống đòi hỏi bằng chứng và phạm vi thao tác khác nhau. PasswordEncoder chỉ tham gia khi hệ thống thực sự cần lưu hoặc kiểm tra một mật khẩu.
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, a user may lose their password, MFA, passkey, or authentication device. Each scenario requires different proof and operation scope. PasswordEncoder participates only when the system actually needs to store or verify a password.
 
-Nó không xác minh quyền khôi phục tài khoản, không phát token dùng một lần, không quyết định ai được xóa MFA và không tự thu hồi session. Chẳng hạn, một recovery grant chỉ cho phép đăng ký lại thiết bị xác thực không mặc nhiên cho phép đặt mật khẩu mới.
+It does not verify account recovery eligibility, issue single-use tokens, decide who may remove MFA, or automatically revoke sessions. For example, a recovery grant that only permits re-registering an authentication device does not implicitly permit setting a new password.
 
-Bài học này tập trung vào việc nối ba thành phần:
+This lesson focuses on connecting three components:
 
-- Recovery service quyết định một chủ thể có được thay mật khẩu của tài khoản cụ thể hay không.
-- PasswordEncoder tạo biểu diễn mật khẩu phù hợp để lưu trữ và kiểm tra.
-- Kho credential và cơ chế đăng nhập cùng hiểu biểu diễn ấy, kể cả khi hệ thống đang chuyển đổi thuật toán.
+- The recovery service decides whether a subject is allowed to change the password of a specific account.
+- PasswordEncoder produces a password representation suitable for storage and verification.
+- The credential store and login mechanism both understand that representation, even while the system is migrating algorithms.
 
-Các ví dụ dùng Java 17 trở lên và API Spring Security Servlet dòng 6.5 làm mốc tham chiếu. Đây là lựa chọn để làm rõ API, không phải khẳng định phiên bản dependency của ứng dụng đang triển khai. Các lớp miền, repository và policy trong ví dụ là hợp đồng cần được ứng dụng hiện thực.
+The examples use Java 17+ and Spring Security Servlet APIs from the 6.5 release line as a reference baseline. This choice clarifies API usage, not an assertion about dependency versions in an active deployment. Domain classes, repositories, and policies in the examples are contracts for the application to implement.
 
-## 2. Phân biệt mật khẩu, hash và bằng chứng recovery
+## 2. Distinguish Passwords, Hashes, and Recovery Proof
 
-Một request hoàn tất khôi phục có thể mang cả recovery token và mật khẩu mới, nhưng hai giá trị có vai trò khác nhau:
+A recovery completion request may carry both a recovery token and a new password, but the two values play distinct roles:
 
-| Giá trị | Câu hỏi cần giải quyết | Cách xử lý ở ranh giới ứng dụng |
+| Value | Question to Resolve | Handling at the Application Boundary |
 |---|---|---|
-| Recovery token hoặc grant | Người gọi có quyền thực hiện thao tác nào, cho tài khoản nào? | Verifier, policy và trạng thái dùng một lần có thẩm quyền |
-| Mật khẩu mới dạng người dùng nhập | Giá trị này có đáp ứng policy đặt mật khẩu không? | Kiểm tra đầu vào rồi chuyển cho PasswordEncoder |
-| Mật khẩu đã encode | Đăng nhập bằng mật khẩu nào có thể được kiểm tra? | Lưu nguyên biểu diễn, chỉ dùng ở thành phần được cấp quyền |
-| Password credential version | Một thay đổi mới hơn có xảy ra không? | Kiểm tra cạnh tranh khi cập nhật và khi nâng cấp hash |
-| Authentication/session | Người dùng đang có quyền truy cập nào? | Cơ chế đăng nhập và kiểm soát session riêng |
+| Recovery token or grant | Which operation is the caller authorized to perform, and for which account? | Authoritative verifier, policy, and single-use state |
+| User-supplied new password | Does this value satisfy the password-setting policy? | Validate input, then pass to PasswordEncoder |
+| Encoded password | What password can be verified at login? | Store the representation intact; use only in authorized components |
+| Password credential version | Did a newer change occur? | Concurrency check during update and hash upgrade |
+| Authentication/session | What access privileges does the user currently hold? | Separate login mechanism and session controls |
 
-Không dùng PasswordEncoder thay cho toàn bộ kho recovery token. Một token ngẫu nhiên có entropy cao, mã OTP ngắn và mật khẩu do con người chọn có mô hình tấn công khác nhau; chi phí kiểm tra và cách chống đoán phải được thiết kế theo từng loại. Bài này không quy định thuật toán lưu token.
+Do not use PasswordEncoder in place of an entire recovery token store. A high-entropy random token, a short OTP code, and a human-chosen password have different threat models; verification cost and guessing protections must be designed per type. This lesson does not prescribe a token storage algorithm.
 
-Đối với mật khẩu, việc lưu biểu diễn một chiều giúp giảm hậu quả khi dữ liệu credential bị lộ. Tuy nhiên, cơ sở dữ liệu chứa hash vẫn là dữ liệu nhạy cảm: kẻ có bản sao có thể thử đoán ngoại tuyến. Vì vậy, không đưa hash vào DTO công khai, log nghiệp vụ hoặc email thông báo recovery.
+For passwords, storing a one-way representation limits the impact if credential data leaks. However, a database containing hashes remains sensitive data: anyone with a copy can attempt offline guessing. Therefore, never place hashes into public DTOs, business logs, or recovery notification emails.
 
-## 3. Ba phương thức cần hiểu chính xác
+## 3. Three Methods to Understand Precisely
 
-Theo hợp đồng [PasswordEncoder](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/password/PasswordEncoder.html), có ba thao tác đáng chú ý:
+According to the [PasswordEncoder](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/password/PasswordEncoder.html) contract, three operations merit attention:
 
 ~~~java
 String encode(CharSequence rawPassword);
@@ -42,74 +42,74 @@ boolean matches(CharSequence rawPassword, String encodedPassword);
 boolean upgradeEncoding(String encodedPassword);
 ~~~
 
-encode nhận mật khẩu chưa encode. matches nhận mật khẩu người dùng đưa ở đối số thứ nhất và biểu diễn đã lưu ở đối số thứ hai. upgradeEncoding cho biết biểu diễn có nên được nâng cấp theo encoder hiện tại hay không; phương thức này không tự ghi cơ sở dữ liệu.
+encode takes an unencoded password. matches takes the user-supplied password as the first argument and the stored representation as the second argument. upgradeEncoding indicates whether the representation should be upgraded under the current encoder; this method does not write to the database itself.
 
-### 3.1. Không so sánh bằng cách encode lại rồi dùng equals
+### 3.1. Do Not Compare by Re-Encoding and Calling equals
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~java
-// Sai: không dùng cách này để xác minh mật khẩu.
+// Wrong: do not verify passwords this way.
 boolean accepted = encoder.encode(candidate).equals(storedPassword);
 ~~~
 
-Một encoder sử dụng salt ngẫu nhiên có thể tạo nhiều biểu diễn khác nhau cho cùng một mật khẩu. Cách tích hợp đúng là:
+An encoder using random salts produces different representations for the same password. The proper integration is:
 
 ~~~java
 boolean accepted = encoder.matches(candidate, storedPassword);
 ~~~
 
-Salt và tham số cần thiết thường nằm trong biểu diễn mà implementation tạo ra. Ứng dụng không tự nối username làm salt, không cắt bỏ một phần hash và không tìm cách giải mã mật khẩu để so sánh.
+Salts and required parameters are normally embedded in the representation produced by the implementation. The application must not concatenate the username as a salt, truncate part of the hash, or attempt to decrypt passwords for comparison.
 
-### 3.2. Không encode biểu diễn đã encode
+### 3.2. Do Not Encode an Already-Encoded Representation
 
-Nếu repository nhận một chuỗi đã encode từ service rồi tiếp tục gọi encode, dữ liệu sẽ trở thành một lớp hash khác. Sau đó, mật khẩu gốc không còn khớp theo đường đăng nhập thông thường.
+If a repository receives an encoded string from the service and calls encode again, the data becomes another layer of hashing. Afterward, the original password will no longer match along the normal login path.
 
-Hợp đồng nên thể hiện rõ mỗi điểm nhận loại dữ liệu nào:
+The contract should make clear what kind of data each boundary accepts:
 
 ~~~text
-Controller → recovery service: mật khẩu mới dạng người dùng nhập
-Recovery service → PasswordEncoder: mật khẩu chưa encode
-Recovery service → credential repository: biểu diễn đã encode
-UserDetailsService → authentication provider: biểu diễn đã lưu
+Controller → recovery service: user-supplied new password
+Recovery service → PasswordEncoder: raw (unencoded) password
+Recovery service → credential repository: encoded representation
+UserDetailsService → authentication provider: stored representation
 ~~~
 
-Tên biến như rawPassword và encodedPassword có ích, nhưng chưa phải cơ chế bảo vệ. Không để mapper, entity listener hoặc setter tự động encode thêm một lần mà người gọi không biết.
+Variable names like rawPassword and encodedPassword help, but they are not an enforcement mechanism. Do not let mappers, entity listeners, or setters automatically encode a second time without the caller knowing.
 
-### 3.3. Hash không phải kiểm tra chất lượng mật khẩu
+### 3.3. Hashing Is Not Password Quality Validation
 
-encode có thể tạo một hash hợp lệ cho một mật khẩu rất dễ đoán. Policy về độ dài, mật khẩu phổ biến hoặc đã bị lộ phải được thực thi trước khi lưu credential mới. Việc đăng nhập về sau chạy một checker nào đó không bảo đảm endpoint recovery cũng đã chạy checker ấy.
+encode will happily produce a valid hash for an easily guessed password. Policies on length, common passwords, or breached passwords must be enforced before persisting the new credential. Running some checker during login later does not guarantee the recovery endpoint also ran that checker.
 
-## 4. Dùng một hợp đồng định dạng cho đăng nhập và recovery
+## 4. Use a Single Format Contract for Login and Recovery
 
-Theo [DelegatingPasswordEncoder](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/password/DelegatingPasswordEncoder.html), định dạng mặc định có dạng:
+According to [DelegatingPasswordEncoder](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/password/DelegatingPasswordEncoder.html), the default format takes the form:
 
 ~~~text
 {id}encodedPassword
 ~~~
 
-id chọn implementation dùng để kiểm tra biểu diễn đã lưu. idForEncode chọn implementation cho lần encode mới. Hai quyết định này giúp ứng dụng ghi bằng profile hiện tại và vẫn đọc được profile cũ đã được hỗ trợ rõ ràng.
+id selects the implementation used to verify stored representations. idForEncode selects the implementation for new encodings. These two decisions allow the application to write using the current profile while still reading explicitly supported legacy profiles.
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ~~~text
-Ghi mới sau recovery:
-    {argon2id-recovery-v1}<biểu diễn Argon2 do encoder tạo>
+New writes after recovery:
+    {argon2id-recovery-v1}<Argon2 representation produced by encoder>
 
-Đọc khi đăng nhập:
-    argon2id-recovery-v1 → encoder Argon2 đã cấu hình
-    bcrypt             → encoder BCrypt cho dữ liệu cũ đã kiểm kê
+Reads during login:
+    argon2id-recovery-v1 → configured Argon2 encoder
+    bcrypt             → BCrypt encoder for inventoried legacy data
 ~~~
 
-Chuỗi trong dấu ngoặc nhọn là khóa do ứng dụng chọn. Tên argon2id-recovery-v1 không phải một ID được Spring tự nhận diện khi thiếu mapping tương ứng.
+The string inside braces is an application-chosen key. The name argon2id-recovery-v1 is not an ID Spring recognizes automatically without the corresponding mapping.
 
-Không nhận encodedPassword từ client rồi ghi thẳng vào cột password. Nếu người gọi tự chọn được prefix hoặc cost, họ có thể tác động tới định dạng credential mà máy chủ sẽ xử lý. Endpoint đặt mật khẩu nhận raw password và máy chủ tự chọn profile ghi.
+Never accept an encodedPassword from the client and write it directly to the password column. If the caller can choose the prefix or cost, they can influence the credential format the server processes. The password-setting endpoint accepts raw passwords, and the server selects the write profile.
 
-### 4.1. Một bean minh họa với profile ghi rõ ràng
+### 4.1. An Illustrative Bean with an Explicit Write Profile
 
-[Argon2PasswordEncoder API](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/argon2/Argon2PasswordEncoder.html) cung cấp constructor nhận độ dài salt, độ dài hash, parallelism, memory cost và iterations. Trong implementation tham chiếu, cần đáp ứng dependency Bouncy Castle tương ứng. Không suy rằng có spring-security-crypto là mọi provider mật mã bổ sung đều đã sẵn sàng.
+The [Argon2PasswordEncoder API](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/crypto/argon2/Argon2PasswordEncoder.html) provides a constructor taking salt length, hash length, parallelism, memory cost, and iterations. In the reference implementation, the corresponding Bouncy Castle dependency must be present. Do not assume having spring-security-crypto means every optional cryptographic provider is already available.
 
-Ví dụ dưới đây minh họa Argon2id với bộ tham số memory 19 MiB, iterations 2, parallelism 1. Đây là một bộ khởi điểm được nêu trong [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id); lựa chọn triển khai cần được đối chiếu yêu cầu hiện hành và đo trên hạ tầng thực tế.
+The example below illustrates Argon2id with 19 MiB memory, 2 iterations, and parallelism 1. This is a starting point cited in the [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id); deployment choices must be checked against current requirements and benchmarked on real infrastructure.
 
 ~~~java
 import java.util.Map;
@@ -129,8 +129,8 @@ public class PasswordEncodingConfiguration {
         String currentId = "argon2id-recovery-v1";
 
         PasswordEncoder current = new Argon2PasswordEncoder(
-            16,       // saltLength: byte
-            32,       // hashLength: byte
+            16,       // saltLength: bytes
+            32,       // hashLength: bytes
             1,        // parallelism
             19 * 1024, // memory: KiB
             2         // iterations
@@ -146,21 +146,21 @@ public class PasswordEncodingConfiguration {
 }
 ~~~
 
-Mapping bcrypt trong ví dụ chỉ phù hợp nếu dữ liệu cũ thực sự mang prefix bcrypt và có nguồn gốc hợp lệ. Nó không chuyển đổi dữ liệu cũ, không tự thêm prefix và không yêu cầu recovery ghi bcrypt.
+The bcrypt mapping in the example is appropriate only if legacy data actually carries the bcrypt prefix and originates from a valid source. It does not migrate legacy data, does not automatically prepend prefixes, and does not require recovery to write bcrypt.
 
-Việc chọn thuật toán còn phụ thuộc khả năng vận hành và yêu cầu của môi trường. Nếu hệ thống có yêu cầu dùng module mật mã được thẩm định, lựa chọn tên thuật toán đơn thuần chưa chứng minh đã đáp ứng yêu cầu đó. Cần đánh giá cả implementation, provider và cấu hình.
+Algorithm choice also depends on operational capabilities and environmental requirements. If the system is required to use a validated cryptographic module, merely picking an algorithm name does not prove compliance. Implementation, provider, and configuration must all be evaluated.
 
-### 4.2. Chia sẻ bean và tránh các encoder tự phát
+### 4.2. Share Beans and Avoid Ad-Hoc Encoders
 
-Cả service recovery và authentication provider phải được nối với cùng hợp đồng đọc/ghi. Với ứng dụng có nhiều PasswordEncoder, dùng qualifier rõ ràng ở mọi nơi liên quan. Không tạo một encoder khác bằng new bên trong controller vì ví dụ đó tiện hơn.
+Both the recovery service and the authentication provider must be wired to the same read/write contract. In applications with multiple PasswordEncoders, use explicit qualifiers everywhere relevant. Never instantiate another encoder with new inside a controller because that example looked convenient.
 
-Một instance dùng để ghi mới có thể chứa nhiều reader cho dữ liệu cũ. Điều cần nhất quán là profile ghi đã phê duyệt, tập định dạng được chấp nhận và cách xử lý dữ liệu không nhận diện được; không phải mọi lớp trong ứng dụng đều có quyền gọi encode.
+A single instance used for new writes may contain multiple readers for legacy data. What must remain consistent is the approved write profile, the set of accepted formats, and how unrecognized data is handled; not every class in the application should have permission to call encode.
 
-## 5. Nối với cơ chế đăng nhập thật sự
+## 5. Wire into the Actual Login Mechanism
 
-Trong kiến trúc đăng nhập bằng username/password, [DaoAuthenticationProvider](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/passwords/dao-authentication-provider.html) lấy UserDetails từ UserDetailsService rồi dùng PasswordEncoder kiểm tra mật khẩu. Vì vậy, file cấu hình recovery chưa đủ: đường đăng nhập phải đọc được hash mà recovery tạo.
+In username/password login architectures, [DaoAuthenticationProvider](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/passwords/dao-authentication-provider.html) retrieves UserDetails from UserDetailsService and uses PasswordEncoder to verify the password. Therefore, the recovery configuration file alone is not enough: the login path must be able to read the hashes recovery produces.
 
-Một bean provider cho API tham chiếu:
+A provider bean for the reference API:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -186,66 +186,66 @@ public class PasswordAuthenticationConfiguration {
 }
 ~~~
 
-Constructor nhận UserDetailsService và setter của encoder có trong [API DaoAuthenticationProvider 6.5](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/authentication/dao/DaoAuthenticationProvider.html). Nếu ứng dụng tự tạo AuthenticationManager hoặc có nhiều filter chain, cần đăng ký provider này vào đúng manager/chain sử dụng username/password. Chỉ khai báo bean chưa chứng minh request đăng nhập thực tế đã đi qua nó.
+The constructor taking UserDetailsService and the encoder setter are present in the [DaoAuthenticationProvider 6.5 API](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/authentication/dao/DaoAuthenticationProvider.html). If the application constructs an AuthenticationManager manually or has multiple filter chains, register this provider into the exact manager/chain handling username/password authentication. Merely declaring a bean does not prove actual login requests pass through it.
 
-UserDetailsService phải trả nguyên biểu diễn đã lưu trong getPassword(). Nó không giải mã, encode lại hoặc loại prefix trước khi trả dữ liệu. Tenant và account phải được giải quyết theo mô hình identity của ứng dụng; username trùng giữa hai tenant không được dẫn tới đọc nhầm credential.
+UserDetailsService must return the stored representation intact from getPassword(). It must not decrypt, re-encode, or strip the prefix before returning the data. Tenant and account must be resolved per the application's identity model; duplicate usernames across two tenants must never cause reading the wrong credential.
 
-Nếu ứng dụng xác thực tại một identity provider bên ngoài, thay hash ở một bảng local chưa chắc thay được mật khẩu đăng nhập. Recovery phải gọi đúng hệ thống đang có thẩm quyền với credential, thay vì tạo một mật khẩu local mà đường đăng nhập không sử dụng.
+If the application authenticates against an external identity provider, changing a hash in a local table does not necessarily change the login password. Recovery must invoke the system that actually holds authority over the credential, rather than creating a local password that the login path never uses.
 
-## 6. Policy đầu vào phải nhất quán ở các luồng đặt mật khẩu
+## 6. Input Policy Must Be Consistent Across All Password-Setting Flows
 
-Đăng ký, đổi mật khẩu và recovery có thể khác nhau về bằng chứng cho phép thao tác, nhưng cần thống nhất quy tắc xử lý mật khẩu mới. Một giá trị được endpoint recovery chấp nhận phải có thể được đường đăng nhập kiểm tra đúng.
+Registration, password change, and recovery may differ in the proof that authorizes the operation, but they must agree on the rules for handling the new password. A value accepted by the recovery endpoint must be verifiable by the login path.
 
-### 6.1. Không âm thầm biến đổi mật khẩu
+### 6.1. Do Not Silently Transform Passwords
 
-Không tự trim, lowercase hoặc bỏ ký tự ở một luồng riêng. Nếu recovery encode một giá trị đã bị trim nhưng login kiểm tra nguyên giá trị người dùng nhập, người dùng có thể bị khóa ngay sau khi khôi phục.
+Do not trim, lowercase, or strip characters in an isolated flow. If recovery encodes a trimmed value while login checks the exact value the user typed, the user may be locked out immediately after recovery.
 
-Unicode làm vấn đề rõ hơn: số đơn vị UTF-16 của String.length(), số code point và số byte UTF-8 không phải cùng một đại lượng. Chính sách giới hạn phải nói rõ đang đếm gì. Nếu sản phẩm chọn chuẩn hóa Unicode, phải định nghĩa và áp dụng nhất quán ở mọi đường tạo và kiểm tra mật khẩu, đồng thời có kế hoạch tương thích dữ liệu cũ.
+Unicode makes the issue sharper: the number of UTF-16 code units from String.length(), the number of code points, and the number of UTF-8 bytes are not the same quantity. Limit policies must state explicitly what is being counted. If the product chooses Unicode normalization, define and apply it consistently across every password creation and verification path, along with a legacy compatibility plan.
 
-Không chuyển sang một quy tắc chuẩn hóa mới chỉ bằng cách sửa frontend. Backend, client khác và credential cũ vẫn tồn tại.
+Do not switch to a new normalization rule by editing only the frontend. Backends, other clients, and legacy credentials still exist.
 
-### 6.2. Giới hạn đầu vào trước thao tác tốn tài nguyên
+### 6.2. Bound Input Before Expensive Operations
 
-Giới hạn kích thước HTTP body và độ dài trường trước khi gọi encoder. Sau đó áp dụng policy mật khẩu mới và kiểm tra mật khẩu đã bị lộ theo cơ chế của sản phẩm. Nếu checker cần dịch vụ bên ngoài, không gửi nguyên mật khẩu qua một API tự phát và không đưa raw password vào hàng đợi retry.
+Limit HTTP body size and field length before invoking the encoder. Then apply new-password policy and breached-password checks according to the product's mechanism. If the checker relies on an external service, never transmit the full raw password through an ad-hoc API and never place raw passwords into retry queues.
 
-Nếu còn hỗ trợ BCrypt, phải hiểu giới hạn đầu vào của implementation; giới hạn thường được nhắc tới là 72 byte, không phải 72 ký tự. Không tự cắt một mật khẩu dài để vừa giới hạn, vì hai chuỗi khác nhau có thể trở thành cùng đầu vào. Tài liệu [OWASP về giới hạn BCrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt) là điểm tham chiếu cho việc thiết kế policy và kiểm thử tương thích.
+If BCrypt is still supported, understand the implementation's input limit; the commonly cited limit is 72 bytes, not 72 characters. Do not silently truncate a long password to fit the limit, as two distinct strings could become the same input. [OWASP on BCrypt input limits](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt) is a reference point for policy design and compatibility testing.
 
-### 6.3. Khôi phục mật khẩu khác với buộc chứng minh mật khẩu cũ
+### 6.3. Password Recovery Differs from Requiring Proof of the Old Password
 
-Người quên mật khẩu không thể đáp ứng yêu cầu nhập mật khẩu cũ chỉ để được recovery. Quyền thay đổi phải đến từ bằng chứng recovery đã được policy chấp nhận.
+A user who forgot their password cannot satisfy a requirement to enter the old password just to perform recovery. Authorization to change must come from policy-accepted recovery proof.
 
-Sản phẩm có thể cấm dùng lại một số mật khẩu gần nhất. Khi đó, so sánh với lịch sử hash là một policy riêng, tốn tài nguyên và cần được giới hạn. Nó không biến thành yêu cầu người dùng phải chứng minh mật khẩu cũ. Không lưu plaintext để xây lịch sử và không so sánh hash mới bằng equals để phát hiện việc dùng lại.
+A product may forbid reusing the most recent N passwords. In that case, comparing against historical hashes is a separate, resource-intensive policy that must be bounded. It does not turn into requiring the user to prove knowledge of the old password. Never store plaintext to build password history and never compare new hashes using equals to detect reuse.
 
-## 7. Thứ tự hoàn tất recovery: kiểm tra quyền, encode, rồi commit có điều kiện
+## 7. Recovery Completion Order: Authorize, Encode, Then Conditionally Commit
 
-Hash mật khẩu có chủ ý tiêu tốn tài nguyên. Giữ khóa cơ sở dữ liệu trong suốt thời gian encode có thể làm tăng tranh chấp; ngược lại, encode trước khi kiểm tra bất kỳ bằng chứng nào tạo cơ hội lạm dụng tài nguyên.
+Password hashing is intentionally resource-intensive. Holding database locks across the duration of encode increases contention; conversely, encoding before checking any proof creates a resource-exhaustion vector.
 
-Một thiết kế có thể chia công việc thành hai giai đoạn:
+A design can split the work into two phases:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant R as Recovery service
     participant E as PasswordEncoder
-    participant D as Kho trạng thái có thẩm quyền
-    C->>R: Token recovery và mật khẩu mới
-    R->>R: Giới hạn đầu vào và admission control
-    R->>D: Xác minh sơ bộ grant, subject, tenant, purpose
-    D-->>R: Snapshot đã xác minh và credential version
-    R->>R: Kiểm tra policy mật khẩu mới
+    participant D as Authoritative state store
+    C->>R: Recovery token and new password
+    R->>R: Input bounds and admission control
+    R->>D: Preliminary verification of grant, subject, tenant, purpose
+    D-->>R: Verified snapshot and credential version
+    R->>R: Validate new password policy
     R->>E: encode(rawPassword)
     E-->>R: encodedPassword
-    R->>D: Commit có điều kiện trong transaction
-    Note over D: Kiểm tra lại grant, expiry, policy và version<br/>Đổi hash, tiêu thụ grant, ghi event cùng transaction
-    D-->>R: Commit thành công hoặc từ chối
-    R-->>C: Kết quả công khai theo policy
+    R->>D: Conditional commit inside transaction
+    Note over D: Re-check grant, expiry, policy, and version<br/>Swap hash, consume grant, write event in same transaction
+    D-->>R: Commit succeeded or rejected
+    R-->>C: Public result per policy
 ~~~
 
-Snapshot đã xác minh chỉ giúp chuẩn bị công việc. Nó không giữ cho grant còn hợp lệ trong lúc encode. Grant có thể hết hạn, bị hủy hoặc mất hiệu lực khi một lần đổi credential khác thành công.
+The verified snapshot only prepares the work. It does not keep the grant valid while encoding runs. The grant may expire, be cancelled, or lose validity if another credential change succeeds in the meantime.
 
-### 7.1. Một service minh họa ranh giới trách nhiệm
+### 7.1. A Service Illustrating Responsibility Boundaries
 
-Đoạn Java sau là cấu trúc điều phối, không phải verifier hoặc implementation transaction hoàn chỉnh. Các kiểu được sử dụng là hợp đồng của ứng dụng, không phải API có sẵn trong Spring Security.
+The following Java snippet is an orchestration structure, not a complete verifier or transaction implementation. The types used are application contracts, not built-in Spring Security APIs.
 
 ~~~java
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -299,112 +299,112 @@ public class PasswordRecoveryCompletionService {
 }
 ~~~
 
-Các hợp đồng quan trọng trong ví dụ:
+Key contracts in the example:
 
-| Thành phần | Điều implementation phải bảo đảm |
+| Component | What the Implementation Must Guarantee |
 |---|---|
-| PasswordRecoveryInput | Không tự ghi secret qua toString, log hoặc serialization phản hồi |
-| trustedTenant và trustedRequestContext | Do server giải quyết theo nguồn tin cậy, không chỉ đổi tên dữ liệu do client gửi |
-| RecoveryAdmission | Kiểm soát số request và số phép tính hash được nhận xử lý |
-| RecoveryGrantVerifier | Xác minh bằng chứng, tenant, subject, purpose và trạng thái trước khi encode |
-| NewPasswordPolicy | Kiểm tra raw password, không âm thầm biến đổi nó |
-| AtomicPasswordRecoveryWriter | Đọc lại trạng thái có thẩm quyền và ghi các thay đổi cần nguyên tử |
-| CompletionReceipt | Chỉ mang kết quả phù hợp, không chứa raw password, hash hoặc token |
+| PasswordRecoveryInput | Never writes secrets via toString, logs, or response serialization |
+| trustedTenant and trustedRequestContext | Resolved server-side from trusted sources, not merely renamed client-supplied fields |
+| RecoveryAdmission | Controls request volume and concurrent hash computations accepted |
+| RecoveryGrantVerifier | Verifies proof, tenant, subject, purpose, and state prior to encoding |
+| NewPasswordPolicy | Validates the raw password without silently transforming it |
+| AtomicPasswordRecoveryWriter | Re-reads authoritative state and writes changes that must be atomic |
+| CompletionReceipt | Carries only an appropriate outcome; never raw password, hash, or token |
 
-Một record chứa secret cần được xem xét cẩn thận: toString mặc định có thể đưa giá trị trường vào log. Override toString hoặc dùng loại dữ liệu phù hợp chỉ đóng được một đường rò rỉ; body logging và APM vẫn cần cấu hình riêng.
+Records holding secrets must be reviewed carefully: the default toString can leak field values into logs. Overriding toString or using a dedicated wrapper type closes only one leak path; HTTP body logging and APM still need separate configuration.
 
-### 7.2. Những điều phải kiểm tra lại khi ghi
+### 7.2. Conditions to Re-Verify at Write Time
 
-AtomicPasswordRecoveryWriter không được hiểu grant snapshot là một lệnh cập nhật đã được duyệt vĩnh viễn. Tại thời điểm commit, nó cần kiểm tra tối thiểu:
+AtomicPasswordRecoveryWriter must not treat the grant snapshot as a permanently approved update command. At commit time, it should verify at minimum:
 
-1. Grant vẫn thuộc đúng tenant và subject.
-2. Mục đích và scope vẫn cho phép thay mật khẩu.
-3. Grant chưa hết hạn theo thời gian có thẩm quyền, chưa bị dùng và chưa bị hủy.
-4. Trạng thái account vẫn cho phép recovery; không có lệnh quản trị hoặc policy mới đã vô hiệu hóa grant.
-5. Credential version hoặc security state được ràng buộc với grant chưa bị một thao tác khác thay đổi.
-6. Các điều kiện bổ sung của quyết định rủi ro vẫn thỏa mãn theo policy sản phẩm.
+1. The grant still belongs to the right tenant and subject.
+2. Purpose and scope still authorize password replacement.
+3. The grant has not expired against authoritative time, has not been used, and has not been revoked.
+4. Account state still permits recovery; no administrative action or new policy has invalidated the grant.
+5. The credential version or security state bound to the grant has not been altered by another operation.
+6. Additional risk-decision conditions remain satisfied per product policy.
 
-Nếu quy tắc mật khẩu hoặc profile encoder có thể thay đổi ngay giữa một request, hệ thống cần quy định version policy được chấp nhận khi commit. Không âm thầm chấp nhận một snapshot cũ sau một thay đổi khẩn cấp mà policy yêu cầu áp dụng ngay.
+If password rules or the encoder profile can change mid-request, the system must specify which policy version is acceptable at commit time. Never silently accept a stale snapshot after an emergency change that policy requires to take effect immediately.
 
-### 7.3. Transaction cần bao gồm đúng các thay đổi cốt lõi
+### 7.3. The Transaction Must Encompass Exactly the Core Mutations
 
-Một transaction trong cùng kho trạng thái có thể thực hiện:
+A transaction within the same state store can execute:
 
 ~~~text
 BEGIN
-    Khóa/đọc grant và credential theo thứ tự khóa thống nhất.
-    Đọc lại trạng thái account và thời gian có thẩm quyền.
-    Kiểm tra tenant, subject, purpose, expiry, state, version.
+    Lock/read grant and credential in consistent lock order.
+    Re-read account state and authoritative time.
+    Verify tenant, subject, purpose, expiry, state, version.
 
-    Cập nhật encoded password với điều kiện credential version cũ còn đúng.
-    Tăng credential version và trạng thái bảo mật cần thiết.
-    Chuyển grant ACTIVE → CONSUMED bằng cập nhật có điều kiện.
-    Hoàn tất attempt và ghi sự kiện outbox không chứa secret.
+    Update encoded password conditioned on old credential version still matching.
+    Increment credential version and required security state.
+    Transition grant ACTIVE → CONSUMED via conditional update.
+    Complete attempt and write outbox event without secrets.
 
-    Nếu bất kỳ cập nhật bắt buộc nào không tác động đúng một bản ghi:
-        ROLLBACK toàn bộ.
-    Ngược lại:
+    If any mandatory update did not affect exactly one row:
+        ROLLBACK everything.
+    Else:
         COMMIT.
 END
 ~~~
 
-Tất cả cập nhật có điều kiện phải được kiểm tra số bản ghi thực sự thay đổi. Không đổi mật khẩu xong mới phát hiện thao tác consume token trả về 0 rồi vẫn commit.
+Every conditional update must check the number of rows actually affected. Never update the password, discover the token-consumption update returned 0, and commit anyway.
 
-Nếu dùng Spring transaction, đặt ranh giới transaction ở implementation writer được gọi qua Spring proxy phù hợp. Không giả định gọi một method có @Transactional từ chính cùng object sẽ luôn mở transaction. Kiểu exception và cấu hình rollback cũng phải làm cho mọi lỗi của chuỗi cập nhật bắt buộc được rollback như mong đợi.
+When using Spring transactions, place the transaction boundary on a writer implementation invoked through an appropriate Spring proxy. Do not assume calling a `@Transactional` method on `this` always opens a transaction. Exception types and rollback configuration must also cause any failure in the mandatory update sequence to roll back as expected.
 
-Nếu password authority và grant store ở hai hệ thống không có transaction chung, sơ đồ trên không còn là một bảo đảm nguyên tử tự động. Cần thiết kế orchestration, trạng thái pending, idempotency và reconciliation cho hệ thống đó. Chỉ thêm @Transactional ở một service local không tạo transaction phân tán.
+If the password authority and grant store live in two systems without a shared transaction, the diagram above is no longer an automatic atomic guarantee. You must design orchestration, pending states, idempotency, and reconciliation for that architecture. Adding `@Transactional` on a local service alone does not create a distributed transaction.
 
-### 7.4. Hai request cùng sử dụng một grant
+### 7.4. Two Requests Using the Same Grant Simultaneously
 
-Hai request có thể cùng vượt qua bước xác minh sơ bộ và cùng encode. Điều đó chưa vi phạm tính dùng một lần nếu chỉ một transaction được phép commit thay đổi.
+Two requests may both pass preliminary verification and both encode. That does not violate single-use semantics if only one transaction is allowed to commit the change.
 
 ~~~text
-Request A: đọc version 41 → encode password A → commit version 42
-Request B: đọc version 41 → encode password B → bị từ chối khi commit
+Request A: reads version 41 → encodes password A → commits version 42
+Request B: reads version 41 → encodes password B → rejected at commit
 ~~~
 
-Request B phải thất bại do grant đã bị consume hoặc version không còn đúng. Nó không được ghi password B đè lên password A rồi báo token đã dùng. Cũng không được tự cấp một grant mới để tiếp tục retry.
+Request B must fail because the grant was already consumed or the version no longer matches. It must never overwrite password A with password B and then report token-used. Nor must it automatically issue a new grant for retries.
 
-Nếu kết nối bị mất sau commit nhưng trước response, client có thể không biết kết quả. Chính sách retry cần dựa trên kết quả bền vững và cơ chế ràng buộc người gọi đã thiết kế, không đơn giản cho phép dùng lại mọi token đã consumed. Không ghi raw password vào bảng idempotency hoặc queue để giải quyết tình huống này.
+If connection drops after commit but before the response reaches the client, the client might not know the outcome. Retry policy must rely on durable outcomes and designed caller-binding mechanisms, rather than simply allowing every consumed token to be reused. Never write raw passwords to an idempotency table or queue to solve this scenario.
 
-## 8. Phân biệt thay mật khẩu với nâng cấp hash
+## 8. Distinguish Password Replacement from Hash Upgrades
 
-Có hai sự kiện rất dễ bị gộp nhầm:
+Two events are very easily conflated:
 
-| Tình huống | Giá trị bí mật do người dùng sử dụng | Điều thay đổi trong kho |
+| Scenario | Secret Provided by the User | What Changes in the Store |
 |---|---|---|
-| Hoàn tất password recovery | Một mật khẩu mới được policy chấp nhận | Credential được thay đổi theo quyền recovery |
-| Rehash sau đăng nhập thành công | Mật khẩu đang dùng được xác minh thành công | Biểu diễn lưu trữ được nâng cấp |
+| Completing password recovery | A new password accepted by policy | The credential is replaced under recovery authorization |
+| Rehash after successful login | Current password successfully verified | The stored representation is upgraded |
 
-Ở recovery, gọi encode mật khẩu mới bằng profile ghi hiện tại. Không cần chờ upgradeEncoding của hash cũ trả true; dù hash cũ đang mạnh, yêu cầu đã được cấp quyền vẫn là thay mật khẩu.
+In recovery, call encode on the new password using the current write profile. Do not wait for upgradeEncoding on the old hash to return true; even if the old hash is strong, the authorized request is still to replace the password.
 
-Ở rehash, ứng dụng thường cần có raw password vừa được xác minh để tạo biểu diễn mới. Không thể nâng cấp mọi hash bằng cách lấy hash cũ làm raw password rồi encode tiếp, và không thể khôi phục raw password từ hash để chạy một batch migration.
+In rehashing, the application typically needs the just-verified raw password to produce the new representation. You cannot upgrade all hashes by taking the old hash as a raw password and encoding it again, and you cannot recover the raw password from a hash to run a batch migration.
 
-### 8.1. UserDetailsPasswordService nhận mật khẩu đã encode
+### 8.1. UserDetailsPasswordService Receives an Already-Encoded Password
 
-Spring có điểm nối [UserDetailsPasswordService.updatePassword](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/core/userdetails/UserDetailsPasswordService.html). Theo hợp đồng API, đối số newPassword của method này là mật khẩu đã được encoder cấu hình encode.
+Spring provides the [UserDetailsPasswordService.updatePassword](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/core/userdetails/UserDetailsPasswordService.html) hook. By API contract, the newPassword parameter of this method is already encoded by the configured encoder.
 
 ~~~java
-// Đăng ký thêm nếu ứng dụng triển khai cơ chế nâng cấp hash khi login.
+// Register additionally if the application implements login-time hash upgrades.
 provider.setUserDetailsPasswordService(userDetailsPasswordService);
 ~~~
 
-Implementation của userDetailsPasswordService lưu nguyên biểu diễn được truyền vào, đồng thời xử lý identity và cạnh tranh cập nhật theo mô hình dữ liệu của ứng dụng. Không encode lại đối số chỉ vì tên method có chữ Password.
+The implementation of userDetailsPasswordService persists the passed representation intact while handling identity and update concurrency per the application's data model. Never re-encode the argument merely because the method parameter name contains the word Password.
 
-Điểm nối này không tự cấp quyền recovery và không phải API công khai cho controller đổi mật khẩu theo account ID. Nó phục vụ một luồng có điều kiện gọi và ngữ cảnh xác thực cụ thể.
+This hook does not grant recovery permission and is not a public API for a controller to change passwords by account ID. It serves a flow with specific invocation conditions and authentication context.
 
-### 8.2. Cuộc đua giữa login rehash và recovery
+### 8.2. Race Between Login Rehash and Recovery
 
-Một lỗi nguy hiểm có thể xảy ra như sau:
+A dangerous bug can occur as follows:
 
 ~~~text
-T1  Login đọc hash H_old ở credential version 41.
-T2  Login xác minh đúng mật khẩu cũ và bắt đầu tạo H_upgraded.
-T3  Recovery đặt mật khẩu mới, ghi H_new ở version 42.
-T4  Login ghi H_upgraded không kiểm tra version.
+T1  Login reads hash H_old at credential version 41.
+T2  Login verifies the old password and starts generating H_upgraded.
+T3  Recovery sets the new password, writing H_new at version 42.
+T4  Login writes H_upgraded without checking version.
 ~~~
 
-Ở T4, mật khẩu cũ đã quay trở lại nếu update chỉ dựa trên account ID. Cách phòng tránh là gắn rehash với snapshot được xác minh và cập nhật có điều kiện, chẳng hạn:
+At T4, the old password has returned if the update filters only by account ID. The prevention is binding the rehash to the verified snapshot and performing a conditional update, for example:
 
 ~~~sql
 UPDATE password_credential
@@ -415,143 +415,143 @@ WHERE tenant_id = :tenant_id
   AND credential_version = :version_observed_during_authentication;
 ~~~
 
-Câu SQL minh họa một cơ chế optimistic concurrency. Các placeholder là bind parameter. Không log bound value của upgraded_password. Mọi đường cập nhật credential phải tuân thủ quy tắc version thì điều kiện mới có ý nghĩa.
+The SQL illustrates an optimistic concurrency mechanism. Placeholders are bind parameters. Never log the bound value of upgraded_password. Every credential update path must follow the version rule for the condition to remain meaningful.
 
-Nếu update trả về 0, không đọc version mới rồi ghi lại hash được tạo từ mật khẩu cũ. Phải xử lý xung đột theo policy. UserDetailsPasswordService không bắt buộc mang version trong interface, nên ứng dụng có thể cần một UserDetails tùy biến hoặc ngữ cảnh nội bộ thích hợp để giữ snapshot; không suy từ username rằng dữ liệu chưa thay đổi.
+If the update returns 0 rows, do not read the new version and overwrite it with the hash generated from the old password. Handle the conflict per policy. UserDetailsPasswordService does not require carrying a version in its interface, so the application may need a custom UserDetails or suitable internal context to carry the snapshot; never infer from the username alone that the record has not changed.
 
-Ngăn việc ghi đè hash cũng chưa ngăn một request đăng nhập đang chạy tạo session từ snapshot cũ. Nếu policy yêu cầu recovery vô hiệu hóa cả những đăng nhập cạnh tranh, bước cấp session/token phải được ràng buộc với trạng thái bảo mật hiện hành, và các request dùng session phải chịu kiểm tra thu hồi đã thiết kế.
+Preventing a hash overwrite also does not stop an in-flight login request from creating a session from the stale snapshot. If policy requires recovery to invalidate competing logins as well, session/token issuance must be bound to current security state, and session-bearing requests must undergo the designed revocation checks.
 
-### 8.3. Tách ý nghĩa version để tránh hiệu ứng phụ
+### 8.3. Separate Version Semantics to Avoid Side Effects
 
-Có thể dùng credential_version cho tính nhất quán khi thay đổi biểu diễn lưu trữ và một auth_epoch/security_version riêng cho việc vô hiệu hóa quyền truy cập.
+You can use credential_version for storage-representation consistency and a separate auth_epoch/security_version for access invalidation.
 
-Rehash cùng một mật khẩu không nhất thiết phải đăng xuất toàn bộ người dùng. Thay mật khẩu qua recovery lại có thể yêu cầu thu hồi session theo policy. Nếu chỉ dùng một counter cho mọi mục đích, đội triển khai cần hiểu rõ mỗi lần tăng sẽ tác động tới đăng nhập, token, cache và grant như thế nào.
+Rehashing the same password does not necessarily have to sign out all users. Replacing a password through recovery may require revoking sessions per policy. If a single counter is used for every purpose, the implementation team must understand precisely how each increment affects logins, tokens, caches, and grants.
 
-## 9. Dữ liệu cũ và migration định dạng
+## 9. Legacy Data and Format Migration
 
-### 9.1. Thiếu prefix không phải tín hiệu cho phép fallback
+### 9.1. Missing Prefix Is Not a Signal to Fall Back
 
-DelegatingPasswordEncoder mặc định có thể ném IllegalArgumentException khi ID không có mapping, kể cả trường hợp không tìm thấy ID. Không chữa lỗi này bằng cách mặc định mọi dữ liệu không nhận diện được là plaintext hoặc cho mọi encoder lần lượt thử đến khi có một kết quả true.
+DelegatingPasswordEncoder by default can throw IllegalArgumentException when an ID has no mapping, including when no ID is found. Do not fix this error by defaulting unrecognized data to plaintext or trying every encoder sequentially until one returns true.
 
-Nếu dữ liệu lịch sử là BCrypt không có prefix, một migration có kiểm kê có thể thêm đúng prefix mà không thay hash bên trong. Điều đó chỉ hợp lệ sau khi đã xác định chính xác nguồn dữ liệu và định dạng. Không thêm bcrypt vào mọi chuỗi chỉ vì chúng có vẻ dài tương tự.
+If historical data is unprefixed BCrypt, an inventoried migration can add the exact prefix without altering the inner hash. That is valid only after verifying the data's exact origin and format. Do not prepend bcrypt to arbitrary strings simply because they appear to be a similar length.
 
-Migration prefix là một thao tác dữ liệu được kiểm soát riêng. Endpoint recovery vẫn nhận raw password và ghi định dạng hiện tại; nó không cố sửa toàn bộ bảng credential trong mỗi request.
+Prefix migration is a separately controlled data operation. The recovery endpoint still accepts raw passwords and writes the current format; it does not attempt to repair the entire credential table on every request.
 
-### 9.2. Không mở reader plaintext cho tiện kiểm thử
+### 9.2. Do Not Open a Plaintext Reader for Testing Convenience
 
-Chỉ đưa những định dạng legacy cần thiết vào mapping. Việc hỗ trợ đọc một profile cũ làm rộng tập dữ liệu mà ứng dụng chấp nhận; nó phải có lý do, theo dõi số bản ghi còn lại và kế hoạch loại bỏ.
+Include only necessary legacy formats in the mapping. Supporting reads for an old profile widens the set of representations the application accepts; it must have a rationale, track remaining record counts, and have a retirement plan.
 
-Không thêm NoOpPasswordEncoder vào production chỉ để vượt qua lỗi dữ liệu kiểm thử. Với dữ liệu không biết nguồn gốc hoặc có dấu hiệu hỏng, từ chối xác thực và báo lỗi vận hành phù hợp; không coi exception của encoder là đăng nhập thành công.
+Never add NoOpPasswordEncoder in production just to pass test-data failures. For data of unknown origin or showing corruption, reject authentication and raise appropriate operational alerts; never treat an encoder exception as a successful login.
 
-### 9.3. Triển khai reader trước writer
+### 9.3. Deploy Readers Before Writers
 
-Trong rolling deployment, một node mới có thể ghi prefix mà node cũ chưa nhận diện. Sau recovery, đăng nhập thành công hay thất bại sẽ phụ thuộc request rơi vào node nào.
+During a rolling deployment, a new node may write a prefix an old node does not recognize yet. After recovery, login success or failure will depend on which node handles the request.
 
-Một trình tự triển khai có kiểm soát:
+A controlled rollout sequence:
 
-1. Bổ sung reader cho profile mới ở mọi node và đường đăng nhập liên quan.
-2. Xác minh chúng đọc được các test vector phù hợp, kể cả dependency mật mã.
-3. Chuyển profile ghi mới của đăng ký, đổi mật khẩu, recovery và rehash.
-4. Theo dõi phân bố profile và xử lý credential cũ theo kế hoạch.
-5. Chỉ gỡ reader cũ sau khi đã đáp ứng điều kiện migration và rollback.
+1. Add the reader for the new profile across all nodes and relevant login paths.
+2. Verify they read matching test vectors, including cryptographic dependencies.
+3. Switch the write profile for registration, password change, recovery, and rehash.
+4. Monitor profile distribution and handle legacy credentials according to plan.
+5. Remove the old reader only after migration and rollback conditions are met.
 
-Không đổi mapping của một ID đang tồn tại sang một định dạng không tương thích. Khi đổi thuật toán, pepper scheme hoặc cấu trúc biểu diễn, một ID mới thường giúp nhận diện chính sách rõ hơn. Với tham số đã nằm trong biểu diễn, cách đặt ID còn cần phù hợp với implementation và kế hoạch nâng cấp của sản phẩm.
+Do not change an existing ID's mapping to an incompatible format. When changing algorithms, pepper schemes, or representation structure, a new ID usually makes policy identification clearer. With parameters already embedded in the representation, ID naming must also fit the implementation and product upgrade plan.
 
-## 10. Lưu trữ và bí mật: bảo toàn cả biểu diễn
+## 10. Storage and Secrets: Preserve the Entire Representation
 
-### 10.1. Cột credential phải chứa được dữ liệu hiện tại và kế tiếp
+### 10.1. Credential Columns Must Accommodate Current and Next Formats
 
-Một schema vừa đủ cho chuỗi BCrypt trần có thể không chứa được prefix và biểu diễn của thuật toán khác. Nếu cột hoặc mapper cắt ngắn dữ liệu, recovery có thể báo thành công nhưng mật khẩu mới không thể đăng nhập.
+A schema sized strictly for raw BCrypt strings may not fit the prefix and representation of another algorithm. If the column or mapper truncates data, recovery may report success while the new password cannot log in.
 
-Lựa chọn kiểu và kích thước cột theo tập profile thực tế, rồi kiểm tra round trip qua repository. Không xem một độ dài hardcode trong bài học là đủ cho mọi encoder trong tương lai. Truncation phải là lỗi được phát hiện, không phải hành vi chấp nhận ngầm.
+Choose column types and sizes for the actual profile set, then test round-trips through the repository. Do not treat a hardcoded length in a lesson as sufficient for every future encoder. Truncation must be a detected failure, not silent acceptance.
 
-Không dựa vào collation không phân biệt hoa thường để so khớp biểu diễn hoặc thực hiện optimistic update. Với version số, điều kiện cạnh tranh rõ ràng hơn việc dùng so sánh chuỗi theo collation mặc định; việc kiểm tra mật khẩu vẫn do encoder thực hiện.
+Do not rely on case-insensitive collations to match representations or execute optimistic updates. With numeric versions, race conditions are clearer than string comparisons under default collations; password verification remains the encoder's job.
 
-### 10.2. Salt khác pepper
+### 10.2. Salt Differs from Pepper
 
-Salt là dữ liệu riêng cho mỗi lần hash, thông thường được giữ cùng biểu diễn. Pepper là bí mật bổ sung nếu thiết kế lựa chọn sử dụng, cần được quản lý bên ngoài kho credential theo một kế hoạch riêng.
+A salt is per-hash data, typically stored alongside the representation. A pepper is an additional secret, if chosen by the design, managed outside the credential store under a separate plan.
 
-Một encoder bean thông thường không chứng minh ứng dụng đã có pepper. Không tự nối một secret vào password ở riêng recovery rồi giữ login như cũ. Nếu bổ sung pepper, phải thống nhất cách biến đổi, version/key identifier, quyền truy cập secret và kế hoạch khi secret bị lộ hoặc bị mất.
+A standard encoder bean does not prove the application has a pepper. Never concatenate a secret onto the password in recovery alone while leaving login unchanged. If adding a pepper, standardize the transformation, version/key identifier, secret access permissions, and response plan if the secret leaks or is lost.
 
-Không thể giả định đổi pepper chỉ bằng cách sửa biến môi trường là mọi hash cũ vẫn kiểm tra được. Trong nhiều thiết kế, tái tạo hash với pepper mới cần mật khẩu gốc được cung cấp lại hoặc một luồng recovery phù hợp.
+Do not assume changing a pepper is just editing an environment variable and all old hashes remain verifiable. In many designs, regenerating hashes with a new pepper requires the original password to be provided again or a suitable recovery flow.
 
-### 10.3. Giảm thời gian sống của raw password
+### 10.3. Minimize the Lifetime of Raw Passwords
 
-Raw password chỉ nên đi qua những thành phần cần nó trong request đang xử lý. Không đặt nó trong sự kiện domain, outbox, tracing span, analytics hoặc exception message.
+The raw password should pass only through components that need it during the active request. Never place it in domain events, outbox records, tracing spans, analytics, or exception messages.
 
-Java String không cho phép ứng dụng xóa nội dung tại chỗ một cách đáng tin cậy. Dùng char[] ở một lớp chưa bảo đảm các lớp JSON, framework và encoder không tạo bản sao. Mục tiêu thực tế là giảm số bản sao và thời gian giữ tham chiếu, đồng thời kiểm soát heap dump, crash report và debugger trong môi trường nhạy cảm.
+Java Strings do not let the application reliably zero memory in place. Using char[] at one layer does not guarantee JSON layers, frameworks, and encoders avoid creating copies. The practical goal is reducing the number of copies and reference retention duration while controlling heap dumps, crash reports, and debuggers in sensitive environments.
 
-## 11. Chi phí hash là một phần của chống lạm dụng recovery
+## 11. Hash Cost Is Part of Recovery Abuse Prevention
 
-[Spring Security Password Storage](https://docs.spring.io/spring-security/reference/6.5/features/authentication/password-storage.html) nhấn mạnh đặc điểm tốn tài nguyên có chủ ý của các hàm password hashing thích ứng. Đối với recovery, đây vừa là bảo vệ credential vừa là chi phí mà kẻ gửi request có thể tìm cách khuếch đại.
+[Spring Security Password Storage](https://docs.spring.io/spring-security/reference/6.5/features/authentication/password-storage.html) emphasizes the intentionally resource-intensive nature of adaptive password hashing functions. For recovery, this is both credential protection and a cost attackers may try to amplify.
 
-### 11.1. Đo trong điều kiện triển khai thực tế
+### 11.1. Benchmark Under Real Deployment Conditions
 
-Đừng chọn cost chỉ bằng thời gian encode trên máy phát triển. Đo cả encode và matches trên loại instance, CPU quota, memory limit và runtime thực tế. Xem độ trễ ở tải đồng thời, không chỉ giá trị trung bình khi chạy một request.
+Do not pick a cost solely by encode timing on a developer laptop. Measure both encode and matches on the target instance type, CPU quota, memory limit, and runtime. Examine latency under concurrent load, not just single-request averages.
 
-Ví dụ giả định mỗi phép tính dùng khoảng 19 MiB bộ nhớ làm việc cho phần thuật toán và ứng dụng cho phép 50 phép chạy đồng thời. Chỉ phép nhân này đã tương ứng khoảng 950 MiB, chưa kể heap khác, cấu trúc phụ, thread stack và phần bộ nhớ của runtime. Đây là phép ước lượng để thấy quan hệ tải, không phải dự đoán chính xác RSS của implementation.
+For example, suppose each computation uses roughly 19 MiB of working memory for the algorithm and the application permits 50 concurrent runs. That multiplication alone corresponds to roughly 950 MiB, excluding other heap usage, auxiliary structures, thread stacks, and runtime memory overhead. This is an estimation to see load relationships, not an exact RSS prediction for an implementation.
 
-Thay đổi cost cũng tác động tới đăng nhập, đổi mật khẩu, recovery và tác vụ nâng cấp hash. Không tối ưu một endpoint riêng rồi để các endpoint khác dùng profile yếu hơn ngoài ý muốn.
+Changing cost also impacts login, password change, recovery, and hash upgrade tasks. Do not optimize one endpoint in isolation while accidentally leaving other endpoints on a weaker profile.
 
-### 11.2. Giới hạn lượng công việc trước khi encode
+### 11.2. Limit Work Before Encoding
 
-Có thể phối hợp:
+Combine controls such as:
 
-- Giới hạn request ở biên, kích thước body và độ dài trường.
-- Rate limit theo những chiều thích hợp như tenant, attempt, account đã giải quyết và nguồn request.
-- Giới hạn số phép encode/matches chạy đồng thời trong mỗi instance và trong hệ thống.
-- Queue có giới hạn nếu dùng hàng đợi nội bộ; không giữ raw password trong hàng đợi bền vững.
-- Từ chối hoặc yêu cầu thử lại có kiểm soát khi hết khả năng phục vụ.
+- Edge request limits, body size limits, and field length limits.
+- Rate limits along appropriate dimensions such as tenant, attempt, resolved account, and request source.
+- Bounded concurrent encode/matches executions per instance and system-wide.
+- Bounded queues if internal queuing is used; never store raw passwords in durable queues.
+- Controlled rejection or retry guidance when capacity is exhausted.
 
-Chỉ giới hạn theo IP có thể ảnh hưởng người dùng chung NAT và vẫn bị né bởi nhiều nguồn. Chỉ giới hạn theo account có thể bị lạm dụng để gây từ chối dịch vụ cho nạn nhân. Quy tắc cần bám vào mô hình rủi ro của sản phẩm và được áp dụng trước công việc đắt tiền khi có thể.
+Limiting by IP alone can hurt users behind shared NAT and still be bypassed from multiple sources. Limiting by account alone can be abused to cause denial of service against victims. Rules must align with the product's risk model and apply before expensive work whenever possible.
 
-Không phản hồi khác biệt về tài khoản tồn tại chỉ vì một nhánh chạy encode còn nhánh kia kết thúc ngay. Tuy nhiên, cố thêm nhiều phép hash đắt tiền cho mọi request không hợp lệ cũng có thể làm tăng khả năng bị DoS. Hãy thiết kế phản hồi và giới hạn công việc cùng nhau; không xem một phép dummy hash là giải pháp đầy đủ cho enumeration.
+Do not return distinguishable account-existence responses simply because one branch runs encode while the other returns immediately. However, forcing expensive hashes on every invalid request can increase DoS exposure. Design responses and work limits together; do not treat a single dummy hash as a complete solution to enumeration.
 
-### 11.3. Lỗi tài nguyên không phải lý do ghi plaintext
+### 11.3. Resource Errors Are Never a Reason to Store Plaintext
 
-Nếu encoder thiếu dependency, không thể khởi tạo provider mật mã hoặc không đủ tài nguyên, endpoint phải đi theo nhánh thất bại phù hợp. Không fallback sang plaintext, SHA-256 trực tiếp hoặc một encoder yếu hơn chỉ để người dùng hoàn tất form.
+If the encoder lacks a dependency, cannot initialize a cryptographic provider, or lacks resources, the endpoint must take an appropriate failure path. Never fall back to plaintext, raw SHA-256, or a weaker encoder simply to let the user finish the form.
 
-Khi encode chưa thành công, không consume grant và không thay credential. Khi lỗi xảy ra trong transaction ghi, phải rollback chuỗi thay đổi bắt buộc. Cơ chế retry không được làm token hết hạn được coi như mới phát hành.
+When encoding has not succeeded, do not consume the grant and do not modify the credential. When an error occurs inside the write transaction, roll back the mandatory update sequence. Retry handling must never treat an expired token as freshly issued.
 
-## 12. Sau khi lưu hash: session, MFA, passkey và thông báo
+## 12. After Saving the Hash: Sessions, MFA, Passkeys, and Notifications
 
-### 12.1. Hash mới không tự làm mất session cũ
+### 12.1. A New Hash Does Not Automatically Invalidate Old Sessions
 
-Một session có thể được kiểm tra bằng session ID, còn access token có thể được chấp nhận mà không đọc lại password hash. Vì vậy, đổi encoded_password không chứng minh người đang giữ session cũ đã bị loại khỏi tài khoản.
+A session may be validated by session ID, and an access token may be accepted without re-reading the password hash. Changing encoded_password therefore does not prove holders of old sessions have been evicted from the account.
 
-Recovery phải gọi hoặc kích hoạt cơ chế thu hồi đã được thiết kế: session store, refresh-token family, auth epoch, denylist hoặc kiểm tra trạng thái tương đương. Chỉ gọi SecurityContextHolder.clearContext() ở request hiện tại không thu hồi session trên mọi thiết bị và mọi node.
+Recovery must invoke or trigger the designed revocation mechanism: session store, refresh-token family, auth epoch, denylist, or equivalent state check. Calling SecurityContextHolder.clearContext() on the current request alone does not revoke sessions across all devices and nodes.
 
-Nếu thu hồi dựa trên event bất đồng bộ, cần biết khoảng thời gian trước khi consumer xử lý event. Nếu policy yêu cầu hiệu lực ngay tại thời điểm commit, điểm chấp nhận request phải kiểm tra một trạng thái đã được cập nhật đủ sớm; chỉ có outbox chưa bảo đảm mọi session đã mất hiệu lực tức thì.
+If revocation relies on asynchronous events, understand the window before consumers process the event. If policy requires effect immediately at commit time, access-acceptance points must inspect state updated early enough; an outbox alone does not guarantee every session is invalidated instantaneously.
 
-### 12.2. Giữ scope của recovery qua mọi lời gọi service
+### 12.2. Enforce Recovery Scope Across Every Service Call
 
-Một grant đặt lại mật khẩu không mặc nhiên cho phép:
+A password reset grant does not implicitly authorize:
 
-- Xóa mọi factor MFA.
-- Đăng ký passkey mới.
-- Đổi email hoặc số điện thoại nhận thông báo.
-- Gỡ khóa tài khoản do một quyết định quản trị riêng.
-- Bỏ qua bước MFA còn được policy yêu cầu khi đăng nhập lại.
+- Deleting all MFA factors.
+- Enrolling a new passkey.
+- Changing notification email or phone number.
+- Unlocking an account locked by a separate administrative decision.
+- Bypassing MFA steps still required by policy upon re-login.
 
-Các thay đổi đó cần scope và bằng chứng thích hợp. Hash mạnh không bù được việc một grant giới hạn bị diễn giải thành quyền quản trị mọi authenticator.
+Those changes require appropriate scope and proof. A strong hash cannot compensate for a scoped grant being interpreted as administrative power over every authenticator.
 
-Với tài khoản chỉ dùng passkey hoặc đăng nhập liên kết, việc có một bảng password nullable không có nghĩa recovery được tự tạo thêm phương thức password login. Đó là thay đổi phương thức xác thực và phải được policy cấp quyền rõ ràng.
+For accounts using only passkeys or federated login, having a nullable password column does not mean recovery may fabricate a password login method. That is an authentication-method change and must be explicitly authorized by policy.
 
-### 12.3. Phát thông báo theo kết quả đã commit
+### 12.3. Emit Notifications Based on Committed Outcomes
 
-Một sự kiện outbox sau khi transaction thành công có thể mang tenant ID, subject ID nội bộ, loại thay đổi, event ID, timestamp và dữ liệu tối thiểu phục vụ xử lý. Không đưa mật khẩu, hash hoặc recovery token vào event.
+An outbox event after a successful transaction may carry tenant ID, internal subject ID, change type, event ID, timestamp, and minimal processing metadata. Never put passwords, hashes, or recovery tokens into events.
 
-Notification consumer cần idempotent để retry không gây gửi hàng loạt. Thông báo không được nói mật khẩu đã đổi nếu transaction còn có thể rollback. Ngược lại, lỗi gửi email sau commit không có nghĩa mật khẩu chưa đổi và không phải lý do phục hồi lại credential cũ.
+Notification consumers must be idempotent so retries do not spam notifications. Notifications must never claim the password changed while the transaction can still roll back. Conversely, an email delivery failure after commit does not mean the password did not change and is no reason to restore the old credential.
 
-Theo policy sản phẩm, người dùng có thể được yêu cầu đăng nhập lại qua cơ chế thông thường. Nếu có trải nghiệm tiếp tục sau recovery, quyền được cấp phải được thiết kế riêng; không tự tạo Authentication đầy đủ chỉ vì encode và update trả về thành công.
+Depending on product policy, the user may be required to sign in again through the standard mechanism. If a post-recovery continuation experience exists, granted permissions must be designed specifically; never fabricate a full Authentication merely because encode and update returned successfully.
 
-## 13. Các tình huống kiểm thử có ý nghĩa với tích hợp
+## 13. Meaningful Integration Test Scenarios
 
-Các đoạn và bảng dưới đây là hướng dẫn xây kiểm thử cho ứng dụng hiện thực bài học. Chúng không phải tuyên bố rằng một project cụ thể đã được chạy test.
+The snippets and table below are test-authoring guidance for applications implementing this lesson. They are not claims that tests have been run on a specific project.
 
-### 13.1. Hợp đồng encoder
+### 13.1. Encoder Contract
 
-Ví dụ JUnit 5 dùng cùng cấu hình ở mục 4, đặt test trong package truy cập được method bean của ví dụ và bảo đảm dependency Argon2 đã sẵn sàng:
+A JUnit 5 example using the configuration from section 4, placed in a package with access to the example's bean method and ensuring the Argon2 dependency is available:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -578,74 +578,74 @@ class PasswordEncodingContractTest {
 }
 ~~~
 
-Giá trị raw trong test là dữ liệu giả, không phải mật khẩu mẫu để cấp cho người dùng. Không khẳng định hash phải bằng một chuỗi snapshot cố định khi salt được sinh ngẫu nhiên. Test ở trên kiểm tra hợp đồng encode/matches và prefix ghi mới; nó chưa kiểm tra database, wiring Spring hoặc authorization của recovery.
+The raw value in the test is dummy data, not a sample password to issue to users. Do not assert that the hash equals a fixed snapshot string when salts are generated randomly. The test above verifies the encode/matches contract and new write prefix; it does not test the database, Spring wiring, or recovery authorization.
 
-### 13.2. Round trip qua đúng đường credential
+### 13.2. Round Trip Through the Real Credential Path
 
-Một kiểm thử tích hợp nên đi qua đường ghi credential và đọc UserDetails thật của ứng dụng:
+An integration test should traverse the credential write path and the application's real UserDetails read path:
 
 ~~~text
-Tạo account test và recovery grant đúng tenant, đúng scope.
-Gọi service hoàn tất recovery với mật khẩu mới.
-Đọc credential vừa lưu bằng repository thật trong môi trường test.
-Đọc UserDetails bằng đường mà login thực sự sử dụng.
-Kiểm tra encoder của authentication provider matches mật khẩu mới.
-Kiểm tra mật khẩu cũ không còn được chấp nhận theo policy.
-Kiểm tra không có secret trong response hoặc event đã phát.
+Create test account and recovery grant for right tenant and scope.
+Call recovery completion service with new password.
+Read the saved credential using the real repository in the test environment.
+Read UserDetails via the path login actually uses.
+Verify the authentication provider's encoder matches the new password.
+Verify the old password is no longer accepted per policy.
+Verify no secret appears in responses or emitted events.
 ~~~
 
-Kiểm tra này có thể phát hiện thiếu prefix, cắt ngắn cột, encode hai lần và UserDetailsService đọc nhầm nguồn credential. Một test chỉ mock repository rồi xác nhận save được gọi không phát hiện được những lỗi đó.
+This check can catch missing prefixes, column truncation, double encoding, and UserDetailsService reading the wrong credential source. A test that mocks the repository and merely asserts save was called cannot detect those bugs.
 
-### 13.3. Biên authorization và cạnh tranh cập nhật
+### 13.3. Authorization Boundaries and Update Concurrency
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 |---|---|
-| Grant đúng nhưng chỉ có scope MFA reset | Không đổi password credential |
-| Token thuộc tenant khác | Không đọc/ghi nhầm tài khoản, không lộ dữ liệu tenant khác |
-| Grant hết hạn trong lúc encode | Commit bị từ chối, credential và trạng thái grant không bị cập nhật một phần |
-| Hai request dùng cùng grant | Chỉ một thay đổi được commit; request còn lại không ghi đè |
-| Account bị khóa bởi quản trị trước commit | Áp dụng policy mới từ trạng thái có thẩm quyền |
-| Recovery đồng thời với login rehash | Rehash từ snapshot cũ không phục hồi mật khẩu cũ |
-| Encoder ném lỗi trước commit | Không consume grant hoặc lưu raw password |
-| Transaction lỗi sau bước cập nhật hash | Rollback cả thay đổi hash và consume grant |
-| Response mất sau commit | Retry không tạo thêm một lần đổi credential trái policy |
-| Node cũ đọc profile mới | Tương thích đã được kiểm tra trước khi bật writer mới |
+| Valid grant with MFA-reset scope only | Password credential is not changed |
+| Token belonging to another tenant | Does not read/write wrong account; leaks no cross-tenant data |
+| Grant expires during encoding | Commit is rejected; credential and grant state are not partially updated |
+| Two requests use the same grant | Only one change commits; the other does not overwrite |
+| Account locked by admin prior to commit | New policy applies from authoritative state |
+| Recovery concurrent with login rehash | Rehash from stale snapshot does not restore old password |
+| Encoder throws before commit | Does not consume grant or persist raw password |
+| Transaction fails after hash update step | Rolls back both hash change and grant consumption |
+| Response lost after commit | Retry does not perform another unauthorized credential change |
+| Old node reads new profile | Compatibility verified before enabling new writer |
 
-Kiểm thử concurrency cần chủ động điều khiển điểm dừng giữa các bước bằng barrier hoặc cơ chế tương đương trong môi trường test. Chỉ chạy nhiều request ngẫu nhiên rồi không thấy lỗi chưa chứng minh cuộc đua đã được xử lý.
+Concurrency tests must actively coordinate pauses between steps using barriers or equivalent mechanisms in the test environment. Simply firing many random requests and seeing no failure does not prove races are handled.
 
-### 13.4. Session và đầu vào đa ngôn ngữ
+### 13.4. Sessions and Multilingual Input
 
-Kiểm tra session tồn tại trước recovery trên ít nhất những đường truy cập mà policy yêu cầu thu hồi; đừng chỉ kiểm tra session của browser đang chạy form recovery.
+Verify sessions existing before recovery across at least the access paths policy requires revoking; do not test only the browser session running the recovery form.
 
-Với mật khẩu, đưa vào bộ test các ký tự tiếng Việt, ký tự ngoài BMP, dấu cách ở đầu/cuối và giới hạn byte nếu encoder có giới hạn đó. Kỳ vọng phải theo policy đã công bố; không sửa kỳ vọng bằng cách trim dữ liệu test cho test chạy qua.
+For passwords, include Vietnamese characters, characters outside the BMP, leading/trailing spaces, and byte limits if the encoder has such limits in the test suite. Expectations must follow published policy; never alter expectations by trimming test inputs just to make tests pass.
 
-## 14. Dấu hiệu lỗi và hướng kiểm tra
+## 14. Failure Symptoms and Investigation Directions
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 |---|---|
-| Recovery thành công nhưng mật khẩu mới luôn sai | Encode hai lần, mapper sửa dữ liệu, cột bị cắt, login đọc sai kho |
-| Login báo không có encoder cho ID | Prefix thiếu/sai, reader chưa triển khai, mapping khác giữa các node |
-| Login lúc được lúc không sau deploy | Rolling deployment chưa tương thích, cache hoặc replica credential cũ |
-| Mật khẩu cũ dùng lại được sau recovery | Rehash ghi đè, cache chưa vô hiệu hóa, login in-flight dùng snapshot cũ |
-| Mật khẩu mới đúng nhưng session cũ vẫn hoạt động | Cơ chế thu hồi session chưa được gọi hoặc chưa có hiệu lực |
-| Recovery làm tăng CPU/RAM đột biến | Concurrency hash không giới hạn, cost chưa đo, encode trước admission |
-| MFA bị mất sau password recovery | Lỗi scope/policy ở service thay authenticator, không phải lỗi encoder |
-| Mật khẩu có dấu hoặc emoji không nhất quán | Chuẩn hóa khác nhau, giới hạn ký tự/byte bị nhầm, frontend cắt dữ liệu |
+| Recovery succeeds but new password always fails | Double encoding, mapper mutating data, column truncation, login reading wrong store |
+| Login reports no encoder for ID | Missing/wrong prefix, reader not deployed, mismatched mappings across nodes |
+| Login succeeds intermittently after deploy | Incompatible rolling deployment, stale credential cache or replica |
+| Old password works again after recovery | Rehash overwrite, cache not invalidated, in-flight login using stale snapshot |
+| New password works but old sessions stay active | Session revocation not invoked or not yet effective |
+| Recovery spikes CPU/RAM sharply | Unbounded hash concurrency, unmeasured cost, encoding before admission control |
+| MFA lost after password recovery | Scope/policy bug in authenticator replacement service, not an encoder bug |
+| Accented or emoji passwords inconsistent | Mismatched normalization, confused character/byte limits, frontend truncating input |
 
-Để điều tra, dùng correlation ID, event ID và các mã lỗi hữu hạn. Có thể đo encode latency, số lần xung đột version, lỗi định dạng và độ trễ thu hồi session. Không dùng password, hash hoặc token làm metric label, log field hay dữ liệu tìm kiếm.
+To investigate, use correlation IDs, event IDs, and bounded error codes. Measure encode latency, version conflict counts, format errors, and session revocation lag. Never use passwords, hashes, or tokens as metric labels, log fields, or search keys.
 
-Các ví dụ quan sát được chỉ là điểm bắt đầu điều tra. Kết luận nguyên nhân cần dựa trên wiring, dữ liệu và thứ tự sự kiện thực tế; không bỏ prefix hoặc hạ cost chỉ vì muốn loại bỏ triệu chứng nhanh.
+Observed examples are only investigation starting points. Root-cause conclusions must rest on actual wiring, data, and event ordering; never drop prefixes or lower cost merely to suppress symptoms quickly.
 
-## 15. Một kịch bản xuyên suốt
+## 15. An End-to-End Scenario
 
-Giả sử tài khoản ở tenant T có password credential version 41, một session cũ và một yếu tố MFA vẫn còn hoạt động. Người dùng được cấp grant chỉ cho phép PASSWORD_REPLACE sau khi hoàn tất quy trình recovery.
+Suppose an account in tenant T has password credential version 41, one old session, and one active MFA factor. The user is issued a grant authorizing only PASSWORD_REPLACE after completing the recovery workflow.
 
-Service xác minh grant và kiểm tra mật khẩu mới. Encoder chung tạo biểu diễn mang profile hiện tại. Trong lúc encode, một request login khác có thể đang kiểm tra mật khẩu cũ; chưa thành phần nào được suy rằng account đã hoàn tất recovery.
+The service verifies the grant and checks the new password. The shared encoder creates a representation carrying the current profile. During encoding, another login request might be checking the old password; no component may yet assume the account has completed recovery.
 
-Transaction hoàn tất recovery đọc lại grant, account và version. Nếu còn hợp lệ, nó ghi hash mới, tăng version, consume grant và cập nhật trạng thái phục vụ thu hồi theo policy. Event không chứa secret được commit cùng dữ liệu.
+The recovery completion transaction re-reads the grant, account, and version. If still valid, it writes the new hash, increments the version, consumes the grant, and updates state supporting policy-defined revocation. An event containing no secrets is committed alongside the data.
 
-Nếu request login cũ cố ghi một hash nâng cấp dựa trên version 41, cập nhật có điều kiện phải thất bại. Nếu login đó cố tạo session, cơ chế cấp và kiểm tra quyền truy cập phải xử lý trạng thái bảo mật mới theo policy đã thiết kế.
+If the old login request tries to write an upgraded hash based on version 41, the conditional update must fail. If that login tries to create a session, access issuance and enforcement must handle the new security state per the designed policy.
 
-Lần đăng nhập tiếp theo sử dụng mật khẩu mới được provider kiểm tra bằng encoder tương thích. Yếu tố MFA còn hoạt động tiếp tục được yêu cầu nếu policy nói như vậy. Thông báo đổi mật khẩu được gửi theo event đã commit; nó không chứa mật khẩu và không cấp quyền reset MFA.
+The next sign-in uses the new password verified by the provider with a compatible encoder. The active MFA factor continues to be required if policy says so. A password-change notification is sent from the committed event; it contains no password and grants no permission to reset MFA.
 
-Kịch bản này cho thấy tích hợp PasswordEncoder thành công không chỉ là gọi encode trước save. Kết quả cần đạt là biểu diễn credential đọc được bởi đường đăng nhập, được ghi bởi một thao tác recovery hợp lệ, chịu kiểm soát cạnh tranh và phối hợp đúng với trạng thái quyền truy cập của tài khoản.
+This scenario shows that successful PasswordEncoder integration is more than calling encode before save. The required result is a credential representation readable by the login path, written by a valid recovery operation, guarded by concurrency control, and properly coordinated with the account's access-control state.

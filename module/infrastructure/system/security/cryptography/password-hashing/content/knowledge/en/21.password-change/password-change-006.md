@@ -1,231 +1,231 @@
-# Thông báo đổi mật khẩu: thiết kế an toàn và đáng tin cậy
+# Password Change Notifications: Designing Them Safely and Reliably
 
-**Chương:** Đổi mật khẩu  
-**Chủ đề:** Thông báo đổi mật khẩu  
-**Phạm vi module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; sử dụng Argon2id, bcrypt, scrypt, PBKDF2, salt và work factor; nâng cấp hash và bảo vệ toàn bộ luồng đăng nhập.
+**Chapter:** Password Change  
+**Topic:** Password Change Notifications  
+**Module Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords safely against offline guessing; distinguishing password hashing from general-purpose encryption; using Argon2id, bcrypt, scrypt, PBKDF2, salts, and work factors; upgrading hashes and protecting the entire login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **vì sao thông báo sau khi đổi mật khẩu là một tín hiệu bảo mật**, đồng thời phân biệt nó với xác minh danh tính, xác thực đa yếu tố (MFA) và xác nhận yêu cầu.
-2. Xác định **sự kiện nào cần thông báo**, thời điểm gửi và cách ghi nhận chính xác trạng thái thay đổi mật khẩu thành công, thất bại hoặc đang xử lý.
-3. Soạn nội dung thông báo hữu ích nhưng không chứa **mật khẩu, password hash, reset token, mã OTP, pepper** hoặc thông tin riêng tư không cần thiết.
-4. Thiết kế quy trình gửi bằng **transactional outbox**, hàng đợi và cơ chế retry/idempotency để không gửi sai và không mất sự kiện.
-5. Xử lý tình huống **đổi email đồng thời, đổi mật khẩu ngoài ý muốn, mất kênh liên lạc, phiên đăng nhập cũ và lỗi nhà cung cấp gửi email**.
-6. Xây dựng bộ kiểm thử và chỉ số vận hành cho cả tính đúng đắn, phòng spam, chống phishing và khả năng phát hiện chiếm tài khoản.
+1. Explain **why a post-password-change notification is a security signal**, while distinguishing it from identity verification, multi-factor authentication (MFA), and request confirmation.
+2. Determine **which events warrant notification**, when to send them, and how to accurately reflect committed, failed, or pending password-change states.
+3. Author helpful notification content that omits **passwords, password hashes, reset tokens, OTP codes, peppers**, and unnecessary personal information.
+4. Design a delivery workflow using a **transactional outbox**, queues, and retry/idempotency mechanisms to prevent false notices or lost events.
+5. Handle edge cases such as **concurrent email changes, unintended password changes, lost contact channels, old login sessions, and email provider outages**.
+6. Build test suites and operational metrics covering correctness, anti-spam, anti-phishing, and account-takeover detection.
 
-## 1. Thông báo đổi mật khẩu là gì?
+## 1. What Is a Password Change Notification?
 
-**Thông báo đổi mật khẩu** là thông điệp bảo mật gửi tới người sở hữu tài khoản sau khi hệ thống **đã hoàn tất** một lần thay đổi thông tin xác thực bằng mật khẩu. Thông điệp giúp người dùng nhận biết một hành động quan trọng, đặc biệt khi **họ không chủ động thực hiện**.
+A **password change notification** is a security message sent to the account owner after the system **has completed** a password credential change. The message helps the user notice an important event, especially when **they did not initiate it**.
 
-Ví dụ: người dùng thay mật khẩu qua trang cài đặt tài khoản, ứng dụng xác minh điều kiện cần thiết, tạo bộ xác minh mật khẩu mới bằng Argon2id và lưu thành công. Hệ thống phát hành sự kiện `password.changed` và gửi thông báo qua email hoặc kênh bảo mật đã được người dùng đăng ký.
+For example, a user changes their password in account settings; the application verifies required conditions, creates a new password verifier with Argon2id, and commits it successfully. The system emits a `password.changed` event and sends a notification to the user's registered email or security channel.
 
-**Điều thông báo xác nhận**: theo trạng thái máy chủ, một hoạt động thay mật khẩu đã hoàn thành tại một thời điểm nhất định.
+**What the notification confirms:** according to server state, a password-change operation completed at a specific time.
 
-**Điều thông báo không xác nhận**: người nhận chắc chắn là người đã thực hiện, tài khoản không bị xâm phạm, phiên đăng nhập cũ đã bị thu hồi, hoặc email đã được giao/đọc thành công.
+**What the notification does not confirm:** that the recipient was definitely the actor, that the account is uncompromised, that old login sessions were revoked, or that the email was successfully delivered or read.
 
-Thông báo không tự nó là lớp ngăn chặn. Nó chỉ giúp phát hiện sau sự kiện và cung cấp đường xử lý khi cần. Muốn ngăn thay đổi trái phép, cần **tái xác thực, kiểm tra MFA/step-up, CSRF protection, bảo vệ phiên và kiểm tra phân quyền** trước khi lưu mật khẩu mới.
+A notification is not a preventive barrier by itself. It aids post-event detection and provides a remediation path when needed. To prevent unauthorized changes, enforce **reauthentication, MFA/step-up checks, CSRF protection, session controls, and authorization checks** before saving the new password.
 
-### Phân biệt các loại thông điệp
+### Distinguishing Message Types
 
-| Loại thông điệp | Thời điểm | Ý nghĩa | Có được thay thế cho loại khác? |
+| Message Type | Timing | Meaning | Substitutable for Another Type? |
 | --- | --- | --- | --- |
-| **Xác thực trước khi đổi** | Trước commit, nếu chính sách yêu cầu | Chứng minh người yêu cầu có đủ quyền | Không được thay bằng email báo sau |
-| **Xác nhận yêu cầu reset** | Khi yêu cầu quên mật khẩu | Thông báo có yêu cầu khôi phục, đôi khi kèm liên kết reset riêng | Không chứng minh mật khẩu đã đổi |
-| **Thông báo đổi thành công** | **Sau khi** mật khẩu mới được lưu thành công | Người dùng biết credential đã thay đổi | Không thay thế MFA/kiểm tra mật khẩu cũ |
-| **Thông báo nỗ lực bất thường** | Khi phát hiện hành động rủi ro hoặc bị chặn | Phát hiện thử thay đổi đáng ngờ | Phải phân biệt rõ “thử” và “đã đổi” |
-| **Thông báo lỗi hệ thống** | Khi thao tác chưa hoàn thành | Cho người dùng biết trạng thái có vấn đề | Không được gọi là “đổi thành công” |
+| **Pre-change verification** | Before commit, if required by policy | Proves the requester holds proper authority | Must not be replaced by a post-change email |
+| **Reset request confirmation** | On forgot-password request | Informs of a recovery request, sometimes with a separate reset link | Does not prove the password changed |
+| **Change success notice** | **After** the new password commits successfully | Alerts the user that the credential changed | Does not replace MFA or old-password verification |
+| **Suspicious attempt alert** | When a risky or blocked action is detected | Flags a suspicious change attempt | Must clearly separate "attempted" from "changed" |
+| **System error notice** | When an operation did not finish | Informs the user that status had an issue | Must never claim "change succeeded" |
 
-Không nên gửi email “Mật khẩu của bạn đã thay đổi” ngay khi người dùng **nhấn nút**, nếu giao dịch DB vẫn có thể rollback hoặc thao tác chưa qua kiểm tra quyền.
+Never send a "Your password has changed" email as soon as the user **clicks the button**, while the DB transaction could still roll back or authorization has not completed.
 
-## 2. Vì sao đây là một lớp phòng vệ hữu ích?
+## 2. Why Is This a Useful Defense Layer?
 
-Một password KDF mạnh như Argon2id làm mỗi phép thử mật khẩu ngoại tuyến tốn CPU và bộ nhớ. Salt ngẫu nhiên riêng giảm khả năng tính trước và suy ra mật khẩu trùng. Nhưng **password hashing không ngăn tất cả cách chiếm tài khoản**.
+A strong password KDF like Argon2id makes every offline password guess expensive in CPU and memory. Unique random salts reduce precomputation and duplicate-password inference. However, **password hashing does not prevent every form of account takeover**.
 
-Kẻ tấn công có thể đăng nhập bằng mật khẩu đã bị lộ từ dịch vụ khác, chiếm phiên, lừa người dùng nhập OTP hoặc lợi dụng lỗi thay mật khẩu. Khi mật khẩu đã bị đổi trái phép, thông báo qua một **kênh đã được xác minh độc lập với phiên vừa thao tác** giúp chủ tài khoản có cơ hội phát hiện sớm.
+An attacker may sign in with a password leaked from another service, hijack a session, trick a user into sharing an OTP, or exploit a password-change bug. When a password is changed without authorization, sending a notice over a **verified channel independent of the acting session** gives the rightful owner an early chance to detect it.
 
-Có ba mục tiêu:
+There are three goals:
 
-1. **Awareness:** người dùng biết một thay đổi quan trọng đã xảy ra.
-2. **Detection:** người dùng có thể nhận ra sự kiện không phải do mình thực hiện.
-3. **Recovery path:** thông báo chỉ dẫn nơi bắt đầu quy trình bảo vệ/khôi phục tài khoản một cách an toàn.
+1. **Awareness:** the user learns an important change occurred.
+2. **Detection:** the user can recognize an event they did not trigger.
+3. **Recovery path:** the notice points to where to start protecting/recovering the account safely.
 
-Bảo vệ phòng ngừa và phát hiện bổ trợ cho nhau:
+Preventive and detective controls complement each other:
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu đổi mật khẩu"] --> B["Tái xác thực, MFA/step-up, CSRF và rate limit"]
-    B --> C["Băm mật khẩu mới bằng password KDF"]
-    C --> D["Commit credential mới và security event"]
-    D --> E["Thu hồi/điều chỉnh phiên"]
-    D --> F["Gửi thông báo qua kênh đã xác minh"]
-    F --> G{"Người dùng nhận ra hành động?"}
-    G -->|Có| H["Không cần làm gì thêm"]
-    G -->|Không| I["Bắt đầu quy trình bảo vệ/khôi phục chính thức"]
+    A["Password change request"] --> B["Reauth, MFA/step-up, CSRF, and rate limit"]
+    B --> C["Hash new password with password KDF"]
+    C --> D["Commit new credential and security event"]
+    D --> E["Revoke/adjust sessions"]
+    D --> F["Send notification via verified channel"]
+    F --> G{"Did user recognize action?"}
+    G -->|Yes| H["No further action needed"]
+    G -->|No| I["Start official protection/recovery flow"]
 ```
 
-**Lưu ý:** các bước liên quan phiên và sự kiện cần được thiết kế thành các thay đổi nhất quán. Sơ đồ trên minh họa các thành phần, không ngụ ý việc thông báo qua mạng được thực hiện trong cùng transaction DB.
+**Note:** session and event steps must be designed as consistent changes. The diagram illustrates components and does not imply sending network notifications inside the DB transaction.
 
-## 3. Những sự kiện nào cần gửi thông báo?
+## 3. Which Events Should Trigger Notifications?
 
-Hệ thống thường có nhiều đường thay đổi mật khẩu. Không nên gộp tất cả thành một câu “Bạn đã đổi mật khẩu” nếu nguyên nhân thực tế khác nhau.
+Systems often have several paths that alter passwords. Do not collapse all of them into a single "You changed your password" message when the underlying cause differs.
 
-| Sự kiện nội bộ | Tình huống | Thông báo thích hợp |
+| Internal Event | Situation | Appropriate Notice |
 | --- | --- | --- |
-| `password.changed.by_user` | Người dùng đang đăng nhập chủ động đổi mật khẩu | “Mật khẩu tài khoản đã được thay đổi” |
-| `password.reset.completed` | Người dùng hoàn tất quy trình khôi phục mật khẩu | “Mật khẩu đã được đặt lại” |
-| `password.changed.by_admin` | Quản trị viên được phép thực hiện quy trình thay credential | Nêu thay đổi do quy trình hỗ trợ/quản trị; không tiết lộ dữ liệu không cần thiết |
-| `password.change.attempt.denied` | Bị từ chối do không đủ quyền hoặc điều kiện xác thực | Cân nhắc cảnh báo rủi ro có kiểm soát; **không nói đã đổi thành công** |
-| `password.reset.requested` | Ai đó mới yêu cầu đường reset | Nội dung riêng về **yêu cầu**, không xác nhận đã thay mật khẩu |
-| `credential.rehash.completed` | Rehash hash cũ sau đăng nhập thành công, cùng mật khẩu gốc | **Thông thường không** gọi là người dùng đã đổi mật khẩu |
-| `password.policy.reviewed` | Hệ thống chỉ kiểm tra chính sách password | Không phải password change event |
+| `password.changed.by_user` | Signed-in user proactively changes password | "Your account password has been changed" |
+| `password.reset.completed` | User completes password recovery flow | "Your password has been reset" |
+| `password.changed.by_admin` | Authorized administrator performs credential change workflow | State change came from support/admin workflow; avoid unnecessary disclosure |
+| `password.change.attempt.denied` | Rejected due to insufficient authority or auth failure | Consider controlled risk alert; **never say it succeeded** |
+| `password.reset.requested` | Someone only requested a reset path | Message specifically about the **request**, not confirming password change |
+| `credential.rehash.completed` | Legacy hash rehashed after valid login, same underlying password | **Normally do not** tell the user they changed their password |
+| `password.policy.reviewed` | System only evaluated password policy | Not a password-change event |
 
-### Một nguyên tắc đặc biệt: rehash không phải đổi mật khẩu
+### Special Rule: Rehashing Is Not a Password Change
 
-Ví dụ tài khoản có bcrypt cost cũ, người dùng đăng nhập bằng mật khẩu đang dùng; hệ thống verify và tạo hash Argon2id mới với salt mới. Đây là **nâng cấp bộ xác minh**, không phải người dùng chọn mật khẩu khác.
+Suppose an account holds an older bcrypt cost, the user signs in with their current password, and the system verifies it and creates a new Argon2id hash with a fresh salt. That is a **verifier upgrade**, not the user choosing a different password.
 
-Nếu gửi thông báo “Mật khẩu đã thay đổi” cho mỗi lần rehash, người dùng dễ hoang mang và hệ thống tạo ra cảnh báo giả. Sự kiện rehash nên được phân loại riêng cho **audit/telemetry nội bộ**. Chỉ phát hành thông báo password change khi **bí mật mà người dùng dùng để đăng nhập thực sự được đổi hoặc đặt lại**.
+Sending "Your password was changed" on every rehash confuses users and creates false alarms. Rehash events belong in **internal audit/telemetry**. Only emit password-change notices when the **secret used to log in is actually changed or reset**.
 
-### Khi tài khoản không có mật khẩu cục bộ
+### When an Account Has No Local Password
 
-Một tài khoản chỉ đăng nhập qua SSO, passkey hoặc federated identity có thể **không có password verifier trong hệ thống này**. Không phát sinh `password.changed` vì một sự kiện đăng nhập SSO thông thường. Nếu thông tin xác thực được quản lý bởi nhà cung cấp danh tính, cơ chế thông báo của nhà cung cấp cần được phối hợp theo hợp đồng và phạm vi trách nhiệm.
+An account signing in exclusively via SSO, passkey, or federated identity may have **no local password verifier**. Do not emit `password.changed` for a routine SSO login. If credentials are managed by an identity provider, coordinate notifications with the provider according to contracts and responsibility boundaries.
 
-## 4. Kênh nào nên nhận thông báo?
+## 4. Which Channel Should Receive the Notification?
 
-Thông báo bảo mật nên tới **kênh đã được tài khoản đăng ký và xác minh**, không lấy địa chỉ người nhận do request đổi mật khẩu cung cấp.
+Security notifications should go to a **channel registered and verified on the account**, never to a recipient address supplied by the password-change request itself.
 
-| Kênh | Ưu điểm | Hạn chế và kiểm soát |
+| Channel | Advantage | Limitations and Controls |
 | --- | --- | --- |
-| Email đã xác minh | Phổ biến, người dùng có thể thấy ngoài ứng dụng | Email có thể bị chiếm, spam/phishing, giao trễ hoặc bounce |
-| Push notification tới thiết bị đã đăng ký | Có thể nhận nhanh, thêm bối cảnh thiết bị | Thiết bị có thể đã mất/chiếm; push chỉ là tín hiệu, không phải MFA |
-| Trung tâm thông báo trong ứng dụng | Có thể xem lịch sử thay đổi trong môi trường chính thức | Nếu người dùng đã mất quyền truy cập sẽ khó thấy |
-| SMS (nếu chính sách hỗ trợ) | Có thể dự phòng khi email không dùng được | Rủi ro SIM swap, chuyển tiếp, chi phí và lộ nội dung trên lock screen |
-| Kênh hỗ trợ/doanh nghiệp | Phù hợp trường hợp tài khoản đặc quyền, hệ thống doanh nghiệp | Cần quy định quyền xem và chính sách dữ liệu |
+| Verified email | Widely accessible; visible outside the app | Email can be compromised, filtered/phished, delayed, or bounced |
+| Push notification to registered device | Fast delivery, carries device context | Device could be lost/compromised; push is a signal, not MFA |
+| In-app notification center | Shows change history inside official environment | Hard to see if user already lost access |
+| SMS (if policy supports) | Fallback when email is unavailable | SIM-swap risk, forwarding, cost, and lock-screen exposure |
+| Support / enterprise channel | Fits privileged accounts and enterprise setups | Requires viewing permissions and data policies |
 
-**Không dùng thông báo như yếu tố xác thực bổ sung**: một email đã gửi không đồng nghĩa người nhận đã phê duyệt thay đổi. Nếu bắt buộc xác minh quyền trước khi đổi, hãy dùng quy trình xác thực riêng với yếu tố phù hợp.
+**Never treat a notification as an additional authentication factor**: sending an email does not mean the recipient approved the change. If pre-change verification is required, build a dedicated authentication step with appropriate factors.
 
-### Kênh tin cậy trước và sau sự kiện
+### Trusted Channels Before and After the Event
 
-Giả sử kẻ tấn công thay cả email liên hệ rồi đổi mật khẩu. Nếu thông báo chỉ gửi tới **email mới vừa được khai báo**, người sở hữu cũ có thể hoàn toàn không hay biết.
+Suppose an attacker changes the contact email and then changes the password. If the notification goes only to the **newly supplied email**, the rightful owner may remain completely unaware.
 
-Thiết kế nên:
+Your design should:
 
-- Chỉ dùng địa chỉ **đã được xác minh** làm kênh liên hệ bảo mật.
-- Khi email và mật khẩu thay đổi trong cùng một khoảng thời gian, xem xét gửi thông báo phù hợp tới **kênh đã xác minh trước khi thay đổi**, theo chính sách bảo mật/quyền riêng tư.
-- Không chuyển hướng thông báo tới địa chỉ do request tự ý truyền lên.
-- Giữ **tham chiếu an toàn hoặc bản chụp được bảo vệ** của địa chỉ nhận đã tin cậy tại thời điểm sự kiện, tránh worker đọc email mới rồi gửi sai người.
-- Nếu địa chỉ cũ không còn thuộc quyền kiểm soát của chủ tài khoản, cần quy trình cập nhật/thu hồi kênh có xác minh, không mặc định mọi địa chỉ lịch sử đều còn phù hợp mãi mãi.
+- Use only **verified** addresses as security contact channels.
+- When email and password change close together, consider notifying the **pre-change verified channel** per security and privacy policies.
+- Never redirect notifications to an arbitrary address passed in the request.
+- Capture a **safe reference or protected snapshot** of the trusted recipient at event time, preventing workers from later reading the newer email and notifying the wrong person.
+- If an old address is no longer controlled by the owner, have a verified update/revocation process rather than assuming every historical address stays valid forever.
 
-**Đánh đổi quyền riêng tư:** gửi tới email cũ có thể làm lộ thông tin tài khoản cho người hiện sở hữu địa chỉ được tái cấp hoặc người khác dùng chung hộp thư. Cần áp dụng chính sách thời gian lưu, xác minh quyền sở hữu và đánh giá rủi ro của hệ thống; không coi việc gửi mọi địa chỉ cũ là mặc định an toàn tuyệt đối.
+**Privacy trade-off:** sending to an old email can expose account info to whoever later owns a recycled address or shares that mailbox. Apply retention policies, ownership verification, and risk assessment rather than treating emailing all past addresses as unconditionally safe.
 
-## 5. Nội dung thông báo: đủ hữu ích nhưng không lộ bí mật
+## 5. Notification Content: Helpful Without Leaking Secrets
 
-Một thông báo tốt trả lời được **sự kiện gì xảy ra, vào lúc nào, người nhận nên làm gì nếu không phải mình**, nhưng không đưa bí mật vào email/SMS/push.
+A good notice answers **what happened, when it happened, and what to do if it wasn't you**, without putting secrets into email/SMS/push.
 
-### Nên có
+### Should Include
 
-- Tên dịch vụ chính thức và mô tả ngắn: “Mật khẩu tài khoản của bạn đã được thay đổi”.
-- **Thời điểm sự kiện thực sự hoàn tất** (có múi giờ hoặc hiển thị UTC rõ ràng), không dùng thời điểm worker gửi email làm thời điểm đổi.
-- Mô tả nguồn thay đổi ở mức đã xác thực, chẳng hạn “trong phần cài đặt bảo mật” hoặc “qua quy trình đặt lại mật khẩu”.
-- Hướng dẫn nếu không phải người nhận: **truy cập ứng dụng/trang web chính thức bằng đường quen thuộc**, kiểm tra phiên đăng nhập và dùng quy trình bảo vệ tài khoản.
-- Kênh hỗ trợ chính thức và mã tham chiếu sự kiện **không phải token bí mật** nếu cần phục vụ chăm sóc khách hàng.
-- Ngôn ngữ dễ hiểu, có thể hiển thị được trên mobile và dễ tiếp cận.
+- Official service name and brief description: "Your account password has been changed."
+- **Actual completion time** (with explicit timezone or UTC), not when the worker happened to send the email.
+- Authenticated origin description, such as "from security settings" or "via password reset."
+- Guidance if unrecognized: **open the official app or type the website address directly**, review login sessions, and follow account protection steps.
+- Official support channels and a **non-secret event reference ID** if needed for customer support.
+- Plain, accessible language that displays cleanly on mobile.
 
-### Không nên có
+### Must Not Include
 
-- Mật khẩu cũ hoặc mới, **kể cả che bớt** (ví dụ “bắt đầu bằng Ab…”).
-- Hash Argon2id/bcrypt/scrypt/PBKDF2, salt, pepper, API key, mã OTP hoặc reset token.
-- Liên kết reset có chứa token được tự tạo **chỉ để đặt vào thông báo đã đổi thành công**.
-- Địa chỉ IP chính xác, vị trí GPS, user agent đầy đủ hoặc thông tin thiết bị nhạy cảm nếu không cần thiết và chưa được đánh giá quyền riêng tư.
-- Thông tin định danh vượt mức cần thiết, như số giấy tờ tùy thân, toàn bộ email khác, số điện thoại hoặc dữ liệu tài chính.
-- Yêu cầu “trả lời email này bằng mật khẩu/OTP để xác nhận” hoặc đe dọa giả mạo kiểu “bắt buộc nhấn link ngay để không bị khóa tài khoản”.
+- Old or new passwords, **even masked** (e.g., "starting with Ab…").
+- Argon2id/bcrypt/scrypt/PBKDF2 hashes, salts, peppers, API keys, OTPs, or reset tokens.
+- A reset link containing a newly minted token **just to embed inside a completion notice**.
+- Exact IP addresses, GPS locations, full user agents, or sensitive device info unless necessary and privacy-reviewed.
+- Excessive identifiers such as government ID numbers, all alternate emails, phone numbers, or financial data.
+- Prompts to "reply with your password/OTP to confirm" or fake urgency like "click this link immediately or your account will be locked."
 
-### Ví dụ thông báo email bằng tiếng Việt
+### Example Email Notification
 
-> **Tiêu đề:** Thông báo bảo mật: mật khẩu tài khoản đã thay đổi
+> **Subject:** Security alert: Your account password was changed
 >
-> Mật khẩu của tài khoản trên Dịch vụ đã được thay đổi thành công lúc **14:35, ngày 29/11/2026 (GMT+7)**.
+> Your password for your Service account was successfully changed at **14:35 on 29/11/2026 (GMT+7)**.
 >
-> Nếu bạn thực hiện thao tác này, bạn không cần làm gì thêm.
+> If you made this change, no further action is needed.
 >
-> Nếu bạn **không** thực hiện, hãy mở ứng dụng hoặc tự nhập địa chỉ website chính thức của dịch vụ, truy cập mục **Bảo mật tài khoản** để xem các phiên đăng nhập, thực hiện khôi phục tài khoản và liên hệ hỗ trợ nếu cần.
+> If you **did not** make this change, open the app or manually enter the official Service website URL, go to **Account Security** to review signed-in sessions, initiate account recovery, and contact support if needed.
 >
-> Để bảo vệ bạn, chúng tôi **không bao giờ yêu cầu gửi mật khẩu hoặc mã OTP qua email**.
+> To protect you, we **never ask for your password or OTP codes via email**.
 >
-> Mã tham chiếu: `SEC-EVT-EXAMPLE-001` *(giá trị giả lập)*.
+> Reference ID: `SEC-EVT-EXAMPLE-001` *(illustrative value)*.
 
-Thời gian và mã tham chiếu trên là **dữ liệu minh họa**, không phải sự kiện thực. Trong ứng dụng, template cần lấy thời gian từ event đã commit và định dạng theo locale/timezone người dùng hoặc ghi rõ UTC.
+The timestamp and reference ID above are **illustrative data**, not real events. In production, templates must pull the time from the committed event and format it in the user's locale/timezone or explicitly display UTC.
 
-### Ví dụ push notification
+### Example Push Notification
 
 ```text
-Tiêu đề: Có thay đổi bảo mật
-Nội dung: Mật khẩu tài khoản đã được thay đổi.
-          Nếu không phải bạn, hãy mở ứng dụng để kiểm tra.
+Title: Security update
+Body: Your account password was changed.
+      If this wasn't you, open the app to review.
 ```
 
-Push nên tránh hiển thị quá nhiều dữ liệu vì có thể bị đọc trên màn hình khóa. Không dùng push payload làm nơi vận chuyển password hash, reset token hoặc secret.
+Push payloads should avoid excessive detail because they can appear on lock screens. Never use push payloads to transport password hashes, reset tokens, or secrets.
 
-## 6. Giảm nguy cơ phishing từ chính thông báo
+## 6. Reducing Phishing Risk from Notifications Themselves
 
-Email “mật khẩu vừa thay đổi” là chủ đề mà kẻ tấn công dễ mạo danh. Một thiết kế tốt cần giảm khả năng người dùng nhấp vào liên kết giả.
+"Your password was changed" emails are prime targets for impersonation. Good design reduces the chance users click spoofed links.
 
-Các thực hành nên áp dụng:
+Recommended practices:
 
-1. **Tên người gửi và miền gửi chính thức** nhất quán; cấu hình email authentication như SPF, DKIM và DMARC theo hạ tầng gửi thư của tổ chức.
-2. Không nhúng đường dẫn rút gọn hoặc URL chuyển hướng không được kiểm soát.
-3. Nếu có liên kết hỗ trợ, dùng **HTTPS trên tên miền thuộc quyền kiểm soát và allowlist**, tránh URL do người dùng hoặc event payload tự đặt.
-4. Không yêu cầu mật khẩu, mã OTP hoặc dữ liệu khôi phục qua email, chat hoặc điện thoại.
-5. Hướng dẫn người dùng **tự mở ứng dụng hoặc nhập URL chính thức** nếu nghi ngờ email.
-6. Nội dung, kiểu chữ và thương hiệu phải nhất quán; nhưng **logo đẹp không phải bằng chứng email thật**.
-7. Nếu muốn cung cấp nút “Đây không phải tôi”, không nên biến nó thành **đường đổi mật khẩu hoặc đảo ngược thay đổi chỉ bằng một nhấp chuột** không xác thực.
+1. **Consistent official sender name and domain**; configure email authentication such as SPF, DKIM, and DMARC matching your organization's mail infrastructure.
+2. Never embed URL shorteners or unvalidated redirect URLs.
+3. If including support links, use **HTTPS on controlled, allowlisted domains**, never user- or payload-supplied URLs.
+4. Never ask for passwords, OTPs, or recovery secrets via email, chat, or phone.
+5. Instruct users to **open the app directly or type the official URL** when in doubt.
+6. Keep copy, typography, and branding consistent—while recognizing **a nice logo does not prove an email is authentic**.
+7. If offering a "This wasn't me" button, never make it an unauthenticated **one-click password revert or change**.
 
-Nút “Không phải tôi” có thể mở trang hướng dẫn bảo mật chính thức. Nếu có quy trình khôi phục tự động, nó cần **chứng minh quyền sở hữu và bảo vệ chống lạm dụng riêng**, tránh tạo đường chiếm tài khoản mới.
+A "Wasn't me" link can open an official security guidance page. Any automated recovery flow must have **independent ownership verification and anti-abuse controls**, avoiding a new takeover vector.
 
-## 7. Thời điểm gửi: sự kiện phải phản ánh dữ liệu đã commit
+## 7. Delivery Timing: Events Must Reflect Committed Data
 
-Đây là quy tắc quan trọng nhất trong triển khai:
+This is the single most important implementation rule:
 
-**Chỉ phát hành sự kiện “đổi mật khẩu thành công” sau khi trạng thái credential mới đã được commit thành công**, hoặc ghi event vào cùng giao dịch như thay đổi credential.
+**Only emit a "password changed successfully" event after the new credential state has committed**, or write the event inside the same transaction as the credential update.
 
-Nếu ứng dụng gửi email trước rồi DB transaction rollback, người dùng nhận thông báo sai. Nếu DB commit rồi chương trình crash trước bước gửi email, thông báo có thể bị mất. Giải pháp phổ biến là **transactional outbox**.
+If the application sends the email first and the DB transaction rolls back, the user gets a false alarm. If the DB commits and the process crashes before emailing, the notice is lost. The standard solution is a **transactional outbox**.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth service
     participant D as Database
     participant W as Outbox worker
-    participant M as Nhà cung cấp gửi thư
+    participant M as Mail provider
 
-    U->>A: Yêu cầu đổi mật khẩu
-    A->>A: Tái xác thực / MFA / validate / tạo hash mới
-    A->>D: Transaction: cập nhật credential + security event/outbox
-    D-->>A: Commit thành công
-    A-->>U: Đổi mật khẩu thành công
-    W->>D: Đọc outbox sự kiện đã commit
-    W->>M: Gửi thông báo với idempotency key (nếu hỗ trợ)
-    M-->>W: Kết quả chấp nhận/gửi
-    W->>D: Cập nhật trạng thái delivery / retry nếu cần
+    U->>A: Password change request
+    A->>A: Reauth / MFA / validate / create new hash
+    A->>D: Transaction: update credential + security event/outbox
+    D-->>A: Commit succeeded
+    A-->>U: Password change succeeded
+    W->>D: Read committed outbox events
+    W->>M: Send notification with idempotency key (if supported)
+    M-->>W: Accepted/send outcome
+    W->>D: Update delivery status / retry if needed
 ```
 
-**Transaction DB không bao gồm việc gửi email qua Internet.** Không nên giữ transaction/lock DB mở trong lúc gọi API nhà cung cấp email. Việc gửi bất đồng bộ làm giảm độ trễ của đổi mật khẩu và cho phép retry độc lập.
+**DB transactions do not include sending emails over the Internet.** Never hold DB transactions/locks open while calling an email provider API. Asynchronous dispatch reduces password-change latency and enables independent retries.
 
-### Những thay đổi cần đồng bộ về mặt bảo mật
+### Security Changes to Synchronize
 
-Cùng với cập nhật password verifier, hệ thống thường cần:
+Alongside updating the password verifier, systems typically need to:
 
-- Tăng **credential version** hoặc cập nhật `password_changed_at`.
-- Xác lập chính sách thu hồi/tiếp tục phiên hiện có.
-- Ghi **audit/security event** và **notification outbox** một cách bền vững.
-- Duy trì ràng buộc giao dịch chống race giữa hai yêu cầu đổi/reset mật khẩu.
+- Increment **credential version** or update `password_changed_at`.
+- Establish the session revocation/retention policy.
+- Durably record the **audit/security event** and **notification outbox**.
+- Maintain transactional guards against races between concurrent change/reset requests.
 
-Nếu session revocation phụ thuộc vào một cơ sở dữ liệu hoặc dịch vụ khác, hệ thống cần cơ chế nhất quán/đồng bộ rõ. Chỉ phát hành email không thay cho việc thu hồi phiên khi chính sách yêu cầu.
+If session revocation relies on a separate database or service, implement an explicit consistency/sync strategy. Simply sending an email never substitutes for revoking sessions when policy requires it.
 
-## 8. Transactional outbox: tránh mất hoặc gửi sai thông báo
+## 8. Transactional Outbox: Preventing Lost or False Notices
 
-### 8.1. Thiết kế dữ liệu minh họa
+### 8.1. Illustrative Data Design
 
 ```text
 accounts:
@@ -254,16 +254,16 @@ notification_outbox:
   created_at
 ```
 
-Đây là **schema khái niệm**, không phải bảng có thể áp dụng nguyên vẹn vào mọi hệ quản trị. Trong hệ thống đa tenant, cần thêm ràng buộc tenant/account phù hợp. Không ghi plaintext password, reset token hoặc hash vào event payload. Tham chiếu người nhận phải được lấy từ **kênh đã xác minh**, không từ dữ liệu tùy ý của request.
+This is a **conceptual schema**, not a literal table for every RDBMS. Multi-tenant systems need appropriate tenant/account constraints. Never store plaintext passwords, reset tokens, or hashes in event payloads. Recipient references must come from a **verified channel**, never arbitrary request fields.
 
-Một event có **ID bất biến** giúp deduplicate giữa outbox, queue và nhà cung cấp gửi. Cần tách:
+An **immutable event ID** enables deduplication across outbox, queue, and provider. Separate:
 
-- **Security event:** khẳng định sự kiện đổi mật khẩu đã commit, dùng cho audit.
-- **Delivery state:** thư đã được tạo/gửi/chấp nhận/chuyển phát hay thất bại; đây là trạng thái của hệ thống thông báo, không phải của mật khẩu.
+- **Security event:** attests the password change committed, used for auditing.
+- **Delivery state:** whether the message was created/sent/accepted/delivered or failed; this tracks notification system state, not password state.
 
-Không ghi `status=sent` đồng nghĩa người dùng đã **nhận và đọc** thông báo. Nhà cung cấp email có thể chấp nhận yêu cầu gửi nhưng thư vẫn bị lọc spam, trì hoãn hoặc bounce.
+Never treat `status=sent` as proof the user **received and read** the notice. An email provider may accept the send request while the message still hits spam filters, delays, or bounces.
 
-### 8.2. Pseudocode cập nhật nguyên tử
+### 8.2. Atomic Update Pseudocode
 
 ```text
 change_password(account, old_password, new_password, auth_context):
@@ -282,7 +282,7 @@ change_password(account, old_password, new_password, auth_context):
     event_id = create_unique_event_id()
 
     BEGIN TRANSACTION
-        # Kiểm tra credential vẫn là bản đã verify.
+        # Confirm credential is still the verified version.
         changed = update_credential_if_version_matches(
             account, current.version, new_verifier,
             increment_credential_version=True,
@@ -306,207 +306,207 @@ change_password(account, old_password, new_password, auth_context):
     return "password_change_committed"
 ```
 
-**Pseudocode không chạy trực tiếp.** Bước xác minh mật khẩu cũ và tạo hash mới nên diễn ra **ngoài transaction khóa DB dài**, còn bước cập nhật phải có **compare-and-swap** theo credential version để ngăn trạng thái cũ ghi đè mật khẩu mới. Đối với kênh nhận, nếu snapshot được đọc trước transaction thì cần kiểm tra lại phiên bản/kênh trong cùng transaction hoặc dùng ràng buộc phù hợp để tránh gửi sang địa chỉ sai khi email thay đổi đồng thời.
+**Non-runnable pseudocode.** Old-password verification and new-hash computation belong **outside long DB-locking transactions**, while the write must enforce **compare-and-swap** on credential version to stop stale writes from overwriting newer passwords. For recipients, if the snapshot was read pre-transaction, verify version/channel inside the transaction or use suitable guards so concurrent email changes do not misroute notices.
 
-`database_timestamp()` tượng trưng cho thời gian sự kiện được ghi nhận nhất quán; hệ thống cần lưu UTC hoặc timestamp có offset chuẩn, định dạng giờ địa phương chỉ khi render thông báo.
+`database_timestamp()` represents consistent event time recording; store UTC or standard offset timestamps and localize only when rendering notifications.
 
-### 8.3. Vì sao outbox tốt hơn “commit rồi gọi send()”?
+### 8.3. Why Outbox Beats "Commit Then Call send()"
 
-Xét ba tình huống:
+Compare three designs:
 
-| Thiết kế | Sự cố | Hậu quả |
+| Design | Failure | Consequence |
 | --- | --- | --- |
-| Gửi email **trước commit** | DB rollback | Thông báo sai rằng mật khẩu đã đổi |
-| Commit DB rồi gọi send trực tiếp | Service crash giữa hai bước | Mật khẩu đổi nhưng có thể mất thông báo |
-| Commit credential và outbox **cùng transaction** | Service crash sau commit | Outbox còn sự kiện để worker gửi sau |
+| Send email **before commit** | DB rollback | False notification claiming password changed |
+| Commit DB then call send directly | Service crashes between steps | Password changed but notification may be lost |
+| Commit credential and outbox **in same transaction** | Service crashes after commit | Outbox retains the event for a worker to send later |
 
-Outbox không bảo đảm “gửi chính xác một lần” trên toàn hệ thống mạng. Worker có thể gửi thành công rồi crash trước khi đánh dấu `sent`, dẫn tới **gửi lại**. Vì vậy phải thiết kế **at-least-once delivery**, ID bền vững, retry có giới hạn và giảm trùng lặp.
+An outbox does not guarantee "exactly-once delivery" across the network. A worker can send successfully and crash before marking `sent`, causing a **resend**. Design for **at-least-once delivery**, durable IDs, bounded retries, and deduplication.
 
-## 9. Retry, idempotency và thứ tự thông báo
+## 9. Retries, Idempotency, and Notification Ordering
 
-### Retry an toàn
+### Safe Retries
 
-Worker nên:
+A worker should:
 
-1. Lấy một batch event `pending` đã commit với lease/lock phù hợp.
-2. Kiểm tra channel/template và bảo đảm ID sự kiện có thật.
-3. Tạo nội dung từ **dữ liệu sự kiện đáng tin**, không dùng mật khẩu hoặc request body gốc.
-4. Gọi nhà cung cấp với **idempotency key ổn định** nếu nhà cung cấp hỗ trợ.
-5. Ghi trạng thái nhận từ nhà cung cấp, lịch thử tiếp theo hoặc lỗi.
-6. Dùng exponential backoff có jitter, giới hạn số lần retry, dead-letter queue và cảnh báo khi vượt ngưỡng.
+1. Claim a batch of committed `pending` events using appropriate leases/locks.
+2. Validate channel/template and confirm the event ID is genuine.
+3. Render content from **trusted event data**, never raw passwords or request bodies.
+4. Call the provider with a **stable idempotency key** if supported.
+5. Record provider response, next retry schedule, or failure.
+6. Use exponential backoff with jitter, max retry limits, a dead-letter queue, and threshold alerts.
 
-Không giả định `HTTP 200` từ provider chứng minh người nhận đã đọc email; thường nó chỉ cho biết yêu cầu gửi đã được tiếp nhận.
+Never assume `HTTP 200` from a provider proves the user read the email; typically it means only that the send request was accepted.
 
-### Idempotency nhiều lớp
+### Layered Idempotency
 
-- **Thay mật khẩu:** retry của request đổi mật khẩu không được tạo nhiều lần thay đổi không cần thiết hoặc bỏ qua xác minh; thiết kế key/idempotency cho lệnh đổi mật khẩu phải có bảo vệ riêng.
-- **Security event:** mỗi lần thay đổi credential thực sự nên có một `event_id` duy nhất.
-- **Delivery attempt:** dùng `event_id + channel + recipient_ref + template_version` làm cơ sở xác định thông báo logic khi phù hợp.
-- **Provider:** nếu hỗ trợ idempotency key, truyền key nhất quán. Nếu không hỗ trợ, vẫn phải chấp nhận khả năng gửi trùng và giám sát.
+- **Password change:** retrying a password-change request must never trigger redundant changes or bypass verification; protect change commands with dedicated idempotency/state rules.
+- **Security event:** each actual credential change gets one unique `event_id`.
+- **Delivery attempt:** use `event_id + channel + recipient_ref + template_version` as the logical notification identity where appropriate.
+- **Provider:** if idempotency keys are supported, pass a consistent key. If unsupported, accept potential duplicate sends and monitor them.
 
-Thông báo gửi trùng có thể gây phiền nhưng **không được phép** tạo thêm thay đổi mật khẩu, token xác thực hoặc khôi phục tự động.
+Duplicate notifications can annoy users, yet **must never** trigger extra password changes, auth tokens, or automatic resets.
 
-### Thứ tự
+### Ordering
 
-Hai lần thay đổi mật khẩu có thể xảy ra liên tiếp. Email của sự kiện sau có thể đến **trước** email sự kiện trước vì retry hoặc mạng. Vì thế phải ghi **thời điểm sự kiện gốc** rõ ràng và tránh lời văn “đây là mật khẩu hiện tại” hoặc “phiên hiện tại chắc chắn đã được thu hồi” nếu không có dữ liệu để chứng minh.
+Two password changes can happen back-to-back. The later event's email can arrive **before** the earlier event's email due to retries or network routing. Always state the **original event timestamp** clearly and avoid wording like "this is your current password" or "your current sessions are definitely revoked" without supporting proof.
 
-Ví dụ:
+Example:
 
 ```text
-Sự kiện E1: mật khẩu thay đổi lúc 09:10 (email bị chậm)
-Sự kiện E2: mật khẩu thay đổi lúc 09:15 (email gửi nhanh)
+Event E1: password changed at 09:10 (email delayed)
+Event E2: password changed at 09:15 (email delivered quickly)
 
-Người dùng có thể nhận E2 trước E1.
-Nội dung nên ghi: "Đã có lần thay đổi lúc 09:10/09:15",
-không dùng thứ tự hộp thư để kết luận trạng thái credential mới nhất.
+User may receive E2 before E1.
+Body should state: "A change occurred at 09:10/09:15",
+never using inbox arrival order to infer latest credential state.
 ```
 
-## 10. Đổi mật khẩu phải đi cùng bảo vệ phiên
+## 10. Password Changes Must Pair with Session Protection
 
-Thông báo chỉ nói người dùng biết một thay đổi. Hệ thống còn phải quyết định **phiên nào được tiếp tục dùng** sau thay đổi.
+A notification only informs the user of a change. The system must also decide **which sessions remain valid** afterward.
 
-Có thể áp dụng theo chính sách:
+Depending on policy, apply:
 
-- Thu hồi **các phiên và refresh token khác** sau khi người dùng chủ động đổi mật khẩu.
-- Giữ phiên hiện tại đã qua step-up hoặc yêu cầu đăng nhập lại, tùy mức rủi ro và UX đã thiết kế.
-- Với **reset mật khẩu** hoặc thay đổi bị nghi chiếm quyền, xem xét thu hồi rộng hơn và yêu cầu xác thực lại.
-- Tăng `session_version`/`credential_version`, kiểm tra tại nơi cấp token và các request cần bảo vệ; token tự chứa không được kiểm tra trạng thái có thể tiếp tục hợp lệ tới khi hết hạn.
-- Không quên mobile app, browser lâu không dùng, token làm mới và các cơ chế đăng nhập tự động.
+- Revoking **other sessions and refresh tokens** after a user-initiated password change.
+- Keeping the stepped-up current session or forcing re-login, per risk and designed UX.
+- For **password resets** or suspected compromise, consider broader revocation and forced reauthentication.
+- Incrementing `session_version`/`credential_version` and checking it at token issuance and protected requests; self-contained tokens without state checks can stay valid until expiration.
+- Remembering mobile apps, long-idle browsers, refresh tokens, and auto-login mechanisms.
 
-Nếu email viết “Chúng tôi đã đăng xuất tất cả thiết bị” nhưng hệ thống **chưa thực sự thu hồi**, đó là thông báo sai và có thể gây cảm giác an toàn giả. Chỉ tuyên bố những bảo vệ đã được thực thi và có thể xác minh.
+If an email states "We signed out all your devices" when the system **has not actually revoked them**, that is a false claim creating false assurance. State only protections that are enforced and verifiable.
 
-### Luồng đổi mật khẩu khác reset mật khẩu
+### Change Flow vs. Reset Flow
 
-| Thuộc tính | Đổi mật khẩu khi đang đăng nhập | Reset qua quên mật khẩu |
+| Attribute | Password Change While Logged In | Forgot-Password Reset |
 | --- | --- | --- |
-| Điểm bắt đầu | Có phiên đăng nhập | Có yêu cầu khôi phục |
-| Cơ sở xác thực | Thường mật khẩu hiện tại và/hoặc tái xác thực/step-up | Token reset entropy cao, hết hạn và một lần dùng theo chính sách |
-| Hash mới | Password KDF hiện hành, salt mới | Password KDF hiện hành, salt mới |
-| Notification | “Đã thay đổi mật khẩu” | “Đã đặt lại mật khẩu” |
-| Bảo vệ phiên | Thu hồi/giữ theo chính sách đổi mật khẩu | Đánh giá thu hồi phiên mạnh hơn |
-| Nếu không phải người dùng | Tài khoản có thể đang bị chiếm | Kênh khôi phục có thể bị chiếm; cần phản ứng nhanh |
+| Starting point | Active authenticated session | Recovery request |
+| Auth basis | Typically current password and/or reauth/step-up | High-entropy, expiring, single-use reset token per policy |
+| New hash | Current password KDF, fresh salt | Current password KDF, fresh salt |
+| Notification | "Password changed" | "Password reset" |
+| Session defense | Revoke/retain per change policy | Evaluate stricter session revocation |
+| If not the user | Account may be compromised | Recovery channel may be compromised; respond fast |
 
-Kẻ tấn công không nên có thể dùng một email thông báo như **reset token mới**. Thông báo thành công không chứa khả năng tự động đảo ngược thao tác.
+An attacker must never be able to turn a notification email into a **new reset token**. A success notice carries no automatic rollback capability.
 
-## 11. Nội dung và chiến lược khi người nhận nói “không phải tôi”
+## 11. Content and Strategy When the Recipient Says "Not Me"
 
-Một thông báo hữu ích phải dẫn tới quy trình **khôi phục an toàn** chứ không đưa người nhận vào một đường xác thực yếu khác.
+A helpful notice must lead into a **secure recovery flow**, not push the user into another weak authentication shortcut.
 
-### Phản ứng có thể đề xuất
+### Recommended User Actions
 
-1. Mở ứng dụng hoặc tự nhập website chính thức, không nhập mật khẩu vào trang từ link đáng ngờ.
-2. Kiểm tra hoạt động bảo mật và các phiên đăng nhập nếu còn quyền truy cập.
-3. Sử dụng **luồng khôi phục tài khoản chính thức** nếu không đăng nhập được; không yêu cầu support cung cấp mật khẩu gốc.
-4. Thu hồi phiên bất thường, đổi mật khẩu qua kênh đáng tin, rà soát MFA/phương thức khôi phục và thông tin liên hệ.
-5. Liên hệ bộ phận hỗ trợ qua địa chỉ đã biết; cung cấp **mã tham chiếu sự kiện không nhạy cảm** nếu cần.
+1. Open the app directly or type the official website URL; never enter passwords on pages from suspicious links.
+2. Inspect security activity and active sessions if access remains.
+3. Use the **official account recovery flow** if locked out; never ask support for the original password.
+4. Revoke suspicious sessions, change the password via a trusted channel, and audit MFA/recovery methods and contact info.
+5. Contact support via known official channels; share a **non-sensitive event reference code** if helpful.
 
-### Những việc hệ thống không nên cho phép
+### What the System Must Never Allow
 
-- Chỉ cần biết `event_id` trong email để hoàn tác password change.
-- Một liên kết “đổi lại mật khẩu cũ” không có xác thực và token được bảo vệ.
-- Dùng email là yếu tố duy nhất để vượt qua toàn bộ chính sách MFA mà không có mô hình phục hồi được đánh giá.
-- Gửi mật khẩu mới, mã khôi phục hoặc token qua phản hồi email.
-- Tự động khóa vĩnh viễn tài khoản chỉ vì ai đó báo cáo hoặc bấm “không phải tôi” mà thiếu bước xác minh, tạo nguy cơ bị đối phương quấy rối/DoS.
+- Knowing only the `event_id` in the email to undo the password change.
+- A "restore old password" link lacking authentication and protected tokens.
+- Using email alone to bypass all MFA policies without an evaluated recovery model.
+- Sending new passwords, recovery codes, or tokens in email replies.
+- Permanently locking an account automatically just because someone clicked or reported "not me" without verification, creating a harassment/DoS vector.
 
-**Không nên hứa rằng người dùng sẽ khôi phục ngay lập tức** nếu quy trình có xác minh bổ sung, thời gian chờ hoặc các điều kiện bảo vệ tài khoản đặc quyền.
+**Never promise instant recovery** if the workflow includes extra verification, waiting periods, or protections for privileged accounts.
 
-## 12. Thông báo và tính riêng tư của người dùng
+## 12. Notifications and User Privacy
 
-Bảo mật không chỉ là chọn thuật toán KDF. Bản thân thông báo có thể tiết lộ rằng ai đó có tài khoản hoặc đã thực hiện hành động nhạy cảm.
+Security is not just choosing a KDF. A notification itself can disclose that someone holds an account or performed a sensitive action.
 
-### Giảm dữ liệu hiển thị
+### Data Minimization
 
-| Dữ liệu | Có nên gửi? | Lý do |
+| Data | Should It Be Sent? | Reason |
 | --- | --- | --- |
-| Sự kiện “mật khẩu đã đổi” | Có, cho kênh được phép | Mục đích chính của thông báo |
-| Thời điểm với múi giờ rõ | Thường có | Giúp người dùng đối chiếu hoạt động |
-| Tên dịch vụ và vùng cài đặt | Có thể | Tạo ngữ cảnh |
-| IP và vị trí suy đoán chính xác | Thận trọng | Có thể sai, lộ riêng tư và tạo tin tưởng giả |
-| Loại thiết bị/trình duyệt tổng quát | Chỉ khi đáng tin, hữu ích và được phê duyệt | User agent có thể giả mạo |
-| Mật khẩu cũ/mới hoặc gợi ý mật khẩu | **Không** | Làm lộ bí mật |
-| Password hash, salt, pepper | **Không** | Không cần cho người nhận; hash là dữ liệu nhạy cảm |
-| Reset token/mã OTP | **Không** trong thông báo hoàn tất | Tạo rủi ro chiếm quyền |
-| Mã sự kiện không chứa secret | Có thể | Hỗ trợ tra cứu nội bộ có phân quyền |
+| "Password changed" event | Yes, to authorized channel | Primary purpose of the notice |
+| Timestamp with clear timezone | Usually yes | Helps user correlate activity |
+| Service name and settings area | Optional | Provides context |
+| Exact IP and guessed geolocation | Use caution | Can be inaccurate, leak privacy, and create false trust |
+| Broad device/browser category | Only if reliable, useful, and approved | User agents can be spoofed |
+| Old/new password or password hints | **No** | Leaks secrets |
+| Password hash, salt, pepper | **No** | Unnecessary for recipient; hashes are sensitive data |
+| Reset token/OTP | **No** inside completion notice | Creates takeover risk |
+| Non-secret event ID | Optional | Aids role-authorized internal lookup |
 
-Đối với email chung, điện thoại có thông báo màn hình khóa hoặc một kênh dùng chung trong gia đình/doanh nghiệp, có thể dùng thông điệp **ngắn và ít dữ liệu**. Hệ thống phải có chính sách bảo vệ PII, retention và quyền truy cập vào lịch sử notification.
+For shared emails, phones showing lock-screen previews, or shared family/business channels, keep messages **brief and minimal**. Maintain PII protection, retention, and access-control policies for notification history.
 
-### Chú ý khi đổi địa chỉ email
+### Careful Handling When Email Changes
 
-Khi email bảo mật vừa thay đổi, quyết định gửi tới địa chỉ cũ hay mới cần có **quy tắc đã xác định**; không dựa trên việc worker đọc “email mới nhất” tại thời điểm gửi. Nếu chọn giữ bản chụp email cũ cho một sự kiện bảo mật, phải bảo vệ bản chụp (mã hóa/quyền truy cập/TTL) vì nó cũng là dữ liệu cá nhân.
+When the security email just changed, whether to notify the old or new address must follow a **defined rule**; never let a worker blindly read "latest email" at dispatch time. If retaining a snapshot of the old email for security notices, protect that snapshot (encryption/access control/TTL) because it is personal data.
 
-## 13. Chống spam và không tạo điểm tấn công mới
+## 13. Anti-Spam and Avoiding New Attack Surfaces
 
-Thông báo đôi khi bị lạm dụng để quấy rối, làm đầy hộp thư hoặc xác định tài khoản có tồn tại.
+Notifications are sometimes abused to harass users, flood inboxes, or enumerate accounts.
 
-### Các nguy cơ
+### Risks
 
-- Kẻ tấn công gửi hàng loạt yêu cầu **sai mật khẩu cũ**, hy vọng ứng dụng gửi mỗi lần một email “đổi mật khẩu”.
-- Client tự điền `notify_email` để chuyển thư tới nạn nhân không liên quan.
-- Endpoint reset không kiểm soát số lần gửi email, cho phép abuse hoặc mail bombing.
-- Một hàng đợi bị retry liên tục tạo nhiều thông báo cho cùng sự kiện.
-- Nội dung email phản ánh trực tiếp username/display name chưa được escape, dẫn tới injection trong HTML/template.
-- Thông báo chứa URL do người dùng cung cấp, dẫn người nhận tới trang phishing.
-- Một event không được xác thực phát hành ngoài luồng commit rồi gửi cảnh báo giả.
+- An attacker submits bursts of **wrong old-password** requests hoping each sends a "password changed" email.
+- Client supplies `notify_email` to redirect emails to an unrelated victim.
+- Unthrottled reset endpoints allow abuse or mail bombing.
+- A stuck retry queue blasts duplicate notices for the same event.
+- Email body reflects unescaped usernames/display names, causing HTML/template injection.
+- Notification embeds user-supplied URLs directing recipients to phishing sites.
+- Unauthenticated events emit outside the commit path and trigger spoofed alerts.
 
-### Kiểm soát
+### Controls
 
-1. Gửi **success notification** chỉ từ **sự kiện credential commit đáng tin**, không từ một request thất bại.
-2. Rate limit ở đường đổi/reset và hệ thống thông báo; không được để rate limit thông báo làm mất vĩnh viễn **security event gốc**.
-3. Sanitize/escape dữ liệu động trong email HTML; sử dụng template được version hóa và allowlist URL.
-4. Không cho client chọn kênh nhận thành công tùy ý; tham chiếu từ dữ liệu tài khoản đã xác minh.
-5. Hạn chế retry, deduplicate và cảnh báo backlog/nhà cung cấp gửi lỗi.
-6. Tách các cảnh báo **nỗ lực bất thường** khỏi thông báo thành công để không gây hoang mang và không tạo công cụ spam dễ dùng.
-7. Đánh giá chống enumeration trên cả response, thời gian, tần suất email và side effects.
+1. Emit **success notifications** solely from **trusted credential commit events**, never failed requests.
+2. Rate-limit change/reset paths and notification dispatch; never let notification rate limits silently drop the **underlying security event**.
+3. Sanitize/escape dynamic values in HTML emails; use versioned templates and URL allowlists.
+4. Never let clients pick arbitrary success-notification targets; pull from verified account records.
+5. Cap retries, deduplicate, and alert on backlogs/provider failures.
+6. Separate **suspicious attempt alerts** from success notices to avoid confusion and easy spam tools.
+7. Assess enumeration resistance across HTTP responses, timing, email frequency, and side effects.
 
-Với người dùng thực hiện đổi mật khẩu nhiều lần liên tiếp, có thể cần **gom hoặc xếp thứ tự thông báo** vì UX, nhưng không được xóa dấu vết audit của từng lần đổi thành công. Việc gom có thể làm mất khả năng đối chiếu thời điểm; nên có chính sách rõ và giữ bản ghi sự kiện độc lập.
+If a user changes their password multiple times in a row, UX may call for **coalescing or ordering notices**, yet never erase audit records for each committed change. Coalescing can obscure timestamps, so define clear policies and preserve independent event logs.
 
-## 14. Xử lý lỗi gửi thông báo
+## 14. Handling Notification Delivery Failures
 
-Một điểm cần thống nhất với sản phẩm: **mật khẩu đã đổi thành công thì lỗi email không có nghĩa mật khẩu chưa đổi**.
+One rule product teams must agree on: **once a password change commits, an email failure does not mean the password did not change**.
 
-| Sự cố | Trạng thái credential | Cách xử lý thông báo |
+| Failure | Credential State | Notification Handling |
 | --- | --- | --- |
-| DB transaction rollback | Chưa đổi | **Không phát hành** sự kiện thành công |
-| DB commit + outbox thành công, mail provider tạm lỗi | Đã đổi | Retry/backoff, theo dõi backlog; không rollback mật khẩu |
-| Worker crash trước khi gửi | Đã đổi | Event vẫn pending để worker khác xử lý |
-| Worker gửi rồi crash trước khi đánh dấu sent | Đã đổi | Có thể gửi trùng; idempotency/dedup nếu có |
-| Địa chỉ email bounce | Đã đổi | Đánh dấu delivery thất bại, áp dụng kênh dự phòng đã được phép |
-| User không đọc hoặc thư vào spam | Đã đổi | Không được mặc định “người dùng đã biết”; có thể cho xem lịch sử trong ứng dụng |
-| Địa chỉ liên hệ đã đổi trong lúc queue | Đã đổi | Gửi theo recipient snapshot/ref được xác minh theo chính sách |
-| Provider nhận yêu cầu, trạng thái delivery chưa rõ | Đã đổi | Không tuyên bố “delivered”; theo dõi receipt khi có |
+| DB transaction rolls back | Unchanged | **Do not emit** success event |
+| DB commit + outbox succeed, mail provider temporarily fails | Changed | Retry/backoff, monitor backlog; do not roll back password |
+| Worker crashes before sending | Changed | Event stays pending for another worker |
+| Worker sends then crashes before marking sent | Changed | Possible duplicate send; idempotency/dedup where supported |
+| Email address bounces | Changed | Mark delivery failed, apply permitted fallback channels |
+| User misses email or it lands in spam | Changed | Never assume "user was notified"; optionally show in-app security history |
+| Contact address changes while queued | Changed | Send to verified recipient snapshot/ref per policy |
+| Provider accepts request, delivery status unknown | Changed | Do not claim "delivered"; track delivery receipts if available |
 
-Ở UI, có thể hiện “Mật khẩu đã được cập nhật. Chúng tôi sẽ gửi thông báo tới kênh bảo mật đã đăng ký.” **Chỉ nói “đã gửi email” khi hệ thống thực sự có dữ liệu xác nhận chấp nhận gửi**, và ngay cả khi đó không đồng nghĩa đã giao đến hộp thư.
+In the UI, display "Password updated. We will send a notice to your registered security channel." **Only state "email sent" when the system actually has provider acceptance data**, and even then acceptance does not equal inbox delivery.
 
-Nếu notification service lỗi kéo dài, cần alert cho đội vận hành; có thể cân nhắc biện pháp kiểm soát rủi ro hoặc hỗ trợ tài khoản bị thay đổi đáng ngờ, nhưng không tự hồi phục mật khẩu cũ bằng cách giải mã hash hay giữ một bản rõ dự phòng.
+If the notification service suffers a prolonged outage, alert operations; consider risk controls or support assistance for suspicious changes, without ever recovering old passwords by decrypting hashes or keeping plaintext backups.
 
-## 15. Quan hệ với password hashing và tham số chi phí
+## 15. Relationship to Password Hashing and Cost Parameters
 
-Thông báo và password hashing phục vụ hai vai trò khác nhau:
+Notifications and password hashing play different roles:
 
-- **Password KDF** bảo vệ bộ xác minh trong DB trước dò đoán ngoại tuyến bằng salt và work factor.
-- **Notification** giúp phát hiện sự kiện thay credential; không làm một mật khẩu yếu trở nên khó đoán.
-- **Session controls/MFA** bảo vệ đường đăng nhập và giảm tác động của mật khẩu bị lộ hoặc phiên bị chiếm.
-- **Audit event** tạo chứng cứ nội bộ về thay đổi; không thay thế việc gửi thông báo tới chủ tài khoản.
+- **Password KDF** protects stored verifiers in the DB against offline guessing via salt and work factor.
+- **Notifications** help detect credential changes; they do not make a weak password harder to guess.
+- **Session controls/MFA** guard the login path and reduce the blast radius of leaked passwords or hijacked sessions.
+- **Audit events** establish internal evidence of changes; they do not replace notifying the account owner.
 
-Khi đổi mật khẩu hợp lệ, hệ thống nên tạo **một password verifier mới** bằng thuật toán được phê duyệt và salt mới:
+On a valid password change, generate a **new password verifier** using an approved algorithm and fresh salt:
 
-| Thuật toán | Khi tạo mật khẩu mới | Chú ý |
+| Algorithm | When Creating New Password | Notes |
 | --- | --- | --- |
-| **Argon2id** | Thường ưu tiên khi thư viện và môi trường hỗ trợ | Benchmark `m/t/p`, giới hạn RAM/KDF concurrent |
-| **scrypt** | Phương án memory-hard nếu cần | Benchmark `N/r/p`, kiểm soát RAM |
-| **bcrypt** | Tương thích với hệ thống hiện có hoặc ràng buộc kỹ thuật | Cost phù hợp, chú ý giới hạn 72 **byte** và Unicode |
-| **PBKDF2-HMAC** | Khi yêu cầu tương thích/tuân thủ cụ thể | PRF, iterations và salt; không memory-hard |
-| **SHA-256 trực tiếp** | **Không dùng** làm verifier mật khẩu | Quá nhanh trước offline guessing |
+| **Argon2id** | Usually preferred when libraries and environment support it | Benchmark `m/t/p`, cap concurrent KDF RAM |
+| **scrypt** | Memory-hard alternative when needed | Benchmark `N/r/p`, bound RAM |
+| **bcrypt** | Compatible with existing systems or technical constraints | Appropriate cost, watch 72-**byte** limit and Unicode |
+| **PBKDF2-HMAC** | When specific compatibility/compliance dictates | PRF, iterations, and salt; not memory-hard |
+| **Direct SHA-256** | **Never use** as a password verifier | Far too fast against offline guessing |
 
-**Thông báo không được chứa kết quả KDF.** Salt có thể công khai trong record, nhưng không có lý do nghiệp vụ để đưa password verifier ra email. Pepper phải giữ riêng ngoài DB và hoàn toàn không có trong thông báo.
+**Notifications must never contain KDF outputs.** Salts can be public in the DB record, yet there is no business reason to put password verifiers into emails. Peppers stay outside the DB and completely out of notifications.
 
-### Work factor không dùng để tạo ra delay gửi email
+### Work Factors Are Not for Delaying Emails
 
-Việc tăng `m/t/p` hay số vòng PBKDF2 chỉ tác động chi phí **hash/verify**. Notification worker không cần chạy KDF để gửi email. Không dùng `sleep` hoặc một lần Argon2id giả để trì hoãn thông báo nhằm “chống spam”; hãy áp dụng điều tiết và queue phù hợp.
+Raising `m/t/p` or PBKDF2 rounds affects only **hash/verify** cost. Notification workers do not run KDFs to send emails. Never insert `sleep` or dummy Argon2id calls to delay notifications for "anti-spam"; use proper throttling and queues.
 
-## 16. Ví dụ phân lớp: command, event và notification
+## 16. Layered Example: Command, Event, and Notification
 
-Ví dụ kiến trúc Python-like sau **chỉ là pseudocode**, trình bày việc tách nhiệm vụ. Các đối tượng `credential_store`, `event_store`, `outbox`, `security_policy`, `mail_provider` cần có implementation riêng.
+The Python-like architecture example below **is pseudocode only**, illustrating separation of concerns. Components `credential_store`, `event_store`, `outbox`, `security_policy`, and `mail_provider` require concrete implementations.
 
 ```python
 def change_password_command(account_id, old_password, new_password, session):
@@ -520,14 +520,14 @@ def change_password_command(account_id, old_password, new_password, session):
     if not password_verifier.verify(snapshot.verifier, old_password):
         raise AuthenticationRejected()
 
-    # Không log old_password hoặc new_password.
+    # Never log old_password or new_password.
     new_hash = password_verifier.create_argon2id(
         new_password,
         fresh_random_salt=True,
         policy="current",
     )
 
-    # Cần kênh thông báo đã xác minh và ràng buộc version.
+    # Requires a verified notification channel and version binding.
     recipient = notification_directory.trusted_channel_snapshot(account_id)
     event_id = event_ids.new()
 
@@ -558,7 +558,7 @@ def change_password_command(account_id, old_password, new_password, session):
 
 
 def notification_worker(outbox_item):
-    # Chỉ event đã commit và recipient tin cậy được phép dùng.
+    # Only committed events and trusted recipients may be used.
     event = event_store.load_committed(outbox_item.event_id)
     message = templates.render_password_changed(
         event_time=event.occurred_at,
@@ -573,220 +573,220 @@ def notification_worker(outbox_item):
     outbox.mark_delivery_attempt(outbox_item, outcome="provider_accepted")
 ```
 
-### Những lưu ý bắt buộc nếu chuyển thành code thật
+### Mandatory Considerations for Production Code
 
-- Pseudocode chưa giải quyết tất cả cách bảo vệ race khi email thay đổi đồng thời. Cần **ràng buộc phiên bản của trusted channel** và/hoặc chụp lại trong transaction.
-- Nếu `old_password` của tài khoản legacy bcrypt từng bị cắt 72 byte, phải xác minh theo **chính sách legacy** có kiểm soát; không coi suffix chưa được xác minh là đúng khi tạo mật khẩu mới.
-- Không gửi email ở bên trong `database.transaction()`.
-- Worker phải có cơ chế lease/lock, retry, deduplication, xử lý lỗi provider, backoff, DLQ và khả năng gửi trùng; code trên chưa thể hiện đầy đủ.
-- Tránh hiển thị `event_id` nội bộ nếu ID này có thể tiết lộ cấu trúc hệ thống hoặc bị dùng sai như quyền truy cập. Có thể ánh xạ một **mã tham chiếu công khai không phải secret**.
-- Thứ tự cấp phiên/MFA phải theo chính sách; ví dụ không chứa toàn bộ luồng HTTP/authentication.
-- Tài khoản có thể bị chiếm session nên **recent reauth/step-up thực chất** quan trọng hơn việc chỉ tin `is_logged_in`.
+- The pseudocode does not solve every race when email changes concurrently. Add **version binding on the trusted channel** and/or capture it inside the transaction.
+- If a legacy bcrypt account's `old_password` was ever 72-byte truncated, verify under a controlled **legacy policy**; never accept unverified suffixes when creating new passwords.
+- Never send emails inside `database.transaction()`.
+- Workers need leases/locks, retries, deduplication, provider error handling, backoff, DLQs, and duplicate-send tolerance; the snippet omits full worker mechanics.
+- Avoid exposing internal `event_id` values if they reveal system structure or can be misused as capabilities. Map them to a **non-secret public reference ID**.
+- Session/MFA ordering must follow policy; the snippet omits full HTTP/authentication flow.
+- Sessions may be hijacked, so **genuine recent reauth/step-up** matters far more than trusting `is_logged_in`.
 
-## 17. Trường hợp biên trong vận hành thực tế
+## 17. Edge Cases in Real-World Operations
 
-### 17.1. Người dùng tự đổi mật khẩu rồi đóng trình duyệt
+### 17.1. User Changes Password Then Closes the Browser
 
-Nếu credential và outbox đã commit, notification worker **vẫn phải gửi** mà không phụ thuộc phiên HTTP còn tồn tại. Không gắn sự kiện chỉ trong bộ nhớ của request.
+Once the credential and outbox commit, the notification worker **must still deliver** regardless of whether the HTTP session remains open. Never tie the event solely to in-memory request state.
 
-### 17.2. Thao tác đổi mật khẩu thành công nhưng response HTTP timeout
+### 17.2. Password Change Succeeds but HTTP Response Times Out
 
-Client có thể không nhận được phản hồi dù DB đã commit. Nếu client retry, hệ thống cần xử lý xung đột/idempotency theo chính sách; **không gửi thông báo thành công mới** nếu không có một thay đổi credential mới thực sự.
+The client may miss the response even though the DB committed. On retry, handle conflicts/idempotency per policy; **never emit a new success notification** unless a new credential change actually committed.
 
-### 17.3. Đổi mật khẩu và đổi email gần đồng thời
+### 17.3. Password Change and Email Change Nearly Simultaneous
 
-Nếu worker lấy email tại lúc gửi, có thể gửi tới email **mới chưa xác minh** hoặc bỏ quên kênh bảo mật đã đăng ký lúc thay đổi. Cần xử lý snapshot/reference, kiểm tra version và chính sách kênh cũ/mới.
+If a worker fetches the email at send time, it could notify an **unverified new email** or miss the security channel active at change time. Use snapshots/references, version checks, and explicit old/new channel policies.
 
-### 17.4. Tài khoản bị khóa hoặc đình chỉ
+### 17.4. Account Locked or Suspended
 
-Một lần đổi mật khẩu được phép hay không phải do **authorization policy**, không do notification service quyết định. Nếu thay đổi được commit trong luồng hỗ trợ/quản trị hợp lệ, template nên nói rõ loại thay đổi ở mức được phép; không tuyên bố “bạn đã tự thực hiện”.
+Whether a password change is permitted belongs to **authorization policy**, not the notification service. If a change commits through a legitimate support/admin flow, templates should state the change type accurately rather than claiming "you performed this."
 
-### 17.5. Không còn kênh nhận khả dụng
+### 17.5. No Delivery Channel Remaining
 
-Nếu người dùng mất quyền truy cập email và không có kênh dự phòng, không vì thế mà gửi thông báo vào một địa chỉ chưa xác minh do request đề xuất. Lưu security event bền vững, dùng các kênh đáng tin còn khả dụng, và áp dụng quy trình khôi phục/chỉnh sửa contact riêng.
+If the user lost email access and has no backup channel, never send notices to an unverified address suggested by the request. Persist the security event durably, notify any remaining trusted channels, and use separate contact recovery/update flows.
 
-### 17.6. Một người đổi mật khẩu trên nhiều thiết bị
+### 17.6. User Changes Password Across Multiple Devices
 
-Hai yêu cầu có thể dùng credential snapshot cũ. **Compare-and-swap** giúp một yêu cầu không ghi đè mật khẩu vừa đổi bởi yêu cầu khác. Mỗi lần commit thành công tạo một event riêng; request thất bại do version conflict không được tạo success notification.
+Two requests can read the same credential snapshot. **Compare-and-swap** stops one request from overwriting another's new password. Each committed change yields its own event; requests failing on version conflict must not trigger success notices.
 
-### 17.7. Thông báo được giao trễ nhiều giờ
+### 17.7. Notification Delivered Hours Late
 
-Email cần ghi **thời điểm thay đổi** (event timestamp), không phải chỉ thời điểm gửi. Điều này giúp người dùng hiểu thông báo là của sự kiện nào và giảm nhầm lẫn khi có nhiều lần thay đổi.
+Emails must display the **change timestamp** (event timestamp), not merely the send time. This helps users identify which event triggered the alert and cuts confusion across multiple changes.
 
-### 17.8. Đổi mật khẩu do nhân viên hỗ trợ
+### 17.8. Support-Assisted Password Change
 
-Không được dựa vào việc nhân viên đã đăng nhập trang admin để bỏ mọi điều kiện phê duyệt. Tùy vai trò, quy trình có thể bắt buộc dual control, audit, reset bắt buộc ở lần đăng nhập tiếp và thông báo theo template riêng. **Không cung cấp mật khẩu gốc hoặc mật khẩu mới qua email hỗ trợ**.
+Never rely solely on a support agent being logged into an admin portal to skip approvals. Depending on role, require dual control, auditing, forced reset on next login, and dedicated notification templates. **Never send original or new passwords in support emails.**
 
-## 18. Ma trận kiểm thử chức năng và bảo mật
+## 18. Functional and Security Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Đổi mật khẩu hợp lệ, DB commit | Sinh một security event và outbox item tương ứng |
-| Mật khẩu cũ sai hoặc thiếu step-up | Không cập nhật verifier, **không** gửi thông báo “đã đổi” |
-| Chính sách mật khẩu mới không đạt | Không commit, không phát sinh success notification |
-| Lỗi transaction trước commit | Không tồn tại event thành công |
-| Commit DB thành công nhưng mail provider lỗi | Mật khẩu mới vẫn có hiệu lực, outbox chờ retry |
-| Service crash ngay sau commit | Worker vẫn tìm được outbox event |
-| Worker gửi xong rồi crash trước ACK | Retry không tạo thêm password change; xử lý gửi trùng |
-| Hai request đổi mật khẩu đua nhau | CAS ngăn ghi đè mật khẩu mới và tạo thông báo sai |
-| HTTP timeout khiến client retry | Không tự tạo thêm sự kiện nếu không có thay đổi credential mới |
-| Hash cũ được rehash sang Argon2id nhưng password không đổi | Không gửi email “bạn đã đổi mật khẩu” |
-| Reset mật khẩu thành công | Gửi thông báo **đặt lại mật khẩu**, phân loại khác yêu cầu reset |
-| Yêu cầu reset nhưng token chưa dùng | Không gọi là mật khẩu đã thay đổi |
-| Email contact vừa được đổi | Recipient theo kênh đã xác minh và policy snapshot/version |
-| Client truyền `notify_email=attacker@example` | Bỏ qua, không cho chọn đích bất kỳ |
-| Email verified bị bounce | Ghi delivery failure, cảnh báo/tùy chọn kênh dự phòng được phép |
-| Thông báo tới địa chỉ cũ có rủi ro tái cấp | Chính sách retention/ownership bảo vệ quyền riêng tư |
-| Nội dung email và push | Không chứa plaintext password, hash, salt, pepper, token, OTP |
-| Email có trường tên hiển thị chứa HTML | Render escaped, không thực thi HTML/script hoặc nhúng URL lạ |
-| Domain/link hỗ trợ trong template | Chỉ URL chính thức HTTPS từ cấu hình allowlist |
-| Sự kiện có timestamp UTC | Hiển thị đúng múi giờ và phân biệt event time/delivery time |
-| Provider chấp nhận email nhưng chưa delivered | Không coi “đã nhận/đã đọc”; trạng thái telemetry chính xác |
-| Người dùng chọn “không phải tôi” | Chuyển vào luồng bảo vệ/khôi phục có xác thực, không auto-undo |
-| Session/refresh token cũ | Thu hồi/giới hạn theo policy; không tuyên bố đã thu hồi khi chưa thực thi |
-| Nhiều request sai liên tiếp | Không gửi success email spam; áp dụng rate limit và telemetry |
-| Người dùng không tồn tại | Không rò enumeration qua nội dung HTTP/email gửi tới bên thứ ba |
-| Tài khoản SSO không có password local | Không tạo password-change event giả |
-| Log/tracing/analytics | Không ghi secret, email snapshot không được phép hoặc raw password verifier |
-| Worker backlog tăng, lỗi liên tục | Alert, retry/backoff và dead-letter theo ngưỡng |
-| Tài khoản đa tenant | Event/recipient/template thuộc đúng tenant và quyền truy cập |
+| Valid password change, DB commits | Emits one security event and corresponding outbox item |
+| Wrong old password or missing step-up | Verifier unchanged, **no** "changed" notification sent |
+| New password fails policy | Does not commit, emits no success notification |
+| Transaction error before commit | No success event exists |
+| DB commits but mail provider errors | New password stays active, outbox queues retry |
+| Service crashes right after commit | Worker still discovers outbox event |
+| Worker sends then crashes before ACK | Retry creates no extra password change; duplicate sends handled |
+| Two competing password-change requests | CAS prevents overwriting new password and emitting false notice |
+| HTTP timeout triggers client retry | Does not synthesize another event without a new credential commit |
+| Legacy hash rehashed to Argon2id, password unchanged | Does not send "you changed your password" email |
+| Password reset completes | Sends **password reset** notice, distinct from reset-request notice |
+| Reset requested, token unused | Does not claim password was changed |
+| Contact email recently changed | Recipient chosen by verified channel and snapshot/version policy |
+| Client sends `notify_email=attacker@example` | Ignored; arbitrary target disallowed |
+| Verified email bounces | Delivery failure recorded, alerts/approved fallback channels applied |
+| Notice to old address with recycling risk | Retention/ownership policies protect privacy |
+| Email and push payloads | Contain no plaintext password, hash, salt, pepper, token, or OTP |
+| Display name contains HTML | Escaped on render; no script execution or foreign URLs |
+| Support domains/links in template | Only official HTTPS URLs from allowlisted config |
+| Event has UTC timestamp | Displays correct timezone and separates event time vs. delivery time |
+| Provider accepts email, not yet delivered | Not treated as "received/read"; telemetry accurately reflects status |
+| User selects "not me" | Routes to authenticated protection/recovery flow, no auto-undo |
+| Old sessions/refresh tokens | Revoked/bounded per policy; never claimed revoked before enforced |
+| Burst of wrong-password attempts | No spam of success emails; rate limits and telemetry applied |
+| Nonexistent user | No enumeration leak via HTTP responses or third-party emails |
+| SSO account with no local password | No bogus password-change event emitted |
+| Logs/tracing/analytics | Contain no secrets, disallowed email snapshots, or raw password verifiers |
+| Growing worker backlog, continuous errors | Alerts, retry/backoff, and DLQ trigger per thresholds |
+| Multi-tenant accounts | Events/recipients/templates strictly isolated to tenant and permissions |
 
-### Kiểm thử bảo mật bổ sung
+### Additional Security Tests
 
-- **Kiểm thử race**: đồng thời đổi mật khẩu, reset, đổi email, thu hồi phiên và chạy notification worker.
-- **Kiểm thử bất đồng bộ**: crash/restart trong khoảng commit–publish, giữa provider ACK–mark sent.
-- **Kiểm thử template**: HTML injection, Unicode lạ, địa chỉ URL giả, locale không hỗ trợ và dữ liệu thiếu.
-- **Kiểm thử phân quyền**: người dùng A không đổi mật khẩu hoặc kích hoạt thông báo cho B; nhân viên hỗ trợ chỉ được thực hiện luồng đã được phép.
-- **Kiểm thử privacy**: kiểm tra email vào hộp thư chia sẻ, push trên lock screen, retention recipient snapshot và dữ liệu audit.
-- **Kiểm thử khả năng chịu tải**: số lượng event lớn không làm tắc DB transaction hoặc chiếm tài nguyên KDF, worker có backpressure.
-- **Kiểm thử phản hồi sự cố**: mô phỏng đổi mật khẩu trái phép, người dùng nhận thông báo và vào quy trình bảo vệ chính thức.
+- **Race tests:** concurrent password change, reset, email change, session revocation, and notification worker execution.
+- **Async tests:** crashes/restarts between commit and publish, and between provider ACK and mark-sent.
+- **Template tests:** HTML injection, unusual Unicode, spoofed URLs, unsupported locales, and missing fields.
+- **Authorization tests:** user A cannot change user B's password or trigger notices for B; support staff restricted to authorized flows.
+- **Privacy tests:** shared-inbox emails, lock-screen push notices, recipient-snapshot retention, and audit data.
+- **Load tests:** high event volumes neither stall DB transactions nor starve KDF resources; workers apply backpressure.
+- **Incident response tests:** simulate unauthorized password change, user receives alert, and enters official protection flow.
 
-Không sử dụng email hoặc mật khẩu thật của người dùng làm fixture. Hệ thống kiểm thử nên dùng hộp thư và tài khoản giả được kiểm soát.
+Never use real user emails or passwords as test fixtures. Test environments should use controlled synthetic mailboxes and accounts.
 
-## 19. Chỉ số quan sát và cảnh báo
+## 19. Observability Metrics and Alerting
 
-Thông báo có giá trị khi hệ thống vận hành biết được **sự kiện nào đã commit nhưng chưa gửi thành công**.
+Notifications are valuable when operations know **which committed events have not yet been sent successfully**.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `password_change_committed_total` | Số lần thay đổi credential thực sự đã commit |
-| `password_change_outbox_pending` | Số thông báo bảo mật đang chờ gửi |
-| `notification_dispatch_delay_seconds` | Độ trễ từ event commit đến khi provider chấp nhận |
-| `notification_delivery_failure_total` | Số lỗi gửi theo provider/kênh hoặc phân loại lỗi |
-| `notification_retry_total` | Tần suất retry, phát hiện lỗi kéo dài hoặc idempotency kém |
-| `notification_dead_letter_total` | Số event không xử lý được sau giới hạn retry |
-| `password_change_unrecognized_reports` | Tín hiệu người dùng báo “không phải tôi”, cần điều tra |
-| `credential_version_conflict_total` | Số xung đột khi thay đổi credential |
-| `session_revocation_failure_total` | Lỗi thu hồi hoặc đồng bộ trạng thái phiên |
-| `password_change_alert_latency` | Thời gian từ thay đổi đến lúc thông báo được gửi/chấp nhận |
+| `password_change_committed_total` | Count of credential changes actually committed |
+| `password_change_outbox_pending` | Security notices currently queued for sending |
+| `notification_dispatch_delay_seconds` | Lag from event commit to provider acceptance |
+| `notification_delivery_failure_total` | Send failures by provider/channel or error class |
+| `notification_retry_total` | Retry rate, spotting prolonged outages or weak idempotency |
+| `notification_dead_letter_total` | Events unprocessable after retry limits |
+| `password_change_unrecognized_reports` | User "not me" reports requiring investigation |
+| `credential_version_conflict_total` | Conflicts encountered during credential updates |
+| `session_revocation_failure_total` | Failures revoking or syncing session state |
+| `password_change_alert_latency` | Time from change until notice sent/accepted |
 
-Các chỉ số nên được gắn **correlation ID/event ID không nhạy cảm**, không gắn mật khẩu, hash hoặc token làm nhãn metric. Tránh dùng email đầy đủ làm label vì gây lộ PII và cardinality quá lớn.
+Tag metrics with **non-sensitive correlation/event IDs**, never passwords, hashes, or tokens as metric labels. Avoid full email addresses as labels to prevent PII leaks and cardinality explosions.
 
-**Không bịa một ngưỡng SLA chung**. Ngưỡng cảnh báo cần được xác định theo mức quan trọng của dịch vụ và kênh: ví dụ outbox backlog tăng liên tục, thư bảo mật chậm đáng kể so với mục tiêu tổ chức hoặc tỷ lệ lỗi provider tăng bất thường.
+**Do not invent a universal SLA threshold.** Alert thresholds must match service criticality and channel expectations: for example, steadily growing outbox backlog, security mail lagging far behind organizational targets, or abnormal provider error spikes.
 
-Nếu dùng nhiều phương tiện (email + push), theo dõi trạng thái từng kênh thay vì chỉ một cờ “sent” chung.
+When using multiple channels (email + push), track delivery state per channel rather than a single generic "sent" flag.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách khắc phục |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Gửi thông báo khi request bắt đầu | DB có thể rollback; người dùng nhận thông báo sai | Phát hành sự kiện từ commit/outbox |
-| Gửi email ngay trong DB transaction | Giữ lock lâu, phụ thuộc provider, tăng lỗi | Tách outbox và worker |
-| Dùng gửi email thất bại để rollback password change đã commit | Trạng thái người dùng và hệ thống không nhất quán | Credential commit độc lập, retry notification |
-| Không có cơ chế khôi phục event khi service crash | Mất thông báo bảo mật | Transactional outbox |
-| Mỗi lần retry lại thay đổi password hash | Tạo nhiều thay đổi không có yêu cầu mới | Retry **delivery**, không lặp command thay mật khẩu |
-| Gọi rehash bcrypt → Argon2id là đổi mật khẩu | Tạo cảnh báo giả | Phân loại rehash là event nội bộ riêng |
-| Gửi tới email do request cung cấp | Có thể gửi cho bên thứ ba hoặc phishing | Dùng kênh verified từ server |
-| Gửi tới email mới chưa được xác minh | Kẻ tấn công che thay đổi khỏi chủ tài khoản | Chính sách recipient snapshot và kênh tin cậy |
-| Luôn gửi mọi email lịch sử | Có thể lộ thông tin khi địa chỉ đã tái cấp | Giới hạn thời gian, xác minh quyền, chính sách privacy |
-| Đưa password hash/OTP trong thông báo | Tăng bề mặt lộ credential | Nội dung sự kiện tối thiểu |
-| “Nhấn để hoàn tác” không có xác thực | Tạo đường chiếm tài khoản mới | Quy trình recovery có kiểm soát |
-| Tin provider ACK là người dùng đã đọc | Kết luận sai về nhận thức của chủ tài khoản | Tách accepted, delivered, opened (nếu có và phù hợp privacy) |
-| Email viết đã đăng xuất thiết bị nhưng server chưa thu hồi | Tạo cảm giác an toàn giả | Chỉ tuyên bố trạng thái đã thực thi |
-| Không chống spam tại đường đổi/reset | Dễ bị mail bombing và enumeration | Rate limit, tín hiệu cảnh báo riêng và dedup |
-| Không có monitoring/alert cho outbox tồn đọng | Mất khả năng phát hiện thông báo không được gửi | Theo dõi delay, retry, DLQ |
-| Coi thông báo là MFA | Không chứng minh người nhận đã cho phép thay đổi | Tái xác thực/step-up trước commit |
+| Sending notice when request starts | DB may roll back; user receives false notice | Emit events from commit/outbox |
+| Sending email inside DB transaction | Holds locks long, couples to provider, raises errors | Separate outbox and worker |
+| Rolling back committed password change on email failure | User and system states diverge | Commit credential independently, retry notification |
+| No event recovery on service crash | Security notices lost | Transactional outbox |
+| Re-hashing password on each delivery retry | Triggers multiple unrequested changes | Retry **delivery**, never replay change command |
+| Calling bcrypt -> Argon2id rehash a password change | Triggers false alarms | Classify rehash as separate internal event |
+| Sending to request-supplied email | Can spam third parties or aid phishing | Use server-verified channel |
+| Sending to unverified new email | Attacker hides change from rightful owner | Recipient snapshot policy and trusted channels |
+| Always emailing all historical emails | Leaks data if an address was recycled | Time bounds, ownership verification, privacy policy |
+| Putting password hashes/OTPs in notices | Expands credential exposure surface | Minimal event details |
+| Unauthenticated "click to undo" | Opens new takeover path | Controlled recovery workflow |
+| Treating provider ACK as user read confirmation | False assumption of owner awareness | Separate accepted, delivered, opened (if privacy-approved) |
+| Email claims devices signed out before server revokes | Creates false security | State only enforced state |
+| No anti-spam on change/reset paths | Enables mail bombing and enumeration | Rate limits, separate alert signals, deduplication |
+| No monitoring/alerts on outbox backlog | Silent failure to send alerts | Track lag, retries, DLQ |
+| Treating notifications as MFA | Does not prove recipient authorized the change | Reauth/step-up before commit |
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercises
 
-Một ứng dụng quản lý tài khoản sử dụng Argon2id với salt ngẫu nhiên riêng và tham số đã benchmark. Người dùng có phiên đăng nhập trên laptop và điện thoại. Luồng đổi mật khẩu ở laptop xác minh mật khẩu cũ và MFA, rồi cập nhật hash mới.
+An account management app uses Argon2id with unique random salts and benchmarked parameters. A user has active sessions on a laptop and a phone. On the laptop, the password-change flow verifies the old password and MFA, then writes the new hash.
 
-Ứng dụng gặp ba sự cố:
+The app encounters three issues:
 
-- Sau commit DB, nhà cung cấp email tạm thời trả lỗi.
-- Người dùng thay đổi email liên hệ gần thời điểm đổi mật khẩu.
-- Một nhân viên đề xuất đặt một liên kết “hoàn tác đổi mật khẩu” trong email, chỉ cần nhấp là quay lại mật khẩu cũ.
+- Right after DB commit, the email provider returns transient errors.
+- The user changed their contact email close to the password change.
+- A staff member proposes adding an "undo password change" link in the email that restores the old password with one click.
 
-### Câu hỏi 1. Có nên khôi phục mật khẩu cũ vì email không gửi được?
+### Question 1. Should the old password be restored because the email failed to send?
 
-**Gợi ý:** Không. Nếu DB commit thành công, mật khẩu mới đã có hiệu lực. Cần giữ sự kiện bền vững và retry gửi thông báo; không giải mã hoặc lưu lại mật khẩu cũ.
+**Hint:** No. Once the DB commit succeeds, the new password is active. Persist the event reliably and retry sending the notice; never decrypt or retain the old password.
 
-### Câu hỏi 2. Làm sao bảo đảm thông báo không bị mất khi auth service crash sau commit?
+### Question 2. How do we ensure the notification is not lost if the auth service crashes post-commit?
 
-**Gợi ý:** Ghi credential mới và outbox event trong cùng DB transaction. Worker xử lý event đã commit bất đồng bộ; nếu crash, event pending vẫn còn.
+**Hint:** Write the new credential and the outbox event in the same DB transaction. A worker processes committed events asynchronously; after a crash, pending events remain.
 
-### Câu hỏi 3. Nếu email thay đổi trong khi worker đợi gửi, cần lấy địa chỉ nào?
+### Question 3. If the email changes while the worker waits to send, which address should be used?
 
-**Gợi ý:** Theo chính sách kênh đã xác minh tại thời điểm sự kiện và ràng buộc version/snapshot. Không đọc tùy tiện “email mới nhất” hoặc địa chỉ từ request; lưu ý quyền riêng tư của email cũ.
+**Hint:** Follow policy on verified channels at event time with version/snapshot bindings. Never arbitrarily read "latest email" or request inputs; mind privacy on old emails.
 
-### Câu hỏi 4. Vì sao liên kết “hoàn tác” không xác thực nguy hiểm?
+### Question 4. Why is an unauthenticated "undo" link dangerous?
 
-**Gợi ý:** Ai đọc/forward được email cũng có thể thao tác thay credential, tạo đường takeover mới. Recovery phải có xác thực và chính sách riêng, không cho phép giải mã password hash để phục hồi mật khẩu cũ.
+**Hint:** Anyone who reads or forwards the email can alter the credential, creating a takeover path. Recovery requires separate authentication and policy, and password hashes can never be decrypted back to old passwords.
 
-### Câu hỏi 5. Nếu người dùng đăng nhập sau đổi mật khẩu nhưng phiên điện thoại cũ vẫn hoạt động, email có được viết “tất cả phiên đã bị thu hồi” không?
+### Question 5. If the user logs in after changing the password while the old phone session still works, can the email say "all sessions have been revoked"?
 
-**Gợi ý:** Không. Thông báo phải phản ánh chính xác chính sách và trạng thái thực tế; cần kiểm tra session/refresh-token revocation và credential version.
+**Hint:** No. Notifications must accurately reflect enforced policy and actual state; verify session/refresh-token revocation and credential versions.
 
-### Câu hỏi 6. Nếu hệ thống tự nâng bcrypt hash cũ thành Argon2id khi đăng nhập đúng, có cần gửi “Mật khẩu vừa đổi” không?
+### Question 6. If the system silently upgrades an old bcrypt hash to Argon2id on a valid login, should it send "Your password just changed"?
 
-**Gợi ý:** Không. Đó là rehash của cùng mật khẩu, không phải sự kiện người dùng chọn bí mật khác.
+**Hint:** No. That is a rehash of the same password, not the user choosing a new secret.
 
-### Câu hỏi 7. Kẻ tấn công liên tục nhập sai mật khẩu cũ. Có nên gửi success notification cho mỗi lần thử?
+### Question 7. An attacker repeatedly enters wrong old passwords. Should a success notification go out on each attempt?
 
-**Gợi ý:** Không. Chỉ commit thành công mới sinh success event. Nỗ lực bất thường có thể có cảnh báo khác với rate limit và chính sách chống spam.
+**Hint:** No. Only committed changes generate success events. Suspicious attempts may emit separate alerts alongside rate limits and anti-spam controls.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. Thông báo đổi mật khẩu nên phát hành khi nào?**  
-Sau khi thay đổi credential thực sự đã commit thành công hoặc khi event được ghi nguyên tử cùng transaction; không ngay lúc người dùng nhấn nút.
+**1. When should a password-change notification be emitted?**  
+After the credential change has genuinely committed, or recorded atomically in the same transaction—never immediately when the user clicks submit.
 
-**2. Thông báo có thể thay thế yêu cầu nhập mật khẩu hiện tại hoặc MFA khi đổi mật khẩu không?**  
-Không. Nó là lớp phát hiện/phản ứng sau sự kiện, không phải chứng minh quyền thao tác.
+**2. Can a notification replace requiring the current password or MFA on password change?**  
+No. It is a post-event detection/response layer, not proof of authorization.
 
-**3. Vì sao transactional outbox phù hợp hơn gọi email provider trước commit?**  
-Vì event và credential được ghi cùng transaction; rollback không tạo thông báo sai và worker có thể retry sau crash.
+**3. Why is a transactional outbox better than calling the email provider before commit?**  
+Because the event and credential share a transaction; rollbacks produce no false notices, and workers can retry after crashes.
 
-**4. Nếu mail provider lỗi sau commit, trạng thái mật khẩu nên là gì?**  
-Vẫn là mật khẩu mới đã commit; lỗi thông báo được retry/monitor độc lập.
+**4. If the mail provider fails post-commit, what should the password state be?**  
+The committed new password stays active; notification failures are retried/monitored independently.
 
-**5. Salt và password hash có nên xuất hiện trong email thông báo không?**  
-Không. Salt có thể công khai về mặt mật mã, nhưng email không cần cả salt lẫn password verifier; không tăng bề mặt lộ dữ liệu.
+**5. Should salts and password hashes appear in notification emails?**  
+No. Salts may be cryptographically public, yet emails need neither salts nor password verifiers; do not expand exposure surfaces.
 
-**6. Email tới địa chỉ nào nếu người dùng vừa đổi email?**  
-Theo chính sách kênh bảo mật đã xác minh, với snapshot hoặc versioning nhất quán và cân nhắc quyền riêng tư; không tùy tiện dùng trường từ request.
+**6. Which email receives the notice if the user recently changed their email?**  
+Follow the verified security-channel policy with consistent snapshots or versioning and privacy review; never blindly use a request field.
 
-**7. Khi rehash từ bcrypt sang Argon2id mà mật khẩu không đổi, có nên gửi thông báo đổi mật khẩu?**  
-Thông thường không. Đó là nâng cấp verifier nội bộ.
+**7. When rehashing from bcrypt to Argon2id with the same password, should a password-change notice be sent?**  
+Normally no. It is an internal verifier upgrade.
 
-**8. Một thông báo “Mật khẩu đã đổi” có chứng minh người nhận đã đọc không?**  
-Không. Provider nhận lệnh gửi không đồng nghĩa thư đã được giao hay đọc.
+**8. Does a "Password changed" email prove the recipient read it?**  
+No. Provider acceptance does not guarantee delivery or reading.
 
-**9. Chỉ cần nhấn nút “Tôi không thực hiện” trong email có đủ để khôi phục tài khoản không?**  
-Không. Đường khôi phục phải có xác thực riêng, không thể dựa vào event ID hoặc một nhấp chuột không bảo vệ.
+**9. Is clicking "I didn't do this" in an email enough to recover an account?**  
+No. Recovery must enforce separate authentication rather than relying on an event ID or unprotected click.
 
-**10. Vì sao cần gắn thông báo với thu hồi phiên?**  
-Mật khẩu đã đổi không tự vô hiệu hóa mọi session/refresh token. Phải có chính sách revocation và thực thi nhất quán.
+**10. Why pair notifications with session revocation?**  
+Changing a password does not automatically void all sessions/refresh tokens. Revocation policy and consistent enforcement are required.
 
-## Ghi nhớ cốt lõi
+## Core Takeaways
 
-**Thông báo đổi mật khẩu là tín hiệu bảo mật sau một thay đổi credential đã hoàn tất, không phải bước xác thực hoặc password hashing.** Hãy phát hành nó từ sự kiện **đã commit**, ưu tiên transactional outbox, gửi bất đồng bộ bằng kênh **đã xác minh**, bảo vệ event ID/recipient snapshot và chấp nhận retry/idempotency. Nội dung phải rõ ràng, chống phishing, **không chứa mật khẩu, hash, OTP hay token**, đồng thời cung cấp cách xử lý khi người dùng không nhận ra hành động. Thông báo chỉ có ích khi đi cùng **tái xác thực, MFA, Argon2id hoặc password KDF phù hợp, session revocation, rate limit, quyền truy cập DB và quy trình khôi phục đáng tin cậy**.
+**A password-change notification is a security signal after a completed credential change, not an authentication step or password hashing.** Emit it from **committed** events, prefer a transactional outbox, deliver asynchronously to a **verified** channel, protect event IDs/recipient snapshots, and design for retries/idempotency. Keep content clear, phishing-resistant, and **free of passwords, hashes, OTPs, or tokens**, while offering a safe path when the user does not recognize the activity. Notifications are only effective alongside **reauthentication, MFA, Argon2id or an appropriate password KDF, session revocation, rate limiting, DB access controls, and trustworthy account recovery**.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — tái xác thực cho thao tác nhạy cảm, bảo vệ xác thực, thông báo và giảm user enumeration.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — thiết kế luồng reset, token, thông báo và bảo vệ khôi phục tài khoản.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — quản lý, thu hồi và giới hạn phiên sau sự kiện bảo mật.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — hash mật khẩu bằng Argon2id/scrypt/bcrypt/PBKDF2, salt, pepper, work factor và nâng cấp verifier.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — nguyên tắc quản lý authenticator và thay đổi thông tin xác thực.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — bảo vệ yêu cầu thay đổi trạng thái trong ứng dụng web.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — cơ sở kỹ thuật của thuật toán Argon2id dùng khi tạo password verifier mới.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication for sensitive operations, auth defenses, notifications, and reducing user enumeration.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset flow design, tokens, notifications, and account-recovery defenses.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — session management, revocation, and limits after security events.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password hashing with Argon2id/scrypt/bcrypt/PBKDF2, salts, peppers, work factors, and verifier upgrades.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authenticator lifecycle and credential change guidelines.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site-Request-Forgery_Prevention_Cheat_Sheet.html) — protecting state-changing requests in web applications.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — technical foundation of Argon2id used when creating new password verifiers.

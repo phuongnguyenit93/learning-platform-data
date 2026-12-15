@@ -1,400 +1,400 @@
-# Đánh đổi mục tiêu
+# Objective Trade-offs
 
-Một hệ thống có thể yêu cầu xác thực thật chặt, mã hóa mọi dữ liệu, ghi lại đầy đủ hoạt động và luôn sẵn sàng phục vụ. Nhưng khi đưa các yêu cầu đó vào thực tế, nhóm phát triển sẽ gặp những lựa chọn khó: xác thực nhiều bước làm tăng độ an toàn nhưng cũng tăng ma sát cho người dùng; lưu log chi tiết giúp điều tra sự cố nhưng có thể thu thập quá nhiều dữ liệu cá nhân; mã hóa và kiểm tra toàn vẹn làm tăng chi phí xử lý; bảo trì để vá lỗ hổng có thể đòi hỏi tạm ngừng dịch vụ.
+A system may demand strict authentication, encryption of all data, comprehensive activity logging, and continuous availability. Yet when putting those requirements into practice, engineering teams face tough choices: multi-step authentication raises security while adding user friction; detailed logs aid incident investigation yet risk collecting excessive personal data; encryption and integrity checks add processing overhead; maintenance to patch vulnerabilities may require brief service downtime.
 
-Đó là **đánh đổi mục tiêu bảo mật** (*security objectives trade-offs*): tình huống trong đó việc tối ưu hoặc bảo vệ một mục tiêu làm thay đổi khả năng đạt được mục tiêu khác, hoặc làm phát sinh chi phí, rủi ro và tác động mới. Đánh đổi không có nghĩa là tùy tiện hy sinh an ninh. Nó là quá trình nhận diện xung đột, so sánh phương án trong bối cảnh cụ thể, chọn mức bảo vệ phù hợp với rủi ro và chứng minh rằng quyết định vẫn đáp ứng các yêu cầu bắt buộc.
+These are **security objective trade-offs**: situations where optimizing or protecting one objective alters the ability to achieve another, or introduces new costs, risks, and impacts. Making a trade-off never means arbitrarily sacrificing security. It is the discipline of identifying conflicts, comparing options in a specific context, choosing protection commensurate with risk, and proving the decision still meets mandatory requirements.
 
-Trong security assurance, một quyết định chỉ đáng tin khi ta có thể giải thích **mục tiêu nào được ưu tiên, rủi ro nào được giảm, tác động nào được chấp nhận, ai có thẩm quyền chấp nhận và bằng chứng nào xác nhận phương án hoạt động như dự kiến**.
+In security assurance, a decision is trustworthy only when you can explain **which objective was prioritized, which risk was reduced, which impact was accepted, who holds authority to accept it, and what evidence confirms the design works as intended**.
 
-## 1. Vì sao các mục tiêu bảo mật có thể xung đột?
+## 1. Why Can Security Objectives Conflict?
 
-Mục tiêu bảo mật mô tả kết quả hệ thống cần đạt, chẳng hạn:
+Security objectives describe outcomes a system must achieve, such as:
 
-- **Tính bí mật (confidentiality):** thông tin chỉ được xem hoặc sử dụng bởi chủ thể được phép.
-- **Tính toàn vẹn (integrity):** dữ liệu và hành vi hệ thống không bị sửa đổi trái phép hoặc sai lệch ngoài quy tắc.
-- **Tính sẵn sàng (availability):** người dùng và hệ thống được phép có thể truy cập dịch vụ khi cần.
-- **Tính xác thực (authenticity):** danh tính, nguồn gốc hoặc tính hợp lệ của thông điệp được xác minh.
-- **Khả năng truy vết và quy trách nhiệm (accountability):** hoạt động quan trọng có thể được ghi nhận và gắn với chủ thể phù hợp.
-- **Quyền riêng tư (privacy):** dữ liệu cá nhân được thu thập, sử dụng, chia sẻ và lưu giữ đúng mục đích, giới hạn và quyền của cá nhân.
+- **Confidentiality:** information is viewed or used only by authorized principals.
+- **Integrity:** data and system behavior are not altered without authorization or outside rules.
+- **Availability:** authorized users and systems can access services when needed.
+- **Authenticity:** identity, origin, or message validity is verified.
+- **Traceability and accountability:** key activities are recorded and attributed to appropriate principals.
+- **Privacy:** personal data is collected, used, shared, and retained within stated purposes, limits, and individual rights.
 
-Trong một hệ thống thực tế, những mục tiêu này cùng tồn tại với mục tiêu vận hành như khả năng sử dụng, độ trễ, khả năng mở rộng, khả năng phục hồi, chi phí và yêu cầu kinh doanh. Một control có thể cải thiện một kết quả nhưng làm giảm kết quả khác. Ví dụ, xác thực bổ sung giảm nguy cơ chiếm tài khoản, nhưng nếu mọi lần truy cập đều phải phụ thuộc vào một dịch vụ xác thực từ xa thì sự cố của dịch vụ đó có thể khiến người dùng hợp lệ không làm việc được.
+In real systems, these objectives coexist with operational goals like usability, latency, scalability, recoverability, cost, and business requirements. One control can improve one outcome while degrading another. For example, extra authentication lowers account-takeover risk, yet if every request depends on a remote auth service, an outage there can lock out legitimate users.
 
-Không có thứ tự ưu tiên cố định áp dụng cho mọi hệ thống. Một dịch vụ cấp cứu có yêu cầu sẵn sàng và quy trình truy cập khẩn cấp khác với kho lưu trữ hồ sơ mật. Hệ thống thanh toán có thể cần kiểm soát toàn vẹn giao dịch rất nghiêm ngặt; một ứng dụng đọc tin công khai có mô hình rủi ro khác. Quyết định phải xuất phát từ tài sản, mối đe dọa, nghĩa vụ và tác động cụ thể.
+No fixed priority ranking fits every system. An emergency service has different availability and break-glass access demands than a classified archive. A payment system may need strict transaction integrity controls; a public news app carries a different risk profile. Decisions must stem from concrete assets, threats, obligations, and impacts.
 
-### 1.1. Phân biệt mục tiêu, yêu cầu và biện pháp
+### 1.1. Distinguishing Objectives, Requirements, and Controls
 
-Ba lớp này liên quan nhưng không đồng nhất:
+These three layers relate closely yet are distinct:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Mục tiêu** | Kết quả nào cần được bảo vệ? | Chỉ nhân viên được phân quyền mới xem được hồ sơ khách hàng. |
-| **Yêu cầu bảo mật** | Điều kiện nào phải đúng để đạt mục tiêu? | Mỗi lần đọc hồ sơ phải kiểm tra quyền theo người dùng, tổ chức và hồ sơ cụ thể. |
-| **Security control** | Hệ thống thực hiện điều kiện đó bằng cách nào? | Kiểm tra quyền tại API và tầng nghiệp vụ; truy vấn giới hạn theo tổ chức; kiểm thử truy cập trái phép. |
+| **Objective** | Which outcome needs protection? | Only authorized staff may view customer records. |
+| **Security requirement** | Which condition must hold to meet the objective? | Every record read checks permissions by user, organization, and specific record. |
+| **Security control** | How does the system enforce that condition? | Enforce authorization at API and business layers; scope queries by org; run unauthorized-access tests. |
 
-Đánh đổi thường xuất hiện khi chọn yêu cầu chi tiết hoặc control. Ví dụ, mục tiêu bí mật dữ liệu vẫn được giữ nguyên, nhưng nhóm có thể chọn xác thực theo rủi ro, phân quyền theo vai trò kết hợp thuộc tính, hoặc quy trình truy cập khẩn cấp có kiểm soát. Mỗi phương án có tác động khác nhau đến trải nghiệm, độ phức tạp, khả năng vận hành và rủi ro.
+Trade-offs commonly emerge when picking detailed requirements or controls. For instance, the data confidentiality objective remains intact, yet a team may choose risk-based authentication, combined role-and-attribute authorization, or controlled emergency access. Each choice affects user experience, complexity, operability, and risk differently.
 
-### 1.2. Đánh đổi không phải lúc nào cũng là lựa chọn tổng bằng không
+### 1.2. Trade-offs Are Not Always Zero-Sum
 
-Một quyết định có vẻ phải hy sinh một mục tiêu đôi khi có thể được cải thiện bằng kiến trúc tốt hơn. Chẳng hạn, thay vì chọn giữa bảo mật cao và trải nghiệm tốt, hệ thống có thể dùng *step-up authentication*: chỉ yêu cầu xác thực mạnh hơn khi hành động có rủi ro cao. Thay vì giữ log chi tiết vô thời hạn để hỗ trợ điều tra, hệ thống có thể ghi sự kiện tối thiểu cần thiết, giới hạn người truy cập và đặt thời hạn lưu giữ theo mục đích.
+What looks like sacrificing one objective can sometimes be resolved with better architecture. Rather than choosing between strong security and smooth UX, a system can use *step-up authentication*: requiring stronger verification only for high-risk actions. Rather than retaining verbose logs indefinitely for investigations, it can record minimal necessary events, restrict log access, and enforce purpose-aligned retention limits.
 
-Vì vậy, trước khi chấp nhận đánh đổi, cần tìm xem có phương án giảm xung đột, phân tách luồng hoặc áp dụng kiểm soát theo ngữ cảnh hay không.
+Before accepting a trade-off, always check whether design improvements, flow separation, or context-aware controls can reduce the conflict.
 
-## 2. Những nhóm đánh đổi thường gặp
+## 2. Common Trade-off Categories
 
-### 2.1. Bí mật và sẵn sàng
+### 2.1. Confidentiality vs. Availability
 
-Mã hóa dữ liệu, xác thực mạnh và kiểm tra quyền làm giảm khả năng truy cập trái phép. Nhưng dữ liệu được mã hóa chỉ sử dụng được khi khóa và dịch vụ cần thiết vẫn khả dụng. Nếu khóa mã hóa nằm trong một dịch vụ quản lý khóa duy nhất mà không có phương án phục hồi, sự cố dịch vụ hoặc mất quyền truy cập khóa có thể khiến dữ liệu hợp lệ không thể đọc.
+Data encryption, strong authentication, and access checks reduce unauthorized access. Yet encrypted data remains usable only while keys and required services remain available. If encryption keys live in a single key-management service with no recovery plan, a service outage or lost key access can render legitimate data unreadable.
 
-Một ví dụ khác là yêu cầu xác thực trực tuyến mỗi lần truy cập. Khi hệ thống định danh ngừng hoạt động, người dùng hợp lệ cũng có thể bị khóa khỏi dịch vụ. Việc cho phép truy cập ngoại tuyến lại tạo rủi ro dùng thông tin xác thực cũ hoặc quyền đã bị thu hồi.
+Another example is requiring online authentication on every access. If the identity provider goes down, legitimate users get locked out. Allowing offline access instead introduces the risk of stale credentials or revoked permissions remaining usable.
 
-**Cách xử lý:** xác định mức sẵn sàng cần thiết; thiết kế dự phòng và phục hồi cho hệ thống định danh, kho khóa và các phụ thuộc; giới hạn thời gian tồn tại của thông tin xác thực ngoại tuyến; cân nhắc chế độ truy cập suy giảm có phạm vi hẹp; kiểm thử cả tình huống mất dịch vụ và thu hồi quyền.
+**How to handle:** define required availability levels; design redundancy and recovery for identity systems, key stores, and dependencies; cap offline credential lifetimes; consider narrowly scoped degraded access modes; test both outage and privilege-revocation scenarios.
 
-Không nên mặc định *fail open* (cho qua khi kiểm soát lỗi) hoặc *fail closed* (từ chối khi kiểm soát lỗi) cho toàn hệ thống. Chọn hành vi theo tài sản và thao tác: xem thông tin công khai có thể tiếp tục khi một dịch vụ phụ trợ lỗi; chuyển tiền hoặc thay đổi quyền quản trị thường cần dừng nếu không xác minh được điều kiện an toàn. Với quy trình khẩn cấp, phải thiết kế cơ chế ngoại lệ có xác thực, giới hạn, ghi nhận và rà soát sau sử dụng.
+Never default the entire system to *fail open* (allow when controls fail) or *fail closed* (deny when controls fail). Choose behavior per asset and action: viewing public info may continue when an auxiliary service fails; transferring funds or changing admin roles should generally halt if safety conditions cannot be verified. For emergencies, design exception mechanisms with authentication, bounds, logging, and post-use review.
 
-### 2.2. Toàn vẹn và sẵn sàng
+### 2.2. Integrity vs. Availability
 
-Một giao dịch tài chính cần tránh ghi nhận một phần hoặc ghi trùng. Kiểm tra nhất quán, khóa, giao dịch nguyên tử và cơ chế chống xử lý lặp giúp bảo vệ toàn vẹn nhưng có thể làm tăng độ trễ hoặc giảm thông lượng. Trong hệ thống phân tán, lựa chọn giữa đọc dữ liệu mới nhất và tiếp tục phục vụ khi mạng bị phân vùng có thể làm thay đổi cách hệ thống xử lý yêu cầu.
+Financial transactions must avoid partial or duplicate writes. Consistency checks, locks, atomic transactions, and deduplication protect integrity yet can raise latency or reduce throughput. In distributed systems, choosing between reading the latest state and continuing service during network partitions changes how requests are handled.
 
-**Cách xử lý:** phân loại thao tác nào cần tính nhất quán mạnh, thao tác nào chấp nhận dữ liệu trễ; dùng idempotency key cho yêu cầu có thể gửi lại; thiết kế hàng đợi và cơ chế thử lại có giới hạn; đặt tiêu chí đối soát và phục hồi. Không áp dụng cùng một mức nhất quán cho mọi dữ liệu nếu rủi ro và nhu cầu khác nhau.
+**How to handle:** classify which operations need strong consistency versus eventual data freshness; use idempotency keys for retryable requests; design bounded queues and retries; set reconciliation and recovery criteria. Avoid applying identical consistency guarantees to all data when risks and needs differ.
 
-Ví dụ, số dư tài khoản và trạng thái quyết toán cần quy tắc cập nhật chặt chẽ. Số lượt xem tổng hợp hoặc dữ liệu phân tích có thể chấp nhận trễ vài phút nếu điều đó không làm sai quyết định nghiệp vụ.
+For example, account balances and settlement states need strict update rules. Aggregate view counts or analytics may tolerate minutes of lag if business decisions are unaffected.
 
-### 2.3. Truy vết và quyền riêng tư
+### 2.3. Traceability vs. Privacy
 
-Log chi tiết giúp phát hiện hành vi bất thường, tái dựng chuỗi sự kiện và xác định trách nhiệm. Tuy nhiên, ghi toàn bộ request body, địa chỉ, mã định danh hoặc dữ liệu nhạy cảm có thể tạo thêm kho dữ liệu có nguy cơ bị lộ. Lưu log quá lâu cũng làm tăng tác động nếu tài khoản log bị xâm phạm.
+Detailed logs help detect anomalies, reconstruct timelines, and establish accountability. However, logging full request bodies, addresses, identifiers, or sensitive payloads creates another exposure-prone data store. Retaining logs too long also magnifies impact if log accounts are compromised.
 
-**Cách xử lý:** xác định sự kiện nào thực sự cần cho phát hiện và điều tra; ghi danh tính, hành động, đối tượng, thời gian và kết quả ở mức cần thiết; loại bỏ hoặc che dữ liệu nhạy cảm; kiểm soát quyền đọc log; bảo vệ tính toàn vẹn; đặt thời hạn lưu giữ và quy trình xóa; kiểm thử để bảo đảm bí mật không vô tình xuất hiện trong log.
+**How to handle:** determine which events are genuinely needed for detection and investigation; record identity, action, target, timestamp, and outcome at minimal necessary detail; scrub or mask sensitive data; restrict log read access; protect log integrity; enforce retention and deletion workflows; test to verify secrets never slip into logs.
 
-Ví dụ, thay vì ghi toàn bộ nội dung hồ sơ khách hàng khi có thao tác xem, hệ thống có thể ghi `actor_id`, `record_id`, hành động, thời điểm, kết quả và mã tương quan. Người điều tra có thể dùng mã hồ sơ để truy xuất dữ liệu theo quy trình được cấp quyền khi thật sự cần.
+For example, instead of logging full customer profile contents on every view, record `actor_id`, `record_id`, action, timestamp, outcome, and correlation ID. Investigators can retrieve record details via an authorized workflow only when genuinely needed.
 
-### 2.4. Bảo mật và khả năng sử dụng
+### 2.4. Security vs. Usability
 
-Mật khẩu phức tạp, xác thực nhiều yếu tố, thời gian phiên ngắn và quy trình cấp quyền nghiêm ngặt có thể giảm một số nguy cơ. Nhưng nếu thiết kế gây khó khăn, người dùng có thể ghi mật khẩu ra giấy, chia sẻ tài khoản, tìm cách né kiểm soát hoặc liên tục yêu cầu hỗ trợ. Khi đó, control trên lý thuyết mạnh nhưng hiệu quả thực tế giảm.
+Complex passwords, MFA, short sessions, and rigid approval gates can reduce certain risks. Yet overly burdensome designs push users to write passwords down, share accounts, bypass controls, or flood support. On paper the control looks strong, while real-world effectiveness drops.
 
-**Cách xử lý:** đánh giá hành vi người dùng và mức rủi ro của từng thao tác; dùng xác thực mạnh cho hành động nhạy cảm; hỗ trợ phương thức xác thực dễ tiếp cận; cung cấp quy trình khôi phục an toàn; tránh buộc người dùng lặp lại bước không làm giảm rủi ro đáng kể; đo cả tỷ lệ hoàn thành hợp lệ và dấu hiệu né tránh kiểm soát.
+**How to handle:** evaluate user behavior and per-action risk; reserve strong friction for sensitive actions; offer accessible authentication methods; provide safe recovery flows; avoid forcing repetitive steps that barely cut risk; track both legitimate completion rates and signs of control circumvention.
 
-Mục tiêu là đạt mức bảo vệ thực tế trong điều kiện con người sử dụng hệ thống, chứ không chỉ tối đa hóa độ nghiêm ngặt của chính sách.
+The aim is practical protection under real human usage, not maximizing policy strictness on paper.
 
-### 2.5. Bảo mật và hiệu năng
+### 2.5. Security vs. Performance
 
-Mã hóa, kiểm tra chữ ký, quét tệp, phân tích hành vi, kiểm tra quyền và ghi log đều tiêu tốn tài nguyên. Nếu thực hiện đồng bộ trên mọi request mà không thiết kế phù hợp, độ trễ và chi phí có thể tăng; nếu bỏ qua kiểm tra để giảm độ trễ, rủi ro có thể tăng.
+Encryption, signature checks, file scanning, behavioral analytics, permission checks, and logging all consume resources. Running them synchronously on every request without thoughtful design can raise latency and cost; skipping checks for speed raises risk.
 
-**Cách xử lý:** đo chi phí trên luồng thực tế; tối ưu thuật toán và cấu hình; dùng cache cho kết quả có thể cache an toàn với cơ chế hết hạn và thu hồi rõ ràng; xử lý tác vụ nặng bất đồng bộ khi phù hợp; chỉ giảm tần suất kiểm tra khi phân tích rủi ro chứng minh điều đó chấp nhận được. Cache quyền hoặc dữ liệu nhạy cảm cần đặc biệt chú ý đến thay đổi quyền, cô lập tenant và thời gian hiệu lực.
+**How to handle:** measure overhead on real flows; optimize algorithms and configs; cache cacheable outcomes safely with clear expiration and invalidation; offload heavy tasks asynchronously where suitable; reduce check frequency only when risk analysis proves it acceptable. Caching permissions or sensitive data demands special care for privilege revocation, tenant isolation, and TTLs.
 
-### 2.6. Phòng thủ sâu và độ phức tạp vận hành
+### 2.6. Defense in Depth vs. Operational Complexity
 
-Phân đoạn mạng, nhiều lớp xác thực, nhiều hệ thống giám sát và nhiều cơ chế phê duyệt có thể giảm khả năng một lỗi đơn lẻ dẫn đến sự cố lớn. Nhưng chúng cũng tạo thêm cấu hình, tài khoản dịch vụ, khóa, luồng xử lý và điểm cần giám sát. Một kiến trúc phức tạp mà không có chủ sở hữu và quy trình vận hành rõ ràng có thể tạo lỗi cấu hình hoặc làm chậm phản ứng sự cố.
+Network segmentation, layered authentication, multiple monitoring tools, and multi-stage approvals reduce single-point failures. Yet they add configurations, service accounts, keys, workflows, and monitoring targets. A complex architecture lacking clear owners and runbooks can breed misconfigurations or slow incident response.
 
-**Cách xử lý:** ưu tiên lớp bảo vệ có tác dụng rõ ràng đối với rủi ro; chuẩn hóa cấu hình; tự động hóa kiểm tra; xác định chủ sở hữu; loại bỏ control trùng lặp không tạo thêm giá trị; diễn tập quy trình vận hành. Đánh giá tổng thể cả rủi ro do thiếu control lẫn rủi ro do control khó vận hành.
+**How to handle:** prioritize protective layers with clear risk impact; standardize configurations; automate verification; assign owners; eliminate redundant controls adding no value; drill operational procedures. Weigh both the risk of missing controls and the risk of unmanageable controls.
 
-### 2.7. Bảo mật, khả năng phục hồi và chi phí
+### 2.7. Security, Recoverability, and Cost
 
-Sao lưu nhiều bản, dự phòng nhiều vùng, hệ thống phục hồi thảm họa và kiểm thử xâm nhập độc lập đều cần nguồn lực. Cắt giảm chi phí có thể làm giảm khả năng phục hồi; đầu tư mọi nơi ở mức cao nhất có thể không tương xứng với giá trị tài sản và tác động sự cố.
+Multi-copy backups, multi-region redundancy, disaster recovery setups, and independent pentesting consume resources. Cutting costs can weaken recoverability; investing at maximum rigor everywhere may be disproportionate to asset value and incident impact.
 
-**Cách xử lý:** xác định RTO (thời gian phục hồi mục tiêu) và RPO (mức mất dữ liệu tối đa chấp nhận được) theo tác động kinh doanh; kiểm tra khả năng khôi phục thực tế; ưu tiên tài sản quan trọng; xem xét chi phí vòng đời, bao gồm chi phí sự cố và vận hành. Bản sao lưu chưa được thử khôi phục không phải bằng chứng đầy đủ về khả năng phục hồi.
+**How to handle:** set RTO (Recovery Time Objective) and RPO (Recovery Point Objective) from business impact; test actual recoverability; prioritize critical assets; factor in full lifecycle cost, including incident and operational costs. An untested backup is not sufficient evidence of recoverability.
 
-## 3. Một ví dụ tổng hợp: xác thực cho nền tảng quản lý hồ sơ
+## 3. Comprehensive Example: Authentication for a Records Management Platform
 
-Giả sử một nền tảng SaaS cho phép nhân viên nhiều tổ chức quản lý hồ sơ khách hàng. Các mục tiêu được đặt ra gồm:
+Suppose a SaaS platform lets staff across multiple organizations manage customer records. Objectives include:
 
-- Người không có quyền không thể đọc hoặc sửa hồ sơ.
-- Nhân viên hợp lệ có thể làm việc trong giờ cao điểm và khi một dịch vụ phụ trợ gặp sự cố.
-- Hoạt động xem, sửa và xuất hồ sơ có thể được điều tra khi có sự cố.
-- Hệ thống không thu thập và lưu dữ liệu cá nhân vượt quá mục đích cần thiết.
-- Thao tác thông thường có độ trễ phù hợp với nhu cầu sử dụng.
+- Unauthorized users cannot read or edit records.
+- Authorized staff can work during peak hours and when an auxiliary service fails.
+- Viewing, editing, and exporting records can be investigated during incidents.
+- The system does not collect or retain personal data beyond stated purposes.
+- Routine operations maintain acceptable user latency.
 
-Nhóm đề xuất một phương án: MFA bắt buộc ở mọi lần đăng nhập, phiên rất ngắn, kiểm tra định danh từ xa trên mỗi request, ghi toàn bộ request/response để điều tra và giữ log không thời hạn. Phương án này có vẻ tối đa hóa một số kiểm soát, nhưng làm nảy sinh các vấn đề:
+The team proposes mandatory MFA on every login, very short sessions, remote identity checks on every request, logging full requests/responses for forensics, and infinite log retention. This appears to maximize several controls yet introduces problems:
 
-1. Dịch vụ định danh lỗi có thể làm ngừng toàn bộ hoạt động.
-2. Phiên quá ngắn làm tăng gián đoạn và có thể khuyến khích hành vi né tránh.
-3. Ghi toàn bộ request/response có nguy cơ lưu nội dung hồ sơ và thông tin xác thực.
-4. Log không thời hạn làm tăng chi phí và phạm vi dữ liệu cần bảo vệ.
-5. Kiểm tra từ xa trên mọi request có thể làm tăng độ trễ và phụ thuộc mạng.
+1. Identity service outages halt all operations.
+2. Ultra-short sessions disrupt work and encourage workarounds.
+3. Logging full requests/responses risks capturing record contents and credentials.
+4. Infinite log retention inflates cost and expands the sensitive data footprint.
+5. Remote checks on every request add latency and network fragility.
 
-Nhóm cần xem xét các phương án theo rủi ro:
+The team must evaluate risk-based alternatives:
 
-| Vấn đề | Phương án có thể cân nhắc | Đánh đổi và điều kiện cần xác minh |
+| Issue | Options to Consider | Trade-offs and Conditions to Verify |
 | --- | --- | --- |
-| Xác thực | MFA khi đăng nhập và xác thực tăng cường cho xuất dữ liệu, đổi quyền, thay đổi thông tin nhạy cảm | Giảm ma sát ở thao tác thường ngày; phải xác định ngưỡng kích hoạt và kiểm thử việc bỏ qua hoặc giả mạo ngữ cảnh rủi ro |
-| Phiên truy cập | Thời hạn phiên theo mức nhạy cảm, thu hồi khi đổi quyền hoặc có tín hiệu xâm phạm | Tăng khả năng sử dụng; phải đo thời gian thu hồi thực tế và giới hạn phiên bị đánh cắp |
-| Dịch vụ định danh | Dự phòng, giám sát và quy trình khẩn cấp có giới hạn | Tăng sẵn sàng nhưng tăng độ phức tạp; phải kiểm tra không biến chế độ khẩn cấp thành đường vòng phân quyền |
-| Audit log | Ghi metadata sự kiện, che dữ liệu nhạy cảm, kiểm soát truy cập và lưu theo thời hạn | Hỗ trợ điều tra và giảm dữ liệu dư thừa; phải chứng minh các sự kiện quan trọng vẫn đủ để tái dựng |
-| Kiểm tra quyền | Kiểm tra phía máy chủ, cache có thời hạn ngắn và cơ chế vô hiệu hóa khi quyền đổi | Giảm độ trễ; cần test tình huống thu hồi quyền, truy cập chéo tổ chức và cache lỗi thời |
+| Authentication | MFA at login plus step-up auth for data exports, privilege edits, and sensitive updates | Cuts routine friction; must define trigger thresholds and test bypass/risk-context spoofing |
+| Access sessions | Sensitivity-based lifetimes, revoked on privilege changes or compromise signals | Improves usability; must measure real revocation lag and stolen-session blast radius |
+| Identity service | Redundancy, monitoring, and bounded emergency access | Boosts availability yet adds complexity; must verify emergency mode never bypasses authorization |
+| Audit logs | Log event metadata, mask sensitive fields, restrict access, and enforce retention | Aids investigation while curbing excess data; must prove key events still enable reconstruction |
+| Permission checks | Server-side checks, short-TTL caching with invalidation on privilege changes | Cuts latency; must test revocation, cross-org isolation, and stale cache behavior |
 
-Phương án được chọn có thể là xác thực tăng cường theo hành động, dự phòng dịch vụ định danh, log theo sự kiện với dữ liệu tối thiểu và kiểm tra quyền phía máy chủ. Quyết định này không tự động đúng cho mọi tổ chức. Nó chỉ hợp lý nếu các kiểm tra chứng minh rằng mức bảo vệ còn đáp ứng yêu cầu, các luồng khẩn cấp được kiểm soát và những rủi ro còn lại được người có thẩm quyền chấp nhận.
+The chosen design might combine action-based step-up auth, identity service redundancy, minimal event-driven logs, and server-side permission checks. This choice is not universally optimal for every organization. It is justified only if tests confirm protection still meets requirements, emergency paths are governed, and residual risks are accepted by authorized owners.
 
-### 3.1. Vẽ quan hệ giữa mục tiêu và phương án
+### 3.1. Mapping Relationships Between Objectives and Options
 
 ```mermaid
 flowchart TD
-    O[Mục tiêu bảo mật và vận hành]
-    R[Phân tích rủi ro và nghĩa vụ]
-    A[Các phương án thiết kế]
-    T[Đánh giá tác động đa chiều]
-    D[Quyết định và rủi ro còn lại]
-    E[Bằng chứng xác minh]
-    M[Giám sát và điều kiện xem xét lại]
+    O[Security and operational objectives]
+    R[Risk and obligation analysis]
+    A[Design options]
+    T[Multi-dimensional impact assessment]
+    D[Decision and residual risk]
+    E[Verification evidence]
+    M[Monitoring and reassessment triggers]
     O --> R --> A --> T --> D --> E --> M
     M --> R
 ```
 
-Quyết định không kết thúc khi kiến trúc được phê duyệt. Nếu đo được tỷ lệ lỗi xác thực tăng cao, xuất hiện lỗ hổng trong thư viện MFA hoặc có sự cố lộ log, giả định ban đầu cần được xem xét lại.
+Decisions do not end at architecture sign-off. If auth error rates spike, a vulnerability hits the MFA library, or logs leak, initial assumptions must be revisited.
 
-## 4. Quy trình ra quyết định khi mục tiêu xung đột
+## 4. Decision Process When Objectives Conflict
 
-Một quy trình có thể áp dụng cho thay đổi kiến trúc, tính năng mới hoặc quyết định vận hành gồm tám bước.
+An eight-step process applicable to architecture changes, new features, or operational decisions.
 
-### Bước 1: Xác định bối cảnh và tài sản
+### Step 1: Define Context and Assets
 
-Làm rõ hệ thống phục vụ ai, dữ liệu nào quan trọng, ai là chủ thể hợp lệ, luồng dữ liệu đi đâu, thành phần nào nằm ngoài quyền kiểm soát của nhóm và hậu quả nếu mục tiêu không đạt. Phân biệt môi trường thử nghiệm, staging và production nếu rủi ro khác nhau.
+Clarify whom the system serves, which data matters, valid principals, where data flows, external dependencies outside team control, and failure consequences. Distinguish test, staging, and production environments when risks differ.
 
-Không nên bắt đầu bằng câu hỏi “dùng control nào?”. Hãy bắt đầu bằng “điều gì cần được bảo vệ và tác động nào không thể chấp nhận?”.
+Never open with "which control should we use?" Start with "what must be protected and which impact is unacceptable?"
 
-### Bước 2: Mô tả các rủi ro và kịch bản thất bại
+### Step 2: Describe Risks and Failure Scenarios
 
-Mỗi xung đột cần gắn với một kịch bản cụ thể. Ví dụ:
+Tie every conflict to a concrete scenario. For example:
 
-- Nếu dịch vụ xác thực ngừng hoạt động, nhân viên không thể truy cập hồ sơ để xử lý sự cố khẩn cấp.
-- Nếu cho phép token cũ tiếp tục hoạt động khi dịch vụ xác thực lỗi, người đã bị thu hồi quyền vẫn có thể truy cập.
-- Nếu log ghi nội dung hồ sơ, người có quyền đọc log có thể xem dữ liệu vượt quá nhiệm vụ.
+- If the auth service goes down, staff cannot access records to handle urgent incidents.
+- If old tokens remain accepted when the auth service fails, revoked users can keep accessing data.
+- If logs store record contents, log readers can view data beyond their duties.
 
-Mô tả chủ thể, hành động, điều kiện kích hoạt, tài sản bị ảnh hưởng, khả năng xảy ra và mức độ tác động. Một mục tiêu có thể có nhiều kịch bản thất bại khác nhau.
+Specify actor, action, trigger, affected asset, likelihood, and impact. One objective can have multiple distinct failure scenarios.
 
-### Bước 3: Xác định giới hạn bắt buộc
+### Step 3: Identify Mandatory Constraints
 
-Trước khi so sánh phương án, ghi rõ các ràng buộc không thể đánh đổi, chẳng hạn nghĩa vụ pháp lý, hợp đồng, chính sách tổ chức, yêu cầu an toàn, giới hạn phân quyền hoặc quy tắc xử lý dữ liệu. Không được dùng điểm số lợi ích để hợp thức hóa việc vi phạm một nghĩa vụ bắt buộc.
+Before comparing options, list non-negotiable constraints: legal mandates, contracts, organizational policies, safety rules, privilege bounds, or data-handling rules. Never use benefit scores to justify violating a mandatory obligation.
 
-Phân biệt:
+Distinguish:
 
-- **Ràng buộc cứng:** phải đáp ứng; phương án không đạt bị loại hoặc phải thay đổi.
-- **Mục tiêu có mức chấp nhận:** có thể cân bằng theo bối cảnh, nhưng cần tiêu chí và người có thẩm quyền phê duyệt.
-- **Ưu tiên tối ưu:** nên cải thiện nếu chi phí và rủi ro hợp lý.
+- **Hard constraints:** must be satisfied; options failing them are rejected or redesigned.
+- **Negotiable objectives:** can be balanced by context, subject to criteria and authorized approval.
+- **Optimization goals:** improve where cost and risk make sense.
 
-### Bước 4: Chuyển mục tiêu thành tiêu chí đo được
+### Step 4: Turn Objectives into Measurable Criteria
 
-Tránh tiêu chí như “bảo mật cao” hoặc “hiệu năng tốt”. Hãy xác định cách quan sát và ngưỡng chấp nhận. Ví dụ:
+Avoid vague criteria like "high security" or "good performance." Define observations and acceptance bounds. Example:
 
-| Khía cạnh | Tiêu chí minh họa |
+| Dimension | Illustrative Criterion |
 | --- | --- |
-| Bí mật | Không có trường hợp truy cập chéo tenant trong tập kiểm thử và các đường truy cập thuộc phạm vi |
-| Sẵn sàng | Đạt mục tiêu availability đã thống nhất; có RTO/RPO và kiểm thử phục hồi |
-| Thu hồi quyền | Quyền bị thu hồi có hiệu lực trong thời gian tối đa được quy định |
-| Quyền riêng tư | Log không chứa trường dữ liệu bị cấm; có thời hạn lưu giữ và kiểm soát truy cập |
-| Hiệu năng | Độ trễ p95/p99 của thao tác quan trọng không vượt ngưỡng khi bật control |
-| Truy vết | Có thể liên kết actor, hành động, đối tượng và thời điểm cho sự kiện quan trọng |
+| Confidentiality | Zero cross-tenant access in test suites and in-scope access paths |
+| Availability | Meet agreed availability target; define RTO/RPO and verify recovery tests |
+| Privilege revocation | Revoked rights take effect within the specified maximum time |
+| Privacy | Logs omit prohibited fields; retention limits and access controls enforced |
+| Performance | p95/p99 latency of key actions stays within bounds with controls enabled |
+| Traceability | Link actor, action, target, and timestamp for critical events |
 
-Các con số cụ thể phải xuất phát từ nhu cầu và phân tích rủi ro của hệ thống. Không sao chép một ngưỡng mẫu rồi xem đó là chuẩn chung.
+Concrete numbers must come from system needs and risk analysis. Never copy sample thresholds blindly as universal norms.
 
-### Bước 5: Tạo và phân tích nhiều phương án
+### Step 5: Generate and Analyze Multiple Options
 
-Ít nhất nên xem xét phương án hiện tại, phương án tăng kiểm soát và phương án giảm xung đột bằng thiết kế. Với mỗi phương án, phân tích:
+Evaluate at least the current approach, a higher-control option, and a design-based conflict-reduction option. For each, analyze:
 
-- Rủi ro nào được giảm và rủi ro mới nào phát sinh?
-- Mục tiêu nào được cải thiện, mục tiêu nào chịu ảnh hưởng?
-- Tác động đến người dùng, vận hành, hiệu năng, chi phí và khả năng phục hồi là gì?
-- Có phụ thuộc mới, điểm lỗi tập trung hoặc đường vòng kiểm soát nào không?
-- Có thể triển khai theo giai đoạn, bật theo nhóm người dùng hoặc hoàn tác an toàn không?
+- Which risks drop and which new risks emerge?
+- Which objectives improve and which take a hit?
+- What is the impact on users, operations, performance, cost, and recoverability?
+- Are new dependencies, single points of failure, or bypass paths created?
+- Can it roll out in phases, target user cohorts, or roll back safely?
 
-Không chỉ đánh giá lợi ích trực tiếp. Một control mới có thể làm tăng số tài khoản dịch vụ, tạo thêm khóa cần quản lý hoặc khiến quy trình khẩn cấp phức tạp hơn.
+Do not evaluate direct benefits alone. A new control can add service accounts, keys to manage, or complexity during emergencies.
 
-### Bước 6: So sánh theo rủi ro và mức độ ưu tiên
+### Step 6: Compare by Risk and Priority
 
-Có thể dùng ma trận định tính hoặc mô hình chấm điểm để hỗ trợ thảo luận. Nhưng không nên cộng điểm rồi coi phương án điểm cao nhất đương nhiên là an toàn nhất. Một thiếu sót nghiêm trọng về bí mật không thể được bù bằng điểm tốt về hiệu năng; ràng buộc bắt buộc phải được kiểm tra trước khi tính các ưu tiên khác.
+Qualitative matrices or scoring models can structure discussion. Yet never sum scores and assume the top total is safest. A severe confidentiality gap cannot be offset by strong performance points; verify mandatory constraints before weighing remaining priorities.
 
-Ví dụ bảng so sánh định tính:
+Example qualitative comparison table:
 
-| Tiêu chí | Phương án A: xác thực từ xa mỗi request | Phương án B: phiên ngắn có kiểm soát và step-up |
+| Criterion | Option A: Remote Auth on Every Request | Option B: Controlled Short Sessions + Step-Up |
 | --- | --- | --- |
-| Khả năng thu hồi quyền | Có thể kiểm tra thường xuyên; phụ thuộc dịch vụ xác thực | Phụ thuộc thời gian phiên và cơ chế thu hồi; cần chứng minh độ trễ thu hồi |
-| Sẵn sàng | Dễ bị ảnh hưởng khi dịch vụ xác thực lỗi | Có thể giảm phụ thuộc trên luồng thường; cần kiểm soát phiên và tình huống khẩn cấp |
-| Độ trễ | Thêm một lần gọi phụ thuộc | Có thể thấp hơn; cần đo cache, refresh và step-up |
-| Độ phức tạp | Tập trung ở dịch vụ xác thực và mạng | Tăng logic quản lý phiên, refresh và thu hồi |
-| Bằng chứng cần có | Kiểm thử lỗi phụ thuộc, thu hồi, tải và bypass | Kiểm thử vòng đời phiên, thu hồi, step-up, token bị đánh cắp |
+| Privilege revocation | Checked frequently; depends on auth service | Depends on session TTL and revocation hooks; must prove revocation lag |
+| Availability | Vulnerable to auth service outages | Cuts dependency on routine paths; must govern sessions and emergencies |
+| Latency | Adds one dependency hop | Potentially lower; must measure caching, refresh, and step-up |
+| Complexity | Concentrated in auth service and network | Adds session, refresh, and revocation management logic |
+| Required evidence | Dependency failure, revocation, load, and bypass tests | Session lifecycle, revocation, step-up, and stolen-token tests |
 
-Chỉ sau khi loại các phương án vi phạm ràng buộc cứng, nhóm mới cân bằng chi phí và ưu tiên còn lại theo mức rủi ro chấp nhận.
+Only after eliminating options that violate hard constraints should the team balance remaining costs and priorities within accepted risk.
 
-### Bước 7: Ghi quyết định và rủi ro còn lại
+### Step 7: Document Decision and Residual Risk
 
-Quyết định cần nêu phương án được chọn, lý do, phương án bị loại, giả định, control bù, chủ sở hữu, người phê duyệt và thời điểm xem xét lại. Ghi cả rủi ro còn lại thay vì chỉ ghi “đã xử lý”.
+Records must state the chosen option, rationale, rejected options, assumptions, compensating controls, owner, approver, and review date. Explicitly capture residual risk rather than writing "resolved."
 
-Nếu rủi ro vượt ngưỡng chấp nhận, phải giảm thiểu thêm, giới hạn phạm vi, hoãn phát hành hoặc chuyển quyết định lên đúng cấp có thẩm quyền. Nhóm kỹ thuật không tự chấp nhận thay tổ chức một rủi ro có ảnh hưởng vượt quyền hạn của mình.
+If risk exceeds tolerance, mitigate further, narrow scope, delay release, or escalate to the proper authority. Engineering teams must not self-accept organizational risks beyond their delegated authority.
 
-### Bước 8: Xác minh, giám sát và xem xét lại
+### Step 8: Verify, Monitor, and Revisit
 
-Thiết kế kiểm thử để chứng minh phương án đạt tiêu chí và không làm suy giảm mục tiêu khác ngoài mức đã chấp nhận. Theo dõi các chỉ số sau triển khai; đặt điều kiện đánh giá lại như thay đổi threat model, phát hiện lỗ hổng, sự cố, thay đổi pháp lý, tăng quy mô hoặc thay đổi hành vi người dùng.
+Design tests proving the option meets criteria without degrading other objectives past accepted limits. Track post-deploy metrics and set reassessment triggers: threat model shifts, new vulnerabilities, incidents, legal updates, scale changes, or user behavior shifts.
 
 ```mermaid
 flowchart TD
-    S[Bối cảnh, tài sản, rủi ro] --> C{Có ràng buộc bắt buộc?}
-    C -->|Có| H[Loại phương án vi phạm]
-    C -->|Không| P[Tạo các phương án]
+    S[Context, assets, risks] --> C{Mandatory constraint?}
+    C -->|Yes| H[Eliminate violating options]
+    C -->|No| P[Generate options]
     H --> P
-    P --> E[Đánh giá tác động và bằng chứng]
-    E --> R{Rủi ro còn lại trong ngưỡng?}
-    R -->|Không| M[Giảm thiểu, đổi phương án hoặc hoãn]
+    P --> E[Assess impacts and evidence]
+    E --> R{Residual risk within bounds?}
+    R -->|No| M[Mitigate, change option, or defer]
     M --> P
-    R -->|Có| A[Phê duyệt đúng thẩm quyền]
-    A --> V[Xác minh và giám sát]
+    R -->|Yes| A[Approve with proper authority]
+    A --> V[Verify and monitor]
     V --> S
 ```
 
-## 5. Dùng ma trận đánh đổi một cách có trách nhiệm
+## 5. Using Trade-off Matrices Responsibly
 
-Ma trận giúp các bên nhìn cùng một bức tranh. Nó không thay thế phân tích định tính, threat modeling hoặc phán đoán chuyên môn.
+Matrices help stakeholders share one view. They do not replace qualitative analysis, threat modeling, or expert judgment.
 
-Một mẫu đơn giản:
+A simple template:
 
-| Phương án | Bí mật | Toàn vẹn | Sẵn sàng | Riêng tư | Trải nghiệm | Chi phí / vận hành |
+| Option | Confidentiality | Integrity | Availability | Privacy | Usability | Cost / Operations |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | Tốt | Tốt | Trung bình | Trung bình | Thấp | Cao |
-| B | Tốt | Tốt | Tốt | Tốt | Tốt | Trung bình |
-| C | Trung bình | Tốt | Tốt | Tốt | Tốt | Thấp |
+| A | Good | Good | Medium | Medium | Low | High |
+| B | Good | Good | Good | Good | Good | Medium |
+| C | Medium | Good | Good | Good | Good | Low |
 
-Các mức trong bảng chỉ là ví dụ. Khi sử dụng thật, cần ghi căn cứ cho từng đánh giá, tiêu chí đo và mức độ tin cậy của thông tin. Nếu thiếu dữ liệu, đánh dấu “chưa biết” thay vì tự gán “trung bình”.
+Ratings here are illustrative. In practice, document the basis for each rating, measurement criteria, and confidence level. Where data is missing, mark "unknown" rather than guessing "medium."
 
-Nếu dùng trọng số, hãy công khai ai đặt trọng số và vì sao. Phân tích độ nhạy để biết thay đổi giả định có làm thay đổi lựa chọn hay không. Ví dụ, nếu phương án B chỉ thắng khi coi hiệu năng quan trọng hơn tính bí mật, nhóm cần xem lại liệu trọng số đó có phù hợp với hậu quả của việc lộ dữ liệu hay không.
+If using weights, disclose who set them and why. Run sensitivity analysis to see whether changing assumptions flips the choice. For example, if Option B wins only when performance outweighs confidentiality, check whether that weighting aligns with data-breach consequences.
 
-**Một số nguyên tắc tránh lạm dụng ma trận:**
+**Principles to avoid matrix misuse:**
 
-- Kiểm tra ràng buộc pháp lý, hợp đồng và chính sách trước khi chấm điểm.
-- Không dùng điểm trung bình để che lấp một rủi ro nghiêm trọng.
-- Tách dữ kiện đã đo khỏi nhận định chuyên gia và giả định.
-- Nêu mức bất định, phạm vi chưa kiểm thử và các phụ thuộc.
-- Cho phép người đánh giá chất vấn tiêu chí, trọng số và nguồn dữ liệu.
+- Check legal, contractual, and policy constraints before scoring.
+- Never let average scores hide a critical risk.
+- Separate measured facts from expert judgment and assumptions.
+- State uncertainty, untested scope, and dependencies.
+- Invite reviewers to challenge criteria, weights, and data sources.
 
-## 6. Chứng minh quyết định bằng security assurance
+## 6. Substantiating Decisions with Security Assurance
 
-Một quyết định đánh đổi không hoàn tất khi biên bản được ký. Cần chứng minh rằng phương án đã chọn thực sự đạt mục tiêu trong phạm vi đã định, đồng thời các tác động phụ nằm trong giới hạn chấp nhận.
+A trade-off decision is not finished when minutes are signed. You must prove the chosen design meets objectives within defined scope while side effects stay inside accepted limits.
 
-### 6.1. Liên kết mục tiêu, rủi ro, control và bằng chứng
+### 6.1. Linking Objectives, Risks, Controls, and Evidence
 
-Ví dụ với quyết định chỉ yêu cầu MFA tăng cường khi xuất dữ liệu:
+Example for requiring step-up MFA only on data exports:
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 | --- | --- |
-| Mục tiêu | Ngăn người chiếm được phiên thông thường xuất lượng lớn dữ liệu nhạy cảm |
-| Rủi ro | Kẻ tấn công dùng phiên bị đánh cắp để xuất dữ liệu hàng loạt |
-| Yêu cầu | Xuất dữ liệu vượt ngưỡng hoặc thuộc nhóm nhạy cảm phải xác thực tăng cường và được cấp quyền |
-| Control | Step-up authentication, kiểm tra quyền, giới hạn tốc độ và cảnh báo hành vi bất thường |
-| Tác động cần cân bằng | Tăng ma sát cho người dùng hợp lệ; có thể ảnh hưởng luồng xuất dữ liệu khẩn cấp |
-| Bằng chứng | Test bỏ qua step-up, test quyền, test ngưỡng, kiểm tra log/cảnh báo, kiểm thử luồng hỗ trợ khẩn cấp |
-| Rủi ro còn lại | Phiên bị đánh cắp vẫn có thể thực hiện một số thao tác thông thường trước khi chạm ngưỡng |
+| Objective | Prevent holders of ordinary stolen sessions from exporting bulk sensitive data |
+| Risk | Attackers abuse stolen sessions for mass data exfiltration |
+| Requirement | Exports above threshold or covering sensitive categories require step-up auth and authorization |
+| Controls | Step-up authentication, permission checks, rate limits, anomalous behavior alerts |
+| Impacts to balance | Extra friction for legitimate users; potential effect on urgent support exports |
+| Evidence | Step-up bypass tests, permission tests, threshold checks, log/alert verification, urgent support flow tests |
+| Residual risk | Stolen sessions can still perform ordinary actions before crossing thresholds |
 
-Nhóm cần kiểm tra cả nhánh từ chối và nhánh cho phép. Nếu chỉ kiểm tra rằng người dùng bị từ chối khi không có MFA, ta chưa biết người dùng có MFA nhưng không có quyền xuất dữ liệu có bị chặn hay không.
+Teams must test both deny and allow branches. Testing only that users without MFA are blocked leaves untested whether users with MFA yet lacking export permissions are still blocked.
 
-### 6.2. Bằng chứng phải phản ánh cả mục tiêu được ưu tiên và mục tiêu chịu tác động
+### 6.2. Evidence Must Cover Both Prioritized and Impacted Objectives
 
-Nếu chọn kiểm tra quyền mỗi request để tăng khả năng thu hồi, cần kiểm tra độ trễ và hành vi khi dịch vụ quyền lỗi. Nếu rút gọn log để bảo vệ riêng tư, cần chứng minh tập sự kiện còn lại vẫn hỗ trợ điều tra những tình huống quan trọng. Nếu cho phép chế độ suy giảm để tăng sẵn sàng, cần thử rằng chế độ đó không mở rộng quyền ngoài dự kiến.
+If choosing per-request permission checks to tighten revocation, measure latency and behavior when the permission service fails. If trimming logs for privacy, prove remaining events still support critical incident reconstruction. If enabling degraded mode for availability, verify it never widens permissions unexpectedly.
 
-Một bộ bằng chứng tốt có thể gồm:
+A solid evidence bundle may include:
 
-- Kết quả threat modeling và lý do chọn phương án.
-- Review thiết kế, mã nguồn và cấu hình liên quan.
-- Kiểm thử chức năng, kiểm thử bảo mật, kiểm thử hiệu năng và kiểm thử lỗi phụ thuộc.
-- Kết quả diễn tập phục hồi hoặc quy trình truy cập khẩn cấp.
-- Kiểm tra dữ liệu log, quyền truy cập log và thời hạn lưu giữ.
-- Phát hiện chưa khắc phục, quyết định chấp nhận rủi ro và lịch xem xét lại.
+- Threat modeling outputs and option selection rationale.
+- Design, source code, and configuration reviews.
+- Functional, security, performance, and dependency-fault tests.
+- Recovery or emergency-access drill results.
+- Log payload inspections, log access permissions, and retention verification.
+- Open findings, risk acceptance records, and review schedules.
 
-### 6.3. Ví dụ kiểm tra một control có đánh đổi
+### 6.3. Example: Verifying a Control with Trade-offs
 
-Giả sử hệ thống cache kết quả phân quyền trong 30 giây để giảm độ trễ. Mục tiêu là tăng hiệu năng trong khi giữ rủi ro thu hồi quyền ở mức chấp nhận. Nhóm không thể chỉ đo request nhanh hơn. Cần xác minh:
+Suppose a system caches authorization decisions for 30 seconds to cut latency. The aim is boosting performance while keeping revocation lag within accepted risk. The team cannot simply measure faster requests. They must verify:
 
-1. Người dùng vừa bị thu hồi quyền có thể tiếp tục truy cập tối đa bao lâu?
-2. Cache có được phân vùng theo người dùng, tổ chức và tài nguyên không?
-3. Cache có thể trả dữ liệu của tenant khác do khóa cache thiếu tenant ID không?
-4. Khi hệ thống đồng bộ quyền lỗi, cache hết hạn sẽ xử lý thế nào?
-5. Các thao tác nhạy cảm có bỏ qua cache hoặc dùng kiểm tra trực tiếp không?
-6. Thời gian hiệu lực thực tế có đúng giới hạn đã cam kết không?
+1. At most how long can a recently revoked user keep accessing resources?
+2. Is the cache partitioned by user, organization, and resource?
+3. Could a cache key omitting tenant ID return another tenant's data?
+4. When permission sync fails, how does cache expiration behave?
+5. Do sensitive operations bypass cache or query directly?
+6. Does real-world effective duration match the committed limit?
 
-Đo độ trễ p95/p99 trước và sau thay đổi, đồng thời chạy kiểm thử thu hồi quyền, truy cập chéo tenant, tải cao và lỗi cache. Nếu giới hạn thu hồi 30 giây là không phù hợp với một nhóm thao tác nhạy cảm, nhóm cần dùng chính sách riêng cho nhóm thao tác đó thay vì áp dụng một thời hạn chung.
+Measure p95/p99 latency before and after the change while running privilege revocation, cross-tenant, load, and cache-failure tests. If a 30-second revocation window is unsuitable for sensitive actions, apply a dedicated policy for those actions rather than one blanket TTL.
 
-## 7. Ghi lại quyết định đánh đổi
+## 7. Recording Trade-off Decisions
 
-Một bản ghi quyết định giúp người khác hiểu vì sao phương án được chọn và khi nào phải xem xét lại. Có thể dùng mẫu sau:
+A decision record helps others see why an option was chosen and when to revisit it. Sample template:
 
 ```yaml
 decision_id: SEC-TRADEOFF-<id>
-title: "<mô tả ngắn quyết định>"
+title: "<short decision description>"
 scope:
-  system: "<dịch vụ hoặc thành phần>"
-  release: "<phiên bản hoặc mốc áp dụng>"
+  system: "<service or component>"
+  release: "<version or milestone>"
 objectives:
-  primary: ["<mục tiêu được ưu tiên>"]
-  affected: ["<mục tiêu chịu tác động>"]
+  primary: ["<prioritized objective>"]
+  affected: ["<impacted objective>"]
 constraints:
-  mandatory: ["<nghĩa vụ hoặc điều kiện bắt buộc>"]
+  mandatory: ["<mandatory obligation or condition>"]
 risks:
   addressed: ["<risk-id>"]
   introduced_or_increased: ["<risk-id>"]
 options_considered:
-  - option: "<phương án>"
-    benefits: ["<lợi ích>"]
-    costs_and_risks: ["<chi phí và rủi ro>"]
-selected_option: "<phương án được chọn>"
-rationale: "<lập luận và căn cứ>"
-controls_and_compensations: ["<control hoặc biện pháp bù>"]
-acceptance_criteria: ["<tiêu chí đo được>"]
-evidence: ["<liên kết hoặc mã hiện vật> "]
-residual_risks: ["<rủi ro còn lại>"]
-owner: "<người chịu trách nhiệm>"
-approver: "<người có thẩm quyền>"
-review_triggers: ["<sự kiện kích hoạt đánh giá lại>"]
-review_date: "<ngày xem xét lại>"
+  - option: "<option>"
+    benefits: ["<benefit>"]
+    costs_and_risks: ["<cost and risk>"]
+selected_option: "<chosen option>"
+rationale: "<reasoning and evidence>"
+controls_and_compensations: ["<control or compensating measure>"]
+acceptance_criteria: ["<measurable criterion>"]
+evidence: ["<artifact link or ID>"]
+residual_risks: ["<residual risk>"]
+owner: "<accountable owner>"
+approver: "<authorized approver>"
+review_triggers: ["<reassessment trigger event>"]
+review_date: "<next review date>"
 ```
 
-Đây là cấu trúc minh họa, không phải một bản ghi đã được phê duyệt. Giá trị thực cần có liên kết tới risk register, yêu cầu, kiểm thử và bằng chứng của phiên bản liên quan. Tránh đưa bí mật, token, dữ liệu cá nhân hoặc nội dung khai thác nhạy cảm vào bản ghi nếu không cần thiết.
+This is an illustrative structure, not an approved record. Real entries need links to the risk register, requirements, tests, and evidence for the relevant release. Avoid embedding secrets, tokens, personal data, or sensitive exploit details unless required.
 
-## 8. Những sai lầm thường gặp khi xử lý đánh đổi
+## 8. Common Mistakes When Handling Trade-offs
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why Dangerous | How to Improve |
 | --- | --- | --- |
-| Coi một mục tiêu luôn quan trọng nhất | Bỏ qua bối cảnh và tác động của hệ thống | Xác định thứ tự ưu tiên theo tài sản, kịch bản và nghĩa vụ |
-| Dùng “bảo mật” như lý do chung để từ chối mọi thay đổi | Không chỉ ra rủi ro cụ thể và có thể tạo kiểm soát quá mức | Nêu claim, threat scenario, tác động và phương án thay thế |
-| Tối ưu hiệu năng bằng cách bỏ kiểm tra mà không đo rủi ro | Có thể tạo đường truy cập trái phép hoặc sai lệch dữ liệu | Đo chi phí control và tìm tối ưu an toàn trước khi giảm phạm vi kiểm tra |
-| Chọn phương án có tổng điểm cao nhất | Điểm tổng có thể che rủi ro nghiêm trọng hoặc nghĩa vụ bắt buộc | Dùng ràng buộc cứng, phân tích độ nhạy và đánh giá chuyên môn |
-| Chỉ ghi lợi ích, không ghi rủi ro mới | Người phê duyệt không hiểu đầy đủ hệ quả | Ghi cả rủi ro tăng lên, giả định và biện pháp bù |
-| Chấp nhận rủi ro mà không có thẩm quyền | Người thực hiện có thể vượt quá trách nhiệm được giao | Chuyển đúng cấp phê duyệt, ghi phạm vi và thời hạn |
-| Không đánh giá lại sau triển khai | Điều kiện thực tế có thể khác giả định thiết kế | Theo dõi chỉ số và đặt sự kiện kích hoạt review |
-| Xem việc có control là bằng chứng control hiệu quả | Control có thể bị cấu hình sai, bỏ qua hoặc không vận hành | Kiểm tra thiết kế, triển khai, hành vi và vận hành bằng bằng chứng |
+| Treating one objective as always paramount | Ignores system context and real impacts | Rank objectives by assets, scenarios, and obligations |
+| Using "security" as a blanket excuse to reject changes | Fails to name concrete risks and creates over-control | State claims, threat scenarios, impacts, and alternatives |
+| Optimizing speed by dropping checks without risk review | Can open unauthorized paths or corrupt data | Measure control cost and optimize safely before narrowing checks |
+| Picking the option with highest total score | Composite scores can mask severe risks or mandatory rules | Enforce hard constraints, sensitivity analysis, and expert review |
+| Recording benefits without new risks | Approvers fail to understand full consequences | Log added risks, assumptions, and compensating controls |
+| Accepting risk without authority | Practitioners may exceed delegated accountability | Escalate to proper approvers with scope and expiration |
+| Skipping post-deploy re-evaluation | Live conditions may diverge from design assumptions | Track metrics and set review triggers |
+| Treating control existence as proof of effectiveness | Controls may be misconfigured, bypassed, or inactive | Verify design, implementation, behavior, and operations with evidence |
 
-## 9. Đánh đổi thay đổi theo vòng đời hệ thống
+## 9. Trade-offs Evolve Across the System Lifecycle
 
-Một quyết định hợp lý ở giai đoạn đầu có thể không còn phù hợp khi số lượng người dùng, giá trị dữ liệu hoặc bối cảnh tấn công thay đổi. Vì vậy, quyết định cần được xem xét ở các thời điểm:
+A sound early decision may become obsolete as user count, data value, or threat landscape changes. Revisit decisions at these checkpoints:
 
-| Thời điểm | Câu hỏi cần xem xét |
+| Checkpoint | Questions to Review |
 | --- | --- |
-| Thiết kế kiến trúc | Các mục tiêu có xung đột không? Ranh giới tin cậy và phụ thuộc đã rõ chưa? |
-| Trước khi phát hành | Control đã được kiểm thử trong cấu hình thực tế chưa? Có phát hiện nào làm thay đổi đánh giá rủi ro? |
-| Sau triển khai | Độ trễ, lỗi, cảnh báo và hành vi người dùng có đúng giả định không? |
-| Khi có sự cố | Đánh đổi hiện tại có góp phần gây sự cố hoặc cản trở phát hiện, ứng cứu không? |
-| Khi thay đổi hệ thống | Thành phần, dữ liệu, quy mô hoặc threat model mới có làm mất hiệu lực quyết định cũ không? |
-| Khi thay đổi nghĩa vụ | Chính sách, hợp đồng hoặc yêu cầu pháp lý mới có tạo ràng buộc mới không? |
+| Architecture design | Do objectives conflict? Are trust boundaries and dependencies clear? |
+| Pre-release | Were controls tested in realistic configs? Do any findings alter risk? |
+| Post-deployment | Do latency, errors, alerts, and user behavior match assumptions? |
+| During incidents | Did current trade-offs contribute to the incident or hinder detection/response? |
+| On system changes | Do new components, data, scale, or threat models invalidate old decisions? |
+| On obligation changes | Do new policies, contracts, or regulations impose new constraints? |
 
-Các tín hiệu cần xem xét lại có thể là: thời gian thu hồi quyền vượt ngưỡng, log thiếu dữ liệu cho điều tra, tỷ lệ người dùng tìm cách né MFA tăng, lỗi phụ thuộc làm gián đoạn dịch vụ, chi phí lưu trữ log tăng bất thường hoặc phát hiện lỗ hổng mới trong cơ chế được tin cậy.
+Reassessment signals include: revocation delays exceeding thresholds, logs lacking investigative data, rising MFA workaround attempts, dependency outages disrupting service, abnormal log storage costs, or new flaws in trusted mechanisms.
 
-Khi đánh đổi không còn phù hợp, nhóm có thể điều chỉnh ngưỡng, thay control, thu hẹp ngoại lệ hoặc thiết kế lại. Mọi thay đổi quan trọng cần tạo bằng chứng mới và cập nhật quyết định cũ để tránh dựa vào giả định đã lỗi thời.
+When a trade-off no longer fits, adjust thresholds, swap controls, narrow exceptions, or redesign. Significant updates must produce fresh evidence and update prior records to avoid relying on stale assumptions.
 
-## 10. Checklist thực hành
+## 10. Practical Checklist
 
-Trước khi phê duyệt một đánh đổi, hãy kiểm tra:
+Before approving a trade-off, verify:
 
-- [ ] Mục tiêu và tài sản cần bảo vệ đã được mô tả cụ thể.
-- [ ] Các kịch bản đe dọa và hậu quả của từng lựa chọn đã được phân tích.
-- [ ] Nghĩa vụ bắt buộc và giới hạn không thể đánh đổi đã được xác định.
-- [ ] Tiêu chí chấp nhận có thể đo hoặc kiểm chứng được.
-- [ ] Đã xem xét nhiều phương án, gồm phương án giảm xung đột bằng thiết kế.
-- [ ] Tác động đến người dùng, vận hành, riêng tư, hiệu năng và chi phí đã được đánh giá.
-- [ ] Control bù, giả định và phụ thuộc đã được ghi lại.
-- [ ] Có bằng chứng kiểm tra cả mục tiêu được ưu tiên lẫn mục tiêu chịu tác động.
-- [ ] Rủi ro còn lại có chủ sở hữu và được người đúng thẩm quyền chấp nhận.
-- [ ] Có chỉ số theo dõi, điều kiện kích hoạt đánh giá lại và ngày xem xét.
+- [ ] Protected objectives and assets are concretely described.
+- [ ] Threat scenarios and consequences of each option are analyzed.
+- [ ] Mandatory obligations and non-negotiable limits are identified.
+- [ ] Acceptance criteria are measurable or verifiable.
+- [ ] Multiple options—including design-level conflict reduction—were evaluated.
+- [ ] Impacts on users, operations, privacy, performance, and cost are assessed.
+- [ ] Compensating controls, assumptions, and dependencies are documented.
+- [ ] Evidence verifies both the prioritized objective and affected objectives.
+- [ ] Residual risks have an owner and authorized acceptance.
+- [ ] Monitoring metrics, reassessment triggers, and review dates are defined.
 
-Nếu một mục chưa hoàn thành, quyết định có thể vẫn đang ở trạng thái đề xuất hoặc cần giới hạn phạm vi áp dụng. Không nên diễn giải một quyết định chưa được kiểm chứng thành kết luận rằng mục tiêu bảo mật đã được đáp ứng.
+If any item is incomplete, the decision may remain proposed or require narrowed scope. Never interpret an unverified decision as proof that security objectives are met.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Đánh đổi mục tiêu là một phần bình thường của thiết kế và vận hành hệ thống. Bí mật, toàn vẹn, sẵn sàng, riêng tư, truy vết, khả năng sử dụng và hiệu năng cần được xem xét cùng nhau theo bối cảnh rủi ro. Một control mạnh hơn ở một khía cạnh có thể làm tăng phụ thuộc, chi phí hoặc rủi ro ở khía cạnh khác.
+Objective trade-offs are a normal part of designing and operating systems. Confidentiality, integrity, availability, privacy, traceability, usability, and performance must be weighed together in risk context. Strengthening a control on one front can raise dependencies, cost, or risk on another.
 
-Quyết định tốt bắt đầu từ mục tiêu và kịch bản rủi ro, xác định ràng buộc bắt buộc, so sánh các phương án, ghi rõ rủi ro còn lại và giao trách nhiệm phê duyệt đúng thẩm quyền. Sau đó, security assurance dùng kiểm thử, review, audit và dữ liệu vận hành để xác minh rằng phương án đạt tiêu chí đã đặt ra. Khi giả định hoặc môi trường thay đổi, quyết định phải được xem xét lại.
+Good decisions start from objectives and risk scenarios, lock down mandatory constraints, compare alternatives, document residual risk, and assign approval to the right authority. Security assurance then uses testing, reviews, audits, and operational telemetry to verify the chosen design meets its criteria. Whenever assumptions or environments shift, revisit the decision.
 
-**Mục tiêu không phải là tối đa hóa một chỉ số bảo mật riêng lẻ. Mục tiêu là đạt mức bảo vệ phù hợp, có thể giải thích và có bằng chứng trong toàn bộ bối cảnh hệ thống.**
+**The goal is not maximizing a single security metric in isolation. The goal is achieving appropriate, defensible, evidence-backed protection across the entire system context.**

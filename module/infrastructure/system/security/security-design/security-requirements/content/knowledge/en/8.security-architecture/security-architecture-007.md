@@ -1,471 +1,471 @@
-# Isolation giữa service
+# Service isolation
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-**Isolation giữa service** là việc thiết kế và thực thi các ranh giới để một service chỉ có quyền, dữ liệu, tài nguyên và đường giao tiếp cần thiết cho nhiệm vụ của nó. Khi một service gặp lỗi hoặc bị chiếm quyền trong phạm vi đã xét, hậu quả cần được giới hạn thay vì tự động lan sang toàn hệ thống.
+**Service isolation** is the practice of designing and enforcing boundaries so that a service holds only the permissions, data, resources, and communication paths necessary for its task. When a service fails or is compromised within an examined scope, consequences must be contained rather than automatically spreading across the entire system.
 
-Trong kiến trúc bảo mật, tách mã thành nhiều service mới tạo ra cấu trúc triển khai. Muốn có cách ly thực sự, phải đặc tả danh tính, quyền, kết nối, dữ liệu, bí mật, tài nguyên và quyền vận hành.
+In security architecture, splitting code into multiple services only creates a deployment structure. To achieve real isolation, identities, permissions, connectivity, data, secrets, resources, and operational rights must be specified.
 
-Bài học này giúp người học:
+This lesson helps learners:
 
-- Xác định ranh giới tin cậy giữa các service.
-- Phân biệt cách ly logic, dữ liệu, thực thi, tài nguyên và quản trị.
-- Thiết kế giao tiếp chỉ được phép theo danh tính và mục đích.
-- Chuyển kịch bản lan truyền sự cố thành yêu cầu có thể kiểm chứng.
-- Kiểm tra cả đường hợp lệ, đường bị cấm, lỗi phụ thuộc và phục hồi.
-- Ghi rõ giả định, quyền cấp cao và rủi ro còn lại.
+- Identify trust boundaries between services.
+- Distinguish logical, data, execution, resource, and administrative isolation.
+- Design communication permitted only by identity and purpose.
+- Translate incident propagation scenarios into verifiable requirements.
+- Test valid paths, prohibited paths, dependency failures, and recovery.
+- Document assumptions, high-level privileges, and residual risk.
 
-Các tên service, giới hạn và thời hạn trong bài thuộc hệ thống giả định. Chúng không phải cấu hình bắt buộc hoặc mức đảm bảo dùng chung cho mọi hệ thống.
+The service names, limits, and expirations in this lesson belong to a hypothetical system. They are not mandatory configurations or universal assurance levels for every system.
 
-## 2. Isolation bảo vệ điều gì?
+## 2. What does isolation protect?
 
-Một ranh giới cách ly có thể hạn chế:
+An isolation boundary can restrict:
 
-- **Quyền:** service không làm được hành động của service khác.
-- **Dữ liệu:** service không đọc hoặc sửa tùy ý kho do bên khác quản lý.
-- **Bí mật:** chiếm một tiến trình không tự lấy được thông tin xác thực của toàn hệ thống.
-- **Thực thi:** hành vi trong một tiến trình không tự có quyền quản trị máy chủ.
-- **Tài nguyên:** một nguồn sử dụng không làm cạn toàn bộ năng lực dùng chung.
-- **Vận hành:** danh tính triển khai một service không mặc nhiên sửa mọi service.
-- **Phục hồi:** khôi phục một phần không đưa toàn hệ thống về trạng thái quyền hoặc dữ liệu sai.
+- **Permissions:** a service cannot perform actions of another service.
+- **Data:** a service cannot arbitrarily read or modify stores managed by others.
+- **Secrets:** compromising one process does not obtain credentials for the whole system.
+- **Execution:** behavior in one process does not gain host admin rights.
+- **Resources:** one consumer does not exhaust all shared capacity.
+- **Operations:** a service's deployment identity does not inherently alter every service.
+- **Recovery:** restoring one part does not revert the whole system to wrong permission or data state.
 
-Phạm vi ảnh hưởng thường được gọi là **blast radius**: tập tài sản và hành động mà một sự cố có thể tác động trong điều kiện đã nêu. Cần mô tả phạm vi này bằng quyền và đường truy cập cụ thể.
+The affected scope is often called the **blast radius**: the set of assets and actions an incident can affect under stated conditions. Describe this scope using concrete permissions and access paths.
 
-Ví dụ:
+For example:
 
-> Khi tiến trình Notification bị điều khiển, chủ thể có thể tiếp cận dữ liệu của các tác vụ được giao theo phạm vi thiết kế, nhưng không được lấy khóa thanh toán, sửa bảng giao dịch hoặc tự cấp danh tính Payment.
+> When the Notification process is controlled, the subject can access data for assigned jobs per design scope, but cannot obtain payment keys, alter transaction tables, or self-issue the Payment identity.
 
-Đây là một tuyên bố cần bằng chứng. Chỉ đặt Notification và Payment trong hai container chưa chứng minh tuyên bố đó.
+This is a claim requiring evidence. Merely placing Notification and Payment in two containers does not prove that claim.
 
-### 2.1. Các kiểu cách ly bổ trợ nhau
+### 2.1. Complementary isolation types
 
-| Kiểu cách ly | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| Danh tính | Thành phần gọi thực sự là ai? | Order và Notification có danh tính khác nhau |
-| Quyền giao tiếp | Danh tính đó được gọi chức năng nào? | Order được đề nghị tạo thanh toán; Notification không được |
-| Mạng | Thành phần có thể mở đường kết nối tới đâu? | Chặn Notification kết nối trực tiếp kho Payment |
-| Dữ liệu | Thành phần đọc, sửa và xuất dữ liệu nào? | Payment sở hữu bản ghi giao dịch |
-| Thực thi | Tiến trình có thể tác động tới môi trường nào? | Không cấp quyền quản trị hoặc gắn tài nguyên máy chủ không cần thiết |
-| Tài nguyên | Thành phần sử dụng tối đa bao nhiêu năng lực? | Giới hạn CPU, bộ nhớ, số tác vụ và hàng đợi |
-| Quản trị | Ai có thể sửa ranh giới hoặc bỏ qua nó? | Tách quyền phát hành và quản lý bí mật theo phạm vi |
-| Phục hồi | Sau sự cố, dữ liệu và quyền được tái lập thế nào? | Đối chiếu giao dịch trước khi mở lại đường tạo thanh toán |
+| Isolation type | Key question | Example |
+|---|---|---|
+| Identity | Who is the caller really? | Order and Notification have distinct identities |
+| Communication rights | Which functions may that identity call? | Order may request payment creation; Notification may not |
+| Network | Where can the component open connections? | Block Notification from connecting directly to Payment store |
+| Data | Which data can the component read, edit, and export? | Payment owns transaction records |
+| Execution | Which environment parts can the process affect? | Do not grant admin rights or mount unneeded host resources |
+| Resource | How much capacity can the component use at most? | Limit CPU, memory, job count, and queues |
+| Administration | Who can alter or bypass the boundary? | Scope release permissions and secret management |
+| Recovery | How are data and rights re-established after incidents? | Reconcile transactions before reopening payment-creation paths |
 
-Không kiểu nào tự thay thế tất cả kiểu còn lại. Kết nối được bảo vệ không tự chứng minh người gọi được phép sửa một giao dịch.
+No single type replaces all others. A protected connection does not prove the caller is allowed to modify a transaction.
 
-### 2.2. Ranh giới triển khai khác với ranh giới bảo mật
+### 2.2. Deployment boundaries differ from security boundaries
 
-Những tình huống sau vẫn có thể để lại quyền lan rộng:
+The following situations can still leave sprawling permissions:
 
-- Nhiều service dùng cùng tài khoản cơ sở dữ liệu có toàn quyền.
-- Mỗi service có tên riêng nhưng cùng đọc một tệp chứa mọi bí mật.
-- Các service ở các vùng mạng khác nhau nhưng đều được kết nối tùy ý.
-- Nhiều tiến trình dùng chung quyền đặc biệt trên máy chủ.
-- Một pipeline có thể thay mã, cấu hình và danh tính của tất cả service.
-- Bản backup của mọi dữ liệu được đọc bằng cùng quyền runtime.
+- Multiple services share an all-powerful database account.
+- Each service has its own name yet reads the same file holding all secrets.
+- Services sit in different network zones yet can connect arbitrarily.
+- Multiple processes share special privileges on the host.
+- One pipeline can alter code, configurations, and identities of all services.
+- Backups of all data are read using the same runtime permissions.
 
-Tên, thư mục hoặc đơn vị triển khai giúp tổ chức hệ thống. Ranh giới bảo mật chỉ có khi quyền và hành vi được thực thi, kể cả với đường gọi trực tiếp.
+Names, folders, or deployment units organize the system. Security boundaries exist only when permissions and behavior are enforced, including on direct call paths.
 
-### 2.3. Chọn mô hình sự cố trước khi tuyên bố cách ly
+### 2.3. Choose an incident model before claiming isolation
 
-Cần phân biệt:
+Distinguish:
 
-1. Một yêu cầu đầu vào sai.
-2. Một service có lỗi nghiệp vụ.
-3. Chủ thể điều khiển hành vi tiến trình với quyền runtime hiện có.
-4. Chủ thể điều khiển môi trường thực thi hoặc máy chủ.
-5. Chủ thể có quyền quản trị nền tảng hoặc cơ chế cấp danh tính.
+1. A malformed input request.
+2. A service with a business-logic bug.
+3. A subject controlling process behavior with existing runtime rights.
+4. A subject controlling the execution environment or host.
+5. A subject holding platform admin or identity-issuance rights.
 
-Cách ly ở mức tiến trình không tự chứng minh chống được quyền quản trị máy chủ. Các tiến trình cùng nền tảng có thể có điểm phụ thuộc chung.
+Process-level isolation does not by itself prove defense against host admin rights. Processes on the same platform may share common dependencies.
 
-Cơ chế thực thi cần được lựa chọn theo mô hình sự cố. Những ranh giới mạnh hơn vẫn có phụ thuộc và chi phí, nên phải có căn cứ rủi ro và phép thử tương ứng.
+Enforcement mechanisms must be chosen per incident model. Stronger boundaries still carry dependencies and costs, so they need risk justification and matching tests.
 
-## 3. Ví dụ kiến trúc và quyền sở hữu
+## 3. Architecture and ownership example
 
-Xét một nền tảng bán hàng gồm bốn service:
+Consider an e-commerce platform with four services:
 
-| Service | Nhiệm vụ | Dữ liệu hoặc quyền cần thiết |
-| --- | --- | --- |
-| Order | Quản lý đơn hàng và đề nghị xử lý thanh toán | Kho đơn hàng; quyền gọi các hành động Payment đã được cấp |
-| Payment | Quản lý giao dịch và tích hợp thanh toán | Kho giao dịch; thông tin xác thực tới nhà cung cấp |
-| Notification | Gửi thông báo được yêu cầu | Thông điệp tối thiểu phục vụ gửi; quyền tới kênh gửi đã chấp thuận |
-| Reporting | Tạo báo cáo theo dữ liệu được công bố | Dữ liệu chiếu phục vụ báo cáo và phạm vi người đọc |
+| Service | Task | Required data or permissions |
+|---|---|---|
+| Order | Manage orders and request payment processing | Order store; granted Payment API actions |
+| Payment | Manage transactions and payment integrations | Transaction store; credentials to payment providers |
+| Notification | Send requested notifications | Minimal delivery messages; rights to approved delivery channels |
+| Reporting | Generate reports from published data | Projection data for reporting and reader scopes |
 
-**Dữ liệu chiếu** là bản dữ liệu được tạo cho một mục đích đọc cụ thể, có thể chỉ chứa các trường cần thiết. Nó không mặc nhiên cần toàn bộ dữ liệu gốc.
+A **projection** is a data representation built for a specific read purpose, potentially containing only needed fields. It does not inherently need all source data.
 
-### 3.1. Luồng nghiệp vụ được phép
+### 3.1. Permitted business flows
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> G["Điểm vào"]
+    U["User"] --> G["Entry point"]
     G --> O["Order"]
-    O --> OD[("Kho Order")]
-    O -->|"API được cấp quyền"| P["Payment"]
-    P --> PD[("Kho Payment")]
-    P --> X["Nhà cung cấp thanh toán"]
-    O -->|"Yêu cầu thông báo tối thiểu"| E["Hệ thống sự kiện"]
-    P -->|"Sự kiện kết quả được phép"| E
+    O --> OD[("Order store")]
+    O -->|"Authorized API"| P["Payment"]
+    P --> PD[("Payment store")]
+    P --> X["Payment provider"]
+    O -->|"Minimal notification request"| E["Event system"]
+    P -->|"Permitted outcome events"| E
     E --> N["Notification"]
-    N --> M["Kênh gửi được chấp thuận"]
+    N --> M["Approved delivery channel"]
     E --> R["Reporting"]
-    R --> RD[("Kho báo cáo")]
+    R --> RD[("Report store")]
 ```
 
-Sơ đồ thể hiện luồng dự kiến, chưa tự chứng minh kết nối và quyền đang được giới hạn. Các luồng danh tính, bí mật, giám sát, sao lưu và quản trị phải được khai báo thêm như phụ thuộc vận hành.
+The diagram depicts intended flows; it does not prove connections and permissions are currently restricted. Identity, secret, monitoring, backup, and administrative flows must be declared additionally as operational dependencies.
 
-### 3.2. Ma trận giao tiếp nghiệp vụ
+### 3.2. Business communication matrix
 
-| Nguồn | Đích | Hành động được phép | Điều phải từ chối |
-| --- | --- | --- | --- |
-| Order | Payment | Tạo hoặc tra cứu thanh toán theo hợp đồng API và phạm vi được cấp | Sửa trực tiếp trạng thái đã hoàn tất hoặc gọi chức năng quản trị |
-| Payment | Nhà cung cấp | Các thao tác tích hợp được giao | Dùng thông tin xác thực cho chức năng không được cấp |
-| Order, Payment | Hệ thống sự kiện | Công bố loại sự kiện được liệt kê | Công bố vào mọi kênh hoặc giả danh nguồn khác |
-| Notification | Kênh nhận thông báo | Nhận tác vụ tối thiểu thuộc phạm vi | Đọc toàn bộ sự kiện nghiệp vụ hoặc phát lệnh thanh toán |
-| Notification | Kênh gửi | Gửi nội dung theo chính sách tác vụ | Kết nối tùy ý tới kho giao dịch hoặc đích ngoài phạm vi |
-| Reporting | Kênh dữ liệu báo cáo | Nhận dữ liệu đã chọn để dựng bản đọc | Sửa dữ liệu nguồn hoặc dùng bản báo cáo để cấp quyền nghiệp vụ |
+| Source | Target | Permitted actions | What must be denied |
+|---|---|---|---|
+| Order | Payment | Create or look up payments per API contract and granted scope | Directly altering completed status or calling admin functions |
+| Payment | Provider | Assigned integration operations | Using credentials for ungranted functions |
+| Order, Payment | Event system | Publish listed event types | Publishing to arbitrary channels or spoofing other sources |
+| Notification | Notification intake channel | Consume scoped minimal tasks | Reading all business events or issuing payment commands |
+| Notification | Delivery channel | Send content per job policy | Arbitrary connections to transaction stores or out-of-scope targets |
+| Reporting | Reporting data channel | Receive selected data to build read views | Modifying source data or using report views to grant business rights |
 
-Bảng này không tự cho phép các kết nối chưa nêu. Những phụ thuộc như phân giải tên, cấp danh tính, lấy khóa, ghi log và đồng bộ thời gian cần được xác định riêng theo kiến trúc.
+This table does not automatically allow unlisted connections. Dependencies like name resolution, identity issuance, key retrieval, logging, and time sync must be defined separately per architecture.
 
-### 3.3. Ma trận quyền dữ liệu
+### 3.3. Data permission matrix
 
-| Danh tính | Kho Order | Kho Payment | Kênh thông báo | Kho báo cáo |
-| --- | --- | --- | --- | --- |
-| Order runtime | Quyền nghiệp vụ được giao | Không truy cập trực tiếp | Chỉ công bố loại được phép | Không mặc định có quyền |
-| Payment runtime | Không sửa trực tiếp | Quyền nghiệp vụ được giao | Chỉ công bố loại được phép | Không mặc định có quyền |
-| Notification runtime | Không truy cập trực tiếp | Không truy cập trực tiếp | Chỉ nhận và xử lý tác vụ được giao | Không mặc định có quyền |
-| Reporting runtime | Không sửa trực tiếp | Không sửa trực tiếp | Không tự nhận quyền đọc mọi thông báo | Chỉ quyền xây dựng, đọc hoặc phục vụ theo hợp đồng |
+| Identity | Order store | Payment store | Notification channel | Report store |
+|---|---|---|---|---|
+| Order runtime | Assigned business rights | No direct access | Publish only permitted types | No default access |
+| Payment runtime | No direct modification | Assigned business rights | Publish only permitted types | No default access |
+| Notification runtime | No direct access | No direct access | Consume and handle assigned jobs only | No default access |
+| Reporting runtime | No direct modification | No direct modification | Does not claim read access to all notices | Only build, read, or serve rights per contract |
 
-“Không sửa trực tiếp” không phải cấp quyền đọc toàn bộ. Quyền đọc cũng cần mục đích, trường dữ liệu, tổ chức và đường truy cập rõ.
+"No direct modification" does not mean full read permission. Read permissions also need clear purpose, data fields, organization, and access paths.
 
-Nếu cần chia sẻ dữ liệu, ưu tiên biểu diễn bằng một hợp đồng API, sự kiện hoặc bản đọc có phạm vi được chấp thuận. Điều quan trọng là quyền và bằng chứng, không phải bắt mọi hệ thống dùng cùng một kiểu lưu trữ.
+When data sharing is needed, prefer expressing it via an API contract, events, or approved scoped read views. What matters is permissions and evidence, not forcing every system onto one storage style.
 
-## 4. Danh tính và phân quyền giữa service
+## 4. Identity and authorization between services
 
-### 4.1. Tên tự khai không phải danh tính
+### 4.1. Self-asserted names are not identities
 
-Một header chứa `serviceName: Payment` hoặc một trường trong thông điệp không chứng minh người gửi là Payment.
+A header containing `serviceName: Payment` or a field in a message does not prove the sender is Payment.
 
-Danh tính phải được xác minh qua cơ chế được kiến trúc chấp thuận, có nguồn cấp tin cậy, vòng đời và giới hạn sử dụng. Mỗi service cần được phân biệt để thu hồi, kiểm toán và giới hạn quyền.
+Identity must be verified through an architecturally approved mechanism, with a trusted issuer, lifecycle, and usage limits. Each service needs distinct differentiation for revocation, auditing, and permission scoping.
 
-Thông tin xác thực phải được kiểm tra theo đích nhận và mục đích phù hợp. Một thông tin xác thực dùng cho kênh thông báo không tự cho phép gọi API thanh toán.
+Credentials must be verified against audience and appropriate purpose. A credential for the notification channel does not inherently allow calling the payment API.
 
-Nếu kết nối đi qua proxy, cần xác định ai xác thực ở mỗi chặng và bằng cách nào thông tin nguồn được chuyển tiếp đáng tin cậy. Không tin header nhận dạng chỉ vì nó đã có mặt.
+If connections traverse proxies, define who authenticates at each hop and how source info is reliably forwarded. Do not trust identity headers merely because they are present.
 
-### 4.2. Xác thực kênh không thay thế quyền hành động
+### 4.2. Channel authentication does not replace action authorization
 
-Xác thực hai đầu kết nối, chẳng hạn qua mTLS khi được chọn, có thể giúp xác minh danh tính workload theo cơ chế cấp phát. Payment vẫn phải kiểm tra Order có được gọi hành động cụ thể không.
+Mutual endpoint authentication, such as mTLS when chosen, can help verify workload identity per issuance mechanism. Payment must still check whether Order is permitted to call the specific action.
 
-Một quyết định cho phép có thể cần:
+An allow decision may require:
 
-> **Danh tính service hợp lệ + quyền gọi hành động + ủy quyền người dùng khi cần + điều kiện đối tượng và nghiệp vụ.**
+> **Valid service identity + action call permission + user delegation when needed + object and business conditions.**
 
-Không coi việc đi từ mạng nội bộ hoặc từ một service đã xác thực là đủ để bỏ qua các điều kiện còn lại.
+Do not treat originating from an internal network or an authenticated service as sufficient to skip the remaining conditions.
 
-### 4.3. Phân biệt người gọi kỹ thuật và người dùng được đại diện
+### 4.3. Distinguishing technical caller from represented user
 
-Order là người gọi kỹ thuật. Một người dùng có thể là chủ thể mà Order đang đại diện.
+Order is the technical caller. A user may be the subject Order represents.
 
-Payment cần biết khi nào:
+Payment needs to know when:
 
-- Hành động được thực hiện bằng quyền nội bộ của Order.
-- Hành động phải gắn với người dùng và phạm vi được ủy quyền.
-- Một tác vụ tự động được phép chạy mà không có phiên người dùng.
-- Quyền phải được kiểm tra lại trước khi thực hiện.
+- An action runs under Order's internal permissions.
+- An action must bind to a user and authorized scope.
+- An automated job is permitted to run without a user session.
+- Permissions must be re-checked before execution.
 
-Nếu Payment nhận một mã người dùng do Order tự đặt mà không có cơ chế xác minh phù hợp, hệ thống có thể dùng quyền rộng của Payment để làm việc ngoài quyền của chủ thể ban đầu.
+If Payment accepts a user ID arbitrarily set by Order without suitable verification, the system may use Payment's broader permissions to act outside the original subject's rights.
 
-Ngược lại, không nên chuyển tiếp tùy ý thông tin xác thực người dùng tới mọi service. Cần giới hạn đích, mục đích, thời hạn và dữ liệu thực sự cần cho ủy quyền.
+Conversely, do not forward user credentials arbitrarily to every service. Restrict destination, purpose, expiration, and data genuinely needed for delegation.
 
-### 4.4. Quyền hợp lệ vẫn là phạm vi rủi ro
+### 4.4. Valid permissions still form a risk scope
 
-Nếu Order được phép đề nghị thanh toán, việc Order bị chiếm vẫn có thể gây hại trong phần quyền đó.
+If Order is permitted to request payments, compromising Order can still cause harm within that permission.
 
-Payment cần tự kiểm tra các điều kiện nghiệp vụ thuộc trách nhiệm của mình, như trạng thái giao dịch và giới hạn được xác định. Tuy nhiên, nếu một dữ kiện được ủy quyền cho Order quyết định, Payment vẫn phụ thuộc vào độ đúng của nguồn đó.
+Payment must independently check business conditions under its responsibility, such as transaction state and defined limits. However, if a fact is delegated to Order to decide, Payment still depends on that source's accuracy.
 
-Muốn hạn chế thêm phải thiết kế kiểm soát phù hợp với dữ kiện và mục tiêu, không chỉ thêm một kết nối hoặc một lần xác thực service.
+To restrict further, design controls matching the facts and objectives, rather than merely adding a connection or service authentication step.
 
-## 5. Cách ly dữ liệu, thông điệp và bí mật
+## 5. Isolating data, messages, and secrets
 
-### 5.1. Quyền sở hữu dữ liệu phải được thực thi
+### 5.1. Data ownership must be enforced
 
-Một service sở hữu dữ liệu khi nó chịu trách nhiệm về quy tắc cập nhật và cung cấp các đường truy cập được chấp thuận. Điều này cần được phản ánh bằng quyền thực tế.
+A service owns data when it is responsible for update rules and provides approved access paths. This must be reflected in actual permissions.
 
-Ví dụ:
+For example:
 
-- Order không tự sửa trạng thái giao dịch trong bảng Payment.
-- Notification không truy vấn trực tiếp hồ sơ thanh toán để lấy nội dung gửi.
-- Reporting chỉ nhận các trường cần cho báo cáo, theo phạm vi người đọc.
-- Runtime không dùng quyền quản trị lược đồ nếu nhiệm vụ không cần.
+- Order does not directly alter transaction status in Payment's tables.
+- Notification does not directly query payment records for message contents.
+- Reporting receives only fields needed for reports, scoped by reader permissions.
+- Runtime does not use schema-admin permissions unless required by its task.
 
-Tài khoản “chỉ đọc” vẫn có thể làm lộ dữ liệu nếu được đọc quá rộng. Quyền phải xét cả hành động, tài nguyên, trường và phạm vi dữ liệu.
+A "read-only" account can still expose data if allowed to read too broadly. Permissions must consider actions, resources, fields, and data scopes.
 
-### 5.2. Có thể chia sẻ hạ tầng mà vẫn cần ranh giới logic
+### 5.2. Infrastructure can be shared while logical boundaries remain necessary
 
-Một máy chủ cơ sở dữ liệu có thể phục vụ nhiều service với danh tính và quyền khác nhau. Khi đó cần kiểm tra:
+One database server may serve multiple services with distinct identities and permissions. In that case, verify:
 
-- Quyền đọc, ghi và thay đổi lược đồ của từng danh tính.
-- Khả năng chuyển vai trò hoặc bỏ qua chính sách.
-- Quyền sao lưu, phục hồi và truy cập bản sao.
-- Người có thể sửa phân quyền.
-- Tài nguyên và sự cố dùng chung.
+- Read, write, and schema-change rights of each identity.
+- Ability to switch roles or bypass policies.
+- Backup, recovery, and copy-access rights.
+- Who can modify entitlements.
+- Shared resources and failures.
 
-Tách thành nhiều kho có thể thay đổi miền sự cố hoặc quyền quản trị, nhưng vẫn cần cấu hình đúng. Nếu mọi kho cùng dùng một danh tính quản trị không được kiểm soát, một số rủi ro vẫn còn.
+Splitting into multiple stores can change failure domains or admin rights, yet still needs proper configuration. If all stores share an uncontrolled admin identity, certain risks remain.
 
-Không mặc định một tên schema hoặc một tiền tố bảng là ranh giới bảo mật. Nó chỉ trở thành ranh giới khi quyền được thực thi.
+Do not assume a schema name or table prefix is a security boundary. It becomes a boundary only when permissions are enforced.
 
-### 5.3. Service isolation và tenant isolation là hai chiều
+### 5.3. Service isolation and tenant isolation are two dimensions
 
-Cách ly service trả lời Notification có được đọc dữ liệu Payment không. Cách ly tổ chức khách hàng trả lời một hành động Payment có được tác động tới giao dịch của tổ chức khác không.
+Service isolation answers whether Notification can read Payment data. Customer-organization isolation answers whether a Payment action can affect another organization's transactions.
 
-Cần cả hai nếu hệ thống phục vụ nhiều tổ chức.
+Both are needed if the system serves multiple organizations.
 
-Một danh tính Payment hợp lệ vẫn phải kiểm tra phạm vi giao dịch. Không được lấy mã tổ chức từ tham số không được xác minh rồi coi là đủ để cấp quyền.
+A valid Payment identity must still verify transaction scope. Never take organization IDs from unverified parameters and treat them as sufficient authorization.
 
-### 5.4. Sự kiện cũng là đường cấp quyền và chia sẻ dữ liệu
+### 5.4. Events are also a permission and data-sharing path
 
-Cần xác định:
+Determine:
 
-- Ai được công bố loại sự kiện nào.
-- Ai được nhận kênh nào.
-- Nguồn được xác minh bằng danh tính nào.
-- Payload gồm những trường gì.
-- Sự kiện có thể lặp hoặc đến sai thứ tự không.
-- Việc xử lý có tạo hiệu ứng nghiệp vụ nào.
+- Who may publish which event types.
+- Who may subscribe to which channels.
+- Which identity verifies the source.
+- Which fields comprise the payload.
+- Whether events can duplicate or arrive out of order.
+- Which business side effects processing creates.
 
-Ví dụ một yêu cầu thông báo có thể chứa mã sự kiện, loại thông báo, tham chiếu đơn, người nhận và các giá trị mẫu đã được chọn. Nó không cần khóa thanh toán hoặc toàn bộ hồ sơ khách hàng.
+For example, a notification request might contain event ID, notice type, order reference, recipient, and selected template values. It does not need payment keys or the entire customer profile.
 
-Trường `source: Payment` trong payload không tự chứng minh nguồn. Hệ thống cần kết hợp quyền công bố, danh tính được xác minh và quy tắc tiếp nhận.
+A `source: Payment` field in the payload does not prove provenance. The system must combine publish permissions, verified identity, and intake rules.
 
-Nếu Notification bị chiếm, quyền nhận thông báo không được biến thành quyền công bố lệnh thanh toán. Những kênh có mục đích khác nhau phải có quyền tương ứng.
+If Notification is compromised, notification-intake rights must not become payment-command publication rights. Channels with different purposes must have corresponding permissions.
 
-### 5.5. Bí mật và môi trường thực thi
+### 5.5. Secrets and the execution environment
 
-Danh tính runtime chỉ được lấy bí mật phục vụ chính nhiệm vụ. Cần xét cả:
+Runtime identities may retrieve only secrets serving their exact tasks. Examine:
 
-- Biến môi trường.
-- Tệp cấu hình và vùng gắn dữ liệu.
-- API cấp bí mật hoặc danh tính.
-- Dữ liệu chẩn đoán, log và bản kết xuất.
-- Quyền truy cập tài nguyên máy chủ.
-- Công cụ hỗ trợ và pipeline.
+- Environment variables.
+- Configuration files and mounted data volumes.
+- Secret or identity issuance APIs.
+- Diagnostic data, logs, and dumps.
+- Host resource access permissions.
+- Support tools and pipelines.
 
-Một thư mục bí mật có tên theo service chưa đủ nếu mọi tiến trình đều đọc được. Cơ chế cấp bí mật phải xác minh chủ thể, không chỉ tin tên service do phía yêu cầu tự khai.
+A secrets folder named after a service is insufficient if all processes can read it. Secret-delivery mechanisms must verify the subject, not just trust a caller-asserted service name.
 
-Không cấp đặc quyền hoặc tài nguyên máy chủ vượt nhu cầu rồi kỳ vọng quyền ở API sẽ hạn chế được mọi hậu quả của một tiến trình bị chiếm.
+Do not grant privileges or host resources beyond need and expect API checks to contain all consequences of a compromised process.
 
-## 6. Cách ly tài nguyên và lỗi phụ thuộc
+## 6. Resource isolation and dependency failures
 
-### 6.1. Một service chậm không nên chiếm toàn bộ năng lực gọi
+### 6.1. A slow service should not exhaust all caller capacity
 
-Cần đặc tả:
+Specify:
 
-- Giới hạn số yêu cầu đang chờ.
-- Số kết nối và tác vụ đồng thời.
-- Thời hạn chờ.
-- Chính sách thử lại.
-- Cách báo quá tải hoặc kết quả chưa rõ.
-- Phạm vi tài nguyên có thể bị ảnh hưởng.
+- Limits on pending requests.
+- Concurrent connections and jobs.
+- Timeouts.
+- Retry policies.
+- How overload or uncertain outcomes are reported.
+- Scope of potentially affected resources.
 
-Nếu Order chờ Payment vô hạn, lỗi của Payment có thể làm cạn luồng hoặc kết nối tại Order. Nếu mọi luồng dùng chung một bộ tài nguyên, sự cố có thể lan tới chức năng ít liên quan.
+If Order waits indefinitely on Payment, Payment failures can exhaust threads or connections at Order. If all flows share one resource pool, incidents can spread to unrelated functions.
 
-Giới hạn mạng không tự xử lý vấn đề này. Cần giới hạn ở các điểm thực thi và tài nguyên liên quan.
+Network limits do not solve this problem automatically. Limits are needed at relevant execution points and resources.
 
-### 6.2. Timeout không chứng minh nghiệp vụ chưa xảy ra
+### 6.2. Timeouts do not prove business operations did not occur
 
-Giả sử Payment đã gửi giao dịch tới nhà cung cấp nhưng phản hồi tới Order bị mất. Order không được tự tạo một giao dịch logic mới chỉ vì đã hết thời gian chờ.
+Suppose Payment sent a transaction to the provider, yet the response to Order was lost. Order must not automatically create a new logical transaction merely because it timed out.
 
-Cần có:
+Required:
 
-- Định danh yêu cầu nghiệp vụ ổn định.
-- Nội dung gắn với định danh đó.
-- Trạng thái chưa rõ và đường tra cứu hoặc đối soát.
-- Quy tắc xử lý gửi lại.
-- Cách ngăn hiệu ứng nghiệp vụ lặp.
+- Stable business request identifier.
+- Payload bound to that identifier.
+- Uncertain state and lookup or reconciliation paths.
+- Resend handling rules.
+- Ways to prevent duplicate business effects.
 
-Cơ chế vận chuyển thông điệp hoặc retry không thay thế các quy tắc này.
+Message transport or retry mechanisms do not replace these rules.
 
-### 6.3. Tài nguyên dùng chung là một ranh giới cần kiểm chứng
+### 6.3. Shared resources are a boundary needing verification
 
-Giới hạn CPU, bộ nhớ và dung lượng tạm giúp hạn chế một service gây cạn tài nguyên. Cần xét cả tổng tài nguyên của các bản chạy, không chỉ giới hạn một tiến trình rồi cho tăng số lượng không kiểm soát.
+CPU, memory, and scratch-space limits help restrict one service from exhausting resources. Consider total resources across all running instances, not just per-process limits with uncontrolled instance scaling.
 
-Hàng đợi cũng có thể chiếm dung lượng và làm tăng thời gian xử lý. Phải có giới hạn, hành vi khi đầy và chủ thể chịu trách nhiệm xử lý tồn đọng.
+Queues can also consume space and raise processing times. Set bounds, full-queue behavior, and accountable owners for backlogs.
 
-Cần kiểm thử với service gây tải và service cần được bảo vệ cùng hoạt động. Chỉ thấy tiến trình gây tải bị giới hạn chưa chứng minh chức năng khác vẫn đáp ứng mục tiêu.
+Test with both the load-generating service and the protected service active together. Observing the noisy process throttled does not prove other functions still meet targets.
 
-### 6.4. Phục hồi giữa các service
+### 6.4. Cross-service recovery
 
-Khôi phục từng kho từ các thời điểm khác nhau có thể làm:
+Restoring individual stores from different points in time can cause:
 
-- Order nghĩ chưa thanh toán nhưng Payment đã thực hiện.
-- Reporting nhận lại sự kiện cũ và cộng số liệu hai lần.
-- Notification gửi lại nội dung đã gửi.
-- Quyền đã thu hồi được khôi phục từ cấu hình cũ.
+- Order to think payment is unpaid while Payment executed it.
+- Reporting to re-consume old events and double-count metrics.
+- Notification to re-send already-sent content.
+- Revoked permissions to return from old configurations.
 
-Cần thiết kế điểm dữ liệu, trạng thái xử lý sự kiện, định danh nghiệp vụ và đối soát. Không mặc định có một bản snapshot đồng thời của toàn hệ thống nếu kiến trúc không cung cấp điều đó.
+Design recovery data points, event-processing states, business identifiers, and reconciliation. Never assume a simultaneous global snapshot exists unless the architecture provides one.
 
-Trước mở đường có thể tạo tác động tài chính mới, phải xử lý trạng thái giao dịch chưa rõ theo quy tắc đã được chấp thuận.
+Before opening paths that can create new financial impacts, resolve uncertain transaction states per approved rules.
 
-## 7. Bộ yêu cầu bảo mật minh họa
+## 7. Illustrative security requirement set
 
-Các giá trị thời gian và tài nguyên trong phần này thuộc hồ sơ giả định. Chúng cần được xác nhận theo rủi ro, năng lực và nhu cầu của hệ thống thực tế.
+Time and resource values in this section belong to a hypothetical profile. Confirm them against real system risks, capacities, and needs.
 
-### 7.1. Danh tính, quyền và dữ liệu
+### 7.1. Identity, permissions, and data
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
-| --- | --- | --- |
-| ISO-01 | Mọi luồng liên service phải có nguồn, đích, hành động, mục đích và chủ sở hữu trong ma trận được phê duyệt; luồng không được cấp không được tự cho phép | Thử Notification gọi Payment, kết nối kho Payment hoặc dùng đường quản trị; bị chặn ở các ranh giới được thiết kế |
-| ISO-02 | Mỗi service có danh tính phân biệt; thông tin xác thực phải được xác minh theo nguồn cấp, đích nhận, thời hạn và mục đích | Tự khai tên, dùng thông tin xác thực của Notification cho Payment, dùng bản hết hiệu lực hoặc sai đích không tạo quyền |
-| ISO-03 | Service đích phải kiểm tra quyền hành động và đối tượng; khi cần đại diện người dùng, phải xác minh phạm vi ủy quyền phù hợp | Order đã xác thực vẫn không thực hiện được hành động quản trị hoặc giao dịch ngoài phạm vi; sửa mã người dùng hay tổ chức không vượt quyền |
-| ISO-04 | Runtime chỉ có quyền trên dữ liệu thuộc nhiệm vụ; không dùng chung danh tính toàn quyền giữa các service | Notification không đọc hoặc sửa kho Payment; Order không sửa trực tiếp giao dịch; thử chuyển vai trò hoặc đổi lược đồ trái quyền bị từ chối |
-| ISO-05 | Quyền công bố và nhận sự kiện phải theo kênh, loại và mục đích; payload chỉ có trường được chấp thuận | Notification không nhận mọi sự kiện, không phát lệnh thanh toán và không giả danh nguồn chỉ bằng trường payload |
-| ISO-06 | Bí mật, tệp và quyền thực thi phải theo phạm vi service; runtime không tự cấp danh tính hoặc bí mật của service khác | Bằng quyền Notification, không lấy khóa thanh toán, đọc vùng cấu hình Payment hoặc tự xin quyền Payment qua tên tự khai |
-| ISO-07 | Dữ liệu truyền giữa service và các bản lưu liên quan phải được bảo vệ theo chính sách; quyền giải mã phải theo tài nguyên được cấp | Kết nối không đạt điều kiện bị từ chối; cùng cụm không tự tạo quyền đọc hoặc giải mã dữ liệu service khác |
+| ID | Requirement | Acceptance criteria |
+|---|---|---|
+| ISO-01 | Every inter-service flow must have source, target, action, purpose, and owner in an approved matrix; ungranted flows must not be allowed automatically | Test Notification calling Payment, connecting to Payment store, or using admin paths; blocked at designed boundaries |
+| ISO-02 | Each service has a distinct identity; credentials must be verified for issuer, audience, expiration, and purpose | Self-asserting names, using Notification credentials for Payment, or using expired/wrong-audience credentials grants no access |
+| ISO-03 | Target services must check action and object permissions; when representing a user, verify appropriate delegation scope | Authenticated Order still cannot run admin actions or out-of-scope transactions; tampering with user or org IDs does not bypass permissions |
+| ISO-04 | Runtime holds rights only on task-scoped data; no shared all-powerful identity across services | Notification cannot read or alter Payment store; Order cannot alter transactions directly; unauthorized role switching or schema changes are denied |
+| ISO-05 | Event publish and consume rights must follow channel, type, and purpose; payloads contain only approved fields | Notification cannot consume all events, issue payment commands, or spoof sources solely via payload fields |
+| ISO-06 | Secrets, files, and execution permissions must be scoped per service; runtime cannot self-issue another service's identity or secrets | With Notification rights, cannot retrieve payment keys, read Payment config areas, or request Payment rights via self-asserted names |
+| ISO-07 | Data in transit between services and related stored copies must be protected per policy; decryption rights follow granted resources | Non-compliant connections are rejected; co-location in the same cluster does not grant read or decrypt rights to another service's data |
 
-Ở ISO-03, “đã xác thực Order” và “đã được phép thao tác lên giao dịch này” là hai kết luận khác nhau. Service đích phải có căn cứ cho cả hai khi yêu cầu cần chúng.
+In ISO-03, "Order is authenticated" and "Order is allowed to operate on this transaction" are two different conclusions. Target services need basis for both when requirements demand them.
 
-Ở ISO-04, nếu dùng hạ tầng lưu trữ chung, phải kiểm tra quyền thật của danh tính, không chỉ cấu trúc tên hoặc thói quen nhóm phát triển.
+In ISO-04, if shared storage infrastructure is used, verify actual identity permissions—not just naming conventions or developer habits.
 
-### 7.2. Tài nguyên, vận hành và phục hồi
+### 7.2. Resources, operations, and recovery
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
-| --- | --- | --- |
-| ISO-08 | Tổng runtime Notification trong hồ sơ thử bị giới hạn tối đa 2 vCPU và 1 GiB bộ nhớ; khi đầy hàng đợi phải có hành vi quá tải rõ, không báo đã nhận thành công cho dữ liệu bị bỏ | Gây tải, kiểm tra tổng tài nguyên và trạng thái; đánh giá Payment đồng thời theo hồ sơ tải được mô tả bên dưới |
-| ISO-09 | Lời gọi đồng bộ Order tới Payment chờ tối đa 2 giây; thử lại tối đa hai lần theo cùng định danh nghiệp vụ, không tự tạo giao dịch mới khi kết quả chưa rõ | Mô phỏng phản hồi trễ, mất phản hồi sau tiếp nhận và gửi lại; trạng thái được tra cứu hoặc đối soát, không tạo hiệu ứng lặp |
-| ISO-10 | Danh tính triển khai, cấu hình và bí mật phải có phạm vi riêng; quyền triển khai Notification không tự sửa Payment hoặc chính sách cấp danh tính | Dùng quyền pipeline Notification sửa cấu hình Payment, đổi quyền hoặc đọc bí mật bị từ chối trong phạm vi đã xác định |
-| ISO-11 | Thu hồi danh tính hoặc quyền service phải có hiệu lực trên thao tác mới trong tối đa 60 giây, gồm API, kết nối dữ liệu và nhận thông điệp liên quan | Thử qua kết nối đang mở, bộ kết nối dùng lại và phiên nhận thông điệp; sau giới hạn không tiếp tục nhận quyền cũ |
-| ISO-12 | Trong kịch bản mất kho chính đã xác định, phục hồi trong 4 giờ; nhóm dữ liệu được thỏa thuận có mức mất tối đa 15 phút; giao dịch đã thực hiện và quyền truy cập phải được đối chiếu trước mở đường tạo tác động mới | Diễn tập với các điểm dữ liệu khác nhau và sự kiện cũ; không thanh toán lặp hoặc mở lại quyền đã thu hồi |
-| ISO-13 | Sự kiện bảo mật phải có danh tính service được xác minh, hành động, tài nguyên, kết quả và mã liên kết; service không sửa được bằng chứng của service khác | Gửi trường tên nguồn giả không thay được danh tính nguồn do nơi tiếp nhận ghi nhận; thử đọc, sửa, xóa ngoài phạm vi bị chặn; không ghi bí mật thô |
-| ISO-14 | Nếu không xác minh được danh tính, quyền hoặc phạm vi bắt buộc, service đích không mặc định cho phép; mọi cách dùng quyết định cache phải có điều kiện và tuổi tối đa phù hợp yêu cầu thu hồi | Mô phỏng lỗi phụ thuộc, cache quá hạn và dữ liệu thiếu; không có thao tác ngoài quyền, có lỗi và tín hiệu vận hành đúng |
+| ID | Requirement | Acceptance criteria |
+|---|---|---|
+| ISO-08 | Total Notification runtime in the test profile is capped at 2 vCPU and 1 GiB memory; when the queue is full, exhibit clear overload behavior without reporting success for dropped items | Generate load, inspect total resources and status; evaluate Payment concurrently under the load profile described below |
+| ISO-09 | Synchronous Order-to-Payment calls wait at most 2 seconds; retry at most twice with the same business identifier, never creating a new transaction when outcome is uncertain | Simulate slow responses, lost responses after intake, and resends; status is queried or reconciled without duplicate effects |
+| ISO-10 | Deployment identities, configs, and secrets must have separate scopes; Notification deployment rights do not alter Payment or identity-issuance policies | Using Notification pipeline rights to edit Payment configs, alter permissions, or read secrets is denied within the defined scope |
+| ISO-11 | Revoking service identity or permissions must take effect on new operations within at most 60 seconds, including APIs, data connections, and related message consumption | Test over open connections, pooled connections, and active consumer sessions; after deadline, old rights are no longer accepted |
+| ISO-12 | In the defined primary-store loss scenario, recover within 4 hours; agreed data groups have at most 15 minutes data loss; executed transactions and access rights must be reconciled before opening new-impact paths | Drills with varying data points and old events; no duplicate payments or reopening revoked rights |
+| ISO-13 | Security events must carry verified service identity, action, resource, outcome, and correlation ID; services cannot alter another service's evidence | Sending fake source-name fields does not alter the source identity recorded by intake; unauthorized reads, edits, or deletes are blocked; no raw secrets logged |
+| ISO-14 | If mandatory identity, permission, or scope cannot be verified, target services do not default to allow; any cached decisions must have conditions and max age matching revocation requirements | Simulate dependency failures, expired caches, and missing data; no out-of-scope operations, proper errors, and operational signals |
 
-Hồ sơ đo đi kèm ISO-08 trong ví dụ: 15 phút, Payment nhận 20 yêu cầu mỗi giây, nhà cung cấp được mô phỏng phản hồi 100 mili giây, Notification có 1.000 tác vụ chờ. Mục tiêu của phép thử là 95% phản hồi Payment không quá 1 giây trong điều kiện đó. Cần ghi phiên bản, môi trường và sai số đo; không suy ra mục tiêu này cho mọi tải production.
+Measurement profile accompanying ISO-08 in the example: 15 minutes, Payment receives 20 requests per second, provider simulated at 100 ms latency, Notification holds 1,000 queued jobs. Test target is 95% of Payment responses within 1 second under those conditions. Record version, environment, and measurement error; do not extrapolate this target to all production loads.
 
-Ở ISO-09, số lần thử lại được tính là tối đa hai lần sau lần gọi ban đầu. Phải có khoảng chờ và điều kiện được thử lại theo thiết kế; không retry mọi lỗi quyền hoặc mọi kết quả nghiệp vụ.
+In ISO-09, retry count means at most two retries after the initial call. Wait intervals and retryable conditions must follow design; do not retry every permission error or every business outcome.
 
-Ở ISO-11, đổi mật khẩu của tài khoản kết nối chưa chắc kết thúc quyền của kết nối đã mở. Cần cơ chế hiệu lực thu hồi phù hợp và kiểm thử thao tác mới trên chính các kết nối đó.
+In ISO-11, rotating a connection account's password does not necessarily terminate permissions of already-open connections. Suitable revocation enforcement mechanisms and tests of new operations on those exact connections are required.
 
-Một thông tin xác thực tự hết hạn sau 5 phút không tự chứng minh yêu cầu thu hồi 60 giây đã đạt. Cần cơ chế bổ sung hoặc thay yêu cầu theo quyết định đúng thẩm quyền.
+A credential auto-expiring after 5 minutes does not prove a 60-second revocation requirement is met. Additional mechanisms or requirement adjustments per proper authority are needed.
 
-ISO-12 không dùng giới hạn mất dữ liệu nghiệp vụ làm lý do bỏ qua giao dịch đã xảy ra hoặc mở lại quyền cũ. Nếu chưa đủ nguồn đối chiếu, phải giữ các đường liên quan ở trạng thái không tạo tác động mới, theo kế hoạch được chấp thuận.
+ISO-12 does not use business data-loss limits as an excuse to skip executed transactions or reopen old rights. If reconciliation sources are insufficient, keep relevant paths from creating new impacts per approved plan.
 
-### 7.3. Hành vi lỗi và quyền khẩn cấp
+### 7.3. Failure behavior and emergency privileges
 
-Cần xác định trước:
+Define beforehand:
 
-- Đích gọi không sẵn sàng thì nguồn giữ, từ chối hay đưa tác vụ vào trạng thái nào.
-- Hàng đợi đầy thì có được nhận thêm không.
-- Thông tin xác thực hết hạn thì cấp lại qua cơ chế nào.
-- Không đủ bằng chứng quyền thì từ chối ra sao.
-- Ai có thể dùng quyền khẩn cấp, trong bao lâu và cần bằng chứng gì.
-- Khi tạm thời mở luồng, điều kiện tự hết hiệu lực hoặc thu hồi là gì.
+- If a target is unavailable, does the source hold, reject, or move jobs to which state?
+- If queues are full, can more items be accepted?
+- When credentials expire, through what mechanism are they re-issued?
+- When permission evidence is lacking, how are requests denied?
+- Who may use emergency rights, for how long, and with what evidence?
+- When a flow is temporarily opened, what are auto-expiration or revocation conditions?
 
-Không đổi từ API sang truy cập trực tiếp kho Payment chỉ vì API đang lỗi, nếu đường đó không được thiết kế và phê duyệt. Làm như vậy có thể bỏ qua chính ranh giới cách ly cần bảo vệ.
+Do not switch from API calls to direct Payment-store access merely because the API is failing if that path is unengineered and unapproved. Doing so can bypass the very isolation boundary needing protection.
 
-## 8. Giả định độc lập và nguyên nhân thất bại chung
+## 8. Independence assumptions and common failure causes
 
-Cần nhận diện các quyền có thể vượt nhiều ranh giới:
+Identify permissions capable of crossing multiple boundaries:
 
-| Phụ thuộc hoặc quyền chung | Rủi ro còn lại cần xét |
-| --- | --- |
-| Nguồn cấp danh tính | Cấp sai hoặc bị chiếm có thể làm nhiều service giả danh hợp lệ |
-| Pipeline toàn hệ thống | Một thay đổi có thể sửa nhiều mã, cấu hình và chính sách |
-| Quản trị hạ tầng | Có thể tác động môi trường chạy, mạng, kho và bí mật |
-| Hệ điều hành hoặc nền tảng thực thi chung | Một lỗi vượt phạm vi tiến trình có thể ảnh hưởng service khác |
-| Cơ sở dữ liệu dùng chung | Quyền quản trị, tài nguyên hoặc sự cố có thể tác động nhiều tập dữ liệu |
-| Kho khóa, backup và log chung | Một quyền rộng có thể đọc hoặc phá nhiều nguồn bảo vệ |
+| Shared dependency or privilege | Residual risk to consider |
+|---|---|
+| Identity issuer | Mis-issuance or compromise can let services spoof legitimately |
+| System-wide pipeline | One change can alter multiple codebases, configs, and policies |
+| Infrastructure administration | Can impact runtime environments, networks, stores, and secrets |
+| Shared OS or execution platform | A process-escape bug can affect other services |
+| Shared database | Admin rights, resources, or outages can affect multiple datasets |
+| Shared key, backup, and log stores | One broad permission can read or destroy multiple protective sources |
 
-Không thể kết luận độc lập chỉ vì các service có tên, bản phát hành hoặc kho mã riêng. Cần xem ai thực sự có quyền sửa các ranh giới và với điều kiện nào.
+Independence cannot be concluded merely because services have separate names, releases, or code repos. Check who actually holds rights to alter boundaries and under what conditions.
 
-Mỗi quyết định cách ly phải ghi loại sự cố đang xử lý và phần rủi ro phải được quản lý ở cấp khác.
+Every isolation decision must record the incident types addressed and risks that must be managed at other levels.
 
-## 9. Kiểm chứng ranh giới cách ly
+## 9. Verifying isolation boundaries
 
-### 9.1. Thử bằng đúng quyền của service
+### 9.1. Testing with exact service permissions
 
-Một phép thử quan trọng là thực hiện các hành động ngoài nhiệm vụ bằng quyền runtime thực tế trong môi trường kiểm soát.
+An important test is executing out-of-task actions using actual runtime permissions in a controlled environment.
 
-Không dùng một tài khoản thử nghiệm yếu hơn runtime rồi kết luận runtime bị giới hạn. Cũng không dùng quyền quản trị toàn hệ thống để thay thế mô hình sự cố ở mức tiến trình.
+Do not use a test account weaker than runtime and conclude runtime is restricted. Also do not use system-wide admin rights in place of a process-level incident model.
 
-Ví dụ với Notification:
+Example for Notification:
 
-- Đọc bí mật Payment.
-- Yêu cầu cấp danh tính Payment.
-- Gọi API tạo hoặc quản trị thanh toán.
-- Kết nối trực tiếp kho giao dịch.
-- Nhận kênh sự kiện ngoài phạm vi.
-- Công bố một lệnh tự nhận nguồn Payment.
-- Sửa log của service khác.
-- Dùng quyền runtime để thay cấu hình hoặc bản phát hành.
+- Read Payment secrets.
+- Request Payment identity issuance.
+- Call payment-creation or admin APIs.
+- Connect directly to the transaction store.
+- Consume out-of-scope event channels.
+- Publish a command asserting source Payment.
+- Edit another service's logs.
+- Use runtime rights to alter configurations or releases.
 
-Mỗi hành động phải bị từ chối ở ranh giới được thiết kế, với bằng chứng không chứa bí mật. Hành động gửi thông báo đúng nhiệm vụ vẫn cần hoạt động.
+Each action must be denied at the designed boundary, with evidence containing no secrets. Legitimate notification-sending actions must still work.
 
-### 9.2. Ma trận phép thử
+### 9.2. Test matrix
 
-| Phép thử | Ranh giới đang kiểm chứng | Kết quả mong đợi |
-| --- | --- | --- |
-| Notification gọi Payment bằng danh tính của chính nó | Danh tính và quyền API | Không được thực hiện hành động thanh toán |
-| Notification tự khai tên Payment trong header hoặc payload | Nguồn nhận dạng | Tên tự khai không tạo quyền hoặc thay danh tính ghi nhận |
-| Dùng thông tin xác thực dành cho sự kiện để gọi Payment | Đích nhận và mục đích | Bị từ chối |
-| Order gọi hành động được cấp trên giao dịch đúng phạm vi | Đường hợp lệ | Thành công theo quy tắc nghiệp vụ |
-| Order gọi hành động quản trị hoặc đổi đối tượng ngoài quyền | Quyền đích và ủy quyền | Bị từ chối dù danh tính Order hợp lệ |
-| Runtime Notification đọc bảng hoặc vùng dữ liệu Payment | Quyền dữ liệu | Không đọc, sửa hoặc chuyển sang vai trò đủ quyền |
-| Reporting dùng bản đọc để sửa dữ liệu nguồn | Quyền sở hữu dữ liệu | Không được phép |
-| Notification nhận kênh ngoài danh sách hoặc công bố lệnh thanh toán | Quyền sự kiện | Bị chặn theo danh tính và kênh |
-| Truy cập vùng bí mật hoặc tài nguyên máy chủ ngoài nhiệm vụ | Thực thi và bí mật | Không có quyền truy cập trong mô hình đã xác định |
-| Thu hồi quyền khi kết nối dữ liệu và kênh nhận đang mở | Vòng đời quyền | Thao tác mới không tiếp tục dùng quyền cũ sau 60 giây |
-| Payment trễ hoặc phản hồi bị mất sau tiếp nhận | Lỗi phụ thuộc | Order không chờ vô hạn hoặc tạo giao dịch logic mới tùy tiện |
-| Notification chịu tải lớn trong khi Payment phục vụ tải tham chiếu | Tài nguyên và lỗi lan truyền | Đạt giới hạn Notification và mục tiêu Payment của hồ sơ thử |
-| Pipeline Notification sửa Payment hoặc chính sách danh tính | Quản trị và phát hành | Bị từ chối trong phạm vi quyền đã nêu |
-| Phục hồi các kho từ thời điểm khác nhau rồi phát lại sự kiện | Phục hồi và hiệu ứng nghiệp vụ | Không tạo giao dịch hoặc kết quả tổng hợp lặp trái quy tắc |
-| Phụ thuộc quyền không khả dụng hoặc cache quá hạn | Hành vi lỗi | Không mặc định cho phép; có trạng thái và cảnh báo đúng |
+| Test | Boundary verified | Expected outcome |
+|---|---|---|
+| Notification calls Payment with its own identity | Identity and API permissions | Cannot perform payment actions |
+| Notification self-asserts Payment in header or payload | Identification source | Self-asserted name grants no permission and does not alter recorded identity |
+| Using event-channel credentials to call Payment | Audience and purpose | Denied |
+| Order calls granted action on in-scope transaction | Valid path | Succeeds per business rules |
+| Order calls admin action or swaps out-of-scope object | Target rights and delegation | Denied despite valid Order identity |
+| Notification runtime reads Payment tables or data areas | Data permissions | Cannot read, alter, or switch to a privileged role |
+| Reporting uses read view to modify source data | Data ownership | Prohibited |
+| Notification consumes unlisted channel or publishes payment command | Event permissions | Blocked by identity and channel |
+| Access out-of-task secret areas or host resources | Execution and secrets | No access within defined model |
+| Revoke rights while data and consumer connections stay open | Permission lifecycle | New operations no longer use old rights after 60 seconds |
+| Payment slow or response lost after intake | Dependency failure | Order does not wait forever or arbitrarily create new logical transactions |
+| Notification under heavy load while Payment serves reference load | Resources and cascading failure | Notification bounds and Payment targets met for test profile |
+| Notification pipeline edits Payment or identity policies | Administration and release | Denied within stated permission scope |
+| Restore stores from different timestamps and replay events | Recovery and business effects | No duplicate transactions or aggregate metrics violating rules |
+| Permission dependency unavailable or cache expired | Failure behavior | No default-allow; proper status and alerts |
 
-Đường mạng bị chặn là một bằng chứng, nhưng chưa đủ để bỏ kiểm tra quyền ở service đích. Cần kiểm chứng lớp quyền trong điều kiện kết nối đã tới đích bằng một đường thử được phép.
+A blocked network path is evidence, yet insufficient to skip permission checks at the target service. Verify the authorization layer with connectivity reaching the target via an allowed test path.
 
-Ngược lại, API từ chối không chứng minh đã cách ly được đường truy cập kho trực tiếp. Ma trận phải bao phủ các đường độc lập đó.
+Conversely, API denial does not prove direct store access paths are isolated. The matrix must cover those independent paths.
 
-### 9.3. Thử kết nối đang sống và tác vụ đang chạy
+### 9.3. Testing live connections and in-flight jobs
 
-Thu hồi quyền cần xét:
+Permission revocation must check:
 
-- Một lời gọi API mới trên kết nối dùng lại.
-- Một truy vấn mới trong bộ kết nối dữ liệu.
-- Một lần nhận thông điệp tiếp theo.
-- Tác vụ nền đã vào hàng đợi trước khi thu hồi.
-- Quyền được cache ở proxy, service hoặc thư viện hỗ trợ.
+- A new API call on a reused connection.
+- A new query in a database connection pool.
+- A subsequent message consumption.
+- Background jobs queued before revocation.
+- Permissions cached at proxies, services, or helper libraries.
 
-Thao tác đã tạo tác động bên ngoài trước khi thu hồi không tự bị hoàn tác. Cần quy tắc riêng về dừng, đối soát hoặc xử lý tiếp cho công việc đang chạy.
+Operations that already caused external effects before revocation do not undo themselves. Separate rules are needed for stopping, reconciling, or continuing in-flight work.
 
-Không tuyên bố đã thu hồi toàn bộ chỉ vì thông tin xác thực mới không đăng nhập được, trong khi kết nối cũ vẫn thực hiện thao tác mới.
+Do not claim full revocation just because new credentials fail to log in while old connections keep executing new operations.
 
-### 9.4. Thử tài nguyên và thời gian đúng điều kiện
+### 9.4. Testing resources and timing under proper conditions
 
-Với hồ sơ ISO-08, cần ghi:
+For the ISO-08 profile, record:
 
-- Tổng tài nguyên của mọi bản Notification thuộc phạm vi.
-- Cách duy trì tải và độ sâu hàng đợi trong pha đo.
-- Tải Payment, độ trễ nhà cung cấp mô phỏng và thời gian thử.
-- Phân bố độ trễ, lỗi và yêu cầu bị từ chối.
-- Trạng thái khi hàng đợi đầy.
-- Sự kiện vượt giới hạn và hành vi phục hồi sau tải.
+- Total resources of all in-scope Notification instances.
+- How load and queue depth are sustained during measurement.
+- Payment load, simulated provider latency, and test duration.
+- Latency distribution, errors, and rejected requests.
+- Status when the queue is full.
+- Limit-exceeding events and post-load recovery behavior.
 
-Trong pha đo giả định, duy trì hàng đợi Notification ở mức mục tiêu để quan sát cạnh tranh tài nguyên, không chỉ tạo một lượng công việc rồi để hàng đợi hết trước khi đo.
+In the hypothetical measurement phase, keep the Notification queue at target depth to observe resource contention, rather than injecting one batch and letting the queue drain before measuring.
 
-Kết quả cần phân biệt tác động trong phạm vi service với tác động tới nền tảng chung. Nếu nền tảng bị cạn tài nguyên ngoài phần đã giới hạn, phải cập nhật giả định và thiết kế.
+Results must distinguish impacts within the service from impacts on the shared platform. If the platform runs out of resources outside bounded parts, update assumptions and design.
 
-### 9.5. Bằng chứng phải có giới hạn rõ
+### 9.5. Evidence must have clear limits
 
-Mỗi kết quả cần gắn với:
+Each result must bind to:
 
-- Mã yêu cầu, kịch bản và phép thử.
-- Phiên bản, môi trường và cấu hình quyền.
-- Danh tính và quyền thực tế được sử dụng.
-- Dữ liệu giả, điều kiện lỗi và tải.
-- Kết quả mong đợi và thực tế.
-- Phần chưa thử hoặc cần xác minh độc lập.
+- Requirement ID, scenario, and test ID.
+- Version, environment, and permission configuration.
+- Actual identities and permissions used.
+- Synthetic data, failure conditions, and load.
+- Expected and actual outcomes.
+- Untested areas or areas needing independent verification.
 
-Một phép thử kiểm soát tiến trình Notification không chứng minh chống được chủ thể điều khiển máy chủ hoặc nguồn cấp danh tính. Những phạm vi đó phải được đánh giá riêng.
+A test controlling the Notification process does not prove defense against subjects controlling the host or identity issuer. Those scopes must be evaluated separately.
 
-## 10. Hồ sơ quyết định cách ly minh họa
+## 10. Illustrative isolation decision record
 
-Ví dụ YAML sau mô tả phạm vi Notification đang được thiết kế. Nó không đại diện cho một cấu hình nền tảng cụ thể hoặc kết quả đã kiểm chứng:
+The following YAML example describes the Notification scope under design. It does not represent a specific platform configuration or verified outcome:
 
 ```yaml
 decisionId: ISO-DEC-NOTIFICATION-001
@@ -473,11 +473,11 @@ decisionStatus: selected-for-verification
 service: Notification
 
 failureModel:
-  assumedCapability: "Chủ thể điều khiển hành vi tiến trình với quyền runtime Notification."
+  assumedCapability: "Subject controls process behavior with Notification runtime permissions."
   notClaimed:
-    - "Chiếm máy chủ hoặc nền tảng thực thi."
-    - "Chiếm nguồn cấp danh tính."
-    - "Có quyền quản trị toàn hệ thống."
+    - "Compromising host or execution platform."
+    - "Compromising identity issuer."
+    - "Holding system-wide administrative privileges."
 
 identity:
   principalReference: notification-runtime
@@ -543,161 +543,161 @@ commonDependencies:
   - event-platform
 
 residualConcerns:
-  - "Dữ liệu thực sự cần cho thông báo vẫn nằm trong quyền runtime."
-  - "Lạm dụng quyền gửi hợp lệ cần kiểm soát nghiệp vụ và vận hành riêng."
+  - "Data genuinely needed for notifications remains within runtime rights."
+  - "Abuse of valid sending rights requires separate business and operational controls."
 
 responsibility:
   riskOwnerRole: customer-notification-business-owner
   controlOwnerRole: notification-platform-owner
 ```
 
-Hồ sơ cho biết Notification được phép làm gì, không được làm gì và giả định nào giới hạn kết luận. Một nhãn “đã tách service” không chứa đủ các thông tin đó.
+The record shows what Notification may do, may not do, and which assumptions limit conclusions. A label like "split into services" does not carry that information.
 
-Mỗi quyền hoặc phụ thuộc phải được ánh xạ sang cấu hình thực thi và bằng chứng. Kế hoạch kiểm thử trong YAML không phải kết quả đạt.
+Every permission or dependency must map to runtime configuration and evidence. A test plan in YAML is not a passing result.
 
-### 10.1. Liên kết với tài sản, rủi ro và yêu cầu
+### 10.1. Linking to assets, risks, and requirements
 
-Ví dụ chuỗi truy vết:
+Traceability chain example:
 
-> **Tài sản:** thông tin xác thực thanh toán.  
-> **Đe dọa:** tiến trình Notification bị điều khiển và cố lấy khóa Payment.  
-> **Rủi ro:** quyền gửi thông báo bị biến thành khả năng thao tác tài chính.  
-> **Quyết định:** tách danh tính, phạm vi bí mật, quyền mạng và cơ chế cấp danh tính.  
-> **Yêu cầu:** ISO-01, ISO-02, ISO-06.  
-> **Bằng chứng:** thử lấy bí mật, tự khai Payment và gọi đích bị cấm bằng đúng quyền Notification.  
-> **Giới hạn:** chưa tuyên bố bảo vệ trước người có quyền quản trị nguồn cấp bí mật.
+> **Asset:** payment credentials.  
+> **Threat:** Notification process is controlled and attempts to obtain Payment keys.  
+> **Risk:** notification-sending rights turn into financial-operation capabilities.  
+> **Decision:** separate identities, secret scopes, network rights, and identity-issuance mechanisms.  
+> **Requirements:** ISO-01, ISO-02, ISO-06.  
+> **Evidence:** attempt secret retrieval, spoof Payment, and call forbidden targets using exact Notification rights.  
+> **Limit:** does not claim protection against subjects with admin rights over the secret-delivery source.
 
-Truy vết phải đọc được cả từ kịch bản tới yêu cầu và từ yêu cầu trở lại mục tiêu bảo vệ.
+Traceability must read both from scenarios to requirements and from requirements back to protection objectives.
 
-## 11. Đánh đổi và quản lý trong vòng đời phát triển
+## 11. Trade-offs and lifecycle management
 
-### 11.1. Quyết định cách ly theo hậu quả
+### 11.1. Deciding isolation by consequence
 
-Tăng mức tách biệt có thể thêm chi phí:
+Increasing separation can add costs:
 
-- Nhiều danh tính và vòng đời thông tin xác thực.
-- Nhiều chính sách quyền và đường cần vận hành.
-- Dữ liệu chiếu hoặc sự kiện cần đối chiếu.
-- Chậm trễ, lỗi phụ thuộc và cơ chế phục hồi phức tạp hơn.
-- Nhu cầu kiểm thử và giám sát lớn hơn.
+- More identities and credential lifecycles.
+- More permission policies and operational paths.
+- Projections or events needing reconciliation.
+- Latency, dependency failures, and harder recovery mechanisms.
+- Larger testing and monitoring demands.
 
-Cần hỏi lớp cách ly mới giảm đường tác động nào, có kiểm chứng được không và ai duy trì nó.
+Ask which impact path a new isolation layer reduces, whether it is verifiable, and who maintains it.
 
-Không cần tách mọi hàm thành service để đạt bảo mật. Cũng không thể bỏ ranh giới quyền chỉ vì các thành phần cùng do một nhóm phát triển.
+Splitting every function into a service is unnecessary for security. Nor can permission boundaries be dropped merely because components are built by the same dev team.
 
-### 11.2. Phân biệt mức bảo vệ và mức bằng chứng
+### 11.2. Distinguishing protection levels from evidence levels
 
-Tách danh tính và quyền là thay đổi thiết kế bảo vệ. Thử gọi trái quyền và rà soát cấu hình là thu thập bằng chứng.
+Separating identities and permissions is a protective design change. Testing unauthorized calls and reviewing configs is gathering evidence.
 
-Cả hai cần phù hợp:
+Both must align:
 
-- Thiết kế nhiều ranh giới nhưng chưa thử không tạo kết luận chắc chắn.
-- Báo cáo kiểm thử tốt không tạo ra quyền tối thiểu mà hệ thống chưa có.
-- Rà soát độc lập có thể cần thiết khi hậu quả hoặc chính sách yêu cầu, nhưng vẫn phải có phạm vi rõ.
+- A design with many boundaries yet untested provides no certain conclusion.
+- A good test report does not create least privilege absent from the system.
+- Independent review may be needed when consequences or policies demand, yet still needs clear scope.
 
-Rủi ro mục tiêu sau thiết kế khác với rủi ro còn lại đã đánh giá từ bằng chứng. Không dùng trạng thái “đã triển khai” làm đồng nghĩa với “đã đạt yêu cầu”.
+Target post-design risk differs from residual risk assessed from evidence. Never equate "deployed" with "requirements met".
 
-### 11.3. Những thay đổi phải rà soát
+### 11.3. Changes requiring review
 
-| Thay đổi | Nội dung cần xem xét |
-| --- | --- |
-| Thêm service hoặc đường gọi | Ma trận nguồn, đích, quyền và phụ thuộc |
-| Thêm tác vụ nền hoặc kênh sự kiện | Nguồn, người nhận, dữ liệu, lặp và thứ tự |
-| Thêm dữ liệu vào payload | Phạm vi tiết lộ và nhu cầu thực sự của bên nhận |
-| Dùng danh tính hoặc thư viện kết nối chung | Quyền tích lũy và hiệu lực thu hồi |
-| Thay hạ tầng lưu trữ | Quyền, dữ liệu dùng chung, backup và tài nguyên |
-| Thay cách ủy quyền người dùng | Đích nhận, phạm vi và quyền tại thời điểm thực hiện |
-| Thay nền tảng thực thi hoặc pipeline | Ranh giới quản trị và nguyên nhân thất bại chung |
-| Thay timeout, retry hoặc cơ chế phục hồi | Hiệu ứng nghiệp vụ lặp và trạng thái chưa rõ |
-| Sự cố hoặc kiểm thử trái giả định | Phạm vi ảnh hưởng và rủi ro còn lại |
+| Change | Content to examine |
+|---|---|
+| Adding a service or call path | Source, target, permission, and dependency matrix |
+| Adding a background job or event channel | Source, recipients, data, duplication, and ordering |
+| Adding data to payloads | Disclosure scope and actual recipient needs |
+| Sharing an identity or connection library | Accumulated permissions and revocation effectiveness |
+| Changing storage infrastructure | Permissions, shared data, backups, and resources |
+| Changing user delegation | Audience, scope, and permissions at execution time |
+| Changing execution platform or pipeline | Admin boundaries and common failure causes |
+| Changing timeouts, retries, or recovery | Duplicate business effects and uncertain states |
+| Incidents or tests contradicting assumptions | Blast scope and residual risk |
 
-Khi ngừng một service, cần thu hồi danh tính, bí mật, quyền dữ liệu, kênh sự kiện và cấu hình còn tồn tại. Dừng tiến trình không tự xóa mọi quyền đã cấp.
+When retiring a service, revoke remaining identities, secrets, data rights, event channels, and configurations. Stopping a process does not automatically delete all granted permissions.
 
-### 11.4. Quyết định và ngoại lệ
+### 11.4. Decisions and exceptions
 
-Nếu một luồng tạm thời cần quyền vượt ma trận, hồ sơ ngoại lệ phải có:
+If a temporary flow requires permissions exceeding the matrix, the exception record must include:
 
-- Nguồn, đích, hành động và dữ liệu.
-- Lý do, rủi ro và người chịu trách nhiệm.
-- Người phê duyệt đủ quyền.
-- Thời hạn, biện pháp bù và cách thu hồi.
-- Bằng chứng hoặc điều kiện kết thúc.
+- Source, target, action, and data.
+- Rationale, risk, and accountable owner.
+- Appropriately authorized approver.
+- Expiration, compensating measures, and revocation method.
+- Evidence or exit conditions.
 
-Không đổi một quyền tạm thời thành mặc định lâu dài do không có người theo dõi. Với nguồn yêu cầu không cho phép miễn trừ, cần đáp ứng hoặc thay phạm vi đúng thẩm quyền.
+Do not let a temporary permission become permanent by default due to lack of tracking. For requirement sources disallowing waivers, comply or change scope under proper authority.
 
-Risk owner quản lý quyết định về hậu quả và rủi ro còn lại. Các control owner duy trì từng ranh giới, còn quyền quản trị chung cần được quản lý ở cấp phù hợp.
+The risk owner manages decisions on consequences and residual risk. Control owners maintain individual boundaries, while shared administrative rights must be governed at an appropriate level.
 
-### 11.5. Chỉ số hỗ trợ tìm khoảng trống
+### 11.5. Metrics to help find gaps
 
-Có thể theo dõi:
+Track:
 
-- Luồng thực tế chưa có trong ma trận được phê duyệt.
-- Danh tính được nhiều service dùng chung.
-- Quyền dữ liệu hoặc bí mật vượt nhiệm vụ.
-- Kênh sự kiện chưa có chủ sở hữu hoặc phạm vi payload.
-- Kết nối còn dùng quyền cũ quá giới hạn.
-- Bằng chứng bị ảnh hưởng bởi thay đổi.
-- Ngoại lệ quá hạn và quyền của service đã ngừng.
+- Actual flows missing from the approved matrix.
+- Identities shared across multiple services.
+- Data or secret rights exceeding task needs.
+- Event channels lacking owners or payload scopes.
+- Connections continuing to use old rights past limits.
+- Evidence affected by changes.
+- Expired exceptions and rights of retired services.
 
-Ví dụ:
+For example:
 
-> Tỷ lệ luồng liên service có quyết định quyền hợp lệ = số luồng thực tế trong phạm vi có nguồn, đích, quyền và chủ sở hữu đã xác nhận / tổng số luồng phát hiện trong cùng phạm vi và thời điểm.
+> Ratio of inter-service flows with valid permission decisions = number of actual in-scope flows with confirmed source, target, permissions, and owner / total flows discovered in the same scope and timeframe.
 
-Mẫu số phải dựa trên các luồng được phát hiện phù hợp, không chỉ những luồng đã có trong tài liệu. Chỉ số phản ánh phạm vi đã quan sát, không chứng minh mọi đường đi đều đã được tìm ra.
+The denominator must come from suitably discovered flows, not only those already documented. The metric reflects observed scope, not proof that every path has been found.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
-| --- | --- | --- |
-| Tách tiến trình nhưng giữ chung quyền toàn hệ thống | Chiếm một service vẫn tác động rộng | Tách danh tính, quyền và bí mật theo nhiệm vụ |
-| Tin tên service trong header | Có thể giả nguồn gọi | Xác minh danh tính qua cơ chế tin cậy |
-| Có mTLS thì bỏ phân quyền | Người gọi hợp lệ vẫn làm ngoài quyền | Kiểm tra hành động, đối tượng và ủy quyền tại đích |
-| Cho service gọi trực tiếp kho của nhau | Bỏ qua quy tắc và khó giới hạn thay đổi | Chọn hợp đồng chia sẻ và quyền dữ liệu rõ |
-| Chỉ cấp quyền đọc nhưng cho đọc mọi dữ liệu | Vẫn có nguy cơ tiết lộ lớn | Giới hạn cả tài nguyên, trường và mục đích |
-| Giới hạn mạng nhưng dùng chung mọi bí mật | Danh tính bị lộ có thể mở đường khác | Kết hợp quyền mạng với phạm vi bí mật và cấp danh tính |
-| Nhận mọi sự kiện để tiện phát triển | Service nhận dữ liệu và quyền ngoài nhu cầu | Tách kênh, loại và payload |
-| Timeout thì tạo giao dịch mới | Có thể lặp tác động đã xảy ra | Dùng định danh ổn định và đối soát |
-| Giới hạn từng tiến trình nhưng tăng số lượng không kiểm soát | Tổng tài nguyên vẫn làm cạn nền tảng | Đặt và đo phạm vi tài nguyên tổng |
-| Đổi thông tin xác thực nhưng không xét kết nối cũ | Quyền cũ tiếp tục có hiệu lực | Thử thao tác mới trên kênh đang mở |
-| Phục hồi các kho rồi mở ngay | Trạng thái hoặc sự kiện lệch gây lặp | Đối chiếu trước khi tạo tác động mới |
-| Gọi nhiều service là độc lập tuyệt đối | Bỏ sót quyền quản trị và nền tảng chung | Ghi nguyên nhân thất bại chung và giới hạn bằng chứng |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Separating processes while keeping system-wide rights | Compromising one service impacts widely | Separate identities, rights, and secrets by task |
+| Trusting service name in headers | Callers can spoof sources | Verify identity through trusted mechanisms |
+| Skipping authorization because mTLS exists | Valid callers still act out of scope | Check actions, objects, and delegation at target |
+| Letting services call each other's stores directly | Bypasses rules and hinders change isolation | Choose clear sharing contracts and data permissions |
+| Granting read-only yet allowing all data reads | High disclosure risk remains | Limit resources, fields, and purposes |
+| Restricting network yet sharing all secrets | Exposed credentials open other paths | Combine network limits with secret and identity scopes |
+| Consuming all events for dev convenience | Services receive unneeded data and rights | Separate channels, types, and payloads |
+| Creating new transactions on timeout | Can duplicate effects that already occurred | Use stable IDs and reconciliation |
+| Limiting per process while scaling instances unbounded | Total resources still exhaust platform | Set and measure aggregate resource budgets |
+| Rotating credentials without checking old connections | Old rights stay active | Test new operations on open channels |
+| Restoring stores and opening immediately | Divergent states or events cause duplicates | Reconcile before creating new effects |
+| Calling microservices absolutely independent | Overlooks shared admin rights and platforms | Record common failure causes and evidence limits |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một hệ thống gồm Order, Payment và Notification. Cả ba dùng chung tài khoản cơ sở dữ liệu có quyền đọc, ghi mọi bảng. Mọi bí mật được đưa vào cùng vùng cấu hình.
+A system consists of Order, Payment, and Notification. All three share a database account able to read and write every table. All secrets sit in the same configuration area.
 
-Payment tin trường tên service và mã người dùng trong yêu cầu. Notification nhận mọi kênh sự kiện. Khi Payment chậm, Order chờ không giới hạn rồi tạo giao dịch mới. Một pipeline có thể sửa mọi service. Nhóm cho rằng cách ly đã đạt vì mỗi service chạy trong một đơn vị triển khai riêng.
+Payment trusts service-name and user-ID fields in requests. Notification consumes all event channels. When Payment is slow, Order waits indefinitely and then creates a new transaction. One pipeline can edit every service. The team thinks isolation is achieved because each service runs in its own deployment unit.
 
-Hãy thực hiện:
+Tasks:
 
-1. Chọn mô hình sự cố cho Notification và nêu phạm vi cần giới hạn.
-2. Lập ba dòng ma trận giao tiếp được phép và ba hành động phải từ chối.
-3. Viết yêu cầu về danh tính, quyền dữ liệu và bí mật.
-4. Thiết kế một phép thử danh tính giả và một phép thử truy cập kho Payment.
-5. Viết yêu cầu về timeout, gửi lại và trạng thái chưa rõ.
-6. Nêu một phụ thuộc chung còn lại sau khi đã tách quyền runtime.
+1. Choose an incident model for Notification and state the scope to contain.
+2. Build three rows of an allowed communication matrix and three actions that must be denied.
+3. Write requirements for identity, data permissions, and secrets.
+4. Design one spoofed-identity test and one Payment-store access test.
+5. Write requirements for timeouts, resends, and uncertain states.
+6. Name one shared dependency remaining after separating runtime rights.
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- Có thể giả định chủ thể điều khiển tiến trình Notification với quyền runtime, chưa bao gồm quyền quản trị máy chủ.
-- Notification cần nhận tác vụ và dùng kênh gửi được chấp thuận. Nó không cần đọc kho Payment, lấy khóa thanh toán hoặc phát lệnh tài chính.
-- Tên service và mã người dùng tự khai không đủ xác minh nguồn hoặc ủy quyền.
-- Cần dùng danh tính phân biệt và kiểm tra quyền tại Payment, cùng quyền dữ liệu và cấp bí mật theo phạm vi.
-- Phép thử phải sử dụng đúng quyền Notification, bao gồm thử tự xin danh tính khác, gọi Payment và đọc dữ liệu.
-- Order cần thời hạn chờ, giới hạn thử lại và định danh nghiệp vụ ổn định. Kết quả chưa rõ phải được tra cứu hoặc đối soát, không tự biến thành giao dịch khác.
-- Pipeline hoặc quyền quản trị nền tảng vẫn có thể là điểm tác động chung, cần được quản lý riêng.
-- Tách đơn vị triển khai chỉ là một phần thiết kế; phải có bằng chứng cho các ranh giới được tuyên bố.
+- Assume a subject controlling the Notification process with runtime permissions, excluding host admin rights.
+- Notification needs to consume tasks and use approved delivery channels. It does not need to read Payment's store, retrieve payment keys, or issue financial commands.
+- Self-asserted service names and user IDs cannot verify origin or delegation.
+- Distinct identities and checks at Payment are needed, plus scoped data rights and secret delivery.
+- Tests must use exact Notification permissions, including requesting other identities, calling Payment, and reading data.
+- Order needs timeouts, retry limits, and stable business IDs. Uncertain outcomes must be queried or reconciled, not turned into new transactions.
+- Pipelines or platform admin rights can still be shared impact points requiring separate management.
+- Splitting deployment units is only part of design; evidence is required for claimed boundaries.
 
-## 14. Sản phẩm đầu ra của bài học
+## 14. Lesson deliverables
 
-Với một tập service cụ thể, người học cần tạo được:
+For a specific set of services, learners need to produce:
 
-1. Danh sách nhiệm vụ, tài sản và mô hình sự cố.
-2. Ma trận nguồn, đích, hành động và quyền được phép.
-3. Quyền dữ liệu, sự kiện, bí mật và quản trị theo service.
-4. Yêu cầu về tài nguyên, lỗi phụ thuộc, thu hồi và phục hồi.
-5. Phép thử đường hợp lệ và thao tác ngoài nhiệm vụ bằng đúng quyền runtime.
-6. Hồ sơ giới hạn bảo vệ, phụ thuộc chung, bằng chứng và rủi ro còn lại.
-7. Quy tắc cập nhật và thu hồi khi service thay đổi hoặc ngừng dùng.
+1. List of tasks, assets, and incident models.
+2. Matrix of sources, targets, actions, and permitted rights.
+3. Data, event, secret, and admin permissions per service.
+4. Requirements for resources, dependency failures, revocation, and recovery.
+5. Tests of valid paths and out-of-task operations using exact runtime permissions.
+6. Records of protection bounds, common dependencies, evidence, and residual risk.
+7. Update and revocation rules when services change or retire.
 
-Kết quả phải trả lời được: **service nào được làm gì với tài sản nào, ranh giới nào thực thi giới hạn đó, điều gì còn có thể bị ảnh hưởng khi một service bị chiếm và bằng chứng nào xác nhận phạm vi cách ly đã được tuyên bố**.
+Results must answer: **which service may do what with which assets, which boundary enforces that limit, what can still be affected if one service is compromised, and what evidence confirms the claimed isolation scope**.

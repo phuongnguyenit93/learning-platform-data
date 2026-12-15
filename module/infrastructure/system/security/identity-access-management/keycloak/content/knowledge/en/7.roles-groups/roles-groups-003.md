@@ -1,26 +1,26 @@
-# Composite role và quyền được tổng hợp
+# Composite Roles and Aggregated Permissions
 
-Khi một vị trí công việc cần nhiều quyền, việc gán từng role nhỏ cho từng người dùng vừa tốn công vừa dễ thiếu sót. Composite role trong Keycloak cho phép một role chứa các role khác, tạo thành một gói quyền có thể cấp và thu hồi theo một khái niệm quản trị chung.
+When a job position requires multiple permissions, assigning each granular role to every user is both tedious and error-prone. Composite roles in Keycloak allow one role to contain other roles, forming a permission bundle that can be granted and revoked under a single shared governance concept.
 
-Sự tiện lợi này đi kèm một hệ quả quan trọng: sửa thành phần của composite có thể thay đổi quyền của mọi chủ thể đang nhận composite đó, kể cả khi không sửa bất kỳ phép gán role trực tiếp nào cho người dùng. Vì vậy, hiểu composite cần đi cùng việc hiểu nguồn quyền, đường kế thừa và phạm vi ảnh hưởng.
+This convenience comes with an important consequence: editing the members of a composite can change permissions for every principal receiving that composite, even without modifying any direct user role assignments. Therefore, understanding composites requires understanding permission sources, inheritance paths, and blast radius.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả composite role như một quan hệ tổng hợp role có hướng.
-- Phân biệt role được gán trực tiếp, role có hiệu lực và role xuất hiện trong token.
-- Thiết kế gói quyền bằng realm role và client role trong cùng một realm.
-- Phân tích vì sao xóa một phép gán chưa chắc đã thu hồi quyền.
-- Kiểm soát thay đổi composite và kiểm tra tác động đối với người dùng, service account và ứng dụng.
+- Describe a composite role as a directed role aggregation relationship.
+- Distinguish directly assigned roles, effective roles, and roles appearing in tokens.
+- Design permission bundles using realm roles and client roles within the same realm.
+- Analyze why removing a single assignment does not necessarily revoke a permission.
+- Control composite changes and test their impact on users, service accounts, and applications.
 
-Các ví dụ tập trung vào Keycloak như nền tảng quản lý danh tính dùng chung cho nhiều công nghệ. Ứng dụng vẫn chịu trách nhiệm thực thi quyết định phân quyền theo hợp đồng role và điều kiện dữ liệu của mình.
+The examples focus on Keycloak as a centralized identity management platform across multiple technologies. Applications remain responsible for enforcing authorization decisions according to their role contracts and data conditions.
 
-## 2. Composite role là gì?
+## 2. What Is a Composite Role?
 
-Một role thông thường có thể được cấu hình để tổng hợp các role khác. Khi có các role thành phần, nó đóng vai trò composite.
+A regular role can be configured to aggregate other roles. When it has component roles, it acts as a composite.
 
-Ví dụ trong realm `company`:
+Example in realm `company`:
 
 ```text
 Realm role: finance-reviewer
@@ -29,15 +29,15 @@ Realm role: finance-reviewer
   -> reporting-api: finance-report-reader
 ```
 
-Người dùng được gán `finance-reviewer` có thể nhận các role thành phần thông qua quan hệ composite. Role tổng là một đối tượng role có tên và ý nghĩa riêng; các role thành phần vẫn tồn tại như các đối tượng độc lập.
+A user assigned `finance-reviewer` can receive the component roles through the composite relationship. The parent role is a role object with its own name and meaning; the component roles continue to exist as independent objects.
 
-Một composite có thể chứa realm role hoặc client role trong cùng realm, và có thể chứa role cũng là composite. Vì vậy, tập quyền được tổng hợp có thể nhiều tầng.
+A composite can contain realm roles or client roles within the same realm, and can contain roles that are themselves composites. Thus, aggregated permission sets can span multiple levels.
 
-Composite không phải bản sao nội dung role ở thời điểm gán. Nếu quản trị viên thay đổi thành phần của composite sau đó, quan hệ quyền có hiệu lực cũng thay đổi đối với các chủ thể nhận role tổng. Việc ứng dụng quan sát thay đổi còn phụ thuộc thời điểm phát token, phiên và cách kiểm tra quyền.
+A composite is not a snapshot copy of role contents at assignment time. If an administrator changes the composite's components later, effective permission relationships also change for principals holding the parent role. Whether applications observe the change also depends on token issuance timing, sessions, and how permissions are checked.
 
-### Ví dụ cấp quyền
+### Assignment Example
 
-Thay vì cấp ba role cho mỗi thành viên nhóm tài chính:
+Instead of granting three roles to every finance team member:
 
 ```text
 user-a -> billing-api: invoice-reader
@@ -45,25 +45,25 @@ user-a -> billing-api: invoice-approver
 user-a -> reporting-api: finance-report-reader
 ```
 
-có thể cấp:
+you can grant:
 
 ```text
 user-a -> finance-reviewer
 ```
 
-Điều này giảm số thao tác gán, nhưng không loại bỏ trách nhiệm kiểm soát ba quyền thành phần. Tên `finance-reviewer` cần có tài liệu đủ rõ để người phê duyệt hiểu nó thực sự cho phép làm gì.
+This reduces assignment operations, but does not remove the responsibility to govern the three component permissions. The name `finance-reviewer` needs clear enough documentation so approvers understand what it actually permits.
 
-## 3. Chiều tổng hợp: role cha bao gồm role con
+## 3. Direction of Aggregation: Parent Role Includes Child Roles
 
-Quy ước trong bài:
+Notation in this lesson:
 
 ```text
 A -> B
 ```
 
-nghĩa là composite A chứa role B. Người có A có thể nhận B thông qua composite; người có B không tự nhận A.
+means composite A contains role B. Someone with A can receive B through the composite; someone with B does not automatically receive A.
 
-Ví dụ:
+Example:
 
 ```text
 finance-reviewer
@@ -71,21 +71,21 @@ finance-reviewer
   -> invoice-approver
 ```
 
-Các quan hệ cần phân biệt:
+Relationships to distinguish:
 
-| Phép gán | Quyền role có hiệu lực theo quan hệ này |
+| Assignment | Effective role permissions under this relationship |
 |---|---|
-| Gán `finance-reviewer` | Có `finance-reviewer` và các role thành phần được tổng hợp |
-| Chỉ gán `invoice-reader` | Có `invoice-reader`, không tự có `finance-reviewer` |
-| Gán riêng cả `invoice-reader` và `invoice-approver` | Có hai role đó, không vì thế tự được gán `finance-reviewer` |
+| Assign `finance-reviewer` | Has `finance-reviewer` and aggregated component roles |
+| Assign only `invoice-reader` | Has `invoice-reader`; does not automatically have `finance-reviewer` |
+| Separately assign both `invoice-reader` and `invoice-approver` | Has those two roles; does not thereby automatically receive `finance-reviewer` |
 
-Không có quy tắc tự động suy ngược rằng “đủ mọi role con thì có role cha”. Đây là điểm quan trọng khi ứng dụng kiểm tra role tổng còn quy trình cấp quyền lại chỉ gán các role nhỏ.
+There is no reverse inference rule saying "holding all child roles grants the parent role." This is an important point when an application checks the parent role while provisioning only assigns the granular roles.
 
-### Composite là tổng hợp cộng thêm
+### Composites Are Additive Aggregations
 
-Nếu A chứa B và C, A tổng hợp cả B lẫn C. Composite không có nghĩa “chỉ chọn một trong hai”, không phải một câu hỏi điều kiện và không tự biểu diễn quy tắc từ chối.
+If A contains B and C, A aggregates both B and C. A composite does not mean "choose only one of two," is not a conditional check, and does not by itself represent a deny rule.
 
-Ví dụ sau không tạo ngoại lệ:
+The following example does not create an exception:
 
 ```text
 invoice-operator
@@ -93,13 +93,13 @@ invoice-operator
   -> no-invoice-delete
 ```
 
-Tên `no-invoice-delete` tự nó không trừ quyền xóa được cấp từ một nguồn khác. Role là dữ liệu đầu vào; chỉ khi ứng dụng có chính sách từ chối rõ ràng thì một role như vậy mới có tác dụng theo chính sách đó.
+The name `no-invoice-delete` by itself does not subtract delete permission granted from another source. A role is input data; only when an application has an explicit deny policy does such a role have effect under that policy.
 
-Không dùng thứ tự các role thành phần để thể hiện ưu tiên. Một danh sách role không phải chuỗi luật được thực thi từ trên xuống dưới.
+Do not use the order of component roles to express precedence. A role list is not a chain of rules evaluated top to bottom.
 
-## 4. Tổng hợp nhiều tầng và tập role có hiệu lực
+## 4. Multi-Level Aggregation and Effective Role Sets
 
-Xét mô hình:
+Consider the model:
 
 ```text
 finance-supervisor
@@ -110,30 +110,30 @@ finance-supervisor
   -> reporting-api: finance-report-exporter
 ```
 
-Người được gán `finance-supervisor` có thể nhận role từ cả tầng trực tiếp lẫn các tầng sâu hơn.
+Someone assigned `finance-supervisor` can receive roles from both the direct level and deeper levels.
 
-Có thể biểu diễn ý tưởng bằng phép mở rộng:
+The idea can be expressed as an expansion operation:
 
 ```text
 expand(role) = role
-               + mọi role thành phần trực tiếp
-               + mọi role thành phần gián tiếp
+               + all direct component roles
+               + all indirect component roles
 ```
 
-Với một người dùng, mô hình khái niệm là:
+For a user, the conceptual model is:
 
 ```text
-role nguồn
-  = role được gán trực tiếp
-    + role nhận từ group và các quan hệ cấp quyền liên quan
+source roles
+  = directly assigned roles
+    + roles received from groups and related assignment relationships
 
-role có hiệu lực
-  = hợp của expand(role) cho mọi role nguồn
+effective roles
+  = union of expand(role) for all source roles
 ```
 
-Đây là cách suy nghĩ để phân tích quyền, không phải mô tả toàn bộ thuật toán nội bộ của Keycloak. Việc role nào được đưa vào từng token còn chịu tác động của phạm vi client, client scope và protocol mapper.
+This is a way of thinking to analyze permissions, not a full description of Keycloak's internal algorithm. Which roles get included in each token is still affected by client scope, client scopes, and protocol mappers.
 
-### Một role có thể xuất hiện qua nhiều đường
+### A Role Can Appear Through Multiple Paths
 
 ```text
 user-a
@@ -144,19 +144,19 @@ user-a
       -> billing-api: invoice-reader
 ```
 
-`invoice-reader` được nhận qua hai đường. Trong tập role, đây vẫn là một quyền có hiệu lực; nhưng để thu hồi hoàn toàn, phải xử lý mọi đường còn cấp quyền đó.
+`invoice-reader` is received via two paths. In the role set, this is still one effective permission; however, to revoke it completely, every path still granting that permission must be addressed.
 
-Chỉ nhìn một composite hoặc một phép gán trực tiếp không đủ để kết luận rằng người dùng đã mất role.
+Looking at only one composite or one direct assignment is not enough to conclude that a user has lost a role.
 
-## 5. Realm role và client role trong một composite
+## 5. Realm Roles and Client Roles Within One Composite
 
-Composite là cách tổ chức quan hệ giữa role, không phải một phạm vi role thứ ba tách khỏi realm role và client role.
+A composite is a way of organizing relationships between roles, not a third role scope separate from realm roles and client roles.
 
-- Một realm role có thể được dùng làm composite.
-- Một client role cũng có thể được dùng làm composite.
-- Các role thành phần có thể thuộc phạm vi realm hoặc một client trong cùng realm, theo khả năng cấu hình của Keycloak.
+- A realm role can be used as a composite.
+- A client role can also be used as a composite.
+- Component roles can belong to the realm scope or to a client within the same realm, according to Keycloak's configuration capabilities.
 
-Ví dụ một gói nghiệp vụ dùng chung:
+Example of a shared business bundle:
 
 ```text
 Realm role: finance-reviewer
@@ -165,40 +165,40 @@ Realm role: finance-reviewer
   -> reporting-api: finance-report-reader
 ```
 
-Ví dụ một gói chỉ có ý nghĩa trong một API:
+Example of a bundle meaningful only within one API:
 
 ```text
-Client role của orders-api: order-manager
+Client role of orders-api: order-manager
   -> orders-api: order-reader
   -> orders-api: order-editor
   -> orders-api: order-canceller
 ```
 
-Lựa chọn nơi đặt role tổng cần dựa trên chủ sở hữu ý nghĩa:
+Choosing where to place the parent role should be based on who owns the meaning:
 
-| Tình huống | Cách đặt role tổng có thể phù hợp |
+| Situation | Potentially suitable placement for parent role |
 |---|---|
-| Một vị trí nghiệp vụ cần quyền ở nhiều ứng dụng | Realm role tổng, có chủ sở hữu ở cấp tổ chức |
-| Một mức quyền chỉ thuộc ứng dụng đơn hàng | Client role tổng của `orders-api` |
-| Một nhóm nhân sự cần được quản lý thành viên chung | Group nhận các role hoặc composite phù hợp |
+| A business position needs permissions across multiple applications | Composite realm role, with an organization-level owner |
+| A permission tier belongs only to the orders application | Composite client role of `orders-api` |
+| A group of staff needs shared membership management | A group receiving appropriate roles or composites |
 
-Một realm role chứa client role không biến client role thành realm role. Nó chỉ tạo thêm đường để người dùng nhận client role đó.
+A realm role containing client roles does not turn client roles into realm roles. It only creates another path for users to receive those client roles.
 
-Tương tự, composite không tạo cầu nối tự động giữa các realm. Hai realm có các role cùng tên vẫn là hai không gian quản lý riêng; cần cơ chế tích hợp rõ ràng nếu muốn đồng bộ khái niệm quyền giữa chúng.
+Similarly, composites do not create automatic bridges between realms. Two realms with identically named roles remain two separate management spaces; an explicit integration mechanism is required if you want to synchronize permission concepts between them.
 
-## 6. Composite role khác với group
+## 6. Composite Roles vs. Groups
 
-Group và composite thường cùng xuất hiện nên dễ bị dùng thay thế cho nhau.
+Groups and composites often appear together and are easily confused or used interchangeably.
 
-| Câu hỏi | Group | Composite role |
+| Question | Group | Composite role |
 |---|---|---|
-| Quản lý ai thuộc một tập người | Là mục đích chính | Không phải mô hình thành viên |
-| Gom nhiều role thành một gói có tên | Có thể gắn nhiều role cho group | Là mục đích trực tiếp của composite |
-| Có thuộc tính phục vụ tổ chức người dùng | Có theo mô hình group | Role không thay thế đầy đủ dữ liệu tổ chức |
-| Có thể thay đổi quyền của nhiều người cùng lúc | Có, khi đổi role của group | Có, khi đổi thành phần role tổng |
-| Chủ sở hữu thường gặp | Quản lý tổ chức hoặc tập thành viên | Chủ sở hữu danh mục quyền và gói nghiệp vụ |
+| Managing who belongs to a set of people | Primary purpose | Not a membership model |
+| Bundling multiple roles into a named package | Can attach multiple roles to a group | Direct purpose of a composite |
+| Has attributes for organizing users | Yes, per group model | Roles do not fully replace organizational data |
+| Can change permissions of many people at once | Yes, when changing a group's roles | Yes, when changing the parent role's components |
+| Typical owner | Organization or membership manager | Owner of permission catalog and business bundles |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```text
 Group: /departments/finance/reviewers
@@ -208,18 +208,18 @@ Group: /departments/finance/reviewers
       -> reporting-api: finance-report-reader
 ```
 
-Group trả lời “ai thuộc nhóm người rà soát tài chính”. Composite trả lời “vai trò rà soát tài chính bao gồm những role nào”.
+The group answers "who belongs to the finance reviewers group." The composite answers "which roles are included in the finance reviewer role."
 
-Hai thay đổi có tác động khác nhau:
+The two changes have different impacts:
 
-- Thêm người vào group làm tăng tập người nhận gói quyền.
-- Thêm một role vào composite làm tăng tập quyền cho những người đang nhận gói đó.
+- Adding someone to the group increases the set of people receiving the permission bundle.
+- Adding a role to the composite increases the set of permissions for people already receiving that bundle.
 
-Do đó, quyền sửa membership và quyền sửa composite đều cần được kiểm soát. Giới hạn chỉ quyền gán trực tiếp cho người dùng vẫn có thể bỏ sót một đường cấp quyền quan trọng.
+Therefore, both membership editing permissions and composite editing permissions must be controlled. Restricting only direct user role assignments can still leave an important privilege-granting path unguarded.
 
-## 7. Composite không bảo đảm mọi role thành phần xuất hiện trong mọi token
+## 7. Composites Do Not Guarantee Every Component Role Appears in Every Token
 
-Giả sử người dùng nhận:
+Suppose a user receives:
 
 ```text
 finance-reviewer
@@ -228,35 +228,35 @@ finance-reviewer
   -> reporting-api: finance-report-reader
 ```
 
-Khi người dùng đăng nhập vào ứng dụng báo cáo, không nhất thiết phải đưa quyền phê duyệt hóa đơn vào token dành cho API báo cáo. Role có hiệu lực trong Keycloak và claim của một token cụ thể là hai lớp cần phân biệt.
+When the user logs into the reporting application, it is not necessary to put invoice approval permissions into the token intended for the reporting API. Effective roles in Keycloak and claims in a specific token are two layers that must be distinguished.
 
-Các yếu tố ảnh hưởng gồm:
+Influencing factors include:
 
-- Role scope mappings của client và các client scope đang áp dụng.
-- Cấu hình Full Scope Allowed.
-- Client scope mặc định, tùy chọn và scope được yêu cầu.
-- Protocol mapper cho realm role và client role.
-- Mapper đang được dùng cho access token, ID token hay đầu ra khác.
+- Role scope mappings of the client and applicable client scopes.
+- Full Scope Allowed configuration.
+- Default, optional, and requested client scopes.
+- Protocol mappers for realm roles and client roles.
+- Whether the mapper is used for access tokens, ID tokens, or another output.
 
-Một cách mô hình hóa khái niệm:
+A conceptual way to model this:
 
 ```text
-Role có hiệu lực của chủ thể
+Effective roles of the principal
     |
-    | phạm vi role được phép đưa vào token
+    | role scope allowed in token
     v
-Các role phù hợp với ngữ cảnh cấp token
+Roles matching token issuance context
     |
-    | mapper và loại token
+    | mappers and token type
     v
-Claim ứng dụng nhận được
+Claims received by the application
 ```
 
-Không dùng công thức rút gọn này để suy ra chính xác mọi trường hợp scope có composite lồng nhau. Cần kiểm tra kết quả phát token thực tế của cấu hình đang triển khai, đặc biệt khi role tổng và role thành phần được đưa vào các scope khác nhau.
+Do not use this simplified formula to deduce exact behavior for every scope case involving nested composites. You must inspect actual token issuance results of the deployed configuration, especially when the parent role and component roles are placed in different scopes.
 
-### Ví dụ payload minh họa
+### Illustrative Payload Example
 
-Với mapper role tương ứng và phạm vi cho phép, access token có thể có:
+With corresponding role mappers and permissive scopes, an access token might have:
 
 ```json
 {
@@ -273,54 +273,54 @@ Với mapper role tương ứng và phạm vi cho phép, access token có thể 
 }
 ```
 
-Role tổng xuất hiện trong `realm_access` vì nó là realm role. Các role thành phần thuộc client xuất hiện trong namespace tương ứng của `resource_access`. Một cấu hình mapper khác có thể tạo claim khác; API cần tuân thủ hợp đồng đã xác định.
+The parent role appears in `realm_access` because it is a realm role. Client-owned component roles appear in the corresponding namespace of `resource_access`. A different mapper configuration may produce different claims; the API must follow the established contract.
 
-API cũng phải kiểm tra audience. Việc token chứa role của `billing-api` không thay thế việc xác minh token được phép dùng cho API đó.
+The API must also check audience. A token containing `billing-api` roles does not replace verifying that the token is authorized for use with that API.
 
-## 8. Ứng dụng nên kiểm tra role tổng hay role thành phần?
+## 8. Should Applications Check the Parent Role or Component Roles?
 
-Không có một lựa chọn đúng cho mọi hệ thống. Cần chọn dựa trên hợp đồng phân quyền.
+There is no single right choice for every system. Choose based on the authorization contract.
 
-### Kiểm tra role thành phần theo hành động
+### Checking Component Roles by Action
 
-Ví dụ:
+Example:
 
 ```text
 GET /invoices/{id}
-  yêu cầu billing-api: invoice-reader
+  requires billing-api: invoice-reader
 
 POST /invoices/{id}/approve
-  yêu cầu billing-api: invoice-approver
+  requires billing-api: invoice-approver
 ```
 
-Cách này cho phép người dùng nhận quyền qua composite, group hoặc gán trực tiếp mà API không cần biết gói quản trị nào đã tạo ra quyền.
+This approach lets users receive permissions via composites, groups, or direct assignment without the API needing to know which administrative bundle created the permission.
 
-Nếu có thêm một vị trí mới cũng được phê duyệt hóa đơn, chỉ cần cấp role `invoice-approver` phù hợp. API không phải thêm tên mọi chức danh nghiệp vụ vào mã kiểm tra.
+If a new position is added that is also allowed to approve invoices, you just grant the appropriate `invoice-approver` role. The API does not have to add every business title to its check code.
 
-### Kiểm tra role tổng như một vai trò nghiệp vụ có chủ ý
+### Checking the Parent Role as an Intentional Business Role
 
-Một ứng dụng có thể cố ý yêu cầu `finance-reviewer` nếu chính sách thực sự nói rằng chỉ vị trí nghiệp vụ đó mới được thực hiện hành động, thay vì bất kỳ ai có một số role nhỏ.
+An application might deliberately require `finance-reviewer` if policy genuinely states that only that business position may perform the action, rather than anyone who happens to hold several granular roles.
 
-Khi đó cần hiểu hệ quả:
+In that case, understand the consequences:
 
-- Người có đủ các role thành phần qua đường khác chưa chắc có role tổng.
-- Đổi tên hoặc thay role tổng là thay đổi hợp đồng với ứng dụng.
-- Cấu hình token phải đưa role tổng vào claim mà ứng dụng đọc.
+- Someone holding all component roles through other paths does not necessarily hold the parent role.
+- Renaming or replacing the parent role is a contract change with the application.
+- Token configuration must emit the parent role into the claim the application reads.
 
-Không cho ứng dụng thử kiểm tra tùy tiện cả role cha lẫn một vài role con chỉ để tránh lỗi thiếu claim. Điều kiện cho phép cần được mô tả rõ và kiểm tra cả trường hợp phải từ chối.
+Do not let an application arbitrarily check both the parent role and a few child roles just to avoid missing-claim errors. Allow conditions must be explicitly documented and tested for deny cases as well.
 
-## 9. Ví dụ thiết kế gói quyền cho nghiệp vụ hóa đơn
+## 9. Example Permission Bundle Design for Invoice Processing
 
-Giả sử ứng dụng hóa đơn có các quyền cơ sở:
+Suppose the billing application has base permissions:
 
-| Client role của `billing-api` | Ý nghĩa |
+| Client role of `billing-api` | Meaning |
 |---|---|
-| `invoice-reader` | Đọc hóa đơn trong phạm vi được phép |
-| `invoice-preparer` | Soạn và gửi hóa đơn để xét duyệt |
-| `invoice-approver` | Thực hiện bước phê duyệt theo chính sách |
-| `invoice-exporter` | Xuất dữ liệu hóa đơn theo phạm vi được phép |
+| `invoice-reader` | Read invoices within allowed scope |
+| `invoice-preparer` | Draft and submit invoices for review |
+| `invoice-approver` | Perform the approval step per policy |
+| `invoice-exporter` | Export invoice data within allowed scope |
 
-Có thể tạo hai gói:
+Two bundles can be created:
 
 ```text
 billing-preparation-staff
@@ -332,41 +332,41 @@ billing-review-staff
   -> billing-api: invoice-approver
 ```
 
-Không đưa `invoice-exporter` vào cả hai gói chỉ vì “có thể cần”. Quyền xuất dữ liệu có tác động riêng và cần lý do cấp quyền.
+Do not put `invoice-exporter` into both bundles merely because "it might be needed." Data export permission has its own impact and needs justification to be granted.
 
-### Tách nhiệm vụ cần thêm chính sách
+### Separation of Duties Requires Additional Policy
 
-Tách hai gói chuẩn bị và phê duyệt giúp quản trị rõ hơn, nhưng chưa tự thực hiện quy tắc “không được phê duyệt hóa đơn do chính mình tạo”.
+Separating the preparation and review bundles makes governance clearer, but does not by itself enforce the rule "cannot approve an invoice created by oneself."
 
-Một người vẫn có thể nhận cả hai gói qua các group khác nhau. API còn phải kiểm tra điều kiện tài nguyên:
+One person can still receive both bundles via different groups. The API must also check resource conditions:
 
 ```text
-Có invoice-approver
-AND thuộc phạm vi tenant của hóa đơn
-AND người phê duyệt khác người tạo
-AND hóa đơn ở trạng thái chờ phê duyệt
-AND thỏa hạn mức và quy tắc nghiệp vụ liên quan
+Has invoice-approver
+AND belongs to the invoice's tenant scope
+AND approver differs from creator
+AND invoice is in pending approval status
+AND satisfies transaction limits and related business rules
 ```
 
-Composite biểu diễn sự bao gồm quyền; nó không tự kiểm tra xung đột nhiệm vụ, giới hạn giá trị giao dịch hoặc quan hệ giữa chủ thể và tài nguyên.
+Composites express permission inclusion; they do not automatically check duty conflicts, transaction value limits, or relationships between principal and resource.
 
-## 10. Quy trình cấu hình và kiểm tra một composite
+## 10. Workflow for Configuring and Testing a Composite
 
-### Bước 1: định nghĩa role cơ sở
+### Step 1: Define Base Roles
 
-Tạo các client role cần thiết dưới đúng client, chẳng hạn `invoice-reader` và `invoice-approver` dưới `billing-api`.
+Create the required client roles under the right client, such as `invoice-reader` and `invoice-approver` under `billing-api`.
 
-Mỗi role cần có mô tả hành động và phạm vi dữ liệu. Tên `manager` hoặc `power-user` không đủ rõ nếu không có hợp đồng đi kèm.
+Each role needs an action description and data scope. Names like `manager` or `power-user` are not clear enough without an accompanying contract.
 
-### Bước 2: tạo role tổng
+### Step 2: Create the Parent Role
 
-Tạo realm role `billing-review-staff` hoặc client role tổng phù hợp với chủ sở hữu của gói. Sau đó cấu hình các role thành phần của role tổng.
+Create the realm role `billing-review-staff` or a composite client role matching the bundle's owner. Then configure the component roles of the parent role.
 
-Tên và vị trí chức năng trong Admin Console có thể thay đổi giữa phiên bản. Kết quả cần xác minh là role tổng thực sự có các associated roles dự kiến, không chỉ có tên giống một role composite.
+UI names and locations in the Admin Console may change across versions. What must be verified is that the parent role actually has the expected associated roles, not merely that it has a composite-like name.
 
-### Bước 3: kiểm tra đồ thị trước khi cấp rộng
+### Step 3: Inspect the Graph Before Broad Assignment
 
-Ghi lại:
+Document:
 
 ```text
 billing-review-staff
@@ -374,38 +374,38 @@ billing-review-staff
   -> billing-api: invoice-approver
 ```
 
-Nếu thêm composite lồng nhau, mở rộng toàn bộ các tầng để biết quyền cuối cùng. Không chỉ xem tầng trực tiếp.
+If adding nested composites, expand all levels to know the final permissions. Do not look only at the immediate level.
 
-### Bước 4: gán cho người dùng thử nghiệm
+### Step 4: Assign to a Test User
 
-Dùng người dùng không có role nghiệp vụ khác để tránh kết quả bị nhiễu. Gán role tổng, rồi quan sát role được gán và role có hiệu lực.
+Use a user with no other business roles to avoid noisy results. Assign the parent role, then observe assigned roles and effective roles.
 
-Nếu gán qua group, ghi rõ group và các membership liên quan. Không dùng tài khoản quản trị đang có nhiều quyền sẵn để xác minh một gói quyền mới.
+If assigning via groups, clearly record the group and related memberships. Do not use an admin account that already holds many permissions to verify a new permission bundle.
 
-### Bước 5: kiểm tra phạm vi token
+### Step 5: Check Token Scope
 
-Lấy token mới bằng luồng mà ứng dụng thực sự sử dụng. Kiểm tra:
+Obtain a new token using the flow the application actually uses. Check:
 
-- Đúng realm, đúng người dùng hoặc service account.
-- Đúng client yêu cầu và audience của API.
-- Role tổng và role thành phần xuất hiện theo hợp đồng mapper.
-- Những role ngoài phạm vi không bị đưa vào không cần thiết.
+- Right realm, right user or service account.
+- Right requesting client and API audience.
+- Parent role and component roles appear according to mapper contract.
+- Out-of-scope roles are not unnecessarily included.
 
-Nếu dùng SAML, thực hiện bước tương ứng với assertion và mapper role của tích hợp đó.
+If using SAML, perform the equivalent step with the integration's assertions and role mappers.
 
-### Bước 6: kiểm tra hành động thực tế
+### Step 6: Test Actual Actions
 
-Người có `billing-review-staff` cần đọc và phê duyệt được hóa đơn hợp lệ theo điều kiện nghiệp vụ, nhưng không được xuất dữ liệu nếu chưa có `invoice-exporter`.
+Someone with `billing-review-staff` should be able to read and approve valid invoices per business conditions, but must not be able to export data without `invoice-exporter`.
 
-Kiểm tra cả trường hợp hóa đơn thuộc tenant khác, người dùng không thuộc phạm vi hoặc hóa đơn đang ở trạng thái không cho phép phê duyệt. Composite không làm những điều kiện này trở nên không cần thiết.
+Also test cases where the invoice belongs to another tenant, the user is out of scope, or the invoice is in a state that disallows approval. Composites do not make these checks unnecessary.
 
-## 11. Thu hồi quyền khi có nhiều nguồn cấp
+## 11. Revoking Permissions When Multiple Grant Sources Exist
 
-Đây là một tình huống điển hình:
+Here is a typical scenario:
 
 ```text
 user-a
-  -> gán trực tiếp billing-api: invoice-approver
+  -> direct assignment billing-api: invoice-approver
   -> group /finance/reviewers
   |   -> billing-review-staff
   |       -> billing-api: invoice-approver
@@ -413,88 +413,88 @@ user-a
       -> reporting-api: finance-report-reader
 ```
 
-Nếu xóa `billing-review-staff` khỏi group, người dùng vẫn có `invoice-approver` từ phép gán trực tiếp. Nếu xóa phép gán trực tiếp nhưng vẫn ở group, quyền cũng còn.
+If `billing-review-staff` is removed from the group, the user still has `invoice-approver` from the direct assignment. If the direct assignment is removed while remaining in the group, the permission also remains.
 
-### Quy trình điều tra nguồn quyền
+### Source-Investigation Workflow
 
-1. Xác định chính xác role cần thu hồi, gồm realm và client nếu là client role.
-2. Kiểm tra các phép gán trực tiếp của chủ thể.
-3. Kiểm tra group và các role được nhận qua quan hệ group liên quan.
-4. Mở rộng composite ở mọi nguồn đang cấp role đó.
-5. Kiểm tra mapper hoặc cơ chế đồng bộ có thể gán lại role.
-6. Loại bỏ hoặc điều chỉnh những nguồn cấp không còn hợp lệ.
-7. Xác minh role có hiệu lực sau thay đổi.
-8. Xử lý token, phiên và kiểm tra API theo yêu cầu thời gian thu hồi.
+1. Identify the exact role to revoke, including realm and client if it is a client role.
+2. Check direct assignments on the principal.
+3. Check groups and roles received through related group relationships.
+4. Expand composites across all sources granting that role.
+5. Check mappers or sync mechanisms that might reassign the role.
+6. Remove or adjust grant sources that are no longer valid.
+7. Verify effective roles after the change.
+8. Handle tokens, sessions, and API verification according to revocation timing requirements.
 
-Một báo cáo tốt không chỉ ghi “đã bỏ role tổng”, mà nêu role mục tiêu còn hay đã hết trong tập quyền có hiệu lực và những đường cấp quyền nào đã được xử lý.
+A good report does not merely state "removed parent role," but notes whether the target role remains or is gone from the effective permission set and which grant paths were addressed.
 
-### Không dùng role tên phủ định để thu hồi
+### Do Not Use Negation-Named Roles for Revocation
 
-Gán thêm `blocked-approver` không tự hủy `invoice-approver`. Nếu tổ chức thiết kế chính sách từ chối riêng, phải xác định nó được thực thi ở đâu và ưu tiên như thế nào. Không giả định Keycloak sẽ suy luận từ tên role.
+Adding `blocked-approver` does not automatically cancel `invoice-approver`. If the organization designs a separate deny policy, it must define where that policy is enforced and how precedence works. Do not assume Keycloak infers negation from role names.
 
-## 12. Thay đổi composite là thay đổi quyền hàng loạt
+## 12. Changing a Composite Is a Bulk Permission Change
 
-Giả sử 600 người nhận `billing-review-staff`. Quản trị viên thêm:
+Suppose 600 people receive `billing-review-staff`. An administrator adds:
 
 ```text
 billing-review-staff
   -> billing-api: invoice-exporter
 ```
 
-Thay đổi có thể mở rộng quyền có hiệu lực cho toàn bộ tập người đó, bao gồm người nhận gián tiếp qua group hoặc composite cấp cao hơn.
+The change can expand effective permissions for that entire set of people, including those receiving it indirectly via groups or higher-level composites.
 
 ```text
 regional-finance-lead
   -> billing-review-staff
-      -> invoice-exporter vừa thêm
+      -> newly added invoice-exporter
 ```
 
-Người có `regional-finance-lead` cũng nằm trong phạm vi cần đánh giá. Không chỉ đếm số người được gán trực tiếp `billing-review-staff`.
+People holding `regional-finance-lead` are also within the scope that needs assessment. Do not count only people directly assigned `billing-review-staff`.
 
-### Những câu hỏi trước khi thay đổi
+### Questions Before Making Changes
 
-| Câu hỏi | Vì sao cần trả lời |
+| Question | Why it must be answered |
 |---|---|
-| Role nào mới được thêm hoặc bị bỏ? | Xác định thay đổi quyền cụ thể |
-| Những composite nào đang chứa role tổng? | Tìm tác động lan qua các tầng |
-| Những group và chủ thể nào nhận role đó? | Xác định phạm vi người dùng và dịch vụ |
-| Có service account liên quan không? | Thay đổi có thể tác động tích hợp máy với máy |
-| Ứng dụng kiểm tra role tổng hay role thành phần? | Dự đoán hành vi khi role đổi |
-| Token cũ có thể tồn tại bao lâu? | Xác định khoảng thời gian trạng thái cũ và mới cùng tồn tại |
-| Nguồn đồng bộ có ghi đè cấu hình không? | Tránh thay đổi bị đảo ngược hoặc lặp lại |
-| Phương án quay lại là gì? | Giảm thời gian xử lý khi tác động ngoài dự kiến |
+| Which roles are newly added or removed? | Identify the specific permission change |
+| Which composites contain the parent role? | Find cascading impact across levels |
+| Which groups and principals receive that role? | Identify affected user and service scope |
+| Are service accounts involved? | The change may affect machine-to-machine integrations |
+| Do applications check the parent role or component roles? | Predict behavior when roles change |
+| How long can old tokens remain valid? | Determine the window where old and new states coexist |
+| Will sync sources overwrite configuration? | Avoid changes being reverted or re-applied |
+| What is the rollback plan? | Reduce recovery time if unintended impact occurs |
 
-Quay lại cấu hình cũ không tự làm biến mất các token đã phát hành trong thời gian quyền rộng hơn tồn tại. Với thay đổi đặc quyền, kế hoạch quay lại phải xem xét cả truy cập đã được cấp.
+Rolling back to the previous configuration does not automatically make tokens issued while broader permissions existed disappear. For privilege changes, the rollback plan must also account for access already granted.
 
-## 13. Kiểm soát chất lượng đồ thị role
+## 13. Controlling Role Graph Quality
 
-Mô hình composite dễ trở nên khó hiểu nếu mỗi nhu cầu mới đều được giải quyết bằng thêm một tầng.
+A composite model easily becomes incomprehensible if every new requirement is solved by adding another layer.
 
-### Giữ cấu trúc có thể giải thích
+### Keep the Structure Explainable
 
-Một cấu trúc dễ quản lý thường có:
+A manageable structure typically has:
 
-- Role cơ sở tương ứng với các khả năng mà API kiểm tra.
-- Gói composite tương ứng với nhiệm vụ nghiệp vụ có chủ sở hữu.
-- Group hoặc quy trình provisioning xác định ai được nhận từng gói.
+- Base roles corresponding to capabilities checked by APIs.
+- Composite bundles corresponding to business duties with owners.
+- Groups or provisioning workflows determining who receives each bundle.
 
-Không có số tầng tối đa phù hợp cho mọi hệ thống. Tuy nhiên, nếu người phê duyệt không thể giải thích một gói cấp những quyền quan trọng nào, mô hình đã cần được đơn giản hóa hoặc có công cụ phân tích hỗ trợ.
+There is no maximum layer depth suitable for every system. However, if approvers cannot explain which critical permissions a bundle grants, the model already needs simplification or supporting analysis tooling.
 
-### Tránh vòng tham chiếu
+### Avoid Circular References
 
-Thiết kế quan hệ composite theo đồ thị có hướng không có vòng. Không tạo các cấu trúc như:
+Design composite relationships as a directed acyclic graph. Do not create structures like:
 
 ```text
 role-a -> role-b -> role-c -> role-a
 ```
 
-Dù công cụ quản trị có thể kiểm tra hoặc ngăn một số cấu hình không hợp lệ, không nên dựa vào hành vi xử lý vòng để xác định ý nghĩa nghiệp vụ. Việc kiểm tra trước thay đổi cần phát hiện quan hệ quay về role đang được mở rộng.
+Even if administrative tools check or prevent some invalid configurations, you should not rely on cycle-handling behavior to determine business meaning. Pre-change checks should detect relationships pointing back to the role being expanded.
 
-Một thuật toán phân tích ngoài hệ thống có thể dùng tập `visited` để tránh xử lý lặp và một tập theo đường đi hiện tại để phát hiện vòng. Không cần đưa một role vào danh sách kết quả nhiều lần chỉ vì có nhiều đường dẫn đến nó.
+An external analysis algorithm can use a `visited` set to avoid repeated processing and a current-path set to detect cycles. There is no need to include a role in the result list multiple times just because multiple paths reach it.
 
-### Phân biệt danh tính role đầy đủ
+### Distinguish Full Role Identities
 
-Trong báo cáo đồ thị, nên ghi:
+In graph reports, record:
 
 ```text
 realm:company / realm-role:billing-review-staff
@@ -502,103 +502,103 @@ realm:company / client:billing-api / role:invoice-reader
 realm:company / client:billing-api / role:invoice-approver
 ```
 
-Không chỉ ghi `reader`, `approver`, `admin` nếu nhiều client có thể định nghĩa cùng tên. Một phép so sánh tên đơn thuần có thể tạo kết luận sai về việc cấp hoặc thu hồi quyền.
+Do not record only `reader`, `approver`, `admin` if multiple clients can define the same names. Simple name matching can lead to false conclusions about granting or revoking permissions.
 
-## 14. Token và phiên sau khi sửa composite
+## 14. Tokens and Sessions After Editing Composites
 
-Thay đổi cấu hình composite không sửa nội dung của các JWT đã được phát hành. Token đang nằm ở trình duyệt hoặc ứng dụng vẫn có những claim đã ký ở thời điểm phát hành.
+Changing composite configuration does not edit the contents of already-issued JWTs. Tokens sitting in a browser or application still hold the claims signed at issuance time.
 
-Ví dụ:
+Example:
 
 ```text
-09:00  Token T1 được phát hành, có invoice-approver.
-09:05  Bỏ invoice-approver khỏi composite của người dùng.
-09:06  API nhận T1, xác minh chữ ký và thời hạn cục bộ.
+09:00  Token T1 is issued, containing invoice-approver.
+09:05  invoice-approver is removed from the user's composite.
+09:06  API receives T1, verifies signature and expiration locally.
 ```
 
-Nếu API không có cơ chế kiểm tra thu hồi phù hợp, T1 có thể tiếp tục được chấp nhận trong thời gian còn hiệu lực. Kết quả này không nhất thiết chứng minh việc sửa composite thất bại.
+If the API lacks an appropriate revocation check, T1 may continue to be accepted for its remaining lifetime. That result does not necessarily prove the composite edit failed.
 
-Cần kiểm tra riêng:
+You must check separately:
 
-1. Role có hiệu lực tại Keycloak sau thay đổi.
-2. Nội dung token mới cấp qua luồng đang dùng.
-3. Hành vi của API đối với token cũ.
-4. Hành vi refresh và phiên ứng dụng theo cấu hình.
-5. Cơ chế xử lý truy cập khẩn cấp khi cần thu hồi nhanh.
+1. Effective roles in Keycloak after the change.
+2. Contents of new tokens issued via the active flow.
+3. API behavior toward old tokens.
+4. Refresh behavior and application sessions per configuration.
+5. Emergency access handling when rapid revocation is needed.
 
-Không coi yêu cầu người dùng tải lại trang là cách thu hồi quyền đáng tin cậy. Một API phải tiếp tục kiểm tra yêu cầu trực tiếp, kể cả khi giao diện đã ẩn nút thao tác.
+Do not treat asking the user to reload the page as a reliable permission revocation mechanism. An API must continue checking requests directly, even when the UI has hidden action buttons.
 
-## 15. Quản trị, provisioning và bằng chứng thay đổi
+## 15. Governance, Provisioning, and Change Evidence
 
-Composite làm giảm công việc gán quyền nhưng tăng tầm quan trọng của người có quyền sửa cấu trúc role.
+Composites reduce role assignment effort while increasing the importance of anyone permitted to edit role structures.
 
-Một dịch vụ chỉ cần thêm nhân viên vào group không nhất thiết cần quyền thay đổi mọi composite trong realm. Tách phạm vi vận hành theo công việc thực tế, đồng thời xem xét các quyền quản trị gián tiếp có thể mở rộng quyền.
+A service that only needs to add employees to a group does not necessarily need permission to change every composite in the realm. Separate operational scope by actual duties while also examining indirect administrative permissions that can expand privileges.
 
-### Thông tin nên ghi nhận khi đổi composite
+### Information to Record When Changing Composites
 
-- Role tổng và các role thành phần trước, sau thay đổi.
-- Người hoặc dịch vụ thực hiện.
-- Nguồn yêu cầu và lý do nghiệp vụ.
-- Tập group, người dùng và service account bị ảnh hưởng ở mức cần thiết.
-- Kết quả kiểm tra trường hợp được phép và bị từ chối.
-- Cách xử lý token, phiên hoặc yêu cầu khẩn cấp nếu có.
+- Parent role and component roles before and after the change.
+- Person or service performing the change.
+- Request source and business justification.
+- Affected groups, users, and service accounts at the needed level of detail.
+- Test results for allowed and denied cases.
+- Handling of tokens, sessions, or emergency requirements if applicable.
 
-Cấu hình ghi sự kiện quản trị và lưu giữ bằng chứng cần được chuẩn bị phù hợp với triển khai. Không mặc định rằng mọi lịch sử thay đổi đã luôn được lưu hoặc còn đủ thời gian truy xuất.
+Admin event logging configuration and evidence retention must be prepared to fit the deployment. Do not assume all change history is always recorded or retained long enough for retrieval.
 
-Không đưa token, credential hoặc dữ liệu hồ sơ không cần thiết vào bản ghi thay đổi. Báo cáo quyền cần đủ để kiểm tra, nhưng vẫn phải hạn chế người được đọc danh mục quyền nhạy cảm.
+Do not include tokens, credentials, or unnecessary profile data in change records. Permission reports need enough detail for auditing, while still restricting who may read catalogs of sensitive permissions.
 
-### Đồng bộ và quản lý cấu hình
+### Synchronization and Configuration Management
 
-Nếu có công cụ provisioning hoặc cấu hình tự động, xác định nơi nào là nguồn có thẩm quyền cho composite. Sửa thủ công mà không cập nhật nguồn cấu hình có thể bị ghi đè trong lần đồng bộ tiếp theo.
+If provisioning tools or automated configuration exist, identify which place is the authoritative source for composites. Manual edits without updating the configuration source may be overwritten on the next sync.
 
-Ngược lại, một thay đổi trong mã cấu hình có thể cấp quyền hàng loạt dù không ai mở Admin Console. Quy trình review cần xem khác biệt của quan hệ role như một thay đổi phân quyền thực sự.
+Conversely, a change in configuration code can grant permissions in bulk without anyone opening the Admin Console. Review processes must treat diffs in role relationships as genuine authorization changes.
 
-## 16. Kịch bản thực hành có kiểm soát
+## 16. Controlled Practice Scenario
 
-Dùng realm thử nghiệm, client `billing-api`, hai role cơ sở `invoice-reader`, `invoice-approver` và role tổng `billing-review-staff`.
+Use a test realm, client `billing-api`, two base roles `invoice-reader`, `invoice-approver`, and parent role `billing-review-staff`.
 
-| Bước | Thao tác | Kết quả cần kiểm tra |
+| Step | Action | Result to verify |
 |---|---|---|
-| 1 | Cho role tổng chứa hai role cơ sở | Đồ thị trực tiếp đúng thiết kế |
-| 2 | Gán role tổng cho người dùng A | A nhận quyền có hiệu lực từ composite |
-| 3 | Chỉ gán `invoice-reader` cho B | B không tự có role tổng hoặc quyền phê duyệt |
-| 4 | Gán cả hai role cơ sở riêng lẻ cho C | C có quyền cơ sở nhưng không tự có role tổng |
-| 5 | Lấy token mới của A, B, C | Claim phù hợp với scope và mapper đã cấu hình |
-| 6 | Gọi API đọc và phê duyệt | Phân biệt được quyền của từng người |
-| 7 | Gán trực tiếp `invoice-approver` thêm cho A | A có hai nguồn nhận cùng một quyền |
-| 8 | Bỏ `invoice-approver` khỏi composite | A vẫn có quyền từ phép gán trực tiếp |
-| 9 | Bỏ phép gán trực tiếp còn lại của A | Role có hiệu lực mục tiêu không còn |
-| 10 | So sánh token cũ, token mới và hành vi API | Hiểu độ trễ thu hồi và tác động của phiên |
+| 1 | Make the parent role contain the two base roles | Direct graph matches the design |
+| 2 | Assign the parent role to user A | A receives effective permissions from the composite |
+| 3 | Assign only `invoice-reader` to B | B does not automatically get the parent role or approval permission |
+| 4 | Assign both base roles individually to C | C has the base permissions but does not automatically get the parent role |
+| 5 | Obtain new tokens for A, B, C | Claims match configured scopes and mappers |
+| 6 | Call read and approve APIs | Each user's permissions are distinguished |
+| 7 | Directly assign `invoice-approver` to A as well | A has two sources granting the same permission |
+| 8 | Remove `invoice-approver` from the composite | A still has the permission from the direct assignment |
+| 9 | Remove A's remaining direct assignment | Target effective role is gone |
+| 10 | Compare old tokens, new tokens, and API behavior | Understand revocation latency and session impact |
 
-Sau đó, đặt `billing-review-staff` vào một composite cấp cao hơn và lặp lại bước đánh giá tác động. Nếu triển khai có service account, thực hiện một trường hợp tương tự cho dịch vụ gọi API bằng danh tính máy.
+Afterwards, place `billing-review-staff` inside a higher-level composite and repeat the impact assessment step. If the deployment uses service accounts, perform a similar case for a service calling the API with a machine identity.
 
-Mục tiêu của bài thực hành là chứng minh từng đường nhận quyền, không chỉ chứng minh một tài khoản đăng nhập được.
+The goal of the exercise is to prove each permission path, not merely prove that an account can log in.
 
-## 17. Sai lầm thường gặp và cách điều chỉnh
+## 17. Common Mistakes and Corrections
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Dùng role tổng có tên quá rộng như `super-user` | Người cấp quyền khó hiểu tác động | Đặt tên theo nhiệm vụ và mô tả role thành phần |
-| Cho rằng role con suy ra role cha | Ứng dụng từ chối người có các quyền cơ sở | Xác định rõ API kiểm tra role nào |
-| Bỏ một phép gán rồi kết luận đã thu hồi | Quyền còn qua group hoặc composite khác | Phân tích mọi đường cấp role có hiệu lực |
-| Thêm quyền vào composite mà không đánh giá người nhận | Mở rộng quyền hàng loạt ngoài dự kiến | Tính phạm vi ảnh hưởng trước thay đổi |
-| Dùng role phủ định để trừ quyền | Không có tác dụng nếu không có chính sách thực thi | Thiết kế cơ chế từ chối rõ ràng hoặc sửa nguồn cấp |
-| Gom cả soạn và phê duyệt vào một gói vì tiện | Khó đáp ứng yêu cầu tách nhiệm vụ | Tách gói và kiểm tra quan hệ với tài nguyên |
-| Giả định mọi role thành phần đều có trong mọi token | Chẩn đoán sai lỗi phân quyền | Kiểm tra scope, mapper và loại token thực tế |
-| Chỉ nhìn claim mà không kiểm tra audience | API có thể chấp nhận token sai đối tượng | Xác minh audience và các điều kiện token |
-| Tạo quá nhiều tầng và không có chủ sở hữu | Khó review, thu hồi và xử lý sự cố | Giữ mô hình có thể giải thích và có kiểm tra đồ thị |
-| Sửa composite rồi tin token cũ đã thay đổi | Thu hồi không đạt thời gian yêu cầu | Kiểm tra token, phiên và cơ chế thực thi tại API |
+| Using overly broad parent role names like `super-user` | Grantors have difficulty understanding impact | Name after duties and document component roles |
+| Assuming child roles imply the parent role | Applications reject users holding base permissions | Explicitly define which role the API checks |
+| Removing one assignment and concluding revocation is complete | Permission remains via another group or composite | Analyze all effective role grant paths |
+| Adding permissions to a composite without assessing recipients | Unintended bulk privilege expansion | Calculate blast radius before changing |
+| Using negation roles to subtract permissions | No effect without an enforcement policy | Design an explicit deny mechanism or fix grant sources |
+| Combining preparation and approval into one bundle for convenience | Hard to meet separation-of-duties requirements | Split bundles and check relationships with resources |
+| Assuming every component role is in every token | Misdiagnosing authorization errors | Check actual scopes, mappers, and token types |
+| Checking only claims without checking audience | API may accept tokens intended for a different target | Verify audience and token conditions |
+| Creating too many layers with no owners | Hard to review, revoke, and troubleshoot | Keep the model explainable and check the graph |
+| Editing a composite and believing old tokens changed | Revocation misses required timing | Check tokens, sessions, and enforcement at the API |
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Nếu role A chứa B và B chứa C, người được gán A nhận những role nào về mặt quan hệ tổng hợp?
-2. Người được gán riêng B và C có tự nhận A không? Vì sao?
-3. Một role có thể đến từ những nguồn nào ngoài phép gán trực tiếp cho người dùng?
-4. Tại sao bỏ một role khỏi composite chưa chắc thu hồi được quyền của một người cụ thể?
-5. Điều gì khác nhau giữa đổi membership của group và đổi thành phần composite mà group nhận?
-6. Tại sao role có hiệu lực trong Keycloak không đồng nghĩa role chắc chắn xuất hiện trong access token của mọi client?
-7. Một composite bổ sung quyền xuất dữ liệu có thể ảnh hưởng thế nào đến service account và các composite cấp cao hơn?
-8. API nên kiểm tra gì thêm ngoài `invoice-approver` để tránh phê duyệt hóa đơn chéo tenant hoặc do chính người đó tạo?
-9. Vì sao kế hoạch quay lại cấu hình cần xem xét các token đã phát hành trong thời gian quyền được mở rộng?
+1. If role A contains B and B contains C, which roles does someone assigned A receive via the aggregation relationship?
+2. Does someone assigned B and C separately automatically receive A? Why?
+3. From which sources can a role originate besides direct user assignment?
+4. Why does removing a role from a composite not necessarily revoke a specific person's permission?
+5. What is the difference between changing a group's membership and changing the components of a composite that the group receives?
+6. Why does having an effective role in Keycloak not guarantee the role appears in every client's access token?
+7. How can adding export permission to a composite affect service accounts and higher-level composites?
+8. What else should an API check besides `invoice-approver` to prevent cross-tenant or self-created invoice approvals?
+9. Why must a configuration rollback plan account for tokens issued while permissions were expanded?
 
-Composite role là một công cụ đóng gói quyền theo quan hệ có hướng. Thiết kế tốt giữ các quyền cơ sở rõ ràng, các gói nghiệp vụ có chủ sở hữu và mọi đường nhận quyền đều có thể giải thích. Khi thay đổi hoặc thu hồi, hãy kiểm tra cả đồ thị quyền lẫn cách token và ứng dụng phản ánh đồ thị đó.
+Composite roles are a tool for packaging permissions along directed relationships. A good design keeps base permissions clear, gives business bundles clear owners, and ensures every permission path is explainable. When changing or revoking, inspect both the permission graph and how tokens and applications reflect that graph.

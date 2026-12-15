@@ -1,99 +1,99 @@
-# Luồng API nhận token và xác minh tại tài nguyên
+# API Token Consumption and Resource Verification Flow
 
-Trong hệ thống dùng Keycloak, ứng dụng lấy access token từ máy chủ cấp quyền, sau đó gửi token đến API đang giữ tài nguyên. API xác minh token và áp dụng chính sách truy cập trước khi xử lý yêu cầu. Hai giai đoạn này có vai trò khác nhau: Keycloak quyết định có cấp token hay không; API quyết định token đó có cho phép thực hiện thao tác cụ thể lên tài nguyên cụ thể hay không.
+In a Keycloak-based system, an application obtains an access token from the authorization server and then sends that token to the API holding the resource. The API verifies the token and enforces access policies before processing the request. These two stages serve different roles: Keycloak decides whether to issue a token; the API decides whether that token authorizes performing a specific operation on a specific resource.
 
-Bài học trình bày luồng dùng OAuth 2.0 và OpenID Connect theo góc nhìn độc lập ngôn ngữ lập trình. Các nguyên tắc áp dụng cho ứng dụng web, ứng dụng di động, API gateway, dịch vụ nội bộ và hệ thống nhiều tenant.
+This lesson presents flows using OAuth 2.0 and OpenID Connect from a language-agnostic perspective. The principles apply to web applications, mobile applications, API gateways, internal services, and multi-tenant systems.
 
-## 1. Các vai trò trong một yêu cầu API
+## 1. Roles in an API Request
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Người dùng | Cho phép ứng dụng thực hiện hoạt động trong ngữ cảnh của mình | Nhân viên xem hóa đơn |
-| Client | Khởi tạo luồng lấy token và gọi API | Cổng nhân viên, ứng dụng di động, tiến trình nền |
-| Keycloak | Xác thực chủ thể và client theo luồng, áp dụng chính sách rồi cấp token | Realm `workforce` |
-| Resource server | Cung cấp API, xác minh token và thực thi phân quyền | Dịch vụ hóa đơn |
-| Nguồn dữ liệu nghiệp vụ | Giữ thông tin cần thiết để quyết định truy cập tài nguyên | Chủ sở hữu hóa đơn, tenant, trạng thái hồ sơ |
+| User | Authorizes the application to act within their context | Employee viewing an invoice |
+| Client | Initiates token acquisition flows and calls APIs | Employee portal, mobile app, background job |
+| Keycloak | Authenticates subjects and clients per flow, applies policies, and issues tokens | `workforce` realm |
+| Resource server | Exposes APIs, verifies tokens, and enforces authorization | Invoice service |
+| Business data source | Holds data required to make resource access decisions | Invoice owner, tenant, record state |
 
-Client của Keycloak là một mô hình cấu hình giao thức và quyền truy cập, không nhất thiết đồng nghĩa với một tiến trình. Một hệ thống có thể đăng ký riêng client cho giao diện web, ứng dụng di động và tiến trình tích hợp.
+A Keycloak client is a protocol and access-control configuration model, not necessarily synonymous with a single process. A system may register separate clients for a web UI, a mobile app, and an integration worker.
 
-### 1.1. Access token, ID token và refresh token
+### 1.1. Access Token, ID Token, and Refresh Token
 
-- **Access token** được trình cho resource server để truy cập API trong phạm vi được cho phép.
-- **ID token** cung cấp cho client thông tin về việc xác thực người dùng trong OpenID Connect. Không dùng ID token thay access token để gọi API.
-- **Refresh token** được gửi đến token endpoint để xin access token mới theo chính sách phiên và client. Không gửi refresh token đến API nghiệp vụ.
+- **Access token** is presented to a resource server to access APIs within granted scope.
+- **ID token** provides the client with information about user authentication in OpenID Connect. Do not use an ID token in place of an access token to call APIs.
+- **Refresh token** is sent to the token endpoint to request new access tokens according to session and client policy. Do not send refresh tokens to business APIs.
 
-Một token có chữ ký đúng chưa chắc là loại token API cần. Ví dụ, ID token có thể được Keycloak ký hợp lệ nhưng audience của nó dành cho client đăng nhập, không phải API hóa đơn. Resource server phải xác minh cả mục đích và ràng buộc của token.
+A token with a valid signature is not necessarily the token type an API needs. For example, an ID token may be validly signed by Keycloak, yet its audience is the login client rather than the invoice API. The resource server must verify both the purpose and constraints of the token.
 
-## 2. Chọn luồng lấy token theo chủ thể
+## 2. Choosing a Token Flow by Actor
 
-### 2.1. Có người dùng: Authorization Code Flow
+### 2.1. With a User: Authorization Code Flow
 
-Ứng dụng chuyển người dùng đến Keycloak để đăng nhập. Sau khi xác thực thành công, Keycloak gửi authorization code về redirect URI đã đăng ký. Client đổi code lấy token ở token endpoint.
+The application redirects the user to Keycloak to log in. After successful authentication, Keycloak sends an authorization code to the registered redirect URI. The client exchanges the code for tokens at the token endpoint.
 
-PKCE gắn việc đổi code với client đã khởi tạo yêu cầu bằng cặp `code_verifier` và `code_challenge`. Client công khai như ứng dụng di động hoặc ứng dụng chạy trong trình duyệt không thể giữ một client secret lâu dài như bí mật. Các loại client này cần dùng cơ chế phù hợp như Authorization Code Flow với PKCE.
+PKCE binds the code exchange to the client that initiated the request using a `code_verifier` and `code_challenge` pair. Public clients such as mobile apps or browser-based apps cannot hold a long-lived client secret confidentially. These client types must use appropriate mechanisms such as Authorization Code Flow with PKCE.
 
-Một backend có khả năng giữ bí mật có thể xác thực client tại token endpoint theo phương thức được cấu hình, đồng thời dùng PKCE khi thiết kế luồng yêu cầu. `state`, `nonce` khi áp dụng OIDC và kiểm tra redirect URI vẫn có vai trò riêng; PKCE không thay thế mọi kiểm tra của luồng đăng nhập.
+A backend capable of holding secrets can authenticate the client at the token endpoint using the configured method while also using PKCE when required by flow design. `state`, `nonce` when using OIDC, and redirect URI validation each serve distinct roles; PKCE does not replace all login flow checks.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Trình duyệt
-    participant C as Client ứng dụng
+    participant U as User / Browser
+    participant C as Application client
     participant K as Keycloak
-    participant R as API tài nguyên
-    U->>C: Mở chức năng cần đăng nhập
-    C-->>U: Chuyển hướng đến authorization endpoint
-    U->>K: Đăng nhập, thực hiện MFA nếu được yêu cầu
-    K-->>U: Chuyển hướng về redirect URI kèm code
-    U->>C: Gửi authorization code về client
-    C->>K: Đổi code, gửi code_verifier và xác thực client nếu cần
-    K-->>C: Access token và các token phù hợp với luồng
+    participant R as Resource API
+    U->>C: Open feature requiring login
+    C-->>U: Redirect to authorization endpoint
+    U->>K: Log in, complete MFA if required
+    K-->>U: Redirect to redirect URI with code
+    U->>C: Deliver authorization code to client
+    C->>K: Exchange code, send code_verifier and client auth if needed
+    K-->>C: Access token and flow-appropriate tokens
     C->>R: Authorization: Bearer access_token
-    R->>R: Xác minh token và quyền trên tài nguyên
-    R-->>C: Dữ liệu hoặc lỗi truy cập
+    R->>R: Verify token and resource permissions
+    R-->>C: Data or access error
 ```
 
-Trong ứng dụng chạy hoàn toàn trên trình duyệt, chính mã phía trình duyệt có thể thực hiện token request nếu kiến trúc lựa chọn như vậy. Với mô hình backend phục vụ giao diện, backend có thể giữ token và sử dụng cookie phiên được bảo vệ cho giao tiếp với trình duyệt. Hai mô hình có cách quản lý token và bề mặt tấn công khác nhau, nhưng API phía sau vẫn cần xác minh bằng chứng được chuyển tới nó.
+In an application running entirely in the browser, browser-side code itself may perform the token request if the architecture chooses that pattern. In a backend-serving-UI model, the backend can hold tokens and use protected session cookies for browser communication. The two models differ in token management and attack surface, yet the backend API still must verify the credential passed to it.
 
-### 2.2. Không có người dùng: Client Credentials
+### 2.2. Without a User: Client Credentials
 
-Một tiến trình nền có thể lấy token bằng Client Credentials khi nó hoạt động bằng danh tính dịch vụ của chính mình. Trong Keycloak, luồng này thường gắn với service account của client đã được cấu hình phù hợp.
+A background job can obtain a token using Client Credentials when acting under its own service identity. In Keycloak, this flow is typically tied to the service account of an appropriately configured client.
 
 ```mermaid
 sequenceDiagram
-    participant J as Tiến trình đối soát
+    participant J as Reconciliation job
     participant K as Keycloak
-    participant R as API hóa đơn
-    J->>K: Client Credentials + xác thực client
-    K-->>J: Access token của danh tính dịch vụ
+    participant R as Invoice API
+    J->>K: Client Credentials + client authentication
+    K-->>J: Service identity access token
     J->>R: Bearer access token
-    R->>R: Xác minh token và quyền dịch vụ
-    R-->>J: Kết quả được phép
+    R->>R: Verify token and service permissions
+    R-->>J: Authorized result
 ```
 
-Token này không đại diện cho một nhân viên đang đăng nhập. Nếu API cần xác định người dùng đã ra lệnh thực hiện thao tác, không được tự gắn một `user_id` vào header rồi coi đó là danh tính đã được Keycloak xác nhận.
+This token does not represent a logged-in employee. If the API needs to know which user triggered an operation, do not arbitrarily attach a `user_id` header and treat it as an identity verified by Keycloak.
 
-Mỗi dịch vụ nên có danh tính và quyền phù hợp. Dùng chung một client có quyền quản trị rộng cho mọi tích hợp khiến việc giới hạn quyền, thu hồi và truy vết trở nên khó khăn.
+Each service should have an appropriate identity and scoped permissions. Sharing a single broadly privileged client across all integrations makes permission scoping, revocation, and auditability difficult.
 
-### 2.3. Không thu mật khẩu người dùng chỉ để gọi API
+### 2.3. Do Not Collect User Passwords Just to Call APIs
 
-Không thiết kế ứng dụng thu mật khẩu Keycloak của người dùng rồi chuyển đến token endpoint như cách mặc định để lấy token. Cách làm này tăng số nơi tiếp xúc với mật khẩu và không thích hợp với nhiều cơ chế MFA hoặc liên kết danh tính. Dùng luồng chuyển hướng đăng nhập để Keycloak thực hiện trách nhiệm xác thực.
+Do not design applications that collect a user's Keycloak password and forward it to the token endpoint as the default way to obtain tokens. Doing so increases the number of places exposed to passwords and does not fit many MFA or identity federation mechanisms. Use redirect-based login flows so Keycloak fulfills its authentication responsibility.
 
-## 3. Hợp đồng token giữa Keycloak và API
+## 3. Token Contract Between Keycloak and APIs
 
-Trước khi viết bộ xác minh, cần thống nhất một hợp đồng tối thiểu:
+Before writing a verifier, agree on a minimal contract:
 
 ```text
-Issuer được tin cậy: https://id.example.com/realms/workforce
-Audience của API: invoices-api
-Quyền đọc dự kiến: scope invoices:read hoặc role đã định nghĩa
-Chính sách tenant: kiểm tra thành viên và tenant của tài nguyên
-Thuật toán chữ ký: danh sách cho phép theo cấu hình triển khai
-Độ lệch đồng hồ: nhỏ, có giới hạn và được giám sát
+Trusted issuer: https://id.example.com/realms/workforce
+API audience: invoices-api
+Expected read permission: invoices:read scope or defined role
+Tenant policy: verify membership and resource tenant
+Signature algorithms: allowlist per deployment configuration
+Clock skew: small, bounded, and monitored
 ```
 
-Tên scope và audience ở đây là ví dụ thiết kế. Keycloak không tự tạo đúng các giá trị này chỉ vì có API mang tên tương tự. Cần cấu hình client, client scope, protocol mapper và audience theo mô hình đã chọn, sau đó kiểm tra token thực tế.
+The scope and audience names here are design examples. Keycloak does not automatically emit these exact values simply because an API has a similar name. Configure clients, client scopes, protocol mappers, and audiences according to the chosen model, then inspect actual tokens.
 
-Một payload minh họa có thể chứa:
+An illustrative payload might contain:
 
 ```json
 {
@@ -112,23 +112,23 @@ Một payload minh họa có thể chứa:
 }
 ```
 
-Đây chỉ là payload minh họa, không phải token có chữ ký và không phải mẫu khẳng định mọi Keycloak token đều chứa các claim này. Cấu trúc claim phụ thuộc protocol mapper, client scope và cấu hình realm.
+This is an illustrative payload only, not a signed token and not a template claiming every Keycloak token contains these claims. Claim structure depends on protocol mappers, client scopes, and realm configuration.
 
-Phân biệt các trường quan trọng:
+Distinguish key fields:
 
-- `iss` xác định bên phát hành token.
-- `sub` định danh chủ thể trong ngữ cảnh issuer; không mặc định là tên đăng nhập hay email.
-- `aud` xác định bên nhận dự kiến của token và có thể là một chuỗi hoặc một mảng.
-- `azp` có thể cho biết client được ủy quyền liên quan đến token trong mô hình sử dụng. Không dùng nó thay cho kiểm tra audience của API.
-- `exp` là thời điểm hết hạn, tính theo NumericDate của JWT.
-- `scope` thường biểu diễn các phạm vi được cấp, nhưng cách ánh xạ chúng thành quyền API phải được định nghĩa.
-- Role trong các claim như `realm_access` hoặc `resource_access` chỉ tồn tại theo cấu hình tương ứng; API cần đọc đúng vị trí và đúng client.
+- `iss` identifies the token issuer.
+- `sub` identifies the subject within the issuer's context; do not assume it is a username or email.
+- `aud` identifies intended token recipients and may be a string or an array.
+- `azp` may indicate the authorized client associated with the token in the usage model. Do not use it in place of API audience validation.
+- `exp` is the expiration time, expressed as a JWT NumericDate.
+- `scope` usually expresses granted scopes, though how they map to API permissions must be defined.
+- Roles in claims such as `realm_access` or `resource_access` exist only according to corresponding configuration; the API must read from the right location and the right client.
 
-Hai realm có thể dùng cùng một giá trị `sub`. Với hệ thống chấp nhận nhiều issuer, cặp `(iss, sub)` thường là cơ sở định danh rõ ràng hơn việc chỉ dùng `sub`.
+Two realms can use the same `sub` value. For systems accepting multiple issuers, the `(iss, sub)` pair is generally a clearer identifier basis than `sub` alone.
 
-## 4. Client gửi access token đến API
+## 4. Client Sending an Access Token to an API
 
-Cách gửi bearer token thông thường là header HTTP:
+The standard way to send a bearer token is via an HTTP header:
 
 ```http
 GET /invoices/INV-1042 HTTP/1.1
@@ -137,35 +137,35 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Bearer token cho phép bên đang giữ token sử dụng nó trong các điều kiện token cho phép. Vì vậy, cần bảo vệ token khỏi bị đọc trộm và phát tán ngoài phạm vi:
+A bearer token allows whoever holds it to use it within the conditions the token permits. Therefore, protect tokens from theft and unintended disclosure:
 
-- Dùng HTTPS trên các chặng truyền cần bảo vệ.
-- Tránh đưa token vào URL, vì URL dễ xuất hiện trong log, lịch sử và hệ thống phân tích.
-- Không ghi nguyên token vào log hoặc thông báo lỗi.
-- Không gửi token đến một dịch vụ chỉ vì dịch vụ đó có URL nội bộ; phải xét audience và quyền cần thiết.
-- Giới hạn nơi lưu token và quyền truy cập theo kiến trúc client.
+- Use HTTPS on legs requiring transport protection.
+- Avoid putting tokens in URLs, as URLs readily appear in logs, browser history, and analytics systems.
+- Do not write raw tokens into logs or error messages.
+- Do not send a token to a service merely because it has an internal URL; consider audience and required permissions.
+- Restrict token storage locations and access permissions according to client architecture.
 
-CORS kiểm soát một số hành vi gọi chéo origin của trình duyệt. CORS không thay thế xác minh token và không ngăn một client ngoài trình duyệt gọi API.
+CORS controls certain cross-origin browser behaviors. CORS does not replace token verification and does not prevent non-browser clients from calling the API.
 
-## 5. Resource server xác minh JWT tại chỗ
+## 5. Resource Server Verifying JWTs Locally
 
-Nếu access token là JWT có chữ ký và hệ thống chọn xác minh cục bộ, API cần một thư viện xác minh được duy trì cùng cấu hình tin cậy rõ ràng. Giải mã Base64URL để đọc JSON không phải xác minh chữ ký.
+If the access token is a signed JWT and the system chooses local verification, the API needs a maintained verification library with explicit trust configuration. Base64URL-decoding to read JSON is not signature verification.
 
-### 5.1. Chuỗi kiểm tra cần có
+### 5.1. Required Verification Sequence
 
-Một bộ xác minh phải thực hiện các kiểm tra phù hợp với hợp đồng token:
+A verifier must perform checks matching the token contract:
 
-1. Đọc bearer token đúng định dạng, đặt giới hạn kích thước và từ chối đầu vào không hợp lệ.
-2. Chọn cấu hình issuer từ danh sách tin cậy được cấu hình sẵn.
-3. Chỉ cho phép thuật toán chữ ký đã chấp thuận; không chấp nhận thuật toán tùy ý chỉ vì header của token yêu cầu.
-4. Chọn khóa xác minh từ tập khóa tin cậy tương ứng và xác minh chữ ký.
-5. Kiểm tra issuer khớp chính xác với issuer được phép.
-6. Kiểm tra audience có chứa định danh API đang nhận yêu cầu.
-7. Kiểm tra `exp`, `nbf` nếu có và các yêu cầu thời gian khác của chính sách, với độ lệch đồng hồ có giới hạn.
-8. Kiểm tra loại token và các claim bắt buộc theo hợp đồng triển khai.
-9. Chỉ sau khi xác minh thành công mới sử dụng claim làm đầu vào cho quyết định truy cập.
+1. Parse the well-formed bearer token, enforce size limits, and reject malformed input.
+2. Select issuer configuration from a pre-configured allowlist of trusted issuers.
+3. Permit only approved signature algorithms; do not accept arbitrary algorithms merely because the token header requests them.
+4. Select the verification key from the corresponding trusted key set and verify the signature.
+5. Verify the issuer matches an allowed issuer exactly.
+6. Verify the audience contains the identifier of the receiving API.
+7. Check `exp`, `nbf` if present, and other policy time constraints, with bounded clock skew.
+8. Verify token type and required claims per the deployment contract.
+9. Only after verification succeeds, use claims as inputs to access decisions.
 
-Trình tự thực hiện bên trong thư viện có thể khác, nhưng kết quả chấp nhận phải thỏa đầy đủ các điều kiện. Dữ liệu đọc được từ token trước khi xác minh vẫn là dữ liệu không tin cậy.
+Internal execution order within a library may vary, yet acceptance must satisfy all conditions. Data parsed from a token prior to verification remains untrusted data.
 
 ```text
 authorize(request, resource):
@@ -180,164 +180,164 @@ authorize(request, resource):
     return allow
 ```
 
-Đây là giả mã để thể hiện ranh giới trách nhiệm. Một thư viện chỉ cung cấp hàm `decode()` không đáp ứng vai trò của `verifier.verify()`.
+This is pseudocode illustrating responsibility boundaries. A library providing only a `decode()` function does not fulfill the role of `verifier.verify()`.
 
-### 5.2. Discovery và JWKS
+### 5.2. Discovery and JWKS
 
-Với một realm OIDC, metadata discovery có thể được công bố tại đường dẫn dạng:
+For an OIDC realm, discovery metadata may be published at a path such as:
 
 ```text
 https://id.example.com/realms/workforce/.well-known/openid-configuration
 ```
 
-Metadata cho biết issuer và các endpoint, trong đó có `jwks_uri`. JWKS chứa các khóa công khai để xác minh chữ ký phù hợp. Khóa riêng dùng để ký token phải được giữ trong phạm vi hạ tầng cấp token.
+Metadata specifies the issuer and endpoints, including `jwks_uri`. JWKS contains public keys for verifying corresponding signatures. Private keys used for signing tokens must remain within the token-issuing infrastructure.
 
-API nên lấy metadata từ issuer đã được cấu hình tin cậy. Không xây dựng một URL từ `iss`, `jku` hoặc `x5u` tùy ý trong token rồi truy cập URL đó. Cách làm này có thể khiến API tin khóa của kẻ tấn công hoặc gửi yêu cầu đến đích ngoài dự kiến.
+APIs should fetch metadata from pre-configured trusted issuers. Do not construct a URL from an arbitrary `iss`, `jku`, or `x5u` inside a token and fetch from it. Doing so can trick the API into trusting an attacker's key or sending requests to unintended destinations.
 
-Nếu hỗ trợ nhiều realm, dùng bảng ánh xạ issuer được cho phép sang cấu hình xác minh. Không biến sự hỗ trợ đa tenant thành việc chấp nhận mọi issuer có cấu trúc URL giống Keycloak.
+If multiple realms are supported, map allowed issuers to verification configurations. Do not turn multi-tenant support into accepting any issuer whose URL resembles Keycloak's structure.
 
-### 5.3. Cache khóa và xoay vòng khóa
+### 5.3. Key Caching and Key Rotation
 
-API thường cache JWKS để không gọi Keycloak ở mỗi yêu cầu. Khi nhận một `kid` chưa biết, bộ xác minh có thể làm mới tập khóa theo cơ chế có giới hạn.
+APIs typically cache JWKS to avoid calling Keycloak on every request. When encountering an unknown `kid`, the verifier may refresh the key set under rate-limited controls.
 
-Các yêu cầu vận hành gồm:
+Operational requirements include:
 
-- Lưu cache riêng theo issuer để tránh nhầm khóa giữa các realm.
-- Giới hạn tần suất tải lại khi gặp nhiều `kid` không hợp lệ.
-- Có timeout và cơ chế xử lý lỗi tải khóa rõ ràng.
-- Không bỏ qua chữ ký khi không lấy được khóa.
-- Phối hợp việc xoay khóa với thời hạn của token đã cấp và thời gian cache khóa tại các API.
+- Partition caches per issuer to avoid mixing keys across realms.
+- Rate-limit refreshes when encountering repeated invalid `kid` values.
+- Enforce timeouts and explicit error handling when fetching keys.
+- Never skip signature verification when keys cannot be retrieved.
+- Coordinate key rotation with issued token lifetimes and API key cache durations.
 
-Nếu khóa cần thiết đã có trong cache và vẫn được chính sách cho phép dùng, API có thể tiếp tục xác minh token hợp lệ khi Keycloak tạm thời không truy cập được. Nếu xuất hiện khóa mới mà API chưa tải được, những token tương ứng có thể bị từ chối. Khả năng hoạt động khi mất kết nối không đồng nghĩa API được chấp nhận token không xác minh được.
+If the required key is already cached and still permitted by policy, the API can continue verifying valid tokens while Keycloak is temporarily unreachable. If a new key appears that the API has not yet fetched, corresponding tokens may be rejected. Continuing during an outage does not mean an API may accept unverified tokens.
 
-## 6. Xác minh bằng introspection
+## 6. Verification via Introspection
 
-Introspection là cách resource server hỏi máy chủ cấp quyền về trạng thái token. Với Keycloak, endpoint của realm thường có dạng:
+Introspection is how a resource server asks the authorization server about a token's status. With Keycloak, the realm endpoint typically takes the form:
 
 ```text
 https://id.example.com/realms/workforce/protocol/openid-connect/token/introspect
 ```
 
-Resource server xác thực với endpoint bằng phương thức client được cấu hình và được phép sử dụng. Credential này phải được bảo vệ như một bí mật của dịch vụ.
+The resource server authenticates to the endpoint using a configured and permitted client authentication method. This credential must be protected like a service secret.
 
-Một trao đổi khái quát:
+A high-level exchange:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token/introspect HTTP/1.1
 Host: id.example.com
 Content-Type: application/x-www-form-urlencoded
-Authorization: <phương thức xác thực client đã cấu hình>
+Authorization: <configured client authentication method>
 
-token=<access-token-duoc-url-encode>
+token=<url-encoded-access-token>
 ```
 
-Phản hồi có thể chứa `active` cùng các thuộc tính token được server trả về. API chỉ chấp nhận khi phản hồi hợp lệ từ endpoint tin cậy, token hoạt động và các ràng buộc cần thiết của API đều thỏa mãn.
+The response may contain `active` along with token attributes returned by the server. The API accepts the request only when a valid response from the trusted endpoint shows the token is active and all required API constraints are satisfied.
 
-`active: true` không tự chứng minh người dùng được đọc mọi tài nguyên. API vẫn cần kiểm tra token dành cho tài nguyên của mình, thời gian và quyền liên quan theo hợp đồng. Nếu phản hồi không cung cấp đủ thông tin cần cho chính sách, không được tự suy diễn thông tin còn thiếu.
+`active: true` does not prove the user can read every resource. The API still must check that the token is intended for its resource, within valid timeframes, and carries required permissions per contract. If the response does not provide enough information needed by policy, do not infer missing attributes.
 
-### 6.1. So sánh hai cách xác minh
+### 6.1. Comparing the Two Verification Methods
 
-| Tiêu chí | JWT xác minh cục bộ | Introspection |
+| Criterion | Local JWT verification | Introspection |
 | --- | --- | --- |
-| Đường xử lý chính | API kiểm tra chữ ký và claim | API gọi endpoint tin cậy để kiểm tra token |
-| Độ trễ | Thường thấp, không cần gọi từ xa mỗi lần | Phụ thuộc mạng và thời gian đáp ứng endpoint |
-| Phụ thuộc Keycloak khi phục vụ | Cần để lấy hoặc làm mới khóa, tùy trạng thái cache | Trực tiếp trên các lần kiểm tra không dùng cache |
-| Dữ liệu về trạng thái hiện tại | Hạn chế với token đã cấp | Có thể phản ánh trạng thái server theo chính sách triển khai |
-| Cache | Cache khóa công khai | Có thể cache phản hồi với giới hạn phù hợp |
-| Phù hợp | Hệ thống cần khả năng xử lý độc lập với token tự chứa | Hệ thống cần kiểm tra token qua server hoặc dùng token không tự chứa |
+| Primary processing path | API checks signature and claims | API calls trusted endpoint to check token |
+| Latency | Typically low, no remote call per request | Depends on network and endpoint response time |
+| Keycloak dependency at serve time | Needed to fetch or refresh keys, depending on cache state | Direct on uncached checks |
+| Current state visibility | Limited for already-issued tokens | Can reflect server state per deployment policy |
+| Caching | Caches public keys | Can cache responses with appropriate bounds |
+| Suitability | Systems needing independent processing with self-contained tokens | Systems needing server-side token checks or opaque tokens |
 
-Introspection không phải lời hứa thu hồi tức thì trong mọi trường hợp. Cần kiểm chứng Keycloak xử lý loại token và trạng thái phiên đó như thế nào, cùng thời gian cache của gateway hoặc API.
+Introspection is not a guarantee of instantaneous revocation in every case. Verify how Keycloak handles that token type and session state, as well as any caching duration at the gateway or API.
 
-Nếu cache phản hồi introspection, thời gian cache phải phù hợp với yêu cầu thu hồi và không kéo dài quá hiệu lực token. Khi endpoint lỗi, API không được biến lỗi kết nối thành `active: true`.
+If caching introspection responses, cache duration must align with revocation requirements and must not extend beyond token validity. When the endpoint errors, the API must not turn a connection failure into `active: true`.
 
-## 7. Từ token hợp lệ đến quyền trên tài nguyên
+## 7. From a Valid Token to Resource Permissions
 
-API cần phân biệt ba câu hỏi:
+The API needs to distinguish three questions:
 
-1. **Bằng chứng có hợp lệ không?** Chữ ký hoặc introspection, issuer, audience và thời hạn có đạt yêu cầu không?
-2. **Chủ thể có quyền thực hiện hành động không?** Ví dụ có `invoices:read` hoặc role `invoice-reader` không?
-3. **Quyền đó có áp dụng cho tài nguyên này không?** Ví dụ hóa đơn có thuộc tenant được phép hoặc thuộc phạm vi quản lý của chủ thể không?
+1. **Is the credential valid?** Do signature or introspection, issuer, audience, and expiration meet requirements?
+2. **Does the subject have permission for the action?** For instance, does it have `invoices:read` or the `invoice-reader` role?
+3. **Does that permission apply to this specific resource?** For instance, does the invoice belong to an authorized tenant or within the subject's management scope?
 
-Ví dụ, người dùng có role `invoice-reader` không đồng nghĩa được đọc mọi hóa đơn của mọi công ty trên cùng nền tảng. API cần truy vấn hoặc kiểm tra dữ liệu nghiệp vụ để xác định tenant và phạm vi sở hữu.
+For example, a user holding the `invoice-reader` role is not entitled to read every invoice of every company on the same platform. The API must query or inspect business data to determine tenant ownership and access scope.
 
-Không lấy `tenant_id` từ URL hoặc header do client gửi rồi dùng nó làm bằng chứng thành viên tenant. Giá trị đó chỉ là đầu vào yêu cầu. Nó phải được đối chiếu với danh tính và chính sách đáng tin cậy.
+Do not take `tenant_id` from a client-supplied URL or header and treat it as proof of tenant membership. That value is only a request input. It must be checked against trusted identity and policy.
 
-### 7.1. Scope và role có thể cùng tồn tại
+### 7.1. Scopes and Roles Can Coexist
 
-Scope mô tả phạm vi được cấp cho token theo mô hình OAuth; role mô tả một phân loại quyền trong mô hình danh tính. Một API có thể dùng scope, role hoặc kết hợp, nhưng cần một hợp đồng rõ ràng.
+Scopes describe grants issued to a token in the OAuth model; roles describe permission classifications in an identity model. An API may use scopes, roles, or both, provided the contract is clear.
 
-Ví dụ:
+Example:
 
 ```text
 GET /invoices/{id}
-    yêu cầu scope invoices:read
-    và quyền đọc hóa đơn trong tenant tương ứng
+    requires invoices:read scope
+    and permission to read invoices in the corresponding tenant
 
 POST /invoices/{id}/approve
-    yêu cầu role invoice-approver
-    và kiểm tra người duyệt không phải người lập hóa đơn
+    requires invoice-approver role
+    and check that the approver is not the invoice creator
 ```
 
-Điều kiện phân tách trách nhiệm ở ví dụ thứ hai là chính sách nghiệp vụ. Chỉ gán role ở Keycloak không tự thực thi quy tắc này trong database của ứng dụng.
+The separation-of-duties condition in the second example is a business policy. Assigning a role in Keycloak alone does not enforce this rule inside the application's database.
 
-### 7.2. MFA và độ mạnh xác thực
+### 7.2. MFA and Authentication Strength
 
-Không suy rằng mọi token đều xuất phát từ một lần đăng nhập có MFA. Nếu API cần bằng chứng về ngữ cảnh hoặc độ mới của việc xác thực, phải thống nhất claim và chính sách phát hành tương ứng, chẳng hạn cách sử dụng `acr`, `amr` hoặc `auth_time` khi được cấu hình phù hợp.
+Do not assume every token originated from an MFA login. If an API requires proof of authentication context or freshness, corresponding claims and issuance policies must be agreed upon, such as using `acr`, `amr`, or `auth_time` when appropriately configured.
 
-API chỉ nên ra quyết định dựa trên ý nghĩa đã được thỏa thuận và kiểm chứng của các claim này. Việc thấy một trường có tên liên quan đến MFA không đủ để kết luận yêu cầu nghiệp vụ đã được đáp ứng.
+APIs should only make decisions based on the agreed and verified semantics of these claims. Seeing a field whose name relates to MFA is not enough to conclude a business requirement was satisfied.
 
-## 8. Token hết hạn, refresh và kết thúc phiên
+## 8. Token Expiration, Refresh, and Session Termination
 
-Access token có thời hạn hữu hạn. Khi hết hạn, client lấy token mới theo cơ chế của mình:
+Access tokens have finite lifetimes. Upon expiration, clients obtain new tokens according to their mechanism:
 
-- Client đang có phiên người dùng có thể dùng refresh token nếu luồng và chính sách cho phép.
-- Client dùng Client Credentials thường yêu cầu access token mới bằng danh tính dịch vụ khi cần.
-- Nếu refresh không còn hợp lệ, client có thể phải khởi tạo lại luồng đăng nhập.
+- Clients with a user session can use a refresh token if allowed by flow and policy.
+- Clients using Client Credentials typically request a new access token with service identity when needed.
+- If refresh is no longer valid, the client may need to re-initiate the login flow.
 
-API nghiệp vụ không nhận refresh token rồi đổi hộ như một hành vi mặc định. Thành phần chịu trách nhiệm giữ refresh token và tương tác với token endpoint phải được xác định trong kiến trúc.
+Business APIs do not accept refresh tokens to exchange them on a client's behalf as default behavior. The component responsible for holding refresh tokens and interacting with the token endpoint must be clearly defined in the architecture.
 
-### 8.1. Tránh vòng lặp retry
+### 8.1. Avoiding Retry Loops
 
-Nếu API trả lỗi token hết hạn, client có thể refresh một lần theo thiết kế rồi thử lại thao tác phù hợp. Không refresh vô hạn cho mọi lỗi `401`, vì nguyên nhân có thể là issuer sai, audience sai hoặc credential không hợp lệ.
+If an API returns an expired-token error, the client may refresh once per design and retry the appropriate operation. Do not refresh indefinitely on every `401`, as the root cause may be a wrong issuer, wrong audience, or invalid credential.
 
-Các yêu cầu ghi dữ liệu cần cơ chế tránh thực hiện trùng khi thử lại, chẳng hạn idempotency theo nghiệp vụ. Việc đổi token thành công không cho biết yêu cầu trước đó đã được server xử lý đến đâu.
+Write requests need mechanisms to avoid duplicate execution on retry, such as business-level idempotency. Successfully refreshing a token does not indicate how far the previous request progressed on the server.
 
-Khi nhiều yêu cầu đồng thời cùng phát hiện token sắp hết hạn, client nên phối hợp để tránh nhiều lần refresh cạnh tranh. Điều này đặc biệt quan trọng khi chính sách xoay refresh token hoặc giới hạn tái sử dụng được bật.
+When multiple concurrent requests detect an expiring token simultaneously, the client should coordinate to avoid competing refreshes. This is especially important when refresh token rotation or reuse limits are enabled.
 
-### 8.2. Logout và thu hồi access token
+### 8.2. Logout and Access Token Revocation
 
-Logout có thể kết thúc trạng thái phiên theo luồng và cấu hình, nhưng một API chỉ xác minh JWT cục bộ không tự nhận thông báo về mọi thay đổi phiên. Access token đã cấp có thể vẫn được API chấp nhận đến khi hết hạn nếu không có cơ chế thu hồi được API thực thi.
+Logout can end session state depending on flow and configuration, yet an API that only verifies JWTs locally does not automatically receive notifications of every session change. Issued access tokens may continue being accepted by APIs until expiration unless an enforcement mechanism is implemented by the API.
 
-Yêu cầu “khóa tài khoản phải chặn truy cập trong một phút” cần được thiết kế thành các giới hạn cụ thể: thời hạn token, cách API kiểm tra trạng thái, cache introspection và quy trình kết thúc phiên. Không chỉ thay một cờ trong giao diện quản trị rồi mặc định tất cả API nhận ra ngay.
+A requirement such as "locking an account must block access within one minute" must be engineered into concrete limits: token lifetime, how APIs check status, introspection caching, and session termination processes. Do not simply flip a flag in the admin UI and assume all APIs notice immediately.
 
-## 9. API gateway và nhiều dịch vụ phía sau
+## 9. API Gateways and Downstream Services
 
-Gateway có thể xác minh token, giới hạn tốc độ và chặn sớm các yêu cầu không hợp lệ. Tuy nhiên, dịch vụ phía sau vẫn cần một mô hình tin cậy rõ ràng.
+A gateway can verify tokens, enforce rate limits, and reject invalid requests early. However, downstream services still need a clear trust model.
 
-Nếu dịch vụ trực tiếp nhận token, nó cần xác minh theo audience và quyền của mình. Nếu gateway chuyển một định danh nội bộ thay cho token, phải bảo vệ kênh truyền và ngăn client bên ngoài giả mạo các header định danh. Dịch vụ chỉ nên tin bằng chứng đến từ thành phần được phép, qua đường kết nối đã được kiểm soát.
+If a service receives tokens directly, it must verify them according to its own audience and permissions. If the gateway forwards an internal identity representation instead of the token, protect the transport channel and prevent external clients from spoofing identity headers. Services should trust only assertions arriving from authorized components over controlled connections.
 
-Trong chuỗi dịch vụ A gọi dịch vụ B, không chuyển nguyên access token ban đầu theo quán tính. Cần xem:
+In a call chain where service A calls service B, do not forward the original access token out of habit. Check:
 
-- Token ban đầu có audience của B không?
-- B cần ngữ cảnh người dùng hay chỉ cần danh tính của A?
-- Quyền trong token có vượt nhu cầu của lời gọi tiếp theo không?
-- Cơ chế ủy quyền hoặc trao đổi token được chọn có được cấu hình và kiểm soát đúng không?
+- Does the original token include B's audience?
+- Does B need the user's context, or only A's service identity?
+- Do permissions in the token exceed what the downstream call needs?
+- Is the chosen delegation or token exchange mechanism properly configured and controlled?
 
-Token exchange có thể là một phần của một kiến trúc được hỗ trợ và cấu hình phù hợp, nhưng không phải bước tự động xuất hiện trong mọi luồng API.
+Token exchange can be part of a supported and properly configured architecture, though it is not an automatic step appearing in every API flow.
 
-## 10. Xử lý lỗi có ý nghĩa
+## 10. Meaningful Error Handling
 
-| Tình huống | Hành vi API thường phù hợp | Cách xử lý của client |
+| Scenario | Typically appropriate API behavior | Client handling |
 | --- | --- | --- |
-| Thiếu bearer token ở tài nguyên được bảo vệ | `401 Unauthorized`, challenge phù hợp | Bắt đầu xác thực hoặc bổ sung token |
-| Token không xác minh được hoặc đã hết hạn | `401 Unauthorized`, `invalid_token` khi áp dụng | Refresh có kiểm soát hoặc đăng nhập lại |
-| Token hợp lệ nhưng thiếu quyền hành động | `403 Forbidden`, `insufficient_scope` khi phù hợp | Không lặp lại bằng cùng quyền; xử lý thiếu quyền |
-| Token hợp lệ nhưng tài nguyên ngoài phạm vi | Từ chối theo chính sách công bố tài nguyên | Hiển thị kết quả phù hợp, không tự nâng quyền |
-| Hạ tầng xác minh bắt buộc đang lỗi | Lỗi dịch vụ phù hợp với tình trạng thực tế | Retry có giới hạn theo loại thao tác |
+| Missing bearer token on protected resource | `401 Unauthorized`, appropriate challenge | Initiate authentication or supply token |
+| Unverifiable or expired token | `401 Unauthorized`, `invalid_token` where applicable | Controlled refresh or re-login |
+| Valid token lacking action permission | `403 Forbidden`, `insufficient_scope` where appropriate | Do not retry with same permissions; handle missing access |
+| Valid token, out-of-scope resource | Reject per resource disclosure policy | Display appropriate result, do not escalate privileges |
+| Required verification infrastructure failing | Service error reflecting actual state | Bounded retry based on operation type |
 
-Không biến mọi lỗi thành `403`, vì client sẽ không phân biệt được thiếu xác thực với thiếu quyền. Cũng không trả chi tiết khóa ký, token nguyên bản hoặc trạng thái nội bộ của tài khoản cho người gọi không tin cậy.
+Do not turn all errors into `403`, as clients will not be able to distinguish missing authentication from insufficient permissions. Nor should signing key details, raw tokens, or internal account state be returned to untrusted callers.
 
-Một phản hồi bearer challenge khái quát:
+A high-level bearer challenge response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -345,38 +345,38 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ```
 
-Thông báo chi tiết dành cho vận hành nên nằm trong log có kiểm soát, gắn request ID thay cho việc lộ dữ liệu nhạy cảm ra phản hồi.
+Detailed diagnostic messages for operators belong in controlled logs correlated with a request ID instead of leaking sensitive details in responses.
 
-## 11. Kịch bản kiểm chứng đầu cuối
+## 11. End-to-End Verification Scenarios
 
-Một lần gọi API thành công chỉ chứng minh đường đi thuận lợi. Cần kiểm tra cả những trường hợp có token “gần đúng” nhưng phải bị từ chối.
+A single successful API call proves only the happy path. You must also test "almost right" tokens that must be rejected.
 
-| Đầu vào kiểm chứng | Kết quả cần quan sát |
+| Test input | Expected observed outcome |
 | --- | --- |
-| Access token đúng issuer, audience và quyền | Thành công trong phạm vi tài nguyên được phép |
-| ID token lấy từ cùng lần đăng nhập | Bị từ chối như bằng chứng không đúng hợp đồng API |
-| Access token có chữ ký hợp lệ nhưng audience khác | Bị từ chối |
-| Token từ realm không nằm trong danh sách tin cậy | Bị từ chối |
-| JWT bị sửa payload hoặc chữ ký | Bị từ chối |
-| Token đã hết hạn ngoài độ lệch đồng hồ cho phép | Bị từ chối |
-| Token hợp lệ nhưng thiếu scope hoặc role bắt buộc | Bị từ chối vì thiếu quyền |
-| Token hợp lệ của tenant A truy cập dữ liệu tenant B | Bị từ chối theo chính sách tài nguyên |
-| `kid` không biết xuất hiện liên tục | Từ chối mà không gây tải lại JWKS vô hạn |
-| Xoay khóa ký trong điều kiện bình thường | Token mới được chấp nhận sau cập nhật khóa; token cũ theo chính sách hiệu lực |
-| Keycloak gián đoạn khi API còn khóa cache hợp lệ | Hành vi đúng mô hình xác minh cục bộ đã cam kết |
-| Introspection lỗi hoặc timeout | Không chấp nhận token chỉ vì chưa kiểm tra được |
+| Access token with right issuer, audience, and permissions | Succeeds within authorized resource scope |
+| ID token from the same login | Rejected as an assertion not matching the API contract |
+| Access token with valid signature but different audience | Rejected |
+| Token from a realm not on the trusted list | Rejected |
+| JWT with modified payload or signature | Rejected |
+| Token expired beyond allowed clock skew | Rejected |
+| Valid token missing required scope or role | Rejected due to insufficient permissions |
+| Valid token from tenant A accessing tenant B's data | Rejected per resource policy |
+| Repeated unknown `kid` values | Rejected without causing unbounded JWKS reloads |
+| Normal signing key rotation | New tokens accepted after key update; old tokens per validity policy |
+| Keycloak unavailable while API has valid cached keys | Behavior matching committed local verification model |
+| Introspection failure or timeout | Never accept token simply because check could not complete |
 
-Với mỗi trường hợp, ghi nhận mã HTTP, thời gian xử lý, số lần truy cập Keycloak và thông tin truy vết không chứa token. Các phép kiểm tra này giúp phân biệt lỗi cấu hình phát hành token với lỗi xác minh và lỗi phân quyền nghiệp vụ.
+For each case, record HTTP status, latency, number of calls to Keycloak, and non-token trace identifiers. These checks help separate token-issuance configuration bugs from verification bugs and business authorization bugs.
 
-## 12. Đọc một yêu cầu API theo chuỗi quyết định
+## 12. Reading an API Request Along the Decision Chain
 
-Khi phân tích một yêu cầu bị từ chối, hãy lần lượt xác định:
+When analyzing a rejected request, determine in order:
 
-1. Client đã dùng đúng luồng để lấy access token cho chủ thể nào?
-2. Token thực tế được phát hành bởi realm nào, cho audience nào và với quyền nào?
-3. API tin issuer và khóa nào, hoặc đang gọi introspection endpoint nào?
-4. Token thất bại ở xác minh bằng chứng, thời hạn, audience hay quyền?
-5. Nếu token hợp lệ, chính sách nào quyết định quyền trên tài nguyên cụ thể?
-6. Hành vi refresh, logout và cache có phù hợp với yêu cầu thu hồi quyền không?
+1. Which flow did the client use to obtain an access token, and for which subject?
+2. Which realm actually issued the token, for which audience, and with what permissions?
+3. Which issuer and keys does the API trust, or which introspection endpoint does it call?
+4. Did the token fail credential verification, expiration, audience, or permissions?
+5. If the token is valid, which policy governs access to the specific resource?
+6. Do refresh, logout, and cache behaviors align with permission revocation requirements?
 
-Chuỗi này nối liền cấu hình Keycloak với hành vi của API: cấp đúng token, chuyển token đúng đích, xác minh đúng ràng buộc và thực thi quyền đúng tài nguyên. Từng bước đều cần rõ ràng để việc đăng nhập thành công dẫn đến truy cập được kiểm soát trong toàn hệ thống.
+This chain connects Keycloak configuration with API behavior: issuing the right token, delivering it to the right target, verifying the right constraints, and enforcing permissions on the right resources. Every step must be explicit so successful login leads to controlled access across the entire system.

@@ -1,124 +1,124 @@
-# Role change — Quản lý thay đổi vai trò trong vòng đời tài khoản
+# Role change — Managing role changes in the account lifecycle
 
-> **Chương:** Account lifecycle  
-> **Chủ đề:** Role change
+> **Chapter:** Account lifecycle  
+> **Topic:** Role change
 
-**Role change** là quá trình thay đổi quyền và trách nhiệm được gán cho một danh tính trong một phạm vi cụ thể, chẳng hạn chuyển học viên thành giảng viên, bổ nhiệm nhân viên thành quản trị viên hoặc thu hồi quyền quản lý khi một người chuyển bộ phận. Thay đổi vai trò có thể làm tăng, giảm hoặc thay đổi loại quyền truy cập; vì vậy đây là một sự kiện bảo mật quan trọng trong vòng đời tài khoản.
+**Role change** is the process of modifying the permissions and responsibilities assigned to an identity within a specific scope, such as promoting a learner to an instructor, appointing an employee as an administrator, or revoking management privileges when someone changes departments. Role changes can expand, reduce, or alter access types; therefore, they are critical security events in the account lifecycle.
 
-Một role không phải thuộc tính trang trí của hồ sơ người dùng. Nó thường đại diện cho tập quyền có thể tác động tới dữ liệu, người dùng và chức năng trong một tenant hoặc tài nguyên. Nếu role được cấp sai, giữ lại quá lâu hoặc chỉ cập nhật ở giao diện mà không đồng bộ tới session, token và API, người dùng có thể tiếp tục truy cập vượt quá trách nhiệm hiện tại.
+A role is not a decorative user profile attribute. It typically represents a set of permissions that can affect data, users, and functions within a tenant or resource. If a role is misassigned, retained too long, or updated only in the UI without synchronizing to sessions, tokens, and APIs, the user can continue accessing resources beyond their current responsibilities.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối role change với authentication, authorization, session, token, SSO, provisioning, deprovisioning và recovery. Trọng tâm là thay đổi vai trò có kiểm soát, nguyên tắc least privilege, phê duyệt, tách nhiệm vụ, thu hồi quyền kịp thời và xử lý nhất quán trong hệ thống nhiều dịch vụ.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting role change with authentication, authorization, sessions, tokens, SSO, provisioning, deprovisioning, and recovery. The focus is on controlled role transitions, least privilege, approvals, separation of duties, timely permission revocation, and consistent handling across multi-service systems.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt role, permission, group, membership và attribute.
-2. Xác định phạm vi role theo account, tenant, project hoặc resource.
-3. Thiết kế quy trình yêu cầu, phê duyệt, áp dụng, hết hạn và thu hồi role.
-4. Áp dụng least privilege, separation of duties và just-in-time privilege.
-5. Xử lý thay đổi vai trò trong hệ thống RBAC, ABAC và mô hình kết hợp.
-6. Đồng bộ role change với session, access token, refresh token, cache và các API.
-7. Ngăn privilege escalation, self-approval, stale privilege và race condition.
-8. Thiết kế audit, thông báo, rollback và kiểm thử cho role change.
+1. Distinguish between role, permission, group, membership, and attribute.
+2. Scope roles by account, tenant, project, or resource.
+3. Design workflows to request, approve, apply, expire, and revoke roles.
+4. Apply least privilege, separation of duties, and just-in-time privilege.
+5. Handle role changes across RBAC, ABAC, and hybrid models.
+6. Synchronize role changes with sessions, access tokens, refresh tokens, caches, and APIs.
+7. Prevent privilege escalation, self-approval, stale privileges, and race conditions.
+8. Design audits, notifications, rollbacks, and testing for role changes.
 
-## 2. Role, permission và membership
+## 2. Roles, permissions, and memberships
 
-Các khái niệm này thường xuất hiện cùng nhau nhưng không thể dùng thay thế nhau.
+These concepts frequently appear together but are not interchangeable.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Principal** | Danh tính thực hiện request | User, service account, workload |
-| **Role** | Tên tập trách nhiệm/quyền được định nghĩa | Learner, instructor, tenant admin |
-| **Permission** | Quyền thực hiện một hành động trên loại tài nguyên | course:read, grade:publish |
-| **Group** | Tập hợp principal để quản lý hoặc ánh xạ | Faculty of Science |
-| **Membership** | Quan hệ principal thuộc tenant/project/team | User là thành viên trường A |
-| **Attribute** | Thuộc tính dùng trong quyết định policy | Department, region, employment status |
-| **Assignment** | Quan hệ gán role cho principal trong một scope | User X là instructor tại tenant A |
+| **Principal** | Identity making a request | User, service account, workload |
+| **Role** | Named collection of defined responsibilities/permissions | Learner, instructor, tenant admin |
+| **Permission** | Right to perform an action on a resource type | `course:read`, `grade:publish` |
+| **Group** | Collection of principals for management or mapping | Faculty of Science |
+| **Membership** | Relationship of a principal belonging to a tenant/project/team | User is a member of School A |
+| **Attribute** | Property used in policy decisions | Department, region, employment status |
+| **Assignment** | Binding a role to a principal within a scope | User X is instructor at Tenant A |
 
-Role thường gom nhiều permission để thuận tiện quản trị. Membership xác định người dùng thuộc phạm vi nào; role assignment xác định trách nhiệm của họ trong phạm vi đó. Một người có thể là giảng viên ở trường A, học viên ở trường B và không có quyền ở trường C.
+Roles commonly group permissions to simplify administration. Membership defines which scopes a user belongs to; role assignment defines their responsibilities within that scope. A single person can be an instructor at School A, a learner at School B, and have no access at School C.
 
-### 2.1. Role không phải danh tính
+### 2.1. A role is not an identity
 
-Role không chứng minh người dùng là ai. Authentication xác minh principal; authorization đánh giá principal có được phép thực hiện hành động hay không. Việc người dùng khai “Tôi là giảng viên” trong form không đủ để cấp role instructor.
+A role does not prove who the user is. Authentication verifies the principal; authorization evaluates whether the principal is permitted to perform an action. A user claiming "I am an instructor" in a form is never enough to grant the `instructor` role.
 
-### 2.2. Role không phải permission đơn lẻ
+### 2.2. A role is not a single permission
 
-Một role có thể bao gồm nhiều permission và có thể thay đổi theo phiên bản policy. Không nên để client gửi một role name rồi API tin trực tiếp. Server phải tải assignment từ nguồn có thẩm quyền và tính quyền hiệu lực theo policy.
+A role can encompass multiple permissions and evolve across policy versions. APIs should never trust a role name submitted directly by the client. The server must load assignments from an authoritative source and compute effective permissions according to policy.
 
-## 3. Vì sao role change là sự kiện bảo mật?
+## 3. Why is a role change a security event?
 
-Role change có thể thay đổi đáng kể khả năng truy cập:
+Role changes can substantially alter access capabilities:
 
-- Học viên được nâng thành giảng viên và có quyền xem bảng điểm;
-- Nhân viên được bổ nhiệm làm quản trị viên tenant;
-- Quản trị viên chuyển sang bộ phận khác và cần mất quyền cũ;
-- Nhà thầu kết thúc hợp đồng và bị thu hồi membership;
-- Nhân viên nghỉ việc nhưng session hoặc API key vẫn còn;
-- Một user bị hạ quyền nhưng access token cũ vẫn chứa role cao.
+- A learner is promoted to instructor and gains access to view gradebooks;
+- An employee is appointed tenant administrator;
+- An administrator transfers to another department and must lose prior permissions;
+- A contractor completes a contract and has membership revoked;
+- An employee resigns while sessions or API keys still remain;
+- A user is downgraded while an old access token still carries the higher role.
 
-Sai sót có thể gây lộ dữ liệu, sửa đổi trái phép, gian lận, vi phạm separation of duties hoặc làm mất khả năng kiểm soát hệ thống.
+Mistakes can cause data exposure, unauthorized modification, fraud, separation-of-duties violations, or loss of system control.
 
-### 3.1. Tăng quyền và giảm quyền
+### 3.1. Privilege escalation and privilege reduction
 
-Tăng quyền thường cần phê duyệt và xác thực mạnh hơn vì mở rộng khả năng hành động. Giảm quyền hoặc thu hồi quyền thường cần được áp dụng nhanh, đặc biệt khi có thay đổi công việc, rời tổ chức hoặc sự cố bảo mật.
+Increasing privileges generally requires stronger approvals and authentication because it expands action capabilities. Reducing or revoking privileges typically needs rapid application, especially upon job changes, organizational departure, or security incidents.
 
-Tuy vậy, giảm quyền cũng cần kiểm tra tác động nghiệp vụ: có thể làm gián đoạn một quy trình đang chạy hoặc khiến người dùng mất quyền hoàn tất nhiệm vụ được giao. Giải pháp là lập kế hoạch chuyển giao và thu hồi theo thời hạn rõ, không giữ quyền cũ vô thời hạn.
+However, privilege reduction also requires assessing business impact: it might disrupt an ongoing workflow or prevent a user from finishing assigned duties. The solution is handover planning and time-bound revocation, rather than leaving old privileges indefinitely.
 
-## 4. Mô hình role change trong vòng đời tài khoản
+## 4. Role change model in the account lifecycle
 
-Role assignment có vòng đời riêng, không nhất thiết trùng với vòng đời account.
+Role assignments have their own lifecycle, not necessarily identical to the account lifecycle.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Gửi yêu cầu role
-    Requested --> PendingApproval: Kiểm tra điều kiện
-    PendingApproval --> Approved: Người có thẩm quyền duyệt
-    PendingApproval --> Rejected: Từ chối
-    Approved --> Scheduled: Có hiệu lực trong tương lai
-    Approved --> Active: Áp dụng ngay
-    Scheduled --> Active: Đến thời điểm hiệu lực
-    Active --> Suspended: Tạm ngừng
-    Active --> Expired: Hết thời hạn
-    Active --> Revoked: Thu hồi
-    Suspended --> Active: Khôi phục được duyệt
+    [*] --> Requested: Submit role request
+    Requested --> PendingApproval: Validate conditions
+    PendingApproval --> Approved: Authorized approver approves
+    PendingApproval --> Rejected: Reject
+    Approved --> Scheduled: Future effective date
+    Approved --> Active: Apply immediately
+    Scheduled --> Active: Effective time reached
+    Active --> Suspended: Suspend
+    Active --> Expired: Expire
+    Active --> Revoked: Revoke
+    Suspended --> Active: Approved restoration
     Rejected --> [*]
     Expired --> [*]
     Revoked --> [*]
 ~~~
 
-Các trạng thái trên là mô hình khái niệm. Một hệ thống có thể biểu diễn bằng assigned_at, effective_from, expires_at, revoked_at, approval_status và version thay vì enum.
+These states form a conceptual model. A system may represent them with `assigned_at`, `effective_from`, `expires_at`, `revoked_at`, `approval_status`, and `version` rather than an enum.
 
 ### 4.1. Role assignment record
 
-Một assignment nên xác định tối thiểu:
+An assignment should capture at minimum:
 
 - Principal/user reference;
 - Tenant/project/resource scope;
-- Role ID và role version nếu có;
-- Người yêu cầu, người phê duyệt và nguồn cấp;
-- Lý do nghiệp vụ;
-- Thời điểm bắt đầu và hết hạn;
-- Trạng thái active/suspended/revoked;
-- Thời điểm thay đổi và correlation/audit reference.
+- Role ID and role version if applicable;
+- Requester, approver, and granting source;
+- Business justification;
+- Effective start and expiration timestamps;
+- Active/suspended/revoked status;
+- Modification timestamp and correlation/audit reference.
 
-Không lưu role assignment chỉ trong profile JSON hoặc local storage của browser. Nguồn dữ liệu có thẩm quyền phải nằm phía server và có khả năng kiểm toán.
+Never store role assignments solely inside profile JSON or browser local storage. The authoritative source must reside server-side and be auditable.
 
-## 5. Phạm vi role và multi-tenant
+## 5. Role scopes and multi-tenancy
 
-Một role có thể áp dụng ở nhiều phạm vi. Nếu không gắn scope rõ, role của một tổ chức có thể vô tình ảnh hưởng đến tổ chức khác.
+Roles can apply at multiple scopes. Without explicit scope binding, a role in one organization can inadvertently affect another.
 
-### 5.1. Các phạm vi thường gặp
+### 5.1. Common scopes
 
-- **Global:** quyền trên toàn bộ hệ thống; cần giới hạn rất chặt.
-- **Tenant:** quyền trong một tổ chức/trường/doanh nghiệp.
-- **Project/team:** quyền trong một dự án hoặc nhóm.
-- **Resource-specific:** quyền trên một lớp học, hồ sơ hoặc tài nguyên cụ thể.
-- **Environment:** quyền ở development, staging hoặc production.
+- **Global:** permissions across the entire system; must be tightly restricted.
+- **Tenant:** permissions within a single organization/school/enterprise.
+- **Project/team:** permissions within a project or team.
+- **Resource-specific:** permissions on a specific class, record, or resource.
+- **Environment:** permissions in development, staging, or production.
 
-### 5.2. Ví dụ
+### 5.2. Example
 
-Một giảng viên thuộc hai trường:
+An instructor belonging to two schools:
 
 ~~~text
 Principal: usr_417
@@ -138,17 +138,17 @@ Tenant C:
   effective permissions: none
 ~~~
 
-Không được lấy role instructor ở tenant A để cấp quyền grade:write trong tenant B. Mọi request cần xác định tenant/resource từ context đáng tin cậy và kiểm tra membership hiện thời.
+The `instructor` role in Tenant A must never grant `grade:write` in Tenant B. Every request must resolve tenant/resource from trusted context and check current membership.
 
-### 5.3. Không tin tenant ID từ client
+### 5.3. Never trust tenant ID from the client
 
-Client có thể gửi tenant ID trong URL hoặc request body, nhưng đây chỉ là yêu cầu phạm vi. Server phải xác minh principal có membership và assignment hợp lệ trong tenant đó. Không dùng tenant ID do client gửi làm căn cứ cấp role.
+Clients can send a tenant ID in a URL or request body, but that is only a scope request. The server must verify that the principal holds valid membership and assignment in that tenant. Never use a client-supplied tenant ID as grounds for granting a role.
 
-## 6. RBAC, ABAC và role change
+## 6. RBAC, ABAC, and role changes
 
 ### 6.1. Role-Based Access Control (RBAC)
 
-RBAC gán permission cho role, rồi gán role cho user trong scope.
+RBAC assigns permissions to roles, then assigns roles to users within a scope.
 
 ~~~mermaid
 flowchart LR
@@ -159,44 +159,44 @@ flowchart LR
     D --> X["Resource/action"]
 ~~~
 
-Khi role change, hệ thống thay đổi assignment. Các API sau đó tính lại permission từ role hiện hành. RBAC dễ quản trị khi trách nhiệm ổn định, nhưng role quá nhiều hoặc role chứa quyền không liên quan có thể gây role explosion và excessive privilege.
+On a role change, the system updates the assignment. Subsequent APIs recompute permissions from the active role. RBAC is easy to administer when responsibilities are stable, though excessive roles or unrelated bundled permissions can cause role explosion and excessive privilege.
 
 ### 6.2. Attribute-Based Access Control (ABAC)
 
-ABAC quyết định dựa trên thuộc tính của principal, resource, action và environment. Ví dụ, một giảng viên chỉ sửa điểm khi:
+ABAC evaluates attributes of the principal, resource, action, and environment. For example, an instructor may only edit grades when:
 
-- Có membership active ở tenant;
-- Department phù hợp;
-- Được phân công vào lớp;
-- Resource thuộc học kỳ hiện tại;
-- Account chưa suspended.
+- Active membership exists in the tenant;
+- Department matches;
+- Assigned to the class;
+- Resource belongs to the current term;
+- Account is not suspended.
 
-Role change có thể cập nhật một attribute như department hoặc employment_status; quyết định authorization thay đổi theo policy mà không nhất thiết cần tạo role mới.
+A role change can update an attribute like `department` or `employment_status`; authorization decisions adapt via policy without necessarily creating new roles.
 
-### 6.3. Mô hình kết hợp
+### 6.3. Hybrid models
 
-Nhiều hệ thống dùng role để xác định nhóm quyền cơ bản và attribute để giới hạn phạm vi. Ví dụ role instructor có permission grade:write, nhưng ABAC chỉ cho phép sửa lớp được phân công. Role change không được bỏ qua điều kiện resource-level.
+Many systems use roles to define baseline permission groups and attributes to constrain scope. For example, the `instructor` role carries `grade:write`, while ABAC restricts edits to assigned classes. A role change must never bypass resource-level conditions.
 
-## 7. Nguyên tắc least privilege
+## 7. Principle of least privilege
 
-Người dùng chỉ nên có những quyền cần thiết để thực hiện nhiệm vụ hiện tại, trong phạm vi và thời gian cần thiết.
+Users should only hold the permissions required for their current tasks, within the necessary scope and timeframe.
 
-Áp dụng least privilege khi:
+Apply least privilege when:
 
-- Tạo role mới;
-- Nâng quyền;
-- Chuyển bộ phận hoặc tenant;
-- Giao quyền tạm thời;
-- Cấp quyền cho support/admin;
-- Tích hợp service account hoặc workload.
+- Creating new roles;
+- Elevating privileges;
+- Transferring departments or tenants;
+- Granting temporary access;
+- Granting support/admin privileges;
+- Integrating service accounts or workloads.
 
-### 7.1. Không cấp role lớn để giải quyết một việc nhỏ
+### 7.1. Do not grant a broad role to solve a narrow task
 
-Nếu người dùng chỉ cần xem một báo cáo, cấp quyền report:read cho resource cụ thể thay vì tenant admin. Nếu cần hỗ trợ một lớp, cấp assignment cho lớp đó thay vì quyền instructor trên toàn trường.
+If a user only needs to view one report, grant `report:read` on that specific resource instead of `tenant admin`. If someone needs to assist one class, grant assignment for that class rather than school-wide instructor permissions.
 
-### 7.2. Tách role theo trách nhiệm
+### 7.2. Split roles by responsibility
 
-Tránh role “super user” gom quá nhiều quyền. Có thể tách:
+Avoid "super user" roles bundling too many rights. Consider separating:
 
 - User administrator;
 - Billing administrator;
@@ -204,209 +204,209 @@ Tránh role “super user” gom quá nhiều quyền. Có thể tách:
 - Security auditor;
 - Support operator.
 
-Các role này có phạm vi và quyền khác nhau. Nếu một nhiệm vụ cần phối hợp nhiều role, áp dụng separation of duties và approval phù hợp.
+These roles hold distinct scopes and permissions. When a task requires coordinating multiple roles, enforce separation of duties and appropriate approvals.
 
-## 8. Separation of duties và phê duyệt
+## 8. Separation of duties and approvals
 
-Người yêu cầu quyền không nên tự phê duyệt quyền của chính mình khi quyền đó có tác động cao. Cần tách nhiệm vụ giữa requester, approver và operator theo rủi ro.
+A requester must not self-approve high-impact permissions. Separate requester, approver, and operator roles based on risk.
 
-### 8.1. Quy trình phê duyệt
+### 8.1. Approval workflow
 
-1. Người dùng hoặc manager gửi yêu cầu với role, scope, thời hạn và lý do.
-2. Policy engine kiểm tra eligibility, conflict và mức quyền.
-3. Người có thẩm quyền duyệt hoặc từ chối.
-4. Hệ thống áp dụng assignment theo thời điểm hiệu lực.
-5. Ghi audit và thông báo cho các bên.
-6. Theo dõi hết hạn và review định kỳ.
+1. User or manager submits a request specifying role, scope, duration, and justification.
+2. Policy engine checks eligibility, conflicts, and privilege level.
+3. Authorized approver approves or rejects.
+4. System applies assignment at the effective time.
+5. Audit event and notifications are sent to stakeholders.
+6. Monitor expirations and conduct periodic reviews.
 
-### 8.2. Approver phải có thẩm quyền
+### 8.2. Approvers must hold authority
 
-Approver cần được xác định theo tenant, loại role và phạm vi. Một manager có thể duyệt quyền trong team của họ nhưng không có quyền cấp global administrator. Không chỉ dựa vào email hoặc chức danh do người yêu cầu tự khai.
+Approvers must be determined by tenant, role type, and scope. A manager may approve permissions within their team but lacks authority to grant global administrator access. Never rely solely on an email or title self-declared by the requester.
 
 ### 8.3. Dual control
 
-Với quyền rất nhạy cảm, có thể yêu cầu hai người phê duyệt độc lập. Hai approval phải gắn với cùng request/version và không được một người tạo nhiều identity để tự duyệt. Cần kiểm soát xung đột lợi ích và audit.
+For highly sensitive permissions, require two independent approvals. Both approvals must bind to the same request/version, and a single person must not use multiple identities to self-approve. Enforce conflict-of-interest checks and audits.
 
-### 8.4. Không dùng approval thay authorization
+### 8.4. Approvals do not replace authorization
 
-Approval cho phép tạo assignment; mỗi request runtime vẫn cần authorization. Một role đã được duyệt không đồng nghĩa mọi hành động đều được phép trong mọi resource hoặc sau khi membership thay đổi.
+Approval authorizes creating an assignment; every runtime request still requires authorization. An approved role does not mean every action is permitted across all resources or after membership changes.
 
-## 9. Just-in-time privilege và role tạm thời
+## 9. Just-in-time privilege and temporary roles
 
-Một số công việc cần quyền cao trong thời gian ngắn. Thay vì giữ role admin thường trực, hệ thống có thể cấp quyền just-in-time (JIT).
+Some tasks require elevated privileges briefly. Instead of keeping standing admin roles, systems can grant just-in-time (JIT) privilege.
 
-### 9.1. Quy trình JIT
+### 9.1. JIT workflow
 
-- Người dùng có account cơ bản và đủ điều kiện;
-- Gửi yêu cầu role tạm thời với purpose;
-- Xác thực step-up bằng phương thức phù hợp;
-- Approver duyệt nếu policy yêu cầu;
-- Hệ thống cấp assignment có expires_at;
-- Quyền tự hết hạn và được thu hồi ở nguồn có thẩm quyền;
-- Audit mọi hành động trong thời gian elevated.
+- User holds a baseline account and meets eligibility;
+- Submits a temporary role request with purpose;
+- Performs step-up authentication using an appropriate method;
+- Approver approves if policy requires;
+- System grants an assignment with `expires_at`;
+- Privileges automatically expire and are revoked at the authoritative source;
+- All actions during elevation are audited.
 
-### 9.2. Ràng buộc thời hạn
+### 9.2. Duration constraints
 
-Không tạo role tạm thời nhưng quên đặt expires_at. Thời hạn phải được server xác định theo policy, không cho client tự gửi một giá trị tùy ý. Có thể yêu cầu người dùng xin gia hạn và được duyệt lại.
+Never create temporary roles while omitting `expires_at`. Duration must be enforced server-side per policy, not chosen arbitrarily by the client. Users can be required to request renewal and obtain fresh approval.
 
-### 9.3. Step-up khi kích hoạt
+### 9.3. Step-up at activation
 
-Yêu cầu quyền admin tạm thời thường cần reauthentication hoặc phishing-resistant MFA. Step-up proof phải gắn với đúng role request và transaction; không dùng kết quả step-up của một hành động khác.
+Requesting temporary admin access typically requires reauthentication or phishing-resistant MFA. The step-up proof must bind to the specific role request and transaction; never reuse a step-up proof from another action.
 
-### 9.4. Không nhầm JIT với JEA
+### 9.4. Do not confuse JIT with JEA
 
-Just-in-time privilege cấp quyền trong một khoảng thời gian. Just Enough Administration/privilege giới hạn chính xác hành động có thể thực hiện. Hai ý tưởng có thể kết hợp: cấp quyền tạm thời và chỉ cho phép một tập action cụ thể.
+Just-in-Time privilege grants rights for a bounded window. Just Enough Administration/privilege restricts the exact actions allowed. Both ideas can combine: grant temporary rights while limiting them to a specific action set.
 
-## 10. Nguồn cấp role và provisioning
+## 10. Role sources and provisioning
 
-Role assignment có thể đến từ nhiều nguồn:
+Role assignments can originate from multiple sources:
 
-- Quản trị viên trong ứng dụng;
-- Hệ thống HR hoặc student information system;
-- Identity Provider qua group/role claims;
+- In-app administrators;
+- HR or student information systems;
+- Identity Providers via group/role claims;
 - SCIM provisioning;
-- Workflow approval;
-- Policy engine hoặc automation đã được kiểm soát.
+- Approval workflows;
+- Controlled policy engines or automation.
 
-### 10.1. Chọn authoritative source
+### 10.1. Choosing the authoritative source
 
-Mỗi loại role cần biết nguồn nào có thẩm quyền. Ví dụ, trạng thái nhân viên do HR quản lý; membership học viên do trường quản lý; quyền admin trong sản phẩm có thể do tenant owner phê duyệt.
+Each role type must have a known authoritative source. For example, employee status is managed by HR; student membership by the school; in-product admin rights may be approved by the tenant owner.
 
-Không để nhiều nguồn ghi đè nhau mà không có precedence rõ. Nếu IdP gửi group claim nhưng admin ứng dụng cũng chỉnh role, cần xác định role nào được quản lý bởi IdP và role nào là local assignment.
+Never let multiple sources overwrite each other without clear precedence. If an IdP sends group claims while app admins also edit roles, define which roles are IdP-managed and which are local assignments.
 
-### 10.2. Mapping group sang role
+### 10.2. Mapping groups to roles
 
-Group claim từ IdP phải qua mapping allowlist theo issuer và tenant. Không tự động coi mọi group có tên giống “admin” là quyền quản trị. Cần kiểm tra:
+Group claims from an IdP must pass through an allowlisted mapping per issuer and tenant. Do not automatically treat any group named "admin" as administrative rights. Verify:
 
-- Issuer đã được tin cậy;
-- Subject đúng;
-- Group claim thuộc đúng tenant;
-- Mapping được quản trị và audit;
-- Claim còn mới và được xác minh;
-- Deprovisioning được truyền tới ứng dụng.
+- Trusted issuer;
+- Exact subject;
+- Group claim belongs to the right tenant;
+- Mapping is governed and audited;
+- Claim is fresh and verified;
+- Deprovisioning propagates to the application.
 
-### 10.3. SCIM và đồng bộ
+### 10.3. SCIM and synchronization
 
-SCIM có thể cập nhật user/group membership, nhưng ứng dụng cần xử lý event mất, trùng hoặc đến sai thứ tự. Cần idempotency, version/ETag nếu phù hợp, reconciliation định kỳ và xử lý deactivation. Không chỉ dựa vào lần đồng bộ cuối cùng nếu quyền nhạy cảm cần thu hồi nhanh.
+SCIM can update user/group memberships, but applications must handle lost, duplicate, or out-of-order events. Implement idempotency, versions/ETags where applicable, periodic reconciliation, and deactivation handling. Do not rely solely on the last sync if sensitive permissions require rapid revocation.
 
-## 11. Role change và session/token
+## 11. Role changes and sessions/tokens
 
-Đây là một trong những phần dễ bị bỏ sót. Role thay đổi ở database nhưng session hoặc token cũ vẫn có thể mang quyền trước đó.
+This is one of the easiest areas to overlook. A role changes in the database, yet old sessions or tokens may continue carrying prior privileges.
 
-### 11.1. Role trong JWT
+### 11.1. Roles in JWTs
 
-Nếu access token chứa role/permission tại thời điểm phát hành, token có thể giữ claim cũ đến khi hết hạn. API chỉ kiểm tra chữ ký và exp có thể tiếp tục cho phép quyền đã bị thu hồi.
+If an access token embeds roles/permissions at issuance time, the token retains old claims until expiration. APIs checking only signature and `exp` may continue permitting revoked rights.
 
-Các lựa chọn:
+Options:
 
-- Access token TTL ngắn;
-- Kiểm tra authorization state/version ở API;
+- Short access token TTLs;
+- Checking authorization state/version in APIs;
 - Token introspection;
-- Denylist/revocation cho token hoặc session cần thu hồi;
-- Không nhúng quyền chi tiết vào token nếu cần cập nhật tức thời;
-- Dùng claims làm gợi ý, nhưng truy vấn policy hiện tại cho action nhạy cảm.
+- Denylists/revocation for tokens or sessions requiring revocation;
+- Omitting granular permissions from tokens when immediate updates are required;
+- Using claims as hints while querying current policy for sensitive actions.
 
-### 11.2. Session version
+### 11.2. Session versions
 
-Có thể lưu authorization_version hoặc role_version trên principal/tenant. Khi role change, tăng version; request kiểm tra version của session/token so với version hiện tại. Nếu lệch, yêu cầu refresh/re-auth hoặc từ chối và tạo lại context.
+Store `authorization_version` or `role_version` on the principal/tenant. On role change, increment the version; requests compare session/token version against current version. On mismatch, require refresh/re-auth or reject and rebuild context.
 
-Cơ chế này chỉ hiệu quả nếu các API thực sự kiểm tra version và cache invalidation có SLA phù hợp. JWT tự chứa không tự biết role đã thay đổi.
+This only works if APIs actually verify the version and cache invalidation meets the required SLA. Self-contained JWTs do not automatically know a role changed.
 
-### 11.3. Refresh token
+### 11.3. Refresh tokens
 
-Refresh token có thể tiếp tục cấp access token mới. Khi thu hồi quyền hoặc account bị deprovision, cần revoke refresh token family/session theo policy. Nếu authorization server vẫn phát token với claim cũ, role change chưa có hiệu lực đầy đủ.
+Refresh tokens can keep minting new access tokens. When revoking rights or deprovisioning an account, revoke the refresh token family/session per policy. If the authorization server keeps issuing tokens with stale claims, the role change is not fully enforced.
 
-### 11.4. Session hiện tại
+### 11.4. Existing sessions
 
-Với giảm quyền hoặc compromise, có thể thu hồi session liên quan hoặc yêu cầu session refresh. Với thay đổi nhỏ, có thể cập nhật authorization context ở request tiếp theo. Quyết định phụ thuộc mức rủi ro và consistency requirement.
+For privilege reduction or compromise, revoke relevant sessions or force session refresh. For minor changes, authorization context can update on the next request. The choice depends on risk level and consistency requirements.
 
-## 12. Thu hồi quyền kịp thời trong hệ thống phân tán
+## 12. Timely revocation in distributed systems
 
-Một role có thể được cache ở nhiều API instance, service hoặc region. Khi thu hồi, các nơi này cần nhận trạng thái mới.
+Roles may be cached across many API instances, services, or regions. Upon revocation, all of them must receive the updated state.
 
-### 12.1. Các cơ chế
+### 12.1. Mechanisms
 
-- Đọc assignment từ database/authorization service chung;
-- Publish domain event có outbox/retry;
-- Invalidate cache theo principal/tenant/role version;
-- Dùng token introspection hoặc policy decision point;
-- Đặt TTL cache ngắn theo yêu cầu thu hồi;
-- Reconcile định kỳ để phát hiện event bị mất.
+- Reading assignments from a shared database/authorization service;
+- Publishing domain events with outbox/retry;
+- Invalidating caches by principal/tenant/role version;
+- Using token introspection or a policy decision point;
+- Setting short cache TTLs aligned with revocation needs;
+- Periodic reconciliation to catch missed events.
 
-### 12.2. Định nghĩa SLA thu hồi
+### 12.2. Defining revocation SLAs
 
-Không tuyên bố quyền bị thu hồi tức thời nếu cache có thể giữ dữ liệu cũ vài phút. Hãy xác định:
+Never claim permissions are revoked instantaneously if caches can hold stale data for minutes. Define:
 
-- Thời gian tối đa role change lan tới API;
-- Hành động nào cần check online;
-- Cache nào được phép stale;
-- Điều gì xảy ra khi event bus hoặc authorization service lỗi;
-- Cách chứng minh SLA bằng metric và test.
+- Maximum time for a role change to reach APIs;
+- Which actions require online checks;
+- Which caches may tolerate staleness;
+- What happens if the event bus or authorization service fails;
+- How the SLA is proven with metrics and tests.
 
-### 12.3. Fail closed cho hành động nhạy cảm
+### 12.3. Fail closed for sensitive actions
 
-Nếu không thể xác minh quyền hiện tại cho hành động có tác động lớn, policy có thể từ chối hoặc yêu cầu retry thay vì dùng cache stale vô thời hạn. Hành động ít rủi ro có thể dùng degraded mode nếu tổ chức chấp nhận.
+If current permissions cannot be verified for a high-impact action, policy can deny or require retry instead of trusting indefinitely stale caches. Low-risk actions may use degraded mode if accepted by the organization.
 
-## 13. Role change khi chuyển bộ phận hoặc tenant
+## 13. Role changes during department or tenant transfers
 
-Chuyển vị trí công việc thường đòi hỏi cả cấp quyền mới lẫn thu hồi quyền cũ. Chỉ thêm role mới mà quên xóa role cũ là nguyên nhân phổ biến của privilege accumulation.
+Changing positions typically requires both granting new permissions and revoking old ones. Adding new roles while forgetting to remove old ones is a common cause of privilege accumulation.
 
-### 13.1. Chuyển bộ phận
+### 13.1. Department transfer
 
-1. Nguồn HR ghi nhận department/employment change.
-2. Policy xác định role cũ cần thu hồi và role mới có thể cấp.
-3. Manager/owner phê duyệt nếu cần.
-4. Membership và assignment được cập nhật theo effective date.
-5. Session/token/cache được cập nhật hoặc thu hồi.
-6. Tài nguyên, dữ liệu và công việc đang sở hữu được chuyển giao.
-7. Audit và notification được ghi nhận.
+1. HR source records the department/employment change.
+2. Policy identifies old roles to revoke and new roles eligible for grant.
+3. Manager/owner approves if required.
+4. Memberships and assignments update on the effective date.
+5. Sessions/tokens/caches are updated or revoked.
+6. Owned resources, data, and tasks are handed over.
+7. Audits and notifications are recorded.
 
-### 13.2. Chuyển tenant
+### 13.2. Tenant transfer
 
-Một user chuyển từ trường A sang trường B không có nghĩa membership A tự động chuyển thành membership B. Hai tenant có policy và nguồn authoritative riêng. Cần:
+A user transferring from School A to School B does not mean School A membership automatically becomes School B membership. The two tenants have distinct policies and authoritative sources. Require:
 
-- Thu hồi assignment A theo ngày hiệu lực;
-- Xác minh eligibility tại B;
-- Cấp membership/role B theo approval;
-- Kiểm tra dữ liệu và resource ownership;
-- Không cho session A tiếp tục truy cập tài nguyên A sau khi quyền đã bị thu hồi.
+- Revoking assignment A as of the effective date;
+- Verifying eligibility at B;
+- Granting membership/role B upon approval;
+- Reviewing data and resource ownership;
+- Blocking session A from continuing to access tenant A resources once permissions are revoked.
 
-### 13.3. Nghỉ việc hoặc kết thúc hợp đồng
+### 13.3. Resignation or contract end
 
-Deprovisioning cần xử lý account, membership, role, session, refresh token, API key, certificate và linked identity. Nếu chỉ đặt user inactive nhưng token hoặc service credential còn hiệu lực, quyền vẫn có thể tồn tại.
+Deprovisioning must address accounts, memberships, roles, sessions, refresh tokens, API keys, certificates, and linked identities. Simply marking a user inactive while tokens or service credentials remain valid leaves permissions intact.
 
-## 14. Role conflict và toxic combination
+## 14. Role conflicts and toxic combinations
 
-Một số tổ hợp quyền có thể tạo xung đột, dù từng role riêng lẻ đều hợp lệ.
+Certain permission combinations create conflicts, even when each role alone is valid.
 
-Ví dụ:
+Examples:
 
-- Người tạo nhà cung cấp đồng thời tự phê duyệt thanh toán;
-- Người quản lý điểm đồng thời sửa audit log;
-- Người tạo tài khoản admin đồng thời tự phê duyệt role admin;
-- Người triển khai thay đổi production đồng thời tự duyệt thay đổi đó;
-- Người có quyền xuất dữ liệu đồng thời quản lý chính sách giám sát.
+- Someone creating a vendor who can also approve payments;
+- Someone managing grades who can also edit audit logs;
+- Someone creating admin accounts who can also approve admin roles;
+- Someone deploying production changes who can also approve those deployments;
+- Someone authorized to export data who also manages monitoring policies.
 
 ### 14.1. Conflict matrix
 
-Tổ chức có thể định nghĩa các role/action không được đồng thời gán cho cùng principal trong cùng scope. Khi yêu cầu role mới, policy kiểm tra assignment hiện tại và các quyền kế thừa.
+Organizations can define roles/actions that must never be assigned simultaneously to the same principal within the same scope. When a new role is requested, policy checks current assignments and inherited permissions.
 
 ### 14.2. Mitigation
 
-Nếu nghiệp vụ cần ngoại lệ:
+If business operations require an exception:
 
-- Yêu cầu phê duyệt độc lập;
-- Giới hạn thời gian;
-- Bắt buộc step-up;
-- Tăng audit/monitoring;
-- Áp dụng dual control tại điểm commit;
-- Review định kỳ và tự hết hạn.
+- Require independent approval;
+- Impose a time limit;
+- Mandate step-up authentication;
+- Increase auditing/monitoring;
+- Enforce dual control at commit time;
+- Conduct periodic reviews and automatic expiration.
 
-Không chỉ kiểm tra role name. Hai role khác tên có thể chứa cùng permission và tạo conflict ở mức hành động.
+Do not check role names alone. Two differently named roles may contain overlapping permissions creating an action-level conflict.
 
-## 15. Role hierarchy và quyền kế thừa
+## 15. Role hierarchy and inherited permissions
 
-Role hierarchy có thể làm role cấp cao kế thừa quyền của role cấp thấp. Điều này tiện lợi nhưng có thể khiến quyền tăng ngoài dự kiến.
+Role hierarchies allow higher roles to inherit permissions from lower roles. This is convenient but can cause unintended privilege expansion.
 
 ~~~mermaid
 flowchart BT
@@ -415,34 +415,34 @@ flowchart BT
     C --> T["Tenant administrator"]
 ~~~
 
-Sơ đồ minh họa một mô hình kế thừa đơn giản; không phải thiết kế bắt buộc. Nếu role hierarchy tồn tại, cần:
+This diagram illustrates a simple inheritance model, not a mandatory design. If a role hierarchy exists, ensure:
 
-- Xác định rõ quyền được kế thừa;
-- Tránh chu kỳ hoặc quan hệ không rõ;
-- Kiểm tra effective permissions, không chỉ role trực tiếp;
-- Phân tích conflict ở cả quyền kế thừa;
-- Audit khi role cha hoặc role con thay đổi;
-- Test giảm quyền và thu hồi sau khi hierarchy thay đổi.
+- Inherited permissions are explicitly defined;
+- Cycles or ambiguous relationships are prevented;
+- Effective permissions—not just direct roles—are checked;
+- Conflicts are analyzed across inherited permissions too;
+- Parent or child role changes are audited;
+- Privilege reduction and revocation are tested after hierarchy updates.
 
-Không giả định role tên “admin” luôn kế thừa mọi quyền; policy phải được định nghĩa tường minh.
+Never assume a role named "admin" inherits every permission automatically; policy must define it explicitly.
 
-## 16. Role change và SSO/federation
+## 16. Role changes and SSO/federation
 
-Với SSO, role có thể được ánh xạ từ group/claim do IdP phát hành hoặc được quản lý cục bộ tại RP.
+In SSO, roles may be mapped from groups/claims issued by an IdP or managed locally at the RP.
 
-### 16.1. Claim không phải nguồn quyền vô điều kiện
+### 16.1. Claims are not unconditional authorization
 
-RP cần xác minh issuer, audience, chữ ký, thời hạn và subject của token/assertion trước khi dùng claim. Sau đó, group/role phải được ánh xạ theo tenant và allowlist. Không tin group claim do client tự gửi.
+The RP must verify issuer, audience, signature, expiration, and subject of the token/assertion before reading claims. Groups/roles must then be mapped by tenant and allowlist. Never trust group claims sent directly by the client.
 
-### 16.2. Claim cũ trong session
+### 16.2. Stale claims in sessions
 
-Một ID/access token được phát hành trước role change có thể chứa group claim cũ. RP phải xác định khi nào cần kiểm tra lại membership/role tại nguồn authoritative. Đối với action nhạy cảm, không chỉ dựa vào token dài hạn.
+An ID or access token issued before a role change may hold stale group claims. The RP must determine when to re-check membership/role at the authoritative source. For sensitive actions, do not rely solely on long-lived tokens.
 
 ### 16.3. SCIM deprovisioning
 
-Nếu IdP gửi SCIM update để xóa user khỏi group, RP cần cập nhật assignment và thu hồi session/token theo SLA. Sự kiện đến trễ hoặc bị mất cần được phát hiện qua reconciliation.
+If the IdP sends a SCIM update removing a user from a group, the RP must update assignments and revoke sessions/tokens per SLA. Delayed or dropped events must be caught via reconciliation.
 
-## 17. Quy trình role change an toàn
+## 17. Secure role change workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -452,37 +452,37 @@ sequenceDiagram
     participant R as Role service
     participant E as Event bus
     participant API as Application APIs
-    U->>P: Yêu cầu role + scope + thời hạn
-    P->>P: Kiểm tra eligibility, conflict và least privilege
-    P-->>A: Yêu cầu phê duyệt nếu cần
+    U->>P: Request role + scope + duration
+    P->>P: Check eligibility, conflicts, and least privilege
+    P-->>A: Request approval if needed
     A-->>P: Approve / reject
-    P->>R: Quyết định đã được xác thực
-    R->>R: Cập nhật assignment nguyên tử + version
-    R->>E: Phát role-changed event qua outbox
+    P->>R: Validated decision
+    R->>R: Update assignment atomically + version
+    R->>E: Publish role-changed event via outbox
     E->>API: Invalidate cache / refresh authorization state
-    API->>API: Áp dụng role hiện tại ở request tiếp theo
-    R-->>U: Kết quả và thời điểm hiệu lực
+    API->>API: Enforce current role on next request
+    R-->>U: Result and effective time
 ~~~
 
-### 17.1. Kiểm tra trước khi thay đổi
+### 17.1. Pre-change checks
 
-- Requester có được yêu cầu role này không?
-- Approver có thẩm quyền trong scope không?
-- Principal có active và đủ điều kiện không?
-- Role có xung đột với assignment hiện tại không?
-- Phạm vi và thời hạn có hợp lệ không?
-- Có cần step-up hoặc dual approval không?
-- Có nguồn authoritative nào đang quản lý assignment này không?
+- Is the requester allowed to request this role?
+- Does the approver hold authority in this scope?
+- Is the principal active and eligible?
+- Does the role conflict with current assignments?
+- Are scope and duration valid?
+- Is step-up or dual approval required?
+- Is an authoritative source managing this assignment?
 
-### 17.2. Cập nhật nguyên tử
+### 17.2. Atomic updates
 
-Thay đổi assignment, version và audit reference cần nhất quán. Nếu hệ thống vừa xóa role cũ vừa thêm role mới trong một quy trình chuyển bộ phận, cần transaction hoặc state transition để tránh khoảng thời gian có quyền sai.
+Updates to assignment, version, and audit reference must be consistent. If a transfer removes an old role and adds a new one, use a transaction or state transition to prevent intermediate windows with wrong permissions.
 
 ### 17.3. Event delivery
 
-Nếu database commit thành công nhưng event publish thất bại, cache có thể giữ role cũ. Dùng transactional outbox hoặc cơ chế retry bền vững. Consumer cần idempotent và xử lý event đến sai thứ tự bằng version.
+If the database commits but event publishing fails, caches can retain the old role. Use a transactional outbox or durable retry mechanism. Consumers must be idempotent and handle out-of-order events using versions.
 
-## 18. Pseudocode kiểm tra và áp dụng role change
+## 18. Pseudocode to validate and apply a role change
 
 ~~~text
 request_role_change(request):
@@ -516,108 +516,108 @@ request_role_change(request):
     return effective_date_and_assignment_status()
 ~~~
 
-Đây là pseudocode mô tả trách nhiệm. Triển khai cần xử lý optimistic/pessimistic locking, unique constraints, idempotency, approval expiry, event retry và rollback. Không thực hiện side effect ngoài hệ thống trước khi transaction được commit thành công.
+This pseudocode illustrates responsibilities. Implementations must handle optimistic/pessimistic locking, unique constraints, idempotency, approval expiration, event retries, and rollbacks. Never execute external side effects before the transaction commits successfully.
 
-## 19. Kiểm thử role change
+## 19. Testing role changes
 
-Test trong môi trường staging với principal, tenant, role và resource giả lập.
+Test in staging with simulated principals, tenants, roles, and resources.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Valid grant | Approver có quyền cấp role trong tenant | Assignment được tạo đúng scope |
-| Unauthorized approver | Người duyệt không có thẩm quyền | Từ chối |
-| Self approval | Requester tự duyệt role nhạy cảm | Từ chối theo separation-of-duties |
-| Least privilege | User chỉ cần permission trên một resource | Không cấp role rộng hơn |
-| Tenant isolation | Role tenant A dùng truy cập tenant B | Authorization DENY |
-| Role conflict | Gán toxic combination | Từ chối hoặc yêu cầu mitigation |
-| Temporary role | Role có expires_at hợp lệ | Tự hết hạn và thu hồi |
-| Expired request | Approval hết hạn trước khi áp dụng | Không tạo assignment |
-| Concurrent grant | Hai request cùng thay role/version | Không tạo assignment trùng hoặc vượt policy |
-| Concurrent revoke | Revoke xảy ra khi request API đang chạy | Kiểm tra quyền tại điểm commit |
-| JWT stale claim | Access token chứa role cũ | API chặn theo version/introspection/policy |
-| Refresh token | Refresh sau khi role bị thu hồi | Token mới không mang quyền cũ |
-| Cache invalidation | Event role change đến API instances | Cache cập nhật trong SLA |
-| Event loss | Publish lỗi sau DB commit | Outbox/retry đảm bảo event được phát |
-| Out-of-order event | Event version cũ đến sau event mới | Consumer bỏ qua version cũ |
-| SCIM update | IdP xóa group membership | Assignment được cập nhật theo mapping |
-| User deprovision | Nhân viên rời tổ chức | Session/token/key/membership được xử lý |
-| Hierarchy change | Role cha bị đổi permission | Effective permissions được tính lại |
-| Session context | User bị hạ quyền khi session còn active | Request tiếp theo không giữ quyền cũ quá SLA |
-| Audit | Role tăng/giảm/revoke | Có actor, approver, reason, scope, thời điểm |
-| Logging | Bật debug | Không ghi token, password hoặc secret |
+| Valid grant | Authorized approver grants role in tenant | Assignment created with exact scope |
+| Unauthorized approver | Approver lacks authority | Reject |
+| Self approval | Requester self-approves sensitive role | Reject per separation of duties |
+| Least privilege | User only needs permission on one resource | Do not grant broader role |
+| Tenant isolation | Tenant A role used to access Tenant B | Authorization `DENY` |
+| Role conflict | Assigning a toxic combination | Reject or require mitigation |
+| Temporary role | Role with valid `expires_at` | Automatically expires and revokes |
+| Expired request | Approval expires before application | No assignment created |
+| Concurrent grant | Two requests update role/version together | No duplicate or policy-violating assignment |
+| Concurrent revoke | Revocation happens while an API request is in flight | Check permissions at commit point |
+| JWT stale claim | Access token contains old role | API blocks via version/introspection/policy |
+| Refresh token | Refresh after role revocation | New token does not carry old permissions |
+| Cache invalidation | Role change event reaches API instances | Caches update within SLA |
+| Event loss | Publish fails after DB commit | Outbox/retry guarantees event delivery |
+| Out-of-order event | Old version event arrives after newer event | Consumer ignores stale version |
+| SCIM update | IdP removes group membership | Assignment updates per mapping |
+| User deprovision | Employee leaves organization | Sessions/tokens/keys/memberships handled |
+| Hierarchy change | Parent role permissions change | Effective permissions recomputed |
+| Session context | User downgraded while session active | Next requests drop old privileges within SLA |
+| Audit | Role elevated/reduced/revoked | Records actor, approver, reason, scope, timestamp |
+| Logging | Debug enabled | Never logs tokens, passwords, or secrets |
 
-### 19.1. Bất biến bảo mật
+### 19.1. Security invariants
 
-- User không thể tự cấp role hoặc tự phê duyệt role nhạy cảm;
-- Mọi assignment có scope và nguồn cấp rõ;
-- Quyền hiệu lực không vượt policy hiện tại;
-- Role change được phản ánh tới API/session/token trong SLA;
-- Giảm quyền không bị giữ lại vô thời hạn trong cache hoặc token;
-- Role tạm thời có thời hạn và cơ chế thu hồi;
-- Deprovisioning xử lý cả credential và session liên quan;
-- Audit đủ để truy vết requester, approver, actor và thay đổi.
+- Users cannot self-assign or self-approve sensitive roles;
+- Every assignment has explicit scope and granting source;
+- Effective permissions never exceed current policy;
+- Role changes propagate to APIs/sessions/tokens within SLA;
+- Privilege reductions are not retained indefinitely in caches or tokens;
+- Temporary roles have expirations and revocation mechanisms;
+- Deprovisioning addresses related credentials and sessions;
+- Audits suffice to trace requester, approver, actor, and change.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu role do client gửi | User tự nâng quyền | Server-side assignment và policy |
-| Role không có tenant scope | Quyền rò sang tổ chức khác | Scope rõ và kiểm tra mỗi request |
-| Chỉ thêm role mới, không xóa role cũ | Privilege accumulation | Chuyển role có revoke và review |
-| Không có approval độc lập | Self-approval/insider abuse | Separation of duties và dual control |
-| Role admin thường trực | Tăng blast radius khi account bị chiếm | JIT, expiry và least privilege |
-| JWT giữ role cũ | Quyền đã thu hồi vẫn được dùng | TTL/version/introspection/revocation |
-| Cache không invalidation | API tiếp tục dùng quyền cũ | Event/outbox, TTL và SLA |
-| Group claim được tin trực tiếp | IdP claim sai scope cấp quyền quá mức | Issuer/tenant mapping allowlist |
-| Không xử lý role conflict | Một người kiểm soát cả tạo và duyệt | Conflict matrix và mitigation |
-| Chuyển tenant không thu hồi tenant cũ | Truy cập dữ liệu sau khi rời tổ chức | Deprovision membership và session |
-| Event không idempotent | Duplicate hoặc đảo trạng thái | Version và idempotent consumer |
-| Role hierarchy không được tính | Quyền kế thừa ngoài dự kiến | Effective permission analysis |
+| Storing client-sent roles | Users self-elevate privileges | Server-side assignment and policy |
+| Roles without tenant scope | Permissions leak across organizations | Explicit scope and per-request checks |
+| Adding new roles without removing old ones | Privilege accumulation | Transfers with revocation and reviews |
+| No independent approval | Self-approval / insider abuse | Separation of duties and dual control |
+| Standing admin roles | Larger blast radius upon compromise | JIT, expiry, and least privilege |
+| JWT retains old roles | Revoked permissions stay usable | TTL/version/introspection/revocation |
+| No cache invalidation | APIs keep using stale permissions | Events/outbox, TTL, and SLA |
+| Trusting group claims directly | Mis-scoped IdP claims over-privilege users | Issuer/tenant mapping allowlist |
+| Ignoring role conflicts | One user controls both create and approve | Conflict matrix and mitigation |
+| Tenant transfer keeps old tenant access | Access to data after leaving org | Deprovision membership and sessions |
+| Non-idempotent events | Duplicates or reversed state | Versioning and idempotent consumers |
+| Ignoring role hierarchy | Unexpected inherited permissions | Effective permission analysis |
 
-## 21. Checklist production
+## 21. Production checklist
 
-1. **Role model:** Role, permission, group, attribute và membership có định nghĩa riêng?
-2. **Scope:** Assignment gắn với global/tenant/project/resource rõ ràng?
-3. **Source of authority:** Ai hoặc hệ thống nào có quyền cấp từng role?
-4. **Eligibility:** Điều kiện gán role được kiểm tra server-side?
-5. **Least privilege:** Chỉ cấp permission và scope cần thiết?
-6. **Approval:** Requester/approver/operator được phân tách theo rủi ro?
-7. **Conflict:** Có conflict matrix và kiểm tra quyền kế thừa?
-8. **JIT:** Quyền đặc quyền có thời hạn, purpose và step-up?
-9. **Lifecycle:** Effective date, expiry, suspension, revocation và transfer có semantics rõ?
-10. **Tenant:** Role của tenant này không thể được dùng ở tenant khác?
-11. **Session/token:** Role change ảnh hưởng session, access token, refresh token và API theo SLA?
-12. **Consistency:** Cache invalidation, event outbox, retry và reconciliation hoạt động?
-13. **Federation:** Group/role claims được xác minh và mapping theo issuer/tenant?
-14. **Deprovision:** Khi rời tổ chức, membership, credential, session và key được thu hồi?
-15. **Audit:** Có requester, approver, reason, scope, old/new assignment, version và timestamp?
-16. **Notification:** Người liên quan nhận thông báo phù hợp mà không lộ bí mật?
-17. **Testing:** Đã test self-approval, privilege escalation, stale token, race, event loss và cross-tenant?
+1. **Role model:** Are role, permission, group, attribute, and membership separately defined?
+2. **Scope:** Are assignments explicitly bound to global/tenant/project/resource?
+3. **Source of authority:** Which person or system is authorized to grant each role?
+4. **Eligibility:** Are role assignment preconditions checked server-side?
+5. **Least privilege:** Are only necessary permissions and scopes granted?
+6. **Approval:** Are requester, approver, and operator separated by risk?
+7. **Conflict:** Is there a conflict matrix checking inherited permissions too?
+8. **JIT:** Do privileged rights have expiration, purpose, and step-up?
+9. **Lifecycle:** Do effective date, expiry, suspension, revocation, and transfer have clear semantics?
+10. **Tenant:** Can a role from one tenant be used in another tenant?
+11. **Session/token:** Do role changes affect sessions, access tokens, refresh tokens, and APIs within SLA?
+12. **Consistency:** Do cache invalidation, event outbox, retries, and reconciliation work?
+13. **Federation:** Are group/role claims verified and mapped per issuer/tenant?
+14. **Deprovision:** Upon leaving the org, are memberships, credentials, sessions, and keys revoked?
+15. **Audit:** Are requester, approver, reason, scope, old/new assignment, version, and timestamp recorded?
+16. **Notification:** Do affected parties receive appropriate alerts without leaking secrets?
+17. **Testing:** Have self-approval, privilege escalation, stale tokens, races, event loss, and cross-tenant access been tested?
 
-## 22. Bài tập tình huống
+## 22. Case study exercise
 
-Một giảng viên được chuyển từ trường A sang trường B. Hệ thống chỉ thêm role instructor ở trường B nhưng giữ assignment cũ ở trường A. Access token JWT chứa danh sách role và còn hạn 12 giờ. API chỉ kiểm tra chữ ký và exp. Người dùng có thể gửi role trong request body để cập nhật hồ sơ. Manager có thể tự yêu cầu và tự duyệt quyền tenant admin.
+An instructor transfers from School A to School B. The system only adds the `instructor` role at School B while keeping the old assignment at School A. JWT access tokens list roles and have a 12-hour lifetime. APIs verify only signature and `exp`. Users can submit `role` in the request body to update their profile. Managers can request and self-approve tenant admin privileges.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất **tám rủi ro** trong chuyển tenant, privilege accumulation, token staleness và approval.
-2. Thiết kế quy trình chuyển role/tenant với effective date, revoke và approval.
-3. Đề xuất cách làm cho role change có hiệu lực tới API trước khi JWT cũ hết hạn.
-4. Xác định cách kiểm tra role claim và membership từ IdP/SCIM.
-5. Thiết kế separation of duties cho tenant admin và phương án JIT privilege.
-6. Viết test cho cross-tenant access, stale JWT, concurrent role change và event delivery failure.
+1. Identify at least **eight risks** across tenant transfer, privilege accumulation, token staleness, and approvals.
+2. Design a role/tenant transfer workflow with effective date, revocation, and approval.
+3. Propose how to make role changes take effect at APIs before old JWTs expire.
+4. Define how to validate role claims and memberships from IdP/SCIM.
+5. Design separation of duties for tenant admin and a JIT privilege plan.
+6. Write tests for cross-tenant access, stale JWTs, concurrent role changes, and event delivery failures.
 
-**Gợi ý đối chiếu:** assignment phải có tenant scope; chuyển tenant cần revoke role cũ; API cần authorization version/introspection hoặc kiểm tra policy hiện tại; không tin role từ body; approver độc lập; role admin có JIT/expiry và audit.
+**Reference guidance:** assignments must carry tenant scope; tenant transfer must revoke old roles; APIs need authorization versions, introspection, or live policy checks; never trust roles from body; independent approver; admin roles use JIT/expiry and audits.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-- **Role change** là thay đổi quyền theo vòng đời tài khoản; cần scope, nguồn cấp, thời hạn và audit rõ ràng.
-- Role, permission, group, membership và attribute là các khái niệm khác nhau; authentication không tự cấp role.
-- Least privilege, separation of duties và approval giúp ngăn cấp quyền quá mức hoặc tự phê duyệt.
-- Role tạm thời nên dùng JIT privilege, step-up, expiry và thu hồi tự động.
-- Role change phải đồng bộ với session, access token, refresh token, cache và API; JWT cũ có thể giữ quyền đã bị thu hồi.
-- Chuyển bộ phận/tenant cần cả cấp quyền mới và thu hồi quyền cũ; không để privilege accumulation.
-- SSO/SCIM claims phải được xác minh và ánh xạ theo issuer/tenant; deprovisioning cần xử lý session và credential.
-- Mọi thay đổi quyền cần audit, thông báo phù hợp, kiểm thử race condition và SLA thu hồi.
+- **Role change** is an account-lifecycle permission transition requiring explicit scope, granting source, duration, and audit.
+- Role, permission, group, membership, and attribute are distinct concepts; authentication never grants roles by itself.
+- Least privilege, separation of duties, and approvals prevent over-provisioning and self-approval.
+- Temporary roles should use JIT privilege, step-up, expiration, and automatic revocation.
+- Role changes must synchronize with sessions, access tokens, refresh tokens, caches, and APIs; old JWTs can retain revoked permissions.
+- Department/tenant transfers require both granting new permissions and revoking old ones; avoid privilege accumulation.
+- SSO/SCIM claims must be verified and mapped per issuer/tenant; deprovisioning must handle sessions and credentials.
+- Every permission change requires auditing, appropriate notifications, race-condition testing, and revocation SLAs.
 
-Role change an toàn khi tổ chức có thể trả lời rõ **ai được yêu cầu, ai được phê duyệt, quyền nào được cấp trong phạm vi nào, có hiệu lực bao lâu và hệ thống thu hồi quyền cũ nhanh đến đâu**. Việc quản lý assignment nhất quán giúp danh tính luôn phản ánh trách nhiệm hiện tại thay vì tích lũy quyền từ những vai trò đã qua.
+A role change is secure when the organization can clearly answer **who may request, who may approve, which permissions are granted in which scope, how long they remain valid, and how quickly the system revokes old permissions**. Managing assignments consistently keeps identities aligned with current responsibilities rather than accumulating privileges from past roles.

@@ -1,38 +1,38 @@
-# Giới hạn port exposed trong image: từ Dockerfile đến ranh giới mạng container
+# Limiting Exposed Ports in Images: From Dockerfile to Container Network Boundaries
 
-Một image ứng dụng chỉ cần nhận HTTPS thông qua reverse proxy, nhưng Dockerfile lại khai báo nhiều cổng như 8080, 9090 và 5005. Khi nhóm vận hành chạy image bằng tùy chọn tự động publish hoặc đưa vào môi trường container có cấu hình mạng quá rộng, các dịch vụ quản trị, metrics hoặc debug có thể bị truy cập từ nơi không mong muốn. Ngược lại, có ứng dụng **không hề khai báo EXPOSE** nhưng vẫn lắng nghe và được publish ra Internet nhờ cấu hình runtime. Hai tình huống này chỉ ra sự thật quan trọng: **giới hạn cổng ở image là một phần của quản trị bề mặt tấn công, không phải cơ chế firewall**.
+An application image only needs to accept HTTPS through a reverse proxy, yet its Dockerfile declares multiple ports such as 8080, 9090, and 5005. When operations runs the image with automatic port publishing or deploys it into an overly permissive container network, administrative, metrics, or debug services can become accessible from unintended sources. Conversely, an application may **declare no `EXPOSE` at all** while still listening and getting published to the Internet via runtime configuration. Both situations highlight a core truth: **limiting exposed ports in an image is part of attack-surface governance, not a firewall mechanism**.
 
-Chủ đề **“Giới hạn port exposed trong image”** yêu cầu hiểu rõ vai trò của **metadata EXPOSE trong Docker/OCI image**, sự khác biệt giữa port **được khai báo**, port **đang lắng nghe**, port **được ánh xạ ra host** và port **có thể truy cập từ mạng thực tế**. Quy trình phòng thủ tốt không dừng ở việc xóa một dòng Dockerfile: cần thiết kế image tối giản, cấu hình runtime có chủ đích, network policy theo trust boundary, hạn chế cổng debug/quản trị và kiểm chứng sau triển khai.
+The topic **"Limiting Exposed Ports in Images"** requires understanding the role of **`EXPOSE` metadata in Docker/OCI images**, and the distinction between ports that are **declared**, **listening**, **mapped to the host**, and **actually reachable over the network**. Sound defense does not stop at deleting one Dockerfile line: it requires minimal image design, deliberate runtime configuration, trust-boundary network policies, eliminating debug/management listeners, and post-deployment verification.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, nội dung thuộc chương **Bảo mật mạng container**, gắn với phân đoạn mạng, firewall, TLS/mTLS, VPN, IDS/IPS, giám sát lưu lượng và kiến trúc cloud. Các lệnh dùng tên image, container và hostname giả định; chỉ thực hành trên **máy/lab hoặc hệ thống được phê duyệt**. Không quét port của tài sản bên ngoài phạm vi hoặc đưa container thí nghiệm lên mạng public chỉ để kiểm tra.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic belongs to the **Container Network Security** chapter, connecting to network segmentation, firewalls, TLS/mTLS, VPNs, IDS/IPS, traffic monitoring, and cloud architecture. Commands use hypothetical image, container, and hostname values; practice only on **authorized lab machines or systems**. Never port-scan external assets or expose experimental containers on public networks just to test.
 
-> **Thông điệp trọng tâm:** Dockerfile **EXPOSE không tự mở/publish cổng**. Bỏ EXPOSE **không chặn tiến trình lắng nghe** và cũng không ngăn người vận hành dùng **-p** để publish cổng. Bảo vệ thật sự đến từ **ứng dụng bind đúng interface, runtime publish có kiểm soát, phân đoạn mạng, firewall/network policy, xác thực và kiểm thử kết nối**.
+> **Core takeaway:** Dockerfile **`EXPOSE` does not open or publish ports**. Removing `EXPOSE` **does not stop a process from listening** and does not stop operators from publishing ports with **`-p`**. Real protection comes from **binding the right interfaces in the app, controlled runtime publishing, network segmentation, firewalls/network policies, authentication, and connectivity testing**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **image metadata, process listening socket, container port, host published port và network reachability**.
-2. Giải thích đúng **Dockerfile EXPOSE**, **docker run -p/-P**, **Docker Compose expose/ports** và tác động của từng lựa chọn.
-3. Nhận ra khi nào cổng quản trị, metrics, debug hoặc database **không nên xuất hiện trong hợp đồng network** của image chạy production.
-4. Phân tích khác biệt giữa **127.0.0.1, 0.0.0.0, ::, Pod IP, host IP** và điểm kết thúc TLS.
-5. Hiểu tác động của **bridge, user-defined networks, host networking, rootless mode, port forwarding và host firewall**.
-6. Phân biệt metadata **containerPort** với quyền truy cập thật trong Kubernetes; xác định vai trò của **Service, Ingress/Gateway, hostPort, hostNetwork, NetworkPolicy và cloud firewall**.
-7. Xây **port inventory**, ma trận **ALLOW/DENY**, kiểm tra drift và kiểm soát image/runtime bằng CI/CD hoặc policy-as-code.
-8. Kiểm tra an toàn với **docker image inspect, docker ps, docker port, docker inspect, Compose config và kubectl** trong phạm vi được phép.
-9. Điều tra port bất ngờ, thiếu port mapping, lỗi bind, hoặc service nội bộ lộ ra ngoài mà **không nhầm metadata EXPOSE với tính reachable**.
+1. Distinguish **image metadata, process listening sockets, container ports, host published ports, and network reachability**.
+2. Explain **Dockerfile `EXPOSE`**, **`docker run -p/-P`**, **Docker Compose `expose`/`ports`**, and the impact of each choice.
+3. Identify when administrative, metrics, debug, or database ports **should not appear in the network contract** of a production image.
+4. Analyze differences across **`127.0.0.1`, `0.0.0.0`, `::`, Pod IP, host IP**, and TLS termination points.
+5. Understand the effects of **bridges, user-defined networks, host networking, rootless mode, port forwarding, and host firewalls**.
+6. Distinguish Kubernetes **`containerPort`** metadata from actual access rights; identify the roles of **Services, Ingress/Gateway, `hostPort`, `hostNetwork`, NetworkPolicy, and cloud firewalls**.
+7. Build a **port inventory**, **ALLOW/DENY** matrix, drift checks, and CI/CD or policy-as-code image/runtime controls.
+8. Safely inspect with **`docker image inspect`, `docker ps`, `docker port`, `docker inspect`, Compose `config`, and `kubectl`** within authorized scope.
+9. Investigate unexpected ports, missing port mappings, bind failures, or exposed internal services **without confusing `EXPOSE` metadata with reachability**.
 
-## 2. Năm khái niệm không được đánh đồng
+## 2. Five Concepts That Must Never Be Equated
 
-Một cổng có thể được **khai báo**, **mở bởi tiến trình**, **được publish**, **có route tới** và **thực sự được sử dụng thành công** — đó là năm trạng thái khác nhau.
+A port can be **declared**, **opened by a process**, **published**, **routable**, and **actually usable by a caller**—those are five distinct states.
 
-| Khái niệm | Ai quyết định? | Có chứng minh truy cập được từ Internet không? |
+| Concept | Who Controls It? | Does It Prove Internet Accessibility? |
 |---|---|---|
-| **Declared/EXPOSE** | Dockerfile hoặc image config | **Không**: chỉ là metadata hợp đồng/gợi ý |
-| **Listening** | Process và socket bind trong network namespace | **Không**: còn phụ thuộc interface và policy |
-| **Published** | Runtime/orchestrator cấu hình port forwarding/binding | **Chưa đủ**: phụ thuộc host IP, route/firewall |
-| **Reachable** | Network path + ACL/SG/firewall + listener | Có thể tới được transport, chưa có quyền |
-| **Authorized** | TLS/mTLS, token, IAM và application policy | Phải xác minh riêng theo người dùng/workload |
+| **Declared / `EXPOSE`** | Dockerfile or image config | **No**: contract/documentation metadata only |
+| **Listening** | Process and socket bind in the network namespace | **No**: still depends on interface and policies |
+| **Published** | Runtime/orchestrator configuring port forwarding/binding | **Not alone**: depends on host IP, routing/firewall |
+| **Reachable** | Network path + ACL/SG/firewall + listener | Transport may connect, still unauthenticated |
+| **Authorized** | TLS/mTLS, tokens, IAM, and application policies | Must be verified per user/workload |
 
 ~~~text
       Dockerfile image metadata
@@ -43,7 +43,7 @@ Một cổng có thể được **khai báo**, **mở bởi tiến trình**, **�
        listen 0.0.0.0:8080
                  |
                  v
-       Host port mapping (nếu có)
+       Host port mapping (if any)
        127.0.0.1:18080 -> 8080
                  |
                  v
@@ -54,25 +54,25 @@ Một cổng có thể được **khai báo**, **mở bởi tiến trình**, **�
        authentication / authorization
 ~~~
 
-Sơ đồ biểu diễn **những điều kiện độc lập**, không phải chuỗi bắt buộc. Ứng dụng có thể **listen mà không EXPOSE**, và runtime có thể **publish dù image không khai báo EXPOSE**. Ngược lại, image có EXPOSE nhưng không có process listen, khi đó không có dịch vụ thực sự ở cổng ấy.
+The diagram shows **independent conditions**, not a mandatory sequence. An app can **listen without `EXPOSE`**, and the runtime can **publish even when the image omits `EXPOSE`**. Conversely, an image may declare `EXPOSE` with no process listening, leaving no service on that port.
 
-### Ví dụ nhanh
+### Quick Example
 
 ~~~text
 Image metadata:  EXPOSE 8080/tcp
-Process:         chỉ listen 127.0.0.1:8080 bên trong container
+Process:         listens only on 127.0.0.1:8080 inside container
 Docker publish:  -p 18080:8080
-Host firewall:   allow TCP/18080 từ mạng test
+Host firewall:   allows TCP/18080 from test network
 
-Kết quả khả dĩ: host port được publish, nhưng forwarded connection
-không tới được ứng dụng nếu application chỉ bind loopback của container.
+Likely outcome: host port is published, yet forwarded connections
+fail to reach the app if it binds only container loopback.
 ~~~
 
-Điểm quan trọng là **127.0.0.1 của container không phải 127.0.0.1 của host** trong mô hình bridge thông thường.
+The key detail is that **a container's `127.0.0.1` is not the host's `127.0.0.1`** in standard bridge mode.
 
-## 3. Dockerfile EXPOSE thực chất làm gì?
+## 3. What Does Dockerfile `EXPOSE` Actually Do?
 
-Một Dockerfile có thể ghi:
+A Dockerfile might state:
 
 ~~~dockerfile
 FROM example-runtime:stable
@@ -82,9 +82,9 @@ EXPOSE 8080/tcp
 CMD ["./server"]
 ~~~
 
-**EXPOSE 8080/tcp** khai báo image dự kiến có dịch vụ sử dụng cổng TCP/8080. Nó **không tự làm process khởi động**, không bắt process bind TCP/8080, không thay đổi firewall host, không tự thiết lập host port mapping và không xác nhận ứng dụng an toàn.
+**`EXPOSE 8080/tcp`** declares that the image is expected to serve on TCP/8080. It **does not start a process**, force a process to bind TCP/8080, alter host firewalls, publish host ports automatically, or certify the application as secure.
 
-### Cú pháp thông dụng
+### Common Syntax
 
 ~~~dockerfile
 EXPOSE 8080
@@ -93,156 +93,156 @@ EXPOSE 8125/udp
 EXPOSE 8080/tcp 8125/udp
 ~~~
 
-Nếu không ghi protocol, cú pháp Dockerfile EXPOSE thông thường mặc định **TCP**. **TCP và UDP trên cùng số port là hai đối tượng khác nhau**; khai báo TCP/53 không tự đồng nghĩa có khai báo UDP/53.
+When the protocol is omitted, standard Dockerfile `EXPOSE` defaults to **TCP**. **TCP and UDP on the same port number are distinct**; declaring TCP/53 does not declare UDP/53.
 
-### EXPOSE không phải quy tắc DENY
+### `EXPOSE` Is Not a DENY Rule
 
-| Image metadata | Runtime có thể làm gì? |
+| Image Metadata | What the Runtime Can Still Do |
 |---|---|
-| EXPOSE 8080 | Chạy mà không publish cổng nào |
-| EXPOSE 8080 | Publish bằng **-p 127.0.0.1:18080:8080** |
-| Không có EXPOSE | Vẫn có thể publish **-p 18080:8080** |
-| EXPOSE 8080, 9090 | Có thể chỉ publish 8080 nếu runtime được cấu hình như vậy |
-| EXPOSE 8080 | Process có thể không lắng nghe; publish không tự tạo server |
-| EXPOSE 8080 | Container trong một mạng được phép có thể truy cập cổng đang listen dù không có host publish |
+| `EXPOSE 8080` | Run without publishing any port |
+| `EXPOSE 8080` | Publish with **`-p 127.0.0.1:18080:8080`** |
+| No `EXPOSE` | Still publish **`-p 18080:8080`** |
+| `EXPOSE 8080, 9090` | Publish only 8080 if runtime is configured that way |
+| `EXPOSE 8080` | Process may not listen at all; publishing creates no server |
+| `EXPOSE 8080` | Containers on a permitted network can still hit the listening port without host publishing |
 
-**Xóa EXPOSE 9090 khỏi Dockerfile không tự đóng metrics endpoint nếu process vẫn listen trên 0.0.0.0:9090 và peer có route tới container.** Phải kiểm soát listener/namespace/network policy thực tế.
+**Deleting `EXPOSE 9090` from a Dockerfile does not close a metrics endpoint if the process still listens on `0.0.0.0:9090` and peers can route to the container.** Control the actual listener, namespace, and network policy.
 
-## 4. Vì sao vẫn nên giới hạn metadata EXPOSE?
+## 4. Why Still Limit `EXPOSE` Metadata?
 
-Dù EXPOSE không phải firewall, khai báo đúng vẫn có giá trị bảo mật và vận hành:
+Even though `EXPOSE` is not a firewall, accurate declarations remain valuable for security and operations:
 
-1. **Documentation contract:** mô tả những cổng image dự kiến phục vụ.
-2. **Tránh tự động publish ngoài ý định:** với một số cách chạy, ví dụ **docker run -P**, runtime dựa vào EXPOSE để chọn cổng sẽ publish.
-3. **Giảm nhầm lẫn khi triển khai:** người vận hành không giả định debug/management port là public API.
-4. **Kiểm tra image provenance:** CI có thể phát hiện thay đổi EXPOSE bất thường trong một image mới.
-5. **Giảm bề mặt cấu hình:** hạn chế những cổng không cần thiết được truyền vào template Compose/Kubernetes/Helm.
-6. **Owner review:** phát hiện base image hoặc dependency kéo theo metadata dịch vụ không phù hợp.
+1. **Documentation contract:** clearly communicates which ports an image is designed to serve.
+2. **Preventing accidental auto-publishing:** certain invocations such as **`docker run -P`** rely on `EXPOSE` to choose which ports to publish.
+3. **Reducing deployment confusion:** operators do not mistake debug/management ports for public APIs.
+4. **Image provenance checks:** CI can flag unexpected `EXPOSE` additions in newly built images.
+5. **Shrinking config surface:** keeps unnecessary ports out of Compose/Kubernetes/Helm templates.
+6. **Owner review:** catches base images or dependencies bringing unwanted service metadata.
 
-Nhưng cần đánh giá **security outcome** đúng:
+Still, evaluate the **security outcome** accurately:
 
 ~~~text
-Đã xóa EXPOSE 9090?
+Removed EXPOSE 9090?
           |
-          +-- Có -> Metadata ít hơn
+          +-- Yes -> Less metadata
           |
-          +-- Process còn listen 9090?
+          +-- Process still listens on 9090?
           |        |
-          |        +-- Có -> Surface vẫn tồn tại
+          |        +-- Yes -> Surface still exists
           |
-          +-- Host/pod/peer còn reach 9090?
+          +-- Host/pod/peer can still reach 9090?
                    |
-                   +-- Có -> Cần policy/runtime/app fix
+                   +-- Yes -> Policy/runtime/app fix required
 ~~~
 
-**Hành động có giá trị lớn nhất** là xóa dịch vụ listener không cần thiết, hạn chế interface, không publish và chặn đường tiếp cận ngoài quyền; EXPOSE chỉ là phần khai báo.
+**The highest-value action** is removing unnecessary listening services, narrowing interfaces, omitting host publishing, blocking unauthorized network paths; `EXPOSE` is just the declaration layer.
 
-## 5. Threat model: port nào gây rủi ro?
+## 5. Threat Model: Which Ports Introduce Risk?
 
-Không phải mọi port đều nguy hiểm như nhau; rủi ro phụ thuộc **dịch vụ lắng nghe, vị trí mạng, thông tin được phục vụ, authentication, quyền của process và khả năng khai thác lỗi**.
+Not every port carries equal risk; risk depends on **the listening service, network position, data served, authentication, process privileges, and exploitability**.
 
-| Loại endpoint | Ví dụ | Mối nguy điển hình |
+| Endpoint Type | Examples | Typical Threats |
 |---|---|---|
-| **Public application** | HTTP/gRPC trên 8080, 8443 | Lỗi xác thực/ủy quyền, WAF bypass, DDoS |
-| **Admin UI/API** | Management HTTP trên 9000/9090 | Thao tác cấu hình hoặc dữ liệu nhạy cảm |
-| **Debug agent** | Remote debugger 5005 | Kiểm soát tiến trình hoặc thông tin runtime nếu không bảo vệ |
-| **Metrics** | Prometheus-style metrics trên 9090 | Lộ topology, internal labels, workload status |
-| **Health endpoint** | /health trên cùng app port hoặc port riêng | Lộ chi tiết dependency, abuse nếu kiểm tra nặng |
-| **Database/broker** | PostgreSQL 5432, Redis 6379 hoặc service riêng | Truy cập dữ liệu, lạm dụng khi auth/network policy yếu |
-| **Service discovery/control plane** | Nhiều port TCP/UDP tùy hệ thống | Lộ metadata, thao tác điều khiển |
-| **Sidecar/service mesh** | Listener inbound/outbound, admin port | Bypass policy hoặc lộ xDS/admin interface tùy cấu hình |
+| **Public application** | HTTP/gRPC on 8080, 8443 | AuthN/AuthZ bugs, WAF bypass, DDoS |
+| **Admin UI/API** | Management HTTP on 9000/9090 | Unauthorized config changes or sensitive data access |
+| **Debug agent** | Remote debugger 5005 | Process takeover or runtime inspection if unprotected |
+| **Metrics** | Prometheus-style metrics on 9090 | Exposing topology, internal labels, workload state |
+| **Health endpoint** | `/health` on app port or separate port | Dependency detail leakage or heavy-probe abuse |
+| **Database/broker** | PostgreSQL 5432, Redis 6379, or custom service | Data access or abuse when auth/network policy is weak |
+| **Service discovery/control plane** | Various TCP/UDP ports by system | Metadata exposure, control manipulation |
+| **Sidecar/service mesh** | Inbound/outbound listeners, admin ports | Policy bypass or xDS/admin exposure if misconfigured |
 
-Port number là **quy ước**, không phải bằng chứng chức năng. Một service HTTP có thể dùng cổng 5432, và PostgreSQL có thể cấu hình cổng khác. Muốn đánh giá cần xem **process thực, socket bind và luồng mạng có phép**, không suy từ số port.
+Port numbers are **conventions**, not proof of function. An HTTP server can run on 5432, and PostgreSQL can bind any configured port. Assessment requires inspecting **real processes, socket binds, and permitted network flows**, not guessing by port number.
 
-### Câu hỏi thiết kế
+### Design Questions
 
-- Endpoint có cần nhận kết nối từ **Internet, host, cùng pod, cùng cluster, VPN, private service, monitoring** hay không?
-- Ai chịu trách nhiệm **authenticate/authorize**?
-- Có cần một listener riêng, hay có thể dùng **sidecar/Unix domain socket/reverse proxy** trong trust boundary?
-- Nếu chỉ phục vụ metrics nội bộ, có nên **bind loopback** và dùng trusted collector thay vì expose ra toàn subnet?
-- Khi chạy nhiều replica, có **port mapping tự động, NodePort, hostPort hoặc hostNetwork** làm khác phạm vi truy cập?
+- Should this endpoint accept connections from **the Internet, host, same Pod, cluster, VPN, private services, or monitoring**?
+- Who handles **authentication and authorization**?
+- Is a separate listener needed, or can a **sidecar/Unix domain socket/reverse proxy** inside the trust boundary handle it?
+- If metrics are strictly internal, should they **bind loopback** and use a trusted collector rather than opening to the subnet?
+- When scaling replicas, do **auto port-mapping, `NodePort`, `hostPort`, or `hostNetwork`** alter access scope?
 
-## 6. Lập port inventory trước khi sửa image
+## 6. Build a Port Inventory Before Editing Images
 
-Đừng bắt đầu từ câu “nên chỉ EXPOSE 8080”. Trước tiên xây danh mục mọi listener và người sử dụng chúng.
+Do not start from "just `EXPOSE 8080`." First inventory every listener and its consumers.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Image name + immutable digest | Xác định chính xác phiên bản image |
-| Dockerfile/build context owner | Nhóm chịu trách nhiệm thay đổi image |
-| Image **ExposedPorts** | Metadata đang có, gồm protocol |
-| Runtime command/process | Tiến trình nào thật sự khởi động |
-| Listen IP:port/protocol | Socket 127.0.0.1, 0.0.0.0, :: hoặc IP cụ thể |
-| Publish host IP:port → container port | Bề mặt truy cập từ ngoài container |
-| Network namespace/mode | bridge, host, overlay, Kubernetes Pod network |
-| Service/Ingress/LB mapping | Đường truy cập qua orchestrator |
-| Caller/service owner | Ứng dụng/tenant/system nào cần truy cập |
-| Authentication/TLS policy | Biện pháp bảo vệ cao hơn port |
-| Intended exposure | public, private, same-host, same-pod hoặc none |
-| Evidence timestamp | Thời điểm kiểm tra và nguồn dữ liệu |
+| Image name + immutable digest | Pinpoints exact image version |
+| Dockerfile/build context owner | Team accountable for image changes |
+| Image **`ExposedPorts`** | Declared metadata including protocol |
+| Runtime command/process | What actually starts up |
+| Listen IP:port/protocol | `127.0.0.1`, `0.0.0.0`, `::`, or specific IP socket |
+| Publish host IP:port → container port | External-to-container host surface |
+| Network namespace/mode | `bridge`, `host`, `overlay`, Kubernetes Pod network |
+| Service/Ingress/LB mapping | Orchestrator access paths |
+| Caller/service owner | Which apps/tenants/systems need access |
+| Authentication/TLS policy | Higher-layer protection beyond the port |
+| Intended exposure | `public`, `private`, `same-host`, `same-pod`, or `none` |
+| Evidence timestamp | Verification time and data source |
 
-### Ví dụ inventory tổng hợp
+### Consolidated Inventory Example
 
-| Port/proto | Component | Image EXPOSE | Process listen | Publish/Service | Mong muốn |
+| Port/Proto | Component | Image `EXPOSE` | Process Listen | Publish/Service | Intended Scope |
 |---|---|---|---|---|---|
-| TCP/8080 | Web API | Có | 0.0.0.0:8080 | Private ingress → API | Private từ gateway |
-| TCP/9090 | Metrics | Không cần | 127.0.0.1:9090 | Không publish | Chỉ collector được phép |
-| TCP/5005 | Debug | Không | Không trong production | Không publish | DENY production |
-| TCP/5432 | Database | Không thuộc API image | Không | DB service riêng | Chỉ app tới DB |
-| UDP/8125 | Telemetry | Chỉ nếu thiết kế thực sự yêu cầu | Tùy agent | Private network | Chỉ collector/agent |
+| TCP/8080 | Web API | Yes | `0.0.0.0:8080` | Private ingress → API | Private via gateway |
+| TCP/9090 | Metrics | Unneeded | `127.0.0.1:9090` | Unpublished | Approved collector only |
+| TCP/5005 | Debug | No | None in production | Unpublished | DENY in production |
+| TCP/5432 | Database | Not in API image | None | Dedicated DB service | App → DB only |
+| UDP/8125 | Telemetry | Only if required by design | Per agent | Private network | Collector/agent only |
 
-Những số port và giao thức trong bảng là **ví dụ**, không phải danh sách cổng của một image thực. Hãy ghi rõ khi một port do **sidecar** hoặc process khác sở hữu; không quy tất cả listener trong Pod cho ứng dụng chính.
+Port numbers and protocols in the table are **examples**, not a real image's port list. Record clearly when a port belongs to a **sidecar** or separate process; never attribute every listener in a Pod to the main app.
 
-## 7. Thiết kế Dockerfile tối giản và đúng mục đích
+## 7. Designing Minimal, Purpose-Built Dockerfiles
 
-### Image production chỉ có một API listener
+### Production Image with One API Listener
 
 ~~~dockerfile
-# Ví dụ minh họa; trong hệ thống thật dùng base image được phê duyệt,
-# pin theo digest và quét lỗ hổng theo quy trình.
+# Illustrative example; in real systems use an approved base image,
+# pin by digest, and scan vulnerabilities per pipeline policy.
 FROM example-runtime:stable
 
 WORKDIR /app
 COPY app/ /app/
 
-# Metadata: đây là cổng ứng dụng được thiết kế phục vụ.
+# Metadata: this is the port the application is designed to serve.
 EXPOSE 8080/tcp
 
 USER 10001
 CMD ["./server"]
 ~~~
 
-**EXPOSE là hợp đồng khai báo**; còn ứng dụng phải bind đúng interface để client dự kiến có thể kết nối. Chạy với **USER không phải root** giảm một số rủi ro khi process bị khai thác, nhưng không thay network policy, application authorization hoặc quản lý Linux capabilities.
+**`EXPOSE` is a declarative contract**; the app must still bind the right interface so intended clients can connect. Running with a **non-root `USER`** reduces certain post-exploitation risks, but does not replace network policies, app authorization, or Linux capability management.
 
-### Production không nên vô tình bật debug listener
+### Never Accidentally Leave Debug Listeners Enabled in Production
 
 ~~~dockerfile
-# Không nên đưa vào image production nếu debug không được sử dụng:
+# Do NOT include in production images if debug is unused:
 EXPOSE 5005/tcp
 ~~~
 
-Quan trọng hơn việc bỏ dòng trên:
+More important than removing that line:
 
-- Không khởi chạy runtime với **remote debugging enabled** trong production trừ trường hợp đặc biệt được phê duyệt và cô lập.
-- Không dùng **0.0.0.0** cho debug agent nếu không cần remote debugging.
-- Không publish port debug qua Docker/Kubernetes/Service/Ingress/hostPort.
-- Đánh giá remote debugging như một **khả năng điều khiển process**, không chỉ là cổng TCP.
-- Dùng môi trường staging hoặc quy trình debug có kiểm soát thay vì bật vĩnh viễn trên production.
+- Never launch runtimes with **remote debugging enabled** in production unless under an isolated, approved exception.
+- Never bind a debug agent to **`0.0.0.0`** unless remote debugging is explicitly needed.
+- Never publish debug ports via Docker, Kubernetes Services, Ingress, or `hostPort`.
+- Treat remote debugging as **full process-control capability**, not merely a TCP port.
+- Use staging or controlled debug procedures instead of keeping debugging permanently on in production.
 
-**Không xóa EXPOSE rồi cho rằng debug đã bị chặn** nếu tham số JVM/runtime vẫn bật listener.
+**Never remove `EXPOSE` and assume debugging is blocked** if JVM/runtime flags still launch the listener.
 
-## 8. Base image và multi-stage build: metadata có thể được kế thừa
+## 8. Base Images and Multi-Stage Builds: Inherited Metadata
 
-Khi dùng **FROM base-image**, image cuối có thể kế thừa cấu hình image từ base, bao gồm **ExposedPorts**, tùy stage cuối và cách build. Vì vậy **Dockerfile cuối không viết EXPOSE** chưa chắc image cuối không có metadata EXPOSE.
+When using **`FROM base-image`**, the final image can inherit image configuration from the base—including **`ExposedPorts`**—depending on the final stage and build setup. Thus, **omitting `EXPOSE` in the final Dockerfile** does not guarantee the built image has empty `ExposedPorts` metadata.
 
 ~~~dockerfile
-# Stage build minh họa
+# Illustrative build stage
 FROM example-builder:stable AS build
 WORKDIR /src
 COPY src/ /src/
 RUN ./build.sh
 
-# Stage runtime là image độc lập hơn và được review riêng.
+# Runtime stage is a minimal independent image reviewed separately.
 FROM example-minimal-runtime:stable
 WORKDIR /app
 COPY --from=build /src/out/server /app/server
@@ -251,29 +251,29 @@ EXPOSE 8080/tcp
 CMD ["/app/server"]
 ~~~
 
-Ví dụ giả định các base image và lệnh build tồn tại trong lab của tổ chức; đây **không phải Dockerfile hoàn chỉnh có thể build ngay**.
+This example assumes those base images and build scripts exist in your organization's lab; it is **not a directly buildable complete Dockerfile**.
 
-### Điều cần kiểm tra
+### What to Check
 
-1. **Final stage FROM** dựa vào image nào và nó đã khai báo port gì?
-2. Image cuối có metadata **ExposedPorts** thực tế thế nào sau build?
-3. Có runtime process hoặc entrypoint bổ sung từ base image không?
-4. Có port khác được mở bằng runtime flags/env hoặc sidecar không?
-5. Nếu muốn loại bỏ metadata thừa kế, có cần **chọn lại runtime base/build strategy** thay vì chỉ bỏ EXPOSE trong Dockerfile?
+1. What base image does the **final stage `FROM`** use, and what ports did it already declare?
+2. What **`ExposedPorts`** metadata does the final image carry after building?
+3. Does the base image introduce extra runtime processes or entrypoints?
+4. Do runtime flags, env vars, or sidecars open additional ports?
+5. To strip inherited metadata, do you need to **switch the runtime base/build strategy** rather than just deleting `EXPOSE` in your Dockerfile?
 
-Không giả định một lệnh **EXPOSE mới ghi đè/xóa tất cả EXPOSE đã có** trong base image. Chỉ kiểm tra image artifact sau build mới cho kết quả chính xác.
+Never assume a new **`EXPOSE` instruction overwrites or erases prior `EXPOSE` entries** from a base image. Only inspecting the built image artifact gives accurate metadata.
 
-## 9. Docker run -p, -P: publish không giống EXPOSE
+## 9. `docker run -p`, `-P`: Publishing Differs from `EXPOSE`
 
-### Không publish
+### No Publishing
 
 ~~~bash
 docker run --name api-lab --rm demo-api:lab
 ~~~
 
-Nếu image có **EXPOSE 8080**, chạy lệnh này **không tự publish TCP/8080 ra host** bằng cơ chế Docker port mapping. Tuy nhiên, những container khác trên mạng Docker thích hợp **có thể truy cập listener** tùy network isolation/firewall; và network mode không phải bridge mặc định có thể khác.
+Even if the image declares **`EXPOSE 8080`**, running this **does not automatically publish TCP/8080 to the host** via Docker port mapping. However, other containers on the same Docker network **can reach the listener** depending on isolation/firewalls, and non-bridge network modes behave differently.
 
-### Publish có chỉ định host interface
+### Publishing on a Specific Host Interface
 
 ~~~bash
 docker run --name api-lab --rm \
@@ -281,9 +281,9 @@ docker run --name api-lab --rm \
   demo-api:lab
 ~~~
 
-Lệnh này minh họa ánh xạ **host loopback TCP/18080 → container TCP/8080** trên Docker Engine trong cấu hình hỗ trợ. Nó giảm phạm vi host binding so với publish tới tất cả host interfaces, nhưng phải kiểm tra **phiên bản Engine, network driver, host firewall và bề mặt truy cập thực**; không xem loopback binding là giải pháp bảo mật toàn bộ nếu có proxy/tunnel hoặc cấu hình nền tảng khác.
+This illustrates mapping **host loopback TCP/18080 → container TCP/8080** on supported Docker Engine setups. It narrows host binding compared to publishing on all interfaces, yet you must check **Engine version, network driver, host firewall, and actual reachability**; do not treat loopback binding as complete security if proxies, tunnels, or special platform configs exist.
 
-### Publish rộng
+### Broad Publishing
 
 ~~~bash
 docker run --name api-lab --rm \
@@ -291,76 +291,76 @@ docker run --name api-lab --rm \
   demo-api:lab
 ~~~
 
-Khi không nêu host IP, Docker bridge port publishing thường dùng **all host addresses theo cấu hình Docker network mặc định**, điều này có thể khiến service reachable từ các mạng ngoài host nếu route/firewall cho phép. Với dual-stack, cần xác minh IPv4 và IPv6. Đừng mặc định “cổng trên máy mình” nghĩa là chỉ localhost.
+When host IP is omitted, Docker bridge port publishing typically binds **all default host addresses per Docker network configuration**, making the service reachable from networks outside the host if routes and firewalls allow. On dual-stack hosts, verify both IPv4 and IPv6. Never assume "a port on my machine" means `localhost` only.
 
-### Publish toàn bộ port được khai báo bằng -P
+### Publishing All Declared Ports with `-P`
 
 ~~~bash
 docker run --name api-lab --rm -P demo-api:lab
 ~~~
 
-**-P / --publish-all** yêu cầu Docker publish những port được image khai báo EXPOSE (hoặc cấu hình exposed tương ứng) tới host ports được cấp tự động theo khả năng runtime. Nếu image chứa một metadata EXPOSE thừa như cổng debug, lựa chọn -P có thể làm cổng đó **được publish ngoài ý định**. Đây là một lý do nên **giảm EXPOSE metadata** và tránh sử dụng -P không kiểm soát trong production.
+**`-P` / `--publish-all`** instructs Docker to publish every port declared in `EXPOSE` (or exposed config) to dynamically assigned host ports per runtime mechanics. If an image carries leftover `EXPOSE` metadata such as a debug port, `-P` can **publish that port unintentionally**. That is a key reason to **minimize `EXPOSE` metadata** and avoid uncontrolled `-P` in production.
 
-| Cơ chế | Dựa vào EXPOSE? | Có thể mở host port? |
+| Mechanism | Depends on `EXPOSE`? | Can Open a Host Port? |
 |---|---|---|
-| **EXPOSE 8080** trong Dockerfile | Là bản thân metadata | Không tự mở |
-| **docker run** không -p/-P | Không publish theo EXPOSE | Không bằng port mapping Docker |
-| **docker run -p 18080:8080** | **Không yêu cầu** EXPOSE tồn tại | Có |
-| **docker run -P** | Dựa vào exposed ports trong image/container config | Có, tự chọn host port |
-| **host network mode** | Không cần port mapping theo kiểu bridge | Process dùng network namespace của host; phải bảo vệ riêng |
+| **`EXPOSE 8080`** in Dockerfile | Is the metadata itself | Does not open automatically |
+| **`docker run`** without `-p`/`-P` | Does not publish via `EXPOSE` | No Docker port mapping |
+| **`docker run -p 18080:8080`** | **Does not require** `EXPOSE` | Yes |
+| **`docker run -P`** | Relies on image/container exposed ports | Yes, picks host ports automatically |
+| **Host network mode** | No bridge-style port mapping | Process uses host netns directly; protect separately |
 
-**-p có thể publish một cổng không hề có trong EXPOSE**, nhưng nếu không có process lắng nghe phù hợp thì kết nối vẫn không cung cấp dịch vụ.
+**`-p` can publish a port absent from `EXPOSE`**, though if no process listens inside the container, connections will not be served.
 
-## 10. Bind address của ứng dụng khác host published address
+## 10. App Bind Address vs Host Published Address
 
-Đây là hai quyết định ở **hai network namespace khác nhau** khi dùng bridge:
+In bridge mode, these are two decisions in **two separate network namespaces**:
 
 ~~~text
 Within container:
-  app listen 127.0.0.1:8080  -> chỉ loopback của container
-  app listen 0.0.0.0:8080    -> mọi IPv4 interface của container
+  app listens 127.0.0.1:8080  -> container loopback only
+  app listens 0.0.0.0:8080    -> all container IPv4 interfaces
 
 On host:
-  -p 127.0.0.1:18080:8080  -> chỉ định host bind localhost
-  -p 18080:8080            -> thường host bind rộng nếu không thay default
+  -p 127.0.0.1:18080:8080     -> requests host localhost bind
+  -p 18080:8080               -> typically broad host bind unless default changed
 ~~~
 
-### Tình huống thường gặp
+### Common Combinations
 
-| Container listen | Host publish | Kết quả/kết luận |
+| Container Listen | Host Publish | Result / Conclusion |
 |---|---|---|
-| 0.0.0.0:8080 | 127.0.0.1:18080:8080 | Có thể kết nối từ host loopback theo policy |
-| 0.0.0.0:8080 | 0.0.0.0:18080:8080 | Có thể reachable từ mạng ngoài host; cần firewall/auth |
-| 127.0.0.1:8080 | 0.0.0.0:18080:8080 | Mapping tồn tại nhưng bridge traffic thường không tới listener chỉ ở container loopback |
-| 0.0.0.0:8080 | Không publish | Có thể reachable từ peer trong mạng container phù hợp |
-| Không listen 8080 | Publish 18080:8080 | Publish không tự tạo ứng dụng |
+| `0.0.0.0:8080` | `127.0.0.1:18080:8080` | Reachable from host loopback per policy |
+| `0.0.0.0:8080` | `0.0.0.0:18080:8080` | Potentially reachable from external networks; firewall/auth needed |
+| `127.0.0.1:8080` | `0.0.0.0:18080:8080` | Mapping exists, yet bridge traffic usually fails to reach container-loopback-only listener |
+| `0.0.0.0:8080` | Not published | Reachable by peers on permitted container networks |
+| Not listening on 8080 | Publish `18080:8080` | Publishing does not create a running server |
 
-**Binding 0.0.0.0 trong container không đồng nghĩa Internet exposure.** Nó cho phép nhận kết nối ở các interface IPv4 container; Internet reachability còn tùy runtime publish, mạng, route và firewall. Ngược lại, bind localhost có thể làm backend **không kết nối được** nếu nó ở container hoặc Pod khác.
+**Binding `0.0.0.0` inside a container does not equal Internet exposure.** It accepts connections on the container's IPv4 interfaces; Internet reachability still depends on runtime publishing, networks, routing, and firewalls. Conversely, binding `localhost` can break legitimate access from another reverse-proxy container or Pod.
 
-### IPv6 bind
+### IPv6 Binding
 
-**::** là IPv6 unspecified address. Tùy OS, socket option và runtime, bind IPv6 có thể chỉ nhận IPv6 hoặc có hành vi dual-stack. **0.0.0.0 và :: không hoán đổi tuyệt đối**. Khi bật IPv6 cho host/container, phải kiểm tra **effective listeners, published addresses và firewall IPv6** thay vì chỉ nhìn IPv4.
+**`::`** is the IPv6 unspecified address. Depending on OS, socket options, and runtime, binding IPv6 may accept IPv6 only or behave dual-stack. **`0.0.0.0` and `::` are not strictly interchangeable.** When IPv6 is enabled on host or container, inspect **effective listeners, published addresses, and IPv6 firewalls** rather than checking IPv4 alone.
 
-## 11. Kiểm kê image và runtime bằng Docker CLI chỉ đọc
+## 11. Auditing Images and Runtimes with Read-Only Docker CLI
 
-Trong lab hoặc máy thuộc quyền quản trị, có thể quan sát metadata và port publishing mà không chỉnh cấu hình container.
+In an authorized lab or administered machine, inspect metadata and port publishing without modifying container state.
 
-### 11.1. Xem image EXPOSE metadata
+### 11.1. Inspect Image `EXPOSE` Metadata
 
 ~~~bash
 docker image inspect demo-api:lab \
   --format '{{json .Config.ExposedPorts}}'
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~json
 {"8080/tcp":{}}
 ~~~
 
-Đây là metadata image. Kết quả rỗng/null **không chứng minh image không chứa ứng dụng lắng nghe port**, cũng không chứng minh runtime đã chặn mọi kết nối.
+This is image metadata. An empty or null value **proves neither that the image lacks listening services** nor that the runtime blocks connections.
 
-### 11.2. Xem container được publish thế nào
+### 11.2. Inspect How a Container Is Published
 
 ~~~bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -368,36 +368,36 @@ docker port api-lab
 docker inspect api-lab --format '{{json .NetworkSettings.Ports}}'
 ~~~
 
-Tùy runtime/state, các lệnh có thể hiển thị mapping như:
+Depending on runtime/state, output may look like:
 
 ~~~text
 8080/tcp -> 127.0.0.1:18080
 ~~~
 
-**Docker ps/port/inspect cho biết cấu hình/mapping đang quan sát**, không thay cho kiểm chứng mạng từ nguồn cụ thể. Một mapping có thể tồn tại dù process không listen hoặc host firewall/network policy chặn kết nối.
+**`docker ps`/`port`/`inspect` show configured/observed mappings**, not live network reachability from a given source. A mapping can exist even when no process listens or when host firewalls/network policies drop packets.
 
-### 11.3. Xem listener thật trong container nếu được phép
+### 11.3. Inspect Live Listeners Inside the Container When Authorized
 
 ~~~bash
-# Cần container tồn tại, quyền exec và có utility ss.
+# Requires running container, exec permission, and the ss utility.
 docker exec api-lab sh -c 'ss -lntup'
 ~~~
 
-Lệnh này chỉ nhằm quan sát sockets; **không phải mọi image tối giản đều có shell hoặc ss**. Khi thiếu công cụ, có thể dùng host/container telemetry, runtime introspection hoặc debug container được tổ chức cho phép; **không cài thêm tool vào production image chỉ để rà cổng**.
+This only reads sockets; **not every minimal image includes a shell or `ss`**. When absent, use host/container telemetry, runtime introspection, or an organization-approved debugging workflow; **never install tools into production images just to check ports**.
 
-### Trình tự kết luận
+### Sequence for Drawing Conclusions
 
-1. **Image inspect** → declared EXPOSE metadata.
-2. **Runtime inspect** → host/container published mapping và network mode.
-3. **Process/socket observation** → lắng nghe thực sự.
-4. **Network policy/firewall/route** → reachable từ đâu.
-5. **Authorized test** → service có chấp nhận kết nối và xử lý đúng quyền không.
+1. **Image inspect** → declared `EXPOSE` metadata.
+2. **Runtime inspect** → host/container published mappings and network mode.
+3. **Process/socket observation** → actual listening sockets.
+4. **Network policy/firewall/routing** → where traffic can reach from.
+5. **Authorized test** → whether the service accepts connections and enforces permissions.
 
-Một **Docker ps PORTS** hiển thị **8080/tcp** mà **không có mũi tên host mapping** không tự chứng minh dịch vụ đó public.
+A **`docker ps` `PORTS` column showing `8080/tcp` without a host mapping arrow** does not prove the service is public.
 
-## 12. Docker Compose: expose khác ports
+## 12. Docker Compose: `expose` vs `ports`
 
-Trong Docker Compose, hai cấu hình rất dễ nhầm:
+In Docker Compose, two keys are frequently confused:
 
 ~~~yaml
 services:
@@ -417,9 +417,9 @@ networks:
   app_net: {}
 ~~~
 
-**expose** khai báo các cổng mà service dự định tiếp nhận từ các service khác trong network phù hợp; **không publish port ra host**. Tuy nhiên, **cùng một user-defined Docker network**, các container có thể kết nối tới những port đang lắng nghe phù hợp **kể cả khi chúng không có tên trong expose**, theo network isolation/firewall hiện hành. Vì vậy **expose cũng không phải allowlist bảo mật** giữa các container.
+**`expose`** documents ports a service intends to accept from other services on compatible networks; **it does not publish ports to the host**. However, **on the same user-defined Docker network**, containers can connect to any active listening port **even if omitted from `expose`**, governed by current network isolation/firewalls. Thus **`expose` is not an inter-container security allowlist**.
 
-### Compose ports: cấu hình host publishing
+### Compose `ports`: Host Publishing Configuration
 
 ~~~yaml
 services:
@@ -434,32 +434,32 @@ networks:
   app_net: {}
 ~~~
 
-**ports** có thể yêu cầu Docker publish host TCP/18080 từ localhost tới container TCP/8080. Cách biểu diễn, phạm vi host bind và kết quả phụ thuộc runtime/network driver; phải xem cấu hình đã được resolve và kiểm tra từ nguồn mạng dự kiến.
+**`ports`** instructs Docker to publish host TCP/18080 on localhost to container TCP/8080. Syntax, host bind scope, and outcomes vary by runtime/network driver; inspect the resolved config and test from intended sources.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Compose/Runtime | Đặc điểm | Có làm service public không? |
+| Compose / Runtime | Characteristic | Makes Service Public? |
 |---|---|---|
-| **image EXPOSE** | Khai báo metadata | Không tự |
-| **Compose expose** | Khai báo service ports, không publish host | Không tự; peer có route vẫn có thể tới listener |
-| **Compose ports** | Yêu cầu publish host–container | Có thể, tùy host IP/route/firewall |
-| **expose + network isolation** | Có thể mô tả ý định và giới hạn network peer | Phải kiểm chứng bằng network topology và policy |
-| **Compose internal network** | Hỗ trợ cấu hình mạng cô lập ngoài theo semantics Engine | Không tự thay auth hoặc host policy |
+| **Image `EXPOSE`** | Declares metadata | Not by itself |
+| **Compose `expose`** | Declares service ports without host publishing | Not by itself; routed peers can still reach listeners |
+| **Compose `ports`** | Requests host–container publishing | Potentially, depending on host IP/routing/firewall |
+| **`expose` + network isolation** | Documents intent and narrows network peers | Must be verified via network topology and policy |
+| **Compose `internal` network** | Restricts external network connectivity per Engine semantics | Does not replace auth or host policy |
 
-### Kiểm tra cấu hình Compose trước deploy
+### Validate Compose Config Before Deploying
 
 ~~~bash
 docker compose config
 docker compose ps
 ~~~
 
-**docker compose config** hiển thị cấu hình Compose được hợp nhất/diễn giải theo khả năng CLI và có thể chứa các giá trị cấu hình nhạy cảm nếu Compose sử dụng chúng. Hãy **kiểm tra/redact trước khi chia sẻ kết quả**. **docker compose ps** cho thấy service và published ports tại thời điểm kiểm tra, không thay thế phép thử mạng.
+**`docker compose config`** prints the merged/resolved Compose file per CLI capabilities and may include sensitive configuration values if present. **Inspect and redact before sharing.** **`docker compose ps`** shows current services and published ports at inspection time, rather than replacing network tests.
 
-Nếu chỉ muốn phục vụ API từ một reverse proxy cùng mạng, thường không cần publish app port ra host; **proxy/gateway là điểm ingress được cấp quyền**. Nhưng phải bảo đảm các container/workload không tin cậy không được gắn chung network và có đường tới API không được xác thực.
+If an API only needs to serve a reverse proxy on the same network, avoid publishing the app port to the host; **the proxy/gateway is the authorized ingress point**. Still, ensure untrusted containers/workloads are never attached to that network with unauthenticated API access.
 
-## 13. Docker bridge, network segmentation và đường truy cập nội bộ
+## 13. Docker Bridges, Network Segmentation, and Internal Access Paths
 
-Trong Docker bridge networking, container có địa chỉ mạng và có thể giao tiếp với peer theo cấu hình mạng, routes và firewall. **Không host-publish** thường loại bỏ một đường truy cập qua host port mapping, nhưng không phải **cách ly container khỏi mọi peer**.
+In Docker bridge networking, containers receive network addresses and communicate with peers per network config, routes, and firewalls. **Not host-publishing** removes one host-port access vector, yet does **not isolate a container from every peer**.
 
 ~~~text
                          Host
@@ -472,32 +472,32 @@ Trong Docker bridge networking, container có địa chỉ mạng và có thể 
    |        v                                      |
    |   data_net: DB:5432                           |
    |                                               |
-   | Guest container: không tham gia app_net       |
+   | Guest container: not attached to app_net      |
    +-----------------------------------------------+
 ~~~
 
-### Nguyên tắc phân đoạn
+### Segmentation Principles
 
-- Tách **public-facing gateway** khỏi service/backend bằng các network group theo vai trò.
-- Chỉ gắn container vào những mạng nó **thật sự cần**, không nối mọi workload vào một shared network rộng.
-- Database không cần được publish ra host chỉ vì API gọi được database.
-- Không dựa vào **service name hoặc alias** như bằng chứng xác thực identity; DNS trong network chỉ giúp tìm đích.
-- Nếu dùng **internal** networks, xác minh chính xác semantics về external connectivity, host access và network gateway của phiên bản Docker đang vận hành.
-- Xem xét **host firewall và cloud security groups** bên ngoài Docker, không chỉ container network config.
+- Separate **public-facing gateways** from backend/data services using role-based network groups.
+- Attach containers only to networks they **strictly need**, rather than placing all workloads on one broad shared network.
+- Databases never need host publishing simply because the API calls them.
+- Never treat **service names or aliases** as identity authentication; in-network DNS only locates targets.
+- When using **`internal`** networks, verify exact external connectivity, host access, and gateway semantics on your running Docker version.
+- Inspect **host firewalls and cloud security groups** outside Docker, not container network config alone.
 
-### Cách dùng network_mode làm thay đổi giả định
+### How `network_mode` Changes Assumptions
 
-| Network mode (khái quát) | Hệ quả |
+| Network Mode (Overview) | Impact |
 |---|---|
-| **bridge** | Container có namespace/network riêng; port mapping là lựa chọn runtime |
-| **none** | Container bị hạn chế connectivity mạng theo runtime, thường chỉ có loopback |
-| **host** | Container dùng network namespace của host; **-p không có ý nghĩa bridge mapping như thông thường** |
-| **container:... / share namespace** | Container chia sẻ network namespace với container khác theo lựa chọn runtime |
-| **overlay/other driver** | Scope/connectivity thay đổi theo orchestrator và driver |
+| **`bridge`** | Container gets isolated namespace/network; port mapping is a runtime choice |
+| **`none`** | Container network connectivity restricted by runtime, typically loopback only |
+| **`host`** | Container uses the host network namespace; **`-p` loses normal bridge-mapping meaning** |
+| **`container:...` / shared namespace** | Container shares another container's network namespace per runtime choice |
+| **`overlay`/other drivers** | Scope and connectivity vary by orchestrator and driver |
 
-**Host networking là trường hợp đặc biệt rủi ro**: process bind 0.0.0.0 trên host network có thể lắng nghe trực tiếp trên host interfaces dù image **không có EXPOSE** hoặc người triển khai không chỉ định **-p**.
+**Host networking is especially risky:** a process binding `0.0.0.0` on the host network listens directly on host interfaces even when the image has **no `EXPOSE`** and the operator passed no **`-p`**.
 
-## 14. host networking, privileged mode và quyền trên host
+## 14. Host Networking, Privileged Mode, and Host Privileges
 
 ~~~text
 Bridge mode:
@@ -509,28 +509,28 @@ Host mode:
   container/host share network namespace
 ~~~
 
-### Vì sao host networking cần phê duyệt riêng?
+### Why Does Host Networking Require Explicit Approval?
 
-1. Nó bỏ đi giả định rằng container có **network namespace tách biệt khỏi host**.
-2. Port bind conflict với host process hoặc container host-network khác có thể xảy ra.
-3. Host firewall và các network interfaces trở nên đặc biệt quan trọng.
-4. Một process nhầm lẫn bind mọi interface có thể mở service ở ngoài ý định.
-5. NetworkPolicy tại mức pod/container có thể có giới hạn áp dụng lên host-network workloads tùy nền tảng/CNI.
+1. It discards the assumption that a container has a **network namespace isolated from the host**.
+2. Port bind collisions with host processes or other host-network containers can occur.
+3. Host firewalls and host network interfaces become critical boundaries.
+4. A process accidentally binding all interfaces exposes the service more broadly than intended.
+5. Pod/container-level NetworkPolicies have CNI/platform-dependent limitations on host-network workloads.
 
-**Privileged container** và các capability liên quan networking là một lớp rủi ro khác. Không cần privileged mode để chạy một HTTP application thông thường. Một process root/capability rộng có thể thay đổi cấu hình mạng hoặc có nhiều quyền hơn khi bị xâm nhập, dù EXPOSE ít cổng.
+**Privileged containers** and networking capabilities introduce another risk tier. Running an ordinary HTTP application never requires privileged mode. A root or high-capability process can modify network settings or escalate impact if compromised, regardless of how few `EXPOSE` ports exist.
 
-### Rootless containers và cổng thấp
+### Rootless Containers and Low Ports
 
-Rootless Docker hoặc process không có quyền root có những ràng buộc khác với binding cổng đặc quyền (như một số port dưới 1024), phụ thuộc OS/sysctl/runtime và cách port forwarding được triển khai. **Không sửa quyền/capability toàn hệ thống chỉ để image có thể bind TCP/80** nếu có thể phục vụ trên cổng không đặc quyền như 8080 phía trong và để proxy/LB kết thúc public HTTPS/TCP/443 phía ngoài.
+Rootless Docker and non-root processes face different rules for binding privileged ports (such as certain ports below 1024) depending on OS/sysctl/runtime and port-forwarding implementation. **Never weaken system-wide privileges/capabilities just so an image can bind TCP/80** when it can serve on an unprivileged port like 8080 internally behind an edge proxy/LB terminating HTTPS on TCP/443.
 
-## 15. Một Pod Kubernetes chia sẻ network namespace
+## 15. One Kubernetes Pod Shares a Network Namespace
 
-Trong Kubernetes, **các container trong cùng một Pod chia sẻ network namespace**, bao gồm **Pod IP và không gian TCP/UDP ports**. Vì vậy:
+In Kubernetes, **containers in the same Pod share a network namespace**, including the **Pod IP and TCP/UDP port space**. Consequently:
 
-- Hai container trong cùng Pod không thể cùng bind cùng một địa chỉ/protocol/port nếu socket đó đã chiếm.
-- Một sidecar thường có thể gọi process ở **localhost** trong cùng Pod nếu listener phù hợp.
-- Một container trong Pod không có EXPOSE vẫn có thể listen và được peer trong/ngoài Pod truy cập tùy policies.
-- **Pod network policy thường được đánh giá ở phạm vi Pod**, không dùng để tách các container cùng Pod theo từng port nội bộ như những trust boundary độc lập.
+- Two containers in the same Pod cannot bind the same address/protocol/port simultaneously if the socket is already held.
+- A sidecar can normally call processes on **`localhost`** inside the same Pod when the listener matches.
+- A Pod container without `EXPOSE` can still listen and accept traffic from in-Pod or external peers per policy.
+- **Pod network policies evaluate at the Pod scope** rather than separating co-located containers by internal ports as independent trust boundaries.
 
 ~~~text
               Kubernetes Pod
@@ -547,11 +547,11 @@ Trong Kubernetes, **các container trong cùng một Pod chia sẻ network names
       +-----------------------------+
 ~~~
 
-Nếu metrics ở **127.0.0.1:15000**, những container **cùng Pod** vẫn có thể truy cập localhost này nếu đủ quyền, nhưng những Pod khác **không thể trực tiếp kết nối tới nó qua Pod IP** như một socket bind trên Pod IP. Đừng dùng loopback như ranh giới bảo mật giữa các container **cùng Pod**.
+If metrics listen on **`127.0.0.1:15000`**, containers in the **same Pod** can reach that `localhost` port if permitted, while other Pods **cannot reach it directly via the Pod IP** as they would a Pod-IP-bound socket. Never use loopback as a security boundary between containers in the **same Pod**.
 
-## 16. Kubernetes containerPort cũng là khai báo, không phải firewall
+## 16. Kubernetes `containerPort` Is Also Declarative, Not a Firewall
 
-Trong Pod spec, có thể khai báo:
+A Pod spec may declare:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -578,28 +578,28 @@ spec:
               protocol: TCP
 ~~~
 
-**Lưu ý:** Digest trong ví dụ là placeholder, không dùng để deploy. Đây là **manifest minh họa**; còn cần registry, image hợp lệ, namespace, probes, tài nguyên và kiểm soát khác để chạy thực tế.
+**Note:** The digest here is a placeholder, not for live deployment. This is an **illustrative manifest**; real deployments also need a valid registry, image, namespace, probes, resource limits, and other controls.
 
-**containerPort 8080 không publish TCP/8080 ra node hoặc Internet** và **không tự chặn** những port không khai báo. Kết nối tới process qua Pod IP có thể hoạt động **dù không khai containerPort**, miễn là có listener và mạng/policy cho phép. Khai báo containerPort hữu ích để **đặt tên port, tham chiếu trong Service/probes và mô tả ứng dụng**.
+**`containerPort: 8080` does not publish TCP/8080 to the node or Internet** and **does not block** undeclared ports. Connections to a Pod IP can succeed **even without declaring `containerPort`**, provided a process listens and networks/policies allow. Declaring `containerPort` is useful for **naming ports, referencing them in Services/probes, and documenting the app**.
 
-### Image EXPOSE so với Pod containerPort
+### Image `EXPOSE` vs Pod `containerPort`
 
-| Phần | Phạm vi | Thực sự thực thi network access? |
+| Item | Scope | Actually Enforces Network Access? |
 |---|---|---|
-| **Dockerfile EXPOSE** | Image metadata | Không |
-| **Kubernetes containerPort** | Pod/container spec metadata | Không |
-| **Kubernetes Service** | Cách định tuyến dịch vụ tới Pod | Tạo một đường truy cập tùy type/config |
-| **Kubernetes NetworkPolicy** | Chính sách ingress/egress tới Pod theo CNI hỗ trợ | Có thể thực thi lọc traffic theo policy |
-| **Cloud firewall/security group** | Network boundary của node/LB/cluster | Có theo policy và kiến trúc |
-| **Process bind** | Socket thực trong Pod network namespace | Quyết định có listener trên interface nào |
+| **Dockerfile `EXPOSE`** | Image metadata | No |
+| **Kubernetes `containerPort`** | Pod/container spec metadata | No |
+| **Kubernetes Service** | Routes service traffic to Pods | Creates an access path per type/config |
+| **Kubernetes NetworkPolicy** | Pod ingress/egress policy when supported by CNI | Can enforce traffic filtering per policy |
+| **Cloud firewall/security group** | Node/LB/cluster network boundary | Yes, per policy and architecture |
+| **Process bind** | Live socket inside Pod network namespace | Determines which interfaces have listeners |
 
-### Probe khác ingress công khai
+### Probes Differ from Public Ingress
 
-Các cấu hình **livenessProbe, readinessProbe, startupProbe** có thể dùng port của ứng dụng, nhưng **không tự khiến cổng ấy public**. Một liveness probe TCP thành công chỉ chứng minh một mức reachability nhất định, không đảm bảo identity/auth hoặc readiness nghiệp vụ. Phải kiểm tra probe không lộ dữ liệu nhạy cảm hoặc gây tải quá lớn.
+**`livenessProbe`, `readinessProbe`, and `startupProbe`** target application ports, yet **do not make those ports public**. A passing TCP liveness probe proves only basic socket reachability, not identity/auth or business readiness. Ensure probes neither leak sensitive data nor impose excessive load.
 
-## 17. Kubernetes Service: ClusterIP, NodePort, LoadBalancer
+## 17. Kubernetes Service: `ClusterIP`, `NodePort`, `LoadBalancer`
 
-Kubernetes Service tạo một abstraction truy cập tới các Pod mà nó chọn, tùy **type, selector, ports, targetPort và network implementation**.
+A Kubernetes Service abstracts access to selected Pods based on **`type`, `selector`, `ports`, `targetPort`, and network implementation**.
 
 ~~~text
 Client outside cluster
@@ -616,16 +616,16 @@ Client outside cluster
  Process listens on Pod IP:8080
 ~~~
 
-### Các loại Service thường gặp
+### Common Service Types
 
-| Service type | Đường truy cập chung | Rủi ro cần xét |
+| Service Type | General Access Path | Risks to Evaluate |
 |---|---|---|
-| **ClusterIP** | Virtual IP/dịch vụ bên trong cluster theo routing/network | Không có nghĩa chỉ riêng một namespace được quyền gọi |
-| **NodePort** | Cổng được cấp trên node theo cơ chế Service | Có thể reachable từ mạng ngoài node nếu route/firewall cho phép |
-| **LoadBalancer** | Tích hợp external/internal LB tùy provider/config | Có thể tạo public LB nếu chưa chỉ định internal/private rõ |
-| **ExternalName** | DNS alias tới tên ngoài theo mô hình Service | Không tự là proxy/TLS enforcement |
+| **`ClusterIP`** | Virtual IP/service inside cluster per routing/network | Does not mean only one namespace is allowed to call it |
+| **`NodePort`** | Port allocated on nodes per Service mechanics | Reachable from outside nodes if routing/firewalls allow |
+| **`LoadBalancer`** | Integrates external/internal LB per provider/config | Can spin up a public LB if internal/private is not specified |
+| **`ExternalName`** | DNS alias to an external name per Service model | Not a proxy or TLS enforcement boundary |
 
-### Ví dụ Service private
+### Private Service Example
 
 ~~~yaml
 apiVersion: v1
@@ -644,15 +644,15 @@ spec:
       protocol: TCP
 ~~~
 
-Service **ClusterIP** là phương tiện tìm/định tuyến tới workload trong cluster; nó **không có nghĩa workload chỉ nhận từ một caller đáng tin**, và không tự xác thực người gọi. Cần **NetworkPolicy, mTLS, authentication, authorization** để hạn chế truy cập.
+A **`ClusterIP`** Service provides in-cluster discovery/routing; it **does not guarantee callers are trusted** and performs no caller authentication. Enforce **NetworkPolicy, mTLS, authentication, and authorization** to restrict access.
 
-**Một Service numeric targetPort như 8080 có thể gửi traffic đến listener Pod cho dù containerPort không được khai báo**. Việc xóa EXPOSE hoặc containerPort vì thế không đảm bảo Service ngừng hoạt động.
+**A Service using numeric `targetPort` such as `8080` can route traffic to a Pod listener even if `containerPort` is omitted.** Removing `EXPOSE` or `containerPort` therefore never guarantees a Service stops forwarding traffic.
 
-## 18. Ingress, Gateway API, hostPort và hostNetwork
+## 18. Ingress, Gateway API, `hostPort`, and `hostNetwork`
 
 ### Ingress/Gateway
 
-Một Ingress controller hoặc Gateway API implementation có thể tạo route từ public/private LB đến Service. Bề mặt phơi lộ phụ thuộc **controller class, listener, hostname, TLS, route, LB annotations/parameters, cloud firewall và gateway policy**, không chỉ từ image.
+An Ingress controller or Gateway API implementation creates routes from public/private LBs to Services. Exposure depends on **controller class, listeners, hostnames, TLS, routes, LB annotations/parameters, cloud firewalls, and gateway policies**—not the image alone.
 
 ~~~text
 Public Internet
@@ -666,11 +666,11 @@ Public Internet
   Pod:8080
 ~~~
 
-Nếu không muốn public, cần chỉ định **internal/private gateway/LB theo platform** và kiểm thử từ nguồn ngoài. Không suy “Service là ClusterIP” nghĩa toàn bộ kiến trúc private nếu Ingress hoặc LoadBalancer public đã định tuyến tới Service đó.
+If external access is unwanted, explicitly configure **internal/private gateways/LBs per platform** and verify externally. Never conclude "the Service is `ClusterIP`, so the architecture is private" if a public Ingress or LoadBalancer routes to that Service.
 
-### hostPort
+### `hostPort`
 
-Kubernetes **hostPort** yêu cầu ánh xạ một port ở node tới container port theo cơ chế runtime/CNI, tạo bề mặt cần xem xét tại node.
+Kubernetes **`hostPort`** maps a node port directly to a container port via runtime/CNI mechanics, creating node-level surface that requires review.
 
 ~~~yaml
 ports:
@@ -680,24 +680,24 @@ ports:
     protocol: TCP
 ~~~
 
-Không nên dùng hostPort khi Service/Ingress chuẩn đã đáp ứng mục tiêu, vì nó có thể làm tăng phụ thuộc vào port trên node, gây tranh chấp khi scheduling và thay đổi network exposure.
+Avoid `hostPort` whenever standard Service/Ingress suffices, because it couples workloads to node ports, causes scheduling contention, and alters network exposure.
 
-### hostNetwork
+### `hostNetwork`
 
 ~~~yaml
 spec:
   hostNetwork: true
 ~~~
 
-Với **hostNetwork**, Pod dùng network namespace của node theo semantics Kubernetes, không còn sự cách ly Pod IP thông thường. Những listener bind all interfaces cần được coi là **node-level attack surface**, phải xét cloud SG, node firewall, service account, capabilities và CNI/NetworkPolicy coverage.
+With **`hostNetwork`**, the Pod shares the node's network namespace per Kubernetes semantics, removing standard Pod IP isolation. Listeners binding all interfaces represent **node-level attack surface**, requiring cloud SG, node firewall, service account, capability, and CNI/NetworkPolicy coverage audits.
 
-**Không được coi Image EXPOSE hoặc containerPort là biện pháp hạn chế hostPort/hostNetwork**.
+**Never treat image `EXPOSE` or `containerPort` as controls limiting `hostPort` or `hostNetwork`.**
 
-## 19. Kubernetes NetworkPolicy: kiểm soát truy cập bằng thực thi CNI
+## 19. Kubernetes NetworkPolicy: Controlling Access via CNI Enforcement
 
-Nếu container chạy Kubernetes, giới hạn ingress/egress theo **nguồn Pod/namespace, địa chỉ IP và port** có thể thực thi bằng **NetworkPolicy**, khi cluster sử dụng CNI có hỗ trợ chính sách mạng.
+In Kubernetes, restricting ingress/egress by **Pod/namespace source, IP, and port** can be enforced via **NetworkPolicy** when the cluster uses a policy-capable CNI.
 
-### Ví dụ chỉ cho gateway được chọn gọi TCP/8080
+### Example: Allow Only Selected Gateway to Call TCP/8080
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -724,21 +724,21 @@ spec:
           port: 8080
 ~~~
 
-**Ý nghĩa:** Trong namespace **app-prod**, policy chọn Pod có nhãn **app: catalog-api** và cho phép ingress TCP/8080 từ Pod **app: trusted-gateway** nằm trong namespace có nhãn **kubernetes.io/metadata.name: ingress-system**. Trong một phần tử **from** chứa cả namespaceSelector lẫn podSelector, hai điều kiện đó được kết hợp **AND**; nếu đặt thành hai phần tử danh sách độc lập, phạm vi có thể thành **OR** rộng hơn dự định.
+**Meaning:** Inside namespace **`app-prod`**, the policy selects Pods labeled **`app: catalog-api`** and permits TCP/8080 ingress from Pods labeled **`app: trusted-gateway`** in the namespace labeled **`kubernetes.io/metadata.name: ingress-system`**. Placing both `namespaceSelector` and `podSelector` in a single **`from`** list item combines them with **AND**; splitting them into two list items makes them **OR**, widening access beyond intent.
 
-### Những điều cần kiểm chứng
+### Verification Checklist
 
-1. CNI thực tế **có enforce NetworkPolicy** hay resource chỉ tồn tại mà không được áp?
-2. Các Pod có **labels chính xác** và namespace selector đúng không?
-3. Có những NetworkPolicy khác cùng chọn Pod không? **Các allowed flows thường là hợp (union) của những policy áp dụng**, không phải policy sau ghi đè policy trước.
-4. **Ingress isolation** không tự tạo egress isolation nếu không có policy chọn Pod cho egress theo semantics Kubernetes.
-5. Lưu lượng từ node/hostNetwork và một số luồng đặc biệt có **ngoại lệ/phụ thuộc CNI**; phải thử thật trong staging.
-6. Nếu chặn egress mặc định, có cần thêm đường **DNS, CA/PKI, logging, auth service, database** theo thiết kế không?
-7. Một Pod có thể nhận traffic từ service mesh sidecar/ingress node theo source identity/địa chỉ khác dự đoán; xem flow path thật.
+1. Does the active CNI **actually enforce NetworkPolicy**, or does the API resource sit unenforced?
+2. Do Pods carry the **exact labels** and namespaces carry the expected selector labels?
+3. Do other NetworkPolicies also select the Pod? **Allowed flows are the union of applicable policies**, rather than later policies overriding earlier ones.
+4. **Ingress isolation** does not create egress isolation unless a policy also selects the Pod for egress per Kubernetes semantics.
+5. Traffic from nodes/`hostNetwork` and special flows has **CNI-specific exceptions**; test live in staging.
+6. When default-denying egress, have required paths for **DNS, CA/PKI, logging, auth services, and databases** been added?
+7. Can traffic arrive from a service-mesh sidecar or ingress node under a different source identity/IP than expected? Trace the actual flow path.
 
-**NetworkPolicy không thay authentication**. Một Pod được phép tới TCP/8080 chưa chắc có quyền gọi API; backend vẫn phải xác minh caller, token/mTLS và resource authorization.
+**NetworkPolicy does not replace authentication.** A Pod permitted to reach TCP/8080 is not automatically authorized to invoke every API; the backend must still verify caller identity, tokens/mTLS, and resource authorization.
 
-### Default deny theo hướng cụ thể
+### Directional Default Deny
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -755,29 +755,29 @@ spec:
   ingress: []
 ~~~
 
-Một policy riêng **default deny ingress** có thể là nền tảng tốt nếu có các allow policy cần thiết khác. Không nên áp vào production chưa kiểm kê caller hợp lệ; nó có thể cắt readiness path, gateway traffic hoặc service-to-service connections nếu chưa thiết kế đúng.
+A dedicated **default-deny ingress** policy provides a solid baseline alongside explicit allow policies. Never apply it to production before inventorying legitimate callers; doing so can sever readiness paths, gateway traffic, or service-to-service calls.
 
-## 20. Giới hạn egress: port không publish vẫn có thể tạo rủi ro
+## 20. Restricting Egress: Unpublished Ports Still Pose Risk
 
-Mối đe dọa không chỉ là **ai kết nối vào container**. Một image bị chèn mã độc hoặc một process bị khai thác có thể chủ động gọi tới dịch vụ nội bộ, external API, DNS resolver hoặc máy quản trị nếu egress không bị giới hạn.
+Threats are not limited to **who connects into a container**. A poisoned image or exploited process can initiate outbound calls to internal services, external APIs, DNS resolvers, or management hosts unless egress is restricted.
 
-| Luồng egress | Rủi ro nếu quá rộng | Kiểm soát phù hợp |
+| Egress Flow | Risk If Overly Broad | Appropriate Controls |
 |---|---|---|
-| API → Database | Truy cập các DB khác không thuộc quyền | NetworkPolicy/SG, DB auth, mTLS |
-| API → Internet | Gửi dữ liệu ra endpoint ngoài ý muốn | Egress gateway/proxy, allowlist đích theo policy |
-| API → Metadata/management service | Đọc quyền/secret của workload tùy cấu hình | IAM tối thiểu, metadata controls, network policy khi áp dụng |
-| API → DNS | DNS tunneling/queries bất thường | Resolver policy, logging, hạn chế egress theo kiến trúc |
-| Metrics collector → Pod | Thu thập quá nhiều endpoint | Access control, service identity, mạng monitoring riêng |
+| API → Database | Accessing unauthorized databases | NetworkPolicy/SG, DB auth, mTLS |
+| API → Internet | Exfiltrating data to unintended endpoints | Egress gateway/proxy, policy-driven destination allowlists |
+| API → Metadata/management service | Reading workload credentials/secrets depending on setup | Minimal IAM, metadata protections, network policy where applicable |
+| API → DNS | DNS tunneling or anomalous queries | Resolver policy, logging, architecture-aligned egress limits |
+| Metrics collector → Pod | Scraping excessive endpoints | Access control, service identity, dedicated monitoring network |
 
-**Bỏ EXPOSE không giới hạn egress.** Cần phối hợp egress policies với **service account/IAM tối thiểu, DNS policy, TLS và application-level outbound allowlist** khi có yêu cầu.
+**Omitting `EXPOSE` does not restrict egress.** Pair egress policies with **least-privilege service accounts/IAM, DNS policies, TLS, and application outbound allowlists** where required.
 
-### Một nguyên tắc không được hiểu sai
+### A Rule Never to Misunderstand
 
-**NetworkPolicy là mô hình L3/L4 dựa trên Pod/namespace/IP/port**, không bảo đảm lọc ổn định theo FQDN trên mọi CNI. Nếu cần quản lý FQDN/HTTP host/URL, sử dụng tính năng gateway/proxy/CNI mở rộng được hỗ trợ và kiểm thử DNS cache/IP changes thay vì giả định Kubernetes NetworkPolicy thuần tự làm được.
+**NetworkPolicy is an L3/L4 model based on Pods, namespaces, IPs, and ports**, and does not guarantee consistent FQDN filtering across every CNI. When domain/HTTP-host/URL governance is required, use supported gateways, proxies, or CNI extensions and test DNS caching/IP churn instead of assuming native Kubernetes NetworkPolicy handles it alone.
 
-## 21. Phân biệt port của API, metrics, debug và health
+## 21. Separating Ports for API, Metrics, Debug, and Health
 
-Một image đa chức năng có thể có:
+A multi-function image might expose:
 
 ~~~text
 api-server:
@@ -787,25 +787,25 @@ api-server:
   :8081  health
 ~~~
 
-### Chiến lược giảm bề mặt tấn công
+### Attack-Surface Reduction Strategy
 
-| Loại | Khuyến nghị thực hành |
+| Type | Recommended Practice |
 |---|---|
-| **API chính** | Một ingress path có TLS/gateway/auth và policy phù hợp |
-| **Metrics** | Chỉ collector đã phê duyệt; có thể bind loopback/Pod-local hoặc private monitoring path |
-| **Debug** | Không bật trên production trừ trường hợp đặc biệt có kiểm soát, thời hạn và audit |
-| **Health** | Không lộ stack trace, secret hay dependency inventory ra Internet; probe ít tác động |
-| **Admin** | Identity mạnh, network riêng, VPN/Zero Trust/mTLS và audit nếu phải hỗ trợ |
+| **Main API** | Single ingress path behind TLS/gateway/auth and tight policies |
+| **Metrics** | Approved collectors only; bind loopback/Pod-local or use private monitoring path |
+| **Debug** | Disabled in production absent time-bound, controlled, audited exceptions |
+| **Health** | Never leak stack traces, secrets, or dependency inventories externally; lightweight probes |
+| **Admin** | Strong identity, dedicated network, VPN/Zero Trust/mTLS, and audit if required |
 
-### Có nên dùng một port cho mọi endpoint?
+### Should Everything Share One Port?
 
-Một listener duy nhất giảm số socket/public routes cần quản trị nhưng có thể **gộp trust boundary**: /admin và /metrics chạy cùng hostname/API nếu route/auth không được thiết kế đúng. Tách port có thể giúp áp network policy khác nhau, nhưng cũng tăng cấu hình/điểm lộ nếu publish nhầm.
+A single listener reduces socket/public-route overhead, yet can **blur trust boundaries** if `/admin` and `/metrics` share a public hostname/API without strict routing and auth. Separating ports helps enforce distinct network policies, yet increases config complexity and exposure risk if accidentally published.
 
-**Không có câu trả lời chung “ít port luôn an toàn hơn”**: mục tiêu là **ít điểm tiếp cận ngoài quyền**, đúng lớp xác thực, dễ kiểm toán và không tạo bypass.
+**There is no universal rule that "fewer ports is always safer":** aim for **minimal unauthorized access surface**, proper authentication layers, auditability, and zero bypasses.
 
-## 22. TLS termination và quyền truy cập container port
+## 22. TLS Termination and Container Port Access Control
 
-Kiến trúc thường dùng reverse proxy/gateway:
+A common architecture places a reverse proxy/gateway in front:
 
 ~~~text
 User
@@ -814,7 +814,7 @@ User
   v
 Public LB / Reverse Proxy
   |
-  | TLS riêng hoặc internal transport
+  | Dedicated TLS or internal transport
   v
 Private container :8080
   |
@@ -822,41 +822,41 @@ Private container :8080
 Application authorization
 ~~~
 
-### Những điều không được suy từ EXPOSE
+### What You Cannot Infer from `EXPOSE`
 
-- Image EXPOSE 8080 không cho biết **TLS có được bật ở container không**.
-- Container nghe HTTP cleartext phía sau LB chưa chắc đáp ứng yêu cầu bảo mật đường **LB → backend**, đặc biệt qua nhiều host/subnet/cluster.
-- TLS client → LB không tự bảo vệ **LB → App**; cần threat model và xác minh hop đó.
-- Host publish chỉ localhost không chứng minh người dùng có identity hợp lệ; có thể có local proxy/chương trình trên host truy cập cổng.
-- Metrics/debug trên port riêng cần **network policy và auth** nếu chúng có khả năng nhận từ thành phần ngoài trust boundary.
+- Image `EXPOSE 8080` does not show **whether TLS is enabled on the container**.
+- A container listening on cleartext HTTP behind an LB may fail security requirements on the **LB → backend** hop, especially across hosts, subnets, or clusters.
+- Client → LB TLS does not protect **LB → App**; threat-model and verify that hop.
+- Loopback-only host publishing does not prove callers hold valid identities; local host processes or proxies could still call it.
+- Metrics/debug on separate ports still need **network policies and auth** if reachable outside the trust boundary.
 
-**Kiểm tra từng TLS hop, certificate/trust, service identity và authorization** theo kiến trúc. Không dùng “chỉ nội bộ” làm lý do mặc định bỏ mTLS hoặc access control cho dữ liệu nhạy cảm.
+**Verify every TLS hop, certificate/trust chain, service identity, and authorization rule** across the architecture. Never cite "internal only" as an excuse to skip mTLS or access control for sensitive data.
 
-## 23. Port scanning và phân tích image: ưu tiên ít tác động
+## 23. Port Scanning and Image Analysis: Prioritize Low-Impact Methods
 
-Để biết image có listener ngoài ý muốn, quy trình nên ưu tiên:
+To detect unintended listeners in an image, prioritize:
 
-1. **Đọc Dockerfile/final image config** (EXPOSE, entrypoint, CMD) từ artifact được phép.
-2. **Đọc runtime config** (publishing, network namespace/mode, Service/Ingress/hostPort) từ API quản trị.
-3. **Quan sát sockets/process telemetry** của container được quản lý, nếu có khả năng.
-4. **Đối chiếu network policy/SG/firewall** và source identity được phép.
-5. **Kiểm thử kết nối có giới hạn** từ nguồn đại diện đã được cấp quyền.
+1. **Inspect Dockerfile/final image config** (`EXPOSE`, `ENTRYPOINT`, `CMD`) on authorized artifacts.
+2. **Inspect runtime config** (publishing, network namespace/mode, Service/Ingress/`hostPort`) via management APIs.
+3. **Observe process/socket telemetry** on managed containers where available.
+4. **Cross-check network policies/SGs/firewalls** and permitted source identities.
+5. **Run bounded connectivity tests** from approved representative sources.
 
-### Vì sao scanner chỉ nhìn EXPOSE chưa đủ?
+### Why Scanners Looking Only at `EXPOSE` Are Insufficient
 
-- Có thể báo “port 9090 exposed” dù runtime không publish và process không listen.
-- Có thể bỏ qua “port 5005” vì EXPOSE không khai báo, dù process vẫn bật remote debugging.
-- Có thể đánh dấu image “an toàn” trong CI rồi runtime khai báo **hostNetwork/NodePort/LoadBalancer**.
-- Có thể chỉ thử IPv4, bỏ sót IPv6 hoặc mạng overlay/hybrid.
-- Không quan sát được **TLS/authorization** chỉ từ port.
+- They may report "port 9090 exposed" even when the runtime never publishes it and nothing listens.
+- They may miss "port 5005" because `EXPOSE` omitted it, even though remote debugging is active.
+- They may mark an image "safe" in CI while runtime adds **`hostNetwork`/`NodePort`/`LoadBalancer`**.
+- They may test IPv4 only, missing IPv6 or overlay/hybrid routes.
+- They cannot inspect **TLS or authorization** from port numbers alone.
 
-**Không cần quét Internet để chứng minh một image an toàn.** Phép đo phải bám theo **asset owner, lab/staging, nguồn mạng và điều kiện dừng**, đồng thời ưu tiên các API chỉ đọc để hạn chế tác động.
+**Never scan the Internet to verify an image is safe.** Bound measurements by **asset owner, lab/staging environment, approved source network, and stop conditions**, prioritizing read-only APIs to minimize impact.
 
-## 24. Tạo hợp đồng port cho image và runtime
+## 24. Creating a Port Contract for Images and Runtimes
 
-Một **port contract** ghi rõ cổng nào **được khai báo trong image**, cổng nào **được phép listen**, cổng nào **được phép publish**, và ai là **caller** được chấp thuận. Điều này giúp tránh tình huống team image nghĩ platform đã hạn chế truy cập, trong khi platform nghĩ image chỉ có một port vì EXPOSE chỉ ghi 8080.
+A **port contract** explicitly states which ports **may be declared in the image**, **may listen**, **may be published**, and which **callers** are approved. This prevents mismatches where the image team assumes the platform restricts access while the platform assumes the image only serves one port because `EXPOSE` says `8080`.
 
-### Ví dụ hợp đồng máy đọc được (schema minh họa)
+### Machine-Readable Contract Example (Illustrative Schema)
 
 ~~~yaml
 workload: catalog-api
@@ -892,24 +892,24 @@ security:
   require_approved_tls_hops: true
 ~~~
 
-Đây là **đề xuất mô tả ý định**, không phải Kubernetes NetworkPolicy, Docker Compose hoặc cú pháp thực thi của một sản phẩm. Từng trường phải được **chuyển thành admission checks, deployment validation, CNI/SG policies và application controls** tương ứng. Nếu hệ thống không dùng metrics 9090, hãy **tắt listener**, không để lại chỉ vì tài liệu từng nêu.
+This is an **intent specification**, not Kubernetes NetworkPolicy, Docker Compose, or native tool syntax. Each field must translate into **admission checks, deployment validations, CNI/SG policies, and application controls**. If metrics port 9090 is unused, **disable the listener** rather than leaving it active because documentation mentioned it.
 
-### Quy tắc phân loại port
+### Port Classification Rules
 
-| Nhóm | Cách quản lý |
+| Category | Governance |
 |---|---|
-| **REQUIRED** | Có owner, purpose, source/destination, protocol, TLS/auth và test |
-| **INTERNAL_ONLY** | Không host-publish; chỉ peer được phê duyệt qua private network/policy |
-| **LOCAL_ONLY** | Bind loopback đúng namespace và kiểm soát người có thể truy cập namespace |
-| **TEMPORARY** | Có ticket, thời hạn hết quyền, người phê duyệt, audit |
-| **FORBIDDEN** | Không listen/publish ở production; CI và runtime kiểm tra |
-| **UNKNOWN** | Không tự động cho phép; điều tra trước khi triển khai |
+| **`REQUIRED`** | Assigned owner, purpose, source/destination, protocol, TLS/auth, and tests |
+| **`INTERNAL_ONLY`** | Never host-published; approved peers only via private network/policy |
+| **`LOCAL_ONLY`** | Bound to loopback in its namespace with access to that namespace controlled |
+| **`TEMPORARY`** | Ticketed, time-bound expiration, approver, and audit trail |
+| **`FORBIDDEN`** | Never listening or published in production; verified in CI and runtime |
+| **`UNKNOWN`** | Denied by default; investigate before deploying |
 
-**Port contract là chính sách ý định**, không phải bằng chứng đã thực thi. Nó chỉ đáng tin khi **image artifact và runtime topology thật được đối chiếu**.
+**A port contract is declared policy**, not proof of enforcement. It becomes trustworthy only when **reconciled against built image artifacts and live runtime topology**.
 
-## 25. Kiểm tra CI/CD và admission trước khi chạy
+## 25. Pre-Flight CI/CD and Admission Checks
 
-Một pipeline có thể kiểm tra các thay đổi port trong image và workload manifest:
+A pipeline can enforce port changes across images and workload manifests:
 
 ~~~text
      Developer commits Dockerfile/manifests
@@ -935,48 +935,48 @@ Một pipeline có thể kiểm tra các thay đổi port trong image và worklo
            Promote with owner approval
 ~~~
 
-### Kiểm tra nên tự động hóa
+### Checks Worth Automating
 
-| Check | Nguy cơ được giảm |
+| Check | Risk Mitigated |
 |---|---|
-| **Image Config.ExposedPorts allowlist** | Metadata mới đưa debug/management port vào image |
-| **Entrypoint/runtime flags review** | Debug listener được bật dù không EXPOSE |
-| **Final image digest validation** | Tag bị trỏ tới image khác so với artifact đã duyệt |
-| **Docker/Compose published port diff** | Runtime mở thêm host port hoặc host bind rộng |
-| **hostNetwork/hostPort deny policy** | Workload có đường lộ node ngoài thiết kế |
-| **Service type and ingress audit** | NodePort/LoadBalancer/Ingress public xuất hiện ngoài change |
-| **NetworkPolicy coverage** | Pod không bị cô lập hoặc có rule allow quá rộng |
-| **Dual-stack coverage** | IPv6 bypass nếu chỉ kiểm tra IPv4 |
-| **Runtime listener comparison** | Socket bất ngờ không được khai báo |
-| **Authorized positive/negative tests** | Cả đường hợp lệ và đường trái quyền được kiểm tra |
+| **Image `Config.ExposedPorts` allowlist** | Prevents new metadata introducing debug/management ports |
+| **Entrypoint/runtime flags review** | Catches debug listeners enabled without `EXPOSE` |
+| **Final image digest validation** | Prevents tags shifting away from the reviewed artifact |
+| **Docker/Compose published port diff** | Catches extra host ports or broad host binds |
+| **`hostNetwork`/`hostPort` deny policy** | Prevents unapproved node-level exposure |
+| **Service type and ingress audit** | Catches unreviewed `NodePort`/`LoadBalancer`/public Ingress |
+| **NetworkPolicy coverage** | Prevents unisolated Pods or overly broad allow rules |
+| **Dual-stack coverage** | Prevents IPv6 bypasses when checking IPv4 only |
+| **Runtime listener comparison** | Detects undeclared open sockets |
+| **Authorized positive/negative tests** | Verifies both permitted paths and unauthorized rejections |
 
-### Vì sao static lint không đủ?
+### Why Static Linting Alone Is Insufficient
 
-- EXPOSE có thể **thừa kế** từ final base image.
-- Process có thể lắng nghe do **env, feature flag, plugin, sidecar hoặc remote agent** chỉ xuất hiện khi chạy.
-- Helm/Kustomize hoặc deployment template có thể **biến đổi manifest** theo môi trường.
-- Cloud LoadBalancer có thể mặc định tạo một đường public hoặc private tùy annotations/provider settings.
-- Security policy có thể có **exception** không hiện rõ trong một file.
-- CI không biết thực tế **DNS/routing/firewall của runtime** trừ khi có phép kiểm tra phù hợp.
+- `EXPOSE` can be **inherited** from the final base image.
+- Processes can open listeners from **env vars, feature flags, plugins, sidecars, or remote agents** active only at runtime.
+- Helm/Kustomize or deployment templates can **transform manifests** per environment.
+- Cloud LoadBalancers may default to public or private depending on annotations/provider settings.
+- Security policies may grant **exceptions** invisible in a single YAML file.
+- CI cannot observe live **runtime DNS/routing/firewalls** without running live tests.
 
-**Chính sách tốt dùng cả build-time và runtime evidence**, đồng thời có người chịu trách nhiệm giải quyết sự khác biệt.
+**Strong governance pairs build-time and runtime evidence**, with clear ownership to resolve discrepancies.
 
-## 26. Giám sát và detection cho cổng ngoài ý muốn
+## 26. Monitoring and Detection for Unintended Ports
 
-Một số telemetry hữu ích gồm **image metadata, runtime socket inventory, orchestrator API, cloud network configuration, flow logs, host firewall logs và application access logs**. Chọn điểm quan sát phù hợp vì mạng container có nhiều namespace và lớp proxy.
+Useful telemetry spans **image metadata, runtime socket inventories, orchestrator APIs, cloud network configs, flow logs, host firewall logs, and application access logs**. Select observation points carefully across container namespaces and proxies.
 
-| Nguồn | Quan sát được | Không tự chứng minh |
+| Source | What It Observes | What It Does Not Prove Alone |
 |---|---|---|
-| **Image inspect** | EXPOSE metadata | Process đang listen hoặc dịch vụ public |
-| **docker ps/port/inspect** | Published port mappings/network mode | App chấp nhận request hoặc client có quyền |
-| **Container socket inventory** | Địa chỉ/protocol/port process đang listen | Reachable từ Internet |
-| **Compose/Kubernetes spec** | Cấu hình mong muốn đã triển khai | CNI/iptables/eBPF/cloud routes vận hành đúng |
-| **Cloud LB/SG/flow logs** | Đường và traffic được chấp thuận/chặn theo phạm vi | Token, tenant và business authorization |
-| **Ingress/API gateway logs** | Request tới route/host, TLS, policy decision | Những bypass trực tiếp tới Pod/node |
-| **Runtime/EDR/eBPF telemetry** | Tiến trình mở socket, network events theo khả năng | Không phải mọi sản phẩm đều có context nghiệp vụ |
-| **Synthetic probes** | Một kết nối từ nguồn đại diện có hoạt động | Không đại diện mọi nguồn/region/IPv6 |
+| **Image inspect** | `EXPOSE` metadata | Process is listening or service is public |
+| **`docker ps`/`port`/`inspect`** | Published port mappings and network mode | App accepts requests or callers are authorized |
+| **Container socket inventory** | Addresses/protocols/ports processes bind | Reachable from the Internet |
+| **Compose/Kubernetes spec** | Deployed desired configuration | CNI/iptables/eBPF/cloud routes enforce accurately |
+| **Cloud LB/SG/flow logs** | Permitted/denied paths within scope | Tokens, tenants, and business authorization |
+| **Ingress/API gateway logs** | Requests by route/host, TLS, policy decision | Direct bypasses hitting Pods/nodes |
+| **Runtime/EDR/eBPF telemetry** | Processes opening sockets, network events | Often lacks business-layer context |
+| **Synthetic probes** | Single connection from representative source works | Does not cover every source, region, or IPv6 |
 
-### Alert hữu ích
+### Useful Alert Format
 
 ~~~text
 ALERT: CONTAINER_UNAPPROVED_LISTENER
@@ -993,179 +993,179 @@ Severity: [based on network exposure and debug capability]
 Next action: review runtime debug flags and network policies
 ~~~
 
-Alert này phân biệt **observed listener** với **verified reachability**: không nên kết luận 5005 “đã lộ Internet” khi mới chỉ thấy socket. Nhưng debug listener ngoài ý muốn trong production vẫn cần xử lý theo rủi ro dù chưa có bằng chứng truy cập ngoài.
+This alert distinguishes **observed listener** from **verified reachability**: do not immediately claim 5005 "was exposed to the Internet" from a socket alone. Still, an unintended debug listener in production demands urgent remediation based on risk even before external access is confirmed.
 
-### Cần theo dõi thay đổi, không chỉ một snapshot
+### Monitor Changes Over Time, Not Only One Snapshot
 
-- Image digest thay đổi → EXPOSE metadata có đổi?
-- Deployment được sửa → có thêm **hostPort, hostNetwork, port publishing**?
-- Service/Ingress mới → endpoint nào xuất hiện bên ngoài?
-- Runtime process mở socket mới sau deploy/feature toggle?
-- Cloud security group/LB listener hoặc NetworkPolicy bị sửa?
-- IPv6/dual-stack được bật → policy được cập nhật tương ứng chưa?
-- Port từ **debug/temporary** có hết hạn theo ticket chưa?
+- Image digest changed → did `EXPOSE` metadata change?
+- Deployment updated → were **`hostPort`, `hostNetwork`, or port publishing** added?
+- New Service/Ingress → which external endpoints appeared?
+- Running process opened a new socket after deploy/feature toggle?
+- Cloud security group/LB listener or NetworkPolicy edited?
+- IPv6/dual-stack enabled → were policies updated in lockstep?
+- Has a **temporary/debug** port expired per its ticket?
 
-## 27. Quy trình xử lý khi phát hiện port đáng ngờ
+## 27. Response Workflow When a Suspicious Port Is Found
 
-### Giai đoạn 1 — Thu bằng chứng không phá hoại
+### Phase 1 — Collect Non-Destructive Evidence
 
-1. Xác định **cluster/host, namespace/network, container, image digest, version và owner**.
-2. Xem **Config.ExposedPorts** và phân biệt nó với **running listeners**.
-3. Kiểm tra process thực sự bind **IP:port/protocol** nào, ở network namespace nào.
-4. Đọc **host publish mapping**, Service/Ingress/NodePort/LoadBalancer, hostNetwork và network policy.
-5. Xác định **source networks** có thể truy cập, qua route/firewall/LB/VPN nào.
-6. Xem **change history, CI artifact, access logs** và sự kiện mở listener.
+1. Identify **cluster/host, namespace/network, container, image digest, version, and owner**.
+2. Inspect **`Config.ExposedPorts`** and distinguish it from **running listeners**.
+3. Check the exact **IP:port/protocol** bound by the process and in which network namespace.
+4. Inspect **host publish mappings**, Service/Ingress/NodePort/LoadBalancer, `hostNetwork`, and network policies.
+5. Identify which **source networks** can reach it via routing, firewalls, LBs, or VPNs.
+6. Review **change history, CI artifacts, access logs**, and listener-creation events.
 
-### Giai đoạn 2 — Phân loại mức độ ảnh hưởng
+### Phase 2 — Classify Impact
 
-| Tình huống | Nhận định ban đầu |
+| Situation | Initial Assessment |
 |---|---|
-| EXPOSE 5005 nhưng không có listener hoặc publish | Metadata drift; vẫn cần gỡ cấu hình thừa và kiểm tra -P |
-| Listen 127.0.0.1:5005 trong Pod | Chỉ loopback Pod trực tiếp, nhưng sidecar cùng Pod có thể truy cập |
-| Listen 0.0.0.0:5005 ở Pod | Có bề mặt truy cập từ network peer nếu policy cho phép |
-| Docker host publish 0.0.0.0:5005 | Có khả năng reachable từ host interfaces; kiểm tra cloud FW/route |
-| Kubernetes Service/Ingress trỏ tới debug port | Đường truy cập mới có thể làm lộ chức năng quản trị |
-| hostNetwork bật không được phê duyệt | Listener có thể là node-level exposure |
-| EXPOSE không có nhưng Service vẫn route được | Metadata không thực thi bảo mật, cần fix runtime/policy |
+| `EXPOSE 5005` with no listener or publish | Metadata drift; strip extra config and audit `-P` usage |
+| Listening `127.0.0.1:5005` in Pod | Pod-loopback directly, though co-located sidecars in Pod can reach it |
+| Listening `0.0.0.0:5005` in Pod | Reachable by network peers if policy permits |
+| Docker host publish `0.0.0.0:5005` | Potentially reachable via host interfaces; inspect cloud FW/routing |
+| Kubernetes Service/Ingress points to debug port | New access path potentially exposing administrative functions |
+| Unapproved `hostNetwork` enabled | Listener represents node-level exposure |
+| No `EXPOSE`, yet Service routes to it | Metadata does not enforce security; fix runtime/policy |
 
-### Giai đoạn 3 — Kiềm chế theo đúng lớp
+### Phase 3 — Contain at the Right Layer
 
-- Nếu chỉ metadata EXPOSE thừa, sửa image build, duyệt **final image config** và ngăn **-P** không kiểm soát.
-- Nếu process không cần thiết đang listen, **tắt runtime feature/debug agent** ở cấu hình ứng dụng, không chỉ xóa EXPOSE.
-- Nếu cổng bị publish sai, sửa **ports/Service/Ingress/NodePort/hostPort/LB** có rollback.
-- Nếu có peer ngoài quyền, cập nhật **network segmentation, CNI NetworkPolicy, SG/host firewall hoặc proxy authorization**.
-- Nếu nghi ngờ đã bị truy cập, kích hoạt incident response, bảo toàn log/bằng chứng và đánh giá khả năng lộ dữ liệu.
-- Không áp deny-all ở production mà chưa biết dependencies hợp lệ; canary/rollout có stop conditions khi thay network.
+- If only extra `EXPOSE` metadata exists, fix the image build, audit **final image config**, and forbid uncontrolled **`-P`**.
+- If an unneeded process listens, **disable the runtime feature/debug agent** in app configuration rather than just removing `EXPOSE`.
+- If a port is published wrongly, fix **`ports`/Service/Ingress/NodePort/`hostPort`/LB** with rollback readiness.
+- If unauthorized peers can reach it, update **network segmentation, CNI NetworkPolicy, SG/host firewalls, or proxy authorization**.
+- If unauthorized access is suspected, trigger incident response, preserve logs/evidence, and assess data exposure.
+- Never push blanket deny-all to production without knowing legitimate dependencies; use canary rollouts with stop conditions for network changes.
 
-### Giai đoạn 4 — Xác minh sau sửa
+### Phase 4 — Post-Fix Verification
 
-1. Không còn **unapproved listener** hoặc đã cô lập đúng với ngoại lệ được duyệt.
-2. Port không được phép **không còn publish/reachable** từ các nguồn trong phạm vi test.
-3. API chính vẫn hoạt động qua gateway/TLS và client có quyền.
-4. Client không có quyền vẫn **bị từ chối** ở network hoặc application phù hợp.
-5. Health, metrics collection, DNS, egress và service-to-service traffic vẫn đáp ứng SLO.
-6. CI/admission/monitoring ngăn lỗi lặp lại.
+1. No **unapproved listeners** remain, or they are isolated behind approved exceptions.
+2. Unapproved ports are **no longer published/reachable** from sources in test scope.
+3. Primary APIs continue working via gateways/TLS for authorized clients.
+4. Unauthorized clients remain **denied** at the proper network or application layer.
+5. Health checks, metrics collection, DNS, egress, and service-to-service traffic meet SLOs.
+6. CI, admission, and monitoring rules prevent recurrence.
 
-## 28. Case study 1: dùng -P làm publish cổng debug
+## 28. Case Study 1: Using `-P` Publishes a Debug Port
 
-**Bối cảnh giả định:** Một image Java cũ dùng để phát triển có metadata:
+**Hypothetical scenario:** A legacy development Java image carries metadata:
 
 ~~~dockerfile
 EXPOSE 8080/tcp
 EXPOSE 5005/tcp
 ~~~
 
-Nhóm vận hành cho rằng EXPOSE không tự mở cổng nên không quan tâm, sau đó dùng:
+Operations assumes `EXPOSE` never opens ports by itself, ignores it, and runs:
 
 ~~~bash
-# Chỉ minh họa sai sót; KHÔNG chạy image chứa remote debugger
-# trên host production hoặc host public.
+# Mistake illustration only; NEVER run an image with a remote debugger
+# on production or public hosts.
 docker run -P legacy-api:lab
 ~~~
 
-Vì **-P** publish những port exposed, Docker có thể cấp **host ports** cho cả 8080 và 5005, tùy runtime và điều kiện mạng. Nếu JVM đang bật remote debugging và bind có thể được truy cập, đây là một bề mặt có rủi ro lớn.
+Because **`-P`** publishes all exposed ports, Docker allocates **host ports** for both 8080 and 5005 depending on runtime and network conditions. If the JVM starts with remote debugging enabled and binds reachably, this creates a severe attack surface.
 
-### Chứng cứ cần tìm
+### Evidence to Gather
 
-- Final image **ExposedPorts** gồm cổng nào?
-- Remote debugging có **thực sự bật** và listen IP:port nào?
-- Docker runtime publish host IP:port nào cho 5005?
-- Firewall/SG/routing có cho nguồn ngoài quyền truy cập tới đó không?
-- Có dấu hiệu kết nối/debug session không được phép không?
+- Which ports appear in final image **`ExposedPorts`**?
+- Is remote debugging **actually enabled**, and on which IP:port does it listen?
+- Which host IP:port did Docker publish for 5005?
+- Do firewalls, SGs, or routing allow unauthorized sources to reach it?
+- Are there signs of unauthorized debug connections/sessions?
 
-### Phương án xử lý
+### Remediation Plan
 
-1. Ngừng dùng **-P** trong deployment chưa kiểm soát; publish tường minh **chỉ cổng cần thiết**.
-2. Xóa **debug EXPOSE** khỏi image production và đảm bảo không kế thừa metadata ngoài ý định.
-3. **Tắt remote debugger** ở production bằng cấu hình runtime được kiểm tra sau deploy.
-4. Tách profile dev/staging khỏi production và đặt runtime network policy.
-5. Xác minh từ đúng nguồn rằng debug port bị từ chối; vẫn giữ API hoạt động.
+1. Stop using **`-P`** in uncontrolled deployments; explicitly publish **only required ports**.
+2. Remove **debug `EXPOSE`** from production images and ensure no unintended metadata is inherited.
+3. **Disable the remote debugger** in production via runtime settings verified post-deployment.
+4. Separate dev/staging profiles from production and enforce runtime network policies.
+5. Verify from relevant sources that the debug port is rejected while the API keeps working.
 
-**Bài học:** EXPOSE chỉ là metadata, nhưng vẫn ảnh hưởng **những tiện ích tự động dựa vào metadata**, điển hình là **-P**.
+**Lesson:** `EXPOSE` is metadata only, yet still drives **automation built around that metadata**—most notably **`-P`**.
 
-## 29. Case study 2: không có EXPOSE nhưng Kubernetes vẫn làm lộ API
+## 29. Case Study 2: No `EXPOSE`, Yet Kubernetes Exposes the API
 
-**Bối cảnh giả định:** Nhóm build một image Go không có dòng **EXPOSE**. Ứng dụng listen **0.0.0.0:8080**. Trong Kubernetes, một Service kiểu **LoadBalancer** trỏ tới TCP/8080 và provider cấp địa chỉ public theo cấu hình.
+**Hypothetical scenario:** A team builds a Go image with no **`EXPOSE`** line. The app listens on **`0.0.0.0:8080`**. In Kubernetes, a **`LoadBalancer`** Service targets TCP/8080, and the cloud provider assigns a public address per configuration.
 
 ~~~text
-Dockerfile:          không khai báo EXPOSE
-Application:         listen 0.0.0.0:8080
+Dockerfile:          no EXPOSE declared
+Application:         listens on 0.0.0.0:8080
 Pod:                 Pod IP:8080
 Service:             type LoadBalancer
 Service targetPort:  8080
-Cloud:               public LB theo cấu hình giả định
-External access:     phụ thuộc cloud firewall/routes
+Cloud:               public LB per assumed configuration
+External access:     depends on cloud firewalls/routes
 ~~~
 
-### Lỗi trong suy luận
+### Flaw in Reasoning
 
-Người đánh giá chỉ xem Dockerfile, thấy **không có EXPOSE** và kết luận image không thể reachable từ Internet. Nhưng **Service/LoadBalancer** tạo một đường mới tới **process đang listen**, độc lập với metadata.
+A reviewer checked only the Dockerfile, saw **no `EXPOSE`**, and concluded the image could never be reached from the Internet. However, the **Service/`LoadBalancer`** creates an independent path to the **listening process**, regardless of metadata.
 
-### Cách sửa
+### Remediation
 
-- Xác định API này **phải public hay private**.
-- Nếu chỉ dành cho nội bộ, dùng **Service/Ingress/LB internal** theo provider và network policy giới hạn nguồn.
-- Nếu public thật, áp **TLS, gateway, authentication, WAF/rate limit** và cloud network controls.
-- Duyệt Service annotations, selectors, targetPorts, namespace và owner.
-- Kiểm tra **người dùng hợp lệ thành công** và **nguồn không được phép bị từ chối**.
+- Determine whether this API **should be public or private**.
+- If internal-only, configure an **internal/private Service/Ingress/LB** per provider and restrict sources via network policy.
+- If genuinely public, enforce **TLS, gateway, authentication, WAF/rate limiting**, and cloud network controls.
+- Review Service annotations, selectors, `targetPort`s, namespace, and owner.
+- Verify **authorized users succeed** and **unauthorized sources are denied**.
 
-**Bài học:** Nguy cơ truy cập phải kiểm tra **runtime/orchestration và cloud boundary**, không thể suy từ số dòng EXPOSE.
+**Lesson:** Access risk must be audited at **runtime/orchestration and cloud boundaries**, never deduced from `EXPOSE` lines.
 
-## 30. Case study 3: metrics chỉ được dùng nội bộ nhưng Pod khác vẫn đọc được
+## 30. Case Study 3: Metrics Intended for Internal Use Are Readable by Other Pods
 
-**Bối cảnh giả định:** Một microservice expose API TCP/8080 và metrics TCP/9090. Không host publish và không có Ingress cho metrics. Kỹ sư kết luận metrics đã private. Nhưng ứng dụng bind metrics ở **0.0.0.0:9090**, trong khi Pod khác trong cùng cluster có thể truy cập Pod IP do **không có NetworkPolicy ingress isolation**.
+**Hypothetical scenario:** A microservice serves an API on TCP/8080 and metrics on TCP/9090. No host publish and no Ingress exist for metrics. Engineers assume metrics are private. However, the app binds metrics on **`0.0.0.0:9090`**, and other Pods in the cluster can reach the Pod IP because **no ingress NetworkPolicy isolation exists**.
 
-### Đường truy cập thực
+### Actual Access Path
 
 ~~~text
 Pod A:
   10.244.1.20:8080   API
   10.244.1.20:9090   Metrics
 
-Pod B trong cluster:
-  Có route tới 10.244.1.20:9090
+Pod B in cluster:
+  Has route to 10.244.1.20:9090
 
 Docker image EXPOSE: 8080/tcp
-Service public: chỉ API
+Public Service: API only
 
-Metrics vẫn có thể reachable từ Pod B nếu network policy cho phép.
+Metrics remain reachable from Pod B if network policy permits.
 ~~~
 
-### Khắc phục theo nhu cầu
+### Remediation Based on Need
 
-1. Nếu collector **cùng Pod**, cân nhắc bind metrics ở **127.0.0.1:9090** trong shared Pod network namespace.
-2. Nếu monitoring collector nằm ở **Pod khác**, giữ metrics listener trên Pod IP cần thiết nhưng áp **NetworkPolicy chỉ cho collector**, kết hợp auth/mTLS nếu phù hợp.
-3. Kiểm tra chính sách do **CNI thực thi**, không chỉ sự tồn tại của manifest.
-4. Không ghi token, key hoặc dữ liệu nhạy cảm vào metrics labels/nội dung.
-5. Kiểm thử cho phép collector hợp lệ và từ chối một Pod không được phép.
+1. If the collector runs in the **same Pod**, consider binding metrics on **`127.0.0.1:9090`** inside the shared Pod network namespace.
+2. If the monitoring collector runs in **another Pod**, keep the metrics listener on the needed Pod IP but enforce a **NetworkPolicy permitting only the collector**, paired with auth/mTLS where appropriate.
+3. Verify the policy is **enforced by the CNI**, not merely present as a manifest.
+4. Never put tokens, keys, or sensitive data into metric labels or payloads.
+5. Test that the authorized collector succeeds and an unauthorized Pod is denied.
 
-**Bài học:** “Không public ra Internet” khác “không reachable từ workload không đáng tin trong cluster”. Phạm vi cần bảo vệ là **đúng trust boundary**, không chỉ đường host publish.
+**Lesson:** "Not public to the Internet" differs from "unreachable by untrusted workloads inside the cluster." Secure the **actual trust boundary**, not solely host publishing.
 
-## 31. Thực hành có kiểm soát: kiểm tra EXPOSE, publish và listener
+## 31. Controlled Lab: Inspecting `EXPOSE`, Publishing, and Listeners
 
-Mục tiêu bài lab là **quan sát sự khác nhau giữa metadata và cấu hình runtime**, không kiểm thử xâm nhập hoặc scan những hệ thống không thuộc quyền. Chỉ thực hiện trên **máy thí nghiệm hoặc môi trường staging được cấp phép**, không dùng image chứa debug console, secret hoặc dữ liệu thật.
+The goal of this lab is **observing the distinction between metadata and runtime configuration**, not penetration testing or scanning unauthorized systems. Perform only on a **lab machine or authorized staging environment**, never using images containing debug consoles, secrets, or real data.
 
-### 31.1. Chuẩn bị
+### 31.1. Preparation
 
-- Máy có Docker Engine/Desktop được phép sử dụng, Docker CLI và curl phù hợp.
-- Không gian port host riêng, chẳng hạn **127.0.0.1:18080**, bảo đảm chưa bị ứng dụng khác dùng.
-- Một image HTTP thử nghiệm được tổ chức phê duyệt, ví dụ **nginx:alpine** trong lab. Với pipeline thật, phải **pin digest**, kiểm tra provenance và quét lỗ hổng theo chuẩn tổ chức; tag ở đây chỉ để minh họa.
-- Quyền tạo/xóa **container lab** và người phụ trách kiểm chứng.
-- Không thay Docker daemon network defaults, firewall hệ thống hay cloud SG chỉ để làm bài.
+- Authorized Docker Engine/Desktop host, Docker CLI, and `curl`.
+- Dedicated host port, such as **`127.0.0.1:18080`**, confirmed free.
+- An organization-approved HTTP test image, e.g., **`nginx:alpine`** in a lab. In real pipelines, **pin by digest**, verify provenance, and scan vulnerabilities per standards; tags here are illustrative only.
+- Permissions to create/remove a **lab container** and verify results.
+- Never alter Docker daemon networking defaults, system firewalls, or cloud SGs just for the lab.
 
-### 31.2. Đọc metadata trước khi chạy
+### 31.2. Read Metadata Before Running
 
 ~~~bash
 docker image inspect nginx:alpine \
   --format '{{json .Config.ExposedPorts}}'
 ~~~
 
-Kỳ vọng tùy phiên bản image: có thể thấy **80/tcp** là declared port. **Không cần container đang chạy** để đọc metadata; nếu image chưa có local hoặc tổ chức chặn pull, dùng artifact image lab sẵn có.
+Expected result depending on image version: **`80/tcp`** appears as a declared port. **No running container is needed** to read metadata; if the image is absent locally or pulls are blocked, use an existing approved lab image.
 
-### 31.3. Chạy thử với loopback host publish
+### 31.3. Test with Loopback Host Publishing
 
 ~~~bash
-# Chỉ chạy trên host lab, dùng host port đã được phép.
+# Run only on a lab host using an approved host port.
 docker run --rm -d --name port-lab \
   -p 127.0.0.1:18080:80 \
   nginx:alpine
@@ -1177,31 +1177,31 @@ curl --fail --show-error --silent --head \
   http://127.0.0.1:18080/
 ~~~
 
-**Giải thích:** Trong bài lab, HTTP cleartext ở **localhost** là đủ để quan sát host mapping; **không phải mẫu triển khai public production**. Một phản hồi HTTP thành công cho thấy kết nối từ **host loopback** hoạt động, **không chứng minh** cổng không thể reachable từ mọi mạng khác hoặc chứng minh quyền ứng dụng.
+**Explanation:** In a lab, cleartext HTTP on **`localhost`** suffices to observe host port mapping; **this is not a public production deployment pattern**. A successful HTTP response proves **host loopback** connectivity works—it **does not prove** the port is unreachable from all other networks or verify application authorization.
 
-### 31.4. Đọc mapping runtime
+### 31.4. Read the Runtime Mapping
 
 ~~~bash
 docker inspect port-lab \
   --format '{{json .NetworkSettings.Ports}}'
 ~~~
 
-Đối chiếu kết quả với **image Config.ExposedPorts**. Hai trường trả lời câu hỏi khác nhau:
+Compare with **image `Config.ExposedPorts`**. Both fields answer distinct questions:
 
-- Image: “Những port nào được image **khai báo**?”
-- Runtime: “Những port được container **publish/map** đến host theo cấu hình quan sát được?”
+- Image: "Which ports did the image **declare**?"
+- Runtime: "Which ports are **published/mapped** to the host in observed container config?"
 
-### 31.5. Dọn tài nguyên lab
+### 31.5. Clean Up Lab Resources
 
 ~~~bash
 docker rm -f port-lab
 ~~~
 
-Chỉ chạy lệnh xóa với **container lab do mình vừa tạo**. Nếu dùng container khác hoặc môi trường có dữ liệu, không thay thế tên theo phỏng đoán.
+Run deletion strictly on the **lab container you created**. If working near other containers or data environments, never guess names.
 
-### 31.6. Bài phân tích không cần tạo thêm traffic
+### 31.6. Analysis Exercise Without Generating Traffic
 
-Giả sử image B khai báo:
+Suppose image B declares:
 
 ~~~text
 EXPOSE 8080/tcp
@@ -1212,33 +1212,33 @@ Actual listeners:
   0.0.0.0:9090
 
 Desired:
-  Gateway được gọi API 8080
-  Collector được gọi metrics 9090
-  Guest workload không được gọi 9090
+  Gateway calls API 8080
+  Collector scrapes metrics 9090
+  Guest workload must not call 9090
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Nếu chạy không có **-p/-P**, image B có tự publish port ra host không?
-2. Nếu chạy **-P**, cần kiểm tra những host mappings nào?
-3. Nếu peer cùng Docker network truy cập 9090, **xóa EXPOSE 9090** có đủ chặn không?
-4. Nếu metrics chỉ cần trong cùng Pod, có thể thay **listen address** thế nào?
-5. Nếu collector ở Pod khác, cần thiết kế **NetworkPolicy/identity** nào?
-6. Khi chính sách chặn khách lạ hoạt động, bằng chứng nào chứng minh **collector hợp lệ vẫn lấy metrics**?
+1. If launched without **`-p`/`-P`**, does image B automatically publish ports to the host?
+2. If launched with **`-P`**, which host mappings must be checked?
+3. If a peer on the same Docker network hits 9090, does **removing `EXPOSE 9090`** block it?
+4. If metrics are needed only within the same Pod, how can the **listen address** change?
+5. If the collector lives in another Pod, what **NetworkPolicy/identity** design is needed?
+6. Once the policy blocks unknown guests, what evidence proves the **authorized collector still scrapes metrics**?
 
-### 31.7. Đọc metadata Kubernetes (chỉ khi có cluster lab)
+### 31.7. Reading Kubernetes Metadata (Only with a Lab Cluster)
 
 ~~~bash
-# Chỉ dùng context/namespace thuộc quyền của mình.
+# Use only a context/namespace under your authority.
 kubectl -n app-prod get deployment catalog-api
 kubectl -n app-prod get svc
 kubectl -n app-prod get ingress
 kubectl -n app-prod get networkpolicy
 ~~~
 
-Không phải cluster nào cũng sử dụng resource **Ingress**; có thể dùng Gateway API hoặc nền tảng khác. Những lệnh **get** chỉ cho biết tài nguyên tại thời điểm quan sát; chúng **không bảo đảm NetworkPolicy được CNI enforce**, và không thay thế việc kiểm tra LB public/private, node firewall hoặc kết nối từ những nguồn đã được cấp quyền.
+Not every cluster uses **`Ingress`** objects; some use Gateway API or platform-specific resources. **`get`** commands report resource definitions at inspection time; they **do not guarantee CNI enforcement of NetworkPolicy**, nor replace checking public/private LBs, node firewalls, or live connectivity from authorized sources.
 
-### Mẫu ghi nhận
+### Recording Template
 
 ~~~text
 Lab ID:                    CONTAINER-PORT-001
@@ -1260,124 +1260,124 @@ Result:                   [PASS / FAIL / INCONCLUSIVE]
 Owner / next action:      [responsible team]
 ~~~
 
-## 32. Ma trận kiểm thử giới hạn exposed ports
+## 32. Verification Matrix for Limiting Exposed Ports
 
-Ma trận nên được thực hiện theo **môi trường và phạm vi có phép**, ưu tiên static analysis, cấu hình runtime và **kết nối thử ít tác động**. Không cần quét toàn bộ host hoặc Internet để kiểm tra những điều được thiết kế bằng policy.
+Run this matrix within **authorized environments and scope**, prioritizing static analysis, runtime configuration, and **low-impact connectivity tests**. You do not need to scan whole hosts or the Internet to verify policy-enforced designs.
 
-| Test ID | Điều kiện cần kiểm | Kết quả mong đợi |
+| Test ID | Condition to Verify | Expected Outcome |
 |---|---|---|
-| **PORT-01** | Image cuối chỉ khai báo API 8080/tcp theo hợp đồng | ExposedPorts không chứa cổng ngoài danh mục |
-| **PORT-02** | Final base image có EXPOSE thừa | CI phát hiện metadata kế thừa và owner xử lý |
-| **PORT-03** | Image không có EXPOSE nhưng process vẫn listen 8080 | Inventory phát hiện listener, không coi không EXPOSE là deny |
-| **PORT-04** | Image EXPOSE 9090 nhưng không có process listen | Phân loại metadata drift, không gắn nhãn service reachable |
-| **PORT-05** | Docker chạy không -p/-P trên bridge | Không tự host-publish bởi EXPOSE |
-| **PORT-06** | Docker -p publish cổng không có EXPOSE | Mapping vẫn được tạo; security policy kiểm tra |
-| **PORT-07** | Docker -P với image có 8080 và 5005 | CI/runbook phát hiện nguy cơ publish cả debug metadata |
-| **PORT-08** | Publish host loopback 127.0.0.1 | Đúng host binding được phê duyệt và có kiểm tra path |
-| **PORT-09** | Runtime publish trên all interfaces ngoài ý định | Policy phát hiện và deployment bị từ chối/sửa |
-| **PORT-10** | App chỉ bind container loopback, có host mapping bridge | Phân loại đúng lỗi reachability/listen address |
-| **PORT-11** | App bind 0.0.0.0 nhưng không host publish | Peer isolation kiểm soát access; không tự kết luận public |
-| **PORT-12** | Compose expose nhưng không có ports | Không tạo host publish chỉ bởi expose |
-| **PORT-13** | Peer cùng Docker network gọi port không trong expose | Kết quả cho thấy expose không phải firewall allowlist |
-| **PORT-14** | Container được bật host networking | Phát hiện node-level port exposure và yêu cầu review |
-| **PORT-15** | hostPort/privileged bị cấm với API thường | Admission policy chặn hoặc có ngoại lệ có hạn |
-| **PORT-16** | Kubernetes Pod có containerPort | Không tự tạo NodePort/LB hoặc public endpoint |
-| **PORT-17** | Kubernetes Service targetPort numeric, Pod không khai containerPort | Không hiểu nhầm metadata thiếu sẽ chặn traffic |
-| **PORT-18** | Service ClusterIP thuộc internal traffic | Chỉ caller theo network policy/mTLS được phép |
-| **PORT-19** | Service loại NodePort xuất hiện ngoài kế hoạch | Detect cổng node, firewall và owner review |
-| **PORT-20** | Service LoadBalancer được tạo | Xác định public/private thật theo provider/config |
-| **PORT-21** | Ingress/Gateway public route vào ClusterIP | Đánh giá cả edge và Pod trust boundary |
-| **PORT-22** | NetworkPolicy chỉ cho trusted gateway vào TCP/8080 | Gateway ALLOW, Pod khác DENY đúng CNI semantics |
-| **PORT-23** | Có NetworkPolicy khác cũng chọn Pod | Xem hợp allow rules, không ngộ nhận policy ghi đè |
-| **PORT-24** | Default-deny egress được bật | DNS/PKI/DB/logging hợp lệ vẫn được permit có kiểm soát |
-| **PORT-25** | Metrics 9090 chỉ phục vụ collector | Caller không được phép không lấy được metrics |
-| **PORT-26** | Remote debug 5005 trong prod | Không listen/publish, runtime config không bật debug |
-| **PORT-27** | Health endpoint được triển khai | Readiness/health đúng, không lộ internal diagnostics |
-| **PORT-28** | Chạy qua IPv4 và IPv6 | Chính sách exposure tương đương theo address family |
-| **PORT-29** | API TLS termination ở gateway | Backend hop được bảo vệ theo policy, auth không bypass |
-| **PORT-30** | Image digest cập nhật sau build | Artifact được deploy khớp image đã kiểm tra |
-| **PORT-31** | Compose/Helm manifest thay đổi port | CI tạo diff, owner phê duyệt, có rollback |
-| **PORT-32** | NetworkPolicy manifest tồn tại nhưng CNI không enforce | Test phát hiện blind spot, không đánh dấu PASS giả |
-| **PORT-33** | API chạy nhưng client thiếu quyền | Application từ chối dù network kết nối được |
-| **PORT-34** | Container bị xâm nhập giả định trong lab | Egress policy hạn chế destination không được duyệt |
-| **PORT-35** | Một node/region dự phòng có cấu hình khác | Phát hiện drift và bảo đảm ALLOW/DENY nhất quán |
-| **PORT-36** | Sau vá lỗi port exposure | Không còn đường ngoài quyền, chức năng hợp lệ vẫn đáp ứng SLO |
+| **PORT-01** | Final image declares only API 8080/tcp per contract | `ExposedPorts` holds no out-of-contract ports |
+| **PORT-02** | Final base image has extra `EXPOSE` | CI flags inherited metadata and owner resolves |
+| **PORT-03** | Image omits `EXPOSE`, yet process listens on 8080 | Inventory catches listener; no `EXPOSE` is not treated as deny |
+| **PORT-04** | Image has `EXPOSE 9090`, no process listens | Classified as metadata drift, not flagged as reachable service |
+| **PORT-05** | Docker runs without `-p`/`-P` on bridge | Not host-published by `EXPOSE` |
+| **PORT-06** | Docker `-p` publishes an un-`EXPOSE`d port | Mapping created; security policy catches it |
+| **PORT-07** | Docker `-P` on image declaring 8080 and 5005 | CI/runbook flags risk of publishing debug metadata |
+| **PORT-08** | Host loopback `127.0.0.1` publish | Approved host binding verified alongside full path |
+| **PORT-09** | Unintended runtime publish on all interfaces | Policy catches and blocks/remediates deployment |
+| **PORT-10** | App binds container loopback with bridge host mapping | Correctly diagnosed as reachability/listen-address issue |
+| **PORT-11** | App binds `0.0.0.0` without host publish | Peer isolation controls access; not mislabeled public |
+| **PORT-12** | Compose `expose` without `ports` | Creates no host publish from `expose` alone |
+| **PORT-13** | Same-network Docker peer calls port omitted from `expose` | Confirms `expose` is not a firewall allowlist |
+| **PORT-14** | Container enables host networking | Node-level port exposure flagged and sent for review |
+| **PORT-15** | `hostPort`/`privileged` forbidden for normal APIs | Admission policy blocks or requires time-bound exception |
+| **PORT-16** | Kubernetes Pod declares `containerPort` | Does not create NodePort/LB or public endpoint |
+| **PORT-17** | Kubernetes Service uses numeric `targetPort` without Pod `containerPort` | Confirmed missing metadata does not block traffic |
+| **PORT-18** | `ClusterIP` Service handles internal traffic | Only policy/mTLS-authorized callers succeed |
+| **PORT-19** | Unplanned `NodePort` Service appears | Detects node port, firewall impact, and owner review |
+| **PORT-20** | `LoadBalancer` Service provisioned | Confirmed true public vs internal scope per provider/config |
+| **PORT-21** | Public Ingress/Gateway routes to `ClusterIP` | Both edge and Pod trust boundaries assessed |
+| **PORT-22** | NetworkPolicy allows only trusted gateway to TCP/8080 | Gateway ALLOW, other Pods DENY per CNI semantics |
+| **PORT-23** | Another NetworkPolicy also selects the Pod | Evaluated additive union of allow rules without false overrides |
+| **PORT-24** | Default-deny egress enabled | Legitimate DNS/PKI/DB/logging permitted under control |
+| **PORT-25** | Metrics 9090 restricted to collector | Unprivileged callers fail to scrape metrics |
+| **PORT-26** | Remote debug 5005 in production | Not listening/published; runtime debug disabled |
+| **PORT-27** | Health endpoint deployed | Readiness/health works without leaking internal diagnostics |
+| **PORT-28** | IPv4 and IPv6 active | Equivalent exposure policy across both address families |
+| **PORT-29** | API TLS terminates at gateway | Backend hop protected per policy; auth not bypassed |
+| **PORT-30** | Image digest updated after build | Deployed artifact matches audited image |
+| **PORT-31** | Compose/Helm manifest alters ports | CI generates diff; owner approves with rollback |
+| **PORT-32** | NetworkPolicy manifest exists while CNI lacks enforcement | Test catches blind spot rather than marking false PASS |
+| **PORT-33** | API runs while client lacks permissions | Application rejects despite network reachability |
+| **PORT-34** | Simulated compromised container in lab | Egress policy blocks unapproved external destinations |
+| **PORT-35** | Standby node/region has differing config | Drift detected; consistent ALLOW/DENY enforced |
+| **PORT-36** | Post-remediation of port exposure | No unauthorized paths remain; legitimate functions meet SLO |
 
-**PASS** phải ghi rõ **nguồn đo, đích, protocol/port, image digest, network namespace, runtime policy và thời điểm**. **INCONCLUSIVE** khi chưa chứng minh được cổng reachable từ đâu, chưa rõ CNI có enforce hay không hoặc không có quyền kiểm tra đường công khai/đường dự phòng.
+**PASS** requires recording **source, destination, protocol/port, image digest, network namespace, runtime policy, and timestamp**. Mark **INCONCLUSIVE** if reachability from real sources, CNI enforcement status, or public/standby paths remain unverified.
 
-## 33. Những hiểu nhầm thường gặp
+## 33. Common Misconceptions
 
-| Hiểu nhầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Accurate Understanding |
 |---|---|---|
-| “EXPOSE tự mở port cho Internet” | EXPOSE là metadata | Kiểm tra -p/-P, Service/LB, route/firewall |
-| “Xóa EXPOSE là đóng port” | Process vẫn có thể listen | Tắt listener hoặc chặn bằng runtime/network policy |
-| “-p chỉ áp dụng với cổng EXPOSE” | Docker cho phép publish cổng được chỉ định không có EXPOSE | Audit runtime mapping độc lập |
-| “-P không liên quan EXPOSE” | -P dựa vào exposed ports | Tránh -P thiếu kiểm soát |
-| “EXPOSE 53 nghĩa cả TCP và UDP” | Không ghi protocol thường mặc định TCP | Khai báo từng protocol cần thiết |
-| “Docker ps hiện 8080/tcp là public” | Có thể chỉ là declared port | Tìm host mapping và kiểm tra path |
-| “Bind 0.0.0.0 trong container nghĩa public Internet” | Chỉ là container interfaces | Xem host publish, route, SG, network policy |
-| “Bind 127.0.0.1 của container cho host truy cập bằng -p” | Loopback thuộc network namespace container | Hiểu đúng namespace và interface |
-| “Docker host loopback publish bảo đảm an toàn tuyệt đối” | Có thể có proxy/forwarding/config/version khác | Xem effective exposure và host firewall |
-| “Compose expose là firewall giữa các service” | Peer trên cùng network có thể gọi listener khác | Phân đoạn network và auth |
-| “Không publish nghĩa mọi container khác bị chặn” | Peer có route trong mạng container có thể truy cập | Network isolation/microsegmentation |
-| “Một Pod là một container” | Pod có thể chứa sidecar, chia sẻ network namespace | Xem tất cả listener của Pod |
-| “Pod containerPort là cổng public” | Chỉ metadata | Xem Service/Ingress/hostPort/hostNetwork |
-| “Không khai containerPort là không thể gọi Pod” | Listener và network có thể vẫn cho phép | Policy/route quyết định reachability |
-| “ClusterIP chỉ cho đúng namespace gọi” | Không phải cơ chế phân quyền namespace mặc định | NetworkPolicy và identity |
-| “Một NetworkPolicy ALLOW mới sẽ ghi đè policy cũ” | Cho phép thường là hợp các policy áp dụng | Xét effective set và test |
-| “Có NetworkPolicy YAML là chắc chắn enforced” | Phụ thuộc CNI hỗ trợ và path | Xác minh trên cluster thật |
-| “Service LoadBalancer luôn private” | Provider/config có thể tạo public LB | Chỉ rõ internal/public và kiểm tra |
-| “hostNetwork không ảnh hưởng cổng” | Pod dùng node network namespace | Node-level exposure và host firewall |
-| “Metrics không có Ingress là an toàn” | Peer trong cluster có thể tới Pod IP | Giới hạn collector/identity |
-| “Một API port là đủ để cấp mọi quyền” | Transport reachability không xác thực user | TLS/mTLS, IAM, object authorization |
-| “TCP open chứng minh HTTP/gRPC thành công” | TLS hoặc application có thể lỗi | End-to-end authorized tests |
-| “Chỉ cần chặn ingress, không cần egress” | Process có thể kết nối ra ngoài | Egress allowlist/policy theo threat model |
-| “Quét EXPOSE là biết toàn bộ attack surface” | Listener có thể không khai báo hoặc xuất hiện theo runtime | Kết hợp artifact + socket + network path |
-| “IPv4 policy tự bảo vệ IPv6” | Dual-stack có đường và rule riêng | Kiểm thử cả IPv4/IPv6 |
-| “Giới hạn port thay thế firewall/WAF” | Không hiểu ứng dụng, token, DDoS hay identity | Defense-in-depth |
-| “Chỉ cần sửa Dockerfile rồi incident kết thúc” | Deployment cũ hoặc LB/Service có thể vẫn tồn tại | Readback runtime và kiểm thử ALLOW/DENY |
+| "`EXPOSE` opens ports to the Internet." | `EXPOSE` is metadata only | Inspect `-p`/`-P`, Service/LB, routes/firewalls |
+| "Removing `EXPOSE` closes the port." | Processes can still listen | Disable listener or block via runtime/network policy |
+| "`-p` works only on `EXPOSE`d ports." | Docker publishes any specified container port without `EXPOSE` | Audit runtime mappings independently |
+| "`-P` has nothing to do with `EXPOSE`." | `-P` reads exposed ports | Avoid uncontrolled `-P` |
+| "`EXPOSE 53` covers both TCP and UDP." | Omitting protocol normally defaults to TCP | Declare every required protocol explicitly |
+| "`docker ps` showing `8080/tcp` means it is public." | That can reflect declared metadata only | Look for host mappings and verify paths |
+| "Binding `0.0.0.0` in a container means public Internet." | Applies to container interfaces only | Check host publish, routes, SGs, network policies |
+| "Binding `127.0.0.1` in a container lets the host reach it via `-p`." | Loopback is scoped to the container's netns | Understand namespaces and interfaces accurately |
+| "Docker host loopback publishing guarantees absolute safety." | Proxies, forwarding, config, or version quirks may expose it | Inspect effective exposure and host firewalls |
+| "Compose `expose` acts as a firewall between services." | Same-network peers can call other listening ports | Segment networks and enforce auth |
+| "No publish means all other containers are blocked." | Peers with routes on the container network can reach it | Apply network isolation/microsegmentation |
+| "One Pod equals one container." | Pods often run sidecars sharing the netns | Inspect all listeners across the Pod |
+| "Pod `containerPort` is a public port." | Metadata only | Inspect Service/Ingress/`hostPort`/`hostNetwork` |
+| "Omitting `containerPort` makes a Pod uncallable." | Listeners and network paths can still serve | Policies and routes govern reachability |
+| "`ClusterIP` allows calls only from the same namespace." | Not a default namespace isolation boundary | Use NetworkPolicy and identity |
+| "A newer ALLOW NetworkPolicy overrides older ones." | Permissions are the union of applicable policies | Inspect effective policy set and test |
+| "Having a NetworkPolicy YAML means it is enforced." | Depends on CNI support and traffic paths | Verify on the live cluster |
+| "`LoadBalancer` Services are always private." | Provider/config may provision a public LB | Specify internal/public explicitly and verify |
+| "`hostNetwork` has no effect on ports." | Pod shares the node's network namespace | Creates node-level exposure needing host firewalls |
+| "Metrics without Ingress are safe." | In-cluster peers can reach the Pod IP | Restrict collectors and verify identity |
+| "An open API port grants full permissions." | Transport reachability does not authenticate users | Enforce TLS/mTLS, IAM, object authorization |
+| "TCP open proves HTTP/gRPC works." | TLS or application auth can reject | Run end-to-end authorized tests |
+| "Blocking ingress is enough; ignore egress." | Processes can initiate outbound connections | Apply egress allowlists/policies per threat model |
+| "Scanning `EXPOSE` reveals the full attack surface." | Listeners may be undeclared or runtime-enabled | Combine artifact, socket, and network-path checks |
+| "IPv4 policies automatically protect IPv6." | Dual-stack follows distinct paths and rules | Test both IPv4 and IPv6 |
+| "Port restriction replaces firewalls/WAFs." | Port rules do not inspect apps, tokens, DDoS, or identities | Defense in depth |
+| "Fixing the Dockerfile closes the incident." | Existing deployments or LBs/Services may remain live | Read back runtime state and re-test ALLOW/DENY |
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Giải thích vì sao **EXPOSE 8080** không tự làm một TCP service reachable từ host hoặc Internet.
-2. Phân biệt **declared, listening, published, reachable và authorized** bằng một ví dụ.
-3. Một image không có EXPOSE nhưng chạy **docker run -p 18080:8080** có thể reachable không? Cần thêm điều kiện gì?
-4. **docker run -P** khác **-p** thế nào, và vì sao metadata thừa kế từ base image quan trọng?
-5. Dockerfile **EXPOSE 53** mặc định mô tả protocol nào? Làm sao khai báo UDP/53?
-6. Vì sao **Docker ps** hiện cổng không đủ để kết luận port public?
-7. Khi process trong container chỉ bind **127.0.0.1:8080**, mapping bridge từ host tới container IP:8080 có thể gặp vấn đề gì?
-8. **127.0.0.1** của container có giống host localhost không? Khi nào namespace được chia sẻ?
-9. Với Compose, **expose** và **ports** tạo những hành vi khác nhau ra sao?
-10. Nếu hai service cùng user-defined Docker network, xóa **expose 9090** có chặn peer gọi listener 9090 không?
-11. Vì sao việc tách network public gateway, backend và DB có lợi hơn nối mọi container chung mạng?
-12. Dùng **host network mode** thay đổi giả định gì về việc publish cổng?
-13. Vì sao nên hạn chế privileged/capabilities dù chỉ một port API được mở?
-14. Một Pod gồm app và sidecar có chia sẻ localhost và không gian port không?
-15. Metadata **containerPort** ở Kubernetes có tự tạo Service hoặc NodePort không?
-16. Service **ClusterIP, NodePort và LoadBalancer** khác nhau thế nào về đường truy cập?
-17. Vì sao **ClusterIP** chưa đủ bảo vệ API khỏi Pod không đáng tin trong cùng cluster?
-18. Một Service targetPort numeric có thể route tới Pod dù Pod không khai containerPort không?
-19. Một **Ingress** public có thể route tới Service ClusterIP không? Hệ quả với security boundary?
-20. Một Kubernetes **NetworkPolicy** chỉ cho gateway truy cập có cần CNI enforce không? Làm thế nào kiểm chứng?
-21. Trong NetworkPolicy **from** cùng một phần tử có namespaceSelector và podSelector khác gì việc dùng hai phần tử riêng?
-22. Vì sao **hai NetworkPolicy cùng chọn một Pod** không tự có quan hệ deny-overrides-allow?
-23. Nếu default-deny egress được bật, những dependency mạng nào cần inventory trước?
-24. Khi metrics chỉ cần sidecar cùng Pod, nên cân nhắc bind address và trust boundary ra sao?
-25. Vì sao việc bỏ cổng debug trong **EXPOSE** chưa đủ nếu JVM vẫn bật remote debugger?
-26. Image scanning và runtime listener inspection có những blind spot khác nhau nào?
-27. Một NodePort hoặc hostPort được thêm trong deployment có thể làm thay đổi network exposure như thế nào?
-28. Nếu LB trả public IP trong khi image không EXPOSE, cần đánh giá những resource nào?
-29. Khi IPv6 được bật, tại sao một kiểm thử chỉ từ IPv4 có thể bỏ sót đường truy cập ngoài quyền?
-30. Những bằng chứng tối thiểu nào giúp kết luận một port đã bị chặn từ **nguồn không được phép** nhưng vẫn phục vụ **collector hoặc gateway hợp lệ**?
-31. Vì sao giảm số lượng port không thay thế authentication và object-level authorization?
-32. Thiết kế một **port contract** cho API 8080, metrics 9090 và debug 5005 trong môi trường production.
-33. Hãy nêu runbook xử lý khi phát hiện container mới listen **0.0.0.0:5005** sau deploy.
-34. Tại sao phải ghi **image digest**, không chỉ image tag, khi xác minh thay đổi EXPOSE?
+1. Explain why **`EXPOSE 8080`** does not automatically make a TCP service reachable from the host or Internet.
+2. Distinguish **declared, listening, published, reachable, and authorized** using a concrete example.
+3. Can an image with no `EXPOSE` become reachable via **`docker run -p 18080:8080`**? What additional conditions are required?
+4. How does **`docker run -P`** differ from **`-p`**, and why does metadata inherited from base images matter?
+5. Which protocol does Dockerfile **`EXPOSE 53`** describe by default? How do you declare UDP/53?
+6. Why is seeing a port in **`docker ps`** insufficient to conclude it is public?
+7. When a process inside a container binds **`127.0.0.1:8080`**, what problem occurs with a bridge host mapping forwarding to `container IP:8080`?
+8. Is container **`127.0.0.1`** the same as host `localhost`? When is a namespace shared?
+9. In Compose, how do **`expose`** and **`ports`** behave differently?
+10. If two services share a user-defined Docker network, does deleting **`expose 9090`** stop a peer from calling a listener on 9090?
+11. Why is separating networks for public gateways, backends, and DBs safer than attaching all containers to one network?
+12. What assumptions about port publishing change when using **host network mode**?
+13. Why must `privileged`/capabilities be restricted even when only a single API port is opened?
+14. Do an app and sidecar in the same Pod share `localhost` and port space?
+15. Does Kubernetes **`containerPort`** metadata automatically create a Service or NodePort?
+16. How do **`ClusterIP`, `NodePort`, and `LoadBalancer`** Services differ in access paths?
+17. Why is **`ClusterIP`** insufficient to protect an API from untrusted Pods in the same cluster?
+18. Can a Service with a numeric `targetPort` route to a Pod even if the Pod omits `containerPort`?
+19. Can a public **Ingress** route to a `ClusterIP` Service? What does that imply for security boundaries?
+20. Does a Kubernetes **NetworkPolicy** permitting only a gateway require CNI enforcement? How do you verify it?
+21. In NetworkPolicy **`from`**, how does placing `namespaceSelector` and `podSelector` in one item differ from placing them in two separate items?
+22. Why do **two NetworkPolicies selecting the same Pod** not exhibit deny-overrides-allow precedence?
+23. When default-deny egress is enabled, which network dependencies must be inventoried beforehand?
+24. When metrics are consumed only by a co-located sidecar in the same Pod, how should bind address and trust boundary be handled?
+25. Why is removing a debug port from **`EXPOSE`** insufficient if the JVM still enables remote debugging?
+26. What different blind spots do image scanning and runtime listener inspection each have?
+27. How can adding a `NodePort` or `hostPort` in a deployment alter network exposure?
+28. If an LB exposes a public IP while the image declares no `EXPOSE`, which resources must be audited?
+29. When IPv6 is enabled, why can IPv4-only testing miss unauthorized access paths?
+30. What minimum evidence proves a port is blocked from **unauthorized sources** while still serving an **approved collector or gateway**?
+31. Why does minimizing port counts not replace authentication and object-level authorization?
+32. Design a **port contract** for API 8080, metrics 9090, and debug 5005 in production.
+33. Outline a response runbook when a newly deployed container is caught listening on **`0.0.0.0:5005`**.
+34. Why must you record the **image digest**, not just the image tag, when verifying `EXPOSE` changes?
 
-## 35. Ghi nhớ trọng tâm
+## 35. Key Takeaways
 
-**EXPOSE là khai báo metadata của image, không phải firewall, không tự publish port và không ngăn một ứng dụng listen cổng khác.** Hãy phân biệt năm trạng thái **declared → listening → published → reachable → authorized**. Với Docker, **-p** có thể publish bất kỳ container port được chọn dù không EXPOSE, trong khi **-P** dựa vào exposed ports và có thể publish cả cổng debug/metrics ngoài ý định. Compose **expose** cũng không phải allowlist giữa các container; **ports** mới là cấu hình yêu cầu host publishing.
+**`EXPOSE` is image declaration metadata—not a firewall, not port publishing, and not a block preventing apps from binding other ports.** Distinguish the five states: **declared → listening → published → reachable → authorized**. In Docker, **`-p`** publishes any chosen container port even without `EXPOSE`, whereas **`-P`** reads exposed ports and can unintentionally publish debug/metrics ports. Compose **`expose`** is not an inter-container allowlist; **`ports`** requests host publishing.
 
-Trong Kubernetes, **containerPort** chỉ là khai báo. Đường truy cập thật phụ thuộc **Pod listener, Service type, Ingress/Gateway, hostPort/hostNetwork, CNI NetworkPolicy, cloud LB, firewall và identity policy**. Pod có thể chứa nhiều container dùng chung network namespace; một port chỉ bind localhost có thể truy cập từ sidecar cùng Pod nhưng không tự reachable qua Pod IP. **ClusterIP không phải phân quyền caller**; mTLS, token và object authorization vẫn cần thiết.
+In Kubernetes, **`containerPort`** is declarative only. Actual exposure depends on **Pod listeners, Service type, Ingress/Gateway, `hostPort`/`hostNetwork`, CNI NetworkPolicy, cloud LBs, firewalls, and identity policies**. A Pod can hold multiple containers sharing a network namespace; a loopback-bound port may be callable by a sidecar in the same Pod while remaining unreachable over the Pod IP. **`ClusterIP` does not authorize callers**; mTLS, tokens, and object authorization remain essential.
 
-Để giới hạn bề mặt tấn công, hãy **không khởi động debug/admin listeners không cần thiết**, khai báo image ports tối thiểu, tách runtime profiles, hạn chế host binding và network membership, áp **ingress/egress policy theo caller**, kiểm tra cả IPv4/IPv6 và cloud boundaries. Quy trình đáng tin phải đối chiếu **final image digest/ExposedPorts, runtime mappings, actual listening sockets, Service/Ingress/NetworkPolicy và phép kiểm thử ALLOW/DENY có quyền**, có CI/CD guardrails, telemetry, runbook và rollback. **Một image không EXPOSE không mặc nhiên an toàn; một port không public cũng không mặc nhiên an toàn với mọi peer trong mạng nội bộ.**
+To shrink the attack surface, **never start unnecessary debug/admin listeners**, declare minimal image ports, separate runtime profiles, constrain host binds and network memberships, enforce **caller-scoped ingress/egress policies**, and verify IPv4/IPv6 and cloud boundaries. A trustworthy workflow reconciles **final image digest/`ExposedPorts`, runtime mappings, live listening sockets, Service/Ingress/NetworkPolicy, and authorized ALLOW/DENY tests**, backed by CI/CD guardrails, telemetry, runbooks, and rollback. **An image with no `EXPOSE` is not automatically safe; an unpublished port is not automatically safe from internal network peers.**

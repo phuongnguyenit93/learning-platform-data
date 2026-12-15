@@ -1,591 +1,591 @@
-# WPA2 và WPA3: bảo vệ kết nối Wi-Fi bằng xác thực, mã hóa và phân đoạn mạng
+# WPA2 and WPA3: protecting Wi-Fi connections through authentication, encryption, and network segmentation
 
-## 1. Vì sao phải hiểu WPA2 và WPA3?
+## 1. Why understand WPA2 and WPA3?
 
-**Wi-Fi Protected Access 2 (WPA2)** và **Wi-Fi Protected Access 3 (WPA3)** là các thế hệ cơ chế bảo mật dành cho mạng Wi-Fi, quy định các phương pháp xác thực, thiết lập khóa và bảo vệ trao đổi dữ liệu qua đường vô tuyến. Chúng giúp giảm nguy cơ người ở gần bắt trộm lưu lượng, truy cập trái phép vào mạng hoặc giả mạo một số thông điệp điều khiển. Tuy nhiên, mức độ bảo vệ phụ thuộc **chế độ Personal/Enterprise, cấu hình AP và client, cách xác thực, chính sách quản trị và các lớp phòng vệ phía sau Wi-Fi**.
+**Wi-Fi Protected Access 2 (WPA2)** and **Wi-Fi Protected Access 3 (WPA3)** are generations of security mechanisms for Wi-Fi networks that define authentication methods, key establishment, and protection of wireless data exchanges. They help reduce the risk of nearby eavesdropping, unauthorized network access, or spoofing of certain control messages. However, the level of protection depends on **Personal/Enterprise mode, AP and client configuration, authentication method, governance policies, and defense layers behind Wi-Fi**.
 
-Hãy tưởng tượng một văn phòng có:
+Imagine an office with:
 
-- SSID `Corp` phục vụ laptop nhân viên, truy cập hệ thống nội bộ.
-- SSID `Guest` cho khách, chỉ dùng Internet.
-- SSID `IoT` cho máy in, TV phòng họp và cảm biến.
+- An SSID `Corp` for employee laptops accessing internal systems.
+- An SSID `Guest` for visitors, Internet-only.
+- An SSID `IoT` for printers, conference-room TVs, and sensors.
 
-Nếu tất cả các thiết bị đều dùng một mật khẩu Wi-Fi chia sẻ và được đưa vào cùng VLAN, một thiết bị bị lộ mật khẩu có thể có đường mạng tới nhiều tài sản khác. Nâng từ WPA2 lên WPA3 có thể cải thiện **xác thực và bảo vệ kết nối vô tuyến**, nhưng **không tự tạo ra phân đoạn Guest/IoT/Production**, không thay thế firewall, NAC, VPN/ZTNA, IDS/IPS hoặc quyền ứng dụng.
+If all devices use a single shared Wi-Fi password and land in the same VLAN, one device leaking the password can gain network paths to many other assets. Upgrading from WPA2 to WPA3 can improve **authentication and wireless link protection**, yet **does not automatically create Guest/IoT/Production segmentation**, nor does it replace firewalls, NAC, VPN/ZTNA, IDS/IPS, or application authorization.
 
-> **Nguyên lý xuyên suốt:** WPA2/WPA3 chủ yếu bảo vệ **liên kết vô tuyến giữa thiết bị và điểm truy cập**. Sau khi thiết bị đã vào mạng, **NAC, identity, VLAN/role, firewall, TLS/mTLS và application authorization** mới quyết định thiết bị được phép truy cập tài nguyên nào.
+> **Overarching principle:** WPA2/WPA3 primarily protect the **wireless link between a device and an access point**. Once a device is on the network, **NAC, identity, VLAN/role, firewall, TLS/mTLS, and application authorization** determine which resources it may access.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt WPA2-Personal, WPA2-Enterprise, WPA3-Personal, WPA3-Enterprise và mạng mở dùng **Enhanced Open (OWE)**.
-2. Giải thích ở mức kiến trúc **PSK, SAE, 802.1X/EAP, 4-way handshake, khóa phiên và PMF**.
-3. Biết điểm mạnh, điểm yếu và giới hạn của WPA3 so với WPA2 mà không mặc định WPA3 loại bỏ mọi nguy cơ.
-4. Thiết kế Wi-Fi doanh nghiệp có xác thực, phân đoạn, giám sát và tương thích thiết bị phù hợp.
-5. Lập kế hoạch chuyển đổi và kiểm thử an toàn trước khi tắt WPA2 hoặc thay đổi SSID.
+1. Distinguish WPA2-Personal, WPA2-Enterprise, WPA3-Personal, WPA3-Enterprise, and open networks using **Enhanced Open (OWE)**.
+2. Explain at an architectural level **PSK, SAE, 802.1X/EAP, the 4-way handshake, session keys, and PMF**.
+3. Identify the strengths, weaknesses, and limitations of WPA3 relative to WPA2 without assuming WPA3 eliminates all risks.
+4. Design enterprise Wi-Fi with appropriate authentication, segmentation, monitoring, and device compatibility.
+5. Plan safe transitions and testing before disabling WPA2 or changing SSIDs.
 
-## 2. Những thành phần trong một kết nối Wi-Fi
+## 2. Components in a Wi-Fi connection
 
-| Thành phần | Chức năng | Ghi chú bảo mật |
+| Component | Function | Security notes |
 |---|---|---|
-| **Station (STA)** | laptop, điện thoại, IoT client sử dụng Wi-Fi | cần xác thực AP/chính sách, cập nhật driver và hệ điều hành |
-| **Access Point (AP)** | cung cấp BSS và kết nối client vào hệ thống phân phối | có thể quản lý bởi controller/cloud; phải bảo vệ quyền cấu hình |
-| **SSID** | tên mạng được quảng bá/cấu hình | tên có thể trùng với mạng khác; **không phải bằng chứng danh tính AP** |
-| **BSSID** | định danh vô tuyến gắn với một BSS, thường thể hiện dưới dạng MAC | có thể bị giả mạo; không nên dùng một mình để tin AP |
-| **Authentication server / RADIUS** | tiếp nhận yêu cầu xác thực 802.1X/EAP của Enterprise | phải bảo vệ kênh và xác thực danh tính server |
-| **Authenticator** | AP hoặc hệ thống mạng điều khiển quyền truy cập | áp dụng quyết định EAP/802.1X, vai trò/VLAN/ACL khi hỗ trợ |
-| **Controller / cloud management** | quản lý AP, policy, chứng chỉ, roaming và telemetry | là control plane quan trọng; bảo vệ MFA/RBAC và audit |
-| **DHCP/DNS/IPAM** | cấp địa chỉ, phân giải tên và quản lý IP | IP được cấp **không** thay thế user/device identity |
-| **Firewall / segmentation** | hạn chế luồng giữa các vùng và đến dịch vụ nội bộ | cần sau khi người dùng đã truy cập Wi-Fi thành công |
+| **Station (STA)** | Laptop, phone, or IoT client using Wi-Fi | Must validate AP/policy; keep drivers and OS updated |
+| **Access Point (AP)** | Provides BSS and connects clients to the distribution system | May be managed by controller/cloud; must protect config permissions |
+| **SSID** | Broadcast/configured network name | Names can collide with other networks; **not proof of AP identity** |
+| **BSSID** | Radio identifier tied to a BSS, typically expressed as a MAC | Can be spoofed; should not be relied on alone to trust an AP |
+| **Authentication server / RADIUS** | Receives Enterprise 802.1X/EAP authentication requests | Must protect channel and authenticate server identity |
+| **Authenticator** | AP or network system controlling access | Enforces EAP/802.1X decisions, roles/VLANs/ACLs when supported |
+| **Controller / cloud management** | Manages APs, policies, certificates, roaming, and telemetry | Critical control plane; protect with MFA/RBAC and audit |
+| **DHCP/DNS/IPAM** | Assigns addresses, resolves names, and manages IPs | Assigned IP does **not** replace user/device identity |
+| **Firewall / segmentation** | Restricts flows between zones and to internal services | Required after the user successfully connects to Wi-Fi |
 
-Trong chuẩn 802.11, quá trình **khám phá AP, xác thực và association ở tầng liên kết** khác với việc **xác thực danh tính người dùng hay chứng chỉ Enterprise**. Đặc biệt, các thuật ngữ “open system authentication” ở bước 802.11 không có nghĩa ứng dụng phía sau đã xác thực người dùng.
+In the 802.11 standard, **AP discovery, link-layer authentication, and association** differ from **Enterprise user or certificate identity verification**. In particular, “open system authentication” at the 802.11 step does not mean backend applications have authenticated the user.
 
-### 2.1. Các mốc của một phiên kết nối
+### 2.1. Milestones of a connection session
 
 ```mermaid
 flowchart LR
-  D[Discovery: tìm SSID / BSSID] --> N[Chọn AP và tham số bảo mật]
+  D[Discovery: find SSID / BSSID] --> N[Select AP and security parameters]
   N --> A[802.11 authentication / association]
-  A --> K[Thiết lập vật liệu khóa: PSK, SAE hoặc 802.1X]
-  K --> H[4-way handshake và cài khóa]
-  H --> E[Trao đổi dữ liệu được bảo vệ]
-  E --> P[Quyền mạng và quyền ứng dụng]
+  A --> K[Establish key material: PSK, SAE, or 802.1X]
+  K --> H[4-way handshake and install keys]
+  H --> E[Protected data exchange]
+  E --> P[Network and application permissions]
 ```
 
-Trên thực tế **SAE authentication** có các bước gắn với quá trình xác thực 802.11 và diễn ra trước association hoàn tất; EAP/802.1X diễn ra theo quy trình Enterprise sau bước kết nối lớp 2 phù hợp. Sơ đồ chỉ thể hiện **những giai đoạn logic**, không phải thứ tự message chi tiết giống nhau cho mọi chế độ.
+In practice, **SAE authentication** has steps integrated into the 802.11 authentication process and occurs before association completes; EAP/802.1X follows the Enterprise flow after the appropriate Layer-2 connection step. The diagram depicts **logical stages**, not an identical detailed message sequence for every mode.
 
-## 3. WPA2-Personal: mật khẩu chung và khóa PSK
+## 3. WPA2-Personal: shared password and PSK
 
-**WPA2-Personal** thường dùng cơ chế **Pre-Shared Key (PSK)**. Người quản trị cấu hình một passphrase Wi-Fi; các thiết bị được cung cấp passphrase đó dùng nó và thông tin SSID để tạo vật liệu khóa phù hợp. Với kiểu passphrase phổ biến, WPA2-PSK dùng hàm dẫn xuất khóa dựa trên PBKDF2-HMAC-SHA1 theo đặc tả để tạo PSK dài 256 bit.
+**WPA2-Personal** commonly uses **Pre-Shared Key (PSK)**. Administrators configure a Wi-Fi passphrase; provisioned devices use it and the SSID to derive key material. With the common passphrase method, WPA2-PSK uses a PBKDF2-HMAC-SHA1 key derivation function per specification to produce a 256-bit PSK.
 
-Điểm quan trọng:
+Key points:
 
-- **SSID và passphrase liên quan tới việc tạo PSK** theo quy trình được chuẩn hóa. Việc đổi SSID có thể khiến khóa dẫn xuất khác, nhưng không thay thế nhu cầu mật khẩu mạnh.
-- Nhiều thiết bị có thể cùng biết **mật khẩu Wi-Fi dùng chung**; thu hồi quyền của một thiết bị có thể đòi hỏi đổi mật khẩu cho những thiết bị khác nếu không có cơ chế tách quyền.
-- Mỗi client vẫn dùng các **khóa phiên riêng** sau quá trình thiết lập khóa thích hợp. Chia sẻ passphrase không có nghĩa mọi unicast frame của mọi client luôn được mã hóa bằng cùng một khóa phiên.
-- Một người biết mật khẩu chung có thể tham gia mạng nếu các kiểm soát khác không ngăn; WPA2-PSK không tự ràng buộc quyền vào danh tính nhân viên cụ thể.
+- **SSID and passphrase both feed into PSK derivation** per standardized procedure. Changing the SSID changes the derived key, but does not substitute for a strong password.
+- Many devices can know the **shared Wi-Fi password**; revoking one device's access may require changing the password on all others if no separation mechanism exists.
+- Each client still uses **unique session keys** after proper key establishment. Sharing a passphrase does not mean all unicast frames for all clients are encrypted under the same session key.
+- Anyone knowing the shared password can join the network unless other controls block them; WPA2-PSK does not automatically bind permissions to a specific employee identity.
 
-### 3.1. Điểm yếu quan trọng của passphrase yếu
+### 3.1. Major weakness of weak passphrases
 
-Trong WPA2-Personal, dữ liệu xác thực từ quá trình bắt tay được quan sát hợp lệ có thể tạo điều kiện cho **đoán mật khẩu ngoại tuyến** nếu passphrase yếu. Điều này khác với việc phải thử mỗi ứng viên bằng cách đăng nhập lại với AP.
+In WPA2-Personal, legitimately observed handshake authentication data can enable **offline password guessing** if the passphrase is weak. This differs from having to try each candidate by re-authenticating against the AP.
 
-Vì thế, **mật khẩu dài, ngẫu nhiên và không tái sử dụng** rất quan trọng. Không dùng tên công ty, số điện thoại, địa chỉ hay một mẫu dễ đoán làm mật khẩu Wi-Fi; đổi mật khẩu khi có căn cứ bị lộ, thiết bị ngoài ý muốn được cấp quyền hoặc khi lifecycle yêu cầu.
+Therefore, a **long, random, non-reused password** is essential. Never use a company name, phone number, address, or guessable pattern as a Wi-Fi password; rotate passwords when exposure is suspected, when unintended devices gained access, or per lifecycle policy.
 
-Không nên suy luận rằng việc dùng WPA2-Personal đồng nghĩa một mạng đã bị xâm nhập: với cấu hình và mật khẩu tốt, WPA2-CCMP vẫn là cơ chế bảo vệ được sử dụng rộng rãi cho nhiều môi trường. Quyết định nâng cấp phải xem **mức rủi ro, hỗ trợ WPA3 của thiết bị và phương án chuyển đổi**.
+Do not conclude that using WPA2-Personal means a network is compromised: with good configuration and a strong password, WPA2-CCMP remains a widely used protection mechanism for many environments. Upgrade decisions must consider **risk level, client WPA3 support, and transition plans**.
 
-### 3.2. PSK và identity
+### 3.2. PSK and identity
 
-Với một SSID chung, bản thân việc biết passphrase **không chứng minh**:
+With a shared SSID, merely knowing the passphrase **does not prove**:
 
-- Thiết bị thuộc tổ chức.
-- Người dùng đang sử dụng thiết bị là nhân viên hợp lệ.
-- Thiết bị đạt yêu cầu MDM/EDR/patch.
-- Người dùng có quyền truy cập database, intranet hoặc quản trị hệ thống.
+- The device belongs to the organization.
+- The person using the device is a legitimate employee.
+- The device meets MDM/EDR/patch requirements.
+- The user has permission to access databases, intranets, or system administration.
 
-Đó là lý do mạng doanh nghiệp nhạy cảm thường dùng **WPA2/WPA3-Enterprise với 802.1X**, phân đoạn và định danh thiết bị/người dùng; hoặc bổ sung cơ chế identity-aware ở lớp truy cập nếu không thể triển khai Enterprise đồng loạt.
+That is why sensitive enterprise networks typically use **WPA2/WPA3-Enterprise with 802.1X**, segmentation, and device/user identity—or add identity-aware controls at the access layer if Enterprise cannot be deployed uniformly.
 
-## 4. WPA2-Enterprise: 802.1X, EAP và danh tính riêng
+## 4. WPA2-Enterprise: 802.1X, EAP, and individual identity
 
-**WPA2-Enterprise** dùng khung **IEEE 802.1X** kết hợp các phương thức **EAP** và thường có **RADIUS** để xác thực thiết bị/người dùng theo chính sách tổ chức. Thay vì một mật khẩu Wi-Fi chung cho toàn SSID, thiết bị có thể sử dụng chứng chỉ hoặc credential cá nhân tùy phương thức EAP được chọn.
+**WPA2-Enterprise** uses the **IEEE 802.1X** framework combined with **EAP** methods and typically **RADIUS** to authenticate devices/users per organizational policy. Instead of a single SSID-wide shared Wi-Fi password, devices can use certificates or individual credentials depending on the chosen EAP method.
 
-Các vai trò:
+Roles:
 
-1. **Supplicant:** phần mềm 802.1X trên laptop hoặc thiết bị.
-2. **Authenticator:** AP/controller hoặc thiết bị mạng điều khiển kết nối.
-3. **Authentication server:** hệ thống RADIUS/EAP xác minh credential và trả quyết định.
+1. **Supplicant:** 802.1X software on the laptop or device.
+2. **Authenticator:** AP/controller or network device controlling connectivity.
+3. **Authentication server:** RADIUS/EAP system verifying credentials and returning a decision.
 
 ```mermaid
 sequenceDiagram
   participant STA as Laptop / Supplicant
   participant AP as AP / Authenticator
   participant AAA as RADIUS / EAP Server
-  STA->>AP: Kết nối SSID Enterprise
-  AP->>AAA: Chuyển trao đổi EAP theo cơ chế AAA
-  AAA-->>STA: Thông tin server cần xác minh qua EAP phù hợp
-  STA-->>AAA: Bằng chứng xác thực client theo EAP
-  AAA-->>AP: Access-Accept / Reject và thông tin khóa/chính sách
-  AP->>STA: Hoàn tất 4-way handshake nếu được chấp nhận
-  STA->>AP: Lưu lượng qua Wi-Fi được mã hóa
+  STA->>AP: Connect to Enterprise SSID
+  AP->>AAA: Relay EAP exchange via AAA mechanism
+  AAA-->>STA: Server info to verify via appropriate EAP
+  STA-->>AAA: Client auth proof per EAP
+  AAA-->>AP: Access-Accept / Reject and key/policy info
+  AP->>STA: Complete 4-way handshake if accepted
+  STA->>AP: Encrypted Wi-Fi traffic
 ```
 
-Sơ đồ chỉ thể hiện quan hệ logic: EAP được encapsulate qua AP/RADIUS, không phải client có đường IP trực tiếp tới RADIUS trong mọi giai đoạn. Các bước thực tế phụ thuộc **EAP method, hệ điều hành, cách cấu hình 802.1X và AAA deployment**.
+The diagram shows logical relationships: EAP is encapsulated across the AP/RADIUS, not that the client has direct IP reachability to RADIUS at all stages. Exact steps depend on **EAP method, OS, 802.1X configuration, and AAA deployment**.
 
-### 4.1. EAP-TLS và kiểm tra certificate
+### 4.1. EAP-TLS and certificate verification
 
-**EAP-TLS** sử dụng TLS và chứng chỉ theo cấu hình; với mô hình xác thực lẫn nhau phổ biến, cả server và client được xác minh bằng chứng chỉ số. Điều này giúp giảm phụ thuộc vào mật khẩu Wi-Fi chia sẻ, nhưng hiệu lực bảo mật yêu cầu:
+**EAP-TLS** uses TLS and certificates as configured; in the common mutual-authentication model, both server and client are verified via digital certificates. This reduces reliance on shared Wi-Fi passwords, though security effectiveness requires:
 
-- Cài **CA/trust anchors** được phép và ràng buộc **danh tính máy chủ EAP/RADIUS được mong đợi**.
-- Không khuyến khích người dùng chọn “accept any certificate” hoặc tắt kiểm tra chứng chỉ server.
-- Cấp, lưu, xoay vòng, thu hồi certificate và private key theo vòng đời thiết bị.
-- Dùng MDM/PKI hoặc enrollment được kiểm soát để tránh sao chép credential sang thiết bị không phù hợp.
-- Thiết kế các nhóm quyền theo user/device và posture, không chỉ “certificate còn hạn”.
+- Installing approved **CAs/trust anchors** and pinning the **expected EAP/RADIUS server identity**.
+- Not letting users click “accept any certificate” or disable server certificate checks.
+- Issuing, storing, rotating, and revoking certificates and private keys across the device lifecycle.
+- Using MDM/PKI or controlled enrollment to prevent copying credentials onto unauthorized devices.
+- Designing permission groups by user/device and posture, not merely “certificate not expired.”
 
-Các phương thức dựa trên password bên trong tunnel EAP, như một số cấu hình PEAP, có những đặc tính/rủi ro khác với EAP-TLS và cần review riêng. **Mọi cấu hình mang nhãn “Enterprise” không tự động có mức xác thực, chống phishing và khả năng quản lý khóa như nhau.**
+Password-based methods inside an EAP tunnel, such as some PEAP configurations, have different characteristics/risks than EAP-TLS and require separate review. **Not every configuration labeled “Enterprise” automatically provides equal authentication, phishing resistance, and key management.**
 
-### 4.2. RADIUS không thay thế application authorization
+### 4.2. RADIUS does not replace application authorization
 
-RADIUS có thể trả kết quả xác thực và một số thuộc tính role/VLAN/ACL theo cơ chế hỗ trợ. Sau khi client được vào VLAN nhân viên, ứng dụng vẫn phải xác thực/ủy quyền các thao tác cụ thể.
+RADIUS can return the authentication result and certain role/VLAN/ACL attributes where supported. After the client lands on the employee VLAN, applications must still authenticate/authorize specific operations.
 
-Một nhân viên đã xác thực EAP-TLS không mặc nhiên có quyền vào database Production. Thiết kế nên kết hợp **dynamic VLAN/role, firewall, VPN/ZTNA, ứng dụng IdP và audit**.
+An employee authenticated via EAP-TLS does not automatically have permission to access Production databases. Designs should combine **dynamic VLAN/role, firewall, VPN/ZTNA, application IdP, and audit**.
 
-### 4.3. Bảo vệ kênh AAA và private infrastructure
+### 4.3. Protecting the AAA channel and private infrastructure
 
-802.1X/EAP không đồng nghĩa mọi thông điệp giữa AP và RADIUS được mã hóa end-to-end bởi RADIUS truyền thống. Phải xét **network segmentation giữa thiết bị xác thực và AAA**, secret/chính sách RADIUS, khả năng sử dụng **RADIUS over TLS (RadSec)** nếu được hỗ trợ, HA, nguồn thời gian và giám sát sự kiện thất bại.
+802.1X/EAP does not mean all messages between AP and RADIUS are encrypted end-to-end by traditional RADIUS. Consider **network segmentation between authenticators and AAA**, RADIUS secrets/policies, using **RADIUS over TLS (RadSec)** where supported, HA, time sources, and failure-event monitoring.
 
-Nếu AAA không khả dụng, tổ chức phải quyết định **fail-open/fail-closed hoặc VLAN hạn chế** theo yêu cầu kinh doanh; không nên vô điều kiện cấp quyền mạng nội bộ nhạy cảm cho client chưa xác thực.
+If AAA is unavailable, the organization must choose **fail-open/fail-closed or a restricted VLAN** per business requirements; unauthenticated clients should never unconditionally receive sensitive internal network privileges.
 
-## 5. WPA3-Personal: SAE thay PSK handshake truyền thống
+## 5. WPA3-Personal: SAE replaces the traditional PSK handshake
 
-**WPA3-Personal** thay cơ chế xác thực dựa trên PSK kiểu WPA2-Personal bằng **Simultaneous Authentication of Equals (SAE)**, một cơ chế trao đổi khóa có xác thực bằng mật khẩu theo họ **Password-Authenticated Key Exchange (PAKE)**.
+**WPA3-Personal** replaces WPA2-Personal's PSK-based authentication mechanism with **Simultaneous Authentication of Equals (SAE)**, a password-authenticated key exchange mechanism in the **Password-Authenticated Key Exchange (PAKE)** family.
 
-Hai thiết bị biết cùng một mật khẩu dùng SAE để chứng minh khả năng sở hữu bí mật và tạo vật liệu khóa phiên, mà không cần truyền trực tiếp mật khẩu qua sóng vô tuyến. Thiết kế SAE giúp giảm khả năng **đoán mật khẩu ngoại tuyến chỉ từ một bản ghi bắt tay** so với WPA2-PSK, và hỗ trợ **forward secrecy** của vật liệu khóa phiên theo giả định và cách triển khai phù hợp.
+Two devices knowing the same password use SAE to prove possession of the secret and establish session key material without directly transmitting the password over the air. SAE's design reduces the feasibility of **offline password guessing from a single captured handshake** compared to WPA2-PSK, and supports **forward secrecy** of session key material under proper assumptions and implementations.
 
-### 5.1. So sánh cốt lõi PSK và SAE
+### 5.1. Core comparison of PSK and SAE
 
-| Tiêu chí | WPA2-Personal / PSK | WPA3-Personal / SAE |
+| Criterion | WPA2-Personal / PSK | WPA3-Personal / SAE |
 |---|---|---|
-| Cách dựa vào mật khẩu | PSK dẫn xuất từ passphrase/SSID hoặc cấu hình trực tiếp theo chuẩn | mật khẩu được dùng trong trao đổi SAE có xác thực |
-| Nguy cơ đoán mật khẩu ngoại tuyến từ trao đổi bắt tay | là mối lo khi passphrase yếu | giảm đáng kể loại nguy cơ này trong SAE đúng triển khai |
-| Forward secrecy | không có cùng thuộc tính như SAE đối với PSK lâu dài bị tiết lộ | SAE được thiết kế cung cấp forward secrecy của phiên |
-| Một mật khẩu dùng chung | có thể có | **vẫn có thể có**; SAE không tự cấp identity từng người |
-| Thiết bị cũ | hỗ trợ rộng | cần client/AP có hỗ trợ WPA3-SAE |
-| PMF | có thể hỗ trợ hoặc được yêu cầu theo cấu hình/chứng nhận cụ thể | **bắt buộc trong chế độ WPA3-Personal** |
-| Chất lượng mật khẩu | rất quan trọng | vẫn rất quan trọng, đặc biệt với chia sẻ/lộ mật khẩu |
+| How password is used | PSK derived from passphrase/SSID or configured directly per spec | Password used in an authenticated SAE exchange |
+| Risk of offline password guessing from handshake | Concern when passphrase is weak | Significantly reduced in properly implemented SAE |
+| Forward secrecy | Lacks the same property as SAE if long-term PSK is exposed | SAE is designed to provide session forward secrecy |
+| Single shared password | Possible | **Still possible**; SAE does not itself issue per-person identities |
+| Legacy devices | Widely supported | Requires WPA3-SAE capable client/AP |
+| PMF | Can be supported or required per specific config/certification | **Mandatory in WPA3-Personal mode** |
+| Password quality | Very important | Still very important, especially given password sharing/leakage |
 
-**Không kết luận “SAE cho phép đặt mật khẩu yếu”.** Dù trao đổi SAE khắc phục một số hạn chế của PSK, mật khẩu dễ đoán hoặc bị chia sẻ vẫn ảnh hưởng tới an ninh truy cập. Một người **biết mật khẩu** có thể là thành viên hợp lệ ở tầng Wi-Fi, trừ khi chính sách cấp quyền có thêm lớp xác thực.
+**Do not conclude “SAE makes weak passwords acceptable.”** While SAE resolves some PSK limitations, guessable or shared passwords still harm access security. Anyone **knowing the password** can be a valid Wi-Fi-layer member unless access policy adds another authentication layer.
 
-### 5.2. SAE không phải xác thực thiết bị bằng certificate
+### 5.2. SAE is not certificate-based device authentication
 
-WPA3-Personal mặc định vẫn dựa trên **mật khẩu**. Nó không tự:
+WPA3-Personal remains **password-based** by default. It does not itself:
 
-- Cấp một định danh không thể giả mạo cho từng người.
-- Chứng minh thiết bị được quản lý và đáp ứng compliance.
-- Cấp/tước quyền theo user khi tất cả dùng cùng mật khẩu.
-- Thay thế 802.1X/EAP-TLS ở môi trường đòi hỏi identity riêng.
+- Issue an unforgeable individual identity.
+- Prove a device is managed and compliant.
+- Grant/revoke per-user access when everyone shares the same password.
+- Replace 802.1X/EAP-TLS in environments requiring individual identity.
 
-Các triển khai có thể bổ sung **mật khẩu riêng theo thiết bị/người dùng** (*PPSK/DPSK*, khả năng phụ thuộc nhà cung cấp), DPP/SAE-PK hoặc các chính sách khác, nhưng phải đánh giá **tính năng thật và bằng chứng xác thực**, không suy từ nhãn WPA3.
+Deployments may add **per-device/per-user passwords** (*PPSK/DPSK*, vendor-dependent), DPP/SAE-PK, or other policies, but you must evaluate **actual features and authentication evidence**, not infer from the WPA3 label.
 
-## 6. SAE hoạt động theo ý tưởng nào?
+## 6. How does SAE work conceptually?
 
-Không cần nắm các phép toán elliptic-curve chi tiết để thiết kế kiến trúc Wi-Fi; cần hiểu **vật liệu khóa phiên không đơn giản là bản sao cố định của mật khẩu**.
+You do not need to master detailed elliptic-curve arithmetic to design Wi-Fi architecture; you need to understand that **session key material is not simply a fixed copy of the password**.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client hỗ trợ SAE
-    participant A as AP hỗ trợ SAE
-    C->>A: SAE commit (thành phần trao đổi)
-    A-->>C: SAE commit theo cơ chế tương ứng
+    participant C as SAE-capable client
+    participant A as SAE-capable AP
+    C->>A: SAE commit (exchange elements)
+    A-->>C: SAE commit per mechanism
     C->>A: SAE confirm
     A-->>C: SAE confirm
-    Note over C,A: Thiết lập xác thực SAE và vật liệu khóa
-    C->>A: Association / 4-way handshake theo phiên 802.11
-    A-->>C: Dữ liệu được bảo vệ sau khi cài khóa
+    Note over C,A: SAE authentication and key material established
+    C->>A: Association / 4-way handshake per 802.11 session
+    A-->>C: Protected data after key installation
 ```
 
-Thứ tự chi tiết của các frame có thể khác theo state machine, anti-clogging token, tính năng H2E/SAE-PK và triển khai thực tế; **không dùng sơ đồ để tự xây một implementation mật mã**.
+Exact frame ordering can vary with state machines, anti-clogging tokens, H2E/SAE-PK features, and real implementations; **do not use this diagram to build a custom cryptographic implementation**.
 
-### 6.1. Tại sao SAE giúp chống offline dictionary attack?
+### 6.1. Why does SAE help resist offline dictionary attacks?
 
-Với WPA2-PSK, một transcript bắt tay được quan sát có thể cung cấp dữ liệu để kiểm tra ứng viên mật khẩu **không cần tiếp tục tương tác với AP**. SAE được thiết kế sao cho transcript của một phiên được ghi lại **không cung cấp cùng phép kiểm tra độc lập cho từng ứng viên mật khẩu**. Điều này cải thiện bảo vệ khi các phương án khác bằng nhau.
+With WPA2-PSK, an observed handshake transcript can provide data to test candidate passwords **without further interaction with the AP**. SAE is designed so that a recorded single-session transcript **does not provide the same independent per-candidate test**. This improves protection, all else being equal.
 
-Tuy vậy, các nguy cơ khác vẫn tồn tại:
+However, other risks remain:
 
-- Người dùng tự tiết lộ mật khẩu hoặc đặt mật khẩu yếu.
-- Thiết bị bị nhiễm mã độc làm lộ credential trước/sau khi kết nối.
-- Cấu hình chuyển tiếp cho phép client rơi về WPA2-PSK.
-- Implementations có lỗi xử lý thuật toán/side-channel, cần vá firmware/driver.
-- Dịch vụ và ứng dụng phía sau Wi-Fi có lỗ hổng khác.
+- Users leaking the password or choosing a weak password.
+- Malware on devices exposing credentials before/after connection.
+- Transition configurations letting clients fall back to WPA2-PSK.
+- Implementations with algorithmic/side-channel bugs requiring firmware/driver patches.
+- Vulnerabilities in services and applications behind Wi-Fi.
 
-### 6.2. SAE H2E và cập nhật thiết bị
+### 6.2. SAE H2E and device updates
 
-**Hash-to-Element (H2E)** là một phương pháp tạo phần tử liên quan mật khẩu trong SAE được chuẩn hóa để cải thiện tính chất triển khai, trong đó có các lưu ý về an toàn xử lý bí mật so với một số cách cũ. Mức hỗ trợ/tính bắt buộc khác nhau giữa chương trình chứng nhận, băng tần, phiên bản AP/client và cấu hình.
+**Hash-to-Element (H2E)** is a standardized method for deriving password-related elements in SAE to improve implementation properties, including secret-handling safety considerations over older methods. Support/mandates vary across certification programs, frequency bands, AP/client versions, and configurations.
 
-Khi lựa chọn thiết bị, ưu tiên **firmware được duy trì**, khả năng cập nhật, tương thích WPA3-SAE và các cải tiến SAE mà sản phẩm hỗ trợ; kiểm tra tương thích thực tế trước khi bắt buộc một chế độ cụ thể cho toàn mạng.
+When selecting hardware, prioritize **maintained firmware**, updateability, WPA3-SAE compatibility, and modern SAE improvements supported by the product; test real compatibility before enforcing a specific mode network-wide.
 
-## 7. 4-way handshake, PMK, PTK và GTK: khóa nào bảo vệ gì?
+## 7. 4-way handshake, PMK, PTK, and GTK: which key protects what?
 
-Sau giai đoạn xác thực và có vật liệu khóa ban đầu, một cơ chế thiết lập khóa như **4-way handshake** giúp AP và client chứng minh họ sở hữu **Pairwise Master Key (PMK)** tương ứng và dẫn xuất/cài khóa dành cho lưu lượng dữ liệu.
+After authentication and initial key material establishment, a key-establishment mechanism such as the **4-way handshake** lets the AP and client prove they possess the corresponding **Pairwise Master Key (PMK)** and derive/install keys for data traffic.
 
-### 7.1. Các thuật ngữ cơ bản
+### 7.1. Basic terms
 
-| Thuật ngữ | Vai trò khái niệm | Điều cần nhớ |
+| Term | Conceptual role | Key takeaway |
 |---|---|---|
-| **PMK** | vật liệu khóa cấp cao dùng làm đầu vào cho quy trình bắt tay | nguồn PMK khác nhau giữa PSK, SAE và 802.1X/EAP |
-| **PTK** | bộ khóa cặp cho một liên kết/phiên tương ứng | hỗ trợ bảo vệ lưu lượng unicast phù hợp |
-| **GTK** | khóa nhóm dùng cho broadcast/multicast theo cơ chế được hỗ trợ | AP quản lý/cập nhật; không giống PTK của một client |
-| **Nonce** | giá trị dùng một lần trong quá trình thiết lập khóa | tính duy nhất và xử lý đúng giúp chống tái sử dụng không phù hợp |
-| **EAPOL-Key frames** | trao đổi điều khiển thiết lập khóa | phải xác minh tính toàn vẹn và trạng thái đúng |
-| **Replay counter / packet number** | giúp nhận diện tái phát hoặc lỗi thứ tự trong phạm vi bảo vệ | phải được implementation xử lý chính xác |
+| **PMK** | High-level key material used as input to the handshake | PMK source differs across PSK, SAE, and 802.1X/EAP |
+| **PTK** | Pairwise key set for a corresponding link/session | Protects appropriate unicast traffic |
+| **GTK** | Group key used for broadcast/multicast per supported mechanism | Managed/updated by AP; distinct from a single client's PTK |
+| **Nonce** | One-time value during key setup | Uniqueness and proper handling prevent improper reuse |
+| **EAPOL-Key frames** | Key-establishment control exchanges | Must verify integrity and proper state |
+| **Replay counter / packet number** | Helps detect replays or out-of-order frames within protected scope | Must be handled accurately by the implementation |
 
-Lưu ý: các chi tiết cấu trúc PTK/GTK, thứ tự message và thuật toán khác nhau theo cipher suite, phiên bản chuẩn và tính năng roaming.
+Note: exact PTK/GTK structures, message sequences, and algorithms vary by cipher suite, standard revision, and roaming features.
 
-### 7.2. Sơ đồ khái niệm
+### 7.2. Conceptual diagram
 
 ```mermaid
 flowchart LR
-  A[Authentication: PSK / SAE / EAP] --> M[PMK hoặc vật liệu khóa tương ứng]
+  A[Authentication: PSK / SAE / EAP] --> M[PMK or equivalent key material]
   M --> H[4-way handshake]
-  H --> P[Khóa cặp PTK / unicast protection]
+  H --> P[Pairwise key PTK / unicast protection]
   H --> G[GTK / group traffic protection]
   P --> D[Client ↔ AP traffic]
-  G --> B[Broadcast / multicast theo cơ chế]
+  G --> B[Broadcast / multicast per mechanism]
 ```
 
-WPA2 và WPA3 đều có **giai đoạn thiết lập khóa dữ liệu**; khác biệt quan trọng ở cơ chế **xác thực/thiết lập PMK** của các profile, suite bắt buộc, quản lý frame và khả năng bảo mật khác.
+Both WPA2 and WPA3 include a **data-key establishment stage**; major differences lie in **PMK authentication/establishment mechanisms** across profiles, mandatory suites, frame management, and other security capabilities.
 
-### 7.3. Vì sao bản vá client/AP quan trọng?
+### 7.3. Why client/AP patches matter
 
-Các sự cố lịch sử như **KRACK (key reinstallation)** cho thấy lỗi **triển khai state machine/khóa** có thể làm suy yếu bảo vệ ngay cả khi thuật toán mã hóa cơ bản vẫn mạnh. Do đó:
+Historical incidents such as **KRACK (key reinstallation)** demonstrated that **state-machine/key implementation bugs** can weaken protection even when the underlying cryptographic algorithm remains strong. Therefore:
 
-- Cập nhật AP firmware, controller, Wi-Fi driver và OS.
-- Theo dõi thông báo bảo mật theo model/chipset/phiên bản.
-- Kiểm thử roaming, reconnect, sleep/wake và chuyển băng tần sau cập nhật.
-- Không tuyên bố cấu hình “WPA2 AES” hoặc “WPA3 SAE” tự chứng minh mọi client không có lỗi triển khai.
+- Update AP firmware, controllers, Wi-Fi drivers, and OSs.
+- Track security advisories by model/chipset/version.
+- Test roaming, reconnect, sleep/wake, and band switching after updates.
+- Never claim “WPA2 AES” or “WPA3 SAE” configuration guarantees all clients are free of implementation bugs.
 
-## 8. Mã hóa dữ liệu: CCMP, GCMP và các lựa chọn cũ
+## 8. Data encryption: CCMP, GCMP, and legacy options
 
-WPA2/WPA3 là **bộ profile bảo mật**, không phải một thuật toán duy nhất. Trong đường dữ liệu Wi-Fi:
+WPA2/WPA3 are **security profile families**, not a single algorithm. On the Wi-Fi data path:
 
-- **CCMP** sử dụng AES theo chế độ phù hợp để bảo vệ tính bí mật/toàn vẹn frame; cấu hình **WPA2-AES/CCMP** là lựa chọn nền tảng quen thuộc cho WPA2.
-- **GCMP** là một cipher suite khác dựa trên AES-GCM, được dùng theo profile/năng lực thiết bị.
-- **TKIP** gắn với chế độ cũ, không phù hợp mục tiêu bảo vệ hiện đại; cần loại bỏ thay vì giữ để “tương thích” nếu không có lý do kiểm soát rất đặc biệt.
-- **WEP** là cơ chế lỗi thời, không nên vận hành trên mạng tin cậy.
+- **CCMP** uses AES in an appropriate mode to protect frame confidentiality/integrity; **WPA2-AES/CCMP** is the familiar baseline choice for WPA2.
+- **GCMP** is another cipher suite based on AES-GCM, used depending on profile/device capability.
+- **TKIP** belongs to legacy modes and is unsuitable for modern security goals; remove it rather than keeping it for “compatibility” unless under very special controlled rationale.
+- **WEP** is obsolete and should not operate on trusted networks.
 
-### 8.1. Không nhầm “AES” với toàn bộ bảo mật Wi-Fi
+### 8.1. Do not confuse “AES” with complete Wi-Fi security
 
-Một AP có thể hiển thị tên tùy theo nhà cung cấp như “WPA2-PSK AES”, “WPA2/WPA3-Personal”, “WPA3-SAE”, “WPA3-Enterprise 192-bit”. Nhãn giao diện **không cho biết đầy đủ**:
+An AP may display vendor-specific names such as “WPA2-PSK AES,” “WPA2/WPA3-Personal,” “WPA3-SAE,” or “WPA3-Enterprise 192-bit.” UI labels **do not fully tell you**:
 
-1. Có cho phép fallback sang WPA2/PSK không?
-2. PMF là required/optional/disabled đối với từng nhóm client?
-3. Chế độ Enterprise dùng phương pháp EAP nào và client có xác minh server certificate không?
-4. Có hỗ trợ 6 GHz, H2E, 802.11r và cipher phù hợp không?
-5. Các thiết bị thực sự **thương lượng AKM/cipher nào** khi kết nối?
+1. Is fallback to WPA2/PSK allowed?
+2. Is PMF required/optional/disabled for each client group?
+3. Which EAP method does Enterprise mode use, and do clients verify the server certificate?
+4. Are 6 GHz, H2E, 802.11r, and proper ciphers supported?
+5. Which **AKM/cipher** do devices actually negotiate when connecting?
 
-Đánh giá chính sách cần đọc thông tin **negotiated security** tại AP/controller và log client, không chỉ tên của SSID.
+Policy assessment requires reading **negotiated security** data from the AP/controller and client logs, not just the SSID name.
 
-## 9. PMF (802.11w) bảo vệ quản lý phiên ở mức nào?
+## 9. PMF (802.11w): how far does it protect session management?
 
-**Protected Management Frames (PMF)**, liên quan đến **IEEE 802.11w**, bảo vệ **một tập các robust management frames** sau khi có cơ sở khóa phù hợp, nhằm giảm khả năng giả mạo/hủy kết nối thông qua những frame đã được bảo vệ.
+**Protected Management Frames (PMF)**, tied to **IEEE 802.11w**, protects **a set of robust management frames** once an appropriate key basis exists, reducing spoofing/disconnection via protected frames.
 
-Trong vận hành, PMF có các trạng thái thường được nhà cung cấp trình bày:
+In operations, vendors typically present PMF states as:
 
-- **Disabled:** không yêu cầu cơ chế PMF ở cấu hình đó.
-- **Capable / Optional:** AP hỗ trợ nhưng một số client có thể kết nối mà không dùng PMF.
-- **Required:** client phải hỗ trợ PMF để tham gia profile/SSID đó.
+- **Disabled:** PMF mechanism not required on that configuration.
+- **Capable / Optional:** AP supports it, though some clients may connect without PMF.
+- **Required:** clients must support PMF to join that profile/SSID.
 
-**WPA3 yêu cầu PMF** trong profile bảo mật WPA3 tương ứng. Với WPA2, PMF có thể được hỗ trợ và có thể yêu cầu theo chính sách/khả năng thiết bị, nhưng nhiều triển khai cũ không bắt buộc.
+**WPA3 requires PMF** in corresponding WPA3 security profiles. With WPA2, PMF can be supported and required depending on policy/device capability, though many older deployments do not mandate it.
 
-### 9.1. PMF không bảo vệ mọi frame vô tuyến
+### 9.1. PMF does not protect every radio frame
 
-PMF **không mã hóa mọi beacon, probe, thông điệp tìm mạng hoặc quản lý trước association**. Nó cũng không chặn tuyệt đối:
+PMF **does not encrypt all beacons, probes, discovery messages, or pre-association management**. Nor does it absolutely block:
 
-- Gây nhiễu sóng RF hoặc bão hòa kênh.
-- AP giả mạo ở giai đoạn client còn đang tìm mạng.
-- Lỗi firmware/driver và tấn công vào hệ thống quản trị.
-- Người dùng tự kết nối mạng giả và nhập credential vào trang phishing.
+- RF jamming or channel saturation.
+- Rogue APs while the client is still scanning for networks.
+- Firmware/driver bugs and attacks on the management system.
+- Users manually joining a fake network and entering credentials on a phishing page.
 
-Chính sách bảo mật không nên quảng bá PMF như giải pháp “chống mọi deauthentication/DoS”. Cần dùng **WIDS/WIPS, RF monitoring và quy trình xác minh AP** để bổ sung phát hiện.
+Security policies must not advertise PMF as a “stops all deauthentication/DoS” solution. Use **WIDS/WIPS, RF monitoring, and AP verification workflows** to supplement detection.
 
-### 9.2. Bài toán tương thích
+### 9.2. The compatibility challenge
 
-Khi bật **PMF required** trên SSID cũ, những thiết bị không hỗ trợ có thể **không kết nối được**. Doanh nghiệp cần kiểm kê model/driver, cập nhật firmware, thử nghiệm trước và cân nhắc tách SSID Legacy/IoT vào vùng ít quyền thay vì hạ yêu cầu của mạng doanh nghiệp chính.
+When enabling **PMF required** on a legacy SSID, unsupported devices may **fail to connect**. Enterprises need to inventory models/drivers, update firmware, pre-test, and consider isolating Legacy/IoT onto a low-privilege SSID instead of lowering requirements for the main corporate network.
 
-## 10. WPA3-Enterprise và chế độ 192-bit
+## 10. WPA3-Enterprise and 192-bit mode
 
-**WPA3-Enterprise** tiếp tục dựa trên **802.1X/EAP** và các cơ chế thiết lập khóa, không phải “SAE cho mọi Enterprise”. Thiết kế hướng tới xác thực bằng danh tính và quản trị chính sách tập trung, phù hợp các môi trường cần kiểm soát truy cập người dùng/thiết bị.
+**WPA3-Enterprise** continues to build on **802.1X/EAP** and key-establishment mechanisms—it is not “SAE for all Enterprise.” It targets identity-based authentication and centralized policy management, suited for environments needing user/device access control.
 
-**WPA3-Enterprise 192-bit security mode** là một profile bảo mật mạnh hơn, đặt yêu cầu bộ thuật toán, kích thước khóa và cách sử dụng EAP/cipher suite theo chương trình chứng nhận tương ứng. Nó **không đồng nghĩa mọi mạng WPA3-Enterprise tự hoạt động ở mức bảo mật 192 bit**.
+**WPA3-Enterprise 192-bit security mode** is a stronger security profile specifying cryptographic algorithms, key sizes, and EAP/cipher suite usage per the corresponding certification program. It **does not mean every WPA3-Enterprise network automatically runs at 192-bit security**.
 
-| Profile | Phương thức nhận dạng chính | Trường hợp phù hợp |
+| Profile | Primary identification method | Suitable use case |
 |---|---|---|
-| WPA2-Enterprise | 802.1X/EAP theo phương thức tổ chức chọn | mạng doanh nghiệp có client cũ nhưng được quản trị an toàn |
-| WPA3-Enterprise tiêu chuẩn | 802.1X/EAP với những yêu cầu WPA3 liên quan | doanh nghiệp có thiết bị và AP hỗ trợ đầy đủ |
-| WPA3-Enterprise 192-bit | 802.1X/EAP và bộ mật mã/phương thức đáp ứng profile 192-bit | môi trường yêu cầu mức mật mã/chính sách cao, thiết bị đồng bộ |
+| WPA2-Enterprise | 802.1X/EAP per organization's chosen method | Enterprise networks with legacy clients managed securely |
+| Standard WPA3-Enterprise | 802.1X/EAP with associated WPA3 requirements | Enterprises with full AP and client support |
+| WPA3-Enterprise 192-bit | 802.1X/EAP and cipher suites/methods meeting the 192-bit profile | High cryptographic/policy environments with uniform hardware |
 
-### 10.1. Điều kiện triển khai thực tế
+### 10.1. Practical deployment conditions
 
-Trước khi chọn 192-bit mode, phải kiểm tra:
+Before selecting 192-bit mode, verify:
 
-- AP/controller và **toàn bộ loại client** có hỗ trợ profile/cipher tương ứng không.
-- Hệ thống PKI, chứng chỉ, CA, EAP/TLS, RADIUS và phần mềm supplicant có đáp ứng bộ mật mã bắt buộc không.
-- Năng lực roaming, troubleshooting, lifecycle certificate và tính sẵn sàng của AAA.
-- Yêu cầu pháp lý/quy định hoặc tiêu chuẩn nội bộ có thật sự cần profile này không.
-- Kế hoạch thay thế thiết bị cũ và tránh tạo mạng “khẩn cấp” có kiểm soát yếu.
+- Do APs/controllers and **all client types** support the corresponding profile/ciphers?
+- Do PKI, certificates, CAs, EAP/TLS, RADIUS, and supplicant software satisfy the mandatory cryptographic suite?
+- Roaming performance, troubleshooting, certificate lifecycle, and AAA availability.
+- Do regulatory mandates or internal standards genuinely require this profile?
+- Replacement plan for legacy gear to avoid creating weakly controlled “emergency” networks.
 
-**Tên WPA3-Enterprise không đủ chứng minh một triển khai đạt 192-bit mode**; phải xác minh negotiated settings và tài liệu kỹ thuật/chứng nhận của sản phẩm.
+**The WPA3-Enterprise name alone does not prove a deployment achieves 192-bit mode**; verify negotiated settings and product technical/certification documentation.
 
-## 11. Bảng so sánh tổng thể WPA2 và WPA3
+## 11. Overall comparison of WPA2 and WPA3
 
-| Nội dung | WPA2-Personal | WPA3-Personal | WPA2-Enterprise | WPA3-Enterprise |
+| Aspect | WPA2-Personal | WPA3-Personal | WPA2-Enterprise | WPA3-Enterprise |
 |---|---|---|---|---|
-| Xác thực phổ biến | PSK | SAE | 802.1X/EAP | 802.1X/EAP |
-| Mật khẩu chung | thường có | có thể có | không bắt buộc, tùy EAP | không bắt buộc, tùy EAP |
-| Kháng offline dictionary từ handshake Personal | hạn chế khi passphrase yếu | mạnh hơn nhờ SAE | không đánh giá như PSK Personal | không đánh giá như PSK Personal |
-| PMF | hỗ trợ tùy profile/cấu hình | bắt buộc với WPA3 | tùy yêu cầu/cấu hình | yêu cầu của profile WPA3 |
-| Danh tính riêng cho user/device | không tự có | không tự có | có thể thông qua EAP | có thể thông qua EAP |
-| Cipher suite và mức bảo vệ | CCMP là lựa chọn nền tảng; tránh TKIP | theo bộ suite WPA3 được hỗ trợ | phụ thuộc cấu hình/certification | có thể dùng profile 192-bit riêng |
-| Thiết bị legacy | hỗ trợ rộng | cần client WPA3 | cần client 802.1X phù hợp | cần client hỗ trợ WPA3 Enterprise |
-| Thu hồi một người | thường đổi shared secret hoặc tách PPSK | tương tự nếu shared password | thu hồi account/cert theo policy | thu hồi account/cert theo policy |
-| Phân đoạn tài nguyên phía sau | cần thêm VLAN/firewall/NAC | cần thêm VLAN/firewall/NAC | gán role/VLAN và firewall theo policy | tương tự, có thể dùng posture/identity |
+| Common authentication | PSK | SAE | 802.1X/EAP | 802.1X/EAP |
+| Shared password | Usually present | Can be present | Not required, depends on EAP | Not required, depends on EAP |
+| Offline dictionary resistance from Personal handshake | Limited when passphrase is weak | Stronger thanks to SAE | Not evaluated like Personal PSK | Not evaluated like Personal PSK |
+| PMF | Supported per profile/config | Required with WPA3 | Per requirement/config | Required by WPA3 profile |
+| Individual user/device identity | Not intrinsic | Not intrinsic | Available via EAP | Available via EAP |
+| Cipher suite and protection level | CCMP is baseline; avoid TKIP | Per supported WPA3 suite | Depends on config/certification | Can use dedicated 192-bit profile |
+| Legacy devices | Broadly supported | Requires WPA3 clients | Requires suitable 802.1X clients | Requires WPA3 Enterprise clients |
+| Revoking one person | Usually change shared secret or split PPSK | Same if shared password | Revoke account/cert per policy | Revoke account/cert per policy |
+| Backend resource segmentation | Requires added VLAN/firewall/NAC | Requires added VLAN/firewall/NAC | Assign role/VLAN and firewall per policy | Same; can leverage posture/identity |
 
-**Lựa chọn triển khai:** với thiết bị quản lý tập trung và hạ tầng phù hợp, nên ưu tiên **WPA3-Enterprise với EAP-TLS được cấu hình đúng** cho môi trường nhạy cảm; với mạng gia đình/nhỏ, **WPA3-Personal/SAE** thường là hướng nâng cấp phù hợp. Khi còn thiết bị legacy, có thể dùng **WPA2-AES/CCMP + cấu hình tốt và mạng hạn chế riêng** trong giai đoạn chuyển đổi có kiểm soát.
+**Deployment choice:** with centrally managed devices and proper infrastructure, prioritize **WPA3-Enterprise with properly configured EAP-TLS** for sensitive environments; for home/small networks, **WPA3-Personal/SAE** is usually the right upgrade path. When legacy devices remain, **WPA2-AES/CCMP + solid config and isolated restricted networks** can serve during controlled migration.
 
-Không có profile Wi-Fi nào tự bảo vệ ứng dụng khỏi SQL injection, lộ token, lỗi authorization hay malware trên client.
+No Wi-Fi profile itself protects applications from SQL injection, token leakage, authorization flaws, or client-side malware.
 
-## 12. WPA2/WPA3 Transition Mode: lợi ích và đánh đổi
+## 12. WPA2/WPA3 Transition Mode: benefits and trade-offs
 
-Để hỗ trợ thiết bị cũ, một số AP cho phép **WPA2/WPA3-Personal transition mode**, cùng SSID chấp nhận cả **PSK** và **SAE** theo những tùy chọn mà client/AP có thể thương lượng.
+To support older devices, some APs permit **WPA2/WPA3-Personal transition mode**, where the same SSID accepts both **PSK** and **SAE** options negotiable by clients/APs.
 
-### 12.1. Vì sao hữu ích?
+### 12.1. Why is it useful?
 
-- Cho thiết bị mới kết nối bằng SAE trong khi thiết bị cũ còn dùng PSK.
-- Giảm gián đoạn đột ngột khi thay toàn bộ fleet thiết bị.
-- Có thể tổ chức migration từng đợt mà không phải đổi tên SSID ngay lập tức.
+- Lets newer devices connect via SAE while older devices still use PSK.
+- Avoids sudden disruption when replacing an entire device fleet.
+- Enables phased migration without immediately renaming the SSID.
 
-### 12.2. Giới hạn bảo mật
+### 12.2. Security limitations
 
-Một SSID transition không đảm bảo **mọi client** đang dùng WPA3. Thiết bị cũ vẫn có thể chọn WPA2; client mới có thể rơi về chế độ khác tùy cấu hình, hành vi lựa chọn mạng và hỗ trợ bảo vệ downgrade của thiết bị.
+A transition SSID does not guarantee **all clients** use WPA3. Older devices can still choose WPA2; newer clients may fall back to another mode depending on configuration, network-selection behavior, and device downgrade protections.
 
-Ngoài ra, khi **cùng mật khẩu** được dùng cho cả hai cơ chế, sự hiện diện của WPA2-PSK có thể giữ lại **bề mặt đoán mật khẩu ngoại tuyến tương ứng với các phiên WPA2**, làm mất một phần lợi ích SAE trên mạng hỗn hợp.
+Furthermore, when the **same password** serves both mechanisms, WPA2-PSK's presence can preserve the **offline password-guessing surface associated with WPA2 sessions**, eroding part of SAE's benefit on mixed networks.
 
-**Không tuyên bố transition mode tương đương WPA3-only.** Cần theo dõi client thực kết nối theo AKM/cipher, xem PMF của từng client và có ngày kết thúc chuyển đổi.
+**Never claim transition mode equals WPA3-only.** Monitor actual client connections by AKM/cipher, verify each client's PMF status, and set a transition end date.
 
-### 12.3. Phương án tốt hơn với legacy IoT
+### 12.3. Better approach for legacy IoT
 
-Nếu thiết bị IoT không hỗ trợ WPA3/PMF và chưa thể thay, có thể:
+If IoT devices do not support WPA3/PMF and cannot yet be replaced:
 
-1. Dùng SSID riêng cho legacy/IoT theo **WPA2-CCMP** với passphrase mạnh hoặc cơ chế cấp secret riêng nếu sản phẩm hỗ trợ.
-2. Đưa thiết bị vào VLAN/role giới hạn; chỉ cho kết nối tới dịch vụ thực cần.
-3. Chặn lateral movement không cần thiết và giảm egress ra Internet.
-4. Đánh dấu owner, risk acceptance và thời điểm thay thế thiết bị.
-5. Giữ SSID doanh nghiệp chính ở WPA3-only/Enterprise nếu khả thi.
+1. Use a separate Legacy/IoT SSID with **WPA2-CCMP** and a strong passphrase or per-device secret mechanism if supported.
+2. Place devices in a restricted VLAN/role; permit connections only to genuinely required services.
+3. Block unnecessary lateral movement and minimize Internet egress.
+4. Record owner, risk acceptance, and device replacement timeline.
+5. Keep the primary corporate SSID at WPA3-only/Enterprise if feasible.
 
-Không để yêu cầu của một thiết bị cũ kéo **toàn bộ mạng nhân viên** xuống chế độ bảo vệ thấp hơn.
+Never let one legacy device's limitations drag the **entire employee network** down to weaker protections.
 
-## 13. Wi-Fi 6 GHz, Wi-Fi 6E/7 và Enhanced Open
+## 13. Wi-Fi 6 GHz, Wi-Fi 6E/7, and Enhanced Open
 
-Với **Wi-Fi 6E và các triển khai Wi-Fi dùng băng 6 GHz** theo chương trình chứng nhận liên quan, yêu cầu bảo mật thường chặt hơn các băng tần cũ: sử dụng **WPA3 hoặc Enhanced Open (OWE)** và PMF theo profile; **WPA2/WPA3 transition mode không dùng cho hoạt động 6 GHz** theo yêu cầu phù hợp.
+For **Wi-Fi 6E and Wi-Fi deployments using the 6 GHz band** under relevant certification programs, security requirements are generally stricter than older bands: using **WPA3 or Enhanced Open (OWE)** and PMF per profile; **WPA2/WPA3 transition mode is not used for 6 GHz operation** per applicable requirements.
 
-Đây là khác biệt về **profile bảo mật trên băng tần**, không phải chỉ về tốc độ Wi-Fi. Phải kiểm tra thiết bị/AP, yêu cầu quốc gia/regulatory domain, chương trình chứng nhận, phiên bản firmware và những chế độ thực hỗ trợ.
+This is a **band-level security profile difference**, not just Wi-Fi speed. Check device/AP capability, national/regulatory domain rules, certification programs, firmware versions, and actually supported modes.
 
-### 13.1. Enhanced Open — OWE là gì?
+### 13.1. What is Enhanced Open — OWE?
 
-**Opportunistic Wireless Encryption (OWE)**, gắn với **Enhanced Open**, cung cấp **mã hóa dữ liệu ở liên kết Wi-Fi mà không cần mật khẩu dùng chung** trong mô hình mạng mở hỗ trợ. OWE có thể giúp giảm khả năng người nghe thụ động trên sóng vô tuyến đọc lưu lượng của một phiên.
+**Opportunistic Wireless Encryption (OWE)**, tied to **Enhanced Open**, provides **Wi-Fi link data encryption without requiring a shared password** in supported open networks. OWE reduces the ability of passive radio eavesdroppers to read another user's session traffic.
 
-Nhưng OWE **không xác thực danh tính của AP giống Enterprise/EAP-TLS**, và không chứng minh rằng mạng public thuộc khách sạn/công ty nào. Nó **không tự ngăn evil twin** hoặc phishing qua captive portal; client vẫn cần HTTPS/TLS đúng, cảnh giác với mạng không tin cậy và chính sách VPN/ZTNA khi phù hợp.
+However, OWE **does not authenticate the AP's identity like Enterprise/EAP-TLS**, and does not prove which hotel or company owns a public network. It **does not itself prevent evil twins** or phishing via captive portals; clients still need proper HTTPS/TLS, vigilance on untrusted networks, and VPN/ZTNA policies where appropriate.
 
-| Chế độ | Mã hóa link Wi-Fi | Xác thực danh tính mạng/người dùng | Ghi chú |
+| Mode | Wi-Fi link encryption | Network/user identity authentication | Notes |
 |---|---|---|---|
-| Open truyền thống | không có bảo vệ link tương ứng | không qua WPA | cần HTTPS/TLS; dữ liệu không được mã hóa có thể lộ ở link |
-| OWE / Enhanced Open | có mã hóa link theo OWE | không phải xác thực Enterprise và không dựa mật khẩu chung | bảo vệ khỏi một số nghe lén thụ động, vẫn cần xác minh mạng |
-| WPA3-Personal / SAE | có | dựa trên mật khẩu SAE | không định danh từng user nếu dùng shared password |
-| WPA3-Enterprise | có | dựa trên EAP/802.1X | phù hợp mạng quản trị tập trung |
+| Traditional Open | No corresponding link protection | None via WPA | Requires HTTPS/TLS; unencrypted link data can be exposed |
+| OWE / Enhanced Open | Link encryption per OWE | Not Enterprise authentication and no shared password | Protects against some passive eavesdropping; still verify network |
+| WPA3-Personal / SAE | Yes | Based on SAE password | Does not identify individual users if password is shared |
+| WPA3-Enterprise | Yes | Based on EAP/802.1X | Suitable for centrally managed networks |
 
-### 13.2. Captive portal không thay WPA
+### 13.2. Captive portals do not replace WPA
 
-Captive portal chủ yếu phục vụ **chấp nhận điều khoản, truy cập khách hoặc bước xác thực ở tầng ứng dụng**. Một mạng Wi-Fi “open + trang đăng nhập” không mặc nhiên mã hóa lưu lượng link 802.11 trước khi portal hoàn tất, trừ khi có cơ chế như OWE hoặc lớp bảo vệ khác.
+A captive portal primarily serves **terms acceptance, guest access, or an application-layer login step**. An “open + login page” Wi-Fi network does not automatically encrypt 802.11 link traffic before portal completion unless a mechanism like OWE or another protection layer exists.
 
-Portal còn có thể bị giả mạo; người dùng không nên nhập thông tin đăng nhập doanh nghiệp vào trang không xác minh được nguồn gốc.
+Portals can also be spoofed; users should never enter corporate credentials into an unverified portal page.
 
-## 14. Các rủi ro vẫn tồn tại với WPA2 và WPA3
+## 14. Risks that still remain with WPA2 and WPA3
 
-| Nhóm rủi ro | Tác động tiềm năng | Điểm phòng vệ cần có |
+| Risk group | Potential impact | Required defense points |
 |---|---|---|
-| **Evil twin / rogue AP** | client kết nối tới AP không được tổ chức quản lý, bị lừa cung cấp dữ liệu | kiểm tra server identity ở Enterprise, WIDS/WIPS, thiết lập profile SSID an toàn |
-| **Phishing qua captive portal** | người dùng nhập credential vào trang giả | giáo dục, MFA, TLS, không tin portal không rõ nguồn |
-| **Shared password leakage** | đối tượng ngoài ý muốn tham gia SSID Personal | password mạnh, vòng đời secret, tách user/device khi có thể |
-| **WPA2-PSK offline guessing** | passphrase yếu bị phơi lộ nếu transcript được quan sát | nâng lên SAE khi có thể, mật khẩu tốt, loại bỏ transition sau migration |
-| **SAE implementation flaws** | side-channel/logic/cấu hình sai có thể giảm bảo vệ | cập nhật firmware/driver và cấu hình SAE hiện đại được hỗ trợ |
-| **Management-frame spoofing** | gián đoạn một số phiên hoặc gây nhiễu truy cập | PMF, kiểm thử kết nối, RF/WIDS; không thể ngăn mọi jamming |
-| **Rogue DHCP/ARP spoofing ở LAN** | định tuyến hoặc địa chỉ sai trong vùng kết nối | DHCP Snooping, DAI, NAC, phân đoạn; WPA không thay thế |
-| **Lateral movement** | một thiết bị đã kết nối có thể truy cập thiết bị khác | firewall, client isolation phù hợp, role/VLAN/microsegmentation |
-| **Compromised user/device** | quyền hợp lệ bị sử dụng sai | EDR/MDM, MFA ở ứng dụng, least privilege và SIEM |
-| **RF jamming/interference** | giảm availability dù mã hóa mạnh | quy hoạch RF, giám sát kênh, dự phòng và ứng phó hiện trường |
-| **Unauthorized AP configuration change** | chuyển sang WPA2/TKIP hoặc mở SSID ngoài ý muốn | RBAC/MFA, audit control plane, configuration drift monitoring |
+| **Evil twin / rogue AP** | Clients connect to an unmanaged AP, tricked into exposing data | Enterprise server identity validation, WIDS/WIPS, secure SSID profiles |
+| **Captive portal phishing** | Users enter credentials on a spoofed page | Education, MFA, TLS, distrust unverified portals |
+| **Shared password leakage** | Unintended parties join a Personal SSID | Strong passwords, secret lifecycle, separate users/devices where possible |
+| **WPA2-PSK offline guessing** | Weak passphrase exposed if transcript is observed | Upgrade to SAE where possible, good passwords, retire transition post-migration |
+| **SAE implementation flaws** | Side-channel/logic/misconfiguration can reduce protection | Update firmware/drivers and use supported modern SAE config |
+| **Management-frame spoofing** | Disruption of some sessions or access interference | PMF, connection testing, RF/WIDS; cannot stop all jamming |
+| **Rogue DHCP/ARP spoofing on LAN** | Wrong routing or addressing within the connected zone | DHCP Snooping, DAI, NAC, segmentation; WPA does not replace them |
+| **Lateral movement** | Connected device reaches other devices | Firewall, proper client isolation, role/VLAN/microsegmentation |
+| **Compromised user/device** | Valid privileges abused | EDR/MDM, application MFA, least privilege, and SIEM |
+| **RF jamming/interference** | Reduced availability despite strong encryption | RF planning, channel monitoring, redundancy, and field response |
+| **Unauthorized AP configuration change** | Unexpected switch to WPA2/TKIP or open SSID | Control-plane RBAC/MFA, audit, configuration drift monitoring |
 
-### 14.1. Evil twin và kiểm tra danh tính AP
+### 14.1. Evil twins and verifying AP identity
 
-Một AP giả có thể quảng bá **SSID trùng tên**. SSID và BSSID nhìn thấy bằng sóng vô tuyến không phải chứng cứ mật mã rằng AP thuộc tổ chức. Trong Enterprise, cơ chế bảo vệ quan trọng là **supplicant xác minh danh tính authentication server và certificate chain** đúng policy. Nếu người dùng được phép bỏ qua cảnh báo certificate, mô hình xác thực có thể bị suy yếu.
+A spoofed AP can broadcast a **matching SSID**. SSIDs and BSSIDs visible over the air are not cryptographic proof that an AP belongs to the organization. In Enterprise, a key defense is the **supplicant validating the authentication server identity and certificate chain** per policy. If users are allowed to bypass certificate warnings, the authentication model can be undermined.
 
-Trong Personal, client tin vào mật khẩu chia sẻ; SAE giúp bảo vệ quá trình xác thực theo thiết kế nhưng **không tự cấp danh tính tổ chức của AP theo tên miền hay chứng chỉ**. Cần quản lý profile mạng, đào tạo người dùng và giám sát AP trái phép.
+In Personal mode, clients trust a shared password; SAE helps protect that authentication exchange by design, yet **does not itself establish organizational AP identity via domain name or certificate**. Network profile management, user training, and rogue AP monitoring are required.
 
-### 14.2. Không nhầm deauthentication với mọi kiểu DoS
+### 14.2. Do not confuse deauthentication with every kind of DoS
 
-PMF bảo vệ robust management frames trong những điều kiện đã thương lượng, nhưng **không thể ngăn gây nhiễu vật lý ở radio frequency, nhiễu kênh, mất điện AP hoặc nghẽn Internet uplink**. Phòng vệ availability còn cần phân tích RF, năng lực AP/controller, ISP, QoS, giám sát và kế hoạch xử lý sự cố.
+PMF protects robust management frames under negotiated conditions, yet **cannot prevent physical radio-frequency jamming, channel interference, AP power loss, or Internet uplink congestion**. Availability defense also requires RF analysis, AP/controller capacity, ISP diversity, QoS, monitoring, and incident response plans.
 
-## 15. Thiết kế Wi-Fi doanh nghiệp: từ SSID tới phân đoạn và danh tính
+## 15. Enterprise Wi-Fi design: from SSID to segmentation and identity
 
-Một mạng có cấu hình mật mã tốt vẫn có thể **mở quá rộng quyền nội bộ**. Thiết kế nên bắt đầu từ **trust boundary** và tài sản:
+A network with strong cryptography can still **over-expose internal permissions**. Design should start from **trust boundaries** and assets:
 
 ```mermaid
 flowchart LR
-  subgraph AIR["Không gian vô tuyến"]
-    EMP[Nhân viên]
-    GST[Khách]
-    IOT[Thiết bị IoT]
+  subgraph AIR["Radio space"]
+    EMP[Employees]
+    GST[Guests]
+    IOT[IoT devices]
   end
   AP[Managed APs / Controller]
   AAA[802.1X / RADIUS / NAC]
   FW[Firewall / Segmentation]
   EMP -->|"WPA3-Enterprise"| AP
-  GST -->|"OWE hoặc Guest policy phù hợp"| AP
-  IOT -->|"SSID IoT / profile phù hợp"| AP
+  GST -->|"OWE or suitable Guest policy"| AP
+  IOT -->|"IoT SSID / suitable profile"| AP
   AP <-->|"EAP / role mapping"| AAA
   AP --> FW
-  FW -->|Corporate role| CORP[Ứng dụng nhân viên]
+  FW -->|Corporate role| CORP[Employee apps]
   FW -->|Guest only| NET[Internet]
   FW -->|IoT limited| S[IoT backend / print service]
   CORP --> DATA[(Private data)]
 ```
 
-**Quan trọng:** sơ đồ là **thiết kế logic**, không có nghĩa một AP tự động tạo ba đường vật lý tách biệt. Cấu hình thực tế có thể dùng VLAN, dynamic ACL, tunneling tới controller, SDN hoặc gateway firewall. Cần xác minh nơi traffic **đi qua và được thực thi chính sách**.
+**Important:** the diagram shows **logical design**, not that an AP automatically creates three separate physical paths. Actual configuration may use VLANs, dynamic ACLs, controller tunneling, SDN, or gateway firewalls. Verify where traffic **actually traverses and where policy is enforced**.
 
-### 15.1. Mạng nhân viên
+### 15.1. Employee network
 
-Nên cân nhắc **WPA3-Enterprise**, EAP-TLS, PMF theo profile, MDM, NAC role và per-user/device policy nếu thiết bị hỗ trợ. Các ứng dụng nhạy cảm vẫn yêu cầu **IdP/MFA và AuthZ**. Mạng điều khiển AP/controller/RADIUS nên được quản trị qua đường riêng có least privilege.
+Consider **WPA3-Enterprise**, EAP-TLS, PMF per profile, MDM, NAC roles, and per-user/device policy if devices support them. Sensitive applications still require **IdP/MFA and AuthZ**. The AP/controller/RADIUS management network should be administered over a separate least-privilege path.
 
-### 15.2. Mạng khách
+### 15.2. Guest network
 
-Đưa khách vào vùng chỉ có quyền tối thiểu để truy cập Internet và các dịch vụ khách được cho phép. **Client isolation** trên AP có thể giảm một số kết nối trực tiếp client↔client nhưng không tự chặn mọi đường đến subnet nội bộ nếu routing/firewall sai. Cần kiểm tra IPv4/IPv6, DNS, captive portal, quảng bá dịch vụ và local breakout.
+Place guests in a zone with minimal permissions to reach the Internet and approved guest services. **Client isolation** on the AP can reduce some direct client↔client connections, but does not automatically block paths to internal subnets if routing/firewalls are wrong. Inspect IPv4/IPv6, DNS, captive portal, service discovery, and local breakout.
 
-OWE/Enhanced Open hoặc profile WPA phù hợp có thể tăng bảo vệ link; **không dùng mật khẩu guest như bằng chứng một người là nhân viên**.
+OWE/Enhanced Open or an appropriate WPA profile can improve link protection; **never use a guest password as proof someone is an employee**.
 
-### 15.3. Mạng IoT
+### 15.3. IoT network
 
-Thiết bị IoT/OT có khả năng WPA3 và 802.1X không đồng nhất; có thể cần SSID riêng. Với nhóm legacy:
+IoT/OT devices vary widely in WPA3 and 802.1X capability; a dedicated SSID may be needed. For legacy groups:
 
-- Dùng **WPA2-CCMP** khi còn được phép và thiết bị chưa hỗ trợ SAE.
-- Cân nhắc per-device PSK/MAB như cơ chế bổ sung nhưng hiểu điểm yếu của MAC identity.
-- Chỉ cho egress tới controller, broker, DNS/NTP hoặc cloud endpoints có owner và mục đích rõ.
-- Chặn lateral movement, quản lý firmware và rà soát vòng đời thay thế.
-- Không dùng chung credential IoT với mạng nhân viên hoặc quyền quản trị.
+- Use **WPA2-CCMP** where still permitted and devices do not yet support SAE.
+- Consider per-device PSK/MAB as a supplementary control while recognizing MAC-identity weaknesses.
+- Allow egress only to controllers, brokers, DNS/NTP, or cloud endpoints with clear owners and purposes.
+- Block lateral movement, manage firmware, and track replacement lifecycles.
+- Never share IoT credentials with employee networks or administrative access.
 
-### 15.4. Kết nối vào mạng không phải quyền vào Production
+### 15.4. Joining the network is not permission to enter Production
 
-Dù client được chứng minh bằng EAP-TLS, một device certificate **không tự cấp** quyền đọc database. Network access được xác thực là **điều kiện đầu vào**; các tài nguyên nhạy cảm vẫn áp dụng **firewall, ZTNA, mTLS, application RBAC/ABAC và audit**.
+Even when a client authenticates via EAP-TLS, a device certificate **does not automatically grant** database read access. Authenticated network access is an **entry condition**; sensitive resources still enforce **firewalls, ZTNA, mTLS, application RBAC/ABAC, and auditing**.
 
-## 16. WPA2/WPA3 và các lớp bảo mật mạng khác
+## 16. WPA2/WPA3 and other network security layers
 
-| Lớp bảo vệ | Phạm vi | Vì sao vẫn cần sau WPA3? |
+| Protection layer | Scope | Why still needed after WPA3? |
 |---|---|---|
-| **WPA2/WPA3** | xác thực/link encryption và bảo vệ một số frame 802.11 | không cấp quyền nghiệp vụ hay bảo vệ toàn tuyến Internet |
-| **802.1X/NAC** | danh tính thiết bị/user và policy truy cập mạng | tách được role/người dùng, posture và vòng đời credential |
-| **DHCP/IPAM** | cấp IP/lease, quản lý subnet và lịch sử | IP có thể đổi, tái cấp hoặc chia sẻ; không là identity duy nhất |
-| **Firewall/segmentation** | cho phép/chặn luồng giữa zone/VLAN/host | ngăn Guest/IoT tới tài nguyên không cần dù đã vào SSID |
-| **DNS security** | kiểm soát phân giải tên, DNS logging, chống domain độc hại | client Wi-Fi được mã hóa vẫn có thể truy vấn domain nguy hiểm |
-| **VPN/ZTNA** | xác thực/ủy quyền truy cập ứng dụng hoặc đường từ xa | thêm ngữ cảnh và bảo vệ vượt khỏi liên kết AP↔client |
-| **TLS/mTLS** | bảo mật kết nối ứng dụng/service qua nhiều hop | WPA bảo vệ **một liên kết vô tuyến**, không đảm bảo toàn bộ đường ứng dụng |
-| **WAF** | kiểm tra HTTP ở điểm phù hợp | ứng dụng Wi-Fi vẫn có thể gặp SQLi, XSS và abuse API |
-| **IDS/IPS/WIDS/WIPS** | phát hiện/thực thi theo mạng và RF | phát hiện AP trái phép, kết nối bất thường, xâm nhập sau khi có Wi-Fi |
-| **EDR/MDM** | tình trạng endpoint, phát hiện process/malware | WPA3 không ngăn malware chạy trên một laptop có credential hợp lệ |
+| **WPA2/WPA3** | Authentication/link encryption and protection of certain 802.11 frames | Does not grant business permissions or protect the entire Internet path |
+| **802.1X/NAC** | Device/user identity and network access policy | Separates roles/users, posture, and credential lifecycle |
+| **DHCP/IPAM** | IP/lease allocation, subnet management, and history | IPs can change, be reassigned, or be shared; not a sole identity |
+| **Firewall/segmentation** | Permits/blocks flows across zones/VLANs/hosts | Stops Guest/IoT from reaching unneeded resources even after joining an SSID |
+| **DNS security** | Controls name resolution, DNS logging, blocks malicious domains | Encrypted Wi-Fi clients can still query dangerous domains |
+| **VPN/ZTNA** | Authenticates/authorizes app access or remote paths | Adds context and protection beyond the AP↔client link |
+| **TLS/mTLS** | Secures app/service connections across multiple hops | WPA protects **one wireless hop**, not the whole application path |
+| **WAF** | Inspects HTTP at appropriate points | Apps over Wi-Fi can still face SQLi, XSS, and API abuse |
+| **IDS/IPS/WIDS/WIPS** | Network and RF detection/enforcement | Detects rogue APs, anomalous connections, and post-Wi-Fi intrusion |
+| **EDR/MDM** | Endpoint state, process/malware detection | WPA3 does not stop malware running on a laptop with valid credentials |
 
-**Wi-Fi security là phòng vệ nhiều lớp.** Không nên chỉ đổi tên SSID thành “Corp-WPA3” rồi coi mạng đạt Zero Trust.
+**Wi-Fi security is defense in depth.** Never rename an SSID to “Corp-WPA3” and assume the network has achieved Zero Trust.
 
-## 17. Onboarding và quản trị credential Wi-Fi
+## 17. Onboarding and Wi-Fi credential governance
 
-### 17.1. Với Personal
+### 17.1. For Personal
 
-Nên:
+Recommendations:
 
-1. Tạo passphrase **dài và khó đoán**, tránh dùng lại với tài khoản ứng dụng.
-2. Phân phối credential qua kênh nội bộ phù hợp; không đặt trên bảng công khai cho mạng có quyền cao.
-3. Tách khách/IoT/nhân viên thay vì dùng một mật khẩu cho toàn bộ.
-4. Khi có sự cố lộ password, đánh giá phạm vi, đổi credential có kế hoạch và kiểm tra các client chưa cập nhật.
-5. Với sản phẩm hỗ trợ, đánh giá **per-device/per-user PSK** để thu hồi hẹp hơn; xác minh thật sự cơ chế phân tách quyền và khả năng tự động hóa.
+1. Create **long, hard-to-guess** passphrases and avoid reusing them with application accounts.
+2. Distribute credentials over appropriate internal channels; do not post high-privilege passwords on public boards.
+3. Separate guest/IoT/employees instead of using one password for everyone.
+4. When a password leaks, assess scope, rotate credentials cleanly, and verify un-updated clients.
+5. Where products support it, evaluate **per-device/per-user PSKs** for narrower revocation; verify actual separation mechanisms and automation capabilities.
 
-### 17.2. Với Enterprise
+### 17.2. For Enterprise
 
-Nên:
+Recommendations:
 
-- Dùng hệ thống cấp phát certificate có kiểm soát (MDM/PKI), profile EAP được quản lý.
-- Bắt buộc client **xác minh tên máy chủ EAP và CA hợp lệ**.
-- Không để người dùng tự bấm bỏ qua lỗi certificate; có quy trình hỗ trợ khi cert đổi.
-- Gắn chứng chỉ và danh tính với owner, expiry, revocation/offboarding.
-- Audit RADIUS events, role/VLAN assignment và thay đổi policy.
-- Kiểm tra xử lý khi user rời tổ chức hoặc device mất quyền, không chỉ đổi IP.
+- Use a controlled certificate provisioning system (MDM/PKI) and managed EAP profiles.
+- Require clients to **verify the EAP server name and valid CA**.
+- Do not let users click past certificate errors; maintain a support process when certificates rotate.
+- Tie certificates and identities to owners, expiry, and revocation/offboarding.
+- Audit RADIUS events, role/VLAN assignments, and policy changes.
+- Verify handling when a user leaves or a device loses privilege, not merely IP changes.
 
-### 17.3. Wi-Fi Easy Connect / DPP và WPS
+### 17.3. Wi-Fi Easy Connect / DPP and WPS
 
-**Device Provisioning Protocol (DPP)**, thường được giới thiệu trong hệ sinh thái Wi-Fi Easy Connect, hỗ trợ quy trình onboarding thiết bị theo cơ chế được chuẩn hóa. Mức triển khai khác nhau theo OS, chipset và AP.
+**Device Provisioning Protocol (DPP)**, commonly presented within the Wi-Fi Easy Connect ecosystem, supports standardized device onboarding workflows. Implementation varies by OS, chipset, and AP.
 
-**WPS PIN** và một số cách onboarding cũ có bề mặt rủi ro riêng; nên **vô hiệu hóa WPS PIN khi không cần** và chọn phương án provisioning an toàn được sản phẩm hỗ trợ. Không khẳng định mọi thiết bị mang nhãn WPA3 đều hỗ trợ một quy trình DPP giống nhau.
+**WPS PIN** and some older onboarding methods carry distinct risk surfaces; **disable WPS PIN when unneeded** and pick secure provisioning options supported by the product. Never assume all devices labeled WPA3 support an identical DPP flow.
 
-## 18. Roaming, 802.11r và sự cân bằng bảo mật – trải nghiệm
+## 18. Roaming, 802.11r, and balancing security with experience
 
-Người dùng chuyển giữa các AP trong văn phòng có thể yêu cầu **roaming nhanh** để cuộc gọi và ứng dụng không bị đứt. Cơ chế như **802.11r Fast BSS Transition (FT)** có thể tối ưu quá trình chuyển AP theo cấu hình và năng lực client.
+Users walking between office APs may need **fast roaming** so calls and apps do not drop. Mechanisms like **802.11r Fast BSS Transition (FT)** can optimize AP transitions depending on configuration and client capability.
 
-Nhưng việc sử dụng FT cần xem:
+However, using FT requires checking:
 
-- AP và client hỗ trợ **đúng kết hợp FT với WPA2/WPA3/Enterprise/PMF** không?
-- Vùng mobility domain và hệ thống quản lý khóa được đặt đúng phạm vi không?
-- Cấu hình RADIUS/NAC có giữ được role và audit trong quá trình roaming không?
-- Client có lỗi reconnect, DHCP reacquire, VoIP jitter hay mất truy cập sau chuyển AP không?
-- Firmware và controller đã có bản vá cho những vấn đề roaming/key-management liên quan chưa?
+- Do APs and clients support the **exact combination of FT with WPA2/WPA3/Enterprise/PMF**?
+- Are the mobility domain and key-management system properly scoped?
+- Do RADIUS/NAC configs preserve roles and auditing during roaming?
+- Do clients suffer reconnect failures, DHCP reacquisition, VoIP jitter, or access drops after switching APs?
+- Do firmware and controllers have patches for relevant roaming/key-management issues?
 
-**Không mặc định 802.11r luôn làm yếu bảo mật hay luôn phải bật cho mọi SSID.** Đây là tính năng có lợi cho trải nghiệm trong điều kiện cấu hình đúng, nhưng cần được thử với từng nhóm thiết bị. Kiểm thử roaming phải bao gồm **WPA3-SAE/Enterprise, PMF, 2.4/5/6 GHz và failover controller** theo môi trường thực.
+**Do not assume 802.11r always weakens security or must always be enabled on every SSID.** It is a user-experience benefit when properly configured, but must be tested per device group. Roaming tests must cover **WPA3-SAE/Enterprise, PMF, 2.4/5/6 GHz, and controller failover** in real conditions.
 
-### 18.1. Một người dùng, nhiều phiên và địa chỉ IP
+### 18.1. One user, multiple sessions, and IP addresses
 
-Thiết bị có thể giữ IP khi roaming trong cùng mạng hoặc đổi IP khi chuyển VLAN/SSID/subnet. DHCP lease, MAC randomization, VPN và IPv6 temporary addresses có thể làm thay đổi thông tin SOC nhìn thấy. Vì vậy log nên gắn với **user/device credential, session, AP, BSSID, VLAN/role, thời điểm và địa chỉ** thay vì lấy IP hoặc MAC làm identity duy nhất.
+A device may keep its IP when roaming within the same network or change IP when crossing VLANs/SSIDs/subnets. DHCP leases, MAC randomization, VPNs, and IPv6 temporary addresses can alter what the SOC sees. Logs should therefore correlate **user/device credentials, sessions, APs, BSSIDs, VLANs/roles, timestamps, and addresses** rather than treating IP or MAC as a sole identity.
 
-## 19. WIDS/WIPS, log và giám sát RF
+## 19. WIDS/WIPS, logs, and RF monitoring
 
-**Wireless Intrusion Detection/Prevention System (WIDS/WIPS)** quan sát sự kiện ở không gian vô tuyến và trong hệ thống WLAN, bổ sung cho firewall và IDS/IPS mạng có dây.
+A **Wireless Intrusion Detection/Prevention System (WIDS/WIPS)** observes events in radio space and within WLAN systems, complementing wired firewalls and IDS/IPS.
 
-### 19.1. Nguồn telemetry cần ghép
+### 19.1. Telemetry sources to correlate
 
-| Nguồn | Thông tin có thể cung cấp | Giới hạn |
+| Source | Information it can provide | Limitations |
 |---|---|---|
-| AP/controller | SSID/BSSID, negotiated AKM/cipher, PMF, client connect/disconnect, RSSI/channel | khác nhau theo vendor và chính sách retention |
-| RADIUS/NAC | authenticated principal, method EAP, reason failure, role/VLAN, accounting session | không ghi mọi hành động ứng dụng |
-| WIDS/WIPS | rogue/neighbor AP signals, RF anomaly, một số bất thường management frame | khó phân biệt AP hàng xóm hợp lệ; cần phân loại theo vị trí/owner |
-| Switch/firewall/flow logs | luồng IP, accept/deny, bps/pps, subnet | không tự định danh người dùng, thường không thấy dữ liệu 802.11 |
-| DNS/proxy/WAF | hostname, request, traffic policy, HTTP events | phụ thuộc TLS termination, log và quyền riêng tư |
-| Endpoint/MDM | device identity, posture, OS/driver, sự kiện kết nối | không phải thiết bị khách/IoT nào cũng có agent |
-| SIEM/identity | tương quan session, user, device, application events | phụ thuộc đồng bộ thời gian và chất lượng dữ liệu nguồn |
+| AP/controller | SSID/BSSID, negotiated AKM/cipher, PMF, client connect/disconnect, RSSI/channel | Varies by vendor and retention policy |
+| RADIUS/NAC | Authenticated principal, EAP method, failure reason, role/VLAN, accounting session | Does not log every application action |
+| WIDS/WIPS | Rogue/neighbor AP signals, RF anomalies, certain management frame anomalies | Hard to distinguish legitimate neighbor APs; requires location/owner triage |
+| Switch/firewall/flow logs | IP flows, accept/deny, bps/pps, subnet | Does not natively identify users; typically blind to 802.11 data |
+| DNS/proxy/WAF | Hostnames, requests, traffic policy, HTTP events | Depends on TLS termination, logging, and privacy |
+| Endpoint/MDM | Device identity, posture, OS/driver, connection events | Not all guest/IoT devices have agents |
+| SIEM/identity | Correlation across sessions, users, devices, application events | Depends on time sync and source data quality |
 
-### 19.2. Cảnh báo thực tế nên xem
+### 19.2. Practical alerts to watch
 
-- SSID doanh nghiệp đột nhiên quảng bá AP không nằm trong inventory.
-- Client bị chuyển từ WPA3/SAE về WPA2-PSK trong thời gian có thay đổi policy không được phê duyệt.
-- Tăng nhiều lỗi xác thực EAP/certificate trên cùng SSID, AP hoặc một nhóm máy.
-- Thiết bị từng dùng EAP-TLS nay chỉ kết nối mạng cá nhân/guest trong khu vực quan trọng.
-- AP/controller thay đổi PMF, cipher, WPS/SSID hoặc VLAN ngoài lịch triển khai.
-- Nhiều đợt disconnect/roaming failure bất thường; cần phân biệt tấn công, nhiễu RF và lỗi thiết bị.
-- DHCP/NAC cấp role bất thường cho IoT hoặc client chưa đủ điều kiện.
-- Một client ở guest network cố truy cập mạng quản trị hoặc database.
+- Corporate SSID suddenly broadcast by an AP absent from inventory.
+- Clients switching from WPA3/SAE to WPA2-PSK during unapproved policy changes.
+- Spike in EAP/certificate authentication errors on the same SSID, AP, or device group.
+- Device that normally uses EAP-TLS connecting only to personal/guest networks in sensitive areas.
+- AP/controller changing PMF, cipher, WPS/SSID, or VLAN outside a deployment window.
+- Unusual waves of disconnect/roaming failures; distinguish attack, RF interference, and device bugs.
+- DHCP/NAC assigning unusual roles to IoT or non-compliant clients.
+- A guest-network client attempting to reach management or database networks.
 
-Các tín hiệu trên **không tự chứng minh một sự cố tấn công**. Một AP của hàng xóm có thể có SSID trùng; roaming failure cũng có thể đến từ RF interference, driver hoặc cấu hình mới. Cần ghép **vị trí, RF, inventory, certificate, policy drift và change ticket**.
+These signals **do not by themselves prove an attack**. A neighbor's AP may share an SSID name; roaming failures can also result from RF interference, drivers, or new configs. Correlate **location, RF, inventory, certificates, policy drift, and change tickets**.
 
-### 19.3. Giới hạn của NIDS với WPA2/WPA3
+### 19.3. NIDS limitations with WPA2/WPA3
 
-Một NIDS trên mạng có dây **sau AP/controller** có thể nhìn thấy traffic Ethernet/IP đã được AP chuyển tiếp, nhưng không quan sát đầy đủ **management frames vô tuyến**. Ngược lại, RF sensor có thể thấy beacon và thông số 802.11 mà **không đọc được payload được mã hóa** của client.
+A wired NIDS **behind the AP/controller** can inspect Ethernet/IP traffic forwarded by the AP, yet cannot fully observe **over-the-air management frames**. Conversely, an RF sensor can see beacons and 802.11 parameters without **reading encrypted client payloads**.
 
-Do đó cần đặt sensor theo **mục tiêu**: WIDS/WIPS cho AP/khung vô tuyến, NIDS/flow cho lateral movement trên LAN, WAF cho HTTP và endpoint logs cho tiến trình của máy người dùng.
+Therefore, place sensors by **objective**: WIDS/WIPS for AP/radio frames, NIDS/flows for lateral movement on the LAN, WAF for HTTP, and endpoint logs for local machine processes.
 
-## 20. Threat modeling mạng Wi-Fi WPA2/WPA3
+## 20. Threat modeling WPA2/WPA3 Wi-Fi networks
 
-Khi thiết kế mạng mới, hãy liệt kê **tài sản, trust boundary, con đường vào, danh tính và hành động có thể xảy ra**. WPA3 chỉ là một trong các điều kiện.
+When designing a new network, list **assets, trust boundaries, entry paths, identities, and possible actions**. WPA3 is only one of the prerequisites.
 
-### 20.1. STRIDE ở mạng không dây
+### 20.1. STRIDE in wireless networks
 
-| STRIDE | Giả thuyết rủi ro | Kiểm soát liên quan |
+| STRIDE | Risk hypothesis | Relevant controls |
 |---|---|---|
-| **Spoofing** | AP giả, người dùng/thiết bị cố mạo danh | EAP server certificate validation, EAP-TLS, WIDS, MDM |
-| **Tampering** | cấu hình AP/controller hoặc RADIUS policy bị sửa | RBAC/MFA quản trị, change approval, config audit |
-| **Repudiation** | không truy được thiết bị/người dùng từ sự kiện Wi-Fi | RADIUS accounting, session ID, đồng bộ thời gian, ứng dụng audit |
-| **Information Disclosure** | nghe lén traffic trong mạng mở hoặc bị dẫn sang AP giả | WPA3/OWE, TLS/mTLS, đào tạo và cấu hình client |
-| **Denial of Service** | nhiễu RF, bão hòa AP, nhiều disconnect hoặc lỗi AAA | RF capacity, PMF trong phạm vi hỗ trợ, HA, rate control |
-| **Elevation of Privilege** | thiết bị Guest/IoT vào được mạng quản trị | VLAN/ACL/firewall, NAC role và application AuthZ |
+| **Spoofing** | Rogue AP, users/devices attempting impersonation | EAP server certificate validation, EAP-TLS, WIDS, MDM |
+| **Tampering** | AP/controller config or RADIUS policy altered | Admin RBAC/MFA, change approval, config audit |
+| **Repudiation** | Unable to trace device/user from Wi-Fi events | RADIUS accounting, session IDs, time sync, application audit |
+| **Information Disclosure** | Eavesdropping on open networks or steering to a spoofed AP | WPA3/OWE, TLS/mTLS, training, and client configuration |
+| **Denial of Service** | RF interference, AP saturation, mass disconnects, or AAA failure | RF capacity, PMF within supported scope, HA, rate control |
+| **Elevation of Privilege** | Guest/IoT device reaching the management network | VLAN/ACL/firewall, NAC roles, and application AuthZ |
 
-### 20.2. Ví dụ phân tích đường truy cập
+### 20.2. Example access-path analysis
 
 ```text
 Guest user
    |
-   | connect to Guest SSID (OWE hoặc một profile phù hợp)
+   | connect to Guest SSID (OWE or appropriate profile)
    v
 Guest VLAN / guest role
    |
@@ -608,20 +608,20 @@ Identity-aware application gateway
 Business application
 ```
 
-Một kết nối Wi-Fi được xác thực chỉ xác nhận quyền **tham gia mạng ở mức policy hiện hành**; không được nâng nó thành quyền cao hơn ở application hoặc database.
+An authenticated Wi-Fi connection only confirms permission to **join the network at the active policy level**; it must never be escalated into higher permissions at the application or database.
 
-### 20.3. Vùng ảnh hưởng của shared infrastructure
+### 20.3. Blast radius of shared infrastructure
 
-AP controller, RADIUS/IdP, DHCP, DNS và hệ thống quản lý cấu hình có thể phục vụ **nhiều SSID và VLAN**. Nếu một control plane bị xâm nhập, cả ba mạng Guest/Corp/IoT có thể bị ảnh hưởng dù luồng dữ liệu được phân đoạn. Cần bảo vệ **management plane** bằng MFA, network restrictions, phân quyền, backup, HA và log độc lập.
+AP controllers, RADIUS/IdP, DHCP, DNS, and configuration management systems can serve **multiple SSIDs and VLANs**. If a control plane is compromised, all three networks—Guest, Corp, and IoT—can be impacted even if data flows are segmented. Protect the **management plane** with MFA, network restrictions, least privilege, backups, HA, and independent logs.
 
-## 21. Chuyển đổi từ WPA2 sang WPA3 có kiểm soát
+## 21. Controlled migration from WPA2 to WPA3
 
-### Bước 1 — Kiểm kê tình trạng thực
+### Step 1 — Inventory actual state
 
-Lập bảng theo từng SSID, AP, băng tần, firmware, client model/OS/driver, cách cấp credential, phương thức EAP, PMF, cipher và dịch vụ phụ thuộc:
+Build a table per SSID, AP, band, firmware, client model/OS/driver, credential method, EAP method, PMF, cipher, and dependent services:
 
 ```yaml
-# Mẫu tài liệu, không phải cấu hình cho AP của nhà cung cấp
+# Documentation template, not a vendor AP configuration
 ssid: Corp
 current_security: WPA2-Enterprise
 target_security: WPA3-Enterprise
@@ -646,193 +646,193 @@ acceptance_tests:
 rollback_plan: approved-change-procedure
 ```
 
-Các con số là **giả định**. Với các thiết bị không hỗ trợ WPA3, cần có đường thay thế phù hợp và hạn chế quyền, không để thiết bị mất kết nối khi chưa có kế hoạch.
+These numbers are **hypothetical**. For devices that do not support WPA3, provide a suitable restricted alternative path so devices are not disconnected unexpectedly.
 
-### Bước 2 — Phân nhóm thiết bị và xác định đích
+### Step 2 — Group devices and define targets
 
-- **Corp managed:** ưu tiên Enterprise/EAP-TLS và policy có identity.
-- **Home/small office:** ưu tiên WPA3-Personal/SAE khi tương thích.
-- **Guest:** OWE hoặc profile phù hợp với captive portal và phân đoạn, bảo đảm người dùng không hiểu nhầm mạng mở là đã xác thực AP.
-- **Legacy/IoT:** tách mạng, giữ WPA2-CCMP có thời hạn khi cần, bổ sung kiểm soát network.
-- **6 GHz:** tuân thủ yêu cầu profile WPA3/Enhanced Open/PMF phù hợp của thiết bị và băng tần.
+- **Corp managed:** prioritize Enterprise/EAP-TLS and identity-driven policy.
+- **Home/small office:** prioritize WPA3-Personal/SAE where compatible.
+- **Guest:** OWE or suitable profile with captive portal and segmentation, ensuring users do not mistake an open network for an AP-authenticated one.
+- **Legacy/IoT:** segment separately, keep time-bound WPA2-CCMP where needed, add network controls.
+- **6 GHz:** adhere to device and band requirements for WPA3/Enhanced Open/PMF profiles.
 
-### Bước 3 — Dựng môi trường thử nghiệm
+### Step 3 — Build a test environment
 
-Kiểm tra các client đại diện: Windows, macOS, Linux, iOS/Android, VoIP handset, máy in, camera, IoT, thiết bị công nghiệp. Dùng **AP/controller, firmware và AAA** tương đương Production.
+Test representative clients: Windows, macOS, Linux, iOS/Android, VoIP handsets, printers, cameras, IoT, industrial gear. Use **APs/controllers, firmware, and AAA** matching Production.
 
-Các trường hợp cần thử gồm:
+Cases to test include:
 
-1. Kết nối ban đầu, reconnect sau sleep và đổi mật khẩu/cert.
-2. PMF required, WPA3 AKM negotiation và cipher thực.
-3. Roaming giữa AP/băng tần và kết nối 802.11r nếu sử dụng.
-4. DNS/DHCP, IPv4/IPv6, VPN và ứng dụng quan trọng.
-5. RADIUS/IdP failover, certificate expiry/revocation và sự cố controller.
-6. Guest/IoT segmentation, policy denial, tốc độ và chất lượng cuộc gọi.
+1. Initial connection, reconnect after sleep, and password/cert rotation.
+2. PMF required, WPA3 AKM negotiation, and actual ciphers.
+3. Roaming across APs/bands and 802.11r connections if used.
+4. DNS/DHCP, IPv4/IPv6, VPN, and critical applications.
+5. RADIUS/IdP failover, certificate expiry/revocation, and controller outage.
+6. Guest/IoT segmentation, policy denials, throughput, and call quality.
 
-### Bước 4 — Triển khai dần và quan sát
+### Step 4 — Phased rollout and observation
 
-Ưu tiên SSID/lab/pilot nhóm nhỏ, có **chỉ số thành công kết nối, authentication failure, roaming latency, helpdesk tickets, negotiated WPA2/WPA3 profile và incident count**. Nếu triển khai transition mode, ghi **ngày hết hạn** và tỷ lệ client còn dùng WPA2.
+Start with an SSID/lab/small pilot group, tracking **connection success rate, authentication failures, roaming latency, helpdesk tickets, negotiated WPA2/WPA3 profiles, and incident count**. If using transition mode, record an **expiration date** and the percentage of clients still using WPA2.
 
-### Bước 5 — Enforce mục tiêu và thu hồi ngoại lệ
+### Step 5 — Enforce target and retire exceptions
 
-Khi client đã sẵn sàng, chuyển SSID phù hợp sang **WPA3-only/PMF required**, giữ VLAN legacy riêng nếu thật sự cần. Thu hồi shared secrets cũ, kiểm tra quyền certificate/AAA, báo thay đổi cho người dùng và theo dõi sự cố. Rollback phải có **chủ sở hữu và điều kiện kích hoạt**, không mở rộng mạng kém bảo vệ vô thời hạn.
+Once clients are ready, switch eligible SSIDs to **WPA3-only/PMF required**, keeping a separate legacy VLAN only if strictly required. Revoke old shared secrets, audit certificate/AAA rights, notify users of changes, and monitor issues. Rollbacks must have an **owner and trigger conditions**, avoiding indefinite extension of weaker modes.
 
-## 22. Kiểm thử bảo mật và vận hành không xâm nhập
+## 22. Non-intrusive security and operations testing
 
-Mục tiêu test là **xác nhận hành vi bảo vệ** trên AP/client do tổ chức quản lý, không phải giả AP, gây nhiễu RF hay chiếm credential của mạng khác.
+Testing aims to **verify defensive behavior** on organization-managed APs/clients—not spoof APs, jam RF, or steal credentials from other networks.
 
-### 22.1. Ma trận chấp nhận
+### 22.1. Acceptance matrix
 
-| Kịch bản hợp lệ/không hợp lệ | Kỳ vọng | Bằng chứng |
+| Valid/invalid scenario | Expected outcome | Evidence |
 |---|---|---|
-| Thiết bị managed hỗ trợ WPA3 vào Corp | xác thực và dùng AKM/cipher/PMF theo policy | AP/controller log + client security details |
-| Thiết bị không có identity Enterprise phù hợp | không được vào mạng Corp | EAP/RADIUS reject/deny log |
-| Client cố bỏ qua xác minh certificate server | profile quản trị không cho phép kết nối sai tin cậy | MDM policy + EAP failure trên lab |
-| Client WPA2-only tới SSID WPA3-only | không kết nối thành công | negotiated capability/error logs |
-| Client IoT legacy vào VLAN IoT | chỉ tới dịch vụ đã cho phép | DHCP/NAC/firewall logs + ứng dụng |
-| Khách vào Guest, thử tài nguyên quản trị được phép kiểm tra | bị network/application policy từ chối | firewall deny và test result |
-| Tắt/mất RADIUS node trong thử nghiệm | HA/fallback tuân theo thiết kế | AAA/session/controller telemetry |
-| Roaming giữa AP có hỗ trợ | duy trì kết nối và quyền theo SLO | roam event, packet loss, application metrics |
-| Bật PMF required cho một nhóm test | client không tương thích bị phát hiện trước rollout rộng | client inventory + association logs |
-| Đổi firmware hoặc policy cipher | không có downgrade ngoài ý muốn | config diff + association security inventory |
+| Managed WPA3-capable device joins Corp | Authenticates and uses AKM/cipher/PMF per policy | AP/controller log + client security details |
+| Device lacking valid Enterprise identity | Denied entry to Corp network | EAP/RADIUS reject/deny log |
+| Client tries skipping server certificate validation | Managed profile blocks untrusted connection | MDM policy + lab EAP failure |
+| WPA2-only client joins WPA3-only SSID | Connection fails | Negotiated capability/error logs |
+| Legacy IoT client joins IoT VLAN | Reaches only allowed services | DHCP/NAC/firewall logs + application |
+| Guest on Guest SSID tests authorized admin target | Denied by network/application policy | Firewall deny and test output |
+| RADIUS node disabled/lost in test | HA/fallback behaves per design | AAA/session/controller telemetry |
+| Roaming across supporting APs | Maintains connectivity and rights per SLO | Roam event, packet loss, application metrics |
+| PMF required enabled on test group | Incompatible clients flagged before broad rollout | Client inventory + association logs |
+| Firmware or cipher policy updated | No unintended downgrade | Config diff + association security inventory |
 
-### 22.2. Những chỉ số nên theo dõi
+### 22.2. Metrics to track
 
-- **WPA3-capable client coverage:** số/tỷ lệ thiết bị hỗ trợ và đang kết nối bằng WPA3.
-- **WPA2 legacy backlog:** số thiết bị còn cần WPA2, có owner và kế hoạch thay.
-- **PMF enforcement:** tỉ lệ phiên đúng yêu cầu PMF theo từng SSID.
-- **Enterprise auth success/failure:** kết quả EAP theo nguyên nhân, OS/model, AP.
-- **Certificate lifecycle:** cert sắp hết hạn, lỗi trust chain, không xác minh server.
-- **Roaming quality:** thời gian chuyển AP, độ trễ, tỉ lệ mất phiên, tác động VoIP.
-- **Rogue/unknown AP findings:** tín hiệu thực sự cần điều tra và mức false positive.
-- **Segmentation test pass rate:** Guest/IoT bị chặn khỏi tài nguyên nội bộ không được phép.
-- **Security policy drift:** SSID/cipher/PMF/AAA/VLAN khác source of truth.
-- **End-user SLO:** xác thực thành công, DNS/DHCP, latency và trải nghiệm ứng dụng.
+- **WPA3-capable client coverage:** count/percentage of devices supporting and connecting via WPA3.
+- **WPA2 legacy backlog:** devices still requiring WPA2, with owners and replacement plans.
+- **PMF enforcement:** percentage of sessions meeting PMF requirements per SSID.
+- **Enterprise auth success/failure:** EAP results by reason, OS/model, AP.
+- **Certificate lifecycle:** certs nearing expiry, trust-chain errors, missing server verification.
+- **Roaming quality:** handoff time, latency, session drop rate, VoIP impact.
+- **Rogue/unknown AP findings:** genuine signals needing investigation and false-positive rate.
+- **Segmentation test pass rate:** Guest/IoT blocked from unauthorized internal resources.
+- **Security policy drift:** SSID/cipher/PMF/AAA/VLAN differing from source of truth.
+- **End-user SLO:** successful auth, DNS/DHCP, latency, and app experience.
 
-**Một tỉ lệ “client dùng WPA3 = 100%” không chứng minh mạng an toàn nếu** RADIUS client bỏ qua certificate, Guest VLAN có route tới Production hoặc tài khoản quản trị AP không có MFA.
+**A metric of “clients using WPA3 = 100%” does not prove a network is secure if** RADIUS clients skip certificate checks, the Guest VLAN routes to Production, or AP admin accounts lack MFA.
 
-### 22.3. Lệnh quan sát trạng thái client được cấp quyền
+### 22.3. Read-only commands to inspect authorized client state
 
-Ví dụ chỉ đọc trên thiết bị do tổ chức quản lý; output phụ thuộc hệ điều hành và driver:
+Read-only examples on organization-managed devices; output depends on OS and driver:
 
 ```bash
-# Linux: xem trạng thái liên kết không dây, nếu iw và driver hỗ trợ
+# Linux: view wireless link state if iw and driver support it
 iw dev wlan0 link
 
-# NetworkManager: liệt kê kết nối đang được quản lý
+# NetworkManager: list managed connection details
 nmcli -f GENERAL,IP4,IP6 device show wlan0
 ```
 
 ```powershell
-# Windows: thông tin kết nối Wi-Fi hiện tại
+# Windows: current Wi-Fi connection information
 netsh wlan show interfaces
 
-# Liệt kê profile Wi-Fi lưu cục bộ (không hiển thị mật khẩu)
+# List locally saved Wi-Fi profiles (without displaying passwords)
 netsh wlan show profiles
 ```
 
-Đổi `wlan0` theo tên interface thực. Công cụ người dùng có thể không hiển thị tất cả negotiated PMF/AKM; cần **AP/controller logs hoặc công cụ quản trị phù hợp** để kiểm tra chính sách hiệu lực. Không sử dụng lệnh xuất khóa/mật khẩu hoặc thao tác thay đổi cấu hình để minh họa một kiểm tra chỉ đọc.
+Replace `wlan0` with the actual interface name. User-facing tools may not display all negotiated PMF/AKM details; **AP/controller logs or proper management tools** are required to verify effective policy. Do not run commands that export keys/passwords or alter configuration to illustrate a read-only check.
 
-## 23. Tình huống thực hành: nâng cấp Wi-Fi cho văn phòng nhiều thiết bị
+## 23. Practical scenario: upgrading Wi-Fi for a diverse office
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Doanh nghiệp có 350 nhân viên, 25 AP, mạng khách và 110 thiết bị IoT. Hạ tầng hiện dùng:
+An enterprise has 350 employees, 25 APs, a guest network, and 110 IoT devices. Current infrastructure uses:
 
-- `Corp`: WPA2-Enterprise, EAP-TLS cho laptop; một số thiết bị cũ chưa hỗ trợ WPA3.
+- `Corp`: WPA2-Enterprise, EAP-TLS for laptops; some legacy devices do not support WPA3.
 - `Guest`: Open + captive portal.
-- `IoT`: WPA2-Personal dùng mật khẩu chung; máy in và camera kết nối đến dịch vụ nội bộ.
-- Một vài thiết bị ở chi nhánh hỗ trợ Wi-Fi 6E và dự kiến dùng băng 6 GHz.
+- `IoT`: WPA2-Personal using a shared password; printers and cameras connect to internal services.
+- Several branch devices support Wi-Fi 6E and plan to use the 6 GHz band.
 
-Mục tiêu: tăng bảo vệ đường vô tuyến và xác thực, **không phá hoạt động hợp lệ** và không cho khách/IoT đi sang vùng quản trị.
+Objective: strengthen radio-link protection and authentication **without breaking legitimate operations** and preventing guests/IoT from reaching management zones.
 
-### 23.2. Phân tích phương án
+### 23.2. Option analysis
 
-| Vùng | Mục tiêu | Hướng triển khai |
+| Zone | Objective | Implementation direction |
 |---|---|---|
- Corp | xác thực thiết bị/người dùng, giảm rủi ro cấu hình cũ | xác minh EAP-TLS certificate, nâng WPA3-Enterprise/PMF theo fleet, giữ app AuthZ |
- Guest | mã hóa link khi khả thi và tách khỏi nội bộ | đánh giá OWE/Enhanced Open hoặc profile khác theo client/portal, enforce Guest VLAN/firewall |
- IoT | bảo đảm thiết bị hoạt động, giảm quyền lan truyền | giữ WPA2-CCMP có thời hạn trên SSID riêng; tách role, hạn chế đích, thay thiết bị dần |
- 6 GHz | đáp ứng yêu cầu băng tần | WPA3 hoặc OWE profile được hỗ trợ, PMF, không dùng WPA2 transition trên 6 GHz |
+| Corp | Authenticate devices/users, reduce legacy config risk | Verify EAP-TLS certificates, upgrade to WPA3-Enterprise/PMF per fleet, retain app AuthZ |
+| Guest | Link encryption where feasible and separate from internal | Evaluate OWE/Enhanced Open or another profile by client/portal; enforce Guest VLAN/firewall |
+| IoT | Keep devices working, reduce lateral privilege | Retain time-bound WPA2-CCMP on separate SSID; isolate role, restrict targets, phase out gear |
+| 6 GHz | Meet band requirements | Supported WPA3 or OWE profiles, PMF, no WPA2 transition on 6 GHz |
 
-### 23.3. Threat model và bằng chứng
+### 23.3. Threat model and evidence
 
-**Rủi ro A — Guest đến nội bộ:** không phải do WPA2/WPA3 tự cho phép, mà do ACL/VLAN/gateway. Bằng chứng cần là route/policy hiệu lực và kiểm thử kết nối bị deny theo phạm vi được phép.
+**Risk A — Guest reaching internal:** not allowed by WPA2/WPA3 itself, but by ACL/VLAN/gateway. Required evidence is active routes/policies and denied connection tests within authorized scope.
 
-**Rủi ro B — Evil twin Enterprise:** client profile không xác minh server certificate đúng. Biện pháp là MDM profile EAP-TLS có ràng buộc CA/tên server và test reject với máy chủ không phù hợp trong lab được quản lý; không thử thu credential của người dùng thật.
+**Risk B — Enterprise Evil twin:** client profile fails to validate the server certificate properly. Control is an MDM EAP-TLS profile pinning CA/server name and lab rejection testing against an unapproved server—never harvest real user credentials.
 
-**Rủi ro C — IoT dùng mật khẩu chung:** lộ secret có thể làm tăng số thiết bị được vào SSID. Biện pháp là thay password có kiểm soát, cô lập VLAN và giới hạn quyền; dài hạn nâng cấp thiết bị hỗ trợ bảo mật hiện đại.
+**Risk C — IoT using a shared password:** secret leakage can let unauthorized devices join the SSID. Controls are controlled password rotation, VLAN isolation, and restricted permissions; long-term, upgrade to hardware supporting modern security.
 
-**Rủi ro D — lỗi roaming sau PMF required:** các client cũ bị ngắt khi chuyển AP. Cần pilot, đo SLO, cập nhật driver và quyết định tách SSID legacy với quyền thấp.
+**Risk D — Roaming failures after PMF required:** older clients disconnect when switching APs. Pilot, measure SLOs, update drivers, and decide on a separate low-privilege legacy SSID.
 
-### 23.4. Quyết định có thể kiểm chứng
+### 23.4. Verifiable acceptance criteria
 
-Một rollout chỉ nên được coi là hoàn thành khi:
+A rollout should be considered complete only when:
 
-1. Thiết bị Corp tương thích được xác nhận dùng **đúng Enterprise WPA3 profile và PMF**.
-2. Client không được ủy quyền không thể vào mạng Corp, kể cả khi biết tên SSID.
-3. Guest và IoT không đến được subnet/tài nguyên nhạy cảm ngoài policy.
-4. Người dùng hợp lệ vẫn đạt SLO kết nối, roaming và ứng dụng.
-5. Ngoại lệ WPA2 có owner, mục đích, hạn review và lộ trình thay thiết bị.
-6. Có logs để ghép **principal ↔ thiết bị ↔ AP ↔ mạng ↔ ứng dụng** theo thời gian.
+1. Compatible Corp devices are confirmed using the **correct Enterprise WPA3 profile and PMF**.
+2. Unauthorized clients cannot join the Corp network, even if they know the SSID name.
+3. Guests and IoT cannot reach sensitive subnets/resources outside policy.
+4. Legitimate users still meet connection, roaming, and application SLOs.
+5. WPA2 exceptions have an owner, purpose, review deadline, and device replacement roadmap.
+6. Logs exist to correlate **principal ↔ device ↔ AP ↔ network ↔ application** over time.
 
-## 24. Những hiểu lầm phổ biến
+## 24. Common misconceptions
 
-1. **“WPA3 bảo vệ cả Internet session.”** WPA3 bảo vệ liên kết Wi-Fi; dữ liệu đi tiếp cần TLS/mTLS/VPN hoặc biện pháp phù hợp.
-2. **“WPA3-Personal tự xác định người dùng.”** SAE dựa trên mật khẩu, không cấp identity riêng theo employee nếu dùng chung.
-3. **“Có WPA2-AES là không cần cập nhật firmware.”** Lỗi triển khai khóa/driver vẫn có thể tồn tại.
-4. **“PMF ngăn mọi deauth hoặc jamming.”** Chỉ bảo vệ những management frames theo phạm vi và thời điểm áp dụng.
-5. **“WPA2/WPA3 transition an toàn như WPA3-only.”** Các client WPA2 có thể giữ lại rủi ro riêng của PSK.
-6. **“WPA3-Enterprise luôn có 192-bit security.”** 192-bit là profile riêng có yêu cầu bộ mật mã.
-7. **“OWE xác minh AP thuộc khách sạn/doanh nghiệp.”** OWE giúp mã hóa link nhưng không xác thực AP theo mô hình Enterprise.
-8. **“Captive portal thay được mã hóa Wi-Fi.”** Portal là lớp ứng dụng; open Wi-Fi thường không bảo vệ link.
-9. **“SSID/BSSID trùng profile đã lưu thì chắc chắn là AP thật.”** Tên và địa chỉ phát sóng có thể bị giả mạo.
-10. **“Chỉ cần MAC allowlist để chống rogue device.”** MAC có thể spoof/randomize; cần NAC/802.1X và policy.
-11. **“Mạng IoT đã đặt WPA2 nên có thể mở toàn LAN.”** Credential link không thay segmentation.
-12. **“Bật PMF required không ảnh hưởng client cũ.”** Client không hỗ trợ có thể không kết nối được.
-13. **“Một WPA3 connection có nghĩa user được phép vào database.”** Database/API vẫn cần AuthN/AuthZ.
-14. **“WIDS thấy nhiều SSID trùng là bằng chứng tấn công.”** Có thể là AP láng giềng hoặc thiết bị hợp lệ, cần đối chiếu inventory và RF.
-15. **“Mạng 6 GHz cho phép giữ WPA2 transition để tương thích.”** Chế độ 6 GHz theo profile an ninh hiện đại không dùng WPA2 transition tương tự băng cũ.
-16. **“Để tăng bảo mật có thể bỏ kiểm tra EAP server cert cho dễ kết nối.”** Điều này phá giả định tin cậy rất quan trọng của Enterprise.
+1. **“WPA3 protects the entire Internet session.”** WPA3 protects the Wi-Fi link; onward data needs TLS/mTLS/VPN or appropriate controls.
+2. **“WPA3-Personal identifies individual users.”** SAE is password-based and does not grant per-employee identity when shared.
+3. **“Having WPA2-AES means firmware updates aren't needed.”** Key-management/driver implementation bugs can still exist.
+4. **“PMF stops all deauths or jamming.”** It protects only specific management frames within its applicable scope and timing.
+5. **“WPA2/WPA3 transition is as secure as WPA3-only.”** WPA2 clients can retain PSK-specific risks.
+6. **“WPA3-Enterprise always gives 192-bit security.”** 192-bit is a distinct profile requiring specific cipher suites.
+7. **“OWE verifies the AP belongs to the hotel/enterprise.”** OWE encrypts the link but does not authenticate the AP like Enterprise.
+8. **“A captive portal replaces Wi-Fi encryption.”** Portals operate at the application layer; open Wi-Fi generally leaves the link unprotected.
+9. **“Matching a saved profile's SSID/BSSID guarantees a real AP.”** Broadcast names and addresses can be spoofed.
+10. **“A MAC allowlist alone stops rogue devices.”** MACs can be spoofed/randomized; use NAC/802.1X and policy.
+11. **“IoT Wi-Fi has WPA2 so it can open to the entire LAN.”** Link credentials do not replace segmentation.
+12. **“Enabling PMF required won't affect older clients.”** Unsupported clients may fail to connect.
+13. **“A WPA3 connection means the user can access the database.”** Databases/APIs still require AuthN/AuthZ.
+14. **“WIDS seeing multiple identical SSIDs proves an attack.”** They may be neighbor APs or legitimate hardware; correlate inventory and RF.
+15. **“6 GHz allows keeping WPA2 transition for compatibility.”** Modern 6 GHz security profiles do not use WPA2 transition like legacy bands.
+16. **“To improve usability, disable EAP server cert checks.”** This breaks a critical Enterprise trust assumption.
 
-## 25. Câu hỏi tự kiểm tra và bài tập
+## 25. Self-check questions and exercises
 
-**Câu 1.** So sánh WPA2-Personal/PSK và WPA3-Personal/SAE: khác nhau ở đâu về quá trình xác thực bằng mật khẩu và khả năng chống đoán mật khẩu ngoại tuyến?
+**Question 1.** Compare WPA2-Personal/PSK and WPA3-Personal/SAE: how do they differ in password authentication and resistance to offline password guessing?
 
-**Câu 2.** Nếu một SSID WPA3-Personal dùng một mật khẩu cho toàn bộ công ty, nó có biết nhân viên nào vừa kết nối không? Làm sao tách quyền theo người/thiết bị?
+**Question 2.** If a WPA3-Personal SSID uses one company-wide password, does it know which employee just connected? How do you separate permissions per person/device?
 
-**Câu 3.** Mô tả vai trò của supplicant, authenticator, RADIUS và EAP-TLS trong WPA2/WPA3-Enterprise. Vì sao cần xác minh **server certificate** trên client?
+**Question 3.** Describe the roles of supplicant, authenticator, RADIUS, and EAP-TLS in WPA2/WPA3-Enterprise. Why must the client verify the **server certificate**?
 
-**Câu 4.** Giải thích PMK, PTK, GTK và ý nghĩa của 4-way handshake mà không nhầm WPA3-SAE là chính cơ chế mã hóa data frames.
+**Question 4.** Explain PMK, PTK, GTK, and the purpose of the 4-way handshake without confusing WPA3-SAE with the data-frame encryption mechanism itself.
 
-**Câu 5.** PMF bảo vệ loại management frame nào ở mức khái niệm? Vì sao nó không thể ngăn RF jamming hoặc mọi tín hiệu trước association?
+**Question 5.** Which management frames does PMF protect conceptually? Why can it not stop RF jamming or pre-association signals?
 
-**Câu 6.** Vì sao không nên nhầm WPA3-Enterprise tiêu chuẩn với WPA3-Enterprise 192-bit? Những thành phần nào cần được xác minh khi chuyển mode?
+**Question 6.** Why should standard WPA3-Enterprise not be confused with WPA3-Enterprise 192-bit? Which components must be verified when switching modes?
 
-**Câu 7.** Nêu rủi ro của transition mode khi cùng mật khẩu được dùng cho cả WPA2-PSK và WPA3-SAE. Thiết kế lộ trình thoát transition.
+**Question 7.** State the risk of transition mode when the same password serves both WPA2-PSK and WPA3-SAE. Design an exit roadmap from transition mode.
 
-**Câu 8.** So sánh mạng Open, OWE/Enhanced Open và WPA3-Personal. Cơ chế nào xác thực được người dùng cụ thể?
+**Question 8.** Compare Open, OWE/Enhanced Open, and WPA3-Personal networks. Which mechanism authenticates a specific user?
 
-**Câu 9.** Mạng khách dùng OWE nhưng Guest VLAN có route đến database. Vấn đề nằm ở đâu và lớp bảo vệ nào phải thực thi?
+**Question 9.** A guest network uses OWE, yet the Guest VLAN has a route to the database. Where does the problem lie and which defense layer must enforce?
 
-**Câu 10.** Khi 50 thiết bị IoT chưa hỗ trợ WPA3, hãy nêu phương án chuyển đổi thực tế không làm giảm bảo vệ của mạng nhân viên.
+**Question 10.** When 50 IoT devices lack WPA3 support, outline a practical migration plan that avoids lowering employee network security.
 
-**Câu 11.** Một laptop liên tục bị lỗi kết nối sau khi bật PMF required. Cần thu log nào và kiểm tra những thuộc tính tương thích nào trước khi thay đổi policy?
+**Question 11.** A laptop repeatedly fails to connect after enabling PMF required. Which logs should be collected and which compatibility attributes inspected before changing policy?
 
-**Câu 12.** Một client đã kết nối WPA3 nhưng website không dùng HTTPS. WPA3 có bảo vệ toàn bộ dữ liệu tới Internet server không? Giải thích ranh giới bảo vệ.
+**Question 12.** A client connects over WPA3 and visits a non-HTTPS website. Does WPA3 protect all data to the Internet server? Explain the protection boundary.
 
-**Bài tập A — thiết kế mạng:** vẽ sơ đồ cho văn phòng có Corp, Guest, IoT, controller, RADIUS, DHCP/DNS, firewall, Internet và private API. Chọn profile WPA2/WPA3/OWE phù hợp; ghi trust boundary, role/VLAN, đường cho phép và log cần thu.
+**Exercise A — network design:** Draw a diagram for an office with Corp, Guest, IoT, controller, RADIUS, DHCP/DNS, firewall, Internet, and private API. Choose suitable WPA2/WPA3/OWE profiles; document trust boundaries, roles/VLANs, allowed paths, and logs to collect.
 
-**Bài tập B — migration plan:** lập bảng kiểm kê AP/client, khả năng WPA3/PMF, Enterprise EAP method và băng 2.4/5/6 GHz. Tạo test matrix `valid client / invalid credential / revoked cert / legacy client / roaming / controller outage` cùng tiêu chí chấp nhận và rollback.
+**Exercise B — migration plan:** Build an AP/client inventory table, WPA3/PMF support, Enterprise EAP method, and 2.4/5/6 GHz bands. Create a test matrix `valid client / invalid credential / revoked cert / legacy client / roaming / controller outage` with acceptance criteria and rollback.
 
-**Bài tập C — threat modeling:** dùng STRIDE cho một mạng Wi-Fi có PSK dùng chung và IoT; xác định ít nhất năm threat, điều kiện cần, tác động, khả năng phát hiện và biện pháp ở Wi-Fi, NAC, mạng hoặc ứng dụng.
+**Exercise C — threat modeling:** Apply STRIDE to a Wi-Fi network with shared PSK and IoT; identify at least five threats, prerequisites, impact, detectability, and controls across Wi-Fi, NAC, network, or applications.
 
-**Bài tập D — phân tích telemetry:** thiết kế schema gồm `timestamp, AP ID, SSID, BSSID, client device ID, EAP principal, AKM/cipher, PMF negotiated, VLAN/role, DHCP lease, request ID`. Giải thích cách phân biệt sự kiện roaming hợp lệ với dấu hiệu thay đổi profile ngoài ý muốn mà không dựa duy nhất vào MAC/IP.
+**Exercise D — telemetry analysis:** Design a schema with `timestamp, AP ID, SSID, BSSID, client device ID, EAP principal, AKM/cipher, PMF negotiated, VLAN/role, DHCP lease, request ID`. Explain how to distinguish legitimate roaming from unintended profile changes without relying solely on MAC/IP.
 
-## 26. Tổng kết
+## 26. Summary
 
-**WPA2 và WPA3** bảo vệ kết nối không dây nhưng khác nhau về cơ chế xác thực, yêu cầu quản lý frame và những profile bảo mật. **WPA2-Personal** thường sử dụng PSK, còn **WPA3-Personal** sử dụng SAE nhằm giảm hạn chế của handshake PSK đối với mật khẩu yếu và hỗ trợ forward secrecy. **WPA2/WPA3-Enterprise** dựa trên 802.1X/EAP và có thể gắn với danh tính, chứng chỉ, RADIUS và NAC; **WPA3-Enterprise 192-bit** là một chế độ riêng cần hỗ trợ mật mã phù hợp. **PMF** là yêu cầu quan trọng trong WPA3, nhưng không chống mọi nhiễu RF hoặc hình thức giả mạo trước association.
+**WPA2 and WPA3** protect wireless connections while differing in authentication mechanisms, frame-management requirements, and security profiles. **WPA2-Personal** typically uses PSK, whereas **WPA3-Personal** uses SAE to mitigate PSK handshake weaknesses against weak passwords and support forward secrecy. **WPA2/WPA3-Enterprise** relies on 802.1X/EAP and can tie into identity, certificates, RADIUS, and NAC; **WPA3-Enterprise 192-bit** is a distinct mode requiring matching cryptographic support. **PMF** is a key requirement in WPA3, yet does not stop RF jamming or pre-association spoofing.
 
-Thiết kế mạng an toàn cần kiểm kê thiết bị, chọn **WPA3-only khi khả thi**, kiểm soát transition/legacy, xác minh **EAP server certificate**, bảo vệ AP/controller/AAA, đặt **Guest/IoT/Corp vào những vùng và quyền khác nhau**, đồng thời dùng **firewall, DNS security, VPN/ZTNA, IDS/IPS/WIDS, TLS và application authorization**. Hiệu quả phải được kiểm chứng qua **negotiated security, SLO kết nối, chính sách truy cập, log và threat model**, không chỉ tên SSID hay logo WPA3 trên thiết bị.
+Secure network design requires device inventory, choosing **WPA3-only where feasible**, controlling transition/legacy modes, validating **EAP server certificates**, protecting APs/controllers/AAA, placing **Guest/IoT/Corp into separate zones and privileges**, and layering **firewalls, DNS security, VPN/ZTNA, IDS/IPS/WIDS, TLS, and application authorization**. Effectiveness must be proven via **negotiated security, connection SLOs, access policies, logs, and threat models**—not just an SSID name or a WPA3 logo on hardware.
 
-**Tài liệu tham khảo để học sâu:** tài liệu Wi-Fi Alliance về *WPA3* và *Wi-Fi Enhanced Open*; IEEE 802.11 (bao gồm những yêu cầu RSN/802.11w liên quan); IEEE 802.1X; RFC 5216 (*EAP-TLS*); RFC 9190 (*EAP-TLS 1.3*); RFC 3748 (*Extensible Authentication Protocol*); RFC 8110 (*Opportunistic Wireless Encryption*); NIST SP 800-153 (*Guidelines for Securing Wireless Local Area Networks (WLANs)*); NIST SP 800-207 (*Zero Trust Architecture*); tài liệu kỹ thuật/chứng nhận của AP, controller, supplicant và RADIUS được triển khai.
+**References for deeper study:** Wi-Fi Alliance materials on *WPA3* and *Wi-Fi Enhanced Open*; IEEE 802.11 (including relevant RSN/802.11w requirements); IEEE 802.1X; RFC 5216 (*EAP-TLS*); RFC 9190 (*EAP-TLS 1.3*); RFC 3748 (*Extensible Authentication Protocol*); RFC 8110 (*Opportunistic Wireless Encryption*); NIST SP 800-153 (*Guidelines for Securing Wireless Local Area Networks (WLANs)*); NIST SP 800-207 (*Zero Trust Architecture*); and technical/certification documentation for the deployed AP, controller, supplicant, and RADIUS systems.

@@ -1,98 +1,98 @@
-# TLS endpoint
+# TLS Endpoint
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định TLS endpoint trong ứng dụng web, API, dịch vụ nội bộ, quản trị và hạ tầng mạng.
-- Giải thích TLS handshake, xác thực máy chủ, mã hóa phiên và vai trò của chứng thư số.
-- Đánh giá cấu hình phiên bản TLS, cipher suite, SNI, ALPN và hostname verification.
-- Quản lý vòng đời chứng thư và private key, bao gồm cấp phát, gia hạn, rotation và thu hồi.
-- Thiết kế mutual TLS (mTLS) cho kết nối service-to-service khi cần xác thực hai chiều.
-- Phân tích rủi ro tại load balancer, reverse proxy, ingress, service mesh và điểm TLS termination.
-- Kiểm thử TLS endpoint trong phạm vi được phê duyệt và giám sát thay đổi cấu hình.
+- Identify TLS endpoints across web applications, APIs, internal services, management planes, and network infrastructure.
+- Explain the TLS handshake, server authentication, session encryption, and the role of digital certificates.
+- Evaluate TLS version, cipher suite, SNI, ALPN, and hostname verification configurations.
+- Manage the certificate and private key lifecycle, including issuance, renewal, rotation, and revocation.
+- Design mutual TLS (mTLS) for service-to-service connections when bidirectional authentication is required.
+- Analyze risks at load balancers, reverse proxies, ingress controllers, service meshes, and TLS termination points.
+- Test TLS endpoints within approved scope and monitor configuration changes.
 
-## 1. TLS endpoint là gì?
+## 1. What is a TLS endpoint?
 
-**TLS endpoint** là điểm cuối mạng tham gia thiết lập hoặc kết thúc một kết nối Transport Layer Security (TLS). Endpoint có thể là web server, API gateway, load balancer, reverse proxy, ingress controller, service mesh proxy, database listener hoặc dịch vụ nội bộ.
+A **TLS endpoint** is a network endpoint that participates in establishing or terminating a Transport Layer Security (TLS) connection. An endpoint can be a web server, API gateway, load balancer, reverse proxy, ingress controller, service mesh proxy, database listener, or internal service.
 
-TLS cung cấp các thuộc tính chính:
+TLS provides key properties:
 
-- **Confidentiality:** mã hóa dữ liệu trên đường truyền để bên trung gian không dễ đọc nội dung.
-- **Integrity:** phát hiện dữ liệu bị sửa đổi trong quá trình truyền.
-- **Peer authentication:** xác minh danh tính của máy chủ và, nếu dùng mutual TLS, cả client.
-- **Key establishment:** thiết lập khóa phiên để bảo vệ dữ liệu trao đổi.
+- **Confidentiality:** encrypts data in transit so intermediaries cannot easily read the contents.
+- **Integrity:** detects modification of data during transmission.
+- **Peer authentication:** verifies the server's identity and, when using mutual TLS, the client's identity as well.
+- **Key establishment:** establishes session keys to protect exchanged data.
 
-TLS không tự xác minh người dùng có quyền truy cập tài nguyên nghiệp vụ. Một kết nối HTTPS hợp lệ vẫn cần authentication và authorization ở tầng ứng dụng.
+TLS does not by itself verify that a user is authorized to access business resources. A valid HTTPS connection still requires application-layer authentication and authorization.
 
-TLS endpoint là một phần của network attack surface vì cấu hình, chứng thư, khóa riêng, hostname, giao thức và điểm kết thúc mã hóa đều ảnh hưởng tới khả năng bảo vệ kết nối.
+TLS endpoints form part of the network attack surface because configuration, certificates, private keys, hostnames, protocols, and encryption termination points all affect connection protection.
 
-## 2. Vì sao TLS endpoint cần được kiểm kê?
+## 2. Why must TLS endpoints be inventoried?
 
-Một tổ chức có thể có nhiều điểm TLS khác nhau:
+An organization may operate many distinct TLS points:
 
-- Website công khai và API public.
-- Admin console và cổng quản trị.
-- API nội bộ giữa các service.
-- Kết nối tới database, message broker và cache.
-- Endpoint của Kubernetes ingress hoặc service mesh.
-- Kết nối tới đối tác, payment provider và SaaS.
-- Mail gateway, VPN gateway và dịch vụ truyền file.
-- Endpoint trong môi trường staging, development và disaster recovery.
+- Public websites and public APIs.
+- Admin consoles and management ports.
+- Internal APIs between services.
+- Connections to databases, message brokers, and caches.
+- Kubernetes ingress or service mesh endpoints.
+- Connections to partners, payment providers, and SaaS.
+- Mail gateways, VPN gateways, and file transfer services.
+- Endpoints in staging, development, and disaster recovery environments.
 
-Mỗi endpoint có thể dùng chứng thư, CA, policy và owner khác nhau. Nếu chỉ kiểm tra website chính, tổ chức có thể bỏ sót endpoint cũ, cổng quản trị, hostname nội bộ hoặc dịch vụ phụ vẫn cho phép giao thức yếu.
+Each endpoint may use different certificates, CAs, policies, and owners. Inspecting only the main website can leave behind legacy endpoints, administrative ports, internal hostnames, or auxiliary services that still permit weak protocols.
 
-### 2.1. Thông tin cần có trong inventory
+### 2.1. Required inventory fields
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | Mã định danh nội bộ |
-| Hostname và port | Tên máy chủ và cổng lắng nghe |
-| Environment | Production, staging, development hoặc DR |
-| Service owner | Nhóm chịu trách nhiệm |
-| TLS termination | Load balancer, proxy, ingress hay service |
-| Protocol versions | Phiên bản TLS được hỗ trợ |
-| Cipher policy | Nhóm cipher được cho phép |
-| Certificate | Subject, SAN, issuer, serial và fingerprint |
-| Validity | Thời điểm bắt đầu và hết hạn |
-| Trust chain | Root/intermediate CA được tin cậy |
-| Client authentication | Có yêu cầu mTLS hay không |
-| ALPN/SNI | Giao thức ứng dụng và hostname routing |
-| Downstream link | Kết nối tiếp theo và có tái mã hóa hay không |
-| Monitoring | Theo dõi hết hạn, lỗi handshake và thay đổi |
-| Evidence/review | Kết quả kiểm tra và ngày rà soát |
+| Endpoint ID | Internal identifier |
+| Hostname and port | Hostname and listening port |
+| Environment | Production, staging, development, or DR |
+| Service owner | Accountable team |
+| TLS termination | Load balancer, proxy, ingress, or service |
+| Protocol versions | Supported TLS versions |
+| Cipher policy | Permitted cipher groups |
+| Certificate | Subject, SAN, issuer, serial, and fingerprint |
+| Validity | Start and expiration timestamps |
+| Trust chain | Trusted root/intermediate CAs |
+| Client authentication | Whether mTLS is required |
+| ALPN/SNI | Application protocol and hostname routing |
+| Downstream link | Next hop connection and whether re-encryption occurs |
+| Monitoring | Expiry, handshake failure, and change monitoring |
+| Evidence/review | Inspection results and review date |
 
-Inventory cần bao gồm endpoint public lẫn internal. Chỉ đưa vào danh sách những endpoint đã được xác minh từ DNS, cấu hình, cloud inventory hoặc dữ liệu mạng được phép truy cập.
+The inventory should cover both public and internal endpoints. Include only endpoints verified from DNS, configurations, cloud inventories, or authorized network data.
 
-## 3. TLS bảo vệ điều gì và không bảo vệ điều gì?
+## 3. What TLS protects and what it does not
 
-TLS bảo vệ dữ liệu trên kết nối giữa hai điểm TLS đã thương lượng thành công. Phạm vi bảo vệ phụ thuộc nơi TLS được kết thúc.
+TLS protects data over the connection between two TLS peers that successfully negotiate a session. The scope of protection depends on where TLS is terminated.
 
-TLS có thể giúp bảo vệ:
+TLS can help protect:
 
-- Credential và dữ liệu ứng dụng khi truyền qua mạng.
-- Nội dung API request/response.
-- Cookie và token trong quá trình truyền tới đúng endpoint.
-- Tính toàn vẹn của dữ liệu trong phiên.
-- Danh tính máy chủ thông qua chứng thư được xác minh.
+- Credentials and application data while traversing the network.
+- API request/response contents.
+- Cookies and tokens while in transit to the legitimate endpoint.
+- Data integrity within the session.
+- Server identity through verified certificates.
 
-TLS không tự giải quyết:
+TLS does not by itself solve:
 
-- Người dùng có quyền xem hoặc sửa dữ liệu hay không.
-- Endpoint có lỗ hổng ứng dụng hay không.
-- Server hoặc client đã bị xâm nhập hay chưa.
-- Dữ liệu có an toàn khi lưu ở database, log hoặc backup hay không.
-- Proxy có được tin cậy đúng cách hay không.
-- Client có bỏ qua xác minh chứng thư hay không.
-- Dữ liệu có bị ghi lại sau khi TLS termination hay không.
+- Whether a user is authorized to view or modify data.
+- Whether the endpoint contains application vulnerabilities.
+- Whether the server or client has already been compromised.
+- Whether data is safe at rest in databases, logs, or backups.
+- Whether proxies are trusted properly.
+- Whether clients skip certificate verification.
+- Whether data is logged after TLS termination.
 
-Nếu TLS kết thúc ở load balancer rồi backend nhận HTTP không mã hóa, đoạn từ load balancer tới backend không còn được TLS bảo vệ. Phải đánh giá riêng từng đoạn của đường truyền.
+If TLS terminates at a load balancer and the backend receives unencrypted HTTP, the segment from the load balancer to the backend is no longer protected by TLS. Each segment of the transmission path must be evaluated independently.
 
-## 4. TLS handshake ở mức khái niệm
+## 4. Conceptual TLS handshake
 
-TLS handshake là quá trình client và server thương lượng tham số bảo mật, xác thực peer và thiết lập khóa phiên.
+The TLS handshake is the process by which client and server negotiate security parameters, authenticate peers, and establish session keys.
 
-Một luồng TLS 1.3 đơn giản:
+A simplified TLS 1.3 flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -105,567 +105,567 @@ sequenceDiagram
     S->>C: CertificateVerify
     S->>C: Finished
     C->>S: Finished
-    Note over C,S: Hai bên dùng khóa phiên để bảo vệ application data
+    Note over C,S: Both parties use session keys to protect application data
     C->>S: Encrypted application data
     S->>C: Encrypted application data
 ~~~
 
-Sơ đồ thể hiện một handshake TLS 1.3 điển hình, có thể khác khi dùng PSK, resumption hoặc client certificate authentication.
+The diagram illustrates a typical TLS 1.3 handshake, which may vary when using PSK, session resumption, or client certificate authentication.
 
 ### 4.1. ClientHello
 
-Client gửi các thông tin thương lượng như phiên bản TLS hỗ trợ, nhóm thuật toán, key share, SNI và ALPN. Những trường này giúp server chọn cấu hình và dịch vụ phù hợp.
+The client sends negotiation details such as supported TLS versions, algorithm groups, key shares, SNI, and ALPN. These fields allow the server to select the appropriate configuration and service.
 
-### 4.2. ServerHello và key establishment
+### 4.2. ServerHello and key establishment
 
-Server chọn tham số được hỗ trợ và gửi dữ liệu cần thiết để hai bên tạo khóa phiên. Với các cấu hình hiện đại, trao đổi khóa ephemeral giúp đạt forward secrecy.
+The server selects supported parameters and sends the data needed for both sides to derive session keys. With modern configurations, ephemeral key exchange provides forward secrecy.
 
-### 4.3. Chứng thư và chữ ký
+### 4.3. Certificate and signature
 
-Server gửi certificate chain và bằng chứng sở hữu private key tương ứng. Client kiểm tra chữ ký handshake để xác nhận peer nắm giữ khóa riêng liên quan tới chứng thư.
+The server sends its certificate chain and proof of possession of the corresponding private key. The client verifies the handshake signature to confirm the peer holds the private key associated with the certificate.
 
-### 4.4. Finished và application data
+### 4.4. Finished and application data
 
-Hai bên xác nhận transcript handshake bằng dữ liệu xác thực. Khi handshake hoàn tất, application data được mã hóa và kiểm tra toàn vẹn bằng khóa phiên.
+Both parties confirm the handshake transcript using authentication data. Once the handshake completes, application data is encrypted and integrity-checked using the session keys.
 
-### 4.5. TLS 1.2 và TLS 1.3
+### 4.5. TLS 1.2 and TLS 1.3
 
-Handshake và bộ tham số khác nhau giữa các phiên bản. TLS 1.3 loại bỏ nhiều thuật toán cũ và rút gọn handshake; TLS 1.2 vẫn có thể được dùng với cấu hình an toàn khi cần tương thích. Không nên suy luận mọi endpoint hỗ trợ TLS 1.2 đều yếu; cần kiểm tra cipher và cấu hình thực tế.
+Handshakes and parameter sets differ across versions. TLS 1.3 removes many legacy algorithms and streamlines the handshake; TLS 1.2 can still be used with secure configurations when compatibility is required. Do not assume every endpoint supporting TLS 1.2 is weak; inspect actual ciphers and settings.
 
-## 5. Xác minh chứng thư máy chủ
+## 5. Server certificate verification
 
-Mã hóa chỉ có ý nghĩa nếu client kết nối đúng máy chủ. Nếu client không xác minh danh tính server, kẻ trung gian có thể dựng endpoint giả và kết thúc TLS riêng với client.
+Encryption is only meaningful if the client connects to the legitimate server. If the client fails to verify server identity, an intermediary can stand up a rogue endpoint and terminate a separate TLS session with the client.
 
 ### 5.1. Certificate chain
 
-Chứng thư server thường được ký bởi intermediate CA, rồi liên kết tới root CA mà client tin cậy. Client cần kiểm tra chuỗi chữ ký và trust anchor theo trust store hoặc policy đã cấu hình.
+A server certificate is typically signed by an intermediate CA, linking back to a root CA trusted by the client. The client must verify the signature chain and trust anchor against its configured trust store or policy.
 
-Server nên gửi đầy đủ intermediate certificate cần thiết. Root certificate thường đã có trong trust store của client và không cần được gửi như một phần chain.
+The server should send all required intermediate certificates. The root certificate is normally already in the client's trust store and does not need to be sent as part of the chain.
 
 ### 5.2. Hostname verification
 
-Tên hostname mà client truy cập phải khớp với Subject Alternative Name (SAN) phù hợp trong chứng thư. CN không nên được dùng làm cơ chế thay thế SAN trong các triển khai hiện đại.
+The hostname accessed by the client must match an appropriate Subject Alternative Name (SAN) in the certificate. Common Name (CN) should not be used as a substitute for SAN in modern deployments.
 
-Ví dụ, client truy cập api.example.test thì chứng thư cần có SAN phù hợp với hostname đó. Một chứng thư hợp lệ về chữ ký nhưng không khớp hostname vẫn phải bị từ chối.
+For example, if a client accesses `api.example.test`, the certificate needs a SAN matching that hostname. A certificate with a valid signature that does not match the hostname must still be rejected.
 
 ### 5.3. Validity period
 
-Client kiểm tra thời gian hiện tại nằm trong khoảng Not Before và Not After của chứng thư. Đồng hồ hệ thống sai có thể gây lỗi xác minh hoặc làm sai lệch đánh giá hết hạn.
+The client checks that the current time falls within the certificate's Not Before and Not After bounds. Incorrect system clocks can cause verification failures or skew expiration checks.
 
-### 5.4. Key usage và extended key usage
+### 5.4. Key usage and extended key usage
 
-Chứng thư cần có mục đích sử dụng phù hợp, chẳng hạn server authentication. Client và server cần áp dụng đúng policy cho loại chứng thư và vai trò của nó.
+Certificates must have appropriate usage extensions, such as server authentication. Both client and server must enforce appropriate policies for the certificate type and role.
 
 ### 5.5. Revocation
 
-Certificate có thể bị thu hồi trước khi hết hạn. Tùy hệ thống, việc kiểm tra trạng thái có thể dùng OCSP, OCSP stapling, CRL hoặc cơ chế quản lý trust riêng.
+A certificate can be revoked prior to expiration. Depending on the system, status checking may use OCSP, OCSP stapling, CRLs, or dedicated trust management mechanisms.
 
-Không phải mọi client đều xử lý revocation giống nhau. Cần hiểu hành vi thực tế, thời gian cache và cách hệ thống phản ứng khi không thể kiểm tra trạng thái.
+Not all clients handle revocation identically. Understand actual client behavior, caching durations, and how the system reacts when revocation status cannot be checked.
 
-## 6. Subject Alternative Name, wildcard và hostname
+## 6. Subject Alternative Name, wildcards, and hostnames
 
-SAN là phần quan trọng để xác định hostname được chứng thư bảo vệ.
+SAN is critical for specifying the hostnames protected by a certificate.
 
-### 6.1. SAN cụ thể
+### 6.1. Specific SANs
 
-Chứng thư có thể chứa nhiều DNS name để bảo vệ một nhóm endpoint liên quan. Chỉ đưa vào SAN các hostname thực sự cần thiết và thuộc quyền quản lý.
+A certificate can contain multiple DNS names to cover a related group of endpoints. Include only hostnames that are genuinely required and under authorized management.
 
-### 6.2. Wildcard certificate
+### 6.2. Wildcard certificates
 
-Wildcard certificate có thể bao phủ một cấp hostname theo quy tắc xác minh, ví dụ *.example.test. Nó không tự động bao phủ nhiều cấp hostname sâu hơn.
+A wildcard certificate can cover a single hostname label level per verification rules, such as `*.example.test`. It does not automatically cover deeper multi-level hostnames.
 
-Wildcard giúp giảm số chứng thư nhưng private key có thể trở thành tài sản có phạm vi ảnh hưởng rộng. Nếu key bị lộ, nhiều dịch vụ có thể bị ảnh hưởng.
+Wildcards reduce certificate counts, but the private key becomes an asset with a broad blast radius. If the key is compromised, multiple services can be affected.
 
-### 6.3. Tránh SAN quá rộng
+### 6.3. Avoid overly broad SANs
 
-Không đưa hostname nội bộ, môi trường thử nghiệm hoặc tên hệ thống không cần thiết vào chứng thư public. SAN có thể làm lộ cấu trúc tên dịch vụ và mở rộng phạm vi khi key bị xâm phạm.
+Do not include internal hostnames, test environments, or unnecessary system names in public certificates. SANs can disclose service naming structures and expand impact if the key is compromised.
 
-### 6.4. Hostname alias và CNAME
+### 6.4. Hostname aliases and CNAMEs
 
-Nếu DNS alias trỏ tới một dịch vụ, client vẫn xác minh hostname mà nó dùng để kết nối. Cấu hình chứng thư, SNI và routing cần tương thích với tên public/alias được sử dụng.
+If a DNS alias points to a service, the client still verifies the hostname it used to connect. Certificate, SNI, and routing configurations must be compatible with the public/alias name in use.
 
-## 7. Quản lý certificate lifecycle
+## 7. Certificate lifecycle management
 
-Chứng thư số có vòng đời từ yêu cầu, cấp phát, triển khai, gia hạn, rotation đến thu hồi.
+Digital certificates follow a lifecycle from request, issuance, deployment, renewal, and rotation through revocation.
 
-### 7.1. Cấp phát
+### 7.1. Issuance
 
-Chỉ cấp chứng thư cho hostname và chủ thể được xác minh. Dùng CA được tổ chức tin cậy, quy trình phê duyệt và quyền issuance tối thiểu.
+Issue certificates only for verified hostnames and subjects. Use organization-trusted CAs, approval workflows, and least-privilege issuance permissions.
 
-### 7.2. Triển khai
+### 7.2. Deployment
 
-Triển khai certificate chain và private key vào đúng endpoint. Hạn chế quyền đọc key, tránh đưa key vào source code, image hoặc log.
+Deploy the certificate chain and private key to the correct endpoints. Restrict key read permissions, and avoid embedding keys in source code, images, or logs.
 
-### 7.3. Gia hạn
+### 7.3. Renewal
 
-Gia hạn trước ngày hết hạn với khoảng đệm đủ để xử lý lỗi DNS, CA, deployment hoặc propagation. Tự động hóa renewal nhưng cần giám sát kết quả và xác minh chứng thư mới thực sự được endpoint phục vụ.
+Renew before expiration with sufficient buffer to handle DNS, CA, deployment, or propagation errors. Automate renewals, but monitor outcomes and verify that the new certificate is actually being served by endpoints.
 
 ### 7.4. Rotation
 
-Rotation thay chứng thư hoặc khóa theo kế hoạch, khi có thay đổi chính sách hoặc khi nghi ngờ key bị lộ. Với hệ thống phân tán, cần rollout theo trình tự để tránh gián đoạn.
+Rotation replaces certificates or keys on a planned schedule, upon policy changes, or when key exposure is suspected. In distributed systems, roll out sequentially to prevent outages.
 
 ### 7.5. Revocation
 
-Khi private key bị xâm phạm hoặc chứng thư không còn được phép sử dụng, thu hồi theo quy trình CA và thay thế chứng thư. Đồng thời kiểm tra endpoint, bản sao key, secret store và các bản triển khai cũ.
+When a private key is compromised or a certificate is no longer permitted for use, revoke it via CA procedures and replace the certificate. Simultaneously inspect endpoints, key copies, secret stores, and legacy deployments.
 
 ### 7.6. Cleanup
 
-Xóa certificate/key cũ khỏi nơi không còn cần thiết theo chính sách lưu trữ và điều tra. Không xóa bằng chứng trước khi hoàn tất quy trình incident response.
+Remove old certificates/keys from locations where they are no longer needed per retention and investigation policies. Do not delete evidence prior to completing incident response procedures.
 
-## 8. Bảo vệ private key
+## 8. Protecting private keys
 
-Private key là thành phần nhạy cảm nhất của chứng thư. Nếu key bị lộ, bên khác có thể giả mạo endpoint trong điều kiện client tin chứng thư và kết nối tới máy chủ giả.
+The private key is the most sensitive component of a certificate. If compromised, an attacker can impersonate the endpoint whenever clients trust the certificate and connect to the rogue server.
 
-Biện pháp:
+Controls:
 
-- Tạo key trong môi trường được kiểm soát.
-- Dùng HSM, KMS hoặc secret manager phù hợp khi có thể.
-- Hạn chế quyền đọc/export private key.
-- Không commit key vào repository.
-- Không đưa key vào container image hoặc artifact.
-- Không chia sẻ một private key cho nhiều dịch vụ nếu không cần.
-- Theo dõi truy cập và thao tác export key.
-- Có quy trình rotation và xử lý compromise.
-- Sao lưu theo policy với quyền và mã hóa phù hợp.
+- Generate keys in controlled environments.
+- Use HSMs, KMS, or suitable secret managers whenever possible.
+- Restrict private key read/export permissions.
+- Never commit keys to repositories.
+- Do not embed keys in container images or build artifacts.
+- Do not share a single private key across multiple services unnecessarily.
+- Audit key access and export operations.
+- Maintain procedures for rotation and compromise handling.
+- Back up according to policy with appropriate access controls and encryption.
 
-### 8.1. Tách quyền
+### 8.1. Separation of privileges
 
-Quyền cấp chứng thư, triển khai certificate và truy cập private key có thể thuộc các vai trò khác nhau. Phân tách nhiệm vụ giúp giảm nguy cơ một tài khoản có thể tự cấp và sử dụng credential cho nhiều hệ thống.
+Permissions to issue certificates, deploy certificates, and access private keys can belong to distinct roles. Separation of duties reduces the risk that a single account can self-issue and use credentials across multiple systems.
 
-### 8.2. Key trong container và orchestration
+### 8.2. Keys in containers and orchestration
 
-Không đóng gói private key vào image. Dùng secret mount hoặc cơ chế workload identity được nền tảng hỗ trợ, giới hạn namespace và service account có quyền truy cập.
+Do not bake private keys into images. Use secret mounts or platform-supported workload identity mechanisms, restricting which namespaces and service accounts can access them.
 
-### 8.3. Key logging và debug
+### 8.3. Key logging and debugging
 
-Không bật TLS key logging trong production trừ khi có quy trình chẩn đoán đặc biệt được phê duyệt, kiểm soát và giới hạn chặt. File key log có thể cho phép giải mã traffic đã ghi lại tương ứng.
+Do not enable TLS key logging in production unless governed by an approved, controlled, tightly scoped diagnostic procedure. A key log file allows decryption of corresponding recorded traffic.
 
-## 9. Phiên bản TLS và cipher suite
+## 9. TLS versions and cipher suites
 
-### 9.1. Phiên bản giao thức
+### 9.1. Protocol versions
 
-Ưu tiên TLS 1.3 khi client và hạ tầng hỗ trợ. Duy trì TLS 1.2 khi có yêu cầu tương thích và cấu hình cipher an toàn. Tắt SSL và các phiên bản TLS cũ không còn được hỗ trợ theo policy.
+Prefer TLS 1.3 when clients and infrastructure support it. Retain TLS 1.2 where compatibility requires it with secure cipher configurations. Disable SSL and legacy TLS versions no longer supported under policy.
 
-Không bật giao thức cũ chỉ để giải quyết lỗi tương thích mà chưa xác định client, mức rủi ro và thời hạn ngoại lệ.
+Do not enable legacy protocols solely to resolve compatibility errors without identifying affected clients, risk levels, and exception expiration dates.
 
-### 9.2. Cipher suite
+### 9.2. Cipher suites
 
-Ưu tiên cipher suite hiện đại sử dụng authenticated encryption with associated data (AEAD), ví dụ các lựa chọn AES-GCM hoặc ChaCha20-Poly1305 được nền tảng hỗ trợ.
+Prefer modern cipher suites using authenticated encryption with associated data (AEAD), such as platform-supported AES-GCM or ChaCha20-Poly1305 options.
 
-Tránh các lựa chọn yếu hoặc lỗi thời như RC4, DES/3DES, export cipher, NULL encryption và các cấu hình không cung cấp xác thực toàn vẹn phù hợp.
+Avoid weak or obsolete choices such as RC4, DES/3DES, export ciphers, NULL encryption, and configurations lacking adequate integrity authentication.
 
-### 9.3. Khác biệt trong TLS 1.3
+### 9.3. Differences in TLS 1.3
 
-Cipher suite TLS 1.3 xác định thuật toán mã hóa và hash cho record protection; key exchange và chữ ký được thương lượng riêng. Không áp dụng cách diễn giải cipher suite TLS 1.2 cho TLS 1.3.
+TLS 1.3 cipher suites specify the encryption and hash algorithms for record protection; key exchange and signatures are negotiated separately. Do not apply TLS 1.2 cipher suite interpretations directly to TLS 1.3.
 
 ### 9.4. Forward secrecy
 
-Dùng cơ chế trao đổi khóa ephemeral phù hợp để giảm khả năng một private key dài hạn bị lộ trong tương lai làm giải mã traffic cũ đã ghi lại. Forward secrecy không bảo vệ endpoint đã bị xâm nhập trong lúc phiên đang hoạt động.
+Use appropriate ephemeral key exchange mechanisms to reduce the risk that a future compromise of a long-term private key allows decryption of previously recorded traffic. Forward secrecy does not protect an endpoint that is already compromised during an active session.
 
-### 9.5. Compression và thuật toán cũ
+### 9.5. Compression and legacy algorithms
 
-Không bật TLS compression hoặc thuật toán lỗi thời nếu không có lý do tương thích được đánh giá. Giữ runtime, thư viện TLS và hệ điều hành được cập nhật.
+Do not enable TLS compression or deprecated algorithms without an evaluated compatibility requirement. Keep runtimes, TLS libraries, and operating systems patched.
 
-## 10. SNI và nhiều hostname trên một endpoint
+## 10. SNI and multiple hostnames on one endpoint
 
-Server Name Indication (SNI) cho phép client gửi hostname trong ClientHello để server chọn certificate và cấu hình virtual host phù hợp.
+Server Name Indication (SNI) allows the client to send the target hostname in ClientHello so the server selects the matching certificate and virtual host configuration.
 
-Một listener có thể phục vụ nhiều hostname. Cần bảo đảm:
+A single listener may serve multiple hostnames. Ensure:
 
-- Hostname hợp lệ ánh xạ tới certificate đúng.
-- Hostname không xác định không rơi vào một virtual host nhạy cảm.
-- Default certificate không vô tình tiết lộ dịch vụ hoặc hostname nội bộ.
-- Certificate và routing được cập nhật đồng bộ.
-- Không dùng SNI như bằng chứng authorization của người dùng.
+- Valid hostnames map to the correct certificates.
+- Unknown hostnames do not fall back to a sensitive virtual host.
+- The default certificate does not inadvertently disclose internal services or hostnames.
+- Certificates and routing are updated in sync.
+- SNI is not treated as proof of user authorization.
 
-SNI giúp chọn endpoint/certificate. Nó không thay thế hostname verification của client hoặc kiểm tra quyền tại ứng dụng.
+SNI aids in endpoint/certificate selection. It does not replace client-side hostname verification or application-level authorization checks.
 
-## 11. ALPN và giao thức ứng dụng
+## 11. ALPN and application protocols
 
-Application-Layer Protocol Negotiation (ALPN) cho phép client và server thương lượng giao thức ứng dụng chạy trên kết nối TLS.
+Application-Layer Protocol Negotiation (ALPN) lets client and server negotiate the application protocol running over the TLS connection.
 
-Ví dụ:
+Examples:
 
-- http/1.1
-- h2 cho HTTP/2
-- h3 trong HTTP/3 qua QUIC/TLS 1.3
+- `http/1.1`
+- `h2` for HTTP/2
+- `h3` for HTTP/3 over QUIC/TLS 1.3
 
-Cần bảo đảm giao thức được chọn phù hợp với endpoint và policy. Reverse proxy, gateway và backend phải nhất quán về giao thức, header và cách xử lý kết nối.
+Ensure the negotiated protocol aligns with the endpoint and policy. Reverse proxies, gateways, and backends must remain consistent on protocols, headers, and connection handling.
 
-Không suy ra rằng kết nối an toàn chỉ vì ALPN chọn HTTP/2 hoặc HTTP/3. Các kiểm soát xác thực, authorization và ứng dụng vẫn cần được thực hiện.
+Do not infer that a connection is secure simply because ALPN selects HTTP/2 or HTTP/3. Authentication, authorization, and application controls must still be enforced.
 
 ## 12. Mutual TLS (mTLS)
 
-TLS thông thường thường xác thực server với client. Mutual TLS yêu cầu cả client và server xác thực bằng chứng chỉ.
+Standard TLS typically authenticates the server to the client. Mutual TLS requires both client and server to authenticate using certificates.
 
-mTLS thường được dùng cho:
+mTLS is commonly used for:
 
-- Service-to-service trong môi trường nội bộ.
-- Kết nối workload tới API nhạy cảm.
-- Tích hợp đối tác hoặc thiết bị được quản lý.
-- Control plane và data plane.
-- Hệ thống yêu cầu nhận diện client ở tầng transport.
+- Service-to-service communication in internal environments.
+- Workload connections to sensitive APIs.
+- Partner integrations or managed devices.
+- Control plane and data plane communications.
+- Systems requiring transport-layer client identification.
 
-### 12.1. Xác minh client certificate
+### 12.1. Client certificate verification
 
-Server cần kiểm tra:
+The server must check:
 
-- Certificate chain tới CA được tin cậy cho client.
-- Thời hạn và trạng thái chứng thư.
-- Key usage và extended key usage phù hợp.
-- SAN hoặc identity claim được ánh xạ tới workload/client.
-- Chính sách issuer, namespace hoặc nhóm được phép.
-- Quy trình rotation và revocation.
+- Certificate chain to a trusted client CA.
+- Validity period and certificate status.
+- Appropriate key usage and extended key usage.
+- SAN or identity claim mapped to the workload/client.
+- Policy for allowed issuers, namespaces, or groups.
+- Rotation and revocation procedures.
 
-Không chỉ kiểm tra chứng thư có chữ ký hợp lệ. Cần xác định client certificate tương ứng với workload nào và workload đó có được phép gọi API cụ thể hay không.
+Do not merely check that the certificate has a valid signature. Determine which workload the client certificate corresponds to and whether that workload is authorized to call the specific API.
 
-### 12.2. mTLS không thay thế authorization
+### 12.2. mTLS does not replace authorization
 
-Một service có chứng thư hợp lệ vẫn chỉ được phép gọi những API và hành động đã được cấp quyền. Ánh xạ certificate identity sang service identity, role và scope cần rõ ràng.
+A service with a valid certificate should still be permitted to call only authorized APIs and operations. Mapping certificate identity to service identity, role, and scope must be explicit.
 
-### 12.3. Trust domain và CA riêng
+### 12.3. Trust domains and private CAs
 
-Nếu dùng private CA cho workload, cần quản lý trust domain, issuance, rotation và phân tách môi trường. Không tin mọi chứng thư được ký bởi một CA quá rộng nếu chỉ một nhóm service cần được phép kết nối.
+When using a private CA for workloads, manage trust domains, issuance, rotation, and environment separation. Do not trust every certificate signed by an overly broad CA when only a specific group of services should be allowed to connect.
 
-### 12.4. Rotation không gián đoạn
+### 12.4. Zero-downtime rotation
 
-Trong môi trường nhiều service, có thể cần giai đoạn trust song song cho CA/certificate mới và cũ, sau đó loại bỏ trust cũ theo lịch. Theo dõi workload chưa cập nhật để tránh gián đoạn.
+In multi-service environments, a parallel trust period for both old and new CAs/certificates may be necessary before retiring legacy trust on schedule. Track workloads that have not updated to avoid disruptions.
 
-## 13. TLS termination và ranh giới tin cậy
+## 13. TLS termination and trust boundaries
 
-TLS có thể kết thúc ở nhiều vị trí:
+TLS can terminate at multiple locations:
 
 - Load balancer.
 - Reverse proxy.
 - API gateway.
 - Kubernetes ingress.
 - Service mesh sidecar.
-- Ứng dụng trực tiếp.
+- Directly at the application.
 
-### 13.1. TLS termination tại load balancer
+### 13.1. TLS termination at load balancers
 
-Client thiết lập TLS tới load balancer. Nếu load balancer chuyển tiếp HTTP tới backend, đoạn nội bộ không được mã hóa ở tầng ứng dụng.
+The client establishes TLS to the load balancer. If the load balancer forwards HTTP to the backend, the internal segment is unencrypted at the application layer.
 
-Điều này có thể được chấp nhận trong một vùng mạng được kiểm soát theo threat model, nhưng cần đánh giá dữ liệu, ranh giới mạng, quyền truy cập và khả năng nghe lén nội bộ.
+This may be acceptable within a controlled network zone under a specific threat model, but data sensitivity, network boundaries, access privileges, and internal eavesdropping risks must be assessed.
 
-### 13.2. Re-encryption tới backend
+### 13.2. Re-encryption to the backend
 
-Load balancer có thể mở kết nối TLS mới tới backend. Cần xác minh chứng thư backend, hostname hoặc identity, và cấu hình trust CA. Chỉ bật mã hóa mà không xác minh server backend vẫn có thể tạo rủi ro kết nối nhầm.
+The load balancer can initiate a new TLS connection to the backend. Backend certificates, hostnames or identities, and CA trust must be verified. Enabling encryption without verifying the backend server still poses a risk of connecting to the wrong endpoint.
 
 ### 13.3. End-to-end TLS
 
-Trong một số kiến trúc, TLS được duy trì tới ứng dụng cuối hoặc qua các proxy có xác thực riêng. Cần hiểu rõ nơi dữ liệu được giải mã và thành phần nào có quyền xem plaintext.
+In certain architectures, TLS is maintained all the way to the end application or across proxies with independent authentication. Clearly identify where data is decrypted and which components have access to plaintext.
 
 ### 13.4. Forwarded headers
 
-Proxy có thể thêm X-Forwarded-Proto, Forwarded hoặc header tương tự để backend biết request ban đầu dùng HTTPS. Backend chỉ nên tin header từ proxy được xác thực hoặc mạng proxy đã kiểm soát.
+Proxies may insert `X-Forwarded-Proto`, `Forwarded`, or similar headers so backends know the original request used HTTPS. Backends should trust headers only from authenticated proxies or controlled proxy networks.
 
-Nếu client có thể gửi header giả và backend tin nó, logic redirect, cookie Secure hoặc URL generation có thể bị sai.
+If a client can inject forged headers and the backend trusts them, redirect logic, `Secure` cookies, or URL generation can be subverted.
 
-### 13.5. Proxy protocol và identity propagation
+### 13.5. Proxy protocol and identity propagation
 
-Nếu dùng PROXY protocol hoặc cơ chế truyền metadata kết nối, chỉ chấp nhận từ proxy được tin cậy. Không mở listener cho nguồn tùy ý có thể tự khai báo địa chỉ client hoặc thông tin kết nối.
+If PROXY protocol or connection metadata propagation mechanisms are used, accept them only from trusted proxies. Do not open listeners to arbitrary sources capable of self-declaring client addresses or connection metadata.
 
-## 14. HTTP redirect, HSTS và bảo vệ HTTPS
+## 14. HTTP redirects, HSTS, and HTTPS protection
 
-### 14.1. Redirect HTTP sang HTTPS
+### 14.1. Redirecting HTTP to HTTPS
 
-Redirect giúp client chuyển sang HTTPS nhưng request đầu tiên vẫn có thể được gửi qua HTTP nếu người dùng bắt đầu từ URL không bảo mật. Với dữ liệu nhạy cảm, không nên dựa duy nhất vào redirect.
+Redirects move clients to HTTPS, but the initial request may still travel over HTTP if a user begins from an insecure URL. For sensitive data, do not rely solely on redirects.
 
 ### 14.2. HTTP Strict Transport Security (HSTS)
 
-HSTS yêu cầu browser đã nhận policy sử dụng HTTPS cho hostname trong thời hạn được chỉ định.
+HSTS instructs browsers that have received the policy to use HTTPS for the hostname over a specified duration.
 
-Ví dụ header:
+Example header:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-Chỉ bật includeSubDomains khi mọi subdomain thuộc phạm vi đều hỗ trợ HTTPS và đã được kiểm tra. Preload cần quy trình riêng và hiểu tác động dài hạn.
+Enable `includeSubDomains` only after verifying every in-scope subdomain supports HTTPS. Preloading requires a dedicated process and understanding of long-term implications.
 
-### 14.3. Secure cookie
+### 14.3. Secure cookies
 
-Cookie phiên nên có thuộc tính Secure để chỉ được gửi qua HTTPS. Kết hợp HttpOnly, SameSite và các kiểm soát session phù hợp. TLS không tự bảo vệ cookie khỏi XSS hoặc lạm dụng session trên endpoint đã bị xâm nhập.
+Session cookies should carry the `Secure` attribute so they are transmitted only over HTTPS. Combine with `HttpOnly`, `SameSite`, and appropriate session controls. TLS does not protect cookies against XSS or session abuse on a compromised endpoint.
 
-### 14.4. Không để HTTP endpoint nhạy cảm tồn tại song song
+### 14.4. Do not leave sensitive HTTP endpoints running in parallel
 
-Rà soát listener HTTP, alternate port, health endpoint và hostname phụ. Nếu HTTP cần tồn tại cho mục đích nội bộ hoặc redirect, giới hạn chức năng và mạng truy cập.
+Review HTTP listeners, alternate ports, health endpoints, and secondary hostnames. If HTTP must remain for internal use or redirects, restrict its functionality and network access.
 
-## 15. TLS session resumption và 0-RTT
+## 15. TLS session resumption and 0-RTT
 
 ### 15.1. Session resumption
 
-TLS có thể tái sử dụng thông tin phiên để giảm chi phí handshake. Cần quản lý ticket key, thời hạn và phạm vi chia sẻ giữa các server.
+TLS can reuse session state to reduce handshake overhead. Ticket keys, lifetimes, and sharing scope across servers must be managed.
 
-Nếu ticket key bị lộ, phạm vi ảnh hưởng có thể bao gồm khả năng giả mạo hoặc giải mã theo điều kiện giao thức và cách triển khai. Bảo vệ và rotation ticket key theo hướng dẫn của nền tảng.
+If a ticket key is compromised, the impact may include impersonation or decryption depending on protocol details and implementation. Protect and rotate ticket keys according to platform guidance.
 
 ### 15.2. TLS 1.3 0-RTT
 
-0-RTT có thể cho phép client gửi dữ liệu sớm khi nối lại phiên. Dữ liệu 0-RTT có nguy cơ replay trong một số điều kiện.
+0-RTT allows clients to send early data when resuming a session. 0-RTT data carries replay risks under certain conditions.
 
-Không dùng 0-RTT cho thao tác không idempotent hoặc hành động có side effect nếu hệ thống không có cơ chế chống replay phù hợp. Đánh giá riêng endpoint, method và dữ liệu được phép gửi sớm.
+Do not allow 0-RTT for non-idempotent operations or actions with side effects unless the system implements robust anti-replay controls. Evaluate endpoints, methods, and permitted early data individually.
 
 ### 15.3. Session lifetime
 
-Giới hạn thời gian và cơ chế resumption theo rủi ro. Khi cần thu hồi nhanh, cần hiểu cách ticket và session cache được vô hiệu hóa trên tất cả node.
+Limit resumption lifetimes and mechanisms according to risk. When rapid revocation is needed, understand how tickets and session caches are invalidated across all nodes.
 
-## 16. DNS, routing và TLS identity
+## 16. DNS, routing, and TLS identity
 
-TLS xác minh hostname mà client kết nối, nhưng DNS và routing quyết định client đến địa chỉ nào.
+TLS verifies the hostname a client connects to, while DNS and routing determine which address the client reaches.
 
-Cần xem xét:
+Consider:
 
-- DNS record có được quản lý và giám sát không?
-- Có hostname cũ trỏ tới endpoint không còn owner không?
-- CNAME có trỏ tới dịch vụ bên thứ ba đã bị bỏ không?
-- Split-horizon DNS có tạo khác biệt giữa nội bộ và bên ngoài không?
-- Certificate SAN có bao phủ đúng hostname được sử dụng không?
-- SNI routing có ánh xạ tới đúng virtual host không?
-- Có nguy cơ subdomain takeover hoặc endpoint dangling không?
+- Are DNS records managed and monitored?
+- Are legacy hostnames pointing to ownerless endpoints?
+- Do CNAMEs point to decommissioned third-party services?
+- Does split-horizon DNS create discrepancies between internal and external views?
+- Do certificate SANs cover the exact hostnames in use?
+- Does SNI routing map to the intended virtual hosts?
+- Are there subdomain takeover or dangling endpoint risks?
 
-Một certificate hợp lệ cho hostname không chứng minh DNS target hoặc service backend vẫn thuộc quyền kiểm soát của tổ chức. Cần quản lý cả DNS record, domain ownership và lifecycle của dịch vụ.
+A valid certificate for a hostname does not prove the DNS target or backend service remains under organizational control. Manage DNS records, domain ownership, and service lifecycles together.
 
-## 17. TLS giữa service và workload identity
+## 17. Service-to-service TLS and workload identity
 
-Trong môi trường microservices, nhiều kết nối diễn ra bên trong mạng nội bộ. Không nên mặc định traffic nội bộ an toàn chỉ vì nằm trong private subnet.
+In microservices environments, extensive communication occurs within internal networks. Never assume internal traffic is safe solely because it resides in a private subnet.
 
-Thiết kế nên:
+Designs should:
 
-- Xác định service identity rõ ràng.
-- Dùng mTLS hoặc cơ chế mã hóa/xác thực phù hợp với threat model.
-- Giới hạn trust giữa namespace, workload và môi trường.
-- Quản lý certificate tự động với thời hạn phù hợp.
-- Xác minh danh tính peer ở mỗi kết nối hoặc theo cơ chế nền tảng.
-- Kết hợp network policy và application authorization.
-- Theo dõi certificate rotation và lỗi handshake.
-- Tránh chia sẻ một client certificate cho nhiều service không liên quan.
+- Define explicit service identities.
+- Use mTLS or encryption/authentication appropriate to the threat model.
+- Restrict trust across namespaces, workloads, and environments.
+- Automate certificate management with appropriate lifetimes.
+- Verify peer identity on each connection or via platform mechanisms.
+- Combine network policies with application-level authorization.
+- Monitor certificate rotation and handshake errors.
+- Avoid sharing a single client certificate across unrelated services.
 
-Service mesh có thể tự động cấp và xoay certificate, nhưng cần quản lý control plane, CA, trust domain và policy. Cấu hình mesh sai có thể tạo một trust domain quá rộng.
+A service mesh can automatically issue and rotate certificates, but control planes, CAs, trust domains, and policies still require governance. Mesh misconfiguration can create an overly broad trust domain.
 
-## 18. TLS endpoint trên cloud và container platform
+## 18. TLS endpoints on cloud and container platforms
 
-TLS endpoint có thể nằm ở managed load balancer, API gateway, ingress controller, CDN hoặc workload.
+TLS endpoints can live on managed load balancers, API gateways, ingress controllers, CDNs, or workloads.
 
-### 18.1. Managed certificate
+### 18.1. Managed certificates
 
-Dịch vụ cloud có thể quản lý issuance và renewal. Owner vẫn cần kiểm tra hostname, domain validation, quyền certificate manager và endpoint đang gắn chứng thư nào.
+Cloud services can manage issuance and renewal. Owners still must verify hostnames, domain validation, certificate manager permissions, and which certificates are attached to which endpoints.
 
-### 18.2. Secret và key access
+### 18.2. Secret and key access
 
-Hạn chế workload, operator và người dùng có quyền đọc hoặc export private key. Theo dõi audit log của KMS, secret manager và certificate manager.
+Restrict which workloads, operators, and users can read or export private keys. Monitor KMS, secret manager, and certificate manager audit logs.
 
-### 18.3. Ingress và gateway
+### 18.3. Ingress and gateways
 
-Rà soát:
+Review:
 
-- TLS listener và host rule.
-- Default certificate.
-- TLS policy và protocol version.
-- Redirect HTTP.
+- TLS listeners and host rules.
+- Default certificates.
+- TLS policies and protocol versions.
+- HTTP redirects.
 - Client authentication.
-- Backend protocol và trust.
-- Secret reference và namespace.
-- Cấu hình fallback khi certificate thiếu hoặc hết hạn.
+- Backend protocols and trust.
+- Secret references and namespaces.
+- Fallback behavior when certificates are missing or expired.
 
-### 18.4. Public và private endpoint
+### 18.4. Public and private endpoints
 
-Endpoint nội bộ cũng cần inventory và kiểm soát trust. Không dùng chứng thư public hoặc private theo thói quen mà không xét đối tượng client, hostname và CA trust.
+Internal endpoints also require inventories and trust controls. Do not casually choose public or private certificates without evaluating client audiences, hostnames, and CA trust.
 
-## 19. TLS inspection và proxy doanh nghiệp
+## 19. TLS inspection and enterprise proxies
 
-Một số môi trường doanh nghiệp dùng TLS inspection proxy để kiểm tra traffic. Proxy kết thúc TLS từ client rồi tạo một kết nối TLS khác tới server.
+Some enterprise environments deploy TLS inspection proxies to inspect traffic. The proxy terminates TLS from the client and opens a separate TLS connection to the server.
 
-Điều này làm thay đổi ranh giới tin cậy:
+This alters trust boundaries:
 
-- Client tin CA inspection do tổ chức cài đặt.
-- Proxy có thể đọc plaintext trong lúc kiểm tra.
-- Proxy cần bảo vệ private key và log.
-- Kết nối proxy tới server thật vẫn phải xác minh certificate đúng.
-- Một số ứng dụng dùng certificate pinning có thể không tương thích.
-- Phải có policy cho dữ liệu nhạy cảm, ngoại lệ và quyền truy cập.
+- Clients trust the inspection CA installed by the organization.
+- The proxy can read plaintext during inspection.
+- The proxy must safeguard its private keys and logs.
+- The proxy-to-server connection must still validate the real server's certificate properly.
+- Applications using certificate pinning may be incompatible.
+- Policies must govern sensitive data exclusions, exceptions, and access privileges.
 
-TLS inspection không nên được xem là mã hóa end-to-end. Cần công khai trust boundary và kiểm soát dữ liệu mà proxy có thể đọc.
+TLS inspection should not be treated as end-to-end encryption. Trust boundaries and the scope of data readable by proxies must be explicitly documented and controlled.
 
-## 20. Certificate pinning và client trust
+## 20. Certificate pinning and client trust
 
-Certificate pinning là cơ chế client giới hạn certificate hoặc public key được chấp nhận cho một dịch vụ.
+Certificate pinning is a mechanism by which a client restricts which certificates or public keys it accepts for a service.
 
-Pinning có thể giảm một số rủi ro CA compromise hoặc trust store bị thay đổi, nhưng tạo chi phí vận hành:
+Pinning can reduce certain risks from CA compromise or altered trust stores, but introduces operational overhead:
 
-- Pin cũ có thể làm client ngừng kết nối khi certificate/key rotation.
-- Khó xử lý emergency certificate replacement.
-- Cần backup pin và kế hoạch chuyển đổi.
-- Có nguy cơ khóa người dùng khỏi dịch vụ nếu rollout sai.
+- Outdated pins can break client connectivity during certificate/key rotation.
+- Emergency certificate replacement becomes harder to handle.
+- Backup pins and transition plans are required.
+- Misconfigured rollouts risk locking users out of the service.
 
-Không triển khai pinning chỉ vì nghĩ rằng nó luôn an toàn hơn xác minh certificate chain chuẩn. Đánh giá nền tảng client, threat model, khả năng cập nhật và quy trình recovery.
+Do not deploy pinning under the assumption that it is universally safer than standard certificate chain verification. Evaluate client platforms, threat models, update cadence, and recovery procedures.
 
-## 21. Lỗi cấu hình và kiểu tấn công liên quan TLS
+## 21. TLS-related misconfigurations and attack patterns
 
-| Vấn đề | Tác động | Kiểm soát |
+| Issue | Impact | Control |
 |---|---|---|
-| Certificate expired | Client từ chối kết nối hoặc người dùng bỏ qua cảnh báo | Tự động gia hạn và cảnh báo |
-| Hostname mismatch | Client có thể kết nối sai endpoint nếu bỏ qua xác minh | SAN chính xác và hostname verification |
-| Untrusted chain | Không xác minh được issuer | Chain đầy đủ và trust store đúng |
-| Weak protocol | Hạ mức bảo vệ hoặc tương thích với cấu hình cũ | Chỉ bật phiên bản được hỗ trợ |
-| Weak cipher | Giảm bảo mật phiên | Cipher policy hiện đại |
-| Private key exposure | Giả mạo endpoint hoặc ảnh hưởng phiên | HSM/KMS, access control, rotation |
-| TLS downgrade | Thương lượng cấu hình yếu hơn trong điều kiện dễ bị tấn công | Tắt protocol yếu và dùng cấu hình hiện đại |
-| Missing mTLS validation | Client không được xác minh đúng | Kiểm tra chain, identity và policy |
-| Incorrect proxy trust | Header giả hoặc plaintext trên hop nội bộ | Trust proxy rõ và re-encryption |
-| Misconfigured HSTS | Browser vẫn có thể dùng HTTP hoặc subdomain lỗi | Rollout có kiểm tra |
-| Session ticket key exposure | Ảnh hưởng session resumption | Bảo vệ và rotation ticket key |
-| 0-RTT replay | Lặp lại request có side effect | Tắt hoặc giới hạn 0-RTT |
-| Dangling DNS | Hostname trỏ tới dịch vụ không còn kiểm soát | DNS inventory và cleanup |
-| Unmonitored internal TLS | Endpoint yếu bị bỏ sót | Inventory và kiểm tra định kỳ |
+| Certificate expired | Clients reject connections or users bypass warnings | Automated renewal and alerts |
+| Hostname mismatch | Clients may connect to wrong endpoint if checks are skipped | Accurate SANs and hostname verification |
+| Untrusted chain | Issuer cannot be verified | Complete chain and proper trust store |
+| Weak protocol | Reduced protection or legacy compatibility exposure | Enable supported versions only |
+| Weak cipher | Weakened session confidentiality/integrity | Modern cipher policy |
+| Private key exposure | Endpoint impersonation or session impact | HSM/KMS, access controls, rotation |
+| TLS downgrade | Negotiation of weaker parameters under attack conditions | Disable weak protocols and enforce modern settings |
+| Missing mTLS validation | Clients not properly authenticated | Verify chain, identity, and policy |
+| Incorrect proxy trust | Spoofed headers or plaintext internal hops | Explicit proxy trust and re-encryption |
+| Misconfigured HSTS | Browsers may still use HTTP or break subdomains | Tested rollout |
+| Session ticket key exposure | Session resumption compromise | Protect and rotate ticket keys |
+| 0-RTT replay | Replay of requests with side effects | Disable or restrict 0-RTT |
+| Dangling DNS | Hostname points to unowned service | DNS inventory and cleanup |
+| Unmonitored internal TLS | Weak endpoints overlooked | Inventory and periodic checks |
 
-Không nên kết luận TLS endpoint an toàn chỉ vì browser hiển thị biểu tượng khóa. Cần kiểm tra hostname, chain, protocol, key management, proxy path và consumer thực tế.
+Do not conclude a TLS endpoint is secure simply because a browser displays a padlock icon. Inspect hostnames, chains, protocols, key management, proxy paths, and actual consumers.
 
-## 22. Giám sát và cảnh báo TLS endpoint
+## 22. Monitoring and alerting for TLS endpoints
 
-### 22.1. Theo dõi certificate expiry
+### 22.1. Monitoring certificate expiry
 
-Đặt cảnh báo theo nhiều mốc trước ngày hết hạn, đủ thời gian xử lý renewal và deployment. Cảnh báo cần gắn owner và quy trình escalation.
+Set multi-stage alerts well ahead of expiration to allow time for renewal and deployment. Alerts should include owners and escalation paths.
 
-### 22.2. Theo dõi thay đổi certificate
+### 22.2. Monitoring certificate changes
 
-Theo dõi issuer, SAN, serial, fingerprint và public key theo chính sách. Thay đổi bất thường có thể do renewal hợp lệ hoặc sự cố; cần đối chiếu change record.
+Track issuers, SANs, serial numbers, fingerprints, and public keys per policy. Unexpected changes may stem from legitimate renewals or incidents; reconcile against change records.
 
 ### 22.3. Handshake telemetry
 
-Theo dõi:
+Monitor:
 
-- TLS version được thương lượng.
-- Cipher suite và ALPN.
-- Handshake failure và alert.
-- Client certificate failure.
-- Hostname/SNI không được nhận diện.
-- Tỷ lệ kết nối từ client legacy.
-- Lỗi xác minh certificate ở backend.
+- Negotiated TLS versions.
+- Cipher suites and ALPN.
+- Handshake failures and alerts.
+- Client certificate failures.
+- Unrecognized hostnames/SNI.
+- Rate of connections from legacy clients.
+- Backend certificate verification failures.
 
-Không ghi private key, session secret hoặc dữ liệu nhạy cảm của handshake vào log.
+Do not log private keys, session secrets, or sensitive handshake material.
 
 ### 22.4. Certificate Transparency
 
-Với certificate public, theo dõi Certificate Transparency log có thể giúp phát hiện certificate mới được cấp cho domain của tổ chức ngoài quy trình dự kiến. Cần có owner xác minh vì một số certificate mới có thể được cấp hợp lệ bởi nhà cung cấp hoặc hệ thống tự động.
+For public certificates, monitoring Certificate Transparency logs helps detect unexpected certificates issued for organizational domains. Owners must verify alerts, as some certificates may be legitimately issued by providers or automated systems.
 
 ### 22.5. Endpoint discovery
 
-Kết hợp DNS inventory, cloud asset inventory, load balancer configuration, service discovery và dữ liệu network monitoring được phép. Định kỳ tìm endpoint mới, endpoint bỏ owner và cổng TLS không nằm trong danh sách.
+Combine DNS inventories, cloud asset inventories, load balancer configurations, service discovery, and authorized network monitoring data. Periodically search for new endpoints, ownerless endpoints, and unlisted TLS ports.
 
-## 23. Ứng phó sự cố TLS và certificate compromise
+## 23. TLS and certificate compromise incident response
 
-Khi nghi ngờ private key hoặc certificate bị xâm phạm:
+When a private key or certificate is suspected of compromise:
 
-1. Ghi nhận endpoint, certificate fingerprint, issuer, thời gian và dấu hiệu.
-2. Xác định private key nào có thể bị ảnh hưởng và nơi key được triển khai.
-3. Đánh giá phạm vi hostname, service, tenant và client tin certificate.
-4. Bảo toàn audit log, deployment history và bằng chứng liên quan.
-5. Phê duyệt containment theo quy trình incident response.
-6. Thu hồi certificate và cấp key/certificate mới qua quy trình tin cậy.
-7. Cập nhật endpoint, load balancer, proxy, ingress và client trust khi cần.
-8. Xoay secret, session ticket key hoặc credential liên quan nếu có bằng chứng ảnh hưởng.
-9. Xác minh endpoint phục vụ chain mới và client từ chối certificate cũ theo policy.
-10. Kiểm tra traffic, DNS và hoạt động bất thường trong khoảng thời gian nghi vấn.
-11. Cập nhật inventory, owner, cảnh báo và nguyên nhân gốc.
+1. Record the endpoint, certificate fingerprint, issuer, timestamp, and indicators.
+2. Identify which private keys may be affected and where they are deployed.
+3. Assess the scope of hostnames, services, tenants, and clients trusting the certificate.
+4. Preserve audit logs, deployment history, and relevant evidence.
+5. Approve containment following incident response procedures.
+6. Revoke the certificate and issue a new key/certificate through trusted procedures.
+7. Update endpoints, load balancers, proxies, ingress, and client trust stores as needed.
+8. Rotate related secrets, session ticket keys, or credentials if compromise is evidenced.
+9. Verify endpoints serve the new chain and clients reject the old certificate per policy.
+10. Inspect traffic, DNS, and anomalous activity during the suspected window.
+11. Update inventories, owners, alerts, and root cause documentation.
 
-Không chỉ thay file certificate mà giữ nguyên private key đã bị lộ. Khi key compromise, phải tạo key mới và quản lý certificate mới theo quy trình phù hợp.
+Do not replace only the certificate file while reusing a compromised private key. When a key is compromised, generate a new key and manage the new certificate accordingly.
 
-## 24. Quy trình kiểm thử TLS endpoint có kiểm soát
+## 24. Controlled TLS endpoint testing procedure
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi hostname, port, môi trường, endpoint owner, nguồn kiểm tra và giới hạn. Chỉ kiểm tra hệ thống được tổ chức cho phép.
+Record hostnames, ports, environments, endpoint owners, test origin, and boundaries. Test only systems authorized by the organization.
 
-### Bước 2: Thu thập cấu hình
+### Step 2: Gather configuration
 
-Lấy cấu hình listener, TLS termination, protocol policy, certificate chain, SAN, trust store, SNI, ALPN và mTLS nếu có.
+Collect listener configurations, TLS termination details, protocol policies, certificate chains, SANs, trust stores, SNI, ALPN, and mTLS settings where applicable.
 
-### Bước 3: Kiểm tra certificate
+### Step 3: Inspect certificates
 
-Xác minh:
+Verify:
 
-- Subject và SAN khớp hostname.
-- Chain tới trust anchor dự kiến.
-- Validity period và đồng hồ.
-- Key usage và extended key usage.
-- Issuer, serial và fingerprint.
-- Trạng thái thu hồi theo policy.
+- Subject and SAN match the hostname.
+- Chain links to the expected trust anchor.
+- Validity period and system clocks.
+- Key usage and extended key usage.
+- Issuer, serial, and fingerprint.
+- Revocation status per policy.
 
-### Bước 4: Kiểm tra giao thức và cipher
+### Step 4: Inspect protocols and ciphers
 
-Dùng scanner hoặc công cụ TLS đã được phê duyệt để xác nhận phiên bản và cipher suite được hỗ trợ. Không thực hiện stress test hoặc dò quét phạm vi rộng ngoài kế hoạch.
+Use approved TLS scanners or tools to confirm supported versions and cipher suites. Avoid stress testing or broad unscheduled scanning.
 
-### Bước 5: Kiểm tra hostname và SNI
+### Step 5: Check hostnames and SNI
 
-Kết nối với hostname chính xác, xác nhận certificate và virtual host được chọn đúng. Kiểm tra hostname phụ chỉ khi nằm trong phạm vi.
+Connect with the exact hostname and confirm the proper certificate and virtual host are selected. Test secondary hostnames only when within scope.
 
-### Bước 6: Kiểm tra mTLS
+### Step 6: Check mTLS
 
-Với endpoint yêu cầu client certificate, xác nhận client hợp lệ được chấp nhận và client không có certificate hoặc certificate không được tin cậy bị từ chối. Dùng chứng thư test được cấp riêng.
+For endpoints requiring client certificates, verify valid clients are accepted and clients lacking certificates or presenting untrusted certificates are rejected. Use dedicated test certificates.
 
-### Bước 7: Kiểm tra proxy path
+### Step 7: Check proxy paths
 
-Xác nhận TLS được kết thúc ở đâu, backend có được mã hóa lại hay không và header forwarded chỉ được tin từ proxy được phê duyệt.
+Confirm where TLS terminates, whether the backend is re-encrypted, and that forwarded headers are trusted only from approved proxies.
 
-### Bước 8: Kiểm tra HTTP security behavior
+### Step 8: Check HTTP security behavior
 
-Xác nhận redirect HTTPS, HSTS, Secure cookie và cache/header policy phù hợp. Không chỉ dựa vào response của homepage.
+Confirm HTTPS redirects, HSTS, Secure cookies, and cache/header policies are appropriate. Do not rely on homepage responses alone.
 
-### Bước 9: Ghi bằng chứng
+### Step 9: Record evidence
 
-Ghi thời điểm, công cụ, endpoint, certificate fingerprint, negotiated version/cipher, kết quả và owner. Không lưu private key hoặc session secret trong báo cáo.
+Document timestamps, tools, endpoints, certificate fingerprints, negotiated versions/ciphers, results, and owners. Never store private keys or session secrets in reports.
 
-### Bước 10: Regression
+### Step 10: Regression
 
-Sau khi sửa cấu hình, kiểm tra lại cả client hợp lệ và trường hợp phải bị từ chối. Xác nhận endpoint production và backend path thực sự dùng policy mới.
+After configuration changes, retest both valid clients and cases that must be rejected. Confirm production endpoints and backend paths actually enforce the new policy.
 
-## 25. Ví dụ lệnh kiểm tra trong phạm vi được phép
+## 25. Example inspection commands within approved scope
 
-Các lệnh sau minh họa việc quan sát endpoint đã được phê duyệt. Thay hostname bằng endpoint test thuộc quyền kiểm tra của nhóm.
+The following commands illustrate observing an approved endpoint. Replace the hostname with a test endpoint authorized for your team.
 
-Kiểm tra handshake, SNI và certificate chain:
+Inspect handshake, SNI, and certificate chain:
 
 ~~~bash
 openssl s_client -connect api.example.test:443 -servername api.example.test -showcerts -verify_return_error
 ~~~
 
-Kiểm tra response header qua HTTPS:
+Inspect HTTPS response headers:
 
 ~~~bash
 curl -I https://api.example.test/health
 ~~~
 
-Xem thông tin certificate từ file đã được cung cấp hợp lệ:
+View certificate details from a legitimately provided file:
 
 ~~~bash
 openssl x509 -in server-cert.pem -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Các lệnh này không thay thế kiểm tra cipher đầy đủ, cấu hình proxy, mTLS policy hoặc xác minh quyền ứng dụng. Không dùng tùy chọn bỏ qua certificate verification trong kiểm thử xác nhận an toàn vì nó che giấu chính lỗi cần phát hiện.
+These commands do not replace full cipher checks, proxy configuration reviews, mTLS policies, or application authorization verification. Do not pass options that disable certificate verification during security validation tests, as doing so hides the exact failures you need to detect.
 
-## 26. Ví dụ thực tế: API công khai qua load balancer và backend nội bộ
+## 26. Practical example: public API via load balancer and internal backend
 
-Một tổ chức cung cấp API công khai qua load balancer. Load balancer giữ certificate public và chuyển request tới nhiều backend service trong private network.
+An organization exposes a public API through a load balancer. The load balancer holds the public certificate and forwards requests to multiple backend services inside a private network.
 
-Quy trình đánh giá:
+Assessment workflow:
 
-1. **Lập bản đồ:** ghi hostname public, listener, certificate, load balancer, backend service và network segment.
-2. **Xác minh certificate:** kiểm tra SAN, chain, expiry, issuer và private key storage.
-3. **Kiểm tra protocol:** xác nhận TLS 1.2/1.3 theo policy và loại bỏ protocol yếu.
-4. **Kiểm tra SNI/ALPN:** xác nhận hostname route và giao thức ứng dụng đúng.
-5. **Kiểm tra hop nội bộ:** xác định backend nhận HTTP hay TLS; nếu cần bảo vệ nội bộ, bật re-encryption và xác minh certificate backend.
-6. **Kiểm tra forwarded headers:** chỉ tin header từ load balancer đã xác thực; backend không chấp nhận giá trị giả từ client.
-7. **Kiểm tra authorization:** API vẫn xác minh user, scope và quyền tài nguyên sau TLS.
-8. **Kiểm tra monitoring:** cảnh báo certificate expiry, handshake failure và thay đổi fingerprint.
-9. **Kiểm tra rotation:** triển khai certificate mới theo quy trình không gián đoạn và xác nhận mọi node dùng bản mới.
-10. **Báo cáo:** ghi endpoint, cấu hình, rủi ro, owner và thời hạn khắc phục.
+1. **Mapping:** document public hostnames, listeners, certificates, load balancers, backend services, and network segments.
+2. **Certificate verification:** inspect SANs, chain, expiry, issuer, and private key storage.
+3. **Protocol checks:** confirm TLS 1.2/1.3 per policy and disable weak protocols.
+4. **SNI/ALPN checks:** confirm hostname routing and application protocols match expectations.
+5. **Internal hop checks:** determine whether backends receive HTTP or TLS; if internal protection is required, enable re-encryption and verify backend certificates.
+6. **Forwarded header checks:** trust headers only from authenticated load balancers; ensure backends reject spoofed client values.
+7. **Authorization checks:** ensure APIs still verify users, scopes, and resource permissions after TLS.
+8. **Monitoring checks:** verify alerting for certificate expiry, handshake failures, and fingerprint changes.
+9. **Rotation checks:** deploy new certificates with zero-downtime procedures and confirm all nodes serve the updated version.
+10. **Reporting:** document endpoints, configurations, risks, owners, and remediation deadlines.
 
-Kết quả mong muốn là mọi hop có ranh giới tin cậy rõ, client xác minh đúng server, backend không tin metadata kết nối giả và certificate có vòng đời được quản lý.
+The desired outcome is clear trust boundaries at every hop, accurate server verification by clients, rejection of spoofed connection metadata by backends, and managed certificate lifecycles.
 
-## 27. Mẫu inventory cho TLS endpoint
+## 27. TLS endpoint inventory template
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 endpoint_id: API-PUBLIC-001
@@ -702,89 +702,88 @@ review:
   date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Policy thực tế cần được đối chiếu với client được hỗ trợ, tiêu chuẩn tổ chức và cấu hình của nền tảng.
+These values are illustrative only. Actual policies must align with supported clients, organizational standards, and platform capabilities.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-**Chỉ bật HTTPS rồi xem là đủ:** vẫn cần hostname verification, protocol policy, certificate lifecycle và kiểm tra proxy path.
+**Enabling HTTPS and calling it done:** hostname verification, protocol policy, certificate lifecycles, and proxy paths must still be reviewed.
 
-**Bỏ qua xác minh certificate ở client:** mã hóa tới endpoint giả không bảo đảm kết nối đúng server.
+**Skipping client-side certificate verification:** encrypting to an unverified endpoint does not ensure connection to the legitimate server.
 
-**Dùng chứng thư hết hạn hoặc sai SAN:** client hợp lệ có thể từ chối hoặc người dùng bị hướng dẫn bỏ qua cảnh báo.
+**Using expired certificates or wrong SANs:** legitimate clients may reject connections or users may be trained to click through warnings.
 
-**Không gửi intermediate certificate:** một số client không xây dựng được chain dù server certificate hợp lệ.
+**Omitting intermediate certificates:** some clients cannot build the chain even when the server certificate itself is valid.
 
-**Dùng private key chung quá rộng:** một key bị lộ có thể ảnh hưởng nhiều service và hostname.
+**Sharing private keys too broadly:** a single key compromise can impact multiple services and hostnames.
 
-**Cho phép TLS cũ để tương thích vô thời hạn:** ngoại lệ cần owner, biện pháp bù trừ và ngày hết hạn.
+**Allowing legacy TLS indefinitely for compatibility:** exceptions require an owner, compensating controls, and an expiration date.
 
-**Cho rằng mTLS thay thế authorization:** certificate xác định client nhưng không tự cấp quyền trên mọi API.
+**Assuming mTLS replaces authorization:** certificates identify clients but do not grant blanket permissions across APIs.
 
-**Chỉ mã hóa client tới load balancer:** bỏ qua đoạn nội bộ sau TLS termination có thể để lộ plaintext.
+**Encrypting only from client to load balancer:** neglecting internal hops after TLS termination can expose plaintext.
 
-**Tin X-Forwarded-Proto từ mọi nguồn:** client có thể giả mạo header nếu backend không giới hạn trusted proxy.
+**Trusting `X-Forwarded-Proto` from any source:** clients can spoof headers if backends fail to restrict trusted proxies.
 
-**Không theo dõi certificate expiry:** renewal tự động có thể thất bại mà không ai nhận cảnh báo.
+**Failing to monitor certificate expiry:** automated renewal can fail silently without alerts.
 
-**Không rotation sau key compromise:** cấp certificate mới bằng key cũ không xử lý được việc private key đã lộ.
+**Skipping key rotation after compromise:** issuing a new certificate with the same compromised key does not remediate exposure.
 
-**Bật 0-RTT cho mọi endpoint:** request có side effect có thể chịu rủi ro replay.
+**Enabling 0-RTT on every endpoint:** requests with side effects may face replay risks.
 
-**Dùng pinning mà không có recovery plan:** certificate rotation có thể khiến client hợp lệ mất kết nối.
+**Deploying pinning without a recovery plan:** certificate rotation can sever legitimate client connectivity.
 
-**Chỉ kiểm tra endpoint public:** internal service, admin port và staging cũng có thể là đường vào.
+**Testing public endpoints only:** internal services, admin ports, and staging can also serve as attack vectors.
 
-## 29. Checklist rà soát TLS endpoint
+## 29. TLS endpoint review checklist
 
-- [ ] Đã kiểm kê public, internal, admin và third-party TLS endpoint.
-- [ ] Mỗi endpoint có hostname, port, owner và environment.
-- [ ] Đã xác định vị trí TLS termination và mọi downstream hop.
-- [ ] Client xác minh certificate chain và hostname.
-- [ ] SAN khớp hostname được sử dụng.
-- [ ] Certificate validity, issuer, key usage và trust chain hợp lệ.
-- [ ] Intermediate certificate được triển khai đầy đủ.
-- [ ] Private key được bảo vệ bằng quyền tối thiểu và kho phù hợp.
-- [ ] Certificate renewal, rotation và revocation có owner.
-- [ ] TLS 1.3 được ưu tiên khi tương thích; TLS 1.2 được cấu hình an toàn khi cần.
-- [ ] SSL và TLS phiên bản lỗi thời bị tắt theo policy.
-- [ ] Cipher suite hiện đại và authenticated encryption được sử dụng.
-- [ ] Forward secrecy được hỗ trợ theo cấu hình nền tảng.
-- [ ] SNI chọn đúng certificate và virtual host.
-- [ ] ALPN chỉ thương lượng giao thức được hỗ trợ.
-- [ ] mTLS xác minh chain, client identity và authorization nếu được dùng.
-- [ ] Backend hop được mã hóa lại khi threat model yêu cầu.
-- [ ] Forwarded header chỉ được tin từ proxy được xác thực.
-- [ ] HTTP redirect, HSTS và Secure cookie được cấu hình phù hợp.
-- [ ] Session ticket key và 0-RTT có policy rõ ràng.
-- [ ] DNS, CNAME và endpoint dangling được rà soát.
-- [ ] TLS inspection proxy có trust boundary và policy dữ liệu rõ.
-- [ ] Certificate expiry, fingerprint change và handshake failure được giám sát.
-- [ ] Kiểm thử bao phủ certificate, hostname, protocol, cipher, SNI, ALPN và mTLS.
-- [ ] Có quy trình incident response khi private key bị xâm phạm.
-- [ ] Inventory, evidence, owner và lịch review được cập nhật.
+- [ ] Public, internal, admin, and third-party TLS endpoints are inventoried.
+- [ ] Each endpoint has a hostname, port, owner, and environment.
+- [ ] TLS termination points and all downstream hops are identified.
+- [ ] Clients verify certificate chains and hostnames.
+- [ ] SANs match the hostnames in use.
+- [ ] Certificate validity, issuer, key usage, and trust chains are valid.
+- [ ] Intermediate certificates are deployed completely.
+- [ ] Private keys are protected with least privilege in appropriate stores.
+- [ ] Certificate renewal, rotation, and revocation have owners.
+- [ ] TLS 1.3 is preferred where compatible; TLS 1.2 is securely configured when needed.
+- [ ] Deprecated SSL and TLS versions are disabled per policy.
+- [ ] Modern cipher suites and authenticated encryption are used.
+- [ ] Forward secrecy is supported per platform configuration.
+- [ ] SNI selects the proper certificate and virtual host.
+- [ ] ALPN negotiates only supported protocols.
+- [ ] mTLS verifies chain, client identity, and authorization where used.
+- [ ] Backend hops are re-encrypted when required by the threat model.
+- [ ] Forwarded headers are trusted only from authenticated proxies.
+- [ ] HTTP redirects, HSTS, and Secure cookies are configured appropriately.
+- [ ] Session ticket keys and 0-RTT have explicit policies.
+- [ ] DNS, CNAMEs, and dangling endpoints are reviewed.
+- [ ] TLS inspection proxies have clear trust boundaries and data policies.
+- [ ] Certificate expiry, fingerprint changes, and handshake failures are monitored.
+- [ ] Testing covers certificates, hostnames, protocols, ciphers, SNI, ALPN, and mTLS.
+- [ ] Incident response procedures exist for private key compromise.
+- [ ] Inventory, evidence, owners, and review schedules are up to date.
 
-## 30. Kết luận
+## 30. Conclusion
 
-TLS endpoint là ranh giới bảo vệ quan trọng của network attack surface. Một kết nối an toàn cần nhiều điều kiện đồng thời: client xác minh đúng danh tính server, certificate chain và hostname hợp lệ, protocol/cipher được cấu hình hiện đại, private key được bảo vệ và các hop sau TLS termination có trust boundary rõ ràng.
+TLS endpoints represent critical protective boundaries in the network attack surface. A secure connection requires multiple simultaneous conditions: clients properly verify server identity, certificate chains and hostnames are valid, protocols and ciphers follow modern baselines, private keys are protected, and hops after TLS termination maintain clear trust boundaries.
 
-Quản lý TLS không dừng ở việc cài chứng thư. Tổ chức cần kiểm kê endpoint, quản lý certificate lifecycle, tự động gia hạn có giám sát, rotation khi cần, xác thực mTLS theo identity và authorization, bảo vệ proxy, DNS, session resumption và các giao thức ứng dụng. Kiểm thử định kỳ cùng giám sát expiry, handshake và thay đổi certificate giúp phát hiện cấu hình sai trước khi gây gián đoạn hoặc mở rộng đường tấn công.
+Managing TLS does not end at installing a certificate. Organizations must inventory endpoints, manage certificate lifecycles, automate monitored renewals, rotate when necessary, pair mTLS with identity mapping and authorization, and protect proxies, DNS, session resumption, and application protocols. Periodic testing combined with monitoring of expirations, handshakes, and certificate changes helps catch misconfigurations before they cause outages or widen attack paths.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **TLS endpoint:** điểm cuối mạng thiết lập hoặc kết thúc kết nối TLS.
-- **TLS handshake:** quá trình thương lượng tham số, xác thực peer và tạo khóa phiên.
-- **Certificate chain:** chuỗi chứng thư liên kết server certificate tới trust anchor.
-- **SAN:** Subject Alternative Name, danh sách danh tính như DNS hostname trong chứng thư.
-- **Hostname verification:** kiểm tra hostname client truy cập khớp với chứng thư.
-- **Private key:** khóa bí mật dùng để chứng minh quyền sở hữu khóa công khai hoặc thực hiện ký.
-- **Cipher suite:** tập thuật toán dùng để bảo vệ kết nối TLS theo phiên bản giao thức.
-- **Forward secrecy:** thuộc tính hạn chế việc lộ khóa dài hạn làm giải mã phiên cũ.
-- **SNI:** Server Name Indication, hostname client gửi để server chọn certificate/virtual host.
-- **ALPN:** Application-Layer Protocol Negotiation, thương lượng giao thức ứng dụng.
-- **mTLS:** mutual TLS, cơ chế xác thực cả client và server bằng certificate.
-- **TLS termination:** điểm mà kết nối TLS được giải mã hoặc kết thúc.
-- **HSTS:** HTTP Strict Transport Security, policy yêu cầu browser sử dụng HTTPS.
-- **OCSP:** Online Certificate Status Protocol, cơ chế truy vấn trạng thái thu hồi certificate.
-- **0-RTT:** cơ chế gửi dữ liệu sớm khi nối lại TLS 1.3 session, có rủi ro replay.
-- **Certificate pinning:** giới hạn certificate hoặc public key mà client chấp nhận.
-
+- **TLS endpoint:** a network endpoint that establishes or terminates a TLS connection.
+- **TLS handshake:** the process of negotiating parameters, authenticating peers, and establishing session keys.
+- **Certificate chain:** the sequence of certificates linking a server certificate to a trust anchor.
+- **SAN:** Subject Alternative Name, the list of identities such as DNS hostnames inside a certificate.
+- **Hostname verification:** verifying that the hostname accessed by the client matches the certificate.
+- **Private key:** the secret key used to prove possession of a public key or perform signing.
+- **Cipher suite:** the set of algorithms used to protect a TLS connection per protocol version.
+- **Forward secrecy:** the property limiting exposure of past sessions if a long-term key is later compromised.
+- **SNI:** Server Name Indication, the hostname sent by the client so the server selects the matching certificate/virtual host.
+- **ALPN:** Application-Layer Protocol Negotiation, used to negotiate the application protocol.
+- **mTLS:** mutual TLS, a mechanism authenticating both client and server with certificates.
+- **TLS termination:** the point where a TLS connection is decrypted or terminated.
+- **HSTS:** HTTP Strict Transport Security, a policy instructing browsers to use HTTPS.
+- **OCSP:** Online Certificate Status Protocol, a mechanism for querying certificate revocation status.
+- **0-RTT:** a mechanism for sending early data when resuming a TLS 1.3 session, carrying replay risks.
+- **Certificate pinning:** restricting which certificates or public keys a client accepts.

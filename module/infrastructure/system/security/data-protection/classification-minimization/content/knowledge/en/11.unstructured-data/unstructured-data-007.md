@@ -1,232 +1,232 @@
-# Source code classification: phân loại mã nguồn và kiểm soát dữ liệu nhạy cảm trong repository
+# Source code classification: classifying source code and controlling sensitive data in repositories
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **source code classification** (phân loại mã nguồn) và phân biệt **độ nhạy của mã nguồn** với **dữ liệu nhạy cảm bị nhúng trong mã, cấu hình, tài liệu hoặc lịch sử thay đổi**.
-2. Nhận diện tài sản mã nguồn ở repository, branch, commit, pull request, bản sao cục bộ, pipeline CI/CD, artifact, gói phát hành và nguồn gửi cho bên thứ ba.
-3. Thiết lập tiêu chí phân loại mã nguồn theo **tài sản trí tuệ, tác động bảo mật, thông tin cá nhân, bí mật xác thực, mục đích sử dụng và phạm vi chia sẻ**.
-4. Gắn nhãn, đặt quyền và thực thi chính sách đối với source code, file sinh tự động, test fixture, source map, log và bản sao mà không chỉ dựa vào tên thư mục hoặc phần mở rộng tệp.
-5. Kết hợp phát hiện **secret**, dữ liệu cá nhân, cấu hình nhạy cảm và nguy cơ lộ mã với **data minimization, masking/redaction, retention, xóa, thu hồi quyền và kiểm soát xuất**.
-6. Thiết kế quy trình kiểm tra, phê duyệt, kiểm thử và xử lý sự cố khi phát hiện mã nguồn hoặc dữ liệu đi kèm đã bị chia sẻ sai phạm vi.
+1. Explain **source code classification** and distinguish **source code sensitivity** from **sensitive data embedded in code, configs, documentation, or change history**.
+2. Identify source code assets across repositories, branches, commits, pull requests, local clones, CI/CD pipelines, artifacts, release packages, and code sent to third parties.
+3. Establish source code classification criteria based on **intellectual property, security impact, personal info, authentication secrets, usage purpose, and sharing scope**.
+4. Apply labels, set permissions, and enforce policies for source code, generated files, test fixtures, source maps, logs, and copies without relying solely on folder names or file extensions.
+5. Combine detecting **secrets**, personal data, sensitive configs, and code exposure risks with **data minimization, masking/redaction, retention, deletion, permission revocation, and export controls**.
+6. Design verification, approval, testing, and incident response workflows when source code or accompanying data is discovered shared out of scope.
 
-> **Nguyên tắc:** Source code không chỉ là văn bản để biên dịch. Nó có thể chứa **bí mật hệ thống, logic nghiệp vụ, thiết kế an ninh, dữ liệu thử, dữ liệu cá nhân và tài sản trí tuệ**. Phân loại đúng phải gắn với **nội dung, bối cảnh, hậu quả khi lộ và đường lan truyền thực tế**, không chỉ dựa vào đuôi file.
+> **Principle:** Source code is not merely text for compilation. It can contain **system secrets, business logic, security designs, test data, personal data, and intellectual property**. Accurate classification must tie to **content, context, exposure consequences, and actual propagation paths**, not merely file extensions.
 
-Bài thuộc chương **Dữ liệu phi cấu trúc** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, tập trung vào kiểm kê, phân loại, gắn nhãn, xác định mục đích và giới hạn chia sẻ, masking, giới hạn thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong suốt vòng đời.
+This lesson belongs to the **Unstructured Data** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, focusing on inventorying, classifying, labeling, defining purpose and sharing limits, masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle.
 
-## 1. Source code classification là gì?
+## 1. What is source code classification?
 
-**Source code classification** là hoạt động xác định **loại dữ liệu, độ nhạy và yêu cầu bảo vệ đối với mã nguồn cùng các thành phần liên quan**, để tổ chức quyết định **ai có thể đọc, sửa, sao chép, xây dựng, phát hành và chia sẻ chúng**.
+**Source code classification** is the activity of determining **data types, sensitivity, and protection requirements for source code and related components**, enabling the organization to decide **who may read, modify, copy, build, release, and share them**.
 
-Có hai bài toán liên quan nhưng không đồng nhất.
+There are two related yet distinct problems.
 
-### 1.1. Bài toán A — Phân loại bản thân mã nguồn như một tài sản
+### 1.1. Problem A — Classifying the source code itself as an asset
 
-Ví dụ:
+For example:
 
-- Mã một thư viện nguồn mở đã được phê duyệt công bố có thể thuộc **PUBLIC**.
-- Mã dịch vụ nghiệp vụ nội bộ có thuật toán định giá chưa công bố có thể thuộc **CONFIDENTIAL**.
-- Logic quản trị khóa, chính sách truy cập hoặc mã mô tả hạ tầng trọng yếu có thể cần bảo vệ ở mức cao hơn, tùy tác động.
-- Mã chứa thông tin có tính bí mật thương mại cần hạn chế chia sẻ, dù không chứa một dòng dữ liệu cá nhân.
+- An open-source library approved for publication may be **PUBLIC**.
+- Internal business service code containing unpublished pricing algorithms may be **CONFIDENTIAL**.
+- Key-management logic, access policies, or critical infrastructure definitions may require higher protection depending on impact.
+- Code containing trade secrets requires restricting sharing even without a single line of personal data.
 
-Câu hỏi cần trả lời: **Nếu người không có quyền xem hoặc sửa mã này, hậu quả đối với tổ chức, người sử dụng và hệ thống là gì?**
+Question to answer: **If unauthorized parties read or alter this code, what are the consequences for the organization, users, and systems?**
 
-### 1.2. Bài toán B — Phát hiện dữ liệu nhạy cảm nằm *trong* tài sản mã
+### 1.2. Problem B — Detecting sensitive data embedded *inside* code assets
 
-Ví dụ:
+For example:
 
-- Khóa API vô tình được ghi cứng trong tệp cấu hình.
-- Private key được commit lên Git.
-- Ghi chú hỗ trợ có địa chỉ thật được sao chép vào test fixture.
-- Log debug chứa JWT hoặc cookie xác thực được lưu dưới dạng artifact.
-- File môi trường chứa endpoint riêng, tài khoản và secret.
-- Tệp SQL seed hoặc JSON mẫu chứa dữ liệu khách hàng thật.
+- An API key hardcoded in a configuration file.
+- A private key committed to Git.
+- Support notes with real addresses copied into a test fixture.
+- Debug logs containing JWTs or auth cookies saved as build artifacts.
+- Environment files containing private endpoints, accounts, and secrets.
+- SQL seed or sample JSON files holding real customer data.
 
-Câu hỏi cần trả lời: **Mã, tài liệu hoặc fixture này đang chứa những loại dữ liệu nào, có cần giữ chúng không và phải xử lý ra sao?**
+Question to answer: **What types of data do this code, doc, or fixture contain, do they need to be kept there, and how must they be handled?**
 
-**Quan trọng:** Việc gắn nhãn **HIGHLY_SENSITIVE** cho file chứa secret **không khiến việc lưu secret trong Git trở nên phù hợp**. Thường cần loại secret khỏi mã, chuyển sang giải pháp quản lý bí mật, thu hồi hoặc luân chuyển secret đã lộ và xử lý bản sao theo quy trình.
+**Important:** Labeling a file containing a secret as **HIGHLY_SENSITIVE** **does not make storing secrets in Git acceptable**. Typically the secret must be removed from code, moved to a secrets management solution, revoked or rotated if exposed, and copies handled per workflow.
 
-### 1.3. Vì sao mã nguồn nằm trong chương dữ liệu phi cấu trúc?
+### 1.3. Why is source code in the Unstructured Data chapter?
 
-Source code có cú pháp và cấu trúc kỹ thuật rõ ràng, nên **không phải dữ liệu hoàn toàn phi cấu trúc theo nghĩa cú pháp**. Nhưng trong góc nhìn **data discovery, DLP và quản trị nội dung**, repository gồm nhiều loại tệp bán cấu trúc hoặc văn bản tự do: code, comment, README, JSON/YAML, SQL, notebook, ảnh, tài liệu và artifact.
+Source code has explicit syntax and technical structure, so it is **not completely unstructured in a syntactic sense**. However, from a **data discovery, DLP, and content governance** perspective, repositories contain diverse semi-structured or free-form files: code, comments, READMEs, JSON/YAML, SQL, notebooks, images, docs, and artifacts.
 
-Bộ kiểm kê dữ liệu không thể dựa vào một schema database thống nhất để biết mọi file chứa gì. Vì vậy phân loại mã nguồn cần **kết hợp metadata của repository, phân tích nội dung và ngữ cảnh nghiệp vụ**.
+Data inventories cannot rely on a unified database schema to know what every file contains. Thus source code classification requires **combining repository metadata, content analysis, and business context**.
 
-## 2. Những tài sản cần được đưa vào phạm vi
+## 2. Assets that must be brought into scope
 
-Không chỉ những tệp .java, .py hoặc .js mới là source code có giá trị bảo vệ.
+Not only `.java`, `.py`, or `.js` files are source code assets requiring protection.
 
-| Nhóm tài sản | Ví dụ | Điều cần xem xét |
+| Asset group | Examples | What to examine |
 |---|---|---|
-| **Mã ứng dụng** | Controller, service, repository, frontend | Tài sản trí tuệ, quyền truy cập, dữ liệu mẫu vô tình nhúng |
-| **Cấu hình** | YAML, JSON, properties, dotenv mẫu | Secret, thông tin hạ tầng, mặc định cấu hình không an toàn |
-| **Infrastructure as Code** | Terraform, manifest, pipeline config | Sơ đồ mạng, chính sách IAM, vị trí tài nguyên, tham chiếu bí mật |
-| **Database/SQL** | Migration, seed, dump dùng cho test | Cấu trúc nhạy cảm, dữ liệu thật, giá trị định danh |
-| **Tests và fixtures** | Unit test, snapshot test, CSV, mock JSON | Mã người dùng thật, token, nội dung riêng tư |
-| **Notebook / script** | Notebook phân tích, script bảo trì | Query và dữ liệu đính kèm, output đã lưu trong notebook |
-| **Tài liệu kỹ thuật** | README, ADR, Runbook, API examples | Endpoint nội bộ, sơ đồ luồng, hướng dẫn đặc quyền |
-| **Lịch sử Git** | Commit, tag, branch, pull request | Secret đã xóa ở HEAD vẫn còn trong lịch sử |
-| **CI/CD** | Build logs, workspace, cache, test report | Môi trường build, token, artifact có mã và dữ liệu |
-| **Build artifact** | Source archive, debug symbol, source map | Có thể cho tái tạo mã và lộ thông tin build |
-| **Bản sao** | Clone cục bộ, mirror, fork, backup | Có thể tồn tại ngoài repository chính |
-| **Công cụ hỗ trợ** | Issue, chat, paste, AI coding assistant | Đoạn mã và context gửi sang dịch vụ khác |
+| **Application code** | Controllers, services, repositories, frontends | Intellectual property, access control, accidentally embedded sample data |
+| **Configuration** | YAML, JSON, properties, sample dotenv | Secrets, infrastructure details, insecure default configs |
+| **Infrastructure as Code** | Terraform, manifests, pipeline configs | Network topology, IAM policies, resource locations, secret references |
+| **Database/SQL** | Migrations, seeds, dumps used for tests | Sensitive schemas, real data, identifier values |
+| **Tests and fixtures** | Unit tests, snapshot tests, CSV, mock JSON | Real user IDs, tokens, private content |
+| **Notebooks / scripts** | Analytics notebooks, maintenance scripts | Embedded queries/data and saved outputs inside notebooks |
+| **Technical docs** | README, ADR, runbooks, API examples | Internal endpoints, flow diagrams, privileged instructions |
+| **Git history** | Commits, tags, branches, pull requests | Secrets deleted at HEAD still persist in history |
+| **CI/CD** | Build logs, workspaces, caches, test reports | Build environments, tokens, artifacts holding code and data |
+| **Build artifacts** | Source archives, debug symbols, source maps | Can enable reconstructing code and expose build details |
+| **Copies** | Local clones, mirrors, forks, backups | Can exist outside the primary repository |
+| **Support tools** | Issues, chats, pastes, AI coding assistants | Code snippets and context sent to external services |
 
-Một tổ chức có thể có **hàng trăm repository**. Chỉ kiểm tra mặc định branch chính có thể bỏ sót nhiều nơi đã chứa thông tin nhạy cảm.
+An organization can have **hundreds of repositories**. Checking only the default main branch can miss many places already holding sensitive information.
 
-## 3. Phân biệt các nhãn cần quản lý
+## 3. Distinguishing labels to govern
 
-Nên tách nhiều loại metadata thay vì gộp vào một giá trị duy nhất.
+Separate multiple metadata types rather than collapsing them into one single value.
 
-| Thuộc tính | Câu hỏi | Ví dụ minh họa |
+| Attribute | Question | Illustrative example |
 |---|---|---|
-| **data_category** | Nội dung thuộc loại nào? | SOURCE_CODE, AUTHENTICATION_SECRET, PERSONAL_CONTACT |
-| **classification** | Cần bảo vệ ở mức nào? | INTERNAL, CONFIDENTIAL, HIGHLY_SENSITIVE |
-| **asset_owner** | Ai quyết định phạm vi sử dụng? | Payments Engineering Owner |
-| **purpose** | Mã hoặc dữ liệu được dùng để làm gì? | APPLICATION_DEVELOPMENT, BUILD_RELEASE |
-| **license / distribution status** | Có quyền phát hành hoặc tái phân phối không? | PROPRIETARY, APPROVED_OPEN_SOURCE |
-| **security_findings** | Có secret, dữ liệu cá nhân hoặc cấu hình nguy hiểm? | SECRET_EXPOSURE, REAL_TEST_DATA |
-| **allowed_recipients** | Ai được đọc hoặc nhận bản sao? | Nhóm phát triển, CI runner, đối tác đã duyệt |
-| **retention_policy_id** | Mã và bản sao được giữ đến khi nào? | RET_DEV_ARTIFACT_V1 |
-| **review_state** | Quyết định đã được xác minh chưa? | NEEDS_REVIEW, APPROVED |
-| **provenance** | Nội dung đến từ đâu và đã biến đổi thế nào? | Repo, commit, artifact ID |
+| **data_category** | What type of content is it? | SOURCE_CODE, AUTHENTICATION_SECRET, PERSONAL_CONTACT |
+| **classification** | What protection tier is required? | INTERNAL, CONFIDENTIAL, HIGHLY_SENSITIVE |
+| **asset_owner** | Who decides usage scope? | Payments Engineering Owner |
+| **purpose** | What are the code or data used for? | APPLICATION_DEVELOPMENT, BUILD_RELEASE |
+| **license / distribution status** | Are publication or redistribution rights granted? | PROPRIETARY, APPROVED_OPEN_SOURCE |
+| **security_findings** | Are there secrets, personal data, or risky configs? | SECRET_EXPOSURE, REAL_TEST_DATA |
+| **allowed_recipients** | Who may read or receive copies? | Dev team, CI runners, approved partners |
+| **retention_policy_id** | Until when are code and copies retained? | RET_DEV_ARTIFACT_V1 |
+| **review_state** | Has the decision been verified? | NEEDS_REVIEW, APPROVED |
+| **provenance** | Where did content originate and how was it transformed? | Repo, commit, artifact ID |
 
-**License không thay thế phân loại bảo mật.** Một thư viện nguồn mở có giấy phép tái phân phối nhưng nhánh nội bộ chưa công bố vẫn có thể chứa dữ liệu độc quyền hoặc secret. Ngược lại, một repository đặt tên **private** không bảo đảm không chứa dữ liệu bị thu thập quá mức.
+**Licenses do not replace security classification.** An open-source library with redistribution rights may have an unpublished internal branch containing proprietary data or secrets. Conversely, a repository marked **private** does not guarantee freedom from over-collected data.
 
-## 4. Thang phân loại mã nguồn theo rủi ro
+## 4. Risk-based source code classification scale
 
-Tổ chức có thể xây taxonomy riêng. Bảng sau là **ví dụ học thuật**, không phải chuẩn bắt buộc.
+Organizations can define their own taxonomy. The table below is an **educational example**, not a mandatory standard.
 
-| Mức | Mô tả | Ví dụ | Yêu cầu bảo vệ điển hình |
+| Level | Description | Examples | Typical protection requirements |
 |---|---|---|---|
-| **PUBLIC** | Được phê duyệt chia sẻ công khai | Mã nguồn mở đã rà soát và phát hành | Kiểm tra license, secret, dữ liệu cá nhân, tính toàn vẹn |
-| **INTERNAL** | Dùng trong tổ chức, tác động thấp-vừa khi chia sẻ sai | Công cụ nội bộ không có nội dung nhạy cảm cao | Xác thực, quyền theo nhóm, kiểm soát chia sẻ |
-| **CONFIDENTIAL** | Chia sẻ sai có thể gây thiệt hại đáng kể | Logic sản phẩm chưa ra mắt, thuật toán thương mại | Repo hạn chế, review quyền, kiểm soát export/đối tác |
-| **HIGHLY_SENSITIVE / RESTRICTED** | Lộ hoặc sửa sai có thể gây hậu quả đặc biệt nghiêm trọng | Mã điều khiển an ninh trọng yếu kèm tài liệu cấu hình nhạy cảm | Quyền cực hẹp, môi trường phù hợp, phê duyệt và audit tăng cường |
+| **PUBLIC** | Approved for public sharing | Reviewed and released open-source code | Verify licenses, secrets, personal data, integrity |
+| **INTERNAL** | Internal org use; low-moderate impact if mis-shared | Internal utilities without high-sensitivity content | Auth, group permissions, sharing controls |
+| **CONFIDENTIAL** | Mis-sharing could cause significant harm | Unreleased product logic, commercial algorithms | Restricted repos, access reviews, export/partner controls |
+| **HIGHLY_SENSITIVE / RESTRICTED** | Disclosure or tampering could cause severe impact | Critical security control code with sensitive config docs | Very narrow permissions, suitable environments, enhanced approvals and audits |
 
-**Lưu ý:** Một chuỗi secret có thể khiến file cần xử lý như dữ liệu mức cao nhất **trong lúc ứng phó**, nhưng quyết định đúng lâu dài có thể là **loại hẳn secret khỏi repository**, không giữ nó trong repo được “nâng cấp phân loại”.
+**Note:** A secret string may require handling a file at the highest level **during incident response**, yet the proper long-term decision is **removing the secret from the repository**, not keeping it in an "upgraded classification" repo.
 
-### 4.1. Đánh giá dựa trên hậu quả
+### 4.1. Consequence-based assessment
 
-Một số câu hỏi thực tiễn:
+Practical questions:
 
-1. Mã tiết lộ thuật toán, chiến lược kinh doanh hoặc thông tin chưa được công bố đến mức nào?
-2. Kẻ tấn công đọc mã có thể tăng khả năng khai thác hệ thống không? Có sơ đồ, endpoint, quyền hoặc thông tin thực thi nhạy cảm?
-3. Có bí mật xác thực, tài liệu ký hoặc dữ liệu người dùng thật không?
-4. Mã có liên quan tới hệ thống quan trọng, tài sản an toàn hoặc nghiệp vụ thiết yếu?
-5. Nếu bị sửa trái phép, bản build hoặc hệ thống triển khai có thể bị ảnh hưởng ra sao?
-6. Repository có chứa nhiều phần với độ nhạy khác nhau không?
-7. Đã có quyết định chia sẻ công khai, hay chỉ đang xem xét phát hành?
-8. Có khả năng thu hồi hậu quả khi bản sao đã được phát hành hoặc fork?
+1. How severely does the code reveal algorithms, business strategy, or unpublished details?
+2. Could an attacker reading the code increase system exploitation capability? Are there sensitive diagrams, endpoints, permissions, or execution details?
+3. Are there authentication secrets, signing material, or real user data?
+4. Does the code relate to critical systems, safety assets, or essential business functions?
+5. If modified without authorization, how would builds or deployed systems be impacted?
+6. Does the repository mix components of varying sensitivity?
+7. Has a public release decision been approved, or is publication only under consideration?
+8. Can impact be contained once copies are released or forked?
 
-Việc một đoạn mã mô tả cơ chế bảo mật **không tự động** làm nó thành HIGHLY_SENSITIVE. Nhiều thư viện bảo mật công khai vẫn có thể an toàn khi thiết kế đúng. Cần đánh giá **thông tin vận hành, bí mật kèm theo, khả năng khai thác và tác động** chứ không dựa vào tên lớp.
+Code describing a security mechanism **does not automatically** become HIGHLY_SENSITIVE. Many public security libraries remain safe when properly designed. Assess **operational secrets, attached credentials, exploitability, and impact**, rather than relying on class names.
 
-### 4.2. Phân loại ở cấp nào?
+### 4.2. At what granularity to classify?
 
-| Cấp | Tác dụng | Giới hạn |
+| Granularity | Usefulness | Limitations |
 |---|---|---|
-| **Tổ chức/nhóm sản phẩm** | Xác định chính sách mặc định | Quá rộng để xử lý từng file |
-| **Repository** | Thiết lập quyền, vùng làm việc, chia sẻ mặc định | Có thể chứa file có mức cao hơn |
-| **Path/directory** | Phân chia module nghiệp vụ hoặc bảo mật | File có thể được chuyển, copy hoặc nhúng |
-| **File** | Gắn nhãn và chính sách từng tài sản | Không luôn nhìn ra nội dung lịch sử |
-| **Đoạn/code block** | Nhận diện secret và nội dung cực nhạy | Dễ khó quản lý khi sửa code, cần gắn với file |
-| **Commit/PR** | Phát hiện thay đổi và nội dung gửi để review | Diff có thể chứa phần đã được xóa ở HEAD |
-| **Artifact/snapshot** | Kiểm soát file thực sự được tải/phân phối | Mất metadata nhãn nếu pipeline không kế thừa |
+| **Organization/product group** | Sets default baseline policy | Too coarse for per-file handling |
+| **Repository** | Sets permissions, workspace, default sharing | May contain files with higher sensitivity |
+| **Path/directory** | Separates business or security modules | Files can be moved, copied, or embedded |
+| **File** | Applies labels and policies per asset | Does not always reveal historical content |
+| **Snippet/code block** | Identifies secrets and ultra-sensitive blocks | Hard to track across code edits; must tie to files |
+| **Commit/PR** | Detects changes and content sent for review | Diffs may hold content already removed at HEAD |
+| **Artifact/snapshot** | Controls files actually downloaded/distributed | Loses label metadata if pipelines do not propagate |
 
-**Chính sách phòng vệ** thường áp theo mức phù hợp với **nội dung nhạy cảm nhất có thể truy cập qua đường đó**, song vẫn cần xử lý tách biệt từng file và từng secret, tránh biến cả repository thành nơi giữ bí mật vô thời hạn.
+**Defensive policies** typically apply at a level suited to **the most sensitive content accessible via that path**, while still handling individual files and secrets separately to avoid turning entire repos into indefinite secret stores.
 
-## 5. Phân loại mã nguồn và phân loại dữ liệu bên trong mã
+## 5. Classifying source code vs. classifying data inside code
 
-### 5.1. Mã độc quyền nhưng không chứa dữ liệu cá nhân
+### 5.1. Proprietary code without personal data
 
-Ví dụ một thuật toán định tuyến nội bộ được thiết kế riêng có thể có giá trị thương mại. Dù không chứa PII, nó vẫn có thể thuộc CONFIDENTIAL và chỉ được chia sẻ theo license/hợp đồng/phê duyệt phù hợp.
+For instance, a custom internal routing algorithm holds commercial value. Even with zero PII, it can still be CONFIDENTIAL and shared only under appropriate licenses/contracts/approvals.
 
-### 5.2. Mã công khai nhưng bị lẫn secret
+### 5.2. Public code contaminated with secrets
 
-Một dự án dự định open-source có các file mã thông thường phù hợp công khai, nhưng lại có token môi trường staging bị commit trong lịch sử. Trước khi công bố:
+A project slated for open-source has normal code suitable for publication, yet has staging tokens committed in history. Before publishing:
 
-- **Không phát hành ngay** chỉ vì phần lớn mã có thể công khai.
-- Thu hồi/luân chuyển token nếu có nguy cơ bị lộ hoặc theo quy trình ứng phó thích hợp.
-- Xóa secret khỏi phiên bản phân phối và đánh giá bản sao/lịch sử có thể truy cập.
-- Kiểm tra các secret khác, dữ liệu test và thông tin nội bộ.
-- Chỉ phát hành sau khi quyết định phân loại, điều kiện pháp lý/license và kiểm soát đã được xác minh.
+- **Do not release immediately** simply because most code is public-eligible.
+- Revoke/rotate tokens if exposure risk exists or per appropriate incident response.
+- Strip secrets from the release copy and assess accessible copies/history.
+- Audit other secrets, test data, and internal details.
+- Release only after classification decisions, legal/license terms, and controls are verified.
 
-### 5.3. Không dùng dữ liệu khách thật để minh họa code
+### 5.3. Do not use real customer data to illustrate code
 
-Ví dụ một bài unit test chứa bản ghi khách hàng thực tế nhằm tái hiện lỗi giao hàng. Tác giả có thể cho rằng “chỉ là test data”, nhưng khi đó repository đã thành **một nơi lưu dữ liệu cá nhân mới** với nhiều người có quyền clone, CI có thể sao chép và các bản mirror khó kiểm soát.
+For example, a unit test contains real customer records to reproduce a delivery bug. The author may think "it's just test data," yet the repository has become **a new personal data store** cloneable by many developers, copied by CI, and replicated to hard-to-control mirrors.
 
-Giải pháp ưu tiên là **synthetic fixture** có tính chất tương đương: độ dài trường, ký tự đặc biệt, trường hợp biên, trạng thái bất thường nhưng không chứa định danh thật.
+The preferred solution is **synthetic fixtures** with equivalent properties: field lengths, special characters, edge cases, abnormal states, yet zero real identifiers.
 
-## 6. Nhận diện thông tin nhạy cảm trong repository
+## 6. Detecting sensitive info in repositories
 
-Một quy trình discovery nên kết hợp nhiều tín hiệu:
+A discovery workflow should combine multiple signals:
 
-- **Loại file và đường dẫn:** config, env, SQL, notebook, fixture, script, docs.
-- **Từ khóa và định dạng:** secret, token, private key, credential, email, phone, address; không dựa đơn thuần vào tên.
-- **Secret scanning:** mẫu token, chuỗi có cấu trúc, kiểm tra entropy khi phù hợp.
-- **Phân tích cú pháp/ngữ nghĩa:** biến được truyền vào logger, kết nối DB, endpoint, hàm xuất.
-- **Data discovery/DLP:** trường hoặc chuỗi có khả năng là dữ liệu cá nhân.
-- **Metadata và bối cảnh:** owner, repo public/private, branch, phạm vi dịch vụ, mục đích.
-- **Lịch sử và bản sao:** commit cũ, tag, PR patch, cache, artifact và mirror.
+- **File types and paths:** configs, env files, SQL, notebooks, fixtures, scripts, docs.
+- **Keywords and formats:** secret, token, private key, credential, email, phone, address; do not rely solely on names.
+- **Secret scanning:** token patterns, structured strings, entropy checks where appropriate.
+- **Syntactic/semantic analysis:** variables passed into loggers, DB connections, endpoints, export functions.
+- **Data discovery/DLP:** fields or strings potentially representing personal data.
+- **Metadata and context:** owner, public/private repo, branch, service scope, purpose.
+- **History and copies:** old commits, tags, PR patches, caches, artifacts, and mirrors.
 
-### 6.1. Nhận biết secret không đơn giản là tìm một chuỗi “password”
+### 6.1. Recognizing secrets is more than searching for "password"
 
-Ví dụ cấu hình **không nên commit với giá trị thật**:
+Example configuration **that must not be committed with real values**:
 
 ~~~yaml
-# Anti-pattern minh họa - không chứa secret thật
+# Illustrative anti-pattern - contains no real secret
 payment:
   endpoint: "https://payments.example.invalid"
   api-key: "PLACEHOLDER_DO_NOT_USE_AS_CREDENTIAL"
 ~~~
 
-Tệp ví dụ này dùng placeholder, không phải bí mật thật. Vấn đề trong hệ thống thực là **giá trị credential có hiệu lực bị nhúng vào nguồn**, khiến người xem repository, build log hoặc bản sao có thể dùng nó ngoài mục đích.
+This example uses a placeholder, not a real secret. The problem in real systems is **valid credentials embedded in source**, allowing anyone reading the repository, build logs, or copies to use them out of purpose.
 
-Phiên bản thiết kế theo hướng tách bí mật:
+Design version separating secrets:
 
 ~~~yaml
-# Config mẫu không giữ raw secret trong mã nguồn
+# Sample config keeping no raw secret in source code
 payment:
   endpoint: "https://payments.example.invalid"
   credential-ref: "PAYMENT_API_CREDENTIAL_REF"
 ~~~
 
-Ứng dụng thực tế phải lấy secret từ **nguồn quản lý bí mật được kiểm soát**, phân quyền theo workload, hạn chế log và quản lý vòng đời/luân chuyển. **Environment variable** có thể là phương tiện truyền cấu hình trong một số kiến trúc, nhưng cũng cần tránh làm lộ qua dump, process environment, CI log hoặc debug.
+Real applications must retrieve secrets from a **controlled secrets management source**, permissioned per workload, restricted from logging, and lifecycle/rotation-managed. **Environment variables** can serve as a config-passing mechanism in some architectures, yet must also avoid leakage via dumps, process environments, CI logs, or debug outputs.
 
-### 6.2. Dữ liệu cá nhân thường xuất hiện ở đâu?
+### 6.2. Where does personal data commonly appear?
 
-| Vị trí | Ví dụ | Rủi ro |
+| Location | Example | Risk |
 |---|---|---|
-| **Test fixture** | JSON chứa tên, địa chỉ, email thật | Sao chép vào mọi clone và artifact |
-| **Comment** | Mô tả sự cố có thông tin khách thật | Khó phát hiện qua schema |
-| **SQL seed** | Dữ liệu mẫu lấy từ production | Lan sang máy và môi trường phát triển |
-| **Notebook output** | Bảng dữ liệu hiện trong output của cell | Commit cả dữ liệu đầu ra dù code không chứa |
-| **Snapshot test** | Response chứa header/cookie, PII | Diff và PR có thể công bố giá trị |
-| **Documentation** | Curl example với token hoặc payload thật | Gây lộ qua trang tài liệu và bản sao |
-| **Screenshot/image** | Ảnh giao diện hiển thị thông tin khách | Không phát hiện chỉ bằng quét văn bản |
-| **Commit message/PR** | Dán log lỗi đầy đủ | Tồn tại ở hệ thống review và thông báo |
-| **CI log** | In biến môi trường hoặc request body | Được giữ tại nơi có quyền và TTL khác |
+| **Test fixtures** | JSON with real names, addresses, emails | Replicated into every clone and artifact |
+| **Comments** | Incident descriptions with real customer info | Hard to spot via schemas |
+| **SQL seeds** | Sample data pulled from production | Spreads to developer machines and environments |
+| **Notebook outputs** | Data tables saved inside cell outputs | Commits output data even when code holds none |
+| **Snapshot tests** | Responses with headers/cookies, PII | Diffs and PRs can publish values |
+| **Documentation** | Curl examples with real tokens or payloads | Leaks via doc sites and copies |
+| **Screenshots/images** | UI screenshots displaying customer info | Missed by text-only scanners |
+| **Commit messages/PRs** | Pasting full error logs | Persists in review and notification systems |
+| **CI logs** | Printing env vars or request bodies | Retained in places with different permissions and TTLs |
 
-**File ảnh, PDF hay binary** cũng có thể chứa dữ liệu nhạy cảm; công cụ quét chỉ dựa vào văn bản sẽ không bao phủ chúng. Các ngoại lệ phải được quản lý như khoảng trống kiểm soát, không đánh dấu “sạch” chỉ vì scanner không đọc được.
+**Images, PDFs, or binaries** can also hold sensitive data; text-only scanners will miss them. Exceptions must be managed as control gaps, never marked "clean" because a scanner could not read them.
 
-### 6.3. False positive và false negative
+### 6.3. False positives and false negatives
 
-**False positive:** chuỗi mẫu trông giống khóa nhưng thực chất là placeholder. **False negative:** secret có định dạng lạ, đã được mã hóa theo cách scanner không nhận diện, hoặc nằm trong artifact chưa được quét.
+**False positive:** a dummy string looks like a key yet is actually a placeholder. **False negative:** an unusual secret format, encoded in a way scanners miss, or sitting inside an unscanned artifact.
 
-Cần quy trình:
+A workflow is required:
 
-1. Nhận diện và ghi **loại phát hiện**, không xuất raw secret vào ticket/log.
-2. Xác minh trong môi trường và quyền kiểm soát phù hợp.
-3. Phân biệt placeholder/test token không có hiệu lực với secret thực.
-4. Nếu nguy cơ lộ là có thật, ưu tiên **vô hiệu hóa hoặc luân chuyển** trước khi xử lý lịch sử.
-5. Điều chỉnh rule hoặc exception có thời hạn và reviewer, tránh tắt scanner toàn cục.
-6. Theo dõi khả năng quét bỏ sót file lớn, binary, lịch sử hoặc đường sao chép.
+1. Identify and record **finding category**, without exporting raw secrets into tickets/logs.
+2. Verify in an appropriately controlled environment and permissions.
+3. Distinguish ineffective placeholders/test tokens from live secrets.
+4. If exposure risk is real, prioritize **invalidation or rotation** before cleaning history.
+5. Tune rules or create time-bound, reviewed exceptions instead of disabling scanners globally.
+6. Monitor blind spots in large files, binaries, history, or copy paths.
 
-Không coi kết quả scanner “không phát hiện” là bằng chứng tuyệt đối repository không có thông tin nhạy cảm.
+Never treat a scanner's "no findings" result as absolute proof a repository lacks sensitive information.
 
-## 7. Những luồng khiến mã nguồn lan ra ngoài repository
+## 7. Flows that spread source code outside repositories
 
-Source code có thể xuất hiện ở nhiều nơi sau lần commit đầu tiên.
+Source code can surface in many places after the initial commit.
 
 ~~~mermaid
 flowchart LR
@@ -236,76 +236,76 @@ flowchart LR
     CI -->|"Test / package"| ART[("Build Artifacts")]
     CI -->|"Build/test log"| LOG[("CI Logs")]
     CI -->|"Cache / workspace"| CACHE[("CI Cache")]
-    ART -->|"Phát hành theo policy"| RELEASE["Artifact Registry / Release"]
+    ART -->|"Release per policy"| RELEASE["Artifact Registry / Release"]
     REPO -->|"Clone, mirror, backup"| COPY[("Clone / Mirror / Backup")]
-    REPO -.->|"Chỉ khi được duyệt"| EXT["External Partner / Vendor"]
-    DEV -.->|"Chỉ nội dung được phép"| AI["Code Assistant / AI Tool"]
+    REPO -.->|"Only when approved"| EXT["External Partner / Vendor"]
+    DEV -.->|"Permitted content only"| AI["Code Assistant / AI Tool"]
 ~~~
 
-Mỗi cạnh cần xác định **source, destination, loại dữ liệu, purpose, recipient, quyền, retention và khả năng xóa**. Sơ đồ trên là mẫu học tập; trong thực tế cần kiểm chứng bằng cấu hình, hợp đồng kỹ thuật và dấu vết truy cập phù hợp.
+Each edge requires defining **source, destination, data type, purpose, recipient, permissions, retention, and deletion feasibility**. This diagram is an educational template; in practice, verify against actual configurations, technical contracts, and access traces.
 
-### 7.1. Các điểm thường bị bỏ sót
+### 7.1. Frequently overlooked places
 
-- Fork hoặc mirror của repository.
-- Branch thử nghiệm và tag cũ.
-- Pull request đã đóng nhưng patch và bình luận còn tồn tại.
-- Gói source archive được đính kèm release.
-- Sourcemap ở frontend có thể giúp khôi phục mã nguồn hoặc nội dung debug.
-- Bản build có **debug symbol**, script đóng gói kèm mã, file cấu hình chưa lọc.
-- Cache dependency và workspace của runner còn dữ liệu.
-- Terminal history, bản sao ở máy cá nhân hoặc ổ chia sẻ.
-- Paste vào issue/chat, tài liệu hỗ trợ khách hàng hoặc hệ thống AI.
-- Email thông báo chứa nội dung diff nhạy cảm.
+- Forks or mirrors of the repository.
+- Experimental branches and old tags.
+- Closed pull requests whose patches and comments still exist.
+- Source archive bundles attached to releases.
+- Frontend source maps capable of reconstructing source code or debug info.
+- Builds with **debug symbols**, packaging scripts bundling code, unfiltered config files.
+- Dependency caches and runner workspaces holding leftover data.
+- Terminal histories, copies on personal machines or shared drives.
+- Pastes into issues/chats, customer support docs, or AI systems.
+- Notification emails containing sensitive diff snippets.
 
-Khi một file bị xóa khỏi nhánh chính, các đường trên **không tự biến mất**.
+When a file is deleted from the main branch, these paths **do not automatically vanish**.
 
-## 8. Lập inventory và data map cho source code
+## 8. Building an inventory and data map for source code
 
-Bản đồ cần đủ chi tiết để truy tìm ai có thể nhận mã và dữ liệu kèm theo.
+The map must be detailed enough to trace who can receive code and accompanying data.
 
-### 8.1. Bảng kiểm kê ví dụ
+### 8.1. Example inventory table
 
-| Asset ID | Tài sản | Owner | Nhạy cảm dự kiến | Bên nhận | Cần kiểm chứng |
+| Asset ID | Asset | Owner | Expected sensitivity | Recipients | To verify |
 |---|---|---|---|---|---|
-| SRC-PAY-01 | Payment Service repository | Payments Team | CONFIDENTIAL | Nhóm phát triển và CI | Quyền repo, PR, branch protection |
-| SRC-CFG-02 | Payment config template | Payments Team | INTERNAL/CONFIDENTIAL tùy nội dung | Dev, CI | Không chứa secret thực |
-| SRC-IAC-03 | Infrastructure manifests | Platform Team | CONFIDENTIAL hoặc cao hơn theo bối cảnh | Platform, CI | IAM, endpoint và access metadata |
-| SRC-TEST-04 | Test fixture đơn hàng | QA Owner | INTERNAL nếu synthetic hợp lệ | Dev, CI | Nguồn dữ liệu giả, không có PII thật |
-| SRC-NB-05 | Analytics notebook | Data Team | Theo output và nguồn | Data Team | Output cell, file đính kèm |
-| SRC-LOG-06 | CI job logs | DevOps | Theo nội dung thực tế | Người xem pipeline | Masking, TTL, quyền export |
-| SRC-ART-07 | Build artifact | Release Owner | Theo thành phần chứa trong artifact | Release registry | Source map, config, debug |
-| SRC-COPY-08 | Backup/mirror | Repo Admin | Kế thừa yêu cầu nguồn | Nhóm phục hồi được phép | Encryption, retention, restore |
-| SRC-EXT-09 | Vendor source package | Vendor Owner | Theo nội dung được duyệt | Đối tác hợp đồng | Phạm vi, license, thời hạn, cấm dùng lại nếu cần |
+| SRC-PAY-01 | Payment Service repository | Payments Team | CONFIDENTIAL | Dev team and CI | Repo permissions, PRs, branch protection |
+| SRC-CFG-02 | Payment config template | Payments Team | INTERNAL/CONFIDENTIAL per content | Dev, CI | Contains no real secrets |
+| SRC-IAC-03 | Infrastructure manifests | Platform Team | CONFIDENTIAL or higher per context | Platform, CI | IAM, endpoints, and access metadata |
+| SRC-TEST-04 | Order test fixtures | QA Owner | INTERNAL if validly synthetic | Dev, CI | Synthetic data origin; no real PII |
+| SRC-NB-05 | Analytics notebook | Data Team | Per outputs and sources | Data Team | Cell outputs, attached files |
+| SRC-LOG-06 | CI job logs | DevOps | Per actual content | Pipeline viewers | Masking, TTL, export rights |
+| SRC-ART-07 | Build artifact | Release Owner | Per components inside artifact | Release registry | Source maps, configs, debug info |
+| SRC-COPY-08 | Backup/mirror | Repo Admin | Inherits source requirements | Authorized recovery team | Encryption, retention, restore |
+| SRC-EXT-09 | Vendor source package | Vendor Owner | Per approved content | Contracted partner | Scope, license, duration, reuse bans if needed |
 
-**Không dùng repository là nguồn sự thật duy nhất.** Khi secret từng được commit, cần truy theo đường phát tán và phiên bản cụ thể để có kế hoạch xử lý bản sao.
+**Do not treat the repository as the single source of truth.** When a secret was once committed, trace propagation paths and specific versions to plan copy remediation.
 
-### 8.2. Bảng luồng đi kèm
+### 8.2. Accompanying flow table
 
-| Flow ID | Nguồn → đích | Payload | Purpose | Điều kiện xử lý |
+| Flow ID | Source → destination | Payload | Purpose | Handling conditions |
 |---|---|---|---|---|
-| CODE-01 | Dev → Repo | Code + diff | DEVELOPMENT | Identity, signed/reviewed workflow theo chính sách |
-| CODE-02 | Repo → CI | Source checkout | BUILD_TEST | Runner và token quyền tối thiểu |
-| CODE-03 | CI → Registry | Package | SOFTWARE_RELEASE | Kiểm tra artifact và điều kiện công bố |
-| CODE-04 | CI → Logs | Metadata build/test | DIAGNOSTICS | Không in secret, PII hoặc source không cần |
-| CODE-05 | Repo → Mirror | Bản sao versioned | RECOVERY | Backup policy, encryption, quyền |
-| CODE-06 | Repo → Vendor | Tập source tối thiểu đã duyệt | CONTRACT_DELIVERY | Đúng recipient, purpose, license, expiry |
-| CODE-07 | Workspace → AI tool | Đoạn mã được phép | ASSISTED_DEVELOPMENT | Đánh giá công cụ, dữ liệu gửi, lưu giữ và dùng lại |
+| CODE-01 | Dev → Repo | Code + diff | DEVELOPMENT | Identity, signed/reviewed workflow per policy |
+| CODE-02 | Repo → CI | Source checkout | BUILD_TEST | Least-privilege runner and tokens |
+| CODE-03 | CI → Registry | Package | SOFTWARE_RELEASE | Inspect artifacts and release conditions |
+| CODE-04 | CI → Logs | Build/test metadata | DIAGNOSTICS | No printing secrets, PII, or unneeded source |
+| CODE-05 | Repo → Mirror | Versioned copy | RECOVERY | Backup policy, encryption, permissions |
+| CODE-06 | Repo → Vendor | Approved minimal source subset | CONTRACT_DELIVERY | Right recipient, purpose, license, expiry |
+| CODE-07 | Workspace → AI tool | Permitted code snippet | ASSISTED_DEVELOPMENT | Assess tool, sent data, retention, and reuse |
 
-Chủ sở hữu dữ liệu, người phê duyệt phát hành và quản trị viên repository có thể là **ba vai trò khác nhau**. Cần ghi rõ ai chịu trách nhiệm đối với từng quyết định.
+Data owner, release approver, and repository administrator may be **three separate roles**. Explicitly record who is accountable for each decision.
 
-## 9. Nguyên tắc minimization cho mã nguồn và dữ liệu kèm theo
+## 9. Minimization principles for source code and accompanying data
 
-Tối thiểu hóa trong source code classification không chỉ là “rút ngắn số dòng mã”. Nó là **giảm phần thông tin nhạy cảm được giữ, truyền và truy cập khi mục đích không đòi hỏi**.
+Minimization in source code classification is not merely "reducing lines of code." It is **reducing sensitive info stored, transmitted, and accessed when the purpose does not require it**.
 
-### 9.1. Giữ bí mật ra khỏi source
+### 9.1. Keeping secrets out of source
 
-Không nhúng private key, token, mật khẩu production hoặc dữ liệu truy cập có hiệu lực. Đưa chúng sang hệ quản lý bí mật phù hợp; CI và ứng dụng chỉ được cấp quyền cần thiết, khi cần.
+Never embed private keys, tokens, production passwords, or active credentials. Move them into an appropriate secrets management system; CI and apps receive only needed permissions, when needed.
 
-**Một secret đã lộ không được xem là an toàn chỉ vì đã xóa dòng code.** Phải đánh giá việc thu hồi/luân chuyển, các bản sao và khả năng sử dụng tiếp.
+**An exposed secret is not safe simply because the code line was deleted.** Evaluate revocation/rotation, copies, and continued usability.
 
-### 9.2. Fixture giả thay cho production
+### 9.2. Synthetic fixtures instead of production
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -319,30 +319,30 @@ Ví dụ:
 }
 ~~~
 
-Các giá trị trên là **dữ liệu giả**, không đại diện người thật hoặc thông tin giao dịch có hiệu lực.
+These values are **synthetic data**, representing no real person or active transaction details.
 
-Dữ liệu thử cần giữ **tính chất cần cho bài test** như trường hợp biên, Unicode, độ dài, cấu trúc và trạng thái; không cần giữ danh tính hoặc lịch sử khách thật.
+Test data needs to preserve **properties required for tests** such as edge cases, Unicode, lengths, structure, and states; it does not need real identities or customer history.
 
-### 9.3. Cắt phần mã trước khi chia sẻ
+### 9.3. Scoped code subsets before sharing
 
-Nếu đối tác chỉ cần **API contract**, có thể gửi bản mô tả interface đã rà soát thay vì toàn bộ repository với logic, test fixtures và cấu hình nhạy cảm.
+If a partner needs only an **API contract**, send a reviewed interface specification instead of the whole repository with business logic, test fixtures, and sensitive configs.
 
-Nếu người review chỉ cần xem một patch, nên cấp quyền theo workflow và chỉ xuất dữ liệu đủ cho nhiệm vụ, tránh mặc định gửi cả bundle repository hoặc lịch sử Git.
+If a reviewer needs only one patch, grant workflow-scoped access and export only data needed for the task instead of defaulting to sending full repo bundles or Git history.
 
-Nếu công cụ AI cần hỗ trợ viết một hàm, nên xem có thể **loại bỏ secret, payload khách, cấu hình nội bộ và phần context không liên quan** trước khi gửi nội dung.
+If an AI tool is needed to explain a function, **strip secrets, customer payloads, internal configs, and irrelevant context** before sending content.
 
-### 9.4. Giảm sự tồn tại ngoài mục đích
+### 9.4. Reducing persistence outside purpose
 
-- TTL cho artifact thử nghiệm và log pipeline theo chính sách.
-- Không lưu bản dump dữ liệu thật trong workspace sau debug.
-- Không giữ file diff nhạy cảm trong issue/chat nếu chỉ cần kết luận.
-- Xóa hoặc hạn chế bản xuất source khi hợp đồng hoặc nhiệm vụ kết thúc.
-- Gắn quy trình thu hồi quyền sau khi nhân viên/nhà thầu rời nhiệm vụ.
-- Phân biệt việc giữ **lịch sử mã cần thiết** với việc giữ **secret và dữ liệu cá nhân không nên nằm trong đó**.
+- Policy-governed TTLs for test artifacts and pipeline logs.
+- Never save real data dumps in workspaces after debugging.
+- Do not retain sensitive diff files in issues/chats if only the conclusion is needed.
+- Delete or restrict source exports when contracts or engagements end.
+- Tie permission revocation workflows to employee/contractor offboarding.
+- Distinguish keeping **necessary code history** from keeping **secrets and personal data that never belonged there**.
 
-## 10. Gắn nhãn metadata cho repository và tài sản mã
+## 10. Labeling metadata for repositories and code assets
 
-Nhãn nên rõ ràng, có trạng thái review và gắn với chính sách thực thi.
+Labels should be explicit, carry review states, and link to enforcement policies.
 
 ~~~yaml
 asset_id: src.payment-service
@@ -377,163 +377,163 @@ review:
     - MAJOR_ACCESS_CHANGE
 ~~~
 
-Đây là **schema minh họa**. Không có một YAML tiêu chuẩn duy nhất cho mọi công cụ. Các giá trị policy ID phải dẫn tới chính sách thực tế; **NEEDS_REVIEW** nghĩa là chưa được tự coi là APPROVED.
+This is an **illustrative schema**. No single standard YAML exists across all tools. Policy IDs must map to real policies; **NEEDS_REVIEW** means it cannot be assumed APPROVED.
 
-### 10.1. Vì sao cần nhãn riêng cho file?
+### 10.1. Why are file-level findings needed too?
 
-Giả sử repository có mã nguồn CONFIDENTIAL và một file fixture vô tình chứa dữ liệu cá nhân thật:
+Suppose a repository holds CONFIDENTIAL code and one fixture file accidentally holds real personal data:
 
-- Nhãn **repository=CONFIDENTIAL** quyết định quyền mặc định.
-- Nhãn **file content finding=REAL_PERSONAL_DATA** kích hoạt xử lý cụ thể.
-- Nhãn **purpose/test fixture** giúp xác định dữ liệu thật không cần.
-- Quyết định phù hợp có thể là thay file bằng synthetic, điều tra lịch sử, xử lý bản sao và kiểm tra xem dữ liệu có được chia sẻ.
+- **repository=CONFIDENTIAL** sets baseline permissions.
+- **file content finding=REAL_PERSONAL_DATA** triggers specific remediation.
+- **purpose/test fixture** identifies that real data is unnecessary.
+- The proper decision may be replacing the file with synthetic data, investigating history, handling copies, and checking if data was shared.
 
-Không dùng một nhãn độ nhạy để thay thế **phát hiện vi phạm nội dung**.
+Never use a single sensitivity label to replace **content-violation detection**.
 
-### 10.2. Metadata phải có lịch sử và người duyệt
+### 10.2. Metadata must track history and approvers
 
-Nên giữ:
+Retain:
 
-- Người đề xuất và owner phê duyệt classification.
-- Lý do và phạm vi hiệu lực.
-- Quyền đọc/sửa/xuất theo nhóm và môi trường.
-- Bằng chứng quét, kiểm tra thủ công và ngoại lệ.
-- Ngày review, phiên bản policy, thay đổi quyền hoặc distribution.
-- Asset/commit/artifact có liên quan tới một sự cố hoặc quyết định xóa.
+- Proposer and owner approving classification.
+- Rationale and effective scope.
+- Read/write/export rights per group and environment.
+- Scan evidence, manual checks, and exceptions.
+- Review dates, policy versions, permission or distribution changes.
+- Assets/commits/artifacts tied to an incident or deletion decision.
 
-Không đặt giá trị secret thật hoặc dữ liệu khách vào tag, tên issue hoặc báo cáo phát hiện.
+Never place real secret values or customer data into tags, issue titles, or finding reports.
 
-## 11. Phân quyền cho repository, PR, CI và artifact
+## 11. Access control for repositories, PRs, CI, and artifacts
 
-### 11.1. Repository và pull request
+### 11.1. Repositories and pull requests
 
-Áp dụng theo nguyên tắc:
+Apply according to principle:
 
-- Quyền **read** dựa trên nhu cầu công việc, không mở mặc định cho mọi nhân viên nếu không cần.
-- Quyền **write/merge** tách khỏi quyền read theo rủi ro.
-- Nhánh quan trọng có quy tắc review, kiểm thử và bảo vệ phù hợp.
-- Thay đổi file nhạy cảm có owner/reviewer phù hợp.
-- Khi cần, bảo đảm tính toàn vẹn của commit và quy trình phát hành theo cơ chế tổ chức lựa chọn.
-- Quyền admin/repo owner được quản lý chặt, có audit và rà soát định kỳ.
-- Người chuyển nhóm/rời công việc được thu hồi quyền theo quy trình.
+- **Read** permissions based on job need, not open to every employee by default if unneeded.
+- **Write/merge** permissions separated from read per risk.
+- Critical branches carry appropriate review, test, and protection rules.
+- Changes to sensitive files require appropriate owners/reviewers.
+- When needed, assure commit and release integrity via the organization's chosen mechanisms.
+- Admin/repo-owner permissions tightly controlled, audited, and periodically reviewed.
+- Staff changing teams or departing have permissions revoked per workflow.
 
-**CODEOWNERS** hoặc tương đương có thể hỗ trợ yêu cầu review, nhưng **không phải cơ chế chặn đọc source code**. Phân quyền repository, branch protection và dữ liệu cần tiếp cận phải được cấu hình độc lập.
+**CODEOWNERS** or equivalents help enforce review requirements, yet **are not a mechanism to block reading source code**. Repo access, branch protection, and data accessibility must be configured independently.
 
 ### 11.2. CI/CD
 
-Môi trường build có thể đọc toàn bộ mã và secret được cấp cho job. Cần:
+Build environments can read all code and secrets granted to a job. Ensure:
 
-- Tách job có quyền nhạy cảm với job chạy trên nội dung không tin cậy.
-- Token của runner có scope tối thiểu và tuổi thọ phù hợp.
-- Không lộ secret qua lệnh debug, echo, stack trace hoặc build log.
-- Chỉ cấp secret cho những job và nhánh thực sự cần.
-- Xem chính sách chạy pull request từ fork hoặc nguồn không tin cậy.
-- Kiểm soát quyền tải artifact và cache sau khi build.
-- Giới hạn artifact source archive/source map nếu không phục vụ phát hành.
+- Separate high-privilege jobs from jobs running on untrusted inputs.
+- Runner tokens have minimal scope and appropriate lifetimes.
+- Secrets never leak via debug commands, echoes, stack traces, or build logs.
+- Grant secrets only to jobs and branches genuinely needing them.
+- Review policies for running pull requests from forks or untrusted sources.
+- Control artifact and cache download rights post-build.
+- Restrict source-archive/source-map artifacts if not needed for release.
 
-Dù repository là private, **build artifact có thể được phân phối rộng hơn repository**. Cần kiểm tra nội dung và độ nhạy của mỗi loại đầu ra.
+Even for private repos, **build artifacts may be distributed more broadly than the repository**. Inspect content and sensitivity of every output type.
 
-### 11.3. Đối tác và nhà thầu
+### 11.3. Partners and contractors
 
-Trước khi chia sẻ source:
+Before sharing source:
 
-1. Xác định mục đích và phạm vi mã cần chuyển.
-2. Xác định ai sở hữu quyền đối với mã và điều kiện license/hợp đồng.
-3. Rà soát secret, dữ liệu cá nhân, cấu hình và tài liệu nội bộ.
-4. Chọn phương thức chia sẻ hạn chế, có kiểm soát quyền và audit phù hợp.
-5. Thỏa thuận việc lưu, sao chép, dùng lại, xóa/trả và kiểm soát nhà thầu phụ khi cần.
-6. Lập danh sách các bản sao và thời hạn đánh giá lại.
+1. Define purpose and exact code scope requiring transfer.
+2. Confirm who owns code rights and license/contract terms.
+3. Audit secrets, personal data, configs, and internal docs.
+4. Select a restricted sharing method with appropriate access control and auditing.
+5. Agree on storage, copying, reuse, deletion/return, and subcontractor controls where needed.
+6. Compile a list of copies and re-evaluation deadlines.
 
-**Thỏa thuận bảo mật không thay thế biện pháp kỹ thuật** và không làm dữ liệu nhúng trong mã trở nên cần thiết cho bên nhận.
+**Non-disclosure agreements do not replace technical controls** and do not make embedded data necessary for the recipient.
 
-## 12. Source code classification và quy trình open-source
+## 12. Source code classification and open-source workflows
 
-Một repository có kế hoạch công khai cần **review phát hành** riêng, không được chuyển toàn bộ quyền repo sang PUBLIC chỉ vì sắp phát hành.
+A repository planned for public release needs a dedicated **release review**; never flip the whole repo to PUBLIC simply because release is approaching.
 
-### 12.1. Các hạng mục kiểm tra trước khi công bố
+### 12.1. Pre-publication verification items
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| **Quyền sở hữu và license** | Tổ chức có quyền công bố toàn bộ nội dung và phần phụ thuộc không? |
-| **Secret** | Có credential, private key, token hoặc cấu hình truy cập có hiệu lực không? |
-| **PII/test data** | Fixture, log, notebook hoặc ví dụ có chứa dữ liệu thật không? |
-| **Kiến trúc nhạy cảm** | Có sơ đồ, endpoint hoặc thông tin vận hành không nên phát hành? |
-| **Lịch sử Git** | Những commit cũ có secret hoặc nội dung chưa được phép công bố không? |
-| **Nội dung đính kèm** | Ảnh, tài liệu, artifact và source map đã được rà soát chưa? |
-| **Bản phát hành** | Archive thực tế có chứa đúng tập file đã được duyệt? |
-| **Quy trình tiếp nhận lỗi** | Có cơ chế xử lý phát hiện bảo mật khi mã đã công khai? |
+| **Ownership and license** | Does the organization have rights to publish all content and dependencies? |
+| **Secrets** | Are there live credentials, private keys, tokens, or active access configs? |
+| **PII/test data** | Do fixtures, logs, notebooks, or examples hold real data? |
+| **Sensitive architecture** | Are there diagrams, endpoints, or operational info unsuitable for release? |
+| **Git history** | Do old commits contain secrets or unapproved content? |
+| **Accompanying content** | Have images, docs, artifacts, and source maps been reviewed? |
+| **Release package** | Does the actual archive contain only the approved file set? |
+| **Vulnerability intake** | Is there a mechanism to handle security disclosures once code is public? |
 
-**Đánh dấu OPEN_SOURCE** chỉ có ý nghĩa sau khi tổ chức phê duyệt phạm vi công bố và điều kiện tương ứng. Không tự động hiểu một thư viện phụ thuộc nguồn mở là mọi mã ứng dụng sử dụng nó cũng phải hoặc được phép công khai.
+**Marking OPEN_SOURCE** is meaningful only after the organization approves publication scope and corresponding conditions. Never assume using an open-source dependency requires or permits making application code public.
 
-### 12.2. Mã công khai không đồng nghĩa dữ liệu bên trong được công khai
+### 12.2. Public code does not mean internal data is public
 
-Một file mã có thể được phát hành hợp lệ nhưng chứa **ví dụ thực tế của người dùng** bị sao chép trái phạm vi. Cần xử lý riêng dữ liệu cá nhân, không lấy giấy phép phần mềm làm căn cứ cho việc sử dụng dữ liệu đó.
+A code file may be validly released yet contain **real user examples** copied out of scope. Personal data must be handled separately; never use software licenses as justification for exposing that data.
 
-## 13. AI coding assistant và môi trường phát triển có công cụ bên ngoài
+## 13. AI coding assistants and development environments with external tools
 
-Công cụ AI có thể được cấp quyền đọc tệp, index repository, nhận prompt hoặc trích đoạn mã. Từ góc nhìn quản trị dữ liệu, đây có thể là **một luồng xuất source code tới hệ thống nhận mới**.
+AI tools may be granted file-read rights, repository indexing, prompts, or code snippets. From a data governance viewpoint, this can constitute **a new source code outbound flow to a receiving system**.
 
-### 13.1. Câu hỏi cần xác minh
+### 13.1. Questions to verify
 
-- Công cụ hoạt động hoàn toàn trong vùng tổ chức hay gửi nội dung tới bên xử lý khác?
-- Nội dung nào thực sự được gửi: file đang mở, workspace, snippet, issue, prompt hay toàn bộ repo?
-- Có secret, dữ liệu cá nhân, cấu hình nhạy cảm hoặc tài sản trí tuệ không được phép chia sẻ?
-- Nhà cung cấp lưu prompt/source, nhật ký, cache hoặc dùng lại dữ liệu ra sao theo sản phẩm và cấu hình được sử dụng?
-- Người dùng có thể kiểm soát project/repo được phép và loại trừ path nhạy cảm không?
-- Ai phê duyệt tích hợp và xem log truy cập?
-- Nếu không thể đáp ứng chính sách, có công cụ nội bộ hoặc quy trình xử lý thủ công thay thế không?
+- Does the tool operate wholly inside organizational boundaries or send content to external processors?
+- What content is actually sent: open files, workspace, snippets, issues, prompts, or the full repo?
+- Are secrets, personal data, sensitive configs, or unshareable IP present?
+- How does the provider store prompts/source, logs, caches, or reuse data per the exact product tier and configuration used?
+- Can users control allowed projects/repos and exclude sensitive paths?
+- Who approves integration and reviews access logs?
+- If policies cannot be met, are internal tools or manual workflows available as alternatives?
 
-Không giả định **“AI không huấn luyện trên dữ liệu”** đồng nghĩa công cụ không lưu, không log hoặc không chuyển dữ liệu; cần kiểm tra **đúng điều khoản và cấu hình thực tế**. Cũng không tự khẳng định mọi công cụ AI đều nhận và giữ cùng một loại dữ liệu.
+Do not assume **"AI does not train on data"** means the tool does not store, log, or transmit data; inspect **exact terms and actual configuration**. Also do not assume all AI tools ingest and retain identical data.
 
-### 13.2. Nguyên tắc gửi context tối thiểu
+### 13.2. Minimal-context sending principle
 
-Với nhu cầu giải thích một hàm xử lý giá:
+When needing help explaining a pricing function:
 
-- Cung cấp **hàm/đoạn code liên quan** nếu được phép.
-- Bỏ token, endpoint nhạy cảm, dữ liệu cá nhân và config không cần.
-- Có thể tạo ví dụ giả hoặc giao diện trừu tượng thay đoạn mã độc quyền quá chi tiết.
-- Không đưa toàn bộ log production hoặc lịch sử Git chỉ vì công cụ có khả năng nhận tệp.
-- Kiểm tra đầu ra để tránh vô tình xuất lại dữ liệu bị chặn.
+- Provide **the relevant function/snippet** if permitted.
+- Strip tokens, sensitive endpoints, personal data, and unnecessary configs.
+- Create synthetic examples or abstract interfaces instead of overly detailed proprietary logic.
+- Never feed full production logs or Git history just because a tool accepts files.
+- Check outputs to avoid inadvertently re-exposing restricted data.
 
-Phân loại mã nguồn phải được đưa vào **chính sách chọn công cụ và quyền chia sẻ**, không chỉ dán nhãn trong wiki.
+Source code classification must feed into **tool selection and sharing policies**, not merely sit as wiki labels.
 
-## 14. Quy trình CI kiểm tra classification và dữ liệu nhạy cảm
+## 14. CI workflow for classification and sensitive data checks
 
-Pipeline nên chặn những thay đổi hoặc bản phát hành vi phạm chính sách trong khả năng kiểm soát, đồng thời cho phép review những trường hợp cần ngữ cảnh.
+Pipelines should block changes or releases violating policy within controllable bounds, while routing context-dependent cases to review.
 
 ~~~mermaid
 flowchart TD
-    A["Commit / Pull Request"] --> B["Xác định repo, branch, file thay đổi"]
-    B --> C["Tải policy và phân loại hiện hành"]
-    C --> D["Scan secret, dữ liệu cá nhân và nội dung rủi ro"]
-    D --> E["Đối chiếu quyền, đường phát hành và bên nhận"]
-    E --> F{"Có phát hiện cấm / chưa duyệt?"}
-    F -- "Có" --> G["Block hoặc quarantine; tạo finding đã redacted"]
-    G --> H["Owner xác minh, xử lý và đánh giá bản sao"]
+    A["Commit / Pull Request"] --> B["Identify repo, branch, changed files"]
+    B --> C["Load current policy and classification"]
+    C --> D["Scan secrets, personal data, risky content"]
+    D --> E["Check permissions, release paths, recipients"]
+    E --> F{"Prohibited / unapproved finding?"}
+    F -- "Yes" --> G["Block or quarantine; raise redacted finding"]
+    G --> H["Owner verifies, remediates, checks copies"]
     H --> D
-    F -- "Không" --> I["Build/test trong môi trường được phép"]
-    I --> J["Kiểm tra artifact, log và file phát hành"]
-    J --> K{"Đủ điều kiện publish?"}
-    K -- "Chưa" --> G
-    K -- "Có" --> L["Release và lưu bằng chứng review"]
+    F -- "No" --> I["Build/test in permitted environment"]
+    I --> J["Inspect artifacts, logs, release files"]
+    J --> K{"Eligible to publish?"}
+    K -- "Not yet" --> G
+    K -- "Yes" --> L["Release and store review evidence"]
 ~~~
 
-### 14.1. Những cổng kiểm soát nên xem xét
+### 14.1. Control gates to consider
 
-| Gate | Kiểm tra | Khi fail |
+| Gate | Check | On failure |
 |---|---|---|
-| **Repository inventory** | Repo có owner, classification và purpose? | Yêu cầu metadata/review |
-| **Changed file scan** | Diff có credential hoặc PII không? | Chặn merge và xử lý finding |
-| **History/initial import review** | Mã mới nhập có secret trong commit cũ? | Đánh giá trước khi mirror/share |
-| **Policy check** | Tệp hoặc branch mức cao có đi sai đích không? | Chặn export hoặc chuyển phê duyệt |
-| **Dependency/license review** | Nội dung phát hành có điều kiện license phù hợp? | Review tương thích và quyền |
-| **CI log check** | Có secret/PII bị in ra không? | Hạn chế truy cập log, xử lý và sửa source |
-| **Artifact inspection** | Có file cấu hình, source map, dump ngoài ý muốn? | Không phát hành artifact |
-| **Release approval** | Owner đã duyệt đúng tập file/phiên bản? | Giữ trạng thái chưa phát hành |
+| **Repository inventory** | Does repo have owner, classification, and purpose? | Require metadata/review |
+| **Changed file scan** | Does diff contain credentials or PII? | Block merge and remediate finding |
+| **History/initial import review** | Does newly imported code hold secrets in old commits? | Assess before mirroring/sharing |
+| **Policy check** | Is a high-tier file or branch going to a wrong destination? | Block export or route for approval |
+| **Dependency/license review** | Does release content meet license conditions? | Review compatibility and rights |
+| **CI log check** | Were secrets/PII printed? | Restrict log access, remediate, fix source |
+| **Artifact inspection** | Are there unintended configs, source maps, dumps? | Do not release artifact |
+| **Release approval** | Did owner approve exact file set/version? | Keep unreleased status |
 
-Có thể dùng secret scanner, DLP, CI policy hoặc công cụ tương đương, nhưng **không công cụ nào có thể quyết định mọi ngoại lệ nghiệp vụ/pháp lý**. Đánh giá kết hợp bằng chứng quét với owner và quy trình có thẩm quyền.
+Secret scanners, DLP, CI policies, or equivalents can be used, yet **no tool can decide all business/legal exceptions**. Combine scan evidence with owners and authorized workflows.
 
-### 14.2. Pseudocode cho quyết định phát hành
+### 14.2. Pseudocode for distribution decisions
 
 ~~~text
 function canDistributeCode(asset, destination, purpose, context):
@@ -561,173 +561,173 @@ function canDistributeCode(asset, destination, purpose, context):
     return ALLOW_WITH_AUDIT_AND_MINIMAL_EXPORT
 ~~~
 
-Đây là pseudocode minh họa quyết định chính sách, **không phải thư viện bảo mật hoàn chỉnh**. Trong triển khai, identity, scope, finding và approvals phải đến từ các nguồn đáng tin cậy; không chấp nhận client tự truyền chuỗi **PUBLIC** để vượt kiểm soát.
+This is pseudocode illustrating policy decisions, **not a complete security library**. In implementation, identity, scope, findings, and approvals must come from trusted sources; never accept client-supplied **PUBLIC** strings to bypass controls.
 
-### 14.3. Kiểm soát false positive mà không tắt bảo vệ
+### 14.3. Handling false positives without disabling protection
 
-Một test có chuỗi placeholder trông giống secret có thể tạo false positive. Cách xử lý:
+A test containing placeholder strings resembling secrets can trigger false positives. Handling steps:
 
-1. Reviewer xem finding bằng quyền và giao diện đã che.
-2. Chứng minh nội dung thực sự là dữ liệu giả và không có hiệu lực.
-3. Chọn exception hẹp theo file/rule/phiên bản và thời hạn nếu công cụ hỗ trợ.
-4. Ghi owner, lý do và ngày rà soát.
-5. Giữ cơ chế phát hiện cho các file khác.
+1. Reviewer inspects the finding with scoped permissions and masked UI.
+2. Proves the content is genuinely synthetic and non-functional.
+3. Applies a narrow exception by file/rule/version and duration if tooling supports it.
+4. Records owner, rationale, and review date.
+5. Keeps detection active for all other files.
 
-**Không đặt exception trên toàn repository mãi mãi** vì một chuỗi mẫu trong một test.
+**Never place permanent repo-wide exceptions** because of one sample string in one test.
 
-## 15. Quản lý incident khi secret hoặc dữ liệu khách đã được commit
+## 15. Incident management when secrets or customer data were committed
 
-Đây là tình huống mà **xử lý rủi ro thực tế** quan trọng hơn thao tác đổi nhãn.
+This is a situation where **mitigating real risk** matters more than changing a label.
 
-### 15.1. Phân biệt loại sự cố
+### 15.1. Distinguishing incident types
 
-| Phát hiện | Mối nguy | Hành động định hướng |
+| Finding | Threat | Guiding action |
 |---|---|---|
-| Secret production có hiệu lực | Có thể dùng trực tiếp để truy cập hệ thống | Thu hồi/luân chuyển, điều tra mức phơi lộ, sửa cách cấp secret |
-| Private key ký | Có thể dẫn tới giả mạo hoặc ảnh hưởng niềm tin | Xử lý quản lý khóa, thu hồi/thay thế theo hệ thống áp dụng |
-| Fixture chứa PII thật | Lan truyền dữ liệu cá nhân | Ngừng sao chép, thay bằng synthetic, đánh giá bản sao và nghĩa vụ |
-| Cấu hình hạ tầng nhạy cảm | Tiết lộ kiến trúc/điểm truy cập | Xem lại quyền, đường chia sẻ, bổ sung biện pháp bảo vệ phù hợp |
-| Thuật toán độc quyền bị công bố | Lộ tài sản trí tuệ | Khoanh vùng phạm vi, thông báo owner và xử lý theo hợp đồng/quyền |
-| Artifact chứa source map hoặc dump không dự kiến | Phát hành thông tin vượt phạm vi | Dừng phát hành, thay artifact, rà soát nơi đã tải |
+| Live production secret | Can be used directly to access systems | Revoke/rotate, investigate exposure scope, fix secret injection |
+| Signing private key | Can lead to forgery or trust compromise | Key management response, revoke/replace per applicable system |
+| Fixture holding real PII | Spreads personal data | Stop copying, replace with synthetic, assess copies and obligations |
+| Sensitive infra config | Exposes architecture/access points | Review permissions, sharing paths, add appropriate safeguards |
+| Proprietary algorithm disclosed | Intellectual property exposure | Contain scope, notify owner, handle per contracts/rights |
+| Artifact with unintended source maps or dumps | Releases out-of-scope info | Halt release, replace artifact, check who downloaded |
 
-### 15.2. Trình tự ứng phó đề xuất
+### 15.2. Recommended response sequence
 
-1. **Xác minh và phân loại sự cố**, không sao chép giá trị secret thật vào ticket/chat.
-2. **Ngăn phát tán tiếp**: tạm dừng export/build/release liên quan khi cần.
-3. **Vô hiệu hóa/luân chuyển bí mật** có rủi ro; kiểm tra các hệ thống đang sử dụng để tránh gián đoạn không kiểm soát.
-4. **Đánh giá phạm vi phơi lộ**: repo, nhánh, commit, PR, fork, mirror, log, cache, artifact, máy cục bộ, đối tác.
-5. **Thay dữ liệu thật bằng dữ liệu giả** hoặc thay cơ chế truy xuất để không cần lưu trong code.
-6. **Xử lý lịch sử và bản sao** theo quy trình đã được phê duyệt, ghi nhận giới hạn thực tế.
-7. **Đánh giá nghĩa vụ pháp lý và thông báo** nếu có dữ liệu cá nhân hoặc tình huống thuộc phạm vi quy định.
-8. **Kiểm thử và ngăn tái diễn** bằng secret scanner, fixture review, quyền và policy gate.
+1. **Verify and triage incident**, never copying real secret values into tickets/chats.
+2. **Stop further spread**: pause related exports/builds/releases if needed.
+3. **Invalidate/rotate at-risk secrets**; check active consumers to prevent uncontrolled outages.
+4. **Assess exposure scope**: repos, branches, commits, PRs, forks, mirrors, logs, caches, artifacts, local machines, partners.
+5. **Replace real data with synthetic data** or change retrieval mechanisms so secrets stay out of code.
+6. **Handle history and copies** per approved workflow, documenting practical limits.
+7. **Evaluate legal and notification duties** if personal data or regulated situations are involved.
+8. **Test and prevent recurrence** via secret scanners, fixture reviews, permissions, and policy gates.
 
-### 15.3. Vì sao xóa commit chưa đủ?
+### 15.3. Why deleting a commit is insufficient
 
-Git có thể lưu nội dung ở các commit cũ, branch, tag và bản clone. Việc sửa lịch sử của repository chính có thể **không xóa**:
+Git can store content in old commits, branches, tags, and clones. Rewriting main repository history may **not remove**:
 
-- Bản fork/clone mà người khác đã có.
-- Artifact được build trước đó.
-- Patch, attachment hoặc thông báo chứa đoạn mã.
-- Mirror, backup, CI log và cache.
-- Bí mật đã được kẻ khác dùng hoặc ghi lại.
+- Forks/clones already pulled by others.
+- Previously built artifacts.
+- Patches, attachments, or notifications holding code snippets.
+- Mirrors, backups, CI logs, and caches.
+- Secrets already used or recorded by others.
 
-Do đó, với **credential bị lộ**, ưu tiên **vô hiệu hóa/luân chuyển** thay vì coi “xóa khỏi HEAD” là hoàn thành. Với dữ liệu cá nhân, cần phối hợp xử lý bản sao, kiểm soát tiếp cận và các nghĩa vụ áp dụng; không hứa xóa tức thì mọi bản sao ngoài khả năng tổ chức.
+Therefore, for **exposed credentials**, prioritize **invalidation/rotation** rather than treating "removed from HEAD" as complete. For personal data, coordinate copy handling, access restriction, and applicable obligations; never promise instant removal of every copy outside organizational control.
 
-### 15.4. Không tự ý sửa lịch sử chung khi chưa điều phối
+### 15.4. Never rewrite shared history without coordination
 
-Rewrite history có thể ảnh hưởng tới mọi clone, release và quy trình phát triển. Nếu cần xử lý, phải có kế hoạch, owner và thông báo tới người quản trị liên quan. Mục tiêu là **ngăn truy cập/sử dụng trái phạm vi và giảm rủi ro còn lại**, không chỉ khiến một lệnh tìm kiếm tại nhánh hiện tại không còn thấy giá trị.
+History rewrites impact all clones, releases, and developer workflows. When required, establish a plan, owner, and notices to relevant custodians. The goal is **preventing out-of-scope access/use and reducing residual risk**, not merely making a search on the current branch return zero hits.
 
-## 16. Retention, xóa và các bản sao mã nguồn
+## 16. Retention, deletion, and source code copies
 
-Mã nguồn là tài sản có thể cần lịch sử lâu dài để bảo trì và kiểm toán. Nhưng **không có nghĩa secret, dữ liệu thử thật, log chứa credential hoặc artifact lỗi** phải được giữ vô thời hạn.
+Source code is an asset that may require long-term history for maintenance and audits. Yet **that does not mean secrets, real test data, credential-bearing logs, or failed artifacts** must be kept indefinitely.
 
-### 16.1. Phân biệt vòng đời từng loại
+### 16.1. Distinguishing lifecycles by type
 
-| Tài sản | Mục đích | Câu hỏi retention/xóa |
+| Asset | Purpose | Retention/deletion questions |
 |---|---|---|
-| Source code đã phê duyệt | Phát triển/bảo trì, lịch sử thay đổi | Repo/branch/tag nào còn cần theo chính sách? |
-| Build artifact | Phát hành, rollback, đối chiếu | Giữ phiên bản nào, bao lâu, quyền tải? |
-| CI log | Chẩn đoán và audit build | Có giữ phần thông tin cần thiết và TTL? |
-| Secret trong repo | Không nên lưu như dữ liệu ứng dụng | Cần revoke/rotate, xử lý lịch sử/bản sao thế nào? |
-| Production-derived fixture | Kiểm thử ngoại lệ nếu được duyệt | Có lý do, quyền, thời hạn và xóa sau test? |
-| Source export cho đối tác | Thực hiện nhiệm vụ/hợp đồng | Khi hết hạn, bên nhận trả/xóa hoặc hạn chế ra sao? |
-| Repo backup/mirror | Phục hồi | Chu kỳ, quyền restore, retention và rà soát rủi ro? |
-| AI tool prompt/cache | Hỗ trợ phát triển nếu được phép | Công cụ nhận gì, giữ bao lâu và xóa theo điều kiện nào? |
+| Approved source code | Development/maintenance, change history | Which repos/branches/tags are still needed per policy? |
+| Build artifacts | Release, rollback, reconciliation | Which versions to keep, for how long, download rights? |
+| CI logs | Build diagnostics and audit | Keep only needed info and TTL? |
+| Secrets in repo | Should not be stored as app data | How to revoke/rotate, handle history/copies? |
+| Production-derived fixtures | Exceptional approved testing | Justified reason, permissions, expiry, post-test deletion? |
+| Source exports to partners | Fulfilling tasks/contracts | Upon expiry, how do recipients return/delete or restrict? |
+| Repo backups/mirrors | Recovery | Cycles, restore permissions, retention, and risk reviews? |
+| AI tool prompts/caches | Assisted development if permitted | What does tool receive, how long retained, deletion triggers? |
 
-**Không gán một số ngày duy nhất** cho mọi bản sao. Thời hạn cụ thể cần dựa trên mục đích, nghĩa vụ, loại dữ liệu và chính sách đã được phê duyệt.
+**Do not assign one uniform day count** to every copy. Specific durations must reflect purpose, obligations, data types, and approved policies.
 
-### 16.2. Quy trình kết thúc quyền và dữ liệu
+### 16.2. Access and data termination workflow
 
-Khi kết thúc dự án hoặc hợp đồng:
+When a project or contract ends:
 
-- Thu hồi quyền repository, artifact registry và CI.
-- Rà soát clone, mirror, bản export, workspace và hệ thống đối tác trong khả năng kiểm soát.
-- Xác định lịch sử mã nào phải được giữ theo nghĩa vụ hợp lệ.
-- Xử lý secret/credential không còn dùng hoặc đã cấp cho bên nhận.
-- Xử lý dữ liệu cá nhân hoặc fixture không cần tiếp tục tồn tại.
-- Ghi bằng chứng phần nào đã xóa/giới hạn và phần nào còn theo chính sách backup/ngoại lệ.
+- Revoke repository, artifact registry, and CI permissions.
+- Audit clones, mirrors, exports, workspaces, and partner systems within controllable bounds.
+- Identify which code history must be retained under valid obligations.
+- Handle unused secrets/credentials or those issued to recipients.
+- Handle personal data or fixtures no longer needing retention.
+- Record evidence of what was deleted/restricted and what remains under backup/exception policies.
 
-Đừng coi việc vô hiệu hóa tài khoản Git là đã xóa bản clone trên thiết bị từng có quyền.
+Never equate disabling a Git account with deleting clones on devices that once had access.
 
-## 17. Source code và các artifact dẫn xuất
+## 17. Source code and derived artifacts
 
-### 17.1. Build không tự loại bỏ độ nhạy
+### 17.1. Compiling does not automatically remove sensitivity
 
-Một tệp được biên dịch không còn source text nguyên dạng nhưng có thể mang:
+A compiled file lacks original source text yet may carry:
 
-- Chuỗi cấu hình, endpoint hoặc token bị nhúng.
-- Debug symbol, stack trace hoặc tên đường dẫn nội bộ.
-- Metadata build hoặc tài nguyên thử nghiệm.
-- Source map giúp khôi phục phần mã đã chuyển đổi.
-- Các file đóng gói ngoài dự kiến.
+- Embedded config strings, endpoints, or tokens.
+- Debug symbols, stack traces, or internal paths.
+- Build metadata or test resources.
+- Source maps enabling partial recovery of transformed code.
+- Unintended bundled files.
 
-Do đó artifact cần kiểm tra như **tài sản riêng**, với owner, classification và distribution policy; không mặc định “binary = an toàn công bố”.
+Thus artifacts must be inspected as **distinct assets**, with owners, classifications, and distribution policies; never assume "binary = safe to publish."
 
-### 17.2. Frontend và source map
+### 17.2. Frontends and source maps
 
-Mã frontend chạy ở trình duyệt được phân phối cho người dùng cuối, nên không nên thiết kế bảo mật dựa vào giả định mã client là bí mật tuyệt đối. Source map, debug bundles và file cấu hình có thể làm lộ thêm thông tin nội bộ nếu phát hành không chủ đích.
+Frontend code running in browsers is distributed to end users, so security designs must never assume client code is an absolute secret. Source maps, debug bundles, and config files can expose extra internal info if released unintentionally.
 
-- Không nhúng secret có hiệu lực vào client bundle.
-- Không đặt quyết định phân quyền ở client nếu server không kiểm tra.
-- Rà soát gói production và source map được công bố.
-- Quản lý dữ liệu debug/test tách khỏi artifact phát hành.
+- Never embed active secrets in client bundles.
+- Never place authorization decisions in clients without server enforcement.
+- Inspect published production bundles and source maps.
+- Keep debug/test data out of release artifacts.
 
-### 17.3. Dependency và thành phần bên thứ ba
+### 17.3. Dependencies and third-party components
 
-Source code của thư viện phụ thuộc, mã do nhà thầu cung cấp và mã tự viết có thể có **quyền sở hữu, giấy phép, yêu cầu chia sẻ và rủi ro khác nhau**. Nên phân biệt metadata nguồn gốc và quyền tái phân phối với độ nhạy của nội dung.
+Dependency code, contractor-supplied code, and internally written code can carry **different ownership, licenses, sharing terms, and risks**. Separate provenance and redistribution rights metadata from content sensitivity.
 
-Việc dùng thư viện nguồn mở không làm repo ứng dụng tự động PUBLIC; đồng thời nhãn CONFIDENTIAL không cho phép tổ chức bỏ qua các điều kiện license của thành phần đi kèm.
+Using open-source libraries does not automatically make an application repo PUBLIC; conversely, a CONFIDENTIAL label does not permit ignoring license obligations of included components.
 
-## 18. Ví dụ xuyên suốt: repository Spring Boot chứa dữ liệu vượt phạm vi
+## 18. End-to-end example: Spring Boot repository containing out-of-scope data
 
-**Tình huống giả định:** một nhóm phát triển dịch vụ Spring Boot xử lý đơn hàng có repository **order-platform-service**. Khi review một pull request, nhóm phát hiện:
+**Hypothetical scenario:** an engineering team builds an order-processing Spring Boot service in repository **order-platform-service**. During a pull request review, the team discovers:
 
-1. File cấu hình có một credential được nhúng trực tiếp.
-2. Test fixture chứa địa chỉ giao hàng và email của khách thật.
-3. Middleware debug in request body khi gặp lỗi.
-4. Job CI upload toàn bộ thư mục làm việc thành artifact.
-5. Nhóm hỗ trợ muốn gửi nguyên repository cho đối tác để họ hiểu API.
+1. A configuration file embeds a credential directly.
+2. Test fixtures contain real customers' delivery addresses and emails.
+3. Debug middleware prints request bodies on errors.
+4. A CI job uploads the entire working directory as an artifact.
+5. Support wants to send the whole repository to a partner so they understand the API.
 
-Các phát hiện trên có **mục đích và mức rủi ro khác nhau**.
+These findings carry **different purposes and risk levels**.
 
-### 18.1. Ma trận phân loại ban đầu
+### 18.1. Initial classification matrix
 
-| Tài sản | Category | Độ nhạy cần đánh giá | Hành động |
+| Asset | Category | Sensitivity to assess | Action |
 |---|---|---|---|
-| Mã Order Service | SOURCE_CODE | CONFIDENTIAL theo giả định nghiệp vụ | Hạn chế read/merge/export theo nhóm |
-| Credential trong config | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE theo rủi ro truy cập | Revoke/rotate và loại khỏi source |
-| Fixture chứa email, địa chỉ thật | PERSONAL_CONTACT / PERSONAL_LOCATION | Theo rủi ro và chính sách | Thay synthetic, rà soát lịch sử/bản sao |
-| Log request body | APPLICATION_LOG_WITH_PERSONAL_DATA | Kế thừa yêu cầu từ nội dung thực | Redact/không log body, xử lý log cũ |
-| Artifact chứa workspace | SOURCE_AND_BUILD_ARTIFACT | Theo nội dung gói | Chỉ đóng gói file cần phát hành |
-| API contract chia sẻ với đối tác | DOCUMENTATION / INTERFACE_SPEC | Đánh giá riêng | Chỉ xuất contract đã duyệt |
+| Order Service code | SOURCE_CODE | CONFIDENTIAL per business assumption | Restrict read/merge/export by group |
+| Credential in config | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE per access risk | Revoke/rotate and remove from source |
+| Fixture with real emails, addresses | PERSONAL_CONTACT / PERSONAL_LOCATION | Per risk and policy | Replace with synthetic; audit history/copies |
+| Request body logs | APPLICATION_LOG_WITH_PERSONAL_DATA | Inherits requirements from actual content | Redact/stop logging bodies; handle old logs |
+| Artifact holding workspace | SOURCE_AND_BUILD_ARTIFACT | Per packaged contents | Package only files needed for release |
+| API contract shared with partner | DOCUMENTATION / INTERFACE_SPEC | Separate evaluation | Export only approved contract |
 
-Một quyết định **“mức repository = CONFIDENTIAL”** không giải quyết được credential hay PII. Phải xử lý **căn nguyên dữ liệu thừa**.
+A decision of **"repository level = CONFIDENTIAL"** does not resolve credentials or PII. **Root causes of excess data** must be fixed.
 
-### 18.2. Thiết kế được cải thiện
+### 18.2. Improved design
 
-**Cấu hình:** thay việc nhúng credential bằng tham chiếu tới secret được cấp ở runtime/CI với quyền tối thiểu; không log và không đưa vào artifact.
+**Configuration:** replace embedded credentials with references to secrets injected at runtime/CI with least privilege; never log or bundle into artifacts.
 
-**Test fixture:** xây bộ dữ liệu giả phục vụ đủ trường hợp biên; không tái sử dụng địa chỉ/emails thật. Với mã nguồn cũ chứa dữ liệu thật, điều tra phiên bản và nơi đã sao chép.
+**Test fixtures:** build synthetic datasets covering needed edge cases; never reuse real addresses/emails. For legacy source containing real data, investigate versions and copy locations.
 
-**Logging:** ghi route chuẩn hóa, thời gian, mã lỗi, trace ID và trạng thái cần chẩn đoán. Tránh request body; kiểm tra framework filter, exception handler và log collector.
+**Logging:** log normalized routes, timestamps, error codes, trace IDs, and statuses needed for diagnostics. Avoid request bodies; audit framework filters, exception handlers, and log collectors.
 
-**CI artifact:** định nghĩa danh sách đầu ra được phép (allowlist) thay vì upload cả workspace. Kiểm tra content phát hành; cache và log có retention và quyền riêng.
+**CI artifacts:** define an allowlist of permitted outputs instead of uploading the entire workspace. Inspect release contents; apply separate retention and permissions to caches and logs.
 
-**Đối tác:** nếu chỉ cần tích hợp API, cung cấp hợp đồng API và dữ liệu giả với điều kiện chia sẻ phù hợp, không chuyển nguyên Git history hoặc mã logic nội bộ.
+**Partners:** if only API integration is needed, provide an API contract and synthetic samples under appropriate sharing terms rather than full Git history or internal logic.
 
-### 18.3. Kết quả mong muốn
+### 18.3. Expected outcomes
 
-- Hệ thống không giữ raw credential trong repository hoặc bản build.
-- Unit test không phụ thuộc dữ liệu khách thật.
-- Thao tác lỗi không ghi địa chỉ/email hoặc token vào log.
-- CI chỉ tạo artifact đúng phạm vi, có kiểm soát tải và thời hạn.
-- Người nhận ngoài tổ chức chỉ nhận nội dung cần thiết và đã được phê duyệt.
-- Data map chỉ ra nơi có bản sao cũ cần xử lý.
-- Quyết định phân loại, sửa lỗi và kiểm thử có owner, bằng chứng, phiên bản.
+- System retains no raw credentials in repositories or builds.
+- Unit tests do not depend on real customer data.
+- Error paths do not log addresses/emails or tokens.
+- CI produces only scoped artifacts with download controls and expirations.
+- External recipients receive only necessary, approved content.
+- Data map identifies old copy locations needing handling.
+- Classification, remediation, and testing decisions have owners, evidence, and versions.
 
-## 19. Kiểm thử chính sách source code classification
+## 19. Testing source code classification policies
 
-### 19.1. Kiểm thử secret scanning và quyền
+### 19.1. Testing secret scanning and permissions
 
 ~~~text
 GIVEN a proposed commit contains a controlled fake secret marker
@@ -743,9 +743,9 @@ THEN  access is denied
 AND   a safe audit event is recorded
 ~~~
 
-Một marker giả **không chứng minh scanner phát hiện mọi secret thực**; cần dùng bộ test đa dạng và xem false negatives, file binary và lịch sử.
+One dummy marker **does not prove scanners catch every real secret**; use diverse test suites and check false negatives, binaries, and history.
 
-### 19.2. Kiểm thử giảm dữ liệu và artifact
+### 19.2. Testing data reduction and artifacts
 
 ~~~text
 GIVEN a synthetic order fixture is checked in
@@ -759,7 +759,7 @@ THEN  only approved files are present
 AND   no unapproved source archive, environment file or debug dump exists
 ~~~
 
-### 19.3. Kiểm thử log và đường chia sẻ
+### 19.3. Testing logs and sharing paths
 
 ~~~text
 GIVEN an application request contains fake sensitive test markers
@@ -773,7 +773,7 @@ THEN  the request is denied unless scope, ownership,
       recipients and distribution approval are verified
 ~~~
 
-### 19.4. Kiểm thử lịch sử và vòng đời
+### 19.4. Testing history and lifecycle
 
 ~~~text
 GIVEN a credential was found in an earlier commit
@@ -788,131 +788,131 @@ AND   copies are handled according to the approved retention
       and return/deletion obligations
 ~~~
 
-Các ví dụ là **kiểm thử yêu cầu thiết kế**. Không chạy kiểm thử bằng secret hoặc dữ liệu khách production thật; dùng dữ liệu giả và kết nối môi trường được kiểm soát.
+Examples are **design requirement tests**. Never test using real production secrets or customer data; use synthetic data and controlled environments.
 
-## 20. Đánh giá hiệu quả và quản trị thay đổi
+## 20. Effectiveness evaluation and change governance
 
-### 20.1. Chỉ số theo dõi
+### 20.1. Metrics to monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ repository có owner, classification và trạng thái review | Mức bao phủ quản trị |
-| Số repository public hoặc chia sẻ ngoài chưa có phê duyệt | Rủi ro xuất mã vượt phạm vi |
-| Số secret đang có hiệu lực phát hiện trong code/lịch sử | Rủi ro cần ưu tiên xử lý |
-| Thời gian từ phát hiện tới revoke/rotate | Năng lực giảm nguy cơ từ secret bị lộ |
-| Số fixture có dữ liệu cá nhân thật | Mức giảm sử dụng dữ liệu production trong test |
-| Tỷ lệ CI job có quyền phù hợp với nhiệm vụ | Phạm vi truy cập mã và secret |
-| Tỷ lệ artifact qua kiểm tra nội dung trước phát hành | Hiệu quả distribution control |
-| Số phát hiện ở log, PR hoặc notebook output | Đường lan truyền dữ liệu ngoài mã chính |
-| Tỷ lệ exception có owner, lý do, ngày hết hạn | Tránh bỏ qua cảnh báo vĩnh viễn |
-| Số bản sao không rõ owner hoặc retention | Khoảng trống data map |
-| Số thay đổi classification/distribution chưa được review | Chất lượng quản trị thay đổi |
+| Percentage of repos with owner, classification, and review status | Governance coverage |
+| Number of public or externally shared repos lacking approval | Out-of-scope code export risk |
+| Active secrets detected in code/history | Priority remediation risk |
+| Time from detection to revoke/rotate | Exposure risk-reduction capability |
+| Number of fixtures containing real personal data | Reduction of production data in tests |
+| Percentage of CI jobs with task-appropriate permissions | Code and secret access scope |
+| Percentage of artifacts passing pre-release content inspection | Distribution control effectiveness |
+| Findings in logs, PRs, or notebook outputs | Data propagation outside primary code |
+| Percentage of exceptions with owner, reason, expiry | Prevents permanent alert suppression |
+| Copies lacking owner or retention | Data map gaps |
+| Unreviewed classification/distribution changes | Change governance quality |
 
-Chỉ số quét “100% repository” **không chứng minh 100% dữ liệu nhạy cảm đã được kiểm soát** nếu scanner bỏ qua binary, fork, artifacts, PR history hoặc nếu policy không được thực thi.
+A metric stating "100% of repositories scanned" **does not prove 100% of sensitive data is controlled** if scanners skip binaries, forks, artifacts, PR history, or if policies go unenforced.
 
-### 20.2. Khi nào phải phân loại lại?
+### 20.2. When must reclassification run?
 
-Nên kích hoạt review khi:
+Trigger reviews when:
 
-- Repository từ private dự kiến trở thành public.
-- Thêm nhà thầu, công cụ AI hoặc hệ thống mirror mới.
-- Mã bắt đầu xử lý nhóm dữ liệu nhạy cảm mới.
-- Thêm config, script, test fixture hoặc notebook có nguồn production.
-- CI/CD thay runner, vùng lưu, quyền hoặc quy trình xuất artifact.
-- Thêm source map, debug bundle hoặc file phân phối mới.
-- Mã được dùng trong hệ thống có tác động vận hành/bảo mật lớn hơn trước.
-- Phát hiện secret, PII hoặc nội dung không được phép trong lịch sử.
-- Dự án kết thúc, chuyển owner hoặc thay chính sách retention.
+- A private repository is slated to become public.
+- Adding contractors, AI tools, or new mirrors.
+- Code starts processing new sensitive data categories.
+- Adding configs, scripts, test fixtures, or notebooks sourced from production.
+- CI/CD changes runners, storage zones, permissions, or artifact exports.
+- Adding source maps, debug bundles, or new distribution files.
+- Code is adopted in systems with higher operational/security impact than before.
+- Secrets, PII, or unauthorized content are found in history.
+- Projects end, owners transfer, or retention policies change.
 
-Không chỉ đổi nhãn mà không xem **quyền, bản sao, phạm vi chia sẻ và biện pháp kiểm soát thực tế**.
+Never change only the label without inspecting **permissions, copies, sharing scope, and real controls**.
 
-### 20.3. Trách nhiệm
+### 20.3. Accountability
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Code/Repository Owner** | Quản trị nội dung, đề xuất nhãn, review thay đổi và chia sẻ |
-| **Data Owner** | Quyết định phạm vi sử dụng dữ liệu cá nhân/nhạy cảm xuất hiện trong mã hoặc fixture |
-| **Security** | Tư vấn phân loại, secret handling, quyền, rủi ro và ứng phó sự cố |
-| **Privacy/Compliance/Legal** | Xem điều kiện sử dụng/chia sẻ dữ liệu, nghĩa vụ và license/hợp đồng liên quan |
-| **DevOps/Platform** | CI permissions, artifact, log, cache, repository backup và phục hồi |
-| **Engineering/QA** | Thiết kế synthetic data, ngăn debug log và sử dụng secret an toàn |
-| **Vendor/Release Owner** | Phê duyệt phạm vi source gửi ngoài và đảm bảo quy trình offboarding |
+| **Code/Repository Owner** | Governs content, proposes labels, reviews changes and sharing |
+| **Data Owner** | Decides scope of personal/sensitive data appearing in code or fixtures |
+| **Security** | Advises on classification, secret handling, permissions, risk, and incidents |
+| **Privacy/Compliance/Legal** | Reviews data usage/sharing terms, obligations, and applicable licenses/contracts |
+| **DevOps/Platform** | CI permissions, artifacts, logs, caches, repo backups, and recovery |
+| **Engineering/QA** | Designs synthetic data, prevents debug logging, uses secrets safely |
+| **Vendor/Release Owner** | Approves external source scope and ensures offboarding workflows |
 
-Vai trò pháp lý và trách nhiệm có thể thay đổi theo tổ chức; đừng suy luận rằng một người có quyền merge đồng nghĩa có quyền công khai hoặc cấp source cho bất kỳ bên nhận nào.
+Legal roles and responsibilities vary by organization; never infer that merge rights imply permission to open-source or hand source code to arbitrary recipients.
 
-## 21. Sai lầm thường gặp
+## 21. Common pitfalls
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| “Private repository thì không cần classification” | Không biết mức bảo vệ, owner và giới hạn chia sẻ | Gắn nhãn và policy ngay từ inventory |
-| “Mọi source code phải HIGHLY_SENSITIVE” | Khó phân biệt rủi ro và kiểm soát đúng | Đánh giá theo tác động, nội dung và purpose |
-| “Source code không phải dữ liệu cá nhân” | Bỏ sót fixture, comment, notebook, dump | Phát hiện nội dung nhạy cảm trong mọi loại file |
-| “Đã xóa secret khỏi HEAD là xong” | Lịch sử và bản sao vẫn có thể chứa secret đang có hiệu lực | Revoke/rotate và đánh giá phạm vi phơi lộ |
-| “Gắn nhãn RESTRICTED để giữ secret trong Git” | Không xử lý căn nguyên secret bị nhân bản | Loại secret khỏi source và quản lý chuyên dụng |
-| “Scanner không báo lỗi nghĩa là an toàn” | Bỏ sót binary, định dạng lạ, false negatives | Kết hợp kiểm tra thủ công và nhiều nguồn bằng chứng |
-| “Tắt scan để merge test fixture” | Tạo lỗ hổng kiểm soát lâu dài | Exception hẹp, có owner và hạn review |
-| “README và comment không nhạy cảm” | Lộ cấu hình, endpoint, dữ liệu khách | Kiểm tra mọi nội dung được commit |
-| “PR đóng rồi là không còn dữ liệu” | Diff, bình luận, thông báo vẫn tồn tại | Đưa PR history vào phạm vi xử lý |
-| “Binary không có source” | Artifact có thể chứa source map, debug, config | Kiểm tra nội dung và metadata artifact |
-| “Có hợp đồng NDA thì gửi cả repo được” | Chia sẻ quá mức và không kiểm soát bản sao | Xuất tập cần thiết, quyền và retention |
-| “Dữ liệu thật giúp test chính xác hơn” | Tăng rủi ro PII ở repo và môi trường phát triển | Synthetic fixtures và ngoại lệ có đánh giá |
-| “Mã dùng cho AI luôn không bị lưu” | Không kiểm tra phạm vi nhận, cache hoặc mục đích dùng lại | Xác minh chính sách/cấu hình công cụ |
-| “Mã hóa repository đủ để chia sẻ tùy ý” | Bên có quyền giải mã vẫn nhận tài sản ngoài phạm vi | Authorization, purpose và distribution policy |
-| “Xóa repo là mọi clone biến mất” | Bản sao bên ngoài còn tồn tại | Data map, offboarding, revoke và xử lý bản sao |
-| “License open source = được công khai mọi dữ liệu” | Lẫn quyền phần mềm với quyền riêng tư và secret | Review nội dung, license, PII và điều kiện công bố |
+| "Private repos need no classification" | Missing protection levels, owners, and sharing limits | Label and attach policies right from inventory |
+| "All source code must be HIGHLY_SENSITIVE" | Hard to distinguish risks and enforce properly | Assess by impact, content, and purpose |
+| "Source code isn't personal data" | Misses fixtures, comments, notebooks, dumps | Detect sensitive content across all file types |
+| "Deleting secret from HEAD finishes it" | History and copies may still hold live secrets | Revoke/rotate and assess exposure scope |
+| "Label RESTRICTED to keep secrets in Git" | Fails to fix root duplication of secrets | Remove secrets from source; use dedicated vault |
+| "Scanner clean means safe" | Misses binaries, unusual formats, false negatives | Combine manual checks and multiple evidence sources |
+| "Disable scanning to merge test fixture" | Creates lasting control gaps | Narrow exception with owner and review expiry |
+| "READMEs and comments aren't sensitive" | Leaks configs, endpoints, customer data | Inspect all committed content |
+| "Closed PR means data is gone" | Diffs, comments, notifications remain | Include PR history in remediation scope |
+| "Binaries have no source" | Artifacts may carry source maps, debug info, configs | Inspect artifact contents and metadata |
+| "Having an NDA lets us send whole repo" | Over-sharing and uncontrolled copies | Export needed subset, permissions, and retention |
+| "Real data makes tests more accurate" | Raises PII risk in repos and dev environments | Synthetic fixtures and reviewed exceptions |
+| "Code sent to AI is never stored" | Fails to verify scope, caches, or reuse terms | Verify tool policies/configurations |
+| "Repo encryption allows free sharing" | Decrypt-authorized recipients still get out-of-scope assets | Authorization, purpose, and distribution policy |
+| "Deleting repo vanishes all clones" | External copies still exist | Data map, offboarding, revocation, copy handling |
+| "Open-source license = public all data" | Confuses software rights with privacy and secrets | Review content, licenses, PII, and publication terms |
 
-## 22. Bài tập thực hành
+## 22. Practice exercise
 
-Một nhóm phát triển hệ thống đặt hàng có:
+An ordering-system engineering team has:
 
-- Repository **order-api**, mức phân loại hiện tại chưa được quyết định.
-- File application config chứa credential môi trường production.
-- Test JSON lấy từ một đơn hàng khách thật để tái hiện lỗi Unicode.
-- CI pipeline upload cả workspace và log chi tiết.
-- Notebook phân tích lưu output có email/địa chỉ.
-- Đối tác thanh toán muốn xem “toàn bộ source để tích hợp”.
-- Nhóm kỹ thuật dự định dùng AI coding assistant để giải thích một hàm trong repository.
+- Repository **order-api**, currently unclassified.
+- Application config file holding a production credential.
+- Test JSON taken from a real customer order to reproduce a Unicode bug.
+- CI pipeline uploading the entire workspace and verbose logs.
+- Analytics notebook saving outputs containing emails/addresses.
+- A payment partner requesting to view "all source code to integrate."
+- Engineers planning to use an AI coding assistant to explain a function in the repo.
 
-### 22.1. Yêu cầu
+### 22.1. Requirements
 
-1. Thiết lập **data inventory** gồm ít nhất sáu asset liên quan tới code, cấu hình, fixture, CI, notebook và bản sao.
-2. Đề xuất mức classification cho repository và từng asset nhạy cảm; nêu giả định và thông tin còn thiếu.
-3. Phân biệt **tài sản trí tuệ** với **secret** và **dữ liệu cá nhân**, chỉ rõ quyết định nào phải xử lý dữ liệu bằng cách loại bỏ thay vì nâng nhãn.
-4. Đề xuất cách xây bộ fixture giả vẫn tái hiện lỗi Unicode.
-5. Phác họa luồng Repo → PR → CI → Artifact/Log và các luồng ra đối tác hoặc AI.
-6. Đề xuất field/file allowlist để đối tác chỉ nhận tài liệu cần tích hợp.
-7. Viết ba kiểm thử: secret scanning, log/artifact và quyền chia sẻ.
-8. Thiết kế kế hoạch xử lý credential đã commit trong lịch sử, cùng cách kiểm tra các bản sao.
-9. Nêu cơ chế retention/xóa cho log CI, artifact thử nghiệm, fixture không phù hợp và quyền đối tác.
+1. Build a **data inventory** with at least six assets spanning code, configs, fixtures, CI, notebooks, and copies.
+2. Propose classification levels for the repository and each sensitive asset; state assumptions and missing info.
+3. Distinguish **intellectual property** from **secrets** and **personal data**, specifying which must be remediated by removal rather than upgrading labels.
+4. Propose how to construct a synthetic fixture still reproducing the Unicode bug.
+5. Sketch the Repo → PR → CI → Artifact/Log flow plus flows to the partner or AI.
+6. Propose a field/file allowlist so the partner receives only integration-needed docs.
+7. Write three tests: secret scanning, logs/artifacts, and sharing authorization.
+8. Design a remediation plan for credentials committed in history, plus checking copies.
+9. State retention/deletion mechanisms for CI logs, test artifacts, improper fixtures, and partner access.
 
-### 22.2. Gợi ý lời giải
+### 22.2. Suggested solution guide
 
-| Vấn đề | Quyết định cần có | Hành động khả thi |
+| Issue | Required decision | Actionable step |
 |---|---|---|
-| Repository chứa mã sản phẩm | Classification theo giá trị IP và ảnh hưởng bảo mật | Chủ repo duyệt CONFIDENTIAL nếu phù hợp, quyền theo nhóm |
-| Credential production | Finding mức nghiêm trọng cao | Revoke/rotate, tách secret manager, xử lý lịch sử/bản sao |
-| Fixture khách thật | Dữ liệu cá nhân dùng ngoài mục đích | Thay bằng JSON giả có Unicode tương đương, rà soát nơi sao chép |
-| CI artifact cả workspace | Chứa source/config ngoài mục đích phát hành | Chỉ upload output đã duyệt, giới hạn quyền và TTL |
-| Notebook output | Có dữ liệu đính kèm ngoài code | Xóa/sửa output theo chính sách, thay dữ liệu tổng hợp/giả |
-| Đối tác muốn toàn repo | Yêu cầu chia sẻ quá rộng | Cung cấp API contract và dữ liệu giả theo thỏa thuận |
-| Công cụ AI | Có thể tạo luồng nhận source mới | Đánh giá công cụ, giới hạn context, loại thông tin nhạy cảm |
+| Repo holding product code | Classify by IP value and security impact | Repo owner approves CONFIDENTIAL if appropriate; group permissions |
+| Production credential | High-severity finding | Revoke/rotate, move to secrets manager, handle history/copies |
+| Real customer fixture | Personal data used out of purpose | Replace with synthetic JSON having equivalent Unicode; check copy sites |
+| Whole-workspace CI artifact | Holds source/config beyond release need | Upload only approved outputs; limit permissions and TTL |
+| Notebook output | Embedded data beyond code | Purge/edit outputs per policy; use aggregated/synthetic data |
+| Partner wants full repo | Over-broad sharing request | Supply API contract and synthetic samples per agreement |
+| AI tool | Creates new source-receiving flow | Assess tool, scope context, strip sensitive info |
 
-**Ví dụ fixture giả tái hiện Unicode:**
+**Example synthetic fixture reproducing Unicode:**
 
 ~~~json
 {
   "order_id": "DEMO_UNICODE_001",
   "customer": {
-    "display_name": "Người dùng thử Ánh",
-    "shipping_note": "Tầng 2 - cửa bên trái - thử ký tự đ/Đ, ă/Ă"
+    "display_name": "Test User Ánh",
+    "shipping_note": "Floor 2 - left door - test chars đ/Đ, ă/Ă"
   },
   "status": "TEST_ONLY"
 }
 ~~~
 
-Giá trị này được tạo cho kiểm thử, không lấy từ khách hàng thật. Bài test có thể kiểm tra chuẩn hóa, encoding, giới hạn byte và rendering bằng dữ liệu giả tương ứng.
+These values are created for testing, not taken from real customers. Tests can check normalization, encoding, byte limits, and rendering with matching synthetic data.
 
-**Kịch bản kiểm thử mẫu:**
+**Sample test scenarios:**
 
 ~~~text
 GIVEN a controlled fake credential marker is committed in test
@@ -928,26 +928,26 @@ WHEN  distribution authorization runs
 THEN  access is denied unless scope, purpose and approval are verified
 ~~~
 
-Học viên cần chỉ rõ **bằng chứng** như kết quả scan, lịch sử phân quyền, cấu hình CI, danh sách file artifact, biên bản review và kết quả revoke/rotate (không ghi giá trị secret).
+Learners must specify **evidence** such as scan results, permission history, CI configs, artifact file lists, review records, and revoke/rotate confirmations (without recording secret values).
 
-## 23. Checklist cho Source code classification
+## 23. Checklist for source code classification
 
-- [ ] Có inventory repository, branch, commit history, PR, CI, artifact, mirror, backup và bản sao liên quan.
-- [ ] Mỗi repository/asset có owner, classification, purpose, recipient và trạng thái review.
-- [ ] Đã phân biệt **độ nhạy của mã** với **secret, PII và dữ liệu thật trong mã**.
-- [ ] Đã kiểm tra cả code, comment, doc, config, SQL seed, notebook, screenshot và test fixture.
-- [ ] Có đánh giá tác động của lộ IP, bị sửa source và rủi ro security/privacy cho người dùng.
-- [ ] Secret có hiệu lực không được giữ trong source; có cơ chế quản lý, thu hồi/luân chuyển phù hợp.
-- [ ] Dữ liệu thử ưu tiên synthetic; ngoại lệ production có mục đích, quyền và thời hạn.
-- [ ] Secret scanning và data discovery được áp dụng theo đường commit, PR, lịch sử/import và release phù hợp.
-- [ ] Kết quả quét có owner, xử lý false positive/negative và ngoại lệ giới hạn.
-- [ ] Repo, branch, CI runner, secret store và registry có quyền theo least privilege.
-- [ ] Artifact, log, cache, debug bundle và source map được kiểm tra trước khi chia sẻ/phát hành.
-- [ ] Open-source review kiểm tra license, quyền sở hữu, dữ liệu cá nhân, secret và phạm vi công bố.
-- [ ] Quyết định chia sẻ cho đối tác hoặc công cụ AI dựa trên purpose, trường/file tối thiểu và điều kiện thực tế.
-- [ ] Có chính sách retention, xóa, thu hồi quyền, xử lý bản sao và restore phù hợp.
-- [ ] Sự cố lộ secret không được đóng chỉ vì sửa file ở HEAD; có bằng chứng xử lý hiệu lực và phơi lộ.
-- [ ] Có kiểm thử kiểm soát PR, CI, export, log, artifact, fixture và offboarding.
-- [ ] Có review trigger khi thay classification, mục đích, recipient, AI tool, CI, quyền hoặc hình thức phát hành.
+- [ ] Inventoried repositories, branches, commit history, PRs, CI, artifacts, mirrors, backups, and related copies.
+- [ ] Each repository/asset has an owner, classification, purpose, recipients, and review status.
+- [ ] Distinguished **code sensitivity** from **secrets, PII, and real data inside code**.
+- [ ] Checked code, comments, docs, configs, SQL seeds, notebooks, screenshots, and test fixtures.
+- [ ] Assessed impacts of IP exposure, source tampering, and user security/privacy risk.
+- [ ] Active secrets kept out of source; managed, revoked/rotated appropriately.
+- [ ] Test data prioritizes synthetic; production exceptions have purpose, permissions, and expiry.
+- [ ] Secret scanning and data discovery applied across commits, PRs, history/imports, and releases.
+- [ ] Scan findings have owners, false-positive/negative handling, and scoped exceptions.
+- [ ] Repos, branches, CI runners, secret stores, and registries enforce least privilege.
+- [ ] Artifacts, logs, caches, debug bundles, and source maps checked before sharing/release.
+- [ ] Open-source reviews verify licenses, ownership, personal data, secrets, and release scope.
+- [ ] Sharing decisions for partners or AI tools rely on purpose, minimal fields/files, and actual terms.
+- [ ] Appropriate policies exist for retention, deletion, permission revocation, copies, and restores.
+- [ ] Secret exposure incidents are not closed merely by fixing HEAD; validity and exposure evidence verified.
+- [ ] Tests verify PR, CI, export, log, artifact, fixture, and offboarding controls.
+- [ ] Review triggers exist when classification, purpose, recipients, AI tools, CI, permissions, or release forms change.
 
-**Ghi nhớ:** **Source code classification** không chỉ là gắn nhãn repository **PUBLIC/INTERNAL/CONFIDENTIAL**. Nó còn là kiểm soát **dữ liệu và bí mật vô tình đi cùng mã nguồn** qua commit history, CI/CD, artifact, log, bản sao, công cụ AI và đối tác. Chính sách tốt bảo vệ tài sản mã theo mức tác động, **loại bỏ secret và dữ liệu thật không cần thiết**, giới hạn quyền/chia sẻ, thực thi retention và xử lý bản sao, rồi dùng kiểm thử và bằng chứng để xác minh hiệu lực.
+**Key takeaway:** **Source code classification** is not merely tagging a repository **PUBLIC/INTERNAL/CONFIDENTIAL**. It also governs **data and secrets accidentally traveling alongside source code** across commit history, CI/CD, artifacts, logs, copies, AI tools, and partners. Good policy protects code assets commensurate with impact, **eliminates unnecessary secrets and real data**, bounds access/sharing, enforces retention and copy cleanup, and uses tests and evidence to verify effectiveness.

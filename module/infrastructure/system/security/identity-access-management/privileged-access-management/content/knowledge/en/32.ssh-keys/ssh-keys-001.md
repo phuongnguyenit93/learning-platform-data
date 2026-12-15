@@ -1,152 +1,152 @@
 # SSH key inventory
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong Privileged Access Management (PAM), kiểm kê SSH key là việc xác định **khóa nào đang tồn tại, ai hoặc workload nào sử dụng, được phép vào đâu, với quyền gì và còn được phép tồn tại đến khi nào**. Một danh sách file có đuôi `.pub` chưa trả lời được những câu hỏi này.
+In Privileged Access Management (PAM), SSH key inventory is the process of identifying **which keys exist, which person or workload uses them, where they are permitted to access, with what privileges, and until when they are allowed to remain**. A list of `.pub` files does not answer these questions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt khóa xác thực người dùng, khóa máy chủ, SSH certificate và các điểm cấu hình cấp quyền.
-- Dùng fingerprint để đối soát cùng một public key qua nhiều hệ thống.
-- Thiết kế danh mục khóa và danh mục quan hệ cấp quyền đủ phục vụ least privilege, thu hồi và kiểm toán.
-- Thu thập bằng chứng theo phạm vi được giao, hạn chế dữ liệu nhạy cảm và ghi nhận rõ phần chưa quan sát được.
-- Chuyển các phát hiện như khóa vô chủ, quyền root, đường truy cập ngoài PAM hoặc ngoại lệ quá hạn thành công việc có người chịu trách nhiệm.
+- Distinguish user authentication keys, host keys, SSH certificates, and authorization configuration points.
+- Use fingerprints to reconcile the same public key across multiple systems.
+- Design a key inventory and a grant relationship inventory sufficient for least privilege, revocation, and auditing.
+- Collect evidence within an authorized scope, limit sensitive data, and clearly record what could not be observed.
+- Turn findings such as orphaned keys, root privileges, access paths outside PAM, or overdue exceptions into actionable tasks with accountable owners.
 
-Bài học dùng các ví dụ OpenSSH trên Linux. Vị trí file, cơ chế định danh, tùy chọn được hỗ trợ và cách thu thập log phụ thuộc hệ thống thực tế. Không áp dụng nguyên trạng đường dẫn mẫu cho mọi máy.
+This lesson uses OpenSSH examples on Linux. File locations, identity mechanisms, supported options, and log collection methods depend on the actual system. Do not apply sample paths verbatim to every host.
 
-## 2. Vì sao PAM cần kiểm kê SSH key?
+## 2. Why does PAM need an SSH key inventory?
 
-Giả sử một công ty quản lý 120 máy chủ. Nhóm vận hành cho biết mọi truy cập quản trị đều đi qua bastion và phải được phê duyệt. Tuy nhiên, một public key cũ của kỹ sư đã nghỉ việc vẫn xuất hiện trong `/root/.ssh/authorized_keys` trên ba máy. Tường lửa hiện tại chặn đường truy cập trực tiếp, nhưng một thay đổi mạng trong tương lai có thể làm đường này hoạt động trở lại.
+Suppose a company manages 120 servers. The operations team states that all administrative access goes through a bastion and must be approved. However, an old public key belonging to a former engineer still appears in `/root/.ssh/authorized_keys` on three servers. The current firewall blocks direct access, but a future network change could reopen that path.
 
-Có ba điều cần phân biệt:
+Three things must be distinguished:
 
-1. Khóa vẫn được cấu hình cấp quyền.
-2. Đường mạng hiện có thể sử dụng được hay không.
-3. Có bằng chứng khóa đã được dùng trong một khoảng thời gian cụ thể hay không.
+1. Whether the key is still configured to grant access.
+2. Whether a network path is currently usable.
+3. Whether there is evidence that the key was used within a specific time window.
 
-Không quan sát thấy đăng nhập không đồng nghĩa khóa đã được thu hồi. Không có đường mạng hôm nay cũng không chứng minh quyền cấu hình là phù hợp.
+Observing no logins does not mean a key has been revoked. Having no network path today also does not prove that the configured privileges are appropriate.
 
-PAM cần inventory để biết đầy đủ bề mặt đặc quyền trước khi quyết định vault, luân chuyển khóa, chuyển sang certificate ngắn hạn hoặc áp dụng Just-in-Time (JIT). Nếu bỏ sót một điểm tin cậy, có thể đóng quyền trong cổng PAM nhưng vẫn để lại một đường SSH khác.
+PAM needs an inventory to understand the full privileged surface before deciding to vault keys, rotate keys, move to short-lived certificates, or enforce Just-in-Time (JIT) access. Missing a single trust point can leave an alternative SSH path open even after closing access at the PAM gateway.
 
-Một bản kiểm kê có ích phải hỗ trợ câu hỏi:
+A useful inventory must support answering the question:
 
-> “Nếu khóa có fingerprint X bị lộ ngay bây giờ, chúng ta cần kiểm tra và thu hồi những quan hệ cấp quyền nào, ai phê duyệt và làm sao xác nhận đã xử lý đủ?”
+> “If a key with fingerprint X is compromised right now, which grant relationships do we need to inspect and revoke, who approves the change, and how do we verify complete remediation?”
 
-## 3. Những đối tượng dễ bị nhầm lẫn
+## 3. Easily confused objects
 
-| Đối tượng | Vai trò | Inventory cần ghi nhận |
+| Object | Role | What the inventory should record |
 |---|---|---|
-| Private key của người dùng hoặc workload | Chứng minh quyền sở hữu trong quá trình xác thực | Chủ thể giữ khóa, hình thức bảo quản, thiết bị hoặc hệ thống giữ khóa; không thu thập giá trị private key |
-| Public key tương ứng | Định danh vật liệu công khai dùng để xác thực | Fingerprint, loại khóa, nguồn bằng chứng và các quan hệ cấp quyền |
-| `authorized_keys` | Một nguồn cấu hình public key được chấp nhận cho tài khoản đích | Máy, tài khoản đích, đường dẫn, tùy chọn đi kèm từng bản ghi |
-| SSH host key | Giúp client xác thực danh tính máy chủ | Máy hoặc endpoint, fingerprint host key, nguồn xác minh và vòng đời |
-| `known_hosts` | Điểm tin cậy phía client đối với máy chủ hoặc host CA | Phạm vi client, endpoint và chính sách quản lý trust |
-| SSH user certificate | Public key được CA ký với thuộc tính và thời hạn | CA, serial, key ID, principals, thời hạn, ràng buộc và nguồn cấp |
-| SSH agent | Cung cấp khả năng ký cho client bằng khóa đang được nạp hoặc được thiết bị hỗ trợ | Thiết bị, phiên, chính sách forwarding; đây không phải danh mục toàn hệ thống |
+| User or workload private key | Proves possession during authentication | Key holder, custody method, device or system holding the key; do not collect the private key value |
+| Corresponding public key | Public material identifier used for authentication | Fingerprint, key type, evidence source, and grant relationships |
+| `authorized_keys` | One configuration source of accepted public keys for a target account | Host, target account, path, and options attached to each entry |
+| SSH host key | Helps clients verify server identity | Host or endpoint, host key fingerprint, verification source, and lifecycle |
+| `known_hosts` | Client-side trust point for servers or host CAs | Client scope, endpoint, and trust management policy |
+| SSH user certificate | Public key signed by a CA with attributes and validity period | CA, serial, key ID, principals, validity period, constraints, and issuance source |
+| SSH agent | Provides signing capability to a client using loaded or device-backed keys | Device, session, forwarding policy; this is not a system-wide inventory |
 
-Public key không phải bí mật tương đương private key, nhưng danh mục public key vẫn tiết lộ cấu trúc tài khoản, hệ thống quan trọng và quan hệ truy cập. Chỉ cấp quyền đọc inventory theo nhu cầu công việc.
+A public key is not a secret equivalent to a private key, but a public key inventory still reveals account structures, critical systems, and access relationships. Grant read access to the inventory strictly on a need-to-know basis.
 
-### 3.1. Public key không tự mang đầy đủ quyền truy cập
+### 3.1. A public key does not carry full access privileges by itself
 
-Một public key có thể được chấp nhận dưới tài khoản `deploy` trên máy A và tài khoản `root` trên máy B. Quyền sau đăng nhập còn phụ thuộc `sudo`, nhóm, ACL, lệnh cưỡng chế và cấu hình dịch vụ.
+A single public key may be accepted under the `deploy` account on host A and the `root` account on host B. Post-login privileges also depend on `sudo`, groups, ACLs, forced commands, and service configurations.
 
-Vì vậy, không thể gắn một nhãn duy nhất như “read-only” cho toàn bộ khóa rồi dùng nhãn đó cho mọi nơi. Quyền phải được mô tả trên từng quan hệ giữa khóa và đích.
+Therefore, you cannot assign a single label like “read-only” to an entire key and apply that label everywhere. Privileges must be described per relationship between a key and a target.
 
-### 3.2. Host key khác user key
+### 3.2. Host keys differ from user keys
 
-Khóa của máy chủ trả lời câu hỏi “Tôi đang kết nối đúng máy không?”. Khóa của người dùng hoặc workload trả lời câu hỏi “Chủ thể này có được xác thực vào tài khoản đích không?”.
+A host key answers the question “Am I connecting to the right server?”. A user or workload key answers the question “Is this subject allowed to authenticate to the target account?”.
 
-Hai nhóm đều có thể nằm trong chương trình quản lý SSH key, nhưng phải có loại đối tượng riêng. Không tính host key vào số lượng khóa người dùng đặc quyền.
+Both groups can be part of an SSH key management program, but they must have separate object types. Do not count host keys toward the count of privileged user keys.
 
-### 3.3. Có certificate không có nghĩa đã hết việc kiểm kê
+### 3.3. Having certificates does not eliminate inventory work
 
-Khi máy chủ tin một user CA, không nhất thiết tồn tại một dòng cho mỗi public key người dùng trong `authorized_keys`. Quyền có thể đến từ CA được tin cậy, principals được cho phép và các giới hạn của certificate.
+When a server trusts a user CA, there does not necessarily exist a line per user public key in `authorized_keys`. Access can come from the trusted CA, allowed principals, and certificate constraints.
 
-Inventory phải theo dõi cả **cơ chế cấp quyền**, thay vì chỉ quét file public key.
+The inventory must track **authorization mechanisms**, rather than only scanning public key files.
 
-## 4. Phạm vi và đơn vị kiểm kê
+## 4. Scope and inventory units
 
-Trước khi thu thập, xác định rõ phạm vi được phép: môi trường, nhóm máy, tài khoản, nguồn cấu hình, điểm quản trị PAM và nguồn log. Không tự mở rộng sang mạng hoặc tài khoản ngoài nhiệm vụ.
+Before collecting data, clearly define the authorized scope: environments, host groups, accounts, configuration sources, PAM control points, and log sources. Do not expand collection to out-of-scope networks or accounts.
 
-Nên tách ít nhất bốn loại bản ghi:
+At least four record types should be separated:
 
-1. **Chủ thể:** nhân viên, nhà thầu, tài khoản máy, service hoặc workload.
-2. **Khóa:** public key đã được nhận diện, có định danh và vòng đời riêng.
-3. **Quan hệ cấp quyền:** một khóa hoặc cơ chế certificate được phép xác thực vào tài khoản tại một đích.
-4. **Bằng chứng quan sát:** dữ liệu nào chứng minh bản ghi, thu thập từ đâu, lúc nào và còn giới hạn gì.
+1. **Subject:** employee, contractor, machine account, service, or workload.
+2. **Key:** identified public key with its own identifier and lifecycle.
+3. **Grant relationship:** a key or certificate mechanism permitted to authenticate to an account on a target.
+4. **Observation evidence:** which data proves the record, where it was collected from, when, and what limitations remain.
 
-Một khóa được cấp vào 50 máy vẫn có thể là một bản ghi khóa nhưng có 50 quan hệ cấp quyền. Nếu cùng khóa được lặp hai lần trong một file, cần giữ dấu vết hai lần xuất hiện để sửa cấu hình; không tự kết luận đó là hai khóa khác nhau.
+One key provisioned across 50 servers can still be a single key record with 50 grant relationships. If the same key appears twice in one file, keep trace of both occurrences to fix the configuration; do not assume they are two different keys.
 
 ~~~mermaid
 flowchart LR
-    S["Người hoặc workload"] -->|sử dụng| K["Public key / fingerprint"]
+    S["Person or workload"] -->|uses| K["Public key / fingerprint"]
     K --> G1["Grant: bastion / ops"]
     K --> G2["Grant: app-prod-01 / deploy"]
-    G1 --> R1["Quyền vận hành được phê duyệt"]
-    G2 --> R2["Forced command và quyền sau đăng nhập"]
-    E["Cấu hình, nguồn quản lý, log"] -. bằng chứng .-> G1
-    E -. bằng chứng .-> G2
+    G1 --> R1["Approved operational privileges"]
+    G2 --> R2["Forced command and post-login privileges"]
+    E["Configuration, management sources, logs"] -. evidence .-> G1
+    E -. evidence .-> G2
 ~~~
 
-Sơ đồ cho thấy một khóa có nhiều grant. Thu hồi khóa phải xử lý tất cả grant liên quan trong phạm vi, chứ không chỉ sửa một dòng trong vault.
+The diagram shows that one key can have multiple grants. Revoking a key must address all related grants in scope, not just edit a single entry in a vault.
 
-## 5. Thiết kế dữ liệu inventory
+## 5. Inventory data design
 
-### 5.1. Bản ghi khóa
+### 5.1. Key record
 
-Các trường sau là một mô hình tham khảo, không phải schema bắt buộc của OpenSSH.
+The following fields form a reference model, not a mandatory OpenSSH schema.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `key_id` | Mã nội bộ ổn định, không dùng comment làm định danh |
-| `fingerprint_sha256` | Fingerprint do công cụ SSH tính từ public key |
-| `key_type`, `key_size` | Loại khóa và thông số phù hợp với loại đó |
-| `subject_type` | Human, workload, break-glass hoặc loại đã quy ước |
-| `owner_id` | Định danh chủ sở hữu đã đối soát với nguồn quản trị danh tính |
-| `accountable_team` | Nhóm chịu trách nhiệm khắc phục khi owner vắng mặt |
-| `custody_type` | Ví dụ thiết bị bảo mật, agent, nền tảng CI hoặc vault |
-| `custody_reference` | Mã tham chiếu được kiểm soát, không chứa bí mật hay token truy cập |
-| `first_observed_at` | Thời điểm inventory lần đầu nhìn thấy khóa |
-| `created_at` | Chỉ ghi nếu có nguồn tạo khóa đáng tin cậy |
-| `review_due_at` | Mốc phải xác nhận lại nhu cầu sử dụng |
-| `lifecycle_state` | Candidate, active, retirement-pending, retired hoặc trạng thái nội bộ |
-| `owner_verification` | Ai xác nhận owner, qua quy trình nào, lúc nào |
-| `evidence_ids` | Các bằng chứng liên quan |
+| `key_id` | Stable internal identifier; do not use comments as identifiers |
+| `fingerprint_sha256` | Fingerprint computed by SSH tooling from the public key |
+| `key_type`, `key_size` | Key algorithm and parameters appropriate for that type |
+| `subject_type` | Human, workload, break-glass, or a defined convention |
+| `owner_id` | Owner identifier reconciled with the identity management source |
+| `accountable_team` | Team responsible for remediation when the owner is unavailable |
+| `custody_type` | For example security device, agent, CI platform, or vault |
+| `custody_reference` | Controlled reference ID, containing no secrets or access tokens |
+| `first_observed_at` | Timestamp when the inventory first observed the key |
+| `created_at` | Record only if a reliable key creation source exists |
+| `review_due_at` | Deadline by which usage need must be reconfirmed |
+| `lifecycle_state` | Candidate, active, retirement-pending, retired, or internal states |
+| `owner_verification` | Who verified the owner, via which process, and when |
+| `evidence_ids` | Related evidence records |
 
-`first_observed_at` không phải ngày tạo khóa. Thời gian sửa file có thể thay đổi khi copy hoặc triển khai lại, nên không dùng nó làm bằng chứng chắc chắn về tuổi khóa.
+`first_observed_at` is not the key creation date. File modification times can change during copies or redeployments, so do not use them as definitive evidence of key age.
 
-Một owner được điền đầy đủ vẫn có thể sai. Trường “đã xác minh” cần nguồn đối soát hoặc xác nhận có trách nhiệm, không chỉ là tên suy ra từ comment.
+A populated owner field can still be wrong. A “verified” field requires a reconciliation source or accountable confirmation, not merely a name inferred from a comment.
 
-### 5.2. Bản ghi grant
+### 5.2. Grant record
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `grant_id` | Định danh riêng cho quan hệ cấp quyền |
-| `key_id` hoặc `trust_policy_id` | Khóa trực tiếp hoặc chính sách tin certificate |
-| `asset_id`, `environment` | Tài sản chuẩn hóa và môi trường |
-| `endpoint`, `port` | Điểm kết nối quan sát được; hỗ trợ máy có nhiều SSH instance |
-| `target_account` | Tài khoản đích trên máy chủ |
-| `authorization_source` | File, lệnh tra cứu, thư mục định danh, cấu hình CA hoặc nguồn khác |
-| `source_reference` | Tham chiếu nơi cấu hình và vị trí bản ghi |
-| `effective_options` | Các tùy chọn hạn chế trên bản ghi cấp quyền |
-| `privilege_summary` | Quyền trực tiếp và khả năng nâng quyền đã xác minh |
-| `approved_access_path` | Bastion/PAM hoặc tuyến truy cập được phép |
-| `approval_reference` | Ticket, quyết định hoặc chính sách phê duyệt |
-| `valid_until` | Thời điểm cần kết thúc quyền theo chính sách |
-| `last_observed_use` | Lần dùng gần nhất có bằng chứng trong cửa sổ log đã nêu |
-| `observed_at`, `collector_id` | Thời gian và nguồn thu thập |
-| `review_state` | Trạng thái rà soát và người xử lý |
+| `grant_id` | Distinct identifier for the grant relationship |
+| `key_id` or `trust_policy_id` | Direct key or certificate trust policy |
+| `asset_id`, `environment` | Standardized asset and environment |
+| `endpoint`, `port` | Observed connection endpoint; supports hosts with multiple SSH instances |
+| `target_account` | Target account on the host |
+| `authorization_source` | File, lookup command, identity directory, CA configuration, or other source |
+| `source_reference` | Reference to the configuration location and entry position |
+| `effective_options` | Restrictive options on the authorization entry |
+| `privilege_summary` | Direct privileges and verified privilege escalation paths |
+| `approved_access_path` | Bastion/PAM or permitted access route |
+| `approval_reference` | Ticket, decision, or policy approval |
+| `valid_until` | Time when access should end according to policy |
+| `last_observed_use` | Most recent evidenced use within the stated log window |
+| `observed_at`, `collector_id` | Collection timestamp and collector source |
+| `review_state` | Review status and assignee |
 
-Phân biệt `valid_until` trong inventory với thời hạn được hệ thống thực thi. Điền ngày hết hạn trong cơ sở dữ liệu quản trị không tự làm một dòng public key tĩnh ngừng hoạt động.
+Distinguish `valid_until` in the inventory from system-enforced expiration. Filling an expiration date into a management database does not automatically stop a static public key entry from working.
 
-Nếu dùng tùy chọn hết hạn của OpenSSH, phải kiểm tra phiên bản hỗ trợ, cú pháp, đồng hồ hệ thống và bằng chứng cấu hình được áp dụng. Certificate có thời hạn được ký cũng cần được kiểm tra theo cấu hình xác thực thực tế.
+If using OpenSSH expiration options, you must verify supported versions, syntax, system clocks, and evidence that the configuration is applied. Certificates with signed validity periods must likewise be checked against the actual authentication configuration.
 
-### 5.3. Ví dụ một bản ghi rút gọn
+### 5.3. Condensed record example
 
 ~~~yaml
 key:
   key_id: KEY-0042
-  fingerprint_sha256: "<fingerprint SHA256 đầy đủ do ssh-keygen trả về>"
+  fingerprint_sha256: "<full SHA256 fingerprint returned by ssh-keygen>"
   subject_type: workload
   owner_id: svc-release-prod
   accountable_team: platform-release
@@ -173,127 +173,127 @@ grant:
     - no-pty
     - no-user-rc
     - no-X11-forwarding
-  privilege_summary: "Chỉ chạy entrypoint đã được rà soát; chưa xác nhận quyền sudo"
+  privilege_summary: "Runs reviewed entrypoint only; sudo privileges not yet verified"
   approval_reference: CHG-1842
-  valid_until: "<mốc quản trị; cần cơ chế thu hồi riêng>"
+  valid_until: "<administrative milestone; requires separate revocation mechanism>"
   review_state: needs-privilege-verification
 ~~~
 
-Đây là dữ liệu minh họa, không phải file cấu hình có thể triển khai. Các tùy chọn xuất hiện không chứng minh lệnh wrapper an toàn: vẫn phải kiểm tra quyền sửa script, cách xử lý đầu vào và quyền nâng cao của tài khoản đích.
+This is illustrative data, not a deployable configuration file. The displayed options do not prove the wrapper command is safe: you must still check script modification permissions, input handling, and elevated privileges of the target account.
 
-## 6. Fingerprint: nền tảng để đối soát khóa
+## 6. Fingerprint: the foundation for key reconciliation
 
-### 6.1. Không dùng tên file hoặc comment làm khóa chính
+### 6.1. Do not use filenames or comments as primary keys
 
-Các tên như `id_ed25519.pub`, `deploy-prod.pub` hay comment `alice@laptop` có thể thay đổi. Một khóa có thể được copy sang nhiều file với comment khác nhau. Ngược lại, cùng comment có thể được dùng cho nhiều khóa.
+Names like `id_ed25519.pub`, `deploy-prod.pub`, or comments like `alice@laptop` can change. One key can be copied into multiple files with different comments. Conversely, the same comment can be used for multiple keys.
 
-Dùng fingerprint theo cùng quy ước để so sánh:
+Use fingerprints under a consistent convention for comparison:
 
 ~~~bash
 ssh-keygen -lf /path/to/approved-user-key.pub -E sha256
 ~~~
 
-Ví dụ hình thức đầu ra:
+Example output format:
 
 ~~~text
-256 SHA256:<giá-trị-fingerprint-đầy-đủ> alice@workstation (ED25519)
+256 SHA256:<full-fingerprint-value> alice@workstation (ED25519)
 ~~~
 
-Lưu fingerprint đầy đủ, không cắt ngắn để làm định danh trong hệ thống. Phần comment chỉ là dữ liệu do người tạo hoặc người sửa file cung cấp.
+Store the full fingerprint without truncation as the system identifier. The comment is merely metadata supplied by whoever created or edited the file.
 
-Fingerprint SSH không phải SHA-256 của toàn bộ file văn bản. Nếu tính hash trực tiếp trên file, đổi khoảng trắng, xuống dòng hoặc comment có thể làm hash file thay đổi dù public key vẫn là cùng một khóa. Hash file hữu ích để bảo vệ tính toàn vẹn bằng chứng, nhưng phải lưu riêng với fingerprint public key.
+An SSH fingerprint is not the SHA-256 hash of the entire text file. Computing a hash directly over the file means changing whitespace, line endings, or comments changes the file hash even though the public key remains the exact same key. File hashes are useful for protecting evidence integrity, but must be stored separately from the public key fingerprint.
 
-### 6.2. Đọc file cấp quyền có nhiều dòng
+### 6.2. Reading multi-line authorization files
 
-Với file theo định dạng OpenSSH mà công cụ hỗ trợ:
+For OpenSSH-formatted files supported by the tool:
 
 ~~~bash
 ssh-keygen -lf /home/deploy/.ssh/authorized_keys -E sha256
 ~~~
 
-Lệnh này giúp lấy fingerprint, nhưng không thay thế việc phân tích từng bản ghi và tùy chọn. Nếu công cụ báo lỗi, phải ghi nhận lỗi và vị trí cần kiểm tra; không được biến lỗi đọc thành kết luận “không có khóa”.
+This command retrieves fingerprints, but does not replace parsing each entry and its options. If the tool reports an error, record the error and line location for inspection; never turn a read failure into a conclusion of “no keys”.
 
-Một dòng `authorized_keys` có thể có dạng:
+An `authorized_keys` line may look like:
 
 ~~~text
 from="10.20.30.40/32",command="/usr/local/sbin/release-entrypoint",no-agent-forwarding,no-port-forwarding,no-pty ssh-ed25519 <PUBLIC_KEY_BASE64> release-job
 ~~~
 
-Không tách dòng bằng khoảng trắng một cách đơn giản để lấy cột cố định, vì phần option có thể chứa chuỗi được đặt trong dấu nháy. Không dùng `eval` hoặc chạy phần `command=` khi phân tích dữ liệu. Trong công cụ thu thập thực tế, cần parser phù hợp định dạng, có kiểm tra đầu vào và giữ nguyên bằng chứng gốc trong kho được bảo vệ.
+Do not naively split lines by whitespace to pick fixed columns, because the options section can contain quoted strings. Do not run `eval` or execute the `command=` value while parsing data. In real collection tooling, use a format-aware parser with input validation and preserve raw evidence in a protected store.
 
-Giá trị `<PUBLIC_KEY_BASE64>` ở trên là placeholder, không phải một public key hợp lệ.
+The `<PUBLIC_KEY_BASE64>` value above is a placeholder, not a valid public key.
 
-### 6.3. Đối với certificate
+### 6.3. For certificates
 
-Có thể đọc thuộc tính certificate công khai bằng:
+Public certificate attributes can be inspected with:
 
 ~~~bash
 ssh-keygen -Lf /path/to/user-cert.pub
 ~~~
 
-Ghi nhận ít nhất loại certificate, khóa công khai liên quan, CA ký, serial, key ID, principals, thời gian hiệu lực, critical options và extensions. Key ID là nhãn do bên cấp đặt; nó không tự bảo đảm ánh xạ chính xác đến nhân sự.
+Record at least the certificate type, associated public key, signing CA, serial, key ID, principals, validity period, critical options, and extensions. The key ID is a label set by the issuer; it does not by itself guarantee accurate mapping to personnel.
 
-Định danh sự kiện cấp certificate nên bao gồm CA và thông tin phát hành, không chỉ serial đơn lẻ. Quy trình CA cần bảo đảm quy ước serial và khả năng truy nguyên. Một certificate đã hết hạn không chứng minh mọi đường public key tĩnh của cùng người đã được loại bỏ.
+The identifier for a certificate issuance event should include the CA and issuance metadata, not just a standalone serial. CA processes must enforce serial conventions and traceability. An expired certificate does not prove all static public key paths for the same person have been removed.
 
-## 7. Thu thập inventory theo nhiều nguồn
+## 7. Multi-source inventory collection
 
-### 7.1. Bắt đầu từ danh mục tài sản và nguồn quản lý
+### 7.1. Start from the asset catalog and management sources
 
-Lấy phạm vi máy từ nguồn quản lý tài sản được chấp thuận, thay vì quét ngẫu nhiên cả mạng. Đối chiếu ít nhất:
+Take the host scope from an approved asset management source rather than randomly scanning the entire network. Reconcile at least:
 
-- Hệ thống PAM và bastion: đích được quản lý, tài khoản, cơ chế đưa khóa hoặc certificate vào phiên.
-- Công cụ cấu hình: template và khai báo public key được triển khai.
-- Hệ thống IAM: chủ thể đang hoạt động, đã nghỉ việc hoặc hết hạn hợp đồng.
-- Nền tảng CI/CD: workload giữ khóa, môi trường triển khai và nhóm sở hữu.
-- Cấu hình thực tế trên đích: quyền đang được chấp nhận có khớp khai báo không.
-- Nguồn log: bằng chứng sử dụng và phần thời gian có thể quan sát.
+- PAM and bastion systems: managed targets, accounts, mechanisms for injecting keys or certificates into sessions.
+- Configuration tools: deployed templates and public key declarations.
+- IAM systems: active subjects, departed personnel, or expired contracts.
+- CI/CD platforms: workloads holding keys, deployment environments, and owning teams.
+- Actual target configuration: whether accepted privileges match declarations.
+- Log sources: usage evidence and observable time coverage.
 
-Nguồn khai báo trả lời “đáng lẽ nên có gì”; cấu hình thực tế trả lời “đang có gì”. Hai dữ liệu này cần đối soát, không thay thế nhau.
+Declarative sources answer “what should exist”; actual configuration answers “what exists”. These two datasets must be reconciled, not substituted for one another.
 
-### 7.2. Kiểm tra cấu hình SSH có hiệu lực
+### 7.2. Inspect effective SSH configuration
 
-Không giả định mọi hệ thống đều dùng `~/.ssh/authorized_keys`. Các cấu hình như `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` và cơ chế tra cứu principals có thể làm thay đổi nguồn cấp quyền.
+Do not assume every system uses `~/.ssh/authorized_keys`. Directives such as `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, and principal lookup mechanisms can change authorization sources.
 
-Ví dụ kiểm tra cấu hình bằng OpenSSH trong bối cảnh thử nghiệm đã được cho phép:
+Example configuration check using OpenSSH in an authorized test context:
 
 ~~~bash
 sudo /usr/sbin/sshd -T \
   -C user=deploy,host=runner.example.internal,addr=10.20.30.40,laddr=10.50.0.12,lport=22
 ~~~
 
-Các giá trị trong `-C` là ngữ cảnh kết nối để đánh giá cấu hình, không phải một lần đăng nhập và không chứng minh kết nối đã thành công. `host` ở đây là thông tin host phía kết nối theo ngữ cảnh đánh giá, không phải tên tài sản đích trong inventory.
+The values in `-C` represent connection context for evaluating configuration, not an actual login and not proof that a connection succeeded. Here, `host` is the connecting client host context for evaluation, not the target asset name in the inventory.
 
-Nếu instance đang chạy dùng file cấu hình riêng hoặc tùy chọn khởi động khác, phải kiểm tra đúng cấu hình đó. Một kết quả `sshd -T` theo mặc định không tự đại diện cho mọi instance hoặc mọi khối `Match`.
+If the running instance uses a custom configuration file or different startup flags, inspect that exact configuration. A single default `sshd -T` result does not automatically represent every instance or every `Match` block.
 
-Tránh bỏ sót:
+Avoid missing:
 
-- File cấu hình được include.
-- Tài khoản và nguồn địa chỉ chịu các khối `Match` khác nhau.
-- Nhiều dịch vụ SSH, port hoặc container trên cùng máy.
-- Nguồn cấp quyền từ thư mục định danh, hệ thống quản trị tập trung hoặc chương trình tra cứu.
-- Sự khác nhau giữa cấu hình trên đĩa và cấu hình mà tiến trình hiện tại đã nạp.
+- Included configuration files.
+- Accounts and source addresses governed by different `Match` blocks.
+- Multiple SSH services, ports, or containers on the same host.
+- Authorization sources from identity directories, centralized management systems, or lookup programs.
+- Differences between on-disk configuration and the configuration currently loaded by the running process.
 
-Việc xem cấu hình không yêu cầu reload dịch vụ. Mọi thay đổi cấu hình thuộc quy trình thay đổi riêng.
+Viewing configuration does not require reloading the service. Any configuration change belongs to a separate change workflow.
 
-### 7.3. Xác định tài khoản và home directory đúng nguồn
+### 7.3. Identify accounts and home directories from authoritative sources
 
-Không chỉ liệt kê `/home/*`. Tài khoản root, tài khoản service và tài khoản từ NSS/LDAP có thể có home ở vị trí khác. Trong môi trường Linux được phép truy vấn, có thể bắt đầu bằng:
+Do not only list `/home/*`. Root accounts, service accounts, and NSS/LDAP accounts may have home directories elsewhere. In a Linux environment authorized for querying, you can start with:
 
 ~~~bash
 getent passwd
 ~~~
 
-Kết quả phụ thuộc nguồn định danh và khả năng liệt kê của hệ thống. Với thư mục không cho phép enumerate toàn bộ người dùng, phải phối hợp nguồn quản trị danh tính để xây dựng danh sách tài khoản đích. Không có trong đầu ra liệt kê không đủ để kết luận tài khoản không tồn tại.
+Results depend on the identity source and system enumeration capability. For directories that do not permit full user enumeration, coordinate with the identity management source to build the target account list. Absence from enumeration output is not sufficient to conclude an account does not exist.
 
-Thu thập theo danh sách tài khoản và đường dẫn đã xác định từ cấu hình có hiệu lực. Ghi nhận cả trường hợp thiếu quyền đọc, file không tồn tại, đường dẫn không chuẩn hoặc nguồn tra cứu không truy cập được.
+Collect according to the account list and paths determined from effective configuration. Also record permission denied errors, missing files, non-standard paths, or unreachable lookup sources.
 
-### 7.4. Giữ việc khám phá ở chế độ đọc
+### 7.4. Keep discovery read-only
 
-Không thử dùng từng khóa để đăng nhập hàng loạt nhằm “xác nhận inventory”. Cách đó có thể kích hoạt cảnh báo, tác động giới hạn kết nối và đòi hỏi khả năng dùng private key ngoài phạm vi thu thập.
+Do not test every key by attempting bulk logins to “verify the inventory”. Doing so can trigger alerts, affect connection limits, and require private key access outside the collection scope.
 
-Không gom file private key về một thư mục trung tâm. Inventory chỉ cần public metadata và tham chiếu có kiểm soát đến nơi bảo quản. Nếu tìm thấy private key ngoài vị trí được phê duyệt, ghi nhận vị trí và chuyển theo quy trình xử lý phù hợp; không đưa giá trị khóa vào ticket, terminal dùng chung hay báo cáo.
+Do not gather private key files into a central directory. The inventory only needs public metadata and controlled references to custody locations. If a private key is found outside an approved location, record its location and route it to the appropriate remediation workflow; never put key values into tickets, shared terminals, or reports.
 
-Một collector tốt cần trả về cả dữ liệu và trạng thái:
+A good collector should return both data and status:
 
 ~~~text
 asset=app-prod-01
@@ -301,257 +301,257 @@ account=deploy
 source=authorized_keys
 collection_state=success
 observed_entries=2
-observed_at=<thời-gian-UTC>
+observed_at=<UTC-timestamp>
 
 asset=legacy-db-01
 account=root
 source=authorized_keys
 collection_state=permission_denied
 observed_entries=unknown
-observed_at=<thời-gian-UTC>
+observed_at=<UTC-timestamp>
 ~~~
 
-`unknown` khác `0`. Nếu hệ thống chưa quan sát được, không được tính như đã xác nhận không có khóa.
+`unknown` is different from `0`. If the system could not be observed, it must not be counted as verified to have no keys.
 
-## 8. Các điểm cần kiểm kê ngoài authorized_keys
+## 8. Points to inventory beyond authorized_keys
 
-### 8.1. AuthorizedKeysCommand và nguồn tập trung
+### 8.1. AuthorizedKeysCommand and centralized sources
 
-Một chương trình tra cứu có thể lấy public key từ hệ thống IAM hoặc kho quản trị. Inventory cần xác định nguồn dữ liệu, cách ánh xạ user, cơ chế cache, người có quyền sửa nguồn và thời gian để thay đổi có hiệu lực.
+A lookup program can fetch public keys from an IAM system or management store. The inventory must identify the data source, user mapping logic, caching mechanism, who has permission to modify the source, and how long changes take to take effect.
 
-Không tự thực thi chương trình tra cứu dưới tài khoản đặc quyền chỉ để xem kết quả. Sử dụng giao diện được phê duyệt hoặc phương thức thu thập đã được chủ hệ thống xác nhận.
+Do not execute lookup programs under privileged accounts solely to inspect output. Use an approved interface or a collection method confirmed by the system owner.
 
-Đặc biệt cần kiểm tra tình huống nguồn tập trung đã thu hồi nhưng một file local vẫn chấp nhận public key. Thu hồi ở một nguồn không đồng nghĩa tất cả nguồn khác đã từ chối.
+Specifically check for cases where a centralized source revoked access but a local file still accepts the public key. Revocation in one source does not mean all other sources reject the key.
 
-### 8.2. User CA và principals
+### 8.2. User CAs and principals
 
-Khi dùng certificate, tạo bản ghi chính sách trust chứa:
+When using certificates, create a trust policy record containing:
 
-- Public CA được tin cậy và fingerprint tương ứng.
-- Tập máy hoặc tài khoản tin CA đó.
-- Nguồn principals được cho phép và logic ánh xạ.
-- Quy trình phê duyệt cấp certificate, thời hạn và ràng buộc.
-- Khả năng truy xuất lịch sử phát hành.
-- Cơ chế thu hồi, ví dụ nguồn `RevokedKeys` hoặc KRL nếu hệ thống sử dụng.
-- Tình trạng phân phối dữ liệu thu hồi tới các đích.
+- Trusted CA public key and its fingerprint.
+- Set of hosts or accounts trusting that CA.
+- Source of permitted principals and mapping logic.
+- Certificate issuance approval workflow, validity periods, and constraints.
+- Traceability of issuance history.
+- Revocation mechanisms, such as `RevokedKeys` or KRL if used by the system.
+- Distribution status of revocation data to targets.
 
-CA public key được tin cậy không đủ để kết luận bất kỳ certificate nào do CA ký đều đăng nhập được: loại certificate, principals, thời hạn, tùy chọn, chính sách tài khoản và các điều kiện khác vẫn ảnh hưởng quyết định.
+A trusted CA public key is not enough to conclude that any certificate signed by that CA can log in: certificate type, principals, validity period, options, account policies, and other conditions still affect the decision.
 
-### 8.3. Bastion, proxy và agent forwarding
+### 8.3. Bastion, proxy, and agent forwarding
 
-Ghi nhận cả hai chặng nếu phiên đi qua bastion: người dùng tới bastion và bastion hoặc client tới máy đích. Một fingerprint xuất hiện trong log bastion chưa chắc là fingerprint mà máy đích nhìn thấy.
+Record both hops if a session traverses a bastion: user to bastion, and bastion or client to target host. A fingerprint appearing in bastion logs is not necessarily the fingerprint seen by the target host.
 
-`ProxyJump` không mặc nhiên có nghĩa private key phải được lưu trên bastion. Ngược lại, agent forwarding không nhất thiết copy private key lên máy trung gian, nhưng có thể cho phía có quyền truy cập agent socket sử dụng khả năng ký trong thời gian liên quan.
+`ProxyJump` does not inherently mean the private key must be stored on the bastion. Conversely, agent forwarding does not necessarily copy the private key onto the intermediate host, but it can allow a party with access to the agent socket to use signing capabilities during the relevant period.
 
-Inventory cần thể hiện việc forwarding có được phép, tại đâu và với điều kiện nào. Không dùng cách diễn đạt “không copy private key nên không có rủi ro”.
+The inventory must show whether forwarding is allowed, where, and under what conditions. Do not use wording like “the private key is not copied so there is no risk”.
 
-### 8.4. Nền tảng CI/CD và workload
+### 8.4. CI/CD platforms and workloads
 
-Một SSH key trong CI có thể chỉ kéo mã nguồn, triển khai ứng dụng hoặc chạy lệnh bảo trì có đặc quyền. Phải kiểm kê theo quyền thực tế trên đích, không theo tên secret hay tên pipeline.
+An SSH key in CI might only pull source code, deploy applications, or run privileged maintenance commands. It must be inventoried by actual privileges on the target, not by secret name or pipeline name.
 
-Đối với khóa dùng chung cho nhiều job, ghi nhận tất cả workload liên quan và mức khó khăn khi thu hồi. Một owner là “DevOps” quá chung chung sẽ làm chậm xử lý sự cố; cần nhóm chịu trách nhiệm và định danh workload cụ thể.
+For keys shared across multiple jobs, record all related workloads and the difficulty of revocation. An owner listed simply as “DevOps” is too vague and slows incident response; an accountable team and specific workload identifier are required.
 
-## 9. Đối soát danh tính, quyền và bằng chứng sử dụng
+## 9. Reconciling identity, privileges, and usage evidence
 
-### 9.1. Xác minh owner bằng nhiều nguồn
+### 9.1. Verify owners across multiple sources
 
-Có thể bắt đầu từ hệ thống cấp khóa, nguồn cấu hình và hệ thống IAM. Sau đó yêu cầu owner hoặc nhóm chịu trách nhiệm xác nhận nhu cầu và mục đích hiện tại.
+You can start from key issuance systems, configuration sources, and IAM systems. Then require the owner or accountable team to confirm current need and purpose.
 
-Không coi những điều sau là bằng chứng đủ:
+Do not treat the following as sufficient evidence:
 
-- Comment chứa email.
-- Tên file chứa tên nhân viên.
-- File nằm trong home directory của một người.
-- Người cuối cùng sửa template là owner của mọi khóa trong template.
+- A comment containing an email address.
+- A filename containing an employee name.
+- A file residing in someone's home directory.
+- Assuming the last person who edited a template owns every key in that template.
 
-Nếu chưa xác minh được, lưu `owner_verification=pending` và giữ phát hiện “chưa rõ chủ”. Đừng gán tạm một người rồi làm biến mất vấn đề.
+If unverified, store `owner_verification=pending` and keep an “unknown owner” finding open. Do not temporarily assign someone just to make the issue disappear.
 
-Khóa được dùng chung bởi nhiều người làm suy giảm khả năng quy trách nhiệm. Khi chưa thể thay thế ngay, phải mô tả việc dùng chung và cơ chế bù đắp; không ghi nhận như khóa cá nhân đã được quản lý tốt.
+Keys shared by multiple people weaken accountability. When immediate replacement is not possible, document the sharing and compensating controls; do not record them as well-managed individual keys.
 
-### 9.2. Xác định đặc quyền theo ngữ cảnh
+### 9.2. Determine privileges in context
 
-Tài khoản đích không phải root vẫn có thể quản trị toàn hệ thống qua `sudo`, quyền sửa unit service, quyền truy cập runtime container hoặc nhóm có đặc quyền cao. Ngược lại, một bản ghi bị cưỡng chế chạy lệnh có thể chỉ cho phép thao tác hẹp.
+A non-root target account can still administer the entire system via `sudo`, permissions to edit service units, container runtime access, or highly privileged groups. Conversely, an entry forced to run a specific command may only permit narrow operations.
 
-Inventory nên phân biệt:
+The inventory should distinguish:
 
-- Quyền xác thực được quan sát.
-- Quyền sau đăng nhập đã được xác minh.
-- Khả năng nâng quyền cần được kiểm tra thêm.
-- Kết luận dựa trên chính sách hay dựa trên bằng chứng kỹ thuật.
+- Observed authentication privileges.
+- Verified post-login privileges.
+- Privilege escalation potential requiring further inspection.
+- Whether conclusions are policy-based or backed by technical evidence.
 
-Không tự gắn “least privilege” chỉ vì tên tài khoản là `deploy` hoặc `readonly`.
+Do not automatically label an account “least privilege” simply because it is named `deploy` or `readonly`.
 
-### 9.3. Diễn giải last-used đúng giới hạn
+### 9.3. Interpret last-used accurately within limits
 
-Log có thể cung cấp tài khoản đích, thời gian, nguồn kết nối và fingerprint tùy cấu hình. Cần đối soát log ở đúng chặng, múi giờ, thời gian lưu và mức chi tiết đang bật.
+Depending on configuration, logs can provide the target account, timestamp, connection source, and fingerprint. Logs must be reconciled across the right hop, time zone, retention period, and enabled verbosity level.
 
-Mỗi giá trị `last_observed_use` phải có cửa sổ quan sát. Ví dụ:
+Every `last_observed_use` value must include an observation window. For example:
 
 ~~~text
-last_observed_use: không tìm thấy
-observation_window: 30 ngày
-coverage: log đầy đủ cho 27/30 ngày
-meaning: chưa có bằng chứng sử dụng trong phần dữ liệu hiện có
+last_observed_use: not found
+observation_window: 30 days
+coverage: complete logs for 27/30 days
+meaning: no usage evidence observed within currently available data
 ~~~
 
-Không biến thông tin này thành “khóa chưa từng dùng”. Một job khôi phục chạy theo quý có thể hợp lệ dù không xuất hiện trong log tháng gần nhất. Quyết định thu hồi cần kết hợp owner, mục đích, mức rủi ro và quy trình thay đổi.
+Do not turn this into “key has never been used”. A quarterly recovery job can be legitimate even if absent from last month's logs. Revocation decisions must combine owner, purpose, risk level, and change workflow.
 
-## 10. Quy trình kiểm kê và xử lý phát hiện
+## 10. Inventory workflow and finding remediation
 
-### Bước 1 — Chốt phạm vi và quyền thu thập
+### Step 1 — Finalize scope and collection permissions
 
-Xác định tài sản, môi trường, loại tài khoản, nguồn cấp quyền, dữ liệu được phép lấy và người xử lý lỗi truy cập. Đặt chuẩn thời gian và định danh tài sản trước khi hợp nhất dữ liệu.
+Define assets, environments, account types, authorization sources, allowed data fields, and contacts for handling access errors. Standardize timestamps and asset identifiers before merging data.
 
-### Bước 2 — Thu thập khai báo và quan sát thực tế
+### Step 2 — Collect declarations and actual observations
 
-Thu thập từ PAM, cấu hình tập trung và máy đích. Ghi nhận phiên bản hoặc revision của nguồn quản lý nếu có, thời gian quan sát và trạng thái thành công hoặc lỗi.
+Collect from PAM, centralized configuration, and target hosts. Record the version or revision of management sources if available, observation timestamps, and success or error states.
 
-Không sửa cấu hình trong bước thu thập để làm dữ liệu “đẹp” hơn.
+Do not alter configurations during the collection step just to make the data look “cleaner”.
 
-### Bước 3 — Chuẩn hóa và khử trùng lặp
+### Step 3 — Normalize and deduplicate
 
-Dùng fingerprint thống nhất để nhận ra cùng public key; vẫn giữ riêng từng lần xuất hiện và grant. Chuẩn hóa tài khoản, tài sản và thời gian. Đưa các dòng không parse được vào hàng đợi kiểm tra, không âm thầm bỏ qua.
+Use a consistent fingerprint to recognize the same public key; keep individual occurrences and grants separate. Normalize accounts, assets, and timestamps. Route unparseable lines to an inspection queue rather than silently ignoring them.
 
-### Bước 4 — Đối soát owner và nhu cầu
+### Step 4 — Reconcile owners and need
 
-So sánh với IAM, danh mục workload và phê duyệt. Mỗi grant cần mục đích hiện tại, người chịu trách nhiệm và mốc rà soát. Đánh dấu quyền không có phê duyệt hoặc chủ thể đã hết hiệu lực.
+Compare against IAM, workload catalogs, and approvals. Each grant requires a current purpose, an accountable party, and a review milestone. Flag unapproved access or inactive/terminated subjects.
 
-### Bước 5 — Phân tích rủi ro theo grant
+### Step 5 — Perform risk analysis per grant
 
-Ưu tiên theo đặc quyền, độ nhạy cảm tài sản, phạm vi dùng lại, khả năng đi ngoài PAM và mức thiếu bằng chứng. Cùng một khóa có thể có grant rủi ro cao và grant hợp lệ ở nơi khác.
+Prioritize by privilege level, asset sensitivity, scope of reuse, potential to bypass PAM, and degree of missing evidence. The same key may have a high-risk grant in one place and a legitimate grant elsewhere.
 
-### Bước 6 — Giao xử lý theo quy trình thay đổi
+### Step 6 — Assign remediation via change management
 
-Tạo việc thu hồi, chuyển owner, tách khóa workload, đưa vào quản lý tập trung hoặc chuyển sang certificate/JIT. Thông tin cần có gồm phạm vi, phụ thuộc, người thực hiện, thời gian, tiêu chí thành công và phương án khôi phục được phê duyệt.
+Create tasks for revocation, owner transfer, workload key separation, centralized management onboarding, or migration to certificates/JIT. Required details include scope, dependencies, assignee, timeline, success criteria, and an approved rollback plan.
 
-### Bước 7 — Xác nhận sau thay đổi
+### Step 7 — Verify after changes
 
-Thu thập lại từ đúng nguồn cấp quyền, đối chiếu các bản ghi bị loại bỏ và kiểm tra tác vụ nghiệp vụ theo kế hoạch. Không chỉ dựa vào trạng thái “đã đóng ticket”.
+Re-collect from the exact authorization sources, verify removed entries, and test scheduled business tasks. Do not rely solely on a “ticket closed” status.
 
-Đối với public key tĩnh, việc xóa grant ngăn xác thực mới tại nguồn đó khi thay đổi có hiệu lực; không tự chấm dứt phiên đã mở. Nếu xử lý sự cố, việc kiểm tra và kết thúc phiên cần nhiệm vụ riêng.
+For static public keys, removing a grant prevents new authentication through that source once the change takes effect; it does not automatically terminate already-open sessions. During incident response, checking and terminating active sessions requires a separate task.
 
-### Bước 8 — Duy trì inventory
+### Step 8 — Maintain the inventory
 
-Kết hợp khám phá định kỳ với sự kiện cấp quyền, đổi owner, nhân sự nghỉ việc, thay đổi pipeline, thêm máy và thu hồi. Xác định tần suất theo rủi ro và tốc độ thay đổi của môi trường.
+Combine periodic discovery with lifecycle events such as provisioning, owner changes, offboarding, pipeline updates, host additions, and revocations. Set frequency based on risk and environment rate of change.
 
-Snapshot được xác nhận hôm qua không bảo đảm không có grant mới được thêm hôm nay. Inventory cần có tuổi dữ liệu và khả năng phát hiện drift.
+A snapshot verified yesterday does not guarantee no new grant was added today. The inventory needs data freshness tracking and drift detection capability.
 
-## 11. Phân loại các phát hiện điển hình
+## 11. Classifying typical findings
 
-| Phát hiện | Ý nghĩa cần kiểm tra | Hướng xử lý |
+| Finding | What to verify | Remediation direction |
 |---|---|---|
-| Không rõ owner | Không xác định được người chịu trách nhiệm và nhu cầu hiện tại | Đối soát nguồn cấp, đặt hạn xác minh và xử lý theo mức rủi ro |
-| Owner đã nghỉ việc | Có thể còn quyền của chủ thể đã hết hiệu lực | Ưu tiên xác minh và thu hồi đầy đủ grant liên quan |
-| Một khóa dùng ở nhiều môi trường | Phạm vi ảnh hưởng khi lộ khóa có thể lớn | Tách danh tính hoặc khóa theo phạm vi phù hợp |
-| Khóa người dùng được dùng bởi service | Vòng đời workload phụ thuộc tài khoản cá nhân | Chuyển sang danh tính workload có owner và quy trình riêng |
-| Grant vào root | Có đặc quyền trực tiếp, khó áp dụng phân tách tác vụ | Rà soát nhu cầu, mô hình tài khoản cá nhân và nâng quyền có kiểm soát |
-| Grant không có trong PAM | Có thể có đường truy cập chưa được quản lý | Đối soát nguồn, tuyến truy cập và chính sách phê duyệt |
-| Không thấy dùng gần đây | Có thể thừa quyền hoặc là tác vụ ít chạy | Xác nhận nghiệp vụ và giới hạn log trước khi quyết định |
-| Đã xóa khai báo nhưng đích còn khóa | Có drift hoặc lỗi triển khai | Xác định nguồn thực sự quản lý và sửa quy trình đồng bộ |
-| Nguồn thu thập bị từ chối quyền | Chưa biết quyền thực tế ở đích | Giao bổ sung quyền đọc hoặc phương thức quan sát hợp lệ |
-| Dòng không parse được | Dữ liệu chưa được diễn giải đầy đủ | Kiểm tra định dạng và collector, giữ lại bằng chứng |
+| Unknown owner | Accountable party and current need cannot be identified | Reconcile provisioning sources, set a verification deadline, and act according to risk level |
+| Departed owner | Access belonging to an expired subject may still remain | Prioritize verification and complete revocation of related grants |
+| Single key used across environments | Blast radius upon key compromise can be large | Separate identities or keys according to appropriate boundaries |
+| User key used by a service | Workload lifecycle depends on a personal account | Migrate to a workload identity with dedicated owner and process |
+| Grant to root | Direct high privilege, hard to enforce separation of duties | Review necessity, individual account model, and controlled privilege escalation |
+| Grant absent from PAM | An unmanaged access path may exist | Reconcile sources, access routes, and approval policies |
+| No recent usage observed | May be excess privilege or an infrequently executed task | Confirm business need and log limitations before deciding |
+| Declaration removed but key remains on target | Drift or deployment failure exists | Identify the authoritative source and fix synchronization workflow |
+| Collection source permission denied | Actual privileges on target are unknown | Grant additional read permissions or valid observation method |
+| Unparseable line | Data is not fully interpreted | Inspect format and collector; preserve raw evidence |
 
-Loại khóa và kích thước khóa là dữ liệu cần có để đối chiếu chính sách mật mã. Không đồng nhất tên public key `ssh-rsa` với mọi tình huống dùng chữ ký RSA/SHA-1: thuật toán khóa và thuật toán chữ ký được sử dụng là hai khía cạnh cần phân biệt. Kết luận tuân thủ phải dựa trên chính sách và cấu hình thực tế, không chỉ tên trong file.
+Key type and key size are necessary data points for checking cryptographic policy compliance. Do not equate the `ssh-rsa` public key type name with every situation using RSA/SHA-1 signatures: the key algorithm and the negotiated signature algorithm are two distinct aspects. Compliance conclusions must rely on actual policy and configuration, not only the type string in the file.
 
-## 12. Tình huống thực hành: một khóa xuất hiện ở ba đích
+## 12. Practical scenario: one key appearing on three targets
 
-Một đợt thu thập trong phạm vi production cho kết quả sau. Các nhãn `FP-A` và `FP-B` là ký hiệu minh họa thay cho fingerprint đầy đủ.
+A collection run within the production scope produces the following results. The labels `FP-A` and `FP-B` are illustrative stand-ins for full fingerprints.
 
-| Fingerprint | Đích / tài khoản | Bằng chứng owner | Ghi chú |
+| Fingerprint | Target / account | Owner evidence | Notes |
 |---|---|---|---|
-| FP-A | bastion-01 / an.nguyen | IAM xác nhận đang làm việc | Phê duyệt vận hành còn hiệu lực |
-| FP-A | db-prod-01 / root | Comment ghi tên An | Không thấy grant tương ứng trong PAM |
-| FP-A | app-prod-01 / deploy | Chưa xác minh | Pipeline được cho là đang dùng khóa này |
-| FP-B | app-prod-02 / deploy | Workload release-prod được xác nhận | Không có log dùng trong 30 ngày |
+| FP-A | bastion-01 / an.nguyen | IAM confirms active employee | Valid operational approval |
+| FP-A | db-prod-01 / root | Comment lists An's name | No matching grant found in PAM |
+| FP-A | app-prod-01 / deploy | Unverified | Pipeline is believed to use this key |
+| FP-B | app-prod-02 / deploy | Confirmed workload release-prod | No usage logs in 30 days |
 
-### 12.1. Đếm đúng đối tượng
+### 12.1. Count objects accurately
 
-Có hai public key được nhận diện và bốn grant được quan sát. FP-A cần một bản ghi khóa với ba quan hệ cấp quyền, không phải ba khóa độc lập.
+There are two identified public keys and four observed grants. FP-A needs one key record with three grant relationships, not three independent keys.
 
-Trạng thái owner của FP-A chưa hoàn toàn rõ: việc An sở hữu một bản public key không chứng minh pipeline không có bản private key tương ứng. Cần xác minh custody và khả năng dùng chung.
+FP-A's ownership status is not completely clear: An owning a copy of the public key does not prove the pipeline does not hold the corresponding private key. Custody and potential sharing must be verified.
 
-### 12.2. Xử lý ưu tiên
+### 12.2. Prioritized remediation
 
-Grant `db-prod-01 / root` cần được ưu tiên vì đặc quyền trực tiếp và chưa đối soát được với PAM. Tuy nhiên, chưa đủ bằng chứng để kết luận có xâm nhập. Nhóm vận hành phải xác nhận nguồn cấp quyền, nhu cầu, lịch sử sử dụng và chính sách trước khi thực hiện thay đổi phù hợp.
+The `db-prod-01 / root` grant must be prioritized due to direct root privilege and lack of reconciliation with PAM. However, there is not yet enough evidence to conclude compromise. Operations must verify the authorization source, need, usage history, and policy before making appropriate changes.
 
-Grant `app-prod-01 / deploy` cho thấy nguy cơ dùng khóa cá nhân cho workload. Xác minh nơi giữ khóa và phụ thuộc pipeline, sau đó chuẩn bị danh tính workload riêng và kế hoạch chuyển đổi.
+The `app-prod-01 / deploy` grant indicates the risk of using a personal key for a workload. Verify where the key is stored and pipeline dependencies, then prepare a dedicated workload identity and migration plan.
 
-FP-B không được tự động xóa chỉ vì không có log trong 30 ngày. Có thể đây là pipeline theo lịch dài hoặc log chưa đủ. Owner cần xác nhận nhu cầu và lịch chạy.
+FP-B must not be automatically deleted simply because there are no logs for 30 days. It could be a long-interval scheduled pipeline or incomplete logs. The owner must confirm the need and schedule.
 
-### 12.3. Khi FP-A được báo lộ
+### 12.3. When FP-A is reported compromised
 
-Dùng inventory truy xuất đủ ba grant cùng các nguồn cấu hình liên quan. Phối hợp thu hồi hoặc thay thế tại tất cả nguồn, cập nhật cấu hình quản lý tập trung, rà soát phiên đang mở và thu thập bằng chứng sau thay đổi.
+Use the inventory to retrieve all three grants along with related configuration sources. Coordinate revocation or replacement across all sources, update centralized management configuration, review active sessions, and collect post-change evidence.
 
-Nếu chỉ bỏ FP-A khỏi bastion nhưng giữ trên máy đích, quyền cấu hình vẫn tồn tại. Nếu chỉ sửa máy đích mà không sửa template, lần triển khai tiếp theo có thể thêm khóa trở lại.
+Removing FP-A only from the bastion while leaving it on target hosts means configured access still exists. Fixing only the target hosts without updating templates means the next deployment may re-add the key.
 
-## 13. Chỉ số và tiêu chí hoàn thành
+## 13. Metrics and completion criteria
 
-Một vòng kiểm kê hoàn thành khi phạm vi và phần thiếu quan sát được mô tả rõ, không phải khi báo cáo có nhiều dòng.
+An inventory cycle is complete when the scope and unobservable gaps are clearly documented, not when the report has many rows.
 
-Có thể theo dõi các chỉ số sau với mẫu số và cửa sổ thời gian cụ thể:
+The following metrics can be tracked with concrete denominators and time windows:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Độ phủ thu thập tài sản | Tài sản thu thập thành công / tài sản trong phạm vi |
-| Độ phủ nguồn cấp quyền | Nguồn đã quan sát / nguồn được xác định cần quan sát |
-| Tỷ lệ grant có owner được xác minh | Grant có owner và bằng chứng hợp lệ / grant đã quan sát |
-| Tỷ lệ grant có phê duyệt | Grant đối soát được quyết định cho phép / grant đã quan sát |
-| Grant ngoài chính sách | Số grant vi phạm đã xác nhận, phân theo mức rủi ro |
-| Tuổi snapshot | Khoảng thời gian từ lần quan sát gần nhất đến thời điểm báo cáo |
-| Thời gian xử lý phát hiện | Từ lúc xác nhận phát hiện đến lúc có bằng chứng khắc phục |
+| Asset collection coverage | Successfully collected assets / assets in scope |
+| Authorization source coverage | Observed sources / sources identified as needing observation |
+| Grant ratio with verified owner | Grants with valid owner and evidence / observed grants |
+| Grant ratio with approval | Grants reconciled to an authorization decision / observed grants |
+| Out-of-policy grants | Count of confirmed non-compliant grants, broken down by risk level |
+| Snapshot age | Elapsed time from the latest observation to reporting time |
+| Finding remediation time | From finding confirmation to verified remediation evidence |
 
-Tỷ lệ owner 100% trên 40% số máy không có nghĩa đã kiểm kê đầy đủ. Luôn đặt số lượng chưa thu thập, lỗi đọc và dòng chưa parse cạnh số liệu tổng hợp.
+A 100% owner attribution rate across 40% of hosts does not mean the inventory is complete. Always place uncollected counts, read errors, and unparseable lines alongside summary figures.
 
-Bộ bằng chứng tối thiểu nên đủ để trả lời: phạm vi là gì, ai thu thập, lúc nào, nguồn nào, định danh khóa ra sao, grant nào, owner được xác minh bằng gì, phát hiện nào đang mở và thay đổi nào đã được xác nhận.
+A minimum evidence package should answer: what was the scope, who collected it, when, from which sources, how keys were identified, which grants exist, how owners were verified, which findings remain open, and which changes were confirmed.
 
-Kho bằng chứng cần có quyền truy cập phù hợp, bảo vệ tính toàn vẹn và thời gian lưu theo chính sách. Báo cáo phổ thông có thể chỉ hiển thị ID và fingerprint; dữ liệu cấu hình chi tiết được đặt ở nguồn có kiểm soát.
+The evidence store requires appropriate access control, integrity protection, and retention according to policy. General reports may display only IDs and fingerprints; detailed configuration data should reside in controlled sources.
 
-## 14. Bài tập tự thực hành
+## 14. Self-practice exercises
 
-Dùng dữ liệu giả lập, không dùng private key thật hoặc thông tin production.
+Use simulated data; do not use real private keys or production information.
 
-1. Tạo một bảng khóa với hai fingerprint mẫu, một owner cá nhân và một owner workload.
-2. Tạo bốn grant, trong đó một grant vào root, một grant chưa rõ owner và một grant có forced command.
-3. Ghi riêng nguồn bằng chứng, thời gian quan sát và cửa sổ log.
-4. Thêm một tài sản không đọc được cấu hình. Bảo đảm báo cáo thể hiện “chưa biết”, không hiển thị “không có khóa”.
-5. Lập danh sách công việc xử lý, chỉ rõ owner, phạm vi thay đổi và bằng chứng cần có sau thay đổi.
-6. Mô phỏng một khóa bị lộ và truy xuất mọi grant cần xử lý.
-7. Kiểm tra rằng số khóa duy nhất khác với số grant và số dòng cấu hình.
+1. Create a key table with two sample fingerprints: one individual owner and one workload owner.
+2. Create four grants, including one grant to root, one grant with an unknown owner, and one grant with a forced command.
+3. Record the evidence source, observation timestamp, and log window separately.
+4. Add one asset whose configuration could not be read. Ensure the report shows “unknown”, not “no keys”.
+5. Build a remediation task list specifying owner, scope of change, and required post-change evidence.
+6. Simulate a compromised key and retrieve every grant requiring action.
+7. Verify that the number of unique keys differs from the number of grants and the number of configuration lines.
 
-Sản phẩm đạt yêu cầu khi người khác có thể dùng bảng của bạn để xác định phạm vi thu hồi mà không phải đoán owner từ comment hoặc đoán tài khoản từ tên file.
+Deliverables are satisfactory when someone else can use your table to determine revocation scope without guessing owners from comments or accounts from filenames.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Vì sao đếm file `.pub` không đủ để kiểm kê quyền SSH?**
+**Why is counting `.pub` files insufficient for inventorying SSH privileges?**
 
-Public key có thể được copy, quyền có thể đến từ nguồn tra cứu hoặc CA, và file phía client không cho biết đầy đủ đích chấp nhận khóa. Cần kiểm kê cả quan hệ cấp quyền tại nguồn có hiệu lực.
+Public keys can be copied, access can come from lookup sources or CAs, and client-side files do not fully show which targets accept the key. Grant relationships must be inventoried at effective authorization sources.
 
-**Một fingerprint xuất hiện trên mười máy có nghĩa có mười khóa không?**
+**Does one fingerprint appearing on ten hosts mean there are ten keys?**
 
-Không. Có thể là một public key với mười hoặc nhiều hơn mười grant, tùy tài khoản và nguồn cấp quyền trên từng máy.
+No. It can be one public key with ten or more grants, depending on accounts and authorization sources on each host.
 
-**Có thể xác nhận owner từ comment trong public key không?**
+**Can an owner be confirmed solely from a comment in a public key?**
 
-Không đủ. Comment là nhãn có thể sửa; cần đối soát nguồn cấp khóa, IAM hoặc xác nhận có trách nhiệm.
+Not sufficiently. A comment is an editable label; you must reconcile against key issuance sources, IAM, or accountable confirmation.
 
-**Nếu đã ghi ngày hết hạn trong inventory, grant có tự bị thu hồi không?**
+**If an expiration date is recorded in the inventory, is the grant automatically revoked?**
 
-Không. Phải có cơ chế thực thi và bằng chứng áp dụng, chẳng hạn thu hồi grant, cơ chế certificate hoặc tính năng được hỗ trợ và cấu hình đúng.
+No. An enforcement mechanism and verification evidence are required, such as grant removal, certificate mechanisms, or properly configured and supported features.
 
-**Không thấy fingerprint trong log có chứng minh khóa không còn dùng không?**
+**Does the absence of a fingerprint in logs prove the key is no longer used?**
 
-Không. Cần xem cửa sổ và độ phủ log, cấu hình ghi nhận, chặng kết nối và lịch hoạt động của workload.
+No. You must consider the log window and coverage, logging configuration, connection hops, and workload execution schedules.
 
-**Thu hồi khóa khỏi vault có đủ không?**
+**Is revoking a key from a vault enough?**
 
-Không đủ để kết luận đã hết quyền. Cần xử lý các điểm tin cậy và nguồn cấp quyền trên đích, nguồn triển khai có thể tái thêm khóa, cùng các phiên hoặc khả năng sử dụng còn liên quan.
+Not enough to conclude access has ended. You must address trust points and authorization sources on targets, deployment sources that could re-add the key, and any remaining active sessions or signing capabilities.
 
-**Một snapshot inventory tốt cần thể hiện điều gì ngoài các khóa đã tìm thấy?**
+**What should a good inventory snapshot show besides discovered keys?**
 
-Phạm vi, thời gian, nguồn bằng chứng, owner, grant, lỗi thu thập, phần chưa biết và công việc khắc phục còn mở.
+Scope, timestamp, evidence sources, owners, grants, collection errors, unknowns, and open remediation tasks.
 
-## 16. Kết quả cần đạt trong PAM
+## 16. Target outcomes in PAM
 
-SSH key inventory cung cấp bản đồ từ **chủ thể → khóa hoặc chính sách certificate → quan hệ cấp quyền → đặc quyền trên tài sản**. Giá trị của bản đồ nằm ở khả năng hành động: xác định đúng người chịu trách nhiệm, giảm quyền thừa, tìm đường truy cập ngoài kiểm soát và thu hồi đầy đủ khi cần.
+An SSH key inventory provides a map from **subject → key or certificate policy → grant relationship → privileges on asset**. The map's value lies in actionability: identifying accountable parties, reducing excess privileges, finding unmanaged access paths, and performing complete revocation when required.
 
-Hãy duy trì fingerprint thống nhất, owner đã xác minh, grant tách riêng, bằng chứng có thời gian và trạng thái quan sát rõ ràng. Đó là dữ liệu đầu vào để triển khai vault, luân chuyển credential, JIT/JEA, giám sát phiên và kiểm toán một cách có căn cứ.
+Maintain consistent fingerprints, verified owners, separate grants, timestamped evidence, and clear observation states. This serves as the input data for implementing vaults, credential rotation, JIT/JEA, session monitoring, and evidence-backed auditing.

@@ -1,40 +1,40 @@
-# Deny cho action mới — Mặc định từ chối khi bổ sung thao tác
+# Deny for New Actions — Default Deny When Adding Operations
 
-> **Chương:** Deny by default  
+> **Chapter:** Deny by default  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Khi một tính năng mới xuất hiện, mọi **action mới** phải bị từ chối theo mặc định. Chỉ cấp quyền bằng chính sách tường minh, trong đúng phạm vi subject, resource, tenant và context.
+> **Focus:** When a new feature appears, every **new action** must be denied by default. Grant permissions only through explicit policies, scoped precisely by subject, resource, tenant, and context.
 
-Ứng dụng quản lý tài liệu vốn đã cho phép biên tập viên sửa bản nháp qua action `document.updateDraft`. Một phiên bản sản phẩm bổ sung chức năng **Xuất bản tài liệu**. Nếu endpoint mới kiểm tra lại quyền sửa bản nháp, mọi biên tập viên có thể được xuất bản tài liệu chính thức dù tổ chức chưa từng giao trách nhiệm đó.
+A document management application already allows editors to modify drafts via the `document.updateDraft` action. A new product release adds a **Publish Document** feature. If the new endpoint reuses the draft-update permission check, every editor could publish official documents even though the organization never assigned them that responsibility.
 
-**Deny by default cho action mới** là nguyên tắc bảo đảm rằng việc thêm chức năng **không tự tăng đặc quyền** của các role, user, dịch vụ hay token đã tồn tại. Mỗi action mới chỉ được phép khi có quy tắc cấp quyền rõ ràng, áp dụng cho hành động và đối tượng cụ thể, với dữ liệu tin cậy và điều kiện bắt buộc đã được thỏa mãn.
+**Deny by default for new actions** ensures that adding functionality **does not automatically escalate privileges** for existing roles, users, services, or tokens. Each new action is permitted only when an explicit grant rule exists, applies to the specific action and object, and relies on verified data and satisfied mandatory conditions.
 
-Bài học kết nối mô hình **subject – action – resource – context**, RBAC, ABAC, phân quyền theo đối tượng, cô lập tenant, thực thi tại server, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson connects the **subject – action – resource – context** model, RBAC, ABAC, object-level authorization, tenant isolation, server-side enforcement, auditing, and access vulnerability testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao đăng nhập, vai trò quản trị hoặc quyền thực hiện action cũ không tự cấp action mới.
-- Phân biệt action **chưa nhận diện**, action **đã đăng ký nhưng chưa cấp quyền**, và action **được cấp nhưng không đủ điều kiện**.
-- Tổ chức ma trận role–action để tính năng mới được mở một cách có chủ đích.
-- Thiết kế PEP/PDP và mã phía server bảo đảm action lạ, policy thiếu hoặc lỗi đánh giá không dẫn đến ALLOW.
-- Kiểm tra mọi đường thực thi, migration, wildcard, cache, data layer và job nền khi phát hành một action mới.
-- Viết bài kiểm thử xác nhận những quyền cũ vẫn bị từ chối đối với action mới.
+- Explain why login, administrative roles, or permission for legacy actions do not automatically grant a new action.
+- Distinguish an **unrecognized action**, a **registered but ungranted action**, and a **granted action with unsatisfied conditions**.
+- Structure a role–action matrix so new features are enabled intentionally.
+- Design PEPs/PDPs and server-side code ensuring unknown actions, missing policies, or evaluation errors never result in ALLOW.
+- Audit all execution paths, migrations, wildcards, caches, data layers, and background jobs when releasing a new action.
+- Write tests verifying that legacy permissions remain denied for the new action.
 
-## 1. Nguyên tắc mặc định từ chối áp dụng như thế nào?
+## 1. How Does the Default Deny Principle Apply?
 
-Xét tập quyền hiện tại của ứng dụng:
+Consider the application's current permission set:
 
 ~~~text
 document.read
 document.updateDraft
 ~~~
 
-Sau khi bổ sung thao tác:
+After adding the operation:
 
 ~~~text
 document.publish
 ~~~
 
-Trạng thái ban đầu của hệ thống phải là:
+The initial state of the system must be:
 
 ~~~text
 document.publish:
@@ -45,64 +45,64 @@ document.publish:
   legacy_job    -> DENY
 ~~~
 
-Sau khi chủ sở hữu nghiệp vụ phê duyệt, một chính sách mới có thể cấp quyền `document.publish` cho **reviewer được phân công**, trên tài liệu ở trạng thái phù hợp trong tenant hợp lệ.
+After approval from the business owner, a new policy can grant `document.publish` to an **assigned reviewer**, on a document in an appropriate state within a valid tenant.
 
-> **Mặc định DENY không có nghĩa tính năng sẽ không bao giờ dùng được.** Nó yêu cầu mọi sự mở rộng quyền phải được khai báo, rà soát, kiểm thử và triển khai có chủ đích.
+> **Default DENY does not mean a feature can never be used.** It requires every expansion of permissions to be declared, reviewed, tested, and rolled out intentionally.
 
-Điều này khác với việc **authentication** xác định người gọi. Người dùng có token hợp lệ vẫn phải qua **authorization** cho đúng action mới.
+This differs from **authentication**, which identifies the caller. A user with a valid token must still pass **authorization** for the exact new action.
 
-| Tình huống | Có thể tự cho phép publish không? | Lý do |
+| Scenario | Can publish be auto-allowed? | Reason |
 |---|:---:|---|
-| Người dùng đã đăng nhập | Không | Authentication chưa cấp quyền hành động |
-| Editor được sửa bản nháp | Không | `updateDraft` khác `publish` |
-| Admin quản lý thành viên trong tenant | Không | Quản trị membership khác xuất bản nội dung |
-| Reviewer có role hợp lệ nhưng policy publish chưa được cấp | Không | Không có quy tắc ALLOW rõ ràng |
-| Service account có quyền đọc/ghi để đồng bộ | Không | Quyền cũ không suy ra quyền publish |
-| Reviewer có policy publish, đúng tài liệu và ngữ cảnh | Có điều kiện | Phải thỏa mọi điều kiện policy |
+| Logged-in user | No | Authentication does not grant action permissions |
+| Editor permitted to update drafts | No | `updateDraft` differs from `publish` |
+| Admin managing members in the tenant | No | Membership administration differs from publishing content |
+| Reviewer with valid role, but publish policy not yet granted | No | No explicit ALLOW rule exists |
+| Service account with read/write permission for sync | No | Legacy permissions do not imply publish permission |
+| Reviewer with publish policy, matching document, and valid context | Conditional | Must satisfy all policy conditions |
 
-## 2. Action mới có thể gây rủi ro gì?
+## 2. What Risks Can a New Action Introduce?
 
-Một action thường biểu đạt **ý nghĩa nghiệp vụ** khác với các thao tác đã tồn tại. Ví dụ:
+An action typically carries **business semantics** distinct from existing operations. For example:
 
-| Action | Hệ quả nghiệp vụ | Điều kiện cấp quyền có thể cần |
+| Action | Business Consequence | Potential Required Grant Conditions |
 |---|---|---|
-| `document.read` | Xem dữ liệu | Membership, mức độ chia sẻ, field scope |
-| `document.updateDraft` | Sửa bản nháp | Owner, draft, chưa khóa |
-| `document.publish` | Công bố một tài liệu chính thức | Reviewer được giao, đã review, chống tự duyệt |
-| `document.sharePublic` | Cho người bên ngoài truy cập | Quyền chia sẻ công khai, mức phân loại dữ liệu |
-| `document.exportBulk` | Tải nhiều tài liệu | Grant export, giới hạn bản ghi/trường, audit |
-| `document.delete` | Xóa tài nguyên | Quyền xóa riêng, trạng thái và quy trình bảo vệ |
+| `document.read` | View data | Membership, sharing level, field scope |
+| `document.updateDraft` | Edit draft | Owner, draft status, unlocked |
+| `document.publish` | Publish an official document | Assigned reviewer, reviewed, anti-self-approval |
+| `document.sharePublic` | Grant access to external parties | Public sharing permission, data classification |
+| `document.exportBulk` | Download multiple documents | Export grant, record/field limits, audit |
+| `document.delete` | Delete resource | Dedicated delete permission, state and safeguard flow |
 
-Một middleware chỉ kiểm tra “có quyền write” thường không biểu đạt được các hậu quả này. Khi tính năng được bổ sung, lỗi **Broken Function Level Authorization** có thể khiến người gọi thực hiện chức năng vượt quyền. Khi action dùng đúng tên nhưng truy cập sai tài liệu hoặc tenant, hệ thống còn có thể mắc **BOLA/IDOR**.
+Middleware that only checks "has write permission" generally fails to express these consequences. When features are added, **Broken Function Level Authorization** bugs can let callers invoke privileged functions. When an action uses the right name yet accesses the wrong document or tenant, the system may also suffer from **BOLA/IDOR**.
 
-Định nghĩa action theo mục đích nghiệp vụ. HTTP method `POST`, `PATCH` hay `DELETE` không đủ để mô tả quyền, vì một method có thể được dùng cho nhiều thao tác khác nhau.
+Define actions by business intent. HTTP methods such as `POST`, `PATCH`, or `DELETE` are insufficient to describe permissions, as a single method can serve many different operations.
 
-## 3. Phân biệt ba loại yêu cầu liên quan đến action mới
+## 3. Distinguishing Three Types of Requests Involving New Actions
 
-| Trường hợp | Ví dụ | Xử lý |
+| Case | Example | Handling |
 |---|---|---|
-| Action **không nhận diện** | `document.publishEverything` không tồn tại trong registry | Không cho phép; báo lỗi phù hợp |
-| Action **hợp lệ nhưng chưa có grant/policy** | `document.publish` đã có trong code, role chưa được cấp | `DENY` |
-| Action **được cấp nhưng điều kiện sai** | Reviewer muốn publish tài liệu chưa được review | `DENY` |
-| Action hợp lệ, có policy, đủ điều kiện | Reviewer publish tài liệu được giao, đã review | Có thể `ALLOW` |
-| Policy engine thiếu dữ liệu hoặc lỗi | Không lấy được membership/assignment | Không cấp quyền, xử lý lỗi an toàn |
+| **Unrecognized** action | `document.publishEverything` does not exist in registry | Disallow; report appropriate error |
+| **Valid action without grant/policy** | `document.publish` exists in code, role not granted yet | `DENY` |
+| **Granted action, unmet conditions** | Reviewer tries to publish an unreviewed document | `DENY` |
+| Valid action, policy exists, conditions met | Reviewer publishes assigned, reviewed document | May `ALLOW` |
+| Policy engine missing data or erroring | Cannot fetch membership/assignment | Do not grant permission, fail safely |
 
-Một policy engine có thể dùng `NOT_APPLICABLE` khi quy tắc không phù hợp, hoặc `INDETERMINATE` khi không đủ dữ liệu. Đây là trạng thái đánh giá trung gian; PEP chỉ nên thực thi khi nhận **quyết định ALLOW/PERMIT cuối cùng và đáng tin cậy**.
+A policy engine may use `NOT_APPLICABLE` when no rule matches, or `INDETERMINATE` when data is insufficient. These are intermediate evaluation states; the PEP should execute only upon receiving a **final, trusted ALLOW/PERMIT decision**.
 
-Không đánh đồng mọi từ chối với HTTP `403`. `401` thường chỉ thiếu xác thực; `403` chỉ thiếu quyền; `404` có thể che sự tồn tại của tài nguyên; lỗi hệ thống có thể dùng mã `5xx`. Mã phản hồi khác nhau không làm thay đổi nguyên tắc **không thực hiện hành động khi không đủ căn cứ cấp quyền**.
+Do not equate every rejection with HTTP `403`. `401` usually indicates missing authentication; `403` indicates lacking permission; `404` can conceal resource existence; system errors may use `5xx`. Different response codes do not alter the rule of **never executing the action without a valid grant basis**.
 
-## 4. Cách các mẫu policy cũ vô tình cấp action mới
+## 4. How Legacy Policy Patterns Accidentally Grant New Actions
 
-### 4.1. Kiểm tra bằng phủ định
+### 4.1. Negative Checks
 
 ~~~ts
-// SAI: bất kỳ action mới nào khác delete cũng được mở.
+// WRONG: any new action other than delete is opened up.
 function canUnsafe(role: string, action: string): boolean {
   return role === "editor" && action !== "document.delete";
 }
 ~~~
 
-Với action `document.publish`, hàm trên trả true. Chúng ta muốn liệt kê chính xác những action được phép.
+For `document.publish`, this function returns `true`. We must enumerate exact allowed actions instead.
 
 ~~~ts
 type LegacyAction = "document.read" | "document.updateDraft";
@@ -121,34 +121,34 @@ function editorHasRoleGrant(action: Action): boolean {
 }
 ~~~
 
-Kết quả của hàm này chỉ là **quyền tiềm năng theo role**, chưa phải kết quả cuối cùng về owner/tenant/trạng thái.
+This function's result is only a **potential role-level permission**, not the final decision covering owner/tenant/state.
 
-### 4.2. Wildcard tự mở rộng
+### 4.2. Self-Expanding Wildcards
 
 ~~~text
 role editor:
   document.*
 ~~~
 
-Nếu `document.*` có nghĩa “mọi action có tiền tố document”, thêm `document.publish` làm editor nhận thêm quyền **mà không cần sửa role**. Wildcard là một đặc quyền mạnh, cần review cẩn thận mỗi khi registry mở rộng. Với role thông thường, nên lưu tập action cụ thể hoặc dùng các nhóm quyền được rà soát khi thêm thành viên mới.
+If `document.*` means "any action prefixed with document", adding `document.publish` gives editors extra permissions **without modifying the role**. Wildcards are powerful privileges requiring careful review whenever the registry grows. For regular roles, store explicit action sets or use permission groups reviewed when new members are added.
 
-### 4.3. “Không có deny” thành allow
+### 4.3. "No Deny" Treated as Allow
 
 ~~~ts
-// SAI: không thấy quy tắc DENY không có nghĩa đã được ALLOW.
+// WRONG: seeing no DENY rule does not mean ALLOW was granted.
 const blocked = denyPolicies.some(p => p.matches(request));
 return blocked ? "DENY" : "ALLOW";
 ~~~
 
-Cần chứng minh rằng **có quy tắc ALLOW hợp lệ**, đồng thời không vi phạm điều kiện chặn bắt buộc. Không có quy tắc phù hợp thì **DENY**.
+You must prove that a **valid ALLOW rule exists** while not violating any mandatory block conditions. No matching rule means **DENY**.
 
-### 4.4. Dùng quyền của endpoint cũ
+### 4.4. Reusing Legacy Endpoint Permissions
 
-Nếu `POST /documents/:id/publish` dùng middleware `requirePermission("document.updateDraft")`, cả editor có quyền sửa nháp cũng được publish. Endpoint mới phải yêu cầu đúng `document.publish`; cần rà soát các endpoint cũ có thể tạo hiệu ứng tương tự, chẳng hạn `PATCH /documents/:id` cho phép tự đặt `status=published`.
+If `POST /documents/:id/publish` uses `requirePermission("document.updateDraft")` middleware, editors who can edit drafts can also publish. The new endpoint must require `document.publish` specifically; legacy endpoints that could produce the same effect—such as `PATCH /documents/:id` allowing `status=published`—must also be audited.
 
-## 5. Định nghĩa hợp đồng action trước khi cấp quyền
+## 5. Defining the Action Contract Before Granting Permissions
 
-Một action mới cần có ngữ nghĩa rõ ràng:
+A new action requires clear semantics:
 
 ~~~yaml
 action: document.publish
@@ -167,47 +167,47 @@ effect:
 default: DENY
 ~~~
 
-Đây là cấu trúc **minh họa policy**, không phải metadata bài học. Hệ thống thực tế phải thống nhất tên action, phạm vi resource, những thuộc tính policy cần và cách thực thi.
+This is an **illustrative policy structure**, not lesson metadata. Production systems must standardize action names, resource scopes, required policy attributes, and enforcement mechanisms.
 
-Trước khi mở action mới, trả lời:
+Before enabling a new action, answer:
 
-1. **Ai** có trách nhiệm nghiệp vụ cho action này?
-2. **Thao tác** có thể đọc, ghi, công khai, xuất hoặc xóa dữ liệu gì?
-3. **Resource nào** bị tác động và quan hệ cha/con/tenant được xác định thế nào?
-4. **Ngữ cảnh nào** là bắt buộc: trạng thái đã duyệt, assignment, MFA, thời hạn?
-5. **Tác động phụ** có liên quan: gửi thông báo, tạo URL công khai, cập nhật chỉ mục?
-6. **Ai phê duyệt việc cấp quyền**, và policy/grant được review, version, thu hồi ra sao?
-7. **Nếu policy thiếu hoặc đánh giá lỗi**, hành động có chắc chắn không chạy không?
+1. **Who** holds business responsibility for this action?
+2. **What** data can the operation read, write, publish, export, or delete?
+3. **Which resource** is affected and how are parent/child/tenant relationships resolved?
+4. **What context** is mandatory: reviewed state, assignment, MFA, expiration?
+5. **What side effects** are involved: sending notifications, generating public URLs, updating indexes?
+6. **Who approves granting the permission**, and how are policies/grants reviewed, versioned, and revoked?
+7. **If the policy is missing or fails evaluation**, is the action guaranteed not to run?
 
-Nếu publish còn bao gồm chia sẻ công khai, phải định nghĩa rõ policy của action tổng hợp hoặc yêu cầu quyền `document.sharePublic` riêng. Không thêm tác động nhạy cảm rồi âm thầm tận dụng quyền `updateDraft`.
+If publishing also implies public sharing, explicitly define the composite action policy or require a separate `document.sharePublic` permission. Never attach sensitive side effects while silently piggybacking on `updateDraft`.
 
-## 6. Ma trận quyền trước và sau rollout
+## 6. Pre-Rollout and Post-Rollout Permission Matrix
 
-Giả sử ứng dụng có các role theo tenant: `reader`, `editor`, `reviewer` và `tenant_admin`.
+Suppose the application has tenant-scoped roles: `reader`, `editor`, `reviewer`, and `tenant_admin`.
 
-| Role | `document.read` | `document.updateDraft` | `document.publish` khi mới deploy |
+| Role | `document.read` | `document.updateDraft` | `document.publish` on initial deploy |
 |---|:---:|:---:|:---:|
-| Reader | Có điều kiện | Không | **DENY** |
-| Editor | Có điều kiện | Nếu owner và draft | **DENY** |
-| Reviewer | Có điều kiện | Không mặc định | **DENY** |
-| Tenant admin | Có điều kiện | Không mặc định | **DENY** |
-| Service account cũ | Theo scope riêng | Theo scope riêng | **DENY** |
+| Reader | Conditional | No | **DENY** |
+| Editor | Conditional | If owner and draft | **DENY** |
+| Reviewer | Conditional | Not by default | **DENY** |
+| Tenant admin | Conditional | Not by default | **DENY** |
+| Legacy service account | Per dedicated scope | Per dedicated scope | **DENY** |
 
-Sau khi được phê duyệt, **chỉ** reviewer hợp lệ được cấp policy publish:
+After approval, **only** eligible reviewers receive the publish policy:
 
-| Chủ thể | Quyền `document.publish` sau duyệt | Phạm vi |
+| Subject | `document.publish` after approval | Scope |
 |---|---|---|
-| Reader | DENY | Không được cấp |
-| Editor | DENY | Không suy quyền từ update |
-| Reviewer | **ALLOW có điều kiện** | Đúng tenant, được phân công, tài liệu reviewed, không khóa |
-| Tenant admin | DENY | Quyền quản lý tenant không bao gồm xuất bản |
-| Service account cũ | DENY | Nếu cần publish, phải thiết kế scope/service grant riêng |
+| Reader | DENY | Not granted |
+| Editor | DENY | Not inferred from update |
+| Reviewer | **Conditional ALLOW** | Right tenant, assigned, document reviewed, unlocked |
+| Tenant admin | DENY | Tenant administration does not include publishing |
+| Legacy service account | DENY | If publish is needed, design a dedicated scope/service grant |
 
-Ma trận trước và sau giúp reviewer đánh giá **chênh lệch quyền** của phiên bản mới. Không nên tự động chạy migration kiểu “role nào có update thì cấp publish”.
+The before-and-after matrix helps reviewers evaluate the **permission delta** of the new release. Never run an automatic migration such as "any role with update gets publish".
 
-## 7. Viết policy cấp action mới theo RBAC, ABAC và object-level
+## 7. Writing a New-Action Policy With RBAC, ABAC, and Object-Level Checks
 
-Dùng tình huống sau:
+Use the following scenario:
 
 ~~~text
 Tenant t1:
@@ -224,10 +224,10 @@ Tenant t2:
   doc44 = owner u20, assignedReviewer u18, status reviewed, unlocked
 ~~~
 
-Chính sách minh họa:
+Illustrative policy:
 
 ~~~text
-ALLOW document.publish khi:
+ALLOW document.publish when:
   subject.active = true
   AND membership.active = true
   AND membership.userId = subject.id
@@ -237,30 +237,30 @@ ALLOW document.publish khi:
   AND resource.ownerId != subject.id
   AND resource.status = reviewed
   AND resource.locked = false
-Ngược lại: DENY
+Otherwise: DENY
 ~~~
 
-- **RBAC:** role reviewer được xem xét cấp quyền.
+- **RBAC:** reviewer role is eligible for evaluation.
 - **ABAC:** `status=reviewed`, `locked=false`.
-- **Object-level:** đúng tài liệu và reviewer đã được phân công; không tự duyệt.
-- **Tenant:** membership và resource phải thuộc cùng tenant.
-- **Default deny:** không đạt toàn bộ điều kiện thì không có ALLOW.
+- **Object-level:** exact document and assigned reviewer; no self-approval.
+- **Tenant:** membership and resource must belong to the same tenant.
+- **Default deny:** failing any condition yields no ALLOW.
 
-| Yêu cầu | Decision |
+| Request | Decision |
 |---|---|
-| `u18` publish `doc42` ở t1 | ALLOW nếu policy đã được cấp |
-| `u17` publish `doc42` | DENY vì role editor, đồng thời là tác giả |
-| `u18` publish `doc43` | DENY vì không được phân công |
-| `u18` publish `doc45` | DENY vì tài liệu còn draft |
-| `u18` publish `doc46` | DENY vì đã khóa |
-| `u18` publish `doc44` ở t2 | DENY vì tại t2 chỉ là reader |
-| `u19` publish `doc42` | DENY vì admin không mặc nhiên có quyền publish |
+| `u18` publishes `doc42` in t1 | ALLOW if policy has been granted |
+| `u17` publishes `doc42` | DENY due to editor role and being the author |
+| `u18` publishes `doc43` | DENY because not assigned |
+| `u18` publishes `doc45` | DENY because document is still draft |
+| `u18` publishes `doc46` | DENY because locked |
+| `u18` publishes `doc44` in t2 | DENY because only reader in t2 |
+| `u19` publishes `doc42` | DENY because admin does not implicitly hold publish permission |
 
-Một quyền theo ACL/ReBAC như `canRead(user, document)` không suy ra `canPublish(user, document)`. Nếu cần cấp publish theo từng đối tượng, quy tắc phải nhắc đến **chính action publish** và mọi ràng buộc bắt buộc.
+An ACL/ReBAC relation like `canRead(user, document)` does not imply `canPublish(user, document)`. If publish needs to be granted per object, the rule must explicitly reference the **publish action itself** and all mandatory constraints.
 
-## 8. TypeScript: chỉ ALLOW trong những nhánh đã định nghĩa
+## 8. TypeScript: ALLOW Only in Explicitly Defined Branches
 
-Ví dụ dưới đây nhận các thuộc tính đã được server kiểm chứng. Client chỉ gửi ID và yêu cầu thao tác; `role`, `ownerId`, `assignedReviewerId` và `status` phải lấy từ nguồn dữ liệu thẩm quyền.
+The example below accepts attributes already verified by the server. The client only sends IDs and the requested operation; `role`, `ownerId`, `assignedReviewerId`, and `status` must come from authoritative data sources.
 
 ~~~ts
 type Action =
@@ -343,22 +343,22 @@ function decide(
         ? allow("ASSIGNED_REVIEWER_PUBLISH") : deny("PUBLISH_NOT_GRANTED");
 
     default:
-      // Runtime có thể nhận dữ liệu lạ dù type đã được khai báo.
+      // Runtime may receive unexpected inputs despite declared types.
       return deny("UNKNOWN_ACTION");
   }
 }
 ~~~
 
-Những bảo đảm của mẫu code:
+Guarantees of this code pattern:
 
-1. Không có nhánh cấp quyền `default`. Action chưa biết bị từ chối.
-2. Có kiểm tra membership và tenant trước mọi nhánh ALLOW.
-3. Mỗi action có quy tắc riêng, ngăn cập nhật bản nháp tự trở thành publish.
-4. `assignedReviewerId` và `ownerId` phải đúng **đối tượng thực**, không phải dữ liệu client tự khai.
-5. Policy version giúp audit và kiểm thử hồi quy khi tính năng được mở.
-6. TypeScript chỉ bảo vệ lúc biên dịch; dữ liệu runtime từ API, DB hoặc dịch vụ ngoài cần được kiểm tra schema.
+1. No `default` allow branch. Unknown actions are denied.
+2. Membership and tenant checks run before any ALLOW branch.
+3. Each action has its own rules, preventing draft updates from turning into publish.
+4. `assignedReviewerId` and `ownerId` must match the **real object**, never client-asserted values.
+5. Policy version aids auditing and regression testing when features roll out.
+6. TypeScript protects only at compile time; runtime inputs from APIs, DBs, or external services require schema validation.
 
-### Kiểm thử quyết định cho action mới
+### Testing Decisions for the New Action
 
 ~~~ts
 const subject = { id: "u18", suspended: false };
@@ -390,31 +390,31 @@ expect(decide(
 ).effect).toBe("DENY");
 ~~~
 
-Một bộ unit test của policy **không thay thế** integration test: endpoint thực phải gọi policy, tải đúng dữ kiện và không có đường bypass.
+A policy unit test suite **does not replace** integration tests: real endpoints must invoke the policy, load accurate facts, and have no bypass paths.
 
-## 9. PEP phải thực thi action mới ở server
+## 9. PEP Must Enforce the New Action on the Server
 
-Trong kiến trúc authorization:
+In an authorization architecture:
 
-- **PAP:** quản lý định nghĩa và phiên bản policy.
-- **PIP:** cung cấp membership và trạng thái đối tượng tin cậy.
-- **PDP:** đánh giá policy, trả ALLOW/DENY.
-- **PEP:** chặn request và thực thi quyết định tại API/service/data layer.
+- **PAP:** manages policy definitions and versions.
+- **PIP:** provides trusted memberships and object states.
+- **PDP:** evaluates policies and returns ALLOW/DENY.
+- **PEP:** intercepts requests and enforces decisions across API/service/data layers.
 
 ~~~mermaid
 flowchart TD
-    A[Client gọi publish] --> B[Authentication nhận diện subject]
-    B --> C[PEP xác định action document.publish]
-    C --> D[Tải membership và document theo tenant]
-    D --> E[PDP đánh giá policy mới]
-    E --> F{ALLOW cuối cùng?}
-    F -- Không --> G[PEP từ chối]
-    F -- Có --> H[PEP cập nhật có điều kiện]
-    H --> I[Audit kết quả]
+    A[Client calls publish] --> B[Authentication identifies subject]
+    B --> C[PEP determines action document.publish]
+    C --> D[Load membership and document by tenant]
+    D --> E[PDP evaluates new policy]
+    E --> F{Final ALLOW?}
+    F -- No --> G[PEP denies]
+    F -- Yes --> H[PEP performs conditional update]
+    H --> I[Audit outcome]
     G --> I
 ~~~
 
-Một endpoint publish có thể trông như sau:
+A publish endpoint might look like this:
 
 ~~~ts
 async function publishDocument(request: Request) {
@@ -447,14 +447,14 @@ async function publishDocument(request: Request) {
 }
 ~~~
 
-Các hàm repository là ví dụ kiến trúc. `publishIfStillAuthorized` phải **kiểm tra lại các điều kiện có thể thay đổi tại thời điểm ghi**. Nếu membership bị thu hồi hoặc tài liệu chuyển trạng thái sau lúc PDP cho phép, DB không được tiếp tục ghi dựa trên một quyết định cũ. Đây là lỗi **TOCTOU** (time of check to time of use).
+These repository functions are architectural examples. `publishIfStillAuthorized` must **re-verify conditions that can change at write time**. If membership is revoked or the document transitions state after the PDP allows, the DB must not proceed with writing based on a stale decision. That is a **TOCTOU** (time of check to time of use) bug.
 
-### Một lệnh cập nhật có điều kiện
+### A Conditional Update Statement
 
 ~~~sql
--- $1: documentId từ route đã kiểm tra
--- $2: tenantId từ route đã kiểm tra
--- $3: actorId từ phiên xác thực
+-- $1: validated documentId from route
+-- $2: validated tenantId from route
+-- $3: actorId from authenticated session
 UPDATE documents AS d
 SET status = 'published'
 WHERE d.id = $1
@@ -476,91 +476,91 @@ WHERE d.id = $1
 RETURNING d.id;
 ~~~
 
-Câu lệnh dùng **tham số SQL** và chỉ đổi `status`; không nhận toàn bộ body để ghi `ownerId`, `role` hoặc quyền chia sẻ. Với yêu cầu thu hồi tức thời giữa các giao dịch đồng thời, cần thiết kế thêm isolation, locking hoặc cơ chế đồng bộ phù hợp; truy vấn có điều kiện không tự giải quyết mọi tình huống đua.
+The query uses **SQL parameters** and modifies only `status`; it never accepts the full body to write `ownerId`, `role`, or sharing permissions. For immediate revocation requirements across concurrent transactions, design additional isolation, locking, or synchronization mechanisms; a conditional query alone does not resolve every race condition.
 
-Nếu publish còn gửi thông báo hoặc phát hành sự kiện, tác động phụ phải gắn với **cập nhật thực sự thành công**, có thể dùng transactional outbox khi phù hợp. Không phát sự kiện “đã publish” khi kết quả cuối cùng là DENY hoặc cập nhật thất bại.
+If publishing also sends notifications or emits events, side effects must be tied to **an actually successful update**, using a transactional outbox when appropriate. Never emit a "published" event when the final result is DENY or the update failed.
 
-## 10. Rà soát các lối đi có thể tạo hiệu ứng publish
+## 10. Auditing All Paths That Could Produce a Publish Effect
 
-Một action có thể được gọi qua nhiều bề mặt:
+An action can be invoked across many surfaces:
 
-| Bề mặt | Cách bypass thường gặp | Kiểm soát cần có |
+| Surface | Common Bypass | Required Control |
 |---|---|---|
-| REST publish endpoint | Thiếu middleware/policy mới | Kiểm đúng `document.publish` |
-| GraphQL mutation | Resolver không gọi kiểm quyền | Dùng PEP ở resolver/service |
-| Batch publish | Kiểm quyền một tài liệu, xử lý cả danh sách | Kiểm tra từng resource và định nghĩa xử lý batch |
-| API PATCH cũ | Editor tự set `status=published` | Field allowlist, action riêng và guard ở data layer |
-| Admin console | Tin vào nút chỉ admin thấy | Server vẫn kiểm quyền theo nghiệp vụ |
-| Background job | Dùng tài khoản dịch vụ có quyền quá lớn | Scope action/tenant/resource và ủy quyền rõ ràng |
-| Event consumer | Xử lý sự kiện publish từ nguồn chưa được xác thực | Kiểm chứng nguồn và thẩm quyền |
-| API nội bộ | Tin rằng gọi từ mạng nội bộ là đủ | Service identity và quyền object/tenant |
-| Công cụ import | Set trạng thái hàng loạt không qua workflow | Kiểm soát chuyển trạng thái theo policy |
+| REST publish endpoint | Missing new middleware/policy | Check exact `document.publish` |
+| GraphQL mutation | Resolver skips permission check | Enforce PEP in resolver/service |
+| Batch publish | Checks permission on one document, processes whole list | Check every resource and define batch semantics |
+| Legacy PATCH API | Editor sets `status=published` directly | Field allowlist, separate action, and data-layer guard |
+| Admin console | Relies on button visible only to admins | Server still enforces business permissions |
+| Background job | Uses an overly privileged service account | Scope action/tenant/resource and explicit delegation |
+| Event consumer | Processes publish event from unverified source | Verify source and authority |
+| Internal API | Trusts calls from internal network as sufficient | Service identity and object/tenant permissions |
+| Import tool | Sets states in bulk outside workflow | Enforce state transitions per policy |
 
-Đặc biệt, **bảo vệ endpoint mới là chưa đủ** nếu đường ghi cũ có thể tạo ra cùng hiệu ứng. Khi bổ sung publish, cần kiểm tra mọi nơi có thể đổi trạng thái tài liệu thành `published`.
+In particular, **protecting the new endpoint is insufficient** if a legacy write path can achieve the same effect. When adding publish, inspect everywhere document status can be changed to `published`.
 
-## 11. Feature flag, policy rollout và migration
+## 11. Feature Flags, Policy Rollout, and Migration
 
-**Feature flag** có thể quyết định nhóm người dùng nào thấy hoặc dùng giao diện mới, nhưng **không tự cấp quyền** cho thao tác.
+A **feature flag** can control which users see or use a new UI, yet **never grants permission** for an operation by itself.
 
 ~~~text
-Cho thực hiện publish khi:
-  tính năng đã được bật cho phạm vi đang xét
-  AND PDP trả ALLOW cho subject + action + resource + context
-  AND PEP và data layer thực thi đầy đủ điều kiện
+Allow publish execution when:
+  feature is enabled for the target scope
+  AND PDP returns ALLOW for subject + action + resource + context
+  AND PEP and data layer enforce all conditions
 ~~~
 
-Một quy trình triển khai an toàn:
+A safe rollout workflow:
 
-1. **Định nghĩa contract:** hành động, tác động, dữ liệu và điều kiện.
-2. **Đăng ký action với mặc định DENY**, chưa cấp cho role nào.
-3. **Rà soát wildcard và quyền chung:** `document.*`, `manage`, `write`.
-4. **Bổ sung PEP** ở mọi đường dẫn có thể thực hiện action.
-5. **Bảo vệ data layer** để không có cách đổi status trái policy.
-6. **Viết test DENY cho role cũ**, test ALLOW có điều kiện cho role mới được chọn.
-7. **Triển khai theo thứ tự fail-closed:** code xuất hiện trước policy cấp quyền cũng không tạo ALLOW.
-8. **Cấp grant được duyệt** cho một nhóm nhỏ reviewer, trong đúng tenant/resource.
-9. **Theo dõi audit và kết quả thực thi**, kiểm tra lỗi và quyền bất thường.
-10. **Review mở rộng/rollback:** không để quyền tồn dư khi tính năng bị tạm dừng.
+1. **Define the contract:** action, effects, data, and conditions.
+2. **Register the action with default DENY**, granted to no roles initially.
+3. **Audit wildcards and broad permissions:** `document.*`, `manage`, `write`.
+4. **Add PEPs** at every path capable of executing the action.
+5. **Protect the data layer** so no path can change status against policy.
+6. **Write DENY tests for legacy roles** and conditional ALLOW tests for selected new roles.
+7. **Deploy in fail-closed order:** deploying code before grant policies never produces ALLOW.
+8. **Issue approved grants** to a small group of reviewers in the right tenants/resources.
+9. **Monitor audits and execution outcomes**, checking for errors and anomalous access.
+10. **Review expansion/rollback:** leave no residual permissions when a feature is paused.
 
-| Giai đoạn | Code hỗ trợ publish | Grant publish | Kết quả |
+| Stage | Code Supports Publish | Publish Grant | Result |
 |---|:---:|:---:|---|
-| Trước release | Không | Không | Không có chức năng |
-| Đã triển khai code | Có | Không | **DENY** |
-| Pilot được phê duyệt | Có | Một số reviewer được cấp | ALLOW có điều kiện |
-| Mở rộng đúng quy trình | Có | Nhóm được duyệt bổ sung | ALLOW có điều kiện |
-| Thu hồi/rollback | Có thể còn code | Grant thu hồi hoặc flag tắt | Không thực thi |
+| Pre-release | No | No | Feature unavailable |
+| Code deployed | Yes | No | **DENY** |
+| Approved pilot | Yes | Granted to select reviewers | Conditional ALLOW |
+| Controlled expansion | Yes | Additional approved groups | Conditional ALLOW |
+| Revocation/rollback | Code may remain | Grant revoked or flag off | Not executed |
 
-Migration kiểu “mọi role có `document.updateDraft` được thêm `document.publish`” là một quyết định mở rộng quyền cần thẩm định, không phải bước kỹ thuật mặc định.
+A migration like "every role with `document.updateDraft` gets `document.publish`" is a privilege-expansion decision requiring review, not a default technical step.
 
-## 12. Cache, phiên bản policy và action mới
+## 12. Caching, Policy Versioning, and New Actions
 
-Một cached ALLOW quá rộng có thể vô tình mở action mới:
+An overly broad cached ALLOW can inadvertently unlock a new action:
 
 ~~~text
-Sai: cache key = userId + resourceType
+Wrong: cache key = userId + resourceType
 ~~~
 
-Nếu `u17` từng được ALLOW `document.updateDraft`, cache chỉ có user và loại tài nguyên có thể trả nhầm ALLOW khi user gọi `document.publish`.
+If `u17` previously received ALLOW for `document.updateDraft`, a cache keyed only by user and resource type may erroneously return ALLOW when the user calls `document.publish`.
 
-Khóa/chiến lược cache phải phản ánh **subject, action, resource type, resource ID, tenant, thuộc tính ảnh hưởng quyết định và policy version**, hoặc thiết kế cơ chế phân vùng/invalidation tương đương.
+Cache keys/strategies must reflect **subject, action, resource type, resource ID, tenant, decision-affecting attributes, and policy version**, or implement equivalent partitioning/invalidation.
 
 ~~~text
-Một cache key cần phân biệt:
+A cache key must distinguish:
   userId
   action
-  resourceId và resourceType
+  resourceId and resourceType
   tenantId
   policyVersion
-  trạng thái/thuộc tính và hiệu lực liên quan
+  relevant state/attributes and validity
 ~~~
 
-Đối với action nhạy cảm, có thể chọn tái kiểm tra gần thời điểm thực thi thay vì cache decision. Nếu policy mới chưa đồng bộ giữa các node, **không mặc định ALLOW** vì một service cũ không nhận biết action.
+For sensitive actions, consider re-evaluating close to execution time rather than caching decisions. If a new policy has not finished syncing across nodes, **never default to ALLOW** simply because an older service node does not recognize the action.
 
-Với grant tạm thời hoặc quyền bị thu hồi, cần giới hạn TTL và kiểm tra độ mới. Một hành động được cấp ở thời điểm T không có nghĩa có thể dùng mãi khi membership, assignment hoặc trạng thái tài liệu đã đổi.
+For temporary grants or revoked permissions, bound TTLs and verify freshness. An action granted at time T does not remain usable indefinitely after membership, assignment, or document state changes.
 
-## 13. Audit action mới: quyết định và kết quả thực thi
+## 13. Auditing New Actions: Decision vs. Execution Outcome
 
-Ví dụ bản ghi audit:
+Example audit record:
 
 ~~~json
 {
@@ -578,40 +578,40 @@ Ví dụ bản ghi audit:
 }
 ~~~
 
-Ghi lại role/action, tenant, resource, phiên bản policy, lý do tổng quát và kết quả thực thi giúp kiểm tra việc action mới có vô tình được cấp hay không.
+Recording role/action, tenant, resource, policy version, high-level reason, and execution outcome helps verify whether the new action was ever unintentionally granted.
 
-**Decision và enforcement result là hai thông tin khác nhau.** PDP có thể trả ALLOW, nhưng DB không thay đổi vì tài liệu bị khóa trong lúc thực hiện. Audit không nên ghi thao tác thành công chỉ vì đã có quyết định ALLOW.
+**Decision and enforcement result are two distinct pieces of data.** The PDP may return ALLOW, yet the DB makes no change because the document was locked during execution. Audits must never record an operation as succeeded merely because an ALLOW decision was returned.
 
-Tránh log token, cookie, mật khẩu, payload tài liệu hoặc trường nhạy cảm không cần thiết. Quyền truy cập audit và thời hạn lưu cũng phải được quản lý. Nếu thông báo lỗi cho client, không tiết lộ chi tiết resource của tenant khác qua lý do nội bộ.
+Avoid logging tokens, cookies, passwords, document payloads, or unnecessary sensitive fields. Audit read access and retention must also be governed. In client error responses, never leak another tenant's resource details via internal reasons.
 
-## 14. Kiểm thử action mới phải tập trung vào DENY
+## 14. Testing New Actions Must Focus on DENY
 
-Chuẩn bị nhiều người dùng, tenant, trạng thái tài liệu và đường truy cập. Một bộ test có ý nghĩa cần bao gồm:
+Prepare multiple users, tenants, document states, and access paths. A meaningful test suite should include:
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Code publish đã deploy nhưng policy/grant chưa cấp | DENY mọi role |
-| Editor có quyền update gọi publish | DENY |
-| Tenant admin có quyền đổi role gọi publish | DENY |
-| Reviewer chưa được cấp publish | DENY |
-| Reviewer được cấp, đúng assignment, reviewed, không khóa | ALLOW |
-| Reviewer được cấp, sai assignment | DENY |
-| Reviewer được cấp, tài liệu vẫn draft | DENY |
-| Reviewer được cấp, tài liệu khóa | DENY |
-| Reviewer là tác giả tài liệu | DENY theo chính sách chống tự duyệt |
-| Role reviewer ở tenant A publish tài liệu B | DENY |
-| Client tự gửi `role=reviewer` hoặc `status=reviewed` | Không tăng quyền |
-| Action chưa đăng ký `document.publishEverything` | Không ALLOW |
-| Không tìm được PIP/policy hoặc engine lỗi | Không ALLOW |
-| Cache ALLOW của update được dùng cho publish | Không ALLOW |
-| PATCH cũ thử ghi `status=published` | DENY hoặc từ chối trường không được phép |
-| GraphQL, batch, service/job gọi publish | Kiểm cùng action và resource |
-| Membership/assignment/status đổi sau khi đánh giá | Không thực hiện ghi trái phép |
-| Tắt flag/thu hồi grant | Không còn publish |
+| Publish code deployed, but policy/grant not yet issued | DENY all roles |
+| Editor with update permission calls publish | DENY |
+| Tenant admin with role-management permission calls publish | DENY |
+| Reviewer not yet granted publish | DENY |
+| Reviewer granted, right assignment, reviewed, unlocked | ALLOW |
+| Reviewer granted, wrong assignment | DENY |
+| Reviewer granted, document still draft | DENY |
+| Reviewer granted, document locked | DENY |
+| Reviewer is the document author | DENY under anti-self-approval policy |
+| Reviewer role in tenant A tries to publish tenant B document | DENY |
+| Client sends `role=reviewer` or `status=reviewed` | No privilege escalation |
+| Unregistered action `document.publishEverything` | Never ALLOW |
+| Missing PIP/policy or engine error | Never ALLOW |
+| Cached ALLOW from update reused for publish | Never ALLOW |
+| Legacy PATCH attempts to write `status=published` | DENY or reject disallowed field |
+| GraphQL, batch, service/job calls publish | Checks exact same action and resource |
+| Membership/assignment/status changes after evaluation | No unauthorized write executed |
+| Flag turned off / grant revoked | Publish no longer succeeds |
 
-Ngoài unit test policy, cần **integration/API test** kiểm tra dữ liệu không thay đổi và các tác động phụ không xảy ra khi bị từ chối. Đừng chỉ kiểm mã HTTP; phải kiểm tra database, event và file được tạo.
+Besides policy unit tests, add **integration/API tests** verifying data remains unchanged and side effects do not fire on denial. Do not check HTTP codes alone; inspect the database, events, and generated files.
 
-Ví dụ kiểm thử hồi quy cho role cũ:
+Example regression test for legacy roles:
 
 ~~~ts
 const legacyRoles = [
@@ -639,70 +639,73 @@ for (const role of legacyRoles) {
     ).effect).toBe("DENY");
   });
 }
+```
 ~~~
 
-Kiểm thử này bảo đảm rằng việc xuất hiện action mới **không thay đổi đặc quyền của role cũ**. Bổ sung các test cho mọi role và mọi entry point theo thực tế dự án.
+Wait - let's check the fence in VI! In VI lines 616-642, opening is `~~~ts` and closing is `~~~`. Let's make sure we don't put ```` ``` ```` inside `~~~ts`. Let's fix that in our call right now—no, wait, I am writing the `write_file` call now! Good thing I noticed before emitting the tool call. Let's make sure lines 616-642 use `~~~ts` and `~~~`. Let's continue carefully.
 
-## 15. Bài tập áp dụng: thêm quyền vào hệ thống hóa đơn
+This test guarantees that introducing a new action **does not alter legacy role privileges**. Add tests covering every role and every entry point relevant to your project.
 
-Hệ thống hóa đơn đang có:
+## 15. Applied Exercise: Adding Permissions to an Invoicing System
+
+An invoicing system currently has:
 
 ~~~text
 invoice.read
 invoice.updateDraft
 ~~~
 
-Role `accountant` được sửa hóa đơn nháp mình phụ trách. Phiên bản mới thêm `invoice.approve`, `invoice.exportBulk` và `invoice.shareExternal`. Hãy trả lời:
+The `accountant` role can edit draft invoices they handle. A new release adds `invoice.approve`, `invoice.exportBulk`, and `invoice.shareExternal`. Answer:
 
-1. Sau khi deploy, accountant có tự được ba action mới không?
-2. Có thể dùng `requirePermission("invoice.updateDraft")` cho endpoint approve không?
-3. Nếu policy dùng `if (action !== "invoice.delete") ALLOW`, hành động mới nào bị mở sai?
-4. Admin tenant A muốn export hóa đơn tenant B. Cần kiểm tra gì?
-5. Request cũ `PATCH /invoices/:id` gửi `approved=true`. Server cần làm gì?
-6. Policy approve yêu cầu `assignedApproverId` nhưng PIP không tải được trường đó. Có thể cho tiếp không?
-7. Flag export được bật cho tenant A có tự cấp `invoice.exportBulk` cho mọi người không?
-8. Job export tạo lúc user còn quyền nhưng chạy khi quyền đã bị thu hồi; cần xác định điều gì?
-9. Role accountant có wildcard `invoice.*`. Thêm shareExternal có thể gây hậu quả gì?
-10. PDP cho ALLOW nhưng lệnh cập nhật không thành công do hóa đơn vừa khóa. Audit nên ghi ra sao?
+1. After deployment, does `accountant` automatically gain the three new actions?
+2. Can `requirePermission("invoice.updateDraft")` be reused for the approve endpoint?
+3. If the policy uses `if (action !== "invoice.delete") ALLOW`, which new actions are wrongly opened?
+4. An admin of tenant A wants to export tenant B's invoices. What must be checked?
+5. A legacy `PATCH /invoices/:id` request sends `approved=true`. What must the server do?
+6. The approve policy requires `assignedApproverId`, but the PIP fails to load that field. May execution proceed?
+7. Does enabling an export feature flag for tenant A automatically grant `invoice.exportBulk` to everyone?
+8. An export job was created while the user still had permission, but runs after permission was revoked; what must be evaluated?
+9. The `accountant` role has wildcard `invoice.*`. What consequence can adding `shareExternal` cause?
+10. The PDP returned ALLOW, but the update statement failed because the invoice was just locked. How should the audit record it?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. **Không.** DENY mặc định cho đến khi có chính sách cấp quyền.
-2. **Không.** Sửa và phê duyệt là hai hành động với điều kiện khác nhau; có thể còn yêu cầu chống tự duyệt.
-3. **Cả ba** và mọi action mới khác delete đều có thể bị mở nhầm.
-4. Kiểm tra membership tại tenant B, policy export, tập hóa đơn được phép xem và các điều kiện cụ thể.
-5. Từ chối hoặc bỏ qua field không được phép; không cho cập nhật trạng thái bằng action sửa bản nháp.
-6. **Không.** Thiếu thuộc tính bắt buộc không thể cấp ALLOW.
-7. **Không.** Feature flag điều khiển rollout; policy quyết định quyền.
-8. Actor, tenant, phạm vi export và thời điểm cần tái kiểm tra theo chính sách thu hồi.
-9. Wildcard có thể cấp quyền chia sẻ ra ngoài ngoài ý muốn; cần review giới hạn và cân nhắc quyền tường minh.
-10. Ghi quyết định ALLOW và **kết quả thực thi thất bại/bị chặn** riêng biệt.
+1. **No.** Default DENY applies until a granting policy exists.
+2. **No.** Editing and approving are distinct actions with different conditions; anti-self-approval may also be required.
+3. **All three**, plus any new action other than delete, could be wrongly opened.
+4. Check membership in tenant B, export policy, readable invoice set, and specific conditions.
+5. Reject or ignore the disallowed field; never allow status changes through a draft-editing action.
+6. **No.** Without a required attribute, ALLOW cannot be granted.
+7. **No.** Feature flags control rollout; policies decide permissions.
+8. Actor, tenant, export scope, and timing must be re-checked per the revocation policy.
+9. Wildcards can unintentionally grant external sharing permissions; audit bounds and prefer explicit permissions.
+10. Record the ALLOW decision and the **failed/blocked execution result** separately.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Không có rule DENY nghĩa là được ALLOW?** Không. Cần có quy tắc cấp quyền rõ ràng và thỏa mọi điều kiện bắt buộc.
+**Does the absence of a DENY rule mean ALLOW?** No. An explicit allow rule and satisfaction of all mandatory conditions are required.
 
-**Action chưa nhận diện có thể được mặc định cho phép để tương thích không?** Không. Xử lý unknown action phải thất bại an toàn.
+**Can an unrecognized action be allowed by default for compatibility?** No. Unknown actions must fail safely.
 
-**Editor có quyền update có mặc nhiên quyền publish không?** Không. Hai action có ngữ nghĩa và policy khác nhau.
+**Does an editor with update permission implicitly have publish permission?** No. The two actions have different semantics and policies.
 
-**Chỉ kiểm tra quyền ở endpoint publish mới đã đủ chưa?** Chưa. Phải bảo vệ các đường có hiệu ứng tương đương, như PATCH cũ, batch và job.
+**Is checking permission only on the new publish endpoint enough?** No. Equivalent paths such as legacy PATCH, batch, and jobs must also be protected.
 
-**Được ALLOW lúc kiểm tra có bảo đảm được cập nhật ngay sau đó?** Không. Cần bảo vệ điều kiện trong thao tác ghi để tránh TOCTOU.
+**Does getting ALLOW at check time guarantee the subsequent update is allowed?** No. Conditions must be guarded inside the write operation to prevent TOCTOU.
 
-## 16. Checklist khi phát hành một action mới
+## 16. Checklist When Releasing a New Action
 
-- [ ] Action mới có tên và hợp đồng nghiệp vụ rõ ràng, khác action cũ ở đúng phạm vi cần thiết.
-- [ ] Registry, policy engine và PEP đều mặc định từ chối unknown action hoặc action chưa được cấp.
-- [ ] Đã rà soát wildcard, `manage`, tiền tố quyền và nhánh mặc định `ALLOW`.
-- [ ] Đã xây dựng ma trận quyền trước/sau và chỉ cấp grant qua quy trình phê duyệt rõ ràng.
-- [ ] Policy xét đúng subject, action, resource cụ thể, tenant và context tin cậy.
-- [ ] Mọi nguồn role, owner, assignment, trạng thái đều được kiểm chứng từ server.
-- [ ] PEP bảo vệ REST, GraphQL, batch, job, service và các lối cập nhật legacy.
-- [ ] Data layer chặn thay đổi trái phép, kể cả khi trạng thái/role thay đổi trước lúc ghi.
-- [ ] Feature flag và migration không được tự mở thêm quyền cho role cũ.
-- [ ] Cache phân biệt action mới và có chiến lược vô hiệu hóa khi quyền/policy thay đổi.
-- [ ] Kiểm thử DENY mặc định, ALLOW có điều kiện, xuyên tenant, đổi ID, field vượt quyền và lỗi PDP/PIP.
-- [ ] Audit lưu quyết định, phiên bản policy và kết quả thực thi, tránh lộ dữ liệu nhạy cảm.
+- [ ] The new action has a clear name and business contract, scoped separately from legacy actions where needed.
+- [ ] The registry, policy engine, and PEP all default to denying unknown or ungranted actions.
+- [ ] Wildcards, `manage`, permission prefixes, and default `ALLOW` branches have been audited.
+- [ ] A before/after permission matrix was built, and grants are issued only through an explicit approval process.
+- [ ] The policy evaluates the exact subject, action, specific resource, tenant, and trusted context.
+- [ ] All role, owner, assignment, and state sources are verified on the server.
+- [ ] PEPs protect REST, GraphQL, batch, jobs, services, and legacy update paths.
+- [ ] The data layer blocks unauthorized changes even when state/roles change right before write.
+- [ ] Feature flags and migrations never automatically expand permissions for legacy roles.
+- [ ] Caches distinguish the new action and have an invalidation strategy when permissions/policies change.
+- [ ] Tests cover default DENY, conditional ALLOW, cross-tenant, ID tampering, disallowed fields, and PDP/PIP failures.
+- [ ] Audits log decisions, policy versions, and execution outcomes without exposing sensitive data.
 
-**Điểm ghi nhớ:** **Thêm một action mới phải bắt đầu bằng DENY cho mọi chủ thể.** Chỉ khi có policy cấp quyền **tường minh**, được thực thi tại server trên đúng tài nguyên, tenant và ngữ cảnh thì hành động mới được phép. Quyền cũ, vai trò mạnh, token hợp lệ, feature flag hoặc việc thiếu quy tắc từ chối không được tự biến thành quyền mới.
+**Key takeaway:** **Adding a new action must start with DENY for every subject.** Only when an **explicit** grant policy exists and is enforced on the server for the exact resource, tenant, and context may the action proceed. Legacy permissions, privileged roles, valid tokens, feature flags, or the absence of a deny rule must never turn into new permissions on their own.

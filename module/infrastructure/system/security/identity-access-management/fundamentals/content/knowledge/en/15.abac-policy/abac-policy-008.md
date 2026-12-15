@@ -1,157 +1,157 @@
-# Policy conflict — Xung đột chính sách truy cập trong ABAC
+# Policy Conflict — Access Policy Conflicts in ABAC
 
-## 1. Policy conflict là gì?
+## 1. What Is a Policy Conflict?
 
-Một hệ thống IAM thường có nhiều chính sách cùng tham gia quyết định truy cập: chính sách của nền tảng, tenant, phòng ban, tài nguyên, role và tình huống khẩn cấp. **Policy conflict** xuất hiện khi những chính sách có phạm vi giao nhau đưa ra yêu cầu hoặc kết quả không tương thích đối với cùng một yêu cầu truy cập.
+An IAM system typically involves multiple policies participating in access decisions: platform, tenant, department, resource, role, and emergency policies. A **policy conflict** occurs when policies with overlapping scopes produce incompatible requirements or outcomes for the same access request.
 
-Ví dụ, nền tảng học tập có hai quy tắc:
+For example, the learning platform has two rules:
 
 ```text
-P1: Cho phép người duyệt được phân công phát hành khóa học đã được duyệt.
-P2: Cấm tài khoản đang bị đình chỉ thực hiện thao tác phát hành.
+P1: Permit assigned reviewers to publish approved courses.
+P2: Deny suspended accounts from performing publish operations.
 ```
 
-Lan là người duyệt được phân công nhưng tài khoản vừa bị đình chỉ. Với cùng request `course.publish`, P1 có thể tạo một kết quả Permit trong khi P2 tạo Deny. Hệ thống phải có semantics kết hợp xác định để đưa ra quyết định cuối; không được để kết quả phụ thuộc rule nào tình cờ được đọc trước.
+Lan is an assigned reviewer, but her account was just suspended. For the same `course.publish` request, P1 can yield a Permit result while P2 yields Deny. The system must have deterministic combining semantics to reach a final decision; the outcome must never depend on which rule happens to be read first.
 
-Trong ABAC, policy đánh giá thuộc tính chủ thể, tài nguyên, hành động và có thể cả môi trường. Những tổ hợp thuộc tính khác nhau làm cùng hai policy có thể xung đột ở request này nhưng không giao nhau ở request khác. Nền tảng của mô hình được trình bày trong [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+In ABAC, policies evaluate subject, resource, action, and possibly environmental attributes. Different attribute combinations mean the same two policies may conflict on one request while not intersecting on another. The model's foundations are presented in [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Một cách mô tả request dùng cho phân tích là:
+One way to represent a request for analysis is:
 
 ```text
 q = (subject, resource, action, environment)
 ```
 
-Để so sánh kết quả có ý nghĩa, các policy cần đánh giá đúng cùng subject, cùng tài nguyên, cùng hành động và một ngữ cảnh dữ liệu được xác định. Hai service nhìn thấy hai phiên bản account-state khác nhau có thể trả kết quả khác nhau mà không phải bản thân biểu thức policy mâu thuẫn.
+For meaningful comparison of outcomes, policies must evaluate the exact same subject, resource, action, and a defined data context. Two services seeing two different versions of account-state can return different outcomes without the policy expressions themselves contradicting each other.
 
-## 2. Phân biệt xung đột với các hiện tượng gần nhau
+## 2. Distinguishing Conflicts from Related Phenomena
 
-| Hiện tượng | Ví dụ | Ý nghĩa cần phân tích |
+| Phenomenon | Example | Meaning to analyze |
 | --- | --- | --- |
-| Mâu thuẫn effect | Một policy Permit, policy khác Deny cùng thao tác | Cần quy tắc kết hợp và xác định ý định nghiệp vụ |
-| Chồng lấn cùng effect | Hai policy đều Permit cùng phạm vi | Có thể dư thừa, không nhất thiết là mâu thuẫn |
-| Shadowing | Rule rộng phía trước làm rule hẹp phía sau không được xét | Có thể làm ngoại lệ hoặc lệnh cấm mất tác dụng |
-| Khoảng trống coverage | Không policy nào áp dụng cho một thao tác cần bảo vệ | Cần hành vi mặc định rõ ràng |
-| Lỗi đánh giá | Không đọc được một thuộc tính bắt buộc | Là tình trạng không xác định, không tự coi như policy không áp dụng |
-| Khác phiên bản | Gateway dùng bundle cũ, service dùng bundle mới | Cần xử lý phân phối và nhất quán policy |
-| Yêu cầu đầu ra không tương thích | Một policy yêu cầu che field, policy khác đòi trả nguyên field | Cần giải quyết điều kiện thực thi, không chỉ effect |
+| Effect contradiction | One policy Permits, another Denies the same operation | Needs combining rules and clarified business intent |
+| Same-effect overlap | Two policies both Permit the same scope | May be redundant, not necessarily contradictory |
+| Shadowing | A broad earlier rule prevents a narrower later rule from being evaluated | Can render exceptions or prohibitions ineffective |
+| Coverage gap | No policy applies to a protected operation | Needs explicit default behavior |
+| Evaluation error | Unable to read a required attribute | Indeterminate condition, do not treat as inapplicable policy |
+| Version skew | Gateway uses old bundle, service uses new bundle | Needs policy distribution and consistency handling |
+| Incompatible output requirements | One policy requires masking a field, another demands returning the raw field | Execution constraints must be resolved, not just effect |
 
-Không phải mọi chồng lấn đều phải bị loại bỏ. Một policy tổ chức và một policy tài nguyên có thể cùng cho phép để thể hiện các đường cấp quyền độc lập. Điều quan trọng là biết chúng được kết hợp thế nào và việc thu hồi một đường cấp có ảnh hưởng gì.
+Not every overlap must be eliminated. An organization policy and a resource policy may both permit to represent independent grant paths. What matters is knowing how they combine and what revoking one grant path affects.
 
-Cũng không nên sửa biểu thức policy để che một lỗi đồng bộ dữ liệu. Nếu tài khoản bị đình chỉ nhưng một service còn cache trạng thái ACTIVE, ưu tiên Deny chỉ giúp khi service thực sự nhìn thấy dữ kiện tạo ra Deny.
+Nor should policy expressions be patched to mask a data-sync bug. If an account is suspended while one service still caches ACTIVE status, deny-overrides only helps if the service actually observes the fact producing the Deny.
 
-## 3. Kết quả đánh giá cần được mô hình hóa rõ
+## 3. Evaluation Outcomes Must Be Modeled Clearly
 
-Thay vì chỉ dùng boolean, một mô hình có thể giữ các kết quả sau:
+Instead of using only booleans, a model can retain the following outcomes:
 
-| Kết quả | Ý nghĩa khái niệm trong bài |
+| Outcome | Conceptual meaning in this lesson |
 | --- | --- |
-| Permit | Policy tạo căn cứ cho phép đối với request |
-| Deny | Policy tạo căn cứ từ chối đối với request |
-| NotApplicable | Policy không tạo quyết định áp dụng cho request |
-| Indeterminate | Không đánh giá được kết quả một cách xác định |
+| Permit | Policy produces a basis to allow the request |
+| Deny | Policy produces a basis to refuse the request |
+| NotApplicable | Policy produces no applicable decision for the request |
+| Indeterminate | Unable to evaluate a deterministic outcome |
 
-Ứng dụng hoặc policy engine cụ thể phải định nghĩa cách sinh và kết hợp kết quả. Không mặc định mọi điều kiện false đều tạo Deny. Ví dụ, rule chỉ dành cho `course.publish` có thể không áp dụng cho `course.read`, thay vì cấm mọi thao tác đọc.
+The specific application or policy engine must define how outcomes are generated and combined. Do not assume every false condition creates a Deny. For instance, a rule solely for `course.publish` can be inapplicable to `course.read`, rather than prohibiting all read operations.
 
-Thiếu thuộc tính cũng không luôn có cùng semantics. Một thuộc tính tùy chọn không có giá trị có thể làm một điều kiện không thỏa; một thuộc tính bắt buộc không đọc được có thể làm đánh giá lỗi. Hợp đồng thuộc tính và ngôn ngữ policy quyết định điều này.
+Missing attributes also do not always share the same semantics. An optional attribute lacking a value might leave a condition unmet; an unreadable required attribute might cause an evaluation error. Attribute contracts and policy languages determine this behavior.
 
-Ở điểm thực thi, cần phân biệt **kết quả policy** với **hành vi cuối cùng**. Trong thiết kế của bài, chỉ một kết quả Permit đủ điều kiện mới có thể cho request đi tiếp. Deny, NotApplicable và Indeterminate đều không tự cho phép truy cập, nhưng vẫn được giữ riêng để điều tra và vận hành.
+At the enforcement point, distinguish the **policy outcome** from the **final behavior**. In this lesson's design, only a qualifying Permit outcome can allow the request to proceed. Deny, NotApplicable, and Indeterminate all refuse access on their own, yet are kept separate for investigation and operations.
 
-Một policy không cấp quyền không nhất thiết đang đưa ra lệnh cấm. Trong RBAC dùng phép hợp, role A thiếu `course.publish` không tạo một Deny để ghi đè role B có permission ấy. Nếu tích hợp RBAC vào ABAC, phải ánh xạ kết quả đúng với semantics đã chọn.
+A policy that does not grant permission is not necessarily issuing a prohibition. In RBAC using union, role A lacking `course.publish` does not create a Deny that overrides role B holding that permission. When integrating RBAC into ABAC, outcomes must map accurately to chosen semantics.
 
-## 4. Thuật toán kết hợp phải là một phần của policy
+## 4. Combining Algorithms Must Be Part of Policy
 
-Một bộ policy chưa đầy đủ nếu chỉ có các điều kiện mà không xác định cách kết hợp. Những hướng thường gặp gồm ưu tiên Deny, ưu tiên Permit hoặc xét theo thứ tự đã quy định.
+A policy set is incomplete if it has only conditions without specifying how they combine. Common directions include deny-overrides, permit-overrides, or ordered evaluation.
 
-XACML định nghĩa các thuật toán như deny-overrides, permit-overrides và first-applicable. Đặc tả còn xử lý các dạng Indeterminate chi tiết; tên thuật toán không thay thế đầy đủ semantics của nó. Khi dùng XACML, cần theo thuật toán chuẩn thay vì suy diễn từ tên. Xem [OASIS XACML 3.0 — Combining algorithms](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+XACML defines algorithms such as deny-overrides, permit-overrides, and first-applicable. The specification also handles detailed Indeterminate forms; algorithm names do not substitute for full semantics. When using XACML, follow the standard algorithm rather than inferring from names. See [OASIS XACML 3.0 — Combining algorithms](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Trong thiết kế ứng dụng, cần hiểu tác động của từng lựa chọn:
+In application design, understand the impact of each option:
 
-### 4.1. Ưu tiên kết quả cấm
+### 4.1. Prioritizing Deny Outcomes
 
-Nếu một căn cứ cấm rõ ràng phải chặn mọi đường cấp cùng cấp, có thể chọn cơ chế ưu tiên Deny. Ví dụ, một giới hạn tài khoản đình chỉ được thiết kế là điều kiện bắt buộc sẽ không bị một role nghiệp vụ thông thường vượt qua.
+If an explicit denial must block all grants at the same level, a deny-overrides mechanism can be chosen. For example, a suspended-account restriction designed as a mandatory condition will not be bypassed by an ordinary business role.
 
-Tuy nhiên, “Deny ưu tiên” chưa nói đủ về lỗi đánh giá. Nếu một policy Permit còn policy kiểm tra trạng thái tài khoản bị lỗi, hệ thống cần một quyết định riêng cho tổ hợp đó. Không được giả định đã an toàn chỉ vì trong mã có một câu `if (deny)`.
+However, "Deny takes precedence" does not say enough about evaluation errors. If one policy Permits while the account-status policy errors, the system needs an explicit decision for that combination. Never assume safety merely because the code contains an `if (deny)`.
 
-### 4.2. Ưu tiên đường cho phép
+### 4.2. Prioritizing Permit Paths
 
-Một tập policy có thể được thiết kế để chấp nhận một trong nhiều đường ủy quyền hợp lệ. Nhưng nếu cho phép một Permit vượt một Deny vốn được coi là giới hạn bắt buộc, cấu trúc kết hợp đã không phản ánh đúng ý định.
+A policy set may be designed to accept any of multiple valid delegation paths. Yet if a Permit is allowed to override a Deny intended as a mandatory limit, the combining structure fails to reflect intent.
 
-Không đưa giới hạn tenant, khóa tài khoản hoặc cấm tự duyệt vào cùng một nhóm với các grant nghiệp vụ rồi để một grant rộng tùy ý vô hiệu hóa chúng. Có thể phải tách các điều kiện bắt buộc ra một tầng kiểm tra độc lập trước khi xét các đường cấp quyền.
+Do not place tenant limits, account locks, or self-approval bans inside the same group as business grants where an arbitrary broad grant can nullify them. Mandatory conditions may need to be separated into an independent guardrail layer evaluated before grant paths.
 
-### 4.3. Xét theo thứ tự
+### 4.3. Ordered Evaluation
 
-Khi thứ tự tham gia semantics, thứ tự phải ổn định, được lưu rõ và được review như một phần của thay đổi quyền. Thứ tự iteration của một map hoặc thứ tự trả về không được bảo đảm từ database không phải là policy nghiệp vụ.
+When order participates in semantics, the order must be stable, explicitly stored, and reviewed as part of permission changes. Map iteration order or an unguaranteed database return order is not a business policy.
 
-Một rule cho phép mọi người có role `REVIEWER` đặt trước rule cấm tự phát hành nội dung có thể làm rule cấm không được đi tới, tùy cơ chế xét. Chỉ viết đúng rule cấm mà đặt nó trong một cấu trúc không bao giờ chạy vẫn không bảo vệ được hệ thống.
+A rule permitting everyone with the `REVIEWER` role placed before a rule forbidding self-publishing can prevent the forbid rule from ever being reached, depending on the evaluation mechanism. Writing a correct forbid rule inside a structure that never executes still fails to protect the system.
 
-### 4.4. Số priority không tự mang ý nghĩa
+### 4.4. Priority Numbers Carry No Inherent Meaning
 
-Một field `priority=100` cần có hợp đồng: số lớn hay nhỏ ưu tiên, tie được xử lý thế nào, Indeterminate có dừng đánh giá không và ai được đặt priority. Nếu mỗi nhóm tự dùng một quy ước, priority chỉ chuyển xung đột sang một chỗ khó nhìn hơn.
+A field `priority=100` needs a contract: does a larger or smaller number win, how are ties broken, does Indeterminate halt evaluation, and who may set priorities? If every team invents its own convention, priorities merely move conflicts to a harder-to-see place.
 
-“Policy cụ thể hơn thắng” cũng cần định nghĩa mức cụ thể. Một policy hẹp theo tài nguyên nhưng rộng theo chủ thể không nhất thiết cụ thể hơn một policy hẹp theo chủ thể nhưng rộng theo tài nguyên. Không nên so sánh độ dài chuỗi điều kiện để tự quyết định.
+"More specific policy wins" also requires defining specificity. A policy narrow on resource yet broad on subject is not inherently more specific than one narrow on subject yet broad on resource. Do not compare condition string lengths to decide automatically.
 
-## 5. Thiết kế ranh giới bắt buộc và các grant nghiệp vụ
+## 5. Designing Mandatory Boundaries and Business Grants
 
-Một cấu trúc minh họa cho hành động phát hành khóa học có thể gồm hai tầng:
+An illustrative structure for publishing courses might have two layers:
 
 ```text
-Tầng điều kiện bắt buộc:
-    subject hợp lệ và tài khoản được phép hoạt động
-    tenant và tài nguyên đúng phạm vi
-    trạng thái khóa học phù hợp
-    các điều kiện tách nhiệm vụ hoặc hạn chế khác đã định
+Mandatory guardrail layer:
+    valid subject and account allowed to operate
+    tenant and resource within scope
+    appropriate course state
+    separation-of-duties or other defined constraints
 
-Tầng đường cấp quyền:
-    grant qua role người duyệt được phân công
-    hoặc một grant tác vụ có phạm vi đã được phê duyệt
+Grant path layer:
+    grant via assigned reviewer role
+    or an approved scoped task grant
 
-Cho phép cuối cùng:
-    mọi điều kiện bắt buộc đạt
-    AND tập đường cấp quyền tạo kết quả cho phép hợp lệ
-    AND các yêu cầu thực thi đi kèm được đáp ứng
+Final permit:
+    all mandatory constraints met
+    AND grant paths yield a valid permit outcome
+    AND attached execution requirements are met
 ```
 
-Các điều kiện bắt buộc không được mặc định là đạt chỉ vì chưa có kết quả Deny. Nếu một kiểm tra bắt buộc không được tải hoặc không đánh giá được, tầng điều kiện chưa hoàn tất.
+Mandatory constraints must not be assumed satisfied simply because no Deny occurred. If a mandatory check fails to load or evaluate, the constraint layer is incomplete.
 
-Đây là mô hình của ví dụ, không phải cú pháp bắt buộc của mọi policy engine. Có thể biểu diễn cùng ý định bằng một policy set hoặc những cấu trúc khác nếu semantics tương đương và được kiểm chứng.
+This is the example's model, not mandatory syntax for every policy engine. The same intent can be expressed via a policy set or other structures if semantics are equivalent and verified.
 
 ```mermaid
 flowchart TD
-    A[Request cùng ngữ cảnh đã xác minh] --> B[Kiểm tra điều kiện bắt buộc]
-    B --> C{Đủ và đạt mọi điều kiện?}
-    C -- Không --> D[Chặn request theo hợp đồng lỗi hoặc từ chối]
-    C -- Có --> E[Đánh giá các policy nghiệp vụ trong đúng scope]
-    E --> F[Kết hợp theo thuật toán đã định]
-    F --> G{Permit hợp lệ?}
-    G -- Không --> D
-    G -- Có --> H[Thực hiện các yêu cầu đầu ra bắt buộc]
-    H --> I{Đáp ứng được?}
-    I -- Không --> D
-    I -- Có --> J[Thực hiện đúng hành động và tài nguyên]
+    A[Request with verified context] --> B[Check mandatory constraints]
+    B --> C{Complete and all conditions met?}
+    C -- No --> D[Block request per error or deny contract]
+    C -- Yes --> E[Evaluate business policies in right scope]
+    E --> F[Combine per defined algorithm]
+    F --> G{Valid Permit?}
+    G -- No --> D
+    G -- Yes --> H[Fulfill mandatory output requirements]
+    H --> I{Satisfied?}
+    I -- No --> D
+    I -- Yes --> J[Execute exact action and resource]
 ```
 
-Nếu sản phẩm có ngoại lệ khẩn cấp, phải xác định ngoại lệ được nới điều kiện nào và vẫn bị giới hạn bởi điều kiện nào. Không đặt một Permit khẩn cấp toàn cục rồi coi mọi giới hạn còn lại đương nhiên được giữ nguyên.
+If the product has emergency exceptions, define which conditions the exception relaxes and which constraints remain binding. Do not place a global emergency Permit and assume all remaining limits stay intact automatically.
 
-## 6. Một quy tắc kết hợp riêng cho ví dụ
+## 6. A Custom Combining Rule for the Example
 
-Để minh họa mà không giả lập đầy đủ một chuẩn, phần tiếp theo dùng quy tắc ứng dụng sau:
+To illustrate without simulating a full standard, the remainder uses this application rule:
 
-1. Có bất kỳ Deny rõ ràng nào thì kết quả là Deny.
-2. Nếu không có Deny nhưng có Indeterminate thì giữ Indeterminate.
-3. Nếu không có hai tình trạng trên và có Permit thì kết quả là Permit.
-4. Nếu mọi kết quả là NotApplicable hoặc danh sách rỗng thì kết quả là NotApplicable.
+1. If any explicit Deny exists, the outcome is Deny.
+2. If no Deny exists but Indeterminate exists, retain Indeterminate.
+3. If neither exists and Permit exists, the outcome is Permit.
+4. If all outcomes are NotApplicable or the list is empty, the outcome is NotApplicable.
 
-Quy tắc này là lựa chọn của ví dụ. Nó không phải bản cài đặt đầy đủ thuật toán deny-overrides của XACML. Đặc biệt, ví dụ cố ý giữ mọi lỗi cùng cấp thành Indeterminate khi chưa có Deny, kể cả nếu tồn tại một Permit khác.
+This rule is an example choice. It is not a full implementation of XACML's deny-overrides algorithm. Specifically, the example intentionally preserves any same-level error as Indeterminate when no Deny exists, even if another Permit is present.
 
-| Kết quả con | Kết quả tổng hợp trong ví dụ | Có cho request đi tiếp chỉ dựa trên kết quả này không? |
+| Child outcomes | Combined outcome in example | Let request proceed based solely on this result? |
 | --- | --- | --- |
-| Permit, Deny | Deny | Không |
-| Permit, Indeterminate | Indeterminate | Không |
-| Deny, Indeterminate | Deny | Không |
-| Permit, NotApplicable | Permit | Chỉ khi các điều kiện bắt buộc và yêu cầu thực thi khác đều đạt |
-| NotApplicable, NotApplicable | NotApplicable | Không |
-| Không có kết quả | NotApplicable | Không |
+| Permit, Deny | Deny | No |
+| Permit, Indeterminate | Indeterminate | No |
+| Deny, Indeterminate | Deny | No |
+| Permit, NotApplicable | Permit | Only when mandatory constraints and other execution requirements also hold |
+| NotApplicable, NotApplicable | NotApplicable | No |
+| No outcomes | NotApplicable | No |
 
-Giữ kết quả lỗi riêng giúp nhận ra một nguồn thuộc tính không hoạt động, thay vì ghi nhận sai rằng policy chủ động cấm. Với người dùng bên ngoài, response vẫn có thể được chuẩn hóa để không tiết lộ dữ liệu nhạy cảm.
+Keeping error outcomes separate helps detect a failing attribute source instead of misrecording that policy actively denied. For external users, responses can still be normalized to avoid disclosing sensitive data.
 
-Quy tắc cũng cho thấy vì sao không nên viết `anyMatch(Permit)` rồi kết thúc: nó có thể bỏ qua Deny hoặc lỗi mà semantics của ví dụ yêu cầu xem xét. Tối ưu short-circuit chỉ hợp lệ khi không làm thay đổi kết quả và các trách nhiệm thực thi liên quan.
+The rule also shows why writing `anyMatch(Permit)` and returning early is unsafe: it can skip a Deny or error that the example's semantics require considering. Short-circuit optimization is valid only when it does not alter the outcome or related enforcement responsibilities.

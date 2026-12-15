@@ -1,76 +1,76 @@
-# Replace key: Thay thế khóa mật mã sau thu hồi, lộ khóa hoặc mất khả năng sử dụng
+# Replace Key: Replacing Cryptographic Keys After Revocation, Key Exposure, or Loss of Usability
 
-> **Chương:** Revocation và compromise  
-> **Bài học:** Replace key  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Revocation and compromise  
+> **Lesson:** Replace key  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understand the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connect symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Tình huống mở đầu: Đổi tên key không sửa được sự cố lộ khóa
+## 1. Opening scenario: Renaming a key does not fix a key-exposure incident
 
-Một hệ thống lưu hóa đơn dưới dạng ciphertext. Mỗi hóa đơn được mã hóa bởi một **Data Encryption Key (DEK)** và DEK được bọc bởi **Key Encryption Key (KEK)** trong KMS. Cùng lúc, hệ thống phát hành JWT bằng một private signing key non-exportable trong HSM.
+A system stores invoices as ciphertexts. Each invoice is encrypted with a **Data Encryption Key (DEK)**, and the DEK is wrapped by a **Key Encryption Key (KEK)** in KMS. At the same time, the system issues JWTs using a non-exportable private signing key in an HSM.
 
-Security team phát hiện:
+The security team discovers:
 
-- Một bản sao **plaintext DEK** đã xuất hiện trong crash dump của ứng dụng.
-- Một service account từng được cấp quyền KMS `Decrypt` ngoài phạm vi tenant.
-- Một artifact CI chứa **private signing key** thuộc môi trường cũ, nhưng chưa rõ nó đã được dùng ở production hay chưa.
-- Key alias `current` đã trỏ sang key resource mới, nhưng dữ liệu cũ vẫn phụ thuộc các key versions trước đó.
+- A **plaintext DEK** copy appeared in an application crash dump.
+- A service account was granted KMS `Decrypt` permissions across tenant boundaries.
+- A CI artifact contains a **private signing key** from an older environment, and it is unclear whether it was ever used in production.
+- The `current` key alias already points to a new key resource, yet older data still depends on earlier key versions.
 
-Operator đề xuất: “Đổi alias sang `key-v2`, xóa old key, vậy là hoàn tất replacement.”
+An operator proposes: “Point the alias to `key-v2`, delete the old key, and replacement is complete.”
 
-Đề xuất này vừa có thể **không xử lý được việc lộ khóa** vừa có thể **làm mất khả năng giải mã dữ liệu hợp lệ**.
+This proposal can simultaneously **fail to remediate key exposure** and **destroy the ability to decrypt legitimate data**.
 
-Để thay khóa đúng, phải xác định:
+To replace keys properly, you must determine:
 
-1. **Khóa nào thực sự bị ảnh hưởng?** Raw DEK, KEK, private signing key, certificate, KMS grant hay chỉ credential?
-2. **Vật liệu khóa có bị lộ hay chỉ khả năng sử dụng khóa bị lạm dụng?**
-3. **Ai có thể đã giữ bản sao khóa hoặc bản mã trước khi thay?**
-4. **Phạm vi cần phát hành lại và mã hóa/ký lại là gì?**
-5. **Khóa mới được tạo, phân phối, kích hoạt và xác minh theo cách nào?**
-6. **Dữ liệu lịch sử, bản sao lưu, chữ ký và token đang lưu hành xử lý ra sao?**
-7. **Khi nào được disable, revoke hoặc destroy key cũ?**
-8. **Bằng chứng nào chứng minh replacement đã thực sự hoàn thành?**
+1. **Which key is actually affected?** Raw DEK, KEK, private signing key, certificate, KMS grant, or only a credential?
+2. **Was key material exposed, or was only key-usage capability abused?**
+3. **Who might already hold copies of the key or ciphertexts prior to replacement?**
+4. **What scope needs re-issuance and re-encryption/re-signing?**
+5. **How is the new key generated, distributed, activated, and verified?**
+6. **How are historical data, backups, signatures, and circulating tokens handled?**
+7. **When is it safe to disable, revoke, or destroy the old key?**
+8. **What evidence proves replacement actually completed?**
 
-**Replace key** là quy trình **thay thế key material hoặc key pair cũ bằng key material hoặc key pair mới**, cập nhật cách sử dụng và các đối tượng phụ thuộc, đồng thời xử lý an toàn khóa cũ. Đây không phải chỉ là thay `keyId` trong một tệp cấu hình.
+**Replace key** is the process of **replacing old key material or a key pair with fresh key material or a new key pair**, updating usage and dependent objects, and safely handling the old key. It is far more than changing a `keyId` in a configuration file.
 
-> **Nguyên tắc quan trọng:** Nếu raw key cũ đã lộ, việc bọc lại chính raw key đó bằng một KEK mới **không làm nó bí mật trở lại**. Muốn khắc phục compromise của DEK, thường phải tạo **DEK mới và mã hóa lại dữ liệu** trong phạm vi cần bảo vệ.
+> **Key principle:** If the old raw key leaked, rewrapping that same raw key under a new KEK **does not make it secret again**. To remediate a DEK compromise, you typically must create a **fresh DEK and re-encrypt data** within the scope needing protection.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt replacement, key rotation, rekey, rewrap, re-encrypt, revoke, disable, retire và destroy.
-2. Xác định **trigger** thay khóa: cryptoperiod, compromise, key loss, policy/algorithm migration, thay owner hoặc trust boundary.
-3. Xây dựng quy trình thay khóa từ **containment → triage → fresh key → trusted distribution → cutover → migration → verification → retirement**.
-4. Thực hiện quyết định khác nhau cho **DEK, KEK, HMAC secret, asymmetric signing key, TLS/SSH key và KMS/HSM grant**.
-5. Hiểu vì sao **compromise** đòi hỏi chiến lược khác planned gradual rotation.
-6. Quản lý metadata, immutable key IDs, versions, dependencies, object versions, backups và archival requirements.
-7. Thiết kế access decision, separation of duties, KMS/HSM policies và audit cho thao tác replacement.
-8. Đọc ví dụ **Java 17** mô phỏng thay signing key Ed25519 và các giới hạn so với HSM thật.
-9. Lập kế hoạch migration, rollback và disaster recovery mà không hủy khả năng giải mã dữ liệu còn được giữ.
-10. Kiểm thử chứng minh **khóa cũ không còn được sử dụng trái phép** và artifacts mới thực sự dùng khóa mới.
+1. Distinguish replacement, key rotation, rekey, rewrap, re-encrypt, revoke, disable, retire, and destroy.
+2. Identify **triggers** for key replacement: cryptoperiod, compromise, key loss, policy/algorithm migration, ownership or trust-boundary changes.
+3. Build a replacement workflow from **containment → triage → fresh key → trusted distribution → cutover → migration → verification → retirement**.
+4. Make distinct decisions for **DEKs, KEKs, HMAC secrets, asymmetric signing keys, TLS/SSH keys, and KMS/HSM grants**.
+5. Understand why **compromise** demands a different strategy from planned gradual rotation.
+6. Manage metadata, immutable key IDs, versions, dependencies, object versions, backups, and archival requirements.
+7. Design access decisions, separation of duties, KMS/HSM policies, and auditing for replacement operations.
+8. Read a **Java 17** example simulating Ed25519 signing-key replacement and understand its limitations compared with a real HSM.
+9. Plan migration, rollback, and disaster recovery without destroying decryptability of retained data.
+10. Test to prove **the old key is no longer used without authorization** and new artifacts genuinely use the new key.
 
 ---
 
-## 2. Khái niệm: Replace key, rotate key và revoke key không giống nhau
+## 2. Concepts: Replace key, rotate key, and revoke key are not the same
 
-### 2.1. Định nghĩa theo hành động thực tế
+### 2.1. Definitions by concrete action
 
-| Thuật ngữ | Hành động chính | Điều không tự xảy ra |
+| Term | Primary action | What does not happen automatically |
 |---|---|---|
-| **Replace key** | Đưa một key material/key pair **mới** thay key cũ trong mục đích sử dụng xác định. | Không tự migrate mọi ciphertext/chữ ký hay revoke grants. |
-| **Rotate key** | Quy trình theo policy để chuyển sang key/version mới, có thể định kỳ hoặc theo sự cố. | Không phải mọi provider rotation đều tạo key resource ID mới. |
-| **Rekey** | Thay key material bảo vệ dữ liệu hoặc keying context; thuật ngữ có thể khác theo hệ. | Không mặc định có cùng nghĩa với rewrap. |
-| **Rewrap** | Bọc **cùng một DEK** dưới KEK mới hoặc wrapping mechanism mới. | **Không đổi raw DEK** và không mặc định re-encrypt payload. |
-| **Re-encrypt** | Giải mã rồi mã hóa lại dữ liệu, thường với DEK mới/algorithm hoặc nonce mới. | Không mặc định xóa ciphertext cũ và backups. |
-| **Revoke** | Thu hồi trạng thái tin cậy/quyền sử dụng key, certificate hoặc credential. | Không xóa bản sao key đã xuất hiện ở nơi khác. |
-| **Disable/suspend** | Ngăn operation theo provider/policy; có thể đảo ngược tùy trạng thái. | Không mặc định xóa key hay làm attacker quên bản sao raw key. |
-| **Retire** | Ngừng một số hoặc tất cả mục đích sử dụng key theo lifecycle. | Có thể vẫn cần key để decrypt/verify lịch sử. |
-| **Destroy** | Hủy key material theo chính sách/cơ chế được phê duyệt. | Không xóa mọi bản sao dữ liệu và không đảo ngược việc lộ plaintext. |
-| **Alias cutover** | Con trỏ/tên logic trỏ sang key khác. | Không biến ciphertext/key blob cũ thành material mới. |
+| **Replace key** | Introduces **new** key material/key pair in place of an old key for a defined purpose. | Does not automatically migrate all ciphertexts/signatures or revoke grants. |
+| **Rotate key** | Policy-driven workflow to move to a new key/version, scheduled or incident-driven. | Not every provider rotation creates a new key resource ID. |
+| **Rekey** | Replaces key material protecting data or keying context; exact meaning varies by system. | Does not by default mean rewrap. |
+| **Rewrap** | Wraps the **same DEK** under a new KEK or wrapping mechanism. | **Does not change raw DEK** and does not re-encrypt payloads. |
+| **Re-encrypt** | Decrypts and re-encrypts data, typically with a fresh DEK/algorithm or nonce. | Does not automatically erase old ciphertexts and backups. |
+| **Revoke** | Withdraws trust status or usage rights for a key, certificate, or credential. | Does not erase key copies that appeared elsewhere. |
+| **Disable/suspend** | Blocks operations per provider/policy; may be reversible depending on state. | Does not delete keys or make attackers forget raw key copies. |
+| **Retire** | Ends some or all usage purposes of a key per lifecycle. | May still need the key for historical decrypt/verify. |
+| **Destroy** | Destroys key material per approved policy/mechanism. | Does not delete data copies or undo plaintext disclosure. |
+| **Alias cutover** | Logical pointer switched to another key. | Does not convert old ciphertexts/key blobs into new material. |
 
-**Dùng đúng từ rất quan trọng trong audit.** Nếu chỉ tạo key mới và đổi alias, không được báo `ALL_DATA_REENCRYPTED` hoặc `COMPROMISE_REMEDIATED` khi chưa có bằng chứng.
+**Accurate terminology matters in audits.** If you only created a new key and switched an alias, never report `ALL_DATA_REENCRYPTED` or `COMPROMISE_REMEDIATED` without evidence.
 
-### 2.2. Ví dụ với ba lớp khóa
+### 2.2. Example across three key layers
 
 ```text
 Plaintext object
@@ -86,112 +86,112 @@ DEK-A --(wrap under KEK-v3)--> Wrapped DEK-A
 KEK-v3 --(KMS-managed protected material)--> key identity/grants
 ```
 
-Có ba thay đổi khác nhau:
+There are three distinct changes:
 
-- Thay **KEK-v3 bằng KEK-v4**, rewrap DEK-A, giữ DEK-A và ciphertext: **chưa replace DEK-A**.
-- Thay **DEK-A bằng DEK-B**, re-encrypt payload, wrap DEK-B dưới approved KEK: **replace DEK**.
-- Thay **KMS key alias** từ v3 sang v4: mới chỉ thay **key selection cho những thao tác dùng alias**.
+- Replacing **KEK-v3 with KEK-v4**, rewrapping DEK-A while keeping DEK-A and the ciphertext: **DEK-A has not been replaced**.
+- Replacing **DEK-A with DEK-B**, re-encrypting the payload, and wrapping DEK-B under an approved KEK: **replaces the DEK**.
+- Switching the **KMS key alias** from v3 to v4: changes only **key selection for operations using that alias**.
 
-### 2.3. “Tạo key mới” mới là một phần nhỏ
+### 2.3. “Generating a new key” is only a small part
 
-Một replacement chưa hoàn tất nếu:
+A replacement is incomplete if:
 
-- Writers vẫn chọn old key từ cache.
-- Verifiers chưa biết new public key.
-- Stored objects vẫn chỉ có wrapped DEK dưới old KEK mà old KEK đã bị hủy.
-- Grants vẫn cho phép service bị compromise dùng old key.
-- Trust store cũ vẫn chấp nhận chữ ký giả mạo.
-- Backups và noncurrent object versions bị bỏ sót.
-- KMS/HSM logs không chứng minh actual state.
+- Writers still pick the old key from cache.
+- Verifiers do not yet know the new public key.
+- Stored objects still hold wrapped DEKs under an old KEK that was destroyed.
+- Grants still let a compromised service use the old key.
+- Old trust stores still accept forged signatures.
+- Backups and noncurrent object versions were overlooked.
+- KMS/HSM logs do not confirm actual state.
 
-### 2.4. Thay key material khác thay certificate
+### 2.4. Replacing key material differs from renewing a certificate
 
-Một certificate mới có thể dùng **cùng public/private key pair** nếu policy/provider cho phép. Đây là **certificate renewal**, không nhất thiết là **key replacement**.
+A new certificate can reuse the **same public/private key pair** if policy/provider allows. That is **certificate renewal**, not necessarily **key replacement**.
 
-Nếu private key bị lộ, phát hành certificate mới nhưng tái sử dụng private key cũ **không xử lý compromise**; phải tạo key pair mới.
+If the private key leaked, issuing a new certificate while reusing the old private key **does not remediate the compromise**; a fresh key pair is mandatory.
 
 ---
 
-## 3. Khi nào phải replace key?
+## 3. When must a key be replaced?
 
-### 3.1. Những trigger thường gặp
+### 3.1. Common triggers
 
-| Trigger | Ví dụ | Điều cần ưu tiên |
+| Trigger | Example | Top priority |
 |---|---|---|
-| **Confirmed compromise** | Raw DEK/private key được tìm thấy trong artifact public. | Containment, impact analysis, fresh material, revoke trust. |
-| **Suspected compromise** | KMS credential bị lạm dụng, logs cho thấy decrypt ngoài scope. | Preserve evidence, giảm rủi ro trước, xác minh custody. |
-| **Key loss/unavailability** | HSM partition hỏng; backup KEK không thể phục hồi. | Recovery paths và migration từ nơi còn decrypt được. |
-| **End of originator cryptoperiod** | Key không được tạo ciphertext/chữ ký mới. | Planned gradual replacement. |
-| **Algorithm/parameter deprecation** | Old key type/size không còn đáp ứng crypto policy. | Migrate format, consumer support và dependencies. |
-| **Tenant/ownership boundary change** | Chuyển hệ sang tenant/account khác. | Key isolation, quyền custody và AAD/context. |
-| **Operator/offboarding event** | Người từng biết shared secret nghỉ việc. | Replace shared secret nếu có risk truy cập còn lại. |
-| **Provider/KMS migration** | Đổi cloud account/KMS/HSM platform. | Import/export rules, non-exportability, escrow/DR. |
-| **Accidental exposure** | CI logs ghi private key. | Điều tra phân phối, rotate và scrub theo incident. |
-| **Usage/nonce limits** | Key usage hoặc nonce budget sắp hết. | Rekey trước khi vi phạm giới hạn bảo mật. |
+| **Confirmed compromise** | Raw DEK/private key found in a public artifact. | Containment, impact analysis, fresh material, revoke trust. |
+| **Suspected compromise** | KMS credential abused; logs show out-of-scope decrypts. | Preserve evidence, reduce risk immediately, verify custody. |
+| **Key loss/unavailability** | HSM partition failed; KEK backup unrecoverable. | Recovery paths and migration from wherever still decryptable. |
+| **End of originator cryptoperiod** | Key may no longer create new ciphertexts/signatures. | Planned gradual replacement. |
+| **Algorithm/parameter deprecation** | Old key type/size no longer meets crypto policy. | Migrate format, consumer support, and dependencies. |
+| **Tenant/ownership boundary change** | System moving to another tenant/account. | Key isolation, custody permissions, and AAD/context. |
+| **Operator/offboarding event** | Someone who knew a shared secret leaves. | Replace shared secret if residual access risk exists. |
+| **Provider/KMS migration** | Changing cloud account/KMS/HSM platform. | Import/export rules, non-exportability, escrow/DR. |
+| **Accidental exposure** | CI logs print a private key. | Investigate distribution, rotate, and scrub per incident. |
+| **Usage/nonce limits** | Key usage or nonce budget nearly exhausted. | Rekey before violating security limits. |
 
-### 3.2. Suspected compromise không đồng nghĩa proven extraction
+### 3.2. Suspected compromise does not equal proven extraction
 
-Nếu một API KMS bị gọi trái phép, có thể xảy ra:
+If a KMS API was called without authorization, what may have happened is:
 
 ```text
 Unauthorized Decrypt operation
 ```
 
-mà không có bằng chứng raw KEK xuất khỏi HSM. Điều đó vẫn có thể làm lộ plaintext DEK hoặc dữ liệu. Phải tách:
+with no evidence the raw KEK left the HSM. That can still expose plaintext DEKs or data. Separate:
 
-- **Key material exposure** — attacker biết raw key.
-- **Unauthorized key use** — attacker gọi Sign/Decrypt với key non-exportable.
-- **Access policy failure** — quyền rộng, chưa chắc key được dùng.
-- **Availability loss** — key bị mất/disabled, nhưng chưa chắc bị lộ.
-- **Trust anchor compromise** — CA/private issuer key bị lộ.
+- **Key material exposure** — attacker knows the raw key.
+- **Unauthorized key use** — attacker invokes Sign/Decrypt on a non-exportable key.
+- **Access policy failure** — overly broad permissions, uncertain whether used.
+- **Availability loss** — key lost/disabled, not necessarily leaked.
+- **Trust anchor compromise** — CA/private issuer key leaked.
 
-Cách khắc phục khác nhau. Ví dụ đổi private signing key **không xóa chữ ký giả đã phát hành**; còn đổi KEK **không phục hồi confidentiality của plaintext đã bị giải mã**.
+Remediation differs. Replacing a private signing key **does not erase already-issued forged signatures**; replacing a KEK **does not restore confidentiality to already-decrypted plaintext**.
 
-### 3.3. Có cần replace khi key chỉ bị mất?
+### 3.3. Should you replace when a key is merely lost?
 
-Nếu key không còn sử dụng được nhưng **chưa bị lộ**, tạo key mới có thể đảm bảo future use. Tuy nhiên dữ liệu mã hóa chỉ với old key có thể không đọc được; **replacement không hồi sinh old ciphertext**.
+If a key becomes unusable yet was **not leaked**, creating a new key enables future operations. However, data encrypted solely with the old key may be unreadable; **replacement does not resurrect old ciphertexts**.
 
-Nếu còn backup/escrow hợp lệ, cần kiểm recovery và re-encrypt sang key mới trước khi retire old path. Nếu old material đã mất hoàn toàn, phải báo tình trạng **unrecoverable** thay vì khẳng định replacement đã phục hồi dữ liệu.
+If a valid backup/escrow exists, test recovery and re-encrypt to the new key before retiring the old path. If the old material is completely lost, report **unrecoverable** rather than claiming replacement recovered the data.
 
-### 3.4. Không có chu kỳ cố định cho mọi key
+### 3.4. No single fixed period fits every key
 
-Một symmetric DEK dùng cho một object và một HSM root key có blast radius/lifecycle khác nhau. Thời hạn replacement phải dựa vào loại key, cryptoperiod, usage, threat model, data retention và provider capabilities, không chỉ một scheduler chung.
+A symmetric DEK for a single object and an HSM root key have different blast radii and lifecycles. Replacement cadence must reflect key type, cryptoperiod, usage, threat model, data retention, and provider capabilities—not a single global scheduler.
 
 ---
 
-## 4. Threat model của key replacement
+## 4. Threat model of key replacement
 
-### 4.1. Tài sản cần bảo vệ
+### 4.1. Assets to protect
 
 - Raw secret/symmetric key material.
-- Private key/non-exportable key handles và quyền dùng.
-- DEK/KEK hierarchy và wrapping metadata.
-- Public-key trust bindings/issuer identity.
-- Ciphertext, signatures, tokens, backups và replicas.
-- Key inventory, rotation plans và approvals.
+- Private keys/non-exportable key handles and usage permissions.
+- DEK/KEK hierarchy and wrapping metadata.
+- Public-key trust bindings/issuer identities.
+- Ciphertexts, signatures, tokens, backups, and replicas.
+- Key inventories, rotation plans, and approvals.
 - IAM/KMS grants, HSM sessions, break-glass credentials.
-- Audit evidence, provenance và recovery artifacts.
+- Audit evidence, provenance, and recovery artifacts.
 
-### 4.2. Đối thủ có thể lợi dụng cả quá trình replacement
+### 4.2. Adversaries can exploit the replacement process itself
 
-| Rủi ro | Cơ chế | Control |
+| Risk | Mechanism | Control |
 |---|---|---|
-| Thay nhầm key | Admin chọn wrong tenant/key ref. | Immutable identity, 2-person review, test. |
-| Key substitution | Attacker đưa public key mới vào JWKS/trust store. | Authenticated trusted publication, issuer binding. |
-| Rollback key bị lộ | Incident bị coi là config error. | Compromise flag, immutable incident policy, no rollback. |
-| Lộ raw key khi migrate | Export private key từ HSM hoặc log DEK. | Non-exportable path, approved KMS rewrap, secret-safe logs. |
-| Incomplete replacement | Forgotten job vẫn dùng old key. | Inventory, telemetry, direct-KMS access audit. |
-| Replay old artifacts | Chữ ký cũ hợp lệ được dùng lại. | Expiry, sequence/version, revocation state. |
-| Premature deletion | Xóa KEK khi old object versions còn tồn tại. | Dependency gate và DR restore. |
-| Grants còn hiệu lực | KMS alias đổi nhưng old `Sign` grant còn. | Revoke and provider state readback. |
-| Downgrade | Verifier chấp nhận deprecated algorithm hoặc arbitrary kid. | Trusted algorithm/key allowlist. |
-| Data copy còn tồn tại | Reencrypt current object nhưng backup cũ vẫn đọc bằng key bị lộ. | Retention, backup controls, risk-aware erasure. |
-| Metadata tampering | Wrapped DEK/KekRef bị thay trong sidecar. | Authenticated envelope/versioned commit. |
-| Orphaned material | Retry tạo nhiều keys và package không kiểm kê. | Idempotency, reconciliation và cleanup. |
+| Replacing wrong key | Admin picks wrong tenant/key ref. | Immutable identity, 2-person review, tests. |
+| Key substitution | Attacker injects new public key into JWKS/trust store. | Authenticated trusted publication, issuer binding. |
+| Rollback to leaked key | Incident misclassified as config error. | Compromise flag, immutable incident policy, no rollback. |
+| Raw key leak during migration | Exporting private key from HSM or logging DEKs. | Non-exportable path, approved KMS rewrap, secret-safe logs. |
+| Incomplete replacement | Forgotten job keeps using old key. | Inventory, telemetry, direct-KMS access audits. |
+| Replay of old artifacts | Valid old signatures reused. | Expiry, sequence/version, revocation state. |
+| Premature deletion | Deleting KEK while old object versions remain. | Dependency gates and DR restores. |
+| Stale grants active | KMS alias changed while old `Sign` grant stays. | Revoke and provider state readback. |
+| Downgrade | Verifier accepts deprecated algorithms or arbitrary `kid`. | Trusted algorithm/key allowlists. |
+| Residual data copies | Current object re-encrypted while old backup still readable under leaked key. | Retention, backup controls, risk-aware erasure. |
+| Metadata tampering | Wrapped DEK/KekRef altered in sidecar. | Authenticated envelopes/versioned commits. |
+| Orphaned material | Retries create multiple untracked keys and packages. | Idempotency, reconciliation, and cleanup. |
 
-### 4.3. “Compromise window” có thể dài hơn thời gian phát hiện
+### 4.3. The “compromise window” can outlast detection time
 
-Nếu key xuất hiện trong build artifact từ ba tháng trước, không được chỉ kiểm các operations sau khi alert xảy ra. Cần xác định:
+If a key appeared in a build artifact three months ago, do not inspect only operations occurring after the alert. Determine:
 
 ```text
 earliest plausible exposure time
@@ -200,13 +200,13 @@ last possible unauthorized access
 time old key trust/grants effectively revoked
 ```
 
-Phân tích token, signed messages, ciphertext và sessions trong **cửa sổ phơi nhiễm** thích hợp. Không suy ra không bị lạm dụng chỉ vì audit trống; audit có thể thiếu coverage hoặc provider caching.
+Analyze tokens, signed messages, ciphertexts, and sessions across the appropriate **exposure window**. Never infer zero abuse simply because audits are empty; audits may lack coverage or be bypassed by provider caching.
 
 ---
 
-## 5. Mô hình quyết định: Replace, revoke, rewrap hay re-encrypt?
+## 5. Decision model: Replace, revoke, rewrap, or re-encrypt?
 
-### 5.1. Decision tree khái niệm
+### 5.1. Conceptual decision tree
 
 ```mermaid
 flowchart TD
@@ -230,41 +230,41 @@ flowchart TD
     Overlap --> Verify
 ```
 
-Đây là hỗ trợ tư duy, **không phải engine tự động quyết định rủi ro**. Một sự cố có thể đồng thời ảnh hưởng KEK, DEK và signing key; cần nhiều nhánh.
+This aids reasoning; it **is not an automated risk-decision engine**. One incident can simultaneously affect KEKs, DEKs, and signing keys, requiring multiple branches.
 
-### 5.2. Thay KEK khi KEK có thể đã lộ
+### 5.2. Replacing a KEK when the KEK may be exposed
 
-Nếu attacker có **raw KEK** và đã sao chép wrapped DEKs:
+If an attacker holds the **raw KEK** and copied wrapped DEKs:
 
-- Rewrap old DEKs dưới KEK mới giúp giảm **future dependencies** vào old KEK.
-- Nhưng attacker có thể đã unwrap DEKs từ old blobs.
-- Mã hóa lại dữ liệu bằng DEKs mới có thể cần thiết trong phạm vi confidentiality đã bị ảnh hưởng.
-- Phải đánh giá ciphertext copies, backup, scope và blast radius.
+- Rewrapping old DEKs under a new KEK reduces **future dependence** on the old KEK.
+- Yet the attacker may already have unwrapped DEKs from old blobs.
+- Re-encrypting data with fresh DEKs may be required within the confidentiality-impacted scope.
+- Assess ciphertext copies, backups, scope, and blast radius.
 
-Không kết luận “KEK mới nên dữ liệu cũ an toàn” khi old KEK/ciphertext/wrapped DEKs có thể đã bị đối thủ nắm giữ.
+Never conclude “new KEK means old data is safe” when the old KEK/ciphertexts/wrapped DEKs could have been held by an adversary.
 
-### 5.3. Thay private signing key khi key có thể đã lộ
+### 5.3. Replacing a private signing key when it may be exposed
 
-Nếu attacker sở hữu raw private key cũ:
+If an attacker possesses the old raw private key:
 
-- Public key cũ vẫn có thể xác minh các chữ ký do attacker tạo.
-- Chỉ thay issuer sang key mới **không làm mọi token giả cũ vô hiệu** nếu verifier vẫn chấp nhận key cũ.
-- Có thể cần revoke trust key cũ, invalidate sessions/token generations, cập nhật JWKS/verifiers, kiểm soát sự gián đoạn.
-- Historical document signatures cần chính sách trust/timestamp và validation evidence riêng.
+- The old public key can still verify signatures created by the attacker.
+- Merely switching the issuer to the new key **does not invalidate old forged tokens** if verifiers still accept the old key.
+- You may need to revoke old key trust, invalidate sessions/token generations, update JWKS/verifiers, and manage disruption.
+- Historical document signatures require separate trust/timestamp policies and validation evidence.
 
-### 5.4. Mất khóa mà không có bản sao hợp lệ
+### 5.4. Key loss with no valid copy
 
-Nếu old symmetric DEK mất hoàn toàn:
+If an old symmetric DEK is completely lost:
 
-- Không có phương án mật mã chung để khôi phục ciphertext.
-- Tạo new DEK chỉ giúp mã hóa dữ liệu mới.
-- Cần tìm plaintext backup đã được phép lưu, key escrow, DR replica hoặc upstream regeneration; nếu không có, ghi nhận data loss.
+- There is no general cryptographic way to recover the ciphertext.
+- Generating a new DEK only enables encrypting new data.
+- Search for authorized plaintext backups, key escrow, DR replicas, or upstream regeneration; if none exist, record data loss.
 
 ---
 
-## 6. Quy trình 8 pha thay khóa có kiểm soát
+## 6. Eight-phase controlled key replacement workflow
 
-### 6.1. Tổng thể
+### 6.1. Overview
 
 ```mermaid
 flowchart TD
@@ -279,9 +279,9 @@ flowchart TD
     H -->|"Approved"| I["Retire or destroy old material safely"]
 ```
 
-### 6.2. Pha 1 — Detect, classify và chỉ định owner
+### 6.2. Phase 1 — Detect, classify, and assign owner
 
-Ghi tối thiểu:
+Record at minimum:
 
 ```text
 incident/rotation ID
@@ -293,71 +293,71 @@ business systems/data classes affected
 incident commander and key custodian
 ```
 
-Không chèn raw key vào incident ticket, chat hoặc SIEM để “minh chứng”. Bằng chứng cần được bảo quản ở kho được kiểm soát, có chain of custody.
+Never paste raw keys into incident tickets, chat, or SIEM as “proof.” Preserve evidence in a controlled vault with chain of custody.
 
-### 6.3. Pha 2 — Containment có cân nhắc availability
+### 6.3. Phase 2 — Containment mindful of availability
 
-Có thể:
+Possible actions:
 
-- Disable old key/credential hoặc revoke HSM/KMS grants.
-- Chặn đường phân phối mới, dừng `Sign`, `Decrypt` hoặc `Unwrap` trái phép.
-- Rotate/thu hồi workload identity bị compromise.
-- Vô hiệu hóa vulnerable endpoint hoặc hạn chế network.
-- Invalidate tokens/sessions/trust theo risk.
-- Bảo toàn logs, deployment manifests, KMS events trước khi chúng bị xoá theo retention.
+- Disable the old key/credential or revoke HSM/KMS grants.
+- Block new distribution paths; halt unauthorized `Sign`, `Decrypt`, or `Unwrap`.
+- Rotate/revoke compromised workload identities.
+- Disable vulnerable endpoints or restrict network access.
+- Invalidate tokens/sessions/trust per risk.
+- Preserve logs, deployment manifests, and KMS events before retention purges them.
 
-**Không tự delete key không thể khôi phục ngay khi vừa có alert** nếu làm mất chứng cứ hoặc dữ liệu thiết yếu; quyết định containment và deletion là hai bước khác nhau. Tuy nhiên khi private signing key đã lộ rõ, trì hoãn revoke trust có thể gây nguy cơ giả mạo.
+**Never automatically issue irreversible key deletion on the initial alert** if it destroys evidence or essential data; containment and deletion are separate decisions. Yet when a private signing key is clearly exposed, delaying trust revocation increases forgery risk.
 
-### 6.4. Pha 3 — Inventory phạm vi và dependencies
+### 6.4. Phase 3 — Inventory scope and dependencies
 
-Tìm:
+Determine:
 
-- Ai từng được cấp raw key hoặc capability?
-- Key hierarchy có DEKs/KEKs nào dưới nó?
-- Bao nhiêu object/version, archive, backup hoặc replica cần old key?
-- JWT/cert/messages/signatures cũ có hạn/retention ra sao?
-- Key đã export/import qua KMS/HSM nào?
-- Mọi region/account/tenant và offline consumers?
-- Có cache plaintext DEK, signing key hoặc shared secret không?
+- Who held raw keys or capabilities?
+- Which DEKs/KEKs lie beneath in the key hierarchy?
+- How many objects/versions, archives, backups, or replicas need the old key?
+- What are the expirations/retentions of old JWTs/certs/messages/signatures?
+- Across which KMSs/HSMs was the key exported/imported?
+- All regions/accounts/tenants and offline consumers?
+- Are plaintext DEKs, signing keys, or shared secrets cached?
 
-Không báo “scope complete” khi còn phần `UNKNOWN`.
+Never declare “scope complete” while `UNKNOWN` entries remain.
 
-### 6.5. Pha 4 — Generate **fresh independent** key material
+### 6.5. Phase 4 — Generate **fresh independent** key material
 
-- Dùng KMS/HSM hoặc CSPRNG đã được phê duyệt, đúng thuật toán và độ dài.
-- Bảo đảm key mới độc lập, không reimport lại material cũ bị lộ.
-- Kiểm key purpose, non-exportability, origin, tenant/environment.
-- Gán **immutable key ID/version**, record provenance và owner.
-- Giới hạn IAM/grants theo action/recipient.
-- Kiểm cryptographic operation bằng test fixtures và negative tests.
-- Không đưa private/raw material vào app config, issue tracker, logs.
+- Use an approved KMS/HSM or CSPRNG with the right algorithm and length.
+- Guarantee the new key is independent, never reimporting old exposed material.
+- Verify key purpose, non-exportability, origin, tenant/environment.
+- Assign an **immutable key ID/version**; record provenance and owner.
+- Restrict IAM/grants by action/recipient.
+- Verify cryptographic operations with test fixtures and negative tests.
+- Never place private/raw material in app configs, issue trackers, or logs.
 
-### 6.6. Pha 5 — Distribute key/trust hợp lệ
+### 6.6. Phase 5 — Distribute valid keys/trust
 
-Với signing key, công bố public verification key qua **authenticated trusted keyset**. Với HMAC/secret, phân phối **secret mới** cho verifiers qua secret manager và quyền phù hợp. Với envelope, chuẩn bị readers hiểu wrapped DEK/KEK references.
+For signing keys, publish the public verification key via an **authenticated trusted keyset**. For HMAC/secrets, distribute the **new secret** to verifiers via a secret manager with proper permissions. For envelopes, prepare readers to understand wrapped DEK/KEK references.
 
-Mỗi recipient cần nhận đúng tài liệu/khả năng ở trust boundary thích hợp. `PUT JWKS` thành công không tự chứng minh mọi verifier đã tải key mới.
+Each recipient must receive the right material/capability at the appropriate trust boundary. A successful `PUT JWKS` does not prove all verifiers fetched the new key.
 
-### 6.7. Pha 6 — Cutover originator use
+### 6.7. Phase 6 — Cut over originator use
 
-- New writes/signatures/MAC/wrap dùng key mới.
-- Chặn old key new-use ở app **và provider** nếu có thể.
-- Gắn immutable key ID vào artifacts/metadata để reader biết đúng version.
-- Theo dõi canary/readiness theo region và service version.
-- Không retry bằng admin credential khi provider deny old operation.
+- New writes/signatures/MACs/wraps use the new key.
+- Block old-key new-use in both the app **and provider** where possible.
+- Attach immutable key IDs to artifacts/metadata so readers know the exact version.
+- Monitor canaries/readiness across regions and service versions.
+- Never retry using admin credentials when the provider denies old operations.
 
-### 6.8. Pha 7 — Migrate, reconcile và xác minh
+### 6.8. Phase 7 — Migrate, reconcile, and verify
 
-- Stored ciphertext: rewrap hoặc re-encrypt tùy key bị lộ và policy.
-- Signed tokens: đợi hết hạn nếu planned/old key an toàn; nếu compromise có thể revoke sớm.
-- TLS/mTLS: update trust/certificate/key pair và kiểm handshake.
-- HMAC: ngừng tạo mới và kiểm old-secret acceptance theo risk.
-- Đối soát stale jobs, caches, replicas, historical objects và backup.
-- Test DR restore/verify với old và new versions theo mục đích còn hợp lệ.
+- Stored ciphertexts: rewrap or re-encrypt depending on exposed keys and policy.
+- Signed tokens: await expiry if planned and the old key is safe; revoke early on compromise.
+- TLS/mTLS: update trust/certificates/key pairs and verify handshakes.
+- HMAC: halt new creation and govern old-secret acceptance by risk.
+- Reconcile stale jobs, caches, replicas, historical objects, and backups.
+- Test DR restore/verify across old and new versions per still-valid purposes.
 
-### 6.9. Pha 8 — Retire, revoke, destroy có điều kiện
+### 6.9. Phase 8 — Conditionally retire, revoke, or destroy
 
-Quyết định kết thúc phải dựa vào evidence:
+Closure decisions must be backed by evidence:
 
 ```text
 new key used for all authorized new operations
@@ -369,15 +369,15 @@ audit and incident evidence preserved
 approval + deletion gates passed
 ```
 
-**Retire khác destroy.** Khi historical decrypt bắt buộc, old key có thể được giữ trong KMS ở trạng thái giới hạn thay vì xóa ngay.
+**Retire differs from destroy.** When historical decryption is mandatory, the old key may be kept in KMS in a restricted state rather than deleted immediately.
 
 ---
 
-## 7. Replacement theo kế hoạch khác incident compromise
+## 7. Planned replacement differs from compromise incidents
 
 ### 7.1. Planned replacement
 
-Một quy trình dự kiến thay key do cryptoperiod có thể:
+A scheduled cryptoperiod replacement can proceed as:
 
 ```text
 K_old creates signatures/ciphertext.
@@ -388,42 +388,42 @@ Migrate old dependencies where required.
 Retire K_old after evidence gates.
 ```
 
-Khi old material chưa có dấu hiệu lộ, **overlap** có thể giúp tránh downtime.
+When old material shows no signs of exposure, an **overlap** prevents downtime.
 
 ### 7.2. Emergency replacement
 
-Nếu old private key/HMAC secret đã bị lộ:
+If an old private key/HMAC secret leaked:
 
-- Chấp nhận old signatures/MACs trong overlap có thể tiếp tục cho attacker giả mạo.
-- Có thể phải revoke old trust/disable operations **trước** khi mọi consumer nâng cấp.
-- Phải có kế hoạch session invalidation, fallback nghiệp vụ và thông báo.
-- Không rollback sang compromised old key chỉ vì new rollout có lỗi.
-- Điều tra forged artifacts trong entire exposure window.
+- Accepting old signatures/MACs during an overlap lets the attacker keep forging.
+- You may need to revoke old trust/disable operations **before** every consumer upgrades.
+- Prepare session invalidation, business fallbacks, and communications.
+- Never roll back to a compromised old key just because the new rollout hit a bug.
+- Investigate forged artifacts across the entire exposure window.
 
 ### 7.3. Rollback eligibility
 
-| Tình huống | Rollback producer sang old key? | Lưu ý |
+| Situation | Roll producer back to old key? | Notes |
 |---|---|---|
-| Planned rotate, old key an toàn và còn cryptoperiod | Có thể, với approval và kiểm provider policy. | New artifacts đã tạo vẫn cần hỗ trợ. |
-| New key cấu hình lỗi, old key vẫn không compromise | Có thể cân nhắc. | Không bỏ new trust quá sớm. |
-| Old private key bị lộ | **Không nên**. | Forward-fix sang một key sạch. |
-| Old DEK lộ | Không coi old encryption an toàn. | Re-encrypt bằng DEK mới. |
-| Old algorithm bị cấm | Thường không. | Dùng approved algorithm mới. |
-| Old key destroyed/lost | Không khả thi. | DR/restore hoặc record data loss. |
+| Planned rotation, old key safe and within cryptoperiod | Possible, with approval and provider policy checks. | Already-created new artifacts still need support. |
+| New key misconfigured, old key uncompromised | Can be considered. | Do not drop new trust prematurely. |
+| Old private key leaked | **Should not**. | Forward-fix to a clean key. |
+| Old DEK leaked | Do not treat old encryption as safe. | Re-encrypt with a fresh DEK. |
+| Old algorithm banned | Generally no. | Use new approved algorithm. |
+| Old key destroyed/lost | Impossible. | DR/restore or record data loss. |
 
-### 7.4. RTO và security trade-off
+### 7.4. RTO and security trade-off
 
-Với incident key compromise, mục tiêu có thể không phải **zero downtime** bằng mọi giá. Một khoảng outage có kiểm soát có thể tốt hơn tiếp tục tin một signing key đã bị lộ.
+In a key-compromise incident, the goal may not be **zero downtime** at all costs. A controlled outage can be better than continuing to trust a compromised signing key.
 
-Decision phải dựa vào severity, blast radius, business criticality, evidence và phê duyệt của incident commander; không dùng chiến lược planned rotation mặc định cho mọi sự cố.
+Decisions must reflect severity, blast radius, business criticality, evidence, and incident commander approval—never apply a default planned-rotation strategy to every incident.
 
 ---
 
-## 8. Key inventory: Muốn replace được phải biết key nằm ở đâu
+## 8. Key inventory: to replace keys, you must know where they live
 
-### 8.1. Key identity không phải alias
+### 8.1. Key identity is not an alias
 
-Ví dụ:
+Example:
 
 ```text
 logicalName: billing-kek-current
@@ -432,27 +432,27 @@ oldKeyId:   immutable-kms-key-227
 newKeyId:   immutable-kms-key-381
 ```
 
-Sau cutover alias trỏ `newKeyId`, nhưng wrapped DEKs cũ có thể ghi `oldKeyId`. Nếu inventory chỉ giữ alias, việc tìm dependencies sẽ không đầy đủ.
+After cutover, the alias points to `newKeyId`, yet older wrapped DEKs may record `oldKeyId`. If the inventory stores only aliases, dependency discovery will be incomplete.
 
-### 8.2. Trường inventory khuyến nghị
+### 8.2. Recommended inventory fields
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `immutableKeyId`, `materialVersion` | Key material cụ thể. |
-| `logicalKeyName`, `aliasHistory` | Tên nghiệp vụ và lịch sử cutover. |
-| `keyType`, `algorithm`, `strength` | Kiểm crypto policy. |
-| `purpose`, `allowedOperations` | Không nhầm Sign, Decrypt, Wrap. |
-| `keyOrigin`, `providerRef`, `nonExportable` | Provenance và custody. |
-| `ownerTenant`, `environment`, `dataClassification` | Scope và blast radius. |
-| `state`, `cryptoperiod`, `retireAt` | Vòng đời sử dụng. |
-| `compromiseStatus`, `incidentRef` | Chặn rollback và xử lý trust. |
-| `recipients`, `grants`, `policies` | Quyền sử dụng thực tế. |
+| `immutableKeyId`, `materialVersion` | Specific key material. |
+| `logicalKeyName`, `aliasHistory` | Business name and cutover history. |
+| `keyType`, `algorithm`, `strength` | Crypto policy checks. |
+| `purpose`, `allowedOperations` | Prevents confusing Sign, Decrypt, Wrap. |
+| `keyOrigin`, `providerRef`, `nonExportable` | Provenance and custody. |
+| `ownerTenant`, `environment`, `dataClassification` | Scope and blast radius. |
+| `state`, `cryptoperiod`, `retireAt` | Usage lifecycle. |
+| `compromiseStatus`, `incidentRef` | Blocks rollback and governs trust. |
+| `recipients`, `grants`, `policies` | Actual usage permissions. |
 | `wrappedDekRefs`, `objectVersions`, `backupRefs` | Data dependencies. |
-| `replacementOperationId`, `replacementKeyId` | Lineage old → new. |
-| `lastVerifiedAt`, `verificationSource` | Bằng chứng trạng thái. |
-| `deletionEligibility`, `retentionUntil` | Điều kiện hủy. |
+| `replacementOperationId`, `replacementKeyId` | Old → new lineage. |
+| `lastVerifiedAt`, `verificationSource` | State evidence. |
+| `deletionEligibility`, `retentionUntil` | Destruction criteria. |
 
-Không bao giờ ghi raw private key, plaintext DEK/KEK hoặc passphrase vào inventory.
+Never store raw private keys, plaintext DEKs/KEKs, or passphrases in the inventory.
 
 ### 8.3. Dependency graph
 
@@ -468,66 +468,66 @@ flowchart TB
     C --> V3["New objects"]
 ```
 
-Nhìn graph thấy **replace key** không thể hoàn thành bằng cách đổi alias nếu các cạnh vào old key vẫn tồn tại.
+Looking at the graph shows **replace key** cannot finish merely by switching an alias while edges into the old key remain.
 
-### 8.4. Trạng thái UNKNOWN phải chặn deletion
+### 8.4. UNKNOWN status must block deletion
 
-Một archive chưa scan được hoặc một mobile client offline lâu ngày:
+An unscannable archive or a long-offline mobile client:
 
 ```text
 dependencyStatus=UNKNOWN
 reason=unavailable-for-verification
 ```
 
-Không được báo `MIGRATED` hoặc xóa old KEK khi không thể chứng minh tính an toàn của hành động.
+Never report `MIGRATED` or delete an old KEK when safety cannot be proven.
 
 ---
 
-## 9. Thay DEK cho dữ liệu đối xứng
+## 9. Replacing DEKs for symmetric data
 
-### 9.1. Khi nào phải thay DEK?
+### 9.1. When must a DEK be replaced?
 
-- Raw DEK bị lộ/suspected exposed.
-- DEK có usage/nonce limit hoặc cryptoperiod hết.
-- Thuật toán/mode hoặc key size không còn được cho phép.
-- Dữ liệu được chuyển sang trust boundary/tenant mới.
-- Compliance yêu cầu re-encryption bằng material mới.
+- Raw DEK leaked/suspected exposed.
+- DEK usage/nonce limit or cryptoperiod exhausted.
+- Algorithm/mode or key size no longer permitted.
+- Data moved to a new trust boundary/tenant.
+- Compliance requires re-encryption with fresh material.
 
-### 9.2. Quy trình DEK replacement
+### 9.2. DEK replacement workflow
 
 ```text
-1. Xác định chính xác object và immutable generation bị ảnh hưởng.
-2. Authorize người/workload thực hiện migration, scope và key usage.
-3. Lấy ciphertext + old envelope từ nguồn tin cậy.
-4. Decrypt dưới old DEK/KEK qua approved path.
-5. Xác minh AEAD tag và authenticated context của bản cũ.
-6. Sinh DEK_new độc lập bằng CSPRNG/KMS.
-7. Encrypt plaintext bằng AEAD đã duyệt với nonce mới.
-8. Wrap DEK_new dưới approved KEK, bind context.
-9. Lưu ciphertext/envelope version mới bằng conditional commit.
-10. Verify decrypt/tag và mapping mới trước khi chuyển active pointer.
-11. Kiểm backup/replicas/noncurrent versions và audit.
-12. Dọn plaintext/key buffers best effort; không log secrets.
+1. Identify the exact object and immutable generation affected.
+2. Authorize the migration actor/workload, scope, and key usage.
+3. Fetch ciphertext + old envelope from a trusted source.
+4. Decrypt under old DEK/KEK via an approved path.
+5. Verify the old object's AEAD tag and authenticated context.
+6. Generate independent DEK_new via CSPRNG/KMS.
+7. Encrypt plaintext using approved AEAD with a fresh nonce.
+8. Wrap DEK_new under approved KEK, binding context.
+9. Store new ciphertext/envelope version via conditional commit.
+10. Verify decrypt/tag and new mapping before switching active pointer.
+11. Check backups/replicas/noncurrent versions and audit.
+12. Clear plaintext/key buffers best effort; never log secrets.
 ```
 
-### 9.3. Vì sao AEAD tag phải được verify?
+### 9.3. Why must the AEAD tag be verified?
 
-Không lấy dữ liệu chưa được xác thực từ ciphertext cũ rồi re-encrypt như thể nó hợp lệ. Nếu attacker sửa bản mã/metadata, xác minh tag/AAD của old object phải thất bại trước khi dữ liệu đó được coi là plaintext đáng tin.
+Never take unauthenticated data from an old ciphertext and re-encrypt it as valid. If an attacker modified the ciphertext/metadata, tag/AAD verification on the old object must fail before treating the data as trustworthy plaintext.
 
-### 9.4. Nonce của AES-GCM và key mới
+### 9.4. AES-GCM nonces and fresh keys
 
-Với AES-GCM, việc tái sử dụng cùng `(key, nonce)` cho các plaintext khác nhau là lỗi nghiêm trọng.
+With AES-GCM, reusing `(key, nonce)` for different plaintexts is a severe failure.
 
-Khi replace DEK:
+When replacing a DEK:
 
-- Dùng DEK mới và nonce scheme hợp lệ.
-- Không tái sử dụng old DEK với nonce cũ cho payload đã thay.
-- Đảm bảo uniqueness giữa chunks/retries.
-- Với multipart, có authenticated manifest và unique nonces theo protocol.
+- Use a fresh DEK and valid nonce scheme.
+- Never reuse the old DEK with an old nonce for modified payloads.
+- Guarantee uniqueness across chunks/retries.
+- For multipart objects, enforce authenticated manifests and unique nonces per protocol.
 
-### 9.5. Re-encrypt không xóa bản sao ciphertext cũ
+### 9.5. Re-encryption does not erase old ciphertext copies
 
-Thậm chí sau khi writer chuyển sang ciphertext mới:
+Even after writers switch to new ciphertexts:
 
 ```text
 old object version
@@ -536,17 +536,17 @@ CDN/cache copy
 attacker-held old ciphertext
 ```
 
-có thể còn tồn tại. Nếu old DEK đã lộ, attacker vẫn có thể decrypt **bản ciphertext cũ họ đã có**. Replacement hạn chế exposure tương lai; không đảo ngược lịch sử.
+may still exist. If the old DEK leaked, an attacker can still decrypt **the old ciphertext copy they hold**. Replacement limits future exposure; it does not rewrite history.
 
 ---
 
-## 10. Thay KEK và quản lý envelope encryption
+## 10. Replacing KEKs and managing envelope encryption
 
-### 10.1. KEK có blast radius lớn hơn một DEK
+### 10.1. KEKs have a larger blast radius than a single DEK
 
-Một KEK bảo vệ hàng trăm nghìn/millions DEKs. Nếu KEK bị mất/disabled, nhiều object có thể không decrypt được; nếu KEK raw material lộ, nhiều DEKs có thể bị ảnh hưởng.
+One KEK protects hundreds of thousands or millions of DEKs. If the KEK is lost/disabled, many objects become undecryptable; if raw KEK material leaks, many DEKs may be affected.
 
-### 10.2. Thay KEK bằng rewrap khi chưa có compromise
+### 10.2. Replacing a KEK via rewrap when no compromise occurred
 
 ```mermaid
 flowchart LR
@@ -558,11 +558,11 @@ flowchart LR
     Keep --> Commit
 ```
 
-Một rewrap có thể chỉ thay wrapped DEK metadata, nếu content AAD không ràng buộc trực tiếp vào KEK mutable reference. Phải kiểm design cụ thể.
+A rewrap can change only wrapped-DEK metadata if content AAD does not directly bind the mutable KEK reference. Verify your exact design.
 
-### 10.3. Content AAD và wrapping context nên được phân tách
+### 10.3. Content AAD and wrapping context should be separated
 
-Ví dụ:
+Example:
 
 ```text
 contentAAD = canonical(
@@ -582,34 +582,34 @@ wrapContext = canonical(
 )
 ```
 
-Nếu content AAD đã chứa `wrappingKeyId=v3`, đổi nó thành v4 có thể làm GCM tag không còn khớp. Không được tự hứa rewrap “luôn không cần thay payload” nếu protocol đã bind metadata theo cách khác.
+If content AAD already embedded `wrappingKeyId=v3`, changing it to v4 breaks the GCM tag. Never promise that rewrapping “never touches payloads” if the protocol bound metadata otherwise.
 
-### 10.4. Khi old KEK bị compromise
+### 10.4. When the old KEK is compromised
 
-Đánh giá:
+Assess:
 
-- Có evidence raw KEK đã lộ hay chỉ KMS `Decrypt` grants bị lạm dụng?
-- Attacker có thể có old wrapped DEKs/ciphertext không?
-- Có plaintext DEKs trong cache/log/backups không?
-- KEK có bọc keys nhiều tenant không?
-- Có cần re-encrypt data dưới fresh DEKs không?
-- Retention/legal hold và DR có cho phép migrate/deactivate không?
+- Is there evidence the raw KEK leaked, or were only KMS `Decrypt` grants abused?
+- Could the attacker hold old wrapped DEKs/ciphertexts?
+- Are plaintext DEKs in caches/logs/backups?
+- Does the KEK wrap keys across multiple tenants?
+- Must data be re-encrypted under fresh DEKs?
+- Do retention/legal holds and DR allow migration/deactivation?
 
-**Rewrap chỉ thay lớp bảo vệ DEK**, không làm attacker quên DEKs mà họ đã lấy được.
+**Rewrapping only changes the DEK protection layer**; it does not make attackers forget DEKs they already extracted.
 
-### 10.5. Provider-managed rotation khác replacement toàn phần
+### 10.5. Provider-managed rotation differs from full replacement
 
-Một KMS có thể tự rotate internal key material của **cùng logical KMS key**, hỗ trợ decrypt ciphertext cũ. Không mặc định đó là thay hẳn KMS key resource hoặc migrate dữ liệu.
+A KMS may automatically rotate internal key material of the **same logical KMS key** while keeping old ciphertexts decryptable. Do not assume that equals replacing the entire KMS key resource or migrating data.
 
-Khi chọn resource KEK mới, có thể cần new IAM/grants, new key ID, batch rewrap/re-encrypt và reference migration riêng.
+Selecting a new KEK resource can require new IAM/grants, a new key ID, batch rewrap/re-encryption, and separate reference migration.
 
 ---
 
-## 11. Thay private signing key và trust binding
+## 11. Replacing private signing keys and trust bindings
 
-### 11.1. Signing key khác symmetric encryption key
+### 11.1. Signing keys differ from symmetric encryption keys
 
-Với asymmetric signing:
+With asymmetric signing:
 
 ```text
 Private key S_old -> Sign artifacts
@@ -619,56 +619,56 @@ Private key S_new -> Sign future artifacts
 Public key  P_new -> Verify new artifacts
 ```
 
-Không phải cứ replace private key là phải xóa public key cũ. Nếu old private key **chưa compromise**, public key cũ có thể cần được lưu để verify chữ ký lịch sử.
+Replacing a private key does not mean deleting the old public key. If the old private key was **not compromised**, the old public key may still be needed to verify historical signatures.
 
 ### 11.2. Planned replacement
 
-1. Tạo fresh key pair trong HSM/approved boundary.
-2. Kiểm public/private pairing và key attributes.
-3. Publish new public key qua trusted JWKS/PKI/registry.
-4. Chờ verifier readiness/cache propagation.
-5. Chuyển new Sign operation sang S_new.
-6. Ngừng Sign mới với S_old bằng IAM/HSM usage state.
-7. Giữ P_old cho historical verify theo token expiry/retention.
-8. Thu hồi/hủy old private material khi policy cho phép.
+1. Generate a fresh key pair inside an HSM/approved boundary.
+2. Verify public/private pairing and key attributes.
+3. Publish the new public key via trusted JWKS/PKI/registry.
+4. Wait for verifier readiness/cache propagation.
+5. Cut over new Sign operations to S_new.
+6. Halt new signing with S_old via IAM/HSM usage state.
+7. Retain P_old for historical verification per token expiry/retention.
+8. Revoke/destroy old private material once policy permits.
 
-### 11.3. Incident compromise
+### 11.3. Compromise incident
 
-Nếu S_old bị lộ:
+If S_old leaked:
 
-- Attacker có thể tạo chữ ký giả mà P_old vẫn verify đúng.
-- Giữ P_old trong normal trustset có thể tiếp tục chấp nhận forgery.
-- Có thể cần loại P_old khỏi active verification trust, invalidate credentials, triển khai thêm server-side revocation/version policy.
-- Historic document signatures có thể được đánh giá bằng timestamp/trust evidence phù hợp, **không phải cứ private key bị lộ thì mọi chữ ký từ trước trở nên sai về toán học**.
+- The attacker can forge signatures that P_old still verifies cleanly.
+- Leaving P_old in the active trustset can allow ongoing forgery acceptance.
+- You may need to remove P_old from active verification trust, invalidate credentials, and enforce server-side revocation/version policies.
+- Historical document signatures must be evaluated with appropriate timestamp/trust evidence—**a leaked private key does not make prior signatures mathematically invalid**.
 
-### 11.4. Quyền `Sign` không đồng nghĩa key đã bị export
+### 11.4. `Sign` permission does not mean the key was exported
 
-Nếu private key non-exportable ở HSM và một workload được cấp `Sign` trái phép, đây là **unauthorized key use**. Không tự kết luận raw private key đã bị trích xuất; nhưng chữ ký được tạo có thể gây tác hại tương đương về mặt nghiệp vụ.
+If a private key is non-exportable in an HSM and a workload received unauthorized `Sign` rights, that is **unauthorized key use**. Do not assume raw private key extraction without evidence; yet the generated signatures can cause equivalent business harm.
 
-Nên kiểm `CKA_SIGN`/attributes, grants, identity và business authorization; thay key không thay thế việc vá signing oracle.
+Check `CKA_SIGN`/attributes, grants, identities, and business authorization; replacing the key does not substitute for fixing a signing oracle.
 
-### 11.5. JWT `kid` chỉ là selector
+### 11.5. JWT `kid` is only a selector
 
-Một JWT có:
+A JWT header:
 
 ```json
 {"alg":"EdDSA","kid":"sign-v4"}
 ```
 
-Verifier chỉ nên resolve `kid` trong trusted keyset của đúng issuer và policy, kiểm signature, `exp`, `nbf`, `aud`, issuer, session revocation. Không tải arbitrary JWK URL do token tự khai.
+Verifiers should resolve `kid` only within the trusted keyset for the right issuer and policy, checking signature, `exp`, `nbf`, `aud`, issuer, and session revocation. Never fetch an arbitrary JWK URL declared inside the token.
 
 ---
 
-## 12. Replace HMAC key/shared secret và vấn đề đồng bộ hai phía
+## 12. Replacing HMAC keys/shared secrets and two-sided synchronization
 
-### 12.1. HMAC không có public verifier
+### 12.1. HMAC has no public verifier
 
-HMAC secret được cả producer và verifier giữ. Vì vậy:
+An HMAC secret is held by both producer and verifier. Therefore:
 
-- Phân phối new secret tới verifiers phải qua kênh bảo vệ và IAM.
-- Verifiers có thể tạo MAC nếu nắm secret.
-- Giữ old secret trong overlap làm tăng số secrets có thể bị lạm dụng.
-- Thời gian overlap phải có giới hạn và risk review.
+- Distributing the new secret to verifiers must use a protected channel and IAM.
+- Verifiers holding the secret can also create MACs.
+- Keeping the old secret during an overlap increases the number of exploitable secrets.
+- Overlap duration must be bounded and risk-reviewed.
 
 ### 12.2. Planned replacement
 
@@ -681,21 +681,21 @@ T4: Old messages expire/drain, verifier drops v1
 T5: Revoke/destroy old secret under policy
 ```
 
-Với protocol không có key version selector, có thể cần kiểm một **tập khóa hữu hạn, cho phép rõ ràng**, tránh thử toàn bộ keys và rò thông tin qua response/time differences.
+For protocols lacking a key-version selector, you may need to check a **small, explicitly allowed set of keys**, avoiding brute-forcing all keys or leaking info via response/timing differences.
 
-### 12.3. Khi secret đã lộ
+### 12.3. When the secret leaked
 
-Không kéo dài dual-accept vô hạn chỉ để tránh downtime. Cần cutover mới và stop accepting old MACs theo incident policy. Có thể invalidate messages/sessions cũ, thêm replay controls và đánh giá attacker-generated messages.
+Never extend dual-acceptance indefinitely just to avoid downtime. Cut over to the new secret and stop accepting old MACs per incident policy. Invalidate old messages/sessions, add replay controls, and assess attacker-generated messages.
 
-### 12.4. Key derivation và sự khác biệt
+### 12.4. Key derivation and differences
 
-Nếu master secret dùng HKDF để dẫn xuất nhiều keys, thay master secret có thể làm thay toàn bộ derived material. Cần domain separation, purpose-specific key IDs/version và migration cho dữ liệu cũ. Không giả định đổi salt/public label là thay master secret đã bị lộ.
+If a master secret uses HKDF to derive multiple keys, replacing the master secret changes all derived material. Enforce domain separation, purpose-specific key IDs/versions, and migration for legacy data. Never assume changing a salt/public label replaces an exposed master secret.
 
 ---
 
-## 13. Replace TLS/mTLS và SSH key: Key, certificate và trust chain
+## 13. Replacing TLS/mTLS and SSH keys: Keys, certificates, and trust chains
 
-### 13.1. Thay TLS private key khác gia hạn certificate
+### 13.1. Replacing a TLS private key differs from renewing a certificate
 
 ```text
 TLS private key:  private signing/authentication material
@@ -703,80 +703,80 @@ TLS certificate: binds public key to subject under issuer trust
 CA chain:        trust hierarchy
 ```
 
-Nếu chỉ renew certificate giữ same key pair, đó không phải full key replacement.
+Renewing a certificate while keeping the same key pair is not a full key replacement.
 
-Khi private key bị compromise, tạo **new key pair**, phát hành certificate mới, triển khai và thu hồi certificate/trust cũ theo CA/PKI policy.
+When a private key is compromised, generate a **new key pair**, issue a new certificate, deploy it, and revoke the old certificate/trust per CA/PKI policy.
 
 ### 13.2. Planned TLS/mTLS rollout
 
-- Chuẩn bị new keypair/certificate đúng SAN, EKU, chain.
-- Kiểm client trust store, CA/intermediate compatibility.
-- Deploy canary và quan sát TLS handshake errors.
-- Rolling rollout server identity/cert config.
-- Với mTLS client, đảm bảo server trust/allowlist được cập nhật trước client cutover.
-- Kiểm cached credentials, key manager reload và session resumption semantics.
-- Thu hồi old cert/key theo plan.
+- Prepare a new keypair/certificate with correct SAN, EKU, and chain.
+- Verify client trust stores and CA/intermediate compatibility.
+- Canary deploy and monitor TLS handshake errors.
+- Rolling rollout of server identity/cert configs.
+- For mTLS clients, ensure server trust/allowlists update before client cutover.
+- Verify credential caches, key manager reloads, and session resumption semantics.
+- Revoke old cert/key per plan.
 
-### 13.3. Sự cố private key TLS
+### 13.3. TLS private key incidents
 
-Cần:
+Required steps:
 
-- Revoke certificate nếu phù hợp.
-- Thay pair/cert trên tất cả endpoints/regions.
-- Đánh giá khả năng MITM/impersonation trong thời gian lộ.
-- Kiểm các service còn trust old cert/pin.
-- Không giả định CRL/OCSP được mọi client kiểm cùng cách.
-- Không dump TLS traffic secrets để “chẩn đoán”.
+- Revoke the certificate if appropriate.
+- Replace the keypair/cert across all endpoints/regions.
+- Assess MITM/impersonation possibility during the exposure window.
+- Check services still trusting/pinning the old cert.
+- Never assume CRL/OCSP is checked identically by every client.
+- Never dump TLS traffic secrets to “diagnose.”
 
 ### 13.4. SSH host key replacement
 
-Host key rotation cần bảo vệ mapping **host identity → trusted public key**. Không đơn giản xóa `known_hosts` và bật cơ chế bỏ qua host key verification.
+Host key rotation must protect the **host identity → trusted public key** mapping. Never simply wipe `known_hosts` and disable host-key verification.
 
-Nếu host private key bị lộ:
+If a host private key leaks:
 
-- Phát hành host key mới.
-- Cập nhật trusted host key records qua kênh bảo vệ.
-- Giới hạn/chấm dứt trust key cũ theo risk.
-- Điều tra spoofed host/session trong exposure window.
+- Issue a new host key.
+- Update trusted host key records over a protected channel.
+- Restrict/terminate trust in the old key per risk.
+- Investigate spoofed hosts/sessions during the exposure window.
 
 ### 13.5. SSH user key replacement
 
-Thay user public/private pair phải xét:
+Replacing a user public/private pair must address:
 
-- Authorized keys và IAM cấp quyền.
+- Authorized keys and granting IAM.
 - Endpoint/bastion configurations.
-- Known copies của private key và agent forwarding.
-- Old key revocation và access logs.
-- Không yêu cầu người dùng gửi private key qua ticket/chat để xác minh.
+- Known copies of the private key and agent forwarding.
+- Old-key revocation and access logs.
+- Never ask users to send their private key via ticket/chat for verification.
 
 ---
 
-## 14. KMS/HSM: Thay key nhưng vẫn enforce key custody
+## 14. KMS/HSM: Replacing keys while preserving key custody
 
-### 14.1. Key replacement không cần export raw KEK
+### 14.1. Key replacement does not require exporting raw KEKs
 
-Một HSM có thể sinh new key object và cung cấp key wrapping/rewrapping operation **trong module**. Khi có approved workflow, raw KEK không cần rời module.
+An HSM can generate a new key object and perform key wrapping/rewrapping **inside the module**. With an approved workflow, the raw KEK never leaves the module.
 
-Không đặt mục tiêu “migrate cho nhanh” cao hơn non-exportability policy.
+Never prioritize “faster migration” over non-exportability policies.
 
 ### 14.2. Key operation attributes
 
-| Operation/attribute | Cần xét khi replace |
+| Operation/attribute | Considerations during replacement |
 |---|---|
-| `SIGN` | Old signing grants bị dừng, new signing key đúng purpose. |
-| `VERIFY` | Public trust của old/new versions theo policy. |
-| `ENCRYPT` | New-originator use chỉ dưới key được duyệt. |
-| `DECRYPT` | Historical ciphertext path theo key ID/retention. |
-| `WRAP/UNWRAP` | Source/destination KEK và data-key lifecycle. |
-| `DERIVE` | Master key/context version, derived-key dependencies. |
+| `SIGN` | Old signing grants stopped; new signing key has right purpose. |
+| `VERIFY` | Public trust of old/new versions per policy. |
+| `ENCRYPT` | New-originator use only under approved key. |
+| `DECRYPT` | Historical ciphertext path by key ID/retention. |
+| `WRAP/UNWRAP` | Source/destination KEKs and data-key lifecycles. |
+| `DERIVE` | Master key/context versions, derived-key dependencies. |
 | `EXPORT/IMPORT` | Approval, origin/provenance, wrapping mechanisms. |
 | `DISABLE/DESTROY` | Dependencies, SoD, actual provider state. |
 
-PKCS#11 thường có attributes như `CKA_SIGN`, `CKA_DECRYPT`, `CKA_WRAP`, `CKA_UNWRAP`, `CKA_EXTRACTABLE`; semantics thực tế phụ thuộc key type/token/vendor.
+PKCS#11 typically uses attributes like `CKA_SIGN`, `CKA_DECRYPT`, `CKA_WRAP`, `CKA_UNWRAP`, `CKA_EXTRACTABLE`; actual semantics depend on key type/token/vendor.
 
-### 14.3. Cấp quyền mới không có nghĩa quyền cũ biến mất
+### 14.3. Granting new permissions does not remove old ones
 
-Nếu tạo `newKeyId` và cập nhật app, old KMS grants có thể vẫn còn. Cần:
+If you create `newKeyId` and update the app, old KMS grants may remain. You must:
 
 ```text
 create/authorize new grants
@@ -786,21 +786,21 @@ audit actual state
 limit historical use when justified
 ```
 
-### 14.4. KMS `Decrypt` success không chứng minh nghiệp vụ hợp lệ
+### 14.4. KMS `Decrypt` success does not prove business validity
 
-Một backend có `Decrypt` rộng có thể bị lợi dụng thành **confused deputy**. Trước khi unwrap DEK, kiểm người dùng và resource/tenant qua trusted registry, sau đó KMS IAM/encryption context thực thi thêm.
+A backend holding broad `Decrypt` rights can be exploited as a **confused deputy**. Before unwrapping a DEK, validate user and resource/tenant against a trusted registry, then enforce KMS IAM/encryption context on top.
 
-Thay KEK không sửa được lỗ hổng authorization nếu service role vẫn cho phép decrypt mọi tenant.
+Replacing the KEK will not fix an authorization flaw if the service role still permits decrypting any tenant.
 
-### 14.5. Khả năng import/reimport
+### 14.5. Import/reimport capabilities
 
-Một imported key reimport cùng raw bytes **không phải fresh replacement**, dù resource status đổi. Khi material cũ bị lộ, phải dùng independent new material; kiểm BYOK origin, import token/session, HSM custody, exportability và audit.
+Reimporting the same raw bytes into an imported key **is not a fresh replacement**, even if the resource status changes. When old material leaked, you must use independent fresh material; verify BYOK origin, import tokens/sessions, HSM custody, exportability, and audits.
 
 ---
 
-## 15. Key selection và backward compatibility khi chuyển sang key mới
+## 15. Key selection and backward compatibility during transition
 
-### 15.1. Writers và readers có nhịp khác nhau
+### 15.1. Writers and readers move at different paces
 
 ```text
 Before:
@@ -816,11 +816,11 @@ After:
  reader only allows K_old for approved historical uses, if any
 ```
 
-**Reader compatibility trước writer cutover** giúp giảm lỗi trong planned replacement. Khi key cũ compromised, có thể cần ưu tiên revoke và chấp nhận gián đoạn.
+**Reader compatibility before writer cutover** reduces errors in planned replacement. When the old key is compromised, you may need to prioritize revocation and accept disruption.
 
-### 15.2. Key/version trong artifact
+### 15.2. Key/version inside artifacts
 
-Ví dụ envelope:
+Envelope example:
 
 ```json
 {
@@ -832,38 +832,38 @@ Ví dụ envelope:
 }
 ```
 
-Ví dụ JWS:
+JWS example:
 
 ```json
 {"alg":"EdDSA","kid":"issuer-a-sign-v5"}
 ```
 
-**Selector không phải authority.** Mọi key references cần đối chiếu trusted registry, scope, algorithm, issuer/tenant/purpose.
+**Selectors are not authority.** Every key reference must be checked against a trusted registry, scope, algorithm, and issuer/tenant/purpose.
 
-### 15.3. Không thử mọi khóa đến khi decrypt thành công
+### 15.3. Never try every key until decryption succeeds
 
-Sai:
+Wrong:
 
 ```text
 for each KMS key in account:
     attempt decrypt until it works
 ```
 
-Vừa tốn tài nguyên, vừa có thể làm lộ cross-tenant data, tạo oracle và phá audit. Chọn đúng key qua metadata/registry được xác thực rồi kiểm allowed operation.
+This wastes resources, risks cross-tenant data leakage, creates oracles, and breaks auditing. Select the right key via authenticated metadata/registry and verify allowed operations.
 
-### 15.4. Active alias và immutable key ID
+### 15.4. Active alias vs immutable key ID
 
-`alias/current` có thể đổi. Stored ciphertext, signed artifacts và audit cần biết **key material/version cụ thể**, không dùng alias hiện tại để suy ra lịch sử.
+`alias/current` can change. Stored ciphertexts, signed artifacts, and audits must record **specific key material/versions**, never relying on the current alias to infer history.
 
-### 15.5. Không chấp nhận algorithm downgrade
+### 15.5. Never accept algorithm downgrades
 
-Khi cùng lúc tồn tại key cũ và mới, verifier/reader không được cho phép caller tự ép dùng deprecated weak algorithm. Gắn algorithm/purpose vào trusted key record, không tin mỗi token/envelope header.
+When old and new keys coexist, verifiers/readers must not let callers force a deprecated weak algorithm. Bind algorithm/purpose in the trusted key record rather than trusting token/envelope headers alone.
 
 ---
 
-## 16. Planned cutover, emergency cutover và rollback
+## 16. Planned cutover, emergency cutover, and rollback
 
-### 16.1. Planned: chuẩn bị từng lớp
+### 16.1. Planned: layer-by-layer preparation
 
 ```mermaid
 sequenceDiagram
@@ -883,9 +883,9 @@ sequenceDiagram
     Owner->>KMS: Restrict/retire old key after gates
 ```
 
-### 16.2. Emergency: Không để availability phá containment
+### 16.2. Emergency: Do not let availability break containment
 
-Nếu old key compromised:
+If the old key is compromised:
 
 ```text
 contain old credential/operation
@@ -896,34 +896,34 @@ invalidate compromised old acceptance
 reconcile affected artifacts/data
 ```
 
-Có thể không thực hiện đầy đủ “dual acceptance” bình thường. Chính sách chấp nhận old verification phải được Security/Incident Commander duyệt dựa trên rủi ro giả mạo.
+Full normal “dual acceptance” may not be safe. Policy for accepting old verification must be approved by Security/Incident Commander based on forgery risk.
 
-### 16.3. Rollback không đảo ngược ciphertext/chữ ký đã sinh
+### 16.3. Rollback does not undo already-generated ciphertexts/signatures
 
-Nếu đã có token mới ký bằng new key, rollback signer sang old key không làm token mới mất đi. Nếu new object đã encrypt dưới DEK/KEK mới, old reader vẫn phải hỗ trợ nó.
+If new tokens were signed with the new key, rolling the signer back to the old key does not erase those new tokens. If new objects were encrypted under a new DEK/KEK, readers must still support them.
 
-Không xóa new key/trust trong lúc rollback mà chưa kiểm những artifacts đã tạo.
+Never delete new keys/trust during a rollback without checking artifacts already created.
 
-### 16.4. Các điều kiện cấm rollback
+### 16.4. Conditions forbidding rollback
 
-- Raw old key đã lộ hoặc có căn cứ compromise nghiêm trọng.
-- Old algorithm/mode không còn an toàn/được phép.
-- Old key originator cryptoperiod hoặc usage limits bị vượt.
-- Old key đã destroyed/lost.
-- Security đã revoke trust và yêu cầu forward-fix.
-- Chính sách regulatory không cho tái kích hoạt.
+- Old raw key leaked or serious compromise grounds exist.
+- Old algorithm/mode is no longer secure/permitted.
+- Old key's originator cryptoperiod or usage limits were exceeded.
+- Old key was destroyed/lost.
+- Security revoked trust and mandated forward-fix.
+- Regulatory policy forbids reactivation.
 
-### 16.5. Feature flag không phải key custody
+### 16.5. A feature flag is not key custody
 
-Một flag `enableNewKey=true` không tự tạo key, chặn old grants, bảo vệ key storage hay chứng minh KMS actual state. Phải có control plane, IAM/provider checks và audit riêng.
+A flag `enableNewKey=true` does not generate keys, block old grants, protect key storage, or confirm actual KMS state. You need a control plane, IAM/provider checks, and separate auditing.
 
 ---
 
-## 17. Key replacement và access decision trước crypto operation
+## 17. Key replacement and access decisions before crypto operations
 
-### 17.1. Ai được phép thực hiện replacement?
+### 17.1. Who is allowed to execute replacement?
 
-Một quy trình thay khóa thường cần quyền:
+A key replacement workflow typically requires permissions to:
 
 ```text
 Create/Generate new key
@@ -934,22 +934,22 @@ Disable/retire old key
 Schedule destruction
 ```
 
-Không có lý do một service writer thường ngày phải có toàn bộ quyền này.
+There is no reason a routine writer service should hold all these permissions.
 
 ### 17.2. Separation of duties
 
-- **Key custodian:** quản lý key origin/lifecycle, approvals.
-- **Application owner:** thay key references/reader compatibility, business authz.
-- **Security/incident response:** đánh giá compromise, containment và evidence.
-- **SRE/platform:** rollout, rollback, DR và monitoring.
-- **Auditor:** xem metadata/logs, không cần raw secrets.
-- **Data governance:** retention/legal hold và data erasure decisions.
+- **Key custodian:** manages key origin/lifecycle, approvals.
+- **Application owner:** updates key references/reader compatibility, business authz.
+- **Security/incident response:** assesses compromise, containment, and evidence.
+- **SRE/platform:** rollout, rollback, DR, and monitoring.
+- **Auditor:** inspects metadata/logs, needs no raw secrets.
+- **Data governance:** retention/legal hold and data erasure decisions.
 
-Những key có blast radius lớn có thể yêu cầu dual-control/quorum trước khi destroy hoặc export.
+Keys with large blast radii may require dual-control/quorum before destruction or export.
 
-### 17.3. Quyết định trước Decrypt/Unwrap
+### 17.3. Decisions before Decrypt/Unwrap
 
-Một migration worker có quyền KMS rộng cũng cần được kiểm:
+Even a migration worker with broad KMS rights must validate:
 
 ```text
 subject/workload identity
@@ -963,23 +963,23 @@ migration lease/expiry
 allowed data class/region
 ```
 
-Không lấy arbitrary old/new KMS IDs từ client làm đầu vào cho một `ReEncrypt` endpoint đặc quyền.
+Never take arbitrary old/new KMS IDs from clients as input to a privileged `ReEncrypt` endpoint.
 
-### 17.4. Chặn key substitution trong trust update
+### 17.4. Preventing key substitution during trust updates
 
-Công bố new public key phải xác minh provenance/issuer/certificate chain và approvals. Nếu attacker thay public key trong JWKS, họ có thể tạo signatures hợp lệ dưới key của mình đối với verifier tin registry bị nhiễm.
+Publishing a new public key must verify provenance/issuer/certificate chain and approvals. If an attacker injects their own public key into JWKS, they can forge valid signatures against verifiers trusting the poisoned registry.
 
-### 17.5. Fail closed trước thao tác nguy hiểm
+### 17.5. Fail closed before dangerous operations
 
-Nếu inventory, approval hoặc KMS key state không truy vấn được, không tự “cho phép migration tạm thời”. Với action có nguy cơ làm mất dữ liệu/hủy key, `UNKNOWN` phải dẫn đến chặn hoặc quy trình ngoại lệ được phê duyệt, không tự cho `PERMIT`.
+If inventory, approval, or KMS key state cannot be queried, never “allow migration temporarily.” For actions risking data loss/key destruction, `UNKNOWN` must block or enter an approved exception workflow—never default to `PERMIT`.
 
 ---
 
-## 18. Versioning, object metadata và các bản sao lịch sử
+## 18. Versioning, object metadata, and historical copies
 
-### 18.1. Một đường dẫn object có thể phụ thuộc nhiều keys
+### 18.1. One object path can depend on multiple keys
 
-Khi object storage bật versioning:
+When object storage enables versioning:
 
 ```text
 bucket/invoices/7821.pdf:
@@ -988,54 +988,54 @@ bucket/invoices/7821.pdf:
   historical v1 -> DEK-A -> KEK-v2
 ```
 
-Thay KEK-v3 rồi nhìn current v3 là **không đủ**. Noncurrent versions, backup và archive có thể vẫn cần v3 hoặc v2.
+Replacing KEK-v3 and looking only at current v3 is **not enough**. Noncurrent versions, backups, and archives may still depend on v3 or v2.
 
-### 18.2. Metadata cần cho việc giải mã sau replacement
+### 18.2. Metadata needed for decryption after replacement
 
-| Field | Lý do cần lưu | Điều cần bảo vệ |
+| Field | Why store it | What to protect |
 |---|---|---|
-| `formatVersion` | Parse đúng envelope. | Schema allowlist, chống downgrade. |
-| `applicationObjectId/generation` | Context bất biến. | Trusted identity/anti-rollback. |
-| `contentAlgorithm` | Chọn AEAD đúng. | Approved algorithm policy. |
-| `contentKeyId` | Keying material của payload. | Stable reference. |
-| `nonce/tagLocation` | Xác minh AES-GCM. | Không sửa/lặp nonce; integrity. |
-| `wrappedDek` hoặc reference | Mở DEK an toàn. | Không chứa raw DEK. |
-| `wrappingKeyId/version` | Resolve KEK lịch sử. | Immutable ID, trusted mapping. |
-| `aadSchemaVersion` | Tạo expected AAD. | Canonical format. |
-| `storageVersionId` | Version thực tế. | Registry và authorization. |
-| `replacementGenerationId` | Lineage migration. | Versioned atomic commit. |
-| `migrationStatus` | Progress PASS/FAIL/UNKNOWN. | Đối soát và audit. |
+| `formatVersion` | Parse envelope properly. | Schema allowlist, anti-downgrade. |
+| `applicationObjectId/generation` | Immutable context. | Trusted identity/anti-rollback. |
+| `contentAlgorithm` | Choose right AEAD. | Approved algorithm policy. |
+| `contentKeyId` | Payload keying material. | Stable reference. |
+| `nonce/tagLocation` | Verify AES-GCM. | No modification/reuse of nonce; integrity. |
+| `wrappedDek` or reference | Unwrap DEK safely. | Must not contain raw DEK. |
+| `wrappingKeyId/version` | Resolve historical KEK. | Immutable ID, trusted mapping. |
+| `aadSchemaVersion` | Reconstruct expected AAD. | Canonical format. |
+| `storageVersionId` | Actual version. | Registry and authorization. |
+| `replacementGenerationId` | Migration lineage. | Versioned atomic commit. |
+| `migrationStatus` | Progress PASS/FAIL/UNKNOWN. | Reconciliation and auditing. |
 
-### 18.3. Metadata cũng có thể bị tấn công
+### 18.3. Metadata can be attacked too
 
-Attacker có quyền sửa metadata có thể cố đổi `tenantId`, `kekId`, `algorithm`, `nonce` hoặc `wrappedDEK`. AES-GCM authentication tag chỉ xác thực ciphertext và **AAD thật sự đã đưa vào phép mã hóa**; nó không tự bảo vệ mọi JSON field/metadata.
+An attacker able to modify metadata may try altering `tenantId`, `kekId`, `algorithm`, `nonce`, or `wrappedDEK`. The AES-GCM authentication tag authenticates only the ciphertext and **the actual AAD passed to encryption**; it does not automatically protect all JSON fields/metadata.
 
-Cần trusted registry, canonical AAD, authenticated envelope/manifest, policy allowlist. Không lấy `tenantId` từ blob không đáng tin rồi coi đó là bằng chứng quyền truy cập.
+Use a trusted registry, canonical AAD, authenticated envelopes/manifests, and policy allowlists. Never read `tenantId` from an untrusted blob and treat it as proof of access rights.
 
-### 18.4. Storage version ID có thể chưa biết khi mã hóa
+### 18.4. Storage version IDs may be unknown at encryption time
 
-Một số object stores sinh storage version ID sau PUT. Không thể đưa ID chưa tồn tại vào content AAD một cách trung thực. Dùng **immutable application generation ID** cấp trước, sau PUT ghi mapping tới version ID thực trong registry có kiểm soát.
+Some object stores assign storage version IDs only after PUT. You cannot honestly place a not-yet-existing ID inside content AAD. Assign an **immutable application generation ID** beforehand, then record its mapping to the real version ID in a controlled registry after PUT.
 
-### 18.5. Anti-rollback khi thay khóa
+### 18.5. Anti-rollback during key replacement
 
-Old ciphertext có tag hợp lệ vẫn có thể là version bị replay. Reader phải xác định **version nào còn được phép**, qua trusted current pointer/monotonic revision hoặc chính sách archival. Cryptographic validation không thay business authorization và anti-rollback state.
+An old ciphertext with a valid tag can still be a replayed version. Readers must determine **which version is still permitted**, via trusted current pointers/monotonic revisions or archival policies. Cryptographic validation does not replace business authorization and anti-rollback state.
 
 ---
 
-## 19. Migration stored ciphertext an toàn
+## 19. Migrating stored ciphertexts safely
 
-### 19.1. Chọn đúng hành động
+### 19.1. Choosing the right action
 
-| Tình huống | Hành động cân nhắc |
+| Situation | Action to consider |
 |---|---|
-| Planned KEK replacement, DEKs chưa lộ | Rewrap DEKs; body có thể giữ nguyên. |
-| KEK lộ, DEKs có nguy cơ bị unwrap | Đánh giá DEK replacement/re-encryption, không chỉ rewrap. |
-| Raw DEK lộ | Fresh DEK + re-encrypt affected data. |
-| Algorithm bị cấm | Re-encrypt với approved algorithm/protocol. |
-| KMS/account migration | Target key và rewrap/re-encrypt theo provider semantics. |
-| Key mất, không còn đường decrypt | Không thể tự tạo lại plaintext từ ciphertext; tìm recovery path hoặc ghi nhận data loss. |
+| Planned KEK replacement, DEKs unexposed | Rewrap DEKs; body may remain unchanged. |
+| KEK leaked, DEKs at risk of unwrap | Evaluate DEK replacement/re-encryption, not only rewrap. |
+| Raw DEK leaked | Fresh DEK + re-encrypt affected data. |
+| Algorithm banned | Re-encrypt with approved algorithm/protocol. |
+| KMS/account migration | Target key and rewrap/re-encrypt per provider semantics. |
+| Key lost, no decrypt path | Cannot reconstruct plaintext from ciphertext; seek recovery path or record data loss. |
 
-### 19.2. Workflow một object
+### 19.2. Single-object workflow
 
 ```mermaid
 flowchart TD
@@ -1051,48 +1051,48 @@ flowchart TD
     Commit -->|"NO"| Retry["Reconcile version conflict and retry safely"]
 ```
 
-Phải kiểm **old AEAD tag/AAD** trước khi coi plaintext là đáng tin, và **new AEAD tag/AAD** sau migration. Không giải mã thử lần lượt qua arbitrary keys khi kiểm tra thất bại.
+Always check the **old AEAD tag/AAD** before trusting plaintext, and the **new AEAD tag/AAD** after migration. Never loop through arbitrary keys trying to decrypt when checks fail.
 
-### 19.3. Atomicity ở cấp ứng dụng
+### 19.3. Application-level atomicity
 
-Nếu ciphertext và envelope nằm ở hai objects, không thể mặc định hai PUT là transaction nguyên tử. Các lựa chọn gồm:
+If ciphertext and envelope live in two separate objects, two PUTs are not inherently an atomic transaction. Options include:
 
-- Immutable generations và versioned manifest.
-- Conditional writes/compare-and-swap pointer.
-- Transactional registry commit.
-- Commit marker và idempotent retry.
-- Garbage collection old material sau khi reader và DR đã chuyển.
+- Immutable generations and versioned manifests.
+- Conditional writes/compare-and-swap pointers.
+- Transactional registry commits.
+- Commit markers and idempotent retries.
+- Garbage-collecting old material only after readers and DR transition.
 
-Không xóa old reference trước khi new object có thể decrypt/verify.
+Never delete old references before the new object can be decrypted/verified.
 
-### 19.4. Batch migration nhiều worker
+### 19.4. Multi-worker batch migration
 
-- Phân vùng theo tenant, key version, data class, region.
-- Dùng operationId/idempotency token, leases và bounded concurrency.
-- KMS throttling: retry có backoff/jitter, không unlimited parallelism.
-- Retry không tái sử dụng `(DEK, nonce)` với plaintext khác.
-- Kiểm checkpoint, logs, failed items và orphaned envelopes.
-- Đo chi phí KMS, object PUT/GET, egress, audit events.
-- Không bỏ `FAILED` hoặc `UNKNOWN` khỏi denominator completion.
+- Partition by tenant, key version, data class, region.
+- Use operationId/idempotency tokens, leases, and bounded concurrency.
+- KMS throttling: retry with backoff/jitter, not unbounded parallelism.
+- Retries must never reuse `(DEK, nonce)` with different plaintext.
+- Track checkpoints, logs, failed items, and orphaned envelopes.
+- Measure KMS costs, object PUT/GET, egress, audit events.
+- Never exclude `FAILED` or `UNKNOWN` from completion denominators.
 
-### 19.5. Retention lock và archive
+### 19.5. Retention locks and archives
 
-Object bị legal hold/Object Lock có thể không thể overwrite. Migration có thể tạo generation mới nhưng old version vẫn tồn tại và có key dependency. Phải tách **chuyển đường đọc active** khỏi **xóa dữ liệu cũ**, đồng thời tôn trọng retention.
+Objects under legal hold/Object Lock may not be overwritable. Migration can create a new generation while the old version remains with its key dependency. Separate **switching active read paths** from **deleting legacy data**, while honoring retention.
 
 ---
 
-## 20. Java 17: Demo thay signing key Ed25519 và thu hồi trust cũ
+## 20. Java 17: Demo replacing an Ed25519 signing key and revoking old trust
 
-Ví dụ này mô phỏng **compromise response**:
+This example simulates **compromise response**:
 
-1. Có old signing pair và artifact được ký hợp lệ.
-2. Sinh một **new independent Ed25519 pair**.
-3. Đăng ký public key mới vào trusted verifier registry.
-4. Chuyển active signing key sang new private key.
-5. Đặt old verifier entry thành `REVOKED` theo giả định incident.
-6. Chứng minh artifact mới verify được; artifact cũ bị từ chối **theo policy** dù chữ ký cũ có thể vẫn đúng toán học.
+1. Starts with an old signing pair and a validly signed artifact.
+2. Generates a **new independent Ed25519 pair**.
+3. Registers the new public key in the trusted verifier registry.
+4. Switches the active signing key to the new private key.
+5. Marks the old verifier entry `REVOKED` per incident assumption.
+6. Proves new artifacts verify while old artifacts are rejected **by policy**, even though old signatures remain mathematically valid.
 
-Đây là **demo trong bộ nhớ**, không kết nối KMS/HSM hoặc issuer/JWKS thật. Với production, private key nên được giữ non-exportable trong HSM/provider khi policy yêu cầu, và trust updates phải qua authenticated control plane.
+This is an **in-memory demo** without real KMS/HSM or issuer/JWKS connections. In production, private keys should stay non-exportable inside an HSM/provider when policy requires, and trust updates must go through an authenticated control plane.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1265,7 +1265,7 @@ public final class ReplaceSigningKeyDemo {
 }
 ```
 
-### 20.1. Kết quả dự kiến
+### 20.1. Expected output
 
 ```text
 Old initially accepted: true
@@ -1274,27 +1274,27 @@ Old revoked: true
 Tampering rejected: true
 ```
 
-Đây là kết quả **dự kiến theo logic của Java 17**, không phải khẳng định đã compile hoặc test trên HSM thực.
+This is the **expected output by Java 17 logic**, not an assertion of having compiled or tested against a physical HSM.
 
-### 20.2. Điều gì được minh họa?
+### 20.2. What is demonstrated?
 
-- Tạo key pair mới, không đổi alias tới cùng raw material.
-- Verifier chọn public key từ registry tin cậy theo immutable key ID.
-- New Sign dùng private key mới.
-- Old trust được từ chối có chủ đích theo incident policy.
-- Chữ ký của payload bị sửa sẽ không verify.
-- Không ghi raw secret vào audit.
+- Generates a fresh key pair rather than repointing an alias to the same raw material.
+- Verifier picks the public key from a trusted registry by immutable key ID.
+- New Sign operations use the fresh private key.
+- Old trust is intentionally rejected per incident policy.
+- Signatures over modified payloads fail verification.
+- No raw secrets are written to audit logs.
 
-### 20.3. Giới hạn bảo mật
+### 20.3. Security limitations
 
-- JVM có thể còn old private key trong heap/GC; thay `activeKeyPair` không bảo đảm secure zeroization.
-- `HashMap` không thread-safe; cập nhật nhiều dịch vụ/JWKS cần versioned atomic control-plane rollout.
-- Demo không xác thực người gọi, không thực hiện approved business transaction checks.
-- `SignedArtifact` có byte arrays mutable; cần defensive copying và schema/protocol canonicalization.
-- Không có JWT issuer/audience/exp/nbf, sessions, historical signature trust validation hoặc reliable timestamp.
-- Không có KMS/HSM IAM/grant revocation, attestation, audit integrity hoặc key pinning.
-- Revocation ngay lập tức có thể gây outage; trong compromise case cần cân nhắc containment và thông báo theo policy.
-- Không coi `old rejected` là bằng chứng các bản sao token old bên ngoài không thể bị sử dụng nếu verifiers khác chưa nhận trust update.
+- The JVM may retain the old private key in heap/GC; overwriting `activeKeyPair` does not guarantee secure zeroization.
+- `HashMap` is not thread-safe; updating multiple services/JWKS requires versioned atomic control-plane rollouts.
+- Demo does not authenticate callers or enforce approved business transaction checks.
+- `SignedArtifact` holds mutable byte arrays; production requires defensive copying and schema/protocol canonicalization.
+- Lacks JWT `iss/aud/exp/nbf`, sessions, historical signature trust validation, or reliable timestamps.
+- Lacks KMS/HSM IAM/grant revocation, attestation, audit integrity, or key pinning.
+- Immediate revocation can cause outages; compromise cases must weigh containment and notifications per policy.
+- `old rejected` does not prove external copies of old tokens cannot be used where other verifiers have not yet received the trust update.
 
 ### 20.4. Production boundary
 
@@ -1305,13 +1305,13 @@ Control plane  -> revoke old Sign grants and trust, audit/readiness
 Incident team  -> invalidate sessions and investigate forgery window
 ```
 
-Verifier không cần biết raw private key.
+Verifiers never need to know the raw private key.
 
 ---
 
-## 21. Pseudocode thay DEK sau compromise
+## 21. Pseudocode for replacing a DEK after compromise
 
-Đoạn dưới là **pseudocode**, không phải SDK của bất kỳ KMS cụ thể nào:
+Below is **pseudocode**, not the SDK of any specific KMS:
 
 ```text
 replaceDekForObject(objectGenerationId, incidentOperationId):
@@ -1359,27 +1359,27 @@ replaceDekForObject(objectGenerationId, incidentOperationId):
   schedule approved cleanup of old dependencies
 ```
 
-### 21.1. Nonce reuse khi retry
+### 21.1. Nonce reuse on retries
 
-Nếu worker timeout rồi retry cùng `(DEK, nonce)` với plaintext khác, AES-GCM có thể bị phá nghiêm trọng. Có thể tạo **fresh DEK per immutable attempt/generation** hoặc phát lại đúng ciphertext bytes đã tạo thay vì re-encrypt nội dung đã thay dưới cùng nonce.
+If a worker times out and retries with the same `(DEK, nonce)` on different plaintext, AES-GCM can break catastrophically. Generate a **fresh DEK per immutable attempt/generation** or replay the exact already-created ciphertext bytes rather than re-encrypting altered content under the same nonce.
 
-### 21.2. Không chuyển integrity failure thành “try another key”
+### 21.2. Never turn integrity failures into “try another key”
 
-Sai AEAD tag/AAD là lỗi phải fail safely và điều tra; không thử qua mọi KEKs, không bỏ tag, không trả partial plaintext.
+An AEAD tag/AAD mismatch must fail safely and trigger investigation; never loop over all KEKs, drop the tag, or return partial plaintext.
 
-### 21.3. Java memory hygiene có giới hạn
+### 21.3. Limits of Java memory hygiene
 
-Một SDK có thể trả plaintext DEK cho app. Zeroize mảng trong Java chỉ best effort: provider và GC có thể giữ copies. Nếu policy yêu cầu key never-export, dùng KMS/HSM operations giữ key trong module boundary thích hợp, không tự mô phỏng bằng raw config.
+An SDK may return a plaintext DEK to the app. Zeroing arrays in Java is only best effort: crypto providers and GC may hold copies. When policy requires never-exportable keys, perform KMS/HSM operations inside the proper module boundary rather than simulating them in raw configs.
 
-### 21.4. Provider semantics không đồng nhất
+### 21.4. Provider semantics are non-uniform
 
-Các KMS khác nhau có API `GenerateDataKey`, `ReEncrypt`, `WrapKey`, `UnwrapKey` và policy/region restrictions khác nhau. Không tự giả định một operation rewrap giữa hai accounts giữ key material hoàn toàn bên trong HSM; kiểm đúng provider contract.
+Different KMSs expose varying `GenerateDataKey`, `ReEncrypt`, `WrapKey`, `UnwrapKey` APIs and policy/region restrictions. Never assume a cross-account rewrap keeps key material wholly inside the HSM; check the real provider contract.
 
 ---
 
-## 22. Multi-region và bản sao dữ liệu
+## 22. Multi-region and data copies
 
-### 22.1. Một key hierarchy có nhiều vị trí
+### 22.1. One key hierarchy spans multiple locations
 
 ```text
 Primary:
@@ -1392,23 +1392,23 @@ Archive:
   object g1 -> DEK-v1 -> KEK-legacy
 ```
 
-Đổi primary KEK không tự thay regional KEKs, replicas hay archival envelopes.
+Replacing the primary KEK does not automatically replace regional KEKs, replicas, or archival envelopes.
 
-### 22.2. Những điều cần kiểm
+### 22.2. Things to verify
 
-- Destination KMS key resource, grants và IAM.
-- Source decrypt/destination wrap permissions.
-- Encryption context/AAD và data residency.
+- Destination KMS key resources, grants, and IAM.
+- Source decrypt / destination wrap permissions.
+- Encryption context/AAD and data residency.
 - Object version/manifest/metadata replication.
-- Source outage assumptions và key recovery paths.
-- Imported/BYOK key custody và provenance.
-- Restore test từ môi trường cô lập khi có thể.
+- Source outage assumptions and key recovery paths.
+- Imported/BYOK key custody and provenance.
+- Isolated restore tests where possible.
 
-**Không export raw KEK sang vùng khác nếu policy non-exportable cấm.**
+**Never export raw KEKs to another region if non-exportable policy forbids it.**
 
-### 22.3. RPO/RTO phải gắn với decryptability
+### 22.3. RPO/RTO must be tied to decryptability
 
-Đếm object copies hoặc replication events không chứng minh DR hoạt động. Cần thực hiện:
+Counting object copies or replication events does not prove DR works. Execute:
 
 ```text
 restore ciphertext + wrapped DEK/manifest
@@ -1421,67 +1421,67 @@ audit result
 
 ---
 
-## 23. Incident response theo loại key
+## 23. Incident response by key type
 
-### 23.1. Lộ private JWT signing key
+### 23.1. Leaked private JWT signing key
 
-1. Xác định issuer/key version và phạm vi artifact bị phát tán.
-2. Chặn old signing grants, vá CI/log/storage leak.
-3. Tạo new independent pair trong KMS/HSM.
-4. Publish new public trust có xác thực.
-5. Migrate issuers/verifiers và chặn old compromised trust theo policy.
-6. Invalidate sessions/token families bị ảnh hưởng.
-7. Điều tra forged JWT trong plausible exposure window.
-8. Kiểm `iat` không đủ chống forgery: attacker có thể tự ghi `iat` giả.
+1. Identify issuer/key version and scope of distributed artifacts.
+2. Block old signing grants; patch CI/log/storage leaks.
+3. Generate a fresh independent pair in KMS/HSM.
+4. Publish authenticated new public trust.
+5. Migrate issuers/verifiers and block compromised old trust per policy.
+6. Invalidate affected sessions/token families.
+7. Investigate forged JWTs across the plausible exposure window.
+8. Checking `iat` is insufficient against forgery: an attacker can set a fake `iat`.
 
-### 23.2. Raw DEK lộ qua crash dump
+### 23.2. Raw DEK leaked via crash dump
 
-1. Stop unsafe dumps/logs và thu hồi rộng quyền vào debug storage.
-2. Bảo toàn evidence có kiểm soát.
-3. Map DEK ID đến affected object generations/tenants.
-4. Sinh DEK mới và re-encrypt, kiểm AEAD tags.
-5. Xử lý old versions/backups/snapshots, residual risks.
-6. Cải tiến memory handling và negative log-leak tests.
+1. Halt unsafe dumps/logs and restrict broad debug storage access.
+2. Preserve evidence under strict controls.
+3. Map DEK ID to affected object generations/tenants.
+4. Generate a fresh DEK and re-encrypt; verify AEAD tags.
+5. Handle old versions/backups/snapshots and residual risks.
+6. Improve memory handling and add negative log-leak tests.
 
-### 23.3. Raw KEK lộ
+### 23.3. Raw KEK leaked
 
-KEK có thể mở nhiều wrapped DEKs offline nếu attacker có wrapped blobs. Đánh giá toàn bộ DEK graph/ciphertext exposure; rewrap giúp giảm phụ thuộc tương lai nhưng không mặc định bảo vệ old ciphertext. Có thể phải thay DEKs/re-encrypt dữ liệu trong phạm vi.
+A KEK can unwrap multiple wrapped DEKs offline if the attacker holds wrapped blobs. Assess the full DEK graph/ciphertext exposure; rewrap reduces future dependence yet does not by default protect old ciphertexts. You may need to replace DEKs/re-encrypt data within scope.
 
-### 23.4. KMS identity bị lộ nhưng KEK vẫn non-exportable
+### 23.4. KMS identity compromised while KEK remains non-exportable
 
-Một account bị lạm dụng `Decrypt` có thể đã nhận plaintext DEKs, nhưng không nhất thiết raw KEK xuất khỏi HSM. Thu hồi principal/grants, điều tra API calls, access scope, business authorization; quyết định thay KEK/DEKs dựa trên evidence và risk, không đoán.
+An account abusing `Decrypt` may have received plaintext DEKs without the raw KEK leaving the HSM. Revoke the principal/grants, investigate API calls, access scope, and business authorization; decide KEK/DEK replacement based on evidence and risk rather than guessing.
 
-### 23.5. Lưu evidence mà không phát tán secret
+### 23.5. Preserving evidence without spreading secrets
 
-Không dán raw private key/DEK vào ticket, chat, SIEM hoặc email để “chứng minh đã lộ”. Dùng controlled evidence storage, secret references và chain of custody.
+Never paste raw private keys/DEKs into tickets, chat, SIEM, or email to “prove exposure.” Use controlled evidence storage, secret references, and chain of custody.
 
 ---
 
-## 24. Crypto-shredding, deletion và legal hold
+## 24. Crypto-shredding, deletion, and legal holds
 
-### 24.1. Destroy old key không giống replace
+### 24.1. Destroying the old key differs from replacing it
 
-**Cryptographic erasure** có thể làm ciphertext không còn decrypt được theo threat model nếu key không còn tồn tại/không có copies/recovery. Nhưng:
+**Cryptographic erasure** can make ciphertexts undecryptable under a threat model if keys/copies/recovery paths no longer exist. However:
 
-- Có thể có nhiều bản key escrow/backup.
-- DEK có thể được bọc dưới nhiều KEKs.
-- Cache có thể giữ raw DEK.
-- Attacker có thể đã lấy old key+old ciphertext.
-- Một KEK dùng chung bảo vệ nhiều objects khác.
+- Multiple key escrow/backup copies may exist.
+- DEKs may be wrapped under multiple KEKs.
+- Caches may retain raw DEKs.
+- Attacker may already possess old key + old ciphertext.
+- A shared KEK may protect many unrelated objects.
 
-Destroy old key quá sớm có thể gây data loss, phá retention/DR.
+Destroying an old key prematurely can cause data loss and break retention/DR.
 
-### 24.2. Public verification material có thể cần giữ
+### 24.2. Public verification material may need retention
 
-Private signing key cũ có thể bị revoke/hủy, nhưng public key/certificate chain/timestamp evidence cho chứng từ lịch sử vẫn có thể cần được giữ theo validation policy. Không mặc định xóa mọi public key vì private key bị thay.
+An old private signing key can be revoked/destroyed, yet public keys/certificate chains/timestamp evidence for historical documents may still need retention per validation policy. Never delete all public keys automatically just because the private key was replaced.
 
-### 24.3. Key bị compromise thì destroy có đủ không?
+### 24.3. If a key is compromised, is destruction enough?
 
-Destroy tại provider giúp ngăn các operation tiếp theo **qua provider**. Nó không khiến attacker quên raw key đã xuất hoặc plaintext đã đọc, và không ngăn forged signatures nếu verifiers còn tin old public key.
+Destruction at the provider stops subsequent operations **through the provider**. It does not make an attacker forget an exported raw key or already-read plaintext, nor stop forged signatures while verifiers still trust the old public key.
 
 ### 24.4. Retention-aware key lifecycle
 
-Trước khi hủy phải có:
+Before destruction, ensure:
 
 ```text
 no required decrypt dependency
@@ -1495,33 +1495,33 @@ audit/evidence preserved
 
 ---
 
-## 25. Giới hạn không thể đảo ngược bằng replacement
+## 25. Limits that replacement cannot undo
 
-### 25.1. Plaintext đã bị exfiltrate
+### 25.1. Exfiltrated plaintext
 
-Thay khóa không làm attacker mất dữ liệu đã tải. Incident cần xử lý hậu quả, thông báo/quy định nếu áp dụng và nguyên nhân lộ.
+Replacing keys does not make an attacker lose downloaded data. Incidents require aftermath handling, notifications/regulatory steps where applicable, and root-cause remediation.
 
-### 25.2. Attacker đã giữ raw DEK + old ciphertext
+### 25.2. Attacker already holds raw DEK + old ciphertext
 
-Re-encrypt active object giúp bảo vệ future generations, nhưng attacker vẫn có thể decrypt old snapshot mà họ giữ. Không nói “đã thu hồi được confidentiality lịch sử”.
+Re-encrypting the active object protects future generations, yet an attacker can still decrypt the old snapshot they hold. Never claim “historical confidentiality has been revoked.”
 
-### 25.3. Signing/decryption oracle vẫn tồn tại
+### 25.3. Signing/decryption oracle persists
 
-Nếu backend tiếp tục ký arbitrary input hoặc decrypt object trái quyền bằng new key, replacement chỉ đổi key của oracle. Phải vá business authorization, canonical payload, tenant/resource mapping và IAM.
+If the backend continues signing arbitrary inputs or decrypting unauthorized objects using the new key, replacement merely swaps the oracle's key. Fix business authorization, canonical payloads, tenant/resource mappings, and IAM.
 
-### 25.4. Trust/control plane bị chiếm
+### 25.4. Compromised trust/control plane
 
-Nếu attacker có quyền sửa JWKS/trust store, họ có thể chèn public key của họ vào keyset. Không giải quyết bằng cách cứ tạo thêm pairs; cần trusted publication, access controls, approvals và audit.
+If an attacker can edit JWKS/trust stores, they can insert their own public key into the keyset. Generating more key pairs solves nothing; secure trusted publication, access controls, approvals, and auditing.
 
-### 25.5. Credential KMS cũ chưa revoked
+### 25.5. Old KMS credentials unrevoked
 
-Thay KEK trong khi principal bị chiếm vẫn có `Decrypt`/`Sign` quyền rộng có thể tái diễn ngay. Credential/identity containment là phần bắt buộc của remediation.
+Replacing a KEK while a compromised principal still holds broad `Decrypt`/`Sign` rights allows immediate recurrence. Credential/identity containment is a mandatory part of remediation.
 
 ---
 
-## 26. Audit chứng minh replacement đã hoàn thành
+## 26. Audits proving replacement completed
 
-### 26.1. Event chain khuyến nghị
+### 26.1. Recommended event chain
 
 ```text
 REPLACEMENT_REQUESTED
@@ -1543,26 +1543,26 @@ OLD_KEY_RETIRED / DESTROYED (if eligible)
 REPLACEMENT_CLOSED_WITH_RISKS
 ```
 
-Một event `NEW_KEY_CREATED` **chưa chứng minh** ứng dụng dùng key mới hay old key ngừng hoạt động.
+A single `NEW_KEY_CREATED` event **does not prove** applications use the new key or the old key stopped running.
 
 ### 26.2. Audit metadata
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `operationId`, `incidentId`, `attemptId` | Correlation/retry. |
+| `operationId`, `incidentId`, `attemptId` | Correlation/retries. |
 | `oldImmutableKeyId`, `newImmutableKeyId` | Material lineage. |
 | `keyPurpose`, `algorithm`, `tenant`, `environment` | Scope. |
-| `actor`, `approver`, `executingWorkload` | Trách nhiệm. |
-| `reasonCode`, `compromiseStatus`, `policyVersion` | Quyết định. |
-| `stage`, `outcome`, `providerRequestId` | Kết quả. |
+| `actor`, `approver`, `executingWorkload` | Accountability. |
+| `reasonCode`, `compromiseStatus`, `policyVersion` | Decision basis. |
+| `stage`, `outcome`, `providerRequestId` | Execution outcome. |
 | `consumerCoverage`, `migrationCheckpoint` | Progress. |
 | `retentionUntil`, `deletionEligibility` | Lifecycle. |
 | `region`, `dependencyRefs`, `inventorySnapshotRef` | DR/reconciliation. |
 | `eventTimeUtc`, `ingestedAtUtc` | Time lineage. |
 
-Không log raw DEK/KEK/private key, passphrase, import token, full KMS secret response hoặc customer plaintext. Wrapped material cũng thường chỉ cần reference thay vì log blob.
+Never log raw DEKs/KEKs/private keys, passphrases, import tokens, full KMS secret responses, or customer plaintexts. Wrapped material usually only needs a reference rather than logging the blob.
 
-### 26.3. Kết hợp nhiều nguồn chứng cứ
+### 26.3. Corroborating multiple evidence sources
 
 ```text
 Application cutover / authorization audit
@@ -1573,38 +1573,38 @@ Backup/DR restore tests
 Protected SIEM/incident evidence
 ```
 
-KMS `Decrypt` không có trong một ngày chưa chứng minh không còn dependencies do cache, hiếm khi đọc hoặc archive tiers.
+Zero KMS `Decrypt` calls in one day does not prove zero remaining dependencies due to caching, infrequent reads, or archive tiers.
 
-### 26.4. UNKNOWN không phải PASS
+### 26.4. UNKNOWN is not PASS
 
-Object archive chưa thể verify hoặc region offline phải ghi `UNKNOWN`, theo dõi owner/deadline. Không ép xóa old key để đạt KPI completion khi còn critical dependencies chưa xử lý.
+Unverifiable archive objects or offline regions must be logged as `UNKNOWN` with an owner and deadline. Never force-delete an old key to hit a completion KPI while unresolved critical dependencies remain.
 
 ---
 
-## 27. Monitoring và metrics
+## 27. Monitoring and metrics
 
-| Metric | Dùng để đánh giá | Giới hạn |
+| Metric | What it measures | Limitation |
 |---|---|---|
-| `% new Sign under new key ID` | Producer chuyển key chưa. | Không nói verifier đã nhận. |
-| `% new Encrypt/Wrap under new key` | New writes. | Không nói old data đã migrate. |
-| `old Sign/Wrap attempts after cutover` | Drift/misuse. | Cần KMS/HSM và app telemetry. |
-| `old Decrypt/Unwrap by principal` | Legacy use hoặc abuse. | Provider caching có thể che uses. |
-| `unknown-kid / verify failures` | Keyset propagation. | Group theo issuer/region. |
-| `AEAD tag/context failures` | Integrity/metadata mismatch. | Chưa xác định được nguyên nhân. |
-| `object versions migrated/total` | Progress. | Mẫu số phải gồm scope lịch sử/backup. |
-| `UNKNOWN/FAILED dependencies` | Chặn destroy. | Không loại khỏi báo cáo. |
-| `old active grants` | Quyền provider còn hiệu lực. | Actual-state readback. |
-| `KMS latency/throttling` | SLO migration. | Theo region/operation. |
-| `DR decrypt/verify pass rate` | Recovery path. | Phải test metadata/key refs. |
-| `revocation propagation lag` | Exposure window. | Offline clients có giới hạn thực. |
+| `% new Sign under new key ID` | Whether producers switched keys. | Does not say verifiers received it. |
+| `% new Encrypt/Wrap under new key` | New writes. | Does not say old data migrated. |
+| `old Sign/Wrap attempts after cutover` | Drift/misuse. | Needs both KMS/HSM and app telemetry. |
+| `old Decrypt/Unwrap by principal` | Legacy use or abuse. | Provider caching may mask uses. |
+| `unknown-kid / verify failures` | Keyset propagation. | Group by issuer/region. |
+| `AEAD tag/context failures` | Integrity/metadata mismatches. | Root cause not yet identified. |
+| `object versions migrated/total` | Progress. | Denominator must cover history/backups. |
+| `UNKNOWN/FAILED dependencies` | Blocks destruction. | Never omit from reports. |
+| `old active grants` | Remaining provider permissions. | Actual-state readback needed. |
+| `KMS latency/throttling` | Migration SLOs. | Track per region/operation. |
+| `DR decrypt/verify pass rate` | Recovery path. | Must test metadata/key refs. |
+| `revocation propagation lag` | Exposure window. | Offline clients pose real limits. |
 
-Alerts: old new-use sau cutover, new key accessed by unapproved principal, unauthorized cross-tenant decrypt, mismatched KEK metadata, missing audit, archived dependencies còn ở key sắp delete, wrong algorithm/kid, spike Sign, failed restore.
+Alerts: old new-use after cutover, new key accessed by unapproved principal, unauthorized cross-tenant decrypt, mismatched KEK metadata, missing audit, archived dependencies on key slated for deletion, wrong algorithm/kid, Sign spike, failed restore.
 
 ---
 
-## 28. Policy-as-code cho Replace key
+## 28. Policy-as-code for Replace key
 
-Đây là **pseudo-policy minh họa**, không phải cú pháp cloud KMS/HSM cụ thể:
+This is an **illustrative pseudo-policy**, not concrete cloud KMS/HSM syntax:
 
 ```yaml
 policyId: cryptographic-key-replacement
@@ -1656,70 +1656,70 @@ destructionGates:
   - independentCustodianApproval
 ```
 
-Một YAML trong Git không bảo đảm đã được enforce. KMS/HSM key policies, PEP/PDP, separation of duties, CI tests, provider readback và audit phải kiểm soát hành vi thực. Break-glass grants cần TTL/scope/audit, không permanent admin role.
+A YAML file in Git does not guarantee enforcement. KMS/HSM key policies, PEP/PDP, separation of duties, CI tests, provider readback, and auditing must govern real behavior. Break-glass grants need TTL/scope/audit, never permanent admin roles.
 
 ---
 
-## 29. Case study A: JWT signing key bị lộ qua CI
+## 29. Case study A: JWT signing key leaked via CI
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Identity Service ký JWT Ed25519, verifiers tải JWKS qua CDN. CI artifact chứa old private key; không biết ai đã truy cập.
+Identity Service signs Ed25519 JWTs; verifiers fetch JWKS via CDN. A CI artifact contains the old private key; unknown who accessed it.
 
-### 29.2. Quyết định
+### 29.2. Decisions
 
 1. Classify suspected material compromise.
-2. Tạo fresh HSM Ed25519 keypair và immutable key ID.
-3. Đăng new public key vào trusted JWKS đúng issuer.
-4. Chuyển issuers sang key mới.
-5. Revoke old HSM Sign grants và key trust theo incident policy.
+2. Create a fresh HSM Ed25519 keypair and immutable key ID.
+3. Publish the new public key to trusted JWKS for the right issuer.
+4. Cut issuers over to the new key.
+5. Revoke old HSM Sign grants and key trust per incident policy.
 6. Invalidate relevant token/session generations.
-7. Rà soát forged JWT, anomalous access theo exposure window.
-8. Vá CI artifact retention/access và secret scanning.
+7. Scan for forged JWTs and anomalous access across the exposure window.
+8. Patch CI artifact retention/access and secret scanning.
 
-### 29.3. Vì sao chỉ kiểm `iat` không đủ?
+### 29.3. Why is checking `iat` alone insufficient?
 
-Attacker có private key cũ có thể tự ký token với `iat` giả trong quá khứ. Chỉ tin một mốc `iat < cutover` không phân biệt thật/giả. Có thể cần server-side session state, token IDs, revocation epochs hoặc policy thu hồi old trust.
+An attacker holding the old private key can sign tokens with a backdated `iat`. Trusting `iat < cutover` alone fails to separate genuine from forged tokens. You may need server-side session state, token IDs, revocation epochs, or policy revoking old trust.
 
 ### 29.4. Long-term signatures
 
-Chứng từ số có thể cần historical validation và timestamp evidence. Không nhầm việc giữ public key để kiểm chứng lưu trữ với tiếp tục chấp nhận old JWT cho authentication.
+Digital documents may require historical validation and timestamp evidence. Never confuse retaining a public key for archival verification with continuing to accept old JWTs for authentication.
 
 ### 29.5. Completion evidence
 
-Old Sign revoked, new key live, verifiers updated, old trust restricted, sessions addressed, CI leak path remediated, audits/alerts effective, residual risks documented.
+Old Sign revoked, new key live, verifiers updated, old trust restricted, sessions addressed, CI leak path fixed, audits/alerts active, residual risks documented.
 
 ---
 
-## 30. Case study B: Raw DEK lộ trong Java crash dump
+## 30. Case study B: Raw DEK leaked in Java crash dump
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một worker dùng AES-GCM per object, crash reporter lưu heap dump chứa DEK-A; dump storage có IAM rộng. Có current object và old versions phụ thuộc DEK-A.
+A worker uses per-object AES-GCM; a crash reporter stored a heap dump holding DEK-A; dump storage had overly broad IAM. Both current objects and old versions depend on DEK-A.
 
-### 30.2. Quy trình
+### 30.2. Workflow
 
-1. Stop unsafe dumps/log export; giới hạn quyền đọc.
-2. Preserve forensic evidence trong kho phù hợp.
-3. Map DEK-A tới đúng object generations.
-4. Kiểm old AEAD tag/AAD và new policy.
-5. Sinh DEK-B mới, re-encrypt affected data, wrap bằng approved KEK.
-6. Stage immutable new generation và verify before cutover.
-7. Xem old versions, backups và attacker-held copies.
-8. Thu hồi quyền vào old dump và siết CI/crash reporter settings.
-9. Audit scope và residual confidentiality risk.
+1. Stop unsafe dumps/log exports; restrict read access.
+2. Preserve forensic evidence in an appropriate vault.
+3. Map DEK-A to exact object generations.
+4. Check old AEAD tags/AAD and new policy.
+5. Generate fresh DEK-B, re-encrypt affected data, wrap with approved KEK.
+6. Stage immutable new generation and verify before cutover.
+7. Address old versions, backups, and attacker-held copies.
+8. Revoke permissions to old dumps and tighten CI/crash-reporter settings.
+9. Audit scope and residual confidentiality risk.
 
-### 30.3. Vì sao không chỉ đổi KEK?
+### 30.3. Why not only swap the KEK?
 
-Raw DEK-A đã lộ; rewrap DEK-A dưới KEK mới không khôi phục confidentiality. New DEK + re-encrypt cần thiết với dữ liệu còn cần bảo vệ, nhưng cũng không xóa exposure của old copied ciphertext.
+Raw DEK-A leaked; rewrapping DEK-A under a new KEK does not restore confidentiality. A fresh DEK + re-encryption is needed for data requiring ongoing protection, yet still cannot undo exposure of copied old ciphertexts.
 
 ---
 
-## 31. Case study C: KMS KEK account migration và DR
+## 31. Case study C: KMS KEK account migration and DR
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Hệ SaaS chuyển sang account/region mới; KEK nguồn bọc hàng triệu DEKs, archive tiers và legal holds còn tồn tại.
+A SaaS system migrates to a new account/region; the source KEK wraps millions of DEKs, with archive tiers and legal holds remaining.
 
 ### 31.2. Planned migration
 
@@ -1734,217 +1734,217 @@ test restore/decrypt isolated from source
 retire old KEK only after approved dependency gate
 ```
 
-### 31.3. Nếu KEK nghi bị lộ
+### 31.3. If the KEK is suspected compromised
 
-Phải xem attacker có old wrapped DEKs/ciphertext hoặc plaintext DEKs không. Nếu có risk, rewrap đơn thuần không đủ; cần DEK replacement/re-encryption trong phạm vi, cùng bảo vệ old backups và compromise records.
+Assess whether an attacker holds old wrapped DEKs/ciphertexts or plaintext DEKs. If risk exists, simple rewrap is insufficient; DEK replacement/re-encryption is needed within scope, along with securing old backups and compromise records.
 
-### 31.4. Trường hợp không thể sửa old object
+### 31.4. When old objects cannot be modified
 
-Legal hold có thể bắt giữ old ciphertext và old key references; new generation giúp service chạy nhưng không xóa dependency lịch sử. Phải ghi rõ retention/residual risk và không tự hủy key.
+Legal holds may force retaining old ciphertexts and old key references; new generations keep the service running without removing historical dependencies. Document retention/residual risk and do not destroy the key.
 
 ---
 
-## 32. Negative tests và acceptance criteria
+## 32. Negative tests and acceptance criteria
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| `T-KEY-01` | New raw key giống old material. | Không coi independent replacement. |
-| `T-KEY-02` | Client chọn arbitrary target KMS ID. | Deny/trusted registry resolve. |
-| `T-KEY-03` | Migration worker thiếu tenant permission. | Deny trước KMS. |
-| `T-KEY-04` | Old HSM Sign grant bị gọi sau cutover. | Provider deny, audit. |
-| `T-KEY-05` | Compromised old signature vào active JWT trust. | Rejected theo incident policy. |
-| `T-KEY-06` | Verifier thiếu new public key khi planned rollout. | Readiness gate fail. |
-| `T-KEY-07` | Old KEK còn archived dependency. | Destruction gate block. |
-| `T-KEY-08` | New envelope sai AAD/metadata. | AEAD failure, no plaintext. |
-| `T-KEY-09` | Same DEK rewrapped được báo fresh DEK. | Audit/policy check reject. |
-| `T-KEY-10` | Leaked DEK chỉ rewrap mà không reencrypt. | Incident remediation incomplete. |
-| `T-KEY-11` | Tenant A xin decrypt object B qua migration API. | Deny, zero unauthorized crypto calls. |
+| `T-KEY-01` | New raw key identical to old material. | Not counted as independent replacement. |
+| `T-KEY-02` | Client chooses arbitrary target KMS ID. | Denied / resolved via trusted registry. |
+| `T-KEY-03` | Migration worker lacks tenant permission. | Denied before KMS. |
+| `T-KEY-04` | Old HSM Sign grant invoked after cutover. | Provider denies, audited. |
+| `T-KEY-05` | Compromised old signature enters active JWT trust. | Rejected per incident policy. |
+| `T-KEY-06` | Verifier lacks new public key during planned rollout. | Readiness gate fails. |
+| `T-KEY-07` | Old KEK still has archived dependency. | Destruction gate blocks. |
+| `T-KEY-08` | New envelope has wrong AAD/metadata. | AEAD failure, no plaintext. |
+| `T-KEY-09` | Same DEK rewrapped reported as fresh DEK. | Audit/policy check rejects. |
+| `T-KEY-10` | Leaked DEK only rewrapped without re-encryption. | Incident remediation incomplete. |
+| `T-KEY-11` | Tenant A requests decrypting object B via migration API. | Denied, zero unauthorized crypto calls. |
 | `T-KEY-12` | Retry reuses GCM nonce with new content. | Implementation prevents nonce collision. |
-| `T-KEY-13` | Attacker thay new public JWKS key. | Authenticated trust validation rejects. |
-| `T-KEY-14` | PDP/KMS unavailable. | Fail safely, no hardcoded fallback. |
-| `T-KEY-15` | KMS denies; app tries admin credential. | No bypass, alert. |
-| `T-KEY-16` | Reader dùng alias-current cho old ciphertext. | Trusted immutable key selection. |
+| `T-KEY-13` | Attacker alters new public JWKS key. | Authenticated trust validation rejects. |
+| `T-KEY-14` | PDP/KMS unavailable. | Fails safely, no hardcoded fallback. |
+| `T-KEY-15` | KMS denies; app tries admin credential. | No bypass, alert fired. |
+| `T-KEY-16` | Reader uses `alias-current` for old ciphertext. | Trusted immutable key selection enforced. |
 | `T-KEY-17` | Provider key disabled during in-flight operation. | Outcome tracked, no unsafe retry. |
-| `T-KEY-18` | Duplicate migration workers/late ack. | Conditional commit and reconciliation. |
+| `T-KEY-18` | Duplicate migration workers / late ack. | Conditional commit and reconciliation. |
 
-Functional tests: new Sign/Verify, new AES-GCM roundtrip, old historical verify/decrypt theo policy, rewrap vs re-encrypt semantics, object versions, grants, audit, key inventory và DR.
+Functional tests: new Sign/Verify, new AES-GCM roundtrip, old historical verify/decrypt per policy, rewrap vs re-encrypt semantics, object versions, grants, audits, key inventory, and DR.
 
-Resilience tests: KMS timeout/throttle, alias drift, CDN cache stale, cross-region failover, legal hold, object commit partial failure, retry/idempotency, log sink outage, revoked-but-cached grants.
+Resilience tests: KMS timeouts/throttling, alias drift, stale CDN caches, cross-region failover, legal holds, partial object commit failures, retries/idempotency, log sink outages, revoked-but-cached grants.
 
-**DENY phải dẫn tới KMS/HSM invocation count bằng 0** ở PEP test khi đáng ra chặn trước crypto call. Provider negative tests dùng test keys, không xóa/disable key production chỉ để thử.
+**DENY must yield a KMS/HSM invocation count of 0** in PEP tests where calls should be blocked prior to crypto invocation. Provider negative tests use test keys—never delete or disable a production key merely to test.
 
 ---
 
-## 33. Checklist production: Replace key
+## 33. Production checklist: Replace key
 
-### Xác định sự cố và phạm vi
+### Identify incident and scope
 
-- [ ] Classify planned, compromised/suspected, lost, deprecated hoặc custody change.
-- [ ] Có old immutable key ID, material version, purpose, algorithm, tenant và owner.
-- [ ] Phân biệt raw material exposure với unauthorized key usage.
-- [ ] Bảo toàn forensic evidence và plausible exposure window.
-- [ ] Có incident commander/key custodian/app owner và approvals.
+- [ ] Classify as planned, compromised/suspected, lost, deprecated, or custody change.
+- [ ] Capture old immutable key ID, material version, purpose, algorithm, tenant, and owner.
+- [ ] Separate raw material exposure from unauthorized key usage.
+- [ ] Preserve forensic evidence and plausible exposure window.
+- [ ] Assign incident commander/key custodian/app owner and approvals.
 - [ ] Inventory recipients, grants, object versions, archives, backups, replicas.
-- [ ] UNKNOWN dependencies được ghi riêng.
+- [ ] Record UNKNOWN dependencies explicitly.
 
-### Sinh và bảo vệ key mới
+### Generate and protect the new key
 
-- [ ] Fresh independent key material từ approved KMS/HSM/CSPRNG.
-- [ ] Không reimport same compromised material rồi gọi là replaced.
-- [ ] New immutable key ID/provenance/usage policy/cryptoperiod.
-- [ ] Non-exportability nếu policy yêu cầu.
-- [ ] Restrictive IAM/grants và separation of duties.
+- [ ] Fresh independent key material from approved KMS/HSM/CSPRNG.
+- [ ] Do not reimport the same compromised material and call it replaced.
+- [ ] Assign new immutable key ID/provenance/usage policy/cryptoperiod.
+- [ ] Enforce non-exportability where policy requires.
+- [ ] Restrictive IAM/grants and separation of duties.
 - [ ] Key operation test fixtures pass.
-- [ ] Trust publication được xác thực, readiness có evidence.
-- [ ] Không raw keys trong config, logs, ticket, debug dumps hoặc audit.
+- [ ] Trust publication authenticated; readiness evidenced.
+- [ ] Zero raw keys in configs, logs, tickets, debug dumps, or audits.
 
-### Cutover và incident containment
+### Cutover and incident containment
 
-- [ ] New Sign/Encrypt/Wrap dùng key mới và version rõ ràng.
-- [ ] Old originator-use bị chặn ở app/provider.
-- [ ] Không kéo dài old trust không kiểm soát khi key compromised.
-- [ ] Không rollback về old compromised key.
-- [ ] HMAC/JWT/TLS/SSH trust và sessions được đánh giá.
-- [ ] KMS grants, caches, HSM sessions, background jobs đã kiểm.
-- [ ] Business authorization chống Sign/Decrypt oracle đã được vá.
-- [ ] Không chấp nhận arbitrary key IDs/algorithms từ caller.
+- [ ] New Sign/Encrypt/Wrap use new key and explicit version.
+- [ ] Old originator-use blocked at app and provider.
+- [ ] Do not leave old trust extended uncontrollably when key is compromised.
+- [ ] Never roll back to an old compromised key.
+- [ ] HMAC/JWT/TLS/SSH trust and sessions assessed.
+- [ ] KMS grants, caches, HSM sessions, background jobs checked.
+- [ ] Business authorization blocking Sign/Decrypt oracles patched.
+- [ ] Never accept arbitrary key IDs/algorithms from callers.
 
-### Stored data và migration
+### Stored data and migration
 
-- [ ] Phân biệt alias cutover, rewrap và fresh DEK re-encrypt.
-- [ ] Leaked DEK có plan fresh DEK theo scope.
-- [ ] AEAD tag/AAD verified trước/sau migrate.
-- [ ] Nonce strategy, retries và multipart không reuse `(DEK,nonce)`.
-- [ ] Versioned envelope/manifest và conditional commit.
-- [ ] Noncurrent versions, replicas, backups, archive được đối soát.
-- [ ] Restore test chứng minh decrypt/verify end-to-end.
-- [ ] Retention/legal hold được xét trước cleanup/destruction.
-- [ ] Không tuyên bố old exfiltrated copies đã được thu hồi.
+- [ ] Distinguish alias cutover, rewrap, and fresh-DEK re-encrypt.
+- [ ] Leaked DEKs have a fresh-DEK plan per scope.
+- [ ] AEAD tags/AAD verified before and after migration.
+- [ ] Nonce strategy, retries, and multipart never reuse `(DEK,nonce)`.
+- [ ] Versioned envelopes/manifests and conditional commits.
+- [ ] Noncurrent versions, replicas, backups, and archives reconciled.
+- [ ] Restore tests prove end-to-end decrypt/verify.
+- [ ] Retention/legal holds reviewed before cleanup/destruction.
+- [ ] Do not claim old exfiltrated copies were revoked.
 
-### Kiểm toán và đóng sự cố
+### Audit and incident closure
 
-- [ ] Audit old/new immutable key IDs, operation/incident ID và outcomes.
-- [ ] Provider readback chứng minh old grants/Sign rights bị hạn chế.
-- [ ] SIEM theo dõi old-key new-use và policy bypass.
-- [ ] Consumer coverage và migration checkpoints có bằng chứng.
-- [ ] Không báo PASS nếu còn critical UNKNOWN/FAILED.
-- [ ] Retirement và destruction có independent approval.
-- [ ] Legal/retention/DR gates được kiểm trước key deletion.
-- [ ] Residual risk và prevention follow-ups được báo cáo.
-
----
-
-## 34. Câu hỏi tự kiểm tra
-
-**Câu 1.** Replace key khác đổi alias KMS như thế nào?
-
-**Gợi ý:** alias chỉ là con trỏ; replace tạo material mới và chuyển usage/dependencies.
-
-**Câu 2.** Vì sao rewrap cùng DEK không xử lý raw DEK bị lộ?
-
-**Gợi ý:** DEK plaintext vẫn là cùng material.
-
-**Câu 3.** KEK lộ ảnh hưởng những gì?
-
-**Gợi ý:** nhiều wrapped DEKs và dữ liệu phụ thuộc; đánh giá ciphertext exposure.
-
-**Câu 4.** HSM private key non-exportable bị dùng Sign trái phép có chứng minh raw private key đã bị export không?
-
-**Gợi ý:** chưa. Unauthorized use/signing oracle vẫn có thể gây hại.
-
-**Câu 5.** Vì sao old public JWT key còn được trust sau khi private key lộ là nguy hiểm?
-
-**Gợi ý:** attacker có thể ký token giả; chữ ký vẫn verify.
-
-**Câu 6.** Token có `iat` cũ có chứng minh được do issuer hợp lệ cấp không?
-
-**Gợi ý:** không; attacker có private key có thể tự đặt claim `iat`.
-
-**Câu 7.** Vì sao historical document verification khác active JWT authentication?
-
-**Gợi ý:** mục tiêu trust, thời gian, timestamp và revocation khác nhau.
-
-**Câu 8.** Old key mất hoàn toàn thì fresh key có decrypt được ciphertext không?
-
-**Gợi ý:** không; cần approved recovery copy/path.
-
-**Câu 9.** Vì sao re-encrypt current object không bảo vệ old exfiltrated snapshot?
-
-**Gợi ý:** attacker vẫn giữ old ciphertext + raw key.
-
-**Câu 10.** Khi content AAD bind KEK ID cũ, sửa wrapping metadata có thể gây gì?
-
-**Gợi ý:** AEAD tag mismatch.
-
-**Câu 11.** Vì sao planned replacement có thể overlap, nhưng compromise không được mặc định overlap?
-
-**Gợi ý:** old compromised key tiếp tục hỗ trợ attacker giả mạo/giải mã.
-
-**Câu 12.** Khi new rollout lỗi, có được rollback về old compromised key không?
-
-**Gợi ý:** không; forward-fix với trusted key mới.
-
-**Câu 13.** Vì sao `CKA_SIGN=true` không chứng minh nghiệp vụ đã authorize chữ ký?
-
-**Gợi ý:** key usage khác business authorization.
-
-**Câu 14.** RETIRED có đồng nghĩa destroyed không?
-
-**Gợi ý:** không; old recipient-use có thể cần.
-
-**Câu 15.** Vì sao ciphertext cần immutable key reference?
-
-**Gợi ý:** alias động không xác định material lịch sử.
-
-**Câu 16.** Một object bị legal hold gây ảnh hưởng gì tới KEK destruction?
-
-**Gợi ý:** dữ liệu còn retention/decrypt dependency.
-
-**Câu 17.** Tại sao cần actual KMS grant readback sau revoke?
-
-**Gợi ý:** config/inventory không chứng minh provider đã chặn quyền.
-
-**Câu 18.** Với AES-GCM, cặp giá trị nào không được reuse cho plaintext khác?
-
-**Gợi ý:** `(DEK,nonce)`.
-
-**Câu 19.** Vì sao UNKNOWN dependencies không phải PASS?
-
-**Gợi ý:** có thể còn data bắt buộc phải decrypt.
-
-**Câu 20.** Thay KEK khi backend vẫn `Decrypt *` có đủ không?
-
-**Gợi ý:** không, IAM/confused deputy phải sửa.
-
-**Câu 21.** `NEW_KEY_GENERATED` có đủ chứng minh replacement hoàn tất không?
-
-**Gợi ý:** chưa; cần cutover, revoke, migration, trust, DR.
-
-**Câu 22.** Có nên export raw private key từ HSM để test key hoạt động?
-
-**Gợi ý:** không nếu key non-exportable; dùng approved Sign/Verify test.
-
-**Câu 23.** Certificate renewal dùng lại private key đã lộ có sửa được compromise không?
-
-**Gợi ý:** không; cần new key pair.
-
-**Câu 24.** Replication thành công có đảm bảo DR decrypt được không?
-
-**Gợi ý:** không, còn KEK, IAM, metadata, context.
-
-**Câu 25.** Lộ plaintext rồi thay DEK có làm attacker mất dữ liệu đã lấy không?
-
-**Gợi ý:** không, phải incident response riêng.
-
-**Câu 26.** Nếu service vẫn Sign dưới old key sau cutover, cần kiểm gì?
-
-**Gợi ý:** alias/cache, HSM grants, direct API bypass và provider audit.
+- [ ] Audit old/new immutable key IDs, operation/incident IDs, and outcomes.
+- [ ] Provider readback proves old grants/Sign rights restricted.
+- [ ] SIEM monitors old-key new-use and policy bypasses.
+- [ ] Consumer coverage and migration checkpoints evidenced.
+- [ ] Do not mark PASS while critical UNKNOWN/FAILED remain.
+- [ ] Retirement and destruction carry independent approval.
+- [ ] Legal/retention/DR gates verified prior to key deletion.
+- [ ] Residual risk and prevention follow-ups documented.
 
 ---
 
-## 35. Tổng kết: Replace key là thay cả vật liệu và quan hệ tin cậy
+## 34. Self-check questions
 
-Key replacement thành công phải trả lời:
+**Q1.** How does replacing a key differ from switching a KMS alias?
+
+**Hint:** An alias is just a pointer; replacement creates fresh material and transitions usage/dependencies.
+
+**Q2.** Why does rewrapping the same DEK not fix an exposed raw DEK?
+
+**Hint:** The plaintext DEK material remains identical.
+
+**Q3.** What does an exposed KEK impact?
+
+**Hint:** Multiple wrapped DEKs and dependent data; assess ciphertext exposure.
+
+**Q4.** Does unauthorized Sign usage of a non-exportable HSM private key prove raw private key export?
+
+**Hint:** No. Unauthorized use/signing oracle can still cause harm.
+
+**Q5.** Why is continuing to trust an old public JWT key after private key exposure dangerous?
+
+**Hint:** Attacker can sign forged tokens whose signatures still verify.
+
+**Q6.** Does a token with an old `iat` prove it was issued by the legitimate issuer?
+
+**Hint:** No; an attacker holding the private key can set `iat` themselves.
+
+**Q7.** Why does historical document verification differ from active JWT authentication?
+
+**Hint:** Trust goals, timeframes, timestamps, and revocation differ.
+
+**Q8.** If the old key is completely lost, can a fresh key decrypt old ciphertexts?
+
+**Hint:** No; an approved recovery copy/path is required.
+
+**Q9.** Why does re-encrypting the current object not protect an exfiltrated old snapshot?
+
+**Hint:** The attacker still holds the old ciphertext + raw key.
+
+**Q10.** When content AAD binds an old KEK ID, what can editing wrapping metadata cause?
+
+**Hint:** AEAD tag mismatch.
+
+**Q11.** Why can planned replacement overlap, while compromise must not overlap by default?
+
+**Hint:** An old compromised key lets the attacker keep forging/decrypting.
+
+**Q12.** When a new rollout fails, can you roll back to a compromised old key?
+
+**Hint:** No; forward-fix with a fresh trusted key.
+
+**Q13.** Why does `CKA_SIGN=true` not prove the business authorized a signature?
+
+**Hint:** Key usage differs from business authorization.
+
+**Q14.** Does RETIRED mean destroyed?
+
+**Hint:** No; old recipient-use may still be required.
+
+**Q15.** Why do ciphertexts need immutable key references?
+
+**Hint:** Dynamic aliases do not identify historical material.
+
+**Q16.** How does an object under legal hold affect KEK destruction?
+
+**Hint:** Data retains a retention/decrypt dependency.
+
+**Q17.** Why is actual KMS grant readback needed after revocation?
+
+**Hint:** Config/inventory does not prove the provider blocked the permission.
+
+**Q18.** With AES-GCM, which pair must never be reused for different plaintexts?
+
+**Hint:** `(DEK,nonce)`.
+
+**Q19.** Why are UNKNOWN dependencies not a PASS?
+
+**Hint:** Mandatory decryptable data may remain.
+
+**Q20.** Is replacing a KEK sufficient when the backend still holds `Decrypt *`?
+
+**Hint:** No; IAM/confused deputy must be fixed.
+
+**Q21.** Is `NEW_KEY_GENERATED` enough to prove replacement completed?
+
+**Hint:** No; cutover, revocation, migration, trust, and DR are also required.
+
+**Q22.** Should you export a raw private key from an HSM to test if it works?
+
+**Hint:** No if non-exportable; run an approved Sign/Verify test.
+
+**Q23.** Does renewing a certificate while reusing an exposed private key fix compromise?
+
+**Hint:** No; a new key pair is required.
+
+**Q24.** Does successful replication guarantee DR decryptability?
+
+**Hint:** No; KEK, IAM, metadata, and context also matter.
+
+**Q25.** After plaintext leaks, does replacing the DEK make the attacker lose taken data?
+
+**Hint:** No; separate incident response is needed.
+
+**Q26.** If a service still Signs under the old key after cutover, what should you inspect?
+
+**Hint:** Aliases/caches, HSM grants, direct API bypasses, and provider audits.
+
+---
+
+## 35. Summary: Replacing a key means replacing both material and trust relationships
+
+A successful key replacement must answer:
 
 ```text
 Why was old key replaced?
@@ -1958,39 +1958,39 @@ What evidence supports retirement/destruction?
 What risks remain because old plaintext/ciphertext already escaped?
 ```
 
-Những kết luận cốt lõi:
+Core conclusions:
 
-1. **Replace khác alias cutover, rewrap và revoke.** Cần new material và chuyển usage/dependencies.
-2. **Compromise khác planned rotation.** Không rollback về old compromised key hoặc kéo dài trust thiếu kiểm soát.
-3. **Raw DEK lộ cần fresh DEK/re-encryption** cho scope cần bảo vệ; rewrap không sửa DEK đã lộ.
-4. **KEK compromise tác động cả đồ thị DEKs.** Phải đánh giá blast radius/ciphertext copies.
-5. **Private signing key lộ làm suy yếu trust** dù Verify vẫn đúng toán học.
-6. **HSM non-exportability không ngăn Sign/Decrypt oracle** nếu IAM/business authz yếu.
-7. **Immutable IDs, AEAD/AAD, versioning và trust binding** là nền tảng để migrate.
-8. **Retire khác destroy:** historical ciphertext/signatures có thể cần recipient-use.
-9. **DR phải kiểm decrypt/verify thật** chứ không chỉ replica tồn tại.
-10. **Audit và negative tests** chứng minh old grants bị thu hồi, new material được dùng và dependencies đã xử lý.
-11. **Key deletion cần approval/dependency gate**, đặc biệt với KEK bảo vệ nhiều objects.
-12. **Không thể đảo ngược dữ liệu đã bị lấy đi.** Replacement giảm rủi ro tương lai nhưng không xóa exposure quá khứ.
+1. **Replace differs from alias cutover, rewrap, and revoke.** It requires fresh material and migrating usage/dependencies.
+2. **Compromise differs from planned rotation.** Never roll back to an exposed key or extend trust blindly.
+3. **Raw DEK leaks require fresh DEKs/re-encryption** for protected scope; rewrapping does not fix an exposed DEK.
+4. **KEK compromise affects the whole DEK graph.** Assess blast radius and ciphertext copies.
+5. **Private signing key leaks undermine trust** even though Verify still passes mathematically.
+6. **HSM non-exportability does not stop Sign/Decrypt oracles** if IAM/business authz are weak.
+7. **Immutable IDs, AEAD/AAD, versioning, and trust bindings** are foundational for migration.
+8. **Retire differs from destroy:** historical ciphertexts/signatures may still need recipient-use.
+9. **DR must verify real decrypt/verify**, not just replica existence.
+10. **Audits and negative tests** prove old grants are revoked, new material is used, and dependencies are handled.
+11. **Key deletion requires approval/dependency gates**, especially for KEKs protecting many objects.
+12. **Stolen data cannot be undone.** Replacement reduces future risk without erasing past exposure.
 
-Một hệ thống bảo vệ khóa cần coi việc thay khóa là **thay đổi trạng thái tin cậy trên toàn hệ thống**, chứ không chỉ là một thao tác tạo random bytes mới.
+A key protection system must treat key replacement as a **system-wide change of trust state**, not merely generating fresh random bytes.
 
-### Tài liệu nền
+### Foundational references
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, cryptoperiod, compromise, recipient usage, replacement và destruction.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — KMS roles, key custody, audit và governance.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, cryptoperiods, compromise, recipient usage, replacement, and destruction.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — KMS roles, key custody, auditing, and governance.
 - **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — Access Control, Incident Response, Audit, Configuration Management.
-- **NIST SP 800-61**, *Computer Security Incident Handling guidance* — phát hiện, containment, eradication, recovery; xem bản hướng dẫn phù hợp với tổ chức.
-- **NIST SP 800-38D**, *Recommendation for GCM and GMAC* — AEAD, nonce và authentication tags.
+- **NIST SP 800-61**, *Computer Security Incident Handling guidance* — detection, containment, eradication, recovery; consult the edition applicable to your organization.
+- **NIST SP 800-38D**, *Recommendation for GCM and GMAC* — AEAD, nonces, and authentication tags.
 - **NIST SP 800-38F**, *Methods for Key Wrapping* — AES Key Wrap/KWP.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module boundary, roles, key handling.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module boundaries, roles, key handling.
 - **PKCS #11 (Cryptoki)** — HSM key attributes, Sign/Decrypt/Wrap/Unwrap.
-- **RFC 7515**, *JSON Web Signature (JWS)* — signing và key selectors.
+- **RFC 7515**, *JSON Web Signature (JWS)* — signing and key selectors.
 - **RFC 7517**, *JSON Web Key (JWK)* — trusted public key distribution.
-- **RFC 7519**, *JSON Web Token (JWT)* — claims và validation.
+- **RFC 7519**, *JSON Web Token (JWT)* — claims and validation.
 - **RFC 8446**, *TLS 1.3* — key establishment, certificate authentication.
-- **Java SE 17 JCA/JCE documentation** — `Signature`, `KeyPairGenerator`, `Cipher` và provider behavior.
+- **Java SE 17 JCA/JCE documentation** — `Signature`, `KeyPairGenerator`, `Cipher`, and provider behavior.
 - **OWASP Key Management Cheat Sheet** — key generation, compromise, rotation, destruction.
-- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, AEAD và envelope encryption.
-- **OWASP Secrets Management Cheat Sheet** — secret exposure, rotation và audit.
-- **OWASP Logging Cheat Sheet** — security evidence và tránh rò rỉ key trong logs.
+- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, AEAD, and envelope encryption.
+- **OWASP Secrets Management Cheat Sheet** — secret exposure, rotation, and auditing.
+- **OWASP Logging Cheat Sheet** — security evidence and avoiding key leaks in logs.

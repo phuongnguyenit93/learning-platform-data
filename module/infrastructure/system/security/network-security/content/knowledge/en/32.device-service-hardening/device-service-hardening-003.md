@@ -1,68 +1,68 @@
-# Đổi credential mặc định của thiết bị
+# Changing Default Device Credentials
 
-**Đổi credential mặc định của thiết bị** (*removing or replacing default device credentials*) là một yêu cầu hardening nền tảng nhưng dễ bị thực hiện thiếu: thiết bị mạng, thiết bị quản trị hạ tầng hoặc thiết bị IoT có thể được bàn giao với tài khoản, mật khẩu, community string, khóa hoặc quyền truy cập cấu hình sẵn. Nếu các thông tin này **dùng chung giữa nhiều thiết bị, dễ đoán, được công bố rộng hoặc không được quản lý theo vòng đời**, một người có thể truy cập **management plane** mà không cần khai thác lỗ hổng phần mềm. Mặt khác, đổi mật khẩu vội vàng mà không kiểm kê dependencies, đường quản trị dự phòng và trạng thái high availability (HA) có thể khiến tổ chức **mất quyền quản trị, mất telemetry hoặc gián đoạn dịch vụ**.
+**Removing or replacing default device credentials** is a foundational hardening requirement that is easily executed incompletely: network devices, infrastructure management appliances, or IoT devices may ship with preconfigured accounts, passwords, community strings, keys, or access rights. If these credentials are **shared across multiple devices, predictable, publicly documented, or unmanaged across their lifecycle**, someone can access the **management plane** without exploiting any software vulnerability. Conversely, hastily changing passwords without inventorying dependencies, backup management paths, and high availability (HA) state can cause an organization to **lose administrative control, lose telemetry, or disrupt services**.
 
-Bài thuộc chương **Hardening thiết bị và dịch vụ mạng** của module **SECURITY_NETWORK_SECURITY**. Nó kết nối kiến thức về firewall, router/switch, phân đoạn mạng, VPN, IDS/IPS, bảo vệ DNS, quản trị thiết bị không dây, cloud/network appliances và giám sát mạng để giải quyết một câu hỏi thực tế: **làm thế nào chứng minh mọi credential mặc định có rủi ro đã được thay hoặc vô hiệu hóa, các tích hợp vẫn hoạt động đúng, và không còn đường đăng nhập trái phép?**
+This lesson belongs to the **Network Device and Service Hardening** chapter of the **SECURITY_NETWORK_SECURITY** module. It connects knowledge of firewalls, routers/switches, network segmentation, VPNs, IDS/IPS, DNS protection, wireless device administration, cloud/network appliances, and network monitoring to solve a practical question: **how do you prove every risky default credential has been replaced or disabled, integrations still function properly, and no unauthorized login path remains?**
 
-> **An toàn và phạm vi:** chỉ kiểm tra, cấu hình và thử nghiệm trên **thiết bị thuộc quyền quản trị và trong khung thay đổi được duyệt**. Không dùng danh sách mật khẩu nhà sản xuất để thử trên thiết bị bên thứ ba, không tự động dò đăng nhập hàng loạt, không gửi mật khẩu thật vào log/ticket/chat, không thay đổi thiết bị sản xuất khi chưa có **backup, recovery path, approval và kế hoạch rollback**. Ví dụ trong bài sử dụng tài khoản, địa chỉ và bí mật **giả lập**, không phải chỉ thị áp trực tiếp lên một dòng thiết bị cụ thể. Lệnh CLI/API phải được đối chiếu tài liệu của đúng phiên bản firmware/vendor.
+> **Safety and scope:** test, configure, and experiment strictly on **devices under your administrative authority and within an approved change window**. Do not use vendor password lists to test third-party devices, do not automate mass login spraying, do not paste real passwords into logs/tickets/chat, and do not modify production devices without **backups, a recovery path, approvals, and a rollback plan**. Examples in this lesson use **fictitious** accounts, addresses, and secrets, not instructions to apply verbatim to a specific device line. CLI/API commands must be checked against documentation for the exact firmware/vendor version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **factory default credential, vendor-published credential, shared initial password, service credential, recovery identity, SSH key, certificate/private key, API token và SNMP community**.
-2. Kiểm kê thiết bị, giao diện quản trị, account, credential usage, owner, dependency, HA/DR và vòng đời trước khi thay đổi.
-3. Nhận diện rủi ro khi **default account vẫn enabled, mật khẩu trùng trên nhiều thiết bị, hardcoded secret trong automation hoặc quyền admin quá rộng**.
-4. Thiết kế chính sách **unique, high-entropy, device-specific credential**, lưu tại vault và phân phối theo least privilege.
-5. Phân biệt **đổi mật khẩu, đổi khóa, revoke token, thay SNMP community, rotate TLS certificate và tắt dịch vụ quản trị không cần thiết**.
-6. Lựa chọn **local account, TACACS+/RADIUS, directory/SSO, MFA/PAM và break-glass account** theo khả năng nền tảng mà không gây khóa quản trị.
-7. Xây quy trình **preflight → staged rotation → verify → revoke old access → evidence → rollback/recertify** cho một thiết bị và cho fleet.
-8. Xử lý credential phụ thuộc vào **monitoring, config backup, NMS, automation, HA peers, VPN/Wi-Fi, IPMI/BMC và remote access**.
-9. Xác minh sự thay đổi bằng **readback, login/negative tests hợp lệ, audit logs, management access policy và health/SLO checks**.
-10. Xử lý tình huống **mất quyền đăng nhập, credential leak, factory reset, firmware migration, zero-touch provisioning (ZTP) và DR restore**.
-11. Tạo mô hình đe dọa, monitoring rules, checklist nghiệm thu và kế hoạch remediation có owner/expiry.
-12. Thực hành trên **lab offline dùng synthetic inventory, credential references và events**, không cần gửi secret thật hoặc thay production.
+1. Distinguish **factory default credentials, vendor-published credentials, shared initial passwords, service credentials, recovery identities, SSH keys, certificates/private keys, API tokens, and SNMP communities**.
+2. Inventory devices, management interfaces, accounts, credential usage, owners, dependencies, HA/DR, and lifecycles before making changes.
+3. Identify risks when **default accounts remain enabled, passwords repeat across devices, secrets are hardcoded in automation, or admin rights are overly broad**.
+4. Design policies for **unique, high-entropy, device-specific credentials**, stored in a vault and distributed under least privilege.
+5. Distinguish **password rotation, key rotation, token revocation, SNMP community replacement, TLS certificate rotation, and disabling unneeded management services**.
+6. Select **local accounts, TACACS+/RADIUS, directory/SSO, MFA/PAM, and break-glass accounts** per platform capabilities without causing management lockouts.
+7. Build a **preflight → staged rotation → verify → revoke old access → evidence → rollback/recertify** workflow for one device and across a fleet.
+8. Handle credentials depended upon by **monitoring, config backups, NMS, automation, HA peers, VPN/Wi-Fi, IPMI/BMC, and remote access**.
+9. Verify changes via **readback, authorized login/negative tests, audit logs, management access policies, and health/SLO checks**.
+10. Handle **lost login access, credential leaks, factory resets, firmware migrations, zero-touch provisioning (ZTP), and DR restores**.
+11. Create threat models, monitoring rules, acceptance checklists, and remediation plans with owners and expirations.
+12. Practice in an **offline lab using synthetic inventories, credential references, and events**, without sending real secrets or altering production.
 
-## 2. Credential mặc định: hiểu đúng đối tượng cần đổi
+## 2. Default Credentials: Understanding the Exact Target to Change
 
-### 2.1. Default credential là gì?
+### 2.1. What Is a Default Credential?
 
-Một **default credential** là thông tin xác thực được gán sẵn, dùng chung hoặc khởi tạo theo quy trình của nhà sản xuất/tích hợp, trước khi được thay thế bằng **credential do chủ sở hữu hệ thống kiểm soát**. Có nhiều trường hợp:
+A **default credential** is authentication material preassigned, shared, or initialized by a manufacturer/integrator workflow before being replaced with **credentials controlled by the system owner**. Several cases exist:
 
-- **Factory-wide shared password:** nhiều thiết bị cùng model/firmware có cùng tài khoản/mật khẩu.
-- **Installer/integrator default:** nhà triển khai gán cùng một mật khẩu để cấu hình hàng loạt.
-- **First-login bootstrap account:** tài khoản ban đầu buộc đổi mật khẩu khi onboard.
-- **Per-device unique initial secret:** có thể được in trên nhãn hoặc cung cấp bằng kênh riêng; **không mặc nhiên là shared factory password**.
-- **Service account:** credential cho agent, NMS, backup, API integration hoặc provisioning.
-- **Recovery/maintenance access:** phương thức quản trị dự phòng theo vendor (có thể không đổi được như mật khẩu thường).
-- **Default trust material:** certificate/private key, shared SNMP community, VPN PSK hoặc API token cấu hình mẫu.
+- **Factory-wide shared password:** many devices of the same model/firmware share an identical account/password.
+- **Installer/integrator default:** a deployment integrator assigns the same password for bulk provisioning.
+- **First-login bootstrap account:** an initial account forcing a password change during onboarding.
+- **Per-device unique initial secret:** may be printed on a label or delivered via a separate channel; **not automatically a shared factory password**.
+- **Service account:** credentials for agents, NMS, backups, API integrations, or provisioning.
+- **Recovery/maintenance access:** vendor-specific backup management mechanisms (which may not be changeable like normal passwords).
+- **Default trust material:** certificates/private keys, shared SNMP communities, VPN PSKs, or sample-config API tokens.
 
-**Không phải tất cả đều dùng cùng thao tác “change password”.** Một certificate chứa public key và private key có cơ chế vòng đời khác password; SNMPv3 dùng authentication/privacy keys theo user model; OAuth token có issuer/expiry/revocation; phần cứng có immutable recovery mechanism cần bảo vệ bằng physical access hoặc vendor workflow.
+**Not all of them use the same “change password” action.** A certificate pairs a public key and private key with a different lifecycle from a password; SNMPv3 uses per-user authentication/privacy keys; OAuth tokens have issuers/expiries/revocation; hardware may have immutable recovery mechanisms requiring physical access controls or vendor workflows.
 
-### 2.2. Shared default khác unique per-device initial credential
+### 2.2. Shared Defaults vs. Unique Per-Device Initial Credentials
 
-| Loại | Rủi ro điển hình | Xử lý |
+| Type | Typical Risk | Handling |
 | --- | --- | --- |
-| **Shared factory credential** | Biết một credential có thể truy cập nhiều thiết bị | Thay/vô hiệu hóa ngay trong onboarding có kiểm soát |
-| **Shared installer password** | Lộ từ dự án khác hoặc từ người triển khai | Cấp unique per-device/account, thu hồi quyền installer |
-| **Per-device printed secret** | Có thể lộ qua ảnh nhãn, vận chuyển, asset records | Đổi khi chính sách yêu cầu, hạn chế access, ghi vault reference; đánh giá tính unique |
-| **Forced-change bootstrap** | Chỉ an toàn nếu forced change thật sự enforce | Xác minh login mặc định không còn hợp lệ sau enroll |
-| **Undocumented service account** | Đường quản trị/agent phụ vẫn tồn tại | Kiểm vendor support, owner/dependency và kiểm soát quyền |
-| **Default/weak SNMP community** | Đọc thông tin mạng hoặc ghi cấu hình tùy cấp quyền | Tắt SNMPv1/v2c khi có thể, chuyển SNMPv3 authPriv |
-| **Sample API token/PSK** | Truy cập quản trị/integration hoặc tunnel | Revoke/replace; scope, rotate và audit |
-| **Default self-signed TLS certificate** | Có thể không xác minh được danh tính endpoint | Triển khai PKI được quản lý và validate peer |
+| **Shared factory credential** | Knowing one credential unlocks many devices | Replace/disable immediately during controlled onboarding |
+| **Shared installer password** | Leaked from other projects or deployment staff | Provision unique per-device/account credentials; revoke installer access |
+| **Per-device printed secret** | Exposed via label photos, shipping, or asset records | Rotate when policy requires, restrict access, store vault ref; verify uniqueness |
+| **Forced-change bootstrap** | Safe only if forced change is genuinely enforced | Verify default login is invalid post-enrollment |
+| **Undocumented service account** | Secondary management/agent path persists | Verify vendor support, owner/dependencies, and privilege controls |
+| **Default/weak SNMP community** | Reads network info or edits configs depending on rights | Disable SNMPv1/v2c where possible; migrate to SNMPv3 authPriv |
+| **Sample API token/PSK** | Grants admin/integration or tunnel access | Revoke/replace; scope, rotate, and audit |
+| **Default self-signed TLS certificate** | May fail to verify endpoint identity | Deploy managed PKI and validate peers |
 
-**Unique per-device secret** không tự bảo đảm toàn bộ thiết bị an toàn: nếu in trên nhãn dễ tiếp cận, xuất hiện trong inventory không giới hạn quyền hoặc còn hoạt động sau chuyển chủ, vẫn phải xử lý.
+**A unique per-device secret** does not automatically make a device safe: if printed on an accessible label, stored in unrestricted inventories, or left active after ownership transfer, it still requires action.
 
-### 2.3. Authentication, authorization và management reachability
+### 2.3. Authentication, Authorization, and Management Reachability
 
-Ba câu hỏi độc lập:
+Three independent questions:
 
-1. **Reachability:** từ network nào có thể đến management interface?
-2. **Authentication:** principal nào có thể đăng nhập bằng password, key, token, client certificate hoặc AAA?
-3. **Authorization:** sau khi xác thực, principal được phép xem/chỉnh những chức năng nào?
+1. **Reachability:** from which networks can the management interface be reached?
+2. **Authentication:** which principals can log in using passwords, keys, tokens, client certificates, or AAA?
+3. **Authorization:** once authenticated, which functions may that principal view or modify?
 
-Đổi mật khẩu giải quyết một phần **authentication**, nhưng **không đóng một Web UI đang public Internet**, không tự sửa **admin RBAC** hoặc vô hiệu hóa API token khác. Một kiến trúc bảo vệ cần đồng thời **management VLAN/OOB, ACL/firewall, TLS/SSH, MFA/PAM, least privilege và auditing**.
+Changing a password partially addresses **authentication**, yet **does not close an Internet-exposed Web UI**, automatically fix **admin RBAC**, or invalidate separate API tokens. A defensive architecture requires **management VLAN/OOB, ACLs/firewalls, TLS/SSH, MFA/PAM, least privilege, and auditing** together.
 
 ~~~mermaid
 flowchart LR
@@ -77,11 +77,11 @@ flowchart LR
   SIEM -. "Health and change correlation" .-> D
 ~~~
 
-Sơ đồ minh họa cấu trúc, không giả định mọi thiết bị hỗ trợ đồng thời PAM, MFA, OOB, centralized AAA hoặc RBAC chi tiết.
+This diagram illustrates structure and does not assume every device supports PAM, MFA, OOB, centralized AAA, and granular RBAC simultaneously.
 
-### 2.4. Những thiết bị thường gặp
+### 2.4. Common Device Classes
 
-| Nhóm | Bề mặt quản trị | Credential cần lưu ý |
+| Group | Management Surface | Credentials to Track |
 | --- | --- | --- |
 | Router/switch | Console, SSH, HTTPS, SNMP, NETCONF/RESTCONF | Local admin, AAA, API/service users, SNMP, automation |
 | Firewall/UTM/VPN | UI/API/SSH, VPN portal, CLI, HA | Admin, break-glass, VPN PSK/cert, API keys, HA trust |
@@ -94,38 +94,38 @@ Sơ đồ minh họa cấu trúc, không giả định mọi thiết bị hỗ t
 | Industrial/OT gateway | Vendor console, remote maintenance, fieldbus gateways | Service/recovery identities, remote-access credentials |
 | Cloud-managed virtual appliance | SSH/API, cloud IAM, bootstrap | Appliance admin plus IAM/metadata/service principals |
 
-**Không ép một thao tác giống nhau lên mọi sản phẩm**: một số hệ thống có per-device initial password, một số dùng controller-only login, một số không cho vô hiệu tài khoản cứu hộ. Cần đọc **vendor-specific hardening guidance** và kiểm firmware/feature trước change.
+**Never force the exact same operation onto every product**: some systems use per-device initial passwords, some allow controller-only logins, and some prohibit disabling rescue accounts. Read **vendor-specific hardening guidance** and verify firmware/features pre-change.
 
-## 3. Mô hình đe dọa: một credential yếu tạo những đường nào?
+## 3. Threat Model: Which Paths Does a Weak Credential Open?
 
-### 3.1. Rủi ro khi credential chưa đổi
+### 3.1. Risks of Unchanged Credentials
 
-Một credential mặc định/được chia sẻ có thể gây:
+A default/shared credential can cause:
 
-- **Unauthorized management login** từ mạng có reachability.
-- **Configuration tampering:** sửa firewall rules, NAT, VLAN, DNS, routing hoặc logging.
-- **Telemetry suppression:** tắt syslog/SNMP/IDS hoặc đổi nơi gửi audit.
-- **Service disruption:** reboot, disable interface, reset device, sửa authentication.
-- **Lateral movement:** từ switch/AP/BMC sang các mạng hoặc hosts khác nếu quyền cho phép.
+- **Unauthorized management login** from any reachable network.
+- **Configuration tampering:** altering firewall rules, NAT, VLANs, DNS, routing, or logging.
+- **Telemetry suppression:** disabling syslog/SNMP/IDS or redirecting audit destinations.
+- **Service disruption:** rebooting, disabling interfaces, resetting devices, altering authentication.
+- **Lateral movement:** pivoting from switches/APs/BMCs into other networks or hosts if privileges permit.
 - **Exposure of sensitive configurations:** VPN keys, Wi-Fi credentials, network topology, backup settings.
-- **Fleet-scale impact:** cùng credential trên nhiều thiết bị khiến một lần lộ ảnh hưởng nhiều targets.
-- **Persistence/re-entry:** một account mặc định vẫn còn, dù đổi một account admin khác.
-- **Supply-chain/integrator exposure:** bên thứ ba biết credential đã dùng lúc triển khai.
+- **Fleet-scale impact:** shared credentials across devices mean one leak compromises many targets.
+- **Persistence/re-entry:** a lingering default account remains active even after rotating another admin account.
+- **Supply-chain/integrator exposure:** third parties retain credentials used during deployment.
 
-Khả năng khai thác phụ thuộc **reachability, firmware behavior, privileges, rate limiting, MFA, network segmentation và các kiểm soát khác**. Không kết luận thiết bị đã bị truy cập trái phép chỉ vì phát hiện một tài khoản ban đầu còn enabled; nhưng đây vẫn là **misconfiguration có thể nghiêm trọng**.
+Exploitability depends on **reachability, firmware behavior, privileges, rate limiting, MFA, network segmentation, and other controls**. Never conclude a device was breached solely because an initial account remained enabled; nevertheless, it remains a **potentially severe misconfiguration**.
 
-### 3.2. STRIDE ở management plane
+### 3.2. STRIDE at the Management Plane
 
-| STRIDE | Tình huống | Biện pháp |
+| STRIDE | Scenario | Mitigation |
 | --- | --- | --- |
-| **Spoofing** | Người không được phép dùng shared admin password | Unique credential, MFA/PAM, AAA và management ACL |
-| **Tampering** | Chỉnh policy/VLAN/DNS/config sau khi đăng nhập | Least privilege, config change review, tamper-evident audit |
-| **Repudiation** | Shared admin account không quy người thực hiện | Named identities, PAM session mapping, immutable logs |
-| **Information disclosure** | API/web admin đọc config chứa VPN PSK hoặc topology | Reduce rights, encrypted vault/backups, admin network isolation |
-| **Denial of service** | Credential rotation khóa mất operator hoặc admin lạm dụng reboot | OOB/recovery, staged changes, approval và positive tests |
-| **Elevation of privilege** | Service account có quyền full admin, default account tồn tại | Granular RBAC, command authorization, revoke unused identities |
+| **Spoofing** | Unauthorized actor uses shared admin password | Unique credentials, MFA/PAM, AAA, and management ACLs |
+| **Tampering** | Alters policy/VLAN/DNS/config after login | Least privilege, config change review, tamper-evident auditing |
+| **Repudiation** | Shared admin account prevents individual attribution | Named identities, PAM session mapping, immutable logs |
+| **Information disclosure** | API/web admin reads config holding VPN PSKs or topology | Reduce rights, encrypted vaults/backups, admin network isolation |
+| **Denial of service** | Credential rotation locks out operators or admin abuses reboot | OOB/recovery, staged changes, approvals, and positive tests |
+| **Elevation of privilege** | Service account holds full admin rights; default account remains | Granular RBAC, command authorization, revoke unused identities |
 
-### 3.3. Attack path nhìn từ phòng vệ
+### 3.3. Defensive View of the Attack Path
 
 ~~~mermaid
 flowchart TD
@@ -141,133 +141,133 @@ flowchart TD
   I -. "Reduce risk" .-> R
 ~~~
 
-Mục đích sơ đồ là xác định **điểm kiểm soát và bằng chứng**, không hướng dẫn thử đăng nhập trái phép.
+This diagram identifies **control points and evidence**, not instructions for unauthorized login attempts.
 
-### 3.4. Mức độ ưu tiên theo tài sản
+### 3.4. Asset Prioritization
 
-| Tài sản | Ví dụ ảnh hưởng | Thứ tự xử lý gợi ý |
+| Asset | Impact Example | Suggested Priority |
 | --- | --- | --- |
-| Firewall/VPN Internet-facing | Thay đổi trust boundary và remote access | Rất cao |
-| BMC/hypervisor/identity management | Điều khiển host/boot/virtual media, quyền sâu | Rất cao |
-| Router/switch lõi và DNS/DHCP appliance | Gián đoạn nhiều services, traffic steering | Cao |
-| Wireless controller/AP nhiều client | Tác động wireless access và segmentation | Cao |
-| NAS/backup systems | Dữ liệu, ransomware recovery | Cao |
-| Printers/cameras/IoT | Lateral movement/privacy, thường ít patch | Theo exposure, quyền và vị trí mạng |
-| Thiết bị lab cô lập | Impact thấp hơn nhưng vẫn cần tiêu chuẩn | Theo chính sách lab và inventory |
+| Internet-facing firewall/VPN | Alters trust boundaries and remote access | Very high |
+| BMC/hypervisor/identity management | Controls host/boot/virtual media, deep privileges | Very high |
+| Core routers/switches and DNS/DHCP appliances | Disrupts many services, enables traffic steering | High |
+| Wireless controllers/APs with many clients | Affects wireless access and segmentation | High |
+| NAS/backup systems | Data and ransomware recovery | High |
+| Printers/cameras/IoT | Lateral movement/privacy, often lightly patched | Based on exposure, rights, and network placement |
+| Isolated lab gear | Lower impact yet still needs standards | Per lab policy and inventory |
 
-Đây không phải bảng xếp hạng cứng: **một camera trực tiếp public Internet** có thể được ưu tiên hơn switch lab, hoặc một máy in kết nối mạng mật có rủi ro cao hơn network appliance cô lập.
+This is not a rigid ranking: **an Internet-exposed camera** may outrank a lab switch, or a printer on a sensitive network may carry higher risk than an isolated network appliance.
 
-## 4. Quy trình khám phá và kiểm kê an toàn
+## 4. Safe Discovery and Inventory Process
 
-### 4.1. Inventory trước khi thay đổi
+### 4.1. Pre-Change Inventory
 
-Tối thiểu mỗi asset cần:
+At minimum, each asset needs:
 
-| Nhóm dữ liệu | Ví dụ trường | Vì sao cần |
+| Data Group | Example Fields | Why Needed |
 | --- | --- | --- |
-| Danh tính tài sản | Asset ID, serial ref, model, firmware, location/zone | Tránh sửa nhầm thiết bị |
-| Quản trị | Owner/team, support contract, maintenance window | Xác nhận quyền và dependency |
-| Bề mặt | Management IPv4/IPv6, FQDN, console/OOB, web/SSH/API | Lập kế hoạch access/recovery |
-| Credential references | Vault item IDs, account name, purpose, privilege | Không ghi raw secret trong bảng |
-| Credential trạng thái | Default suspected/verified, local/AAA, enabled, last rotated | Prioritize và đo coverage |
-| Hệ thống phụ thuộc | NMS, backup, config manager, automation, HA cluster | Tránh outage khi rotate |
-| Security posture | MFA/AAA, ACL, TLS/SSH, SNMP, firmware, logging | Defense in depth |
-| Recovery | OOB tested, backup verified, vendor procedure, rollback owner | Giảm nguy cơ lockout |
-| Evidence | Change ID, auth audit refs, readback/check results | Nghiệm thu và tái kiểm |
+| Asset identity | Asset ID, serial ref, model, firmware, location/zone | Avoid modifying the wrong device |
+| Governance | Owner/team, support contract, maintenance window | Confirm authority and dependencies |
+| Surfaces | Management IPv4/IPv6, FQDN, console/OOB, web/SSH/API | Plan access/recovery |
+| Credential references | Vault item IDs, account names, purpose, privilege | Never store raw secrets in tables |
+| Credential status | Default suspected/verified, local/AAA, enabled, last rotated | Prioritize and measure coverage |
+| Dependent systems | NMS, backups, config managers, automation, HA clusters | Prevent outages during rotation |
+| Security posture | MFA/AAA, ACLs, TLS/SSH, SNMP, firmware, logging | Defense in depth |
+| Recovery | Tested OOB, verified backups, vendor procedure, rollback owner | Reduce lockout risk |
+| Evidence | Change ID, auth audit refs, readback/check results | Acceptance and re-auditing |
 
-**Vault reference** không phải credential value. Một bảng CSV/CMDB gửi khắp công ty không nên chứa mật khẩu hoặc private key.
+A **vault reference** is not a credential value. Company-wide CSVs or CMDB tables must never hold passwords or private keys.
 
-### 4.2. Ưu tiên discovery không xâm lấn
+### 4.2. Prefer Non-Invasive Discovery
 
-Các nguồn đầu tiên:
+Primary sources first:
 
-1. **CMDB/asset inventory** và bàn giao triển khai.
-2. **NMS/controller/cloud management** đã được tổ chức phê duyệt.
-3. **Config backups/read-only API** trong phạm vi có quyền.
-4. **Network topology/management VLAN mapping** và firewall inventories.
-5. **PAM/secret vault records** về credential rotations.
-6. **Change tickets, device onboarding records**, serial/firmware/version.
-7. **Security assessment** được phê duyệt và vendor recommendations.
+1. **CMDB/asset inventory** and deployment handoff records.
+2. **NMS/controllers/cloud management** approved by the organization.
+3. **Config backups/read-only APIs** within authorized scope.
+4. **Network topology/management VLAN mappings** and firewall inventories.
+5. **PAM/secret vault records** of credential rotations.
+6. **Change tickets and device onboarding records**, serials/firmware/versions.
+7. **Approved security assessments** and vendor recommendations.
 
-Không chủ động chạy **Internet-wide discovery, credential spraying, mass login checks hoặc scans từ mạng không thuộc quyền**. Nếu cần scan tài sản nội bộ, phải có **scope, thời điểm, rate limits và phương án xử lý lockout**. Phát hiện qua asset inventory vẫn cần được đối chiếu trên chính thiết bị bởi người có quyền.
+Do not run **Internet-wide discovery, credential spraying, mass login checks, or unauthorized network scans**. If internal asset scanning is required, enforce **scope, timing, rate limits, and lockout handling**. Findings from asset inventories still require authorized verification on the device itself.
 
-### 4.3. Chỉ phân loại, không thử các mật khẩu mặc định
+### 4.3. Classify—Do Not Probe—Default Passwords
 
-Một tài khoản có tên quen thuộc hoặc username phổ biến **không chứng minh password còn là default**. Ngược lại, đổi username mà giữ password yếu cũng không giải quyết rủi ro. Evidence có thể gồm:
+A familiar account name or common username **does not prove the password is still default**. Conversely, renaming a username while keeping a weak password fails to solve the risk. Valid evidence includes:
 
-- Onboarding record **chưa có bước rotation**.
-- Vendor-managed state báo **initial credential unchanged** (nếu có chức năng).
-- Approved device configuration audit/secret vault cho biết lifecycle chưa hoàn tất.
-- Account vẫn enabled và không có owner hay policy phù hợp.
-- Credential dùng chung trên nhiều asset theo inventory của tổ chức.
+- Onboarding records **missing a rotation step**.
+- Vendor-managed state reporting **initial credential unchanged** (where supported).
+- Approved device configuration audits/secret vaults showing incomplete lifecycle steps.
+- Accounts remaining enabled without owners or policy compliance.
+- Credentials shared across multiple assets per organizational inventories.
 
-**Không cần đăng nhập thử bằng mật khẩu mặc định được đăng trên Internet**. Cách an toàn hơn là thực hiện rotation dưới phiên quản trị đã ủy quyền rồi xác minh **credential cũ không còn hợp lệ** trong quy trình test được duyệt và có giới hạn.
+**There is no need to test logins using Internet-published default passwords.** A safer approach is rotating credentials inside an authorized management session, then confirming the **old credential is rejected** via an approved, rate-bounded test workflow.
 
-### 4.4. Bảng phân loại trạng thái
+### 4.4. Status Classification Table
 
-| Status | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| **UNASSESSED** | Chưa biết trạng thái credential | Assign owner/discovery |
-| **DEFAULT_CONFIRMED** | Nhà sản xuất/record xác nhận credential khởi tạo còn dùng | Remediate có kế hoạch |
-| **SHARED_OR_WEAK** | Không nhất thiết default nhưng không đạt unique policy | Rotate và giảm scope |
-| **ROTATION_PLANNED** | Có ticket, backup, OOB/recovery | Execute staged change |
-| **ROTATED_UNVERIFIED** | Đã đổi nhưng chưa kiểm login/dependency/old-access | Chưa được nghiệm thu |
-| **VERIFIED** | New authorized access hoạt động, old access vô hiệu theo scope | Đóng finding có evidence |
-| **EXCEPTION_APPROVED** | Không thể đổi ngay vì vendor/OT limitations | Segmentation, compensating controls, expiry |
-| **FAILED_LOCKOUT** | Đổi gây mất quyền/functional regression | Recover theo runbook, IR/change escalation |
+| **UNASSESSED** | Credential state unknown | Assign owner/discovery |
+| **DEFAULT_CONFIRMED** | Vendor/records confirm initial credential still active | Remediate per plan |
+| **SHARED_OR_WEAK** | Not necessarily default yet fails uniqueness policy | Rotate and narrow scope |
+| **ROTATION_PLANNED** | Ticket, backups, and OOB/recovery ready | Execute staged change |
+| **ROTATED_UNVERIFIED** | Changed but login/dependencies/old-access untested | Not yet accepted |
+| **VERIFIED** | New authorized access works, old access disabled per scope | Close finding with evidence |
+| **EXCEPTION_APPROVED** | Cannot change immediately due to vendor/OT limits | Segmentation, compensating controls, expiry |
+| **FAILED_LOCKOUT** | Change caused lockout/functional regression | Recover per runbook, IR/change escalation |
 
-Phân biệt **UNKNOWN** với **PASS**: không có trường last-changed trong CMDB không phải bằng chứng password đã thay.
+Distinguish **UNKNOWN** from **PASS**: an empty `last-changed` field in a CMDB is not proof a password changed.
 
-## 5. Tạo credential mới: unique, đủ mạnh và có thể vận hành
+## 5. Generating New Credentials: Unique, Strong, and Operable
 
-### 5.1. Không thay mặc định bằng một mật khẩu dùng chung khác
+### 5.1. Do Not Replace Defaults with Another Shared Password
 
-Một lỗi phổ biến là đổi tất cả thiết bị từ mật khẩu nhà sản xuất sang cùng một **“mật khẩu chuẩn công ty”**. Điều này chỉ chuyển từ **vendor-shared secret** sang **organization-shared secret**, vẫn có:
+A common mistake is changing every device from its vendor password to one **“company standard password”**. That merely trades a **vendor-shared secret** for an **organization-shared secret**, retaining:
 
-- **Blast radius lớn:** rò một secret có thể ảnh hưởng cả fleet.
-- **Khó quy trách nhiệm:** nhiều người và automation dùng chung một account.
-- **Rotation tốn kém:** thay trên hàng trăm thiết bị đồng thời.
-- **Lộ qua tích hợp:** password được nhân bản trong NMS, CI, scripts và tài liệu.
-- **Khó offboard:** nhân viên/nhà thầu rời tổ chức vẫn từng biết shared secret.
+- **Large blast radius:** leaking one secret compromises the entire fleet.
+- **Weak accountability:** multiple people and automation tools share one account.
+- **Costly rotation:** changing hundreds of devices simultaneously.
+- **Integration leakage:** passwords duplicated across NMS, CI, scripts, and docs.
+- **Painful offboarding:** departing staff or contractors still know the shared secret.
 
-Ưu tiên **per-device, per-account, per-environment unique credentials**. Khi nhiều thiết bị được quản lý bằng centralized AAA, nên dùng **named human accounts** và quyền tập trung; local break-glass passwords vẫn cần unique/scope chặt.
+Prefer **per-device, per-account, per-environment unique credentials**. Where centralized AAA manages devices, use **named human accounts** and central authorization; local break-glass passwords must still remain unique and tightly scoped.
 
-### 5.2. Randomness và độ dài
+### 5.2. Randomness and Length
 
-Credential là secret cấp quyền; nên được tạo từ **cryptographically secure random number generator (CSPRNG)** của hệ thống hoặc **enterprise password vault** có generator đáng tin. Tránh:
+Credentials are privileged secrets and should be generated via a system **cryptographically secure random number generator (CSPRNG)** or trusted **enterprise password vault** generator. Avoid:
 
-- Tên thiết bị, serial, model, địa điểm, hostname, tên admin.
-- Ngày sinh, tên công ty, pattern lặp dễ đoán.
-- Template **Company@Year!Device01**, tăng số đếm theo device.
-- Copy password từ spreadsheet/clipboard history/command line logs.
-- Dùng pseudo-random generator không phù hợp cho security.
+- Device names, serials, models, locations, hostnames, admin names.
+- Birthdays, company names, predictable repeating patterns.
+- Templates like **Company@Year!Device01** incrementing per device.
+- Copying passwords via spreadsheets, clipboard history, or CLI command history.
+- Pseudo-random generators unsuitable for security.
 
-Một mật khẩu **thực sự ngẫu nhiên** dài 20 ký tự từ tập 64 ký tự có không gian \(64^{20}=2^{120}\) khả năng nếu mỗi ký tự được chọn **độc lập và đều**. Đây chỉ là **minh họa entropy lý thuyết**, không bảo đảm mật khẩu do con người đặt đạt 120 bit. Một số firmware có giới hạn độ dài/ký tự và hashing yếu, nên cần **xác minh support của thiết bị và policy**.
+A **truly random** 20-character password drawn from a 64-character alphabet has a space of \(64^{20}=2^{120}\) possibilities if characters are chosen **independently and uniformly**. This is only a **theoretical entropy illustration** and does not guarantee human-chosen passwords reach 120 bits. Some firmware imposes length/character restrictions or weak hashing, so **verify device support and policy**.
 
-Định hướng:
+Guidance:
 
-1. Tạo **unique high-entropy credential** trong vault; dùng độ dài/tập ký tự lớn nhất thiết bị hỗ trợ đáng tin.
-2. Nếu phải nhập thủ công thường xuyên, cân nhắc passphrase **ngẫu nhiên** được vault sinh, không phải câu tự đặt dễ đoán.
-3. Không tự giảm mạnh để “tương thích” nếu thiết bị có bug: đánh giá **firmware update, supported characters, AAA/MFA/segmentation**.
-4. Ưu tiên **named identities + MFA/PAM** cho con người; mật khẩu máy quản lý qua secret store.
-5. Kiểm tra **character normalization/truncation** và độ dài tối đa của firmware; tránh key bị âm thầm cắt.
-6. Không đưa **generated value** vào log, ticket, repository, diagnostic dumps hay chat.
+1. Generate **unique high-entropy credentials** in the vault using the maximum length and character set reliably supported by the device.
+2. When frequent manual entry is unavoidable, consider **random** vault-generated passphrases rather than predictable human phrases.
+3. Never weaken passwords for “compatibility” around device bugs without evaluating **firmware updates, supported characters, AAA/MFA, and segmentation**.
+4. Prefer **named identities + MFA/PAM** for humans; manage machine passwords via a secret store.
+5. Check **character normalization/truncation** and firmware maximum lengths so keys are never silently truncated.
+6. Never expose **generated values** in logs, tickets, repositories, diagnostic dumps, or chat.
 
-### 5.3. Password hashing của firmware không phải lúc nào cũng do admin lựa chọn
+### 5.3. Firmware Password Hashing Is Not Always Admin-Selectable
 
-Trên thiết bị, cách lưu password có thể do vendor quyết định: hashed/salted, encrypted/reversible hoặc cơ chế riêng. Người quản trị nên:
+On devices, password storage may be vendor-determined: hashed/salted, reversibly encrypted, or proprietary. Administrators should:
 
-- Chọn firmware và cấu hình hỗ trợ **không lưu plaintext** khi có lựa chọn.
-- Không coi một chuỗi **obfuscated trong config** là bí mật an toàn tuyệt đối.
-- Giới hạn quyền vào **running/startup configuration và backup**.
-- Review vendor hardening guidance cho thuật toán/feature, không tự thay salt/hashing tại CLI không hỗ trợ.
-- Bảo vệ vault và mã hóa backup độc lập với cách thiết bị lưu secret.
+- Choose firmware and settings that **avoid plaintext storage** where configurable.
+- Never treat an **obfuscated string in config** as an unbreakable secret.
+- Restrict access to **running/startup configurations and backups**.
+- Review vendor hardening guidance on algorithms/features rather than inventing unsupported CLI hashing.
+- Protect vaults and encrypt backups independently of how devices store secrets locally.
 
-Một masked field trên UI không chứng minh config backup/API export không chứa secret ở dạng dùng lại được.
+A masked field in a web UI does not prove config backups or API exports omit reusable secrets.
 
-### 5.4. Không chia sẻ secret bằng các kênh thiếu kiểm soát
+### 5.4. Never Share Secrets Over Uncontrolled Channels
 
-Ví dụ không nên:
+Examples of what to avoid:
 
 ~~~text
 Incident chat:
@@ -280,11 +280,11 @@ Automation command:
   cli-tool --password=[REAL_PASSWORD]
 ~~~
 
-Các ví dụ chỉ có marker giả lập. **Command-line arguments** có thể bị thu qua process listings/EDR/CI logs; shell history/verbose logs còn tạo bản sao. Dùng **secret injection** qua công cụ/vendor API/vault được review, hạn chế tiết lộ giá trị cho operator và chỉ hiển thị **vault reference, rotation event ID, thành công/thất bại**.
+These examples use fictitious markers. **Command-line arguments** can be captured via process listings, EDR, or CI logs; shell history and verbose logs create extra copies. Use **secret injection** via reviewed tools/vendor APIs/vaults, minimize human exposure to raw values, and display only **vault references, rotation event IDs, and pass/fail status**.
 
-### 5.5. Secrets manager/vault là nguồn quản lý
+### 5.5. Secrets Manager/Vault as the Source of Management
 
-Một vault record nên có:
+A vault record should include:
 
 ~~~yaml
 device_credential_record:
@@ -303,29 +303,29 @@ device_credential_record:
   synthetic: true
 ~~~
 
-**Vault URI giả lập** và không chứa giá trị thật. Trong hệ thống thực, thiết lập **RBAC/ABAC, MFA, approvals, checkout/session audit, retention, backup/DR của vault và quyền break-glass**. Secret management thiếu recovery path có thể trở thành **single point of failure** khi mạng hoặc IdP gặp sự cố.
+This is a **fictitious vault URI** containing no real value. In live systems, enforce **RBAC/ABAC, MFA, approvals, checkout/session auditing, retention, vault backups/DR, and break-glass rights**. Secret management lacking a recovery path can become a **single point of failure** during network or IdP outages.
 
-### 5.6. Rotate không chỉ có “thay một chuỗi”
+### 5.6. Rotation Is Not Just “Changing a String”
 
-| Loại | Vòng đời | Xác minh |
+| Type | Lifecycle | Verification |
 | --- | --- | --- |
 | Local admin password | Change/set + login test | New authorized login works; old auth invalid |
-| API token | Create scoped new → migrate client → revoke old | API permissions least privilege, old token rejected |
-| SSH authorized key | Add approved key → verify → remove old key | Authorized key access, old key removed from policy |
-| SSH host key | Regenerate/re-enroll **nếu rủi ro/key exposure** | Verified host identity/trust, clients updated securely |
-| VPN PSK | Coordinate peer cutover + revoke old | Tunnel/auth established with new trust, old not accepted |
-| SNMPv2c community | Replace and migrate monitoring, prefer SNMPv3 | Read-only monitoring works, old community rejected |
-| SNMPv3 auth/privacy | Rotate user keys/passwords via supported workflow | AuthPriv succeeds, old auth no longer valid |
+| API token | Create scoped new → migrate client → revoke old | API permissions least privilege; old token rejected |
+| SSH authorized key | Add approved key → verify → remove old key | Authorized key access works; old key removed from policy |
+| SSH host key | Regenerate/re-enroll **if compromised/exposed** | Verified host identity/trust; clients updated securely |
+| VPN PSK | Coordinate peer cutover + revoke old | Tunnel/auth established with new trust; old rejected |
+| SNMPv2c community | Replace and migrate monitoring; prefer SNMPv3 | Read-only monitoring works; old community rejected |
+| SNMPv3 auth/privacy | Rotate user keys/passwords via supported workflow | AuthPriv succeeds; old auth no longer valid |
 | TLS cert/private key | Issue/deploy/validate/revoke when needed | SAN/chain/expiry/client trust verified |
-| Cloud enrollment token | Reissue/revoke through controller | Device registration correctly bound and old token invalid |
+| Cloud enrollment token | Reissue/revoke through controller | Device registration bound cleanly; old token invalid |
 
-**Đổi device login password không thay SSH host key**, và thay TLS server cert không tự revoke API token. Xác định credential **đúng loại, đúng chủ thể, đúng người nhận**.
+**Changing a device login password does not rotate SSH host keys**, and replacing a TLS server cert does not revoke API tokens. Target the **exact credential type, subject, and consumers**.
 
-## 6. Management plane hardening đi cùng rotation
+## 6. Management Plane Hardening Alongside Rotation
 
-### 6.1. Mặt phẳng quản trị phải bị giới hạn đường vào
+### 6.1. Management Plane Entry Paths Must Be Restricted
 
-Trong kiến trúc an toàn:
+In a secure architecture:
 
 ~~~mermaid
 flowchart LR
@@ -339,77 +339,77 @@ flowchart LR
   PUB["Untrusted Internet/user LAN"] -. "Blocked" .-> ACL
 ~~~
 
-OOB management giúp khôi phục khi data plane bị lỗi nhưng **không tự an toàn**: vẫn phải có segmentation, identity controls và logging phù hợp.
+OOB management aids recovery when the data plane fails, yet **is not automatically secure**: it still requires segmentation, identity controls, and logging.
 
-### 6.2. Tắt dịch vụ quản trị không cần thiết
+### 6.2. Disable Unneeded Management Services
 
-Với thiết bị hỗ trợ:
+Where supported by devices:
 
-- Ưu tiên **SSH/HTTPS** có xác thực peer đúng; tắt **Telnet/HTTP plaintext** trừ ngoại lệ không thể thay thế có controls tương ứng.
-- Giới hạn **web management, REST API, SSH, SNMP** chỉ trên management VLAN/OOB/bastion hoặc endpoints được duyệt.
-- Tắt/khóa **demo/guest/installer accounts** sau onboarding khi vendor cho phép.
-- Hạn chế **UPnP/automatic remote management, cloud-connect remote support** không cần thiết.
-- Giới hạn quản trị **từ Wi-Fi client/guest VLAN** tới AP/controller.
-- Tắt **network discovery protocols/service broadcasts** ở những nơi không cần, theo risk và tác động vận hành.
-- Cập nhật firmware để khắc phục **authentication bypass, default credential vulnerabilities và quản lý TLS/SSH yếu**.
+- Prefer **SSH/HTTPS** with proper peer verification; disable **plaintext Telnet/HTTP** outside unavoidable exceptions with compensating controls.
+- Restrict **web management, REST APIs, SSH, and SNMP** to management VLAN/OOB/bastion or approved endpoints.
+- Disable/lock **demo/guest/installer accounts** post-onboarding when vendor permits.
+- Restrict unnecessary **UPnP/automatic remote management and cloud-connect remote support**.
+- Block management **from Wi-Fi client/guest VLANs** to APs/controllers.
+- Disable **network discovery protocols/service broadcasts** where unneeded, balancing risk and operational impact.
+- Patch firmware to resolve **authentication bypasses, default credential bugs, and weak TLS/SSH handling**.
 
-**Đừng thay mọi port quản trị bằng số lạ rồi coi như đã harden.** Port nonstandard có thể giảm noise nhưng không thay **authentication, ACL, TLS và patching**.
+**Never simply move management ports to obscure numbers and consider the device hardened.** Nonstandard ports may cut scan noise, yet never replace **authentication, ACLs, TLS, and patching**.
 
-### 6.3. MFA có nơi thực thi khác nhau
+### 6.3. MFA Enforcement Varies by Layer
 
-Một số network devices không hỗ trợ MFA trực tiếp. Có thể thực hiện MFA tại **SSO/PAM/bastion/VPN** trước khi tới thiết bị, đồng thời dùng local break-glass account chỉ qua console/OOB khi cần. Phải xác minh:
+Some network devices lack native MFA. Enforce MFA at **SSO/PAM/bastions/VPNs** ahead of the device while restricting local break-glass accounts to console/OOB when needed. Verify:
 
-- Remote login thực sự bị chặn nếu **PAM/IdP/MFA chưa đạt**, không có local bypass ngoài chính sách.
-- MFA enforcement bao phủ **API, CLI, web UI và remote support paths** phù hợp.
-- **Recovery/MFA reset** có kiểm soát để không trở thành đường yếu hơn.
-- Session/account attribution theo **từng người**, không chỉ shared admin identity.
+- Remote login truly fails if **PAM/IdP/MFA is not satisfied**, with no unauthorized local bypass.
+- MFA covers **APIs, CLIs, web UIs, and remote support paths** as appropriate.
+- **Recovery/MFA reset** is tightly governed so it cannot become a weaker backdoor.
+- Session/account attribution maps to **individuals**, not a shared admin login.
 
-Không tự khẳng định “MFA enabled” cho device CLI khi thực tế MFA chỉ bảo vệ VPN trước đó và local device password vẫn dùng được qua một route khác.
+Never claim “MFA enabled” for device CLIs when MFA gates only the upstream VPN while local device passwords still work directly over another route.
 
-### 6.4. Centralized AAA: TACACS+, RADIUS và local fallback
+### 6.4. Centralized AAA: TACACS+, RADIUS, and Local Fallback
 
-Một thiết bị có thể hỗ trợ **TACACS+ hoặc RADIUS** và cơ chế **local authentication**. Các quyết định:
+A device may support **TACACS+ or RADIUS** alongside **local authentication**. Key design choices:
 
-| Vấn đề | Điều cần đánh giá |
+| Area | What to Evaluate |
 | --- | --- |
 | Identity | Named users, group mappings, account lifecycle |
-| Authorization | TACACS+ command authorization hoặc role mapping theo vendor |
-| Accounting | User/session/command audit và central log retention |
-| Transport | Bảo vệ traffic AAA, shared secrets, source restrictions; phiên bản/transport theo platform |
-| Availability | AAA servers redundant, routing/DNS/time sync |
-| Fallback | Khi nào local fallback được phép, role/privilege nào |
-| Break-glass | Vault-stored unique local credential, OOB/console scope |
+| Authorization | TACACS+ command authorization or vendor role mappings |
+| Accounting | User/session/command auditing and central log retention |
+| Transport | AAA traffic protection, shared secrets, source limits; platform-specific versions/transports |
+| Availability | Redundant AAA servers, routing/DNS/time sync |
+| Fallback | When local fallback is allowed, and which role/privileges apply |
+| Break-glass | Vault-stored unique local credentials, OOB/console scope |
 | Testing | AAA success/failure, offline fallback under approved conditions |
 
-**TACACS+ / RADIUS không đồng nghĩa mọi kết nối đều được mã hóa end-to-end theo cách nhau**; cần kiểm **vendor-specific transport/security features**, TLS-protected variants khi hỗ trợ, và policy tại management network. Một số thiết bị chỉ hỗ trợ **local fallback** khi AAA unreachable, không khi explicit reject; thiết kế phải test theo firmware thay vì tự giả định.
+**TACACS+ / RADIUS does not encrypt every connection end-to-end identically**; verify **vendor-specific transport/security features**, TLS-protected variants where supported, and management-network policies. Some devices trigger **local fallback** only when AAA is unreachable rather than on explicit reject; test exact firmware behavior rather than assuming.
 
-### 6.5. Role-based access không thay password uniqueness
+### 6.5. Role-Based Access Does Not Replace Password Uniqueness
 
-Một account có quyền **read-only monitor** và một account **configuration-admin** nên tách:
+Separate **read-only monitoring** accounts from **configuration-admin** accounts:
 
-- Human operators: named principal, least privilege, MFA/PAM.
-- Automation: scoped API/service identity, no human shared login.
-- Monitoring: read-only SNMPv3/API where possible.
-- Backup/restore: đủ quyền theo chức năng, không mặc định full admin trên mọi devices.
-- Break-glass: unique per-device, restricted checkout, monitored, only emergency.
+- Human operators: named principals, least privilege, MFA/PAM.
+- Automation: scoped API/service identities, no shared human logins.
+- Monitoring: read-only SNMPv3/APIs where possible.
+- Backup/restore: scoped to backup duties, not blanket full admin everywhere.
+- Break-glass: unique per device, restricted checkout, monitored, emergencies only.
 
-Không dùng **một credential full-admin** cho backup agent, NMS polling, automation config push và operator interactive logins. Nếu credential đó lộ, blast radius rất lớn.
+Never reuse **one full-admin credential** across backup agents, NMS polling, config automation, and interactive human logins. If leaked, the blast radius is massive.
 
-### 6.6. SSH/TLS peer identity cũng phải kiểm
+### 6.6. Verify SSH/TLS Peer Identities Too
 
-Đổi password không đủ nếu operator không xác minh **đúng thiết bị**:
+Changing passwords is insufficient if operators fail to verify **they are talking to the right device**:
 
-- SSH client phải validate **host key** hoặc trust management theo phương án được duyệt; không mặc định accept unknown key trong automation.
-- HTTPS management cần **certificate chain/hostname** phù hợp và TLS version/cipher policy theo khả năng thiết bị.
-- Nếu thiết bị dùng **self-signed certificate**, đánh giá PKI nội bộ/pinned trust có quản trị; đừng dùng **verify=false** lâu dài.
-- API clients phải giới hạn **redirects và destinations**, không forward credentials sang host khác.
-- Firmware upgrades có thể đổi certificate/SSH host key, cần **re-enrollment có xác minh**, không tắt verification.
+- SSH clients must validate **host keys** or managed trust; never auto-accept unknown keys in automation.
+- HTTPS management requires valid **certificate chains/hostnames** and compliant TLS versions/ciphers.
+- Where devices use **self-signed certificates**, implement managed internal PKI or pinned trust; never leave **verify=false** permanently.
+- API clients must restrict **redirects and targets**, never forwarding credentials to unintended hosts.
+- Firmware upgrades may rotate certs/SSH host keys; perform **verified re-enrollment** instead of disabling verification.
 
-**Authentication của operator và authentication của server/device là hai chiều khác nhau**; cả hai cần bảo vệ khi truyền secret qua mạng.
+**Operator authentication and server/device authentication are opposite directions**; both must be protected when transmitting secrets across networks.
 
-## 7. Preflight trước khi đổi credential: điều kiện không thể bỏ qua
+## 7. Preflight Before Changing Credentials: Non-Negotiable Prerequisites
 
-### 7.1. Lập phiếu thay đổi cụ thể
+### 7.1. Draft a Specific Change Ticket
 
 ~~~text
 Change ID: CHG-NET-CRED-003
@@ -429,40 +429,40 @@ Acceptance: new access works, old account/secret rejected,
             HA/session/monitoring/business traffic unaffected
 ~~~
 
-Đây là phiếu ví dụ, **không chứa raw secret**. Mục tiêu rollback là **khôi phục truy cập bằng phương án an toàn**, không mặc định quay lại mật khẩu factory đã biết rộng rãi.
+This is an example ticket containing **no raw secrets**. Rollback targets **safe access recovery**, not reverting to widely known factory passwords.
 
-### 7.2. Checklist trước khi bấm Apply
+### 7.2. Pre-Apply Checklist
 
-1. **Xác nhận asset ID/model/firmware** đúng, interface/device name/serial không trùng.
-2. **Xác nhận scope** và đang ở môi trường/thiết bị được duyệt.
-3. Có **cấu hình backup đã kiểm khôi phục**, mã hóa và giới hạn quyền.
-4. Có **console/OOB recovery path đã thử**; biết cách liên hệ vendor/support khi thiết bị lockout.
-5. Biết **account nào sẽ thay**, có quyền nào, fallback nào, account không thể đổi/xóa nào.
-6. Có **credential mới unique** trong vault, chưa ghi ngoài kênh an toàn.
-7. Đã kiểm **password length/characters, vendor CLI/API behavior và firmware caveats**.
-8. Biết **AAA/MFA/PAM dependencies** và active sessions.
-9. Đã kiểm **NMS, SNMP, backup, automation, VPN peers, monitoring and HA** sử dụng secret nào.
-10. Có **person on-call và rollback owner**, thời gian/capacity xử lý thất bại.
-11. Có baseline **management reachability, log export, device health, traffic/SLO**.
-12. Có test plan phân biệt **new credential works** và **old access disabled**, được phép theo lockout policy.
+1. **Confirm exact asset ID/model/firmware**, ensuring no duplicate names/interfaces/serials.
+2. **Confirm scope** and authorized target environment/devices.
+3. Have **restorability-tested config backups**, encrypted and access-restricted.
+4. Have a **tested console/OOB recovery path** and vendor support contacts in case of lockout.
+5. Know **which accounts change**, their privileges, fallback behavior, and immutable accounts.
+6. Have **unique new credentials** ready in the vault, never written outside secure channels.
+7. Verify **password length/character rules, vendor CLI/API quirks, and firmware caveats**.
+8. Know **AAA/MFA/PAM dependencies** and active sessions.
+9. Map which **NMS, SNMP, backups, automation, VPN peers, monitoring, and HA** rely on which secrets.
+10. Assign an **on-call and rollback owner** with time/capacity to handle failures.
+11. Capture baseline **management reachability, log export, device health, and traffic/SLOs**.
+12. Hold a test plan separating **new credential works** from **old access disabled**, compliant with lockout policy.
 
-Nếu không có recovery path và device là single point of failure, **không thực hiện rotation bằng một phiên remote duy nhất** chỉ vì compliance deadline; phải thiết kế khôi phục/maintenance trước.
+If recovery paths are missing and the device is a single point of failure, **do not rotate via one lone remote session** just to beat a compliance deadline; build recovery/maintenance readiness first.
 
-### 7.3. Thiết bị HA và cluster
+### 7.3. HA Devices and Clusters
 
-Một cặp firewall hoặc wireless controllers có thể **đồng bộ cấu hình nhưng không đồng bộ local admins/passwords theo cách giống nhau**. Cần hỏi:
+A firewall pair or wireless controller cluster may **sync configs while handling local admins/passwords differently**. Ask:
 
-- Credential có **node-specific** hay **cluster-shared**?
-- AAA/management access hoạt động trên **active và standby** thế nào?
-- Các HA members có cùng firmware/version/role không?
-- Rotation của member A có **replicate sang B** không; nếu có, được vendor chứng minh?
-- OOB access đến từng member có hoạt động?
-- Failover có làm một password/credential cũ được dùng lại không?
-- Có **audit per-node** và readback sau thay đổi?
+- Are credentials **node-specific** or **cluster-shared**?
+- How do AAA/management access behave on **active vs. standby**?
+- Do HA members run identical firmware/versions/roles?
+- Does rotating member A **replicate to B**; if so, is it vendor-documented?
+- Does OOB access work to each individual member?
+- Can failover reactivate an old password/credential?
+- Are **per-node audits** and post-change readbacks performed?
 
-Không chỉ đăng nhập được active member rồi báo cả HA pair đã harden. Đặc biệt với **unique local break-glass**, phải kiểm **từng member/identity domain** theo semantics vendor.
+Never log into only the active member and mark the entire HA pair hardened. Especially for **unique local break-glass**, verify **every member/identity domain** per vendor semantics.
 
-### 7.4. Credential dependencies cần inventory
+### 7.4. Credential Dependencies to Inventory
 
 ~~~mermaid
 flowchart TB
@@ -483,60 +483,60 @@ flowchart TB
   T --> X["Revoke old credential and verify"]
 ~~~
 
-**Không phải mọi nhánh luôn sử dụng cùng secret**. Sơ đồ nhắc phải kiểm dependency; không khuyến nghị gộp tất cả hệ thống về một password mới.
+**Not every branch always uses the same secret.** This diagram reminds you to check dependencies—not to consolidate every tool onto one new password.
 
-### 7.5. Khi nào không thể đổi ngay?
+### 7.5. When Immediate Rotation Is Not Feasible
 
-Đối với thiết bị legacy/OT, có thể gặp:
+On legacy/OT devices, you may face:
 
-- Vendor firmware không hỗ trợ đổi credential theo phương pháp an toàn.
-- Credential dùng cho **safety-critical control** hoặc remote maintenance đã ràng buộc hợp đồng.
-- Nhà cung cấp phải tham gia để đổi mà không gây gián đoạn.
-- Thiết bị không có OOB/console recovery khả thi.
-- Hệ thống cần firmware upgrade/replacement trước khi hỗ trợ local accounts.
+- Vendor firmware lacking safe credential rotation methods.
+- Credentials tied to **safety-critical controls** or contractually bound remote maintenance.
+- Vendor participation required to rotate without disruption.
+- Devices lacking feasible OOB/console recovery.
+- Hardware/firmware upgrades required before supporting individual local accounts.
 
-Khi đó ghi **exception có phê duyệt, asset owner, expiry, compensating controls và roadmap replacement**, ví dụ management isolation, jump host/MFA, strict ACL, monitoring, physical lock, deny Internet access. **Exception không được ghi là “credential đã đổi”**.
+Document an **approved exception with asset owner, expiry, compensating controls, and replacement roadmap**—such as management isolation, jump host/MFA, strict ACLs, monitoring, physical locks, and blocking Internet access. **Never log an exception as “credential rotated”.**
 
-## 8. Quy trình đổi credential an toàn trên một thiết bị
+## 8. Safe Credential Rotation Workflow on a Single Device
 
-### 8.1. Tổng quan hai giai đoạn: duy trì quản trị, rồi thu hồi quyền cũ
+### 8.1. Two-Phase Overview: Preserve Management, Then Revoke Old Access
 
 ~~~mermaid
 flowchart TD
   A["Preflight: asset + backup + OOB + dependencies"] --> B["Create unique new secret\ninside approved vault"]
   B --> C{"Platform supports safe\nparallel credential transition?"}
-  C -- "Có" --> D["Enroll new scoped account/key/token"]
-  C -- "Không" --> E["Controlled atomic change\nwith recovery operator ready"]
+  C -- "Yes" --> D["Enroll new scoped account/key/token"]
+  C -- "No" --> E["Controlled atomic change\nwith recovery operator ready"]
   D --> F["Verify new authorized access\nand correct device/role"]
   E --> F
   F --> G{"New credential + services\nvalidated?"}
-  G -- "Không" --> R["Stop rollout, diagnose and\nrecover via approved method"]
-  G -- "Có" --> H["Migrate integrations\nNMS, backup, automation"]
+  G -- "No" --> R["Stop rollout, diagnose and\nrecover via approved method"]
+  G -- "Yes" --> H["Migrate integrations\nNMS, backup, automation"]
   H --> I["Disable/revoke old account,\npassword/token/key"]
   I --> J["Verify old access rejected\nwithout unsafe lockout testing"]
   J --> K["Readback + audit + HA/OOB\nand SLO verification"]
   K --> L["Close change, retain evidence\nand review schedule"]
 ~~~
 
-**Nhánh chuyển đổi song song chỉ dùng khi vendor hỗ trợ an toàn**: nếu thiết bị không cho tồn tại đồng thời hai credential, quy trình cần đổi atomically/console recovery, không tự tạo thêm admin account không có chính sách. Có thiết bị buộc đổi password của account đang dùng và invalidate session tức thời; không kỳ vọng remote session luôn sống đến cuối.
+**Use the parallel-transition branch only when safely vendor-supported**: if a device cannot hold two credentials simultaneously, rotate atomically with console recovery ready rather than inventing unapproved extra admin accounts. Some devices force changing the active account's password and drop the session immediately; never assume remote sessions survive to the end.
 
-### 8.2. Bước 1 — Đảm bảo đúng thiết bị và phiên quản trị
+### 8.2. Step 1 — Confirm Exact Device and Management Session
 
-Trước khi thay đổi:
+Before acting:
 
-1. Truy cập qua **management path đã phê duyệt**, tránh mạng guest/public.
-2. Xác minh **host key/TLS certificate**, asset ID, serial/model, firmware và management context.
-3. Xác nhận **device configuration revision** và thời gian gần nhất lưu backup.
-4. Xem **local/AAA admin inventory** theo quyền read-only.
-5. Kiểm khóa chức năng **account lockout, password policy, active sessions, CLI command authorization**.
-6. Biết liệu thay đổi có làm ảnh hưởng **HA sync, restart management daemon hoặc reload services**.
-7. Bật **central audit/session recording** mà không log secret.
+1. Connect via an **approved management path**, avoiding guest/public networks.
+2. Verify **host key/TLS certificate**, asset ID, serial/model, firmware, and management context.
+3. Confirm **device configuration revision** and latest backup timestamp.
+4. Review **local/AAA admin inventory** with read-only privileges.
+5. Check **account lockout, password policies, active sessions, and CLI command authorization**.
+6. Know whether the edit impacts **HA sync, restarts management daemons, or reloads services**.
+7. Enable **central audit/session recording** without logging secrets.
 
-Nếu thấy **identity/certificate không khớp inventory**, dừng thay đổi và xác minh out-of-band; không tiếp tục gửi password mới tới một endpoint chưa được xác thực.
+If **identity/certificate mismatches inventory**, halt and verify out-of-band; never send new passwords to an unverified endpoint.
 
-### 8.3. Bước 2 — Chuẩn bị credential trong vault
+### 8.3. Step 2 — Prepare the Credential in the Vault
 
-Hệ thống vault hoặc password manager tạo **secret unique** gắn với **device ID, principal, privilege và environment**. Phần metadata cần có:
+The vault or password manager generates a **unique secret** bound to **device ID, principal, privilege, and environment**. Metadata should record:
 
 ~~~text
 Vault ref: network/prod/fw-east-01/local-admin
@@ -549,256 +549,256 @@ Rotation job: approved change ID
 Value in ticket/logs: NEVER
 ~~~
 
-Nếu vendor yêu cầu quy tắc password khác thường, ghi **ràng buộc ký tự/độ dài** nhưng không ghi nội dung secret. Không copy secret vào file tạm không mã hóa hoặc set env global kéo dài trên jump host; tuân thủ cơ chế injection được tổ chức review.
+If the vendor enforces unusual password rules, record **character/length constraints** without recording secret contents. Never copy secrets to unencrypted temp files or persistent global environment variables on jump hosts; follow organizationally reviewed injection tools.
 
-### 8.4. Bước 3 — Áp thay đổi theo phương pháp vendor hỗ trợ
+### 8.4. Step 3 — Apply Change via Vendor-Supported Method
 
-Trình tự phụ thuộc thiết bị:
+Workflow varies by device:
 
-- **Local password đổi trực tiếp:** dùng UI/CLI/API được vendor hỗ trợ, xác nhận hành động đã persist vào running/startup config nếu phù hợp.
-- **Named admin migration:** tạo identity mới với quyền cần thiết, kiểm thành công, sau đó disable/revoke account cũ theo policy.
-- **API token rotation:** tạo token scoped, cập nhật clients, smoke test, revoke old token và verify rejection.
-- **SNMPv3 key migration:** phối hợp NMS polling/trap endpoints, authenticate/privacy config và rollback.
-- **Controller-managed credentials:** thay trong controller/vault; xác nhận subordinate devices/HA members đã nhận và không còn dùng initial credential.
+- **Direct local password change:** use vendor-supported UI/CLI/API and ensure changes persist to running/startup configs where applicable.
+- **Named admin migration:** create new identity with required privileges, verify login, then disable/revoke old account per policy.
+- **API token rotation:** create scoped token, update clients, smoke-test, revoke old token, and verify rejection.
+- **SNMPv3 key migration:** coordinate NMS polling/trap endpoints, configure auth/privacy, and plan rollback.
+- **Controller-managed credentials:** update in controller/vault; verify subordinate devices/HA members adopted changes and no longer accept initial credentials.
 
-Không sử dụng một đoạn **vendor CLI universal** để đổi password trên mọi thiết bị: syntax, privilege, commit/save behavior và khả năng backup khác đáng kể. Trong production cần bám **runbook cho model/firmware** đã thử tại lab cùng nguồn tin cậy.
+Never run one **universal vendor CLI snippet** across heterogeneous hardware: syntax, privilege levels, commit/save semantics, and backup mechanics vary sharply. Production changes must follow **model/firmware-specific runbooks** validated in a lab.
 
-### 8.5. Bước 4 — Positive authentication test
+### 8.5. Step 4 — Positive Authentication Test
 
-Sau thay:
+Post-change:
 
-- Dùng **phiên mới** được ủy quyền qua **đúng management interface**; không dựa vào session cũ.
-- Xác nhận credential/account mới hoạt động, role đúng, không bị cấp full admin ngoài thiết kế.
-- Xác minh **TLS/SSH peer identity** không bị bỏ qua.
-- Kiểm **MFA/PAM/AAA policy** nếu đăng nhập qua hệ thống tập trung.
-- Nếu có OOB/console riêng, xác nhận phương án recovery có thể dùng khi cần mà không lộ secret.
-- Xem device audit ghi đúng **named principal/change ID** và không in password.
+- Open a **fresh authorized session** over the **intended management interface**; never rely on pre-existing sessions.
+- Confirm the new credential/account works with the exact intended role, without unintended full-admin grants.
+- Confirm **TLS/SSH peer identity** checks were not bypassed.
+- Verify **MFA/PAM/AAA policies** when logging in centrally.
+- If separate OOB/console paths exist, confirm recovery works without exposing secrets.
+- Verify device audits record the **named principal/change ID** without printing passwords.
 
-Một UI trả HTTP 200 không chứng minh account mới có đúng quyền quản trị; cần thử **hành động read-only/authorized** đúng mức trong test plan.
+An HTTP 200 UI response does not prove proper admin privileges; test an **authorized read-only/permitted action** per the test plan.
 
-### 8.6. Bước 5 — Migrate phụ thuộc
+### 8.6. Step 5 — Migrate Dependencies
 
-Kiểm từng consumer:
+Check every consumer:
 
-| Consumer | Kiểm chứng sau rotation |
+| Consumer | Post-Rotation Verification |
 | --- | --- |
 | NMS/monitoring | Poll/agent status, SNMP auth, timestamps, expected metrics |
-| Configuration backup | Backup job hoạt động, encrypted result, success logs |
-| Network automation/IaC | Read-only diff/plan và controlled operation trên target lab |
-| SIEM/syslog | Authentication/config events vẫn đến collector |
-| HA/cluster peers | Mỗi node/account state đúng, management access qua path riêng |
-| VPN/Wi-Fi integration | Tunnel/client auth/handover theo service dependency |
-| Remote support | Nhà cung cấp không còn dùng installer credential, support access theo approval |
-| DR | Recovery vault/break-glass và restored image không tái sử dụng default |
+| Configuration backup | Backup job succeeds, encrypted output, success logs |
+| Network automation/IaC | Read-only diff/plan and controlled operation on lab target |
+| SIEM/syslog | Authentication/config events continue reaching collector |
+| HA/cluster peers | Per-node/account state accurate; management works via dedicated paths |
+| VPN/Wi-Fi integration | Tunnels/client auth/handover match service dependencies |
+| Remote support | Vendor no longer uses installer creds; support follows approvals |
+| DR | Recovery vault/break-glass and restored images never reintroduce defaults |
 
-**Không chỉ lấy kết quả “service UP”**: NMS có thể mất polling mà data-plane traffic vẫn chạy, backup thất bại có thể chưa tạo alarm tức thời và HA standby có thể chưa được kiểm chứng.
+**Never rely solely on “service UP”**: NMS polling can fail while data-plane traffic runs normally, backup failures may not alarm immediately, and HA standbys may remain untested.
 
-### 8.7. Bước 6 — Revoke quyền cũ, không chỉ đổi tên account
+### 8.7. Step 6 — Revoke Old Access, Not Just Rename Accounts
 
-Sau khi đường mới được xác nhận:
+Once the new path is verified:
 
-1. **Disable/remove initial/installer account** nếu vendor cho phép; nếu chỉ đổi password thì account cũ vẫn tồn tại nhưng phải không còn chấp nhận secret ban đầu.
-2. **Revoke old API tokens, authorized keys, SNMP communities, VPN PSK** tùy credential category.
-3. Xem **active sessions/remembered tokens**: thay password có thể không chấm dứt mọi session.
-4. Xóa/cập nhật **secret references trong scripts, NMS, CI, config files** theo pipeline được duyệt.
-5. Đánh dấu **old vault version retired**, giới hạn retention/access theo chính sách; không giữ clipboard/file cũ.
-6. Xác minh **không còn factory/installer remote access route** vô chủ.
-7. Theo dõi **attempt dùng identity/secret cũ** qua audit, không tự replay hàng loạt mật khẩu cũ.
+1. **Disable/remove initial/installer accounts** if vendor permits; if only passwords changed, ensure the old secret is rejected.
+2. **Revoke old API tokens, authorized keys, SNMP communities, and VPN PSKs** per credential type.
+3. Inspect **active sessions/remembered tokens**: changing a password may not kill existing sessions.
+4. Remove/update **secret references in scripts, NMS, CI, and config files** via approved pipelines.
+5. Mark **old vault versions retired**, restricting retention/access per policy; clear clipboards/temp files.
+6. Verify **no unowned factory/installer remote support path** remains.
+7. Monitor **attempts using old identities/secrets** in audits without replaying old passwords in bulk.
 
-Với một account **hard-coded/immutable**, phải áp compensating controls thay vì giả vờ đã disable. Với cloud token/certificate, biết **provider revocation/TTL behavior**; có nền tảng chỉ vô hiệu token mới và session cũ còn đến khi hết hạn.
+For **hardcoded/immutable accounts**, enforce compensating controls instead of pretending they are disabled. For cloud tokens/certificates, know **provider revocation/TTL behavior**; some platforms reject only new tokens while old sessions survive until expiry.
 
-### 8.8. Bước 7 — Negative authentication test an toàn
+### 8.8. Step 7 — Safe Negative Authentication Test
 
-Negative test có thể chứng minh old access bị chặn nhưng tiềm ẩn **account lockout, rate limiting, SIEM alert và audit noise**. Phương án:
+Negative tests prove old access is blocked yet risk **account lockouts, rate limiting, SIEM alerts, and audit noise**. Approach:
 
-- Nếu vendor hỗ trợ **readback trạng thái password changed/revoked token/account disabled**, dùng evidence này trước.
-- Nếu bắt buộc thử old credential, chỉ **một phiên kiểm thử được duyệt** trên đúng asset/management path, đủ để xác minh failure mà không tạo spray/lockout.
-- Không kiểm old password từ bên ngoài Internet hoặc trên các thiết bị không nằm trong scope.
-- Đánh dấu test event trong SIEM bằng **change ID**, không làm nhiễu detection.
-- Phân biệt **wrong password** với **network deny**: một connection timeout không chứng minh auth backend đã từ chối old credential.
-- Không lưu raw old/new secret trong test report; ghi **expected denial reason, source, time, evidence ID**.
+- If vendor APIs support **readback confirming password changed/token revoked/account disabled**, collect that evidence first.
+- If testing old credentials is mandatory, run **one approved test attempt** on the exact target/management path to verify rejection without triggering sprays or lockouts.
+- Never test old passwords from the public Internet or on out-of-scope devices.
+- Tag test events in SIEM with the **change ID** to avoid detection noise.
+- Distinguish **wrong password** from **network deny**: a connection timeout does not prove the auth backend rejected old credentials.
+- Never record raw old/new secrets in test reports; record **expected denial reason, source, timestamp, and evidence ID**.
 
-**Một thiết bị tự khóa account sau nhiều attempts** cần policy khác; có thể chỉ dùng **configuration/issuer readback và không thử password cũ trực tiếp**. Kiểm chứng theo vendor guide và risk.
+**Devices locking accounts after few attempts** require stricter policies; rely solely on **configuration/issuer readback without probing old passwords directly**, per vendor docs and risk.
 
-### 8.9. Bước 8 — Save, readback, verify backup và audit
+### 8.9. Step 8 — Save, Readback, Verify Backups, and Audit
 
-Sau thay:
+Post-change:
 
-- Readback **account enabled/status, privilege, AAA source, password policy** mà không đọc secret giá trị.
-- Xác minh thay đổi được **persist qua restart/config save** theo product semantics; không reboot nếu không được phép.
-- Kiểm **startup vs running config** không lệch nếu nền tảng có phân biệt.
-- Xác nhận **central audit/syslog** ghi action, actor, target, result, timestamp.
-- Đồng bộ inventory/vault metadata và **change ticket**.
-- Nếu rotate trong HA, xác minh **per-node state**.
-- Kiểm tính phục hồi của vault/backup, nhưng không export plaintext chỉ để chứng minh.
+- Read back **account enabled/status, privileges, AAA source, and password policy** without reading raw secrets.
+- Confirm changes **persist across restarts/config saves** per product semantics; do not reboot without approval.
+- Check **startup vs. running config** parity where applicable.
+- Confirm **central audit/syslog** logs action, actor, target, outcome, and timestamp.
+- Sync inventory/vault metadata and the **change ticket**.
+- For HA rotations, confirm **per-node state**.
+- Verify vault/backup restorability without exporting plaintext solely as proof.
 
-### 8.10. Rollback và recovery khi mất quyền truy cập
+### 8.10. Rollback and Recovery on Lockout
 
-Mục tiêu rollback là **khôi phục quản trị mà không tái đưa credential mặc định vào sử dụng thường xuyên**:
+Rollback aims to **restore management without permanently reintroducing default credentials**:
 
-1. **Dừng rollout** ngay khi test/monitoring fail; không tiếp tục sang fleet khác.
-2. Xác minh là lỗi **identity/password**, AAA outage, network ACL, TLS trust hay controller sync.
-3. Sử dụng **console/OOB/break-glass** đã chuẩn bị; không thử các default password trên thiết bị không thuộc scope.
-4. Theo **vendor-supported recovery** và incident/change process; tránh factory reset nếu có thể vì có thể xóa config.
-5. Nếu cần **reset device**, xác định backup integrity, downtime, HA impact, secrets/certificate loss, post-reset hardening và approval.
-6. Tạo **một credential mới an toàn**, cập nhật vault/consumers; không mở rộng network management để “vào cho dễ”.
-7. Chạy lại positive/negative tests, health và central audit.
-8. Document failure root cause, owner và lessons learned.
+1. **Halt rollout** immediately when tests/monitoring fail; do not proceed to further fleets.
+2. Diagnose whether the fault is **identity/password**, AAA outage, network ACL, TLS trust, or controller sync.
+3. Use prepared **console/OOB/break-glass** paths; never spray default passwords across out-of-scope gear.
+4. Follow **vendor-supported recovery** and incident/change procedures; avoid factory resets where possible as they wipe configs.
+5. If a **device reset** is unavoidable, verify backup integrity, downtime, HA impact, lost secrets/certs, post-reset hardening, and approvals.
+6. Generate **a new secure credential**, update vault/consumers, and never widen management ACLs just to “get back in easily”.
+7. Rerun positive/negative tests, health checks, and central audits.
+8. Document root cause, owner, and lessons learned.
 
-Một rollback an toàn có thể là **khôi phục một version vault đã kiểm soát tạm thời** theo chính sách khẩn, nhưng không được tái dùng shared factory password lâu dài hoặc không lưu audit. Nếu không có recovery path, **escalate** chứ không brute-force.
+A safe rollback might **temporarily check out a controlled prior vault version** under emergency policy, yet must never leave shared factory passwords active long-term or unaudited. Without a recovery path, **escalate** rather than brute-forcing.
 
-### 8.11. Thay theo fleet: canary và blast-radius control
+### 8.11. Fleet Rollout: Canaries and Blast-Radius Control
 
-Không đổi hàng trăm thiết bị cùng lúc:
+Never rotate hundreds of devices simultaneously:
 
 ~~~text
 Wave 0: staging / representative model and firmware
 Wave 1: one low-risk production device with OOB recovery
 Wave 2: one device per model/firmware/AAA profile
-Wave 3: grouped rollout by site, maintenance window and dependency
+Wave 3: grouped rollout by site, maintenance window, and dependency
 Wave 4: exceptions/legacy devices with compensating controls
-Wave 5: post-rollout re-audit, inventory and negative tests
+Wave 5: post-rollout re-audit, inventory, and negative tests
 ~~~
 
-Cho mỗi wave có **success criteria, fail threshold, rollback owner và monitoring window**. Đối với **HA peers**, bảo đảm rollout không mất quyền trên cả cặp cùng thời điểm. Nếu một wave tạo unexpected login failures, **dừng các waves tiếp theo** và điều tra, không tự đổi credential lần nữa hàng loạt.
+Define **success criteria, failure thresholds, rollback owners, and monitoring windows** per wave. For **HA peers**, ensure rotations never lock out both nodes concurrently. If any wave triggers unexpected login failures, **halt subsequent waves** and investigate rather than re-running bulk rotations.
 
-## 9. Credential phụ thuộc vào hệ thống giám sát và automation
+## 9. Credentials Depended Upon by Monitoring and Automation
 
-### 9.1. NMS và SNMP
+### 9.1. NMS and SNMP
 
-NMS có thể dùng SNMPv1/v2c community hoặc SNMPv3 users để lấy metrics. Đổi credential mà không cập nhật NMS có thể khiến:
+NMS tools use SNMPv1/v2c communities or SNMPv3 users to gather metrics. Rotating without updating NMS causes:
 
-- Mất polling của interface/CPU/memory.
-- Mất trap/inform notifications hoặc authentication fail.
-- SIEM tưởng device offline, trong khi traffic data plane vẫn bình thường.
-- NMS tự retry gây rate limiting/AAA logs lớn.
-- Device load tăng do retries và auth failures.
+- Lost interface/CPU/memory polling.
+- Lost trap/inform notifications or auth failures.
+- SIEM falsely marking devices offline while data-plane traffic flows normally.
+- NMS retries triggering rate limits or flooding AAA logs.
+- Elevated device load from auth-failure retries.
 
-Quy trình: phân loại **read-only vs read-write**, ưu tiên **SNMPv3 authPriv** khi hỗ trợ và phù hợp, tạo user/keys unique, cập nhật collector, kiểm metrics/traps từ nguồn được ủy quyền, thu hồi community cũ, ghi monitoring window.
+Workflow: separate **read-only vs. read-write**, prefer **SNMPv3 authPriv** where supported and suitable, provision unique users/keys, update collectors, verify metrics/traps from authorized sources, revoke legacy communities, and track the monitoring window.
 
-**SNMPv3 authNoPriv không bảo vệ confidentiality như authPriv**. SNMPv1/v2c community strings không được truyền bảo mật mặc định, nên quản lý qua management network và migration plan; không coi chỉ “community dài” là bảo vệ tương đương.
+**SNMPv3 authNoPriv lacks confidentiality compared to authPriv.** SNMPv1/v2c community strings lack default transport encryption, requiring management-network isolation and migration plans; never treat a “long community” as equivalent protection.
 
-### 9.2. Backup/config management
+### 9.2. Backups / Config Management
 
-Config backup có thể sử dụng SSH, NETCONF, RESTCONF hoặc vendor API. Khi rotate:
+Config backups may rely on SSH, NETCONF, RESTCONF, or vendor APIs. When rotating:
 
-- Đảm bảo **backup job principal** không cần full admin ngoài phạm vi.
-- Cập nhật **vault reference** thay vì dán password vào script.
-- Kiểm **scheduled run + manual safe test** có tạo backup đầy đủ đã mã hóa.
-- Giữ backup trước/ sau đúng **policy scope và retention**.
-- Không gửi backup chứa VPN PSK/SNMP secret vào hệ thống artifact không được phép.
-- Nếu tool dùng SSH host key pinning, sửa trust khi có **device identity change được chứng thực**, không disable verification.
+- Ensure the **backup principal** lacks unnecessary full-admin rights.
+- Update **vault references** rather than pasting passwords into scripts.
+- Verify **scheduled runs + safe manual tests** produce complete encrypted backups.
+- Retain pre/post backups within **policy scope and retention**.
+- Never dump backups holding VPN PSKs/SNMP secrets into unapproved artifact stores.
+- If tools pin SSH host keys, update trust only on **verified device identity changes**, never by disabling verification.
 
-### 9.3. Network automation controllers
+### 9.3. Network Automation Controllers
 
-Automation có thể giữ thông tin xác thực ở nhiều nơi: inventory vars, controller credential store, runbook parameters, CI environment, vault, caches. Cần:
+Automation stores credentials across inventory vars, controller stores, runbook params, CI environments, vaults, and caches. You must:
 
-1. Inventory từng **consumer + credential reference**.
-2. Update **secret store**, không sửa thủ công hàng trăm playbooks chứa plaintext.
-3. Dùng **least-privilege automation role** và management network ACL.
-4. Giới hạn **parallelism/retry** tránh lockout khi credential rotation race.
-5. Chạy read-only **inventory/health validation** trước config push.
-6. Kiểm **error logs** không in password.
-7. Thu hồi old credential chỉ khi các clients đã migrate, trừ trường hợp secret bị lộ cần khẩn cấp.
+1. Inventory every **consumer + credential reference**.
+2. Update the **secret store** rather than manually editing hundreds of plaintext playbooks.
+3. Enforce **least-privilege automation roles** and management ACLs.
+4. Cap **parallelism/retries** to prevent lockouts during rotation race conditions.
+5. Run read-only **inventory/health validation** prior to config pushes.
+6. Inspect **error logs** to ensure passwords never print.
+7. Revoke old credentials only once clients migrate, barring urgent compromise containment.
 
-**Automation thành công với cached session cũ chưa chứng minh credential mới hoạt động**. Phải thử **fresh authentication** bằng đúng reference mới.
+**Automation succeeding with a stale cached session does not prove the new credential works.** Test **fresh authentication** with the new reference.
 
-### 9.4. Wi-Fi controllers, AP enrollment và PSK
+### 9.4. Wi-Fi Controllers, AP Enrollment, and PSKs
 
-Phân biệt:
+Distinguish:
 
-- **Management administrator login:** account vào controller/AP UI.
-- **Wireless client PSK (WPA2/WPA3-Personal):** key cho client kết nối SSID; đổi có thể làm ngắt hàng loạt clients.
-- **Enterprise Wi-Fi identity (802.1X/EAP):** danh tính users/devices, RADIUS/PKI lifecycle.
-- **Controller–AP adoption/enrollment token/certificate:** thiết bị join hệ thống quản lý.
-- **Guest portal/admin/operator accounts:** quyền cấu hình/portal.
+- **Management administrator login:** accounts entering controller/AP UIs.
+- **Wireless client PSK (WPA2/WPA3-Personal):** keys connecting clients to SSIDs; rotating disrupts client fleets.
+- **Enterprise Wi-Fi identity (802.1X/EAP):** user/device identities, RADIUS/PKI lifecycles.
+- **Controller–AP adoption/enrollment tokens/certificates:** onboarding APs to controllers.
+- **Guest portal/admin/operator accounts:** portal/config roles.
 
-Đề bài này tập trung **credential mặc định của thiết bị**, không tự quyết định đổi mọi Wi-Fi client PSK trong cùng cửa sổ. Nếu phát hiện **default/shared PSK**, phải làm **separate controlled rotation** với client migration, site survey và rollback.
+This lesson focuses on **default device credentials**, not changing all Wi-Fi client PSKs in the same window. If **default/shared PSKs** are found, schedule a **separate controlled rotation** with client migration, site surveys, and rollbacks.
 
-### 9.5. VPN, HA và site-to-site peer secrets
+### 9.5. VPN, HA, and Site-to-Site Peer Secrets
 
-Thiết bị firewall/VPN có thể dùng:
+Firewalls/VPNs may hold:
 
-- Admin local/AAA account.
-- VPN user account/certificate.
-- Site-to-site **pre-shared key** hoặc certificates.
+- Local/AAA admin accounts.
+- VPN user accounts/certificates.
+- Site-to-site **pre-shared keys** or certificates.
 - HA peer trust/authentication.
-- API tokens cho controller/monitoring.
+- API tokens for controllers/monitoring.
 
-Những secrets này có **peer dependencies**. Một VPN PSK phải phối hợp hai đầu; đổi một đầu có thể làm tunnel down. Một HA credential có thể cần đồng bộ theo vendor; không tự áp quy trình local admin password cho VPN/HA secret.
+These secrets carry **peer dependencies**. A VPN PSK requires two-sided coordination; changing one side drops the tunnel. HA credentials may sync via vendor rules; never blindly apply local-admin password workflows to VPN/HA secrets.
 
-### 9.6. Camera, printer, NAS và service protocols
+### 9.6. Cameras, Printers, NAS, and Service Protocols
 
-Trong IoT/appliance:
+In IoT/appliances:
 
-- Có thể tồn tại **account cho web UI, RTSP, SMB, ONVIF, FTP, vendor cloud**, mỗi loại có quyền khác.
-- Camera video stream account có thể được NVR và VMS sử dụng.
-- NAS backup credential khác console admin; NAS shares và snapshots có access scope riêng.
-- Printer scan-to-email/SMB credentials có thể lỗi nếu đổi mà không cập nhật.
-- Vendor remote support/cloud app có **separate enrollment and tenant identity**.
+- Separate **accounts may exist for web UI, RTSP, SMB, ONVIF, FTP, and vendor clouds**, each with distinct privileges.
+- Camera stream accounts may be used by NVRs and VMS platforms.
+- NAS backup credentials differ from console admins; NAS shares and snapshots carry separate access scopes.
+- Printer scan-to-email/SMB credentials break if changed uncoordinated.
+- Vendor remote support/cloud apps use **separate enrollment and tenant identities**.
 
-Kiểm toàn bộ **protocol-specific users**; chỉ đổi web admin password không chứng minh RTSP/SMB/other API accounts đã an toàn. Hạn chế services không cần dùng và network segments.
+Audit all **protocol-specific users**; rotating only the web admin password leaves RTSP/SMB/API accounts exposed. Disable unneeded services and isolate network segments.
 
-### 9.7. BMC/IPMI và hạ tầng out-of-band
+### 9.7. BMC/IPMI and Out-of-Band Infrastructure
 
-BMC là mặt phẳng quản trị có thể điều khiển **power, remote console, virtual media và firmware**, do đó credential mặc định đặc biệt rủi ro:
+BMCs control **power, remote consoles, virtual media, and firmware**, making default credentials especially dangerous:
 
-- BMC nên nằm trên **OOB network riêng, chặn Internet và user LAN**.
-- Thay unique local credentials và named directory integration nếu có.
-- Tắt những **legacy cipher/auth modes** không cần theo vendor guidance.
-- Kiểm user inventory, privilege, session và virtual media permissions.
-- Rotate credentials khi bàn giao ownership, thay mainboard hoặc factory reset.
-- Đảm bảo **firmware update** và recovery process, không tự tắt OOB mà mất đường chữa sự cố.
+- Place BMCs on a **dedicated OOB network, blocking Internet and user LANs**.
+- Replace with unique local credentials and named directory integration where supported.
+- Disable unneeded **legacy cipher/auth modes** per vendor guidance.
+- Audit user inventories, privileges, sessions, and virtual-media permissions.
+- Rotate credentials upon ownership handoff, mainboard swap, or factory reset.
+- Maintain **firmware updates** and recovery workflows without disabling OOB and losing incident recovery.
 
-**OS login trên host và BMC login là hai domain khác nhau**. Thay root password trong Linux không bảo vệ BMC mặc định.
+**Host OS logins and BMC logins are separate domains.** Changing Linux root passwords leaves default BMC logins wide open.
 
-### 9.8. OT/ICS và thiết bị legacy
+### 9.8. OT/ICS and Legacy Devices
 
-Môi trường công nghiệp có ràng buộc **an toàn vật lý, uptime, vendor certification và support lifecycle**. Nếu không thể rotate ngay:
+Industrial environments carry constraints around **physical safety, uptime, vendor certification, and support lifecycles**. When immediate rotation is impossible:
 
-- Đánh giá **safety impact** và hợp tác owner/vender theo site procedure.
-- Cô lập management network, thiết lập **jump host/MFA** và restricted maintenance access.
-- Chặn unsolicited Internet/VPN access, giám sát out-of-band.
-- Giữ approved backup/recovery, inventory firmware/hardware.
-- Lập exception/compensating controls có thời hạn, hướng thay thế.
-- Không tự thực hiện factory reset/firmware upgrade trên dây chuyền.
+- Assess **safety impact** and coordinate with owners/vendors per site procedures.
+- Isolate management networks, enforcing **jump hosts/MFA** and restricted maintenance windows.
+- Block unsolicited Internet/VPN access and monitor out-of-band.
+- Maintain approved backups/recovery and firmware/hardware inventories.
+- File time-bound exceptions/compensating controls and replacement roadmaps.
+- Never trigger ad-hoc factory resets or firmware upgrades on live production lines.
 
-**Cần giữ nguyên hoạt động an toàn**: một thiết bị legacy có default credential không phải lý do để thay mật khẩu ngay trong lúc vận hành safety-critical mà không có quy trình.
+**Preserve safe operations**: a legacy safety-critical device holding a default credential does not justify rotating its password mid-operation without formal procedures.
 
-## 10. Tích hợp đổi credential vào vòng đời thiết bị
+## 10. Embedding Credential Rotation into the Device Lifecycle
 
-### 10.1. Credential management không chỉ diễn ra một lần
+### 10.1. Credential Management Is Not a One-Time Event
 
-Một fleet an toàn cần quy trình **procurement → receiving → provisioning → operational maintenance → incident response → transfer/RMA → decommissioning**. Mỗi giai đoạn có rủi ro và bằng chứng khác:
+A secure fleet requires **procurement → receiving → provisioning → operational maintenance → incident response → transfer/RMA → decommissioning**. Each stage carries distinct risks and evidence:
 
-| Giai đoạn | Nguy cơ | Kiểm soát |
+| Stage | Risk | Control |
 | --- | --- | --- |
-| Mua/bàn giao | Vendor/installer còn shared secret | Vendor requirements, unique initial credentials, contract |
-| Nhận thiết bị | Tem/serial/QR secret bị chụp hoặc lưu trong email | Chain of custody, restricted inventory |
-| Provisioning/ZTP | Thiết bị dùng bootstrap account và management route rộng | Isolated staging, secure bootstrap, attest identity |
-| First production login | Password default chưa được thay hoặc login từ user VLAN | Enforced change and management ACL |
-| Vận hành | Credential shared/copy vào NMS scripts, owner thay đổi | Vault, PAM, role separation, auditing |
-| Firmware upgrade | Account/auth behavior thay hoặc reset về initial settings | Staged testing, config/credential readback |
-| HA member replacement | Node mới dùng credential khác hoặc initial | Per-member onboarding and verification |
-| Incident / suspected leak | Shared secret vẫn còn, sessions hoạt động | Scoped containment, revoke/rotate, impact assessment |
-| DR restore | Backup cũ chứa password/keys chưa rotate | Secure restore, post-restore credential audit |
-| RMA/transfer | Thiết bị gửi vendor hoặc chuyển đơn vị với secret cũ | Secure sanitization, token/cert revocation, physical process |
-| Decommission | Credentials và cloud enrolment vẫn có hiệu lực | Revoke access, delete vault references under policy, disposal record |
+| Procurement/handoff | Vendor/installer retains shared secrets | Vendor requirements, unique initial credentials, contracts |
+| Receiving | Label/serial/QR secrets photographed or emailed | Chain of custody, restricted inventories |
+| Provisioning/ZTP | Devices use bootstrap accounts over broad management routes | Isolated staging, secure bootstrap, identity attestation |
+| First production login | Default password unchanged or login from user VLAN | Enforced change and management ACLs |
+| Operations | Credentials shared/copied into NMS scripts, owner shifts | Vaults, PAM, role separation, auditing |
+| Firmware upgrades | Account/auth behavior shifts or resets to defaults | Staged testing, config/credential readback |
+| HA member replacement | New node holds different or initial credentials | Per-member onboarding and verification |
+| Incident / suspected leak | Shared secrets linger, sessions remain active | Scoped containment, revoke/rotate, impact assessment |
+| DR restore | Old backups restore pre-rotation passwords/keys | Secure restore, post-restore credential audits |
+| RMA/transfer | Devices shipped to vendors or transferred holding old secrets | Secure sanitization, token/cert revocation, physical custody |
+| Decommissioning | Credentials and cloud enrollments remain valid | Revoke access, retire vault refs per policy, disposal records |
 
-**Không đánh dấu một thiết bị là VERIFIED vĩnh viễn** nếu sau **factory reset, firmware recovery, controller re-enrollment hoặc DR restore** trạng thái có thể trở lại initial credential.
+**Never mark a device permanently VERIFIED** if **factory resets, firmware recovery, controller re-enrollment, or DR restores** can revert it to initial credentials.
 
-### 10.2. Secure bootstrap và zero-touch provisioning
+### 10.2. Secure Bootstrap and Zero-Touch Provisioning
 
-Zero-touch provisioning (**ZTP**) giúp onboard nhiều thiết bị nhưng có bề mặt cần bảo vệ:
+Zero-touch provisioning (**ZTP**) scales onboarding yet introduces surfaces to guard:
 
-- Thiết bị kết nối mạng nào khi **chưa được cấu hình**?
-- Nó xác thực **provisioning server** qua cơ chế nào?
-- Bootstrap credential/token có **được cấp riêng, giới hạn scope/TTL** không?
-- Firmware/image/template có **provenance/signature** theo vendor không?
-- Có bảo vệ chống **rogue DHCP/DNS/provisioning endpoint** trong staging?
-- Kênh triển khai có **mã hóa và xác minh peer**, không chỉ HTTPS chung chung?
-- Sau bootstrap, **initial access** đã được revoke/rotate và OOB/AAA quản trị đã được cấu hình chưa?
-- Logs có xác nhận **device identity, owner và final config version** không?
+- Which network does an **unconfigured** device join?
+- How does it authenticate the **provisioning server**?
+- Are bootstrap credentials/tokens **uniquely issued with tight scope/TTLs**?
+- Do firmware/images/templates carry vendor **provenance/signatures**?
+- Is staging protected against **rogue DHCP/DNS/provisioning endpoints**?
+- Are deployment channels **encrypted and peer-authenticated**, not merely generic HTTPS?
+- Post-bootstrap, is **initial access** revoked/rotated and OOB/AAA configured?
+- Do logs confirm **device identity, owner, and final config version**?
 
 ~~~mermaid
 flowchart LR
@@ -811,81 +811,81 @@ flowchart LR
   V --> PROD["Production enrollment\nowner and lifecycle review"]
 ~~~
 
-Không đặt thiết bị vừa reset có credential factory lên cùng mạng với users hoặc Internet rồi hy vọng sẽ kịp đổi nhanh. **Staging isolation** giúp ngăn truy cập trái quyền trước khi hardening hoàn tất.
+Never place a newly reset device carrying factory credentials onto user or Internet networks hoping to change them quickly. **Staging isolation** blocks unauthorized access before hardening finishes.
 
-### 10.3. Firmware upgrade và factory reset
+### 10.3. Firmware Upgrades and Factory Resets
 
-Sau upgrade/reset có thể thay:
+Upgrades/resets can alter:
 
-- **Password policy và chiều dài ký tự**.
-- Behavior của **local admin/AAA fallback**.
-- **SSH host keys/TLS certificates** và trust cần xác minh.
+- **Password policies and character lengths**.
+- **Local admin/AAA fallback** behavior.
+- **SSH host keys/TLS certificates** and required trust checks.
 - Default enabled services/ports.
-- Management ACL, logging, SNMP hoặc API tokens.
-- Quy trình save/commit/HA sync.
+- Management ACLs, logging, SNMP, or API tokens.
+- Save/commit/HA sync behavior.
 
-Checklist sau khi thiết bị trở lại:
+Post-return checklist:
 
-1. Xác minh **device identity**, firmware/version và trusted recovery source.
-2. Đọc lại account inventory và trạng thái **initial/default**.
-3. Đảm bảo **unique vaulted credential** và quyền đúng.
-4. Bật lại MFA/PAM/AAA, ACL và peer verification.
-5. Kiểm NMS/backup/automation, health và traffic.
-6. Đánh dấu lại **rotation verification evidence** trong asset registry.
+1. Verify **device identity**, firmware/version, and trusted recovery source.
+2. Re-read account inventory and **initial/default** status.
+3. Confirm **unique vaulted credentials** and right privileges.
+4. Re-enable MFA/PAM/AAA, ACLs, and peer verification.
+5. Check NMS/backups/automation, health, and traffic.
+6. Re-record **rotation verification evidence** in the asset registry.
 
-**Factory reset thường có thể đưa thiết bị về cấu hình mở hoặc default management access**. Chỉ thực hiện khi có vendor runbook, backup, business authorization và isolated setup.
+**Factory resets often revert devices to open configs or default management access.** Perform only with vendor runbooks, backups, business authorization, and isolated staging.
 
-### 10.4. RMA, thay phần cứng và chuyển chủ
+### 10.4. RMA, Hardware Replacement, and Ownership Transfers
 
-Khi một appliance được trả bảo hành hoặc chuyển sở hữu:
+When returning hardware for warranty or transferring ownership:
 
-- Bảo vệ dữ liệu/cấu hình có thể còn trong **flash/SSD/NVRAM/TPM-like storage**.
-- Thực hiện **vendor-supported sanitization** theo policy, xác nhận serial/asset lifecycle.
-- Revoke **cloud enrollment, device certificate, API token, VPN keys, admin account references**.
-- Thu hồi asset khỏi NMS/PAM/AAA/monitoring allowlists.
-- Cập nhật inventory/CMDB và link evidence, không để vault secret cũ được tái cấp cho thiết bị khác.
-- Thiết bị thay thế phải **onboard mới**; không dùng chung local password chỉ vì replacement có cùng hostname.
+- Protect config/data potentially residing in **flash/SSD/NVRAM/TPM-like storage**.
+- Execute **vendor-supported sanitization** per policy; verify serial/asset lifecycle.
+- Revoke **cloud enrollments, device certificates, API tokens, VPN keys, and admin account references**.
+- Remove the asset from NMS/PAM/AAA/monitoring allowlists.
+- Update inventory/CMDB and link evidence; never reissue old vault secrets to another device.
+- Replacement hardware must undergo **fresh onboarding**; never share local passwords just because the replacement reuses a hostname.
 
-Một **password device-specific** cũng phải được rút khỏi vòng đời khi thiết bị không còn thuộc tổ chức; không chỉ “đổi tên thiết bị trong bảng”.
+Even a **device-specific password** must retire from its lifecycle when the hardware leaves the organization—never just “rename the device in a spreadsheet”.
 
-### 10.5. Đánh giá lại theo risk và sự kiện
+### 10.5. Risk- and Event-Driven Re-Evaluation
 
-Rotation cần cả **event-driven** và **policy-based review**:
+Rotation requires both **event-driven** and **policy-based reviews**:
 
 - Suspected credential disclosure, lost device, unauthorized admin access.
-- Nhân sự/quản trị viên/nhà thầu rời khỏi nhóm có quyền biết secret.
-- Chuyển ownership, service/vendor integration thay đổi.
-- Firmware upgrade/reset/DR restore.
-- Phát hiện **shared/duplicate initial credential** trên fleet.
-- API token/service account quá quyền hoặc không có owner.
-- Security assessment cho thấy vault access quá rộng.
-- Các kỳ review/rotation theo rủi ro và chuẩn của tổ chức.
+- Staff/admins/contractors leaving teams with secret access.
+- Ownership transfers or service/vendor integration shifts.
+- Firmware upgrades/resets/DR restores.
+- Discovering **shared/duplicate initial credentials** across the fleet.
+- Over-privileged or unowned API tokens/service accounts.
+- Security assessments uncovering overly broad vault permissions.
+- Periodic review/rotation cycles per organizational risk and standards.
 
-**Không khuyến nghị thay mật khẩu quá thường xuyên bằng các biến thể dễ đoán**. Với passwords được quản lý, ưu tiên **high-entropy unique secrets, MFA và event-driven rotation**; nếu tổ chức áp chính sách chu kỳ hoặc thiết bị bắt buộc, thực hiện bằng automation/vault mà không làm giảm entropy.
+**Avoid rotating passwords overly often into predictable variants.** For managed passwords, prioritize **high-entropy unique secrets, MFA, and event-driven rotation**; when policy or devices mandate periodic rotation, automate via vaults without sacrificing entropy.
 
-## 11. Xác minh sau đổi: đúng người, đúng secret, đúng đường và đúng dịch vụ
+## 11. Post-Change Verification: Right Person, Right Secret, Right Path, Right Services
 
-### 11.1. Xây ma trận nghiệm thu
+### 11.1. Building an Acceptance Matrix
 
-| Lớp | Cần xác minh | Evidence |
+| Layer | What to Verify | Evidence |
 | --- | --- | --- |
-| **Asset/identity** | Đúng device và management endpoint | Device ID/serial/cert/host key |
-| **Credential** | New unique secret hoạt động; old default/installer no longer accepted | Auth tests/readback/revocation event |
-| **Privilege** | Account chỉ có role cần thiết | RBAC/AAA role readback, approved read-only operation |
-| **Management route** | Chỉ bastion/OOB/admin VLAN được đến device | ACL/firewall/SG, positive/negative network tests |
+| **Asset/identity** | Exact device and management endpoint | Device ID/serial/cert/host key |
+| **Credential** | New unique secret works; old default/installer rejected | Auth tests/readback/revocation events |
+| **Privilege** | Account holds only required role | RBAC/AAA role readback, approved read-only op |
+| **Management route** | Only bastion/OOB/admin VLAN reaches device | ACL/firewall/SG, positive/negative network tests |
 | **Peer security** | SSH/HTTPS server identity verified | Host key/TLS certificate checks |
-| **AAA/MFA/PAM** | Named identity/approval/session audit hoạt động | IdP/PAM logs, AAA responses |
-| **Dependents** | NMS, backup, automation, HA/VPN/Wi-Fi vẫn hoạt động | Health, polling, backup result, peer sync |
-| **Audit** | Authentication/config changes được ghi, không lộ secret | Central logs/synthetic markers |
-| **Durability** | Cấu hình persist qua save/reboot/restore khi có test an toàn | Readback/startup revision/approved validation |
-| **Recovery** | OOB/break-glass còn khả dụng | Recovery test theo approval |
-| **Ownership** | CMDB/vault references và last-rotated đã cập nhật | Asset record/change ID |
+| **AAA/MFA/PAM** | Named identity/approval/session audit active | IdP/PAM logs, AAA responses |
+| **Dependents** | NMS, backups, automation, HA/VPN/Wi-Fi functional | Health, polling, backup outputs, peer sync |
+| **Audit** | Auth/config changes logged without leaking secrets | Central logs/synthetic markers |
+| **Durability** | Config persists across save/reboot/restore where safely tested | Readback/startup revision/approved validation |
+| **Recovery** | OOB/break-glass usable | Approved recovery test |
+| **Ownership** | CMDB/vault refs and `last-rotated` updated | Asset record/change ID |
 
-**Một lần login thành công với secret mới chỉ kiểm một ô**, chưa nói gì về old account, monitoring, HA hoặc remote bypass.
+**One successful login with the new secret checks only one cell**, proving nothing about old accounts, monitoring, HA, or remote bypasses.
 
-### 11.2. Positive tests
+### 11.2. Positive Tests
 
-Ví dụ:
+Examples:
 
 ~~~text
 P01  Operator named account + PAM/MFA -> device SSH      EXPECT ALLOW
@@ -900,9 +900,9 @@ P09  Management TLS/SSH host verification                EXPECT PASS
 P10  Controlled post-restart readback (when authorized)  EXPECT PERSISTED
 ~~~
 
-**P02 không yêu cầu đăng nhập OOB bằng một password shared qua mọi device**. P10 không được tự khởi động lại thiết bị production nếu chưa có change approval.
+**P02 does not require logging into OOB with a single password shared across devices.** P10 must never reboot production devices without change approval.
 
-### 11.3. Negative tests
+### 11.3. Negative Tests
 
 ~~~text
 N01  Old initial/installer credential                 EXPECT REJECTED
@@ -917,26 +917,26 @@ N09  API redirect to untrusted hostname                 EXPECT NO CREDENTIAL FOR
 N10  Unverified SSH host key/TLS peer                    EXPECT BLOCK/REVIEW
 ~~~
 
-**Không chạy N01/N02/N05/N06 thật trên production** khi có nguy cơ lockout/rate-limit hoặc khi chưa có quyền. Có thể thay bằng **issuer/account readback, test credential giả lập, vendor state API và non-invasive authorized checks**. Một **timeout** trước authentication không chứng minh password cũ bị từ chối; phân lớp **network deny vs authentication reject** trong evidence.
+**Do not run live N01/N02/N05/N06 against production** when risking lockouts/rate limits or lacking authorization. Substitute **issuer/account readback, synthetic test credentials, vendor state APIs, and non-invasive authorized checks**. A pre-auth **timeout** does not prove old passwords were rejected; separate **network deny vs. authentication reject** in evidence.
 
-### 11.4. Kiểm tra persistence của cấu hình
+### 11.4. Verifying Configuration Persistence
 
-Một số thiết bị có **running configuration, startup configuration, saved configuration hoặc controller desired state** khác nhau. Cần:
+Devices may separate **running configuration, startup configuration, saved configuration, or controller desired state**. Always:
 
-- Sau thay, **save/commit** đúng syntax vendor và verify response.
-- Đọc lại account/AAA config **trên target**.
-- Với controller-managed device, xem **actual delivered state** chứ không chỉ controller intent.
-- Nếu firmware rollback/HA failover, xác minh initial credential **không được phục hồi**.
-- Nếu cấu hình được import từ backup cũ, kiểm **credential/version drift**.
-- Khi cần test restart, làm trong **maintenance/sandbox** có kế hoạch.
+- Post-change, **save/commit** using exact vendor syntax and verify responses.
+- Read back account/AAA configs **directly on the target**.
+- For controller-managed devices, check **actual delivered state**, not just controller intent.
+- After firmware rollbacks/HA failovers, confirm initial credentials **were not restored**.
+- When importing configs from older backups, inspect for **credential/version drift**.
+- When restart tests are required, run them in planned **maintenance/sandboxes**.
 
-Một **GitOps source of truth** chứa credential reference không chứng minh thiết bị đã thực nhận key mới; cần device-specific readback và fresh auth.
+A **GitOps source of truth** holding a credential reference does not prove the device received the new key; verify via device readback and fresh authentication.
 
-### 11.5. Kiểm tra negative path ở mạng
+### 11.5. Network Negative-Path Checks
 
-Tạo một ma trận:
+Build a matrix:
 
-| Source | Destination | Protocol | Kỳ vọng |
+| Source | Destination | Protocol | Expected |
 | --- | --- | --- | --- |
 | Bastion/OOB | Device management IP | SSH/HTTPS | Allow + authorized identity |
 | NMS | Device SNMP management | SNMPv3 | Allow read-only |
@@ -947,11 +947,11 @@ Tạo một ma trận:
 | Approved CI runner | API management | Scoped TLS/API | Allow only required roles |
 | IPv6 user subnet | Device IPv6 management | SSH/HTTPS | Deny unless approved |
 
-Test phải dùng **approved vantage points** và devices thuộc quyền. Nếu device không có management IPv6, không cần ép tạo traffic; ghi feature/scope. Nếu firewall upstream deny, chỉ kết luận **end-to-end reachability denied**, không gán device local ACL đã match khi thiếu evidence.
+Tests must originate from **approved vantage points** targeting authorized devices. If a device has no management IPv6, document the feature/scope instead of forcing traffic. If upstream firewalls deny, conclude only **end-to-end reachability denied**, not that device-local ACLs matched without evidence.
 
-### 11.6. Kiểm tra audit không chứa secret
+### 11.6. Verifying Audits Contain No Secrets
 
-Một event phù hợp:
+An appropriate event:
 
 ~~~json
 {
@@ -972,23 +972,23 @@ Một event phù hợp:
 }
 ~~~
 
-Không tự điền **old_auth_revoked=true** dựa vào **rotation requested**. Trường này cần vendor state, issuer revocation hoặc controlled negative test evidence. Cũng không nên log password hash có thể dùng offline để dò trong SIEM thông thường.
+Never populate `old_auth_revoked=true` merely because **rotation was requested**. It requires vendor state, issuer revocation, or controlled negative test evidence. Also avoid logging crackable password hashes into general SIEM stores.
 
-### 11.7. Tách hiệu lực credential với active session
+### 11.7. Separating Credential Validity from Active Sessions
 
-Một số thiết bị giữ **existing interactive sessions/API tokens/cookies** sau khi password đổi:
+Some devices preserve **existing interactive sessions/API tokens/cookies** after a password changes:
 
-- New password có hiệu lực cho **fresh logins**.
-- Existing session có thể **vẫn còn** cho tới timeout hoặc admin revoke.
-- Old API token có thể **tiếp tục hoạt động** nếu chưa explicit revoke.
-- AAA cache/ticket có thể có **provider-specific expiry**.
-- CLI line/vty sessions có thể cần **session revocation** theo runbook.
+- New passwords apply to **fresh logins**.
+- Existing sessions may **persist** until timeout or explicit admin termination.
+- Old API tokens may **keep working** unless explicitly revoked.
+- AAA caches/tickets may carry **provider-specific expirations**.
+- CLI line/vty sessions may require **explicit session revocation** per runbook.
 
-Trong incident, phải quyết định **có cần chấm dứt sessions hiện có ngay**. Đừng assume password rotation tức thời logout toàn bộ admin; nhưng cũng không clear toàn phiên một cách mù quáng trên device hạ tầng quan trọng.
+During incidents, decide **whether active sessions must be terminated immediately**. Never assume password rotation instantly logs out all admins, yet avoid blindly clearing sessions on critical gear without assessment.
 
-### 11.8. Khi evidence chưa đủ
+### 11.8. When Evidence Is Incomplete
 
-Trạng thái:
+Sample status:
 
 ~~~text
 Rotation applied: yes
@@ -1003,60 +1003,60 @@ Next action: restore safe monitoring, readback peer B,
              identify and revoke stale access.
 ~~~
 
-**Đừng đóng finding** bằng một dòng “đã thay mật khẩu” nếu phụ thuộc hoặc re-entry path chưa kiểm. Có thể **giữ service vận hành tạm thời** với compensating controls và escalation, nhưng phải ghi residual risk.
+**Never close a finding** with “password changed” while dependencies or re-entry paths remain unchecked. Services may stay temporarily operational under compensating controls and escalation, while documenting residual risk.
 
-## 12. Giám sát và phát hiện credential mặc định sau hardening
+## 12. Monitoring and Detecting Default Credentials Post-Hardening
 
-### 12.1. Nguồn telemetry
+### 12.1. Telemetry Sources
 
-| Nguồn | Sự kiện hữu ích | Giới hạn |
+| Source | Useful Events | Limitations |
 | --- | --- | --- |
-| Device AAA/auth logs | Login success/fail, account, source, protocol | Shared login attribution yếu, thời gian lệch |
-| PAM/SSO/MFA | Operator, approval, session, failure | Không thấy direct local bypass ngoài PAM |
-| Config change audit | Account/AAA/ACL/SSH/SNMP changes | Không tự chứng minh auth mới hoạt động |
-| Secret vault | Generation/checkout/rotation/revocation refs | Không thấy device runtime nếu thiếu readback |
-| NMS/SNMP | Poll failures, device reachability, metrics | NMS status có thể chậm hoặc cache |
-| Backup automation | Config archive success/fail | Backup thành công không chứng minh secret cũ invalid |
-| Network firewall/flow | Management network reachability/attempts | Không thấy password value/auth result |
-| EDR/host logging | Runner/management client activity | Không bao phủ mọi appliance |
-| Cloud/controller audit | Enrollment/API/admin account changes | Eventual consistency và policy attachment |
-| CMDB/inventory | Asset owner and verification status | Có thể stale, cần correlation |
+| Device AAA/auth logs | Login success/fail, account, source, protocol | Weak shared-login attribution, clock skew |
+| PAM/SSO/MFA | Operator, approvals, sessions, failures | Misses direct local bypasses outside PAM |
+| Config change audit | Account/AAA/ACL/SSH/SNMP edits | Does not prove new auth works |
+| Secret vault | Generation/checkout/rotation/revocation refs | Misses device runtime without readback |
+| NMS/SNMP | Poll failures, reachability, metrics | NMS status may lag or cache |
+| Backup automation | Config archive success/fail | Backup success does not prove old secret invalid |
+| Network firewall/flow | Management reachability/attempts | Lacks password values/auth outcomes |
+| EDR/host logging | Runner/management client activity | Does not cover all appliances |
+| Cloud/controller audit | Enrollment/API/admin account edits | Eventual consistency and policy attachment |
+| CMDB/inventory | Asset owners and verification status | May be stale; needs correlation |
 
-Không lưu raw credential trong SIEM để làm detection. **Vault metadata + device account state + audited change result** thường là bằng chứng có ích hơn snapshot plaintext.
+Never store raw credentials in SIEM for detection. **Vault metadata + device account state + audited change outcomes** yield far stronger evidence than plaintext snapshots.
 
-### 12.2. Detection rules
+### 12.2. Detection Rules
 
-| ID | Detection | Context cần |
+| ID | Detection | Required Context |
 | --- | --- | --- |
-| DC-01 | New device enrolled but no credential rotation record | Asset onboarding time, policy |
-| DC-02 | Default/installer account enabled past onboarding SLA | Device model, vendor support, exception |
+| DC-01 | New device enrolled without credential rotation record | Asset onboarding time, policy |
+| DC-02 | Default/installer account enabled past onboarding SLA | Device model, vendor support, exceptions |
 | DC-03 | Credential reference shared among unrelated devices | Vault/inventory, HA semantics |
-| DC-04 | Same privileged account across fleet without individual attribution | PAM/AAA logs |
+| DC-04 | Same privileged account used fleet-wide without attribution | PAM/AAA logs |
 | DC-05 | Rotation marked success, new-login test missing | Device readback/test evidence |
-| DC-06 | Password rotated but old account still enabled unexpectedly | Vendor status/approval |
-| DC-07 | API token continues being used after planned revocation | API/device audit and client owner |
-| DC-08 | NMS SNMP auth failures immediately after rotation | Change time, NMS health |
-| DC-09 | Backup job stops working after credential change | Backup automation and config |
+| DC-06 | Password rotated yet old account unexpectedly enabled | Vendor status/approval |
+| DC-07 | API token used after planned revocation | API/device audit and client owner |
+| DC-08 | NMS SNMP auth failures immediately post-rotation | Change time, NMS health |
+| DC-09 | Backup job fails after credential change | Backup automation and config |
 | DC-10 | High-risk management login from unexpected source | Firewall/PAM/device auth |
-| DC-11 | Login attempted outside maintenance window with stale identity | Device/PAM session logs |
-| DC-12 | Device management exposed to public Internet or guest segment | Routing/firewall scan under authority |
-| DC-13 | MFA/PAM disabled or local bypass expanded | AAA/config change audit |
-| DC-14 | Account privilege escalated after rotation | RBAC/role audit |
-| DC-15 | SNMPv1/v2c community enabled where policy forbids | Config inventory |
-| DC-16 | Unknown local admin/service account appears | Per-device account diff |
+| DC-11 | Login attempt outside window with stale identity | Device/PAM session logs |
+| DC-12 | Device management exposed to Internet or guest segment | Authorized routing/firewall checks |
+| DC-13 | MFA/PAM disabled or local bypass expanded | AAA/config change audits |
+| DC-14 | Account privilege escalated post-rotation | RBAC/role audits |
+| DC-15 | SNMPv1/v2c community enabled where forbidden | Config inventory |
+| DC-16 | Unknown local admin/service account appears | Per-device account diffs |
 | DC-17 | HA member credential status diverges | Per-member readback |
-| DC-18 | Factory reset / firmware recovery restores default state | Device event + onboarding policy |
-| DC-19 | Vault checkout unusual in time/scope | Vault/PAM/change ticket |
-| DC-20 | Same old credential appears in CI logs/config repository | Authorized secret scanner |
-| DC-21 | Remote support enrollment/token active after contract ends | Controller/vendor management audit |
-| DC-22 | Device admin password expiry/rotation exception overdue | Registry/review cycle |
-| DC-23 | SSH/TLS peer verification disabled in automation | Config/repo review |
-| DC-24 | Logging disabled at same time as credential change | Independent audit/heartbeat |
-| DC-25 | Default account reappears after DR restore | DR snapshot and post-restore audit |
+| DC-18 | Factory reset / firmware recovery restores defaults | Device events + onboarding policy |
+| DC-19 | Unusual vault checkout timing/scope | Vault/PAM/change tickets |
+| DC-20 | Old credential appears in CI logs/config repos | Authorized secret scanner |
+| DC-21 | Remote support enrollment/token active post-contract | Controller/vendor management audits |
+| DC-22 | Device admin password expiry/exception overdue | Registry/review cycles |
+| DC-23 | SSH/TLS peer verification disabled in automation | Config/repo reviews |
+| DC-24 | Logging disabled alongside credential change | Independent audits/heartbeats |
+| DC-25 | Default account reappears after DR restore | DR snapshots and post-restore audits |
 
-**Không giả định mọi detection là compromise.** NMS failed authentication sau rotation thường là config dependency; cảnh báo cần phân biệt **availability regression** với **unauthorized login attempt**, nhưng cả hai đều cần xử lý.
+**Never assume every detection is a compromise.** NMS auth failures post-rotation are usually config dependencies; alerts must separate **availability regressions** from **unauthorized login attempts**, though both require resolution.
 
-### 12.3. Tương quan rotation với thất bại chức năng
+### 12.3. Correlating Rotation with Functional Failures
 
 ~~~mermaid
 flowchart LR
@@ -1071,52 +1071,52 @@ flowchart LR
   F -- "Coverage missing" --> GAP["Record unknown,\nrestore independent logging"]
 ~~~
 
-Một dashboard báo 0 unauthorized logins **không có ý nghĩa** nếu device AAA logs chưa ingest hoặc firmware không gửi log. Đo **coverage** và heartbeats.
+A dashboard showing 0 unauthorized logins **means nothing** if device AAA logs aren't ingested or firmware drops logs. Measure **coverage** and heartbeats.
 
-### 12.4. Metrics/SLO
+### 12.4. Metrics/SLOs
 
-- **Credential coverage:** số tài sản đã xác minh / số tài sản trong scope.
-- **Unique secret coverage:** số admin credential refs thực sự per-device / số admin identities cần.
-- **Overdue default accounts:** số thiết bị chưa thay ngoài onboarding window.
-- **Successful rotation rate:** % changes có đầy đủ new-login/old-revoke/dependency verification.
-- **Lockout/availability incidents:** số lần rotate gây mất quản trị hoặc gián đoạn.
-- **Time to rotate after exposure:** từ confirmed leak tới revoke/verified new access.
-- **Break-glass audit rate:** % use có incident/approval/session evidence.
-- **Vault secrets without owner:** số secret records không có owner/expiry/review.
-- **AAA/PAM coverage:** % human admin paths có named identity/MFA, trừ approved exceptions.
-- **Monitoring health:** % devices có audit/NMS/backup sau rotation.
+- **Credential coverage:** verified assets / in-scope assets.
+- **Unique secret coverage:** truly per-device admin credential refs / required admin identities.
+- **Overdue default accounts:** devices unrotated past onboarding windows.
+- **Successful rotation rate:** % of changes completing new-login, old-revoke, and dependency checks.
+- **Lockout/availability incidents:** rotations causing lost management or outages.
+- **Time to rotate after exposure:** from confirmed leak to revocation/verified new access.
+- **Break-glass audit rate:** % of uses backed by incident/approval/session evidence.
+- **Vault secrets without owner:** secret records missing owner/expiry/review.
+- **AAA/PAM coverage:** % of human admin paths using named identities/MFA, excluding approved exceptions.
+- **Monitoring health:** % of devices retaining audit/NMS/backup post-rotation.
 
-**Không dùng “100% passwords changed”** nếu fleet inventory thiếu IoT/BMC, credentials chia sẻ vẫn tồn tại hoặc các trường VERIFIED thiếu evidence.
+**Never report “100% passwords changed”** while inventory omits IoT/BMCs, shared credentials remain, or VERIFIED entries lack evidence.
 
-### 12.5. Negative evidence có ý nghĩa khi có log source
+### 12.5. When Negative Evidence Is Meaningful
 
-Nếu sau rotation không còn old login attempts:
+If zero old login attempts occur post-rotation:
 
-- Điều đó không tự chứng minh old secret đã invalid vì có thể chưa ai thử.
-- Nếu readback cho thấy old account disabled/token revoked, confidence tăng.
-- Nếu các nguồn AAA/IdP/PAM/device logs **healthy** trong time window, absence of attempts có ý nghĩa vận hành nhưng vẫn không thay verification of revocation.
-- Nếu factory reset/DR restore xảy ra sau T2, trạng thái **cần kiểm lại**.
+- That alone does not prove the old secret is invalid—perhaps nobody tried it yet.
+- If readback shows the old account disabled/token revoked, confidence rises.
+- If AAA/IdP/PAM/device logs are **healthy** across the window, absence of attempts carries operational weight, though it still does not replace revocation verification.
+- If a factory reset or DR restore occurs after T2, status **must be re-verified**.
 
-Phân biệt **không thấy hành vi lạm dụng** và **không còn cơ chế xác thực cũ**.
+Distinguish **no abuse observed** from **old auth mechanism eliminated**.
 
-## 13. Lab offline: lập kế hoạch và xác minh đổi credential cho fleet giả lập
+## 13. Offline Lab: Planning and Verifying Credential Rotation for a Simulated Fleet
 
-### 13.1. Mục tiêu và giới hạn
+### 13.1. Objectives and Constraints
 
-Lab tập trung vào **tư duy quản trị, điều kiện an toàn và bằng chứng**, không dùng default credentials thật:
+This lab focuses on **governance thinking, safety preconditions, and evidence**, using zero real default credentials:
 
-- Tạo **inventory** và phân loại credential theo thiết bị/account.
-- Xây **dependency graph** và rollout waves an toàn.
-- Chỉ ra các trường hợp **đổi password xong nhưng chưa hoàn tất remediation**.
-- Xác định **positive/negative tests** theo credential category.
-- Tương quan **vault/checkpoint/device audit/NMS/HA**.
-- Phân biệt **credential rotation applied** với **credential old access revoked**.
-- Viết **runbook cho lockout, unsupported device và DR restore**.
-- Nêu tình huống phải **HOLD_APPROVAL**, không “làm cho xong” bằng thay trên production.
+- Build an **inventory** and classify credentials by device/account.
+- Construct a **dependency graph** and safe rollout waves.
+- Identify cases where **passwords changed yet remediation remains incomplete**.
+- Define **positive/negative tests** by credential category.
+- Correlate **vault/checkpoint/device audit/NMS/HA**.
+- Distinguish **credential rotation applied** from **old credential access revoked**.
+- Write **runbooks for lockouts, unsupported devices, and DR restores**.
+- Flag scenarios requiring **HOLD_APPROVAL**, rather than rushing production changes.
 
-Toàn bộ dữ liệu là **synthetic**. Không tạo tài khoản có tên phổ biến kèm password factory, không đăng nhập vào thiết bị Internet, không lưu password thật trong bài hoặc worksheet.
+All data is **synthetic**. Do not create common usernames paired with factory passwords, do not connect to Internet devices, and do not store real passwords in labs or worksheets.
 
-### 13.2. Topology mô phỏng
+### 13.2. Simulated Topology
 
 ~~~mermaid
 flowchart TB
@@ -1134,9 +1134,9 @@ flowchart TB
   SIEM -. "Evidence" .-> N
 ~~~
 
-**Không mô phỏng bằng cách kết nối thiết bị thật**. Bài có thể giải trên Markdown/worksheet và tạo synthetic events offline.
+**Do not simulate by connecting to live hardware.** Solve this on Markdown/worksheets and generate synthetic events offline.
 
-### 13.3. Dữ liệu inventory
+### 13.3. Inventory Data
 
 ~~~yaml
 lab_id: DEVICE-CRED-HARDENING-003
@@ -1197,9 +1197,9 @@ notes:
   - Secret values are intentionally absent.
 ~~~
 
-**Không dùng vault_ref=null làm bằng chứng có default password.** Nó chỉ cho thấy inventory thiếu reference; trạng thái DEFAULT_CONFIRMED trong lab là giả định đã có nguồn đáng tin từ onboarding audit.
+**Do not treat `vault_ref=null` as proof of a default password.** It shows only a missing inventory reference; `DEFAULT_CONFIRMED` in this lab assumes an authoritative onboarding audit source.
 
-### 13.4. Dữ liệu change events
+### 13.4. Change Events Data
 
 ~~~json
 [
@@ -1228,28 +1228,28 @@ notes:
 ]
 ~~~
 
-Đây là **log giả lập**, không phải output từ các sản phẩm. **L02 là commit**, L03 là fresh auth, L07 cho thấy old SNMP still enabled trước L17, còn L19 không xác nhận local credential HA node.
+These are **synthetic logs**, not output from real products. **L02 is a commit**, L03 is fresh auth, L07 shows old SNMP still enabled prior to L17, and L19 does not confirm HA node local credentials.
 
-### 13.5. Bài tập phân loại L01–L22
+### 13.5. Classification Exercise L01–L22
 
-| Asset | Thành công đã quan sát | Còn thiếu/không đạt | Trạng thái đề xuất |
+| Asset | Observed Successes | Gaps/Failures | Proposed Status |
 | --- | --- | --- | --- |
-| **fw-east-a** | Commit, fresh login, config backup, audit | Old session/revocation và HA peer B chưa verified | ROTATED_UNVERIFIED |
-| **fw-east-b** | HA sync hiển thị healthy | OOB recovery, account credential state chưa biết | UNASSESSED / HOLD |
-| **sw-core-01** | SNMPv3 + NMS polling, old community disabled readback | Kiểm SNMPv3 authPriv/role và other uses | Conditionally VERIFIED |
-| **wlc-lab-01** | Controller admin đổi, AP adoption OK | Guest portal shared initial credential | PARTIAL |
-| **bmc-lab-01** | New secret generated, ACL restricted | Password change failed, platform review | FAILED / EXCEPTION PENDING |
-| **cam-lab-01** | Web admin đổi | RTSP/stream initial account vẫn active | PARTIAL / NOT VERIFIED |
+| **fw-east-a** | Commit, fresh login, config backup, audit | Old sessions/revocation and HA peer B unverified | ROTATED_UNVERIFIED |
+| **fw-east-b** | HA sync reports healthy | OOB recovery and local account state unknown | UNASSESSED / HOLD |
+| **sw-core-01** | SNMPv3 + NMS polling, old community disabled readback | Verify SNMPv3 authPriv/role and other uses | Conditionally VERIFIED |
+| **wlc-lab-01** | Controller admin rotated, AP adoption OK | Guest portal uses shared initial credential | PARTIAL |
+| **bmc-lab-01** | New secret generated, ACL restricted | Password change failed, platform review needed | FAILED / EXCEPTION PENDING |
+| **cam-lab-01** | Web admin rotated | RTSP/stream initial account still active | PARTIAL / NOT VERIFIED |
 
-**HA sync=healthy không tự chứng minh local admin credentials giống nhau**. **Web UI password rotated** không chứng minh camera stream account đã an toàn. **NMS poll success** không chứng minh old SNMP community đã tắt cho tới L17.
+**`HA sync=healthy` does not prove local admin credentials match.** **Web UI password rotated** does not prove camera stream accounts are secure. **NMS poll success** does not prove the old SNMP community was disabled until L17.
 
-### 13.6. Thiết kế remediation wave
+### 13.6. Designing Remediation Waves
 
-Giả lập:
+Simulated:
 
 ~~~text
 Wave 0 (preflight):
-  Validate all assets, owners, vault, OOB and vendor limitations.
+  Validate all assets, owners, vault, OOB, and vendor limitations.
 
 Wave 1 (low risk):
   sw-core-01: SNMPv3 authPriv migration/readback;
@@ -1268,9 +1268,9 @@ Wave 4 (vendor exception):
               compensating controls, no unsafe password retries.
 ~~~
 
-Trong tổ chức thực, priority cũng phụ thuộc **Internet exposure và confirmed compromised credentials**. Một BMC default còn reachable từ Internet có thể đòi **containment ngay** dù rotation phải chờ vendor.
+In live environments, priority also depends on **Internet exposure and confirmed compromised credentials**. An Internet-reachable default BMC may require **immediate containment** even if rotation awaits a vendor fix.
 
-### 13.7. Pseudocode policy gate
+### 13.7. Policy Gate Pseudocode
 
 ~~~text
 function evaluateDeviceRotation(asset, change, evidence):
@@ -1307,56 +1307,56 @@ function evaluateDeviceRotation(asset, change, evidence):
     return VERIFIED("credential lifecycle evidence complete")
 ~~~
 
-Đây là **pseudocode giáo dục**, không thay đổi thiết bị. Một triển khai thực phải phân biệt **vendor-specific readback, active sessions, HA/non-HA, user vs service identity, audit integrity và asynchronous propagation**. Không mặc định old access đã được thu hồi chỉ vì trường kiểm tra chưa có log.
+This is **educational pseudocode** and modifies no devices. Real implementations must distinguish **vendor-specific readback, active sessions, HA/non-HA, user vs. service identities, audit integrity, and asynchronous propagation**. Never assume old access was revoked simply because a test field lacks logs.
 
-### 13.8. Bộ 40 phép thử
+### 13.8. 40-Test Suite
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| T01 | Inventory asset không có owner | HOLD, assign owner |
-| T02 | Credential factory còn enabled | Finding, remediation plan |
-| T03 | Per-device initial secret chưa đổi | Review policy, không đánh đồng shared factory |
-| T04 | Một password mới dùng cho 30 devices | Reject fleet-shared design |
+| T01 | Inventory asset has no owner | HOLD, assign owner |
+| T02 | Factory credential still enabled | Finding, remediation plan |
+| T03 | Per-device initial secret unchanged | Review policy; do not equate with shared factory |
+| T04 | One new password used across 30 devices | Reject fleet-shared design |
 | T05 | Unique vault-generated credential per device | PASS generation policy |
-| T06 | Secret giá trị thật dán vào ticket | Reject; security incident/data handling |
-| T07 | Device model không hỗ trợ ký tự được tạo | Adjust supported policy after review, no mass retries |
-| T08 | Password change commit thành công, chưa new login | ROTATED_UNVERIFIED |
+| T06 | Real secret value pasted into ticket | Reject; security incident/data handling |
+| T07 | Device model rejects generated character | Adjust supported policy after review, no mass retries |
+| T08 | Password change committed, no new login yet | ROTATED_UNVERIFIED |
 | T09 | New fresh authorized login OK | Positive test PASS |
-| T10 | Old account vẫn enabled | Finding/revoke or approved exception |
-| T11 | Old auth rejected sau controlled test | Evidence PASS theo layer |
-| T12 | Network timeout trước auth | Không coi là old password rejection |
-| T13 | Privileged shared admin vẫn dùng qua NMS | Separate service identity and least privilege |
-| T14 | SNMPv3 authPriv OK, SNMPv2c vẫn enabled | Partial, revoke legacy access |
-| T15 | NMS polling failed sau rotation | Stop rollout and restore dependency |
-| T16 | Config backup job dùng secret cũ | Migrate vault ref; test backup |
-| T17 | CI job log chứa password | Remove from logs, rotate and review exposure |
-| T18 | API token mới hoạt động, token cũ còn valid | PENDING revoke |
+| T10 | Old account still enabled | Finding/revoke or approved exception |
+| T11 | Old auth rejected via controlled test | Evidence PASS per layer |
+| T12 | Network timeout prior to auth | Do not count as old password rejection |
+| T13 | Privileged shared admin still used by NMS | Separate service identity and least privilege |
+| T14 | SNMPv3 authPriv OK, SNMPv2c still enabled | Partial; revoke legacy access |
+| T15 | NMS polling fails post-rotation | Stop rollout and restore dependency |
+| T16 | Config backup job uses old secret | Migrate vault ref; test backup |
+| T17 | CI job log contains password | Scrub logs, rotate, and review exposure |
+| T18 | New API token works, old token still valid | PENDING revoke |
 | T19 | Local password changed, old session persists | Review session revocation policy |
-| T20 | Device SSH host key không được verify | Block/review endpoint identity |
+| T20 | Device SSH host key unverified | Block/review endpoint identity |
 | T21 | Management UI reachable from guest Wi-Fi | Network hardening finding |
 | T22 | Management access only via bastion/OOB | Positive/negative network tests |
-| T23 | AAA/MFA enabled nhưng direct local bypass mở | Review access routes |
-| T24 | AAA server offline, fallback behavior chưa biết | Test in sandbox, HOLD risky cutover |
+| T23 | AAA/MFA enabled yet direct local bypass open | Review access routes |
+| T24 | AAA server offline, fallback behavior unknown | Test in sandbox, HOLD risky cutover |
 | T25 | HA active admin changed, standby unverified | HOLD whole HA verification |
-| T26 | HA sync healthy nhưng local accounts differ | Verify per-node separately |
+| T26 | HA sync healthy yet local accounts differ | Verify per-node separately |
 | T27 | One device locked out, no OOB | Stop fleet rollout and escalate |
-| T28 | Recovery dùng factory reset | Re-provision in isolated staging with vendor runbook |
-| T29 | Factory reset restores default identity | Re-onboard, do not mark pre-reset status valid |
-| T30 | BMC password mặc định nhưng OOB isolated | Still remediate/exception, isolation is defense |
-| T31 | Camera web account đổi, RTSP account cũ | Partial, migrate stream credentials |
-| T32 | Wireless controller admin đổi, SSID PSK không liên quan | Do not change PSK without separate scope |
-| T33 | VPN PSK đổi một đầu, tunnel down | Planned coordinated peer recovery |
+| T28 | Recovery uses factory reset | Re-provision in isolated staging per vendor runbook |
+| T29 | Factory reset restores default identity | Re-onboard; do not mark pre-reset status valid |
+| T30 | BMC password default yet OOB isolated | Still remediate/exception; isolation is defense |
+| T31 | Camera web account changed, RTSP account old | Partial; migrate stream credentials |
+| T32 | Wireless controller admin changed, SSID PSK unrelated | Do not change PSK without separate scope |
+| T33 | VPN PSK changed one side, tunnel down | Planned coordinated peer recovery |
 | T34 | Remote support vendor account still enabled | Scope/approval/expiry review |
-| T35 | Device password rotated nhưng config startup chưa save | Verify persistence safely |
-| T36 | Post-restore backup reintroduces credential cũ | Re-audit, rotate and verify |
+| T35 | Device password rotated yet startup config unsaved | Verify persistence safely |
+| T36 | Post-restore backup reintroduces old credential | Re-audit, rotate, and verify |
 | T37 | Read-only monitoring account has full admin | Least-privilege finding |
 | T38 | Device auth collector silent during rotation | Coverage gap, no automatic PASS |
-| T39 | Old secret spotted in copied inventory spreadsheet | Handle exposure; rotate, remove copies |
+| T39 | Old secret spotted in copied inventory spreadsheet | Handle exposure; rotate, purge copies |
 | T40 | All new/old/HA/dependency/ACL/audit checks pass | VERIFIED with references and owner |
 
-Các tình huống T11/T24/T28/T33/T35 phải **mô phỏng hoặc thử tại thiết bị thuộc quyền trong maintenance đã phê duyệt**; không thực hiện credential spraying, forced lockout hoặc factory reset trên production chỉ để hoàn thành lab.
+Scenarios T11/T24/T28/T33/T35 must be **simulated or tested on authorized gear inside approved maintenance**; never run credential spraying, forced lockouts, or factory resets on production just to complete a lab.
 
-### 13.9. Mẫu evidence report
+### 13.9. Evidence Report Template
 
 ~~~json
 {
@@ -1379,55 +1379,55 @@ Các tình huống T11/T24/T28/T33/T35 phải **mô phỏng hoặc thử tại t
 }
 ~~~
 
-Định dạng này tập trung **reference và trạng thái kiểm chứng**. Không tự gắn **VERIFIED** khi còn old access, dependency, HA hoặc management path unknown.
+This format focuses on **references and verification status**. Never mark **VERIFIED** while old access, dependencies, HA, or management paths remain unknown.
 
-### 13.10. Câu hỏi thảo luận sau lab
+### 13.10. Post-Lab Discussion Questions
 
-1. Tại sao **fw-east-a** chưa thể được nghiệm thu dù password đã đổi và login mới thành công?
-2. Vì sao **fw-east-b** có HA sync healthy mà vẫn không thể coi local credential an toàn?
-3. **sw-core-01** có thể được coi đã hoàn tất SNMP remediation ở mức nào, còn thiếu gì?
-4. Bản **cam-lab-01** cho thấy sự khác biệt giữa **web UI admin** và **RTSP/service credential** ra sao?
-5. Vì sao tạo password mới cho **bmc-lab-01** chưa đủ khi device không chấp nhận?
-6. Khi NMS lỗi sau rotation, nên làm gì trước khi thay credential cho devices khác?
-7. Trong báo cáo không chứa secret, bằng chứng nào chứng minh **old token revoked**?
-8. Vì sao nên dùng **per-device vault references** thay vì một shared secret trong một spreadsheet?
-9. Hai loại **negative tests** nào có thể làm an toàn trên network mà không cần replay factory password?
-10. Khi DR restore đưa initial credential trở lại, những evidence nào phải được làm mới?
+1. Why can **fw-east-a** not yet be accepted even though the password changed and new login succeeded?
+2. Why can **fw-east-b** report healthy HA sync yet still not have safe local credentials?
+3. To what extent has **sw-core-01** completed SNMP remediation, and what remains?
+4. How does **cam-lab-01** demonstrate the difference between **web UI admin** and **RTSP/service credentials**?
+5. Why is generating a new password for **bmc-lab-01** insufficient when the device rejects it?
+6. When NMS fails post-rotation, what should you do before rotating other devices?
+7. In a secret-free report, what evidence proves **old token revoked**?
+8. Why prefer **per-device vault references** over one shared secret in a spreadsheet?
+9. Which two **negative tests** can run safely on a network without replaying factory passwords?
+10. When a DR restore brings back initial credentials, which evidence must be refreshed?
 
-## 14. Incident response: khi credential mặc định bị lộ hoặc đã bị lạm dụng
+## 14. Incident Response: When Default Credentials Are Exposed or Abused
 
-### 14.1. Phân biệt tình trạng cấu hình và bằng chứng xâm nhập
+### 14.1. Distinguishing Configuration State from Intrusion Evidence
 
-| Mức phát hiện | Ví dụ | Kết luận có thể đưa |
+| Finding Level | Example | Supportable Conclusion |
 | --- | --- | --- |
-| **Exposure condition** | Shared factory account còn enabled, UI reachable | Có rủi ro cao; chưa có evidence bị sử dụng |
-| **Suspected credential disclosure** | Password/config bị gửi vào email/CI log | Cần containment/rotation và đánh giá copies |
-| **Authentication anomaly** | Login attempts từ IP không thuộc management network | Đáng điều tra, chưa chắc đăng nhập thành công |
-| **Confirmed unauthorized login** | Device/PAM audit thấy principal không được phép đăng nhập thành công | Incident identity/control-plane access |
-| **Confirmed unauthorized change** | Firewall/DNS/VLAN/route config thay ngoài approval | Scope/impact investigation và containment |
-| **Confirmed misuse/data impact** | Resource audit chứng minh đọc secrets/exfil/traffic steering trái quyền | Full IR theo tài sản/dữ liệu bị ảnh hưởng |
-| **Unknown due to telemetry gap** | Auth logs bị tắt hoặc collector mất dữ liệu | Chưa đủ evidence, không báo “không có compromise” |
+| **Exposure condition** | Shared factory account enabled, UI reachable | High risk; no evidence of use yet |
+| **Suspected credential disclosure** | Password/config emailed or logged in CI | Requires containment/rotation and copy audit |
+| **Authentication anomaly** | Login attempts from non-management IPs | Worth investigating; not necessarily successful |
+| **Confirmed unauthorized login** | Device/PAM audit shows unauthorized principal logged in | Identity/control-plane access incident |
+| **Confirmed unauthorized change** | Firewall/DNS/VLAN/route altered unapproved | Scope/impact investigation and containment |
+| **Confirmed misuse/data impact** | Resource audit proves secret reading/exfil/traffic steering | Full IR per impacted assets/data |
+| **Unknown due to telemetry gap** | Auth logs off or collector dropped data | Insufficient evidence; never report “no compromise” |
 
-Một default credential chưa đổi có thể cần remediation ưu tiên cao **ngay cả khi không có login success**; nhưng phân loại **misconfiguration** và **confirmed intrusion** phải dựa trên chứng cứ.
+An unchanged default credential may demand high-priority remediation **even with zero successful logins**; however, classifying **misconfiguration** vs. **confirmed intrusion** must rest on evidence.
 
-### 14.2. Runbook khi phát hiện thiết bị đang dùng credential mặc định
+### 14.2. Runbook When Discovering a Device Using Default Credentials
 
-1. **Xác nhận asset ownership và phạm vi:** model, firmware, management interfaces, zones, account.
-2. **Đánh giá exposure:** Internet/user VLAN/partner VPN, privilege, remote services, HA, data sensitivity.
-3. **Hạn chế đường truy cập** nếu rủi ro cao: management ACL/bastion/OOB, giảm external exposure theo IR/change authority.
-4. **Bảo toàn evidence** cần thiết: device/AAA/PAM logs, config snapshots đã redact, identity/route changes, event time.
-5. **Xác định các credential liên quan**: local admin, installer, SNMP, API, VPN, cloud support và service accounts.
-6. **Chuẩn bị vault unique secret, backup, OOB/recovery, dependencies**.
-7. **Rotate/revoke** đúng loại credential qua vendor-supported flow.
-8. **Kiểm fresh authorized login, old access disabled, NMS/backup/HA/business health**.
-9. **Đánh giá khả năng bị sử dụng** trong exposure window bằng logs và config diff.
-10. **Tăng theo dõi sau remediation**, ghi owner/risk/expiry và kết luận evidence-based.
+1. **Confirm asset ownership and scope:** model, firmware, management interfaces, zones, accounts.
+2. **Assess exposure:** Internet/user VLAN/partner VPN, privileges, remote services, HA, data sensitivity.
+3. **Restrict access paths** if risk is high: management ACL/bastion/OOB, reduce external exposure under IR/change authority.
+4. **Preserve evidence:** device/AAA/PAM logs, redacted config snapshots, identity/route changes, event times.
+5. **Identify related credentials:** local admin, installer, SNMP, API, VPN, cloud support, and service accounts.
+6. **Prepare vault unique secret, backups, OOB/recovery, and dependencies**.
+7. **Rotate/revoke** per credential type via vendor-supported flows.
+8. **Verify fresh authorized login, old access disabled, NMS/backups/HA/business health**.
+9. **Assess potential abuse** during the exposure window via logs and config diffs.
+10. **Increase post-remediation monitoring**, record owner/risk/expiry, and document evidence-based conclusions.
 
-Không dùng một đợt Internet-wide password guessing để “đánh giá exposure”; điều đó có thể không hợp pháp, gây lockout hoặc tạo hoạt động xâm nhập không cần thiết.
+Never run Internet-wide password guessing to “assess exposure”; it may be unlawful, cause lockouts, or generate unnecessary intrusion activity.
 
-### 14.3. Runbook khi secret lộ trong chat/repository/log
+### 14.3. Runbook When a Secret Leaks in Chat/Repos/Logs
 
-Nếu một **active device admin password** xuất hiện ngoài secret vault:
+If an **active device admin password** appears outside the secret vault:
 
 ~~~mermaid
 flowchart TD
@@ -1442,83 +1442,83 @@ flowchart TD
   I --> J["Positive/negative tests,\nmonitoring and sign-off"]
 ~~~
 
-**Không paste credential vào incident ticket** để chứng minh nó đã lộ. Ghi **asset, secret class, reference, location/recipient, exposure window**, audit quyền truy cập. Việc xóa một đoạn chat hoặc log **không đảm bảo backup/index/forward copies đã xóa**; rotate/revoke là hành động cốt lõi để vô hiệu credential đã lộ.
+**Never paste the credential into an incident ticket** to prove it leaked. Record **asset, secret class, reference, location/recipients, exposure window**, and audit access. Deleting a chat message or log **never guarantees backups/indexes/forwarded copies are gone**; rotating/revoking is essential to invalidate the exposed credential.
 
-### 14.4. Nếu phát hiện unauthorized login thành công
+### 14.4. Upon Confirming a Successful Unauthorized Login
 
-Một login trái phép vào management plane có thể dẫn đến thay đổi ngoài credential itself. Ngoài rotate:
+Unauthorized management-plane logins can alter far more than credentials. Beyond rotating:
 
-- Xác định **actor/session/source/entry point** và time window.
-- Kiểm **admin accounts/keys/API tokens**, local and AAA group membership.
-- So **running/startup configuration** với approved baseline.
-- Kiểm **firewall/NAT/DNS/VLAN/routing/VPN/ACL** thay đổi.
-- Kiểm **SNMP/telemetry/exporter** không bị vô hiệu hoặc chuyển sink.
-- Đánh giá **config backup, device certificates/keys, shared secrets** mà tài khoản admin có thể đọc.
-- Với privileged access nghi compromise, cân nhắc **vendor-supported firmware/config recovery hoặc device re-provisioning** thay vì chỉ thay một password.
-- Tìm **lateral impact** qua các thiết bị dùng shared credentials.
-- Rà NMS/backup/automation/CI credentials đã từng có thể bị đọc.
+- Identify **actor/session/source/entry point** and time window.
+- Audit **admin accounts/keys/API tokens**, local and AAA group memberships.
+- Compare **running/startup configs** against approved baselines.
+- Inspect **firewall/NAT/DNS/VLAN/routing/VPN/ACL** edits.
+- Confirm **SNMP/telemetry/exporters** were not disabled or redirected.
+- Assess **config backups, device certs/keys, and shared secrets** readable by that admin role.
+- For suspected privileged compromise, consider **vendor-supported firmware/config recovery or device re-provisioning** rather than changing one password alone.
+- Hunt **lateral impact** across devices sharing credentials.
+- Audit NMS/backup/automation/CI credentials that could have been read.
 
-**Đổi password không tự xóa một NAT rule trái phép, API token mới hoặc local admin thứ hai** được tạo trước đó. Do đó incident response phải có **config integrity verification**.
+**Changing a password does not remove a rogue NAT rule, new API token, or second local admin** created earlier. Incident response must include **config integrity verification**.
 
-### 14.5. Blast radius khi secret chia sẻ giữa fleet
+### 14.5. Blast Radius When Secrets Are Shared Across a Fleet
 
-Nếu cùng installer/admin credential dùng trên nhiều devices:
+If the same installer/admin credential spans many devices:
 
-1. Xác định **đúng tập assets** nhận credential đó, có owner và sensitivity.
-2. **Contain high-risk management exposure** trước hoặc đồng thời với rotation.
-3. Chia rollout waves theo **model, firmware, OOB readiness, HA/DR dependency**.
-4. Tạo **unique replacement per device**, không thay bằng shared password khác.
-5. Theo dõi **credential usage** từ NMS/backup, phân biệt legitimate clients và suspicious sources.
-6. Sau rotation, kiểm **old shared credential không còn accepted** theo safe vendor controls.
-7. Kiểm **factory restore/RMA/staging** không vô tình đưa lại secret cũ.
-8. Audit **device config changes** trong exposure period.
-9. Cập nhật CMDB/vault và offboarding of installer/vendor accounts.
+1. Identify the **exact asset set** holding that credential, with owners and sensitivity.
+2. **Contain high-risk management exposure** before or during rotation.
+3. Group rollout waves by **model, firmware, OOB readiness, and HA/DR dependencies**.
+4. Generate **unique per-device replacements**, never another shared password.
+5. Watch **credential usage** from NMS/backups, separating valid clients from suspicious sources.
+6. Post-rotation, verify **old shared credentials are rejected** via safe vendor controls.
+7. Ensure **factory restores/RMA/staging** cannot reintroduce the old secret.
+8. Audit **device config changes** across the exposure window.
+9. Update CMDB/vault and offboard installer/vendor accounts.
 
-Không nhất thiết **đổi tất cả devices trong cùng phút**: điều phối risk/availability và nếu confirmed exploitation cần **emergency containment** của các paths nguy hiểm trước khi cleanup hoàn tất.
+You do not always need to **rotate every device in the exact same minute**: balance risk/availability, and on confirmed exploitation perform **emergency containment** on dangerous paths while cleanup proceeds.
 
-### 14.6. Recovery khi đổi credential gây lockout
+### 14.6. Recovery When Credential Rotation Causes a Lockout
 
-Một số triệu chứng:
+Common causes:
 
-- **Password mới bị từ chối** do giới hạn ký tự, case/encoding, truncation hoặc commit/save thất bại.
-- **AAA fallback** không xảy ra như giả định.
-- ACL chỉ cho phép quản trị qua một route vừa bị thay.
-- PAM/MFA enrollment lỗi.
-- **HA standby** không nhận cấu hình account.
-- Automation retry old password khiến account bị khóa.
-- Console/OOB không có nhân sự đủ quyền.
+- **New password rejected** due to character limits, case/encoding, truncation, or commit/save failure.
+- **AAA fallback** behaved differently from assumptions.
+- ACL permitted management only over a route that just changed.
+- PAM/MFA enrollment failed.
+- **HA standby** missed the account change.
+- Automation retried the old password, locking the account.
+- Console/OOB lacked authorized personnel.
 
-Phân biệt lỗi:
+Distinguishing fault layers:
 
-| Lớp | Dấu hiệu | Bước xác minh an toàn |
+| Layer | Symptom | Safe Verification Step |
 | --- | --- | --- |
 | Network reachability | TCP timeout/route denied | Management ACL/route/HA/OOB status |
-| Server identity | TLS/SSH host verification fails | Certificate/key/device identity, không bỏ verify |
+| Server identity | TLS/SSH host verification fails | Certificate/key/device identity; never skip verify |
 | Authentication | Explicit login rejection | Account enabled, AAA source/password policy |
-| Authorization | Login OK nhưng lệnh bị deny | Role/privilege/command authorization |
-| Account lockout | Temporary auth rejection sau retries | Vendor lockout status, stop retries |
+| Authorization | Login OK yet commands denied | Role/privilege/command authorization |
+| Account lockout | Temporary auth rejection after retries | Vendor lockout status; halt retries |
 | Controller sync | Active works, standby fails | Per-member credential/readback |
-| Dependency | NMS/backup fails sau rotation | Consumer vault reference and logs |
+| Dependency | NMS/backup fails post-rotation | Consumer vault reference and logs |
 
-**Dừng thử password liên tục** khi nghi lockout. Không dùng factory reset làm biện pháp đầu tiên trên thiết bị lõi; **OOB/vendor recovery và change authority** phải dẫn dắt hành động.
+**Halt repeated password retries** when suspecting a lockout. Never reach for factory reset first on core gear; let **OOB/vendor recovery and change authority** guide actions.
 
-### 14.7. Khi nào cần device re-provision thay vì chỉ password change?
+### 14.7. When Is Device Re-Provisioning Needed Instead of Just Password Changes?
 
-Xem xét nếu:
+Consider re-provisioning if:
 
-- Privileged management access bị attacker xác nhận.
-- Firmware/config integrity không còn đáng tin.
-- Có unknown admin account/API key/route và không giải thích được.
-- Credential mặc định nằm trong thành phần không thể đổi bằng cấu hình thường.
-- Factory restore/DR backup có nguy cơ đưa lại cấu hình nhiễm.
-- Security control logging bị tắt/giả mạo trong thời gian dài.
-- Nhiều hệ thống cùng dùng shared secret và cannot scope blast radius.
+- Privileged management access was confirmed compromised by an attacker.
+- Firmware/config integrity is no longer trustworthy.
+- Unexplained unknown admin accounts/API keys/routes exist.
+- Default credentials sit in components unchangeable through normal config.
+- Factory restores/DR backups risk reintroducing tainted configs.
+- Security logging was disabled/tampered for a prolonged window.
+- Multiple systems shared secrets and blast radius cannot be bounded.
 
-Re-provision phải dùng **trusted firmware/image, sanitized config, unique credentials, regenerated/revoked keys theo scope, secure bootstrap và full network validation**. Không chỉ import nguyên backup cũ mà không review.
+Re-provisioning must use **trusted firmware/images, sanitized configs, unique credentials, scoped key/cert regeneration/revocation, secure bootstrap, and full network validation**. Never blindly re-import old unreviewed backups.
 
-### 14.8. Evidence và attribution
+### 14.8. Evidence and Attribution
 
-Một báo cáo incident nên có:
+An incident report should include:
 
 ~~~text
 Case: IR-DEV-CRED-SYNTHETIC
@@ -1538,45 +1538,45 @@ Residual risks: ... owner and due date
 Recovery evidence/approver: ...
 ~~~
 
-Không gọi **“attacker used the password”** chỉ vì thiết bị có default account. Khi logs thiếu, ghi **unknown** thay vì kết luận không có lạm dụng.
+Never state **“the attacker used the password”** merely because a device had a default account. When logs are missing, record **unknown** instead of claiming no abuse occurred.
 
-### 14.9. Khi nào kết thúc incident hoặc finding?
+### 14.9. When Can an Incident or Finding Be Closed?
 
-Tối thiểu:
+At minimum:
 
-1. **Default/shared credential không còn hiệu lực** theo vendor/account scope.
-2. **Known unauthorized access paths** đã đóng hoặc được giới hạn.
-3. Các **other admin accounts/tokens/keys** đã được rà nếu có evidence exposure.
-4. Config integrity/unauthorized changes được đánh giá nếu cần.
-5. New authorized access và **business dependencies** PASS.
-6. HA/OOB/recovery được xác nhận.
-7. NMS/AAA/PAM/config/audit logs có coverage.
-8. Residual vendor/OT exceptions có **risk owner, expiry và compensating controls**.
-9. Đặt **reopen triggers**: old credential accepted, new unauthorized account, logging disabled, factory reset, unexpected cloud remote support login.
+1. **Default/shared credential is no longer valid** per vendor/account scope.
+2. **Known unauthorized access paths** are closed or constrained.
+3. **Other admin accounts/tokens/keys** have been audited if exposure evidence existed.
+4. Config integrity/unauthorized changes were evaluated where warranted.
+5. New authorized access and **business dependencies** PASS.
+6. HA/OOB/recovery are confirmed.
+7. NMS/AAA/PAM/config/audit logs have coverage.
+8. Residual vendor/OT exceptions carry **risk owner, expiry, and compensating controls**.
+9. **Reopen triggers** are set: old credential accepted, new unauthorized account, logging disabled, factory reset, unexpected cloud remote support login.
 
-**Finding có thể được đóng dưới trạng thái exception có phê duyệt**, nhưng trạng thái vẫn phải ghi rõ **credential chưa đổi** chứ không được báo VERIFIED.
+A **finding can be closed under an approved exception**, yet status must explicitly note **credential unchanged** rather than reporting VERIFIED.
 
-## 15. Governance, phân quyền và chương trình hardening dài hạn
+## 15. Governance, Role Separation, and Long-Term Hardening Programs
 
-### 15.1. RACI và phân quyền trách nhiệm
+### 15.1. RACI and Role Separation
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Device owner** | Quyết định availability, business scope, approved access |
-| **Network/platform operator** | Thực thi vendor-supported change và đọc lại trạng thái |
-| **Security architect/assessor** | Risk tier, IAM/MFA/PAM, segmentation và policy checks |
+| **Device owner** | Owns availability, business scope, approved access |
+| **Network/platform operator** | Executes vendor-supported changes and reads back state |
+| **Security architect/assessor** | Risk tiers, IAM/MFA/PAM, segmentation, and policy checks |
 | **Secrets/PAM team** | Vault generation, checkout approvals, lifecycle/revocation |
-| **NOC/monitoring** | NMS/backup/HA/traffic health và on-call |
-| **Identity/AAA team** | TACACS+/RADIUS/SSO integration, sessions và fallback |
-| **Change manager** | Maintenance window, approvals, rollback evidence |
-| **Incident commander** | Emergency containment/risk acceptance khi credential lộ |
-| **Vendor/OT engineer** | Safe recovery/firmware limitations khi platform đặc thù |
+| **NOC/monitoring** | NMS/backup/HA/traffic health and on-call |
+| **Identity/AAA team** | TACACS+/RADIUS/SSO integration, sessions, and fallback |
+| **Change manager** | Maintenance windows, approvals, rollback evidence |
+| **Incident commander** | Emergency containment/risk acceptance on exposed credentials |
+| **Vendor/OT engineer** | Safe recovery/firmware limits on specialized platforms |
 
-Một nhân sự có thể làm nhiều vai trò ở tổ chức nhỏ, nhưng **high-risk changes phải được review độc lập khi chính sách yêu cầu** và có audit đủ để quy trách nhiệm.
+One person may cover multiple roles in small organizations, yet **high-risk changes require independent review where policy dictates** and sufficient auditing for attribution.
 
-### 15.2. Policy theo trạng thái thay vì dựa vào lời xác nhận
+### 15.2. State-Based Policy Instead of Verbal Confirmation
 
-Ví dụ kiểm soát:
+Control example:
 
 ~~~text
 Policy:
@@ -1595,11 +1595,11 @@ Exceptions:
     expiry, vendor limitation and replacement plan
 ~~~
 
-**Không chỉ yêu cầu tick “password changed”**; triển khai admission/provisioning gate có evidence và độc lập xác minh.
+**Do not rely on a “password changed” checkbox**; enforce admission/provisioning gates backed by independent verification evidence.
 
-### 15.3. Tách credential domains
+### 15.3. Separating Credential Domains
 
-Mô hình:
+Model:
 
 ~~~text
 Human management:
@@ -1624,351 +1624,351 @@ Device-to-device:
   HA/VPN/controller trust material, rotated per peer workflow
 ~~~
 
-Không dùng **một root password** cho tất cả các domains. Các secrets **khác purpose** có thể cần cơ chế rotation khác và owner riêng.
+Never reuse **one root password** across all domains. Secrets with **different purposes** need separate rotation mechanics and owners.
 
-### 15.4. Maturity stages
+### 15.4. Maturity Stages
 
-| Mức | Đặc điểm | Bước tiến |
+| Level | Characteristics | Next Step |
 | --- | --- | --- |
-| **0 — Unknown** | Thiết bị, accounts, owner không có inventory | Asset/management discovery |
-| **1 — Manual** | Đổi factory passwords khi onboard, quản lý bằng người | Vault và checklist có evidence |
-| **2 — Managed** | Unique per device, CMDB, OOB và staged rotation | Dependency mapping, AAA/PAM |
+| **0 — Unknown** | Devices, accounts, owners lack inventory | Asset/management discovery |
+| **1 — Manual** | Factory passwords rotated manually on onboarding | Vault and evidence-backed checklists |
+| **2 — Managed** | Unique per device, CMDB, OOB, staged rotation | Dependency mapping, AAA/PAM |
 | **3 — Audited** | SIEM, config readback, old-account verification | Automated drift/risk reporting |
-| **4 — Lifecycle** | Event-driven rotation, ZTP/DR/RMA gates, exceptions managed | Continuous validation và asset coverage |
+| **4 — Lifecycle** | Event-driven rotation, ZTP/DR/RMA gates, managed exceptions | Continuous validation and full coverage |
 
-Mức maturity không phải certification; một fleet **IoT legacy** có thể vẫn cần ngoại lệ ở một số assets, nhưng phải có **segmentation, owner và remediation roadmap**.
+Maturity is not a pass/fail certification; a **legacy IoT** fleet may retain exceptions on some assets while enforcing **segmentation, owners, and replacement roadmaps**.
 
-### 15.5. KPI và báo cáo ban quản trị
+### 15.5. KPIs and Executive Reporting
 
-| Chỉ số | Định nghĩa | Diễn giải đúng |
+| Metric | Definition | Accurate Interpretation |
 | --- | --- | --- |
-| **Inventory coverage** | Số devices có owner/model/management path / tổng devices | Phụ thuộc denominator CMDB |
-| **Default-credential remediation** | Số credentials default đã VERIFIED / tổng default findings | Không đếm ROTATED_UNVERIFIED |
-| **Unique-secret adoption** | Số local credential refs unique / số local accounts cần | Không có plaintext trong report |
-| **AAA/PAM/MFA coverage** | Named privileged sessions được kiểm soát / tổng paths | Bao gồm direct local bypass |
-| **Recovery readiness** | Assets có OOB/recovery verified / critical assets | Không chỉ có tài liệu OOB |
-| **Dependency success rate** | Rotations có NMS/backup/API check PASS / total | Đo availability regression |
-| **Mean remediation time** | Từ finding đến verified old-access revocation | Đo theo risk class |
-| **Open exceptions** | Số vendor/OT exceptions còn hạn hoặc overdue | Có owner, expiry |
-| **Credential leak response time** | From disclosure to effective revocation | Cần provider-level evidence |
-| **Post-reset revalidation** | Restored devices có auth audit mới / restored devices | Ngăn default quay lại |
+| **Inventory coverage** | Devices with owner/model/mgmt path / total devices | Depends on CMDB denominator |
+| **Default-credential remediation** | VERIFIED default credentials / total default findings | Never count ROTATED_UNVERIFIED |
+| **Unique-secret adoption** | Unique local credential refs / required local accounts | Zero plaintext in reports |
+| **AAA/PAM/MFA coverage** | Controlled named privileged sessions / total paths | Include direct local bypasses |
+| **Recovery readiness** | Assets with verified OOB/recovery / critical assets | Not merely having OOB docs |
+| **Dependency success rate** | Rotations passing NMS/backup/API checks / total | Tracks availability regressions |
+| **Mean remediation time** | Finding to verified old-access revocation | Tracked by risk tier |
+| **Open exceptions** | Active or overdue vendor/OT exceptions | Require owners and expirations |
+| **Credential leak response time** | From disclosure to effective revocation | Requires provider-level evidence |
+| **Post-reset revalidation** | Restored devices with fresh auth audits / restored devices | Prevents default reappearance |
 
-**Không gộp "đã đổi" và "đã xác minh"**. Một thiết bị có secret mới nhưng NMS hỏng và local account cũ vẫn active chưa đạt hardening acceptance.
+**Never conflate “changed” with “verified”.** A device with a new secret whose NMS broke and whose old local account stays active has not passed hardening acceptance.
 
-### 15.6. Periodic recertification
+### 15.6. Periodic Recertification
 
-Định kỳ theo policy/tier và khi có sự kiện:
+Periodically per policy/tier and on trigger events:
 
-1. So **device inventory + vault refs + active admin accounts**.
-2. Review **AAA local fallback, PAM/MFA path, remote support**.
-3. Đối chiếu asset owner, nhân sự đã rời nhóm và access approvals.
-4. Kiểm **firmware, reset/DR restore/RMA events**.
-5. Xem logs về unauthorized login/account changes.
-6. Đánh giá **shared secrets, stale tokens, old SNMP communities**.
-7. Thử OOB/recovery theo kế hoạch được duyệt.
-8. Đóng hoặc gia hạn exceptions có approval; không tự extend vĩnh viễn.
+1. Reconcile **device inventory + vault refs + active admin accounts**.
+2. Review **AAA local fallback, PAM/MFA paths, remote support**.
+3. Cross-check asset owners, departed staff, and access approvals.
+4. Inspect **firmware, reset/DR restore/RMA events**.
+5. Review logs for unauthorized logins/account edits.
+6. Hunt **shared secrets, stale tokens, old SNMP communities**.
+7. Test OOB/recovery per approved schedule.
+8. Close or renew approved exceptions; never auto-extend indefinitely.
 
-### 15.7. Tránh gây lockout hàng loạt bởi automation
+### 15.7. Preventing Fleet-Wide Lockouts by Automation
 
-Một bộ quay mật khẩu tự động phải có:
+Automated password rotators must enforce:
 
-- **Per-model/firmware compatibility tests** trước.
-- Rate limits, bounded retries và **stop-on-error**.
-- **Staged waves** và concurrency phù hợp với HA/site.
-- Không lưu password trong task args/logs.
-- **Idempotency** dựa trên evidence/reference state, không resend stale secret.
-- Thực thi **privilege least scope**, không dùng global admin nếu không cần.
-- Human-approved fallback khi device không hỗ trợ safe dual transition.
-- Device and dependent service health gates.
-- Recovery/incident escalation khi partial execution.
+- Prior **per-model/firmware compatibility tests**.
+- Rate limits, bounded retries, and **stop-on-error**.
+- **Staged waves** and concurrency respecting HA/sites.
+- Never logging passwords in task args/logs.
+- **Idempotency** anchored on evidence/reference state, avoiding resending stale secrets.
+- **Least-scope privilege**, avoiding global admin where unneeded.
+- Human-approved fallback when devices lack safe dual transitions.
+- Device and dependent-service health gates.
+- Recovery/incident escalation on partial execution.
 
-Nếu automation mất đồng bộ giữa **vault value và device accepted secret**, cần dừng, xác minh bằng **approved recovery path**, không thử đoán nhiều candidate passwords.
+If automation desyncs **vault values from device-accepted secrets**, halt and recover via **approved recovery paths** rather than guessing candidate passwords.
 
-## 16. Tình huống vận hành: hardening đúng nhưng không làm hỏng hệ thống
+## 16. Operational Scenarios: Hardening Correctly Without Breaking Systems
 
-### Tình huống A — Đổi toàn bộ switch sang một password “chuẩn công ty”
+### Scenario A — Rotating All Switches to One “Company Standard” Password
 
-Sau audit, kỹ sư thay shared factory password của 200 switch bằng một password duy nhất do nhóm đặt, rồi báo đã khắc phục 100%.
+After an audit, an engineer replaces the shared factory password on 200 switches with one team-chosen password and reports 100% remediation.
 
-**Phân tích:** đã giảm phụ thuộc vào factory value nhưng vẫn có **fleet-shared secret**; rò một device/config hoặc một người biết secret có thể ảnh hưởng toàn bộ fleet. Cần **unique per-device or per-principal credentials** trong vault, named AAA accounts, role separation và audit. Báo **partial remediation**, không VERIFIED.
+**Analysis:** reduces factory-value exposure yet leaves a **fleet-shared secret**; leaking one device/config or one person knowing it compromises the entire fleet. Implement **unique per-device or per-principal credentials** in a vault, named AAA accounts, role separation, and auditing. Report **partial remediation**, not VERIFIED.
 
-### Tình huống B — Thiết bị không có owner
+### Scenario B — Unowned Device
 
-Một access point tại kho vẫn hoạt động, không ai biết đội nào quản lý và không có bản ghi credential. Hệ thống inventory gắn cờ “default suspected”.
+A warehouse access point stays online with no known managing team or credential record. Inventory flags it as “default suspected”.
 
-**Phân tích:** **suspected** không phải confirmed. Thu thập CMDB/controller/physical label và owner theo quy trình; cô lập management path nếu chưa rõ, tìm vendor model/firmware, lên onboarding mới. Không tự thử password phổ biến hoặc reset đang phục vụ người dùng khi không có approval.
+**Analysis:** **suspected** is not confirmed. Gather CMDB/controller/physical-label and owner data per process; isolate management paths while unclear, identify vendor model/firmware, and onboard properly. Never test common passwords or reset live user-serving gear without approval.
 
-### Tình huống C — Password mới không tương thích firmware
+### Scenario C — New Password Incompatible with Firmware
 
-Vault tạo một secret đủ mạnh nhưng giao diện thiết bị legacy từ chối ký tự đặc biệt hoặc âm thầm cắt chuỗi dài. Operator tưởng commit thành công nhưng login mới thất bại.
+The vault generates a strong secret, yet a legacy appliance rejects special characters or silently truncates long strings. The operator assumes commit succeeded, and the new login fails.
 
-**Phân tích:** trước rollout phải test **vendor-supported character/length behavior** trên model/firmware tương ứng. Dừng wave, dùng OOB/recovery và tạo secret mới với entropy phù hợp trong tập ký tự cho phép. Không giảm thành mật khẩu ngắn hoặc ghi secret vào ticket để “debug”.
+**Analysis:** test **vendor-supported character/length behavior** on matching model/firmware pre-rollout. Halt the wave, recover via OOB, and generate a new secret with sufficient entropy within allowed characters. Never shrink to a short password or paste secrets in tickets to “debug”.
 
-### Tình huống D — Firewall active đổi, standby vẫn mặc định
+### Scenario D — Active Firewall Rotated, Standby Still Default
 
-Một firewall HA pair hoạt động bình thường nhưng local admin password mới chỉ xác nhận trên active node; standby không có console test.
+An HA firewall pair runs normally, yet the new local admin password was verified only on the active node; the standby has no console test.
 
-**Phân tích:** **HA sync health không chứng minh local accounts được đồng bộ**, tùy firmware. Chưa nghiệm thu toàn HA. Kiểm per-member readback và OOB recovery; tránh failover production khi chưa lên lịch.
+**Analysis:** **HA sync health does not guarantee local accounts synced**, depending on firmware. Do not accept the full HA pair. Run per-member readbacks and OOB recovery checks; avoid unscheduled production failovers.
 
-### Tình huống E — AAA bị mất kết nối khi đang rotate
+### Scenario E — AAA Disconnects Mid-Rotation
 
-Một router sử dụng centralized TACACS+ và local fallback. Trong maintenance, AAA server offline; cả named accounts và local account dự phòng không đăng nhập được như dự kiến.
+A router uses centralized TACACS+ with local fallback. During maintenance, the AAA server goes offline; neither named accounts nor the backup local account can log in as expected.
 
-**Phân tích:** xác định vendor behavior **unreachable vs explicit reject**, AAA server priorities, management ACL và break-glass. Phải thử fallback ở lab, không giả định mọi device tự fallback trong mọi lỗi. Khôi phục bằng OOB/vendor runbook, không tạo shared admin password mới.
+**Analysis:** confirm vendor behavior for **unreachable vs. explicit reject**, AAA server priorities, management ACLs, and break-glass. Test fallback in a lab rather than assuming every device falls back on all errors. Recover via OOB/vendor runbook without creating new shared admin passwords.
 
-### Tình huống F — NMS ngừng giám sát sau chuyển SNMPv3
+### Scenario F — NMS Stops Monitoring After SNMPv3 Cutover
 
-Switch chuyển SNMPv2c sang SNMPv3 nhưng NMS vẫn dùng community cũ; monitoring dashboard báo thiết bị offline.
+A switch moves from SNMPv2c to SNMPv3, yet NMS still uses the old community; monitoring dashboards show the device offline.
 
-**Phân tích:** data plane có thể vẫn hoạt động, nhưng **telemetry coverage đã giảm**. Cập nhật NMS vault credential và SNMPv3 authPriv, xác minh polls/traps; sau đó revoke community cũ và audit. Không mở SNMPv2c ra mọi subnet để “lấy lại dữ liệu”.
+**Analysis:** data plane may still run fine, yet **telemetry coverage dropped**. Update the NMS vault credential and SNMPv3 authPriv, verify polls/traps, then revoke the old community and audit. Never reopen SNMPv2c to all subnets just to “get data back”.
 
-### Tình huống G — SNMP community cũ còn hoạt động
+### Scenario G — Old SNMP Community Remains Active
 
-Sau khi SNMPv3 poll chạy tốt, nhóm quên disable SNMPv2c community. Compliance ghi “migrated to SNMPv3”.
+Once SNMPv3 polling succeeds, the team forgets to disable the SNMPv2c community. Compliance marks “migrated to SNMPv3”.
 
-**Phân tích:** migration chưa đầy đủ: old access path vẫn còn. Xác minh readback và controlled retirement of legacy community; giới hạn SNMP source ACL trong khi khắc phục. Ghi trạng thái **ROTATED_UNVERIFIED** hoặc **PARTIAL**.
+**Analysis:** migration is incomplete—the old access path persists. Verify via readback and execute controlled retirement of the legacy community while restricting SNMP source ACLs. Mark **ROTATED_UNVERIFIED** or **PARTIAL**.
 
-### Tình huống H — Thiết bị dùng chung web-admin và API token
+### Scenario H — Device Mixes Web Admin and API Tokens
 
-Một NAS đã đổi UI admin password, nhưng backup integration dùng một API token chưa được review và có quyền ghi/xóa toàn bộ dữ liệu.
+A NAS rotates its UI admin password, yet backup jobs rely on an unreviewed API token holding read/write/delete rights across all data.
 
-**Phân tích:** UI login và API token có **issuer/permission/lifecycle khác nhau**. Inventory token owner, scope, usage và rotate/revoke nếu default/shared/compromised. Không kết luận all credentials secure chỉ vì một password đã thay.
+**Analysis:** UI logins and API tokens have **separate issuers/permissions/lifecycles**. Inventory token owners, scopes, and usage, and rotate/revoke if default/shared/compromised. Never declare all credentials secure just because one password changed.
 
-### Tình huống I — Camera đổi web login nhưng RTSP vẫn dùng credential ban đầu
+### Scenario I — Camera Rotates Web Login While RTSP Retains Initial Credentials
 
-Operator cập nhật web UI cho camera nhưng VMS/NVR vẫn đăng nhập stream bằng account installer. Streams tiếp tục hoạt động bình thường.
+An operator updates camera web UIs, yet VMS/NVR servers still authenticate streams via the installer account. Video streams continue normally.
 
-**Phân tích:** cần phân loại **web/RTSP/ONVIF/cloud enrollment** và tích hợp. Thay/thu hồi account stream có điều phối với VMS/NVR, kiểm business recording và management ACL; không tắt camera đột ngột khi đang phục vụ hệ thống an ninh vật lý.
+**Analysis:** classify **web/RTSP/ONVIF/cloud enrollment** and integrations. Rotate/revoke stream accounts in coordination with VMS/NVR, verify physical-security recording and management ACLs, and avoid abruptly cutting live security cameras.
 
-### Tình huống J — BMC local admin mặc định nhưng OS root password đã đổi
+### Scenario J — Default BMC Local Admin Despite Changed OS Root Password
 
-Đội máy chủ tuyên bố đã hoàn tất hardening sau khi thay root trên Linux. BMC/iDRAC/IPMI vẫn có initial management identity qua mạng OOB.
+The server team claims hardening is complete after rotating Linux root. BMC/iDRAC/IPMI still holds its initial management identity on the OOB network.
 
-**Phân tích:** OS và BMC là **hai control planes riêng**. BMC có quyền reboot, virtual media và console, nên cần unique credential, giới hạn OOB, firmware hardening, vault/PAM và audit. Thay OS password không đủ.
+**Analysis:** OS and BMC are **two separate control planes**. BMCs control power, virtual media, and consoles, requiring unique credentials, OOB restrictions, firmware hardening, vault/PAM, and auditing. OS password changes are insufficient.
 
-### Tình huống K — Cloud-managed AP vẫn còn local fallback
+### Scenario K — Cloud-Managed AP Retains Local Fallback
 
-Access points được quản lý qua cloud SSO/MFA, nhưng mỗi AP có local rescue login không đổi và client VLAN có thể tới web UI.
+Access points use cloud SSO/MFA, yet each AP retains an unchanged local rescue login and client VLANs can reach its web UI.
 
-**Phân tích:** cloud MFA không bảo vệ **direct local management route**. Giới hạn management ACL, thay unique local credentials nếu vendor hỗ trợ, kiểm cloud enrollment/tenant và recovery path.
+**Analysis:** cloud MFA does not protect **direct local management paths**. Restrict management ACLs, set unique local credentials if vendor supports, and verify cloud enrollment/tenants and recovery paths.
 
-### Tình huống L — Wi-Fi client PSK bị đổi nhầm scope
+### Scenario L — Wi-Fi Client PSK Rotated by Mistake
 
-Ticket chỉ yêu cầu đổi controller admin password. Automation lại thay Wi-Fi client PSK đang được nhiều thiết bị IoT sử dụng, gây mất kết nối.
+A ticket asks only to rotate the controller admin password. Automation instead rotates the Wi-Fi client PSK used by IoT gear, disconnecting clients.
 
-**Phân tích:** phân biệt **device administrator credentials** với **wireless client authentication keys**. Thay client PSK cần kế hoạch riêng, phân nhóm SSID, client migration/rollback và risk assessment.
+**Analysis:** separate **device administrator credentials** from **wireless client authentication keys**. Rotating client PSKs requires its own plan, SSID grouping, client migration/rollback, and risk assessment.
 
-### Tình huống M — VPN site-to-site tunnel down sau đổi PSK một đầu
+### Scenario M — Site-to-Site VPN Tunnel Drops After One-Sided PSK Rotation
 
-Một firewall PSK bị lộ. Operator rotate phía local rồi quên phía peer, khiến tunnel phục vụ DR và monitoring bị mất.
+A firewall PSK leaks. The operator rotates the local side and forgets the peer, dropping DR and monitoring tunnels.
 
-**Phân tích:** PSK là **shared peer secret**, không giống local login password. Cần phối hợp peer owner và cutover/window, lưu vault an toàn, xác minh tunnel/auth và data-plane route, revoke old material. Nếu lộ nghiêm trọng, containment có thể cần ngay nhưng phải theo IR authority.
+**Analysis:** PSKs are **shared peer secrets**, unlike local login passwords. Coordinate with peer owners and maintenance cutover windows, store in vault, verify tunnel/auth and data-plane routes, and revoke old material. On severe leaks, urgent containment follows IR authority.
 
-### Tình huống N — Password rotation không revoke phiên đang mở
+### Scenario N — Password Rotation Leaves Existing Sessions Open
 
-Device admin local password được đổi; một remote support session đã mở từ trước vẫn giữ quyền admin đến khi timeout.
+A device local admin password changes; a pre-existing remote support session retains admin rights until timeout.
 
-**Phân tích:** xác định session invalidation của firmware và chính sách **kill/revoke active sessions** khi suspected compromise. Phải có bằng chứng về sessions/remote support, không chỉ new password.
+**Analysis:** determine firmware session-invalidation behavior and policies to **kill/revoke active sessions** on suspected compromise. Gather evidence on sessions/remote support, not just the new password.
 
-### Tình huống O — Break-glass account được lưu bằng giấy không kiểm soát
+### Scenario O — Break-Glass Account Kept Uncontrolled on Paper
 
-Nhóm vận hành duy trì emergency password chung trong phong bì mở được bởi nhiều nhân viên, không có audit ai sử dụng.
+Operations stores a shared emergency password in an envelope accessible to many staff without access auditing.
 
-**Phân tích:** fallback vẫn cần, nhưng **unique per-device, seal/access logging, dual control/MFA/PAM khi thích hợp, periodic audit/rotation** quan trọng. Nếu vận hành OOB không có online vault, thiết kế **offline emergency access process** được phê duyệt, không biến nó thành shared secret vô chủ.
+**Analysis:** fallback remains vital, yet **per-device uniqueness, tamper-evident seals/access logs, dual control/MFA/PAM where suitable, and periodic audits/rotations** matter. For offline OOB lacking online vaults, establish an approved **offline emergency access process** rather than an unowned shared secret.
 
-### Tình huống P — Remote support vendor account không hết hạn
+### Scenario P — Vendor Remote Support Account Never Expired
 
-Nhà cung cấp bàn giao hệ thống nhưng giữ installer account để hỗ trợ; sau khi hợp đồng kết thúc account vẫn enabled và portal từ Internet reachable.
+An integrator hands over systems while retaining an installer account; post-contract, the account stays enabled with an Internet-reachable portal.
 
-**Phân tích:** xác minh support contract, owner, **time-bound privileged access**, account disable/revoke, network ACL và historical login/config audit. Không giữ quyền vendor không kiểm soát chỉ vì “có thể cần bảo hành”.
+**Analysis:** verify support contracts, owners, **time-bound privileged access**, account disable/revocation, network ACLs, and historical login/config audits. Never retain uncontrolled vendor access just in case “warranty support might need it”.
 
-### Tình huống Q — Camera reset về mặc định sau mất điện
+### Scenario Q — Camera Resets to Defaults After Power Loss
 
-Một IoT appliance có lỗi firmware khôi phục cấu hình factory sau reboot, account initial hoạt động trở lại. Inventory vẫn ghi VERIFIED từ nhiều tháng trước.
+An IoT appliance hits a firmware bug restoring factory config on reboot, reactivating the initial account. Inventory still shows VERIFIED from months ago.
 
-**Phân tích:** kiểm **config persistence**, firmware/reset events, device enrollment và auto-remediation. Sau reset phải **re-onboard trong segment an toàn**, xác minh credential và dịch vụ quản trị. Status VERIFIED phải gắn với **last verified revision/time**, không vĩnh viễn.
+**Analysis:** verify **config persistence**, firmware/reset events, enrollment, and auto-remediation. Post-reset, **re-onboard inside an isolated segment**, verifying credentials and admin services. Tie VERIFIED status to **last verified revision/timestamp**, never permanently.
 
-### Tình huống R — Factory reset để khắc phục login fail
+### Scenario R — Factory Reset Used to Fix a Login Failure
 
-Operator mất quyền từ xa và quyết định reset firewall lõi ngay để lấy lại default login, không có backup/recovery window.
+An operator loses remote access and immediately resets a core firewall to regain the default login without backups or a recovery window.
 
-**Phân tích:** có thể xóa route, VPN, NAT, HA và logs, gây outage lớn. Dừng thay đổi và dùng **approved OOB/vendor recovery**. Factory reset chỉ là phương án được đánh giá đầy đủ về config/data loss, backup, downtime và post-reset hardening.
+**Analysis:** wipes routes, VPNs, NAT, HA, and logs, causing a major outage. Halt and use **approved OOB/vendor recovery**. Factory resets apply only after full assessment of config/data loss, backups, downtime, and post-reset hardening.
 
-### Tình huống S — API automation dùng session cũ nên test giả thành công
+### Scenario S — API Automation Uses Stale Session, Producing False Pass
 
-Password vault đã rotate nhưng automation client còn token/session cached từ trước; integration test vẫn PASS. Khi session hết hạn, batch config backup thất bại.
+The vault rotated passwords, yet the automation client kept a cached token/session; integration tests still PASS. When the session expires, batch config backups fail.
 
-**Phân tích:** test phải sử dụng **fresh auth** với new credential reference, không chỉ re-use session. Kiểm token/session lifetime và stale clients trước old access revocation.
+**Analysis:** tests must force **fresh auth** using the new credential reference rather than reusing sessions. Inspect token/session lifetimes and stale clients before revoking old access.
 
-### Tình huống T — Một người rời công ty nhưng biết shared admin
+### Scenario T — Departed Staff Member Knew Shared Admin Password
 
-Tài khoản cá nhân đã bị offboard khỏi SSO, nhưng nhiều thiết bị vẫn có một shared local admin password cũ từng được operator biết.
+Their personal SSO account was offboarded, yet multiple devices still hold an old shared local admin password known to that operator.
 
-**Phân tích:** offboarding phải review **shared secrets và direct local access**. Rotate unique per device với vault/PAM, chặn direct network path, chuyển sang named accounts. SSO disable không làm password local mất hiệu lực.
+**Analysis:** offboarding must review **shared secrets and direct local access**. Rotate to unique per-device vault/PAM credentials, block direct network paths, and adopt named accounts. Disabling SSO does not invalidate local passwords.
 
-### Tình huống U — Device backup đưa mật khẩu vào log của CI
+### Scenario U — Device Backup Leaks Passwords into CI Logs
 
-Config automation export backup chứa shared VPN PSK và local credential representations vào CI artifact công khai trong nội bộ.
+Config automation exports backups holding shared VPN PSKs and local credentials into internally public CI artifacts.
 
-**Phân tích:** đây là **secondary credential exposure** do security workflow. Hạn chế artifact access, xử lý retention và copies, rotate secrets liên quan theo risk, chuyển backup vào encrypted restricted vault và chỉ export redacted metadata tới SIEM.
+**Analysis:** this is **secondary credential exposure** caused by security workflows. Lock down artifact access, purge retention/copies, rotate exposed secrets per risk, move backups into encrypted restricted vaults, and ship only redacted metadata to SIEM.
 
-### Tình huống V — Operator bỏ certificate verification khi script lỗi
+### Scenario V — Operator Disables Certificate Verification on Script Error
 
-Sau firmware update, management API certificate đổi. Script bị TLS verification error; operator đổi sang “ignore certificate validation” để rotation chạy.
+After a firmware update, the management API certificate changes. The rotation script hits a TLS verification error; the operator sets “ignore certificate validation” to finish.
 
-**Phân tích:** có nguy cơ gửi new credential tới peer giả. Xác minh device identity, certificate chain/SAN/PKI và update trust theo quy trình. Không tắt verify để đạt ticket deadline.
+**Analysis:** risks sending new credentials to a spoofed peer. Verify device identity, certificate chain/SAN/PKI, and update trust properly. Never disable verification just to meet ticket deadlines.
 
-### Tình huống W — Password mới trùng serial/model
+### Scenario W — New Password Predictably Derived from Serial/Model
 
-Một script tạo passwords bằng cách ghép tên site, serial và năm, rồi gọi đó là unique.
+A script generates passwords by concatenating site name, serial, and year, calling them unique.
 
-**Phân tích:** unique về chuỗi **không đồng nghĩa khó đoán**. Dữ liệu serial/model có thể thu thập từ nhãn/inventory. Dùng CSPRNG/vault generator độc lập với public asset attributes.
+**Analysis:** string uniqueness **does not equal unpredictability**. Serials/models are easily gleaned from labels/inventories. Use a CSPRNG/vault generator independent of public asset attributes.
 
-### Tình huống X — Thiết bị OT không hỗ trợ thay credential an toàn
+### Scenario X — OT Device Cannot Safely Rotate Credentials
 
-Thiết bị điều khiển dây chuyền yêu cầu vendor service account và đổi mật khẩu có thể ảnh hưởng an toàn hoặc chứng nhận vận hành.
+Production-line control gear relies on a vendor service account where changing the password risks safety or operational certification.
 
-**Phân tích:** không tự sửa trên production. Dùng **network isolation, tightly controlled vendor maintenance access, physical controls, monitoring, signed exception và replacement plan** với OT/safety owner. Ghi **exception approved** thay vì giả vờ đã rotate.
+**Analysis:** do not modify live production unilaterally. Enforce **network isolation, tightly controlled vendor maintenance access, physical controls, monitoring, signed exceptions, and replacement plans** with OT/safety owners. Log **exception approved** instead of faking rotation.
 
-### Tình huống Y — HA failover kích hoạt management credential cũ
+### Scenario Y — HA Failover Reactivates Legacy Management Credential
 
-Active controller đã đổi password, standby giữ cấu hình cũ; khi failover, một admin account ban đầu có hiệu lực trở lại.
+The active controller changed passwords while standby retained old configs; upon failover, an initial admin account becomes valid again.
 
-**Phân tích:** bài kiểm cần xác minh **per-device credential state và failover policy parity**, không chỉ cluster health. Test trong maintenance/DR game day; giám sát reappearance sau recovery.
+**Analysis:** verify **per-device credential state and failover policy parity**, not just cluster health. Test during maintenance/DR game days and monitor for reappearance post-recovery.
 
-### Tình huống Z — Password đã thay nhưng Web UI vẫn public Internet
+### Scenario Z — Password Changed While Web UI Remains on Public Internet
 
-Một router ở văn phòng nhỏ được cấp password rất mạnh, nhưng HTTPS management vẫn lộ trực tiếp ra Internet và firmware chưa vá lỗi nghiêm trọng.
+A small-office router receives a very strong password, yet HTTPS management stays exposed directly to the Internet on unpatched firmware.
 
-**Phân tích:** rotation là **một lớp**. Chặn public management, dùng VPN/bastion/MFA/OOB phù hợp, cập nhật firmware và audit remote support. Password mạnh không sửa lỗ hổng authentication bypass hoặc exposed management endpoint.
+**Analysis:** rotation is **one layer**. Block public management, use VPN/bastion/MFA/OOB properly, patch firmware, and audit remote support. Strong passwords do not fix authentication bypasses or exposed management endpoints.
 
-### Tình huống AA — Network rule đổi khiến monitoring test báo sai
+### Scenario AA — Network Rule Change Causes False Monitoring Failure
 
-Sau rotation, NMS không nhận SNMP phản hồi vì firewall ACL vừa thu hẹp. Đội vận hành cho rằng SNMP password mới sai.
+Post-rotation, NMS receives no SNMP replies because a firewall ACL was narrowed. Operations assumes the new SNMP password is wrong.
 
-**Phân tích:** phân biệt **network reachability** với authentication. Kiểm flow/ACL/route, SNMP auth response và NMS client identity. Không mở management ACL any-any để debug; sửa đúng source/port.
+**Analysis:** separate **network reachability** from authentication. Check flows/ACLs/routes, SNMP auth responses, and NMS client identity. Never reopen management ACLs any-any to debug; fix exact sources/ports.
 
-### Tình huống AB — Giám sát thấy login thất bại từ automation ngay sau rotate
+### Scenario AB — Monitoring Sees Failed Logins from Automation Post-Rotation
 
-SIEM có hundreds of failed logins từ IP automation controller đã đăng ký, bắt đầu ngay khi operator rotate admin password.
+SIEM logs hundreds of failed logins from a registered automation controller IP right after an operator rotated an admin password.
 
-**Phân tích:** có thể **stale credentials/config** chứ không phải brute force external; nhưng vẫn gây lockout và telemetry noise. Stop job retries, fix vault reference, validate new auth, rồi revoke old. Dùng correlation với change ID và không tự bỏ qua tất cả automation IP events.
+**Analysis:** likely **stale credentials/configs** rather than external brute force, yet still risks lockouts and telemetry noise. Halt job retries, fix vault references, validate new auth, then revoke old access. Correlate with change IDs without blindly whitelisting all automation IP alerts.
 
-### Tình huống AC — Device được bán/chuyển chủ nhưng vẫn gắn controller
+### Scenario AC — Device Sold/Transferred Still Bound to Controller
 
-Một AP cũ được chuyển sang đơn vị khác; credential local đã được đổi nhưng enrollment token/certificate và cloud controller tenant vẫn còn gắn với tổ chức cũ.
+An old AP moves to another unit; local credentials changed, yet enrollment tokens/certificates and the cloud controller tenant still point to the prior organization.
 
-**Phân tích:** device transfer cần **sanitization/revocation of enrollment/trust material**, đổi owner/CMDB/vault và re-onboard dưới tenant mới. Password change đơn lẻ không đủ.
+**Analysis:** transfers require **sanitizing/revoking enrollment/trust material**, updating owners/CMDB/vault, and re-onboarding under the new tenant. Local password changes alone are insufficient.
 
-### Tình huống AD — Dashboard báo 100% vì loại thiết bị không có vault records
+### Scenario AD — Dashboard Reports 100% by Ignoring Unvaulted Devices
 
-Báo cáo chỉ tính routers/switches có vault records, bỏ qua cameras, BMC và printers, nên hiển thị all credentials rotated.
+Reports count only vaulted routers/switches, omitting cameras, BMCs, and printers, claiming all credentials rotated.
 
-**Phân tích:** denominator sai. Metrics phải dựa trên **inventory devices và credential types** thuộc phạm vi, báo **UNKNOWN/unassessed** và exceptions. Không dùng absence of records làm bằng chứng hoàn tất.
+**Analysis:** broken denominator. Metrics must span **all in-scope inventory devices and credential types**, reporting **UNKNOWN/unassessed** and exceptions. Never equate absent records with completed hardening.
 
-## 17. Checklist kiểm soát và nghiệm thu credential mặc định
+## 17. Default Credential Control and Acceptance Checklist
 
-### 17.1. Trước khi triển khai
+### 17.1. Pre-Deployment
 
-- [ ] Có **asset ID, model, firmware, owner, zone, location và quản trị interface**.
-- [ ] Xác minh **account/credential category**: local, AAA, SNMP, API, SSH key, VPN, certificate, remote support.
-- [ ] Phân biệt **shared factory default, per-device initial, installer shared, service identity và break-glass**.
-- [ ] Ghi trạng thái **confirmed/suspected/unassessed**, không tự kết luận từ username.
-- [ ] Đã có **change approval, maintenance window và recovery owner**.
-- [ ] Backup **đầy đủ, được bảo vệ và đã xác minh có thể dùng khôi phục**.
-- [ ] Có **OOB/console/break-glass path** đủ an toàn; biết vendor recovery procedure.
-- [ ] Đã kiểm **HA/DR** và semantics local credential sync.
-- [ ] Đã inventory các **NMS, SNMP, backup, automation, wireless, VPN, cloud vendor, API** dependencies.
-- [ ] Biết password length/character policy và firmware limitations.
-- [ ] Không thực hiện internet-wide credential tests, login spraying hoặc reset không được duyệt.
+- [ ] Captured **asset ID, model, firmware, owner, zone, location, and management interfaces**.
+- [ ] Identified **account/credential category**: local, AAA, SNMP, API, SSH keys, VPN, certificates, remote support.
+- [ ] Distinguished **shared factory default, per-device initial, installer shared, service identity, and break-glass**.
+- [ ] Recorded **confirmed/suspected/unassessed** state without guessing from usernames.
+- [ ] Secured **change approval, maintenance window, and recovery owner**.
+- [ ] Verified **complete, protected, restorable backups**.
+- [ ] Confirmed safe **OOB/console/break-glass paths** and vendor recovery procedures.
+- [ ] Checked **HA/DR** and local credential sync semantics.
+- [ ] Inventoried **NMS, SNMP, backup, automation, wireless, VPN, cloud vendor, and API** dependencies.
+- [ ] Verified password length/character rules and firmware limits.
+- [ ] Prohibited Internet-wide credential probes, login spraying, or unapproved resets.
 
-### 17.2. Sinh và lưu credential mới
+### 17.2. Generating and Storing New Credentials
 
-- [ ] Secret mới dùng **CSPRNG/vault generator**, không dựa serial/hostname/person.
-- [ ] Secret **unique per-device/per-account** hoặc dùng named centralized AAA theo policy.
-- [ ] Phù hợp **vendor password policy** mà vẫn đủ entropy theo tiêu chuẩn.
-- [ ] Có **vault reference, owner, privilege, purpose, environment và rotation record**.
-- [ ] Human admins dùng **named identity, MFA/PAM và RBAC** khi có thể.
-- [ ] Monitoring/automation dùng **least-privilege service credential**, không dùng full-admin shared login.
-- [ ] Local break-glass account được **giới hạn/ghi audit**, kiểm recovery và unique theo asset.
-- [ ] Không đưa **secret value** vào ticket, chat, email, CI logs, scripts hoặc source repo.
-- [ ] Vault có **RBAC, approvals, checkout/session logging, backup/DR** theo risk.
-- [ ] Password, API token, SNMP keys, SSH keys, certs có **lifecycle riêng** và đúng owner.
+- [ ] New secrets generated via **CSPRNG/vault generator**, never derived from serials/hostnames/names.
+- [ ] Secrets are **unique per device/account** or replaced by named central AAA per policy.
+- [ ] Complies with **vendor password policies** while maintaining policy entropy.
+- [ ] Stored with **vault reference, owner, privilege, purpose, environment, and rotation record**.
+- [ ] Human admins use **named identities, MFA/PAM, and RBAC** where supported.
+- [ ] Monitoring/automation use **least-privilege service credentials**, never shared full-admin logins.
+- [ ] Local break-glass accounts are **restricted/audited**, recovery-tested, and asset-unique.
+- [ ] Never placed **secret values** in tickets, chat, email, CI logs, scripts, or source repos.
+- [ ] Vault enforces **RBAC, approvals, checkout/session logging, and backup/DR** per risk.
+- [ ] Passwords, API tokens, SNMP keys, SSH keys, and certs maintain **separate lifecycles** and owners.
 
-### 17.3. Management plane hardening
+### 17.3. Management Plane Hardening
 
-- [ ] Device management chỉ qua **management VLAN/OOB/bastion** theo thiết kế.
-- [ ] **Guest/user/public Internet** không có direct management reachability ngoài exception được duyệt.
-- [ ] SSH/HTTPS được ưu tiên; **Telnet/HTTP plaintext** không được bật nếu không có lý do/controls.
-- [ ] Device **TLS/SSH peer identity** được xác minh, không có verify=false lâu dài.
-- [ ] **AAA/TACACS+/RADIUS** và local fallback được cấu hình theo vendor support.
-- [ ] MFA/PAM thực thi ở **tất cả human admin paths được yêu cầu**, không có bypass ngoài policy.
-- [ ] Local/AAA accounts có role đúng và **least privilege**.
-- [ ] API/admin source allowlists giới hạn theo source/protocol/port.
-- [ ] SNMPv3 authPriv được ưu tiên, SNMPv1/v2c bị loại bỏ khi có thể.
-- [ ] Firmware/authentication features được review và vá theo lifecycle.
-- [ ] Central audit và config change logging hoạt động, không log raw credentials.
+- [ ] Device management restricted to **management VLAN/OOB/bastion** per design.
+- [ ] **Guest/user/public Internet** have zero direct management reachability outside approved exceptions.
+- [ ] SSH/HTTPS preferred; **plaintext Telnet/HTTP** disabled absent documented controls.
+- [ ] Device **TLS/SSH peer identity** verified, with no permanent `verify=false`.
+- [ ] **AAA/TACACS+/RADIUS** and local fallback configured per vendor support.
+- [ ] MFA/PAM enforced on **all required human admin paths** without policy bypasses.
+- [ ] Local/AAA accounts hold accurate roles and **least privilege**.
+- [ ] API/admin source allowlists restrict source/protocol/port.
+- [ ] SNMPv3 authPriv preferred; SNMPv1/v2c eliminated where feasible.
+- [ ] Firmware/auth features reviewed and patched per lifecycle.
+- [ ] Central audit and config-change logging active without logging raw credentials.
 
-### 17.4. Trong khi thay
+### 17.4. During Rotation
 
-- [ ] Xác minh **đúng device/firmware/HA member/account** trước hành động.
-- [ ] New credential được áp bằng **vendor-supported UI/API/CLI**, trong scope approval.
-- [ ] Cấu hình được **save/commit đúng cách**; event change được audit.
-- [ ] Có **fresh authorized authentication** với credential mới.
-- [ ] Role/authorization của principal mới đúng, không full admin bất thường.
-- [ ] Automation/NMS/backup/VPN/other integrations được chuyển sang reference mới theo đúng dependencies.
-- [ ] **Old account/token/key/community** được disable/revoke khi phù hợp, không chỉ đổi display name.
-- [ ] Existing sessions và provider revocation/TTL được review theo incident/risk.
-- [ ] Không thực hiện mass retries khi login fail, tránh lockout.
-- [ ] Rollout có **canary/waves, stop-on-error** và người chịu trách nhiệm.
+- [ ] Verified **exact device/firmware/HA member/account** prior to action.
+- [ ] Applied new credential via **vendor-supported UI/API/CLI** within approval scope.
+- [ ] Properly **saved/committed** configs; change event audited.
+- [ ] Performed **fresh authorized authentication** with new credential.
+- [ ] Verified new principal holds accurate role/authorization without excess admin rights.
+- [ ] Migrated automation/NMS/backup/VPN/other integrations to new references per dependencies.
+- [ ] **Old accounts/tokens/keys/communities** disabled/revoked appropriately rather than merely renamed.
+- [ ] Reviewed existing sessions and provider revocation/TTLs per incident/risk.
+- [ ] Halted mass retries on login failures to prevent lockouts.
+- [ ] Enforced **canary/waves, stop-on-error**, and clear accountability.
 
-### 17.5. Sau khi thay
+### 17.5. Post-Rotation
 
-- [ ] New fresh login từ **management path được duyệt** PASS.
-- [ ] Old initial/default access bị từ chối bằng **safe vendor readback/controlled test**.
-- [ ] Không còn installer/guest/hidden service account trái policy.
-- [ ] Local break-glass/OOB access được xác nhận trong phạm vi cần.
-- [ ] NMS/SNMP polling, syslog, config backups và automation hoạt động đúng.
-- [ ] Data-plane traffic, HA sync/failover readiness, Wi-Fi/VPN/other dependencies không suy giảm.
-- [ ] Management ACL denial/positive tests PASS ở IPv4/IPv6 nếu trong scope.
-- [ ] Running/startup/controller configuration đã được đọc lại; không còn default state.
-- [ ] Vault metadata/CMDB/change record đã được cập nhật, **không raw secret**.
-- [ ] Không có secret bị lộ qua automation log/config backups.
-- [ ] Nếu partial/unverified, **không ghi VERIFIED**, lập action với owner/expiry.
+- [ ] Fresh login over **approved management path** PASSES.
+- [ ] Old initial/default access rejected via **safe vendor readback/controlled tests**.
+- [ ] No policy-violating installer/guest/hidden service accounts remain.
+- [ ] Local break-glass/OOB access confirmed within required scope.
+- [ ] NMS/SNMP polling, syslog, config backups, and automation operate cleanly.
+- [ ] Data-plane traffic, HA sync/failover readiness, Wi-Fi/VPN, and dependencies unharmed.
+- [ ] Management ACL denial/positive tests PASS on IPv4/IPv6 if in scope.
+- [ ] Running/startup/controller configs read back; zero default state remains.
+- [ ] Vault metadata/CMDB/change records updated with **zero raw secrets**.
+- [ ] Zero secrets leaked via automation logs/config backups.
+- [ ] If partial/unverified, **never mark VERIFIED**; log action with owner/expiry.
 
-### 17.6. Incident/exception handling
+### 17.6. Incident/Exception Handling
 
-- [ ] Suspected/confirmed credential leak được đánh giá exposure window và nơi có bản sao.
-- [ ] Có **containment of unauthorized management paths** khi risk cao.
-- [ ] Mọi device dùng chung secret bị lộ đã được kiểm kê và xử lý theo blast radius.
-- [ ] Unauthorized successful login được điều tra **config integrity, accounts, tokens, NAT/DNS/route changes**.
-- [ ] Active sessions/token issuer và dependent service identities được rà.
-- [ ] Nếu integrity không bảo đảm, có kế hoạch **trusted vendor re-provisioning**.
-- [ ] Legacy/OT device không thể rotate có **exception, compensating controls, replacement plan và safety owner**.
-- [ ] Factory reset/firmware recovery/DR restore kích hoạt **credential revalidation**.
-- [ ] Mọi partial failure và lockout có **runbook, evidence, owner, recovery action**.
-- [ ] Có **reopen triggers** cho old access accepted, unexpected account, vault leak, reset/re-enrollment.
+- [ ] Assessed exposure window and copies for suspected/confirmed leaks.
+- [ ] Enforced **containment of unauthorized management paths** on high risk.
+- [ ] Inventoried and remediated all devices sharing an exposed secret per blast radius.
+- [ ] Investigated confirmed unauthorized logins for **config integrity, accounts, tokens, NAT/DNS/route edits**.
+- [ ] Audited active sessions/token issuers and dependent service identities.
+- [ ] Scheduled **trusted vendor re-provisioning** where integrity is uncertain.
+- [ ] Unrotatable legacy/OT devices hold **approved exceptions, compensating controls, replacement plans, and safety owners**.
+- [ ] Factory resets/firmware recovery/DR restores trigger **credential revalidation**.
+- [ ] Partial failures and lockouts have **runbooks, evidence, owners, and recovery actions**.
+- [ ] Configured **reopen triggers** for old access accepted, unexpected accounts, vault leaks, resets/re-enrollments.
 
-### 17.7. Ma trận nghiệm thu
+### 17.7. Acceptance Matrix
 
-| Control | Evidence bắt buộc | PASS khi |
+| Control | Required Evidence | PASS When |
 | --- | --- | --- |
-| **Inventory** | Asset owner, model, account types, management surfaces | Không có credential class bị bỏ quên trong scope |
-| **Uniqueness** | Vault-generated per-device refs + policy check | Không dùng shared predictable secret |
-| **New identity** | Fresh authorized login và correct role | Credential mới có quyền đúng |
-| **Old identity** | Disabled account/revoked token/vendor state/test | Không còn dùng default/shared old access |
-| **Transport** | TLS/SSH peer, no plaintext management | Secret chỉ đi đúng verified endpoint |
-| **Network isolation** | Bastion/OOB/ACL and negative tests | Unauthorized management path denied |
-| **AAA/PAM/MFA** | Identity/session logs + fallback tests | Named human access có kiểm soát |
-| **Dependencies** | NMS/backup/automation/VPN/Wi-Fi tests | Không gây mất monitoring/business service |
-| **HA/DR** | Per-member/restore readback | Không tái hiện default khi failover/restore |
-| **Auditing** | Device/Vault/PAM/CI events without secrets | Có traceability và no secondary exposure |
-| **Recovery** | OOB/console, backup, vendor procedure | Có thể xử lý lockout an toàn |
-| **Governance** | Change ID, owner, exception expiry, metrics | Scope/approval và follow-up rõ |
+| **Inventory** | Asset owner, model, account types, management surfaces | No in-scope credential class overlooked |
+| **Uniqueness** | Vault-generated per-device refs + policy check | No shared predictable secrets used |
+| **New identity** | Fresh authorized login and right role | New credential holds accurate privileges |
+| **Old identity** | Disabled account/revoked token/vendor state/test | Old default/shared access unusable |
+| **Transport** | TLS/SSH peer verified, no plaintext management | Secrets traverse only verified endpoints |
+| **Network isolation** | Bastion/OOB/ACLs and negative tests | Unauthorized management paths denied |
+| **AAA/PAM/MFA** | Identity/session logs + fallback tests | Named human access controlled |
+| **Dependencies** | NMS/backup/automation/VPN/Wi-Fi tests | No monitoring/business outage |
+| **HA/DR** | Per-member/restore readback | No default reappearance on failover/restore |
+| **Auditing** | Device/Vault/PAM/CI events without secrets | Full traceability and zero secondary leaks |
+| **Recovery** | OOB/console, backups, vendor procedures | Lockouts recoverable safely |
+| **Governance** | Change ID, owner, exception expiry, metrics | Clear scope, approvals, and follow-up |
 
-**Không được coi một dòng PASS thay cho các dòng khác**: đổi password thành công nhưng public UI còn lộ hoặc local installer account còn dùng thì hardening chưa đầy đủ. Một thiết bị legacy có exception vẫn có thể được chấp nhận rủi ro cho vận hành, nhưng report phải phân loại **EXCEPTION_APPROVED**, không ghi VERIFIED.
+**Never let one passing row substitute for another**: rotating a password while leaving a public UI open or an installer account active leaves hardening incomplete. Legacy devices with exceptions may remain operational under risk acceptance, yet must report **EXCEPTION_APPROVED**, never VERIFIED.
 
-### 17.8. Biên bản nghiệm thu tối thiểu
+### 17.8. Minimum Acceptance Record
 
 ~~~yaml
 change_id: CHG-NET-CRED-003
@@ -1992,13 +1992,13 @@ required_follow_up:
 synthetic: true
 ~~~
 
-**Mẫu cố ý chưa VERIFIED**: nếu old access và HA còn pending, change chưa đóng về mặt security dù service không bị gián đoạn.
+**Intentionally NOT VERIFIED**: while old access and HA checks stay pending, the change is not closed security-wise even without service downtime.
 
-## 18. Bài tập thiết kế và câu hỏi ôn tập
+## 18. Design Exercises and Review Questions
 
-### 18.1. Bài tập thiết kế: chương trình thay default credentials toàn tổ chức
+### 18.1. Design Exercise: Enterprise-Wide Default Credential Program
 
-Giả sử doanh nghiệp có:
+Suppose an enterprise runs:
 
 ~~~text
 Production:
@@ -2026,194 +2026,194 @@ Current problems:
   Camera streams rely on undocumented service accounts
 ~~~
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Xây inventory có **asset owner, model/firmware, management surface, credential type, last-rotation status, dependencies và OOB**.
-2. Tách **shared factory defaults, installer accounts, unique per-device initial secrets và unknowns**.
-3. Đánh giá thứ tự xử lý theo **exposure, privilege, blast radius và availability**.
-4. Đề xuất kiến trúc **vault/PAM/MFA/AAA + unique local emergency credentials**.
-5. Thiết kế **staged rollout** theo site/model/HA pair, có stop-on-error.
-6. Xây **dependency graph** SNMP/NMS/backup/automation/Wi-Fi/VPN/NVR.
-7. Chọn chính sách CSPRNG/secret constraints theo vendor, tránh passwords dựa serial.
-8. Nêu cách xử lý **local account vs centralized AAA** và test fallback.
-9. Viết **per-device verification checklist**, không sử dụng shared test passwords.
-10. Thiết kế **management ACL/segmentation**, bao gồm guest Wi-Fi, IPv4/IPv6 và OOB.
-11. Đề xuất **configuration and secret backup protection** có readback/recovery.
-12. Xây kế hoạch **SNMPv2c → SNMPv3 authPriv** có NMS validation.
-13. Tách **controller admin** và **Wi-Fi client PSK/802.1X** thành workflows riêng.
-14. Đưa kế hoạch cho **BMC/OT legacy** có vendor limitation và exception expiry.
-15. Đánh giá **HA standby, DR restore, RMA/factory reset** gây default reappearance.
-16. Thiết kế **SIEM monitoring** cho authentication, account changes, old token use và missing telemetry.
-17. Viết **incident runbook** cho credential leak/shared secret blast radius.
-18. Chọn KPI công bằng theo **toàn bộ inventory**, tách VERIFIED/PARTIAL/EXCEPTION.
-19. Viết **change acceptance record** dùng references, không raw credentials.
-20. Mô tả **khi nào HOLD_APPROVAL, khi nào conditional accept và khi nào VERIFIED**.
+1. Build an inventory with **asset owners, models/firmware, management surfaces, credential types, last-rotation status, dependencies, and OOB**.
+2. Separate **shared factory defaults, installer accounts, unique per-device initial secrets, and unknowns**.
+3. Prioritize remediation by **exposure, privilege, blast radius, and availability**.
+4. Propose a **vault/PAM/MFA/AAA + unique local emergency credentials** architecture.
+5. Design a **staged rollout** by site/model/HA pair with stop-on-error.
+6. Build a **dependency graph** across SNMP/NMS/backup/automation/Wi-Fi/VPN/NVR.
+7. Define vendor-compliant CSPRNG/secret policies, avoiding serial-derived passwords.
+8. Specify handling of **local accounts vs. centralized AAA** and fallback testing.
+9. Write a **per-device verification checklist** avoiding shared test passwords.
+10. Design **management ACLs/segmentation**, covering guest Wi-Fi, IPv4/IPv6, and OOB.
+11. Propose **configuration and secret backup protection** with readback/recovery.
+12. Plan **SNMPv2c → SNMPv3 authPriv** migration with NMS validation.
+13. Separate **controller admin** and **Wi-Fi client PSK/802.1X** into distinct workflows.
+14. Plan for **BMC/OT legacy** vendor limits and exception expirations.
+15. Address **HA standbys, DR restores, and RMA/factory resets** reintroducing defaults.
+16. Design **SIEM monitoring** for auth, account edits, old token usage, and missing telemetry.
+17. Write an **incident runbook** for credential leaks and shared-secret blast radius.
+18. Choose fair KPIs spanning the **entire inventory**, separating VERIFIED/PARTIAL/EXCEPTION.
+19. Draft a **change acceptance record** using references without raw credentials.
+20. Define **when to HOLD_APPROVAL, conditionally accept, or mark VERIFIED**.
 
-**Tiêu chí đạt:** có thể chứng minh credential mới **unique, đủ mạnh và được quản lý**, old access vô hiệu, **human/machine identities phân quyền**, management path được giới hạn, dependencies và HA/DR ổn định, có evidence không lộ secret. Không lấy “mật khẩu dài” thay cho policy toàn diện.
+**Pass criteria:** prove new credentials are **unique, strong, and governed**, old access is invalidated, **human/machine identities are role-separated**, management paths are restricted, dependencies and HA/DR stay stable, and evidence leaks zero secrets. Never equate “long passwords” with comprehensive policy.
 
-### 18.2. Câu hỏi tự kiểm tra
+### 18.2. Self-Check Questions
 
-**Câu 1.** Vì sao credential mặc định của thiết bị là rủi ro?
+**Question 1.** Why are default device credentials risky?
 
-*Gợi ý:* Thường được chia sẻ/biết rộng, có thể mở quyền quản trị nếu interface reachable.
+*Hint:* Often shared/widely known, granting admin access wherever interfaces are reachable.
 
-**Câu 2.** Factory shared password khác per-device initial secret thế nào?
+**Question 2.** How does a factory shared password differ from a per-device initial secret?
 
-*Gợi ý:* Shared có blast radius nhiều devices; per-device unique có risk về distribution/label/lifecycle nhưng không tự là shared password.
+*Hint:* Shared hits multiple devices at once; per-device unique carries label/distribution/lifecycle risks without inherently being shared across devices.
 
-**Câu 3.** Đổi mọi thiết bị sang một password dùng chung đã đạt hardening chưa?
+**Question 3.** Is migrating all devices to one shared company password acceptable hardening?
 
-*Gợi ý:* Chưa. Vẫn có fleet-wide blast radius, khó quy trách nhiệm và offboarding.
+*Hint:* No. Fleet-wide blast radius, weak attribution, and painful offboarding persist.
 
-**Câu 4.** CSPRNG và entropy quan trọng vì sao?
+**Question 4.** Why do CSPRNGs and entropy matter?
 
-*Gợi ý:* Giảm nguy cơ đoán, không dựa tên site/serial/public attributes.
+*Hint:* Reduces predictability; avoids deriving from sites, serials, or public attributes.
 
-**Câu 5.** Một chuỗi unique chứa hostname và năm có thật sự khó đoán?
+**Question 5.** Is a unique string combining hostname and year truly unpredictable?
 
-*Gợi ý:* Không, cấu trúc dự đoán được dù mỗi device có giá trị khác.
+*Hint:* No; the pattern is guessable even if values differ per device.
 
-**Câu 6.** Vì sao password không nên được đưa vào CLI argument hay CI logs?
+**Question 6.** Why keep passwords out of CLI arguments and CI logs?
 
-*Gợi ý:* Có thể lộ qua process list/shell history/artifacts/monitoring.
+*Hint:* Exposed via process lists, shell history, artifacts, and monitoring.
 
-**Câu 7.** Vault record nên có trường gì ngoài secret value?
+**Question 7.** Which fields belong in a vault record besides the secret value?
 
-*Gợi ý:* Asset ID, principal, purpose, scope, owner, privilege, rotation/audit/checkout và references.
+*Hint:* Asset ID, principal, purpose, scope, owner, privilege, rotation/audit/checkout metadata, and references.
 
-**Câu 8.** Password login, SSH host key và TLS server certificate có giống nhau?
+**Question 8.** Are login passwords, SSH host keys, and TLS server certificates interchangeable?
 
-*Gợi ý:* Không. Chúng xác thực các thực thể/chiều kết nối khác nhau, có lifecycle riêng.
+*Hint:* No. They authenticate different entities/directions and carry separate lifecycles.
 
-**Câu 9.** SNMPv2c community có rủi ro gì?
+**Question 9.** What risks do SNMPv2c communities pose?
 
-*Gợi ý:* Không có bảo vệ confidentiality mặc định, có thể bị lạm dụng tùy quyền/community.
+*Hint:* No default confidentiality protection; abusable depending on community rights.
 
-**Câu 10.** SNMPv3 authPriv hơn authNoPriv ở đâu?
+**Question 10.** How does SNMPv3 `authPriv` improve on `authNoPriv`?
 
-*Gợi ý:* AuthPriv có cả xác thực và privacy/encryption phù hợp, tùy thuật toán/implementation.
+*Hint:* `authPriv` adds payload confidentiality/encryption alongside auth/integrity, per supported algorithms.
 
-**Câu 11.** Đổi web UI admin password có đủ cho camera không?
+**Question 11.** Is rotating a camera's web UI admin password enough?
 
-*Gợi ý:* Có thể còn RTSP/ONVIF/NVR/vendor cloud/service accounts.
+*Hint:* RTSP/ONVIF/NVR/vendor cloud/service accounts may still remain.
 
-**Câu 12.** BMC admin có giống OS root không?
+**Question 12.** Is BMC admin equivalent to OS root?
 
-*Gợi ý:* Không. BMC là management plane riêng có quyền điều khiển host.
+*Hint:* No. BMC is a separate management plane controlling the host hardware.
 
-**Câu 13.** Local break-glass account nên có vai trò gì?
+**Question 13.** What role should local break-glass accounts play?
 
-*Gợi ý:* Truy cập emergency/recovery khi AAA lỗi, unique/scoped/controlled, không dùng hàng ngày.
+*Hint:* Emergency/recovery access when AAA fails—unique, scoped, controlled, never used daily.
 
-**Câu 14.** Vì sao không đổi credential firewall HA pair bằng một thao tác hàng loạt khi chưa thử?
+**Question 14.** Why avoid bulk-rotating an HA firewall pair untested?
 
-*Gợi ý:* Local credential sync/OOB/AAA có thể khác, mất quyền cả hai members.
+*Hint:* Local credential sync, OOB, and AAA semantics may differ, locking out both members.
 
-**Câu 15.** AAA/PAM/MFA có tự bảo vệ direct local device login không?
+**Question 15.** Do AAA/PAM/MFA automatically protect direct local device logins?
 
-*Gợi ý:* Chỉ khi mọi đường access được kiểm soát; direct bypass cần ACL/disable/monitor.
+*Hint:* Only if all access routes are controlled; direct bypasses require ACLs/disabling/monitoring.
 
-**Câu 16.** Đổi password có tự hủy existing admin sessions không?
+**Question 16.** Does changing a password automatically kill existing admin sessions?
 
-*Gợi ý:* Không nhất thiết; phụ thuộc firmware/provider/session invalidation.
+*Hint:* Not necessarily; depends on firmware/provider session invalidation.
 
-**Câu 17.** Vì sao một fresh login mới cần trong nghiệm thu?
+**Question 17.** Why is a fresh login required for acceptance?
 
-*Gợi ý:* Session cũ/cached token có thể tạo thành công giả.
+*Hint:* Old sessions or cached tokens can produce false passes.
 
-**Câu 18.** Old credential bị từ chối ở firewall upstream có chứng minh authentication backend reject không?
+**Question 18.** If an upstream firewall drops an old credential attempt, does that prove the auth backend rejected it?
 
-*Gợi ý:* Không. Network deny khác authentication rejection.
+*Hint:* No. Network deny differs from authentication rejection.
 
-**Câu 19.** Negative login test cần thận trọng điều gì?
+**Question 19.** What cautions apply to negative login tests?
 
-*Gợi ý:* Lockout, rate limit, SIEM noise, scope/authority, không thử hàng loạt.
+*Hint:* Lockouts, rate limits, SIEM noise, scope/authority; avoid mass probing.
 
-**Câu 20.** Vì sao backup/OOB recovery cần trước rotation?
+**Question 20.** Why verify backups and OOB recovery before rotation?
 
-*Gợi ý:* Nếu login fail có đường khôi phục không cần factory reset/outage.
+*Hint:* Enables safe recovery on login failure without factory resets or outages.
 
-**Câu 21.** NMS offline sau đổi SNMP keys có phải device data plane down không?
+**Question 21.** Does NMS going offline after rotating SNMP keys mean the data plane is down?
 
-*Gợi ý:* Chưa chắc. Có thể monitoring authentication/ACL lỗi.
+*Hint:* Not necessarily; likely monitoring authentication or ACL issues.
 
-**Câu 22.** Sau khi SNMPv3 hoạt động, SNMPv2c community còn enabled thì tình trạng gì?
+**Question 22.** If SNMPv3 works while SNMPv2c communities stay enabled, what is the status?
 
-*Gợi ý:* Chưa hoàn tất security migration, legacy path còn.
+*Hint:* Incomplete security migration; legacy path persists.
 
-**Câu 23.** API token khác login password ở vòng đời ra sao?
+**Question 23.** How do API token lifecycles differ from login passwords?
 
-*Gợi ý:* Scope/issuer/TTL/revoke riêng, có thể tồn tại song song với password.
+*Hint:* Separate scopes, issuers, TTLs, and revocations; can coexist with passwords.
 
-**Câu 24.** Tại sao HTTPS management với verify=false vẫn nguy hiểm?
+**Question 24.** Why is HTTPS management with `verify=false` dangerous?
 
-*Gợi ý:* Không xác thực đúng peer, secret có thể gửi tới server giả.
+*Hint:* Fails to authenticate the peer; secrets may be sent to a rogue server.
 
-**Câu 25.** Vì sao thay device password không tự loại bỏ public management exposure?
+**Question 25.** Why does changing a device password not eliminate public management exposure?
 
-*Gợi ý:* Reachability/network ACL và firmware auth bypass là lớp riêng.
+*Hint:* Network reachability/ACLs and firmware auth bypasses are separate layers.
 
-**Câu 26.** Một thiết bị có account name phổ biến đã chứng minh password default chưa?
+**Question 26.** Does a common account name prove the password is still default?
 
-*Gợi ý:* Không; cần onboarding/vendor state/credential lifecycle evidence.
+*Hint:* No; requires onboarding, vendor state, or credential lifecycle evidence.
 
-**Câu 27.** HA sync healthy có đồng nghĩa local password đã sync không?
+**Question 27.** Does healthy HA sync mean local passwords synced?
 
-*Gợi ý:* Không chắc; cần kiểm semantics vendor và per-node readback.
+*Hint:* Not guaranteed; verify vendor semantics and per-node readbacks.
 
-**Câu 28.** Vì sao IoT/OT legacy cần exception thay vì ép rotation lúc đang hoạt động?
+**Question 28.** Why give legacy IoT/OT exceptions rather than forcing live rotations?
 
-*Gợi ý:* Safety/uptime/vendor certification/recovery limits; compensate và plan thay thế.
+*Hint:* Safety, uptime, vendor certification, and recovery limits; compensate and plan replacement.
 
-**Câu 29.** Factory reset có thể làm gì với hardening?
+**Question 29.** What can a factory reset do to hardening?
 
-*Gợi ý:* Khôi phục default credential/ports/logging/ACL và xóa network config.
+*Hint:* Restores default credentials/ports/logging/ACLs and wipes network configs.
 
-**Câu 30.** ZTP/secure bootstrap cần kiểm những gì?
+**Question 30.** What must be verified for ZTP/secure bootstrap?
 
-*Gợi ý:* Device/endpoint identity, isolated staging, token scope/TTL, trusted image, credential revocation.
+*Hint:* Device/endpoint identities, isolated staging, token scope/TTL, trusted images, credential revocation.
 
-**Câu 31.** Nếu NMS/backup vẫn dùng password cũ, kết luận rotation thế nào?
+**Question 31.** If NMS/backups still use old passwords, what is the rotation status?
 
-*Gợi ý:* Dependency chưa migrate, old access có thể còn; chưa VERIFIED.
+*Hint:* Unmigrated dependencies mean old access may persist; not VERIFIED.
 
-**Câu 32.** Vì sao offboarding user khỏi SSO không đủ nếu biết shared local admin?
+**Question 32.** Why is offboarding a user from SSO insufficient if they knew a shared local admin?
 
-*Gợi ý:* Local password tồn tại ngoài IdP; cần unique rotate và management ACL.
+*Hint:* Local passwords exist outside the IdP; rotate uniquely and restrict management ACLs.
 
-**Câu 33.** Khi phát hiện default credential, có thể kết luận attacker đã dùng nó không?
+**Question 33.** When finding a default credential, can you conclude an attacker used it?
 
-*Gợi ý:* Không. Misconfiguration/exposure khác confirmed successful unauthorized login.
+*Hint:* No. Misconfiguration/exposure differs from confirmed unauthorized logins.
 
-**Câu 34.** Khi device admin account bị dùng trái phép, cần xem gì ngoài rotate?
+**Question 34.** When a device admin account is used unauthorized, what else must be checked beyond rotation?
 
-*Gợi ý:* Config integrity, accounts/API tokens, routing/NAT/DNS, audit/logging và shared blast radius.
+*Hint:* Config integrity, accounts/API tokens, routing/NAT/DNS, auditing/logging, and shared blast radius.
 
-**Câu 35.** Vì sao không nên log toàn bộ device config vào SIEM?
+**Question 35.** Why avoid logging full device configs into SIEM?
 
-*Gợi ý:* Có thể chứa VPN PSK, token, password hashes, keys và topology nhạy cảm.
+*Hint:* May expose VPN PSKs, tokens, password hashes, keys, and sensitive topology.
 
-**Câu 36.** Kết quả “0 failed login alerts” có ý nghĩa khi collector offline không?
+**Question 36.** Do “0 failed login alerts” matter when the collector is offline?
 
-*Gợi ý:* Không. Zero events lúc mất logging là coverage gap.
+*Hint:* No. Zero events during a logging outage is a coverage gap.
 
-**Câu 37.** KPI nào đúng hơn “số password đã thay”?
+**Question 37.** Which KPI is better than “number of passwords changed”?
 
-*Gợi ý:* VERIFIED per scoped credential + old revocation + dependency/HA validation, với denominator inventory.
+*Hint:* VERIFIED per scoped credential + old revocation + dependency/HA checks against full inventory denominator.
 
-**Câu 38.** Đổi device credential trước khi bàn giao bảo hành đủ chưa?
+**Question 38.** Is changing credentials sufficient before sending a device for warranty RMA?
 
-*Gợi ý:* Cần sanitization, revoke enrollment/token/cert, remove from controller/vault, chain of custody.
+*Hint:* Requires sanitization, revoking enrollments/tokens/certs, removing from controllers/vaults, and chain of custody.
 
-**Câu 39.** Khi automation gây lockout nhiều thiết bị, bước đầu tiên?
+**Question 39.** When automation locks out multiple devices, what is the first step?
 
-*Gợi ý:* Stop rollout/retries, bảo toàn state và sử dụng approved recovery paths, không brute force.
+*Hint:* Halt rollout/retries, preserve state, and use approved recovery paths rather than brute-forcing.
 
-**Câu 40.** Khi nào có thể đánh dấu device credential là VERIFIED?
+**Question 40.** When can a device credential be marked VERIFIED?
 
-*Gợi ý:* Unique/new authorized access confirmed, old access revoked, privilege/network controls, dependencies/HA/recovery/audit PASS và evidence đủ.
+*Hint:* Unique/new authorized access confirmed, old access revoked, privilege/network controls, dependencies/HA/recovery/audits PASS, and complete evidence recorded.
 
-### 18.3. Bài tập phân tích audit sau rotation
+### 18.3. Post-Rotation Audit Analysis Exercise
 
 ~~~text
 08:00  CHG-501 approved for fw-ha pair local emergency credentials
@@ -2230,41 +2230,41 @@ Current problems:
 09:00  Change owner requests VERIFIED and closure
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Ghi **ba bằng chứng** cho thấy một phần rotation đã thành công.
-2. Giải thích vì sao **HA healthy** không đủ để kết luận fw-b đã đổi local secret.
-3. Phân loại **old privileged session** còn mở theo security exposure và vendor revocation behavior.
-4. Vì sao **guest-segment management HTTPS reachable** vẫn là finding dù password mạnh?
-5. Có cần migrate API token ở 08:45 không nếu ticket chỉ gồm local emergency credential? Khi nào cần mở rộng scope?
-6. Tình trạng SIEM heartbeat 08:50 thay đổi **evidence confidence** thế nào?
-7. Phân biệt **ROTATED_UNVERIFIED** và **VERIFIED** ở 09:00.
-8. Xây plan ba bước có owner/approval để đóng các gaps mà không gây HA lockout.
-9. Đề xuất positive/negative tests **không dùng password factory trên mạng ngoài quyền**.
-10. Viết báo cáo ngắn gồm **facts, remaining risks, next actions và expected acceptance evidence**.
+1. List **three pieces of evidence** showing partial rotation succeeded.
+2. Explain why **HA healthy** is insufficient to conclude `fw-b` rotated its local secret.
+3. Classify the lingering **old privileged session** by security exposure and vendor revocation behavior.
+4. Why is **guest-segment management HTTPS reachable** still a finding despite a strong password?
+5. Must the API token at 08:45 be migrated if the ticket covered only local emergency credentials? When should scope expand?
+6. How does the 08:50 SIEM heartbeat outage change **evidence confidence**?
+7. Distinguish **ROTATED_UNVERIFIED** from **VERIFIED** at 09:00.
+8. Build a three-step plan with owners/approvals to close gaps without causing an HA lockout.
+9. Propose positive/negative tests **without using factory passwords over unauthorized networks**.
+10. Write a brief report covering **facts, remaining risks, next actions, and expected acceptance evidence**.
 
-**Đáp án định hướng:** credential mới của fw-a đã được apply và fresh login thành công; NMS và backup PASS. Tuy nhiên **fw-b local account chưa được xác minh, old session còn, guest-network management exposure, privileged API token chưa được kiểm scope và SIEM offline**. Không thể đánh dấu toàn HA **VERIFIED**. Cần **per-member readback, session/management ACL review, API access classification, restored logging** rồi re-test.
+**Guided answer:** `fw-a`'s new credential applied and fresh login succeeded; NMS and backups PASS. However, **`fw-b` local accounts remain unverified, an old session persists, guest-segment management is exposed, a privileged API token is unreviewed, and SIEM is offline**. Do not mark the full HA pair **VERIFIED**. Perform **per-member readbacks, session/management ACL reviews, API access classification, and restore logging**, then re-test.
 
-### 18.4. Bài tập so sánh hai kế hoạch remediation
+### 18.4. Exercise Comparing Two Remediation Plans
 
-**Phương án 1:** tạo một password rất dài nhưng dùng chung tất cả switches, chạy một script rotate toàn bộ vào ban đêm, không có OOB recovery, NMS vẫn dùng account admin, đánh dấu success khi CLI trả 0.
+**Option 1:** create one very long password shared across all switches, run one overnight rotation script without OOB recovery, leave NMS on the admin account, and mark success when CLI returns 0.
 
-**Phương án 2:** inventory assets và consumers, tạo vault secrets riêng, chạy theo models/waves, kiểm OOB/backup, rotate qua vendor-supported procedure, dùng named AAA/PAM cho human admins, tách NMS role, đọc lại device/HA state, migrate automation, revoke old access, kiểm business flow và audit.
+**Option 2:** inventory assets and consumers, generate separate vault secrets, roll out by models/waves, verify OOB/backups, rotate via vendor-supported procedures, use named AAA/PAM for humans, separate NMS roles, read back device/HA state, migrate automation, revoke old access, and verify business flows and audits.
 
-Phân tích theo **blast radius, traceability, entropy, recovery, dependency, approval, verification và residual risk**. Phương án 2 có chi phí chuẩn bị cao hơn nhưng cho **security outcome kiểm chứng được**, giảm nguy cơ lockout hàng loạt và giúp kiểm soát vòng đời. Không phải mọi tính năng AAA/MFA đều hiện hữu trên tất cả thiết bị; cần **documented exceptions/compensating controls**.
+Analyze across **blast radius, traceability, entropy, recovery, dependencies, approvals, verification, and residual risk**. Option 2 carries higher prep overhead yet delivers **verifiable security outcomes**, curtails mass-lockout risks, and governs lifecycles. Not every device supports all AAA/MFA features; handle gaps via **documented exceptions/compensating controls**.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Đổi credential mặc định là bước hardening bắt buộc theo rủi ro**, nhưng không đồng nghĩa chỉ đổi một mật khẩu. Phải hiểu **factory shared, per-device initial, installer, service, API token, SNMP, SSH key, VPN PSK, TLS/cert và recovery identities** với vòng đời riêng.
-- **Shared default password không nên được thay bằng shared company password**. Ưu tiên **unique high-entropy secrets được tạo bằng CSPRNG, lưu trong vault**, gắn owner, scope, audit và rotation record.
-- **Authentication, authorization và network reachability là ba lớp khác nhau**: password mạnh không đóng public management interface, không sửa admin privilege và không tự cập nhật firmware có auth bypass.
-- **Management VLAN/OOB/bastion, MFA/PAM, named AAA identities, least privilege, SSH/TLS peer validation, logging và segmentation** giúp bảo vệ trước và sau rotation.
-- **Đổi an toàn phải có preflight:** đúng device/firmware, backup, OOB/recovery, rollback owner, window, HA behavior và dependency inventory; nếu thiếu recovery path, **không đổi mù trên production**.
-- **Staged rotation** bắt đầu bằng unique vault credential, áp qua vendor-supported method, xác minh **fresh authorized login**, migrate NMS/backup/API/Wi-Fi/VPN integrations và **revoke old accounts/tokens/sessions** theo support của nền tảng.
-- **Positive test không thay negative test**. Một login mới thành công không chứng minh old credential đã vô hiệu; một network timeout trước authentication cũng không chứng minh password cũ đã bị backend từ chối.
-- **HA/DR và reset/re-provisioning** phải được kiểm tra per-device: standby, factory restore, firmware upgrade, zero-touch provisioning và vendor support có thể đưa credential ban đầu trở lại.
-- **IoT, BMC và OT** thường có mặt phẳng quản trị/credential phụ khác hoặc ràng buộc an toàn; cần inventory web/RTSP/controller/BMC, có vendor workflow và exception được duyệt nếu không thể thay ngay.
-- **Credential leak hoặc unauthorized management login** cần đánh giá **config integrity, routing/NAT/DNS/firewall changes, các account/keys khác và shared fleet blast radius**, không chỉ reset password.
-- **Giám sát sau rotation** phải kết hợp **device auth/config audit, PAM, vault, NMS, backup, management firewall và collector health**; không thấy alert khi collector offline không phải an toàn.
-- **Nghiệm thu cần evidence per credential/asset**: đã loại bỏ default access, new access hoạt động, quyền/management routes đúng, phụ thuộc không lỗi, OOB/HA khả dụng, có audit và owner. Những mục chưa kiểm phải giữ **ROTATED_UNVERIFIED hoặc EXCEPTION_APPROVED**, không tô thành VERIFIED.
-- Mục tiêu cuối cùng không phải **“100% đã bấm nút đổi password”** mà là **không còn cơ chế truy cập quản trị ban đầu không được phép, credential có quản lý và thu hồi được, cấu hình hạ tầng không mất khả dụng, và trạng thái bảo mật luôn kiểm chứng được qua suốt vòng đời thiết bị**.
+- **Removing default credentials is a mandatory risk-driven hardening step**, yet means far more than changing one password. Understand **factory shared, per-device initial, installer, service, API token, SNMP, SSH key, VPN PSK, TLS/cert, and recovery identities** with distinct lifecycles.
+- **Never replace shared default passwords with a shared company password.** Prefer **unique high-entropy CSPRNG secrets stored in a vault** with owners, scopes, audits, and rotation records.
+- **Authentication, authorization, and network reachability are three separate layers**: strong passwords do not close public management interfaces, fix admin privileges, or patch firmware auth bypasses.
+- **Management VLAN/OOB/bastions, MFA/PAM, named AAA identities, least privilege, SSH/TLS peer verification, logging, and segmentation** protect before and after rotation.
+- **Safe rotation demands preflight:** exact device/firmware, backups, OOB/recovery, rollback owner, window, HA semantics, and dependency inventory; lacking recovery paths, **never rotate blindly in production**.
+- **Staged rotation** starts with unique vault credentials, applies via vendor-supported methods, verifies **fresh authorized logins**, migrates NMS/backup/API/Wi-Fi/VPN integrations, and **revokes old accounts/tokens/sessions** per platform support.
+- **Positive tests never replace negative tests.** A working new login does not prove old credentials died; a pre-auth network timeout does not prove the backend rejected old passwords.
+- **HA/DR and resets/re-provisioning** require per-device checks: standbys, factory restores, firmware upgrades, ZTP, and vendor support can all restore initial credentials.
+- **IoT, BMCs, and OT** often hold secondary management planes/credentials or safety constraints; inventory web/RTSP/controller/BMC surfaces, use vendor workflows, and record approved exceptions when unrotatable.
+- **Credential leaks or unauthorized management logins** require assessing **config integrity, routing/NAT/DNS/firewall edits, other accounts/keys, and shared fleet blast radius**—not merely resetting one password.
+- **Post-rotation monitoring** must fuse **device auth/config audits, PAM, vaults, NMS, backups, management firewalls, and collector health**; zero alerts during a collector outage is not safety.
+- **Acceptance requires per-credential/asset evidence**: default access eliminated, new access works, privileges/management routes accurate, dependencies healthy, OOB/HA ready, and audits/owners intact. Unchecked items must stay **ROTATED_UNVERIFIED or EXCEPTION_APPROVED**, never painted VERIFIED.
+- The ultimate goal is not **“100% clicked change password”**, but **eliminating unauthorized initial management access, ensuring credentials are governed and revocable, preserving infrastructure availability, and keeping security state verifiable across the entire device lifecycle**.

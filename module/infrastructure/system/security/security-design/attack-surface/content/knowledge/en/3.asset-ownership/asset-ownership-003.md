@@ -1,138 +1,138 @@
-# API asset
+# API Asset
 
-API asset (tài sản API) là một giao diện lập trình ứng dụng cùng các thành phần và thông tin cần thiết để xác định, vận hành, bảo vệ và quản lý vòng đời của giao diện đó. Tài sản API không chỉ là một URL hay một tập endpoint. Nó còn bao gồm phiên bản API, giao thức, phương thức xác thực, danh tính được phép gọi, dữ liệu được trao đổi, gateway hoặc proxy trung gian, dịch vụ phía sau, chủ sở hữu và các ràng buộc vận hành.
+An API asset is an application programming interface along with the components and metadata needed to identify, operate, protect, and manage the lifecycle of that interface. An API asset is not merely a URL or a set of endpoints. It also encompasses the API version, protocol, authentication method, authorized caller identities, exchanged data, intermediary gateways or proxies, backend services, owners, and operational constraints.
 
-Trong quản trị attack surface, API cần được xem như tài sản có thể bị phát hiện, phân loại, gán trách nhiệm và theo dõi thay đổi. Một API có thể mở ra điểm vào cho người dùng Internet, ứng dụng di động, đối tác, workload nội bộ hoặc hệ thống quản trị. Nếu không biết API nào đang tồn tại, ai chịu trách nhiệm và dữ liệu nào có thể được truy cập qua API đó, tổ chức khó đánh giá đầy đủ bề mặt tấn công.
+In attack surface governance, an API must be treated as an asset that can be discovered, classified, assigned accountability, and monitored for change. An API can open an entry point for Internet users, mobile applications, partners, internal workloads, or administrative systems. Without knowing which APIs exist, who is accountable for them, and what data can be accessed through them, an organization cannot fully assess its attack surface.
 
-Bài học này trình bày cách nhận diện và quản lý API asset trong kiểm kê tài sản, từ lúc thiết kế đến khi ngừng cung cấp.
+This lesson presents how to identify and manage API assets in an asset inventory, from design through retirement.
 
-## 1. API asset gồm những gì?
+## 1. What does an API asset consist of?
 
-Một API asset nên được nhận diện ở cấp dịch vụ và ở cấp giao diện có thể truy cập. Tùy kiến trúc, một dịch vụ có thể cung cấp nhiều API, nhiều phiên bản hoặc nhiều giao thức. Ngược lại, một API có thể được triển khai qua nhiều instance hoặc vùng.
+An API asset should be identified at both the service level and the accessible interface level. Depending on architecture, one service may expose multiple APIs, versions, or protocols. Conversely, one API may be deployed across multiple instances or regions.
 
-Các thành phần thường cần ghi nhận:
+Components that typically need to be recorded:
 
-| Thành phần | Nội dung cần biết | Ví dụ |
+| Component | Details to know | Example |
 |---|---|---|
-| Định danh API | Tên ổn định, ID, mục đích nghiệp vụ | orders-public-api |
-| Điểm truy cập | Hostname, base path, route hoặc địa chỉ gateway | api.example.test/v2/orders |
-| Giao thức và kiểu API | REST, GraphQL, gRPC, WebSocket, webhook hoặc giao thức khác | HTTPS REST |
-| Phiên bản | Phiên bản đang hoạt động và trạng thái hỗ trợ | v2, v1 đang trong giai đoạn ngừng |
-| Môi trường | Production, staging, development, preview | Production |
-| Phạm vi truy cập | Public, partner, private, internal, administrative | Đối tác qua gateway |
-| Chủ sở hữu | Chủ sở hữu nghiệp vụ và nhóm kỹ thuật chịu trách nhiệm | Nhóm Orders |
-| Xác thực và phân quyền | Cơ chế xác thực, issuer, audience, scope, role, policy | OAuth 2.0, scope orders.read |
-| Dữ liệu | Loại dữ liệu nhận, trả về hoặc thay đổi | Đơn hàng và thông tin khách hàng |
-| Phụ thuộc | Gateway, identity provider, service, database, queue | API gateway và Orders service |
-| Vòng đời | Ngày tạo, ngày rà soát, thời hạn hỗ trợ, kế hoạch ngừng | Active, sunset planned |
-| Bằng chứng | OpenAPI, cấu hình gateway, log, catalog, phê duyệt | OpenAPI spec và audit log |
+| API identifier | Stable name, ID, business purpose | orders-public-api |
+| Access point | Hostname, base path, route, or gateway address | api.example.test/v2/orders |
+| Protocol and API style | REST, GraphQL, gRPC, WebSocket, webhook, or other protocol | HTTPS REST |
+| Version | Active version and support status | v2, v1 undergoing retirement |
+| Environment | Production, staging, development, preview | Production |
+| Access scope | Public, partner, private, internal, administrative | Partner via gateway |
+| Owners | Accountable business owner and technical team | Orders team |
+| Authentication and authorization | Authentication mechanism, issuer, audience, scope, role, policy | OAuth 2.0, scope orders.read |
+| Data | Types of data received, returned, or modified | Orders and customer information |
+| Dependencies | Gateway, identity provider, service, database, queue | API gateway and Orders service |
+| Lifecycle | Creation date, review date, support end date, retirement plan | Active, sunset planned |
+| Evidence | OpenAPI, gateway config, logs, catalog, approvals | OpenAPI spec and audit log |
 
-Cần phân biệt API với dịch vụ backend. Một dịch vụ có thể có API nội bộ, API công khai và API quản trị với các mức exposure khác nhau. Ghi nhận chung tất cả dưới một tên dịch vụ sẽ che khuất những điểm vào có chính sách bảo vệ khác nhau.
+Distinguish an API from a backend service. A single service may expose an internal API, a public API, and an administrative API with different exposure levels. Recording everything under one generic service name obscures entry points that require distinct protection policies.
 
-## 2. Phát hiện và kiểm kê API
+## 2. Discovering and inventorying APIs
 
-API có thể được phát hiện từ nhiều nguồn. Không nên phụ thuộc vào một danh mục do đội phát triển tự khai báo, vì API cũ, API được tạo tự động hoặc API do nhóm khác vận hành có thể chưa được cập nhật.
+APIs can be discovered from multiple sources. Do not rely solely on a self-declared catalog from development teams, because legacy APIs, auto-generated APIs, or APIs operated by other teams may not be updated.
 
-Các nguồn phát hiện phổ biến gồm:
+Common discovery sources include:
 
-- **API gateway và reverse proxy:** danh sách API, route, hostname, listener, policy và backend được cấu hình.
-- **API specification:** OpenAPI, AsyncAPI, GraphQL schema, protobuf hoặc tài liệu giao thức tương ứng trong kho mã.
-- **Mã nguồn và pipeline CI/CD:** route được khai báo, framework, file cấu hình, bước triển khai và artifact.
-- **Cloud và nền tảng container:** API gateway managed, load balancer, ingress, service mesh, serverless function và workload.
-- **DNS và chứng chỉ:** hostname, subdomain và chứng chỉ liên quan đến dịch vụ API.
-- **Log và telemetry:** request thực tế, client gọi, route được sử dụng, lỗi xác thực và lưu lượng bất thường.
-- **Đội nghiệp vụ và đối tác:** tích hợp B2B, API dành cho nhà cung cấp, webhook và các kết nối được thỏa thuận.
-- **Hoạt động khám phá có phạm vi:** kiểm tra endpoint trong phạm vi được phê duyệt để tìm API chưa có trong catalog.
+- **API gateways and reverse proxies:** configured lists of APIs, routes, hostnames, listeners, policies, and backends.
+- **API specifications:** OpenAPI, AsyncAPI, GraphQL schemas, protobufs, or corresponding interface docs in code repositories.
+- **Source code and CI/CD pipelines:** declared routes, frameworks, configuration files, deployment steps, and artifacts.
+- **Cloud and container platforms:** managed API gateways, load balancers, ingress, service meshes, serverless functions, and workloads.
+- **DNS and certificates:** hostnames, subdomains, and certificates associated with API services.
+- **Logs and telemetry:** actual requests, calling clients, used routes, authentication errors, and unusual traffic.
+- **Business and partner teams:** B2B integrations, vendor APIs, webhooks, and agreed connections.
+- **Scoped discovery activities:** checking endpoints within approved scope to find APIs missing from the catalog.
 
-Mỗi nguồn phản ánh một phần khác nhau. OpenAPI mô tả giao diện dự kiến nhưng có thể lỗi thời; gateway cho biết route được cấu hình nhưng có thể bỏ sót endpoint truy cập trực tiếp tới backend; log thể hiện API đã được sử dụng nhưng không chứng minh các endpoint không xuất hiện trong log đã bị loại bỏ. Cần đối chiếu các nguồn và lưu nguồn bằng chứng cho mỗi bản ghi.
+Each source reflects a different view. OpenAPI describes the intended interface but may be outdated; the gateway shows configured routes but may miss endpoints reaching the backend directly; logs show used APIs but do not prove that endpoints absent from logs have been removed. Reconcile multiple sources and retain the evidence source for each record.
 
-### 2.1. Phát hiện API chưa được quản lý
+### 2.1. Discovering unmanaged APIs
 
-API chưa được ghi nhận trong catalog thường được gọi là shadow API hoặc API không được quản lý. API cũ vẫn hoạt động sau khi phiên bản mới được phát hành thường được xem là API tồn dư hoặc zombie API. Các trường hợp này có thể phát sinh khi:
+APIs not recorded in the catalog are often called shadow APIs or unmanaged APIs. Legacy APIs still active after a new version is released are often considered residual APIs or zombie APIs. These cases can arise when:
 
-- Một nhóm triển khai API qua địa chỉ riêng mà không đăng ký với đội nền tảng.
-- Gateway mới được cấu hình nhưng backend cũ vẫn có thể truy cập trực tiếp.
-- API phiên bản cũ vẫn được ứng dụng di động hoặc đối tác sử dụng.
-- Môi trường thử nghiệm hoặc preview được tạo tự động và để mở sau khi kiểm thử.
-- Một endpoint quản trị được thêm để xử lý sự cố rồi bị quên.
-- Webhook hoặc callback còn được đăng ký ở hệ thống bên ngoài dù dịch vụ đã thay đổi.
+- A team deploys an API under a separate address without registering it with the platform team.
+- A new gateway is configured while the legacy backend remains directly reachable.
+- An old API version is still used by mobile apps or partners.
+- Testing or preview environments are created automatically and left open after testing.
+- An administrative endpoint was added during incident handling and forgotten.
+- A webhook or callback remains registered on an external system even after the service changed.
 
-Khi phát hiện API chưa biết, cần xác minh chủ sở hữu, mục đích, môi trường, dữ liệu và phạm vi truy cập trước khi quyết định giữ, hạn chế hoặc ngừng. Không nên tự động chặn một endpoint đang phục vụ nghiệp vụ quan trọng nếu chưa đánh giá tác động và phối hợp với chủ sở hữu. Với exposure nguy hiểm rõ ràng, cần xử lý theo quy trình ứng phó hoặc kiểm soát khẩn cấp của tổ chức.
+When an unknown API is discovered, verify its owner, purpose, environment, data, and access scope before deciding to keep, restrict, or retire it. Do not automatically block an endpoint serving a critical business flow without assessing impact and coordinating with the owner. For clearly dangerous exposure, handle according to the organization's emergency response or control procedures.
 
-## 3. Phân loại API theo exposure và mục đích
+## 3. Classifying APIs by exposure and purpose
 
-Phân loại giúp chọn mức kiểm soát và chủ sở hữu phù hợp. Một cách phân loại thực tế là dựa trên đối tượng có thể gọi và vai trò của API.
+Classification helps choose appropriate controls and owners. A practical classification is based on who can call the API and its role.
 
-| Nhóm API | Đặc điểm | Điểm cần kiểm soát |
+| API category | Characteristics | Control points |
 |---|---|---|
-| Public API | Có thể truy cập từ Internet, dành cho người dùng hoặc developer bên ngoài | Xác thực phù hợp, giới hạn lưu lượng, kiểm tra đầu vào, quản lý abuse và công bố phiên bản |
-| Partner API | Dành cho đối tác hoặc khách hàng tổ chức | Danh tính đối tác, phạm vi quyền, hợp đồng dữ liệu, xoay vòng credential và theo dõi sử dụng |
-| Internal API | Chỉ dành cho dịch vụ hoặc người dùng trong mạng/tổ chức | Xác minh danh tính workload, phân quyền theo dịch vụ, phân đoạn mạng và giám sát |
-| Administrative API | Thực hiện thao tác quản trị hoặc thay đổi cấu hình | Quyền đặc biệt, xác thực mạnh, kiểm soát truy cập đặc quyền, audit và phê duyệt |
-| Machine-to-machine API | Được workload, job hoặc hệ thống tự động gọi | Danh tính workload, credential ngắn hạn khi khả thi, giới hạn scope và quản lý secret |
-| Event callback / webhook | Nhận hoặc gửi sự kiện giữa các hệ thống | Xác minh nguồn gửi, chữ ký, chống phát lại, kiểm soát đích đến và xử lý retry |
+| Public API | Reachable from the Internet, intended for external users or developers | Appropriate authentication, rate limiting, input validation, abuse management, and version publishing |
+| Partner API | Intended for partners or organizational customers | Partner identity, permission scopes, data agreements, credential rotation, and usage tracking |
+| Internal API | Only for services or users within the network/organization | Workload identity verification, per-service authorization, network segmentation, and monitoring |
+| Administrative API | Performs admin operations or critical config changes | Special privileges, strong authentication, privileged access control, auditing, and approvals |
+| Machine-to-machine API | Called by workloads, jobs, or automated systems | Workload identity, short-lived credentials where feasible, scope limits, and secrets management |
+| Event callback / webhook | Receives or sends events between systems | Source verification, signatures, replay protection, destination control, and retry handling |
 
-Một API có thể thuộc nhiều nhóm theo cách triển khai. Ví dụ, public API vẫn có endpoint quản trị riêng; internal API có thể được gọi từ nhiều cloud account. Vì vậy, cần ghi rõ exposure theo từng điểm truy cập và endpoint nhạy cảm, không chỉ gắn một nhãn chung cho toàn dịch vụ.
+An API can belong to multiple categories depending on deployment. For example, a public API may have separate admin endpoints; an internal API may be called from multiple cloud accounts. Therefore, record exposure per access point and sensitive endpoint rather than applying a single broad label to the whole service.
 
-## 4. Gán chủ sở hữu API
+## 4. Assigning API ownership
 
-Mỗi API cần có một chủ sở hữu có thể chịu trách nhiệm khi có thay đổi, lỗ hổng, sự cố hoặc yêu cầu ngừng dịch vụ. Chủ sở hữu không nhất thiết là người trực tiếp viết mã. Có thể tách trách nhiệm thành các vai trò:
+Every API needs an accountable owner for changes, vulnerabilities, incidents, or retirement requests. The owner does not have to be the person writing code directly. Responsibilities can be split across roles:
 
-- **Business owner:** xác nhận mục đích nghiệp vụ, đối tượng sử dụng, mức độ quan trọng và nhu cầu duy trì API.
-- **Technical owner:** chịu trách nhiệm về thiết kế, triển khai, cấu hình, vận hành và khắc phục lỗi kỹ thuật.
-- **Data owner hoặc data steward:** xác nhận phân loại dữ liệu, mục đích xử lý, quyền truy cập và yêu cầu lưu giữ.
-- **Platform/API gateway owner:** quản lý hạ tầng trung gian, policy dùng chung, routing và telemetry.
-- **Security contact:** phối hợp đánh giá rủi ro, yêu cầu kiểm soát và xử lý phát hiện bảo mật.
+- **Business owner:** confirms business purpose, target consumers, criticality, and ongoing need for the API.
+- **Technical owner:** accountable for design, implementation, configuration, operations, and technical remediation.
+- **Data owner or data steward:** confirms data classification, processing purpose, access permissions, and retention requirements.
+- **Platform/API gateway owner:** manages intermediary infrastructure, shared policies, routing, and telemetry.
+- **Security contact:** coordinates risk assessments, control requirements, and remediation of security findings.
 
-Một nhóm có thể đảm nhiệm nhiều vai trò, nhưng hồ sơ phải cho biết ai có quyền quyết định và ai thực hiện xử lý. Một giá trị owner chỉ ghi team-api là quá chung nếu không có kênh liên hệ, người trực hoặc quy trình chuyển giao.
+One team can hold multiple roles, but the record must show who has decision authority and who executes fixes. An owner value listing only `team-api` is too vague without a contact channel, on-call rotation, or handover process.
 
-Khi nhóm sở hữu thay đổi, cần cập nhật catalog cùng thời điểm bàn giao. Không để API production tiếp tục hoạt động mà không có nhóm chịu trách nhiệm hoặc không có cơ chế tiếp nhận cảnh báo.
+When the owning team changes, update the catalog at the same time as the handover. Do not leave a production API running without an accountable team or alert intake mechanism.
 
-## 5. Mô tả ranh giới và luồng dữ liệu của API
+## 5. Describing API boundaries and data flows
 
-Để đánh giá attack surface, hồ sơ API cần mô tả cả đường đi của request và dữ liệu mà API xử lý.
+To evaluate the attack surface, an API record needs to describe both the request path and the data the API processes.
 
-Một request thường đi qua client, DNS, CDN hoặc WAF, API gateway, lớp xác thực, service backend và các hệ thống dữ liệu. Không phải kiến trúc nào cũng có đủ các lớp này; điều cần làm là xác định thành phần thực tế và ranh giới tin cậy tại mỗi bước.
+A request typically traverses the client, DNS, CDN or WAF, API gateway, authentication layer, backend service, and data systems. Not every architecture has all these layers; what matters is identifying actual components and trust boundaries at each step.
 
-Với mỗi API hoặc nhóm endpoint, hãy ghi nhận:
+For each API or endpoint group, record:
 
-1. **Nguồn gọi:** trình duyệt, ứng dụng di động, đối tác, workload nội bộ hay hệ thống quản trị.
-2. **Điểm vào:** hostname, path, method, protocol, gateway hoặc ingress.
-3. **Danh tính:** người dùng, client application, service account hoặc workload identity.
-4. **Quyền:** scope, role, policy và kiểm tra quyền trên từng đối tượng dữ liệu.
-5. **Dữ liệu đầu vào:** tham số, payload, file, header và dữ liệu có thể điều khiển bởi caller.
-6. **Dữ liệu đầu ra:** thông tin được trả về, thay đổi hoặc phát sinh qua sự kiện.
-7. **Đích và phụ thuộc:** service, database, queue, object storage hoặc API bên thứ ba.
-8. **Kiểm soát:** validation, authorization, rate limit, logging, mã hóa và bảo vệ secret.
+1. **Caller source:** browser, mobile app, partner, internal workload, or admin system.
+2. **Entry point:** hostname, path, method, protocol, gateway, or ingress.
+3. **Identity:** user, client application, service account, or workload identity.
+4. **Permissions:** scopes, roles, policies, and object-level permission checks.
+5. **Input data:** parameters, payloads, files, headers, and caller-controllable data.
+6. **Output data:** information returned, modified, or emitted via events.
+7. **Targets and dependencies:** services, databases, queues, object storage, or third-party APIs.
+8. **Controls:** validation, authorization, rate limits, logging, encryption, and secret protection.
 
-Ví dụ, endpoint GET /customers/{id} có thể được xác thực hợp lệ nhưng vẫn có rủi ro nếu API chỉ kiểm tra người gọi đã đăng nhập mà không xác minh người đó được phép đọc khách hàng có ID tương ứng. Do đó, catalog nên chỉ ra loại tài nguyên và quy tắc phân quyền ở mức đối tượng, nhất là với API đọc hoặc sửa dữ liệu nhạy cảm.
+For example, the endpoint `GET /customers/{id}` may be validly authenticated yet still carry risk if the API only checks that the caller is logged in without verifying that they are allowed to read the customer with that specific ID. Thus, the catalog should indicate resource types and object-level authorization rules, especially for APIs reading or modifying sensitive data.
 
-Không ghi token, mật khẩu, private key hoặc dữ liệu cá nhân thực vào catalog. Chỉ ghi loại credential, nơi quản lý secret, danh tính liên quan và cách xoay vòng. Tài liệu API cần dùng dữ liệu giả lập hoặc đã được làm sạch.
+Do not record tokens, passwords, private keys, or real personal data in the catalog. Record only credential types, secret storage locations, related identities, and rotation methods. API documentation should use simulated or sanitized data.
 
-## 6. Mẫu hồ sơ API asset
+## 6. API asset record template
 
-Một hồ sơ API có thể dùng các trường sau. Tổ chức có thể mở rộng hoặc điều chỉnh theo nền tảng, nhưng nên giữ định danh, chủ sở hữu, exposure, dữ liệu, xác thực, phụ thuộc và trạng thái vòng đời nhất quán.
+An API record can use the following fields. Organizations may extend or tailor it to their platform, but should keep identifiers, owners, exposure, data, authentication, dependencies, and lifecycle status consistent.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| api_id | Định danh ổn định | orders-api-v2 |
-| service_name | Dịch vụ nghiệp vụ | Orders |
-| base_url | Điểm truy cập đã chuẩn hóa | https://api.example.test/v2 |
-| protocol | Giao thức | HTTPS |
-| api_style | Kiểu API | REST |
-| environment | Môi trường | production |
-| exposure | Phạm vi truy cập | partner |
-| business_owner | Chủ sở hữu nghiệp vụ | commerce-product |
-| technical_owner | Nhóm kỹ thuật | team-orders |
-| authentication | Cơ chế xác thực | OAuth 2.0 |
-| authorization_model | Cách phân quyền | scope + object-level authorization |
-| data_classification | Mức phân loại dữ liệu | confidential |
-| dependencies | Phụ thuộc chính | identity-provider, orders-db |
-| specification | Vị trí tài liệu giao diện | Đường dẫn OpenAPI trong kho mã |
-| lifecycle_status | Trạng thái | active |
-| last_reviewed | Ngày rà soát gần nhất | 2026-11-28 |
+| api_id | Stable identifier | orders-api-v2 |
+| service_name | Business service | Orders |
+| base_url | Normalized access point | https://api.example.test/v2 |
+| protocol | Protocol | HTTPS |
+| api_style | API style | REST |
+| environment | Environment | production |
+| exposure | Access scope | partner |
+| business_owner | Business owner | commerce-product |
+| technical_owner | Technical team | team-orders |
+| authentication | Authentication mechanism | OAuth 2.0 |
+| authorization_model | Authorization approach | scope + object-level authorization |
+| data_classification | Data classification level | confidential |
+| dependencies | Key dependencies | identity-provider, orders-db |
+| specification | Interface doc location | OpenAPI path in code repo |
+| lifecycle_status | Status | active |
+| last_reviewed | Latest review date | 2026-11-28 |
 
-Ví dụ bản ghi JSON rút gọn:
+Abbreviated JSON record example:
 
 ~~~json
 {
@@ -154,90 +154,90 @@ Ví dụ bản ghi JSON rút gọn:
 }
 ~~~
 
-Các tên miền và nhóm trong ví dụ chỉ mang tính minh họa. Không dùng ví dụ này làm cấu hình triển khai thực tế. Một catalog tốt cần liên kết được hồ sơ API với tài liệu giao diện, cấu hình gateway, hồ sơ dịch vụ và quy trình quản lý thay đổi.
+Domain names and teams in the example are illustrative only. Do not use this example as an actual deployment configuration. A good catalog should link API records with interface specifications, gateway configurations, service records, and change management workflows.
 
-## 7. Đánh giá rủi ro theo từng API
+## 7. Assessing risk per API
 
-Mức độ quan trọng của API không chỉ phụ thuộc vào việc nó public hay internal. Cần kết hợp khả năng tiếp cận, quyền mà API cấp, dữ liệu được xử lý, tác động nghiệp vụ và mức độ kiểm soát.
+An API's criticality does not depend solely on whether it is public or internal. Combine reachability, permissions granted by the API, processed data, business impact, and control strength.
 
-Các câu hỏi đánh giá chính:
+Key assessment questions:
 
-- API có thể truy cập từ Internet, đối tác, mạng nội bộ hay chỉ workload cụ thể?
-- Có endpoint quản trị hoặc thao tác thay đổi trạng thái quan trọng không?
-- Xác thực có gắn đúng issuer, audience, client và danh tính không?
-- Phân quyền có được kiểm tra trên từng chức năng và từng đối tượng không?
-- API có nhận dữ liệu do caller kiểm soát, file, URL hoặc callback không?
-- Dữ liệu trả về có chứa thông tin nhạy cảm hoặc vượt quá nhu cầu không?
-- Có giới hạn request, kích thước payload, timeout và chi phí xử lý không?
-- API gọi tới dịch vụ nào và danh tính của API có quyền gì ở hệ thống đích?
-- Có log đủ để truy vết nhưng tránh ghi credential hoặc dữ liệu nhạy cảm không?
-- Có phiên bản cũ, endpoint không còn tài liệu hoặc backend có thể truy cập trực tiếp không?
+- Can the API be accessed from the Internet, partners, internal networks, or specific workloads only?
+- Are there administrative endpoints or critical state-changing operations?
+- Is authentication bound properly to the issuer, audience, client, and identity?
+- Is authorization checked at both the function and object levels?
+- Does the API accept caller-controlled data, files, URLs, or callbacks?
+- Does returned data contain sensitive information or exceed what is necessary?
+- Are request rate limits, payload size limits, timeouts, and processing cost limits in place?
+- Which services does the API call, and what permissions does the API's identity hold on target systems?
+- Is logging sufficient for traceability while avoiding recording credentials or sensitive data?
+- Are there legacy versions, undocumented endpoints, or backends reachable directly?
 
-Ví dụ, một API nội bộ dùng cho thao tác cấp quyền cloud có thể có rủi ro cao hơn một public API chỉ trả về nội dung công khai. Một webhook nhận sự kiện từ bên thứ ba có thể tạo đường vào quan trọng nếu chữ ký không được xác minh hoặc payload được dùng để kích hoạt hành động đặc quyền.
+For example, an internal API performing cloud permission provisioning may carry higher risk than a public API returning only public content. A webhook receiving events from a third party can create a critical entry path if signatures are unverified or payloads are used to trigger privileged actions.
 
-Nên ưu tiên xử lý API có một hoặc nhiều đặc điểm: không có chủ sở hữu; public exposure không rõ mục đích; xác thực hoặc phân quyền yếu; truy cập dữ liệu nhạy cảm; có quyền quản trị; backend có thể bị gọi vòng qua gateway; hoặc phiên bản cũ vẫn hoạt động ngoài kế hoạch.
+Prioritize APIs with one or more characteristics: no owner; unclear-purpose public exposure; weak authentication or authorization; access to sensitive data; administrative privileges; backends reachable bypassing the gateway; or legacy versions remaining active outside plan.
 
-## 8. Quản lý phiên bản và vòng đời API
+## 8. Managing API versioning and lifecycle
 
-API thường tồn tại lâu hơn một lần triển khai ứng dụng. Việc phát hành phiên bản mới không tự động loại bỏ phiên bản cũ. Catalog cần thể hiện trạng thái và mối quan hệ giữa các phiên bản.
+APIs often outlive a single application deployment. Releasing a new version does not automatically eliminate old versions. The catalog should represent the status and relationships across versions.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Proposed:** API được đề xuất, xác định mục đích, chủ sở hữu, dữ liệu và người dùng dự kiến.
-2. **Designed:** giao diện, xác thực, phân quyền, luồng dữ liệu và yêu cầu vận hành được thiết kế.
-3. **Active:** API được triển khai, công bố và đưa vào kiểm kê.
-4. **Deprecated:** API vẫn hoạt động nhưng không khuyến khích tích hợp mới; người dùng được thông báo kế hoạch chuyển đổi.
-5. **Sunset scheduled:** đã xác định ngày ngừng, danh sách consumer bị ảnh hưởng và phương án chuyển đổi.
-6. **Retired:** route, backend và quyền truy cập đã được thu hồi, đồng thời có bằng chứng xác minh.
+1. **Proposed:** API is proposed; purpose, owner, data, and expected consumers are defined.
+2. **Designed:** interface, authentication, authorization, data flows, and operational requirements are designed.
+3. **Active:** API is deployed, published, and entered into the inventory.
+4. **Deprecated:** API still operates, but new integrations are discouraged; consumers are notified of migration plans.
+5. **Sunset scheduled:** retirement date, list of affected consumers, and migration path are set.
+6. **Retired:** routes, backends, and access permissions are revoked, with verification evidence.
 
-Khi ngừng một phiên bản, cần kiểm tra gateway route, ingress, backend, DNS, chứng chỉ, client credential, service account, webhook, tài liệu developer và consumer bên ngoài. Nếu backend vẫn truy cập trực tiếp được, việc xóa route ở gateway chưa đủ để loại bỏ điểm vào.
+When retiring a version, check gateway routes, ingress, backends, DNS, certificates, client credentials, service accounts, webhooks, developer documentation, and external consumers. If the backend remains directly reachable, removing the gateway route alone is not enough to close the entry point.
 
-Nên có chính sách thời hạn hỗ trợ phiên bản, thời gian thông báo, ngoại lệ và người có quyền phê duyệt gia hạn. API không rõ consumer không có nghĩa là API không còn được dùng; cần kiểm tra log và trao đổi với chủ sở hữu trước khi thu hồi.
+Have policies for version support windows, notification lead times, exceptions, and approval authority for extensions. An API with unknown consumers does not mean the API is unused; check logs and consult the owner before revoking.
 
-## 9. Tích hợp API asset vào quy trình phát triển và vận hành
+## 9. Integrating API assets into development and operations workflows
 
-Catalog sẽ nhanh chóng lỗi thời nếu chỉ cập nhật thủ công sau khi triển khai. Nên gắn việc đăng ký và cập nhật API với các điểm kiểm soát trong vòng đời phát triển:
+A catalog quickly becomes stale if updated only manually after deployment. Tie API registration and updates to checkpoints in the development lifecycle:
 
-- **Khi thiết kế:** tạo định danh, khai báo owner, exposure, dữ liệu, xác thực, quyền và dependency.
-- **Khi review mã:** kiểm tra API specification, route mới, thay đổi schema và endpoint nhạy cảm.
-- **Trong CI/CD:** xác minh metadata bắt buộc, kiểm tra khác biệt giao diện và policy trước khi triển khai.
-- **Khi triển khai:** đồng bộ trạng thái từ gateway, cloud và service catalog; ghi nhận phiên bản và môi trường.
-- **Khi vận hành:** đối chiếu API đang được quan sát với catalog; phát hiện route không khai báo, traffic bất thường và thay đổi quyền.
-- **Khi ngừng:** theo dõi consumer, thu hồi điểm vào và credential, xác minh backend không còn truy cập ngoài dự kiến.
+- **At design:** create identifier, declare owner, exposure, data, authentication, permissions, and dependencies.
+- **At code review:** check API specifications, new routes, schema changes, and sensitive endpoints.
+- **In CI/CD:** verify mandatory metadata, check interface diffs, and validate policies before deployment.
+- **At deployment:** sync state from gateway, cloud, and service catalog; record version and environment.
+- **In operations:** reconcile observed APIs against the catalog; detect undeclared routes, anomalous traffic, and permission changes.
+- **At retirement:** track consumers, revoke entry points and credentials, and verify the backend is no longer reachable unexpectedly.
 
-Một số kiểm soát có thể tự động hóa, chẳng hạn từ chối triển khai API production nếu thiếu owner hoặc metadata exposure, cảnh báo khi route public mới xuất hiện, hoặc phát hiện một backend có thể truy cập trực tiếp ngoài gateway. Quy tắc tự động cần có cơ chế xử lý ngoại lệ và chủ sở hữu rõ ràng để tránh làm gián đoạn thay đổi hợp lệ.
+Some controls can be automated, such as rejecting a production API deployment missing owner or exposure metadata, alerting when new public routes appear, or detecting a backend directly reachable outside the gateway. Automated rules need exception handling and clear owners to avoid disrupting legitimate changes.
 
-## 10. Chỉ số chất lượng kiểm kê API
+## 10. API inventory quality metrics
 
-Có thể dùng các chỉ số sau để đánh giá khả năng quản lý API asset:
+Use the following metrics to evaluate API asset management capability:
 
-- **Tỷ lệ API có chủ sở hữu:** số API đang hoạt động có business owner và technical owner trên tổng số API đã xác minh.
-- **Độ bao phủ catalog:** tỷ lệ API quan sát được từ gateway, cloud hoặc log đã được đối chiếu với catalog.
-- **Tỷ lệ API có tài liệu hiện hành:** API đang hoạt động có specification và phiên bản khớp triển khai.
-- **Tỷ lệ API đã phân loại dữ liệu và exposure:** cho biết khả năng xác định phạm vi rủi ro.
-- **Số shadow API và zombie API:** các giao diện đang hoạt động nhưng chưa được quản lý hoặc đã quá hạn ngừng.
-- **Thời gian xử lý API không rõ chủ sở hữu:** từ khi phát hiện đến khi xác minh và giao trách nhiệm.
-- **Tỷ lệ phiên bản hết hỗ trợ còn hoạt động:** phản ánh chất lượng quản lý vòng đời.
-- **Tỷ lệ phát hiện đã được xác minh:** giúp đánh giá độ tin cậy của nguồn phát hiện và quy trình xử lý.
+- **API ownership rate:** active APIs with verified business owner and technical owner out of total verified APIs.
+- **Catalog coverage:** percentage of APIs observed from gateways, cloud, or logs that are reconciled with the catalog.
+- **Current documentation rate:** active APIs whose specifications and versions match deployment.
+- **Data and exposure classification rate:** indicates capability to scope risk.
+- **Number of shadow APIs and zombie APIs:** active interfaces that are unmanaged or past retirement deadlines.
+- **Time to resolve unowned APIs:** from discovery to verification and accountability assignment.
+- **Percentage of end-of-support versions still active:** reflects lifecycle management quality.
+- **Verified finding rate:** helps assess discovery source reliability and handling workflow.
 
-Cần xem các chỉ số theo mức độ quan trọng và môi trường. Tỷ lệ bao phủ cao không đảm bảo API được bảo vệ tốt nếu metadata sai hoặc owner không thực sự chịu trách nhiệm. Định kỳ lấy mẫu để xác minh catalog phản ánh đúng cấu hình và lưu lượng thực tế.
+Review metrics by criticality and environment. High coverage does not guarantee APIs are well protected if metadata is inaccurate or owners do not actively take responsibility. Periodically sample records to verify the catalog matches actual configurations and traffic.
 
-## 11. Checklist rà soát một API asset
+## 11. API asset review checklist
 
-Khi thêm mới hoặc rà soát API, hãy kiểm tra:
+When adding or reviewing an API, verify:
 
-- [ ] API có định danh ổn định, tên, mục đích và phiên bản rõ ràng.
-- [ ] Hostname, base path, route, giao thức và môi trường đã được ghi nhận.
-- [ ] Exposure được xác định theo từng điểm truy cập.
-- [ ] Có business owner, technical owner và kênh liên hệ chịu trách nhiệm.
-- [ ] Người dùng, client hoặc workload được phép gọi đã được xác định.
-- [ ] Cơ chế xác thực, scope, role và kiểm tra quyền trên đối tượng đã được mô tả.
-- [ ] Loại dữ liệu nhận, trả về và thay đổi đã được phân loại.
-- [ ] Gateway, backend, database, queue và API bên thứ ba được ghi nhận là phụ thuộc.
-- [ ] Có specification phù hợp với phiên bản đang triển khai.
-- [ ] Logging, giám sát, giới hạn request và xử lý lỗi phù hợp với mức rủi ro.
-- [ ] Không có secret hoặc dữ liệu nhạy cảm thực trong catalog hay tài liệu API.
-- [ ] Có ngày rà soát, trạng thái vòng đời và kế hoạch ngừng phiên bản cũ.
-- [ ] API được quan sát trong hệ thống thực tế đã được đối chiếu với catalog.
+- [ ] The API has a stable identifier, name, purpose, and clear version.
+- [ ] Hostname, base path, routes, protocol, and environment are recorded.
+- [ ] Exposure is defined per access point.
+- [ ] Accountable business owner, technical owner, and contact channel are assigned.
+- [ ] Authorized users, clients, or workloads are identified.
+- [ ] Authentication mechanism, scopes, roles, and object-level permission checks are described.
+- [ ] Received, returned, and modified data types are classified.
+- [ ] Gateway, backend, database, queue, and third-party APIs are recorded as dependencies.
+- [ ] Specifications match the deployed version.
+- [ ] Logging, monitoring, request limits, and error handling fit the risk level.
+- [ ] No secrets or real sensitive data appear in the catalog or API docs.
+- [ ] Review date, lifecycle status, and legacy version retirement plan exist.
+- [ ] APIs observed in live systems are reconciled against the catalog.
 
-API asset là một phần quan trọng của attack surface vì mỗi giao diện có thể tạo ra một đường tương tác với dữ liệu và chức năng của hệ thống. Kiểm kê đầy đủ cần kết hợp điểm truy cập, phiên bản, exposure, danh tính, quyền, dữ liệu, phụ thuộc và chủ sở hữu. Khi catalog được cập nhật cùng quy trình phát triển và vận hành, tổ chức có thể nhận ra API không được quản lý, ưu tiên kiểm soát đúng giao diện và thu hồi an toàn những phiên bản không còn cần thiết.
+API assets are a vital part of the attack surface because every interface creates an interaction path with system data and functionality. A complete inventory must combine access points, versions, exposure, identities, permissions, data, dependencies, and ownership. When the catalog stays updated alongside development and operations workflows, organizations can spot unmanaged APIs, prioritize controls on the right interfaces, and safely retire versions that are no longer needed.

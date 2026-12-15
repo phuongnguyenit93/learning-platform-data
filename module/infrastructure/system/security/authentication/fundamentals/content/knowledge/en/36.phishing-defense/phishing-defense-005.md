@@ -1,44 +1,44 @@
-# Origin binding — Ràng buộc xác thực với đúng nguồn gốc web
+# Origin binding
 
-> **Chương:** Chống phishing  
-> **Chủ đề:** Origin binding  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này giải thích cách ràng buộc một lần xác thực với nguồn gốc web dự kiến, đặc biệt trong WebAuthn/passkey, OAuth/OIDC callback, cookie và các request giữa origin; đồng thời phân biệt origin binding với TLS, CORS, device binding và transaction confirmation.
+> **Chapter:** Phishing defense  
+> **Topic:** Origin binding  
+> **Scope:** This lesson belongs to the SECURITY_AUTHENTICATION_FUNDAMENTALS module, exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. It explains how to bind an authentication event to the intended web origin, particularly in WebAuthn/passkeys, OAuth/OIDC callbacks, cookies, and cross-origin requests; while distinguishing origin binding from TLS, CORS, device binding, and transaction confirmation.
 
-## 1. Origin binding là gì?
+## 1. What is Origin Binding?
 
-**Origin binding (ràng buộc nguồn gốc)** là nguyên tắc gắn một credential, response hoặc thao tác xác thực với đúng nguồn gốc web mà ứng dụng dự kiến. Nhờ vậy, bằng chứng được tạo cho website hợp lệ không thể tùy tiện sử dụng ở một website giả mạo có địa chỉ khác.
+**Origin binding** is the principle of tying a credential, response, or authentication operation to the exact web origin expected by the application. As a result, proof generated for a legitimate website cannot be arbitrarily reused on a spoofed website at a different address.
 
-Ví dụ, Mai đăng nhập vào `https://login.example.edu` bằng passkey. Trình duyệt và authenticator thực hiện WebAuthn cho relying party ID (RP ID) đã cấu hình. Assertion mang thông tin origin của trang gọi API WebAuthn và hash của RP ID. Server kiểm tra cả hai theo cấu hình của mình. Nếu Mai bị dụ mở một website giả có tên gần giống, chẳng hạn `https://login-example.edu`, passkey của `example.edu` không thể được dùng như credential hợp lệ cho RP ID của website giả đó.
+For example, Mai signs into `https://login.example.edu` using a passkey. The browser and authenticator execute WebAuthn for the configured relying party ID (RP ID). The assertion carries the origin of the page invoking the WebAuthn API and the hash of the RP ID. The server validates both against its configuration. If Mai is lured into opening a fake website with a similar name, such as `https://login-example.edu`, the passkey for `example.edu` cannot be used as a valid credential for that fake website's RP ID.
 
-Origin binding là một lớp phòng vệ quan trọng trước phishing, nhưng không giải quyết mọi vấn đề:
-- Nó không ngăn người dùng tự nhập password vào một trang giả.
-- Nó không bảo đảm thiết bị hoặc browser không bị malware kiểm soát.
-- Nó không tự xác minh người dùng đã đọc đúng nội dung giao dịch.
-- Nó không thay thế kiểm tra issuer, audience, session, authorization hoặc trạng thái account.
+Origin binding is an important defense layer against phishing, yet does not solve every problem:
+- It does not stop users from manually entering passwords on a fake page.
+- It does not guarantee the device or browser is free of malware control.
+- It does not automatically verify the user read the transaction details accurately.
+- It does not replace issuer, audience, session, authorization, or account state checks.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa origin theo scheme, host và port.
-2. Phân biệt origin với URL, site, domain, RP ID và TLS certificate.
-3. Giải thích cách WebAuthn ràng buộc assertion với origin và RP ID.
-4. Xác minh `clientDataJSON.origin`, `authenticatorData.rpIdHash`, challenge và chữ ký.
-5. Thiết kế RP ID và allowlist origin phù hợp, tránh wildcard quá rộng.
-6. Kết hợp redirect URI, state, nonce và PKCE trong OAuth/OIDC.
-7. Bảo vệ cookie, CSRF và `postMessage` theo ranh giới origin.
-8. Nhận diện rủi ro từ subdomain, IDN homograph, reverse proxy và cấu hình Host.
-9. Hiểu giới hạn của origin binding và xây dựng kiểm thử chống phishing.
+1. Define origin in terms of scheme, host, and port.
+2. Distinguish origin from URL, site, domain, RP ID, and TLS certificate.
+3. Explain how WebAuthn binds assertions to origin and RP ID.
+4. Validate `clientDataJSON.origin`, `authenticatorData.rpIdHash`, challenge, and signature.
+5. Design appropriate RP IDs and origin allowlists without overly broad wildcards.
+6. Combine redirect URIs, `state`, `nonce`, and PKCE in OAuth/OIDC.
+7. Protect cookies, CSRF, and `postMessage` along origin boundaries.
+8. Identify risks from subdomains, IDN homographs, reverse proxies, and Host header configurations.
+9. Understand the limitations of origin binding and build anti-phishing tests.
 
-## 2. Origin được cấu thành như thế nào?
+## 2. How Is an Origin Constructed?
 
-Trong web platform, một origin thông thường được xác định bởi bộ ba:
+In the web platform, a typical origin is defined by a tuple of three components:
 
-- **Scheme:** giao thức, ví dụ `https` hoặc `http`.
-- **Host:** hostname hoặc địa chỉ host đã được URL parser chuẩn hóa.
-- **Port:** cổng kết nối hiệu lực.
+- **Scheme:** the protocol, such as `https` or `http`.
+- **Host:** the hostname or host address normalized by a URL parser.
+- **Port:** the effective connection port.
 
-Ví dụ:
+Examples:
 
 | URL | Origin |
 | --- | --- |
@@ -48,116 +48,116 @@ Ví dụ:
 | `http://login.example.edu` | `http://login.example.edu` |
 | `https://portal.example.edu` | `https://portal.example.edu` |
 
-Path, query và fragment không thuộc origin. Hai URL có path khác nhau nhưng cùng scheme, host và port thường có cùng origin. Ngược lại, đổi scheme, host hoặc port có thể tạo origin khác.
+Path, query, and fragment are not part of the origin. Two URLs with different paths sharing the same scheme, host, and port generally share the same origin. Conversely, changing scheme, host, or port produces a different origin.
 
-Port mặc định được URL parser chuẩn hóa theo scheme: HTTPS thường dùng 443 và HTTP thường dùng 80. Không tự viết logic so sánh origin bằng cách cắt chuỗi URL hoặc bỏ port theo suy đoán; hãy dùng parser chuẩn và quy tắc của giao thức.
+Default ports are normalized by URL parsers according to scheme: HTTPS normally uses 443 and HTTP normally uses 80. Never implement origin comparison logic by slicing URL strings or stripping ports based on guesses; use standard parsers and protocol rules.
 
-## 3. Phân biệt origin, site, domain, RP ID và URL
+## 3. Distinguishing Origin, Site, Domain, RP ID, and URL
 
-Các khái niệm gần nhau nhưng có mục đích khác nhau:
+Related concepts serve different purposes:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **URL** | Địa chỉ đầy đủ của tài nguyên | `https://login.example.edu/account?tab=security` |
+| **URL** | Full address of a resource | `https://login.example.edu/account?tab=security` |
 | **Origin** | Scheme + host + port | `https://login.example.edu` |
-| **Site** | Khái niệm dùng trong một số chính sách browser, thường dựa trên scheme và registrable domain | `https://example.edu` |
-| **Domain/hostname** | Tên host trong DNS | `login.example.edu` |
-| **RP ID** | Domain identifier mà WebAuthn credential được ràng buộc vào | `example.edu` |
-| **TLS certificate identity** | Tên host mà chứng chỉ máy chủ được cấp để xác minh kết nối TLS | `login.example.edu` |
+| **Site** | Concept used in some browser policies, usually based on scheme and registrable domain | `https://example.edu` |
+| **Domain/hostname** | Host name in DNS | `login.example.edu` |
+| **RP ID** | Domain identifier to which WebAuthn credentials are bound | `example.edu` |
+| **TLS certificate identity** | Hostname to which a server certificate is issued to verify TLS connections | `login.example.edu` |
 
-Origin và site không đồng nghĩa. Ví dụ `https://login.example.edu` và `https://portal.example.edu` là hai origin khác nhau nhưng có thể được xem là same-site theo quy tắc browser. Vì thế, cookie SameSite và same-origin policy giải quyết các vấn đề khác nhau.
+Origin and site are not synonymous. For instance, `https://login.example.edu` and `https://portal.example.edu` are two distinct origins yet can be considered same-site under browser rules. Consequently, `SameSite` cookies and the same-origin policy address different problems.
 
-RP ID không phải origin: nó không chứa scheme hoặc port. Một origin như `https://login.example.edu` có thể dùng RP ID `login.example.edu`, và trong điều kiện hợp lệ có thể dùng domain cha `example.edu`. Server vẫn phải xác minh origin cụ thể được phép.
+RP ID is not an origin: it contains neither scheme nor port. An origin such as `https://login.example.edu` can use RP ID `login.example.edu`, and under valid conditions can use the parent domain `example.edu`. The server must still verify the specific permitted origin.
 
-## 4. Origin binding bảo vệ trước kiểu phishing nào?
+## 4. Which Phishing Types Does Origin Binding Defend Against?
 
-Phishing site thường cố làm người dùng tin rằng họ đang đăng nhập vào dịch vụ thật. Attacker có thể:
-- đăng ký domain gần giống tên thật;
-- dùng subdomain gây nhầm lẫn;
-- sao chép giao diện và logo;
-- lấy TLS certificate hợp lệ cho domain giả;
-- chuyển tiếp password hoặc OTP người dùng nhập theo thời gian thực;
-- yêu cầu người dùng approve một lần đăng nhập do attacker khởi tạo.
+Phishing sites try to convince users they are signing into the real service. Attackers may:
+- register domains closely resembling the real name;
+- use misleading subdomains;
+- copy the UI and logos;
+- obtain a valid TLS certificate for the fake domain;
+- relay user-entered passwords or OTPs in real time;
+- ask users to approve an attacker-initiated sign-in.
 
-Nếu credential không ràng buộc với website, người dùng có thể nhập password/OTP vào trang giả và attacker relay dữ liệu tới dịch vụ thật.
+If credentials are not bound to the website, users can enter passwords/OTPs on the fake page and attackers relay that data to the real service.
 
-Với passkey/WebAuthn, authenticator tạo assertion trong ngữ cảnh RP ID; client data cũng ghi origin. Trang giả ở domain khác không thể yêu cầu authenticator tạo assertion hợp lệ cho RP ID của website thật. Server kiểm tra origin và RP ID hash nên từ chối response sai nguồn gốc.
+With passkeys/WebAuthn, the authenticator produces an assertion in the RP ID context; client data also records the origin. A fake site on a different domain cannot ask the authenticator to produce a valid assertion for the real website's RP ID. Because the server verifies origin and RP ID hash, it rejects responses from the wrong origin.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Phishing site
     participant A as Authenticator
-    participant R as RP thật
-    U->>P: Mở trang giả có giao diện giống thật
-    P->>A: Yêu cầu WebAuthn với RP ID của domain giả
-    A-->>P: Không có credential phù hợp / assertion khác RP
-    P->>R: Attacker thử dùng response giả hoặc response không đúng origin
-    R->>R: Kiểm tra origin + rpIdHash + challenge + signature
-    R-->>P: Từ chối
+    participant R as Real RP
+    U->>P: Open fake page mimicking real UI
+    P->>A: Request WebAuthn with fake domain RP ID
+    A-->>P: No matching credential / assertion for different RP
+    P->>R: Attacker attempts forged or wrong-origin response
+    R->>R: Verify origin + rpIdHash + challenge + signature
+    R-->>P: Reject
 ~~~
 
-Origin binding không ngăn mọi lừa đảo. Người dùng vẫn có thể bị lừa chuyển tiền, cấp quyền OAuth, cài malware hoặc nhập password vào trang giả. Nó làm cho một số credential proof không thể relay thành công giữa các origin khác nhau.
+Origin binding does not prevent all scams. Users can still be tricked into transferring money, granting OAuth permissions, installing malware, or entering passwords on fake pages. It prevents certain credential proofs from being successfully relayed across different origins.
 
-## 5. TLS bảo vệ kết nối nhưng không tự ngăn phishing
+## 5. TLS Protects the Connection, Not Phishing Prevention by Itself
 
-HTTPS/TLS bảo vệ tính bí mật và toàn vẹn của kênh truyền, đồng thời giúp browser xác minh server có certificate hợp lệ cho hostname đang truy cập. Tuy nhiên, attacker có thể sở hữu một domain giả và xin TLS certificate hợp lệ cho domain đó.
+HTTPS/TLS protects the confidentiality and integrity of the transport channel, while helping the browser verify the server holds a valid certificate for the accessed hostname. However, an attacker can own a fake domain and obtain a valid TLS certificate for it.
 
-Ví dụ:
-- Website thật: `https://login.example.edu`
-- Website giả: `https://login-example.edu`
+Example:
+- Real website: `https://login.example.edu`
+- Fake website: `https://login-example.edu`
 
-Cả hai có thể dùng HTTPS và hiển thị biểu tượng khóa. TLS cho biết kết nối tới hostname trong URL được bảo vệ theo certificate validation; nó không chứng minh hostname đó thuộc thương hiệu mà người dùng nghĩ tới.
+Both can use HTTPS and display the padlock icon. TLS indicates the connection to the hostname in the URL is protected per certificate validation; it does not prove that hostname belongs to the brand the user has in mind.
 
-Do đó:
-- HTTPS là điều kiện cần cho đăng nhập hiện đại.
-- HSTS giúp giảm downgrade và một số rủi ro HTTP.
-- Người dùng và hệ thống cần xác minh đúng hostname/origin.
-- Passkey/WebAuthn bổ sung ràng buộc credential với RP ID/origin.
-- Không dùng biểu tượng khóa làm bằng chứng website là dịch vụ chính thức.
+Therefore:
+- HTTPS is a baseline requirement for modern logins.
+- HSTS mitigates downgrade attacks and certain HTTP risks.
+- Users and systems must verify exact hostnames/origins.
+- Passkeys/WebAuthn add credential binding to RP ID/origin.
+- Never treat the padlock icon as proof that a website is an official service.
 
-## 6. WebAuthn ràng buộc credential với RP ID và origin
+## 6. WebAuthn Binds Credentials to RP ID and Origin
 
-Trong WebAuthn, có hai dữ liệu quan trọng:
+In WebAuthn, two fields are critical:
 
-1. **`clientDataJSON.origin`:** origin của client context đã khởi tạo thao tác WebAuthn.
-2. **`authenticatorData.rpIdHash`:** SHA-256 hash của RP ID mà authenticator sử dụng.
+1. **`clientDataJSON.origin`:** the origin of the client context that initiated the WebAuthn operation.
+2. **`authenticatorData.rpIdHash`:** the SHA-256 hash of the RP ID used by the authenticator.
 
-Authenticator ký dữ liệu gồm `authenticatorData` và hash của raw `clientDataJSON`. Server cần xác minh chữ ký bằng public key của credential đã đăng ký và kiểm tra origin/RP ID theo cấu hình tin cậy.
+The authenticator signs data consisting of `authenticatorData` and the hash of raw `clientDataJSON`. The server must verify the signature using the registered credential's public key and validate origin/RP ID against trusted configuration.
 
-Các trường thường gặp trong client data:
-- `type`: ví dụ `webauthn.get` cho assertion;
-- `challenge`: challenge do RP tạo;
-- `origin`: origin của trang;
-- `crossOrigin`: tín hiệu về ngữ cảnh cross-origin nếu có;
-- `topOrigin`: top-level origin trong một số flow cross-origin.
+Common fields in client data:
+- `type`: e.g., `webauthn.get` for an assertion;
+- `challenge`: RP-generated challenge;
+- `origin`: page origin;
+- `crossOrigin`: signal indicating cross-origin context if applicable;
+- `topOrigin`: top-level origin in certain cross-origin flows.
 
-Trong authenticator data:
-- `rpIdHash`: hash của RP ID;
-- cờ UP (User Presence);
-- cờ UV (User Verification);
-- sign counter nếu authenticator cung cấp;
-- extension data nếu được sử dụng.
+In authenticator data:
+- `rpIdHash`: hash of the RP ID;
+- UP (User Presence) flag;
+- UV (User Verification) flag;
+- sign counter if provided by the authenticator;
+- extension data if used.
 
-Không tự giải mã rồi tin payload. Các trường cần được kiểm tra như một phần của quá trình xác minh WebAuthn đầy đủ.
+Never merely decode and trust the payload. All fields must be verified as part of full WebAuthn verification.
 
-## 7. Quy trình xác minh WebAuthn origin binding
+## 7. WebAuthn Origin Binding Verification Flow
 
-Một RP verifier nên thực hiện các kiểm tra sau theo đặc tả và thư viện WebAuthn đã được kiểm chứng:
+An RP verifier should perform the following checks per specification and a vetted WebAuthn library:
 
-1. Tìm pending authentication transaction theo challenge/session đã lưu.
-2. Giải mã `clientDataJSON` nhưng giữ nguyên bytes gốc để tính hash.
-3. Kiểm tra `type` đúng với ceremony, ví dụ `webauthn.get`.
-4. Kiểm tra challenge khớp transaction, còn hạn và chưa dùng.
-5. Parse origin theo URL parser chuẩn và so sánh với allowlist origin chính xác.
-6. Xử lý `crossOrigin`/`topOrigin` theo policy; từ chối cross-origin flow nếu không được cấu hình.
-7. Tính SHA-256 của RP ID đã cấu hình và so sánh với `authenticatorData.rpIdHash`.
-8. Xác minh chữ ký trên `authenticatorData || SHA-256(clientDataJSON)` bằng public key đã gắn với credential.
-9. Kiểm tra UP và UV theo policy.
-10. Kiểm tra credential ID/account binding, trạng thái credential và các extension cần thiết.
-11. Consume challenge một lần và hoàn tất transaction theo cách chống replay.
+1. Look up the pending authentication transaction by stored challenge/session.
+2. Decode `clientDataJSON` while preserving the raw original bytes to compute the hash.
+3. Verify `type` matches the ceremony, e.g., `webauthn.get`.
+4. Verify challenge matches the transaction, is unexpired, and unused.
+5. Parse origin with a standard URL parser and compare against an exact origin allowlist.
+6. Handle `crossOrigin`/`topOrigin` per policy; reject cross-origin flows unless configured.
+7. Compute SHA-256 of the configured RP ID and compare against `authenticatorData.rpIdHash`.
+8. Verify the signature over `authenticatorData || SHA-256(clientDataJSON)` using the credential's public key.
+9. Verify UP and UV per policy.
+10. Verify credential ID/account binding, credential status, and required extensions.
+11. Consume the challenge once and finalize the transaction in a replay-resistant manner.
 
-### Minh họa dữ liệu assertion
+### Assertion Data Illustration
 
 ~~~json
 {
@@ -172,241 +172,241 @@ Một RP verifier nên thực hiện các kiểm tra sau theo đặc tả và th
 }
 ~~~
 
-Các giá trị trên chỉ minh họa cấu trúc. Không thể xác minh assertion chỉ bằng cách decode JSON; phải kiểm tra chữ ký, challenge, origin, RP ID hash, credential và flags theo WebAuthn.
+These values only illustrate structure. Assertions cannot be verified merely by decoding JSON; signature, challenge, origin, RP ID hash, credential, and flags must all be checked per WebAuthn.
 
-## 8. RP ID phải được chọn có chủ đích
+## 8. RP ID Must Be Chosen Intentionally
 
-RP ID là domain mà passkey được ràng buộc. Nó:
-- không chứa scheme;
-- không chứa port;
-- không chứa path;
-- phải thỏa quy tắc domain relationship với origin hiện tại;
-- không được là public suffix như `com` hoặc `co.uk`.
+RP ID is the domain to which passkeys are bound. It:
+- contains no scheme;
+- contains no port;
+- contains no path;
+- must satisfy domain relationship rules with the current origin;
+- must not be a public suffix like `com` or `co.uk`.
 
-Ví dụ, trang `https://login.example.edu` có thể sử dụng RP ID `login.example.edu`; tùy cấu hình hợp lệ, có thể chọn `example.edu` để chia sẻ credential giữa các subdomain thuộc cùng relying party.
+For example, `https://login.example.edu` can use RP ID `login.example.edu`; depending on valid configuration, it may choose `example.edu` to share credentials across subdomains belonging to the same relying party.
 
-### RP ID rộng có hệ quả gì?
+### What Are the Implications of a Broad RP ID?
 
-Nếu chọn RP ID ở domain cha, các subdomain hợp lệ có thể có khả năng gọi WebAuthn với RP ID đó. Điều này có thể hữu ích cho hệ thống nhiều subdomain, nhưng làm tăng tác động nếu một subdomain bị chiếm quyền hoặc có XSS.
+If the parent domain is chosen as RP ID, eligible subdomains may invoke WebAuthn with that RP ID. This helps systems with multiple subdomains, yet expands the impact if one subdomain is hijacked or suffers XSS.
 
-Server phải:
-- duy trì allowlist origin cụ thể;
-- không chấp nhận mọi subdomain chỉ vì cùng RP ID;
-- kiểm soát subdomain takeover và DNS;
-- phân tách ứng dụng không cùng trust level sang RP ID khác nếu phù hợp;
-- tránh đổi RP ID tùy tiện sau khi credential đã đăng ký vì có thể làm credential hiện tại không còn dùng được.
+The server must:
+- maintain an explicit origin allowlist;
+- not accept every subdomain merely because it shares the RP ID;
+- govern subdomain takeover and DNS;
+- isolate applications without equal trust levels onto separate RP IDs where appropriate;
+- avoid arbitrarily changing RP ID after credentials are registered, as existing credentials may become unusable.
 
-RP ID hẹp thường dễ giới hạn phạm vi hơn. Chọn RP ID rộng chỉ khi có yêu cầu kiến trúc rõ và có kiểm soát origin tương ứng.
+A narrow RP ID is generally easier to scope. Choose a broad RP ID only with clear architectural requirements and corresponding origin controls.
 
-## 9. Origin allowlist: so sánh chính xác
+## 9. Origin Allowlists: Exact Matching
 
-RP nên cấu hình danh sách origin được phép, ví dụ:
+The RP should configure an explicit list of permitted origins, such as:
 
 ~~~text
 https://login.example.edu
 https://account.example.edu
-https://localhost:8443   # chỉ cho môi trường phát triển cục bộ
+https://localhost:8443   # local development environment only
 ~~~
 
-Trong production, chỉ đưa origin thật sự cần thiết vào allowlist. Không dùng:
-- kiểm tra chuỗi con như `origin.contains("example.edu")`;
-- kiểm tra suffix thiếu dấu phân cách domain;
-- wildcard toàn bộ subdomain nếu không có threat model;
-- giá trị Host/X-Forwarded-Host do request không tin cậy cung cấp;
-- origin lấy từ query parameter hoặc form do client gửi.
+In production, include only strictly necessary origins in the allowlist. Never use:
+- substring checks like `origin.contains("example.edu")`;
+- suffix checks lacking domain label boundaries;
+- full-subdomain wildcards without a threat model;
+- `Host`/`X-Forwarded-Host` values supplied by untrusted requests;
+- origins taken from client-submitted query parameters or form fields.
 
-Ví dụ, `https://example.edu.attacker.invalid` có chứa chuỗi `example.edu` nhưng không thuộc domain đó. So sánh chuỗi con có thể chấp nhận nhầm origin giả.
+For example, `https://example.edu.attacker.invalid` contains the substring `example.edu` yet does not belong to that domain. Substring matching can mistakenly accept fake origins.
 
-Hãy parse origin theo chuẩn, chuẩn hóa scheme/host/port theo URL semantics và so sánh với cấu hình được quản trị. Không tự thêm wildcard hoặc bỏ port để “làm cho login hoạt động”.
+Parse origins according to standards, normalize scheme/host/port per URL semantics, and compare against managed configuration. Never add wildcards or strip ports just to "make login work".
 
-## 10. Origin binding không đồng nghĩa device binding
+## 10. Origin Binding Does Not Mean Device Binding
 
-WebAuthn origin binding ràng buộc credential proof với RP ID và origin. Nó không nhất thiết chứng minh:
-- private key nằm trên đúng thiết bị vật lý đã đăng ký ban đầu;
-- credential không được đồng bộ giữa thiết bị;
-- thiết bị không bị malware;
-- user đang dùng một thiết bị do tổ chức quản lý;
-- user đã xem và chấp thuận nội dung giao dịch.
+WebAuthn origin binding binds credential proof to RP ID and origin. It does not necessarily prove:
+- the private key resides on the exact physical device originally registered;
+- the credential has not been synced across devices;
+- the device is free of malware;
+- the user is on an organization-managed device;
+- the user viewed and approved transaction details.
 
-Một passkey có thể được đồng bộ qua hệ sinh thái nền tảng. Dù credential có thể dùng trên nhiều thiết bị, nó vẫn được ràng buộc với RP ID. Nếu cần device assurance, cần thêm device certificate, attestation hoặc MDM signal theo policy; các tín hiệu đó có mục đích khác và có giới hạn riêng.
+A passkey can sync across a platform ecosystem. Even when usable across multiple devices, the credential remains bound to the RP ID. If device assurance is needed, supplement with device certificates, attestation, or MDM signals per policy; those signals serve different goals and carry their own limits.
 
-## 11. Password và OTP không có origin binding tương đương
+## 11. Passwords and OTPs Lack Equivalent Origin Binding
 
-Password là secret người dùng nhập. Một trang giả có thể yêu cầu người dùng nhập password và relay tới website thật. OTP cũng có thể bị attacker chuyển tiếp theo thời gian thực.
+Passwords are user-typed secrets. A fake site can ask users to enter a password and relay it to the real website. OTPs can also be relayed by attackers in real time.
 
-Các biện pháp như:
-- kiểm tra URL và hostname;
-- password manager có domain matching;
+Measures such as:
+- URL and hostname verification;
+- password managers with domain matching;
 - MFA;
-- cảnh báo phishing;
-- rate limit;
-- phát hiện đăng nhập bất thường;
+- phishing warnings;
+- rate limiting;
+- anomalous login detection;
 
-có thể giảm rủi ro, nhưng password/OTP không có ràng buộc mật mã với origin theo cách WebAuthn làm.
+reduce risk, yet passwords/OTPs do not possess cryptographic origin binding the way WebAuthn does.
 
-TOTP không tự gắn mã với website, transaction hoặc RP ID. SMS OTP càng dễ bị relay hoặc đánh cắp qua SIM swap. Với hệ thống cần chống phishing mạnh, ưu tiên passkey/security key và kiểm tra WebAuthn đầy đủ.
+TOTP does not bind codes to a website, transaction, or RP ID. SMS OTP is even more vulnerable to relay or SIM swap theft. For systems requiring strong phishing resistance, prioritize passkeys/security keys and perform full WebAuthn verification.
 
-## 12. OAuth/OIDC: ràng buộc callback với redirect URI
+## 12. OAuth/OIDC: Binding Callbacks to Redirect URIs
 
-Trong OAuth/OIDC, authorization response phải quay về redirect URI đã đăng ký cho client. Authorization server cần kiểm tra redirect URI theo quy tắc giao thức; tránh wildcard rộng và open redirect.
+In OAuth/OIDC, authorization responses must return to the redirect URI registered for the client. The authorization server must validate redirect URIs per protocol rules; avoid broad wildcards and open redirects.
 
-RP/client nên kết hợp:
-- **Exact redirect URI registration:** chỉ chấp nhận callback đã đăng ký, theo quy tắc áp dụng.
-- **state:** ràng buộc response với browser transaction, giảm login CSRF và response mix-up.
-- **PKCE:** ràng buộc authorization code với code verifier của client đã khởi tạo request.
-- **nonce:** ràng buộc ID Token với OIDC authentication request.
-- **issuer validation:** xác minh response đến từ OP dự kiến.
-- **audience validation:** xác minh ID Token dành cho client hiện tại.
+RPs/clients should combine:
+- **Exact redirect URI registration:** accept only registered callbacks per applicable rules.
+- **state:** binds the response to the browser transaction, mitigating login CSRF and response mix-ups.
+- **PKCE:** binds the authorization code to the code verifier held by the client that initiated the request.
+- **nonce:** binds the ID Token to the OIDC authentication request.
+- **issuer validation:** verifies the response originated from the expected OP.
+- **audience validation:** verifies the ID Token is intended for the current client.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant RP as Client / RP
     participant OP as Authorization Server
-    B->>RP: Bắt đầu sign-in
-    RP->>RP: Tạo state, nonce, PKCE verifier
-    RP-->>B: Redirect tới OP với redirect_uri đã đăng ký
+    B->>RP: Start sign-in
+    RP->>RP: Generate state, nonce, PKCE verifier
+    RP-->>B: Redirect to OP with registered redirect_uri
     B->>OP: Authorization request
-    OP-->>B: Redirect về callback + code + state
+    OP-->>B: Redirect back to callback + code + state
     B->>RP: Callback
-    RP->>RP: Kiểm tra state và pending transaction
-    RP->>OP: Đổi code + PKCE verifier
+    RP->>RP: Verify state and pending transaction
+    RP->>OP: Exchange code + PKCE verifier
     OP-->>RP: ID Token / Access Token
     RP->>RP: Verify issuer, audience, signature, nonce
 ~~~
 
-OAuth redirect URI binding không giống WebAuthn origin binding, nhưng cùng góp phần ràng buộc response vào đúng client và callback. Không cho phép người dùng hoặc query parameter tùy ý chọn redirect target.
+OAuth redirect URI binding is not identical to WebAuthn origin binding, yet similarly helps bind responses to the right client and callback. Never allow users or query parameters to choose arbitrary redirect targets.
 
-## 13. Cookie và origin/host scope
+## 13. Cookies and Origin/Host Scope
 
-Cookie được gửi tự động theo domain/path và các thuộc tính browser. Cấu hình sai có thể làm credential session bị chia sẻ quá rộng.
+Cookies are sent automatically based on domain/path and browser attributes. Misconfiguration can over-expose session credentials.
 
-Khuyến nghị cho session cookie:
-- ưu tiên host-only cookie nếu không cần chia sẻ subdomain;
-- dùng `Secure` để chỉ gửi qua HTTPS;
-- dùng `HttpOnly` để JavaScript không đọc trực tiếp cookie;
-- đặt `SameSite` phù hợp với flow;
-- cân nhắc prefix `__Host-` với Path=/ và không có Domain;
-- không đặt session cookie trên domain cha nếu subdomain có mức tin cậy khác nhau.
+Recommendations for session cookies:
+- prefer host-only cookies if subdomain sharing is unnecessary;
+- use `Secure` to transmit only over HTTPS;
+- use `HttpOnly` to prevent JavaScript from reading cookies directly;
+- set `SameSite` suited to the flow;
+- consider the `__Host-` prefix with `Path=/` and no `Domain` attribute;
+- never set session cookies on a parent domain if subdomains carry different trust levels.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cookie Domain rộng không phải cách thay thế cho SSO. Nếu các subdomain cần chia sẻ đăng nhập, hãy dùng federation hoặc cơ chế session exchange được thiết kế rõ, thay vì chia sẻ bearer cookie cho mọi subdomain.
+Broad `Domain` cookies are not a substitute for SSO. If subdomains must share login state, use federation or explicitly designed session exchange mechanisms rather than sharing bearer cookies across all subdomains.
 
-## 14. CSRF và kiểm tra Origin header
+## 14. CSRF and Origin Header Checks
 
-Origin header có thể hỗ trợ server xác định nguồn của một request thay đổi trạng thái. Với endpoint nhạy cảm, server có thể kiểm tra Origin theo allowlist và dùng CSRF token/SameSite theo threat model.
+The `Origin` header can help the server identify the source of a state-changing request. For sensitive endpoints, the server can check `Origin` against an allowlist and enforce CSRF tokens/`SameSite` per threat model.
 
-Ví dụ:
-- request POST từ `https://account.example.edu` được chấp nhận nếu đó là origin hợp lệ cho endpoint;
-- request từ `https://evil.invalid` bị từ chối;
-- request thiếu Origin được xử lý theo policy rõ, không tự động coi là trusted.
+Example:
+- a POST request from `https://account.example.edu` is accepted if it is a valid origin for the endpoint;
+- a request from `https://evil.invalid` is rejected;
+- requests missing `Origin` are handled per explicit policy, never automatically treated as trusted.
 
-Không dùng Origin header làm bằng chứng đăng nhập. Client có thể không gửi Origin trong một số request; non-browser client có thể tự đặt header; proxy hoặc middleware sai cấu hình có thể làm mất thông tin. Origin check là một lớp CSRF defense, không thay thế session authentication và authorization.
+Never use the `Origin` header as proof of login. Clients may omit `Origin` in certain requests; non-browser clients can set headers arbitrarily; misconfigured proxies or middleware can strip header data. Origin checks are a CSRF defense layer, not a substitute for session authentication and authorization.
 
-## 15. CORS không phải cơ chế xác thực
+## 15. CORS Is Not an Authentication Mechanism
 
-CORS (Cross-Origin Resource Sharing) là chính sách browser kiểm soát việc JavaScript ở origin này có được đọc response từ origin khác hay không. CORS không chứng minh danh tính người gọi và không tự ngăn mọi CSRF.
+CORS (Cross-Origin Resource Sharing) is a browser policy controlling whether JavaScript on one origin may read responses from another origin. CORS does not prove caller identity and does not prevent all CSRF by itself.
 
-Những hiểu lầm thường gặp:
-- “Chỉ bật CORS cho domain thật thì API đã được bảo vệ.” Sai: request vẫn có thể được gửi trong một số tình huống; CORS chủ yếu điều khiển quyền đọc response.
-- “Có Access-Control-Allow-Origin nghĩa request đã authenticated.” Sai: authentication cần cookie/token/credential hợp lệ.
-- “CORS thay CSRF token.” Sai: cần thiết kế CSRF riêng cho cookie-authenticated state-changing requests.
-- “Origin trong CORS có thể wildcard khi bật credentials.” Browser có giới hạn cụ thể; cấu hình sai có thể làm lộ dữ liệu.
+Common misconceptions:
+- "Enabling CORS only for the real domain protects the API." False: requests can still be sent in some scenarios; CORS primarily governs response-read access.
+- "Presence of `Access-Control-Allow-Origin` means the request is authenticated." False: authentication requires valid cookies/tokens/credentials.
+- "CORS replaces CSRF tokens." False: dedicated CSRF defenses are needed for cookie-authenticated state-changing requests.
+- "CORS Origin can be wildcard when credentials are enabled." Browsers enforce specific restrictions; misconfiguration can expose data.
 
-Chỉ echo origin sau khi kiểm tra allowlist chính xác; không phản chiếu Origin tùy ý từ request.
+Echo an origin only after exact allowlist validation; never blindly reflect arbitrary `Origin` headers from requests.
 
-## 16. postMessage và iframe cross-origin
+## 16. postMessage and Cross-Origin Iframes
 
-Ứng dụng có thể dùng `window.postMessage` để trao đổi dữ liệu giữa các window/iframe. Khi đó, origin là một phần quan trọng của kiểm soát tin cậy.
+Applications may use `window.postMessage` to exchange data across windows/iframes. Here, origin is a critical part of trust control.
 
-Nguyên tắc:
-- đặt `targetOrigin` cụ thể, không dùng `*` cho dữ liệu nhạy cảm;
-- khi nhận message, kiểm tra `event.origin` chính xác;
-- kiểm tra `event.source` nếu cần ràng buộc đúng window;
-- validate schema, loại message và transaction state;
-- không gửi token hoặc secret cho origin không được phép;
-- không coi message từ một origin hợp lệ là authorization cho mọi hành động.
+Principles:
+- specify an exact `targetOrigin`, never use `*` for sensitive data;
+- when receiving messages, strictly verify `event.origin`;
+- verify `event.source` if binding to a specific window is required;
+- validate schema, message type, and transaction state;
+- never send tokens or secrets to unpermitted origins;
+- never treat a message from a valid origin as authorization for arbitrary actions.
 
-Với WebAuthn trong iframe cross-origin, cần cấu hình theo quy tắc WebAuthn/Permissions Policy và kiểm tra `crossOrigin`/`topOrigin` phù hợp. Nếu ứng dụng không cần flow embedded, cách an toàn hơn thường là từ chối cross-origin ceremony.
+For WebAuthn inside cross-origin iframes, configure according to WebAuthn/Permissions Policy rules and verify `crossOrigin`/`topOrigin` properly. If the application does not need embedded flows, rejecting cross-origin ceremonies is generally safer.
 
-## 17. Reverse proxy, Host header và external origin
+## 17. Reverse Proxies, Host Headers, and External Origin
 
-Ứng dụng sau reverse proxy có thể nhận request nội bộ bằng HTTP hoặc hostname nội bộ, trong khi người dùng truy cập qua HTTPS và public hostname. Nếu ứng dụng tự suy ra origin từ header không tin cậy, attacker có thể thao túng callback URL, redirect hoặc origin validation.
+Applications behind reverse proxies may receive internal requests over HTTP or internal hostnames, while users access them via HTTPS and public hostnames. If an application infers origin from untrusted headers, attackers can manipulate callback URLs, redirects, or origin validation.
 
-Kiểm soát:
-- cấu hình public/external origin rõ ràng ở server;
-- chỉ tin `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` từ proxy đã xác thực;
-- proxy phải xóa header forwarded do client gửi trước khi thêm giá trị của nó;
-- allowlist Host ở ingress;
-- không dựng redirect URI từ Host header tùy ý;
-- bảo đảm TLS giữa các hop theo threat model;
-- kiểm tra cấu hình callback trong từng môi trường.
+Controls:
+- configure explicit public/external origins server-side;
+- trust `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` only from authenticated proxies;
+- proxies must strip client-supplied forwarded headers before inserting their own values;
+- allowlist `Host` at ingress;
+- never construct redirect URIs from arbitrary `Host` headers;
+- ensure TLS across hops per threat model;
+- verify callback configurations in every environment.
 
-Không dùng request Host làm nguồn chân lý để tự thêm origin vào allowlist. Sai cấu hình proxy có thể biến kiểm tra origin thành kiểm tra dữ liệu attacker kiểm soát.
+Never use the request `Host` header as a source of truth to dynamically add origins to allowlists. Proxy misconfigurations can turn origin checks into checks over attacker-controlled data.
 
-## 18. IDN homograph, subdomain và canonicalization
+## 18. IDN Homographs, Subdomains, and Canonicalization
 
-Tên miền quốc tế hóa (IDN) có thể chứa ký tự Unicode trông giống ký tự Latin. Attacker có thể đăng ký domain có hình thức gần giống domain thật. Browser thường biểu diễn IDN qua quy tắc punycode/canonicalization, nhưng cách hiển thị có thể khác nhau.
+Internationalized Domain Names (IDNs) can contain Unicode characters resembling Latin characters. Attackers can register domains visually similar to real domains. Browsers typically represent IDNs using punycode/canonicalization rules, though display behavior can vary.
 
-Rủi ro khác:
-- `login.example.edu.attacker.invalid` không phải subdomain của `example.edu`;
-- subdomain bị bỏ quên có thể bị takeover;
-- cookie Domain quá rộng có thể bị ảnh hưởng bởi subdomain yếu;
-- RP ID ở domain cha làm tăng phạm vi origin cần kiểm soát;
-- so sánh Unicode/ASCII tùy tiện có thể tạo bypass.
+Other risks:
+- `login.example.edu.attacker.invalid` is not a subdomain of `example.edu`;
+- abandoned subdomains can be taken over;
+- overly broad cookie `Domain` attributes can be impacted by weaker subdomains;
+- parent-domain RP IDs expand the scope of origins needing protection;
+- ad-hoc Unicode/ASCII comparisons can introduce bypasses.
 
-Nguyên tắc:
-- dùng URL parser và thư viện domain chuẩn;
-- không tự viết Unicode normalization hoặc suffix matching;
-- quản lý DNS/subdomain và loại bỏ record không còn dùng;
-- tránh wildcard origin rộng;
-- dùng allowlist origin đã canonicalize theo quy tắc chuẩn;
-- kiểm tra cả IDN/punycode trong test và log điều tra.
+Principles:
+- use standard URL parsers and domain libraries;
+- never hand-roll Unicode normalization or suffix matching;
+- govern DNS/subdomains and remove unused records;
+- avoid broad origin wildcards;
+- use origin allowlists canonicalized under standard rules;
+- include IDN/punycode cases in tests and forensic logs.
 
-## 19. Origin binding có giới hạn gì?
+## 19. What Are the Limits of Origin Binding?
 
-Origin binding không phải một lớp bảo vệ toàn năng.
+Origin binding is not an omnipotent defense layer.
 
-| Tình huống | Origin binding giúp gì? | Cần thêm gì? |
+| Scenario | What does origin binding help with? | What else is needed? |
 | --- | --- | --- |
-| Phishing domain khác | Passkey proof cho RP thật không dùng được ở origin giả | User education, password manager và cảnh báo domain. |
-| TLS hợp lệ trên domain giả | Không coi certificate của domain giả là origin thật | Kiểm tra domain và dùng passkey. |
-| Password bị nhập vào trang giả | Không ngăn password bị lộ | Passkey, password manager, MFA chống phishing và incident response. |
-| Malware trên origin thật | Origin có thể vẫn đúng dù nội dung bị kiểm soát | Browser/device security, CSP, patching và monitoring. |
-| XSS trên origin thật | Script chạy trong origin hợp lệ có thể thao tác phiên | Output encoding, CSP, dependency security và session controls. |
-| Subdomain takeover | Origin của subdomain có thể nằm trong phạm vi RP ID rộng | Origin allowlist hẹp, DNS/subdomain governance. |
-| Thiết bị bị chiếm | Credential có thể được dùng từ môi trường bị kiểm soát | Device posture, revocation và risk-based step-up. |
-| Giao dịch bị thay sau khi hiển thị | WebAuthn origin binding không tự ký amount/payee | Transaction confirmation/dynamic linking/trusted display. |
+| Different phishing domain | Passkey proof for real RP cannot be used on fake origin | User education, password managers, and domain warnings. |
+| Valid TLS on fake domain | Does not mistake fake domain's certificate for real origin | Verify domains and use passkeys. |
+| Password entered on fake page | Does not prevent password disclosure | Passkeys, password managers, phishing-resistant MFA, and incident response. |
+| Malware on real origin | Origin may still look valid while content is controlled | Browser/device security, CSP, patching, and monitoring. |
+| XSS on real origin | Scripts running inside valid origin can manipulate session | Output encoding, CSP, dependency security, and session controls. |
+| Subdomain takeover | Subdomain origin may fall within broad RP ID scope | Narrow origin allowlists, DNS/subdomain governance. |
+| Compromised device | Credentials may be invoked from a controlled environment | Device posture, revocation, and risk-based step-up. |
+| Transaction altered after display | WebAuthn origin binding does not sign amount/payee by itself | Transaction confirmation/dynamic linking/trusted display. |
 
-Nếu attacker kiểm soát origin thật, origin binding không thể phân biệt code hợp lệ và code độc hại đang chạy cùng origin. Bảo vệ origin là một phần của bảo vệ toàn bộ ứng dụng.
+If an attacker controls the real origin, origin binding cannot distinguish legitimate code from malicious code running under the same origin. Protecting the origin is part of protecting the entire application.
 
-## 20. Logging và vận hành
+## 20. Logging and Operations
 
-Có thể ghi:
-- origin đã được parse/canonicalize;
-- RP ID và client ID theo cấu hình;
-- kết quả kiểm tra origin/RP ID hash;
-- reason code như origin mismatch, RP ID mismatch, challenge expired;
-- correlation ID và credential reference opaque;
-- phiên bản allowlist/configuration;
-- môi trường (production/staging/development).
+Safe to log:
+- parsed/canonicalized origin;
+- configured RP ID and client ID;
+- origin/RP ID hash verification results;
+- reason codes such as origin mismatch, RP ID mismatch, challenge expired;
+- correlation IDs and opaque credential references;
+- allowlist/configuration version;
+- environment (production/staging/development).
 
-Không log:
-- raw session cookie, authorization code, ID/access/refresh token;
-- private key hoặc raw credential secret;
-- toàn bộ authenticator response nếu không cần cho điều tra;
-- dữ liệu cá nhân không cần thiết.
+Never log:
+- raw session cookies, authorization codes, ID/access/refresh tokens;
+- private keys or raw credential secrets;
+- full authenticator responses unless needed for investigation;
+- unnecessary personal data.
 
-Origin mismatch có thể là lỗi cấu hình, browser extension, app domain migration hoặc dấu hiệu phishing. Theo dõi tỷ lệ lỗi theo client/version và thay đổi cấu hình; không tự động mở rộng allowlist khi thấy lỗi tăng. Mọi thay đổi origin/RP ID cần review, phê duyệt và kiểm thử trước triển khai.
+Origin mismatches can indicate configuration bugs, browser extensions, app domain migrations, or phishing attempts. Monitor error rates by client/version and configuration changes; never automatically expand allowlists when error rates spike. Every origin/RP ID change requires review, approval, and testing prior to rollout.
 
-## 21. Pseudocode xác minh origin trong WebAuthn
+## 21. WebAuthn Origin Verification Pseudocode
 
-Ví dụ Java minh họa trách nhiệm chính; không thay thế thư viện WebAuthn:
+Java example illustrating core responsibilities; does not replace a WebAuthn library:
 
 ~~~java
 VerifiedCredential verifyAssertion(
@@ -449,98 +449,98 @@ VerifiedCredential verifyAssertion(
 }
 ~~~
 
-Pseudocode giả định thư viện đã xử lý base64url, cấu trúc CBOR/authenticator data, thuật toán, credential binding và các kiểm tra bắt buộc khác. Trong production:
-- hash raw bytes của clientDataJSON, không parse rồi serialize lại;
-- kiểm tra `crossOrigin` và `topOrigin` theo policy;
-- kiểm tra credential ID/account binding;
-- xử lý sign counter theo semantics authenticator;
-- kiểm tra challenge expiry, session transaction và replay atomically;
-- dùng thư viện WebAuthn được duy trì và test theo chuẩn.
+The pseudocode assumes the library handles base64url decoding, CBOR/authenticator data structure, algorithms, credential binding, and other mandatory checks. In production:
+- hash the raw bytes of `clientDataJSON`, never parse and re-serialize before hashing;
+- verify `crossOrigin` and `topOrigin` per policy;
+- verify credential ID/account binding;
+- handle sign counters per authenticator semantics;
+- enforce challenge expiry, session transaction, and replay checks atomically;
+- use a maintained, standards-compliant WebAuthn library.
 
-## 22. Kiểm thử origin binding
+## 22. Testing Origin Binding
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| WebAuthn assertion từ origin chính xác | Tiếp tục xác minh các trường còn lại. |
-| Origin khác scheme (`http` thay vì `https`) | Từ chối. |
-| Origin khác host | Từ chối. |
-| Origin khác port | Từ chối nếu không nằm trong allowlist. |
-| Origin có suffix giả như `example.edu.attacker.invalid` | Từ chối. |
-| RP ID hash không khớp RP ID cấu hình | Từ chối. |
-| Challenge không khớp hoặc đã dùng | Từ chối. |
-| `clientDataJSON.type` sai | Từ chối. |
-| Chữ ký assertion sai | Từ chối. |
-| Credential bị revoke | Từ chối. |
-| UV bắt buộc nhưng UV flag thiếu | Từ chối theo policy. |
-| Cross-origin iframe không được phép | Từ chối. |
-| Cross-origin iframe được phép theo policy | Kiểm tra origin, topOrigin và Permissions Policy đầy đủ. |
-| RP ID domain cha với origin không nằm trong allowlist | Từ chối. |
-| Subdomain bị takeover | Origin ngoài allowlist không được chấp nhận. |
-| IDN/punycode lookalike | Từ chối origin không khớp canonical allowlist. |
-| Host header giả | Không làm thay đổi external origin hoặc redirect URI tin cậy. |
-| X-Forwarded-Host do client tự gửi | Proxy phải loại bỏ; app không tin giá trị đó. |
-| OAuth callback redirect URI không đăng ký | Authorization server từ chối. |
-| OAuth state sai hoặc thiếu transaction | RP từ chối callback. |
-| PKCE verifier sai | Token exchange thất bại. |
-| OIDC issuer/audience sai | RP từ chối token. |
-| CORS phản chiếu Origin tùy ý | Security test thất bại. |
-| CSRF request từ origin lạ | Bị từ chối theo CSRF policy. |
-| postMessage từ origin lạ | Bị bỏ qua/từ chối. |
-| `targetOrigin="*"` cho message nhạy cảm | Static/security review phát hiện. |
+| WebAuthn assertion from exact origin | Proceed to validate remaining fields. |
+| Origin with different scheme (`http` instead of `https`) | Reject. |
+| Origin with different host | Reject. |
+| Origin with different port | Reject if not in allowlist. |
+| Origin with fake suffix like `example.edu.attacker.invalid` | Reject. |
+| RP ID hash mismatch against configured RP ID | Reject. |
+| Mismatched or already-used challenge | Reject. |
+| Invalid `clientDataJSON.type` | Reject. |
+| Invalid assertion signature | Reject. |
+| Revoked credential | Reject. |
+| UV required yet UV flag missing | Reject per policy. |
+| Disallowed cross-origin iframe | Reject. |
+| Policy-permitted cross-origin iframe | Fully verify origin, `topOrigin`, and Permissions Policy. |
+| Parent domain RP ID with unlisted origin | Reject. |
+| Subdomain takeover | Unlisted origins are not accepted. |
+| IDN/punycode lookalike | Reject origins not matching canonical allowlist. |
+| Spoofed Host header | Does not alter external origin or trusted redirect URI. |
+| Client-supplied `X-Forwarded-Host` | Proxy strips it; app does not trust the value. |
+| Unregistered OAuth callback redirect URI | Authorization server rejects. |
+| Invalid OAuth `state` or missing transaction | RP rejects callback. |
+| Wrong PKCE verifier | Token exchange fails. |
+| Wrong OIDC issuer/audience | RP rejects token. |
+| CORS reflecting arbitrary `Origin` | Security test fails. |
+| CSRF request from unknown origin | Rejected per CSRF policy. |
+| `postMessage` from unknown origin | Ignored/rejected. |
+| `targetOrigin="*"` for sensitive messages | Caught by static/security review. |
 
-### Kiểm thử cấu hình theo môi trường
+### Per-Environment Configuration Testing
 
-Kiểm tra riêng production, staging, development và localhost:
-- origin allowlist không trộn môi trường;
-- RP ID đúng với domain dự kiến;
-- callback URI đúng đăng ký;
-- proxy header chỉ được tin từ proxy;
-- cookie scope không bị mở rộng;
-- không còn domain cũ hoặc subdomain không quản lý;
-- migration origin có kế hoạch credential và redirect rõ ràng.
+Verify production, staging, development, and localhost independently:
+- origin allowlists do not mix environments;
+- RP ID matches the expected domain;
+- callback URIs match registrations;
+- proxy headers are trusted only from proxies;
+- cookie scopes are not broadened;
+- no legacy domains or unmanaged subdomains remain;
+- origin migrations have clear credential and redirect plans.
 
-## 23. Bài tập tình huống
+## 23. Scenario Exercise
 
-Một tổ chức có ba ứng dụng: `login.example.edu`, `portal.example.edu` và `admin.example.edu`. Họ chọn RP ID `example.edu` cho cả ba. Server kiểm tra origin bằng điều kiện `origin.endsWith("example.edu")`. Một subdomain cũ bị bỏ quên có thể được attacker chiếm quyền. Ứng dụng cũng nhận `X-Forwarded-Host` từ request và dùng nó để dựng redirect URI. Khi đăng nhập, password và OTP được chấp nhận từ mọi domain có giao diện giống cổng thật.
+An organization operates three applications: `login.example.edu`, `portal.example.edu`, and `admin.example.edu`. They choose RP ID `example.edu` for all three. The server validates origin using `origin.endsWith("example.edu")`. An abandoned legacy subdomain is vulnerable to attacker takeover. The application also accepts `X-Forwarded-Host` from requests and uses it to construct redirect URIs. During login, passwords and OTPs are accepted from any domain imitating the official portal UI.
 
-**Yêu cầu phân tích:**
+**Analysis Prompts:**
 
-1. Vì sao RP ID domain cha làm tăng phạm vi cần bảo vệ?
-2. Điều kiện suffix hiện tại có thể chấp nhận hostname giả nào?
-3. Nên dùng allowlist origin ra sao cho ba ứng dụng?
-4. Khi nào nên tách RP ID theo ứng dụng?
-5. Vì sao TLS certificate trên subdomain giả không chứng minh website là chính thức?
-6. Cách xử lý `X-Forwarded-Host` và external origin như thế nào?
-7. Password/OTP có thể bị relay ra sao và passkey thay đổi điều gì?
-8. Những kiểm thử nào cần thêm trước khi triển khai?
+1. Why does a parent-domain RP ID increase the scope requiring protection?
+2. Which fake hostnames could the current suffix condition accept?
+3. How should the origin allowlist be configured for the three applications?
+4. When should RP IDs be separated per application?
+5. Why does a TLS certificate on a fake subdomain not prove a website is official?
+6. How should `X-Forwarded-Host` and external origin be handled?
+7. How can passwords/OTPs be relayed, and what do passkeys change?
+8. What tests should be added prior to deployment?
 
-**Hướng phân tích:** RP ID cha có thể cho phép các subdomain hợp lệ gọi WebAuthn trong phạm vi đó; vì vậy phải kiểm tra origin chính xác. Suffix matching thiếu dấu phân cách và URL parsing có thể chấp nhận hostname attacker. Cấu hình allowlist gồm đúng origin của ba app; cân nhắc RP ID riêng nếu cần cô lập trust. Proxy phải strip forwarded headers do client gửi và app dùng external origin cấu hình tĩnh. TLS bảo vệ hostname đang truy cập, không xác nhận thương hiệu. Password/OTP không origin-bound; passkey assertion được ràng buộc với RP ID/origin, nhưng vẫn cần bảo vệ origin thật và kiểm tra WebAuthn đầy đủ.
+**Analysis guidance:** A parent RP ID allows eligible subdomains to invoke WebAuthn within that scope; therefore, exact origin verification is mandatory. Suffix matching lacking label boundaries and URL parsing can accept attacker hostnames. Configure an allowlist containing the exact origins of the three apps; consider separate RP IDs to isolate trust. Proxies must strip client-supplied forwarded headers and the app should use a statically configured external origin. TLS protects the visited hostname, not brand confirmation. Passwords/OTPs are not origin-bound; passkey assertions bind to RP ID/origin, yet protecting the real origin and performing full WebAuthn verification remain essential.
 
-## 24. Checklist review
+## 24. Review Checklist
 
-- [ ] Origin được hiểu là scheme + host + port; path/query không thuộc origin.
-- [ ] Origin được parse/canonicalize bằng thư viện chuẩn, không dùng substring/suffix tự viết.
-- [ ] Phân biệt origin, site, domain, RP ID và TLS certificate identity.
-- [ ] HTTPS/TLS được bật; không coi biểu tượng khóa là bằng chứng thương hiệu.
-- [ ] RP ID không phải URL; không dùng public suffix.
-- [ ] RP ID scope được chọn có chủ đích và có đánh giá rủi ro subdomain.
-- [ ] WebAuthn kiểm tra clientDataJSON.type, challenge, origin và cross-origin context.
-- [ ] WebAuthn kiểm tra authenticatorData.rpIdHash, signature, UP/UV và credential binding.
-- [ ] Hash raw clientDataJSON bytes, không serialize lại trước khi hash.
-- [ ] Origin allowlist là danh sách origin chính xác, không wildcard tùy tiện.
-- [ ] OAuth redirect URI được đăng ký chặt; state, nonce, PKCE, issuer và audience được kiểm tra.
-- [ ] Cookie session có scope hẹp, Secure, HttpOnly và SameSite phù hợp.
-- [ ] CSRF được bảo vệ riêng; Origin header không bị dùng như authentication.
-- [ ] CORS không bị coi là authorization hoặc CSRF defense đầy đủ.
-- [ ] postMessage dùng targetOrigin cụ thể và kiểm tra event.origin/source.
-- [ ] Cross-origin iframe WebAuthn chỉ bật khi có nhu cầu và policy rõ.
-- [ ] Reverse proxy chỉ được tin forwarded headers từ nguồn đã xác thực.
-- [ ] Host header không điều khiển allowlist hoặc redirect URI.
-- [ ] IDN, subdomain takeover và domain migration được kiểm soát.
-- [ ] Có test phishing origin giả, replay, challenge mismatch, proxy header và CORS/CSRF.
+- [ ] Origin is understood as scheme + host + port; path/query are not part of origin.
+- [ ] Origins are parsed/canonicalized using standard libraries, never custom substring/suffix checks.
+- [ ] Origin, site, domain, RP ID, and TLS certificate identity are clearly distinguished.
+- [ ] HTTPS/TLS is enabled; padlock icons are never treated as proof of brand ownership.
+- [ ] RP ID is not a URL; public suffixes are not used.
+- [ ] RP ID scope is chosen intentionally with subdomain risk assessed.
+- [ ] WebAuthn verifies `clientDataJSON.type`, challenge, origin, and cross-origin context.
+- [ ] WebAuthn verifies `authenticatorData.rpIdHash`, signature, UP/UV, and credential binding.
+- [ ] Raw `clientDataJSON` bytes are hashed directly without re-serialization before hashing.
+- [ ] Origin allowlists contain exact origins with no arbitrary wildcards.
+- [ ] OAuth redirect URIs are strictly registered; `state`, `nonce`, PKCE, issuer, and audience are validated.
+- [ ] Session cookies have narrow scope, Secure, HttpOnly, and appropriate SameSite.
+- [ ] CSRF is protected separately; `Origin` header is not treated as authentication.
+- [ ] CORS is not treated as authorization or complete CSRF defense.
+- [ ] `postMessage` uses specific `targetOrigin` and checks `event.origin`/`event.source`.
+- [ ] Cross-origin iframe WebAuthn is enabled only when required and governed by explicit policy.
+- [ ] Reverse proxies trust forwarded headers only from authenticated sources.
+- [ ] `Host` headers do not drive allowlists or redirect URIs.
+- [ ] IDNs, subdomain takeovers, and domain migrations are controlled.
+- [ ] Tests cover spoofed phishing origins, replay, challenge mismatch, proxy headers, and CORS/CSRF.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Origin binding ràng buộc bằng chứng xác thực với đúng nguồn gốc web dự kiến.** Trong WebAuthn, RP xác minh origin trong client data và RP ID hash trong authenticator data, cùng challenge, chữ ký và credential đã đăng ký. Nhờ vậy, passkey khó bị relay từ website thật sang domain phishing. OAuth/OIDC dùng redirect URI, state, nonce, PKCE, issuer và audience để ràng buộc callback và token với đúng client.
+**Origin binding ties authentication proof to the intended web origin.** In WebAuthn, the RP validates `origin` in client data and `rpIdHash` in authenticator data alongside challenge, signature, and registered credential. Consequently, passkeys resist relaying from the real website to a phishing domain. OAuth/OIDC uses redirect URI, `state`, `nonce`, PKCE, issuer, and audience to bind callbacks and tokens to the right client.
 
-Origin binding không thay thế HTTPS, bảo vệ XSS, authorization, device assurance hoặc transaction confirmation. Khi review, hãy hỏi: **Origin nào được phép? RP ID rộng tới đâu? Server kiểm tra origin và rpIdHash bằng cách nào? Subdomain hoặc proxy có thể làm thay đổi trust boundary không? Password/OTP có bị relay không? Nếu origin thật bị chiếm quyền, lớp bảo vệ tiếp theo là gì?**
+Origin binding does not replace HTTPS, XSS protection, authorization, device assurance, or transaction confirmation. During review, ask: **Which origins are allowed? How broad is the RP ID? How does the server verify origin and `rpIdHash`? Can subdomains or proxies alter trust boundaries? Can passwords/OTPs be relayed? If the real origin is compromised, what is the next line of defense?**

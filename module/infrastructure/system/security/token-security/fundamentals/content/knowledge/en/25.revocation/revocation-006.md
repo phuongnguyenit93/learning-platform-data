@@ -1,88 +1,88 @@
-# Revocation propagation
+# Revocation Propagation
 
-## 1. Thu hồi token chưa đủ nếu quyết định thu hồi không đến được nơi kiểm tra
+## 1. Revoking a Token Is Not Enough If the Decision Never Reaches Enforcement Points
 
-Trong chương **Revocation** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học này đi sâu vào **revocation propagation**: cách truyền và thực thi trạng thái thu hồi từ Authorization Server (AS), hệ thống quản lý session/grant đến mọi Resource Server (RS), gateway, cache và dịch vụ downstream đang có thể chấp nhận credential.
+In the **Revocation** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, this lesson explores **revocation propagation**: how revocation state is transmitted and enforced from the Authorization Server (AS) and session/grant management systems to every Resource Server (RS), gateway, cache, and downstream service that might accept credentials.
 
-Một thao tác **revoke thành công tại AS** chưa đồng nghĩa **tất cả API lập tức từ chối mọi bản sao access token đang lưu hành**. Điều đó phụ thuộc:
+A **successful revoke at the AS** does not automatically mean **all APIs immediately reject every circulating access token copy**. That depends on:
 
-- Token là **opaque** hay **JWT tự xác minh**.
-- RS gọi **introspection** ở mỗi request hay dùng **positive cache**.
-- Có **denylist, grant version, session status, policy lookup** hoặc kênh sự kiện thu hồi không.
-- AS, RS và cache trải trên **bao nhiêu node/region**, có mất kết nối, retry hoặc độ trễ lan truyền không.
-- Token đã bị thu hồi là **refresh token, access token, toàn grant, phiên đăng nhập, client credential** hay khóa ký.
-- Ranh giới bảo mật cần **thu hồi gần thời gian thực** hay chấp nhận token tự hết hạn trong một cửa sổ rủi ro đã phê duyệt.
+- Whether the token is **opaque** or a **self-verifying JWT**.
+- Whether the RS calls **introspection** per request or relies on a **positive cache**.
+- Whether a **denylist, grant version, session status, policy lookup**, or revocation event channel exists.
+- Across **how many nodes/regions** AS, RS, and caches are distributed, and whether disconnects, retries, or propagation lag occur.
+- Whether the revoked artifact is a **refresh token, access token, entire grant, login session, client credential**, or signing key.
+- Whether the security boundary requires **near-real-time revocation** or accepts tokens expiring naturally within an approved risk window.
 
-### 1.1. Một tình huống rất thực tế
+### 1.1. A Very Realistic Scenario
 
-Alice kết nối ứng dụng **Shop Web** với **Orders API**. AS cấp JWT access token sống 15 phút và refresh token sống lâu hơn.
+Alice connects the **Shop Web** application to **Orders API**. The AS issues a 15-minute JWT access token and a longer-lived refresh token.
 
 ~~~text
-10:00  AS cấp access token T1, exp=10:15.
-10:03  Alice báo mất thiết bị, đội hỗ trợ thu hồi grant/refresh token.
-10:03  AS lưu grant=REVOKED.
-10:04  API Gateway và Orders API vẫn kiểm chữ ký JWT T1 offline.
-10:05  Một bản sao T1 bị đánh cắp tiếp tục được dùng.
-10:15  T1 tự hết hạn.
+10:00  AS issues access token T1, exp=10:15.
+10:03  Alice reports lost device; support revokes grant/refresh token.
+10:03  AS records grant=REVOKED.
+10:04  API Gateway and Orders API still verify JWT T1 signature offline.
+10:05  A stolen copy of T1 continues to be used.
+10:15  T1 expires naturally.
 ~~~
 
-Nếu RS chỉ kiểm `iss`, `aud`, chữ ký và `exp`, JWT T1 vẫn có thể được chấp nhận trong khoảng từ **10:03 đến 10:15**. Bản ghi `grant=REVOKED` tại database AS **không tự biến thành một claim mới** trong JWT đã phát hành.
+If RSs only verify `iss`, `aud`, signature, and `exp`, JWT T1 can still be accepted between **10:03 and 10:15**. Recording `grant=REVOKED` in the AS database **does not magically inject a new claim** into already-issued JWTs.
 
-**Mấu chốt của revocation propagation:** phải có cơ chế để **nơi ra quyết định xác thực/ủy quyền tại request-time biết và cưỡng chế trạng thái thu hồi**, hoặc chủ động chấp nhận độ trễ tới khi token hết hạn.
+**The crux of revocation propagation:** there must be a mechanism for **request-time authentication/authorization decision points to know and enforce revocation state**, or else an explicit acceptance of latency until token expiry.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **revocation request accepted**, **revocation state committed**, **propagation delivered**, và **resource access blocked**.
-2. Giải thích vì sao thu hồi refresh token **không tự hủy** access token JWT đã phát hành.
-3. So sánh **introspection, short-lived JWT, denylist, token/grant version, event-driven invalidation** và các mô hình hybrid.
-4. Thiết kế propagation qua nhiều node/region với **cache TTL, outbox, idempotency, ordering, retry, replay và audit**.
-5. Định nghĩa **propagation window, freshness SLO, fail-open/fail-closed**, và rủi ro khi kết nối AS/RS bị gián đoạn.
-6. Xử lý **refresh rotation/reuse, device logout, user deactivation, quyền tenant bị thu hồi, key compromise** mà không đánh đồng các cơ chế.
-7. Thiết kế Java/Spring Security resource-server checks và pseudocode state/event processing.
-8. Kiểm thử rằng token bị thu hồi thực sự bị từ chối tại **mọi API có thể nhận token**, không chỉ ở AS.
+1. Distinguish **revocation request accepted**, **revocation state committed**, **propagation delivered**, and **resource access blocked**.
+2. Explain why revoking a refresh token **does not automatically destroy** already-issued JWT access tokens.
+3. Compare **introspection, short-lived JWTs, denylists, token/grant versions, event-driven invalidation**, and hybrid models.
+4. Design multi-node/multi-region propagation with **cache TTLs, outboxes, idempotency, ordering, retries, replays, and auditing**.
+5. Define **propagation windows, freshness SLOs, fail-open/fail-closed**, and risks during AS/RS disconnects.
+6. Handle **refresh rotation/reuse, device logout, user deactivation, tenant permission withdrawal, and key compromise** without conflating mechanisms.
+7. Design Java/Spring Security resource-server checks and state/event processing pseudocode.
+8. Test that revoked tokens are actually rejected at **every API capable of accepting them**, not only at the AS.
 
-## 2. Định nghĩa chính xác: thu hồi cái gì và ai phải biết?
+## 2. Defining Precisely: What Is Revoked and Who Must Know?
 
-### 2.1. Revocation là một trạng thái, propagation là một chuỗi phân phối và cưỡng chế
+### 2.1. Revocation Is a State; Propagation Is a Distribution and Enforcement Pipeline
 
-| Thuật ngữ | Ý nghĩa | Điều nó **không** bảo đảm |
+| Term | Meaning | What It Does **Not** Guarantee |
 |---|---|---|
-| **Revocation request** | Client/user/admin yêu cầu vô hiệu hóa token/grant | Chưa chứng minh mọi API đã cập nhật |
-| **Revocation committed** | AS/token store lưu quyết định thu hồi có hiệu lực | Không tự cập nhật cache ở các vùng |
-| **Event published** | Hệ thống đưa sự kiện ra broker/outbox | Chưa chắc consumer xử lý xong |
-| **Event delivered** | Consumer nhận sự kiện | Chưa chắc state/cache đã được cập nhật bền vững |
-| **Revocation enforced** | RS từ chối credential chịu tác động tại request time | Không thể hoàn tác dữ liệu đã truy cập trước đó |
-| **Revocation convergence** | Các thành phần liên quan đã phản ánh trạng thái mới | Có thể mất thời gian hoặc phụ thuộc connectivity |
-| **Token expiry** | Token tới `exp` và không còn hợp lệ theo thời gian | Không đồng nghĩa đã thu hồi trước hạn |
+| **Revocation request** | Client/user/admin asks to invalidate a token/grant | Does not prove all APIs have updated |
+| **Revocation committed** | AS/token store persists the effective revocation decision | Does not automatically update regional caches |
+| **Event published** | System pushes the event to a broker/outbox | Consumers may not have processed it yet |
+| **Event delivered** | Consumer receives the event | State/cache may not be durably updated yet |
+| **Revocation enforced** | RS rejects affected credentials at request time | Cannot undo data accessed previously |
+| **Revocation convergence** | Relevant components reflect the new state | May take time or depend on connectivity |
+| **Token expiry** | Token reaches `exp` and becomes invalid over time | Not synonymous with early revocation |
 
-**Không dùng `HTTP 200` từ endpoint revoke làm bằng chứng toàn hệ thống đã hội tụ.** Nếu cần cam kết thời gian chặn, phải đo ở các enforcement points thực tế.
+**Never use `HTTP 200` from the revoke endpoint as proof the entire system has converged.** If a blocking-time commitment is required, measure at actual enforcement points.
 
-### 2.2. Các cấp độ phạm vi thu hồi
+### 2.2. Revocation Scope Levels
 
-| Đối tượng | Ví dụ | Thường cần tác động tới |
+| Target | Example | Usually Needs to Impact |
 |---|---|---|
-| **Một access token** | T1 bị lộ | RS chấp nhận T1, introspection/denylist/state |
-| **Một refresh token** | R1 bị lộ | AS token endpoint, refresh rotation/family |
-| **Token family / authorization grant** | Toàn phiên ủy quyền Shop Web | Refresh tokens và access tokens liên quan nếu kiến trúc hỗ trợ |
-| **Một session đăng nhập** | Alice bấm logout trên browser | OP/RP sessions; token có thể cần bước revoke riêng |
-| **Một thiết bị/client session** | Mất điện thoại Shop Mobile | Grant/session gắn với thiết bị đó, tránh ảnh hưởng thiết bị khác |
-| **Một user toàn bộ sessions** | Account bị vô hiệu | Mọi grants/sessions phù hợp policy, RS trạng thái subject |
-| **Một client registration** | Ứng dụng bị phát hiện độc hại | AS từ chối cấp token mới; RS có thể cần chặn tokens đã cấp |
-| **Một khóa ký** | Private signing key bị lộ | Các verifier chấp nhận `kid`/key đó, phạm vi lớn và rủi ro outage |
-| **Role/tenant membership** | Alice rời phòng ban A | Business authorization tại RS; không phải lúc nào cũng cần revoke mọi token |
+| **Single access token** | T1 leaked | RSs accepting T1, introspection/denylist/state |
+| **Single refresh token** | R1 leaked | AS token endpoint, refresh rotation/family |
+| **Token family / authorization grant** | Whole Shop Web delegated session | Refresh tokens and related access tokens if supported |
+| **Login session** | Alice clicks logout in browser | OP/RP sessions; tokens may need separate revocation |
+| **Device/client session** | Shop Mobile phone lost | Grant/session bound to that device, sparing other devices |
+| **All user sessions** | Account disabled | All policy-matching grants/sessions, RS subject state |
+| **Client registration** | App discovered to be malicious | AS refuses new tokens; RSs may need to block issued tokens |
+| **Signing key** | Private signing key exposed | Verifiers trusting that `kid`/key; huge blast radius and outage risk |
+| **Role/tenant membership** | Alice leaves department A | Business authorization at RS; not always necessary to revoke every token |
 
-Không đồng nhất **logout browser**, **OAuth revocation**, **role removal** và **client de-registration**. Các hành động có điểm phát sinh, định danh và tác động khác nhau.
+Do not conflate **browser logout**, **OAuth revocation**, **role removal**, and **client de-registration**. Each action has different origins, identifiers, and impacts.
 
-### 2.3. Bốn ranh giới tin cậy cần đi qua
+### 2.3. Four Trust Boundaries to Cross
 
 ~~~text
 User / Admin / Security Operation
                |
                v
   AS / Authorization Grant Store
-      (ghi trạng thái REVOKED)
+      (records REVOKED state)
                |
          propagation path
                |
@@ -102,13 +102,13 @@ Token Endpoint     Event / Introspection
                        (user/action/resource/tenant)
 ~~~
 
-AS thường có thể chặn **refresh** nhanh vì refresh token quay về token endpoint; điều khó hơn là chặn **access token đang được RS xác minh offline**. Gateway đã từ chối token cũng chưa đủ nếu có một đường nội bộ gọi thẳng RS bypass gateway.
+The AS can typically block **refreshes** quickly because refresh tokens return to the token endpoint; blocking **access tokens verified offline by RSs** is harder. Gateway rejection alone is also insufficient if internal paths call RSs directly, bypassing the gateway.
 
-## 3. RFC 7009: endpoint thu hồi là điểm bắt đầu, không phải hệ thống phân tán
+## 3. RFC 7009: The Revocation Endpoint Is the Starting Point, Not a Distributed System
 
-**RFC 7009 — OAuth 2.0 Token Revocation** định nghĩa endpoint để client yêu cầu AS vô hiệu hóa một token, thường là refresh token và cũng có thể là access token khi AS hỗ trợ.
+**RFC 7009 — OAuth 2.0 Token Revocation** defines an endpoint for clients to ask the AS to invalidate a token—typically a refresh token, and optionally an access token when supported by the AS.
 
-### 3.1. Yêu cầu HTTP
+### 3.1. HTTP Request
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -119,15 +119,15 @@ Authorization: Basic <CLIENT_AUTHENTICATION>
 token=<URL_ENCODED_TOKEN>&token_type_hint=refresh_token
 ~~~
 
-Trong thực tế:
+In practice:
 
-- Dùng **HTTPS** và form encoding đúng.
-- Confidential client xác thực theo phương thức đã đăng ký; không coi `client_id` công khai là secret.
-- `token_type_hint` **chỉ là hint** (ví dụ `refresh_token`, `access_token`), không phải bằng chứng token thuộc client hay được phép thu hồi.
-- AS phải kiểm tra client binding và chính sách liên quan, tránh cho một client trái phép thu hồi credential của client khác.
-- Không đưa raw token vào URL query, logs, telemetry hoặc error messages.
+- Use **HTTPS** and proper form encoding.
+- Confidential clients authenticate via registered methods; never treat a public `client_id` as a secret.
+- `token_type_hint` is **only a hint** (e.g., `refresh_token`, `access_token`), not proof the token belongs to the client or may be revoked.
+- The AS must verify client binding and relevant policies, preventing unauthorized clients from revoking another client's credentials.
+- Never place raw tokens in URL queries, logs, telemetry, or error messages.
 
-### 3.2. Phản hồi thành công không tiết lộ token có tồn tại không
+### 3.2. Success Response Does Not Disclose Token Existence
 
 ~~~http
 HTTP/1.1 200 OK
@@ -135,58 +135,58 @@ Cache-Control: no-store
 Pragma: no-cache
 ~~~
 
-Theo RFC 7009, server trả **HTTP 200** cho yêu cầu revoke thành công, **kể cả khi token được gửi là không hợp lệ** (với những điều kiện yêu cầu được xử lý hợp lệ), nhằm tránh biến endpoint thành công cụ dò xem một token có đang tồn tại hay không.
+Under RFC 7009, the server returns **HTTP 200** for a successful revocation request **even if the submitted token is invalid** (given valid request processing), preventing the endpoint from becoming an existence-probing tool.
 
-Vì vậy, không diễn giải:
-
-~~~text
-POST /revoke -> 200
-=> "Tất cả RS đã từ chối T1"  (SAI)
-~~~
-
-mà cần hiểu:
+Therefore, never interpret it as:
 
 ~~~text
 POST /revoke -> 200
-=> "AS đã tiếp nhận/xử lý revocation theo contract"
-=> Kiểm tra riêng trạng thái RS nếu có propagation SLO.
+=> "All RSs have rejected T1"  (WRONG)
 ~~~
 
-Nếu AS không hỗ trợ thu hồi loại token đó, hoặc gặp lỗi server, phải dùng error semantics theo giao thức; không giả định mọi token có thể thu hồi tức thì. RFC 7009 cũng cho phép lỗi `unsupported_token_type` trong trường hợp phù hợp.
+Instead understand:
 
-### 3.3. Revocation có thể ảnh hưởng các token cùng grant
+~~~text
+POST /revoke -> 200
+=> "AS accepted/processed revocation per contract"
+=> Separately verify RS state if a propagation SLO exists.
+~~~
 
-Tác động của thu hồi lên **token khác cùng authorization grant** phụ thuộc loại token và khả năng AS:
+If the AS does not support revoking that token type or hits a server error, follow protocol error semantics; never assume every token can be revoked instantly. RFC 7009 also permits `unsupported_token_type` errors where appropriate.
 
-- Thu hồi **refresh token** làm mất khả năng dùng refresh token đó để xin access token mới, và AS có thể/được khuyến nghị vô hiệu hóa access tokens từ cùng grant nếu hỗ trợ.
-- Thu hồi **access token** không nhất thiết hủy refresh token gắn với cùng grant; chính sách có thể khác.
-- Thu hồi **grant/token family** là thao tác cấp cao hơn, đòi hỏi liên kết các token được phát hành với grant.
-- Thu hồi token do AS thực hiện **không tự tạo tín hiệu cho RS** nếu RS không có lookup/state/propagation path.
+### 3.3. Revocation May Affect Same-Grant Tokens
 
-Không khẳng định chỉ cần gọi `/revoke` với refresh token là **mọi JWT access token đã phát hành tự mất hiệu lực**.
+Impact on **other tokens under the same authorization grant** depends on token type and AS capability:
 
-### 3.4. Revoke request và logout cần các API/cơ chế khác nhau
+- Revoking a **refresh token** stops using that RT to obtain new access tokens, and the AS may/is recommended to invalidate access tokens from the same grant if supported.
+- Revoking an **access token** does not necessarily cancel the refresh token bound to the same grant; policies differ.
+- Revoking a **grant/token family** is a higher-level operation requiring linkage between issued tokens and grants.
+- AS-executed token revocation **does not automatically signal RSs** unless RSs have a lookup/state/propagation path.
 
-**OIDC logout** có thể kết thúc phiên OP/RP bằng các cơ chế theo profile (ví dụ Back-Channel Logout), còn OAuth token revocation vô hiệu hóa token/grant. Một ứng dụng nên định nghĩa rõ việc logout sẽ:
+Never claim that calling `/revoke` with a refresh token **automatically invalidates every already-issued JWT access token**.
 
-1. Xóa session/cookie tại client hoặc BFF.
-2. Thu hồi refresh token/grant nếu policy yêu cầu.
-3. Gửi tín hiệu logout tới các RPs khi hệ thống áp dụng OIDC logout.
-4. Chặn token đã phát hành tại RS khi yêu cầu bảo mật cần hiệu lực gần tức thì.
+### 3.4. Revoke Requests and Logout Need Distinct APIs/Mechanisms
 
-Không nhầm “đăng xuất UI” với “tất cả access tokens bị vô hiệu trên mọi API”.
+**OIDC logout** can terminate OP/RP sessions via profile mechanisms (e.g., Back-Channel Logout), while OAuth token revocation invalidates tokens/grants. Applications should explicitly define whether logout will:
 
-## 4. Vì sao JWT access token khó bị thu hồi tức thì?
+1. Clear sessions/cookies at the client or BFF.
+2. Revoke refresh tokens/grants if policy requires.
+3. Send logout signals to RPs when OIDC logout is used.
+4. Block issued tokens at RSs when security requires near-immediate effect.
 
-JWT là một định dạng token có thể chứa claims và chữ ký. Một RS kiểm JWT offline thường chỉ có:
+Never confuse "UI logout" with "all access tokens invalidated across every API."
+
+## 4. Why Are JWT Access Tokens Hard to Revoke Immediately?
+
+JWT is a token format carrying claims and a signature. An RS checking JWTs offline typically sees only:
 
 ~~~text
 header: alg, kid, typ...
 payload: iss, sub, aud, exp, nbf, scope, jti...
-signature: do issuer ký
+signature: signed by issuer
 ~~~
 
-Nếu AS không đổi chữ ký hay payload của T1 sau phát hành, RS xác minh nó vẫn:
+Because the AS does not alter T1's signature or payload after issuance, RS verification still yields:
 
 ~~~text
 Signature valid?  YES
@@ -196,65 +196,65 @@ Not expired?      YES
 Scope present?    YES
 ~~~
 
-Mọi kiểm tra này có thể **đúng** sau khi grant tại AS đã bị thu hồi.
+All of these checks can pass **even after the grant was revoked at the AS**.
 
-### 4.1. Thời hạn JWT là giới hạn trên tự nhiên khi không kiểm trạng thái
+### 4.1. JWT Lifetime Is the Natural Upper Bound Without State Checks
 
-Trong thiết kế **chỉ xác minh offline**, thời điểm tự ngừng chấp nhận token thường dựa vào `exp` (kèm clock leeway theo validator), không phụ thuộc hành động thu hồi ở AS:
+In an **offline-verification-only** design, stopping acceptance relies on `exp` (plus validator clock leeway), independent of AS revocation actions:
 
 ~~~text
 T0               T_revoke                        T_exp
 |--------------------|-----------------------------|
-   Token hợp lệ         Có thể vẫn được RS chấp nhận
-                       nếu không có trạng thái revoke
+    Token valid          May still be accepted by RS
+                         without revocation state
 ~~~
 
-**JWT ngắn hạn giúp giới hạn cửa sổ rủi ro, không thực hiện thu hồi tức thì.** Nếu TTL 5 phút, một token vừa cấp có thể còn được dùng gần 5 phút (cộng leeway cấu hình phù hợp). Không nói “TTL 5 phút thì revoke dưới 5 giây”.
+**Short-lived JWTs limit the risk window; they do not perform instant revocation.** With a 5-minute TTL, a freshly issued token remains usable for nearly 5 minutes (plus configured leeway). Never say "5-minute TTL gives under-5-second revocation."
 
-### 4.2. Chữ ký hợp lệ không phải business authorization hiện tại
+### 4.2. A Valid Signature Is Not Current Business Authorization
 
-Ngay cả khi token không bị revoke, thay đổi role, tenant membership hoặc quyền trên record phải được xem xét tại **resource server**. Một access token có `scope=orders:read` không cho Alice đọc đơn hàng của Bob nếu policy không cho phép.
+Even when a token is unrevoked, role changes, tenant membership changes, or record-level rights must be checked at the **resource server**. An access token carrying `scope=orders:read` does not let Alice read Bob's orders if policy forbids it.
 
-Vì vậy có **hai quyết định độc lập**:
+Thus there are **two independent decisions**:
 
-1. Credential này còn được chấp nhận (chữ ký, thời hạn, audience, trạng thái revoke)?
-2. Principal có được phép action này trên resource/context hiện tại?
+1. Is this credential still accepted (signature, lifetime, audience, revocation state)?
+2. Is the principal authorized to perform this action on this resource/context right now?
 
-Propagation revocation không thay object-level authorization và ngược lại.
+Revocation propagation does not replace object-level authorization, and vice versa.
 
-## 5. Những kiến trúc truyền trạng thái thu hồi phổ biến
+## 5. Common Architectures for Propagating Revocation State
 
-Có nhiều lựa chọn, không có một cơ chế phù hợp mọi hệ thống. Chúng khác nhau về **latency, availability, chi phí truy vấn và phạm vi token có thể bị chặn**.
+Multiple choices exist; none fits every system. They differ in **latency, availability, query cost, and blockable token scope**.
 
-| Kiến trúc | Cách RS biết đã revoke | Độ trễ thường do | Lợi ích | Rủi ro chính |
+| Architecture | How RS Learns of Revocation | Lag Driven By | Benefits | Key Risks |
 |---|---|---|---|---|
-| **Short-lived JWT + expiry** | Không có event; đợi `exp` | TTL và clock leeway | Offline nhanh, ít phụ thuộc AS | Không revoke ngay được |
-| **Opaque token + introspection mỗi request** | AS/introspection trả `active=false` | Đồng bộ trạng thái AS, mạng | Có thể chặn nhanh khi store nhất quán | Availability và latency phụ thuộc introspection |
-| **Introspection + positive cache** | Cache hết hạn hoặc bị invalidate | Cache TTL, stale reads | Giảm tải và latency | Cửa sổ chấp nhận token đã bị thu hồi |
-| **JWT + denylist `jti`** | RS tra denylist đã cập nhật | Propagation và cache lookup | Chặn token cụ thể trước `exp` | Storage, lookup cost, consistency |
-| **JWT + grant/session version** | RS tra trạng thái phiên/grant | Lookup/cache/event | Thu hồi theo grant, user, device | Cần stable grant ID và nhất quán version |
-| **Event-driven invalidation** | AS phát event; RS xóa cache/cập nhật state | Broker, consumer lag, reconnect | Giảm gọi AS ở hot path | Mất event, out-of-order, multi-region |
-| **Hybrid** | JWT offline + TTL ngắn + state check/event cho hành động nhạy cảm | Tùy đường thực thi | Cân bằng bảo mật/hiệu năng | Dễ có lỗ hổng nếu policy không thống nhất |
+| **Short-lived JWT + expiry** | No events; waits for `exp` | TTL and clock leeway | Fast offline, low AS dependency | Cannot revoke immediately |
+| **Opaque token + per-request introspection** | AS/introspection returns `active=false` | AS state sync, network | Fast cutoff with consistent store | Availability and latency depend on introspection |
+| **Introspection + positive cache** | Cache expires or is invalidated | Cache TTL, stale reads | Reduces load and latency | Window accepting revoked tokens |
+| **JWT + `jti` denylist** | RS queries updated denylist | Propagation and cache lookup | Blocks specific tokens before `exp` | Storage, lookup cost, consistency |
+| **JWT + grant/session version** | RS checks session/grant status | Lookup/cache/events | Revokes by grant, user, device | Needs stable grant IDs and version consistency |
+| **Event-driven invalidation** | AS emits events; RS evicts cache/updates state | Broker, consumer lag, reconnect | Avoids calling AS on hot path | Lost events, out-of-order, multi-region |
+| **Hybrid** | Offline JWT + short TTL + state checks/events for sensitive actions | Depends on execution path | Balances security and performance | Gaps likely if policies aren't aligned |
 
-**Đừng coi “gửi event” là giải pháp hoàn chỉnh:** nếu một RS không được cấu hình lắng nghe, hoặc local cache không bị invalidated, token vẫn có thể được chấp nhận.
+**Do not treat "emitting an event" as a complete solution:** if an RS isn't configured to listen, or a local cache fails to invalidate, tokens stay accepted.
 
-### 5.1. Chọn theo yêu cầu bảo mật thay vì xu hướng công nghệ
+### 5.1. Choose by Security Requirement Instead of Tech Trends
 
-Ví dụ gợi ý, không phải bắt buộc:
+Suggested examples, not mandates:
 
-- **Read-only dữ liệu ít nhạy cảm:** access token ngắn hạn, business authorization và TTL thích hợp có thể đáp ứng một cửa sổ rủi ro đã chấp thuận.
-- **Thanh toán, duyệt giao dịch, dữ liệu quản trị:** cần kiểm trạng thái revoke/role gần thời gian thực tại RS hoặc PDP, kèm fail-closed có kiểm soát.
-- **Nhiều API qua các region:** cần event propagation bền vững, introspection/state fallback và giám sát convergence.
-- **BFF/backend giữ refresh token:** chặn refresh ngay tại AS, kết hợp chặn session và thiết kế cho access token đang lưu hành.
-- **Đường request có SLA latency thấp:** cân nhắc cache trạng thái/epoch gần RS nhưng phải định nghĩa thời gian stale tối đa và xử lý outage.
+- **Low-sensitivity read-only data:** short-lived access tokens, business authorization, and appropriate TTLs may satisfy an accepted risk window.
+- **Payments, transaction approvals, admin data:** requires near-real-time revocation/role checks at the RS or PDP, with controlled fail-closed behavior.
+- **Multi-API across regions:** requires durable event propagation, introspection/state fallback, and convergence monitoring.
+- **BFF/backend holding refresh tokens:** block refreshes immediately at the AS, pair with session blocking, and plan for circulating access tokens.
+- **Low-latency request paths:** consider state/epoch caches near the RS while defining hard max staleness and outage handling.
 
-Không nên tuyên bố “JWT stateless” và đồng thời hứa **instant revocation** mà không bổ sung một cơ chế stateful.
+Never claim "stateless JWTs" while promising **instant revocation** without adding a stateful mechanism.
 
-## 6. Opaque token và introspection: trạng thái tập trung nhưng cache vẫn có thể cũ
+## 6. Opaque Tokens and Introspection: Centralized State, Yet Caches Can Still Go Stale
 
-Với opaque access token, giá trị token thường là một chuỗi khó đoán; RS không tự giải mã claims như JWT. RS có thể hỏi **introspection endpoint** theo RFC 7662.
+With opaque access tokens, the token value is typically an unpredictable string; the RS cannot decode claims like a JWT. The RS can query an **introspection endpoint** per RFC 7662.
 
-### 6.1. Introspection request/response
+### 6.1. Introspection Request/Response
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -265,7 +265,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-AS trả về metadata theo hợp đồng. Ví dụ token còn hiệu lực:
+The AS returns metadata per contract. Example active token:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -282,7 +282,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu token không hoạt động:
+If the token is inactive:
 
 ~~~json
 {
@@ -290,69 +290,69 @@ Nếu token không hoạt động:
 }
 ~~~
 
-Theo RFC 7662, introspection endpoint phải được bảo vệ, xác thực/ủy quyền resource servers phù hợp và hạn chế lộ token metadata cho bên không có quyền. `active=false` có thể bao phủ token không tồn tại, hết hạn hoặc đã thu hồi; không cần công bố nguyên nhân chi tiết.
+Under RFC 7662, introspection endpoints must be protected, authenticating/authorizing appropriate resource servers and restricting token metadata exposure from unauthorized callers. `active=false` can cover non-existent, expired, or revoked tokens without disclosing details.
 
-### 6.2. `active=true` không phải quyết định ALLOW
+### 6.2. `active=true` Is Not an ALLOW Decision
 
-Orders API vẫn phải kiểm:
+Orders API must still verify:
 
 ~~~text
 Introspection active=true
-    AND issuer đúng
-    AND audience là Orders API
-    AND exp/nbf hợp lệ
-    AND scope phù hợp
-    AND subject/action/resource/tenant được policy cho phép
-    => mới có thể ALLOW
+    AND valid issuer
+    AND audience is Orders API
+    AND valid exp/nbf
+    AND sufficient scope
+    AND subject/action/resource/tenant permitted by policy
+    => only then can ALLOW
 ~~~
 
-Một bản introspection cho token của Billing API không được làm Orders API chấp nhận token. `active` chỉ cho biết trạng thái token theo contract AS, không tự thay quyền object.
+An introspection result for a Billing API token must never let Orders API accept the token. `active` only reports token status under the AS contract, never replacing object rights.
 
-### 6.3. Positive cache tạo một cửa sổ stale
+### 6.3. Positive Caching Creates a Stale Window
 
-Để giảm tải, RS có thể cache response `active=true`:
+To reduce load, an RS might cache `active=true` responses:
 
 ~~~text
-12:00:00  RS introspect T1 -> active=true.
-12:00:01  RS cache T1 active=true trong 60 giây.
-12:00:05  AS revoke T1 thành công.
-12:00:20  RS vẫn có cache active=true.
-12:01:01  Cache hết hạn; RS introspect lại -> active=false.
+12:00:00  RS introspects T1 -> active=true.
+12:00:01  RS caches T1 active=true for 60 seconds.
+12:00:05  AS successfully revokes T1.
+12:00:20  RS still holds cached active=true.
+12:01:01  Cache expires; RS introspects again -> active=false.
 ~~~
 
-Với cache TTL 60 giây, **thời gian RS còn chấp nhận sau revoke có thể gần TTL còn lại**, cộng độ trễ đồng bộ store/network và sai lệch thiết kế. Nếu có cơ chế event invalidation đáng tin, cửa sổ có thể ngắn hơn; nếu RS giữ stale cache khi AS outage, có thể dài hơn.
+With a 60-second cache TTL, **how long the RS keeps accepting post-revocation can approach the remaining TTL**, plus store/network sync delays and design tolerances. Reliable event invalidation can shrink this window; keeping stale caches during AS outages can lengthen it.
 
-Không gọi introspection “online revocation ngay lập tức” khi đã bật caching mà không nói rõ TTL/invalidation.
+Never label introspection "instant online revocation" when caching is enabled without specifying TTL/invalidation.
 
-### 6.4. Cache key và TTL phải đúng
+### 6.4. Cache Keys and TTLs Must Be Accurate
 
-Các nguyên tắc:
+Principles:
 
-- Cache key phải gắn với **token thực tế** và **issuer/tenant context** phù hợp; tránh collision giữa hai issuer có token string trùng.
-- Không lưu raw access token trong cache key quan sát được hoặc log metrics. Có thể dùng **HMAC có khóa** trên token và issuer làm key lookup; HMAC key cần được bảo vệ.
-- Positive TTL phải **không vượt quá thời gian token còn hợp lệ** theo `exp` và chính sách freshness.
-- Với dữ liệu chưa có expiry đáng tin, phải đặt TTL ngắn có chủ đích; đừng cache vô hạn.
-- Negative cache có thể giảm dò token nhưng cũng phải có giới hạn tránh DoS, đồng thời phân biệt token `inactive` với lỗi introspection server.
-- Xử lý clock leeway nhất quán giữa AS và RS, không “gia hạn” token chỉ vì cache còn sống.
+- Cache keys must bind to the **actual token** and proper **issuer/tenant context**, avoiding collisions across two issuers with identical token strings.
+- Never put raw access tokens in observable cache keys or log metrics. Use a **keyed HMAC** over token and issuer as the lookup key; protect the HMAC key.
+- Positive TTL must **never exceed the token's remaining validity** per `exp` and freshness policy.
+- Without reliable expiry metadata, enforce a deliberate short TTL; never cache forever.
+- Negative caching can curb token probing, yet must be bounded to prevent DoS while distinguishing `inactive` tokens from introspection server errors.
+- Handle clock leeway consistently between AS and RS; never "extend" a token merely because a cache entry survived.
 
-**Không cache một HTTP 503 hoặc timeout thành `active=true`**; đây là lỗi fail-open rất nguy hiểm. Đồng thời không nhất thiết biến mọi lỗi mạng thành `active=false` trong audit, vì cần phân biệt **credential bị thu hồi** với **không thể xác minh trạng thái**.
+**Never cache an HTTP 503 or timeout as `active=true`**—that is a dangerous fail-open bug. Equally, avoid turning all network errors into `active=false` in audits, so **revoked credentials** remain distinct from **unable to verify status**.
 
-### 6.5. Consistency của introspection store
+### 6.5. Introspection Store Consistency
 
-Giả sử AS ghi grant REVOKED vào primary database, nhưng introspection node đọc một replica chậm:
+Suppose the AS writes grant REVOKED to the primary database, while an introspection node reads a lagging replica:
 
 ~~~text
 Primary: grant=REVOKED
 Replica: grant=ACTIVE (replication lag)
 
-RS -> Introspection qua replica -> active=true
+RS -> Introspection via replica -> active=true
 ~~~
 
-Ngay cả gọi introspection **mỗi request** cũng không bảo đảm thu hồi tức thì nếu nguồn trạng thái trả về còn stale. Đối với revoke cần SLA chặt, cân nhắc đọc consistency cao, đồng bộ trạng thái theo version hoặc định tuyến tới nguồn dữ liệu có guarantee phù hợp.
+Even calling introspection on **every request** fails to guarantee instant revocation if the backing state source returns stale data. For strict revocation SLAs, consider strong-consistency reads, versioned state sync, or routing to sources with matching guarantees.
 
-## 7. JWT + denylist: chặn một token cụ thể
+## 7. JWT + Denylist: Blocking a Specific Token
 
-Một cách cho JWT stateless được chặn trước hạn là bổ sung **denylist** (revocation list). Khi phát token, AS cấp identifier `jti` khó trùng:
+One way to block stateless JWTs before expiry is adding a **denylist** (revocation list). On issuance, the AS assigns a collision-resistant `jti` identifier:
 
 ~~~json
 {
@@ -366,7 +366,7 @@ Một cách cho JWT stateless được chặn trước hạn là bổ sung **den
 }
 ~~~
 
-RS sau khi xác minh JWT kiểm thêm:
+After verifying the JWT, the RS additionally checks:
 
 ~~~text
 verifySignatureIssuerAudienceTime(jwt)
@@ -374,19 +374,19 @@ verifySignatureIssuerAudienceTime(jwt)
     AND resourcePolicyAllows(action, resource, subject)
 ~~~
 
-### 7.1. Những điều kiện bắt buộc của denylist
+### 7.1. Mandatory Requirements for a Denylist
 
-1. `jti` phải có ngữ nghĩa duy nhất phù hợp, thường **duy nhất trong issuer**; đừng coi `jti=123` trùng ở mọi issuer là cùng token.
-2. Denylist phải có **thời điểm hết hiệu lực** gắn với expiry của token, tránh tích lũy vô hạn.
-3. RS phải tra denylist trước khi ALLOW, bao gồm mọi deployment/region có thể nhận token.
-4. Trạng thái denylist/cache phải lan truyền với SLA được đo.
-5. Nếu JWT không có `jti`, không thể coi một giá trị thiếu là khóa chung để revoke mọi token; cần token hash/HMAC hoặc chiến lược khác đã thiết kế.
-6. Giám sát false negatives và trạng thái dịch vụ denylist khi mạng lỗi.
+1. `jti` must have proper uniqueness semantics, typically **unique per issuer**; never treat `jti=123` across issuers as the same token.
+2. Denylist entries must have an **expiration time** tied to the token's expiry to avoid unbounded growth.
+3. RSs must query the denylist before ALLOW across every deployment/region that can receive the token.
+4. Denylist/cache state must propagate within a measured SLA.
+5. If a JWT lacks `jti`, never treat a missing value as a shared key revoking everything; use a designed token hash/HMAC or alternate strategy.
+6. Monitor false negatives and denylist service health during network errors.
 
-### 7.2. Mô hình lưu trữ
+### 7.2. Storage Model
 
 ~~~sql
--- Schema minh họa; không phải schema chuẩn OAuth.
+-- Illustrative schema; not an OAuth standard schema.
 CREATE TABLE revoked_access_tokens (
     issuer_id VARCHAR(256) NOT NULL,
     token_id VARCHAR(256) NOT NULL,
@@ -397,21 +397,21 @@ CREATE TABLE revoked_access_tokens (
 );
 ~~~
 
-Một entry cần được giữ **ít nhất tới khi token chắc chắn không thể được chấp nhận** theo validators và leeway. Cleanup phải xét đồng hồ/retention; không xóa denylist quá sớm làm T1 đột nhiên hoạt động trở lại.
+Entries must be retained **at least until the token definitely cannot be accepted** per validators and leeway. Cleanup must account for clocks/retention; never purge denylist entries prematurely and let T1 suddenly resume working.
 
-### 7.3. Denylist không giải quyết được tất cả
+### 7.3. Denylists Do Not Solve Everything
 
-- Mỗi access token phát hành có `jti` riêng. Thu hồi **cả grant/user** có thể đòi hỏi nhiều entries hoặc thêm grant/session-level control.
-- Nếu RS cache `not revoked` quá lâu, vẫn có stale window.
-- Nếu event bị mất, một số RS không có entry, dẫn đến policy không nhất quán.
-- Lookup denylist có chi phí và có thể phụ thuộc availability; cần fail mode rõ.
-- JWT được cấp với audience/scope quá rộng **vẫn sai** nếu không bị denylist; issuance và resource policy phải đúng ngay từ đầu.
+- Every issued access token gets its own `jti`. Revoking an **entire grant/user** can require many entries or additional grant/session-level controls.
+- If RSs cache `not revoked` too long, a stale window persists.
+- If events are dropped, some RSs miss entries, creating inconsistent policy enforcement.
+- Denylist lookups add cost and availability dependencies; define explicit fail modes.
+- A JWT issued with overly broad audience/scope **remains flawed** even if undenylisted; issuance and resource policies must be right from the start.
 
-## 8. Grant/session version: thu hồi nhiều token bằng một trạng thái
+## 8. Grant/Session Version: Revoking Many Tokens with One State
 
-Thay vì lưu mọi `jti`, có thể liên kết access token với một **grant/session ID** và một **version/epoch** của trạng thái cấp quyền.
+Instead of storing every `jti`, access tokens can link to a **grant/session ID** and an authorization **version/epoch**.
 
-Ví dụ claim nội bộ minh họa, **không phải claim bắt buộc trong chuẩn JWT/OAuth**:
+Illustrative internal claims, **not mandatory claims in JWT/OAuth standards**:
 
 ~~~json
 {
@@ -426,50 +426,50 @@ Ví dụ claim nội bộ minh họa, **không phải claim bắt buộc trong c
 }
 ~~~
 
-Tại AS/policy store:
+At the AS/policy store:
 
 ~~~text
 grant g-947:
     status = ACTIVE
     current_version = 4
 
-Khi revoke:
+On revoke:
     status = REVOKED
     current_version = 5
 ~~~
 
-RS chấp nhận chỉ khi:
+The RS accepts only when:
 
 ~~~text
 token.grant_id = g-947
 AND currentGrant.status = ACTIVE
 AND token.grant_ver = currentGrant.version
-AND JWT issuer/audience/time/scope hợp lệ
+AND JWT issuer/audience/time/scope valid
 AND resourcePolicyAllows(action, resource, subject)
 ~~~
 
-### 8.1. Version và scope thu hồi
+### 8.1. Version and Revocation Scope
 
-| Kiểu trạng thái | Công dụng | Lưu ý |
+| State Type | Use Case | Notes |
 |---|---|---|
-| **Token `jti`** | Vô hiệu một access token | Không thay thu hồi token family |
-| **Grant version** | Vô hiệu tất cả token thuộc một authorization grant | Cần token gắn grant ID đáng tin |
-| **Device/session version** | Vô hiệu credential của một thiết bị/session | Tránh ảnh hưởng sai thiết bị khác |
-| **Subject security epoch** | Vô hiệu nhiều token của user sau thay đổi bảo mật lớn | Phạm vi rộng, cần mô hình client/grant rõ |
-| **Client security epoch** | Chặn token phát cho một client đã bị vô hiệu | Có thể ảnh hưởng nhiều users; cần xử lý outage |
-| **Tenant policy version** | Buộc re-evaluate khi quyền tenant thay đổi | Không thay quyết định object/action hiện tại |
+| **Token `jti`** | Invalidates one access token | Does not replace token family revocation |
+| **Grant version** | Invalidates all tokens under one authorization grant | Requires tokens bound to a trusted grant ID |
+| **Device/session version** | Invalidates credentials of one device/session | Avoids affecting other devices wrongly |
+| **Subject security epoch** | Invalidates many user tokens after major security change | Broad scope; needs clear client/grant model |
+| **Client security epoch** | Blocks tokens issued to a disabled client | Can impact many users; requires outage handling |
+| **Tenant policy version** | Forces re-evaluation when tenant permissions change | Does not replace current object/action checks |
 
-Version phải **tăng đơn điệu** và có namespace (issuer + grant/client/tenant). Không sử dụng `iat` so với giờ revoke như cơ chế duy nhất khi clock skew và transaction ordering có thể không rõ; dùng monotonic version/sequence an toàn hơn.
+Versions must **increase monotonically** and be namespaced (issuer + grant/client/tenant). Never rely solely on comparing `iat` against revocation time when clock skew and transaction ordering may be ambiguous; monotonic versions/sequences are safer.
 
-### 8.2. Khi nào version vẫn bị stale?
+### 8.2. When Do Versions Still Go Stale?
 
-Nếu RS cache `grant_ver=4, ACTIVE` trong 2 phút, việc AS đổi lên 5 **không ảnh hưởng đến cache đó ngay**. Grant version chỉ có tác dụng thu hồi sớm khi **RS biết current version mới**, qua lookup/invalidation/revalidation.
+If an RS caches `grant_ver=4, ACTIVE` for 2 minutes, the AS bumping to 5 **does not immediately affect that cache**. Grant versions deliver early revocation only when **RSs learn the new current version** via lookup, invalidation, or revalidation.
 
-Versioning không làm hệ thống stateless; nó chỉ **nén phạm vi thu hồi** và đơn giản hóa so sánh nhiều token cùng grant.
+Versioning does not make the system stateless; it only **compresses revocation scope** and simplifies comparing many tokens under one grant.
 
-## 9. Event-driven revocation propagation: truyền trạng thái, không chỉ gửi thông báo
+## 9. Event-Driven Revocation Propagation: Propagate State, Not Just Notifications
 
-Trong kiến trúc nhiều dịch vụ, AS có thể phát sự kiện **grant/token revoked** lên broker để API Gateway, Orders API, Billing API và cache invalidation workers nhận biết thay đổi.
+In multi-service architectures, the AS can publish **grant/token revoked** events to a broker so API Gateway, Orders API, Billing API, and cache invalidation workers learn of changes.
 
 ~~~mermaid
 sequenceDiagram
@@ -493,25 +493,25 @@ sequenceDiagram
     C->>C: Mark grant revoked / evict cache
     O->>S: Optional authoritative state recheck
     C->>S: Optional authoritative state recheck
-    Note over O,C: Mỗi RS phải thực sự từ chối token chịu tác động
+    Note over O,C: Each RS must actually reject affected tokens
 ~~~
 
-Sơ đồ trình bày **eventual convergence**, không khẳng định broker giao event tới mọi RS trước khi AS trả HTTP 200. Nếu yêu cầu **stronger acknowledgement**, kiến trúc cần một protocol/coordination riêng để xác minh enforcement ở các RS trước khi tuyên bố hoàn tất theo SLO.
+The diagram depicts **eventual convergence**, not claiming the broker delivers events to every RS before the AS returns HTTP 200. If **stronger acknowledgement** is required, the architecture needs a separate protocol/coordination step verifying RS enforcement before declaring completion per SLO.
 
-### 9.1. Transactional outbox tránh mất sự kiện khi AS crash
+### 9.1. Transactional Outbox Prevents Lost Events on AS Crash
 
-Phương án dễ lỗi:
+Error-prone approach:
 
 ~~~text
 1. AS UPDATE grant=REVOKED; COMMIT.
 2. AS publish message.
-3. Process crash giữa bước 1 và 2.
-=> DB đã revoke, nhưng không có message.
+3. Process crashes between steps 1 and 2.
+=> DB is revoked, yet no message exists.
 ~~~
 
-Nếu RS chỉ biết revoke qua message, chúng có thể giữ `ACTIVE` tới hết cache/token TTL.
+If RSs learn revocations solely via messages, they may keep `ACTIVE` until cache/token TTL expires.
 
-**Transactional outbox** lưu thay đổi grant và event trong **cùng transaction**:
+A **transactional outbox** writes the grant change and the event inside the **same transaction**:
 
 ~~~sql
 BEGIN;
@@ -535,11 +535,11 @@ INSERT INTO security_outbox (
 COMMIT;
 ~~~
 
-SQL là **minh họa**: production phải đảm bảo UPDATE đúng grant, lấy `new_version` đã commit, tránh event thừa/thiếu khi điều kiện không khớp, dùng transaction và locking thích hợp. Publisher chỉ phát các outbox events đã commit, retry có kiểm soát tới khi broker xác nhận.
+SQL is **illustrative**: production must guarantee updating the right grant, capturing the committed `new_version`, preventing duplicate/missing events on mismatched conditions, and using proper transactions and locking. The publisher emits only committed outbox events, retrying controlledly until broker acknowledgement.
 
-### 9.2. Event không nên mang bearer token thô
+### 9.2. Events Should Not Carry Raw Bearer Tokens
 
-Ví dụ event schema **nội bộ, không phải chuẩn OAuth**:
+**Internal illustrative event schema, not an OAuth standard**:
 
 ~~~json
 {
@@ -557,7 +557,7 @@ Ví dụ event schema **nội bộ, không phải chuẩn OAuth**:
 }
 ~~~
 
-Event cần đủ thông tin để consumer xác định token/grant phải từ chối, nhưng không chứa:
+Events need enough information for consumers to identify tokens/grants to reject, without containing:
 
 ~~~text
 access_token
@@ -569,52 +569,52 @@ private_key
 raw user session cookie
 ~~~
 
-Các trường `grant_id`, `issuer_id`, `subject_id`, reason và resource set vẫn có thể nhạy cảm: dùng broker ACL, encryption in transit/at rest, retention, schema validation và audit truy cập. Nếu event đi qua nhiều trust domains, cần **xác thực nguồn và bảo vệ tính toàn vẹn**; không tin bất kỳ producer nào có thể gửi `GRANT_REVOKED` hoặc `GRANT_ACTIVE` tùy ý.
+Fields like `grant_id`, `issuer_id`, `subject_id`, reason, and resource set remain sensitive: apply broker ACLs, encryption in transit/at rest, retention, schema validation, and access audits. Across trust domains, enforce **source authentication and integrity protection**; never allow arbitrary producers to emit `GRANT_REVOKED` or `GRANT_ACTIVE`.
 
-### 9.3. Delivery semantics: at-least-once đòi idempotency
+### 9.3. Delivery Semantics: At-Least-Once Demands Idempotency
 
-Broker thường có khả năng gửi lại event nếu consumer crash trước khi xác nhận. Consumer phải xử lý:
+Brokers frequently redeliver events if a consumer crashes prior to acknowledgement. Consumers must handle:
 
 ~~~text
 GrantRevoked(g-947, version=5)
 GrantRevoked(g-947, version=5)  <- duplicate
-GrantRevoked(g-947, version=5)  <- replay sau reconnect
+GrantRevoked(g-947, version=5)  <- replay after reconnect
 ~~~
 
-**Idempotent xử lý** nghĩa là lặp lại một event không làm sai trạng thái hoặc cấp lại quyền. Ví dụ consumer:
+**Idempotent processing** means repeating an event neither corrupts state nor restores access. Consumer steps:
 
-1. Xác minh event source/schema/issuer.
-2. So version event với current version đã biết.
-3. Nếu version mới hơn, chuyển local grant state sang REVOKED hoặc tăng security epoch.
-4. Invalidate cache liên quan.
-5. Ghi checkpoint/offset **sau khi** state/invalidation đã bền vững theo thiết kế.
-6. Có cơ chế catch-up khi consumer offline.
+1. Verify event source/schema/issuer.
+2. Compare event version against known current version.
+3. If newer, transition local grant state to REVOKED or bump security epoch.
+4. Invalidate affected caches.
+5. Commit checkpoint/offset **after** state/invalidation is durable per design.
+6. Support catch-up when a consumer was offline.
 
-Đừng `ack` event ngay khi nhận rồi mới xử lý nếu crash sau ack làm mất sự kiện mà không có cơ chế replay/reconciliation.
+Never `ack` an event immediately on receipt before processing if crashing post-ack loses the event without replay/reconciliation.
 
-### 9.4. Out-of-order và sự kiện lỗi thời
+### 9.4. Out-of-Order and Stale Events
 
-Ví dụ:
+Example:
 
 ~~~text
 T0: Grant g-947 version 4 ACTIVE.
 T1: Grant revoked => version 5 REVOKED.
-T2: Một event "snapshot v4 ACTIVE" đến muộn.
+T2: A "snapshot v4 ACTIVE" event arrives late.
 ~~~
 
-Nếu consumer nhận snapshot v4 và ghi đè state v5, token cũ có thể được **tái chấp nhận**. Vì vậy:
+If the consumer accepts snapshot v4 and overwrites v5, old tokens can become **accepted again**. Therefore:
 
-- Dùng **monotonic version** hoặc sequence number theo aggregate/grant.
-- Bỏ qua event version cũ hơn current; event cùng version xử lý idempotent.
-- Không cho một event `ACTIVE` đến muộn ghi đè trạng thái `REVOKED`.
-- Nếu có **re-authorization**, tạo grant mới hoặc version/generation mới rõ ràng, không tự “mở lại” grant bị revoke chỉ bởi trạng thái cũ.
-- Nếu thiếu một version quan trọng, consumer nên fetch **authoritative state** hoặc kích hoạt reconciliation.
+- Use **monotonic versions** or sequence numbers per aggregate/grant.
+- Ignore events older than current version; process same-version events idempotently.
+- Never let a late `ACTIVE` event overwrite a `REVOKED` state.
+- For **re-authorization**, create a new grant or explicit new version/generation rather than "reopening" a revoked grant from stale state.
+- If a critical version is missing, the consumer should fetch **authoritative state** or trigger reconciliation.
 
-Trong distributed system, chỉ dựa vào timestamp để thứ tự hóa event giữa các node có clock skew là không an toàn bằng sequence/version do authoritative store quản lý.
+In distributed systems, ordering events across nodes solely by timestamps subject to clock skew is less safe than authoritative sequences/versions.
 
-### 9.5. Evict cache khác với lưu trạng thái revoke
+### 9.5. Cache Eviction Differs from Storing Revocation State
 
-Có hai kiểu event consumer:
+Two common consumer styles:
 
 **Invalidate-only:**
 
@@ -626,7 +626,7 @@ Next request:
     query authoritative AS/state store -> REVOKED.
 ~~~
 
-Nếu authoritative store còn stale hoặc unreachable, kết quả tùy fail policy.
+If the authoritative store is stale or unreachable, behavior follows fail policy.
 
 **Local revocation state:**
 
@@ -638,37 +638,37 @@ Next request:
     compare token grant ID/version with local state.
 ~~~
 
-Cách này giảm network calls nhưng phải bảo đảm consumer catch-up, durable snapshots và version freshness. Một cache chỉ nhận event mà **không kiểm tra đã kết nối đầy đủ từ lúc startup** có thể khởi động với state trống rồi chấp nhận token đã bị revoke từ trước.
+This reduces network calls yet demands reliable consumer catch-up, durable snapshots, and version freshness. A cache relying solely on events **without ensuring full catch-up at startup** can boot empty and accept previously revoked tokens.
 
-### 9.6. Reconciliation chống mất event và khởi động lại
+### 9.6. Reconciliation Against Event Loss and Restarts
 
-Một thiết kế bền vững cần:
+A resilient design requires:
 
-- Snapshot current grant/security epochs từ authoritative store hoặc compacted event log.
-- Checkpoint/offset bền vững cho consumer.
-- Resume/catch-up sau mạng partition, service restart hoặc scale-out.
-- Periodic reconciliation giữa local state với authoritative source.
-- Cảnh báo nếu consumer lag quá giới hạn.
-- Chính sách **readiness**: RS chưa biết trạng thái revoke tối thiểu thì không nhận request nhạy cảm hoặc phải fallback kiểm trạng thái.
+- Snapshots of current grant/security epochs from an authoritative store or compacted event log.
+- Durable consumer checkpoints/offsets.
+- Resume/catch-up after network partitions, restarts, or scale-outs.
+- Periodic reconciliation of local state against the authoritative source.
+- Alerts when consumer lag exceeds limits.
+- **Readiness policies**: an RS lacking minimum revocation freshness must not serve sensitive requests or must fall back to live state checks.
 
-Không giả định event bus có **exactly-once end-to-end** chỉ vì broker quảng cáo exactly-once delivery. Transaction giữa broker offset, local cache và business decision thường vẫn cần idempotency/version/reconciliation.
+Never assume an event bus offers **end-to-end exactly-once** merely because the broker advertises exactly-once delivery. Coordination across broker offsets, local caches, and business decisions still requires idempotency/versioning/reconciliation.
 
-## 10. Cửa sổ thu hồi: đo propagation bằng các mốc thời gian
+## 10. Revocation Window: Measuring Propagation with Timestamps
 
-Muốn bảo vệ được một cam kết như “token bị vô hiệu trong vòng X giây”, hệ thống phải định nghĩa chính xác **mốc bắt đầu** và **mốc hoàn tất**.
+To defend a commitment like "tokens become invalid within X seconds," clearly define the **start point** and **completion point**.
 
-### 10.1. Các mốc có thể quan sát
+### 10.1. Observable Milestones
 
 ~~~text
-t0  = user/admin gửi yêu cầu revoke
-t1  = AS ghi trạng thái REVOKED và commit
-t2  = outbox event được publish
-t3  = RS nhận event hoặc cache bị invalidated
-t4  = request đầu tiên tới RS bị từ chối vì revoke
-t5  = mọi RS/region trong phạm vi xác nhận enforcement
+t0  = user/admin submits revoke request
+t1  = AS persists REVOKED state and commits
+t2  = outbox event published
+t3  = RS receives event or cache invalidated
+t4  = first request to RS rejected due to revocation
+t5  = all in-scope RSs/regions confirm enforcement
 ~~~
 
-Các đại lượng:
+Derived measurements:
 
 ~~~text
 Commit latency                = t1 - t0
@@ -678,28 +678,28 @@ Observed enforcement lag      = t4 - t1
 Convergence lag               = t5 - t1
 ~~~
 
-**Lưu ý:** `t4` phụ thuộc có request kiểm thử ở thời điểm đó; không có request chưa chứng minh RS sẵn sàng từ chối. Để đo enforcement, có thể dùng synthetic probes an toàn hoặc kiểm state checkpoint với xác nhận có ý nghĩa, không dùng token production bị lộ.
+**Note:** `t4` depends on a probe arriving at that moment; absence of requests does not prove RS readiness to reject. Measure enforcement using safe synthetic probes or meaningful state-checkpoint acknowledgements, never replaying leaked production tokens.
 
-### 10.2. SLO phải nói rõ phạm vi
+### 10.2. SLOs Must Specify Scope
 
-Ví dụ SLO **minh họa**, không phải chuẩn bắt buộc:
+**Illustrative** SLO example, not a mandatory standard:
 
-> Sau khi AS commit thu hồi một grant nhạy cảm, 99,9% enforcement points thuộc phạm vi phải từ chối các access tokens chịu ảnh hưởng trong 10 giây; các trường hợp còn lại phải dùng fallback fail-closed hoặc được cảnh báo.
+> After the AS commits revocation of a sensitive grant, 99.9% of in-scope enforcement points must reject affected access tokens within 10 seconds; remaining cases must fall back to fail-closed or alert.
 
-SLO tốt cần xác định:
+A strong SLO clarifies:
 
-- Loại token/grant nào được áp dụng?
-- AS regions và RS deployments nào trong phạm vi?
-- “Từ chối” đo bằng request thực tế hay checkpoint?
-- Khi một region mất mạng, có fail-closed không?
-- Độ trễ bao gồm AS store replication, broker, consumer, local cache hay không?
-- Điều gì xảy ra khi một token tự hết hạn trước event tới nơi?
+- Which token/grant classes are covered?
+- Which AS regions and RS deployments are in scope?
+- Is "rejection" measured by live requests or checkpoints?
+- When a region loses connectivity, does it fail closed?
+- Does latency include AS store replication, broker, consumer, and local caches?
+- What happens when a token expires naturally before the event arrives?
 
-Nếu hệ thống chỉ dùng JWT offline đến `exp`, không thể hứa SLO 10 giây khi TTL 15 phút.
+If the system uses strictly offline JWTs until `exp`, you cannot promise a 10-second SLO with a 15-minute TTL.
 
-### 10.3. Cache TTL và propagation lag
+### 10.3. Cache TTL and Propagation Lag
 
-Trong kiến trúc introspection **không có event invalidation**, cửa sổ stale tối đa theo thiết kế thường bị chi phối bởi:
+In an introspection architecture **without event invalidation**, the designed maximum stale window is typically governed by:
 
 ~~~text
 remaining_positive_cache_ttl
@@ -707,7 +707,7 @@ remaining_positive_cache_ttl
     + clock/network/operational_margin
 ~~~
 
-Khi có event invalidation, cửa sổ thực tế còn phụ thuộc:
+With event invalidation, the actual window also depends on:
 
 ~~~text
 AS_commit_lag
@@ -717,288 +717,288 @@ AS_commit_lag
     + local_cache_visibility_lag
 ~~~
 
-Đây là **các thành phần độ trễ cần đo**, không phải công thức bound toán học áp dụng máy móc. Nếu hệ thống cho phép **serve stale on error**, token bị revoke có thể được chấp nhận lâu hơn mọi TTL dự kiến; cần một **hard upper bound** rõ trong policy, hoặc fail closed.
+These are **latency components to measure**, not a rigid mathematical bound applied blindly. If **serve-stale-on-error** is permitted, revoked tokens may remain accepted beyond every expected TTL; enforce a **hard upper bound** in policy or fail closed.
 
-### 10.4. Token expiry vẫn là chặn cuối khi propagation lỗi
+### 10.4. Token Expiry Remains the Backstop When Propagation Fails
 
-Nếu access token hết hạn sau 5 phút, expiry có thể giới hạn mức exposure khi event không tới được, miễn RS kiểm `exp` đúng và không cho stale/cache vượt expiry.
+If an access token expires in 5 minutes, expiry caps exposure when events fail to arrive—provided RSs enforce `exp` properly and caches never outlive expiry.
 
-Nhưng với **refresh token còn hoạt động**, attacker có thể liên tục lấy access token mới. Vì thế cần bảo đảm thu hồi ở **AS token endpoint** và xử lý refresh-token rotation/reuse, không chỉ tập trung chặn JWT hiện hữu.
+Yet with an **active refresh token**, an attacker can continually fetch new access tokens. Therefore ensure revocation at the **AS token endpoint** and handle refresh-token rotation/reuse rather than focusing solely on blocking existing JWTs.
 
-### 10.5. Đừng che độ trễ bằng chỉ số trung bình
+### 10.5. Never Hide Latency Behind Averages
 
-Một hệ thống có average propagation 100 ms nhưng thỉnh thoảng một RS bị mất kết nối **20 phút** có thể không phù hợp dịch vụ thanh toán. Cần theo dõi:
+A system with 100 ms average propagation where one RS occasionally disconnects for **20 minutes** is unsuitable for payments. Track:
 
-- P50/P95/P99/P99.9 propagation lag và outliers.
-- Max observed lag hoặc số RS đang vượt freshness budget.
-- Consumer lag/last successful sync age theo region.
-- Số request RS ALLOW sau `revoked_at` đối với token nằm trong phạm vi test.
-- Thời điểm JWT expiry và cache TTL thực tế.
+- P50/P95/P99/P99.9 propagation lag and outliers.
+- Max observed lag or count of RSs exceeding their freshness budget.
+- Consumer lag / last successful sync age per region.
+- Count of RS ALLOW decisions after `revoked_at` for in-scope test tokens.
+- Actual JWT expiries and cache TTLs.
 
-Đừng suy “broker khỏe” từ một dashboard aggregate mà bỏ qua consumer instance đang không nhận event.
+Never infer "broker healthy" from an aggregate dashboard while missing a consumer instance receiving zero events.
 
-## 11. Network partition, fail-closed và fail-open: quyết định theo rủi ro
+## 11. Network Partitions, Fail-Closed, and Fail-Open: Risk-Based Decisions
 
-Một RS ở region B có thể mất kết nối tới introspection endpoint, event broker hoặc state database. Phải xác định **API có còn được phép chấp nhận token khi không thể kiểm trạng thái revoke mới nhất không**.
+An RS in region B can lose connectivity to introspection endpoints, event brokers, or state databases. Decide whether **APIs may continue accepting tokens when latest revocation state cannot be verified**.
 
-### 11.1. Các lựa chọn khi không xác minh được trạng thái
+### 11.1. Options When State Cannot Be Verified
 
-| Chính sách | Hành vi | Phù hợp/không phù hợp |
+| Policy | Behavior | Suitable / Unsuitable |
 |---|---|---|
-| **Fail closed** | Từ chối request hoặc trả lỗi tạm thời khi không đủ bằng chứng token còn hợp lệ | Giao dịch tài chính, quản trị, dữ liệu nhạy cảm; ảnh hưởng availability |
-| **Serve last-known state có hard TTL** | Dùng trạng thái cache đã xác minh gần đây đến một ngưỡng cố định, sau đó từ chối | Khi risk review chấp nhận cửa sổ stale rõ ràng |
-| **Fail open** | Cho qua vì introspection/denylist không khả dụng | Có thể làm token bị thu hồi được sử dụng; không mặc định cho endpoint nhạy cảm |
-| **Offline JWT đến `exp`** | Không kiểm trạng thái revoke ngoài chữ ký/thời hạn | Hợp lý nếu thiết kế chấp nhận cửa sổ đến expiry |
-| **Fallback authoritative lookup** | RS hỏi kho trạng thái đáng tin khác hoặc local durable security snapshot | Tốt nếu consistency/availability của fallback thực sự được bảo đảm |
+| **Fail closed** | Reject requests or return temporary errors without sufficient validity proof | Financial transactions, admin, sensitive data; impacts availability |
+| **Serve last-known state with hard TTL** | Use recently verified cache up to a fixed cutoff, then reject | When risk review explicitly approves a bounded stale window |
+| **Fail open** | Allow through because introspection/denylist is unreachable | Lets revoked tokens work; unacceptable default for sensitive endpoints |
+| **Offline JWT until `exp`** | Check signature/expiry only without revocation lookup | Reasonable if design accepts exposure until expiry |
+| **Fallback authoritative lookup** | RS queries an alternate trusted state source or durable local security snapshot | Effective if fallback consistency/availability are genuinely assured |
 
-**Không có hành vi mặc định tối ưu cho mọi hệ thống**, nhưng phải chỉ ra rõ **security impact** của policy. Nếu chọn availability cao và cho phép stale, không hứa revocation tức thì.
+**No single default fits all systems**, yet the **security impact** of the chosen policy must be explicitly stated. If choosing high availability and allowing staleness, never promise instant revocation.
 
-### 11.2. Ví dụ mâu thuẫn bảo mật
+### 11.2. Security Conflict Example
 
 ~~~text
 Region A:
     AS grant g-947 = REVOKED, version 5.
 
 Region B:
-    Không thấy event mới do broker partition.
+    Misses new event due to broker partition.
     Local state = ACTIVE, version 4.
 
 Request:
-    T1.grant_ver = 4, còn hạn và chữ ký hợp lệ.
+    T1.grant_ver = 4, unexpired and valid signature.
 ~~~
 
-Nếu region B `ALLOW` chỉ vì local state có version 4, token đã revoke được chấp nhận. Để đáp ứng SLO chặt, RS cần:
+If region B returns `ALLOW` merely because local state holds version 4, a revoked token is accepted. To uphold tight SLOs, the RS must:
 
-1. Biết **last-sync age** của revocation state.
-2. Biết freshness budget của API/action.
-3. Nếu last-sync age vượt budget, chuyển sang **revalidation/fail-closed**.
-4. Có hệ thống cảnh báo tình trạng vượt ngưỡng.
+1. Track the **last-sync age** of revocation state.
+2. Know the API/action freshness budget.
+3. When last-sync age exceeds budget, switch to **revalidation/fail-closed**.
+4. Emit alerts when thresholds are breached.
 
-Không nên ẩn tình trạng partition bằng cache `ACTIVE` dài hạn và chỉ ghi một log debug.
+Never mask partitions behind long-lived `ACTIVE` caches and a quiet debug log.
 
-### 11.3. Readiness và rollout của một RS mới
+### 11.3. Readiness and Rollout of a New RS
 
-Khi deploy một Orders API instance mới:
+When deploying a new Orders API instance:
 
 ~~~text
-Node mới chưa load revocation snapshot.
-Consumer event đã kết nối nhưng offset bắt đầu từ "latest".
-Token T1 từng bị revoke trước lúc node khởi động.
+New node has not loaded revocation snapshot.
+Event consumer connects starting at "latest" offset.
+Token T1 was revoked yesterday before node startup.
 ~~~
 
-Node mới sẽ **không bao giờ thấy event cũ** nếu chỉ subscribe từ thời điểm hiện tại. Cần một bước bootstrap:
+The new node will **never see older events** if it only subscribes from the current time. A bootstrap step is required:
 
-- Load snapshot/compacted state hiện tại hoặc replay event đủ lịch sử.
-- Xác định high-watermark/offset bảo đảm không có gap giữa snapshot và streaming.
-- Chỉ đánh dấu **ready** khi state đủ mới theo policy.
-- Nếu chưa ready, dùng authoritative introspection/state check hoặc từ chối action nhạy cảm.
-- Định kỳ reconcile để phát hiện mất event/khác version.
+- Load current snapshots/compacted state or replay sufficient event history.
+- Track high-watermarks/offsets ensuring zero gap between snapshot and stream.
+- Mark **ready** only once state satisfies freshness policy.
+- Until ready, fall back to authoritative introspection/state checks or reject sensitive actions.
+- Reconcile periodically to detect missed events/version drift.
 
-Không dùng “cache rỗng” làm bằng chứng “không có token nào bị revoke”.
+Never treat an "empty cache" as proof that "no tokens have been revoked."
 
-### 11.4. Multi-region và quyền ghi
+### 11.4. Multi-Region and Write Authority
 
-Nếu AS có nhiều vùng đều nhận revoke requests, phải có quy tắc **single source of truth hoặc conflict resolution** cho security state.
+If an AS accepts revocation writes across multiple regions, enforce **single source of truth or deterministic conflict resolution** for security state.
 
-Ví dụ hai region cùng thay grant:
+Example two regions updating a grant:
 
 ~~~text
 Region A: revoke g-947 => version 5 REVOKED.
-Region B: một thao tác cũ muốn ghi g-947 ACTIVE version 4.
+Region B: stale operation tries writing g-947 ACTIVE version 4.
 ~~~
 
-Hệ thống không được dùng **last write wins theo timestamp local** khiến lệnh ACTIVE cũ ghi đè REVOKED. Có thể dùng version từ store authoritative, quy tắc tombstone/monotonic revocation hoặc transaction consensus tùy kiến trúc.
+The system must never use **last-write-wins by local timestamp**, letting an old ACTIVE command overwrite REVOKED. Use authoritative store versions, monotonic revocation tombstones, or consensus transactions per architecture.
 
-Nếu cần cho phép user **ủy quyền lại**, hãy tạo authorization grant/generation mới sau quy trình hợp lệ, không tái hoạt hóa một grant bị revoke bằng một stale event.
+To allow a user to **re-authorize**, issue a brand-new authorization grant/generation through a valid flow rather than reactivating a revoked grant from a stale event.
 
-### 11.5. Cân bằng availability và security phải công khai
+### 11.5. Availability vs. Security Trade-Offs Must Be Explicit
 
-Ví dụ ma trận:
+Example matrix:
 
-| Endpoint | Trạng thái revoke quá cũ | Hành vi gợi ý |
+| Endpoint | Revocation State Too Stale | Suggested Behavior |
 |---|---|---|
-| `GET /public/catalog` (không cần token) | Không liên quan | Có thể phục vụ public |
-| `GET /orders/{id}` | Không xác minh được token/grant freshness | Theo policy dữ liệu; cân nhắc fail closed |
-| `POST /payments/transfer` | Không bảo đảm token chưa bị revoke | **Fail closed** với response retryable thích hợp |
-| `POST /admin/roles` | Không xác minh được security state | **Fail closed** |
-| `GET /health` | Không chứa dữ liệu user | Có thể trả readiness degraded |
+| `GET /public/catalog` (no token needed) | Irrelevant | Serve publicly |
+| `GET /orders/{id}` | Cannot verify token/grant freshness | Follow data policy; consider fail closed |
+| `POST /payments/transfer` | Cannot guarantee token unrevoked | **Fail closed** with appropriate retryable response |
+| `POST /admin/roles` | Cannot verify security state | **Fail closed** |
+| `GET /health` | No user data | Report degraded readiness |
 
-Lỗi khi không xác minh được trạng thái không nhất thiết là `invalid_token`: cần phân biệt **token đã bị chứng minh không hợp lệ** với **dịch vụ xác thực tạm không khả dụng**. HTTP 503 có thể phù hợp với outage; đừng tiết lộ internals nhạy cảm trong body.
+Errors when unable to verify state need not be `invalid_token`: distinguish **token proven invalid** from **authentication service temporarily unavailable**. HTTP 503 can fit outages; avoid leaking sensitive internals in bodies.
 
-## 12. Refresh token rotation, token family và replay detection
+## 12. Refresh Token Rotation, Token Families, and Replay Detection
 
-Refresh token là credential được đưa tới **AS token endpoint**, không nên được RS dùng để gọi API nghiệp vụ. Vì refresh có thể sống lâu hơn access token, thu hồi và chống replay cần được thiết kế nghiêm ngặt.
+Refresh tokens are credentials sent to the **AS token endpoint** and must never be used at RSs for business APIs. Because refresh tokens outlive access tokens, revocation and replay protection require strict design.
 
-### 12.1. Rotation trong một family
+### 12.1. Rotation Within a Family
 
 ~~~text
 Grant g-947 / token family F1:
 
 R1 ACTIVE
    |
-   | refresh thành công
+   | successful refresh
    v
 R1 USED -----> R2 ACTIVE
                  |
-                 | refresh thành công
+                 | successful refresh
                  v
               R2 USED -----> R3 ACTIVE
 ~~~
 
-Trong cơ chế **refresh token rotation**, token mới thay thế token trước và token trước không còn hợp lệ để tiếp tục refresh. Với public clients được phát refresh token, RFC 9700 yêu cầu **refresh-token rotation hoặc sender-constrained refresh tokens** để giảm/phát hiện replay.
+In **refresh token rotation**, a new token replaces the prior one, rendering the prior token invalid for further refreshes. For public clients issued refresh tokens, RFC 9700 requires **refresh-token rotation or sender-constrained refresh tokens** to curb/detect replay.
 
-### 12.2. Reuse detection và revocation propagation
+### 12.2. Reuse Detection and Revocation Propagation
 
-Tình huống:
-
-~~~text
-T0: Alice có R1.
-T1: Attacker đánh cắp bản sao R1.
-T2: Alice dùng R1 -> AS phát R2, đánh dấu R1 USED.
-T3: Attacker dùng R1 cũ -> AS phát hiện reuse.
-~~~
-
-Theo chính sách bảo mật, AS có thể **thu hồi token family/grant** để ngăn tiếp tục cấp token mới. Từ đó cần:
-
-1. Cập nhật family/grant state bền vững và nguyên tử.
-2. Từ chối refresh tiếp theo từ những token chịu ảnh hưởng.
-3. Phát event thu hồi và/hoặc cập nhật state được RS tra.
-4. Chặn access tokens đã cấp nếu kiến trúc yêu cầu/supported, không chỉ chặn refresh.
-5. Ghi audit và kích hoạt UX login lại/incident response theo risk policy.
-
-**Không tự kết luận request reuse nào thuộc attacker:** cả client hợp lệ và attacker có thể có bản sao, và ai dùng trước không đủ phân biệt. Xử lý phải coi token family có khả năng bị xâm phạm.
-
-### 12.3. Race giữa hai refresh requests
+Scenario:
 
 ~~~text
-Node A đọc R1 ACTIVE.
-Node B đọc R1 ACTIVE.
-Node A phát R2.
-Node B phát R3.
+T0: Alice holds R1.
+T1: Attacker steals a copy of R1.
+T2: Alice uses R1 -> AS issues R2, marks R1 USED.
+T3: Attacker presents old R1 -> AS detects reuse.
 ~~~
 
-Nếu không có atomic transition, cả hai request có thể thành công, tạo nhiều nhánh active trong family. AS phải dùng transaction/conditional update để tiêu thụ R1 một lần; replay handling phải tính tới retry/network timeout mà vẫn **không hồi sinh** R1.
+Per security policy, the AS can **revoke the token family/grant** to stop further issuance. This requires:
 
-Không nên tự thêm “grace window cho R1 reuse” mà không phân tích replay risk, nhất là public clients; nếu product cần xử lý mất response, phải thiết kế recovery riêng có bảo mật tương đương.
+1. Atomically and durably updating family/grant state.
+2. Rejecting subsequent refreshes from affected tokens.
+3. Emitting revocation events and/or updating RS-queried state.
+4. Blocking issued access tokens if required/supported, not only blocking refreshes.
+5. Auditing and triggering re-login UX/incident response per risk policy.
 
-### 12.4. Phát hiện refresh reuse không chặn JWT đã đánh cắp
+**Never guess which reuse request was the attacker:** either legitimate client or attacker may hold copies, and arrival order alone cannot reliably tell them apart. Treat the token family as potentially compromised.
 
-Nếu attacker đã giữ access token T1, thu hồi family F1 giúp chặn **cấp token mới**, nhưng T1 có thể tiếp tục hoạt động ở RS kiểm JWT offline cho đến `exp`.
-
-Vì vậy, reuse detection cần gắn với **revocation propagation strategy** (denylist/grant epoch/introspection) nếu yêu cầu chặn T1 trước expiry.
-
-### 12.5. Sender-constrained refresh/access tokens
-
-Các cơ chế như **DPoP (RFC 9449)** hoặc **mTLS-bound tokens (RFC 8705)** có thể ràng buộc việc sử dụng token với một khóa/certificate:
+### 12.3. Race Between Two Refresh Requests
 
 ~~~text
-Attacker chỉ có token string
-    nhưng không có private key/cert tương ứng
-    => không dễ dùng token ở endpoint kiểm proof đúng.
+Node A reads R1 ACTIVE.
+Node B reads R1 ACTIVE.
+Node A issues R2.
+Node B issues R3.
 ~~~
 
-Sender constraint **giảm khả năng replay của token bị đánh cắp**, **không thay thu hồi**: nếu private key bị lộ, thiết bị bị chiếm hoặc grant cần kết thúc, hệ thống vẫn cần policy và propagation. Ngoài ra, không phải mọi RS/framework tự hỗ trợ DPoP/mTLS; phải kiểm sender proof tại các endpoint có liên quan.
+Without atomic transitions, both requests can succeed, forking active branches inside the family. The AS must use transactions/conditional updates so R1 is consumed once; replay handling must account for retries/timeouts without **resurrecting** R1.
 
-## 13. Logout, account disable và thay đổi quyền: những tín hiệu khác token revoke
+Avoid adding an arbitrary "R1 reuse grace window" without thorough replay risk analysis, especially for public clients; if lost responses need recovery, build a dedicated equivalently secure mechanism.
 
-Trong hệ thống OIDC, có thể cùng xảy ra:
+### 12.4. Detecting Refresh Reuse Does Not Block a Stolen JWT
+
+If an attacker already holds access token T1, revoking family F1 stops **issuing new tokens**, yet T1 can keep working at offline JWT RSs until `exp`.
+
+Hence reuse detection must tie into a **revocation propagation strategy** (denylist/grant epoch/introspection) if blocking T1 before expiry is required.
+
+### 12.5. Sender-Constrained Refresh/Access Tokens
+
+Mechanisms like **DPoP (RFC 9449)** or **mTLS-bound tokens (RFC 8705)** bind token usage to a key/certificate:
 
 ~~~text
-User logout khỏi Shop Web.
-OpenID Provider session bị kết thúc.
-Refresh token của Shop Web bị revoke.
-Access token T1 còn trong một app khác.
-Orders API vẫn kiểm JWT offline.
+Attacker holds only the token string
+    without the corresponding private key/cert
+    => cannot easily use the token at proof-checking endpoints.
 ~~~
 
-Mỗi trạng thái cần được phân biệt; không suy luận rằng user bấm Logout ở một app thì **mọi grant trên tất cả thiết bị** đã bị hủy.
+Sender constraints **reduce replay of stolen tokens**, **without replacing revocation**: if a private key leaks, a device is compromised, or a grant must end, policy and propagation remain essential. Also, not every RS/framework enables DPoP/mTLS out of the box; verify sender proofs at all relevant endpoints.
 
-### 13.1. Logout OIDC và OAuth revocation
+## 13. Logout, Account Disablement, and Permission Changes: Signals Distinct from Token Revocation
 
-Một số profile OIDC có **Back-Channel Logout**, trong đó OP gửi logout token/sự kiện tới Relying Party để chấm dứt session của RP tương ứng. Điều này khác với **RFC 7009 Token Revocation**:
+In OIDC systems, multiple events can coincide:
 
-| Cơ chế | Chủ thể/tác động | Không tự bảo đảm |
+~~~text
+User logs out of Shop Web.
+OpenID Provider session ends.
+Shop Web refresh token is revoked.
+Access token T1 still sits in another app.
+Orders API still verifies JWTs offline.
+~~~
+
+Each state must be separated; never assume clicking Logout in one app cancels **every grant across all devices**.
+
+### 13.1. OIDC Logout and OAuth Revocation
+
+Some OIDC profiles support **Back-Channel Logout**, where the OP sends a logout token/event to Relying Parties to end corresponding RP sessions. This differs from **RFC 7009 Token Revocation**:
+
+| Mechanism | Subject/Effect | Does Not Guarantee |
 |---|---|---|
-| App logout | Xóa session của app đang dùng | AS/RS đã revoke mọi token |
-| OIDC Back-Channel Logout | RP session được thông báo/chấm dứt theo profile | Mọi OAuth access token offline vô hiệu |
-| OAuth refresh token revocation | AS không cho refresh token/grant tiếp tục theo policy | JWT access token cũ bị chặn tại mọi RS |
-| Global user disable/security epoch | Chặn nhiều sessions/grants của user | Mọi RS biết epoch mới ngay |
+| App logout | Clears active app session | AS/RS revoked all tokens |
+| OIDC Back-Channel Logout | RP session notified/ended per profile | Offline OAuth access tokens invalidated |
+| OAuth refresh token revocation | AS halts refresh token/grant per policy | Old JWT access tokens blocked at all RSs |
+| Global user disable/security epoch | Blocks multiple user sessions/grants | All RSs know the new epoch immediately |
 
-Nếu yêu cầu “đăng xuất khỏi mọi thiết bị”, phải mô tả phạm vi tokens, sessions, clients, regions và thời gian propagation có thể đạt được.
+If promising "log out of all devices," specify the scope of tokens, sessions, clients, regions, and achievable propagation time.
 
-### 13.2. User bị khóa tài khoản
+### 13.2. Disabled User Accounts
 
-Khi user bị khóa do nguy cơ bảo mật:
+When a user is disabled for security reasons:
 
-1. AS chặn authorization/token issuance mới cho subject.
-2. Thu hồi grants/refresh tokens liên quan theo policy.
-3. Cập nhật subject security epoch/revocation state.
-4. Phát event hoặc cho RS introspect/revalidate.
-5. Với dữ liệu nhạy cảm, RS có thể cần **user-active check** ở request time.
-6. Kiểm tra các background jobs, API keys/service accounts có liên kết thật với user hay không.
+1. AS blocks new authorizations/token issuance for that subject.
+2. Revoke related grants/refresh tokens per policy.
+3. Advance subject security epoch/revocation state.
+4. Emit events or force RS introspection/revalidation.
+5. For sensitive data, RSs may need a **request-time user-active check**.
+6. Inspect whether background jobs, API keys, or service accounts are actually tied to the user.
 
-Không chỉ đổi một cờ `users.disabled=true` trong database của app nếu các RS khác không đọc cờ đó.
+Never flip just a `users.disabled=true` flag in one app database if other RSs never read it.
 
-### 13.3. Role/tenant membership thay đổi
+### 13.3. Role/Tenant Membership Changes
 
-Một user có thể mất role `FINANCE_APPROVER` nhưng vẫn cần xem dữ liệu cá nhân. **Không nhất thiết** thu hồi tất cả access tokens nếu RS kiểm business policy tại runtime; điều quan trọng là **không cho approve vượt quyền**.
+A user might lose `FINANCE_APPROVER` yet still need to read personal data. Revoking all access tokens is **not strictly required** if the RS checks runtime business policy; what matters is **blocking unauthorized approvals**.
 
-Nếu role được nhúng vào JWT và RS tin claim cho tới expiry, hệ thống cần:
+If roles are embedded in JWTs and RSs trust claims until expiry, systems need:
 
-- TTL đủ ngắn theo risk budget, hoặc
-- policy/session version được tra lại/invalidate, hoặc
-- stateful authorization check tại RS cho action nhạy cảm.
+- TTLs short enough for the risk budget, or
+- Re-queried/invalidated policy/session versions, or
+- Stateful RS authorization checks for sensitive actions.
 
-Token revocation là một cách giảm rủi ro stale role, **không thay** business authorization theo action/resource/tenant.
+Token revocation mitigates stale-role risks; it **does not replace** action/resource/tenant business authorization.
 
-### 13.4. Client bị thu hồi registration
+### 13.4. Client Registration Revoked
 
-AS có thể vô hiệu client và ngừng cấp token mới. RS vẫn có thể nhận JWT đã phát cho client trước đó.
+An AS can disable a client and stop minting new tokens. RSs may still accept JWTs previously issued to that client.
 
-Nếu policy yêu cầu chặn ngay **mọi access token có `client_id` tương ứng**, cần một **client security epoch/denylist** được RS kiểm. Chỉ xóa client registration ở AS không bắt buộc khiến RS biết ngay.
+If policy requires immediately blocking **all access tokens carrying that `client_id`**, RSs must check a **client security epoch/denylist**. Deleting the client registration at the AS alone does not automatically notify RSs.
 
-## 14. Key rotation và key compromise không giống token revocation
+## 14. Key Rotation and Key Compromise Are Not Token Revocation
 
-JWT thường có header `kid` xác định public key để RS xác minh chữ ký. **Đổi signing key** là hoạt động quản lý khóa, không tự thu hồi riêng một access token.
+JWTs often carry a `kid` header identifying the public key for RS signature verification. **Rotating signing keys** is key management, not revoking a single access token.
 
-### 14.1. Rotation bình thường
+### 14.1. Planned Rotation
 
-Trong key rotation bình thường:
-
-~~~text
-K1 là khóa cũ, đã ký token còn hạn.
-K2 là khóa mới cho token phát hành sau thời điểm chuyển.
-JWKS có thể còn K1 để RS xác minh token hợp lệ chưa hết hạn.
-~~~
-
-Xóa K1 khỏi JWKS **quá sớm** có thể làm lỗi hàng loạt token còn hạn của người dùng hợp lệ. Giữ K1 quá lâu sau khi private key đã bị compromise cũng nguy hiểm. Cần phân biệt:
-
-- **Planned rotation**: chuyển phát hành sang K2, giữ K1 xác minh theo chiến lược TTL/cache.
-- **Emergency key compromise**: thu hồi trust của K1 và chặn token đã ký bằng K1 nhanh nhất có thể, chấp nhận blast radius.
-
-### 14.2. JWKS cache cũng có propagation lag
-
-RS có thể cache JWKS trong vài phút:
+During normal rotation:
 
 ~~~text
-AS remove compromised K1 from JWKS.
-RS cache vẫn chứa K1.
-RS tiếp tục verify chữ ký từ K1.
+K1 is the old key, signing unexpired tokens.
+K2 is the new key for tokens issued after cutover.
+JWKS may retain K1 so RSs can verify valid unexpired tokens.
 ~~~
 
-Do đó, một kế hoạch key compromise cần **invalidate/update JWKS caches**, restart/reconfigure verifier khi cần, giới hạn thuật toán/issuer/key source và theo dõi rollout. Không giả định publish JWKS mới làm mọi RS ngừng tin K1 ngay.
+Removing K1 from JWKS **too early** breaks valid unexpired tokens for legitimate users. Keeping K1 too long after private key compromise is dangerous. Distinguish:
 
-**Cảnh báo:** loại bỏ một khóa có thể vô hiệu hóa **nhiều token hợp lệ** và tạo outage. Với một access token bị lộ, không nên “rotate toàn bộ signing key” thay cho một chiến lược revoke cụ thể nếu không có lý do compromise key.
+- **Planned rotation**: shift issuance to K2, retain K1 for verification according to TTL/cache strategy.
+- **Emergency key compromise**: revoke trust in K1 and block K1-signed tokens as fast as possible, accepting the blast radius.
 
-### 14.3. Signing key không thay tenant/ownership checks
+### 14.2. JWKS Caches Also Have Propagation Lag
 
-Token T1 có chữ ký K2 mới nhất không chứng minh subject có quyền đọc mọi resource. Kể cả sau key rotation đúng, RS vẫn cần issuer/audience/scope và business authorization.
+An RS may cache JWKS for minutes or hours:
 
-## 15. Java/Spring Security: thêm revocation checks sau JWT validation
+~~~text
+AS removes compromised K1 from JWKS.
+RS cache still holds K1.
+RS continues verifying signatures from K1.
+~~~
 
-Một **Spring Security OAuth2 Resource Server** có thể kiểm JWT access token bằng issuer/JWKS. Nếu cần thu hồi sớm, phải **thêm state validation** tương ứng, không chỉ dựa vào `exp`.
+Therefore a key-compromise plan requires **invalidating/updating JWKS caches**, restarting/reconfiguring verifiers if needed, restricting algorithms/issuers/key sources, and monitoring rollout. Never assume publishing a new JWKS makes every RS distrust K1 instantly.
 
-### 15.1. Cấu hình khởi điểm cho Resource Server
+**Warning:** removing a key invalidates **many legitimate tokens** and can cause outages. For one leaked access token, never "rotate the whole signing key" instead of targeted revocation unless the key itself is compromised.
+
+### 14.3. Signing Keys Do Not Replace Tenant/Ownership Checks
+
+Token T1 carrying the newest K2 signature does not prove the subject may read every resource. Even after clean key rotation, RSs still enforce issuer/audience/scope and business authorization.
+
+## 15. Java / Spring Security: Adding Revocation Checks Beyond JWT Validation
+
+A **Spring Security OAuth2 Resource Server** validates JWT access tokens via issuer/JWKS. When early revocation is required, **add matching state validation** rather than relying solely on `exp`.
+
+### 15.1. Starting Resource Server Configuration
 
 ~~~yaml
 spring:
@@ -1009,11 +1009,11 @@ spring:
           issuer-uri: https://login.example.com
 ~~~
 
-Cấu hình này giúp thiết lập issuer/JWT validation theo khả năng framework, nhưng **không tự bảo đảm audience đúng Orders API, token type/profile, grant state hay business authorization**. Với opaque token, Spring Security còn có chế độ introspection riêng; đừng cấu hình JWT decoder cho một token opaque không có JWT.
+This configures issuer/JWT validation per framework defaults, yet **does not ensure Orders API audience, token type/profile, grant state, or business authorization**. For opaque tokens, Spring Security has separate introspection mode; never point a JWT decoder at non-JWT opaque tokens.
 
-### 15.2. Thêm validator audience và grant status
+### 15.2. Adding Audience and Grant Status Validators
 
-Ví dụ dưới đây sử dụng **custom JWT validators** cho Resource Server. API/phiên bản Spring Security phải được xác minh theo môi trường thực tế; đây là ví dụ diễn đạt cách thiết kế, không phải toàn bộ cấu hình production:
+This example adds **custom JWT validators** to a Resource Server. Verify Spring Security APIs/versions in your environment; this illustrates design structure, not complete production config:
 
 ~~~java
 import java.time.Instant;
@@ -1061,13 +1061,13 @@ public class OrdersJwtConfig {
 }
 ~~~
 
-`GrantStateProvider` và `GrantStateValidator` là **thành phần ứng dụng tự xây**, không phải type Spring sẵn có. Cần thêm token type/profile validation (ví dụ theo JWT access token profile), scope authority mapping và object-level authorization.
+`GrantStateProvider` and `GrantStateValidator` are **application-defined components**, not built-in Spring types. Also add token type/profile validation (e.g., per JWT access token profile), scope authority mapping, and object-level authorization.
 
-**Chú ý:** validator không nên tin `grant_id`/`version` cho đến khi JWT đã được xác minh chữ ký và issuer/audience/time. Trong `NimbusJwtDecoder`, token được parse/verify rồi mới áp validators; nhưng hãy kiểm thử cách framework kết hợp các validators và tránh dùng claims từ JWT chưa xác minh ở một bước HTTP filter độc lập.
+**Caution:** validators must not trust `grant_id`/version until the JWT's signature and issuer/audience/time have been verified. In `NimbusJwtDecoder`, tokens are parsed/verified before running validators; nevertheless test how your framework orders validators and avoid inspecting unverified JWT claims in an independent HTTP filter.
 
-### 15.3. GrantStateValidator: fail closed khi trạng thái quá cũ
+### 15.3. GrantStateValidator: Failing Closed When State Is Too Stale
 
-Pseudocode Java theo interface Spring:
+Java pseudocode matching Spring's validator interface:
 
 ~~~java
 import java.time.Clock;
@@ -1105,7 +1105,7 @@ public final class GrantStateValidator
         try {
             state = store.currentState(issuer, grantId);
         } catch (Exception unavailable) {
-            // Policy minh họa: fail closed nếu không xác minh được.
+            // Illustrative policy: fail closed when state cannot be verified.
             return fail("Grant state unavailable");
         }
 
@@ -1124,20 +1124,20 @@ public final class GrantStateValidator
 }
 ~~~
 
-Trong đoạn mã:
+In this snippet:
 
-- `GrantState` được giả định có `active()`, `version()`, `freshUntil()`.
-- `GrantStateProvider` phải lấy được **authoritative/cached security state** có freshness guarantee, không chỉ một cache `ACTIVE` sống vô hạn.
-- Không có `grant_id`/`grant_ver` theo profile nội bộ thì cần chiến lược khác như denylist `jti`, introspection hoặc subject epoch; không tự đổi mọi JWT thành grant token.
-- Pseudocode trả `invalid_token` khi state unavailable để **fail closed**, nhưng production có thể cần tách lỗi vận hành 503 khỏi token thật sự bị thu hồi. Quan trọng là **không ALLOW** khi không thể xác minh trạng thái.
-- `freshUntil` phải do cơ chế đồng bộ state đáng tin xác định; không để caller tự tạo bằng `now + 24h`.
+- `GrantState` is assumed to expose `active()`, `version()`, `freshUntil()`.
+- `GrantStateProvider` must supply **authoritative/cached security state** with freshness guarantees, never an indefinitely cached `ACTIVE`.
+- Without internal-profile `grant_id`/`grant_ver`, use another strategy like a `jti` denylist, introspection, or subject epoch; never convert every JWT into a grant token arbitrarily.
+- The pseudocode returns `invalid_token` on unavailable state to **fail closed**, though production may separate operational 503 errors from genuinely revoked tokens. What matters is **never returning ALLOW** when state cannot be verified.
+- `freshUntil` must be set by the trusted state-sync mechanism, never forged locally as `now + 24h`.
 
-**Không copy đoạn code này mà coi đó là một cơ chế instant revocation hoàn chỉnh.** Chính `store.currentState` và cách cache/invalidation hoạt động mới quyết định propagation latency.
+**Do not copy this snippet assuming it is a complete instant-revocation system.** How `store.currentState` and its caching/invalidation behave determines actual propagation latency.
 
-### 15.4. Bảo vệ action/resource sau khi token đã qua kiểm tra
+### 15.4. Protecting Actions/Resources After Token Validation
 
 ~~~java
-// Pseudocode Spring MVC; cần cấu hình Method Security nếu dùng @PreAuthorize.
+// Spring MVC pseudocode; configure Method Security if using @PreAuthorize.
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
 @GetMapping("/api/orders/{orderId}")
 public OrderDto readOrder(
@@ -1151,11 +1151,11 @@ public OrderDto readOrder(
 }
 ~~~
 
-`VerifiedActor` phải được ánh xạ từ **principal/token đã xác minh**. `ordersService.readForAuthorizedActor` phải kiểm owner/tenant/sharing. Revocation check trả `active` không có nghĩa actor được đọc đơn hàng bất kỳ.
+`VerifiedActor` must derive from the **verified principal/token**. `ordersService.readForAuthorizedActor` must enforce owner/tenant/sharing checks. A revocation check returning `active` never means the actor may read any arbitrary order.
 
-### 15.5. Spring opaque token introspection
+### 15.5. Spring Opaque Token Introspection
 
-Với opaque token, RS có thể cấu hình introspection endpoint:
+For opaque tokens, the RS can configure an introspection endpoint:
 
 ~~~yaml
 spring:
@@ -1168,18 +1168,18 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ~~~
 
-**Ví dụ cấu hình** phụ thuộc phiên bản Spring Security và hợp đồng AS. Client credential dành cho introspection phải giữ ở server/secret manager. Cần giới hạn audience/issuer/scope và policy sau introspection; **không bảo đảm không có cache** nếu ứng dụng/customizer tự thêm caching.
+**Configuration examples** depend on Spring Security version and AS contract. RS introspection client credentials must reside on the server/secret manager. Enforce audience/issuer/scope limits and post-introspection policies; **never assume zero caching** if your application/customizer adds caching.
 
-Nếu introspection call thất bại, không được tự trả `active=true`. Cần thiết kế timeout, retry/backoff, circuit breaker và error semantics theo rủi ro, tránh để outage tạo một fail-open.
+When an introspection call fails, never return `active=true`. Design timeouts, retry/backoff, circuit breakers, and error semantics per risk so outages never create a fail-open hole.
 
-## 16. Java pseudocode: AS revoke, transactional outbox và event consumer
+## 16. Java Pseudocode: AS Revoke, Transactional Outbox, and Event Consumer
 
-Ở AS, nên biểu diễn revoke bằng **thay đổi state có phiên bản và event bền vững**, thay vì chỉ phát message rồi hy vọng consumer ghi DB.
+At the AS, model revocation via **versioned state changes and durable events**, rather than firing a message and hoping consumers write to DBs.
 
-### 16.1. AS cập nhật grant và outbox cùng một transaction
+### 16.1. AS Updating Grant and Outbox in One Transaction
 
 ~~~java
-// Pseudocode, không phải API có sẵn của Spring Authorization Server.
+// Pseudocode, not a built-in Spring Authorization Server API.
 RevocationReceipt revokeGrant(
         VerifiedRevocationActor actor,
         String grantId,
@@ -1212,12 +1212,12 @@ RevocationReceipt revokeGrant(
 }
 ~~~
 
-Pseudocode chỉ mô tả quyết định. Production cần kiểm actor có quyền revoke grant, nhất quán idempotency, concurrency, indexes, token family mapping và error semantics RFC 7009. Một request `/revoke` có thể chứa token chứ không trực tiếp `grantId`; AS phải tìm đúng grant/token theo client binding mà không lộ raw token.
+Pseudocode shows only the decision structure. Production must verify actor authorization to revoke the grant, idempotency, concurrency, indexes, token family mapping, and RFC 7009 error semantics. A `/revoke` request may pass a token rather than a direct `grantId`; the AS must resolve the right grant/token under client binding without disclosing raw tokens.
 
-### 16.2. Consumer idempotent và version-aware
+### 16.2. Idempotent and Version-Aware Consumer
 
 ~~~java
-// Pseudocode: source trust, ordering, durability, checkpoint cần có.
+// Pseudocode: source trust, ordering, durability, checkpoints required.
 void onSecurityEvent(SecurityEvent event) {
     eventVerifier.requireFromTrustedIssuer(event);
     schemaValidator.requireKnownEvent(event);
@@ -1228,7 +1228,7 @@ void onSecurityEvent(SecurityEvent event) {
                 event.issuer(), event.aggregateId());
 
         if (state != null && state.version() >= event.version()) {
-            return; // duplicate hoặc stale event
+            return; // duplicate or stale event
         }
 
         if ("GRANT_REVOKED".equals(event.type())) {
@@ -1245,45 +1245,45 @@ void onSecurityEvent(SecurityEvent event) {
 }
 ~~~
 
-**Không dùng đoạn này như contract “exactly once”.** Các thành phần cần phối hợp bền vững: commit state/cache invalidation, offset ack, retry và reconciliation. Nếu cache eviction không giao dịch cùng security store, phải bảo đảm **sự kiện đến cuối cùng vẫn làm cache stale bị xóa** hoặc RS tra security version trước khi ALLOW.
+**Do not treat this as an "exactly once" contract.** Components must coordinate durably: state/cache invalidation commits, offset acks, retries, and reconciliation. If cache eviction is non-transactional with the security store, ensure **the final event still clears stale caches** or the RS checks security version before returning ALLOW.
 
-### 16.3. Race giữa cache fill và invalidate
+### 16.3. Race Between Cache Fill and Invalidation
 
-Tình huống:
+Scenario:
 
 ~~~text
-T0: RS query grant v4 ACTIVE (đang pending network).
-T1: Consumer nhận revoke v5, evict cache.
-T2: Request T0 trả v4 ACTIVE.
-T3: RS ghi v4 ACTIVE vào cache lần nữa.
+T0: RS queries grant v4 ACTIVE (pending over network).
+T1: Consumer receives revoke v5, evicts cache.
+T2: Request T0 returns v4 ACTIVE.
+T3: RS writes v4 ACTIVE into cache again.
 ~~~
 
-Đây là **cache fill race**. Chỉ `evict` ở T1 có thể chưa đủ; cần:
+This is a **cache fill race**. Calling `evict` at T1 alone is insufficient; apply:
 
-- Cache entry mang **security version**.
-- Write path không ghi đè version cũ lên version mới hơn.
-- Revalidation khi phát hiện epoch mismatch.
-- Không cache positive state quá freshness budget.
-- Với nguồn authoritative, bảo đảm read không trả snapshot stale trái SLO.
+- Cache entries carrying **security versions**.
+- Write paths refusing to overwrite newer versions with older ones.
+- Revalidation when epoch mismatches appear.
+- Never caching positive state past the freshness budget.
+- Ensuring authoritative sources do not return stale snapshots violating the SLO.
 
-### 16.4. Quy tắc thẩm quyền và event auth
+### 16.4. Authority Rules and Event Authentication
 
-Security events phải có:
+Security events must enforce:
 
-- Producer được xác thực (mTLS/broker identity/signature theo trust boundary).
-- Authorization cho loại event/issuer/aggregate.
-- Schema version và kiểm dữ liệu.
-- Event ID để dedup, aggregate version để chặn out-of-order.
-- Timestamp để đo lag, **không** làm khóa thứ tự duy nhất.
-- Audit trail và dead-letter handling có kiểm soát.
+- Authenticated producers (mTLS/broker identity/signatures per trust boundary).
+- Authorization over event type/issuer/aggregate.
+- Schema versioning and input validation.
+- Event IDs for dedup and aggregate versions to block out-of-order writes.
+- Timestamps for measuring lag, **not** as the sole ordering key.
+- Audit trails and controlled dead-letter handling.
 
-Một attacker không nên có khả năng publish `GRANT_ACTIVE` giả để hồi sinh grant bị thu hồi. Event types và state transitions phải được whitelist, định nghĩa **monotonic tombstones** cho revocation.
+An attacker must never be able to publish a spoofed `GRANT_ACTIVE` event reviving a revoked grant. Allowlist event types and state transitions, establishing **monotonic tombstones** for revocations.
 
-## 17. Token storage, revocation state và quyền riêng tư
+## 17. Token Storage, Revocation State, and Privacy
 
-Revocation propagation có thể tạo thêm dữ liệu nhạy cảm (grant IDs, subject IDs, token fingerprints, client IDs, lý do khóa tài khoản). Hệ thống không nên đổi **lợi ích bảo mật** lấy việc phát tán secrets qua broker/log.
+Revocation propagation produces sensitive data (grant IDs, subject IDs, token fingerprints, client IDs, account lock reasons). Systems must not trade **security gains** for leaking secrets across brokers/logs.
 
-### 17.1. Những gì không được đưa vào event/log
+### 17.1. Never Put These in Events or Logs
 
 ~~~text
 Authorization: Bearer <ACCESS_TOKEN>
@@ -1296,9 +1296,9 @@ authorization_code=<CODE>
 code_verifier=<VERIFIER>
 ~~~
 
-Nếu cần định danh token cho denylist, ưu tiên `iss+jti` sau khi JWT đã được xác minh hoặc một **HMAC fingerprint** cho token opaque; không lưu token thô làm key trong metrics dashboard.
+When identifying tokens for denylists, prefer `iss+jti` after JWT verification or an **HMAC fingerprint** for opaque tokens; never store raw tokens as metric dashboard keys.
 
-### 17.2. Metadata vận hành có thể lưu
+### 17.2. Permissible Operational Metadata
 
 ~~~text
 traceId
@@ -1316,353 +1316,353 @@ cacheFreshUntil
 enforcementDecisionCategory
 ~~~
 
-Mỗi trường vẫn cần data classification và retention. `grantId` hay subject reference có thể liên kết hành vi cá nhân; không xem identifier đã đổi tên là anonymous hoàn toàn.
+Each field still requires data classification and retention limits. `grantId` or subject references can link personal activities; never treat renamed identifiers as fully anonymous.
 
-### 17.3. Bảo vệ revocation store
+### 17.3. Protecting the Revocation Store
 
-Chỉ các dịch vụ có nhu cầu chính đáng mới được đọc hoặc thay đổi trạng thái grant/denylist. Các thao tác `UNREVOKE` hoặc chuyển `ACTIVE` từ trạng thái REVOKED cần bị chặn theo policy; một cấp quyền mới nên là **grant mới**. Dùng backup/restore có kiểm soát: restore database từ snapshot cũ không được làm grant đã revoke **hoạt động trở lại**.
+Only services with legitimate need may read or modify grant/denylist state. `UNREVOKE` operations or reverting from REVOKED back to `ACTIVE` must be blocked by policy; re-granting permission requires a **new grant**. Apply controlled backup/restore procedures: restoring a DB from an old snapshot must never make revoked grants **active again**.
 
-Khi failover/restore, cần đối chiếu **security high-watermarks** và replay events sau snapshot; nếu không, hệ thống có thể “quên” các lệnh revoke gần nhất.
+During failover/restore, reconcile **security high-watermarks** and replay post-snapshot events; otherwise, the system may "forget" recent revocations.
 
-## 18. Threat model: những đường mà revocation không lan tới
+## 18. Threat Model: Paths Where Revocation Fails to Reach
 
-| Lỗ hổng/sai sót | Điều xảy ra | Kiểm soát cần có |
+| Flaw / Oversight | What Happens | Required Control |
 |---|---|---|
-| **JWT offline không tra state** | Access token đã revoke vẫn dùng tới `exp` | TTL hoặc online state/denylist/grant epoch |
-| **Introspection positive cache dài** | `active=true` cũ sống sau AS revoke | TTL ngắn, event invalidation, freshness checks |
-| **Replica stale** | Introspection trả ACTIVE từ read replica sau revoke | Consistency/authoritative reads phù hợp SLO |
-| **Outbox thiếu transaction** | DB revoke xong nhưng event không publish | Transactional outbox và retry |
-| **Consumer ack quá sớm** | Event bị mất trước khi update state | Ack sau durable apply hoặc reconciliation |
-| **Consumer offline khi event phát** | Một RS giữ state cũ | Durable replay/checkpoint, bootstrap snapshot |
-| **Out-of-order event** | Snapshot ACTIVE ghi đè REVOKED | Monotonic version, idempotency |
-| **Cache fill race** | Entry ACTIVE v4 được ghi lại sau invalidation v5 | Version-aware cache writes |
-| **Multi-region LWW sai** | Region khác phục hồi grant bị revoke | Authoritative ordering/tombstone |
-| **Fail-open do outage** | Broker/AS không có mạng, RS vẫn ALLOW | Fail policy, freshness deadline, observability |
-| **Bỏ qua RS nội bộ** | Gateway chặn nhưng downstream nhận token thẳng | Enforcement trên mọi trust boundary |
-| **Refresh family chưa revoke** | Attacker xin access token mới dù T1 bị chặn | Family/grant revoke tại AS, reuse detection |
-| **Subject disable không propagate** | User bị khóa vẫn gọi API bằng JWT cũ | Subject epoch hoặc policy lookup |
-| **Client de-registration chỉ tại AS** | JWT cũ của app độc hại vẫn được chấp nhận | Client epoch/denylist theo policy |
-| **JWKS cache giữ key bị lộ** | Token giả ký bằng K1 vẫn được xác minh | Emergency key trust invalidation |
-| **Long-lived denylist cache** | RS không thấy revoked `jti` | Invalidation/TTL và versioned state |
-| **Denylist entry bị xóa quá sớm** | T1 còn hợp lệ lại được ALLOW | Retention qua expiry + leeway |
-| **Event không được xác thực** | Attacker publish state giả | Producer auth, ACL, schema + version checks |
-| **Restore snapshot cũ** | Grant đã revoke được ACTIVE trở lại | Reconciliation/replay security events sau restore |
-| **Business policy bị bỏ qua** | Token còn hiệu lực đọc dữ liệu tenant khác | Object/action/tenant authorization ở RS |
+| **Offline JWT skips state check** | Revoked access token works until `exp` | Short TTL or online state/denylist/grant epoch |
+| **Long introspection positive cache** | Old `active=true` outlives AS revoke | Short TTL, event invalidation, freshness checks |
+| **Stale replica** | Introspection returns ACTIVE from read replica post-revoke | Consistency/authoritative reads meeting SLO |
+| **Outbox lacks transaction** | DB revoked, event never published | Transactional outbox and retries |
+| **Consumer acks too early** | Event lost before state updates | Ack after durable apply or reconciliation |
+| **Consumer offline during event** | An RS retains stale state | Durable replay/checkpoints, bootstrap snapshots |
+| **Out-of-order event** | ACTIVE snapshot overwrites REVOKED | Monotonic versions, idempotency |
+| **Cache fill race** | v4 ACTIVE written back after v5 invalidation | Version-aware cache writes |
+| **Broken multi-region LWW** | Another region revives revoked grant | Authoritative ordering/tombstones |
+| **Fail-open on outage** | Broker/AS unreachable, RS still ALLOWs | Fail policies, freshness deadlines, observability |
+| **Internal RS bypass** | Gateway blocks, yet downstream accepts direct tokens | Enforcement on every trust boundary |
+| **Refresh family unrevoked** | Attacker mints new access tokens despite T1 blocked | Family/grant revocation at AS, reuse detection |
+| **Subject disable unpropagated** | Locked user calls APIs using old JWTs | Subject epoch or policy lookups |
+| **Client de-registration AS-only** | Old JWTs of malicious app still accepted | Client epoch/denylist per policy |
+| **JWKS cache holds exposed key** | Forged tokens signed with K1 still verify | Emergency key trust invalidation |
+| **Long-lived denylist cache** | RS misses revoked `jti` | Invalidation/TTL and versioned state |
+| **Denylist entry purged early** | Unexpired T1 returns to ALLOW | Retention past expiry + leeway |
+| **Unauthenticated events** | Attacker publishes fake state | Producer auth, ACLs, schema + version checks |
+| **Old snapshot restored** | Revoked grant becomes ACTIVE again | Security event reconciliation/replay post-restore |
+| **Business policy skipped** | Active token reads another tenant's data | Object/action/tenant authorization at RS |
 
-### 18.1. Tách “thất bại bảo mật” và “thất bại vận hành”
+### 18.1. Separate "Security Failure" from "Operational Failure"
 
-Có hai trường hợp phải phân biệt:
+Distinguish two cases:
 
-**A. Token thật sự đã bị revoke nhưng RS tiếp tục ALLOW.** Đây là vi phạm enforcement policy/propagation SLO nếu kiến trúc cam kết chặn sớm.
+**A. A genuinely revoked token is still ALLOWED by an RS.** This violates enforcement policy / propagation SLO if early blocking was promised.
 
-**B. RS không xác minh được trạng thái vì introspection outage.** Đây là trạng thái không chắc chắn. Hệ thống có thể fail closed, trả lỗi tạm thời, dùng snapshot được phép trong hard TTL hoặc chấp nhận rủi ro rõ ràng. Không tự biến “không biết” thành “token chắc chắn ACTIVE”.
+**B. An RS cannot verify state due to an introspection outage.** This is an uncertain state. The system may fail closed, return temporary errors, use approved snapshots within a hard TTL, or explicitly accept the risk—never quietly turn "unknown" into "definitely ACTIVE."
 
-### 18.2. Revocation event bị giả mạo cũng là rủi ro availability
+### 18.2. Forged Revocation Events Are Also an Availability Risk
 
-Một attacker phát event `USER_REVOKED` giả có thể làm nhiều người bị khóa. Vì vậy authentication/integrity của event vừa phòng **bypass** vừa phòng **denial of service**. Một hệ thống chỉ cho phép event thu hồi cũng vẫn phải kiểm producer có thẩm quyền đối với issuer/tenant/user tương ứng.
+An attacker injecting fake `USER_REVOKED` events can lock out many users. Event authentication/integrity thus prevents both **bypasses** and **denial of service**. Even systems supporting revoke-only events must verify producer authority over the target issuer/tenant/user.
 
-### 18.3. Cấp token mới trong khi grant đã bị revoke
+### 18.3. Minting New Tokens While Grant Is Revoked
 
-Một lỗi race nguy hiểm:
+A dangerous race:
 
 ~~~text
-T0: Refresh request đọc grant g-947 ACTIVE.
-T1: Admin revoke g-947, commit REVOKED.
-T2: Refresh request phát access token mới từ grant cũ.
+T0: Refresh request reads grant g-947 ACTIVE.
+T1: Admin revokes g-947, commits REVOKED.
+T2: Refresh request issues new access token from stale grant.
 ~~~
 
-AS phải ràng buộc **refresh/token issuance và revoke** bằng transaction/version check hoặc cơ chế nhất quán phù hợp. Chỉ ngăn RS dùng T1 chưa đủ nếu AS vẫn phát T2 sau khi grant bị revoke.
+The AS must bind **refresh/token issuance and revocation** via transactions/version checks or equivalent consistency. Stopping RSs from accepting T1 is insufficient if the AS still mints T2 after grant revocation.
 
-### 18.4. Không để replay revocation event hồi sinh grant
+### 18.4. Never Let Replayed Events Resurrect Grants
 
-Event `GRANT_REVOKED` lặp lại phải idempotent. Event `GRANT_ACTIVE` cũ đến muộn không được ghi đè revocation. Việc ủy quyền lại phải tạo **new grant/generation** theo workflow, không dùng event cũ để chuyển trạng thái ngược.
+Repeated `GRANT_REVOKED` events must be idempotent. Stale `GRANT_ACTIVE` events arriving late must not overwrite revocations. Re-authorization must create a **new grant/generation** cleanly rather than flipping old state backwards.
 
-## 19. Ma trận kiểm thử revocation propagation end-to-end
+## 19. End-to-End Revocation Propagation Test Matrix
 
-Test chỉ gọi `/revoke` rồi thấy HTTP 200 là **chưa kiểm thử propagation**. Cần tạo test credential, revoke, sau đó chứng minh nó bị từ chối tại các RS đúng phạm vi.
+A test calling `/revoke` and asserting HTTP 200 **does not test propagation**. Provision test credentials, revoke them, and prove rejection across every in-scope RS.
 
-### 19.1. RFC 7009 và trạng thái AS
+### 19.1. RFC 7009 and AS State
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Result |
 |---|---|
-| Client hợp lệ revoke refresh token thuộc mình | AS xử lý revoke theo contract |
-| Revoke token không tồn tại | HTTP 200 trong trường hợp hợp lệ theo RFC 7009, không lộ tồn tại |
-| Client không xác thực đúng method | AS từ chối theo client authentication policy |
-| Client A cố revoke token của B | AS không cho thực hiện trái client binding |
-| `token_type_hint` sai | Không tin hint như quyền hay token type thực |
-| Revoke R1 nhưng R1 vừa được rotation thành R2 | Policy family/reuse xử lý nhất quán |
-| Revoke grant và refresh đồng thời | Không phát access/refresh token mới trái policy |
-| AS crash sau revoke commit trước publish | Outbox retry vẫn truyền event |
-| AS nhận hai revoke requests cùng grant | Idempotent, không tạo trạng thái sai |
-| R1 đã revoke rồi lại refresh | Từ chối cấp token mới |
-| Scope/audience thay đổi ở request refresh | Không tăng quyền ngoài grant |
+| Valid client revokes its own refresh token | AS processes revocation per contract |
+| Revoke non-existent token | HTTP 200 in valid RFC 7009 flow, no existence leak |
+| Client fails registered auth method | AS rejects per client authentication policy |
+| Client A tries revoking B's token | AS blocks violating client binding |
+| Wrong `token_type_hint` | Hint never trusted as authority or true token type |
+| Revoke R1 right after R1 rotated to R2 | Family/reuse policy responds consistently |
+| Concurrent grant revocation and refresh | No new access/refresh tokens issued against policy |
+| AS crashes post-commit before publish | Outbox retry still delivers event |
+| AS receives duplicate revokes for same grant | Idempotent, no corrupt state |
+| Refresh attempted with revoked R1 | New token issuance rejected |
+| Refresh request alters scope/audience | Cannot escalate beyond original grant |
 
-### 19.2. JWT/opaque tại Resource Server
+### 19.2. JWT/Opaque at the Resource Server
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Result |
 |---|---|
-| JWT chữ ký đúng, còn hạn, grant đã revoke | RS từ chối nếu hệ thống cam kết early revocation |
-| JWT hết hạn, denylist không có entry | Vẫn từ chối bằng exp |
-| JWT sai issuer hoặc audience | Từ chối dù grant state ACTIVE |
-| JWT thiếu grant version trong profile yêu cầu | Từ chối, không fallback ngầm |
-| `jti` trùng giữa hai issuer khác nhau | Không revoke nhầm nhờ issuer namespace |
-| Denylist entry cho T1 ở Orders API | T1 bị chặn cả ở mọi Orders API instance |
-| Opaque token introspection `active=false` | RS từ chối |
-| Opaque token `active=true` nhưng aud dành API khác | RS từ chối |
-| JWT có scope read nhưng order thuộc Bob | Từ chối theo resource policy |
-| ID token gửi như access token | RS từ chối sai type/audience |
-| Refresh token gửi Bearer tới RS | RS từ chối sai credential |
-| JWT offline không có state checks | Test **xác nhận cửa sổ tới exp** đúng thiết kế, không giả định instant revoke |
+| Valid JWT signature, unexpired, grant revoked | RS rejects when system commits to early revocation |
+| Expired JWT, absent from denylist | Still rejected by `exp` |
+| JWT wrong issuer or audience | Rejected even when grant state is ACTIVE |
+| JWT missing grant version in profile requiring it | Rejected, no silent fallback |
+| Identical `jti` across two distinct issuers | No cross-revocation thanks to issuer namespacing |
+| Denylist entry for T1 at Orders API | T1 blocked across all Orders API instances |
+| Opaque token introspection `active=false` | RS rejects |
+| Opaque token `active=true` with another API's `aud` | RS rejects |
+| JWT has read scope, yet order belongs to Bob | Denied by resource policy |
+| ID token presented as access token | RS rejects wrong type/audience |
+| Refresh token sent as Bearer to RS | RS rejects wrong credential |
+| Offline JWT without state checks | Test **explicitly verifies `exp` window** by design, never assuming instant revocation |
 
-### 19.3. Cache và propagation
+### 19.3. Caching and Propagation
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Result |
 |---|---|
-| RS cache introspection ACTIVE, sau đó revoke | Cache hết/invalidate trong freshness budget |
-| AS revoke, broker chậm 30 giây | Hệ thống cảnh báo vượt SLO hoặc fallback fail closed |
-| Consumer nhận duplicate revoke event | Idempotent, version không giảm |
-| Consumer nhận v4 ACTIVE sau v5 REVOKED | Không hồi sinh grant |
-| Event có version lớn hơn local | Cập nhật state/evict cache bền vững |
-| Cache fill v4 trả sau invalidation v5 | Version-aware cache không ghi ACTIVE cũ |
-| RS restart khi grant đã revoke trước đó | Bootstrap snapshot/replay, không chấp nhận grant vì cache trống |
-| RS mới scale-out từ image sạch | Không nhận traffic nhạy cảm trước khi đủ freshness |
-| Broker mất mạng 10 phút | Fail behavior đúng risk policy và giám sát rõ |
-| Introspection đọc stale replica | Test phát hiện consistency lag và kiểm giải pháp |
-| Nhiều RS ở hai region | Mỗi instance/region từ chối credential trong SLO |
-| Region failover/DB restore | Không mất revocation tombstones/checkpoint |
-| Outbox event chưa publish | Publisher retry, không coi event “done” |
-| Consumer crash sau cập nhật nhưng trước ack | Replay an toàn, không sai trạng thái |
+| RS caches introspection ACTIVE, then revoked | Cache expires/invalidates within freshness budget |
+| AS revokes, broker lags 30 seconds | System alerts on SLO breach or falls back fail-closed |
+| Consumer receives duplicate revoke event | Idempotent, version never regresses |
+| Consumer receives v4 ACTIVE after v5 REVOKED | Grant not resurrected |
+| Event version higher than local | State updated / cache evicted durably |
+| Cache fill v4 returns after v5 invalidation | Version-aware cache refuses stale ACTIVE |
+| RS restarts after prior grant revocation | Bootstraps snapshot/replay; never accepts grant due to empty cache |
+| New RS scales out from clean image | Refuses sensitive traffic until freshness met |
+| Broker disconnected for 10 minutes | Fail behavior aligns with risk policy and monitoring |
+| Introspection reads stale replica | Test catches consistency lag and validates fix |
+| Multiple RSs across two regions | Every instance/region rejects credential within SLO |
+| Region failover / DB restore | Revocation tombstones/checkpoints preserved |
+| Outbox event unpublished | Publisher retries; event not prematurely marked done |
+| Consumer crashes post-update prior to ack | Safe replay, uncorrupted state |
 
-### 19.4. Refresh token, OIDC và key rotation
+### 19.4. Refresh Tokens, OIDC, and Key Rotation
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Result |
 |---|---|
-| R1 rotation sang R2 | R1 USED, chỉ token đúng policy còn active |
-| Attacker dùng lại R1 | Phát hiện reuse và xử lý token family/grant |
-| Hai refresh requests đồng thời từ R1 | Không tạo hai nhánh refresh hợp lệ trái chính sách |
-| Revoke refresh family nhưng JWT T1 còn hạn | T1 chỉ bị chặn sớm nếu RS có propagation control |
-| User logout ở RP | Session tương ứng bị hủy; các tokens xử lý đúng policy |
-| OIDC Back-Channel Logout | RP session xử lý, không suy RS đã revoke mọi JWT |
-| User bị disable | Không phát token mới; RS đáp ứng subject epoch/policy |
-| Client registration bị disable | AS chặn issuance; RS xử lý token cũ theo kế hoạch |
-| Signing key rotate bình thường | Token ký bằng K1 còn hạn có thể tiếp tục hợp lệ theo rotation policy |
-| K1 bị compromise | Emergency key invalidation cập nhật mọi verifiers trong thời gian mục tiêu |
+| R1 rotates to R2 | R1 USED, only policy-valid token active |
+| Attacker reuses R1 | Reuse detected and token family/grant handled |
+| Two concurrent refresh requests with R1 | Never creates two valid active branches violating policy |
+| Refresh family revoked, yet JWT T1 unexpired | T1 blocked early only if RS has propagation control |
+| User logs out at RP | Matching session destroyed; tokens handled per policy |
+| OIDC Back-Channel Logout | RP session handled; never assume RS revoked all JWTs |
+| User disabled | No new tokens issued; RS honors subject epoch/policy |
+| Client registration disabled | AS blocks issuance; old tokens handled per plan |
+| Planned signing key rotation | Unexpired K1 tokens remain valid per rotation policy |
+| K1 compromised | Emergency key invalidation updates all verifiers within target time |
 
-### 19.5. Kiểm thử chaos và SLO
+### 19.5. Chaos and SLO Testing
 
-Một bài test có thể:
+A test suite can:
 
-1. Phát test JWT T1 cho grant g-947, xác minh Orders API chấp nhận đúng resource test.
-2. Revoke g-947, ghi timestamp **commit** từ AS.
-3. Gửi request test an toàn qua từng RS instance/region theo cơ chế đo (không dùng production token).
-4. Đo thời gian API đầu tiên từ chối T1 tại mỗi enforcement point.
-5. Tiêm lỗi: broker pause, consumer crash, stale cache, replica lag, rolling restart.
-6. Xác minh không nơi nào vượt freshness hard limit mà vẫn ALLOW nếu policy yêu cầu.
-7. Kiểm tra token không bị **hồi sinh** sau event replay/restore.
-8. Kiểm tra các token/grants khác **không bị revoke nhầm**.
-9. Đảm bảo business authorization vẫn chặn cross-tenant/object access kể cả khi token state ACTIVE.
-10. Kiểm tra log/test reports không chứa raw tokens, refresh tokens hoặc client secrets.
+1. Issue test JWT T1 for grant g-947; verify Orders API accepts it for the test resource.
+2. Revoke g-947; record the AS **commit** timestamp.
+3. Send safe test probes across every RS instance/region per measurement design (never production tokens).
+4. Record when each enforcement point first rejects T1.
+5. Inject faults: broker pauses, consumer crashes, stale caches, replica lag, rolling restarts.
+6. Verify no location stays ALLOW past the hard freshness bound if policy forbids it.
+7. Confirm tokens do not **resurrect** upon event replay/restore.
+8. Confirm unrelated tokens/grants **are not mistakenly revoked**.
+9. Confirm business authorization still blocks cross-tenant/object access even while token state is ACTIVE.
+10. Inspect logs/test reports for absence of raw tokens, refresh tokens, or client secrets.
 
-**Không thể chứng minh hệ thống luôn từ chối trong X giây bằng một lần thử ở một node.** Cần kiểm tra phân tán, thời điểm rìa và error paths có thể xảy ra.
+**You cannot prove a system always rejects within X seconds from a single test on one node.** Test distributed topologies, boundary timings, and failure paths.
 
-## 20. Tình huống suy luận
+## 20. Reasoning Scenarios
 
-### Tình huống A — AS báo revoke 200, JWT vẫn còn hạn
+### Scenario A — AS Reports Revoke 200, JWT Still Unexpired
 
-Alice revoke refresh token lúc 10:03. Orders API chỉ kiểm JWT signature/audience/exp, T1 còn hạn tới 10:15.
+Alice revokes her refresh token at 10:03. Orders API checks only JWT signature/audience/`exp`, and T1 expires at 10:15.
 
-**Câu hỏi:** API nhận T1 lúc 10:05 có thể trả 200 không?
+**Question:** Can the API accept T1 at 10:05 and return 200?
 
-**Trả lời:** Có thể, trong thiết kế chỉ kiểm JWT offline. HTTP 200 từ RFC 7009 không có nghĩa mọi RS biết revoke. Nếu yêu cầu chặn trước expiry, cần grant state/denylist/introspection hoặc cơ chế tương đương.
+**Answer:** Yes, in an offline-JWT-only design. HTTP 200 from RFC 7009 does not mean every RS knows about revocation. Blocking before expiry requires grant state/denylist/introspection or an equivalent mechanism.
 
-### Tình huống B — Opaque token có introspection cache
+### Scenario B — Opaque Token with Introspection Cache
 
-AS trả `active=false` ngay sau revoke, nhưng Orders API đã cache response `active=true` trong 60 giây.
+The AS returns `active=false` right after revocation, yet Orders API cached `active=true` for 60 seconds.
 
-**Câu hỏi:** Tại sao RS có thể tiếp tục chấp nhận?
+**Question:** Why might the RS keep accepting?
 
-**Trả lời:** RS đang tin **positive cache stale**, chưa gọi lại introspection hoặc chưa nhận invalidation. Thiết kế phải giới hạn TTL, event invalidate và freshness policy đúng SLO.
+**Answer:** The RS trusts a **stale positive cache** until re-introspection or invalidation. Designs must bound TTLs, emit invalidations, and align freshness policy with SLOs.
 
-### Tình huống C — Broker báo publish thành công
+### Scenario C — Broker Reports Publish Success
 
-AS publish `GRANT_REVOKED` thành công; Orders API nhận event, Billing API offline chưa nhận.
+AS successfully publishes `GRANT_REVOKED`; Orders API receives it, while offline Billing API has not.
 
-**Câu hỏi:** Có thể báo “revoked everywhere” không?
+**Question:** Can we report "revoked everywhere"?
 
-**Trả lời:** Không. Publish success khác enforcement acknowledgement. Cần đo consumer apply và token rejection ở mọi RS/region trong phạm vi, hoặc fail closed khi không hội tụ.
+**Answer:** No. Publish success differs from enforcement acknowledgement. Measure consumer apply and token rejection across every in-scope RS/region, or fail closed when unconverged.
 
-### Tình huống D — Event ACTIVE đến sau REVOKED
+### Scenario D — ACTIVE Event Arrives After REVOKED
 
-Consumer đã lưu g-947 `REVOKED, version=5`, nhưng nhận snapshot `ACTIVE, version=4` đến muộn.
+Consumer already saved g-947 `REVOKED, version=5`, then receives a delayed snapshot `ACTIVE, version=4`.
 
-**Câu hỏi:** Có được trở lại ACTIVE không?
+**Question:** Should it revert to ACTIVE?
 
-**Trả lời:** Không. Event stale phải bị bỏ qua nhờ monotonic version; grant đã revoke không được hồi sinh từ snapshot cũ.
+**Answer:** No. Stale events must be ignored via monotonic versioning; revoked grants must never resurrect from old snapshots.
 
-### Tình huống E — Cache invalidation gặp race
+### Scenario E — Cache Invalidation Race
 
-Event revoke v5 xóa cache, nhưng một request đang xử lý trước đó vừa nhận v4 ACTIVE từ DB replica và ghi lại.
+Revoke event v5 evicts the cache, yet an earlier in-flight DB-replica read returns v4 ACTIVE and writes it back.
 
-**Câu hỏi:** Vì sao chỉ `cache.evict()` chưa đủ?
+**Question:** Why wasn't `cache.evict()` alone enough?
 
-**Trả lời:** Cache fill race cho phép dữ liệu cũ được ghi lại sau invalidation. Dùng version-aware writes, authoritative state và freshness checks để chặn stale overwrite.
+**Answer:** A cache fill race lets stale data overwrite invalidation. Use version-aware writes, authoritative state, and freshness checks to prevent stale overwrites.
 
-### Tình huống F — Tắt introspection khi outage
+### Scenario F — Disabling Introspection During Outage
 
-Introspection endpoint tạm không truy cập được; API fallback “nếu signature JWT đúng thì ALLOW”.
+Introspection endpoint is temporarily unreachable; API falls back to "if JWT signature is valid, ALLOW."
 
-**Câu hỏi:** Điều này có rủi ro gì?
+**Question:** What risk does this create?
 
-**Trả lời:** Đây là một **fail-open path** có thể cho token đã revoke hoạt động. Với action nhạy cảm cần fail closed/revalidation hoặc stale cache hard TTL đã được risk review phê duyệt; không bật fallback im lặng.
+**Answer:** A **fail-open path** letting revoked tokens work. Sensitive actions need fail-closed/revalidation or risk-approved hard-TTL stale caches—never silent fallback.
 
-### Tình huống G — Thu hồi R1 nhưng không revoke R2
+### Scenario G — Revoking R1 Without Revoking R2
 
-R1 đã rotation thành R2, attacker dùng lại R1. Hệ thống chỉ từ chối R1 nhưng vẫn cho R2 tiếp tục hoạt động.
+R1 rotated to R2, and an attacker reuses R1. The system rejects R1 yet lets R2 keep working.
 
-**Câu hỏi:** Có đạt mục tiêu reuse detection không?
+**Question:** Does this satisfy reuse detection goals?
 
-**Trả lời:** Tùy policy nhưng với reuse nghi xâm phạm family, chỉ chặn R1 có thể không đủ. AS cần nhận biết family/grant, đánh giá revoke R2 và các token liên quan, không thể biết chắc bên nào là attacker.
+**Answer:** Depends on policy, yet for suspected family compromise blocking only R1 falls short. The AS needs family/grant awareness to evaluate revoking R2 and related tokens, since it cannot tell who holds the legitimate copy.
 
-### Tình huống H — Một device bị mất
+### Scenario H — One Device Lost
 
-Alice mất điện thoại, còn laptop được tin cậy vẫn đang làm việc.
+Alice loses her phone while her trusted laptop stays in active use.
 
-**Câu hỏi:** Có bắt buộc revoke toàn bộ user không?
+**Question:** Must the system revoke the entire user?
 
-**Trả lời:** Không nhất thiết. Nếu có binding grant/device/session đáng tin, có thể thu hồi chỉ thiết bị bị mất; nếu không phân biệt được hoặc mức rủi ro cao, có thể cần thu hồi rộng hơn. Cần xác định phạm vi theo threat model.
+**Answer:** Not necessarily. With trusted grant/device/session bindings, only the lost device needs revocation; if devices cannot be separated or risk is extreme, broader revocation may be warranted. Scope per threat model.
 
-### Tình huống I — User bị gỡ role
+### Scenario I — User Loses a Role
 
-Alice mất quyền FINANCE_APPROVER; access token còn sống và có claim `roles=["FINANCE_APPROVER"]`.
+Alice loses `FINANCE_APPROVER`; her active access token carries `roles=["FINANCE_APPROVER"]`.
 
-**Câu hỏi:** Có nên tin claim đó cho thao tác duyệt?
+**Question:** Should that claim be trusted for approval actions?
 
-**Trả lời:** Không nếu policy yêu cầu role hiện thời. RS phải recheck role/epoch hoặc dùng TTL đủ ngắn theo risk budget; consent/login cũ không thay current authorization.
+**Answer:** Not if policy demands current roles. The RS must recheck roles/epochs or use TTLs short enough for the risk budget; past consent/login does not replace current authorization.
 
-### Tình huống J — JWT của Billing API gửi tới Orders API
+### Scenario J — Billing API JWT Sent to Orders API
 
-T1 đúng chữ ký và chưa bị revoke, nhưng `aud` chỉ dành cho Billing API.
+T1 has a valid signature and is unrevoked, yet `aud` targets Billing API only.
 
-**Câu hỏi:** Orders API có thể ALLOW vì T1 active không?
+**Question:** Can Orders API ALLOW because T1 is active?
 
-**Trả lời:** Không. Audience là kiểm tra độc lập. Token không bị revoke không chứng minh đúng API; RS phải kiểm `iss`, `aud`, scope, thời gian và resource policy.
+**Answer:** No. Audience validation is independent. An unrevoked token does not prove the right API; RSs must verify `iss`, `aud`, scope, time, and resource policy.
 
-### Tình huống K — Token hết hạn, denylist entry đã dọn
+### Scenario K — Expired Token Purged from Denylist
 
-T1 đã qua `exp` và bị xóa khỏi denylist theo retention đúng.
+T1 passed `exp` and was cleaned from the denylist per proper retention.
 
-**Câu hỏi:** T1 có thể được chấp nhận lại vì không còn denylist entry?
+**Question:** Could T1 be accepted again once its denylist entry vanishes?
 
-**Trả lời:** Không nếu RS vẫn kiểm `exp` đúng và không chấp nhận token hết hạn. Denylist là lớp bổ sung, không thay expiry. Cleanup phải xét leeway để tránh xóa khi validator còn có thể chấp nhận.
+**Answer:** Not if the RS verifies `exp` properly and rejects expired tokens. The denylist is an extra layer, not a replacement for expiration. Cleanup must account for leeway so entries aren't purged while validators might still accept.
 
-### Tình huống L — RS mới khởi động từ cache rỗng
+### Scenario L — New RS Boots with Empty Cache
 
-Orders API mới được scale-out và subscribe từ latest broker offset; grant g-947 bị revoke hôm qua.
+Orders API scales out and subscribes from the latest broker offset; grant g-947 was revoked yesterday.
 
-**Câu hỏi:** Vì sao đây là lỗ hổng?
+**Question:** Why is this a vulnerability?
 
-**Trả lời:** Node mới không biết event quá khứ. Nếu cache rỗng được hiểu là ACTIVE thì token cũ có thể được chấp nhận. Cần snapshot/replay/checkpoint và readiness/fallback trước khi nhận traffic.
+**Answer:** The new node misses past events. If an empty cache is treated as ACTIVE, old tokens get accepted. Use snapshots/replay/checkpoints and readiness/fallbacks before serving traffic.
 
-### Tình huống M — Signing key rotation
+### Scenario M — Signing Key Rotation
 
-AS phát token bằng K2 mới nhưng vẫn công bố K1 trong JWKS để xác minh token cũ chưa hết hạn.
+The AS starts signing with K2 yet keeps K1 in JWKS to verify unexpired older tokens.
 
-**Câu hỏi:** Có đồng nghĩa K1 bị compromise hoặc mọi token K1 bị revoke không?
+**Question:** Does that mean K1 was compromised or all K1 tokens are revoked?
 
-**Trả lời:** Không. Đây có thể là planned rotation bình thường. Emergency key compromise có yêu cầu vô hiệu trust và propagation khác, với blast radius đáng kể.
+**Answer:** No. That is normal planned rotation. Emergency key compromise has distinct trust-invalidation and propagation needs with substantial blast radius.
 
-### Tình huống N — Key bị lộ, JWKS cache chưa refresh
+### Scenario N — Key Compromised, JWKS Cache Unrefreshed
 
-Private key K1 bị lộ; AS xóa K1 khỏi JWKS. Một RS vẫn giữ K1 trong cache và tiếp tục chấp nhận chữ ký K1.
+Private key K1 leaks; AS drops K1 from JWKS. One RS still caches K1 and keeps accepting K1 signatures.
 
-**Câu hỏi:** Cần làm gì?
+**Question:** What must be done?
 
-**Trả lời:** Thiết kế emergency invalidate/update JWKS trust trên mọi verifiers, theo dõi completion và cân nhắc fail-closed, không chỉ publish file JWKS mới rồi giả định hội tụ.
+**Answer:** Design emergency JWKS trust invalidation/updates across all verifiers, track completion, and consider fail-closed behavior rather than merely updating the JWKS file and assuming convergence.
 
-### Tình huống O — Multi-region ghi đè
+### Scenario O — Multi-Region Overwrite
 
-Region A revoke grant version 7. Region B có bản copy ACTIVE version 6 và restore DB snapshot; replication last-write-wins theo timestamp khiến version 6 ghi đè.
+Region A revokes grant version 7. Region B holds an ACTIVE version 6 copy and restores a DB snapshot; timestamp-based last-write-wins replication lets version 6 overwrite.
 
-**Câu hỏi:** Nguyên nhân gốc?
+**Question:** Root cause?
 
-**Trả lời:** State revocation thiếu monotonic authority/version conflict resolution. Cần tombstones/version ordering và replay/reconcile sau restore, không dựa vào local timestamps.
+**Answer:** Revocation state lacked monotonic authority/version conflict resolution. Enforce tombstones/version ordering and post-restore replay/reconciliation, never local timestamps.
 
-### Tình huống P — Admin disable client
+### Scenario P — Admin Disables Client
 
-AS xóa client registration `third-party-99`. RS tiếp tục nhận access token do client đó đã được phát từ hôm trước.
+AS deletes client registration `third-party-99`. RS still accepts access tokens issued to that client yesterday.
 
-**Câu hỏi:** Vì sao?
+**Question:** Why?
 
-**Trả lời:** RS không tự đọc client registry ở AS cho mỗi request. Muốn chặn token cũ trước `exp`, phải có client revocation epoch/state/denylist hoặc chính sách tương đương.
+**Answer:** RSs do not automatically query the AS client registry per request. Blocking old tokens before `exp` requires a client revocation epoch/state/denylist or equivalent policy.
 
-### Tình huống Q — Downstream bypass gateway
+### Scenario Q — Downstream Bypasses Gateway
 
-API Gateway đã kiểm revoke, nhưng một microservice nội bộ cho phép gọi Orders API trực tiếp bằng JWT T1.
+API Gateway enforces revocation, yet an internal microservice lets callers hit Orders API directly with JWT T1.
 
-**Câu hỏi:** Kiểm gateway đủ chưa?
+**Question:** Is gateway checking enough?
 
-**Trả lời:** Không nếu có đường bypass. Orders API hoặc tầng enforcement đáng tin của nó phải kiểm token revocation/resource policy; cần bảo vệ topology/mTLS/service trust và chặn bypass.
+**Answer:** Not when bypass paths exist. Orders API or its trusted enforcement layer must check token revocation/resource policies; lock down network topology/mTLS/service trust to close bypasses.
 
-### Tình huống R — Token theft trước khi revoke
+### Scenario R — Token Stolen Prior to Revocation
 
-Attacker đã dùng T1 để tải dữ liệu lúc 10:02; Alice revoke lúc 10:03 và mọi RS chặn sau 2 giây.
+Attacker uses T1 to download data at 10:02; Alice revokes at 10:03 and all RSs block within 2 seconds.
 
-**Câu hỏi:** Đã thu hồi toàn bộ tác động chưa?
+**Question:** Was all impact undone?
 
-**Trả lời:** Không thể hoàn tác dữ liệu đã bị đọc. Revocation giảm truy cập tiếp theo, còn incident response cần xem logs, xuất dữ liệu, hành động đã thực hiện và quyền downstream.
+**Answer:** Previously read data cannot be undone. Revocation stops future access; incident response must review logs, exported data, executed actions, and downstream rights.
 
-### Tình huống S — Positive cache trong lúc AS outage
+### Scenario S — Positive Cache During AS Outage
 
-RS có introspection cache ACTIVE từ 8 phút trước; AS outage. Dev bật `serve-stale=true` vô thời hạn để không làm gián đoạn người dùng.
+RS holds an 8-minute-old ACTIVE introspection cache; AS goes down. Developers enable indefinite `serve-stale=true` to avoid user disruption.
 
-**Câu hỏi:** Điều gì sai?
+**Question:** What is wrong?
 
-**Trả lời:** Token có thể bị revoke nhưng RS vẫn dùng trạng thái cũ vô hạn, phá revocation SLO. Cần hard freshness bound và fail mode được định nghĩa rõ.
+**Answer:** Revoked tokens could stay accepted indefinitely via stale state, breaking the revocation SLO. Enforce a hard freshness bound and well-defined fail mode.
 
-### Tình huống T — `jti` tái sử dụng giữa hai issuer
+### Scenario T — `jti` Reused Across Two Issuers
 
-AS A và AS B đều cấp token với `jti=42`. Orders API revoke A/42 nhưng denylist chỉ dùng key `42`.
+AS A and AS B both issue tokens with `jti=42`. Orders API revokes A/42, yet the denylist keys solely on `42`.
 
-**Câu hỏi:** Hệ quả?
+**Question:** Consequence?
 
-**Trả lời:** Có thể revoke nhầm B/42 hoặc trộn trạng thái. Cần namespace ít nhất theo issuer + jti (và ngữ cảnh token/profile khi cần).
+**Answer:** B/42 gets mistakenly revoked or states collide. Namespace keys at least by issuer + `jti` (plus token/profile context as needed).
 
-### Tình huống U — Đo propagation bằng last request
+### Scenario U — Measuring Propagation by Last Request
 
-Một RS không có request nào sau khi revoke. Dashboard báo 100% RS đã chặn chỉ vì consumer đã ack event.
+An RS receives zero traffic post-revocation. A dashboard reports 100% RS enforcement solely because the consumer acked the event.
 
-**Câu hỏi:** Kết luận có chắc chắn không?
+**Question:** Is that conclusion reliable?
 
-**Trả lời:** Consumer ack không nhất thiết chứng minh enforcement. Nếu cần độ tin cậy cao, dùng durable applied checkpoint, readiness/health + synthetic request theo test token, và chứng minh mọi request path kiểm state.
+**Answer:** Consumer acks do not necessarily prove enforcement. For high assurance, combine durable applied checkpoints, readiness/health + synthetic test-token probes, and verification that all request paths check state.
 
-### Tình huống V — Token family bị revoke nhưng RS vẫn có `active=true`
+### Scenario V — Token Family Revoked Yet RS Still Returns `active=true`
 
-AS đã phát event revoke family, nhưng Orders API cache opaque introspection `active=true` 120 giây.
+AS emitted a family-revoke event, while Orders API caches opaque introspection `active=true` for 120 seconds.
 
-**Câu hỏi:** Thiết kế cần tối ưu điểm nào?
+**Question:** Which part of the design needs improvement?
 
-**Trả lời:** Kết nối grant/family revocation tới cache entries của token liên quan, invalidate theo version, giới hạn positive TTL và revalidate theo freshness. Chặn refresh không đủ để chặn access tokens đang cache.
+**Answer:** Link grant/family revocations to related token cache entries, invalidate by version, cap positive TTLs, and revalidate per freshness. Blocking refreshes alone won't stop cached access tokens.
 
-## 21. Playbook ứng cứu khi token hoặc khóa bị lộ
+## 21. Incident Response Playbook for Compromised Tokens or Keys
 
-Một lệnh revoke đúng giao thức là **một thao tác trong incident response**, không phải điểm kết thúc. Mục tiêu là giảm truy cập tiếp theo và biết chính xác phạm vi tác động.
+A protocol-compliant revoke call is **one step in incident response**, not the finish line. The goal is halting further access and knowing exact impact scope.
 
-### 21.1. Bước 1 — Xác định loại sự cố
+### 21.1. Step 1 — Classify the Incident
 
-| Tín hiệu | Hành động đầu tiên cần xem xét |
+| Signal | First Actions to Consider |
 |---|---|
-| Refresh token của một thiết bị bị lộ | Thu hồi family/grant thiết bị, kiểm rotation/reuse |
-| Access token T1 bị lộ | Thu hồi T1/denylist hoặc grant theo policy, kiểm RS nào nhận T1 |
-| User account compromise | Thu hồi sessions/grants theo phạm vi, yêu cầu reauthentication |
-| Client secret/private key của OAuth client bị lộ | Rotate/revoke client credentials, chặn issuance và đánh giá token cũ |
-| JWT signing key của AS bị lộ | Emergency key trust invalidation, đánh giá tất cả RS/regions |
-| Quyền admin bị cấp nhầm | Sửa grant/policy, chặn access và kiểm business actions |
+| Device refresh token leaked | Revoke device family/grant, inspect rotation/reuse |
+| Access token T1 leaked | Revoke T1/denylist or grant per policy, identify RSs accepting T1 |
+| User account compromise | Revoke scoped sessions/grants, force reauthentication |
+| OAuth client secret/private key leaked | Rotate/revoke client credentials, stop issuance, evaluate old tokens |
+| AS JWT signing key leaked | Emergency key trust invalidation across all RSs/regions |
+| Excessive admin rights misissued | Fix grant/policy, block access, audit business actions |
 
-Đầu tiên phải phân biệt **raw access token**, **refresh token**, **OAuth client credential**, **signing key** và **browser session cookie**; chúng có propagation paths khác nhau.
+First separate **raw access tokens**, **refresh tokens**, **OAuth client credentials**, **signing keys**, and **browser session cookies**—they have distinct propagation paths.
 
-### 21.2. Bước 2 — Khoanh vùng tokens/grants và enforcement points
+### 21.2. Step 2 — Scope Affected Tokens/Grants and Enforcement Points
 
-Thu thập metadata bảo vệ:
+Collect protected metadata:
 
 ~~~text
 issuerId
@@ -1670,102 +1670,102 @@ clientId
 grantId / tokenFamilyId
 subjectReference
 resourceAudiences
-affectedTokenIds hoặc HMAC fingerprints
+affectedTokenIds or HMAC fingerprints
 issuedAt / expiresAt
 revokedAt / securityVersion
 knownResourceServers / regions
 ~~~
 
-Không ghi raw token vào ticket điều tra. Cần liên kết **AS issuance → grant → RS access logs** bằng ID/audit metadata phù hợp.
+Never put raw tokens in investigation tickets. Link **AS issuance → grant → RS access logs** using proper IDs/audit metadata.
 
-### 21.3. Bước 3 — Commit thu hồi và chặn phát hành mới
+### 21.3. Step 3 — Commit Revocation and Halt New Issuance
 
-- AS lưu revoke state nguyên tử, chặn refresh và cấp token mới theo grant bị thu hồi.
-- Với client/key compromise, thay credential/trust và xác định scope của các access token cũ.
-- Ghi **outbox/security event** cùng transaction hoặc cơ chế nhất quán tương đương.
-- Tránh tạo trạng thái ACTIVE từ retry hoặc rollback lỗi.
-- Với user account compromise, kích hoạt step-up/reauthentication và quản lý session.
+- AS stores revocation state atomically, blocking refreshes and new token issuance under revoked grants.
+- For client/key compromise, replace credentials/trust and scope old access tokens.
+- Record **outbox/security events** in the same transaction or equivalent consistency mechanism.
+- Prevent retries or failed rollbacks from restoring ACTIVE state.
+- For user account compromise, trigger step-up/reauthentication and session controls.
 
-### 21.4. Bước 4 — Truyền quyết định tới RS và quan sát convergence
+### 21.4. Step 4 — Propagate Decisions to RSs and Observe Convergence
 
-1. Publish events/replay outbox.
-2. Kiểm consumer checkpoints, current version và cache invalidation ở mọi region.
-3. Nếu một RS vượt freshness budget, dùng fail closed hoặc cô lập traffic theo kế hoạch.
-4. Đo enforcement bằng test token/canary an toàn, không phát lại credential lộ trên môi trường production không được phép.
-5. Ghi thời điểm commit/propagate/enforce theo scope incident.
-6. Xác minh không còn đường bypass qua internal services/batch/export.
+1. Publish events / replay outbox.
+2. Check consumer checkpoints, current versions, and cache invalidations across every region.
+3. If an RS exceeds its freshness budget, fail closed or isolate traffic per plan.
+4. Measure enforcement using safe test tokens/canaries; never replay stolen credentials across unauthorized production environments.
+5. Record commit/propagate/enforce timestamps per incident scope.
+6. Verify no bypasses remain via internal services/batch jobs/exports.
 
-**Không tuyên bố “đã khóa hoàn toàn” chỉ vì dashboard AS hiển thị REVOKED.** Báo cáo phải tách mức chắc chắn ở AS và tại các RS.
+**Never declare "fully locked down" solely because the AS dashboard shows REVOKED.** Reports must separate AS certainty from RS enforcement certainty.
 
-### 21.5. Bước 5 — Đánh giá tác động nghiệp vụ
+### 21.5. Step 5 — Assess Business Impact
 
-Thu hồi không hoàn tác:
+Revocation does not undo:
 
-- Dữ liệu đã tải hoặc sao chép ra ngoài.
-- Giao dịch đã được duyệt/thanh toán.
-- Các tác vụ nền được xếp hàng.
-- Token downstream đã được token exchange trước sự cố.
-- Sessions/service credentials khác không liên kết với grant vừa thu hồi.
+- Downloaded or exfiltrated data.
+- Approved/settled transactions.
+- Queued background jobs.
+- Downstream tokens obtained via token exchange prior to the incident.
+- Unlinked sessions/service credentials outside the revoked grant.
 
-Cần điều tra quyền và hành động đã sử dụng, có thể phải hủy jobs, xử lý dữ liệu đã xuất, thông báo bảo mật hoặc thủ tục pháp lý theo chính sách.
+Investigate exercised permissions and actions; cancel jobs, contain exported data, and run security notifications/legal workflows per policy.
 
-### 21.6. Bước 6 — Hậu kiểm
+### 21.6. Step 6 — Post-Incident Review
 
-Một incident review nên trả lời:
+An incident review should answer:
 
-- Vì sao credential bị lộ hoặc grant bị cấp sai?
-- Revoke commit lúc nào và RS cuối cùng từ chối lúc nào?
-- Có request nào được ALLOW sau `revoked_at` ngoài budget?
-- Broker/cache/replica/region nào tạo độ trễ lớn?
-- Có event nào bị mất, stale overwrite, restore hồi sinh grant hoặc cache fill race?
-- Có thể giảm TTL, cải thiện sender constraint, hard freshness bound hay object policy không?
-- Những tests nào phải bổ sung trong CI/chaos suite?
+- Why did the credential leak or the grant get misissued?
+- When did revocation commit and when did the last RS reject?
+- Were any requests ALLOWED after `revoked_at` beyond budget?
+- Which broker/cache/replica/region introduced major lag?
+- Were any events lost, overwritten by stale data, resurrected on restore, or caught in cache fill races?
+- Should TTLs shrink, sender constraints be added, hard freshness bounds tightened, or object policies strengthened?
+- Which tests must be added to CI/chaos suites?
 
-Không dùng kết quả “không thấy thêm request” làm bằng chứng mạnh rằng mọi RS đều có cơ chế enforce đúng; hãy kiểm tra kiến trúc và probes.
+Never treat "observed no more requests" as strong proof that all RSs enforce correctly; verify architecture and probes directly.
 
-## 22. Checklist thiết kế revocation propagation
+## 22. Revocation Propagation Design Checklist
 
-1. **Định nghĩa phạm vi:** muốn revoke access token, refresh token, grant, token family, session, user, device hay client?
-2. **Sở hữu quyết định:** nguồn authoritative nào ghi trạng thái, ai có quyền thay đổi, có audit/idempotency không?
-3. **RFC 7009:** endpoint dùng HTTPS, client binding đúng, token_type_hint chỉ là hint và HTTP 200 không chứng minh enforcement toàn hệ thống.
-4. **AS token endpoint:** chặn refresh/token issuance khi grant/family REVOKED; xử lý rotation/reuse/transaction race.
-5. **Token format:** JWT offline có cửa sổ tới `exp`; opaque introspection có phụ thuộc cache/replica.
-6. **Expected audience:** RS xác minh issuer, audience, token type, thời gian, scope và quyền resource/action/tenant.
-7. **Early revocation:** nếu cần, dùng introspection/state check, denylist `jti`, grant/session epoch hoặc mô hình hybrid.
-8. **Cache:** positive TTL có hard upper bound, không vượt `exp`, invalidation đúng token/grant, không cache network failure như ACTIVE.
-9. **Event durability:** transactional outbox, retry, producer auth, event ID, aggregate version và replay.
-10. **Ordering:** xử lý duplicate/out-of-order bằng monotonic version, không hồi sinh REVOKED từ ACTIVE snapshot cũ.
-11. **Bootstrap:** RS mới có snapshot/catch-up/ready checks; không coi cache trống là chưa revoke.
-12. **Multi-region:** chọn consistency/conflict resolution phù hợp, quản lý stale replicas và DB restore.
-13. **Failure mode:** định nghĩa fail-closed/fail-open/serve-stale theo action, có freshness deadline và báo lỗi phù hợp.
-14. **SLO:** đặt mốc t1 commit và t5 enforcement, đo lag P99/outliers theo RS/region.
-15. **Refresh family:** rotation hoặc sender constraint theo profile, reuse detection và family revocation.
-16. **Logout/disable:** OIDC RP session, OAuth grant, account disabled, role/tenant change được xử lý theo ranh giới riêng.
-17. **Key compromise:** có playbook invalidation JWKS/verifier caches, không nhầm với planned key rotation.
-18. **Data minimization:** event/log không chứa raw token, client secret, private key hoặc session cookie.
-19. **Test:** revoke lúc token còn hạn; thử RS nhiều region, chaos broker, cache fill race, restore và replay.
-20. **Incident response:** xác minh token bị chặn tại enforcement points, điều tra API access đã xảy ra, không dừng ở AS HTTP 200.
+1. **Define scope:** revoking access token, refresh token, grant, token family, session, user, device, or client?
+2. **Decision ownership:** which authoritative source writes state, who may change it, with audit/idempotency?
+3. **RFC 7009:** endpoint uses HTTPS, proper client binding, `token_type_hint` is strictly a hint, and HTTP 200 does not prove system-wide enforcement.
+4. **AS token endpoint:** reject refresh/issuance when grant/family is REVOKED; handle rotation/reuse/transaction races.
+5. **Token format:** offline JWTs have a window up to `exp`; opaque introspection depends on caches/replicas.
+6. **Expected audience:** RS checks issuer, audience, token type, time, scope, and resource/action/tenant rights.
+7. **Early revocation:** if needed, use introspection/state checks, `jti` denylists, grant/session epochs, or hybrids.
+8. **Caching:** positive TTL has a hard upper bound, never exceeds `exp`, invalidates accurately per token/grant, and never caches network failures as ACTIVE.
+9. **Event durability:** transactional outbox, retries, producer auth, event IDs, aggregate versions, and replay.
+10. **Ordering:** handle duplicates/out-of-order via monotonic versions; never resurrect REVOKED from stale ACTIVE snapshots.
+11. **Bootstrap:** new RSs have snapshot/catch-up/readiness checks; empty caches never imply unrevoked.
+12. **Multi-region:** pick fitting consistency/conflict resolution; manage stale replicas and DB restores.
+13. **Failure modes:** define fail-closed/fail-open/serve-stale per action, with freshness deadlines and proper errors.
+14. **SLO:** define t1 commit and t5 enforcement milestones; measure P99/outlier lag per RS/region.
+15. **Refresh families:** rotation or sender constraints per profile, reuse detection, and family revocation.
+16. **Logout/disable:** OIDC RP sessions, OAuth grants, disabled accounts, and role/tenant changes handled along distinct boundaries.
+17. **Key compromise:** playbook for invalidating JWKS/verifier caches, distinct from planned key rotation.
+18. **Data minimization:** events/logs exclude raw tokens, client secrets, private keys, and session cookies.
+19. **Testing:** revoke while tokens remain unexpired; test multi-region RSs, chaos brokers, cache fill races, restores, and replays.
+20. **Incident response:** verify tokens blocked at enforcement points and audit prior API access—never stop at AS HTTP 200.
 
-### 22.1. Sơ đồ lựa chọn nhanh
+### 22.1. Quick Selection Flow
 
 ~~~mermaid
 flowchart TD
-    A[Cần revoke token trước exp?] --> B{Không}
-    B -- Có thể chờ exp --> C[JWT ngắn hạn + kiểm exp đúng]
-    A --> D{Có}
-    D --> E{RS có thể kiểm trạng thái online?}
-    E -- Có --> F[Introspection hoặc authoritative grant state]
-    E -- Không / cần giảm latency --> G[Local denylist/epoch + event propagation]
-    F --> H[Cache TTL và fail policy]
+    A[Need to revoke token before exp?] --> B{No}
+    B -- Can wait for exp --> C[Short-lived JWT + proper exp check]
+    A --> D{Yes}
+    D --> E{Can RS check state online?}
+    E -- Yes --> F[Introspection or authoritative grant state]
+    E -- No / need lower latency --> G[Local denylist/epoch + event propagation]
+    F --> H[Cache TTL and fail policy]
     G --> I[Outbox, durable events, version, snapshot]
-    H --> J[Kiểm enforcement mọi RS / region]
+    H --> J[Verify enforcement across all RSs / regions]
     I --> J
-    J --> K[Đo propagation SLO và chaos tests]
+    J --> K[Measure propagation SLO and chaos tests]
 ~~~
 
-Sơ đồ chỉ giúp bắt đầu chọn kiến trúc; một hệ thống có thể kết hợp nhiều cơ chế. Điều quyết định là **RS thực sự từ chối token đã bị thu hồi trong cửa sổ bảo mật được chấp thuận**, kể cả khi có cache, mạng partition hoặc deployment mới.
+This diagram only guides initial architecture selection; systems often combine multiple mechanisms. What decides security is **RSs actually rejecting revoked tokens within the approved security window**, even under caching, network partitions, or fresh deployments.
 
-### 22.2. Tóm tắt trong một phút
+### 22.2. One-Minute Summary
 
 ~~~text
 Revocation request accepted
@@ -1776,41 +1776,41 @@ Event delivered to RS
          ≠
 RS enforced revocation.
 
-Refresh token revoke:
-    chặn xin token mới ở AS.
+Refresh token revocation:
+    blocks obtaining new tokens at AS.
 
-JWT access token offline:
-    có thể vẫn sống tới exp nếu không tra revoke state.
+Offline JWT access token:
+    can still live until exp without checking revoke state.
 
 Opaque + introspection:
-    có thể chặn sớm, nhưng cache/replica có thể stale.
+    can block early, yet caches/replicas can go stale.
 
 Event-driven propagation:
-    cần outbox + idempotency + version + replay + freshness.
+    needs outbox + idempotency + versioning + replay + freshness.
 
 Resource Server:
-    token valid + not revoked + audience/scope
+    valid token + not revoked + audience/scope
     + principal/action/resource/tenant policy.
 ~~~
 
-**Kết luận:** Revocation propagation là bài toán **đưa quyết định thu hồi từ nguồn đáng tin tới mọi nơi có thể chấp nhận credential, với độ trễ đo được và hành vi an toàn khi hệ thống phân tán gặp lỗi**. RFC 7009 định nghĩa cách yêu cầu AS thu hồi token, nhưng **không thay việc RS cưỡng chế trạng thái mới**. JWT tự xác minh, opaque introspection, denylist, grant version và event-driven cache invalidation đều có cửa sổ rủi ro riêng. Hệ thống cần chọn kiến trúc theo **thời gian chặn mong muốn, khả năng chịu lỗi, latency, privacy và đặc tính tài nguyên**, đồng thời kiểm tra quyền theo **resource/action** ngay cả khi token còn hợp lệ.
+**Conclusion:** Revocation propagation is the challenge of **delivering revocation decisions from trusted sources to every credential-accepting enforcement point with measurable latency and safe failure behavior across distributed systems**. RFC 7009 defines how to ask the AS to revoke tokens, yet **never replaces RS enforcement of the new state**. Self-verifying JWTs, opaque introspection, denylists, grant versions, and event-driven cache invalidation each carry distinct risk windows. Choose your architecture around **desired cutoff time, fault tolerance, latency, privacy, and resource sensitivity**, while always enforcing **resource/action** authorization even on valid tokens.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, response semantics, token_type_hint và tác động lên các token cùng grant.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): active state, bảo vệ introspection endpoint và cân nhắc caching.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token, grant, client authentication và token endpoint.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): refresh rotation/sender-constrained tokens, token theft và security policy.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `nbf`, `iat`, `jti` và validation semantics.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token claims, issuer, audience và token type.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer credential và resource server error semantics.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens bằng mTLS.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender constraint với proof-of-possession.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegated/downstream tokens, subject và actor.
-- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): thông báo logout tới Relying Parties, khác OAuth token revocation.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, login session và OIDC.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoder, validators và issuer/audience.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection và resource server integration.
-- [Spring Authorization Server Reference](https://docs.spring.io/spring-authorization-server/reference/): token issuance, client registration, refresh token và các điểm mở rộng.
-- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): token storage, refresh/revocation và bảo vệ OAuth.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): default deny, least privilege và authorization trên tài nguyên.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, response semantics, `token_type_hint`, and effects on same-grant tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active` state, protecting introspection endpoints, and caching considerations.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, grants, client authentication, and token endpoint.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): refresh rotation/sender-constrained tokens, token theft, and security policies.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `nbf`, `iat`, `jti`, and validation semantics.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token claims, issuer, audience, and token type.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer credentials and resource server error semantics.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens via mTLS.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession sender constraints.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegated/downstream tokens, subjects, and actors.
+- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): logout notifications to Relying Parties, distinct from OAuth token revocation.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, login sessions, and OIDC.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoders, validators, and issuer/audience.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection and resource server integration.
+- [Spring Authorization Server Reference](https://docs.spring.io/spring-authorization-server/reference/): token issuance, client registration, refresh tokens, and extension points.
+- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): token storage, refresh/revocation, and OAuth protection.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): default deny, least privilege, and resource authorization.

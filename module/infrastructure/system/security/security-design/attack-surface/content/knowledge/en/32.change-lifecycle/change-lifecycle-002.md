@@ -1,76 +1,76 @@
-# Change impact review: đánh giá tác động bảo mật trước khi thay đổi hệ thống
+# Change impact review: assessing security impact before changing a system
 
-**Change impact review** là quá trình xác định thành phần, luồng dữ liệu, ranh giới tin cậy, quyền truy cập và bề mặt tấn công có thể thay đổi khi triển khai một thay đổi. Mục tiêu là phát hiện sớm rủi ro bảo mật, phụ thuộc bị ảnh hưởng, đường truy cập mới và khả năng suy giảm của control trước khi thay đổi đi vào môi trường thực tế.
+**Change impact review** is the process of identifying components, data flows, trust boundaries, access permissions, and attack surfaces that may change when deploying a change. The goal is to detect security risks, affected dependencies, new access paths, and potential control degradation early before the change enters a live environment.
 
-Một thay đổi có vẻ nhỏ vẫn có thể mở rộng attack surface. Ví dụ, thêm một hostname có thể tạo public endpoint; đổi security group có thể cho phép workload mới kết nối database; nâng cấp thư viện có thể thay đổi parser hoặc authentication behavior; thêm service account có thể mở quyền đọc secret; thay pipeline có thể làm thay đổi nguồn artifact và quyền ký.
+A seemingly small change can still expand the attack surface. For example, adding a hostname can create a public endpoint; changing a security group can allow a new workload to connect to a database; upgrading a library can alter a parser or authentication behavior; adding a service account can open secret-read permissions; changing a pipeline can alter artifact sources and signing permissions.
 
-Change impact review đặt thay đổi trong bối cảnh kiến trúc và vận hành thực tế. Review cần trả lời: điều gì thay đổi, ai có thể truy cập sau thay đổi, dữ liệu đi qua đâu, quyền nào được cấp, control nào bị tác động, failure/rollback sẽ tạo trạng thái gì và bằng chứng nào xác nhận triển khai an toàn.
+Change impact review places a change in its actual architectural and operational context. The review must answer: what changes, who can access it after the change, where data travels, which permissions are granted, which controls are impacted, what state failure/rollback will produce, and what evidence confirms safe deployment.
 
-## 1. Vai trò của change impact review trong attack surface management
+## 1. Role of change impact review in attack surface management
 
-Attack surface thay đổi theo deployment, configuration, cloud resource, network route, identity, integration và dependency. Vì vậy, change management là một nguồn quan trọng để phát hiện drift và kiểm soát bề mặt tấn công.
+The attack surface changes with deployments, configurations, cloud resources, network routes, identities, integrations, and dependencies. Therefore, change management is an important source for detecting drift and controlling the attack surface.
 
-Change impact review giúp:
+Change impact review helps:
 
-- Phát hiện endpoint, listener, hostname hoặc service mới.
-- Xác định quyền mới và thay đổi trust relationship.
-- Đánh giá data flow và nơi lưu trữ dữ liệu.
-- Phát hiện network path hoặc gateway bypass.
-- Kiểm tra dependency, artifact và software supply chain.
-- Đánh giá tác động đến logging, monitoring và incident response.
-- Xác định blast radius và rollback risk.
-- Đưa security control vào thiết kế trước khi triển khai.
-- Lưu evidence cho approval, audit và post-change verification.
+- Detect new endpoints, listeners, hostnames, or services.
+- Identify new permissions and changes in trust relationships.
+- Evaluate data flows and data storage locations.
+- Detect network paths or gateway bypasses.
+- Inspect dependencies, artifacts, and the software supply chain.
+- Assess impacts on logging, monitoring, and incident response.
+- Determine blast radius and rollback risk.
+- Build security controls into the design before deployment.
+- Retain evidence for approval, audit, and post-change verification.
 
-Review không chỉ áp dụng cho thay đổi code. Nó áp dụng cho infrastructure, cloud, identity, network, certificate, DNS, data store, third-party integration, CI/CD, policy và operational process.
+Reviews do not apply only to code changes. They apply to infrastructure, cloud, identity, network, certificates, DNS, data stores, third-party integrations, CI/CD, policies, and operational processes.
 
-### 1.1. Change impact khác với change description
+### 1.1. Change impact vs. change description
 
-Change description nói nhóm triển khai dự định làm gì. Change impact review xác định hậu quả có thể xảy ra với hệ thống và security posture.
+A change description states what the deployment team intends to do. Change impact review identifies the consequences that may occur to the system and security posture.
 
-Ví dụ:
+Example:
 
-- Change description: thêm ingress route cho service mới.
-- Impact review: route tạo hostname public, mở thêm HTTP path, chuyển traffic đến backend có quyền đọc dữ liệu tenant, cần authentication, WAF, rate limit, logging và kiểm tra direct backend path.
+- Change description: add an ingress route for a new service.
+- Impact review: the route creates a public hostname, opens an additional HTTP path, forwards traffic to a backend with permissions to read tenant data, and requires authentication, WAF, rate limiting, logging, and checks for direct backend paths.
 
-Một change ticket chỉ có câu “deploy service mới” chưa đủ evidence để phê duyệt.
+A change ticket containing only the sentence "deploy new service" is insufficient evidence for approval.
 
-### 1.2. Security impact và operational impact
+### 1.2. Security impact and operational impact
 
-Hai loại impact có quan hệ nhưng cần đánh giá riêng:
+The two types of impact are related but must be evaluated separately:
 
-| Loại impact | Câu hỏi |
+| Impact type | Question |
 |---|---|
-| Security | Có mở rộng exposure, privilege hoặc data access không? |
-| Availability | Có ảnh hưởng uptime, capacity hoặc recovery không? |
-| Integrity | Có thay đổi validation, signing hoặc write path không? |
-| Confidentiality | Có thêm data consumer, log hoặc export path không? |
-| Privacy | Có thay đổi mục đích, retention hoặc vùng xử lý dữ liệu không? |
-| Compliance | Có ảnh hưởng control hoặc nghĩa vụ hợp đồng/pháp lý không? |
-| Operational | Có thay đổi monitoring, support, rollback hoặc ownership không? |
+| Security | Does it expand exposure, privilege, or data access? |
+| Availability | Does it affect uptime, capacity, or recovery? |
+| Integrity | Does it change validation, signing, or write paths? |
+| Confidentiality | Does it add data consumers, logs, or export paths? |
+| Privacy | Does it change purpose, retention, or data processing regions? |
+| Compliance | Does it affect controls or contractual/legal obligations? |
+| Operational | Does it change monitoring, support, rollback, or ownership? |
 
-## 2. Xác định phạm vi và loại change
+## 2. Defining change scope and type
 
-Bắt đầu bằng việc xác định change ID, owner, service, environment, thời gian và các thành phần liên quan.
+Start by identifying the change ID, owner, service, environment, timing, and related components.
 
-Thông tin cần có:
+Required information:
 
-- Mục đích và lý do thay đổi.
-- System/service và asset ID.
-- Source repository, artifact và version.
-- Environment, region, tenant và deployment scope.
-- Thành phần trước/sau thay đổi.
-- Data classification và data owner.
-- Identity/role/service account liên quan.
-- Network path và endpoint.
-- Dependency/upstream/downstream service.
-- Change window và expected duration.
+- Purpose and reason for the change.
+- System/service and asset ID.
+- Source repository, artifact, and version.
+- Environment, region, tenant, and deployment scope.
+- Pre-/post-change components.
+- Data classification and data owner.
+- Related identities/roles/service accounts.
+- Network paths and endpoints.
+- Dependencies/upstream/downstream services.
+- Change window and expected duration.
 - Rollback/forward-fix plan.
-- Test evidence và approver.
+- Test evidence and approver.
 
-### 2.1. Loại change
+### 2.1. Change types
 
-| Loại | Ví dụ | Trọng tâm review |
+| Type | Examples | Review focus |
 |---|---|---|
 | Application | Code, API, framework, feature flag | Auth, validation, endpoint, data flow |
 | Infrastructure | VM, container, cluster, storage | Exposure, hardening, identity, segmentation |
@@ -83,172 +83,172 @@ Thông tin cần có:
 | Operational | Logging, monitoring, backup | Detection, recovery, evidence |
 | Emergency | Hotfix, containment, urgent config | Scope, verification, post-change review |
 
-### 2.2. Standard, normal và emergency change
+### 2.2. Standard, normal, and emergency changes
 
-Phân loại change theo quy trình tổ chức:
+Classify changes according to organizational process:
 
-- Standard change: thay đổi lặp lại, đã được đánh giá và có runbook.
-- Normal change: cần impact review, approval và kế hoạch triển khai riêng.
-- Emergency change: xử lý incident hoặc rủi ro khẩn cấp, có thể rút gọn thời gian phê duyệt nhưng vẫn cần audit, scope, verification và review sau triển khai.
+- Standard change: repeatable change, pre-assessed with a runbook.
+- Normal change: requires dedicated impact review, approval, and deployment plan.
+- Emergency change: handles an incident or urgent risk; approval time may be shortened but still requires audit, scope, verification, and post-change review.
 
-Một change được gọi là standard không có nghĩa mọi lần thực hiện đều an toàn. Nếu scope, version, environment hoặc dependency thay đổi, cần đánh giá lại.
+Calling a change "standard" does not mean every execution is safe. If scope, version, environment, or dependencies change, it must be re-evaluated.
 
-## 3. Xây dựng baseline trước và sau thay đổi
+## 3. Establishing pre- and post-change baselines
 
-Impact review cần biết trạng thái hiện tại để xác định delta.
+Impact review requires knowing the current state to determine the delta.
 
-Baseline có thể gồm:
+A baseline may include:
 
-- Asset inventory và owner.
+- Asset inventory and owner.
 - Endpoint/hostname/port/protocol.
-- Network flow và security group.
+- Network flows and security groups.
 - API route/method/version.
-- Identity, role, permission và trust relationship.
-- Data flow, storage và consumer.
-- Dependency và SBOM.
-- Certificate, key và trust store.
-- Logging, monitoring và alert.
-- Backup, recovery và failover.
+- Identities, roles, permissions, and trust relationships.
+- Data flows, storage, and consumers.
+- Dependencies and SBOM.
+- Certificates, keys, and trust stores.
+- Logging, monitoring, and alerts.
+- Backup, recovery, and failover.
 - Configuration/IaC version.
-- Existing exception và compensating control.
+- Existing exceptions and compensating controls.
 
 ### 3.1. Delta review
 
-So sánh before/after:
+Compare before/after:
 
-| Thành phần | Trước change | Sau change | Câu hỏi bảo mật |
+| Component | Before change | After change | Security question |
 |---|---|---|---|
-| Endpoint | Internal route | Public hostname | Có auth/WAF/rate limit không? |
-| Identity | Read-only role | Read-write role | Có cần quyền mới không? |
-| Data flow | Service A → DB | Service A → DB → vendor | Có data sharing mới không? |
-| Network | One subnet | Cross-zone route | Trust boundary có đổi không? |
-| Dependency | Library v1 | Library v2 | Có CVE/API behavior mới không? |
-| Logging | Audit enabled | Partial logging | Detection coverage có giảm không? |
-| Certificate | Existing CA | New intermediate CA | Trust chain có được duyệt không? |
+| Endpoint | Internal route | Public hostname | Are auth/WAF/rate limit present? |
+| Identity | Read-only role | Read-write role | Are the new permissions necessary? |
+| Data flow | Service A → DB | Service A → DB → vendor | Is there new data sharing? |
+| Network | One subnet | Cross-zone route | Did the trust boundary change? |
+| Dependency | Library v1 | Library v2 | Are there new CVEs/API behaviors? |
+| Logging | Audit enabled | Partial logging | Did detection coverage decrease? |
+| Certificate | Existing CA | New intermediate CA | Is the trust chain approved? |
 
 ### 3.2. Effective state
 
-Source code hoặc IaC mô tả trạng thái mong muốn. Runtime có thể khác do manual change, controller, policy inheritance, feature flag hoặc cloud default. Review cần phân biệt desired state với effective state.
+Source code or IaC describes the desired state. Runtime may differ due to manual changes, controllers, policy inheritance, feature flags, or cloud defaults. The review must distinguish the desired state from the effective state.
 
-## 4. Asset và ownership impact
+## 4. Asset and ownership impact
 
-Một change có thể tạo asset mới, thay owner, chuyển environment hoặc làm thay đổi criticality.
+A change can create new assets, change owners, shift environments, or alter criticality.
 
-Kiểm tra:
+Check:
 
-- Asset mới được tạo hoặc asset cũ bị thay thế.
-- Service có owner và business owner chưa.
-- Asset có được đưa vào CMDB/inventory không.
-- Data classification và criticality có thay đổi không.
-- Shared service có thêm tenant/consumer không.
-- DR/standby và backup asset có được cập nhật không.
-- Asset cũ có bị retire và xóa endpoint/credential không.
-- Support team có khả năng vận hành và patch không.
+- New assets created or old assets replaced.
+- Whether the service has a technical owner and business owner.
+- Whether the asset is entered into the CMDB/inventory.
+- Whether data classification and criticality changed.
+- Whether shared services gained additional tenants/consumers.
+- Whether DR/standby and backup assets were updated.
+- Whether old assets are retired and their endpoints/credentials removed.
+- Whether the support team can operate and patch them.
 
-### 4.1. Orphan asset
+### 4.1. Orphan assets
 
-Nếu change tạo resource nhưng không có owner, monitoring hoặc lifecycle, resource có thể trở thành shadow asset. Đặt owner và review date trước khi production deployment.
+If a change creates resources without an owner, monitoring, or lifecycle, the resource can become a shadow asset. Set an owner and review date before production deployment.
 
 ### 4.2. Shared infrastructure
 
-Thay đổi một gateway, identity provider, DNS, cluster hoặc secrets manager có thể ảnh hưởng nhiều service. Xác định consumer và blast radius trước khi approval.
+Changing a gateway, identity provider, DNS, cluster, or secrets manager can impact many services. Identify consumers and blast radius before approval.
 
-## 5. Endpoint và network exposure impact
+## 5. Endpoint and network exposure impact
 
-Thay đổi network hoặc deployment thường tạo ra đường truy cập mới.
+Network or deployment changes often create new access paths.
 
-Kiểm tra:
+Check:
 
-- Public/private hostname.
-- DNS record, CNAME và wildcard.
-- Public IP và listener.
-- Port/protocol và HTTP method.
-- Ingress, load balancer và reverse proxy.
-- API gateway route và upstream.
-- Firewall/security group/ACL.
-- IPv4/IPv6 và private endpoint.
-- VPN, partner và peering path.
+- Public/private hostnames.
+- DNS records, CNAMEs, and wildcards.
+- Public IPs and listeners.
+- Ports/protocols and HTTP methods.
+- Ingress, load balancer, and reverse proxy.
+- API gateway routes and upstreams.
+- Firewall/security groups/ACLs.
+- IPv4/IPv6 and private endpoints.
+- VPN, partner, and peering paths.
 - Direct backend access.
-- Management interface.
-- Service discovery và east-west route.
+- Management interfaces.
+- Service discovery and east-west routes.
 
-### 5.1. New endpoint
+### 5.1. New endpoints
 
-Endpoint mới cần owner, purpose, authentication, authorization, input validation, rate limit, logging và lifecycle. Xác minh nó có được thêm vào endpoint inventory và API catalog.
+A new endpoint needs an owner, purpose, authentication, authorization, input validation, rate limiting, logging, and lifecycle. Verify it is added to the endpoint inventory and API catalog.
 
 ### 5.2. Gateway bypass
 
-Nếu change tạo backend mới hoặc đổi route, kiểm tra backend có thể bị gọi trực tiếp không. WAF, authentication hoặc rate limit ở gateway không có tác dụng nếu request có thể đi thẳng vào backend.
+If a change creates a new backend or changes routes, check whether the backend can be called directly. WAF, authentication, or rate limiting at the gateway has no effect if requests can go straight to the backend.
 
 ### 5.3. Network rule broadening
 
-Một rule từ subnet nhỏ sang CIDR rộng có thể mở đường cho nhiều caller. Ghi rõ source, destination, port, protocol, purpose, owner và expiry. Không dùng any/any nếu không có lý do được phê duyệt và biện pháp bù đắp.
+A rule changing from a small subnet to a wide CIDR can open paths to many callers. Explicitly record source, destination, port, protocol, purpose, owner, and expiry. Do not use any/any without an approved justification and compensating measures.
 
-## 6. Identity và privilege impact
+## 6. Identity and privilege impact
 
-Change có thể tạo identity mới hoặc mở rộng quyền của principal hiện tại.
+A change can create new identities or expand the permissions of existing principals.
 
-Kiểm tra:
+Check:
 
-- User/service account/managed identity mới.
-- Role, group và permission thay đổi.
-- Scope, audience và token lifetime.
-- Federation trust và external identity.
+- New users/service accounts/managed identities.
+- Changed roles, groups, and permissions.
+- Scopes, audiences, and token lifetimes.
+- Federation trusts and external identities.
 - Impersonation/delegation.
-- Secret access và key operation.
-- Admin/management permission.
-- Break-glass và emergency account.
-- Role inheritance và privilege escalation path.
-- Credential provisioning, rotation và revocation.
+- Secret access and key operations.
+- Admin/management permissions.
+- Break-glass and emergency accounts.
+- Role inheritance and privilege escalation paths.
+- Credential provisioning, rotation, and revocation.
 
 ### 6.1. Least privilege
 
-Mỗi permission mới cần gắn với operation và resource cụ thể. Tránh cấp admin để giải quyết một thao tác hẹp. Kiểm tra quyền hiệu lực sau khi áp dụng inheritance và policy combination.
+Each new permission must be tied to specific operations and resources. Avoid granting admin to solve a narrow operation. Check effective permissions after applying inheritance and policy combinations.
 
 ### 6.2. Workload identity
 
-Service mới cần identity riêng phù hợp workload. Không dùng chung credential giữa môi trường hoặc service không liên quan. Xác định ai có thể mint, rotate và revoke identity.
+A new service needs its own identity suited to the workload. Do not share credentials across environments or unrelated services. Identify who can mint, rotate, and revoke the identity.
 
-### 6.3. Trust relationship
+### 6.3. Trust relationships
 
-Federation, cross-account role, workload identity federation hoặc mTLS trust có thể mở rộng tập principal được chấp nhận. Xác minh issuer, audience, subject constraint, certificate authority và condition.
+Federation, cross-account roles, workload identity federation, or mTLS trust can expand the set of accepted principals. Verify issuer, audience, subject constraints, certificate authorities, and conditions.
 
-## 7. Data flow và privacy impact
+## 7. Data flow and privacy impact
 
-Change có thể tạo data flow mới, thay đổi mục đích xử lý hoặc đưa dữ liệu đến consumer mới.
+A change can create new data flows, change processing purposes, or send data to new consumers.
 
-Đánh giá:
+Assess:
 
-- Data source và classification.
-- Field được thu thập hoặc truyền.
-- Data owner và lawful/business purpose.
-- Processing location và region.
-- Consumer/internal/external recipient.
+- Data source and classification.
+- Fields collected or transmitted.
+- Data owner and lawful/business purpose.
+- Processing location and region.
+- Internal/external consumers and recipients.
 - Encryption in transit/at rest.
-- Key ownership và access.
-- Retention, backup và deletion.
-- Logging, analytics và observability.
-- Export, replication và cache.
+- Key ownership and access.
+- Retention, backup, and deletion.
+- Logging, analytics, and observability.
+- Export, replication, and cache.
 - Tenant isolation.
 - Data minimization.
 
-### 7.1. New data destination
+### 7.1. New data destinations
 
-Nếu change gửi dữ liệu đến SaaS/vendor hoặc region mới, xác minh contract, access control, encryption, retention và deletion. Cập nhật data flow diagram và vendor inventory.
+If a change sends data to a new SaaS/vendor or region, verify contracts, access controls, encryption, retention, and deletion. Update the data flow diagram and vendor inventory.
 
 ### 7.2. Logging impact
 
-Log có thể vô tình chứa token, personal data, request body hoặc secret sau khi schema thay đổi. Kiểm tra redaction, access control, retention và export path.
+Logs can accidentally contain tokens, personal data, request bodies, or secrets after a schema change. Check redaction, access controls, retention, and export paths.
 
 ### 7.3. Data integrity
 
-Migration, schema change, queue consumer hoặc retry behavior có thể làm mất, nhân đôi hoặc thay đổi dữ liệu. Kiểm tra transaction, idempotency, backup và reconciliation.
+Migrations, schema changes, queue consumers, or retry behaviors can lose, duplicate, or alter data. Check transactions, idempotency, backups, and reconciliation.
 
-## 8. Trust boundary và architecture impact
+## 8. Trust boundary and architecture impact
 
-Trust boundary thay đổi khi một component bắt đầu nhận input từ zone mới, dùng identity khác hoặc truyền dữ liệu qua service mới.
+Trust boundaries change when a component begins receiving input from a new zone, uses a different identity, or transmits data through a new service.
 
-Xác định:
+Identify:
 
 - Internet ↔ edge.
 - Edge ↔ application.
@@ -274,160 +274,160 @@ flowchart LR
     M --- D
 ~~~
 
-Sau change, cập nhật trust boundary diagram và xác minh control tại mỗi crossing: authentication, authorization, validation, encryption, logging và policy enforcement.
+After the change, update the trust boundary diagram and verify controls at each crossing: authentication, authorization, validation, encryption, logging, and policy enforcement.
 
-### 8.1. New trust relationship
+### 8.1. New trust relationships
 
-Một integration mới có thể khiến service tin certificate, token issuer, webhook signer hoặc callback sender khác. Xác định trust anchor và quy trình revoke.
+A new integration can cause a service to trust a different certificate, token issuer, webhook signer, or callback sender. Identify trust anchors and revocation procedures.
 
 ### 8.2. Shared responsibility
 
-Với cloud/third-party, xác định control nào do provider vận hành và control nào do tổ chức chịu trách nhiệm. Không giả định managed service tự xử lý mọi cấu hình hoặc data access.
+For cloud/third-party services, determine which controls are operated by the provider and which are the organization's responsibility. Do not assume a managed service automatically handles every configuration or data access control.
 
-## 9. Dependency và software supply chain impact
+## 9. Dependency and software supply chain impact
 
-Change dependency có thể đưa vulnerability mới vào hoặc làm thay đổi behavior.
+Dependency changes can introduce new vulnerabilities or alter behavior.
 
-Kiểm tra:
+Check:
 
-- Direct/transitive dependency.
-- Package source và registry.
+- Direct/transitive dependencies.
+- Package source and registry.
 - Version pinning/lockfile.
-- SBOM trước/sau.
-- Known vulnerability và license.
+- Before/after SBOM.
+- Known vulnerabilities and licenses.
 - Maintainer/publisher identity.
-- Build script và install hook.
+- Build scripts and install hooks.
 - Artifact signature/digest.
 - Provenance/attestation.
-- Runtime package thực tế.
-- Base image và system package.
-- Plugin/extension và dynamic loading.
+- Actual runtime packages.
+- Base image and system packages.
+- Plugins/extensions and dynamic loading.
 
-### 9.1. Dependency update
+### 9.1. Dependency updates
 
-Đánh giá security advisory, breaking change, default config và new permission. Một minor/major update có thể thay parser, TLS default, authentication flow hoặc network behavior.
+Evaluate security advisories, breaking changes, default configurations, and new permissions. A minor/major update can change parsers, TLS defaults, authentication flows, or network behavior.
 
 ### 9.2. Artifact provenance
 
-Đảm bảo artifact được build từ source đã review, pipeline được kiểm soát và signing identity hợp lệ. Không chỉ tin tên tag hoặc image label.
+Ensure artifacts are built from reviewed source, controlled pipelines, and valid signing identities. Do not trust tag names or image labels alone.
 
-### 9.3. Rollback dependency
+### 9.3. Dependency rollbacks
 
-Rollback có thể đưa lại package vulnerable hoặc artifact đã bị thu hồi. Xác định version được phép rollback và cách ngăn deployment tái sử dụng artifact cũ.
+A rollback can reintroduce vulnerable packages or revoked artifacts. Define which versions are permitted for rollback and how to prevent deployments from reusing old artifacts.
 
-## 10. Configuration và secure default impact
+## 10. Configuration and secure default impact
 
-Thay đổi config có thể bật feature, mở listener hoặc nới policy.
+Config changes can enable features, open listeners, or relax policies.
 
-Kiểm tra:
+Check:
 
-- Default value mới.
-- Environment override.
-- Feature flag và targeting rule.
-- Debug/diagnostic setting.
-- TLS/protocol/cipher policy.
-- CORS, CSP và cookie/session setting.
+- New default values.
+- Environment overrides.
+- Feature flags and targeting rules.
+- Debug/diagnostic settings.
+- TLS/protocol/cipher policies.
+- CORS, CSP, and cookie/session settings.
 - Upload/file parser behavior.
-- Authentication fallback.
-- Error detail và logging.
-- Secret/config source.
-- Admin endpoint.
-- Auto-discovery và plugin loading.
+- Authentication fallbacks.
+- Error details and logging.
+- Secret/config sources.
+- Admin endpoints.
+- Auto-discovery and plugin loading.
 
 ### 10.1. Config drift
 
-So sánh desired state với runtime. Kiểm tra deployment, autoscaling và controller có tái áp dụng config cũ hay không.
+Compare desired state with runtime. Check whether deployments, autoscaling, and controllers reapply old configurations.
 
 ### 10.2. Secure defaults
 
-Nếu change thêm feature mới, xác định trạng thái mặc định an toàn. Feature nhạy cảm cần explicit enablement, owner và audit.
+If a change adds a new feature, define a secure default state. Sensitive features require explicit enablement, an owner, and auditing.
 
-## 11. Certificate, key và cryptographic impact
+## 11. Certificate, key, and cryptographic impact
 
-Certificate/key change có thể thay đổi identity và trust chain.
+Certificate/key changes can alter identity and trust chains.
 
 Review:
 
-- Certificate fingerprint, SAN và issuer.
-- Root/intermediate CA và trust store.
-- Key algorithm, size/curve và usage.
+- Certificate fingerprint, SAN, and issuer.
+- Root/intermediate CA and trust store.
+- Key algorithm, size/curve, and usage.
 - Private key storage/exportability.
-- HSM/KMS permission.
+- HSM/KMS permissions.
 - mTLS client CA list.
-- TLS termination point và SNI mapping.
+- TLS termination point and SNI mapping.
 - Rotation/renewal/revocation.
-- Key reuse giữa service/environment.
-- Certificate binding sau deploy.
+- Key reuse across services/environments.
+- Certificate binding after deployment.
 
-Một certificate mới có thể hợp lệ về kỹ thuật nhưng không được phê duyệt cho hostname hoặc service identity. Xác minh cả CA issuance và endpoint thực tế.
+A new certificate can be technically valid yet not approved for the hostname or service identity. Verify both CA issuance and the actual endpoint.
 
-## 12. Logging, monitoring và detection impact
+## 12. Logging, monitoring, and detection impact
 
-Một change có thể làm giảm visibility dù business function vẫn hoạt động.
+A change can reduce visibility even while business functions continue working.
 
-Kiểm tra:
+Check:
 
-- Event schema và correlation ID.
-- Authentication/authorization audit.
-- Admin action log.
+- Event schema and correlation IDs.
+- Authentication/authorization audits.
+- Admin action logs.
 - API request/response metadata.
 - EDR/runtime telemetry.
-- WAF/IDS/NDR signal.
-- Cloud audit event.
-- Alert threshold và routing.
-- Log retention và access control.
-- Redaction và sensitive data filtering.
+- WAF/IDS/NDR signals.
+- Cloud audit events.
+- Alert thresholds and routing.
+- Log retention and access controls.
+- Redaction and sensitive data filtering.
 - Time synchronization.
-- Dashboard/runbook.
+- Dashboards/runbooks.
 
 ### 12.1. Alert continuity
 
-Đảm bảo thay đổi route, service name, namespace hoặc event field không làm alert rule mất coverage. Kiểm tra log source sau rollout.
+Ensure changes to routes, service names, namespaces, or event fields do not cause alert rules to lose coverage. Check log sources after rollout.
 
-### 12.2. Detection gap
+### 12.2. Detection gaps
 
-Nếu telemetry tạm thời không khả dụng, ghi rõ blind spot, thời gian khôi phục và control bù đắp. Change có risk cao không nên đi vào production khi không có phương án quan sát phù hợp.
+If telemetry is temporarily unavailable, document the blind spot, recovery time, and compensating controls. High-risk changes should not go into production without adequate observability.
 
-## 13. Availability, resilience và recovery impact
+## 13. Availability, resilience, and recovery impact
 
-Security change có thể ảnh hưởng availability; ngược lại, availability change có thể làm giảm security control.
+Security changes can affect availability; conversely, availability changes can weaken security controls.
 
-Đánh giá:
+Assess:
 
-- Capacity và scaling.
-- Timeout/retry/circuit breaker.
-- Queue/backpressure.
+- Capacity and scaling.
+- Timeouts/retries/circuit breakers.
+- Queues/backpressure.
 - High availability/failover.
 - Backup/restore.
 - RTO/RPO.
 - Data consistency.
-- Dependency outage.
+- Dependency outages.
 - Certificate expiry/rotation.
-- Rate limit và admission control.
-- Monitoring/health check.
+- Rate limits and admission controls.
+- Monitoring/health checks.
 - Rollback and forward-fix.
 
-### 13.1. Fail-open và fail-closed
+### 13.1. Fail-open and fail-closed
 
-Khi identity, policy engine, WAF hoặc control plane lỗi, xác định hành vi fallback. Fail-open có thể mở đường truy cập; fail-closed có thể làm gián đoạn business. Chọn theo risk của operation và ghi rõ.
+When identity, policy engine, WAF, or control planes fail, define fallback behavior. Fail-open can open unauthorized access paths; fail-closed can disrupt business. Choose based on operation risk and document clearly.
 
-### 13.2. Recovery path
+### 13.2. Recovery paths
 
-Kiểm tra backup, DR và break-glass. Recovery image hoặc standby environment phải được cập nhật cùng baseline bảo mật, nếu không failover có thể tái tạo vulnerability hoặc policy yếu.
+Check backups, DR, and break-glass. Recovery images or standby environments must be updated to the same security baseline; otherwise, failover can reintroduce vulnerabilities or weak policies.
 
-## 14. Blast radius và dependency graph
+## 14. Blast radius and dependency graph
 
-Đánh giá blast radius theo số lượng asset, tenant, user, data store, service và trust relationship bị ảnh hưởng.
+Assess blast radius by the number of affected assets, tenants, users, data stores, services, and trust relationships.
 
-Các câu hỏi:
+Questions:
 
-- Change có áp dụng toàn bộ region hay chỉ một cluster?
-- Service nào phụ thuộc component này?
-- Có shared identity, secret hoặc database không?
-- Có partner hoặc vendor integration nào bị ảnh hưởng?
-- Một lỗi có thể lan sang tenant khác không?
-- Có thể rollback độc lập từng thành phần không?
-- Có thể cô lập một phần khi xảy ra sự cố không?
+- Does the change apply to an entire region or just one cluster?
+- Which services depend on this component?
+- Are there shared identities, secrets, or databases?
+- Are any partner or vendor integrations affected?
+- Can a fault spread to other tenants?
+- Can individual components be rolled back independently?
+- Can partial isolation be applied if an incident occurs?
 
 ~~~mermaid
 flowchart TD
@@ -443,190 +443,190 @@ flowchart TD
 
 ### 14.1. Change graph
 
-Mô hình hóa dependency theo upstream/downstream, shared service, identity và data. Nếu không có graph, phỏng vấn owner và dùng telemetry để xác định consumer.
+Model dependencies by upstream/downstream, shared services, identities, and data. If no graph exists, interview owners and use telemetry to identify consumers.
 
 ### 14.2. Tenant impact
 
-Với multi-tenant system, xác định scope theo tenant và kiểm tra isolation. Một policy hoặc schema thay đổi toàn cục có thể ảnh hưởng mọi tenant.
+For multi-tenant systems, determine scope per tenant and verify isolation. A global policy or schema change can affect all tenants.
 
-## 15. Threat modeling cho change
+## 15. Threat modeling for changes
 
-Đối với thay đổi lớn, tạo threat model hoặc cập nhật model hiện tại.
+For major changes, create a threat model or update the existing model.
 
-Xác định:
+Identify:
 
-- Tài sản và security objective.
-- Actor và capability.
-- Entry point mới.
-- Trust boundary thay đổi.
-- Data flow mới.
-- Privilege transition.
-- Abuse case.
-- Failure mode.
-- Control và residual risk.
+- Assets and security objectives.
+- Actors and capabilities.
+- New entry points.
+- Changed trust boundaries.
+- New data flows.
+- Privilege transitions.
+- Abuse cases.
+- Failure modes.
+- Controls and residual risk.
 
-Ví dụ abuse case:
+Example abuse cases:
 
-- Caller mới có thể gọi endpoint mà không có role.
-- Service account mới có thể đọc secret ngoài scope.
-- Backend route có thể bypass gateway.
-- Webhook mới chấp nhận event không verify signature.
-- Build pipeline mới cho phép artifact không có provenance.
-- Logging change làm mất dấu admin operation.
+- A new caller can invoke an endpoint without a role.
+- A new service account can read secrets outside scope.
+- A backend route can bypass the gateway.
+- A new webhook accepts events without verifying signatures.
+- A new build pipeline permits artifacts without provenance.
+- A logging change loses traces of admin operations.
 
-Threat model cần gắn với design decision và test case; không chỉ lưu sơ đồ mà không có action.
+Threat models must be tied to design decisions and test cases; do not merely store diagrams without action.
 
-## 16. Security review gate và approval
+## 16. Security review gates and approvals
 
-Change cần gate phù hợp với mức risk và phạm vi.
+Changes require gates suited to their risk level and scope.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Scope và asset owner đã rõ.
-- Security impact được ghi nhận.
-- High-risk control đã được review.
-- Test evidence đầy đủ.
-- Dependency/third-party impact đã được đánh giá.
-- Rollback và recovery được kiểm tra.
-- Exception có approver và expiry.
-- Monitoring/alert có owner.
-- Deployment plan có canary hoặc staged rollout khi cần.
+- Scope and asset owners are clear.
+- Security impact is documented.
+- High-risk controls are reviewed.
+- Test evidence is complete.
+- Dependency/third-party impact is assessed.
+- Rollback and recovery are tested.
+- Exceptions have an approver and expiry.
+- Monitoring/alerts have owners.
+- Deployment plan includes canary or staged rollout when needed.
 
 ### 16.1. Risk-based approval
 
-Change ảnh hưởng identity, public exposure, trust anchor, data export hoặc management plane cần reviewer có chuyên môn tương ứng. Change nhỏ và lặp lại có thể dùng standard workflow đã được phê duyệt.
+Changes affecting identity, public exposure, trust anchors, data exports, or the management plane require reviewers with matching expertise. Small, repeatable changes can use an approved standard workflow.
 
-### 16.2. Approval không thay verification
+### 16.2. Approval does not replace verification
 
-Approval xác nhận kế hoạch và risk được chấp nhận tại thời điểm review. Sau deployment cần kiểm tra effective state và xử lý drift hoặc unexpected behavior.
+Approval confirms the plan and risk are accepted at review time. After deployment, verify the effective state and address drift or unexpected behavior.
 
-## 17. Test plan và pre-deployment validation
+## 17. Test plan and pre-deployment validation
 
-Test plan phải chứng minh cả chức năng và security control.
+The test plan must prove both functionality and security controls.
 
-Các loại test:
+Test types:
 
-- Unit/integration/regression test.
-- Authentication/authorization test.
-- API contract và schema test.
-- Network reachability test.
-- Negative access test.
-- Tenant isolation test.
-- Data integrity/privacy test.
-- Dependency/SBOM scan.
-- IaC/configuration policy test.
-- Container/image scan.
+- Unit/integration/regression tests.
+- Authentication/authorization tests.
+- API contract and schema tests.
+- Network reachability tests.
+- Negative access tests.
+- Tenant isolation tests.
+- Data integrity/privacy tests.
+- Dependency/SBOM scans.
+- IaC/configuration policy tests.
+- Container/image scans.
 - Certificate/trust validation.
-- Logging/alert test.
-- Backup/restore/failover test.
-- Performance/capacity test.
+- Logging/alert tests.
+- Backup/restore/failover tests.
+- Performance/capacity tests.
 
-### 17.1. Negative test
+### 17.1. Negative testing
 
-Xác nhận principal không đủ quyền bị từ chối, endpoint ngoài scope không truy cập được, data không rò giữa tenant và policy không bị bypass.
+Confirm unauthorized principals are denied, out-of-scope endpoints are unreachable, data does not leak across tenants, and policies cannot be bypassed.
 
-### 17.2. Positive test
+### 17.2. Positive testing
 
-Xác nhận caller hợp lệ và business flow cần thiết vẫn hoạt động. Security review không được tạo ra control gây outage không có phương án.
+Confirm legitimate callers and essential business flows continue working. Security reviews must not introduce controls that cause unmitigated outages.
 
 ### 17.3. Test coverage
 
-Ghi rõ environment, test identity, version, data fixture, result và limitation. Không suy rộng staging test sang production nếu config/runtime khác nhau.
+Specify environment, test identities, versions, data fixtures, results, and limitations. Do not extrapolate staging tests to production if config/runtime differ.
 
-## 18. Rollout, canary và change window
+## 18. Rollout, canary, and change windows
 
-Rollout cần giới hạn blast radius và quan sát được.
+Rollouts must limit blast radius and remain observable.
 
-Kế hoạch gồm:
+The plan includes:
 
-- Deployment order và dependency.
+- Deployment order and dependencies.
 - Canary group/region/tenant.
-- Health check và success criteria.
+- Health checks and success criteria.
 - Error/latency/security metrics.
-- Stop condition.
-- Rollback trigger.
-- Owner on-call.
-- Communication nội bộ.
-- Data migration checkpoint.
+- Stop conditions.
+- Rollback triggers.
+- On-call owner.
+- Internal communication.
+- Data migration checkpoints.
 - Post-deploy verification.
 
-### 18.1. Stop condition
+### 18.1. Stop conditions
 
-Dừng rollout nếu xuất hiện authentication failure bất thường, privilege drift, data integrity issue, public endpoint ngoài dự kiến, logging gap hoặc health regression vượt ngưỡng.
+Halt rollout if abnormal authentication failures, privilege drift, data integrity issues, unexpected public endpoints, logging gaps, or health regressions exceed thresholds.
 
-### 18.2. Emergency change
+### 18.2. Emergency changes
 
-Với incident hoặc security fix khẩn cấp, rút ngắn thời gian nhưng vẫn xác định scope, integrity của artifact, approver, rollback và post-change review. Ghi lại lý do không thể hoàn tất gate thông thường.
+For incidents or urgent security fixes, shorten timelines while still defining scope, artifact integrity, approvers, rollback, and post-change review. Record why normal gates could not be completed.
 
-## 19. Rollback và forward-fix impact
+## 19. Rollback and forward-fix impact
 
-Rollback có thể đưa lại vulnerability, credential cũ hoặc configuration không an toàn.
+Rollbacks can reintroduce vulnerabilities, old credentials, or insecure configurations.
 
-Đánh giá:
+Assess:
 
-- Rollback version có chứa CVE đã vá không.
-- IaC rollback có mở lại port/route không.
-- Database migration có thể đảo ngược không.
-- Secret/certificate đã rotate có tương thích không.
-- Token/session cũ còn hiệu lực không.
-- Feature flag có thể bật lại không.
-- Artifact đã bị revoke có bị deploy lại không.
-- Data đã export hoặc replicate có thể thu hồi không.
-- Logging/monitoring có được phục hồi không.
+- Does the rollback version contain patched CVEs?
+- Does IaC rollback reopen ports/routes?
+- Are database migrations reversible?
+- Are rotated secrets/certificates compatible?
+- Are old tokens/sessions still valid?
+- Can feature flags be toggled back?
+- Could revoked artifacts be redeployed?
+- Can exported or replicated data be recalled?
+- Are logging/monitoring restored?
 
-### 19.1. Rollback guardrail
+### 19.1. Rollback guardrails
 
-Chỉ cho phép rollback về artifact/config đã được kiểm tra. Nếu bản cũ vulnerable, cân nhắc forward-fix, traffic failover hoặc rollback có mitigation bổ sung và approval.
+Only allow rollback to vetted artifacts/configs. If the old version is vulnerable, consider a forward-fix, traffic failover, or rollback with additional mitigations and approval.
 
 ### 19.2. Rollback rehearsal
 
-Với change critical, diễn tập rollback hoặc restore trong staging. Ghi thời gian, dependency, data consistency và owner.
+For critical changes, rehearse rollback or restore in staging. Record timing, dependencies, data consistency, and owners.
 
 ## 20. Post-change verification
 
-Sau deployment, so sánh actual state với approved change.
+After deployment, compare actual state with the approved change.
 
-Kiểm tra:
+Check:
 
-- Asset và endpoint inventory.
+- Asset and endpoint inventory.
 - Public/private exposure.
-- Listener, route, method và DNS.
-- Identity/role/permission.
-- Data flow và destination.
-- Certificate/key/trust store.
-- Dependency và artifact digest.
-- Runtime config và feature flag.
-- Logging, monitoring và alert.
-- Backup/DR và failover.
-- Exception và residual risk.
+- Listeners, routes, methods, and DNS.
+- Identities/roles/permissions.
+- Data flows and destinations.
+- Certificates/keys/trust stores.
+- Dependencies and artifact digests.
+- Runtime configs and feature flags.
+- Logging, monitoring, and alerts.
+- Backup/DR and failover.
+- Exceptions and residual risk.
 
-### 20.1. Unexpected change
+### 20.1. Unexpected changes
 
-Nếu xuất hiện endpoint, permission hoặc data flow ngoài scope, ghi finding và đánh giá có cần containment/rollback không. Không tự coi thay đổi phát sinh là expected chỉ vì deploy thành công.
+If out-of-scope endpoints, permissions, or data flows appear, log a finding and assess whether containment/rollback is required. Do not treat emergent changes as expected simply because deployment succeeded.
 
-### 20.2. Close change
+### 20.2. Closing a change
 
-Đóng change khi verification pass, evidence lưu đủ, owner nhận bàn giao và tài liệu/inventory đã cập nhật. Nếu còn residual risk, tạo action/exception riêng với deadline.
+Close the change when verification passes, evidence is stored, owners accept handover, and documentation/inventory are updated. If residual risk remains, create a separate action/exception with a deadline.
 
-## 21. Emergency change và post-implementation review
+## 21. Emergency changes and post-implementation review
 
-Emergency change có thể được thực hiện trước khi mọi tài liệu hoàn chỉnh, nhưng cần review sau triển khai.
+Emergency changes may be executed before all documentation is finalized, but require post-deployment review.
 
-Post-implementation review ghi:
+Post-implementation review records:
 
-- Trigger và lý do emergency.
-- Scope thực tế.
-- Người phê duyệt và triển khai.
-- Security control đã thay đổi.
+- Trigger and emergency rationale.
+- Actual scope.
+- Approvers and implementers.
+- Changed security controls.
 - Test/verification evidence.
 - Unexpected behavior.
-- Rollback/containment event.
-- Residual risk và follow-up.
-- Tài liệu/inventory cần cập nhật.
+- Rollback/containment events.
+- Residual risk and follow-up.
+- Documentation/inventory needing updates.
 
-Không để emergency change trở thành cách thường xuyên bỏ qua review. Theo dõi tỷ lệ emergency, root cause và việc hoàn tất follow-up.
+Do not let emergency changes become a routine way to bypass review. Track emergency rates, root causes, and follow-up completion.
 
-## 22. Ví dụ change impact record
+## 22. Example change impact record
 
 ~~~yaml
 change_impact:
@@ -684,9 +684,9 @@ change_impact:
     change_window: organization-defined
 ~~~
 
-Các trường chỉ minh họa. Record thực tế cần tham chiếu asset, endpoint, identity, data classification và test result đã xác minh.
+Fields are illustrative only. Actual records must reference verified assets, endpoints, identities, data classifications, and test results.
 
-## 23. Ví dụ change risk decision
+## 23. Example change risk decision
 
 ~~~yaml
 change_risk_decision:
@@ -713,11 +713,11 @@ change_risk_decision:
   review_after_deploy: required
 ~~~
 
-Conditional approval cần ghi rõ điều kiện và ai xác minh. Nếu một điều kiện chưa hoàn thành, change không được chuyển sang production theo approval đó.
+Conditional approval must clearly specify conditions and who verifies them. If a condition is incomplete, the change cannot move to production under that approval.
 
-## 24. Metrics cho change impact review
+## 24. Metrics for change impact review
 
-Theo dõi:
+Track:
 
 - Percentage of changes with security review.
 - Time from change request to security decision.
@@ -731,35 +731,34 @@ Theo dõi:
 - Unexpected exposure/permission drift.
 - Review exception age.
 - Inventory update completion.
-- Reopened change due to missed impact.
+- Reopened changes due to missed impact.
 
-Không tối ưu chỉ theo thời gian approval. Chất lượng review, detection của unexpected impact và tỷ lệ finding sau deploy cũng cần được đo.
+Do not optimize solely for approval time. Review quality, detection of unexpected impact, and post-deploy finding rates must also be measured.
 
-## 25. Checklist Change impact review
+## 25. Change impact review checklist
 
-- [ ] Change ID, owner, purpose và scope rõ ràng.
-- [ ] Asset/service và business owner được xác định.
-- [ ] Baseline before/after được đối chiếu.
-- [ ] Endpoint, DNS, port, protocol và network route được review.
-- [ ] Direct backend và gateway bypass được kiểm tra.
-- [ ] Identity, role, permission và trust relationship được review.
-- [ ] Data flow, classification, destination và retention được đánh giá.
-- [ ] Trust boundary và attack path được cập nhật.
-- [ ] Dependency, SBOM, artifact và provenance được kiểm tra.
-- [ ] Configuration, feature flag và secure default được review.
-- [ ] Certificate, key và trust store được đánh giá khi liên quan.
-- [ ] Logging, monitoring, alert và runbook còn coverage.
-- [ ] Blast radius, availability, backup và DR được đánh giá.
-- [ ] Threat model và abuse case được cập nhật khi cần.
-- [ ] Test plan có positive, negative và regression case.
-- [ ] Approval đúng vai trò và exception có expiry.
-- [ ] Rollout có canary, stop condition và owner.
-- [ ] Rollback không tái tạo vulnerability hoặc exposure.
-- [ ] Post-change verification so sánh actual với approved state.
-- [ ] Inventory, data flow và documentation được cập nhật.
-- [ ] Unexpected impact có owner và remediation action.
+- [ ] Change ID, owner, purpose, and scope are clear.
+- [ ] Assets/services and business owners are identified.
+- [ ] Before/after baseline is reconciled.
+- [ ] Endpoints, DNS, ports, protocols, and network routes are reviewed.
+- [ ] Direct backend and gateway bypass are checked.
+- [ ] Identities, roles, permissions, and trust relationships are reviewed.
+- [ ] Data flows, classification, destinations, and retention are assessed.
+- [ ] Trust boundaries and attack paths are updated.
+- [ ] Dependencies, SBOM, artifacts, and provenance are checked.
+- [ ] Configurations, feature flags, and secure defaults are reviewed.
+- [ ] Certificates, keys, and trust stores are evaluated where relevant.
+- [ ] Logging, monitoring, alerts, and runbooks maintain coverage.
+- [ ] Blast radius, availability, backup, and DR are evaluated.
+- [ ] Threat models and abuse cases are updated when needed.
+- [ ] Test plan includes positive, negative, and regression cases.
+- [ ] Approvals match roles and exceptions have expiry.
+- [ ] Rollout has canary, stop conditions, and owner.
+- [ ] Rollback does not reintroduce vulnerabilities or exposures.
+- [ ] Post-change verification compares actual with approved state.
+- [ ] Inventory, data flows, and documentation are updated.
+- [ ] Unexpected impacts have owners and remediation actions.
 
-## Kết luận
+## Conclusion
 
-Change impact review giúp phát hiện rủi ro bảo mật trước khi thay đổi làm mở rộng bề mặt tấn công hoặc phá vỡ control hiện tại. Review cần so sánh baseline trước/sau, xác định tác động lên asset, endpoint, network, identity, data flow, trust boundary, dependency, certificate và monitoring. Đánh giá blast radius, threat path, test plan, rollout và rollback theo mức rủi ro. Approval phải gắn với evidence và điều kiện rõ ràng; sau deployment cần xác minh effective state, xử lý unexpected drift và cập nhật inventory. Khi change lifecycle tích hợp security impact review từ đầu đến cuối, tổ chức có thể triển khai nhanh hơn mà vẫn kiểm soát được những đường truy cập, quyền và luồng dữ liệu mới.
-
+Change impact review helps detect security risks before changes expand the attack surface or break existing controls. Reviews must compare pre-/post-change baselines and identify impacts on assets, endpoints, networks, identities, data flows, trust boundaries, dependencies, certificates, and monitoring. Assess blast radius, threat paths, test plans, rollouts, and rollbacks according to risk level. Approvals must be tied to clear evidence and conditions; after deployment, verify the effective state, handle unexpected drift, and update inventory. When the change lifecycle integrates security impact review end-to-end, organizations can deploy faster while maintaining control over new access paths, permissions, and data flows.

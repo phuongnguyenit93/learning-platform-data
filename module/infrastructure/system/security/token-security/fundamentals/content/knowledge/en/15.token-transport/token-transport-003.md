@@ -1,8 +1,8 @@
-# Form body trong token endpoint
+# Form body in the token endpoint
 
-Trong OAuth 2.0, **token endpoint** là nơi client thực hiện một yêu cầu **HTTP POST** để đổi authorization code, dùng refresh token, xác thực bằng Client Credentials hoặc thực hiện một grant được hỗ trợ nhằm nhận access token. Dữ liệu của yêu cầu token tiêu chuẩn được truyền bằng **form body** với media type **`application/x-www-form-urlencoded`**, mã hóa ký tự **UTF-8**. Đây không phải JSON body và cũng không phải nơi gửi credential qua query string.
+In OAuth 2.0, the **token endpoint** is where a client makes an **HTTP POST** request to exchange an authorization code, use a refresh token, authenticate via Client Credentials, or execute another supported grant to obtain an access token. Standard token request parameters are transmitted in a **form body** using the **`application/x-www-form-urlencoded`** media type with **UTF-8** character encoding. This is neither a JSON body nor a place to pass credentials in the query string.
 
-Ví dụ rút gọn với Authorization Code + PKCE:
+A concise Authorization Code + PKCE example:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -13,62 +13,62 @@ Accept: application/json
 grant_type=authorization_code&code=CODE_THU_NGHIEM&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback&client_id=public-web-app&code_verifier=PKCE_VERIFIER_THU_NGHIEM
 ```
 
-Chuỗi `CODE_THU_NGHIEM` và `PKCE_VERIFIER_THU_NGHIEM` là **placeholder**, không phải credential có thể sử dụng. Ở luồng thực tế, authorization code phải là giá trị ngẫu nhiên hợp lệ do authorization server cấp; PKCE verifier phải được sinh đúng độ dài, entropy và định dạng của RFC 7636. Với **confidential client**, token endpoint còn yêu cầu xác thực client theo cấu hình của authorization server, không chỉ truyền `client_id`.
+The strings `CODE_THU_NGHIEM` and `PKCE_VERIFIER_THU_NGHIEM` are **placeholders**, not usable credentials. In an actual flow, the authorization code must be a valid random value issued by the authorization server; the PKCE verifier must be generated with the length, entropy, and format specified by RFC 7636. For a **confidential client**, the token endpoint also requires client authentication as configured on the authorization server, not just passing `client_id`.
 
-**Thông điệp chính:** *form body là một định dạng truyền tham số của yêu cầu, không phải biện pháp bảo mật tự thân*. Endpoint vẫn cần HTTPS/TLS, kiểm tra grant và client, chống code/refresh-token replay, quản lý scope/audience và tuyệt đối tránh log các tham số bí mật. Bài này thuộc chương **Token transport** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, kết nối với vòng đời JWT/opaque access token, refresh token, OAuth 2.0/OIDC, claims, scope, audience, thu hồi và phòng chống đánh cắp token.
+**Core message:** *a form body is a parameter serialization format for requests, not a security mechanism in itself*. The endpoint still requires HTTPS/TLS, grant and client validation, protection against code/refresh-token replay, scope/audience governance, and strict avoidance of logging secret parameters. This lesson belongs to the **Token transport** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, connecting to the lifecycle of JWT/opaque access tokens, refresh tokens, OAuth 2.0/OIDC, claims, scopes, audiences, revocation, and token theft prevention.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao OAuth 2.0 token endpoint dùng **POST + `application/x-www-form-urlencoded` + UTF-8** cho những grant tiêu chuẩn.
-2. Phân biệt **form body**, **query string**, **HTTP Authorization header**, **JSON response** và **Bearer token được dùng tại resource server**.
-3. Tạo form đúng cho **Authorization Code + PKCE**, **Refresh Token**, **Client Credentials** và biết cách xử lý extension grants như Device Authorization và Token Exchange.
-4. Percent-encode chính xác khoảng trắng, dấu cộng, dấu hai chấm, dấu gạch chéo và Unicode; tránh double-encoding hoặc decode nhiều lần.
-5. Phân biệt client authentication bằng **HTTP Basic**, `private_key_jwt`, mTLS hoặc phương thức theo profile với tham số `client_id` và dữ liệu grant trong body.
-6. Hiểu cách authorization server parse, validate và từ chối form sai kiểu, thiếu trường, trùng trường, sai grant hoặc bị replay.
-7. Bảo vệ `code`, `code_verifier`, `refresh_token`, `client_secret` và `client_assertion` trong request; bảo vệ access/refresh/ID token trong response.
-8. Viết Java HTTP client và ma trận test xác minh encoding, trạng thái lỗi, scope, audience và logging an toàn.
+1. Explain why the OAuth 2.0 token endpoint uses **POST + `application/x-www-form-urlencoded` + UTF-8** for standard grants.
+2. Distinguish **form body**, **query string**, **HTTP Authorization header**, **JSON response**, and **Bearer tokens used at resource servers**.
+3. Construct valid forms for **Authorization Code + PKCE**, **Refresh Token**, and **Client Credentials**, and handle extension grants such as Device Authorization and Token Exchange.
+4. Accurately percent-encode spaces, plus signs, colons, slashes, and Unicode; avoid double-encoding or repeated decoding.
+5. Distinguish client authentication via **HTTP Basic**, `private_key_jwt`, mTLS, or profile-specific methods from the `client_id` parameter and grant fields in the body.
+6. Understand how the authorization server parses, validates, and rejects malformed, missing-field, duplicate-field, unauthorized-grant, or replayed forms.
+7. Protect `code`, `code_verifier`, `refresh_token`, `client_secret`, and `client_assertion` in requests; protect access/refresh/ID tokens in responses.
+8. Write a Java HTTP client and a test matrix verifying encoding, error states, scopes, audiences, and safe logging.
 
-## 2. Token endpoint nằm ở đâu trong OAuth 2.0?
+## 2. Where does the token endpoint sit in OAuth 2.0?
 
-OAuth 2.0 tách **authorization endpoint** khỏi **token endpoint**:
+OAuth 2.0 separates the **authorization endpoint** from the **token endpoint**:
 
-- **Authorization endpoint:** client yêu cầu người dùng xác thực/đồng ý cấp quyền trong những flow tương tác. Kết quả Authorization Code Flow là một **authorization code** được gửi về redirect URI.
-- **Token endpoint:** client trao đổi code hoặc sử dụng một grant/credential được phép để **nhận token**; phần thân yêu cầu là form-urlencoded theo giao thức.
-- **Resource server:** API nhận **access token** đúng audience, thường qua `Authorization: Bearer ...`, rồi kiểm tra tính hợp lệ, scope và quyền trên tài nguyên.
+- **Authorization endpoint:** the client directs the user to authenticate and consent in interactive flows. The output of the Authorization Code Flow is an **authorization code** delivered to the redirect URI.
+- **Token endpoint:** the client exchanges the code or uses an authorized grant/credential to **obtain tokens**; the request body is form-urlencoded per the protocol.
+- **Resource server:** the API receives an **access token** with the proper audience, typically via `Authorization: Bearer ...`, and validates its validity, scope, and resource permissions.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant AS as Authorization Server
     participant API as Resource Server
     C->>AS: /authorize (redirect, scope, state, PKCE challenge)
-    AS->>U: Đăng nhập / consent / MFA nếu cần
-    U-->>AS: Hoàn tất điều kiện
-    AS-->>C: Authorization code tới redirect URI
+    AS->>U: Sign in / consent / MFA if required
+    U-->>AS: Complete requirements
+    AS-->>C: Authorization code to redirect URI
     C->>AS: POST /token, form body: grant_type, code, code_verifier...
     AS->>AS: Verify code, client, redirect_uri, PKCE, grant
     AS-->>C: JSON: access_token, token_type, expires_in...
     C->>API: Authorization: Bearer <access token>
-    API->>API: Xác minh token, aud, scope, policy tài nguyên
-    API-->>C: Dữ liệu hoặc từ chối
+    API->>API: Verify token, aud, scope, resource policy
+    API-->>C: Data or denial
 ```
 
-**Không lẫn ba loại dữ liệu:**
+**Do not confuse three pieces of data:**
 
-1. `code_challenge` có mặt ở **authorization request** cho PKCE.
-2. `code_verifier` nằm trong **form body của token request** khi đổi authorization code.
-3. `access_token` được trả về trong **JSON token response**, sau đó client dùng để gọi resource server; token response không phải form-urlencoded.
+1. `code_challenge` appears in the **authorization request** for PKCE.
+2. `code_verifier` goes in the **form body of the token request** when exchanging the authorization code.
+3. `access_token` is returned in the **JSON token response**, after which the client uses it to call the resource server; the token response is not form-urlencoded.
 
-Sơ đồ là trường hợp phổ biến, không có nghĩa mọi token request đều yêu cầu người dùng đăng nhập tại thời điểm đó. **Client Credentials** xác thực/ủy quyền client; **Refresh Token Grant** dựa trên refresh grant còn hiệu lực và chính sách AS.
+The diagram shows the common case and does not mean every token request involves live user login at that moment. **Client Credentials** authenticates/authorizes the client; **Refresh Token Grant** relies on an active refresh grant and AS policy.
 
-## 3. HTTP contract: POST, Content-Type và UTF-8
+## 3. HTTP contract: POST, Content-Type, and UTF-8
 
-### 3.1. Hình thức yêu cầu tiêu chuẩn
+### 3.1. Standard request shape
 
-Theo OAuth 2.0 (RFC 6749), client gửi yêu cầu đến token endpoint bằng **HTTP POST**; tham số trong entity-body được định dạng `application/x-www-form-urlencoded` với **UTF-8**:
+Under OAuth 2.0 (RFC 6749), the client sends requests to the token endpoint using **HTTP POST**; parameters in the entity-body are formatted as `application/x-www-form-urlencoded` with **UTF-8**:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -79,25 +79,25 @@ Accept: application/json
 grant_type=client_credentials&scope=reports%3Aread
 ```
 
-Đây là request minh họa **phần tham số grant**; trong một flow Client Credentials thật, confidential client còn phải **xác thực với AS** bằng cơ chế được chấp nhận. Không coi request không có client authentication như một yêu cầu được phép tự động.
+This request illustrates **only the grant parameters**; in a real Client Credentials flow, a confidential client must also **authenticate to the AS** using an accepted mechanism. Do not treat a request without client authentication as automatically authorized.
 
-Các yếu tố quan trọng:
+Key elements:
 
-| Thành phần | Vai trò | Cảnh báo |
+| Component | Role | Warning |
 | --- | --- | --- |
-| `POST` | Phương thức dùng để trao đổi grant và phát token | Không dùng GET để trao đổi code/refresh token |
-| HTTPS/TLS | Bảo vệ credential và token trong quá trình truyền | Form body **không tự mã hóa** dữ liệu |
-| `Content-Type: application/x-www-form-urlencoded` | Xác định cách parse request body | Không thay bằng `application/json` nếu grant/profile không cho phép |
-| UTF-8 | Mã hóa ký tự trước khi percent-encode | Không phụ thuộc charset mặc định của hệ điều hành |
-| `grant_type` | Chỉ định grant mà client đang sử dụng | Phải khớp grant AS hỗ trợ/cho phép |
-| Các form parameters | Chứa code, verifier, refresh token, scope... tùy grant | Không log nguyên body |
-| Client authentication | Chứng minh danh tính confidential client nếu bắt buộc | `client_id` đơn thuần không phải bí mật |
+| `POST` | Method used to exchange grants and issue tokens | Never use GET to exchange codes or refresh tokens |
+| HTTPS/TLS | Protects credentials and tokens in transit | Form body **does not encrypt** data by itself |
+| `Content-Type: application/x-www-form-urlencoded` | Defines how the request body is parsed | Do not swap for `application/json` unless permitted by grant/profile |
+| UTF-8 | Character encoding prior to percent-encoding | Never rely on the OS default charset |
+| `grant_type` | Specifies the grant the client is invoking | Must match a grant supported/allowed by the AS |
+| Form parameters | Carry code, verifier, refresh token, scope, etc., per grant | Never log the raw body |
+| Client authentication | Proves confidential client identity when required | Bare `client_id` is not a secret |
 
-Định dạng `application/x-www-form-urlencoded` có lịch sử từ HTML form, nhưng OAuth token request có thể do **Java, mobile, CLI, backend hoặc SDK** tạo. Không cần một form HTML hiển thị cho người dùng.
+The `application/x-www-form-urlencoded` format originated from HTML forms, yet OAuth token requests may be constructed by **Java, mobile, CLI, backend, or SDK** clients. No user-facing HTML form is required.
 
-### 3.2. Form body không phải JSON
+### 3.2. A form body is not JSON
 
-**Sai** nếu token endpoint chỉ hỗ trợ OAuth form tiêu chuẩn:
+**Incorrect** if the token endpoint only supports standard OAuth forms:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -107,7 +107,7 @@ Content-Type: application/json
 {"grant_type":"refresh_token","refresh_token":"FAKE_REFRESH_TOKEN"}
 ```
 
-**Đúng về định dạng form**:
+**Correct form formatting**:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -117,102 +117,102 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=FAKE_REFRESH_TOKEN
 ```
 
-Form body là chuỗi `name=value`, các cặp phân cách bằng `&`, ký tự đặc biệt cần được encode. Token response, ngược lại, thường là **JSON**. Không suy từ `Accept: application/json` rằng request cũng được phép gửi JSON.
+A form body is a `name=value` sequence, with pairs separated by `&` and special characters encoded. Conversely, the token response is typically **JSON**. Do not infer from `Accept: application/json` that the request itself can be sent as JSON.
 
-### 3.3. Không chuyển credential vào URL
+### 3.3. Never move credentials into the URL
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 GET /oauth2/token?grant_type=refresh_token&refresh_token=TOKEN_THAT
 ```
 
-Token, authorization code và client secret trong URL dễ lộ qua browser history, access log, reverse proxy, analytics, cache, bản sao HTTP và công cụ quan sát. **Đưa chúng vào form body qua TLS**, đồng thời bảo vệ request-body logging. Đây là hai hàng rào **cùng cần thiết**: chỉ dùng POST không bảo đảm bí mật nếu middleware ghi nguyên body.
+Tokens, authorization codes, and client secrets in URLs leak easily through browser history, access logs, reverse proxies, analytics, caches, HTTP copies, and observability tools. **Place them in the form body over TLS**, while also protecting against request-body logging. Both safeguards are **mutually required**: using POST alone does not protect secrets if middleware logs raw bodies.
 
-### 3.4. Dùng đúng token endpoint của issuer
+### 3.4. Use the issuer's exact token endpoint
 
-Endpoint URL phải đến từ **cấu hình tin cậy** hoặc metadata/discovery của issuer đã được kiểm chứng theo profile. Không gửi refresh token, authorization code hoặc client secret đến một URL do input của người dùng, redirect không kiểm soát hoặc giá trị trong JWT chưa xác minh chỉ định.
+The endpoint URL must come from **trusted configuration** or issuer metadata/discovery validated per profile. Never send refresh tokens, authorization codes, or client secrets to a URL supplied by user input, uncontrolled redirects, or values inside an unverified JWT.
 
-Đối với client nhạy cảm, nên kiểm tra TLS certificate theo nền tảng, tránh redirect tự động khiến request có credential được gửi sang host khác. Không bỏ xác minh TLS chỉ để môi trường thử nghiệm hoạt động.
+For sensitive clients, enforce platform TLS certificate validation and disable automatic redirects that could forward requests carrying credentials to another host. Never disable TLS verification just to make a test environment work.
 
-## 4. Form-urlencoded encoding: hiểu từng byte
+## 4. Form-urlencoded encoding: byte-level understanding
 
-### 4.1. Quy tắc cơ bản
+### 4.1. Basic rules
 
-Trong `application/x-www-form-urlencoded`:
+In `application/x-www-form-urlencoded`:
 
-- Một cặp tham số là `name=value`.
-- Các cặp được nối bằng `&`.
-- Dấu cách trong giá trị được biểu diễn bằng `+` (hoặc cách percent-encode tương đương phù hợp).
-- Dấu cộng **thật** trong giá trị cần encode thành `%2B`.
-- Các byte không an toàn sau UTF-8 được thể hiện bằng `%HH`.
-- Dấu `:`, `/`, `?` và `&` trong **giá trị** cần encode để không làm sai cấu trúc form.
+- Each parameter pair is `name=value`.
+- Pairs are joined with `&`.
+- Spaces in values are represented as `+` (or equivalent appropriate percent-encoding).
+- A **literal** plus sign in a value must be encoded as `%2B`.
+- Non-safe UTF-8 bytes are represented as `%HH`.
+- `:`, `/`, `?`, and `&` inside **values** must be encoded so they do not corrupt form structure.
 
-Ví dụ:
+Examples:
 
-| Giá trị chưa encode | Khi nằm trong form value | Lý do |
+| Unencoded Value | Inside Form Value | Reason |
 | --- | --- | --- |
-| `orders:read orders:write` | `orders%3Aread+orders%3Awrite` | Encode dấu hai chấm và khoảng trắng |
-| `https://app.example.test/callback` | `https%3A%2F%2Fapp.example.test%2Fcallback` | Encode ký tự URL trong value |
-| `a+b` | `a%2Bb` | Tránh đọc `+` thành dấu cách |
-| `a&b` | `a%26b` | Không biến `&` thành dấu phân cách cặp mới |
-| `A=B` | `A%3DB` | Giữ dấu `=` là một phần value |
-| `50%` | `50%25` | Không biến `%` thành percent escape không hợp lệ |
-| `tiếng Việt` | Các byte UTF-8 được percent-encode | Không giả định ANSI hoặc platform charset |
+| `orders:read orders:write` | `orders%3Aread+orders%3Awrite` | Encode colons and space |
+| `https://app.example.test/callback` | `https%3A%2F%2Fapp.example.test%2Fcallback` | Encode URL delimiters inside value |
+| `a+b` | `a%2Bb` | Prevent `+` from being decoded as space |
+| `a&b` | `a%26b` | Prevent `&` from acting as a new pair delimiter |
+| `A=B` | `A%3DB` | Preserve `=` as part of the value |
+| `50%` | `50%25` | Prevent `%` from forming an invalid percent escape |
+| `tiếng Việt` | UTF-8 bytes percent-encoded | Never assume ANSI or platform charset |
 
-**Dữ liệu đầu vào phải được encode một lần tại ranh giới tạo form**. Nếu client đã encode `%3A` thành văn bản rồi thư viện lại encode lần nữa, AS nhận `%253A`, sau khi decode một lần sẽ còn `%3A` chứ không phải `:`. Double-encoding gây lỗi scope, redirect URI, client ID hoặc các trường khác.
+**Input data must be encoded exactly once at the form-building boundary.** If the client pre-encodes `%3A` as literal text and the library encodes it again, the AS receives `%253A`, which after one decode remains `%3A` instead of `:`. Double-encoding breaks scopes, redirect URIs, client IDs, and other fields.
 
-### 4.2. Form decoding khác URI decoding tùy tiện
+### 4.2. Form decoding differs from arbitrary URI decoding
 
-Giả sử:
+Suppose:
 
 ```text
 scope=orders%3Aread+orders%3Awrite
 ```
 
-Sau **một lần** form decode bằng UTF-8, giá trị `scope` là:
+After **one** UTF-8 form decode, the `scope` value is:
 
 ```text
 orders:read orders:write
 ```
 
-Một parser “decode thêm lần nữa nếu thấy dấu phần trăm” có thể tạo cách diễn giải khác, dẫn đến **request smuggling logic** giữa proxy/framework/authorization server. Nên dùng form parser chuẩn, không ghép các bộ decode thủ công.
+A parser that "decodes one more time if it sees a percent sign" can produce diverging interpretations, leading to **request smuggling logic** across proxies, frameworks, and the authorization server. Use a standard form parser and do not chain manual decoders.
 
-### 4.3. Thứ tự cặp tham số không tạo quyền ưu tiên
+### 4.3. Parameter order grants no precedence
 
-Hai form sau thường biểu diễn cùng tập tham số:
+These two forms typically represent the same parameter set:
 
 ```text
 grant_type=client_credentials&scope=reports%3Aread
 scope=reports%3Aread&grant_type=client_credentials
 ```
 
-Không xử lý an toàn bằng cách “cặp cuối ghi đè cặp đầu” khi có **tham số trùng tên**. RFC 6749 yêu cầu các tham số request không được lặp lại quá một lần; AS nên từ chối form có `grant_type`, `code`, `refresh_token` hoặc `client_id` trùng, thay vì để mỗi tầng chọn giá trị khác nhau.
+Do not safely handle **duplicate parameter names** via "last pair wins." RFC 6749 requires request parameters not to occur more than once; the AS should reject forms with duplicate `grant_type`, `code`, `refresh_token`, or `client_id`, rather than letting different layers pick different values.
 
-### 4.4. Tránh form parser quá linh hoạt
+### 4.4. Avoid overly permissive form parsers
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 grant_type=refresh_token&grant_type=client_credentials
 refresh_token=FAKE_RT&client_id=some-other-client
 ```
 
-Nếu gateway chọn `grant_type` đầu tiên còn AS chọn giá trị cuối, nhiều lớp có thể tin rằng chúng xử lý hai grant khác nhau. Hãy:
+If a gateway reads the first `grant_type` while the AS reads the last, different layers may believe they are processing different grants. Always:
 
-1. Giới hạn kích thước request.
-2. Từ chối tham số trùng, malformed percent encoding và dữ liệu không hợp lệ.
-3. Kiểm tra kiểu, charset và những trường bắt buộc theo grant.
-4. Không gán ý nghĩa tự động cho nested fields hoặc array syntax nếu profile không định nghĩa.
-5. Chỉ dùng parser được framework OAuth hỗ trợ và có kiểm thử.
+1. Enforce request size limits.
+2. Reject duplicate parameters, malformed percent encoding, and invalid data.
+3. Validate types, charset, and required fields per grant.
+4. Do not assign implicit semantics to nested fields or array syntax unless defined by the profile.
+5. Use only parsers supported and tested by the OAuth framework.
 
-## 5. Authorization Code + PKCE: form thực tế
+## 5. Authorization Code + PKCE: practical form
 
-Với Authorization Code Flow, client nhận một authorization code sau khi AS hoàn tất các điều kiện xác thực/ủy quyền bắt buộc. Client gửi `POST` đến token endpoint để đổi code.
+In the Authorization Code Flow, the client receives an authorization code after the AS completes mandatory authentication/authorization checks. The client sends a `POST` to the token endpoint to exchange the code.
 
-### 5.1. Public client dùng PKCE
+### 5.1. Public client using PKCE
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -223,27 +223,27 @@ Accept: application/json
 grant_type=authorization_code&code=CODE_THU_NGHIEM&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback&client_id=public-web-app&code_verifier=PKCE_VERIFIER_THU_NGHIEM
 ```
 
-| Tham số | Bắt buộc trong ngữ cảnh nào? | AS kiểm tra |
+| Parameter | When required? | AS checks |
 | --- | --- | --- |
-| `grant_type=authorization_code` | Authorization Code exchange | Đúng grant được client cho phép |
-| `code` | Bắt buộc | Code do AS cấp, chưa hết hạn, chưa dùng, gắn với client |
-| `redirect_uri` | Bắt buộc nếu đã có trong authorization request theo RFC 6749; ràng buộc profile có thể yêu cầu chặt hơn | **Giống giá trị đã sử dụng** ở yêu cầu ủy quyền theo hợp đồng |
-| `client_id` | Đặc biệt quan trọng với public client không có xác thực client | Code phải gắn đúng client; không là bằng chứng xác thực client |
-| `code_verifier` | Khi dùng PKCE; theo profile hiện đại thường yêu cầu | Phải khớp `code_challenge` đã được ràng buộc với code |
+| `grant_type=authorization_code` | Authorization Code exchange | Permitted grant for the client |
+| `code` | Required | Code issued by AS, unexpired, unused, bound to client |
+| `redirect_uri` | Required if included in the authorization request per RFC 6749; profiles may require stricter binding | **Matches the value used** in the authorization request per contract |
+| `client_id` | Especially important for public clients lacking client authentication | Code must be bound to this client; not proof of client authentication |
+| `code_verifier` | When using PKCE; commonly required by modern profiles | Must match the `code_challenge` bound to the code |
 
-**PKCE không phải “gửi lại code challenge”.** Ở authorization request, client gửi `code_challenge` được tạo từ verifier; ở token request, client chứng minh sở hữu **`code_verifier`** ban đầu. Với `S256`, AS kiểm tra:
+**PKCE is not "resending the code challenge."** In the authorization request, the client sends a `code_challenge` derived from the verifier; in the token request, the client proves possession of the original **`code_verifier`**. For `S256`, the AS checks:
 
 ```text
 BASE64URL-ENCODE(SHA256(ASCII(code_verifier))) == saved_code_challenge
 ```
 
-Verifier phải được sinh ngẫu nhiên với entropy đủ cao và tuân thủ quy tắc độ dài/ký tự của RFC 7636. Không dùng chuỗi placeholder trong production.
+The verifier must be randomly generated with sufficient entropy and comply with RFC 7636 length and character rules. Never use placeholder strings in production.
 
 ### 5.2. Confidential client
 
-Confidential client có thể phải xác thực qua `client_secret_basic`, `private_key_jwt`, mTLS hoặc phương thức đã đăng ký. Khi sử dụng HTTP Basic, credential nằm trong **`Authorization` header**, còn `grant_type`, `code`, `redirect_uri` và `code_verifier` vẫn nằm trong form body.
+A confidential client may need to authenticate via `client_secret_basic`, `private_key_jwt`, mTLS, or another registered method. When using HTTP Basic, the credentials reside in the **`Authorization` header**, while `grant_type`, `code`, `redirect_uri`, and `code_verifier` remain in the form body.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -254,21 +254,21 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=CODE_THU_NGHIEM&redirect_uri=https%3A%2F%2Fbackend.example.test%2Fcallback&code_verifier=PKCE_VERIFIER_THU_NGHIEM
 ```
 
-Giá trị Basic ở đây chỉ là placeholder; **không đưa client secret thật vào ví dụ, source code, URL hoặc log**. Việc client confidential phải xác thực bằng phương thức nào do registration/token endpoint policy quyết định. **PKCE vẫn hữu ích cho confidential client**, không phải chỉ dành cho SPA/mobile.
+The Basic value here is purely a placeholder; **never place real client secrets in examples, source code, URLs, or logs**. Which authentication method a confidential client must use is governed by registration and token endpoint policy. **PKCE remains beneficial for confidential clients**, not just SPAs or mobile apps.
 
-### 5.3. Lỗi thường gặp ở Authorization Code
+### 5.3. Common Authorization Code mistakes
 
-- Gửi `code` ở query string `/token?code=...`: dễ lộ và không tuân thủ form request.
-- Gửi `code_challenge` thay `code_verifier`: không chứng minh sở hữu verifier.
-- Dùng verifier mới thay vì verifier đã tạo cho authorization request: `invalid_grant`.
-- `redirect_uri` bị đổi dấu slash, hostname hoặc encoding dẫn tới giá trị khác: không khớp binding.
-- Sử dụng authorization code lần thứ hai: AS phải từ chối, có thể áp dụng biện pháp bảo vệ grant theo chính sách.
-- Public client gửi một `client_secret` được nhúng trong mã ứng dụng và gọi đó là bí mật: secret trong client công khai không thể coi là bí mật bảo vệ.
-- AS phát token khi MFA, consent hoặc grant còn chờ: lỗi ở **cổng phát hành**, không phải lỗi form đơn thuần.
+- Sending `code` in the query string `/token?code=...`: exposes the code and violates form request rules.
+- Sending `code_challenge` instead of `code_verifier`: fails to prove possession of the verifier.
+- Generating a fresh verifier instead of the one created for the authorization request: `invalid_grant`.
+- Altering trailing slashes, hostnames, or encoding in `redirect_uri`: fails binding verification.
+- Reusing an authorization code a second time: the AS must reject it and may apply grant-revocation safeguards per policy.
+- Public client sending a `client_secret` embedded in app code and calling it confidential: secrets shipped in public clients cannot be treated as confidential secrets.
+- AS issuing tokens while MFA, consent, or grant completion is still pending: a **broken issuance gate**, not a mere form error.
 
-## 6. Refresh Token Grant: form để làm mới token
+## 6. Refresh Token Grant: form for renewing tokens
 
-Khi access token hết hạn, client có refresh token còn hiệu lực có thể gửi:
+When an access token expires, a client holding a valid refresh token can send:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -279,44 +279,44 @@ Authorization: Basic <CLIENT_AUTH_THU_NGHIEM>
 grant_type=refresh_token&refresh_token=FAKE_REFRESH_TOKEN
 ```
 
-Trong ví dụ trên, Basic minh họa confidential client; phương thức client authentication thay đổi theo loại client và đăng ký. Public client không nên bị buộc giả tạo một client secret.
+In the example above, Basic illustrates a confidential client; the client authentication method varies by client type and registration. Public clients must not be forced to fabricate a client secret.
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `grant_type=refresh_token` | Chọn grant làm mới |
-| `refresh_token` | Credential do AS cấp, không dùng để gọi API nghiệp vụ |
-| `scope` (tùy chọn) | Nếu được gửi, không được bao gồm scope ngoài phạm vi được cấp ban đầu |
-| Client authentication/binding | Ràng buộc refresh token với client được phép; có thể bổ sung sender constraint |
+| `grant_type=refresh_token` | Selects the refresh grant |
+| `refresh_token` | Credential issued by the AS, not for calling business APIs |
+| `scope` (optional) | If sent, must not include any scope beyond what was originally granted |
+| Client authentication/binding | Binds the refresh token to the authorized client; may include sender constraints |
 
-Ví dụ client muốn **thu hẹp** scope đã được cấp:
+Example where the client **downscopes** previously granted permissions:
 
 ```text
 grant_type=refresh_token&refresh_token=FAKE_REFRESH_TOKEN&scope=orders%3Aread
 ```
 
-Authorization server phải kiểm tra:
+The authorization server must verify:
 
-1. Refresh token có tồn tại, còn hạn, chưa bị thu hồi và thuộc đúng grant/client không.
-2. Có đáp ứng sender constraint nếu token được ràng buộc với mTLS/DPoP hoặc cơ chế khác không.
-3. Scope yêu cầu có nằm trong quyền đã cấp và chính sách hiện tại không.
-4. Audience/resource còn được phép; không tự dùng refresh token để nâng cấp sang API khác ngoài grant.
-5. Refresh token rotation/reuse detection và trạng thái session được xử lý an toàn trên nhiều node.
+1. Whether the refresh token exists, is unexpired, is unrevoked, and belongs to the correct grant and client.
+2. Whether sender constraints are satisfied if the token is bound to mTLS/DPoP or another mechanism.
+3. Whether the requested scope is within the originally granted permissions and current policy.
+4. Whether the audience/resource remains permitted; never allow refresh tokens to escalate to another API outside the grant.
+5. Whether refresh token rotation/reuse detection and session state are handled safely across multiple nodes.
 
-Nếu refresh token bị thu hồi, đã rotation trái quy tắc hoặc không hợp lệ, token endpoint thường trả `invalid_grant`; **không phát access token mới**. Mất kết nối với store không được khiến AS bỏ qua kiểm tra thu hồi.
+If the refresh token is revoked, rotated out of order, or invalid, the token endpoint typically returns `invalid_grant`; **do not issue a new access token**. Store connectivity failures must never cause the AS to skip revocation checks.
 
-### 6.1. Body chứa refresh token là dữ liệu cực nhạy cảm
+### 6.1. A body containing a refresh token is highly sensitive data
 
-Do form body có thể chứa refresh token thật, **không bật generic request-body logging trên `/oauth2/token`**. Chỉ log metadata như `grant_type=refresh_token`, `client_id` được phép, kết quả, reason code, latency, request ID; không log `refresh_token`, `client_secret`, `Authorization` hoặc toàn bộ request.
+Because the form body can carry a live refresh token, **do not enable generic request-body logging on `/oauth2/token`**. Log only metadata such as `grant_type=refresh_token`, permitted `client_id`, outcome, reason code, latency, and request ID; never log `refresh_token`, `client_secret`, `Authorization`, or the full request.
 
-### 6.2. Rotation và retry không an toàn
+### 6.2. Rotation and unsafe retries
 
-Nếu AS dùng **refresh token rotation**, một refresh token hiện hành chỉ nên được tiêu thụ theo chính sách một lần; lần refresh thành công có thể cấp token mới. Nếu response bị mất và client retry token cũ, AS phải xử lý theo **cơ chế idempotency/reuse đã thiết kế**, không tự mở quyền bằng việc cho token cũ hoạt động vô hạn.
+If the AS uses **refresh token rotation**, an active refresh token should be consumed once per policy; a successful refresh may issue a new token. If the response is lost and the client retries the old token, the AS must handle it according to its **designed idempotency/reuse policy**, rather than leaving the old token indefinitely reusable.
 
-Form body không làm thay đổi quy tắc bảo mật rotation; nó chỉ là **cách chuyển refresh credential** đến AS.
+The form body does not alter rotation security rules; it is simply **the transport for passing the refresh credential** to the AS.
 
-## 7. Client Credentials Grant: form cho dịch vụ
+## 7. Client Credentials Grant: form for services
 
-Client Credentials dùng khi client xin access token **bằng quyền của chính client**, không phải một user đang đăng nhập.
+Client Credentials is used when a client requests an access token **under the client's own authority**, not on behalf of a logged-in user.
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -327,37 +327,37 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=reports%3Aread
 ```
 
-Với client credentials, AS phải xác thực client theo cơ chế đăng ký, kiểm tra client được phép sử dụng grant và cấp scope/audience phù hợp.
+With client credentials, the AS must authenticate the client per its registration, verify that the client is authorized for the grant, and issue appropriate scopes/audiences.
 
-**Không suy ra** token này đang đại diện user A. `client_id` là danh tính client; nếu hệ thống cần hành động thay user, phải có mô hình delegation và các ràng buộc riêng.
+**Do not infer** that this token represents User A. `client_id` is the client's identity; if the system needs to act on behalf of a user, a dedicated delegation model and constraints are required.
 
-### 7.1. `scope` là quyền yêu cầu, chưa phải quyền được cấp
+### 7.1. `scope` is requested permission, not yet granted permission
 
-Giả sử client xin:
+Suppose a client requests:
 
 ```text
 scope=reports%3Aread+payments%3Arefund
 ```
 
-AS chỉ cho phép client nhận `reports:read`. Client không được tự coi `payments:refund` là quyền đã có chỉ vì form request chứa chuỗi này. **Granted scope** phải do AS quyết định và phản ánh đúng theo token/token response.
+The AS authorizes the client for `reports:read` only. The client must never assume `payments:refund` was granted just because the form request contained that string. **Granted scope** is determined by the AS and reflected accurately in the token/token response.
 
 ### 7.2. Resource Indicator (RFC 8707)
 
-Nếu AS hỗ trợ RFC 8707, token request có thể chứa tham số **`resource`** để chỉ định resource server dự kiến:
+If the AS supports RFC 8707, the token request may include the **`resource`** parameter to indicate the target resource server:
 
 ```text
 grant_type=client_credentials&scope=reports%3Aread&resource=https%3A%2F%2Fapi.example.test%2Freports
 ```
 
-Giá trị `resource` là một yêu cầu để **AS xét**, không phải quyền tự tạo audience tùy ý. AS cần kiểm tra client có được cấp token cho resource đó không; resource server phải xác minh `aud`/resource binding từ access token hoặc introspection đáng tin.
+The `resource` value is a request for the **AS to evaluate**, not a way to arbitrarily mint audiences. The AS must verify whether the client is permitted tokens for that resource; the resource server must verify `aud`/resource binding from the access token or trusted introspection.
 
-## 8. Các extension grants vẫn dùng form body theo profile
+## 8. Extension grants still use form bodies per profile
 
-Không phải mọi `grant_type` đều là chuỗi đơn giản. OAuth cho phép extension grants sử dụng một **URI định danh grant type**. Khi truyền trong form, ký tự của URI phải được encode như mọi giá trị khác.
+Not every `grant_type` is a simple keyword. OAuth allows extension grants to use a **grant-type URI identifier**. When passed in a form, URI characters must be encoded like any other value.
 
 ### 8.1. Device Authorization Grant (RFC 8628)
 
-Thiết bị trước tiên nhận `device_code` qua **device authorization endpoint**. Sau đó token endpoint được poll bằng form body:
+The device first obtains a `device_code` from the **device authorization endpoint**. The token endpoint is then polled using a form body:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -367,13 +367,13 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE_CODE_THU_NGHIEM&client_id=device-public-client
 ```
 
-Khi user chưa phê duyệt hoặc chưa hoàn tất authentication/consent, AS **không cấp access token**, mà trả lỗi theo RFC 8628, chẳng hạn `authorization_pending`; có thể trả `slow_down` nếu cần tăng khoảng poll. Sau khi grant thành công, AS trả token JSON theo quy tắc.
+While the user has not yet approved or completed authentication/consent, the AS **does not issue an access token**, returning an RFC 8628 error such as `authorization_pending`—or `slow_down` if polling intervals must increase. Once the grant succeeds, the AS returns the token JSON according to spec.
 
-`device_code` không được đem làm Bearer access token tại API. Client phải tuân thủ `interval`/expiry và giới hạn polling theo AS, không gửi dồn để ép grant.
+`device_code` must never be presented as a Bearer access token at an API. The client must respect `interval`/expiry and AS polling limits, never hammering the endpoint to force a grant.
 
 ### 8.2. Token Exchange (RFC 8693)
 
-Một hệ thống có thể hỗ trợ OAuth 2.0 Token Exchange. Form request minh họa:
+A system may support OAuth 2.0 Token Exchange. Illustrative form request:
 
 ```text
 grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange
@@ -383,32 +383,32 @@ grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange
 &scope=orders%3Aread
 ```
 
-Các dòng ở trên được tách để dễ đọc; **form thực tế phải nối các cặp trên cùng entity-body**, dùng `&`. Đây là ví dụ khái niệm; AS cần xác thực client, kiểm tra `subject_token`, ràng buộc delegation, audience và scope; một yêu cầu đổi token **không tự cấp quyền** chỉ vì body có `audience=downstream-api`.
+Line breaks above are for readability; **the actual form must join pairs in a single entity-body** with `&`. This is a conceptual example; the AS must authenticate the client, validate `subject_token`, and enforce delegation, audience, and scope constraints; a token exchange request **does not automatically grant access** merely because the body specifies `audience=downstream-api`.
 
-Token Exchange có thể hỗ trợ các tham số như `resource`, `requested_token_type` hoặc `actor_token` theo profile. Những credential nằm trong `subject_token`/`actor_token` **không được log** và phải được xác minh như token nhạy cảm.
+Token Exchange may support parameters such as `resource`, `requested_token_type`, or `actor_token` per profile. Credentials inside `subject_token`/`actor_token` **must never be logged** and must be validated as sensitive tokens.
 
-### 8.3. JWT Bearer Grant và client assertion
+### 8.3. JWT Bearer Grant and client assertions
 
-Một số profile như JWT Bearer Authorization Grant hoặc JWT-based Client Authentication dùng những tham số form như `assertion` hoặc `client_assertion`. Chúng là credential/bằng chứng có chữ ký, **không tự nhiên an toàn để log chỉ vì có cấu trúc JWT**.
+Profiles such as JWT Bearer Authorization Grant or JWT-based Client Authentication use form parameters like `assertion` or `client_assertion`. These are signed credentials/proofs and **are not inherently safe to log just because they have JWT structure**.
 
-**Không tự trộn tên trường của nhiều extension**. Chỉ gửi tham số được profile và AS hỗ trợ; `grant_type` quyết định tập trường nghiệp vụ cần xử lý.
+**Do not mix field names across unrelated extensions.** Send only parameters supported by the profile and AS; `grant_type` determines which business fields must be processed.
 
-## 9. Client authentication: header và form body khác nhiệm vụ
+## 9. Client authentication: headers and form bodies have distinct roles
 
-Token endpoint có thể cần **hai lớp dữ liệu**:
+The token endpoint may require **two layers of data**:
 
-- **Grant parameters** trong form body: `grant_type`, `code`, `code_verifier`, `refresh_token`, `scope`, `resource`...
-- **Client authentication** theo phương thức đăng ký: HTTP Basic, `private_key_jwt`, mTLS hoặc cách khác.
+- **Grant parameters** in the form body: `grant_type`, `code`, `code_verifier`, `refresh_token`, `scope`, `resource`, etc.
+- **Client authentication** per registered method: HTTP Basic, `private_key_jwt`, mTLS, or another mechanism.
 
-### 9.1. `client_id` không phải client secret
+### 9.1. `client_id` is not a client secret
 
-`client_id` thường là định danh client, **không phải bí mật**. Gửi `client_id=mobile-app` trong form không chứng minh request đến từ ứng dụng chính chủ, đặc biệt với public client. PKCE, giới hạn redirect URI, ràng buộc grant và các kiểm soát khác mới là những phần cần thiết.
+`client_id` is generally a client identifier, **not a secret**. Sending `client_id=mobile-app` in a form does not prove the request came from the genuine application, especially for public clients. PKCE, redirect URI restrictions, grant binding, and other controls provide the necessary safeguards.
 
-Confidential client được bảo vệ bởi một phương thức client authentication thích hợp, chẳng hạn secret được giữ tại backend, khóa riêng ký assertion hoặc chứng chỉ mTLS.
+Confidential clients are protected by an appropriate client authentication method, such as a backend-held secret, a private key signing assertions, or an mTLS certificate.
 
 ### 9.2. `client_secret_basic`
 
-Trong OAuth 2.0, client có secret có thể xác thực qua HTTP Basic (khi AS hỗ trợ và client được đăng ký). Về chi tiết, RFC 6749 `2.3.1 quy định **client ID và client secret được mã hóa theo `application/x-www-form-urlencoded`** trước khi dùng làm username/password trong Basic authentication.
+In OAuth 2.0, clients with secrets can authenticate via HTTP Basic (when supported by the AS and registered for the client). Specifically, RFC 6749 section 2.3.1 stipulates that **client ID and client secret are encoded using `application/x-www-form-urlencoded`** before serving as username and password in Basic authentication.
 
 ```text
 usernamePart = FORM_URLENCODE_UTF8(client_id)
@@ -416,25 +416,25 @@ passwordPart = FORM_URLENCODE_UTF8(client_secret)
 Authorization = "Basic " + BASE64(usernamePart + ":" + passwordPart)
 ```
 
-Đây là công thức mô tả, không phải lời mời tự cài đặt auth protocol nếu OAuth client library đã hỗ trợ. Khi secret chứa dấu `:`, `+` hoặc Unicode, dùng thư viện OAuth phù hợp và test liên thông thay vì ghép chuỗi Basic thủ công theo giả định ASCII.
+This formula is descriptive, not an invitation to hand-roll auth protocols when an OAuth client library supports it. When secrets contain `:`, `+`, or Unicode characters, use a compliant OAuth library and run interoperability tests rather than manually concatenating Basic strings under ASCII assumptions.
 
-**Header Basic cũng là bí mật.** Không log `Authorization`. Mã hóa Base64 **không phải mã hóa bảo mật**; TLS và secret storage vẫn bắt buộc.
+**The Basic header is also a secret.** Never log `Authorization`. Base64 encoding **is not security encryption**; TLS and secret storage remain mandatory.
 
-### 9.3. `client_secret_post` có nên dùng?
+### 9.3. Should `client_secret_post` be used?
 
-Một số server hỗ trợ gửi:
+Some servers support sending:
 
 ```text
 grant_type=client_credentials&client_id=service-app&client_secret=SECRET_GIA_LAP
 ```
 
-RFC 6749 cho phép gửi client credentials trong body trong những điều kiện nhất định nhưng **không khuyến nghị so với HTTP Basic**; nếu có lựa chọn, ưu tiên phương thức xác thực phù hợp mức rủi ro như `private_key_jwt` hoặc mTLS theo thiết kế hiện đại. Không coi `client_secret_post` là mặc định an toàn chỉ vì không ở URL; body thường bị ghi khi bật debug.
+RFC 6749 allows sending client credentials in the body under certain conditions, yet **discourages it relative to HTTP Basic**; when alternatives exist, modern designs prefer risk-appropriate methods such as `private_key_jwt` or mTLS. Never assume `client_secret_post` is inherently safe simply because it is out of the URL; request bodies are frequently logged when debugging is enabled.
 
-Một request không được sử dụng **nhiều phương thức client authentication cùng lúc** để tránh nhầm binding. Client phải dùng một phương thức phù hợp đăng ký, và AS phải từ chối ambiguity.
+A single request must never use **multiple client authentication methods simultaneously** to avoid binding ambiguity. The client must use one registered method, and the AS must reject ambiguity.
 
-### 9.4. `private_key_jwt` trong form body
+### 9.4. `private_key_jwt` in the form body
 
-Với phương thức dùng JWT assertion để xác thực client, request form thường có các trường:
+When using JWT assertions to authenticate a client, the form request typically includes:
 
 ```text
 client_id=service-app
@@ -443,23 +443,23 @@ client_id=service-app
 &grant_type=client_credentials
 ```
 
-Các dòng chỉ nhằm dễ đọc; request thật phải form-encode đúng. AS kiểm tra chữ ký assertion với khóa đã đăng ký, issuer/subject/audience, expiry và chống replay theo profile; không tin chỉ vì `client_assertion` là chuỗi ba đoạn.
+Line breaks are for readability; real requests must be properly form-encoded. The AS verifies the assertion signature against registered keys, issuer/subject/audience, expiry, and anti-replay constraints per profile; never trust `client_assertion` merely because it is a three-segment string.
 
-### 9.5. mTLS và sender constraint
+### 9.5. mTLS and sender constraints
 
-Với mTLS, **bằng chứng client authentication có thể nằm trong TLS connection**, trong khi grant parameters vẫn nằm trong form body. Nếu token được sender-constrained theo mTLS hoặc DPoP, AS/RS phải kiểm tra bằng chứng tương ứng; không thể chỉ thay Bearer header bằng một form rồi tự nhận token đã được ràng buộc người gửi.
+With mTLS, **client authentication proof resides in the TLS connection**, while grant parameters remain in the form body. If tokens are sender-constrained via mTLS or DPoP, the AS/RS must verify the corresponding proof; one cannot simply swap a Bearer header for a form and assume the token is sender-constrained.
 
-## 10. Form request và JSON response
+## 10. Form requests and JSON responses
 
-Điểm dễ nhầm:
+A common point of confusion:
 
-| Hướng truyền | Content type | Ví dụ trường |
+| Direction | Content Type | Example Fields |
 | --- | --- | --- |
 | **Client → AS token endpoint** | `application/x-www-form-urlencoded`; UTF-8 | `grant_type`, `code`, `refresh_token`, `scope` |
 | **AS → Client token response** | `application/json` | `access_token`, `token_type`, `expires_in`, `refresh_token` |
-| **Client → Resource Server** | Thường `Authorization: Bearer ...` trong HTTP header | Access token dành cho API |
+| **Client → Resource Server** | Typically `Authorization: Bearer ...` in HTTP header | Access token targeting the API |
 
-Ví dụ token response thành công:
+Example successful token response:
 
 ```http
 HTTP/1.1 200 OK
@@ -476,29 +476,29 @@ Pragma: no-cache
 }
 ```
 
-Đây là dữ liệu giả, không phải một cặp token hợp lệ. **Không phải mọi response đều có refresh token**; AS chỉ cấp theo grant và policy. `scope` có thể được trả về để phản ánh tập scope thực sự đã cấp; theo OAuth 2.0, việc phản ánh scope là bắt buộc khi nó khác scope đã yêu cầu.
+This is dummy data, not a valid token pair. **Not every response includes a refresh token**; the AS issues one only according to grant and policy. `scope` may be returned to reflect the actually granted scopes; under OAuth 2.0, returning `scope` is required whenever it differs from what was requested.
 
-`Cache-Control: no-store` và `Pragma: no-cache` là các chỉ thị quan trọng đối với response mang token theo RFC 6749; còn client phải bảo vệ token trong storage và không vô tình ghi JSON response vào log/APM.
+`Cache-Control: no-store` and `Pragma: no-cache` are critical directives for responses carrying tokens under RFC 6749; meanwhile, the client must secure tokens in storage and avoid accidentally logging the JSON response in logs/APM.
 
-### 10.1. OIDC có thể bổ sung ID token
+### 10.1. OIDC may include an ID token
 
-Trong OpenID Connect, token response của flow phù hợp có thể chứa thêm `id_token`. ID token được phát cho OIDC client, có `aud` và các claims xác thực cần kiểm tra theo OIDC. **ID token không phải access token để gọi API nghiệp vụ**.
+In OpenID Connect, the token response for an appropriate flow may additionally contain `id_token`. The ID token is issued to the OIDC client, carrying `aud` and authentication claims that must be verified per OIDC. **An ID token is not an access token for calling business APIs.**
 
-Việc client yêu cầu `openid` thường diễn ra ở authorization request; không tự suy mọi token request đều cần `scope=openid` trong body. Grant, profile và thông số bắt buộc phải được hiểu theo OIDC flow cụ thể.
+Requesting `openid` usually occurs at the authorization request; do not assume every token request needs `scope=openid` in the body. Grants, profiles, and required parameters must follow the specific OIDC flow.
 
-### 10.2. Scope và audience sau khi cấp token
+### 10.2. Scope and audience after token issuance
 
-AS quyết định `scope` đã được phê duyệt và audience/resource dự kiến. Resource server không được tin:
+The AS decides the approved `scope` and intended audience/resource. The resource server must never trust:
 
-- Một chuỗi `scope` mà client tự gửi trong form.
-- Một `resource` hoặc `audience` mà client xin nhưng AS chưa phê duyệt.
-- Chỉ `client_id` hoặc issuer mà bỏ kiểm tra audience.
+- A `scope` string sent by the client in the form.
+- A `resource` or `audience` requested by the client but unapproved by the AS.
+- Only `client_id` or issuer while skipping audience checks.
 
-Tại API, chỉ sử dụng **claims access token đã xác minh** hoặc metadata introspection đáng tin. Sau đó còn phải kiểm tra quyền trên tài nguyên cụ thể: owner, tenant, trạng thái và policy.
+At the API, rely strictly on **verified access token claims** or trusted introspection metadata. Beyond that, still enforce resource-specific permissions: owner, tenant, state, and policy.
 
-## 11. Các lỗi token endpoint và cách client xử lý
+## 11. Token endpoint errors and client handling
 
-OAuth token endpoint có cấu trúc lỗi tiêu chuẩn. Ví dụ:
+The OAuth token endpoint uses a standardized error structure. Example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -509,38 +509,38 @@ Pragma: no-cache
 {"error":"invalid_grant"}
 ```
 
-Các lỗi thường gặp:
+Common errors:
 
-| `error` | Ngữ cảnh ví dụ | Nguyên tắc xử lý |
+| `error` | Example Context | Handling Principle |
 | --- | --- | --- |
-| `invalid_request` | Thiếu trường bắt buộc, tham số trùng hoặc request không hợp lệ | Sửa form; AS không cấp token |
-| `invalid_client` | Client authentication thất bại | Sửa cấu hình/xác thực client; không bypass |
-| `invalid_grant` | Code sai/hết hạn/đã dùng, verifier không khớp, refresh token bị revoke | Không retry vô hạn cùng credential; bắt đầu lại luồng phù hợp |
-| `unauthorized_client` | Client không được dùng grant | Rà soát quyền đăng ký client và AS policy |
-| `unsupported_grant_type` | Grant type chưa hỗ trợ | Không giả lập grant bằng cách sửa tên form tùy ý |
-| `invalid_scope` | Scope xin không hợp lệ/không được phép | Xin scope hợp lệ và tuân thủ grant đã cấp |
+| `invalid_request` | Missing required field, duplicate parameters, or malformed request | Fix the form; AS issues no token |
+| `invalid_client` | Client authentication failed | Fix client configuration/auth; never bypass |
+| `invalid_grant` | Wrong/expired/used code, mismatched verifier, revoked refresh token | Do not retry endlessly with the same credential; restart the appropriate flow |
+| `unauthorized_client` | Client is not permitted to use this grant | Review client registration and AS policy |
+| `unsupported_grant_type` | Grant type is not supported | Do not simulate grants by arbitrarily tweaking form names |
+| `invalid_scope` | Requested scope is invalid or unauthorized | Request valid scopes within the granted authority |
 
-Với client authentication qua HTTP Basic, các yêu cầu lỗi và `WWW-Authenticate` cần được xử lý theo OAuth 2.0; có trường hợp `401 Unauthorized` thay vì `400`. Không quy cứng mọi token error đều phải HTTP 400.
+For client authentication via HTTP Basic, error responses and `WWW-Authenticate` must follow OAuth 2.0; some cases return `401 Unauthorized` instead of `400`. Never hardcode the assumption that every token error is HTTP 400.
 
-**Các lỗi không được trả nguyên `refresh_token`, `code`, `client_assertion` hoặc request body** trong JSON error description. Client cần log reason code/correlation ID, không log toàn raw request/response.
+**Errors must never echo raw `refresh_token`, `code`, `client_assertion`, or request bodies** in JSON error descriptions. Clients should log reason codes/correlation IDs rather than raw requests or responses.
 
-### 11.1. `invalid_grant` khác lỗi tại resource server
+### 11.1. `invalid_grant` differs from resource server errors
 
-Token endpoint từ chối refresh token hoặc authorization code thường trả OAuth error `invalid_grant`. Resource server từ chối access token bị sai chữ ký, issuer, expiry hoặc audience thường trả `401` với Bearer error phù hợp; token hợp lệ nhưng không đủ scope thường là `403`.
+A token endpoint rejecting a refresh token or authorization code typically returns the OAuth error `invalid_grant`. A resource server rejecting an access token with a bad signature, issuer, expiry, or audience typically returns `401` with an appropriate Bearer error; a valid token with insufficient scope typically returns `403`.
 
-Không nhầm hai tầng:
+Do not conflate the two layers:
 
 ```text
-POST /oauth2/token -> invalid_grant: không thể phát access token mới
-GET /api/orders   -> invalid_token: access token không hợp lệ
-GET /api/orders   -> insufficient_scope: token hợp lệ nhưng thiếu scope
+POST /oauth2/token -> invalid_grant: cannot issue new access token
+GET /api/orders   -> invalid_token: access token is invalid
+GET /api/orders   -> insufficient_scope: valid token but missing scope
 ```
 
-## 12. Java: tạo form-urlencoded đúng cách
+## 12. Java: creating form-urlencoded payloads properly
 
-Một client Java có thể dùng OAuth client SDK được kiểm thử để tránh lỗi encoding, PKCE và client authentication. Nếu cần hiểu cách hoạt động ở tầng HTTP, dùng `java.net.http.HttpClient` và `URLEncoder` như sau.
+A Java client can use a tested OAuth client SDK to avoid encoding, PKCE, and client authentication bugs. To understand how it works at the HTTP layer, use `java.net.http.HttpClient` and `URLEncoder` as follows.
 
-### 12.1. Hàm encode form bằng UTF-8
+### 12.1. UTF-8 form-encoding helper
 
 ```java
 import java.net.URLEncoder;
@@ -570,18 +570,18 @@ public final class OAuthFormEncoder {
         form.put("grant_type", "client_credentials");
         form.put("scope", "reports:read reports:export");
 
-        // Chỉ để học encoding; client còn phải auth với AS.
+        // For learning encoding only; client must still authenticate to AS.
         System.out.println(encode(form));
         // grant_type=client_credentials&scope=reports%3Aread+reports%3Aexport
     }
 }
 ```
 
-**Chú ý:** ví dụ `main` chỉ in một form **không có credential**, nhằm quan sát percent-encoding. **Không in form chứa code, refresh token hoặc client secret trong production**, kể cả khi console chỉ dùng để debug. Java `URLEncoder` được thiết kế cho form URL encoding, không phải hàm tự xây JWT hoặc URI generic.
+**Note:** the `main` example prints only a **credential-free** form to observe percent-encoding. **Never print forms containing codes, refresh tokens, or client secrets in production**, even to a console used solely for debugging. Java's `URLEncoder` is designed for form URL encoding, not for building JWTs or generic URIs.
 
-### 12.2. Gửi Authorization Code + PKCE bằng Java HttpClient
+### 12.2. Sending Authorization Code + PKCE with Java HttpClient
 
-Ví dụ client công khai (public client) đã có `authorizationCode` và `pkceVerifier` hợp lệ; hai giá trị này phải được cung cấp qua một flow tin cậy:
+Example public client that already possesses a valid `authorizationCode` and `pkceVerifier`; both values must originate from a trusted flow:
 
 ```java
 import java.net.URI;
@@ -618,7 +618,7 @@ public final class OAuthTokenClient {
             ))
             .build();
 
-        // Không log request, form, Authorization header hoặc response body.
+        // Do not log request, form, Authorization header, or response body.
         return httpClient.send(
             request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
         );
@@ -626,29 +626,29 @@ public final class OAuthTokenClient {
 }
 ```
 
-Đây là **mẫu học thuật**, không phải OAuth client production hoàn chỉnh. Cần bổ sung xử lý lỗi, timeouts, kết quả JSON, secure token storage, TLS policy, ngăn redirect chứa credential, PKCE generation và checks theo profile. Với confidential client phải thêm **client authentication thực** đã được đăng ký; không nhét secret vào source code.
+This is an **instructional example**, not a complete production OAuth client. Add error handling, timeouts, JSON parsing, secure token storage, TLS policies, prevention of credential-carrying redirects, PKCE generation, and profile checks. For confidential clients, add **real registered client authentication**; never hardcode secrets in source code.
 
-### 12.3. Tránh log body khi bắt lỗi
+### 12.3. Avoid logging bodies on error handling
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
-// SAI: cả form request và response có thể chứa credential.
+// WRONG: both the request form and response may contain credentials.
 log.error("oauth request={} response={}", form, tokenResponse.body());
 ```
 
-Thay bằng một sự kiện audit không chứa bí mật:
+Replace with a secret-free audit event:
 
 ```java
 log.warn("oauth_exchange_failed grant_type={} http_status={} request_id={}",
          "authorization_code", tokenResponse.statusCode(), requestId);
 ```
 
-Chỉ dùng `requestId` từ nguồn kiểm soát, và không gắn nguyên token/JSON response vào exception message, MDC, tracing span hoặc metric label.
+Use `requestId` only from a controlled source, and never attach raw tokens or JSON responses to exception messages, MDC, tracing spans, or metric labels.
 
-## 13. Spring WebClient: thư viện có thể tự encode form
+## 13. Spring WebClient: frameworks can encode forms automatically
 
-Với WebFlux hoặc một ứng dụng Java dùng Spring WebClient, có thể dùng `BodyInserters.fromFormData` để framework serialize thành form-urlencoded.
+With WebFlux or a Java application using Spring `WebClient`, `BodyInserters.fromFormData` lets the framework serialize to form-urlencoded.
 
 ```java
 import org.springframework.http.MediaType;
@@ -681,43 +681,43 @@ public class TokenExchangeClient {
 }
 ```
 
-Đây là ví dụ **public client/encoding**, không bao gồm phần sinh code/verifier hay token verification. Đối với confidential client, chọn OAuth client support của Spring Security (hoặc một thư viện chuẩn) để xử lý phương thức client authentication đã đăng ký và lưu token an toàn. Trả `String` body ở đây chỉ nhằm minh họa request/response; production nên parse response vào kiểu dữ liệu được kiểm soát, **không log `String` chứa access/refresh token**.
+This example demonstrates **public client/encoding only** and omits code/verifier generation and token verification. For confidential clients, choose Spring Security's OAuth client support (or a standard library) to handle registered client authentication and secure token storage. Returning a `String` body here merely illustrates the request/response; production code should parse responses into controlled types and **never log a `String` containing access/refresh tokens**.
 
-### 13.1. Không tự dùng form login của Spring thay OAuth token endpoint
+### 13.1. Never use Spring form login in place of an OAuth token endpoint
 
-`UsernamePasswordAuthenticationFilter` và HTML form login của Spring Security là một cơ chế đăng nhập phiên ứng dụng; nó **không tự biến endpoint thành OAuth 2.0 token endpoint**. Authorization server cần bộ xử lý grant, client authentication, PKCE, consent, phát token và thu hồi theo chuẩn.
+Spring Security's `UsernamePasswordAuthenticationFilter` and HTML form login implement application session login; they **do not turn an endpoint into an OAuth 2.0 token endpoint**. An authorization server requires grant processors, client authentication, PKCE, consent, token issuance, and standard revocation.
 
-Không tự chuyển `username/password` từ form login sang token response kiểu OAuth mà bỏ qua authorization server/gating. Resource Owner Password Credentials Grant trong hệ thống cũ bị OAuth Security BCP (RFC 9700) **khuyến cáo không sử dụng/không được triển khai cho mô hình hiện đại**, vì không phù hợp ranh giới ủy quyền và nhiều hình thức MFA. Ưu tiên Authorization Code + PKCE hoặc grant phù hợp.
+Never convert `username/password` from a login form directly into an OAuth-style token response while bypassing the authorization server or issuance gates. The legacy Resource Owner Password Credentials Grant is **deprecated/must not be deployed in modern designs** per OAuth Security BCP (RFC 9700), because it breaks delegation boundaries and fails to accommodate many MFA mechanisms. Prefer Authorization Code + PKCE or another appropriate grant.
 
-## 14. Phía AS: parse form và kiểm tra grant theo lớp
+## 14. AS side: layered form parsing and grant validation
 
-Một token endpoint an toàn không chỉ chuyển body thành `Map` rồi phát token. Quy trình kiểm tra:
+A secure token endpoint does more than turn a body into a `Map` and mint tokens. Validation pipeline:
 
 ```mermaid
 flowchart TD
-    A[POST /token qua TLS] --> B{Content-Type/form/UTF-8 hợp lệ?}
-    B -->|Không| X[OAuth protocol error; không phát token]
-    B -->|Có| C{Form có đúng tham số, không trùng, không sai kiểu?}
-    C -->|Không| X
-    C -->|Có| D{Client authentication/binding hợp lệ?}
-    D -->|Không| X
-    D -->|Có| E{Grant type được phép và được hỗ trợ?}
-    E -->|Không| X
-    E -->|Có| F{Code, verifier hoặc refresh grant hợp lệ, chưa dùng?}
-    F -->|Không| X
-    F -->|Có| G{Authentication/consent/policy đã hoàn tất?}
-    G -->|Không| X
-    G -->|Có| H{Audience/resource/scope được phê duyệt?}
-    H -->|Không| X
-    H -->|Có| I[Commit trạng thái một lần/rotation nếu cần]
-    I --> J{Commit thành công?}
-    J -->|Không| X
-    J -->|Có| K[Trả token response JSON qua TLS]
+    A[POST /token over TLS] --> B{Valid Content-Type/form/UTF-8?}
+    B -->|No| X[OAuth protocol error; issue no token]
+    B -->|Yes| C{Valid parameters, no duplicates, valid types?}
+    C -->|No| X
+    C -->|Yes| D{Valid client authentication/binding?}
+    D -->|No| X
+    D -->|Yes| E{Grant type permitted and supported?}
+    E -->|No| X
+    E -->|Yes| F{Valid, unused code, verifier, or refresh grant?}
+    F -->|No| X
+    F -->|Yes| G{Authentication/consent/policy completed?}
+    G -->|No| X
+    G -->|Yes| H{Audience/resource/scope approved?}
+    H -->|No| X
+    H -->|Yes| I[Commit one-time state/rotation if needed]
+    I --> J{Commit succeeded?}
+    J -->|No| X
+    J -->|Yes| K[Return JSON token response over TLS]
 ```
 
-Các bước này là **mô hình tổng quát**, không có nghĩa mọi grant có authorization code hay tương tác người dùng. Với `client_credentials`, nhánh kiểm tra code không áp dụng; với refresh, cần kiểm tra refresh token/rotation; với Device Flow, grant phải được user phê duyệt.
+These steps represent a **generalized model** and do not imply every grant involves an authorization code or user interaction. For `client_credentials`, the code verification branch does not apply; for refresh, refresh token/rotation checks apply; for Device Flow, the grant must be approved by the user.
 
-### 14.1. Mã giả xử lý form an toàn
+### 14.1. Pseudocode for safe form handling
 
 ```text
 handleTokenRequest(httpRequest):
@@ -745,76 +745,76 @@ handleTokenRequest(httpRequest):
     return JSON token response with no-store cache directives
 ```
 
-**Không xây token endpoint theo pseudo-code này trong production nếu đã có Authorization Server framework được kiểm thử.** Pseudo-code chỉ giúp thấy rõ vì sao body cần parse và validate đúng giao thức trước khi ký/phát token.
+**Do not build a production token endpoint from this pseudocode if a tested Authorization Server framework is available.** The pseudocode clarifies why the body must be parsed and validated per protocol before signing or issuing tokens.
 
-### 14.2. Không tin `grant_type` trước khi kiểm tra client và policy
+### 14.2. Never trust `grant_type` before verifying client and policy
 
-Form body do client gửi, nên client hoàn toàn có thể thử:
+Because the form body is client-supplied, a client can easily submit:
 
 ```text
 grant_type=client_credentials&scope=admin
 ```
 
-Sự tồn tại của một chuỗi `admin` hoặc `client_credentials` không cấp quyền. AS phải kiểm tra client có được dùng grant, resource, audience và scope tương ứng hay không; nếu không, từ chối.
+The mere presence of `admin` or `client_credentials` grants no authority. The AS must verify whether the client is allowed to use that grant, resource, audience, and scope; otherwise, reject.
 
-### 14.3. Chống replay trong token endpoint
+### 14.3. Replay prevention at the token endpoint
 
-- Authorization code phải ngắn hạn, **dùng một lần**, bị ràng buộc đúng client/redirect URI/PKCE.
-- Refresh token cần lưu trạng thái, kiểm tra thu hồi; nếu rotation phải chống hai request đồng thời cùng tiêu thụ một token.
-- Device code phải gắn client/flow, hết hạn, polling đúng khoảng và grant hoàn tất.
-- Client assertion như `private_key_jwt` phải có thời gian/audience hợp lệ và chống phát lại theo profile.
-- Không cho một body có cùng credential được gửi đi gửi lại để mint token trái chính sách.
+- Authorization codes must be short-lived, **single-use**, and bound to the right client, redirect URI, and PKCE challenge.
+- Refresh tokens require stateful storage and revocation checks; if rotated, prevent two concurrent requests from consuming the same token.
+- Device codes must be bound to the client/flow, expire properly, enforce polling intervals, and require completed authorization.
+- Client assertions such as `private_key_jwt` must have valid lifetimes/audiences and replay protection per profile.
+- Never allow a request body carrying the same credential to be replayed repeatedly to mint unauthorized tokens.
 
-Form-urlencoded **không** tự chống replay. Việc đó thuộc logic grant, token binding và cơ chế server-side.
+Form-urlencoded **does not** prevent replay by itself. That responsibility belongs to grant logic, token binding, and server-side state controls.
 
-## 15. Những bí mật nằm trong form phải được bảo vệ
+## 15. Secrets inside the form must be protected
 
-Một số form fields là credential:
+Several form fields are credentials:
 
-| Tham số | Bí mật/tài sản cần bảo vệ? | Rủi ro nếu bị log |
+| Parameter | Secret/asset needing protection? | Risk if logged |
 | --- | --- | --- |
-| `code` | Có | Có thể bị đổi lấy token nếu các ràng buộc khác bị vượt qua |
-| `code_verifier` | Có trong ngữ cảnh grant PKCE | Giúp attacker vượt rào PKCE nếu đồng thời có code |
-| `refresh_token` | **Rất nhạy cảm** | Có thể xin access token mới |
-| `client_secret` | **Rất nhạy cảm** | Giả mạo confidential client |
-| `client_assertion` | Có | Có thể bị phát lại hoặc lộ thông tin/định danh nếu thiếu bảo vệ |
-| `subject_token` / `actor_token` | Có | Có thể là bearer credential của luồng token exchange |
-| `grant_type` | Không phải secret, nhưng là metadata | Có thể log sau đánh giá |
-| `scope` / `resource` | Thường không phải secret, nhưng có thể tiết lộ cấu trúc quyền | Chỉ log khi có mục đích và chính sách |
-| `client_id` | Thường không phải secret, có thể liên quan định danh/tenant | Chỉ log theo chính sách |
+| `code` | Yes | Could be exchanged for tokens if other bindings are bypassed |
+| `code_verifier` | Yes in PKCE grant context | Lets an attacker defeat PKCE if they also obtain the code |
+| `refresh_token` | **Highly sensitive** | Can request new access tokens |
+| `client_secret` | **Highly sensitive** | Confidential client impersonation |
+| `client_assertion` | Yes | Can be replayed or leak identity/claims if unprotected |
+| `subject_token` / `actor_token` | Yes | May be a bearer credential in a token exchange flow |
+| `grant_type` | Not a secret, metadata | Can be logged after evaluation |
+| `scope` / `resource` | Usually not secret, but reveals permission structure | Log only with clear purpose and policy |
+| `client_id` | Usually not secret, may relate to identity/tenant | Log according to policy |
 
-**Không log toàn bộ form body**, ngay cả khi code đang bị báo `invalid_grant`. Những token lỗi có thể còn hợp lệ ở một phần hệ thống hoặc thuộc một phiên chưa hết hạn.
+**Never log the entire form body**, even when a code fails with `invalid_grant`. Rejected tokens might still be valid elsewhere in the system or tied to an active session.
 
-### 15.1. Những lớp cần kiểm tra logging
+### 15.1. Layers to inspect for logging
 
-- **Client:** browser/mobile/CLI/backend HTTP interceptor, exception, debug.
-- **Authorization server:** filter, controller, OAuth library, token issuer, database audit.
-- **Gateway/ingress/reverse proxy:** request/response body capture, query string, headers.
+- **Client:** browser/mobile/CLI/backend HTTP interceptors, exceptions, debug logs.
+- **Authorization server:** filters, controllers, OAuth libraries, token issuers, database audits.
+- **Gateway/ingress/reverse proxy:** request/response body captures, query strings, headers.
 - **APM/distributed tracing:** span attributes, baggage, logs, error captures.
-- **Token store và queue:** tránh serialize raw token vào job/message/log.
-- **Support/troubleshooting:** không dán raw request, response hoặc secret vào issue tracker/chat.
+- **Token stores and queues:** avoid serializing raw tokens into jobs, messages, or logs.
+- **Support/troubleshooting:** never paste raw requests, responses, or secrets into issue trackers or chats.
 
-Chỉ nên ghi request ID, route template `POST /oauth2/token`, grant type, client ID phù hợp, status, latency và **reason code** như `INVALID_GRANT` hoặc `CLIENT_AUTH_FAILED`. Tránh log `Authorization`, `Cookie`, `Set-Cookie` hoặc form-body.
+Log only request ID, route template `POST /oauth2/token`, grant type, appropriate client ID, status, latency, and **reason codes** such as `INVALID_GRANT` or `CLIENT_AUTH_FAILED`. Avoid logging `Authorization`, `Cookie`, `Set-Cookie`, or form bodies.
 
-### 15.2. TLS không bảo vệ credential đã đi vào log
+### 15.2. TLS does not protect credentials once logged
 
-TLS bảo vệ khi truyền giữa những điểm kết thúc TLS, nhưng một proxy hoặc server có thể **giải mã trước rồi log** dữ liệu ở tầng ứng dụng. Cần phòng ngừa từ logging source, bảo vệ tập log và kiểm tra retention/export. Cách tốt nhất là **không thu token vào observability từ đầu**.
+TLS protects transit between TLS termination points, yet a proxy or server can **decrypt first and then log** data at the application layer. Prevent this at the logging source, restrict log access, and audit retention/exports. The best strategy is **never ingesting tokens into observability pipelines in the first place**.
 
-## 16. Java và OAuth: xử lý refresh và logout
+## 16. Java and OAuth: handling refresh and logout
 
-Với một client đã lưu refresh token an toàn, quy trình refresh:
+For a client storing a refresh token securely, the refresh procedure is:
 
-1. Kiểm tra cần refresh, không gọi mọi request liên tiếp nếu access token vẫn hợp lệ.
-2. Xác định đúng token endpoint của issuer.
-3. Tạo form `grant_type=refresh_token`, `refresh_token=...` qua encoding UTF-8.
-4. Xác thực client nếu grant/client cần.
-5. Gửi HTTPS POST với timeout, không log body.
-6. Phân tích JSON response; nếu rotation trả refresh token mới, **lưu giá trị mới an toàn** theo chính sách.
-7. Nếu nhận `invalid_grant`, dừng vòng lặp refresh; xóa credential không còn hợp lệ và khởi động lại flow tương ứng.
+1. Check whether refresh is needed; do not call the endpoint on every request if the access token is still valid.
+2. Resolve the issuer's exact token endpoint.
+3. Build a UTF-8 encoded form with `grant_type=refresh_token` and `refresh_token=...`.
+4. Authenticate the client if required by the grant/client type.
+5. Send an HTTPS POST with timeouts and without logging the body.
+6. Parse the JSON response; if rotation returns a new refresh token, **persist the new value securely** per policy.
+7. If `invalid_grant` is returned, stop any refresh loop; clear the invalidated credential and re-initiate the appropriate flow.
 
-### 16.1. Đừng nhầm refresh với revoke
+### 16.1. Do not confuse refresh with revoke
 
-**Làm mới**:
+**Refresh**:
 
 ```text
 POST /oauth2/token
@@ -823,7 +823,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=FAKE_REFRESH_TOKEN
 ```
 
-**Thu hồi** theo RFC 7009:
+**Revocation** per RFC 7009:
 
 ```text
 POST /oauth2/revoke
@@ -832,101 +832,101 @@ Content-Type: application/x-www-form-urlencoded
 token=FAKE_REFRESH_TOKEN&token_type_hint=refresh_token
 ```
 
-Hai endpoint đều có thể dùng form-urlencoded nhưng có **mục đích khác nhau**. Gửi `grant_type=refresh_token` vào revocation endpoint không tự trở thành lệnh revoke, và gửi `token_type_hint` vào token endpoint không tự tạo access token.
+Both endpoints can use form-urlencoded payloads, yet they serve **different purposes**. Sending `grant_type=refresh_token` to the revocation endpoint does not automatically revoke, and sending `token_type_hint` to the token endpoint does not mint an access token.
 
-Revocation endpoint cần client authentication/binding và trả response theo RFC 7009, thường **HTTP 200** ngay cả với token không hợp lệ để tránh lộ tình trạng token. Khi refresh token đã revoke, token endpoint phải từ chối lần dùng kế tiếp.
+The revocation endpoint requires client authentication/binding and responds per RFC 7009, typically returning **HTTP 200** even for invalid tokens to avoid leaking token status. Once a refresh token is revoked, the token endpoint must reject subsequent attempts to use it.
 
-### 16.2. Xóa ở client chưa chắc thu hồi ở AS
+### 16.2. Deleting on the client does not guarantee AS revocation
 
-Nếu client logout chỉ bằng cách xóa local refresh token, các bản sao token đã bị đánh cắp trước đó vẫn có thể sử dụng. Quy trình cần **server-side revocation** theo phạm vi phiên/grant/family, cùng dọn dẹp local credential và chính sách chặn access token đã phát khi cần.
+If a client logs out merely by deleting its local refresh token, previously stolen copies can still be used. Logout requires **server-side revocation** scoped to the session/grant/token family, alongside local credential cleanup and access-token blocking policies when needed.
 
-## 17. Form token endpoint với browser, mobile và backend
+## 17. Token endpoint forms across browsers, mobile, and backends
 
 ### 17.1. Backend/confidential client
 
-- Giữ client secret/private key/refresh token ở phía server hoặc secret manager.
-- Dùng OAuth client library hỗ trợ client authentication đã đăng ký.
-- Gửi form body qua HTTPS; đặt timeout và tắt HTTP request/response logging nhạy cảm.
-- Không cho client bên ngoài chỉ định token endpoint URL tùy ý.
+- Keep client secrets, private keys, and refresh tokens server-side or in a secret manager.
+- Use an OAuth client library supporting the registered client authentication method.
+- Send form bodies over HTTPS; enforce timeouts and disable sensitive HTTP request/response logging.
+- Never allow external callers to supply arbitrary token endpoint URLs.
 
 ### 17.2. Browser/public client
 
-- Dùng Authorization Code + PKCE theo kiến trúc được AS hỗ trợ.
-- Không nhúng client secret vào JavaScript rồi gọi đó là confidential.
-- Nếu browser gọi trực tiếp token endpoint, AS phải hỗ trợ chính sách CORS phù hợp; **CORS không thay thế PKCE, grant validation hoặc client binding**.
-- Cân nhắc BFF khi sản phẩm cần giữ refresh token ở backend để giảm bề mặt lộ qua JavaScript.
-- Giảm nguy cơ XSS, bảo vệ redirect URI/state và token storage; không đưa token vào URL hoặc analytics.
+- Use Authorization Code + PKCE as supported by the AS architecture.
+- Never embed a client secret in JavaScript and call the client confidential.
+- If the browser calls the token endpoint directly, the AS must support appropriate CORS policies; **CORS does not replace PKCE, grant validation, or client binding**.
+- Consider a BFF when the product needs to keep refresh tokens server-side to shrink JavaScript exposure.
+- Mitigate XSS, protect redirect URIs/state and token storage; never put tokens in URLs or analytics.
 
 ### 17.3. Native mobile/desktop
 
-- Dùng system browser và PKCE khi phù hợp, không thu password trực tiếp qua ứng dụng để đổi token theo mô hình legacy.
-- Bảo vệ code verifier, refresh token bằng cơ chế secure storage; không log network request.
-- Ràng buộc redirect URI và callback theo platform; xử lý deep link/app link an toàn.
-- Khi thiết bị bị mất, cần chính sách thu hồi grant/refresh token ở AS.
+- Use the system browser and PKCE where appropriate; do not collect passwords directly in the app to exchange for tokens under legacy patterns.
+- Protect code verifiers and refresh tokens with secure platform storage; never log network requests.
+- Bind redirect URIs and callbacks per platform; handle deep links/app links securely.
+- When a device is lost, ensure policy supports revoking the grant/refresh token at the AS.
 
 ### 17.4. Machine-to-machine
 
-- Dùng Client Credentials hoặc grant được AS chấp thuận.
-- Xác thực client bằng secret được quản lý an toàn, assertion hoặc mTLS; không nhét secret thật vào repository.
-- Cấp access token với audience/scope hẹp, tránh giả định client token đại diện người dùng.
+- Use Client Credentials or another AS-approved grant.
+- Authenticate the client via securely managed secrets, assertions, or mTLS; never commit real secrets to repositories.
+- Issue access tokens with narrow audience/scope, avoiding the assumption that a client token represents a human user.
 
-## 18. Những lỗi triển khai và hướng khắc phục
+## 18. Implementation mistakes and remediations
 
-| Sai lầm | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Gửi JSON body thay form đến endpoint chuẩn | AS không parse, sai protocol | Dùng form-urlencoded/UTF-8 |
-| Gửi `refresh_token` trong query string | Lộ vào URL, log và history | POST form body qua TLS |
-| Gửi token request bằng GET | Không phù hợp token endpoint, dễ lộ credential | POST |
-| Dùng raw `scope=read write` mà không encode | Body có khoảng trắng chưa encode chuẩn | Dùng thư viện form encoder |
-| Dấu `+` trong secret không được encode | Parser đổi `+` thành dấu cách | Dùng percent encoding `%2B` |
-| Double-encode `redirect_uri` | Mismatch với authorization request | Encode đúng một lần ở boundary |
-| Trùng `grant_type` hoặc `code` | Parser các tầng có thể chọn giá trị khác | Reject duplicate parameters |
-| Dùng `client_id` như client authentication | Có thể giả mạo public client ID | Client binding, PKCE và phương thức auth đúng |
-| Lưu client secret trong SPA/mobile | Secret có thể bị trích xuất | Public client + PKCE; backend/BFF khi cần |
-| Log form request/JSON response | Lộ code/refresh/access token | Logging allowlist, kiểm thử sink |
-| Token endpoint trả token trước khi MFA/consent xong | Bỏ qua cổng xác thực/ủy quyền | Grant issuance gating tại AS |
-| Dùng code nhiều lần hoặc không kiểm PKCE | Code replay/exchange trái phép | One-time code, verifier, client/redirect binding |
-| Refresh token bị thu hồi vẫn được dùng | Tạo access token mới trái chính sách | Tra trạng thái AS, rotation và reuse detection |
-| Tin `scope` hoặc `resource` do client gửi | Privilege escalation/cross-audience use | AS cấp theo policy, RS xác minh audience/scope |
-| Chấp nhận sai `Content-Type` tùy tiện | Parser confusion và validation bypass | Hợp đồng parser chặt, reject input mơ hồ |
-| Chỉ kiểm tra status 200, không parse lỗi JSON | Che giấu `invalid_grant`/`invalid_client` | Xử lý HTTP status + OAuth error theo chuẩn |
-| Cho qua khi store grant/introspection lỗi | Token được phát dù không xác minh | Fail closed |
+| Sending a JSON body instead of a form to a standard endpoint | AS fails to parse; protocol mismatch | Use form-urlencoded/UTF-8 |
+| Sending `refresh_token` in the query string | Leaks into URLs, logs, and history | POST form body over TLS |
+| Sending token requests via GET | Violates token endpoint rules; leaks credentials | Use POST |
+| Passing raw `scope=read write` unencoded | Unencoded space breaks body format | Use a form encoder library |
+| Leaving `+` unencoded in secrets | Parser decodes `+` as a space | Percent-encode as `%2B` |
+| Double-encoding `redirect_uri` | Mismatch with authorization request | Encode exactly once at boundary |
+| Duplicating `grant_type` or `code` | Different layers may pick different values | Reject duplicate parameters |
+| Treating `client_id` as client authentication | Public client IDs can be spoofed | Enforce client binding, PKCE, and proper auth methods |
+| Storing client secrets in SPA/mobile | Secrets can be extracted | Public client + PKCE; backend/BFF when needed |
+| Logging form requests/JSON responses | Exposes codes/refresh/access tokens | Logging allowlist, audit log sinks |
+| Returning tokens before MFA/consent finishes | Bypasses auth/authorization gates | Enforce grant issuance gating at AS |
+| Allowing code reuse or skipping PKCE verification | Unauthorized code replay/exchange | Single-use codes, verifier, client/redirect binding |
+| Accepting revoked refresh tokens | Mints unauthorized access tokens | Check AS state, rotation, and reuse detection |
+| Trusting client-sent `scope` or `resource` | Privilege escalation / cross-audience use | AS issues per policy; RS validates audience/scope |
+| Arbitrarily accepting mismatched `Content-Type` | Parser confusion and validation bypass | Strict parser contract; reject ambiguous input |
+| Checking status 200 only without parsing JSON errors | Masks `invalid_grant`/`invalid_client` | Handle HTTP status + standard OAuth errors |
+| Failing open when grant/introspection store errors | Issues tokens without verification | Fail closed |
 
-## 19. Ma trận kiểm thử token endpoint
+## 19. Token endpoint test matrix
 
-Giả sử AS hỗ trợ Authorization Code + PKCE, Refresh Token và Client Credentials theo chính sách:
+Assume the AS supports Authorization Code + PKCE, Refresh Token, and Client Credentials per policy:
 
-| Ca kiểm thử | Input | Kết quả mong đợi |
+| Test Case | Input | Expected Outcome |
 | --- | --- | --- |
-| Code exchange hợp lệ | POST form, code còn hạn, đúng verifier/client | JSON token response theo grant |
-| Form khác thứ tự fields | Cùng tham số nhưng thứ tự đổi | Không bị từ chối chỉ do thứ tự |
-| Content-Type sai | `application/json` với JSON body | Từ chối theo hợp đồng, không phát token |
-| GET thay POST | `GET /oauth2/token` | Không cấp token |
-| Thiếu `grant_type` | Form không có grant | `invalid_request` |
-| Trùng `grant_type` | Hai field cùng tên | `invalid_request`/từ chối |
-| Grant không hỗ trợ | `grant_type=unknown` | `unsupported_grant_type` |
-| Client không được dùng grant | `client_credentials` cho client không được phép | `unauthorized_client` |
-| Client authentication sai | Secret/assertion/mTLS không hợp lệ | `invalid_client` |
-| Public client có client ID giả | Client ID đúng cú pháp nhưng không gắn code | Code exchange bị từ chối |
-| Code đã dùng | Dùng cùng code lần hai | `invalid_grant` |
-| PKCE verifier sai | Code đúng, verifier không khớp | `invalid_grant` |
-| Redirect URI không khớp | Sai value so với binding code | Từ chối |
-| Refresh token bị revoke | `grant_type=refresh_token` | `invalid_grant` |
-| Refresh token client khác | Form chứa RT thuộc client khác | Không token mới |
-| Refresh xin scope rộng hơn | Scope ngoài grant | Không nâng quyền |
-| Resource indicator không hợp lệ | Xin API không được cấp | Từ chối hoặc giới hạn theo profile |
-| Device Flow pending | `device_code` còn chờ user | `authorization_pending`, không access token |
-| Token Exchange subject token sai | `subject_token` giả/không hợp lệ | Không token mới |
-| Dấu `+` trong form value | Encode thành `%2B` | AS nhận đúng dấu cộng |
-| Unicode UTF-8 | Giá trị form hợp lệ chứa ký tự đa byte | Decode đúng hoặc từ chối theo schema, không mojibake |
-| Double encoding | `%253A` thay `%3A` | Không tự decode lặp để “sửa hộ” client |
-| Malformed percent escape | `%ZZ` hoặc `%` | Từ chối |
-| Body quá lớn | Hàng MB trường không cần thiết | Giới hạn, không gây quá tải |
-| Log/capture | Request có sentinel secret | Không thấy raw secret trong app/proxy/APM log |
-| Grant store lỗi | Không đọc được trạng thái code/RT | Không phát token |
-| Hai request refresh đồng thời | Cùng một RT rotation | Không tạo nhánh token hợp lệ trái chính sách |
+| Valid code exchange | POST form, unexpired code, matching verifier/client | JSON token response per grant |
+| Reordered form fields | Same parameters in a different order | Not rejected solely due to ordering |
+| Wrong Content-Type | `application/json` with JSON body | Rejected per contract; no token issued |
+| GET instead of POST | `GET /oauth2/token` | No token issued |
+| Missing `grant_type` | Form omits grant | `invalid_request` |
+| Duplicate `grant_type` | Two fields with the same name | `invalid_request`/rejected |
+| Unsupported grant | `grant_type=unknown` | `unsupported_grant_type` |
+| Client not permitted for grant | `client_credentials` for disallowed client | `unauthorized_client` |
+| Invalid client authentication | Invalid secret/assertion/mTLS | `invalid_client` |
+| Public client with spoofed client ID | Valid syntax client ID not bound to code | Code exchange rejected |
+| Already-used code | Same code submitted a second time | `invalid_grant` |
+| Wrong PKCE verifier | Valid code, mismatched verifier | `invalid_grant` |
+| Redirect URI mismatch | Value differs from code binding | Rejected |
+| Revoked refresh token | `grant_type=refresh_token` | `invalid_grant` |
+| Another client's refresh token | Form contains RT belonging to another client | No new token |
+| Refresh requesting broader scope | Scope outside grant | No privilege escalation |
+| Invalid resource indicator | Requests unpermitted API | Rejected or restricted per profile |
+| Device Flow pending | `device_code` awaiting user | `authorization_pending`, no access token |
+| Token Exchange invalid subject token | Forged/invalid `subject_token` | No new token |
+| Literal `+` in form value | Encoded as `%2B` | AS receives literal plus sign |
+| UTF-8 Unicode | Valid form value with multibyte characters | Decoded properly or rejected per schema, no mojibake |
+| Double encoding | `%253A` instead of `%3A` | Does not repeatedly decode to "fix" client bug |
+| Malformed percent escape | `%ZZ` or `%` | Rejected |
+| Oversized body | Megabytes of unnecessary fields | Bounded without overloading server |
+| Log/capture audit | Request carrying sentinel secrets | No raw secrets in app/proxy/APM logs |
+| Grant store failure | Unable to read code/RT state | No token issued |
+| Concurrent refresh requests | Same RT under rotation | No branching into unauthorized valid tokens |
 
-### 19.1. Test encoding với JUnit
+### 19.1. Testing encoding with JUnit
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -954,25 +954,25 @@ class OAuthFormEncoderTest {
 }
 ```
 
-Test trên chỉ đo **form encoding**. Nó không chứng minh PKCE, TLS, client authentication hoặc token response an toàn; các điều kiện đó cần kiểm thử riêng ở tầng tích hợp.
+This test measures **form encoding only**. It does not prove PKCE, TLS, client authentication, or safe token responses; those must be verified separately at the integration layer.
 
-### 19.2. Kiểm thử security integration
+### 19.2. Security integration testing
 
-Ngoài unit test:
+Beyond unit tests:
 
-1. Dùng **authorization server thử nghiệm** và code PKCE hợp lệ sinh từ luồng thực.
-2. Quan sát token request ở proxy test (đã được kiểm soát): phương thức POST, `Content-Type` đúng, body form không phải JSON.
-3. Xác minh token endpoint từ chối verifier/code sai, code dùng lại, client auth sai, duplicate parameter.
-4. Kiểm tra AS không cấp scope/audience ngoài policy, và RS từ chối token sai issuer/audience/loại token.
-5. Gửi refresh token test đã revoke và thử đồng thời nhiều lần để phát hiện race.
-6. Tra cứu app log, gateway log, APM và token endpoint telemetry: sentinel `code`, `refresh_token`, `client_secret` và `access_token` không xuất hiện.
-7. Test network retry/timeout: không mint lặp grant hoặc bỏ qua rotation theo policy.
+1. Use a **test authorization server** and valid PKCE codes generated from a real flow.
+2. Observe the token request at a controlled test proxy: `POST` method, proper `Content-Type`, form body rather than JSON.
+3. Verify the token endpoint rejects wrong verifiers/codes, reused codes, invalid client auth, and duplicate parameters.
+4. Verify the AS never issues out-of-policy scopes/audiences, and the RS rejects tokens with wrong issuer/audience/token type.
+5. Submit a revoked test refresh token and fire concurrent refresh requests to detect race conditions.
+6. Inspect app logs, gateway logs, APM, and token endpoint telemetry: sentinel `code`, `refresh_token`, `client_secret`, and `access_token` values must not appear.
+7. Test network retries/timeouts: ensure grants are not minted repeatedly and rotation is not bypassed.
 
-## 20. Bài thực hành tình huống
+## 20. Hands-on scenarios
 
-### Bài A — Sửa một request sai định dạng
+### Exercise A — Fix a malformed request
 
-Cho request:
+Given the request:
 
 ```http
 POST /oauth2/token?code=CODE_THU_NGHIEM HTTP/1.1
@@ -981,13 +981,13 @@ Content-Type: application/json
 {"grant_type":"authorization_code","code_verifier":"VERIFIER_THU_NGHIEM"}
 ```
 
-Hãy sửa thành **POST form-urlencoded** và chuyển code vào body; bổ sung `client_id`, `redirect_uri` và client authentication nếu loại client yêu cầu. Nêu lý do code và verifier đều cần bảo vệ khỏi logging.
+Rewrite it as a **POST form-urlencoded** request moving `code` into the body; add `client_id`, `redirect_uri`, and client authentication if required by the client type. Explain why both `code` and `verifier` must be protected from logging.
 
-**Tiêu chí đạt:** không dùng query, body được form-encode UTF-8, grant/client/PKCE đúng flow.
+**Acceptance criteria:** no query parameters, UTF-8 form-encoded body, grant/client/PKCE aligned with the flow.
 
-### Bài B — Encode các ký tự đặc biệt
+### Exercise B — Encode special characters
 
-Giả sử có các giá trị:
+Given the values:
 
 ```text
 scope = orders:read orders:write
@@ -995,13 +995,13 @@ reference = a+b&c
 redirect_uri = https://app.example.test/callback?next=/orders
 ```
 
-Hãy tự viết form body, rồi so với kết quả của `URLEncoder.encode(value, UTF_8)`. Chỉ ra vì sao dấu `+` phải thành `%2B` và dấu `&` không thể giữ nguyên trong value.
+Write the form body manually, then compare against `URLEncoder.encode(value, UTF_8)`. Explain why `+` must become `%2B` and why `&` cannot remain unencoded inside a value.
 
-**Tiêu chí đạt:** mỗi giá trị được encode **một lần**, parser nhận lại đúng chuỗi ban đầu sau khi decode.
+**Acceptance criteria:** each value is encoded **once**, and the parser recovers the exact original strings upon decoding.
 
-### Bài C — Sai grant và token type
+### Exercise C — Wrong grant and token type
 
-Một client gửi:
+A client sends:
 
 ```text
 grant_type=refresh_token
@@ -1009,113 +1009,113 @@ refresh_token=FAKE_REFRESH_TOKEN
 scope=payments:refund
 ```
 
-Grant ban đầu chỉ được `orders:read`. Hãy giải thích vì sao AS không thể cấp `payments:refund`, và vì sao refresh token không thể dùng thay access token để gọi `payments-api`.
+The original grant only authorized `orders:read`. Explain why the AS cannot issue `payments:refund`, and why a refresh token cannot be used in place of an access token to call `payments-api`.
 
-**Tiêu chí đạt:** scope không vượt grant, audience đúng resource, token endpoint và RS có nhiệm vụ khác nhau.
+**Acceptance criteria:** scope cannot exceed the grant, audience must match the resource, and the token endpoint and RS have distinct roles.
 
-### Bài D — Client authentication
+### Exercise D — Client authentication
 
-Một confidential client gửi secret dưới `client_secret` trong body, bật logging debug và có log như:
+A confidential client sends its secret as `client_secret` in the body with debug logging enabled, producing a log entry like:
 
 ```text
 POST /token payload=grant_type=client_credentials&client_secret=<SECRET_THAT>
 ```
 
-Hãy thiết kế lại:
+Redesign this setup:
 
-1. Dùng phương thức client authentication được AS hỗ trợ và đăng ký (HTTP Basic, `private_key_jwt` hoặc mTLS).
-2. Không log header/body chứa credential.
-3. Dùng secret store để quản lý credential.
-4. Xác minh client được phép grant/scope và API đích.
+1. Use a registered client authentication method supported by the AS (HTTP Basic, `private_key_jwt`, or mTLS).
+2. Never log headers or bodies containing credentials.
+3. Manage credentials using a secret store.
+4. Verify the client is permitted the grant, scope, and target API.
 
-**Tiêu chí đạt:** không coi Base64 trong Basic là mã hóa bảo mật; TLS và nguồn secret an toàn vẫn bắt buộc.
+**Acceptance criteria:** do not treat Base64 in Basic as security encryption; TLS and secure secret sources remain mandatory.
 
-### Bài E — Device Flow đang chờ người dùng
+### Exercise E — Device Flow awaiting user approval
 
-Thiết bị có `device_code` và liên tục gửi form `grant_type=...device_code` đến token endpoint. User chưa hoàn tất xác thực.
+A device holds a `device_code` and continuously sends `grant_type=...device_code` forms to the token endpoint. The user has not finished authenticating.
 
-Hãy mô tả response `authorization_pending`, quy tắc poll interval/`slow_down` và điều kiện để AS chuyển sang trả access token JSON.
+Describe the `authorization_pending` response, the polling interval/`slow_down` rules, and the condition under which the AS transitions to returning an access token JSON.
 
-**Tiêu chí đạt:** không cấp token quyền truy cập khi authentication/authorization chưa hoàn tất.
+**Acceptance criteria:** never issue access tokens while authentication/authorization remains incomplete.
 
-### Bài F — Thiết kế bộ test chống rò rỉ
+### Exercise F — Design an anti-leakage test suite
 
-Bạn có token endpoint xử lý code, refresh token và client assertion. Hãy tạo các sentinel không phải credential thật, gửi request thành công/thất bại qua gateway và xác minh:
+You have a token endpoint handling codes, refresh tokens, and client assertions. Create non-production sentinel strings, send successful and failing requests through the gateway, and verify:
 
-- Không có sentinel ở application log, proxy log, APM hoặc error trace.
-- Log vẫn có request ID, grant type, HTTP status, latency, error reason.
-- Không ghi nguyên JSON token response.
-- Token sai không được cấp quyền chỉ vì form được parse thành công.
+- No sentinel appears in application logs, proxy logs, APM, or error traces.
+- Logs still record request ID, grant type, HTTP status, latency, and error reason.
+- Raw JSON token responses are never logged.
+- Invalid tokens are not granted access merely because the form parsed cleanly.
 
-**Tiêu chí đạt:** test chạy qua **các log sink thực tế**, không chỉ kiểm tra một logger của controller.
+**Acceptance criteria:** tests run through **real log sinks**, not just a single controller logger check.
 
-## 21. Checklist triển khai production
+## 21. Production deployment checklist
 
-- [ ] Token endpoint sử dụng **HTTPS/TLS** và `POST`.
-- [ ] Những grant tiêu chuẩn gửi request parameters dưới dạng **`application/x-www-form-urlencoded` UTF-8**; không tự ý thay bằng JSON/query.
-- [ ] Form encoder chuẩn được dùng **một lần** ở boundary; kiểm thử space/`+`/`&`/Unicode/URI.
-- [ ] AS từ chối request sai/malformed, duplicate parameters và body quá kích thước.
-- [ ] `grant_type` được kiểm tra theo grant client đã được đăng ký và AS hỗ trợ.
-- [ ] Client authentication/binding phù hợp: public client không tự xưng có secret; confidential client bảo vệ secret/private key/chứng chỉ.
-- [ ] Authorization Code + PKCE kiểm tra code chưa dùng, client, redirect URI và `code_verifier` tương ứng.
-- [ ] Refresh Token Grant kiểm tra trạng thái còn hiệu lực, client binding, scope, rotation/reuse/thu hồi theo chính sách.
-- [ ] Client Credentials chỉ cấp quyền của client, không giả định có người dùng.
-- [ ] Extension grants (Device Flow/Token Exchange) đúng `grant_type` và tham số của profile, không cấp token khi grant chưa được phê duyệt.
-- [ ] `scope`, `resource`, `audience` trong form **chỉ là yêu cầu**; AS phải phê duyệt quyền và RS xác minh token đúng audience/scope.
-- [ ] Token response dùng **JSON**, chứa `token_type`/`access_token` và các trường được cấp; thiết lập `Cache-Control: no-store` và `Pragma: no-cache` theo OAuth.
-- [ ] Không log `code`, `code_verifier`, `refresh_token`, `client_secret`, `client_assertion`, `subject_token` hoặc token response.
-- [ ] Gateway, AS, client, APM/tracing và error handlers đều có logging allowlist/redaction.
-- [ ] Xử lý đúng `invalid_request`, `invalid_client`, `invalid_grant`, `unauthorized_client`, `unsupported_grant_type` và `invalid_scope`.
-- [ ] AS không phát token trước khi authentication/consent/grant bắt buộc hoàn tất, hoặc khi không thể xác minh trạng thái.
-- [ ] Đã có test âm tính cho JSON body, GET, query secret, duplicate form, invalid PKCE, revoked refresh, replay, race và logging.
-- [ ] Resource server kiểm tra token type, issuer, chữ ký/introspection, audience, thời hạn, scope và quyền tài nguyên; **không nhận refresh/ID token thay access token**.
+- [ ] Token endpoint enforces **HTTPS/TLS** and `POST`.
+- [ ] Standard grants send request parameters as **`application/x-www-form-urlencoded` UTF-8**; never swap arbitrarily to JSON or query strings.
+- [ ] A standard form encoder is applied **once** at the boundary; tested with spaces/`+`/`&`/Unicode/URIs.
+- [ ] AS rejects malformed requests, duplicate parameters, and oversized bodies.
+- [ ] `grant_type` is validated against grants registered for the client and supported by the AS.
+- [ ] Appropriate client authentication/binding: public clients do not claim secrets; confidential clients protect secrets/private keys/certificates.
+- [ ] Authorization Code + PKCE checks unused codes, client, redirect URI, and matching `code_verifier`.
+- [ ] Refresh Token Grant checks active status, client binding, scope, rotation/reuse/revocation per policy.
+- [ ] Client Credentials grants client-level authority only without assuming a user context.
+- [ ] Extension grants (Device Flow/Token Exchange) match profile `grant_type` and parameters, never issuing tokens before grant approval.
+- [ ] `scope`, `resource`, and `audience` in the form **are requests only**; AS approves permissions and RS verifies token audience/scope.
+- [ ] Token responses use **JSON**, contain `token_type`/`access_token` and granted fields, and set `Cache-Control: no-store` and `Pragma: no-cache` per OAuth.
+- [ ] Never log `code`, `code_verifier`, `refresh_token`, `client_secret`, `client_assertion`, `subject_token`, or token responses.
+- [ ] Gateway, AS, clients, APM/tracing, and error handlers all enforce logging allowlists/redaction.
+- [ ] Proper handling of `invalid_request`, `invalid_client`, `invalid_grant`, `unauthorized_client`, `unsupported_grant_type`, and `invalid_scope`.
+- [ ] AS never issues tokens before mandatory authentication/consent/grants complete, or when state cannot be verified.
+- [ ] Negative tests cover JSON bodies, GET, query secrets, duplicate forms, invalid PKCE, revoked refresh, replay, races, and logging.
+- [ ] Resource server checks token type, issuer, signature/introspection, audience, lifetime, scope, and resource permissions; **never accepts refresh/ID tokens as access tokens**.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**1. Token endpoint tiêu chuẩn nhận JSON hay form-urlencoded trong request body?** Với các grant OAuth 2.0 phổ biến, request parameters được truyền qua **`application/x-www-form-urlencoded` UTF-8** trong HTTP POST. Token response thường là JSON.
+**1. Does a standard token endpoint expect JSON or form-urlencoded in the request body?** For common OAuth 2.0 grants, request parameters are sent as **`application/x-www-form-urlencoded` UTF-8** in an HTTP POST. The token response is normally JSON.
 
-**2. `Accept: application/json` có nghĩa request body phải JSON không?** Không. `Accept` nêu định dạng response mong muốn; `Content-Type` nêu định dạng request body.
+**2. Does `Accept: application/json` mean the request body must be JSON?** No. `Accept` declares the desired response format; `Content-Type` declares the request body format.
 
-**3. Vì sao không gửi refresh token trong query string?** Query dễ bị log/copy/cache/history; refresh token là credential cần bảo vệ.
+**3. Why not send a refresh token in the query string?** Queries are easily logged, copied, cached, and recorded in history; a refresh token is a credential that must be protected.
 
-**4. Khi encode form, dấu cách và dấu cộng xử lý thế nào?** Space thường thành `+`; dấu cộng thật phải encode `%2B`.
+**4. When form-encoding, how are spaces and plus signs handled?** Spaces typically become `+`; literal plus signs must be encoded as `%2B`.
 
-**5. Trong PKCE, `code_challenge` hay `code_verifier` nằm ở token request?** `code_verifier`; `code_challenge` đã được gửi trong authorization request.
+**5. In PKCE, does `code_challenge` or `code_verifier` go in the token request?** `code_verifier`; `code_challenge` was sent earlier in the authorization request.
 
-**6. `client_id` trong form có đủ để xác thực một confidential client không?** Không. Confidential client cần phương thức client authentication được AS chấp nhận; public client phải có ràng buộc grant/PKCE đúng.
+**6. Is `client_id` in the form enough to authenticate a confidential client?** No. Confidential clients require an AS-accepted client authentication method; public clients require proper grant/PKCE binding.
 
-**7. Authorization Code Flow và Refresh Token Grant có thể cùng dùng token endpoint không?** Có. `grant_type` và tập tham số quyết định flow, còn AS phải kiểm tra policy và credential tương ứng.
+**7. Can Authorization Code Flow and Refresh Token Grant share the same token endpoint?** Yes. `grant_type` and the parameter set select the flow, while the AS enforces the corresponding policy and credentials.
 
-**8. Có thể dùng token response JSON làm input form cho request tiếp theo mà không encode không?** Không. Client phải lấy đúng refresh token đã cấp và tạo form-urlencoded theo grant refresh, bảo vệ credential khi lưu/truyền.
+**8. Can the JSON token response be passed directly as form input for the next request without encoding?** No. The client must extract the issued refresh token, construct a form-urlencoded refresh request, and protect credentials at rest and in transit.
 
-**9. Device Flow đang chờ user thì token endpoint trả gì?** Lỗi như `authorization_pending` theo RFC 8628, không phải access token sử dụng được.
+**9. What does the token endpoint return while Device Flow is waiting for the user?** Errors such as `authorization_pending` per RFC 8628, never a usable access token.
 
-**10. Gửi `scope=admin` có nghĩa AS phải cấp quyền admin không?** Không. Client chỉ yêu cầu; AS quyết định granted scope theo client, grant, user và resource.
+**10. Does sending `scope=admin` force the AS to grant admin permissions?** No. The client merely requests it; the AS decides the granted scope based on client, grant, user, and resource.
 
-**11. Vì sao token endpoint cần reject tham số trùng tên?** Tránh parser ambiguity, mỗi tầng hiểu một giá trị khác nhau và tạo đường vượt validation.
+**11. Why must the token endpoint reject duplicate parameter names?** To avoid parser ambiguity where different layers pick different values and create validation bypasses.
 
-**12. HTTP Basic có nghĩa client secret đã được mã hóa an toàn không?** Không. Base64 là encoding, cần TLS và secret management; không log Authorization header.
+**12. Does HTTP Basic mean the client secret is securely encrypted?** No. Base64 is encoding, so TLS and secret management are mandatory; never log the `Authorization` header.
 
-**13. Một JWT access token dùng gọi API phải nằm trong form body của token endpoint không?** Không. JWT access token thường được **trả trong JSON response** rồi dùng ở RS qua `Authorization: Bearer`; một số extension riêng có thể gửi token làm `subject_token` theo profile.
+**13. Must a JWT access token used for calling APIs go into the token endpoint's form body?** No. A JWT access token is normally **returned in the JSON response** and presented to the RS via `Authorization: Bearer`; certain extensions like Token Exchange may pass a token as `subject_token` per profile.
 
-**14. Nếu refresh token bị thu hồi, AS nên trả gì khi client thử refresh?** Không cấp token mới và thường trả `invalid_grant` theo OAuth.
+**14. If a refresh token is revoked, what should the AS return when the client attempts a refresh?** Issue no new token and typically return `invalid_grant` per OAuth.
 
-**15. Tại sao chỉ dùng HTTPS vẫn chưa đủ bảo vệ secret trong form body?** Sau khi kết thúc TLS, application/proxy/APM vẫn có thể log raw body nếu cấu hình sai.
+**15. Why is HTTPS alone insufficient to protect secrets in a form body?** After TLS termination, applications, proxies, or APM tools can still log the raw body if misconfigured.
 
-**16. Sai `aud` tại resource server có phải do token request form body nhất thiết sai cú pháp không?** Không. Form có thể hợp lệ nhưng AS cấp sai resource hoặc client gửi nhầm token; cần xét cả grant issuance và RS audience validation.
+**16. Does an `aud` mismatch at the resource server necessarily mean the token request form body had a syntax error?** No. The form may be syntactically valid while the AS issued the wrong resource or the client sent the wrong token; check both grant issuance and RS audience validation.
 
-## 23. Tài liệu tiêu chuẩn liên quan
+## 23. Related standards
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, `application/x-www-form-urlencoded` UTF-8, authorization code, refresh token, client credentials, client authentication, JSON token response.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_challenge`, `code_verifier` và Authorization Code binding.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng access token ở resource server và rủi ro mang token trong URL.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** endpoint thu hồi qua form POST.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, `application/x-www-form-urlencoded` UTF-8, authorization codes, refresh tokens, client credentials, client authentication, and JSON token responses.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_challenge`, `code_verifier`, and Authorization Code binding.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** access token usage at resource servers and URL token leakage risks.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint via form POST.
 - **RFC 8628 — OAuth 2.0 Device Authorization Grant:** token endpoint polling, `device_code`, `authorization_pending`, `slow_down`.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** tham số `resource` để xin access token dành cho resource cụ thể.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** các form parameters cho token exchange grant.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertion trong form và client authentication.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ client/grant/token, PKCE và các grant legacy không an toàn.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và xác minh JWT access token ở API.
-- **OpenID Connect Core 1.0:** ID token, OAuth-based token response và các ràng buộc OIDC.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` parameter for requesting tokens scoped to a specific resource.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** form parameters for the token exchange grant.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertions in forms and client authentication.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting clients/grants/tokens, PKCE, and unsafe legacy grants.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and verification of JWT access tokens at APIs.
+- **OpenID Connect Core 1.0:** ID tokens, OAuth-based token responses, and OIDC constraints.
 
-**Kết luận:** token endpoint dùng **HTTP POST + form-urlencoded UTF-8** để nhận yêu cầu cấp hoặc làm mới token; **JSON là định dạng response thông dụng**, còn access token được dùng ở resource server bằng cơ chế riêng như Bearer header. Form body chỉ vận chuyển dữ liệu: bảo mật thực sự đến từ **TLS, client/grant authentication, PKCE, chính sách scope/audience, chống replay, thu hồi, và không log credential**. Một request đúng cú pháp vẫn phải bị từ chối nếu **client, grant, token hoặc quyền được cấp** không hợp lệ.
+**Conclusion:** the token endpoint uses **HTTP POST + form-urlencoded UTF-8** to receive requests to issue or refresh tokens; **JSON is the standard response format**, while access tokens are presented to resource servers via separate mechanisms such as the Bearer header. The form body merely transports data: real security comes from **TLS, client/grant authentication, PKCE, scope/audience policies, replay protection, revocation, and zero credential logging**. Even a syntactically valid request must be rejected if the **client, grant, token, or granted permissions** are invalid.

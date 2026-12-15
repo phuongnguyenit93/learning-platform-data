@@ -1,22 +1,22 @@
-# Ngăn token exchange chain vô hạn
+# Preventing Infinite Token Exchange Chains
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao chuỗi **token exchange** giữa nhiều dịch vụ có thể lặp vòng, dù mỗi lần đổi token riêng lẻ đều hợp lệ.
-- Phân biệt **chuỗi ủy quyền (delegation chain)**, **đường đi qua dịch vụ**, **số lần đổi token** và việc gọi API nhiều lần bằng cùng một token.
-- Thiết kế chính sách giới hạn số bước, phát hiện chu trình và hạn chế mở rộng quyền tại **Security Token Service (STS)**.
-- Triển khai bộ kiểm tra trước khi phát hành token mới, kiểm thử các tình huống biên và giám sát vòng lặp trong hệ thống thật.
+- Explain why a **token exchange** chain across multiple services can loop, even when every individual exchange is valid.
+- Distinguish a **delegation chain**, a **visited service path**, the **exchange hop count**, and calling an API multiple times with the same token.
+- Design policies at the **Security Token Service (STS)** to bound hop depth, detect cycles, and prevent privilege expansion.
+- Implement pre-issuance validation checks, test edge cases, and monitor loops in production systems.
 
-## 1. Vấn đề: một lần exchange hợp lệ không bảo đảm cả chuỗi an toàn
+## 1. The problem: one valid exchange does not guarantee the entire chain is safe
 
-Trong hệ thống microservices, dịch vụ nhận một access token có thể cần một token khác với **audience** phù hợp để gọi dịch vụ kế tiếp. OAuth 2.0 Token Exchange (RFC 8693) định nghĩa cách client gửi token đầu vào tới STS và yêu cầu phát hành token thay thế. Đây là một cơ chế hữu ích cho các luồng on-behalf-of và ủy quyền giữa dịch vụ.
+In a microservices system, a service receiving an access token may need another token with an appropriate **audience** to call the next service. OAuth 2.0 Token Exchange (RFC 8693) defines how a client submits an input token to an STS and requests a replacement token. This is a useful mechanism for on-behalf-of flows and inter-service delegation.
 
-Xét luồng:
+Consider the flow:
 
 ~~~text
-Người dùng
+User
    |
    v
 Gateway --exchange--> Orders --exchange--> Billing
@@ -25,33 +25,33 @@ Gateway --exchange--> Orders --exchange--> Billing
                          +------exchange--------+
 ~~~
 
-Nếu Billing lại xin token để gọi Orders, rồi Orders tiếp tục xin token gọi Billing, hệ thống có thể hình thành:
+If Billing requests a token to call Orders, and Orders again requests a token to call Billing, the system can form:
 
 ~~~text
 Gateway -> Orders -> Billing -> Orders -> Billing -> ...
 ~~~
 
-Mỗi lần STS thấy chữ ký, thời hạn và yêu cầu cấp token hợp lệ vẫn có thể phát hành token mới. **Không có một giới hạn số lần đổi token mặc định, áp dụng chung cho mọi STS, do RFC 8693 tự động cưỡng chế.** Một hệ thống phải định nghĩa và thi hành chính sách chuỗi của riêng mình.
+Each time the STS sees a valid signature, lifetime, and issuance request, it might still issue a new token. **There is no default, universal hop-count limit across all STSs automatically enforced by RFC 8693.** Each system must define and enforce its own chain policy.
 
-Vòng lặp có thể đến từ cấu hình định tuyến sai, phụ thuộc hai chiều giữa dịch vụ, retry không kiểm soát, truyền token nhầm audience hoặc một client cố tình yêu cầu exchange lặp. Hậu quả thường gặp là số lượng token và request tăng nhanh, làm quá tải STS, kéo dài thời gian xử lý, gây khó truy vết và tăng bề mặt lạm dụng token.
+Loops can arise from misconfigured routing, bidirectional service dependencies, uncontrolled retries, forwarding wrong-audience tokens, or a client deliberately requesting repeated exchanges. Common consequences include rapidly multiplying tokens and requests, overloading the STS, increasing latency, hindering traceability, and expanding the token abuse surface.
 
-> **Phân biệt quan trọng:** Gọi một API nhiều lần bằng cùng access token chưa phải là một chuỗi token exchange. Số bước exchange chỉ tăng khi STS thực sự phát hành token mới dựa trên token trước đó. Việc retry, vòng lặp gọi API và việc tái sử dụng token cần những cơ chế kiểm soát liên quan nhưng khác nhau.
+> **Important distinction:** Calling an API multiple times with the same access token is not a token exchange chain. The exchange hop count only increments when the STS actually issues a new token derived from a prior token. Retries, API call loops, and token reuse require related but distinct controls.
 
-## 2. Cần theo dõi những gì trong một chuỗi?
+## 2. What must be tracked in a chain?
 
-| Khái niệm | Ý nghĩa | Dùng để kiểm soát |
+| Concept | Meaning | Used to control |
 | --- | --- | --- |
-| Subject | Chủ thể gốc được đại diện, ví dụ người dùng hoặc workload | Bảo toàn danh tính được ủy quyền và áp dụng chính sách |
-| Actor | Bên đang hành động thay mặt subject | Xác minh quyền ủy quyền và lịch sử actor |
-| Audience / resource | Dịch vụ đích có quyền nhận token | Ngăn token bị sử dụng sai đích |
-| Exchange hop | Một lần STS phát hành token kế tiếp từ token hiện tại | Đặt giới hạn chiều sâu chuỗi |
-| Visited service path | Các dịch vụ đã đi qua trong một nhánh xử lý | Phát hiện quay lại dịch vụ cũ |
-| Scope / authorization details | Quyền cụ thể mà token được cấp | Tránh mở rộng quyền qua các lần exchange |
-| Expiration | Thời điểm token hết hạn | Không cho token con sống lâu hơn giới hạn chuỗi |
+| Subject | Original principal represented, e.g., user or workload | Preserve delegated identity and enforce policy |
+| Actor | Party acting on behalf of the subject | Verify delegation rights and actor history |
+| Audience / resource | Target service permitted to receive the token | Prevent token misuse against wrong targets |
+| Exchange hop | One STS issuance of a subsequent token from the current token | Enforce chain depth limits |
+| Visited service path | Services traversed within a processing branch | Detect revisiting a previous service |
+| Scope / authorization details | Specific permissions granted to the token | Prevent privilege escalation across exchanges |
+| Expiration | Timestamp when the token expires | Prevent child tokens from outliving chain limits |
 
-RFC 8693 mô tả các tham số như **subject_token**, **subject_token_type**, **actor_token** (khi phù hợp), **audience/resource** và **scope**. Claim **act** có thể biểu diễn actor hiện tại và actor trước đó theo cấu trúc lồng nhau; **may_act** có thể cung cấp thông tin về bên được phép trở thành actor. Tuy nhiên, lịch sử actor không nhất thiết đồng nhất với danh sách mọi service hop hay mọi lần gọi STS.
+RFC 8693 describes parameters such as **subject_token**, **subject_token_type**, **actor_token** (when appropriate), **audience/resource**, and **scope**. The **act** claim can express the current actor and prior actors in a nested structure; **may_act** can supply information about who is permitted to become an actor. However, actor history is not necessarily identical to the list of every service hop or every STS call.
 
-Ví dụ token được STS phát hành cho Billing có thể mang thông tin:
+For example, a token issued by the STS for Billing might carry:
 
 ~~~json
 {
@@ -71,26 +71,26 @@ Ví dụ token được STS phát hành cho Billing có thể mang thông tin:
 }
 ~~~
 
-Trong ví dụ, phần **act** diễn tả các actor của ngữ cảnh ủy quyền. Claim có khóa **https://sts.example/claims/token_exchange** là **metadata riêng do STS định nghĩa**, không phải claim tiêu chuẩn do RFC 8693 bắt buộc. Đường đi được ghi ở đó có mục đích phát hiện chu trình qua dịch vụ. Trong thực tế, **exp** phải là thời điểm tương ứng với token thật; số ở ví dụ chỉ minh họa cấu trúc.
+In the example, the **act** section describes the actors of the delegation context. The claim keyed by **https://sts.example/claims/token_exchange** is **STS-defined custom metadata**, not a standard claim mandated by RFC 8693. The path recorded there is intended to detect service cycles. In reality, **exp** must match the real token's expiration; the number in the example merely illustrates structure.
 
-Với JWT, STS chỉ tin metadata chuỗi sau khi đã **xác minh chữ ký và toàn bộ điều kiện tin cậy** của token. Với opaque token, STS có thể tra metadata từ kho trạng thái tin cậy hoặc một dịch vụ introspection được phép. Client không được tự điền hoặc sửa **path**, **hops** rồi yêu cầu STS tin theo.
+With JWTs, the STS trusts chain metadata only after **verifying the signature and all trust conditions** of the token. With opaque tokens, the STS can look up metadata from a trusted state store or an authorized introspection service. Clients must never be permitted to supply or edit **path** or **hops** and expect the STS to trust them.
 
-## 3. Chính sách phòng vệ nhiều lớp
+## 3. Defense-in-depth policy
 
-Để ngăn chuỗi vô hạn và giảm tác động khi phát sinh chuỗi bất thường, nên phối hợp các quy tắc sau:
+To prevent infinite chains and limit impact when anomalous chains occur, combine the following rules:
 
-| Kiểm soát | Quy tắc gợi ý | Vấn đề được ngăn |
+| Control | Recommended rule | Problem prevented |
 | --- | --- | --- |
-| Giới hạn chiều sâu | Từ chối nếu **hops >= maxHops** trước lần exchange tiếp theo | Chuỗi quá dài kể cả khi không có chu trình |
-| Phát hiện chu trình | Từ chối nếu dịch vụ đích đã có trong **visited path** của cùng nhánh | A → B → C → B |
-| Cho phép chuyển tiếp rõ ràng | Chỉ chấp nhận cặp **caller → target** thuộc policy | Exchange sang dịch vụ không liên quan |
-| Ràng buộc caller | Xác thực client gọi STS và kiểm tra quyền dùng subject token | Dịch vụ mạo danh bên trung gian |
-| Ràng buộc audience | Xác minh token đầu vào có audience/ngữ cảnh phù hợp cho caller và token mới chỉ cấp cho target được phép | Sử dụng token sai mục đích |
-| Giảm hoặc giữ nguyên quyền | Quyền token con phải nằm trong phần quyền được phép ủy quyền từ token cha và policy đích | Leo thang quyền qua nhiều hop |
-| Hạn chế thời hạn | **exp của token con không vượt exp của token cha** và TTL tối đa do STS áp dụng | Nối dài sự sống token qua exchange |
-| Kiểm soát lưu lượng | Rate limit, concurrency limit và tổng số request/token theo chủ thể hoặc chuỗi | Bùng nổ exchange khi lỗi hoặc bị tấn công |
+| Depth limit | Reject if **hops >= maxHops** before the next exchange | Overly long chains even without cycles |
+| Cycle detection | Reject if the target service already appears in **visited path** on the same branch | A → B → C → B |
+| Explicit transition allowlist | Accept only **caller → target** pairs permitted by policy | Exchanges to unrelated services |
+| Caller binding | Authenticate the client calling the STS and verify its right to use the subject token | Service impersonating an intermediary |
+| Audience binding | Verify the input token has an audience/context fitting the caller and issue the new token only for a permitted target | Using tokens for the wrong purpose |
+| Downscope or preserve permissions | Child token permissions must lie within what may be delegated from parent token and target policy | Privilege escalation across hops |
+| Lifetime bounding | **Child token `exp` must not exceed parent token `exp`** and the STS maximum TTL | Extending token life via exchange |
+| Traffic controls | Rate limits, concurrency limits, and total requests/tokens per subject or chain | Exchange amplification during bugs or attacks |
 
-Ví dụ cấu hình phục vụ giải thích:
+Illustrative configuration example:
 
 ~~~yaml
 tokenExchange:
@@ -103,28 +103,28 @@ tokenExchange:
     billing-api: []
 ~~~
 
-Đây là **cấu hình minh họa**, không phải schema mặc định của OAuth 2.0 hoặc một framework Java. Với chính sách trên, Gateway → Orders có **hops = 1**, Orders → Billing có **hops = 2**, còn Billing → Orders bị từ chối vì vừa quay lại Orders vừa vượt giới hạn bước. Giá trị **maxHops** cần được chọn theo kiến trúc và luồng nghiệp vụ thực tế; không có con số chuẩn chung cho mọi hệ thống.
+This is an **illustrative configuration**, not a default schema of OAuth 2.0 or a Java framework. Under this policy, Gateway → Orders has **hops = 1**, Orders → Billing has **hops = 2**, while Billing → Orders is rejected both for revisiting Orders and for exceeding the hop limit. **maxHops** must be chosen based on your real architecture and business flows; there is no universal magic number for every system.
 
-### Giới hạn bước khác phát hiện chu trình ở đâu?
+### How does hop limiting differ from cycle detection?
 
-Giới hạn bước chặn cả chuỗi tuyến tính dài như A → B → C → D → E. Phát hiện chu trình chặn nhánh quay lại dịch vụ từng xuất hiện như A → B → C → B, ngay cả khi giới hạn bước chưa bị chạm tới. Hai quy tắc bổ sung cho nhau.
+Hop limiting blocks long linear chains such as A → B → C → D → E. Cycle detection blocks branches that revisit an already-seen service such as A → B → C → B, even before reaching the hop limit. The two rules complement each other.
 
-**Một lưu ý về nghiệp vụ:** Có hệ thống hợp lệ cần quay lại cùng một dịch vụ nhiều lần. Khi đó, không nên áp chính sách cấm quay lại một cách mù quáng. Có thể thiết kế luồng trao đổi mới được cấp quyền rõ ràng, sử dụng một tác vụ riêng hoặc một điểm khởi tạo ủy quyền mới. Mọi ngoại lệ vẫn phải có giới hạn chiều sâu, TTL và quyền cụ thể; tuyệt đối không đặt lại bộ đếm do client tự yêu cầu.
+**A business caveat:** Some legitimate systems need to revisit the same service multiple times. In that case, do not apply a blanket ban on revisiting blindly. Design a new explicitly authorized exchange flow using a separate task or a fresh authorization initiation point. Any exception must still enforce depth limits, TTLs, and specific scopes; never reset counters at a client's unverified request.
 
-## 4. Thuật toán kiểm tra tại STS
+## 4. Verification algorithm at the STS
 
-Khi nhận yêu cầu token exchange, STS nên thực hiện theo thứ tự:
+When receiving a token exchange request, the STS should execute checks in order:
 
-1. **Xác thực caller** qua client authentication phù hợp (chẳng hạn mTLS hoặc cơ chế được hệ thống cho phép).
-2. **Kiểm tra subject token**: issuer tin cậy, chữ ký/thuật toán, audience/ngữ cảnh dự kiến, thời hạn, trạng thái thu hồi khi có, và các claims liên quan. Nếu là opaque token, dùng introspection/trạng thái đáng tin cậy.
-3. **Đọc trạng thái chuỗi đã xác thực** từ token do STS kiểm soát hoặc kho dữ liệu phía máy chủ; chuẩn hóa định danh dịch vụ, không lấy path/hops từ tham số yêu cầu chưa được tin cậy.
-4. **Kiểm tra quyền của caller** đối với subject và yêu cầu exchange, bao gồm quyền ủy quyền khi có actor hoặc actor token.
-5. **Áp chính sách** maxHops, visited path, allowed transition, audience và quyền được phép cấp cho target.
-6. **Tính token con** với audience cụ thể, quyền phù hợp, TTL không dài hơn token cha; tăng hops đúng một lần và thêm target vào path.
-7. **Phát hành có bảo vệ**: ký JWT bằng khóa được quản lý hoặc cấp opaque token với trạng thái máy chủ; chỉ trả token nếu toàn bộ kiểm tra PASS.
-8. **Ghi telemetry có kiểm soát** và trả lỗi OAuth thích hợp khi từ chối, không đưa raw token hoặc bí mật vào log.
+1. **Authenticate caller** via appropriate client authentication (such as mTLS or another system-permitted mechanism).
+2. **Verify subject token**: trusted issuer, signature/algorithm, expected audience/context, expiration, revocation status if available, and relevant claims. If opaque, use introspection/trusted state.
+3. **Read verified chain state** from an STS-controlled token or server-side store; normalize service identifiers rather than taking path/hops from untrusted request parameters.
+4. **Check caller authorization** for the subject and exchange request, including delegation authority when an actor or actor token is present.
+5. **Enforce policy** on `maxHops`, visited path, allowed transitions, audience, and grantable permissions for the target.
+6. **Compute child token** with specific audience, appropriate permissions, TTL no longer than the parent token; increment hops by exactly one and append target to path.
+7. **Issue securely**: sign the JWT with managed keys or issue an opaque token with server-side state; return a token only if all checks PASS.
+8. **Emit controlled telemetry** and return an appropriate OAuth error on denial without putting raw tokens or secrets in logs.
 
-Với trạng thái ban đầu:
+With initial state:
 
 ~~~text
 caller = gateway-service
@@ -133,25 +133,25 @@ hops = 0
 maxHops = 2
 ~~~
 
-Quá trình:
+Flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu exchange"] --> B["Xác thực caller và token đầu vào"]
-    B --> C{"Tin cậy và được ủy quyền?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D{"hops >= maxHops?"}
-    D -- "Có" --> X
-    D -- "Không" --> E{"Target đã ở trong path?"}
-    E -- "Có" --> X
-    E -- "Không" --> F{"Transition, scope, audience, TTL hợp lệ?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Thêm target, tăng hops và phát hành token con"]
+    A["Receive exchange request"] --> B["Authenticate caller and input token"]
+    B --> C{"Trusted and authorized?"}
+    C -- "No" --> X["Deny"]
+    C -- "Yes" --> D{"hops >= maxHops?"}
+    D -- "Yes" --> X
+    D -- "No" --> E{"Target already in path?"}
+    E -- "Yes" --> X
+    E -- "No" --> F{"Transition, scope, audience, TTL valid?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Append target, increment hops, and issue child token"]
 ~~~
 
-### Mã Java minh họa phần quyết định chính sách
+### Illustrative Java code for policy decision logic
 
-Ví dụ sử dụng kiểu dữ liệu đơn giản để tập trung vào thuật toán. **ParentState** phải được xây dựng sau khi xác thực token thành công; đoạn mã không thay thế bước kiểm tra JWT, OAuth client authentication hoặc bước ký token.
+This example uses simple data types to focus on the algorithm. **ParentState** must be constructed only after successful token verification; this snippet does not replace JWT verification, OAuth client authentication, or token signing.
 
 ~~~java
 import java.time.Duration;
@@ -183,7 +183,7 @@ class ExchangePolicy {
             Duration maxChildTtl,
             BiPredicate<String, String> allowedTransition) {
 
-        // Caller và target phải là định danh chuẩn hóa đã xác thực.
+        // Caller and target must be authenticated canonical identifiers.
         if (!parent.currentService().equals(request.authenticatedService())) {
             throw new SecurityException("caller_mismatch");
         }
@@ -217,7 +217,7 @@ class ExchangePolicy {
         var path = new ArrayList<>(parent.visitedServices());
         path.add(request.targetService());
 
-        // Trả về dữ liệu cho bước issue token có audience = targetService.
+        // Return data for issuing a token with audience = targetService.
         return new ParentState(
                 parent.subject(),
                 request.targetService(),
@@ -229,83 +229,83 @@ class ExchangePolicy {
 }
 ~~~
 
-Các giả định của ví dụ: mỗi bước đổi token chuyển từ một dịch vụ sang **một target service**; path ban đầu có đúng dịch vụ khởi nguồn, hops ban đầu bằng 0; danh tính caller đã được ràng buộc với dịch vụ đang nắm token; policy quyền thực tế còn cần kiểm tra quyền ủy quyền, resource, tenant và constraint cụ thể. Trong hệ thống có nhiều client dùng chung một API, **client ID** và **audience** không thể mặc định coi là cùng một chuỗi; phải ánh xạ sang định danh dịch vụ chuẩn trước khi dùng thuật toán. Mã trên chỉ là lõi quyết định, chưa phải một STS hoàn chỉnh.
+Assumptions of the example: each exchange step transitions from one service to **one target service**; the initial path contains only the originating service with initial hops equal to 0; caller identity is bound to the service holding the token; real authorization policies must also verify delegation authority, resource, tenant, and specific constraints. In systems where multiple clients share an API, **client ID** and **audience** cannot automatically be treated as the same string; map them to canonical service identifiers before running the algorithm. The code above is only the decision core, not a complete STS.
 
-### Khi nên trả lỗi gì?
+### Which errors should be returned?
 
-Đối với yêu cầu OAuth token exchange bị từ chối vì chính sách ủy quyền, STS có thể trả lỗi thích hợp như **invalid_grant** hoặc **access_denied** theo tình huống và hợp đồng API. Có thể dùng mã nội bộ chi tiết như **max_hops_exceeded** hoặc **exchange_cycle_detected** trong telemetry an toàn. Không nên làm rò rỉ danh sách dịch vụ nội bộ, token hoặc nội dung nhạy cảm qua thông báo lỗi cho client.
+For OAuth token exchange requests denied due to authorization policy, the STS can return an appropriate error such as **invalid_grant** or **access_denied** depending on the scenario and API contract. Detailed internal codes like **max_hops_exceeded** or **exchange_cycle_detected** can be recorded in secure telemetry. Avoid leaking internal service lists, tokens, or sensitive details in client-facing error messages.
 
-## 5. Thiết kế lưu trạng thái chuỗi: JWT hay opaque token?
+## 5. Designing chain state storage: JWT or opaque token?
 
-| Phương án | Cách theo dõi chuỗi | Điểm cần cân nhắc |
+| Approach | How chain is tracked | Trade-offs |
 | --- | --- | --- |
-| JWT mang metadata riêng có chữ ký | STS cập nhật hops/path trong token con và xác minh ở lần sau | Không cần tra kho cho mỗi lần, nhưng token lớn dần và việc thu hồi tức thời khó hơn |
-| Opaque token với trạng thái phía STS | STS lưu hops/path theo mã tham chiếu, lấy ra qua kho tin cậy | Dễ cập nhật/thu hồi, cần quản lý lưu trữ, TTL và khả năng sẵn sàng |
-| Mã định danh chuỗi kèm kho ngắn hạn | Token hoặc record chứa chain ID; STS tra trạng thái được bảo vệ | Hữu ích khi cần theo dõi nhánh, hạn mức tổng và phát hiện hoạt động bất thường |
+| JWT carrying signed custom metadata | STS updates hops/path in the child token and verifies it on the next call | Avoids store lookup per hop, but token grows larger and immediate revocation is harder |
+| Opaque token with STS-side state | STS stores hops/path by reference ID and retrieves it from a trusted store | Easy to update/revoke; requires managing storage, TTL, and availability |
+| Chain identifier with short-lived store | Token or record carries a chain ID; STS queries protected state | Useful when tracking branches, total quotas, and detecting anomalous activity |
 
-**Không lấy chain ID làm căn cứ duy nhất để cho phép exchange.** Một chain ID được client tự khai báo, hoặc metadata chưa xác thực, không cung cấp bảo đảm an ninh. Một request mới cũng không được tùy ý khai lại hops = 0 để vượt chính sách.
+**Never use a chain ID as the sole basis to allow exchange.** A client-declared chain ID or unverified metadata offers no security guarantee. A new request must also never arbitrarily reset `hops = 0` to bypass policy.
 
-Trong xử lý song song (fan-out), hai nhánh xuất phát từ cùng token cha có thể đi đến hai dịch vụ khác nhau. Mỗi nhánh cần trạng thái đường đi riêng; nếu có hạn mức tổng cho cả chuỗi, STS phải cộng dồn bằng thao tác nguyên tử để không bị vượt hạn mức khi nhiều exchange đồng thời.
+In parallel fan-out processing, two branches originating from the same parent token may call two different services. Each branch needs its own path state; if there is a global quota across the entire chain, the STS must increment it atomically so concurrent exchanges do not exceed the quota.
 
-Đối với hệ thống có nhiều STS hoặc nhiều issuer, cần thống nhất ranh giới tin cậy và policy: STS nhận token từ issuer khác chỉ được kế thừa metadata chuỗi nếu đã xác thực issuer, định dạng, quyền và hợp đồng truyền trạng thái được chấp nhận. Không nên xóa lịch sử khi chuyển STS rồi coi đó là một chuỗi mới không giới hạn.
+For systems with multiple STSs or multiple issuers, align trust boundaries and policies: an STS accepting a token from another issuer may inherit chain metadata only after validating the issuer, format, permissions, and an accepted state-propagation contract. Do not wipe history upon crossing STSs and treat it as a fresh unlimited chain.
 
-## 6. Các cơ chế hỗ trợ quan trọng
+## 6. Key supporting mechanisms
 
-**Ngăn token bị dùng sai đích.** Kiểm tra **iss**, **aud**, **exp**, **nbf**, chữ ký và thuật toán được phép của JWT; với opaque token, kiểm tra kết quả introspection đáng tin cậy. Chỉ phát hành token có audience phù hợp đích. Ở mỗi hop, giới hạn quyền dựa trên cả token cha, quyền của actor, chính sách target và yêu cầu hiện tại.
+**Preventing wrong-target token misuse.** Check **iss**, **aud**, **exp**, **nbf**, signature, and allowed JWT algorithms; for opaque tokens, check reliable introspection results. Issue tokens only with an audience matching the target. At each hop, bound permissions by the parent token, actor permissions, target policy, and current request.
 
-**Ngăn đánh cắp và phát lại.** Nếu phù hợp mô hình triển khai, dùng sender-constrained access tokens với mTLS (RFC 8705) hoặc DPoP (RFC 9449), xác minh bằng chứng sở hữu ở điểm bắt buộc. Claim **jti** có thể hỗ trợ định danh token và một số chiến lược phát hiện phát lại, nhưng **jti không tự động khiến mọi lần tái sử dụng token trở thành replay trái phép**. Token exchange có thể cho phép sử dụng một access token hợp lệ nhiều lần theo policy. Cần phân biệt replay độc hại với yêu cầu hợp lệ và kiểm soát nonce, bằng chứng, giới hạn lưu lượng khi cơ chế áp dụng yêu cầu.
+**Preventing theft and replay.** Where appropriate for the deployment model, use sender-constrained access tokens with mTLS (RFC 8705) or DPoP (RFC 9449), verifying proof of possession where required. The **jti** claim can aid token identification and certain replay detection strategies, but **jti does not automatically turn every token reuse into unauthorized replay**. Token exchange may allow a valid access token to be used multiple times per policy. Distinguish malicious replay from legitimate requests and enforce nonces, proofs, and traffic limits when required by the applied mechanism.
 
-**Giới hạn khuếch đại do lỗi hệ thống.** Rate limit theo caller, subject và target; giới hạn exchange đồng thời, timeout và retry có backoff cho các lỗi tạm thời. Không retry vô hạn khi STS đã trả lỗi chính sách (như vượt hop, phát hiện chu trình). Một distributed trace ID có thể giúp liên kết sự kiện, nhưng trace ID đơn lẻ không đủ để chứng minh tính hợp lệ của delegation chain.
+**Limiting system-error amplification.** Rate limit by caller, subject, and target; cap concurrent exchanges, timeouts, and retries with backoff for transient failures. Do not retry infinitely when the STS returns policy errors (such as exceeded hops or detected cycles). A distributed trace ID helps correlate events, but a trace ID alone does not prove a delegation chain's validity.
 
-**Giám sát an toàn.** Theo dõi số lượt exchange theo chuỗi, tỉ lệ bị từ chối theo lý do, độ sâu lớn nhất, các cạnh chuyển tiếp bất thường và STS latency. Log định danh đã được phép và mã tương quan với mức tiết lộ tối thiểu; không log raw bearer token, refresh token, client secret hoặc đầy đủ claims nhạy cảm.
+**Security monitoring.** Track exchanges per chain, denial rates by reason, maximum depth, anomalous transition edges, and STS latency. Log permitted identifiers and correlation IDs with minimal exposure; never log raw bearer tokens, refresh tokens, client secrets, or full sensitive claims.
 
-## 7. Kịch bản kiểm thử
+## 7. Test scenarios
 
-Giả sử maxHops = 2, đường đi bắt đầu tại Gateway, chỉ cho phép Gateway → Orders → Billing:
+Assume `maxHops = 2`, path starts at Gateway, and only Gateway → Orders → Billing is allowed:
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Case | Action | Expectation |
 | --- | --- | --- |
-| Lần exchange đầu | Gateway → Orders, hops 0 → 1 | Cho phép khi claims, quyền và audience hợp lệ |
-| Lần exchange thứ hai | Orders → Billing, hops 1 → 2 | Cho phép khi policy hợp lệ |
-| Vòng lặp | Billing → Orders | Từ chối vì target đã thuộc path |
-| Vượt số bước | Billing → Reporting, dù thêm cạnh allowlist | Từ chối vì đã đạt maxHops |
-| Target không được phép | Gateway → Payroll | Từ chối vì transition không nằm trong policy |
-| Nâng quyền | Token cha chỉ có invoice.read, token con xin invoice.write | Từ chối nếu không được cho phép bởi toàn bộ policy |
-| Nối dài TTL | Token cha còn 60 giây, yêu cầu token con 300 giây | Token con không được hết hạn sau token cha |
-| Giả mạo metadata | Client gửi path rỗng/hops = 0 để vượt giới hạn | Bỏ qua giá trị không đáng tin cậy; dùng trạng thái đã xác thực |
-| Caller không khớp | Service X trình token chỉ dành cho service Y | Từ chối theo chính sách binding/audience |
-| Fan-out đồng thời | Orders xin token tới hai target được phép từ cùng cha | Tính giới hạn mỗi nhánh và hạn mức tổng một cách nhất quán |
+| First exchange | Gateway → Orders, hops 0 → 1 | Allowed when claims, permissions, and audience are valid |
+| Second exchange | Orders → Billing, hops 1 → 2 | Allowed when policy is valid |
+| Cycle | Billing → Orders | Denied because target is already in path |
+| Exceeding hop limit | Billing → Reporting, even if transition is added to allowlist | Denied because `maxHops` is reached |
+| Disallowed target | Gateway → Payroll | Denied because transition is not in policy |
+| Privilege escalation | Parent token only has `invoice.read`, child requests `invoice.write` | Denied unless allowed by the full policy |
+| Extending TTL | Parent token has 60 seconds left, child requests 300 seconds | Child token must not expire after parent token |
+| Metadata spoofing | Client sends empty path/`hops = 0` to bypass limits | Ignore untrusted values; use verified state |
+| Caller mismatch | Service X presents a token intended only for Service Y | Denied per binding/audience policy |
+| Concurrent fan-out | Orders requests tokens for two permitted targets from the same parent | Track per-branch limits and global quota consistently |
 
-Ngoài kiểm thử từng trường hợp, nên có **integration test** cho hai dịch vụ cấu hình phụ thuộc vòng tròn và kiểm tra STS ngừng phát hành token sau số bước tối đa, client không retry lỗi chính sách vô hạn, đồng thời telemetry cung cấp nguyên nhân từ chối.
+Beyond unit-testing individual cases, run an **integration test** with two services configured in a circular dependency and verify the STS stops issuing tokens after the maximum step count, clients do not infinitely retry policy errors, and telemetry reports the denial reason.
 
-## 8. Sai lầm thường gặp
+## 8. Common pitfalls
 
-1. **Chỉ kiểm tra chữ ký JWT:** token hợp lệ về mật mã vẫn có thể tạo chuỗi ủy quyền trái policy.
-2. **Chỉ đếm actor lồng nhau trong act:** không chắc bằng số lần exchange hoặc đường đi dịch vụ; thiếu actor claim cũng không có nghĩa là chuỗi mới.
-3. **Tin giá trị hops từ request:** client có thể sửa bộ đếm hoặc xóa lịch sử để xin token vô hạn.
-4. **Chỉ giới hạn TTL:** chuỗi token ngắn hạn vẫn có thể được tạo rất nhanh nếu không có maxHops/rate limit.
-5. **Mặc định mỗi exchange cho thêm quyền:** chuyển audience không có nghĩa được thêm scope hay bỏ kiểm soát ủy quyền.
-6. **Cấm mọi lần đi qua lại mà không xét nghiệp vụ:** có thể làm hỏng luồng hợp lệ; cần thiết kế ranh giới chuỗi và ngoại lệ được kiểm soát.
-7. **Nhầm chống vòng lặp với chống replay:** hai bài toán liên quan nhưng có điều kiện nhận diện và biện pháp xử lý riêng.
+1. **Checking only the JWT signature:** a cryptographically valid token can still form a policy-violating delegation chain.
+2. **Counting only nested actors in `act`:** not guaranteed to equal exchange count or service path; absence of an actor claim does not mean a fresh chain either.
+3. **Trusting `hops` from request parameters:** clients can tamper with counters or erase history to request infinite tokens.
+4. **Limiting only TTL:** short-lived token chains can still be minted rapidly without `maxHops`/rate limits.
+5. **Assuming every exchange grants extra permissions:** switching audience never implies adding scopes or skipping delegation checks.
+6. **Banning all revisits without examining business logic:** can break legitimate workflows; design bounded chains and controlled exceptions instead.
+7. **Confusing loop prevention with replay prevention:** two related problems with distinct detection criteria and mitigations.
 
-## 9. Checklist áp dụng trong production
+## 9. Production adoption checklist
 
-- [ ] Xác định rõ **đơn vị đếm hop**, điểm bắt đầu và ranh giới kết thúc chuỗi exchange.
-- [ ] Chuẩn hóa định danh caller/target, thiết lập maxHops và allowlist chuyển tiếp.
-- [ ] Bảo đảm STS lấy path/hops từ token đã xác thực hoặc lưu trữ tin cậy.
-- [ ] Kiểm tra audience, issuer, expiration, quyền ủy quyền và scope ở từng hop.
-- [ ] Không phát hành token con có thời hạn vượt giới hạn token cha.
-- [ ] Chặn chu trình hoặc cấu hình ngoại lệ nghiệp vụ có giới hạn rõ ràng.
-- [ ] Bảo vệ token trước đánh cắp/phát lại theo mô hình token được chọn.
-- [ ] Giới hạn rate, concurrency, retry và ghi metrics mà không lộ token.
-- [ ] Kiểm thử chain dài, cycle, giả mạo metadata, chuyển issuer và fan-out.
+- [ ] Clearly define the **hop counting unit**, starting point, and termination boundaries of exchange chains.
+- [ ] Normalize caller/target identifiers, configure `maxHops`, and define transition allowlists.
+- [ ] Ensure the STS reads path/hops from verified tokens or trusted storage.
+- [ ] Check audience, issuer, expiration, delegation rights, and scope at each hop.
+- [ ] Never issue child tokens with lifetimes exceeding the parent token's limit.
+- [ ] Block cycles or configure explicitly bounded business exceptions.
+- [ ] Protect tokens against theft/replay per the chosen token model.
+- [ ] Bound rates, concurrency, and retries, and emit metrics without leaking tokens.
+- [ ] Test long chains, cycles, metadata spoofing, cross-issuer transitions, and fan-out.
 
-## Ghi nhớ
+## Takeaways
 
-**Đừng coi mỗi token exchange hợp lệ là bằng chứng cả chuỗi hợp lệ.** Với OAuth 2.0/OIDC và microservices, STS phải kiểm soát quyền của từng lần đổi token **và** trạng thái ủy quyền xuyên suốt chuỗi: giới hạn độ sâu, nhận biết dịch vụ đã đi qua, áp chính sách chuyển tiếp, giữ quyền ở mức tối thiểu và không cho token con kéo dài tuổi thọ trái phép. RFC 8693 cung cấp giao thức đổi token; giới hạn chuỗi cụ thể là trách nhiệm thiết kế và thực thi của hệ thống.
+**Do not treat each valid token exchange as proof that the entire chain is valid.** With OAuth 2.0/OIDC and microservices, the STS must control both individual exchange permissions **and** end-to-end delegation state: bound depth, track traversed services, enforce transition policies, keep privileges minimal, and prevent child tokens from illicitly extending lifetime. RFC 8693 provides the token exchange protocol; specific chain bounds are the system's design and enforcement responsibility.
 
-### Tài liệu tham khảo
+### Reference standards
 
-- IETF RFC 8693 — *OAuth 2.0 Token Exchange* (subject/actor token, act, may_act): https://www.rfc-editor.org/rfc/rfc8693
+- IETF RFC 8693 — *OAuth 2.0 Token Exchange* (subject/actor token, `act`, `may_act`): https://www.rfc-editor.org/rfc/rfc8693
 - IETF RFC 8705 — *OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens*: https://www.rfc-editor.org/rfc/rfc8705
 - IETF RFC 9449 — *OAuth 2.0 Demonstrating Proof of Possession (DPoP)*: https://www.rfc-editor.org/rfc/rfc9449

@@ -1,23 +1,23 @@
-# HTTP method viết hoa trong canonical request dùng HMAC
+# Uppercase HTTP Methods in HMAC Canonical Requests
 
-Trong một giao thức **HMAC request authentication**, client và verifier phải tạo ra **cùng một dãy byte** để tính chữ ký. Dù chỉ chiếm vài ký tự trong HTTP request, **method** là thành phần quan trọng: `GET`, `POST`, `PUT` hay `DELETE` xác định ý nghĩa hành động mà server có thể thực hiện. Nếu method bị đổi nhưng không nằm trong dữ liệu được ký, một chữ ký HMAC hợp lệ có thể bị tái sử dụng cho hành động khác.
+In an **HMAC request authentication** protocol, the client and verifier must produce the **exact same byte sequence** to compute the signature. Even though it occupies only a few characters in an HTTP request, the **method** is a critical component: `GET`, `POST`, `PUT`, or `DELETE` defines the action semantics the server may execute. If the method can be altered because it is excluded from the signed data, a valid HMAC signature could be reused for a different action.
 
-Bài **“Method viết hoa”** thuộc chương **HTTP method** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng **shared secret** và canonical request gồm phương thức, URI, header hoặc body theo hợp đồng ký, kết hợp xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Bài học giải thích chính xác khi nào cần viết hoa method, tại sao **không được tự đổi chữ thường thành chữ hoa** tại verifier, và cách bảo vệ method thực sự được router/backend xử lý.
+The **"Uppercase method"** lesson belongs to the **HTTP method** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module designs HTTP request authentication using a **shared secret** and a canonical request containing the method, URI, headers, or body per signing contract, combined with signature verification, replay protection via timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing authentication from authorization. This lesson explains precisely when methods are uppercase, why the verifier **must not automatically convert lowercase to uppercase**, and how to protect the method actually processed by the router/backend.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **quy ước viết hoa** các HTTP method chuẩn với **tính phân biệt chữ hoa/chữ thường** của method token theo HTTP semantics.
-2. Giải thích vì sao canonical request phải chứa method đã được kiểm tra và phải khớp với method thực sự được xử lý.
-3. Xây chính sách allowlist, từ chối `post`/`PoSt` khi endpoint yêu cầu `POST` và không vô tình chấp nhận một extension method khác.
-4. Nhận diện rủi ro từ `X-HTTP-Method-Override`, proxy/gateway rewrite, HTTP/2 `:method`, CORS preflight và các framework filter.
-5. Viết ví dụ Java 17 ký và kiểm tra method bằng HMAC-SHA256, body digest, timestamp/nonce và so sánh tag an toàn.
-6. Thiết kế kiểm thử tampering, case mismatch, replay, key rotation và authorization.
+1. Distinguish the **uppercase convention** for standard HTTP methods from the **case sensitivity** of method tokens under HTTP semantics.
+2. Explain why the canonical request must contain the validated method and must match the method actually executed.
+3. Build an allowlist policy rejecting `post`/`PoSt` when an endpoint requires `POST` without accidentally accepting a different extension method.
+4. Identify risks from `X-HTTP-Method-Override`, proxy/gateway rewrites, HTTP/2 `:method`, CORS preflight, and framework filters.
+5. Write a Java 17 example signing and verifying the method with HMAC-SHA256, body digest, timestamp/nonce, and safe tag comparison.
+6. Design tests for tampering, case mismatch, replay, key rotation, and authorization.
 
-## 2. “Method viết hoa” thực sự nghĩa là gì?
+## 2. What does "uppercase method" actually mean?
 
-Một HTTP/1.1 request bắt đầu bằng request line:
+An HTTP/1.1 request begins with a request line:
 
 ~~~http
 POST /v1/transfers?dryRun=false HTTP/1.1
@@ -27,9 +27,9 @@ Content-Type: application/json
 {"from":"A","to":"B","amount":250000}
 ~~~
 
-`POST` là **method token**. Các method phổ biến được định nghĩa bằng tên viết hoa ASCII: `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`; nhiều API còn sử dụng `PATCH`. Đây là tên method, **không phải tên header**.
+`POST` is a **method token**. Common methods are defined with uppercase ASCII names: `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`; many APIs also use `PATCH`. These are method names, **not header names**.
 
-Theo HTTP semantics, **method token phân biệt chữ hoa và chữ thường (case-sensitive)**. Do đó:
+Under HTTP semantics, **method tokens are case-sensitive**. Thus:
 
 ~~~text
 POST   != post
@@ -38,35 +38,35 @@ GET    != get
 PATCH  != Patch
 ~~~
 
-Hệ thống có thể định nghĩa extension method riêng với cách viết khác, nhưng `post` **không tự động là bí danh tiêu chuẩn của `POST`**. Việc một framework hoặc proxy chấp nhận `post` như `POST` là hành vi của implementation/configuration đó, không phải căn cứ để hợp đồng HMAC gộp hai giá trị.
+A system may define its own extension method with different casing, yet `post` **is not automatically a standard alias for `POST`**. The fact that a framework or proxy accepts `post` as `POST` is a quirk of that implementation/configuration, not justification for an HMAC contract to merge the two values.
 
-| Dữ liệu | HTTP có phân biệt chữ hoa/thường? | Cách xử lý trong bài |
+| Data | Is HTTP case-sensitive? | How handled in this lesson |
 | --- | --- | --- |
-| Method token: `POST` | **Có** | Chỉ chấp nhận dạng chính xác được endpoint allowlist. |
-| Method token: `post` | **Có** | Không tự uppercase rồi xem là `POST`; từ chối nếu không được định nghĩa riêng. |
-| Header field name: `Content-Type` / `content-type` | **Không** theo quy tắc tên trường HTTP | Hợp đồng có thể chuẩn hóa **tên header** về chữ thường. |
-| Header field value: `application/json` | Tùy định nghĩa ngữ nghĩa của field | Không tự áp dụng quy tắc của method vào tất cả header values. |
-| Path, query và body | Có quy tắc riêng theo URI/ứng dụng/byte | Không tự lowercase/uppercase vì có thể đổi tài nguyên hay nội dung. |
+| Method token: `POST` | **Yes** | Accept only exact forms in the endpoint allowlist. |
+| Method token: `post` | **Yes** | Do not auto-uppercase and treat as `POST`; reject unless separately defined. |
+| Header field name: `Content-Type` / `content-type` | **No** per HTTP field-name rules | Contract may normalize **header names** to lowercase. |
+| Header field value: `application/json` | Depends on field semantic definition | Do not blindly apply method casing rules to all header values. |
+| Path, query, and body | Have own URI/application/byte rules | Never auto-lowercase/uppercase as it can change the resource or content. |
 
-Vì thế **“canonical method viết hoa”** nên hiểu là: **client phát ra đúng method chuẩn bằng chữ hoa và verifier chỉ chấp nhận token chính xác theo chính sách**. Không phải “verifier lấy mọi chuỗi nhận được rồi gọi `toUpperCase()`”.
+Therefore **"canonical uppercase method"** should be understood as: **the client emits the exact standard uppercase method and the verifier accepts only exact tokens matching policy**. It does not mean "the verifier takes any received string and calls `toUpperCase()`."
 
-### 2.1. Tại sao không gọi toUpperCase một cách mù quáng?
+### 2.1. Why not call `toUpperCase` blindly?
 
-Giả sử verifier làm:
+Suppose a verifier does:
 
 ~~~java
-// KHÔNG KHUYẾN NGHỊ: có thể làm mất khác biệt của method token.
+// NOT RECOMMENDED: can erase method token distinctions.
 String canonicalMethod =
     receivedMethod.toUpperCase(java.util.Locale.ROOT);
 ~~~
 
-Nếu nhận `post` mà vẫn xác minh bằng canonical `POST`, hệ thống có thể chấp nhận một token khác với token client đã thực sự gửi. Nguy hiểm hơn, proxy, gateway và backend có thể định tuyến hoặc phân quyền theo các quy tắc khác nhau: tầng xác minh coi `post` như `POST`, tầng xử lý khác lại coi đó là extension method hoặc route khác.
+If it receives `post` and still verifies using canonical `POST`, the system accepts a token different from what the client actually transmitted. Worse, proxy, gateway, and backend might route or authorize under different rules: the verification layer treats `post` as `POST`, while another layer treats it as an extension method or a different route.
 
-`Locale.ROOT` giúp phép chuyển chữ hoa mang tính xác định cho một số nghiệp vụ text, nhưng **không** biến việc gộp các HTTP method vốn case-sensitive thành một thiết kế đúng. Đối với API chỉ hỗ trợ các method chuẩn viết hoa, hãy **kiểm tra sự khớp chính xác** và từ chối biến thể khác. Nếu buộc phải hỗ trợ alias vì yêu cầu legacy, cần một hợp đồng giao thức riêng, mapping rõ tại trust boundary, và cùng một method đã được xác minh phải được sử dụng để route, authorize và thực thi.
+`Locale.ROOT` makes case conversion deterministic for certain text operations, yet it **does not** turn merging case-sensitive HTTP methods into a sound design. For APIs supporting only standard uppercase methods, **enforce an exact match** and reject other variants. If legacy requirements force supporting an alias, define an explicit protocol contract, map unambiguously at the trust boundary, and ensure the exact same verified method drives routing, authorization, and execution.
 
-## 3. Vai trò của method trong chữ ký HMAC
+## 3. The role of method in HMAC signatures
 
-HMAC-SHA256 tính mã xác thực từ shared secret và dãy byte canonical:
+HMAC-SHA256 computes an authentication tag from a shared secret and canonical bytes:
 
 ~~~text
 bodyHash     = lowerHex(SHA256(bodyBytes))
@@ -75,7 +75,7 @@ canonical    = JoinWithLF(version, method, requestTarget,
 signatureB64 = Base64(HMAC_SHA256(secretBytes, UTF8(canonical)))
 ~~~
 
-Nếu canonical **không có method**, hai request sau có thể có cùng HMAC dù hành động khác nhau:
+If the canonical string **omits the method**, two requests can yield the same HMAC despite differing actions:
 
 ~~~http
 GET /v1/orders/42 HTTP/1.1
@@ -87,21 +87,21 @@ DELETE /v1/orders/42 HTTP/1.1
 Host: api.example.test
 ~~~
 
-Đối thủ có thể thay `GET` thành `DELETE` khi proxy có quyền sửa request, và nếu các thành phần được ký khác giữ nguyên, chữ ký không thay đổi. Kết quả thực tế còn phụ thuộc router/authorization, nhưng đó là một **lỗ hổng phạm vi ký** cần loại bỏ ngay từ hợp đồng.
+An adversary able to alter a request at a proxy can swap `GET` to `DELETE`, and if all other signed fields stay unchanged, the signature remains valid. Actual execution still depends on routing/authorization, yet this is a **signing-scope flaw** to eliminate directly in the contract.
 
-Khi method nằm trong canonical, đổi một byte từ `GET` sang `DELETE` làm **dữ liệu HMAC khác**. Đối thủ không biết secret sẽ không thể tạo tag mới hợp lệ theo giả định an toàn của HMAC.
+When the method is inside the canonical request, changing one byte from `GET` to `DELETE` yields **different HMAC input**. Without the secret, an adversary cannot forge a valid new tag under standard HMAC security assumptions.
 
-| Trường hợp | Method được ký? | Kết luận |
+| Case | Method signed? | Conclusion |
 | --- | --- | --- |
-| Chỉ ký body digest | Không | Proxy có thể đổi method mà body/tag vẫn khớp. |
-| Ký method nhưng không ký URI | Có, URI không | Có thể đổi route/tài nguyên mà chữ ký vẫn đúng; vẫn không an toàn. |
-| Ký method + raw URI + header nghiệp vụ + body digest | Có | Phát hiện thay đổi ở các trường đã ký, nếu verifier nhận cùng representation. |
-| Ký đủ nhưng thiếu nonce store | Có | Request nguyên văn vẫn có thể bị replay trong cửa sổ timestamp. |
-| Ký đủ nhưng backend thiếu phân quyền | Có | HMAC hợp lệ vẫn có thể thực hiện hành động ngoài quyền được cấp. |
+| Sign only body digest | No | Proxy can change method while body/tag still match. |
+| Sign method without URI | Yes, URI no | Route/resource can be swapped while signature passes; still unsafe. |
+| Sign method + raw URI + business headers + body digest | Yes | Detects tampering in signed fields when verifier sees the same representation. |
+| Sign everything, but lack nonce store | Yes | Exact request can still be replayed inside timestamp window. |
+| Sign everything, but backend lacks authorization | Yes | Valid HMAC can still perform actions beyond granted scope. |
 
-**Phương thức, URI và body phải đi cùng nhau** trong đánh giá an ninh: `DELETE /v1/orders/42` khác `DELETE /v1/orders/43`, và `POST` chuyển tiền với số tiền khác trong body cũng là thao tác khác.
+**Method, URI, and body must go together** in security analysis: `DELETE /v1/orders/42` differs from `DELETE /v1/orders/43`, and a transfer `POST` with a different body amount is a different operation.
 
-## 4. Cách xác định method trong HTTP/1.1, HTTP/2 và gateway
+## 4. Determining the method in HTTP/1.1, HTTP/2, and gateways
 
 ### 4.1. HTTP/1.1: request line
 
@@ -110,11 +110,11 @@ POST /v1/payments?currency=VND HTTP/1.1
 Host: api.example.test
 ~~~
 
-Method là token trước dấu cách đầu tiên của request line. HTTP stack cần parse/validate token theo chuẩn. Tại server Java dùng Servlet, `HttpServletRequest.getMethod()` cung cấp method mà container nhìn thấy, nhưng một **filter/adapter** có thể đã sửa cách trình bày hoặc phương thức có hiệu lực trước khi controller nhận request.
+The method is the token before the first space in the request line. The HTTP stack must parse/validate tokens per spec. On a Java Servlet server, `HttpServletRequest.getMethod()` returns the method observed by the container, yet a **filter/adapter** could alter how it is presented or the effective method before the controller receives the request.
 
-### 4.2. HTTP/2 và HTTP/3: pseudo-header :method
+### 4.2. HTTP/2 and HTTP/3: `:method` pseudo-header
 
-Trong HTTP/2 và HTTP/3, không có request line dạng text `POST /... HTTP/1.1`. Method được mang bởi **pseudo-header `:method`**, chẳng hạn:
+In HTTP/2 and HTTP/3, there is no text request line like `POST /... HTTP/1.1`. The method is carried by the **`:method` pseudo-header**, for example:
 
 ~~~text
 :method: POST
@@ -124,33 +124,33 @@ Trong HTTP/2 và HTTP/3, không có request line dạng text `POST /... HTTP/1.1
 content-type: application/json
 ~~~
 
-Tên pseudo-header `:method` viết chữ thường là **tên trường protocol**, còn **giá trị `POST` vẫn là method token và vẫn phân biệt chữ hoa/thường**. Không nhầm quy tắc tên header HTTP/2 phải viết chữ thường với quy tắc chuyển **giá trị method** sang chữ thường.
+The lowercase pseudo-header name `:method` is a **protocol field name**, while **the `POST` value remains a case-sensitive method token**. Never confuse HTTP/2's lowercase header-name rule with lowercasing **method values**.
 
-Gateway chuyển HTTP/2 thành HTTP/1.1 cần bảo đảm:
+A gateway translating HTTP/2 to HTTP/1.1 must ensure:
 
-- Giá trị `:method` truyền thành method được backend hiểu **cùng một nghĩa**.
-- `:path` chuyển sang request target phù hợp hợp đồng ký; không tự decode hoặc sắp xếp query gây khác canonical.
-- `:authority` và `Host` được xác thực/ràng buộc theo chính sách audience; không tin `X-Forwarded-Host` do bên ngoài tự cung cấp.
-- Nếu gateway rewrite hoặc lọc method, điểm verify phải nằm **trước khi** đổi ý nghĩa bảo mật hoặc có cơ chế metadata gốc đáng tin và mapping chặt chẽ.
+- The `:method` value translates to a method the backend interprets with the **exact same meaning**.
+- `:path` maps to the request target per signing contract; never auto-decode or sort queries causing canonical divergence.
+- `:authority` and `Host` are validated/bound per audience policy; never trust externally supplied `X-Forwarded-Host`.
+- If the gateway rewrites or filters methods, verification must sit **before** any security-semantic change, or rely on trusted original metadata with strict mapping.
 
-### 4.3. Method được verify phải là method được thực thi
+### 4.3. The verified method must be the executed method
 
 ~~~mermaid
 flowchart LR
-    C["Client ký POST + URI + headers + body digest"] --> P["Proxy hoặc gateway"]
-    P --> V["Verifier HMAC"]
+    C["Client signs POST + URI + headers + body digest"] --> P["Proxy or gateway"]
+    P --> V["HMAC Verifier"]
     V --> R["Router / method override filter"]
     R --> B["Backend action"]
     style R fill:#fff2d6,stroke:#c99121,color:#593b00
 ~~~
 
-Nếu verifier kiểm tra `POST` nhưng một filter **sau verify** biến request thành `DELETE`, backend có thể thực hiện một hành động **không phải hành động đã ký**. Điều này là một dạng **time-of-check/time-of-use gap** trong thiết kế ủy quyền. Đừng chỉ nhìn thứ tự đặt một filter để kết luận an toàn; cần biết vị trí thực hiện method override, routing và authorization trong stack cụ thể.
+If the verifier checks `POST`, yet a **post-verification** filter turns the request into `DELETE`, the backend can execute an action **that was not the signed action**. This is a **time-of-check/time-of-use gap** in authorization design. Never infer safety merely from one filter's placement; verify where method override, routing, and authorization execute across the specific stack.
 
-Thiết kế nên bảo đảm **method thực thi = method được ký và đã verify**, đồng thời route/authorization dựa trên cùng dữ liệu đó. Nếu một proxy không tin cậy đã thay method trước verifier, chữ ký phải sai; nếu proxy thay method sau verifier, cần kênh nội bộ có xác thực và kiểm soát toàn bộ hop để tránh bypass.
+The design must guarantee **executed method = signed and verified method**, with routing and authorization driven by that same data. If an untrusted proxy alters the method before the verifier, the signature must fail; if a proxy alters it after the verifier, an authenticated internal channel and end-to-end hop control are required to prevent bypass.
 
-## 5. Method override: lỗ hổng thường bị bỏ sót
+## 5. Method override: a frequently overlooked vulnerability
 
-Một số web framework hoặc ứng dụng legacy hỗ trợ **HTTP method override** qua header hoặc tham số:
+Some web frameworks or legacy apps support **HTTP method override** via a header or parameter:
 
 ~~~http
 POST /v1/orders/42 HTTP/1.1
@@ -158,29 +158,29 @@ X-HTTP-Method-Override: DELETE
 Content-Type: application/json
 ~~~
 
-Hoặc qua query/form field như `_method=DELETE`. Đây là cơ chế ứng dụng tự định nghĩa, **không** làm đổi method thực tế trên dây từ `POST` thành `DELETE`. Tuy nhiên, nếu router áp dụng override, backend có thể hành xử như nhận DELETE.
+Or via a query/form field like `_method=DELETE`. This is an application-defined mechanism and **does not** change the wire method from `POST` to `DELETE`. Yet if the router applies the override, the backend can behave as if it received `DELETE`.
 
-Giả sử hệ thống:
+Suppose a system does this:
 
-1. Client chỉ ký method trên dây là `POST`.
-2. Verifier chấp nhận chữ ký `POST`.
-3. Một middleware phía sau tin `X-HTTP-Method-Override: DELETE` không được ký và gọi handler xóa.
+1. Client signs only the wire method `POST`.
+2. Verifier accepts the `POST` signature.
+3. Downstream middleware trusts the unsigned `X-HTTP-Method-Override: DELETE` and invokes the delete handler.
 
-Kẻ tấn công sửa hoặc thêm override header có thể làm backend thực thi thao tác **không được ràng buộc trong HMAC**.
+An attacker adding or altering the override header can cause the backend to run an operation **not bound by HMAC**.
 
-**Lựa chọn khuyến nghị cho HMAC API mới:** **vô hiệu hóa method override** trên các route được ký, reject các override header/field không được cho phép, chỉ định tuyến theo method HTTP thực nhận đã được xác minh. Nếu vì tương thích bắt buộc hỗ trợ override, phải định nghĩa rõ **wire method + effective method + override value + URI** trong hợp đồng ký, kiểm tra trước khi thực thi và bảo đảm cùng effective method được dùng cho authorization. Không tự tạo “đường tương thích” bằng cách bỏ method khỏi HMAC.
+**Recommended choice for new HMAC APIs:** **disable method override** on signed routes, reject disallowed override headers/fields, and route strictly on the verified actual HTTP method. If compatibility mandates supporting overrides, explicitly define **wire method + effective method + override value + URI** in the signing contract, validate before execution, and ensure the same effective method governs authorization. Never create a "compatibility path" by removing the method from HMAC.
 
-| Vùng rủi ro | Dấu hiệu | Cách phòng vệ |
+| Risk area | Symptom | Defense |
 | --- | --- | --- |
-| Override header không ký | `X-HTTP-Method-Override: DELETE` làm thay handler | Disable hoặc reject; nếu hỗ trợ thì đưa hiệu lực và giá trị override vào hợp đồng ký. |
-| Override query/form | `_method=PUT` được middleware hiểu nhưng HMAC chỉ ký POST | Không hỗ trợ trên route ký hoặc canonical hóa/verify đúng dữ liệu điều khiển hiệu lực. |
-| Proxy/gateway tự đổi method | Client ký `POST`, backend nhận `PATCH` | Verify tại trust boundary thích hợp và kiểm tra method thực thi. |
-| Framework filter chạy sai thứ tự | HMAC verify trước nhưng filter sau thay method | Kiểm tra filter chain, đặt routing/authorization dựa trên dữ liệu đã xác minh. |
-| Cache hoặc policy không phân biệt method | GET được cho là giống HEAD hoặc POST | Cấu hình cache/policy đúng ngữ nghĩa method; không gộp method trong chữ ký. |
+| Unsigned override header | `X-HTTP-Method-Override: DELETE` switches handlers | Disable or reject; if supported, bind effective value and override into contract. |
+| Query/form override | `_method=PUT` honored by middleware while HMAC signs POST | Disable on signed routes or canonicalize/verify exact effective control inputs. |
+| Proxy/gateway silently changes method | Client signs `POST`, backend receives `PATCH` | Verify at appropriate trust boundary and validate executed method. |
+| Wrong framework filter ordering | HMAC verifies first, later filter swaps method | Audit filter chain; drive routing/authorization from verified data. |
+| Cache or policy ignores method | GET treated like HEAD or POST | Configure caches/policies per method semantics; never merge methods in signatures. |
 
-## 6. Hợp đồng canonical request mẫu với method viết hoa
+## 6. Sample canonical request contract with uppercase method
 
-Hợp đồng **HMAC-METHOD-V1** sau chỉ là **ví dụ học tập**, không phải một chuẩn bắt buộc cho mọi dịch vụ:
+The following **HMAC-METHOD-V1** contract is **solely an educational example**, not a mandatory standard across all services:
 
 ~~~text
 HMAC-METHOD-V1
@@ -195,23 +195,23 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Các placeholder `<...>` mô tả nơi điền giá trị thật. Quy ước:
+`<...>` placeholders show where real values belong. Conventions:
 
-1. **Method:** chỉ `POST` viết hoa ASCII được phép ở route thanh toán của ví dụ. Verifier so sánh **chính xác** `"POST".equals(receivedMethod)`; không gọi `toUpperCase` hoặc `equalsIgnoreCase`.
-2. **Raw request target:** raw path + raw query theo đúng request thực gửi; giữ thứ tự query/percent-encoding và xác minh route thực thi tương ứng. `/v1/payments` là route; `currency=VND` và `dryRun=false` ảnh hưởng nghiệp vụ nên nằm trong phạm vi ký.
-3. **Audience:** literal `payments-api` chỉ được dùng khi verifier thực sự bảo vệ đúng dịch vụ này; không lấy audience từ header forwarded không xác thực.
-4. **Client/key ID:** field đã ký, verifier tra đúng secret theo cặp identity và key ID, kiểm tra audience, thời hạn và key rotation.
-5. **Timestamp/nonce:** epoch seconds dạng ASCII thập phân chính tắc và nonce 128 bit ngẫu nhiên dạng 32 hex chữ thường; server kiểm tra freshness và claim nonce nguyên tử.
-6. **Content-Type:** đúng `application/json` theo hợp đồng; từ chối các biến thể/duplicate nếu chưa được quy định.
-7. **Body hash:** SHA-256 của **body bytes thực gửi**, mã hóa 64 ký tự hex chữ thường; verifier tính lại từ body bytes thực nhận.
-8. **Delimiter:** nối các dòng bằng đúng **LF (0x0A)**, **không** thêm LF cuối; canonical string mã hóa **UTF-8**.
-9. **Signature:** HMAC-SHA256 trên toàn bộ canonical bytes, tag đầy đủ **32 byte**, gửi bằng **Base64 chuẩn có padding** trong `X-Signature`; không đưa chính `X-Signature` vào dữ liệu ký.
+1. **Method:** only uppercase ASCII `POST` is allowed on this example payment route. Verifier compares **exactly** `"POST".equals(receivedMethod)`; never call `toUpperCase` or `equalsIgnoreCase`.
+2. **Raw request target:** raw path + raw query matching the actual transmitted request; preserve query order/percent-encoding and ensure executed routing matches. `/v1/payments` is the route; `currency=VND` and `dryRun=false` affect business logic and thus sit within signing scope.
+3. **Audience:** literal `payments-api` only when the verifier genuinely guards that service; never derive audience from unauthenticated forwarded headers.
+4. **Client/key ID:** signed fields; verifier fetches the right secret by identity and key ID, checking audience, expiry, and key rotation.
+5. **Timestamp/nonce:** canonical ASCII decimal epoch seconds and a random 128-bit nonce as 32 lowercase hex characters; server checks freshness and claims nonce atomically.
+6. **Content-Type:** exact `application/json` per contract; reject variants/duplicates unless defined.
+7. **Body hash:** SHA-256 of **actually sent body bytes**, encoded as 64 lowercase hex characters; verifier recomputes from actually received body bytes.
+8. **Delimiter:** join lines with exact **LF (0x0A)**, **no** trailing LF; canonical string encoded in **UTF-8**.
+9. **Signature:** HMAC-SHA256 over full canonical bytes, full **32-byte** tag, sent as **standard padded Base64** in `X-Signature`; never include `X-Signature` itself in the signed data.
 
-Nếu API cần `GET`, `PUT`, `PATCH` hoặc `DELETE`, có thể dùng cùng một định dạng canonical nhưng **mỗi route cần method allowlist phù hợp**. Ví dụ `GET /v1/orders/42` không được tự động dùng lại chữ ký của `HEAD /v1/orders/42`, dù HEAD có quan hệ ngữ nghĩa với GET. Nếu API hỗ trợ extension method như `PROPFIND`, tên của method phải được đưa vào contract **đúng nguyên dạng** và được allowlist riêng.
+If an API needs `GET`, `PUT`, `PATCH`, or `DELETE`, it can share the same canonical format while **each route enforces its own method allowlist**. For instance, `GET /v1/orders/42` must never automatically reuse a signature from `HEAD /v1/orders/42`, even though HEAD relates semantically to GET. If an API supports an extension method like `PROPFIND`, its name must appear in the contract **verbatim** and be explicitly allowlisted.
 
-### 6.1. Dạng viết hoa không có nghĩa bỏ method khỏi HMAC
+### 6.1. Uppercase form does not mean dropping method from HMAC
 
-Một cách triển khai sai là:
+A broken implementation looks like:
 
 ~~~text
 if method in {"GET", "POST", "DELETE"} then
@@ -220,17 +220,17 @@ else
     reject
 ~~~
 
-Mặc dù có allowlist, `GET` và `DELETE` có thể tạo cùng canonical nếu URI/bodyHash giống nhau. **Validate method và ký method là hai việc khác nhau**, đều cần thiết.
+Despite the allowlist, `GET` and `DELETE` yield the same canonical string when URI/bodyHash match. **Validating the method and signing the method are two separate tasks**, both required.
 
-### 6.2. Chuẩn hóa tên header khác chuẩn hóa method
+### 6.2. Normalizing header names differs from normalizing methods
 
-Hợp đồng mẫu sử dụng `x-client-id`, `x-timestamp` và `content-type` trong canonical, dù HTTP client có thể gửi header với chữ hoa đầu từ như `X-Client-Id`. Đây là quy tắc **tên header**; không được suy ra rằng `post` cũng có thể đổi thành `POST`. Header values lại cần chính sách riêng về whitespace, duplicate, CR/LF và content coding.
+The sample contract uses `x-client-id`, `x-timestamp`, and `content-type` in the canonical string, even though an HTTP client may send title-cased headers like `X-Client-Id`. That is a **header-name** rule; never extrapolate that `post` can likewise be turned into `POST`. Header values require their own policies for whitespace, duplicates, CR/LF, and content codings.
 
-## 7. Java 17: ký method chính xác và từ chối sửa method
+## 7. Java 17: signing exact methods and rejecting method tampering
 
-Đoạn Java tự chứa sau dùng **HMAC-SHA256** qua `javax.crypto.Mac`, tạo request bằng `java.net.http.HttpRequest` và kiểm tra kết quả ký trong một tiến trình test. Secret được sinh ngẫu nhiên **chỉ cho ví dụ**, không gửi request ra mạng. Khi triển khai thật, client và server phải nhận **cùng secret được cấp** bằng secret manager và key ID, không tự sinh một secret riêng ở mỗi bên.
+The self-contained Java snippet below uses **HMAC-SHA256** via `javax.crypto.Mac`, builds a request with `java.net.http.HttpRequest`, and verifies signing outcomes within one test process. The secret is randomly generated **solely for the example**, with no network calls. In real deployments, client and server must receive the **same provisioned secret** via a secret manager and key ID, rather than each side generating its own.
 
-### 7.1. Ví dụ signer và verifier
+### 7.1. Signer and verifier example
 
 ~~~java
 import java.net.URI;
@@ -259,7 +259,7 @@ public final class CanonicalHttpMethodExample {
     private static final long PAST_SECONDS = 300;
     private static final long FUTURE_SECONDS = 60;
 
-    // Chỉ ví dụ: một endpoint thanh toán chỉ cho phép POST.
+    // Example only: a payment endpoint permitting only POST.
     private static final Set<String> PAYMENT_METHODS = Set.of("POST");
 
     record SignedRequest(
@@ -274,7 +274,7 @@ public final class CanonicalHttpMethodExample {
         byte[] body
     ) {}
 
-    // Trong production, replay state phải dùng storage chung có TTL.
+    // In production, replay state must use a shared store with TTL.
     static final class DemoNonceStore {
         private final Set<String> seen =
             ConcurrentHashMap.newKeySet();
@@ -285,10 +285,10 @@ public final class CanonicalHttpMethodExample {
     }
 
     static String requirePaymentMethod(String method) {
-        // Không đổi case và không dùng equalsIgnoreCase.
+        // Never alter case or use equalsIgnoreCase.
         if (method == null || !PAYMENT_METHODS.contains(method)) {
             throw new IllegalArgumentException(
-                "Method phải đúng token POST (phân biệt hoa/thường)"
+                "Method must be exact POST token (case-sensitive)"
             );
         }
         return method;
@@ -312,7 +312,7 @@ public final class CanonicalHttpMethodExample {
             String clientId, String keyId,
             String timestamp, String nonce, String bodyHash) {
         requirePaymentMethod(method);
-        // Hợp đồng mẫu chỉ chấp nhận một số format/route cố định.
+        // Sample contract accepts only fixed format/route.
         if (!TARGET.equals(rawTarget) ||
             !CLIENT_ID.equals(clientId) ||
             !KEY_ID.equals(keyId) ||
@@ -322,11 +322,11 @@ public final class CanonicalHttpMethodExample {
             !nonce.matches("[0-9a-f]{32}") ||
             bodyHash == null ||
             !bodyHash.matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("Canonical field không hợp lệ");
+            throw new IllegalArgumentException("Invalid canonical field");
         }
         return String.join("\n",
             "HMAC-METHOD-V1",
-            method,                 // Dùng token đã được kiểm tra nguyên dạng.
+            method,                 // Use validated token verbatim.
             rawTarget,
             "audience:payments-api",
             "x-client-id:" + clientId,
@@ -346,7 +346,7 @@ public final class CanonicalHttpMethodExample {
         String timestamp = Long.toString(
             clientClock.instant().getEpochSecond()
         );
-        byte[] randomNonce = new byte[16]; // 128 bit
+        byte[] randomNonce = new byte[16]; // 128 bits
         RANDOM.nextBytes(randomNonce);
         String nonce = HexFormat.of().formatHex(randomNonce);
         String bodyHash = sha256Hex(body);
@@ -370,8 +370,8 @@ public final class CanonicalHttpMethodExample {
     static boolean verify(SignedRequest request, byte[] secret,
             Clock serverClock, DemoNonceStore nonceStore)
             throws GeneralSecurityException {
-        // Production phải lấy method từ HTTP parser tại boundary đáng tin.
-        // Từ chối thay vì tự uppercase "post" thành "POST".
+        // Production must read method from HTTP parser at trusted boundary.
+        // Reject instead of uppercasing "post" to "POST".
         if (request == null ||
             !PAYMENT_METHODS.contains(request.method()) ||
             request.body() == null ||
@@ -410,7 +410,7 @@ public final class CanonicalHttpMethodExample {
         } catch (IllegalArgumentException badBase64) {
             return false;
         }
-        // Full HMAC-SHA256 = 32 byte, không chấp nhận prefix ngắn.
+        // Full HMAC-SHA256 = 32 bytes; no short prefixes accepted.
         if (supplied.length != 32 ||
             !Base64.getEncoder().encodeToString(supplied)
                 .equals(request.signature())) {
@@ -423,19 +423,19 @@ public final class CanonicalHttpMethodExample {
         if (!MessageDigest.isEqual(expected, supplied)) {
             return false;
         }
-        // Chỉ claim nonce SAU khi HMAC hợp lệ.
+        // Claim nonce ONLY after HMAC passes.
         return nonceStore.claim(request.clientId(), request.nonce());
     }
 
     public static void main(String[] args) throws Exception {
         byte[] secret = new byte[32];
-        RANDOM.nextBytes(secret); // Chỉ dùng cho test một tiến trình.
+        RANDOM.nextBytes(secret); // Single-process test use only.
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
         );
         SignedRequest request = sign(secret, fixed);
 
-        // HTTP client gửi đúng "POST", không phải "post".
+        // HTTP client sends exact "POST", not "post".
         HttpRequest httpRequest = HttpRequest.newBuilder(
                 URI.create("https://api.example.test" + request.rawTarget()))
             .header("Content-Type", CONTENT_TYPE)
@@ -448,11 +448,11 @@ public final class CanonicalHttpMethodExample {
             .POST(HttpRequest.BodyPublishers.ofByteArray(request.body()))
             .build();
         if (!"POST".equals(httpRequest.method())) {
-            throw new AssertionError("HTTP client method bị thay đổi");
+            throw new AssertionError("HTTP client method was altered");
         }
 
         if (!verify(request, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("POST nguyên vẹn phải hợp lệ");
+            throw new AssertionError("Intact POST must pass");
         }
         SignedRequest lower = new SignedRequest(
             "post", request.rawTarget(), request.clientId(),
@@ -460,7 +460,7 @@ public final class CanonicalHttpMethodExample {
             request.bodyHash(), request.signature(), request.body()
         );
         if (verify(lower, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("post phải bị từ chối");
+            throw new AssertionError("post must be rejected");
         }
         SignedRequest changed = new SignedRequest(
             "DELETE", request.rawTarget(), request.clientId(),
@@ -468,146 +468,146 @@ public final class CanonicalHttpMethodExample {
             request.bodyHash(), request.signature(), request.body()
         );
         if (verify(changed, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("DELETE phải bị từ chối");
+            throw new AssertionError("DELETE must be rejected");
         }
 
         DemoNonceStore replayStore = new DemoNonceStore();
         if (!verify(request, secret, fixed, replayStore) ||
             verify(request, secret, fixed, replayStore)) {
-            throw new AssertionError("Replay phải bị từ chối");
+            throw new AssertionError("Replay must be rejected");
         }
-        System.out.println("PASS: POST viết hoa, tampering, replay");
+        System.out.println("PASS: Uppercase POST, tampering, replay");
     }
 }
 ~~~
 
-**Các giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- `SignedRequest` mô phỏng request nhận, chưa phải HTTP parser production. Verifier thật phải lấy **method, raw URI, signed headers và body bytes từ request thực nhận tại trust boundary**; không tin một object hoặc chuỗi canonical do người gọi tự khai báo.
-- `canonical` ràng buộc một endpoint cụ thể `POST /v1/payments?currency=VND&dryRun=false` để minh họa strict matching. Với nhiều route, dùng routing/allowlist cấu hình rõ và bảo đảm method được ký chính là method hiệu lực được thực thi.
-- `DemoNonceStore` chỉ dùng một JVM, không lưu TTL. Môi trường nhiều replica phải dùng **nonce store chung**, claim nguyên tử và expiry bao phủ toàn bộ cửa sổ timestamp.
-- `KEY_ID` được cố định cho dễ đọc; production chọn secret theo **client ID + key ID** và kiểm tra trạng thái active/revoked, audience và thời gian rotation trước khi xác minh.
-- Kiểm tra `Content-Type`, duplicate header, method override, Content-Encoding, raw URI ambiguity, body size và trust boundary phải xảy ra khi đọc request thật; ví dụ này tập trung vào **method đúng chữ hoa và chữ ký HMAC**.
-- Secret được tạo bằng `SecureRandom` trong test. Client/server production phải dùng **cùng một secret được phân phối an toàn**; không log key hoặc dữ liệu nhạy cảm.
+- `SignedRequest` simulates a received request and is not a production HTTP parser. A real verifier must pull **method, raw URI, signed headers, and body bytes from the actually received request at the trust boundary**, never trusting a caller-supplied object or canonical string.
+- `canonical` locks onto one specific endpoint `POST /v1/payments?currency=VND&dryRun=false` to illustrate strict matching. Across multiple routes, use explicit routing/allowlists and ensure the signed method is the effective method executed.
+- `DemoNonceStore` uses a single JVM and keeps no TTL. Multi-replica environments must use a **shared nonce store**, atomic claims, and expiration covering the entire timestamp window.
+- `KEY_ID` is fixed for readability; production selects secrets by **client ID + key ID** and verifies active/revoked status, audience, and rotation schedule before verifying.
+- Checks for `Content-Type`, duplicate headers, method overrides, Content-Encoding, raw URI ambiguity, body size, and trust boundaries must occur when reading the real request; this example focuses on **uppercase method and HMAC signature**.
+- The secret is generated with `SecureRandom` in the test. Production clients/servers must use the **same securely distributed secret**; never log keys or sensitive data.
 
-## 8. Kiểm thử sai chữ hoa/chữ thường và các phương thức đặc biệt
+## 8. Testing case mismatches and special methods
 
-### 8.1. Bảng các method thường gặp
+### 8.1. Table of common methods
 
-| Method chính tắc | Ngữ nghĩa HTTP thông thường | Lưu ý khi HMAC |
+| Canonical method | Typical HTTP semantics | HMAC notes |
 | --- | --- | --- |
-| `GET` | Lấy biểu diễn tài nguyên; thuộc nhóm safe methods | Ký `GET` chính xác, URI/query và các header cần bảo vệ. Không mặc định body GET có nghĩa thống nhất trên mọi stack. |
-| `HEAD` | Tương tự GET nhưng không truyền response content | `HEAD` và `GET` là **hai chuỗi khác nhau**, không dùng chung canonical method. |
-| `POST` | Thực hiện xử lý theo ngữ nghĩa endpoint | Dùng nonce và idempotency nếu thao tác có side effect. |
-| `PUT` | Thường dùng tạo/thay thế trạng thái tài nguyên; idempotent theo semantics khi triển khai đúng | Ký URI, body và method; phân quyền vẫn cần kiểm tra. |
-| `PATCH` | Áp dụng sửa đổi từng phần | Ký method/URI/body và các header về định dạng patch; không mặc định idempotent. |
-| `DELETE` | Yêu cầu xóa hoặc hủy trạng thái tài nguyên; idempotent theo semantics nếu triển khai đúng | Phân quyền đặc biệt quan trọng; không được đổi từ GET/POST. |
-| `OPTIONS` | Hỏi các lựa chọn giao tiếp; có thể dùng trong CORS preflight | Thường đi qua nhánh policy riêng của gateway, không tự đổi thành method nghiệp vụ. |
-| `TRACE`, `CONNECT` | Có ngữ nghĩa giao thức đặc biệt | Chỉ bật khi cần và được policy chấp nhận; không coi là API method mặc định. |
+| `GET` | Retrieve resource representation; safe method | Sign exact `GET`, URI/query, and protected headers. Never assume a GET body has uniform semantics across all stacks. |
+| `HEAD` | Same as GET without response content | `HEAD` and `GET` are **two different strings**; never share a canonical method. |
+| `POST` | Perform processing per endpoint semantics | Use nonces and idempotency if the operation has side effects. |
+| `PUT` | Usually create/replace resource state; idempotent by semantics when implemented right | Sign URI, body, and method; authorization still required. |
+| `PATCH` | Apply partial modifications | Sign method/URI/body and patch-format headers; not idempotent by default. |
+| `DELETE` | Request deletion or deactivation of resource state; idempotent by semantics when implemented right | Authorization is especially critical; must never switch from GET/POST. |
+| `OPTIONS` | Query communication options; may be used in CORS preflight | Typically routed through a separate gateway policy branch, never turned into a business method. |
+| `TRACE`, `CONNECT` | Special protocol semantics | Enable only when needed and allowed by policy; do not treat as default API methods. |
 
-Đặc tính **safe** hoặc **idempotent** của một method không xuất phát từ việc nó viết hoa hay từ chữ ký HMAC. Ví dụ một handler `GET` bị viết sai để gây side effect vẫn có thể gây hậu quả; một `POST` có idempotency key có thể xử lý retry an toàn hơn. Chữ ký không thay logic HTTP semantics và nghiệp vụ.
+A method's **safe** or **idempotent** property does not come from being uppercase or from an HMAC signature. For instance, a poorly written `GET` handler that triggers side effects can still cause harm; a `POST` with an idempotency key can handle retries more safely. Signatures do not replace HTTP semantics and business logic.
 
-### 8.2. CORS preflight, HEAD và router
+### 8.2. CORS preflight, HEAD, and the router
 
-Browser có thể gửi request `OPTIONS` để kiểm tra CORS trước khi thực hiện `POST`. Preflight là **một request khác**, không thể lấy chữ ký của POST rồi dùng cho OPTIONS. Tùy thiết kế, gateway có thể xử lý OPTIONS trong một lớp policy CORS riêng mà không yêu cầu chữ ký client. Nếu chấp nhận OPTIONS không HMAC, route này **không được cấp quyền thực hiện thao tác nghiệp vụ**. Khi xử lý `HEAD`, cũng không dùng lại chữ ký `GET` chỉ vì hai method liên quan ngữ nghĩa.
+A browser may send an `OPTIONS` request for CORS before executing `POST`. Preflight is **a different request**; you cannot take POST's signature and reuse it for OPTIONS. By design, a gateway can handle OPTIONS in a separate CORS policy layer without demanding a client signature. If unauthenticated OPTIONS is accepted, that route **must not be permitted to execute business operations**. When handling `HEAD`, likewise never reuse a `GET` signature merely because the two methods relate semantically.
 
-Trong Java Servlet/Spring, kiểm tra:
+In Java Servlet/Spring, check:
 
-- `HttpServletRequest.getMethod()` và routing thực tế có phản ánh đúng method nhận từ network không.
-- Có filter, hidden method parameter, method override header, reverse proxy hoặc adapter nào đổi method **trước/sau** điểm HMAC verify không.
-- Authorization policy có đánh giá **effective method** và tài nguyên đã được HMAC ràng buộc không.
-- Cấu hình handler có tự ánh xạ HEAD qua GET hoặc OPTIONS tự động không; các request không ký có bị giới hạn đúng phạm vi không.
+- Whether `HttpServletRequest.getMethod()` and actual routing reflect the exact method received from the network.
+- Whether any filter, hidden method parameter, method override header, reverse proxy, or adapter changes the method **before/after** HMAC verification.
+- Whether authorization policies evaluate the **effective method** and resource bound by HMAC.
+- Whether handler configurations auto-map HEAD to GET or auto-enable OPTIONS; ensure unsigned requests stay strictly scoped.
 
-## 9. Replay, key rotation và proxy/gateway
+## 9. Replay, key rotation, and proxies/gateways
 
-### 9.1. Method đã ký không tự chống replay
+### 9.1. Signing the method does not by itself prevent replay
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy có thể sao chép
+    participant P as Proxy able to duplicate
     participant V as Verifier
     participant N as Nonce store
     C->>P: POST + URI + timestamp + nonce + HMAC
-    P->>V: Chuyển nguyên request hợp lệ
-    V->>N: Claim nonce nguyên tử
-    N-->>V: Nonce mới
-    V-->>P: Chấp nhận nếu được phân quyền
-    P->>V: Replay POST nguyên vẹn
-    V->>N: Claim cùng nonce
-    N-->>V: Đã sử dụng
-    V-->>P: Từ chối replay
+    P->>V: Forward valid request intact
+    V->>N: Atomic nonce claim
+    N-->>V: Fresh nonce
+    V-->>P: Accept if authorized
+    P->>V: Replay intact POST
+    V->>N: Claim same nonce
+    N-->>V: Already used
+    V-->>P: Reject replay
 ~~~
 
-Server phải kiểm tra timestamp đã ký còn nằm trong cửa sổ cho phép (ví dụ quá khứ tối đa 300 giây và tương lai tối đa 60 giây theo **chính sách ứng dụng**, không phải mặc định HMAC). Sau khi HMAC hợp lệ, server dùng nonce store **nguyên tử, dùng chung nhiều replica** để từ chối nonce đã dùng, với TTL đủ bao phủ tuổi thọ request.
+The server must check that the signed timestamp falls within the allowed window (for example, up to 300 seconds past and 60 seconds future per **application policy**, not an HMAC default). After HMAC passes, the server uses an **atomic, multi-replica shared** nonce store to reject used nonces, with a TTL covering the request's lifetime.
 
-Một retry của `POST` có **timestamp/nonce mới** vẫn có thể thực hiện cùng giao dịch lần hai. API có side effect cần **idempotency key** được ràng buộc trong canonical và xử lý nguyên tử ở tầng nghiệp vụ.
+A retry of `POST` with a **fresh timestamp/nonce** can still execute the same transaction a second time. Side-effecting APIs require an **idempotency key** bound into the canonical request and enforced atomically at the business layer.
 
-### 9.2. Key rotation không làm mất ràng buộc method
+### 9.2. Key rotation does not weaken method binding
 
-Trong giai đoạn chuyển key, verifier có thể đồng thời chấp nhận một key ID cũ và một key ID mới theo chính sách thời gian hiệu lực. Với **mỗi key**, phải ghi rõ thuật toán, audience, allowed routes và allowed methods; key ID nằm trong canonical request, nhưng **policy được server quản lý**, không lấy từ lời tự khai của client.
+During key transition, the verifier may concurrently accept an old key ID and a new key ID per validity-window policy. For **each key**, specify allowed algorithms, audience, allowed routes, and allowed methods; the key ID sits in the canonical request, yet **policy is managed by the server**, never taken from client claims.
 
-Ví dụ key chỉ được phép tạo thanh toán (`POST /v1/payments`) không được dùng để xóa đơn hàng (`DELETE /v1/orders/42`), ngay cả khi client sở hữu đúng secret và tạo được HMAC-SHA256 hợp lệ trên method DELETE. Đó là kiểm tra **phân quyền**, không phải thất bại của thuật toán HMAC.
+For example, a key permitted only to create payments (`POST /v1/payments`) must not be allowed to delete orders (`DELETE /v1/orders/42`), even if the client possesses the valid secret and computes a valid HMAC-SHA256 on DELETE. That is an **authorization** check, not a failure of the HMAC algorithm.
 
-### 9.3. Proxy không tin cậy và lỗi diễn giải method
+### 9.3. Untrusted proxies and method misinterpretation
 
-| Sự kiện | Lỗ hổng có thể xảy ra | Cách khắc phục |
+| Event | Potential vulnerability | Remediation |
 | --- | --- | --- |
-| Proxy đổi `POST` thành `DELETE` trước verifier | Chữ ký sai nếu method nằm trong canonical | Fail closed, không bỏ method khỏi chữ ký. |
-| Proxy gửi `post`, verifier tự uppercase | Tầng verify và router có thể hiểu hai method khác nhau | Reject token không đúng allowlist; không tự case-fold. |
-| Middleware áp dụng method override sau HMAC verify | Backend thực thi method chưa được ký | Disable override hoặc bind cả effective method trong contract. |
-| HTTP/2 `:method` được gateway đổi sang HTTP/1.1 | Sai lệch method/authority/path ở các hop | Test protocol translation và verify ở boundary tin cậy. |
-| Gateway rewrite URI nhưng method giữ nguyên | Canonical/route có thể lệch | Ràng buộc cả raw URI và mapping, không chỉ method. |
-| Backend tin `X-Verified: true` từ client/proxy | Có đường bypass HMAC | Ingress xóa header ngoài; xác thực gateway→backend và chặn gọi trực tiếp. |
+| Proxy changes `POST` to `DELETE` before verifier | Signature fails if method is in canonical | Fail closed; never remove method from signature. |
+| Proxy sends `post`, verifier auto-uppercases | Verification layer and router may interpret different methods | Reject tokens outside allowlist; never auto-case-fold. |
+| Middleware applies method override after HMAC verification | Backend executes an unsigned method | Disable override or bind effective method in contract too. |
+| HTTP/2 `:method` translated to HTTP/1.1 by gateway | Method/authority/path mismatch across hops | Test protocol translation and verify at trusted boundary. |
+| Gateway rewrites URI while keeping method | Canonical/route mismatch | Bind both raw URI and mapping, not method alone. |
+| Backend trusts `X-Verified: true` from client/proxy | HMAC bypass path | Ingress strips external headers; authenticate gateway->backend and block direct calls. |
 
-HMAC không mã hóa request, không xác thực response và không ngăn proxy chặn/giữ request. Dùng **HTTPS tới điểm tin cậy phù hợp**, rate limit, timeout và cơ chế xác thực kênh nội bộ bên cạnh HMAC.
+HMAC does not encrypt requests, authenticate responses, or stop proxies from intercepting/holding requests. Combine HMAC with **HTTPS to an appropriate trust boundary**, rate limits, timeouts, and internal channel authentication.
 
-## 10. Ma trận kiểm thử method viết hoa
+## 10. Test matrix for uppercase methods
 
-Với endpoint demo chỉ cho `POST /v1/payments?currency=VND&dryRun=false`, chạy signer/verifier và ghi nhận kết quả:
+For a demo endpoint permitting only `POST /v1/payments?currency=VND&dryRun=false`, run the signer/verifier and record outcomes:
 
-| Ca thử | Dữ liệu/thao tác | Kết quả mong đợi |
+| Test case | Data / action | Expected result |
 | --- | --- | --- |
-| Happy path | `POST` được ký, method/URI/body nguyên vẹn | HMAC hợp lệ, nonce mới và authorization quyết định quyền. |
-| Chữ thường | Đổi `POST` thành `post`, giữ chữ ký cũ | **Từ chối**, không tự uppercase. |
-| Mixed case | `PoSt` hoặc `Post` | **Từ chối** theo allowlist chính xác. |
-| Đổi phương thức | `POST` thành `DELETE` nhưng giữ body và tag | Từ chối do method không được phép và/hoặc chữ ký sai. |
-| GET so với HEAD | Cùng URI nhưng ký hai method khác nhau | Canonical khác; không tái sử dụng tag. |
-| Ký method nhưng không ký URI | Giữ POST, sửa account ID trong path | Test phải phát hiện lỗi thiết kế; thêm raw URI vào canonical. |
-| Body thay đổi | Giữ method, sửa amount sau khi ký | Digest/HMAC không khớp; từ chối. |
-| Header override | `POST` cộng `X-HTTP-Method-Override: DELETE` | Từ chối/không áp dụng override trên route ký. |
-| Override query | Thêm `_method=DELETE` | Không có quyền đổi effective method; nếu policy dùng query thì query phải được ký và kiểm soát. |
-| Header trùng hoặc mơ hồ | Gửi hai `X-Signature` hoặc hai `X-Timestamp` | Từ chối trước khi route khác nhau về cách parse. |
-| HTTP/2 → HTTP/1.1 | `:method: POST` sang request line `POST` | Vẫn đúng method và canonical; không tự đổi case. |
-| CORS OPTIONS preflight | `OPTIONS` tới endpoint chỉ có POST được ký | Xử lý theo chính sách CORS giới hạn, không thực hiện nghiệp vụ POST. |
-| Key rotation | Key ID active, overlap, revoked | Chỉ chấp nhận key đúng hiệu lực/audience/method policy. |
-| Replay | Gửi lại POST có cùng HMAC/timestamp/nonce | Từ chối lần sau bằng nonce store dùng chung. |
-| Concurrent replay | Hai replica nhận cùng POST/timestamp/nonce | Tối đa một lần claim nonce thành công. |
-| Retry có nonce mới | Cùng thao tác thanh toán, chữ ký mới | Idempotency tránh tạo giao dịch lần hai. |
-| Client thiếu quyền | Client có secret hợp lệ nhưng gọi method/tài nguyên ngoài scope | Authentication có thể đúng, **authorization từ chối**. |
+| Happy path | Signed `POST`, intact method/URI/body | Valid HMAC, fresh nonce, and authorization decides access. |
+| Lowercase | Change `POST` to `post`, keep old signature | **Rejected**, never auto-uppercased. |
+| Mixed case | `PoSt` or `Post` | **Rejected** by exact allowlist. |
+| Method swap | `POST` to `DELETE` keeping body and tag | Rejected because method is disallowed and/or signature invalid. |
+| GET vs. HEAD | Same URI, signed under two different methods | Different canonicals; tags cannot be reused. |
+| Sign method without URI | Keep POST, alter account ID in path | Test must catch design flaw; add raw URI to canonical. |
+| Body altered | Keep method, alter amount after signing | Digest/HMAC mismatch; rejected. |
+| Override header | `POST` plus `X-HTTP-Method-Override: DELETE` | Rejected/ignored on signed route. |
+| Query override | Add `_method=DELETE` | Cannot alter effective method; if query is allowed by policy, query must be signed and controlled. |
+| Duplicate or ambiguous header | Send two `X-Signature` or two `X-Timestamp` headers | Rejected before layers parse differently. |
+| HTTP/2 -> HTTP/1.1 | `:method: POST` to `POST` request line | Preserves exact method and canonical; never alters casing. |
+| CORS OPTIONS preflight | `OPTIONS` to endpoint allowing only signed POST | Handled per bounded CORS policy; executes no POST business logic. |
+| Key rotation | Active, overlap, revoked key IDs | Only permitted keys within validity/audience/method policy authenticate. |
+| Replay | Resend POST with same HMAC/timestamp/nonce | Subsequent attempt rejected by shared nonce store. |
+| Concurrent replay | Two replicas receive same POST/timestamp/nonce | At most one nonce claim succeeds. |
+| Retry with fresh nonce | Same payment operation, new signature | Idempotency prevents creating a second transaction. |
+| Unauthorized client | Client holds valid secret, calls out-of-scope method/resource | Authentication may succeed; **authorization denies**. |
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Theo HTTP semantics, `POST` và `post` có phải cùng method token không? Tại sao API HMAC mới nên reject `post` thay vì tự uppercase?
-2. Vì sao canonical đã bảo vệ URI và body hash vẫn cần thêm dòng method?
-3. Trong HTTP/2, tại sao `:method` viết chữ thường không có nghĩa giá trị `POST` nên viết chữ thường?
-4. Nếu verify HMAC trên `POST` rồi filter đổi effective method thành `DELETE`, hệ thống vi phạm ranh giới tin cậy ở đâu?
-5. Một browser gửi `OPTIONS` preflight trước POST. Có thể dùng chữ ký của POST để xác thực OPTIONS không? Cách giới hạn OPTIONS như thế nào?
-6. Vì sao HMAC đúng trên `DELETE` không chứng minh client có quyền xóa tài nguyên được yêu cầu?
-7. Tại sao signed method, timestamp và nonce vẫn không đủ chống retry giao dịch có nonce mới?
+1. Under HTTP semantics, are `POST` and `post` the same method token? Why should a new HMAC API reject `post` instead of auto-uppercasing it?
+2. Why does a canonical string that already protects URI and body hash still need a method line?
+3. In HTTP/2, why does lowercase `:method` not mean the `POST` value should be lowercase?
+4. If HMAC verifies `POST` and a filter later switches the effective method to `DELETE`, where does the system violate trust boundaries?
+5. A browser sends an `OPTIONS` preflight before POST. Can POST's signature authenticate OPTIONS? How should OPTIONS be constrained?
+6. Why does a valid HMAC on `DELETE` not prove the client is authorized to delete the requested resource?
+7. Why are signed method, timestamp, and nonce still insufficient to stop transaction retries that carry a new nonce?
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-- [ ] Định nghĩa **allowlist method chính xác** cho từng endpoint, gồm phân biệt chữ hoa/thường; các method chuẩn dùng tên viết hoa như `GET`, `POST`, `PUT`, `DELETE`.
-- [ ] Không tự dùng `toUpperCase`/`equalsIgnoreCase` để hợp thức hóa method token không đúng contract.
-- [ ] Đưa **method thực thi** vào canonical cùng raw URI/query, các header nghiệp vụ và body hash/bytes theo hợp đồng ký.
-- [ ] Kiểm tra thứ tự filter, router, method override và proxy rewrite; không cho effective method đổi sau khi HMAC verify mà không được ràng buộc.
-- [ ] Xác minh cùng ngữ nghĩa method trên HTTP/1.1, HTTP/2/HTTP/3 và các gateway chuyển đổi protocol.
-- [ ] Method override phải được vô hiệu hóa trên route ký hoặc được đưa vào hợp đồng rõ ràng, xác minh trước khi routing và authorization.
-- [ ] Canonical có version, UTF-8, LF, signed fields/headers, key ID, timestamp và nonce được định nghĩa duy nhất.
-- [ ] Secret được quản lý/rotate theo client/key ID, audience và method scope; tag HMAC-SHA256 đủ 32 byte theo chính sách.
-- [ ] Nonce store dùng chung giữa replica, claim nguyên tử sau HMAC; idempotency bảo vệ thao tác có side effect.
-- [ ] Authentication không thay authorization; backend kiểm tra method, scope, tenant, resource và không nhận identity từ proxy chưa xác thực.
-- [ ] Có test sửa method case, method override, HTTP/2 translation, proxy rewrite, replay, key rotation và route bypass.
+- [ ] Define an **exact method allowlist** per endpoint, including case sensitivity; standard methods use uppercase names like `GET`, `POST`, `PUT`, `DELETE`.
+- [ ] Never use `toUpperCase`/`equalsIgnoreCase` to accept method tokens that violate the contract.
+- [ ] Include the **executed method** in the canonical string along with raw URI/query, business headers, and body hash/bytes per signing contract.
+- [ ] Audit ordering of filters, routers, method overrides, and proxy rewrites; never let the effective method change unbound after HMAC verification.
+- [ ] Verify identical method semantics across HTTP/1.1, HTTP/2/HTTP/3, and protocol-translating gateways.
+- [ ] Disable method overrides on signed routes or bind them in an explicit contract verified before routing and authorization.
+- [ ] Canonical request specifies unique version, UTF-8, LF, signed fields/headers, key ID, timestamp, and nonce.
+- [ ] Secrets are managed/rotated by client/key ID, audience, and method scope; HMAC-SHA256 tag uses full 32 bytes per policy.
+- [ ] Nonce store is shared across replicas with atomic claims after HMAC; idempotency guards side-effecting operations.
+- [ ] Authentication does not replace authorization; backend checks method, scope, tenant, resource, and refuses identities from unauthenticated proxies.
+- [ ] Tests cover method case tampering, method overrides, HTTP/2 translation, proxy rewrites, replay, key rotation, and route bypass.
 
-**Ghi nhớ:** Trong HMAC request authentication, **method là token case-sensitive theo HTTP**, còn các method chuẩn thường được viết **chữ hoa ASCII**. Hợp đồng ký an toàn phải **kiểm tra đúng method được phép, ký chính method đó và bảo đảm router thực thi cùng method đã xác minh**. Tự uppercase để “sửa” method, bỏ method khỏi canonical hoặc áp dụng method override sau xác minh đều có thể làm suy yếu bảo vệ. Timestamp/nonce, quản lý khóa và phân quyền là các lớp kiểm soát riêng không thể thay bằng việc viết hoa method.
+**Key takeaway:** In HMAC request authentication, **HTTP methods are case-sensitive tokens**, while standard methods are canonically written in **uppercase ASCII**. A safe signing contract must **validate the exact permitted method, sign that exact method, and ensure the router executes the same verified method**. Auto-uppercasing to "fix" methods, omitting the method from the canonical request, or applying post-verification method overrides all weaken protection. Timestamps/nonces, key management, and authorization remain distinct controls that uppercase methods cannot replace.

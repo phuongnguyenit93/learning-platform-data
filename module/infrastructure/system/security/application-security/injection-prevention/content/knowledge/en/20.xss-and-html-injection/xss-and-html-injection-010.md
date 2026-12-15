@@ -1,95 +1,95 @@
-# Sanitize rich text: làm sạch HTML có định dạng để ngăn XSS và HTML injection
+# Sanitizing rich text: cleaning formatted HTML to prevent XSS and HTML injection
 
-Một ứng dụng cho phép người dùng viết mô tả sản phẩm, bình luận, nội dung email, ghi chú hỗ trợ hoặc tài liệu có định dạng thường cần hỗ trợ **in đậm, in nghiêng, danh sách, trích dẫn và liên kết**. Nếu chỉ lưu văn bản thuần, mọi nội dung có thể được hiển thị an toàn bằng text node. Nhưng khi cần rich text, ứng dụng có thể nhận HTML hoặc chuyển Markdown/editor document thành HTML để hiển thị.
+An application letting users write product descriptions, comments, email bodies, support notes, or formatted documents often needs to support **bold, italic, lists, blockquotes, and links**. When storing only plain text, all content can be displayed safely using text nodes. Yet when rich text is required, the application may accept HTML or convert Markdown/editor documents into HTML for rendering.
 
-HTML không chỉ mô tả hình thức. Một số phần tử, thuộc tính, URL scheme và cách nhúng nội dung có thể kích hoạt JavaScript, tải tài nguyên bên ngoài, thao túng biểu mẫu, thay đổi DOM hoặc ảnh hưởng đến giao diện. Khi HTML do người dùng kiểm soát được đưa vào trang mà không có chính sách xử lý phù hợp, rủi ro thường gặp là **Cross-Site Scripting (XSS)** hoặc **HTML injection**.
+HTML does more than describe presentation. Certain elements, attributes, URL schemes, and embedded constructs can trigger JavaScript, load external resources, manipulate forms, alter the DOM, or affect the UI. When user-controlled HTML enters a page without an appropriate processing policy, common risks are **Cross-Site Scripting (XSS)** or **HTML injection**.
 
-**Sanitize rich text** là quá trình phân tích một tài liệu hoặc HTML fragment không tin cậy, **chỉ giữ lại những cấu trúc được cho phép**, loại bỏ hoặc sửa các phần tử, thuộc tính và giá trị nguy hiểm, rồi xuất nội dung đủ an toàn cho **ngữ cảnh hiển thị đã định**.
+**Sanitizing rich text** is the process of parsing an untrusted document or HTML fragment, **retaining only permitted structures**, removing or fixing dangerous elements, attributes, and values, and outputting content safe enough for the **intended display context**.
 
-Bài này thuộc chương **XSS và HTML injection** của module phòng chống injection. Trọng tâm là lựa chọn giữa **plain text, rich-text document model và HTML**, thiết kế **allowlist policy**, sử dụng HTML sanitizer đã được duy trì, quản lý URL/ảnh/CSS, xử lý client-side và server-side, kiểm thử theo ngữ cảnh và các lớp phòng vệ bổ sung như CSP và Trusted Types.
+This lesson belongs to the **XSS and HTML injection** chapter of the injection prevention module. Its focus is choosing among **plain text, rich-text document models, and HTML**, designing an **allowlist policy**, using maintained HTML sanitizers, managing URLs/images/CSS, handling client-side and server-side paths, context-aware testing, and supplementary defenses like CSP and Trusted Types.
 
-> **Nguyên tắc cốt lõi:** Không dùng chuỗi HTML từ nguồn không tin cậy như DOM có quyền thực thi. Nếu chức năng chỉ cần văn bản, hãy render như văn bản. Nếu chức năng cần định dạng, chỉ cho phép một **tập markup tối thiểu có chủ đích**, sanitize bằng bộ phân tích HTML thật và kiểm tra ở nơi nội dung đi vào HTML sink.
+> **Core principle:** Never treat HTML strings from untrusted sources as privileged executable DOM. If a feature only needs text, render it as text. If formatting is required, permit only a **deliberate minimal markup subset**, sanitize with a real HTML parser, and verify where content enters the HTML sink.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa **HTML escaping**, **HTML sanitization**, **Markdown rendering**, **URL validation** và **output encoding theo ngữ cảnh**.
-- Nhận diện các sink như **innerHTML**, **insertAdjacentHTML**, **document.write**, **dangerouslySetInnerHTML**, **v-html** và các API render HTML khác.
-- Xây dựng một **rich-text allowlist** cho tag, attribute, URL scheme, nội dung media và giới hạn kích thước.
-- Dùng thư viện sanitizer được duy trì như **DOMPurify** trong đúng môi trường và hiểu các giới hạn của nó.
-- Thiết kế pipeline nhận dữ liệu từ editor, Markdown, paste HTML, API, database, queue và email mà không để dữ liệu bị compile hoặc reparse ngoài ý định.
-- Phân biệt rủi ro **stored XSS**, **reflected XSS**, **DOM-based XSS**, **mutation XSS**, **DOM clobbering**, **CSS/URL abuse** và **second-order injection**.
-- Kiểm thử payload HTML, event handler, URL, SVG/MathML, DOM mutation, Unicode, encoding, liên kết và dữ liệu cross-tenant trên fixture cô lập.
-- Kết hợp sanitization với **CSP**, **Trusted Types**, kiểm soát upload, phân quyền, giới hạn tài nguyên và giám sát mà không coi những lớp ấy là thay thế cho sanitizer.
+- Explain the differences among **HTML escaping**, **HTML sanitization**, **Markdown rendering**, **URL validation**, and **context-aware output encoding**.
+- Identify sinks such as **innerHTML**, **insertAdjacentHTML**, **document.write**, **dangerouslySetInnerHTML**, **v-html**, and other HTML-rendering APIs.
+- Build a **rich-text allowlist** covering tags, attributes, URL schemes, media content, and size limits.
+- Use maintained sanitizer libraries such as **DOMPurify** in the right environment and understand their limitations.
+- Design pipelines ingesting data from editors, Markdown, pasted HTML, APIs, databases, queues, and emails without letting data be compiled or reparsed unintentionally.
+- Distinguish risks of **stored XSS**, **reflected XSS**, **DOM-based XSS**, **mutation XSS**, **DOM clobbering**, **CSS/URL abuse**, and **second-order injection**.
+- Test payloads with HTML, event handlers, URLs, SVG/MathML, DOM mutations, Unicode, encodings, links, and cross-tenant data on isolated fixtures.
+- Pair sanitization with **CSP**, **Trusted Types**, upload controls, authorization, resource limits, and monitoring without mistaking those layers for sanitizer substitutes.
 
-## 2. Rich text là gì và vì sao rủi ro?
+## 2. What is rich text and why is it risky?
 
-**Plain text** là chuỗi ký tự không yêu cầu trình duyệt diễn giải như markup. Ví dụ:
+**Plain text** is a character string not requiring the browser to interpret markup. For example:
 
 ~~~text
-Xin chào, <b>Minh</b>!
+Hello, <b>Minh</b>!
 ~~~
 
-Nếu hiển thị bằng **textContent**, toàn bộ ký tự, kể cả dấu nhỏ hơn, sẽ xuất hiện như văn bản.
+If displayed via **textContent**, all characters, including less-than signs, appear literally as text.
 
-**Rich text** có thể mô tả nội dung và cách trình bày:
+**Rich text** describes both content and formatting:
 
 ~~~html
-<p>Xin chào, <strong>Minh</strong>!</p>
+<p>Hello, <strong>Minh</strong>!</p>
 <ul>
-  <li>Mục thứ nhất</li>
-  <li>Mục thứ hai</li>
+  <li>First item</li>
+  <li>Second item</li>
 </ul>
 ~~~
 
-Đây là HTML fragment hữu ích cho người dùng. Nhưng khi ứng dụng hỗ trợ tùy ý mọi HTML, dữ liệu có thể chứa cả những khả năng mà chức năng “viết bài có định dạng” không cần, ví dụ script, event handler, frame, form, style hoặc URL nguy hiểm.
+This is a useful HTML fragment for users. Yet when an application permits arbitrary HTML, data can include capabilities that a “formatted writing” feature never needed—such as scripts, event handlers, frames, forms, styles, or dangerous URLs.
 
-### 2.1. Nội dung có định dạng không đồng nghĩa HTML tùy ý
+### 2.1. Formatted content does not equal arbitrary HTML
 
-| Nhu cầu người dùng | Khả năng cần thiết | Khả năng thường không cần |
+| User need | Needed capability | Unneeded capability |
 | --- | --- | --- |
-| Viết bình luận | Paragraph, strong, em, list | Script, iframe, form, object |
-| Viết tài liệu nội bộ | Heading, list, quote, code, link | JavaScript event handler |
-| Mô tả sản phẩm | Text formatting, link theo policy | Custom CSS và embedded script |
-| Email thông báo | Markup đơn giản từ template tin cậy | Raw HTML do user tự điều khiển |
-| Ghi chú hỗ trợ | Inline formatting, code block | Tải file/mạng từ HTML tùy ý |
-| Biên tập trang CMS | Rich schema và asset được quản lý | Expose toàn bộ DOM/runtime mặc định |
+| Writing comments | Paragraph, strong, em, list | Script, iframe, form, object |
+| Internal documentation | Heading, list, quote, code, link | JavaScript event handlers |
+| Product descriptions | Text formatting, policy-compliant links | Custom CSS and embedded scripts |
+| Notification emails | Simple markup from trusted template | User-controlled raw HTML |
+| Support notes | Inline formatting, code blocks | Arbitrary HTML network/file loads |
+| CMS page authoring | Rich schema and managed assets | Exposing full DOM/runtime by default |
 
-Nếu nghiệp vụ không có yêu cầu thật sự về custom HTML, **đừng mở khả năng custom HTML**. Một editor có thanh công cụ in đậm và danh sách có thể lưu cấu trúc document thay vì nhận mọi tag HTML.
+If business logic does not genuinely need custom HTML, **do not enable custom HTML**. An editor with bold and list toolbar buttons can store structured documents instead of accepting arbitrary HTML tags.
 
-### 2.2. HTML được lưu trong database vẫn không đáng tin
+### 2.2. HTML stored in a database remains untrusted
 
-Một trường **descriptionHtml** trong database có thể có nguồn gốc từ người dùng, partner, webhook hoặc tài liệu import. Việc dùng prepared statement khi lưu chỉ bảo vệ **SQL sink**; nó không làm HTML an toàn khi render về sau.
+A **descriptionHtml** database field may originate from users, partners, webhooks, or imported documents. Using prepared statements on save protects only the **SQL sink**; it does not make HTML safe when rendered later.
 
-Ví dụ luồng stored XSS:
+Example stored XSS flow:
 
 ~~~text
-User tạo bài viết có HTML
-  → API lưu chuỗi vào database
-  → nhân viên mở trang quản trị
-  → frontend đưa chuỗi vào innerHTML
-  → trình duyệt diễn giải HTML theo quyền trang
+User creates post containing HTML
+  → API saves string to database
+  → staff member opens admin page
+  → frontend assigns string into innerHTML
+  → browser interprets HTML under page permissions
 ~~~
 
-Đây là **stored XSS** nếu markup có khả năng thực thi JavaScript trong trình duyệt. Dùng từ “đã lưu trong hệ thống” không phải tiêu chí đáng tin cậy.
+This is **stored XSS** if the markup can execute JavaScript in the browser. Saying “already stored in the system” is not a criterion for trust.
 
-## 3. Phân biệt sanitize, escape và encode
+## 3. Distinguishing sanitize, escape, and encode
 
-Ba thao tác này thường bị trộn lẫn trong review bảo mật.
+These three operations are often conflated in security reviews.
 
-### 3.1. HTML escaping khi không cần định dạng
+### 3.1. HTML escaping when formatting is not needed
 
-Nếu một ô chỉ hiển thị tên khách hàng, dùng text node:
+If a field only displays a customer name, use a text node:
 
 ~~~javascript
 const label = document.querySelector("#customer-name");
 label.textContent = customerName;
 ~~~
 
-Trình duyệt coi **customerName** là văn bản, không parse thành HTML.
+The browser treats **customerName** as text, never parsing it as HTML.
 
-Trong React:
+In React:
 
 ~~~jsx
 function CustomerName({ name }) {
@@ -97,137 +97,137 @@ function CustomerName({ name }) {
 }
 ~~~
 
-React thông thường escape string khi đưa vào JSX text content. Không cần gọi HTML sanitizer cho một trường tên chỉ hiển thị text. Dùng **innerHTML** chỉ để hiển thị tên là tăng bề mặt rủi ro không cần thiết.
+React normally escapes strings placed in JSX text content. There is no need to call an HTML sanitizer for a name field that only renders text. Using **innerHTML** just to display a name needlessly increases attack surface.
 
-### 3.2. HTML sanitization khi cần giữ định dạng
+### 3.2. HTML sanitization when formatting must be preserved
 
-Giả sử nội dung là:
+Suppose the content is:
 
 ~~~html
-<p>Xin chào <strong>Minh</strong>.</p>
+<p>Hello <strong>Minh</strong>.</p>
 ~~~
 
-Nếu escape toàn bộ chuỗi, người dùng sẽ nhìn thấy cả dấu **<** và **>**, định dạng bị mất. Với rich text, ứng dụng cần parse HTML và giữ những tag được cho phép.
+If you escape the entire string, users see literal **<** and **>** characters and formatting is lost. For rich text, the application must parse HTML and keep permitted tags.
 
-Một sanitizer phù hợp có thể giữ **p** và **strong**, đồng thời loại bỏ script, event handler, URL nguy hiểm và cấu trúc không được phép.
+An appropriate sanitizer can retain **p** and **strong** while stripping scripts, event handlers, dangerous URLs, and disallowed structures.
 
-**Sanitizer không có nhiệm vụ biến mọi input thành chuỗi rỗng hoặc xóa hết markup.** Mục tiêu là giữ tập định dạng mà sản phẩm đã công bố, không trao thêm khả năng thực thi.
+**A sanitizer's job is not turning every input into an empty string or deleting all markup.** The goal is keeping the published formatting subset without granting execution capability.
 
 ### 3.3. Contextual output encoding
 
-Một giá trị có thể đi vào nhiều ngữ cảnh:
+A value can enter many contexts:
 
-| Ngữ cảnh đích | Ví dụ | Xử lý ưu tiên |
+| Target context | Example | Priority handling |
 | --- | --- | --- |
-| HTML text node | Nội dung span hoặc p | **textContent** hoặc template autoescape |
-| HTML rich fragment | Nội dung bài viết có tag | HTML sanitizer + sink đã kiểm soát |
-| HTML attribute | Giá trị title hoặc data-* | API DOM setAttribute đúng tên và loại attribute |
-| URL | Thuộc tính href/src | URL parser, policy scheme/host và encoding phù hợp |
-| JavaScript | Dữ liệu trong script | Tránh nội suy; dùng JSON serialization/API an toàn |
-| CSS | style hoặc stylesheet | Tránh CSS tùy ý; map lựa chọn sang class |
-| SQL | Dữ liệu lưu rich text | Prepared statement/bind value |
-| Shell | Tên file của asset | Không dùng shell; argument array và path an toàn |
+| HTML text node | Content of span or p | **textContent** or template autoescape |
+| HTML rich fragment | Article body with tags | HTML sanitizer + controlled sink |
+| HTML attribute | Value of title or data-* | DOM `setAttribute` with fixed name and attribute type |
+| URL | `href`/`src` attributes | URL parser, scheme/host policy, and proper encoding |
+| JavaScript | Data inside scripts | Avoid interpolation; use safe JSON serialization/API |
+| CSS | style or stylesheet | Avoid arbitrary CSS; map choices to classes |
+| SQL | Persisting rich text data | Prepared statements/bind values |
+| Shell | Asset filenames | Avoid shell; argument arrays and safe paths |
 
-**Một HTML fragment đã sanitize không tự an toàn trong JavaScript string, CSS, URL, shell hoặc SQL text.** Mỗi sink có ranh giới và phương pháp bảo vệ riêng.
+**A sanitized HTML fragment is not automatically safe in JavaScript strings, CSS, URLs, shells, or SQL text.** Every sink has its own boundaries and defenses.
 
-### 3.4. Sanitization không phải validation nghiệp vụ
+### 3.4. Sanitization is not business validation
 
-Một rich-text fragment không có script vẫn có thể quá dài, chứa thông tin ngoài quyền, liên kết giả mạo hoặc spam. Cần thêm:
+A script-free rich-text fragment can still be oversized, contain out-of-scope data, spoofed links, or spam. Also apply:
 
-- Giới hạn độ dài, số node, độ sâu;
-- Xác minh người dùng được sửa tài liệu;
-- Kiểm tra loại nội dung và vị trí hiển thị;
-- Chính sách moderation và liên kết;
-- Giới hạn file/media và quota;
-- Xử lý output theo từng ngữ cảnh.
+- Length, node count, and nesting depth limits;
+- Verifying the user is permitted to edit the document;
+- Content type and display-location checks;
+- Moderation and link policies;
+- Media/file limits and quotas;
+- Context-specific output handling.
 
-## 4. Trust boundary và pipeline rich text
+## 4. Trust boundaries and the rich-text pipeline
 
 ~~~mermaid
 flowchart TD
-    A["Editor, Markdown, paste HTML,<br/>API, partner hoặc saved content"] --> B["Parse/schema validation<br/>size, type, ownership"]
-    B --> C{"Nhu cầu hiển thị?"}
+    A["Editor, Markdown, pasted HTML,<br/>API, partner, or saved content"] --> B["Parse/schema validation<br/>size, type, ownership"]
+    B --> C{"Display requirement?"}
     C --> D["Plain text<br/>textContent / JSX text"]
-    C --> E["Rich-text JSON schema<br/>renderer do server/app sở hữu"]
-    C --> F["HTML fragment<br/>parse và sanitize allowlist"]
-    E --> G["DOM/HTML an toàn theo policy"]
+    C --> E["Rich-text JSON schema<br/>server/app-owned renderer"]
+    C --> F["HTML fragment<br/>parse and allowlist-sanitize"]
+    E --> G["Policy-safe DOM/HTML"]
     F --> G
-    G --> H["Kiểm tra URL, asset,<br/>context và CSP"]
-    H --> I["HTML sink đã kiểm soát<br/>browser/email/PDF"]
-    X["Nguy cơ: innerHTML trực tiếp,<br/>reparse/mutate sau sanitize"] -.-> I
+    G --> H["Check URLs, assets,<br/>context, and CSP"]
+    H --> I["Controlled HTML sink<br/>browser/email/PDF"]
+    X["Risk: direct innerHTML,<br/>post-sanitize reparse/mutate"] -.-> I
 ~~~
 
-Ở mỗi pipeline, cần hỏi:
+In every pipeline, ask:
 
-1. Ai kiểm soát **source**: người dùng, đối tác, editor, dữ liệu import, AI-generated content hay developer?
-2. Content đang ở **text**, **Markdown**, **editor JSON**, hay **HTML**?
-3. Có thao tác nào làm nó trở thành HTML **sau** bước sanitize không?
-4. Chính sách cho phép tag/attribute/URL gì và vì sao?
-5. Sanitizer và HTML parser chạy ở môi trường nào: browser, Node.js, email renderer hay PDF converter?
-6. Có helper hoặc plugin editor tự tạo **raw HTML** không?
-7. Có **DOM mutation**, string concatenation, link rewriting hoặc syntax highlighting sau khi sanitize không?
-8. Dữ liệu có được hiển thị trong tenant hoặc vai trò người dùng khác không?
-9. Có thể xảy ra XSS khi ứng dụng nâng cấp thư viện, browser, DOM implementation hoặc sanitizer không?
+1. Who controls the **source**: user, partner, editor, imported data, AI-generated content, or developer?
+2. Is content in **text**, **Markdown**, **editor JSON**, or **HTML**?
+3. Does any operation turn it into HTML **after** the sanitize step?
+4. Which tags/attributes/URLs are allowed by policy and why?
+5. Where do the sanitizer and HTML parser run: browser, Node.js, email renderer, or PDF converter?
+6. Do any editor helpers or plugins emit **raw HTML** themselves?
+7. Is there **DOM mutation**, string concatenation, link rewriting, or syntax highlighting after sanitization?
+8. Is data displayed across different tenants or user roles?
+9. Could XSS appear when upgrading libraries, browsers, DOM implementations, or the sanitizer?
 
-## 5. Thiết kế chính sách allowlist cho rich text
+## 5. Designing an allowlist policy for rich text
 
-Cách bảo vệ hiệu quả nhất là chọn **tập khả năng tối thiểu** theo nghiệp vụ, thay vì xóa vài tên tag hoặc attribute thường thấy trong payload.
+The most effective defense selects a **minimal capability set** per business need, rather than stripping a few tag or attribute names commonly seen in payloads.
 
-### 5.1. Một policy tối thiểu
+### 5.1. A minimal policy
 
-Ví dụ cho ứng dụng ghi chú chỉ hỗ trợ:
+Example for a notes app supporting only:
 
-| Nhóm | Tag được phép | Ý nghĩa |
+| Group | Allowed tags | Purpose |
 | --- | --- | --- |
-| Paragraph | **p**, **br** | Đoạn và xuống dòng |
-| Inline formatting | **strong**, **em**, **u**, **s** | Đậm, nghiêng, gạch chân, gạch ngang |
-| Danh sách | **ul**, **ol**, **li** | List |
-| Trích dẫn | **blockquote** | Quote |
-| Code | **code**, **pre** | Văn bản mã nguồn không thực thi |
-| Liên kết | **a** | Chỉ href theo URL policy |
-| Heading | **h2**, **h3** nếu cần | Tiêu đề phụ |
+| Paragraph | **p**, **br** | Paragraphs and line breaks |
+| Inline formatting | **strong**, **em**, **u**, **s** | Bold, italic, underline, strikethrough |
+| Lists | **ul**, **ol**, **li** | Lists |
+| Quotes | **blockquote** | Blockquotes |
+| Code | **code**, **pre** | Non-executable code text |
+| Links | **a** | `href` per URL policy only |
+| Headings | **h2**, **h3** if needed | Subheadings |
 
-Một whitelist attribute có thể chỉ gồm **href** và **title** cho link. Không cho **style**, **on...**, **srcdoc**, **id/name** hoặc arbitrary custom attributes nếu sản phẩm không cần.
+An attribute allowlist might include only **href** and **title** for links. Exclude **style**, **on...**, **srcdoc**, **id/name**, or arbitrary custom attributes unless the product requires them.
 
-**Lưu ý:** Allowlist tag không tự an toàn nếu attribute vẫn tự do. Ví dụ tag **a** tương đối bình thường nhưng **href** vẫn cần kiểm tra scheme. Một tag hợp lệ cũng không nên có event handler.
+**Note:** A tag allowlist is not safe by itself if attributes remain unrestricted. For example, **a** tags are relatively ordinary yet **href** still needs scheme checks. Permitted tags must also never carry event handlers.
 
-### 5.2. Những cấu trúc nên tránh trong rich text thông thường
+### 5.2. Constructs to exclude from ordinary rich text
 
-| Loại cấu trúc | Vì sao thường không cần |
+| Construct type | Why normally unneeded |
 | --- | --- |
-| **script** | Có thể thực thi JavaScript |
-| **iframe** | Có khả năng nhúng nội dung/nguồn ngoài |
-| **object**, **embed** | Nhúng tài nguyên có hành vi phức tạp |
-| **form**, **input**, **button** | Có thể tạo tương tác giả mạo, DOM clobbering |
-| **style**, **link** | Thay đổi CSS hoặc tải stylesheet ngoài |
-| **svg**, **math** | Có grammar/attribute/namespace phức tạp |
-| **video**, **audio**, **source** | Có network/media surface lớn |
-| **img** | Có request tới tài nguyên ngoài, kích thước/URL/metadata |
-| Inline **style** | CSS có khả năng ảnh hưởng bố cục và UI |
-| **onload**, **onclick**, các thuộc tính event | Kết nối markup với event handler |
-| **srcdoc**, **data:** hoặc URI ngoài policy | Có thể nhúng/tải nội dung ngoài ý định |
-| **id**, **name** không kiểm soát | Có thể gây DOM clobbering hoặc xung đột |
-| Custom elements | Hành vi phụ thuộc JavaScript của ứng dụng |
+| **script** | Can execute JavaScript |
+| **iframe** | Can embed external content/origins |
+| **object**, **embed** | Embeds resources with complex behavior |
+| **form**, **input**, **button** | Can create spoofed interactions, DOM clobbering |
+| **style**, **link** | Alters CSS or loads external stylesheets |
+| **svg**, **math** | Complex grammar/attributes/namespaces |
+| **video**, **audio**, **source** | Large network/media attack surface |
+| **img** | External resource requests, sizing/URL/metadata issues |
+| Inline **style** | CSS can affect layout and UI |
+| **onload**, **onclick**, event attributes | Connects markup to event handlers |
+| **srcdoc**, **data:**, or out-of-policy URIs | Can embed/load unintended content |
+| Uncontrolled **id**, **name** | Can cause DOM clobbering or collisions |
+| Custom elements | Behavior depends on application JavaScript |
 
-Không phải mọi tag trong bảng đều nguy hiểm trong mọi browser/context. Điểm quan trọng là **rich text thông thường không cần những khả năng đó**, nên loại bỏ theo nguyên tắc least capability.
+Not every tag in this table is dangerous in every browser/context. What matters is that **ordinary rich text needs none of these capabilities**, so omit them under least capability.
 
-### 5.3. Tag/attribute allowlist khác blacklist
+### 5.3. Tag/attribute allowlists vs blacklists
 
-Blacklist kiểu “xóa **script** và mọi chuỗi **onerror**” dễ sai vì HTML parser hỗ trợ encoding, entity, namespace, attribute biến thể, malformed markup và cấu trúc lồng nhau. Một regex đơn giản khó mô phỏng được browser parser.
+A blacklist like “strip **script** and any **onerror** string” fails easily because HTML parsers support encodings, entities, namespaces, attribute variants, malformed markup, and nested structures. Simple regexes cannot match browser parsers.
 
-**Dùng sanitizer có HTML parser thật** và policy allowlist. Kể cả khi code có một regex tìm từ khóa đáng ngờ để ghi telemetry, nó không được xem là lớp bảo vệ chính.
+**Use a sanitizer with a real HTML parser** and an allowlist policy. Even if code uses a regex to spot suspicious keywords for telemetry, never treat it as a primary security layer.
 
-### 5.4. Policy phụ thuộc từng use case
+### 5.4. Policies depend on the specific use case
 
-Một forum chỉ hỗ trợ text formatting có thể không cho **img**. Một trình soạn tài liệu cần hình ảnh có thể cho image nhưng chỉ từ **asset IDs** được server cấp, thay vì mở thuộc tính **src** tùy ý.
+A forum supporting only text formatting may exclude **img**. A documentation editor needing images can allow them via **server-issued asset IDs** instead of opening arbitrary **src** attributes.
 
-Một CMS quản trị nội bộ cần custom embed có thể sử dụng thành phần được thiết kế riêng, ví dụ **videoId** từ provider allowlist, render bằng component backend đã kiểm soát. Không có nghĩa tất cả người dùng được tự nhập iframe HTML.
+An internal CMS needing custom embeds can use dedicated components—for instance, **videoId** from an allowlisted provider rendered by a controlled backend component. That does not mean letting all users write raw iframe HTML.
 
-## 6. Ví dụ DOMPurify: sanitize HTML fragment trên trình duyệt
+## 6. DOMPurify example: sanitizing HTML fragments in the browser
 
-**DOMPurify** là một thư viện HTML sanitizer được dùng phổ biến cho nội dung HTML/SVG/MathML không tin cậy. Trong bài toán này, ta chỉ cho phép một subset HTML rất nhỏ, không bật SVG/MathML và không hỗ trợ CSS tùy ý.
+**DOMPurify** is a widely used HTML sanitizer for untrusted HTML/SVG/MathML content. In this scenario, we permit only a tiny HTML subset, leaving SVG/MathML disabled and disallowing custom CSS.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -254,72 +254,72 @@ function sanitizeRichHtml(input) {
   return DOMPurify.sanitize(input, RICH_TEXT_POLICY);
 }
 
-const rawHtml = '<p>Xin chào <strong>Minh</strong></p>';
+const rawHtml = '<p>Hello <strong>Minh</strong></p>';
 const cleanHtml = sanitizeRichHtml(rawHtml);
 
 const container = document.querySelector("#article-content");
 container.innerHTML = cleanHtml;
 ~~~
 
-### 6.1. Tại sao đây là hướng tiếp cận hợp lý?
+### 6.1. Why is this a sound approach?
 
-- **Input có kiểu string**; không nhận object tùy ý hoặc ngầm chuyển giá trị thành source.
-- **Input size** được giới hạn trước khi parse để giảm một số rủi ro tài nguyên.
-- **ALLOWED_TAGS** chỉ có tag định dạng cần thiết.
-- **ALLOWED_ATTR** chỉ giữ thuộc tính của chức năng liên kết, không có event handler hoặc style.
-- **DOMPurify** parse markup và xử lý thuộc tính/URL theo các quy tắc sanitizer, thay vì dùng regex tùy biến.
-- **innerHTML** chỉ nhận HTML đã sanitize dưới một chính sách cụ thể.
+- **Input is typed as string**; rejects arbitrary objects or implicit coercion to source.
+- **Input size** is bounded prior to parsing to reduce resource exhaustion risks.
+- **ALLOWED_TAGS** holds only required formatting tags.
+- **ALLOWED_ATTR** keeps only link-related attributes, with no event handlers or styles.
+- **DOMPurify** parses markup and evaluates attributes/URLs per sanitizer rules rather than custom regex.
+- **innerHTML** receives only HTML sanitized under an explicit policy.
 
-**Hạn chế quan trọng:** Bài này minh họa một cấu hình DOMPurify, không phải chứng nhận mọi HTML đầu vào hoặc mọi phiên bản browser/DOM implementation đều an toàn. Cần sử dụng phiên bản thư viện đang được duy trì, kiểm thử policy và áp thêm kiểm soát theo use case.
+**Important limitation:** This example illustrates a DOMPurify configuration; it does not certify every possible HTML input or every browser/DOM implementation version as safe. Keep the library maintained, test policies, and layer additional controls per use case.
 
-### 6.2. Đừng hiểu nhầm ALLOWED_ATTR như danh sách URL policy đầy đủ
+### 6.2. Do not mistake ALLOWED_ATTR for a complete URL policy
 
-Cho phép **href** không có nghĩa mọi giá trị **href** đều hợp lệ. DOMPurify có cơ chế xử lý URI để chặn những scheme không an toàn theo cấu hình mặc định và phiên bản thư viện.
+Allowing **href** does not make every **href** value valid. DOMPurify has URI-handling logic blocking unsafe schemes according to default configuration and library version.
 
-Nếu sản phẩm chỉ cho phép **https://** tới những host cụ thể, phải bổ sung URL policy chặt hơn. Không tùy tiện bật những tùy chọn cho phép toàn bộ URI hoặc nới protocol vì nội dung cũ không render đúng.
+If the product only permits **https://** to specific hosts, add a stricter URL policy. Never casually enable options allowing all URIs or relax protocols because legacy content fails to render properly.
 
-**Nên tách yêu cầu:**
+**Separate responsibilities:**
 
-- Sanitizer quyết định HTML/attribute nào còn lại.
-- URL policy quyết định destination/scheme có hợp lệ với nghiệp vụ không.
-- Routing và authorization quyết định user có quyền xem/tạo liên kết tới tài nguyên ứng dụng hay không.
+- Sanitizer decides which HTML/attributes remain.
+- URL policy decides whether destinations/schemes are business-valid.
+- Routing and authorization decide whether the user may view/link to application resources.
 
-### 6.3. Không thay đổi output bằng nối chuỗi HTML sau khi sanitize
+### 6.3. Never alter output via HTML string concatenation after sanitization
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~javascript
 const clean = sanitizeRichHtml(userHtml);
 
-// KHÔNG AN TOÀN: chèn thêm dữ liệu chưa kiểm soát
-// vào HTML string sau khi đã sanitize.
+// UNSAFE: appending uncontrolled data
+// into HTML string after sanitization.
 container.innerHTML = clean + userProvidedFooterHtml;
 ~~~
 
-Sau khi ghép, output cuối cùng không còn được bảo vệ bởi policy. Nếu phải thêm footer từ user, đưa vào **text node** riêng hoặc sanitize toàn bộ fragment kết quả theo policy cuối cùng.
+After concatenation, the final output is no longer protected by the policy. If a user-supplied footer must be added, insert it in a separate **text node** or sanitize the entire composite fragment under the final policy.
 
-Một biến thể nguy hiểm khác là dùng thư viện plugin để tự sửa DOM đã sanitize, đưa lại thuộc tính bị cấm hoặc gán HTML từ nguồn mới. Nếu một thư viện xử lý sau sanitization có thể **reparse hoặc mutate markup**, cần đánh giá lại toàn bộ pipeline.
+Another dangerous variant is using a plugin to mutate sanitized DOM afterward, re-introducing forbidden attributes or assigning HTML from a new source. If a post-sanitization library can **reparse or mutate markup**, re-evaluate the entire pipeline.
 
-### 6.4. Không lạm dụng DOMPurify hooks
+### 6.4. Do not abuse DOMPurify hooks
 
-DOMPurify hỗ trợ cấu hình nâng cao và hooks để điều chỉnh quyết định sanitize. Hook có thể hữu ích nhưng cũng có thể làm rộng policy nếu xử lý không đúng.
+DOMPurify supports advanced configs and hooks to customize sanitization decisions. Hooks can be useful yet can broaden policies if mishandled.
 
-Nguyên tắc review:
+Review principles:
 
-- Chỉ thêm hook khi hợp đồng nghiệp vụ thật sự cần.
-- Không dùng hook để tự động đánh dấu raw markup là safe.
-- Không cấp lại event handlers hoặc URI scheme nguy hiểm.
-- Không thêm hook mang trạng thái tenant/user lên một instance global dùng đồng thời mà thiếu cách ly.
-- Test đầy đủ tag, attribute và encoded URL variants.
-- Review lại sau khi nâng cấp DOMPurify hoặc DOM implementation.
+- Add hooks only when genuinely required by business contracts.
+- Never use hooks to automatically mark raw markup as safe.
+- Never re-enable event handlers or dangerous URI schemes.
+- Never attach tenant/user stateful hooks onto a concurrently shared global instance without isolation.
+- Thoroughly test tags, attributes, and encoded URL variants.
+- Re-review after upgrading DOMPurify or the DOM implementation.
 
-## 7. Sanitization trên server với DOMPurify và DOM implementation
+## 7. Server-side sanitization with DOMPurify and a DOM implementation
 
-Một ứng dụng Node.js có thể cần sanitize **trước khi lưu**, **trước khi trả HTML server-rendered** hoặc **trước khi chuyển nội dung sang email/PDF**.
+A Node.js application may need to sanitize **before saving**, **before returning server-rendered HTML**, or **before passing content to email/PDF**.
 
-DOMPurify chạy phía server cần một **DOM implementation** tương thích, ví dụ **jsdom**. Đây không chỉ là dependency phụ: bug trong DOM implementation có thể ảnh hưởng kết quả sanitizer.
+Running DOMPurify server-side requires a compatible **DOM implementation**, such as **jsdom**. This is not merely an incidental dependency: bugs in the DOM implementation can affect sanitizer outcomes.
 
-Ví dụ dùng JavaScript ESM:
+JavaScript ESM example:
 
 ~~~javascript
 import createDOMPurify from "dompurify";
@@ -351,52 +351,52 @@ function sanitizeNoteHtml(raw) {
 }
 
 const cleaned = sanitizeNoteHtml(
-  "<p>Ghi chú <strong>đã định dạng</strong></p>"
+  "<p>Formatted <strong>note</strong></p>"
 );
 
 console.log(cleaned);
 ~~~
 
-### 7.1. Các giả định của ví dụ
+### 7.1. Assumptions of the example
 
-- **DOMPurify và jsdom đều phải được cập nhật theo security advisories** và tương thích với phiên bản Node.js đang chạy.
-- **POLICY** là cấu hình cho use case ghi chú, không áp dụng máy móc cho trang CMS cần media/iframe.
-- **jsdom** tạo DOM để sanitizer có thể parse; không nên dùng một DOM implementation không được duy trì hoặc không phù hợp.
-- **Input size** được kiểm tra trước khi đưa vào parser, nhưng vẫn cần giới hạn độ sâu/cấu trúc, request size và resource quota ở tầng ứng dụng.
-- Code minh họa chỉ trả HTML đã làm sạch; việc **lưu, cache, phân quyền, hiển thị và email/PDF conversion** cần thiết kế thêm.
+- **Both DOMPurify and jsdom must be kept up to date with security advisories** and compatible with the running Node.js version.
+- **POLICY** is configured for notes, not mechanically reusable for CMS pages needing media/iframes.
+- **jsdom** provides a DOM for parsing; never use an unmaintained or mismatched DOM implementation.
+- **Input size** is checked prior to parsing, yet depth/structure limits, request size limits, and application-tier resource quotas remain necessary.
+- The illustrative snippet only returns cleaned HTML; **storage, caching, authorization, display, and email/PDF conversion** require additional design.
 
-### 7.2. Server-side sanitization không tự thay client-side safety
+### 7.2. Server-side sanitization does not replace client-side safety
 
-Nếu backend trả HTML đã sanitize mà frontend lại ghép thêm chuỗi chưa tin cậy vào HTML hoặc đưa nội dung qua một renderer khác, lỗ hổng có thể xuất hiện trở lại.
+If the backend returns sanitized HTML and the frontend concatenates untrusted strings into HTML or feeds content through another renderer, vulnerabilities can reappear.
 
-Ngược lại, chỉ sanitize ở client có thể khiến dữ liệu không an toàn được lưu và sau đó bị render bởi:
+Conversely, sanitizing only client-side lets unsafe data be stored and later rendered by:
 
-- Email service;
-- Admin dashboard khác;
-- PDF generator;
-- Ứng dụng mobile webview;
-- Công cụ tìm kiếm nội bộ;
-- Hệ thống tích hợp khác không dùng cùng sanitizer.
+- Email services;
+- Other admin dashboards;
+- PDF generators;
+- Mobile webviews;
+- Internal search tools;
+- Other integrations not sharing the same sanitizer.
 
-**Lựa chọn phòng vệ thường dùng:** kiểm tra đầu vào và sanitize theo chính sách tại điểm ghi hoặc khi chấp nhận rich text, đồng thời bảo đảm **mọi HTML sink cuối** đều dùng dữ liệu phù hợp với context và policy hiện hành. Không giả định chỉ cần một lần sanitize thì mọi downstream sẽ an toàn mãi mãi.
+**Common defensive choice:** validate inputs and sanitize per policy on write or acceptance of rich text, while ensuring **every final HTML sink** uses data matching its context and current policy. Never assume sanitizing once keeps all downstream consumers safe forever.
 
-### 7.3. Versioning của sanitizer policy
+### 7.3. Sanitizer policy versioning
 
-Một nội dung được sanitize với policy phiên bản cũ có thể cần được render lại theo policy mới. Nếu lưu cả raw và sanitized HTML:
+Content sanitized under an older policy version may need re-rendering under a new policy. If storing both raw and sanitized HTML:
 
-- Raw input phải được giữ ở storage có quyền chặt, không render trực tiếp;
-- Mọi render/publication phải qua policy hiện hành;
-- Cache key nên gắn với policy/engine version;
-- Khi policy thay đổi, invalidate hoặc migrate cached HTML;
-- Không tạo fallback “nếu sanitizer lỗi thì trả raw HTML”.
+- Raw input must sit in strictly permission-controlled storage, never rendered directly;
+- Every render/publication must pass the current policy;
+- Cache keys should include policy/engine version;
+- When policies change, invalidate or migrate cached HTML;
+- Never build a fallback “if sanitizer fails, return raw HTML.”
 
-Nếu nghiệp vụ không cần giữ raw, chỉ lưu canonical sanitized representation có thể giảm rủi ro vận hành. Quyết định phải xét yêu cầu chỉnh sửa, tính đúng dữ liệu và quy trình migration.
+If business rules do not require preserving raw input, storing only the canonical sanitized representation reduces operational risk. Decide based on editing needs, data fidelity, and migration procedures.
 
-## 8. React, Vue, Angular và DOM sinks
+## 8. React, Vue, Angular, and DOM sinks
 
-### 8.1. React: mặc định ưu tiên JSX text
+### 8.1. React: default to JSX text
 
-An toàn hơn cho text:
+Safer for text:
 
 ~~~jsx
 function CustomerComment({ commentText }) {
@@ -404,7 +404,7 @@ function CustomerComment({ commentText }) {
 }
 ~~~
 
-Khi cần rich HTML:
+When rich HTML is needed:
 
 ~~~jsx
 import DOMPurify from "dompurify";
@@ -433,65 +433,65 @@ function RichComment({ html }) {
 }
 ~~~
 
-**Lưu ý:** **dangerouslySetInnerHTML** là một **HTML sink**, không phải cơ chế sanitize. Đoạn code an toàn hơn vì gọi sanitizer tại điểm đưa dữ liệu vào sink. Với SSR/hydration, cần xem xét môi trường sanitizer phía server/client và tránh policy khác nhau gây markup bất nhất.
+**Note:** **dangerouslySetInnerHTML** is an **HTML sink**, not a sanitization mechanism. This code is safer because it invokes the sanitizer right where data enters the sink. With SSR/hydration, account for server/client sanitizer environments and avoid differing policies causing markup mismatches.
 
-Không dùng **dangerouslySetInnerHTML** chỉ để hiển thị đoạn văn không cần định dạng.
+Never use **dangerouslySetInnerHTML** merely to display paragraphs needing no formatting.
 
-### 8.2. Vue: v-html cần HTML đã sanitize
+### 8.2. Vue: v-html needs sanitized HTML
 
-Trong Vue, **v-html** cho phép chèn raw HTML. Khi value đến từ user, cần sanitize theo policy trước khi đưa vào **v-html**, hoặc dùng component rich-text renderer chỉ tạo các node được cho phép.
+In Vue, **v-html** inserts raw HTML. When values come from users, sanitize per policy before passing to **v-html**, or use a rich-text renderer component that builds only permitted nodes.
 
-Không giả định Vue sẽ tự sanitize mọi nội dung được đưa qua **v-html**. Các interpolation thông thường như **{{ message }}** được xử lý khác raw HTML binding.
+Do not assume Vue automatically sanitizes content passed through **v-html**. Ordinary interpolations such as **{{ message }}** are handled differently from raw HTML bindings.
 
-### 8.3. Angular: built-in sanitizer có ngữ nghĩa riêng
+### 8.3. Angular: built-in sanitizer has specific semantics
 
-Angular có cơ chế xử lý một số HTML/URL style security contexts. Tuy nhiên, việc sử dụng API dạng **bypassSecurityTrustHtml** là **khẳng định giá trị tin cậy**, không phải thao tác sanitize. Không gọi bypass với HTML do user kiểm soát chỉ để làm mất cảnh báo.
+Angular handles certain HTML/URL/style security contexts automatically. However, calling APIs like **bypassSecurityTrustHtml** is an **assertion of trust**, not a sanitization operation. Never call bypass with user-controlled HTML just to silence warnings.
 
-Cần hiểu **security context** của Angular, sự khác nhau giữa HTML/URL/Resource URL và hành vi của đúng Angular version đang triển khai. Nếu sản phẩm cần policy rich text chặt, áp một sanitizer/renderer phù hợp trước khi đưa dữ liệu vào component.
+Understand Angular's **security contexts**, differences among HTML/URL/Resource URL, and exact behavior of your deployed Angular version. If the product needs a strict rich-text policy, apply an appropriate sanitizer/renderer before passing data into components.
 
-### 8.4. Các DOM API cần review
+### 8.4. DOM APIs requiring review
 
-| Sink | Ý nghĩa | Lựa chọn ưu tiên |
+| Sink | Meaning | Preferred option |
 | --- | --- | --- |
-| **textContent** | Hiển thị văn bản literal | Dùng cho plain text |
-| **createTextNode** | Tạo text node | Dùng cho dữ liệu đơn giản |
-| **innerHTML** | Parse HTML fragment | Chỉ với HTML đã sanitize/trusted |
-| **outerHTML** | Thay thế markup node | Tránh với dữ liệu không tin cậy |
-| **insertAdjacentHTML** | Parse thêm HTML vào DOM | Chỉ với markup được kiểm soát |
-| **document.write** | Ghi HTML vào document | Tránh trong ứng dụng hiện đại |
-| **dangerouslySetInnerHTML** | React raw HTML sink | Sanitize + policy rõ |
-| **v-html** | Vue raw HTML sink | Sanitize + policy rõ |
-| **iframe.srcdoc** | Nhúng document HTML | Không dùng để hiển thị rich text tùy ý |
+| **textContent** | Displays literal text | Use for plain text |
+| **createTextNode** | Creates text node | Use for simple data |
+| **innerHTML** | Parses HTML fragment | Only with sanitized/trusted HTML |
+| **outerHTML** | Replaces node markup | Avoid with untrusted data |
+| **insertAdjacentHTML** | Parses and inserts HTML into DOM | Only with controlled markup |
+| `document.write` | Writes HTML to document | Avoid in modern apps |
+| **dangerouslySetInnerHTML** | React raw HTML sink | Sanitize + clear policy |
+| **v-html** | Vue raw HTML sink | Sanitize + clear policy |
+| **iframe.srcdoc** | Embeds HTML document | Avoid for arbitrary rich text |
 
-Cũng cần review các plugin markdown/editor/notification tự gọi raw HTML sink bên trong, dù code chính không xuất hiện chữ **innerHTML**.
+Also review Markdown/editor/notification plugins that call raw HTML sinks internally, even if **innerHTML** never appears in main application code.
 
-## 9. URL trong rich text: protocol, host và đường dẫn
+## 9. URLs in rich text: protocols, hosts, and paths
 
-Một URL không chỉ là một chuỗi hiển thị. Khi đặt vào **href**, trình duyệt xử lý URL theo scheme và môi trường duyệt.
+A URL is not merely a display string. Placed in **href**, browsers process URLs by scheme and browsing environment.
 
-### 9.1. Tách link text và link target
+### 9.1. Separate link text and link target
 
-Một tài liệu có thể chứa:
+A document may contain:
 
 ~~~html
-<a href="https://docs.example.org/guide">Xem hướng dẫn</a>
+<a href="https://docs.example.org/guide">View guide</a>
 ~~~
 
-**Link text** là nội dung hiển thị. **href** xác định hành động điều hướng. Hai phần cần được kiểm soát riêng.
+**Link text** is displayed content. **href** determines navigation behavior. Both must be controlled independently.
 
-Policy có thể quy định:
+A policy might specify:
 
-- Chỉ cho phép **http:** và **https:** cho liên kết bên ngoài;
-- Có thể cho phép relative URL nội bộ theo một contract riêng;
-- Không cho phép những scheme có thể thực thi hoặc truy cập tài nguyên ngoài ý định;
-- Không cho phép **data:** hoặc **blob:** đối với link nội dung user nếu sản phẩm không cần;
-- Có thể cần allowlist host cho những chức năng đặc biệt;
-- Nếu mở tab mới, bảo đảm **rel=noopener noreferrer** phù hợp;
-- Tên hiển thị không được tự coi là bằng chứng host đích đáng tin.
+- Allow only **http:** and **https:** for external links;
+- Optionally allow internal relative URLs under a separate contract;
+- Disallow schemes that can execute or access unintended resources;
+- Disallow **data:** or **blob:** in user-content links if unnecessary;
+- Enforce host allowlists for special features;
+- When opening in a new tab, ensure appropriate **rel=noopener noreferrer**;
+- Display text must never be treated as proof of a trusted destination host.
 
-### 9.2. Dùng URL parser thay vì startsWith
+### 9.2. Use URL parsers instead of startsWith
 
-Một helper kiểm tra link absolute bên ngoài:
+Helper checking external absolute links:
 
 ~~~javascript
 function approvedExternalHttpUrl(value) {
@@ -519,67 +519,67 @@ function approvedExternalHttpUrl(value) {
 }
 ~~~
 
-Hàm trên **chỉ minh họa URL policy cho liên kết tuyệt đối http/https**. Nó không thực hiện host allowlist, không phân loại địa chỉ nội bộ và không thích hợp làm **SSRF defense** cho helper truy cập URL ở backend.
+This function **only illustrates a URL policy for absolute http/https links**. It performs no host allowlisting, no internal address classification, and is unsuitable as an **SSRF defense** for backend URL fetchers.
 
-Đối với link trong rich-text HTML, dùng sanitizer có chính sách URL được kiểm chứng. Nếu sản phẩm yêu cầu host allowlist nghiêm ngặt, cách dễ kiểm soát hơn là để editor lưu **link target như trường có kiểu** rồi renderer tạo attribute **href** từ giá trị đã validate.
+For links inside rich-text HTML, use a sanitizer with a verified URL policy. If the product requires strict host allowlists, it is easier to store **link targets as typed fields** and let the renderer build **href** attributes from validated values.
 
-### 9.3. Không cho template hoặc sanitizer tự tải URL
+### 9.3. Do not let templates or sanitizers fetch URLs automatically
 
-Sanitizer HTML có nhiệm vụ kiểm soát markup, không nên mặc định fetch URL để kiểm tra chúng. Nếu backend sau đó tạo preview link hoặc tải ảnh từ URL do user cung cấp, đó là một **SSRF/network boundary** mới.
+An HTML sanitizer's job is controlling markup, not fetching URLs by default to inspect them. If the backend later generates link previews or fetches images from user-supplied URLs, that introduces a new **SSRF/network boundary**.
 
-Một URL có thể an toàn để người dùng click trong browser nhưng không an toàn để server fetch. Hai luồng này phải có chính sách riêng về DNS resolution, IP ranges, redirects, authentication và egress.
+A URL safe for users to click in a browser may be unsafe for the server to fetch. Both flows need independent policies covering DNS resolution, IP ranges, redirects, authentication, and egress.
 
-### 9.4. URL encoded và entity encoded
+### 9.4. URL-encoded and entity-encoded forms
 
-Các input có thể biểu diễn giá trị qua HTML entities, whitespace, control characters hoặc dạng encoding khác nhau. Không chỉ tìm chuỗi **javascript:** bằng regex phân biệt chữ hoa/thường.
+Inputs can represent values through HTML entities, whitespace, control characters, or varied encodings. Never search only for **javascript:** using case-sensitive regex.
 
-HTML parser và URL parser sẽ diễn giải nội dung trước khi browser quyết định điều hướng. Sanitizer đã được duy trì cần được cấu hình đúng, và kiểm thử các biến thể encoding. Khi tự viết URL policy cho trường structured data, parse rồi kiểm tra **thuộc tính protocol của URL object** thay vì so khớp chuỗi raw.
+HTML and URL parsers interpret content before the browser decides navigation. Maintained sanitizers must be configured properly, and encoding variants tested. When writing URL policies for structured data fields, parse first and inspect the **URL object's protocol property** instead of raw string matching.
 
-## 10. Image và media: chọn asset ID thay vì raw HTML
+## 10. Images and media: pick asset IDs instead of raw HTML
 
-Hình ảnh là một yêu cầu rich text thường gặp. Việc đơn giản thêm **img** và **src** vào allowlist có thể mở rộng bề mặt nguy cơ:
+Images are a common rich-text requirement. Simply adding **img** and **src** to the allowlist expands risk surface:
 
-- Browser tải tài nguyên từ domain ngoài, phát sinh tracking;
-- Kích thước ảnh lớn, payload data URL hoặc media phức tạp;
-- URL/proxy endpoint bị lạm dụng;
-- File upload không được kiểm tra content type;
-- SVG được render trong ngữ cảnh không phù hợp;
-- Tài nguyên bị thay đổi sau khi bài viết được lưu.
+- Browsers fetch resources from external domains, enabling tracking;
+- Large images, data URL payloads, or complex media;
+- Abuse of URL/proxy endpoints;
+- Uploaded files lacking content-type verification;
+- SVGs rendered in inappropriate contexts;
+- Resources swapped after the article is saved.
 
-### 10.1. Thiết kế theo asset được quản lý
+### 10.1. Design around managed assets
 
-Một editor có thể lưu:
+An editor can save:
 
 ~~~json
 {
   "type": "image",
   "attrs": {
     "assetId": "asset_abc123",
-    "alt": "Sơ đồ quy trình"
+    "alt": "Workflow diagram"
   }
 }
 ~~~
 
-Backend kiểm tra:
+Backend checks:
 
-1. User có quyền gắn asset này vào tài liệu không?
-2. Asset có thuộc tenant/owner phù hợp không?
-3. Media type đã được xác minh, kích thước hợp lệ và có quét/kiểm tra cần thiết chưa?
-4. Ảnh có URL do server cấp và chính sách caching phù hợp không?
-5. **alt** được render như text/attribute an toàn, không như HTML?
-6. Có hạn mức số lượng ảnh và kích thước output không?
+1. Is the user authorized to attach this asset to the document?
+2. Does the asset belong to the appropriate tenant/owner?
+3. Are media type and size verified, and necessary scanning/checks completed?
+4. Does the image have a server-issued URL and proper caching policy?
+5. Is **alt** rendered safely as text/attribute, never as HTML?
+6. Are image counts and output sizes bounded by quotas?
 
-Renderer do ứng dụng sở hữu sau đó tạo **img** với **src** đã xác định từ asset ID, thay vì chấp nhận nguyên một thẻ img do user nhập.
+The application-owned renderer then constructs **img** with **src** resolved from the asset ID, instead of accepting a raw user-submitted img tag.
 
-### 10.2. SVG và MathML cần policy riêng
+### 10.2. SVG and MathML need separate policies
 
-SVG và MathML có namespace, thuộc tính và hành vi phức tạp hơn subset HTML cơ bản. Một chính sách chỉ cần paragraph, bold và list không nên bật SVG/MathML.
+SVG and MathML carry namespaces, attributes, and behaviors far more complex than basic HTML subsets. A policy needing only paragraphs, bold, and lists should leave SVG/MathML disabled.
 
-Nếu nghiệp vụ cần hình vector, cân nhắc chuyển đổi asset sang định dạng raster được kiểm soát hoặc sử dụng pipeline xử lý SVG chuyên dụng, cô lập và kiểm tra kỹ. Không chỉ thêm **svg** vào allowlist vì “đó cũng là ảnh”.
+If vector graphics are needed, consider converting assets to controlled raster formats or using a dedicated, isolated, carefully tested SVG pipeline. Never just add **svg** to the allowlist because “it's just an image.”
 
-### 10.3. Iframe embed cần component do server sở hữu
+### 10.3. Iframe embeds need server-owned components
 
-Nếu phải nhúng video:
+If embedding video is required:
 
 ~~~json
 {
@@ -589,20 +589,20 @@ Nếu phải nhúng video:
 }
 ~~~
 
-Renderer có thể map provider và videoId sang iframe được kiểm soát với host allowlist, sandbox/allow attributes phù hợp và Content Security Policy. Không cho user nhập nguyên iframe hoặc arbitrary URL rồi hi vọng sanitizer sẽ giải quyết mọi rủi ro về quyền và nguồn nội dung.
+The renderer can map provider and videoId to a controlled iframe with host allowlist, proper sandbox/allow attributes, and Content Security Policy. Never let users submit raw iframes or arbitrary URLs hoping a sanitizer resolves all permission and content-origin risks.
 
-## 11. CSS và style attribute
+## 11. CSS and the style attribute
 
-CSS không đồng nghĩa JavaScript, nhưng vẫn có thể gây ảnh hưởng bảo mật hoặc UX khi người dùng được điều khiển style tùy ý:
+CSS does not equal JavaScript, yet still creates security or UX impacts when users control arbitrary styles:
 
-- Che nút hoặc tạo lớp phủ giả mạo;
-- Di chuyển/ẩn nội dung quan trọng;
-- Tạo bố cục khiến người dùng nhầm lẫn;
-- Dẫn tới network requests trong một số cấu trúc CSS;
-- Tạo độ phức tạp render lớn;
-- Ảnh hưởng tới nội dung khác nếu CSS không được cô lập.
+- Covering buttons or building spoofed overlays;
+- Moving/hiding critical content;
+- Creating confusing layouts;
+- Triggering network requests via certain CSS constructs;
+- Causing heavy rendering complexity;
+- Affecting surrounding content if CSS is not isolated.
 
-Nếu chỉ cần màu nhấn và alignment, nên dùng enum:
+If only accent color and alignment are needed, use enums:
 
 ~~~json
 {
@@ -611,7 +611,7 @@ Nếu chỉ cần màu nhấn và alignment, nên dùng enum:
 }
 ~~~
 
-Renderer map chúng sang class do developer kiểm soát:
+The renderer maps them to developer-controlled classes:
 
 ~~~javascript
 const ALIGN_CLASS = {
@@ -626,100 +626,100 @@ const TONE_CLASS = {
 };
 ~~~
 
-Không nhận nguyên **style="..."** từ user để chèn vào DOM. Nếu sản phẩm thật sự cần CSS rich text nâng cao, phải có CSS sanitization riêng, giới hạn property/value và threat model cho khả năng ảnh hưởng layout/network. **HTML sanitizer không tự chứng minh CSS tùy ý là an toàn.**
+Never accept raw **style="..."** from users to insert into the DOM. If the product genuinely needs advanced rich-text CSS, enforce dedicated CSS sanitization, restrict properties/values, and threat-model layout/network impacts. **An HTML sanitizer does not automatically prove arbitrary CSS is safe.**
 
-## 12. DOM clobbering và cấu trúc HTML không có script
+## 12. DOM clobbering and scriptless HTML structures
 
-**DOM clobbering** là trường hợp phần tử hoặc thuộc tính HTML (như **id**, **name**) ảnh hưởng tới cách JavaScript truy cập các thuộc tính trên document/window hoặc form collections, gây nhầm lẫn với biến/đối tượng mà ứng dụng mong đợi.
+**DOM clobbering** occurs when HTML elements or attributes (such as **id**, **name**) interfere with how JavaScript accesses properties on `document`/`window` or form collections, colliding with variables/objects expected by the application.
 
-Ví dụ một ứng dụng dùng tên biến toàn cục hoặc lookup theo thuộc tính DOM không được kiểm soát. Nếu HTML user được phép tạo phần tử có **id/name** tùy ý, ứng dụng có thể bị tác động dù sanitizer đã loại bỏ **script**.
+For instance, an app uses global variable names or unguarded DOM property lookups. If user HTML can create elements with arbitrary **id/name**, the app can be affected even though the sanitizer stripped **script**.
 
-### 12.1. Giảm bề mặt bằng allowlist
+### 12.1. Shrink surface via the allowlist
 
-Một rich-text policy không cần **id**, **name**, **form**, **input**, **button** hoặc các thành phần interactive. Loại chúng khỏi policy giúp giảm nguy cơ DOM clobbering và giả mạo giao diện.
+A rich-text policy rarely needs **id**, **name**, **form**, **input**, **button**, or interactive controls. Removing them from the policy reduces DOM clobbering and UI spoofing risk.
 
-Những lớp bảo vệ thêm:
+Additional safeguards:
 
-- Không dựa vào global named properties của window/document để lấy object ứng dụng;
-- Dùng **querySelector** hoặc refs cụ thể do ứng dụng quản lý;
-- Không đưa arbitrary user HTML vào vùng chứa điều khiển nhạy cảm;
-- Giữ JavaScript code không tin giá trị từ DOM nếu chưa được validate;
-- Cân nhắc cách ly nội dung ở một document/iframe sandbox nếu threat model yêu cầu, với chính sách origin và messaging nghiêm ngặt.
+- Do not rely on global named properties of window/document to look up application objects;
+- Use **querySelector** or explicit application-managed refs;
+- Do not place arbitrary user HTML inside containers holding sensitive controls;
+- Keep JavaScript code from trusting unvalidated values read from the DOM;
+- Consider isolating content inside a sandboxed document/iframe if the threat model demands it, with strict origin and messaging policies.
 
-### 12.2. Không hiểu lầm rằng chỉ chặn script là đủ
+### 12.2. Do not assume blocking scripts alone suffices
 
-Một trang web có thể bị thay đổi trải nghiệm mà không thực thi JavaScript. HTML injection có thể tạo nút giả, form giả, che nội dung hoặc tạo link lừa đảo. Một allowlist chỉ có tag định dạng văn bản cũng giảm khả năng UI redressing trong vùng rich text.
+A web page's experience can be altered without executing JavaScript. HTML injection can spawn fake buttons, fake forms, obscure content, or insert phishing links. An allowlist restricted to text-formatting tags also reduces UI redressing inside rich-text regions.
 
-## 13. Mutation XSS và thay đổi HTML sau sanitization
+## 13. Mutation XSS and HTML changes after sanitization
 
-**Mutation XSS (mXSS)** liên quan những trường hợp markup trải qua parse, serialize hoặc DOM mutation mà cách diễn giải cuối cùng khác với giả định của lớp sanitizer. Rủi ro phụ thuộc browser, DOM implementation, sanitizer version và cấu trúc đầu vào.
+**Mutation XSS (mXSS)** involves cases where markup passes through parsing, serialization, or DOM mutations such that the final interpretation differs from the sanitizer layer's assumptions. Risk depends on browser, DOM implementation, sanitizer version, and input structure.
 
-### 13.1. Những dấu hiệu cần review
+### 13.1. Signs requiring review
 
-- Sanitizer chạy với một DOM parser, nhưng output lại được parse trong môi trường khác;
-- Một thư viện thêm/sửa attribute sau sanitization;
-- Code nối thêm raw HTML vào sanitized string;
-- Syntax highlighter hoặc Markdown plugin thay thế nội dung bằng **innerHTML**;
-- Renderer chuyển giữa SVG/MathML/HTML namespace;
-- Template engine compile lại nội dung sau khi sanitizer trả kết quả;
-- HTML fragment được serialize nhiều lần qua các cấu trúc khác nhau.
+- Sanitizer runs under one DOM parser, yet output is parsed in a different environment;
+- A library adds/edits attributes after sanitization;
+- Code concatenates raw HTML onto sanitized strings;
+- A syntax highlighter or Markdown plugin replaces content using **innerHTML**;
+- The renderer switches across SVG/MathML/HTML namespaces;
+- A template engine compiles content again after the sanitizer returns;
+- HTML fragments are re-serialized multiple times through different constructs.
 
-**Không viết một sanitizer thủ công bằng regex nhằm xử lý mXSS.** Cần thư viện được duy trì và regression tests trên đúng browser/DOM implementation.
+**Never write a manual regex sanitizer to deal with mXSS.** Use maintained libraries and regression tests against exact target browsers/DOM implementations.
 
-### 13.2. Quy tắc thực hành
+### 13.2. Practical rules
 
-- Sanitize **ở gần HTML sink cuối cùng** hoặc duy trì hợp đồng rõ rằng output chưa bị thay đổi.
-- Không cho phép post-sanitization mutation tự tạo cấu trúc HTML mới từ raw user strings.
-- Nếu cần format thêm, sử dụng DOM API với text nodes và attributes được validate, hoặc xây lại markup từ structured document.
-- Kiểm thử quá trình parse → sanitize → render → DOM serialization trong môi trường mục tiêu.
-- Theo dõi security advisories của browser, sanitizer, jsdom, editor và Markdown renderer.
+- Sanitize **close to the final HTML sink** or maintain an explicit contract that output goes unmodified.
+- Disallow post-sanitization mutations that build new HTML structures from raw user strings.
+- If additional formatting is needed, use DOM APIs with text nodes and validated attributes, or rebuild markup from a structured document.
+- Test the entire parse → sanitize → render → DOM serialization pipeline in target environments.
+- Track security advisories for browsers, sanitizers, jsdom, editors, and Markdown renderers.
 
-### 13.3. Browser và server có thể khác nhau
+### 13.3. Browsers and servers can differ
 
-Một đoạn HTML được xử lý bằng jsdom rồi chuyển tới browser có thể trải qua parser semantics khác theo version. Không suy luận an toàn chỉ từ một test unit server. Cần integration test trên browser thực tế cho use case có nguy cơ cao.
+An HTML snippet processed in jsdom and shipped to a browser can experience version-specific parser semantics. Never infer safety solely from a server unit test. Use real-browser integration tests for high-risk use cases.
 
-## 14. Markdown không tự là định dạng an toàn
+## 14. Markdown is not inherently a safe format
 
-Nhiều sản phẩm cho người dùng viết Markdown thay vì HTML. Tuy nhiên, kết quả render Markdown cuối cùng thường là HTML, và một số Markdown parser cho phép raw HTML hoặc các extension về link/image.
+Many products let users write Markdown instead of HTML. However, rendered Markdown ultimately produces HTML, and some Markdown parsers permit raw HTML or link/image extensions.
 
-### 14.1. Pipeline phù hợp
+### 14.1. Proper pipeline
 
 ~~~text
-Markdown từ user
-  -> giới hạn kích thước và kiểu
-  -> Markdown parser với cấu hình hạn chế
+User-submitted Markdown
+  -> enforce size and type limits
+  -> Markdown parser with restricted config
   -> HTML fragment
-  -> HTML sanitizer theo allowlist
-  -> HTML sink đã kiểm soát
+  -> allowlist-based HTML sanitizer
+  -> controlled HTML sink
 ~~~
 
-Nếu parser hỗ trợ lựa chọn **disable raw HTML**, nên bật khi nghiệp vụ không cần. Nhưng **chỉ tắt raw HTML vẫn chưa là bằng chứng an toàn tuyệt đối**; vẫn cần kiểm tra link URLs, extensions, parser version và sink.
+If the parser supports **disabling raw HTML**, enable that option when unneeded. Yet **disabling raw HTML alone is not absolute proof of safety**; link URLs, extensions, parser versions, and sinks must still be checked.
 
-### 14.2. Không sanitize Markdown source bằng HTML sanitizer rồi coi là xong
+### 14.2. Do not sanitize Markdown source with an HTML sanitizer and stop there
 
-Một HTML sanitizer nhận Markdown plain text chưa thấy đầy đủ các tag và attribute mà Markdown renderer sẽ tạo. Nếu chạy sanitizer **trước khi Markdown được chuyển thành HTML**, rồi render Markdown sau đó, output HTML mới có thể chưa qua policy.
+An HTML sanitizer inspecting plain Markdown source has not yet seen the tags and attributes the Markdown renderer will generate. If you run the sanitizer **before Markdown converts to HTML**, then render Markdown afterward, the newly generated HTML bypasses the policy.
 
-**Sanitize ở dạng thực sự được đưa vào HTML sink**, hoặc sử dụng renderer dựa trên AST có allowlist và encoding được chứng minh đầy đủ.
+**Sanitize the form actually fed into the HTML sink**, or use an AST-based renderer with proven allowlists and encoding.
 
-### 14.3. Link/image syntax và plugin
+### 14.3. Link/image syntax and plugins
 
-Markdown có cú pháp liên kết và ảnh; plugin có thể thêm HTML tùy ý. Cần test:
+Markdown supports links and images; plugins can emit arbitrary HTML. Test:
 
-- Link với scheme và encoding đặc biệt;
-- Image reference và URL outside policy;
-- Embedded HTML nếu parser hỗ trợ;
-- Fenced code block chứa HTML;
+- Links with special schemes and encodings;
+- Image references and out-of-policy URLs;
+- Embedded HTML if supported by parser;
+- Fenced code blocks containing HTML;
 - Tables/footnotes/extensions;
-- HTML do syntax highlighter hoặc math renderer phát sinh;
-- Copy/paste từ các trình soạn thảo khác.
+- HTML emitted by syntax highlighters or math renderers;
+- Copy/paste from other editors.
 
-Một đoạn code mẫu trong Markdown chứa markup phải được hiển thị **như code**, không parse thành HTML chạy trong browser.
+A code sample in Markdown containing markup must display **as code**, never parsed as executable HTML in the browser.
 
-## 15. Rich-text JSON/AST: lựa chọn giúp giảm rủi ro
+## 15. Rich-text JSON/AST: an option reducing risk
 
-Một số editor như ProseMirror/Tiptap hoặc những hệ thống tương tự có thể lưu **document model có cấu trúc** thay vì HTML tùy ý.
+Some editors like ProseMirror/Tiptap or similar systems can store a **structured document model** instead of arbitrary HTML.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~json
 {
@@ -728,7 +728,7 @@ Ví dụ đơn giản:
     {
       "type": "paragraph",
       "content": [
-        { "type": "text", "text": "Xin chào " },
+        { "type": "text", "text": "Hello " },
         {
           "type": "text",
           "text": "Minh",
@@ -740,11 +740,11 @@ Ví dụ đơn giản:
 }
 ~~~
 
-Backend có thể kiểm tra schema: chỉ cho paragraph, text, strong, em, list, link, với giới hạn độ sâu, số node và độ dài. Renderer do ứng dụng sở hữu sẽ tạo DOM nodes hoặc HTML đã escape đúng.
+The backend can validate the schema: permitting only paragraph, text, strong, em, list, link, with depth, node count, and length limits. Application-owned renderers build DOM nodes or properly escaped HTML.
 
-### 15.1. Đây không phải bằng chứng tự động an toàn
+### 15.1. This is not automatic proof of safety
 
-Một editor JSON có thể chứa custom nodes hoặc attrs như:
+Editor JSON can contain custom nodes or attrs such as:
 
 ~~~json
 {
@@ -755,86 +755,86 @@ Một editor JSON có thể chứa custom nodes hoặc attrs như:
 }
 ~~~
 
-Nếu renderer tin và chèn nguyên attrs.html vào DOM, lỗ hổng vẫn tồn tại. Cần **allowlist node/mark/attribute**, không tin bất kỳ cấu trúc nào chỉ vì nó là JSON.
+If the renderer trusts and inserts `attrs.html` verbatim into the DOM, the vulnerability persists. **Allowlist nodes/marks/attributes**, never trusting arbitrary structures merely because they are JSON.
 
-### 15.2. Lợi ích của document model
+### 15.2. Benefits of a document model
 
-- Dễ giới hạn chức năng rich text theo toolbar thực sự;
-- Dễ kiểm tra loại node, độ sâu và số lượng;
-- Không phải parse tùy ý mọi HTML trong đường render chính;
-- Có thể kiểm soát link URL như dữ liệu có kiểu;
-- Media được tham chiếu bằng asset ID thay vì raw HTML;
-- Có thể render thành HTML, plain text hoặc định dạng khác với renderer riêng.
+- Easy to limit rich-text features strictly to actual toolbar controls;
+- Easy to check node types, depth, and counts;
+- Avoids parsing arbitrary HTML in the main rendering path;
+- Allows controlling link URLs as typed data;
+- Media is referenced by asset ID rather than raw HTML;
+- Can render to HTML, plain text, or other formats with separate renderers.
 
-Tuy vậy, nếu nhận HTML paste/import để chuyển sang model, **bước import vẫn cần parser và chính sách an toàn**; không mặc định tin nội dung từ clipboard.
+Still, when accepting pasted/imported HTML to convert into the model, **the import step still needs a safe parser and policy**; never implicitly trust clipboard content.
 
-## 16. Paste từ Word, email và nguồn ngoài
+## 16. Pasting from Word, email, and external sources
 
-Paste HTML là luồng đầu vào dễ bị bỏ sót. Trình soạn thảo WYSIWYG có thể cho người dùng dán nội dung từ:
+Pasted HTML is an easily overlooked input flow. WYSIWYG editors let users paste content from:
 
-- Website khác;
-- Email HTML;
-- Microsoft Word hoặc các công cụ văn phòng;
-- CMS cũ;
-- File HTML;
-- Clipboard chứa cả text/html và text/plain.
+- Other websites;
+- HTML emails;
+- Microsoft Word or office suites;
+- Legacy CMSes;
+- HTML files;
+- Clipboards holding both text/html and text/plain.
 
-Nội dung có thể kèm inline styles, class, tracking image, Office-specific markup, HTML entities hoặc các tag không nằm trong schema editor.
+Content may carry inline styles, classes, tracking images, Office-specific markup, HTML entities, or tags outside the editor schema.
 
-### 16.1. Chính sách import
+### 16.1. Import policy
 
-1. Ưu tiên chuyển paste thành **editor document model** có schema.
-2. Chỉ giữ các format được công bố, ví dụ bold/list/quote/link.
-3. Bỏ style, class, event handlers, arbitrary IDs và markup Office không cần.
-4. Chuyển image thành upload flow hoặc asset ID được kiểm soát.
-5. Không tự fetch URL trong paste để tạo preview bằng backend nếu chưa có SSRF policy.
-6. Khi xuất HTML, sanitizer/renderer cuối cùng vẫn áp policy.
-7. Kiểm tra output trên browser, email/PDF nếu nội dung dùng ở nhiều nơi.
+1. Prefer converting pasted content into a schema-validated **editor document model**.
+2. Keep only published formats, e.g., bold/list/quote/link.
+3. Strip styles, classes, event handlers, arbitrary IDs, and unnecessary Office markup.
+4. Route images through controlled upload flows or asset IDs.
+5. Never let the backend automatically fetch URLs from pasted text for previews without an SSRF policy.
+6. When outputting HTML, the final sanitizer/renderer still enforces policy.
+7. Verify output across browsers, emails/PDFs if content is reused in multiple places.
 
-### 16.2. Chú ý dữ liệu qua nhiều bước
+### 16.2. Watch out for multi-step data paths
 
-Một đoạn văn có thể được paste → convert to Markdown → lưu → render to HTML → email → copy sang trang quản trị. Nếu mỗi bước có chính sách khác nhau, một dữ liệu ban đầu vô hại ở ngữ cảnh này có thể trở thành markup ở ngữ cảnh khác.
+A passage may be pasted → converted to Markdown → saved → rendered to HTML → emailed → copied to an admin panel. If each step has different policies, data harmless in one context can become markup in another.
 
-Cần quy định **canonical representation**, nguồn tin cậy, version và sanitizer policy ở các điểm xuất.
+Define a **canonical representation**, trust provenance, version, and sanitizer policy at output points.
 
-## 17. Sanitization trong HTML email và PDF
+## 17. Sanitization in HTML emails and PDFs
 
-Một ứng dụng có thể gửi rich text qua email hoặc tạo PDF từ HTML. Mỗi môi trường có renderer và capability khác nhau so với browser thông thường.
+An application may send rich text via email or generate PDFs from HTML. Each environment has a different renderer and capability set from ordinary browsers.
 
-### 17.1. Email HTML
+### 17.1. HTML email
 
-Email clients hỗ trợ HTML/CSS không đồng nhất và có thể xử lý link/image theo cách khác nhau. Nếu nội dung email chứa phần do user nhập:
+Email clients have inconsistent HTML/CSS support and may handle links/images differently. If email content includes user-entered sections:
 
-- Giữ layout/template email do server sở hữu;
-- Chèn user text như text hoặc rich fragment đã sanitize riêng;
-- Chỉ cho tag/attribute cần thiết;
-- Không cho raw iframe/form/script/style tùy ý;
-- Cân nhắc tracking pixels, remote images và URL policy;
-- Có plain-text alternative khi phù hợp.
+- Keep email layouts/templates server-owned;
+- Insert user text as plain text or separately sanitized rich fragments;
+- Permit only essential tags/attributes;
+- Disallow arbitrary raw iframes/forms/scripts/styles;
+- Account for tracking pixels, remote images, and URL policies;
+- Provide plain-text alternatives where appropriate.
 
-Một sanitizer dành cho trình duyệt không tự bảo đảm mọi email client có cùng cách parse. Cần test trên môi trường email mục tiêu và không tạo helper bypass escaping.
+A browser-targeted sanitizer does not guarantee all email clients parse identically. Test on target email environments and never create escaping bypass helpers.
 
-### 17.2. PDF generator
+### 17.2. PDF generators
 
-Một số thư viện HTML-to-PDF có thể tải remote URLs, mở local files hoặc xử lý CSS, JavaScript và embedded assets tùy cấu hình. Đây là một threat surface mới ngoài XSS.
+Some HTML-to-PDF libraries can fetch remote URLs, open local files, or process CSS, JavaScript, and embedded assets depending on configuration. This creates a new threat surface beyond XSS.
 
-Một fragment đã sanitize cho browser không tự chứng minh an toàn cho PDF renderer. Nên:
+A fragment sanitized for browsers does not prove safety for a PDF renderer. You should:
 
-- Tắt JavaScript hoặc external resource loading nếu không cần;
-- Dùng asset đã được quản lý;
-- Giới hạn kích thước và thời gian render;
-- Chạy converter trong worker ít quyền và filesystem/network bị hạn chế;
-- Không cho user kiểm soát file path hoặc URL tùy ý;
-- Giữ template layout do backend sở hữu;
-- Kiểm thử resource exhaustion và tài nguyên được truy cập.
+- Disable JavaScript or external resource loading when unnecessary;
+- Use managed assets;
+- Limit size and rendering time;
+- Run the converter in a low-privilege worker with restricted filesystem/network access;
+- Prevent users from controlling arbitrary file paths or URLs;
+- Keep template layouts backend-owned;
+- Test for resource exhaustion and accessed resources.
 
-## 18. CSP và Trusted Types là phòng vệ bổ sung
+## 18. CSP and Trusted Types are supplementary defenses
 
 ### 18.1. Content Security Policy
 
-**Content Security Policy (CSP)** có thể giảm một số hậu quả của XSS bằng cách giới hạn script, object, resource origins và hành vi nhúng. Nhưng CSP không thay thế HTML sanitizer.
+**Content Security Policy (CSP)** can mitigate some XSS consequences by restricting script, object, resource origins, and embedding behavior. Yet CSP does not replace an HTML sanitizer.
 
-Ví dụ một định hướng policy cần thiết kế phù hợp ứng dụng:
+Example directional policy to tailor to your application:
 
 ~~~text
 Content-Security-Policy:
@@ -845,139 +845,139 @@ Content-Security-Policy:
   frame-ancestors 'self';
 ~~~
 
-Đây là ví dụ hướng dẫn, không phải policy đầy đủ cho mọi ứng dụng. Một ứng dụng dùng inline script có thể cần nonce/hash theo thiết kế; không nới policy bằng **unsafe-inline** chỉ để che một lỗi triển khai nếu có thể sửa nguồn.
+This is a guiding example, not a complete policy for every app. Apps using inline scripts may need nonces/hashes by design; never relax policies with **unsafe-inline** merely to mask an implementation flaw when the source can be fixed.
 
-**CSP hỗ trợ giảm thiểu:** hạn chế khả năng tải/thực thi một số loại resource. Một DOM bị chèn HTML ngoài ý định vẫn có thể giả mạo UI, tạo link độc hại hoặc tiết lộ nội dung theo những cách CSP không giải quyết hoàn toàn.
+**What CSP helps mitigate:** restricts loading/executing certain resource types. A DOM injected with unintended HTML can still spoof UI, create malicious links, or leak content in ways CSP cannot fully prevent.
 
 ### 18.2. Trusted Types
 
-**Trusted Types** là cơ chế của browser để yêu cầu một số DOM sink nguy hiểm nhận giá trị được tạo từ policy được công bố, thay vì chuỗi tùy ý. Nó có thể giúp gom các điểm đưa HTML vào DOM và giảm rủi ro do developer quên sanitize.
+**Trusted Types** is a browser mechanism requiring certain dangerous DOM sinks to accept values produced by declared policies rather than arbitrary strings. It helps centralize where HTML enters the DOM and lowers the risk of developers forgetting to sanitize.
 
-Tuy nhiên:
+However:
 
-- Trusted Types chỉ hiệu quả ở những browser và sink có hỗ trợ;
-- Policy **createHTML** phải thực sự sanitize hoặc chỉ chấp nhận trusted markup;
-- Tạo một policy trả nguyên input không phải giải pháp bảo mật;
-- Không dùng bypass trong những đường render chỉ vì migration khó;
-- Cần deployment CSP tương ứng và kiểm thử compatibility.
+- Trusted Types is effective only on supporting browsers and sinks;
+- The **createHTML** policy must genuinely sanitize or permit only trusted markup;
+- Creating a policy that returns raw input unchanged is not a security solution;
+- Never insert bypasses in render paths merely because migration is hard;
+- Deploy corresponding CSP and test compatibility.
 
-### 18.3. Ví dụ tích hợp Trusted Types theo nguyên tắc
+### 18.3. Principle-based Trusted Types integration example
 
-Một ứng dụng có thể định nghĩa một policy tạo **TrustedHTML** từ DOMPurify, rồi bắt buộc HTML sink sử dụng giá trị qua policy đó. Khi kết hợp DOMPurify và Trusted Types, cần chú ý một số chế độ trả **TrustedHTML** của sanitizer: nếu đang ở callback **createHTML** của một policy, callback cần trả giá trị đúng kiểu mà Trusted Types API yêu cầu, thay vì lồng một TrustedHTML không tương thích.
+An application can define a policy creating **TrustedHTML** via DOMPurify, then require HTML sinks to consume values through that policy. When combining DOMPurify and Trusted Types, pay attention to sanitizer modes returning **TrustedHTML**: inside a policy's **createHTML** callback, the callback must return the exact value type expected by the Trusted Types API rather than wrapping an incompatible nested TrustedHTML.
 
-**Không tự sao chép cấu hình từ ví dụ cũ mà bỏ qua phiên bản browser, DOMPurify và CSP đang dùng.** Cần kiểm chứng trên ứng dụng thực tế và giữ các HTML sinks trong một module được review.
+**Do not blindly copy old example configs without checking your browser, DOMPurify, and CSP versions.** Verify in the real app and keep HTML sinks inside a reviewed module.
 
-## 19. Authentication và authorization: rich text an toàn vẫn có thể sai quyền
+## 19. Authentication and authorization: safe rich text can still violate permissions
 
-Sanitization bảo vệ **markup**, không xác định người dùng có được đọc, sửa hoặc xuất bản nội dung hay không.
+Sanitization protects **markup**, not whether a user is allowed to read, edit, or publish content.
 
-### 19.1. Stored content của tenant khác
+### 19.1. Another tenant's stored content
 
-Một comment thuộc tenant A có thể là HTML hoàn toàn hợp lệ, không chứa script. Nhưng nếu tenant B đọc được comment này do thiếu authorization, đó là data exposure.
+A comment belonging to tenant A may be completely valid script-free HTML. Yet if tenant B can read this comment due to missing authorization, that is data exposure.
 
-Nên kiểm tra:
+Check:
 
-- Người gọi có quyền xem/sửa/xóa bài viết không;
-- Tenant/owner được lấy từ identity đáng tin;
-- Saved fragment và asset thuộc đúng tenant;
-- Link nội bộ có được tạo từ resource mà user có quyền xem không;
-- Preview/share/export endpoint có dùng cùng policy quyền không.
+- Is the caller permitted to view/edit/delete the post?
+- Are tenant/owner derived from trusted identity?
+- Do saved fragments and assets belong to the right tenant?
+- Are internal links built only from resources the user is authorized to view?
+- Do preview/share/export endpoints enforce the same permission policies?
 
-### 19.2. Quyền publish và quyền edit khác nhau
+### 19.2. Publish permissions differ from edit permissions
 
-Một người có quyền tạo draft không nhất thiết có quyền publish trang cho toàn tổ chức. Sanitization không tự cấp quyền kiểm duyệt hoặc phê duyệt nội dung.
+Someone allowed to create a draft is not automatically allowed to publish a page organization-wide. Sanitization does not grant moderation or content-approval authority.
 
-Rich text có thể chứa thông tin lừa đảo hoặc rò rỉ PII dù markup đã an toàn. Workflow content moderation, audit và publishing vẫn cần được thiết kế riêng.
+Rich text can still hold phishing text or leak PII even when markup is safe. Content moderation, audit, and publishing workflows still need separate design.
 
-### 19.3. Cache và policy giữa các tenant
+### 19.3. Caching and cross-tenant policies
 
-Nếu ứng dụng cache HTML đã sanitize:
+If the app caches sanitized HTML:
 
-- Cache key cần tính đến document ID, tenant/visibility và policy version khi phù hợp;
-- Không cache dữ liệu từ tenant A dưới key chung mà tenant B truy cập được;
-- Không trộn context của admin/user trong lúc render;
-- Không để một tenant thay đổi sanitizer policy toàn cục cho tenant khác.
+- Cache keys should factor in document ID, tenant/visibility, and policy version where appropriate;
+- Never cache tenant A's data under a shared key accessible to tenant B;
+- Never mix admin/user contexts during rendering;
+- Never let one tenant alter global sanitizer policies for another tenant.
 
-## 20. Cấu trúc test cho sanitize rich text
+## 20. Test structure for sanitizing rich text
 
-Mục tiêu test không chỉ là “thẻ script bị xóa”. Cần chứng minh:
+Testing must prove more than “script tags were removed.” Verify:
 
-1. Markup hợp lệ **được giữ theo hợp đồng**.
-2. Markup ngoài policy **không tạo capability ngoài dự kiến**.
-3. Dữ liệu text **không bị render như HTML** khi không có nhu cầu.
-4. URL và media **tuân theo chính sách nghiệp vụ**.
-5. Không có post-sanitization mutation làm markup nguy hiểm xuất hiện.
-6. Output thực tế trên browser/email/PDF **được kiểm soát**.
-7. Không có cross-tenant data exposure.
-8. Resource usage nằm trong quota.
+1. Valid markup **is preserved per contract**.
+2. Out-of-policy markup **creates no unintended capabilities**.
+3. Plain-text data **is not rendered as HTML** when unnecessary.
+4. URLs and media **follow business policies**.
+5. No post-sanitization mutations introduce dangerous markup.
+6. Real output in browsers/emails/PDFs **is controlled**.
+7. No cross-tenant data exposure occurs.
+8. Resource usage stays within quotas.
 
-### 20.1. Test oracle cho dữ liệu hợp lệ
+### 20.1. Test oracle for valid data
 
-Với input:
+Given input:
 
 ~~~html
-<p>Xin chào <strong>Minh</strong>.</p>
+<p>Hello <strong>Minh</strong>.</p>
 <ul><li>A</li><li>B</li></ul>
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Paragraph, strong, ul/li còn lại;
-- Nội dung text không bị mất hoặc biến đổi ngoài policy;
-- Không có attribute lạ;
-- Output hiển thị đúng khi được parse vào DOM;
-- Không có side effect hoặc external resource load.
+- Paragraph, strong, ul/li remain;
+- Text content is not lost or altered outside policy;
+- No unexpected attributes appear;
+- Output renders properly when parsed into DOM;
+- No side effects or external resource loads occur.
 
-Với input chứa một **script element**, kỳ vọng **không còn phần tử script** trong DOM kết quả và không có JavaScript thực thi trong test environment.
+Given input containing a **script element**, expect **no script element remains** in the resulting DOM and no JavaScript executes in the test environment.
 
-### 20.2. Ma trận kiểm thử
+### 20.2. Test matrix
 
-| ID | Nhóm | Đầu vào / tình huống | Kết quả kỳ vọng |
+| ID | Category | Input / scenario | Expected result |
 | --- | --- | --- | --- |
-| RT-01 | Plain text | Chuỗi chứa dấu nhỏ hơn/lớn hơn | Render text, không tạo tag |
-| RT-02 | Formatting | Paragraph, strong, em | Giữ đúng markup cho phép |
-| RT-03 | Lists | ul/ol/li hợp lệ | Giữ cấu trúc list |
-| RT-04 | Code | Text giống HTML trong pre/code | Hiển thị như code, không thực thi |
-| RT-05 | Script | HTML có script element | Không có script được thực thi |
-| RT-06 | Events | Tag có onload/onclick/onerror | Loại bỏ event handler |
-| RT-07 | Form | form, input, button | Loại bỏ theo policy |
-| RT-08 | Iframe | iframe/srcdoc | Không còn khả năng embed |
-| RT-09 | Object | object/embed | Loại bỏ theo policy |
-| RT-10 | SVG | SVG element/namespace | Không có SVG nếu policy chỉ HTML |
-| RT-11 | MathML | math namespace | Không có MathML nếu không hỗ trợ |
-| RT-12 | Style | style tag và style attribute | Loại bỏ |
-| RT-13 | Class/ID | id, name, class chưa được phép | Loại khỏi output |
-| RT-14 | Link hợp lệ | href https | Giữ link nếu policy cho phép |
-| RT-15 | Link scheme xấu | href chứa script-like scheme | Không giữ URL nguy hiểm |
-| RT-16 | URL encoding | URL qua entity/control/whitespace | Không bypass URI policy |
-| RT-17 | Link text | Text link chứa HTML đặc biệt | Hiển thị đúng text theo ngữ cảnh |
-| RT-18 | Target blank | Link mở tab mới | rel phù hợp hoặc không hỗ trợ target |
-| RT-19 | Image | img/src tùy ý | Loại bỏ nếu policy không hỗ trợ ảnh |
-| RT-20 | Asset | Image node với assetId hợp lệ | Renderer chỉ dùng URL server quản lý |
-| RT-21 | Paste | Nội dung từ Word/email có style | Chuyển thành subset được phép |
-| RT-22 | Markdown | Markdown có raw HTML | Raw HTML bị chặn hoặc sanitized sau render |
-| RT-23 | Nested markup | Node lồng sâu/malformed HTML | Sanitizer ổn định, không vượt quota |
-| RT-24 | Large input | Nội dung vượt byte limit | Từ chối trước parse |
-| RT-25 | Long output | Fragment tạo output rất lớn | Chặn theo quota |
-| RT-26 | mXSS | Parse/serialize/reparse khác nhau | Không tạo markup ngoài policy |
-| RT-27 | Post-mutation | Plugin sửa HTML sau sanitize | Phát hiện và bảo vệ sink cuối |
-| RT-28 | Stored content | Rich HTML lưu trong DB | Render theo policy hiện hành |
-| RT-29 | Preview | Trang editor preview | Cùng chính sách hoặc boundary rõ |
-| RT-30 | Admin | Trang admin render comment của user | Không bỏ sanitizer vì là admin |
-| RT-31 | Tenant | Tenant B truy cập content/asset A | Authorization từ chối |
-| RT-32 | Email | Rich fragment đưa vào email | Đúng policy HTML email |
-| RT-33 | PDF | Renderer có external resource capability | Network/file policy ngăn vượt quyền |
-| RT-34 | Browser | Browser thật so với jsdom | Không xuất hiện DOM mutation nguy hiểm |
-| RT-35 | Upgrade | DOMPurify/jsdom/browser nâng version | Bộ regression test tiếp tục PASS |
-| RT-36 | CSP | HTML sink gặp nội dung ngoài policy | CSP hỗ trợ, không được coi là sanitizer |
-| RT-37 | Trusted Types | DOM injection sink ở browser hỗ trợ | Policy bắt buộc sử dụng TrustedHTML phù hợp |
-| RT-38 | Link sharing | User chèn link tới record ngoài quyền | Backend kiểm tra quyền khi truy cập record |
-| RT-39 | Race/cache | Hai tenant render đồng thời | Không lẫn policy/context |
-| RT-40 | Failure | Sanitizer ném exception | Fail closed, không trả raw HTML |
+| RT-01 | Plain text | String containing less-than/greater-than signs | Renders as text, creates no tags |
+| RT-02 | Formatting | Paragraph, strong, em | Preserves permitted markup |
+| RT-03 | Lists | Valid ul/ol/li | Preserves list structure |
+| RT-04 | Code | HTML-like text inside pre/code | Displays as code, does not execute |
+| RT-05 | Script | HTML with script element | No script executes |
+| RT-06 | Events | Tags with onload/onclick/onerror | Event handlers stripped |
+| RT-07 | Form | form, input, button | Removed per policy |
+| RT-08 | Iframe | iframe/srcdoc | No embed capability remains |
+| RT-09 | Object | object/embed | Removed per policy |
+| RT-10 | SVG | SVG element/namespace | No SVG if HTML-only policy |
+| RT-11 | MathML | math namespace | No MathML if unsupported |
+| RT-12 | Style | style tag and style attribute | Removed |
+| RT-13 | Class/ID | Unpermitted id, name, class | Stripped from output |
+| RT-14 | Valid link | https href | Link preserved if permitted by policy |
+| RT-15 | Bad link scheme | href with script-like scheme | Dangerous URL not kept |
+| RT-16 | URL encoding | URL using entities/control chars/whitespace | Does not bypass URI policy |
+| RT-17 | Link text | Link text containing special HTML | Displays exact text per context |
+| RT-18 | Target blank | Link opening new tab | Appropriate rel or target disallowed |
+| RT-19 | Image | Arbitrary img/src | Removed if policy disallows images |
+| RT-20 | Asset | Image node with valid assetId | Renderer uses server-managed URL only |
+| RT-21 | Paste | Content from Word/email with styles | Converted to permitted subset |
+| RT-22 | Markdown | Markdown with raw HTML | Raw HTML blocked or sanitized post-render |
+| RT-23 | Nested markup | Deeply nested/malformed HTML | Sanitizer stays stable within quota |
+| RT-24 | Large input | Content exceeding byte limit | Rejected before parsing |
+| RT-25 | Long output | Fragment expanding to huge output | Blocked per quota |
+| RT-26 | mXSS | Parse/serialize/reparse discrepancy | Creates no out-of-policy markup |
+| RT-27 | Post-mutation | Plugin modifies HTML after sanitization | Final sink detected and guarded |
+| RT-28 | Stored content | Rich HTML stored in DB | Rendered under current policy |
+| RT-29 | Preview | Editor preview page | Same policy or explicit boundary |
+| RT-30 | Admin | Admin page renders user comment | Sanitizer never skipped just because viewer is admin |
+| RT-31 | Tenant | Tenant B accesses A's content/asset | Authorization denies |
+| RT-32 | Email | Rich fragment placed in email | Matches HTML email policy |
+| RT-33 | PDF | Renderer with external resource capability | Network/file policy blocks excess access |
+| RT-34 | Browser | Real browser vs jsdom | No dangerous DOM mutations appear |
+| RT-35 | Upgrade | DOMPurify/jsdom/browser upgraded | Regression suite continues to PASS |
+| RT-36 | CSP | HTML sink meets out-of-policy content | CSP assists, not treated as sanitizer |
+| RT-37 | Trusted Types | DOM injection sink on supporting browsers | Policy enforces appropriate TrustedHTML usage |
+| RT-38 | Link sharing | User inserts link to out-of-scope record | Backend checks permission when accessing record |
+| RT-39 | Race/cache | Two tenants render concurrently | No policy/context mixing |
+| RT-40 | Failure | Sanitizer throws exception | Fails closed, never returns raw HTML |
 
-### 20.3. Test với DOMPurify
+### 20.3. Testing with DOMPurify
 
-Ví dụ unit test minh họa:
+Illustrative unit test example:
 
 ~~~javascript
 import assert from "node:assert/strict";
@@ -1023,180 +1023,180 @@ blockedHost.innerHTML = blocked;
 assert.equal(blockedHost.querySelectorAll("script").length, 0);
 ~~~
 
-**Lưu ý:** Ví dụ dùng tên function giả để mô tả dữ liệu test, không yêu cầu chạy đoạn script độc hại. Unit test chỉ kiểm tra một số hành vi; không chứng nhận sanitizer chống mọi biến thể XSS. Phải test trên đúng browser và phiên bản thư viện trong môi trường mục tiêu.
+**Note:** This example uses dummy function names to describe test data, without requiring malicious scripts to execute. Unit tests verify only select behaviors; they do not certify a sanitizer against all XSS variants. Test against target browsers and exact library versions in your deployment environment.
 
-### 20.4. Test URL
+### 20.4. Testing URLs
 
-Test link **https** hợp lệ và những trường hợp URI không thuộc policy. Với sản phẩm chỉ cho http/https, các link protocol khác phải bị loại bỏ hoặc vô hiệu hóa.
+Test valid **https** links and out-of-policy URI cases. For products allowing only http/https, links with other protocols must be stripped or neutralized.
 
-Không viết test chỉ so sánh chuỗi input và output ký tự một-một nếu sanitizer có thể chuẩn hóa HTML representation; thay vào đó parse output và kiểm tra **DOM tree, tag, attribute và URL protocol** sau sanitize.
+Do not write tests comparing input and output strings character-for-character when a sanitizer may normalize HTML representations; instead, parse output and inspect the **DOM tree, tags, attributes, and URL protocols** post-sanitization.
 
-### 20.5. Test hiệu năng
+### 20.5. Performance testing
 
-Input lớn và malformed markup có thể làm parser/sanitizer tiêu tốn CPU hoặc bộ nhớ. Test:
+Large inputs and malformed markup can make parsers/sanitizers consume high CPU or memory. Test:
 
 - Request size;
-- Độ sâu node;
-- Số lượng attribute;
-- Số lượng link;
-- Kích thước output;
+- Node depth;
+- Attribute count;
+- Link count;
+- Output size;
 - Render duration;
 - Number of concurrent sanitization jobs;
-- Memory usage trong Node.js/browser/worker.
+- Memory usage in Node.js/browser/worker.
 
-Chạy stress test trong môi trường cô lập với quota. Không dùng một chuỗi tốn tài nguyên cực đoan trên production để chứng minh DoS.
+Run stress tests in isolated environments with quotas. Never use extreme resource-exhaustion strings on production to prove DoS.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-### “Chỉ cần dùng regex xóa script và onerror”
+### “Just use regex to strip script and onerror”
 
-Không đủ. HTML là ngôn ngữ có parser, encoding, namespace và semantics phức tạp. Một blacklist bằng regex dễ bỏ sót dạng khác của khả năng thực thi. Dùng HTML sanitizer được duy trì với allowlist rõ.
+Insufficient. HTML is a language with complex parsing, encoding, namespaces, and semantics. Regex blacklists miss alternate execution forms. Use a maintained HTML sanitizer with a clear allowlist.
 
-### “Đã escape HTML thì vẫn giữ được rich text”
+### “HTML-escaping still keeps rich text”
 
-Nếu escape toàn bộ fragment, các tag định dạng được hiển thị như text. Với chức năng cần rich HTML, hãy dùng sanitizer phù hợp hoặc document model đã được render qua renderer tin cậy. Với text thuần, escaping/textContent là đúng.
+Escaping the entire fragment displays formatting tags as text. For features needing rich HTML, use an appropriate sanitizer or a document model rendered via a trusted renderer. For plain text, escaping/`textContent` is right.
 
-### “Đã sanitize lúc lưu rồi không cần nghĩ thêm ở lúc hiển thị”
+### “Sanitized on save so no need to think on display”
 
-Không chắc. Policy có thể thay đổi, nội dung có thể bị sửa, consumer khác có renderer khác, hoặc frontend nối thêm HTML sau sanitize. Cần hợp đồng bảo mật xuyên suốt và kiểm soát HTML sink cuối.
+Uncertain. Policies can change, content can be edited, other consumers may use different renderers, or the frontend might append HTML post-sanitization. Maintain an end-to-end security contract and guard final HTML sinks.
 
-### “DOMPurify cho phép href nên mọi URL đều an toàn”
+### “DOMPurify allows href so all URLs are safe”
 
-Không. URI policy phải phù hợp sản phẩm; link điều hướng, redirect, scheme, host và server-side fetch cần được đánh giá riêng. Không tùy tiện nới cấu hình allowed URI.
+No. URI policies must fit the product; navigation links, redirects, schemes, hosts, and server-side fetches need separate evaluation. Never relax allowed URI settings lightly.
 
-### “HTML sanitizer cũng ngăn SSRF khi server fetch link”
+### “An HTML sanitizer prevents SSRF when the server fetches links”
 
-Sai. Sanitizer xử lý markup được render trong browser, còn SSRF là vấn đề backend truy cập URL hoặc mạng. Một URL có thể phù hợp để click nhưng không nên được fetch từ server.
+False. Sanitizers handle markup rendered in browsers, whereas SSRF concerns backend URL/network access. A URL fine to click may be unsafe for the server to fetch.
 
-### “CSP chặn script nên có thể render raw HTML”
+### “CSP blocks scripts so rendering raw HTML is fine”
 
-Không. CSP hỗ trợ giảm hậu quả nhưng không thay thế sanitation, và HTML injection vẫn có thể giả mạo giao diện, tạo link hoặc ảnh hưởng cấu trúc DOM.
+No. CSP mitigates impact yet does not replace sanitization, and HTML injection can still spoof UI, create links, or alter DOM structure.
 
-### “React/Vue tự escape mọi thứ kể cả raw HTML sink”
+### “React/Vue auto-escape everything including raw HTML sinks”
 
-Không. JSX interpolation/Vue interpolation khác với **dangerouslySetInnerHTML** và **v-html**. Khi dùng raw HTML sink, người phát triển phải kiểm soát nguồn markup và sanitizer policy.
+No. JSX/Vue text interpolation differs from **dangerouslySetInnerHTML** and **v-html**. When using raw HTML sinks, developers must control markup sources and sanitizer policies.
 
-### “Angular bypassSecurityTrustHtml là sanitizer”
+### “Angular bypassSecurityTrustHtml is a sanitizer”
 
-Không. API bypass thể hiện lời khẳng định nội dung đã đáng tin; dùng nó với HTML chưa kiểm soát có thể làm vô hiệu hóa những hàng rào bảo vệ framework.
+No. Bypass APIs assert the content is already trusted; using them with uncontrolled HTML can disable framework defenses.
 
-### “Markdown an toàn vì người dùng không viết HTML”
+### “Markdown is safe because users don't write HTML”
 
-Không tự động. Markdown renderer có thể hỗ trợ raw HTML, URL, image hoặc plugins tạo HTML. Cần cấu hình parser và sanitize output hoặc dùng AST renderer với allowlist.
+Not automatically. Markdown renderers can allow raw HTML, URLs, images, or plugins emitting HTML. Configure parsers and sanitize output, or use an allowlisted AST renderer.
 
-### “HTML chỉ chứa tag vô hại nên không cần kiểm tra thuộc tính”
+### “HTML has only harmless tags so attributes don't need checking”
 
-Không. Một tag bình thường có thể có event handler hoặc URL không phù hợp. Allowlist phải bao gồm cả tag, attribute và value semantics.
+No. An ordinary tag can carry event handlers or inappropriate URLs. Allowlists must cover tags, attributes, and value semantics.
 
-### “Không còn script tag thì chắc chắn không có XSS”
+### “No script tags remain so there's definitely no XSS”
 
-Không. Event handlers, URL schemes, mutation, DOM clobbering, SVG/MathML hoặc những sink khác có thể gây rủi ro. Cần chính sách HTML fragment toàn diện và test đúng môi trường.
+No. Event handlers, URL schemes, mutations, DOM clobbering, SVG/MathML, or other sinks can create risk. A comprehensive HTML fragment policy and environment-accurate testing are required.
 
-### “Sanitize trước rồi nối raw HTML sau cũng không sao”
+### “Sanitizing first and concatenating raw HTML later is fine”
 
-Sai. Bất kỳ chuỗi markup chưa tin cậy được thêm vào sau sanitize đều có thể phá ranh giới. Hãy giữ dữ liệu mới ở dạng text node hoặc đưa toàn bộ fragment cuối qua policy.
+False. Any untrusted markup appended after sanitization can break boundaries. Keep new data in text nodes or pass the entire final fragment through policy.
 
-### “Rich editor chỉ tạo HTML hợp lệ nên output của nó trusted”
+### “Rich editors only output valid HTML so their output is trusted”
 
-Không. Người dùng có thể can thiệp network request, paste HTML khác hoặc dùng phiên bản editor đã bị thay đổi. Server phải xác minh dữ liệu nhận được, và output sink phải được bảo vệ.
+No. Users can intercept network requests, paste different HTML, or use modified editor builds. The server must validate received data, and output sinks must remain protected.
 
-### “Chỉ chạy sanitizer ở client là đủ cho mọi consumer”
+### “Running the sanitizer client-side suffices for all consumers”
 
-Không. Email/PDF/admin/mobile có thể render cùng dữ liệu ở môi trường khác. Chính sách phải được thiết kế cho từng sink; dữ liệu lưu không được mặc định trở thành trusted HTML.
+No. Email/PDF/admin/mobile may render the same data in different environments. Policies must match each sink; stored data never becomes trusted HTML by default.
 
-### “DOMPurify trên Node luôn tương đương browser”
+### “DOMPurify on Node always matches browsers”
 
-Không chắc. Kết quả phụ thuộc DOM implementation và phiên bản thư viện. Cần cập nhật DOMPurify/jsdom, regression test và kiểm tra browser thực tế.
+Uncertain. Results depend on the DOM implementation and library version. Keep DOMPurify/jsdom updated, run regression tests, and verify in real browsers.
 
-### “Muốn thêm ảnh thì cứ cho img + src tự do”
+### “To allow images, just permit arbitrary img + src”
 
-Đó là mở rộng quyền nội dung. Tốt hơn là upload asset theo policy, lưu asset ID và render bằng URL do ứng dụng quản lý; kiểm tra quyền/size/media type.
+That expands content capabilities broadly. Better is policy-controlled asset uploads, storing asset IDs, and rendering via app-managed URLs with permission/size/media-type checks.
 
-### “Nội dung đã an toàn về HTML thì tự động được phép xuất bản”
+### “HTML-safe content is automatically authorized for publishing”
 
-Không. Còn quy tắc owner, tenant, review, publish, moderation và dữ liệu cá nhân. Sanitization không thay authorization.
+No. Owner, tenant, review, publish, moderation, and personal-data rules still apply. Sanitization does not replace authorization.
 
-## 22. Checklist review pull request
+## 22. Pull request review checklist
 
-- [ ] Đã xác định trường nào chỉ cần plain text và trường nào thật sự cần rich text.
-- [ ] Plain text được render qua textContent/JSX interpolation, không qua innerHTML.
-- [ ] Rich text có schema/policy về tag, attribute, URL, media, độ sâu và kích thước.
-- [ ] Không nhận arbitrary HTML/CSS/JS nếu nghiệp vụ không cần.
-- [ ] Dùng sanitizer dựa trên HTML parser được duy trì, không dùng regex blacklist làm lớp chính.
-- [ ] Không cho script, event handlers, arbitrary iframe/form/object/embed/style.
-- [ ] SVG/MathML/custom elements bị tắt nếu không cần.
-- [ ] URL scheme và link destination tuân theo policy; không coi HTML escaping là URL validation.
-- [ ] Link mở tab mới có thuộc tính rel phù hợp nếu sản phẩm hỗ trợ.
-- [ ] Image/media được quản lý qua asset ID, upload checks và authorization.
-- [ ] Không cho id/name hoặc DOM cấu trúc ngoài nhu cầu để giảm DOM clobbering.
-- [ ] Không lạm dụng SafeString, triple-stash, bypassSecurityTrustHtml hoặc raw HTML helpers.
-- [ ] Markdown parser, syntax highlighter và rich editor plugins được review như HTML producers.
-- [ ] Sanitize sau khi Markdown đã chuyển thành HTML hoặc dùng renderer AST có allowlist.
-- [ ] Không nối raw HTML hoặc mutate nguy hiểm sau sanitize.
-- [ ] HTML sink cuối được kiểm soát; xem xét CSP/Trusted Types ở browser hỗ trợ.
-- [ ] DOMPurify và jsdom được cập nhật đúng phiên bản, có security regression tests.
-- [ ] Server/client/SSR/email/PDF policies được xác định rõ và không có fallback trả raw HTML.
-- [ ] Có giới hạn byte input, size/depth/node/output và quotas.
-- [ ] Dữ liệu từ database, queue, partner, paste/clipboard vẫn là untrusted.
-- [ ] Có chính sách lưu raw/sanitized và versioned cache invalidation nếu cần.
-- [ ] Authorization được kiểm tra khi xem/sửa/xuất bản tài liệu và gắn asset.
-- [ ] Không trộn cache hoặc render context của các tenant.
-- [ ] Có unit/integration tests cho event handlers, URL, SVG, HTML malformed, mXSS, DOM clobbering và rendering contexts.
-- [ ] Error logs không ghi raw secret hoặc trả stack trace; sanitizer failure xử lý fail closed.
-- [ ] Theo dõi thay đổi editor, sanitizer, DOM implementation, browser và HTML-to-PDF renderer.
+- [ ] Identified which fields need plain text only vs genuinely needing rich text.
+- [ ] Plain text rendered via `textContent`/JSX interpolation, never `innerHTML`.
+- [ ] Rich text has schema/policy covering tags, attributes, URLs, media, depth, and size.
+- [ ] No arbitrary HTML/CSS/JS accepted when business logic does not require it.
+- [ ] Maintained HTML-parser-based sanitizer used, never regex blacklists as primary defense.
+- [ ] Disallowed scripts, event handlers, arbitrary iframes/forms/objects/embeds/styles.
+- [ ] SVG/MathML/custom elements disabled unless explicitly required.
+- [ ] URL schemes and link destinations follow policy; HTML escaping is not treated as URL validation.
+- [ ] Links opening in new tabs carry appropriate `rel` attributes if supported.
+- [ ] Images/media managed via asset IDs, upload checks, and authorization.
+- [ ] Disallowed unnecessary `id`/`name` or structural DOM to mitigate DOM clobbering.
+- [ ] No misuse of `SafeString`, triple-stash, `bypassSecurityTrustHtml`, or raw HTML helpers.
+- [ ] Markdown parsers, syntax highlighters, and rich editor plugins reviewed as HTML producers.
+- [ ] Sanitized after Markdown converts to HTML, or using an allowlisted AST renderer.
+- [ ] No raw HTML concatenation or risky mutations after sanitization.
+- [ ] Final HTML sinks controlled; CSP/Trusted Types considered on supporting browsers.
+- [ ] DOMPurify and jsdom pinned/updated to safe versions with security regression tests.
+- [ ] Server/client/SSR/email/PDF policies explicitly defined with no fallback returning raw HTML.
+- [ ] Byte input limits, size/depth/node/output bounds, and quotas enforced.
+- [ ] Data from databases, queues, partners, and paste/clipboard treated as untrusted.
+- [ ] Raw/sanitized storage policy and versioned cache invalidation defined if needed.
+- [ ] Authorization verified when viewing/editing/publishing documents and attaching assets.
+- [ ] No cross-tenant cache or render context mixing.
+- [ ] Unit/integration tests cover event handlers, URLs, SVG, malformed HTML, mXSS, DOM clobbering, and rendering contexts.
+- [ ] Error logs omit raw secrets and never return stack traces; sanitizer failures fail closed.
+- [ ] Tracking updates to editors, sanitizers, DOM implementations, browsers, and HTML-to-PDF renderers.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-**Câu 1.** Khi chỉ cần hiển thị tên khách hàng, nên dùng innerHTML hay textContent?
+**Question 1.** When only displaying a customer's name, should `innerHTML` or `textContent` be used?
 
-**Trả lời:** Ưu tiên **textContent** hoặc template escaping mặc định. Tên là text, không cần HTML parser hay sanitizer rich text; dùng innerHTML mở bề mặt XSS không cần thiết.
+**Answer:** Prefer **textContent** or default template escaping. A name is text, needing neither an HTML parser nor a rich-text sanitizer; `innerHTML` opens unnecessary XSS surface.
 
-**Câu 2.** Tại sao không thể chỉ xóa tag script để bảo đảm HTML an toàn?
+**Question 2.** Why can't you just delete `<script>` tags to make HTML safe?
 
-**Trả lời:** HTML còn event handlers, URL schemes, namespace, DOM mutation, form, style và các cấu trúc khác. Cần sanitizer với allowlist tag/attribute/value theo đúng ngữ cảnh.
+**Answer:** HTML also has event handlers, URL schemes, namespaces, DOM mutations, forms, styles, and other constructs. A context-aware sanitizer with a tag/attribute/value allowlist is required.
 
-**Câu 3.** Sự khác nhau giữa HTML escaping và HTML sanitization là gì?
+**Question 3.** What is the difference between HTML escaping and HTML sanitization?
 
-**Trả lời:** Escaping khiến các ký tự đặc biệt được hiển thị như văn bản, phù hợp plain text. Sanitization parse markup, giữ subset HTML hợp lệ theo policy và loại bỏ những khả năng ngoài policy, phù hợp rich text.
+**Answer:** Escaping renders special characters literally as text, suitable for plain text. Sanitization parses markup, preserves a policy-compliant HTML subset, and strips out-of-policy capabilities, suitable for rich text.
 
-**Câu 4.** Vì sao một Markdown editor vẫn có thể tạo XSS?
+**Question 4.** Why can a Markdown editor still produce XSS?
 
-**Trả lời:** Markdown renderer có thể chuyển link/image/raw HTML hoặc plugin output thành HTML. Nếu HTML đầu ra không được kiểm soát, browser sẽ parse markup không tin cậy. Cần parser config và sanitizer/AST renderer phù hợp.
+**Answer:** Markdown renderers can turn links/images/raw HTML or plugin output into HTML. If emitted HTML is uncontrolled, the browser parses untrusted markup. Proper parser config and sanitizer/AST renderer are required.
 
-**Câu 5.** Một API đã sanitize HTML khi lưu. Frontend lại nối thêm footer lấy từ request rồi gọi innerHTML. Có an toàn không?
+**Question 5.** An API sanitized HTML on save. The frontend appends a request-supplied footer and calls `innerHTML`. Is this safe?
 
-**Trả lời:** Không. Footer chưa được sanitize nằm sau boundary và có thể trở thành markup tùy ý. Dùng text node hoặc sanitize fragment cuối cùng theo policy.
+**Answer:** No. The unsanitized footer enters past the boundary and can become arbitrary markup. Use a text node or sanitize the entire final fragment per policy.
 
-**Câu 6.** Vì sao link URL cần chính sách riêng dù tag a đã được allowlist?
+**Question 6.** Why do link URLs need a dedicated policy even when the `a` tag is allowlisted?
 
-**Trả lời:** Thuộc tính href quyết định hành vi điều hướng. Scheme, host và encoding có ý nghĩa bảo mật khác với tên tag. Cần sanitizer có URI policy và validation theo nghiệp vụ.
+**Answer:** The `href` attribute governs navigation behavior. Scheme, host, and encoding carry different security semantics from tag names. Sanitizer URI policies and business URL validation are needed.
 
-**Câu 7.** Tại sao một worker tạo PDF từ HTML rich text cần giới hạn file/network access?
+**Question 7.** Why does a worker generating PDFs from rich-text HTML need file/network access restrictions?
 
-**Trả lời:** HTML-to-PDF renderer có thể tải external URLs hoặc mở tài nguyên tùy cấu hình. Browser sanitizer không tự ngăn renderer backend truy cập file/mạng; cần converter sandbox và policy nguồn tài nguyên.
+**Answer:** HTML-to-PDF renderers can load external URLs or open local resources depending on configuration. Browser sanitizers do not prevent backend renderers from accessing files/networks; converter sandboxing and resource-origin policies are required.
 
-**Câu 8.** Trusted Types có thay thế HTML sanitizer không?
+**Question 8.** Does Trusted Types replace an HTML sanitizer?
 
-**Trả lời:** Không. Trusted Types yêu cầu một số sink nhận giá trị được tạo qua policy, nhưng policy phải thật sự sanitize/kiểm tra nguồn. Một policy chỉ trả nguyên input vẫn không an toàn.
+**Answer:** No. Trusted Types requires certain sinks to receive values created through policies, yet policies must actually sanitize/validate sources. A policy returning raw input unchanged remains unsafe.
 
-**Câu 9.** Một rich-text document JSON có tự động chống XSS không?
+**Question 9.** Does a rich-text JSON document automatically prevent XSS?
 
-**Trả lời:** Không. Nó hữu ích vì có schema và renderer kiểm soát, nhưng custom node/attribute như rawHtml hoặc link URL vẫn có thể thành sink nguy hiểm nếu không kiểm tra.
+**Answer:** No. It helps through schema and controlled renderers, yet custom nodes/attributes like `rawHtml` or link URLs can still become dangerous sinks if unchecked.
 
-**Câu 10.** Vì sao không nên cho người dùng kiểm soát arbitrary style CSS trong bài viết?
+**Question 10.** Why should users not control arbitrary CSS styles in posts?
 
-**Trả lời:** CSS có thể thay đổi bố cục, ẩn/che nội dung hoặc tạo tải/remote resource ngoài ý định. Nên map các lựa chọn có kiểu sang class do ứng dụng sở hữu.
+**Answer:** CSS can alter layout, hide/overlay content, or trigger unintended remote resource loads. Map typed choices to application-owned classes instead.
 
-**Câu 11.** Điều gì khiến DOM clobbering khác với script tag injection?
+**Question 11.** What makes DOM clobbering different from script-tag injection?
 
-**Trả lời:** DOM clobbering có thể lợi dụng các phần tử/thuộc tính như id/name làm thay đổi cách JavaScript truy cập object/DOM, ngay cả khi không có script trong fragment. Rich-text policy nên tránh các cấu trúc không cần thiết và ứng dụng không dựa vào named global properties.
+**Answer:** DOM clobbering leverages elements/attributes like `id`/`name` to alter how JavaScript accesses objects/DOM, even with no script in the fragment. Rich-text policies should exclude unnecessary constructs and apps should avoid relying on named global properties.
 
-**Câu 12.** Tại sao một bài viết hoàn toàn không có XSS vẫn có thể là vấn đề bảo mật?
+**Question 12.** Why can a post with zero XSS still be a security issue?
 
-**Trả lời:** Bài viết có thể thuộc tenant khác, bị xuất bản không đúng quyền, chứa thông tin cá nhân hoặc liên kết lừa đảo. Sanitization không thay thế authorization, moderation hay publish workflow.
+**Answer:** The post may belong to another tenant, be published without proper permissions, expose personal information, or contain phishing links. Sanitization does not replace authorization, moderation, or publishing workflows.
 
-## Kết luận
+## Conclusion
 
-**Sanitize rich text là kiểm soát ngôn ngữ HTML mà dữ liệu không tin cậy được phép tạo ra, theo đúng ngữ cảnh hiển thị.** Nếu chỉ cần văn bản, hãy dùng **textContent hoặc escaping mặc định**. Nếu cần định dạng, ưu tiên document model có schema hoặc một HTML sanitizer được duy trì với **allowlist tag, attribute, URL và asset** rõ ràng; không tự viết regex sanitizer.
+**Sanitizing rich text means controlling the HTML language that untrusted data is allowed to generate, matching the display context.** If only text is needed, use **textContent or default escaping**. If formatting is needed, prefer a schema-validated document model or a maintained HTML sanitizer with an explicit **tag, attribute, URL, and asset allowlist**; never write DIY regex sanitizers.
 
-Một pipeline an toàn còn phải giữ **HTML sink cuối** trong tầm kiểm soát, tránh post-sanitization mutation, quản lý các nguồn từ Markdown/editor/paste, cập nhật DOM implementation, kiểm thử trên browser và hạn chế renderer email/PDF. **CSP, Trusted Types, authorization, quota và least privilege** là những lớp phòng vệ bổ sung, không phải lý do để tin raw HTML. Kết quả mong muốn là giữ được nội dung rich text hữu ích mà không trao cho người tạo nội dung quyền điều khiển trình duyệt, backend hoặc dữ liệu ngoài phạm vi.
+A secure pipeline also keeps **final HTML sinks** controlled, avoids post-sanitization mutations, governs Markdown/editor/paste sources, keeps DOM implementations updated, tests in real browsers, and locks down email/PDF renderers. **CSP, Trusted Types, authorization, quotas, and least privilege** are supplementary defensive layers, never reasons to trust raw HTML. The desired outcome is preserving useful rich-text content without granting content authors control over browsers, backends, or out-of-scope data.

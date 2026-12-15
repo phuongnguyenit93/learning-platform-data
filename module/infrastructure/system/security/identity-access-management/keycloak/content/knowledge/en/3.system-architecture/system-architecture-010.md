@@ -1,122 +1,122 @@
-# Nguồn cấu hình và thứ tự ưu tiên cần kiểm tra
+# Configuration Sources and Precedence to Inspect
 
-Một máy chủ Keycloak có thể khởi động thành công nhưng vẫn dùng sai cơ sở dữ liệu, công bố sai địa chỉ đăng nhập hoặc áp dụng khác nhau giữa các node. Khi đó, câu hỏi cần trả lời không chỉ là “đã đặt cấu hình ở đâu”, mà là “tiến trình đang chạy đã nhận giá trị nào, từ nguồn nào, ở giai đoạn nào”.
+A Keycloak server can start up successfully yet still connect to the wrong database, advertise the wrong login URL, or behave differently across nodes. When that happens, the question to answer is not just "where was the configuration placed," but "which value did the running process receive, from which source, and at which stage."
 
-Trong kiến trúc quản lý danh tính tập trung, cấu hình tác động trực tiếp đến biên tin cậy: nơi lưu người dùng, địa chỉ issuer OIDC, đường đi qua proxy, kết nối nhà cung cấp danh tính và chính sách của từng realm. Bài này xây dựng cách truy vết những quyết định đó ở cấp hệ thống, áp dụng cho ứng dụng dùng OIDC hoặc SAML ở bất kỳ nền tảng nào.
+In a centralized identity management architecture, configuration directly shapes the trust boundary: where users are stored, the OIDC issuer address, proxy routing paths, identity provider connections, and per-realm policies. This lesson builds a system-level approach to tracing those decisions, applicable to applications using OIDC or SAML on any platform.
 
-Sau bài học, người học có thể phân biệt cấu hình máy chủ với dữ liệu realm, xác định nguồn thắng khi cùng một tùy chọn xuất hiện nhiều nơi và lập bằng chứng kiểm tra cấu hình cho một cụm Keycloak.
+After this lesson, learners can distinguish server configuration from realm data, determine which source wins when the same option appears in multiple places, and assemble configuration verification evidence for a Keycloak cluster.
 
-## 1. Xác định lớp cấu hình trước khi tìm thứ tự ưu tiên
+## 1. Identify the Configuration Layer Before Tracing Precedence
 
-Không phải mọi thiết lập nhìn thấy trong Keycloak đều tham gia một chuỗi ghi đè duy nhất.
+Not every setting visible in Keycloak participates in a single override chain.
 
-| Lớp cần điều tra | Ví dụ | Nơi cần kiểm tra trước |
+| Layer to investigate | Examples | Where to inspect first |
 |---|---|---|
-| Máy chủ | Kết nối database, listener, hostname, proxy, cache | Lệnh khởi động, môi trường tiến trình, file cấu hình và image |
-| Realm và client | Authentication flow, MFA, thời hạn phiên, redirect URI, mapper, role, group | Admin Console hoặc Admin REST API của đúng realm |
-| Liên kết danh tính | Cấu hình identity provider, kết nối thư mục người dùng | Cấu hình realm, hệ thống bên ngoài và kết quả kết nối |
-| Hạ tầng bao quanh | TLS ở ingress, DNS, route, firewall, cân bằng tải | Cấu hình và trạng thái thực tế của thành phần tương ứng |
-| Quy trình triển khai | Image, tham chiếu secret, tham số khởi động, số replica | Manifest đã render, workload và container thực tế |
+| Server | Database connection, listeners, hostname, proxy, cache | Launch command, process environment, config files, and image |
+| Realm and client | Authentication flow, MFA, session lifetimes, redirect URIs, mappers, roles, groups | Admin Console or Admin REST API of the exact realm |
+| Identity federation | Identity provider config, user directory connections | Realm config, external systems, and connection results |
+| Surrounding infrastructure | Ingress TLS, DNS, routes, firewalls, load balancing | Actual configuration and live state of the respective component |
+| Deployment pipeline | Image, secret references, startup args, replica count | Rendered manifests, workloads, and live containers |
 
-Bảng này là cách phân loại phục vụ điều tra. Chẳng hạn, `KC_HOSTNAME` là đầu vào máy chủ; redirect URI của client là dữ liệu quản trị. Hai giá trị không “đè nhau” theo quy tắc môi trường thắng file, dù phối hợp sai giữa chúng có thể làm cùng một lần đăng nhập thất bại.
+This table classifies layers for investigation. For example, `KC_HOSTNAME` is a server input; a client's redirect URI is administrative data. The two values do not "override each other" under an env-beats-file rule, even though a mismatch between them can break the exact same login attempt.
 
-Realm import là một thao tác đưa dữ liệu vào database. Với import lúc startup, Keycloak bỏ qua realm đã tồn tại; sửa JSON rồi khởi động lại không mặc nhiên cập nhật realm đó. Vì vậy, cần đọc trạng thái realm hiện có thay vì xem JSON là bằng chứng cuối cùng. Xem [hướng dẫn import/export chính thức](https://www.keycloak.org/server/importExport).
+Realm import is an operation that loads data into the database. For startup imports, Keycloak skips realms that already exist; editing JSON and restarting does not implicitly update that realm. Therefore, inspect the live realm state rather than treating JSON as final proof. See the [official import/export guide](https://www.keycloak.org/server/importExport).
 
-Trong hệ thống nhiều tenant, luôn ghi rõ tên realm và client khi thu thập bằng chứng. Quan sát client ở realm `tenant-a` không chứng minh được cấu hình của client cùng tên ở `tenant-b`.
+In multi-tenant systems, always note the realm and client names when gathering evidence. Checking a client in realm `tenant-a` proves nothing about a similarly named client in `tenant-b`.
 
-## 2. Thứ tự ưu tiên của nguồn cấu hình máy chủ
+## 2. Precedence Order of Server Configuration Sources
 
-Với cùng một tùy chọn máy chủ, Keycloak công bố thứ tự từ cao xuống thấp:
+For the same server option, Keycloak documents precedence from highest to lowest:
 
-| Ưu tiên | Nguồn | Biểu diễn cùng tùy chọn `db-url-host` |
+| Priority | Source | Expressing the same `db-url-host` option |
 |---:|---|---|
-| 1 | Tham số dòng lệnh | `--db-url-host=db-cli.internal` |
-| 2 | Biến môi trường | `KC_DB_URL_HOST=db-env.internal` |
-| 3 | File cấu hình được chọn | `db-url-host=db-file.internal` |
-| 4 | KeyStore làm nguồn cấu hình nhạy cảm | Khóa có dạng `kc.<tên-tùy-chọn>` |
+| 1 | Command-line arguments | `--db-url-host=db-cli.internal` |
+| 2 | Environment variables | `KC_DB_URL_HOST=db-env.internal` |
+| 3 | Selected configuration file | `db-url-host=db-file.internal` |
+| 4 | KeyStore as sensitive config source | Keys formatted as `kc.<option-name>` |
 
-Nguồn xuất hiện trước thắng. Nếu không có giá trị từ các nguồn trên, xem giá trị mặc định của tùy chọn. Mặc định có thể phụ thuộc chế độ và tính năng đang dùng. Đây là quy tắc cho **cùng một khóa**, không phải quy tắc giải thích mọi quan hệ giữa các tùy chọn. Tham khảo [các nguồn cấu hình Keycloak](https://www.keycloak.org/server/configuration).
+The earlier source wins. If none of these sources provides a value, check the option's default value. Defaults may depend on run mode and active features. This rule applies to **the same key**, not to every relationship between distinct options. Refer to [Keycloak configuration sources](https://www.keycloak.org/server/configuration).
 
-Có thể mô hình hóa việc điều tra thành hai câu hỏi liên tiếp:
+Investigation can be modeled as two consecutive questions:
 
 ```mermaid
 flowchart TD
-    A[Hành vi quan sát được] --> B{Đã xác định đúng lớp cấu hình?}
-    B -->|Máy chủ| C[Liệt kê mọi nơi khai báo cùng khóa]
-    B -->|Realm hoặc client| D[Đọc trạng thái của đúng realm và client]
-    B -->|Proxy hoặc hạ tầng| E[Đọc trạng thái thành phần bên ngoài]
-    C --> F[Xác định nguồn thắng]
-    F --> G[Kiểm tra giai đoạn build hoặc runtime]
-    G --> H[Kiểm tra quan hệ với tùy chọn khác]
-    D --> I[Đối chiếu với hành vi đăng nhập]
+    A[Observed behavior] --> B{Right configuration layer identified?}
+    B -->|Server| C[List all places declaring the same key]
+    B -->|Realm or client| D[Inspect live state of exact realm and client]
+    B -->|Proxy or infrastructure| E[Inspect state of external component]
+    C --> F[Determine winning source]
+    F --> G[Check build or runtime stage]
+    G --> H[Check interactions with other options]
+    D --> I[Cross-check with login behavior]
     E --> I
     H --> I
 ```
 
-Một lỗi suy luận thường gặp là thấy giá trị đúng trong Git rồi kết luận môi trường đã đúng. Git thể hiện ý định. Tiến trình thực tế có thể nhận thêm tham số từ pipeline, wrapper hoặc một lần sửa khẩn cấp chưa được hoàn nguyên.
+A common reasoning error is seeing the right value in Git and concluding the environment is right. Git reflects intent. The live process may receive extra arguments from pipelines, wrapper scripts, or an un-reverted emergency hotfix.
 
-## 3. File nào thực sự được đọc?
+## 3. Which File Is Actually Read?
 
-File mặc định là `conf/keycloak.conf`. Tham số toàn cục `--config-file` chọn một file khác **thay cho** file mặc định. Ví dụ:
+The default file is `conf/keycloak.conf`. The global flag `--config-file` selects a different file **instead of** the default file. Example:
 
 ```bash
 bin/kc.sh --config-file=/etc/keycloak/production.conf start
 ```
 
-Trên Windows, dùng `bin\kc.bat` tương ứng. File cấu hình cũng hỗ trợ tham chiếu môi trường, chẳng hạn `db-url-host=${IAM_DB_HOST}` hoặc fallback `${IAM_DB_HOST:db-default.internal}`. Cú pháp và hành vi chọn file được mô tả trong [hướng dẫn cấu hình](https://www.keycloak.org/server/configuration).
+On Windows, use `bin\kc.bat` correspondingly. Configuration files also support environment variable substitution, such as `db-url-host=${IAM_DB_HOST}` or a fallback `${IAM_DB_HOST:db-default.internal}`. File selection syntax and behavior are described in the [configuration guide](https://www.keycloak.org/server/configuration).
 
-Từ đó cần phân biệt hai dạng phụ thuộc:
+From this, distinguish two forms of dependency:
 
 ```properties
-# Trong file cấu hình được chọn
+# Inside the selected config file
 hostname=https://sso.example.com
 db-url-host=${IAM_DB_HOST}
 ```
 
-- `IAM_DB_HOST` cung cấp dữ liệu cho biểu thức trong file; đây là tên biến do đội vận hành tự chọn.
-- `KC_DB_URL_HOST` là tên biến cấu hình Keycloak trực tiếp. Nếu tồn tại, nó cạnh tranh với khóa `db-url-host` trong file theo thứ tự ưu tiên.
+- `IAM_DB_HOST` supplies data to an expression inside the file; this variable name is chosen by the operations team.
+- `KC_DB_URL_HOST` is Keycloak's direct configuration variable name. If present, it competes with the `db-url-host` key in the file according to precedence.
 
-Ví dụ, một đội giữ `IAM_DB_HOST=db-new.internal` nhưng quên xóa `KC_DB_URL_HOST=db-old.internal`. Việc kiểm tra mỗi `IAM_DB_HOST` sẽ tạo cảm giác đã sửa đúng. Bảng truy vết cần liệt kê cả tên biến tham chiếu và tên biến cấu hình trực tiếp để tránh bỏ sót đường đi này.
+For example, a team sets `IAM_DB_HOST=db-new.internal` yet forgets to remove `KC_DB_URL_HOST=db-old.internal`. Checking only `IAM_DB_HOST` creates the false impression that the fix is live. Trace tables must list both referenced variables and direct Keycloak config variables to avoid missing this path.
 
-Không mặc định dùng fallback cho thông tin có thể đưa hệ thống sang môi trường khác. Nếu thiếu cấu hình database sản xuất, một lỗi triển khai rõ ràng thường dễ phát hiện hơn việc âm thầm kết nối một database thử nghiệm hợp lệ.
+Do not default to fallbacks for settings that could route the system to a different environment. If production database settings are missing, a clear startup error is usually far easier to catch than silently connecting to a valid test database.
 
-Với container, kiểm tra đường dẫn **bên trong container**. Một file được mount vào `/etc/keycloak/production.conf` không trở thành file mặc định chỉ vì tên chứa chữ `keycloak`; lệnh khởi động phải chọn đúng file đó hoặc mount đúng vị trí được sử dụng.
+With containers, verify paths **inside the container**. A file mounted at `/etc/keycloak/production.conf` does not become the default file merely because its name contains `keycloak`; the startup command must explicitly select that file or mount to the path actually read.
 
-## 4. Thứ tự ưu tiên không thay thế việc phân biệt build và runtime
+## 4. Precedence Does Not Replace Separating Build from Runtime
 
-Image được tối ưu có hai thời điểm cần ghi nhận: khi build và khi start. Ví dụ `db` chọn loại database, còn địa chỉ, tài khoản và mật khẩu kết nối là các đầu vào cần quản lý khi triển khai. Quy trình container chính thức khuyến nghị build trước rồi chạy với `start --optimized` để tránh thực hiện công việc build trong startup. Xem [chạy Keycloak trong container](https://www.keycloak.org/server/containers).
+An optimized image has two moments to record: at build time and at start time. For example, `db` selects the database vendor, while connection host, account, and password are deployment-managed inputs. Official container workflows recommend building ahead of time and launching with `start --optimized` to avoid build work during startup. See [running Keycloak in a container](https://www.keycloak.org/server/containers).
 
-Ví dụ sau minh họa hai giai đoạn, không phải cấu hình production đầy đủ:
+The snippet below illustrates the two stages and is not a full production configuration:
 
 ```bash
-# Giai đoạn tạo bản phân phối được tối ưu
+# Stage to create an optimized distribution
 bin/kc.sh build --db=postgres
 
-# Giai đoạn chạy: file và môi trường cung cấp các thiết lập triển khai
+# Run stage: file and environment provide deployment settings
 bin/kc.sh --config-file=/etc/keycloak/production.conf start --optimized
 ```
 
-Trong hồ sơ cấu hình, không gộp “đã build với PostgreSQL” và “đang kết nối database X” thành một thông tin. Một image có thể hỗ trợ đúng loại database nhưng kết nối nhầm database do địa chỉ runtime.
+In configuration records, never conflate "built with PostgreSQL" with "connecting to database X." An image can support the right database vendor yet connect to the wrong database due to runtime host settings.
 
-Nếu thay đổi tùy chọn thuộc build, cần tạo lại image theo quy trình tương ứng; đẩy một biến mới vào container không đủ để chứng minh bản tối ưu đã thay đổi. Tài liệu cấu hình nêu rằng khi chạy `--optimized`, giá trị build khác với giá trị đã lưu gây lỗi; giá trị trùng được bỏ qua. Các giá trị build được lưu dạng văn bản, vì vậy không dùng chúng để chứa bí mật. Xem [phần tối ưu startup](https://www.keycloak.org/server/configuration).
+If a build-time option changes, rebuild the image through the proper pipeline; pushing a new variable into the container does not prove the optimized distribution changed. Configuration documentation states that when running `--optimized`, a build value differing from the persisted build value causes an error, while matching values are ignored. Build values are stored in plain text, so never use them to store secrets. See [startup optimization](https://www.keycloak.org/server/configuration).
 
-Một bộ bằng chứng nên có:
+An evidence bundle should include:
 
-| Bằng chứng | Câu hỏi được giải đáp |
+| Evidence | Question answered |
 |---|---|
-| Phiên bản Keycloak và image digest | Chính xác mã và bản phân phối nào đang chạy? |
-| Các tùy chọn dùng khi build | Image được tối ưu cho điều kiện nào? |
-| File cấu hình cùng checksum hoặc mã phiên bản | Node nhận bản cấu hình nào? |
-| Tham số khởi động cuối cùng | Có override ngoài ý muốn không? |
-| Tên và phiên bản secret được tham chiếu | Node có nhận đợt xoay secret mong muốn không? |
+| Keycloak version and image digest | Exactly which code and distribution is running? |
+| Options used at build time | Which conditions was the image optimized for? |
+| Config file with checksum or version ID | Which config revision did the node receive? |
+| Final startup arguments | Are there any unintended overrides? |
+| Referenced secret name and version | Did the node receive the planned secret rotation? |
 
-Chỉ lưu mã phiên bản hoặc dấu nhận diện phù hợp cho secret; không đưa giá trị secret vào hồ sơ chẩn đoán.
+Record only secret version IDs or safe identifiers; never put secret values into diagnostic records.
 
-## 5. Hai kiểu xung đột cần xử lý khác nhau
+## 5. Two Types of Conflicts Requiring Different Handling
 
-### 5.1. Cùng khóa xuất hiện ở nhiều nguồn
+### 5.1. Same Key Appearing in Multiple Sources
 
-Giả sử môi trường thử nghiệm có:
+Suppose a test environment has:
 
 ```properties
 # /etc/keycloak/lab.conf
@@ -129,55 +129,55 @@ bin/kc.sh --config-file=/etc/keycloak/lab.conf start \
   --db-url-host=db-cli.internal
 ```
 
-Đây là tình huống có chủ ý để luyện truy vết. Giả sử không có `db-url` đầy đủ và những điều kiện khác đã cấu hình hợp lệ, kết quả mong đợi của bài tập là:
+This is an intentional scenario to practice tracing. Assuming no full `db-url` is set and other settings are valid, expected exercise outcomes are:
 
-| Điều kiện | Host được chọn theo quy tắc nguồn |
+| Condition | Host selected per source precedence |
 |---|---|
-| Có cả ba khai báo | `db-cli.internal` |
-| Bỏ tham số `--db-url-host` | `db-env.internal` |
-| Bỏ cả tham số và biến môi trường | `db-file.internal` |
+| All three declared | `db-cli.internal` |
+| Remove `--db-url-host` flag | `db-env.internal` |
+| Remove both flag and environment variable | `db-file.internal` |
 
-Khi vận hành, không nên cố tình duy trì ba nguồn cho cùng khóa. Chọn một nơi làm nguồn quản lý chính; nếu cần override ngắn hạn, ghi người phụ trách và điều kiện gỡ bỏ. Điều này giúp lần triển khai tiếp theo có thể dự đoán được.
+In operations, avoid intentionally maintaining three sources for the same key. Pick one primary managed source; if a short-term override is necessary, record an owner and removal condition. This keeps future deployments predictable.
 
-### 5.2. Các khóa khác nhau có quan hệ ngữ nghĩa
+### 5.2. Different Keys with Semantic Relationships
 
-Giả sử file có:
+Suppose the file contains:
 
 ```properties
 db-url=jdbc:postgresql://db-old.internal:5432/identity
 ```
 
-Trong khi môi trường có:
+While the environment has:
 
 ```bash
 export KC_DB_URL_HOST=db-new.internal
 ```
 
-Ở đây không có cuộc cạnh tranh giữa hai nguồn của cùng một khóa: `db-url` và `db-url-host` là hai khóa khác nhau. Theo mô tả tùy chọn, khi `db-url` được đặt thì `db-url-host` bị bỏ qua. Vì vậy host mới không làm thay đổi host đã nằm trong URL đầy đủ. Các tùy chọn thành phần URL liên quan cũng cần được kiểm tra theo mô tả từng khóa trong [danh mục cấu hình](https://www.keycloak.org/server/all-config).
+Here there is no precedence contest between two sources of the same key: `db-url` and `db-url-host` are different keys. Per option documentation, when `db-url` is set, `db-url-host` is ignored. Thus the new host does not change the host already embedded in the full URL. Related URL component options must also be checked against each key's description in the [all-options reference](https://www.keycloak.org/server/all-config).
 
-Cách sửa hợp lý là chọn một cách biểu diễn địa chỉ kết nối và dọn cách còn lại theo thiết kế triển khai. Sau thay đổi, xác minh đích kết nối thực tế; không chỉ kiểm tra tên biến đã có trong container.
+The clean fix is choosing one way to specify the connection address and removing the other per deployment design. After changing it, verify the actual connection target rather than only checking that a variable exists in the container.
 
-## 6. Không nhầm lớp triển khai với nguồn cấu hình Keycloak
+## 6. Do Not Confuse Deployment Layers with Keycloak Configuration Sources
 
-Một pipeline, Docker Compose, Helm hoặc Kubernetes có thể xử lý giá trị trước khi Keycloak nhận chúng. Đây là hai chuỗi cần điều tra riêng:
+A pipeline, Docker Compose, Helm, or Kubernetes can process values before Keycloak ever sees them. These are two separate chains to investigate:
 
 ```text
-Git / pipeline / template / Secret / ConfigMap
-                 ↓ render và triển khai
-args + environment + mounted files của container
-                 ↓ Keycloak đọc và phân giải
-cấu hình máy chủ được sử dụng
+Git / pipeline / templates / Secrets / ConfigMaps
+                 ↓ render and deploy
+container args + environment + mounted files
+                 ↓ Keycloak reads and resolves
+effective server configuration
 ```
 
-Ví dụ, một giá trị trong Helm values chỉ có tác dụng nếu template thật sự đưa nó vào args, environment hoặc file được đọc. Quy tắc “CLI cao hơn môi trường” không giải thích được vì sao template đã bỏ mất một giá trị trước khi container hình thành.
+For instance, a value in Helm values only takes effect if the template actually renders it into args, environment, or a read file. The "CLI beats env" rule cannot explain why a template dropped a value before the container was even created.
 
-Với Keycloak Operator, ưu tiên các trường chuyên biệt của Custom Resource; `additionalOptions` cung cấp các tùy chọn không có trường riêng. Tài liệu Operator cũng yêu cầu không dùng `spec.env` cho tùy chọn đã có trường chuyên biệt hoặc có thể khai báo qua `additionalOptions`, vì logic của Operator không tra cứu cấu hình qua `spec.env`. Xem [cấu hình nâng cao của Operator](https://www.keycloak.org/operator/advanced-configuration).
+With the Keycloak Operator, prefer dedicated Custom Resource fields; `additionalOptions` handles options without dedicated fields. Operator documentation also warns against using `spec.env` for options that already have dedicated fields or can be set via `additionalOptions`, because Operator logic does not inspect `spec.env` for configuration. See [Operator advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
 
-Nếu Operator quản lý workload, hãy sửa nguồn khai báo mà Operator quản lý. Việc sửa trực tiếp container do nó tạo ra có thể bị lần reconcile tiếp theo thay thế. Khi cần tìm nguồn của giá trị, lần ngược từ container đến workload rồi đến Custom Resource và bản cấu hình triển khai tương ứng.
+If the Operator manages the workload, edit the declarative source managed by the Operator. Patching its generated containers directly can be reverted on the next reconciliation. When tracing a value's origin, trace backward from the container to the workload, to the Custom Resource, and to the corresponding deployment manifests.
 
-## 7. Đọc cấu hình đã phân giải mà không kết luận quá mức
+## 7. Reading Resolved Configuration Without Over-Concluding
 
-Lệnh `show-config` giúp xem cấu hình và nguồn nạp giá trị. Đây là công cụ hỗ trợ kiểm tra được nêu trong [hướng dẫn xử lý cấu hình của Red Hat build of Keycloak](https://docs.redhat.com/en/documentation/red_hat_build_of_keycloak/26.2/pdf/migration_guide/Red_Hat_build_of_Keycloak-26.2-Migration_Guide-en-US.pdf).
+The `show-config` command helps inspect configuration and value sources. This diagnostic helper is documented in the [Red Hat build of Keycloak configuration guidance](https://docs.redhat.com/en/documentation/red_hat_build_of_keycloak/26.2/pdf/migration_guide/Red_Hat_build_of_Keycloak-26.2-Migration_Guide-en-US.pdf).
 
 ```bash
 bin/kc.sh --version
@@ -186,103 +186,103 @@ bin/kc.sh build --help
 bin/kc.sh --config-file=/etc/keycloak/production.conf show-config
 ```
 
-Các lệnh trên là ví dụ kiểm tra bản phân phối; chúng không tự chứng minh tiến trình production đã khởi động với cùng đầu vào. `show-config` là một lần gọi lệnh riêng. Khi chạy trong một shell mới, nó có thể không có môi trường của service, không có cùng file mount hoặc không nhận các tham số đã truyền cho lệnh `start` của tiến trình đang chạy.
+These commands are examples for inspecting the distribution; they do not prove the live production process started with identical inputs. `show-config` is a separate command invocation. When run in a new shell, it may lack the service's environment, lack the same mounted files, or miss arguments passed to the running process's `start` command.
 
-Vì vậy, ghép ba loại bằng chứng:
+Therefore, combine three forms of evidence:
 
-1. **Đầu vào thực tế:** image, args, môi trường và file nhìn thấy bởi đúng container hoặc service.
-2. **Kết quả phân giải:** giá trị và nguồn mà công cụ cấu hình cho biết trong bối cảnh kiểm tra tương đương.
-3. **Hành vi thực tế:** kết nối database, URL công bố và một luồng đăng nhập đại diện.
+1. **Actual inputs:** image, args, environment, and files visible to the exact container or service.
+2. **Resolved output:** values and sources reported by the configuration tool in an equivalent inspection context.
+3. **Actual behavior:** database connection, advertised URLs, and a representative login flow.
 
-Giới hạn hiển thị ở các khóa cần điều tra. Không xuất toàn bộ môi trường, command line hoặc file cấu hình vào ticket công khai; những nơi đó có thể chứa mật khẩu và token. Không dựa hoàn toàn vào việc một công cụ có che mật khẩu hay không, vì tên khóa tự đặt hoặc dữ liệu nhạy cảm nằm trong URL có thể không được nhận diện.
+Scope output to the keys under investigation. Never dump the entire environment, command line, or config file into public tickets; those places can contain passwords and tokens. Do not rely blindly on a tool's password masking either, as custom variable names or sensitive values inside URLs may not be recognized.
 
-## 8. Kiểm tra hostname và proxy bằng kết quả từ bên ngoài
+## 8. Verifying Hostname and Proxy from External Output
 
-Hostname xác định các URL Keycloak công bố, bao gồm dữ liệu discovery và liên kết gửi cho người dùng. Đặt URL đầy đủ giúp cố định scheme, host và port công khai. Tùy chọn hostname không tự cấu hình listener hoặc TLS của proxy. Xem [cấu hình hostname](https://www.keycloak.org/server/hostname).
+Hostname defines the URLs Keycloak advertises, including discovery metadata and links sent to users. Setting a full URL fixes public scheme, host, and port. Hostname options do not configure proxy listeners or TLS by themselves. See [hostname configuration](https://www.keycloak.org/server/hostname).
 
-Ví dụ mô hình mong muốn:
+Example desired model:
 
 ```text
-Trình duyệt → https://sso.example.com → reverse proxy → Keycloak nội bộ
+Browser → https://sso.example.com → reverse proxy → internal Keycloak
 ```
 
-Một bài kiểm tra đọc có thể dùng endpoint discovery của realm đã chọn:
+A read-only check can query the selected realm's discovery endpoint:
 
 ```bash
 curl --fail --silent --show-error \
   https://sso.example.com/realms/learning/.well-known/openid-configuration
 ```
 
-Đối chiếu `issuer`, `authorization_endpoint` và `token_endpoint` với thiết kế truy cập thực tế. Nếu `issuer` sai, tìm từ kết quả công bố ngược về hostname, nguồn override và đường đi qua proxy. Nếu issuer đúng mà redirect URI của ứng dụng bị từ chối, kiểm tra client của đúng realm thay vì tiếp tục sửa hostname theo phỏng đoán.
+Check `issuer`, `authorization_endpoint`, and `token_endpoint` against actual access design. If `issuer` is wrong, trace backward from advertised output to hostname, override sources, and proxy routing. If `issuer` is right yet the application's redirect URI is rejected, inspect the client in the exact realm rather than tweaking hostname settings by guesswork.
 
-Khi dùng `proxy-headers`, proxy phải đặt hoặc ghi đè đúng các header được tin cậy; không để client tự cung cấp giá trị tùy ý rồi chuyển nguyên đến Keycloak. Cấu hình network và giới hạn nguồn proxy phải đi cùng mô hình triển khai. Xem [hướng dẫn reverse proxy](https://www.keycloak.org/server/reverseproxy).
+When using `proxy-headers`, the proxy must set or overwrite trusted headers accurately; never let clients supply arbitrary values passed intact to Keycloak. Network controls and proxy source restrictions must accompany the deployment model. See the [reverse proxy guide](https://www.keycloak.org/server/reverseproxy).
 
-Kiểm tra discovery chỉ xác nhận một phần bề mặt OIDC. Nó không chứng minh mọi chính sách MFA, mapper, role hay cấu hình SAML đều đúng. Chọn thêm luồng kiểm tra phù hợp với phạm vi thay đổi.
+Checking discovery validates only part of the OIDC surface. It does not prove every MFA policy, mapper, role, or SAML setting is correct. Choose additional test flows matching the scope of change.
 
-## 9. Cụm nhiều node: cùng ý định, cùng kết quả
+## 9. Multi-Node Clusters: Same Intent, Same Result
 
-Một lỗi cấu hình có thể chỉ xuất hiện ở một phần số lần đăng nhập nếu các node không đồng nhất. Khi đó, kiểm tra một pod khỏe không đủ để kết luận cả cụm khỏe.
+A configuration mistake may affect only a fraction of logins if nodes are inconsistent. In that case, checking one healthy Pod is insufficient to declare the whole cluster healthy.
 
-Lập bảng so sánh theo từng node:
+Build a node-by-node comparison table:
 
-| Thuộc tính | Node A | Node B | Điều cần xác nhận |
+| Attribute | Node A | Node B | What to confirm |
 |---|---|---|---|
-| Image digest | Giá trị quan sát | Giá trị quan sát | Cùng đợt phát hành hoặc có lý do chuyển tiếp rõ ràng |
-| File cấu hình | Mã phiên bản | Mã phiên bản | Cùng thiết kế máy chủ |
-| Database đích | Định danh không chứa secret | Định danh không chứa secret | Không vô tình tách dữ liệu danh tính |
-| Hostname công bố | URL quan sát | URL quan sát | Phù hợp URL công khai dự kiến |
-| Secret tham chiếu | Tên/phiên bản | Tên/phiên bản | Đã nhận thay đổi theo kế hoạch |
-| Thời điểm khởi động | Thời điểm | Thời điểm | Biết node nào chưa được thay thế |
+| Image digest | Observed value | Observed value | Same release or clear rollout reason |
+| Config file | Version ID | Version ID | Same server design |
+| Target database | Non-secret identifier | Non-secret identifier | No accidental split of identity data |
+| Advertised hostname | Observed URL | Observed URL | Matches expected public URL |
+| Referenced secret | Name/version | Name/version | Planned rotation picked up |
+| Start timestamp | Timestamp | Timestamp | Spot which node has not been replaced yet |
 
-Không yêu cầu mọi khóa đều giống hệt nhau: tên node hoặc địa chỉ bind có thể khác theo thiết kế. Điều cần đồng nhất là các quyết định dùng chung của hệ thống, đồng thời mô tả rõ những khác biệt được phép.
+Not every key must be identical: node names or bind addresses may differ by design. What must align are shared system decisions, while explicitly documenting permitted differences.
 
-Việc thay đổi dữ liệu secret hoặc file ở nguồn triển khai cũng chưa đủ để chứng minh mọi tiến trình đã dùng giá trị mới. Cần biết cơ chế nhận thay đổi của từng thành phần và xác nhận sau rollout. Không mặc định mọi tùy chọn máy chủ đều hỗ trợ nạp lại động.
+Updating secret data or files in the deployment source also does not prove every process is using the new values. Understand how each component picks up changes and verify after rollout. Never assume all server options support dynamic reload.
 
-## 10. Quy trình điều tra có thể lặp lại
+## 10. A Repeatable Investigation Workflow
 
-Khi “sửa cấu hình nhưng không có tác dụng”, thực hiện theo thứ tự sau:
+When "a config change had no effect," proceed in this order:
 
-1. **Mô tả điều sai bằng bằng chứng.** Ví dụ issuer đang là URL cũ, kết nối database bị từ chối hoặc chỉ một node sinh lỗi; tránh mô tả chung là “Keycloak không nhận cấu hình”.
-2. **Chọn đúng đối tượng.** Xác định môi trường, phiên bản, image, node, realm và client liên quan.
-3. **Phân loại lớp cấu hình.** Phân biệt tùy chọn máy chủ, dữ liệu realm và hạ tầng bên ngoài.
-4. **Thu thập nguồn đầu vào.** Kiểm tra args trước, rồi môi trường, file được chọn và nguồn secret thích hợp; với image tối ưu, ghi thêm thông tin build.
-5. **Giải quyết cùng khóa rồi đến khác khóa.** Áp dụng thứ tự ưu tiên, sau đó xem quan hệ như `db-url` với `db-url-host`.
-6. **Thay đổi nguồn quản lý chính.** Render lại và triển khai theo quy trình, tránh giữ nhiều override khó nhận biết.
-7. **Xác minh trên mọi node bị ảnh hưởng.** Ghép kiểm tra cấu hình với hành vi đại diện; ghi lại kết quả và phương án quay về cấu hình trước.
+1. **Describe the mismatch with evidence.** For example, issuer shows the old URL, database connection is denied, or only one node errors; avoid vague claims like "Keycloak ignored the config."
+2. **Pinpoint the target.** Identify environment, version, image, node, realm, and client involved.
+3. **Classify the configuration layer.** Separate server options, realm data, and external infrastructure.
+4. **Gather input sources.** Check args first, then environment, selected file, and relevant secret sources; for optimized images, also record build details.
+5. **Resolve same-key then cross-key interactions.** Apply precedence, then inspect relationships such as `db-url` versus `db-url-host`.
+6. **Update the primary managed source.** Re-render and redeploy through normal pipelines, avoiding lingering opaque overrides.
+7. **Verify across every affected node.** Pair config checks with representative behavior; record outcomes and rollback path.
 
-Một biên bản ngắn có thể dùng mẫu:
+A brief diagnostic log can follow this template:
 
 ```text
-Hiện tượng: issuer công bố URL cũ
-Đối tượng: production / realm learning / node B
-Mong đợi: https://sso.example.com/realms/learning
-Khóa cần điều tra: hostname
-Nguồn thắng: args khởi động do template triển khai tạo
-Nguồn đã sửa nhưng chưa thắng: file cấu hình mount vào container
-Thay đổi: sửa template, bỏ override cũ, triển khai lại
-Xác minh: nguồn phân giải và discovery khớp trên các node
-Bí mật: không đưa giá trị vào biên bản
+Symptom: advertised issuer shows old URL
+Target: production / learning realm / node B
+Expected: https://sso.example.com/realms/learning
+Key under investigation: hostname
+Winning source: startup args generated by deployment template
+Edited but non-winning source: config file mounted into container
+Change: updated template, removed stale override, redeployed
+Verification: resolved sources and discovery match across all nodes
+Secrets: no values included in report
 ```
 
-Giá trị của biên bản là nối được triệu chứng, nguyên nhân và bằng chứng sau sửa. Chỉ ghi “đã restart thành công” chưa trả lời được vì sao lần triển khai tiếp theo sẽ giữ hành vi mong muốn.
+The value of the log lies in linking symptom, root cause, and post-fix evidence. Writing only "restarted successfully" fails to explain why the next deployment will preserve expected behavior.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-### Tình huống
+### Scenario
 
-Một cụm có hai node. Đội vận hành muốn chuyển địa chỉ đăng nhập sang `https://login.example.com` và cập nhật chính sách MFA cho realm `employees`.
+A cluster has two nodes. Operations wants to move the login URL to `https://login.example.com` and update the MFA policy for the `employees` realm.
 
-- Cả hai node mount file có `hostname=https://login.example.com`.
-- Node A không có tham số hostname; node B vẫn chạy với `--hostname=https://old-login.example.com`.
-- JSON realm đã được sửa để yêu cầu MFA, nhưng realm `employees` đã tồn tại trước khi bật import lúc startup.
-- Kiểm tra file trên cả hai node đều thấy nội dung mới.
+- Both nodes mount a file containing `hostname=https://login.example.com`.
+- Node A has no hostname CLI flag; node B still runs with `--hostname=https://old-login.example.com`.
+- The realm JSON was edited to require MFA, yet the `employees` realm already existed before startup import was enabled.
+- Inspecting files on both nodes shows the new contents.
 
-Hãy xác định hai lý do việc chỉ kiểm tra file chưa đủ và nêu bằng chứng cần thu thập.
+Identify two reasons why inspecting the files alone is insufficient and state what evidence should be collected.
 
-### Gợi ý giải thích
+### Suggested Explanation
 
-Thứ nhất, node B vẫn có tham số hostname với ưu tiên cao hơn file. Cần ghi args thực tế của từng node và kiểm tra URL công bố qua đường truy cập đã thiết kế. Nếu chỉ gọi load balancer một lần, kết quả có thể chưa đại diện cho cả cụm.
+First, node B still carries a hostname CLI argument with higher precedence than the file. Record actual startup args per node and check advertised URLs through the designed access path. Hitting the load balancer once may not represent the entire cluster.
 
-Thứ hai, JSON mới không chứng minh realm đang tồn tại đã được cập nhật. Cần đọc authentication flow và cấu hình áp dụng của realm `employees`, rồi thực hiện một luồng đăng nhập với tài khoản kiểm thử phù hợp. Thay đổi dữ liệu realm nên đi qua công cụ quản trị được kiểm soát, có kế hoạch kiểm tra và quay lui.
+Second, a new JSON file does not prove an existing realm was updated. Read the live authentication flow and applied configuration of the `employees` realm, then run a login flow using an appropriate test account. Realm data changes should flow through controlled administrative tooling with verification and rollback plans.
 
-Hai lỗi này thuộc hai lớp khác nhau. Sửa override hostname giải quyết URL công bố; cập nhật realm giải quyết chính sách MFA. Giữ tách bạch nguyên nhân giúp tránh sửa một cấu hình đúng để che một lỗi ở lớp khác.
+These two bugs belong to two different layers. Removing the hostname override fixes the advertised URL; updating the realm fixes the MFA policy. Keeping causes separate prevents altering a valid config in one layer to mask a bug in another.

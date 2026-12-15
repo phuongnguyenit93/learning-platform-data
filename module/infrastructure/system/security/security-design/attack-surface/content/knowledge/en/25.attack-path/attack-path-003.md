@@ -1,47 +1,47 @@
-# Privilege escalation path: nhận diện và ngăn chặn đường leo thang đặc quyền
+# Privilege escalation path: identifying and preventing privilege escalation paths
 
-Privilege escalation path là chuỗi điều kiện, điểm yếu, danh tính, quyền và ranh giới tin cậy mà một tác nhân có thể kết hợp để đạt được mức đặc quyền cao hơn mức ban đầu. Một đường đi có thể bắt đầu từ tài khoản người dùng thông thường, một workload bị xâm nhập, một API cấu hình sai hoặc một máy chủ có dịch vụ dễ bị khai thác; sau đó đi qua quyền truy cập dữ liệu, credential, nhóm, role, service account, control plane hoặc quy trình triển khai để tiến tới tài nguyên có giá trị cao.
+A privilege escalation path is a chain of conditions, weaknesses, identities, permissions, and trust boundaries that an actor can combine to achieve a higher level of privilege than initially granted. A path may start from an ordinary user account, a compromised workload, a misconfigured API, or a host running an exploitable service; it can then traverse data access permissions, credentials, groups, roles, service accounts, control planes, or deployment workflows to reach high-value resources.
 
-Leo thang đặc quyền có thể xảy ra trong một máy chủ, một ứng dụng, một tenant, một cloud account hoặc xuyên qua nhiều hệ thống. Một quyền đơn lẻ đôi khi không nguy hiểm, nhưng khi kết hợp với quyền đọc secret, khả năng chạy pipeline, quyền giả lập service account hoặc quyền thay đổi policy, nó có thể tạo thành một đường đi đến administrator, owner hoặc control plane. Vì vậy, đánh giá từng lỗ hổng riêng lẻ thường bỏ sót rủi ro của cả chuỗi.
+Privilege escalation can occur within a host, an application, a tenant, a cloud account, or across multiple systems. A single permission is sometimes harmless on its own, yet when combined with secret-read access, pipeline execution capability, service account impersonation, or policy modification rights, it can form a path to administrator, owner, or control plane access. Evaluating individual vulnerabilities in isolation therefore often misses the risk of the full chain.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần mô hình hóa privilege escalation path như một đồ thị có nguồn, bước chuyển, điều kiện tiên quyết, trust boundary và mục tiêu. Mục tiêu là xác định danh tính hoặc workload có thể tăng quyền bằng cách nào, đường đi nào có thể đạt đến tài sản trọng yếu, quyền nào tạo blast radius lớn và kiểm soát nào có thể cắt đường đi trước khi attacker đạt được quyền cao hơn.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, privilege escalation paths must be modeled as a graph with sources, transition steps, preconditions, trust boundaries, and targets. The goal is to determine how an identity or workload can gain higher permissions, which paths can reach critical assets, which permissions create a large blast radius, and which controls can sever the path before an attacker obtains elevated privileges.
 
-## 1. Privilege escalation là gì?
+## 1. What is privilege escalation?
 
-Privilege escalation xảy ra khi một chủ thể có được khả năng thực hiện hành động vượt quá quyền được cấp ban đầu hoặc vượt quá phạm vi nghiệp vụ được phép. Đặc quyền có thể là quyền hệ điều hành, quyền ứng dụng, quyền dữ liệu, quyền cloud, quyền Kubernetes, quyền CI/CD hoặc quyền quản trị danh tính.
+Privilege escalation occurs when a subject gains the ability to perform actions exceeding their initially granted permissions or outside their authorized business scope. Privileges may include operating system permissions, application permissions, data permissions, cloud permissions, Kubernetes permissions, CI/CD permissions, or identity administration permissions.
 
-Hai dạng cơ bản:
+Two basic forms:
 
-- **Vertical privilege escalation:** chủ thể tăng lên mức quyền cao hơn trong cùng một miền, ví dụ từ user sang administrator, từ process không đặc quyền sang root, hoặc từ role đọc dữ liệu sang role quản trị.
-- **Horizontal privilege escalation:** chủ thể truy cập tài nguyên của chủ thể khác có mức quyền tương đương, ví dụ user A đọc hồ sơ user B hoặc workload tenant A truy cập tài nguyên tenant B. Horizontal escalation không nhất thiết làm tăng role, nhưng làm vượt phạm vi quyền được cấp.
+- **Vertical privilege escalation:** a subject moves up to a higher privilege level within the same domain, such as from user to administrator, from an unprivileged process to root, or from a read-only role to an administrative role.
+- **Horizontal privilege escalation:** a subject accesses resources belonging to another subject with an equivalent privilege level, such as user A reading user B's profile or a tenant A workload accessing tenant B resources. Horizontal escalation does not necessarily elevate a role, but it breaches the granted scope of authority.
 
-Một số chuỗi kết hợp cả hai: user truy cập nhầm object của quản trị viên, đọc được secret của một service, sau đó dùng danh tính service để thay đổi cấu hình hoặc cấp role cao hơn.
+Some chains combine both: a user mistakenly accesses an administrator's object, reads a service secret, and then uses the service identity to modify configurations or grant a higher role.
 
-### 1.1. Phân biệt privilege escalation với các khái niệm liên quan
+### 1.1. Distinguishing privilege escalation from related concepts
 
-| Khái niệm | Ý nghĩa | Quan hệ với privilege escalation |
+| Concept | Meaning | Relationship to privilege escalation |
 |---|---|---|
-| Initial access | Có được điểm truy cập ban đầu | Có thể là bước đầu của đường leo thang |
-| Lateral movement | Di chuyển giữa hệ thống hoặc workload | Có thể mở ra credential và quyền mới |
-| Privilege escalation | Tăng mức hoặc phạm vi quyền | Mục tiêu của chuỗi leo thang |
-| Persistence | Duy trì quyền truy cập | Có thể được tạo sau khi leo thang |
-| Credential theft | Lấy credential hoặc token | Có thể tạo bước chuyển sang identity khác |
-| BOLA/IDOR | Truy cập object ngoài phạm vi | Có thể là horizontal escalation |
-| Misconfiguration | Cấu hình tạo quyền hoặc trust sai | Thường là điều kiện trong attack path |
+| Initial access | Gaining an initial foothold | Can be the first step of an escalation path |
+| Lateral movement | Moving between systems or workloads | Can expose new credentials and permissions |
+| Privilege escalation | Increasing privilege level or scope | The goal of an escalation chain |
+| Persistence | Maintaining access over time | Can be established after escalation |
+| Credential theft | Obtaining credentials or tokens | Can enable transition to another identity |
+| BOLA/IDOR | Accessing out-of-scope objects | Can be horizontal escalation |
+| Misconfiguration | Configuration creating incorrect permissions or trust | Often a condition along the attack path |
 
-Không phải mọi hoạt động lateral movement đều làm tăng quyền, và không phải mọi lỗi authorization đều dẫn đến administrator. Cần mô tả chính xác quyền trước/sau, tài nguyên bị ảnh hưởng và điều kiện để kết luận có escalation.
+Not every lateral movement activity increases privileges, and not every authorization flaw leads to administrator access. Precisely describe before/after permissions, affected resources, and conditions before concluding escalation occurred.
 
-## 2. Mô hình một privilege escalation path
+## 2. Modeling a privilege escalation path
 
-Một đường leo thang thường có các thành phần:
+An escalation path typically includes the following components:
 
-1. **Starting point:** user, service, process, container, endpoint hoặc workload mà attacker đã kiểm soát hoặc có thể tương tác.
-2. **Identity context:** principal, group, role, token, service account hoặc credential đang có.
-3. **Weakness or excessive permission:** lỗi cấu hình, quyền quá rộng, thiếu kiểm tra, secret lộ hoặc ranh giới tin cậy yếu.
-4. **Transition:** hành động hoặc quan hệ cho phép chuyển từ một identity/resource sang identity/resource khác.
-5. **Intermediate node:** hệ thống, tài khoản, secret, pipeline, database hoặc control plane trung gian.
-6. **Target privilege:** quyền cao hơn, tài khoản nhạy cảm, dữ liệu quan trọng hoặc quyền kiểm soát hạ tầng.
-7. **Impact:** thay đổi dữ liệu, chiếm quyền, vô hiệu hóa kiểm soát, truy cập tenant khác hoặc gián đoạn dịch vụ.
+1. **Starting point:** the user, service, process, container, endpoint, or workload that an attacker controls or can interact with.
+2. **Identity context:** the principal, groups, roles, tokens, service accounts, or credentials currently held.
+3. **Weakness or excessive permission:** misconfiguration, overly broad permissions, missing checks, exposed secrets, or weak trust boundaries.
+4. **Transition:** action or relationship allowing movement from one identity/resource to another.
+5. **Intermediate node:** intermediate system, account, secret, pipeline, database, or control plane.
+6. **Target privilege:** higher privilege, sensitive account, critical data, or infrastructure control.
+7. **Impact:** data modification, takeover, disabling controls, cross-tenant access, or service disruption.
 
 ~~~mermaid
 flowchart LR
@@ -54,195 +54,195 @@ flowchart LR
     Monitor["Detection and response"] -. detects transition .-> Intermediate
 ~~~
 
-Đồ thị cần mô tả cả điều kiện và bằng chứng. Một mũi tên không nên chỉ có nghĩa là “có thể truy cập”; nó phải chỉ ra quyền nào, bằng cơ chế nào, trong điều kiện nào và bằng chứng cấu hình hoặc kiểm thử nào hỗ trợ kết luận.
+The graph must describe both conditions and evidence. An arrow should not merely mean "can access"; it must indicate which permission, via which mechanism, under which conditions, and what configuration or testing evidence supports the conclusion.
 
-### 2.1. Node và edge
+### 2.1. Nodes and edges
 
-- **Node** đại diện cho principal, resource, host, workload, secret, policy, group, role hoặc control plane.
-- **Edge** đại diện cho quan hệ hoặc hành động như assume role, read secret, modify pipeline, impersonate service account, write policy, access object hoặc execute workload.
-- **Precondition** mô tả điều kiện cần có trước khi edge khả dụng.
-- **Trust boundary** cho biết nơi quyền hoặc dữ liệu đi qua một miền quản trị khác.
-- **Control** là biện pháp ngăn, giới hạn hoặc phát hiện edge.
-- **Evidence** là cấu hình, log, policy, test result hoặc owner xác nhận hỗ trợ edge.
+- **Node** represents a principal, resource, host, workload, secret, policy, group, role, or control plane.
+- **Edge** represents a relationship or action such as assume role, read secret, modify pipeline, impersonate service account, write policy, access object, or execute workload.
+- **Precondition** describes what must hold before the edge is usable.
+- **Trust boundary** shows where privileges or data cross into another administrative domain.
+- **Control** is a measure that prevents, restricts, or detects the edge.
+- **Evidence** is a configuration, log, policy, test result, or owner confirmation supporting the edge.
 
-Không nên nối hai node chỉ vì chúng nằm trong cùng network. Network reachability không đồng nghĩa với authentication, authorization hoặc khả năng thực hiện hành động đặc quyền.
+Do not connect two nodes simply because they sit in the same network. Network reachability is not equivalent to authentication, authorization, or the ability to execute privileged actions.
 
-## 3. Phân loại đường leo thang
+## 3. Classification of escalation paths
 
-### 3.1. Leo thang trong ứng dụng
+### 3.1. Application escalation
 
-Các ví dụ:
+Examples:
 
-- User sửa request để thay role, owner, tenant hoặc trạng thái xác minh.
-- API kiểm tra quyền truy cập endpoint nhưng bỏ qua object hoặc field.
-- Workflow cho phép người dùng tự phê duyệt thay đổi do chính họ tạo.
-- Một chức năng import/export cho phép thao tác trên bản ghi ngoài phạm vi.
-- Admin API bị lộ qua route nội bộ hoặc thiếu authorization.
+- A user modifies a request to alter role, owner, tenant, or verification status.
+- An API checks endpoint access permissions but skips object- or field-level checks.
+- A workflow allows users to self-approve changes they initiated.
+- An import/export feature allows operations on out-of-scope records.
+- An admin API is exposed on an internal route or lacks authorization.
 
-Kiểm soát trọng tâm là authorization phía server theo subject, resource, action và context; tách nhiệm vụ; kiểm tra business invariant; và áp dụng policy nhất quán trên mọi endpoint, job và kênh dữ liệu.
+Key controls are server-side authorization by subject, resource, action, and context; separation of duties; server-side business invariant validation; and consistent policy enforcement across all endpoints, jobs, and data channels.
 
-### 3.2. Leo thang trên hệ điều hành và host
+### 3.2. Operating system and host escalation
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Service chạy với quyền root hoặc local administrator dù không cần.
-- File, thư mục, service configuration hoặc scheduled task có quyền ghi quá rộng.
-- Process đặc quyền nạp thư viện, plugin hoặc script từ vị trí không tin cậy.
-- Credential quản trị lưu trong file cấu hình, environment, memory dump hoặc script.
-- Quyền sudo, service control hoặc group membership rộng hơn nhiệm vụ.
-- Kernel, driver hoặc service có lỗ hổng chưa được vá.
+- Services running as root or local administrator unnecessarily.
+- Overly broad write permissions on files, directories, service configurations, or scheduled tasks.
+- Privileged processes loading libraries, plugins, or scripts from untrusted locations.
+- Administrative credentials stored in configuration files, environment variables, memory dumps, or scripts.
+- Sudo, service control, or group memberships broader than job duties.
+- Unpatched kernel, driver, or service vulnerabilities.
 
-Đánh giá cần xác định process identity, quyền file/service, khả năng ghi vào thành phần được process đặc quyền sử dụng, patch level, credential access và đường từ local foothold đến quyền hệ thống.
+Assessment must determine process identity, file/service permissions, writability of components used by privileged processes, patch levels, credential access, and paths from a local foothold to system privileges.
 
-### 3.3. Leo thang trong danh tính và directory
+### 3.3. Identity and directory escalation
 
-Ví dụ:
+Examples:
 
-- User có quyền sửa membership của group nhạy cảm.
-- Service account có quyền reset credential hoặc thay đổi role của principal khác.
-- Delegation hoặc trust relationship cho phép impersonation ngoài phạm vi.
-- Quyền quản trị identity provider bị cấp cho nhóm quá rộng.
-- Recovery flow yếu cho phép chiếm tài khoản đặc quyền.
-- Session/token của admin bị đánh cắp hoặc chấp nhận ở service không đúng audience.
+- A user has permission to modify membership of a sensitive group.
+- A service account has permission to reset credentials or modify roles of other principals.
+- Delegation or trust relationships allow out-of-scope impersonation.
+- Identity provider administrative privileges assigned to an overly broad group.
+- Weak recovery flows enabling takeover of privileged accounts.
+- Admin sessions/tokens stolen or accepted by services with the wrong audience.
 
-Cần kiểm tra cả quyền trực tiếp và quyền gián tiếp qua group nesting, delegated administration, role assignment, federation, service principal và recovery process.
+Examine both direct permissions and indirect permissions through group nesting, delegated administration, role assignments, federation, service principals, and recovery processes.
 
-### 3.4. Leo thang trong cloud
+### 3.4. Cloud escalation
 
-Một workload có thể có quyền đọc secret, tạo resource, gắn role, cập nhật trust policy hoặc impersonate một service identity khác. Nếu role đó có thể cấp thêm quyền, attacker có thể đi từ workload ban đầu đến cloud administrator hoặc account owner.
+A workload may have permission to read secrets, create resources, attach roles, update trust policies, or impersonate another service identity. If that role can grant further permissions, an attacker can move from the initial workload to cloud administrator or account owner.
 
-Các bề mặt cần review:
+Surfaces to review:
 
-- IAM role, policy, permission boundary và trust policy.
-- Service account, managed identity và workload federation.
-- Secret manager, KMS key và credential store.
-- Compute instance metadata và workload credential endpoint.
-- Storage policy, snapshot, backup và data export.
-- Deployment pipeline và infrastructure-as-code role.
-- Organization/account management và cross-account trust.
+- IAM roles, policies, permission boundaries, and trust policies.
+- Service accounts, managed identities, and workload federation.
+- Secret managers, KMS keys, and credential stores.
+- Compute instance metadata and workload credential endpoints.
+- Storage policies, snapshots, backups, and data exports.
+- Deployment pipelines and infrastructure-as-code roles.
+- Organization/account management and cross-account trust.
 
-Quyền cloud phải được đánh giá theo hành động thực tế và quan hệ giữa các policy, không chỉ theo tên role.
+Cloud permissions must be evaluated by effective actions and policy relationships, not just role names.
 
-### 3.5. Leo thang trong container và Kubernetes
+### 3.5. Container and Kubernetes escalation
 
-Các cấu hình cần kiểm tra:
+Configurations to inspect:
 
-- Container chạy privileged hoặc có Linux capabilities không cần thiết.
-- Host namespace, hostPath hoặc device được mount không phù hợp.
-- Service account token được mount vào workload không cần.
-- RBAC cho phép create/patch pod, role binding, secret hoặc admission configuration quá rộng.
-- Workload có thể impersonate service account hoặc tạo workload dưới identity đặc quyền.
-- Node, kubelet, container runtime hoặc control plane có bề mặt quản trị bị lộ.
-- Network policy cho phép đường đến metadata, control plane hoặc secret service ngoài dự kiến.
+- Containers running privileged or with unnecessary Linux capabilities.
+- Inappropriately mounted host namespaces, hostPath, or devices.
+- Service account tokens mounted into workloads that do not need them.
+- Overly broad RBAC allowing create/patch pods, role bindings, secrets, or admission configurations.
+- Workloads able to impersonate service accounts or create workloads under privileged identities.
+- Exposed administrative surfaces on nodes, kubelet, container runtime, or control plane.
+- Network policies permitting unintended paths to metadata, control plane, or secret services.
 
-Không kết luận một Pod có thể chiếm node chỉ từ việc Pod chạy trong cluster. Cần xác định cụ thể capability, mount, namespace, runtime behavior, node configuration và policy tạo ra đường chuyển quyền.
+Do not conclude a Pod can take over a node merely because the Pod runs in the cluster. Identify the specific capabilities, mounts, namespaces, runtime behaviors, node configurations, and policies that create a privilege transfer path.
 
-### 3.6. Leo thang qua CI/CD và supply chain
+### 3.6. CI/CD and supply chain escalation
 
-Pipeline có thể sở hữu credential mạnh hơn developer hoặc runtime service. Nếu một người có thể sửa workflow, dependency, build script, runner configuration hoặc artifact mà pipeline tin cậy, họ có thể khiến pipeline sử dụng quyền của service account triển khai.
+Pipelines often hold stronger credentials than developers or runtime services. If someone can modify workflows, dependencies, build scripts, runner configurations, or artifacts trusted by a pipeline, they can cause the pipeline to exercise the deployment service account's privileges.
 
-Các điểm cần xem:
+Points to inspect:
 
-- Ai có thể sửa pipeline definition và protected branch?
-- Runner dùng identity và secret nào?
-- Pull request từ fork có thể tiếp cận secret không?
-- Artifact được xác minh provenance và source revision ra sao?
-- Deploy approval có tách khỏi người thay đổi source không?
-- Token của CI có scope/audience và lifetime nào?
-- Pipeline có quyền sửa IAM, cluster role hoặc production policy không?
+- Who can modify pipeline definitions and protected branches?
+- Which identities and secrets do runners use?
+- Can pull requests from forks access secrets?
+- How are artifact provenance and source revisions verified?
+- Are deployment approvals separated from source authors?
+- What are the scope/audience and lifetime of CI tokens?
+- Can the pipeline modify IAM, cluster roles, or production policies?
 
-## 4. Quyền hiệu lực: direct, inherited và transitive
+## 4. Effective permissions: direct, inherited, and transitive
 
-Quyền hiệu lực thường lớn hơn quyền được nhìn thấy ở một policy riêng lẻ. Một principal có thể nhận quyền qua:
+Effective permissions are often broader than what is visible in a single policy. A principal can receive permissions via:
 
-- Role trực tiếp.
-- Group membership và nested group.
-- Inherited policy từ folder, project, subscription hoặc organization.
-- Service account hoặc workload identity.
+- Direct role assignments.
+- Group memberships and nested groups.
+- Inherited policies from folders, projects, subscriptions, or organizations.
+- Service accounts or workload identities.
 - Delegated administration.
-- Trust relationship giữa domain/account.
-- Policy attachment hoặc resource-based policy.
-- Permission set, session policy và policy boundary.
-- Quyền được kế thừa từ pipeline, runner hoặc deployment environment.
+- Trust relationships between domains/accounts.
+- Policy attachments or resource-based policies.
+- Permission sets, session policies, and policy boundaries.
+- Permissions inherited from pipelines, runners, or deployment environments.
 
-Khi kiểm kê, cần tính đến quyền hợp nhất và xung đột giữa allow/deny, explicit deny, boundary, condition, resource policy và session context theo semantics của nền tảng. Không thể suy luận quyền hiệu lực chỉ bằng cách đọc một policy JSON riêng lẻ.
+When inventorying, account for merged permissions and interactions among allow/deny, explicit deny, boundaries, conditions, resource policies, and session contexts according to the platform's semantics. Effective permissions cannot be deduced merely by reading an isolated policy JSON.
 
-### 4.1. Quyền trực tiếp và quyền bắc cầu
+### 4.1. Direct and transitive permissions
 
-Ví dụ một developer không có quyền deploy production trực tiếp, nhưng có thể sửa workflow; workflow chạy dưới deployment identity có quyền deploy. Developer có thể không sở hữu cloud role, nhưng có thể sửa trust policy của service account mà pipeline sử dụng. Đây là quyền bắc cầu qua một thành phần trung gian.
+For example, a developer lacks direct permission to deploy to production, yet can modify a workflow; the workflow runs under a deployment identity authorized to deploy. A developer might not own a cloud role, yet can modify the trust policy of a service account used by the pipeline. This is transitive privilege through an intermediate component.
 
-Review cần đặt câu hỏi: principal có thể thay đổi thành phần nào mà một identity mạnh hơn tin cậy, chạy hoặc tiêu thụ?
+A review must ask: which components trusted, executed, or consumed by a stronger identity can this principal modify?
 
-## 5. Xác định starting point và target
+## 5. Identifying starting points and targets
 
-Một attack path phải có điểm bắt đầu cụ thể và mục tiêu có ý nghĩa.
+An attack path must have a concrete starting point and a meaningful target.
 
-### 5.1. Starting point
+### 5.1. Starting points
 
-Ví dụ:
+Examples:
 
-- User thông thường đã đăng nhập.
-- Nhân viên support thuộc một team.
-- Workload chạy trong namespace ứng dụng.
-- Service account của pipeline.
-- Container trong một node pool.
-- Máy trạm quản trị.
-- External integration có API credential.
-- Tài khoản partner được federation.
+- Standard authenticated user.
+- Support staff member belonging to a team.
+- Workload running in an application namespace.
+- Pipeline service account.
+- Container in a node pool.
+- Administrative workstation.
+- External integration with API credentials.
+- Federated partner account.
 
-Ghi rõ mức truy cập ban đầu: unauthenticated, authenticated, local user, low-privilege service, developer hoặc workload identity. Không giả định attacker đã kiểm soát một host nếu phạm vi chỉ chứng minh được khả năng gọi API.
+Explicitly record initial access level: unauthenticated, authenticated, local user, low-privilege service, developer, or workload identity. Do not assume an attacker controls a host if scope only proves the ability to call an API.
 
-### 5.2. Target
+### 5.2. Targets
 
-Target có thể là:
+Targets may include:
 
-- Administrator hoặc owner của hệ thống.
+- System administrator or owner.
 - Domain/directory administrator.
 - Cloud account/subscription/project owner.
-- Kubernetes cluster-admin hoặc quyền quản trị node.
+- Kubernetes cluster-admin or node management privileges.
 - Production deployment identity.
-- Database owner hoặc quyền đọc dữ liệu restricted.
-- Signing key, KMS key hoặc secret manager administrator.
-- Quyền thay đổi security policy, audit hoặc logging.
-- Quyền truy cập tenant khác hoặc dữ liệu của khách hàng khác.
+- Database owner or read access to restricted data.
+- Signing keys, KMS keys, or secret manager administrator.
+- Permission to modify security policies, audits, or logging.
+- Access to other tenants or other customers' data.
 
-Mục tiêu nên được định nghĩa bằng hành động và tài sản, ví dụ “có thể thay đổi policy của production account” thay vì chỉ ghi “admin access”.
+Targets should be defined by action and asset—for example, "able to modify production account policies"—rather than simply writing "admin access."
 
-## 6. Các nguồn tạo đường leo thang
+## 6. Sources creating escalation paths
 
 ### 6.1. Excessive privilege
 
-Quyền được cấp rộng hơn nhiệm vụ, không có expiry, không review hoặc được giữ lại sau khi chuyển vai trò. Quyền dư có thể biến một compromise nhỏ thành sự cố diện rộng.
+Permissions granted beyond duties, lacking expiry, unreviewed, or retained after role changes. Unused permissions can turn a minor compromise into a wide-ranging incident.
 
 ### 6.2. Misconfiguration
 
-Policy, trust, network route, service setting hoặc deployment parameter sai có thể mở một bước chuyển quyền. Cần xem cả cấu hình mặc định, override runtime và cấu hình được sinh từ template.
+Incorrect policies, trust rules, network routes, service settings, or deployment parameters can open a privilege transition. Inspect default configurations, runtime overrides, and template-generated configs.
 
-### 6.3. Credential và secret exposure
+### 6.3. Credential and secret exposure
 
-Credential trong repository, build log, environment, shared drive, backup, support ticket hoặc memory dump có thể cho phép attacker chuyển sang identity mạnh hơn.
+Credentials in repositories, build logs, environments, shared drives, backups, support tickets, or memory dumps can let an attacker transition to a stronger identity.
 
 ### 6.4. Insecure delegation
 
-Một service được phép hành động thay user hoặc service khác nhưng không ràng buộc audience, scope, resource và actor. Khi service bị compromise, attacker có thể sử dụng quyền delegated.
+A service allowed to act on behalf of a user or another service without constraining audience, scope, resource, and actor. If the service is compromised, an attacker can exercise delegated permissions.
 
-### 6.5. Authorization gap
+### 6.5. Authorization gaps
 
-Endpoint, object, field, tenant, GraphQL resolver, export job hoặc background worker không kiểm tra quyền đầy đủ. Quyền ở một lớp không được truyền hoặc tái xác minh ở lớp kế tiếp.
+Endpoints, objects, fields, tenants, GraphQL resolvers, export jobs, or background workers that fail to enforce complete authorization. Permissions enforced at one layer are not propagated or re-verified at the next layer.
 
-### 6.6. Vulnerable privileged component
+### 6.6. Vulnerable privileged components
 
-Một thành phần chạy với quyền cao có lỗ hổng, dependency không tin cậy hoặc plugin/script có thể bị điều khiển từ nguồn quyền thấp. Đánh giá cần xác định điều kiện thực tế và khả năng tương tác trong phạm vi được phép.
+A component running with high privileges that has vulnerabilities, untrusted dependencies, or plugins/scripts controllable from a low-privilege source. Assessment must establish practical conditions and interactability within the approved scope.
 
-### 6.7. Weak recovery and approval workflow
+### 6.7. Weak recovery and approval workflows
 
-Quy trình reset MFA, cấp lại credential, phê duyệt quyền hoặc break-glass có thể trở thành con đường vòng qua kiểm soát thông thường. Cần đánh giá cả người yêu cầu, người phê duyệt, bằng chứng và audit.
+MFA reset, credential re-issuance, privilege approval, or break-glass workflows can become bypass routes around normal controls. Assess requester, approver, evidence, and audit together.
 
-## 7. Identity graph và permission graph
+## 7. Identity graphs and permission graphs
 
-Identity graph mô tả principal, group, role, workload và quan hệ trust. Permission graph mô tả principal có thể thực hiện hành động gì trên resource nào và qua policy nào. Hai đồ thị kết hợp giúp phát hiện đường bắc cầu.
+An identity graph describes principals, groups, roles, workloads, and trust relationships. A permission graph describes what actions a principal can perform on which resources and via which policies. Combining both graphs reveals transitive paths.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~mermaid
 flowchart TD
@@ -254,296 +254,296 @@ flowchart TD
     AdminRole -->|controls| Production["Production resources"]
 ~~~
 
-Đường này chỉ khả thi nếu mọi edge có điều kiện tương ứng. Ví dụ branch protection, signed commit, approval độc lập, protected environment hoặc policy boundary có thể cắt một edge. Cần ghi lại các điều kiện đó thay vì coi đồ thị minh họa là bằng chứng khai thác.
+This path is only feasible if every edge meets its corresponding conditions. For instance, branch protection, signed commits, independent approval, protected environments, or policy boundaries can sever an edge. Record those conditions instead of treating the illustrative diagram as proof of exploitation.
 
-### 7.1. Schema node và edge
+### 7.1. Node and edge schema
 
-| Thuộc tính | Node | Edge |
+| Attribute | Node | Edge |
 |---|---|---|
-| Identifier | ID principal/resource duy nhất | ID quan hệ hoặc hành động |
+| Identifier | Unique principal/resource ID | Relationship or action ID |
 | Type | User, group, role, service, host, secret, resource | Membership, assume, read, write, execute, delegate |
-| Owner | Identity/resource owner | Owner của policy hoặc workflow |
-| Scope | Tenant, account, project, namespace, host | Điều kiện phạm vi |
-| Privilege | Quyền hiện tại hoặc mức nhạy cảm | Quyền được chuyển/đạt |
-| Preconditions | Trạng thái và context | Authentication, approval, network, time, trust |
-| Evidence | Inventory, config, log | Policy, binding, test hoặc audit |
+| Owner | Identity/resource owner | Owner of policy or workflow |
+| Scope | Tenant, account, project, namespace, host | Scope conditions |
+| Privilege | Current permissions or sensitivity level | Transferred/gained permissions |
+| Preconditions | State and context | Authentication, approval, network, time, trust |
+| Evidence | Inventory, config, log | Policy, binding, test, or audit |
 | Controls | MFA, isolation, hardening | Deny, approval, condition, monitoring |
-| Confidence | Độ tin cậy dữ liệu node | Độ tin cậy quan hệ |
+| Confidence | Node data reliability | Relationship reliability |
 
-## 8. Đánh giá edge và điều kiện tiên quyết
+## 8. Evaluating edges and preconditions
 
-Mỗi bước trong đường leo thang cần được xác minh theo:
+Each step in an escalation path must be verified across:
 
-- **Reachability:** principal có thể tiếp cận endpoint, API, host hoặc control plane không?
-- **Authentication:** danh tính có được xác thực và có thể bị giả mạo không?
-- **Authorization:** policy có cho phép hành động đó không?
-- **Precondition:** cần role, group, secret, approval, network hoặc trạng thái nào?
-- **Execution context:** hành động chạy dưới identity nào?
-- **Scope:** quyền áp dụng cho một object, namespace, project, account hay toàn organization?
-- **Time:** quyền có hiệu lực khi nào và kéo dài bao lâu?
-- **Evidence:** cấu hình hoặc kiểm thử nào chứng minh edge?
-- **Mitigation:** kiểm soát nào có thể ngăn hoặc giới hạn edge?
+- **Reachability:** can the principal reach the endpoint, API, host, or control plane?
+- **Authentication:** is the identity authenticated and can it be spoofed?
+- **Authorization:** does the policy permit that action?
+- **Precondition:** which roles, groups, secrets, approvals, network paths, or states are needed?
+- **Execution context:** under which identity does the action execute?
+- **Scope:** do permissions apply to one object, namespace, project, account, or the whole organization?
+- **Time:** when is the permission active and how long does it last?
+- **Evidence:** which configuration or test proves the edge?
+- **Mitigation:** which controls can prevent or restrict the edge?
 
-Không gắn nhãn “exploitable” chỉ vì một policy có vẻ rộng. Cần phân biệt:
+Do not label a path "exploitable" merely because a policy looks broad. Distinguish:
 
-- **Confirmed:** có bằng chứng cấu hình và kiểm thử được phép xác nhận đường đi.
-- **Strongly indicated:** cấu hình cho thấy đường đi có thể tồn tại, nhưng còn một điều kiện chưa xác minh.
-- **Potential:** giả thuyết cần thêm dữ liệu hoặc test.
-- **Blocked:** một kiểm soát đã được xác minh cắt đường đi trong phạm vi và thời điểm đánh giá.
+- **Confirmed:** configuration evidence and authorized testing confirm the path.
+- **Strongly indicated:** configuration shows the path likely exists, with one condition unverified.
+- **Potential:** hypothesis needing additional data or testing.
+- **Blocked:** a verified control severs the path within the scope and timeframe of the assessment.
 
-## 9. Các đường leo thang trong ứng dụng và API
+## 9. Escalation paths in applications and APIs
 
 ### 9.1. Role/tenant/owner mass assignment
 
-Một endpoint cập nhật profile có thể nhận thêm thuộc tính role, tenant ID, owner ID hoặc trạng thái xác minh nếu server bind trực tiếp request vào entity. Một user chỉ được sửa tên hiển thị nhưng có thể thay đổi thuộc tính quản trị sẽ tạo đường từ user thường đến quyền cao hơn.
+A profile update endpoint may accept additional attributes like role, tenant ID, owner ID, or verification status if the server binds requests directly to entities. A user allowed only to edit a display name who can alter administrative attributes creates a path from standard user to elevated privilege.
 
-Kiểm soát:
+Controls:
 
-- Input DTO allowlist riêng cho từng use case.
-- Server xác định owner và tenant từ trusted identity/context.
-- Field-level authorization cho mọi thuộc tính có thể ghi.
-- Business invariant được kiểm tra phía server.
-- Test request có field ngoài contract và nested object.
+- Dedicated input DTO allowlists per use case.
+- Server derives owner and tenant from trusted identity/context.
+- Field-level authorization for all writable properties.
+- Server-side validation of business invariants.
+- Test requests containing out-of-contract fields and nested objects.
 
-### 9.2. BOLA/IDOR và quyền ngang
+### 9.2. BOLA/IDOR and horizontal privileges
 
-Nếu API chỉ kiểm tra user đã đăng nhập mà không kiểm tra object ownership hoặc relationship, user có thể truy cập object của người khác. Khi object chứa token, API key, invitation hoặc quyền quản trị, horizontal access có thể trở thành bước đầu của vertical escalation.
+If an API only verifies that a user is logged in without checking object ownership or relationships, a user can access another user's objects. When objects contain tokens, API keys, invitations, or administrative privileges, horizontal access can become the first step of vertical escalation.
 
-Kiểm soát:
+Controls:
 
-- Scoped query theo principal/tenant.
-- Authorization trên từng object và nested resource.
-- Không dùng ID khó đoán làm biện pháp bảo vệ.
-- Test cross-user và cross-tenant.
+- Queries scoped by principal/tenant.
+- Authorization on every object and nested resource.
+- Do not rely on hard-to-guess IDs as protection.
+- Cross-user and cross-tenant testing.
 
-### 9.3. Workflow và separation of duties
+### 9.3. Workflows and separation of duties
 
-Một người tạo yêu cầu và tự phê duyệt yêu cầu đó có thể đạt quyền hoặc thay đổi nhạy cảm vượt nhiệm vụ. Các bước phê duyệt cần tách người khởi tạo, người duyệt và người thực thi theo mức rủi ro.
+A user who submits a request and approves their own request can obtain privileges or sensitive changes beyond their duties. Approval steps should separate requester, approver, and executor based on risk level.
 
-### 9.4. Background job và delegated context
+### 9.4. Background jobs and delegated context
 
-Job có thể chạy bằng service identity mạnh hơn user đã khởi tạo. Nếu job không lưu actor, tenant và purpose; hoặc không xác minh lại quyền khi thực thi, một request quyền thấp có thể khiến worker thực hiện hành động quyền cao.
+Jobs may run under a service identity stronger than the initiating user. If a job does not record the actor, tenant, and purpose—or does not re-verify permissions at execution time—a low-privilege request can cause a worker to perform high-privilege actions.
 
-Kiểm soát:
+Controls:
 
-- Job payload chỉ chứa reference và context tối thiểu.
-- Worker xác thực nguồn tạo job và kiểm tra policy trước khi thực hiện.
-- Service identity có quyền hẹp theo loại job.
-- Ghi audit actor gốc và workload thực thi.
-- Kiểm soát replay, idempotency và queue poisoning.
+- Job payloads contain only references and minimal context.
+- Workers authenticate the job producer and check policies before execution.
+- Service identities have narrow permissions per job type.
+- Audit both the original actor and executing workload.
+- Control replay, idempotency, and queue poisoning.
 
-## 10. Đường leo thang qua identity provider và directory
+## 10. Escalation paths through identity providers and directories
 
-Identity provider là điểm kiểm soát trung tâm. Một quyền thay đổi group, reset credential, sửa federation hoặc tạo service principal có thể ảnh hưởng nhiều ứng dụng.
+The identity provider is a central control point. Permission to modify groups, reset credentials, edit federation, or create service principals can affect multiple applications.
 
 Review:
 
-- Ai có thể tạo, sửa, xóa user/group/role?
-- Ai có thể thêm member vào group đặc quyền?
-- Có nested group hoặc dynamic group nào cấp quyền gián tiếp?
-- Ai có thể reset MFA hoặc khôi phục account?
-- Ai có thể tạo app registration, service principal hoặc client credential?
-- Ai có thể thay đổi redirect URI, federation trust hoặc signing configuration?
-- Ai có thể cấp consent cho ứng dụng truy cập dữ liệu?
-- Có delegated admin hoặc cross-directory trust không?
-- Quyền break-glass có được bảo vệ, giám sát và review không?
+- Who can create, edit, or delete users/groups/roles?
+- Who can add members to privileged groups?
+- Do nested groups or dynamic groups grant indirect privileges?
+- Who can reset MFA or recover accounts?
+- Who can create app registrations, service principals, or client credentials?
+- Who can change redirect URIs, federation trust, or signing configurations?
+- Who can grant consent for applications to access data?
+- Are there delegated admins or cross-directory trusts?
+- Are break-glass privileges protected, monitored, and reviewed?
 
-Kiểm soát:
+Controls:
 
-- Tách role quản trị danh tính và quản trị ứng dụng.
-- Dùng phishing-resistant MFA cho tài khoản đặc quyền khi có thể.
-- Just-in-time elevation và approval theo nhiệm vụ.
-- Alert thay đổi group/role, credential, federation và recovery method.
-- Review group nesting và quyền gián tiếp.
-- Bảo vệ break-glass account và kiểm tra khả năng sử dụng định kỳ.
+- Separate identity administration roles from application administration roles.
+- Use phishing-resistant MFA for privileged accounts where feasible.
+- Just-in-time elevation and task-based approvals.
+- Alert on changes to groups/roles, credentials, federation, and recovery methods.
+- Review group nesting and indirect privileges.
+- Protect break-glass accounts and test usability periodically.
 
-## 11. Đường leo thang trong cloud IAM
+## 11. Escalation paths in cloud IAM
 
-Cloud IAM có thể kết hợp identity-based policy, resource-based policy, trust policy, permission boundary, organization policy, session policy và condition. Một principal có thể không có quyền quản trị trực tiếp nhưng có quyền thay đổi một policy hoặc resource mà principal mạnh hơn tin cậy.
+Cloud IAM may combine identity-based policies, resource-based policies, trust policies, permission boundaries, organization policies, session policies, and conditions. A principal might lack direct admin permissions yet have permission to alter a policy or resource trusted by a stronger principal.
 
-### 11.1. Các dạng quan hệ cần tìm
+### 11.1. Patterns to look for
 
-- Principal có thể assume role của principal khác.
-- Workload có thể gắn hoặc thay đổi service identity.
-- Role có thể sửa policy attachment hoặc trust relationship.
-- Identity có thể đọc secret dùng bởi deployment/admin service.
-- Pipeline có thể tạo resource với role mạnh hơn.
-- Resource policy cho phép principal ngoài account truy cập.
-- Permission boundary hoặc condition bị thiếu/không áp dụng ở đường cấp quyền.
-- KMS key policy cho phép decrypt hoặc thay đổi quyền key.
+- A principal can assume another principal's role.
+- A workload can attach or change a service identity.
+- A role can modify policy attachments or trust relationships.
+- An identity can read secrets used by a deployment/admin service.
+- A pipeline can create resources with a stronger role.
+- A resource policy permits cross-account principal access.
+- Permission boundaries or conditions are missing/not applied on a permission-granting path.
+- KMS key policies permit decryption or modification of key permissions.
 
-### 11.2. Kiểm soát
+### 11.2. Controls
 
-- Least privilege theo action, resource và condition.
-- Tách quyền tạo role khỏi quyền gắn policy và assume role.
-- Hạn chế trust policy theo principal, audience, subject và external ID khi phù hợp.
-- Dùng permission boundary và organization guardrail cho quyền tạo/cấp role.
-- Giới hạn quyền đọc secret và giải mã KMS.
-- Dùng short-lived workload identity thay credential dài hạn.
-- Alert policy change, role assumption bất thường và privilege grant.
-- Kiểm tra effective permission bằng công cụ của nền tảng và test role đã duyệt.
+- Least privilege by action, resource, and condition.
+- Separate role creation from policy attachment and role assumption permissions.
+- Restrict trust policies by principal, audience, subject, and external ID where appropriate.
+- Use permission boundaries and organization guardrails for role creation/assignment permissions.
+- Restrict secret read and KMS decrypt permissions.
+- Use short-lived workload identities instead of long-lived credentials.
+- Alert on policy changes, anomalous role assumptions, and privilege grants.
+- Check effective permissions using platform tools and approved test roles.
 
-Không coi permission boundary là kiểm soát duy nhất. Cần xác minh policy evaluation tổng thể và resource-based policy có tạo đường cho phép khác không.
+Do not rely on permission boundaries as the sole control. Verify overall policy evaluation and whether resource-based policies create another allow path.
 
-## 12. Đường leo thang trong Kubernetes và container
+## 12. Escalation paths in Kubernetes and containers
 
-Kubernetes có nhiều loại identity và policy: user, group, service account, RBAC, admission control, node identity, cloud workload identity và certificate. Đường leo thang có thể đi từ quyền tạo workload đến service account đặc quyền, từ Pod đến node, hoặc từ namespace ứng dụng đến control plane.
+Kubernetes involves many identity and policy types: users, groups, service accounts, RBAC, admission control, node identities, cloud workload identities, and certificates. Escalation paths can run from workload creation rights to a privileged service account, from Pod to node, or from an application namespace to the control plane.
 
-### 12.1. Câu hỏi review
+### 12.1. Review questions
 
-- Principal có thể tạo hoặc sửa Pod, Deployment, Job, CronJob không?
-- Có thể chọn serviceAccountName tùy ý không?
-- Có thể tạo RoleBinding/ClusterRoleBinding không?
-- Có thể đọc Secret hoặc token của namespace khác không?
-- Pod có privileged mode, hostPath, hostNetwork, hostPID hoặc capability nhạy cảm không?
-- Có thể truy cập kubelet, node API hoặc metadata service không?
-- Có thể sửa admission webhook, policy hoặc image registry configuration không?
-- Service account có audience và RBAC tối thiểu không?
-- Node role có quyền cloud quá rộng không?
+- Can a principal create or modify Pods, Deployments, Jobs, or CronJobs?
+- Can they specify an arbitrary `serviceAccountName`?
+- Can they create RoleBindings/ClusterRoleBindings?
+- Can they read Secrets or tokens from other namespaces?
+- Do Pods use privileged mode, hostPath, hostNetwork, hostPID, or sensitive capabilities?
+- Can they access kubelet, node APIs, or the metadata service?
+- Can they modify admission webhooks, policies, or image registry configurations?
+- Do service accounts have minimal audiences and RBAC?
+- Do node roles hold overly broad cloud permissions?
 
-### 12.2. Kiểm soát
+### 12.2. Controls
 
-- RBAC theo namespace và resource/verb cụ thể.
-- Tách quyền tạo workload khỏi quyền chọn service account đặc quyền.
-- Dùng admission policy để chặn privileged container, host mount và cấu hình không được duyệt.
-- Không mount service account token khi workload không cần.
-- Giới hạn audience và quyền của projected token.
-- NetworkPolicy và egress control cho metadata/control plane.
-- Image provenance, signature và registry allowlist.
-- Tách node pool, workload identity và security boundary cho workload nhạy cảm.
-- Audit create/patch workload, role binding, secret access và exec/attach.
+- Namespace-scoped RBAC with specific resources/verbs.
+- Separate workload creation permissions from choosing privileged service accounts.
+- Use admission policies to block privileged containers, host mounts, and unapproved specs.
+- Do not mount service account tokens when workloads do not need them.
+- Restrict audience and permissions of projected tokens.
+- NetworkPolicy and egress controls for metadata/control plane.
+- Image provenance, signatures, and registry allowlists.
+- Separate node pools, workload identities, and security boundaries for sensitive workloads.
+- Audit workload create/patch, role bindings, secret access, and exec/attach.
 
-## 13. Đường leo thang qua host, service và runtime
+## 13. Escalation paths via host, service, and runtime
 
-Host compromise có thể tạo đường đến service identity hoặc tài nguyên khác nếu process có credential hoặc quyền hệ thống rộng.
+A host compromise can create a path to service identities or other resources if processes hold credentials or broad system permissions.
 
-Các yếu tố:
+Factors:
 
-- Process owner và privilege.
+- Process owner and privileges.
 - File/registry/service configuration permissions.
-- Scheduled task, service manager và startup mechanism.
-- Kernel capability, namespace và sandbox boundary.
-- Local group, sudo rule và administrative share.
-- Secret, token, certificate và key trong memory/config.
-- Agent quản trị, backup, monitoring và endpoint management.
-- Patch level và exploitability của component đặc quyền.
+- Scheduled tasks, service managers, and startup mechanisms.
+- Kernel capabilities, namespaces, and sandbox boundaries.
+- Local groups, sudo rules, and administrative shares.
+- Secrets, tokens, certificates, and keys in memory/config.
+- Management, backup, monitoring, and endpoint management agents.
+- Patch level and exploitability of privileged components.
 
-Kiểm soát:
+Controls:
 
-- Chạy service bằng dedicated low-privilege account.
-- Loại bỏ quyền ghi không cần trên binary, config và thư mục được service đặc quyền nạp.
-- Giới hạn sudo/service control và local admin membership.
-- Hardening OS, patching và application control.
-- Secret manager và workload identity thay credential tĩnh.
-- EDR/application control và audit thay đổi privilege.
-- Tách management plane khỏi workload plane.
+- Run services under dedicated low-privilege accounts.
+- Remove unnecessary write permissions on binaries, configs, and directories loaded by privileged services.
+- Restrict sudo/service control and local admin membership.
+- OS hardening, patching, and application control.
+- Secret managers and workload identities instead of static credentials.
+- EDR/application control and auditing of privilege changes.
+- Separate the management plane from the workload plane.
 
-## 14. CI/CD, repository và build identity
+## 14. CI/CD, repositories, and build identities
 
-CI/CD thường kết nối source control, package registry, build runner, artifact store, signing service và production deployment. Đây là một chuỗi trust có thể tạo đường leo thang từ quyền sửa source sang quyền triển khai hoặc cấp IAM.
-
-Review:
-
-- Quyền merge và bypass branch protection.
-- Workflow trigger từ fork, tag, release hoặc comment.
-- Secret availability trong job và pull request.
-- Runner isolation, persistence và workspace reuse.
-- Token permissions của CI job.
-- Artifact provenance và signing key.
-- Approval của production environment.
-- Quyền deploy và quyền sửa IAM của service account.
-- Dependency, build plugin và script thực thi trong pipeline.
-
-Kiểm soát:
-
-- Protected branch và review độc lập.
-- CI token mặc định read-only; cấp quyền ghi theo job.
-- Runner ephemeral và tách trust zone cho fork/untrusted code.
-- Không expose production secret cho pull request không tin cậy.
-- Artifact signing, provenance và deploy verification.
-- Tách người sửa pipeline khỏi người phê duyệt production.
-- Workload identity ngắn hạn, audience/scope hẹp.
-- Audit workflow, secret access và role assumption.
-
-## 15. Database và data platform privilege escalation
-
-Một account đọc dữ liệu có thể trở thành bước trung gian nếu dữ liệu chứa credential, token, connection string hoặc thông tin để chiếm service khác. Một quyền ghi schema, procedure hoặc extension có thể có tác động vượt ra ngoài bảng dữ liệu.
+CI/CD typically connects source control, package registries, build runners, artifact stores, signing services, and production deployment. This forms a trust chain that can create an escalation path from source modification rights to deployment or IAM provisioning rights.
 
 Review:
 
-- Database role, schema ownership và grant inheritance.
-- Quyền tạo/alter procedure, function, trigger, extension hoặc job.
-- Quyền đọc secret, credential table và backup.
-- Service account dùng chung giữa ứng dụng và migration.
-- Cross-database link, linked server, foreign data wrapper hoặc external integration.
-- Quyền backup/restore và snapshot.
-- Quyền quản trị replication, CDC và data export.
+- Merge permissions and branch protection bypasses.
+- Workflow triggers from forks, tags, releases, or comments.
+- Secret availability in jobs and pull requests.
+- Runner isolation, persistence, and workspace reuse.
+- CI job token permissions.
+- Artifact provenance and signing keys.
+- Production environment approvals.
+- Deployment and IAM modification permissions of service accounts.
+- Dependencies, build plugins, and scripts executed in the pipeline.
 
-Kiểm soát:
+Controls:
 
-- Tách runtime role, migration role, backup role và DBA role.
-- Runtime không sở hữu schema nếu không cần.
-- Giới hạn quyền DDL và quyền tạo executable object.
-- Tách credential theo service và môi trường.
-- Bảo vệ backup, snapshot và export.
-- Audit grant/revoke, schema change và privileged query.
-- Kiểm tra data flow từ database đến secret hoặc service identity khác.
+- Protected branches and independent code reviews.
+- Read-only default CI tokens; grant write permissions per job.
+- Ephemeral runners and separate trust zones for forks/untrusted code.
+- Do not expose production secrets to untrusted pull requests.
+- Artifact signing, provenance, and deployment verification.
+- Separate pipeline authors from production approvers.
+- Short-lived workload identities with narrow audiences/scopes.
+- Audit workflows, secret access, and role assumptions.
 
-## 16. Credential path và secret chaining
+## 15. Database and data platform privilege escalation
 
-Credential path là chuỗi nơi một principal có thể đọc, sử dụng hoặc làm lộ credential đại diện cho principal khác. Ví dụ workload A đọc secret dùng bởi workload B; B có quyền triển khai production; pipeline sử dụng credential của B để thay đổi resource.
+A read-only data account can become an intermediate step if the data contains credentials, tokens, connection strings, or information to compromise another service. Permissions to write schemas, procedures, or extensions can have impacts extending beyond data tables.
 
-Cần lập bản đồ:
+Review:
 
-- Secret owner và consumer.
-- Principal có quyền read, list, write, rotate hoặc decrypt.
-- Nơi secret được mount, inject hoặc cache.
-- Credential có thể dùng ở môi trường nào.
-- Token audience và client binding.
-- Rotation và revocation path.
-- Log/backup/CI artifact có chứa bản sao không.
+- Database roles, schema ownership, and grant inheritance.
+- Permissions to create/alter procedures, functions, triggers, extensions, or jobs.
+- Permissions to read secrets, credential tables, and backups.
+- Service accounts shared between application runtime and migrations.
+- Cross-database links, linked servers, foreign data wrappers, or external integrations.
+- Backup/restore and snapshot permissions.
+- Replication, CDC, and data export administration permissions.
 
-Không chỉ kiểm tra ai có thể đọc secret. Cần xác định credential cho phép hành động gì, ở đâu và có thể đổi thành identity nào. Một secret read-only trong vault vẫn có thể chứa credential quản trị có quyền rất lớn ở hệ thống đích.
+Controls:
 
-## 17. Trust boundary và confused deputy
+- Separate runtime roles, migration roles, backup roles, and DBA roles.
+- Runtime accounts should not own schemas unless required.
+- Restrict DDL permissions and permissions to create executable objects.
+- Separate credentials by service and environment.
+- Protect backups, snapshots, and exports.
+- Audit grant/revoke, schema changes, and privileged queries.
+- Inspect data flows from databases to secrets or other service identities.
 
-Confused deputy xảy ra khi một thành phần có quyền cao thực hiện hành động theo yêu cầu của caller quyền thấp mà không kiểm tra đúng danh tính, mục đích hoặc phạm vi. Service có thể dùng quyền của chính nó thay cho caller, vô tình trở thành cầu nối leo thang.
+## 16. Credential paths and secret chaining
 
-Ví dụ:
+A credential path is a chain where a principal can read, use, or expose a credential representing another principal. For example, workload A reads a secret used by workload B; B has production deployment permissions; the pipeline uses B's credential to modify resources.
 
-- API nhận object ID do user gửi rồi dùng service account có quyền đọc mọi tenant.
-- Worker xử lý job mà không xác minh tenant và actor gốc.
-- Gateway xác minh token nhưng backend tin header identity có thể bị giả mạo.
-- Deployment service nhận artifact hoặc manifest từ nguồn không được xác minh.
-- Admin automation thực hiện yêu cầu chỉ dựa trên ticket ID do caller cung cấp.
+Map out:
 
-Kiểm soát:
+- Secret owners and consumers.
+- Principals with read, list, write, rotate, or decrypt permissions.
+- Where secrets are mounted, injected, or cached.
+- Environments where the credential is valid.
+- Token audiences and client bindings.
+- Rotation and revocation paths.
+- Whether logs/backups/CI artifacts contain copies.
 
-- Giữ actor, subject và workload identity riêng biệt.
-- Kiểm tra authorization ở resource server hoặc nơi thực thi hành động.
-- Ràng buộc audience, scope, tenant và resource.
-- Xác thực nguồn job/event và integrity của payload.
-- Không cho service identity mạnh hơn tự động mở rộng quyền cho caller.
-- Audit cả caller gốc và principal thực thi.
+Do not only check who can read a secret. Determine what actions the credential authorizes, where it applies, and which identities it can exchange into. A read-only secret in a vault may still hold administrative credentials with extensive privileges on a target system.
 
-## 18. Xây dựng attack graph và tìm đường quan trọng
+## 17. Trust boundaries and confused deputy
 
-Một attack graph có thể chứa nhiều đường đến cùng target. Đường ngắn nhất không nhất thiết nguy hiểm nhất; đường dài hơn có thể dễ thực hiện hơn nếu các edge đều đã được xác nhận.
+A confused deputy occurs when a high-privilege component performs an action requested by a low-privilege caller without properly checking identity, intent, or scope. The service exercises its own privileges on behalf of the caller, inadvertently acting as an escalation bridge.
 
-### 18.1. Các bước xây dựng
+Examples:
 
-1. Chọn target privilege và tài sản cần bảo vệ.
-2. Liệt kê principal có quyền trực tiếp đến target.
-3. Truy ngược các quyền, trust và credential có thể tạo ra principal đó.
-4. Thêm node trung gian như pipeline, secret, service account, host và group.
-5. Ghi điều kiện tiên quyết cho từng edge.
-6. Gắn evidence và độ tin cậy.
-7. Đánh dấu control đang cắt edge.
-8. Tìm các đường khác nhau có thể đi đến cùng target.
-9. Kiểm tra đường có phụ thuộc vào một assumption chưa được xác minh không.
-10. Xác định control có thể loại bỏ nhiều đường cùng lúc.
+- An API accepts a user-supplied object ID and uses a service account authorized across all tenants.
+- A worker processes a job without verifying the original tenant and actor.
+- A gateway validates a token, yet the backend trusts an identity header that can be spoofed.
+- A deployment service accepts an artifact or manifest from an unverified source.
+- Admin automation fulfills a request based solely on a caller-provided ticket ID.
 
-### 18.2. Ví dụ dữ liệu attack graph
+Controls:
+
+- Keep actor, subject, and workload identities distinct.
+- Enforce authorization at the resource server or point of execution.
+- Bind audience, scope, tenant, and resource.
+- Authenticate job/event sources and payload integrity.
+- Do not allow stronger service identities to automatically expand caller privileges.
+- Audit both the original caller and executing principal.
+
+## 18. Building an attack graph and finding critical paths
+
+An attack graph can contain multiple paths to the same target. The shortest path is not necessarily the most dangerous; a longer path may be easier to execute if all edges are already confirmed.
+
+### 18.1. Steps to construct
+
+1. Select the target privilege and critical assets to protect.
+2. List principals with direct permissions to the target.
+3. Trace back permissions, trust, and credentials that can yield those principals.
+4. Add intermediate nodes such as pipelines, secrets, service accounts, hosts, and groups.
+5. Record preconditions for each edge.
+6. Attach evidence and confidence levels.
+7. Mark controls currently severing edges.
+8. Identify alternative paths leading to the same target.
+9. Check whether paths rely on unverified assumptions.
+10. Identify controls capable of eliminating multiple paths at once.
+
+### 18.2. Attack graph data example
 
 ~~~json
 {
@@ -576,300 +576,300 @@ Một attack graph có thể chứa nhiều đường đến cùng target. Đư�
 }
 ~~~
 
-Đây là dữ liệu minh họa để mô hình hóa quan hệ, không phải bằng chứng rằng một pipeline cụ thể có thể bị chiếm. Mỗi precondition cần được xác minh bằng cấu hình và kiểm thử thuộc phạm vi.
+This is illustrative data for modeling relationships, not proof that a specific pipeline can be compromised. Each precondition must be verified with configuration and in-scope testing.
 
-### 18.3. Tìm điểm cắt
+### 18.3. Finding cut points
 
-Một control có thể cắt một hoặc nhiều edge:
+A control can sever one or more edges:
 
-- Independent approval cắt quyền sửa workflow thành quyền triển khai.
-- Protected environment giới hạn pipeline có thể deploy.
-- Workload identity audience restriction ngăn token dùng ở service khác.
-- Permission boundary ngăn role tạo quyền vượt mức.
-- Secret isolation ngăn workload đọc credential của service khác.
-- Admission policy ngăn tạo workload với service account đặc quyền.
-- Resource authorization ngăn service dùng quyền của mình thay caller.
+- Independent approval severs turning workflow edits into deployment rights.
+- Protected environments restrict which pipelines can deploy.
+- Workload identity audience restrictions prevent tokens from being used at other services.
+- Permission boundaries prevent roles from creating excessive privileges.
+- Secret isolation prevents workloads from reading other services' credentials.
+- Admission policies block creating workloads with privileged service accounts.
+- Resource authorization stops services from exercising their own privileges on behalf of callers.
 
-Ưu tiên control cắt nhiều đường và giảm blast radius, nhưng phải đánh giá tác động vận hành và khả năng bypass.
+Prioritize controls that sever multiple paths and shrink the blast radius, while evaluating operational impact and bypass potential.
 
-## 19. Đánh giá mức độ rủi ro của path
+## 19. Assessing path risk
 
-Không nên chỉ đếm số bước. Một path có ít bước nhưng dẫn đến signing key hoặc cloud owner có thể nguy hiểm hơn path dài dẫn đến dữ liệu ít nhạy cảm.
+Do not just count steps. A path with few steps leading to a signing key or cloud owner can be far more dangerous than a long path leading to low-sensitivity data.
 
-Các yếu tố đánh giá:
+Assessment factors:
 
-- **Initial access likelihood:** attacker có thể đạt starting point dễ đến đâu?
-- **Edge exploitability:** mỗi bước cần điều kiện khó hay phổ biến?
-- **Privilege gain:** quyền tăng đến mức nào?
-- **Target criticality:** target có giá trị và ảnh hưởng gì?
-- **Blast radius:** một identity bị compromise ảnh hưởng bao nhiêu tenant/service/account?
-- **Exposure:** đường đi có thể truy cập từ Internet, nội bộ hay chỉ trong môi trường đặc biệt?
-- **Detection:** hành động có được log và cảnh báo kịp thời không?
-- **Persistence:** quyền có tồn tại lâu hoặc tự tái tạo không?
-- **Recovery:** có thể revoke, rotate hoặc rollback nhanh không?
-- **Evidence confidence:** path đã được xác minh hay mới là giả thuyết?
+- **Initial access likelihood:** how easily can an attacker reach the starting point?
+- **Edge exploitability:** does each step require rare or common conditions?
+- **Privilege gain:** how high do privileges escalate?
+- **Target criticality:** what is the target's value and impact?
+- **Blast radius:** how many tenants/services/accounts does one compromised identity affect?
+- **Exposure:** is the path reachable from the Internet, internally, or only in special environments?
+- **Detection:** are actions logged and alerted on in time?
+- **Persistence:** do privileges persist long-term or self-recreate?
+- **Recovery:** can revocation, rotation, or rollback occur rapidly?
+- **Evidence confidence:** is the path verified or still a hypothesis?
 
-### 19.1. Mô hình ưu tiên đơn giản
+### 19.1. Simple prioritization model
 
-Có thể dùng thang 1–5 cho likelihood, impact và confidence:
+A 1–5 scale can be used for likelihood, impact, and confidence:
 
 ~~~
 Priority score = Likelihood × Impact
 Confidence = Confirmed / Strongly indicated / Potential
 ~~~
 
-Điểm số giúp sắp xếp review, không thay thế đánh giá chuyên môn. Một path có confidence thấp nhưng target rất quan trọng vẫn có thể cần xác minh sớm. Không so sánh điểm giữa các nhóm nếu định nghĩa thang đo khác nhau.
+Scores help order reviews; they do not replace expert judgment. A low-confidence path with a critical target may still need early verification. Do not compare scores across teams if scale definitions differ.
 
-### 19.2. Đánh giá blast radius
+### 19.2. Assessing blast radius
 
-Đặt câu hỏi:
+Ask:
 
-- Identity này có thể truy cập bao nhiêu resource?
-- Có quyền trên nhiều tenant/account/region không?
-- Có thể tạo hoặc cấp thêm identity khác không?
-- Có thể thay đổi logging, monitoring, backup hoặc security policy không?
-- Có thể ký artifact/token hoặc thay đổi trust root không?
-- Có thể tồn tại sau khi user ban đầu bị disable không?
+- How many resources can this identity access?
+- Does it span multiple tenants/accounts/regions?
+- Can it create or provision additional identities?
+- Can it alter logging, monitoring, backups, or security policies?
+- Can it sign artifacts/tokens or alter roots of trust?
+- Can access persist after the original user is disabled?
 
-Quyền có khả năng tạo thêm quyền thường có blast radius cao và cần guardrail mạnh.
+Permissions capable of creating further permissions usually have a high blast radius and require strong guardrails.
 
-## 20. Kiểm soát phòng ngừa theo từng lớp
+## 20. Layered preventive controls
 
-### 20.1. Identity và authentication
+### 20.1. Identity and authentication
 
-- MFA mạnh cho tài khoản đặc quyền.
-- Phishing-resistant authentication khi phù hợp.
-- Tách user identity và workload identity.
-- Session/token lifetime và revocation phù hợp.
-- Credential rotation và recovery control.
-- Không dùng shared administrator account.
+- Strong MFA for privileged accounts.
+- Phishing-resistant authentication where appropriate.
+- Separate user identities and workload identities.
+- Appropriate session/token lifetimes and revocation.
+- Credential rotation and recovery controls.
+- No shared administrator accounts.
 
-### 20.2. Authorization và privilege
+### 20.2. Authorization and privilege
 
-- Least privilege theo action, resource, condition và thời hạn.
-- Default deny và explicit permission.
-- Tách quyền cấp role, sử dụng role và phê duyệt role.
-- Just-in-time elevation và privileged access management.
-- Permission boundary, organization guardrail và separation of duties.
-- Revalidate authorization tại nơi thực thi hành động.
+- Least privilege by action, resource, condition, and duration.
+- Default deny and explicit permissions.
+- Separate permissions to grant roles, use roles, and approve roles.
+- Just-in-time elevation and privileged access management.
+- Permission boundaries, organization guardrails, and separation of duties.
+- Revalidate authorization where the action executes.
 
-### 20.3. Workload và host
+### 20.3. Workloads and hosts
 
-- Chạy service bằng identity không đặc quyền.
-- Hardening OS/container và giảm capability.
-- Isolate runner, build agent và production workload.
-- Không mount secret/token vào workload không cần.
-- Patch và loại bỏ component đặc quyền không sử dụng.
-- Egress restriction và network segmentation.
+- Run services under unprivileged identities.
+- Harden OS/containers and drop capabilities.
+- Isolate runners, build agents, and production workloads.
+- Do not mount unnecessary secrets/tokens into workloads.
+- Patch and remove unused privileged components.
+- Egress restrictions and network segmentation.
 
-### 20.4. Data và secret
+### 20.4. Data and secrets
 
-- Secret manager, KMS/HSM và key separation.
-- Giới hạn read/decrypt/rotate/admin độc lập.
-- Không lưu credential trong source, log hoặc artifact.
-- Data classification và field-level authorization.
-- Bảo vệ backup, snapshot, export và cache.
+- Secret managers, KMS/HSM, and key separation.
+- Separate read/decrypt/rotate/admin permissions.
+- Never store credentials in source code, logs, or artifacts.
+- Data classification and field-level authorization.
+- Protect backups, snapshots, exports, and caches.
 
-### 20.5. Pipeline và change management
+### 20.5. Pipelines and change management
 
-- Protected branch, review độc lập và signed artifact.
-- Production approval tách khỏi người sửa source.
-- Infrastructure-as-code review và policy validation.
-- Short-lived deployment identity.
-- Audit role/policy/workflow change.
-- Rollback và emergency change process có kiểm soát.
+- Protected branches, independent reviews, and signed artifacts.
+- Production approvals separated from source authors.
+- Infrastructure-as-code reviews and policy validation.
+- Short-lived deployment identities.
+- Audit role/policy/workflow changes.
+- Controlled rollback and emergency change processes.
 
-## 21. Phát hiện và giám sát privilege escalation
+## 21. Detecting and monitoring privilege escalation
 
-Không phải mọi lần cấp quyền đều là tấn công. Hệ thống cần ghi đủ ngữ cảnh để phân biệt hoạt động quản trị hợp lệ với chuyển quyền bất thường.
+Not every privilege grant is an attack. Systems must capture sufficient context to distinguish legitimate administrative activity from anomalous privilege transitions.
 
-### 21.1. Sự kiện cần thu thập
+### 21.1. Events to collect
 
-- Thêm/xóa thành viên group hoặc role.
-- Thay đổi policy, permission boundary, trust relationship hoặc federation.
-- Assume role, impersonation, token exchange và delegated access.
-- Tạo service principal, access key, certificate hoặc workload identity.
-- Đọc secret, decrypt key hoặc truy cập vault.
-- Tạo/patch workload, role binding, admission policy hoặc cluster configuration.
-- Thay đổi pipeline, runner, protected branch hoặc deployment environment.
-- Thay đổi sudo/local admin/service account.
-- Thay đổi audit, logging, alert hoặc security control.
-- Break-glass elevation và thao tác sau khi elevation hết hạn.
+- Group or role membership additions/removals.
+- Changes to policies, permission boundaries, trust relationships, or federation.
+- Role assumptions, impersonation, token exchange, and delegated access.
+- Creation of service principals, access keys, certificates, or workload identities.
+- Secret reads, key decryptions, or vault accesses.
+- Workload creation/patching, role bindings, admission policies, or cluster config changes.
+- Changes to pipelines, runners, protected branches, or deployment environments.
+- Sudo/local admin/service account changes.
+- Changes to audits, logging, alerts, or security controls.
+- Break-glass elevations and actions taken after elevation expires.
 
-### 21.2. Tín hiệu bất thường
+### 21.2. Anomaly signals
 
-- Principal quyền thấp thay đổi cấu hình được identity đặc quyền tiêu thụ.
-- Role assumption từ source, region, device hoặc workload mới.
-- Tăng quyền ngay trước khi đọc dữ liệu hoặc thực hiện export lớn.
-- Một service account truy cập nhiều tenant hoặc account ngoài baseline.
-- Credential mới được tạo và sử dụng ngay sau đó.
-- Thay đổi trust policy, redirect URI hoặc federation config ngoài change window.
-- Pipeline được trigger từ source không tin cậy nhưng có quyền production.
-- Tài khoản đặc quyền tắt audit hoặc thay đổi alert.
-- Một user thêm chính mình vào group hoặc phê duyệt yêu cầu của chính mình.
-- Quyền break-glass không được thu hồi sau thời hạn.
+- Low-privilege principal modifying configurations consumed by a privileged identity.
+- Role assumption from a new source, region, device, or workload.
+- Privilege elevation immediately preceding data reads or large exports.
+- A service account accessing tenants or accounts outside baseline.
+- New credentials created and used immediately afterward.
+- Trust policy, redirect URI, or federation config changes outside change windows.
+- Pipeline triggered from an untrusted source possessing production permissions.
+- Privileged account disabling auditing or altering alerts.
+- A user adding themselves to a group or approving their own request.
+- Break-glass privileges not revoked after the time limit.
 
 ### 21.3. Correlation
 
-Kết hợp identity audit, cloud control-plane log, endpoint telemetry, Kubernetes audit, CI/CD event, secret access log, network flow và application audit. Dùng request ID, actor, subject, workload, resource, policy version và timestamp để liên kết các bước.
+Combine identity audits, cloud control-plane logs, endpoint telemetry, Kubernetes audits, CI/CD events, secret access logs, network flows, and application audits. Use request ID, actor, subject, workload, resource, policy version, and timestamp to link steps.
 
-Không chỉ cảnh báo một sự kiện đơn lẻ. Ví dụ, việc đọc secret có thể hợp lệ; nhưng nếu ngay sau đó workload assume role mới, sửa IAM policy và tắt logging, chuỗi sự kiện có thể biểu hiện một path cần điều tra.
+Do not alert only on isolated events. For instance, reading a secret might be legitimate; however, if immediately afterward the workload assumes a new role, modifies an IAM policy, and disables logging, the sequence may indicate an escalation path requiring investigation.
 
-## 22. Xác minh attack path an toàn
+## 22. Safe attack path verification
 
-Kiểm thử privilege escalation phải có phạm vi, identity và môi trường rõ ràng. Mục tiêu là chứng minh hoặc bác bỏ edge mà không tạo thay đổi đặc quyền ngoài ý muốn.
+Privilege escalation testing must have a clear scope, identities, and environment. The goal is to prove or disprove an edge without making unintended privilege changes.
 
-Phương pháp:
+Methods:
 
-- Dùng test tenant, test account, test role và dữ liệu giả lập.
-- Đọc policy và effective permission bằng công cụ audit/read-only trước.
-- Dùng policy simulator hoặc authorization test harness khi nền tảng hỗ trợ.
-- Kiểm tra request bị từ chối và audit event tương ứng.
-- Dùng canary secret hoặc resource thử nghiệm để kiểm tra boundary.
-- Kiểm tra pipeline trên branch/environment thử nghiệm.
-- Dùng container/node test riêng cho runtime isolation.
-- Ghi lại precondition và evidence; không thực hiện hành động cấp quyền thật trên production.
+- Use test tenants, test accounts, test roles, and synthetic data.
+- Read policies and effective permissions using audit/read-only tools first.
+- Use policy simulators or authorization test harnesses where supported.
+- Verify denied requests and corresponding audit events.
+- Use canary secrets or test resources to check boundaries.
+- Test pipelines on test branches/environments.
+- Use dedicated test containers/nodes for runtime isolation checks.
+- Document preconditions and evidence; do not perform real privilege grants in production.
 
-Không thử khai thác kernel, lấy credential, chiếm node, thay đổi IAM production hoặc vô hiệu hóa audit khi chưa có phê duyệt kiểm thử cụ thể. Nếu một edge chỉ có thể xác minh bằng hành động có tác động lớn, hãy mô tả bằng chứng cấu hình và đề xuất môi trường thử nghiệm được kiểm soát.
+Do not attempt kernel exploits, extract real credentials, compromise nodes, modify production IAM, or disable audits without explicit testing authorization. If an edge can only be verified by high-impact actions, document configuration evidence and propose a controlled test environment.
 
-## 23. Ví dụ thực tế: từ developer đến production administrator
+## 23. Practical example: from developer to production administrator
 
-Một tổ chức có pipeline triển khai production. Developer có quyền sửa workflow trong repository. Pipeline chạy với deployment service account. Service account có thể assume cloud deployment role. Role này có quyền cập nhật một số policy của production account.
+An organization runs a production deployment pipeline. Developers can edit workflows in the repository. The pipeline runs with a deployment service account. That service account can assume a cloud deployment role, which has permission to update certain policies in the production account.
 
-### 23.1. Path ban đầu
+### 23.1. Initial path
 
-1. Developer có quyền sửa workflow.
-2. Workflow chạy trong runner có thể truy cập credential của deployment identity.
-3. Pipeline sử dụng service account để assume cloud role.
-4. Cloud role có quyền thay đổi policy ở production.
-5. Policy thay đổi có thể cấp thêm quyền cho principal khác hoặc làm suy yếu guardrail.
+1. Developer has permission to edit workflows.
+2. Workflow executes in a runner with access to deployment identity credentials.
+3. Pipeline uses the service account to assume a cloud role.
+4. Cloud role has permission to modify policies in production.
+5. Modified policies can grant further permissions to other principals or weaken guardrails.
 
-Điểm rủi ro nằm ở quan hệ giữa quyền sửa workflow và identity triển khai. Developer không cần có quyền cloud trực tiếp để tạo ra một thay đổi được thực thi bằng quyền của pipeline.
+The risk lies in the relationship between workflow edit rights and the deployment identity. A developer does not need direct cloud permissions to effect a change executed with the pipeline's privileges.
 
-### 23.2. Phân tích điều kiện
+### 23.2. Condition analysis
 
-| Bước | Điều kiện cần xác minh | Bằng chứng |
+| Step | Condition to verify | Evidence |
 |---|---|---|
-| Sửa workflow | Developer có quyền merge/bypass protection? | Repository permission và branch rule |
-| Runner nhận code | Workflow có chạy với secret production từ source không tin cậy? | CI trigger/secret policy |
-| Dùng deployment identity | Runner có thể lấy token/credential của service account? | Workload identity binding |
-| Assume cloud role | Trust policy có giới hạn repo, branch, environment và audience? | IAM trust policy |
-| Sửa policy production | Role có action/resource phù hợp? | Effective permission và policy simulator |
+| Edit workflow | Can the developer merge/bypass protection? | Repository permissions and branch rules |
+| Runner receives code | Does the workflow run with production secrets from untrusted sources? | CI trigger/secret policy |
+| Use deployment identity | Can the runner obtain service account tokens/credentials? | Workload identity binding |
+| Assume cloud role | Does the trust policy constrain repo, branch, environment, and audience? | IAM trust policy |
+| Edit production policy | Does the role have relevant actions/resources? | Effective permissions and policy simulator |
 
-### 23.3. Cắt đường leo thang
+### 23.3. Severing the escalation path
 
-- Protected branch và review độc lập cho workflow.
-- Pull request từ fork không được truy cập production secret.
-- Runner ephemeral và tách runner cho untrusted code.
-- Workload identity chỉ tin đúng repository, branch, environment và audience.
-- Deployment role chỉ có quyền cập nhật resource cụ thể; không có quyền tự cấp thêm role.
-- Production environment yêu cầu approval độc lập.
-- Policy change được audit và alert.
-- Signing/provenance của artifact được kiểm tra trước khi deploy.
+- Protected branches and independent reviews for workflows.
+- Pull requests from forks cannot access production secrets.
+- Ephemeral runners and dedicated runners for untrusted code.
+- Workload identities trust only the exact repository, branch, environment, and audience.
+- Deployment role can update only specific resources; it cannot grant additional roles.
+- Production environment requires independent approval.
+- Policy changes are audited and alerted.
+- Artifact signatures/provenance are verified prior to deployment.
 
-Sau khi sửa, xác minh lại từng edge. Không chỉ kiểm tra developer đã mất quyền sửa workflow; cần kiểm tra runner, identity binding, trust policy và quyền thực tế của deployment role.
+After fixing, re-verify each edge. Do not merely check that the developer lost workflow edit rights; verify runners, identity bindings, trust policies, and actual permissions of the deployment role.
 
-## 24. Inventory privilege escalation path
+## 24. Privilege escalation path inventory
 
-Mỗi path cần có hồ sơ đủ để người khác có thể review và xác minh:
+Each path requires a record detailed enough for others to review and verify:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Path ID | Định danh duy nhất |
-| Starting point | Principal/workload và quyền ban đầu |
-| Target | Identity, resource hoặc hành động đặc quyền |
-| Node sequence | Các principal/resource trung gian |
-| Edge sequence | Hành động hoặc quan hệ giữa các node |
-| Preconditions | Điều kiện cần có cho từng edge |
-| Trust boundaries | Các miền quản trị đi qua |
-| Effective permissions | Quyền thực tế, kể cả quyền kế thừa/bắc cầu |
-| Evidence | Policy, config, log, test và thời điểm thu thập |
-| Confidence | Confirmed, strongly indicated, potential hoặc blocked |
-| Likelihood/impact | Đánh giá theo thang đo đã thống nhất |
-| Blast radius | Tenant, account, service và dữ liệu có thể ảnh hưởng |
-| Existing controls | Control đang cắt hoặc giới hạn path |
-| Gaps | Điều kiện chưa kiểm soát |
-| Remediation | Thay đổi cần thực hiện |
-| Owner/due date | Người chịu trách nhiệm và thời hạn |
-| Validation | Cách chứng minh path đã bị cắt |
-| Review date | Ngày xem lại và trigger cập nhật |
+| Path ID | Unique identifier |
+| Starting point | Principal/workload and initial permissions |
+| Target | Privileged identity, resource, or action |
+| Node sequence | Intermediate principals/resources |
+| Edge sequence | Actions or relationships between nodes |
+| Preconditions | Conditions required for each edge |
+| Trust boundaries | Administrative domains crossed |
+| Effective permissions | Actual permissions, including inherited/transitive |
+| Evidence | Policies, configs, logs, tests, and collection timestamps |
+| Confidence | Confirmed, strongly indicated, potential, or blocked |
+| Likelihood/impact | Evaluation using an agreed-upon scale |
+| Blast radius | Potentially affected tenants, accounts, services, and data |
+| Existing controls | Controls severing or restricting the path |
+| Gaps | Uncontrolled conditions |
+| Remediation | Changes needed |
+| Owner/due date | Accountable person and deadline |
+| Validation | How to prove the path is severed |
+| Review date | Re-review date and update triggers |
 
-Không lưu credential thật trong inventory. Dùng principal ID, secret reference, policy reference hoặc hash phù hợp để chỉ ra bằng chứng mà không sao chép bí mật.
+Do not store real credentials in the inventory. Use principal IDs, secret references, policy references, or appropriate hashes to point to evidence without copying secrets.
 
-## 25. Quy trình review privilege escalation path
+## 25. Privilege escalation path review process
 
-1. **Chốt phạm vi:** ứng dụng, tenant, cloud account, host, cluster, directory và environment.
-2. **Chọn target:** xác định quyền và tài sản trọng yếu cần bảo vệ.
-3. **Lập identity inventory:** user, group, service account, role, workload và delegated identity.
-4. **Thu thập effective permission:** quyền trực tiếp, kế thừa, bắc cầu và trust relationship.
-5. **Xác định starting point:** mức truy cập ban đầu và điều kiện attacker có thể đạt được.
-6. **Xây dựng graph:** node, edge, precondition, trust boundary và target.
-7. **Xác minh edge:** policy, configuration, network reachability, workflow và runtime evidence.
-8. **Tìm đường thay thế:** credential path, CI/CD, recovery, background job, support và admin interface.
-9. **Đánh giá rủi ro:** likelihood, impact, blast radius, detection và confidence.
-10. **Tìm điểm cắt:** least privilege, separation of duties, isolation, approval, policy guardrail hoặc monitoring.
-11. **Ưu tiên khắc phục:** xử lý edge có thể mở nhiều path hoặc dẫn tới target quan trọng.
-12. **Kiểm thử lại:** dùng identity và resource thử nghiệm để xác minh quyền bị giới hạn.
-13. **Cập nhật inventory:** ghi evidence, owner, residual risk và ngày review.
+1. **Lock scope:** applications, tenants, cloud accounts, hosts, clusters, directories, and environments.
+2. **Choose targets:** define critical privileges and assets needing protection.
+3. **Build identity inventory:** users, groups, service accounts, roles, workloads, and delegated identities.
+4. **Collect effective permissions:** direct, inherited, transitive permissions, and trust relationships.
+5. **Define starting points:** initial access level and conditions an attacker can obtain.
+6. **Build the graph:** nodes, edges, preconditions, trust boundaries, and targets.
+7. **Verify edges:** policies, configurations, network reachability, workflows, and runtime evidence.
+8. **Search for alternative paths:** credential paths, CI/CD, recovery, background jobs, support, and admin interfaces.
+9. **Assess risk:** likelihood, impact, blast radius, detection, and confidence.
+10. **Find cut points:** least privilege, separation of duties, isolation, approvals, policy guardrails, or monitoring.
+11. **Prioritize remediation:** address edges that open multiple paths or lead to critical targets.
+12. **Retest:** use test identities and test resources to verify permissions are restricted.
+13. **Update inventory:** record evidence, owner, residual risk, and review date.
 
-Review lại khi có thay đổi role/group, cloud account, pipeline, service account, trust policy, container base image, secret store, federation hoặc control plane.
+Re-review when roles/groups, cloud accounts, pipelines, service accounts, trust policies, container base images, secret stores, federation, or control planes change.
 
-## 26. Checklist kiểm thử
+## 26. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| User thường gửi field role/tenant/owner ngoài contract | Bị từ chối và không thay đổi trạng thái |
-| User truy cập object của user khác | Bị chặn ở object/tenant authorization |
-| Developer sửa workflow triển khai production | Có review và approval độc lập |
-| Pull request từ fork chạy pipeline | Không nhận production secret hoặc deploy identity |
-| Workload assume role khác | Chỉ được phép với trust, audience và scope đã duyệt |
-| Role có thể cấp thêm quyền cho chính nó | Bị ngăn bởi permission boundary/guardrail |
-| Service account đọc secret của service khác | Bị từ chối nếu không có dependency được phê duyệt |
-| Pod chọn service account đặc quyền | Admission/RBAC policy ngăn chặn |
-| Pod không cần token | Không được mount service account token |
-| Container yêu cầu privileged/hostPath không được duyệt | Bị policy chặn |
-| User thêm mình vào privileged group | Bị từ chối hoặc yêu cầu approval độc lập |
-| Support truy cập tenant ngoài assignment | Bị từ chối và audit |
-| Background job thực hiện thay user | Worker xác minh actor, tenant và policy trước khi chạy |
-| Break-glass elevation hết hạn | Quyền bị thu hồi và có audit |
-| Principal đọc secret rồi assume role mới | Có correlation/alert theo chuỗi sự kiện |
-| Role/policy bị sửa ngoài change window | Có alert và evidence đầy đủ |
-| Attacker path bị cắt bởi control mới | Test xác nhận edge không còn khả dụng |
-| Control plane logging bị tắt | Có cảnh báo độc lập và escalation |
+| Standard user sends out-of-contract role/tenant/owner fields | Rejected without state change |
+| User accesses another user's object | Blocked by object/tenant authorization |
+| Developer modifies production deployment workflow | Independent review and approval required |
+| Pull request from fork runs pipeline | Does not receive production secrets or deploy identity |
+| Workload assumes another role | Allowed only with approved trust, audience, and scope |
+| Role attempts to grant itself more permissions | Prevented by permission boundary/guardrail |
+| Service account reads another service's secret | Denied without approved dependency |
+| Pod selects a privileged service account | Blocked by admission/RBAC policy |
+| Pod does not need a token | Service account token is not mounted |
+| Container requests unapproved privileged/hostPath | Blocked by policy |
+| User adds self to a privileged group | Denied or requires independent approval |
+| Support accesses a tenant outside assignment | Denied and audited |
+| Background job executes on behalf of a user | Worker verifies actor, tenant, and policy before running |
+| Break-glass elevation expires | Privileges revoked and audited |
+| Principal reads secret then assumes new role | Sequence correlated/alerted |
+| Role/policy modified outside change window | Alert and complete evidence |
+| Attacker path severed by new control | Test confirms edge is no longer usable |
+| Control plane logging disabled | Independent alert and escalation |
 
-Lưu starting identity, target, node/edge, precondition, test environment, policy version, kết quả và thời điểm. Không thực hiện cấp quyền thật, lấy secret thật hoặc thay đổi production policy chỉ để hoàn thành checklist.
+Record starting identity, target, nodes/edges, preconditions, test environment, policy version, result, and timestamp. Do not perform real privilege grants, retrieve real secrets, or alter production policies just to complete a checklist.
 
-## 27. Sai lầm thường gặp
+## 27. Common mistakes
 
-- **Chỉ xem role trực tiếp:** bỏ qua group nesting, inherited permission và delegated trust.
-- **Chỉ kiểm tra một policy:** quyền hiệu lực có thể là kết quả của nhiều policy và resource binding.
-- **Coi network nội bộ là trusted:** reachability không đồng nghĩa authorization.
-- **Đánh giá từng lỗ hổng riêng lẻ:** bỏ sót chuỗi từ quyền thấp đến target đặc quyền.
-- **Nhầm horizontal với vertical escalation:** không mô tả chính xác quyền và phạm vi bị vượt.
-- **Coi developer không có cloud role là an toàn:** developer có thể điều khiển pipeline chạy bằng identity mạnh hơn.
-- **Dùng service account chung:** làm tăng blast radius và mất attribution.
-- **Không giữ actor gốc:** worker hoặc gateway có thể trở thành confused deputy.
-- **Coi admin là một role duy nhất:** quyền quản trị dữ liệu, identity, cloud và deployment có phạm vi khác nhau.
-- **Chỉ dựa vào tên permission:** cần xác minh action/resource/condition và effective permission.
-- **Không đánh giá khả năng tạo thêm quyền:** quyền sửa policy hoặc trust có thể mở rộng toàn bộ graph.
-- **Không review recovery và break-glass:** attacker có thể đi vòng qua luồng xác thực chính.
-- **Không kiểm tra logging và detection:** đường leo thang có thể không để lại dấu vết đủ dùng.
-- **Đóng path khi mới sửa một edge:** có thể còn đường khác đến cùng target.
-- **Không cập nhật graph sau thay đổi:** inventory nhanh chóng lỗi thời.
+- **Checking only direct roles:** missing group nesting, inherited permissions, and delegated trust.
+- **Checking only one policy:** effective permissions may result from multiple policies and resource bindings.
+- **Treating internal networks as trusted:** reachability does not imply authorization.
+- **Evaluating vulnerabilities in isolation:** missing chains from low privilege to privileged targets.
+- **Confusing horizontal and vertical escalation:** failing to accurately describe crossed privileges and scopes.
+- **Assuming a developer without a cloud role is safe:** developers may control pipelines running with stronger identities.
+- **Sharing service accounts:** increases blast radius and loses attribution.
+- **Failing to preserve the original actor:** workers or gateways can become confused deputies.
+- **Treating admin as a single role:** data, identity, cloud, and deployment administration have distinct scopes.
+- **Relying solely on permission names:** verify actions/resources/conditions and effective permissions.
+- **Failing to assess permission-creation capabilities:** rights to edit policies or trust can expand the entire graph.
+- **Skipping recovery and break-glass reviews:** attackers can bypass the primary authentication flow.
+- **Neglecting logging and detection:** escalation paths may leave insufficient traces.
+- **Closing a path after fixing one edge:** other paths to the same target may still exist.
+- **Not updating graphs after changes:** inventories rapidly go stale.
 
-## 28. Tự kiểm tra
+## 28. Self-check
 
-1. Privilege escalation path khác một lỗ hổng đơn lẻ như thế nào?
-2. Vertical và horizontal privilege escalation khác nhau ra sao?
-3. Một attack path cần những node, edge và precondition nào?
-4. Quyền trực tiếp, inherited và transitive có thể tạo ra quyền hiệu lực như thế nào?
-5. Vì sao developer có thể tạo đường đến production administrator dù không có cloud role?
-6. Các quyền IAM, service account và trust policy nào có thể mở đường leo thang?
-7. Kubernetes RBAC, service account token và privileged container cần được review ra sao?
-8. Vì sao background worker có thể trở thành confused deputy?
-9. Làm thế nào xác định điểm cắt có thể loại bỏ nhiều path?
-10. Khi nào một path được coi là confirmed, potential hoặc blocked?
-11. Làm thế nào đánh giá blast radius và confidence?
-12. Cần lưu evidence gì để xác minh path đã bị cắt sau remediation?
+1. How does a privilege escalation path differ from a single vulnerability?
+2. How do vertical and horizontal privilege escalation differ?
+3. Which nodes, edges, and preconditions does an attack path require?
+4. How can direct, inherited, and transitive permissions combine into effective permissions?
+5. Why can a developer create a path to production administrator even without a cloud role?
+6. Which IAM, service account, and trust policy permissions can open an escalation path?
+7. How should Kubernetes RBAC, service account tokens, and privileged containers be reviewed?
+8. Why can a background worker become a confused deputy?
+9. How do you identify a cut point that eliminates multiple paths?
+10. When is a path considered confirmed, potential, or blocked?
+11. How do you evaluate blast radius and confidence?
+12. What evidence should be saved to verify a path is severed after remediation?
 
-Khi trả lời được các câu hỏi này, bạn có thể xác định điểm bắt đầu và mục tiêu đặc quyền, xây dựng đồ thị quyền hiệu lực, tìm các bước chuyển qua identity/workload/policy, đánh giá blast radius và chọn kiểm soát cắt đường đi. Một privilege escalation review tốt phải giải thích được ai có thể đi từ quyền nào đến quyền nào, dựa trên điều kiện và bằng chứng gì, cũng như cách xác minh đường đó đã bị chặn.
+Once you can answer these questions, you can define starting points and privileged targets, build an effective permission graph, locate transitions across identities/workloads/policies, evaluate blast radius, and select controls to cut the path. A strong privilege escalation review must explain who can move from which permissions to which permissions, based on what conditions and evidence, and how to verify that the path is blocked.

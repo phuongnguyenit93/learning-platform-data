@@ -1,76 +1,76 @@
-# Network ACL: kiểm soát truy cập bằng quy tắc lưu lượng mạng
+# Network ACL: Controlling Access with Network Traffic Rules
 
-**Network Access Control List (Network ACL, ACL mạng)** là tập các quy tắc xác định gói tin hoặc luồng kết nối nào được **cho phép** (permit/allow) và gói tin nào bị **từ chối** (deny/drop/reject) tại một điểm kiểm soát mạng. Mỗi quy tắc thường dựa trên địa chỉ IP nguồn và đích, giao thức, cổng, hướng lưu lượng và độ ưu tiên. ACL giúp giới hạn đường đi có thể sử dụng giữa các mạng, dịch vụ và vùng bảo mật; nó là một công cụ cơ bản để **phân đoạn mạng** và thực thi nguyên tắc **quyền tối thiểu**.
+A **Network Access Control List (Network ACL)** is a set of rules that determines which packets or connection flows are **permitted** (permit/allow) and which are **denied** (deny/drop/reject) at a network control point. Each rule is typically based on source and destination IP addresses, protocol, ports, traffic direction, and priority. ACLs restrict usable paths between networks, services, and security zones; they are a foundational tool for **network segmentation** and enforcing the principle of **least privilege**.
 
-Trong chương **Network access control** của module **SECURITY_NETWORK_SECURITY**, Network ACL kết nối các chủ đề định tuyến, firewall, VPN, giám sát IDS/IPS, xác thực kết nối, DNS, Wi-Fi và bảo mật hạ tầng đám mây. Để thiết kế kiến trúc mạng an toàn, cần hiểu ACL kiểm soát được điều gì, điều gì nằm ngoài phạm vi của nó và cách kiểm chứng đường truyền được bảo vệ thực sự.
+In the **Network access control** chapter of the **SECURITY_NETWORK_SECURITY** module, Network ACLs connect routing, firewalls, VPNs, IDS/IPS monitoring, connection authentication, DNS, Wi-Fi, and cloud infrastructure security. Designing secure network architectures requires understanding what ACLs can control, what falls outside their scope, and how to verify that communication paths are genuinely protected.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích ACL mạng khác gì với định tuyến, firewall có trạng thái, kiểm soát truy cập dựa trên danh tính và quyền ứng dụng.
-2. Đọc một quy tắc theo **nguồn → đích, giao thức, cổng, hướng, hành động, mức ưu tiên**; phân tích thứ tự khớp quy tắc và mặc định từ chối.
-3. Phân biệt **stateless ACL** với **stateful filtering**, bao gồm việc xử lý gói phản hồi.
-4. Thiết kế ACL cho nhiều vùng mạng theo nguyên tắc chỉ mở các luồng nghiệp vụ cần thiết.
-5. Kiểm tra và xử lý tình huống kết nối bị chặn nhầm, quy tắc quá rộng, đường bất đối xứng, NAT và IPv6.
-6. Biết cách rà soát ACL, ghi log, quản lý thay đổi và kết hợp phòng vệ nhiều lớp trong hạ tầng tại chỗ và cloud.
+1. Explain how Network ACLs differ from routing, stateful firewalls, identity-based access control, and application authorization.
+2. Read a rule by **source → destination, protocol, port, direction, action, and priority**; analyze rule matching order and default deny.
+3. Distinguish **stateless ACLs** from **stateful filtering**, including how return packets are handled.
+4. Design ACLs across multiple network zones so that only necessary business flows are opened.
+5. Troubleshoot mistakenly blocked connections, overly broad rules, asymmetric paths, NAT, and IPv6.
+6. Review ACLs, configure logging, manage changes, and combine layered defenses across on-premises and cloud environments.
 
-## 2. ACL hoạt động ở đâu?
+## 2. Where Do ACLs Operate?
 
-Một thiết bị hoặc hệ thống áp dụng ACL sẽ kiểm tra thuộc tính của gói tin tại **điểm thực thi chính sách** (enforcement point), ví dụ: interface của router, switch lớp 3, firewall, mạng con trong cloud hoặc mạng ảo của workload. ACL phổ biến nhất hoạt động ở **tầng mạng (L3)** và **tầng vận chuyển (L4)**; một số nền tảng có khả năng lọc nâng cao ở các tầng khác, nhưng cần đọc rõ phạm vi của loại ACL đang triển khai.
+A device or system enforcing an ACL inspects packet attributes at a **policy enforcement point**, such as a router interface, Layer 3 switch, firewall, cloud subnet, or virtual workload network. Most commonly, ACLs operate at the **network layer (L3)** and **transport layer (L4)**; some platforms provide advanced filtering at other layers, so you must check the exact scope of the ACL type being deployed.
 
 ~~~mermaid
 flowchart LR
-    U["Mạng người dùng"] --> R["Router / Firewall\nđiểm thực thi ACL"]
-    R -->|Chỉ luồng được phép| D["DMZ / Web"]
-    R -->|Chỉ luồng được phép| A["Mạng ứng dụng"]
-    A -->|Chính sách riêng| B[("Mạng dữ liệu")]
-    R -->|Lưu lượng có điều kiện| I["Internet"]
+    U["User network"] --> R["Router / Firewall\nACL enforcement point"]
+    R -->|Approved flows only| D["DMZ / Web"]
+    R -->|Approved flows only| A["Application network"]
+    A -->|Dedicated policy| B[("Data network")]
+    R -->|Conditional traffic| I["Internet"]
 ~~~
 
-Đối với gói tin đi qua điểm thực thi, việc xử lý về mặt khái niệm gồm:
+Conceptually, processing a packet passing through an enforcement point involves:
 
-1. Xác định **hướng** và giao diện, subnet hoặc vùng mà gói đang đi qua.
-2. Lấy thuộc tính liên quan: IP nguồn/đích, IPv4 hay IPv6, protocol (TCP/UDP/ICMP...), cổng nếu giao thức có cổng, và trạng thái kết nối nếu hệ thống hỗ trợ.
-3. So các thuộc tính với danh sách quy tắc, theo **mô hình ưu tiên của thiết bị**.
-4. Thực hiện hành động của quy tắc phù hợp; nếu không khớp, áp dụng **hành vi mặc định đã cấu hình**.
-5. Chuyển gói tới bước xử lý tiếp theo hoặc loại bỏ gói; ghi log/counter nếu được bật và hỗ trợ.
+1. Identifying the **direction** and interface, subnet, or zone the packet is traversing.
+2. Extracting relevant attributes: source/destination IP, IPv4 vs. IPv6, protocol (TCP/UDP/ICMP...), ports if the protocol uses ports, and connection state if supported.
+3. Matching those attributes against the rule list according to the **device's priority model**.
+4. Executing the action of the matching rule; if none matches, applying the **configured default behavior**.
+5. Forwarding the packet to the next processing step or dropping it; recording logs/counters if enabled and supported.
 
-**Điểm cần nhớ:** ACL chỉ quyết định liệu một gói có được vượt qua điểm thực thi hay không. Nó **không tự tạo route**, không đảm bảo máy đích đang nghe cổng và không tự xác thực người dùng hay mã hóa dữ liệu. Một kết nối muốn thành công phải đồng thời có định tuyến hợp lệ, phân giải tên/địa chỉ đúng, chính sách ở mọi điểm trung gian cho phép và dịch vụ đích sẵn sàng.
+**Key takeaway:** An ACL only decides whether a packet may cross an enforcement point. It **does not create routes**, does not guarantee the destination host is listening on the port, and does not authenticate users or encrypt data. A successful connection simultaneously requires valid routing, accurate name/address resolution, permitting policies at every intermediate hop, and a ready destination service.
 
-### 2.1. Phân biệt các cơ chế thường gặp
+### 2.1. Distinguishing Common Mechanisms
 
-| Cơ chế | Trả lời câu hỏi | Phạm vi / giới hạn |
-| --- | --- | --- |
-| **Network ACL** | Gói hoặc luồng có được phép đi qua điểm kiểm soát không? | Chủ yếu dựa trên IP, giao thức, cổng, hướng; không đủ để kết luận người dùng có quyền xem dữ liệu |
-| **Routing** | Gói đi qua đường/interface nào để tới đích? | Có route không có nghĩa được ACL cho phép |
-| **Firewall** | Có nên cho phép, theo dõi và/hoặc kiểm tra lưu lượng không? | Firewall có thể dùng ACL và theo dõi trạng thái; tính năng phụ thuộc sản phẩm |
-| **Security group / network policy** | Workload/instance/pod nào được gửi và nhận loại lưu lượng nào? | Ngữ nghĩa stateful, phạm vi áp dụng, thứ tự rule khác nhau theo nền tảng |
-| **NAC / 802.1X** | Thiết bị hoặc người dùng nào được gia nhập mạng? | Kiểm soát quyền vào mạng; có thể cấp VLAN/chính sách nhưng không thay cho ACL giữa dịch vụ |
-| **IAM / RBAC / quyền API** | Danh tính nào được thực hiện hành động lên tài nguyên? | Vẫn cần bảo vệ luồng mạng và phân đoạn |
-| **VPN / TLS** | Lưu lượng có được bảo vệ trong quá trình truyền không? | Mã hóa không đồng nghĩa được quyền truy cập mọi máy hoặc cổng |
-| **IDS/IPS / WAF** | Có tín hiệu tấn công hoặc vi phạm chính sách cần phát hiện/chặn không? | Cần kết hợp giới hạn kết nối và phân quyền; khả năng quan sát phụ thuộc lưu lượng được giải mã hay không |
+| Mechanism | Question Answered | Scope / Limitations |
+|---|---|---|
+| **Network ACL** | Is this packet or flow allowed through the control point? | Primarily based on IP, protocol, port, and direction; insufficient to conclude a user is authorized to view data |
+| **Routing** | Which path/interface does the packet take to reach the destination? | Having a route does not mean the ACL allows the traffic |
+| **Firewall** | Should traffic be allowed, tracked, and/or inspected? | Firewalls can use ACLs and state tracking; capabilities depend on the product |
+| **Security group / network policy** | Which workload/instance/pod can send and receive which traffic? | Stateful semantics, attachment scope, and rule evaluation order vary by platform |
+| **NAC / 802.1X** | Which device or user may join the network? | Controls network admission; may assign VLANs/policies but does not replace service-to-service ACLs |
+| **IAM / RBAC / API permissions** | Which identity may perform an action on a resource? | Still requires network path protection and segmentation |
+| **VPN / TLS** | Is traffic protected in transit? | Encryption does not grant access to every host or port |
+| **IDS/IPS / WAF** | Are there attack signals or policy violations to detect/block? | Must be paired with connection limits and authorization; visibility depends on whether traffic is decrypted |
 
-Một kỹ sư có thể kết hợp **NAC để nhận diện thiết bị**, **ACL để giới hạn đường kết nối**, **TLS/mTLS để bảo vệ và xác thực dịch vụ**, **IAM để quyết định quyền với dữ liệu** và **IDS/IPS để giám sát hoạt động bất thường**.
+An engineer can combine **NAC to identify devices**, **ACLs to restrict connection paths**, **TLS/mTLS to protect and authenticate services**, **IAM to govern data permissions**, and **IDS/IPS to monitor anomalous activity**.
 
-## 3. Cấu trúc một quy tắc ACL
+## 3. Structure of an ACL Rule
 
-Một quy tắc thường có các thành phần sau:
+A rule typically includes the following components:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Priority / Sequence | 100 | Xác định quy tắc nào được xét trước nếu nền tảng dùng danh sách có thứ tự |
-| Action | ALLOW, DENY | Cho phép hoặc chặn lưu lượng phù hợp |
-| Source | 10.20.10.0/24 | Dải địa chỉ nguồn; /24 chứa 256 địa chỉ IPv4 |
-| Destination | 10.20.20.10/32 | Đích cụ thể: một IP đơn |
-| Protocol | TCP | Loại giao thức L4/L3 cần khớp |
-| Source port | ANY | Cổng nguồn, thường là cổng tạm thời do client chọn |
-| Destination port | 443 | Cổng dịch vụ HTTPS trên đích |
-| Direction | INGRESS / EGRESS | Hướng đi vào/ra **theo điểm thực thi**, không nhất thiết theo góc nhìn của ứng dụng |
-| Logging / Counter | enabled | Ghi nhận số lần khớp hoặc sự kiện, tùy khả năng nền tảng |
-| Description / Owner | app-client-to-api | Mục đích, người phụ trách để rà soát sau này |
+| Attribute | Example | Meaning |
+|---|---|---|
+| Priority / Sequence | 100 | Determines which rule is evaluated first if the platform uses ordered lists |
+| Action | ALLOW, DENY | Permits or blocks matching traffic |
+| Source | 10.20.10.0/24 | Source address range; `/24` contains 256 IPv4 addresses |
+| Destination | 10.20.20.10/32 | Specific destination: a single IP |
+| Protocol | TCP | L4/L3 protocol to match |
+| Source port | ANY | Source port, typically an ephemeral port chosen by the client |
+| Destination port | 443 | HTTPS service port on the destination |
+| Direction | INGRESS / EGRESS | Inbound/outbound direction **relative to the enforcement point**, not necessarily the application's perspective |
+| Logging / Counter | enabled | Records hit counts or events, depending on platform capability |
+| Description / Owner | app-client-to-api | Purpose and owner for future review |
 
-Ví dụ quy tắc trung lập, **minh họa logic, không phải cấu hình của một hãng cụ thể**:
+Vendor-neutral rule example, **illustrating logic rather than a specific vendor's syntax**:
 
 ~~~text
 PRIORITY 100
@@ -81,67 +81,67 @@ DEST     10.20.20.10/32
 PROTOCOL TCP
 SRC_PORT ANY
 DST_PORT 443
-COMMENT  "Mạng nhân viên truy cập API HTTPS"
+COMMENT  "Employee network accessing HTTPS API"
 ~~~
 
-Quy tắc này chỉ cho phép những gói phù hợp với các điều kiện đã nêu **tại điểm và hướng nó được áp dụng**. Nó không cho phép mọi luồng ngược lại, không đồng nghĩa tất cả host trong dải nguồn có quyền gọi mọi API và cũng không quyết định HTTP request nào được ứng dụng chấp nhận.
+This rule only permits packets matching the specified conditions **at the point and direction where it is applied**. It does not permit all return flows, does not mean all hosts in the source range can call every API, and does not decide which HTTP requests the application accepts.
 
-### 3.1. CIDR và phạm vi địa chỉ
+### 3.1. CIDR and Address Scope
 
-ACL mạng thường dùng **CIDR (Classless Inter-Domain Routing)** để mô tả địa chỉ:
+Network ACLs commonly use **CIDR (Classless Inter-Domain Routing)** to describe addresses:
 
-| CIDR IPv4 | Phạm vi ví dụ | Phạm vi chính sách |
-| --- | --- | --- |
-| 10.20.20.10/32 | Chỉ 10.20.20.10 | Một host |
-| 10.20.20.0/24 | 10.20.20.0–10.20.20.255 | Một subnet gồm 256 địa chỉ; một phần địa chỉ có thể dành riêng tùy môi trường |
-| 10.20.0.0/16 | 10.20.0.0–10.20.255.255 | Nhiều subnet; rộng hơn /24 |
-| 0.0.0.0/0 | Toàn bộ địa chỉ IPv4 | Mọi nguồn/đích IPv4, nếu không có điều kiện khác |
-| ::/0 | Toàn bộ địa chỉ IPv6 | Mọi nguồn/đích IPv6, **không** đồng nghĩa với 0.0.0.0/0 |
+| IPv4 CIDR | Example Range | Policy Scope |
+|---|---|---|
+| 10.20.20.10/32 | Only 10.20.20.10 | A single host |
+| 10.20.20.0/24 | 10.20.20.0–10.20.20.255 | One subnet of 256 addresses; some may be reserved depending on environment |
+| 10.20.0.0/16 | 10.20.0.0–10.20.255.255 | Multiple subnets; broader than `/24` |
+| 0.0.0.0/0 | All IPv4 addresses | Any IPv4 source/destination, absent other restrictions |
+| ::/0 | All IPv6 addresses | Any IPv6 source/destination; **not** equivalent to `0.0.0.0/0` |
 
-**Prefix càng ngắn, vùng IP càng rộng.** Một thay đổi từ 10.20.20.10/32 sang 10.20.0.0/16 có thể mở quyền tới hàng chục nghìn địa chỉ. Trong cloud, dải IP của subnet đôi khi có địa chỉ dành riêng cho hạ tầng, nhưng độ rộng CIDR của quy tắc vẫn cần được đánh giá đầy đủ.
+**The shorter the prefix, the wider the IP range.** Changing `10.20.20.10/32` to `10.20.0.0/16` can expose tens of thousands of addresses. In cloud environments, subnet IP ranges may have infrastructure-reserved addresses, but the full CIDR breadth of the rule must still be evaluated.
 
-Cần kiểm tra **đồng thời IPv4 và IPv6**. Chặn cổng quản trị trên IPv4 không đủ nếu cùng dịch vụ có IPv6 và chính sách IPv6 rộng hơn.
+Always check **both IPv4 and IPv6**. Blocking an administrative port on IPv4 is insufficient if the same service has an IPv6 address and a broader IPv6 policy.
 
-### 3.2. Giao thức và cổng
+### 3.2. Protocols and Ports
 
-**TCP** và **UDP** có cổng nguồn/đích. Ví dụ, đích TCP/443 thường là HTTPS qua TCP; HTTP/3 dùng QUIC trên **UDP/443**. Một quy tắc chỉ cho phép TCP/443 không tự cho phép UDP/443.
+**TCP** and **UDP** have source/destination ports. For instance, destination `TCP/443` is typically HTTPS over TCP; HTTP/3 uses QUIC over **UDP/443**. A rule allowing only `TCP/443` does not automatically allow `UDP/443`.
 
-**ICMP** không có cổng TCP/UDP; nhiều ACL sử dụng loại/thông điệp (type/code) khi cần lọc ICMP. Chặn toàn bộ ICMP có thể làm khó việc chẩn đoán và ảnh hưởng chức năng mạng như phát hiện MTU phù hợp. Với IPv6, **ICMPv6** đặc biệt quan trọng cho Neighbor Discovery và các chức năng điều khiển mạng; không chặn bừa bãi tất cả ICMPv6.
+**ICMP** does not have TCP/UDP ports; many ACLs use message **type/code** when filtering ICMP. Blocking all ICMP can hinder diagnostics and impair network functions such as Path MTU Discovery. In IPv6, **ICMPv6** is especially critical for Neighbor Discovery and network control functions; do not blindly block all ICMPv6.
 
-Không được suy ra tên dịch vụ chỉ từ cổng: một ứng dụng có thể dùng cổng không chuẩn, và dịch vụ đặt trên 443 không có nghĩa là nội dung hợp lệ hoặc đã được chứng thực.
+Never infer a service name solely from the port number: an application can use non-standard ports, and a service running on port 443 does not mean its content is legitimate or authenticated.
 
-### 3.3. Thứ tự quy tắc và hành vi mặc định
+### 3.3. Rule Order and Default Behavior
 
-**Nhiều nền tảng ACL dùng nguyên tắc “khớp trước, xử lý trước” (first match)**, xét các mục theo thứ tự hoặc số ưu tiên rồi dừng tại mục đầu tiên phù hợp:
+**Many ACL platforms use a “first match” principle**, evaluating entries in sequence or priority order and stopping at the first match:
 
-| Thứ tự | Hành động | Source | Destination | Protocol/port | Ý định |
+| Order | Action | Source | Destination | Protocol/port | Intent |
 | ---: | --- | --- | --- | --- | --- |
-| 100 | ALLOW | 10.20.10.0/24 | 10.20.20.10/32 | TCP/443 | Mở truy cập HTTPS cần thiết |
-| 200 | DENY | 10.20.10.0/24 | 10.20.20.0/24 | ALL | Chặn các kết nối khác tới vùng ứng dụng |
-| 900 | DENY | ANY | ANY | ALL | Từ chối phần còn lại (minh họa) |
+| 100 | ALLOW | 10.20.10.0/24 | 10.20.20.10/32 | TCP/443 | Open required HTTPS access |
+| 200 | DENY | 10.20.10.0/24 | 10.20.20.0/24 | ALL | Block other connections to the app zone |
+| 900 | DENY | ANY | ANY | ALL | Deny the rest (illustrative) |
 
-Nếu đưa quy tắc **DENY ANY → ANY** lên đầu, mọi quy tắc ALLOW phía dưới có thể trở nên vô hiệu (*shadowed rules*). Tương tự, một ALLOW nguồn rộng/đích rộng đặt trước quy tắc DENY cụ thể có thể làm mất ý nghĩa của quy tắc DENY.
+If a **DENY ANY → ANY** rule is placed at the top, all ALLOW rules beneath it may become ineffective (*shadowed rules*). Similarly, a broad-source/broad-destination ALLOW placed before a specific DENY rule can nullify the DENY rule.
 
-Tuy nhiên, **không áp dụng máy móc first match cho mọi sản phẩm**: một số hệ thống chọn quy tắc theo độ ưu tiên, có rule mặc định, nhóm chính sách hoặc ngữ nghĩa chỉ cho phép (*allow-only*). Hãy xác nhận rõ cách quyết định của nền tảng trước khi cấu hình.
+However, **do not mechanically apply first-match assumptions to every product**: some systems select rules by priority weight, have default rules, policy groups, or allow-only semantics. Always confirm the exact evaluation model of the platform before configuring it.
 
-Với nhiều ACL kiểu router, có **implicit deny** khi không quy tắc nào khớp. Một số nền tảng có rule mặc định khác hoặc ngoại lệ dành cho hạ tầng. **Default deny** là nguyên tắc thiết kế nên áp dụng, nhưng luôn phải đọc hành vi thực tế của thiết bị.
+Many router-style ACLs have an **implicit deny** when no rule matches. Some platforms have different default rules or infrastructure exceptions. **Default deny** is a sound design principle, but you must always verify actual device behavior.
 
-## 4. Ingress, egress và trạng thái kết nối
+## 4. Ingress, Egress, and Connection State
 
-### 4.1. Hướng luôn phụ thuộc điểm thực thi
+### 4.1. Direction Always Depends on the Enforcement Point
 
-- **Ingress (inbound):** lưu lượng đi **vào** interface, subnet, workload hoặc boundary được bảo vệ.
-- **Egress (outbound):** lưu lượng đi **ra khỏi** điểm đó.
+- **Ingress (inbound):** traffic entering an interface, subnet, workload, or protected boundary.
+- **Egress (outbound):** traffic leaving that point.
 
-Một gói từ người dùng tới API vừa là **egress** đối với phía người dùng, vừa là **ingress** đối với phía API. Vì vậy câu “mở inbound 443” là chưa đủ để triển khai: cần nói **mở ở đâu, trên interface/subnet nào, cho nguồn/đích nào**.
+A packet from a user to an API is simultaneously **egress** from the user's side and **ingress** on the API's side. Therefore, saying “open inbound 443” is not enough to implement: you must specify **where to open it, on which interface/subnet, and for which source/destination**.
 
-Trong mạng nhiều hop, cùng một gói có thể gặp nhiều chính sách. Cho phép ở một subnet không vô hiệu hóa quy tắc từ chối trên firewall/host khác.
+In multi-hop networks, the same packet may encounter multiple policies. Allowing it at one subnet does not override a deny rule on another firewall or host.
 
-### 4.2. Stateless ACL và gói phản hồi
+### 4.2. Stateless ACLs and Return Packets
 
-ACL **stateless** xét từng gói độc lập, thường không nhớ gói thuộc kết nối TCP nào trước đó. Khi đó, một hướng ALLOW không tự động cho phép phản hồi.
+A **stateless** ACL inspects each packet independently and typically does not remember which prior TCP connection a packet belongs to. Consequently, an ALLOW in one direction does not automatically permit return traffic.
 
-Ví dụ minh họa trong phòng lab:
+Lab illustration:
 
 ~~~text
 Client: 10.20.10.25:53000
@@ -154,46 +154,46 @@ Response:
 10.20.20.10:443 -- TCP --> 10.20.10.25:53000
 ~~~
 
-Nếu tại điểm áp dụng stateless ACL, cả hai hướng đều bị lọc, cần quy tắc **phù hợp ở mỗi hướng**. Mở chiều request từ client tới server port 443 nhưng chặn toàn bộ chiều response có thể khiến TCP handshake không hoàn thành dù server đang hoạt động.
+If both directions are filtered at the stateless ACL enforcement point, you need **appropriate rules in each direction**. Opening the request path from client to server port 443 while blocking the entire response path can prevent the TCP handshake from completing even though the server is up.
 
-Bảng ví dụ giả định client ở mạng 10.20.10.0/24 được cấu hình dùng **cổng tạm thời 49152–65535**:
+Hypothetical example table where clients in `10.20.10.0/24` are configured to use **ephemeral ports 49152–65535**:
 
-| Hướng tại bộ lọc | Source | Source port | Destination | Dest port | Hành động |
+| Direction at Filter | Source | Source Port | Destination | Dest Port | Action |
 | --- | --- | --- | --- | --- | --- |
 | Client → API | 10.20.10.0/24 | 49152–65535 | 10.20.20.10/32 | TCP 443 | ALLOW |
 | API → Client | 10.20.20.10/32 | TCP 443 | 10.20.10.0/24 | 49152–65535 | ALLOW |
-| Còn lại | ANY | ANY | ANY | ANY | DENY |
+| Remainder | ANY | ANY | ANY | ANY | DENY |
 
-**Dải cổng tạm thời ở đây chỉ là giả định lab.** Nhiều hệ điều hành, ứng dụng hoặc thiết bị NAT dùng dải khác. Cần xác định dải nguồn/đích trên hệ thống thực trước khi triển khai và không mở dải rộng một cách tùy tiện. Đối với giao thức có nhiều kết nối phụ hoặc hành vi đặc biệt, mô hình từng gói có thể phức tạp hơn ví dụ trên.
+**The ephemeral port range here is only a lab assumption.** Many operating systems, applications, or NAT devices use different ranges. Always verify actual source/destination port ranges on real systems before deployment, and do not open wide ranges arbitrarily. For protocols with multiple sub-connections or special behaviors, the per-packet model can be more complex than this example.
 
-### 4.3. Stateful filtering
+### 4.3. Stateful Filtering
 
-Firewall hoặc security group **stateful** theo dõi trạng thái kết nối. Khi một luồng khởi tạo được chấp nhận, lưu lượng phản hồi phù hợp với kết nối đã theo dõi thường được cho phép tự động theo chính sách sản phẩm.
+A **stateful** firewall or security group tracks connection state. When an initiated flow is accepted, return traffic matching the tracked connection is typically permitted automatically per product policy.
 
-| Tính chất | Stateless ACL | Stateful firewall/filter |
+| Property | Stateless ACL | Stateful Firewall/Filter |
 | --- | --- | --- |
-| Cách đánh giá | Từng gói độc lập | Gói và trạng thái/phiên đang theo dõi |
-| Lưu lượng phản hồi | Thường phải có quy tắc tương ứng | Thường được cho phép theo trạng thái kết nối |
-| Quản lý | Rõ ràng nhưng dễ thiếu chiều phản hồi | Đơn giản hơn cho luồng client–server thông thường |
-| Phụ thuộc | Quy tắc, thứ tự, interface, hướng | Quy tắc, bảng trạng thái, timeout, đặc điểm giao thức |
-| Nguy cơ vận hành | Mở cổng ephemeral quá rộng hoặc chặn phản hồi | Bảng trạng thái đầy, timeout, luồng bất đối xứng |
+| Evaluation method | Each packet independently | Packet plus tracked state/session |
+| Return traffic | Usually requires an explicit rule | Usually allowed based on connection state |
+| Management | Explicit, but easy to miss return rules | Simpler for standard client–server flows |
+| Dependencies | Rules, order, interface, direction | Rules, state table, timeouts, protocol quirks |
+| Operational risks | Opening ephemeral ports too broadly or blocking responses | State table exhaustion, timeouts, asymmetric paths |
 
-**Stateful không đồng nghĩa bảo đảm an toàn toàn bộ dữ liệu.** Một kết nối TCP được ACL cho phép vẫn có thể gọi API thiếu kiểm tra quyền; một phiên TLS hợp lệ vẫn có thể gửi nội dung độc hại. Những rủi ro này cần kiểm soát bổ sung ở tầng ứng dụng và giám sát.
+**Stateful does not mean all data is guaranteed safe.** A TCP connection permitted by an ACL can still call an API lacking authorization checks; a valid TLS session can still transmit malicious payloads. These risks require additional application-layer controls and monitoring.
 
-## 5. Ví dụ kiến trúc: phân đoạn và bảo vệ API
+## 5. Architecture Example: Segmentation and API Protection
 
-Xét một hệ thống giả định:
+Consider a hypothetical system:
 
-| Vùng | Dải / host minh họa | Vai trò |
+| Zone | Illustrative Range / Host | Role |
 | --- | --- | --- |
-| Người dùng nội bộ | 10.20.10.0/24 | Máy trạm truy cập ứng dụng |
-| DMZ / Reverse proxy | 10.20.20.10/32 | Tiếp nhận HTTPS của người dùng |
-| Ứng dụng nội bộ | 10.20.30.10/32 | API xử lý nghiệp vụ |
-| Dữ liệu | 10.20.40.10/32 | Database, chỉ phục vụ ứng dụng |
-| DNS nội bộ | 10.20.50.53/32 | Resolver phục vụ tên miền nội bộ |
-| Mạng quản trị | 10.20.60.0/24 | Bastion và công cụ vận hành đã được xác thực |
+| Internal users | 10.20.10.0/24 | Workstations accessing the application |
+| DMZ / Reverse proxy | 10.20.20.10/32 | Receives user HTTPS traffic |
+| Internal application | 10.20.30.10/32 | Business logic API |
+| Data | 10.20.40.10/32 | Database, serving only the application |
+| Internal DNS | 10.20.50.53/32 | Resolver serving internal domain names |
+| Management network | 10.20.60.0/24 | Authenticated bastion and operational tools |
 
-Sơ đồ luồng:
+Flow diagram:
 
 ~~~mermaid
 flowchart LR
@@ -201,36 +201,36 @@ flowchart LR
     P -->|"TCP/8443"| A["App API\n10.20.30.10"]
     A -->|"TCP/5432"| D[("Database\n10.20.40.10")]
     U -->|"DNS UDP/TCP 53"| N["DNS\n10.20.50.53"]
-    M["Admin VLAN\n10.20.60.0/24"] -->|"SSH qua bastion được cấp phép"| B["Bastion"]
-    B -->|"Cổng quản trị cần thiết"| A
+    M["Admin VLAN\n10.20.60.0/24"] -->|"SSH via authorized bastion"| B["Bastion"]
+    B -->|"Required admin port"| A
 ~~~
 
-Giả định nghiệp vụ:
+Business assumptions:
 
-- Người dùng chỉ cần gọi **reverse proxy qua TCP/443**, không gọi thẳng API hoặc database.
-- Reverse proxy giao tiếp với API qua **TCP/8443**; ứng dụng giao tiếp với database qua **TCP/5432**.
-- DNS nội bộ nhận truy vấn hợp lệ từ mạng được cấp quyền; cần kiểm soát riêng việc chuyển tiếp DNS và log.
-- Quản trị viên đi qua **bastion**, có xác thực/MFA phù hợp và quyền tối thiểu; không mở SSH từ toàn bộ mạng người dùng.
-- Mỗi vùng có chính sách **default deny**. Các luồng cấp phép được rà soát ở cả ingress và egress theo điểm thực thi thực tế.
+- Users only need to call the **reverse proxy over TCP/443**, never the API or database directly.
+- The reverse proxy communicates with the API over **TCP/8443**; the application communicates with the database over **TCP/5432**.
+- Internal DNS accepts valid queries from authorized networks; DNS forwarding and logging must be controlled separately.
+- Administrators go through a **bastion** with proper authentication/MFA and least privilege; SSH is not opened from the entire user network.
+- Every zone enforces **default deny**. Permitted flows are reviewed at both ingress and egress relative to actual enforcement points.
 
-### 5.1. Ma trận luồng mong muốn
+### 5.1. Desired Flow Matrix
 
-| ID | Nguồn | Đích | Giao thức, cổng đích | Kết quả mong muốn | Lý do |
+| ID | Source | Destination | Protocol, Dest Port | Expected Outcome | Rationale |
 | --- | --- | --- | --- | --- | --- |
-| F1 | User VLAN | Reverse proxy | TCP/443 | ALLOW | Người dùng truy cập web |
-| F2 | Reverse proxy | App API | TCP/8443 | ALLOW | Proxy chuyển request hợp lệ |
-| F3 | App API | Database | TCP/5432 | ALLOW | Xử lý dữ liệu ứng dụng |
-| F4 | User VLAN | DNS | UDP/TCP 53 | ALLOW | Phân giải tên miền nội bộ theo chính sách |
-| F5 | Bastion | App API | TCP/22 nếu thực sự cần SSH | ALLOW có điều kiện | Quản trị qua đầu mối kiểm soát |
-| F6 | User VLAN | Database | ANY | DENY | Không cho máy người dùng truy cập dữ liệu trực tiếp |
-| F7 | Internet không tin cậy | App API / Database | ANY | DENY | Không công khai backend |
-| F8 | App API | Internet | ANY | DENY theo mặc định | Hạn chế exfiltration; thêm ngoại lệ có kiểm soát nếu cần |
+| F1 | User VLAN | Reverse proxy | TCP/443 | ALLOW | Users access the web app |
+| F2 | Reverse proxy | App API | TCP/8443 | ALLOW | Proxy forwards valid requests |
+| F3 | App API | Database | TCP/5432 | ALLOW | Application data processing |
+| F4 | User VLAN | DNS | UDP/TCP 53 | ALLOW | Internal name resolution per policy |
+| F5 | Bastion | App API | TCP/22 if SSH is truly needed | Conditional ALLOW | Administration through controlled chokepoint |
+| F6 | User VLAN | Database | ANY | DENY | Prevent user machines from accessing data directly |
+| F7 | Untrusted Internet | App API / Database | ANY | DENY | Do not expose backend directly |
+| F8 | App API | Internet | ANY | Default DENY | Limit exfiltration; add controlled exceptions if required |
 
-Bảng này mô tả **luồng khởi tạo được phép**. Để chuyển thành ACL stateless, phải xét thêm gói phản hồi, cổng tạm thời, interface và hướng; với stateful, kiểm tra ngữ nghĩa lưu lượng trả lời của sản phẩm.
+This table describes **permitted initiated flows**. To translate it into stateless ACLs, you must also account for return packets, ephemeral ports, interfaces, and direction; for stateful systems, verify the product's return-traffic semantics.
 
-### 5.2. Chuyển ma trận sang policy trung lập
+### 5.2. Translating the Matrix into a Neutral Policy
 
-Ví dụ **policy mô tả ý định**, không phải mã cấu hình áp dụng được cho router, AWS, Azure hay Kubernetes:
+Example of a **policy expressing intent**, not runnable configuration code for a router, AWS, Azure, or Kubernetes:
 
 ~~~yaml
 policy: internal-segmentation
@@ -266,285 +266,285 @@ flows:
     reason: managed-dns
 ~~~
 
-Trước khi chuyển policy này sang cú pháp cụ thể phải làm rõ: hướng thực thi, phạm vi subnet/host, chiều phản hồi, rule ưu tiên, cách NAT ảnh hưởng địa chỉ được nhìn thấy, hỗ trợ IPv6, các luồng tới dịch vụ nền tảng (DHCP/DNS/health check, giám sát...) và yêu cầu quản trị. Trong môi trường thật, địa chỉ IP có thể biến động khi instance được thay thế; lúc đó một giải pháp gắn rule với identity/tag/security group có thể phù hợp hơn CIDR cố định nếu nền tảng hỗ trợ.
+Before translating this policy into vendor-specific syntax, clarify: enforcement direction, subnet/host scope, return path, rule precedence, how NAT alters visible addresses, IPv6 support, infrastructure flows (DHCP/DNS/health checks, monitoring...), and administrative requirements. In real environments, IP addresses may change dynamically as instances are replaced; in such cases, binding rules to identities/tags/security groups may be preferable to static CIDRs if supported by the platform.
 
-### 5.3. Vì sao quy tắc quá rộng nguy hiểm?
+### 5.3. Why Are Overly Broad Rules Dangerous?
 
-So sánh:
+Compare:
 
 ~~~text
-RỦI RO CAO:
+HIGH RISK:
 ALLOW 10.20.0.0/16 -> 10.20.40.0/24 TCP/5432
 
-GIỚI HẠN THEO NHU CẦU:
+RESTRICTED TO NEED:
 ALLOW 10.20.30.10/32 -> 10.20.40.10/32 TCP/5432
 ~~~
 
-Quy tắc đầu tiên có thể cho nhiều host không liên quan tới nghiệp vụ truy cập database. Nếu một máy trong mạng người dùng bị xâm nhập, phạm vi tiếp cận dữ liệu lớn hơn đáng kể. Quy tắc thứ hai thu hẹp đến đúng nguồn và đích minh họa, nhưng vẫn phải có **xác thực database, phân quyền tài khoản DB và giám sát truy vấn**.
+The first rule can allow many unrelated hosts to reach the database. If a machine on the user network is compromised, the reachability to sensitive data increases significantly. The second rule narrows access to the exact illustrative source and destination, yet still requires **database authentication, DB account permissions, and query monitoring**.
 
-## 6. Network ACL trên router, firewall và cloud
+## 6. Network ACLs on Routers, Firewalls, and Cloud Platforms
 
-Tên gọi ACL có thể giống nhau nhưng cách triển khai **không đồng nhất**. Đọc tài liệu của nền tảng được dùng là bước bắt buộc trước khi sao chép chính sách.
+The term ACL may look the same across platforms, but implementations are **not uniform**. Reading the documentation for your specific platform is mandatory before copying policies.
 
-| Môi trường / loại chính sách | Phạm vi phổ biến | Đặc điểm cần nhớ |
+| Environment / Policy Type | Common Scope | Key Characteristics to Remember |
 | --- | --- | --- |
-| Router / switch lớp 3 | Interface và hướng vào/ra | Có thể có standard/extended ACL, thứ tự rule, implicit deny; vị trí áp dụng ảnh hưởng phạm vi lọc |
-| Firewall stateful | Interface, zone, mạng nguồn/đích, ứng dụng hoặc đối tượng | Có thể theo dõi kết nối, hỗ trợ NAT và ghi log; thứ tự xử lý NAT/routing/policy phụ thuộc sản phẩm |
-| **AWS VPC Network ACL** | Liên kết với **subnet** | **Stateless**, quy tắc inbound/outbound độc lập, đánh giá theo số rule tăng dần đến rule khớp đầu tiên; có rule mặc định |
-| **AWS Security Group** | Liên kết với network interface/instance và một số tài nguyên được hỗ trợ | **Stateful**, các rule cho phép theo hướng được cấu hình, không có rule DENY tường minh trong security group |
-| **Azure Network Security Group (NSG)** | Subnet hoặc network interface theo cấu hình | **Stateful**, có quy tắc allow/deny và priority; quy tắc mặc định cần được xem xét |
-| **Google Cloud VPC firewall rules** | Tài nguyên/traffic trong VPC theo target, tag hoặc service account tùy loại rule | Có tính **stateful**; cơ chế ưu tiên, inheritance và rule mặc định khác ACL subnet của AWS |
-| **Kubernetes NetworkPolicy** | Lưu lượng đến/đi từ pod được chọn trong namespace | Hành vi phụ thuộc CNI có hỗ trợ NetworkPolicy; chủ yếu chính sách cho phép ingress/egress, không phải mọi tính năng L7 đều sẵn có |
+| Router / Layer 3 switch | Interface and inbound/outbound direction | May have standard/extended ACLs, rule order, implicit deny; attachment point affects filtering scope |
+| Stateful firewall | Interface, zone, source/dest network, app, or object | Can track connections, support NAT, and log; NAT/routing/policy order depends on product |
+| **AWS VPC Network ACL** | Associated with a **subnet** | **Stateless**, independent inbound/outbound rules, evaluated in ascending rule number order until first match; has default rules |
+| **AWS Security Group** | Associated with network interfaces/instances and supported resources | **Stateful**, allow rules per configured direction, no explicit DENY rules inside a security group |
+| **Azure Network Security Group (NSG)** | Subnet or network interface as configured | **Stateful**, has allow/deny rules and priority; default rules must be reviewed |
+| **Google Cloud VPC firewall rules** | VPC resources/traffic by target, tag, or service account depending on rule type | **Stateful**; priority, inheritance, and default rules differ from AWS subnet ACLs |
+| **Kubernetes NetworkPolicy** | Traffic to/from selected pods within a namespace | Behavior depends on whether the CNI supports NetworkPolicy; primarily ingress/egress allow policies, not all L7 features are available |
 
-**Ví dụ trên AWS:** Nếu subnet của application có NACL stateless, cần cấu hình cả inbound lẫn outbound để chiều yêu cầu và chiều phản hồi hợp lệ. Security Group của instance có thể cho phép một kết nối và lưu lượng trả lời theo trạng thái. Để lưu lượng hoạt động, **cả NACL, Security Group, route và chính sách tại máy đích** đều phải đáp ứng.
+**AWS example:** If an application subnet has a stateless NACL, both inbound and outbound rules must be configured so request and return flows are valid. The instance's Security Group can allow a connection and its stateful response. For traffic to pass, **the NACL, Security Group, route table, and destination host policy** must all permit it.
 
-Không nên gọi mọi network policy của cloud là “Network ACL AWS”. Cần xác nhận **điểm gắn chính sách**, **đối tượng được lọc**, **cách khớp rule** và **quy tắc xử lý gói trả lời** của từng nền tảng.
+Do not call every cloud network policy an “AWS Network ACL.” Always verify the **attachment point**, **filtered target**, **rule matching logic**, and **return-packet handling** of each platform.
 
-### 6.1. Vị trí áp dụng ACL có thể thay đổi kết quả
+### 6.1. Placement Changes the Outcome
 
-Hai quy tắc giống nhau ở hai vị trí khác nhau không nhất thiết bảo vệ cùng một phạm vi:
+Two identical rules placed in two different locations do not necessarily protect the same scope:
 
-- **ACL inbound tại interface mạng người dùng:** kiểm soát lưu lượng *đi vào router từ mạng người dùng* trước khi tới các mạng khác, nếu giao thức và nền tảng xử lý theo thứ tự đó.
-- **ACL outbound tại interface mạng dữ liệu:** kiểm soát lưu lượng *rời router để đi vào mạng dữ liệu*.
-- **ACL của subnet cloud:** có thể lọc ở ranh giới subnet và không thể hiện đúng như ACL đặt trên interface router vật lý.
-- **Firewall host / network policy pod:** lọc sát workload, hữu ích khi nhiều dịch vụ dùng chung subnet và cần microsegmentation.
+- **Inbound ACL on the user network interface:** controls traffic *entering the router from the user network* before reaching other networks, depending on protocol and platform processing order.
+- **Outbound ACL on the data network interface:** controls traffic *leaving the router to enter the data network*.
+- **Cloud subnet ACL:** filters at the subnet boundary and may not behave identically to an ACL on a physical router interface.
+- **Host firewall / pod network policy:** filters close to the workload, useful when multiple services share a subnet and microsegmentation is needed.
 
-Nhiều hệ thống có thể có **luồng nội bộ cùng subnet** không đi qua điểm ACL dự kiến. Ví dụ, ACL trên interface router liên VLAN không nhất thiết lọc được hai máy giao tiếp trực tiếp trong cùng một VLAN. Khi đó cần bộ lọc tại host, switch phù hợp hoặc phân đoạn khác.
+Many systems have **intra-subnet traffic** that never crosses the intended ACL point. For example, an inter-VLAN ACL on a router interface will not filter two machines communicating directly within the same VLAN. In that case, you need host-based filtering, appropriate switch controls, or tighter segmentation.
 
-### 6.2. NAT, load balancer và địa chỉ được nhìn thấy
+### 6.2. NAT, Load Balancers, and Visible Addresses
 
-**NAT (Network Address Translation)** có thể thay đổi địa chỉ/cổng nguồn hoặc đích. Tại một số điểm thực thi, ACL khớp với địa chỉ **trước NAT**, nhưng tại điểm khác nó thấy địa chỉ **sau NAT**. Thứ tự xử lý NAT, route và ACL là đặc thù sản phẩm, vì vậy phải xác minh bằng tài liệu hoặc công cụ quan sát của thiết bị.
+**NAT (Network Address Translation)** can alter source or destination addresses/ports. At some enforcement points, ACLs match addresses **pre-NAT**, while at others they see addresses **post-NAT**. Processing order among NAT, routing, and ACLs is product-specific, so verify via device documentation or observability tools.
 
-Ví dụ, nếu 10.20.10.25 đi Internet qua NAT và được dịch sang địa chỉ công cộng của cổng ra, rule của hệ thống ở ngoài mạng nội bộ có thể nhìn thấy **địa chỉ công cộng**, không phải 10.20.10.25. Cũng vậy, một load balancer hoặc proxy có thể khởi tạo kết nối mới từ chính IP của nó tới backend; ACL của backend sẽ thấy nguồn là proxy, không phải IP người dùng ban đầu.
+For example, if `10.20.10.25` accesses the Internet through NAT and is translated to the egress gateway's public IP, rules on external systems will see the **public address**, not `10.20.10.25`. Likewise, a load balancer or proxy may open a new connection from its own IP to the backend; the backend ACL will see the proxy as the source, not the original user IP.
 
-Đừng mở CIDR rộng chỉ để “sửa nhanh” một sự cố mà chưa biết chính xác địa chỉ nguồn/đích tại điểm lọc.
+Never open wide CIDRs just to “quick-fix” an issue without knowing the exact source/destination address seen at the filter point.
 
-## 7. Thiết kế chính sách theo nguyên tắc quyền tối thiểu
+## 7. Designing Least-Privilege Policies
 
-Một ACL có thể hoạt động đúng về kỹ thuật nhưng vẫn **quá rộng** so với nhu cầu kinh doanh. Quy trình thiết kế nên bắt đầu từ **luồng cần thiết**, rồi mới viết rule:
+An ACL can be technically functional while remaining **overly broad** relative to business needs. The design process should start from **required flows**, then move to writing rules:
 
-1. **Liệt kê tài sản và vùng:** người dùng, hệ thống công khai, API, database, DNS, mạng quản trị, VPN và mạng khách.
-2. **Xác định luồng nghiệp vụ:** ai cần nói chuyện với ai, giao thức gì, cổng đích, hướng khởi tạo và tần suất sử dụng.
-3. **Định ranh giới tin cậy:** Internet, VPN, Wi-Fi khách, DMZ, mạng ứng dụng và vùng dữ liệu có các yêu cầu khác nhau.
-4. **Chọn điểm thực thi:** router, firewall, subnet ACL, security group, host firewall, network policy; đảm bảo lưu lượng thật sự đi qua điểm đó.
-5. **Tạo allowlist chính xác:** phạm vi nguồn/đích nhỏ nhất có thể, cổng/giao thức tối thiểu, xác định chính sách với IPv4 và IPv6.
-6. **Xử lý phản hồi:** phân biệt stateless với stateful; thêm rule cần thiết cho TCP/UDP và traffic nền tảng theo hướng thực tế.
-7. **Chặn phần còn lại:** xác nhận hành vi default deny hoặc bổ sung rule từ chối phù hợp với nền tảng.
-8. **Kiểm thử và giám sát:** đo kết quả luồng được phép, luồng phải bị chặn, log/counter và ảnh hưởng tới dịch vụ.
-9. **Gắn trách nhiệm:** ghi owner, lý do, ngày rà soát và thời hạn cho ngoại lệ, nhất là rule tạm thời.
+1. **Inventory assets and zones:** users, public systems, APIs, databases, DNS, management networks, VPNs, and guest networks.
+2. **Identify business flows:** who needs to talk to whom, which protocol, destination port, initiation direction, and usage frequency.
+3. **Define trust boundaries:** Internet, VPN, guest Wi-Fi, DMZ, application network, and data zone have different requirements.
+4. **Select enforcement points:** router, firewall, subnet ACL, security group, host firewall, network policy; ensure traffic actually traverses that point.
+5. **Create tight allowlists:** smallest possible source/destination scope, minimal ports/protocols, explicit IPv4 and IPv6 policies.
+6. **Handle responses:** distinguish stateless from stateful; add required rules for TCP/UDP and infrastructure traffic in actual directions.
+7. **Block the remainder:** confirm default deny behavior or add explicit deny rules appropriate for the platform.
+8. **Test and monitor:** verify allowed flows, denied flows, logs/counters, and service impact.
+9. **Assign accountability:** record owner, business reason, review date, and expiration for exceptions—especially temporary rules.
 
-### 7.1. Policy cho quản trị, VPN và Wi-Fi
+### 7.1. Policies for Administration, VPN, and Wi-Fi
 
-Một số yêu cầu hay bị bỏ sót:
+Commonly overlooked requirements:
 
-- **Quản trị:** giới hạn SSH/RDP/HTTPS quản trị từ bastion hoặc mạng quản trị; yêu cầu MFA/identity policy phù hợp; không dựa vào ACL để thay cho mật khẩu/khóa và phân quyền máy chủ.
-- **VPN:** kiểm soát **địa chỉ sau khi vào VPN** (địa chỉ được cấp cho client hoặc địa chỉ tại cổng VPN tùy thiết kế), đồng thời xác thực người dùng/thiết bị và chỉ cấp quyền tới dịch vụ cần thiết.
-- **Wi-Fi khách:** chặn kết nối vào vùng dữ liệu và quản trị; nếu yêu cầu truy cập Internet, cho phép các luồng cần thiết qua gateway theo chính sách.
-- **DNS:** cấp quyền truy vấn tới resolver được quản lý; lưu ý cả UDP và TCP/53 nếu kiến trúc dùng DNS truyền thống, và phân tích riêng DoT/DoH khi có.
-- **DHCP, NTP, ICMP/ICMPv6:** rà các luồng nền tảng để tránh tạo sự cố mạng ngoài ý muốn.
-- **Egress:** chỉ cho workload ra các dịch vụ cần thiết, kể cả hệ thống cập nhật, kho phụ thuộc, registry và dịch vụ cloud được duyệt. Cần cách quản lý địa chỉ động hoặc endpoint phù hợp.
+- **Administration:** restrict SSH/RDP/HTTPS management access to a bastion or management network; require appropriate MFA/identity policies; do not rely on ACLs as a substitute for passwords/keys and host authorization.
+- **VPN:** control **post-VPN addresses** (addresses assigned to clients or at the VPN gateway depending on design), authenticate users/devices, and grant access only to needed services.
+- **Guest Wi-Fi:** block connections to data and management zones; if Internet access is required, allow only necessary flows through the gateway per policy.
+- **DNS:** permit queries only to managed resolvers; remember both UDP and TCP/53 if using traditional DNS, and analyze DoT/DoH separately where present.
+- **DHCP, NTP, ICMP/ICMPv6:** review foundational flows to avoid unintended network outages.
+- **Egress:** allow workloads outbound only to required services, including patch servers, dependency repositories, registries, and approved cloud services. Use appropriate mechanisms to handle dynamic addresses or endpoints.
 
-### 7.2. ACL bảo vệ được gì trong threat modeling?
+### 7.2. What Does an ACL Protect Against in Threat Modeling?
 
-| Mối đe dọa | ACL giúp thế nào | Giới hạn cần bổ sung |
+| Threat | How ACLs Help | Complementary Controls Needed |
 | --- | --- | --- |
-| Truy cập trái phép cổng quản trị | Chặn nguồn ngoài vùng quản trị | Xác thực mạnh, MFA, phân quyền quản trị, audit |
-| Di chuyển ngang sau khi máy trạm bị xâm nhập | Hạn chế kết nối đến subnet/tài nguyên khác | Microsegmentation, EDR, danh tính workload |
-| Tiếp cận trực tiếp database từ Internet | Chặn các luồng tới cổng DB | Cấu hình DB, xác thực, encryption, kiểm tra quyền |
-| Truyền dữ liệu ra Internet ngoài nhu cầu | Chính sách egress giới hạn đường kết nối | DLP/kiểm soát ứng dụng, giám sát, hạn chế secret, kiểm soát SaaS |
-| Nghe lén thông tin | Giới hạn điểm tiếp cận/quan sát một số luồng | **TLS/VPN** để bảo vệ nội dung truyền; ACL không mã hóa gói |
-| Dịch vụ lộ dữ liệu do API thiếu phân quyền | Có thể giảm đối tượng kết nối tới API | **Authorization ở ứng dụng** mới quyết định người dùng được xem tài nguyên nào |
-| Tấn công trên kết nối đã được cho phép | Có thể chặn một số địa chỉ/cổng | IDS/IPS, WAF, bản vá và kiểm tra an toàn ứng dụng |
+| Unauthorized access to admin ports | Blocks sources outside the management zone | Strong authentication, MFA, admin authorization, audit |
+| Lateral movement after workstation compromise | Restricts connections to other subnets/resources | Microsegmentation, EDR, workload identity |
+| Direct Internet access to databases | Blocks flows to DB ports | DB hardening, authentication, encryption, permission checks |
+| Unneeded data egress to the Internet | Egress policies restrict outbound paths | DLP/application controls, monitoring, secret hygiene, SaaS controls |
+| Eavesdropping | Limits reachability/observation points for certain flows | **TLS/VPN** to protect payload in transit; ACLs do not encrypt packets |
+| Data exposure due to missing API authorization | Can reduce who can connect to the API | **Application authorization** decides which resources a user can access |
+| Attacks over permitted connections | Can block certain addresses/ports | IDS/IPS, WAF, patching, and application security testing |
 
-Nguyên tắc “**Zero Trust**” không thể đạt được chỉ bằng ACL. Nó đòi hỏi xác thực liên tục/phù hợp ngữ cảnh, quyền tối thiểu, kiểm tra thiết bị và giám sát. ACL là một thành phần thực thi của kiến trúc đó.
+**Zero Trust** cannot be achieved with ACLs alone. It requires continuous/context-aware verification, least privilege, device checks, and monitoring. ACLs are one enforcement component within that architecture.
 
-## 8. Những lỗi thường gặp khi cấu hình Network ACL
+## 8. Common Network ACL Configuration Mistakes
 
-| Lỗi | Dấu hiệu | Cách tránh |
+| Mistake | Symptom | How to Avoid |
 | --- | --- | --- |
-| Đặt deny rộng trước allow cụ thể | Rule cho phép không có hiệu lực | Kiểm tra thứ tự và rule shadowing |
-| Chỉ mở một hướng của ACL stateless | TCP handshake hoặc phản hồi thất bại | Đối chiếu chiều request và response với cổng thực tế |
-| Mở 0.0.0.0/0 tới dịch vụ nội bộ | Bề mặt truy cập tăng mạnh | Giới hạn nguồn và đích theo nhu cầu |
-| Chỉ kiểm tra IPv4 | Có thể còn đường IPv6 chưa hạn chế | Kiểm kê dual stack và chính sách IPv6 |
-| Khớp sai IP do NAT hoặc proxy | Rule có vẻ đúng nhưng gói không khớp | Kiểm tra địa chỉ tại điểm thực thi và thứ tự NAT |
-| Route bất đối xứng qua stateful firewall | Gói phản hồi không đi qua nơi lưu trạng thái | Xác minh tuyến đi/về, thiết kế HA và state synchronization |
-| Mở cổng nhưng ứng dụng vẫn lỗi | TCP kết nối được nhưng TLS/HTTP thất bại | Kiểm tra DNS, TLS, xác thực, quyền API, health ứng dụng |
-| Bỏ sót DNS/DHCP/NTP/ICMPv6 | Lỗi phân giải tên, cấp địa chỉ, đồng bộ thời gian hoặc IPv6 | Liệt kê luồng nền tảng trước khi áp dụng default deny |
-| Rule tạm không có owner/hạn dùng | Quy tắc mở rộng tồn tại nhiều năm | Gắn ticket, expiry/review date và tự động cảnh báo |
-| Bật log mọi gói khối lượng lớn | Log đầy, tốn chi phí, khó tìm sự cố | Chọn lọc rule quan trọng, sampling/rate limit theo nền tảng |
+| Broad deny placed before specific allow | Allow rule has no effect | Check rule order and rule shadowing |
+| Opening only one direction on a stateless ACL | TCP handshake or response fails | Match request and response directions with actual ports |
+| Opening `0.0.0.0/0` to internal services | Attack surface expands sharply | Restrict source and destination to actual need |
+| Checking only IPv4 | Unrestricted IPv6 path may remain | Inventory dual-stack interfaces and IPv6 policies |
+| Mismatched IP due to NAT or proxy | Rule looks right, but packets do not match | Verify addresses at the enforcement point and NAT order |
+| Asymmetric routing through stateful firewalls | Return packets miss the state-holding device | Verify forward/return paths, HA design, and state synchronization |
+| Port is open, yet application still fails | TCP connects, but TLS/HTTP fails | Check DNS, TLS, authentication, API authorization, app health |
+| Omitting DNS/DHCP/NTP/ICMPv6 | Failures in name resolution, IP assignment, time sync, or IPv6 | List foundational flows before enabling default deny |
+| Temporary rules without owner or expiry | Overly broad exceptions persist for years | Attach ticket, expiry/review date, and automated alerts |
+| Logging every high-volume packet | Logs fill up, high cost, hard to triage incidents | Select critical rules, use sampling/rate limiting per platform |
 
-Phân biệt hành động **DROP** (thường loại bỏ im lặng) và **REJECT** (có thể gửi phản hồi từ chối, tùy giao thức/sản phẩm). Vì vậy, một phép thử bị **timeout** có thể là do drop, mất kết nối hoặc sai route; lỗi **connection refused** có thể do dịch vụ không lắng nghe hoặc cơ chế reject. Không kết luận nguyên nhân chỉ từ một thông báo ở client.
+Distinguish **DROP** (typically silent discard) from **REJECT** (may send a rejection response, depending on protocol/product). Thus, a **timeout** during testing could result from a drop, packet loss, or missing route; **connection refused** could result from no listening service or a reject action. Never conclude root cause from a single client error message.
 
-### 8.1. Vì sao ping không đủ để xác minh ACL?
+### 8.1. Why Is Ping Insufficient to Verify an ACL?
 
-Lệnh ping thường gửi ICMP Echo, trong khi truy cập website sử dụng TCP/443 hoặc HTTP/3 qua UDP/443. Ping thành công **không chứng minh** TCP/443 được phép; ping thất bại cũng **không chứng minh** dịch vụ HTTPS không truy cập được. Khi kiểm tra, phải dùng đúng giao thức, địa chỉ đích và cổng của luồng cần bảo vệ.
+`ping` typically sends ICMP Echo, whereas web access uses TCP/443 or HTTP/3 over UDP/443. A successful ping **does not prove** TCP/443 is permitted; a failed ping **does not prove** the HTTPS service is unreachable. When testing, always use the exact protocol, destination address, and port of the flow under protection.
 
-### 8.2. Một rule chỉ mở được kết nối, chưa xác thực người dùng
+### 8.2. A Rule Only Opens Connectivity, It Does Not Authenticate Users
 
-Giả sử rule cho phép toàn bộ 10.20.10.0/24 gọi API TCP/443. Một thiết bị bị lộ hoặc một người dùng không có quyền nhưng ở trong subnet này vẫn có thể **thiết lập kết nối tới API**. Ứng dụng phải xác thực và phân quyền trên từng request; chỉ dựa vào IP nguồn có thể bị vượt qua bởi thiết bị bị xâm nhập, NAT hoặc thay đổi topology.
+Suppose a rule permits all of `10.20.10.0/24` to call an API on TCP/443. A compromised device or an unauthorized user inside that subnet can still **establish a connection to the API**. The application must authenticate and authorize every request; relying solely on source IP can be bypassed by compromised hosts, NAT, or topology changes.
 
-## 9. Kiểm chứng và khắc phục sự cố theo từng lớp
+## 9. Layered Verification and Troubleshooting
 
-Một phép thử tốt gồm **kiểm tra luồng phải được cho phép** và **kiểm tra luồng phải bị từ chối**. Thực hiện từ các máy thử nghiệm và vùng mạng **đã được cho phép kiểm tra**, không quét hệ thống bên ngoài phạm vi.
+A sound test plan includes **testing flows that must be allowed** and **testing flows that must be denied**. Run tests from test machines and network segments **authorized for testing**, without scanning out-of-scope systems.
 
-### 9.1. Bài thử kết nối phù hợp
+### 9.1. Appropriate Connectivity Tests
 
-Trên Windows PowerShell, có thể kiểm tra TCP đến host trong lab:
+In Windows PowerShell, you can test TCP connectivity to a lab host:
 
 ~~~powershell
 Test-NetConnection -ComputerName 10.20.20.10 -Port 443
 Test-NetConnection -ComputerName 10.20.40.10 -Port 5432
 ~~~
 
-Kết quả kỳ vọng nếu chạy **từ User VLAN**:
+Expected results if run **from the User VLAN**:
 
-- TCP/443 tới reverse proxy: **được phép** qua chính sách mạng, nếu dịch vụ và tuyến hoạt động.
-- TCP/5432 tới database: **bị chặn** theo chính sách, trừ khi có đường/quy tắc khác ngoài mô hình.
+- TCP/443 to reverse proxy: **allowed** by network policy, assuming the service and route are operational.
+- TCP/5432 to database: **blocked** by policy, unless an out-of-model path/rule exists.
 
-Để kiểm tra HTTP/HTTPS và chứng chỉ từ client, có thể dùng một hostname lab đã được cấu hình chứng chỉ đúng và phân giải tới địa chỉ cần thử:
+To test HTTP/HTTPS and certificates from a client, you can use a lab hostname configured with a valid certificate resolving to the target address:
 
 ~~~bash
 curl --resolve app.example.test:443:10.20.20.10 \
   --connect-timeout 5 --head https://app.example.test/health
 ~~~
 
-Lệnh minh họa này chỉ thành công khi có máy chủ lab, endpoint và **chứng chỉ hợp lệ với app.example.test**. Nếu chứng chỉ chưa được tin cậy, cần cấu hình CA/chứng chỉ thử nghiệm phù hợp; **không tắt xác minh TLS** để làm kết quả trông thành công. Kiểm tra HTTP/3 cần công cụ và server hỗ trợ QUIC, đồng thời kiểm tra chính sách **UDP/443** riêng.
+This illustrative command succeeds only when a lab server, endpoint, and **valid certificate for `app.example.test`** exist. If the certificate is untrusted yet, configure the appropriate test CA/certificate; **do not disable TLS verification** just to make the test look successful. Testing HTTP/3 requires QUIC-capable tools and servers, as well as separately checking **UDP/443** policy.
 
-### 9.2. Quy trình tìm nguyên nhân
+### 9.2. Root Cause Analysis Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Luồng kết nối thất bại"] --> B{"Địa chỉ và DNS đúng?"}
-    B -- "Không" --> B1["Kiểm tra resolver / địa chỉ đích"]
-    B -- "Có" --> C{"Tuyến đi/về hợp lệ?"}
-    C -- "Không" --> C1["Kiểm tra route, NAT, next hop"]
-    C -- "Có" --> D{"Rule tại mọi điểm thực thi cho phép?"}
-    D -- "Không" --> D1["Kiểm tra hướng, priority, CIDR, protocol, port"]
-    D -- "Có" --> E{"Stateful/return path hợp lệ?"}
-    E -- "Không" --> E1["Kiểm tra chiều phản hồi và bảng trạng thái"]
-    E -- "Có" --> F{"Dịch vụ / TLS / quyền ứng dụng đúng?"}
-    F -- "Không" --> F1["Kiểm tra listener, chứng chỉ, HTTP status, auth"]
-    F -- "Có" --> G["Đối chiếu log và bằng chứng quan sát"]
+    A["Connection flow fails"] --> B{"Address and DNS correct?"}
+    B -- "No" --> B1["Check resolver / destination address"]
+    B -- "Yes" --> C{"Forward/return routes valid?"}
+    C -- "No" --> C1["Check route, NAT, next hop"]
+    C -- "Yes" --> D{"Rules at every enforcement point allow?"}
+    D -- "No" --> D1["Check direction, priority, CIDR, protocol, port"]
+    D -- "Yes" --> E{"Stateful/return path valid?"}
+    E -- "No" --> E1["Check return direction and state table"]
+    E -- "Yes" --> F{"Service / TLS / app permissions correct?"}
+    F -- "No" --> F1["Check listener, certificate, HTTP status, auth"]
+    F -- "Yes" --> G["Correlate logs and observed evidence"]
 ~~~
 
-Các bước chẩn đoán hữu ích:
+Useful diagnostic steps:
 
-1. **Xác minh 5-tuple thực tế**: IP nguồn, cổng nguồn, IP đích, cổng đích, giao thức. Đối với ICMP cần lưu ý thông tin loại/type thay vì cổng.
-2. **Kiểm tra định tuyến và NAT**: route của cả hai chiều, địa chỉ trước/sau khi dịch, đường đi qua firewall hoặc proxy.
-3. **Xem effective policy** tại từng điểm lọc: ACL interface, subnet ACL, security group, host firewall, Kubernetes policy nếu có; xác nhận rule ưu tiên và default.
-4. **Xem hit counter, flow log và log từ chối** nếu sản phẩm hỗ trợ; bộ đếm không tăng có thể do lưu lượng không đến điểm kiểm tra hoặc khớp rule khác.
-5. **Xem phiên và trạng thái TCP**: SYN, SYN-ACK, ACK trong trace được phép; state timeout hoặc asymmetric path có thể gây thất bại.
-6. **Kiểm tra dịch vụ**: port listening, chứng chỉ TLS, mTLS, HTTP status, DNS và quyền ứng dụng.
-7. **So sánh kỳ vọng với thực tế** và ghi nguyên nhân; chỉ sửa rule sau khi đã xác định rõ luồng và phạm vi cần thay đổi.
+1. **Verify the actual 5-tuple**: source IP, source port, destination IP, destination port, protocol. For ICMP, note type/code instead of ports.
+2. **Check routing and NAT**: routes in both directions, pre-/post-translation addresses, paths through firewalls or proxies.
+3. **Inspect effective policy** at each filtering point: interface ACL, subnet ACL, security group, host firewall, Kubernetes policy if present; confirm rule precedence and defaults.
+4. **Check hit counters, flow logs, and deny logs** if supported; counters not incrementing may mean traffic never reached the inspection point or matched another rule.
+5. **Inspect sessions and TCP state**: SYN, SYN-ACK, ACK in authorized packet traces; state timeouts or asymmetric paths can cause failures.
+6. **Check the service**: listening port, TLS certificate, mTLS, HTTP status, DNS, and application permissions.
+7. **Compare expected vs. actual** and record the root cause; only modify rules after clearly identifying the flow and required scope change.
 
-**Lưu ý giám sát:** lưu lượng có thể bị chặn ở lớp mạng khiến ứng dụng **không có access log**. Ngược lại, access log có request không chứng minh mọi điểm mạng đã được cấu hình đúng cho các luồng khác. Cần kết hợp flow log, firewall logs, IDS/IPS, telemetry ứng dụng và sơ đồ đường đi.
+**Monitoring note:** traffic blocked at the network layer causes the application to have **no access log**. Conversely, seeing requests in an access log does not prove every network checkpoint is configured properly for other flows. Combine flow logs, firewall logs, IDS/IPS, application telemetry, and path diagrams.
 
-### 9.3. Bảng kết quả thử nghiệm mẫu
+### 9.3. Sample Test Result Matrix
 
-| Test | Vị trí phát | Luồng | Mong đợi | Cần ghi nhận |
+| Test | Origin | Flow | Expected | What to Record |
 | --- | --- | --- | --- | --- |
-| T01 | User VLAN | TCP tới proxy:443 | ALLOW | Kết nối thành công; chứng chỉ/HTTP hợp lệ |
-| T02 | User VLAN | TCP tới DB:5432 | DENY | Không lập được kết nối; rule deny/hit log nếu có |
-| T03 | Proxy | TCP tới API:8443 | ALLOW | TCP và kiểm tra TLS/mTLS nếu thiết kế yêu cầu |
-| T04 | User VLAN | TCP tới API:8443 trực tiếp | DENY | Không có đường truy cập bỏ qua reverse proxy |
-| T05 | App API | TCP tới DB:5432 | ALLOW | Kết nối ứng dụng có tài khoản/quyền đúng |
-| T06 | Mạng khách | TCP tới bastion/SSH | DENY | Không truy cập được cổng quản trị |
-| T07 | User VLAN | UDP/TCP tới DNS:53 | ALLOW | Resolver hoạt động và trả lời theo chính sách |
-| T08 | Internet giả lập trong lab | TCP tới API:8443 | DENY | Không công khai backend |
+| T01 | User VLAN | TCP to proxy:443 | ALLOW | Connection succeeds; valid certificate/HTTP |
+| T02 | User VLAN | TCP to DB:5432 | DENY | Connection fails to establish; deny rule/hit log if available |
+| T03 | Proxy | TCP to API:8443 | ALLOW | TCP and TLS/mTLS check if required by design |
+| T04 | User VLAN | TCP to API:8443 directly | DENY | No bypass path around reverse proxy |
+| T05 | App API | TCP to DB:5432 | ALLOW | Application connects with proper account/permissions |
+| T06 | Guest network | TCP to bastion/SSH | DENY | Administrative port unreachable |
+| T07 | User VLAN | UDP/TCP to DNS:53 | ALLOW | Resolver operates and responds per policy |
+| T08 | Simulated Internet in lab | TCP to API:8443 | DENY | Backend not publicly exposed |
 
-Kết quả trên là **kỳ vọng của mô hình**. Phải ghi cả **thực tế, thời điểm, điểm đặt rule, nguồn/đích, người kiểm tra và bằng chứng** để có thể tái kiểm tra sau mỗi lần thay đổi.
+These outcomes reflect **model expectations**. Always record **actual outcome, timestamp, rule placement, source/destination, tester, and evidence** so tests can be re-run after every change.
 
-## 10. Vận hành ACL an toàn
+## 10. Operating ACLs Safely
 
-### 10.1. Vòng đời một thay đổi
+### 10.1. Lifecycle of a Change
 
-Một quy tắc nên được xem là thay đổi cấu hình cần quản lý:
+A rule should be treated as a managed configuration change:
 
-1. **Yêu cầu:** mô tả nghiệp vụ, chủ sở hữu, nguồn, đích, giao thức, cổng, môi trường, thời hạn và độ nhạy dữ liệu.
-2. **Đánh giá:** xem mức mở rộng quyền; kiểm tra nguồn đáng tin cậy, ranh giới tin cậy, IPv4/IPv6 và rule hiện có.
-3. **Thiết kế:** ưu tiên allowlist nhỏ, quy tắc có tên và mô tả, thứ tự phù hợp, thời hạn cho ngoại lệ.
-4. **Phê duyệt theo quy trình tổ chức:** rà soát tác động bảo mật và nguy cơ gián đoạn.
-5. **Triển khai có kiểm soát:** kiểm tra cú pháp, tạo backup và phương án rollback; dùng infrastructure as code và review thay đổi nếu hệ thống hỗ trợ.
-6. **Xác minh:** thử cả luồng được phép và bị chặn; theo dõi lỗi, rule hit và tác động vận hành.
-7. **Rà soát định kỳ:** loại quy tắc không còn dùng, đối chiếu chủ sở hữu và bằng chứng nghiệp vụ; xem xét phạm vi quá rộng.
+1. **Request:** business description, owner, source, destination, protocol, port, environment, duration, and data sensitivity.
+2. **Assessment:** evaluate breadth of access; verify trusted sources, trust boundaries, IPv4/IPv6, and existing rules.
+3. **Design:** prefer small allowlists, named and documented rules, proper order, and expiration dates for exceptions.
+4. **Approval per organizational process:** review security impact and outage risk.
+5. **Controlled deployment:** syntax check, backup and rollback plan; use infrastructure as code and change review where supported.
+6. **Verification:** test both permitted and blocked flows; monitor errors, rule hits, and operational impact.
+7. **Periodic review:** remove unused rules, verify owners and business justification; examine overly broad scopes.
 
-Trong sản xuất, **default deny** cần triển khai theo giai đoạn nếu trước đó mạng đang mở rộng. Việc chặn ngay mọi luồng chưa biết có thể gián đoạn DNS, cập nhật bảo mật, hệ thống giám sát, cơ sở dữ liệu hoặc kết nối quản trị. Thu thập luồng cần thiết và chuẩn bị đường quản trị/rollback trước khi siết chặt.
+In production, **default deny** should be rolled out in phases if the network was previously permissive. Blocking all unknown flows immediately can break DNS, security updates, monitoring systems, databases, or administrative connections. Catalog necessary flows and prepare out-of-band management/rollback paths before tightening.
 
-### 10.2. Một bản ghi rule dễ kiểm toán
+### 10.2. An Auditable Rule Record
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
 | Rule ID | ACL-APP-104 |
-| Người phụ trách | Nhóm vận hành ứng dụng |
-| Lý do | Reverse proxy phải gọi API |
+| Owner | Application operations team |
+| Justification | Reverse proxy must call API |
 | Source | 10.20.20.10/32 |
 | Destination | 10.20.30.10/32 |
 | Protocol/port | TCP/8443 |
-| Direction/point | Theo ingress của vùng API |
+| Direction/point | Inbound at API zone |
 | Action | ALLOW |
-| Phê duyệt / ticket | Tham chiếu thay đổi nội bộ |
-| Ngày rà soát | Theo kỳ rà soát chính sách |
-| Bằng chứng | Luồng proxy → API thành công; user → API bị từ chối |
+| Approval / ticket | Internal change reference |
+| Review date | Per policy review cycle |
+| Evidence | Proxy → API flow succeeds; user → API denied |
 
-Không cần ghi thông tin mật như mật khẩu hoặc khóa riêng vào mô tả ACL hay ticket. Khi dùng automation, nên bảo vệ credential của công cụ triển khai và kiểm tra cấu hình trước khi thay đổi.
+Never store secrets such as passwords or private keys in ACL descriptions or tickets. When using automation, protect deployment tool credentials and validate configurations before applying changes.
 
-## 11. Tình huống phân tích và bài tập
+## 11. Case Analysis and Exercises
 
-### Tình huống A: Website hoạt động nhưng API không nhận request
+### Scenario A: Website Works, but API Receives No Requests
 
-Nhân viên gọi web qua TCP/443 thành công, nhưng reverse proxy báo lỗi gateway khi liên lạc App API ở TCP/8443. Giả sử app lắng nghe đúng cổng và DNS phân giải chính xác.
+Employees reach the web tier over TCP/443 successfully, but the reverse proxy reports a gateway error when contacting App API on TCP/8443. Assume the app is listening on the right port and DNS resolves accurately.
 
-**Hướng phân tích:** truy dấu gói từ IP proxy tới IP API, kiểm tra effective ACL ở egress proxy và ingress API, rule 8443, đường phản hồi và trạng thái firewall. Nếu sử dụng stateless ACL, cần xét cả chiều API trả lời về proxy. Chỉ sau khi xác nhận kết nối TCP đã thành công mới chuyển sang kiểm tra TLS giữa proxy và API.
+**Analysis direction:** trace packets from the proxy IP to the API IP, check effective ACLs on proxy egress and API ingress, port 8443 rules, return paths, and firewall state. If stateless ACLs are used, examine the API-to-proxy return direction as well. Only after confirming TCP connectivity succeeds should you move on to checking TLS between the proxy and API.
 
-### Tình huống B: Người dùng bất ngờ truy cập được database
+### Scenario B: Users Unexpectedly Reach the Database
 
-Mặc dù có rule DENY User VLAN → DB, một máy người dùng vẫn kết nối được TCP/5432. Nguyên nhân giả định là ALLOW 10.20.0.0/16 → 10.20.40.0/24 đã đứng trước rule DENY cụ thể trên một firewall theo first match.
+Despite a DENY User VLAN → DB rule, a user workstation still connects to TCP/5432. A hypothetical cause is an `ALLOW 10.20.0.0/16 → 10.20.40.0/24` rule placed before the specific DENY rule on a first-match firewall.
 
-**Hướng xử lý:** xem thứ tự và rule khớp thực tế; thu hẹp hoặc bỏ rule ALLOW rộng sau khi xác định các luồng hợp lệ, rồi thử lại các trường hợp user → DB bị chặn và app → DB được phép. Kiểm tra thêm policy tại host, dịch địa chỉ và đường mạng có đi qua firewall hay không.
+**Remediation direction:** inspect rule order and actual matched rules; narrow or remove the broad ALLOW after identifying legitimate flows, then re-test that user → DB is blocked and app → DB is permitted. Also check host policies, address translation, and whether the network path actually traverses the firewall.
 
-### Tình huống C: Sau khi siết egress, server không truy cập được dịch vụ cloud
+### Scenario C: After Tightening Egress, Server Cannot Reach Cloud Services
 
-Một workload xử lý đơn hàng không còn tải bản cập nhật hoặc gửi cảnh báo tới endpoint cloud, trong khi policy default deny vừa được áp dụng.
+An order-processing workload stops downloading updates or sending alerts to cloud endpoints just after a default-deny egress policy is applied.
 
-**Hướng xử lý:** đối chiếu luồng cần thiết, DNS, địa chỉ endpoint động, chính sách egress và nhu cầu qua proxy/NAT. Chỉ mở endpoint, giao thức và cổng đáp ứng mục tiêu; không mặc định sửa lỗi bằng ALLOW ANY → ANY.
+**Remediation direction:** check required flows, DNS, dynamic endpoint addresses, egress policies, and proxy/NAT requirements. Open only the endpoints, protocols, and ports needed for the goal; never default to fixing the issue with `ALLOW ANY → ANY`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **ACL có ngăn người dùng đã truy cập được API đọc đơn hàng của người khác không?**
-   Không tự động. API phải xác thực và kiểm tra quyền truy cập từng tài nguyên; ACL chỉ giới hạn luồng kết nối tại điểm thực thi.
+1. **Does an ACL prevent a user who can reach an API from reading another user's orders?**
+   Not automatically. The API must authenticate and authorize access per resource; the ACL only restricts connection flows at the enforcement point.
 
-2. **Một rule ALLOW TCP/443 cho request trên stateless ACL có đủ cho TCP phản hồi không?**
-   Không nhất thiết. Phải kiểm tra rule chiều trả lời, cổng nguồn/đích, dải cổng tạm thời và vị trí áp dụng ACL.
+2. **Is an ALLOW TCP/443 request rule on a stateless ACL sufficient for TCP responses?**
+   Not necessarily. You must check return-direction rules, source/destination ports, ephemeral port ranges, and ACL placement.
 
-3. **Đặt DENY ANY trước ALLOW cụ thể trong ACL first match gây gì?**
-   Rule DENY có thể khớp trước khiến rule ALLOW không bao giờ được áp dụng.
+3. **What happens if DENY ANY is placed before a specific ALLOW in a first-match ACL?**
+   The DENY rule can match first, preventing the ALLOW rule from ever being evaluated.
 
-4. **Chặn 0.0.0.0/0 có tự chặn IPv6 không?**
-   Không. IPv6 cần chính sách riêng theo cú pháp và hành vi của nền tảng, ví dụ ::/0.
+4. **Does blocking `0.0.0.0/0` automatically block IPv6?**
+   No. IPv6 requires its own policy using the platform's syntax and behavior, such as `::/0`.
 
-5. **Vì sao dùng VPN không thay thế Network ACL?**
-   VPN bảo vệ/kết nối người dùng vào mạng, nhưng ACL hoặc chính sách tương đương vẫn cần giới hạn dịch vụ và vùng mà phiên VPN được tiếp cận.
+5. **Why doesn't using a VPN replace Network ACLs?**
+   A VPN secures/connects users into the network, but ACLs or equivalent policies are still needed to restrict which services and zones the VPN session can reach.
 
-6. **Có thể dùng ping để khẳng định cổng SSH được mở không?**
-   Không. Ping thông thường dùng ICMP, còn SSH dùng TCP/22; cần thử đúng luồng.
+6. **Can you use `ping` to confirm the SSH port is open?**
+   No. Standard `ping` uses ICMP, whereas SSH uses TCP/22; you must test the actual flow.
 
-### Bài tập thực hành tổng hợp
+### Comprehensive Practical Exercise
 
-Thiết kế ACL cho hệ thống gồm **User VLAN**, **Guest Wi-Fi**, **DMZ**, **App**, **Database**, **Admin VPN/Bastion** và **DNS Resolver**. Yêu cầu: người dùng chỉ truy cập HTTPS qua DMZ, App chỉ truy cập DB đúng cổng, mạng khách không tiếp cận nội bộ, quản trị chỉ đi qua bastion, mọi vùng mặc định từ chối kết nối không được liệt kê.
+Design ACLs for a system containing **User VLAN**, **Guest Wi-Fi**, **DMZ**, **App**, **Database**, **Admin VPN/Bastion**, and **DNS Resolver**. Requirements: users may only access HTTPS via the DMZ, App may only access DB on the proper port, the guest network has no access to internal networks, administration only goes through the bastion, and all zones deny unlisted connections by default.
 
-Hãy nộp:
+Submit:
 
-- Một sơ đồ có các vùng và **điểm thực thi** ACL.
-- Ma trận ít nhất tám luồng (allow và deny), ghi nguồn, đích, protocol, cổng và hướng.
-- Mô tả cách xử lý chiều phản hồi đối với **stateless** và **stateful**.
-- Ít nhất năm test case có cả đường được phép và đường bị chặn, kèm kết quả dự kiến.
-- Hai rủi ro còn lại mà ACL **không giải quyết** và biện pháp bổ sung (ví dụ dữ liệu ứng dụng bị lộ do quyền API, credential bị đánh cắp).
+- A diagram showing all zones and ACL **enforcement points**.
+- A matrix of at least eight flows (both allow and deny), listing source, destination, protocol, port, and direction.
+- A description of how return traffic is handled for **stateless** vs. **stateful** enforcement.
+- At least five test cases covering both permitted and blocked paths, with expected outcomes.
+- Two remaining risks that ACLs **do not solve** and their complementary controls (e.g., application data exposure via broken API authorization, stolen credentials).
 
-## 12. Các nguyên tắc cần ghi nhớ
+## 12. Key Principles to Remember
 
-- **Network ACL là kiểm soát lưu lượng tại một vị trí cụ thể**: luôn xác định điểm áp dụng, hướng, IP nguồn/đích, giao thức, cổng và ưu tiên của rule.
-- **Least privilege và default deny** là mục tiêu thiết kế; cần biết hành vi khớp quy tắc và mặc định của sản phẩm đang dùng.
-- **Stateless** thường cần cho phép request và response tường minh; **stateful** có thể tự cho phép lưu lượng phản hồi của kết nối đã theo dõi.
-- **ACL, routing, NAT, TLS, IAM và quyền ứng dụng** là các cơ chế khác nhau, phối hợp để tạo đường kết nối vừa hoạt động vừa an toàn.
-- Luôn kiểm tra **IPv4/IPv6, luồng quản trị, DNS, cổng tạm thời, QUIC/UDP, mạng khách, egress và log** trước khi tuyên bố chính sách hoàn chỉnh.
-- Quy tắc cần có **lý do, owner, phạm vi, thời hạn/rà soát, kiểm thử và khả năng rollback**. Giám sát phải phát hiện sai cấu hình và thay đổi ngoài dự kiến.
+- **A Network ACL controls traffic at a specific location**: always identify attachment point, direction, source/destination IP, protocol, port, and rule priority.
+- **Least privilege and default deny** are design goals; understand the matching semantics and defaults of the exact product in use.
+- **Stateless** generally requires explicit request and response rules; **stateful** can automatically permit return traffic for tracked connections.
+- **ACLs, routing, NAT, TLS, IAM, and application permissions** are distinct mechanisms working together to make paths both functional and secure.
+- Always check **IPv4/IPv6, admin flows, DNS, ephemeral ports, QUIC/UDP, guest networks, egress, and logging** before declaring a policy complete.
+- Rules require a **justification, owner, scope, expiry/review schedule, testing, and rollback plan**. Monitoring must detect misconfigurations and unexpected changes.

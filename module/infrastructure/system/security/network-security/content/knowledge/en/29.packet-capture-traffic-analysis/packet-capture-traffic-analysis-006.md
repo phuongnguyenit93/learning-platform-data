@@ -1,51 +1,51 @@
-# Phân tích TLS handshake packet: Đọc từng lớp giao thức, xác minh bảo mật và chẩn đoán lỗi kết nối
+# Analyzing TLS Handshake Packets: Reading Protocol Layers, Verifying Security, and Diagnosing Connection Failures
 
-## 1. Đặt vấn đề: Trong một bản packet capture, “TLS bắt tay” trông như thế nào?
+## 1. Problem Statement: What Does a "TLS Handshake" Look Like in a Packet Capture?
 
-Khi trình duyệt kết nối đến một dịch vụ **HTTPS**, nhiều thao tác diễn ra trước khi ứng dụng nhận được HTTP response: DNS resolution (nếu cần), định tuyến IP, kết nối TCP hoặc một transport khác, thỏa thuận tham số TLS, kiểm tra danh tính máy chủ, trao đổi khóa và cuối cùng là truyền dữ liệu ứng dụng được bảo vệ. **TLS handshake** là quá trình hai đầu kết nối thống nhất giao thức, bộ mật mã/cơ chế trao đổi khóa, xác thực danh tính phù hợp và tạo khóa phiên để bảo vệ traffic.
+When a browser connects to an **HTTPS** service, several operations occur before the application receives an HTTP response: DNS resolution (if needed), IP routing, TCP or another transport setup, TLS parameter negotiation, server identity verification, key exchange, and finally protected application data transfer. The **TLS handshake** is the process by which both endpoints agree on protocol version, cipher suite/key exchange mechanism, appropriate identity authentication, and derive session keys to protect traffic.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, bài **Phân tích TLS handshake packet** thuộc chương **Packet capture và phân tích lưu lượng**. Mục tiêu không phải chỉ “nhìn thấy HTTPS trên Wireshark”, mà là đọc gói theo đúng thứ tự và hiểu **những gì packet capture chứng minh được, những gì bị mã hóa và những gì phải xác minh ở endpoint hoặc ở hệ thống ứng dụng**. Khả năng này giúp phân tích sự cố firewall/proxy, VPN, IDS/IPS, mTLS, certificate, DNS, network monitoring và cloud ingress/egress.
+In the **SECURITY_NETWORK_SECURITY** course, the **Analyzing TLS Handshake Packets** lesson belongs to the **Packet Capture and Traffic Analysis** chapter. The goal is not merely to "spot HTTPS in Wireshark," but to read packets in the proper sequence and understand **what packet capture can prove, what is encrypted, and what must be verified on the endpoint or in the application**. This capability supports troubleshooting firewall/proxy, VPN, IDS/IPS, mTLS, certificate, DNS, network monitoring, and cloud ingress/egress incidents.
 
-Ví dụ: client báo lỗi không truy cập được **https://api.lab.example**. Trong bản capture tại client, bạn thấy **TCP three-way handshake** thành công và **TLS ClientHello** rời đi, nhưng không thấy **ServerHello**. Đây là bằng chứng client đã bắt đầu TLS, **không đủ** để kết luận certificate server hết hạn. Lỗi có thể nằm ở network path, proxy, server overload hoặc capture thiếu chiều phản hồi. Ngược lại, khi ServerHello xuất hiện và phiên thất bại ngay sau đó, hướng điều tra phải thay đổi.
+For example: a client reports failing to access **https://api.lab.example**. In a client-side capture, you see a successful **TCP three-way handshake** and a **TLS ClientHello** leave the host, with no **ServerHello** seen. This is evidence the client started TLS, **not sufficient** to conclude the server certificate expired. The fault could lie in the network path, a proxy, server overload, or a capture missing the return direction. Conversely, when ServerHello appears and the session fails immediately afterward, the investigation shifts accordingly.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Xác định **capture point, TCP stream, TLS record và handshake message**; phân biệt retransmission với một lần handshake mới.
-2. Đọc **ClientHello, ServerHello, Certificate, CertificateVerify, Finished, ChangeCipherSpec và Alert** theo phiên bản phù hợp.
-3. So sánh **TLS 1.2 với TLS 1.3**, đặc biệt các trường còn nhìn thấy khi không có khóa giải mã.
-4. Giải thích **SNI, ALPN, supported_versions, supported_groups, signature_algorithms, key_share, PSK, resumption, 0-RTT và ECH** mà không suy diễn sai.
-5. Phân biệt **certificate đã được gửi**, **certificate đã được xác minh** và **danh tính đã được ứng dụng cấp quyền**.
-6. Dùng **Wireshark, tshark, tcpdump** với capture/filter phù hợp cho một phiên TLS trong lab được ủy quyền.
-7. Chẩn đoán **không có ServerHello, handshake failure, certificate errors, mTLS failure, protocol mismatch, handshake latency, TLS interception** theo bằng chứng.
-8. Thiết kế telemetry kết hợp **PCAP, DNS, flow, proxy, TLS logs và application tracing**, tôn trọng quyền riêng tư và giới hạn quan sát do mã hóa.
+1. Identify **capture point, TCP stream, TLS record, and handshake message**; distinguish retransmissions from a new handshake.
+2. Read **ClientHello, ServerHello, Certificate, CertificateVerify, Finished, ChangeCipherSpec, and Alert** per relevant version.
+3. Compare **TLS 1.2 and TLS 1.3**, especially fields remaining visible without decryption keys.
+4. Explain **SNI, ALPN, supported_versions, supported_groups, signature_algorithms, key_share, PSK, resumption, 0-RTT, and ECH** without false inferences.
+5. Distinguish **certificate sent**, **certificate verified**, and **identity authorized by the application**.
+6. Use **Wireshark, tshark, and tcpdump** with appropriate capture/display filters for an authorized lab TLS session.
+7. Diagnose **missing ServerHello, handshake failures, certificate errors, mTLS failures, protocol mismatches, handshake latency, and TLS interception** using evidence.
+8. Design combined telemetry integrating **PCAP, DNS, flows, proxies, TLS logs, and application tracing**, respecting privacy and encryption visibility limits.
 
-### 1.2. Quy tắc an toàn khi học bằng packet capture
+### 1.2. Safety Rules When Learning with Packet Capture
 
-Packet capture có thể ghi lại địa chỉ IP, hostname, cookie, token, đường dẫn URL, thông tin định danh hoặc dữ liệu nội bộ. Chỉ capture **thiết bị, tài nguyên và lưu lượng bạn được phép quan sát**, với phạm vi, thời lượng và mục đích rõ ràng. Bài dùng **192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24** và các tên miền **.example** làm dữ liệu tài liệu; chúng không phải endpoint thực để kết nối.
+Packet captures can record IP addresses, hostnames, cookies, tokens, URL paths, identifying data, or internal details. Capture only **devices, resources, and traffic you are authorized to observe**, with explicit scope, duration, and purpose. This lesson uses **192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24**, and **.example** domains as documentation fixtures; they are not live endpoints to contact.
 
-Trong lab, ưu tiên **máy thử, chứng thư thử, dữ liệu giả và PCAP giới hạn số gói**. Không thu thập hoặc chia sẻ **TLS session secrets, private keys, cookie và token thực** của người khác. Việc giải mã TLS chỉ được thực hiện trên **phiên do bạn kiểm soát và đã được phê duyệt**, với bảo vệ khóa tương ứng.
+In labs, prefer **test hosts, test certificates, dummy data, and packet-limited PCAPs**. Never collect or share real **TLS session secrets, private keys, cookies, or tokens** belonging to others. TLS decryption may only be performed on **sessions you control and are authorized to inspect**, with commensurate key protection.
 
-## 2. Trước TLS: DNS, IP, TCP và điểm đặt sensor
+## 2. Before TLS: DNS, IP, TCP, and Sensor Placement
 
-### 2.1. Mô hình tầng giao thức
+### 2.1. Protocol Stack Model
 
-Một HTTPS request thông thường qua TCP:
+A typical HTTPS request over TCP:
 
 ~~~text
-Application:   HTTP/1.1 hoặc HTTP/2
-Security:      TLS 1.2 hoặc TLS 1.3
-Transport:     TCP, ví dụ port 443
+Application:   HTTP/1.1 or HTTP/2
+Security:      TLS 1.2 or TLS 1.3
+Transport:     TCP, e.g., port 443
 Network:       IPv4/IPv6, routing, NAT, firewall
 Link:          Ethernet / Wi-Fi / overlay / virtual NIC
 ~~~
 
-**HTTP/3** dùng **QUIC trên UDP**, không dùng các TLS record trên TCP theo cách trong ví dụ. QUIC có tích hợp TLS 1.3 handshake messages qua **CRYPTO frames**; cách đọc packet và khả năng giải mã khác. Phần QUIC được phân biệt ở mục riêng.
+**HTTP/3** uses **QUIC over UDP**, not TLS records over TCP as shown above. QUIC embeds TLS 1.3 handshake messages inside **CRYPTO frames**; packet reading and decryption methods differ. QUIC is covered in a separate section.
 
-Một số ứng dụng dùng TLS ngoài cổng 443: database TLS, LDAP over TLS, SMTP submission, MQTT over TLS, VPN control channels hoặc giao thức đặc thù. Vì vậy **port 443 không chứng minh traffic là TLS**, và TLS có thể xuất hiện trên port khác.
+Some applications run TLS on ports other than 443: database TLS, LDAP over TLS, SMTP submission, MQTT over TLS, VPN control channels, or custom protocols. Therefore, **port 443 does not prove traffic is TLS**, and TLS can appear on other ports.
 
-### 2.2. TCP bắt tay không phải TLS bắt tay
+### 2.2. TCP Handshake Is Not TLS Handshake
 
 ~~~mermaid
 sequenceDiagram
@@ -56,63 +56,63 @@ sequenceDiagram
     C->>S: TCP ACK
     Note over C,S: TCP connection established
     C->>S: TLS ClientHello
-    S-->>C: TLS ServerHello và các handshake messages
+    S-->>C: TLS ServerHello and handshake messages
     C->>S: TLS handshake response/Finished
-    Note over C,S: TLS handshake hoàn tất nếu hai bên xác minh thành công
-    C->>S: Application data được bảo vệ
+    Note over C,S: TLS handshake completes if both sides verify successfully
+    C->>S: Protected application data
 ~~~
 
-Sơ đồ khái quát, không thể hiện chính xác từng message của mọi phiên bản. Khi đọc capture:
+This diagram is conceptual and does not depict every exact message across all versions. When reading a capture:
 
-- **SYN/SYN-ACK/ACK** xác nhận tiến trình thiết lập TCP, không xác nhận certificate.
-- **ClientHello** là phần khởi đầu của TLS handshake phía client.
-- **ServerHello** là kết quả lựa chọn tham số TLS phía server trong luồng bình thường.
-- **Application Data** có thể xuất hiện dưới dạng bản ghi đã mã hóa; không đồng nghĩa nội dung là HTTP nếu protocol đã thỏa thuận là giao thức khác.
+- **SYN/SYN-ACK/ACK** confirms TCP establishment progress, not certificate validation.
+- **ClientHello** initiates the TLS handshake from the client side.
+- **ServerHello** represents the server's chosen TLS parameters in a normal flow.
+- **Application Data** appears as encrypted records; it does not prove the inner protocol is HTTP if another protocol was negotiated.
 
-### 2.3. Chọn đúng capture point
+### 2.3. Choosing the Right Capture Point
 
-| Capture point | Có thể nhìn thấy | Điều không thể tự biết |
+| Capture Point | What Can Be Seen | What Cannot Be Determined Alone |
 | --- | --- | --- |
-| **Client NIC/host** | DNS/TCP/TLS do client phát/nhận trên interface đó | Đường đi sau firewall/proxy và luồng qua interface khác |
-| **Server NIC/host** | Traffic tới endpoint/server listener thực | Traffic bị chặn trước khi đến server |
-| **Network TAP/SPAN** | Packets đi qua port/segment được mirror | Traffic đi qua route/VLAN/overlay khác |
-| **Firewall/egress gateway** | Flow verdict và packets nếu capture được | Process/browser context nếu không có telemetry khác |
-| **Reverse proxy/WAF** | TLS giữa client và proxy, có thể cả upstream leg | TLS client→origin trực tiếp nếu bypass proxy |
-| **Kubernetes Pod/Node** | Default pod networking hoặc host packets theo điểm đo | hostNetwork, SR-IOV/secondary interfaces ngoài hook |
-| **Cloud flow logs** | 5-tuple, bytes, allow/deny theo dịch vụ | Thường không có raw TLS handshake payload |
+| **Client NIC/host** | DNS/TCP/TLS emitted/received by client on that interface | Path past firewalls/proxies and flows via other interfaces |
+| **Server NIC/host** | Traffic reaching the actual server listener/endpoint | Traffic blocked before reaching the server |
+| **Network TAP/SPAN** | Packets traversing the mirrored port/segment | Traffic traversing other routes/VLANs/overlays |
+| **Firewall/egress gateway** | Flow verdicts and packets if capturable | Process/browser context without other telemetry |
+| **Reverse proxy/WAF** | Client-to-proxy TLS, optionally the upstream leg | Direct client→origin TLS if proxy is bypassed |
+| **Kubernetes Pod/Node** | Default pod networking or host packets per hook | hostNetwork, SR-IOV/secondary interfaces outside hook |
+| **Cloud flow logs** | 5-tuple, bytes, allow/deny per service | Usually lacks raw TLS handshake payloads |
 
-**Không thấy ServerHello tại client** chưa chứng minh server không gửi nó: một chiều có thể mất trên đường hoặc sensor bỏ gói. Muốn kết luận phải xem **client capture, server capture, firewall verdict và logs theo thời điểm**.
+**Not seeing ServerHello at the client** does not prove the server failed to send it: one direction may have dropped on the path or at the sensor. Concluding requires examining **client capture, server capture, firewall verdicts, and time-aligned logs**.
 
-### 2.4. TLS termination thay đổi đối tượng phân tích
+### 2.4. TLS Termination Changes the Subject of Analysis
 
 ~~~mermaid
 flowchart LR
     C["Client / browser"] -->|"TLS session A"| P["Reverse proxy / WAF / LB"]
-    P -->|"TLS session B nếu re-encrypt"| O["Application origin"]
-    P -. "HTTP plaintext nếu kiến trúc cho phép" .-> O
-    F["Firewall / network sensor"] -. "Chỉ thấy session trên đường sensor đo" .-> P
+    P -->|"TLS session B if re-encrypted"| O["Application origin"]
+    P -. "Plaintext HTTP if architecture permits" .-> O
+    F["Firewall / network sensor"] -. "Sees only session on sensor path" .-> P
 ~~~
 
-TLS session A và session B có thể có **certificate, protocol version, ALPN và handshake timings khác nhau**. Nếu đo ở origin, bạn có thể chỉ thấy **proxy là TLS client**. Không gán chứng thư origin hoặc SNI của proxy upstream thành chứng thư người dùng nhìn thấy trên browser nếu chưa đối chiếu đúng hop.
+TLS session A and session B can have **different certificates, protocol versions, ALPN, and handshake timings**. Measuring at the origin may show only the **proxy as the TLS client**. Never equate the origin's certificate or the proxy's upstream SNI with the certificate seen by the user's browser without verifying the exact hop.
 
-## 3. Ba cấp cấu trúc: Packet, TLS record và handshake message
+## 3. Three Structural Levels: Packet, TLS Record, and Handshake Message
 
-### 3.1. TCP byte stream khác ranh giới packet
+### 3.1. TCP Byte Stream Differs from Packet Boundaries
 
-TLS sử dụng **record protocol** để đóng gói dữ liệu trên TCP. Nhưng TCP là **byte stream**, không bảo toàn message boundaries. Vì thế:
+TLS uses the **record protocol** to frame data over TCP. However, TCP is a **byte stream** that does not preserve message boundaries. Consequently:
 
-- **Một TCP segment** có thể chứa nhiều TLS records.
-- **Một TLS record** có thể bị chia qua nhiều TCP segments.
-- **Một handshake message** có thể bị chia qua nhiều TLS records.
-- Một TLS record có thể chứa nhiều handshake messages, tùy phiên bản và trạng thái.
-- **TCP retransmission** có thể làm các bytes handshake xuất hiện lại trong capture.
-- **NIC offloading/GRO/TSO** hoặc capture ở host có thể làm frame size nhìn thấy khác kích thước gói trên wire.
+- **One TCP segment** may hold multiple TLS records.
+- **One TLS record** may span multiple TCP segments.
+- **One handshake message** may span multiple TLS records.
+- One TLS record may hold multiple handshake messages, depending on version and state.
+- **TCP retransmissions** can cause handshake bytes to appear repeatedly in a capture.
+- **NIC offloading/GRO/TSO** or host captures can alter visible frame sizes compared to wire packets.
 
-**Đừng đếm số TCP packets chứa handshake bytes thành số lần thực hiện handshake.** Hãy sử dụng TCP stream reassembly và trạng thái protocol của Wireshark.
+**Do not count TCP packets containing handshake bytes as the number of handshakes.** Use Wireshark's TCP stream reassembly and protocol state.
 
-### 3.2. TLS record header truyền thống
+### 3.2. Traditional TLS Record Header
 
-Với TLS trên TCP, dạng record trước khi diễn giải phần mã hóa:
+For TLS over TCP, the record layout before interpreting encrypted payloads:
 
 ~~~text
 TLS record header:
@@ -121,18 +121,18 @@ TLS record header:
   length            2 bytes
   fragment          length bytes
 
-Ví dụ ContentType:
+Example ContentType:
   0x14 = change_cipher_spec (20)
   0x15 = alert              (21)
   0x16 = handshake          (22)
   0x17 = application_data   (23)
 ~~~
 
-Trong TLS 1.3, **record header và legacy_version** phục vụ tương thích. Một TLS 1.3 connection có thể có **legacy record version 0x0303**, giống cách biểu diễn thường gắn với TLS 1.2. **Không dùng trường record version một mình để kết luận phiên chỉ hỗ trợ TLS 1.2**.
+In TLS 1.3, the **record header and legacy_version** serve backward compatibility. A TLS 1.3 connection can carry **legacy record version 0x0303**, matching the representation normally associated with TLS 1.2. **Never use the record version field alone to conclude a session only supports TLS 1.2.**
 
-### 3.3. Handshake message header
+### 3.3. Handshake Message Header
 
-Trong TLS handshake payload có khái niệm:
+Inside TLS handshake payloads:
 
 ~~~text
 Handshake:
@@ -141,38 +141,38 @@ Handshake:
   body              length bytes
 ~~~
 
-Một số type thường gặp:
+Common types:
 
-| Giá trị | Tên handshake message | Bối cảnh |
+| Value | Handshake Message Name | Context |
 | ---: | --- | --- |
-| **1** | ClientHello | Client đề xuất các tham số |
-| **2** | ServerHello | Server chọn tham số / biểu diễn HRR đặc biệt trong TLS 1.3 |
-| **4** | NewSessionTicket | Ticket cho nối lại phiên, phiên bản tùy cấu trúc |
-| **8** | EncryptedExtensions | TLS 1.3, nằm trong phần mã hóa sau ServerHello |
-| **11** | Certificate | Certificate chain nếu phương thức xác thực sử dụng |
-| **13** | CertificateRequest | Yêu cầu chứng thư client trong các trường hợp thích hợp |
-| **14** | ServerHelloDone | TLS 1.2; không nằm trong full TLS 1.3 handshake |
-| **15** | CertificateVerify | Chứng minh sở hữu private key ký handshake transcript |
-| **16** | ClientKeyExchange | TLS 1.2; không dùng theo cấu trúc TLS 1.3 |
-| **20** | Finished | Xác nhận transcript bằng bí mật đã dẫn xuất |
-| **24** | KeyUpdate | TLS 1.3, sau handshake theo điều kiện |
+| **1** | ClientHello | Client proposes parameters |
+| **2** | ServerHello | Server picks parameters / special HRR encoding in TLS 1.3 |
+| **4** | NewSessionTicket | Ticket for session resumption, version-dependent structure |
+| **8** | EncryptedExtensions | TLS 1.3, encrypted after ServerHello |
+| **11** | Certificate | Certificate chain when certificate auth is used |
+| **13** | CertificateRequest | Requests client certificate where applicable |
+| **14** | ServerHelloDone | TLS 1.2; absent in full TLS 1.3 handshakes |
+| **15** | CertificateVerify | Proves private key possession signing handshake transcript |
+| **16** | ClientKeyExchange | TLS 1.2; not used in TLS 1.3 structure |
+| **20** | Finished | Verifies transcript with derived secrets |
+| **24** | KeyUpdate | TLS 1.3, post-handshake when triggered |
 
-Các giá trị là handshake type codes; **không phải mọi message sẽ hiện plaintext trong capture**. TLS 1.3 mã hóa nhiều handshake messages sau ServerHello nên bạn có thể chỉ thấy outer record type **application_data** nếu không giải mã.
+These are handshake type codes; **not every message appears in plaintext in captures**. TLS 1.3 encrypts most handshake messages after ServerHello, so without decryption you see only outer record type **application_data**.
 
-### 3.4. Những byte đầu không phải lúc nào cũng bắt đầu tại record boundary
+### 3.4. Initial Bytes Do Not Always Align to Record Boundaries
 
-Nếu capture bắt giữa TCP stream, Wireshark có thể không biết một số bytes đầu thuộc fragment nào; có thể có **TCP Previous segment not captured** hoặc TLS decode lỗi. Đừng kết luận “TLS record hỏng” chỉ từ một gói chưa đủ reassembly.
+If capture begins mid-TCP-stream, Wireshark may lack initial fragment alignment, displaying **TCP Previous segment not captured** or TLS decode errors. Never declare a "corrupted TLS record" solely from an unreassembled packet.
 
-Ưu tiên:
+Prioritize:
 
-1. Bắt được phần **đầu TCP connection** và segment chứa ClientHello.
-2. Kiểm tra **capture loss, TCP reassembly, out-of-order/retransmission**.
-3. Gắn **tcp.stream** hoặc kết nối theo 5-tuple + thời gian.
-4. Xem **Follow TCP Stream** với hiểu biết dữ liệu sẽ có phần binary.
+1. Capturing the **start of the TCP connection** and segments carrying ClientHello.
+2. Checking **capture loss, TCP reassembly, out-of-order, and retransmissions**.
+3. Tracking **`tcp.stream`** or matching by 5-tuple + timestamp.
+4. Using **Follow TCP Stream** understanding the stream includes binary data.
 
-## 4. TLS 1.2 full handshake: Những gì có thể nhìn thấy
+## 4. TLS 1.2 Full Handshake: What Is Visible
 
-### 4.1. Luồng điển hình khi dùng certificate và ephemeral key exchange
+### 4.1. Typical Flow Using Certificates and Ephemeral Key Exchange
 
 ~~~mermaid
 sequenceDiagram
@@ -181,44 +181,44 @@ sequenceDiagram
     C->>S: ClientHello
     S-->>C: ServerHello
     S-->>C: Certificate
-    S-->>C: ServerKeyExchange (ví dụ ECDHE)
+    S-->>C: ServerKeyExchange (e.g., ECDHE)
     S-->>C: ServerHelloDone
     C->>S: ClientKeyExchange
     C->>S: ChangeCipherSpec
-    C->>S: Finished (được bảo vệ)
+    C->>S: Finished (protected)
     S-->>C: ChangeCipherSpec
-    S-->>C: Finished (được bảo vệ)
-    Note over C,S: Ứng dụng bắt đầu trao đổi dữ liệu đã bảo vệ
+    S-->>C: Finished (protected)
+    Note over C,S: Application begins exchanging protected data
 ~~~
 
-Đây là **ví dụ khái quát cho TLS 1.2 với ECDHE và xác thực server certificate**, không phải mọi cipher suite đều có đúng messages này. Chẳng hạn:
+This is a **conceptual example for TLS 1.2 with ECDHE and server certificate authentication**; not every cipher suite uses this exact message set. For instance:
 
-- Client hoặc server có thể yêu cầu/đưa **client certificate** trong mTLS.
-- TLS 1.2 **resumed/abbreviated handshake** có thứ tự khác full handshake.
-- Một số phương thức trao đổi khóa TLS 1.2 cũ dùng bộ message khác.
-- Các extension, session ticket, status messages có thể bổ sung thành phần.
+- Client or server may request/send a **client certificate** in mTLS.
+- A TLS 1.2 **resumed/abbreviated handshake** has a different sequence than a full handshake.
+- Legacy TLS 1.2 key-exchange methods use different messages.
+- Extensions, session tickets, and status messages may add components.
 
-### 4.2. Khi nào Wireshark thấy certificate của server?
+### 4.2. When Does Wireshark See the Server Certificate?
 
-Với **TLS 1.2 full handshake** trong cấu hình thường gặp, **Certificate message** của server được gửi trước khi bên client bắt đầu bảo vệ handshake dưới các khóa phiên. Một passive capture đầy đủ thường có thể phân tích **certificate chain bytes** nếu không có một lớp bảo vệ/tunnel khác che nó.
+In a typical **TLS 1.2 full handshake**, the server's **Certificate message** is sent before the client begins protecting the handshake under session keys. A complete passive capture can usually dissect the **certificate chain bytes** unless another protection/tunnel hides them.
 
-Với **TLS 1.3**, certificate của server thường nằm **trong phần handshake đã mã hóa**, nên passive capture không có secrets thường **không đọc được certificate**. Đây là một khác biệt rất quan trọng khi nghiên cứu PCAP.
+In **TLS 1.3**, the server certificate normally sits **inside the encrypted handshake**, so passive captures without secrets **cannot read the certificate**. This is a critical distinction when studying PCAPs.
 
-### 4.3. Độ trễ và round trips
+### 4.3. Latency and Round Trips
 
-Một full TLS 1.2 handshake qua TCP, theo luồng điển hình, cần thêm các trao đổi trước khi ứng dụng truyền data. Tuy nhiên con số RTT thực tế phụ thuộc vào:
+A full TLS 1.2 handshake over TCP typically adds exchanges before application data flows. However, actual RTT depends on:
 
-- TCP connection mới hay đã có.
-- TLS full hay abbreviated/resumed.
-- Đường mạng và các proxy/tunnel.
-- TCP retransmission, server processing và chứng thư/mTLS.
-- Client có đợi hoàn tất xác minh và server Finished trước khi gửi request hay không.
+- Whether TCP connection is new or reused.
+- Whether TLS is full or abbreviated/resumed.
+- Network path and proxies/tunnels.
+- TCP retransmissions, server processing, and certificates/mTLS.
+- Whether the client waits for verification and server Finished before sending requests.
 
-**Đừng suy ra latency chỉ từ tên giao thức.** Đo **timestamp theo từng bước** trên đúng capture point và phân biệt network RTT với CPU/validation delay.
+**Never infer latency solely from protocol names.** Measure **step-by-step timestamps** at the exact capture point, separating network RTT from CPU/validation delays.
 
-## 5. TLS 1.3 handshake: Nhanh hơn nhưng ít nhìn thấy hơn
+## 5. TLS 1.3 Handshake: Faster, Yet Less Visible
 
-### 5.1. Luồng đầy đủ cơ bản
+### 5.1. Basic Full Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -226,153 +226,153 @@ sequenceDiagram
     participant S as TLS 1.3 server
     C->>S: ClientHello + key_share + supported_versions
     S-->>C: ServerHello + key_share / selected_version
-    Note over C,S: Sau ServerHello, handshake traffic được bảo vệ
+    Note over C,S: After ServerHello, handshake traffic is protected
     S-->>C: EncryptedExtensions (encrypted)
-    S-->>C: Certificate (encrypted, nếu dùng)
+    S-->>C: Certificate (encrypted, if used)
     S-->>C: CertificateVerify (encrypted)
     S-->>C: Finished (encrypted)
     C->>S: Finished (encrypted)
     Note over C,S: Application Data protected
 ~~~
 
-Sơ đồ thể hiện **full TLS 1.3 handshake có certificate authentication**, không thể hiện trường hợp PSK-only, 0-RTT, HelloRetryRequest hay client authentication. TLS 1.3 kết hợp key exchange và handshake để có khả năng **1-RTT cho full handshake** trong trường hợp thông thường, so với những bước nhiều hơn của TLS 1.2 full handshake.
+This diagram depicts a **full TLS 1.3 handshake with certificate authentication**, omitting PSK-only, 0-RTT, HelloRetryRequest, and client authentication variants. TLS 1.3 combines key exchange and handshake for **1-RTT full handshakes** in normal cases, compared to more steps in TLS 1.2 full handshakes.
 
-### 5.2. Thấy “Application Data” chưa có nghĩa HTTP đã chạy
+### 5.2. Seeing "Application Data" Does Not Mean HTTP Has Started
 
-Kể từ sau **ServerHello**, phần lớn handshake TLS 1.3 được đóng trong **encrypted TLS records**, có **outer content type application_data**. Khi không giải mã, Wireshark có thể liệt kê chúng là **Application Data** dù payload thực sự là **EncryptedExtensions, Certificate, CertificateVerify hoặc Finished**.
+Starting right after **ServerHello**, most TLS 1.3 handshake messages are wrapped in **encrypted TLS records** with **outer content type `application_data`**. Without decryption, Wireshark labels them **Application Data** even though the payload is actually **EncryptedExtensions, Certificate, CertificateVerify, or Finished**.
 
-Vì vậy:
+Therefore:
 
-> Một bản ghi outer **Application Data** đầu tiên sau ServerHello **không tự chứng minh client hoặc server đã gửi HTTP request/response**.
+> Seeing the first outer **Application Data** record after ServerHello **does not prove the client or server sent an HTTP request/response**.
 
-Muốn phân tích nội dung handshake ẩn, phải có **endpoint logs hoặc secrets phiên lab được cấp phép** và đúng Wireshark/TLS dissector.
+Inspecting hidden handshake messages requires **endpoint logs or authorized lab session secrets** paired with a capable Wireshark/TLS dissector.
 
-### 5.3. TLS 1.3 không dùng cùng cipher suite naming như TLS 1.2
+### 5.3. TLS 1.3 Uses Different Cipher Suite Naming from TLS 1.2
 
-Trong TLS 1.2, tên cipher suite thường gộp **key exchange/authentication + symmetric cipher + hash** (ví dụ bộ suite ECDHE_RSA_...). Trong TLS 1.3, cipher suite chủ yếu chọn **AEAD symmetric cipher và hash**, còn key exchange/signature algorithms được thương lượng qua extensions riêng.
+In TLS 1.2, cipher suite names typically combine **key exchange/authentication + symmetric cipher + hash** (e.g., `ECDHE_RSA_...`). In TLS 1.3, cipher suites select mainly the **AEAD symmetric cipher and hash**, while key exchange and signature algorithms are negotiated via separate extensions.
 
-Không tìm chuỗi ECDHE trong **TLS_AES_128_GCM_SHA256** rồi kết luận phiên không dùng ephemeral key exchange. Cần xem **supported_groups, key_share, signature_algorithms** và các quyết định TLS 1.3 liên quan.
+Never look at **`TLS_AES_128_GCM_SHA256`**, see no "ECDHE," and conclude the session lacks ephemeral key exchange. Inspect **`supported_groups`, `key_share`, `signature_algorithms`**, and corresponding TLS 1.3 decisions.
 
-### 5.4. Legacy fields thường làm người mới đọc PCAP hiểu nhầm
+### 5.4. Legacy Fields Commonly Mislead New PCAP Readers
 
-Trong **TLS 1.3 ClientHello**:
+In a **TLS 1.3 ClientHello**:
 
-- **legacy_version** thường mang **0x0303** (TLS 1.2) để tương thích.
-- Phiên bản đề xuất nằm trong extension **supported_versions**.
-- **legacy_session_id** có thể có giá trị dùng cho middlebox compatibility.
-- Record header version cũng dùng giá trị tương thích.
+- **`legacy_version`** usually carries **`0x0303`** (TLS 1.2) for compatibility.
+- Proposed versions reside in the **`supported_versions`** extension.
+- **`legacy_session_id`** may hold a value for middlebox compatibility.
+- Record header versions also carry compatibility values.
 
-Trong **ServerHello**, phiên bản được chọn cho TLS 1.3 thể hiện qua **supported_versions**; không chỉ nhìn trường legacy_version. Một số phiên có **dummy ChangeCipherSpec** cho middlebox compatibility; nó **không chứng minh TLS 1.3 đã chuyển sang một cách mã hóa cổ điển như TLS 1.2**.
+In **ServerHello**, TLS 1.3 selection appears in **`supported_versions`**; never look solely at `legacy_version`. Some sessions emit a **dummy ChangeCipherSpec** for middlebox compatibility; this **does not prove TLS 1.3 fell back to legacy TLS 1.2 encryption**.
 
-### 5.5. Vì sao TLS 1.3 ẩn certificate?
+### 5.5. Why Does TLS 1.3 Hide the Certificate?
 
-TLS 1.3 bảo vệ các message xác thực server sau khi hai bên dẫn xuất được handshake traffic secrets. Một passive observer thường chỉ đọc **ClientHello, ServerHello và thông tin outer record**, không thấy thông tin certificate ở các encrypted messages tiếp theo.
+TLS 1.3 protects server authentication messages once both sides derive handshake traffic secrets. A passive observer normally reads only **ClientHello, ServerHello, and outer record headers**, hiding certificate details in subsequent encrypted messages.
 
-Điều này tăng bảo mật metadata, nhưng không làm biến mất mọi rò rỉ: **IP, port, timing, packet sizes** vẫn có thể quan sát; **SNI** thường hiện trong ClientHello nếu chưa dùng ECH; **ALPN được gửi ở một số bước khác nhau và có giới hạn visibility**. Không dùng câu “TLS 1.3 che toàn bộ handshake” khi ClientHello vẫn chứa nhiều trường chưa mã hóa.
+This improves metadata privacy without eliminating all leaks: **IPs, ports, timings, and packet sizes** remain observable; **SNI** typically remains visible in ClientHello unless ECH is used; **ALPN is sent across steps with differing visibility**. Never claim "TLS 1.3 encrypts the entire handshake" when ClientHello still exposes unencrypted fields.
 
-## 6. Giải mã ClientHello: Những câu hỏi quan trọng nhất
+## 6. Decoding ClientHello: The Most Important Questions
 
-### 6.1. ClientHello là đề xuất, không phải quyết định cuối cùng
+### 6.1. ClientHello Is a Proposal, Not a Final Decision
 
-Một ClientHello có thể chứa:
+A ClientHello can contain:
 
-| Thành phần | Client cung cấp | Điều có thể kết luận |
+| Component | Supplied by Client | What Can Be Concluded |
 | --- | --- | --- |
-| **Random** | 32-byte random field | Dữ liệu phục vụ bắt tay, không phải khóa bí mật |
-| **legacy_version** | Giá trị tương thích | Không tự xác định TLS 1.3 hay TLS 1.2 |
-| **Session ID / legacy_session_id** | Dữ liệu liên quan phiên/tương thích | Không đủ chứng minh resumption thành công |
-| **Cipher Suites** | Danh sách suite client đề xuất | Không chứng minh suite nào được chọn |
-| **Compression Methods** | Trường tương thích theo phiên bản | Không suy ra compression nội dung được phép |
-| **Extensions** | SNI, ALPN, key shares, signature algorithms... | Phải hiểu extension và phiên bản cụ thể |
+| **Random** | 32-byte random field | Handshake input, not a secret key |
+| **legacy_version** | Compatibility value | Does not distinguish TLS 1.3 from TLS 1.2 alone |
+| **Session ID / legacy_session_id** | Session/compatibility value | Insufficient to prove resumption succeeded |
+| **Cipher Suites** | List of suites client proposes | Does not prove which suite was chosen |
+| **Compression Methods** | Compatibility field per version | Does not imply content compression is allowed |
+| **Extensions** | SNI, ALPN, key shares, signature algorithms... | Must interpret each extension and version |
 
-**Cặp ClientHello–ServerHello** giúp hiểu client chào gì và server chọn gì trong các phần nhìn thấy. Cần tiếp tục phân tích handshake hoàn tất mới có thể kết luận hai bên thực sự thiết lập phiên bảo vệ thành công.
+The **ClientHello–ServerHello pair** shows what the client offered and what the server selected among visible fields. You must still verify handshake completion to conclude both sides established a protected session.
 
 ### 6.2. SNI — Server Name Indication
 
-**SNI** là extension cho client báo hostname mục tiêu để một server/proxy chia sẻ IP có thể chọn chứng thư và virtual host thích hợp. Ví dụ client kết nối đến **192.0.2.20:443** nhưng gửi SNI **api.lab.example**.
+**SNI** is an extension letting the client signal the target hostname so an IP-sharing server/proxy can pick the right certificate and virtual host. For example, a client connects to **192.0.2.20:443** while sending SNI **`api.lab.example`**.
 
-**Không nên suy diễn:**
+**Avoid these inferences:**
 
-- SNI không nhất thiết là một identity đã được xác thực.
-- SNI do client cung cấp có thể không khớp HTTP Host/:authority.
-- Không phải mọi TLS client đều gửi SNI.
-- SNI có thể bị bảo vệ/ẩn trong những triển khai **Encrypted ClientHello (ECH)**.
-- Một IP có thể phục vụ nhiều tên SNI và một hostname có thể phân giải nhiều IP.
+- SNI is not necessarily an authenticated identity.
+- Client-supplied SNI may mismatch HTTP `Host`/`:authority`.
+- Not every TLS client sends SNI.
+- SNI may be protected/hidden by **Encrypted ClientHello (ECH)** deployments.
+- One IP can serve many SNIs, and one hostname can resolve to many IPs.
 
-Khi phân tích **SNI mismatch**, cần kiểm tra TLS certificate SAN, HTTP routing và policy của reverse proxy. Một thiết bị mạng **chỉ lọc dựa SNI nhìn thấy** không tự xác minh server identity hoặc application authorization.
+When troubleshooting **SNI mismatches**, inspect TLS certificate SANs, HTTP routing, and reverse proxy policies. Network devices **filtering solely on visible SNI** do not verify server identity or application authorization.
 
 ### 6.3. ALPN — Application-Layer Protocol Negotiation
 
-**ALPN** cho phép thỏa thuận protocol ứng dụng trên cùng kết nối TLS. Ví dụ client có thể đề xuất **h2** (HTTP/2) và **http/1.1**.
+**ALPN** negotiates the application protocol riding inside TLS. For instance, a client may offer **`h2`** (HTTP/2) and **`http/1.1`**.
 
-- **ClientHello ALPN list** là các lựa chọn client đề xuất.
-- Với **TLS 1.2**, thông tin lựa chọn có thể nằm trong ServerHello và thường nhìn thấy trong capture.
-- Với **TLS 1.3**, lựa chọn ALPN của server nằm trong **EncryptedExtensions**, thường **không nhìn thấy khi không giải mã**.
-- Không thấy ALPN không chứng minh không có HTTP; một số ứng dụng có cơ chế mặc định hoặc giao thức riêng.
-- Không được gán protocol **h2** chỉ vì client đề xuất nó; phải xác định server đã chọn nếu cần kết luận.
+- **ClientHello ALPN list** contains client proposals.
+- In **TLS 1.2**, the server's selection can appear in ServerHello and is usually visible in captures.
+- In **TLS 1.3**, the server's ALPN choice resides in **EncryptedExtensions**, usually **invisible without decryption**.
+- Missing ALPN does not prove absence of HTTP; apps may use defaults or custom protocols.
+- Never attribute **`h2`** just because the client offered it; confirm what the server selected when concluding.
 
-Ví dụ kiểm thử lỗi: client chỉ hỗ trợ **h2** nhưng upstream proxy/application không hỗ trợ protocol tương thích. Đối chiếu **ALPN offered, ALPN selected (nếu có), TLS logs và HTTP protocol logs** trước khi quy lỗi cho TCP.
+Example test failure: client supports only **`h2`**, while upstream proxy/app lacks compatible protocol support. Correlate **offered ALPN, selected ALPN (if visible), TLS logs, and HTTP protocol logs** before blaming TCP.
 
-### 6.4. supported_versions và việc thương lượng TLS phiên bản
+### 6.4. `supported_versions` and TLS Version Negotiation
 
-ClientHello TLS 1.3 thường mang extension **supported_versions** có thể đề xuất TLS 1.3 cùng TLS 1.2 (tùy client policy). Server chọn phiên bản và biểu thị theo cơ chế tương ứng.
+A TLS 1.3 ClientHello normally carries the **`supported_versions`** extension offering TLS 1.3 alongside TLS 1.2 (per client policy). The server picks the version and signals per version rules.
 
-Những câu hỏi:
+Questions to ask:
 
-1. Client **đề xuất** phiên bản nào?
-2. Server **chọn** phiên bản nào?
-3. Có gateway trung gian tạo **hai TLS sessions khác phiên bản** không?
-4. Có fallback do phiên bản, cipher suites hay cấu hình server?
-5. Có chứng cứ handshake kết thúc thành công không?
+1. Which versions did the client **offer**?
+2. Which version did the server **select**?
+3. Does an intermediate gateway create **two TLS sessions with different versions**?
+4. Was there a fallback due to versions, cipher suites, or server config?
+5. Is there evidence the handshake completed?
 
-**Không báo “server dùng TLS 1.2” chỉ vì ClientHello legacy_version là 0x0303**. Đây là lỗi đọc capture TLS 1.3 rất thường gặp.
+**Never report "the server uses TLS 1.2" just because ClientHello `legacy_version` is `0x0303`.** This is a very common TLS 1.3 PCAP reading mistake.
 
-### 6.5. supported_groups và key_share
+### 6.5. `supported_groups` and `key_share`
 
-Trong TLS 1.3, client có thể thông báo **supported_groups** (các nhóm trao đổi khóa được hỗ trợ) và gửi một hoặc nhiều **key_share entries**. Server chọn group/key share phù hợp hoặc yêu cầu client thử lại.
+In TLS 1.3, the client advertises **`supported_groups`** (key-exchange groups) and sends one or more **`key_share` entries**. The server selects a matching group/key share or asks the client to retry.
 
-**Key share không phải private key**. Trong handshake trao đổi khóa kiểu ephemeral Diffie–Hellman, bytes public key share có thể được quan sát; không vì thấy public share mà suy ra đủ bí mật để giải mã phiên.
+**A key share is not a private key.** In ephemeral Diffie–Hellman key exchange, public key share bytes are observable; seeing public shares never reveals enough secret material to decrypt the session.
 
-Khi điều tra **handshake_failure/illegal_parameter**, cần xem:
+When investigating **`handshake_failure`/`illegal_parameter`**, check:
 
-- Client và server có nhóm tương thích không?
-- HelloRetryRequest có xuất hiện không?
-- Các key shares có khớp nhóm được chọn?
-- Có middlebox hoặc policy làm hỏng extension?
-- TLS implementation có hỗ trợ nhóm/thuật toán được triển khai?
+- Do client and server share a compatible group?
+- Did a `HelloRetryRequest` occur?
+- Do key shares match the chosen group?
+- Did a middlebox or policy corrupt extensions?
+- Do TLS implementations support the deployed groups/algorithms?
 
-Không tự suy ra **độ an toàn tổng thể** chỉ từ tên group: còn thuật toán chữ ký, certificate, implementation, policy, trust và trạng thái cập nhật.
+Never infer **overall security posture** solely from a group name: signature algorithms, certificates, implementations, policies, trust, and patch status also matter.
 
-### 6.6. signature_algorithms và authentication
+### 6.6. `signature_algorithms` and Authentication
 
-**signature_algorithms** mô tả những thuật toán/kiểu chữ ký liên quan client hỗ trợ cho handshake/certificate validation theo phiên bản. Nó **không phải** danh sách tất cả certificate chains được client chấp nhận.
+**`signature_algorithms`** lists signature schemes/types supported by the client for handshake/certificate validation per version. It is **not** a list of all certificate chains trusted by the client.
 
-Một lỗi có thể xuất hiện khi client/server không có thuật toán chữ ký tương thích, cert key type không phù hợp hoặc chain bị policy từ chối. Cần ghép **handshake message + server/client TLS logs + certificate details** nếu TLS 1.3 không cho nhìn certificate.
+Failures arise when client/server lack a common signature algorithm, certificate key types mismatch, or policies reject a chain. Combine **handshake messages + client/server TLS logs + certificate details** when TLS 1.3 hides certificates.
 
-### 6.7. GREASE và extension lạ
+### 6.7. GREASE and Unfamiliar Extensions
 
-Một số client gửi các giá trị **GREASE** (Generate Random Extensions And Sustain Extensibility) để kiểm tra khả năng bỏ qua những giá trị chưa biết. Những giá trị trông “lạ” trong cipher suite/extension/group lists **không tự chứng minh packet bị hỏng hay là tấn công**.
+Some clients inject **GREASE** (Generate Random Extensions And Sustain Extensibility) values to test tolerance for unknown values. "Weird" values in cipher suites, extensions, or group lists **do not prove corrupted packets or an attack**.
 
-Wireshark thường có khả năng nhận diện các giá trị GREASE được biết. Đừng tạo báo cáo chỉ vì “unknown extension” mà không đối chiếu implementation/version và chuẩn mở rộng.
+Wireshark usually recognizes known GREASE values. Never file an incident report solely over an "unknown extension" without checking implementations, versions, and extension specs.
 
-### 6.8. pre_shared_key, psk_key_exchange_modes và early_data
+### 6.8. `pre_shared_key`, `psk_key_exchange_modes`, and `early_data`
 
-Khi client hỗ trợ **resumption**, ClientHello TLS 1.3 có thể mang thông tin PSK identities/binders, cùng **psk_key_exchange_modes** và các extensions khác. **PSK identity/binder không phải session secret để dùng giải mã**.
+When supporting **resumption**, a TLS 1.3 ClientHello may carry PSK identities/binders, **`psk_key_exchange_modes`**, and related extensions. **PSK identities/binders are not session secrets for decryption.**
 
-Khi bắt lại PCAP:
+When inspecting PCAPs:
 
-- Thấy extension **pre_shared_key** chỉ chứng minh **client đề xuất** một cơ chế PSK/resumption.
-- Phải xem **ServerHello selection** và trạng thái phiên mới biết server có chấp nhận hay không.
-- Nếu **early_data** được chào, chưa chắc server cho phép 0-RTT.
-- TLS 1.3 PSK resumption có nhiều chế độ/key establishment; không mặc định mỗi phiên đều có certificate mới.
+- Seeing **`pre_shared_key`** only proves the **client offered** PSK/resumption.
+- Inspect **ServerHello selection** and session state to know whether the server accepted it.
+- Even if **`early_data`** is offered, the server may reject 0-RTT.
+- TLS 1.3 PSK resumption has multiple key-establishment modes; do not expect a fresh certificate in every session.
 
-## 7. Đọc ServerHello và nhận diện thương lượng thực tế
+## 7. Reading ServerHello and Identifying Actual Negotiation
 
-### 7.1. ServerHello: Kết quả lựa chọn trong trường hợp bình thường
+### 7.1. ServerHello: The Selected Result in Normal Cases
 
-ServerHello thường chứa **server random, session ID compatibility value, selected cipher suite và các extensions** theo phiên bản. Những gì đã được chọn phải được đánh giá **cùng ClientHello**, không dùng ServerHello đơn lẻ.
+ServerHello normally holds **server random, session ID compatibility value, selected cipher suite, and version-appropriate extensions**. Evaluate what was selected **alongside ClientHello**, never in isolation.
 
-Ví dụ tình huống giả lập:
+Hypothetical scenario:
 
 ~~~text
 ClientHello:
@@ -394,122 +394,122 @@ After ServerHello:
   encrypted application traffic after completion
 ~~~
 
-**Tất cả trường là dữ liệu minh họa.** Không gán lựa chọn ALPN **h2** nếu chưa nhìn thấy EncryptedExtensions đã giải mã hoặc endpoint logs; ClientHello offered list chưa xác định lựa chọn server.
+**All fields are illustrative.** Never state ALPN **`h2`** was selected unless decrypted EncryptedExtensions or endpoint logs confirm it; ClientHello's offered list does not determine server selection.
 
-### 7.2. HelloRetryRequest (HRR) của TLS 1.3
+### 7.2. TLS 1.3 HelloRetryRequest (HRR)
 
-TLS 1.3 có **HelloRetryRequest** khi server cần client gửi ClientHello tiếp theo, chẳng hạn để dùng key share/group phù hợp. HRR được mã hóa theo **cấu trúc ServerHello với một giá trị random đặc biệt**, nên công cụ phân tích có thể hiển thị như một dạng ServerHello/HRR.
+TLS 1.3 uses **HelloRetryRequest** when the server needs the client to send an updated ClientHello, such as supplying a matching key share/group. HRR uses the **ServerHello wire structure with a special random value**, so analyzers may display it as ServerHello/HRR.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: ClientHello #1 (không có key share phù hợp)
-    S-->>C: HelloRetryRequest (chỉ định yêu cầu)
-    C->>S: ClientHello #2 (đã điều chỉnh)
+    C->>S: ClientHello #1 (lacks matching key share)
+    S-->>C: HelloRetryRequest (specifies requirement)
+    C->>S: ClientHello #2 (adjusted)
     S-->>C: ServerHello
     S-->>C: Encrypted handshake flight
     C->>S: Encrypted Finished
 ~~~
 
-**Hai ClientHello trong cùng TLS connection không tự là retransmission hoặc hai phiên độc lập.** Phân biệt:
+**Two ClientHellos in one TLS connection are not automatically retransmissions or two separate sessions.** Distinguish:
 
-- **TCP retransmission:** trùng cùng bytes/sequence range được gửi lại.
-- **HRR:** client có **ClientHello #2 mới** để đáp ứng yêu cầu server.
-- **TCP connection mới:** có 5-tuple/start time hoặc TCP stream khác.
+- **TCP retransmission:** identical bytes/sequence range resent.
+- **HRR:** client sends a **new ClientHello #2** fulfilling the server's request.
+- **New TCP connection:** different 5-tuple/start time or `tcp.stream`.
 
-Nếu HRR xuất hiện thường xuyên, có thể xem **key_share policy/group compatibility và latency cost**. HRR không tự là vulnerability.
+If HRR occurs frequently, examine **`key_share` policy/group compatibility and latency cost**. HRR itself is not a vulnerability.
 
-### 7.3. Đàm phán không thành công và downgrade
+### 7.3. Negotiation Failures and Downgrades
 
-Một số nguyên nhân:
+Common causes:
 
-- Không có TLS protocol versions giao nhau.
-- Không có cipher suites hoặc nhóm trao đổi khóa/thuật toán ký phù hợp.
-- Server policy yêu cầu certificate/mTLS mà client chưa đáp ứng.
-- SNI routing tới sai listener/certificate.
-- Middlebox làm thay đổi/hủy gói.
+- No overlapping TLS protocol versions.
+- No compatible cipher suites, key-exchange groups, or signature schemes.
+- Server policy requires client certificate/mTLS unmet by client.
+- SNI routing hits the wrong listener/certificate.
+- Middlebox alters or drops packets.
 
-**TLS downgrade** là chủ đề riêng: không gọi mọi TLS 1.2 connection là downgrade attack. Phải xem **client/server capabilities, security policy, fallback mechanism và bằng chứng cụ thể**. TLS có các cơ chế chống downgrade tương ứng; TLS 1.3 có dấu hiệu downgrade trong server random khi đàm phán xuống những phiên bản nhất định, còn một số TLS clients cũ sử dụng **TLS_FALLBACK_SCSV** theo điều kiện.
+**TLS downgrade** is a distinct topic: never call every TLS 1.2 connection a downgrade attack. Examine **client/server capabilities, security policies, fallback mechanisms, and concrete evidence**. TLS includes downgrade protections; TLS 1.3 embeds downgrade signals in server random when negotiating lower versions, and legacy clients may use **`TLS_FALLBACK_SCSV`** where applicable.
 
-Việc xác định **server đã chọn phiên bản thấp nhất hợp lệ do policy** khác với xác nhận có tấn công ép phiên bản xuống. Không được khẳng định MITM chỉ từ một handshake TLS 1.2 trong hệ thống còn hỗ trợ TLS 1.3.
+Observing **the server chose a valid lower version allowed by policy** differs from confirming an active version-downgrade attack. Never claim MITM solely because a TLS 1.2 handshake occurred in a system that still allows TLS 1.2.
 
-### 7.4. Cipher suite và security posture
+### 7.4. Cipher Suites and Security Posture
 
-Một bảng kiểm tra phù hợp:
+A practical check table:
 
-| Điều quan sát | Nên làm |
+| Observation | Recommended Action |
 | --- | --- |
-| Server chọn TLS 1.3 AEAD suite được policy hỗ trợ | Kiểm tra handshake/identity và ứng dụng |
-| TLS 1.2 vẫn hoạt động ở môi trường yêu cầu TLS 1.3-only | Đối chiếu listener/proxy policy, exception và test |
-| Cipher suite không tương thích với client | Xem offered/selected lists và server logs |
-| Legacy/obsolete protocols xuất hiện | Xem đúng hop, inventory và kế hoạch deprecate |
-| ClientHello chứa nhiều cipher suites lạ | Phân biệt GREASE, implementation specifics, policy |
+| Server chooses policy-approved TLS 1.3 AEAD suite | Inspect handshake/identity and application |
+| TLS 1.2 still used in a TLS 1.3-only environment | Check listener/proxy policy, exceptions, and tests |
+| Cipher suite incompatible with client | Compare offered/selected lists and server logs |
+| Legacy/obsolete protocols appear | Locate exact hop, inventory, and deprecation plan |
+| ClientHello lists unfamiliar cipher suites | Distinguish GREASE, client library quirks, policy |
 
-Không cần lưu toàn bộ TLS handshake bytes của mọi user để đánh giá posture; nhiều môi trường có thể dùng **server TLS logs, scanner được ủy quyền và selected version/cipher telemetry** ở ingress/gateway.
+You do not need to retain full TLS handshake bytes for every user to assess posture; many environments use **server TLS logs, authorized scanners, and selected version/cipher telemetry** at ingress/gateways.
 
-## 8. Certificate handshake: Thấy certificate chưa có nghĩa tin cậy
+## 8. Certificate Handshake: Seeing a Certificate Does Not Mean Trust
 
-### 8.1. Certificate chain và các khái niệm cần quan sát
+### 8.1. Certificate Chains and Fields to Observe
 
-Trong kết nối sử dụng chứng thư X.509, thông tin quan trọng gồm:
+In connections using X.509 certificates, key items include:
 
-- **Subject và Subject Alternative Name (SAN)**: danh tính/hostname được chứng thư khai báo.
-- **Issuer**: CA ký chứng thư hoặc định danh bên phát hành.
-- **Validity**: notBefore/notAfter.
-- **Public key và thuật toán chữ ký**: phục vụ xác minh chain/handshake.
-- **Basic Constraints / Key Usage / Extended Key Usage**: hạn chế vai trò CA và mục đích.
-- **Authority/Subject Key Identifier** và các thông tin hỗ trợ path-building.
-- **Certificate chain/intermediates** mà server gửi trong handshake phù hợp.
-- **Trust anchor** của client (thường trong trust store) và policy validation.
+- **Subject and Subject Alternative Name (SAN)**: declared identities/hostnames.
+- **Issuer**: signing CA or issuer identity.
+- **Validity**: `notBefore`/`notAfter`.
+- **Public key and signature algorithm**: supports chain/handshake verification.
+- **Basic Constraints / Key Usage / Extended Key Usage**: CA role and purpose constraints.
+- **Authority/Subject Key Identifiers** and path-building fields.
+- **Certificate chain/intermediates** sent by the server in appropriate handshakes.
+- **Client trust anchor** (usually in client trust store) and validation policy.
 
-**Certificate message không xác minh chain hộ client.** Nó mang một hoặc nhiều chứng thư; client phải thực hiện **trust/path validation, hostname validation, validity/purpose checks** và các yêu cầu khác theo profile. Một server có thể gửi chain thiếu intermediate hoặc dùng chứng thư khác với hostname.
+**A Certificate message does not validate the chain for the client.** It delivers one or more certificates; the client must execute **trust/path validation, hostname validation, validity/purpose checks**, and profile rules. A server might omit an intermediate or send a certificate mismatched with the hostname.
 
-### 8.2. TLS 1.2 vs TLS 1.3 certificate visibility
+### 8.2. TLS 1.2 vs. TLS 1.3 Certificate Visibility
 
-| Câu hỏi | TLS 1.2 full handshake | TLS 1.3 full handshake |
+| Question | TLS 1.2 Full Handshake | TLS 1.3 Full Handshake |
 | --- | --- | --- |
-| ClientHello/ServerHello cơ bản có thể thấy? | Thường có | Thường có |
-| Server Certificate plaintext trong PCAP passive? | Thường có trong full handshake dùng cert | Thường **không**, nằm trong encrypted handshake |
-| Có thể kiểm tra SAN/notAfter chỉ từ PCAP passive? | Có thể nếu có cert đủ | Thường cần endpoint logs hoặc session secrets lab |
-| Client Certificate trong mTLS có thể đọc từ PCAP? | Có thể trong luồng TLS 1.2 bình thường | Thường encrypted |
-| PCAP chứng minh client đã **tin** certificate? | Không tự chứng minh | Không tự chứng minh |
-| Certificate chain lúc resumption? | Có thể không được gửi | PSK-only resumption có thể không gửi cert |
+| Basic ClientHello/ServerHello visible? | Usually yes | Usually yes |
+| Server Certificate plaintext in passive PCAP? | Usually yes in cert-auth full handshake | Usually **no**, inside encrypted handshake |
+| Can SAN/`notAfter` be checked from passive PCAP alone? | Yes if cert is intact | Usually needs endpoint logs or lab session secrets |
+| Can mTLS Client Certificate be read from PCAP? | Possible in normal TLS 1.2 flow | Usually encrypted |
+| Does PCAP prove client **trusted** the certificate? | Does not prove on its own | Does not prove on its own |
+| Certificate chain during resumption? | May be omitted | PSK-only resumption may omit cert |
 
-Khi thấy **TLS 1.3 PCAP không có Certificate message**, không được tuyên bố server “không sử dụng certificate”. Nó có thể đã gửi message **bên trong encrypted application_data records**.
+When a **TLS 1.3 PCAP shows no Certificate message**, never claim the server "uses no certificate." It was likely transmitted **inside encrypted `application_data` records**.
 
-### 8.3. Phân biệt hostname, SNI và HTTP Host
+### 8.3. Distinguishing Hostname, SNI, and HTTP Host
 
-Một HTTPS client thường:
+An HTTPS client normally:
 
-1. Chọn hostname đích từ URL (hoặc service configuration).
-2. Có thể dùng hostname đó làm **SNI**.
-3. Kiểm tra certificate SAN/chain cho tên được yêu cầu theo chính sách.
-4. Khi TLS đã đủ điều kiện, gửi HTTP request với **Host** (HTTP/1.1) hoặc **:authority** (HTTP/2), nếu có HTTP.
+1. Extracts target hostname from the URL (or service config).
+2. Optionally sends that hostname as **SNI**.
+3. Verifies certificate SAN/chain against the requested name per policy.
+4. Once TLS succeeds, sends HTTP with **`Host`** (HTTP/1.1) or **`:authority`** (HTTP/2), if HTTP.
 
-**Ba giá trị có thể khác nhau trong một số kiến trúc** (proxy, IP direct, domain fronting attempts, custom SNI). Không coi SNI là bằng chứng cert hợp lệ hoặc là client đã thực hiện HTTP GET.
+**These three values can differ in certain architectures** (proxies, direct IP access, domain fronting attempts, custom SNI). Never treat SNI as proof of valid certificates or that the client executed an HTTP GET.
 
-### 8.4. Vai trò CertificateVerify và Finished
+### 8.4. Roles of CertificateVerify and Finished
 
-- **CertificateVerify** (trong phiên bản có message phù hợp) chứng minh thực thể đang tham gia handshake sở hữu private key thích hợp liên quan chứng thư và transcript.
-- **Finished** xác nhận các bên tính toán được bí mật phù hợp và có cùng transcript kỳ vọng theo cơ chế TLS.
+- **CertificateVerify** (in versions using it) proves the handshake participant possesses the private key bound to the certificate over the handshake transcript.
+- **Finished** confirms both sides derived matching secrets and share the expected handshake transcript.
 
-Sự hiện diện của một message trên dây **không tự chứng minh phía nhận đã chấp nhận nó**. Để biết xác minh thành công, phải xem **handshake tiến triển, application data, endpoint/library return codes và TLS logs**.
+Observing these messages on the wire **does not prove the peer accepted them**. Confirming acceptance requires **handshake progression, application data, endpoint/library return codes, and TLS logs**.
 
-### 8.5. Chain khác trust store
+### 8.5. Chain vs. Trust Store
 
-Server có thể gửi leaf và intermediate certificates, trong khi **root CA trust anchor** nằm trong trust store phía client; root thường không cần gửi trong chain. Một passive capture có thể chứa leaf/intermediate nhưng **không cho biết client tin root nào** hoặc đã kiểm tra revocation theo policy nào.
+Servers usually send leaf and intermediate certificates, while the **root CA trust anchor** resides in the client's trust store and is normally omitted from the wire chain. A passive capture holding leaf/intermediate certificates **cannot reveal which roots the client trusts** or how revocation is checked.
 
-Khi điều tra lỗi **unknown_ca, certificate_unknown, bad_certificate, certificate_expired** hay lỗi hostname:
+When investigating **`unknown_ca`, `certificate_unknown`, `bad_certificate`, `certificate_expired`**, or hostname errors:
 
-- Xác định **đúng TLS hop** và đúng runtime/trust store (OS, JVM, container, browser, proxy).
-- Đối chiếu **client's requested hostname** và SAN thực.
-- Xem chain/intermediate distribution, validity và EKU.
-- Dùng **endpoint/client logs**; không suy một alert mã hóa của TLS 1.3 thành một mã lỗi chứng thư cụ thể khi không có giải mã.
+- Identify the **exact TLS hop** and runtime/trust store (OS, JVM, container, browser, proxy).
+- Compare the **client's requested hostname** against actual SANs.
+- Check chain/intermediate delivery, validity dates, and EKU.
+- Use **endpoint/client logs**; never guess a specific certificate error from an encrypted TLS 1.3 alert without decryption.
 
-### 8.6. mTLS: Xác minh danh tính client ở handshake
+### 8.6. mTLS: Authenticating Client Identity in the Handshake
 
-Trong **mutual TLS**, server cũng yêu cầu client trình chứng thư và chứng minh sở hữu private key, theo profile/policy. Điều này phổ biến ở **service-to-service, API gateways, VPN/tunnel controls** và một số hệ thống quản trị.
+In **mutual TLS**, the server also requires the client to present a certificate and prove private key possession per profile/policy. Common in **service-to-service, API gateways, VPN/tunnel controls**, and admin systems.
 
 ~~~mermaid
 sequenceDiagram
@@ -523,194 +523,194 @@ sequenceDiagram
     Note over C,S: TLS 1.3 example, assuming certificate authentication succeeds
 ~~~
 
-Sơ đồ là **ví dụ TLS 1.3 mTLS**, lược bỏ các nhánh/biến thể như PSK resumption và post-handshake client authentication. Thứ tự và khả năng nhìn thấy khác ở **TLS 1.2**; đặc biệt, trong TLS 1.3, **CertificateRequest và client Certificate** trong handshake thường bị mã hóa sau ServerHello. Nếu client không có certificate phù hợp hoặc bị từ chối, luồng sẽ không hoàn tất như sơ đồ.
+This diagram shows a **TLS 1.3 mTLS example**, omitting PSK resumption and post-handshake client auth variants. Ordering and visibility differ in **TLS 1.2**; specifically, in TLS 1.3, **CertificateRequest and client Certificate** in the handshake are normally encrypted after ServerHello. If the client lacks a valid cert or is rejected, the flow terminates prematurely.
 
-**mTLS xác thực peer/workload**, không tự cấp quyền trên từng API path, tenant hay dữ liệu nghiệp vụ. Backend/API gateway vẫn cần policy ánh xạ danh tính chứng thư sang quyền.
+**mTLS authenticates the peer/workload**; it does not grant authorization over individual API paths, tenants, or business data. Backends/API gateways still need policies mapping certificate identity to permissions.
 
-## 9. Resumption, Session Ticket và 0-RTT: Không phải mọi phiên đều có full handshake
+## 9. Resumption, Session Tickets, and 0-RTT: Not Every Session Uses a Full Handshake
 
-### 9.1. Vì sao cần session resumption?
+### 9.1. Why Session Resumption?
 
-Nếu một ứng dụng tạo nhiều TLS connections tới cùng dịch vụ, thực hiện full handshake và certificate authentication mỗi lần có thể tăng latency/CPU. **Session resumption** cho phép sử dụng thông tin từ phiên trước theo cơ chế của TLS version/implementation để giảm thao tác.
+When an application opens many TLS connections to the same service, running full handshakes and certificate auth every time adds latency and CPU overhead. **Session resumption** reuses prior session state per TLS version/implementation to reduce overhead.
 
-Trong TLS 1.2 có các cơ chế resumption dựa trên **session ID hoặc session ticket**. TLS 1.3 sử dụng cơ chế **PSK-based resumption**, thường gắn với NewSessionTicket và các PSK identities/binders trong ClientHello kế tiếp.
+TLS 1.2 uses **session IDs or session tickets**. TLS 1.3 uses **PSK-based resumption**, typically tied to `NewSessionTicket` and PSK identities/binders in subsequent ClientHellos.
 
-**Không lấy một TLS 1.3 ClientHello có session ID field làm bằng chứng resumption.** legacy_session_id thường dùng cho middlebox compatibility; phải xem PSK offer/acceptance và trạng thái handshake.
+**Never treat a TLS 1.3 ClientHello containing a session ID field as proof of resumption.** `legacy_session_id` is commonly populated for middlebox compatibility; inspect PSK offers/acceptance and session state.
 
-### 9.2. Full vs resumed TLS 1.2
+### 9.2. Full vs. Resumed TLS 1.2
 
-| Đặc điểm | TLS 1.2 full handshake | TLS 1.2 resumed/abbreviated |
+| Characteristic | TLS 1.2 Full Handshake | TLS 1.2 Resumed/Abbreviated |
 | --- | --- | --- |
-| Server Certificate | Thường được gửi khi dùng cert auth | Có thể không cần gửi lại |
-| ServerKeyExchange | Có ở nhiều ECDHE full handshakes | Không giống full handshake |
-| Session ID/ticket | Có thể thiết lập cơ chế cho lần sau | Được dùng/đề xuất để nối lại |
-| Round trips | Nhiều hơn resumption theo luồng điển hình | Có thể giảm |
-| Khả năng đọc cert từ capture riêng của phiên | Có thể nếu đầy đủ và full | Có thể không có cert mới |
+| Server Certificate | Usually sent with cert auth | May be omitted |
+| ServerKeyExchange | Present in many ECDHE full handshakes | Differs from full handshake |
+| Session ID/ticket | May establish state for future use | Used/proposed to resume |
+| Round trips | More than resumption in typical flow | Potentially reduced |
+| Readable cert in single-session capture | Possible if complete and full | May contain no new cert |
 
-Nếu phiên resumed không gửi certificate, **không được gọi đó là “HTTPS không xác thực máy chủ”** chỉ dựa vào PCAP. Nó có thể dựa vào state đã được thiết lập từ phiên trước; cần **endpoint TLS session logs** và chính sách resumption.
+If a resumed session omits the certificate, **do not call it "unauthenticated HTTPS"** solely from PCAP. It relies on state established in an earlier session; inspect **endpoint TLS session logs** and resumption policies.
 
-### 9.3. TLS 1.3 PSK resumption
+### 9.3. TLS 1.3 PSK Resumption
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    Note over C,S: Phiên trước đã xác thực và thiết lập resumption state
-    S-->>C: NewSessionTicket (được bảo vệ, post-handshake)
-    Note over C,S: Kết nối TLS mới
+    Note over C,S: Prior session authenticated and established resumption state
+    S-->>C: NewSessionTicket (protected, post-handshake)
+    Note over C,S: New TLS connection
     C->>S: ClientHello + pre_shared_key + binder
-    S-->>C: ServerHello (PSK selection nếu được chấp nhận)
+    S-->>C: ServerHello (PSK selection if accepted)
     S-->>C: Encrypted handshake flight
     C->>S: Finished
     Note over C,S: Application data protected
 ~~~
 
-Trong TLS 1.3, **NewSessionTicket là post-handshake message và được bảo vệ**; khi chỉ có passive capture, bạn không nhìn thấy cấu trúc ticket nếu không có session secrets. Một client có thể đề xuất PSK nhưng server từ chối và thực hiện full handshake.
+In TLS 1.3, **`NewSessionTicket` is a protected post-handshake message**; passive captures without session secrets cannot parse ticket contents. A client may offer PSK, yet the server can decline and fall back to a full handshake.
 
-### 9.4. 0-RTT early data
+### 9.4. 0-RTT Early Data
 
-**TLS 1.3 0-RTT** cho phép một client có resumption state từ trước gửi **early application data** trong flight đầu, khi server/policy hỗ trợ. Nó giảm latency nhưng **không cung cấp cùng khả năng chống replay như dữ liệu của phiên 1-RTT thông thường**.
+**TLS 1.3 0-RTT** lets a client with prior resumption state send **early application data** in its first flight when supported by server/policy. It cuts latency yet **lacks the replay protection of standard 1-RTT data**.
 
-Điều cần phân biệt:
+Key distinctions:
 
-- **ClientHello early_data extension / early records**: client đề xuất/sử dụng cơ chế theo state.
-- **Server acceptance**: server có thể từ chối early data; phải xem response hoặc endpoint logs.
-- **0-RTT replay risk**: ứng dụng phải thiết kế/giới hạn các operations phù hợp, ví dụ tránh xử lý lại tác vụ không idempotent nếu không có biện pháp bảo vệ.
-- **0-RTT không có nghĩa thiếu mã hóa**: early data được bảo vệ bằng secrets dẫn xuất từ resumption state, nhưng có thuộc tính an ninh khác.
+- **ClientHello `early_data` extension / early records**: client proposes/sends early data per state.
+- **Server acceptance**: server can reject early data; verify via response or endpoint logs.
+- **0-RTT replay risk**: applications must restrict/protect operations—e.g., avoiding non-idempotent actions without anti-replay controls.
+- **0-RTT is not unencrypted**: early data is encrypted under secrets derived from resumption state, though with distinct security properties.
 
-**Một record Application Data xuất hiện trước ServerHello không đủ kết luận chắc chắn 0-RTT hợp lệ**, vì cần xác định đúng TLS stream, extension/PSK state và tính đầy đủ của capture.
+**Seeing an Application Data record before ServerHello is insufficient to confirm valid 0-RTT** without verifying the TLS stream, extensions/PSK state, and capture completeness.
 
-### 9.5. Session ticket, expiry và incident response
+### 9.5. Session Tickets, Expiry, and Incident Response
 
-Khi điều tra một certificate/identity vừa bị thu hồi hoặc proxy vừa đổi policy, **resumption state và existing connections** có thể làm client không gửi lại full certificate handshake ngay lập tức. Cần kiểm tra:
+When investigating a revoked certificate/identity or updated proxy policy, **resumption state and existing connections** can keep clients from immediately executing fresh certificate handshakes. Check:
 
-1. Resumption ticket lifetime và server key rotation theo triển khai.
-2. Server có kiểm tra lại quyền/identity khi resumption không?
-3. Client có dùng long-lived connections thay vì tạo phiên mới?
-4. Sự thay đổi certificate/truststore có tác động tới existing/resumed sessions ra sao?
-5. Có cách revoke/expire session phù hợp theo business risk không?
+1. Resumption ticket lifetime and server ticket-key rotation.
+2. Whether the server re-checks authorization/identity on resumption.
+3. Whether clients reuse long-lived connections instead of opening new ones.
+4. How certificate/truststore changes affect existing/resumed sessions.
+5. Whether sessions can be expired/revoked appropriately for business risk.
 
-Không dùng “không nhìn thấy Certificate trong PCAP” làm bằng chứng server bỏ qua xác thực sau một thay đổi certificate.
+Never use "Certificate absent from PCAP" as proof the server bypassed authentication after a certificate update.
 
-## 10. TLS Alert, lỗi xác thực và đóng kết nối
+## 10. TLS Alerts, Authentication Failures, and Connection Teardown
 
-### 10.1. TLS Alert là gì?
+### 10.1. What Is a TLS Alert?
 
-**Alert protocol** báo trạng thái lỗi hoặc đóng an toàn một TLS connection theo ngữ cảnh. Một số alert descriptions thường gặp:
+The **Alert protocol** signals errors or orderly connection closure per context. Common alert descriptions:
 
-| Alert | Giả thuyết cần xem | Không nên kết luận |
+| Alert | Hypotheses to Check | What Not to Conclude |
 | --- | --- | --- |
-| **handshake_failure** | Không thống nhất TLS parameters hoặc policy | Chắc chắn do certificate hết hạn |
-| **protocol_version** | Version không được hỗ trợ/chấp nhận | Chắc chắn một downgrade attack |
-| **insufficient_security** | Không chấp nhận mức bảo mật được đề xuất | Lỗi mạng vật lý |
-| **unknown_ca** | Trust anchor/chain không được chấp nhận theo endpoint | Certificate leaf chắc chắn giả |
-| **bad_certificate** | Certificate không hợp lệ theo logic của peer | Một lý do cụ thể nếu không có logs |
-| **certificate_expired** | Chứng thư nằm ngoài validity period theo bên kiểm tra | Đồng hồ luôn chính xác hoặc cert thuộc đúng hop |
-| **certificate_required** | Chứng thư client bắt buộc nhưng không được cung cấp theo profile | Server certificate hỏng |
-| **decrypt_error** | Một bước xác minh mật mã thất bại | Chắc chắn kẻ khác sửa gói |
-| **illegal_parameter** | Một thông số message bị coi không hợp lệ | Chắc chắn lỗi của client |
-| **unexpected_message** | Message không đúng trạng thái dự kiến | Chắc chắn middlebox tấn công |
-| **close_notify** | Bên gửi thông báo đóng TLS theo semantics | Handshake thất bại |
+| **`handshake_failure`** | Mismatched TLS parameters or policy | Definitely expired certificate |
+| **`protocol_version`** | Unsupported/unacceptable TLS version | Definitely a downgrade attack |
+| **`insufficient_security`** | Proposed security level rejected | Physical network fault |
+| **`unknown_ca`** | Trust anchor/chain unaccepted by peer | Leaf certificate definitely forged |
+| **`bad_certificate`** | Certificate invalid per peer logic | Specific reason without logs |
+| **`certificate_expired`** | Certificate outside validity per checker | Clocks always accurate or right hop checked |
+| **`certificate_required`** | Mandatory client cert missing per profile | Server certificate broken |
+| **`decrypt_error`** | Cryptographic verification step failed | Someone definitely tampered with packets |
+| **`illegal_parameter`** | Message field deemed invalid | Definitely client bug |
+| **`unexpected_message`** | Message out of expected state | Definitely middlebox attack |
+| **`close_notify`** | Peer signals orderly TLS closure per semantics | Handshake failed |
 
-Tùy phiên bản, một số alert descriptions có thể không áp dụng hoặc được dùng khác. **TLS 1.3 thường bảo vệ các Alerts sau khi có khóa**, nên passive capture không có secrets có thể **không thấy mã alert thực**; lúc đó cần endpoint/server TLS library logs.
+Depending on version, alert descriptions may vary or not apply. **TLS 1.3 normally encrypts alerts once keys are active**, so passive captures without secrets **cannot read the actual alert code**; rely on endpoint/server TLS library logs.
 
-### 10.2. Alert level và message là hai thứ khác nhau
+### 10.2. Alert Level and Message Are Separate
 
-Trong những phiên bản cũ, alert có trường **level** như warning/fatal và description. Trong TLS 1.3, cách xử lý mức cảnh báo có thay đổi theo đặc tả. Không áp dụng cơ học “warning luôn bỏ qua được” hoặc “mọi record type 21 đều là fatal”.
+Older versions paired an alert **level** (warning/fatal) with a description. TLS 1.3 updates alert-level semantics per specification. Do not mechanically assume "warnings are always ignorable" or "every record type 21 is fatal."
 
-**Không có plaintext Alert** không đồng nghĩa không có TLS error. Một số server chấm dứt kết nối bằng TCP FIN/RST, đóng socket do proxy timeout hoặc gửi alert đã mã hóa.
+**Absence of a plaintext Alert** does not prove there was no TLS error. Servers may close with TCP FIN/RST, hit a proxy socket timeout, or send an encrypted alert.
 
-### 10.3. TCP RST/FIN khác TLS Alert
+### 10.3. TCP RST/FIN Differs from TLS Alert
 
-| Quan sát | Có thể nói | Chưa thể nói |
+| Observation | What Can Be Stated | What Cannot Yet Be Stated |
 | --- | --- | --- |
-| **TCP RST sau ClientHello** | Connection bị reset sau client flight | Chắc chắn lỗi cert hoặc TLS version |
-| **TCP FIN sau encrypted flight** | TCP side đóng kết nối | TLS close_notify có/không nếu không giải mã |
-| **TCP SYN retransmissions** | Chưa thấy TCP establishment hoàn tất | TLS handshake đã bắt đầu |
-| **Plaintext TLS Alert trước ServerHello** | Peer phát thông báo TLS cụ thể nếu decode đúng | Chính xác module nào gây lỗi không cần logs |
-| **TLS 1.3 outer Application Data rồi FIN** | Có encrypted records rồi kết thúc TCP | Nội dung là HTTP hay encrypted alert |
-| **Không có response trong một capture** | Sensor không ghi response ở vị trí đó | Server tuyệt đối không phản hồi |
+| **TCP RST after ClientHello** | Connection reset after client flight | Definitely cert or TLS version error |
+| **TCP FIN after encrypted flight** | TCP closed the connection | Whether TLS `close_notify` occurred without decryption |
+| **TCP SYN retransmissions** | TCP establishment incomplete | TLS handshake started |
+| **Plaintext TLS Alert before ServerHello** | Peer emitted specific TLS notice if decoded accurately | Exact failing module without logs |
+| **TLS 1.3 outer Application Data then FIN** | Encrypted records sent then TCP closed | Whether payload was HTTP or an encrypted alert |
+| **No response in one capture** | Sensor saw no response at that point | Server definitely never replied |
 
-Trong Wireshark, cần xem **TCP flags, RTT, retransmissions, ACK progression và TLS records** cùng nhau, không chỉ expert info màu đỏ.
+In Wireshark, inspect **TCP flags, RTT, retransmissions, ACK progression, and TLS records** together rather than just red expert-info highlights.
 
-### 10.4. Một “lỗi certificate” cần hai bằng chứng
+### 10.4. A "Certificate Error" Requires Two Pieces of Evidence
 
-Nếu một client báo **certificate verify failed**, những bằng chứng tối thiểu nên có:
+When a client reports **`certificate verify failed`**, minimum evidence should include:
 
-1. **Client-side TLS error/log** ghi rõ validation failure, verification code hoặc trust policy.
-2. **Certificate thực từ đúng hop** và tên đích, chain/truststore context.
+1. **Client-side TLS error/log** specifying validation failure, error code, or trust policy.
+2. **Actual certificate from the right hop** plus target hostname and chain/truststore context.
 
-PCAP TLS 1.2 có thể cho bạn chứng thư đã gửi; **nó không chứa truststore đầy đủ của client**. PCAP TLS 1.3 không có secrets có thể thậm chí không thấy chứng thư. **Hostname mismatch, unknown CA, expired certificate, revoked cert** là các nguyên nhân khác nhau cần kiểm chứng riêng.
+A TLS 1.2 PCAP can reveal the transmitted certificate, yet **lacks the client's full truststore**. A TLS 1.3 PCAP without secrets may not even show the certificate. **Hostname mismatch, unknown CA, expired certificate, and revoked cert** require separate verification.
 
-### 10.5. Lỗi mTLS ở đâu?
+### 10.5. Where Did mTLS Fail?
 
-Một request bị **HTTP 403 sau khi handshake hoàn tất** không giống việc **TLS handshake bị từ chối do client cert không hợp lệ**. Cần phân biệt:
+An **HTTP 403 after handshake completion** differs from a **TLS handshake rejected over an invalid client cert**. Distinguish:
 
-- Gateway **không yêu cầu client certificate**, nhưng app authorization chặn user.
-- Gateway **yêu cầu client certificate** và thiếu/sai certificate nên handshake thất bại.
-- Gateway **chấp nhận certificate**, nhưng mapping cert subject/SAN sang workload entitlement bị deny ở L7.
-- Client đang truy cập **sai TLS hop**: ingress/mTLS upstream tới backend khác.
+- Gateway **did not require a client cert**, while app authorization denied the user.
+- Gateway **required a client cert**, and missing/invalid cert broke the handshake.
+- Gateway **accepted the cert**, yet mapping cert Subject/SAN to workload entitlement denied at L7.
+- Client hit the **wrong TLS hop**: ingress vs. upstream mTLS to another backend.
 
-Với TLS 1.3, chỉ dựa outer encrypted records rất khó nói server có gửi CertificateRequest hay không. Dùng **server-side mTLS logs và policy config**.
+In TLS 1.3, outer encrypted records rarely reveal whether `CertificateRequest` was sent. Use **server-side mTLS logs and policy configs**.
 
-## 11. Encrypted ClientHello (ECH), quyền riêng tư và metadata giới hạn
+## 11. Encrypted ClientHello (ECH), Privacy, and Metadata Limits
 
-### 11.1. Bài toán SNI quan sát được
+### 11.1. The Observable SNI Problem
 
-Trong nhiều kết nối TLS thông thường, **SNI** nằm trong ClientHello không mã hóa và có thể tiết lộ hostname mục tiêu cho passive observer. **Encrypted ClientHello (ECH)** được thiết kế để bảo vệ những phần nhạy cảm của ClientHello, trong đó có tên thực bên trong **ClientHelloInner**, khi client/server/hạ tầng hỗ trợ.
+In standard TLS, **SNI** travels unencrypted inside ClientHello, exposing target hostnames to passive observers. **Encrypted ClientHello (ECH)** protects sensitive ClientHello fields—including the true name inside **`ClientHelloInner`**—when supported by client, server, and infrastructure.
 
-Khi ECH được sử dụng:
+When ECH is active:
 
-- Passive sensor có thể thấy một **ClientHelloOuter** với các trường công khai/chuyển tiếp.
-- Hostname thật có thể nằm trong **ClientHelloInner đã được mã hóa**.
-- Một giá trị SNI nhìn thấy ở outer không chắc là tên dịch vụ cuối cùng.
-- Không tự suy ra **ECH đã được chấp nhận** chỉ vì thấy ECH-related extension; implementation/handshake result cần được xác minh.
-- Tính khả dụng ECH phụ thuộc **client, DNS/HTTPS records/configuration, server/proxy và môi trường**.
+- Passive sensors may observe **`ClientHelloOuter`** with public/front-facing fields.
+- The actual hostname resides inside the **encrypted `ClientHelloInner`**.
+- Visible outer SNI need not be the final target service name.
+- Seeing an ECH-related extension does not prove **ECH was accepted**; verify implementation/handshake outcome.
+- ECH availability depends on **clients, DNS/HTTPS records/configs, servers/proxies, and environment**.
 
-### 11.2. Không thay SNI bằng suy đoán IP→Domain
+### 11.2. Do Not Replace SNI with IP→Domain Guessing
 
-Khi không thấy tên đích:
+When target names are hidden:
 
-- Một public IP/CDN có thể phục vụ nhiều hostnames.
-- DNS query của client có thể được cache, gửi tới DoH hoặc là lookup không dùng.
-- TLS traffic có thể do proxy tạo cho application khác.
-- **HTTP Host** nằm trong encrypted application data khi TLS không bị terminate tại sensor.
+- One public IP/CDN hosts many hostnames.
+- Client DNS queries may be cached, sent over DoH, or unused lookups.
+- TLS traffic may be initiated by a proxy for another app.
+- **HTTP `Host`** sits inside encrypted application data unless TLS terminates at the sensor.
 
-Vì thế **“IP thuộc CDN của example.com” không chứng minh user đã truy cập example.com**. Kết luận cần có **resolver/endpoint/proxy logs cùng source identity và time context**.
+Thus **"IP belongs to example.com's CDN" does not prove the user visited example.com**. Conclusions need **resolver/endpoint/proxy logs with source identity and time context**.
 
-### 11.3. ALPN, TLS fingerprints và privacy
+### 11.3. ALPN, TLS Fingerprints, and Privacy
 
-Các trường như offered ciphers, supported_versions, extensions, groups và đôi khi ALPN có thể giúp **phân loại loại client TLS hoặc thư viện**. Nhưng:
+Offered ciphers, `supported_versions`, extensions, groups, and sometimes ALPN help **classify TLS clients or libraries**. However:
 
-- Browser/OS versions, proxy/antivirus/TLS libraries và **GREASE** làm fingerprint thay đổi.
-- Nhiều clients dùng chung thư viện nên có fingerprints tương tự.
-- Một actor có thể bắt chước ClientHello hợp lệ.
-- ECH có thể giới hạn một số trường quan sát được.
-- Fingerprints có thể tăng rủi ro **theo dõi thiết bị/người dùng** nếu giữ lâu và gắn identity.
+- Browser/OS updates, proxies/AVs/TLS libraries, and **GREASE** shift fingerprints.
+- Many clients share common libraries and produce identical fingerprints.
+- Actors can mimic legitimate ClientHellos.
+- ECH reduces observable fields.
+- Fingerprints create **device/user tracking risks** if retained long-term and tied to identity.
 
-**JA3/JA4 hoặc fingerprints tương tự chỉ là tín hiệu tương quan**, không phải định danh tuyệt đối của malware, user hay thiết bị. Phải dùng với **tiêu chuẩn quản trị dữ liệu và đánh giá độ tin cậy**.
+**JA3/JA4 or similar fingerprints are correlation signals only**, never absolute identification of malware, users, or devices. Apply **data governance standards and confidence scoring**.
 
-### 11.4. TLS inspection và trách nhiệm pháp lý
+### 11.4. TLS Inspection and Legal/Policy Accountability
 
-Một corporate proxy có khả năng **TLS termination/inspection** có thể nhìn thấy phần plaintext ở hop mà nó kiểm soát; nhưng đó là một **thay đổi trust boundary lớn**, có rủi ro:
+A corporate proxy performing **TLS termination/inspection** gains plaintext visibility at its controlled hop, yet represents a **major trust-boundary change** carrying risks:
 
-- Nhìn thấy cookies, Authorization headers, PII, nội dung app.
-- Certificate/key material của inspection CA cần bảo vệ mạnh.
-- Endpoint certificate pinning và ứng dụng đặc biệt có thể không tương thích.
-- Proxy có thể trở thành điểm tấn công/chặn/ghi log tập trung.
-- Quy định pháp lý, hợp đồng và chính sách quyền riêng tư có thể hạn chế phạm vi.
+- Exposure of cookies, Authorization headers, PII, and app contents.
+- High-value inspection CA certificates/keys requiring strict protection.
+- Breakage of endpoint certificate pinning and specialized applications.
+- Concentrating decryption/logging into a high-value target.
+- Legal, contractual, and privacy constraints limiting scope.
 
-Mục đích của bài là **phân tích handshake packet trong môi trường được phép**, không khuyến khích phá mã hay triển khai MITM ngoài thẩm quyền. Nếu có khả năng lấy session secrets từ endpoint lab, cần giới hạn chúng vào đúng lab/session và bảo vệ như dữ liệu nhạy cảm.
+This lesson teaches **handshake packet analysis in authorized environments**, not breaking cryptography or unauthorized MITM. If extracting lab session secrets from controlled endpoints, restrict them strictly to the lab/session and protect them as sensitive data.
 
-## 12. TLS qua QUIC/HTTP/3, DTLS và những giao thức dễ bị nhầm
+## 12. TLS Over QUIC/HTTP/3, DTLS, and Easily Confused Protocols
 
-### 12.1. HTTP/3 dùng QUIC chứ không dùng TLS record trên TCP
+### 12.1. HTTP/3 Uses QUIC, Not TLS Records Over TCP
 
-**QUIC** dùng UDP và tích hợp TLS 1.3 handshake để thiết lập khóa/đàm phán bảo mật, nhưng **handshake TLS được mang trong QUIC CRYPTO frames**, không qua TLS record layer TCP thông thường.
+**QUIC** runs on UDP and embeds the TLS 1.3 handshake for key establishment and security negotiation, carrying **TLS handshake messages inside QUIC CRYPTO frames** rather than TCP TLS records.
 
 ~~~mermaid
 flowchart TD
-    H12["HTTP/1.1 hoặc HTTP/2"] --> T["TLS records"]
+    H12["HTTP/1.1 or HTTP/2"] --> T["TLS records"]
     T --> TCP["TCP"]
     H3["HTTP/3"] --> QUIC["QUIC: streams + packet protection + TLS 1.3 handshake via CRYPTO frames"]
     QUIC --> UDP["UDP"]
@@ -718,72 +718,72 @@ flowchart TD
     UDP --> IP
 ~~~
 
-Với capture **UDP/443**:
+For **UDP/443** captures:
 
-- Có thể là QUIC/HTTP/3 hoặc giao thức khác, không suy từ port đơn lẻ.
-- Dissector QUIC có thể phân tích packet types/connection IDs và TLS handshake ở những **QUIC Initial packets** khi khả năng decode phù hợp.
-- QUIC Initial secrets được dẫn xuất theo quy tắc công khai từ connection information, nên **Initial protection không cung cấp confidentiality tương đương với handshake/application secrets ở giai đoạn sau**; các công cụ có thể giải mã Initial để đọc ClientHello.
-- Handshake/1-RTT QUIC packet payloads ở những giai đoạn sau cần secrets phù hợp để phân tích chi tiết.
-- **Server certificate của QUIC/TLS 1.3 không tự hiện plaintext** chỉ nhờ đọc UDP header hoặc ClientHello Initial.
+- Traffic may be QUIC/HTTP/3 or another protocol—never infer from port alone.
+- QUIC dissectors can decode packet types/connection IDs and TLS handshakes in **QUIC Initial packets** where supported.
+- QUIC Initial secrets are derived using public connection rules, so **Initial protection does not provide the same confidentiality as later handshake/application secrets**; tools can decrypt Initial packets to read ClientHello.
+- Later Handshake/1-RTT QUIC payloads require matching secrets for detailed inspection.
+- **QUIC/TLS 1.3 server certificates are not exposed in plaintext** merely by decoding UDP headers or Initial ClientHello.
 
-**Không dùng Wireshark display filter chỉ dành cho tls.record trên TCP để kết luận “không có TLS handshake” trong QUIC trace**. Chọn protocol dissector và fields thích hợp.
+**Never use a Wireshark display filter built only for TCP `tls.record` to claim "no TLS handshake" in a QUIC trace.** Use the proper protocol dissector and fields.
 
-### 12.2. DTLS không phải TCP TLS
+### 12.2. DTLS Is Not TCP TLS
 
-**Datagram Transport Layer Security (DTLS)** cung cấp bảo vệ TLS-like trên datagram transports như UDP, với cơ chế xử lý mất gói/sắp xếp lại phù hợp. Record/handshake structures và retransmission semantics không đồng nhất với TLS trên TCP.
+**Datagram Transport Layer Security (DTLS)** provides TLS-like security over datagram transports such as UDP, handling packet loss and reordering. Record/handshake structures and retransmission semantics differ from TLS over TCP.
 
-Ví dụ một kết nối VPN hoặc real-time communication có thể dùng DTLS; khi đó phải xem **DTLS dissector, UDP flow, handshake epoch/sequence và version cụ thể**. Không áp quy tắc **TCP stream reassembly** cho DTLS như thể nó là TLS trên TCP.
+For instance, VPNs or real-time communications may use DTLS; inspect using the **DTLS dissector, UDP flows, handshake epoch/sequence, and specific version**. Never apply **TCP stream reassembly** rules to DTLS.
 
-### 12.3. STARTTLS và TLS chỉ bắt đầu giữa stream
+### 12.3. STARTTLS and Mid-Stream TLS Upgrades
 
-Một số giao thức như **SMTP, IMAP, LDAP hoặc database protocols** có thể bắt đầu bằng giao thức ứng dụng plaintext rồi thực hiện **STARTTLS/upgrade** trên cùng TCP connection.
+Protocols like **SMTP, IMAP, LDAP, or database protocols** may start with a plaintext greeting/negotiation and then execute **STARTTLS/upgrade** on the same TCP connection.
 
-Trong PCAP:
+In PCAP:
 
 ~~~text
 TCP connection established
 Application protocol greeting / negotiation
-STARTTLS command and acceptance (nếu giao thức dùng)
+STARTTLS command and acceptance (if protocol uses it)
 TLS ClientHello begins mid-stream
 TLS handshake and encrypted application data
 ~~~
 
-Nếu bắt đầu nhìn tại byte đầu TCP rồi kỳ vọng ngay ClientHello, có thể báo sai “không có TLS”. Cần xác định **application protocol upgrade point** và đặt dissector phù hợp. Không khuyến khích gửi password hoặc dữ liệu thật ở giai đoạn plaintext.
+Inspecting only the first TCP payload bytes and expecting ClientHello can falsely report "no TLS." Locate the **application protocol upgrade point** and set the proper dissector. Never transmit real passwords or sensitive data before TLS upgrade.
 
-### 12.4. TLS interception và hai chứng thư khác nhau
+### 12.4. TLS Interception and Two Different Certificates
 
-Trong môi trường proxy/WAF/load balancer hoặc inspection hợp lệ:
+In legitimate proxy/WAF/load-balancer or inspection setups:
 
-- **Client→proxy** có thể negotiate TLS 1.3 với certificate do public CA hoặc enterprise inspection CA cấp.
-- **Proxy→origin** có thể negotiate TLS 1.2/TLS 1.3 với certificate khác.
-- **ClientHello SNI** ở hai chặng có thể khác.
-- **ALPN selection** và ciphers khác do khả năng/proxy policy.
-- Source IP tại origin thường là IP proxy, không là client thật.
+- **Client→proxy** may negotiate TLS 1.3 with a public CA or enterprise inspection CA certificate.
+- **Proxy→origin** may negotiate TLS 1.2/TLS 1.3 with a separate certificate.
+- **ClientHello SNI** may differ between the two legs.
+- **ALPN selection** and ciphers may differ per capability/proxy policy.
+- Source IP at origin is normally the proxy IP, not the real client.
 
-Không gọi mọi trường hợp “hai phiên TLS” là tấn công. Cần đối chiếu **approved architecture, certificate issuer, proxy identity, network path và security logs**.
+Never call every "two TLS sessions" scenario an attack. Correlate **approved architecture, certificate issuers, proxy identities, network paths, and security logs**.
 
-## 13. Quy trình đọc TLS PCAP trong Wireshark
+## 13. Workflow for Reading TLS PCAPs in Wireshark
 
-### 13.1. Kiểm tra nguồn và phạm vi capture trước khi chọn filter
+### 13.1. Verify Capture Source and Scope Before Filtering
 
-Mỗi PCAP nên có hồ sơ tối thiểu:
+Every PCAP should carry a minimal profile:
 
 ~~~text
-Capture source:      client, server, gateway, proxy, Pod hay TAP?
-Environment:         lab/staging/production đã được phê duyệt
+Capture source:      client, server, gateway, proxy, Pod, or TAP?
+Environment:         approved lab/staging/production
 Capture time:        UTC start/end, clock sync state
-Interface:           physical, loopback, VPN, veth, overlay hay tunnel?
-Target:              source/destination IP, TCP port, hostname nếu xác minh
-Expected protocol:   TLS over TCP, QUIC over UDP, DTLS hoặc STARTTLS
-Packet loss:         capture drop rate / offloading / sampling nếu có
-Ownership:           người quản lý dữ liệu và retention
+Interface:           physical, loopback, VPN, veth, overlay, or tunnel?
+Target:              source/destination IP, TCP port, verified hostname
+Expected protocol:   TLS over TCP, QUIC over UDP, DTLS, or STARTTLS
+Packet loss:         capture drop rate / offloading / sampling if known
+Ownership:           data custodian and retention
 ~~~
 
-Nếu biết target chỉ qua **hostname**, hãy lưu ý tên có thể phân giải nhiều IP và một proxy có thể sử dụng IP khác với client. Đừng áp filter quá hẹp khiến mất handshake.
+If the target is known only by **hostname**, remember it may resolve to multiple IPs and proxies may use different IPs from the client. Avoid overly tight capture filters that drop the handshake.
 
-### 13.2. Capture filter khác display filter
+### 13.2. Capture Filter vs. Display Filter
 
-**Capture filter** dùng ngữ pháp BPF để giới hạn gói được ghi ngay lúc thu; ví dụ:
+**Capture filters** use BPF syntax to limit packets recorded during capture, e.g.:
 
 ~~~text
 host 192.0.2.20 and tcp port 443
@@ -791,7 +791,7 @@ tcp port 8443
 udp port 443
 ~~~
 
-**Display filter** của Wireshark dùng fields của dissector để chọn các frame **đã được ghi**. Ví dụ:
+Wireshark **display filters** use dissector fields to filter **already-recorded** frames, e.g.:
 
 ~~~text
 tcp.stream == 0
@@ -802,19 +802,19 @@ tcp.flags.reset == 1
 tcp.analysis.retransmission
 ~~~
 
-**Không dùng cú pháp display filter ở tcpdump -f** hoặc ngược lại. Capture filter quá hẹp **làm dữ liệu mất từ đầu**, display filter chỉ ẩn những frames khỏi giao diện hiển thị. Wireshark versions/dissectors có thể dùng fields khác nhau, cần kiểm tra trường tồn tại bằng autocomplete/field reference.
+**Never use display filter syntax with `tcpdump -f` or vice versa.** An overly narrow capture filter **loses data permanently at capture time**, whereas a display filter only hides rows in the viewer. Field names vary across Wireshark versions/dissectors; verify availability via autocomplete or field reference.
 
-### 13.3. Bước đọc 1 — Chọn TCP stream
+### 13.3. Step 1 — Isolate the TCP Stream
 
-1. Xác nhận IP nguồn/đích, port, direction và capture time.
-2. Lọc **tcp.port == 443** hoặc port ứng dụng thật.
-3. Chọn frame SYN của kết nối cần điều tra.
-4. Xem **tcp.stream** hoặc nhấp **Follow → TCP Stream**.
-5. Trở lại packet details để xem thứ tự SYN, SYN-ACK, ACK và các TLS records.
+1. Confirm source/destination IPs, ports, direction, and capture time.
+2. Filter **`tcp.port == 443`** or actual app port.
+3. Locate the connection's SYN frame.
+4. Check **`tcp.stream`** or click **Follow → TCP Stream**.
+5. Return to packet details to inspect SYN, SYN-ACK, ACK, and TLS records in order.
 
-**tcp.stream là index do Wireshark gán trong một capture/file**, không phải số định danh toàn mạng; không dùng làm key trực tiếp giữa hai PCAP độc lập. Hai file capture ở client/server thường cần ghép theo **5-tuple, timestamps, NAT/proxy mappings và request/connection IDs**.
+**`tcp.stream` is a Wireshark-assigned index local to one capture file**, not a network-wide ID; never join two independent PCAPs directly by stream number. Correlate client/server captures via **5-tuple, timestamps, NAT/proxy mappings, and request/connection IDs**.
 
-### 13.4. Bước đọc 2 — Xem ClientHello
+### 13.4. Step 2 — Inspect ClientHello
 
 Wireshark display filter:
 
@@ -822,106 +822,106 @@ Wireshark display filter:
 tls.handshake.type == 1
 ~~~
 
-Mở phần **Transport Layer Security → Handshake Protocol: Client Hello**, xem:
+Expand **Transport Layer Security → Handshake Protocol: Client Hello** and inspect:
 
-- **Handshake Type** và record context.
-- **legacy_version** so với **supported_versions**.
-- **Cipher Suites** và extension/values được chào.
-- **SNI** nếu có và không nằm bên trong ECH.
+- **Handshake Type** and record context.
+- **`legacy_version`** vs. **`supported_versions`**.
+- **Cipher Suites** and offered extensions/values.
+- **SNI** if present and not hidden by ECH.
 - **ALPN offered protocols**, groups, key shares, signature schemes.
-- **PSK/early data** offer nếu có.
-- Source IP, destination, TCP stream, frame time.
+- **PSK/early data** offers if present.
+- Source/destination IPs, TCP stream, and frame time.
 
-Đừng lấy ClientHello cipher list làm kết quả phiên: client có thể đề xuất một thuật toán mà server **không chọn**.
+Never treat the ClientHello cipher list as the negotiated cipher: the client can offer suites the server **declines**.
 
-### 13.5. Bước đọc 3 — Xem ServerHello hoặc HRR
+### 13.5. Step 3 — Inspect ServerHello or HRR
 
 ~~~text
 tls.handshake.type == 2
 ~~~
 
-Đối chiếu:
+Verify:
 
-1. Phiên bản được chọn so với **supported_versions**.
-2. Cipher suite được chọn có trong danh sách đề xuất không.
-3. Group/key share selection theo TLS 1.3.
-4. Có **HelloRetryRequest** không.
-5. ServerHello có thuộc **cùng TCP stream** và đến từ đúng peer không.
-6. Thời gian từ ClientHello tới ServerHello.
+1. Selected version via **`supported_versions`**.
+2. Whether selected cipher suite appeared in the client's offered list.
+3. Selected group/key share in TLS 1.3.
+4. Whether **HelloRetryRequest** occurred.
+5. Whether ServerHello belongs to the **same TCP stream** from the right peer.
+6. Elapsed time from ClientHello to ServerHello.
 
-Nếu không thấy ServerHello, đừng chuyển ngay sang đọc certificate: lúc này cần xem **TCP drops, retransmissions, firewall/proxy/server logs và capture coverage**.
+If ServerHello is missing, do not jump to reading certificates: inspect **TCP drops, retransmissions, firewall/proxy/server logs, and capture coverage**.
 
-### 13.6. Bước đọc 4 — Xác định TLS 1.2 hay 1.3
+### 13.6. Step 4 — Distinguish TLS 1.2 from TLS 1.3
 
-Làm theo thứ tự:
+Proceed in order:
 
-- Đọc **ServerHello selected version** theo semantics của phiên bản.
-- Với TLS 1.3 xem **supported_versions** extension, không chỉ legacy_version.
-- Kiểm tra **sau ServerHello** các messages/records có mã hóa hay không.
-- Nhớ TLS 1.3 có thể có **dummy ChangeCipherSpec**, không đánh đồng với TLS 1.2.
-- Nếu một proxy terminates TLS, phân tích **đúng hop** thay vì tổng hợp hai TLS sessions.
+- Read **ServerHello selected version** per version semantics.
+- For TLS 1.3, inspect the **`supported_versions`** extension, not just `legacy_version`.
+- Check whether messages/records **after ServerHello** are encrypted.
+- Remember TLS 1.3 may emit a **dummy ChangeCipherSpec**—do not equate it to TLS 1.2.
+- If a proxy terminates TLS, analyze **each hop separately** rather than merging two TLS sessions.
 
-### 13.7. Bước đọc 5 — Xác định bằng chứng xác thực
+### 13.7. Step 5 — Check Authentication Evidence
 
-Nếu là **TLS 1.2 full handshake**, xem Certificate message nếu capture có đủ; nếu là **TLS 1.3**, chứng thư nằm sau mã hóa. Không kết luận certificate valid chỉ vì Wireshark parse được subject/SAN.
+For **TLS 1.2 full handshakes**, inspect the Certificate message if captured completely; for **TLS 1.3**, certificates sit behind encryption. Never declare a certificate valid merely because Wireshark parses Subject/SAN.
 
-Để chứng minh chain/hostname validation thực sự thành công, cần **TLS endpoint/library logs hoặc test TLS do bạn sở hữu** với đúng truststore, hostname và verify flags. Handshake progression chỉ cung cấp bằng chứng hỗ trợ, không thay kiểm tra policy của client.
+Proving chain/hostname validation succeeded requires **TLS endpoint/library logs or an owned TLS test** with the right truststore, hostname, and verification flags. Handshake progression is supporting evidence, not a substitute for client policy checks.
 
-### 13.8. Bước đọc 6 — Theo dõi phần cuối phiên
+### 13.8. Step 6 — Follow the End of the Session
 
-Theo dõi:
+Track:
 
-- TLS 1.2 **CCS/Finished** và encrypted records.
+- TLS 1.2 **CCS/Finished** and encrypted records.
 - TLS 1.3 **encrypted handshake flight** (outer Application Data).
-- TCP ACK, FIN/RST và retransmission.
-- Giao thức ứng dụng sau handshake theo khả năng giải mã/log.
+- TCP ACK, FIN/RST, and retransmissions.
+- Post-handshake application protocols as decryption/logs permit.
 
-Với TLS 1.3 không có secrets, không thể xác định một encrypted record chính xác là **Finished**, **Certificate** hay **HTTP application data** chỉ từ outer content type.
+In TLS 1.3 without secrets, you cannot tell whether a given encrypted record is **Finished**, **Certificate**, or **HTTP application data** solely from outer content type.
 
-### 13.9. Bước đọc 7 — Kiểm tra Expert Information một cách phê phán
+### 13.9. Step 7 — Review Expert Information Critically
 
-Wireshark có thể gắn **TCP Previous segment not captured**, **Retransmission**, **Out-of-order**, **Malformed packet** hoặc **TLS Alert**. Nhưng:
+Wireshark may flag **TCP Previous segment not captured**, **Retransmission**, **Out-of-order**, **Malformed packet**, or **TLS Alert**. Remember:
 
-- “Malformed” có thể do bắt giữa stream/offloading/parser không hiểu phiên bản.
-- Retransmission là **TCP phenomenon**, không tự là TLS negotiation failure.
-- Packet loss tại sensor khác network packet loss thật.
-- “Encrypted Alert” không có plaintext description khi không có secrets.
+- "Malformed" may stem from mid-stream capture, offloading, or an outdated parser.
+- Retransmission is a **TCP event**, not automatically a TLS negotiation fault.
+- Sensor packet loss differs from real network loss.
+- "Encrypted Alert" hides its plaintext description without secrets.
 
-Đối chiếu **TCP sequence/ACK, capture loss, TLS server logs và kết quả ứng dụng**.
+Correlate **TCP sequence/ACK, capture loss, TLS server logs, and application outcomes**.
 
-## 14. Dùng tshark, tcpdump và OpenSSL để kiểm tra có cấu trúc
+## 14. Using tshark, tcpdump, and OpenSSL for Structured Testing
 
-### 14.1. Tạo PCAP hẹp trong môi trường được phép
+### 14.1. Taking a Narrow PCAP in an Authorized Environment
 
-Ví dụ hệ thống Linux có **tcpdump**, với **đích lab thực** thay cho IP ví dụ:
+Linux example with **`tcpdump`**, replacing example IP with a **real lab target**:
 
 ~~~bash
-# Chỉ chạy trên interface và đích lab được cấp quyền.
-# Thay eth0 và 192.0.2.20 bằng interface / IP lab thật.
-# -c 200 giới hạn tối đa 200 packets; -s 0 ghi đủ snaplen.
+# Run only on authorized lab interface and target.
+# Replace eth0 and 192.0.2.20 with actual lab interface / IP.
+# -c 200 caps at 200 packets; -s 0 captures full snaplen.
 sudo tcpdump -i eth0 -nn -s 0 -c 200 \
   -w tls_lab.pcap \
   'host 192.0.2.20 and tcp port 443'
 ~~~
 
-Trong ví dụ, **192.0.2.20 là địa chỉ tài liệu**, không có ý định capture Internet thật. Nếu thử TLS qua **loopback**, hãy dùng interface loopback như **lo** trên Linux và port của server lab. Đừng để capture hoạt động vô hạn trên production vì dễ thu dữ liệu nhạy cảm.
+Here, **192.0.2.20 is a documentation address**, not a live Internet capture target. For **loopback** TLS tests on Linux, use the **`lo`** interface and the lab server's port. Never leave unbounded captures running in production, as sensitive data can quickly accumulate.
 
-Các tùy chọn chính:
+Key options:
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 | --- | --- |
-| **-i** | Chọn interface phải có traffic |
-| **-nn** | Không phân giải tên DNS/service ports trong output |
-| **-s 0** | Không cắt payload do snaplen quá nhỏ theo công cụ |
-| **-c 200** | Giới hạn số packet được ghi |
-| **-w** | Ghi PCAP để phân tích sau |
+| **`-i`** | Select interface carrying traffic |
+| **`-nn`** | Disable DNS/service port resolution in output |
+| **`-s 0`** | Avoid truncating payloads via small default snaplen |
+| **`-c 200`** | Cap number of recorded packets |
+| **`-w`** | Write PCAP file for later analysis |
 
-Giới hạn số packets không bảo đảm chỉ một TLS handshake nếu host có nhiều connections; cần kiểm tra các flows thực tế sau thu thập.
+Capping packet count does not guarantee capturing only one TLS handshake on a busy host; verify actual flows afterward.
 
-### 14.2. Đọc PCAP offline với tshark
+### 14.2. Reading Offline PCAPs with tshark
 
 ~~~bash
-# Tóm tắt ClientHello trong file PCAP đã được phép thu.
+# Summarize ClientHellos in an authorized captured PCAP.
 tshark -r tls_lab.pcap \
   -Y 'tls.handshake.type == 1' \
   -T fields \
@@ -931,9 +931,9 @@ tshark -r tls_lab.pcap \
   -e tls.handshake.extensions_server_name
 ~~~
 
-Lưu ý fields và naming có thể thay đổi theo **Wireshark/tshark version**. Đặc biệt với IPv6, **ip.src/ip.dst** không chứa địa chỉ **ipv6.src/ipv6.dst**; cần bổ sung fields tương ứng.
+Field availability and naming vary by **Wireshark/tshark version**. Notably, for IPv6, **`ip.src`/`ip.dst`** remain empty—add **`ipv6.src`/`ipv6.dst`** accordingly.
 
-Ví dụ ServerHello:
+ServerHello example:
 
 ~~~bash
 tshark -r tls_lab.pcap \
@@ -944,7 +944,7 @@ tshark -r tls_lab.pcap \
   -e tcp.stream
 ~~~
 
-Ví dụ đọc những TCP retransmissions:
+TCP retransmissions example:
 
 ~~~bash
 tshark -r tls_lab.pcap \
@@ -954,29 +954,29 @@ tshark -r tls_lab.pcap \
   -e ip.src -e ip.dst
 ~~~
 
-**Một bộ lọc không trả kết quả không đồng nghĩa không có handshake**: có thể capture thiếu bytes đầu, sai port/dissector, TLS đang chạy qua QUIC/DTLS/STARTTLS, hoặc không có traffic tại interface đã chọn.
+**A filter returning zero rows does not prove no handshake occurred**: the capture may lack initial bytes, target the wrong port/dissector, carry TLS inside QUIC/DTLS/STARTTLS, or miss traffic on that interface.
 
-### 14.3. Kiểm tra hỗ trợ field theo phiên bản
+### 14.3. Checking Field Support by Version
 
-Một cách tự kiểm tra giao diện tshark:
+Verify your local `tshark` interface:
 
 ~~~bash
-# Xem version của dissector.
+# Check dissector version.
 tshark --version
 
-# Liệt kê các protocol fields rồi lọc theo TLS theo công cụ shell lab.
+# List protocol fields and filter TLS using lab shell tools.
 tshark -G fields | grep -E 'tls.handshake|tls.record' | head -n 30
 ~~~
 
-Đây là thao tác **đọc danh sách fields**, không gửi traffic. Nếu hệ thống dùng Windows PowerShell, bộ lọc shell **grep/head** cần thay bằng công cụ tương đương; không vì thiếu grep mà kết luận tshark không hỗ trợ TLS.
+This is **read-only metadata inspection** sending zero network traffic. On Windows PowerShell, substitute **`grep`/`head`** with PowerShell equivalents; lacking `grep` does not mean `tshark` lacks TLS support.
 
-### 14.4. Kiểm tra negotiated TLS bằng OpenSSL client lab
+### 14.4. Testing Negotiated TLS with OpenSSL Lab Client
 
-Khi có **dịch vụ HTTPS lab thật** với hostname/certificate được phép:
+Against a **real lab HTTPS service** with an authorized hostname/certificate:
 
 ~~~bash
-# Thay api.lab.example:443 bằng dịch vụ lab bạn kiểm soát.
-# -verify_return_error yêu cầu dừng khi xác minh chứng thư thất bại.
+# Replace api.lab.example:443 with a lab service you control.
+# -verify_return_error aborts if certificate verification fails.
 openssl s_client \
   -connect api.lab.example:443 \
   -servername api.lab.example \
@@ -987,34 +987,34 @@ openssl s_client \
   -brief < /dev/null
 ~~~
 
-Kết quả có thể cung cấp **protocol version, cipher, certificate verification, ALPN** theo khả năng của OpenSSL phiên bản đang chạy. **-tls1_3** là lựa chọn để kiểm thử **TLS 1.3-only** trong lab, không phải cách cấu hình mọi production client.
+Output reports **protocol version, cipher, certificate verification, and ALPN** as supported by your OpenSSL version. **`-tls1_3`** tests **TLS 1.3-only** in a lab, not how every production client behaves.
 
-Nếu dùng private CA, cần cung cấp **trust anchor phù hợp** bằng **-CAfile** hoặc cấu hình trust đúng. Đừng thêm **-verify_quiet** hoặc **-k** theo thói quen rồi coi một phiên không xác minh chứng thư là thành công. Với OpenSSL s_client, việc bật một số tùy chọn không có nghĩa tất cả chính sách ứng dụng/browser đã được mô phỏng.
+With a private CA, provide the **appropriate trust anchor** via **`-CAfile`** or configured trust. Never habitually add **`-verify_quiet`** or **`-k`** and treat an unverified session as valid. Passing flags to `openssl s_client` also does not simulate every browser/application policy.
 
-### 14.5. Phân biệt CLI handshake test và ứng dụng thật
+### 14.5. CLI Handshake Test vs. Real Applications
 
-Một lần OpenSSL s_client thành công chứng minh **CLI có thể thương lượng TLS và xác minh theo flags/truststore được cấu hình**. Nó **không chứng minh**:
+A successful `openssl s_client` proves **the CLI negotiated TLS and validated per configured flags/truststore**. It **does not prove**:
 
-- JVM/Android/browser có cùng truststore, cipher policy hoặc SNI.
-- Reverse proxy xử lý đúng **HTTP Host/:authority**.
-- Backend API cho phép user/tenant.
-- Service đi được qua mTLS, SOCKS/HTTP proxy hoặc ZTNA tunnel riêng.
-- Các clients cũ đều hỗ trợ TLS 1.3.
-- Dữ liệu được chấp nhận khi **ALPN h2** đã được chào nhưng ứng dụng dùng giao thức khác.
+- JVMs/Android/browsers share the same truststore, cipher policy, or SNI.
+- Reverse proxies route **`Host`/`:authority`** properly.
+- Backend APIs authorize the user/tenant.
+- Traffic traverses mTLS, SOCKS/HTTP proxies, or ZTNA tunnels identically.
+- Legacy clients support TLS 1.3.
+- Data succeeds simply because **`h2` ALPN** was offered when the app speaks another protocol.
 
-Khi phân tích production incident, hãy lấy **client/application-specific logs** để bổ sung kết quả thử độc lập.
+In production incidents, supplement independent CLI checks with **client/application-specific logs**.
 
-## 15. Lab tự chứa: TLS 1.2 và TLS 1.3 trên loopback
+## 15. Self-Contained Lab: TLS 1.2 and TLS 1.3 on Loopback
 
-### 15.1. Mục tiêu và giới hạn
+### 15.1. Objective and Scope
 
-Lab này tạo một **TLS server trên 127.0.0.1** và dùng một **client của chính bạn** để tạo handshake. Không có yêu cầu gửi traffic tới Internet. Chỉ nên dùng trên máy lab, với OpenSSL và tcpdump/Wireshark được phép sử dụng. Bạn sẽ tạo **private key thử nghiệm**: phải bảo vệ file trong quá trình lab và hủy theo chính sách sau khi kết thúc.
+This lab runs a **TLS server on 127.0.0.1** and connects with **your own client** to generate handshakes, sending zero traffic to the Internet. Run only on a lab machine with authorized OpenSSL and tcpdump/Wireshark. You will create a **test private key**: protect it during the lab and delete it per policy afterward.
 
-Không sử dụng private key lab này cho production, không đưa file key hoặc decryption secrets vào chat, issue tracker hay repo.
+Never use lab private keys in production, and never paste key files or decryption secrets into chats, issue trackers, or repos.
 
-### 15.2. Sinh self-signed test certificate
+### 15.2. Generate a Self-Signed Test Certificate
 
-Trong **thư mục lab tách biệt**, với OpenSSL hỗ trợ tùy chọn **-addext**:
+In an **isolated lab directory**, using an OpenSSL build supporting **`-addext`**:
 
 ~~~bash
 openssl req -x509 -newkey rsa:2048 -sha256 -days 1 \
@@ -1023,33 +1023,33 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 1 \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
 ~~~
 
-Đây là **self-signed certificate dùng riêng cho lab**. Không đưa nó vào trust store của toàn OS hoặc dùng như CA nội bộ chính thức. Client lab có thể dùng **-CAfile lab.crt** để chủ động tin cert này trong lần test; đó là trust cấu hình có phạm vi, không phải chứng minh nó được public CA phát hành.
+This is a **self-signed certificate strictly for lab use**. Never install it in the OS-wide trust store or use it as an official internal CA. The lab client explicitly uses **`-CAfile lab.crt`** for scoped trust during testing—not proof of public CA issuance.
 
-### 15.3. Terminal A — Chạy server TLS 1.3
+### 15.3. Terminal A — Run the TLS 1.3 Server
 
 ~~~bash
-# Chỉ bind loopback; không mở service ra mạng ngoài.
+# Bind loopback only; never expose to external networks.
 openssl s_server \
   -accept 127.0.0.1:8443 \
   -cert lab.crt -key lab.key \
   -tls1_3 -www
 ~~~
 
-**-www** phục vụ một trang trả lời thử của OpenSSL server. Chỉ dùng session ngắn trong lab. Nếu bản OpenSSL không hỗ trợ cú pháp bind/flag này, xem **openssl s_server -help** của chính phiên bản đang cài.
+**`-www`** serves a tiny OpenSSL status page. Keep the lab session brief. If your OpenSSL lacks that bind/flag syntax, check **`openssl s_server -help`** for your installed version.
 
-### 15.4. Terminal B — Capture traffic loopback
+### 15.4. Terminal B — Capture Loopback Traffic
 
 ~~~bash
-# Trên Linux lab, dùng loopback interface lo.
-# Các OS khác có tên/cơ chế loopback capture riêng.
+# On Linux labs, use loopback interface lo.
+# Other OSes have their own loopback capture interfaces/mechanisms.
 sudo tcpdump -i lo -nn -s 0 -c 100 \
   -w tls13_loopback.pcap \
   'tcp port 8443 and host 127.0.0.1'
 ~~~
 
-Lệnh sẽ dừng sau tối đa **100 packets**; nếu ít gói hơn, có thể dừng bằng Ctrl+C sau khi đã hoàn tất phiên. Không kéo dài capture để “đủ số gói” bằng cách tạo traffic ngoài mục đích.
+This stops after at most **100 packets**; if fewer arrive, stop with Ctrl+C once the session finishes. Never generate extra out-of-scope traffic just to hit the packet count.
 
-### 15.5. Terminal C — Kết nối client có xác minh hostname
+### 15.5. Terminal C — Connect Client with Hostname Verification
 
 ~~~bash
 openssl s_client \
@@ -1062,59 +1062,59 @@ openssl s_client \
   -brief
 ~~~
 
-Chỉ khi handshake thành công mới thử một yêu cầu HTTP lab nhỏ, theo hướng dẫn phiên bản OpenSSL bạn dùng; có thể mở kết nối khác bằng công cụ HTTPS test phù hợp. Với s_client, nếu chỉ kết nối rồi thoát ngay, **không có HTTP request/response** nhưng vẫn có TLS handshake để phân tích.
+Only after the handshake succeeds should you optionally send a tiny lab HTTP request per your OpenSSL version, or open another connection via an HTTPS test client. With `s_client`, connecting and exiting immediately produces **no HTTP request/response**, yet captures the full TLS handshake for study.
 
-### 15.6. Kỳ vọng trong Wireshark
+### 15.6. Expected Observations in Wireshark
 
-| Điểm đọc | TLS 1.3 loopback |
+| Inspection Point | TLS 1.3 Loopback |
 | --- | --- |
-| TCP SYN/SYN-ACK/ACK | Có trong capture đầy đủ của TCP connection |
-| ClientHello | Có; có thể đọc các đề xuất |
-| ServerHello | Có; selected TLS 1.3/AEAD suite |
-| Server Certificate plaintext | **Không** dưới dạng TLS 1.2 Certificate thông thường |
-| EncryptedExtensions/Certificate/Finished | Outer encrypted records, cần secrets phù hợp để đọc |
-| Server CA trust | Được client lab cấp qua **-CAfile lab.crt**, không nhìn thấy từ PCAP |
-| TLS Alert khi thoát | Tùy đường đóng/phiên bản; không tự đoán alert code |
+| TCP SYN/SYN-ACK/ACK | Present in a complete TCP capture |
+| ClientHello | Visible; proposals readable |
+| ServerHello | Visible; selected TLS 1.3 / AEAD suite |
+| Plaintext Server Certificate | **Absent** in the traditional TLS 1.2 Certificate form |
+| EncryptedExtensions/Certificate/Finished | Outer encrypted records; needs matching secrets to inspect |
+| Server CA trust | Provided by lab client via **`-CAfile lab.crt`**, invisible in PCAP |
+| TLS Alert on exit | Depends on close path/version; do not guess alert codes |
 
-### 15.7. Lặp lại có chủ đích với TLS 1.2
+### 15.7. Intentionally Repeat with TLS 1.2
 
-Đóng server lab, chạy lại cùng cổng với **-tls1_2** thay cho **-tls1_3**; client cũng chọn **-tls1_2**. Capture ra file **riêng** để tránh nhầm TCP streams.
+Stop the lab server, restart on the same port with **`-tls1_2`** instead of **`-tls1_3`**, and switch the client to **`-tls1_2`**. Capture into a **separate** file to avoid mixing TCP streams.
 
-So sánh:
+Compare:
 
-- Server Certificate message có thể đọc từ TLS 1.2 full handshake.
-- TLS 1.2 full handshake có các message như **ServerKeyExchange/ClientKeyExchange/ServerHelloDone** tùy cipher suite.
-- ChangeCipherSpec/Finished được quan sát khác với TLS 1.3.
-- Đo thời gian ClientHello–ServerHello–Finished và TCP latency cùng điều kiện lab.
+- Server Certificate message becomes readable in a TLS 1.2 full handshake.
+- TLS 1.2 full handshake includes messages like **ServerKeyExchange/ClientKeyExchange/ServerHelloDone** depending on cipher suite.
+- ChangeCipherSpec/Finished differ visually from TLS 1.3.
+- Compare ClientHello–ServerHello–Finished timings and TCP latency under identical lab conditions.
 
-Đây là **so sánh cấu trúc**, không phải bài benchmark hiệu năng: loopback RTT quá thấp và ảnh hưởng CPU/scheduling rất khác mạng thực.
+This is a **structural comparison**, not a performance benchmark: loopback RTT is artificially tiny and CPU/scheduling differ drastically from real networks.
 
-### 15.8. Không đưa cipher suite cũ vào lab production
+### 15.8. Never Introduce Legacy Cipher Suites to Production
 
-Không bật **SSLv2/SSLv3/TLS 1.0/TLS 1.1, cipher suites yếu hoặc bỏ verification** trên hệ thống dùng thật chỉ để “cho thấy khác biệt”. Nếu cần nghiên cứu legacy trong lab an toàn, chỉ thực hiện trên môi trường cô lập theo yêu cầu tổ chức và tránh tạo listener public.
+Never enable **SSLv2/SSLv3/TLS 1.0/TLS 1.1, weak ciphers, or disabled verification** on live systems just to "demonstrate differences." If studying legacy protocols in a safe lab, keep them strictly isolated per organizational rules without public listeners.
 
-## 16. Khi cần đọc encrypted handshake: Session secrets trong lab được phép
+## 16. When Encrypted Handshakes Must Be Read: Session Secrets in Authorized Labs
 
-### 16.1. Mã hóa TLS được thiết kế để ngăn passive observer đọc nội dung
+### 16.1. TLS Encryption Is Designed to Stop Passive Observers
 
-Một packet capture thông thường **không chứa bí mật phiên**. Với TLS 1.3 và TLS 1.2 dùng forward-secret key exchange, chỉ có **certificate public key và network packets** không đủ để giải mã data. Điều này là **tính chất bảo mật mong muốn**, không phải lỗi của Wireshark.
+Normal packet captures **do not contain session secrets**. With TLS 1.3 and forward-secret TLS 1.2 key exchanges, **server certificate public keys plus captured packets** cannot decrypt traffic. This is an **intended security property**, not a Wireshark flaw.
 
-Nếu bạn cần nghiên cứu chi tiết TLS 1.3 EncryptedExtensions/Certificate/Finished trong **phiên do chính mình tạo**:
+When studying TLS 1.3 EncryptedExtensions/Certificate/Finished in **sessions you control**:
 
-- Ưu tiên **TLS endpoint logs** nếu chỉ cần biết protocol, cipher, certificate/trust errors.
-- Chỉ sử dụng **TLS key log** do endpoint thử nghiệm xuất ra trong môi trường được phép, không tìm cách lấy secrets từ người khác.
-- Giữ file secret ở nơi riêng, giới hạn quyền, thời gian lưu và không gắn vào báo cáo được chia sẻ.
-- Không dùng server private key thực tế chỉ vì muốn “mở khóa PCAP”.
+- Prefer **TLS endpoint logs** if you only need protocol, cipher, or certificate/trust errors.
+- Only use **TLS key logs** exported from controlled test endpoints within authorization—never extract secrets belonging to others.
+- Store secret files privately with strict permissions, bounded retention, and never attach them to shared reports.
+- Never use real production server private keys just to "unlock a PCAP."
 
-### 16.2. SSLKEYLOGFILE và key log trong lab
+### 16.2. `SSLKEYLOGFILE` and Lab Key Logging
 
-Một số TLS client (ví dụ phần mềm dùng TLS library hỗ trợ cơ chế key logging) có thể xuất **NSS key log format** qua cấu hình được phép. Cách bật khác nhau theo ứng dụng/OS/runtime và version; không phải mọi ứng dụng đều tôn trọng biến môi trường **SSLKEYLOGFILE**.
+Some TLS clients/libraries support exporting **NSS key log format** via authorized configuration. Activation varies by app/OS/runtime/version; not every application honors the **`SSLKEYLOGFILE`** environment variable.
 
-Với OpenSSL **s_client** phiên bản có hỗ trợ, có thể dùng tùy chọn **-keylogfile** trong phiên thử loopback:
+In supporting **`openssl s_client`** versions, use **`-keylogfile`** in loopback tests:
 
 ~~~bash
-# Chỉ dùng với client/server và PCAP thử nghiệm do bạn kiểm soát.
-# lab.keys là file chứa TLS traffic secrets, phải được bảo vệ.
+# Use only with test client/server and PCAPs you control.
+# lab.keys holds TLS traffic secrets and must be protected.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername localhost \
@@ -1126,88 +1126,88 @@ openssl s_client \
   -brief
 ~~~
 
-**Lệnh này tạo secret-bearing file chỉ dành cho lab.** Nếu bản OpenSSL không có tùy chọn, xem help hoặc chọn một TLS client khác do bạn kiểm soát. Không bật key logging hàng loạt trên endpoint production/nhân viên.
+**This command writes a secret-bearing file strictly for lab use.** Check `openssl s_client -help` if your build lacks that flag, or use another test TLS client you control. Never enable bulk key logging on production servers or employee endpoints.
 
-### 16.3. Wireshark TLS key log workflow
+### 16.3. Wireshark TLS Key Log Workflow
 
-Trong Wireshark, ở phần preferences của **TLS protocol**, chọn file chứa **(Pre)-Master-Secret log filename** hoặc tên tương đương của phiên bản đang sử dụng. Sau đó mở **đúng PCAP của phiên được ghi secrets**.
+In Wireshark's **TLS protocol** preferences, configure **(Pre)-Master-Secret log filename** (or equivalent label in your version), then open the **matching PCAP for that logged session**.
 
-Khi secrets khớp với đúng phiên, Wireshark có thể:
+When secrets match the session, Wireshark can:
 
-- Giải mã một số encrypted TLS records và hiển thị handshake messages đã bị che.
-- Cho thấy Certificate/EncryptedExtensions/Finished của TLS 1.3 khi supported.
-- Phân tích application data nếu dissector có protocol keys và support thích hợp.
+- Decrypt encrypted TLS records and display hidden handshake messages.
+- Display TLS 1.3 Certificate/EncryptedExtensions/Finished where supported.
+- Dissect decrypted application data if dissectors match.
 
-Không thành công có thể do **khác phiên, key log trống, secret type không khớp, capture thiếu handshake, unsupported algorithm hoặc dissector version**. Đừng đổi TLS sang plaintext hoặc tắt xác minh certificate để “sửa” việc Wireshark không đọc được.
+Decryption failures can stem from **mismatched session, empty key log, wrong secret type, missing handshake packets, unsupported algorithms, or dissector version**. Never switch TLS to plaintext or disable certificate verification just because Wireshark couldn't decrypt.
 
-### 16.4. Cẩn thận với PCAPNG Decryption Secrets Block
+### 16.4. Watch Out for PCAPNG Decryption Secrets Blocks
 
-Một số công cụ/định dạng có thể **đính kèm decryption secrets vào capture** hoặc đưa bí mật vào file xuất. Vì vậy:
+Some tools/formats can **embed decryption secrets directly inside capture files** or exports. Always:
 
-1. Xem file có chứa session secrets hay không trước khi chia sẻ.
-2. Không tải PCAP/PCAPNG có secrets lên nơi không được cấp quyền.
-3. Lưu **phiên bản đã làm sạch/redacted** nếu báo cáo chỉ cần metadata/diagrams.
-4. Xóa hoặc hết hạn file secrets theo chính sách lab/incident.
-5. Không chuyển một **lab private key** thành credential dùng lại cho dịch vụ khác.
+1. Check whether files contain embedded session secrets before sharing.
+2. Never upload PCAP/PCAPNG files holding secrets to unauthorized locations.
+3. Produce **sanitized/redacted versions** if reports only need metadata/diagrams.
+4. Delete or expire secret files per lab/incident policy.
+5. Never reuse a **lab private key** as a credential for another service.
 
-### 16.5. Private key của server có giải mã mọi phiên không?
+### 16.5. Does a Server Private Key Decrypt Every Session?
 
-**Không.** Các cơ chế **(EC)DHE** tạo forward secrecy có đặc tính không thể giải mã traffic đã ghi chỉ với **private key chứng thư server**. TLS 1.3 yêu cầu key establishment theo các cơ chế hỗ trợ forward secrecy trong full handshake thông thường. Những trường hợp TLS 1.2 **RSA key exchange cũ** có thuộc tính khác, nhưng **không nên bật lại cơ chế lỗi thời chỉ để xem plaintext**.
+**No.** **(EC)DHE** forward secrecy prevents decrypting recorded traffic solely with the **server certificate's private key**. TLS 1.3 mandates forward-secret key establishment in standard full handshakes. Legacy TLS 1.2 **static RSA key exchange** behaved differently, yet **obsolete algorithms must never be re-enabled just for passive visibility**.
 
-Muốn phân tích một session production, ưu tiên **server/client/proxy TLS logs, metrics, request tracing và endpoint diagnostics được phê duyệt** thay vì tìm cách lấy key material.
+For production sessions, rely on **authorized server/client/proxy TLS logs, metrics, request tracing, and endpoint diagnostics** rather than seeking key material.
 
-### 16.6. Giới hạn của key logs
+### 16.6. Limitations of Key Logs
 
-Ngay cả khi Wireshark giải mã thành công:
+Even when Wireshark decrypts cleanly:
 
-- Một ứng dụng có thể gửi dữ liệu nhị phân/gRPC/WebSocket, không phải HTTP text.
-- Traffic qua proxy có **nhiều TLS sessions**, cần đúng secrets từng hop.
-- Key log phía client có thể không có secrets của **proxy→origin session**.
-- Một capture giữa stream có thể thiếu context để phân tích.
-- **Application authentication/authorization** không được chứng minh chỉ vì có nội dung giải mã.
+- Applications may send binary/gRPC/WebSocket payloads rather than readable HTTP text.
+- Proxied traffic spans **multiple TLS sessions**, needing separate secrets per hop.
+- Client key logs lack secrets for **proxy→origin sessions**.
+- Mid-stream captures still lack context to decrypt.
+- **Application authentication/authorization** is not proven merely by decrypting payloads.
 
-**Giải mã để hiểu handshake** là hoạt động kỹ thuật giới hạn trong hệ thống được cấp phép, không phải mục tiêu mặc định của mọi chương trình network telemetry.
+**Decrypting to study handshakes** is a narrowly scoped technical activity in authorized environments, never the default goal of network telemetry.
 
-## 17. Đo độ trễ TLS handshake từ packet timestamps
+## 17. Measuring TLS Handshake Latency from Packet Timestamps
 
-### 17.1. Những thành phần của thời gian kết nối
+### 17.1. Components of Connection Setup Time
 
-Một client request qua HTTPS có thể tiêu tốn thời gian:
+An HTTPS client request incurs multiple phases:
 
 ~~~text
-DNS lookup / cache                      (không phải TLS)
-TCP three-way handshake                 (không phải TLS)
-TLS ClientHello → ServerHello           (một phần TLS flight)
+DNS lookup / cache                      (not TLS)
+TCP three-way handshake                 (not TLS)
+TLS ClientHello → ServerHello           (part of TLS flight)
 TLS encrypted handshake exchanges       (TLS)
-Certificate chain/path validation       (client CPU / crypto / có thể fetch phụ)
+Certificate chain/path validation       (client CPU / crypto / possible extra fetches)
 HTTP request → response                 (application + network)
 ~~~
 
-Không lấy **time-to-first-byte của HTTP** rồi gọi là TLS handshake time. TTFB có thể gồm DNS, TCP, TLS, proxy, authentication, application processing và server/network queue.
+Never label **HTTP time-to-first-byte (TTFB)** as TLS handshake time. TTFB encompasses DNS, TCP, TLS, proxies, authentication, app processing, and server/network queues.
 
-### 17.2. Các timestamp cần lấy
+### 17.2. Key Timestamps to Record
 
-| Ký hiệu | Sự kiện | Ý nghĩa |
+| Symbol | Event | Meaning |
 | --- | --- | --- |
-| **t0** | Client TCP SYN | Bắt đầu thử kết nối TCP |
-| **t1** | Client ACK hoàn tất TCP establishment theo điểm đo | TCP setup hoàn tất ở bên quan sát |
-| **t2** | ClientHello rời client | Bắt đầu TLS flight |
-| **t3** | ServerHello tới client | First server TLS response |
-| **t4** | Server's final handshake flight đến client (khi nhìn được) | Mốc handshake từ server |
-| **t5** | Client Finished được gửi (khi nhìn được) | Bước client xác nhận handshake |
-| **t6** | First application request được gửi (khi xác minh được) | Chỉ chứng minh app bắt đầu dùng kênh |
+| **t0** | Client TCP SYN | TCP connection attempt starts |
+| **t1** | Client ACK completing TCP setup at capture point | TCP established at observer |
+| **t2** | ClientHello leaves client | TLS flight begins |
+| **t3** | ServerHello reaches client | First server TLS response |
+| **t4** | Server's final handshake flight reaches client (when visible) | Server handshake milestone |
+| **t5** | Client Finished sent (when visible) | Client confirms handshake |
+| **t6** | First application request sent (when identifiable) | Proves app started using channel |
 
-Với **TLS 1.3 passive capture không có secrets**, **t4/t5** có thể không chỉ được chính xác message type vì outer records đã mã hóa. Khi đó dùng **endpoint TLS event timestamps** nếu cần đo handshake hoàn tất chính xác.
+In **TLS 1.3 passive captures without secrets**, **t4/t5** message types cannot be positively distinguished among outer encrypted records. Use **endpoint TLS event timestamps** when exact completion latency is needed.
 
-### 17.3. Chênh lệch thời gian đơn giản
+### 17.3. Simple Time Delta
 
 \[
 \Delta_{\text{serverhello}} = t_3 - t_2
 \]
 
-Khoảng này gồm **network RTT thành phần, xử lý server và các trung gian** giữa ClientHello/ServerHello. Nó không phải toàn bộ TLS handshake time, và không thể phân rã thành pure network delay chỉ từ một PCAP tại client.
+This interval covers **network RTT components, server processing, and intermediaries** between ClientHello and ServerHello. It is not total TLS handshake time, and cannot be decomposed into pure wire delay from a client-side PCAP alone.
 
-Ví dụ dữ liệu giả lập:
+Hypothetical data example:
 
 ~~~text
 t0  12:00:00.000  TCP SYN
@@ -1217,171 +1217,171 @@ t3  12:00:00.088  TLS ServerHello
 Δ   45 milliseconds from ClientHello to ServerHello
 ~~~
 
-**45 ms** chỉ là khoảng đo tại capture point của ví dụ. Không dùng làm SLO chung cho mọi TLS connection; khoảng địa lý, client, proxy, TLS phiên bản, server CPU và handshake mode khác nhau.
+**45 ms** applies only to this example's capture point. Never treat it as a universal SLO across all TLS connections; geography, clients, proxies, TLS versions, server CPU, and handshake modes all vary.
 
-### 17.4. Network jitter và packet loss
+### 17.4. Network Jitter and Packet Loss
 
-Một ClientHello có thể xuất hiện vài lần do **TCP retransmission**, hoặc TCP handshake cần nhiều SYN retries. Khi tính latency:
+A ClientHello may appear multiple times due to **TCP retransmission**, or TCP setup may suffer SYN retries. When measuring latency:
 
-- Xác định **first unique ClientHello bytes** trong một TCP stream.
-- Không tính retransmitted packet thành handshake mới.
-- Xem **TCP RTT estimates, ACK timing, out-of-order và capture loss**.
-- Nếu server response có trong **server PCAP** nhưng không tới client, điều tra mạng trung gian.
-- Nếu traffic qua proxy, đo **cả client→proxy và proxy→origin legs**.
+- Identify the **first unique ClientHello bytes** in a TCP stream.
+- Do not count retransmitted packets as fresh handshakes.
+- Inspect **TCP RTT estimates, ACK timing, out-of-order packets, and capture loss**.
+- If server replies appear in the **server PCAP** yet miss the client, investigate intermediary paths.
+- Through proxies, measure **both client→proxy and proxy→origin legs**.
 
-### 17.5. Handshake hoàn thành không đồng nghĩa app khỏe
+### 17.5. Completed Handshake Does Not Mean Healthy App
 
-TLS có thể thành công, nhưng HTTP trả:
+TLS can succeed while HTTP returns:
 
-- **401/403** do authentication/authorization.
-- **429** do quota/rate limit.
-- **502/503/504** do upstream lỗi hoặc timeout.
-- **404** do route/Host không khớp.
+- **401/403** from authentication/authorization.
+- **429** from quotas/rate limits.
+- **502/503/504** from upstream faults or timeouts.
+- **404** from route/Host mismatches.
 
-Vì vậy nên ghép **TLS negotiation logs** với **proxy/application status/traces** thay vì gán mọi 5xx cho certificate.
+Correlate **TLS negotiation logs** with **proxy/application statuses/traces** rather than blaming every 5xx on certificates.
 
-## 18. Chẩn đoán từng mẫu lỗi bắt tay thường gặp
+## 18. Diagnosing Common Handshake Failure Patterns
 
-### 18.1. TCP SYN đi nhưng không có SYN-ACK
+### 18.1. TCP SYN Sent, No SYN-ACK
 
-**Chưa có TLS handshake.** Khả năng:
+**TLS handshake has not started.** Possibilities:
 
-- Host/port không reachable, route/NACL/SG/firewall drop.
-- Server listener không mở hoặc service không ready.
-- Đích thuộc IP/port sai do DNS/NAT.
-- Client capture không thấy response do route bất đối xứng.
+- Host/port unreachable, route/NACL/SG/firewall drop.
+- Server listener closed or service unready.
+- Wrong target IP/port from DNS/NAT.
+- Client capture misses reply due to asymmetric routing.
 
-**Bằng chứng:** route, SYN retransmissions, firewall verdict, server listener logs, endpoint state. **Không bắt đầu từ certificate renewal**.
+**Evidence:** routes, SYN retransmissions, firewall verdicts, server listener logs, endpoint state. **Do not start by renewing certificates.**
 
-### 18.2. TCP kết nối được nhưng không có ClientHello
+### 18.2. TCP Connects, No ClientHello
 
-Khả năng:
+Possibilities:
 
-- Client đang chờ application greeting/STARTTLS.
-- Client connect rồi idle hoặc tự đóng.
-- Traffic không phải TLS dù port giống HTTPS.
-- Capture thiếu bytes đầu, dissector nhận nhầm.
-- Một proxy/tunnel đang được thử thay vì kết nối app.
+- Client waiting for application greeting/STARTTLS.
+- Client connected then idled or closed itself.
+- Traffic is not TLS despite an HTTPS-like port.
+- Capture missed initial bytes, misleading dissectors.
+- A proxy/tunnel attempt rather than direct app connection.
 
-**Bằng chứng:** TCP payload và application protocol, client logs, SNI/proxy settings. Đừng ép decode as TLS cho dữ liệu không phải TLS rồi suy ra packet malformed.
+**Evidence:** TCP payloads and app protocols, client logs, SNI/proxy settings. Never force-decode non-TLS traffic as TLS and claim malformed packets.
 
-### 18.3. ClientHello đi, không có ServerHello
+### 18.3. ClientHello Sent, No ServerHello
 
-Các giả thuyết:
+Hypotheses:
 
-| Tầng | Điều cần xem |
+| Layer | What to Inspect |
 | --- | --- |
 | **Network** | TCP retransmissions, RST/FIN, firewall/IDS/IPS drop, asymmetric routing |
 | **Server** | Listener, process crash, overload, TLS config/version/ciphers |
-| **Proxy/WAF** | SNI route, ACL, max connections, timeout |
-| **Protocol** | ClientHello malformed/truncated, unsupported extension, HRR/fragmentation |
-| **Capture quality** | Missing packets/incorrect interface/one-way mirror |
+| **Proxy/WAF** | SNI routing, ACLs, max connections, timeouts |
+| **Protocol** | Malformed/truncated ClientHello, unsupported extension, HRR/fragmentation |
+| **Capture quality** | Missing packets/wrong interface/one-way mirror |
 
-Nếu một **plaintext Alert** xuất hiện trước ServerHello, phân tích **alert description**, nhưng vẫn cần server logs để biết nguyên nhân gốc. Nếu chỉ có TCP RST, không gán thành **handshake_failure** mặc định.
+If a **plaintext Alert** arrives before ServerHello, read the **alert description**, yet still check server logs for root cause. If only TCP RST appears, do not assume **`handshake_failure`** by default.
 
-### 18.4. ServerHello có, nhưng connection reset ngay sau
+### 18.4. ServerHello Arrives, Connection Resets Immediately
 
-Khả năng:
+Possibilities:
 
-- Client từ chối certificate/trust policy hoặc algorithm (bằng chứng thường ở client logs).
-- Server gửi encrypted handshake lỗi/timeout.
-- Middlebox xử lý TLS records không đúng hoặc chặn policy.
-- MTU/PMTUD, fragmentation, TCP loss ảnh hưởng flight kích thước lớn.
-- Client/server đóng do authentication/mTLS failure.
+- Client rejected certificate/trust policy or algorithm (check client logs).
+- Server hit an encrypted handshake error/timeout.
+- Middlebox mishandled TLS records or blocked by policy.
+- MTU/PMTUD, fragmentation, or TCP loss impacted the larger handshake flight.
+- Client/server closed over authentication/mTLS failure.
 
-Kiểm tra **TCP sequence progression, packet sizes, retransmissions, client/server library errors và capture ở hai đầu**.
+Inspect **TCP sequence progression, packet sizes, retransmissions, client/server library errors, and dual-sided captures**.
 
-Với TLS 1.3, do certificate ẩn sau ServerHello, **chỉ nhìn thấy encrypted records + RST không đủ chẩn đoán certificate mismatch**.
+In TLS 1.3, since certificates follow ServerHello under encryption, **seeing encrypted records + RST cannot diagnose a certificate mismatch on its own**.
 
-### 18.5. TLS 1.2 nhìn thấy Certificate, sau đó client đóng
+### 18.5. TLS 1.2 Shows Certificate, Then Client Closes
 
-Có thể là:
+Could be:
 
 - Hostname/SAN mismatch.
-- Chain thiếu intermediate hoặc CA không được tin.
-- Chứng thư hết hạn/chưa hiệu lực.
-- EKU/signature algorithm không phù hợp với policy.
-- Revocation/status/certificate constraints theo client.
-- Một lỗi khác không liên quan certificate.
+- Missing intermediate in chain or untrusted CA.
+- Expired or not-yet-valid certificate.
+- EKU/signature algorithm rejected by client policy.
+- Client revocation/status/constraint failure.
+- An unrelated non-certificate error.
 
-**Thấy Certificate trước khi client đóng chỉ là tương quan thời gian.** Cần **verify result từ client** để kết luận lỗi chứng thư.
+**Seeing Certificate before client close is only temporal correlation.** Obtain the **client verification result** to prove a certificate failure.
 
-### 18.6. TLS 1.3 client/server có cipher list nhưng handshake_failure
+### 18.6. TLS 1.3 Client/Server Share Ciphers, Yet `handshake_failure`
 
-Không nên dừng ở cipher suite. TLS 1.3 còn có:
+Do not stop at cipher suites. TLS 1.3 also requires compatibility across:
 
-- supported_versions compatibility.
-- supported_groups/key_share selection.
-- signature_algorithms và certificate/key compatibility.
-- SNI routing/cert selection.
-- PSK identities/binders, HRR behavior.
-- Policy mTLS, server/client authentication.
+- `supported_versions`.
+- `supported_groups`/`key_share` selection.
+- `signature_algorithms` and certificate/key types.
+- SNI routing/certificate selection.
+- PSK identities/binders and HRR behavior.
+- mTLS policies and server/client authentication.
 - Middlebox interoperability.
 
-Một cipher suite trùng không bảo đảm **mọi tham số còn lại đều hợp lệ**.
+One overlapping cipher suite does not guarantee **all remaining parameters align**.
 
-### 18.7. TLS handshake thành công, browser báo certificate warning
+### 18.7. TLS Handshake Succeeds, Browser Shows Certificate Warning
 
-Có thể handshake đã hoàn tất ở mức mật mã nhưng browser **không chấp nhận danh tính theo policy**, hoặc một hop/phiên khác được quan sát. Không dùng packet completion để bác bỏ lỗi browser. Cần xem **hostname, SAN, CA store, HSTS/trust policies, browser certificate details** và ứng dụng có bị proxy inspection không.
+The cryptographic handshake may complete while the browser **rejects the identity per policy**, or a different hop/session was observed. Never dismiss browser warnings from packet completion. Inspect **hostname, SANs, CA store, HSTS/trust policies, browser certificate details**, and whether an inspection proxy intervened.
 
-### 18.8. mTLS hoạt động với máy A nhưng thất bại trên máy B
+### 18.8. mTLS Works on Host A, Fails on Host B
 
-Đối chiếu:
+Compare:
 
 - Client certificate issuance/expiry/identity mapping.
-- Private key availability và client certificate selection.
-- Trusted client CAs trên server và client chain.
-- Signature schemes/TLS policy.
-- TLS hop, proxy client cert forwarding/termination.
-- Runtime truststore/keystore khác nhau.
+- Private key availability and client certificate selection.
+- Trusted client CAs on the server vs. client chain.
+- Signature schemes/TLS policies.
+- TLS hop differences and proxy client-cert forwarding/termination.
+- Runtime truststore/keystore differences.
 
-Không dùng thử bằng cách **vô hiệu hóa client certificate requirement** trên production; nếu cần isolate vấn đề thì test bằng cấu hình riêng trong lab.
+Never test by **disabling client certificate enforcement** in production; isolate and test using a dedicated lab config.
 
-### 18.9. Handshake chỉ lỗi khi qua firewall/proxy
+### 18.9. Handshake Fails Only Through Firewall/Proxy
 
-So sánh hai tuyến **có kiểm soát và được phép**:
+Compare two **controlled, authorized** paths:
 
 ~~~text
 Client -> server direct through permitted test path
 Client -> approved proxy -> server
 ~~~
 
-Đối chiếu SNI, ALPN, client certificate behavior, TLS version, proxy termination, firewall logs, TCP MSS/MTU, fragment sizing và backend certificate trust. **Không tự ý đi vòng security gateway production** để làm test; cần change/owner approval và lab route rõ ràng.
+Compare SNI, ALPN, client cert behavior, TLS versions, proxy termination, firewall logs, TCP MSS/MTU, fragment sizes, and backend cert trust. **Never bypass production security gateways on your own** to test; obtain owner/change approval and clear lab routing.
 
-### 18.10. Lỗi chỉ xảy ra ở một số regions/nodes
+### 18.10. Failures Happen Only in Specific Regions/Nodes
 
-Có thể:
+Possible causes:
 
-- Load balancer chọn backend với certificate hoặc TLS config cũ.
-- Truststores không đồng bộ.
-- Proxy/ingress regional versions khác.
-- CNI/network path/MTU khác.
-- Anycast/CDN phục vụ các IP khác.
+- Load balancer picks a backend with stale TLS configs or certificates.
+- Unsynchronized truststores.
+- Differing regional proxy/ingress versions.
+- Differing CNI/network paths/MTUs.
+- Anycast/CDN serving different IPs.
 
-Gắn **destination IP, SNI, backend identity, region, pod/node, deployment revision** vào events. Một PCAP từ một node không bảo đảm toàn bộ service đã đúng.
+Tag events with **destination IP, SNI, backend identity, region, pod/node, and deployment revision**. A PCAP from one node does not speak for the entire fleet.
 
-### 18.11. TLS 1.3 capture “không có Certificate” nhưng ứng dụng hoạt động
+### 18.11. TLS 1.3 Capture Shows "No Certificate," Yet App Works
 
-Đây thường là **hành vi quan sát bình thường**: server cert nằm trong encrypted handshake hoặc phiên được resume theo PSK. Kiểm tra actual protocol selection, endpoint TLS logs và session mode; đừng coi đây là dấu hiệu traffic không có certificate/trust validation.
+This is normally **expected observation behavior**: the server cert resides in the encrypted handshake or the session used PSK resumption. Verify actual protocol selection, endpoint TLS logs, and session mode instead of assuming unauthenticated traffic.
 
-## 19. Cây quyết định điều tra TLS handshake packet
+## 19. Decision Tree for Investigating TLS Handshake Packets
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng không thiết lập được phiên bảo vệ"] --> B{"Đã bắt đúng flow/đường mạng?"}
-    B -->|Không chắc| C["Capture point, 5-tuple, TCP vs QUIC, time/flow logs"]
-    B -->|Có| D{"TCP established / transport ready?"}
-    D -->|Không| E["Routing, firewall, SYN/ACK, listener, NAT/MTU"]
-    D -->|Có| F{"Có ClientHello / TLS Initial?"}
-    F -->|Không| G["STARTTLS, proxy protocol, wrong port, capture gap"]
-    F -->|Có| H{"Có ServerHello / retry / alert?"}
-    H -->|Không| I["TCP drops/RST, proxy routing, server logs, policy"]
-    H -->|Có| J{"Phiên đã negotiate / hoàn tất?"}
-    J -->|Không| K["TLS version/ciphers, key_share, HRR, cert/mTLS, endpoint errors"]
-    J -->|Có| L{"Application request có thành công?"}
-    L -->|Không| M["ALPN, HTTP route, app auth, backend 4xx/5xx"]
-    L -->|Có| N["Ghi nhận negotiated state và baseline"]
-    C --> O["Correlate evidence, scope và owner"]
+    A["Application cannot establish protected session"] --> B{"Captured the right flow/network path?"}
+    B -->|Unsure| C["Check capture point, 5-tuple, TCP vs QUIC, time/flow logs"]
+    B -->|Yes| D{"TCP established / transport ready?"}
+    D -->|No| E["Routing, firewall, SYN/ACK, listener, NAT/MTU"]
+    D -->|Yes| F{"ClientHello / TLS Initial present?"}
+    F -->|No| G["STARTTLS, proxy protocol, wrong port, capture gap"]
+    F -->|Yes| H{"ServerHello / retry / alert present?"}
+    H -->|No| I["TCP drops/RST, proxy routing, server logs, policy"]
+    H -->|Yes| J{"Session negotiated / completed?"}
+    J -->|No| K["TLS version/ciphers, key_share, HRR, cert/mTLS, endpoint errors"]
+    J -->|Yes| L{"Application request succeeded?"}
+    L -->|No| M["ALPN, HTTP route, app auth, backend 4xx/5xx"]
+    L -->|Yes| N["Record negotiated state and baseline"]
+    C --> O["Correlate evidence, scope, and owner"]
     E --> O
     G --> O
     I --> O
@@ -1390,23 +1390,23 @@ flowchart TD
     N --> O
 ~~~
 
-**Cây quyết định này không tự giải mã encrypted TLS messages.** Với TLS 1.3 sau ServerHello, một số điều kiện phải xác định qua **client/server/proxy TLS logs**, chứ không chỉ nhìn màu Wireshark.
+**This decision tree does not decrypt encrypted TLS messages.** In TLS 1.3 after ServerHello, several checks must rely on **client/server/proxy TLS logs** rather than Wireshark packet colors.
 
-### 19.1. Những kết luận có thể viết từ một capture
+### 19.1. Supported vs. Overstated Conclusions from One Capture
 
-| Bằng chứng thực | Cách diễn đạt được hỗ trợ | Cách diễn đạt quá mức |
+| Actual Evidence | Supported Phrasing | Overstated Phrasing |
 | --- | --- | --- |
-| TCP SYN retransmit, không thấy SYN-ACK tại client | “Client chưa nhận TCP handshake response trong capture này.” | “Server chắc chắn down.” |
-| ClientHello có SNI X | “Client đề xuất SNI X trên đường đo.” | “User đã gửi HTTP request tới website X.” |
-| ServerHello TLS 1.3 | “Server chọn TLS 1.3 trong kết nối này.” | “Certificate đã được client tin.” |
-| TLS 1.2 Certificate visible | “Server gửi certificate chain có SAN/issuer như quan sát.” | “Mọi client đều tin chain này.” |
-| TLS 1.3 outer Application Data | “Có encrypted TLS records sau ServerHello.” | “Đây chắc chắn là HTTP POST và không có lỗi handshake.” |
-| TCP RST sau handshake flight | “Một bên reset connection sau flight đó.” | “Lỗi chắc chắn do expired cert.” |
-| HTTP 403 từ app log | “Ứng dụng/gateway đã từ chối operation theo log.” | “TLS không bắt tay thành công.” |
+| TCP SYN retransmits, no SYN-ACK at client | "Client did not receive a TCP handshake response in this capture." | "Server is definitely down." |
+| ClientHello carries SNI X | "Client proposed SNI X on the measured path." | "User sent an HTTP request to website X." |
+| ServerHello selects TLS 1.3 | "Server selected TLS 1.3 on this connection." | "Client trusted the certificate." |
+| TLS 1.2 Certificate visible | "Server sent a certificate chain with observed SAN/issuer." | "Every client trusts this chain." |
+| TLS 1.3 outer Application Data | "Encrypted TLS records follow ServerHello." | "This is definitely an HTTP POST with zero handshake errors." |
+| TCP RST after handshake flight | "One side reset the connection after that flight." | "Error is definitely an expired cert." |
+| HTTP 403 in app log | "Application/gateway denied the operation per logs." | "TLS failed to handshake." |
 
-### 19.2. Tạo timeline đầy đủ thay vì chụp một screenshot
+### 19.2. Build a Complete Timeline Instead of One Screenshot
 
-Một incident report hiệu quả nên có:
+An effective incident report includes:
 
 ~~~text
 UTC timestamp | source/destination/hop | packet/TLS event
@@ -1420,13 +1420,13 @@ Application: success/error code and server-side logs if available
 Unanswered questions and next safe verification step
 ~~~
 
-Không cần đưa raw secrets, token hay toàn bộ decrypted HTTP body vào case nếu metadata và TLS logs đã đủ.
+Do not dump raw secrets, tokens, or full decrypted HTTP bodies into tickets when metadata and TLS logs suffice.
 
-## 20. Case study: Ba sự cố nhìn gần giống nhau nhưng khác tầng
+## 20. Case Studies: Three Similar-Looking Failures Across Different Layers
 
-### 20.1. Case A — “Website timeout” vì SYN không vượt firewall
+### 20.1. Case A — "Website Timeout" Because SYN Never Crossed Firewall
 
-**Tình huống giả lập:** client ở mạng đối tác gọi **https://admin.lab.example**, nhưng timeout.
+**Hypothetical scenario:** a partner-network client calls **`https://admin.lab.example`**, timing out.
 
 ~~~text
 13:00:00.000 Client -> 192.0.2.20 TCP SYN
@@ -1436,13 +1436,13 @@ Không cần đưa raw secrets, token hay toàn bộ decrypted HTTP body vào ca
 No SYN-ACK and no TLS ClientHello observed at client
 ~~~
 
-**Diễn giải:** DNS hoặc IP lookup trước đó có thể thành công nhưng TCP chưa established; **TLS certificate chưa có cơ hội được trình**. Kiểm tra network policy và quyền thực của client theo approved path. Không “gia hạn certificate” để chữa lỗi này.
+**Interpretation:** earlier DNS/IP lookup may have worked, yet TCP never established; **TLS certificates never entered play**. Inspect network policies and client permissions along the approved path. Do not "renew certificates" for this failure.
 
-**Cách xử lý:** xác minh client có được cấp quyền tới ứng dụng không, chọn đường VPN/ZTNA/ACL phù hợp và **thử lại với host/port lab được ủy quyền**. Giữ firewall audit cho thay đổi.
+**Action:** verify client authorization to the app, choose the proper VPN/ZTNA/ACL path, and **re-test against an authorized lab host/port**. Retain firewall change audits.
 
-### 20.2. Case B — TLS handshake negotiation thành công, cert validation lỗi
+### 20.2. Case B — TLS Parameter Negotiation Succeeds, Certificate Validation Fails
 
-**Tình huống giả lập:** client đã nhận ServerHello TLS 1.2 và Certificate, sau đó application báo **hostname mismatch**.
+**Hypothetical scenario:** client receives TLS 1.2 ServerHello and Certificate, then app throws **hostname mismatch**.
 
 ~~~text
 13:10:00.000 TCP established
@@ -1453,13 +1453,13 @@ No SYN-ACK and no TLS ClientHello observed at client
 13:10:00.051 TCP connection closed
 ~~~
 
-**Diễn giải:** certificate trong ví dụ không có SAN khớp hostname được client xác minh, và **client library log** xác nhận lỗi. Chỉ thấy khác SNI/SAN chưa đủ trong mọi kiến trúc, vì có thể policy/use-case chỉ định verification name khác; nhưng ở đây có evidence trực tiếp của client.
+**Interpretation:** the certificate lacks a SAN matching the verified hostname, and the **client library log** confirms the exact error. Differing SNI/SAN alone is not conclusive in every architecture, since profiles may specify another expected name, yet here direct client evidence exists.
 
-**Cách xử lý:** sửa **certificate/SNI virtual-host routing hoặc requested hostname** theo ownership, không tắt hostname verification hoặc bật trust-all.
+**Action:** fix **certificate/SNI virtual-host routing or requested hostname** via the proper owner—never disable hostname verification or enable trust-all.
 
-### 20.3. Case C — TLS 1.3 “chỉ có Application Data” nhưng backend 403
+### 20.3. Case C — TLS 1.3 Shows "Application Data Only," Backend Returns 403
 
-**Tình huống giả lập:** user gọi web app qua identity-aware proxy.
+**Hypothetical scenario:** a user accesses a web app through an identity-aware proxy.
 
 ~~~text
 13:20:00.000 TCP established
@@ -1470,13 +1470,13 @@ No SYN-ACK and no TLS ClientHello observed at client
 13:20:00.093 Proxy app log: user has no permission for /admin
 ~~~
 
-**Diễn giải:** PCAP không tự cho biết Certificate/Finished/HTTP contents do mã hóa; tuy nhiên **client HTTP stack nhận 403 hợp lệ và proxy log** cho biết request bị từ chối ở authorization layer. **Không thể sửa bằng thay cipher suite hoặc mở firewall toàn mạng**.
+**Interpretation:** PCAP cannot show Certificate/Finished/HTTP contents due to encryption; however, **the client HTTP stack received a valid 403 and proxy logs** show authorization denial. **Neither changing cipher suites nor opening network firewalls fixes this.**
 
-**Cách xử lý:** kiểm tra application entitlement, route authorization và identity propagation; TLS có thể đã hoàn tất theo ứng dụng nhưng backend policy vẫn deny. Ghi rõ nguồn log dùng chứng minh thay vì giả vờ PCAP đọc được 403 bên trong TLS.
+**Action:** inspect application entitlements, route authorization, and identity propagation; TLS completed fine while L7 policy denied access. Cite the logs proving this rather than pretending PCAP decoded 403 inside TLS.
 
-### 20.4. Case D — mTLS upstream lỗi dù public HTTPS hoạt động
+### 20.4. Case D — Upstream mTLS Fails Despite Working Public HTTPS
 
-**Tình huống giả lập:** client browser tới ingress thành công, nhưng ingress gọi private backend qua mTLS thất bại.
+**Hypothetical scenario:** browser→ingress succeeds, yet ingress→private backend over mTLS fails.
 
 ~~~text
 Client -> Ingress:
@@ -1493,13 +1493,13 @@ Client receives:
   HTTP 502 from ingress
 ~~~
 
-**Diễn giải:** đây là **hai TLS sessions**. Browser certificate và SNI chỉ liên quan phía client→ingress; lỗi nằm ở **ingress→backend mTLS client identity**. Một PCAP từ browser không giải thích được đầy đủ upstream handshake.
+**Interpretation:** these are **two separate TLS sessions**. Browser certificates and SNI pertain only to client→ingress; the fault sits in **ingress→backend mTLS client identity**. A browser-side PCAP alone cannot explain the upstream handshake.
 
-**Cách xử lý:** kiểm tra backend trusted client CA, ingress mTLS key/cert configuration, workload identity mappings và correct route. Không bỏ mTLS requirement để “sửa nhanh” trên production.
+**Action:** check backend trusted client CAs, ingress mTLS key/cert config, workload identity mappings, and routing. Never strip mTLS in production as a "quick fix."
 
-### 20.5. Case E — HRR và thêm một lượt trao đổi
+### 20.5. Case E — HRR Adds an Extra Round Trip
 
-**Tình huống giả lập:** ClientHello đầu chỉ gửi key share không phù hợp với chính sách server; server yêu cầu thử lại.
+**Hypothetical scenario:** initial ClientHello supplies a key share not preferred by server policy; server requests retry.
 
 ~~~text
 13:30:00.000  ClientHello #1 (supported groups list, offered key share)
@@ -1509,44 +1509,44 @@ Client receives:
 13:30:00.090  Encrypted handshake continues
 ~~~
 
-**Diễn giải:** HRR theo chuẩn không tự là lỗi bảo mật; nhưng có thể làm tăng thời gian negotiation. Nếu xảy ra thường xuyên, kiểm tra offered groups, server preference và client compatibility, không cho rằng client tạo hai handshake độc lập.
+**Interpretation:** standard HRR is not a security bug, though it adds negotiation latency. If frequent, check offered groups, server preferences, and client compatibility rather than claiming two separate handshakes occurred.
 
-## 21. TLS handshake metadata trong IDS/IPS, proxy và SIEM
+## 21. TLS Handshake Metadata in IDS/IPS, Proxies, and SIEM
 
-### 21.1. Tại sao packet capture thường không phải nguồn monitoring duy nhất?
+### 21.1. Why Packet Capture Is Rarely the Sole Monitoring Source
 
-PCAP giữ dữ liệu giàu chi tiết nhưng:
+PCAP preserves rich detail, yet:
 
-- Tốn storage và chi phí xử lý ở tốc độ cao.
-- Có thể chứa dữ liệu/metadata nhạy cảm.
-- Dễ mất packets hoặc bỏ lỡ link/route.
-- Không luôn nhìn thấy encrypted handshake/certificate.
-- Không có process/workload/user identity đầy đủ.
+- Consumes heavy storage and compute at high throughput.
+- Risks capturing sensitive data/metadata.
+- Suffers packet drops or missed links/routes.
+- Cannot always see encrypted handshakes/certificates.
+- Lacks complete process/workload/user identity.
 
-Trong vận hành, **flow telemetry + TLS handshake metadata + endpoint/server logs + PCAP ngắn theo sự cố** thường thực tế hơn ghi mọi packet vô hạn.
+Operationally, **flow telemetry + TLS handshake metadata + endpoint/server logs + targeted incident PCAPs** is far more practical than continuous unbounded full capture.
 
-### 21.2. Metadata nên thu thập
+### 21.2. Recommended Metadata Fields
 
-| Trường | Lợi ích | Rủi ro suy diễn |
+| Field | Benefit | Inference Risk |
 | --- | --- | --- |
-| **event_time_utc** | Correlation/timeouts | Clock skew ảnh hưởng độ chính xác |
-| **src/dst IP, port, protocol** | Xác định network connection | NAT/proxy che workload gốc |
-| **sensor/hop ID** | Phân biệt client→proxy và proxy→origin | Một event không đại diện mọi hop |
-| **TLS selected version** | Xác minh protocol policy | Cần đúng ServerHello, không chỉ ClientHello legacy_version |
-| **Cipher suite selected** | Đánh giá negotiation | Không tự xác minh trust |
-| **SNI** | Hostname do client đề xuất khi nhìn được | ECH/absence/mismatch và privacy |
-| **ALPN offered/selected** | Phân tích HTTP/2 vs HTTP/1.1, gRPC | TLS 1.3 selected ALPN có thể encrypted |
-| **Client fingerprint** | Phát hiện biến đổi hành vi client | Không phải identity tin cậy |
-| **HelloRetryRequest count** | Quan sát handshake extra flight | Không tự là lỗi |
-| **Resumption/PSK signal** | Phân tích full/resumed connection | Offer khác selection |
-| **TLS Alert code** | Gợi ý lỗi khi nhìn được/đã giải mã | TLS 1.3 encrypted alert |
-| **TCP RTT/retransmission** | Hiểu network latency/loss | Sensor capture loss/host offloading |
-| **Handshake result from endpoint** | Thành công/lỗi thật theo TLS library | Vẫn khác app authorization |
-| **Certificate validation result** | Thấy nguyên nhân trust policy | Không tự có trong PCAP |
-| **Session/correlation ID** | Nối events giữa các hops | Không log actual session secrets |
-| **Telemetry loss/coverage** | Biết kết luận có đủ dữ liệu? | Không thấy log chưa chắc an toàn |
+| **`event_time_utc`** | Correlation/timeouts | Clock skew distorts precision |
+| **`src/dst IP, port, protocol`** | Identifies network connection | NAT/proxies obscure original workload |
+| **`sensor/hop ID`** | Separates client→proxy from proxy→origin | One hop does not represent all |
+| **`TLS selected version`** | Verifies protocol policy | Must read ServerHello, not ClientHello `legacy_version` |
+| **`Cipher suite selected`** | Evaluates negotiation | Does not verify trust |
+| **`SNI`** | Client-proposed hostname when visible | ECH/absence/mismatch and privacy |
+| **`ALPN offered/selected`** | Tracks HTTP/2 vs. HTTP/1.1, gRPC | TLS 1.3 selected ALPN may be encrypted |
+| **`Client fingerprint`** | Spots shifts in client behavior | Not reliable identity |
+| **`HelloRetryRequest count`** | Measures extra handshake flight | Not automatically an error |
+| **`Resumption/PSK signal`** | Separates full vs. resumed connections | Offer differs from selection |
+| **`TLS Alert code`** | Hints at errors when visible/decrypted | TLS 1.3 alerts may be encrypted |
+| **`TCP RTT/retransmission`** | Captures network latency/loss | Sensor capture drops / host offloads |
+| **`Handshake result from endpoint`** | True success/failure from TLS library | Still distinct from app authorization |
+| **`Certificate validation result`** | Shows trust policy reason | Absent from passive PCAP |
+| **`Session/correlation ID`** | Links events across hops | Never log actual session secrets |
+| **`Telemetry loss/coverage`** | Confirms completeness | Missing logs do not mean safe |
 
-### 21.3. Event normalized minh họa
+### 21.3. Illustrative Normalized Event
 
 ~~~json
 {
@@ -1581,9 +1581,9 @@ Trong vận hành, **flow telemetry + TLS handshake metadata + endpoint/server l
 }
 ~~~
 
-**Đây là schema tự xây để minh họa**, không phải output bắt buộc của Wireshark, Zeek, Suricata hoặc cloud logs. **alpn_selected=null** thể hiện không có dữ liệu đã xác minh, không phải server chắc chắn không chọn ALPN. Địa chỉ đều là ví dụ dành cho tài liệu.
+**This is a custom illustrative schema**, not mandatory output from Wireshark, Zeek, Suricata, or cloud logs. **`alpn_selected=null`** reflects missing verified data, not that the server picked no ALPN. Addresses are documentation examples.
 
-### 21.4. Rules có thể áp dụng trong network monitoring
+### 21.4. Applicable Network Monitoring Rules
 
 ~~~text
 Rule 1: TLS version downgrade in a protected environment
@@ -1612,72 +1612,72 @@ Rule 5: Missing TLS telemetry coverage
   Correlate: ECH/QUIC migration, parser upgrade, sensor health
 ~~~
 
-Không coi **fingerprint mới, TLS 1.2 được chọn hoặc một handshake_failure** là bằng chứng tấn công. Trong hệ thống có nhiều clients, phiên bản, proxy và kiểm soát, đây thường là **tín hiệu cần phân loại theo bối cảnh**.
+Never treat a **new fingerprint, a selected TLS 1.2 session, or a single `handshake_failure`** as proof of an attack. Across diverse clients, versions, proxies, and controls, these are **context-dependent triage signals**.
 
-### 21.5. Liên hệ network security controls
+### 21.5. Alignment with Network Security Controls
 
-- **Firewall/segmentation:** chặn IP/port/zone trái policy, nhưng không tự xác minh certificate.
-- **IDS/IPS/NDR:** phân tích metadata/traffic bất thường tại sensor, có giới hạn vì TLS encryption.
-- **WAF/reverse proxy:** thấy HTTP traffic khi terminate TLS, nhưng phải bảo vệ direct-to-origin.
-- **VPN/ZTNA:** có thể thêm một TLS/DTLS/QUIC tunnel; TLS bên trong/ngoài cần tách đúng hop.
-- **DNS security:** tên được phân giải giúp bổ sung context nhưng không chứng minh app đã kết nối.
-- **mTLS/PKI:** cung cấp peer authentication khi validator đúng; application authorization vẫn riêng.
-- **Cloud monitoring:** flow logs và identity audit giúp gắn handshake với workload/VM/service.
+- **Firewalls/segmentation:** block unauthorized IPs/ports/zones, without verifying certificates.
+- **IDS/IPS/NDR:** analyze metadata/anomalies at sensors, constrained by TLS encryption.
+- **WAF/reverse proxies:** inspect HTTP when terminating TLS, while requiring direct-to-origin protection.
+- **VPN/ZTNA:** may add TLS/DTLS/QUIC tunnels; inner/outer TLS must be separated by hop.
+- **DNS security:** resolved names add context without proving app connections.
+- **mTLS/PKI:** provides peer authentication when validated cleanly; app authorization stays separate.
+- **Cloud monitoring:** flow logs and identity audits tie handshakes to workloads/VMs/services.
 
-**Một hệ thống mạng an toàn cần phối hợp các lớp**, không dùng mỗi một SNI/ClientHello fingerprint như chứng thực danh tính và quyền truy cập.
+**Secure networks coordinate layers**, never relying solely on SNI or a ClientHello fingerprint to authenticate identity and grant access.
 
-## 22. Bảo vệ PCAP, quyền riêng tư và độ tin cậy của kết luận
+## 22. Protecting PCAPs, Privacy, and Conclusion Reliability
 
-### 22.1. Dữ liệu capture có thể chứa gì?
+### 22.1. What Can Capture Files Contain?
 
-Một file **PCAP/PCAPNG** có thể chứa:
+A **PCAP/PCAPNG** file can hold:
 
-- IP/MAC addresses, ports, network topology và thông tin thiết bị.
-- **SNI, DNS hostname**, ALPN, TLS client fingerprint và certificate ở những trường hợp quan sát được.
-- Plaintext traffic từ những giao thức không mã hóa khác nếu capture filter rộng.
-- Cookie, Authorization header, mật khẩu hoặc dữ liệu nghiệp vụ **nếu có plaintext/decrypted traffic**.
-- TLS **Decryption Secrets Block** hoặc những thông tin nhạy cảm được nhúng/đính kèm.
+- IP/MAC addresses, ports, network topology, and device metadata.
+- **SNI, DNS hostnames**, ALPN, TLS client fingerprints, and certificates where visible.
+- Plaintext traffic from unencrypted protocols if filters are broad.
+- Cookies, Authorization headers, passwords, or business data **if plaintext/decrypted traffic is present**.
+- TLS **Decryption Secrets Blocks** or embedded sensitive data.
 
-Vì thế **“chỉ là packet metadata” không luôn đúng**. Phải gắn classification, access control, retention và quy trình xử lý bằng chứng.
+Thus **"it's just packet metadata"** is often false. Apply classification, access controls, retention, and evidence handling.
 
-### 22.2. Chỉ thu những gì thực sự cần
+### 22.2. Collect Only What Is Needed
 
-Một quy trình được khuyến nghị:
+Recommended workflow:
 
-1. Giới hạn **capture interface, host/port và thời gian** phù hợp sự cố.
-2. Dùng **snapshot/packet count limit** khi có thể.
-3. Không đưa PCAP chưa làm sạch vào **ticket công khai, email nhóm lớn hoặc repository**.
-4. Không mặc định bật TLS key logging trên thiết bị của nhân viên.
-5. Dùng **structured TLS logs** thay raw PCAP nếu đã đủ chẩn đoán.
-6. Nếu cần packet payload, áp phê duyệt, retention và quyền truy cập riêng.
-7. Bảo toàn **raw evidence** khi incident và tạo bản chia sẻ có redaction đúng chính sách.
+1. Restrict **capture interface, host/port, and duration** to the incident.
+2. Apply **snaplen/packet count limits** where feasible.
+3. Never paste unsanitized PCAPs into **public tickets, wide group chats, or repositories**.
+4. Never enable TLS key logging on employee endpoints by default.
+5. Prefer **structured TLS logs** over raw PCAP when sufficient for diagnosis.
+6. When payloads are required, enforce approvals, retention, and restricted access.
+7. Preserve **raw evidence** for incidents and create policy-compliant redacted copies for sharing.
 
-### 22.3. Làm sạch PCAP mà không làm hỏng bằng chứng
+### 22.3. Sanitizing PCAPs Without Corrupting Evidence
 
-Nếu một báo cáo muốn minh họa handshake:
+When illustrating handshakes in reports:
 
-- Dùng **PCAP lab** hoặc bảng extracted TLS metadata thay vì đưa bytes của phiên thật.
-- Có thể ẩn IP/user identities trong bảng báo cáo, nhưng cần ghi phương pháp mapping/giữ original trong kho điều tra nếu được phép.
-- Không chỉnh sửa raw PCAP duy nhất rồi tuyên bố nó còn nguyên trạng.
-- Khi chuyển định dạng hoặc strip secrets, cần xác minh **timestamps, packet count, field integrity** còn phù hợp với mục tiêu.
-- Không để **TLS secrets hoặc private key** còn trong bản export chia sẻ.
+- Use **lab PCAPs** or extracted TLS metadata tables instead of live user bytes.
+- Mask IPs/user identities in report tables, while keeping documented mappings/originals in authorized vaults.
+- Never alter the sole raw PCAP and claim it remains untouched.
+- When converting formats or stripping secrets, verify **timestamps, packet counts, and field integrity** still support the goal.
+- Ensure **no TLS secrets or private keys** remain in shared exports.
 
-### 22.4. Capture loss và clock drift
+### 22.4. Capture Loss and Clock Drift
 
-Một PCAP có thể thiếu bytes do:
+A PCAP can miss bytes due to:
 
-- Mirror port bị oversubscription.
-- Host packet capture drops.
-- NIC offloading và buffer limitations.
-- Interface được chọn sai, traffic qua tunnel khác.
-- Capture bắt khi connection đã established.
-- Hết file quota, disk I/O hoặc sampling.
+- Mirror port oversubscription.
+- Host capture drops.
+- NIC offloading and buffer limits.
+- Wrong interface selected or traffic taking another tunnel.
+- Capture started after connection establishment.
+- File quota exhaustion, disk I/O stalls, or sampling.
 
-Hai PCAP từ client/server có thể dùng đồng hồ khác nhau. **Không suy một chiều network latency bằng cách trừ timestamp giữa hai máy khi clocks chưa đồng bộ**. Nếu bắt buộc ghép, sử dụng time synchronization status, TCP sequence/ACK và correlation đáng tin.
+Client and server PCAPs may use differing clocks. **Never infer one-way network latency by subtracting timestamps across unsynchronized hosts.** Correlate using clock sync status, TCP sequence/ACKs, and verified timelines.
 
-### 22.5. Giữ chain of custody cho incident
+### 22.5. Maintaining Chain of Custody in Incidents
 
-Khi một PCAP là bằng chứng sự cố:
+When a PCAP serves as incident evidence:
 
 ~~~text
 Evidence ID:
@@ -1693,297 +1693,297 @@ Decryption secrets involved? yes/no and authorization reference:
 Analyst conclusions and uncertainty:
 ~~~
 
-Đây là **mẫu thực hành**, không phải quy chuẩn pháp lý cố định. Nội dung điều tra phải nêu rõ **fact, hypothesis và limits** của từng kết luận.
+This is a **practical template**, not a rigid legal standard. Reports must separate **facts, hypotheses, and limitations** for each finding.
 
-## 23. Checklist nghiệm thu bài thực hành TLS handshake packet
+## 23. Acceptance Checklist for TLS Handshake Packet Labs
 
-### 23.1. Kiểm tra kỹ thuật packet và protocol
+### 23.1. Packet and Protocol Technical Checks
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng |
+| Item | Acceptance Question | Evidence |
 | --- | --- | --- |
-| **Capture authorization** | Đã có quyền, scope, thời gian và người sở hữu? | Lab plan/capture approval |
-| **Capture point** | Biết sensor ở client, server, proxy hay overlay? | Interface/topology và time |
-| **Flow selection** | TCP stream được chọn đúng 5-tuple/hop? | SYN/ACK + stream tracking |
-| **Packet completeness** | Có đoạn đầu connection, packet loss/retransmission? | Capture health/TCP analysis |
-| **Record framing** | Phân biệt TLS record và TCP segment? | Reassembled record details |
-| **TLS version** | Đọc selected version đúng, không dùng legacy_version đơn lẻ? | ClientHello/ServerHello |
-| **Cipher suite** | Phân biệt offered và selected? | ServerHello selection |
-| **Key exchange** | Đọc supported_groups/key_share/HRR đúng? | Extensions/HRR record |
-| **SNI** | Ghi rõ observed vs absent/ECH-hidden? | ClientHello/endpoint context |
-| **ALPN** | Phân biệt offered vs selected và TLS 1.3 visibility? | ClientHello/EncryptedExtensions khi có |
-| **Certificate** | Có biết TLS 1.2 plaintext vs TLS 1.3 encrypted? | Protocol + record analysis |
-| **Certificate verification** | Có endpoint trust/hostname result thay vì chỉ xem cert? | TLS client/server logs |
-| **mTLS** | Có phân biệt cert client và quyền ứng dụng? | Gateway/backend mTLS/authz logs |
-| **Resumption** | Không gọi PSK offer là resumption accepted? | Handshake selection/endpoint evidence |
-| **Early data** | Có hiểu 0-RTT replay considerations? | Endpoint logs/policy/traffic context |
-| **Encrypted alerts** | Không gán alert reason khi TLS 1.3 chưa giải mã? | Logs hoặc plaintext alert khi có |
-| **QUIC/DTLS** | Không dùng TCP TLS record filters với UDP security protocols? | QUIC/DTLS dissector đúng |
-| **STARTTLS** | Đã xác định upgrade point giữa stream? | App greeting/command + ClientHello |
+| **Capture authorization** | Approved owner, scope, time, and purpose? | Lab plan/capture approval |
+| **Capture point** | Known whether sensor sits at client, server, proxy, or overlay? | Interface/topology and time |
+| **Flow selection** | TCP stream matched by exact 5-tuple/hop? | SYN/ACK + stream tracking |
+| **Packet completeness** | Connection start captured; loss/retransmissions checked? | Capture health/TCP analysis |
+| **Record framing** | Distinguished TLS record from TCP segment? | Reassembled record details |
+| **TLS version** | Read selected version accurately, not `legacy_version` alone? | ClientHello/ServerHello |
+| **Cipher suite** | Distinguished offered vs. selected? | ServerHello selection |
+| **Key exchange** | Read `supported_groups`/`key_share`/HRR properly? | Extensions/HRR record |
+| **SNI** | Recorded observed vs. absent/ECH-hidden? | ClientHello/endpoint context |
+| **ALPN** | Separated offered vs. selected and TLS 1.3 visibility? | ClientHello/EncryptedExtensions if available |
+| **Certificate** | Accounted for TLS 1.2 plaintext vs. TLS 1.3 encrypted? | Protocol + record analysis |
+| **Certificate verification** | Obtained endpoint trust/hostname result rather than just viewing cert? | TLS client/server logs |
+| **mTLS** | Separated client certificate from app authorization? | Gateway/backend mTLS/authz logs |
+| **Resumption** | Avoided treating PSK offer as accepted resumption? | Handshake selection/endpoint evidence |
+| **Early data** | Accounted for 0-RTT replay considerations? | Endpoint logs/policy/traffic context |
+| **Encrypted alerts** | Avoided guessing alert reasons in un-decrypted TLS 1.3? | Logs or plaintext alert if visible |
+| **QUIC/DTLS** | Avoided TCP TLS record filters on UDP security protocols? | Proper QUIC/DTLS dissector |
+| **STARTTLS** | Located mid-stream upgrade point? | App greeting/command + ClientHello |
 
-### 23.2. Kiểm tra điều tra và vận hành
+### 23.2. Investigation and Operational Checks
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng |
+| Item | Acceptance Question | Evidence |
 | --- | --- | --- |
-| **Error classification** | TCP, TLS, certificate và HTTP đã được tách? | Timeline + multiple logs |
-| **Proxy/ingress hop** | Không trộn client→edge với edge→origin? | Per-hop captures/requests |
-| **Latency** | Có tính time deltas theo cùng capture point? | Timestamp method rõ |
-| **Clock sync** | Có biết drift giữa captures? | Sync status/time reference |
-| **Identity correlation** | NAT, proxy, Pod UID/client session được map đúng time? | Temporal inventory |
-| **Traffic decryption** | Chỉ dùng secrets của phiên lab có quyền? | Authorization/key log inventory |
-| **Data minimization** | PCAP và key logs đã được bảo vệ? | Retention/access control |
-| **SIEM fields** | Version/cipher/SNI/ALPN đúng semantics? | Schema tests |
-| **Telemetry coverage** | Có phát hiện sensor/gateway log mất dữ liệu? | Heartbeat/loss metrics |
-| **Investigation quality** | Phân biệt fact/hypothesis/unknown? | Incident case report |
-| **Negative test** | Unsupported TLS/certificate mismatch được test an toàn? | Lab and endpoint errors |
-| **Application** | Không coi handshake success là application success? | HTTP status/authz traces |
-| **Rollback** | Một thay đổi TLS/certificate sai có cách phục hồi? | Versioned change/runbook |
+| **Error classification** | Separated TCP, TLS, certificate, and HTTP? | Timeline + multiple logs |
+| **Proxy/ingress hops** | Avoided mixing client→edge with edge→origin? | Per-hop captures/requests |
+| **Latency** | Computed time deltas within the same capture point? | Clear timestamp method |
+| **Clock sync** | Accounted for drift across captures? | Sync status/time reference |
+| **Identity correlation** | Mapped NAT, proxy, Pod UID/client session accurately by time? | Temporal inventory |
+| **Traffic decryption** | Used secrets solely from authorized lab sessions? | Authorization/key log inventory |
+| **Data minimization** | Protected PCAPs and key logs? | Retention/access control |
+| **SIEM fields** | Version/cipher/SNI/ALPN semantics accurate? | Schema tests |
+| **Telemetry coverage** | Detected sensor/gateway log drops? | Heartbeat/loss metrics |
+| **Investigation quality** | Separated fact/hypothesis/unknown? | Incident case report |
+| **Negative test** | Safely tested unsupported TLS/certificate mismatch? | Lab and endpoint errors |
+| **Application** | Avoided equating handshake success with app success? | HTTP status/authz traces |
+| **Rollback** | Can faulty TLS/certificate changes be reverted? | Versioned change/runbook |
 
-### 23.3. Mẫu checklist cuối một phiên
+### 23.3. End-of-Session Quick Checklist
 
 ~~~text
-[ ] Đúng service, đúng TLS hop và đúng source/destination.
-[ ] Capture đủ TCP/QUIC handshake, có thông tin packet loss.
-[ ] Đã nhận diện ClientHello/ServerHello, version/cipher selected.
-[ ] SNI/ALPN được ghi là offered/selected/unknown đúng trạng thái.
-[ ] Không gán certificate/trust success chỉ từ passive PCAP.
-[ ] Có client/server/proxy logs nếu TLS 1.3 handshake encrypted.
-[ ] TCP/transport lỗi đã được loại trừ/ghi rõ.
-[ ] Resumption/HRR/0-RTT được đánh giá theo phiên bản.
-[ ] Application status được xem riêng.
-[ ] Không có raw secrets, PII hoặc key logs trong báo cáo chung.
-[ ] Kết luận có bằng chứng, uncertainty và hành động hợp lệ.
+[ ] Right service, right TLS hop, and right source/destination.
+[ ] Captured complete TCP/QUIC handshake, with packet loss status.
+[ ] Identified ClientHello/ServerHello and selected version/cipher.
+[ ] Recorded SNI/ALPN accurately as offered/selected/unknown.
+[ ] Avoided claiming certificate/trust success solely from passive PCAP.
+[ ] Checked client/server/proxy logs when TLS 1.3 handshake is encrypted.
+[ ] Ruled out or documented TCP/transport errors.
+[ ] Evaluated resumption/HRR/0-RTT per protocol version.
+[ ] Evaluated application status separately.
+[ ] No raw secrets, PII, or key logs in shared reports.
+[ ] Conclusion states evidence, uncertainty, and valid next actions.
 ~~~
 
-## 24. Câu hỏi tự kiểm tra và đáp án gợi ý
+## 24. Self-Check Questions and Suggested Answers
 
-**1. TCP three-way handshake và TLS handshake khác nhau thế nào?**
+**1. How do a TCP three-way handshake and a TLS handshake differ?**
 
-TCP thiết lập kết nối byte stream và quản lý truyền dữ liệu; TLS thương lượng bảo mật, xác thực và dẫn xuất khóa trên transport phù hợp. TCP SYN/SYN-ACK/ACK không chứng minh TLS đã hoàn tất.
+TCP establishes a byte-stream connection and manages delivery; TLS negotiates security, authentication, and keys over an appropriate transport. TCP SYN/SYN-ACK/ACK does not prove TLS succeeded.
 
-**2. Một TCP segment luôn chứa đúng một TLS record không?**
+**2. Does one TCP segment always contain exactly one TLS record?**
 
-Không. TLS records có thể bị phân mảnh qua nhiều TCP segments hoặc nhiều records nằm trong một segment. TCP stream reassembly là cần thiết.
+No. TLS records can span multiple TCP segments, and multiple records can fit inside one segment. TCP stream reassembly is required.
 
-**3. Một handshake message có thể bị chia qua nhiều TLS records không?**
+**3. Can a single handshake message span multiple TLS records?**
 
-Có, cần đọc đúng record/handshake boundaries và reassembly; không đếm từng packet thành một message độc lập.
+Yes; inspect exact record/handshake boundaries and reassembly rather than counting packets as individual messages.
 
-**4. Vì sao TLS 1.3 ClientHello thường có legacy_version 0x0303?**
+**4. Why does a TLS 1.3 ClientHello usually carry `legacy_version` `0x0303`?**
 
-Để tương thích với hệ thống cũ; phiên bản được đề xuất/chọn qua **supported_versions**. 0x0303 không đủ kết luận TLS 1.2.
+For backward compatibility with legacy middleboxes; proposed/selected versions reside in **`supported_versions`**. `0x0303` does not indicate TLS 1.2.
 
-**5. TLS 1.2 và TLS 1.3 khác nhau thế nào về khả năng nhìn certificate trên PCAP passive?**
+**5. How do TLS 1.2 and TLS 1.3 differ in passive PCAP certificate visibility?**
 
-TLS 1.2 full handshake thường gửi server Certificate plaintext; TLS 1.3 mã hóa Certificate sau ServerHello. TLS 1.3 cần session secrets/endpoint logs để xem chi tiết.
+TLS 1.2 full handshakes typically send the server Certificate in plaintext; TLS 1.3 encrypts Certificate after ServerHello. TLS 1.3 requires session secrets or endpoint logs for inspection.
 
-**6. Vì sao “Application Data” sau TLS 1.3 ServerHello chưa có nghĩa HTTP đã bắt đầu?**
+**6. Why doesn't "Application Data" after a TLS 1.3 ServerHello prove HTTP has begun?**
 
-Vì encrypted handshake messages cũng dùng **outer application_data records**. Không thể phân biệt inner content khi chưa giải mã.
+Because encrypted handshake messages also use **outer `application_data` records**. Inner content cannot be distinguished without decryption.
 
-**7. ClientHello offered cipher suite có chứng minh server đã dùng suite đó không?**
+**7. Does an offered cipher suite in ClientHello prove the server used it?**
 
-Không. Cần xem server chọn gì trong ServerHello và handshake có thành công.
+No. Inspect what the server chose in ServerHello and confirm handshake completion.
 
-**8. SNI có là bằng chứng người dùng đã truy cập nội dung website không?**
+**8. Is SNI proof that the user accessed a website's content?**
 
-Không. SNI do client đề xuất, có thể khác HTTP Host, bị ECH bảo vệ, và handshake có thể thất bại trước HTTP.
+No. SNI is client-proposed, may differ from HTTP Host, may be hidden by ECH, and the handshake may fail before HTTP.
 
-**9. ALPN offered và selected khác nhau ra sao?**
+**9. How do offered and selected ALPN differ?**
 
-Client đề xuất protocol list; server chọn một lựa chọn. Trong TLS 1.3, selection nằm trong encrypted EncryptedExtensions, không đọc được từ PCAP passive khi thiếu secrets.
+The client offers a protocol list; the server selects one. In TLS 1.3, the selection sits inside encrypted EncryptedExtensions and is invisible in passive PCAPs without secrets.
 
-**10. supported_groups và key_share có chứa private keys không?**
+**10. Do `supported_groups` and `key_share` contain private keys?**
 
-Thông thường key_share chứa public share và group information dùng thiết lập khóa, không phải private key hoặc session secret.
+No; `key_share` carries public shares and group info for key establishment, not private keys or session secrets.
 
-**11. HelloRetryRequest có thể giải thích hai ClientHello trong một connection không?**
+**11. Can HelloRetryRequest explain two ClientHellos in one connection?**
 
-Có. HRR yêu cầu client gửi ClientHello #2, khác TCP retransmission. Cần đọc HRR và stream context.
+Yes. HRR asks the client to send ClientHello #2, distinct from TCP retransmission. Check HRR and stream context.
 
-**12. Thấy GREASE extension có chứng minh TLS client lỗi không?**
+**12. Does seeing a GREASE extension prove a faulty TLS client?**
 
-Không. GREASE là cơ chế kiểm tra tương thích mở rộng, những giá trị chưa biết có thể là hành vi bình thường.
+No. GREASE intentionally tests extensibility tolerance; unfamiliar values are normal behavior.
 
-**13. Một Certificate message đủ chứng minh client tin server không?**
+**13. Is a Certificate message enough to prove the client trusted the server?**
 
-Không. Client cần xác minh chain, trust anchor, hostname, validity và policy; passive PCAP không có kết quả nội bộ của client.
+No. The client still validates chain, trust anchor, hostname, validity, and policy; passive PCAPs lack internal client validation results.
 
-**14. TLS certificate thường khẳng định hostname nằm ở đâu?**
+**14. Where does a TLS certificate normally assert hostnames?**
 
-Ở SAN phù hợp với identity được yêu cầu; CN chỉ có ý nghĩa tùy profile/legacy behavior, không thay cách hostname validation hiện đại.
+In SAN entries matching the requested identity; CN is legacy/profile-dependent and does not replace modern SAN validation.
 
-**15. Vì sao root CA thường không có trong certificate chain được server gửi?**
+**15. Why is the root CA usually absent from the server's wire certificate chain?**
 
-Root thường là trust anchor nằm sẵn trong trust store của client; không phải cứ thiếu root trên wire là chain lỗi.
+The root is normally pre-installed in the client's trust store; omitting it on the wire is not a broken chain.
 
-**16. CertificateVerify và Finished phục vụ mục tiêu gì?**
+**16. What purposes do `CertificateVerify` and `Finished` serve?**
 
-CertificateVerify chứng minh quyền dùng private key thích hợp trên handshake transcript; Finished xác nhận các bên có bí mật/handshake transcript phù hợp theo TLS version.
+`CertificateVerify` proves possession of the corresponding private key over the handshake transcript; `Finished` confirms both peers hold matching secrets and transcripts per TLS version.
 
-**17. mTLS có bảo đảm user được phép gọi mọi API không?**
+**17. Does mTLS guarantee a user can call any API?**
 
-Không. mTLS xác thực client/workload peer; API authorization, tenant/resource policy vẫn cần.
+No. mTLS authenticates the peer/workload; API authorization and tenant/resource policies remain necessary.
 
-**18. Resumption có thể khiến Certificate không xuất hiện trong một phiên không?**
+**18. Can resumption omit the Certificate message from a session?**
 
-Có. TLS 1.2 abbreviated và TLS 1.3 PSK resumption có thể không gửi certificate mới, dựa trên session state hợp lệ theo cơ chế.
+Yes. TLS 1.2 abbreviated and TLS 1.3 PSK resumptions can omit sending a fresh certificate, relying on valid prior session state.
 
-**19. TLS 1.3 pre_shared_key extension có nghĩa server đã chấp nhận PSK không?**
+**19. Does a TLS 1.3 `pre_shared_key` extension mean the server accepted PSK?**
 
-Không. Nó là offer. Cần ServerHello selection và handshake state.
+No. It is an offer. Inspect ServerHello selection and session state.
 
-**20. 0-RTT có rủi ro bảo mật nào nổi bật?**
+**20. What security risk stands out with 0-RTT?**
 
-Early data có rủi ro **replay** nếu ứng dụng không thiết kế phù hợp; không coi việc mã hóa early data là loại bỏ replay risk.
+Early data carries **replay risk** unless applications are designed appropriately; encryption alone does not eliminate replay risk.
 
-**21. TLS 1.3 Alert có thể không đọc được mã trong passive PCAP vì sao?**
+**21. Why might a TLS 1.3 Alert code be unreadable in a passive PCAP?**
 
-Vì alerts sau khi có keys thường được mã hóa; ngoài packet outer type cần endpoint TLS logs hoặc giải mã phiên lab có quyền.
+Alerts sent after keys are established are normally encrypted; beyond the outer packet type, you need endpoint TLS logs or authorized lab decryption.
 
-**22. TCP RST sau ClientHello có phải lúc nào cũng là expired certificate?**
+**22. Is a TCP RST after ClientHello always an expired certificate?**
 
-Không. Có thể là network/proxy/server/timeout hoặc policy; cần server logs và chứng cứ xác thực certificate.
+No. Causes include network/proxy/server/timeouts or policy; inspect server logs and certificate verification evidence.
 
-**23. HTTP/3 TLS handshake nằm trong lớp nào?**
+**23. Which layer carries the HTTP/3 TLS handshake?**
 
-TLS 1.3 handshake messages được mang trong QUIC CRYPTO frames trên UDP, không trong TLS records trên TCP.
+TLS 1.3 handshake messages travel inside QUIC CRYPTO frames over UDP, not TCP TLS records.
 
-**24. Vì sao QUIC Initial không bảo mật giống QUIC 1-RTT traffic?**
+**24. Why don't QUIC Initial packets provide the same confidentiality as QUIC 1-RTT traffic?**
 
-Initial protection keys có thể được dẫn xuất từ thông tin công khai của connection; payload Initial có thể được dissector phân tích. Handshake/1-RTT secrets ở giai đoạn sau có tính bảo mật khác.
+Initial protection keys derive from public connection info, allowing dissectors to decode Initial payloads. Later handshake/1-RTT secrets provide stronger confidentiality.
 
-**25. STARTTLS ảnh hưởng việc tìm ClientHello thế nào?**
+**25. How does STARTTLS affect finding ClientHello?**
 
-ClientHello có thể xuất hiện sau application greeting/STARTTLS command giữa TCP stream; không nhất thiết ở packet ứng dụng đầu tiên.
+ClientHello may appear mid-stream after an application greeting/STARTTLS command rather than in the first application packet.
 
-**26. SSLKEYLOGFILE có được bật mặc định trên endpoints production để giám sát không?**
+**26. Should `SSLKEYLOGFILE` be enabled by default on production endpoints for monitoring?**
 
-Không nên. TLS traffic secrets rất nhạy cảm; chỉ ghi trong lab hoặc tình huống đã được phê duyệt, với quyền truy cập và retention chặt.
+No. TLS traffic secrets are highly sensitive; enable only in labs or specifically approved scenarios with strict access and retention controls.
 
-**27. Có thể dùng private key server để giải mã mọi TLS 1.3 PCAP không?**
+**27. Can a server private key decrypt every TLS 1.3 PCAP?**
 
-Không. Private key chứng thư không đủ giải mã ephemeral handshake traffic; cần secrets phiên được cấp quyền hoặc endpoint logs.
+No. Forward-secret key exchanges cannot be decrypted from the certificate private key alone; authorized session secrets or endpoint logs are required.
 
-**28. Vì sao một sensor thấy không có ServerHello chưa đủ kết luận server im lặng?**
+**28. Why isn't missing ServerHello at one sensor proof the server stayed silent?**
 
-Có thể capture thiếu một chiều, sai interface, packet loss hoặc firewall chặn response. Đối chiếu client/server captures và network logs.
+Capture could be one-way, on the wrong interface, dropping packets, or blocked by a firewall on the return path. Correlate client/server captures and network logs.
 
-**29. Time from ClientHello to ServerHello bằng toàn bộ TLS handshake latency không?**
+**29. Does ClientHello-to-ServerHello duration equal total TLS handshake latency?**
 
-Không. Nó chỉ là một khoảng con, còn server flight, client verification, Finished và application processing.
+No. That is only one interval, excluding the server flight, client verification, Finished, and application processing.
 
-**30. TLS fingerprint có là danh tính không thể giả mạo của malware không?**
+**30. Is a TLS fingerprint an unforgeable malware signature?**
 
-Không. Fingerprint thay theo thư viện/phiên bản/GREASE, có thể trùng ở clients hợp lệ và bị bắt chước.
+No. Fingerprints shift across libraries/versions/GREASE, overlap across benign clients, and can be mimicked.
 
-**31. TLS handshake thành công nhưng HTTP 403 có phải TLS sai không?**
+**31. If TLS handshake succeeds yet HTTP returns 403, is TLS broken?**
 
-Không mặc định. HTTP 403 thường liên quan authorization, WAF/proxy/app policy sau khi kênh bảo vệ đã hoạt động.
+Not normally. HTTP 403 typically stems from authorization, WAF/proxy, or app policies operating over the established secure channel.
 
-**32. Vì sao một proxy có thể tạo hai bộ TLS events khác nhau cho cùng request?**
+**32. Why can a proxy emit two distinct sets of TLS events for one request?**
 
-Vì nó có thể terminate TLS phía client và mở TLS session khác tới origin, với ciphers, SNI, certificates và ALPN riêng.
+Because it can terminate client TLS and initiate a separate upstream TLS session to the origin with different ciphers, SNIs, certificates, and ALPNs.
 
-**33. Trong TLS 1.3, không thấy certificate có phải server bỏ qua certificate auth không?**
+**33. In TLS 1.3, does seeing no certificate mean the server skipped certificate auth?**
 
-Không. Certificate thường encrypted hoặc session được resume qua PSK; cần endpoint/session context.
+No. Certificates are usually encrypted or sessions resumed via PSK; check endpoint/session context.
 
-**34. Điều kiện để một bản báo cáo handshake packet có thể tin cậy?**
+**34. What makes a handshake packet report trustworthy?**
 
-Ghi rõ capture point, time, TCP/QUIC stream, packet loss, TLS version/handshake mode, offered/selected/unknown fields, endpoint logs hỗ trợ, trust validation evidence và giới hạn kết luận.
+Explicit capture point, timestamps, TCP/QUIC stream, packet loss status, TLS version/mode, offered/selected/unknown fields, supporting endpoint logs, trust validation evidence, and clear limitations.
 
-**35. Bằng chứng nào cần để nói một user bị từ chối do certificate?**
+**35. What evidence is needed to state a user was denied due to a certificate?**
 
-Kết quả xác minh từ **TLS client/server library logs**, certificate/hostname/truststore của đúng hop và timeline; không chỉ một packet chứa Alert hoặc TCP RST.
+Verification outcomes from **TLS client/server library logs**, certificate/hostname/truststore details on the exact hop, and timeline—not merely a packet with Alert or TCP RST.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Wrong Claim | Correct Understanding |
 | --- | --- |
-| “TCP SYN-ACK nghĩa là TLS đã thành công.” | TCP và TLS có hai quá trình bắt tay khác nhau. |
-| “Cứ TCP port 443 thì là TLS.” | Port không tự xác minh protocol; có thể là QUIC trên UDP hoặc dịch vụ khác. |
-| “Một TCP packet tương ứng một TLS record.” | TCP là byte stream, record có thể phân mảnh hoặc gộp. |
-| “Một TLS record luôn có một handshake message.” | Handshake messages và records không có quan hệ 1:1. |
-| “Đếm handshake packets là biết số TLS connections.” | Retransmission/fragmentation và multiple records làm sai số đếm. |
-| “Wireshark hiện TLSv1.2 record thì phiên không thể là TLS 1.3.” | TLS 1.3 dùng legacy_version/record version tương thích. |
-| “ClientHello offered TLS 1.3 tức server đã chọn TLS 1.3.” | Phiên bản thực phải xem ServerHello/supported_versions. |
-| “Cipher suite đầu tiên trong ClientHello là suite đã dùng.” | Server chọn suite phù hợp từ danh sách được phép. |
-| “TLS_AES_128_GCM_SHA256 không có ECDHE nghĩa không có key exchange.” | TLS 1.3 negotiation của group/key_share tách khỏi cipher suite name. |
-| “Key share public là khóa giải mã bí mật.” | Public shares không đủ tạo traffic secrets. |
-| “GREASE là extension độc hại.” | GREASE thường là hành vi hợp lệ để kiểm tra extensibility. |
-| “Hai ClientHello chắc chắn là hai sessions khác nhau.” | Có thể là HRR trong cùng connection hoặc retransmission bytes. |
-| “Mọi TLS 1.3 connection có đầy đủ certificate trong PCAP.” | Certificate thường encrypted và resumption có thể không gửi mới. |
-| “TLS 1.2 Certificate xuất hiện là client đã tin server.” | Packet chứa certificate, không chứa toàn bộ trust/hostname validation result. |
-| “Root CA thiếu khỏi wire chain là lỗi.” | Root thường nằm trong client trust store, không bắt buộc gửi cùng chain. |
-| “SNI là danh tính user.” | SNI là hostname client đề xuất, không phải xác thực user. |
-| “SNI bằng HTTP Host trong mọi tình huống.” | Proxy, routing và custom clients có thể tạo khác biệt. |
-| “ECH SNI outer luôn là hostname thật.” | ClientHelloInner có thể bảo vệ tên thật; outer metadata không đáng dùng để suy tên. |
-| “Không có SNI nghĩa không có TLS.” | TLS vẫn có thể diễn ra không dùng extension SNI. |
-| “ALPN h2 offered là server đã chọn HTTP/2.” | Client offered khác server selected; selected ALPN TLS 1.3 thường encrypted. |
-| “TLS 1.3 Application Data đầu tiên chắc chắn chứa HTTP.” | Nó có thể chứa encrypted handshake messages. |
-| “ChangeCipherSpec xuất hiện là TLS 1.2.” | TLS 1.3 có thể có dummy CCS cho middlebox compatibility. |
-| “Không thấy plaintext TLS alert nghĩa phiên không lỗi.” | TLS 1.3 alerts có thể encrypted, hoặc connection đóng ở TCP level. |
-| “TCP RST sau TLS record chứng minh bad_certificate.” | RST có nhiều nguyên nhân; cần client/server logs. |
-| “Handshake_failure alert luôn do certificate.” | Có thể do protocol/cipher/group/policy và nhiều nguyên nhân khác. |
-| “ServerHello có tức đã kiểm tra certificate thành công.” | Certificate verification xảy ra sau hoặc ngoài ServerHello tùy flow. |
-| “CertificateVerify đồng nghĩa backend cho phép user.” | Cryptographic proof khác application authorization. |
-| “mTLS certificate là user role trong ứng dụng.” | Certificate/workload identity phải được ánh xạ vào entitlement/authorization. |
-| “Không có Certificate message trong resumed TLS 1.2 là không xác thực.” | Phiên có thể nối lại security context hợp lệ của phiên trước. |
-| “ClientHello pre_shared_key nghĩa resumption đã chấp nhận.” | Cần biết ServerHello selection và endpoint state. |
-| “0-RTT là plaintext vì gửi sớm.” | Early data được bảo vệ nhưng có replay risk riêng. |
-| “Chỉ cần server private key để giải mã mọi TLS 1.3 PCAP.” | Forward-secret key exchange làm điều đó không khả thi từ cert private key đơn lẻ. |
-| “Có key log từ browser là giải mã được upstream TLS của proxy.” | Các hop có secrets/handshake riêng. |
-| “PCAPNG luôn không chứa session secrets.” | Một số exports có thể nhúng decryption secrets; phải kiểm tra trước chia sẻ. |
-| “QUIC dùng TLS record layer trên TCP.” | QUIC dùng UDP và mang TLS handshake qua CRYPTO frames. |
-| “Port UDP/443 luôn là HTTP/3.” | Có thể là protocol khác; cần decode hợp lệ. |
-| “Không có TLS ClientHello đầu TCP là traffic không mã hóa.” | STARTTLS và protocol upgrades có thể bắt đầu giữa stream. |
-| “Packet loss alert trong Wireshark chứng minh network packet loss.” | Có thể do sensor capture drops, offloading hoặc mirror limitations. |
-| “Handshake latency là chênh ClientHello→ServerHello.” | Đó chỉ là một phần handshake, chưa gồm client Finished/validation. |
-| “TLS handshake thành công là HTTP/API đúng quyền.” | App auth/authz, WAF, rate limits và backend còn có thể từ chối. |
-| “Một PCAP tại client đủ biết mọi lý do lỗi origin.” | Proxy, firewall, server và mTLS upstream có những chặng/log riêng. |
-| “TLS fingerprint là chữ ký không thể giả mạo của malware.” | Fingerprint có thể trùng, thay đổi hoặc bị bắt chước; cần nguồn khác. |
-| “Ghi full PCAP và keylog trên production luôn tốt cho SOC.” | Tăng nguy cơ lộ session secrets/PII và chi phí; phải tối thiểu hóa và cấp quyền. |
+| "TCP SYN-ACK means TLS succeeded." | TCP and TLS are two separate handshakes. |
+| "TCP port 443 always means TLS." | Ports do not verify protocols; traffic can be QUIC on UDP or another service. |
+| "One TCP packet equals one TLS record." | TCP is a byte stream; records can be split or coalesced. |
+| "One TLS record always holds one handshake message." | Handshake messages and records lack a 1:1 mapping. |
+| "Counting handshake packets counts TLS connections." | Retransmissions, fragmentation, and multi-record segments skew counts. |
+| "Wireshark showing TLSv1.2 record means session isn't TLS 1.3." | TLS 1.3 uses compatibility `legacy_version`/record versions. |
+| "ClientHello offering TLS 1.3 means server chose TLS 1.3." | Actual version requires checking ServerHello/`supported_versions`. |
+| "First cipher suite in ClientHello is the one used." | Server selects an allowed suite from the list. |
+| "`TLS_AES_128_GCM_SHA256` lacks ECDHE so has no key exchange." | TLS 1.3 group/`key_share` negotiation is separate from cipher suite names. |
+| "Public key share is a secret decryption key." | Public shares alone cannot derive traffic secrets. |
+| "GREASE is a malicious extension." | GREASE is legitimate extensibility testing behavior. |
+| "Two ClientHellos definitely mean two sessions." | May be HRR within one connection or retransmitted bytes. |
+| "Every TLS 1.3 connection exposes full certs in PCAP." | Certificates are normally encrypted and resumption may skip them. |
+| "Seeing TLS 1.2 Certificate means client trusted server." | Packet holds certs, not client trust/hostname validation results. |
+| "Missing root CA in wire chain is a bug." | Roots belong in client trust stores and are normally omitted on the wire. |
+| "SNI is user identity." | SNI is a client-proposed hostname, not user authentication. |
+| "SNI always matches HTTP Host." | Proxies, routing, and custom clients can diverge. |
+| "ECH outer SNI is always the real hostname." | `ClientHelloInner` protects the true name; outer metadata is unreliable for attribution. |
+| "No SNI means no TLS." | TLS can proceed without the SNI extension. |
+| "ALPN `h2` offered means server picked HTTP/2." | Client offer differs from server selection; TLS 1.3 selection is encrypted. |
+| "First TLS 1.3 Application Data definitely holds HTTP." | It can hold encrypted handshake messages. |
+| "ChangeCipherSpec appearing means TLS 1.2." | TLS 1.3 can send dummy CCS for middlebox compatibility. |
+| "No plaintext TLS alert means zero TLS errors." | TLS 1.3 alerts can be encrypted, or connections close at TCP. |
+| "TCP RST after TLS record proves `bad_certificate`." | RST has many causes; check client/server logs. |
+| "`handshake_failure` alert is always a certificate error." | Could be protocol, cipher, group, policy, or other mismatches. |
+| "ServerHello seen means certificate verified." | Verification occurs after or outside ServerHello depending on flow. |
+| "CertificateVerify means backend authorized the user." | Cryptographic proof differs from application authorization. |
+| "mTLS certificate equals an app user role." | Certificate/workload identity must still map to entitlements/authorization. |
+| "No Certificate message in resumed TLS 1.2 means unauthenticated." | Session may resume a valid prior security context. |
+| "ClientHello `pre_shared_key` means resumption was accepted." | Check ServerHello selection and endpoint state. |
+| "0-RTT is plaintext because it's sent early." | Early data is encrypted, yet carries distinct replay risks. |
+| "Server private key decrypts every TLS 1.3 PCAP." | Forward-secret key exchange blocks decryption from cert private keys alone. |
+| "Browser key log decrypts proxy upstream TLS." | Separate hops hold separate secrets and handshakes. |
+| "PCAPNG never contains session secrets." | Some exports embed decryption secrets; check before sharing. |
+| "QUIC uses TLS record layer over TCP." | QUIC uses UDP and carries TLS handshakes via CRYPTO frames. |
+| "UDP/443 is always HTTP/3." | Other protocols can use it; decode properly. |
+| "No TLS ClientHello at TCP start means unencrypted." | STARTTLS and upgrades can begin mid-stream. |
+| "Wireshark packet loss warning proves network packet loss." | Can reflect sensor drops, offloads, or mirror limits. |
+| "Handshake latency equals ClientHello→ServerHello." | That is only a subset, omitting client Finished and validation. |
+| "TLS handshake success means valid HTTP/API access." | App auth/authz, WAF, rate limits, and backends can still reject. |
+| "Client PCAP alone explains all origin failures." | Proxies, firewalls, servers, and upstream mTLS have distinct legs/logs. |
+| "TLS fingerprint is an unforgeable malware signature." | Fingerprints collide, shift, and can be spoofed; corroborate elsewhere. |
+| "Full PCAP + keylogs in production are always best for SOC." | Elevates secret/PII exposure and cost; minimize and authorize strictly. |
 
-## 26. Tổng kết
+## 26. Summary
 
-**Phân tích TLS handshake packet** đòi hỏi tách **transport/network events** khỏi **cryptographic handshake**, rồi tách **handshake đã hoàn tất** khỏi **application authorization và giao dịch nghiệp vụ**. Một bản PCAP là bằng chứng về **những packet được quan sát tại một điểm và thời điểm**, không phải sự thật đầy đủ về mọi hop hoặc kết quả nội bộ của TLS library.
+**Analyzing TLS handshake packets** requires separating **transport/network events** from the **cryptographic handshake**, and separating **completed handshakes** from **application authorization and business transactions**. A PCAP captures **packets observed at one point and time**, never complete truth across every hop or internal TLS library decisions.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **Bắt đúng datapath và session:** xác định sensor/hop, TCP stream, thời gian, 5-tuple, packet loss và proxy/NAT.
-2. **Hiểu reassembly:** TLS record khác TCP segment; handshake message có thể bị chia/gộp; retransmission không tạo phiên mới.
-3. **Đọc negotiation theo chiều:** ClientHello là **offer**, ServerHello là **selection**, completion cần thêm bằng chứng.
-4. **Tôn trọng khác biệt TLS 1.2/TLS 1.3:** certificate và nhiều handshake messages của TLS 1.3 được mã hóa; legacy_version không định danh phiên bản được chọn.
-5. **Phân biệt metadata và danh tính:** SNI/ALPN/key_share là tín hiệu giao thức; certificate validation và application authorization là những kiểm tra riêng.
-6. **Hiểu các biến thể:** HRR, PSK resumption, 0-RTT, ECH, mTLS, STARTTLS, QUIC và DTLS khiến handshake không luôn giống sơ đồ full TLS trên TCP.
-7. **Chẩn đoán theo tầng:** TCP SYN/RST, TLS Alert, client certificate error, proxy ingress, origin mTLS và HTTP 4xx/5xx có nguyên nhân khác nhau.
-8. **Dùng công cụ có giới hạn:** Wireshark/tshark/tcpdump/OpenSSL được vận hành trong lab/incident có quyền, không bỏ TLS verification để “debug cho nhanh”.
-9. **Kết hợp observability:** PCAP + TLS endpoint logs + DNS/flow/firewall + proxy/app traces, có gắn độ tin cậy và coverage.
-10. **Bảo vệ bí mật:** giới hạn PCAP, tránh thu hoặc chia sẻ TLS traffic secrets, certificate private keys và decrypted application data.
+1. **Capture the right datapath and session:** track sensor/hop, TCP stream, timing, 5-tuple, packet loss, and proxies/NAT.
+2. **Understand reassembly:** TLS records differ from TCP segments; handshake messages can split/coalesce; retransmissions do not create new sessions.
+3. **Read negotiation directionally:** ClientHello is an **offer**, ServerHello is a **selection**, and completion requires corroborating evidence.
+4. **Respect TLS 1.2/TLS 1.3 differences:** TLS 1.3 encrypts certificates and many handshake messages; `legacy_version` does not identify the chosen version.
+5. **Separate metadata from identity:** SNI/ALPN/`key_share` are protocol signals; certificate validation and app authorization are separate checks.
+6. **Account for variants:** HRR, PSK resumption, 0-RTT, ECH, mTLS, STARTTLS, QUIC, and DTLS prevent handshakes from always matching textbook TCP TLS diagrams.
+7. **Diagnose by layer:** TCP SYN/RST, TLS Alerts, client cert errors, proxy ingress, origin mTLS, and HTTP 4xx/5xx have distinct causes.
+8. **Use tools safely:** run Wireshark/tshark/tcpdump/OpenSSL in authorized labs/incidents without disabling TLS verification for "quick debugging."
+9. **Combine observability:** PCAP + TLS endpoint logs + DNS/flow/firewall + proxy/app traces, tagged with confidence and coverage.
+10. **Protect secrets:** bound PCAPs and avoid collecting or leaking TLS traffic secrets, certificate private keys, or decrypted application data.
 
-Trong **SECURITY_NETWORK_SECURITY**, năng lực đọc handshake là nền tảng để xác định ranh giới của **firewall, VPN/ZTNA, IDS/IPS, WAF, reverse proxy, network PKI, Kubernetes networking, DNS và cloud telemetry**. Một người phân tích tốt không chỉ biết đọc **ClientHello, ServerHello, Certificate hoặc Finished**, mà còn biết khi nào một trường **không hiện vì bị mã hóa**, khi nào một packet **bị thiếu do capture gap**, và lúc nào **phải dùng nguồn bằng chứng khác** thay vì đoán.
+In **SECURITY_NETWORK_SECURITY**, handshake analysis underpins verifying boundaries across **firewalls, VPN/ZTNA, IDS/IPS, WAFs, reverse proxies, network PKI, Kubernetes networking, DNS, and cloud telemetry**. A strong analyst not only reads **ClientHello, ServerHello, Certificate, and Finished**, but also knows when a field **is hidden by encryption**, when a packet **is missing due to a capture gap**, and when **to turn to another evidence source** rather than guessing.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** TLS 1.3 record/handshake, key schedule, extensions, resumption, early data, HRR và alerts.
-- **RFC 5246 — The Transport Layer Security (TLS) Protocol Version 1.2:** TLS 1.2 full/abbreviated handshake và certificate/exchange message structures.
-- **RFC 6066 — TLS Extensions:** SNI và các TLS extensions được định nghĩa trong nhóm quy chuẩn liên quan.
+- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** TLS 1.3 records/handshakes, key schedule, extensions, resumption, early data, HRR, and alerts.
+- **RFC 5246 — The Transport Layer Security (TLS) Protocol Version 1.2:** TLS 1.2 full/abbreviated handshakes and certificate/exchange message structures.
+- **RFC 6066 — TLS Extensions:** SNI and related standard TLS extensions.
 - **RFC 7301 — Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension:** ALPN offer/selection.
-- **RFC 8701 — Applying GREASE to TLS Extensibility:** giá trị GREASE và khả năng tương thích của TLS implementations.
-- **RFC 5077 — Transport Layer Security (TLS) Session Resumption without Server-Side State:** session tickets trong TLS 1.2.
-- **RFC 7507 — TLS Fallback Signaling Cipher Suite Value (SCSV):** cơ chế chống fallback không an toàn trong phạm vi tương ứng.
-- **RFC 9325 — Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS):** lựa chọn phiên bản/thuật toán và vận hành TLS/DTLS an toàn.
-- **RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport:** QUIC connections, packet types và stream design.
-- **RFC 9001 — Using TLS to Secure QUIC:** TLS handshake trong QUIC CRYPTO frames và secret derivation.
-- **RFC 9147 — The Datagram Transport Layer Security (DTLS) Protocol Version 1.3:** khác biệt TLS/DTLS trên datagram.
-- **RFC 9110 — HTTP Semantics**, **RFC 9113 — HTTP/2**, **RFC 9114 — HTTP/3:** semantics và những protocol/application transports liên quan.
-- **RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile:** certificate path validation, KeyUsage, EKU và chain.
-- **RFC 6960 — Online Certificate Status Protocol (OCSP):** trạng thái chứng thư và yêu cầu triển khai theo profile.
-- **RFC 9460 — SVCB and HTTPS Resource Records:** định hướng DNS records có thể hỗ trợ lựa chọn dịch vụ/parameters trong kiến trúc hiện đại.
-- **Wireshark User's Guide và Display Filter Reference (TLS, TCP, QUIC, DTLS):** giao diện, field names và dissector capabilities theo version.
-- **tcpdump và libpcap documentation:** giới hạn capture scope, BPF capture filters, snaplen, packet drops và interface behavior.
-- **OpenSSL s_client/s_server manual:** TLS test harness, certificate verification và key logging options theo phiên bản.
-- **NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of Transport Layer Security (TLS) Implementations:** baseline TLS configuration và verification policy.
-- **NIST SP 800-207 — Zero Trust Architecture:** xác thực kết nối và access policy theo resource/trust boundary.
-- **OWASP Transport Layer Security Cheat Sheet:** certificate validation, TLS hardening và implementation considerations.
-- **Tài liệu firewall/IDS/IPS/WAF/ingress/cloud provider và TLS library đang sử dụng:** xác minh vị trí TLS termination, metadata visibility, packet loss, selected cipher/version, client auth và alert handling theo đúng deployment.
+- **RFC 8701 — Applying GREASE to TLS Extensibility:** GREASE values and TLS implementation compatibility.
+- **RFC 5077 — Transport Layer Security (TLS) Session Resumption without Server-Side State:** TLS 1.2 session tickets.
+- **RFC 7507 — TLS Fallback Signaling Cipher Suite Value (SCSV):** downgrade fallback protection mechanism.
+- **RFC 9325 — Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS):** secure TLS/DTLS version/cipher selection and operations.
+- **RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport:** QUIC connections, packet types, and stream design.
+- **RFC 9001 — Using TLS to Secure QUIC:** TLS handshakes in QUIC CRYPTO frames and secret derivation.
+- **RFC 9147 — The Datagram Transport Layer Security (DTLS) Protocol Version 1.3:** TLS/DTLS differences over datagrams.
+- **RFC 9110 — HTTP Semantics**, **RFC 9113 — HTTP/2**, **RFC 9114 — HTTP/3:** semantics and corresponding protocol/application transports.
+- **RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile:** certificate path validation, KeyUsage, EKU, and chains.
+- **RFC 6960 — Online Certificate Status Protocol (OCSP):** certificate status and profile requirements.
+- **RFC 9460 — SVCB and HTTPS Resource Records:** DNS records assisting modern service/parameter selection.
+- **Wireshark User's Guide and Display Filter Reference (TLS, TCP, QUIC, DTLS):** UI, field names, and version-specific dissector capabilities.
+- **tcpdump and libpcap documentation:** capture scope limits, BPF capture filters, snaplen, packet drops, and interface behavior.
+- **OpenSSL `s_client`/`s_server` manual:** TLS test harnesses, certificate verification, and key-logging options per version.
+- **NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of Transport Layer Security (TLS) Implementations:** baseline TLS configuration and verification policies.
+- **NIST SP 800-207 — Zero Trust Architecture:** connection authentication and access policy by resource/trust boundary.
+- **OWASP Transport Layer Security Cheat Sheet:** certificate validation, TLS hardening, and implementation considerations.
+- **Vendor documentation for your firewall/IDS/IPS/WAF/ingress/cloud provider and TLS libraries:** verify TLS termination points, metadata visibility, packet loss, selected ciphers/versions, client auth, and alert handling in your exact deployment.

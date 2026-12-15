@@ -1,511 +1,511 @@
-# Debug port
+# Debug Port
 
-Debug port là cổng mạng hoặc endpoint cục bộ mà runtime, ứng dụng hay công cụ phát triển mở để cho phép một debugger kết nối. Debugger có thể đọc trạng thái chương trình, xem biến, đặt breakpoint, điều khiển luồng thực thi hoặc đánh giá biểu thức trong tiến trình đang chạy. Những khả năng này rất hữu ích khi phát triển và xử lý sự cố, nhưng nếu endpoint debug có thể truy cập từ vùng mạng không phù hợp, người kết nối có thể quan sát dữ liệu nhạy cảm hoặc điều khiển ứng dụng với quyền của tiến trình.
+A debug port is a network port or local endpoint opened by a runtime, application, or development tool to allow a debugger to attach. A debugger can inspect program state, read variables, set breakpoints, control execution flow, or evaluate expressions inside a running process. While essential for development and troubleshooting, if a debug endpoint becomes reachable from an unsuitable network zone, connecting actors can observe sensitive data or control the application with the process's privileges.
 
-**Debug port** là một điểm truy cập phục vụ chẩn đoán và gỡ lỗi, thường được cung cấp bởi runtime, framework, máy chủ ứng dụng, IDE agent hoặc công cụ vận hành. Bề mặt tấn công của nó gồm cổng TCP/UDP, Unix domain socket, named pipe, giao diện HTTP/WebSocket, tunnel, port-forward, quyền hệ điều hành, cấu hình xác thực và các đường mạng dẫn tới endpoint.
+A **debug port** is an access point for diagnostics and debugging, typically exposed by a runtime, framework, application server, IDE agent, or operational tool. Its attack surface includes TCP/UDP ports, Unix domain sockets, named pipes, HTTP/WebSocket interfaces, tunnels, port-forwards, OS permissions, authentication settings, and the network paths reaching the endpoint.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê debug port giúp xác định tiến trình nào đang mở giao diện chẩn đoán, giao diện đó có thể làm gì, ai có thể kết nối và cổng được mở trong bao lâu. Mục tiêu là ngăn giao diện debug xuất hiện ngoài môi trường hoặc thời gian cần thiết, giới hạn người được phép truy cập, giảm quyền của tiến trình và phát hiện cấu hình debug bất thường.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying debug ports identifies which processes open diagnostic interfaces, what those interfaces can do, who can connect, and how long ports stay open. The goal is to prevent debug interfaces from appearing outside intended environments or timeframes, restrict authorized callers, minimize process privileges, and detect anomalous debug configurations.
 
-## 1. Debug port hoạt động như thế nào?
+## 1. How does a debug port work?
 
-Khi một ứng dụng chạy ở chế độ debug, runtime hoặc agent có thể mở một endpoint để debugger từ IDE hoặc công cụ khác kết nối. Endpoint có thể sử dụng giao thức riêng, HTTP, WebSocket, TCP, Unix domain socket hoặc named pipe. Tùy công nghệ, debugger có thể:
+When an application runs in debug mode, its runtime or an attached agent may open an endpoint for an IDE or debugger tool to connect. Endpoints may use proprietary protocols, HTTP, WebSockets, TCP, Unix domain sockets, or named pipes. Depending on the technology, a debugger can:
 
-- Đọc stack trace, thread, heap hoặc trạng thái runtime.
-- Xem và thay đổi giá trị biến trong phiên debug.
-- Đặt breakpoint và tạm dừng tiến trình.
-- Step qua từng lệnh hoặc tiếp tục luồng thực thi.
-- Đánh giá biểu thức trong context của chương trình.
-- Gọi method hoặc thực hiện hành động thông qua runtime debug API.
-- Lấy thông tin môi trường, cấu hình và dữ liệu đang nằm trong bộ nhớ.
+- Read stack traces, threads, heaps, or runtime state.
+- Inspect and modify variable values during a debug session.
+- Set breakpoints and pause execution.
+- Step through instructions or resume execution flows.
+- Evaluate expressions within the program's execution context.
+- Invoke methods or trigger actions via runtime debug APIs.
+- Retrieve environment variables, configurations, and in-memory data.
 
-Không phải mọi debug endpoint đều hỗ trợ toàn bộ khả năng trên. Quyền thực tế phụ thuộc giao thức, phiên bản runtime, cấu hình, adapter và quyền của tiến trình. Tuy nhiên, cần coi debug endpoint là giao diện đặc quyền vì nó thường có thể quan sát sâu hoặc thay đổi trạng thái ứng dụng.
+Not every debug endpoint supports all of these capabilities. Actual power depends on the protocol, runtime version, configuration, adapters, and OS privileges of the process. Nonetheless, treat debug endpoints as privileged interfaces because they typically allow deep observation or state manipulation.
 
-### Một số ví dụ công nghệ
+### Technology examples
 
-| Công nghệ | Cơ chế/giao diện thường gặp | Ví dụ cổng phổ biến |
+| Technology | Common mechanism/interface | Common port examples |
 |---|---|---:|
-| Node.js | Inspector protocol qua HTTP/WebSocket | 9229 |
-| Java/JVM | Java Debug Wire Protocol (JDWP) | 5005 trong nhiều cấu hình mẫu |
-| Python | debugpy remote debugger | 5678 |
-| .NET | Diagnostic/diagnostic IPC và debugger transport | Thường dùng socket/pipe động hoặc cấu hình riêng |
-| PHP | Xdebug remote debugging | Thường cấu hình qua cổng riêng, ví dụ 9003 ở Xdebug 3 |
-| Ruby | Debugger/IDE adapter tùy runtime và công cụ | Phụ thuộc cấu hình |
-| Native application | GDB server, LLDB server hoặc remote debug stub | Phụ thuộc thiết bị và cấu hình |
-| Mobile/emulator | Debug bridge, inspector hoặc emulator console | Phụ thuộc nền tảng |
+| Node.js | Inspector protocol over HTTP/WebSocket | 9229 |
+| Java/JVM | Java Debug Wire Protocol (JDWP) | 5005 in many sample configs |
+| Python | `debugpy` remote debugger | 5678 |
+| .NET | Diagnostic IPC and debugger transport | Often dynamic sockets/pipes or custom settings |
+| PHP | Xdebug remote debugging | Custom configured port, e.g., 9003 in Xdebug 3 |
+| Ruby | Debugger/IDE adapters per runtime and tool | Configuration-dependent |
+| Native applications | GDB server, LLDB server, or remote debug stubs | Device- and config-dependent |
+| Mobile/emulators | Debug bridges, inspectors, or emulator consoles | Platform-dependent |
 
-Các số cổng chỉ là ví dụ thường gặp, không phải danh sách đầy đủ hoặc bằng chứng để kết luận một cổng đang chạy debug service. Cổng có thể thay đổi, được ánh xạ qua container, proxy hoặc tunnel, hoặc dùng socket không phải TCP. Cần xác minh process và giao thức thực tế.
+Port numbers are illustrative examples only—neither an exhaustive list nor proof that a port runs a debug service. Ports can be customized, mapped via containers, proxies, or tunnels, or use non-TCP sockets. Always verify the actual process and protocol.
 
-## 2. Vì sao debug port thuộc attack surface?
+## 2. Why are debug ports part of the attack surface?
 
-Debug endpoint thường được thiết kế cho developer hoặc operator có quyền cao. Một số giao thức không có authentication mạnh vì giả định chỉ được truy cập từ máy cục bộ hoặc mạng phát triển. Nếu cổng bị bind ra tất cả interface, publish qua container, mở trong security group hoặc chuyển tiếp qua tunnel, giả định ban đầu có thể không còn đúng.
+Debug endpoints are built for highly privileged developers or operators. Several protocols lack strong authentication because they assume local-only or development-network access. If a port binds to all interfaces, is published by a container, opened in a security group, or forwarded through a tunnel, those original assumptions fail.
 
-Các rủi ro chính:
+Key risks:
 
-- Người không được phép đọc dữ liệu nhạy cảm trong memory, environment hoặc runtime state.
-- Kẻ tấn công điều khiển luồng thực thi hoặc đánh giá biểu thức trong tiến trình.
-- Secret, token, connection string hoặc dữ liệu khách hàng bị lộ qua debugger.
-- Ứng dụng bị pause, restart hoặc thay đổi trạng thái, gây gián đoạn dịch vụ.
-- Quyền của process bị lạm dụng để truy cập filesystem, network hoặc cloud API.
-- Một cổng debug bị quên sau khi xử lý sự cố tạo điểm vào lâu dài.
-- Port-forward hoặc tunnel tạo đường truy cập vượt qua firewall policy dự kiến.
-- Endpoint debug trong pod hoặc container có thể mở rộng tác động sang workload hoặc node nếu quyền quá rộng.
+- Unauthorized parties reading sensitive data in memory, environments, or runtime state.
+- Attackers steering execution flow or evaluating expressions inside the process.
+- Exposure of secrets, tokens, connection strings, or customer data via the debugger.
+- Pausing, restarting, or altering application state, causing service outages.
+- Abusing process privileges to access filesystems, networks, or cloud APIs.
+- Forgotten debug ports left open after troubleshooting becoming persistent entry points.
+- Port-forwards or tunnels creating access paths past intended firewall policies.
+- Debug endpoints inside pods or containers widening blast radius to workloads or nodes if privileges are excessive.
 
-Độ nghiêm trọng phụ thuộc vào khả năng của debugger, quyền của tiến trình, mức nhạy cảm của dữ liệu và khả năng tiếp cận. Một debug port chỉ bind trên loopback trong máy phát triển dùng riêng có rủi ro khác với một JDWP hoặc inspector endpoint không xác thực được mở trên interface public của production.
+Severity depends on debugger capabilities, process privileges, data sensitivity, and reachability. A loopback-bound debug port on an isolated developer workstation carries very different risk than an unauthenticated JDWP or inspector endpoint exposed on a production public interface.
 
-## 3. Các loại debug endpoint cần nhận diện
+## 3. Types of debug endpoints to identify
 
-Không nên chỉ tìm một danh sách cổng cố định. Debug surface có thể xuất hiện dưới nhiều dạng:
+Do not search solely for a fixed list of ports. The debug surface appears in many forms:
 
-| Loại | Mô tả | Điểm cần kiểm tra |
+| Type | Description | Points to inspect |
 |---|---|---|
-| TCP debug listener | Runtime lắng nghe trên địa chỉ IP và port | Bind address, firewall, authentication |
-| HTTP/WebSocket inspector | Giao diện debug qua HTTP hoặc WebSocket | Host, path, token, origin và proxy |
-| Unix domain socket | Giao tiếp cục bộ qua filesystem socket | Owner, group, mode và mount |
-| Named pipe | IPC trên hệ điều hành hỗ trợ | ACL, process identity và phạm vi |
-| IDE remote agent | Agent cho phép IDE kết nối từ xa | Credential, tunnel, version và lifetime |
-| Container-exposed port | Port trong container được publish ra host/network | Port mapping và network policy |
-| Kubernetes port-forward | Đường truy cập tạm từ máy operator tới pod/service | RBAC, audit, session và thời gian |
-| SSH tunnel/reverse tunnel | Cổng được chuyển tiếp qua SSH | Account, key, destination và tunnel lifetime |
-| Device/emulator debug bridge | Giao diện quản lý hoặc debug thiết bị | USB/network exposure, pairing và authorization |
-| Runtime diagnostics endpoint | API hoặc socket cung cấp dump, profiling, attach | Quyền đọc dữ liệu và khả năng điều khiển process |
+| TCP debug listener | Runtime listening on an IP address and port | Bind address, firewall, authentication |
+| HTTP/WebSocket inspector | Debug interface over HTTP or WebSocket | Host, path, tokens, origin, and proxies |
+| Unix domain socket | Local IPC over a filesystem socket | Owner, group, mode, and mounts |
+| Named pipe | IPC on supporting operating systems | ACLs, process identity, and scope |
+| IDE remote agent | Agent enabling remote IDE attachment | Credentials, tunnels, version, and lifetime |
+| Container-exposed port | Container port published to host/network | Port mappings and network policies |
+| Kubernetes `port-forward` | Temporary access path from operator machine to pod/service | RBAC, auditing, sessions, and duration |
+| SSH tunnel/reverse tunnel | Port forwarded over SSH | Accounts, keys, destinations, and tunnel lifetime |
+| Device/emulator debug bridge | Device management or debugging interface | USB/network exposure, pairing, and authorization |
+| Runtime diagnostics endpoint | API or socket serving dumps, profiling, or attach | Data read permissions and process control power |
 
-Một số endpoint diagnostics chỉ cung cấp metric hoặc dump, trong khi endpoint debug đầy đủ có thể điều khiển chương trình. Inventory cần ghi rõ chức năng thay vì gộp tất cả dưới nhãn “debug”.
+Some diagnostic endpoints provide only metrics or dumps, whereas full debug endpoints can control execution. Inventories must record exact capabilities rather than lumping everything under a generic "debug" label.
 
-## 4. Bind address và phạm vi lắng nghe
+## 4. Bind addresses and listening scope
 
-Bind address quyết định interface nào nhận kết nối tới debug port. Đây là một trong những cấu hình quan trọng nhất.
+The bind address controls which interfaces accept connections to a debug port. This is one of the most critical settings.
 
-Các kiểu bind thường gặp:
+Common binding patterns:
 
-- **Loopback:** chỉ nhận kết nối từ cùng host, thường là 127.0.0.1 hoặc ::1.
-- **Private interface:** nhận kết nối trên interface thuộc mạng nội bộ cụ thể.
-- **All interfaces:** lắng nghe trên mọi interface IPv4/IPv6, tùy cách runtime cấu hình.
-- **Unix socket/named pipe:** không dùng cổng IP nhưng vẫn có thể bị truy cập bởi process hoặc user có quyền phù hợp.
+- **Loopback:** accepts connections only from the same host, typically `127.0.0.1` or `::1`.
+- **Private interface:** accepts connections on an interface belonging to a specific internal network.
+- **All interfaces:** listens on all IPv4/IPv6 interfaces depending on runtime settings.
+- **Unix socket/named pipe:** uses no IP port yet remains accessible to local processes or users with matching permissions.
 
-### Nguyên tắc
+### Principles
 
-- Ưu tiên tắt debug listener khi không cần.
-- Nếu phải dùng, bind loopback hoặc socket cục bộ và truy cập qua kênh quản trị được kiểm soát.
-- Không bind mọi interface chỉ để tiện kết nối từ IDE.
-- Kiểm tra cả IPv4 và IPv6; một listener chỉ được kiểm tra qua IPv4 có thể vẫn lắng nghe trên IPv6.
-- Xác minh địa chỉ bind thực tế sau khi process khởi động.
-- Không cho container hoặc host proxy tự động mở rộng listener ra mạng ngoài.
-- Với Unix socket/named pipe, giới hạn owner, group và ACL.
+- Prefer disabling debug listeners whenever unneeded.
+- When required, bind to loopback or local sockets and connect via controlled management channels.
+- Never bind all interfaces solely for IDE convenience.
+- Inspect both IPv4 and IPv6; a listener verified closed on IPv4 may still listen on IPv6.
+- Verify the actual bound address after the process starts.
+- Do not let containers or host proxies automatically broaden listeners to external networks.
+- For Unix sockets/named pipes, restrict owner, group, and ACLs.
 
-Loopback giảm khả năng truy cập trực tiếp từ mạng nhưng không tự bảo vệ khỏi user hoặc process độc hại trên cùng host. Nếu máy chủ đa người dùng hoặc nhiều workload dùng chung kernel, cần kiểm soát quyền cục bộ và khả năng truy cập socket.
+Loopback reduces direct network exposure but does not protect against malicious users or processes on the same host. On multi-user hosts or shared kernels, enforce local permissions and socket access controls.
 
-## 5. Môi trường phát triển, staging và production
+## 5. Development, staging, and production environments
 
-Debug port có mục đích hợp lệ trong phát triển và điều tra sự cố, nhưng chính sách cần khác nhau theo môi trường.
+Debug ports serve valid purposes in development and incident troubleshooting, yet policies must vary by environment.
 
-| Môi trường | Chính sách đề xuất |
+| Environment | Recommended policy |
 |---|---|
-| Local development | Có thể bật debug theo nhu cầu; chỉ bind loopback hoặc socket cục bộ |
-| Shared development | Chỉ mở cho nhóm được cấp quyền; có authentication, network restriction và audit |
-| CI/test runner | Chỉ bật khi test yêu cầu; listener tắt sau job và runner được cô lập |
-| Staging | Mặc định tắt; ngoại lệ cần owner, thời hạn và đường truy cập kiểm soát |
-| Production | Tắt mặc định; nếu cần điều tra, dùng quy trình break-glass/JIT có phê duyệt, giới hạn thời gian và giám sát |
+| Local development | May be enabled as needed; bind strictly to loopback or local sockets |
+| Shared development | Open only to authorized teams; enforce authentication, network limits, and auditing |
+| CI/test runners | Enabled only when tests require it; stop listeners after jobs and isolate runners |
+| Staging | Disabled by default; exceptions require an owner, expiration, and controlled access path |
+| Production | Disabled by default; if needed for emergencies, use approved, time-bound, monitored break-glass/JIT workflows |
 
-Không nên để cờ debug được bật trong artifact production chỉ vì nó được dùng ở staging. Cấu hình cần được quản lý theo environment và kiểm tra trong pipeline phát hành.
+Never leave debug flags enabled in production artifacts simply because they were used in staging. Manage configs per environment and validate them in release pipelines.
 
-### Debug tạm thời trong production
+### Temporary debugging in production
 
-Có trường hợp cần attach debugger để xử lý sự cố nghiêm trọng. Quy trình nên:
+Sometimes attaching a debugger is necessary during severe incidents. The workflow should:
 
-1. Xác định incident/ticket và người chịu trách nhiệm.
-2. Chọn đúng instance hoặc workload cần điều tra.
-3. Cấp quyền JIT cho operator và giới hạn thời gian.
-4. Mở đường truy cập qua bastion, tunnel hoặc công cụ quản trị được phê duyệt.
-5. Hạn chế source/destination, port và danh tính.
-6. Theo dõi phiên, ghi audit và tránh thu thập dữ liệu nhạy cảm không cần thiết.
-7. Đóng listener/tunnel và thu hồi quyền sau khi hoàn tất.
-8. Xác minh không còn cổng hoặc agent debug ngoài dự kiến.
+1. Identify the incident/ticket and accountable owner.
+2. Select the exact instance or workload to investigate.
+3. Grant JIT access to the operator for a bounded duration.
+4. Open access via an approved bastion, tunnel, or management tool.
+5. Restrict source/destination, port, and identity.
+6. Monitor the session, log audit records, and avoid capturing unneeded sensitive data.
+7. Close listeners/tunnels and revoke permissions upon completion.
+8. Verify no unexpected debug ports or agents remain.
 
-Nếu không thể bật debugger mà vẫn giữ ranh giới an toàn, ưu tiên log, trace, profile hoặc dump đã được lọc theo chính sách dữ liệu.
+If debugging cannot be enabled safely within security boundaries, prefer logs, traces, profiles, or dumps filtered according to data policies.
 
-## 6. Authentication và authorization cho debug access
+## 6. Authentication and authorization for debug access
 
-Một số debug protocol được thiết kế cho môi trường tin cậy và không có cơ chế xác thực mạnh. Khi đó, không nên phơi endpoint trực tiếp ra mạng; hãy đặt nó sau một lớp truy cập được xác thực và giới hạn.
+Many debug protocols assume trusted environments and lack strong built-in authentication. Never expose such endpoints directly on the network; place them behind an authenticated, access-controlled layer.
 
-Các kiểm soát:
+Controls:
 
-- Chỉ cho phép operator hoặc developer được phê duyệt.
-- Dùng danh tính cá nhân, không dùng tài khoản dùng chung.
-- Yêu cầu MFA hoặc step-up authentication cho môi trường nhạy cảm.
-- Dùng JIT access và thời hạn ngắn.
-- Giới hạn theo host, workload, namespace, project hoặc environment.
-- Tách quyền xem log/metric khỏi quyền attach debugger.
-- Không để debug access mặc nhiên đi kèm quyền quản trị cloud hoặc cluster.
-- Ghi lại người mở phiên, mục tiêu, thời gian và hành động quản trị phù hợp.
+- Permit only approved operators or developers.
+- Enforce individual identities; never share accounts.
+- Require MFA or step-up authentication for sensitive environments.
+- Enforce JIT access with short expirations.
+- Scope by host, workload, namespace, project, or environment.
+- Separate log/metric read privileges from debugger-attach privileges.
+- Never bundle debug access automatically with cloud or cluster admin rights.
+- Record who opened the session, target, timestamps, and relevant admin actions.
 
-Nếu debug protocol không hỗ trợ authentication, kiểm soát truy cập phải được thực thi ở lớp ngoài như bastion, authenticated proxy, VPN/ZTNA hoặc tunnel có quản lý. Lớp ngoài cần xác minh danh tính và giới hạn đích; chỉ đặt cổng trong subnet private chưa đủ.
+If the debug protocol lacks authentication, access control must be enforced externally via bastions, authenticated proxies, VPN/ZTNA, or managed tunnels. The outer layer must verify identity and restrict targets; placing a port inside a private subnet alone is insufficient.
 
-## 7. SSH tunnel, port-forward và đường truy cập gián tiếp
+## 7. SSH tunnels, port-forwarding, and indirect access paths
 
-Debug port có thể không xuất hiện trực tiếp trên firewall public nhưng vẫn có thể được truy cập qua một đường chuyển tiếp.
+A debug port absent from public firewalls may still be reachable through forwarding mechanisms.
 
-Các cơ chế phổ biến:
+Common mechanisms:
 
 - SSH local port forwarding.
 - SSH remote/reverse forwarding.
-- Kubernetes port-forward.
-- IDE remote development tunnel.
-- VPN hoặc ZTNA application connector.
-- Bastion/jump host.
-- Service mesh proxy hoặc sidecar.
-- Container port publishing và host networking.
+- Kubernetes `port-forward`.
+- IDE remote development tunnels.
+- VPN or ZTNA application connectors.
+- Bastions/jump hosts.
+- Service mesh proxies or sidecars.
+- Container port publishing and host networking.
 
-### Rủi ro
+### Risks
 
-- Tunnel có thể tạo đường tới listener chỉ bind trên localhost.
-- Tài khoản bastion có thể chuyển tiếp tới nhiều host/port hơn nhu cầu.
-- Port-forward tồn tại sau khi người dùng kết thúc tác vụ.
-- Audit chỉ ghi phiên SSH nhưng không ghi target debug endpoint.
-- Reverse tunnel có thể tạo kết nối outbound từ workload tới máy ngoài.
-- Một operator có quyền port-forward tới mọi pod có thể truy cập debug endpoint trong nhiều namespace.
+- Tunnels can reach listeners bound strictly to localhost.
+- Bastion accounts may permit forwarding to more hosts/ports than needed.
+- Port-forwards persist after users finish tasks.
+- Audits may log the SSH session without recording the target debug endpoint.
+- Reverse tunnels can initiate outbound connections from workloads to external hosts.
+- An operator holding cluster-wide `port-forward` rights can reach debug endpoints across namespaces.
 
-### Kiểm soát
+### Controls
 
-- Quản lý tunnel qua account và tool được phê duyệt.
-- Giới hạn destination host/port và namespace.
-- Tắt forwarding không cần thiết trong SSH policy.
-- Dùng session recording hoặc audit metadata theo chính sách.
-- Đặt timeout và tự động đóng phiên.
-- Giám sát port-forward, reverse tunnel và kết nối outbound bất thường.
-- Thu hồi key/token và quyền khi phiên kết thúc.
+- Manage tunnels exclusively through approved accounts and tools.
+- Restrict destination hosts/ports and namespaces.
+- Disable unnecessary forwarding in SSH policies.
+- Use session recording or audit metadata per policy.
+- Enforce timeouts and automatic session closure.
+- Monitor `port-forward`, reverse tunnels, and unusual outbound connections.
+- Revoke keys/tokens and permissions when sessions end.
 
-## 8. Debug port trong container và Kubernetes
+## 8. Debug ports in containers and Kubernetes
 
-Container có thể lắng nghe debug port bên trong network namespace. Nếu port được publish lên host, gắn vào host network hoặc expose qua Service/Ingress, listener có thể tiếp cận từ phạm vi rộng hơn dự kiến.
+Containers may listen on debug ports inside their network namespaces. Publishing ports to the host, attaching to host networking, or exposing via Services/Ingresses widens reachability unexpectedly.
 
-### Container
+### Containers
 
-- Không publish debug port trong image hoặc deployment production nếu không cần.
-- Tránh hostNetwork cho workload debug khi không có lý do.
-- Kiểm tra ports, hostPort, port mapping và network mode.
-- Dùng user không đặc quyền và filesystem hạn chế.
-- Không mount Docker/container runtime socket vào container debug.
-- Không mount host filesystem hoặc secrets rộng chỉ để debugger hoạt động.
-- Dùng image production không chứa công cụ debug không cần thiết nếu policy yêu cầu giảm bề mặt.
+- Never publish debug ports in production images or deployments unless required.
+- Avoid `hostNetwork` for debug workloads without explicit justification.
+- Inspect `ports`, `hostPort`, port mappings, and network modes.
+- Run as unprivileged users with restricted filesystems.
+- Never mount Docker/container runtime sockets into debug containers.
+- Never mount host filesystems or broad secrets just to make a debugger work.
+- Use production images stripped of unnecessary debug tools when policy mandates surface reduction.
 
 ### Kubernetes
 
-- Kiểm tra container args/env có bật inspector hoặc debug agent không.
-- Kiểm tra containerPort, hostPort, Service, Ingress và NetworkPolicy.
-- Giới hạn quyền pods/portforward trong RBAC.
-- Xác minh namespace và workload mà operator có thể port-forward tới.
-- Ghi audit cho exec, attach và port-forward.
-- Hạn chế quyền tạo ephemeral container hoặc sửa command của pod.
-- Kiểm tra sidecar debug có thể truy cập localhost hoặc shared process namespace không.
-- Tắt debug container và ephemeral debugging access sau incident.
+- Check container `args`/`env` for enabled inspectors or debug agents.
+- Inspect `containerPort`, `hostPort`, Services, Ingresses, and NetworkPolicies.
+- Restrict `pods/portforward` permissions in RBAC.
+- Verify which namespaces and workloads operators can `port-forward` to.
+- Audit `exec`, `attach`, and `port-forward` actions.
+- Restrict permissions to create ephemeral containers or override pod commands.
+- Check whether debug sidecars can access localhost or shared process namespaces.
+- Remove debug containers and ephemeral debugging access post-incident.
 
-containerPort trong manifest không tự động làm port public; khả năng tiếp cận phụ thuộc Service, hostPort, network, node và policy. Ngược lại, listener có thể được truy cập qua port-forward dù không có Service công khai. Cần kiểm tra đường truy cập thực tế.
+A `containerPort` in a manifest does not automatically make a port public; reachability depends on Services, `hostPort`, networks, nodes, and policies. Conversely, listeners remain reachable via `port-forward` even without a public Service. Verify actual access paths.
 
-## 9. Debug port trong cloud và hạ tầng mạng
+## 9. Debug ports in cloud and network infrastructure
 
-Trong cloud, một debug listener có thể bị mở rộng phạm vi bởi security group, firewall rule, load balancer, private endpoint, peering hoặc route.
+In the cloud, a debug listener's scope can be expanded by security groups, firewall rules, load balancers, private endpoints, peering, or routes.
 
-Kiểm tra:
+Inspect:
 
-- Security group/firewall có cho phép nguồn rộng truy cập debug port không?
-- Rule có dùng 0.0.0.0/0 hoặc IPv6 tương đương không?
-- Có rule tạm cho IP operator nhưng không có expiry không?
-- Listener có được expose qua public load balancer hoặc bastion không?
-- VPC/VNet peering hoặc transit gateway có mở đường từ mạng khác không?
-- Private endpoint có được truy cập bởi account/project ngoài dự kiến không?
-- Cloud shell hoặc management agent có thể tunnel tới debug port không?
-- Có flow log để xác minh nguồn kết nối không?
+- Do security groups/firewalls permit broad sources to reach debug ports?
+- Do rules use `0.0.0.0/0` or IPv6 equivalents?
+- Are temporary operator IP rules missing expiration dates?
+- Is the listener exposed via a public load balancer or bastion?
+- Do VPC/VNet peering or transit gateways open paths from other networks?
+- Are private endpoints reachable by unintended accounts/projects?
+- Can cloud shells or management agents tunnel to debug ports?
+- Are flow logs capturing connection origins?
 
-Ưu tiên mở đường truy cập theo danh tính và session quản trị, không mở cổng trực tiếp cho toàn subnet chỉ vì cần hỗ trợ. Với production, nên sử dụng control plane hoặc session manager được quản lý nếu nền tảng hỗ trợ.
+Prefer identity- and session-based management access rather than opening ports directly to entire subnets for support convenience. In production, use platform-managed control planes or session managers where supported.
 
-## 10. Secrets và dữ liệu trong phiên debug
+## 10. Secrets and data in debug sessions
 
-Debugger thường có khả năng quan sát trạng thái tiến trình. Memory hoặc environment có thể chứa:
+Debuggers typically observe full process state. Memory or environments may contain:
 
-- Access token, refresh token và session secret.
-- Database connection string và credential.
-- API key và cloud credential tạm thời.
-- Dữ liệu cá nhân hoặc dữ liệu nghiệp vụ đang xử lý.
-- Nội dung request/response.
-- Encryption key hoặc dữ liệu trước/sau giải mã.
-- Cấu hình nội bộ và đường dẫn filesystem.
+- Access tokens, refresh tokens, and session secrets.
+- Database connection strings and credentials.
+- API keys and temporary cloud credentials.
+- Personal data or active business data under processing.
+- Request/response contents.
+- Encryption keys or pre-/post-decryption data.
+- Internal configurations and filesystem paths.
 
-Vì vậy, người có quyền debug có thể có khả năng quan sát dữ liệu vượt quá quyền đọc log thông thường. Cần xem debug access là quyền đặc biệt và quản lý theo least privilege.
+Consequently, debug access often grants visibility exceeding normal log access. Treat debug access as a privileged right governed by least privilege.
 
-Biện pháp:
+Controls:
 
-- Không dùng debugger trong production nếu log/trace đủ để giải quyết.
-- Giới hạn người được attach và thời gian phiên.
-- Không lưu heap dump hoặc core dump vào vùng public/shared.
-- Mã hóa dump khi lưu và giới hạn người được đọc.
-- Che hoặc loại bỏ secret khỏi diagnostic output khi công cụ hỗ trợ.
-- Đặt retention ngắn cho dump và artifact điều tra.
-- Ghi audit khi dump được tạo, tải xuống, chia sẻ hoặc xóa.
-- Thu hồi credential nếu có bằng chứng secret đã bị lộ qua dump hoặc phiên debug.
+- Avoid production debugging when logs/traces suffice.
+- Limit who can attach and cap session durations.
+- Never store heap dumps or core dumps in public/shared storage.
+- Encrypt stored dumps and restrict read access.
+- Mask or strip secrets from diagnostic output where tools support it.
+- Enforce short retention periods for dumps and diagnostic artifacts.
+- Audit dump creation, downloads, sharing, and deletion.
+- Revoke credentials if evidence shows secrets were exposed via dumps or debug sessions.
 
-## 11. Debug port và quyền của tiến trình
+## 11. Debug ports and process privileges
 
-Một debugger thường thao tác trong context của process được debug. Nếu process chạy bằng quyền quản trị hoặc workload identity rộng, khả năng debug có thể tạo tác động tương ứng.
+A debugger typically operates in the context of the target process. If the process runs with admin rights or broad workload identities, debug access yields commensurate impact.
 
-Đánh giá:
+Evaluate:
 
-- Process chạy bằng user/group nào?
-- Có quyền ghi vào executable, config hoặc thư mục ứng dụng không?
-- Có thể đọc file chứa secret hoặc dữ liệu của workload khác không?
-- Có quyền gọi cloud API, metadata service hoặc Kubernetes API không?
-- Có network egress tới database, control plane hoặc hệ thống quản trị không?
-- Có capability, privilege hoặc host namespace đặc biệt không?
+- Which user/group runs the process?
+- Does it have write access to executables, configs, or app directories?
+- Can it read files holding secrets or data of other workloads?
+- Can it call cloud APIs, metadata services, or the Kubernetes API?
+- Does it have network egress to databases, control planes, or management systems?
+- Does it hold special capabilities, privileges, or host namespaces?
 
-Giảm quyền runtime giúp giảm blast radius nếu debug endpoint bị lạm dụng. Dùng workload identity riêng, filesystem read-only khi phù hợp, network egress policy và secret scope hẹp. Không cấp quyền quản trị chỉ để debugger hoạt động thuận tiện.
+Minimizing runtime privileges reduces blast radius if a debug endpoint is abused. Use dedicated workload identities, read-only filesystems where suitable, network egress policies, and narrow secret scopes. Never grant admin privileges merely for debugger convenience.
 
-## 12. Debug endpoint qua HTTP và WebSocket
+## 12. Debug endpoints over HTTP and WebSockets
 
-Một số runtime inspector hoặc debug adapter dùng HTTP để thiết lập session rồi chuyển sang WebSocket. Khi đặt sau reverse proxy, API gateway hoặc ingress, cần xác minh cả lớp HTTP lẫn giao thức nâng cấp kết nối.
+Some runtime inspectors or debug adapters use HTTP to initialize sessions and upgrade to WebSockets. Behind reverse proxies, API gateways, or ingresses, inspect both HTTP and upgrade handling.
 
-Các điểm cần rà soát:
+Areas to review:
 
-- Path debug có bị route ra public hostname không?
-- Proxy có chuyển tiếp WebSocket upgrade không?
-- Có token hoặc authentication ở endpoint không?
-- Origin/Host được xác minh theo policy không?
-- Có thể truy cập endpoint qua alternate hostname hoặc path không?
-- Access log có vô tình ghi token trong query string không?
-- CORS có bị hiểu nhầm là cơ chế xác thực không?
-- Rate limit và connection timeout có được áp dụng không?
+- Are debug paths routed onto public hostnames?
+- Do proxies forward WebSocket upgrades?
+- Does the endpoint enforce tokens or authentication?
+- Are `Origin`/`Host` validated per policy?
+- Can the endpoint be reached via alternate hostnames or paths?
+- Do access logs inadvertently capture tokens in query strings?
+- Is CORS mistakenly relied upon as authentication?
+- Are rate limits and connection timeouts enforced?
 
-Không nên cho endpoint inspector dùng chung host/origin với ứng dụng public nếu không có nhu cầu và ranh giới rõ. CORS không bảo vệ endpoint khỏi client không phải trình duyệt và không thay thế authentication.
+Do not host inspector endpoints on the same host/origin as public applications without clear justification and boundaries. CORS does not protect endpoints from non-browser clients and never replaces authentication.
 
-## 13. Discovery và inventory debug port
+## 13. Discovery and inventorying of debug ports
 
-Inventory cần kết hợp cấu hình, process state và network observation. Chỉ quét một dải cổng thường gặp sẽ bỏ sót listener dùng cổng tùy chỉnh hoặc socket cục bộ.
+Inventories must combine configurations, process state, and network observations. Scanning only common ports misses listeners on custom ports or local sockets.
 
-### Nguồn khám phá
+### Discovery sources
 
-- Runtime flags, environment variables và application configuration.
-- Process command line và service definition.
-- Container image, Docker/Compose/Kubernetes manifest.
-- IDE agent, debug adapter và remote development configuration.
-- Firewall, security group, load balancer và ingress policy.
-- Host listening socket và process-to-port mapping.
-- Cloud asset inventory và network flow log.
-- SSH/bastion/session manager audit.
-- CI job và staging deployment configuration.
-- Runtime diagnostic socket và filesystem permissions.
+- Runtime flags, environment variables, and application configurations.
+- Process command lines and service definitions.
+- Container images, Docker/Compose/Kubernetes manifests.
+- IDE agents, debug adapters, and remote development configs.
+- Firewalls, security groups, load balancers, and ingress policies.
+- Host listening sockets and process-to-port mappings.
+- Cloud asset inventories and network flow logs.
+- SSH/bastion/session manager audits.
+- CI jobs and staging deployment configs.
+- Runtime diagnostic sockets and filesystem permissions.
 
-### Những trường cần ghi
+### Fields to record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Debug surface ID | Mã định danh |
-| Application/workload | Tên service, process, pod hoặc host |
+| Debug surface ID | Identifier |
+| Application/workload | Service name, process, pod, or host |
 | Environment | Local, dev, test, staging, production |
-| Runtime/tool | Node inspector, JDWP, debugpy, Xdebug, GDB server hoặc loại khác |
-| Protocol/endpoint | TCP/UDP, HTTP/WebSocket, Unix socket hoặc named pipe |
-| Bind address | Loopback, private interface, all interfaces hoặc local IPC |
-| Port/path | Cổng hoặc đường dẫn socket |
-| Access path | Direct, VPN, bastion, SSH tunnel, port-forward hoặc proxy |
-| Authentication | Cơ chế xác thực và danh tính được phép |
-| Capability | Read state, evaluate, pause, attach, dump hoặc action khác |
-| Process identity | User, group, service account hoặc workload identity |
-| Network policy | Firewall, security group, NetworkPolicy và route |
-| Owner | Nhóm ứng dụng/vận hành chịu trách nhiệm |
-| Lifetime | Thời gian bật, expiry và cách tắt |
-| Evidence | Cấu hình, process mapping, flow log và lần xác minh |
+| Runtime/tool | Node inspector, JDWP, debugpy, Xdebug, GDB server, or other |
+| Protocol/endpoint | TCP/UDP, HTTP/WebSocket, Unix socket, or named pipe |
+| Bind address | Loopback, private interface, all interfaces, or local IPC |
+| Port/path | Port number or socket path |
+| Access path | Direct, VPN, bastion, SSH tunnel, port-forward, or proxy |
+| Authentication | Auth mechanism and permitted identities |
+| Capability | Read state, evaluate, pause, attach, dump, or other action |
+| Process identity | User, group, service account, or workload identity |
+| Network policy | Firewalls, security groups, NetworkPolicies, and routes |
+| Owner | Responsible app/ops team |
+| Lifetime | Active duration, expiration, and teardown method |
+| Evidence | Config, process mapping, flow logs, and verification date |
 
-### Đối chiếu cấu hình và runtime
+### Reconciling configuration and runtime
 
-- Cấu hình khai báo có thể nói debug tắt nhưng process thực tế được khởi động với cờ bật.
-- Firewall có thể chặn port nhưng tunnel vẫn tạo đường truy cập.
-- Container manifest có thể không khai báo Service nhưng hostPort hoặc host network vẫn expose listener.
-- Runtime có thể mở socket cục bộ không xuất hiện trong network scan.
-- Cổng phổ biến có thể được dùng bởi dịch vụ khác; cần map port tới process và giao thức.
+- Declarative configs may disable debug while live processes launch with debug flags enabled.
+- Firewalls may block ports while tunnels still provide reachability.
+- Container manifests may omit Services while `hostPort` or host networking exposes listeners.
+- Runtimes may open local sockets invisible to network scans.
+- Common ports may host unrelated services; map ports to exact processes and protocols.
 
-Do đó, kết luận cần dựa trên process-to-listener mapping và đường truy cập thực tế, không chỉ dựa trên số cổng.
+Conclusions must rely on process-to-listener mappings and actual reachability paths rather than port numbers alone.
 
-## 14. Controlled discovery và xác minh
+## 14. Controlled discovery and verification
 
-Discovery debug port phải có phạm vi rõ vì một số thao tác attach, pause, dump hoặc đánh giá biểu thức có thể ảnh hưởng tiến trình.
+Debug port discovery must be tightly scoped because attaching, pausing, dumping, or evaluating expressions can disrupt live processes.
 
-Quy trình:
+Procedure:
 
-1. Xác nhận host, cluster, account, workload và environment thuộc phạm vi.
-2. Ưu tiên đọc cấu hình runtime, manifest, process list và network policy.
-3. Đối chiếu listener với process owner và runtime/tool.
-4. Xác định bind address, route, firewall và đường tunnel.
-5. Kiểm tra authentication và danh sách operator được phép.
-6. Xác định capability của endpoint và dữ liệu process có thể quan sát.
-7. Xác minh trạng thái từ máy kiểm thử được cấp quyền bằng phương pháp ít tác động.
-8. Kiểm tra log và audit cho việc mở, sử dụng và đóng phiên.
-9. Đóng listener/tunnel thử nghiệm và xác nhận không còn truy cập.
-10. Ghi bằng chứng, giới hạn và owner.
+1. Confirm in-scope hosts, clusters, accounts, workloads, and environments.
+2. Prefer reading runtime configs, manifests, process lists, and network policies.
+3. Map listeners to process owners and runtimes/tools.
+4. Identify bind addresses, routes, firewalls, and tunnel paths.
+5. Inspect authentication and authorized operator lists.
+6. Determine endpoint capabilities and observable process data.
+7. Verify state from authorized test hosts using low-impact methods.
+8. Inspect logs and audits for opening, usage, and closure of sessions.
+9. Close test listeners/tunnels and confirm access ceases.
+10. Document evidence, limitations, and owners.
 
-Không gửi lệnh debug, không attach, không pause process và không tạo dump trên production chỉ để kiểm kê nếu chưa được phê duyệt cụ thể. Có thể xác minh bằng cấu hình, socket ownership, policy và một workload thử nghiệm.
+Do not send debug commands, attach, pause processes, or trigger dumps in production solely for inventorying without explicit approval. Verify using configs, socket ownership, policies, and test workloads.
 
-### Kiểm tra an toàn trong staging
+### Safe verification checks in staging
 
-- Khi debug disabled, listener không xuất hiện.
-- Khi bật debug cho phép, listener chỉ bind địa chỉ đã định.
-- Nguồn không được phép không thể thiết lập kết nối.
-- Chỉ danh tính operator được cấp mới có thể mở tunnel/port-forward.
-- Hết TTL, listener hoặc tunnel được đóng và quyền bị thu hồi.
-- Container/worker không expose debug port ra host/network ngoài policy.
-- Log ghi lại operator, target và thời gian mà không lưu secret.
-- Runtime identity của process vẫn có quyền tối thiểu.
+- When debug is disabled, no listener appears.
+- When authorized debug is enabled, listeners bind strictly to designated addresses.
+- Unauthorized sources cannot establish connections.
+- Only authorized operator identities can open tunnels/`port-forward`s.
+- Upon TTL expiration, listeners or tunnels close and permissions revoke.
+- Containers/workers do not expose debug ports to hosts/networks outside policy.
+- Logs capture operator, target, and timestamps without storing secrets.
+- Process runtime identities retain least privilege.
 
-## 15. Giám sát và phát hiện debug port bất thường
+## 15. Monitoring and detecting anomalous debug ports
 
-Debug port có thể chỉ mở trong thời gian ngắn, vì vậy cần kết hợp cấu hình mong muốn với telemetry runtime.
+Debug ports may open only briefly, so combine desired state with runtime telemetry.
 
-### Tín hiệu cần theo dõi
+### Signals to monitor
 
-- Process khởi động với debug flag hoặc diagnostic agent mới.
-- Listener mới xuất hiện trên cổng hoặc socket không nằm trong inventory.
-- Listener chuyển từ loopback sang private/all-interface bind.
-- Firewall/security group/NetworkPolicy mở thêm rule cho debug port.
-- Container hoặc pod mới publish port debug.
-- Có phiên port-forward, SSH tunnel hoặc remote IDE agent ngoài lịch.
-- Kết nối từ subnet, account hoặc identity không thường dùng.
-- Debugger attach, runtime pause hoặc diagnostic dump được tạo.
-- File dump hoặc core file xuất hiện ở vị trí không được phép.
-- Debug port vẫn tồn tại sau khi incident/change kết thúc.
+- Processes launching with debug flags or new diagnostic agents.
+- New listeners appearing on ports or sockets absent from the inventory.
+- Listeners shifting from loopback to private or all-interface binds.
+- New rules opened for debug ports in firewalls/security groups/NetworkPolicies.
+- Containers or pods newly publishing debug ports.
+- Unscheduled `port-forward`, SSH tunnels, or remote IDE agent sessions.
+- Connections from unusual subnets, accounts, or identities.
+- Debugger attachments, runtime pauses, or diagnostic dump generation.
+- Dump files or core files appearing in unauthorized locations.
+- Debug ports persisting after incidents or change windows close.
 
-### Log và audit
+### Logging and auditing
 
-Ghi nhận:
+Record:
 
-- Host/workload và process ID.
-- Runtime/tool và debug endpoint.
-- Bind address, port/socket path.
-- Người mở hoặc identity khởi tạo tunnel.
-- Target, namespace, project và environment.
-- Thời điểm mở, sử dụng và đóng.
+- Host/workload and process ID.
+- Runtime/tool and debug endpoint.
+- Bind address and port/socket path.
+- Person or identity initiating tunnels.
+- Target, namespace, project, and environment.
+- Open, usage, and close timestamps.
 - Ticket/change/incident ID.
-- Kết quả xác minh và lý do ngoại lệ.
+- Verification outcome and exception justification.
 
-Không ghi nội dung biến, token, cookie hoặc dữ liệu memory nhạy cảm vào log giám sát. Với dump, ghi metadata và vị trí lưu có kiểm soát thay vì thu thập nội dung vào hệ thống log chung.
+Never log variable contents, tokens, cookies, or sensitive memory data into monitoring logs. For dumps, record metadata and controlled storage paths rather than ingesting contents into general logs.
 
-## 16. Xử lý khi phát hiện debug port bị mở ngoài dự kiến
+## 16. Responding to unexpected open debug ports
 
-Khi phát hiện listener không nằm trong inventory hoặc có thể truy cập từ vùng không phù hợp:
+When discovering a listener outside the inventory or reachable from an improper zone:
 
-1. Xác định process, host/workload, owner và môi trường.
-2. Thu thập cấu hình, listener state và log kết nối theo quy trình điều tra.
-3. Đánh giá khả năng truy cập, authentication và capability của endpoint.
-4. Nếu không có nhu cầu hợp lệ, đóng listener hoặc chặn đường truy cập theo quy trình vận hành.
-5. Nếu đang phục vụ điều tra, chuyển sang kênh truy cập có xác thực, scope và thời hạn rõ.
-6. Kiểm tra xem endpoint có bị sử dụng hay không và liệu memory/dump/secret có thể đã bị truy cập.
-7. Thu hồi hoặc rotate credential nếu có khả năng bị lộ.
-8. Kiểm tra các tunnel, port-forward, security group và policy liên quan.
-9. Cập nhật inventory, incident record và biện pháp ngăn tái diễn.
+1. Identify the process, host/workload, owner, and environment.
+2. Collect configs, listener state, and connection logs per investigation procedures.
+3. Assess reachability, authentication, and endpoint capabilities.
+4. If no valid need exists, close the listener or block access via operational workflows.
+5. If supporting an active investigation, transition to an authenticated channel with explicit scope and expiration.
+6. Check whether the endpoint was accessed and whether memory/dumps/secrets may have been read.
+7. Revoke or rotate credentials if exposure is possible.
+8. Inspect related tunnels, `port-forward`s, security groups, and policies.
+9. Update inventories, incident records, and preventive controls.
 
-Không xóa log hoặc dump có thể là bằng chứng điều tra trước khi quy trình incident response quyết định cách xử lý. Khi cần cô lập khẩn cấp, phối hợp với owner để giảm tác động lên dịch vụ và bảo toàn bằng chứng phù hợp.
+Never delete logs or dumps that may serve as forensic evidence before incident response decides handling. When emergency isolation is required, coordinate with owners to minimize service impact while preserving relevant evidence.
 
-## 17. Lỗi cấu hình thường gặp và biện pháp
+## 17. Common misconfigurations and controls
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Control |
 |---|---|---|
-| Debug listener bind all interfaces | Có thể bị truy cập từ mạng ngoài dự kiến | Tắt hoặc bind loopback/private interface được kiểm soát |
-| Debug port không có authentication | Người kết nối có thể điều khiển runtime | Không expose trực tiếp; dùng authenticated access layer |
-| Production image bật debug flag | Mở giao diện đặc quyền trong môi trường thật | Environment-specific config và release validation |
-| Container publish debug port | Listener trong container có thể truy cập từ host/network | Bỏ port mapping, giới hạn network policy |
-| Kubernetes RBAC cho phép port-forward quá rộng | Operator có thể tiếp cận debug endpoint của nhiều pod | Thu hẹp quyền theo namespace/workload và audit |
-| SSH tunnel không có expiry | Đường truy cập tồn tại lâu hơn nhu cầu | TTL, session management và auto-close |
-| Process chạy bằng quyền quản trị | Debug access có blast radius lớn | Least privilege và workload identity riêng |
-| Heap/core dump lưu ở public/shared storage | Lộ token, dữ liệu và secret trong memory | Private encrypted storage, access control và retention |
-| Debug agent còn sót sau incident | Điểm truy cập lâu dài, không có owner | Cleanup checklist và xác minh listener |
-| Chỉ kiểm tra cổng mặc định | Bỏ sót cổng tùy chỉnh hoặc socket | Process-to-endpoint inventory và config discovery |
-| Firewall đóng nhưng có port-forward | Đường truy cập gián tiếp vẫn tồn tại | Kiểm soát RBAC, bastion và tunnel |
-| Debug access không có audit | Khó xác định ai đã truy cập process | Session audit và change/incident linkage |
+| Debug listener bound to all interfaces | Reachable from unintended networks | Disable or bind to controlled loopback/private interfaces |
+| Unauthenticated debug port | Connecting actors can control the runtime | Never expose directly; place behind authenticated access layer |
+| Production image enables debug flags | Exposes privileged interface in live environments | Environment-specific configs and release validation |
+| Container publishes debug port | In-container listener reachable from host/network | Remove port mappings; restrict network policies |
+| Overbroad Kubernetes RBAC `port-forward` | Operators can reach debug endpoints across many pods | Scope permissions by namespace/workload and audit |
+| SSH tunnels lacking expiration | Access paths outlive operational need | TTLs, session management, and auto-closure |
+| Process running with admin privileges | Debug access carries wide blast radius | Least privilege and dedicated workload identities |
+| Heap/core dumps stored publicly/shared | Leaks tokens, data, and secrets from memory | Private encrypted storage, access controls, and retention |
+| Debug agents left behind post-incident | Long-lived, ownerless entry point | Cleanup checklists and listener verification |
+| Checking default ports only | Misses custom ports or sockets | Process-to-endpoint inventory and config discovery |
+| Firewall closed while `port-forward` open | Indirect access paths remain open | Control RBAC, bastions, and tunnels |
+| Unaudited debug access | Hard to determine who accessed processes | Session auditing and change/incident linkage |
 
-## 18. Ưu tiên rủi ro
+## 18. Risk prioritization
 
-Đánh giá dựa trên mức độ tiếp cận, khả năng của debugger, quyền process, dữ liệu trong memory và môi trường.
+Evaluate based on reachability, debugger capabilities, process privileges, in-memory data, and environment.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential impact | Priority |
 |---|---|---|
-| Debug protocol có khả năng điều khiển process được mở trên public interface | Có thể dẫn tới điều khiển ứng dụng và truy cập dữ liệu theo quyền process | Rất cao |
-| Production debug port không authentication nhưng chỉ qua mạng quản trị rộng | Người có foothold trong vùng đó có thể attach hoặc quan sát process | Cao |
-| Kubernetes port-forward được cấp cho nhóm quá rộng | Có thể tiếp cận debug endpoint của nhiều workload | Cao |
-| Staging debug port có dữ liệu production và không có access control | Lộ dữ liệu thật hoặc credential | Cao |
-| Loopback listener trên máy dev riêng, không có tunnel và dữ liệu thử | Phạm vi tiếp cận hẹp hơn | Thấp hơn, vẫn cần quản lý |
-| Debug listener được mở theo JIT, scope hẹp, audit và tự đóng | Rủi ro được giới hạn theo quy trình | Theo dõi |
+| Execution-capable debug protocol exposed on public interface | Full application control and data access at process privilege level | Critical |
+| Unauthenticated production debug port exposed on broad management network | Foothold holders in that zone can attach or inspect processes | High |
+| Broadly granted Kubernetes `port-forward` | Reachability to debug endpoints across numerous workloads | High |
+| Staging debug port holding production data without access controls | Real data or credential leakage | High |
+| Loopback listener on isolated dev workstation with test data and no tunnels | Narrower reachability | Lower, still managed |
+| JIT-opened debug listener with narrow scope, auditing, and auto-closure | Risk bounded by process controls | Monitor |
 
-Không xếp hạng chỉ dựa trên port number. Cần biết listener thuộc process nào, protocol có capability gì, ai có thể kết nối và process có quyền gì.
+Never rank by port number alone. Determine which process owns the listener, what the protocol permits, who can connect, and what privileges the process holds.
 
-## 19. Quản lý vòng đời debug access
+## 19. Debug access lifecycle management
 
-Debug access nên được xem là ngoại lệ có thời hạn, không phải cấu hình vận hành mặc định.
+Treat debug access as a time-bound exception rather than a default operating state.
 
-| Giai đoạn | Việc cần làm |
+| Phase | Required actions |
 |---|---|
-| Yêu cầu | Ghi lý do, incident/ticket, target và thời gian cần |
-| Phê duyệt | Owner xác nhận môi trường, người truy cập và capability |
-| Cấp quyền | JIT identity, tunnel/bastion và scope host/port |
-| Mở debug | Bật listener trong thời gian ngắn, bind đúng interface |
-| Giám sát | Theo dõi session, target, audit và dữ liệu được thu thập |
-| Đóng | Tắt listener, tunnel và debug agent |
-| Thu hồi | Thu hồi token/key/temporary role và xóa ngoại lệ firewall |
-| Xác minh | Kiểm tra process, socket, port mapping và policy trở về trạng thái mong muốn |
+| Request | Document reason, incident/ticket, target, and required duration |
+| Approval | Owner confirms environment, accessor, and capabilities |
+| Provisioning | JIT identity, tunnel/bastion, and host/port scope |
+| Activation | Enable listener briefly, bound to intended interface |
+| Monitoring | Track sessions, targets, audits, and collected data |
+| Closure | Stop listeners, tunnels, and debug agents |
+| Revocation | Revoke tokens/keys/temporary roles and remove firewall exceptions |
+| Verification | Confirm processes, sockets, port mappings, and policies return to desired state |
 
-Với môi trường production, cần tách người yêu cầu và người phê duyệt khi mức tác động cao. Ngoại lệ phải có thời hạn tự hết hiệu lực hoặc cơ chế nhắc/thu hồi rõ ràng.
+In production, separate requester and approver for high-impact access. Exceptions must carry automatic expirations or clear reminder/revocation enforcement.
 
-## 20. Ví dụ áp dụng: Node.js inspector trong Kubernetes
+## 20. Applied example: Node.js inspector in Kubernetes
 
-Một nhóm phát triển cần debug một service Node.js trong staging. Container được khởi động với inspector trên cổng thường dùng 9229. Ban đầu, manifest tạo Service để tiện kết nối từ máy phát triển, nhưng Service có thể truy cập từ nhiều pod trong cluster.
+A development team needs to debug a Node.js service in staging. The container launches with the inspector enabled on the common port 9229. Initially, the manifest creates a Service for easy workstation access, making the Service reachable across many pods in the cluster.
 
-Nhóm lập bản đồ:
+The team maps the surface:
 
-| Thành phần | Hiện trạng | Kiểm soát |
+| Component | Current state | Control |
 |---|---|---|
-| Node.js process | Inspector được bật bằng runtime argument | Chỉ bật trong deployment debug tạm thời |
-| Pod network | Listener có thể nhận kết nối từ interface của pod | Bind loopback nếu mô hình tool cho phép |
-| Service | Expose cổng debug trong namespace | Bỏ Service thường trực; dùng port-forward có kiểm soát |
-| Kubernetes RBAC | Nhóm developer có quyền port-forward rộng | Role giới hạn namespace và workload staging |
-| Access path | Máy developer qua cluster credentials | MFA, JIT và session audit theo nền tảng |
-| Runtime identity | Service account có quyền đọc secrets rộng | Tách workload identity và thu hẹp scope |
-| Lifecycle | Deployment debug có thể bị quên | TTL, cleanup job và kiểm tra sau phiên |
+| Node.js process | Inspector enabled via runtime argument | Enable only in temporary debug deployments |
+| Pod network | Listener accepts connections on pod interface | Bind loopback if tool model allows |
+| Service | Exposes debug port across namespace | Remove persistent Service; use controlled `port-forward` |
+| Kubernetes RBAC | Developers hold broad `port-forward` rights | Restrict roles to staging namespace and workload |
+| Access path | Developer machine via cluster credentials | Enforce MFA, JIT, and platform session auditing |
+| Runtime identity | Service account reads broad secrets | Separate workload identity and narrow secret scope |
+| Lifecycle | Debug deployment may be forgotten | TTL, cleanup jobs, and post-session checks |
 
-Nhóm tạo một deployment debug riêng từ cùng artifact, dùng dữ liệu staging giả lập và bật inspector trong thời gian giới hạn. Operator được cấp quyền port-forward cho đúng pod, phiên có ticket và thời hạn. Sau khi điều tra, deployment debug bị xóa, quyền JIT được thu hồi và nhóm xác minh không còn listener hoặc Service debug.
+The team spins up a dedicated debug deployment from the same artifact using synthetic staging data and enables the inspector for a bounded period. Operators receive JIT `port-forward` access to that exact pod under a tracked ticket and expiration. Afterward, the debug deployment is deleted, JIT rights are revoked, and the team verifies zero remaining debug listeners or Services.
 
-Họ cũng kiểm tra rằng service account của ứng dụng không thể đọc secret ngoài phạm vi và log audit ghi nhận người mở phiên, pod mục tiêu cùng thời gian. Bài học được cập nhật vào inventory để các lần debug sau dùng cùng quy trình.
+They also verify the app's service account cannot read out-of-scope secrets and audit logs capture the session opener, target pod, and timestamps. Lessons learned are added to the inventory so future debugging follows the same workflow.
 
-Ví dụ cho thấy port-forward có thể hữu ích mà không cần công khai debug service trong cluster. Tuy nhiên, quyền port-forward và identity của pod vẫn là các phần của ranh giới bảo mật cần được quản lý.
+This example shows `port-forward` can help without publishing debug Services cluster-wide. However, `port-forward` permissions and pod identities remain parts of the security boundary requiring governance.
 
-## 21. Chỉ số theo dõi
+## 21. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số debug listener theo environment, runtime và service.
-- Tỷ lệ listener bind loopback hoặc socket cục bộ theo policy.
-- Số debug port được phát hiện nhưng chưa có owner.
-- Số listener production đang hoạt động và thời gian tồn tại.
-- Số phiên debug/JIT access theo user, target và incident.
-- Số port-forward hoặc tunnel ngoài lịch.
-- Thời gian từ khi mở tới khi đóng listener.
-- Số ngoại lệ firewall/security group/NetworkPolicy quá hạn.
-- Số debug access không có ticket hoặc audit.
-- Số lần phát hiện debug flag trong production artifact.
+- Count of debug listeners by environment, runtime, and service.
+- Percentage of listeners bound to loopback or local sockets per policy.
+- Count of discovered debug ports lacking owners.
+- Count and duration of active production listeners.
+- Count of debug/JIT sessions by user, target, and incident.
+- Count of unscheduled `port-forward` or tunnel sessions.
+- Mean time from opening to closing debug listeners.
+- Count of overdue firewall/security group/NetworkPolicy exceptions.
+- Count of debug accesses lacking tickets or audits.
+- Detections of debug flags in production artifacts.
 
-Định nghĩa rõ nguồn dữ liệu và phạm vi. Chỉ số “không có debug port” chỉ đáng tin khi inventory bao gồm TCP listener, socket cục bộ, container mapping, tunnel và runtime diagnostic endpoint.
+Clearly define data sources and scope. A metric of "zero debug ports" is credible only if the inventory covers TCP listeners, local sockets, container mappings, tunnels, and runtime diagnostic endpoints.
 
-## 22. Danh sách tự kiểm tra
+## 22. Self-check list
 
-Trước khi coi debug port đã được quản lý, hãy kiểm tra:
+Before considering debug ports managed, verify:
 
-1. Đã xác định runtime, debugger, agent và endpoint diagnostics đang được dùng chưa?
-2. Đã map listener tới đúng process, host, container hoặc pod chưa?
-3. Bind address có giới hạn ở loopback/socket cục bộ khi phù hợp không?
-4. IPv4, IPv6, private interface và đường truy cập gián tiếp đã được xem xét chưa?
-5. Debug access có authentication, authorization và danh tính cá nhân không?
-6. Có MFA/JIT, scope target và thời hạn cho môi trường nhạy cảm không?
-7. SSH tunnel, reverse tunnel, bastion và Kubernetes port-forward có được quản lý không?
-8. Container, Service, Ingress, hostPort và NetworkPolicy có expose debug port ngoài dự kiến không?
-9. Cloud security group/firewall có rule rộng hoặc ngoại lệ quá hạn không?
-10. Process identity có quyền tối thiểu và không mount secrets/host resource rộng không?
-11. Heap/core dump có storage riêng, encryption, access control và retention không?
-12. Debug flag có bị tắt trong production artifact mặc định không?
-13. Phiên debug có audit, ticket và cleanup sau khi hoàn tất không?
-14. Có cảnh báo listener, tunnel hoặc debug agent mới xuất hiện không?
-15. Có bằng chứng xác minh listener đã đóng và quyền đã thu hồi không?
+1. Have active runtimes, debuggers, agents, and diagnostic endpoints been identified?
+2. Are listeners mapped to exact processes, hosts, containers, or pods?
+3. Are bind addresses restricted to loopback/local sockets wherever appropriate?
+4. Have IPv4, IPv6, private interfaces, and indirect access paths been reviewed?
+5. Does debug access enforce authentication, authorization, and individual identities?
+6. Are MFA/JIT, target scoping, and expirations enforced for sensitive environments?
+7. Are SSH tunnels, reverse tunnels, bastions, and Kubernetes `port-forward` governed?
+8. Do containers, Services, Ingresses, `hostPort`, and NetworkPolicies expose debug ports unexpectedly?
+9. Do cloud security groups/firewalls have overly broad rules or overdue exceptions?
+10. Do process identities hold least privilege without broad secret or host resource mounts?
+11. Do heap/core dumps use dedicated encrypted storage, access controls, and retention?
+12. Are debug flags disabled by default in production artifacts?
+13. Do debug sessions enforce auditing, ticketing, and post-completion cleanup?
+14. Are alerts configured for newly appearing listeners, tunnels, or debug agents?
+15. Is evidence collected confirming listeners are closed and permissions revoked?
 
-Nếu chưa thể trả lời, hãy ghi rõ process, endpoint, bind address, access path, identity, capability và owner cần xác minh. Một debug-port inventory hữu ích phải cho biết ai có thể kết nối tới debugger nào, qua đường nào, có thể làm gì trong process và cách hệ thống giới hạn cũng như thu hồi quyền đó sau khi nhu cầu chẩn đoán kết thúc.
+If any answer is missing, record the process, endpoint, bind address, access path, identity, capability, and owner needing verification. A useful debug-port inventory answers who can connect to which debugger, over which path, what they can do inside the process, and how the system restricts and revokes that access once diagnostic needs end.

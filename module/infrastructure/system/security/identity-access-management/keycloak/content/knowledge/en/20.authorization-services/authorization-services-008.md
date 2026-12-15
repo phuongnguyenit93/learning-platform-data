@@ -1,137 +1,137 @@
-# UMA, permission ticket và Requesting Party Token
+# UMA, Permission Tickets, and Requesting Party Tokens
 
-## 1. Bài toán UMA giải quyết
+## 1. The Problem UMA Solves
 
-Một người dùng đã đăng nhập chưa chắc được truy cập mọi tài nguyên. Ví dụ, Lan sở hữu tài liệu `DOC-1042`; Minh muốn đọc tài liệu đó thông qua một ứng dụng. API cần xác định Minh có quyền `read` trên đúng tài liệu này, thay vì chỉ kiểm tra Minh có tài khoản hợp lệ.
+An authenticated user is not automatically permitted to access every resource. For instance, Lan owns document `DOC-1042`; Minh wants to read that document via an application. The API needs to determine whether Minh has `read` permission on that exact document, rather than merely checking that Minh has a valid account.
 
-UMA, viết đầy đủ là **User-Managed Access**, cung cấp một mô hình ủy quyền để resource server phối hợp với authorization server khi bảo vệ tài nguyên. Trong Keycloak Authorization Services, mô hình này liên quan chặt chẽ tới ba loại bằng chứng khác nhau:
+UMA, short for **User-Managed Access**, provides an authorization model for a resource server to coordinate with an authorization server when protecting resources. In Keycloak Authorization Services, this model closely involves three distinct types of artifacts:
 
-- **Protection API Token — PAT:** cho phép một thành phần có thẩm quyền sử dụng Protection API theo phạm vi được cấp.
-- **Permission ticket:** đại diện cho một yêu cầu quyền đã được ghi nhận, để client tiếp tục xin quyết định tại authorization server.
-- **Requesting Party Token — RPT:** access token mang các quyền truy cập đã được cấp cho bên yêu cầu.
+- **Protection API Token — PAT:** allows an authorized component to use the Protection API within the granted scope.
+- **Permission ticket:** represents a recorded permission request so the client can proceed to request a decision at the authorization server.
+- **Requesting Party Token — RPT:** an access token carrying granted access permissions for the requesting party.
 
-Điểm cần nhớ: ticket là đầu vào của quá trình xin quyền; RPT là token dùng để chứng minh những quyền đã được cấp. Có ticket không đồng nghĩa đã được phép đọc tài liệu.
+Key point to remember: a ticket is an input to the permission-request process; an RPT is the token used to prove granted permissions. Having a ticket does not mean you are already permitted to read the document.
 
-UMA cũng không có nghĩa mọi yêu cầu đều phải chờ người sở hữu bấm chấp thuận. Một yêu cầu có thể được xử lý tự động bằng policy đã cấu hình; việc người sở hữu quản lý hoặc phê duyệt chia sẻ chỉ xuất hiện khi ứng dụng triển khai khả năng tương ứng.
+UMA also does not mean every request must wait for the owner to click approve. A request can be handled automatically by configured policies; owner-managed sharing or approval only appears when the application implements corresponding capabilities.
 
-## 2. Các bên tham gia và danh tính của họ
+## 2. Participants and Their Identities
 
-| Bên tham gia | Vai trò | Ví dụ |
+| Participant | Role | Example |
 | --- | --- | --- |
-| Resource owner | Chủ sở hữu tài nguyên hoặc chủ thể có quyền quản lý việc chia sẻ theo mô hình ứng dụng | Lan |
-| Requesting party | Chủ thể muốn truy cập tài nguyên | Minh |
-| Client | Ứng dụng hành động thay cho requesting party | Ứng dụng đọc tài liệu |
-| Resource server | API lưu trữ hoặc phục vụ tài nguyên được bảo vệ | `document-api` |
-| Authorization server | Đánh giá điều kiện và cấp token quyền | Keycloak trong realm `company` |
+| Resource owner | Resource owner or subject empowered to manage sharing per app model | Lan |
+| Requesting party | Subject wanting to access the resource | Minh |
+| Client | Application acting on behalf of the requesting party | Document reader app |
+| Resource server | API storing or serving protected resources | `document-api` |
+| Authorization server | Evaluates conditions and issues permission tokens | Keycloak in realm `company` |
 
-Trong triển khai Keycloak, một client thường đại diện resource server và chứa cấu hình Authorization Services. Client đăng nhập cho giao diện có thể là một client khác.
+In a Keycloak deployment, a client typically represents the resource server and holds the Authorization Services configuration. The UI login client may be a separate client.
 
-Cần giữ riêng ba danh tính:
+Keep three identities distinct:
 
 ```text
-Lan  -> người sở hữu hoặc quản lý quyền chia sẻ tài liệu
-Minh -> người đang xin đọc tài liệu
-document-api -> dịch vụ quản lý miền tài nguyên
+Lan          -> person who owns or manages document sharing permissions
+Minh         -> person requesting to read the document
+document-api -> service managing the resource domain
 ```
 
-Nếu API dùng token service account của chính nó để xin quyền rồi xem kết quả như quyền của Minh, hệ thống đang đánh giá sai chủ thể. Danh tính dịch vụ có thể có quyền khác và không thay thế được ngữ cảnh người dùng.
+If the API uses its own service account token to request permissions and treats the outcome as Minh's permissions, the system is evaluating the wrong subject. A service identity may hold different permissions and cannot replace user context.
 
-Tương tự, việc tài liệu có owner là Lan không tự tạo quyền cho Minh. Phải có policy hoặc cơ chế chia sẻ phù hợp để Minh được cấp quyền.
+Similarly, a document having Lan as owner does not automatically grant permissions to Minh. Appropriate policies or sharing mechanisms must exist for Minh to be granted access.
 
-## 3. So sánh PAT, permission ticket và RPT
+## 3. Comparing PAT, Permission Ticket, and RPT
 
-| Đặc điểm | PAT | Permission ticket | RPT |
+| Characteristic | PAT | Permission ticket | RPT |
 | --- | --- | --- | --- |
-| Mục đích | Gọi Protection API với quyền được cấp | Mang yêu cầu quyền tới authorization server | Chứng minh quyền truy cập tài nguyên đã được cấp |
-| Bên thường giữ | Resource server hoặc thành phần quản lý tài nguyên được ủy quyền | Client đang thực hiện luồng xin quyền | Client hoặc thành phần gọi API |
-| Quyền đọc tài liệu được chứng minh trực tiếp? | Không; đây không phải căn cứ mặc định cho quyền người dùng | Không | Có, nếu chứa đúng permission và token hợp lệ |
-| Có thể gửi thay nhau? | Không | Không | Không |
-| Cách xử lý | Bảo vệ như thông tin xác thực có đặc quyền | Xem là giá trị opaque, bảo vệ trong luồng xử lý | Bảo vệ như bearer access token |
+| Purpose | Call Protection API with granted authority | Carry permission request to authorization server | Prove granted resource access permissions |
+| Typical holder | Resource server or authorized resource management component | Client executing the permission request flow | Client or component calling the API |
+| Directly proves document read permission? | No; not a default basis for user permissions | No | Yes, if containing the right permission and token is valid |
+| Interchangeable? | No | No | No |
+| Handling | Protect as privileged credentials | Treat as opaque value, protect in processing flow | Protect as a bearer access token |
 
-PAT thường là một access token OAuth gắn với khả năng bảo vệ tài nguyên, liên quan tới `uma_protection`. Trong Keycloak, cấu hình quyền của service account và client đại diện resource server có vai trò quan trọng đối với việc lấy và sử dụng PAT. Không xem mọi token lấy bằng `client_credentials` là PAT có đầy đủ quyền Protection API.
+A PAT is typically an OAuth access token tied to resource protection capabilities, associated with `uma_protection`. In Keycloak, service account permissions and configuration of the client representing the resource server play a crucial role in obtaining and using a PAT. Do not treat every token obtained via `client_credentials` as a PAT with full Protection API rights.
 
-RPT cũng là access token, không phải ID token và không phải refresh token. Nó có thể mang những permission cụ thể như `read` trên resource tương ứng tài liệu `DOC-1042`.
+An RPT is also an access token, not an ID token and not a refresh token. It can carry specific permissions such as `read` on the resource corresponding to document `DOC-1042`.
 
-Permission ticket không phải một danh sách quyền để API tin trực tiếp. Client nên coi nó là một chuỗi do authorization server phát hành, không tự sửa, giải mã rồi tạo lại hoặc suy luận quyền từ cấu trúc bên trong.
+A permission ticket is not a list of permissions for the API to trust directly. Clients should treat it as an authorization-server-issued string, never modifying, decoding and reconstructing it, or inferring permissions from its internal structure.
 
-## 4. Chuẩn bị miền tài nguyên trong Keycloak
+## 4. Preparing the Resource Domain in Keycloak
 
-Trước khi thực hiện luồng UMA, cần có cấu hình nền tảng:
+Before executing the UMA flow, foundational configuration must be in place:
 
-1. Một realm và các client được cấu hình đúng vai trò.
-2. Authorization Services được bật cho client đại diện resource server theo điều kiện của phiên bản triển khai.
-3. Resource biểu diễn tài liệu hoặc miền tài liệu.
-4. Scope nghiệp vụ như `read`, `edit`, `share`.
-5. Permission liên kết resource hoặc scope với các policy.
-6. Một điểm thực thi tại API kiểm tra kết quả phân quyền.
-7. Thông tin xác thực và quyền thích hợp cho thành phần sử dụng Protection API.
+1. A realm and clients configured with proper roles.
+2. Authorization Services enabled for the client representing the resource server per deployed version requirements.
+3. Resources representing documents or document domains.
+4. Business scopes such as `read`, `edit`, `share`.
+5. Permissions linking resources or scopes to policies.
+6. An enforcement point in the API checking authorization outcomes.
+7. Appropriate credentials and permissions for the component using the Protection API.
 
-Ví dụ về ánh xạ:
+Mapping example:
 
 ```text
 Resource server: document-api
-Đối tượng nghiệp vụ: DOC-1042
-Resource ID trong Keycloak: <resource-id-for-DOC-1042>
+Business object: DOC-1042
+Resource ID in Keycloak: <resource-id-for-DOC-1042>
 Scopes: read, edit
 ```
 
-ID nghiệp vụ và resource ID của Keycloak có thể khác nhau. API phải duy trì ánh xạ đáng tin cậy; không cho caller tùy ý dùng resource ID của tài liệu khác để vượt kiểm tra.
+Business IDs and Keycloak resource IDs can differ. The API must maintain a reliable mapping; do not allow callers to arbitrarily supply another document's resource ID to bypass checks.
 
-Nếu triển khai cho phép người sở hữu quản lý việc chia sẻ, cần cấu hình rõ khả năng đó ở các cấp liên quan, owner của resource và phạm vi quản lý quyền được hỗ trợ. Một tài nguyên mặc định thuộc resource server chưa tự trở thành tài nguyên do người dùng quản lý. Không giả định đã bật Authorization Services thì toàn bộ giao diện và quy trình chia sẻ cho owner cũng tự hoàn chỉnh.
+If the deployment allows owners to manage sharing, configure that capability explicitly at relevant levels, resource ownership, and supported permission management scopes. A resource owned by default by the resource server does not automatically become user-managed. Do not assume enabling Authorization Services provides a complete owner-sharing UI and workflow automatically.
 
-## 5. Khám phá các endpoint UMA
+## 5. Discovering UMA Endpoints
 
-Keycloak cung cấp metadata khám phá UMA tại đường dẫn phù hợp với realm. Với cấu trúc URL ví dụ:
+Keycloak provides UMA discovery metadata at a path appropriate for the realm. Example URL structure:
 
 ```http
 GET /realms/company/.well-known/uma2-configuration HTTP/1.1
 Host: sso.example.com
 ```
 
-Metadata cung cấp các endpoint cần thiết, chẳng hạn token endpoint, resource registration endpoint và permission endpoint.
+Metadata provides required endpoints such as the token endpoint, resource registration endpoint, and permission endpoint.
 
-Các đường dẫn thường gặp trong một triển khai Keycloak có dạng:
+Common paths in a Keycloak deployment take the form:
 
-| Endpoint | Chức năng |
+| Endpoint | Function |
 | --- | --- |
-| `/realms/company/protocol/openid-connect/token` | Nhận yêu cầu token, bao gồm grant UMA được hỗ trợ |
-| `/realms/company/authz/protection/resource_set` | Quản lý đăng ký tài nguyên qua Protection API |
-| `/realms/company/authz/protection/permission` | Tạo permission ticket và các hoạt động liên quan theo API |
+| `/realms/company/protocol/openid-connect/token` | Accepts token requests, including supported UMA grants |
+| `/realms/company/authz/protection/resource_set` | Manages resource registration via Protection API |
+| `/realms/company/authz/protection/permission` | Creates permission tickets and related operations per API |
 
-Địa chỉ bên ngoài có thể có hostname hoặc tiền tố khác tùy reverse proxy và cấu hình triển khai. Ưu tiên metadata từ issuer đã được tin cậy thay vì rải nhiều URL suy đoán trong ứng dụng.
+External addresses may have different hostnames or prefixes depending on reverse proxies and deployment configuration. Prefer metadata from a trusted issuer rather than scattering guessed URLs across the application.
 
-Client không được tự động tin một `as_uri` hoặc URL khám phá bất kỳ nhận từ bên ngoài. Cần đối chiếu authorization server với cấu hình tin cậy, dùng HTTPS và tránh biến việc khám phá thành khả năng gọi tùy ý tới các địa chỉ nội bộ hoặc máy chủ không được chấp nhận.
+Clients must not blindly trust an `as_uri` or any discovery URL received externally. Verify the authorization server against trusted configuration, use HTTPS, and avoid turning discovery into arbitrary requests to internal addresses or unapproved servers.
 
-## 6. Luồng tổng thể từ request đến RPT
+## 6. Overall Flow from Request to RPT
 
 ```mermaid
 sequenceDiagram
-    participant Client as Ứng dụng của Minh
+    participant Client as Minh's Application
     participant API as Document API
     participant KC as Keycloak
 
-    Client->>API: Yêu cầu đọc DOC-1042
-    API->>API: Xác định resource và scope read
-    API->>KC: Yêu cầu permission ticket bằng PAT
+    Client->>API: Request to read DOC-1042
+    API->>API: Identify resource and read scope
+    API->>KC: Request permission ticket using PAT
     KC-->>API: Permission ticket
-    API-->>Client: Challenge UMA kèm ticket
-    Client->>KC: Xin quyền bằng ticket và ngữ cảnh của Minh
-    KC->>KC: Đánh giá policy và permission
-    KC-->>Client: RPT nếu được cấp quyền
-    Client->>API: Gọi lại với RPT
-    API->>API: Kiểm tra token, resource và scope
-    API-->>Client: Nội dung tài liệu nếu mọi kiểm tra đạt
+    API-->>Client: UMA challenge with ticket
+    Client->>KC: Request permission using ticket and Minh's context
+    KC->>KC: Evaluate policies and permissions
+    KC-->>Client: RPT if granted
+    Client->>API: Retry call with RPT
+    API->>API: Verify token, resource, and scope
+    API-->>Client: Document content if all checks pass
 ```
 
-Sơ đồ là một luồng điển hình khi client chưa có token quyền phù hợp. Nếu client đã có RPT còn hiệu lực chứa đúng permission, API có thể xử lý request mà không cần phát ticket mới.
+The diagram shows a typical flow when the client lacks an appropriate permission token. If the client already holds a valid RPT containing the right permission, the API can process the request without issuing a new ticket.
 
-Keycloak không tự chặn mọi request tới API chỉ vì đã có resource và policy. API hoặc thành phần thực thi trước API phải tích hợp luồng kiểm tra quyền và xử lý challenge theo thiết kế.
+Keycloak does not automatically block requests to the API just because resources and policies exist. The API or an enforcement component in front of the API must integrate the permission check and challenge-handling flow by design.
 
-## 7. Bước 1: resource server lấy và sử dụng PAT
+## 7. Step 1: Resource Server Obtains and Uses a PAT
 
-Một cách thường gặp là resource server xác thực bằng danh tính client riêng và lấy token thông qua `client_credentials`.
+A common approach is for the resource server to authenticate using its own client identity and obtain a token via `client_credentials`.
 
-Yêu cầu minh họa, giả định phương thức xác thực client dùng secret trong body được cấu hình phù hợp:
+Illustrative request, assuming body-secret client authentication is appropriately configured:
 
 ```http
 POST /realms/company/protocol/openid-connect/token HTTP/1.1
@@ -141,17 +141,17 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=document-api&client_secret=<secret>
 ```
 
-Việc token có được sử dụng như PAT hay không phụ thuộc quyền và cấu hình tương ứng. Cần xác minh khả năng gọi Protection API thực tế, không chỉ thấy token endpoint trả `200`.
+Whether the token can be used as a PAT depends on corresponding roles and configuration. Verify actual ability to call the Protection API rather than merely seeing the token endpoint return `200`.
 
-PAT phải được giữ ở phía đáng tin cậy. Không đưa secret của `document-api` hoặc PAT vào mã JavaScript gửi tới trình duyệt. Thông tin xác thực nên được cấp qua hệ thống quản lý secret và chỉ những workload cần thiết mới được truy cập.
+The PAT must be kept on a trusted backend. Never put `document-api`'s secret or PAT into JavaScript sent to the browser. Credentials should be provisioned via a secrets manager and accessible only to workloads that need them.
 
-Quyền quản lý tài nguyên cũng phải được giới hạn. Một thành phần chỉ cần tạo ticket cho miền tài nguyên của nó không nên được cấp thêm quyền quản trị realm không liên quan.
+Resource management permissions must also be scoped down. A component that only needs to create tickets for its own resource domain should not be granted unrelated realm admin permissions.
 
-Đặc biệt, **PAT không phải bằng chứng rằng Minh có quyền đọc tài liệu**. Nó thể hiện thẩm quyền gọi API bảo vệ tài nguyên theo phạm vi được cấp cho chủ thể của PAT.
+In particular, **a PAT is not proof that Minh has permission to read the document**. It represents authority to call resource protection APIs within the scope granted to the PAT's subject.
 
-## 8. Bước 2: tạo permission ticket và trả challenge
+## 8. Step 2: Creating a Permission Ticket and Returning a Challenge
 
-Khi API xác định caller chưa có quyền phù hợp, nó yêu cầu ticket cho resource và scope cần thiết. Ví dụ:
+When the API determines the caller lacks appropriate permissions, it requests a ticket for the needed resource and scope. Example:
 
 ```http
 POST /realms/company/authz/protection/permission HTTP/1.1
@@ -167,7 +167,7 @@ Content-Type: application/json
 ]
 ```
 
-Một phản hồi thành công có thể chứa:
+A successful response may contain:
 
 ```json
 {
@@ -175,24 +175,24 @@ Một phản hồi thành công có thể chứa:
 }
 ```
 
-API phải tự xác định resource và scope từ request đang được xử lý. Không nhận một cặp tùy ý do caller đưa vào rồi tạo ticket bằng PAT mà không kiểm tra. Ví dụ, route `/documents/DOC-1042` phải ánh xạ tới resource của `DOC-1042`, không phải tài liệu khác được caller khai trong body.
+The API must determine the resource and scope itself from the request being handled. Do not accept an arbitrary pair provided by the caller and create a ticket using the PAT without checking. For instance, route `/documents/DOC-1042` must map to `DOC-1042`'s resource, not a different document declared by the caller in the body.
 
-Một challenge UMA điển hình:
+A typical UMA challenge:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: UMA realm="company", as_uri="https://sso.example.com/realms/company", ticket="<opaque-permission-ticket>"
 ```
 
-Đây là ví dụ minh họa giao thức. Cách API biểu diễn trường hợp chưa xác thực, thiếu quyền hoặc từ chối cuối cùng phải được thống nhất với client và công cụ tích hợp. Không biến mọi lỗi `403` thành yêu cầu đăng nhập lại vô hạn.
+This is a protocol illustration. How the API represents unauthenticated requests, insufficient permissions, or final denial must be agreed with clients and integration tooling. Avoid turning every `403` into an infinite re-login loop.
 
-Ticket ghi nhận yêu cầu quyền; nó chưa khẳng định yêu cầu sẽ được chấp thuận. Keycloak còn phải đánh giá requester, policy, permission và ngữ cảnh cần thiết khi client xin quyền.
+A ticket records a permission request; it does not affirm the request will be approved. Keycloak still has to evaluate the requester, policies, permissions, and required context when the client requests permission.
 
-Không gán thời gian sống cố định hoặc giả định ticket luôn có thể dùng lại. Client phải xử lý ticket hết hạn hoặc không còn hợp lệ theo phản hồi thực tế và hợp đồng của triển khai.
+Do not hardcode a fixed lifetime or assume a ticket is always reusable. Clients must handle expired or invalidated tickets according to actual responses and the deployment's contract.
 
-## 9. Bước 3: client dùng ticket để xin RPT
+## 9. Step 3: Client Uses the Ticket to Request an RPT
 
-Client gửi ticket tới token endpoint với grant UMA. Một ví dụ sử dụng access token của requesting party để cung cấp ngữ cảnh đã xác thực:
+The client sends the ticket to the token endpoint with the UMA grant. An example using the requesting party's access token to provide authenticated context:
 
 ```http
 POST /realms/company/protocol/openid-connect/token HTTP/1.1
@@ -203,17 +203,17 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=urn:ietf:params:oauth:grant-type:uma-ticket&ticket=<permission-ticket>
 ```
 
-Giá trị trong body thực tế phải được mã hóa form đúng quy tắc. Cách xác thực client và cung cấp ngữ cảnh requester phải phù hợp với luồng, loại client và cấu hình Keycloak đang dùng. Ví dụ trên không có nghĩa mọi client đều được bỏ qua yêu cầu xác thực của chính nó.
+Actual body values must be properly form-encoded. How the client authenticates and supplies requester context must fit the flow, client type, and Keycloak configuration in use. The example above does not mean every client can skip its own authentication requirements.
 
-Keycloak đánh giá các policy và permission liên quan. Các khả năng gồm:
+Keycloak evaluates the relevant policies and permissions. Possible outcomes include:
 
-- Quyền được cấp, trả về access token dùng như RPT.
-- Yêu cầu bị từ chối.
-- Luồng cần xử lý bổ sung hoặc yêu cầu được ghi nhận để giải quyết theo khả năng quản lý quyền đã cấu hình.
+- Permission granted, returning an access token usable as an RPT.
+- Request denied.
+- Flow requires additional processing or request is persisted for resolution per configured permission-management capabilities.
 
-Không diễn giải “đã ghi nhận yêu cầu” thành “đã được phép”. Khi không có permission phù hợp, client không được tự tạo RPT hoặc cho API tiếp tục như đã thành công.
+Do not interpret "request persisted" as "permitted". When appropriate permissions are missing, the client must not fabricate an RPT or let the API proceed as if successful.
 
-Một phản hồi cấp token có thể có dạng rút gọn:
+A token grant response may look like this in compact form:
 
 ```json
 {
@@ -223,13 +223,13 @@ Một phản hồi cấp token có thể có dạng rút gọn:
 }
 ```
 
-`300` chỉ là giá trị minh họa, không phải thời hạn mặc định phải có. Client cần dùng dữ liệu phản hồi và chính sách thời hạn của triển khai.
+`300` is merely an illustrative value, not a mandatory default lifetime. Clients should rely on response data and deployment expiration policies.
 
-Một số luồng hỗ trợ đưa RPT hiện có vào yêu cầu để đánh giá hoặc mở rộng quyền. Không giả định việc gửi RPT cũ làm tất cả quyền cũ luôn được giữ lại, hoặc mặc định mọi lần xin quyền sẽ cấp toàn bộ quyền của người dùng. API phải kiểm tra permission thật sự có trong token nhận được.
+Some flows support passing an existing RPT in the request to evaluate or upgrade permissions. Do not assume passing an old RPT always preserves all old permissions, or that every permission request grants all of the user's permissions by default. The API must verify the permissions actually present in the received token.
 
-## 10. Bước 4: API kiểm tra RPT trước khi trả tài nguyên
+## 10. Step 4: API Verifies the RPT Before Returning the Resource
 
-Client gọi lại API:
+The client calls the API again:
 
 ```http
 GET /documents/DOC-1042 HTTP/1.1
@@ -237,7 +237,7 @@ Host: api.example.com
 Authorization: Bearer <RPT>
 ```
 
-Một trích đoạn payload minh họa:
+An illustrative payload excerpt:
 
 ```json
 {
@@ -256,125 +256,125 @@ Một trích đoạn payload minh họa:
 }
 ```
 
-Trích đoạn này không phải token đầy đủ. Audience có thể được biểu diễn khác theo cấu hình và phải được kiểm tra bằng thư viện hoặc logic phù hợp. Một số trường mô tả permission có thể phụ thuộc cấu hình; hợp đồng thực thi cần được xác định rõ.
+This excerpt is not a full token. Audience may be represented differently depending on configuration and must be validated with appropriate libraries or logic. Certain permission-description fields may depend on configuration; the enforcement contract must be clearly defined.
 
-API cần kiểm tra ít nhất:
+The API must verify at least:
 
-1. Token được phát hành bởi issuer được tin cậy, có chữ ký hợp lệ và còn trong thời gian được chấp nhận.
-2. Token được sử dụng đúng đích nhận theo hợp đồng của API.
-3. Chủ thể và ngữ cảnh cần thiết được xác định đúng.
-4. Có permission cho resource tương ứng `DOC-1042`.
-5. Permission đó có scope `read`.
-6. Những điều kiện nghiệp vụ còn lại, như tenant và trạng thái tài liệu, vẫn được thỏa mãn.
+1. The token was issued by a trusted issuer, has a valid signature, and is within its accepted time window.
+2. The token is used for the exact target audience per the API contract.
+3. The subject and necessary context are properly identified.
+4. There is a permission for the resource corresponding to `DOC-1042`.
+5. That permission includes the `read` scope.
+6. Remaining business conditions, such as tenant and document status, are still satisfied.
 
-Không chỉ kiểm tra có trường `authorization.permissions`. Một danh sách permission cho tài liệu khác hoặc chỉ có `edit` theo mô hình không hàm ý `read` chưa chắc thỏa yêu cầu hiện tại. Quan hệ giữa scope phải được thiết kế rõ; không suy rằng tên scope tự tạo quan hệ kế thừa.
+Do not check only for the presence of `authorization.permissions`. A permission list for a different document or containing only `edit`—where the model does not imply `read`—may not satisfy the current request. Relationships between scopes must be explicitly designed; do not assume scope names create inheritance automatically.
 
-`rsname` có thể hữu ích cho quan sát, nhưng ánh xạ resource dùng để bảo vệ truy cập phải đủ ổn định và không bị nhầm với tên hiển thị có thể đổi.
+`rsname` can be helpful for observability, but the resource mapping used to protect access must be sufficiently stable and not confused with a mutable display name.
 
-Nếu dùng introspection, một phản hồi `active=true` chưa tự chứng minh token có đúng resource và scope. Vẫn cần kiểm tra nội dung quyền và các điều kiện của API. Nếu kiểm tra JWT cục bộ, việc giải mã payload cũng chưa phải xác minh token.
+If using introspection, an `active=true` response does not prove the token has the right resource and scope. You still need to inspect permission contents and API conditions. If validating JWTs locally, decoding the payload is not token verification either.
 
-## 11. UMA theo ticket khác yêu cầu quyền trực tiếp
+## 11. Ticket-Based UMA vs. Direct Permission Requests
 
-Keycloak Authorization Services còn có các cách yêu cầu quyền khác tùy luồng tích hợp, chẳng hạn chỉ rõ resource server và các permission muốn xin tại token endpoint.
+Keycloak Authorization Services also support other ways to request permissions depending on the integration flow, such as specifying the resource server and desired permissions at the token endpoint.
 
-Cần phân biệt:
+Distinguish:
 
-| Cách tiếp cận | Đầu vào nổi bật | Ý nghĩa |
-| --- | --- | --- |
-| Luồng ticket | Ticket do cơ chế bảo vệ tài nguyên tạo | Client tiếp tục yêu cầu quyền đã được ghi nhận |
-| Yêu cầu quyền trực tiếp | Resource server và resource/scope được yêu cầu theo giao thức hỗ trợ | Client chủ động nêu quyền cần đánh giá |
+| Approach | Prominent input | Meaning |
+|---|---|---|
+| Ticket flow | Ticket created by the resource protection mechanism | Client continues a previously recorded permission request |
+| Direct permission request | Resource server and requested resource/scope per supported protocol | Client proactively specifies permissions to evaluate |
 
-Việc cả hai dùng grant liên quan UMA hoặc cùng nhận token quyền không làm ticket trở thành bắt buộc trong mọi thiết kế. Ngược lại, một request có `permission` không có nghĩa nó đã đi qua challenge UMA từ API.
+Both using a UMA-related grant or receiving a permission token does not make tickets mandatory in every design. Conversely, a request with `permission` does not mean it went through a UMA challenge from the API.
 
-Chọn luồng theo khả năng của client, cách xác định tài nguyên và yêu cầu chia sẻ. Không trộn các tham số từ nhiều ví dụ mà chưa xác định danh tính đang được đánh giá và endpoint nào thực sự cấp quyền.
+Choose the flow based on client capabilities, how resources are identified, and sharing requirements. Do not mix parameters from multiple examples without identifying which identity is evaluated and which endpoint actually grants permissions.
 
-## 12. Chia sẻ do resource owner quản lý
+## 12. Resource-Owner-Managed Sharing
 
-Giả sử Lan muốn cho Minh đọc tài liệu nhưng không sửa:
+Suppose Lan wants to let Minh read a document without editing it:
 
 ```text
 Owner: Lan
 Resource: DOC-1042
-Người nhận: Minh
-Được chia sẻ: read
-Không được chia sẻ: edit
+Recipient: Minh
+Shared: read
+Not shared: edit
 ```
 
-Thiết kế phải xác định rõ:
+The design must specify clearly:
 
-- Ai có thẩm quyền chia sẻ tài nguyên đó?
-- Lan được chia sẻ những scope nào?
-- Việc chia sẻ có cần thêm policy của tổ chức không?
-- Minh được nhận quyền dưới danh tính nào?
-- Khi Lan thu hồi chia sẻ, quyền đang nằm trong token hoặc cache được xử lý thế nào?
+- Who has authority to share that resource?
+- Which scopes is Lan allowed to share?
+- Does sharing require additional organizational policies?
+- Under which identity does Minh receive permissions?
+- When Lan revokes sharing, how are permissions residing in tokens or caches handled?
 
-Quyền owner quản lý không tự vượt qua mọi policy hoặc ranh giới tổ chức. Ứng dụng cần quyết định rõ mối quan hệ giữa chia sẻ của người dùng và các điều kiện bắt buộc như tenant, phân loại dữ liệu hoặc giới hạn đối tác.
+Owner-managed permissions do not automatically override every policy or organizational boundary. The application must decide the relationship between user sharing and mandatory conditions such as tenant, data classification, or partner restrictions.
 
-Không cho phép đổi owner hoặc tenant bằng dữ liệu không được xác thực. Một thay đổi metadata sai có thể trở thành thay đổi quyền trên tài nguyên.
+Never allow changing owner or tenant via unauthenticated or unverified data. An improper metadata change can turn into a permission change on the resource.
 
-Việc người dùng gửi yêu cầu truy cập và việc owner thực sự phê duyệt là hai trạng thái khác nhau. Giao diện cần thể hiện đúng trạng thái; API chỉ cho truy cập khi có quyết định và bằng chứng quyền hợp lệ.
+A user submitting an access request and an owner actually approving it are two distinct states. The UI must reflect the exact state; the API grants access only when there is a valid decision and proof of permission.
 
-## 13. Thu hồi, thời hạn và trạng thái thay đổi
+## 13. Revocation, Lifetimes, and Changing State
 
-Một RPT có thể tiếp tục được API chấp nhận trong một khoảng thời gian sau khi policy hoặc chia sẻ thay đổi, đặc biệt nếu API chỉ xác minh token cục bộ và không đánh giá lại quyền.
+An RPT may continue to be accepted by the API for some time after a policy or share changes, especially if the API validates tokens locally without re-evaluating permissions.
 
-Ví dụ:
+Example:
 
 ```text
-09:00 -> Minh được cấp RPT có quyền read
-09:05 -> Lan thu hồi chia sẻ
-09:06 -> Minh gửi lại RPT đã cấp trước đó
+09:00 -> Minh is issued an RPT with read permission
+09:05 -> Lan revokes sharing
+09:06 -> Minh resends the previously issued RPT
 ```
 
-Kết quả ở 09:06 phụ thuộc cơ chế thực thi, thời hạn token, cache và khả năng thu hồi đang dùng. Không mặc định thay đổi chia sẻ sẽ lập tức sửa nội dung một JWT đã phát hành.
+The outcome at 09:06 depends on the enforcement mechanism, token lifetime, caching, and revocation capabilities in use. Do not assume revoking a share immediately alters the contents of an already-issued JWT.
 
-Cần xác định mức trễ chấp nhận được và chọn biện pháp phù hợp:
+Determine acceptable lag and choose appropriate measures:
 
-- Thời hạn RPT đủ ngắn với mức rủi ro.
-- Đánh giá lại hoặc kiểm tra trạng thái khi yêu cầu cần quyền mới nhất.
-- Quản lý cache với phạm vi và thời hạn rõ ràng.
-- Biện pháp chặn khẩn cấp đã được kiểm thử khi token hoặc client bị lộ.
+- RPT lifetime short enough for the risk level.
+- Re-evaluation or status checks when operations require the freshest permissions.
+- Cache management with clear scope and lifetime bounds.
+- Tested emergency blocking measures if a token or client is compromised.
 
-Introspection không nên được mô tả đơn giản là “chạy lại mọi policy cho từng request”. Phải xác minh chính xác thông tin nào được endpoint kiểm tra và phản ánh trong mô hình đang triển khai.
+Introspection should not be oversimplified as "re-running every policy on every request". Verify precisely what information the endpoint checks and reflects in the deployed model.
 
-Tương tự, luân chuyển secret của resource server không tự bảo đảm mọi PAT hoặc RPT đã cấp lập tức mất hiệu lực. Kiểm thử riêng việc xin token mới và sử dụng token đã tồn tại.
+Similarly, rotating the resource server's secret does not guarantee every already-issued PAT or RPT becomes invalid immediately. Test both requesting new tokens and using existing tokens separately.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng ticket như bearer token để đọc dữ liệu | Tin một yêu cầu xin quyền như quyền đã cấp | Chỉ chấp nhận token quyền phù hợp tại API |
-| Gửi PAT xuống trình duyệt | Lộ thông tin xác thực có khả năng quản lý tài nguyên | Giữ PAT và secret ở thành phần đáng tin cậy |
-| Xin RPT bằng danh tính service account rồi coi là quyền người dùng | Quyết định dựa trên sai chủ thể | Giữ đúng ngữ cảnh requesting party |
-| Chỉ kiểm tra token còn hạn | Bỏ sót resource, scope hoặc audience | Kiểm tra đầy đủ hợp đồng truy cập |
-| Cho caller tự chọn resource ID để tạo ticket mà không đối chiếu | Tạo yêu cầu cho tài nguyên ngoài đường truy cập dự kiến | Ánh xạ request tới resource tại phía server |
-| Thấy ticket được phát hành rồi trả tài nguyên ngay | Bỏ qua bước đánh giá quyền | Chờ bằng chứng quyền hợp lệ |
-| Tự tin một URL authorization server từ challenge | Có thể gửi token tới nơi không được tin cậy | Chỉ dùng issuer và endpoint được cấu hình tin cậy |
-| Quyền `read` trên tài liệu A dùng cho tài liệu B | Truy cập sai đối tượng | Đối chiếu resource ID với đối tượng thực tế |
-| Giả định thu hồi chia sẻ có hiệu lực ngay với token cũ | Khoảng thời gian truy cập ngoài kỳ vọng | Thiết kế và kiểm thử thời hạn, cache và thu hồi |
-| Chỉ ẩn nút trên giao diện | API vẫn có thể bị gọi trực tiếp | Thực thi quyền tại ranh giới API |
+| Using a ticket as a bearer token to read data | Trusting a permission request as a granted permission | Only accept appropriate permission tokens at the API |
+| Sending a PAT to the browser | Exposing credentials capable of managing resources | Keep PATs and secrets in trusted components |
+| Requesting an RPT with a service account identity and treating it as user permissions | Decision based on the wrong subject | Preserve requesting party context |
+| Checking only token expiration | Missing resource, scope, or audience checks | Verify the full access contract |
+| Letting caller choose resource ID to create a ticket without matching | Creating requests for resources outside intended access path | Map requests to resources server-side |
+| Returning the resource as soon as a ticket is issued | Skipping permission evaluation | Wait for valid permission evidence |
+| Blindly trusting an authorization server URL from a challenge | May send tokens to untrusted locations | Only use configured trusted issuers and endpoints |
+| Using `read` permission on document A for document B | Accessing the wrong object | Match resource ID against the actual object |
+| Assuming share revocation takes immediate effect on old tokens | Unintended access window | Design and test lifetimes, caches, and revocation |
+| Only hiding buttons in the UI | API can still be called directly | Enforce permissions at the API boundary |
 
-Token, ticket và phản hồi dữ liệu đều cần logging có chọn lọc. Không ghi toàn bộ `Authorization` header, PAT, RPT hoặc secret vào log. Ticket cũng không nên bị phát tán dù riêng nó chưa phải quyền truy cập.
+Tokens, tickets, and data responses all require selective logging. Never log full `Authorization` headers, PATs, RPTs, or secrets. Tickets should not be broadcast either even though a ticket alone is not access permission.
 
-## 15. Ma trận kiểm thử cho luồng UMA
+## 15. Test Matrix for the UMA Flow
 
-Dùng tài nguyên và tài khoản kiểm thử riêng để xác minh cả giao thức lẫn phân quyền:
+Use dedicated test resources and accounts to verify both protocol and authorization:
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Expected result |
 | --- | --- |
-| Minh chưa có quyền, API phát challenge đúng tài liệu và scope | Client nhận ticket hợp lệ theo luồng |
-| Minh đáp ứng policy, đổi ticket | Nhận RPT có quyền dự kiến |
-| Minh không đáp ứng policy hoặc chưa được chia sẻ | Không đọc được tài liệu |
-| Minh có `read` nhưng gọi thao tác `edit` | Bị từ chối |
-| RPT cấp cho `DOC-1042` nhưng dùng với tài liệu khác | Bị từ chối |
-| Người dùng tenant khác có cùng role | Vẫn bị chặn theo ranh giới tenant |
-| Ticket sai, hết hạn hoặc không còn hợp lệ | Luồng kết thúc hoặc khởi tạo lại có kiểm soát; không tự cấp quyền |
-| PAT không đủ quyền Protection API | Không tạo hoặc quản lý tài nguyên ngoài phạm vi |
-| RPT sai issuer, sai đích nhận hoặc hết hạn | Bị từ chối |
-| Owner thu hồi chia sẻ | Hiệu lực quan sát được khớp với chính sách thời hạn đã thống nhất |
-| Keycloak không sẵn sàng khi cần quyết định mới | Không tự động cho phép để bỏ qua kiểm tra |
-| Gọi API trực tiếp, bỏ qua giao diện | Cùng ranh giới quyền vẫn được áp dụng |
+| Minh lacks permission; API issues challenge for exact document and scope | Client receives a valid ticket per flow |
+| Minh satisfies policies and exchanges ticket | Receives RPT with expected permissions |
+| Minh fails policies or has not been shared with | Cannot read document |
+| Minh has `read` but invokes `edit` operation | Denied |
+| RPT issued for `DOC-1042` used against a different document | Denied |
+| User from another tenant with the same role | Still blocked by tenant boundary |
+| Invalid, expired, or stale ticket | Flow terminates or restarts cleanly; never auto-grants |
+| PAT lacks Protection API permissions | Cannot create or manage resources outside scope |
+| RPT with wrong issuer, wrong audience, or expired | Denied |
+| Owner revokes share | Observed effect matches agreed lifetime policy |
+| Keycloak unavailable when fresh decision is required | Does not automatically permit to bypass check |
+| Direct API call bypassing UI | Same permission boundaries enforced |
 
-Khi điều tra lỗi, ghi nhận loại token đang dùng, chủ thể, client, realm, resource ID, scope yêu cầu và bước bị từ chối. Không sao chép token thật vào báo cáo.
+When investigating errors, record token type in use, subject, client, realm, resource ID, requested scope, and the step where denial occurred. Never copy real tokens into reports.
 
-UMA tách quá trình yêu cầu quyền khỏi việc sử dụng quyền: resource server ghi nhận nhu cầu bằng ticket, authorization server đánh giá và cấp RPT, rồi API kiểm tra RPT cho tài nguyên cụ thể. Mô hình an toàn khi ba loại bằng chứng PAT, ticket và RPT được dùng đúng vai trò và API luôn giữ ranh giới giữa danh tính hợp lệ với quyền truy cập đã được cấp.
+UMA separates requesting permission from using permission: the resource server records the need with a ticket, the authorization server evaluates and issues an RPT, and the API verifies the RPT for the specific resource. The model is secure when the three artifacts—PAT, ticket, and RPT—are used in their proper roles and the API always maintains the boundary between valid identity and granted access permissions.

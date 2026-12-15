@@ -1,254 +1,254 @@
-# Giới hạn triển khai scrypt: tài nguyên, tham số và bảo vệ luồng đăng nhập
+# scrypt Deployment Limits: Resources, Parameters, and Login Flow Protection
 
-## 1. Vì sao scrypt có giới hạn triển khai riêng?
+## 1. Why Does scrypt Have Distinct Deployment Limits?
 
-Trong chương **scrypt**, bài **“Giới hạn triển khai scrypt”** không chỉ giải thích thuật toán mà còn đặt câu hỏi: **Máy chủ có thể dành bao nhiêu CPU, RAM và thời gian cho mỗi lần tạo hoặc xác minh mật khẩu mà không đánh mất khả năng phục vụ?**
+Within the **scrypt** chapter, the lesson **“scrypt Deployment Limits”** goes beyond explaining the algorithm to ask a practical question: **How much CPU, RAM, and time can your server dedicate to each password creation or verification without losing availability?**
 
-scrypt là một *password-based key derivation function* (KDF) có tính **memory-hard**. Bằng cách yêu cầu bộ nhớ đáng kể và công việc tính toán có thể điều chỉnh, scrypt làm tăng chi phí dò đoán ngoại tuyến trên một bản sao cơ sở dữ liệu password hash bị lộ. Đổi lại, mỗi yêu cầu đăng nhập hợp lệ cũng tiêu tốn tài nguyên của hệ thống xác thực.
+scrypt is a **memory-hard** *password-based key derivation function* (KDF). By requiring substantial memory and tunable computational work, scrypt raises the cost of offline guessing against a leaked password hash database. In return, every legitimate login request also consumes authentication server resources.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, người học cần nắm cách lưu và xác minh mật khẩu an toàn, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt và PBKDF2**, thực hành dùng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Các **giới hạn triển khai scrypt** ảnh hưởng trực tiếp tới tất cả những yêu cầu đó.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, learners must master safe password storage and verification, distinguish password hashing from general encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, and apply salts, cost tuning, hash upgrades, and login protections. **scrypt's deployment limits** directly impact all of those requirements.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích đúng các tham số `N`, `r`, `p` và điều kiện hợp lệ.
-- Ước lượng bộ nhớ lõi, phân biệt với **peak memory thực tế** và `maxmem` của thư viện.
-- Xác định ngân sách đồng thời của nhiều phép verify trên VM/container và trong worker pool.
-- Thiết kế kiểm tra tham số hash trước khi chạy KDF, tránh lỗi cấp phát và nguy cơ DoS.
-- Tạo salt, lưu thuật toán/tham số/digest, xác minh an toàn và lên kế hoạch nâng cấp hash.
-- Benchmark và so sánh scrypt với Argon2id, bcrypt, PBKDF2 trên phần cứng thực tế.
+- Explain `N`, `r`, `p` and their validity rules accurately.
+- Estimate core memory and distinguish it from **actual peak memory** and library `maxmem`.
+- Budget concurrency across multiple verifications within VMs/containers and worker pools.
+- Design parameter validation before running the KDF to prevent allocation failures and DoS risks.
+- Generate salts, store algorithm/parameters/digest, verify safely, and plan hash upgrades.
+- Benchmark and compare scrypt against Argon2id, bcrypt, and PBKDF2 on real hardware.
 
-## 2. Vai trò của scrypt trong mô hình đe dọa
+## 2. scrypt's Role in the Threat Model
 
-### 2.1. Khi password hash bị đánh cắp
+### 2.1. When Password Hashes Are Stolen
 
-Nếu kẻ tấn công có bản sao DB chứa hash, salt và tham số, họ có thể kiểm tra các mật khẩu ứng viên **ngoại tuyến**, không thông qua endpoint đăng nhập. CAPTCHA, rate limiting và giới hạn số lần thử trên server không hạn chế trực tiếp số phép tính ở phía họ.
+If an attacker acquires a DB dump containing hashes, salts, and parameters, they can test candidate passwords **offline**, bypassing the login endpoint entirely. CAPTCHA, rate limiting, and server-side lockout policies do not directly constrain their computation rate.
 
-Nếu ứng dụng lưu `SHA256(password)` hoặc `SHA256(salt || password)`, mỗi phỏng đoán có thể khá rẻ. Salt riêng giúp chống bảng tính sẵn, nhưng **không làm SHA-256 trở thành KDF chậm**.
+If an app stores `SHA256(password)` or `SHA256(salt || password)`, each guess can be quite cheap. Per-record salts defeat precomputed lookup tables, yet **do not turn SHA-256 into a slow KDF**.
 
-scrypt yêu cầu nhiều CPU và bộ nhớ hơn cho mỗi phỏng đoán. Đây là mục tiêu bảo mật của thuộc tính memory-hard: làm việc kiểm tra số lượng lớn ứng viên song song trở nên tốn tài nguyên.
+scrypt demands much more CPU and memory per guess. That is the security purpose of memory hardness: making parallelized testing of vast candidate lists resource-intensive.
 
 ```mermaid
 flowchart LR
-    A["Mật khẩu người dùng"]
-    B["Salt ngẫu nhiên riêng"]
+    A["User password"]
+    B["Unique random salt"]
     C["scrypt(N, r, p)"]
-    D["Lưu scheme + tham số + salt + digest"]
-    E["DB hash bị lộ"]
-    F["Kẻ tấn công thử ứng viên ngoại tuyến"]
-    G["Mỗi lần thử tiêu tốn CPU và RAM"]
+    D["Store scheme + params + salt + digest"]
+    E["Leaked hash DB"]
+    F["Attacker tests candidates offline"]
+    G["Each guess consumes CPU and RAM"]
     A --> C
     B --> C
     C --> D --> E --> F --> G
 ```
 
-**Không được hiểu sai:** scrypt không tăng entropy của mật khẩu đã được người dùng chọn. Mật khẩu rất phổ biến vẫn có thể bị đoán trong ít lần thử. Mật khẩu đã lộ qua phishing hoặc tái sử dụng có thể bị đưa vào credential stuffing; cần kết hợp MFA/passkey, chính sách mật khẩu và bảo vệ phiên.
+**Do not misunderstand:** scrypt does not increase the entropy of a user-chosen password. Very common passwords can still be guessed in few attempts. Passwords exposed via phishing or reuse can be exploited in credential stuffing; combine scrypt with MFA/passkeys, password policies, and session protections.
 
-### 2.2. Khi kẻ tấn công sử dụng giao diện đăng nhập
+### 2.2. When Attackers Target the Login Interface
 
-Trong tấn công trực tuyến, chính server phải chạy scrypt mỗi khi kiểm tra mật khẩu. Nếu một bot gửi nhiều request, CPU và bộ nhớ của server có thể bị tiêu hao dù mọi mật khẩu đều sai. Vì vậy **chi phí bảo vệ trước tấn công ngoại tuyến trở thành bề mặt DoS trực tuyến** nếu không có kiểm soát.
+In an online attack, the server itself runs scrypt on every password check. If a bot floods requests, server CPU and memory can be exhausted even when every password is wrong. Consequently, **the cost designed to defeat offline guessing becomes an online DoS surface** if left unguarded.
 
-| Bối cảnh | Scrypt giúp gì? | Cần thêm gì? |
+| Context | How scrypt Helps | What Else Is Required |
 |---|---|---|
-| Dò hash ngoại tuyến | Tăng giá thành mỗi lần thử, đặc biệt về RAM | Salt riêng, mật khẩu khó đoán, bảo vệ DB/backup |
-| Thử mật khẩu online | Vẫn kiểm tra được mật khẩu đúng | Giới hạn tốc độ, ngân sách KDF, chống bot |
-| Credential stuffing | Không xác định được ai là người biết đúng mật khẩu | MFA/passkey, phát hiện đăng nhập bất thường |
-| Hash hoặc metadata hỏng | Không tự phòng lỗi tham số cực lớn | Parser và allowlist tham số trước khi chạy |
-| Nâng cấp hash | Có thể xác minh bản ghi cũ bằng tham số cũ | Metadata tự mô tả và đường rehash an toàn |
+| Offline hash cracking | Raises per-guess cost, especially RAM | Unique salts, unpredictable passwords, DB/backup protection |
+| Online password guessing | Still verifies correct passwords | Rate limiting, KDF budgets, anti-bot controls |
+| Credential stuffing | Cannot tell who legitimately knows the password | MFA/passkeys, anomalous login detection |
+| Corrupt hashes or metadata | Does not self-defend against huge parameters | Parser and parameter allowlist before execution |
+| Hash upgrades | Can verify legacy records with stored parameters | Self-describing metadata and safe rehashing path |
 
-## 3. Ba tham số N, r, p
+## 3. The Three Parameters N, r, p
 
-Trong thuật toán scrypt, ba tham số chi phí chính được ký hiệu **`N`, `r` và `p`**. Trong Python `hashlib.scrypt`, tên tham số viết thường là `n`, `r`, `p`.
+In scrypt, the three main cost parameters are denoted **`N`, `r`, and `p`**. In Python's `hashlib.scrypt`, parameter names are lowercase: `n`, `r`, `p`.
 
-| Tham số | Ý nghĩa | Khi tăng | Giới hạn cần xem |
+| Parameter | Meaning | When Increased | Limits to Watch |
 |---|---|---|---|
-| `N` | CPU/memory cost, quy mô công việc ROMix | Bộ nhớ và chi phí tính tăng gần cùng tỷ lệ trong nhiều cấu hình | Phải là lũy thừa của 2 lớn hơn 1; thư viện còn có giới hạn khác |
-| `r` | Block size | Tăng kích thước khối, bộ nhớ và công việc | Phải dương và không làm tràn phép tính kích thước |
-| `p` | Parallelization parameter, số phần công việc | Tăng tổng công việc; mức tăng peak RAM tùy cách triển khai | Phải dương; không phải số yêu cầu login đồng thời |
+| `N` | CPU/memory cost, scale of ROMix work | Memory and computation grow roughly proportionally across many configs | Must be a power of 2 greater than 1; libraries enforce upper bounds |
+| `r` | Block size | Increases block size, memory, and work | Must be positive and not overflow size calculations |
+| `p` | Parallelization parameter, number of work chunks | Increases total work; peak RAM growth depends on implementation | Must be positive; not the number of concurrent login requests |
 
-Với các implementation thông dụng, phần bộ nhớ lõi thường được ước lượng bởi:
+In typical implementations, the core memory component is approximated by:
 
 ```text
-M_core ≈ 128 × N × r (byte)
+M_core ≈ 128 × N × r (bytes)
 ```
 
-Khối lượng công việc có thể được hình dung thô là tăng theo `N × r × p`, nhưng không thể dùng biểu thức này thay benchmark hoặc suy ra chính xác độ trễ trên phần cứng cụ thể.
+Total work can be roughly thought of as scaling with `N × r × p`, though this expression cannot replace benchmarking or predict exact latency on specific hardware.
 
-### 3.1. Ví dụ tính bộ nhớ lõi
+### 3.1. Core Memory Calculation Examples
 
-Giả sử `r=8`:
+Assuming `r=8`:
 
-| N | M_core xấp xỉ | Diễn giải |
+| N | Approximate M_core | Interpretation |
 |---:|---:|---|
-| 2¹⁴ = 16.384 | 16 MiB | Cấu hình minh họa |
-| 2¹⁵ = 32.768 | 32 MiB | Gấp đôi N, khoảng gấp đôi bộ nhớ lõi |
-| 2¹⁶ = 65.536 | 64 MiB | Có thể tạo áp lực RAM khi nhiều verify |
-| 2¹⁷ = 131.072 | 128 MiB | Phải đánh giá đồng thời và giới hạn container |
+| 2¹⁴ = 16,384 | 16 MiB | Illustrative configuration |
+| 2¹⁵ = 32,768 | 32 MiB | Doubling N roughly doubles core memory |
+| 2¹⁶ = 65,536 | 64 MiB | Can create RAM pressure under many concurrent verifications |
+| 2¹⁷ = 131,072 | 128 MiB | Must evaluate concurrency and container limits carefully |
 
-**Bảng không phải danh sách ngưỡng an toàn được khuyến nghị.** Hướng dẫn cấu hình tối thiểu có thể thay đổi theo thời gian; trước khi triển khai cần đối chiếu chính sách và tài liệu chuyên môn đang áp dụng.
+**This table is not a list of recommended security baselines.** Minimum parameter guidance evolves over time; verify current organizational policies and standards before deployment.
 
-### 3.2. Bộ nhớ lõi không phải RSS peak
+### 3.2. Core Memory Is Not Peak RSS
 
-Phép scrypt cần thêm buffer, bộ nhớ runtime, hoạt động của thư viện nền, stack và các tài nguyên khác. Một triển khai có thể cấp phát nhiều hơn `128 × N × r`; cách triển khai `p` và chạy song song cũng có thể ảnh hưởng memory peak.
+A scrypt evaluation also allocates buffers, runtime structures, backing library data, stack frames, and auxiliary resources. An implementation can allocate more than `128 × N × r`; how `p` and parallel execution are implemented also shifts peak memory.
 
-Do đó, **32 MiB bộ nhớ lõi không có nghĩa một phép scrypt luôn tiêu thụ đúng 32 MiB RSS**, và không thể đặt memory limit của container bằng cách nhân thẳng số liệu lý thuyết mà bỏ overhead.
+Therefore, **32 MiB of core memory does not mean a scrypt call uses exactly 32 MiB RSS**, and you must never size container memory limits by multiplying theoretical numbers while ignoring overhead.
 
-### 3.3. p không phải concurrency của máy chủ
+### 3.3. p Is Not Server Concurrency
 
-Nếu `p=2`, nghĩa là tham số song song của **một phép scrypt**, không phải server được chạy tối đa hai lần xác minh. Số tác vụ KDF được phép chạy đồng thời phải do **worker pool, semaphore và ngân sách CPU/RAM** của server quyết định.
+Setting `p=2` specifies parallelization within **a single scrypt call**, not that the server is capped at two concurrent verifications. The number of concurrent KDF tasks allowed on a server must be governed by **worker pools, semaphores, and CPU/RAM budgets**.
 
-Không thể lấy `cost=12` của bcrypt, `time_cost=3` của Argon2id hay một số vòng lặp PBKDF2 để so trực tiếp với `N`, `r`, `p` của scrypt.
+You cannot take bcrypt's `cost=12`, Argon2id's `time_cost=3`, or PBKDF2's iteration counts and compare them directly against scrypt's `N`, `r`, `p`.
 
-## 4. Giới hạn từ thuật toán, API và OpenSSL
+## 4. Limits from Algorithm, API, and OpenSSL
 
-Một triển khai scrypt có thể từ chối thực hiện ngay cả khi code đã gọi đúng hàm. Các nguyên nhân thường gặp:
+A scrypt implementation can fail even when the function is called syntactically correctly. Common causes include:
 
-1. `N` không hợp lệ (không phải lũy thừa của 2 hoặc quá nhỏ).
-2. `r` hoặc `p` không dương, hoặc tổ hợp tham số không được implementation hỗ trợ.
-3. Phép tính kích thước bộ nhớ hoặc bộ đếm công việc vượt giới hạn kiểu số/kiến trúc.
-4. Tham số đòi hỏi bộ nhớ lớn hơn giới hạn cho phép của thư viện.
-5. RAM thực tế của process/container không đủ để cấp phát.
-6. Công việc vượt timeout, CPU quota hoặc làm nghẽn hàng đợi.
-7. Phiên bản runtime/OpenSSL khác có giới hạn mặc định và cách xử lý lỗi khác.
+1. Invalid `N` (not a power of 2 or too small).
+2. Non-positive `r` or `p`, or a parameter combination unsupported by the implementation.
+3. Memory size or work counter calculations overflowing numeric/architecture bounds.
+4. Parameters demanding more memory than the library's permitted ceiling.
+5. Insufficient host/container RAM for allocation.
+6. Execution exceeding timeouts, CPU quotas, or saturating queues.
+7. Different runtime/OpenSSL versions having different default ceilings and error handling.
 
-### 4.1. maxmem của hashlib.scrypt
+### 4.1. `maxmem` in `hashlib.scrypt`
 
-Trong Python, `hashlib.scrypt` cho phép truyền `maxmem` — giới hạn bộ nhớ của **hoạt động scrypt ở tầng thư viện/OpenSSL**. Nếu tham số đòi hỏi nhiều hơn mức thư viện cho phép, thao tác có thể trả lỗi.
+In Python, `hashlib.scrypt` accepts `maxmem` — a memory ceiling enforced on the **scrypt operation at the library/OpenSSL layer**. If parameters demand more than the library allows, the call may fail with an error.
 
 ```python
 import hashlib
 
 derived = hashlib.scrypt(
     b"mat-khau-gia-lap",
-    salt=b"random-salt-demo",  # Chỉ để minh họa API, không dùng salt cố định thực tế
+    salt=b"random-salt-demo",  # Illustrative API call only; never use static salts in production
     n=2**14, r=8, p=1,
     dklen=32,
     maxmem=64 * 1024 * 1024,
 )
 ```
 
-Đây là **ví dụ cách gọi API**, không phải thiết kế lưu hash hoàn chỉnh và không phải ngưỡng production. Việc đặt `maxmem` cần phù hợp với profile đã chọn và được thử trên bản Python/OpenSSL đích.
+This is an **API invocation example**, not a complete hash storage design and not a production threshold. `maxmem` must fit the chosen profile and be tested on the exact target Python/OpenSSL build.
 
-**maxmem không đồng nghĩa memory limit của container.** Nó cũng không giới hạn tổng số phép scrypt đang chạy. Nếu mỗi phép được cấp phép tới vài chục MiB mà có hàng chục phép chạy đồng thời, pod vẫn có thể OOM.
+**`maxmem` is not equivalent to a container memory limit.** Nor does it cap the total number of active scrypt calls. If each call is permitted tens of MiBs and dozens run at once, the pod can still OOM.
 
-### 4.2. Không sửa lỗi bằng cách tăng vô hạn maxmem
+### 4.2. Never Fix Errors by Raising `maxmem` Unboundedly
 
-Nếu gặp lỗi kiểu “memory limit exceeded”, cần điều tra:
+If you encounter a “memory limit exceeded” error, investigate:
 
-- Tham số `N,r,p` có đúng profile đã duyệt không?
-- `maxmem` có tương thích với yêu cầu bộ nhớ của profile không?
-- OpenSSL/Python bản chạy có giới hạn khác với máy phát triển không?
-- Memory cgroup, RAM thực và số KDF đồng thời có đủ không?
-- Có request hoặc hash hỏng nào cố yêu cầu tham số rất lớn không?
+- Do `N,r,p` match an approved profile?
+- Does `maxmem` match the profile's memory requirement?
+- Does the runtime/OpenSSL version impose stricter defaults than your dev machine?
+- Are cgroup memory, physical RAM, and concurrent KDF counts within budget?
+- Did a request or corrupted hash supply abnormally huge parameters?
 
-Việc tăng `maxmem` vô điều kiện có thể biến lỗi được xử lý sớm thành **OOM kill** hoặc nghẽn toàn dịch vụ.
+Blindly raising `maxmem` can convert an early caught error into an **OOM kill** or whole-service stall.
 
-### 4.3. Không cho client điều khiển N/r/p
+### 4.3. Never Let Clients Control N/r/p
 
-Tham số KDF phải đến từ **chính sách xác thực**, hoặc từ metadata hash hợp lệ sau khi được parser kiểm chứng. Không được lấy trực tiếp từ query parameter hay body của request đăng nhập. Bản ghi DB bị lỗi hoặc bị sửa cũng cần bị chặn trước khi chạy KDF.
+KDF parameters must come from **authentication policy** or validated hash metadata checked by a strict parser. Never read them directly from login query parameters or request bodies. Corrupt or tampered DB records must likewise be blocked before calling the KDF.
 
-Dùng **allowlist các profile được chấp nhận** cho hash mới và hash legacy, giới hạn kích thước salt/digest, giới hạn cost theo tài nguyên, và phân loại lỗi kỹ thuật thành phản hồi an toàn.
+Maintain an **allowlist of accepted profiles** for both current and legacy hashes, cap salt/digest sizes, bound costs to available resources, and translate technical failures into safe responses.
 
-## 5. Ngân sách RAM/CPU cho nhiều phép verify
+## 5. RAM/CPU Budgeting for Concurrent Verifications
 
-Một pod/container có giới hạn memory riêng, có thể nhỏ hơn nhiều so với RAM vật lý của host. Chi phí bộ nhớ native của scrypt cũng có thể không hiện đầy đủ trong managed heap metrics.
+A pod/container has its own memory limit, often much smaller than physical host RAM. Native scrypt allocations may also be absent from managed heap metrics.
 
-Đặt:
+Let:
 
-- `L`: memory limit thực tế của instance/container (MiB).
-- `B`: bộ nhớ nền của ứng dụng khi có tải (MiB).
-- `R`: dự phòng cho biến động, GC, buffer và phần mềm khác (MiB).
-- `M`: **peak memory tăng thêm đo được** của một phép scrypt (MiB).
-- `C`: số phép scrypt **thực sự đang chạy đồng thời**.
+- `L`: actual instance/container memory limit (MiB).
+- `B`: baseline application memory under load (MiB).
+- `R`: headroom for spikes, GC, buffers, and co-located tooling (MiB).
+- `M`: **measured peak incremental memory** of one scrypt call (MiB).
+- `C`: number of **actually concurrent** scrypt executions.
 
-Cận trên lập kế hoạch theo RAM:
+RAM-based planning upper bound:
 
 ```text
 C_mem ≤ floor((L − B − R) / M)
 ```
 
-Nếu `L ≤ B+R`, hiện không còn ngân sách RAM cho tác vụ mới. Đây chỉ là **cận theo RAM**; CPU và memory bandwidth có thể bão hòa trước cận đó.
+If `L ≤ B+R`, there is zero RAM headroom for new tasks. This is only a **RAM bound**; CPU and memory bandwidth may saturate earlier.
 
-### Ví dụ: một pod 2 GiB
+### Example: A 2 GiB Pod
 
-Giả định:
+Assumptions:
 
-| Thành phần | Giá trị giả định |
+| Component | Assumed Value |
 |---|---:|
-| Container limit L | 2.048 MiB |
-| Memory nền B | 600 MiB |
-| Dự phòng R | 400 MiB |
-| Peak tăng thêm M trên một phép | 40 MiB |
-| RAM còn cho KDF | 1.048 MiB |
+| Container limit L | 2,048 MiB |
+| Baseline memory B | 600 MiB |
+| Headroom R | 400 MiB |
+| Incremental peak M per call | 40 MiB |
+| RAM left for KDF | 1,048 MiB |
 
-Suy ra `floor(1048/40) = 26` phép đồng thời theo cận RAM. **Không đặt ngay limit 26**: hệ thống có thể chỉ có vài vCPU hoặc bị bão hòa băng thông bộ nhớ từ mức thấp hơn. Cần thử các mức đồng thời trên phần cứng thực, đo RSS/cgroup peak, CPU throttling, p95/p99 và tỷ lệ lỗi.
+This yields `floor(1048/40) = 26` concurrent calls under the RAM bound. **Do not immediately set the limit to 26**: the pod may have only a few vCPUs or hit memory-bandwidth saturation much sooner. Test increasing concurrency on real hardware while monitoring RSS/cgroup peak, CPU throttling, p95/p99 latency, and error rates.
 
-Nếu pod có **4 process**, mỗi process đặt semaphore **8 slot**, cận đồng thời thực tế có thể là **32 phép**, chứ không phải 8. Phải điều phối theo phạm vi chia sẻ memory limit.
+If a pod runs **4 worker processes**, and each process sets a semaphore of **8 slots**, effective pod concurrency can hit **32 calls**, not 8. Coordinate limits across the entire scope sharing the memory limit.
 
-### Hash mới và rehash cũng tiêu thụ ngân sách
+### New Hashes and Rehashes Also Consume Budget
 
-Các đường đăng ký, đổi mật khẩu, reset mật khẩu và nâng cấp hash cũng tạo tác vụ KDF. Nếu login verify hash cũ rồi hash lại ở cost mới, tổng CPU/thời gian có thể tăng đáng kể. Không chỉ giới hạn `/login` mà bỏ sót các đường tạo hash khác.
+Registration, password change, password reset, and hash upgrade paths all invoke the KDF. When a login verifies a legacy hash and then rehashes at a new cost, total CPU and latency rise noticeably. Do not throttle only `/login` while leaving other hash-creating endpoints unprotected.
 
-## 6. Bảo vệ luồng đăng nhập trước DoS
+## 6. Protecting the Login Flow Against DoS
 
 ```mermaid
 flowchart TD
     A["Login request"]
-    B["Giới hạn input, kiểm tra bot và rate limiting"]
-    C{"Chấp nhận?"}
-    D["Từ chối/challenge an toàn"]
-    E["Lấy permit KDF"]
-    F{"Có permit hoặc chỗ chờ?"}
-    G["Backpressure / giảm tải"]
-    H["Đọc credential + kiểm tra profile"]
-    I["Verify bằng scrypt"]
-    J["MFA, chính sách phiên, risk checks"]
-    K["Phản hồi"]
+    B["Input limits, bot checks, and rate limiting"]
+    C{"Admitted?"}
+    D["Safe rejection / challenge"]
+    E["Acquire KDF permit"]
+    F{"Permit or queue slot available?"}
+    G["Backpressure / load shedding"]
+    H["Read credential + validate profile"]
+    I["Verify with scrypt"]
+    J["MFA, session policy, risk checks"]
+    K["Response"]
     A --> B --> C
-    C -- "Không" --> D
-    C -- "Có" --> E --> F
-    F -- "Không" --> G
-    F -- "Có" --> H --> I --> J --> K
+    C -- "No" --> D
+    C -- "Yes" --> E --> F
+    F -- "No" --> G
+    F -- "Yes" --> H --> I --> J --> K
 ```
 
-Ba lớp cần kết hợp:
+Combine three defensive layers:
 
-1. **Kiểm soát sớm**: giới hạn body/password length hợp lý, tốc độ theo tài khoản/nguồn và tổng hệ thống; giảm lưu lượng đáng ngờ trước phép KDF.
-2. **Giới hạn tác vụ KDF thực thi**: semaphore hoặc worker pool được tính theo CPU/RAM và số process cùng chia sẻ container.
-3. **Hàng đợi hữu hạn**: timeout, backpressure và hành vi retry không khuếch đại lưu lượng khi hệ thống quá tải.
+1. **Early admission checks:** bound request body and password lengths sensibly, enforce per-account/source and global rate limits, and filter suspicious traffic prior to calling the KDF.
+2. **Bound active KDF execution:** use semaphores or worker pools sized to CPU/RAM and shared process counts within the container.
+3. **Bounded queues:** enforce timeouts, backpressure, and retry behavior that does not amplify load during congestion.
 
-Một lỗi tinh vi: HTTP request bị cancel làm code **trả permit**, nhưng thread native chạy scrypt vẫn còn hoạt động. Nếu nhận tác vụ mới, số KDF thực sự chạy có thể vượt quota. **Chỉ trả permit khi công việc KDF thực sự kết thúc hoặc đã được dừng chắc chắn.**
+A subtle bug: an HTTP request is cancelled by the client, causing application code to **release its permit**, while the native thread computing scrypt is still running. If new tasks are admitted, active KDFs exceed the quota. **Release permits only when the KDF work has genuinely finished or been reliably halted.**
 
-### Trường hợp tài khoản không tồn tại
+### Handling Nonexistent Accounts
 
-Nếu hệ thống bỏ qua KDF đối với user ID không tồn tại, thời gian phản hồi có thể vô tình lộ sự tồn tại tài khoản. Một số thiết kế dùng **dummy hash** với cost tương đương nhằm giảm chênh lệch, nhưng phép này cũng cần được tính vào ngân sách RAM/CPU và giới hạn chống lạm dụng.
+If the system skips KDF execution for nonexistent user IDs, response times can inadvertently leak account existence. Some designs run a **dummy hash** at equivalent cost to narrow timing differences, yet those evaluations must still be accounted for in RAM/CPU budgets and anti-abuse limits.
 
-Không trả thông báo làm lộ tài khoản, mật khẩu hay tham số hash. Lỗi xác minh, lỗi format và lỗi memory cần được theo dõi trong telemetry nội bộ mà không cấp phiên sai.
+Never return messages leaking account existence, passwords, or hash parameters. Verification failures, format errors, and memory errors must be tracked separately in internal telemetry without granting sessions improperly.
 
-## 7. Salt và định dạng lưu trữ cho scrypt
+## 7. Salt and Storage Format for scrypt
 
-scrypt là KDF trả về một **dãy byte dẫn xuất**. API trực tiếp như `hashlib.scrypt` không nhất thiết đóng gói sẵn thuật toán, salt và tham số thành một chuỗi password hash tương thích giữa mọi framework.
+scrypt is a KDF returning a **derived byte sequence**. Low-level APIs like `hashlib.scrypt` do not automatically serialize algorithm, salt, and parameters into a universally portable password-hash string.
 
-Vì vậy, bản ghi cần có tối thiểu:
+Therefore, each stored record needs at minimum:
 
 ```text
 scheme      = scrypt
-version     = 1  (phiên bản định dạng ứng dụng)
-N, r, p     = tham số đã dùng
-salt        = byte ngẫu nhiên riêng, lưu ở dạng mã hóa
-derived_key = byte kết quả, lưu ở dạng mã hóa
+version     = 1  (application format version)
+N, r, p     = parameters used
+salt        = unique random bytes, encoded for storage
+derived_key = output bytes, encoded for storage
 ```
 
-**Salt** do CSPRNG tạo mới cho **mỗi lần hash**; có thể được lưu cùng digest và không cần bí mật. **Pepper** (nếu có) là khóa bí mật ngoài DB, có yêu cầu quản lý/rotation khác, không thay salt. Hash không phải mật khẩu đã mã hóa để có thể giải mã.
+**Salt** is freshly generated by a CSPRNG for **each hash**; it can be stored alongside the digest and need not be secret. **Pepper** (if used) is an external secret key outside the DB with separate management/rotation requirements, not a replacement for salt. A hash is not an encrypted password that can be decrypted.
 
-Tránh tự `trim()`, chuyển chữ thường, thay đổi Unicode hoặc cắt mật khẩu một cách thiếu nhất quán. Giới hạn độ dài đầu vào để tránh DoS nhưng phải tương thích nhu cầu dùng passphrase và API đang chọn.
+Avoid inconsistent auto-trimming, lowercasing, Unicode mutation, or truncation of passwords. Bound input lengths against DoS while staying compatible with passphrases and your chosen API.
 
-### Xác minh hash cũ đòi hỏi metadata đáng tin
+### Verifying Legacy Hashes Requires Trusted Metadata
 
-Không dùng một cấu hình N/r/p hiện tại để verify **mọi hash đã lưu trước đây**. Cần chọn đúng profile từ bản ghi cũ, sau khi kiểm tra schema và giới hạn. Nếu không có thông tin để tái tạo phép KDF cũ, có thể phải dùng quy trình đặt lại mật khẩu an toàn.
+Do not apply a single current `N/r/p` configuration to verify **every previously stored hash**. Select the matching profile from the legacy record after validating schema and resource bounds. If metadata is insufficient to reproduce the legacy KDF call, use a secure password-reset flow.
 
-## 8. Thực hành Python: sinh salt, lưu và verify
+## 8. Hands-On Python: Generating Salts, Storing, and Verifying
 
-Đoạn mã dùng `hashlib.scrypt`, `secrets`, `hmac.compare_digest` và một JSON schema minh họa. Mục đích là hiểu **cách đóng gói dữ liệu và giới hạn tham số trước khi gọi KDF**. Trong production, nên dùng một password-hashing layer hoặc framework đã được đánh giá thay vì tạo một chuẩn lưu trữ mới khi không cần.
+This snippet uses `hashlib.scrypt`, `secrets`, `hmac.compare_digest`, and an illustrative JSON schema. Its goal is to demonstrate **how to serialize records and constrain parameters before calling the KDF**. In production, prefer a vetted password-hashing layer or framework rather than inventing a custom storage format unnecessarily.
 
 ```python
 import base64
@@ -258,7 +258,7 @@ import hmac
 import json
 import secrets
 
-# Chỉ minh họa API; không xem các tham số là chính sách production.
+# API illustration only; do not treat parameters as production policy.
 PROFILE = (2**14, 8, 1)
 MAXMEM = 64 * 1024 * 1024
 SALT_BYTES = 16
@@ -268,7 +268,7 @@ MAX_INPUT_BYTES = 2048
 def utf8_password(password: str) -> bytes:
     raw = password.encode("utf-8")
     if len(raw) > MAX_INPUT_BYTES:
-        raise ValueError("Input quá dài")
+        raise ValueError("Input too long")
     return raw
 
 def derive(password: str, salt: bytes) -> bytes:
@@ -296,10 +296,10 @@ def make_record(password: str) -> str:
 def decode_field(obj: dict, field: str, size: int) -> bytes:
     value = obj[field]
     if not isinstance(value, str) or len(value) > 128:
-        raise ValueError("Trường hash không hợp lệ")
+        raise ValueError("Invalid hash field")
     raw = base64.b64decode(value, validate=True)
     if len(raw) != size:
-        raise ValueError("Sai độ dài")
+        raise ValueError("Invalid length")
     return raw
 
 def verify_record(password: str, stored: str) -> bool:
@@ -312,7 +312,7 @@ def verify_record(password: str, stored: str) -> bool:
         if obj.get("scheme") != "scrypt" or obj.get("version") != 1:
             return False
         n, r, p = PROFILE
-        # Chính sách allowlist: không lấy cost tùy ý từ metadata.
+        # Allowlist policy: never read arbitrary cost from metadata.
         if (obj.get("n"), obj.get("r"), obj.get("p")) != (n, r, p):
             return False
         salt = decode_field(obj, "salt", SALT_BYTES)
@@ -320,7 +320,7 @@ def verify_record(password: str, stored: str) -> bool:
         actual = derive(password, salt)
         return hmac.compare_digest(expected, actual)
     except (KeyError, ValueError, TypeError, OverflowError, binascii.Error):
-        # Lỗi kỹ thuật cần được phân loại nội bộ; không cấp phiên.
+        # Technical errors should be categorized internally; do not grant session.
         return False
 
 stored = make_record("mat-khau-vi-du-khong-dung-thuc-te")
@@ -328,139 +328,139 @@ assert verify_record("mat-khau-vi-du-khong-dung-thuc-te", stored)
 assert not verify_record("sai", stored)
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- `PROFILE` được cố định để dễ học; khi hệ thống có hash legacy cần một **allowlist profile** riêng có kiểm soát, không xóa validation.
-- `MAXMEM` chỉ điều khiển một phép tính ở tầng thư viện/OpenSSL, không thay semaphore, limit container hoặc rate limiting.
-- `compare_digest` giúp so sánh digest phù hợp, nhưng **không bảo đảm toàn bộ thời gian login đồng nhất** vì DB, parse, KDF và nhánh xử lý vẫn khác nhau.
-- Mã chưa có DB transaction, MFA, login attempt tracking, session, migration, secret management và chống bot. Lỗi thiếu tài nguyên bất thường cần được ghi nhận an toàn, không chỉ coi là mật khẩu sai.
-- Password string trong Python không bảo đảm bị xóa sạch khỏi RAM; tránh giữ lâu hoặc ghi vào log/queue.
-- Các tham số trong ví dụ **không phải ngưỡng tối thiểu được khuyến nghị**; phải chọn theo chính sách, hướng dẫn hiện hành và benchmark.
+- `PROFILE` is hardcoded for clarity; systems with legacy hashes need a controlled **profile allowlist** without dropping validation.
+- `MAXMEM` caps only a single call at the library/OpenSSL layer; it does not replace semaphores, container limits, or rate limiting.
+- `compare_digest` compares digests safely, yet **does not make total login timing uniform** because DB lookups, parsing, KDF calls, and branches still vary.
+- The snippet omits DB transactions, MFA, login attempt tracking, sessions, migrations, secret management, and bot defenses. Abnormal resource exhaustion must be safely observed rather than treated solely as a wrong password.
+- Python password strings are not guaranteed to be zeroed from RAM immediately; avoid retaining them long or writing them to logs/queues.
+- Example parameters are **not recommended minimum thresholds**; choose settings from policy, current guidance, and benchmarks.
 
-## 9. Đo hiệu năng trên môi trường thật
+## 9. Measuring Performance in Production-Like Environments
 
-Một kết quả chạy nhanh trên laptop không đủ cơ sở để đặt tham số cho Kubernetes, VM nhỏ hoặc máy chủ chia sẻ tài nguyên. Phải xác định **CPU quota, RAM limit, thư viện/OpenSSL, số process, độ trễ DB và tải người dùng**.
+Fast execution on a laptop is no basis for sizing Kubernetes pods, small VMs, or shared hosts. Account for **CPU quotas, RAM limits, library/OpenSSL versions, process counts, DB latency, and user load**.
 
-| Chỉ số | Mục tiêu đo |
+| Metric | Measurement Goal |
 |---|---|
-| KDF hash/verify p50, p95, p99 | Độ trễ khi ít tải và khi nhiều verify |
-| RSS/cgroup memory current và peak | Bộ nhớ thật, gồm cấp phát native ngoài managed heap |
-| CPU utilization, throttling | Phát hiện nghẽn CPU do N/r/p hoặc concurrency |
-| Worker active, queue depth, wait time | Xác định hàng đợi và giới hạn thực thi |
-| Tỷ lệ admission rejected | Quan sát khi vượt ngân sách KDF |
-| OOM, memory allocation errors, timeout | Phát hiện cấu hình không bền vững |
-| Tỷ lệ rehash | Đo tác động của verify cũ + hash mới |
-| Login end-to-end p95/p99 | Kiểm tra SLO, tính cả DB, MFA, session |
+| KDF hash/verify p50, p95, p99 | Latency at low load and under concurrent verifications |
+| RSS / cgroup current and peak memory | True memory usage, including native allocations outside managed heaps |
+| CPU utilization, throttling | Detect CPU bottlenecks caused by N/r/p or concurrency |
+| Active workers, queue depth, wait time | Validate queuing and execution bounds |
+| Admission rejection rate | Observe behavior when KDF budgets are saturated |
+| OOMs, memory allocation errors, timeouts | Catch unsustainable configurations |
+| Rehash rate | Measure combined cost of legacy verification + new hashing |
+| End-to-end login p95/p99 | Verify SLOs including DB, MFA, and session creation |
 
-Quy trình thử tải nên tăng dần số request đồng thời trên môi trường được phép; thêm các tình huống đăng nhập sai, tài khoản không tồn tại, dummy hash, reset và rehash; kiểm tra khi mất một node và khi client timeout. Ghi lại **bộ tham số, phiên bản thư viện, phần cứng, limit và kết quả** để đánh giá lại khi môi trường đổi.
+Load tests should ramp concurrency in authorized environments, covering wrong passwords, nonexistent accounts, dummy hashes, resets, and rehashing, as well as node loss and client timeouts. Record **parameters, library versions, hardware, limits, and results** so you can re-evaluate whenever the environment changes.
 
-Không tự điều chỉnh bằng cách đặt `N` hoặc `r` thật thấp cho “nhanh hơn” khi đang bị bot tấn công. Ưu tiên chống lạm dụng, giới hạn tài nguyên, backpressure và tăng capacity theo số đo; thay đổi mức bảo vệ phải qua đánh giá an ninh.
+Never respond to a bot attack by dropping `N` or `r` to very low values just to “run faster.” Prioritize abuse filtering, resource caps, backpressure, and capacity scaling based on metrics; any reduction in security strength requires formal security review.
 
-## 10. Nâng cấp N/r/p và chuyển đổi thuật toán
+## 10. Upgrading N/r/p and Migrating Algorithms
 
-### 10.1. Rehash sau khi verify thành công
+### 10.1. Rehashing After Successful Verification
 
-Đổi cost không khiến các hash cũ tự được cập nhật. Quy trình chuẩn:
+Changing cost policy does not automatically update existing hashes. Standard workflow:
 
-1. Đọc hash và metadata cũ, kiểm tra profile legacy nằm trong allowlist.
-2. Xác minh **mật khẩu người dùng vừa nhập** theo cost/salt đã dùng trước đây.
-3. Thực hiện các bước xác thực bổ sung theo chính sách.
-4. Nếu cần nâng cấp, dùng **mật khẩu vừa nhập** để tạo hash mới với cost hiện hành và salt mới.
-5. Cập nhật DB **có điều kiện**, tránh ghi đè một lần đổi mật khẩu đồng thời.
-6. Theo dõi tỷ lệ rehash, đỉnh CPU/RAM và lỗi tương thích.
+1. Read legacy hash and metadata; validate the legacy profile against an allowlist.
+2. Verify **the submitted password** using the previously stored cost and salt.
+3. Complete additional policy checks.
+4. If an upgrade is needed, use **the submitted password** to compute a new hash with current cost and a fresh salt.
+5. Perform a **conditional** DB update so concurrent password changes are never overwritten.
+6. Monitor rehash rates, CPU/RAM peaks, and compatibility errors.
 
-Không “hash lại digest cũ” rồi tuyên bố tương đương hash từ mật khẩu thật; không tự thay salt trong hash cũ mà giữ digest. Nếu tài khoản không đăng nhập lâu hoặc hash quá yếu, dùng **đường đặt lại mật khẩu an toàn**.
+Never “re-hash an old digest” and claim equivalence to hashing the real password; never swap the salt in an old record while keeping the digest. For dormant accounts or dangerously weak hashes, rely on a **secure password reset flow**.
 
-### 10.2. Tương thích canary và rollback
+### 10.2. Canary and Rollback Compatibility
 
-Nếu phiên bản ứng dụng mới đã tạo một số hash với profile mới, phiên bản được rollback vẫn phải **verify các bản ghi đó**. Rollback policy tạo hash không làm hash mới tự quay về profile cũ. Hãy kiểm tra tất cả instance hỗ trợ các scheme cần thiết trước khi rollout.
+If a newer application version creates hashes under a new profile, any older version rolled back to must still be able to **verify those new records**. Rolling back hash-creation policy does not revert already-created hashes to the old profile. Ensure all running instances support verifying every active scheme before rolling out.
 
-### 10.3. Chọn scrypt hay một thuật toán khác?
+### 10.3. Choosing scrypt or Another Algorithm?
 
-| Thuật toán | Đặc tính | Lưu ý lựa chọn |
+| Algorithm | Characteristics | Selection Notes |
 |---|---|---|
-| **scrypt** | Memory-hard, N/r/p | Phù hợp khi hạ tầng và thư viện hỗ trợ, cần quản lý RAM/CPU và phiên bản |
-| **Argon2id** | Memory-hard, memory/time/parallelism | Thường được ưu tiên cho hệ thống mới khi khả thi; benchmark RAM và CPU |
-| **bcrypt** | Cost chủ yếu tăng CPU | Có nhiều hệ thống legacy; nhiều triển khai giới hạn **72 byte** mật khẩu |
-| **PBKDF2** | Số vòng HMAC, chủ yếu CPU | Có thể dùng do yêu cầu tương thích/kiểm định cụ thể; không memory-hard tương tự |
+| **scrypt** | Memory-hard, N/r/p | Suitable when infrastructure and libraries support it; requires RAM/CPU and version management |
+| **Argon2id** | Memory-hard, memory/time/parallelism | Usually preferred for new systems when feasible; benchmark RAM and CPU |
+| **bcrypt** | Cost mainly scales CPU | Common in legacy systems; many implementations cap passwords at **72 bytes** |
+| **PBKDF2** | HMAC iterations, primarily CPU | Useful for specific compatibility/certification mandates; lacks equivalent memory hardness |
 
-Không suy ra hai thuật toán có cùng mức chống phần cứng tấn công chỉ vì thời gian verify trên server trùng nhau. Phần cứng bên tấn công và các đặc tính bộ nhớ khác nhau.
+Never assume two algorithms offer equal resistance against attacker hardware simply because server verification times match. Attacker hardware and memory characteristics differ.
 
-## 11. Tình huống thực hành: pod scrypt OOM
+## 11. Applied Scenario: scrypt Pod OOM
 
-Một pod đăng nhập có giả định:
+Consider a login pod with the following assumptions:
 
-- Container limit **1.536 MiB**.
-- Baseline **500 MiB**, dự phòng **300 MiB**.
-- Mỗi scrypt có memory core khoảng **64 MiB**, nhưng peak thực đo tăng **76 MiB**.
-- Có **4 worker process**, mỗi process tự cho phép **5 verify** đồng thời.
+- Container limit **1,536 MiB**.
+- Baseline **500 MiB**, headroom **300 MiB**.
+- Each scrypt call has roughly **64 MiB** core memory, yet measured peak increment is **76 MiB**.
+- **4 worker processes**, each permitting **5 concurrent verifications**.
 
-Tính:
+Calculation:
 
 ```text
-RAM còn cho KDF = 1536 − 500 − 300 = 736 MiB
-Cận memory ≈ floor(736 / 76) = 9 phép / pod
-Cấu hình hiện tại = 4 × 5 = 20 phép / pod
-Peak thêm từ KDF ≈ 20 × 76 = 1520 MiB
+RAM left for KDF = 1536 − 500 − 300 = 736 MiB
+Memory bound ≈ floor(736 / 76) = 9 calls / pod
+Current configuration = 4 × 5 = 20 calls / pod
+Incremental KDF peak ≈ 20 × 76 = 1520 MiB
 ```
 
-Cấu hình hiện tại có thể vượt xa memory limit nếu nhiều request đồng thời. **Ngay cả `maxmem` được đặt ở từng phép cũng không quản lý được tổng số phép cùng chạy.**
+The current configuration can easily exceed the container limit under concurrent traffic. **Even setting `maxmem` per call fails to control the aggregate number of simultaneous executions.**
 
-Cách khắc phục: xác nhận peak trên cgroup, điều phối permit trong phạm vi cả pod, thử giới hạn đồng thời thấp hơn cận 9, bổ sung bounded queue/backpressure, chặn bot trước KDF, thử tải khi mất một instance và nâng capacity nếu cần. Không đổi sang SHA-256 thuần để tránh OOM.
+Remediation: confirm peak allocations in cgroup metrics, coordinate permits pod-wide, test concurrency caps below the bound of 9, add bounded queues and backpressure, filter bots before KDF execution, test node-loss failover, and scale capacity if needed. Never switch to plain SHA-256 to avoid OOMs.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Nếu chỉ nhìn memory core 64 MiB mà bỏ peak 76 MiB, ước lượng concurrency sai theo hướng nào?
-- Nếu tất cả request đang chạy bị client hủy, ai chịu trách nhiệm giữ permit tới khi scrypt thật sự dừng?
-- Nếu đổi N/r/p trong khi nhiều tài khoản còn hash cũ, profile nào phải được hỗ trợ?
-- Hệ thống có thể giảm tải mà không làm lộ thông tin tài khoản không?
+- If you looked only at 64 MiB core memory and ignored the 76 MiB peak, in which direction would your concurrency estimate err?
+- If all active requests are cancelled by clients, what must hold the permit until scrypt truly exits?
+- When changing N/r/p while many accounts hold legacy hashes, which profiles must stay supported?
+- How can a system shed load without leaking account existence?
 
-## 12. Lỗi triển khai thường gặp
+## 12. Common Deployment Mistakes
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 |---|---|---|
-| Coi scrypt an toàn dù cost quá thấp | Dò đoán offline có thể rẻ | Đối chiếu khuyến nghị cập nhật, benchmark |
-| Cho N/r/p đến từ request | Có thể kích hoạt tác vụ tốn RAM/CPU ngoài ý muốn | Allowlist profile và xác thực schema |
-| Coi `p` là số login đồng thời | Sai phân bổ ngân sách | Phân biệt tham số thuật toán với worker pool |
-| Tin `M_core` bằng RSS peak | Thiếu buffer/overhead | Đo peak trên runtime/container thật |
-| Chỉ dùng `maxmem` | Nhiều phép đồng thời cộng dồn làm OOM | Semaphore toàn phạm vi RAM, bounded queue |
-| Bỏ qua tình huống client timeout | Permit có thể được trả trước khi native KDF dừng | Gắn permit với vòng đời công việc |
-| Lưu digest không có salt/params | Khó verify và di trú hash | Lưu scheme, version, N/r/p, salt, digest |
-| Bỏ validate hash metadata | Cost độc hại hoặc lỗi định dạng gây DoS | Parse an toàn, giới hạn độ dài/cost |
-| Coi salt là bí mật | Nhầm với pepper | Salt riêng và công khai; pepper tùy chọn lưu riêng |
-| Dùng SHA-256 để “tiết kiệm RAM” | Mất tính bảo vệ trước offline guessing | Dùng password KDF và giải quyết capacity |
-| Rehash trực tiếp digest cũ | Không phải nâng cấp tương đương | Rehash từ mật khẩu đã verify |
-| Nghĩ scrypt thay MFA | Mật khẩu bị lộ vẫn đăng nhập được | MFA/passkey và kiểm soát đăng nhập |
+| Treating scrypt as secure even at overly low cost | Offline guessing becomes cheap | Check current recommendations and benchmark |
+| Letting requests supply N/r/p | Can trigger unexpected RAM/CPU spikes | Enforce profile allowlists and schema validation |
+| Treating `p` as concurrent login count | Misallocates resource budgets | Distinguish algorithm parameters from worker pools |
+| Equating `M_core` with peak RSS | Omits buffers and overhead | Measure peak on real runtimes and containers |
+| Relying solely on `maxmem` | Concurrent calls still stack into OOM | Enforce memory-scoped semaphores and bounded queues |
+| Ignoring client timeouts | Permits may be freed while native KDF keeps running | Tie permit lifetime to actual task completion |
+| Storing digests without salt/params | Breaks verification and hash migration | Store scheme, version, N/r/p, salt, and digest |
+| Skipping hash metadata validation | Malicious costs or malformed records cause DoS | Parse safely with length and cost caps |
+| Treating salt as a secret | Confuses salt with pepper | Keep salts unique and public; store optional pepper separately |
+| Using SHA-256 to “save RAM” | Loses offline guessing protection | Keep a password KDF and solve capacity properly |
+| Rehashing legacy digests directly | Not an equivalent security upgrade | Rehash from a verified plaintext password |
+| Assuming scrypt replaces MFA | Compromised passwords still grant login | Pair with MFA/passkeys and login controls |
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-- [ ] Scrypt được dùng như **password KDF**, không dùng SHA-256 thuần hay mã hóa có thể đảo ngược để lưu mật khẩu.
-- [ ] N/r/p hợp lệ, được ghi cùng scheme/version và nằm trong allowlist profile được phép.
-- [ ] Salt mới được tạo bằng CSPRNG cho mỗi lần hash, lưu đủ metadata và digest.
-- [ ] Kích thước đầu vào/record, byte encoding và format hash được kiểm tra trước khi gọi KDF.
-- [ ] `maxmem` được đặt có lý do và thử trên đúng phiên bản OpenSSL/runtime.
-- [ ] Đã đo RSS/cgroup peak, CPU, p95/p99 và concurrency trên phần cứng production tương đương.
-- [ ] Số verify/hash/rehash đồng thời có giới hạn theo pod/instance, không chỉ per-process.
-- [ ] Có admission control, rate limiting, bounded queue và backpressure.
-- [ ] Hủy request không giải phóng KDF permit khi tác vụ native vẫn chạy.
-- [ ] Các profile legacy được hỗ trợ có kiểm soát; rehash sau verify dùng salt mới và cập nhật có điều kiện.
-- [ ] MFA/passkey và cơ chế khôi phục tài khoản được bảo vệ tương ứng.
-- [ ] Không log mật khẩu, OTP, session token hoặc nguyên vẹn chuỗi hash.
-- [ ] Có kế hoạch canary/rollback và mốc rà soát cost sau nâng cấp phần cứng/thư viện.
+- [ ] scrypt is used as a **password KDF**, never plain SHA-256 or reversible encryption for password storage.
+- [ ] N/r/p are valid, stored with scheme/version, and restricted to an approved profile allowlist.
+- [ ] A fresh salt is generated via CSPRNG per hash, stored with complete metadata and digest.
+- [ ] Input/record sizes, byte encodings, and hash formats are validated before calling the KDF.
+- [ ] `maxmem` is set deliberately and tested on the exact OpenSSL/runtime version.
+- [ ] RSS/cgroup peak, CPU, p95/p99 latency, and concurrency are measured on production-equivalent hardware.
+- [ ] Concurrent verifies/hashes/rehashes are bounded per pod/instance, not merely per process.
+- [ ] Admission control, rate limiting, bounded queues, and backpressure are enforced.
+- [ ] Request cancellation does not release KDF permits while native execution continues.
+- [ ] Legacy profiles are supported under strict bounds; post-login rehashing uses fresh salts and conditional updates.
+- [ ] MFA/passkeys and account recovery flows are protected appropriately.
+- [ ] Passwords, OTPs, session tokens, and full hash strings are never logged.
+- [ ] Canary/rollback compatibility and periodic cost reviews after hardware/library upgrades are planned.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao scrypt thuộc nhóm memory-hard và điều này có ý nghĩa gì trước offline password cracking?
-2. Khi `N=2^15`, `r=8`, bộ nhớ lõi scrypt khoảng bao nhiêu MiB?
-3. `p=2` có đồng nghĩa server được chạy tối đa hai verify đồng thời không?
-4. Tại sao không thể đặt memory limit bằng đúng `128 × N × r`?
-5. `maxmem` của `hashlib.scrypt` có thay thế memory limit và semaphore không?
-6. Vì sao cần kiểm tra tham số từ DB trước khi gọi KDF?
-7. Trong pod có bốn worker mỗi worker giới hạn 8 verify, cận đồng thời của pod là bao nhiêu?
-8. Tại sao timeout của HTTP request có thể gây vượt số slot KDF nếu xử lý cancellation sai?
-9. Khi tăng N/r/p, cần làm gì để verify hash cũ và cập nhật hash mới?
-10. Trong những trường hợp nào Argon2id, bcrypt hoặc PBKDF2 có thể phù hợp hơn scrypt?
-11. Vì sao tăng chi phí hash sau khi DB bị rò rỉ không sửa được một bản dump cũ?
-12. Những metrics nào cần theo dõi để phân biệt nghẽn CPU, RAM và hàng đợi?
+1. Why is scrypt classified as memory-hard, and what does that mean against offline password cracking?
+2. With `N=2^15`, `r=8`, roughly how many MiB is scrypt's core memory?
+3. Does `p=2` mean the server can run at most two concurrent verifications?
+4. Why can't you size a container's memory limit strictly at `128 × N × r`?
+5. Does `maxmem` in `hashlib.scrypt` replace container memory limits and semaphores?
+6. Why must database-sourced parameters be validated before calling the KDF?
+7. In a pod with four workers each capping verifications at 8, what is the pod-wide concurrency ceiling?
+8. Why can HTTP request timeouts cause KDF slot overruns if cancellation is mishandled?
+9. When raising N/r/p, how must legacy hashes be verified and updated?
+10. In what situations might Argon2id, bcrypt, or PBKDF2 fit better than scrypt?
+11. Why doesn't raising hash cost after a database leak protect an already-stolen dump?
+12. Which metrics help distinguish CPU bottlenecks, RAM saturation, and queuing delays?
 
-**Ghi nhớ:** Giới hạn triển khai scrypt là **giao điểm giữa khả năng chống dò đoán ngoại tuyến và khả năng vận hành máy chủ xác thực**. Chọn tham số được đánh giá, tạo salt riêng, lưu đủ metadata, kiểm soát bộ nhớ cho mỗi phép và **tổng số phép KDF đồng thời**, chống lạm dụng trước khi verify, và nâng cấp hash có kế hoạch — không có một tham số `N` đơn lẻ bảo đảm an toàn cho mọi phần cứng.
+**Remember:** scrypt deployment limits sit at **the intersection of offline guessing resistance and authentication server operability**. Choose evaluated parameters, generate unique salts, store complete metadata, bound memory per call and **total concurrent KDF executions**, filter abuse prior to verification, and plan hash upgrades systematically — no single `N` value guarantees safety across all hardware.

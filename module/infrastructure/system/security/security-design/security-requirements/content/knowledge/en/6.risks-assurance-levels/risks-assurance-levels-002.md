@@ -1,577 +1,577 @@
-# Threat, vulnerability và impact
+# Threat, Vulnerability, and Impact
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi phân tích an toàn thông tin, các câu như “hệ thống có rủi ro bị tấn công”, “có lỗ hổng nghiêm trọng” hoặc “cần tăng bảo mật” thường chưa đủ để viết yêu cầu có thể kiểm chứng. Cần xác định điều gì có thể xảy ra, điều kiện nào cho phép nó xảy ra và hậu quả nào cần ngăn ngừa hoặc giới hạn.
+In information security analysis, statements like "the system is at risk of attack," "there is a critical vulnerability," or "security must be increased" are usually insufficient for writing verifiable requirements. You must determine what could happen, what conditions allow it to happen, and what consequences must be prevented or limited.
 
-Ba khái niệm nền tảng là:
+The three foundational concepts are:
 
-- **Threat — mối đe dọa:** nguồn hoặc sự kiện có khả năng gây tổn hại trong một bối cảnh cụ thể.
-- **Vulnerability — điểm yếu hoặc lỗ hổng:** đặc điểm yếu trong thiết kế, triển khai, cấu hình, quy trình hoặc vận hành có thể bị khai thác hoặc bị kích hoạt để gây hậu quả.
-- **Impact — tác động:** hậu quả đối với tài sản, con người, hoạt động hoặc mục tiêu nghiệp vụ khi sự kiện xảy ra.
+- **Threat:** a source or event capable of causing harm in a specific context.
+- **Vulnerability:** a weakness in design, implementation, configuration, process, or operations that can be exploited or triggered to cause consequences.
+- **Impact:** the consequences to assets, people, operations, or business objectives when an event occurs.
 
-Trong chương **Rủi ro và mức đảm bảo** của module yêu cầu bảo mật, ba khái niệm này giúp nối mục tiêu bảo vệ với mô hình đe dọa, kiến trúc, yêu cầu và bằng chứng kiểm thử.
+In the **Risks and Assurance Levels** chapter of the security requirements module, these three concepts connect protection objectives to threat models, architecture, requirements, and test evidence.
 
-Sau bài học, bạn có thể phân biệt ba khái niệm, viết một kịch bản rủi ro có căn cứ, giải thích cách lựa chọn kiểm soát và xác định bằng chứng cần thiết để tin rằng yêu cầu đã được đáp ứng.
+After this lesson, you can distinguish the three concepts, write an evidence-based risk scenario, explain how controls are selected, and identify the evidence needed to trust that requirements are met.
 
-Các thang mức, thời gian và số lượng trong ví dụ là **giả định minh họa**, không phải ngưỡng bắt buộc cho mọi hệ thống.
+Scales, durations, and quantities in the examples are **illustrative assumptions**, not mandatory thresholds for every system.
 
-## 2. Phân biệt bằng một tình huống đơn giản
+## 2. Distinguishing Through a Simple Scenario
 
-Một nền tảng học tập cung cấp API tải bài nộp. Người dùng phải đăng nhập nhưng API chỉ tìm tệp theo mã bài, không kiểm tra người gọi có quyền với bài đó hay không.
+A learning platform provides an API to download student submissions. Users must log in, but the API only looks up the file by submission ID without checking whether the caller has permission for that submission.
 
-| Thành phần | Nội dung trong tình huống |
+| Component | Content in Scenario |
 | --- | --- |
-| Tài sản cần bảo vệ | Nội dung bài nộp và quyền riêng tư của học viên |
-| Nguồn đe dọa | Người có tài khoản nhưng muốn đọc bài của người khác |
-| Sự kiện đe dọa | Người đó yêu cầu tải bài ngoài phạm vi được phép |
-| Điểm yếu | API thiếu kiểm tra quyền trên bài nộp cụ thể |
-| Điều kiện cần | Có phiên hợp lệ, tiếp cận được API và tham chiếu được bài đích |
-| Tác động | Nội dung bài của người khác bị tiết lộ; có thể ảnh hưởng tính công bằng của đánh giá |
-| Kiểm soát cần xem xét | Kiểm tra quyền theo người gọi, hành động và bài nộp ở phía máy chủ |
-| Bằng chứng | Tài khoản thử không có quyền bị từ chối trên API và đường tải thực tế |
+| Asset to protect | Submission content and student privacy |
+| Threat source | An account holder wanting to read someone else's submission |
+| Threat event | That user requests downloading a submission outside their permitted scope |
+| Vulnerability | API lacks authorization checks on the specific submission |
+| Prerequisites | Valid session, reachable API, and ability to reference target submission |
+| Impact | Someone else's submission content is disclosed; assessment fairness may be affected |
+| Controls to consider | Server-side authorization check by caller, action, and submission |
+| Evidence | Unauthorized test account is denied on both the API and the actual download path |
 
-Trong tình huống này:
+In this scenario:
 
-- “Người dùng có ý đồ đọc bài người khác” là nguồn đe dọa, không phải lỗ hổng.
-- “Gửi yêu cầu đọc bài ngoài quyền” là sự kiện đe dọa.
-- “Thiếu kiểm tra quyền theo bài nộp” là điểm yếu.
-- “Bài nộp bị lộ” là hậu quả trực tiếp.
-- “Ảnh hưởng công bằng kỳ đánh giá” là hậu quả nghiệp vụ tiếp theo.
+- "A user intending to read another's submission" is a threat source, not a vulnerability.
+- "Sending a request to read an unauthorized submission" is a threat event.
+- "Missing per-submission authorization check" is a vulnerability.
+- "Submission exposure" is the direct consequence.
+- "Impact on assessment fairness" is the downstream business consequence.
 
-Đăng nhập thành công chỉ xác nhận một danh tính theo cơ chế đã dùng. Nó không chứng minh người đó được đọc mọi bài nộp.
+Successful login only confirms an identity under the mechanism used. It does not prove that person is allowed to read every submission.
 
-## 3. Threat: điều gì có thể gây tổn hại?
+## 3. Threat: What Can Cause Harm?
 
-### 3.1. Tách nguồn đe dọa và sự kiện đe dọa
+### 3.1. Separating Threat Source and Threat Event
 
-Từ “threat” có thể được dùng khá rộng trong trao đổi. Để tránh hiểu khác nhau, nên ghi riêng:
+The word "threat" is often used broadly in discussions. To avoid ambiguity, record separately:
 
-- **Nguồn đe dọa:** ai hoặc cái gì có thể gây sự kiện.
-- **Sự kiện đe dọa:** hành động hoặc biến cố có thể tác động đến hệ thống.
+- **Threat source:** who or what could cause the event.
+- **Threat event:** the action or occurrence that could affect the system.
 
-Ví dụ:
+Examples:
 
-| Nguồn | Sự kiện có thể xảy ra |
+| Source | Possible Event |
 | --- | --- |
-| Người ngoài tổ chức | Gửi yêu cầu đăng nhập tự động bằng thông tin xác thực đã bị lộ |
-| Người dùng đã đăng nhập | Truy cập tài liệu hoặc bài nộp ngoài quyền được cấp |
-| Tài khoản quản trị bị chiếm | Sửa quyền, xóa dữ liệu hoặc thay cấu hình bảo vệ |
-| Nhân viên vận hành | Vô tình triển khai chính sách cho phép truy cập công khai |
-| Thiết bị hoặc dịch vụ phụ thuộc | Hỏng hoặc ngừng phục vụ khiến chức năng bảo mật không hoạt động |
-| Sự cố môi trường vật lý | Mất nguồn điện hoặc kết nối làm gián đoạn dịch vụ |
+| External actor | Sends automated login attempts using leaked credentials |
+| Logged-in user | Accesses documents or submissions outside granted permissions |
+| Compromised admin account | Modifies permissions, deletes data, or alters security configurations |
+| Operations staff | Accidentally deploys a policy allowing public access |
+| Dependent device or service | Fails or goes down, causing security functions to stop working |
+| Physical environment incident | Power or connectivity loss interrupts the service |
 
-Không phải mọi nguồn đe dọa đều có ý đồ. Sai sót, hỏng hóc và sự kiện môi trường cũng có thể gây mất bí mật, toàn vẹn hoặc sẵn sàng.
+Not all threat sources are intentional. Mistakes, hardware failures, and environmental events can also cause loss of confidentiality, integrity, or availability.
 
-### 3.2. Viết sự kiện theo hành động cụ thể
+### 3.2. Writing Events as Specific Actions
 
-“Tin tặc” là mô tả quá rộng. Một mô tả có ích cho thiết kế cần cho biết hành động, đường tiếp cận và mục tiêu:
+"Hackers" is too broad a description. A design-useful description must state the action, access path, and target:
 
-> Một người có phiên học viên gọi API tải bài để lấy nội dung bài của học viên khác.
+> A user with a student session calls the submission download API to retrieve another student's submission content.
 
-Mô tả này rõ hơn “hệ thống bị tấn công” vì có thể xác định điểm kiểm tra quyền và thiết kế phép thử.
+This description is clearer than "system gets hacked" because it identifies the authorization check point and allows designing test cases.
 
-Tương tự:
+Similarly:
 
-- “Mã độc” là một nhóm phương tiện hoặc tác nhân; cần nói rõ mã độc có thể đọc khóa, mã hóa dữ liệu hay làm ngừng dịch vụ nào.
-- “Rò rỉ dữ liệu” chủ yếu mô tả một kết quả; cần bổ sung sự kiện nào dẫn đến kết quả đó.
-- “Tấn công vào đăng nhập” cần được cụ thể hóa thành đoán mật khẩu, dùng lại thông tin bị lộ, chiếm phiên hay lạm dụng khôi phục.
+- "Malware" is a category of tool or agent; specify whether malware could read keys, encrypt data, or stop a specific service.
+- "Data leak" mainly describes an outcome; add which event leads to that outcome.
+- "Login attack" should be made specific: password guessing, credential stuffing, session hijacking, or recovery abuse.
 
-### 3.3. Gắn khả năng và quyền sẵn có vào bối cảnh
+### 3.3. Placing Capabilities and Existing Permissions in Context
 
-Hai nguồn đe dọa cùng muốn đọc dữ liệu nhưng có điều kiện rất khác:
+Two threat sources wanting to read data have very different conditions:
 
-- Người chưa đăng nhập chỉ tiếp cận điểm vào công khai.
-- Học viên có phiên hợp lệ và được gọi API nghiệp vụ.
-- Dịch vụ có danh tính máy với một số quyền truy cập.
-- Người quản trị có thể sửa cấu hình hoặc chính sách quyền.
+- An unauthenticated user only reaches public entry points.
+- A student has a valid session and can call business APIs.
+- A service has a machine identity with certain access rights.
+- An administrator can modify configurations or permission policies.
 
-Không nên giả định mọi tác nhân có quyền quản trị ngay từ đầu. Nếu kịch bản cần chiếm tài khoản quản trị trước, điều kiện đó phải được ghi rõ hoặc liên kết với một kịch bản khác.
+Do not assume every actor starts with admin rights. If a scenario requires compromising an admin account first, that condition must be stated explicitly or linked to another scenario.
 
-Ngược lại, không loại bỏ người dùng đã đăng nhập khỏi mô hình đe dọa. Một danh tính hợp lệ vẫn có thể thực hiện hành động ngoài phạm vi được phép.
+Conversely, do not exclude logged-in users from the threat model. A legitimate identity can still perform actions outside permitted scope.
 
-## 4. Vulnerability: điều kiện yếu nằm ở đâu?
+## 4. Vulnerability: Where Does the Weakness Lie?
 
-### 4.1. Điểm yếu có thể nằm ngoài mã nguồn
+### 4.1. Vulnerabilities Can Exist Outside Source Code
 
-Lỗ hổng không chỉ là lỗi lập trình:
+Vulnerabilities are not just coding bugs:
 
-| Vị trí | Ví dụ điểm yếu | Hành vi hoặc hậu quả có thể được tạo điều kiện |
+| Location | Example Vulnerability | Action or Consequence Facilitated |
 | --- | --- | --- |
-| Thiết kế | Một danh tính có thể xóa cả dữ liệu đang chạy và toàn bộ backup | Một lần chiếm quyền có thể phá cả dịch vụ lẫn khả năng phục hồi |
-| Mã nguồn | Chỉ kiểm tra đăng nhập, không kiểm tra quyền theo tài nguyên | Người dùng đọc hoặc sửa dữ liệu ngoài phạm vi |
-| Cấu hình | Kho tệp cho phép truy cập ẩn danh ngoài chủ đích | Người không có quyền lấy dữ liệu |
-| Quản lý danh tính | Quyền của người đã rời nhóm không được thu hồi đúng hạn | Truy cập tiếp tục sau khi nhu cầu đã kết thúc |
-| Quy trình | Khôi phục tài khoản không kiểm chứng đủ danh tính | Người yêu cầu chiếm tài khoản qua đường hỗ trợ |
-| Vận hành | Không phát hiện luồng audit đã ngừng gửi | Chậm phát hiện hoặc thiếu bằng chứng điều tra |
-| Kiến trúc phụ thuộc | Thành phần thiết yếu có một điểm lỗi chung không được xử lý | Một sự cố làm nhiều dịch vụ ngừng hoạt động |
+| Design | One identity can delete both live data and all backups | A single compromise can destroy both service and recoverability |
+| Source code | Checks login only, not resource-level authorization | Users read or modify out-of-scope data |
+| Configuration | File store unintentionally allows anonymous access | Unauthorized parties retrieve data |
+| Identity management | Permissions of departed members are not revoked on time | Access continues after need ends |
+| Process | Account recovery does not verify identity sufficiently | Requester takes over an account via support channels |
+| Operations | Failure to detect that audit stream stopped sending | Delayed detection or missing investigation evidence |
+| Architectural dependency | Critical component has an unaddressed single point of failure | One incident takes down multiple services |
 
-Một biện pháp chưa được triển khai không tự động là lỗ hổng trong mọi bối cảnh. Cần giải thích biện pháp đó xử lý kịch bản nào và vì sao việc thiếu nó tạo điều kiện gây hại.
+An unimplemented measure is not automatically a vulnerability in every context. You must explain which scenario that measure addresses and why its absence enables harm.
 
-Ví dụ, “chưa có firewall sản phẩm X” chưa phải mô tả điểm yếu. “Endpoint quản trị cho phép kết nối từ mạng chạy mã không tin cậy, trái với ranh giới đã thiết kế” là một mô tả cụ thể hơn.
+For example, "no firewall product X yet" is not a vulnerability description. "Admin endpoint accepts connections from networks running untrusted code, violating designed boundaries" is a more concrete description.
 
-### 4.2. Phân biệt điểm yếu với bề mặt tiếp xúc
+### 4.2. Distinguishing Vulnerability from Attack Surface
 
-Bề mặt tiếp xúc là nơi tác nhân có thể tương tác: API công khai, cổng tải tệp, tài khoản quản trị hoặc đường tích hợp.
+Attack surface is where actors can interact: public APIs, file upload portals, admin accounts, or integration paths.
 
-Một API xuất hiện trên Internet không tự chứng minh API có lỗ hổng. Nó làm rõ đường tiếp cận và có thể ảnh hưởng khả năng xảy ra của một kịch bản.
+An API exposed on the Internet does not itself prove the API has a vulnerability. It clarifies the access path and may affect scenario likelihood.
 
-Ngược lại, một dịch vụ chỉ truy cập nội bộ vẫn có thể có lỗ hổng. Điểm yếu đó có thể bị tiếp cận từ tài khoản bị chiếm, dịch vụ khác hoặc người dùng nội bộ.
+Conversely, an internal-only service can still have vulnerabilities. That weakness could be reached from a compromised account, another service, or an internal user.
 
-Cần ghi riêng:
+Record separately:
 
-- Đường tiếp cận.
-- Quyền hoặc điều kiện cần có.
-- Điểm yếu cụ thể.
-- Kiểm soát đang giới hạn đường đi đó.
+- Access path.
+- Required permissions or conditions.
+- Specific vulnerability.
+- Controls currently limiting that path.
 
-### 4.3. Phân biệt nghi ngờ và bằng chứng đã xác nhận
+### 4.3. Distinguishing Suspicion from Confirmed Evidence
 
-Một kết quả quét hoặc nhận xét thiết kế có thể là đầu mối, chưa phải bằng chứng đầy đủ về khả năng khai thác trong hệ thống thực tế.
+A scan result or design observation may be a lead, not sufficient proof of exploitability in the actual system.
 
-Có thể dùng các trạng thái minh họa:
+Illustrative statuses can be used:
 
-| Trạng thái | Cách ghi phù hợp |
+| Status | Proper Recording |
 | --- | --- |
-| Giả định cần xác minh | Chưa xác nhận endpoint có kiểm tra quyền ở lớp dùng chung |
-| Phát hiện có căn cứ | Đã xác định một đường xử lý bỏ qua chính sách quyền |
-| Xác nhận bằng thử nghiệm | Tài khoản thử A đọc được dữ liệu thử của B ngoài chính sách |
-| Đã có biện pháp giảm thiểu | Đường truy cập đã bị chặn nhưng nguyên nhân gốc chưa được sửa |
-| Đã sửa và xác minh | Phép thử ban đầu thất bại đúng mong đợi; luồng hợp lệ vẫn hoạt động |
+| Hypothesis to verify | Unconfirmed whether endpoint enforces authorization in shared layer |
+| Substantiated finding | Identified a processing path that bypasses authorization policy |
+| Confirmed by testing | Test account A read test data of B outside policy |
+| Mitigated | Access path blocked, though root cause is not yet fixed |
+| Fixed and verified | Original test fails as expected; legitimate flow still works |
 
-Không khẳng định “không có lỗ hổng” chỉ vì một công cụ không phát hiện vấn đề. Kết luận phải giới hạn theo phạm vi kiểm tra, cấu hình, phiên bản và đường xử lý đã được xem xét.
+Do not claim "no vulnerabilities" merely because a tool detected no issues. Conclusions must be bounded by the tested scope, configuration, version, and inspected processing paths.
 
-Một điểm yếu có thể tồn tại nhưng chưa được xác nhận có thể tiếp cận trong môi trường đang xét. Khi đó, cần ghi điều chưa biết và công việc xác minh, không tự kết luận nó chắc chắn khai thác được hoặc hoàn toàn không có rủi ro.
+A vulnerability may exist without confirmation that it is reachable in the environment under review. In that case, record the unknowns and verification tasks rather than concluding it is definitely exploitable or completely risk-free.
 
-## 5. Impact: hậu quả nào đáng quan tâm?
+## 5. Impact: Which Consequences Matter?
 
-### 5.1. Đi từ hậu quả kỹ thuật đến hậu quả nghiệp vụ
+### 5.1. Tracing from Technical to Business Consequences
 
-Một phân tích tác động tốt giải thích chuỗi hậu quả:
+A good impact analysis explains the consequence chain:
 
-> Đọc bài ngoài quyền → nội dung bài bị tiết lộ → người khác có thể sao chép trước hạn nộp → ảnh hưởng tính công bằng của kỳ đánh giá.
+> Unauthorized read of submission -> submission content disclosed -> others can copy before deadline -> affects assessment fairness.
 
-Một chuỗi khác:
+Another chain:
 
-> Xóa kho bài và backup → không phục hồi được bài đã nộp → phải tổ chức nộp lại hoặc chấm lại → gián đoạn kế hoạch đào tạo.
+> Submission store and backups deleted -> submitted work cannot be recovered -> resubmission or regrading required -> disrupts training schedule.
 
-Không cần mọi chuỗi đều kết thúc bằng tổn thất tiền. Sự riêng tư, tính đúng đắn của kết quả, thời hạn nghiệp vụ và khả năng vận hành đều có thể là giá trị cần bảo vệ.
+Not every chain needs to end in monetary loss. Privacy, result correctness, business deadlines, and operational continuity can all be values worth protecting.
 
-### 5.2. Xem xét bí mật, toàn vẹn và sẵn sàng
+### 5.2. Considering Confidentiality, Integrity, and Availability
 
-| Thuộc tính | Câu hỏi tác động | Ví dụ |
+| Property | Impact Question | Example |
 | --- | --- | --- |
-| Bí mật | Ai có thể biết điều mà họ không được phép biết? | Lộ bài nộp, dữ liệu cá nhân hoặc token |
-| Toàn vẹn | Điều gì bị sửa, tạo hoặc xóa trái phép? | Thay điểm số, đổi người sở hữu bài, sửa hướng dẫn vận hành |
-| Sẵn sàng | Ai không sử dụng được chức năng nào, trong bao lâu? | Không nộp được bài gần thời điểm đóng cổng |
+| Confidentiality | Who could learn what they are not permitted to know? | Exposure of submissions, personal data, or tokens |
+| Integrity | What is modified, created, or deleted without authorization? | Altered grades, changed submission owner, modified operational instructions |
+| Availability | Who cannot use which function, and for how long? | Unable to submit near portal closing time |
 
-Một sự kiện có thể tác động đồng thời nhiều thuộc tính. Việc chiếm tài khoản quản trị có thể dẫn đến đọc dữ liệu, sửa quyền và làm ngừng dịch vụ.
+One event can impact multiple properties simultaneously. Admin account compromise can lead to reading data, modifying permissions, and stopping the service.
 
-Cần phân biệt hậu quả có căn cứ với hậu quả giả định. Nếu mới xác nhận một bản ghi thử bị đọc, không báo cáo rằng toàn bộ dữ liệu sản xuất đã bị lấy. Phạm vi ảnh hưởng tiềm năng cần được phân tích riêng, còn thiệt hại thực tế cần bằng chứng riêng.
+Distinguish substantiated consequences from assumed consequences. If only one test record was confirmed read, do not report that all production data was stolen. Potential impact scope should be analyzed separately, while actual damage requires separate evidence.
 
-### 5.3. Phạm vi, thời gian và khả năng phục hồi làm thay đổi tác động
+### 5.3. Scope, Timing, and Recoverability Change Impact
 
-Các yếu tố nên ghi nhận:
+Factors to record:
 
-- Số lượng tài khoản, tài liệu hoặc quy trình có thể bị ảnh hưởng.
-- Độ nhạy của dữ liệu và quyền được trao.
-- Sự kiện xảy ra trước, trong hay sau thời điểm nghiệp vụ quan trọng.
-- Thời gian gián đoạn và khả năng dùng phương án thay thế.
-- Khả năng phát hiện sai lệch, xác định phiên bản đúng và phục hồi.
-- Khả năng thu hồi dữ liệu đã bị tiết lộ hoặc thông tin xác thực đã bị lộ.
-- Ảnh hưởng tới bên phụ thuộc và các hệ thống dùng chung.
+- Number of accounts, documents, or processes potentially affected.
+- Sensitivity of the data and granted permissions.
+- Whether the event occurs before, during, or after a critical business moment.
+- Outage duration and availability of workarounds.
+- Ability to detect tampering, identify the correct version, and recover.
+- Ability to revoke exposed data or leaked credentials.
+- Impact on downstream parties and shared systems.
 
-Một giờ gián đoạn có thể được xử lý bằng lịch bảo trì ở thời điểm ít sử dụng, nhưng gây tác động lớn nếu rơi vào giờ cuối kỳ thi. Mức tác động phải gắn với bối cảnh đó.
+A one-hour outage may be handled via a maintenance window during off-peak hours, but cause severe impact during the final hour of an exam. Impact level must be tied to that context.
 
-Backup có thể giảm hậu quả mất dữ liệu nếu phục hồi được. Backup không thu hồi được dữ liệu mà người không có quyền đã tải xuống.
+Backups can reduce data loss consequences if restorable. Backups cannot recall data that unauthorized parties have already downloaded.
 
-### 5.4. Thang tác động cần có tiêu chí
+### 5.4. Impact Scales Need Criteria
 
-Ví dụ một thang định tính:
+Example qualitative scale:
 
-| Mức minh họa | Dấu hiệu để thảo luận |
+| Illustrative Level | Indicators for Discussion |
 | --- | --- |
-| Thấp | Ảnh hưởng cục bộ, có cách khắc phục đơn giản, chưa vượt giới hạn nghiệp vụ đã thống nhất |
-| Trung bình | Một nhóm người dùng hoặc quy trình bị ảnh hưởng đáng kể, cần can thiệp và phục hồi có tổ chức |
-| Cao | Dữ liệu nhạy cảm bị tiết lộ diện rộng, kết quả nghiệp vụ quan trọng bị sai hoặc dịch vụ vượt giới hạn chịu gián đoạn |
+| Low | Localized impact, simple remediation, within agreed business tolerance |
+| Medium | A group of users or process significantly affected, requires organized intervention and recovery |
+| High | Widespread disclosure of sensitive data, critical business outcomes corrupted, or service exceeds outage tolerance |
 
-Đây là mẫu thảo luận, không phải tiêu chí đủ để tự gán mức. Chủ sở hữu cần xác nhận các ngưỡng cụ thể, chẳng hạn nhóm dữ liệu nào được xem là nhạy cảm, thời gian nào không thể chấp nhận và quy trình nào có tính quyết định.
+This is a discussion template, not sufficient criteria for automated rating. Owners must confirm concrete thresholds, such as which data groups count as sensitive, what outage durations are unacceptable, and which processes are critical.
 
-Không dùng số lượng bản ghi làm tiêu chí duy nhất. Một khóa có thể cấp quyền quản trị toàn hệ thống dù chỉ là một bản ghi.
+Do not use record count as the sole criterion. A single key could grant system-wide admin privileges even though it is just one record.
 
-## 6. Ghép ba khái niệm thành kịch bản rủi ro
+## 6. Combining the Three Concepts into a Risk Scenario
 
-### 6.1. Cấu trúc kịch bản
+### 6.1. Scenario Structure
 
-Một mẫu thực hành:
+A practical template:
 
-> Trong [phạm vi và điều kiện], [nguồn đe dọa] có thể thực hiện [sự kiện] qua [đường tiếp cận], lợi dụng [điểm yếu hoặc điều kiện yếu], tác động tới [tài sản] và dẫn đến [hậu quả].
+> Within [scope and conditions], [threat source] could perform [event] via [access path], exploiting [vulnerability or weak condition], impacting [asset] and leading to [consequences].
 
-Ví dụ:
+Example:
 
-> Trong môi trường sản xuất, người có phiên học viên có thể gọi API tải bài để yêu cầu bài của người khác. Nếu API không kiểm tra quyền trên bài đích, nội dung bài có thể bị tiết lộ ngoài phạm vi lớp học, ảnh hưởng quyền riêng tư và tính công bằng của kỳ đánh giá.
+> In the production environment, a user with a student session could call the submission download API to request another user's submission. If the API does not check authorization on the target submission, submission content could be disclosed outside class scope, affecting privacy and assessment fairness.
 
-Sau mô tả, cần ghi:
+After the description, record:
 
-- Bằng chứng hoặc giả định về điểm yếu.
-- Kiểm soát hiện có và nơi thực thi.
-- Khả năng xảy ra theo bối cảnh.
-- Tác động và lý do.
-- Điều chưa biết, người xác minh và thời điểm cần có kết quả.
-- Quyết định xử lý và rủi ro còn lại.
+- Evidence or assumptions regarding the vulnerability.
+- Existing controls and where they are enforced.
+- Contextual likelihood.
+- Impact and rationale.
+- Unknowns, who will verify them, and when results are needed.
+- Treatment decision and residual risk.
 
-### 6.2. Sơ đồ quan hệ
+### 6.2. Relationship Diagram
 
 ```mermaid
 flowchart LR
-    S[Nguồn đe dọa] --> E[Sự kiện đe dọa]
-    V[Điểm yếu và điều kiện] --> E
-    E --> A[Tài sản bị tác động]
-    A --> I[Hậu quả nghiệp vụ]
-    C[Kiểm soát] -. giới hạn đường xảy ra .-> E
-    C -. giới hạn hậu quả .-> I
-    B[Bằng chứng] --> J[Độ tin cậy của đánh giá]
+    S[Threat source] --> E[Threat event]
+    V[Vulnerability and conditions] --> E
+    E --> A[Impacted asset]
+    A --> I[Business consequences]
+    C[Controls] -. limit occurrence path .-> E
+    C -. limit consequences .-> I
+    B[Evidence] --> J[Assessment confidence]
 ```
 
-Sơ đồ không phải công thức xác suất. Một kiểm soát có thể ngăn sự kiện, giới hạn phạm vi, hỗ trợ phát hiện hoặc hỗ trợ phục hồi. Cần chỉ rõ tác dụng nào đang được kỳ vọng.
+The diagram is not a probability formula. A control may prevent the event, limit scope, support detection, or support recovery. Specify clearly which effect is expected.
 
-### 6.3. Risk không đồng nghĩa với ba khái niệm trên
+### 6.3. Risk Is Not Synonymous with the Three Concepts Above
 
-**Rủi ro** là sự đánh giá về khả năng và hậu quả của một kịch bản trong bối cảnh cụ thể. Nó không chỉ là tên một mối đe dọa, một danh sách lỗ hổng hoặc một mức tác động.
+**Risk** is an assessment of the likelihood and consequences of a scenario in a specific context. It is not merely the name of a threat, a list of vulnerabilities, or an impact level.
 
-- Có nguồn đe dọa chưa có nghĩa sự kiện chắc chắn xảy ra.
-- Có điểm yếu chưa có nghĩa mọi tác nhân đều tiếp cận được.
-- Tác động cao chưa có nghĩa khả năng xảy ra cao.
-- Khả năng xảy ra thấp không tự làm hậu quả trở nên chấp nhận được.
-- Chưa biết điểm yếu không phải bằng chứng rằng mọi đường gây hại đều đã được loại trừ.
+- Having a threat source does not mean the event will definitely occur.
+- Having a vulnerability does not mean every actor can reach it.
+- High impact does not mean high likelihood.
+- Low likelihood does not automatically make consequences acceptable.
+- Not knowing a vulnerability is not proof that all harm paths have been eliminated.
 
-Chất lượng đánh giá phụ thuộc vào cách ghi giả định, bằng chứng và phạm vi, không chỉ phụ thuộc một nhãn “cao” hay “thấp”.
+Assessment quality depends on how assumptions, evidence, and scope are recorded, not just on a "high" or "low" label.
 
-## 7. Ví dụ xuyên suốt: bảo vệ bài nộp trên nền tảng học tập
+## 7. End-to-End Example: Protecting Submissions on a Learning Platform
 
-### 7.1. Bối cảnh và giới hạn
+### 7.1. Context and Boundaries
 
-Một nền tảng có API nộp bài, kho tệp, dịch vụ chấm bài, cổng quản trị và kho backup. Trong ví dụ:
+A platform has a submission API, file store, grading service, admin portal, and backup store. In this example:
 
-- Học viên chỉ được đọc bài của mình.
-- Người chấm chỉ được truy cập bài trong phạm vi được phân công.
-- Dịch vụ chấm bài chỉ được lấy bài đã giao cho tác vụ.
-- Người vận hành quản lý dịch vụ nhưng không mặc nhiên có quyền sử dụng nội dung bài cho mọi mục đích.
-- Bài nộp và kết quả cần được giữ đúng qua thời hạn đánh giá.
+- Students may only read their own submissions.
+- Graders may only access submissions within their assigned scope.
+- The grading service may only retrieve submissions assigned to its task.
+- Operators manage the service but do not implicitly have permission to use submission contents for arbitrary purposes.
+- Submissions and grades must be preserved accurately through the assessment retention period.
 
-Phân tích ban đầu đưa ra ba kịch bản. Những điểm yếu chưa kiểm chứng được ghi là giả định; chỉ sau thử nghiệm hoặc kiểm tra mới chuyển thành phát hiện đã xác nhận.
+Initial analysis yields three scenarios. Unverified weaknesses are recorded as assumptions; only after testing or inspection do they become confirmed findings.
 
-### 7.2. Ba kịch bản khác nhau
+### 7.2. Three Distinct Scenarios
 
-| Mã | Threat: nguồn và sự kiện | Vulnerability hoặc điều kiện yếu | Impact |
+| ID | Threat: Source and Event | Vulnerability or Weak Condition | Impact |
 | --- | --- | --- | --- |
-| R-01 | Học viên yêu cầu tải bài của người khác | Giả định API chỉ kiểm tra đăng nhập, chưa kiểm tra quyền theo bài | Lộ bài, ảnh hưởng riêng tư và công bằng đánh giá |
-| R-02 | Danh tính dịch vụ chấm bài bị chiếm được dùng để đổi kết quả | Giả định cùng danh tính có quyền lấy bài và sửa kết quả ngoài tác vụ | Kết quả học tập bị thay đổi trái phép |
-| R-03 | Tài khoản vận hành bị chiếm hoặc thao tác nhầm làm mất dữ liệu và bản sao | Giả định một vai trò có thể xóa cả kho đang chạy và mọi nguồn phục hồi | Mất bài nộp, gián đoạn chấm bài, phải tổ chức xử lý lại |
+| R-01 | Student requests downloading another's submission | Assumption: API checks login only, not per-submission authorization | Submission exposure, privacy and assessment fairness impact |
+| R-02 | Compromised grading service identity used to alter grades | Assumption: same identity has permission to fetch submissions and modify grades outside the task | Unauthorized modification of academic results |
+| R-03 | Compromised operator account or human error destroys data and copies | Assumption: one role can delete both live storage and all recovery sources | Loss of submissions, grading disruption, rework required |
 
-Ba kịch bản có thể dùng chung tài sản nhưng cần kiểm soát khác nhau:
+The three scenarios may share assets yet require different controls:
 
-- R-01 cần phân quyền theo đối tượng dữ liệu trên mọi đường đọc.
-- R-02 cần giới hạn danh tính dịch vụ, hành động và phạm vi tác vụ.
-- R-03 cần giới hạn quyền phá hủy và nguồn phục hồi nằm ngoài phạm vi xóa của tài khoản vận hành thông thường.
+- R-01 requires object-level authorization across all read paths.
+- R-02 requires restricting service identity, actions, and task scope.
+- R-03 requires restricting destructive privileges and keeping recovery sources outside ordinary operator deletion scope.
 
-MFA cho tài khoản vận hành có thể giúp giảm một số đường chiếm tài khoản trong R-03. Nó không sửa lỗi phân quyền của R-01 và không ngăn được mọi thao tác nhầm của tài khoản đã xác thực.
+MFA for operator accounts may help reduce some account compromise paths in R-03. It does not fix the authorization bug in R-01 and cannot prevent all mistakes by an authenticated account.
 
-### 7.3. Lập sổ rủi ro có căn cứ
+### 7.3. Building an Evidence-Based Risk Register
 
-Một bản ghi cho R-01 có thể trình bày:
+An entry for R-01 could be presented as:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
-| Tài sản | Bài nộp và tệp đính kèm |
-| Phạm vi | API đọc, xem trước, tải trực tiếp và xuất bài |
-| Chủ sở hữu | Nhóm sản phẩm đào tạo |
-| Nguồn đe dọa | Người có tài khoản học viên |
-| Sự kiện | Yêu cầu bài ngoài quyền |
-| Điểm yếu cần xác minh | Kiểm tra quyền không được áp dụng nhất quán trên từng đường đọc |
-| Bằng chứng ban đầu | Chưa có; cần kiểm tra thiết kế và thử với dữ liệu tổng hợp |
-| Tác động tiềm năng | Lộ nội dung và ảnh hưởng công bằng đánh giá |
-| Khả năng xảy ra | Chưa kết luận trước khi xác minh các điều kiện tiếp cận |
-| Kiểm soát dự kiến | Chính sách quyền dùng chung và thực thi tại nơi cung cấp nội dung |
-| Điều kiện đóng phát hiện | Các đường đọc ngoài quyền bị từ chối, đường hợp lệ hoạt động đúng |
-| Rủi ro còn lại | Cần đánh giá thêm việc chia sẻ bản đã tải và tài khoản hợp lệ bị chiếm |
+| Asset | Submissions and attached files |
+| Scope | Read, preview, direct download, and export APIs |
+| Owner | Learning product team |
+| Threat source | Student account holder |
+| Event | Requesting out-of-scope submission |
+| Vulnerability to verify | Authorization checks not consistently enforced across each read path |
+| Initial evidence | None yet; need design inspection and testing with synthetic data |
+| Potential impact | Content exposure and assessment fairness impact |
+| Likelihood | Inconclusive prior to verifying access conditions |
+| Planned controls | Shared authorization policy enforced at content-serving points |
+| Closure condition | Out-of-scope read paths denied; legitimate flows work properly |
+| Residual risk | Need further assessment of sharing downloaded files and legitimate account compromise |
 
-Nếu kiểm thử sau đó xác nhận học viên A đọc được bài thử của B, cập nhật bằng chứng theo đúng phạm vi đó. Không biến kết quả trên dữ liệu thử thành kết luận về sự cố rò rỉ đã xảy ra trong sản xuất.
+If testing later confirms student A can read B's test submission, update the evidence strictly for that scope. Do not turn a test-data finding into a claim that a production breach occurred.
 
-## 8. Đánh giá khả năng xảy ra và ưu tiên xử lý
+## 8. Assessing Likelihood and Prioritizing Treatment
 
-### 8.1. Các yếu tố hỗ trợ đánh giá
+### 8.1. Factors Supporting Assessment
 
-Đối với mỗi kịch bản, xem xét:
+For each scenario, examine:
 
-- Tác nhân có tiếp cận được điểm vào không?
-- Cần có tài khoản, vai trò hoặc bước chiếm quyền nào trước?
-- Điểm yếu đã được xác nhận hay vẫn là giả định?
-- Cần kỹ năng, thời gian hoặc nguồn lực nào?
-- Sự kiện có thể tự động hóa hoặc lặp lại không?
-- Kiểm soát hiện có ngăn, phát hiện hoặc giới hạn hành vi ở đâu?
-- Có phụ thuộc nào mà khi hỏng sẽ làm kiểm soát mất tác dụng?
-- Phân tích áp dụng cho khoảng thời gian và môi trường nào?
+- Can the actor reach the entry point?
+- Which account, role, or privilege escalation step is needed first?
+- Is the vulnerability confirmed or still an assumption?
+- What skills, time, or resources are required?
+- Can the event be automated or repeated?
+- Where do existing controls prevent, detect, or limit the action?
+- Is there a dependency whose failure would render controls ineffective?
+- Which time horizon and environment does the analysis cover?
 
-“Có thể xảy ra” không đồng nghĩa “xảy ra thường xuyên”. Nếu chưa có dữ liệu để ước lượng tần suất, dùng thang định tính có lý do thay vì bịa xác suất.
+"Possible" does not mean "frequent." Without data to estimate frequency, use a reasoned qualitative scale instead of inventing probabilities.
 
-### 8.2. Ma trận chỉ là công cụ tổ chức quyết định
+### 8.2. A Matrix Is Only a Decision-Structuring Tool
 
-Một ma trận ưu tiên minh họa:
+An illustrative prioritization matrix:
 
-| Khả năng xảy ra / Tác động | Thấp | Trung bình | Cao |
+| Likelihood / Impact | Low | Medium | High |
 | --- | --- | --- | --- |
-| Thấp | Ưu tiên thấp | Ưu tiên trung bình | Cần xem xét riêng và xác nhận thẩm quyền |
-| Trung bình | Ưu tiên trung bình | Ưu tiên cao | Ưu tiên cao |
-| Cao | Ưu tiên trung bình | Ưu tiên cao | Ưu tiên rất cao |
+| Low | Low priority | Medium priority | Requires separate review and authority confirmation |
+| Medium | Medium priority | High priority | High priority |
+| High | Medium priority | High priority | Very high priority |
 
-Bảng này là quy tắc minh họa của một tổ chức giả định. Nó không chứng minh rủi ro đã được đo chính xác và không tự quyết định cho phép phát hành.
+This table is an illustrative rule of a hypothetical organization. It does not prove risk has been measured accurately and does not automatically authorize release.
 
-Nếu gán số cho các mức, phép nhân các số thứ bậc chỉ tạo một chỉ số theo quy ước. Không diễn giải kết quả như xác suất thực hoặc tổn thất tài chính kỳ vọng khi chưa có mô hình và dữ liệu phù hợp.
+If numbers are assigned to levels, multiplying ordinal numbers merely creates a conventional index. Do not interpret the result as actual probability or expected financial loss without suitable models and data.
 
-Những kịch bản có hậu quả vượt giới hạn nghiệp vụ có thể cần quyết định riêng dù khả năng xảy ra được đánh giá thấp.
+Scenarios with consequences exceeding business tolerance may require separate decisions even if likelihood is rated low.
 
-### 8.3. Đánh giá rủi ro trước và sau kiểm soát
+### 8.3. Assessing Pre-Control and Post-Control Risk
 
-Cần thống nhất đang đánh giá trạng thái nào:
+Agree on which state is being assessed:
 
-- **Trước các kiểm soát đang xét:** hậu quả và khả năng nếu chưa áp dụng nhóm biện pháp dự kiến.
-- **Hiện tại:** có tính đến các kiểm soát đã tồn tại và có bằng chứng hoạt động.
-- **Còn lại sau xử lý:** có tính đến biện pháp đã triển khai và đã xác minh.
+- **Before controls under consideration:** consequences and likelihood without the planned group of measures.
+- **Current:** accounting for existing controls that have evidence of operating.
+- **Residual post-treatment:** accounting for implemented and verified measures.
 
-Không hạ mức rủi ro chỉ vì một biện pháp đã được đưa vào kế hoạch. “Đã tạo việc cần làm” chưa phải “đã giảm rủi ro”.
+Do not lower the risk level simply because a measure has been added to a plan. "Created a to-do item" is not "reduced risk."
 
-Một kiểm soát có thể thay đổi khả năng xảy ra, tác động hoặc cả hai. Audit thường hỗ trợ phát hiện và điều tra; nó không tự ngăn lần đọc trái phép đầu tiên. Phục hồi có thể giảm thời gian gián đoạn; nó không giải quyết mọi hậu quả tiết lộ dữ liệu.
+A control may change likelihood, impact, or both. Auditing generally supports detection and investigation; it does not prevent the first unauthorized read. Recovery can reduce outage duration; it does not resolve all consequences of data disclosure.
 
-## 9. Chuyển kịch bản thành yêu cầu bảo mật
+## 9. Translating Scenarios into Security Requirements
 
-### 9.1. Tránh nhảy thẳng từ tên rủi ro sang sản phẩm
+### 9.1. Avoid Jumping Straight from Risk Name to Product
 
-Câu “có rủi ro truy cập trái phép nên mua thêm công cụ bảo mật” bỏ qua cơ chế gây hại. Trước hết cần xác định hành vi mà hệ thống phải bảo đảm.
+Saying "there is an unauthorized access risk so buy another security tool" skips the harm mechanism. First define the behavior the system must guarantee.
 
-Mẫu yêu cầu:
+Requirement template:
 
-> Với [tài sản và môi trường], [thành phần hoặc chủ thể] phải [hành vi hoặc giới hạn] khi [điều kiện], đạt [kết quả hoặc ngưỡng]. Kiểm chứng bằng [phương pháp] và lưu [bằng chứng].
+> For [asset and environment], [component or subject] must [behavior or limit] when [condition], achieving [outcome or threshold]. Verify by [method] and retain [evidence].
 
-Một yêu cầu phải gắn được với đường đe dọa hoặc hậu quả cụ thể. Cũng cần có bên thực hiện và người chấp nhận kết quả.
+A requirement must tie back to a specific threat path or consequence. It also needs an implementer and an outcome approver.
 
-### 9.2. SEC-01 — Xác thực và thu hồi phiên
+### 9.2. SEC-01 — Authentication and Session Revocation
 
-Mọi đường truy cập bài nộp không được phê duyệt công khai phải yêu cầu danh tính đã xác thực và phiên còn được phép sử dụng. Khi phiên bị thu hồi tại nguồn có thẩm quyền, các điểm tiếp nhận phải ngừng chấp nhận phiên trong tối đa 5 phút theo giả định của ví dụ.
+All submission access paths not approved for public access must require an authenticated identity and a session still permitted for use. When a session is revoked at an authoritative source, receiving endpoints must stop accepting the session within at most 5 minutes as assumed in this example.
 
-- Liên quan: R-01 và điều kiện tài khoản bị chiếm.
-- Điểm thực hiện: dịch vụ danh tính, quản lý phiên và các API tiếp nhận.
-- Kiểm chứng: thử phiên không hợp lệ, hết hạn và bị thu hồi trên từng đường đọc.
-- Kết quả đạt: không có nội dung bài được cung cấp ngoài điều kiện đã đặt.
-- Bằng chứng: ma trận điểm tiếp nhận, mốc thu hồi và kết quả thử.
+- Related: R-01 and compromised account conditions.
+- Enforcement points: identity service, session management, and receiving APIs.
+- Verification: test invalid, expired, and revoked sessions across each read path.
+- Pass criteria: no submission content is served outside defined conditions.
+- Evidence: endpoint matrix, revocation timestamps, and test results.
 
-Yêu cầu này không thay thế kiểm tra quyền theo bài. Người có phiên hợp lệ vẫn phải đáp ứng SEC-02.
+This requirement does not replace per-submission authorization checks. Users with valid sessions must still satisfy SEC-02.
 
-### 9.3. SEC-02 — Phân quyền theo bài nộp
+### 9.3. SEC-02 — Per-Submission Authorization
 
-API đọc, xem trước, tải tệp và xuất bài phải kiểm tra quyền của danh tính đối với hành động và bài đích trước khi cung cấp dữ liệu. Quyền phải được xác định từ nguồn có thẩm quyền; không tin trường người sở hữu hoặc vai trò do máy khách tự khai.
+Read, preview, file download, and export APIs must check the identity's permissions for the action and target submission before providing data. Permissions must be determined from an authoritative source; do not trust owner or role fields self-declared by the client.
 
-- Liên quan: R-01.
-- Điểm thực hiện: lớp kiểm tra quyền và mọi đường cung cấp nội dung.
-- Kiểm chứng: học viên A truy cập bài thử của B; người chấm truy cập bài ngoài phân công; danh tính không có quyền gọi trực tiếp đường tải.
-- Kết quả đạt: yêu cầu ngoài quyền bị từ chối, không lộ nội dung hoặc bản xem trước thuộc phạm vi bảo vệ.
-- Kiểm thử chiều hợp lệ: học viên đọc bài của mình và người chấm đọc bài được giao.
-- Bằng chứng: chính sách quyền, dữ liệu thử và kết quả theo từng đường truy cập.
+- Related: R-01.
+- Enforcement points: authorization layer and every content-serving path.
+- Verification: student A accesses B's test submission; grader accesses out-of-assignment submission; unauthorized identity calls download path directly.
+- Pass criteria: unauthorized requests are denied, with no exposure of protected content or previews.
+- Positive testing: students read their own submissions and graders read assigned submissions.
+- Evidence: permission policies, test data, and results per access path.
 
-### 9.4. SEC-03 — Giới hạn danh tính dịch vụ
+### 9.4. SEC-03 — Service Identity Restrictions
 
-Danh tính dịch vụ chấm bài phải tách theo môi trường và chỉ có quyền thực hiện hành động cần cho tác vụ được giao. Danh tính lấy bài không được mặc nhiên sửa kết quả của mọi học viên hoặc quản trị tài khoản.
+Grading service identities must be separated per environment and hold only permissions needed for assigned tasks. An identity that fetches submissions must not implicitly modify every student's grades or administer accounts.
 
-- Liên quan: R-02.
-- Điểm thực hiện: cấp danh tính dịch vụ, chính sách API và liên kết tác vụ.
-- Kiểm chứng: dùng danh tính tác vụ đọc bài không được giao, sửa kết quả ngoài phạm vi và gọi API quản trị.
-- Kết quả đạt: thao tác ngoài phạm vi bị từ chối; đường xử lý bài được giao vẫn hoàn tất.
-- Bằng chứng: ma trận quyền, cấu hình có hiệu lực và kết quả thử.
+- Related: R-02.
+- Enforcement points: service identity provisioning, API policies, and task binding.
+- Verification: use a task identity to read unassigned submissions, modify out-of-scope grades, and call admin APIs.
+- Pass criteria: out-of-scope operations are denied; assigned submission processing still completes.
+- Evidence: permission matrix, effective configurations, and test results.
 
-Nếu kiến trúc cần một thành phần ghi kết quả, phải chỉ rõ thành phần đó được ghi cho tác vụ nào và điều kiện kiểm chứng kết quả. Không giải quyết bằng cách cấp quyền rộng cho mọi tiến trình.
+If the architecture requires a component to write results, specify which tasks that component may write for and how results are validated. Do not solve it by granting broad permissions to all processes.
 
-### 9.5. SEC-04 — Bảo vệ dữ liệu và các bản sao
+### 9.5. SEC-04 — Protecting Data and Copies
 
-Bài nộp, tệp đính kèm, bản xuất và backup phải được lưu trong hệ thống được phê duyệt, bảo vệ đường truyền và dữ liệu lưu theo chính sách đã xác nhận. Kho tệp không được cung cấp truy cập ẩn danh trái với phạm vi sử dụng.
+Submissions, attachments, exports, and backups must be stored in approved systems, with data in transit and at rest protected per confirmed policy. File stores must not allow anonymous access contrary to intended usage scope.
 
-- Liên quan: R-01 và các đường tiết lộ ngoài API chính.
-- Điểm thực hiện: kho tệp, đường truyền, bản xuất và backup.
-- Kiểm chứng: thử truy cập trực tiếp không có quyền; kiểm tra chính sách công khai và cấu hình bảo vệ tại các nơi lưu.
-- Kết quả đạt: không có đường đọc ngoài chính sách; cấu hình và trạng thái thực tế phù hợp với yêu cầu.
-- Bằng chứng: danh sách nơi lưu, chính sách hiệu lực và kết quả kiểm thử.
+- Related: R-01 and disclosure paths outside the main API.
+- Enforcement points: file store, transport channels, exports, and backups.
+- Verification: attempt unauthenticated direct access; inspect public access policies and protection configurations across storage locations.
+- Pass criteria: no out-of-policy read paths; actual configuration and state match requirements.
+- Evidence: inventory of storage locations, effective policies, and test results.
 
-Mã hóa không sửa lỗi phân quyền theo đối tượng. SEC-04 và SEC-02 xử lý các điều kiện khác nhau, cần bằng chứng riêng.
+Encryption does not fix object-level authorization bugs. SEC-04 and SEC-02 address different conditions and require separate evidence.
 
-### 9.6. SEC-05 — Audit và phát hiện bất thường
+### 9.6. SEC-05 — Auditing and Anomaly Detection
 
-Các thao tác bị từ chối do vượt quyền, thay đổi quyền, thay đổi kết quả và xóa dữ liệu hoặc backup trong phạm vi phải tạo sự kiện chứa danh tính, hành động, tài sản đích, thời điểm và kết quả. Không ghi nội dung bài, mật khẩu hoặc token đầy đủ vào sự kiện.
+In-scope operations denied due to authorization failures, permission changes, grade changes, and data or backup deletions must generate events containing identity reference, action, target asset, timestamp, and outcome. Do not log submission contents, passwords, or full tokens in events.
 
-Trong ví dụ, sự kiện phải đến kho audit trung tâm trong tối đa 5 phút. Cảnh báo cho hành vi vượt ngưỡng phải có quy tắc cụ thể được xác nhận, nêu số lần, cửa sổ thời gian, nơi nhận và cách xử lý trùng lặp.
+In this example, events must reach the central audit store within at most 5 minutes. Alerts for threshold-exceeding behavior must have confirmed specific rules stating count, time window, recipients, and deduplication handling.
 
-- Liên quan: R-01, R-02, R-03.
-- Điểm thực hiện: nguồn audit, bộ chuyển tiếp, kho log và cơ chế cảnh báo.
-- Kiểm chứng: tạo thao tác thành công và bị từ chối, đo độ trễ và kiểm tra nội dung sự kiện.
-- Với quy tắc cảnh báo đã chọn, tạo chuỗi sự kiện tổng hợp dưới và trên ngưỡng để kiểm tra.
-- Bằng chứng: sự kiện đã lọc dữ liệu nhạy cảm, kết quả đo và bản ghi cảnh báo.
+- Related: R-01, R-02, R-03.
+- Enforcement points: audit sources, forwarders, log store, and alerting mechanisms.
+- Verification: generate successful and denied actions, measure latency, and inspect event contents.
+- For chosen alert rules, generate synthetic event sequences below and above thresholds to test.
+- Evidence: scrubbed events, latency measurements, and alert records.
 
-Ngưỡng chưa được xác nhận là phần đặc tả còn thiếu, không phải điều kiện đạt đã hoàn chỉnh. Có log không đồng nghĩa đã ngăn truy cập trái phép.
+Unconfirmed thresholds are an incomplete specification, not a completed pass condition. Having logs does not mean unauthorized access has been prevented.
 
-### 9.7. SEC-06 — Giới hạn quyền phá hủy nguồn phục hồi
+### 9.7. SEC-06 — Restricting Destructive Permissions on Recovery Sources
 
-Danh tính vận hành thông thường không được có khả năng xóa hoặc làm mất khả năng sử dụng tất cả nguồn phục hồi của bài nộp. Quyền với kho backup và khóa cần cho phục hồi phải được thiết kế để một phạm vi chiếm quyền không phá đồng thời dữ liệu chính và mọi nguồn khôi phục.
+Ordinary operational identities must not be able to delete or render unusable all recovery sources for submissions. Permissions for backup stores and keys needed for recovery must be designed so that a single compromised scope cannot simultaneously destroy live data and all recovery sources.
 
-- Liên quan: R-03.
-- Điểm thực hiện: chính sách quyền, kho backup, khóa và tài khoản phục hồi.
-- Kiểm chứng: dùng đúng danh tính vận hành thông thường thử xóa bản sao, đổi thời hạn giữ hoặc vô hiệu hóa khóa ngoài thẩm quyền trong môi trường thử.
-- Kết quả đạt: không thể phá toàn bộ nguồn phục hồi bằng danh tính đó.
-- Bằng chứng: chính sách hiệu lực và kết quả thử quyền, bao gồm cả phụ thuộc khóa.
+- Related: R-03.
+- Enforcement points: permission policies, backup store, keys, and recovery accounts.
+- Verification: using an ordinary operator identity, attempt to delete copies, shorten retention, or disable keys outside authority in a test environment.
+- Pass criteria: impossible to destroy all recovery sources using that identity.
+- Evidence: effective policies and permission test results, including key dependencies.
 
-“Tách kho” chưa đủ nếu cùng một danh tính vẫn xóa được mọi kho và khóa tương ứng.
+"Separating stores" is insufficient if the same identity can still delete both stores and their corresponding keys.
 
-### 9.8. SEC-07 — Phục hồi đầu cuối
+### 9.8. SEC-07 — End-to-End Recovery
 
-Trong tình huống minh họa, dịch vụ nộp bài phải đạt **RPO không quá 15 phút** và **RTO không quá 60 phút** cho kịch bản mất kho dữ liệu chính đã thống nhất.
+In this illustrative scenario, the submission service must achieve **RPO of at most 15 minutes** and **RTO of at most 60 minutes** for the agreed primary data store loss scenario.
 
-RPO là mục tiêu về khoảng dữ liệu có thể mất trước sự cố. RTO là mục tiêu về thời gian khôi phục; trong ví dụ được đo từ lúc công bố sự cố đến khi người có quyền nộp và đọc lại bài thành công, dữ liệu và quyền đã được kiểm tra.
+RPO is the target for the window of data that could be lost prior to an incident. RTO is the recovery time target; in this example it is measured from incident declaration until authorized users can submit and read submissions again, with data and permissions verified.
 
-- Liên quan: R-03.
-- Điểm thực hiện: backup, môi trường đích, danh tính, khóa, kết nối và quy trình phục hồi.
-- Kiểm chứng: diễn tập mất kho chính bằng dữ liệu tổng hợp có mốc thời gian, phục hồi rồi kiểm tra nội dung và quyền.
-- Kết quả đạt: khoảng mất dữ liệu và thời gian nằm trong mục tiêu, người ngoài quyền vẫn bị từ chối.
-- Bằng chứng: biên bản, mốc thời gian, kết quả kiểm tra dữ liệu và ma trận quyền.
+- Related: R-03.
+- Enforcement points: backups, target environment, identities, keys, connectivity, and recovery procedures.
+- Verification: simulate primary store loss with timestamped synthetic data, restore, then verify contents and permissions.
+- Pass criteria: data loss window and recovery time stay within targets; unauthorized users remain denied.
+- Evidence: drill report, timestamps, data verification results, and permission matrix.
 
-Các mục tiêu chỉ được coi là đã xác minh trong kịch bản và điều kiện thử đã nêu. Không suy rộng thành bảo đảm cho mọi dạng thảm họa.
+Targets are only considered verified for the stated scenario and test conditions. Do not generalize into a guarantee for every type of disaster.
 
-## 10. Từ mức rủi ro đến mức đảm bảo
+## 10. From Risk Level to Assurance Level
 
-### 10.1. Mức đảm bảo nói về độ tin cậy của kết luận
+### 10.1. Assurance Level Speaks to Conclusion Confidence
 
-Mức đảm bảo phản ánh mức tin cậy rằng yêu cầu được đáp ứng, dựa trên cách thiết kế, triển khai, kiểm tra và duy trì bằng chứng.
+Assurance level reflects the degree of confidence that a requirement is met, based on how it is designed, implemented, tested, and maintained with evidence.
 
-Nó không đồng nghĩa với:
+It is not synonymous with:
 
-- Mức tác động của tài sản.
-- Số lượng sản phẩm bảo mật đã cài.
-- Việc có một báo cáo kiểm thử.
-- Một nhãn rủi ro thấp do nhóm tự gán.
+- Asset impact level.
+- Number of installed security products.
+- Having a single test report.
+- A self-assigned "low risk" label.
 
-Tuyên bố “API kiểm tra quyền” cần bằng chứng về nơi kiểm tra, phạm vi bao phủ, kết quả trên đường bị cấm và trạng thái đang chạy. Với chức năng có hậu quả nghiêm trọng, cần độ sâu kiểm tra và độ độc lập tương xứng.
+The claim "API enforces authorization" needs evidence of where checks happen, coverage scope, outcomes on forbidden paths, and live runtime state. For functions with severe consequences, testing depth and independence must match accordingly.
 
-### 10.2. Các lớp bằng chứng
+### 10.2. Layers of Evidence
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ với SEC-02 |
+| Layer | Question to Answer | Example for SEC-02 |
 | --- | --- | --- |
-| Thiết kế | Cơ chế có xử lý đúng đường gây hại không? | Mọi đường đọc đều đi qua chính sách quyền hoặc cơ chế tương đương |
-| Triển khai | Cơ chế có được áp dụng đầy đủ không? | API tải và xuất không bỏ qua kiểm tra |
-| Cấu hình thực tế | Môi trường đang chạy có đúng chính sách không? | Kho tệp không có đường công khai vượt kiểm soát |
-| Hành vi | Hành động được phép và bị cấm có kết quả đúng không? | A không đọc được bài B, người chấm đọc đúng phân công |
-| Vận hành | Kiểm soát còn đúng sau thay đổi hoặc sự cố không? | Thu hồi nhóm, cache và phục hồi không mở lại quyền |
+| Design | Does the mechanism address the right harm path? | All read paths pass through authorization policy or equivalent mechanism |
+| Implementation | Is the mechanism applied completely? | Download and export APIs do not bypass checks |
+| Actual configuration | Does the running environment match policy? | File store has no unguarded public path |
+| Behavior | Do permitted and forbidden actions yield correct outcomes? | A cannot read B's submission; graders read assigned ones |
+| Operations | Do controls remain valid after changes or incidents? | Group revocation, caches, and restores do not reopen permissions |
 
-Một mức bằng chứng minh họa cho kịch bản tác động cao có thể bao gồm rà soát thiết kế bởi người khác người triển khai, kiểm thử hành vi trên mọi đường truy cập và bằng chứng cấu hình môi trường phát hành. Đây là lựa chọn của tổ chức giả định, không phải một hệ mức chuẩn hóa.
+An illustrative evidence profile for a high-impact scenario might include design review by someone other than the implementer, behavioral testing across all access paths, and release environment configuration evidence. This is a choice of a hypothetical organization, not a standardized grading system.
 
-Không đổi tên những mức tự đặt thành chứng nhận hoặc tuyên bố tuân thủ một tiêu chuẩn.
+Do not rename self-defined levels into certifications or claims of compliance with an external standard.
 
-### 10.3. Rủi ro giảm chỉ khi kiểm soát có tác dụng đúng
+### 10.3. Risk Decreases Only When Controls Act Effectively
 
-Đối với R-01:
+For R-01:
 
-- Kiểm tra đăng nhập có thể chặn người chưa có danh tính hợp lệ.
-- Kiểm tra quyền theo bài mới xử lý hành vi của người đã đăng nhập ngoài phạm vi.
-- Giới hạn xuất có thể giảm số lượng dữ liệu bị lấy trong một thao tác.
-- Audit có thể hỗ trợ phát hiện và điều tra.
-- Mã hóa ổ đĩa xử lý một đường đọc dữ liệu khác.
+- Login checks can block users without a valid identity.
+- Per-submission authorization checks address out-of-scope actions by logged-in users.
+- Export limits can reduce the volume of data retrieved in a single action.
+- Auditing can support detection and investigation.
+- Disk encryption addresses a different data-reading vector.
 
-Một tập kiểm soát nhìn có vẻ đầy đủ vẫn có thể bỏ trống đường đe dọa chính. Khi đánh giá rủi ro còn lại, phải gắn tác dụng từng kiểm soát với kịch bản.
+A seemingly complete set of controls can still leave the primary threat path exposed. When assessing residual risk, tie each control's effect to the scenario.
 
-## 11. Bảng truy vết và điều kiện chấp nhận
+## 11. Traceability Table and Acceptance Conditions
 
-| Rủi ro | Mục tiêu bảo vệ | Yêu cầu | Bằng chứng chính | Bên xác nhận tác động |
+| Risk | Protection Objective | Requirements | Key Evidence | Impact Confirmer |
 | --- | --- | --- | --- | --- |
-| R-01 | Chỉ đúng đối tượng đọc được bài | SEC-01, SEC-02, SEC-04, SEC-05 | Ma trận quyền trên API, tải, xem trước và xuất | Chủ sở hữu chức năng nộp bài |
-| R-02 | Danh tính dịch vụ không sửa ngoài phạm vi | SEC-03, SEC-05 | Thử quyền danh tính dịch vụ và đối chiếu kết quả | Chủ sở hữu quy trình đánh giá |
-| R-03 | Giữ được nguồn phục hồi và khôi phục đúng hạn | SEC-05, SEC-06, SEC-07 | Thử quyền phá hủy và diễn tập phục hồi | Chủ sở hữu dịch vụ và vận hành |
+| R-01 | Only authorized parties read submissions | SEC-01, SEC-02, SEC-04, SEC-05 | Permission matrix across API, download, preview, and export | Submission feature owner |
+| R-02 | Service identity does not modify out of scope | SEC-03, SEC-05 | Service identity permission tests and result reconciliation | Assessment process owner |
+| R-03 | Preserve recovery sources and restore on time | SEC-05, SEC-06, SEC-07 | Destructive permission tests and recovery drills | Service and operations owners |
 
-Điều kiện chấp nhận nên phân biệt:
+Acceptance conditions should distinguish:
 
-- Yêu cầu đã đạt với bằng chứng.
-- Phát hiện còn mở.
-- Giả định chưa xác minh.
-- Rủi ro còn lại đã được người có thẩm quyền chấp nhận.
-- Ngoại lệ có thời hạn và điều kiện rà soát.
+- Requirements met with evidence.
+- Open findings.
+- Unverified assumptions.
+- Residual risk accepted by an authorized party.
+- Time-bound exceptions and review conditions.
 
-Đóng một phát hiện kỹ thuật không tự đóng mọi rủi ro liên quan. Sửa một endpoint vẫn có thể để lại đường tải khác. Ngược lại, một biện pháp giới hạn phạm vi có thể giảm rủi ro hiện tại dù việc sửa nguyên nhân gốc còn phải tiếp tục.
+Closing one technical finding does not automatically close all related risks. Fixing one endpoint may still leave another download path open. Conversely, a scope-limiting measure can reduce current risk while root-cause remediation continues.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Nhận định | Vấn đề | Cách diễn đạt hoặc xử lý tốt hơn |
+| Statement | Problem | Better Phrasing or Handling |
 | --- | --- | --- |
-| “Tin tặc là lỗ hổng” | Nhầm nguồn đe dọa với điểm yếu | Ghi tác nhân, hành động và điều kiện yếu riêng |
-| “Mất dữ liệu là threat đầy đủ” | Chỉ có hậu quả, chưa có sự kiện và đường đi | Nêu ai hoặc điều gì làm mất dữ liệu, qua điểm yếu nào |
-| “Có Internet là có lỗ hổng” | Nhầm bề mặt tiếp xúc với điểm yếu | Xác định chức năng nào thiếu kiểm soát |
-| “Nội bộ nên không có threat” | Bỏ qua người dùng hợp lệ, sai sót và tài khoản bị chiếm | Phân tích quyền và hành vi trong từng ranh giới |
-| “Đã đăng nhập thì không đọc trái phép được” | Nhầm xác thực với phân quyền | Kiểm tra quyền theo hành động và tài nguyên |
-| “Điểm yếu nghiêm trọng thì mọi nơi đều rủi ro cao như nhau” | Bỏ qua tài sản, quyền cần có và kiểm soát hiện tại | Đánh giá theo kịch bản và môi trường cụ thể |
-| “Chưa thấy khai thác nên tác động thấp” | Nhầm thiếu bằng chứng xảy ra với hậu quả nếu xảy ra | Tách khả năng, tác động và mức không chắc chắn |
-| “Có backup nên không lo rò rỉ” | Kiểm soát không xử lý hậu quả tiết lộ | Phân biệt phục hồi với bảo mật nội dung |
-| “Có log nên hành vi bị ngăn” | Nhầm phát hiện với phòng ngừa | Chỉ rõ nơi từ chối và vai trò của audit |
-| “Không quét thấy lỗi là hệ thống an toàn” | Kết luận vượt phạm vi bằng chứng | Ghi rõ phạm vi, giới hạn và phần chưa kiểm tra |
-| “Đã lên kế hoạch sửa là rủi ro đã giảm” | Nhầm dự kiến với hiệu lực thực tế | Chỉ cập nhật sau triển khai và xác minh |
-| “Điểm rủi ro 12 nghĩa là xác suất 12%” | Diễn giải sai thang thứ bậc | Dùng điểm theo đúng quy ước, không tạo độ chính xác giả |
+| "Hackers are a vulnerability" | Confuses threat source with weakness | Record actor, action, and weak condition separately |
+| "Data loss is a complete threat" | States only consequence, missing event and path | State who or what causes data loss, via which weakness |
+| "Internet-facing means vulnerable" | Confuses attack surface with vulnerability | Identify which function lacks controls |
+| "Internal-only means no threat" | Ignores legitimate users, mistakes, and compromised accounts | Analyze permissions and behaviors across each boundary |
+| "Logged in means cannot read unauthorized data" | Confuses authentication with authorization | Check permissions by action and resource |
+| "Critical vulnerability means high risk everywhere" | Ignores asset, required permissions, and existing controls | Assess per specific scenario and environment |
+| "No exploitation seen so impact is low" | Confuses lack of occurrence evidence with consequences if it occurs | Separate likelihood, impact, and uncertainty |
+| "Backups exist so no worry about leaks" | Control does not address disclosure consequences | Distinguish recovery from content confidentiality |
+| "Logs exist so the action is blocked" | Confuses detection with prevention | Specify where denial happens and the role of auditing |
+| "Scan found no issues so system is secure" | Conclusion exceeds evidence scope | State scope, limits, and untested areas |
+| "Fix is planned so risk is already reduced" | Confuses intent with actual effectiveness | Update only after implementation and verification |
+| "Risk score 12 means 12% probability" | Misinterprets ordinal scales | Use scores strictly by convention without false precision |
 
-## 13. Thực hành và tự đánh giá
+## 13. Practice and Self-Assessment
 
-### 13.1. Bài tập phân loại khái niệm
+### 13.1. Concept Classification Exercise
 
-Xem các phát biểu:
+Review the following statements:
 
-1. “API cập nhật điểm không kiểm tra người gọi có được phân công lớp đó.”
-2. “Một người chấm muốn sửa điểm của lớp ngoài phạm vi.”
-3. “Kết quả đánh giá của học viên bị thay đổi trái phép.”
-4. “Một tài khoản quản trị bị chiếm được dùng để xóa backup.”
-5. “Danh tính vận hành có thể xóa cả dữ liệu chính và mọi bản sao.”
+1. "The grade update API does not check if the caller is assigned to that class."
+2. "A grader wants to change grades of an out-of-scope class."
+3. "Student assessment results are altered without authorization."
+4. "A compromised admin account is used to delete backups."
+5. "An operational identity can delete both primary data and all copies."
 
-Hãy xác định phát biểu nào mô tả nguồn hoặc sự kiện đe dọa, điểm yếu hay tác động. Sau đó ghép chúng thành hai kịch bản có điều kiện và tài sản rõ ràng.
+Identify which statement describes a threat source or event, a vulnerability, or an impact. Then combine them into two scenarios with clear conditions and assets.
 
-Gợi ý:
+Hints:
 
-- Phát biểu 1 mô tả một điểm yếu phân quyền.
-- Phát biểu 2 mô tả nguồn và ý định; cần bổ sung hành động cụ thể.
-- Phát biểu 3 mô tả tác động về tính toàn vẹn.
-- Phát biểu 4 mô tả nguồn trong trạng thái bị chiếm và sự kiện phá hủy.
-- Phát biểu 5 mô tả điều kiện yếu về phạm vi quyền và khả năng phục hồi.
+- Statement 1 describes an authorization vulnerability.
+- Statement 2 describes a source and intent; add a specific action.
+- Statement 3 describes an integrity impact.
+- Statement 4 describes a compromised source and a destructive event.
+- Statement 5 describes a weak condition regarding permission scope and recoverability.
 
-### 13.2. Bài tập viết yêu cầu
+### 13.2. Requirement-Writing Exercise
 
-Với chức năng cập nhật điểm:
+For the grade update feature:
 
-1. Xác định tài sản và chủ sở hữu.
-2. Viết một sự kiện đe dọa có đường tiếp cận.
-3. Nêu điểm yếu đã biết hoặc giả định cần xác minh.
-4. Mô tả hậu quả kỹ thuật và hậu quả nghiệp vụ.
-5. Viết yêu cầu phân quyền có kết quả kiểm thử rõ.
-6. Viết yêu cầu audit không ghi dữ liệu vượt nhu cầu.
-7. Xác định bằng chứng cần có trước khi chấp nhận phát hành.
-8. Ghi rủi ro còn lại và người có thẩm quyền quyết định.
+1. Identify the asset and owner.
+2. Write a threat event with an access path.
+3. State a known vulnerability or assumption to verify.
+4. Describe technical and business consequences.
+5. Write an authorization requirement with clear test outcomes.
+6. Write an audit requirement that does not log excessive data.
+7. Identify evidence needed before approving release.
+8. Record residual risk and the authorized decision-maker.
 
-Một yêu cầu mẫu:
+A sample requirement:
 
-> API cập nhật điểm phải kiểm tra người gọi có vai trò và phân công còn hiệu lực đối với lớp và lần đánh giá đích. Yêu cầu ngoài phân công phải bị từ chối và không làm thay đổi dữ liệu. Kiểm chứng bằng tài khoản thử có vai trò đúng nhưng không được phân công, cùng phép thử hợp lệ trên lớp được giao; lưu kết quả và sự kiện audit không chứa bí mật.
+> The grade update API must verify that the caller holds a valid role and active assignment for the target class and assessment. Requests outside assigned scope must be denied without modifying data. Verify using a test account with the right role but no assignment, alongside a valid test on an assigned class; retain results and audit events containing no secrets.
 
-Yêu cầu này rõ hơn “chỉ người có quyền được sửa điểm” vì nêu đối tượng phân quyền, điều kiện và cách quan sát việc từ chối.
+This requirement is clearer than "only authorized people can change grades" because it specifies the authorization target, conditions, and how denial is observed.
 
-### 13.3. Câu hỏi tự kiểm tra
+### 13.3. Self-Check Questions
 
-- Tôi có tách tác nhân, hành động, điểm yếu và hậu quả không?
-- Kịch bản có điều kiện tiếp cận và môi trường cụ thể không?
-- Điểm yếu đã được xác nhận hay mới là giả định?
-- Tác động có gắn với dữ liệu, thời điểm và mục tiêu nghiệp vụ không?
-- Kiểm soát được chọn ngăn đường xảy ra hay chỉ giúp phát hiện hoặc phục hồi?
-- Yêu cầu có phép thử cả hành vi hợp lệ lẫn bị cấm không?
-- Bằng chứng có phản ánh cấu hình đang chạy và mọi đường liên quan không?
-- Kết luận có vượt quá phạm vi dữ liệu hoặc phép thử đã thực hiện không?
+- Did I separate actor, action, weakness, and consequences?
+- Does the scenario include specific access conditions and environment?
+- Is the vulnerability confirmed or still an assumption?
+- Is impact tied to data, timing, and business objectives?
+- Does the chosen control prevent the occurrence path or only aid detection or recovery?
+- Does the requirement test both permitted and forbidden behaviors?
+- Does the evidence reflect running configuration and all related paths?
+- Does the conclusion stay within the tested data and scope?
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Threat mô tả nguồn hoặc sự kiện có thể gây hại. Vulnerability mô tả điều kiện yếu có thể bị lợi dụng hoặc bị kích hoạt. Impact mô tả hậu quả đối với tài sản và mục tiêu nghiệp vụ. Một kịch bản rủi ro cần nối ba khái niệm với đường tiếp cận, điều kiện, kiểm soát và bằng chứng.
+Threat describes a source or event that can cause harm. Vulnerability describes a weak condition that can be exploited or triggered. Impact describes the consequences to assets and business objectives. A risk scenario must connect all three concepts with access paths, conditions, controls, and evidence.
 
-Yêu cầu bảo mật được xây dựng từ cơ chế gây hại và hậu quả cần giới hạn. Mức đảm bảo đến từ độ phù hợp và chất lượng của bằng chứng thiết kế, triển khai, kiểm thử và vận hành. Các kết luận cần giữ đúng phạm vi và ghi rõ phần còn chưa biết.
+Security requirements are built from harm mechanisms and consequences that need limiting. Assurance comes from the relevance and quality of design, implementation, testing, and operational evidence. Conclusions must stay properly scoped and explicitly record what remains unknown.

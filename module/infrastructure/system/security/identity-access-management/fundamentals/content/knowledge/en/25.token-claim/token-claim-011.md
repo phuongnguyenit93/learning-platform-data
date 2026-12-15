@@ -1,43 +1,43 @@
-# Token introspection
+# Token Introspection
 
-Một API nhận access token từ ứng dụng khách. Nếu token là một chuỗi opaque, API không thể đọc các claim từ chuỗi ấy. Nếu token là JWT, kiểm tra chữ ký tại chỗ cũng chưa tự trả lời được liệu hệ thống cấp quyền đã thu hồi token hay chưa. Token introspection cung cấp một cách để API hỏi hệ thống phát hành về trạng thái và thông tin của token.
+An API receives an access token from a client application. If the token is an opaque string, the API cannot read claims from that string. If the token is a JWT, verifying its signature locally also does not answer whether the authorization system has revoked the token. Token introspection provides a way for an API to ask the issuing system about a token's status and information.
 
-Trong IAM, introspection giúp đưa thông tin từ hệ thống quản lý vòng đời token vào quyết định truy cập. Tuy nhiên, nó không thay thế toàn bộ phân quyền của ứng dụng và cũng không tự bảo đảm mọi thay đổi quyền được phản ánh tức thời.
+In IAM, introspection brings information from the token lifecycle management system into the access decision. However, it does not replace all application authorization logic, nor does it automatically guarantee all permission changes take effect immediately.
 
-## 1. Introspection là một trao đổi giữa các hệ thống
+## 1. Introspection Is a System-to-System Exchange
 
-OAuth 2.0 Token Introspection cho phép resource server được cấp quyền hỏi Authorization Server về một token, nhận trạng thái cùng metadata liên quan. Giao thức được định nghĩa trong [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html).
+OAuth 2.0 Token Introspection lets an authorized resource server ask the Authorization Server about a token, receiving its status and associated metadata. The protocol is defined in [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html).
 
-Các bên trong một triển khai minh họa gồm:
+Parties in an illustrative deployment include:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Client | Nhận access token rồi trình token khi gọi API |
-| Resource Server | Bảo vệ tài nguyên, gọi introspection và quyết định cho phép thao tác |
-| Authorization Server | Kiểm tra trạng thái token và trả thông tin phù hợp cho bên hỏi |
-| Người dùng hoặc workload | Chủ thể hoặc bên có quyền liên quan tới luồng cấp token |
+| Client | Obtains an access token and presents it when calling the API |
+| Resource Server | Protects resources, calls introspection, and decides whether to allow the action |
+| Authorization Server | Checks token status and returns appropriate information to the caller |
+| User or workload | Subject or party whose rights relate to the token issuance flow |
 
-Ví dụ, ứng dụng quản lý đơn hàng gửi token tới API đơn hàng. API dùng danh tính dịch vụ của mình để gọi endpoint introspection đã cấu hình. Trình duyệt không cần biết credential nội bộ của API, và không được nhúng credential đó vào mã frontend.
+For example, an order management app sends a token to the orders API. The API uses its own service identity to call the configured introspection endpoint. The browser does not need to know the API's internal credentials, and those credentials must never be embedded in frontend code.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant R as API đơn hàng
+    participant R as Orders API
     participant A as Authorization Server
-    C->>R: Request kèm access token
-    R->>A: Introspection, API xác thực chính mình
-    A-->>R: Trạng thái và metadata được phép xem
-    R->>R: Kiểm tra scope, tenant và quyền trên tài nguyên
-    R-->>C: Dữ liệu hoặc phản hồi từ chối
+    C->>R: Request with access token
+    R->>A: Introspection, API authenticates itself
+    A-->>R: Status and permitted metadata
+    R->>R: Check scope, tenant, and resource permissions
+    R-->>C: Data or denial response
 ```
 
-Hai việc cần phân biệt trong sơ đồ là: API xác thực chính nó để được hỏi, còn access token do client gửi là đối tượng đang được hỏi. Không lấy việc API có credential introspection hợp lệ làm bằng chứng rằng access token của người dùng hợp lệ.
+Two actions to distinguish in the diagram are: the API authenticates itself in order to query, while the access token sent by the client is the subject of the query. Never treat the fact that the API has valid introspection credentials as proof that the user's access token is valid.
 
-## 2. Request và response cơ bản
+## 2. Basic Request and Response
 
-Request introspection dùng POST với dữ liệu form, có tham số `token`; `token_type_hint` là gợi ý tùy chọn. Response thành công ở mức giao thức là JSON với trường boolean `active` bắt buộc. Cấu trúc này được quy định tại [RFC 7662, mục 2.1–2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.1).
+An introspection request uses POST with form data containing the `token` parameter; `token_type_hint` is an optional hint. A protocol-level successful response is JSON with a required boolean `active` field. This structure is specified in [RFC 7662, Sections 2.1–2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.1).
 
-Ví dụ dưới đây chỉ minh họa thông điệp; token và credential đều là giá trị giả:
+The example below illustrates message format only; both token and credentials are dummy values:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -49,11 +49,11 @@ Accept: application/json
 token=opaque-example-only&token_type_hint=access_token
 ```
 
-Trong một tích hợp thật, HTTP client phải mã hóa form đúng cách. Không ghép trực tiếp một token tùy ý vào chuỗi request rồi giả định các ký tự đặc biệt không ảnh hưởng nội dung.
+In a real integration, the HTTP client must form-encode properly. Never concatenate an arbitrary token directly into a request string and assume special characters will not affect the payload.
 
-Giá trị `token_type_hint=access_token` hỗ trợ tra cứu, không phải bằng chứng token thật sự thuộc loại access token. Bên nhận vẫn phải tuân thủ hợp đồng về loại token; không coi việc gửi một hint là đã xác thực loại token đó.
+The value `token_type_hint=access_token` aids lookup, not proof that the token actually belongs to the access token type. The recipient must still follow the token-type contract; never treat sending a hint as having validated that token type.
 
-Một response minh họa:
+An illustrative response:
 
 ```json
 {
@@ -66,9 +66,9 @@ Một response minh họa:
 }
 ```
 
-Ví dụ này cố ý không liệt kê mọi trường có thể xuất hiện. API cần biết hợp đồng dữ liệu của mình: trường nào được bên phát hành trả về, trường nào bắt buộc cho quyết định truy cập và cách xử lý khi thiếu.
+This example intentionally omits listing every possible field. The API must know its data contract: which fields are returned by the issuer, which are required for access decisions, and how missing fields are handled.
 
-Trong trường hợp token không active hoặc bên hỏi không được xem token cụ thể ấy, một response có thể là:
+When a token is inactive or the caller is not permitted to inspect that specific token, a response may be:
 
 ```http
 HTTP/1.1 200 OK
@@ -77,167 +77,167 @@ Content-Type: application/json
 {"active":false}
 ```
 
-HTTP `200` ở đây nói rằng yêu cầu introspection đã được xử lý, không có nghĩa access token được chấp nhận để truy cập API.
+HTTP `200` here indicates the introspection request was processed, not that the access token is accepted to access the API.
 
-## 3. Diễn giải `active` đúng phạm vi
+## 3. Interpreting `active` Within the Right Scope
 
-`active` phản ánh trạng thái token theo dữ liệu và quy tắc của Authorization Server, trong ngữ cảnh bên hỏi. Các kiểm tra có thể liên quan tới thời hạn, thu hồi và nơi token được sử dụng. Các metadata khác là tùy chọn trong chuẩn; không thể mặc định response nào cũng có đầy đủ `sub`, `aud`, `iss` hay `exp`. Xem [RFC 7662, mục 2.2 và 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2).
+`active` reflects token status per the Authorization Server's data and rules, within the caller's context. Checks may involve expiration, revocation, and where the token is used. Other metadata is optional in the specification; one cannot assume every response contains full `sub`, `aud`, `iss`, or `exp` fields. See [RFC 7662, Sections 2.2 and 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2).
 
-Khi thiết kế API, hãy xem `active: true` là một đầu vào đã xác thực qua kênh tin cậy, sau đó kiểm tra tiếp theo chính sách ứng dụng. Ví dụ, một token active chỉ có `orders.read` không đủ để sửa đơn hàng.
+When designing an API, treat `active: true` as an input authenticated over a trusted channel, then evaluate application policy. For example, an active token with only `orders.read` is insufficient to modify orders.
 
-| Kết quả quan sát | Quyết định của API trong ví dụ |
+| Observed result | API decision in the example |
 |---|---|
-| `active: false` | Không sử dụng token để cấp quyền |
-| `active: true`, có `orders.read` | Có thể tiếp tục kiểm tra thao tác đọc |
-| `active: true`, thiếu `orders.update` | Không cho phép thao tác cập nhật |
-| `active: true`, dữ liệu tenant không phù hợp | Không truy cập đơn hàng của tenant khác |
-| Thiếu `active` hoặc nhận chuỗi `"true"` thay boolean | Không coi là kết quả introspection hợp lệ |
-| JSON hỏng hoặc response không đúng hợp đồng | Xử lý lỗi xác thực, không suy ra token active |
+| `active: false` | Do not use token to grant access |
+| `active: true`, has `orders.read` | Can proceed to check read operation |
+| `active: true`, lacks `orders.update` | Deny update operation |
+| `active: true`, tenant data mismatch | Deny access to another tenant's order |
+| Missing `active` or string `"true"` instead of boolean | Do not treat as a valid introspection result |
+| Malformed JSON or non-conforming response | Handle as validation failure; do not infer token is active |
 
-Không suy luận lý do cụ thể từ `active: false`. API có thể chưa phân biệt được token hết hạn, bị thu hồi, không tồn tại, gửi sai issuer hoặc nằm ngoài quyền xem của bên hỏi. Giao diện người dùng và log nội bộ không nên tự khẳng định một lý do mà response không cung cấp.
+Do not infer a specific reason from `active: false`. The API may not be able to distinguish expired, revoked, non-existent, wrong issuer, or out-of-scope for the querying party. User interfaces and internal logs should not assert a reason the response did not provide.
 
-Một số thông tin cần hiểu theo hợp đồng triển khai:
+Several fields must be interpreted per the deployment contract:
 
-- `scope` là phạm vi được cấp, không phải danh sách mọi quyền nghiệp vụ của người dùng.
-- `client_id` nhận diện client liên quan tới việc yêu cầu token, không mặc nhiên là subject người dùng.
-- `sub` cần được diễn giải trong đúng miền danh tính; workload không nên bị gắn nhầm thành tài khoản nhân viên.
-- `aud` và `iss`, khi được sử dụng, phải phù hợp với resource server và cấu hình tin cậy.
-- Các mốc thời gian như `exp` dùng đơn vị theo hợp đồng chuẩn, không được nhầm giây Unix với mili giây của một API lập trình.
+- `scope` is the granted scope, not a list of all user business permissions.
+- `client_id` identifies the client associated with the token request, not automatically the human subject.
+- `sub` must be interpreted in the right identity domain; workloads must not be mistakenly linked to employee accounts.
+- `aud` and `iss`, when used, must match the resource server and trust configuration.
+- Timestamps like `exp` use units defined by the standard contract; never confuse Unix seconds with programming API milliseconds.
 
-Nếu API cần một dữ kiện để phân quyền nhưng Authorization Server không trả nó, hãy sửa hợp đồng tích hợp hoặc tìm nguồn chính sách phù hợp. Không tự điền một quyền mặc định rộng hơn chỉ để request đi tiếp.
+If the API needs a fact for authorization that the Authorization Server does not return, update the integration contract or use an appropriate policy source. Never fill in a broader default permission just to keep requests moving.
 
-## 4. Introspection khác decode và xác minh JWT tại chỗ
+## 4. Introspection Differs from Decoding and Local JWT Verification
 
-Ba thao tác thường bị đánh đồng nhưng có mục đích khác nhau:
+Three operations are often conflated despite having distinct purposes:
 
-| Thao tác | Kết quả chính | Giới hạn |
+| Operation | Primary outcome | Limitation |
 |---|---|---|
-| Decode JWT | Đọc header và payload | Chưa chứng minh nguồn gốc hoặc tính hợp lệ |
-| Xác minh JWT tại API | Đánh giá mật mã và ràng buộc token theo cấu hình | Không tự truy vấn mọi thay đổi trạng thái ở hệ thống cấp quyền |
-| Introspection | Nhận thông tin trạng thái qua trao đổi với hệ thống có thẩm quyền | Phụ thuộc endpoint, dữ liệu trạng thái và chính sách cache |
+| Decode JWT | Reads header and payload | Does not prove origin or validity |
+| Verify JWT at API | Evaluates cryptography and token constraints per config | Does not automatically query every state change at the issuing system |
+| Introspection | Obtains status information via exchange with an authoritative system | Depends on endpoint, state data, and cache policy |
 
-Introspection không chỉ dành cho opaque token. Một Authorization Server cũng có thể hỗ trợ introspection cho token có cấu trúc. Ngược lại, không phải issuer phát JWT nào cũng cung cấp endpoint này hoặc theo dõi trạng thái từng token.
+Introspection is not restricted to opaque tokens. An Authorization Server can also support introspection for structured tokens. Conversely, not every JWT issuer exposes this endpoint or tracks per-token state.
 
-Lựa chọn kiến trúc cần dựa vào yêu cầu cụ thể. API có lưu lượng lớn và token ngắn hạn có thể ưu tiên xác minh tại chỗ. Một thao tác quản trị nhạy cảm có thể cần truy vấn trạng thái mới hơn hoặc kiểm tra chính sách trực tuyến. Đây là quyết định thiết kế, không phải quy tắc rằng mọi API phải gọi introspection ở mỗi request.
+Architectural choices must rest on specific requirements. High-traffic APIs with short-lived tokens may favor local verification. Sensitive administrative actions may require querying fresher state or evaluating online policies. This is a design decision, not a rule that every API must call introspection on every request.
 
-Nếu kết hợp hai cách, cần định nghĩa rõ vai trò từng kết quả. Không dùng JWT decode chưa xác thực để bổ sung quyền còn thiếu trong response introspection. Cũng không tự chuyển sang một chế độ kiểm tra yếu hơn khi endpoint introspection lỗi, trừ khi có thiết kế thay thế đã được đánh giá rõ về khả năng thu hồi và phạm vi truy cập.
+If combining both methods, define each result's role explicitly. Never use an unverified decoded JWT to supply missing permissions in an introspection response. Also do not automatically fall back to a weaker check mode when the introspection endpoint fails, unless a fallback design has been explicitly evaluated for revocation and access scope.
 
-## 5. Endpoint introspection là một phần của ranh giới tin cậy
+## 5. The Introspection Endpoint Is Part of the Trust Boundary
 
-API gửi token cho endpoint introspection, nên việc chọn đúng endpoint cũng là quyết định bảo vệ credential. Endpoint phải đến từ cấu hình hoặc metadata của hệ thống đã được phê duyệt, không lấy từ tham số request hay một URL do client tự chỉ định.
+The API sends tokens to the introspection endpoint, so choosing the right endpoint is also a credential-protection decision. The endpoint must come from approved system configuration or metadata, never from a request parameter or client-specified URL.
 
-Các biện pháp triển khai cần phục vụ những mục tiêu rõ ràng:
+Implementation controls must serve explicit goals:
 
-| Mục tiêu | Biện pháp thiết kế |
+| Goal | Design measure |
 |---|---|
-| Gửi token tới đúng hệ thống | Cố định nguồn cấu hình endpoint và xác minh kết nối HTTPS |
-| Chỉ dịch vụ được phép mới được hỏi | Credential riêng cho API, giới hạn quyền introspection |
-| Hạn chế lộ token | Không đặt token trong URL, log hoặc tracing không được kiểm soát |
-| Bảo vệ credential của API | Lưu trong hệ thống quản lý secret, có kế hoạch xoay vòng |
-| Hạn chế dò token và quá tải | Rate limit, giới hạn kích thước request và kiểm soát concurrency |
-| Giảm dữ liệu cá nhân bị lộ | Chỉ trả và chỉ lưu các trường cần cho resource server |
+| Send tokens to the right system | Pin endpoint config source and verify HTTPS connection |
+| Allow only authorized services to query | Dedicated credentials per API; restrict introspection scope |
+| Limit token leakage | Do not place tokens in URLs, uncontrolled logs, or traces |
+| Protect API credentials | Store in secret management with a rotation plan |
+| Mitigate token probing and overload | Rate limits, request size limits, and concurrency controls |
+| Minimize personal data exposure | Return and store only fields needed by the resource server |
 
-Bearer token cần được bảo vệ cả khi truyền và khi lưu vì bên sở hữu token có thể dùng nó để truy cập tài nguyên. Xem [RFC 6750, mục 5](https://www.rfc-editor.org/rfc/rfc6750.html#section-5).
+Bearer tokens must be protected both in transit and at rest because whoever holds the token can use it to access resources. See [RFC 6750, Section 5](https://www.rfc-editor.org/rfc/rfc6750.html#section-5).
 
-Không gửi token thật lên công cụ decode hoặc chẩn đoán công cộng. Trong quá trình hỗ trợ sự cố, nên dùng correlation ID và mã lỗi; chỉ thu thập dữ liệu nhạy cảm khi có phạm vi lưu trữ, truy cập và thời hạn rõ ràng.
+Never submit real tokens to public decoding or diagnostic tools. During incident support, use correlation IDs and error codes; collect sensitive data only with explicit storage scope, access controls, and retention limits.
 
-Quyền được gọi endpoint cũng nên tuân theo nguyên tắc ít quyền nhất. Một API chỉ cần đọc trạng thái token liên quan tới mình không nên được cấp quyền quản trị người dùng hoặc phát hành token mới chỉ để phục vụ introspection.
+Authorization to call the endpoint should also follow least privilege. An API that only needs to read token status relevant to itself should not be granted user-admin or token-issuance privileges merely to perform introspection.
 
-## 6. Cache tạo ra khoảng trễ nhìn thấy việc thu hồi
+## 6. Caching Introduces Delay in Observing Revocation
 
-Gọi introspection ở mọi request làm tăng số kết nối và độ trễ. Cache kết quả có thể giảm chi phí, nhưng đồng thời kéo dài thời gian API dùng thông tin cũ. Nếu response có `exp`, không được giữ kết quả cache qua thời điểm đó. Xem [RFC 7662, mục 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+Calling introspection on every request increases connections and latency. Caching results can reduce cost, yet simultaneously extends how long the API uses stale data. If the response includes `exp`, never retain cached entries past that point. See [RFC 7662, Section 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
 
-Xét một chính sách giả định có thời gian cache tối đa là 30 giây:
+Consider a hypothetical policy with a maximum cache time of 30 seconds:
 
 ```text
-10:00:00  API nhận active=true và lưu cache
-10:00:05  Authorization Server ghi nhận thu hồi token
-10:00:10  API dùng cache còn hạn, chưa biết việc thu hồi
-10:00:30  Cache hết hạn; lần kiểm tra mới có thể thấy active=false
+10:00:00  API receives active=true and caches it
+10:00:05  Authorization Server records token revocation
+10:00:10  API uses valid cache entry, unaware of revocation
+10:00:30  Cache expires; a new check can see active=false
 ```
 
-Khoảng trễ trong ví dụ là hệ quả của thiết kế cache, không phải bằng chứng endpoint introspection bị lỗi. Trong hệ thống phân tán thật, thời gian cập nhật dữ liệu trạng thái còn có thể ảnh hưởng kết quả.
+The delay in the example is a consequence of cache design, not proof that the introspection endpoint malfunctioned. In real distributed systems, state propagation times can also affect the outcome.
 
-Một công thức minh họa khi có `exp` là:
+An illustrative formula when `exp` is present:
 
 ```text
 cacheValidUntil = min(responseReceivedAt + maxCacheTTL, tokenExpiration)
 ```
 
-Đây là chính sách cache của ví dụ, không phải một TTL cố định do OAuth quy định. Khi không có `exp`, cần một giới hạn cache hữu hạn đã được thiết kế; không được giữ `active: true` vĩnh viễn.
+This is the example's caching policy, not a fixed TTL mandated by OAuth. When `exp` is absent, a finite designed cache limit is required; never keep `active: true` forever.
 
-Một số chi tiết triển khai dễ bỏ sót:
+Several easily overlooked implementation details:
 
-- Ràng buộc cache với đúng Authorization Server, danh tính bên hỏi và ngữ cảnh tài nguyên có ảnh hưởng tới response.
-- Không chia sẻ một kết quả giữa các tenant chỉ vì token có cùng dạng chuỗi.
-- Bảo vệ cache như dữ liệu xác thực; token nguyên vẹn không nên xuất hiện trong metric label hoặc log khóa cache.
-- Giới hạn dung lượng và thời gian sống của negative cache để token rác không làm đầy bộ nhớ.
-- Gộp các lần tra cứu đồng thời cho cùng ngữ cảnh khi phù hợp để tránh nhiều request cache miss cùng gọi endpoint.
-- Không tự gia hạn dữ liệu cache hết hạn chỉ vì mạng đang lỗi.
+- Bind cache entries to the exact Authorization Server, caller identity, and resource context affecting the response.
+- Do not share a cached result across tenants merely because tokens have the same string format.
+- Protect caches like authentication data; raw tokens should never appear in metric labels or cache-key logs.
+- Bound the capacity and lifetime of negative caches so junk tokens cannot exhaust memory.
+- Coalesce concurrent lookups for the same context when appropriate to prevent multiple cache-miss requests from storming the endpoint.
+- Do not automatically extend expired cache entries just because the network is failing.
 
-TTL phải phản ánh mức trễ thu hồi mà nghiệp vụ chấp nhận. Một giá trị hợp lý cho đọc danh mục công khai nội bộ có thể không phù hợp cho thao tác nâng đặc quyền hoặc chuyển tiền.
+The TTL must reflect the revocation delay the business accepts. A value reasonable for reading internal public catalogs may be unacceptable for privilege escalation or funds transfers.
 
-## 7. Phân biệt introspection, revocation và logout
+## 7. Distinguishing Introspection, Revocation, and Logout
 
-Introspection hỏi trạng thái; revocation yêu cầu vô hiệu hóa token theo cơ chế được hỗ trợ. RFC 7009 định nghĩa endpoint thu hồi và lưu ý hệ thống phân tán có thể có độ trễ lan truyền trạng thái. Xem [RFC 7009, mục 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
+Introspection queries status; revocation requests token invalidation per supported mechanisms. RFC 7009 defines the revocation endpoint and notes that distributed systems can experience state propagation delay. See [RFC 7009, Section 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
 
-Logout còn có thể chỉ kết thúc phiên tại một ứng dụng hoặc xóa cookie ở trình duyệt. Không thể mặc định một lần logout đã thu hồi mọi access token, mọi refresh token và mọi phiên ở các ứng dụng khác.
+Logout may also only end a session at one application or clear browser cookies. One cannot assume a single logout has revoked all access tokens, all refresh tokens, and all sessions across other applications.
 
-Ví dụ, khi nhân viên nghỉ việc, hệ thống cần phối hợp nhiều việc: vô hiệu hóa tài khoản theo chính sách, xử lý phiên và token, cập nhật quyền ở ứng dụng, và kiểm tra thời gian API còn dùng cache. Introspection chỉ giúp API nhìn thấy những thay đổi mà Authorization Server thực sự phản ánh vào trạng thái hoặc metadata.
+For instance, when an employee leaves, the system must coordinate multiple steps: disabling the account per policy, handling sessions and tokens, updating application permissions, and checking how long APIs still use caches. Introspection only lets APIs observe changes that the Authorization Server actually reflects in token status or metadata.
 
-Tương tự, xóa người dùng khỏi nhóm không chắc lập tức làm mọi access token thành inactive. Nếu hệ thống tiếp tục coi token cũ là active với scope cũ, API không thể tự suy ra quyền mới chỉ nhờ thêm một lời gọi introspection. Hợp đồng về cập nhật quyền phải được thiết kế và kiểm thử riêng.
+Similarly, removing a user from a group may not immediately mark all access tokens inactive. If the system continues considering old tokens active with old scopes, the API cannot infer new permissions simply by adding an introspection call. Contracts for permission updates must be designed and tested separately.
 
-## 8. Phân biệt token bị từ chối với dịch vụ kiểm tra gặp lỗi
+## 8. Distinguishing a Rejected Token from a Failing Verification Service
 
-Có ít nhất hai request HTTP trong luồng: client gọi API và API gọi introspection. Mã lỗi ở request thứ hai không được sao chép máy móc sang request thứ nhất.
+There are at least two HTTP requests in the flow: client calls API, and API calls introspection. Status codes from the second request must not be copied mechanically to the first.
 
-| Tình huống | Ý nghĩa đối với API |
+| Situation | Meaning for the API |
 |---|---|
-| Introspection trả `200` và `active: false` | Không dùng token để cấp quyền |
-| Introspection từ chối credential của API | API chưa được xác thực đúng để hỏi; cần kiểm tra tích hợp |
-| Timeout, DNS lỗi hoặc TLS lỗi | Chưa có kết luận hợp lệ về trạng thái token từ lần gọi này |
-| `active: true` nhưng thiếu scope cần thiết | Token có thể active, nhưng thao tác không được cấp quyền |
-| JSON response sai cấu trúc | Không thể sử dụng làm kết quả xác thực |
+| Introspection returns `200` and `active: false` | Do not use token to grant access |
+| Introspection rejects the API's credentials | API is not properly authenticated to query; inspect integration |
+| Timeout, DNS error, or TLS error | No valid conclusion about token state from this call |
+| `active: true` but lacks required scope | Token may be active, yet the operation is unauthorized |
+| Malformed JSON response | Cannot be used as a validation result |
 
-Với Bearer authentication ở API tài nguyên, RFC 6750 phân biệt `invalid_token`, thường đi với `401`, và `insufficient_scope`, thường đi với `403`. Xem [RFC 6750, mục 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1). Một lỗi mạng khi hỏi introspection không tự chứng minh token đã bị thu hồi.
+For Bearer authentication at resource APIs, RFC 6750 distinguishes `invalid_token` (commonly `401`) and `insufficient_scope` (commonly `403`). See [RFC 6750, Section 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1). A network error while querying introspection does not by itself prove the token was revoked.
 
-Về thiết kế vận hành, API nên giữ nguyên điều kiện xác thực: khi không có kết quả kiểm tra hợp lệ và cũng không có dữ liệu cache còn hiệu lực theo chính sách, không cấp quyền cho request chỉ vì hệ thống kiểm tra đang lỗi. Có thể trả lỗi phụ thuộc dịch vụ, chẳng hạn `503`, theo hợp đồng API; đây là lựa chọn vận hành, không phải giá trị `active: false` do Authorization Server trả về.
+Operationally, the API should preserve verification guarantees: without a valid check result or a policy-compliant valid cache entry, do not grant access merely because the verification service is failing. A dependency error such as `503` may be returned per API contract; that is an operational choice, not an `active: false` returned by the Authorization Server.
 
-Timeout cần nằm trong ngân sách độ trễ của request. Retry phải có giới hạn và chỉ dùng khi phù hợp với loại lỗi; retry liên tục khi credential sai không giúp phục hồi và có thể làm quá tải hệ thống. Circuit breaker có thể hạn chế số lần gọi tới dependency đang lỗi, nhưng không phải lý do để bỏ qua kiểm tra token.
+Timeouts must fit within the request latency budget. Retries must be bounded and used only for appropriate error types; endlessly retrying when credentials are invalid will not recover and can overload systems. Circuit breakers can limit calls to a failing dependency, but are never a reason to skip token validation.
 
-## 9. Áp dụng kết quả vào phân quyền của tài nguyên
+## 9. Applying Results to Resource Authorization
 
-Một request cập nhật đơn hàng có thể cần các điều kiện sau:
+An order-update request might require the following conditions:
 
 ```text
-Token được xác nhận active qua nguồn tin cậy
-        AND phạm vi sử dụng phù hợp với API
-        AND có scope orders.update
-        AND subject thuộc tenant của đơn hàng
-        AND chính sách cho phép sửa trạng thái đơn hàng hiện tại
+Token confirmed active via trusted source
+        AND usage scope matches the API
+        AND has scope orders.update
+        AND subject belongs to the order's tenant
+        AND policy permits modifying the order's current status
 ```
 
-Scope phải được xử lý như các giá trị riêng theo hợp đồng, không tìm bằng phép chứa chuỗi tùy ý. Ví dụ, chuỗi `orders.update-any` không được tự coi là `orders.update` chỉ vì có cùng tiền tố.
+Scopes must be handled as distinct contract values, never matched with arbitrary substring containment. For instance, `orders.update-any` must never be treated as `orders.update` merely because it shares a prefix.
 
-Một service có quyền đọc đơn hàng cũng không mặc nhiên có quyền đọc đơn hàng của mọi tenant. API cần kiểm tra ràng buộc tài nguyên sau khi đã xác thực token; trạng thái active không thay thế kiểm tra sở hữu, phân tách tenant hoặc yêu cầu phê duyệt.
+A service authorized to read orders also does not implicitly have permission to read orders of every tenant. The API must verify resource constraints after authenticating the token; active status does not replace ownership checks, tenant isolation, or approval requirements.
 
-Đối với thao tác đặc quyền, hãy xác định rõ thông tin nào đến từ token, thông tin nào đến từ nguồn chính sách hiện tại và yêu cầu độ mới của mỗi nguồn. Điều này giúp tránh tình trạng dùng kết quả introspection như một quyết định “allow” chung cho mọi endpoint.
+For privileged actions, identify explicitly which facts come from the token, which come from current policy sources, and the freshness requirement for each source. This prevents treating an introspection result as a blanket "allow" across all endpoints.
 
-## 10. Tự kiểm tra các trường hợp quan trọng
+## 10. Self-Check of Key Cases
 
-Với API đơn hàng dùng introspection, một bộ tình huống thiết kế nên bao gồm:
+For the orders API using introspection, a design test suite should include:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Token active, đúng ngữ cảnh, đủ scope và đúng tenant | Cho phép thao tác phù hợp |
-| Token inactive nhưng introspection trả HTTP `200` | Từ chối token |
-| API dùng credential introspection sai | Báo lỗi tích hợp, không cấp quyền bằng token chưa kiểm tra |
-| Token active nhưng thiếu `orders.update` | Từ chối cập nhật |
-| Response thiếu `active` hoặc sai kiểu dữ liệu | Không chấp nhận response làm bằng chứng xác thực |
-| Token bị thu hồi trong lúc cache còn hạn | Hành vi đúng với khoảng trễ thu hồi đã công bố |
-| Cache hết hạn và endpoint timeout | Không tự kéo dài quyền từ cache cũ |
-| Response chứa dữ liệu khác nhau cho hai API | Cache không làm lẫn ngữ cảnh bên hỏi |
-| Request chứa token rất lớn hoặc nhiều token ngẫu nhiên | Giới hạn tài nguyên xử lý và cache hoạt động |
-| Người dùng logout nhưng token chưa được thu hồi | Không tuyên bố token đã vô hiệu nếu hệ thống chưa thực hiện việc đó |
+| Active token, right context, sufficient scope, right tenant | Allow appropriate operation |
+| Inactive token even though introspection returns HTTP `200` | Reject token |
+| API uses wrong introspection credentials | Report integration error; do not grant access via unverified token |
+| Active token lacking `orders.update` | Deny update |
+| Response missing `active` or wrong data type | Reject response as validation evidence |
+| Token revoked while cache still valid | Behavior matches published revocation latency |
+| Cache expired and endpoint times out | Do not extend access from stale cache |
+| Responses contain different data for two APIs | Cache does not mix caller contexts |
+| Request carries huge token or many random tokens | Processing resource and cache limits hold |
+| User logs out but token not yet revoked | Do not claim token is invalidated if system did not do so |
 
-Token introspection có giá trị khi được đặt trong một hợp đồng rõ ràng giữa API và Authorization Server: nguồn trạng thái nào có thẩm quyền, bên nào được hỏi, thông tin nào được trả, cache bao lâu và quyết định truy cập cần thêm những điều kiện gì. Hiểu được các điểm này giúp kiểm soát vòng đời quyền mà vẫn nhìn rõ chi phí về độ trễ và tính sẵn sàng.
+Token introspection is valuable when placed within an explicit contract between API and Authorization Server: which status source is authoritative, who may query, what information is returned, how long it is cached, and which additional conditions access decisions require. Understanding these points controls permission lifecycles while keeping latency and availability costs clear.

@@ -1,381 +1,381 @@
-# Session test: kiểm chứng vòng đời và thuộc tính bảo mật của phiên
+# Session testing: verifying session lifecycle and security properties
 
-## 1. Mục tiêu của kiểm thử phiên
+## 1. Objective of session testing
 
-Đăng nhập thành công chưa chứng minh phiên được quản lý an toàn. Một hệ thống có thể cấp đúng quyền lúc đăng nhập nhưng vẫn chấp nhận định danh phiên cũ sau logout, không thu hồi quyền đã thay đổi hoặc để refresh token kéo dài truy cập ngoài giới hạn cho phép.
+Successful login does not prove sessions are managed securely. A system may assign the right permissions at login yet still accept old session identifiers after logout, fail to revoke changed permissions, or let refresh tokens extend access beyond allowed limits.
 
-Session test kiểm chứng cách hệ thống thiết lập, sử dụng, thay đổi và kết thúc ngữ cảnh truy cập của người dùng hoặc thành phần. Kết quả phải trả lời: phiên đại diện cho ai, được làm gì, có hiệu lực tới khi nào và điều kiện nào khiến nó không còn được chấp nhận.
+Session testing verifies how the system establishes, uses, modifies, and terminates the access context of a user or component. Outcomes must answer: who the session represents, what it may do, until when it is valid, and which conditions make it no longer accepted.
 
-Trong chương Kiểm thử yêu cầu của module Security Requirements, trọng tâm là chuyển yêu cầu về phiên thành ca kiểm thử có tiền điều kiện, thao tác, kết quả mong đợi và bằng chứng. Bài học liên kết xác thực, phân quyền, dữ liệu, logging và phục hồi qua vòng đời phiên.
+In the Requirements Testing chapter of the Security Requirements module, the focus is turning session requirements into test cases with preconditions, actions, expected results, and evidence. This lesson links authentication, authorization, data, logging, and recovery across the session lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phiên ứng dụng, phiên tại IdP, access token và refresh token.
-- Xây dựng hợp đồng thời gian cho idle timeout, absolute timeout và thu hồi.
-- Thiết kế ca kiểm tra fixation, rotation, logout, phiên đồng thời và refresh.
-- Phân biệt trạng thái trên trình duyệt với quyết định cấp quyền từ phía server.
-- Lưu bằng chứng đủ để truy vết mà không làm lộ thông tin phiên.
+- Distinguish application sessions, IdP sessions, access tokens, and refresh tokens.
+- Build timing contracts for idle timeout, absolute timeout, and revocation.
+- Design test cases for fixation, rotation, logout, concurrent sessions, and refresh.
+- Distinguish browser state from server-side access-granting decisions.
+- Store evidence sufficient for traceability without exposing session information.
 
-Các mã yêu cầu, ngưỡng và API trong bài là ví dụ cho hệ thống giả định. Chúng không phải giá trị mặc định của OWASP hoặc điều kiện đủ để kết luận tuân thủ một tiêu chuẩn.
+Requirement IDs, thresholds, and APIs in this lesson are examples for a hypothetical system. They are not OWASP default values or sufficient conditions to conclude compliance with a standard.
 
-## 2. Hiểu mô hình phiên trước khi viết test
+## 2. Understanding the session model before writing tests
 
-### 2.1. Các đối tượng khác nhau trong chuỗi truy cập
+### 2.1. Different objects in the access chain
 
-| Đối tượng | Vai trò | Điều cần kiểm chứng |
+| Object | Role | What to verify |
 | --- | --- | --- |
-| Phiên ứng dụng | Ngữ cảnh đăng nhập và truy cập tại ứng dụng | Danh tính, quyền, thời hạn và cách vô hiệu hóa |
-| Cookie mang định danh phiên | Cách trình duyệt giữ và gửi thông tin phiên | Thuộc tính, phạm vi gửi, cập nhật và xóa |
-| Access token | Thông tin cho phép gọi tài nguyên theo cơ chế được dùng | Nguồn phát hành, đối tượng sử dụng, phạm vi, hiệu lực và thu hồi theo hợp đồng |
-| Refresh token | Cơ chế xin thông tin truy cập mới | Ràng buộc client, thời hạn, rotation hoặc cơ chế bảo vệ đã chọn |
-| Phiên tại IdP | Trạng thái xác thực dùng cho đăng nhập tập trung | Tác động của logout, tái xác thực và tuổi xác thực |
-| Kết nối dài | WebSocket, luồng tải hoặc kênh đã thiết lập | Điều kiện tiếp tục dùng sau thay đổi hoặc chấm dứt phiên |
+| Application session | Login and access context at the application | Identity, permissions, lifetime, and invalidation method |
+| Cookie carrying session ID | How browser holds and sends session info | Attributes, sending scope, updates, and deletion |
+| Access token | Info permitting resource calls per mechanism used | Issuer, audience, scope, validity, and revocation per contract |
+| Refresh token | Mechanism to request fresh access credentials | Client binding, lifetime, rotation, or chosen protection mechanism |
+| IdP session | Authentication state used for centralized login | Impact of logout, re-authentication, and authentication age |
+| Long-lived connections | WebSockets, download streams, or established channels | Conditions to keep using after session change or termination |
 
-JWT là một định dạng token, không tự quyết định hệ thống có trạng thái phía server hay không. Một ứng dụng dùng JWT vẫn có thể lưu trạng thái phiên, dùng kiểm tra thu hồi hoặc tham chiếu tới phiên logic.
+JWT is a token format; it does not by itself decide whether the system maintains server-side state. An application using JWTs can still store session state, use revocation checks, or reference a logical session.
 
-Cookie có thể chứa định danh phiên hoặc một token. Không suy ra mô hình thu hồi chỉ từ tên cookie hoặc việc token có ba phần ngăn bằng dấu chấm.
+A cookie can hold a session ID or a token. Do not infer the revocation model solely from a cookie's name or whether a token has three dot-separated parts.
 
-### 2.2. Lập bản đồ điểm thực thi
+### 2.2. Mapping enforcement points
 
-Trước khi chạy ca, xác định:
+Before running cases, identify:
 
-- Thành phần nào cấp phiên và thành phần nào quyết định truy cập.
-- Dữ liệu phiên, quyền và trạng thái thu hồi được lưu hoặc đồng bộ ở đâu.
-- Gateway, ứng dụng và worker có cùng cách kiểm tra hay không.
-- Đường API, tải file, giao diện và kết nối dài nào thuộc phạm vi.
-- Logout chỉ áp dụng cho một ứng dụng, một thiết bị hay toàn bộ phiên.
-- Phụ thuộc nào có thể gây độ trễ hoặc quyết định không nhất quán.
+- Which component issues sessions and which components decide access.
+- Where session data, permissions, and revocation states are stored or synchronized.
+- Whether gateways, applications, and workers check the same way.
+- Which APIs, file downloads, UIs, and long-lived connections are in scope.
+- Whether logout applies to one app, one device, or all sessions.
+- Which dependencies can cause latency or inconsistent decisions.
 
-OWASP WSTG tổ chức kiểm thử quản lý phiên thành các chủ đề như cấu trúc phiên, cookie, fixation, logout và timeout. Có thể dùng danh mục đó để rà phạm vi, rồi chọn ca theo kiến trúc thực tế. [Nguồn: OWASP WSTG v4.2 — Session Management Testing](https://wstg.owasp.org/stable/4-Web_Application_Security_Testing/06-Session_Management_Testing/).
+OWASP WSTG organizes session management testing into topics such as session structure, cookies, fixation, logout, and timeouts. That catalog can be used to review scope, then select cases matching the real architecture. [Source: OWASP WSTG v4.2 — Session Management Testing](https://wstg.owasp.org/stable/4-Web_Application_Security_Testing/06-Session_Management_Testing/).
 
-## 3. Đặc tả hợp đồng phiên có thể kiểm chứng
+## 3. Specifying a testable session contract
 
-Nếu yêu cầu chỉ nói “phiên phải hết hạn an toàn”, người kiểm thử chưa biết phải đợi bao lâu, đo từ đâu hay mong đợi điều gì. Cần xác định ít nhất các mục sau.
+If a requirement merely says "sessions must expire safely," testers do not yet know how long to wait, where to measure from, or what to expect. Specify at least the following items.
 
-| Thuộc tính | Câu hỏi cần chốt |
+| Property | Questions to finalize |
 | --- | --- |
-| Chủ thể và quyền | Phiên gắn với danh tính nào, quyền lấy từ đâu và thay đổi có hiệu lực khi nào? |
-| Tạo và nâng mức phiên | Khi đăng nhập hoặc tái xác thực, định danh và ngữ cảnh được thay đổi thế nào? |
-| Idle timeout | Hoạt động nào làm mới mốc idle; bao lâu không hoạt động thì hết hạn? |
-| Absolute timeout | Thời hạn tính từ mốc nào; refresh hoặc rotation có ảnh hưởng không? |
-| Logout | Phạm vi chấm dứt, mốc xác nhận và điều kiện với thông tin phiên cũ |
-| Thu hồi | Sự kiện bắt đầu, đường truy cập, thời hạn tối đa và bằng chứng |
-| Phiên đồng thời | Có cho nhiều thiết bị, nhiều trình duyệt hoặc nhiều phiên không? |
-| Refresh | Cơ chế cấp mới, phát hiện dùng lại và kết thúc quyền refresh |
-| Mất phụ thuộc | Khi không xác định được trạng thái phiên, đường nhạy cảm xử lý thế nào? |
-| Audit | Sự kiện cần có, trường bắt buộc, độ trễ và thông tin cấm ghi |
+| Subject and permissions | Which identity is the session bound to, where do permissions come from, and when do changes take effect? |
+| Creation and step-up | On login or re-authentication, how do identifiers and context change? |
+| Idle timeout | Which activities reset the idle timestamp; how long without activity triggers expiration? |
+| Absolute timeout | Which milestone starts the clock; do refresh or rotation affect it? |
+| Logout | Termination scope, confirmation milestone, and rules for old session info |
+| Revocation | Triggering event, access paths, maximum deadline, and evidence |
+| Concurrent sessions | Are multiple devices, browsers, or sessions allowed? |
+| Refresh | Renewal mechanism, reuse detection, and ending refresh rights |
+| Dependency loss | When session state cannot be determined, how do sensitive paths behave? |
+| Audit | Required events, mandatory fields, latency, and prohibited fields |
 
-### Chính sách minh họa cho cổng quản trị
+### Illustrative policy for an admin portal
 
-Trong các ví dụ sau, giả sử tổ chức đã phê duyệt:
+In the following examples, suppose the organization approved:
 
-- Idle timeout là 15 phút, tính từ yêu cầu được server chấp nhận là hoạt động theo định nghĩa của sản phẩm.
-- Absolute timeout là 8 giờ từ khi tạo phiên ứng dụng ban đầu sau xác thực; đổi định danh và refresh trong cùng phiên logic không đặt lại mốc này.
-- Thao tác đặc biệt cần ngữ cảnh tái xác thực đủ mới theo chính sách, ví dụ trong 5 phút.
-- Sau khi server xác nhận logout, các yêu cầu mới dùng định danh phiên đã kết thúc không được cấp dữ liệu bảo vệ.
-- Khi tài khoản bị vô hiệu hóa tại nguồn có thẩm quyền, yêu cầu mới trên các đường thuộc phạm vi phải bị từ chối trong tối đa 60 giây.
-- Phạm vi logout một phiên và logout mọi phiên được đặc tả riêng.
+- Idle timeout is 15 minutes, measured from requests accepted by the server as activity per product definition.
+- Absolute timeout is 8 hours from initial application session creation after authentication; identifier rotation and refresh within the same logical session do not reset this milestone.
+- Privileged operations require a sufficiently fresh re-authentication context per policy, e.g. within 5 minutes.
+- After the server confirms logout, new requests using the terminated session ID must not be granted protected data.
+- When an account is disabled at the authoritative source, new requests across in-scope paths must be denied within at most 60 seconds.
+- Single-session logout and all-session logout scopes are specified separately.
 
-Các điều kiện trên là hợp đồng của ví dụ. Nếu kiến trúc không thể đạt một điều kiện, cần điều chỉnh kiến trúc hoặc trình thay đổi yêu cầu theo thẩm quyền; không tự nới tiêu chí sau khi test FAIL.
+The conditions above are this example's contract. If architecture cannot meet a condition, adjust the architecture or submit a requirement change through authority; do not relax criteria yourself after tests FAIL.
 
-## 4. Chuẩn bị fixture và bằng chứng
+## 4. Preparing fixtures and evidence
 
-Bộ fixture tối thiểu nên có hai người dùng với dữ liệu phân biệt được, hai client độc lập và các tài nguyên tổng hợp. Với kiểm thử nhiều thiết bị, tạo thêm phiên thứ hai cho cùng một người dùng.
+A minimal fixture set should have two users with distinguishable data, two independent clients, and synthetic resources. For multi-device testing, create a second session for the same user.
 
-Mỗi ca cần kiểm soát:
+Each case must control:
 
-1. Tài khoản, quyền, trạng thái và dữ liệu ban đầu.
-2. Cookie jar hoặc nơi giữ token riêng cho từng client.
-3. Mốc thời gian, phiên bản chính sách và bản triển khai.
-4. Cách quan sát quyết định server và audit.
-5. Cách dọn dữ liệu, kết nối và phiên do lần chạy tạo.
+1. Initial accounts, permissions, state, and data.
+2. Separate cookie jars or token storage per client.
+3. Timestamps, policy versions, and deployed builds.
+4. Ways to observe server decisions and audits.
+5. Ways to clean up data, connections, and sessions created by the run.
 
-Không dùng nhầm phiên admin từ bước thiết lập cho hành động cần kiểm tra. Không để client tự đăng nhập lại hoặc refresh khi mục tiêu ca là thử định danh đã hết hiệu lực.
+Do not accidentally use an admin session from setup for the action under test. Do not let clients auto-relogin or auto-refresh when the case's objective is testing invalidated credentials.
 
-Thông tin phiên cũ có thể cần giữ tạm để kiểm chứng dùng lại, nhưng không đưa giá trị đầy đủ vào báo cáo. Chỉ dùng tài khoản và dữ liệu thử trong môi trường thuộc phạm vi kiểm chứng; lưu bằng chứng với quyền truy cập phù hợp.
+Old session info may need temporary retention to verify reuse, yet do not put full values into reports. Use test accounts and data only in environments within verification scope; store evidence with appropriate access permissions.
 
-## 5. Kiểm tra tạo phiên và ràng buộc danh tính
+## 5. Testing session creation and identity binding
 
-Ca cơ bản cần chứng minh người dùng hoàn tất luồng xác thực được phê duyệt, nhận phiên của đúng danh tính và truy cập được tài nguyên đúng quyền.
+Basic cases must prove a user completes the approved authentication flow, receives a session of the exact identity, and accesses resources with the right permissions.
 
-Các assertion cần có:
+Required assertions:
 
-- Chủ thể thực tế khớp tài khoản thử, không phải tài khoản thiết lập dữ liệu.
-- Phiên không mang thêm vai trò hoặc phạm vi ngoài quyền được cấp.
-- Trạng thái chưa xác thực không tự trở thành đã xác thực trước khi đủ điều kiện.
-- Cookie hoặc token được trả qua các kênh mà yêu cầu cho phép.
-- Không có thông tin bí mật xuất hiện trong URL, nội dung lỗi hoặc bằng chứng được lưu ngoài chính sách.
+- Actual subject matches the test account, not the data-setup account.
+- Session carries no extra roles or scopes beyond granted permissions.
+- Unauthenticated states do not become authenticated before conditions are met.
+- Cookies or tokens are returned only over channels permitted by requirements.
+- No secret info appears in URLs, error bodies, or stored evidence outside policy.
 
-Với định danh opaque, có thể kiểm tra việc không chứa dữ liệu cá nhân hoặc cấu trúc dễ suy ra từ fixture. Tuy nhiên, vài mẫu khác nhau hoặc một biểu đồ phân bố đẹp không chứng minh nguồn ngẫu nhiên đủ mạnh. Kết luận về cơ chế sinh định danh còn cần xem xét thiết kế và cấu hình phù hợp.
+For opaque identifiers, check that they contain no personal data or structure easily inferred from fixtures. However, a few different samples or a nice distribution chart do not prove the randomness source is strong enough. Conclusions on ID generation also need suitable design and config review.
 
-Với token có nội dung đọc được, phân biệt tính bí mật với tính toàn vẹn. Đọc được payload của một token ký số không tự là lỗi; đưa bí mật vào payload có thể là lỗi theo yêu cầu dữ liệu. Việc đọc payload cũng không thay thế kiểm chứng tính hợp lệ của token.
+For readable-content tokens, distinguish confidentiality from integrity. Being able to read a signed token's payload is not automatically a bug; putting secrets into the payload may be a bug per data requirements. Reading the payload also does not replace verifying token validity.
 
-## 6. Kiểm tra cookie và cách browser gửi thông tin phiên
+## 6. Testing cookies and how browsers send session info
 
-Giả sử chính sách dùng cookie phiên có cấu hình minh họa:
+Suppose policy uses a session cookie with illustrative config:
 
 ~~~http
 Set-Cookie: sid=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cấu hình thực tế cần phù hợp với domain, luồng đăng nhập và mô hình client. Không sao chép nguyên mẫu này cho mọi ứng dụng.
+Real configuration must fit the domain, login flow, and client model. Do not copy this template verbatim for every application.
 
-| Thuộc tính | Cách kiểm chứng |
+| Attribute | How to verify |
 | --- | --- |
-| Secure | Kiểm tra header thực tế và hành vi browser trên kênh thuộc phạm vi |
-| HttpOnly | Xác nhận script của trang không đọc được cookie cần bảo vệ |
-| SameSite | Kiểm tra các luồng cùng site và khác site theo chính sách đã chọn |
-| Domain và Path | Quan sát cookie được gửi tới đúng phạm vi cần thiết, không mở rộng ngoài thiết kế |
-| Thời hạn cookie | Đối chiếu với yêu cầu lưu trên client, tách biệt với hiệu lực phía server |
-| Cookie cùng tên | Kiểm tra cập nhật và xóa đúng cookie khi có các phạm vi khác nhau |
+| Secure | Check actual headers and browser behavior on in-scope channels |
+| HttpOnly | Confirm page scripts cannot read protected cookies |
+| SameSite | Check same-site and cross-site flows per chosen policy |
+| Domain and Path | Observe cookies sent to the exact needed scope, not expanding beyond design |
+| Cookie lifetime | Compare against client storage requirements, separate from server-side validity |
+| Same-named cookies | Check proper updating and deletion when different scopes exist |
 
-OWASP WSTG cung cấp hướng dẫn kiểm tra các thuộc tính cookie liên quan tới bảo vệ phiên. Header cần được quan sát trên phản hồi triển khai thực tế, không chỉ trong file cấu hình nguồn. [Nguồn: OWASP WSTG v4.2 — Testing for Cookies Attributes](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes/).
+OWASP WSTG provides guidance on checking cookie attributes tied to session protection. Headers must be observed on real deployed responses, not just in source config files. [Source: OWASP WSTG v4.2 — Testing for Cookies Attributes](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/06-Session_Management_Testing/02-Testing_for_Cookies_Attributes/).
 
-HttpOnly không ngăn browser tự gửi cookie khi thực hiện request. SameSite cũng không thay thế mọi điều kiện chống CSRF mà ứng dụng cần. Path điều khiển phạm vi gửi cookie, không tự tạo một ranh giới phân quyền phía server.
+HttpOnly does not stop browsers from automatically attaching cookies when making requests. SameSite also does not replace every anti-CSRF condition an application needs. Path controls cookie-sending scope; it does not create a server-side authorization boundary.
 
-Ca thuộc tính browser nên dùng browser có hành vi đại diện cho client được hỗ trợ. Một HTTP client tự gắn header Cookie có thể gửi dữ liệu mà browser sẽ không gửi, nên không dùng riêng nó để kết luận về SameSite hoặc phạm vi gửi cookie.
+Browser-attribute cases should use browsers with behavior representative of supported clients. An HTTP client manually attaching a Cookie header can send data a browser would not send, so do not use it alone to conclude on SameSite or cookie-sending scope.
 
-## 7. Kiểm tra fixation và đổi định danh phiên
+## 7. Testing fixation and session identifier rotation
 
-### 7.1. Đăng nhập không nâng quyền cho định danh cũ
+### 7.1. Login must not elevate old identifiers
 
-Session fixation xảy ra khi một định danh đã biết hoặc đã được thiết lập trước xác thực tiếp tục trở thành định danh có quyền của người đăng nhập.
+Session fixation happens when an identifier known or set before authentication continues as the authenticated user's privileged identifier.
 
-Ca minh họa:
+Illustrative case:
 
-1. Client A nhận định danh trước xác thực S0 trong fixture được kiểm soát.
-2. Client B bắt đầu với trạng thái trước xác thực tương ứng và hoàn tất đăng nhập hợp lệ.
-3. Quan sát định danh sau xác thực S1 và ngữ cảnh quyền của B.
-4. B dùng S1 truy cập được tài nguyên hợp lệ.
-5. A dùng riêng S0 gọi tài nguyên bảo vệ bằng request mới, không tự đăng nhập hoặc refresh.
-6. Xác nhận S0 không đại diện cho phiên đã xác thực của B và không nhận quyền của B.
+1. Client A receives pre-auth identifier S0 in a controlled fixture.
+2. Client B starts from the corresponding pre-auth state and completes valid login.
+3. Observe post-auth identifier S1 and B's permission context.
+4. B uses S1 to access valid resources.
+5. A uses S0 alone to call a protected resource with a fresh request, without auto-logging in or refreshing.
+6. Confirm S0 does not represent B's authenticated session and receives none of B's permissions.
 
-S0 có thể tiếp tục là phiên ẩn danh nếu hợp đồng cho phép; điều cần ngăn là nó được dùng như phiên có quyền sau đăng nhập. Chỉ thấy chuỗi S1 khác S0 chưa đủ: phải kiểm tra hành vi với cả định danh mới và cũ.
+S0 may continue as an anonymous session if the contract allows; what must be prevented is using it as a privileged session after login. Seeing string S1 differ from S0 is not enough: test behavior with both new and old identifiers.
 
-### 7.2. Nâng mức phiên và tái xác thực
+### 7.2. Session elevation and re-authentication
 
-Khi một phiên được nâng mức xác thực hoặc quyền, cần kiểm chứng:
+When a session elevates authentication level or permissions, verify:
 
-- Điều kiện tái xác thực đã thực sự hoàn tất.
-- Phiên mới mang đúng chủ thể và mức xác thực.
-- Định danh hoặc ngữ cảnh cũ không tự có quyền mới ngoài chính sách.
-- Quyền mới chỉ tồn tại trong thời gian và phạm vi được cấp.
-- Audit phản ánh thay đổi mà không ghi giá trị phiên đầy đủ.
+- Re-authentication conditions genuinely completed.
+- The new session carries the right subject and authentication level.
+- Old identifiers or contexts do not gain new permissions outside policy.
+- New permissions exist only for the granted duration and scope.
+- Audits reflect the change without logging full session values.
 
-Nếu hợp đồng yêu cầu vô hiệu hóa hoàn toàn định danh cũ, kiểm tra đúng điều đó. Nếu chỉ giữ quyền cũ hoặc có khoảng chuyển tiếp được phê duyệt, phải đặc tả rõ giới hạn, thời gian và hành vi tại ranh giới.
+If the contract requires completely invalidating the old identifier, test that exact rule. If keeping old permissions or an approved transition window, specify limits, duration, and boundary behavior clearly.
 
-Đổi chuỗi token không chứng minh token cũ đã mất hiệu lực. Đặc biệt với access token tự chứa, cần biết resource server dựa vào cơ chế nào để thực thi việc thu hồi hoặc giới hạn hiệu lực.
+Changing token strings does not prove old tokens lost validity. Especially with self-contained access tokens, know which mechanism the resource server relies on to enforce revocation or validity limits.
 
-### 7.3. Rotation trong lúc sử dụng
+### 7.3. Rotation during use
 
-Nếu có renewal hoặc rotation định kỳ, cần kiểm tra phiên mới hoạt động, phiên cũ hết hiệu lực theo hợp đồng và các request đồng thời không làm phiên cũ sống lại.
+If periodic renewal or rotation exists, check that the new session works, the old session expires per contract, and concurrent requests do not resurrect the old session.
 
-Thử cả hai hướng: request với định danh mới rồi dùng lại định danh cũ; và request cũ đến trễ sau khi rotation hoàn tất. Theo dõi danh tính và quyền, không chỉ số lần đổi cookie.
+Test both directions: request with the new ID then reuse the old ID; and a late old request arriving after rotation completes. Track identity and permissions, not only how many times the cookie changed.
 
-## 8. Kiểm tra idle timeout và absolute timeout
+## 8. Testing idle timeout and absolute timeout
 
-OWASP phân biệt idle timeout với absolute timeout, đồng thời nhấn mạnh việc thực thi thời hạn phiên ở phía server. Renewal định danh là một cơ chế khác, không nên bị nhầm với việc kéo dài tuổi phiên logic. [Nguồn: OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+OWASP distinguishes idle timeout from absolute timeout while emphasizing server-side enforcement of session lifetimes. Identifier renewal is a different mechanism and must not be confused with extending logical session age. [Source: OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
 ### 8.1. Idle timeout
 
-Với chính sách minh họa 15 phút:
+With the illustrative 15-minute policy:
 
-- t_last là thời điểm server ghi nhận hoạt động cuối cùng làm mới idle.
-- t_idle = t_last + 900 giây.
-- Khi server đánh giá phiên tại hoặc sau t_idle, phiên không được cấp quyền theo hợp đồng ví dụ.
+- t_last is the timestamp the server records the last activity refreshing idle time.
+- t_idle = t_last + 900 seconds.
+- When the server evaluates the session at or after t_idle, the session must not be granted permissions under the example contract.
 
-Ca cần:
+The case should:
 
-1. Tạo phiên mới, thực hiện một hoạt động hợp lệ và xác định t_last.
-2. Ngừng các hoạt động được định nghĩa là làm mới idle.
-3. Tới thời điểm hết hạn, dùng thông tin phiên đã giữ để gọi tài nguyên bảo vệ.
-4. Xác nhận server từ chối, dù client vẫn giữ cookie hoặc token.
-5. Đối chiếu nguyên nhân hết hạn bằng bằng chứng phù hợp.
+1. Create a new session, perform a valid activity, and identify t_last.
+2. Stop activities defined as refreshing idle time.
+3. At the expiration point, use the retained session info to call a protected resource.
+4. Confirm the server denies, even though the client still holds the cookie or token.
+5. Verify the expiration cause using appropriate evidence.
 
-Background polling, refresh, tải tài nguyên hoặc WebSocket có thể ảnh hưởng t_last tùy thiết kế. Cần tắt hoặc kiểm soát chúng trong fixture; đồng thời có ca riêng xác nhận chính sách về những hoạt động này.
+Background polling, refresh, asset loading, or WebSockets may affect t_last depending on design. Disable or control them in fixtures; also have separate cases confirming policy for those activities.
 
-Không gọi một API có tác dụng làm mới idle để “xem phiên còn sống không” rồi vẫn tính deadline từ mốc cũ. Muốn kiểm tra trước, tại và sau ranh giới, có thể dùng các phiên độc lập hoặc đồng hồ kiểm thử được hệ thống hỗ trợ.
+Do not call an idle-refreshing API to "check if the session is still alive" and still compute deadlines from the old milestone. To test before, at, and after boundaries, use independent sessions or test clocks supported by the system.
 
 ### 8.2. Absolute timeout
 
-Với chính sách 8 giờ:
+With the 8-hour policy:
 
-- t_start là mốc tạo phiên logic ban đầu đã thỏa thuận.
-- t_absolute = t_start + 28.800 giây.
-- Hoạt động hợp lệ tiếp diễn không được vượt giới hạn này trong cùng phiên logic.
+- t_start is the agreed initial logical session creation milestone.
+- t_absolute = t_start + 28,800 seconds.
+- Continuing valid activity must not exceed this limit within the same logical session.
 
-Để chứng minh absolute timeout, duy trì hoạt động hợp lệ với khoảng cách nhỏ hơn idle timeout, cập nhật định danh mới nếu có rotation, rồi kiểm tra tại giới hạn tuyệt đối. Nếu để phiên chết do idle trước đó, lần từ chối sau 8 giờ không chứng minh absolute timeout.
+To prove absolute timeout, maintain valid activity at intervals shorter than idle timeout, update to new identifiers if rotation occurs, then check at the absolute limit. If the session dies from idle beforehand, a denial after 8 hours does not prove absolute timeout.
 
-Cần xác nhận refresh và rotation giữ đúng mốc t_start theo hợp đồng. Tái xác thực thực sự có thể tạo một ngữ cảnh mới theo chính sách, nhưng chỉ cấp token mới hoặc quay lại từ một phiên SSO cũ không tự chứng minh người dùng vừa tái xác thực.
+Confirm refresh and rotation preserve t_start per contract. True re-authentication may start a new context per policy, yet merely issuing a new token or bouncing through an old SSO session does not prove the user just re-authenticated.
 
-### 8.3. Thời gian và sai số
+### 8.3. Timing and error bounds
 
-Phép đo cần ghi rõ mốc server sử dụng, độ phân giải, độ trễ và lệch đồng hồ. Khi sai số không cho phép phân biệt hai phía của ranh giới, chưa đủ bằng chứng kết luận đạt.
+Measurements must note the server's baseline timestamp, resolution, latency, and clock skew. When uncertainty prevents distinguishing both sides of a boundary, evidence is insufficient to conclude passing.
 
-Có thể kiểm tra logic bằng đồng hồ được tiêm vào trong môi trường test, sau đó có mức kiểm chứng phù hợp cho tích hợp thực tế. Không chỉ sửa giờ trên browser rồi kết luận server đã thực thi timeout.
+Logic can be tested with injected clocks in test environments, followed by appropriate verification layers for real integration. Do not merely change the browser's clock and conclude the server enforced timeouts.
 
-## 9. Kiểm tra logout và dùng lại thông tin phiên cũ
+## 9. Testing logout and reuse of old session info
 
-### 9.1. Chấm dứt phiên tại server
+### 9.1. Terminating sessions on the server
 
-Với hợp đồng logout của ví dụ:
+Under the example's logout contract:
 
-1. Đăng nhập và xác nhận S1 truy cập được tài nguyên bảo vệ.
-2. Giữ tạm S1 trong bộ nhớ kiểm thử.
-3. Gọi logout bằng client hợp lệ và nhận xác nhận từ server.
-4. Từ client không tự đăng nhập hoặc refresh, gửi request mới dùng S1 tới API bảo vệ.
-5. Kiểm tra các đường nhạy cảm khác thuộc phạm vi.
-6. Xác nhận S1 không được cấp dữ liệu hoặc tạo tác dụng phụ nghiệp vụ trái phép.
+1. Log in and confirm S1 accesses protected resources.
+2. Temporarily retain S1 in test memory.
+3. Call logout from a valid client and receive server confirmation.
+4. From a client that does not auto-relogin or refresh, send a new request using S1 to the protected API.
+5. Check other sensitive in-scope paths.
+6. Confirm S1 receives no data and creates no unauthorized business side effects.
 
-Client nhận cookie rỗng hoặc giao diện chuyển về trang login chưa đủ chứng minh S1 mất hiệu lực. OWASP WSTG mô tả việc kiểm tra lại bằng giá trị phiên cũ và kiểm tra các trang bảo vệ sau logout. [Nguồn: OWASP WSTG v4.2 — Logout Functionality](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/06-Session_Management_Testing/06-Testing_for_Logout_Functionality/).
+A client receiving an empty cookie or the UI redirecting to the login page does not prove S1 lost validity. OWASP WSTG describes re-testing with old session values and checking protected pages post-logout. [Source: OWASP WSTG v4.2 — Logout Functionality](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/06-Session_Management_Testing/06-Testing_for_Logout_Functionality/).
 
-Không tự theo redirect qua SSO rồi đánh giá phiên cuối cùng mà bỏ qua quá trình cấp phiên mới. Một lần đăng nhập lại do phiên IdP còn hiệu lực khác với việc S1 cũ tiếp tục được chấp nhận.
+Do not automatically follow SSO redirects and evaluate the final session while ignoring new session issuance. A re-login due to a still-valid IdP session differs from old S1 continuing to be accepted.
 
-### 9.2. Tách các loại thông tin truy cập
+### 9.2. Separating credential types
 
-Nếu có access token và refresh token, cần tiêu chí riêng:
+If both access tokens and refresh tokens exist, separate criteria are needed:
 
-- Refresh token có còn xin được thông tin truy cập mới sau logout không?
-- Access token cũ còn được resource server chấp nhận trong khoảng nào?
-- Phiên cookie của ứng dụng đã kết thúc có được tái sử dụng không?
-- Quyền tải file hoặc kết nối dài đã mở được xử lý theo điều kiện nào?
+- Can the refresh token still request fresh access credentials after logout?
+- Within what window is the old access token still accepted by resource servers?
+- Can the terminated application cookie session be reused?
+- Under what conditions are file download rights or already-open long-lived connections handled?
 
-Một access token tự chứa có thể tiếp tục hợp lệ theo cơ chế triển khai nếu resource server không kiểm tra trạng thái thu hồi. Khi yêu cầu đòi vô hiệu ngay sau logout, đây là khoảng trống cần xử lý, không phải lý do tự đổi test thành PASS.
+A self-contained access token may remain valid by implementation mechanism if resource servers do not check revocation status. When requirements demand immediate invalidation post-logout, that is a gap to address, not a reason to flip the test to PASS.
 
-Nếu hợp đồng cho phép một khoảng hiệu lực còn lại đã được phê duyệt, phải đo đúng giới hạn đó và ghi rõ token, đường truy cập, phạm vi dữ liệu. “Token sẽ hết hạn sớm” chưa là tiêu chí đủ rõ.
+If the contract permits an approved remaining validity window, measure that exact limit and record tokens, access paths, and data scope. "The token will expire soon" is not a clear enough criterion.
 
-### 9.3. Dữ liệu còn trên client
+### 9.3. Data remaining on clients
 
-Sau logout, kiểm tra theo yêu cầu dữ liệu của sản phẩm:
+After logout, check per product data requirements:
 
-- Back, Forward, reload và mở lại trang có hiển thị dữ liệu nhạy cảm không?
-- Service worker hoặc chế độ offline có trả dữ liệu từ phiên trước không?
-- Cache, bộ nhớ ứng dụng hoặc nơi lưu cục bộ có giữ thông tin ngoài thời hạn cho phép không?
-- Đăng nhập bằng người B trên cùng client có thấy dữ liệu A không?
+- Do Back, Forward, reload, or reopening the page display sensitive data?
+- Do service workers or offline modes return data from the prior session?
+- Do caches, app memory, or local storage retain info beyond allowed durations?
+- Does logging in as person B on the same client see A's data?
 
-Header như Cache-Control cần được kiểm tra cùng hành vi thực tế của client được hỗ trợ. Nó không tự chứng minh mọi bản sao trên client đã được xử lý theo chính sách.
+Headers like `Cache-Control` must be checked alongside actual behavior of supported clients. They do not by themselves prove all client-side copies were handled per policy.
 
-Dữ liệu hiển thị từ cache và một response mới do server cấp là hai nguồn bằng chứng khác nhau. Cần phân biệt để xác định lỗi ở lưu dữ liệu phía client hay ở chấm dứt phiên phía server.
+Data shown from cache and a fresh response served by the server are two distinct sources of evidence. Separate them to pinpoint whether the bug lies in client-side data storage or server-side session termination.
 
-## 10. Kiểm tra thu hồi, thay đổi quyền và độ mới xác thực
+## 10. Testing revocation, permission changes, and authentication freshness
 
-### 10.1. Vô hiệu hóa tài khoản
+### 10.1. Disabling an account
 
-Với giới hạn 60 giây trong ví dụ:
+With the 60-second limit in the example:
 
-- t_revoke là lúc nguồn có thẩm quyền xác nhận tài khoản đã bị vô hiệu hóa.
-- Ghi nhận phiên và token đang hoạt động trước t_revoke.
-- Gửi yêu cầu mới trên các đường thuộc phạm vi tại những mốc cần kiểm tra.
-- Tại hoặc sau t_revoke + 60 giây, yêu cầu mới không được cấp quyền.
-- Đối chiếu API, gateway và các thành phần có thể giữ cache quyết định.
+- t_revoke is when the authoritative source confirms the account is disabled.
+- Record sessions and tokens active before t_revoke.
+- Send new requests across in-scope paths at checkpoints.
+- At or after t_revoke + 60 seconds, new requests must not be granted permissions.
+- Check APIs, gateways, and components that may cache decisions.
 
-Cần biết mốc bắt đầu thực sự. Thời điểm người vận hành bấm nút trên UI và thời điểm thay đổi có hiệu lực ở nguồn danh tính có thể khác nhau.
+Know the real starting milestone. When an operator clicks a button in the UI and when the change takes effect at the identity source may differ.
 
-Nếu access token có thể được chấp nhận thêm 5 phút nhưng yêu cầu chỉ cho 60 giây, kết quả không đạt trên đường đó. Không lấy bằng chứng rằng tài khoản đã bị khóa ở IdP thay cho bằng chứng resource server đã từ chối truy cập.
+If an access token can still be accepted for 5 more minutes while the requirement allows only 60 seconds, the outcome fails on that path. Do not substitute evidence that the account was locked in the IdP for evidence that resource servers denied access.
 
-### 10.2. Hạ quyền hoặc đổi phạm vi tổ chức
+### 10.2. Downgrading permissions or changing organization scope
 
-Một phiên đã xác thực không được mặc nhiên giữ quyền cũ vô hạn. Ca nên:
+An authenticated session must not keep old permissions indefinitely by default. Cases should:
 
-1. Tạo phiên có quyền trên tài nguyên tổng hợp.
-2. Xác nhận thao tác hợp lệ trước thay đổi.
-3. Thu hồi quyền hoặc đổi phạm vi theo quy trình được hỗ trợ.
-4. Kiểm tra thao tác mới sau thời hạn đồng bộ đã quy định.
-5. Kiểm tra quyền còn lại vẫn hoạt động đúng nếu chính sách cho phép.
+1. Create a session with permissions on a synthetic resource.
+2. Confirm valid operations before the change.
+3. Revoke permissions or change scope via a supported procedure.
+4. Test new operations after the specified sync deadline.
+5. Check remaining permissions still work properly if policy allows.
 
-Với chuyển tổ chức trong cùng giao diện, xác nhận dữ liệu, cache và quyết định quyền không dùng nhầm ngữ cảnh trước đó. Thay trường hiển thị tên tổ chức chưa chứng minh server đã chuyển phạm vi truy cập.
+When switching organizations in the same UI, verify data, caches, and permission decisions do not mistakenly use the prior context. Updating a displayed organization name field does not prove the server switched access scope.
 
-### 10.3. Tái xác thực cho thao tác đặc biệt
+### 10.3. Re-authentication for privileged operations
 
-Nếu thao tác nhạy cảm cần tái xác thực trong 5 phút, cần định nghĩa mốc xác thực dùng để tính tuổi. Không dùng thời điểm refresh token làm bằng chứng rằng người dùng vừa xác thực lại.
+If sensitive operations require re-authentication within 5 minutes, define the authentication milestone used to calculate age. Do not use a refresh token timestamp as evidence that the user just re-authenticated.
 
-Kiểm tra cả trường hợp đủ mới, hết thời gian và sau khi người dùng hoàn tất lại cơ chế được yêu cầu. Sự kiện cấp token mới và sự kiện tái xác thực phải được phân biệt trong bằng chứng.
+Test fresh enough, expired, and post-completion of the required re-authentication mechanism. Token-refresh events and re-authentication events must be distinguished in evidence.
 
-## 11. Kiểm tra refresh token và phát hiện dùng lại
+## 11. Testing refresh tokens and reuse detection
 
-Phần này áp dụng khi kiến trúc có OAuth hoặc cơ chế refresh tương ứng. Không gán refresh token cho một ứng dụng chỉ dùng session ID truyền thống.
+This section applies when the architecture uses OAuth or equivalent refresh mechanisms. Do not force refresh tokens onto an app using only traditional session IDs.
 
-RFC 9700 mô tả cơ chế ràng buộc token với bên gửi hoặc rotation để phát hiện việc dùng lại refresh token trong những ngữ cảnh client liên quan. Ca kiểm thử phải theo cơ chế đã chọn và điều kiện của giao thức. [Nguồn: RFC 9700, mục 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+RFC 9700 describes sender-constrained tokens or rotation to detect refresh token reuse in relevant client contexts. Test cases must match the chosen mechanism and protocol conditions. [Source: RFC 9700, section 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Giả sử hợp đồng dùng rotation với các token ký hiệu R0, R1:
+Suppose the contract uses rotation with tokens denoted R0, R1:
 
-1. Dùng R0 hợp lệ để nhận access token mới và R1.
-2. Xác nhận client hợp lệ dùng được kết quả mới theo quyền đã cấp.
-3. Dùng lại R0 bằng client kiểm thử độc lập theo kịch bản được định nghĩa.
-4. Xác nhận hành vi phát hiện dùng lại và xử lý chuỗi refresh đúng hợp đồng.
-5. Kiểm tra R1 và các thông tin truy cập liên quan có trạng thái đúng sau sự kiện.
-6. Đối chiếu audit hoặc tín hiệu điều tra mà chính sách yêu cầu.
+1. Use valid R0 to receive a new access token and R1.
+2. Confirm the valid client can use the new result per granted permissions.
+3. Reuse R0 via an independent test client per the defined scenario.
+4. Confirm reuse-detection behavior and handling of the refresh chain per contract.
+5. Check whether R1 and related access credentials hold the right state after the event.
+6. Verify audits or investigative signals required by policy.
 
-Không dừng ở việc R0 trả lỗi: hệ thống có thể chưa thực hiện biện pháp xử lý phần refresh còn đang hoạt động mà hợp đồng quy định.
+Do not stop at R0 returning an error: the system may have failed to handle the still-active refresh chain as required by contract.
 
-Thử thêm refresh sau logout, sau vô hiệu hóa tài khoản và sau hết hạn tuyệt đối theo phạm vi. Token mới không được làm sống lại một phiên logic đã kết thúc.
+Also test refreshing after logout, after account disabling, and after absolute expiration within scope. New tokens must not resurrect an already-terminated logical session.
 
-Hai request refresh đồng thời có thể xuất hiện do nhiều tab. Cần đặc tả trường hợp sử dụng hợp lệ, cách phối hợp client và cách server xử lý cạnh tranh. Không tự cho phép một khoảng dùng lại không giới hạn để làm test ổn định.
+Two concurrent refresh requests can occur due to multiple tabs. Specify valid usage scenarios, client coordination, and server contention handling. Do not implicitly allow an unlimited reuse window just to stabilize tests.
 
-## 12. Phiên đồng thời, SSO và đường truy cập đặc biệt
+## 12. Concurrent sessions, SSO, and special access paths
 
-### Nhiều thiết bị và nhiều tab
+### Multiple devices and multiple tabs
 
-Tạo hai phiên S-A1 và S-A2 cho cùng tài khoản, đồng thời có phiên của người B. Kiểm tra riêng:
+Create two sessions S-A1 and S-A2 for the same account, alongside user B's session. Check separately:
 
-- Logout phiên hiện tại chấm dứt đúng phạm vi.
-- Logout mọi phiên chấm dứt các phiên mà hợp đồng liệt kê.
-- Hoạt động trên một thiết bị có làm mới timeout của thiết bị khác hay không.
-- Rotation hoặc refresh ở một tab có gây khôi phục quyền cho định danh cũ không.
-- Dữ liệu và phiên của B không bị lẫn với A.
+- Current-session logout terminates the exact scope.
+- All-session logout terminates all sessions listed by the contract.
+- Whether activity on one device refreshes timeouts on another device.
+- Whether rotation or refresh in one tab restores permissions to an old identifier.
+- B's data and sessions are not mixed with A's.
 
-Không mặc định “chỉ một phiên được phép” hoặc “logout phải kết thúc mọi thiết bị”. Cả hai đều cần chính sách cụ thể.
+Do not assume "only one session allowed" or "logout must end all devices." Both need explicit policies.
 
-### SSO và các lớp phiên
+### SSO and session layers
 
-Với đăng nhập tập trung, lập danh sách phiên ứng dụng, phiên IdP và các ứng dụng khác thuộc phạm vi logout. Kiểm tra kết thúc ở từng lớp theo hợp đồng.
+With centralized login, list application sessions, IdP sessions, and other applications within logout scope. Test termination at each layer per contract.
 
-Nếu logout ứng dụng chỉ chấm dứt phiên cục bộ, việc IdP cho phép đăng nhập lại không tự là lỗi. Nếu yêu cầu đòi kết thúc SSO hoặc buộc xác thực lại, phải kiểm chứng hành vi đó thay vì chỉ xem ứng dụng đã xóa cookie.
+If app logout ends only the local session, the IdP allowing re-login is not automatically a bug. If requirements demand ending SSO or forcing re-authentication, verify that behavior rather than only seeing the app clear cookies.
 
-### Kết nối dài và tác vụ nền
+### Long-lived connections and background jobs
 
-Cần tiêu chí riêng cho:
+Separate criteria are needed for:
 
-- WebSocket đã xác thực trước khi logout hoặc thu hồi.
-- File đang truyền và yêu cầu tải mới.
-- Tác vụ nền đã xếp hàng nhưng chưa chạy.
-- URL tải không dựa vào cookie phiên hiện tại.
+- WebSockets authenticated before logout or revocation.
+- In-flight file transfers and new download requests.
+- Background jobs queued yet not started.
+- Download URLs not relying on current session cookies.
 
-Không suy ra các đối tượng này tự dừng chỉ vì request HTTP mới bị từ chối. Cũng không hứa thu hồi những byte đã được client nhận; cần xác định hành vi khả thi và yêu cầu tương ứng.
+Do not assume these objects stop automatically merely because new HTTP requests are denied. Nor promise recalling bytes already received by clients; define feasible behaviors and corresponding requirements.
 
-## 13. Liên kết với CSRF, audit và phục hồi
+## 13. Links to CSRF, audit, and recovery
 
-### Request dùng cookie và CSRF
+### Cookie-based requests and CSRF
 
-Nếu browser tự gắn cookie, cần kiểm tra các thao tác thay đổi trạng thái theo cơ chế chống CSRF của sản phẩm. Dùng browser để kiểm tra ngữ cảnh gửi request khi kết luận phụ thuộc hành vi browser.
+If browsers auto-attach cookies, test state-changing operations against the product's anti-CSRF mechanisms. Use a browser to test request-sending contexts when conclusions depend on browser behavior.
 
-Một thao tác hợp lệ phải vẫn hoạt động khi có đủ điều kiện. Request thiếu điều kiện chống CSRF hoặc đến từ ngữ cảnh bị cấm phải được xử lý đúng hợp đồng, không gây thay đổi nghiệp vụ.
+Valid operations must still work when all conditions are met. Requests missing anti-CSRF conditions or originating from prohibited contexts must be handled per contract, without causing business changes.
 
-Phần này kiểm tra giao điểm với phiên; nó không thay thế một bộ kiểm thử CSRF đầy đủ.
+This section checks the intersection with sessions; it does not replace a full CSRF test suite.
 
-### Audit vòng đời phiên
+### Session lifecycle audit
 
-Các sự kiện cần xem xét gồm tạo phiên, nâng mức xác thực, đổi định danh, refresh, timeout, logout và thu hồi. Với mỗi sự kiện, chỉ rõ trường bắt buộc, độ trễ và cách tương quan.
+Events to consider include session creation, authentication elevation, ID rotation, refresh, timeout, logout, and revocation. For each event, specify mandatory fields, latency, and correlation.
 
-Bằng chứng nên đủ để đối chiếu chủ thể, hành động, kết quả và thời gian, nhưng không chứa cookie, access token hoặc refresh token đầy đủ. Dùng mã tham chiếu không có khả năng truy cập thay cho bí mật phiên.
+Evidence should suffice to verify subject, action, outcome, and time, without containing full cookies, access tokens, or refresh tokens. Use non-replayable reference IDs instead of session secrets.
 
-Không coi một dòng log “logout success” là bằng chứng duy nhất. Cần kết hợp với request dùng lại phiên cũ và kết quả thực thi ở tài nguyên bảo vệ.
+Do not treat a single "logout success" log line as sole evidence. Combine it with requests reusing old sessions and execution outcomes at protected resources.
 
-### Khởi động lại, failover và phục hồi
+### Restart, failover, and recovery
 
-Nếu trạng thái phiên hoặc thu hồi được lưu phân tán, kiểm tra theo kiến trúc:
+If session or revocation state is stored distributedly, test per architecture:
 
-- Sau khi chuyển node, phiên còn hợp lệ có hoạt động đúng không?
-- Phiên đã logout hoặc bị thu hồi có sống lại khi một node dùng dữ liệu cũ không?
-- Khôi phục snapshot có làm mất các quyết định thu hồi mới hơn không?
-- Khi store phiên không truy cập được, đường nhạy cảm xử lý đúng chế độ đã quy định không?
-- Sau phục hồi, audit và ngữ cảnh danh tính có còn đối chiếu được không?
+- After node failover, do still-valid sessions work properly?
+- Do logged-out or revoked sessions resurrect when a node uses stale data?
+- Does restoring a snapshot lose newer revocation decisions?
+- When the session store is unreachable, do sensitive paths handle it in the prescribed mode?
+- After recovery, do audits and identity contexts still correlate properly?
 
-Không mặc định mất store phải cho phép truy cập, cũng không mặc định phải ngừng mọi chức năng. Yêu cầu cần xác định phản ứng phù hợp theo rủi ro. Nếu không xác định được quyền, không được tự diễn giải lỗi phụ thuộc thành một quyết định cho phép.
+Do not assume store loss must permit access, nor assume it must halt every feature. Requirements must determine risk-appropriate reactions. If permissions cannot be determined, never interpret a dependency failure as an allow decision.
 
-## 14. Pseudocode kiểm chứng logout ở phía server
+## 14. Pseudocode verifying server-side logout
 
-Đoạn sau minh họa thiết kế ca ST-LOGOUT-01, không phải bộ test có thể chạy trực tiếp. Trong ví dụ, API bảo vệ trả 401 cho phiên không hợp lệ và logout thành công trả 204.
+The following illustrates designing case ST-LOGOUT-01, not a directly runnable test suite. In the example, the protected API returns 401 for invalid sessions and successful logout returns 204.
 
 ~~~text
 fixture = provisionUsersAndProtectedResources()
@@ -427,72 +427,72 @@ finally:
     cleanupOnlyResourcesOwnedByThisRun(fixture)
 ~~~
 
-Client B là đối chứng giúp nhận ra tình huống toàn bộ dịch vụ đang lỗi hoặc mọi người đều bị từ chối. Đối chứng này không thay thế các ca kiểm tra khác, nhưng làm kết luận của ca chính rõ hơn.
+Client B is a control helping recognize situations where the whole service is broken or everyone is denied. This control does not replace other checks, yet sharpens the main case's conclusion.
 
-Không cho replayClient nhận cookie mới sau logout hoặc tự hoàn tất lại SSO. Nếu nó dùng một phiên mới, ca không còn kiểm tra hiệu lực của oldCredential.
+Do not let replayClient accept new cookies post-logout or auto-complete SSO again. If it uses a fresh session, the case no longer tests oldCredential's validity.
 
-Với hệ thống cho phép độ trễ thu hồi, thay assertion thời gian bằng deadline đúng hợp đồng và giữ bằng chứng các mốc. Không thêm khoảng chờ tùy ý rồi chỉ báo kết quả cuối cùng.
+For systems permitting revocation latency, replace timing assertions with contract-matching deadlines and retain milestone evidence. Do not add arbitrary waits and report only the final result.
 
-## 15. Ma trận ca kiểm thử tối thiểu theo rủi ro
+## 15. Minimal risk-based test case matrix
 
-| Mã minh họa | Mục tiêu | Bằng chứng trọng tâm |
+| Illustrative ID | Objective | Key evidence |
 | --- | --- | --- |
-| ST-CREATE-01 | Phiên mới đại diện đúng danh tính và quyền | Luồng xác thực, tài nguyên hợp lệ, ngữ cảnh server |
-| ST-COOKIE-01 | Cookie có thuộc tính và phạm vi gửi đúng | Header thực tế và hành vi browser |
-| ST-FIX-01 | Định danh trước đăng nhập không có quyền sau đăng nhập | Kết quả với cả định danh mới và cũ |
-| ST-ROTATE-01 | Rotation tuân thủ giới hạn định danh cũ | Mốc chuyển đổi, request đồng thời và quyết định quyền |
-| ST-IDLE-01 | Không hoạt động đủ lâu làm phiên hết hạn | Mốc hoạt động cuối, không có request làm mới ngoài ý muốn |
-| ST-ABS-01 | Hoạt động tiếp diễn không vượt tuổi phiên tối đa | Hoạt động duy trì, mốc tạo phiên logic, kết quả tại deadline |
-| ST-LOGOUT-01 | Thông tin phiên cũ không truy cập được sau logout | Request mới dùng lại thông tin cũ, không tự xác thực lại |
-| ST-REVOKE-01 | Vô hiệu hóa tài khoản có hiệu lực đúng hạn | Nguồn thu hồi, các đường truy cập và thời gian |
-| ST-REFRESH-01 | Refresh hợp lệ và dùng lại tuân thủ chính sách | Chuỗi token, trạng thái sau dùng lại và audit |
-| ST-MULTI-01 | Logout hiện tại và toàn bộ phiên đúng phạm vi | Nhiều phiên độc lập của cùng chủ thể |
-| ST-SSO-01 | Kết thúc hoặc tái xác thực đúng các lớp | Phiên ứng dụng, IdP và các ứng dụng liên quan |
-| ST-RECOVER-01 | Failover không làm sống lại phiên đã kết thúc | Trạng thái trước và sau chuyển node hoặc phục hồi |
+| ST-CREATE-01 | New session represents right identity and permissions | Auth flow, valid resource, server context |
+| ST-COOKIE-01 | Cookies have right attributes and sending scope | Real headers and browser behavior |
+| ST-FIX-01 | Pre-login ID holds no post-login permissions | Results with both new and old IDs |
+| ST-ROTATE-01 | Rotation obeys limits on old IDs | Transition milestones, concurrent requests, and permission decisions |
+| ST-IDLE-01 | Prolonged inactivity expires session | Last activity milestone, no unintended refreshing requests |
+| ST-ABS-01 | Ongoing activity does not exceed max session age | Sustaining activity, logical session start milestone, results at deadline |
+| ST-LOGOUT-01 | Old session info cannot access after logout | Fresh request reusing old info, no auto-reauthentication |
+| ST-REVOKE-01 | Account disabling takes effect on time | Revocation source, access paths, and timing |
+| ST-REFRESH-01 | Valid refresh and reuse obey policy | Token chain, post-reuse state, and audit |
+| ST-MULTI-01 | Current and global logout match scope | Multiple independent sessions of the same subject |
+| ST-SSO-01 | Proper termination or re-authentication across layers | App session, IdP, and related apps |
+| ST-RECOVER-01 | Failover does not resurrect terminated sessions | State before and after node switch or recovery |
 
-Không phải hệ thống nào cũng có đủ các đối tượng trong bảng. Ghi rõ NOT_APPLICABLE khi có căn cứ, thay vì giả lập một cơ chế không tồn tại để hoàn thành danh sách.
+Not every system contains every object in the table. Mark NOT_APPLICABLE when justified, rather than faking a non-existent mechanism to complete a checklist.
 
-## 16. Báo cáo, truy vết và các lỗi dễ kết luận sai
+## 16. Reporting, traceability, and common false-conclusion errors
 
-Mỗi ca nên liên kết:
+Each case should link:
 
 ~~~text
-Rủi ro -> yêu cầu có phiên bản -> tiêu chí chấp nhận -> ca kiểm thử
-       -> mô hình phiên và bản triển khai -> bằng chứng -> kết quả / phát hiện
+Risk -> versioned requirement -> acceptance criteria -> test case
+     -> session model and deployed build -> evidence -> result / finding
 ~~~
 
-Báo cáo cần có danh tính thử, phạm vi đường truy cập, chính sách thời gian, mốc quan sát, phương pháp đo, cấu hình liên quan và giới hạn kết luận. Tham chiếu an toàn tới phiên được dùng, không ghi giá trị có thể tái sử dụng để truy cập.
+Reports need test identities, access-path scope, timing policy, observation milestones, measurement methods, relevant configs, and conclusion limits. Reference used sessions safely; never record values reusable for access.
 
-Phân biệt:
+Distinguish:
 
-- **PASS:** bằng chứng đáp ứng tiêu chí trong phạm vi đã kiểm tra.
-- **FAIL:** có bằng chứng một điều kiện không đạt.
-- **BLOCKED hoặc chưa đánh giá:** thiếu tiền điều kiện, môi trường hoặc bằng chứng để kết luận.
-- **NOT_APPLICABLE:** có căn cứ rằng cơ chế hoặc tiêu chí không áp dụng.
+- **PASS:** evidence satisfies criteria within tested scope.
+- **FAIL:** evidence shows a condition was not met.
+- **BLOCKED or not evaluated:** lacks preconditions, environment, or evidence to conclude.
+- **NOT_APPLICABLE:** justified that the mechanism or criterion does not apply.
 
-Một ngoại lệ được phê duyệt là quyết định quản trị riêng, không chuyển bằng chứng FAIL thành PASS.
+An approved exception is a separate governance decision; it does not turn FAIL evidence into PASS.
 
-| Lỗi kiểm thử | Vì sao kết luận có thể sai |
+| Testing error | Why conclusion can be wrong |
 | --- | --- |
-| Chỉ nhìn cookie bị xóa | Server vẫn có thể chấp nhận giá trị cũ |
-| Dùng client tự refresh | Yêu cầu thử phiên cũ thực tế dùng token mới |
-| Poll cùng phiên trong lúc đo idle | Phép kiểm tra tự dời deadline |
-| Để idle hết trước khi đo absolute | Không biết cơ chế nào đã gây từ chối |
-| Chỉ thấy định danh đổi | Chưa chứng minh định danh cũ mất quyền |
-| Chỉ kiểm tra gateway | Backend hoặc đường tải có thể dùng cơ chế khác |
-| Coi JWT là không thể thu hồi | Bỏ qua cơ chế và yêu cầu thực tế của hệ thống |
-| Bỏ qua phiên IdP | Đăng nhập lại có thể bị hiểu nhầm là phiên cũ còn sống |
-| Chỉ lưu log logout thành công | Chưa có bằng chứng hành vi tại tài nguyên bảo vệ |
-| Ghi toàn bộ token vào report | Kho bằng chứng trở thành nguồn lộ thông tin truy cập |
+| Looking only at cleared cookies | Server may still accept old values |
+| Using auto-refreshing clients | Request meant to test old session actually uses new token |
+| Polling same session during idle check | Check itself pushes out the deadline |
+| Letting idle expire before measuring absolute | Unclear which mechanism caused denial |
+| Seeing only that identifier changed | Does not prove old identifier lost permissions |
+| Checking only the gateway | Backends or download paths may use different mechanisms |
+| Treating JWTs as unrevocable | Ignores real system requirements and mechanisms |
+| Ignoring IdP sessions | Re-login may be mistaken for old session still alive |
+| Saving only logout-success logs | Lacks behavioral evidence at protected resources |
+| Logging full tokens in reports | Evidence store becomes an access-credential leak source |
 
-Khi đổi IdP, thêm endpoint, thay store phiên, mở kết nối dài hoặc điều chỉnh cache, cần đánh giá lại phạm vi test. Kết quả cũ không tự chứng minh cơ chế mới giữ nguyên thuộc tính bảo mật.
+When changing IdPs, adding endpoints, swapping session stores, opening long-lived connections, or adjusting caches, re-evaluate test scope. Old results do not automatically prove new mechanisms preserve security properties.
 
-## 17. Thực hành thiết kế hợp đồng và ca kiểm thử
+## 17. Practice: designing contracts and test cases
 
-Với một cổng quản trị giả định, hãy xác định mô hình phiên và viết bộ tiêu chí cho tạo phiên, idle, absolute, logout hiện tại, logout mọi phiên và vô hiệu hóa tài khoản.
+For a hypothetical admin portal, define the session model and write criteria for session creation, idle, absolute, current logout, all-session logout, and account disabling.
 
-Sau đó chọn ít nhất một ca ở mỗi nhóm có áp dụng: luồng hợp lệ, dùng lại thông tin cũ, điều kiện thời gian, nhiều client và phục hồi trạng thái. Mỗi ca cần có fixture, mốc đo, request thuộc phạm vi, kết quả mong đợi và bằng chứng không chứa bí mật.
+Then pick at least one case in each applicable group: valid flow, old-credential reuse, timing conditions, multiple clients, and state recovery. Each case needs fixtures, measurement milestones, in-scope requests, expected outcomes, and secret-free evidence.
 
-Đặt thêm một worker, một đường tải file hoặc một ứng dụng SSO vào kiến trúc. Xác định phần tiêu chí và ca kiểm thử nào phải mở rộng trước khi có thể kết luận yêu cầu về phiên vẫn được đáp ứng.
+Add a worker, a file download path, or an SSO app into the architecture. Identify which criteria and test cases must expand before concluding session requirements are still met.
 
-Session test có giá trị khi kiểm chứng được quyết định truy cập trong suốt vòng đời, không chỉ trạng thái hiển thị trên client. Kết luận cần bám vào đúng chủ thể, đúng quyền, đúng thời gian, đúng đường truy cập và bằng chứng trên hệ thống thực tế.
+Session testing is valuable when verifying access decisions throughout the lifecycle, not merely displayed client state. Conclusions must stay grounded in the right subject, right permissions, right timing, right access paths, and evidence on the real system.

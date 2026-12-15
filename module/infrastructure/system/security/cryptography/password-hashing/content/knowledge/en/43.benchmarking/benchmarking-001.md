@@ -1,322 +1,322 @@
-# Benchmark thuật toán: đo hiệu năng password KDF để chọn cấu hình an toàn
+# Algorithm Benchmarking: Measuring Password KDF Performance to Choose a Secure Configuration
 
-## 1. Benchmark để trả lời câu hỏi gì?
+## 1. What Questions Does Benchmarking Answer?
 
-Trong chương **Benchmark**, bài **“Benchmark thuật toán”** hướng dẫn đo và so sánh các thuật toán password hashing để chọn cấu hình vừa chống dò đoán ngoại tuyến vừa đáp ứng khả năng vận hành của dịch vụ xác thực.
+In the **Benchmarking** chapter, the **"Algorithm Benchmarking"** lesson guides you through measuring and comparing password hashing algorithms to choose a configuration that both resists offline guessing attacks and meets the operational capacity of the authentication service.
 
-Một password KDF càng tốn tài nguyên thì mỗi lần thử password offline của kẻ tấn công càng đắt. Nhưng cùng chi phí đó cũng được áp dụng khi người dùng đăng nhập hợp lệ. Nếu chọn cấu hình quá nhẹ, verifier dễ bị đoán hơn; nếu chọn cấu hình vượt khả năng hệ thống, login có thể tăng độ trễ, tạo hàng đợi, cạn RAM hoặc bị lợi dụng gây denial of service.
+The more resource-intensive a password KDF is, the more expensive each offline password-guessing attempt becomes for an attacker. However, that same cost is also incurred when legitimate users log in. If the configuration is too light, verifiers are easier to guess; if the configuration exceeds system capacity, login can suffer increased latency, queueing, RAM exhaustion, or exploitation causing denial of service.
 
-Benchmark vì vậy phải trả lời đồng thời:
+Benchmarking must therefore simultaneously answer:
 
-- Một lần hash hoặc verify mất bao lâu?
-- Latency p50, p95, p99 thay đổi thế nào dưới tải thực tế?
-- Hệ thống xử lý được bao nhiêu login/giây trước khi queue tăng mạnh?
-- Mỗi worker dùng bao nhiêu CPU và RAM?
-- Bao nhiêu phép KDF có thể chạy đồng thời mà không vượt ngân sách?
-- Profile nào đáp ứng policy bảo mật và SLO?
-- Khi nâng cấp profile hoặc rehash legacy, tải tăng ra sao?
-- Hệ thống phản ứng thế nào khi KDF worker quá tải hoặc record có parameters bất thường?
+- How long does a single hash or verify operation take?
+- How do p50, p95, and p99 latencies change under realistic load?
+- How many logins/second can the system handle before the queue grows sharply?
+- How much CPU and RAM does each worker consume?
+- How many KDF operations can run concurrently without exceeding the budget?
+- Which profile satisfies both the security policy and the SLO?
+- When upgrading a profile or rehashing legacy hashes, how much does load increase?
+- How does the system react when KDF workers are overloaded or a record has abnormal parameters?
 
-Module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** tập trung vào việc lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Benchmark là bước định lượng để chọn work factor và capacity cho những yêu cầu đó.
+The **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module focuses on storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from general encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, practicing proper salting, tuning computational cost, upgrading hashes, and protecting the login flow. Benchmarking is the quantitative step used to select work factors and capacity for those requirements.
 
-**Nguyên tắc:** benchmark dùng để chọn cấu hình trong một môi trường và workload cụ thể. Một con số nhanh trên laptop không tự động là cấu hình phù hợp cho production.
+**Principle:** benchmarking is used to select a configuration for a specific environment and workload. A fast number on a laptop does not automatically represent a suitable configuration for production.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt benchmark một phép KDF với benchmark toàn bộ luồng login.
-2. Đo riêng hash, verify, rehash và dummy verification.
-3. Thu thập latency percentile, throughput, CPU, RAM, queue và error rate.
-4. Thiết kế phép đo có warm-up, nhiều lần lặp và dữ liệu synthetic.
-5. So sánh Argon2id, bcrypt, scrypt và PBKDF2 theo đúng parameters.
-6. Ước lượng RAM/CPU khi có nhiều KDF chạy đồng thời.
-7. Chọn work factor dựa trên threat model, SLO và giới hạn tài nguyên.
-8. Phát hiện bottleneck, queue saturation và KDF denial-of-service.
-9. Lập kế hoạch benchmark cho migration và legacy hashes.
-10. Ghi lại kết quả đủ để tái lập, review và cập nhật profile sau này.
+1. Distinguish benchmarking a single KDF operation from benchmarking the entire login flow.
+2. Measure hash, verify, rehash, and dummy verification separately.
+3. Collect latency percentiles, throughput, CPU, RAM, queue metrics, and error rates.
+4. Design measurements with warm-up, multiple repetitions, and synthetic data.
+5. Compare Argon2id, bcrypt, scrypt, and PBKDF2 using their exact parameters.
+6. Estimate RAM/CPU when multiple KDF operations run concurrently.
+7. Select a work factor based on the threat model, SLO, and resource limits.
+8. Detect bottlenecks, queue saturation, and KDF denial-of-service.
+9. Plan benchmarking for migration and legacy hashes.
+10. Record results sufficiently to reproduce, review, and update profiles later.
 
-## 2. Benchmark không phải cuộc thi tìm thuật toán nhanh nhất
+## 2. Benchmarking Is Not a Race to Find the Fastest Algorithm
 
-Password hashing có mục tiêu làm cho việc thử password trở nên tốn kém. Vì vậy, thuật toán nhanh nhất không mặc nhiên là lựa chọn tốt nhất.
+The goal of password hashing is to make password guessing expensive. Therefore, the fastest algorithm is not automatically the best choice.
 
-Một benchmark chỉ có ý nghĩa khi so sánh các cấu hình đáp ứng cùng yêu cầu bảo mật. Ví dụ, giảm iterations của PBKDF2 hoặc giảm memory của Argon2id chỉ để tăng throughput sẽ làm thay đổi mức bảo vệ. Kết quả đó không phải so sánh công bằng giữa các profile được policy chấp nhận.
+A benchmark is only meaningful when comparing configurations that satisfy the same security requirements. For example, lowering PBKDF2 iterations or lowering Argon2id memory just to increase throughput changes the protection level. That result is not a fair comparison among policy-accepted profiles.
 
-### 2.1. Ba cấp độ benchmark
+### 2.1. Three Levels of Benchmarking
 
-| Cấp độ | Đo gì? | Câu hỏi trả lời |
+| Level | What is measured? | Question answered |
 |---|---|---|
-| **Primitive / microbenchmark** | Một lần hash hoặc verify qua thư viện KDF | Chi phí một phép tính là bao nhiêu? |
-| **Service / capacity benchmark** | API login với concurrency, DB, queue, rate limit và session flow | Hệ thống chịu được tải bao nhiêu? |
-| **Operational benchmark** | Rehash, migration, autoscaling, failover, peak traffic | Vận hành và nâng cấp có an toàn không? |
+| **Primitive / microbenchmark** | A single hash or verify through the KDF library | What is the cost of one computation? |
+| **Service / capacity benchmark** | Login API with concurrency, DB, queue, rate limit, and session flow | How much load can the system sustain? |
+| **Operational benchmark** | Rehash, migration, autoscaling, failover, peak traffic | Are operations and upgrades safe? |
 
-Không thay thế cấp độ này bằng cấp độ khác. Một primitive benchmark tốt không phát hiện queue, connection pool, rate limiter hoặc session service đang là bottleneck.
+Do not substitute one level for another. A good primitive benchmark does not reveal that the queue, connection pool, rate limiter, or session service is the bottleneck.
 
-### 2.2. Tách các operation
+### 2.2. Separate the Operations
 
-Đo riêng:
+Measure separately:
 
-- **Hash:** tạo verifier mới khi signup hoặc password change.
-- **Verify:** kiểm tra password ứng viên với encoded hash đã lưu.
-- **Rehash:** verify thành công rồi tạo verifier bằng profile mới.
-- **Dummy verify:** thực hiện KDF cho nhánh không tìm thấy account để giảm timing enumeration.
-- **Malformed-record handling:** parse và reject record không hợp lệ trước khi chạy KDF.
-- **End-to-end login:** lookup account, KDF, MFA/session và response.
+- **Hash:** create a new verifier during signup or password change.
+- **Verify:** check a candidate password against a stored encoded hash.
+- **Rehash:** verify successfully and then create a verifier using the new profile.
+- **Dummy verify:** execute the KDF for the account-not-found branch to reduce timing enumeration.
+- **Malformed-record handling:** parse and reject invalid records before running the KDF.
+- **End-to-end login:** account lookup, KDF, MFA/session, and response.
 
-Hash và verify thường có chi phí gần nhau với một số thư viện, nhưng không nên giả định chúng luôn bằng nhau. Rehash có thể thực hiện hai phép KDF trong một request; dummy verify cũng tiêu tốn capacity dù kết quả không được dùng để xác thực.
+Hash and verify often have similar cost in some libraries, but you should not assume they are always identical. Rehash may perform two KDF operations within a single request; dummy verify also consumes capacity even though its result is not used for authentication.
 
-## 3. Hiểu các thuật toán và tham số cần đo
+## 3. Understand the Algorithms and Parameters to Measure
 
 ### 3.1. Argon2id
 
-Argon2id là password KDF memory-hard, kết hợp các đặc tính của Argon2i và Argon2d. Những tham số quan trọng:
+Argon2id is a memory-hard password KDF combining characteristics of Argon2i and Argon2d. Important parameters:
 
-- **Memory cost (m):** lượng RAM KDF yêu cầu, thường biểu diễn bằng KiB trong thư viện.
-- **Time cost (t):** số pass/vòng xử lý theo định nghĩa implementation.
-- **Parallelism (p):** mức lane/parallelism của thuật toán.
-- **Output length:** độ dài kết quả dẫn xuất.
-- **Version:** phiên bản định dạng/thuật toán được encoded record ghi lại.
+- **Memory cost (m):** amount of RAM required by the KDF, commonly expressed in KiB in libraries.
+- **Time cost (t):** number of passes/iterations as defined by the implementation.
+- **Parallelism (p):** number of lanes/parallelism level of the algorithm.
+- **Output length:** length of the derived output.
+- **Version:** format/algorithm version recorded in the encoded record.
 
-Benchmark phải đo memory peak và khả năng chạy đồng thời, không chỉ thời gian đơn lẻ. Hai profile có latency gần nhau nhưng memory cost khác nhau có thể tạo capacity khác biệt rất lớn.
+Benchmarking must measure memory peak and concurrent execution capability, not just single-operation duration. Two profiles with similar latency but different memory costs can produce vastly different capacities.
 
 ### 3.2. bcrypt
 
-bcrypt dùng cost factor điều khiển số vòng tính toán theo cơ chế tăng theo hàm mũ. Các điểm cần đo:
+bcrypt uses a cost factor that controls the number of computation rounds exponentially. Points to measure:
 
-- Hash và verify latency ở từng cost.
-- CPU time và throughput dưới concurrency.
-- Hành vi của thư viện với input dài.
-- Tương thích variant/format và runtime.
+- Hash and verify latency at each cost.
+- CPU time and throughput under concurrency.
+- Library behavior with long inputs.
+- Variant/format and runtime compatibility.
 
-Nhiều implementation bcrypt có giới hạn đầu vào 72 byte hoặc có hành vi riêng với input dài. Benchmark phải dùng password synthetic có encoding/byte length xác định và test boundary theo phiên bản thư viện.
+Many bcrypt implementations have a 72-byte input limit or specific behavior for long inputs. Benchmarks must use synthetic passwords with well-defined encoding/byte length and test boundary cases according to the library version.
 
 ### 3.3. scrypt
 
-scrypt là KDF memory-hard. Các tham số chính:
+scrypt is a memory-hard KDF. Key parameters:
 
-- **N:** cost parameter thường là lũy thừa hai theo API.
+- **N:** cost parameter, typically a power of two per API convention.
 - **r:** block size parameter.
 - **p:** parallelization parameter.
 - **dkLen:** output length.
-- **maxmem:** giới hạn bộ nhớ của API/runtime nếu có.
+- **maxmem:** API/runtime memory limit, if applicable.
 
-Bộ nhớ sử dụng phụ thuộc đáng kể vào N và r, ngoài overhead implementation và concurrency. Cần đo RSS/peak memory thực tế; không suy luận capacity chỉ từ thời gian CPU.
+Memory usage depends significantly on N and r, in addition to implementation overhead and concurrency. Measure actual RSS/peak memory; do not infer capacity from CPU time alone.
 
 ### 3.4. PBKDF2-HMAC
 
-PBKDF2 lặp PRF, thường là HMAC với hash function được chọn. Những tham số cần lưu và benchmark:
+PBKDF2 iterates a PRF, typically HMAC with a chosen hash function. Parameters to record and benchmark:
 
-- PRF/hash function, ví dụ HMAC-SHA-256.
+- PRF/hash function, for example HMAC-SHA-256.
 - Iteration count.
 - Salt length.
 - Output length.
 - Version/encoding format.
 
-PBKDF2 chủ yếu tăng chi phí CPU qua iterations, không có memory-hardness như Argon2id/scrypt. Benchmark cần đo throughput CPU và latency khi nhiều verify đồng thời.
+PBKDF2 primarily increases CPU cost via iterations and lacks the memory-hardness of Argon2id/scrypt. Benchmarking needs to measure CPU throughput and latency under many concurrent verifications.
 
-### 3.5. Không so sánh bằng tên thuật toán đơn thuần
+### 3.5. Do Not Compare by Algorithm Name Alone
 
-“Argon2id nhanh hơn bcrypt” không phải kết luận đầy đủ nếu không ghi memory/time/parallelism, bcrypt cost, thư viện, CPU, RAM, runtime và concurrency. Mỗi thuật toán có profile khác nhau; phải so sánh các cấu hình nằm trong phạm vi policy và threat model.
+“Argon2id is faster than bcrypt” is not a complete conclusion without recording memory/time/parallelism, bcrypt cost, library, CPU, RAM, runtime, and concurrency. Each algorithm has different profiles; you must compare configurations that fall within your policy and threat model.
 
-## 4. Chọn chỉ số đo lường
+## 4. Choose Measurement Metrics
 
 ### 4.1. Latency
 
-Latency là thời gian một operation hoàn thành. Ghi:
+Latency is the time it takes for one operation to complete. Record:
 
-- **p50 / median:** trải nghiệm ở giữa phân bố.
-- **p90 / p95:** phần đuôi có ảnh hưởng đáng kể tới đa số người dùng.
-- **p99:** tail latency, thường quan trọng khi hệ thống chịu tải.
-- **Min/max:** dùng để quan sát phạm vi, không dùng làm kết luận duy nhất.
-- **Mean:** hữu ích khi tính tổng chi phí, nhưng dễ bị outlier chi phối.
+- **p50 / median:** experience at the middle of the distribution.
+- **p90 / p95:** tail portion significantly affecting most users.
+- **p99:** tail latency, often critical when the system is under load.
+- **Min/max:** used to observe the range, not as the sole conclusion.
+- **Mean:** useful for calculating total cost, but easily skewed by outliers.
 
-Với login, p95/p99 thường có ý nghĩa vận hành hơn một con số average. Một profile có median tốt nhưng p99 tăng mạnh khi concurrency cao có thể làm người dùng thấy login chậm hoặc timeout.
+For login, p95/p99 are usually more operationally meaningful than an average. A profile with a good median but a sharply rising p99 under high concurrency can cause users to experience slow logins or timeouts.
 
 ### 4.2. Throughput
 
-Throughput là số operation hoàn thành trong một đơn vị thời gian, thường là verify/second hoặc login/second.
+Throughput is the number of operations completed per unit of time, typically verify/second or login/second.
 
-Không đo throughput bằng cách chạy một vòng lặp tuần tự rồi suy ra capacity production. Cần thử ở các mức concurrency và request rate khác nhau, theo dõi queue và error rate.
+Do not measure throughput by running a sequential loop and extrapolating production capacity. Test across varying concurrency levels and request rates while tracking queue and error rates.
 
-### 4.3. CPU và memory
+### 4.3. CPU and Memory
 
-Đo:
+Measure:
 
-- CPU utilization và CPU time theo operation.
-- RSS/working set của process.
-- Peak memory khi KDF chạy.
-- Memory pressure, page faults và swap.
-- Số worker đang chạy KDF đồng thời.
-- Context switching và scheduler contention.
+- CPU utilization and CPU time per operation.
+- Process RSS/working set.
+- Peak memory while the KDF is running.
+- Memory pressure, page faults, and swap.
+- Number of workers executing KDF concurrently.
+- Context switching and scheduler contention.
 
-Với Argon2id/scrypt, memory budget có thể giới hạn concurrency trước khi CPU đạt 100%. Nếu container có memory limit, benchmark phải chạy trong đúng giới hạn đó.
+With Argon2id/scrypt, the memory budget can limit concurrency before CPU reaches 100%. If the container has a memory limit, benchmarking must run within that exact limit.
 
-### 4.4. Queue và saturation
+### 4.4. Queue and Saturation
 
-Ghi:
+Record:
 
-- Queue depth và queue wait time.
-- Worker busy/idle.
-- Timeout, rejection, cancellation.
+- Queue depth and queue wait time.
+- Worker busy/idle time.
+- Timeouts, rejections, cancellations.
 - Rate-limit responses.
-- KDF error/resource exhaustion.
-- Database lookup và session issuance latency.
+- KDF errors/resource exhaustion.
+- Database lookup and session issuance latency.
 
-Một hệ thống có thể có KDF latency ổn ở tải thấp nhưng queue wait tăng đột ngột khi request rate vượt capacity. Đó là điểm saturation cần xác định.
+A system may show stable KDF latency at low load, yet queue wait spikes abruptly once the request rate exceeds capacity. That is the saturation point to identify.
 
-### 4.5. Bảo mật và correctness
+### 4.5. Security and Correctness
 
-Benchmark chỉ có giá trị nếu operation vẫn đúng:
+A benchmark is only valid if the operation remains correct:
 
-- Password đúng verify thành công.
-- Password sai bị từ chối.
-- Salt riêng được tạo và đọc đúng.
-- Parameters/profile được parse và giới hạn.
-- Malformed record fail closed.
-- Không có secret trong output/log.
-- Rehash không ghi đè password change đồng thời.
+- Correct password verifies successfully.
+- Incorrect password is rejected.
+- Unique salt is generated and parsed properly.
+- Parameters/profile are parsed and bounded.
+- Malformed records fail closed.
+- No secrets appear in output/logs.
+- Rehash does not overwrite a concurrent password change.
 
-Không đánh đổi correctness hoặc security để có một throughput đẹp hơn.
+Never trade off correctness or security for a better-looking throughput number.
 
-## 5. Thiết kế benchmark công bằng và có thể tái lập
+## 5. Design Fair and Reproducible Benchmarks
 
-### 5.1. Cố định môi trường
+### 5.1. Pin the Environment
 
-Ghi rõ:
+Explicitly record:
 
-- CPU model, core count và instruction set nếu có ý nghĩa.
-- RAM vật lý và container memory limit.
-- OS/kernel, runtime và version.
-- Phiên bản thư viện KDF và compiler/build flags.
-- CPU governor/power mode và virtualization.
-- Số process/worker, thread và concurrency.
-- Database/queue/network nếu đo end-to-end.
-- Region và khoảng cách network nếu có nhiều dịch vụ.
+- CPU model, core count, and instruction set where relevant.
+- Physical RAM and container memory limit.
+- OS/kernel, runtime, and version.
+- KDF library version and compiler/build flags.
+- CPU governor/power mode and virtualization.
+- Number of processes/workers, threads, and concurrency.
+- Database/queue/network if measuring end-to-end.
+- Region and network distance if multiple services are involved.
 
-Không so sánh số đo từ laptop, CI runner và production instance như thể cùng điều kiện.
+Do not compare measurements from a laptop, a CI runner, and a production instance as if they shared the same conditions.
 
-### 5.2. Cố định dữ liệu và profile
+### 5.2. Fix Data and Profiles
 
-Dùng password synthetic có encoding xác định, salt ngẫu nhiên riêng và record được tạo bằng đúng thư viện đang benchmark. Không dùng password hoặc hash production.
+Use synthetic passwords with deterministic encoding, unique random salts, and records generated by the exact library being benchmarked. Do not use production passwords or hashes.
 
-Với từng thuật toán, ghi đầy đủ parameters và output format. Khi đo verify, tạo sẵn encoded record ngoài vùng timing để thời gian tạo fixture không bị cộng vào verify latency.
+For each algorithm, record full parameters and output format. When measuring verify, pre-generate encoded records outside the timed section so fixture generation time is not added to verify latency.
 
-### 5.3. Warm-up và cold start
+### 5.3. Warm-Up and Cold Start
 
-Thư viện/native runtime có thể cần warm-up, load code hoặc cấp phát memory lần đầu. Thu một số lần warm-up riêng, sau đó mới bắt đầu phép đo ổn định.
+Libraries/native runtimes may require warm-up, code loading, or initial memory allocation. Collect a few warm-up iterations separately before starting steady-state measurement.
 
-Nếu cold start là một phần SLO, đo và báo cáo nó như một scenario riêng. Không bỏ qua cold start rồi tuyên bố benchmark phản ánh mọi request.
+If cold start is part of the SLO, measure and report it as a separate scenario. Do not skip cold start and claim the benchmark reflects every request.
 
-### 5.4. Lặp lại và thứ tự thử
+### 5.4. Repetitions and Trial Ordering
 
-- Chạy nhiều vòng độc lập.
-- Xen kẽ thứ tự profile để giảm bias do nhiệt độ/cache/tải.
-- Tránh chạy mọi phép đo của một thuật toán trước rồi mới đo thuật toán khác nếu máy có drift.
-- Giữ cùng số lượng mẫu và điều kiện tải.
-- Báo cáo phân bố, median/percentile và khoảng tin cậy khi cần.
-- Ghi lại outlier và nguyên nhân có thể có; không tùy tiện xóa mẫu xấu.
+- Run multiple independent rounds.
+- Interleave profile ordering to reduce bias from temperature/cache/load.
+- Avoid running all measurements for one algorithm first and then another if the machine experiences drift.
+- Maintain identical sample counts and load conditions.
+- Report distributions, medians/percentiles, and confidence intervals where needed.
+- Record outliers and potential causes; do not arbitrarily delete bad samples.
 
-### 5.5. Tách hash setup khỏi thời gian verify
+### 5.5. Separate Hash Setup from Verify Timing
 
-Ví dụ: tạo 1.000 encoded hashes trước khi đo verify. Sau đó benchmark verify trên các record đã tạo. Nếu tạo hash ngay trong vòng đo verify, kết quả sẽ không còn là verify-only benchmark.
+For example: pre-generate 1,000 encoded hashes before measuring verify. Then benchmark verify over the created records. If you generate hashes inside the verify measurement loop, the result is no longer a verify-only benchmark.
 
-## 6. Ma trận so sánh KDF
+## 6. KDF Comparison Matrix
 
-| Thuật toán | Trọng tâm chi phí | Chỉ số cần chú ý | Rủi ro capacity nổi bật |
+| Algorithm | Cost Focus | Key Metrics to Watch | Prominent Capacity Risk |
 |---|---|---|---|
 | **Argon2id** | Memory + time + parallelism | Latency, peak RAM, concurrent workers | RAM/queue saturation |
-| **bcrypt** | CPU cost theo rounds | Latency theo cost, CPU throughput | CPU saturation, input length semantics |
-| **scrypt** | Memory + CPU qua N/r/p | Peak RAM, latency, maxmem | RAM và memory pressure |
-| **PBKDF2-HMAC** | CPU iterations | CPU time, throughput, latency | CPU saturation ở concurrency cao |
+| **bcrypt** | CPU cost via rounds | Latency by cost, CPU throughput | CPU saturation, input length semantics |
+| **scrypt** | Memory + CPU via N/r/p | Peak RAM, latency, maxmem | RAM and memory pressure |
+| **PBKDF2-HMAC** | CPU iterations | CPU time, throughput, latency | CPU saturation at high concurrency |
 
-Bảng này mô tả đặc tính chung, không phải xếp hạng bảo mật tuyệt đối. Cần dùng implementation được bảo trì và profile được policy chấp nhận.
+This table describes general characteristics, not an absolute security ranking. Use a maintained implementation and a policy-accepted profile.
 
-### 6.1. Chọn candidate profile
+### 6.1. Select Candidate Profiles
 
-Lập bảng candidate trước khi chạy:
+Prepare a candidate table before running:
 
-| Candidate | KDF | Parameters cần ghi | Mục đích |
+| Candidate | KDF | Parameters to Record | Purpose |
 |---|---|---|---|
-| A | Argon2id | m, t, p, output length, version | Profile mục tiêu |
-| B | bcrypt | variant, cost, input handling | Tương thích hệ thống cũ |
-| C | scrypt | N, r, p, dkLen, maxmem | Candidate memory-hard |
-| D | PBKDF2-HMAC | PRF, iterations, salt length, dkLen | Candidate tương thích policy |
-| E | Legacy | Scheme và parameters thực tế | Đo chi phí xác minh dữ liệu cũ |
+| A | Argon2id | m, t, p, output length, version | Target profile |
+| B | bcrypt | variant, cost, input handling | Legacy system compatibility |
+| C | scrypt | N, r, p, dkLen, maxmem | Memory-hard candidate |
+| D | PBKDF2-HMAC | PRF, iterations, salt length, dkLen | Policy-compatible candidate |
+| E | Legacy | Actual scheme and parameters | Measure verification cost of legacy data |
 
-Không tự chọn một candidate yếu chỉ để làm baseline “rất nhanh” rồi dùng nó làm lựa chọn production. Nếu cần baseline, ghi rõ nó chỉ là số đo tham chiếu, không được phép lưu credential mới.
+Do not invent a weak candidate just to act as a “very fast” baseline and then adopt it for production. If a baseline is needed, clearly mark it as a reference measurement only, never permitted for storing new credentials.
 
-## 7. Quy trình benchmark từng bước
+## 7. Step-by-Step Benchmarking Procedure
 
-### 7.1. Bước 1 — xác định mục tiêu và giới hạn
+### 7.1. Step 1 — Define Objectives and Limits
 
-Ghi SLO login, peak request rate, concurrency dự kiến, memory budget, CPU budget, timeout và yêu cầu security policy. Đặt tiêu chí thành công trước khi chạy.
+Record the login SLO, peak request rate, expected concurrency, memory budget, CPU budget, timeouts, and security policy requirements. Set success criteria before running.
 
-Ví dụ mục tiêu có thể là: p95 login không vượt SLO ở peak traffic, KDF worker không vượt memory budget, queue ổn định và profile đáp ứng baseline bảo mật nội bộ. Không áp dụng một con số latency phổ quát cho mọi hệ thống.
+For example, goals might be: p95 login within SLO at peak traffic, KDF workers within memory budget, stable queue, and profile meeting the internal security baseline. Do not apply a universal latency number to every system.
 
-### 7.2. Bước 2 — tạo fixtures synthetic
+### 7.2. Step 2 — Generate Synthetic Fixtures
 
-Tạo một bộ record synthetic cho mỗi candidate profile. Lưu fixture trong memory hoặc test storage, không ghi password/hash vào console hoặc artifact. Xác minh fixture đúng trước khi benchmark.
+Create a set of synthetic records for each candidate profile. Keep fixtures in memory or test storage, and do not print passwords/hashes to the console or artifacts. Verify fixture correctness before benchmarking.
 
-### 7.3. Bước 3 — đo một operation
+### 7.3. Step 3 — Measure a Single Operation
 
-Đo hash và verify tách biệt. Dùng timer monotonic độ phân giải cao. Chạy warm-up, thu đủ mẫu, tính percentile và ghi error count.
+Measure hash and verify separately. Use a high-resolution monotonic timer. Run warm-up, collect sufficient samples, compute percentiles, and record error counts.
 
-### 7.4. Bước 4 — tăng concurrency
+### 7.4. Step 4 — Increase Concurrency
 
-Thử các mức concurrency tăng dần, ví dụ 1, 2, 4, 8, 16 worker nếu phù hợp với máy. Không coi các mức này là khuyến nghị cố định. Ghi throughput, latency, RAM và queue ở từng mức.
+Test increasing concurrency levels, such as 1, 2, 4, 8, and 16 workers if appropriate for the machine. Do not treat these levels as fixed recommendations. Record throughput, latency, RAM, and queue metrics at each level.
 
-### 7.5. Bước 5 — kiểm tra tải bền vững
+### 7.5. Step 5 — Sustained-Load Testing
 
-Giữ tải trong khoảng thời gian đủ để quan sát memory growth, garbage collection, CPU throttling, queue accumulation và autoscaling. Một burst ngắn có thể bỏ qua vấn đề xuất hiện sau vài phút.
+Maintain load long enough to observe memory growth, garbage collection, CPU throttling, queue accumulation, and autoscaling. A short burst can miss issues that only emerge after several minutes.
 
-### 7.6. Bước 6 — kiểm tra overload và recovery
+### 7.6. Step 6 — Overload and Recovery Testing
 
-Tăng tải có kiểm soát đến gần saturation, sau đó giảm về mức bình thường. Quan sát hệ thống có drain queue, phục hồi latency và giải phóng memory hay không. Không dùng benchmark này để gây DoS production.
+Increase load in a controlled manner close to saturation, then drop back to normal levels. Observe whether the system drains the queue, recovers latency, and releases memory. Do not use this benchmark to cause a production DoS.
 
-### 7.7. Bước 7 — tổng hợp và quyết định
+### 7.7. Step 7 — Synthesize and Decide
 
-So sánh với tiêu chí đã đặt. Chọn profile đáp ứng policy bảo mật, SLO và capacity, ghi tradeoff, owner, ngày benchmark và điều kiện cần chạy lại.
+Compare against the pre-defined criteria. Choose a profile that satisfies security policy, SLO, and capacity; document trade-offs, owner, benchmark date, and re-benchmark triggers.
 
-## 8. Quy trình đo lường và luồng dữ liệu
+## 8. Measurement Workflow and Data Flow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn threat model + SLO"]
-    B["Chọn KDF/profile candidates"]
-    C["Tạo synthetic password/hash fixtures"]
+    A["Select threat model + SLO"]
+    B["Select KDF/profile candidates"]
+    C["Create synthetic password/hash fixtures"]
     D["Warm-up"]
     E["Microbenchmark hash / verify"]
     F["Load test concurrency"]
-    G["Đo latency, CPU, RAM, queue, errors"]
-    H["So sánh với security/capacity limits"]
-    I{"Đạt policy và SLO?"}
-    J["Chọn profile + ghi version"]
-    K["Điều chỉnh candidate / capacity"]
+    G["Measure latency, CPU, RAM, queue, errors"]
+    H["Compare against security/capacity limits"]
+    I{"Meets policy and SLO?"}
+    J["Select profile + record version"]
+    K["Adjust candidate / capacity"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    I -- "Có" --> J
-    I -- "Chưa" --> K --> B
+    I -- "Yes" --> J
+    I -- "Not yet" --> K --> B
 ~~~
 
-### 8.1. Ghi nhận kết quả
+### 8.1. Recording Results
 
-Một dòng kết quả nên có:
+A result row should include:
 
-- KDF và profile ID.
-- Parameters đầy đủ.
+- KDF and profile ID.
+- Full parameters.
 - Operation (hash/verify/rehash).
 - Environment/build/library version.
-- Concurrency và request rate.
-- Số sample và warm-up policy.
-- p50/p95/p99, throughput.
-- CPU, RSS/peak RAM và queue wait.
+- Concurrency and request rate.
+- Sample count and warm-up policy.
+- p50/p95/p99 and throughput.
+- CPU, RSS/peak RAM, and queue wait.
 - Error/timeout/rejection count.
 - Correctness test result.
 
-Không lưu password, raw salt/digest hoặc full encoded hash vào báo cáo benchmark.
+Do not store passwords, raw salts/digests, or full encoded hashes in benchmark reports.
 
-## 9. Ví dụ harness Python cho latency đơn lẻ
+## 9. Python Harness Example for Single-Operation Latency
 
-Ví dụ dưới đây là khung đo một callable đã được chuẩn bị sẵn. Hàm operation phải thực hiện đúng một loại công việc, chẳng hạn verify một encoded record synthetic. Đây không phải benchmark production và không tự chọn profile an toàn.
+The example below is a harness for measuring a pre-prepared callable. The operation function must perform exactly one type of work, such as verifying a synthetic encoded record. This is not a production benchmark and does not automatically select a secure profile.
 
 ~~~python
 import statistics
@@ -355,22 +355,22 @@ def benchmark_operation(operation, warmup=10, samples=100):
     }
 ~~~
 
-### 9.1. Cách sử dụng đúng
+### 9.1. Proper Usage
 
-- Tạo encoded hash synthetic trước khi gọi benchmark.
-- Dùng password đúng cho verify success scenario; đo wrong-password scenario riêng nếu cần.
-- Không tạo salt/hash mới bên trong verify operation.
-- Không in exception message hoặc encoded record.
-- Chạy benchmark riêng cho từng profile và operation.
-- Lưu kết quả aggregate, không lưu dữ liệu đầu vào.
+- Generate synthetic encoded hashes before calling the benchmark.
+- Use the correct password for the verify-success scenario; measure the wrong-password scenario separately if needed.
+- Do not generate new salts/hashes inside the verify operation.
+- Do not print exception messages or encoded records.
+- Run benchmarks separately for each profile and operation.
+- Save aggregate results; do not store input data.
 
-Khung code trên đo wall-clock latency của callable. Nó chưa đo CPU/RAM, throughput concurrency, queue hoặc network. Không dùng kết quả này thay cho load test.
+The code skeleton above measures the wall-clock latency of a callable. It does not measure CPU/RAM, concurrent throughput, queueing, or network. Do not use this result in place of a load test.
 
-### 9.2. Chuẩn bị operation riêng cho từng thư viện
+### 9.2. Preparing Separate Operations per Library
 
-Các đoạn dưới đây minh họa cách tạo hai callable riêng: một callable hash và một callable verify. Dùng profile đã được phê duyệt hoặc profile test riêng cho harness; không lấy các giá trị minh họa làm khuyến nghị production.
+The snippets below illustrate creating two separate callables: one hash callable and one verify callable. Use an approved profile or a dedicated test profile for the harness; do not treat illustrative values as production recommendations.
 
-**Argon2id — thư viện argon2-cffi:**
+**Argon2id — argon2-cffi library:**
 
 ~~~python
 from argon2 import PasswordHasher
@@ -382,7 +382,7 @@ ph = PasswordHasher(
     memory_cost=APPROVED_MEMORY_KIB,
     parallelism=APPROVED_PARALLELISM,
 )
-argon_record = ph.hash(password)  # tạo fixture trước khi đo verify
+argon_record = ph.hash(password)  # create fixture before measuring verify
 
 def argon_hash_operation():
     return ph.hash(password)
@@ -394,7 +394,7 @@ def argon_verify_operation():
         return False
 ~~~
 
-**bcrypt — tạo fixture và verify riêng:**
+**bcrypt — separate fixture creation and verify:**
 
 ~~~python
 import bcrypt
@@ -413,7 +413,7 @@ def bcrypt_verify_operation():
     return bcrypt.checkpw(password_bytes, bcrypt_record)
 ~~~
 
-**scrypt — lưu salt và parameters cùng digest:**
+**scrypt — store salt and parameters with digest:**
 
 ~~~python
 import hashlib
@@ -445,7 +445,7 @@ def scrypt_verify_operation():
     return hmac.compare_digest(candidate, scrypt_digest)
 ~~~
 
-**PBKDF2-HMAC — cố định PRF/iterations trong fixture:**
+**PBKDF2-HMAC — fix PRF/iterations in fixture:**
 
 ~~~python
 import hashlib
@@ -475,20 +475,20 @@ def pbkdf2_verify_operation():
     return hmac.compare_digest(candidate, pbkdf2_digest)
 ~~~
 
-### 9.3. Giới hạn của các adapter minh họa
+### 9.3. Limitations of the Illustrative Adapters
 
-- Các hằng APPROVED_* là placeholder; lấy parameters từ profile đã được security review và ghi rõ trong báo cáo.
-- Ví dụ scrypt/PBKDF2 minh họa primitive, không định nghĩa format lưu trữ production. Ứng dụng phải serialize scheme, version, salt, PRF/parameters và digest bằng một format có version.
-- Verify ở production nên dùng password-hashing adapter đã được kiểm thử, parser giới hạn parameters và API chính thức nếu thư viện cung cấp.
-- Hash operation tạo salt mới mỗi lần; verify operation dùng fixture có salt cố định đã chuẩn bị trước.
-- Đo hash và verify thành hai lượt riêng. Không so sánh raw digest giữa các thuật toán hoặc in encoded record ra console.
-- Với Argon2id/bcrypt, fixture phải được tạo trước vùng đo verify. Với scrypt/PBKDF2, phần derive và compare trong verify callable mô phỏng công việc xác minh; cần kiểm thử adapter production riêng.
-- Nếu muốn đo wrong-password verify, tạo callable riêng và chuẩn hóa mismatch theo API thư viện; không để exception handling chi phối phép đo thành công.
-- Không benchmark với password, hash hoặc salt lấy từ database production.
+- The `APPROVED_*` constants are placeholders; take parameters from a security-reviewed profile and document them clearly in the report.
+- The scrypt/PBKDF2 examples illustrate the primitive, not a production storage format. Applications must serialize scheme, version, salt, PRF/parameters, and digest using a versioned format.
+- Production verification should use a tested password-hashing adapter, a parser that bounds parameters, and the official API if provided by the library.
+- The hash operation generates a new salt each time; the verify operation uses a pre-prepared fixture with a fixed salt.
+- Measure hash and verify in two separate runs. Do not compare raw digests across algorithms or print encoded records to the console.
+- For Argon2id/bcrypt, the fixture must be generated before the verify timing region. For scrypt/PBKDF2, deriving and comparing inside the verify callable simulates verification work; test the production adapter separately.
+- If you want to measure wrong-password verification, create a separate callable and normalize mismatch handling according to the library API; do not let exception handling dominate the success-case measurement.
+- Do not benchmark with passwords, hashes, or salts taken from a production database.
 
-## 10. Ví dụ load test concurrency ở cấp ứng dụng
+## 10. Application-Level Concurrency Load Test Example
 
-Có thể dùng load-testing tool phù hợp hoặc harness nội bộ để gửi request đến staging. Mô hình đơn giản:
+You can use a suitable load-testing tool or an internal harness to send requests to staging. Simple model:
 
 ~~~text
 for concurrency in approved_levels:
@@ -506,47 +506,47 @@ for concurrency in approved_levels:
     stop workers and verify system recovers
 ~~~
 
-### 10.1. Những scenario nên tách
+### 10.1. Scenarios to Separate
 
-1. Login success với một KDF profile.
-2. Login failure với password sai.
-3. Unknown account đi qua dummy KDF.
-4. Legacy account cần verify profile cũ.
-5. Login thành công rồi rehash profile mới.
-6. MFA/session issuance sau KDF.
-7. Rate-limited request không chạy KDF nếu policy thiết kế như vậy.
-8. Credential store chậm hoặc unavailable.
+1. Login success with one KDF profile.
+2. Login failure with wrong password.
+3. Unknown account passing through dummy KDF.
+4. Legacy account requiring verification of an old profile.
+5. Successful login followed by rehashing to the new profile.
+6. MFA/session issuance after KDF.
+7. Rate-limited requests not executing KDF if designed that way by policy.
+8. Slow or unavailable credential store.
 
-Không trộn tất cả scenario thành một con số “login throughput” mà không biết tỷ trọng. Workload thực tế cần có tỷ trọng request gần với production nhưng chỉ dùng fixture synthetic.
+Do not lump all scenarios into a single “login throughput” number without knowing the mix proportions. Realistic workloads need request proportions close to production while using synthetic fixtures only.
 
-## 11. Calibrate work factor theo mục tiêu bảo mật và SLO
+## 11. Calibrate Work Factors Against Security Objectives and SLOs
 
-Work factor không phải tham số để tối ưu latency đến mức thấp nhất. Nó là một phần của defense against offline guessing. Hãy bắt đầu từ baseline bảo mật được tổ chức chấp thuận, sau đó benchmark để xác định hệ thống có thể vận hành profile đó ở tải dự kiến hay không.
+The work factor is not a parameter to minimize for lowest latency. It is part of the defense against offline guessing. Start from an organizationally approved security baseline, then benchmark to determine whether the system can operate that profile at expected load.
 
-### 11.1. Quy trình lựa chọn
+### 11.1. Selection Procedure
 
-1. Xác định password KDF được phép và baseline parameters hiện hành.
-2. Chọn vài candidate nằm trong policy hoặc lộ trình được review.
-3. Benchmark trên loại máy và memory limit production.
-4. Đo verify p50/p95/p99 ở tải thấp và peak.
-5. Đo concurrency tối đa trước khi queue/RAM/CPU vượt guardrail.
-6. Chọn profile đạt SLO với headroom vận hành.
-7. Ghi profile ID/version để credential mới dùng thống nhất.
-8. Lập lịch benchmark lại khi đổi phần cứng, runtime, thư viện hoặc tải.
+1. Identify allowed password KDFs and current baseline parameters.
+2. Select a few candidates within policy or a reviewed roadmap.
+3. Benchmark on production-equivalent machine types and memory limits.
+4. Measure verify p50/p95/p99 at low and peak load.
+5. Measure maximum concurrency before queue/RAM/CPU exceed guardrails.
+6. Choose a profile that meets the SLO with operational headroom.
+7. Record the profile ID/version so new credentials use it consistently.
+8. Schedule re-benchmarking when hardware, runtime, libraries, or load change.
 
-### 11.2. Không hạ cost chỉ để chữa quá tải
+### 11.2. Do Not Lower Cost Just to Fix Overload
 
-Nếu Argon2id gây quá tải, trước hết kiểm tra queue, concurrency, worker count, autoscaling, request rate và memory limit. Có thể tăng capacity hoặc điều chỉnh kiến trúc. Hạ memory/time cost làm giảm chi phí đoán offline và cần security review, không nên là phản ứng tự động của autoscaler.
+If Argon2id causes overload, first inspect the queue, concurrency, worker count, autoscaling, request rate, and memory limit. You can increase capacity or adjust the architecture. Lowering memory/time cost reduces offline guessing resistance and requires a security review; it should never be an automatic reaction by an autoscaler.
 
-### 11.3. Không tăng cost mà không đo tail latency
+### 11.3. Do Not Increase Cost Without Measuring Tail Latency
 
-Tăng cost có thể cải thiện khả năng chống guessing nhưng cũng tăng p95/p99 và RAM. Đặt guardrail cho cả security baseline lẫn login SLO. Rehash hàng loạt cần chạy theo batch, giới hạn concurrency và không tranh worker với login interactive.
+Increasing cost can improve resistance to guessing, but it also increases p95/p99 and RAM usage. Set guardrails for both the security baseline and the login SLO. Bulk rehashing must run in batches, cap concurrency, and avoid competing for workers with interactive logins.
 
-## 12. Ước lượng capacity cho KDF
+## 12. Estimating KDF Capacity
 
-### 12.1. CPU budget
+### 12.1. CPU Budget
 
-Một ước lượng thô cho CPU cần thiết:
+A rough estimate for required CPU:
 
 \[
 \text{CPU cores consumed} \approx
@@ -554,11 +554,11 @@ Một ước lượng thô cho CPU cần thiết:
 \text{CPU seconds per verify}
 \]
 
-Ví dụ giả định: nếu tải cần 40 verify/giây và mỗi verify tiêu thụ 0,05 CPU-second, lượng công việc tương đương khoảng 2 core CPU trước khi cộng overhead và headroom. Đây chỉ là phép tính lập kế hoạch; throughput thực tế phụ thuộc scheduling, parallelism, contention và runtime.
+Hypothetical example: if load requires 40 verifications/second and each verify consumes 0.05 CPU-seconds, the workload corresponds to roughly 2 CPU cores before adding overhead and headroom. This is only a planning calculation; actual throughput depends on scheduling, parallelism, contention, and runtime.
 
-### 12.2. Memory budget
+### 12.2. Memory Budget
 
-Với memory-hard KDF, ước lượng ban đầu:
+For memory-hard KDFs, an initial estimate:
 
 \[
 \text{KDF memory} \approx
@@ -566,100 +566,100 @@ Với memory-hard KDF, ước lượng ban đầu:
 \text{memory per operation}
 \]
 
-Cộng thêm memory của application, database client, queue, runtime và operating system. Memory cost của Argon2id thường được cấu hình theo KiB; scrypt phụ thuộc N/r và overhead. Dùng RSS/peak memory thực tế để xác nhận.
+Add memory for the application, database client, queue, runtime, and operating system. Argon2id memory cost is typically configured in KiB; scrypt depends on N/r and overhead. Use actual RSS/peak memory to confirm.
 
-### 12.3. Worker pool và backpressure
+### 12.3. Worker Pool and Backpressure
 
-Giới hạn số KDF chạy đồng thời theo CPU/RAM budget. Dùng bounded queue, deadline, cancellation phù hợp và backpressure. Không tạo một thread/process cho mỗi request không giới hạn.
+Cap the number of concurrent KDF executions according to the CPU/RAM budget. Use bounded queues, appropriate deadlines, cancellation, and backpressure. Do not spawn an unbounded thread/process per request.
 
-Nếu queue đầy, hệ thống cần từ chối hoặc trì hoãn có kiểm soát theo policy. Không bỏ verify, không tự dùng cost thấp hơn và không cấp session khi KDF chưa hoàn tất.
+If the queue is full, the system must reject or delay in a controlled manner per policy. Never skip verification, never fall back to a lower cost automatically, and never issue a session before KDF finishes.
 
-### 12.4. Rehash capacity
+### 12.4. Rehash Capacity
 
-Khi login thành công với legacy profile, rehash có thể cần thêm một phép KDF. Có thể:
+Upon successful login with a legacy profile, rehashing may require an additional KDF operation. Options include:
 
-- Thực hiện rehash đồng bộ khi latency budget cho phép.
-- Đưa rehash vào queue riêng có giới hạn sau khi xác thực, nếu thiết kế lưu credential đảm bảo an toàn.
-- Hoãn rehash khi capacity thấp và thử lại ở lần đăng nhập sau.
-- Yêu cầu reset có kiểm soát cho profile quá yếu.
+- Performing synchronous rehash when the latency budget allows.
+- Enqueueing rehash into a separate bounded queue after authentication, provided credential storage design guarantees safety.
+- Deferring rehash during low capacity and retrying on a subsequent login.
+- Requiring a controlled password reset for profiles that are too weak.
 
-Không để rehash background chiếm hết memory/CPU dành cho login bình thường. Cập nhật record bằng compare-and-swap/version để tránh ghi đè password change.
+Do not let background rehashing exhaust the memory/CPU reserved for normal logins. Update records with compare-and-swap/versioning to avoid overwriting concurrent password changes.
 
-## 13. Benchmark memory-hard KDF dưới tải đồng thời
+## 13. Benchmarking Memory-Hard KDFs Under Concurrent Load
 
-Argon2id và scrypt cần quan sát memory chặt chẽ. Một cấu hình chạy tốt với một worker có thể thất bại khi 20 request đồng thời.
+Argon2id and scrypt require close memory observation. A configuration that runs well with one worker can fail with 20 concurrent requests.
 
-Đo ở các mức concurrency tăng dần và ghi:
+Measure at increasing concurrency levels and record:
 
-- RSS và peak RSS.
+- RSS and peak RSS.
 - Container memory working set/limit.
-- Allocation failures và OOM events.
+- Allocation failures and OOM events.
 - Swap/page faults.
 - Queue depth/wait.
 - CPU utilization/throttling.
 - KDF latency p95/p99.
 
-### 13.1. Tránh oversubscription
+### 13.1. Avoid Oversubscription
 
-Nếu mỗi operation cần lượng RAM đáng kể, số worker không thể chỉ dựa vào số CPU core. Một server 8 core không có nghĩa chạy đồng thời 8 hoặc 32 Argon2id operations luôn an toàn.
+If each operation requires significant RAM, the worker count cannot be based solely on CPU core count. An 8-core server does not mean running 8 or 32 Argon2id operations concurrently is always safe.
 
-Parallelism bên trong KDF và concurrency ở tầng request là hai khái niệm khác nhau. Tăng cả hai cùng lúc có thể gây oversubscription. Benchmark ma trận combinations có giới hạn thay vì mặc định mỗi request được dùng toàn bộ CPU.
+Internal parallelism inside the KDF and request-level concurrency are two distinct concepts. Increasing both simultaneously can cause oversubscription. Benchmark a bounded matrix of combinations rather than assuming each request can use the entire CPU.
 
-### 13.2. Kiểm tra container limit thật
+### 13.2. Test Real Container Limits
 
-Benchmark trên máy host với RAM lớn không đại diện cho container production có memory limit thấp. Cần chạy trong cùng cgroup/container limits, worker configuration và runtime flags.
+Benchmarking on a host machine with large RAM does not represent a production container with a lower memory limit. Run inside identical cgroup/container limits, worker configurations, and runtime flags.
 
-## 14. Đánh giá từng thuật toán trong workload thực tế
+## 14. Evaluating Each Algorithm in Realistic Workloads
 
 ### 14.1. Argon2id
 
-Đo ma trận memory/time/parallelism được policy cho phép. Quan sát latency và memory peak theo concurrency. Argon2id thường là lựa chọn ưu tiên cho hệ thống mới khi có thư viện tốt, nhưng profile cụ thể phải được benchmark và review.
+Measure the matrix of policy-allowed memory/time/parallelism settings. Observe latency and memory peak across concurrency levels. Argon2id is typically preferred for new systems where good libraries exist, though the specific profile must be benchmarked and reviewed.
 
-Không chọn memory cost cao nhất mà máy có thể chạy một lần. Cần đủ headroom cho peak login, dummy verification, rehash và các service khác.
+Do not choose the highest memory cost a machine can run once. Leave enough headroom for peak logins, dummy verification, rehashing, and other services.
 
 ### 14.2. bcrypt
 
-Đo các cost được chấp thuận và quan sát mức tăng latency/CPU khi cost tăng. Cost tăng theo hàm mũ nên thay đổi một đơn vị có thể tạo khác biệt lớn. Kiểm tra behavior input byte length và variant trong thư viện.
+Measure approved costs and observe latency/CPU growth as cost increases. Cost scales exponentially, so a single-unit change can make a large difference. Verify input byte-length behavior and variants in the library.
 
-bcrypt có thể hữu ích cho tương thích legacy. Không dùng benchmark đơn lẻ để quyết định chuyển đổi nếu còn vấn đề format, password dài hoặc phiên bản implementation.
+bcrypt can be useful for legacy compatibility. Do not rely on a single benchmark to decide migration if format, long-password, or implementation-version issues remain.
 
 ### 14.3. scrypt
 
-Đo N/r/p cùng maxmem. Không chỉ ghi throughput; cần ghi memory peak và số worker an toàn. Nếu runtime/API có giới hạn memory mặc định, ghi rõ để kết quả tái lập.
+Measure N/r/p along with maxmem. Do not record throughput alone; record peak memory and safe worker count. If the runtime/API imposes a default memory limit, document it so results are reproducible.
 
 ### 14.4. PBKDF2-HMAC
 
-Đo iterations, PRF và output length. PBKDF2 có thể phù hợp với môi trường cần tương thích hoặc profile được yêu cầu, nhưng thiếu memory-hardness. Không tăng iterations tùy ý mà không tính CPU capacity và DoS.
+Measure iterations, PRF, and output length. PBKDF2 can fit environments requiring compatibility or mandated profiles, though it lacks memory-hardness. Do not raise iterations arbitrarily without accounting for CPU capacity and DoS.
 
-### 14.5. Đánh giá migration, không chỉ fresh hash
+### 14.5. Evaluate Migration, Not Just Fresh Hashes
 
-Nếu hệ thống đã có bcrypt hoặc PBKDF2, benchmark verify legacy record thực tế (synthetic fixtures mô phỏng format/profile) và đường rehash sang profile mới. Một hệ thống hỗ trợ nhiều profile có thể có latency phân tán; cần inventory profile distribution.
+If the system already holds bcrypt or PBKDF2 hashes, benchmark realistic legacy record verification (synthetic fixtures mimicking format/profile) and the rehash path to the new profile. A system supporting multiple profiles can have wide latency variance; inventory the profile distribution.
 
-## 15. Benchmark chống denial-of-service
+## 15. Benchmarking Against Denial-of-Service
 
-Password KDF vốn tiêu tốn tài nguyên; attacker có thể cố buộc server chạy nhiều verify. Kiểm tra:
+Password KDFs are inherently resource-intensive; attackers may try to force the server to run many verifications. Test:
 
-- Rate limit trước KDF theo nhiều chiều.
-- Bounded KDF worker pool và queue.
-- Input length limit trước KDF.
-- Hash record parser giới hạn algorithm và parameters.
-- Reject cost ngoài policy trước khi cấp tài nguyên.
-- Timeout/deadline và cancellation semantics.
-- Load shedding khi queue đầy.
-- Dummy KDF không thể bị kích hoạt vô hạn ngoài quota.
-- Autoscaling không gây chi phí hoặc memory storm.
+- Multi-dimensional rate limiting before the KDF.
+- Bounded KDF worker pools and queues.
+- Input length limits before the KDF.
+- Hash record parsers bounding algorithms and parameters.
+- Rejecting out-of-policy costs before allocating resources.
+- Timeout/deadline and cancellation semantics.
+- Load shedding when the queue is full.
+- Ensuring dummy KDF cannot be triggered unboundedly outside quotas.
+- Ensuring autoscaling does not cause cost or memory storms.
 
-### 15.1. Record parameters là input không đáng tin
+### 15.1. Record Parameters Are Untrusted Input
 
-Nếu attacker có thể sửa database hoặc đưa encoded hash qua một đường API, parameters cực lớn có thể khiến verify tốn RAM/CPU bất thường. Parse và validate scheme, version, cost, salt length, output length trước khi gọi KDF. Không để client chọn thuật toán hoặc cost.
+If an attacker can alter the database or inject an encoded hash via an API path, huge parameters could force verification to consume abnormal RAM/CPU. Parse and validate scheme, version, cost, salt length, and output length before invoking the KDF. Never let the client choose the algorithm or cost.
 
-### 15.2. Kiểm tra overload có kiểm soát
+### 15.2. Controlled Overload Testing
 
-Dùng staging với quota và ramp-up theo từng bước. Dừng khi vượt guardrail về error rate, memory, latency hoặc queue. Không thực hiện flood test trên production nếu chưa có kế hoạch được phê duyệt.
+Use staging with quotas and step-by-step ramp-up. Stop when exceeding guardrails for error rate, memory, latency, or queue depth. Do not run flood tests on production without an approved plan.
 
-## 16. Benchmark end-to-end login
+## 16. Benchmarking End-to-End Login
 
-Một login request có nhiều thành phần:
+A login request comprises multiple components:
 
 ~~~mermaid
 flowchart LR
@@ -673,7 +673,7 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G
 ~~~
 
-Đo span/duration của từng phase bằng telemetry không chứa secret. Tổng latency có thể là:
+Measure per-phase spans/durations using telemetry that contains no secrets. Total latency can be modeled as:
 
 \[
 T_{\text{login}} =
@@ -686,172 +686,172 @@ T_{\text{session}} +
 T_{\text{response}}
 \]
 
-Công thức chỉ là mô hình phân rã. Các phase có thể overlap hoặc được cache tùy kiến trúc. Đo thực tế thay vì cộng các percentile riêng lẻ để suy ra percentile tổng.
+This formula is only a decomposition model. Phases may overlap or be cached depending on architecture. Measure empirically rather than summing individual percentiles to infer the total percentile.
 
-### 16.1. Phân biệt KDF latency và request latency
+### 16.1. Distinguish KDF Latency from Request Latency
 
-Nếu login chậm, đừng mặc định KDF là nguyên nhân. DB pool, network, MFA provider, session signing hoặc queue cũng có thể chi phối. Đo riêng phase durations và correlation ID độc lập.
+If login is slow, do not assume KDF is the cause by default. DB pools, network, MFA providers, session signing, or queues can also dominate. Measure phase durations separately with independent correlation IDs.
 
-### 16.2. Dummy verify cũng thuộc capacity
+### 16.2. Dummy Verify Counts Toward Capacity
 
-Nếu unknown account chạy dummy KDF để giảm account enumeration, benchmark phải tính cả lưu lượng đó. Khi bị enumeration attempts hoặc credential stuffing, dummy verify có thể làm tăng KDF load. Rate limiting và worker budget cần bao phủ cả existing và unknown candidates.
+If unknown accounts execute a dummy KDF to reduce account enumeration, benchmarks must include that traffic. During enumeration attempts or credential stuffing, dummy verification can significantly increase KDF load. Rate limiting and worker budgets must cover both existing and unknown candidates.
 
-## 17. Kết quả benchmark và quyết định profile
+## 17. Benchmark Results and Profile Decisions
 
-Một báo cáo hữu ích nên có:
+A useful report should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Benchmark ID | Mã lần đo |
-| Date/build | Ngày, commit/release và build |
+| Benchmark ID | Measurement run identifier |
+| Date/build | Date, commit/release, and build |
 | Hardware | CPU, RAM, container limit |
 | Runtime/library | OS, runtime, KDF library/version |
-| KDF profile | Scheme, version và mọi parameters |
-| Operation | Hash, verify, rehash, dummy verify hoặc end-to-end |
+| KDF profile | Scheme, version, and all parameters |
+| Operation | Hash, verify, rehash, dummy verify, or end-to-end |
 | Load | Concurrency, request rate, test duration |
 | Latency | p50/p95/p99 |
 | Capacity | Throughput, worker count, queue |
 | Resources | CPU, RSS/peak RAM, throttling |
-| Reliability | Error, timeout, OOM, rejected requests |
-| Security gate | Profile có nằm trong policy được duyệt không? |
-| Decision | Chọn, loại hoặc cần đo lại; lý do và owner |
+| Reliability | Errors, timeouts, OOM, rejected requests |
+| Security gate | Is the profile within approved policy? |
+| Decision | Selected, rejected, or retest needed; rationale and owner |
 
-Không đưa password, encoded hash, salt, digest, pepper hoặc token vào báo cáo. Nếu cần tham chiếu record, dùng fixture ID không chứa credential.
+Do not put passwords, encoded hashes, salts, digests, peppers, or tokens into the report. If a record must be referenced, use a credential-free fixture ID.
 
-### 17.1. Ví dụ bảng kết quả minh họa
+### 17.1. Illustrative Results Table Example
 
-Các số dưới đây **hoàn toàn giả định**, chỉ minh họa cách đọc báo cáo, không phải khuyến nghị cost hay mục tiêu production:
+The numbers below are **entirely hypothetical**, solely illustrating how to read a report, not cost recommendations or production targets:
 
-| Candidate | Verify p50 | Verify p95 | Peak memory/worker | Throughput ở concurrency test | Kết luận mẫu |
+| Candidate | Verify p50 | Verify p95 | Peak memory/worker | Throughput in concurrency test | Sample Conclusion |
 |---|---:|---:|---:|---:|---|
-| Argon2id profile A | 90 ms | 125 ms | 64 MiB | 42/s | Đạt SLO trong fixture |
-| bcrypt profile B | 105 ms | 150 ms | 4 MiB | 37/s | Dễ tương thích legacy |
-| scrypt profile C | 110 ms | 170 ms | 96 MiB | 30/s | RAM giới hạn worker |
-| PBKDF2 profile D | 95 ms | 140 ms | 2 MiB | 39/s | CPU cao, ít memory |
+| Argon2id profile A | 90 ms | 125 ms | 64 MiB | 42/s | Meets SLO in fixture |
+| bcrypt profile B | 105 ms | 150 ms | 4 MiB | 37/s | Easy legacy compatibility |
+| scrypt profile C | 110 ms | 170 ms | 96 MiB | 30/s | RAM limits workers |
+| PBKDF2 profile D | 95 ms | 140 ms | 2 MiB | 39/s | High CPU, low memory |
 
-Không suy ra thuật toán nào an toàn nhất từ bảng giả định. Security properties, implementation, profile và threat model vẫn phải được đánh giá riêng.
+Do not infer which algorithm is most secure from a hypothetical table. Security properties, implementation, profile, and threat model must still be evaluated independently.
 
-### 17.2. Tiêu chí quyết định
+### 17.2. Decision Criteria
 
-Chọn profile khi đồng thời:
+Select a profile when all of the following hold:
 
-- Được policy/security review chấp nhận.
-- Đạt latency SLO ở peak traffic.
-- RAM/CPU còn headroom.
-- Queue và error rate ổn định.
-- Có thể phục vụ dummy verify và rehash.
-- Có kế hoạch migration legacy.
-- Có observability không chứa secret.
-- Có profile ID/version và owner chịu trách nhiệm.
+- Accepted by policy/security review.
+- Meets latency SLO at peak traffic.
+- RAM/CPU retain operational headroom.
+- Queue and error rates remain stable.
+- Capable of serving dummy verification and rehashing.
+- Has a legacy migration plan.
+- Has secret-free observability.
+- Has an assigned profile ID/version and accountable owner.
 
-## 18. Những sai lầm thường gặp khi benchmark
+## 18. Common Benchmarking Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đo một lần | Kết quả bị nhiễu | Warm-up, nhiều mẫu, nhiều vòng |
-| Chỉ báo average | Che khuất tail latency | Báo p50/p95/p99 |
-| Đo hash nhưng gọi là verify | Sai operation | Tách hash/verify/rehash |
-| Tạo fixture trong vòng đo verify | Latency bị cộng lẫn | Tạo record trước |
-| So profile khác policy | Benchmark không công bằng | Chỉ so candidate được chấp thuận |
-| Không ghi parameters | Không tái lập được | Ghi toàn bộ m/t/p, cost, N/r/p, iterations |
-| Không đo RAM | Bỏ qua giới hạn memory-hard KDF | Đo RSS/peak và concurrency |
-| Chỉ đo một worker | Bỏ sót queue/oversubscription | Load test nhiều mức concurrency |
-| Benchmark trên laptop | Không đại diện production | Dùng staging/instance tương đương |
-| Chạy profile yếu nhất để có throughput đẹp | Hạ bảo vệ offline guessing | Security baseline trước, benchmark sau |
-| Bỏ qua legacy profiles | Không thấy latency cohort | Inventory và test từng profile |
-| Rehash không giới hạn | Cạnh tranh login và OOM | Batch, bounded queue |
-| Ghi full hash vào log | Tạo thêm credential store | Aggregate metrics, fixture ID |
-| Flood production | Gây outage thật | Staging/quota/approval |
-| Dùng một con số làm chuẩn mãi mãi | Phần cứng/tải thay đổi | Benchmark lại có lịch và trigger |
+| Measuring only once | Noisy results | Warm-up, multiple samples, multiple rounds |
+| Reporting only the average | Hides tail latency | Report p50/p95/p99 |
+| Measuring hash but calling it verify | Wrong operation | Separate hash/verify/rehash |
+| Creating fixtures inside the verify loop | Latencies get conflated | Pre-generate records |
+| Comparing profiles from different policies | Unfair benchmark | Compare only approved candidates |
+| Omitting parameters | Not reproducible | Record all m/t/p, cost, N/r/p, iterations |
+| Not measuring RAM | Misses memory-hard KDF limits | Measure RSS/peak and concurrency |
+| Measuring only one worker | Misses queueing/oversubscription | Load test multiple concurrency levels |
+| Benchmarking on a laptop | Does not represent production | Use staging/equivalent instances |
+| Running weakest profile for pretty throughput | Lowers offline guessing protection | Security baseline first, benchmark second |
+| Ignoring legacy profiles | Blind to cohort latency | Inventory and test each profile |
+| Unbounded rehashing | Competes with logins and causes OOM | Batch, bounded queue |
+| Logging full hashes | Creates another credential store | Aggregate metrics, fixture IDs |
+| Flooding production | Causes a real outage | Staging/quotas/approval |
+| Treating one number as permanent | Hardware/load change over time | Re-benchmark on schedule and triggers |
 
-## 19. CI, performance regression và lịch benchmark
+## 19. CI, Performance Regression, and Benchmark Schedule
 
-### 19.1. CI không phải nơi duy nhất benchmark
+### 19.1. CI Is Not the Only Place to Benchmark
 
-CI runner thường biến động về CPU sharing, memory, virtualization và background load. Dùng CI cho correctness tests, config validation và regression signal nhẹ. Performance baseline có ý nghĩa nên chạy trên dedicated runner hoặc staging instance có cấu hình được ghi lại.
+CI runners often vary in CPU sharing, memory, virtualization, and background load. Use CI for correctness tests, config validation, and lightweight regression signals. Meaningful performance baselines should run on dedicated runners or staging instances with documented configurations.
 
-### 19.2. Tách performance test khỏi unit test
+### 19.2. Separate Performance Tests from Unit Tests
 
-Không chạy benchmark KDF nặng trong mọi unit-test invocation. Có thể có:
+Do not run heavy KDF benchmarks on every unit-test invocation. You can maintain:
 
-- Unit test xác minh profile ID/parameters.
-- Integration test xác minh hash/verify correctness.
-- Performance suite riêng theo lịch hoặc trước release lớn.
-- Capacity test khi thay phần cứng/runtime/library.
-- Security review khi thay thuật toán hoặc giảm cost.
+- Unit tests verifying profile IDs/parameters.
+- Integration tests verifying hash/verify correctness.
+- A dedicated performance suite on a schedule or before major releases.
+- Capacity tests when hardware/runtime/libraries change.
+- Security reviews when changing algorithms or reducing cost.
 
-### 19.3. Trigger chạy lại benchmark
+### 19.3. Triggers to Re-Run Benchmarks
 
-Chạy lại khi:
+Re-run when:
 
-- Đổi KDF library/version hoặc runtime.
-- Thay CPU/RAM/container limits.
-- Tăng peak login traffic hoặc concurrency.
-- Thay rate limiter, queue, database hoặc MFA dependency.
-- Thêm dummy verification hoặc đổi account-enumeration mitigation.
-- Bắt đầu migration/rehash legacy quy mô lớn.
-- SLO hoặc threat model thay đổi.
+- Changing KDF library/version or runtime.
+- Changing CPU/RAM/container limits.
+- Peak login traffic or concurrency increases.
+- Changing the rate limiter, queue, database, or MFA dependency.
+- Adding dummy verification or changing account-enumeration mitigations.
+- Starting large-scale legacy migration/rehashing.
+- SLO or threat model changes.
 
-Không tự động giảm work factor chỉ vì benchmark regression. Mở incident/performance review và đánh giá capacity, implementation, rollout trước.
+Never automatically lower the work factor simply because of a benchmark regression. Open an incident/performance review and evaluate capacity, implementation, and rollout first.
 
-## 20. Checklist benchmark trước khi chốt profile
+## 20. Pre-Profile-Lock Benchmarking Checklist
 
-### 20.1. Phạm vi và dữ liệu
+### 20.1. Scope and Data
 
-- [ ] Mục tiêu benchmark và threat model được ghi rõ.
-- [ ] Dùng password/account/hash synthetic.
-- [ ] Đo riêng hash, verify, rehash, dummy verify và end-to-end login.
-- [ ] Candidate profiles nằm trong policy hoặc có security approval.
-- [ ] Ghi đầy đủ KDF parameters, library/version và output format.
+- [ ] Benchmark objective and threat model are clearly documented.
+- [ ] Synthetic passwords/accounts/hashes are used.
+- [ ] Hash, verify, rehash, dummy verify, and end-to-end login are measured separately.
+- [ ] Candidate profiles comply with policy or have security approval.
+- [ ] Full KDF parameters, library/version, and output format are recorded.
 
-### 20.2. Môi trường và phương pháp
+### 20.2. Environment and Methodology
 
-- [ ] CPU, RAM, OS, runtime và container limits được ghi.
-- [ ] Có warm-up/cold-start scenario rõ.
-- [ ] Nhiều mẫu và nhiều vòng chạy.
-- [ ] Thứ tự profile được xen kẽ để giảm drift.
-- [ ] Báo p50/p95/p99 và throughput.
-- [ ] Đo CPU, RSS/peak memory, queue wait và error rate.
-- [ ] Có concurrency và sustained-load test.
-- [ ] Có overload/recovery test ở staging với guardrail.
+- [ ] CPU, RAM, OS, runtime, and container limits are recorded.
+- [ ] Warm-up/cold-start scenarios are clearly defined.
+- [ ] Multiple samples and multiple runs are collected.
+- [ ] Profile ordering is interleaved to reduce drift.
+- [ ] p50/p95/p99 and throughput are reported.
+- [ ] CPU, RSS/peak memory, queue wait, and error rates are measured.
+- [ ] Concurrency and sustained-load tests are performed.
+- [ ] Overload/recovery tests are performed in staging with guardrails.
 
-### 20.3. Quyết định và vận hành
+### 20.3. Decision and Operations
 
-- [ ] Profile đạt security baseline và login SLO.
-- [ ] Có headroom cho peak, dummy KDF và rehash.
-- [ ] KDF worker/queue có giới hạn.
-- [ ] Cost/parameters từ record được validate trước khi KDF.
-- [ ] Có plan migration cho legacy profiles.
-- [ ] Báo cáo không chứa password/hash/salt/token/pepper.
-- [ ] Có profile ID/version, owner và ngày review tiếp theo.
-- [ ] Có trigger benchmark lại khi thay library, hardware hoặc workload.
+- [ ] Profile meets security baseline and login SLO.
+- [ ] Headroom exists for peak, dummy KDF, and rehashing.
+- [ ] KDF workers/queues are bounded.
+- [ ] Cost/parameters from records are validated before invoking the KDF.
+- [ ] Migration plan exists for legacy profiles.
+- [ ] Report contains no passwords/hashes/salts/tokens/peppers.
+- [ ] Profile ID/version, owner, and next review date are assigned.
+- [ ] Re-benchmark triggers exist for library, hardware, or workload changes.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao benchmark password KDF không chỉ tìm thuật toán nhanh nhất?
-2. Khác biệt giữa microbenchmark, service capacity benchmark và operational benchmark là gì?
-3. Vì sao cần đo hash, verify, rehash và dummy verify riêng?
-4. p50, p95 và p99 mô tả những khía cạnh nào của latency?
-5. Throughput ở concurrency cao có thể giảm dù single-operation latency ổn định vì sao?
-6. Argon2id memory cost, time cost và parallelism ảnh hưởng gì?
-7. bcrypt cost factor ảnh hưởng latency theo cách nào?
-8. scrypt N/r/p và maxmem cần được ghi nhận ra sao?
-9. PBKDF2 cần lưu PRF và iteration count vì sao?
-10. Vì sao không thể so sánh hai tên thuật toán mà bỏ qua parameters và phần cứng?
-11. Warm-up giúp tránh sai lệch nào?
-12. Vì sao cần xen kẽ thứ tự benchmark candidate?
-13. Memory-hard KDF có thể bị giới hạn bởi RAM trước CPU thế nào?
-14. Cách ước lượng sơ bộ CPU cores consumed từ verify rate và CPU time?
-15. Cách ước lượng KDF memory từ active workers và memory mỗi operation?
-16. Vì sao container memory limit phải giống production?
-17. Vì sao rehash và dummy KDF phải được tính vào capacity?
-18. Vì sao không nên hạ cost tự động khi server quá tải?
-19. Những kiểm soát nào giúp chống KDF denial-of-service?
-20. Vì sao parameters trong encoded record phải được validate trước khi chạy KDF?
-21. Vì sao không cộng percentile của từng phase để suy ra percentile tổng login?
-22. Một báo cáo benchmark cần lưu metadata nào để tái lập?
-23. Vì sao không ghi full encoded hash vào báo cáo?
-24. CI runner dùng chung có hạn chế gì cho performance benchmark?
-25. Khi nào cần chạy lại benchmark và ai chịu trách nhiệm review profile?
+1. Why is password KDF benchmarking not just about finding the fastest algorithm?
+2. What are the differences between a microbenchmark, a service capacity benchmark, and an operational benchmark?
+3. Why should hash, verify, rehash, and dummy verify be measured separately?
+4. What aspects of latency do p50, p95, and p99 describe?
+5. Why can throughput at high concurrency drop even if single-operation latency is stable?
+6. What do Argon2id memory cost, time cost, and parallelism affect?
+7. How does the bcrypt cost factor affect latency?
+8. How should scrypt N/r/p and maxmem be recorded?
+9. Why does PBKDF2 need to store the PRF and iteration count?
+10. Why can you not compare two algorithm names while ignoring parameters and hardware?
+11. What bias does warm-up help avoid?
+12. Why should candidate benchmark order be interleaved?
+13. How can a memory-hard KDF become RAM-limited before CPU-limited?
+14. How do you roughly estimate CPU cores consumed from verify rate and CPU time?
+15. How do you roughly estimate KDF memory from active workers and memory per operation?
+16. Why must container memory limits match production?
+17. Why must rehash and dummy KDF be included in capacity planning?
+18. Why should cost not be lowered automatically when a server is overloaded?
+19. Which controls help defend against KDF denial-of-service?
+20. Why must parameters in an encoded record be validated before running the KDF?
+21. Why should you not sum phase percentiles to infer the overall login percentile?
+22. What metadata must a benchmark report store for reproducibility?
+23. Why should full encoded hashes not be written into reports?
+24. What limitations do shared CI runners have for performance benchmarking?
+25. When must benchmarks be re-run, and who is responsible for reviewing profiles?
 
-**Ghi nhớ:** **Benchmark password KDF phải cân bằng chi phí đoán offline, trải nghiệm login và capacity của hệ thống.** Đo riêng hash/verify/rehash/dummy verify; ghi p50/p95/p99, throughput, CPU, RAM, queue và lỗi; thử concurrency trên môi trường tương đương production. Argon2id và scrypt cần đặc biệt quan tâm memory, bcrypt và PBKDF2 cần theo dõi CPU cost. Chọn work factor từ baseline bảo mật được duyệt rồi dùng benchmark để xác nhận SLO và headroom. Không hạ cost chỉ để tăng tốc, không benchmark bằng credential thật và không lưu hash/password trong báo cáo.
+**Remember:** **Password KDF benchmarking must balance offline guessing cost, login experience, and system capacity.** Measure hash/verify/rehash/dummy verify separately; record p50/p95/p99, throughput, CPU, RAM, queueing, and errors; test concurrency in a production-equivalent environment. Argon2id and scrypt require special attention to memory, while bcrypt and PBKDF2 require tracking CPU cost. Select work factors from an approved security baseline and then use benchmarking to confirm SLOs and headroom. Never lower cost merely to speed things up, never benchmark with real credentials, and never store hashes/passwords in reports.

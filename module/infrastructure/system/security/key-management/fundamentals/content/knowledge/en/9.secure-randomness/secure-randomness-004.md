@@ -1,79 +1,79 @@
-# Seed – Hạt giống ngẫu nhiên cho bộ sinh số mật mã
+# Seed – Random Seed for Cryptographic Number Generators
 
-**Seed** (giá trị khởi tạo, thường gọi là *hạt giống*) là dữ liệu đầu vào dùng để thiết lập trạng thái ban đầu của một **bộ sinh số giả ngẫu nhiên**. Với hệ thống mật mã, seed phải được xử lý theo đúng thuật toán và có đủ **entropy (độ khó dự đoán)** để bộ sinh số ngẫu nhiên mật mã (**CSPRNG/DRBG**) tạo ra đầu ra không thể dự đoán trong giới hạn bảo mật được thiết kế.
+A **seed** (initialization value) is input data used to set the initial state of a **pseudorandom number generator**. In cryptographic systems, a seed must be processed according to the proper algorithm and carry sufficient **entropy (unpredictability)** so that a cryptographically secure pseudorandom number generator (**CSPRNG/DRBG**) produces outputs that cannot be predicted within the designed security bounds.
 
-Trong chương **Secure randomness** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, seed là mắt xích đầu tiên của nhiều vòng đời khóa: **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Nếu nguồn entropy hoặc cách khởi tạo bộ sinh số sai, khóa AES, cặp khóa bất đối xứng, mã định danh phiên và các bí mật được tạo về sau có thể bị đoán được, dù thuật toán mã hóa, chữ ký số, KMS/HSM hay envelope encryption đều được cấu hình đúng.
+In the **Secure randomness** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, the seed is the first link in many key lifecycles: **generation → provisioning → storage → usage → rotation → revocation → destruction**. If the entropy source or generator initialization is flawed, AES keys, asymmetric key pairs, session identifiers, and subsequently generated secrets can become predictable, even when encryption algorithms, digital signatures, KMS/HSM, and envelope encryption are all properly configured.
 
-> **Điều quan trọng nhất:** **Độ dài seed không đồng nghĩa lượng entropy của seed**. Một chuỗi 32 byte toàn số 0 vẫn có 256 bit dữ liệu biểu diễn nhưng gần như **không có entropy bí mật** nếu giá trị đó được biết trước. Không được biến timestamp, PID hoặc một hằng số trong mã nguồn thành seed cho bộ sinh khóa mật mã.
+> **Most important rule:** **Seed length does not equal seed entropy.** A 32-byte string of all zeros still has 256 bits of representational data yet virtually **no secret entropy** if that value is known in advance. Never turn a timestamp, PID, or constant in source code into the seed for a cryptographic key generator.
 
-## 1. Seed là gì và liên hệ thế nào với entropy?
+## 1. What Is a Seed and How Does It Relate to Entropy?
 
-Một bộ sinh số giả ngẫu nhiên là thuật toán xác định: với **cùng trạng thái nội bộ** và cùng chuỗi thao tác, một cài đặt xác định của nó sẽ sinh cùng chuỗi kết quả. Nó không tự tạo ra tính khó đoán chỉ vì đầu ra trông hỗn loạn; sự khó đoán phải đến từ **nguồn entropy thích hợp** và cách bộ sinh số biến nguồn đó thành trạng thái bí mật.
+A pseudorandom number generator is a deterministic algorithm: given the **same internal state** and the same sequence of operations, a deterministic implementation will produce the same sequence of outputs. It does not inherently create unpredictability just because its output looks chaotic; unpredictability must come from an **appropriate entropy source** and how the generator transforms that source into secret state.
 
-Có ba khái niệm liên quan nhưng không đồng nhất:
+There are three related but distinct concepts:
 
-- **Entropy source (nguồn entropy):** nguồn cung cấp dữ liệu có tính bất định, chẳng hạn cơ chế thu thập entropy được hệ điều hành/hệ thống phần cứng hỗ trợ.
-- **Seed/seed material:** vật liệu được bộ sinh số sử dụng khi khởi tạo hoặc tái khởi tạo. Cách chuẩn hóa đầu vào, yêu cầu entropy và định dạng phụ thuộc thuật toán/provider.
-- **Internal state (trạng thái nội bộ):** trạng thái bí mật mà DRBG dùng để sinh đầu ra, rồi cập nhật sau các phép sinh.
+- **Entropy source:** a source providing data with uncertainty, such as entropy-collection mechanisms supported by the operating system or hardware.
+- **Seed / seed material:** material used by the generator during initialization or reinitialization. How input is conditioned, entropy requirements, and formatting depend on the algorithm/provider.
+- **Internal state:** the secret state a DRBG uses to generate output and then updates after generation operations.
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn entropy đáng tin cậy"] --> CONDITION["Thu thập và xử lý theo cơ chế đã kiểm chứng"]
-    CONDITION --> SEED["Seed material có đủ entropy"]
-    SEED --> INIT["Khởi tạo CSPRNG / DRBG"]
-    INIT --> STATE["Trạng thái nội bộ bí mật"]
-    STATE --> OUT["Sinh byte ngẫu nhiên mật mã"]
-    OUT --> KEYS["Khóa AES, private key, token, nonce theo quy tắc"]
-    OUT --> UPDATE["Cập nhật trạng thái nội bộ"]
+    SRC["Trusted entropy source"] --> CONDITION["Collect and process via vetted mechanism"]
+    CONDITION --> SEED["Seed material with sufficient entropy"]
+    SEED --> INIT["Initialize CSPRNG / DRBG"]
+    INIT --> STATE["Secret internal state"]
+    STATE --> OUT["Generate cryptographic random bytes"]
+    OUT --> KEYS["AES keys, private keys, tokens, nonces per rules"]
+    OUT --> UPDATE["Update internal state"]
     UPDATE --> STATE
-    SRC --> RESEED["Bổ sung entropy khi reseed theo chính sách"]
+    SRC --> RESEED["Replenish entropy on reseed per policy"]
     RESEED --> STATE
 ~~~
 
-Sơ đồ là mô hình khái niệm, **không phải thứ tự API bắt buộc** của mọi provider. Một số CSPRNG được hệ điều hành cung cấp qua giao diện công khai; ứng dụng không trực tiếp thấy seed hay trạng thái. Các DRBG chuẩn hóa như các cơ chế trong **NIST SP 800-90A** có quy tắc khởi tạo, sinh và tái khởi tạo cụ thể.
+This diagram is a conceptual model, **not a mandatory API sequence** for every provider. Some CSPRNGs are exposed by the operating system through a public interface; the application never directly sees the seed or internal state. Standardized DRBGs such as the mechanisms in **NIST SP 800-90A** define specific rules for instantiation, generation, and reseeding.
 
-### 1.1. Phân biệt độ dài bit và entropy
+### 1.1. Distinguishing Bit Length and Entropy
 
-| Ví dụ nguồn seed | Dài bao nhiêu? | Mức khó đoán thực tế |
+| Example seed source | How long? | Actual unpredictability |
 | --- | --- | --- |
-| 32 byte cố định ghi trong source code | 256 bit biểu diễn | Nếu công khai hoặc suy được, **không tạo bí mật**. |
-| 32 byte chỉ gồm một timestamp được lặp lại | 256 bit biểu diễn | Phụ thuộc rất ít vào không gian timestamp có thể đoán. |
-| 32 byte sinh bằng CSPRNG đang hoạt động đúng | 256 bit biểu diễn | Có thể cung cấp đầu vào khó đoán ở mức cao, tùy nguồn và mô hình bảo mật. |
-| 32 byte từ tệp cache được sao chép vào 100 container | 256 bit biểu diễn | Các bản sao có **cùng seed**; có thể tạo cùng trạng thái trong một thiết kế DRBG xác định. |
+| 32 fixed bytes hardcoded in source code | 256 representational bits | If public or deducible, **provides no secrecy**. |
+| 32 bytes consisting solely of a repeated timestamp | 256 representational bits | Depends only on the small space of guessable timestamps. |
+| 32 bytes generated by a properly functioning CSPRNG | 256 representational bits | Can provide highly unpredictable input, depending on source and security model. |
+| 32 bytes from a cache file copied into 100 containers | 256 representational bits | All copies share the **same seed**; can yield identical state in a deterministic DRBG design. |
 
-Điều kiện an toàn không phải “đã có 256 bit” mà là **số bit entropy được bảo đảm, đặc tính nguồn, cách kết hợp nguồn, DRBG và mức an toàn yêu cầu**. Không thể tăng entropy chỉ bằng cách băm SHA-256 một giá trị đoán được: hash có thể trộn bytes nhưng không tạo thêm bí mật mới.
+The security requirement is not "having 256 bits," but rather **guaranteed bits of entropy, source characteristics, how sources are combined, the DRBG, and the required security strength**. You cannot increase entropy merely by SHA-256 hashing a predictable value: a hash mixes bytes but creates no new secrecy.
 
-### 1.2. Vì sao không nên tự “trộn” nguồn ngẫu nhiên?
+### 1.2. Why You Should Not Manually "Mix" Random Sources
 
-Các cách như XOR timestamp với PID, nối MAC address với hostname, rồi băm chuỗi bằng SHA-3 có vẻ phức tạp nhưng những thành phần đó thường **dễ quan sát hoặc có không gian tìm kiếm nhỏ**. Nếu mọi thành phần bị đoán được, hash đầu ra vẫn có thể bị tính lại.
+Approaches like XORing a timestamp with a PID, concatenating a MAC address with a hostname, and hashing the string with SHA-3 look complex, yet those components are often **easily observable or drawn from a small search space**. If every component can be guessed, the output hash can still be recomputed.
 
-Một nguồn entropy không đáng tin không trở nên đáng tin chỉ vì đã đưa qua một hàm băm. Hãy sử dụng **CSPRNG/DRBG do hệ điều hành, provider mật mã hoặc KMS/HSM hỗ trợ**, không tự thiết kế bộ trộn seed cho khóa sản xuất.
+An untrusted entropy source does not become trustworthy just by passing through a hash function. Use a **CSPRNG/DRBG supported by the OS, cryptographic provider, or KMS/HSM**—never design a custom seed mixer for production keys.
 
-## 2. Seed, PRNG, CSPRNG và DRBG khác nhau ra sao?
+## 2. How Do Seed, PRNG, CSPRNG, and DRBG Differ?
 
-| Thuật ngữ | Vai trò | Có thích hợp tạo khóa bí mật? |
+| Term | Role | Suitable for creating secret keys? |
 | --- | --- | --- |
-| **Seed** | Dữ liệu khởi tạo một bộ sinh xác định. | Chỉ khi được dùng đúng cơ chế, có entropy phù hợp; bản thân nó không phải thuật toán. |
-| **PRNG thông thường** | Sinh chuỗi giả ngẫu nhiên cho mô phỏng, trò chơi hoặc thuật toán không mật mã. | **Không**: nhiều PRNG có thể đoán trạng thái từ đầu ra. |
-| **CSPRNG** | Bộ sinh số ngẫu nhiên mật mã có mục tiêu chống dự đoán đầu ra. | **Có**, khi được thiết kế, khởi tạo và vận hành đúng. |
-| **DRBG** | Một lớp bộ sinh bit ngẫu nhiên xác định phục vụ mục tiêu mật mã, có cơ chế quản lý trạng thái/entropy theo đặc tả. | **Có**, khi mức bảo mật, entropy, giới hạn sinh và reseed đúng. |
-| **TRNG / nguồn ngẫu nhiên vật lý** | Thu thập bất định từ quá trình vật lý/hardware. | Thường là **nguồn entropy**; đầu ra có thể cần health tests và conditioning theo thiết kế. |
+| **Seed** | Data initializing a deterministic generator. | Only when used with a proper mechanism and adequate entropy; it is not an algorithm itself. |
+| **Ordinary PRNG** | Generates pseudorandom sequences for simulations, games, or non-cryptographic algorithms. | **No**: many PRNGs allow state recovery from outputs. |
+| **CSPRNG** | Cryptographic random generator designed to resist output prediction. | **Yes**, when properly designed, initialized, and operated. |
+| **DRBG** | A class of deterministic random bit generators for cryptographic goals, managing state/entropy per spec. | **Yes**, when security strength, entropy, generation limits, and reseeding are proper. |
+| **TRNG / physical random source** | Captures uncertainty from physical/hardware processes. | Typically serves as an **entropy source**; output may require health tests and conditioning by design. |
 
-Trong Java, **java.util.Random**, **Math.random()**, **ThreadLocalRandom** và **SplittableRandom** không phải API dành cho mục đích mật mã. Dùng chúng để sinh khóa AES, password reset token, API secret, OTP seed hoặc private key là sai mục đích.
+In Java, **`java.util.Random`**, **`Math.random()`**, **`ThreadLocalRandom`**, and **`SplittableRandom`** are not APIs for cryptographic purposes. Using them to generate AES keys, password reset tokens, API secrets, OTP seeds, or private keys is misuse.
 
-**java.security.SecureRandom** là API đúng để yêu cầu bytes ngẫu nhiên mật mã từ một provider của Java. Tuy nhiên kết quả an toàn còn phụ thuộc **provider, cách cấp entropy, cấu hình môi trường và cách ứng dụng dùng những bytes ấy**; từ khóa SecureRandom không tự thay thế thiết kế vòng đời khóa.
+**`java.security.SecureRandom`** is the right API to request cryptographic random bytes from a Java provider. However, secure outcomes still depend on **the provider, entropy provisioning, environment configuration, and how the application uses those bytes**; the keyword `SecureRandom` does not replace key lifecycle design.
 
-### 2.1. Tính xác định không đồng nghĩa yếu
+### 2.1. Determinism Does Not Equal Weakness
 
-Một DRBG mật mã được thiết kế **xác định sau khi đã khởi tạo**; đó là đặc tính bình thường. Điều quan trọng là kẻ tấn công không biết và không đoán được **trạng thái khởi tạo**, không thể suy ra trạng thái từ các đầu ra đã thấy và không thể điều khiển quá trình reseed.
+A cryptographic DRBG is designed to be **deterministic once initialized**; that is a normal property. What matters is that an attacker does not know and cannot guess the **initial state**, cannot deduce the state from observed outputs, and cannot manipulate the reseed process.
 
-Ngược lại, một PRNG thông thường có thể sinh các con số trông phân bố đều nhưng vẫn dễ dự đoán. Những phép thử thống kê đơn giản như “không thấy chuỗi lặp” hay “phân bố có vẻ đồng đều” **không chứng minh độ an toàn mật mã**.
+Conversely, an ordinary PRNG can produce numbers that appear uniformly distributed yet remain easy to predict. Simple statistical checks like "no repeating sequences seen" or "looks uniformly distributed" **do not prove cryptographic security**.
 
-## 3. Quá trình seeding và reseeding
+## 3. Seeding and Reseeding Processes
 
-**Seeding (khởi tạo seed)** tạo trạng thái ban đầu cho bộ sinh số. **Reseeding (bổ sung entropy/tái khởi tạo trạng thái)** cập nhật bộ sinh với đầu vào entropy mới theo quy tắc của thuật toán và provider.
+**Seeding** establishes the generator's initial state. **Reseeding** (replenishing entropy / reinitializing state) updates the generator with fresh entropy input according to algorithm and provider rules.
 
-Một DRBG có thể có các thao tác khái niệm:
+Conceptually, a DRBG can have these operations:
 
 ~~~text
 Instantiate(entropy_input, optional_nonce, optional_personalization)
@@ -86,53 +86,53 @@ Reseed(secret_internal_state, fresh_entropy_input, optional_additional_input)
     -> refreshed_internal_state
 ~~~
 
-Đây là **giả mã minh họa**, không phải cú pháp Java hay giao diện chính xác cho mọi DRBG. Một số thuật toán có nonce hoặc personalization string trong quá trình khởi tạo; ý nghĩa và yêu cầu của những trường đó do đặc tả quy định.
+This is **illustrative pseudocode**, not Java syntax or the exact interface of every DRBG. Some algorithms accept a nonce or personalization string during instantiation; the semantics and requirements of those fields are governed by the specification.
 
-### 3.1. Reseed giúp điều gì?
+### 3.1. What Does Reseeding Help With?
 
-- **Làm mới trạng thái bằng entropy mới** theo chính sách thuật toán, giảm việc phụ thuộc mãi vào một trạng thái.
-- Hỗ trợ giới hạn số lần sinh trước khi phải cập nhật, theo đặc tả hoặc cấu hình provider.
-- Có thể góp phần phục hồi khả năng chống dự đoán **sau khi trạng thái từng bị lộ**, nếu nguồn entropy mới và quy trình phục hồi đã trở lại đáng tin cậy.
+- **Refreshes state with new entropy** per algorithm policy, reducing indefinite reliance on a single state.
+- Supports limits on the number of generations before an update is required, per spec or provider configuration.
+- Can contribute to recovering unpredictability **after a prior state compromise**, provided the fresh entropy source and recovery process are trusted again.
 
-Nhưng reseed **không biến những khóa đã bị lộ thành khóa mới**. Nếu một private key hoặc DEK đã được sinh từ trạng thái RNG bị chiếm đoạt, phải đánh giá thay khóa và ảnh hưởng đến dữ liệu liên quan; không chỉ gọi reseed rồi tuyên bố sự cố kết thúc.
+However, reseeding **does not turn compromised keys into fresh keys**. If a private key or DEK was generated from a compromised RNG state, you must evaluate replacing keys and the impact on related data; do not simply call reseed and declare the incident closed.
 
-### 3.2. Không nhầm “reseed” với “đặt lại một seed cố định”
+### 3.2. Do Not Confuse "Reseed" with "Resetting to a Fixed Seed"
 
-- **Reseed đúng:** bộ sinh nhận **entropy mới** từ nguồn được phép, theo quy tắc của provider.
-- **Reset seed cố định:** ép mọi phiên bắt đầu từ cùng một giá trị đoán được; điều này có thể làm lặp chuỗi đầu ra trong một PRNG/DRBG xác định.
-- **Bổ sung seed qua một API:** có thể chỉ trộn thêm dữ liệu vào trạng thái hiện tại, **không bảo đảm đặt lại** chuỗi đầu ra như kỳ vọng.
+- **Proper reseed:** the generator receives **fresh entropy** from an authorized source, per provider rules.
+- **Fixed seed reset:** forces every session to start from the same predictable value; this can cause repeated output sequences in a deterministic PRNG/DRBG.
+- **Supplementing seed via an API:** may merely mix additional data into the current state, **with no guarantee of resetting** the output stream as expected.
 
-Với Java, **SecureRandom.setSeed(...)** là API *bổ sung seed* theo hành vi/provider và **không nên được dùng để ép đầu ra tái lập** trong sản xuất hay kiểm thử. Không giả định mọi SecureRandom triển khai một thuật toán giống nhau hoặc đặt seed sẽ khiến nó trở về cùng trạng thái.
+In Java, **`SecureRandom.setSeed(...)`** is a *seed-supplementing* API whose behavior depends on the provider, and **should never be used to force reproducible output** in production or testing. Do not assume all `SecureRandom` implementations run the same algorithm or that setting a seed returns them to the exact same state.
 
-### 3.3. Prediction resistance và backtracking resistance
+### 3.3. Prediction Resistance and Backtracking Resistance
 
-Trong bảo mật DRBG, cần phân biệt:
+In DRBG security, distinguish between:
 
-- **Backtracking resistance (chống truy hồi):** nếu kẻ tấn công biết trạng thái hiện tại, việc suy ra các đầu ra bí mật **trước đó** vẫn phải khó theo mức bảo đảm của thiết kế.
-- **Prediction resistance (chống dự đoán tương lai):** một số cấu hình có thể yêu cầu entropy mới trước các lần sinh để giảm khả năng dự đoán **đầu ra tương lai** khi trạng thái từng bị lộ.
+- **Backtracking resistance:** if an attacker learns the current state, deducing **previous** secret outputs must remain hard up to the design's security guarantees.
+- **Prediction resistance:** some configurations can request fresh entropy before generation calls to reduce predictability of **future outputs** if state was ever compromised.
 
-Các thuộc tính này phụ thuộc **thuật toán, phiên bản, cơ chế reseed và môi trường**. Không thể chỉ nhìn số byte seed hoặc tên DRBG mà khẳng định trạng thái đã được phục hồi sau sự cố.
+These properties depend on **the algorithm, version, reseed mechanism, and environment**. You cannot look solely at seed byte length or a DRBG name and claim state has recovered after an incident.
 
-## 4. Phân biệt seed với key, salt, nonce/IV và personalization
+## 4. Distinguishing Seed from Key, Salt, Nonce/IV, and Personalization
 
-Các giá trị này đều có thể xuất hiện trong mật mã, nhưng **mục đích, tính bí mật và quy tắc tái sử dụng khác nhau**.
+All of these values may appear in cryptography, yet their **purpose, secrecy, and reuse rules differ**.
 
-| Giá trị | Vai trò | Thường có cần giữ bí mật? | Yêu cầu điển hình |
+| Value | Role | Usually needs secrecy? | Typical requirements |
 | --- | --- | --- | --- |
-| **Seed của DRBG** | Khởi tạo/cập nhật trạng thái bộ sinh. | Vật liệu chứa entropy bí mật phải được bảo vệ; cách quản lý do provider quyết định. | Nguồn đủ entropy, không đoán được, không nhân bản trạng thái. |
-| **Secret key / private key** | Mã hóa, ký số, giải mã, MAC hoặc thỏa thuận khóa. | **Có**. | Đúng thuật toán, key usage, vòng đời, giới hạn truy cập. |
-| **Salt của password KDF** | Làm kết quả xử lý mật khẩu khác nhau giữa các bản ghi. | **Không**. | Ngẫu nhiên/riêng biệt theo thiết kế; có thể lưu cùng hash. |
-| **Nonce của AES-GCM** | Phân biệt các lần mã hóa dưới cùng khóa. | **Không**. | **Không trùng với cùng key**, kể cả qua restart/node. |
-| **IV của chế độ mã hóa** | Tham số khởi tạo theo mode. | Thường không, nhưng yêu cầu phụ thuộc mode. | Tuân thủ độ dài, ngẫu nhiên/duy nhất/không đoán được theo mode cụ thể. |
-| **Personalization / domain separation** | Phân biệt ngữ cảnh sử dụng của DRBG/KDF theo chuẩn. | Thường không phải bí mật. | Rõ mục đích; **không thay thế entropy**. |
+| **DRBG seed** | Initializes/updates generator state. | Material holding secret entropy must be protected; managed by provider. | Source with sufficient entropy, unpredictable, no state cloning. |
+| **Secret key / private key** | Encryption, signing, decryption, MAC, or key agreement. | **Yes**. | Right algorithm, key usage, lifecycle, access restrictions. |
+| **Password KDF salt** | Makes password processing outputs differ across records. | **No**. | Random/distinct by design; can be stored alongside hash. |
+| **AES-GCM nonce** | Differentiates encryption calls under the same key. | **No**. | **Never collide under the same key**, including across restarts/nodes. |
+| **Cipher mode IV** | Mode initialization parameter. | Usually no, though requirements depend on mode. | Follow length, randomness/uniqueness/unpredictability rules of the specific mode. |
+| **Personalization / domain separation** | Distinguishes DRBG/KDF usage context per standard. | Usually not secret. | Clear purpose; **does not substitute for entropy**. |
 
-**Quan trọng:** Có một nghĩa khác của từ **seed** trong một số định dạng **private key**. Chẳng hạn “Ed25519 private key seed” có thể chỉ **32 byte bí mật dùng để xác định khóa ký** theo định dạng/giao thức cụ thể. Đây là **vật liệu private key**, không phải seed tùy ý để khởi tạo SecureRandom. Nếu bị lộ, phải xử lý như **lộ private key**.
+**Important:** There is another meaning of the word **seed** in certain **private key** formats. For instance, an "Ed25519 private key seed" may refer to **32 secret bytes used to derive the signing key** per a specific format/protocol. That is **private key material**, not an arbitrary seed to initialize `SecureRandom`. If leaked, treat it as a **private key compromise**.
 
-Tương tự, một **recovery seed phrase** trong một hệ sinh thái khóa phân cấp có thể là bí mật gốc để tái tạo nhiều khóa; không được coi nó là một salt công khai. Luôn xác định **seed của thứ gì** trước khi quyết định lưu, sao lưu, chia sẻ hay hủy.
+Similarly, a **recovery seed phrase** in a hierarchical key ecosystem can be a root secret regenerating multiple keys; it must not be treated as a public salt. Always identify **what it is a seed for** before deciding how to store, back up, share, or destroy it.
 
-## 5. Ví dụ Java 17: sinh bí mật từ SecureRandom
+## 5. Java 17 Example: Generating Secrets from SecureRandom
 
-Trong ứng dụng Java, cách thông dụng là **để SecureRandom được provider khởi tạo phù hợp**, sau đó dùng API mật mã chuyên dụng để sinh khóa. Không cần tự đặt seed từ timestamp hoặc một hằng số.
+In Java applications, common practice is to **let `SecureRandom` be properly initialized by the provider**, then use dedicated cryptographic APIs to generate keys. There is no need to manually seed from a timestamp or constant.
 
 ~~~java
 import java.security.KeyPair;
@@ -144,200 +144,200 @@ import javax.crypto.SecretKey;
 
 public class SecureSeedDemo {
     public static void main(String[] args) throws Exception {
-        // Provider chọn nguồn và cách khởi tạo thích hợp.
+        // Provider selects appropriate source and initialization.
         SecureRandom rng = new SecureRandom();
 
-        // Token ngẫu nhiên: dùng đủ entropy và mã hóa an toàn khi lưu/truyền.
+        // Random token: use sufficient entropy and secure encoding when storing/transmitting.
         byte[] tokenA = new byte[32];
         byte[] tokenB = new byte[32];
         rng.nextBytes(tokenA);
         rng.nextBytes(tokenB);
 
-        // Không ghi token thật ra console/log.
+        // Never write real tokens to console/logs.
         System.out.println("Token length: " + tokenA.length);
         System.out.println("Token samples differ: "
                 + !Arrays.equals(tokenA, tokenB));
 
-        // Sinh DEK AES-256 bằng API quản lý khóa thích hợp.
+        // Generate an AES-256 DEK via appropriate key management API.
         KeyGenerator aes = KeyGenerator.getInstance("AES");
         aes.init(256, rng);
         SecretKey dek = aes.generateKey();
 
-        // Sinh cặp khóa bất đối xứng bằng provider mật mã.
+        // Generate an asymmetric key pair via cryptographic provider.
         KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
         rsa.initialize(3072, rng);
         KeyPair signingPair = rsa.generateKeyPair();
 
-        // Không xuất private key hoặc bytes của DEK để debug.
+        // Never export private keys or DEK bytes for debugging.
         System.out.println("DEK algorithm: " + dek.getAlgorithm());
         System.out.println("Key pair algorithm: "
                 + signingPair.getPublic().getAlgorithm());
 
-        // Demo: dọn hai mảng token đang giữ trong RAM.
+        // Demo: clear the two token arrays held in RAM.
         Arrays.fill(tokenA, (byte) 0);
         Arrays.fill(tokenB, (byte) 0);
     }
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **new SecureRandom()** lấy implementation theo cấu hình provider; môi trường có thể cần các thiết lập bảo mật riêng. Ứng dụng **không tự seed** bằng giá trị có thể đoán.
-2. **nextBytes(...)** cấp bytes ngẫu nhiên mật mã. Ví dụ sinh hai token và so sánh chỉ minh họa cách gọi API; hai token khác nhau **không phải bằng chứng** RNG đạt chuẩn.
-3. **KeyGenerator** và **KeyPairGenerator** dùng API đúng thuật toán thay vì biến các chuỗi ngẫu nhiên thành khóa bằng cách cắt/nối tùy tiện.
-4. **RSA-3072** chỉ được sinh để minh họa; nếu sau này ký thì cần chọn **RSA-PSS**, còn nếu mã hóa bất đối xứng thì chọn cơ chế phù hợp như RSA-OAEP theo chính sách.
-5. **Arrays.fill(...)** chỉ xóa hai mảng token trong ví dụ. JVM, provider hoặc các bản sao dữ liệu khác có thể vẫn giữ bytes bí mật; không xem lệnh này là phương án zeroization toàn bộ.
-6. Trong production, nên tạo và giữ **private key/KEK** ở **KMS/HSM** nếu yêu cầu bảo vệ và khả năng của nhà cung cấp phù hợp; ứng dụng có thể chỉ giữ **key ID**.
+1. **`new SecureRandom()`** acquires an implementation per provider configuration; the environment may require specific security settings. The application **does not manually seed** with guessable values.
+2. **`nextBytes(...)`** supplies cryptographic random bytes. Generating two tokens and comparing them merely illustrates calling the API; two differing tokens **are not proof** that the RNG meets standards.
+3. **`KeyGenerator`** and **`KeyPairGenerator`** use algorithm-appropriate APIs rather than arbitrarily slicing/concatenating random strings into keys.
+4. **RSA-3072** is generated solely for illustration; for subsequent signing, choose **RSA-PSS**, whereas for asymmetric encryption choose an appropriate scheme like RSA-OAEP per policy.
+5. **`Arrays.fill(...)`** clears only the two token arrays in the example. The JVM, provider, or other data copies may still retain secret bytes; do not treat this statement as complete zeroization.
+6. In production, generate and keep **private keys/KEKs** in **KMS/HSM** when protection needs and vendor capabilities fit; the application may hold only a **key ID**.
 
-### 5.1. Những cách dùng Java không phù hợp
+### 5.1. Improper Java Usages
 
 ~~~java
-// KHÔNG dùng để sinh khóa, token xác thực hay secret:
+// DO NOT use to generate keys, auth tokens, or secrets:
 long predictableSeed = System.currentTimeMillis();
 java.util.Random weak = new java.util.Random(predictableSeed);
 byte[] keyBytes = new byte[32];
 weak.nextBytes(keyBytes);
 
-// KHÔNG dựa vào seed cố định để "tái hiện" khóa ở production:
+// DO NOT rely on a fixed seed to "reproduce" keys in production:
 SecureRandom random = new SecureRandom();
 random.setSeed(new byte[] {1, 2, 3, 4});
 
-// setSeed chỉ bổ sung seed theo implementation; không thể coi đây
-// là cách reset một DRBG hoặc tạo ra chuỗi lặp lại có kiểm soát.
+// setSeed only supplements seed per implementation; this cannot be treated
+// as resetting a DRBG or producing a controlled repeatable sequence.
 ~~~
 
-Trong kiểm thử thuần logic cần tính **reproducible**, có thể dùng PRNG có seed cố định **chỉ với dữ liệu mô phỏng không nhạy cảm**. Để kiểm thử mã dùng mật mã, nên truyền một abstraction cung cấp randomness hoặc dùng **test vector chuẩn trong môi trường test**; không đưa fixed seed, deterministic key hay các secret kiểm thử vào cấu hình production.
+In pure logic tests needing **reproducibility**, a fixed-seed PRNG may be used **only for non-sensitive mock data**. To test code that uses cryptography, inject a randomness abstraction or use **standard test vectors in the test environment**; never place fixed seeds, deterministic keys, or test secrets into production configuration.
 
-**Lưu ý:** SecureRandom.getInstanceStrong() có thể chọn một implementation phù hợp chính sách “strong” của JVM nhưng có thể khác về hiệu năng và khả năng chờ nguồn entropy. Không mặc định rằng gọi API này luôn tốt hơn cho mọi request, và không gọi tạo đối tượng “strong” liên tục ở đường nóng mà chưa đánh giá hiệu năng/provider.
+**Note:** `SecureRandom.getInstanceStrong()` may select an implementation matching the JVM's "strong" policy, yet can differ in performance and entropy-waiting behavior. Do not assume calling this API is always better for every request, and do not construct "strong" instances repeatedly on hot paths without benchmarking performance/providers.
 
-## 6. Seed trong container, VM, snapshot và hệ phân tán
+## 6. Seeds in Containers, VMs, Snapshots, and Distributed Systems
 
-Một rủi ro quan trọng là **sao chép trạng thái bộ sinh** thay vì chỉ sao chép source code. Nếu hai hệ thống khôi phục **đúng cùng trạng thái PRNG/DRBG** rồi thực hiện cùng chuỗi lệnh sinh, chúng có thể tạo những byte đầu ra trùng nhau.
+A critical risk is **copying generator state** rather than merely copying source code. If two systems restore the **exact same PRNG/DRBG state** and execute the same sequence of generation calls, they can produce identical output bytes.
 
-### 6.1. VM snapshot và checkpoint/restore
+### 6.1. VM Snapshots and Checkpoint/Restore
 
-Giả sử một VM được checkpoint khi một DRBG đã khởi tạo, sau đó khởi chạy hai bản sao từ cùng snapshot. Nếu ứng dụng hoặc provider khôi phục đúng trạng thái cũ **mà không được reseed hoặc bảo vệ chống trùng trạng thái**, hai bản sao có thể tạo cùng token hoặc cùng vật liệu khóa.
+Suppose a VM is checkpointed once a DRBG has been initialized, and two clones are launched from the same snapshot. If the application or provider restores the exact prior state **without reseeding or duplicate-state protection**, both clones can generate identical tokens or key material.
 
-**Không suy luận rằng mọi VM/container hiện đại đều gặp lỗi này**: hệ điều hành, hypervisor và provider có thể có cơ chế khôi phục entropy/reseed riêng. Nhưng đây là threat model cần kiểm tra khi sử dụng checkpoint/restore, image clone hoặc cơ chế khôi phục trạng thái tiến trình.
+**Do not infer that every modern VM/container suffers from this bug**: operating systems, hypervisors, and providers may have built-in entropy/reseed recovery mechanisms. However, this is a threat model to verify whenever using checkpoint/restore, image cloning, or process state restoration.
 
-### 6.2. Tiến trình fork và nhiều worker
+### 6.2. Process Forking and Multiple Workers
 
-Khi tạo process con hoặc clone một tiến trình đã khởi tạo RNG, cần xác minh provider và OS có xử lý **fork safety** hoặc tái khởi tạo trạng thái đúng không. Không tự “giải quyết” bằng cách thêm PID hoặc timestamp vào seed vì những giá trị này có thể đoán được và không bảo đảm đủ entropy.
+When forking child processes or cloning a process that has already initialized an RNG, verify whether the provider and OS handle **fork safety** or properly reinitialize state. Do not "solve" this by adding a PID or timestamp to the seed, as those values are guessable and do not ensure sufficient entropy.
 
-Các worker có thể dùng chung một hệ thống KMS để sinh khóa mà không cần chia sẻ seed. **Một bộ sinh số đáng tin cậy không cần được ứng dụng quản lý bằng seed chung cho toàn bộ cluster.**
+Workers can share a KMS to generate keys without sharing a seed. **A trusted random generator does not need to be managed by an application using a cluster-wide shared seed.**
 
-### 6.3. Cùng seed có làm nonce AES-GCM an toàn không?
+### 6.3. Does a Good Seed Make AES-GCM Nonces Safe?
 
-**Không.** Seed phục vụ tính khó đoán của bộ sinh; **nonce AES-GCM** có yêu cầu **không được trùng dưới cùng khóa**. Ngay cả khi nonce lấy từ CSPRNG tốt, việc sinh nonce ngẫu nhiên vẫn có xác suất va chạm, tăng theo số phép mã hóa.
+**No.** A seed supports generator unpredictability; an **AES-GCM nonce** requires **zero collisions under the same key**. Even when nonces are drawn from a good CSPRNG, random nonce generation still carries a collision probability that grows with the number of encryptions.
 
-Ở hệ thống mã hóa lưu lượng lớn, cần thiết kế chính sách nonce đúng chuẩn (ví dụ phân bổ miền/đếm theo node có tính bền vững) và giới hạn số lượt mã hóa theo từng DEK. Một seed tốt **không thay thế** ngân sách sử dụng key/nonce.
+In high-throughput encryption systems, design a proper nonce policy (e.g., durable per-node domain/counter allocation) and limit encryption counts per DEK. A good seed **does not replace** key/nonce usage budgets.
 
-| Rủi ro | Dấu hiệu hoặc nguyên nhân | Phòng vệ |
+| Risk | Symptom or cause | Defense |
 | --- | --- | --- |
-| Fixed seed trong image container | Cùng secret được đóng vào nhiều môi trường. | Không đóng gói seed/khóa bí mật vào image; dựa trên CSPRNG/KMS lúc chạy. |
-| Snapshot nhân bản DRBG state | Hai bản sao xuất cùng chuỗi đầu ra. | Đánh giá cơ chế restore, khởi tạo/reseed phù hợp và kiểm thử luồng triển khai. |
-| RNG sẵn quá sớm với nguồn entropy chưa phù hợp | Seed có thể dự đoán hoặc trùng trong thiết bị đặc thù. | Dùng nguồn entropy đã được hệ điều hành/provider bảo đảm; kiểm tra readiness theo nền tảng. |
-| Tự thêm timestamp/PID khi thấy trùng | Không thực sự giải quyết vấn đề entropy. | Sửa nguồn RNG và kiến trúc khởi tạo, không tự pha trộn giá trị dễ đoán. |
-| Sinh nonce GCM không quản lý quy mô | Va chạm nonce, làm giảm an toàn mã hóa. | Quản lý uniqueness, số lần mã hóa và rotation của DEK. |
-| Đưa seed nội bộ vào metrics/log | Lộ trạng thái hoặc vật liệu entropy. | Không log seed, state hoặc key material; chỉ ghi metadata không nhạy cảm. |
+| Fixed seed inside container image | Identical secrets baked across environments. | Never bake seeds/secret keys into images; rely on CSPRNG/KMS at runtime. |
+| Snapshot clones DRBG state | Two clones emit identical output sequences. | Evaluate restore mechanisms, proper initialization/reseeding, and test deployment flows. |
+| RNG ready too early with inadequate entropy source | Seeds may be predictable or duplicated in specialized devices. | Use OS/provider-guaranteed entropy sources; verify readiness per platform. |
+| Manually adding timestamp/PID on collisions | Fails to address underlying entropy problem. | Fix the RNG source and initialization architecture; never mix predictable values. |
+| Unmanaged scaling of random GCM nonces | Nonce collisions degrade encryption security. | Manage uniqueness, encryption counts, and DEK rotation. |
+| Emitting internal seeds to metrics/logs | Exposes state or entropy material. | Never log seeds, state, or key material; log only non-sensitive metadata. |
 
-## 7. Seed và vòng đời khóa trong KMS/HSM
+## 7. Seeds and the Key Lifecycle in KMS/HSM
 
-Một **KMS (Key Management Service)** có thể cung cấp API sinh khóa, wrap/unwrap, ký hoặc giải mã; một **HSM (Hardware Security Module)** có thể bảo vệ vật liệu khóa và sử dụng cơ chế sinh số ngẫu nhiên bên trong ranh giới phần cứng. Kiến trúc và mức bảo đảm cụ thể phụ thuộc nhà cung cấp, thuật toán và cấu hình.
+A **KMS (Key Management Service)** can provide APIs for key generation, wrap/unwrap, signing, or decryption; an **HSM (Hardware Security Module)** can protect key material and use random generation mechanisms inside a hardware boundary. Specific architecture and assurances depend on the vendor, algorithm, and configuration.
 
-Khi yêu cầu an toàn cao, ưu tiên **để KMS/HSM sinh key material** trong ranh giới đã kiểm soát. Ứng dụng nhận key ID, public key hoặc kết quả phép toán theo API, hạn chế phải nhận trực tiếp seed/private key/KEK dạng rõ.
+When high security is required, prefer **letting the KMS/HSM generate key material** inside a controlled boundary. The application receives a key ID, public key, or API operation results, avoiding direct handling of plaintext seeds/private keys/KEKs.
 
-**Chú ý:** Không mặc định mọi HSM đều có nguồn entropy tốt chỉ vì là phần cứng. Nên xem chính sách vận hành, thông tin kiểm định/kiểm tra sức khỏe RNG, cơ chế cấp entropy, xử lý lỗi và khuyến nghị về backup/redundancy của nhà cung cấp. Không tự xác nhận chất lượng RNG dựa trên tên thiết bị.
+**Caution:** Do not assume every HSM has a strong entropy source simply because it is hardware. Review operational policies, validation/RNG health-check details, entropy provisioning, error handling, and vendor backup/redundancy recommendations. Never certify RNG quality solely from a hardware device's name.
 
-### 7.1. Seed có phải được lưu để khôi phục khóa không?
+### 7.1. Should a Seed Be Stored for Key Recovery?
 
-Thông thường, **không nên cố giữ seed DRBG để tái tạo lại khóa về sau**. Việc giữ seed lâu dài có thể tạo ra một bí mật gốc với phạm vi ảnh hưởng rất lớn; nếu bị lộ, các khóa được suy ra từ nó theo một thiết kế xác định có thể bị ảnh hưởng.
+Typically, **you should not try to keep DRBG seeds to regenerate keys later**. Retaining seeds long-term creates a root secret with an enormous blast radius; if exposed, keys deterministically derived from it can be compromised.
 
-Các phương án khôi phục khóa phù hợp hơn gồm:
+More appropriate key recovery options include:
 
-- Chính sách backup/replica khóa trong **KMS/HSM** theo cơ chế được hỗ trợ.
-- **Envelope encryption**: giữ DEK ở dạng đã bọc dưới KEK được quản lý và có kế hoạch phục hồi.
-- Khóa ký hoặc khóa giải mã có **key ID, phiên bản và chính sách lưu trữ/khôi phục** rõ ràng.
-- Với một ứng dụng thật sự yêu cầu **dẫn xuất khóa xác định từ seed**, dùng **KDF/chuẩn dẫn xuất có mục đích và domain separation**; coi seed gốc là bí mật có mức độ nhạy cảm ít nhất tương đương các khóa con.
+- Key backup/replication policies inside the **KMS/HSM** via supported mechanisms.
+- **Envelope encryption**: keep DEKs wrapped under a managed KEK with a recovery plan.
+- Signing or decryption keys with explicit **key IDs, versions, and storage/recovery policies**.
+- For applications genuinely requiring **deterministic key derivation from a seed**, use a **purpose-built KDF/derivation standard with domain separation**; treat the root seed as a secret at least as sensitive as its child keys.
 
-**Seed DRBG, master seed và recovery phrase không tự là một khái niệm.** Cần xác định rõ chức năng kỹ thuật trước khi lưu trữ hoặc quyết định khả năng khôi phục.
+**DRBG seeds, master seeds, and recovery phrases are not automatically the same concept.** Clarify the exact technical role before deciding on storage or recovery capabilities.
 
-### 7.2. Seed và tính an toàn của các loại khóa
+### 7.2. Seeds and the Security of Key Types
 
-| Đầu ra liên quan | Seed/RNG ảnh hưởng gì? | Bảo vệ bổ sung |
+| Related output | What does the seed/RNG affect? | Additional protections |
 | --- | --- | --- |
-| **DEK đối xứng** | Sinh AES key khó đoán. | Dùng AEAD đúng nonce, giới hạn dữ liệu theo key, wrap dưới KEK. |
-| **Private key RSA/EC/Ed25519** | Sinh vật liệu bí mật phù hợp thuật toán. | Chọn tham số đúng, quản lý public key tin cậy, hạn chế xuất private key. |
-| **Khóa HMAC/KMAC** | Sinh secret dùng cho MAC. | Tách theo purpose/tenant, phân quyền, không dùng cùng một khóa cho mã hóa. |
-| **Session token/reset token** | Đầu ra khó đoán hạn chế khả năng giả mạo. | Thời hạn, một lần dùng khi cần, lưu trữ an toàn, rate limit và thu hồi. |
-| **Nonce/IV** | RNG có thể cấp bytes theo chế độ. | Theo dõi **uniqueness/IV policy**, không chỉ độ ngẫu nhiên. |
-| **Salt password KDF** | CSPRNG có thể cấp salt riêng cho mỗi bản ghi. | Salt không cần bí mật; password KDF vẫn cần work factor phù hợp. |
+| **Symmetric DEK** | Generates unpredictable AES key. | Use AEAD with proper nonces, per-key data limits, wrap under KEK. |
+| **RSA/EC/Ed25519 private key** | Generates algorithm-compliant secret material. | Choose right parameters, manage trusted public keys, restrict private key export. |
+| **HMAC/KMAC key** | Generates secret used for MAC. | Separate by purpose/tenant, restrict permissions, never reuse the same key for encryption. |
+| **Session token / reset token** | Unpredictable output limits forgery. | Expiration, one-time use where needed, secure storage, rate limiting, and revocation. |
+| **Nonce / IV** | RNG can supply bytes per mode. | Enforce **uniqueness/IV policy**, not just randomness. |
+| **Password KDF salt** | CSPRNG can supply distinct salt per record. | Salt needs no secrecy; password KDF still requires an appropriate work factor. |
 
-Dù seed đủ entropy, một **private key** có thể bị lộ do log, backup hoặc quyền API ký quá rộng. Bảo vệ randomness chỉ là **điều kiện cần** của key management, không phải bảo đảm hoàn chỉnh cho toàn hệ thống.
+Even with a high-entropy seed, a **private key** can leak via logs, backups, or overly broad signing API permissions. Protecting randomness is only a **necessary condition** of key management, not a complete guarantee for the whole system.
 
-## 8. Hậu quả và ứng phó khi nghi nguồn seed không an toàn
+## 8. Consequences and Response When Seed Sources Are Suspected Insecure
 
-Giả sử đội vận hành phát hiện một phiên bản ứng dụng dùng **seed cố định**, hoặc sau khi khôi phục VM có hai máy tạo cùng token bí mật. Đây là sự cố cần xử lý ở cấp **vật liệu khóa và danh tính**, không chỉ là lỗi random nhỏ.
+Suppose operations discovers an application version used a **fixed seed**, or after a VM restore two machines produced identical secret tokens. This is an incident requiring **key-material and identity remediation**, not a minor random-number bug.
 
-Quy trình xử lý có thể gồm:
+Response procedures can include:
 
-1. **Ngăn sinh bí mật mới bằng nguồn bị nghi vấn:** tách node/phiên bản lỗi khỏi đường sinh khóa, token và hoạt động bảo mật mới. Nếu ảnh hưởng production, dùng phương án chuyển tuyến đã chuẩn bị.
-2. **Xác định phạm vi thời gian và thành phần:** phiên bản ứng dụng, instance, thời điểm boot/restore, provider RNG, loại giá trị đã sinh và nơi lưu bản sao.
-3. **Phân loại bí mật bị ảnh hưởng:** AES DEK, private key ký/giải mã, HMAC key, refresh token/reset token, nonce và certificate/key pair đã cấp phát.
-4. **Thay thế bí mật và vô hiệu hóa quyền cũ:** tạo khóa bằng nguồn đáng tin, chuyển sang phiên bản mới, thu hồi token hoặc key usage theo chính sách; xử lý public key/chứng chỉ liên quan.
-5. **Đánh giá bản mã lịch sử:** nếu DEK bị đoán được, chỉ rotate **KEK** không sửa được dữ liệu đã mã hóa bởi DEK yếu; cần xem xét re-encrypt dưới DEK mới.
-6. **Xem xét chữ ký và danh tính:** private key yếu có thể cho phép ký giả. Cần cập nhật trust policy và điều tra các chữ ký phát sinh trong khoảng ảnh hưởng.
-7. **Điều tra nonce reuse:** nếu RNG sự cố làm trùng nonce dưới cùng khóa AES-GCM, phải đánh giá cả tính bí mật và xác thực của những bản mã liên quan.
-8. **Sửa nguyên nhân và lưu bằng chứng:** khôi phục nguồn entropy/provider đáng tin, bổ sung kiểm soát cấu hình, kiểm toán, điều kiện triển khai và tiêu chí kết thúc sự cố.
+1. **Halt new secret generation from the suspect source:** isolate faulty nodes/versions from key, token, and new security-critical paths. If production is impacted, switch to a prepared fallback route.
+2. **Determine the timeframe and component scope:** application versions, instances, boot/restore timestamps, RNG providers, types of generated values, and where copies were stored.
+3. **Classify affected secrets:** AES DEKs, signing/decryption private keys, HMAC keys, refresh/reset tokens, nonces, and issued certificates/key pairs.
+4. **Replace secrets and invalidate old privileges:** generate keys from a trusted source, transition to new versions, revoke tokens or key usage per policy; handle associated public keys/certificates.
+5. **Assess historical ciphertexts:** if DEKs were guessable, rotating only the **KEK** does not fix data encrypted by weak DEKs; evaluate re-encrypting under fresh DEKs.
+6. **Review signatures and identities:** weak private keys could enable forged signatures. Update trust policies and investigate signatures created during the affected window.
+7. **Investigate nonce reuse:** if an RNG incident caused duplicate nonces under the same AES-GCM key, assess both confidentiality and authenticity of related ciphertexts.
+8. **Fix root cause and preserve evidence:** restore trusted entropy sources/providers, add configuration controls, audits, deployment gates, and incident closure criteria.
 
-**Reseed sau phát hiện không chữa được bản mã đã bị lộ hoặc chữ ký giả đã phát hành.** Nó chỉ có thể cải thiện trạng thái sinh ngẫu nhiên *về sau* theo bảo đảm của hệ thống. Vòng đời xoay vòng/thu hồi/hủy khóa vẫn là công việc riêng.
+**Reseeding after detection does not cure exposed ciphertexts or already-issued forged signatures.** It only improves *subsequent* random generation state per system assurances. Key rotation/revocation/destruction remains a separate workflow.
 
-## 9. Kiểm soát truy cập và kiểm toán liên quan đến seed
+## 9. Access Control and Auditing Related to Seeds
 
-Đa số ứng dụng **không cần đọc hoặc lưu seed DRBG**. Giới hạn khả năng truy cập vật liệu này giúp giảm nguy cơ ảnh hưởng dây chuyền.
+Most applications **do not need to read or store DRBG seeds**. Restricting access to this material helps reduce cascading blast radius.
 
-| Hoạt động | Được phép ghi audit | Không được ghi |
+| Activity | Permitted in audit logs | Must not be logged |
 | --- | --- | --- |
-| Khởi tạo RNG/provider | Tên provider được phê duyệt, phiên bản runtime, trạng thái health-check/ready khi có. | Seed thực, state DRBG, dữ liệu entropy thô nhạy cảm. |
-| Sinh key pair/DEK/KEK | Key ID, thuật toán, key usage, owner, thời gian, kết quả. | Private key, bytes KEK/DEK, seed bí mật. |
-| Reseed/recovery | Sự kiện, trạng thái, nguyên nhân, actor được phép, mã yêu cầu. | Bản dump trạng thái bộ sinh. |
-| Quản lý KMS/HSM | Quyền Create/Generate/Sign/Decrypt, thay đổi policy, trạng thái lỗi. | Key material dạng rõ hoặc secret có thể dùng để tái tạo khóa. |
-| Ứng phó sự cố RNG | Phạm vi instance/version, quyết định thu hồi/xoay, bằng chứng kỹ thuật đã lọc. | Token phiên, dữ liệu nhạy cảm hoặc seed phục hồi đưa vào ticket công khai. |
+| RNG/provider initialization | Approved provider name, runtime version, health-check/readiness status if available. | Actual seed, DRBG state, sensitive raw entropy data. |
+| Generating key pair/DEK/KEK | Key ID, algorithm, key usage, owner, timestamp, outcome. | Private keys, KEK/DEK bytes, secret seeds. |
+| Reseed/recovery | Event, status, reason, authorized actor, request ID. | Generator state dumps. |
+| KMS/HSM management | `Create`/`Generate`/`Sign`/`Decrypt` permissions, policy changes, error states. | Plaintext key material or secrets usable to reconstruct keys. |
+| RNG incident response | Instance/version scope, revocation/rotation decisions, redacted technical evidence. | Session tokens, sensitive data, or recovery seeds placed into public tickets. |
 
-Hệ thống cần áp dụng **least privilege** cho người quản trị RNG/KMS/HSM và cho ứng dụng tạo khóa. Hãy tách quyền **tạo, sử dụng, sao lưu và hủy** khóa theo mức rủi ro, đồng thời bảo vệ nhật ký kiểm toán khỏi sửa đổi.
+Systems must enforce **least privilege** for RNG/KMS/HSM administrators and key-creating applications. Separate **creation, usage, backup, and destruction** permissions by risk level, and protect audit logs against tampering.
 
-Không nên tự xây một dashboard hiển thị seed để “chứng minh entropy tốt”. Việc kiểm tra nhà cung cấp, health test, phiên bản cấu hình và kết quả tự kiểm tra được thiết kế đúng an toàn hơn việc ghi lại bí mật.
+Do not build a dashboard displaying seeds to "prove good entropy." Verifying the vendor, health tests, configuration versions, and properly designed self-test results is far safer than recording secrets.
 
-## 10. Những sai lầm phổ biến
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Seed CSPRNG bằng timestamp/PID/hostname | Đầu vào có thể dự đoán hoặc trùng. | Để OS/provider/KMS/HSM cấp entropy đáng tin. |
-| Dùng java.util.Random để sinh khóa AES, API token | Chuỗi có thể được dự đoán. | Dùng SecureRandom và API sinh khóa mật mã. |
-| Băm seed yếu bằng SHA-256 rồi coi là đủ entropy | Hash không tạo thêm bí mật cho nguồn đoán được. | Sửa nguồn entropy gốc, không “trang trí” seed. |
-| Đóng seed cố định vào image/container | Nhiều instance có thể dùng chung chuỗi bí mật. | Không phát hành seed bí mật trong image; khởi tạo an toàn lúc chạy. |
-| Dựa vào setSeed để tái lập output SecureRandom | Hành vi không portable; có thể gây hiểu nhầm về trạng thái. | Dùng test vectors/abstraction cho kiểm thử; không áp fixed seed trong production. |
-| Nhân bản VM đã chứa trạng thái RNG | Khả năng trùng token/khóa sau snapshot. | Đánh giá fork/restore-safety của OS và provider. |
-| Tin rằng CSPRNG tốt thì nonce GCM không bao giờ trùng | Nonce ngẫu nhiên vẫn có xác suất va chạm. | Thiết kế nonce uniqueness và giới hạn sử dụng theo key. |
-| Log seed hoặc state để debug | Có thể làm lộ nhiều đầu ra/khóa tương lai hoặc lịch sử. | Audit metadata không nhạy cảm, không lưu vật liệu nội bộ. |
-| Để ứng dụng tự xuất seed/KEK từ HSM | Mở rộng phạm vi bí mật có thể bị đánh cắp. | Ưu tiên sinh và giữ khóa non-exportable khi hệ thống hỗ trợ. |
-| Reseed rồi bỏ qua khóa đã được sinh từ RNG lỗi | Khóa cũ vẫn có thể bị đoán. | Kiểm kê, rotate/revoke và đánh giá bản mã/chữ ký liên quan. |
-| Đồng nhất seed của private key với seed của DRBG | Áp sai quy trình sao lưu, chia sẻ hoặc hủy. | Gắn rõ loại seed và bảo vệ theo bản chất bí mật. |
-| Tự chứng minh entropy bằng vài phép thử thống kê | Có thể bỏ sót nguồn dễ đoán. | Dựa vào thiết kế/kiểm định nguồn, provider và threat model. |
+| Seeding CSPRNG with timestamp/PID/hostname | Predictable or colliding inputs. | Let OS/provider/KMS/HSM supply trusted entropy. |
+| Using `java.util.Random` for AES keys, API tokens | Sequences can be predicted. | Use `SecureRandom` and cryptographic key-generation APIs. |
+| Hashing a weak seed with SHA-256 and calling it enough entropy | Hashing creates no new secrecy for a predictable source. | Fix the underlying entropy source; do not "dress up" the seed. |
+| Baking a fixed seed into a container image | Multiple instances may share the same secret sequences. | Never ship secret seeds inside images; initialize securely at runtime. |
+| Relying on `setSeed` to reproduce `SecureRandom` output | Non-portable behavior; can cause misunderstandings about state. | Use test vectors/abstractions for testing; never apply fixed seeds in production. |
+| Cloning a VM holding RNG state | Potential token/key collisions after snapshot. | Evaluate fork/restore-safety of OS and provider. |
+| Believing a good CSPRNG guarantees GCM nonces never collide | Random nonces still carry collision probability. | Design nonce uniqueness and per-key usage limits. |
+| Logging seeds or state for debugging | May expose many future or historical outputs/keys. | Audit non-sensitive metadata; never store internal material. |
+| Letting apps export seeds/KEKs from HSM | Expands scope of stealable secrets. | Prefer generating and keeping keys non-exportable when supported. |
+| Reseeding then ignoring keys generated from faulty RNG | Old keys remain guessable. | Inventory, rotate/revoke, and assess affected ciphertexts/signatures. |
+| Conflating private key seeds with DRBG seeds | Applying wrong backup, sharing, or destruction rules. | Label seed types clearly and protect according to secret nature. |
+| Proving entropy with a couple of statistical tests | Can miss predictable sources. | Rely on source/provider design/validation and threat models. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Tại sao seed dài 256 bit nhưng toàn giá trị cố định không cung cấp 256 bit entropy?
-2. PRNG thông thường khác CSPRNG/DRBG ở mục tiêu an toàn nào?
-3. Khi nào việc **reseed** là cần thiết và nó có thay được quy trình **rotate key** không?
-4. Vì sao không nên gọi **SecureRandom.setSeed(timestamp)** để tạo khóa hoặc “tăng độ an toàn”?
-5. Seed DRBG khác salt password KDF và nonce AES-GCM như thế nào?
-6. Điều gì có thể xảy ra khi hai VM phục hồi cùng trạng thái DRBG từ một snapshot?
-7. Một seed tốt có tự bảo đảm nonce AES-GCM không trùng trên hàng tỷ lần mã hóa không?
-8. “Ed25519 private key seed” nên được bảo vệ như một seed ngẫu nhiên công khai hay như private key?
-9. Nếu phát hiện nguồn RNG yếu đã tạo DEK, việc chỉ rotate KEK có đủ bảo vệ bản mã cũ không?
-10. Vì sao không nên lưu seed để “phục hồi khóa” khi đã có KMS/HSM và cơ chế backup/rewrap phù hợp?
-11. Trong Java 17, nên dùng API nào để cấp bytes ngẫu nhiên mật mã? Vì sao Math.random() không phù hợp?
-12. Nên ghi gì vào audit log về RNG và thao tác sinh khóa mà không làm lộ vật liệu bí mật?
+1. Why does a 256-bit seed consisting entirely of fixed values fail to provide 256 bits of entropy?
+2. How does an ordinary PRNG differ from a CSPRNG/DRBG in security objectives?
+3. When is **reseeding** necessary, and does it replace **key rotation**?
+4. Why should you not call **`SecureRandom.setSeed(timestamp)`** to generate keys or "increase security"?
+5. How does a DRBG seed differ from a password KDF salt and an AES-GCM nonce?
+6. What can happen when two VMs restore the exact same DRBG state from a snapshot?
+7. Does a strong seed automatically guarantee AES-GCM nonces will never collide across billions of encryptions?
+8. Should an "Ed25519 private key seed" be protected like a public random seed or like a private key?
+9. If a weak RNG is discovered to have created DEKs, is rotating only the KEK sufficient to protect old ciphertexts?
+10. Why should you avoid storing seeds to "recover keys" when KMS/HSM and proper backup/rewrap mechanisms exist?
+11. In Java 17, which API should supply cryptographic random bytes? Why is `Math.random()` unsuitable?
+12. What should be recorded in audit logs regarding RNG and key generation operations without exposing secret material?
 
-**Ghi nhớ:** **Seed** đóng vai trò khởi tạo trạng thái cho bộ sinh số xác định, còn **entropy** quyết định mức khó đoán của vật liệu đầu vào. Hệ thống mật mã an toàn cần CSPRNG/DRBG được khởi tạo và reseed đúng, tránh seed đoán được hoặc trạng thái bị nhân bản, đồng thời bảo vệ khóa sinh ra bằng KMS/HSM, phân quyền, kiểm toán và quy trình xoay vòng/thu hồi/hủy. **Randomness an toàn là nền tảng; quản lý khóa và cách sử dụng khóa mới quyết định an toàn trọn vẹn.**
+**Takeaway:** A **seed** initializes the state of a deterministic generator, whereas **entropy** governs the unpredictability of the input material. Secure cryptographic systems need properly initialized and reseeded CSPRNGs/DRBGs, avoiding predictable seeds or cloned state, while protecting generated keys with KMS/HSM, authorization, auditing, and rotation/revocation/destruction workflows. **Secure randomness is the foundation; key management and proper key usage determine complete security.**

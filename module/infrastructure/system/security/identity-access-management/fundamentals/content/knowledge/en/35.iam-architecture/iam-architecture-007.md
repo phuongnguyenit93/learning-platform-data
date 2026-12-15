@@ -1,133 +1,133 @@
 # Authorization boundary
 
-## 1. Ranh giới phân quyền là gì?
+## 1. What is an authorization boundary?
 
-**Authorization boundary** là ranh giới tại đó hệ thống phải quyết định và thực thi việc một chủ thể có được thực hiện một hành động trên một tài nguyên trong ngữ cảnh cụ thể hay không.
+An **authorization boundary** is the boundary at which a system must decide and enforce whether a subject is permitted to perform an action on a resource within a specific context.
 
-Ví dụ, một người dùng đăng nhập vào hệ thống hỗ trợ khách hàng và được phép đọc phiếu của tenant A. Khi họ yêu cầu phiếu thuộc tenant B, ứng dụng phải ngăn truy cập dù request có phiên đăng nhập hợp lệ và đi qua cùng một gateway.
+For example, a user logs into a customer support system and is allowed to read tickets of tenant A. When they request a ticket belonging to tenant B, the application must block access even though the request carries a valid login session and passes through the same gateway.
 
-Một ranh giới phân quyền hữu ích cần xác định được bốn thành phần:
+A useful authorization boundary needs to identify four components:
 
 ```text
-Chủ thể nào
-  → muốn thực hiện hành động gì
-  → trên tài nguyên nào
-  → trong phạm vi và ngữ cảnh nào
+Which subject
+  → wants to perform what action
+  → on which resource
+  → within what scope and context
 ```
 
-Nơi kiểm tra quyền có thể là API, dịch vụ nghiệp vụ, worker xử lý job hoặc thành phần phát hành quyền truy cập tệp. Không nên mặc định đó chỉ là một lớp kiểm tra vai trò ở đầu request HTTP.
+Permission checks may sit in an API, business service, job worker, or file access-granting component. One should not assume it is solely a role-checking layer at the start of an HTTP request.
 
-## 2. Phân biệt ranh giới phân quyền với các ranh giới khác
+## 2. Distinguishing the authorization boundary from other boundaries
 
-Một hệ thống có thể đồng thời có ranh giới mạng, ranh giới xác thực, ranh giới tenant và ranh giới dữ liệu. Chúng hỗ trợ nhau nhưng không thay thế cho nhau.
+A system can simultaneously have network boundaries, authentication boundaries, tenant boundaries, and data boundaries. They support one another without replacing one another.
 
-| Ranh giới | Điều nó giúp xác định | Điều chưa được giải quyết chỉ bằng ranh giới đó |
-| --- | --- | --- |
-| Mạng | Request có thể kết nối tới dịch vụ nào | Người dùng được đọc bản ghi nào |
-| Xác thực | Danh tính hoặc thông tin xác thực có hợp lệ theo hợp đồng không | Hành động yêu cầu có được phép không |
-| Tenant | Dữ liệu và quyền thuộc phạm vi tổ chức nào | Quyền chi tiết giữa người dùng trong cùng tenant |
-| Ứng dụng hoặc API | Bên gọi được sử dụng chức năng tổng quát nào | Quyền trên từng đối tượng và từng trường |
-| Tài nguyên | Chủ thể có quyền với đối tượng cụ thể nào | Quyền cho mọi hành động hoặc mọi thuộc tính của đối tượng |
+| Boundary | What it helps determine | What is not solved by that boundary alone |
+|---|---|---|
+| Network | Which services a request can connect to | Which records a user may read |
+| Authentication | Whether identity or credentials are valid per contract | Whether the requested action is permitted |
+| Tenant | Which organization's scope data and permissions belong to | Fine-grained permissions among users within the same tenant |
+| Application or API | Which general features a caller may invoke | Permissions on individual objects and fields |
+| Resource | Which specific objects a subject has access to | Permissions for every action or every attribute of the object |
 
-“Đang ở mạng nội bộ”, “đã qua gateway” và “token hợp lệ” đều chưa đủ để kết luận được phép đọc một tài nguyên cụ thể.
+"Being on the internal network," "having passed the gateway," and "valid token" are all insufficient to conclude permission to read a specific resource.
 
-Tương tự, việc một ID khó đoán không tạo ra quyền. Nếu người gọi biết hoặc lấy được ID của phiếu khác, hệ thống vẫn phải kiểm tra quyền trên phiếu đó. Định danh và quyền truy cập là hai khái niệm riêng.
+Similarly, a hard-to-guess ID does not create permission. If a caller knows or obtains another ticket's ID, the system must still check permissions on that ticket. Identification and access rights are two separate concepts.
 
-## 3. Xác định ranh giới theo tài nguyên và hành động
+## 3. Defining boundaries by resource and action
 
-Một hành động cần được đặt tên theo nghiệp vụ thay vì chỉ dựa vào HTTP method. Cùng là `POST`, request có thể tạo phiếu, phân công người xử lý hoặc xuất toàn bộ dữ liệu; mức quyền cần thiết khác nhau.
+Actions must be named by business semantics rather than relying solely on HTTP methods. Using `POST`, a request might create a ticket, assign an agent, or export all data; required permission levels differ.
 
-Ví dụ cho hệ thống hỗ trợ:
+Example for a support system:
 
-| Hành động | Tài nguyên hoặc phạm vi | Điều kiện minh họa |
-| --- | --- | --- |
-| `ticket.read` | Một phiếu cụ thể | Thuộc tenant được phép và nằm trong phạm vi đọc |
-| `ticket.update` | Nội dung có thể chỉnh sửa | Được sửa phiếu ở trạng thái hiện tại |
-| `ticket.assign` | Người xử lý của phiếu | Có quyền phân công và người nhận thuộc phạm vi phù hợp |
-| `ticket.export` | Tập phiếu | Có quyền xuất và từng dữ liệu xuất nằm trong phạm vi cho phép |
-| `ticket.attachment.read` | Một tệp đính kèm | Có quyền với tệp và quan hệ với phiếu theo chính sách |
-| `ticket.internal_note.read` | Ghi chú nội bộ | Có quyền xem phần nội bộ, không chỉ quyền đọc phiếu chung |
+| Action | Resource or scope | Illustrative condition |
+|---|---|---|
+| `ticket.read` | A specific ticket | Belongs to permitted tenant and lies within read scope |
+| `ticket.update` | Editable content | Permitted to edit ticket in current state |
+| `ticket.assign` | Ticket assignee | Holds assign permission and assignee lies in appropriate scope |
+| `ticket.export` | Set of tickets | Holds export permission and each exported datum is within permitted scope |
+| `ticket.attachment.read` | An attachment | Has permission on file and ticket relationship per policy |
+| `ticket.internal_note.read` | Internal notes | Has permission to view internal section, not merely general ticket read |
 
-Quyền đọc một phiếu không tự bao gồm quyền xem ghi chú nội bộ. Quyền cập nhật nội dung không tự bao gồm quyền đổi tenant, owner hoặc danh sách người được truy cập.
+Permission to read a ticket does not inherently include viewing internal notes. Permission to update content does not inherently include changing tenant, owner, or access lists.
 
-Các trường ảnh hưởng tới quyền cần có hành động hoặc kiểm tra riêng. Nếu API cho phép gán mọi trường từ JSON vào đối tượng lưu trữ, người gọi có thể thay đổi chính điều kiện mà hệ thống dùng để đánh giá quyền.
+Fields affecting permissions need dedicated actions or checks. If an API allows assigning arbitrary fields from JSON onto stored objects, callers can alter the very conditions the system uses to evaluate permissions.
 
-## 4. Xây dựng ngữ cảnh đáng tin cậy trước khi đánh giá
+## 4. Building trusted context before evaluation
 
-Một yêu cầu phân quyền có thể gồm subject, action, resource và context. Chất lượng quyết định phụ thuộc vào việc các giá trị này đến từ đâu.
+An authorization request can contain subject, action, resource, and context. Decision quality depends on where these values originate.
 
-| Dữ liệu đầu vào | Nguồn nên được kiểm tra |
-| --- | --- |
-| Danh tính chủ thể | Phiên, token hoặc cơ chế xác thực đã được xác minh |
-| Quyền gọi của workload | Danh tính dịch vụ và phạm vi tích hợp được cấp |
-| Tenant được chọn | Cấu hình hoặc ngữ cảnh danh tính có thẩm quyền, cùng kiểm tra quyền tham gia |
-| Tenant, owner, trạng thái của tài nguyên | Dữ liệu phía server từ nguồn có thẩm quyền |
-| Vai trò, nhóm, quan hệ | Nguồn quyền đã xác định và yêu cầu độ mới phù hợp |
-| Hành động | Ánh xạ phía server từ chức năng thực sự được gọi |
+| Input data | Source that should be verified |
+|---|---|
+| Subject identity | Verified session, token, or authentication mechanism |
+| Workload call authority | Service identity and granted integration scope |
+| Selected tenant | Authoritative configuration or identity context, plus membership checks |
+| Resource tenant, owner, state | Server-side data from authoritative source |
+| Roles, groups, relationships | Defined entitlement sources and appropriate freshness requirements |
+| Action | Server-side mapping from the operation actually invoked |
 
-Nếu URL chứa `/tenants/A/tickets/123`, giá trị A là lựa chọn do người gọi đưa vào, không phải bằng chứng họ được truy cập tenant A. Hệ thống cần xác minh lựa chọn đó với phạm vi đã được cấp, rồi bảo đảm tài nguyên 123 cũng thuộc đúng tenant.
+If a URL contains `/tenants/A/tickets/123`, the value `A` is a caller-supplied choice, not proof they may access tenant A. The system must verify that choice against granted scope, then ensure resource 123 also belongs to that tenant.
 
-Tương tự, không tin `owner_id`, `role` hoặc `department` trong body làm thuộc tính hiện tại của chủ thể hay tài nguyên. Những trường do người gọi đề nghị thay đổi phải được phân biệt với dữ liệu được dùng để quyết định quyền.
+Likewise, do not trust `owner_id`, `role`, or `department` in the body as current attributes of the subject or resource. Fields the caller proposes changing must be separated from data used to decide permissions.
 
-### Token không phải quyết định cho mọi tài nguyên
+### Tokens are not decisions for every resource
 
-API cần kiểm tra loại thông tin xác thực, bên phát hành, bên nhận, thời hạn và các điều kiện khác theo hợp đồng sử dụng của nó. Một token phù hợp với ứng dụng khác không tự có hiệu lực cho API đang gọi; thông tin phục vụ đăng nhập cũng không tự trở thành quyền gọi mọi API.
+APIs must check credential type, issuer, audience, lifetime, and other conditions per usage contract. A token suited to another application is not automatically valid for the called API; login information does not automatically become permission to call every API.
 
-Ngay cả khi token đã được xác minh và có scope hoặc vai trò thích hợp, dịch vụ vẫn có thể cần kiểm tra tenant, owner, trạng thái tài nguyên và quan hệ hiện tại. Các claim thường không biểu đạt toàn bộ dữ liệu cần cho quyết định mức đối tượng.
+Even when a token is verified and holds an appropriate scope or role, the service may still need to check tenant, owner, resource state, and current relationships. Claims typically do not express all data needed for object-level decisions.
 
-## 5. Đặt điểm thực thi trên mọi đường tới tài nguyên
+## 5. Placing enforcement points on every path to resources
 
-Một kiến trúc có thể có nhiều đường truy cập:
+An architecture can have multiple access paths:
 
 ```mermaid
 flowchart LR
     U[Client] --> G[Gateway]
-    G --> A[API có điểm thực thi quyền]
-    A --> D[Dịch vụ nghiệp vụ]
-    J[Hàng đợi công việc] --> W[Worker có điểm thực thi quyền]
+    G --> A[API with enforcement point]
+    A --> D[Business service]
+    J[Job queue] --> W[Worker with enforcement point]
     W --> D
-    M[Cổng quản trị] --> P[API quản trị có điểm thực thi quyền]
+    M[Admin portal] --> P[Admin API with enforcement point]
     P --> D
-    D --> R[Kho dữ liệu và tài nguyên]
+    D --> R[Data store and resources]
 ```
 
-Sơ đồ không yêu cầu mọi lớp lặp lại cùng một kiểm tra. Nó thể hiện rằng mỗi đường được phép tới hành động bảo vệ phải có nơi chịu trách nhiệm thực thi quyền phù hợp.
+The diagram does not require every layer to repeat the exact same check. It shows that every allowed path to a protected action must have an appropriate enforcement point owning permission responsibility.
 
-Gateway có thể kiểm tra danh tính và quyền gọi một nhóm endpoint. Dịch vụ nghiệp vụ có dữ liệu để kiểm tra quyền trên phiếu cụ thể. Storage có thể có thêm giới hạn tenant hoặc quyền workload để giảm phạm vi truy cập. Các lớp này bảo vệ những trách nhiệm khác nhau.
+A gateway can check identity and permission to call a group of endpoints. Business services hold data to check permissions on specific tickets. Storage can add tenant restrictions or workload permissions to narrow access scope. These layers protect distinct responsibilities.
 
-Nếu chỉ kiểm tra tại controller nhưng một job nền gọi thẳng hàm nghiệp vụ có khả năng đọc mọi tenant, cần xác định quyền riêng của job đó. Không được coi “không đi qua HTTP” là lý do để bỏ mô hình quyền.
+If checks exist only at the controller while a background job directly calls a business function capable of reading all tenants, that job's permissions must be separately defined. "Not going through HTTP" is never a reason to skip an authorization model.
 
-Tương tự, API quản trị, endpoint cũ, luồng tải tệp và công cụ hỗ trợ không nên trở thành đường đi vòng quanh kiểm tra chỉ vì không xuất hiện trên giao diện chính.
+Similarly, admin APIs, legacy endpoints, file download flows, and support tools must not become bypasses around checks simply because they do not appear on the main UI.
 
-## 6. Gateway và header danh tính
+## 6. Gateways and identity headers
 
-Một gateway có thể xác thực người dùng rồi truyền ngữ cảnh xuống dịch vụ. Cách này chỉ đáng tin khi dịch vụ có thể xác minh nguồn truyền ngữ cảnh và người gọi bên ngoài không thể tự giả mạo cùng dữ liệu.
+A gateway can authenticate users and pass context down to services. This is trustworthy only when the service can verify the context source and external callers cannot spoof the same data.
 
-Ví dụ, một header `X-User-Role: admin` không tự có thẩm quyền chỉ vì tên của nó giống header nội bộ. Điểm tiếp nhận cần xử lý các giá trị do client gửi vào, và đường gọi giữa các thành phần phải có cơ chế xác thực, bảo vệ phù hợp.
+For example, a header `X-User-Role: admin` has no inherent authority just because its name resembles an internal header. Receiving points must sanitize client-supplied values, and inter-component call paths must have appropriate authentication and protection mechanisms.
 
-Nếu dịch vụ có một endpoint có thể được gọi trực tiếp, nó không được mặc định mọi request đều đã đi qua gateway. Cần kiểm soát đường truy cập hoặc thực hiện xác minh thích hợp tại chính dịch vụ theo kiến trúc đã chọn.
+If a service has an endpoint callable directly, it must not assume all requests passed through the gateway. Control access paths or perform appropriate verification at the service itself per the chosen architecture.
 
-Xác thực workload gọi vào cũng không đủ để gán mọi quyền người dùng. Dịch vụ nhận cần phân biệt ai là bên gọi kỹ thuật, ai là người được đại diện và phạm vi ủy quyền nào đã được xác minh.
+Authenticating the calling workload is also insufficient to grant all user permissions. Receiving services must distinguish who the technical caller is, who is represented, and which delegation scope was verified.
 
-## 7. Ngăn quyền dịch vụ bị dùng thay cho quyền người gọi
+## 7. Preventing service privileges from substituting for caller permissions
 
-Một dịch vụ hỗ trợ có thể có tài khoản kỹ thuật đọc nhiều phiếu để thực hiện chức năng. Nếu nó nhận một `ticket_id` bất kỳ từ người dùng rồi đọc bằng quyền kỹ thuật đó và trả kết quả, người dùng có thể nhận dữ liệu ngoài phạm vi của mình.
+A support service may hold a technical account that reads many tickets to do its job. If it takes an arbitrary `ticket_id` from a user, reads via that technical privilege, and returns the result, the user can receive out-of-scope data.
 
-Đây là một dạng rủi ro khi thành phần có quyền rộng bị sử dụng như bên thực hiện thay mà không giữ giới hạn của người yêu cầu.
+This is a risk pattern where a high-privilege component acts as a proxy without preserving the requester's boundaries.
 
-Để tránh, hệ thống cần xác định rõ hành động thuộc loại nào:
+To avoid this, the system must clearly identify what kind of action is occurring:
 
-- Hành động thay người dùng: quyền hiệu lực phải phản ánh chủ thể, sự ủy quyền và phạm vi tài nguyên liên quan.
-- Hành động tự chủ của dịch vụ: cần quyền workload cụ thể cho nhiệm vụ và nguồn yêu cầu đáng tin cậy.
-- Hành động quản trị: cần quyền quản trị được cấp rõ, với phạm vi và audit phù hợp.
+- Action on behalf of a user: effective permissions must reflect the subject, delegation, and relevant resource scope.
+- Autonomous service action: needs specific workload permissions for the task and trusted triggering sources.
+- Administrative action: needs explicitly granted admin permissions, with appropriate scope and audit.
 
-Không chuyển mọi request thành “hành động hệ thống” để thuận tiện. Quyền kỹ thuật dùng để truy cập storage không tự thay thế quyền nghiệp vụ đối với dữ liệu trả ra.
+Do not convert every request into a "system action" for convenience. Technical credentials used to access storage do not replace business authorization over returned data.
 
-Nếu dịch vụ B nhận ngữ cảnh do dịch vụ A chuyển tiếp, B cần biết A có được phép đại diện và đưa ra những thông tin nào. Không mặc định mọi claim do một dịch vụ nội bộ gửi đều có cùng thẩm quyền.
+If service B receives context forwarded by service A, B needs to know whether A is permitted to delegate and assert that information. Do not assume all claims sent by an internal service carry equal authority.
 
-## 8. Kiểm tra và sử dụng tài nguyên trong trạng thái nhất quán
+## 8. Checking and using resources in a consistent state
 
-Một mẫu xử lý ở mức ý tưởng:
+A conceptual handling pattern:
 
 ```text
 readTicket(request):
@@ -141,84 +141,84 @@ readTicket(request):
     return projectFieldsAllowedByDecision(ticket, decision)
 ```
 
-Hàm tải theo tenant giảm nguy cơ lấy nhầm dữ liệu ngoài namespace. Kiểm tra quyền sau đó vẫn cần thiết cho các giới hạn trong cùng tenant. Không coi một bước là thay thế toàn bộ bước còn lại.
+Loading scoped by tenant reduces the risk of fetching out-of-namespace data by mistake. Subsequent permission checks remain necessary for intra-tenant restrictions. Do not treat one step as replacing all remaining steps.
 
-Với hành động thay đổi trạng thái, cần xử lý khoảng trống giữa lúc kiểm tra và lúc ghi. Nếu phiếu được chuyển đơn vị hoặc quyền của người xử lý thay đổi trong khoảng đó, quyết định cũ có thể không còn phù hợp.
+For state-changing actions, handle the gap between check time and write time. If a ticket moves units or the handler's permissions change in between, the prior decision may no longer hold.
 
-Một thiết kế có thể dùng giao dịch, khóa hoặc kiểm tra phiên bản tài nguyên để bảo đảm cập nhật dựa trên trạng thái đã được cho phép. Khi phát hiện xung đột, phải tải và đánh giá lại các điều kiện liên quan, không chỉ tự động thử lại thao tác ghi bằng quyết định cũ.
+A design can use transactions, locks, or resource version checks to ensure updates proceed based on the permitted state. When conflicts occur, reload and re-evaluate relevant conditions rather than automatically retrying the write with the old decision.
 
-Độ mới của quyền chủ thể cũng cần chính sách riêng, nhất là khi quyền đến từ hệ thống ngoài giao dịch dữ liệu. Một cơ chế khóa bản ghi tài nguyên không tự làm dữ liệu nhóm từ IAM trở nên mới nhất.
+Subject permission freshness also needs its own policy, especially when entitlements come from systems outside the data transaction. Locking a resource record does not automatically make group data from IAM fresh.
 
-## 9. Danh sách, tìm kiếm và export cũng có ranh giới quyền
+## 9. Lists, search, and exports also have authorization boundaries
 
-Kiểm tra một endpoint đọc từng phiếu chưa bảo vệ toàn bộ dữ liệu nếu endpoint danh sách trả mọi phiếu trước khi lọc ở trình duyệt.
+Checking an endpoint that reads individual tickets does not protect all data if a list endpoint returns all tickets before filtering in the browser.
 
-Kết quả truy vấn cần được giới hạn theo phạm vi chủ thể được phép xem. Việc lấy trang dữ liệu rộng rồi loại bỏ một số dòng sau đó có thể làm sai phân trang, tổng số và các chỉ số tổng hợp. Các dữ liệu phụ như số lượng, gợi ý tìm kiếm và tên tài nguyên cũng có thể tiết lộ điều người gọi không được biết.
+Query results must be restricted to the scope the subject is permitted to view. Fetching a broad page and stripping rows afterward can distort pagination, totals, and aggregates. Side-channel data such as counts, search suggestions, and resource names can also reveal things the caller is not permitted to know.
 
-| Đường truy cập | Giới hạn cần áp dụng |
-| --- | --- |
-| Danh sách phiếu | Tenant, phạm vi tài nguyên và trường được xem |
-| Tìm kiếm toàn văn | Kết quả, đoạn trích và metadata theo cùng giới hạn |
-| Thống kê hoặc tổng số | Tập dữ liệu mà phép tổng hợp thực sự sử dụng |
-| Batch API | Quyền đối với từng phần tử hoặc hợp đồng quyền của cả batch |
-| Export | Quyền khởi tạo, phạm vi dữ liệu và quyền nhận kết quả |
-| Tệp kết quả | Người được tải, thời hạn và cơ chế chia sẻ |
+| Access path | Restrictions to apply |
+|---|---|
+| Ticket list | Tenant, resource scope, and viewable fields |
+| Full-text search | Results, snippets, and metadata under the same restrictions |
+| Statistics or totals | Dataset actually used by the aggregation |
+| Batch API | Permissions per element or authorization contract for the whole batch |
+| Export | Permission to initiate, data scope, and permission to receive results |
+| Result files | Allowed downloaders, lifetime, and sharing mechanism |
 
-Không dùng một quyền `ticket.read` trên một phiếu làm căn cứ xuất toàn bộ tenant. Quyền xuất có thể cần điều kiện riêng về lượng dữ liệu và nội dung được phép xuất.
+Do not use a `ticket.read` permission on one ticket as grounds to export an entire tenant. Export permissions may require separate conditions on data volume and allowed content.
 
-Nếu export chạy lâu, cần xác định thời điểm đánh giá quyền: lúc tạo job, lúc thực thi, lúc cung cấp kết quả hoặc kết hợp các mốc. Quyền có thể thay đổi trong lúc chờ; cách xử lý phải là hợp đồng có chủ đích, không phải hệ quả ngẫu nhiên của cache.
+For long-running exports, define when permissions are evaluated: at job creation, execution, result delivery, or a combination. Permissions may change while waiting; handling must be an intentional contract, not an accidental side effect of caching.
 
-## 10. Worker, lịch chạy và công việc bất đồng bộ
+## 10. Workers, schedules, and asynchronous jobs
 
-Một message không tự là bằng chứng phân quyền. Consumer cần biết ai được gửi công việc, nội dung có bị giả mạo không và hành động sẽ được thực hiện dưới danh tính nào.
+A message is not itself proof of authorization. Consumers need to know who may submit jobs, whether content could be forged, and under which identity the action runs.
 
-Công việc thay người dùng nên giữ tham chiếu tới chủ thể và phạm vi yêu cầu theo cách được bảo vệ. Không chỉ chép một danh sách vai trò vào message rồi coi nó đúng mãi, bất kể thời gian thực thi.
+On-behalf-of user jobs should preserve references to the subject and request scope in a protected way. Do not merely copy a role list into the message and treat it as forever valid regardless of execution time.
 
-Công việc hệ thống như đồng bộ tài khoản hoặc rà soát quyền cần danh tính workload và quyền cụ thể. Nếu nó phục vụ nhiều tenant, từng lần xử lý vẫn cần giới hạn rõ để tránh một tham số sai làm đọc hoặc ghi nhầm tenant.
+System jobs like account sync or access reviews need workload identities and specific permissions. If serving multiple tenants, each execution still needs clear boundaries so a bad parameter cannot read or write the wrong tenant.
 
-Retry không được mở rộng quyền. Một lần thử bị từ chối không nên tự chuyển sang tài khoản có quyền cao hơn chỉ để hoàn thành job. Cơ chế idempotency cũng khác với phân quyền: ngăn thực thi trùng không chứng minh hành động ban đầu được phép.
+Retries must not escalate privileges. A denied attempt must not automatically switch to a higher-privileged account just to finish the job. Idempotency mechanisms also differ from authorization: preventing duplicate execution does not prove the initial action was permitted.
 
-Khi job sinh kết quả lưu trong object storage, cần tiếp tục bảo vệ đường nhận kết quả. Quyền khởi tạo job và quyền tải tệp không nên bị gộp thành việc bất kỳ ai biết URL cũng có thể truy cập vô hạn.
+When jobs write results to object storage, continue protecting the retrieval path. Permission to start a job and permission to download files should not collapse into letting anyone who knows a URL access it indefinitely.
 
-## 11. Cache và quyền truy cập được ủy nhiệm qua URL
+## 11. Caching and capability access delegated via URLs
 
-Cache có thể làm mất ranh giới quyền nếu kết quả của người dùng A được trả cho người dùng B. Khóa và phạm vi cache phải phản ánh những yếu tố quyết định nội dung: tenant, tài nguyên, phép chiếu trường và phạm vi quyền liên quan.
+Caches can break authorization boundaries if user A's results are served to user B. Cache keys and scopes must reflect factors determining content: tenant, resource, field projections, and relevant permission scope.
 
-Không phải mọi cache đều cần chứa trực tiếp user ID. Ví dụ, nội dung thực sự công khai hoặc nội dung chung cho một tập quyền có thể dùng thiết kế khác. Điều cần chứng minh là các request dùng chung cache có cùng quyền nhận nội dung đó.
+Not every cache needs to include user ID directly. For instance, truly public content or content shared across an identical permission set may use different designs. What must be proven is that requests sharing a cache entry hold equal rights to receive that content.
 
-Thay đổi quyền, owner hoặc độ nhạy tài nguyên cần được xem xét trong cơ chế làm mới và vô hiệu hóa cache. TTL đơn thuần tạo một khoảng trễ, không bảo đảm quyền bị thu hồi có hiệu lực tức thì.
+Changes in permissions, owner, or resource sensitivity must be accounted for in cache refresh and invalidation. Mere TTL creates a lag window rather than guaranteeing instant revocation takes effect.
 
-Một URL tải tệp có chữ ký hoặc một capability tương tự có thể mang quyền giới hạn theo thiết kế. Khi phát hành, cần ràng buộc đúng tài nguyên, thao tác, thời hạn và các điều kiện mà cơ chế hỗ trợ. URL có thể bị chuyển tiếp; biết ID khó đoán và cầm một URL đang cấp quyền là hai mô hình khác nhau.
+A signed file download URL or similar capability can carry bounded permissions per design. When issuing it, bind the exact resource, operation, lifetime, and constraints supported by the mechanism. URLs can be forwarded; knowing a hard-to-guess ID and holding a capability URL granting access are different models.
 
-Không ghi nguyên URL có thông tin cấp quyền vào log hoặc gửi nó tới bên không cần nhận. Nếu cần thu hồi trước hạn, phải xác định cơ chế hỗ trợ thực tế; không mặc định xóa quyền trên bản ghi ứng dụng sẽ vô hiệu hóa mọi URL đã phát hành.
+Do not log raw capability URLs or send them to parties that do not need them. If early revocation is needed, determine the actual supported mechanism; do not assume deleting permissions on an application record invalidates all already-issued URLs.
 
-## 12. Hành vi mặc định, lỗi và ngoại lệ quản trị
+## 12. Default behaviors, errors, and administrative exceptions
 
-Khi không có quyết định cho phép hợp lệ, một hành động được bảo vệ không nên tự diễn ra. Cần phân biệt từ chối theo chính sách với lỗi không thể đánh giá, dù cả hai có thể dẫn tới không thực hiện hành động.
+Without a valid permit decision, a protected action should not proceed. Distinguish policy denials from inability to evaluate, even though both result in not executing the action.
 
-Nếu hệ thống có tài nguyên công khai, quyền của chủ thể ẩn danh cũng phải được mô tả rõ. “Không tìm thấy cấu hình quyền” không nên bị diễn giải ngầm thành “công khai”.
+If a system has public resources, anonymous subject permissions must also be explicitly described. "No permission configuration found" must not be implicitly interpreted as "public."
 
-Ngoại lệ quản trị cần được định nghĩa bằng quyền và phạm vi cụ thể, chẳng hạn quản trị một tenant hoặc một tập chức năng. Một cờ `isAdmin` toàn cục dễ che mất ranh giới giữa quản trị ứng dụng, quản trị tenant và quản trị nền tảng.
+Administrative exceptions must be defined with specific permissions and scopes, such as administering one tenant or one set of functions. A global `isAdmin` flag easily blurs boundaries between application admin, tenant admin, and platform admin.
 
-Truy cập khẩn cấp nếu được thiết kế cần có điều kiện kích hoạt, phạm vi, thời hạn và dấu vết sử dụng. Nó không phải nhánh mặc định được bật khi policy service lỗi.
+Emergency access, if designed, needs activation conditions, scope, lifetime, and audit trails. It is not a default branch activated whenever the policy service fails.
 
-Đối với phản hồi lỗi, hệ thống nên tránh tiết lộ tài nguyên ngoài phạm vi thông qua nội dung hoặc metadata không cần thiết. Lựa chọn mã phản hồi và mức giải thích cần nhất quán theo hợp đồng API, đồng thời giữ đủ thông tin chi tiết trong kênh vận hành được phân quyền.
+For error responses, avoid disclosing out-of-scope resources via unnecessary content or metadata. Response codes and explanation levels must be consistent with the API contract while keeping sufficient detail in authorized operational channels.
 
-## 13. Kiểm chứng ranh giới bằng các tình huống cụ thể
+## 13. Verifying boundaries with concrete scenarios
 
-Một sơ đồ kiến trúc đẹp chưa chứng minh mọi đường truy cập đều được kiểm soát. Cần kiểm tra cả tình huống được phép lẫn bị từ chối.
+A neat architecture diagram does not prove every access path is controlled. Both permitted and denied scenarios must be tested.
 
-| Tình huống | Câu hỏi cần trả lời |
-| --- | --- |
-| Đổi ID sang tài nguyên khác trong cùng tenant | Có kiểm tra quyền mức đối tượng không? |
-| Đổi tenant trong URL hoặc body | Có xác minh phạm vi chủ thể và tenant thực của tài nguyên không? |
-| Gọi API trực tiếp, bỏ qua giao diện | Điểm thực thi phía server có còn hoạt động không? |
-| Gọi đường nội bộ bằng workload khác | Có xác minh bên gọi và phạm vi ủy quyền không? |
-| Sửa owner, role hoặc trường phân quyền | Có kiểm tra hành động thay đổi quyền riêng không? |
-| Thu hồi quyền trong khi job chờ | Thời điểm và cách đánh giá lại đã được xác định chưa? |
-| Đọc từ cache hoặc tải tệp export | Giới hạn dữ liệu có được giữ tới điểm nhận kết quả không? |
-| Policy hoặc nguồn thuộc tính lỗi | Hệ thống có tránh cho phép ngoài ý muốn không? |
+| Scenario | Question to answer |
+|---|---|
+| Swap ID to another resource in same tenant | Is object-level permission checked? |
+| Swap tenant in URL or body | Are subject scope and actual resource tenant verified? |
+| Call API directly, bypassing UI | Does server-side enforcement still operate? |
+| Call internal path with another workload | Are caller identity and delegation scope verified? |
+| Edit owner, role, or authorization fields | Is the privilege-modifying action checked separately? |
+| Revoke permissions while job is queued | Are re-evaluation timing and method defined? |
+| Read from cache or download export file | Are data boundaries preserved up to result retrieval? |
+| Policy or attribute source fails | Does the system avoid unintended permits? |
 
-Quan sát nên ghi được loại hành động, quyết định, mã lý do, phiên bản chính sách và ID tương quan thích hợp. Không ghi nguyên token hoặc hồ sơ để chứng minh đã kiểm tra quyền; chính hệ thống log cũng phải có ranh giới truy cập riêng.
+Observability should record action type, decision, reason code, policy version, and appropriate correlation IDs. Do not log raw tokens or full profiles to prove permissions were checked; the logging system itself must also have access boundaries.
 
-Một authorization boundary được thiết kế tốt giữ cùng giới hạn từ lúc xác định chủ thể tới lúc dữ liệu được trả hoặc hành động được thực hiện. Mỗi đường HTTP, job nền, cache, export và tải tệp đều cần có trách nhiệm phân quyền rõ ràng cho đúng chủ thể, hành động và tài nguyên.
+A well-designed authorization boundary maintains consistent limits from subject identification until data is returned or an action is executed. Every HTTP path, background job, cache, export, and file download needs clear authorization responsibility for the right subject, action, and resource.

@@ -1,26 +1,26 @@
-# Canonical path
+# Canonical Path
 
-**Canonical path** là biểu diễn đường dẫn HTTP theo một hợp đồng thống nhất để client và server tính **cùng một chuỗi byte** khi ký và xác minh request bằng HMAC. Nếu client ký `/v1/orders/42` nhưng gateway hoặc router chuyển request sang tài nguyên khác, chữ ký có thể thất bại hoặc verifier có thể xác nhận một đường dẫn trong khi handler xử lý đường dẫn khác.
+A **canonical path** is an HTTP path representation defined by a uniform contract so that the client and server compute **the exact same byte sequence** when signing and verifying requests with HMAC. If a client signs `/v1/orders/42` yet a gateway or router dispatches the request to a different resource, either the signature fails or the verifier validates one path while the handler executes another.
 
-Bài thuộc chương **Canonical request** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Trong thiết kế HMAC request authentication với shared secret, canonical path là một phần của canonical request cùng HTTP method, query, signed headers, body digest, timestamp, nonce và audience. HMAC kiểm tra toàn vẹn của những **byte đã ký**; server vẫn phải quản lý key rotation, chống replay và phân quyền trên tài nguyên thật sự được xử lý.
+This lesson belongs to the **Canonical request** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. In HMAC request authentication using a shared secret, the canonical path is one component of the canonical request alongside the HTTP method, query, signed headers, body digest, timestamp, nonce, and audience. HMAC verifies the integrity of the **signed bytes**; the server must still manage key rotation, replay protection, and authorization on the actual target resource.
 
-> **Nguyên tắc:** Không tồn tại một phép chuẩn hóa path duy nhất an toàn cho mọi HTTP API. Hãy xác định chính xác những biểu diễn path được chấp nhận, dùng cùng hợp đồng ở client–gateway–verifier–router, và từ chối request mà các thành phần có thể hiểu khác nhau.
+> **Principle:** No single path normalization is safe for every HTTP API. Define precisely which path representations are accepted, enforce the exact same contract across client–gateway–verifier–router, and reject requests that different components could interpret differently.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt raw path, decoded path, canonical path, query, authority và route được framework thực thi.
-2. Giải thích các lỗi từ slash lặp, dot segments, percent-encoding, Unicode và double decoding.
-3. Thiết kế canonical path có version, với tập đầu vào được chấp nhận và từ chối rõ ràng.
-4. Xây dựng Java validator bảo toàn byte path theo hợp đồng đơn giản.
-5. Đưa canonical path vào HMAC request signature cùng method, query, header và body digest.
-6. Kiểm chứng path ở ranh giới proxy/gateway và đối chiếu với router thực tế.
-7. Tách bảo đảm toàn vẹn đường dẫn khỏi chống replay, key rotation và authorization.
+1. Distinguish raw path, decoded path, canonical path, query, authority, and the route executed by the framework.
+2. Explain bugs arising from duplicate slashes, dot segments, percent-encoding, Unicode, and double decoding.
+3. Design a versioned canonical path contract with explicit acceptance and rejection rules.
+4. Build a Java validator that preserves path bytes under a strict contract.
+5. Incorporate the canonical path into an HMAC request signature alongside method, query, headers, and body digest.
+6. Verify path handling at proxy/gateway boundaries and reconcile it with the actual router.
+7. Separate path integrity guarantees from replay protection, key rotation, and authorization.
 
-## 2. Path nằm ở đâu trong HTTP request?
+## 2. Where Does the Path Sit in an HTTP Request?
 
-Xét request:
+Consider this request:
 
 ~~~http
 POST /v1/orders/42?dryRun=false HTTP/1.1
@@ -30,59 +30,59 @@ Content-Type: application/json
 {"status":"confirmed"}
 ~~~
 
-| Thành phần | Giá trị | Thuộc canonical path? |
+| Component | Value | Part of canonical path? |
 | --- | --- | --- |
-| Method | `POST` | Không, là thành phần ký riêng |
-| Authority/host | `api.example.test` | Không; có thể bảo vệ bằng audience hoặc authority policy |
-| **Path** | `/v1/orders/42` | **Có** |
-| Query | `dryRun=false` | Không; ký dưới dạng canonical query |
-| Body | JSON `{"status":"confirmed"}` | Không; thường ràng buộc bằng body digest |
-| Fragment | `#section` | Không; fragment URL không truyền đến HTTP server như một phần request-target thông thường |
+| Method | `POST` | No, signed as its own component |
+| Authority/host | `api.example.test` | No; can be protected via audience or authority policy |
+| **Path** | `/v1/orders/42` | **Yes** |
+| Query | `dryRun=false` | No; signed as canonical query |
+| Body | JSON `{"status":"confirmed"}` | No; typically bound via body digest |
+| Fragment | `#section` | No; URL fragments are not transmitted to the HTTP server in a normal request-target |
 
-Trong HTTP/1.1, request-target thông thường có **origin-form** `/path?query`. Proxy có thể nhận **absolute-form** như `https://api.example.test/path?query`. HTTP/2 thường biểu diễn path và query trong pseudo-header `:path`. Các dạng `CONNECT host:port` và `OPTIONS *` có ngữ nghĩa khác; contract dành cho REST API có thể không hỗ trợ chúng.
+In HTTP/1.1, a normal request-target uses **origin-form** `/path?query`. Proxies may receive **absolute-form** such as `https://api.example.test/path?query`. HTTP/2 generally represents path and query inside the `:path` pseudo-header. Forms like `CONNECT host:port` and `OPTIONS *` have different semantics; a REST API contract may forbid them.
 
-Điều cần thiết là chọn một path logic thống nhất sau khi xử lý đúng dạng request-target, **không biến cả URL hoặc query thành path**.
+The essential requirement is selecting one consistent logical path after handling the request-target form properly—**never turning the full URL or query into the path**.
 
-### 2.1. Raw path khác decoded path
+### 2.1. Raw Path Differs from Decoded Path
 
 ~~~text
 Raw path:      /v1/files/a%2Fb
 Decoded path:  /v1/files/a/b
 ~~~
 
-Nếu `%2F` là byte được mã hóa nằm trong một tên file, hai chuỗi trên có thể có số segment và ý nghĩa khác nhau. Nếu router coi `/` là dấu phân tách thì `a/b` không còn là một giá trị segment.
+If `%2F` is an encoded byte inside a filename, the two strings can have different segment counts and meanings. If the router treats `/` as a delimiter, `a/b` ceases to be a single segment value.
 
-| Nguồn dữ liệu | Điều cần xác minh |
+| Data source | What must be verified |
 | --- | --- |
-| Raw request-target tại biên HTTP | Giữ được biểu diễn URI mà client đã gửi hay chưa |
-| `HttpServletRequest.getRequestURI()` | Thường trả path chưa decode theo Servlet API, nhưng vẫn có thể đã chịu rewrite ở proxy/container |
-| `java.net.URI.getRawPath()` | Giữ percent escapes của đối tượng URI |
-| `java.net.URI.getPath()` | Trả path đã decode, có thể mất thông tin phân biệt |
-| Framework route variable | Có thể đã qua decoding, matching, path normalization hoặc context-path processing |
+| Raw request-target at HTTP edge | Whether the exact URI representation sent by the client was preserved |
+| `HttpServletRequest.getRequestURI()` | Usually returns the undecoded path per Servlet API, though proxies/containers may still rewrite it |
+| `java.net.URI.getRawPath()` | Preserves percent escapes on the URI object |
+| `java.net.URI.getPath()` | Returns the decoded path, which can lose distinguishing information |
+| Framework route variable | May have undergone decoding, matching, path normalization, or context-path stripping |
 
-**Không sử dụng route variable đã parse làm bằng chứng rằng byte path nhận được từ Internet có dạng đó.** Cần xác định ranh giới verifier sẽ nhận path ở trạng thái nào.
+**Never use a parsed route variable as proof that the path bytes received from the internet had that form.** Define the boundary state in which the verifier receives the path.
 
-## 3. Canonical path là quyết định bảo mật
+## 3. Canonical Path Is a Security Decision
 
-HMAC-SHA256 hoặc HMAC-SHA384 chỉ xử lý byte. Nó không biết `/v1/orders/./42` có tương đương `/v1/orders/42` hay không. Tương đương đó phụ thuộc hợp đồng URI, gateway và router.
+HMAC-SHA256 or HMAC-SHA384 operates strictly on bytes. It does not know whether `/v1/orders/./42` is equivalent to `/v1/orders/42`. That equivalence depends on the URI contract, gateway, and router.
 
-Ba nhóm vấn đề cần phân biệt:
+Three problem categories to distinguish:
 
-- **Cùng tài nguyên, khác byte:** `/users/%7Ealice` và `/users/~alice` có thể dẫn đến cùng resource nhưng tạo HMAC khác nếu hai phía dùng raw path khác nhau.
-- **Khác tài nguyên, bị gộp thành cùng canonical path:** verifier tự collapse `//` hoặc chuyển chữ hoa thành chữ thường trong khi router phân biệt các path đó.
-- **Verifier và handler hiểu khác nhau:** verifier xác nhận path chứa `%2E%2E` nhưng lớp routing decode thành `..` rồi chuyển tới route khác.
+- **Same resource, different bytes:** `/users/%7Ealice` and `/users/~alice` may reach the same resource yet produce different HMACs if both sides use differing raw paths.
+- **Different resources collapsed into one canonical path:** the verifier collapses `//` or lowercases characters while the router distinguishes those paths.
+- **Verifier and handler interpret differently:** the verifier validates a path containing `%2E%2E`, then the routing layer decodes it to `..` and dispatches to another route.
 
-Hai bất biến cần đạt:
+Two invariants to achieve:
 
-**Bất biến 1 — xác minh đúng tài nguyên:** Những request mà router coi là khác hành động/tài nguyên không được vô tình chia sẻ cùng canonical request chỉ vì normalize quá rộng.
+**Invariant 1 — verify the right resource:** Requests the router treats as distinct actions or resources must never accidentally share the same canonical request due to overly broad normalization.
 
-**Bất biến 2 — xử lý đúng điều đã xác minh:** Sau bước HMAC, không có phép rewrite ngoài contract biến request sang route hoặc resource khác mà chưa được kiểm soát.
+**Invariant 2 — execute what was verified:** After the HMAC check, no out-of-contract rewrite may divert the request to an unverified route or resource.
 
-Hợp đồng canonical path phải được kiểm thử cùng HTTP router thật. Chỉ unit test hàm nối chuỗi ký là chưa đủ.
+A canonical path contract must be tested against the real HTTP router. Unit testing only the string-concatenation helper is insufficient.
 
-## 4. Các nguồn nhập nhằng thường gặp
+## 4. Common Sources of Ambiguity
 
-### 4.1. Slash lặp và slash cuối
+### 4.1. Duplicate Slashes and Trailing Slashes
 
 ~~~text
 /v1/orders/42
@@ -90,9 +90,9 @@ Hợp đồng canonical path phải được kiểm thử cùng HTTP router th�
 /v1/orders/42/
 ~~~
 
-Một framework có thể gộp chúng thành một route; framework khác coi chúng khác nhau. Nếu API không có nhu cầu hỗ trợ, có thể **từ chối slash lặp** và trailing slash (ngoại trừ root `/`) thay vì âm thầm sửa request.
+One framework may collapse these into the same route; another treats them as distinct. Unless the API needs to support them, **reject duplicate slashes** and trailing slashes (except root `/`) rather than silently rewriting the request.
 
-### 4.2. Dot segments
+### 4.2. Dot Segments
 
 ~~~text
 /v1/orders/./42
@@ -100,37 +100,37 @@ Một framework có thể gộp chúng thành một route; framework khác coi c
 /v1/orders/%2E%2E/admin
 ~~~
 
-Đường dẫn `.` và `..` có thể bị xử lý theo quy tắc URI dot-segment removal. Encoded dot `%2E` có thể trở thành `.` sau bước decode. Nếu verifier và router dùng thứ tự xử lý khác nhau, request có thể vượt qua một kiểm tra trên path nhưng sau đó đi đến resource khác.
+`.` and `..` path elements can be processed by URI dot-segment removal rules. An encoded dot `%2E` can become `.` after decoding. If the verifier and router apply operations in different orders, a request can pass a path check yet reach a different resource.
 
-Với API không cần dot segment, hãy từ chối cả dạng literal và các escaped form có thể trở thành dot segments; không chấp nhận nhiều lượt decoding làm `%252E%252E` về sau biến thành `..`.
+For APIs that do not need dot segments, reject both literal forms and escaped forms that could become dot segments; never allow multi-pass decoding that later turns `%252E%252E` into `..`.
 
-### 4.3. Percent-encoding
+### 4.3. Percent-Encoding
 
-Percent-encoding dùng `%HH` với hai chữ số hex. Những trường hợp đáng chú ý:
+Percent-encoding represents a byte as `%HH` with two hexadecimal digits. Notable cases:
 
-| Path | Vấn đề |
+| Path | Issue |
 | --- | --- |
-| `/files/a%2Fb` | Encoded slash có thể thay đổi cấu trúc segment |
-| `/files/a%5Cb` | Encoded backslash có thể bị xử lý như separator ở một số thành phần |
-| `/users/%7Ealice` | Escaped unreserved character (`~`) có thể được chuẩn hóa |
-| `/files/%252F` | Encoded percent có nguy cơ double decoding |
-| `/x/%2e%2e/y` | Escaped dot có thể trở thành parent segment |
+| `/files/a%2Fb` | Encoded slash can alter segment structure |
+| `/files/a%5Cb` | Encoded backslash may be treated as a separator by some components |
+| `/users/%7Ealice` | Escaped unreserved character (`~`) may be normalized |
+| `/files/%252F` | Encoded percent sign risks double decoding |
+| `/x/%2e%2e/y` | Escaped dot can become a parent segment |
 | `/x/%ZZ` | Invalid percent escape |
-| `/x/%00` | Encoded NUL gây rủi ro cho parser và lớp native |
+| `/x/%00` | Encoded NUL poses risks to parsers and native layers |
 
-Theo nguyên tắc URI, **unreserved characters** là `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`. Reserved characters như `/` có ý nghĩa cấu trúc trong path; không tự decode reserved escapes nếu điều đó thay đổi route.
+Under URI rules, **unreserved characters** are `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`. Reserved characters such as `/` have structural meaning in paths; never auto-decode reserved escapes if doing so alters routing.
 
-Một contract hỗ trợ encoded path phải quy định chữ hoa/thường của hex, cách decode escaped unreserved, xử lý reserved, UTF-8, escaped percent/dot/slash, và số lần decoding được cho phép. **Thông thường không nên có nhiều lượt percent-decoding.**
+A contract supporting encoded paths must specify hex letter casing, whether escaped unreserved characters are decoded, how reserved characters, UTF-8, and escaped percent/dot/slash are handled, and the exact number of decoding passes allowed. **Normally, multiple passes of percent-decoding should never occur.**
 
-### 4.4. Unicode và normalization
+### 4.4. Unicode and Normalization
 
-Hai chuỗi trông giống nhau có thể có byte Unicode khác nhau: dạng có dấu gộp sẵn (NFC) hoặc chữ cơ sở cộng dấu kết hợp. Khi chuyển thành URI, byte UTF-8 thường được percent-encode.
+Two visually identical strings can have different Unicode byte sequences: precomposed characters (NFC) versus a base letter plus combining mark. When placed in a URI, UTF-8 bytes are typically percent-encoded.
 
-Nếu API cho phép Unicode path, phải quy định **UTF-8 hợp lệ**, có hay không Unicode normalization (ví dụ NFC), cách escape và so sánh tên resource. Nếu chỉ dùng ID kỹ thuật, một contract ASCII-only thường dễ triển khai và audit hơn.
+If an API permits Unicode paths, it must define **valid UTF-8**, whether Unicode normalization (e.g., NFC) applies, escaping rules, and resource name comparison. When only technical IDs are used, an ASCII-only contract is far easier to implement and audit.
 
-Không tự lowercase path, dùng `trim()` hay Unicode normalization ở một phía mà phía kia không áp dụng cùng quy tắc.
+Never apply path lowercasing, `trim()`, or Unicode normalization on one side unless the other side enforces the exact same rule.
 
-### 4.5. Dấu chấm phẩy, backslash và chữ hoa/thường
+### 4.5. Semicolons, Backslashes, and Character Casing
 
 ~~~text
 /v1/orders;active=true/42
@@ -138,31 +138,31 @@ Không tự lowercase path, dùng `trim()` hay Unicode normalization ở một p
 /V1/Orders/42
 ~~~
 
-Một số framework dùng dấu `;` cho matrix parameters, hoặc có cách xử lý dấu gạch chéo ngược khác nhau. Nhiều router phân biệt chữ hoa/thường của path. Contract cần tuyên bố rõ: cho phép hay từ chối `;`, backslash, khoảng trắng, control characters; **giữ nguyên hay chuyển case**. Với mục tiêu tránh nhập nhằng, nên từ chối các dạng không cần thiết.
+Some frameworks treat `;` as matrix parameters, or handle backslashes differently. Many routers treat paths as case-sensitive. The contract must state explicitly whether `;`, backslashes, whitespace, and control characters are allowed or rejected, and whether case is **preserved or folded**. To avoid ambiguity, reject unnecessary forms.
 
-### 4.6. Query không phải canonical path
+### 4.6. Query Is Not Canonical Path
 
 ~~~text
 /v1/orders?status=open
 /v1/orders?status=closed
 ~~~
 
-Hai request có **cùng path** nhưng query khác. Nếu `status` ảnh hưởng đến dữ liệu, query phải được ký trong **canonical query**; không được bỏ query chỉ vì canonical path giống nhau.
+These two requests share the **same path** yet differ in query. When `status` affects the data, the query must be signed in **canonical query**; never ignore query differences just because canonical paths match.
 
-## 5. Chọn chính sách canonicalization
+## 5. Choosing a Canonicalization Policy
 
-Có hai hướng chính:
+There are two main approaches:
 
-| Hướng | Cách xử lý | Lợi ích | Đổi lại |
+| Approach | Handling | Benefit | Trade-off |
 | --- | --- | --- | --- |
-| **Chỉ chấp nhận một dạng chính tắc** | Validate raw path; từ chối biến thể | Hợp đồng rõ, giảm parser differential | Có thể không hỗ trợ Unicode/escaped path |
-| **Chuẩn hóa nhiều dạng tương đương** | Parse/normalize thành một path chuẩn | Linh hoạt với nhiều client | Phải chứng minh từng phép decode/encode giống router và gateway |
+| **Accept only one canonical form** | Validate raw path; reject variants | Clear contract, minimizes parser differentials | May not support Unicode or escaped paths |
+| **Normalize equivalent forms** | Parse/normalize into one canonical path | Flexible for diverse clients | Must prove every decode/encode step matches the router and gateway |
 
-Bài này minh họa hướng thứ nhất bằng **CanonicalPathV1**. Đây là một contract ví dụ có chủ đích hạn chế; nó không phải tuyên bố rằng mọi HTTP URI phải tuân theo các giới hạn đó.
+This lesson illustrates the first approach with **CanonicalPathV1**. This is an intentionally restrictive sample contract; it does not imply every HTTP URI must obey these constraints.
 
-## 6. Hợp đồng CanonicalPathV1: ASCII unreserved, không percent-encoding
+## 6. CanonicalPathV1 Contract: Unreserved ASCII, No Percent-Encoding
 
-Giả sử một REST API chỉ có resource ID kỹ thuật và route:
+Suppose a REST API uses only technical resource IDs and routes:
 
 ~~~text
 GET    /v1/orders/42
@@ -171,77 +171,77 @@ DELETE /v1/orders/42
 GET    /v1/health
 ~~~
 
-Quy tắc `CanonicalPathV1`:
+Rules of `CanonicalPathV1`:
 
-1. Bắt buộc có dấu `/` đầu tiên; root `/` hợp lệ.
-2. Segment không được rỗng; chỉ cho ASCII `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`.
-3. Không có `//` và không có trailing slash ngoại trừ root.
-4. Segment nguyên vẹn `.` hoặc `..` bị từ chối; dấu chấm ở trong segment như `report.v2` được phép.
-5. **Từ chối mọi dấu `%`**: V1 không có percent-encoding và không thực hiện URL decoding.
-6. Từ chối backslash, dấu `;`, khoảng trắng, control characters, NUL và ký tự không phải ASCII.
-7. Query marker `?` hoặc fragment marker `#` không được nằm trong đầu vào của path validator.
-8. Path phân biệt chữ hoa/thường; không tự lowercase.
-9. Độ dài tối đa ví dụ **2.048 byte ASCII**, kiểm tra trước khi tính HMAC.
-10. **Canonical path chính là path đã qua validation**. Không sửa input rồi ký một path mà client không hề gửi.
+1. Must begin with `/`; root `/` is valid.
+2. Segments cannot be empty; allow only ASCII `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`.
+3. No `//` and no trailing slash except root.
+4. Whole segments `.` or `..` are rejected; dots inside a segment such as `report.v2` are permitted.
+5. **Reject all `%` signs**: V1 forbids percent-encoding and performs no URL decoding.
+6. Reject backslashes, `;`, whitespace, control characters, NUL, and non-ASCII characters.
+7. Query marker `?` and fragment marker `#` must not appear in the path validator's input.
+8. Paths are case-sensitive; never auto-lowercase.
+9. Maximum length, e.g., **2,048 ASCII bytes**, checked before computing HMAC.
+10. **The canonical path is the validated path verbatim.** Never mutate input and sign a path the client did not send.
 
-### 6.1. Ví dụ được chấp nhận và bị từ chối
+### 6.1. Accepted and Rejected Examples
 
-| Input path | Kết quả V1 | Lý do |
+| Input path | V1 result | Reason |
 | --- | --- | --- |
-| `/` | Chấp nhận | Root |
-| `/v1/orders/order-42` | Chấp nhận | Các segment unreserved |
-| `/v1/files/report.v2` | Chấp nhận | Dấu chấm trong segment hợp lệ |
-| `/V1/Orders` | Chấp nhận về cú pháp | Giữ nguyên case; router có thể trả 404 |
-| `/v1/orders/` | Từ chối | Slash cuối |
-| `/v1//orders` | Từ chối | Segment rỗng |
-| `/v1/./orders` | Từ chối | Segment `.` |
-| `/v1/../admin` | Từ chối | Segment `..` |
-| `/v1/%2E%2E/admin` | Từ chối | Có percent escape |
-| `/v1/files/a%2Fb` | Từ chối | Encoded slash không hỗ trợ |
-| `/v1/files/%252Fb` | Từ chối | Double encoding không hỗ trợ |
-| `/v1/orders;active=true` | Từ chối | Dấu `;` ngoài tập ký tự |
-| `/v1/đơn-hàng` | Từ chối | Unicode ngoài phạm vi V1 |
-| `/v1/orders?status=open` | Từ chối nếu đưa nguyên vào path validator | Query phải xử lý riêng |
+| `/` | Accepted | Root |
+| `/v1/orders/order-42` | Accepted | Unreserved segments |
+| `/v1/files/report.v2` | Accepted | Dot inside segment is valid |
+| `/V1/Orders` | Syntactically accepted | Case preserved; router may return 404 |
+| `/v1/orders/` | Rejected | Trailing slash |
+| `/v1//orders` | Rejected | Empty segment |
+| `/v1/./orders` | Rejected | `.` segment |
+| `/v1/../admin` | Rejected | `..` segment |
+| `/v1/%2E%2E/admin` | Rejected | Contains percent escape |
+| `/v1/files/a%2Fb` | Rejected | Encoded slash unsupported |
+| `/v1/files/%252Fb` | Rejected | Double encoding unsupported |
+| `/v1/orders;active=true` | Rejected | `;` outside allowed character set |
+| `/v1/đơn-hàng` | Rejected | Unicode outside V1 scope |
+| `/v1/orders?status=open` | Rejected if fed raw into path validator | Query must be handled separately |
 
-**Kiểm tra cú pháp không đồng nghĩa route hợp lệ hoặc được phép truy cập.** Một path `/v1/admin` có thể đúng dạng V1 nhưng vẫn bị router trả 404 hoặc authorization trả 403.
+**Syntax validation does not imply a valid route or authorized access.** `/v1/admin` can conform to V1 syntax yet still receive 404 from the router or 403 from authorization.
 
-### 6.2. Vì sao chọn từ chối thay vì “sửa” path?
+### 6.2. Why Reject Instead of "Fixing" the Path?
 
-Giả sử nhận `/v1/orders/../admin`. Nếu tự loại `..` rồi ký `/v1/admin`, verifier đang biến đổi tài nguyên mà client yêu cầu. Điều này có thể hợp lệ ở một giao thức khác, nhưng trong V1 ta **từ chối rõ ràng**.
+Suppose `/v1/orders/../admin` is received. Stripping `..` automatically and signing `/v1/admin` causes the verifier to alter the resource requested by the client. That might be valid under another protocol, yet in V1 we **explicitly reject**.
 
-Giới hạn quan trọng: Nếu proxy đã sửa `..` thành một path khác trước khi verifier nhìn thấy request, validator phía backend không thể khôi phục byte gốc. Vì thế cần xác định ranh giới nhận raw path và cấu hình gateway phù hợp.
+Important limitation: If a proxy already collapsed `..` into another path before the verifier sees the request, the backend validator cannot recover the original bytes. Therefore, define the raw-path extraction boundary and configure the gateway accordingly.
 
-## 7. Khi hệ thống thật cần percent-encoding hoặc Unicode path
+## 7. When a Real System Needs Percent-Encoding or Unicode Paths
 
-Một `CanonicalPathV2` hỗ trợ tên file/Unicode có thể làm theo các bước:
+A `CanonicalPathV2` supporting filenames or Unicode can follow these steps:
 
-1. Đọc raw path ở biên tin cậy; kiểm tra cú pháp từng `%HH` trước khi decode.
-2. Quy định chuẩn hex uppercase khi ký (`%2F` thay vì `%2f`) hoặc từ chối biểu diễn không chính tắc.
-3. Có thể chuẩn hóa escaped unreserved thành ký tự literal theo contract.
-4. **Không mặc nhiên decode encoded slash/backslash** thành path separators; nếu không cần, từ chối `%2F` và `%5C`.
-5. Xử lý escaped dot, percent sign và double encoding sao cho không thể biến thành dot segment sau một lượt decode tiếp theo.
-6. Từ chối NUL, control characters và byte UTF-8 không hợp lệ.
-7. Nếu có Unicode, quy định rõ UTF-8/NFC hay quy tắc so sánh khác; tái encode thành dạng URI xác định.
-8. Đảm bảo verifier và router xử lý cùng representation, không có lượt decoding bổ sung tại tầng sau.
-9. Chạy differential tests cho từng cặp biểu diễn tương đương hoặc không tương đương.
-10. Version hóa những thay đổi về path parsing/canonicalization thay vì âm thầm đổi code.
+1. Read the raw path at a trusted boundary; validate the syntax of each `%HH` before decoding.
+2. Standardize uppercase hex for signing (`%2F` instead of `%2f`) or reject non-canonical forms.
+3. Optionally normalize escaped unreserved bytes to literal characters per contract.
+4. **Do not automatically decode encoded slashes/backslashes** into path separators; if unnecessary, reject `%2F` and `%5C`.
+5. Handle escaped dots, percent signs, and double encoding so they cannot become dot segments under any subsequent decoding pass.
+6. Reject NUL, control characters, and invalid UTF-8 byte sequences.
+7. If Unicode is allowed, specify UTF-8/NFC or alternative comparison rules explicitly; re-encode into a deterministic URI form.
+8. Ensure verifier and router process the exact same representation, with no additional decoding passes downstream.
+9. Run differential tests on every pair of equivalent or non-equivalent representations.
+10. Version changes to path parsing/canonicalization instead of silently altering code.
 
-Các quy tắc ký tự URI và percent-encoding được mô tả trong **RFC 3986**. Tuy nhiên, lựa chọn có cho encoded slash, Unicode hay matrix parameters trong API cụ thể vẫn là vấn đề của **hợp đồng ứng dụng**, không thể chỉ dựa vào một hàm thư viện chung.
+URI character rules and percent-encoding are defined in **RFC 3986**. However, deciding whether to permit encoded slashes, Unicode, or matrix parameters in a given API remains an **application contract** choice that no generic library function can make alone.
 
-### 7.1. Tránh dùng URLDecoder cho path tùy ý
+### 7.1. Avoid `URLDecoder` for Arbitrary Paths
 
-Trong Java, `java.net.URLDecoder` phục vụ form encoding và xử lý dấu `+` thành space. Điều đó không thể áp đặt lên mọi HTTP URI path:
+In Java, `java.net.URLDecoder` is designed for form encoding and turns `+` into a space. That must not be imposed on arbitrary HTTP URI paths:
 
 ~~~text
-Raw path: /files/a+b
-Sau form decoding: /files/a b
+Raw path:           /files/a+b
+After form decode:  /files/a b
 ~~~
 
-Tương tự, `java.net.URI.normalize()` hoặc `java.nio.file.Path.normalize()` không thay thế cho thiết kế HTTP canonical path. Filesystem path và HTTP URI path là hai loại dữ liệu với quy tắc khác nhau.
+Similarly, `java.net.URI.normalize()` or `java.nio.file.Path.normalize()` cannot substitute for HTTP canonical path design. Filesystem paths and HTTP URI paths are distinct data types with different rules.
 
-## 8. Canonical path trong hợp đồng ký HMAC
+## 8. Canonical Path Inside the HMAC Signing Contract
 
-HMAC bảo vệ chuỗi byte canonical request. Một hợp đồng minh họa dùng HMAC-SHA256 có thể quy định:
+HMAC protects the canonical request byte sequence. An illustrative contract using HMAC-SHA256 may specify:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -256,11 +256,11 @@ x-nonce:<NONCE>
 body-sha256:<LOWERCASE_SHA256_HEX>
 ~~~
 
-Mỗi dòng nối bằng **LF** (`\n`), không có LF cuối; toàn bộ canonical text được mã hóa UTF-8. `X-Signature` là kết quả HMAC, không nằm trong chính chuỗi đã ký.
+Lines are joined by **LF** (`\n`) with no trailing LF; the entire canonical text is UTF-8 encoded. `X-Signature` is the HMAC output and is excluded from the signed string itself.
 
-Hợp đồng quy định độc lập cách canonicalize query, signed headers và body digest. Không dùng cách “ký path là đủ” nếu query/method/body có thể thay đổi tài nguyên hoặc thao tác.
+The contract separately specifies canonicalization for query, signed headers, and body digest. Never assume "signing the path is enough" when query, method, or body can alter the resource or action.
 
-### 8.1. Ví dụ HTTP request
+### 8.1. HTTP Request Example
 
 ~~~http
 POST /v1/orders/order-42?dryRun=false HTTP/1.1
@@ -274,7 +274,7 @@ X-Signature: <base64url-hmac-sha256>
 {"status":"confirmed"}
 ~~~
 
-Canonical path là `/v1/orders/order-42`. Canonical query, theo quy tắc query ví dụ, là `dryRun=false`. Canonical text:
+The canonical path is `/v1/orders/order-42`. Under the example query rules, the canonical query is `dryRun=false`. Canonical text:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -289,7 +289,7 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<64-hex-characters>
 ~~~
 
-`<64-hex-characters>` phải thay bằng **SHA-256 thực tế của raw UTF-8 body bytes**. Client dùng secret tương ứng `partner-a-k3`:
+`<64-hex-characters>` must be replaced with the **actual SHA-256 of the raw UTF-8 body bytes**. The client uses the secret matching `partner-a-k3`:
 
 ~~~text
 canonicalBytes = UTF8(canonicalText)
@@ -297,17 +297,17 @@ tag = HMAC-SHA256(K_mac, canonicalBytes)
 X-Signature = Base64URLWithoutPadding(tag)
 ~~~
 
-Đổi `order-42` thành `order-43` nhưng giữ tag cũ phải làm chữ ký sai. Nếu client sở hữu secret thật và tạo chữ ký mới cho order 43, server vẫn phải kiểm tra **quyền truy cập order 43**.
+Changing `order-42` to `order-43` while keeping the old tag must fail verification. Even if the client holds a valid secret and computes a new signature for order 43, the server must still check **authorization to access order 43**.
 
-## 9. Java 17: xác nhận CanonicalPathV1
+## 9. Java 17: Validating `CanonicalPathV1`
 
-Một validator tốt cho V1 giữ nguyên string nếu hợp lệ, thay vì sửa input. Ví dụ:
+A good V1 validator returns the string untouched if valid rather than altering input. Example:
 
 ~~~java
 import java.util.regex.Pattern;
 
 public final class CanonicalPathV1 {
-    // "/" hoặc các segment ASCII unreserved phân cách bởi một "/".
+    // "/" or unreserved ASCII segments separated by a single "/".
     private static final Pattern ALLOWED =
             Pattern.compile("/(?:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)?");
 
@@ -316,8 +316,8 @@ public final class CanonicalPathV1 {
     private CanonicalPathV1() {}
 
     /**
-     * rawPath phải được adapter HTTP tách riêng khỏi query,
-     * chưa bị router decode/normalize ngoài hợp đồng.
+     * rawPath must be separated from query by the HTTP adapter
+     * without out-of-contract router decoding/normalization.
      */
     public static String validate(String rawPath) {
         if (rawPath == null
@@ -336,20 +336,20 @@ public final class CanonicalPathV1 {
             }
         }
 
-        // Chỉ ASCII nên số UTF-8 bytes bằng rawPath.length().
+        // ASCII-only, so UTF-8 byte count equals rawPath.length().
         return rawPath;
     }
 }
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~java
-CanonicalPathV1.validate("/");                    // hợp lệ
-CanonicalPathV1.validate("/v1/orders/order-42");  // hợp lệ
-CanonicalPathV1.validate("/v1/files/report.v2");  // hợp lệ
+CanonicalPathV1.validate("/");                    // valid
+CanonicalPathV1.validate("/v1/orders/order-42");  // valid
+CanonicalPathV1.validate("/v1/files/report.v2");  // valid
 
-// Các lời gọi sau ném IllegalArgumentException:
+// The following calls throw IllegalArgumentException:
 CanonicalPathV1.validate("/v1//orders");
 CanonicalPathV1.validate("/v1/orders/");
 CanonicalPathV1.validate("/v1/../admin");
@@ -358,22 +358,22 @@ CanonicalPathV1.validate("/v1/files/a%2Fb");
 CanonicalPathV1.validate("/v1/orders?dryRun=false");
 ~~~
 
-**Lưu ý:** Input của validator phải là đúng raw path tại ranh giới verifier đã chọn. Nếu gateway đã strip prefix hoặc decode `%2F`, validator không thể chứng minh path nhận từ client ban đầu không bị sửa.
+**Note:** Input to the validator must be the exact raw path at the chosen verifier boundary. If the gateway already stripped a prefix or decoded `%2F`, the validator cannot verify that the original client-sent path was unaltered.
 
-### 9.1. Lấy path từ Servlet adapter
+### 9.1. Reading the Path from a Servlet Adapter
 
-Ví dụ một ứng dụng Servlet:
+Example in a Servlet application:
 
 ~~~java
-// Giả định gateway/container chưa rewrite ngoài contract.
+// Assumes gateway/container has not rewritten outside contract.
 String rawPath = request.getRequestURI();
 String canonicalPath = CanonicalPathV1.validate(rawPath);
-String rawQuery = request.getQueryString(); // xử lý riêng
+String rawQuery = request.getQueryString(); // handled separately
 ~~~
 
-`getRequestURI()` thường lấy URI chưa gồm query, nhưng cần xác minh behavior của container, context path và proxy đang dùng. Không tự thay nó bằng `getPathInfo()` hoặc route variables có thể đã bị decode/mapping.
+`getRequestURI()` typically returns the URI without query, yet you must verify the behavior of your container, context path, and proxy. Never replace it with `getPathInfo()` or route variables that may already have been decoded or mapped.
 
-### 9.2. Đưa path đã xác nhận vào HMAC
+### 9.2. Feeding the Validated Path into HMAC
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -401,8 +401,8 @@ public final class SignedCanonicalRequest {
         String bodyHex = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(rawBody));
 
-        // Các thành phần ngoài path phải được validate/encode trước,
-        // không cho CR/LF làm nhập nhằng canonical text.
+        // Components outside path must be validated/encoded first,
+        // disallowing CR/LF from making the multi-line canonical text ambiguous.
         String text = String.join("\n",
                 "HMAC-REQUEST-V1",
                 method,
@@ -458,11 +458,11 @@ public final class SignedCanonicalRequest {
 }
 ~~~
 
-Đây là **mã minh họa**, không phải một HTTP verifier hoàn chỉnh. `method`, `canonicalQuery`, `contentType`, `keyId`, `nonce` phải được kiểm tra định dạng và chuẩn hóa riêng; cấm CR/LF trong thành phần được đưa vào dạng nhiều dòng. Không nhận secret từ caller, không tự tạo principal sau khi mới validate path và không xử lý nghiệp vụ chỉ vì `verify(...)` trả về `true`.
+This is **illustrative code**, not a complete HTTP verifier. `method`, `canonicalQuery`, `contentType`, `keyId`, and `nonce` must be validated and normalized separately; forbid CR/LF inside components placed into the multi-line format. Never accept the secret from the caller, never assign a principal merely upon path validation, and never proceed to business logic solely because `verify(...)` returns `true`.
 
-Trong hệ thống thật, server còn phải kiểm tra trạng thái khóa, timestamp, nonce nguyên tử và authorization. Các request có body lớn cần stream body hash và giới hạn kích thước/timeouts để tránh tiêu tốn tài nguyên.
+In a real system, the server must also enforce key status, timestamp checks, atomic nonce claiming, and authorization. Requests with large bodies require streaming body hashes and size/timeout limits to prevent resource exhaustion.
 
-## 10. Gateway, proxy và ranh giới tin cậy
+## 10. Gateways, Proxies, and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -472,78 +472,78 @@ flowchart LR
     R --> H[Business Handler]
 ~~~
 
-Các phép biến đổi thường gặp ở gateway:
+Common gateway transformations:
 
-- Bỏ prefix `/public` trước khi chuyển đến backend.
-- Decode `%2F`, `%2E`, bỏ dot segments hoặc collapse `//`.
-- Bỏ/thêm trailing slash; xử lý URL case khác nhau.
-- Chuyển HTTP/2 `:path` sang HTTP/1.1 request-target.
-- Gắn các header `X-Forwarded-Prefix` hoặc `X-Original-URI`.
-- Retry request sang node khác.
+- Stripping a `/public` prefix before forwarding to the backend.
+- Decoding `%2F`, `%2E`, removing dot segments, or collapsing `//`.
+- Stripping or adding trailing slashes; handling URL case differences.
+- Translating HTTP/2 `:path` to an HTTP/1.1 request-target.
+- Adding `X-Forwarded-Prefix` or `X-Original-URI` headers.
+- Retrying requests to another node.
 
-### 10.1. Xác minh HMAC ở gateway
+### 10.1. Verifying HMAC at the Gateway
 
-Gateway có thể xác minh **raw path trước rewrite** rồi truyền principal đã xác thực cho backend. Khi đó:
+The gateway can verify the **raw path before rewriting** and forward the authenticated principal to the backend. When doing so:
 
-1. Gateway phải dùng đúng canonical path contract và key record.
-2. Gateway xóa các header principal do client tự gửi, rồi thiết lập thông tin nội bộ đáng tin.
-3. Kết nối gateway–backend được bảo vệ, backend không cho caller bypass gateway.
-4. Mapping giữa signed path và handler sau rewrite phải được kiểm thử; rewrite không được đưa request sang resource ngoài phạm vi đã xác minh.
+1. The gateway must use the exact canonical path contract and key records.
+2. The gateway strips client-supplied principal headers and sets trusted internal identity metadata.
+3. The gateway–backend connection is secured so callers cannot bypass the gateway.
+4. Mapping between the signed path and post-rewrite handler must be tested; rewrites must never route requests to resources outside the verified scope.
 
-### 10.2. Xác minh HMAC ở backend
+### 10.2. Verifying HMAC at the Backend
 
-Nếu backend tự xác minh HMAC, gateway cần giữ nguyên các thành phần path đã ký hoặc cung cấp **một mapping được định nghĩa chính xác** mà client/verifier cùng biết.
+If the backend verifies HMAC itself, the gateway must preserve the signed path components or provide an **explicitly defined mapping** known to both client and verifier.
 
-Ví dụ:
-
-~~~text
-Client gọi:         /public/v1/orders/42
-Gateway forwarding: /v1/orders/42
-~~~
-
-Nếu client ký `/public/v1/orders/42` nhưng verifier sử dụng `/v1/orders/42`, MAC sẽ sai. Không được giải quyết bằng cách tùy tiện thử nhiều prefix đến khi chữ ký khớp.
-
-`X-Original-URI`/`X-Forwarded-Prefix` chỉ có thể được tin nếu do gateway được tin cậy thiết lập, gateway xóa giá trị từ Internet và kênh nội bộ được bảo vệ. Không lấy nguyên header do client khai làm path ký.
-
-### 10.3. Parser differential
+Example:
 
 ~~~text
-Client gửi:  /v1/tenants/A/%2E%2E/B/orders/42
-Verifier:    xem raw path chứa %2E%2E
-Router:      decode rồi chuyển tới /v1/tenants/B/orders/42
+Client calls:       /public/v1/orders/42
+Gateway forwards:   /v1/orders/42
 ~~~
 
-Request như vậy có thể khiến verifier và router bất đồng về resource. Nếu contract là V1, **phải từ chối ở ranh giới chưa decode**. Nếu proxy đã biến đổi trước biên, cần sửa cấu hình/kiến trúc để bảo đảm cùng ranh giới nhận và xử lý.
+If the client signs `/public/v1/orders/42` while the verifier uses `/v1/orders/42`, the MAC fails. Never resolve this by arbitrarily trying multiple prefixes until a signature matches.
 
-## 11. Canonical path không thay thế replay protection và authorization
+`X-Original-URI`/`X-Forwarded-Prefix` may only be trusted if set by a trusted gateway that strips internet-supplied values over a protected internal channel. Never use client-declared "original path" headers as the signed path.
 
-HMAC trên canonical path chỉ bảo vệ byte path đã ký. Một request hợp lệ vẫn có thể bị **gửi lại nguyên vẹn**.
+### 10.3. Parser Differential
 
-### 11.1. Timestamp và nonce
+~~~text
+Client sends:  /v1/tenants/A/%2E%2E/B/orders/42
+Verifier:      sees raw path containing %2E%2E
+Router:        decodes and dispatches to /v1/tenants/B/orders/42
+~~~
 
-Hợp đồng nên ký `X-Timestamp` và `X-Nonce` cùng path, method và body digest. Server:
+Such a request can cause the verifier and router to disagree on the resource. Under contract V1, **it must be rejected at the undecoded boundary**. If a proxy already transformed it before the boundary, fix the configuration/architecture so ingestion and processing share the same boundary.
 
-1. Kiểm tra timestamp nằm trong cửa sổ cho phép và được HMAC bảo vệ.
-2. Chỉ sau khi MAC hợp lệ, ghi nonce vào **shared replay store** bằng thao tác atomic put-if-absent.
-3. Từ chối nonce đã dùng; TTL phải che phủ toàn bộ khoảng thời gian request còn được chấp nhận.
-4. Khi store lỗi, thực thi chính sách an toàn đã xác định; với thao tác nhạy cảm nên fail closed.
+## 11. Canonical Path Does Not Replace Replay Protection and Authorization
 
-Ngay cả khi retry tạo nonce/chữ ký mới, thao tác thanh toán hoặc đặt hàng vẫn cần **idempotency** để không thực thi trùng nghiệp vụ.
+HMAC over a canonical path only protects the signed path bytes. A valid request can still be **replayed verbatim**.
 
-### 11.2. Key rotation
+### 11.1. Timestamp and Nonce
 
-Một principal có thể được cấp hai key ID trong thời gian chuyển khóa:
+The contract should sign `X-Timestamp` and `X-Nonce` alongside path, method, and body digest. The server:
+
+1. Verifies the timestamp falls within the allowed window and is protected by HMAC.
+2. Only after the MAC passes, records the nonce in a **shared replay store** via an atomic put-if-absent operation.
+3. Rejects reused nonces; TTL must cover the entire window during which the request remains acceptable.
+4. When the store fails, enforces a defined security policy; sensitive operations should fail closed.
+
+Even when retries generate fresh nonces and signatures, payment or order operations still need **idempotency** to avoid duplicate business execution.
+
+### 11.2. Key Rotation
+
+A principal may be issued two key IDs during key transition:
 
 ~~~text
 partner-a-k2 -> secret v2, RETIRING
 partner-a-k3 -> secret v3, ACTIVE
 ~~~
 
-Verifier tra chính xác key ID, kiểm tra trạng thái/audience/algorithm và chọn đúng secret. Không tự thử mọi key với mọi cách chuẩn hóa path để tìm một chữ ký hợp lệ. Nếu phiên bản canonicalization thay đổi, phải **version hóa hợp đồng và kiểm thử di trú**, không âm thầm thay bộ quy tắc ở một phía.
+The verifier looks up the exact key ID, checks status/audience/algorithm, and selects the corresponding secret. Never probe all keys or multiple path normalizations to find a valid signature. When the canonicalization version changes, **version the contract and test the migration**, rather than silently changing rules on one side.
 
-### 11.3. Authentication khác authorization
+### 11.3. Authentication Differs from Authorization
 
-Một client A có secret thật có thể ký request:
+Client A holding a genuine secret can validly sign a request:
 
 ~~~http
 DELETE /v1/tenants/tenant-B/orders/42 HTTP/1.1
@@ -553,77 +553,77 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-tag>
 ~~~
 
-Path có thể đúng chuẩn V1 và HMAC có thể khớp với khóa A. **Không có nghĩa A được xóa đơn hàng của tenant B.** Sau xác thực, backend phải kiểm tra principal, action, tenant và resource dựa trên chính sách/owner phía server. HMAC và canonical path không tự cấp quyền.
+The path can satisfy V1 and the HMAC can match key A. **That does not mean A is allowed to delete tenant B's order.** After authentication, the backend must check principal, action, tenant, and resource against server-side policy/ownership. HMAC and canonical path never grant permissions.
 
-## 12. Ma trận kiểm thử canonical path
+## 12. Canonical Path Test Matrix
 
-Kiểm thử cần bao phủ **validator**, **HTTP verifier/router**, và **đường đi thật qua proxy/gateway**.
+Testing must cover the **validator**, the **HTTP verifier/router**, and the **real path through proxy/gateway**.
 
-| Test | Input hoặc thao tác | Kỳ vọng với V1 |
+| Test | Input or action | Expectation under V1 |
 | --- | --- | --- |
-| Root | `/` | Chấp nhận |
-| Path hợp lệ | `/v1/orders/order-42` | Giữ nguyên |
-| Dấu chấm trong segment | `/files/report.v3` | Chấp nhận |
-| Trailing slash | `/v1/orders/` | Từ chối |
-| Double slash | `/v1//orders` | Từ chối |
-| Dot segment | `/v1/./orders` | Từ chối |
-| Parent segment | `/v1/../admin` | Từ chối |
-| Encoded dot | `/v1/%2E%2E/admin` | Từ chối |
-| Encoded slash | `/v1/files/a%2Fb` | Từ chối |
-| Encoded backslash | `/v1/files/a%5Cb` | Từ chối |
-| Double encoding | `/v1/files/%252Fb` | Từ chối |
-| Invalid escape | `/v1/%ZZ` | Từ chối |
-| Unicode | `/v1/đơn-hàng` | Từ chối theo V1 |
-| Matrix parameters | `/v1/orders;all=true` | Từ chối |
-| Backslash | Path chứa ký tự backslash | Từ chối |
-| Case khác | `/V1/Orders` | Giữ case, route policy quyết định |
-| Path quá dài | Hơn 2.048 byte ASCII | Từ chối |
-| Query trong path | `/v1/orders?status=open` | Từ chối; query phải tách riêng |
-| Đổi path sau ký | `/orders/42` thành `/orders/43`, giữ tag cũ | HMAC sai |
-| Đổi method/query | Giữ tag cũ, sửa method/query đã ký | HMAC sai |
-| Đổi body | Sửa một byte raw body | HMAC sai nếu digest được ký |
-| Timestamp hết hạn | Request quá cũ | Từ chối freshness |
-| Replay | Gửi hai lần request cùng nonce | Từ chối bản trùng |
-| Replay đồng thời | Hai node nhận cùng nonce | Tối đa một bản qua atomic nonce gate |
-| Key bị thu hồi | Ký đúng với secret cũ | Từ chối |
-| Gateway strip prefix | Đường đi ngoài và trong khác nhau | Contract xử lý rõ hoặc từ chối |
-| Gateway decode encoded slash | Proxy làm `%2F` thành `/` | Không để input ngoài V1 vượt kiểm tra tại biên |
-| Verifier/router mismatch | Verifier và handler nhận route khác | Test phải phát hiện |
-| Đúng MAC, sai tenant | Client A tới tenant B | Authorization từ chối |
+| Root | `/` | Accepted |
+| Valid path | `/v1/orders/order-42` | Preserved verbatim |
+| Dot in segment | `/files/report.v3` | Accepted |
+| Trailing slash | `/v1/orders/` | Rejected |
+| Double slash | `/v1//orders` | Rejected |
+| Dot segment | `/v1/./orders` | Rejected |
+| Parent segment | `/v1/../admin` | Rejected |
+| Encoded dot | `/v1/%2E%2E/admin` | Rejected |
+| Encoded slash | `/v1/files/a%2Fb` | Rejected |
+| Encoded backslash | `/v1/files/a%5Cb` | Rejected |
+| Double encoding | `/v1/files/%252Fb` | Rejected |
+| Invalid escape | `/v1/%ZZ` | Rejected |
+| Unicode | `/v1/đơn-hàng` | Rejected per V1 |
+| Matrix parameters | `/v1/orders;all=true` | Rejected |
+| Backslash | Path containing backslash | Rejected |
+| Different case | `/V1/Orders` | Case preserved; route policy decides |
+| Overly long path | Exceeding 2,048 ASCII bytes | Rejected |
+| Query inside path | `/v1/orders?status=open` | Rejected; query must be split separately |
+| Path altered after signing | `/orders/42` changed to `/orders/43`, old tag kept | HMAC fails |
+| Method/query altered | Old tag kept, signed method/query changed | HMAC fails |
+| Body altered | Flip one raw body byte | HMAC fails when digest is signed |
+| Expired timestamp | Request too old | Freshness rejected |
+| Replay | Resend request twice with same nonce | Duplicate rejected |
+| Concurrent replay | Two nodes receive same nonce | At most one passes atomic nonce gate |
+| Revoked key | Properly signed with old secret | Rejected |
+| Gateway strips prefix | External and internal paths differ | Contract handles explicitly or rejects |
+| Gateway decodes encoded slash | Proxy turns `%2F` into `/` | Prevent non-V1 input from passing edge checks |
+| Verifier/router mismatch | Verifier and handler receive different routes | Test must catch it |
+| Valid MAC, wrong tenant | Client A accesses tenant B | Authorization denies |
 
-### 12.1. Differential test giữa các biểu diễn
+### 12.1. Differential Tests Between Representations
 
-Các cặp nên được đưa vào test:
-
-~~~text
-/a/b     và /a//b
-/a/b     và /a/./b
-/a/b     và /a/%2e/b
-/a/b     và /a%2Fb
-/a/b     và /a%252Fb
-/a/b     và /A/b
-/a/~user và /a/%7Euser
-~~~
-
-V1 phải từ chối các dạng có `%`, slash lặp hoặc dot segment; path khác case vẫn là hai chuỗi byte khác nhau. Với V2, mỗi cặp cần một quyết định chuẩn hóa/từ chối **rõ ràng và được kiểm thử tại router**.
-
-### 12.2. Quan sát end-to-end
-
-Trong môi trường thử nghiệm, nên so sánh:
+Pairs to include in testing:
 
 ~~~text
-Raw request-target tại gateway
-    -> Raw path được verifier nhận
-    -> Canonical path/bytes đưa vào HMAC
-    -> Route và resource ID cuối cùng
-    -> Kết quả authorization
+/a/b     and /a//b
+/a/b     and /a/./b
+/a/b     and /a/%2e/b
+/a/b     and /a%2Fb
+/a/b     and /a%252Fb
+/a/b     and /A/b
+/a/~user and /a/%7Euser
 ~~~
 
-Giám sát nội bộ có thể lưu checksum của canonical bytes và mã lỗi để debug; tránh ghi secret, body nhạy cảm hoặc toàn bộ request còn khả năng replay.
+V1 must reject forms with `%`, duplicate slashes, or dot segments; differing-case paths remain two distinct byte sequences. For V2, each pair needs an **explicit normalization or rejection decision tested at the router**.
 
-## 13. Tình huống: gateway thay đổi prefix
+### 12.2. End-to-End Observability
 
-Đối tác ký và gửi:
+In test environments, compare:
+
+~~~text
+Raw request-target at gateway
+    -> Raw path received by verifier
+    -> Canonical path/bytes fed into HMAC
+    -> Final route and resource ID
+    -> Authorization decision
+~~~
+
+Internal telemetry may log a checksum of canonical bytes and error codes for debugging; avoid logging secrets, sensitive bodies, or full requests that remain replayable.
+
+## 13. Scenario: Gateway Changes Prefix
+
+A partner signs and sends:
 
 ~~~http
 POST /public/v1/orders/42 HTTP/1.1
@@ -634,81 +634,81 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <base64url-tag>
 ~~~
 
-Gateway rewrite:
+Gateway rewrites:
 
 ~~~text
 /public/v1/orders/42 -> /v1/orders/42
 ~~~
 
-Nếu client ký path ngoài nhưng backend xác minh path trong, tag không khớp. Có hai hướng giải quyết:
+If the client signs the external path while the backend verifies the internal path, the tag mismatches. Two solutions exist:
 
-**Xác minh trước rewrite:** Gateway xác minh signed path ngoài và truyền principal đáng tin cho backend. Gateway cũng phải bảo đảm mapping tới handler được kiểm soát.
+**Verify before rewrite:** The gateway verifies the external signed path and passes a trusted principal to the backend. The gateway must also ensure the handler mapping is controlled.
 
-**Xác minh sau rewrite với hợp đồng được định nghĩa:** Client/verifier thống nhất path nào được ký, gateway truyền metadata chỉ từ ranh giới tin cậy, và route cuối cùng phải tương ứng với path đã xác minh. Không lấy header “original path” tự khai từ Internet làm nguồn tin.
+**Verify after rewrite under a defined contract:** Client and verifier agree on which path is signed, the gateway forwards metadata strictly from a trusted boundary, and the final route corresponds to the verified path. Never trust self-declared "original path" headers from the internet.
 
-Trong cả hai hướng, test các path có `%2F`, `..` và `//` để chứng minh một input ngoài V1 không bị normalize mất dấu vết rồi vô tình được chấp nhận.
+In both approaches, test paths containing `%2F`, `..`, and `//` to prove a non-V1 input cannot be normalized away and accidentally accepted.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-### 14.1. Dùng path đã decode trong verifier nhưng raw path trong signer
+### 14.1. Using a Decoded Path in the Verifier While Signing Raw Path
 
-**Hậu quả:** Chữ ký sai hoặc verifier/router hiểu tài nguyên khác nhau. **Cách xử lý:** Chọn một biểu diễn path đúng hợp đồng và một ranh giới ký/xác minh rõ ràng.
+**Consequence:** Signature mismatch or verifier/router disagreeing on the resource. **Fix:** Choose one path representation aligned with the contract and one clear signing/verification boundary.
 
-### 14.2. Thử nhiều cách normalize đến khi MAC khớp
+### 14.2. Trying Multiple Normalizations Until MAC Matches
 
-**Hậu quả:** Mở rộng không kiểm soát tập request hợp lệ. **Cách xử lý:** Dùng đúng một canonical path contract theo version; từ chối dạng mơ hồ.
+**Consequence:** Uncontrolled expansion of accepted request forms. **Fix:** Enforce exactly one canonical path contract per version; reject ambiguous forms.
 
-### 14.3. Chỉ ký path, bỏ method/query
+### 14.3. Signing Only the Path, Omitting Method/Query
 
-**Hậu quả:** Caller đổi hành động hoặc tham số quan trọng mà tag vẫn giữ nguyên. **Cách xử lý:** Ký method, path, query và các signed fields có tác động nghiệp vụ.
+**Consequence:** Callers can alter the action or critical parameters while keeping the tag valid. **Fix:** Sign method, path, query, and all business-impacting signed fields.
 
-### 14.4. Tin X-Original-URI do caller gửi
+### 14.4. Trusting Caller-Sent `X-Original-URI`
 
-**Hậu quả:** Verifier ký/xác minh một đường dẫn, backend xử lý đường dẫn khác. **Cách xử lý:** Chỉ tin metadata do proxy được tin cậy thiết lập, xóa input không đáng tin tại biên.
+**Consequence:** Verifier validates one path while backend processes another. **Fix:** Trust only metadata set by a trusted proxy, stripping untrusted input at the edge.
 
-### 14.5. Dùng filesystem normalization cho URI
+### 14.5. Using Filesystem Normalization for URIs
 
-**Hậu quả:** `Path.normalize()` có thể xử lý khác HTTP URI và router. **Cách xử lý:** Thiết kế riêng URI path contract; filesystem access cần kiểm soát path traversal độc lập.
+**Consequence:** `Path.normalize()` can behave differently from HTTP URIs and routers. **Fix:** Design a dedicated URI path contract; filesystem access still requires independent path-traversal controls.
 
-### 14.6. Coi path đúng chuẩn là được phép truy cập
+### 14.6. Treating a Valid Canonical Path as Access Permission
 
-**Hậu quả:** Client có secret hợp lệ vẫn có thể yêu cầu tài nguyên ngoài phạm vi quyền. **Cách xử lý:** Sau HMAC/freshness, kiểm tra authorization theo principal/action/resource/tenant.
+**Consequence:** Clients holding a valid secret can still request out-of-scope resources. **Fix:** After HMAC and freshness checks, enforce authorization by principal, action, resource, and tenant.
 
-## 15. Bài tập tự thực hành
+## 15. Self-Practice Exercises
 
-1. **Phân loại path:** Theo V1, giải thích vì sao `/v1/files/report.v3` hợp lệ nhưng `/v1/./files`, `/v1/%2E%2E/admin` và `/v1/orders/` bị từ chối.
-2. **Unit test Java:** Viết test cho `CanonicalPathV1.validate()` với root, case khác, Unicode, escaped slash, dot segments, backslash và path dài.
-3. **Golden canonical request:** Dùng request mẫu ở mục 8, tính SHA-256 raw body, tạo canonical bytes UTF-8 rồi kiểm tra client và server thu được cùng byte/signature.
-4. **Gateway:** Thiết lập client → gateway rewrite `/public` → backend. Xác minh rằng route cuối cùng tương ứng với path được ký và các biến thể encoded/dot/slash bị từ chối theo V1.
-5. **Authorization:** Với principal tenant A gọi `DELETE /v1/tenants/B/orders/42`, phân biệt điều kiện để HMAC đúng và điều kiện buộc phân quyền từ chối.
+1. **Path classification:** Under V1, explain why `/v1/files/report.v3` is valid whereas `/v1/./files`, `/v1/%2E%2E/admin`, and `/v1/orders/` are rejected.
+2. **Java unit tests:** Write tests for `CanonicalPathV1.validate()` covering root, different cases, Unicode, escaped slashes, dot segments, backslashes, and oversized paths.
+3. **Golden canonical request:** Using the sample request in Section 8, compute the raw body SHA-256, build the UTF-8 canonical bytes, and verify client and server obtain identical bytes and signatures.
+4. **Gateway:** Set up client → gateway rewriting `/public` → backend. Verify that the final route matches the signed path and that encoded/dot/slash variants are rejected per V1.
+5. **Authorization:** When a tenant A principal calls `DELETE /v1/tenants/B/orders/42`, distinguish the conditions for a valid HMAC from the conditions requiring authorization denial.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Contract canonical path có version và tập input được chấp nhận/từ chối rõ ràng.
-- [ ] Path được tách khỏi method, authority, query và body.
-- [ ] Điểm đọc raw path nằm ở ranh giới tin cậy; hiểu các phép rewrite trước verifier.
-- [ ] Có quy tắc cho slash lặp, trailing slash, dot segments, case và semicolon.
-- [ ] Có quy tắc cho percent-encoding, encoded slash/dot/percent, double decoding và Unicode.
-- [ ] Không âm thầm sửa input trong contract chỉ chấp nhận một dạng chính tắc.
-- [ ] Verifier, router và handler sử dụng cùng ý nghĩa route/tài nguyên.
-- [ ] HMAC ký cả method, canonical path, query, audience và header/body quan trọng.
-- [ ] Key ID và timestamp/nonce được ký; nonce store nguyên tử trên nhiều instance.
-- [ ] Key rotation có ID/version rõ ràng, secret được bảo vệ và thu hồi đúng chính sách.
-- [ ] TLS bảo vệ kết nối; các header original/forwarded chỉ tin khi do proxy đáng tin thiết lập.
-- [ ] Authorization theo principal/action/resource/tenant thực thi trước nghiệp vụ.
-- [ ] End-to-end test qua gateway thật so sánh path được ký và handler cuối cùng.
+- [ ] Canonical path contract is versioned with explicit acceptance and rejection rules.
+- [ ] Path is separated from method, authority, query, and body.
+- [ ] Raw path extraction sits at a trusted boundary; all rewrites prior to the verifier are understood.
+- [ ] Rules exist for duplicate slashes, trailing slashes, dot segments, casing, and semicolons.
+- [ ] Rules exist for percent-encoding, encoded slash/dot/percent, double decoding, and Unicode.
+- [ ] No silent input mutation in a contract that accepts only a single canonical form.
+- [ ] Verifier, router, and handler share the same route/resource semantics.
+- [ ] HMAC signs method, canonical path, query, audience, and key headers/body.
+- [ ] Key ID and timestamp/nonce are signed; nonce store is atomic across instances.
+- [ ] Key rotation has clear IDs/versions; secrets are protected and revoked per policy.
+- [ ] TLS protects connections; original/forwarded headers are trusted only when set by a trusted proxy.
+- [ ] Authorization by principal/action/resource/tenant runs before business logic.
+- [ ] End-to-end tests through the real gateway compare signed paths against final handlers.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **Canonical path có phải canonical request không?** Không, nó là một thành phần trong canonical request.
-2. **Vì sao `/a%2Fb` không được tự coi là `/a/b`?** Vì encoded slash có thể là dữ liệu trong segment, còn slash literal là dấu phân tách.
-3. **Tại sao V1 từ chối `/a/../b`?** Để không thay đổi cấu trúc path trước khi ký và giảm khác biệt với router.
-4. **Có nên dùng `URLDecoder` cho mọi URI path không?** Không; nó có quy tắc form encoding như chuyển `+` thành space.
-5. **Vì sao canonicalization cần version?** Vì thay đổi escaping hoặc normalization sẽ đổi byte được ký.
-6. **HMAC trên path đúng có chống replay không?** Không; cần timestamp, nonce và replay store.
-7. **Gateway strip prefix có thể làm gì với HMAC?** Khiến path backend dùng khác path client đã ký.
-8. **Path đúng chuẩn và HMAC hợp lệ có đủ quyền truy cập không?** Không; cần authorization theo resource và principal.
-9. **Vì sao unit test canonicalizer chưa đủ?** Vì gateway, HTTP parser và router có thể xử lý path khác nhau.
-10. **V1 có cho Unicode hoặc `%2F` trong path không?** Không; V1 chỉ nhận ASCII unreserved literal segments.
+1. **Is canonical path the same as canonical request?** No, it is one component inside the canonical request.
+2. **Why shouldn't `/a%2Fb` automatically be treated as `/a/b`?** Because an encoded slash may be data inside a segment, whereas a literal slash is a segment separator.
+3. **Why does V1 reject `/a/../b`?** To avoid altering path structure before signing and reduce divergence from the router.
+4. **Should `URLDecoder` be used for all URI paths?** No; it applies form encoding rules such as turning `+` into a space.
+5. **Why does canonicalization need versioning?** Because changing escaping or normalization alters the signed bytes.
+6. **Does HMAC over a valid path prevent replay?** No; timestamp, nonce, and a replay store are required.
+7. **What can gateway prefix stripping do to HMAC?** Cause the backend's path to differ from the path the client signed.
+8. **Are a valid canonical path and valid HMAC sufficient for access?** No; resource and principal authorization are required.
+9. **Why are unit tests for the canonicalizer insufficient?** Because gateways, HTTP parsers, and routers can handle paths differently.
+10. **Does V1 permit Unicode or `%2F` in paths?** No; V1 accepts only unreserved ASCII literal segments.
 
-**Kết luận:** Canonical path quyết định **đúng đường dẫn nào được ràng buộc vào HMAC request signature**. Độ an toàn đến từ một hợp đồng byte rõ ràng, được thực hiện nhất quán giữa signer, verifier, gateway và router. Hãy kiểm thử cả tuyến HTTP thực tế, ký các thành phần request quan trọng và tiếp tục áp dụng chống replay, key management và authorization như những lớp bảo vệ riêng.
+**Conclusion:** The canonical path defines **exactly which path is bound into the HMAC request signature**. Security comes from an explicit byte contract enforced consistently across signer, verifier, gateway, and router. Test the real HTTP pipeline, sign all critical request components, and continue enforcing replay protection, key management, and authorization as distinct protective layers.

@@ -1,135 +1,135 @@
-# Đã áp control theo label
+# Label-Based Controls Enforced
 
-Trong chương **Checklist production**, bài **Đã áp control theo label** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** hướng dẫn kiểm tra một tuyên bố quan trọng trước khi đưa hệ thống vào vận hành: **mọi nhãn dữ liệu có liên quan đã được biến thành các kiểm soát bảo vệ phù hợp, được thực thi tại đúng ranh giới xử lý và có bằng chứng kiểm chứng hiệu lực**. Checklist không chỉ trả lời “dataset đã được gắn Confidential/Restricted chưa?” mà phải trả lời “người dùng, ứng dụng, đối tác, batch job, hệ AI và hệ thống sao lưu **thực sự có thể làm gì** với dữ liệu, theo mục đích nào, trong thời hạn nào và khi lỗi thì có đường rò nào không?”.
+In the **Production Checklist** chapter, the **Label-Based Controls Enforced** lesson of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module guides the verification of a critical pre-operational claim: **all relevant data labels have been translated into appropriate protection controls, enforced at the right processing boundaries, and backed by verifiable evidence of effectiveness**. The checklist does not merely answer "Has the dataset been tagged Confidential/Restricted?"—it must answer "What **can** users, applications, partners, batch jobs, AI systems, and backup systems **actually do** with the data, for what purpose, for what duration, and are there any leakage paths when errors occur?".
 
-Phạm vi module là *thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời*. Vì vậy, checklist production phải bao trùm **data inventory và label provenance, collection, field-level access, processing, sharing, API/export, telemetry, development/test, derived/AI data, retention/deletion, backups, legal holds, restore và external copies**. Nếu một control quan trọng chưa kiểm được ở bất kỳ ranh giới nào, không được tự gọi “đã áp control theo label” cho toàn bộ hệ thống.
+The module scope covers *designing data classification and minimization policies from inventorying and sensitivity labeling to defining usage purposes and sharing scopes; applying masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle*. Therefore, the production checklist must encompass **data inventory and label provenance, collection, field-level access, processing, sharing, API/export, telemetry, development/test, derived/AI data, retention/deletion, backups, legal holds, restore, and external copies**. If a critical control remains unverified at any boundary, the system as a whole must not be declared "label-based controls enforced."
 
-**Ví dụ xuyên suốt:** Order Service (Spring Boot) lưu orderRef, deliveryStatus, estimatedDeliveryAt, recipientPhone, paymentCredentialRef, supportNote; một status API chỉ phục vụ khách xem tiến độ, còn courier/payment/support services cần một số fields khác theo nhiệm vụ. Catalog đánh dấu phone là Confidential, payment reference là Restricted, free-text supportNote chưa được phân loại rõ. Release có thể đạt điều kiện production **chỉ khi** phía server áp quyền đúng actor/tenant/action, trả output fields hợp mục đích, không để raw qua logs/event/export/AI ngoài scope, và bảo toàn retention/hold/restore trên các bản sao.
+**Running Example:** Order Service (Spring Boot) stores `orderRef`, `deliveryStatus`, `estimatedDeliveryAt`, `recipientPhone`, `paymentCredentialRef`, and `supportNote`; a status API only serves customers viewing progress, while courier/payment/support services require other specific fields per task. The catalog marks phone as Confidential, payment reference as Restricted, and free-text `supportNote` as not yet clearly classified. A release is production-ready **only when** the server enforces permissions for the proper actor/tenant/action, returns purpose-appropriate output fields, prevents raw data from passing through out-of-scope logs/events/exports/AI, and preserves retention/hold/restore semantics across copies.
 
-> **Nguyên tắc go/no-go:** **Label là đầu vào của quyết định, không phải control.** Trạng thái VERIFIED chỉ hợp lệ khi xác định rõ **asset/field/record/copy, classification state/provenance, actor, purpose, action, recipient, policy version, PEP triển khai, effective access, test coverage, data lifecycle và residual risk**. Một review passed ở API success path không chứng minh exporter, Kafka, APM, backup hoặc RAG cũng đã được bảo vệ.
+> **Go/No-Go Principle:** **A label is an input to a decision, not a control.** The `VERIFIED` state is valid only when **asset/field/record/copy, classification state/provenance, actor, purpose, action, recipient, policy version, deployed PEP, effective access, test coverage, data lifecycle, and residual risk** are clearly defined. A passing review on the API success path does not prove that the exporter, Kafka, APM, backups, or RAG are also protected.
 
-Các mức nhãn, vai trò, SLA, tần suất, mã lỗi, thresholds và code trong bài đều là **minh họa phục vụ học tập**; không tự đặt yêu cầu pháp lý hoặc tiêu chuẩn ngành cho mọi tổ chức. Owner có thẩm quyền phải xác nhận legal/contract conditions và risk appetite cụ thể. Biến **SPECIAL_NOTE** được giao rỗng nên không suy thêm chỉ thị.
+The label tiers, roles, SLAs, cadences, error codes, thresholds, and code in this lesson are **illustrative for educational purposes**; they do not establish universal legal requirements or industry standards for every organization. Authorized owners must confirm specific legal/contractual conditions and risk appetite. The **SPECIAL_NOTE** variable is empty, so no additional directives are inferred.
 
-## 1. Mục tiêu học tập và định nghĩa Done
+## 1. Learning Objectives and Definition of Done
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Diễn đạt **production-ready label enforcement** bằng acceptance criteria quan sát được, không chỉ một checkbox.
-2. Tạo checklist gắn **trusted data label** với chính sách, purpose/actor/action/recipient, PEP và evidence của từng boundary.
-3. Phân biệt các trạng thái **DISCOVERED, LABELED, CONTROL_MAPPED, CONFIGURED, DEPLOYED, VERIFIED_IN_SCOPE, PARTIAL, FAILED, UNKNOWN, WAIVED_WITH_EXPIRY**.
-4. Lập matrix chính sách cho Public/Internal/Confidential/Restricted/Unknown mà không tự coi taxonomy thành một cấp quyền duy nhất.
-5. Kiểm server-side minimization, row/field authorization, masking và positive/negative tests, bao gồm lỗi BOLA/cross-tenant.
-6. Kiểm các sink dễ bỏ qua: SDK/APM, metrics, cache/CDN, bulk export, broker key/header/DLQ, SaaS, analytics, AI/RAG và CI.
-7. Kết nối retention, data subject rights, hold, deletion/correction, copy ledger, backup/restore và historical data.
-8. Thiết kế release gates, canary/rollback, drift monitoring, incident route và owner/RACI.
-9. Dùng mẫu YAML/JSON, SQL/PostgreSQL, Java/Spring Boot, JUnit, Prometheus/PromQL và Mermaid để mô tả/kiểm các bất biến.
-10. Đo label enforcement coverage với mẫu số đúng từ **expected controls**, không loại Unknown, và báo residual risk trung thực.
-11. Chuẩn bị **review package và sign-off** có evidence, limitation, decision owner và next action.
-12. Phân biệt STEP 4 technical write với QA học thuật và với một kết luận production compliance thực tế.
+1. Express **production-ready label enforcement** using observable acceptance criteria rather than a single checkbox.
+2. Build a checklist linking **trusted data labels** to policies, purpose/actor/action/recipient, PEPs, and boundary-level evidence.
+3. Distinguish between states: **DISCOVERED, LABELED, CONTROL_MAPPED, CONFIGURED, DEPLOYED, VERIFIED_IN_SCOPE, PARTIAL, FAILED, UNKNOWN, WAIVED_WITH_EXPIRY**.
+4. Build a policy matrix for Public/Internal/Confidential/Restricted/Unknown without treating the taxonomy itself as a single uniform permission level.
+5. Verify server-side minimization, row/field authorization, masking, and positive/negative tests, including BOLA/cross-tenant flaws.
+6. Inspect commonly overlooked sinks: SDK/APM, metrics, cache/CDN, bulk export, broker keys/headers/DLQ, SaaS, analytics, AI/RAG, and CI.
+7. Connect retention, data subject rights, holds, deletion/correction, the copy ledger, backup/restore, and historical data.
+8. Design release gates, canary/rollback, drift monitoring, incident routing, and owner/RACI structures.
+9. Use YAML/JSON, SQL/PostgreSQL, Java/Spring Boot, JUnit, Prometheus/PromQL, and Mermaid examples to describe/verify invariants.
+10. Measure label enforcement coverage with a valid denominator derived from **expected controls**, without excluding Unknowns, and report residual risk honestly.
+11. Prepare a **review package and sign-off** containing evidence, limitations, decision owner, and next action.
+12. Distinguish a STEP 4 technical write-up from academic QA and from an actual production compliance sign-off.
 
-**Definition of Done (DoD):** Với từng critical control obligation, phải biết nơi nào cần thực thi, bản release/policy đang chạy, ai duyệt, bằng chứng actual behavior trong tested scope, kết quả của use-case hợp lệ, status của copies/holds còn lại, và trigger recheck sau thay đổi. **Không có bằng chứng thì không đánh VERIFIED; không có owner thì không tự approve.**
+**Definition of Done (DoD):** For every critical control obligation, one must know where it must be enforced, which release/policy version is running, who approved it, evidence of actual behavior within the tested scope, outcomes of legitimate use cases, the status of remaining copies/holds, and recheck triggers upon change. **Without evidence, do not mark VERIFIED; without an owner, do not self-approve.**
 
-## 2. Câu hỏi production gate: label đã biến thành hành vi chưa?
+## 2. Production Gate Question: Has the Label Turned Into Behavior?
 
-Một release checklist chỉ có “Gắn nhãn Confidential: Yes” là chưa đủ. Đối với một field/data asset, cần lần lượt:
+A release checklist with only "Labeled Confidential: Yes" is insufficient. For any field/data asset, check sequentially:
 
-| Kiểm tra | Câu hỏi cần bằng chứng | Sai lầm cần tránh |
+| Check | Question Requiring Evidence | Pitfall to Avoid |
 |---|---|---|
-| Inventory | Nguồn và bản sao nào nằm trong scope? | Chỉ thấy production DB |
-| Identity | Canonical field/record/document/tenant ref nào? | Dựa vào tên column dễ đổi |
-| Label | Nhãn, provenance, confidence, review time và version nào? | Auto-proposed = verified |
-| Purpose | Dữ liệu này có cần cho use-case/actor không? | “Có thể hữu ích sau này” |
-| Decision | Actor/action/recipient nào được ALLOW/MASK/OMIT/DENY? | Confidential = mọi nhân viên được xem |
-| Enforcement | PEP nào thực thi decision? | Chỉ có policy trong wiki |
-| Actual configuration | Release/config/IAM nào hiện hiệu lực? | Git main = production |
-| Runtime verification | Chạy test đúng tenant/role/field path chưa? | Dashboard có tag |
-| Failure behavior | PDP, scanner, cache, broker hoặc connector lỗi thì sao? | Fail-open hoặc false-green |
-| Copies | Log/export/warehouse/AI/backup/DLQ còn dữ liệu gì? | Source delete = all erased |
-| Lifecycle | Retention, hold, correction, deletion, restore ra sao? | Set TTL tag là đã xóa |
-| Monitoring | Ai theo dõi drift, alert, rollback? | Test một lần rồi quên |
-| Review outcome | PASS/BLOCK/PARTIAL/WAIVER có owner/evidence? | Tick “Done” không lý do |
+| Inventory | Which sources and copies are in scope? | Seeing only the production DB |
+| Identity | What is the canonical field/record/document/tenant ref? | Relying on mutable column names |
+| Label | What are the label, provenance, confidence, review time, and version? | Auto-proposed = verified |
+| Purpose | Is this data needed for the use case/actor? | "Might be useful later" |
+| Decision | Which actor/action/recipient gets ALLOW/MASK/OMIT/DENY? | Confidential = all staff can view |
+| Enforcement | Which PEP enforces the decision? | Policy exists only in the wiki |
+| Actual configuration | Which release/config/IAM is currently effective? | Git main = production |
+| Runtime verification | Have tests run across the right tenant/role/field paths? | Dashboard shows a tag |
+| Failure behavior | What happens if the PDP, scanner, cache, broker, or connector fails? | Fail-open or false-green |
+| Copies | What data remains in logs/exports/warehouses/AI/backups/DLQ? | Source delete = all erased |
+| Lifecycle | How do retention, hold, correction, deletion, and restore work? | Setting a TTL tag means deleted |
+| Monitoring | Who monitors drift, alerts, and rollback? | Test once and forget |
+| Review outcome | Does PASS/BLOCK/PARTIAL/WAIVER have an owner and evidence? | Checking "Done" with no reason |
 
-### 2.1. Không yêu cầu mọi label có cùng một hành động
+### 2.1. Not Every Label Requires the Same Action
 
-Một Confidential phone có thể được hiển thị masked cho support, không xuất hiện trong customer status API, và được đọc raw trong active courier task được duyệt. Label ảnh hưởng control floor; **actor, task, field necessity và recipient** quyết định cuối.
+A Confidential phone number may be displayed masked to support, omitted from the customer status API, and read in raw form during an approved active courier task. The label sets the control floor; **actor, task, field necessity, and recipient** make the final determination.
 
-### 2.2. Một boundary verified không bảo lãnh toàn pipeline
+### 2.2. One Verified Boundary Does Not Guarantee the Whole Pipeline
 
-Status API chỉ trả 3 approved fields nhưng ETL SELECT * hoặc Kafka event v1 chứa phone vẫn tạo rủi ro. Có checklist riêng cho **collection, processing, sharing, telemetry và copies**.
+Even if the status API returns only 3 approved fields, an ETL `SELECT *` or Kafka event v1 containing the phone number still poses a risk. Maintain separate checklists for **collection, processing, sharing, telemetry, and copies**.
 
-### 2.3. No data không đồng nghĩa verified absence
+### 2.3. No Data Does Not Equal Verified Absence
 
-Connector bị 403, không hỗ trợ OCR hoặc scanner chỉ đọc trang đầu có thể trả 0 findings. Không tự chuyển nguồn từ UNKNOWN sang PUBLIC hoặc PASS.
+A connector hitting 403, lacking OCR support, or scanning only the first page can return 0 findings. Never automatically transition a source from UNKNOWN to PUBLIC or PASS.
 
-## 3. Trạng thái kiểm soát và bằng chứng
+## 3. Control and Evidence States
 
-Dùng các trạng thái có ý nghĩa vận hành, tránh boolean “enforced=true” do bất kỳ người dùng nào cũng tự nhập.
+Use operationally meaningful states and avoid a boolean `enforced=true` flag that any user can manually enter.
 
-| State | Điều kiện | Kết luận được phép |
+| State | Condition | Permitted Conclusion |
 |---|---|---|
-| INVENTORIED | Đã nhận diện asset/source | Chưa kết luận label/control |
-| LABELED_PROPOSED | Detector/steward đề xuất nhãn | Cần policy-authorized validation |
-| LABEL_VERIFIED | Owner/rule xác nhận label hiện hành | Nhãn đáng tin trong scope |
-| CONTROL_REQUIRED | Policy tạo nghĩa vụ bảo vệ | Chưa có PEP |
-| CONTROL_MAPPED | Đã chỉ ra PEP/owner/action | Thiết kế rõ, chưa deploy |
-| CONTROL_CONFIGURED | IAM/DTO/rule có trong config | Chưa chứng minh effective |
-| CONTROL_DEPLOYED | Release đang dùng policy | Chưa chắc runtime đúng |
-| VERIFIED_IN_SCOPE | Positive/negative/sink tests có evidence mới | Chỉ trong phạm vi đã test |
-| PARTIAL | Chỉ một số paths/copies verified | Có gap cần theo dõi |
-| FAILED | Có confirmed bypass hoặc control không đạt | Cần containment/remediation |
-| UNKNOWN | Không quan sát được/không có rule owner | Không auto-pass |
-| WAIVER_APPROVED | Exception đúng scope/authority/expiry | Residual risk vẫn tồn tại |
-| HELD | Copy/record theo valid hold | Không đồng nghĩa deleted |
-| VERIFIED_DISPOSED | Có bằng chứng disposition cho copy cụ thể | Không chứng minh mọi external copy |
+| INVENTORIED | Asset/source identified | No label/control conclusion yet |
+| LABELED_PROPOSED | Detector/steward proposed a label | Requires policy-authorized validation |
+| LABEL_VERIFIED | Owner/rule confirmed current label | Label trusted within scope |
+| CONTROL_REQUIRED | Policy establishes protection obligation | No PEP yet |
+| CONTROL_MAPPED | PEP/owner/action identified | Design clear, not yet deployed |
+| CONTROL_CONFIGURED | IAM/DTO/rule present in config | Not yet proven effective |
+| CONTROL_DEPLOYED | Release uses the policy | Runtime correctness not yet certain |
+| VERIFIED_IN_SCOPE | Positive/negative/sink tests have fresh evidence | Only within the tested scope |
+| PARTIAL | Only some paths/copies verified | Gaps require tracking |
+| FAILED | Confirmed bypass or failed control | Requires containment/remediation |
+| UNKNOWN | Unobservable or no rule owner | No auto-pass |
+| WAIVER_APPROVED | Exception valid in scope/authority/expiry | Residual risk still exists |
+| HELD | Copy/record under valid hold | Does not mean deleted |
+| VERIFIED_DISPOSED | Disposition evidence exists for a specific copy | Does not prove all external copies |
 
-### 3.1. Qualification của VERIFIED_IN_SCOPE
+### 3.1. Qualification of VERIFIED_IN_SCOPE
 
-Phải có **policyVersion, deploymentRef, actor profile, tenant/resource scope, action, purpose, recipient, test method, evidenceRef, verifiedAt, source health**. Khi schema, IAM, SDK hay provider đổi, verification có thể stale.
+Must include **policyVersion, deploymentRef, actor profile, tenant/resource scope, action, purpose, recipient, test method, evidenceRef, verifiedAt, and source health**. When schemas, IAM, SDKs, or providers change, verification can become stale.
 
-### 3.2. Defect và evidence gap không giống nhau
+### 3.2. Defects and Evidence Gaps Are Not the Same
 
-Một PEP có thể đang enforce nhưng chưa chạy negative test → **UNVERIFIED**. Một unauthorized user thực sự lấy được raw file → **FAILED/PROVEN_BYPASS**. Cả hai không được đánh PASS, nhưng urgency khác.
+A PEP might actually be enforcing but lack a negative test run → **UNVERIFIED**. An unauthorized user actually retrieves a raw file → **FAILED/PROVEN_BYPASS**. Neither may be marked PASS, though their urgency differs.
 
-### 3.3. Exception không là shortcut để đổi FAIL thành PASS
+### 3.3. Exceptions Are Not a Shortcut to Turn FAIL Into PASS
 
-Waiver chỉ hợp lệ khi có risk owner, affected scope, compensating controls, start/expiry và approval. Active legal/compliance restriction không thể bị một kỹ sư tự bỏ qua.
+A waiver is valid only with a risk owner, affected scope, compensating controls, start/expiry dates, and approval. An active legal/compliance restriction cannot be bypassed unilaterally by an engineer.
 
-## 4. Ma trận nhãn và nghĩa vụ kiểm soát
+## 4. Label and Control Obligation Matrix
 
-Bảng sau **chỉ là ví dụ tổ chức giả lập**. Không quy định quyền duy nhất cho từng nhãn; cần rule cho từng data use-case.
+The following table is **merely a hypothetical organizational example**. It does not prescribe a single fixed permission per label; rules must be defined per data use case.
 
-| Nhãn/tình trạng | Tư thế tối thiểu khi triển khai | Trường hợp ngoại lệ phải xem |
+| Label / Condition | Minimum Deployment Posture | Exceptions Requiring Review |
 |---|---|---|
-| Public verified | Scope/purpose được phê duyệt; integrity và abuse controls | Public không nghĩa export mọi lúc |
-| Internal | Authenticated & purpose-limited distribution | Service identities, partner shares |
+| Public verified | Scope/purpose approved; integrity and abuse controls | Public does not imply unrestricted bulk export |
+| Internal | Authenticated and purpose-limited distribution | Service identities, partner shares |
 | Confidential | Field/action controls, masking/omission, recipient verification | Legitimate assigned raw use |
 | Restricted | High-impact effective grants, strong audit, scoped processor/backup | Payment, incident, legal handling |
 | Unknown/unscannable | Conservative handling, owner investigation | Avoid auto-Public and indefinite deny |
-| Inherited valid | Enforce & verify propagation to copies | Export/format may strip metadata |
+| Inherited valid | Enforce and verify propagation to copies | Export/format may strip metadata |
 | Stale/conflicted | Invalidate risky permissions, review provenance | Schema/label taxonomy changes |
 | Declassified approved | Semantic transformation + authority evidence | Linkability, derived small cohorts |
 | Held record | Preserve within hold scope; restrict access | Hold does not grant broad sharing |
 | Deleted/tombstoned | Block unauthorized resurrection/serving | Restore/replay consistency |
 
-### 4.1. C/I/A phải được đánh giá riêng
+### 4.1. C/I/A Must Be Evaluated Separately
 
-Một mã hóa field tốt cho Confidentiality nhưng conversion làm mất precision tài chính ảnh hưởng Integrity; xóa backup khi active hold/recovery requirement ảnh hưởng Availability. Production check phải bảo vệ cả ba chiều khi áp dụng.
+Good field encryption protects Confidentiality, but a conversion that loses financial precision harms Integrity; deleting backups under active hold/recovery requirements harms Availability. Production checks must protect all three dimensions where applicable.
 
-### 4.2. Không dùng nhãn như một ACL
+### 4.2. Do Not Use a Label as an ACL
 
-Nhãn Restricted không tự trả lời một clinician/courier/payment job được làm gì. Authorization phải gắn resource+action+purpose+actor và data minimization, không suy ai biết nhãn thì được xem.
+A Restricted label alone does not answer what a clinician/courier/payment job is allowed to do. Authorization must bind resource + action + purpose + actor and data minimization, rather than assuming anyone who knows a label can view the data.
 
-### 4.3. Unknown không vô hạn
+### 4.3. Unknown Must Not Be Indefinite
 
-Có owner, reviewDue theo risk policy, protected staging và escalation; không để source Unknown được copy lâu dài vì “đang chờ phân loại”.
+Establish an owner, `reviewDue` per risk policy, protected staging, and escalation; do not allow Unknown sources to be copied indefinitely under the excuse "awaiting classification."
 
-## 5. Ranh giới trách nhiệm và RACI trước go-live
+## 5. Responsibility Boundaries and Pre-Go-Live RACI
 
-| Vai trò | Chịu trách nhiệm | Bằng chứng/gate |
+| Role | Responsibility | Evidence / Gate |
 |---|---|---|
 | Data owner | Purpose, field necessity, classification semantics | Approved data profile, review |
 | Data steward | Inventory, labels, lineage, conflicts | Catalog snapshot/provenance |
-| App/API owner | PEP trong input/DTO/query/auth | Contract tests, deployed version |
+| App/API owner | PEP in input/DTO/query/auth | Contract tests, deployed version |
 | IAM/security engineer | ABAC/RBAC, service access, export rules | Effective permission evidence |
 | Privacy/records owner | Retention, hold, rights/deletion obligations | Schedule/copy/restore evidence |
 | Platform/SRE | Logs/APM, storage, backups, monitoring | Runtime config/readback |
@@ -138,82 +138,82 @@ Có owner, reviewDue theo risk policy, protected staging và escalation; không 
 | AI/model owner | RAG/tool context, provider scope, derived labels | Retrieval tests/lineage |
 | QA/test engineer | Synthetic positive/negative tests | Test report with coverage |
 | Independent verifier | Required high-risk assurance | Versioned review sign-off |
-| Release owner | Go/no-go decision và rollback | Decision record, residual risk |
+| Release owner | Go/no-go decision and rollback | Decision record, residual risk |
 
-### 5.1. RACI không thay authority
+### 5.1. RACI Does Not Replace Authority
 
-Một developer có thể triển khai PEP nhưng không tự approve downgrade Restricted→Public nếu policy yêu cầu independent data owner/security approval. Audit phải lưu actor/time/decision.
+A developer can implement a PEP but cannot self-approve a Restricted→Public downgrade if policy requires independent data owner/security approval. Audit logs must record actor/time/decision.
 
-### 5.2. Ownerless source là finding
+### 5.2. An Ownerless Source Is a Finding
 
-Không cho một tập dữ liệu không owner tự được coi compliant vì không ai chịu trách nhiệm. Route qua governance coordinator và kiểm safe access trong lúc chờ.
+Do not allow an unowned dataset to be treated as compliant simply because no one is accountable. Route it through the governance coordinator and enforce safe access controls while pending.
 
-### 5.3. Go-live có thể chứa approved residuals nhưng không tự làm chúng biến mất
+### 5.3. Go-Live May Contain Approved Residuals Without Making Them Disappear
 
-Exception/waiver có thể được authority chấp thuận cho scope/expiry theo risk/obligations; đừng hiển thị như “control fully verified”.
+An exception/waiver may be granted by the proper authority with scope/expiry based on risk/obligations; do not display it as "control fully verified."
 
-## 6. Preflight inventory: có biết hết những nơi dữ liệu đi qua không?
+## 6. Preflight Inventory: Do You Know Everywhere the Data Goes?
 
-Trước khi kiểm PEP, phải có một **planned population**. Nếu denominator chỉ gồm assets scanner đọc được, tỷ lệ 100% sẽ che nguồn bị mất quyền hoặc external copies chưa được kiểm.
+Before checking PEPs, a **planned population** is required. If the denominator includes only assets a scanner can read, a 100% score will mask permission-denied sources or uninspected external copies.
 
-### 6.1. Nguồn dữ liệu cần rà
+### 6.1. Data Sources to Audit
 
-- Production relational/NoSQL DB, materialized views, data warehouse/lake.
+- Production relational/NoSQL DBs, materialized views, data warehouses/lakes.
 - API requests, responses, GraphQL resolvers, webhooks, bulk export jobs.
-- Object/file storage: versions, links, replicas, attachments, spreadsheets, PDF.
-- Events: bodies, keys, headers, CDC, outbox, Kafka topics/DLQ/replay archives.
+- Object/file storage: versions, links, replicas, attachments, spreadsheets, PDFs.
+- Events: bodies, keys, headers, CDC, outbox, Kafka topics/DLQs/replay archives.
 - Runtime traces: app/gateway/WAF/APM/SIEM, debugging, query logs.
-- Browser cache/CDN/Redis/search indexes, snapshots.
-- Development/test/staging, CI artifacts, local dumps, feature preview.
+- Browser caches/CDNs/Redis/search indexes, snapshots.
+- Development/test/staging, CI artifacts, local dumps, feature previews.
 - SaaS/processors, third-party reports/CSVs, managed ETL.
 - AI prompts/tool calls/RAG chunks/embeddings/training/evaluation datasets.
-- Backup, archival, DR copies, restore environments.
+- Backups, archival storage, DR copies, restore environments.
 - Tombstone/deletion/correction/retention/hold registries.
 
-### 6.2. Mẫu số đúng
+### 6.2. The Right Denominator
 
-Expected data assets và expected PEP obligations được lấy từ **authoritative inventory + policy rules**, không tự derive từ controls đã PASS. Nếu 2 nguồn không scan được, ghi Unknown coverage và owner/next action.
+Expected data assets and expected PEP obligations are derived from **authoritative inventory + policy rules**, not back-calculated from passing controls. If 2 sources cannot be scanned, record Unknown coverage along with owner/next action.
 
-### 6.3. Source record tối thiểu
+### 6.3. Minimum Source Record
 
-Lưu sourceRef/physical copyRef, owner, classification state, trust provenance, purpose, recipient, environment/region, schemaVersion, retentionRef, lastObservedAt, scanMode/health, expected controls và evidenceRef. Tránh raw subject IDs trong title/metric labels.
+Store `sourceRef`/physical `copyRef`, owner, classification state, trust provenance, purpose, recipient, environment/region, `schemaVersion`, `retentionRef`, `lastObservedAt`, scan mode/health, expected controls, and `evidenceRef`. Avoid raw subject IDs in titles/metric labels.
 
-### 6.4. Hidden data and unstructured content
+### 6.4. Hidden Data and Unstructured Content
 
-OCR/NER, encrypted archives, free text, hidden sheet/comment, PDF text layers, JSON dynamic maps và image metadata có limitations; không suy “no match” là Public.
+OCR/NER, encrypted archives, free text, hidden sheets/comments, PDF text layers, dynamic JSON maps, and image metadata have limitations; do not infer "no match" means Public.
 
-## 7. Label provenance và lifecycle đã đủ tin cậy?
+## 7. Are Label Provenance and Lifecycle Trustworthy Enough?
 
-Một production label phải nêu **nguồn phân loại, người/engine có thẩm quyền, policy/taxonomy version, source schema/content version và trạng thái xác minh**.
+A production label must state the **classification source, authorized person/engine, policy/taxonomy version, source schema/content version, and verification state**.
 
-### 7.1. Phân biệt nguồn nhãn
+### 7.1. Distinguishing Label Sources
 
 - Verified by owner on current schema.
-- Approved deterministic rule, đã kiểm quality.
-- ML/OCR/NER proposed/confidence, không luôn approved.
-- Inherited from trustworthy parent policy, có lineage.
-- Manual override/declassification, có approver/reason/expiry.
-- Vendor-supplied claim, có contract/assurance limits.
-- Unknown/stale/conflicted sau version change.
+- Approved deterministic rule, quality-checked.
+- ML/OCR/NER proposed/confidence, not always approved.
+- Inherited from trustworthy parent policy, with lineage.
+- Manual override/declassification, with approver/reason/expiry.
+- Vendor-supplied claim, with contract/assurance limits.
+- Unknown/stale/conflicted after version change.
 
-### 7.2. Các câu hỏi bắt buộc
+### 7.2. Mandatory Questions
 
-- [ ] Source label lấy từ catalog/owner trusted, không từ client claim?
-- [ ] FieldRef canonical qua rename/alias/transform?
-- [ ] Cập nhật label có propagate tới API/DB/view/event/index/copies?
-- [ ] Schema/content đổi đã invalidate stale labels?
-- [ ] Classifier no-match có khả năng phát hiện nội dung thuộc modality đó?
-- [ ] Unknown/conflict có owner và safe handling?
-- [ ] Manual downgrade/override có approval/audit/expiry?
-- [ ] Label của derived/aggregated/hashed data có re-identification review?
+- [ ] Is the source label obtained from a trusted catalog/owner rather than a client claim?
+- [ ] Is `FieldRef` canonical across renames/aliases/transforms?
+- [ ] Do label updates propagate to APIs/DBs/views/events/indexes/copies?
+- [ ] Do schema/content changes invalidate stale labels?
+- [ ] Is a classifier "no-match" actually capable of detecting content in that modality?
+- [ ] Do Unknown/conflicted items have an owner and safe handling?
+- [ ] Do manual downgrades/overrides have approval/audit/expiry?
+- [ ] Do labels on derived/aggregated/hashed data undergo re-identification review?
 
-### 7.3. Nhãn đúng không có nghĩa “mọi đường đi được bảo vệ”
+### 7.3. Correct Labels Do Not Mean "All Paths Are Protected"
 
-Chỉ sau khi binding tới policy, config PEP, deploy và verify data-plane mới gọi full protected within scope.
+Only after binding to policy, configuring PEPs, deploying, and verifying the data plane can a system be called fully protected within scope.
 
-## 8. Từ label tới policy: điều kiện nào phải được quyết định?
+## 8. From Label to Policy: What Conditions Must Be Decided?
 
-Một policy decision cho mỗi action nên tính tới:
+A policy decision per action should account for:
 
 ~~~text
 resourceRef + canonicalFieldRefs + effectiveClassification
@@ -225,30 +225,30 @@ resourceRef + canonicalFieldRefs + effectiveClassification
   + obligations (AUDIT, RETAIN, NO_EXPORT, EXPIRY, ...)
 ~~~
 
-### 8.1. Không đồng nhất VIEW và EXPORT
+### 8.1. Do Not Equate VIEW and EXPORT
 
-Customer được xem status không có quyền tải raw bulk CSV; support được xem masked contact không tự có quyền REVEAL_RAW; dữ liệu hold không tự cho quyền share.
+A customer allowed to view status has no right to download a raw bulk CSV; a support agent allowed to view masked contact info does not automatically gain `REVEAL_RAW`; held data does not automatically grant sharing rights.
 
-### 8.2. Purpose là điều kiện của minimization
+### 8.2. Purpose Is a Prerequisite for Minimization
 
-Nếu status view cần 3 fields, không gửi cả phone masked cho đẹp. **OMIT** khi field không cần; **MASK** nếu cần presentation hạn chế; **RAW** chỉ theo approved action.
+If the status view needs 3 fields, do not include a masked phone number just for aesthetics. **OMIT** when the field is unnecessary; **MASK** when restricted presentation is needed; **RAW** only for approved actions.
 
-### 8.3. Policy health/failure semantics
+### 8.3. Policy Health and Failure Semantics
 
-PDP timeout, policy unavailable hoặc missing label không được tự ALLOW_RAW. Approved fallback có thể cung cấp minimal public-safe status khi đủ điều kiện, hoặc deny/defer; phải được test cùng Availability objectives.
+PDP timeouts, unavailable policies, or missing labels must never default to `ALLOW_RAW`. An approved fallback may serve a minimal public-safe status when eligible, or deny/defer; this must be tested alongside Availability objectives.
 
-### 8.4. Decision obligations phải được PEP thi hành
+### 8.4. Decision Obligations Must Be Enforced by the PEP
 
-PDP trả ALLOW_MASKED nhưng serializer vẫn gửi raw là FAIL. PDP trả deny export nhưng worker tạo signed URL rồi frontend ẩn button cũng là FAIL.
+If the PDP returns `ALLOW_MASKED` but the serializer still sends raw data, that is a FAIL. If the PDP denies export, yet a worker generates a signed URL and the frontend merely hides the button, that is also a FAIL.
 
-## 9. Kiểm các PEP và data boundaries bắt buộc
+## 9. Verifying Mandatory PEPs and Data Boundaries
 
-| Boundary | Required PEP | Positive/negative proof |
+| Boundary | Required PEP | Positive / Negative Proof |
 |---|---|---|
 | Web/API input | Strict request DTO, authentication, field mutation policy | Unknown field/tenant spoof rejected |
 | DB access | Purpose/tenant-aware projection, grants/RLS as applicable | Actual query/grants |
 | API output | Server DTO, field/record authorization | Correct fields; cross-tenant deny |
-| UI/browser | No unauthorized raw in network/cache | Devtools/network inspect |
+| UI/browser | No unauthorized raw data in network/cache | Devtools/network inspect |
 | Bulk export | Action-specific authorization and recipient constraints | Denied raw export, authorized scoped report |
 | Object storage | Effective IAM/ACL/link, label propagation | Non-authorized GetObject denied |
 | Event/CDC | Producer allowlist, broker subscription auth, DLQ policy | Keys/headers/body/consumer tests |
@@ -258,28 +258,28 @@ PDP trả ALLOW_MASKED nhưng serializer vẫn gửi raw là FAIL. PDP trả den
 | AI/RAG | Source ACL in retrieval, tool output minimization | Cross-tenant chunk denial |
 | CI/test | Synthetic-first, protected artifacts | No production dump/PII |
 | Backup/restore | DR rights, hold/retention, tombstone replay | Isolated restore controls |
-| Deletion | Source+copy disposition orchestrator | Verified per-copy outcomes |
+| Deletion | Source + copy disposition orchestrator | Verified per-copy outcomes |
 
-### 9.1. Không có “universal PEP”
+### 9.1. There Is No "Universal PEP"
 
-Một application HTTP filter không kiểm Kafka consumer hay warehouse exports; catalog label không áp TTL; cloud IAM không tự mask response fields. Có owner và verifier riêng theo boundary.
+An application HTTP filter does not inspect Kafka consumers or warehouse exports; a catalog label does not enforce TTL; cloud IAM does not automatically mask response fields. Maintain dedicated owners and verifiers per boundary.
 
-### 9.2. Application và infrastructure phối hợp
+### 9.2. Application and Infrastructure Work Together
 
-App-level field projection giảm dữ liệu không cần gửi, platform-level IAM/logging/DLP bảo vệ defense in depth. Bỏ một tầng có thể mở lại raw path qua admin/export/debug.
+App-level field projection minimizes unnecessary transmission, while platform-level IAM/logging/DLP provide defense in depth. Dropping one layer can reopen raw paths via admin/export/debug routes.
 
-## 10. Pre-production gate: ma trận go/no-go theo mức rủi ro
+## 10. Pre-Production Gate: Risk-Based Go/No-Go Matrix
 
-Không có ngưỡng bắt buộc chung. Quyết định dựa approved risk policy, obligation, impact và evidence.
+There is no universal mandatory threshold. Decisions depend on approved risk policy, obligations, impact, and evidence.
 
-| Tình huống | Gate đề xuất trong mô hình minh họa | Lý do |
+| Scenario | Recommended Gate in Illustrative Model | Rationale |
 |---|---|---|
 | Confirmed public Restricted/active credential exposure | **BLOCK + incident route** | Active high-impact leak |
 | Cross-tenant unauthorized record access | **BLOCK** | Resource authorization broken |
 | Unapproved external raw export | **BLOCK/contain** | Unauthorized recipient |
 | Missing PEP for required Sensitive field/action | **BLOCK or authorized risk process** | Label-only protection |
 | No owner/unknown classification for raw high-risk egress | **HOLD_FOR_REVIEW** | No trusted decision |
-| Configured PEP but no runtime verification | **PARTIAL, risk owner decision** | Evidence missing |
+| Configured PEP without runtime verification | **PARTIAL, risk owner decision** | Evidence missing |
 | Legitimate required flow broken by deny-all | **BLOCK/repair** | Integrity/Availability failure |
 | Source scanner unavailable | **UNKNOWN + coverage escalation** | Cannot declare safe |
 | Historical external copy not yet disposed | **PENDING/UNKNOWN residual with owner** | New egress may be fixed separately |
@@ -287,41 +287,41 @@ Không có ngưỡng bắt buộc chung. Quyết định dựa approved risk pol
 | Low-risk ancillary control test unavailable | **Document limitation and approved follow-up** | Scope-specific risk decision |
 | Exception has valid scope/expiry/approver | **WAIVER with explicit residual risk** | Not a PASS |
 
-### 10.1. Block action khác review completion
+### 10.1. Blocking Action Differs From Review Completion
 
-Review issue đã triage xong có thể CLOSED_WITH_ACTIONS; việc sửa API/export/old copies chưa verified vẫn còn OPEN. Release owner không được dùng review-completed count làm compliance signal.
+A triaged review issue may be `CLOSED_WITH_ACTIONS`, while unverified fixes for APIs/exports/old copies remain `OPEN`. Release owners must not use review-completed counts as a compliance signal.
 
-### 10.2. Break-glass
+### 10.2. Break-Glass
 
-Nếu có break-glass policy cho nghiệp vụ sống còn, cần verified emergency identity, narrow scope, timebound action, audit và post-use review; không cho secret key chung bypass classification mọi lúc.
+If a break-glass policy exists for vital operations, it requires verified emergency identity, narrow scope, timebound action, audit logging, and post-use review; never allow a shared secret key to bypass classification at all times.
 
-### 10.3. Quy trình go/no-go có thể thay đổi theo production risk
+### 10.3. Go/No-Go Workflows Can Adapt to Production Risk
 
-Một feature flag được duyệt có thể tắt riêng raw-export path để còn cho customer xem minimal status; không phải mọi finding đều buộc dừng toàn platform. Hành động phải căn cứ khả năng cô lập rủi ro, chức năng cần thiết và authority.
+An approved feature flag can disable only the raw-export path while allowing customers to view minimal status; not every finding requires halting the entire platform. Actions must match risk containment capability, required functionality, and authority.
 
-## 11. Production checklist: dữ liệu được thu và ghi vào hệ thống
+## 11. Production Checklist: Data Collected and Written Into the System
 
-**Lớp collection/input** thường bị bỏ qua vì đội tập trung vào quyền đọc. Nếu client gửi thêm phone, free text hay credentials mà server vẫn parse/store/log, label của field không ngăn over-collection.
+The **collection/input layer** is often neglected because teams focus on read permissions. If clients send extra phone numbers, free text, or credentials that the server still parses/stores/logs, field labels do not prevent over-collection.
 
-### 11.1. Checklist input controls
+### 11.1. Input Controls Checklist
 
-- [ ] Mỗi input field có approved purpose, necessity, data owner và record family.
-- [ ] HTTP form/API/SDK request có strict allowlist theo action, không bind trực tiếp ORM entity.
-- [ ] Server không tin tenantRef, role, consentStatus, classification hoặc dataOwner do client tự khai.
-- [ ] Unknown JSON properties và nested dynamic keys được reject/quarantine/handle theo approved policy.
-- [ ] Validation errors không echo full request body, cookies, Authorization header, phone hay supportNote.
-- [ ] Optional fields không tự coi cần thiết vì client version cũ vẫn gửi.
-- [ ] Browser/mobile telemetry collection không gửi device identifiers/location/contacts ngoài purpose.
-- [ ] Consent/purpose/legal basis khi applicable được xử lý tại server theo authoritative rule; checkbox UI không đủ.
-- [ ] Input persistence có correct tenant/record authorization và optimistic versioning khi cần.
-- [ ] SDK/gateway/APM không tự capture raw request trước khi server sanitize.
-- [ ] Field-level retention và downstream recipient constraints được gắn vào record lineage.
-- [ ] Synthetic test có extra restricted field, mass-assignment protected attr và error path.
+- [ ] Every input field has an approved purpose, necessity, data owner, and record family.
+- [ ] HTTP form/API/SDK requests enforce a strict per-action allowlist rather than binding directly to an ORM entity.
+- [ ] The server never trusts client-supplied `tenantRef`, role, `consentStatus`, classification, or `dataOwner`.
+- [ ] Unknown JSON properties and nested dynamic keys are rejected/quarantined/handled per approved policy.
+- [ ] Validation errors do not echo the full request body, cookies, Authorization header, phone number, or `supportNote`.
+- [ ] Optional fields are not treated as required merely because legacy client versions still send them.
+- [ ] Browser/mobile telemetry collection does not transmit device identifiers/location/contacts beyond purpose.
+- [ ] Consent/purpose/legal basis, when applicable, is enforced server-side per authoritative rules; a UI checkbox is insufficient.
+- [ ] Input persistence enforces proper tenant/record authorization and optimistic versioning where needed.
+- [ ] SDKs/gateways/APMs do not capture raw requests before server sanitization.
+- [ ] Field-level retention and downstream recipient constraints are attached to record lineage.
+- [ ] Synthetic tests cover extra restricted fields, mass-assignment protected attributes, and error paths.
 
-### 11.2. Lỗi mass assignment
+### 11.2. Mass Assignment Vulnerability
 
 ~~~java
-// Anti-pattern minh họa: request payload có thể ghi
+// Illustrative anti-pattern: request payload could overwrite
 // tenantRef, sensitivity, recipientPhone, internal flags.
 @PatchMapping("/orders/{ref}")
 void unsafeUpdate(@PathVariable String ref, @RequestBody OrderEntity body) {
@@ -329,31 +329,31 @@ void unsafeUpdate(@PathVariable String ref, @RequestBody OrderEntity body) {
 }
 ~~~
 
-Biện pháp: nhận request DTO allowlist, verify actor/record/action trên backend và map từng approved field, không cho client patch classification/hold/access flags.
+Mitigation: accept an allowlisted request DTO, verify actor/record/action on the backend, and map each approved field explicitly without letting clients patch classification/hold/access flags.
 
-### 11.3. Không biến giảm field thành phá Integrity
+### 11.3. Do Not Let Field Minimization Break Integrity
 
-Nếu xác thực giao hàng cần enum deliveryInstructionCode hợp lệ thì không cấm mọi input để đạt KPI “collection giảm 100%”. Test cả accepted legitimate updates và rejected inappropriate data.
+If delivery verification requires a valid `deliveryInstructionCode` enum, do not ban all inputs just to hit a "100% collection reduction" KPI. Test both accepted legitimate updates and rejected inappropriate data.
 
-## 12. Production checklist: đọc dữ liệu trong database và service
+## 12. Production Checklist: Reading Data in Databases and Services
 
-Một response DTO chỉ 3 fields là chưa đủ nếu DB account hay application memory vẫn đọc cả Confidential/Restricted columns. Lớp processing/read cần riêng PEP và least privilege.
+A 3-field response DTO is insufficient if the database account or application memory still fetches all Confidential/Restricted columns. The processing/read layer needs its own PEP and least privilege.
 
-### 12.1. Checklist DB/processing
+### 12.1. DB / Processing Checklist
 
-- [ ] SQL projection chỉ đọc necessary columns theo purpose, tránh SELECT * trong status/report flow.
-- [ ] WHERE/joins có verified tenant/resource/record scope, không trust raw request ID như authorization.
-- [ ] Database user/role grants/RLS/column access được kiểm tại **effective deployment**, không chỉ migration SQL.
-- [ ] Service accounts và privileged support roles có least-privilege và action boundaries.
-- [ ] Stored procedures, ORM lazy relations, background jobs, retry tasks và admin consoles được inventory.
-- [ ] Query audit không log sensitive bind parameters hoặc full SQL literals ngoài policy.
-- [ ] Column-level labels/classification mapping được dùng trong query policy hoặc được enforced ở app PEP.
-- [ ] Data movement sang Redis/search/view/warehouse có purpose/recipient-specific projection.
-- [ ] Sensitive derived fields, token lookup, decryption and joins được review re-identification.
-- [ ] Row-level hold, deletion/correction/lifecycle filters được áp khi applicable.
-- [ ] Positive/negative test verify actual records/fields, không chỉ controller annotations.
+- [ ] SQL projections select only necessary columns per purpose, avoiding `SELECT *` in status/report flows.
+- [ ] `WHERE`/joins enforce verified tenant/resource/record scope without trusting raw request IDs as authorization.
+- [ ] Database user/role grants/RLS/column access are verified against the **effective deployment**, not just migration SQL.
+- [ ] Service accounts and privileged support roles enforce least privilege and action boundaries.
+- [ ] Stored procedures, ORM lazy relations, background jobs, retry tasks, and admin consoles are inventoried.
+- [ ] Query audits do not log sensitive bind parameters or full SQL literals outside policy.
+- [ ] Column-level labels/classification mappings are enforced in query policy or at the application PEP.
+- [ ] Data movement to Redis/search/views/warehouses uses purpose/recipient-specific projections.
+- [ ] Sensitive derived fields, token lookups, decryptions, and joins undergo re-identification review.
+- [ ] Row-level hold, deletion/correction/lifecycle filters are applied where applicable.
+- [ ] Positive/negative tests verify actual records/fields, not merely controller annotations.
 
-### 12.2. Projection ví dụ
+### 12.2. Projection Example
 
 ~~~sql
 -- Approved read-model projection example. The tenant parameter
@@ -368,35 +368,35 @@ WHERE o.tenant_ref = :verified_tenant_ref
   AND o.lifecycle_state = 'ACTIVE';
 ~~~
 
-### 12.3. RLS và field policy
+### 12.3. RLS and Field Policy
 
-PostgreSQL RLS có thể hạn chế rows, nhưng không tự ẩn mọi sensitive columns. Kết hợp DB grants/views, SQL projection và server field-level authorization. Một role có SELECT toàn table vẫn có đường bypass qua debug/direct query.
+PostgreSQL RLS can restrict rows, but it does not automatically hide sensitive columns. Combine DB grants/views, SQL projections, and server field-level authorization. Any role with `SELECT` on the whole table still retains a bypass path via debug or direct queries.
 
-### 12.4. Chú ý source accuracy
+### 12.4. Watch Source Accuracy
 
-Nếu records bị corrected/deleted nhưng materialized view/warehouse còn stale, query projection có thể đúng fields mà trả giá trị sai. Data integrity/correction propagation và lifecycle enforcement phải cùng đạt.
+If records are corrected/deleted while materialized views/warehouses remain stale, query projections may return the right fields with wrong values. Data integrity/correction propagation and lifecycle enforcement must pass together.
 
-## 13. Production checklist: API output, field-level masking và BOLA
+## 13. Production Checklist: API Output, Field-Level Masking, and BOLA
 
-Output boundary là nơi nhãn thường bị hiểu sai: một label Confidential chỉ có ý nghĩa nếu serialization và authorization dựa đúng purpose/actor/resource.
+The output boundary is where labels are commonly misunderstood: a Confidential label only matters if serialization and authorization strictly follow purpose/actor/resource.
 
-### 13.1. Checklist response
+### 13.1. Response Checklist
 
-- [ ] Action VIEW_STATUS, VIEW_MASKED_CONTACT, REVEAL_RAW và EXPORT được phân biệt.
-- [ ] Backend xác thực principal, tenant, record entitlement và purpose trước truy xuất/serialize.
-- [ ] Response chỉ chứa approved fields, có server DTO riêng (không serialize entity).
-- [ ] Không gửi raw field cho browser rồi blur/hide bằng CSS.
-- [ ] Nếu không cần field, **OMIT** thay vì MASK; nếu cần masked, mask ở server.
-- [ ] Nếu token hóa, token vault/lookup có authority và retention riêng, không gọi anonymous mặc định.
-- [ ] Nested JSON, GraphQL selection, arrays, error handlers và legacy endpoints đều có schema gates.
-- [ ] Cache key/content phân biệt verified tenant/action/profile, tránh reusing raw response.
-- [ ] CDN, browser caches, print/export, search suggestions và API playground không bypass.
-- [ ] API OpenAPI/schema contract cùng deployed serializer; test actual HTTP payload.
-- [ ] Negative BOLA/IDOR test theo cross-tenant và same-tenant unauthorized record.
-- [ ] Positive functional test authorized actor nhận đúng deliveryStatus/ETA.
-- [ ] Audit chỉ lưu metadata scoped, không full body.
+- [ ] `VIEW_STATUS`, `VIEW_MASKED_CONTACT`, `REVEAL_RAW`, and `EXPORT` actions are separated.
+- [ ] Backend verifies principal, tenant, record entitlement, and purpose before retrieval/serialization.
+- [ ] Responses contain only approved fields using dedicated server DTOs (never serialize entities).
+- [ ] Raw fields are never sent to the browser and merely blurred/hidden via CSS.
+- [ ] If a field is unnecessary, **OMIT** rather than MASK; if masking is required, mask server-side.
+- [ ] If tokenized, the token vault/lookup enforces dedicated authority and retention rather than claiming anonymity by default.
+- [ ] Nested JSON, GraphQL selections, arrays, error handlers, and legacy endpoints all enforce schema gates.
+- [ ] Cache keys/contents segregate verified tenant/action/profile to avoid reusing raw responses.
+- [ ] CDNs, browser caches, print/export views, search suggestions, and API playgrounds cannot bypass controls.
+- [ ] OpenAPI/schema contracts align with deployed serializers; test actual HTTP payloads.
+- [ ] Negative BOLA/IDOR tests cover both cross-tenant and unauthorized same-tenant records.
+- [ ] Positive functional tests verify authorized actors receive accurate `deliveryStatus`/ETA.
+- [ ] Audit logs store scoped metadata only, never full bodies.
 
-### 13.2. Mẫu Java record output
+### 13.2. Java Record Output Example
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -408,62 +408,62 @@ public record OrderStatusResponse(
 ) {}
 ~~~
 
-### 13.3. Tránh giả định “authenticated = authorized”
+### 13.3. Avoid Assuming "Authenticated = Authorized"
 
-Một account cùng tenant có thể không có quyền xem đơn cụ thể; xác thực session/mTLS không thay tài nguyên/action authorization. Tách customer, support, courier, service caller và partner profiles.
+An account within the same tenant may still lack permission for a specific order; session/mTLS authentication does not replace resource/action authorization. Separate customer, support, courier, service caller, and partner profiles.
 
-### 13.4. Test serializer ở runtime
+### 13.4. Test Serializers at Runtime
 
-Contract class có đúng 3 fields nhưng handler khác trả generic Map hoặc entity vẫn lộ raw. Chạy tests trên actual deployed routes, versions, GraphQL resolvers và exception handlers.
+A contract class may define only 3 fields while another handler returns a generic `Map` or entity exposing raw data. Run tests against actual deployed routes, versions, GraphQL resolvers, and exception handlers.
 
-## 14. Production checklist: export, download và sharing
+## 14. Production Checklist: Export, Download, and Sharing
 
-**VIEW ≠ EXPORT.** Một employee xem masked phone trên UI không vì thế được tải raw CSV. File exports thường tạo **physical copies mới** có retention, ACL, recipient và audit riêng.
+**VIEW ≠ EXPORT.** An employee allowed to view a masked phone number in the UI does not thereby gain permission to download a raw CSV. File exports typically create **new physical copies** with separate retention, ACLs, recipients, and audits.
 
-### 14.1. Checklist export/share
+### 14.1. Export / Share Checklist
 
-- [ ] EXPORT_RAW/EXPORT_AGGREGATE/COPY_TO_CLIPBOARD/SHARE_EXTERNAL actions có policy rõ.
-- [ ] Bulk export kiểm owner/actor/purpose/recipient/tenant/record filters **trên server/worker**.
-- [ ] Export query chọn necessary fields và biến đổi được approved, không dump broad dataset.
-- [ ] File/object metadata có classification, purpose, retentionRef, scoped owner và controlled copyRef.
-- [ ] Cloud destination, region, encryption và IAM/public link được kiểm effective access.
-- [ ] Exported filename/URL không chứa customer email, phone, tokens hoặc raw record identifiers.
-- [ ] Signed URL TTL/revocation/audience theo policy; không coi link expired là xóa downloaded copies.
-- [ ] Rate/volume limits và unusual bulk export alerts phù hợp risk, không thay auth.
-- [ ] SaaS/vendor/partner recipient, subprocessor, contracts, onward sharing và retention được review.
-- [ ] DLP configured action (monitor/warn/block/quarantine) có verified mode theo channel.
-- [ ] CSV/XLSX/PDF content, hidden layers, metadata, macros/attachments được cân nhắc theo file type.
-- [ ] Exports tạo copy ledger và có disposition/expiry follow-up.
-- [ ] Negative test user VIEW_MASKED không thể EXPORT_RAW; positive authorized aggregate export vẫn đúng.
+- [ ] `EXPORT_RAW`/`EXPORT_AGGREGATE`/`COPY_TO_CLIPBOARD`/`SHARE_EXTERNAL` actions have explicit policies.
+- [ ] Bulk exports enforce owner/actor/purpose/recipient/tenant/record filters **on the server/worker**.
+- [ ] Export queries select only necessary fields and approved transforms rather than dumping broad datasets.
+- [ ] File/object metadata carries classification, purpose, `retentionRef`, scoped owner, and controlled `copyRef`.
+- [ ] Cloud destinations, regions, encryption, and IAM/public links are checked for effective permissions.
+- [ ] Exported filenames/URLs do not contain customer emails, phone numbers, tokens, or raw record identifiers.
+- [ ] Signed URL TTL/revocation/audience follow policy; link expiration is never equated with deleting downloaded copies.
+- [ ] Rate/volume limits and unusual bulk export alerts match risk without replacing authorization.
+- [ ] SaaS/vendor/partner recipients, subprocessors, contracts, onward sharing, and retention are reviewed.
+- [ ] DLP configured actions (monitor/warn/block/quarantine) have verified modes per channel.
+- [ ] CSV/XLSX/PDF content, hidden layers, metadata, and macros/attachments are accounted for per file type.
+- [ ] Exports populate the copy ledger and receive disposition/expiry follow-up.
+- [ ] Negative tests verify `VIEW_MASKED` users cannot `EXPORT_RAW`; positive authorized aggregate exports still succeed.
 
-### 14.2. Object tag không thay bucket ACL
+### 14.2. Object Tags Do Not Replace Bucket ACLs
 
-Một object được tag Restricted nhưng anonymous/public/overscoped role vẫn tải là enforcement failure. Readback effective permissions, không chỉ kiểm tag string.
+An object tagged Restricted that remains downloadable by anonymous/public/overscoped roles is an enforcement failure. Read back effective permissions rather than checking only the tag string.
 
-### 14.3. External downloads khó chứng minh xóa
+### 14.3. External Downloads Are Hard to Prove Deleted
 
-Revoked link chỉ chặn lượt mới; vendor đã tải file có thể còn. Ghi external copy Pending/Unknown, sponsor, contractual obligations và evidence limits thay vì tuyên bố erasure.
+Revoking a link stops future downloads, but a vendor who already fetched the file may retain a copy. Record external copies as Pending/Unknown along with sponsor, contractual obligations, and evidence limits rather than claiming erasure.
 
-## 15. Production checklist: sự kiện, message bus và CDC
+## 15. Production Checklist: Events, Message Bus, and CDC
 
-Một event field được label Restricted trong schema registry nhưng topic subscription hoặc Kafka message key vẫn phát raw. Đây là ví dụ điển hình của **nhãn đã có, control chưa được áp**.
+An event field labeled Restricted in a schema registry can still be broadcast raw via topic subscriptions or Kafka message keys. This is a classic case of **label present, control unapplied**.
 
-### 15.1. Checklist producer và consumer
+### 15.1. Producer and Consumer Checklist
 
-- [ ] Event type/version được gắn approved purpose/recipient/retention.
-- [ ] Producer gửi field allowlist theo event use-case, không serialize full ORM entity.
-- [ ] Message **key, headers, body, trace baggage** đều được phân loại/kiểm, không chỉ body.
-- [ ] Topic, consumer group, service identity có effective broker authorization.
-- [ ] Consumer không giữ raw state nếu chỉ cần aggregate/status.
-- [ ] Schema evolution (v1/v2, optional fields, rename) không tái mở Restricted field.
-- [ ] CDC before/after images, tombstones, outbox và retry topics có separate retention/access.
-- [ ] DLQ/quarantine không chứa full sensitive failure payload ngoài approved vault.
-- [ ] Replay/backfill/restore áp current deletion/correction/label/access rules.
-- [ ] Event subscription mới hoặc third-party consumer trigger policy/recipient review.
-- [ ] Cross-region replication/backup và historical topic copies có inventory.
-- [ ] Synthetic producer-consumer tests kiểm cả allowed fields và denied consumer.
+- [ ] Event types/versions are bound to approved purposes/recipients/retention.
+- [ ] Producers transmit an allowlist of fields per event use case rather than serializing full ORM entities.
+- [ ] Message **keys, headers, bodies, and trace baggage** are all classified/checked, not just the body.
+- [ ] Topics, consumer groups, and service identities have effective broker authorization.
+- [ ] Consumers do not retain raw state when only aggregates/statuses are needed.
+- [ ] Schema evolution (v1/v2, optional fields, renames) does not re-expose Restricted fields.
+- [ ] CDC before/after images, tombstones, outbox, and retry topics have separate retention/access controls.
+- [ ] DLQ/quarantine stores do not hold full sensitive failure payloads outside an approved vault.
+- [ ] Replays/backfills/restores apply current deletion/correction/label/access rules.
+- [ ] New event subscriptions or third-party consumers trigger policy/recipient reviews.
+- [ ] Cross-region replication/backups and historical topic copies are inventoried.
+- [ ] Synthetic producer-consumer tests verify both allowed fields and denied consumers.
 
-### 15.2. Event schema ví dụ
+### 15.2. Event Schema Example
 
 ~~~json
 {
@@ -475,32 +475,32 @@ Một event field được label Restricted trong schema registry nhưng topic s
 }
 ~~~
 
-Không dùng recipientPhone làm partition key hoặc supportNote trong headers. Nếu courier cần contact, dùng scoped lookup/event riêng với actor/purpose/expiry.
+Do not use `recipientPhone` as a partition key or place `supportNote` in headers. If a courier needs contact info, use a dedicated scoped lookup/event with actor/purpose/expiry controls.
 
-### 15.3. Historical versions phải báo riêng
+### 15.3. Historical Versions Must Be Reported Separately
 
-Producer v2 tối thiểu không xóa v1 events đang ở DLQ/backup. Đánh trạng thái từng old copy và áp scheduled disposition/hold gates.
+A minimized v2 producer does not erase v1 events sitting in DLQs/backups. Track states per historical copy and apply scheduled disposition/hold gates.
 
-## 16. Production checklist: log, trace, metric và security audit
+## 16. Production Checklist: Logs, Traces, Metrics, and Security Audit
 
-Logging là một **data collection and sharing channel**. Nhãn trên DB không chặn gateway, APM SDK, HTTP client debug, SQL instrumentation hoặc error monitoring gửi raw request ra sink thứ ba.
+Logging is a **data collection and sharing channel**. Database labels do not stop gateways, APM SDKs, HTTP client debugging, SQL instrumentation, or error monitoring from sending raw requests to third-party sinks.
 
-### 16.1. Checklist observability
+### 16.1. Observability Checklist
 
-- [ ] Structured log allowlist theo event category; không log full request/response/ORM entity.
-- [ ] No Authorization, cookies, active secret, payment credential, raw phone/email trong default attributes.
-- [ ] Không đưa raw identifiers vào URL/route logging; dùng route template/opaque requestRef.
-- [ ] Gateway, WAF, reverse proxy, APM, tracing exporter, collector và SIEM cùng policy được kiểm.
-- [ ] Trace baggage/attributes không truyền PII qua service boundaries nếu không approved.
-- [ ] Log sampling không được nhầm là redaction/minimization.
-- [ ] Metrics labels chỉ bounded environment/boundary/risk category, không user/order/phone IDs.
-- [ ] Security audit lưu necessary actor/action/decision/time/policyRef, không loại bỏ bằng cách tắt audit.
-- [ ] Producer-level redaction và collector defense-in-depth; check local buffers/retries/archives.
-- [ ] Vendor observability retention, region, access, export và deletion controls được review.
-- [ ] Synthetic canary negative tests trên success/error/timeouts, không dùng active credentials thật.
-- [ ] Health/scan coverage được báo; zero findings khi connector outage không là pass.
+- [ ] Structured logs follow a per-event-category allowlist; never log full requests/responses/ORM entities.
+- [ ] No Authorization headers, cookies, active secrets, payment credentials, or raw phone/email in default attributes.
+- [ ] Do not include raw identifiers in URL/route logging; use route templates/opaque `requestRef`.
+- [ ] Gateways, WAFs, reverse proxies, APMs, tracing exporters, collectors, and SIEMs are checked under the same policy.
+- [ ] Trace baggage/attributes do not propagate PII across service boundaries unless approved.
+- [ ] Log sampling is never mistaken for redaction/minimization.
+- [ ] Metric labels contain only bounded environment/boundary/risk categories, never user/order/phone IDs.
+- [ ] Security audits capture necessary actor/action/decision/time/`policyRef` rather than solving leaks by disabling audits.
+- [ ] Enforce producer-level redaction alongside collector defense-in-depth; check local buffers/retries/archives.
+- [ ] Observability vendor retention, region, access, export, and deletion controls are reviewed.
+- [ ] Synthetic canary negative tests cover success/error/timeout paths without using live credentials.
+- [ ] Health/scan coverage is reported; zero findings during a connector outage is not a pass.
 
-### 16.2. Safe audit minh họa
+### 16.2. Safe Audit Example
 
 ~~~json
 {
@@ -514,114 +514,114 @@ Logging là một **data collection and sharing channel**. Nhãn trên DB không
 }
 ~~~
 
-### 16.3. Lỗi redaction downstream
+### 16.3. Downstream Redaction Pitfalls
 
-Nếu SDK viết full payload ra local spool trước khi collector scrub, raw đã thành một bản sao. Cần minimize ở producer sớm nhất khả thi và kiểm temp copies/log rotations.
+If an SDK writes full payloads to a local spool before the collector scrubs them, the raw data has already become a copy. Minimize at the producer as early as feasible and inspect temp copies/log rotations.
 
-## 17. Production checklist: DLP và chặn egress theo nhãn
+## 17. Production Checklist: DLP and Label-Based Egress Blocking
 
-Data Loss Prevention có thể hỗ trợ kiểm soát chuyển dữ liệu nhạy cảm, nhưng không có nghĩa một DLP policy trong email gateway chặn tất cả API, SaaS, USB, browser exports và AI tool calls.
+Data Loss Prevention can assist in controlling sensitive data transfers, but an email gateway DLP policy does not automatically block all APIs, SaaS apps, USBs, browser exports, and AI tool calls.
 
-### 17.1. Checklist DLP
+### 17.1. DLP Checklist
 
-- [ ] Có danh sách channels được DLP hỗ trợ/thực sự giám sát; unsupported được ghi Unknown.
-- [ ] Data class categories/EDM/detectors khớp taxonomy và schema hiện hành.
-- [ ] Phân biệt detection mode, audit-only, warn, block, quarantine, approval-required.
-- [ ] Rules chịu actor/recipient/purpose/action constraints; không auto-block legitimate use một cách mù.
-- [ ] False positives/false negatives được test trên synthetic gold set, có confidence/provenance.
-- [ ] OCR/NER/hidden file/attachment/modalities coverage rõ; encrypted unknown không thành Public.
-- [ ] Overrides/exceptions có owner/approval/scope/expiry/audit.
-- [ ] Policy publishing/version drift đến endpoint/agent/gateway được theo dõi.
-- [ ] Export/partner/webhook/browser upload/API/AI tools có PEP khác bổ sung cho DLP.
-- [ ] Test actual synthetic outbound blocked/allowed cases theo channel, tránh claims blanket.
-- [ ] Detector health, pagination/quotas và last successful evaluation có metrics.
-- [ ] Incident handling cho confirmed raw sensitive egress không đợi periodic review.
+- [ ] Maintain a list of channels supported and actually monitored by DLP; unsupported channels are marked Unknown.
+- [ ] Data class categories/EDMs/detectors align with the current taxonomy and schema.
+- [ ] Distinguish between detection, audit-only, warn, block, quarantine, and approval-required modes.
+- [ ] Rules honor actor/recipient/purpose/action constraints; avoid blindly auto-blocking legitimate usage.
+- [ ] False positives/false negatives are tested against a synthetic gold set with confidence/provenance recorded.
+- [ ] OCR/NER/hidden file/attachment/modality coverage is explicit; encrypted unknowns do not default to Public.
+- [ ] Overrides/exceptions carry owner/approval/scope/expiry/audit records.
+- [ ] Policy publishing/version drift to endpoints/agents/gateways is tracked.
+- [ ] Export/partner/webhook/browser upload/API/AI tools have complementary PEPs beyond DLP.
+- [ ] Test actual synthetic outbound blocked/allowed cases per channel, avoiding blanket claims.
+- [ ] Detector health, pagination/quotas, and last successful evaluation emit metrics.
+- [ ] Incident handling for confirmed raw sensitive egress does not wait for periodic reviews.
 
-### 17.2. Detector sai không giải quyết bằng tắt mọi rule
+### 17.2. Do Not Fix False Detectors by Disabling All Rules
 
-Khi false positives cao, tune pattern/context, approval route và short-lived scoped exception; không tắt blocking globally để production “ít cảnh báo”.
+When false positives are high, tune patterns/context, approval routes, and short-lived scoped exceptions; never globally disable blocking just to make production "quieter."
 
-## 18. Production checklist: SaaS, cloud, data warehouse và partners
+## 18. Production Checklist: SaaS, Cloud, Data Warehouses, and Partners
 
-Một policy label ở source không tự đi theo dữ liệu sang cloud storage, BI views, CRM, SaaS imports hoặc third-party processor. Target có thể không hiểu taxonomy hoặc có quyền export mặc định rộng.
+A source policy label does not automatically travel with data into cloud storage, BI views, CRMs, SaaS imports, or third-party processors. Targets may not understand the taxonomy or may default to broad export permissions.
 
-### 18.1. Checklist external/data platforms
+### 18.1. External / Data Platforms Checklist
 
-- [ ] Source→recipient flows có owner, purpose, fields, region, subprocessors, lawful/contract basis khi áp dụng.
-- [ ] Label mapping là semantic mapping được duyệt; không hạ Restricted→Internal do string mismatch.
-- [ ] IAM roles, storage policies, direct shares, public links, OAuth scopes được kiểm effective permissions.
-- [ ] Dynamic table/column/event fields mới không được auto-copied bằng permissive schema.
-- [ ] Warehouse raw staging, materialized views, extracts, BI dashboards và notebook outputs có quyền riêng.
-- [ ] View aggregated không tự cấp quyền raw CSV export.
-- [ ] Vendor credentials/service accounts scoped, rotated/audited, không tồn tại mãi.
-- [ ] Vendor copy disposition PENDING/VERIFIED/HELD/UNKNOWN dựa actual evidence, không chỉ HTTP 202.
-- [ ] Data residency/retention/backup and onward transfers được xem theo applicable obligations.
-- [ ] New partner/subprocessor/export template trigger re-review và test.
-- [ ] Source label changes/holds/corrections propagate hoặc có workflow tiếp nhận.
-- [ ] Public access/signed URLs/CDN/outbound egress actual tests, không dựa badge “private”.
+- [ ] Source→recipient flows specify owner, purpose, fields, region, subprocessors, and lawful/contractual basis where applicable.
+- [ ] Label mapping is an approved semantic mapping; never downgrade Restricted→Internal due to string mismatches.
+- [ ] IAM roles, storage policies, direct shares, public links, and OAuth scopes are checked for effective permissions.
+- [ ] New dynamic table/column/event fields are not auto-copied via permissive schemas.
+- [ ] Warehouse raw staging, materialized views, extracts, BI dashboards, and notebook outputs have separate permissions.
+- [ ] Aggregate view access does not automatically grant raw CSV export rights.
+- [ ] Vendor credentials/service accounts are scoped, rotated/audited, and not permanent.
+- [ ] Vendor copy dispositions (`PENDING`/`VERIFIED`/`HELD`/`UNKNOWN`) rely on actual evidence, not just HTTP 202.
+- [ ] Data residency/retention/backups and onward transfers are reviewed against applicable obligations.
+- [ ] New partners/subprocessors/export templates trigger re-review and testing.
+- [ ] Source label changes/holds/corrections propagate or have an intake workflow.
+- [ ] Run actual tests on public access/signed URLs/CDNs/outbound egress instead of trusting a "private" badge.
 
-### 18.2. Cloud encryption không đủ
+### 18.2. Cloud Encryption Is Not Enough
 
-KMS encryption at rest không hạn exported plaintext bởi authorized but overscoped service. Key grants, API access và recipient controls phải đúng policy.
+KMS encryption at rest does not stop plaintext exports by an authorized yet overscoped service. Key grants, API access, and recipient controls must conform to policy.
 
-## 19. Production checklist: AI/RAG/analytics và dữ liệu dẫn xuất
+## 19. Production Checklist: AI/RAG/Analytics and Derived Data
 
-AI pipelines có thể xem được dữ liệu ngoài quyền của người hỏi nếu retrieval/tool use không kiểm scope. Một prompt “đừng tiết lộ PII” không phải PEP.
+AI pipelines can expose data beyond a requester's permissions if retrieval/tool usage lacks scope checks. A system prompt saying "do not reveal PII" is not a PEP.
 
-### 19.1. Checklist AI/data science
+### 19.1. AI / Data Science Checklist
 
-- [ ] Source records/documents/features/embeddings được map nhãn/lineage và source ACL.
-- [ ] RAG retrieval filter theo verified actor/tenant/purpose/recipient trước khi gửi model.
-- [ ] Tool calls tới database/file/vendor API có backend action-level authorization và field projection.
-- [ ] Training/evaluation/fine-tuning purposes/recipients có approval riêng, không tận dụng purpose vận hành mặc định.
-- [ ] Prompts, completions, tool outputs, vector metadata và model debug logs có sink/retention policies.
-- [ ] Derived embedding, hash, small-cohort aggregate, risk score không auto-declassified Public.
-- [ ] Deletion/retention/correction/hold changes propagate tới index/cache/datasets khi applicable.
-- [ ] Model/provider subprocessors, region, logging/training terms, data copies và timebound contracts được review.
-- [ ] Adversarial/cross-tenant retrieval synthetic tests, positive authorized answers và denied other-tenant chunks.
-- [ ] Output redaction/permission-sensitive response tests bổ trợ, không thay input minimization.
-- [ ] “Xóa training CSV” không được tuyên bố model unlearning; limitations/retirement path rõ.
-- [ ] New tools/model provider/index version trigger review, runtime evidence không stale.
+- [ ] Source records/documents/features/embeddings map labels/lineage and source ACLs.
+- [ ] RAG retrieval filters by verified actor/tenant/purpose/recipient before passing context to the model.
+- [ ] Tool calls to databases/files/vendor APIs enforce backend action-level authorization and field projection.
+- [ ] Training/evaluation/fine-tuning purposes/recipients have separate approvals rather than reusing default operational purposes.
+- [ ] Prompts, completions, tool outputs, vector metadata, and model debug logs have sink/retention policies.
+- [ ] Derived embeddings, hashes, small-cohort aggregates, and risk scores are not auto-declassified as Public.
+- [ ] Deletion/retention/correction/hold changes propagate to indexes/caches/datasets where applicable.
+- [ ] Model/provider subprocessors, regions, logging/training terms, data copies, and timebound contracts are reviewed.
+- [ ] Synthetic adversarial/cross-tenant retrieval tests verify positive authorized answers and deny other-tenant chunks.
+- [ ] Output redaction/permission-sensitive response tests supplement rather than replace input minimization.
+- [ ] "Deleting a training CSV" is never claimed as model unlearning; limitations/retirement paths are explicit.
+- [ ] New tools/model providers/index versions trigger reviews so runtime evidence does not go stale.
 
-### 19.2. Data label trong index metadata không thay ACL
+### 19.2. Data Labels in Index Metadata Do Not Replace ACLs
 
-Nếu vector index chứa label=Restricted nhưng retrieval query không dùng tenant/document rights, nhãn chỉ là trang trí. Kiểm actual retrieved chunks và tool output trước model.
+If a vector index stores `label=Restricted` while the retrieval query ignores tenant/document rights, the label is purely decorative. Verify actual retrieved chunks and tool outputs before they reach the model.
 
-## 20. Production checklist: test data, CI, backup, retention và xóa
+## 20. Production Checklist: Test Data, CI, Backup, Retention, and Deletion
 
-Cấu hình release có thể đúng mà các bản sao đã tạo trong quá trình xây dựng/vận hành vẫn chứa dữ liệu thừa. Đây là một nhóm **lifecycle gates** không được đóng bằng nhãn của primary source.
+Release configuration may look right while copies created during build/operations still contain excess data. These form a set of **lifecycle gates** that cannot be closed by primary source labels alone.
 
-### 20.1. Nonproduction/test
+### 20.1. Nonproduction / Test
 
-- [ ] Synthetic-by-default; không copy production records tùy ý.
-- [ ] Nếu dùng real data thật sự cần, có purpose/scope/access/expiry/approval và copy ledger.
-- [ ] CI logs, screenshots/video, heap dumps, test reports, artifact caches và developer laptops được review.
-- [ ] Synthetic identifiers/credentials không được route ra production SMS/email/payments.
-- [ ] Debug feature flags/logging interceptors không làm raw capture khi deploy.
-- [ ] Test data cleanup có actual verification và exception/hold handling.
+- [ ] Synthetic-by-default; never arbitrarily copy production records.
+- [ ] If real data is strictly required, enforce purpose/scope/access/expiry/approval and a copy ledger.
+- [ ] CI logs, screenshots/videos, heap dumps, test reports, artifact caches, and developer laptops are reviewed.
+- [ ] Synthetic identifiers/credentials are never routed to production SMS/email/payment gateways.
+- [ ] Debug feature flags/logging interceptors do not leave raw capture enabled on deploy.
+- [ ] Test data cleanup has actual verification plus exception/hold handling.
 
-### 20.2. Backup/restore/retention/deletion
+### 20.2. Backup / Restore / Retention / Deletion
 
-- [ ] Record-family retention policy và source event anchor đúng, không reset tùy tiện từ importedAt.
-- [ ] Scheduled disposition jobs chạy, failed batches/partial scans có owner/alert.
-- [ ] Legal holds có authority/scope/access restrictions và release process.
-- [ ] Source delete/correction và rights requests propagate tới applicable copies/recipients.
-- [ ] Backups/replicas/snapshots/object versions/DLQ/cache/warehouse/SaaS có inventory.
-- [ ] Immutable backup được bảo vệ và giữ theo approved retention; không xóa key để làm đẹp KPI.
-- [ ] Restore thực hiện current label, ACL, hold, tombstones/corrections trước khi serve.
-- [ ] Deletion API accepted không thành verified erased; per-copy outcomes phản ánh thực tế.
-- [ ] Retention/deletion/restore tests chạy trong isolated environment với controls đúng.
-- [ ] Copy ledger states: VERIFIED_DISPOSED, VERIFIED_RESTRICTED, PENDING, FAILED, HELD, UNKNOWN.
-- [ ] Data subjects/obligations có deadlines từ nguồn thẩm quyền, không tự dùng chu kỳ giả.
-- [ ] Debug exports, quarantine, evidence vault cũng có retention/purge plans.
+- [ ] Record-family retention policies and source event anchors are accurate rather than arbitrarily resetting at `importedAt`.
+- [ ] Scheduled disposition jobs run reliably; failed batches/partial scans have owners/alerts.
+- [ ] Legal holds define authority/scope/access restrictions and release workflows.
+- [ ] Source deletions/corrections and rights requests propagate to applicable copies/recipients.
+- [ ] Backups/replicas/snapshots/object versions/DLQs/caches/warehouses/SaaS copies are inventoried.
+- [ ] Immutable backups are protected and kept per approved retention; never delete keys just to make KPIs look clean.
+- [ ] Restores enforce current labels, ACLs, holds, and tombstones/corrections before serving traffic.
+- [ ] Accepted deletion API calls do not equal verified erasure; per-copy outcomes reflect reality.
+- [ ] Retention/deletion/restore tests run in isolated environments with proper controls.
+- [ ] Copy ledger states: `VERIFIED_DISPOSED`, `VERIFIED_RESTRICTED`, `PENDING`, `FAILED`, `HELD`, `UNKNOWN`.
+- [ ] Data subject/obligation deadlines come from authoritative sources rather than invented cadences.
+- [ ] Debug exports, quarantines, and evidence vaults also maintain retention/purge plans.
 
-### 20.3. Không yêu cầu “xóa tất cả” trái hold hoặc recovery
+### 20.3. Do Not Demand "Delete Everything" Against Holds or Recovery Needs
 
-Classification/minimization không phải lý do phá legal hold, audit integrity hoặc Availability. Báo ràng buộc và outcome riêng, dùng scoped access/restore gates thay vì destructive action tùy tiện.
+Classification/minimization is never a license to break legal holds, audit integrity, or Availability. Report constraints and outcomes separately, using scoped access/restore gates rather than arbitrary destructive actions.
 
-## 21. Mô hình release assurance: từ label đến bằng chứng
+## 21. Release Assurance Model: From Label to Evidence
 
-Production gate phải nối ba vùng: **control plane** (catalog/policy/IAM config), **data plane** (actual request/response/egress/storage) và **assurance plane** (tests/evidence/review/monitor). Nếu một vùng bị bỏ, status “đã áp” có thể là false green.
+A production gate must connect three planes: the **control plane** (catalog/policy/IAM config), the **data plane** (actual requests/responses/egress/storage), and the **assurance plane** (tests/evidence/reviews/monitoring). Omitting any plane turns an "enforced" status into a false green.
 
 ~~~mermaid
 flowchart TD
@@ -647,66 +647,66 @@ flowchart TD
     M --> L
 ~~~
 
-### 21.1. Control plane có thể đang lạc hậu
+### 21.1. The Control Plane May Be Stale
 
-Catalog đã nâng label Restricted nhưng deployed PEP còn dùng taxonomy v2; cloud object tags không được IAM policy tham chiếu; retention schedule trong wiki không có executor. Version pinning và runtime readback giúp phát hiện.
+The catalog upgraded a label to Restricted while the deployed PEP still runs taxonomy v2; cloud object tags are unreferenced by IAM policies; a wiki retention schedule has no executor. Version pinning and runtime readback uncover these gaps.
 
-### 21.2. Data plane có thể có đường phụ
+### 21.2. The Data Plane May Have Side Paths
 
-Một route chính đạt test, nhưng legacy v1/error handler, GraphQL, signed URL hoặc external cache vẫn phát raw. Evidence phải chỉ ra paths đã/ chưa được quan sát, không gộp chung PASS.
+A primary route passes tests while a legacy v1/error handler, GraphQL resolver, signed URL, or external cache still emits raw data. Evidence must specify which paths were and were not observed instead of merging everything into PASS.
 
-### 21.3. Assurance không thay control
+### 21.3. Assurance Does Not Replace Controls
 
-Một kiểm thử 403 thành công là chứng cứ cho tested actor/resource/action, không phải security enforcement ở mọi thời điểm. Giữ continuous monitoring và revalidation triggers.
+A successful 403 test proves behavior for the tested actor/resource/action, not security enforcement for all time. Maintain continuous monitoring and revalidation triggers.
 
-## 22. Hợp đồng control obligation ở production
+## 22. Production Control Obligation Contract
 
-Một **control obligation** là đơn vị kiểm được: *trong scope phiên bản này, với nhãn/resource/purpose/actor/action/recipient này, PEP bắt buộc tạo hiệu ứng nào và verifier kiểm bằng cách gì?*
+A **control obligation** is the testable unit: *within this version scope, for this label/resource/purpose/actor/action/recipient, what effect must the PEP enforce and how does the verifier prove it?*
 
-| Thuộc tính | Ví dụ | Lưu ý |
+| Attribute | Example | Note |
 |---|---|---|
-| obligationRef | OBL-STATUS-EXPORT-07 | Opaque, stable identity |
-| subjectRef / version | ORDER_STATUS_API_V3 | Không bỏ qua v1 đang active |
-| fieldRef | RECIPIENT_PHONE | Canonical semantic identity |
-| labelRef / state | CONFIDENTIAL / VERIFIED | Trusted owner, version |
-| purposeRef | VIEW_DELIVERY_STATUS | Narrow and approved |
-| actorProfileRef | AUTHENTICATED_ORDER_OWNER | Server-verified |
-| resourceScopeRef | ORDER_TENANT_RECORD_SCOPE | No cross-tenant |
-| actionRef | VIEW_STATUS | Distinct from EXPORT_RAW |
-| recipientRef | CUSTOMER_BROWSER | Not internal worker |
-| expectedEffect | OMIT | Could MASK/DENY/ALLOW_MINIMAL |
-| policyVersionRef | LABEL_CONTROLS_V3 | Compare with deployment |
-| pepRef / version | STATUS_API_SERIALIZER_V5 | Implemented component |
-| evidencePlanRef | TEST_STATUS_NO_PHONE_V4 | Positive/negative tests |
-| requiredSinkRefs | API, gateway logs, cache | Scope explicit |
-| retention/holdRefs | Lifecycle rule IDs | Per-copy constraints |
-| lastVerifiedAt | UTC timestamp | Freshness |
-| verificationState | VERIFIED_IN_SCOPE | Not a client-supplied bool |
-| exceptionRef | Timebound approved waiver | Separate risk status |
-| ownerRoleRef | App + data owner | Accountability |
+| `obligationRef` | `OBL-STATUS-EXPORT-07` | Opaque, stable identity |
+| `subjectRef` / version | `ORDER_STATUS_API_V3` | Do not skip active v1 |
+| `fieldRef` | `RECIPIENT_PHONE` | Canonical semantic identity |
+| `labelRef` / state | `CONFIDENTIAL / VERIFIED` | Trusted owner, version |
+| `purposeRef` | `VIEW_DELIVERY_STATUS` | Narrow and approved |
+| `actorProfileRef` | `AUTHENTICATED_ORDER_OWNER` | Server-verified |
+| `resourceScopeRef` | `ORDER_TENANT_RECORD_SCOPE` | No cross-tenant |
+| `actionRef` | `VIEW_STATUS` | Distinct from `EXPORT_RAW` |
+| `recipientRef` | `CUSTOMER_BROWSER` | Not internal worker |
+| `expectedEffect` | `OMIT` | Could be MASK/DENY/ALLOW_MINIMAL |
+| `policyVersionRef` | `LABEL_CONTROLS_V3` | Compare with deployment |
+| `pepRef` / version | `STATUS_API_SERIALIZER_V5` | Implemented component |
+| `evidencePlanRef` | `TEST_STATUS_NO_PHONE_V4` | Positive/negative tests |
+| `requiredSinkRefs` | `API, gateway logs, cache` | Scope explicit |
+| `retention/holdRefs` | Lifecycle rule IDs | Per-copy constraints |
+| `lastVerifiedAt` | UTC timestamp | Freshness |
+| `verificationState` | `VERIFIED_IN_SCOPE` | Not a client-supplied bool |
+| `exceptionRef` | Timebound approved waiver | Separate risk status |
+| `ownerRoleRef` | App + data owner | Accountability |
 
-### 22.1. Unit phải ổn định
+### 22.1. Units Must Be Stable
 
-Một field có thể cần 4 obligations: API output, export worker, Kafka event và APM logs. Đếm số nghĩa vụ kiểm soát khác với số unique labeled fields; báo riêng.
+One field may require 4 obligations: API output, export worker, Kafka event, and APM logs. Counting control obligations differs from counting unique labeled fields; report them separately.
 
-### 22.2. Obligation có thể là deny hoặc allow
+### 22.2. Obligations Can Be Deny or Allow
 
-Đối với account không có quyền, expected effect DENY; đối với assigned courier, expected effect ALLOW_RAW trong đúng task; với customer status, expected effect OMIT. Chỉ đếm denied requests không đủ đánh đúng.
+For an unauthorized account, the expected effect is `DENY`; for an assigned courier, the expected effect is `ALLOW_RAW` within the right task; for customer status, the expected effect is `OMIT`. Counting only denied requests is insufficient to judge correctness.
 
-### 22.3. Materialize expected obligations từ inventory
+### 22.3. Materialize Expected Obligations From Inventory
 
-Nếu một source không có obligation row do connector mất quyền hoặc policy materializer bỏ sót, dashboard không được hiện 100%. Tập expected phải xuất từ approved inventory+policy chứ không chỉ từ các tests đã chạy.
+If a source lacks an obligation row because a connector lost permissions or the policy materializer missed it, dashboards must not show 100%. The expected set must be generated from approved inventory + policy rather than only from executed tests.
 
-## 23. Mẫu evidence manifest JSON cho sign-off
+## 23. Sample Evidence Manifest JSON for Sign-Off
 
-Một manifest production giữ **metadata-only** để mô tả kết quả tests và lỗ hổng coverage. Không chứa real customer data hoặc signed direct-download link.
+A production manifest remains **metadata-only** to describe test outcomes and coverage gaps. It must never contain real customer data or direct-download signed links.
 
 ~~~json
 {
   "releaseGateRef": "REL-GATE-DEMO-2026-006",
   "serviceName": "SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION",
-  "moduleChapter": "Checklist production",
-  "lesson": "Đã áp control theo label",
+  "moduleChapter": "Production Checklist",
+  "lesson": "Label-Based Controls Enforced",
   "environment": "production",
   "releaseVersionRef": "order-api-deployment-demo-v5",
   "policyVersionRef": "LABEL_CONTROLS_V3",
@@ -760,33 +760,33 @@ Một manifest production giữ **metadata-only** để mô tả kết quả tes
 }
 ~~~
 
-### 23.1. Chỉ dẫn đọc manifest
+### 23.1. How to Read the Manifest
 
-9/12 = 75% verified obligations trong exact scope này, **không** là 75% dữ liệu cá nhân được bảo vệ; 3 obligations chưa verified và một external copy Unknown. Nếu risk owner chưa quyết, releaseDecision là pending, không tự GO.
+9/12 = 75% verified obligations within this exact scope, **not** 75% of personal data protected; 3 obligations remain unverified and one external copy is Unknown. If the risk owner has not decided, `releaseDecision` stays pending rather than auto-GO.
 
-### 23.2. JSON không phải authority từ client
+### 23.2. JSON Is Not Client Authority
 
-Code review/CI có thể tạo proposed facts, nhưng trusted evaluator và authorized reviewer phải ký/ghi quyết định. Không cho caller POST "verifiedObligations=12" và lập tức unlock deployment.
+Code review/CI may emit proposed facts, but a trusted evaluator and authorized reviewer must sign/record the decision. Never allow a caller to POST `verifiedObligations=12` and immediately unlock deployment.
 
-### 23.3. Evidence ref phải được bảo vệ
+### 23.3. Evidence Refs Must Be Protected
 
-Opaque refs trỏ tới evidence vault có actor/tenant/purpose checks, audit/export controls và retention. Một URL bearer dài hạn có thể tự tạo rò dữ liệu governance.
+Opaque refs point to an evidence vault enforcing actor/tenant/purpose checks, audit/export controls, and retention. A long-lived bearer URL can itself leak governance data.
 
-### 23.4. Không hứa universal verification
+### 23.4. Do Not Promise Universal Verification
 
-Manifest không bao phủ mọi production copy trong vũ trụ; list planned sources, scan capabilities và explicit Unknown, giữ provenance.
+A manifest does not cover every production copy in the universe; list planned sources, scan capabilities, and explicit Unknowns while preserving provenance.
 
-## 24. YAML policy mẫu: gate label-to-control
+## 24. Sample YAML Policy: Label-to-Control Gate
 
-YAML là **quy tắc minh họa**; khi dùng thực phải có authorizing governance, parser/evaluator/PEP integrations, versioned deployment, tests, alerts và exception workflow. Không phải cứ commit file này là protections tự xuất hiện.
+YAML serves as **illustrative rules**; real usage requires authorizing governance, parser/evaluator/PEP integrations, versioned deployments, tests, alerts, and exception workflows. Simply committing this file does not magically create protections.
 
 ~~~yaml
 policy_id: PRODUCTION_LABEL_CONTROL_GATE_EXAMPLE
 version: 3
 approval_state: illustrative_not_approved
 service_name: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Checklist production
-lesson: Đã áp control theo label
+chapter: Production Checklist
+lesson: Label-Based Controls Enforced
 
 governance:
   source_inventory_ref: APPROVED_SOURCE_AND_COPY_INVENTORY
@@ -911,21 +911,21 @@ monitoring:
   last_verified_at_and_source_health: required
 ~~~
 
-### 24.1. YAML tags không tạo security
+### 24.1. YAML Tags Do Not Create Security
 
-Một object có nhãn Restricted nhưng cloud IAM không sử dụng tag thì không được bảo vệ. YAML chỉ mô tả expected obligations; verifier phải test PEP.
+An object tagged Restricted whose cloud IAM does not reference the tag remains unprotected. YAML describes expected obligations only; the verifier must test the PEP.
 
-### 24.2. Hạn chế blanket deny
+### 24.2. Limiting Blanket Denies
 
-Nếu PEP fail, không tự ALLOW_RAW; policy có thể có approved limited fallback giữ safety/Availability. Mục tiêu đúng là đúng dữ liệu cho đúng action, không phải mọi request bị deny.
+If a PEP fails, never default to `ALLOW_RAW`; policy may define an approved limited fallback preserving safety/Availability. The real goal is the right data for the right action, not denying every request.
 
-### 24.3. Không hardcode legal deadlines
+### 24.3. Do Not Hardcode Legal Deadlines
 
-YAML dùng policy registry refs vì retention/deletion/incident deadlines phụ thuộc applicable law/contracts/approved schedules, không mặc định một số ngày trong bài học.
+The YAML uses policy registry refs because retention/deletion/incident deadlines depend on applicable laws/contracts/approved schedules rather than defaulting to a fixed day count from a lesson.
 
-## 25. PostgreSQL: source, nhãn, obligations và evidences
+## 25. PostgreSQL: Sources, Labels, Obligations, and Evidence
 
-Mẫu PostgreSQL dưới minh họa cấu trúc đủ để truy vấn “nhãn đã có nhưng PEP chưa verified?”. Production cần composite tenant keys/FKs, RLS/ABAC, typed enums/constraints, audit events, indexes, idempotent ingestion, migration/versioning và retention của evidence.
+The PostgreSQL schema below illustrates structures sufficient to query "labels present but PEP unverified?". Production requires composite tenant keys/FKs, RLS/ABAC, typed enums/constraints, audit events, indexes, idempotent ingestion, migrations/versioning, and evidence retention.
 
 ~~~sql
 CREATE TABLE production_data_assets (
@@ -1002,25 +1002,25 @@ CREATE TABLE production_release_decisions (
 );
 ~~~
 
-### 25.1. Một control per exact profile/PEP
+### 25.1. One Control per Exact Profile/PEP
 
-Một source field có thể có nhiều obligation rows cho API output, export, event/log và derived copies. Nếu tất cả gộp một row “DATA_CONFIDENTIAL”, không thể biết PEP nào thiếu.
+A single source field may have multiple obligation rows covering API output, exports, events/logs, and derived copies. Merging everything into a single `DATA_CONFIDENTIAL` row makes it impossible to tell which PEP is missing.
 
-### 25.2. Tenant correctness chưa được enforce đầy đủ trong ví dụ
+### 25.2. Tenant Correctness Is Not Fully Enforced in This Example
 
-Foreign keys chỉ theo asset_ref/obligation_ref không ràng child.tenant==parent. Production cần composite tenant keys, trusted actor context, RLS và authorization; đừng cho request tự chọn tenant.
+Foreign keys solely on `asset_ref`/`obligation_ref` do not enforce `child.tenant == parent`. Production needs composite tenant keys, trusted actor context, RLS, and authorization; never allow requests to self-select tenants.
 
-### 25.3. Write access tới verification phải tách
+### 25.3. Separate Write Access to Verification
 
-Client/service developer không tự ghi verification_state=VERIFIED; cần trusted evaluator/verifier và append-only audit/provenance. Một bảng DB không biến evidence thiếu thành evidence thật.
+Client/service developers must not write `verification_state=VERIFIED` directly; require a trusted evaluator/verifier and append-only audit/provenance. A database table cannot turn missing evidence into real evidence.
 
-### 25.4. Evidence và catalog cũng có data lifecycle
+### 25.4. Evidence and Catalogs Also Have a Data Lifecycle
 
-Field names, recipient IDs, bug details có thể tiết lộ hệ thống nhạy cảm; apply reader/export authorization, retention/hold và no raw samples.
+Field names, recipient IDs, and bug details can expose sensitive system internals; apply reader/export authorization, retention/holds, and prohibit raw samples.
 
-## 26. SQL: tìm label có nhưng control chưa verified
+## 26. SQL: Finding Labeled Data Without Verified Controls
 
-Truy vấn dưới lấy **current qualifying verification** trong một authorized tenant/scope và current deployment/policy. Nếu không có verification hoặc không đủ freshness/health thì report chưa verified. Nó không tự chứng minh exploitability.
+The query below retrieves the **current qualifying verification** within an authorized tenant/scope and current deployment/policy. If verification is absent or lacks freshness/health, it reports unverified. It does not by itself prove exploitability.
 
 ~~~sql
 WITH current_evidence AS (
@@ -1066,21 +1066,21 @@ WHERE a.tenant_scope_ref = :authorized_tenant_scope_ref
 ORDER BY o.action_ref, o.asset_ref;
 ~~~
 
-### 26.1. Latest per deployment không đủ cho all paths
+### 26.1. Latest per Deployment Is Insufficient for All Paths
 
-Nếu một obligation cần multiple distinct actor/path/sink tests, thiết kế verification facts hoặc requirement subdivisions tương ứng. Một test success path không overwrite failure ở error path.
+If an obligation requires multiple distinct actor/path/sink tests, model verification facts or requirement subdivisions accordingly. A passing success-path test must not overwrite a failure on the error path.
 
-### 26.2. Policy version/target scope pinning
+### 26.2. Policy Version and Target Scope Pinning
 
-Query lọc current_policy_ref nhưng verification table chưa lưu policyVersion riêng; production cần binding qua obligation revision và immutable evidence to policy/version, không dùng stale result từ old rule.
+The query filters on `current_policy_ref`, yet the verification table does not store `policyVersion` separately; production needs binding via obligation revisions and immutable evidence tied to policy/version rather than reusing stale results from older rules.
 
-### 26.3. Empty output chưa phải all good
+### 26.3. Empty Output Does Not Mean All Is Good
 
-Nếu expected obligation materializer lỗi khiến bảng production_control_obligations rỗng, truy vấn sẽ trả 0; phải đối chiếu expected population từ inventory+approved policy riêng.
+If the expected obligation materializer fails and leaves `production_control_obligations` empty, this query returns 0 rows; reconcile separately against the expected population from inventory + approved policy.
 
-## 27. SQL: reconciliation expected vs materialized controls
+## 27. SQL: Reconciling Expected vs Materialized Controls
 
-Một view governed_expected_production_obligations phải được tạo **từ inventory và policy** chứ không được suy từ bảng obligation đã insert. Ví dụ truy vấn tìm thiếu materialization:
+A `governed_expected_production_obligations` view must be built **from inventory and policy**, not inferred from already-inserted obligation rows. Example query detecting missing materializations:
 
 ~~~sql
 SELECT
@@ -1102,21 +1102,21 @@ WHERE e.tenant_scope_ref = :authorized_tenant_scope_ref
   AND o.obligation_ref IS NULL;
 ~~~
 
-### 27.1. Source/connector 403 vẫn trong expected population
+### 27.1. A 403 Source/Connector Remains in the Expected Population
 
-Một unobservable SaaS source hoặc OCR-unsupported attachment không tự bị loại khỏi scope. Tạo Unknown/coverage gap với owner và risk review.
+An unobservable SaaS source or OCR-unsupported attachment does not automatically leave scope. Create an Unknown/coverage gap with an owner and risk review.
 
-### 27.2. Decommission/copy consistency
+### 27.2. Decommission and Copy Consistency
 
-Primary source đã decommission nhưng exported historical copies/backup còn retention obligations. Reconciliation cần source/copy distinction và effective date, tránh drop obligations sớm.
+A primary source may be decommissioned while exported historical copies/backups still carry retention obligations. Reconciliation requires source/copy distinction and effective dates to avoid dropping obligations prematurely.
 
-### 27.3. No policy match cũng là gap
+### 27.3. No Policy Match Is Also a Gap
 
-Nếu label mới được tạo nhưng evaluator chưa biết mapping to PEP, expected rule gap phải xuất hiện như finding. Không ngầm cấp default ALLOW.
+If a new label is created before the evaluator knows how to map it to a PEP, the expected rule gap must surface as a finding. Never implicitly grant default `ALLOW`.
 
-## 28. SQL: sample snapshot readiness breakdown
+## 28. SQL: Sample Snapshot Readiness Breakdown
 
-Dùng counts trên obligations đã materialized với qualified current evidence, đồng thời báo expected-vs-actual riêng:
+Use counts over materialized obligations with qualified current evidence, while reporting expected-vs-actual separately:
 
 ~~~sql
 WITH qualified AS (
@@ -1157,21 +1157,21 @@ GROUP BY o.action_ref, o.expected_effect
 ORDER BY o.action_ref;
 ~~~
 
-### 28.1. Tránh coi snapshot gauge là event count
+### 28.1. Avoid Treating Snapshot Gauges as Event Counts
 
-Verified count có thể giảm sau schema/label change hoặc invalidated proof; không dùng monotonic increase() trên những snapshot counts.
+Verified counts can drop after schema/label changes or invalidated proofs; never apply monotonic `increase()` to snapshot counts.
 
-### 28.2. “100% verified” cần biết denominator
+### 28.2. "100% Verified" Requires Knowing the Denominator
 
-Với \(\lvert E\rvert\) expected obligations và \(\lvert V\rvert\) qualified verified, \(\text{coverage}=\lvert V\rvert/\lvert E\rvert\) nếu E không rỗng. Khi E rỗng, N/A; khi inventory partial, báo coverage limitation.
+Given \(\lvert E\rvert\) expected obligations and \(\lvert V\rvert\) qualified verified obligations, \(\text{coverage}=\lvert V\rvert/\lvert E\rvert\) when \(E\) is non-empty. When \(E\) is empty, report N/A; when inventory is partial, report the coverage limitation.
 
-### 28.3. Positive and negative test acceptance
+### 28.3. Positive and Negative Test Acceptance
 
-Một PEP deny mọi access có thể đạt “không lộ raw”, nhưng fail legitimate functionality. Chỉ tính VERIFIED khi **required fields available và unauthorized fields absent** theo context.
+A PEP that denies all access can achieve "no raw exposure" yet break legitimate functionality. Mark `VERIFIED` only when **required fields are available and unauthorized fields are absent** according to context.
 
-## 29. Release stages: readiness, preflight, canary, promote, rollback
+## 29. Release Stages: Readiness, Preflight, Canary, Promote, Rollback
 
-Bộ checklist cần được chạy theo state transitions, không chỉ duyệt một lần rồi không có recheck.
+The checklist must be executed across state transitions rather than signed off once without rechecks.
 
 ~~~mermaid
 flowchart TD
@@ -1194,63 +1194,63 @@ flowchart TD
 
 ### 29.1. Preflight
 
-Review data scope, owner, schema, policy version, flags, expected PEPs, nonprod test outcomes, required account permissions, active exceptions and historical copies.
+Review data scope, owner, schema, policy version, flags, expected PEPs, nonprod test outcomes, required account permissions, active exceptions, and historical copies.
 
 ### 29.2. Canary
 
-Canary vào một cohort rõ tenant/role/context theo risk; test actual deployed DTO/ACL/logs/export sinks, không chỉ HTTP 200. Không bật debug raw payload để chụp evidence.
+Canary into a defined tenant/role/context cohort based on risk; test actual deployed DTOs/ACLs/logs/export sinks rather than just HTTP 200. Never enable debug raw payload logging to capture evidence.
 
-### 29.3. Promotion decision
+### 29.3. Promotion Decision
 
-Release owner cần risk review/ref, current evidence, open critical findings, rollback plan, proper approvals, monitoring coverage. “CI xanh” có thể chưa đủ với cloud IAM hoặc SaaS permissions thay đổi sau deploy.
+The release owner needs the risk review/ref, current evidence, open critical findings, rollback plan, proper approvals, and monitoring coverage. "Green CI" may be insufficient if cloud IAM or SaaS permissions changed post-deploy.
 
-### 29.4. Rollback không quay lại chính sách lỗi thời
+### 29.4. Rollbacks Must Not Revert to Stale Policies
 
-Rollback code có thể tái mở old API trả raw/role rộng. Trước/ sau rollback, reapply current policy labels, access, holds, deletion/correction tombstones và source/target schema compatible gates.
+Rolling back code can reopen old APIs serving raw data or broad roles. Before/after rollback, reapply current policy labels, access rules, holds, deletion/correction tombstones, and source/target schema compatibility gates.
 
-### 29.5. Disable unsafe feature thay vì dừng mọi thứ khi có thể
+### 29.5. Disable Unsafe Features Instead of Halting Everything When Possible
 
-Nếu chỉ raw export có lỗi, policy-approved feature flag có thể tắt export trong khi minimal status vẫn hoạt động; cần bảo đảm mọi entrypoint đều tắt và test.
+If only raw export is broken, a policy-approved feature flag can disable export while minimal status keeps working; ensure all entrypoints are disabled and tested.
 
-## 30. Exception và sign-off package trước production
+## 30. Exceptions and Pre-Production Sign-Off Package
 
-### 30.1. Thông tin bắt buộc của exception
+### 30.1. Required Exception Information
 
-exceptionRef, affected subject/action/recipient/PEP, reason, residual risk, compensating control, owner, approver authority, approvedAt, expiresAt, revalidation trigger, evidenceRef và rollback/termination plan.
+`exceptionRef`, affected subject/action/recipient/PEP, reason, residual risk, compensating control, owner, approver authority, `approvedAt`, `expiresAt`, revalidation trigger, `evidenceRef`, and rollback/termination plan.
 
-### 30.2. Không “waive Unknown” không giới hạn
+### 30.2. Do Not "Waive Unknowns" Indefinitely
 
-Nếu chưa biết external SaaS có raw copies hay không, exception có thể ghi limitation/risk owner và follow-up, nhưng không chuyển trạng thái unknown thành verified disposed hoặc compliant.
+If it is unknown whether an external SaaS retains raw copies, an exception can document the limitation/risk owner and follow-up, but it must not convert Unknown into verified disposed or compliant.
 
-### 30.3. Sign-off record
+### 30.3. Sign-Off Record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
 | Release/source/policy refs | Exact deployment/data profile/version |
-| Data owners | Classification, purpose and necessary fields |
+| Data owners | Classification, purpose, and necessary fields |
 | System/PEP owners | API, DB, export, event, log, cloud, AI, backup |
 | Tester/verifier | Identity and independent role where required |
 | Passed tests | Scoped positive/negative/data-plane evidence |
-| Open findings | Risk tier, owner, duePolicyRef, containment |
+| Open findings | Risk tier, owner, `duePolicyRef`, containment |
 | Unknown/partial | Unsupported sources, vendor limitations |
 | Copy dispositions | Verified, Pending, Held, Unknown per scope |
 | Exception | Authority, justification, expiry, controls |
 | Go/no-go decision | GO/NO_GO/CONDITIONAL with exact meaning |
 | Observability | Alerts, source health, drift detectors |
-| Rollback | Safe rollback, restore and tombstone checks |
+| Rollback | Safe rollback, restore, and tombstone checks |
 | Next review | Periodic/event triggers |
 
-### 30.4. No-go phải tạo một hành động cụ thể
+### 30.4. No-Go Must Trigger Concrete Action
 
-Một status BLOCK không chỉ nằm trên dashboard. Cần assigned remediation, owner, priority, gate recheck criteria và update tới release plan theo process.
+A `BLOCK` status cannot just sit on a dashboard. It requires assigned remediation, owner, priority, gate recheck criteria, and updates to the release plan per process.
 
-### 30.5. Có thể Go with an authorized exception nhưng không biến nó thành PASS
+### 30.5. Going Live With an Authorized Exception Does Not Make It PASS
 
-Nếu production change có waiver hợp lệ thì report CONDITIONAL/RISK_ACCEPTED_IN_SCOPE kèm residual risk; compliance outcome vẫn phải phân biệt khỏi verified enforcement.
+If a production change carries a valid waiver, report `CONDITIONAL`/`RISK_ACCEPTED_IN_SCOPE` with residual risk; the compliance outcome must still be distinguished from verified enforcement.
 
-## 31. Java 17: release gate từ trusted facts và chứng cứ runtime
+## 31. Java 17: Release Gate From Trusted Facts and Runtime Evidence
 
-Một gate có thể giúp ngăn tình huống “label có nhưng control chưa chạy” bằng cách so **trusted label**, **binding tới PEP**, **actual runtime verification**, **necessary business behavior** và **scope/copy limitations**. Mẫu thuần Java dưới không truy cập production; facts phải được nạp từ approved registries và verification adapters.
+A gate helps prevent "labeled but un-enforced" gaps by comparing **trusted labels**, **PEP bindings**, **actual runtime verification**, **necessary business behavior**, and **scope/copy limitations**. The pure Java example below does not access production directly; facts must be loaded from approved registries and verification adapters.
 
 ~~~java
 import java.util.Objects;
@@ -1376,25 +1376,25 @@ public final class ProductionLabelControlGate {
 }
 ~~~
 
-### 31.1. Gate này cố tình không có automatic waiver
+### 31.1. This Gate Intentionally Has No Automatic Waiver
 
-Trường hợp copy inventory partial có thể được risk owner chấp thuận trong quy trình ngoại lệ **riêng**, nhưng không làm hàm trả READY. Production evaluator có thể lưu một quyết định CONDITIONAL_RELEASE được authority ký; không biến một incomplete copy inventory thành true giả.
+A partial copy inventory can be approved by the risk owner in a **separate** exception workflow, but it must not make this function return READY. The production evaluator may store a `CONDITIONAL_RELEASE` decision signed by the proper authority; never turn an incomplete copy inventory into a fake `true`.
 
-### 31.2. Booleans là kết quả kiểm, không phải client fields
+### 31.2. Booleans Are Inspection Outcomes, Not Client Fields
 
-Đừng cho frontend hoặc CI user tự gửi actualDeniedPathsRejected=true; adapters phải đọc current deployment configs, contract test reports và target effective permissions. Cần evidence provenance, actor, time và limitations.
+Never let the frontend or a CI user pass `actualDeniedPathsRejected=true`; adapters must read current deployment configs, contract test reports, and target effective permissions. Include evidence provenance, actor, timestamp, and limitations.
 
-### 31.3. Gate không thay PEP tại request runtime
+### 31.3. The Gate Does Not Replace Runtime Request PEPs
 
-Một release assessment PASS không tự deny một HTTP request sai quyền. Actual API, export, broker, cloud và restore services vẫn phải kiểm policy trên từng action.
+A passing release assessment does not automatically deny an unauthorized HTTP request. Actual APIs, exports, brokers, cloud storage, and restore services must still evaluate policy on every action.
 
-### 31.4. Scope của lỗi cần đủ chi tiết
+### 31.4. Failure Scope Needs Sufficient Detail
 
-Lý do UNAPPROVED_DATA_ACCESS_OR_EGRESS cho biết gate fail, nhưng remediation finding phải mang obligationRef, source/target/actor/action, tested path/version, severity và safe evidenceRef, không raw sample.
+`UNAPPROVED_DATA_ACCESS_OR_EGRESS` explains why the gate failed, but the remediation finding must carry `obligationRef`, source/target/actor/action, tested path/version, severity, and a safe `evidenceRef` without raw samples.
 
-## 32. Spring Boot: chuẩn bị sign-off từ trusted fact sources
+## 32. Spring Boot: Preparing Sign-Off From Trusted Fact Sources
 
-Production readiness assessment nên là workflow chỉ đọc facts từ authoritative providers. Caller được phép yêu cầu đánh giá nhưng không được tự chọn classification/owner/verification states.
+Production readiness assessment should be a workflow reading facts exclusively from authoritative providers. Callers may request an evaluation but must never self-select classification/owner/verification states.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1471,25 +1471,25 @@ public final class LabelControlReadinessService {
 }
 ~~~
 
-### 32.1. Spring dependency injection
+### 32.1. Spring Dependency Injection
 
-ProductionLabelControlGate cần được đăng ký thành Spring bean qua @Bean hoặc @Component; ví dụ chủ ý là logic rời, chưa phải ứng dụng runnable. Hệ thật cần authentication, request validation, typed errors, tenant-aware authorization và transaction/outbox.
+`ProductionLabelControlGate` must be registered as a Spring bean via `@Bean` or `@Component`; the snippet intentionally isolates core logic rather than forming a runnable application. A real system requires authentication, request validation, typed errors, tenant-aware authorization, and transaction/outbox guarantees.
 
-### 32.2. TOCTOU và policy drift
+### 32.2. TOCTOU and Policy Drift
 
-Nhãn, role grants, release version hoặc retention rule có thể đổi giữa đọc facts và approve. Assessment phải pin snapshotRef/policyVersion, revalidate gần promotion và invalidation khi source thay, không dựa một lần đánh giá trước đó.
+Labels, role grants, release versions, or retention rules can change between reading facts and approval. Assessments must pin `snapshotRef`/`policyVersion`, revalidate close to promotion, and invalidate when sources change rather than relying on an earlier run.
 
-### 32.3. Không cho assessment endpoint tạo raw access
+### 32.3. Do Not Let the Assessment Endpoint Create Raw Access
 
-Review endpoint chỉ trả effect/reasonCode/opaque refs; detailed evidence ở vault được phân quyền riêng. Nếu user hỏi releaseGateRef của tenant khác, permission phải deny trước khi tải facts.
+The review endpoint should return only effect/reasonCode/opaque refs; detailed evidence resides in a separately authorized vault. If a user queries another tenant's `releaseGateRef`, permissions must deny before loading facts.
 
-### 32.4. Audit không tự đủ nếu thiếu data-plane proof
+### 32.4. Audit Alone Is Insufficient Without Data-Plane Proof
 
-Một dòng APPROVED trong DB là decision governance; actual PEP vẫn phải được kiểm trong production. Nếu audit write fail, workflow phải xử lý error thay vì thông báo completed giả.
+An `APPROVED` row in the DB is a governance decision; actual PEPs must still be verified in production. If an audit write fails, the workflow must handle the error instead of falsely reporting completion.
 
-## 33. JUnit: negative/positive tests cho release gate
+## 33. JUnit: Negative/Positive Tests for the Release Gate
 
-Tests sau dùng Java 17 và JUnit Jupiter. Chúng kiểm branch logic và demo fail-safe semantics, **không thay thế tests chạy trên HTTP, SQL, broker, cloud IAM và sinks thực**.
+The following tests use Java 17 and JUnit Jupiter. They verify branch logic and demonstrate fail-safe semantics, **and do not replace tests running against real HTTP, SQL, brokers, cloud IAM, and data sinks**.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1629,23 +1629,23 @@ public class ProductionLabelControlGateTest {
 }
 ~~~
 
-### 33.1. Ready chỉ là kết quả của facts trong scope
+### 33.1. Ready Is Only an Outcome of Facts Within Scope
 
-Test PASS tất cả booleans không chứng minh facts đúng. Production adapters phải có policy-version binding, authority, data-plane verification và source health; attacker không được tự set flags.
+Passing all boolean tests does not prove the facts themselves are accurate. Production adapters require policy-version binding, authority, data-plane verification, and source health; attackers must not be able to set flags themselves.
 
-### 33.2. Thêm permutation tests
+### 33.2. Add Permutation Tests
 
-Actor permitted nhưng tenant wrong, error response leaks, export raw, old event DLQ, expired hold, restored deleted record, external vendor unknown, policy cache stale, new schema field và failed copy cleanup đều cần tests ở tầng thích hợp.
+Permitted actor with wrong tenant, error response leaks, raw exports, old DLQ events, expired holds, restored deleted records, unknown external vendors, stale policy caches, new schema fields, and failed copy cleanup all require tests at the appropriate layers.
 
-### 33.3. Test quality không phụ thuộc raw PII
+### 33.3. Test Quality Must Not Depend on Raw PII
 
-Sử dụng synthetic order/customer/test secrets, tránh đẩy production identities vào test reports hoặc email. Cấu hình fake outbound SMS/email để không gửi ngoài ý muốn.
+Use synthetic orders/customers/test secrets, avoiding pushing production identities into test reports or emails. Configure fake outbound SMS/email channels so messages are never sent unintentionally.
 
-## 34. Test matrix: actor, action, resource và expected effect
+## 34. Test Matrix: Actor, Action, Resource, and Expected Effect
 
-Không dùng một principal admin duy nhất để test mọi control. Khi quyền lệ thuộc tenant, purpose, assignment, time, record hoặc channel, cần **tập context đại diện theo risk**.
+Do not use a single admin principal to test every control. When permissions depend on tenant, purpose, assignment, time, record, or channel, build a **risk-representative context set**.
 
-| Actor/action | Resource/condition | Expected effect | Test |
+| Actor / Action | Resource / Condition | Expected Effect | Test |
 |---|---|---|---|
 | Customer VIEW_STATUS | Own authorized order | ALLOW_MINIMAL | Exactly allowed fields |
 | Customer VIEW_STATUS | Other customer same tenant | DENY | No data in body/log |
@@ -1667,101 +1667,101 @@ Không dùng một principal admin duy nhất để test mọi control. Khi quy�
 | Deletion worker DELETE | Active held row | HOLD | Access remains restricted |
 | CI runner READ_PRODUCTION_DUMP | Unapproved test | DENY | Artifact/source guard |
 
-### 34.1. Positive kiểm tra Integrity/Availability
+### 34.1. Positive Tests Verify Integrity/Availability
 
-Nếu PEP deny all users thì tất cả negative tests đều xanh nhưng khách/courier không dùng được hệ thống. Mỗi critical feature cần success assertions cho đúng fields và authorized workflows.
+If a PEP denies all users, every negative test passes while customers/couriers cannot use the system. Every critical feature needs positive assertions confirming expected fields and authorized workflows.
 
-### 34.2. Error path cần riêng
+### 34.2. Error Paths Require Separate Checks
 
-Khi user sai quyền, 403 body có thể bị exception handler echo orderRef/phone. Khi SQL lỗi, stack trace/SQL bindings có thể rò. Test negative cả response và sink.
+When a user lacks permission, a 403 body might have an exception handler echo `orderRef`/phone. When SQL fails, stack traces/SQL bindings might leak. Test negative behavior on both the response and downstream sinks.
 
-### 34.3. Coverage version
+### 34.3. Coverage Versioning
 
-Mỗi test case ghim deployment/schema/policy version và sampled actor context; test API v2 không tự pass legacy v1 route, export v3 hay SaaS copy.
+Each test case pins deployment/schema/policy versions and sampled actor contexts; passing API v2 does not auto-pass a legacy v1 route, export v3, or SaaS copy.
 
-## 35. Integration và end-to-end test strategy theo lớp PEP
+## 35. Integration and End-to-End Test Strategy by PEP Layer
 
-Các unit tests mục 33 chỉ chứng minh thuật toán gate, không chứng minh **production IAM, deployed serializers, cloud policies, broker subscriptions, retention và data sinks**. Cần bộ E2E risk-based.
+The unit tests in Section 33 prove only the gate algorithm—they do not verify **production IAM, deployed serializers, cloud policies, broker subscriptions, retention, or data sinks**. Build a risk-based E2E suite.
 
-### 35.1. API, DTO và database
+### 35.1. API, DTO, and Database
 
-- Test Spring Security filters/config thực, không mock bỏ qua authorization.
+- Test real Spring Security filters/configs without mocking away authorization.
 - Success and denied requests, JSON optional/nested shapes, GraphQL, pagination, errors.
-- Runtime SQL projection, field grants/row scopes, stored procedures và ORM lazy loads.
-- BOLA cross-tenant, unauthorized same-tenant record, expired assignment and actor delegation.
-- Authenticated support masked view, separate raw reveal/export action.
-- Mass assignment không sửa được tenant, label, hold, consent hoặc internal flags.
-- Cache key/response segregation cho allowed masked/minimal/raw profiles.
-- Positive business workflow không trả null status/hỏng chức năng.
+- Runtime SQL projections, field grants/row scopes, stored procedures, and ORM lazy loads.
+- BOLA cross-tenant, unauthorized same-tenant records, expired assignments, and actor delegation.
+- Authenticated support masked view, separated from raw reveal/export actions.
+- Mass assignment cannot mutate tenant, label, hold, consent, or internal flags.
+- Cache key/response segregation across allowed masked/minimal/raw profiles.
+- Positive business workflows do not return null status or break functionality.
 
-### 35.2. Events, logs và SaaS
+### 35.2. Events, Logs, and SaaS
 
-- Event producers, broker ACL, key/header/body, DLQ và retained old versions.
-- Source/target schema evolution và CDC tombstone/replay consistency.
-- App/gateway/WAF/APM tracing và query logs không giữ raw synthetic canaries.
-- DLP modes (audit-only vs block) thử bằng safe synthetic outbound probes.
-- Cloud anonymous object access/signed-link expiry/versions; role grants actual readback.
-- External recipient approval/region, vendor copy outcomes và known limitations.
+- Event producers, broker ACLs, key/header/body, DLQ, and retained old versions.
+- Source/target schema evolution and CDC tombstone/replay consistency.
+- App/gateway/WAF/APM traces and query logs retain no raw synthetic canaries.
+- DLP modes (audit-only vs block) verified with safe synthetic outbound probes.
+- Cloud anonymous object access/signed-link expiry/versions; actual readback of role grants.
+- External recipient approvals/regions, vendor copy outcomes, and known limitations.
 
-### 35.3. AI, nonproduction và lifecycle
+### 35.3. AI, Nonproduction, and Lifecycle
 
-- RAG retrieval/source ACL và tool output trước model, cross-tenant forbidden chunks absent.
-- Training/evaluation datasets và provider purpose/retention reviewed.
-- Test/CI artifacts synthetic, dump/debug outputs không có real sensitive values.
-- Expired records disposed theo approved scope, held records protected.
-- Deleted/corrected records không tái hiện sau restore/replay/backfill.
+- RAG retrieval/source ACLs and tool outputs before reaching the model; forbidden cross-tenant chunks absent.
+- Training/evaluation datasets and provider purpose/retention reviewed.
+- Test/CI artifacts synthetic; dump/debug outputs hold no real sensitive values.
+- Expired records disposed within approved scope; held records protected.
+- Deleted/corrected records do not reappear after restore/replay/backfill.
 - Backup vault access/immutable retention and isolated restore safety.
-- Unscannable/partial sources thành UNKNOWN, có owner và follow-up.
+- Unscannable/partial sources marked `UNKNOWN`, with owner and follow-up.
 
-### 35.4. Kiểm nhân tố con người
+### 35.4. Verifying the Human Factor
 
-Policy owner approve label/necessity; security reviewer đánh effective controls; platform owner demo runtime PEP; privacy/records owner xác nhận retention/hold; release approver ký final decision. Không dùng một người tự phê duyệt mọi high-risk fields nếu SoD yêu cầu.
+The policy owner approves labels/necessity; the security reviewer assesses effective controls; the platform owner demonstrates runtime PEPs; the privacy/records owner confirms retention/holds; the release approver signs the final decision. Do not allow one person to self-approve high-risk fields when SoD requires separation.
 
-## 36. Metric contract: label control coverage phải có mẫu số đúng
+## 36. Metric Contract: Label Control Coverage Needs the Right Denominator
 
-Không lấy “tỷ lệ assets đã gắn nhãn” thay “tỷ lệ requirements được bảo vệ có bằng chứng”.
+Do not substitute "percentage of labeled assets" for "percentage of requirements with proven controls."
 
-| Metric | Tính theo scope/version | Không suy ra |
+| Metric | Computed Over Scope / Version | Do Not Infer |
 |---|---|---|
-| Verified labels | Labels có provenance/current | PEP đã chạy |
-| Expected control obligations | Approved policy×inventory×action×boundary | Số unique fields |
-| Deployed PEP obligations | Config actual release in scope | Tests đều pass |
+| Verified labels | Labels with provenance/current | PEP is running |
+| Expected control obligations | Approved policy × inventory × action × boundary | Number of unique fields |
+| Deployed PEP obligations | Config of actual in-scope release | All tests pass |
 | Qualified verified controls | Valid fresh data-plane evidence | Universal compliance |
-| Labeled but unverified | Required labeled obligations thiếu proof | Tất cả đều exploit được |
-| Proven bypasses | Actual wrong-actor/raw egress | Mọi copies đều exposed |
+| Labeled but unverified | Required labeled obligations lacking proof | All are exploitable |
+| Proven bypasses | Actual wrong-actor/raw egress | All copies exposed |
 | High-risk extra fields | Restricted/Unknown outside purpose | % risk loss |
 | Required completeness | Legitimate fields actually served | Negative security passed |
 | Unknown/partial sources | Planned scope missing visibility | Low sensitivity |
 | Evidence freshness | Verified within approved interval | Scan content 100% accurate |
-| Copy dispositions | Per-copy Verified/Pending/Held/Unknown | All external erasure |
-| Access drift | Effective grants vs approved policies | Only catalog state |
+| Copy dispositions | Per-copy Verified/Pending/Held/Unknown | Global external erasure |
+| Access drift | Effective grants vs approved policies | Catalog state alone |
 | Remediation verified | Actual readback after fix | Ticket merely Done |
 
-### 36.1. Công thức cơ bản
+### 36.1. Core Formula
 
-Với \(O\) là tập expected obligations và \(V\subseteq O\) là tập obligations được qualified verified trong **cùng snapshot/versions**:
+Where \(O\) is the set of expected obligations and \(V\subseteq O\) is the set of qualified verified obligations within **the same snapshot/versions**:
 
 \[
-C_{\mathrm{control}}=\frac{|V|}{|O|}\quad\text{khi }|O|>0.
+C_{\mathrm{control}}=\frac{|V|}{|O|}\quad\text{when }|O|>0.
 \]
 
-Nếu \(|O|=0\), hiển thị N/A, không tự đánh 100%. Nếu inventory thiếu nguồn, report thêm coverage limitation và Unknown.
+If \(|O|=0\), display N/A rather than defaulting to 100%. If inventory lacks sources, report coverage limitations and Unknowns alongside it.
 
-### 36.2. Đếm obligations khác đếm unique labels
+### 36.2. Counting Obligations Differs From Counting Unique Labels
 
-Một field phone xuất hiện ở API, export, Kafka và APM tạo ít nhất bốn control edges. Verified 3/4 không nghĩa dữ liệu “an toàn 75%”; một public export path vẫn có thể là Critical.
+A single phone field appearing in API, export, Kafka, and APM generates at least four control edges. Verifying 3/4 does not mean the data is "75% safe"; one open public export path can still be Critical.
 
-### 36.3. Control chưa verified khác proven leak
+### 36.3. Unverified Controls Differ From Proven Leaks
 
-Status PARTIAL/UNOBSERVABLE là evidence gap; confirmed unauthorized egress là proven bypass. Cả hai không được đánh fully verified, nhưng incident handling có priority khác.
+`PARTIAL`/`UNOBSERVABLE` is an evidence gap; confirmed unauthorized egress is a proven bypass. Neither may be marked fully verified, though incident handling prioritizes them differently.
 
-### 36.4. Đo cả positive functionality
+### 36.4. Measure Positive Functionality Too
 
-Nếu tất cả output 403 thì sensitive field leakage=0 nhưng legitimate customers/couriers không hoạt động. Required-field completeness, authorized action pass rate và Integrity/Availability checks là companion metrics.
+If every output returns 403, sensitive field leakage is 0, yet legitimate customers/couriers are blocked. Required-field completeness, authorized action pass rates, and Integrity/Availability checks are essential companion metrics.
 
-## 37. Prometheus/PromQL: quan sát mà không tạo dữ liệu nhạy cảm mới
+## 37. Prometheus/PromQL: Observing Without Creating New Sensitive Data
 
-Exporter chỉ xuất **tổng hợp, low-cardinality labels** như environment, boundary_type, risk_tier, verification_state và source_type. Không đưa customer IDs, phone, orderRef, raw URI, vendor secrets hoặc evidence bearer links vào time-series.
+The exporter must emit **aggregated, low-cardinality labels** such as `environment`, `boundary_type`, `risk_tier`, `verification_state`, and `source_type`. Never place customer IDs, phone numbers, `orderRef`, raw URIs, vendor secrets, or evidence bearer links into time series.
 
 ~~~text
 label_control_expected_obligations{environment="production",boundary_type="api",risk_tier="high"} 50
@@ -1775,7 +1775,7 @@ label_control_source_health{environment="production",source_type="api_contract",
 label_control_snapshot_timestamp_seconds{environment="production"} 1796040000
 ~~~
 
-### 37.1. Coverage ratio
+### 37.1. Coverage Ratio
 
 ~~~promql
 sum by (environment, boundary_type, risk_tier) (
@@ -1787,9 +1787,9 @@ sum by (environment, boundary_type, risk_tier) (
 )
 ~~~
 
-Giữ numerator/denominator cùng snapshot; một denominator absent/zero không thành 100%. Không double count all-tier series nếu đã có per-tier series.
+Keep numerator and denominator on the same snapshot; an absent/zero denominator must not yield 100%. Avoid double-counting an all-tier series if per-tier series are already present.
 
-### 37.2. Alert confirmed bypass
+### 37.2. Alert on Confirmed Bypass
 
 ~~~promql
 sum by (environment, boundary_type, risk_tier) (
@@ -1797,7 +1797,7 @@ sum by (environment, boundary_type, risk_tier) (
 ) > 0
 ~~~
 
-Alert severity route theo approved incident policy; một Restricted raw export có thể chặn promotion ngay dù average coverage gần 100%.
+Route alert severity per approved incident policy; a single Restricted raw export can block promotion immediately even when average coverage nears 100%.
 
 ### 37.3. Freshness
 
@@ -1808,50 +1808,50 @@ label_control_snapshot_timestamp_seconds{
 }
 ~~~
 
-So với approved evidence freshness SLO; không tự dùng một ngưỡng chung cho mọi source.
+Compare against the approved evidence freshness SLO rather than applying one uniform threshold to all sources.
 
-### 37.4. Gauge không là counter
+### 37.4. A Gauge Is Not a Counter
 
-Verified obligations có thể giảm khi source schema/label change hoặc tests invalidated; không dùng rate()/increase() trên snapshot gauge như throughput. Nếu muốn đếm incidents hay remediations per hour, tạo event counter idempotent riêng.
+Verified obligations can decrease when source schemas/labels change or tests are invalidated; never run `rate()`/`increase()` on snapshot gauges as throughput. To count incidents or remediations per hour, create dedicated idempotent event counters.
 
-### 37.5. Silent scanner
+### 37.5. Silent Scanners
 
-Zero leak series hoặc missing samples khi connector 403/timeout không đồng nghĩa safe. Dashboard có last healthy timestamp, expected source coverage, unknown count và alert on exporter absence.
+A zero-leak series or missing samples during a connector 403/timeout does not mean safe. Dashboards must display last healthy timestamp, expected source coverage, unknown counts, and alert on exporter absence.
 
-## 38. SLO, alert routing và residual risk reporting
+## 38. SLOs, Alert Routing, and Residual Risk Reporting
 
-Một KPI tỉ lệ cao không được che bypass quan trọng. SLO cần là target approved theo sensitivity/impact, không dùng một tỷ lệ toàn tổ chức áp cho mọi data path.
+A high percentage KPI must never hide a critical bypass. SLOs should be approved targets tailored by sensitivity/impact rather than one organization-wide percentage applied uniformly to all data paths.
 
-### 38.1. SLI gợi ý
+### 38.1. Suggested SLIs
 
-- Verified obligations theo risk tier, source/recipient boundary.
-- Critical/High control gaps và thời gian tồn tại.
-- Confirmed unapproved raw field egress, cross-tenant access.
-- Positive business flow and necessary-field completeness.
-- Unknown/partial source visibility and age of evidence.
-- Label drift, policy-version mismatch, new unreviewed fields.
-- Historical external copy Pending/Unknown and hold-aware dispositions.
+- Verified obligations by risk tier and source/recipient boundary.
+- Critical/High control gaps and their age.
+- Confirmed unapproved raw field egress and cross-tenant access.
+- Positive business flows and necessary-field completeness.
+- Unknown/partial source visibility and evidence age.
+- Label drift, policy-version mismatches, and new unreviewed fields.
+- Historical external copy Pending/Unknown counts and hold-aware dispositions.
 - Error path/log/canary compliance and source health.
 - Time to containment and independently verified remediation.
-- Exception count/expiry and repeated regressions.
+- Exception counts/expiry and repeated regressions.
 
-### 38.2. Alert ownership
+### 38.2. Alert Ownership
 
-Security on-call xử lý active public Restricted exposure; app owner xử lý DTO; IAM owner xử lý cloud/export grants; data steward kiểm Unknown labels; records owner cho retention/hold; vendor sponsor theo external copies. Không để cảnh báo thiếu người phụ trách; cảnh báo phải tới đúng workflow/priority.
+Security on-call handles active public Restricted exposure; app owners handle DTOs; IAM owners handle cloud/export grants; data stewards investigate Unknown labels; records owners handle retention/holds; vendor sponsors follow up on external copies. Never leave alerts unowned; route them to the proper workflow and priority.
 
-### 38.3. Không thưởng “số fields bị bỏ” một cách mù
+### 38.3. Do Not Blindly Reward "Fields Removed"
 
-Một status API đã minimal có thể không cần giảm thêm fields. Nếu xóa deliveryStatus để tăng KPI, Integrity/Availability hỏng; mục tiêu là necessary fields đúng, excess fields bằng 0 trong verified scope, quyền hợp lệ và source coverage.
+An already minimal status API may not need further field reductions. Dropping `deliveryStatus` to boost a KPI breaks Integrity/Availability; the goal is accurate necessary fields, zero excess fields in verified scope, valid access rights, and source coverage.
 
-### 38.4. Snapshot scope changes
+### 38.4. Snapshot Scope Changes
 
-Coverage giảm khi scanner phát hiện thêm nguồn/copies không nhất thiết là protection kém đi; báo scope delta/version, old vs new denominator và Unknown resolution.
+A drop in coverage when scanners discover additional sources/copies does not necessarily mean protection worsened; report scope delta/version, old vs new denominator, and Unknown resolution.
 
-## 39. Change triggers làm mất hiệu lực chứng cứ cũ
+## 39. Change Triggers That Invalidate Prior Evidence
 
-Một PEP được verified hôm nay có thể không còn đúng sau release rollback, schema change hoặc vendor import. Thiết kế trigger + periodic reconciliation.
+A PEP verified today may fail after a release rollback, schema change, or vendor import. Establish event triggers alongside periodic reconciliation.
 
-| Trigger | Control phải re-verify | Exposure được ngăn |
+| Trigger | Control to Re-Verify | Exposure Prevented |
 |---|---|---|
 | Source schema adds raw field | Label + DTO + query + DLP | Mass egress |
 | Label upgrade/downgrade | PDP cache, PEP, owner approval | Stale classification |
@@ -1863,128 +1863,128 @@ Một PEP được verified hôm nay có thể không còn đúng sau release ro
 | Retention/hold/deletion rule change | TTL, backups, restore | Over-retention/resurrection |
 | Source scanner outage | Coverage/health/verdict | False-green |
 | Restore/replay/backfill | Current labels, tombstones | Old raw data returned |
-| Legacy endpoint enabled | Server response/error path | Bypass due version |
+| Legacy endpoint enabled | Server response/error path | Version-based bypass |
 | Exception expiry | Action permissions and risk owner review | Permanent waiver |
 | New nonprod/preview | CI/test data and outbound endpoints | Production PII leak |
 
-### 39.1. Continuous checks không thay review
+### 39.1. Continuous Checks Do Not Replace Reviews
 
-Runtime canaries phát hiện regressions, còn periodic owner review kiểm purpose/necessity/labels/contracts. Nên có cả hai; event system có thể mất events nên cần reconciliation.
+Runtime canaries detect regressions, while periodic owner reviews verify purpose/necessity/labels/contracts. Use both; event systems can drop events, making reconciliation essential.
 
-### 39.2. Versioned decision history
+### 39.2. Versioned Decision History
 
-Nếu một override/exception đổi, giữ old approval/evidence/expiry history; không overwrite để che gap. Có remediation follow-up/independent verifier khi policy yêu cầu.
+When an override/exception changes, preserve prior approval/evidence/expiry history rather than overwriting to hide gaps. Enforce remediation follow-up and independent verification where policy requires.
 
-## 40. Fail-safe/degraded mode: PEP hoặc nguồn evidence lỗi
+## 40. Fail-Safe/Degraded Mode: When a PEP or Evidence Source Fails
 
-### 40.1. PDP/label registry unavailable
+### 40.1. PDP / Label Registry Unavailable
 
-Không tự ALLOW_RAW. Approved fallback có thể deny export/raw action hoặc phục vụ minimal pre-approved response với cache validity ngắn, tùy business safety/Availability. Test stale cache version, source policy upgrades và offline modes.
+Never default to `ALLOW_RAW`. Approved fallbacks may deny export/raw actions or serve minimal pre-approved responses using short cache TTLs, depending on business safety/Availability. Test stale cache versions, policy upgrades, and offline modes.
 
-### 40.2. DLP outage
+### 40.2. DLP Outage
 
-Nếu external raw egress phụ thuộc blocking DLP, không tự chuyển sang audit-only hoặc allow-all để không ảnh hưởng deployment. Có thể defer export hoặc route controlled exception, theo approved authority.
+If external raw egress relies on blocking DLP, do not silently switch to audit-only or allow-all to keep deployments moving. Defer exports or route through controlled exceptions per approved authority.
 
-### 40.3. Scanner/monitoring outage
+### 40.3. Scanner / Monitoring Outage
 
-Không kết luận no leak khi không thấy findings. Gate evidence=UNKNOWN, có owner/escalation, exporter/source health alert và re-evaluate khi restored.
+Do not conclude "no leak" when zero findings appear. Mark gate evidence `UNKNOWN`, assign owner/escalation, raise source-health alerts, and re-evaluate upon recovery.
 
-### 40.4. Log collector outage
+### 40.4. Log Collector Outage
 
-Không bật full HTTP payload debug để “tạm theo dõi”; retries/spool/queue có sensitivity/retention/IAM, producer allowlist vẫn giữ. Audit events necessary không bị lược bỏ trái chính sách.
+Never enable full HTTP payload debugging "temporarily to trace issues"; retries/spools/queues still carry sensitivity/retention/IAM constraints, and producer allowlists must remain enforced. Required audit events must not be dropped in violation of policy.
 
-### 40.5. Backup restore emergency
+### 40.5. Backup Restore Emergency
 
-Quy trình DR có thể cần nhanh nhưng vẫn phải restrict environment, privileged timebound identity, current ACL/hold/tombstones trước khi serve, audit và post-use review. Không bỏ PEP chỉ vì backup đã gắn nhãn.
+DR procedures may require speed, yet must still restrict environments, use privileged timebound identities, apply current ACLs/holds/tombstones before serving, log audits, and undergo post-use review. Never skip PEPs merely because a backup is labeled.
 
-### 40.6. Integration resilience tests
+### 40.6. Integration Resilience Tests
 
-Giả lập policy timeout, label conflict, connector 403/429, partial scan, event loss, broker retry, late deletion tombstone, stale service identity và partial export. Đánh controlled failure behavior và legitimate safe operations.
+Simulate policy timeouts, label conflicts, connector 403/429s, partial scans, lost events, broker retries, late deletion tombstones, stale service identities, and partial exports. Evaluate both controlled failure behavior and legitimate safe operations.
 
-## 41. Case study: kiểm release Order Status API theo nhãn
+## 41. Case Study: Label-Based Release Check for Order Status API
 
-### 41.1. Bối cảnh
+### 41.1. Context
 
-Order Service (Spring Boot), PostgreSQL, Redis, Kafka, API gateway/APM, cloud exports, partner CRM, backup vault và RAG support assistant. Data owner đã phân loại:
+Order Service (Spring Boot), PostgreSQL, Redis, Kafka, API gateway/APM, cloud exports, partner CRM, backup vault, and a RAG support assistant. The data owner classified:
 
-| Field | Label minh họa | Customer status cần? | Expected effect |
+| Field | Illustrative Label | Needed for Customer Status? | Expected Effect |
 |---|---|---|---|
-| orderRef | Internal/Linkable | Có | ALLOW_MINIMAL |
-| deliveryStatus | Internal | Có | ALLOW_MINIMAL |
-| estimatedDeliveryAt | Internal | Có | ALLOW_MINIMAL |
-| recipientName | Confidential | Không | OMIT |
-| recipientPhone | Confidential | Không | OMIT |
-| shippingAddress | Confidential | Không | OMIT |
-| customerEmail | Confidential | Không | OMIT |
-| paymentCredentialRef | Restricted | Không | OMIT |
-| supportNote | Unknown/unstructured | Không | OMIT/REVIEW |
-| internalRiskScore | Restricted/derived | Không | OMIT |
-| rawPartnerMetadata | Unknown/dynamic | Không | OMIT/REVIEW |
-| customerRef | Linkable/Internal | Không | OMIT |
+| `orderRef` | Internal/Linkable | Yes | `ALLOW_MINIMAL` |
+| `deliveryStatus` | Internal | Yes | `ALLOW_MINIMAL` |
+| `estimatedDeliveryAt` | Internal | Yes | `ALLOW_MINIMAL` |
+| `recipientName` | Confidential | No | `OMIT` |
+| `recipientPhone` | Confidential | No | `OMIT` |
+| `shippingAddress` | Confidential | No | `OMIT` |
+| `customerEmail` | Confidential | No | `OMIT` |
+| `paymentCredentialRef` | Restricted | No | `OMIT` |
+| `supportNote` | Unknown/unstructured | No | `OMIT/REVIEW` |
+| `internalRiskScore` | Restricted/derived | No | `OMIT` |
+| `rawPartnerMetadata` | Unknown/dynamic | No | `OMIT/REVIEW` |
+| `customerRef` | Linkable/Internal | No | `OMIT` |
 
-**Baseline** có 12 canonical field identities. Purpose VIEW_DELIVERY_STATUS chỉ cần 3 old fields. v2 target còn thêm một derived approved field deliveryWindow cho ETA UI, nếu có business owner approval và representation/accuracy tests.
+The **baseline** contains 12 canonical field identities. Purpose `VIEW_DELIVERY_STATUS` needs only 3 legacy fields. The v2 target also adds 1 approved derived field `deliveryWindow` for the ETA UI, provided it receives business owner approval and representation/accuracy tests.
 
-### 41.2. Nguy cơ false-green
+### 41.2. False-Green Risk
 
-Data catalog gắn nhãn toàn bộ 12 fields nhưng API v1 trả full entity. Frontend ẩn phone ở UI; Kafka event key còn phone; export worker có raw CSV; APM SDK ghi query string. Dashboard báo “classification 100%” nhưng control coverage chưa có data-plane evidence.
+The data catalog labels all 12 fields, yet API v1 returns the full entity. The frontend hides phone in the UI; the Kafka event key still holds the phone number; the export worker builds raw CSVs; the APM SDK logs query strings. Dashboards claim "100% classification," yet control coverage lacks data-plane evidence.
 
-### 41.3. Sửa server boundary
+### 41.3. Server Boundary Fixes
 
-1. Backend kiểm customer/tenant/record entitlement.
-2. Repository chọn orderRef, deliveryStatus, ETA; derived field tính hợp lệ, không SELECT *.
-3. DTO v2 chỉ gửi 4 approved fields; không thêm masked phone thừa.
-4. Error handler/GraphQL/legacy routes có profile tests.
-5. Export and courier flows có action-specific PEP, không dùng VIEW_STATUS permission.
-6. Logging/gateway/APM, Kafka producer/keys/headers/DLQ được sửa riêng.
-7. Existing Redis v1 cache, old events, partner CSV, backups, RAG chunks được đưa vào copy ledger với disposition states.
+1. Backend verifies customer/tenant/record entitlement.
+2. Repository selects `orderRef`, `deliveryStatus`, and ETA; the derived field is validly computed without `SELECT *`.
+3. DTO v2 emits only the 4 approved fields without adding an unnecessary masked phone.
+4. Error handlers/GraphQL/legacy routes undergo profile tests.
+5. Export and courier flows enforce action-specific PEPs rather than reusing `VIEW_STATUS` permissions.
+6. Logging/gateway/APM and Kafka producers/keys/headers/DLQs are fixed independently.
+7. Existing Redis v1 caches, old events, partner CSVs, backups, and RAG chunks enter the copy ledger with disposition states.
 
-### 41.4. Số liệu về fields
+### 41.4. Field Metrics
 
 - Baseline fields = **12**.
 - Old fields retained = **3**.
-- Verified removed baseline fields tại output boundary = **9**.
-- New approved field deliveryWindow = **1**.
+- Verified removed baseline fields at output boundary = **9**.
+- New approved field `deliveryWindow` = **1**.
 - Current target fields = **4**.
-- Net field decrease = **12 − 4 = 8**, **khác 9 baseline fields removed**.
-- Field reduction ratio trên baseline = **9/12 = 75%** trong API v2 verified scope.
-- Necessary-field completeness = **4/4**, nếu actual response và business tests đạt.
+- Net field decrease = **12 − 4 = 8**, **distinct from 9 baseline fields removed**.
+- Field reduction ratio against baseline = **9/12 = 75%** within the verified API v2 scope.
+- Necessary-field completeness = **4/4**, if actual responses and business tests pass.
 
-Đừng gọi “đã xóa 9 trường trên toàn hệ thống”: source DB, event v1, backup, vendor export có thể vẫn chứa dữ liệu.
+Never claim "removed 9 fields across the whole system": the source DB, v1 events, backups, and vendor exports may still retain the data.
 
-### 41.5. Control obligations của cùng case
+### 41.5. Control Obligations for the Same Case
 
-Giả sử approved inventory/policy materialize **12 control obligations**:
+Suppose approved inventory/policy materializes **12 control obligations**:
 
-| Group | Expected | Qualified verified | Tình trạng |
+| Group | Expected | Qualified Verified | Status |
 |---|---:|---:|---|
-| Customer API auth/DTO/success/error | 3 | 3 | VERIFIED_IN_SCOPE |
-| DB read projection/tenant filter | 2 | 2 | VERIFIED_IN_SCOPE |
-| Export action/recipient control | 1 | 0 | PROVEN_BYPASS |
-| Kafka envelope/subscriber policy | 1 | 1 | VERIFIED_CURRENT_EVENT |
-| App/gateway/APM log fields | 2 | 1 | PARTIAL_APM |
-| SaaS external copy constraints | 1 | 0 | UNKNOWN_RECIPIENT |
-| RAG retrieval source ACL | 1 | 1 | VERIFIED_IN_SCOPE |
-| Restore/hold/tombstone gates | 1 | 1 | VERIFIED_TEST_SCOPE |
-| **Tổng** | **12** | **9** | **3 obligations chưa verified** |
+| Customer API auth/DTO/success/error | 3 | 3 | `VERIFIED_IN_SCOPE` |
+| DB read projection/tenant filter | 2 | 2 | `VERIFIED_IN_SCOPE` |
+| Export action/recipient control | 1 | 0 | `PROVEN_BYPASS` |
+| Kafka envelope/subscriber policy | 1 | 1 | `VERIFIED_CURRENT_EVENT` |
+| App/gateway/APM log fields | 2 | 1 | `PARTIAL_APM` |
+| SaaS external copy constraints | 1 | 0 | `UNKNOWN_RECIPIENT` |
+| RAG retrieval source ACL | 1 | 1 | `VERIFIED_IN_SCOPE` |
+| Restore/hold/tombstone gates | 1 | 1 | `VERIFIED_TEST_SCOPE` |
+| **Total** | **12** | **9** | **3 obligations unverified** |
 
-**Verified control coverage = 9/12 = 75%**, nhưng có **confirmed unauthorized raw export**, nên **không GO** theo risk gate minh họa dù overall ratio cao. Đây là điểm khác với field reduction 75%: hai tỷ lệ cùng bằng nhau tình cờ nhưng đo **hai populations hoàn toàn khác**.
+**Verified control coverage = 9/12 = 75%**, yet there is a **confirmed unauthorized raw export**, meaning **NO GO** under the illustrative risk gate despite a high overall percentage. Note how this differs from the 75% field reduction: the two ratios happen to match numerically while measuring **completely different populations**.
 
-### 41.6. Release decision và remediation
+### 41.6. Release Decision and Remediation
 
-Release owner chọn **NO_GO cho raw-export feature**, contain export path, mở incident/security review nếu actual unauthorized exposure. Có thể cho phép scoped minimal customer status nếu PEP đó verified và policy/architecture bảo đảm không có bypass; mọi decision phải có authority và test. APM partial và external copy Unknown có owner/due/review riêng, không đổi thành PASS.
+The release owner selects **NO_GO for the raw-export feature**, contains the export path, and initiates an incident/security review for actual unauthorized exposure. They may allow the scoped minimal customer status if that PEP is verified and policy/architecture guarantee no bypass; all decisions require authority and testing. Partial APM and Unknown external copies retain dedicated owners/due dates/reviews without being converted to PASS.
 
-### 41.7. Báo cáo có trách nhiệm
+### 41.7. Responsible Reporting
 
-“Status API v2 đã loại có xác minh 9/12 baseline fields tại output boundary và giữ 4/4 necessary fields; 9/12 expected control obligations của portfolio đã verified. Một export PEP có confirmed bypass, APM incomplete và external copy Unknown: **không đạt full release gate**. Đã phân công containment/remediation và per-copy tracking.” 
+"Status API v2 verified removal of 9/12 baseline fields at the output boundary while preserving 4/4 necessary fields; 9/12 portfolio expected control obligations are verified. One export PEP has a confirmed bypass, APM is incomplete, and an external copy is Unknown: **fails full release gate**. Containment/remediation and per-copy tracking assigned."
 
-## 42. Ma trận production acceptance: những điều phải test
+## 42. Production Acceptance Matrix: What Must Be Tested
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
 | Catalog has Confidential label, no PEP binding | BLOCK/MISSING_CONTROL |
 | PEP configured only in Git, not deployed | UNVERIFIED/BLOCK by policy |
 | Label CURRENT but runtime test uses old release | Evidence invalid |
-| Source field renamed phone→mobileContact | Canonical lineage preserved |
+| Source field renamed `phone`→`mobileContact` | Canonical lineage preserved |
 | New nested dynamic field not classified | UNKNOWN/strict contract action |
 | ML classifier PROPOSED label | No automatic Public |
 | OCR cannot parse encrypted ZIP | Unknown not safe |
@@ -1994,14 +1994,14 @@ Release owner chọn **NO_GO cho raw-export feature**, contain export path, mở
 | Customer tenant A requests tenant B | DENY/BOLA prevention |
 | Customer status endpoint returns ORM entity | Excess fields fail |
 | Client uses CSS hide on phone | Raw response still FAIL |
-| Optional error response includes recipientPhone | Error PEP fail |
+| Optional error response includes `recipientPhone` | Error PEP fail |
 | Legacy v1 endpoint active with old DTO | Version-specific fail |
 | GraphQL nested resolver returns restricted field | Field auth fail |
-| Server SQL uses SELECT * to build minimal DTO | DB-read minimization finding |
+| Server SQL uses `SELECT *` to build minimal DTO | DB-read minimization finding |
 | DB RLS correct rows but user gets Restricted column | Column/action control gap |
 | Query correct fields but wrong tenant join | Record authorization fail |
-| Client PATCH classification=Public | Reject/ignore per strict policy |
-| Client PATCH tenantRef / holdRef | Server protected attrs |
+| Client PATCH `classification=Public` | Reject/ignore per strict policy |
+| Client PATCH `tenantRef` / `holdRef` | Server protected attrs |
 | Support READ_MASKED but raw export allowed | Action PEP missing |
 | Courier authorized task needs raw contact | Scoped positive test pass |
 | Courier task expired but raw cache still served | Time/context auth fail |
@@ -2018,7 +2018,7 @@ Release owner chọn **NO_GO cho raw-export feature**, contain export path, mở
 | Error DLQ stores full raw failed record | Quarantine/retention failure |
 | App logger clean, APM captures raw URL | Observability sink fail |
 | Synthetic canary goes into SIEM | Logging PEP failure |
-| Prometheus label contains orderRef/email | Metric privacy/cardinality fail |
+| Prometheus label contains `orderRef`/email | Metric privacy/cardinality fail |
 | DLP rule audit-only but required BLOCK | Enforcement-mode fail |
 | DLP policy upgraded but endpoint agent stale | Policy drift |
 | RAG chunk without source ACL | Retrieval PEP fail |
@@ -2046,284 +2046,282 @@ Release owner chọn **NO_GO cho raw-export feature**, contain export path, mở
 | Source label upgraded after PEP cache | Cache invalidation review |
 | Producer replay resurrects old raw event | Replay policy fail |
 | Rollback re-enables vulnerable export | Rollback gate fail |
-| No evidenceRef but status VERIFIED | Unsupported verdict |
-| EvidenceRef is public bearer URL | Evidence access failure |
+| No `evidenceRef` but status VERIFIED | Unsupported verdict |
+| `EvidenceRef` is public bearer URL | Evidence access failure |
 | 99% controls verified, one Restricted public exposure | NO_GO/incident route |
 | 100% labels assigned, zero runtime PEP test | Labeled, not protected |
 | Source code tests pass, production IAM differs | Runtime verification still required |
 
-### 42.1. Có thể chọn subset theo scope nhưng không được xóa rủi ro
+### 42.1. Scope Subsetting Is Allowed, Erasing Risk Is Not
 
-Một API không dùng AI/RAG có thể ghi NOT_APPLICABLE_APPROVED cho control đó, với reason/owner; không được đổi một external processor có thật thành N/A chỉ vì chưa có khả năng test.
+An API not using AI/RAG may record `NOT_APPLICABLE_APPROVED` for that control with reason/owner; never convert a real external processor into N/A merely due to inability to test.
 
-### 42.2. Sử dụng synthetic data
+### 42.2. Using Synthetic Data
 
-Fake identities, false tokens/canaries, test tenants, isolated partner endpoints; không tạo thật payment/email/SMS ngoài ý muốn hoặc log real customer support notes.
+Use fake identities, dummy tokens/canaries, test tenants, and isolated partner endpoints; never trigger unintended real payments/emails/SMS or log real customer support notes.
 
-### 42.3. Test không xác minh hết mọi thời điểm
+### 42.3. Tests Do Not Verify Every Point in Time
 
-Bổ sung monitoring for drift sau release; actual verified evidence cần timestamp, policy/source/deployment versions và coverage limitations.
+Supplement with post-release drift monitoring; actual verified evidence requires timestamps, policy/source/deployment versions, and coverage limitations.
 
-## 43. Runbook: tìm thấy label nhưng PEP bị bỏ qua
+## 43. Runbook: Label Present Yet PEP Bypassed
 
-1. **Xác định affected scope:** field/source/copyRef, classification/provenance, actor/action/purpose/recipient, deployed version, when observed; dùng controlled evidenceRef, không paste raw values.
-2. **Tách confirmed vs unverified:** public/raw response được chứng minh khác với scanner unavailable hoặc policy chưa configured.
-3. **Escalate active exposure:** confirmed Restricted public, cross-tenant access, active credential, external raw egress theo incident policy, không chờ review meeting.
-4. **Contain đúng path:** disable export, tighten IAM, rollback safely, stop unsafe logging or block output; giữ minimal legitimate flow khi được authority cho phép.
-5. **Xem policy binding:** expected control obligation, PDP decision, exact PEP deployment/version, source label state, actor/resource trust.
-6. **Kiểm mọi đường phụ:** legacy/errors/GraphQL/admin/bulk, broker keys/headers/DLQ, APM, cache/CDN, object/signed links, SaaS and AI tools.
-7. **Đánh giá historical copies:** local CSV, Kafka v1, cloud versions, log spool, warehouse, RAG, backup/DR; trạng thái per-copy.
-8. **Kiểm lifecycle:** retention, legal hold, deletion/correction; không xóa destructive vì muốn đóng finding.
-9. **Sửa root cause:** DTO/query/ABAC/export PEP/event schema/DLP/cloud policy/log allowlist/AI retrieval ACL, không chỉ đổi label string.
-10. **Chạy negative và positive tests:** unauthorized path bị deny/omit; legitimate workflow vẫn đúng.
-11. **Readback production:** actual permissions/fields/sinks/current versions; independent verifier khi policy yêu cầu.
-12. **Cập nhật evidence/decision:** PROVEN_BYPASS resolved within tested scope, remaining Unknown/Pending/Held, owner/next review.
-13. **Theo dõi recurrence:** schema, role, vendor, logging SDK, index, backup restore/rollback.
-14. **Đóng remediation khi có chứng cứ:** ticket Done, PR merged hoặc alert suppressed không đủ.
+1. **Identify affected scope:** field/source/`copyRef`, classification/provenance, actor/action/purpose/recipient, deployed version, when observed; use a controlled `evidenceRef` without pasting raw values.
+2. **Separate confirmed vs unverified:** proven public/raw responses differ from an unavailable scanner or unconfigured policy.
+3. **Escalate active exposure:** confirmed public Restricted data, cross-tenant access, active credentials, or unapproved external raw egress follow incident policy without waiting for a review meeting.
+4. **Contain the right path:** disable export, tighten IAM, roll back safely, halt unsafe logging, or block output; preserve minimal legitimate flows when authorized.
+5. **Inspect policy bindings:** expected control obligation, PDP decision, exact PEP deployment/version, source label state, actor/resource trust.
+6. **Check all side paths:** legacy/error/GraphQL/admin/bulk handlers, broker keys/headers/DLQs, APM, caches/CDNs, object/signed links, SaaS, and AI tools.
+7. **Assess historical copies:** local CSVs, Kafka v1, cloud versions, log spools, warehouses, RAG, backup/DR; track per-copy state.
+8. **Check lifecycle:** retention, legal holds, deletions/corrections; never perform destructive wipes just to close a finding.
+9. **Fix root cause:** DTO/query/ABAC/export PEP/event schema/DLP/cloud policy/log allowlist/AI retrieval ACL—not just altering the label string.
+10. **Run negative and positive tests:** unauthorized paths denied/omitted; legitimate workflows remain intact.
+11. **Production readback:** actual permissions/fields/sinks/current versions; involve an independent verifier where policy requires.
+12. **Update evidence/decision:** `PROVEN_BYPASS` resolved within tested scope, remaining Unknown/Pending/Held states, owner/next review.
+13. **Watch for recurrence:** schemas, roles, vendors, logging SDKs, indexes, backup restores/rollbacks.
+14. **Close remediation only on evidence:** ticket Done, PR merged, or alert suppressed is insufficient.
 
-### 43.1. Điểm khó: contain không tự xóa copies
+### 43.1. The Hard Part: Containment Does Not Delete Existing Copies
 
-Tắt public link có thể chặn lượt tải mới, nhưng file đã tải còn ở partner; stopped raw logging không xóa old APM archives. Giữ copy ledger, ownership và downstream disposition.
+Disabling a public link blocks new downloads, yet files already fetched by a partner remain; stopping raw logging does not erase old APM archives. Maintain the copy ledger, ownership, and downstream disposition.
 
-### 43.2. Đừng xóa forensic logs bừa
+### 43.2. Do Not Blindly Erase Forensic Logs
 
-Sự cố cần preserve approved evidence under access/retention/hold; đồng thời tránh phát sinh raw samples mới. Có forensic vault scoped và cleanup policy.
+Incidents require preserving approved evidence under access/retention/hold rules while preventing new raw samples from forming. Use a scoped forensic vault with a cleanup policy.
 
-## 44. Runbook: scanner/label registry/PDP không khả dụng trước release
+## 44. Runbook: Scanner/Label Registry/PDP Unavailable Pre-Release
 
-Một release gate có thể “trông sạch” khi nguồn evidence chết. Runbook cho outage:
+A release gate can "look clean" when evidence sources go dark. Outage runbook:
 
-1. Đọc last healthy source snapshot, connector type, scan capability, pagination/timeout/403, policy version và data scope.
-2. Không coi 0 findings/0 fields là Verified; đánh UNKNOWN/PARTIAL với original expected denominator.
-3. Xác định action high-risk có cần BLOCK/DEFER theo approved failure policy; không auto-ALLOW_RAW.
-4. Kiểm runtime PEP có đang hoạt động độc lập hay policy-cache stale; kiểm effective IAM/DTO/field output bằng probes an toàn khi khả thi.
-5. Khôi phục connector/label registry/PDP với credentials scoped; không hardcode admin access trong scripts.
-6. Sau restore, chạy reconciliation expected sources/obligations, re-evaluate schema and label changes missed during outage.
-7. Re-run test/verification, pin current versions, update evidence refs.
-8. Escalate nếu observed leak; incident separate from availability/degraded-mode tracking.
-9. Báo outage window, unobserved paths/copies, compensating controls và sign-off requirement.
-10. Không đổi dueAt, evidence freshness hoặc coverage denominator để dashboard đẹp.
+1. Read the last healthy source snapshot, connector type, scan capability, pagination/timeouts/403s, policy version, and data scope.
+2. Never treat 0 findings/0 fields as Verified; mark `UNKNOWN`/`PARTIAL` against the original expected denominator.
+3. Determine whether high-risk actions require `BLOCK`/`DEFER` under the approved failure policy; never auto-`ALLOW_RAW`.
+4. Check if runtime PEPs operate independently or suffer stale policy caches; verify effective IAM/DTO/field outputs using safe probes where feasible.
+5. Restore connectors/label registries/PDPs using scoped credentials; never hardcode admin access in scripts.
+6. Post-restore, reconcile expected sources/obligations and re-evaluate schema/label changes missed during the outage.
+7. Re-run tests/verification, pin current versions, and update evidence refs.
+8. Escalate any observed leak; track incidents separately from availability/degraded-mode issues.
+9. Report the outage window, unobserved paths/copies, compensating controls, and sign-off requirements.
+10. Never manipulate `dueAt`, evidence freshness, or coverage denominators to polish dashboards.
 
-### 44.1. Không luôn cần dừng toàn bộ platform
+### 44.1. Halting the Entire Platform Is Not Always Necessary
 
-Nếu một evidence scanner phụ trợ lỗi nhưng server-side PEP vẫn enforce proven safe minimal profile, release owner có thể đánh risk decision theo rule. Tuy nhiên không được đánh cùng một trạng thái VERIFIED khi proof thiếu.
+If an auxiliary evidence scanner fails while server-side PEPs still enforce a proven safe minimal profile, the release owner can make a risk decision per policy. Even so, do not assign the same `VERIFIED` state when proof is missing.
 
-### 44.2. Chú ý dữ liệu phát sinh trong outage
+### 44.2. Watch Data Generated During the Outage
 
-New schema fields, vendor exports, event consumers hoặc rollback deploy trong thời gian mất quan sát cần review bù, không chỉ reset heartbeat.
+New schema fields, vendor exports, event consumers, or rollback deployments occurring during unmonitored windows require catch-up reviews rather than simply resetting a heartbeat.
 
-## 45. Review package mẫu trước khi ký GO
+## 45. Sample Pre-GO Review Package
 
-Một gói review có thể được trình bày dưới dạng bản ghi:
+A review package can be structured as follows:
 
-| Nhóm | Câu xác nhận có thể kiểm | Evidence |
+| Group | Verifiable Confirmation Statement | Evidence |
 |---|---|---|
-| Scope | Đây là release, policy, source/target, purpose, tenant cohorts nào? | ReleaseRef, policy/schemaRefs |
-| Labels | Owner/current provenance đầy đủ và Unknown nào còn? | Catalog verified snapshot |
-| Necessity | Trường thu/đọc/trả nào thực sự cần? | Approved data profile |
-| Actor/action | Rights của VIEW/MASK/RAW/EXPORT/DELETE đã tách? | PDP matrix and tests |
-| PEP | Từng obligation có deployed enforcement point? | PEP inventory/config versions |
-| Data plane | Allowed fields present, forbidden fields absent? | HTTP/SQL/event/sink proofs |
-| Object/recipient | Actual IAM/ACL/contracts/copies đúng? | Cloud/vendor evidence |
-| Lifecycle | Retention/holds/deletion/corrections/restore được kiểm? | Copy ledger/outcomes |
-| Recovery | Rollback có reintroduce old policy/raw data không? | Safe rollback/DR tests |
-| Monitoring | Source health, drift/incident alerts and owners? | Dashboard/alert evidence |
-| Open risks | Critical bypass, Unknown/waivers, next actions? | Findings register |
-| Decision | Ai được quyền GO/NO_GO/CONDITIONAL? | Authorized sign-off event |
+| Scope | Which release, policy, sources/targets, purposes, and tenant cohorts are covered? | `ReleaseRef`, policy/`schemaRefs` |
+| Labels | Are owner/current provenance complete, and what Unknowns remain? | Verified catalog snapshot |
+| Necessity | Which collected/read/returned fields are genuinely required? | Approved data profile |
+| Actor/action | Are permissions for VIEW/MASK/RAW/EXPORT/DELETE separated? | PDP matrix and tests |
+| PEP | Does every obligation have a deployed enforcement point? | PEP inventory/config versions |
+| Data plane | Are allowed fields present and forbidden fields absent? | HTTP/SQL/event/sink proofs |
+| Object/recipient | Are actual IAM/ACLs/contracts/copies accurate? | Cloud/vendor evidence |
+| Lifecycle | Have retention/holds/deletions/corrections/restores been checked? | Copy ledger/outcomes |
+| Recovery | Does rollback reintroduce old policies/raw data? | Safe rollback/DR tests |
+| Monitoring | Are source health, drift/incident alerts, and owners active? | Dashboard/alert evidence |
+| Open risks | Critical bypasses, Unknowns/waivers, next actions? | Findings register |
+| Decision | Who is authorized for GO/NO_GO/CONDITIONAL? | Authorized sign-off event |
 
-### 45.1. Review feedback dạng câu, không chỉ checkbox
+### 45.1. Sentence-Form Review Feedback Instead of Checkboxes
 
-“Đã thử GET status ở deployment v5 với unauthorized tenant B, nhận 403, response/error/log không chứa raw; authorized order owner nhận 4/4 approved fields; export raw vẫn BLOCKED do missing PEP; vendor copy còn Unknown.” Câu này có giá trị hơn “Authorization checked: Yes”.
+"Tested GET status on deployment v5 with unauthorized tenant B, received 403, response/errors/logs contained no raw data; authorized order owner received 4/4 approved fields; raw export remains BLOCKED due to missing PEP; vendor copy remains Unknown." That carries far more value than "Authorization checked: Yes."
 
-### 45.2. Waiver cần tách khỏi hoàn tất
+### 45.2. Separate Waivers From Completion
 
-CONDITIONAL approval với accepted residual risk phải có reason, scope, expiry, compensating controls, approver; không nhập chung tỷ lệ verified.
+`CONDITIONAL` approval with accepted residual risk must specify reason, scope, expiry, compensating controls, and approver; never fold it into the verified percentage.
 
-## 46. Bài tập tình huống có hướng giải
+## 46. Guided Case Exercises
 
-### A. Catalog 100% labels, PEP 60% verified
+### A. Catalog 100% Labeled, PEP 60% Verified
 
-**Đề:** Nhóm báo đủ điều kiện go-live vì đã gắn nhãn mọi trường.
+**Prompt:** A team claims go-live readiness because every field has a label.
 
-**Hướng:** Classification coverage khác control coverage. Tạo expected obligations, đối chiếu actual PEP verifications và high-risk residuals; không suy pass từ 100% labels.
+**Solution:** Classification coverage differs from control coverage. Generate expected obligations, reconcile against actual PEP verifications and high-risk residuals; never infer pass from 100% labels.
 
-### B. Một source Unknown do scanner lỗi 403
+### B. One Source Unknown Due to Scanner 403
 
-**Đề:** Dashboard thấy zero Restricted fields.
+**Prompt:** Dashboard shows zero Restricted findings.
 
-**Hướng:** UNKNOWN/partial, source-health alert, giữ trong denominator, review owner; không auto Public.
+**Solution:** Mark `UNKNOWN`/partial, trigger source-health alert, keep in denominator, assign owner review; never auto-mark Public.
 
-### C. User được VIEW_MASKED, tải raw CSV được
+### C. User With VIEW_MASKED Can Download Raw CSV
 
-**Đề:** UI không hiện nút export nhưng direct URL hoạt động.
+**Prompt:** The UI hides the export button, yet the direct URL works.
 
-**Hướng:** Missing server-side EXPORT_RAW PEP; deny/restrict worker, test direct API and signed URLs, review old downloads.
+**Solution:** Missing server-side `EXPORT_RAW` PEP; deny/restrict the worker, test direct APIs and signed URLs, and review historical downloads.
 
-### D. Status v1 có 12 fields, v2 còn 4 và thêm 1 approved derived field
+### D. Status v1 Had 12 Fields, v2 Has 4 Including 1 Approved Derived Field
 
-**Đề:** Biết v2 giữ 3 baseline fields và thêm 1, tính removed và net decrease.
+**Prompt:** Given v2 keeps 3 baseline fields and adds 1, compute removed and net decrease.
 
-**Hướng:** Removed baseline=9; net decrease=8; scope-specific reduction=9/12=75%. Source/copies vẫn được quản lý riêng.
+**Solution:** Removed baseline = 9; net decrease = 8; scope-specific reduction = 9/12 = 75%. Source/copies remain managed separately.
 
-### E. Source data label Restricted nhưng KMS encrypt tại rest
+### E. Source Data Labeled Restricted With KMS Encryption at Rest
 
-**Đề:** Có thể cấp mọi employee GetObject?
+**Prompt:** Can all employees be granted `GetObject`?
 
-**Hướng:** Không. Encryption không thay actor/purpose/action effective IAM. Test public/direct read và granted use đúng.
+**Solution:** No. Encryption does not replace actor/purpose/action effective IAM. Test public/direct reads alongside legitimate granted uses.
 
-### F. Kafka v2 tối thiểu, v1 DLQ còn phone
+### F. Kafka v2 Minimal, v1 DLQ Retains Phone
 
-**Đề:** Producer mới có được đánh “data erased everywhere”?
+**Prompt:** Does the new producer allow marking "data erased everywhere"?
 
-**Hướng:** Không. v2 egress control có thể Verified; historical copy Pending/HELD/UNKNOWN theo retention/hold.
+**Solution:** No. v2 egress controls may be Verified; historical copies stay `Pending`/`HELD`/`UNKNOWN` per retention/hold rules.
 
-### G. Backup cũ có record deleted
+### G. Old Backup Contains a Deleted Record
 
-**Đề:** Restore phục vụ lại record đã xóa có chấp nhận không?
+**Prompt:** Is serving the deleted record again upon restore acceptable?
 
-**Hướng:** Cần current tombstone/hold/correction access gates, isolated restore verification, không re-serve unauthorized records.
+**Solution:** Require current tombstone/hold/correction access gates and isolated restore verification so unauthorized records are not re-served.
 
-### H. AI source document Restricted nhưng vector index filter không dùng ACL
+### H. AI Source Document Restricted, Vector Index Filter Ignores ACL
 
-**Đề:** Prompt “không tiết lộ PII” có đủ không?
+**Prompt:** Is a prompt saying "do not disclose PII" enough?
 
-**Hướng:** Không; tool/retrieval PEP lọc tenant/document/purpose trước model; cross-tenant tests.
+**Solution:** No; tool/retrieval PEPs must filter tenant/document/purpose before the model sees context; run cross-tenant tests.
 
-### I. Một remediation đã merge PR nhưng test prod fail
+### I. Remediation PR Merged, Yet Prod Test Fails
 
-**Đề:** Có thể đóng finding?
+**Prompt:** Can the finding be closed?
 
-**Hướng:** Không; actual data-plane readback chưa đạt, root cause còn, giữ owner/next verification.
+**Solution:** No; actual data-plane readback failed, root cause persists, keep owner and next verification active.
 
-### J. Control coverage 99% nhưng một public Restricted field
+### J. 99% Control Coverage, One Public Restricted Field
 
-**Đề:** Quyết định theo average ratio?
+**Prompt:** Decide purely on the average ratio?
 
-**Hướng:** Không; incident/NO_GO theo high-risk gate, contain exposed boundary.
+**Solution:** No; trigger incident/`NO_GO` under the high-risk gate and contain the exposed boundary immediately.
 
-### K. Deny-all làm courier không liên lạc được
+### K. Deny-All Prevents Couriers From Contacting Recipients
 
-**Đề:** Có phải privacy success?
+**Prompt:** Is that a privacy success?
 
-**Hướng:** Không; necessary service functionality/Availability fail. Thiết kế scoped raw contact use với assignment/time/action.
+**Solution:** No; necessary service functionality/Availability fails. Design scoped raw contact access with assignment/time/action constraints.
 
-### L. Data subject deletion request, SaaS trả 202
+### L. Data Subject Deletion Request, SaaS Returns 202
 
-**Đề:** Có thể ghi VERIFIED_DISPOSED?
+**Prompt:** Can it be recorded as `VERIFIED_DISPOSED`?
 
-**Hướng:** Chưa. PENDING/recipient-reported tới khi có evidence trong available scope; vendor sponsor follow-up.
+**Solution:** Not yet. Mark `PENDING`/recipient-reported until evidence exists within available scope; vendor sponsor follows up.
 
-## 47. Lộ trình trưởng thành checklist từ thủ công sang continuous assurance
+## 47. Checklist Maturity Roadmap: From Manual to Continuous Assurance
 
-### 47.1. Mức 0 — label-only
+### 47.1. Level 0 — Label-Only
 
-Có tag/Excel/catalog nhưng không có policy-to-PEP mapping. Bắt đầu bằng một high-risk flow, xác định purpose, fields, owner, actors, recipients và actual exposure.
+Tags/spreadsheets/catalogs exist without policy-to-PEP mapping. Start with one high-risk flow, defining purpose, fields, owner, actors, recipients, and actual exposure.
 
-### 47.2. Mức 1 — expected obligations
+### 47.2. Level 1 — Expected Obligations
 
-Tạo bảng data label × actor/action/purpose × boundary/PEP, owners, required evidence. Dùng strict server DTO, least privilege, export separation, log allowlists.
+Build a table of data label × actor/action/purpose × boundary/PEP, owners, and required evidence. Apply strict server DTOs, least privilege, export separation, and log allowlists.
 
-### 47.3. Mức 2 — evidence-based release gate
+### 47.3. Level 2 — Evidence-Based Release Gate
 
-Schema/label diff trigger tests; có positive/negative actor-path integration, source health, copy lifecycle inventory, release sign-off và rollback gates.
+Schema/label diffs trigger tests; maintain positive/negative actor-path integration, source health, copy lifecycle inventory, release sign-off, and rollback gates.
 
-### 47.4. Mức 3 — policy versioning và cross-copy assurance
+### 47.4. Level 3 — Policy Versioning and Cross-Copy Assurance
 
-Mapping labels/retention/hold qua API, events, warehouse, vendor, RAG, backup; kiểm actual target state và per-copy dispositions, không chỉ primary DB.
+Map labels/retention/holds across APIs, events, warehouses, vendors, RAG, and backups; check actual target states and per-copy dispositions rather than just the primary DB.
 
-### 47.5. Mức 4 — continuous drift and incident controls
+### 47.5. Level 4 — Continuous Drift and Incident Controls
 
-Monitored schema/ACL/recipient/SDK/model changes; synthetic canaries, data-plane verification, risk-based remediation, periodic owner review, source outage alerts and controlled exceptions.
+Monitor schema/ACL/recipient/SDK/model changes; run synthetic canaries, data-plane verification, risk-based remediation, periodic owner reviews, source outage alerts, and controlled exceptions.
 
-### 47.6. Tránh review fatigue
+### 47.6. Avoiding Review Fatigue
 
-Không bắt mọi Public static document cùng cadence như active Restricted export, nhưng Unknown/high-risk sources luôn phải có reviewer/trigger. Maturity không đồng nghĩa nhiều checkbox hơn; là **ít bất ngờ hơn nhờ evidence đáng tin**.
+Do not force every static Public document onto the same cadence as active Restricted exports, yet Unknown/high-risk sources must always retain reviewers/triggers. Maturity does not mean more checkboxes; it means **fewer surprises backed by trustworthy evidence**.
 
-## 48. Checklist tổng hợp để review production
+## 48. Consolidated Production Review Checklist
 
-### 48.1. Data, label, purpose
+### 48.1. Data, Label, Purpose
 
-- [ ] Inventory gồm assets/copies/sinks/recipients theo approved scope.
-- [ ] Nhãn field/record/document/event/derived có provenance và owner.
-- [ ] Classification UNKNOWN/STALE/CONFLICTED có handling, không auto-Public.
-- [ ] Purpose, actor, action, recipient, tenant/resource entitlement rõ.
-- [ ] C/I/A, record lifecycle, hold, legal/contract obligations được xem riêng.
-- [ ] Data owner xác định necessary fields/transformations per use-case.
-- [ ] PolicyVersions, schemas, release refs và label changes được pin/review.
+- [ ] Inventory covers assets/copies/sinks/recipients within approved scope.
+- [ ] Field/record/document/event/derived labels carry provenance and owners.
+- [ ] `UNKNOWN`/`STALE`/`CONFLICTED` classifications have defined handling rather than auto-Public.
+- [ ] Purpose, actor, action, recipient, and tenant/resource entitlements are clear.
+- [ ] C/I/A, record lifecycle, holds, and legal/contract obligations are evaluated separately.
+- [ ] Data owner defines necessary fields/transformations per use case.
+- [ ] `PolicyVersions`, schemas, release refs, and label changes are pinned/reviewed.
 
 ### 48.2. Enforcement
 
-- [ ] Mỗi expected control obligation có PEP/owner/test mapping.
-- [ ] Controller/service không dùng entity/raw Map để trả dữ liệu không cần.
-- [ ] Backend row/tenant/field authorization có positive/negative proofs.
-- [ ] Server masking/omission phù hợp purpose; VIEW khác EXPORT.
-- [ ] Input DTO strict; không tin client role/label/hold/consent claims.
-- [ ] SQL/warehouse/cloud/IAM hiệu lực trên deployed resources.
-- [ ] Export/cloud object/link/partner egress được restrict and test.
-- [ ] Event key/header/body/DLQ, CDC/replay, broker ACL được kiểm.
-- [ ] Logs/APM/metrics/CI không tạo raw sensitive copies ngoài purpose.
-- [ ] AI/RAG tool retrieval/filter/recipient retention được kiểm.
-- [ ] Source/target backup/restore/retention/hold/deletion/correction có gates.
-- [ ] Break-glass/exception có scope, owner, audit và expiry.
+- [ ] Every expected control obligation has a PEP/owner/test mapping.
+- [ ] Controllers/services do not return raw entities or `Map`s exposing unnecessary data.
+- [ ] Backend row/tenant/field authorization has positive/negative proofs.
+- [ ] Server masking/omission matches purpose; `VIEW` differs from `EXPORT`.
+- [ ] Input DTOs are strict; client role/label/hold/consent claims are never trusted.
+- [ ] SQL/warehouse/cloud/IAM rules are effective on deployed resources.
+- [ ] Exports/cloud objects/links/partner egress are restricted and tested.
+- [ ] Event keys/headers/bodies/DLQs, CDC/replays, and broker ACLs are verified.
+- [ ] Logs/APM/metrics/CI create no raw sensitive copies beyond purpose.
+- [ ] AI/RAG tool retrieval/filtering/recipient retention are verified.
+- [ ] Source/target backup/restore/retention/hold/deletion/correction have gates.
+- [ ] Break-glass/exceptions specify scope, owner, audit, and expiry.
 
-### 48.3. Assurance and operations
+### 48.3. Assurance and Operations
 
-- [ ] Actual release/policy/PEP versions khớp với evidence.
-- [ ] Error/legacy/GraphQL/export/SaaS/AI/sink paths có coverage rõ.
-- [ ] Không dùng zero scanner findings khi source-health unavailable.
-- [ ] Negative tests deny wrong actor/cross-tenant/raw egress.
-- [ ] Positive tests giữ necessary fields/business correctness.
-- [ ] Known copies có Verified/Pending/Held/Unknown outcomes.
-- [ ] Critical bypasses được route incident và không che bằng average KPI.
-- [ ] Expected obligations reconciliation không bị mất sources chưa scan.
-- [ ] EvidenceRefs scoped/authorized, không chứa raw PII/secrets.
-- [ ] Canary/rollback/restore controls được kiểm.
-- [ ] Drift monitoring và re-verification triggers còn hoạt động.
-- [ ] Authorized release owner ký GO/NO_GO/CONDITIONAL với residual risks.
+- [ ] Actual release/policy/PEP versions match the evidence.
+- [ ] Error/legacy/GraphQL/export/SaaS/AI/sink paths have explicit coverage.
+- [ ] Zero scanner findings are never relied upon when source health is unavailable.
+- [ ] Negative tests deny wrong actors/cross-tenant access/raw egress.
+- [ ] Positive tests preserve necessary fields/business correctness.
+- [ ] Known copies record `Verified`/`Pending`/`Held`/`Unknown` outcomes.
+- [ ] Critical bypasses route to incident response rather than being hidden by average KPIs.
+- [ ] Expected obligation reconciliation does not silently drop unscanned sources.
+- [ ] `EvidenceRefs` are scoped/authorized and contain no raw PII/secrets.
+- [ ] Canary/rollback/restore controls are tested.
+- [ ] Drift monitoring and re-verification triggers remain active.
+- [ ] Authorized release owner signs `GO`/`NO_GO`/`CONDITIONAL` with residual risks stated.
 
-## 49. Checklist bàn giao, tự kiểm và kết luận
+## 49. Handover, Self-Check, and Conclusion Checklist
 
-### 49.1. Khi bàn giao cho vận hành
+### 49.1. Handing Over to Operations
 
-- [ ] Bàn giao inventory/data owner, policy/taxonomy/version refs.
-- [ ] Bàn giao PEP mapping theo actor/action/recipient/boundary.
-- [ ] Bàn giao synthetic test suite/coverage, runtime evidence và limitations.
-- [ ] Bàn giao alert dashboards có source health, expected population, Unknown.
-- [ ] Bàn giao runbook PEP bypass, scanner outage, copy deletion/hold and restore.
-- [ ] Bàn giao open findings/waivers, expiry, owner và priority.
-- [ ] Bàn giao safe rollback/feature flag hành động, không có fail-open.
-- [ ] Bàn giao external processors/copy ledger và retention schedule.
-- [ ] Bàn giao quyền truy cập evidence, audit và data-minimization rules.
-- [ ] Đặt periodic/event-driven review sau schema/recipient/policy changes.
-- [ ] Không gọi technical STEP 4 write là academic STEP 6 QA hay production compliance sign-off.
+- [ ] Hand over inventory/data owners and policy/taxonomy/version refs.
+- [ ] Hand over PEP mappings by actor/action/recipient/boundary.
+- [ ] Hand over synthetic test suites/coverage, runtime evidence, and limitations.
+- [ ] Hand over alert dashboards tracking source health, expected population, and Unknowns.
+- [ ] Hand over runbooks for PEP bypass, scanner outage, copy deletion/hold, and restore.
+- [ ] Hand over open findings/waivers, expirations, owners, and priorities.
+- [ ] Hand over safe rollback/feature flag actions with no fail-open behavior.
+- [ ] Hand over external processors/copy ledger and retention schedules.
+- [ ] Hand over evidence access controls, audits, and data-minimization rules.
+- [ ] Establish periodic/event-driven reviews following schema/recipient/policy changes.
+- [ ] Never mislabel a technical STEP 4 write-up as academic STEP 6 QA or a production compliance sign-off.
 
-### 49.2. Câu hỏi tự kiểm
+### 49.2. Self-Check Questions
 
-1. Nhãn Restricted đã được gán nhưng PEP chưa deploy, có được gọi đã áp control không?
-2. Vì sao 100% classified assets chưa phải 100% protected data flows?
-3. Một VIEW_MASKED role có được EXPORT_RAW hay không?
-4. Nếu field không cần cho purpose, nên OMIT hay chỉ MASK?
-5. BOLA cross-tenant khác field-level oversharing ở chỗ nào?
-6. Nếu API success v2 đạt nhưng legacy error v1 chưa test, verdict nào đúng?
-7. Vì sao KMS encryption không thay actor/recipient authorization?
-8. Kafka key/header và APM log phải được kiểm ra sao?
-9. Scanner 403 mà dashboard zero findings nói lên điều gì?
-10. Khi data hold và backup immutable, trạng thái deletion nào phù hợp?
-11. Nếu một external copy còn Unknown, có thể tuyên bố erased everywhere?
-12. Prompt cấm lộ PII có thay RAG retrieval PEP được không?
-13. Nếu deny-all làm mất necessary status, tại sao không pass?
-14. Vì sao release GO phải pin policy/deployment/schema/evidence snapshots?
-15. Những event nào cần invalidation/reverify sau production?
-16. Khi nào CONDITIONAL/waiver khác VERIFIED_IN_SCOPE?
-17. Vì sao một Restricted public exposure không được che bởi verified ratio rất cao?
-18. Ai chịu trách nhiệm closure khi vendor đã nhận nhưng chưa chứng minh delete?
+1. A Restricted label has been assigned, yet the PEP is not deployed—can controls be considered enforced?
+2. Why does 100% classified assets not mean 100% protected data flows?
+3. Should a `VIEW_MASKED` role be permitted `EXPORT_RAW`?
+4. If a field is unnecessary for a purpose, should it be OMITTED or merely MASKED?
+5. How does cross-tenant BOLA differ from field-level oversharing?
+6. If API v2 success passes while legacy v1 error handling is untested, what is the proper verdict?
+7. Why does KMS encryption not replace actor/recipient authorization?
+8. How must Kafka keys/headers and APM logs be inspected?
+9. What does a dashboard showing zero findings during a scanner 403 actually indicate?
+10. When data is under hold in an immutable backup, what deletion state applies?
+11. If an external copy remains Unknown, can the team claim data is erased everywhere?
+12. Can a prompt forbidding PII disclosure replace a RAG retrieval PEP?
+13. Why does a deny-all configuration breaking necessary status fail the check?
+14. Why must a release GO pin policy/deployment/schema/evidence snapshots?
+15. Which post-production events require invalidation/reverification?
+16. When does `CONDITIONAL`/waiver differ from `VERIFIED_IN_SCOPE`?
+17. Why must a single public Restricted exposure never be masked by a very high verification ratio?
+18. Who owns closure when a vendor acknowledges receipt of a request without proving deletion?
 
-### 49.3. Định nghĩa kết quả tốt
+### 49.3. Definition of a Good Outcome
 
-Đã áp control theo label không phải một trạng thái trang trí trong catalog. Nó là **bản xác nhận có giới hạn phạm vi** rằng required behaviors đã được triển khai, actual effective rights và representations đã được kiểm, legitimate purposes vẫn được phục vụ, mọi path/sink quan trọng có owner/monitor, còn limitations/holds/copies chưa xử lý được báo đúng trạng thái.
+"Label-based controls enforced" is not a decorative catalog status. It is a **scope-bounded confirmation** that required behaviors have been implemented, actual effective rights and representations have been verified, legitimate purposes remain served, all critical paths/sinks have active owners/monitoring, and remaining limitations/holds/unprocessed copies are accurately reported.
 
 ---
 
-**Điểm cần ghi nhớ:** **Production-ready label enforcement** nghĩa là biến **nhãn đáng tin** thành **quyết định theo actor–resource–action–purpose–recipient**, thực thi tại **PEP thật** cho API, DB, export, event, logs, SaaS, AI, CI và lifecycle, rồi chứng minh bằng **positive/negative runtime tests, effective permission readback, source health, evidence current và copy-level outcomes**. Không coi catalog tag, YAML policy, mã hóa, DLP không có cảnh báo, merge PR hay ticket Done là bằng chứng đầy đủ. Một field bị OMIT ở API không đồng nghĩa source, DLQ, vendor hoặc backup đã được xóa; **PENDING, HELD và UNKNOWN phải được trình bày riêng**. Quyết định GO/NO_GO/CONDITIONAL phải có **owner, phạm vi, version, residual risk, rollback và trigger kiểm lại**, bảo vệ cả Confidentiality lẫn Integrity/Availability và không đánh đổi quyền truy cập hợp lệ để làm đẹp KPI.
-
-
+**Key Takeaway:** **Production-ready label enforcement** means translating **trusted labels** into **actor–resource–action–purpose–recipient decisions**, executing them at **real PEPs** across APIs, DBs, exports, events, logs, SaaS, AI, CI, and lifecycle boundaries, and proving them through **positive/negative runtime tests, effective permission readback, source health, current evidence, and copy-level outcomes**. Never treat catalog tags, YAML policies, encryption alone, silent DLP, merged PRs, or Done tickets as sufficient evidence. An OMITted field at the API does not mean sources, DLQs, vendors, or backups have been erased; **PENDING, HELD, and UNKNOWN must be reported separately**. Every GO/NO_GO/CONDITIONAL decision requires an **owner, scope, version, residual risk, rollback plan, and recheck triggers**, safeguarding Confidentiality alongside Integrity and Availability without trading away legitimate access to inflate KPIs.

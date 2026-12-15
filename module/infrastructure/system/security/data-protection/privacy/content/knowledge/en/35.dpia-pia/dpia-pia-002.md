@@ -1,332 +1,332 @@
-# Khi nào cần đánh giá tác động
+# When Is an Impact Assessment Needed?
 
-> **Chương:** DPIA và PIA  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập đến thông báo minh bạch và quyền của chủ thể dữ liệu; thực hành Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** DPIA and PIA  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy throughout the entire personal data lifecycle, from purpose specification and data minimization to transparent notice and data subject rights; practicing Privacy by Design, managing sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **PIA** (*Privacy Impact Assessment*) và **DPIA** (*Data Protection Impact Assessment*) và giải thích vì sao quyết định đánh giá phải được đưa ra **trước** khi triển khai hoạt động xử lý.
-2. Nhận diện những tình huống có khả năng gây **rủi ro cao đối với quyền và lợi ích của cá nhân**, chẳng hạn theo dõi quy mô lớn, hồ sơ hóa hành vi, quyết định tự động có tác động đáng kể hoặc xử lý dữ liệu nhạy cảm.
-3. Thực hiện **sàng lọc DPIA/PIA** cho dự án mới, sự thay đổi về mục đích, quy mô, dữ liệu, công nghệ, người nhận hoặc vòng đời lưu giữ.
-4. Phân biệt **nghĩa vụ pháp lý phải đánh giá**, **đánh giá dựa trên rủi ro** và **đánh giá tự nguyện theo chính sách tổ chức**.
-5. Ghi lại được căn cứ quyết định “cần/không cần DPIA đầy đủ”, trách nhiệm phê duyệt, mốc xem xét lại và các kiểm soát cần làm ngay.
-6. Liên hệ quyết định đánh giá với **giảm thu thập, minh bạch, quyền chủ thể, chia sẻ, lưu giữ, xóa** và Privacy by Design.
+1. Distinguish **PIA** (*Privacy Impact Assessment*) and **DPIA** (*Data Protection Impact Assessment*) and explain why the assessment decision must be made **before** deploying processing activities.
+2. Identify situations likely to pose **high risks to the rights and interests of individuals**, such as large-scale monitoring, behavioral profiling, automated decisions with significant impact, or processing sensitive data.
+3. Perform **DPIA/PIA screening** for new projects, or changes in purpose, scale, data, technology, recipients, or retention lifecycle.
+4. Distinguish **mandatory legal assessment obligations**, **risk-based assessments**, and **voluntary assessments under organizational policy**.
+5. Document the rationale for "full DPIA needed / not needed," approval accountability, review milestones, and immediate controls required.
+6. Connect assessment decisions with **data minimization, transparency, subject rights, sharing, retention, deletion**, and Privacy by Design.
 
-## 2. PIA và DPIA giải quyết câu hỏi gì?
+## 2. What Questions Do PIA and DPIA Solve?
 
-Một ứng dụng có thể dùng dữ liệu cá nhân đúng chức năng nhưng vẫn gây tác động lớn ngoài dự kiến: kết hợp nguồn dữ liệu khiến một người bị nhận diện, thu thập vị trí quá chi tiết, tự động từ chối dịch vụ, hoặc gửi thông tin cho đối tác mà người dùng không lường trước.
+An application may use personal data exactly as intended yet still cause major unforeseen impacts: combining data sources so an individual becomes identifiable, collecting overly granular location, automatically denying services, or sending information to partners users did not expect.
 
-**PIA (đánh giá tác động quyền riêng tư)** là cách xem xét có cấu trúc để xác định hoạt động, sản phẩm hoặc hệ thống có thể ảnh hưởng như thế nào đến quyền riêng tư, kỳ vọng và khả năng kiểm soát dữ liệu của cá nhân; sau đó chọn biện pháp giảm rủi ro và ghi lại trách nhiệm.
+**PIA (Privacy Impact Assessment)** is a structured review to determine how an activity, product, or system may affect individuals' privacy, expectations, and control over data; then select risk-reduction measures and record accountability.
 
-**DPIA (đánh giá tác động bảo vệ dữ liệu)** thường chỉ quy trình chính thức hơn, tập trung vào việc xử lý dữ liệu cá nhân và rủi ro cho quyền, lợi ích của chủ thể dữ liệu theo một khuôn khổ pháp luật hoặc tiêu chuẩn cụ thể. Ví dụ, GDPR của Liên minh châu Âu dùng thuật ngữ DPIA và đặt điều kiện thực hiện trước khi xử lý có khả năng gây rủi ro cao. Các quốc gia hoặc lĩnh vực khác có thể có tên biểu mẫu, phạm vi, nghĩa vụ và thời hạn khác.
+**DPIA (Data Protection Impact Assessment)** usually refers to a more formal process focused on personal data processing and risks to data subjects' rights and interests under a specific legal framework or standard. For instance, the European Union's GDPR uses the term DPIA and requires performing it prior to processing likely to result in a high risk. Other countries or sectors may have different form names, scopes, obligations, and timelines.
 
-**Không nên coi hai thuật ngữ là hoàn toàn đồng nhất trong mọi pháp luật.** Trong khóa học này:
+**Do not treat the two terms as completely identical across all laws.** In this course:
 
-- **PIA** là cách nói rộng cho hoạt động đánh giá tác động đến quyền riêng tư, kể cả giai đoạn thiết kế khi chưa chắc có yêu cầu pháp lý về DPIA.
-- **DPIA** là đánh giá chuyên sâu về hoạt động xử lý dữ liệu cá nhân, được thực hiện theo yêu cầu pháp lý tương ứng hoặc theo quyết định quản trị rủi ro.
-- **Screening (sàng lọc)** là bước ngắn để quyết định có cần đánh giá đầy đủ hay không và vì sao; sàng lọc **không thay thế** DPIA khi DPIA bắt buộc.
+- **PIA** is the broad term for privacy impact assessment activities, including during the design phase when a legal DPIA requirement may not yet be triggered.
+- **DPIA** is an in-depth assessment of personal data processing activities, performed per applicable legal requirements or risk governance decisions.
+- **Screening** is a brief step to decide whether a full assessment is required and why; screening **does not replace** a DPIA when a DPIA is mandatory.
 
-### 2.1. Đánh giá rủi ro cho ai?
+### 2.1. Assessing Risk for Whom?
 
-DPIA/PIA phải nhìn từ góc độ **người bị ảnh hưởng**, không chỉ từ góc độ thiệt hại kinh doanh hay nguy cơ hệ thống bị tấn công.
+A DPIA/PIA must look from the perspective of the **affected individual**, not only from business loss or system attack risk.
 
-| Góc nhìn | Câu hỏi ví dụ |
+| Perspective | Example Questions |
 |---|---|
-| Bảo mật kỹ thuật | Máy chủ có bị truy cập trái phép, dữ liệu có bị lộ hay sửa không? |
-| Quyền riêng tư | Hoạt động xử lý có khiến cá nhân bị theo dõi, phân biệt đối xử, mất khả năng kiểm soát hoặc bị suy luận thông tin nhạy cảm không? |
-| Quyền và lợi ích thực tế | Cá nhân có thể bị từ chối cơ hội, thiệt hại tài chính, ảnh hưởng danh tiếng, an toàn hoặc gặp khó khăn khi thực hiện quyền không? |
-| Quản trị và tuân thủ | Mục đích, căn cứ xử lý, thông báo, người nhận, lưu giữ và trách nhiệm đã rõ chưa? |
+| Technical security | Can servers be accessed without authorization; can data be leaked or altered? |
+| Privacy | Does processing cause individuals to be tracked, discriminated against, lose control, or have sensitive information inferred? |
+| Practical rights and interests | Could individuals be denied opportunities, suffer financial loss, reputational or safety harm, or face difficulty exercising rights? |
+| Governance and compliance | Are purpose, processing basis, notice, recipients, retention, and accountability clear? |
 
-Một hệ thống được **mã hóa rất tốt** vẫn có thể cần DPIA nếu nó thu thập lượng lớn dữ liệu không cần thiết hoặc dùng dữ liệu để tự động quyết định những việc ảnh hưởng lớn đến con người.
+A **very strongly encrypted** system may still require a DPIA if it collects large amounts of unnecessary data or uses data to make automated decisions that heavily affect people.
 
-## 3. Ba nguồn dẫn đến quyết định phải đánh giá
+## 3. Three Sources Leading to an Assessment Decision
 
-Không phải hoạt động xử lý nào cũng mặc nhiên phải viết một DPIA chuyên sâu. Nhưng **mọi hoạt động đáng kể nên có cách xác định nhu cầu đánh giá**, phù hợp chính sách và pháp luật áp dụng.
+Not every processing activity automatically requires writing an in-depth DPIA. However, **every significant activity should have a way to determine assessment needs**, aligned with policy and applicable law.
 
-### 3.1. Nguồn 1 — Quy định pháp luật hoặc cơ quan có thẩm quyền
+### 3.1. Source 1 — Legal Regulations or Competent Authorities
 
-Một khuôn khổ pháp luật có thể:
+A legal framework may:
 
-- Đòi hỏi đánh giá cho **một loại hoạt động xử lý cụ thể**, cho một nhóm dữ liệu hoặc vai trò chủ thể xử lý nhất định.
-- Quy định tiêu chí như **rủi ro cao**, đặc điểm dữ liệu, giám sát có hệ thống hoặc sử dụng công nghệ mới.
-- Ban hành **danh sách hoạt động cần DPIA**, danh sách được miễn hoặc hướng dẫn ngành.
-- Quy định biểu mẫu, hồ sơ, cơ quan tiếp nhận, thời hạn, cách cập nhật và nghĩa vụ tham vấn hoặc thông báo riêng.
-- Có thêm thủ tục liên quan **chuyển dữ liệu qua biên giới**, khác hoặc song hành với đánh giá tác động hoạt động xử lý.
+- Require an assessment for a **specific type of processing activity**, data category, or processing actor role.
+- Define criteria such as **high risk**, data characteristics, systematic monitoring, or use of new technologies.
+- Issue a **list of activities requiring a DPIA**, an exemption list, or sectoral guidance.
+- Specify forms, dossiers, receiving authorities, deadlines, update procedures, and separate consultation or notification duties.
+- Impose additional procedures regarding **cross-border data transfers**, separate from or alongside processing impact assessments.
 
-**Nguyên tắc:** kiểm tra luật, văn bản hướng dẫn và chính sách hiệu lực **tại thời điểm dự án diễn ra**, theo quốc gia và vai trò xử lý. Không lấy một tiêu chí hay thời hạn của GDPR rồi áp dụng mặc nhiên cho Việt Nam hoặc mọi khu vực khác. Nếu có yêu cầu bắt buộc theo luật, một bảng chấm điểm rủi ro nội bộ thấp **không xóa nghĩa vụ đó**.
+**Principle:** check effective laws, guidance documents, and policies **at the time the project takes place**, by country and processing role. Do not take a GDPR criterion or deadline and apply it by default to Vietnam or every other region. If there is a mandatory legal requirement, a low internal risk score **does not erase that obligation**.
 
-### 3.2. Nguồn 2 — Hoạt động có khả năng gây rủi ro cao
+### 3.2. Source 2 — Activities Likely to Pose High Risk
 
-Ngay cả khi chưa có tên trong một danh sách pháp lý rõ ràng, nên xem xét DPIA nếu hoạt động có thể làm phát sinh **rủi ro đáng kể cho quyền riêng tư**.
+Even when not named on an explicit statutory list, consider a DPIA if the activity could create **significant privacy risks**.
 
-Rủi ro được đánh giá theo **bản chất, phạm vi, bối cảnh và mục đích xử lý**, cùng độ nhạy, đối tượng chịu ảnh hưởng, khả năng xảy ra và mức độ hậu quả. Không thể kết luận chỉ bằng số lượng dòng trong database hoặc số trường dữ liệu.
+Risk is assessed by **nature, scope, context, and purpose of processing**, along with sensitivity, affected subjects, likelihood, and consequence severity. One cannot conclude based solely on row counts in a database or number of data fields.
 
-### 3.3. Nguồn 3 — Chính sách và quyết định Privacy by Design
+### 3.3. Source 3 — Policy and Privacy by Design Decisions
 
-Tổ chức có thể yêu cầu PIA/đánh giá chuyên sâu khi:
+An organization may require a PIA/in-depth assessment when:
 
-- Phát triển sản phẩm mới dựa trên hành vi người dùng.
-- Bắt đầu hợp tác với đối tác xử lý hoặc chia sẻ dữ liệu rộng hơn.
-- Thay đổi đáng kể phương pháp định danh, lưu giữ, phân tích hay truy cập.
-- Thử một công nghệ chưa có đủ bằng chứng về tính riêng tư.
-- Có sự cố, khiếu nại hoặc kiểm toán cho thấy đánh giá cũ không còn phù hợp.
+- Developing a new product based on user behavior.
+- Starting cooperation with processors or broader data sharing.
+- Significantly changing identification, retention, analytics, or access methods.
+- Piloting a technology without sufficient privacy evidence.
+- Incidents, complaints, or audits show an old assessment is no longer appropriate.
 
-**Đánh giá sớm là một công cụ thiết kế.** Nếu chỉ làm hồ sơ sau khi hệ thống đã thu thập và chia sẻ dữ liệu, khả năng thay đổi kiến trúc, giao diện và quan hệ với đối tác sẽ khó khăn hơn nhiều.
+**Early assessment is a design tool.** Once documentation is only done after the system has collected and shared data, changing architecture, UI, and partner arrangements becomes much harder.
 
-## 4. Những dấu hiệu thường khiến một hoạt động cần DPIA/PIA chuyên sâu
+## 4. Indicators That Usually Trigger an In-Depth DPIA/PIA
 
-Bảng dưới đây là **tín hiệu sàng lọc**, không phải danh sách pháp lý bắt buộc áp dụng đồng nhất ở mọi nơi.
+The table below lists **screening signals**, not a mandatory legal checklist uniform everywhere.
 
-| Dấu hiệu | Ví dụ | Vì sao đáng đánh giá |
+| Indicator | Example | Why Worth Assessing |
 |---|---|---|
-| **Đánh giá/chấm điểm con người có hệ thống** | Chấm điểm tín dụng, hồ sơ rủi ro, xếp hạng ứng viên hoặc nhân viên | Có thể tác động cơ hội, quyền lợi, gây thiên lệch và khó phản đối |
-| **Quyết định tự động có hậu quả đáng kể** | Hệ thống tự động từ chối khoản vay hoặc quyền sử dụng dịch vụ quan trọng | Khó giải thích, sai sót có thể gây hậu quả nặng và kéo dài |
-| **Theo dõi thường xuyên hoặc có hệ thống** | Theo dõi vị trí liên tục, hành vi trên nhiều trang, quan sát nơi công cộng | Có thể tạo chân dung hành vi và gây hiệu ứng giám sát |
-| **Xử lý dữ liệu nhạy cảm** | Sức khỏe, sinh trắc học, thông tin tài chính chi tiết hoặc dữ liệu nhạy cảm theo luật áp dụng | Lộ, suy luận hoặc lạm dụng có thể gây thiệt hại đáng kể |
-| **Xử lý quy mô lớn** | Phân tích hành vi của lượng lớn khách hàng trong thời gian dài | Gia tăng số người chịu ảnh hưởng, khả năng liên kết và tác động hệ thống |
-| **Kết hợp nhiều nguồn dữ liệu** | Ghép lịch sử mua hàng, vị trí, hành vi ứng dụng và dữ liệu từ bên ngoài | Có thể tạo thông tin mới mà người dùng không dự đoán được |
-| **Công nghệ hoặc cách dùng mới** | Nhận diện khuôn mặt, AI suy luận thuộc tính, hệ thống sensor mới | Rủi ro và khả năng giải thích/kiểm chứng chưa rõ |
-| **Người dễ bị tổn thương hoặc phụ thuộc** | Trẻ em, bệnh nhân, người lao động trong quan hệ quyền lực không cân bằng | Khả năng từ chối, tự bảo vệ hoặc thực hiện quyền có thể hạn chế |
-| **Không có lựa chọn thực chất** | Dịch vụ thiết yếu buộc người dùng chịu theo dõi quá mức | Người dùng khó tránh tác động hoặc thay đổi quyết định |
-| **Chia sẻ nhiều bên / xuyên biên giới** | Chuyển hồ sơ cá nhân cho nhiều nhà cung cấp hoặc công ty liên kết ở nước khác | Khó kiểm soát người nhận, bản sao, quyền và việc thực hiện xóa |
-| **Lưu trữ kéo dài hoặc khó xóa** | Hồ sơ chi tiết giữ vô hạn, nhiều bản sao hoặc dữ liệu dùng huấn luyện mô hình | Tăng thời gian phơi nhiễm và khó thực hiện quyền chủ thể |
-| **Hành vi không phù hợp kỳ vọng** | Dùng dữ liệu giao hàng cho quảng cáo hoặc suy luận đời sống riêng tư | Có thể là thay đổi mục đích và phá vỡ minh bạch ban đầu |
+| **Systematic evaluation/scoring of people** | Credit scoring, risk profiling, ranking candidates or employees | Can affect opportunities, entitlements, introduce bias, and be hard to contest |
+| **Automated decisions with significant effects** | System automatically rejects loans or access to critical services | Hard to explain; errors can cause severe and lasting consequences |
+| **Regular or systematic monitoring** | Continuous location tracking, cross-site behavior, public area observation | Can build behavioral profiles and create a surveillance effect |
+| **Processing sensitive data** | Health, biometrics, detailed financial info, or sensitive data under applicable law | Exposure, inference, or misuse can cause substantial harm |
+| **Large-scale processing** | Analyzing behavior of large customer volumes over long periods | Increases affected headcount, linkability, and systemic impact |
+| **Combining multiple data sources** | Joining purchase history, location, app behavior, and external data | Can generate new information users did not anticipate |
+| **New technologies or uses** | Facial recognition, AI attribute inference, new sensor systems | Risks and explainability/verifiability are unclear |
+| **Vulnerable or dependent individuals** | Children, patients, employees in imbalanced power relationships | Ability to refuse, self-protect, or exercise rights may be limited |
+| **No genuine choice** | Essential service forces users to accept excessive tracking | Users struggle to avoid impact or alter decisions |
+| **Multi-party / cross-border sharing** | Transferring personal profiles to multiple vendors or foreign affiliates | Hard to control recipients, copies, rights, and deletion execution |
+| **Prolonged retention or hard to delete** | Indefinite detailed records, many copies, or model training data | Increases exposure window and hinders exercising subject rights |
+| **Behavior misaligned with expectations** | Using delivery data for ads or inferring private life | May constitute purpose creep and break initial transparency |
 
-**Không phải cứ xuất hiện một dấu hiệu là kết luận pháp lý giống nhau ở mọi khu vực.** Mặt khác, nhiều dấu hiệu vừa phải có thể kết hợp thành rủi ro cao. Ví dụ, một tập dữ liệu không quá lớn nhưng kết hợp **sinh trắc học, trẻ em và quyết định tự động** vẫn cần đánh giá nghiêm túc.
+**Having one indicator does not mean identical legal conclusions in every jurisdiction.** On the other hand, several moderate indicators can combine into high risk. For example, a dataset that is not huge yet combines **biometrics, children, and automated decisions** still warrants serious assessment.
 
-### 4.1. “Quy mô lớn” không chỉ là một con số
+### 4.1. "Large Scale" Is Not Just One Number
 
-Để nhận biết quy mô, xem đồng thời:
+To gauge scale, examine together:
 
-- Số cá nhân hoặc tỷ lệ dân số liên quan.
-- Lượng và mức độ chi tiết của dữ liệu về mỗi người.
-- Thời gian xử lý, tần suất và khả năng theo dõi liên tục.
-- Độ rộng khu vực địa lý, kênh, tổ chức và người nhận.
-- Khả năng kết hợp các bản ghi để suy ra hồ sơ cá nhân.
+- Number of individuals or proportion of the population involved.
+- Volume and granularity of data per person.
+- Processing duration, frequency, and continuity of tracking.
+- Geographical reach, channels, organizations, and recipients.
+- Ability to join records to infer personal profiles.
 
-Ví dụ, 50.000 lượt sự kiện không đồng nghĩa 50.000 người; một hệ thống có 500 người nhưng ghi vị trí mỗi phút suốt nhiều năm có thể tạo rủi ro khác với 50.000 người chỉ có thông tin đặt lịch tối thiểu.
+For example, 50,000 events does not mean 50,000 people; a system with 500 people logging location every minute for years poses a different risk than 50,000 people holding minimal booking details.
 
-Không sử dụng một ngưỡng như “trên 10.000 người chắc chắn phải DPIA” trừ khi **nguồn pháp lý/chính sách áp dụng thực sự quy định**.
+Do not use a threshold like "over 10,000 people definitely requires a DPIA" unless **the applicable legal/policy source actually specifies it**.
 
-### 4.2. Khi nào “công nghệ mới” là tín hiệu?
+### 4.2. When Is "New Technology" a Signal?
 
-Không phải cứ dùng AI, cloud hoặc microservices là bắt buộc DPIA. Điểm cần xem xét là **sự mới mẻ của cách xử lý và hệ quả đối với cá nhân**:
+Using AI, cloud, or microservices does not automatically mandate a DPIA. What matters is the **novelty of the processing approach and consequences for individuals**:
 
-- Có tạo loại dữ liệu suy luận mới, ví dụ sức khỏe hoặc cảm xúc, từ tín hiệu vốn không nhạy cảm?
-- Có theo dõi liên tục ở độ chi tiết chưa từng có?
-- Có khó giải thích hoặc khó sửa quyết định khi mô hình sai?
-- Có khó thu hồi dữ liệu khỏi mô hình, embedding, tập huấn luyện hoặc nhà cung cấp?
-- Có thay đổi rõ rệt quyền kiểm soát của người dùng, người nhận hoặc phạm vi dữ liệu?
+- Does it create new inferred data types, such as health or emotion, from originally non-sensitive signals?
+- Does it track continuously at unprecedented granularity?
+- Is it hard to explain or correct decisions when the model errs?
+- Is it hard to remove data from models, embeddings, training sets, or vendors?
+- Does it markedly alter user control, recipients, or data scope?
 
-Một chatbot nội bộ chỉ trả lời câu hỏi từ tài liệu công khai có tính chất khác với chatbot đọc **hồ sơ bệnh nhân đầy đủ** và tự động khuyến nghị thay đổi quyền tiếp cận dịch vụ.
+An internal chatbot answering questions strictly from public docs differs in nature from a chatbot reading **full patient records** and automatically recommending changes to service eligibility.
 
-## 5. Thời điểm cần sàng lọc và đánh giá
+## 5. Timing for Screening and Assessment
 
-**Thực hiện sàng lọc sớm trong vòng đời dự án**, tốt nhất ngay khi có ý tưởng rõ về mục đích, dữ liệu và luồng xử lý; hoàn thành DPIA bắt buộc hoặc cần thiết trước khi đưa hoạt động có rủi ro vào vận hành thực tế.
+**Perform screening early in the project lifecycle**, ideally as soon as purpose, data, and processing flows are clear; complete mandatory or necessary DPIAs before putting high-risk activities into live operation.
 
-| Thời điểm | Hành động mong đợi |
+| Timing | Expected Action |
 |---|---|
-| **Khởi tạo ý tưởng / yêu cầu nghiệp vụ** | Ghi mục đích, loại dữ liệu, nhóm người, vai trò xử lý và dấu hiệu rủi ro; chạy screening ban đầu |
-| **Thiết kế kiến trúc / chọn nhà cung cấp** | Kiểm tra ranh giới dữ liệu, cơ chế chia sẻ, tính cần thiết và phương án ít xâm phạm hơn |
-| **Trước thu thập, thử nghiệm với dữ liệu thật hoặc vận hành** | Hoàn thiện đánh giá cần thiết, kiểm soát, phê duyệt và điều kiện triển khai |
-| **Trong pilot/triển khai từng giai đoạn** | Xác minh giả định, giới hạn người tham gia, theo dõi rủi ro và cập nhật khi sai lệch |
-| **Trước thay đổi đáng kể** | Sàng lọc lại cho mục đích, công nghệ, dữ liệu, phạm vi, nhà cung cấp hoặc người nhận mới |
-| **Đánh giá định kỳ hoặc khi xảy ra sự kiện kích hoạt** | Xem lại biện pháp và rủi ro khi có sự cố, khiếu nại, phát hiện mới, thay đổi pháp luật hoặc luồng xử lý |
-| **Khi kết thúc hoạt động xử lý** | Xác nhận thời hạn lưu, xóa, chuyển giao, bản sao và trách nhiệm hậu xử lý |
+| **Idea initiation / business requirements** | Record purpose, data types, subject groups, processing roles, and risk indicators; run initial screening |
+| **Architecture design / vendor selection** | Check data boundaries, sharing mechanisms, necessity, and less intrusive options |
+| **Before collecting, testing with real data, or operating** | Finalize necessary assessment, controls, approval, and launch conditions |
+| **During pilot / phased rollout** | Verify assumptions, limit participants, monitor risks, and update on deviations |
+| **Before significant changes** | Re-screen for new purposes, tech, data, scope, vendors, or recipients |
+| **Periodic review or trigger events** | Revisit safeguards and risks upon incidents, complaints, new findings, law or flow changes |
+| **End of processing activity** | Confirm retention limits, deletion, handover, copies, and post-processing duties |
 
-**Không dùng DPIA như một biên bản hợp thức hóa sau khi đã triển khai.** Khi đã đưa dữ liệu thật vào thử nghiệm, dự án đã bắt đầu xử lý. Nếu sàng lọc xác định phải đánh giá trước, cần đưa đánh giá vào giai đoạn thiết kế và phê duyệt thí điểm tương ứng.
+**Do not use a DPIA as a post-launch rubber stamp.** Once real data enters testing, the project has already begun processing. If screening determines pre-assessment is required, build the assessment into design and respective pilot approvals.
 
-### 5.1. Phải đánh giá lại nếu đã có DPIA cũ?
+### 5.1. Must We Re-Assess If an Old DPIA Exists?
 
-Có thể **cập nhật đánh giá hiện hữu** khi vẫn là hoạt động xử lý có liên quan, nhưng cần xem sự thay đổi ảnh hưởng thế nào đến giả định ban đầu.
+An **existing assessment can be updated** when it remains the relevant processing activity, but evaluate how changes affect initial assumptions.
 
-Những ví dụ thay đổi đáng kể:
+Examples of significant changes:
 
-- Từ thống kê số lượt truy cập sang theo dõi hành vi theo ID cá nhân lâu dài.
-- Từ dữ liệu người trưởng thành sang thêm dữ liệu trẻ em.
-- Từ chỉ lưu trong nước sang chia sẻ cho nhà cung cấp khác khu vực.
-- Từ hỗ trợ gợi ý cho nhân viên sang tự động ra quyết định không có kiểm tra con người.
-- Từ lưu 30 ngày sang giữ bản ghi nhiều năm hoặc dùng để huấn luyện mô hình.
-- Từ xử lý một nguồn sang liên kết thêm vị trí, giao dịch và hồ sơ bên thứ ba.
-- Từ kết quả xuất nội bộ sang công bố hoặc chia sẻ với nhóm người nhận rộng hơn.
-- Một sự cố thực tế cho thấy người nhận có thể tái nhận dạng dữ liệu từng được coi là ít rủi ro.
+- Moving from visit counts to long-term behavioral tracking by individual ID.
+- Moving from adult data to adding children's data.
+- Moving from domestic storage only to sharing with a vendor in another region.
+- Moving from decision support for staff to automated decisions without human review.
+- Moving from 30-day retention to keeping records for years or using them for model training.
+- Moving from single-source processing to linking location, transactions, and third-party profiles.
+- Moving from internal exports to publishing or sharing with a broader recipient group.
+- An actual incident showing recipients can re-identify data previously considered low risk.
 
-Với thay đổi nhỏ và được bao phủ bởi DPIA hiện có, có thể **ghi bổ sung quyết định không cần đánh giá lại đầy đủ**, cùng căn cứ và người phê duyệt. Không nên mặc định mọi lần chỉnh UI đều cần một DPIA mới.
+For minor changes covered by an existing DPIA, one may **add a supplemental note deciding a full re-assessment is unnecessary**, with rationale and approver. Do not assume every UI tweak requires a new DPIA.
 
-## 6. Quy trình screening để quyết định có cần DPIA đầy đủ
+## 6. Screening Process to Decide Whether a Full DPIA Is Needed
 
-Một quy trình ngắn có thể giảm bỏ sót và tránh lạm dụng biểu mẫu dài cho những thay đổi ít rủi ro.
+A short workflow reduces oversights and avoids overusing lengthy forms for low-risk changes.
 
 ```mermaid
 flowchart TD
-    A["Có dự án hoặc thay đổi hoạt động xử lý"] --> B["Xác định mục đích, dữ liệu, đối tượng, người nhận và vòng đời"]
-    B --> C{"Quy định áp dụng hoặc danh mục bắt buộc yêu cầu đánh giá?"}
-    C -- "Có" --> G["Thực hiện DPIA/hồ sơ theo yêu cầu"]
-    C -- "Không hoặc chưa xác định" --> D["Sàng lọc dấu hiệu rủi ro cho quyền cá nhân"]
-    D --> E{"Có khả năng rủi ro cao hoặc chưa đủ bằng chứng loại trừ?"}
-    E -- "Có" --> G
-    E -- "Không" --> F["Ghi quyết định screening, lý do và kiểm soát tối thiểu"]
-    F --> H["Triển khai theo phê duyệt và theo dõi điều kiện kích hoạt lại"]
-    G --> I["Xác định biện pháp, rủi ro còn lại, chủ sở hữu và phê duyệt"]
-    I --> J{"Rủi ro còn lại và yêu cầu pháp lý đã được xử lý?"}
-    J -- "Chưa" --> K["Điều chỉnh thiết kế, giới hạn phạm vi hoặc tham vấn theo quy định"]
+    A["Project or processing activity change exists"] --> B["Identify purpose, data, subjects, recipients, and lifecycle"]
+    B --> C{"Applicable regulation or mandatory list requires assessment?"}
+    C -- "Yes" --> G["Perform required DPIA / dossier"]
+    C -- "No or undetermined" --> D["Screen risk indicators for individual rights"]
+    D --> E{"Likely high risk or insufficient evidence to rule out?"}
+    E -- "Yes" --> G
+    E -- "No" --> F["Record screening decision, rationale, and baseline controls"]
+    F --> H["Deploy per approval and monitor re-trigger conditions"]
+    G --> I["Define safeguards, residual risk, owner, and approval"]
+    I --> J{"Residual risk and legal requirements addressed?"}
+    J -- "No" --> K["Adjust design, limit scope, or consult per regulations"]
     K --> I
-    J -- "Đạt điều kiện" --> H
+    J -- "Conditions met" --> H
 ```
 
-**Lưu ý với nhánh “chưa xác định”**: không được xem sự thiếu hiểu biết về luật là một dấu hiệu “không có nghĩa vụ”. Cần nhờ bộ phận phụ trách kiểm tra. Trong thời gian chờ xác định, việc thử nghiệm với dữ liệu cá nhân có rủi ro cao phải được kiểm soát theo chính sách và yêu cầu áp dụng.
+**Note on the "undetermined" branch:** never treat lack of legal knowledge as a sign of "no obligation." Ask the responsible department to check. While awaiting determination, testing with high-risk personal data must be controlled per policy and applicable requirements.
 
-### 6.1. Mười câu hỏi screening trọng tâm
+### 6.1. Ten Core Screening Questions
 
-| Câu hỏi | Ví dụ câu trả lời làm tăng mức xem xét |
+| Question | Example Answers Increasing Scrutiny |
 |---|---|
-| 1. Mục đích và căn cứ xử lý đã rõ, có phù hợp mục đích ban đầu không? | “Dùng lại log dịch vụ để lập hồ sơ quảng cáo” |
-| 2. Có dữ liệu nhạy cảm hoặc suy luận thuộc tính nhạy cảm không? | “Suy ra bệnh lý từ hành vi sử dụng” |
-| 3. Có đối tượng dễ bị tổn thương hoặc quan hệ phụ thuộc không? | “Theo dõi trẻ em hoặc nhân viên” |
-| 4. Có giám sát thường xuyên/hệ thống không? | “GPS theo từng phút suốt thời gian làm việc” |
-| 5. Có quyết định tự động ảnh hưởng đáng kể không? | “Tự động chặn tài khoản nhận hỗ trợ thiết yếu” |
-| 6. Có xử lý dài hạn, quy mô lớn hoặc liên kết nhiều nguồn không? | “Ghép hồ sơ 5 năm với dữ liệu đối tác” |
-| 7. Có chia sẻ dữ liệu cho bên mới hoặc chuyển tới phạm vi mới không? | “Thêm 3 đối tác quảng cáo, chuyển sang vùng mới” |
-| 8. Người dùng có biết, có lựa chọn và thực hiện quyền thực chất không? | “Không có cách phản đối hay xóa bản phân tích” |
-| 9. Có thể thay bằng dữ liệu ít hơn, tổng hợp hoặc ẩn danh được đánh giá không? | “Chỉ cần xu hướng nhưng giữ vị trí từng người” |
-| 10. Nếu sai, ai bị ảnh hưởng, nghiêm trọng tới đâu và có dễ khắc phục không? | “Một quyết định sai làm mất cơ hội việc làm” |
+| 1. Are the purpose and processing basis clear and aligned with the original purpose? | "Reuse service logs for ad profiling" |
+| 2. Is there sensitive data or inference of sensitive attributes? | "Infer medical conditions from usage behavior" |
+| 3. Are there vulnerable subjects or dependent relationships? | "Tracking children or employees" |
+| 4. Is there regular/systematic monitoring? | "Minute-by-minute GPS throughout working hours" |
+| 5. Are there automated decisions with significant impact? | "Automatically block accounts receiving essential support" |
+| 6. Is there long-term, large-scale processing, or multi-source linking? | "Join 5-year profiles with partner data" |
+| 7. Is data shared with new parties or transferred to a new scope? | "Add 3 ad partners, transfer to a new region" |
+| 8. Do users know, have choice, and meaningfully exercise rights? | "No way to object or delete analytics records" |
+| 9. Can it be replaced with less data, aggregated, or evaluated anonymous data? | "Only need trends but keeping per-user location" |
+| 10. If wrong, who is affected, how severely, and how easily remediated? | "A wrong decision causes loss of job opportunity" |
 
-Nếu một vài câu trả lời chưa rõ, kết quả screening nên là **“cần bổ sung thông tin”** hoặc chuyển đánh giá chuyên sâu, thay vì tích “không” để hoàn thành quy trình.
+If several answers are unclear, the screening result should be **"more information needed"** or escalated to in-depth assessment, rather than checking "no" just to finish the workflow.
 
-### 6.2. Kết quả screening có ba trạng thái thực dụng
+### 6.2. Screening Results Have Three Practical States
 
-- **Cần DPIA/PIA đầy đủ:** có nghĩa vụ áp dụng, dấu hiệu rủi ro cao hoặc chính sách tổ chức yêu cầu; phải xác định người phụ trách và thời điểm hoàn thành trước xử lý.
-- **Chưa cần đánh giá đầy đủ:** đã có căn cứ rõ rằng hoạt động ít rủi ro và không thuộc điều kiện bắt buộc; ghi nhận kiểm soát và **sự kiện cần đánh giá lại**.
-- **Chưa thể kết luận:** thiếu dữ liệu về người nhận, mục đích, tác động, công nghệ hoặc quy định; yêu cầu bổ sung thông tin và hạn chế triển khai chưa kiểm soát.
+- **Full DPIA/PIA required:** applicable obligations, high-risk indicators, or organizational policy require it; must assign an owner and completion deadline prior to processing.
+- **Full assessment not currently needed:** clear rationale exists that the activity is low risk and outside mandatory triggers; record controls and **re-assessment triggers**.
+- **Inconclusive:** missing data on recipients, purpose, impact, technology, or regulations; require additional information and restrict uncontrolled rollout.
 
-Tránh chỉ có hai nút “Có/Không” khi nhóm dự án còn chưa biết hoạt động sẽ gửi những trường dữ liệu nào cho SDK ngoài.
+Avoid offering only two "Yes/No" buttons when the project team does not yet know which fields the activity will send to an external SDK.
 
-## 7. Ví dụ những trường hợp thường cần đánh giá chuyên sâu
+## 7. Examples of Cases Typically Needing In-Depth Assessment
 
-### 7.1. Nhận diện khuôn mặt tại nơi làm việc
+### 7.1. Facial Recognition in the Workplace
 
-**Đề xuất:** doanh nghiệp dùng camera nhận diện khuôn mặt để chấm công và giám sát ra vào.
+**Proposal:** company uses facial recognition cameras for attendance and access control.
 
-**Tín hiệu:** xử lý đặc điểm sinh trắc học; theo dõi có hệ thống; quan hệ lao động có sự mất cân bằng quyền lực; quyết định liên quan giờ công, quyền lợi; nguy cơ lộ template sinh trắc.
+**Signals:** processing biometric traits; systematic tracking; employment relationship with power imbalance; decisions affecting work hours and benefits; risk of biometric template exposure.
 
-**Quyết định screening:** nên chuyển **DPIA/PIA chuyên sâu và kiểm tra nghĩa vụ pháp lý** trước thử nghiệm với dữ liệu thật.
+**Screening decision:** escalate to **in-depth DPIA/PIA and legal obligation check** before piloting with real data.
 
-**Phương án thay thế cần xem xét:** thẻ nhân viên, xác thực thiết bị, chấm công ít xâm phạm hơn; giới hạn diện tích camera, không dùng sinh trắc nếu không cần.
+**Alternatives to examine:** employee badges, device authentication, less intrusive attendance tracking; restrict camera coverage, avoid biometrics if unnecessary.
 
-**Câu hỏi lớn:** liệu mục đích chấm công có thật sự cần thu thập nhận diện khuôn mặt không; ai có thể xem và dữ liệu bị xóa ra sao khi nghỉ việc?
+**Key questions:** does the attendance purpose truly require collecting facial recognition; who can view it and how is data deleted upon departure?
 
-### 7.2. Ứng dụng sức khỏe chia sẻ thông tin với nền tảng phân tích
+### 7.2. Health App Sharing Information with an Analytics Platform
 
-**Đề xuất:** ứng dụng thu triệu chứng, giờ dùng thuốc và vị trí để phân tích mức độ tương tác, sau đó chia sẻ sự kiện mức cá nhân cho nhà cung cấp cloud.
+**Proposal:** app collects symptoms, medication times, and location to analyze engagement, then shares user-level events with a cloud vendor.
 
-**Tín hiệu:** dữ liệu sức khỏe nhạy cảm, liên kết nguồn, thời gian dài, bên nhận ngoài, khả năng tái nhận dạng và nguy cơ suy luận bệnh trạng.
+**Signals:** sensitive health data, source linking, long duration, external recipient, re-identification potential, and risk of inferring medical conditions.
 
-**Quyết định screening:** cần DPIA/PIA chuyên sâu và kiểm tra các yêu cầu riêng về chia sẻ, hợp đồng, địa điểm xử lý, chuyển dữ liệu và thời hạn lưu.
+**Screening decision:** requires in-depth DPIA/PIA and checks on specific rules for sharing, contracts, processing location, data transfer, and retention.
 
-**Giảm thiểu cần xem xét:** dữ liệu tổng hợp theo nhóm, giảm trường vị trí, tách định danh, rút ngắn thời gian giữ, hạn chế truy cập, bảo đảm người dùng được thông tin và thực hiện quyền.
+**Mitigations to consider:** cohort aggregation, reduce location fields, separate identifiers, shorten retention, restrict access, ensure users are informed and can exercise rights.
 
-### 7.3. Hệ thống AI quyết định quyền tiếp cận dịch vụ
+### 7.3. AI System Deciding Service Eligibility
 
-**Đề xuất:** mô hình AI chấm điểm để tự động chấp nhận/từ chối hồ sơ nhận trợ cấp hoặc vay vốn.
+**Proposal:** AI scoring model automatically approves/rejects subsidy or loan applications.
 
-**Tín hiệu:** đánh giá con người có hệ thống, có thể gây hậu quả đáng kể, nguy cơ sai/thiên lệch và khó giải thích; nhiều nguồn dữ liệu và chu kỳ tái sử dụng.
+**Signals:** systematic human evaluation, potential significant consequences, bias/error risk and low explainability; multiple data sources and reuse cycles.
 
-**Quyết định screening:** nên thực hiện DPIA/PIA chuyên sâu; kiểm tra thêm nghĩa vụ liên quan quyết định tự động, tính công bằng và khả năng con người xem xét theo pháp luật áp dụng.
+**Screening decision:** should conduct in-depth DPIA/PIA; also check obligations regarding automated decisions, fairness, and human review under applicable law.
 
-**Giảm thiểu:** kiểm tra tính cần thiết của đặc trưng đầu vào, đánh giá sai lệch theo nhóm, quy trình phúc tra, kênh khiếu nại và giới hạn ảnh hưởng của kết quả máy.
+**Mitigations:** test necessity of input features, evaluate group disparities, review process, appeal channels, and cap the influence of machine outputs.
 
-### 7.4. Theo dõi vị trí người giao hàng liên tục
+### 7.4. Continuous Tracking of Courier Location
 
-**Đề xuất:** ứng dụng giao hàng ghi GPS mỗi vài giây, gồm thời gian nhân viên không trong ca, và giữ dữ liệu nhiều năm.
+**Proposal:** delivery app logs GPS every few seconds, including off-shift hours, and keeps data for several years.
 
-**Tín hiệu:** giám sát vị trí có hệ thống, quan hệ lao động, độ chính xác cao, thời gian lưu dài và khả năng suy ra nơi ở hoặc sinh hoạt cá nhân.
+**Signals:** systematic location monitoring, employment relationship, high precision, long retention, and ability to infer home or personal routines.
 
-**Quyết định screening:** cần sàng lọc nghiêm ngặt; có khả năng cần DPIA đầy đủ, nhất là khi dữ liệu được phân tích đánh giá hiệu suất hoặc chia sẻ cho bên khác.
+**Screening decision:** requires strict screening; likely needs a full DPIA, especially if data is analyzed for performance reviews or shared with third parties.
 
-**Giảm thiểu:** chỉ định vị khi đang xử lý chuyến giao, hạ độ chính xác khi phù hợp, giới hạn người xem, rút ngắn retention, dừng thu ngoài giờ và làm rõ cách phản đối.
+**Mitigations:** locate only during active delivery trips, lower precision when appropriate, limit viewers, shorten retention, stop off-hours capture, and clarify objection paths.
 
-### 7.5. Sáp nhập hai bộ dữ liệu khách hàng
+### 7.5. Merging Two Customer Datasets
 
-**Đề xuất:** nối lịch sử mua hàng của khách với dữ liệu mạng xã hội và thiết bị để dự đoán thu nhập và xu hướng sức khỏe.
+**Proposal:** join customer purchase history with social media and device data to predict income and health trends.
 
-**Tín hiệu:** thay đổi mục đích, liên kết nguồn và tạo thuộc tính mới nhạy cảm; người dùng khó dự đoán hoặc hạn chế suy luận.
+**Signals:** purpose change, source linking, and generating sensitive new attributes; hard for users to anticipate or restrict inferences.
 
-**Quyết định screening:** nên đánh giá chuyên sâu **trước khi làm phép nối với dữ liệu thật**, xem có căn cứ cho mục đích mới và cách giải thích cho người dùng.
+**Screening decision:** should perform in-depth assessment **before running the join on real data**, checking basis for the new purpose and user explanations.
 
-**Giảm thiểu:** hạn chế biến đầu vào, phân tích gộp/ẩn danh được đánh giá, loại suy luận nhạy cảm không cần thiết, thiết kế quyền và xóa dữ liệu phái sinh.
+**Mitigations:** restrict input variables, use evaluated aggregated/anonymized analysis, drop unnecessary sensitive inferences, design rights and deletion for derived data.
 
-## 8. Khi nào có thể chỉ cần screening và kiểm soát thông thường?
+## 8. When Can Screening and Routine Controls Suffice?
 
-Một số hoạt động có phạm vi nhỏ, mục đích rõ, không có xử lý nhạy cảm hoặc tác động đáng kể, không giám sát/ghép nguồn mới và có kiểm soát sẵn có. Ví dụ:
+Some activities have small scope, clear purpose, no sensitive processing or significant impact, no new tracking/source joining, and existing controls. Examples:
 
-| Tình huống | Hướng xử lý minh họa |
+| Scenario | Illustrative Handling |
 |---|---|
-| Thay đổi màu giao diện ứng dụng, không thêm thu thập/sử dụng dữ liệu | Ghi nhận không có thay đổi xử lý dữ liệu; thường không cần DPIA đầy đủ |
-| Trang web nhớ lựa chọn chế độ tối trong `localStorage`, không gửi lên server | Screening ngắn về nơi lưu, thời hạn và không gắn ID cá nhân |
-| Thêm trường “ngôn ngữ ưa thích” để hiển thị giao diện | Kiểm tra mục đích, nơi lưu, quyền và minh bạch; có thể không cần DPIA đầy đủ |
-| Thay cách gửi email xác nhận đơn hàng giữa hai dịch vụ nội bộ, không tăng dữ liệu/người nhận/lưu giữ | Cập nhật sơ đồ luồng và kiểm soát; đánh giá lại nếu có nhà cung cấp mới |
-| Thống kê đếm tổng đơn hàng theo tháng, không giữ dữ liệu mức cá nhân trong kết quả | Kiểm tra rủi ro nhóm nhỏ và đường xử lý từ dữ liệu gốc; có thể sàng lọc thay vì đánh giá đầy đủ |
-| Sửa lỗi API không thay đổi dữ liệu, mục đích, người nhận hoặc khả năng truy cập | Ghi nhận phạm vi thay đổi, xác minh không có tác động mới |
+| Changing app UI colors without adding data collection/use | Note no change in data processing; usually no full DPIA needed |
+| Website remembers dark mode preference in `localStorage`, never sent to server | Brief screening on storage location, duration, and lack of personal ID linkage |
+| Adding a "preferred language" field for UI display | Check purpose, storage, permissions, and transparency; may not need full DPIA |
+| Changing order confirmation email routing between two internal services without adding data/recipients/retention | Update flow diagram and controls; re-assess if adding a new vendor |
+| Counting total monthly orders, retaining no individual-level data in outputs | Check small-group risk and pipeline from source data; screening may suffice over full assessment |
+| API bug fix not altering data, purpose, recipients, or access | Record change scope, verify no new impacts |
 
-**Các ví dụ không phải miễn trừ pháp lý.** Một dự án dù được coi là rủi ro thấp vẫn có thể cần hồ sơ theo quy định áp dụng hoặc chính sách ngành. Quyết định thực tế cần dựa trên dữ liệu, công nghệ, người nhận và pháp luật tương ứng.
+**Examples are not legal exemptions.** Even a project deemed low risk may need documentation under applicable rules or industry policies. Actual decisions must rely on data, technology, recipients, and applicable law.
 
-### 8.1. Không cần DPIA đầy đủ không có nghĩa không cần bảo vệ riêng tư
+### 8.1. No Full DPIA Needed Does Not Mean No Privacy Protection Needed
 
-Dù kết luận screening là chưa cần DPIA chuyên sâu, nhóm vẫn phải:
+Even if screening concludes no in-depth DPIA is needed, the team must still:
 
-- Xác định mục đích và cơ sở xử lý phù hợp.
-- Chỉ thu thập, chia sẻ và giữ những trường cần thiết.
-- Thông báo minh bạch và thực hiện quyền chủ thể theo quy định.
-- Kiểm soát truy cập, log, mã hóa, xử lý sự cố và xóa dữ liệu.
-- Ghi nhận ai quyết định, dựa trên điều kiện nào và khi nào phải xem lại.
+- Define purpose and appropriate processing basis.
+- Collect, share, and retain only necessary fields.
+- Provide transparent notice and honor subject rights per regulations.
+- Control access, logs, encryption, incident response, and data deletion.
+- Record who decided, under what conditions, and when to review again.
 
-Đây là các kiểm soát của **Privacy by Design**, không phải những việc chỉ làm khi có một văn bản DPIA.
+These are **Privacy by Design** controls, not tasks performed only when a DPIA document exists.
 
-## 9. Đánh giá rủi ro: tiêu chí định lượng hỗ trợ, không thay luật
+## 9. Risk Assessment: Quantitative Criteria Support, Not Replace, Law
 
-Một tổ chức có thể dùng bảng mức độ ảnh hưởng và khả năng xảy ra để **ưu tiên screening và xác định mức nghiên cứu cần thiết**. Ví dụ:
+An organization may use an impact and likelihood table to **prioritize screening and determine the depth of study required**. For example:
 
-| Mức hậu quả | Ví dụ tác động đối với cá nhân |
+| Consequence Level | Example Impact on Individuals |
 |---|---|
-| **Thấp** | Bất tiện nhỏ, sửa chữa nhanh, không gây hậu quả kéo dài |
-| **Trung bình** | Tiết lộ thông tin riêng gây phiền toái đáng kể hoặc giảm khả năng kiểm soát |
-| **Cao** | Rủi ro phân biệt đối xử, thiệt hại tài chính, mất cơ hội hoặc tổn hại danh tiếng rõ rệt |
-| **Rất cao** | Nguy hiểm an toàn cá nhân, thiệt hại nghiêm trọng khó đảo ngược hoặc tác động tới nhóm dễ bị tổn thương |
+| **Low** | Minor inconvenience, quick fix, no lasting consequences |
+| **Medium** | Disclosure of private info causing significant nuisance or reduced control |
+| **High** | Risk of discrimination, financial loss, lost opportunity, or clear reputational harm |
+| **Very high** | Personal safety danger, severe hard-to-reverse harm, or impact on vulnerable groups |
 
-| Khả năng xảy ra | Gợi ý xem xét |
+| Likelihood | Review Cue |
 |---|---|
-| **Hiếm** | Cần nhiều điều kiện khó đồng thời xảy ra và đã có kiểm soát được kiểm chứng |
-| **Có thể** | Có đường tấn công/sử dụng sai khả thi hoặc kiểm soát còn phụ thuộc thao tác thủ công |
-| **Dễ xảy ra** | Sản phẩm mặc định làm lộ thông tin hoặc nhiều bên có quyền vượt nhu cầu |
-| **Rất dễ xảy ra** | Tác động là một phần của chính mục đích thiết kế, ví dụ giám sát liên tục |
+| **Rare** | Requires multiple unlikely simultaneous conditions and has verified controls |
+| **Possible** | Feasible attack/misuse path exists or controls still rely on manual steps |
+| **Likely** | Product exposes information by default or many parties hold excess access |
+| **Very likely** | Impact is part of the design intent itself, e.g., continuous surveillance |
 
-Có thể trình bày rủi ro **trước kiểm soát** và **sau kiểm soát**, ghi kịch bản, người bị ảnh hưởng, mức độ không chắc chắn và bằng chứng hỗ trợ.
+Risks can be presented **pre-control** and **post-control**, recording scenarios, affected people, uncertainty levels, and supporting evidence.
 
-Không nên cộng các điểm số rồi kết luận “7 điểm thì chắc chắn không cần DPIA”. **Không có công thức số học phổ quát** thay cho điều kiện pháp lý; một rủi ro hậu quả rất cao cần đánh giá ngay cả khi xác suất khó ước lượng.
+Do not add up scores and conclude "7 points definitely needs no DPIA." **There is no universal arithmetic formula** replacing legal conditions; a very high-consequence risk needs assessment even if probability is hard to estimate.
 
-### 9.1. Một lỗi chấm điểm thường gặp
+### 9.1. A Common Scoring Mistake
 
-Nhóm dự án đánh giá “xác suất hacker xâm nhập thấp nhờ mã hóa mạnh” và xếp rủi ro toàn dự án thấp. Nhưng dự án **cố ý** ghi âm cuộc họp nhân viên để suy ra cảm xúc và xếp hạng hiệu suất.
+A project team scores "hacker breach probability low thanks to strong encryption" and rates the whole project low risk. Yet the project **intentionally** records employee meetings to infer emotions and rank performance.
 
-Rủi ro quyền riêng tư không chỉ là hacker. Việc suy luận và đánh giá con người có thể gây tác động ngay cả khi không có cuộc tấn công nào. DPIA/PIA phải xem **tác động của chính hoạt động xử lý đúng theo thiết kế**, cùng lạm dụng và sự cố.
+Privacy risks are not only about hackers. Inferring and evaluating people can cause impacts even without any attack. DPIA/PIA must examine **the impact of the processing itself operating as designed**, alongside misuse and incidents.
 
-## 10. Một bản ghi screening tốt gồm những gì?
+## 10. What Makes a Good Screening Record?
 
-Mẫu dưới đây là **hồ sơ minh họa**, dùng các giá trị giả và kết luận cần được phê duyệt theo quy trình nội bộ; không phải mẫu bắt buộc của bất kỳ cơ quan nào.
+The template below is an **illustrative record**, using fictional values and conclusions needing approval under internal workflows; it is not a mandatory form from any authority.
 
 ```yaml
 screening_id: "privacy-screen-2026-014"
-project: "Thong ke xu huong su dung tinh nang"
+project: "Feature usage trend statistics"
 owner: "Product Analytics Team"
 reviewed_on: "2026-11-30"
-purpose: "Bao cao so luot su dung theo ngay"
+purpose: "Report daily usage counts"
 data_categories:
-  - "Ma su kien khong dinh danh"
-  - "Ngay"
-  - "Nhom tinh nang"
-data_subjects: "Nguoi dung ung dung"
+  - "Non-identifying event code"
+  - "Date"
+  - "Feature group"
+data_subjects: "App users"
 processing_context:
   profiling: false
   automated_significant_decisions: false
@@ -336,213 +336,213 @@ processing_context:
   new_recipients: false
   large_scale_or_long_retention: false
 applicable_legal_duty_checked: "Pending legal confirmation"
-preliminary_result: "Chua the ket luan"
+preliminary_result: "Inconclusive"
 open_questions:
-  - "SDK co tu tao dinh danh thiet bi hay khong?"
-  - "Co gui raw IP cho doi tac hay khong?"
+  - "Does the SDK automatically generate a device identifier?"
+  - "Is raw IP sent to partners?"
 actions:
-  - "Kiem tra payload thuc te truoc pilot"
-  - "Privacy/Legal xac nhan quy dinh ap dung"
+  - "Inspect actual payloads before pilot"
+  - "Privacy/Legal confirm applicable regulations"
 reassessment_triggers:
-  - "Them tracking theo nguoi dung"
-  - "Them nha cung cap analytics"
+  - "Adding per-user tracking"
+  - "Adding analytics vendor"
 ```
 
-**Vì sao kết quả là “chưa thể kết luận”?** Tên trường “mã sự kiện không định danh” chưa chứng minh SDK không thu thập IP hoặc mã thiết bị. Người chịu trách nhiệm phải xem **luồng dữ liệu thực tế**, hợp đồng, cấu hình và thông tin đầu ra trước khi quyết định.
+**Why is the result "Inconclusive"?** A field named "non-identifying event code" does not prove the SDK is not collecting IPs or device IDs. The responsible party must check **actual data flows**, contracts, configurations, and outputs before deciding.
 
-### 10.1. Các trường tối thiểu có thể ghi khi kết luận
+### 10.1. Minimum Fields to Record When Concluding
 
-- **Định danh dự án và phiên bản:** phần nào, chức năng nào, trong môi trường nào.
-- **Mục đích và căn cứ xử lý:** có thay đổi mục đích hay không; điều kiện nào áp dụng.
-- **Phạm vi:** loại dữ liệu, đối tượng chịu ảnh hưởng, quy mô, hệ thống và bên nhận.
-- **Dấu hiệu rủi ro:** có/không/chưa rõ, kèm bằng chứng và ngoại lệ.
-- **Nguồn pháp lý và chính sách:** phiên bản/tài liệu đang áp dụng, người đã kiểm tra.
-- **Kết luận:** cần DPIA đầy đủ, chưa cần hoặc chưa thể kết luận; nêu lý do.
-- **Kiểm soát ngay và điều kiện trước khi triển khai:** giảm thu thập, tách quyền, thay đổi kiến trúc, minh bạch.
-- **Chủ sở hữu, người rà soát và mốc đánh giá lại:** ai có quyền quyết định và điều kiện nào kích hoạt việc xem xét.
+- **Project and version identifier:** which component, feature, and environment.
+- **Purpose and processing basis:** whether purpose changes; which conditions apply.
+- **Scope:** data categories, affected subjects, scale, systems, and recipients.
+- **Risk indicators:** yes/no/unclear, with evidence and exceptions.
+- **Legal and policy sources:** applicable version/documents, who checked them.
+- **Conclusion:** full DPIA needed, not needed yet, or inconclusive; state reasons.
+- **Immediate controls and pre-launch conditions:** data reduction, access separation, architecture changes, transparency.
+- **Owner, reviewer, and re-assessment milestones:** who holds decision authority and what conditions trigger review.
 
-**Không đưa hồ sơ người dùng thật vào biểu mẫu screening.** Mô tả theo loại dữ liệu, sơ đồ, số liệu, tham chiếu hoặc ví dụ giả để giảm rủi ro mới khi lưu hồ sơ đánh giá.
+**Do not put real user records into screening forms.** Describe via data categories, diagrams, counts, references, or dummy examples to avoid creating new risks when storing assessment records.
 
-## 11. Khi đã quyết định cần DPIA, phải chuẩn bị gì?
+## 11. Once a DPIA Is Decided Needed, What Must Be Prepared?
 
-Bài này tập trung vào **thời điểm và điều kiện kích hoạt**, nhưng để quyết định có ý nghĩa, cần biết đầu ra DPIA đầy đủ thường phải giải quyết những nhóm vấn đề sau.
+This lesson focuses on **timing and trigger conditions**, yet for decisions to be meaningful, it helps to know full DPIA outputs typically must address these areas:
 
-1. **Mô tả hoạt động xử lý:** mục đích, hệ thống, luồng dữ liệu, vai trò bên xử lý và người nhận, bản sao, thời gian lưu.
-2. **Tính cần thiết và tương xứng:** vì sao phải dùng những trường dữ liệu này, có phương án ít xâm phạm hơn không, mục đích có rõ và phù hợp không?
-3. **Rủi ro đối với cá nhân:** các kịch bản lộ, suy luận, theo dõi, phân biệt đối xử, khó thực hiện quyền, dùng sai mục đích; khả năng và mức độ hậu quả.
-4. **Biện pháp giảm rủi ro:** giảm thu thập, ẩn danh/giả danh hóa khi phù hợp, mã hóa, phân quyền, giới hạn lưu, kiểm soát bên thứ ba, minh bạch và quyền chủ thể.
-5. **Rủi ro còn lại và quyết định:** ai chấp nhận, ai phải điều chỉnh, điều kiện nào ngăn triển khai, có yêu cầu tham vấn cơ quan có thẩm quyền theo quy định không?
-6. **Quản trị và xem xét lại:** tài liệu phê duyệt, người theo dõi, mốc kiểm tra, bằng chứng thực hiện biện pháp, quy trình khi hoạt động thay đổi.
+1. **Processing description:** purpose, systems, data flows, processor and recipient roles, copies, retention periods.
+2. **Necessity and proportionality:** why these fields must be used, whether less intrusive options exist, whether purpose is clear and appropriate.
+3. **Risks to individuals:** scenarios of exposure, inference, tracking, discrimination, difficulty exercising rights, misuse; likelihood and consequence severity.
+4. **Risk mitigation measures:** minimization, anonymization/pseudonymization where suitable, encryption, access control, retention limits, third-party controls, transparency, and subject rights.
+5. **Residual risk and decision:** who accepts, who must adjust, what conditions block rollout, whether consultation with a competent authority is required under regulations.
+6. **Governance and review:** approval docs, tracker, check milestones, control implementation evidence, change-handling process.
 
-Không nên coi DPIA là “phê duyệt một lần để không cần xem lại”. Nếu rủi ro còn lại cao hoặc nghĩa vụ pháp luật chưa được xử lý, dự án có thể phải **điều chỉnh thiết kế, giới hạn phạm vi hoặc thực hiện thủ tục theo quy định** trước khi triển khai.
+Do not view a DPIA as "one-time approval never needing review." If residual risk is high or legal obligations remain unaddressed, the project may have to **adjust design, limit scope, or complete regulatory procedures** before deployment.
 
-### 11.1. Privacy by Design trong phương án giảm tác động
+### 11.1. Privacy by Design in Impact-Reduction Options
 
-| Vấn đề phát hiện khi screening | Phương án thiết kế có thể xem xét |
+| Issue Found During Screening | Design Options to Consider |
 |---|---|
-| Thu thập vị trí liên tục nhưng chỉ cần thống kê theo vùng | Chỉ lưu khu vực rộng, giảm tần suất hoặc tổng hợp trên thiết bị |
-| Theo dõi hành vi bằng ID vĩnh viễn | Giới hạn ID, thời hạn, phạm vi và tách mục đích |
-| Dùng hồ sơ đầy đủ cho một báo cáo | Tạo projection tối thiểu, tổng hợp theo nhóm và giới hạn truy cập |
-| Bên thứ ba nhận toàn bộ dữ liệu | Chia sẻ trường cần thiết, điều kiện hợp đồng, kiểm toán, cơ chế xóa |
-| Quyết định tự động tác động đáng kể | Kiểm tra con người phù hợp, giải thích và cơ chế khiếu nại/khắc phục |
-| Dữ liệu khó xóa do nhiều bản sao | Data lineage, TTL theo mục đích, điều phối xóa và quản lý backup |
-| Chủ thể không hiểu hoạt động xử lý | Thông báo rõ ràng, quyền lựa chọn, kênh thực hiện quyền và phản hồi |
+| Continuous location capture when only regional stats needed | Store only broad region, lower frequency, or aggregate on-device |
+| Behavioral tracking via permanent ID | Scope ID, duration, reach, and separate purposes |
+| Using full profiles for one report | Create minimal projection, group aggregation, and restrict access |
+| Third party receives full dataset | Share needed fields only, contract terms, audit, deletion mechanism |
+| Automated decisions with significant impact | Appropriate human review, explanation, and appeal/remediation mechanism |
+| Hard-to-delete data across many copies | Data lineage, purpose-based TTLs, coordinated deletion, and backup management |
+| Subjects do not understand processing | Clear notices, choice rights, rights execution channels, and responses |
 
-Mục tiêu không phải có một bản DPIA dài, mà là **thay đổi cách xử lý dữ liệu để rủi ro đối với người dùng giảm xuống có thể chứng minh được**.
+The goal is not having a long DPIA document, but **changing how data is processed so risks to users drop demonstrably**.
 
-## 12. Vai trò và trách nhiệm khi quyết định có DPIA
+## 12. Roles and Responsibilities When a DPIA Is Triggered
 
-| Vai trò | Trách nhiệm gợi ý |
+| Role | Suggested Responsibilities |
 |---|---|
-| **Chủ dự án / chủ mục đích xử lý** | Mô tả mục đích thật, dữ liệu, đối tượng, phương án và rủi ro; không né screening bằng cách mô tả chung |
-| **Product / Business Analyst** | Chuyển nhu cầu thành luồng sử dụng, xem phương án ít dữ liệu hơn và yêu cầu minh bạch |
-| **Engineering / Architecture** | Lập sơ đồ dữ liệu, nơi lưu, API, event, SDK, đối tác, retention, khả năng xóa và biện pháp kỹ thuật |
-| **Security** | Đánh giá truy cập trái phép, rò rỉ, xác thực, mã hóa, log, tích hợp và phản ứng sự cố |
-| **Privacy / DPO hoặc đầu mối tương đương** | Hướng dẫn screening, quyền chủ thể, rủi ro riêng tư, DPIA và điều kiện xem xét lại |
-| **Legal / Compliance** | Xác định luật, vai trò xử lý, nghĩa vụ pháp lý, yêu cầu tham vấn/thông báo hoặc thủ tục đặc thù |
-| **Procurement / Vendor Management** | Thu thập thông tin người nhận, vị trí xử lý, hợp đồng, subprocessor, thời hạn và xóa |
-| **Người có thẩm quyền phê duyệt** | Quyết định có căn cứ, yêu cầu sửa thiết kế hoặc dừng triển khai khi điều kiện chưa đạt |
+| **Project owner / processing purpose owner** | Describe real purpose, data, subjects, options, and risks; do not evade screening with vague wording |
+| **Product / Business Analyst** | Translate needs into user flows, explore lower-data options and transparency requirements |
+| **Engineering / Architecture** | Map data, storage, APIs, events, SDKs, partners, retention, deletability, and technical safeguards |
+| **Security** | Assess unauthorized access, leakage, authentication, encryption, logs, integrations, and incident response |
+| **Privacy / DPO or equivalent lead** | Guide screening, subject rights, privacy risks, DPIA, and review conditions |
+| **Legal / Compliance** | Determine laws, processing roles, legal obligations, consultation/notice or specific procedures |
+| **Procurement / Vendor Management** | Gather recipient info, processing locations, contracts, subprocessors, retention, and deletion |
+| **Approving authority** | Make reasoned decisions, require design fixes or halt launch when conditions are unmet |
 
-Nếu bên xử lý dữ liệu (*processor*) cung cấp dịch vụ cho bên quyết định mục đích (*controller*), sự phân công trách nhiệm cụ thể theo luật/hợp đồng có thể khác. **Nhà cung cấp cần hỗ trợ đủ thông tin**, còn quyết định ai phải lập hoặc nộp hồ sơ phải căn cứ vào vai trò pháp lý thực tế. Không kết luận chỉ dựa trên tên “service owner”.
+When a data *processor* provides services to a *controller* determining purposes, specific assignment of duties under law/contracts may differ. **Vendors must supply sufficient information**, while deciding who must prepare or file dossiers depends on actual legal roles. Do not conclude based merely on the title "service owner."
 
-### 12.1. Không biến screening thành cuộc bỏ phiếu cảm tính
+### 12.1. Do Not Turn Screening into an Opinion Vote
 
-Một ý kiến “có vẻ an toàn vì tất cả đều dùng cloud lớn” không thay thế chứng cứ. Hồ sơ cần những đầu vào kiểm tra được:
+Saying "looks safe since everything uses a major cloud" does not replace evidence. Dossiers require inspectable inputs:
 
-- Sơ đồ luồng và mẫu payload **đã loại dữ liệu thật**.
-- Danh mục dữ liệu và lý do cần từng trường.
-- Danh sách bên nhận, SDK, subprocessor và vị trí lưu.
-- Thời hạn giữ của bản gốc, log, cache, backup và bản xuất.
-- Quy trình đồng ý/thông báo/phản đối/rút lựa chọn khi áp dụng.
-- Kịch bản xóa và xử lý yêu cầu chủ thể dữ liệu.
-- Phân tích tác động đến con người và phương án thay thế.
+- Flow diagrams and sample payloads **with real data stripped**.
+- Data inventory and justification for each field.
+- List of recipients, SDKs, subprocessors, and storage locations.
+- Retention periods of primaries, logs, caches, backups, and exports.
+- Consent/notice/objection/opt-out workflows where applicable.
+- Deletion scenarios and handling of data subject requests.
+- Analysis of human impacts and alternative options.
 
-## 13. Phân biệt DPIA với các đánh giá liên quan
+## 13. Distinguishing DPIA from Related Assessments
 
-Các thủ tục có liên hệ nhưng trả lời các câu hỏi khác nhau.
+Procedures are connected yet answer different questions.
 
-| Hoạt động | Câu hỏi trọng tâm | Không thay thế được |
+| Activity | Core Question | Cannot Replace |
 |---|---|---|
-| **PIA / DPIA** | Hoạt động xử lý tác động thế nào đến quyền riêng tư, quyền và lợi ích của cá nhân? | Không thay thế trực tiếp biện pháp bảo mật kỹ thuật |
-| **Security risk assessment** | Có những đe dọa, lỗ hổng và hậu quả kỹ thuật nào đối với hệ thống/thông tin? | Không tự đánh giá tính cần thiết, công bằng, minh bạch của mục đích |
-| **Transfer impact assessment / hồ sơ chuyển dữ liệu** | Dữ liệu đi đến đâu, theo điều kiện và cơ chế pháp lý nào, người nhận/cơ quan tại nơi đến có tác động gì? | Không tự đánh giá toàn bộ mục đích xử lý nội bộ |
-| **Vendor assessment** | Nhà cung cấp bảo mật, quản trị và xử lý dữ liệu theo hợp đồng ra sao? | Không thay quyền quyết định mục đích/rủi ro của bên giao dữ liệu |
-| **AI impact / fairness assessment** | Mô hình có sai lệch, không công bằng, khó giải thích hoặc tác động thế nào? | Không tự thay DPIA khi có hoạt động xử lý dữ liệu cá nhân cần DPIA |
-| **Data protection notice / consent flow** | Người dùng được thông báo gì và thực hiện lựa chọn thế nào? | Không thay đánh giá tác động và kiểm soát vòng đời dữ liệu |
+| **PIA / DPIA** | How does processing affect individuals' privacy, rights, and interests? | Does not directly replace technical security controls |
+| **Security risk assessment** | What threats, vulnerabilities, and technical consequences exist for systems/info? | Does not assess necessity, fairness, or transparency of purpose |
+| **Transfer impact assessment / transfer dossier** | Where does data go, under what legal conditions/mechanisms, and what impact do recipients/authorities at destination pose? | Does not assess internal processing purposes overall |
+| **Vendor assessment** | How does the vendor secure, govern, and process data under contract? | Does not replace the data controller's purpose/risk decisions |
+| **AI impact / fairness assessment** | Is the model biased, unfair, unexplainable, or how does it impact people? | Does not replace DPIA when personal data processing requires one |
+| **Data protection notice / consent flow** | What are users told and how do they exercise choice? | Does not replace impact assessment and data lifecycle controls |
 
-**Ví dụ:** chuyển dữ liệu khách hàng cho một nhà cung cấp xử lý ở nước ngoài có thể khiến tổ chức cần **đánh giá tác động hoạt động xử lý**, **đánh giá/hồ sơ chuyển dữ liệu** và **đánh giá nhà cung cấp**, tùy pháp luật và hoàn cảnh. Không nên gộp các yêu cầu thành một checklist vài ô rồi mặc nhiên cho rằng mọi nghĩa vụ đã hoàn thành.
+**Example:** transferring customer data to an overseas processor may require the organization to conduct a **processing impact assessment**, a **transfer assessment/dossier**, and a **vendor assessment**, depending on law and context. Do not lump requirements into a few-box checklist and assume all duties are complete.
 
-## 14. Những lỗi screening thường dẫn đến bỏ sót DPIA
+## 14. Screening Mistakes That Commonly Lead to Missed DPIAs
 
-### 14.1. Chỉ xét dữ liệu “người dùng nhập”
+### 14.1. Considering Only "User-Entered" Data
 
-Dữ liệu cá nhân còn có thể được **suy ra hoặc tạo ra**: điểm tín nhiệm, đặc điểm hành vi, hồ sơ rủi ro, vị trí dự đoán hoặc embedding liên kết với cá nhân. Chỉ hỏi “có nhập CMND hay email không” sẽ bỏ qua nhiều hệ thống analytics và AI.
+Personal data can also be **inferred or generated**: credit scores, behavioral traits, risk profiles, predicted locations, or embeddings linked to an individual. Asking only "do we collect national ID or email?" misses many analytics and AI systems.
 
-### 14.2. Chỉ xét database chính
+### 14.2. Considering Only the Primary Database
 
-Dữ liệu có thể đi vào log, trace, cache, data warehouse, môi trường thử, bản export, dịch vụ support và bên thứ ba. Screening phải nắm **từ thu thập đến xóa**.
+Data can flow into logs, traces, caches, data warehouses, test environments, exports, support tools, and third parties. Screening must cover **collection through deletion**.
 
-### 14.3. Coi giả danh hóa hoặc mã hóa là miễn DPIA
+### 14.3. Treating Pseudonymization or Encryption as DPIA-Exempt
 
-Mã hóa giúp giảm nguy cơ đọc trái phép; giả danh hóa giúp giảm liên kết trực tiếp với danh tính. Nhưng người có khóa/bảng ánh xạ hoặc dữ liệu bổ trợ vẫn có thể liên kết; mục đích giám sát và các hậu quả xã hội vẫn cần xem xét.
+Encryption reduces unauthorized reading risk; pseudonymization reduces direct identity linkage. However, holders of keys/mapping tables or auxiliary data can still link records; surveillance purposes and social consequences still require examination.
 
-### 14.4. Chỉ quan tâm số lượng người bị ảnh hưởng
+### 14.4. Caring Only About Affected Headcount
 
-Một hoạt động nhỏ nhưng nhắm vào người dễ bị tổn thương, dữ liệu rất nhạy cảm hoặc quyết định có hậu quả lớn vẫn có thể đáng đánh giá chuyên sâu.
+A small activity targeting vulnerable individuals, highly sensitive data, or high-consequence decisions can still warrant in-depth assessment.
 
-### 14.5. Đợi đến trước ngày phát hành mới làm
+### 14.5. Waiting Until Right Before Release
 
-Lúc này hợp đồng bên thứ ba, mô hình dữ liệu và UI đã chốt; việc đổi phương án ít thu thập hơn tốn kém. Screening phải xuất hiện tại **ý tưởng và thiết kế**, trước khi xử lý dữ liệu thật nếu điều kiện yêu cầu.
+By then third-party contracts, data models, and UI are locked in; switching to lower-collection designs is costly. Screening must appear at **ideation and design**, prior to processing real data if conditions require.
 
-### 14.6. Nhân bản kết luận DPIA cũ cho mục đích mới
+### 14.6. Cloning an Old DPIA Conclusion for a New Purpose
 
-Một bản DPIA cho “phân tích độ ổn định ứng dụng” không mặc nhiên bao phủ “dùng sự kiện kỹ thuật để nhắm quảng cáo”. Phải sàng lọc khi mục đích, người nhận hoặc phương pháp thay đổi.
+A DPIA for "app stability analytics" does not automatically cover "using technical events for ad targeting." Must re-screen whenever purposes, recipients, or methods change.
 
-### 14.7. Ghi “đã đồng ý” là xong
+### 14.7. Writing "Consent Obtained" as Sufficient
 
-Sự đồng ý, khi có vai trò, không loại bỏ nhu cầu đánh giá rủi ro, tính cần thiết, khả năng thực hiện quyền hoặc nghĩa vụ DPIA theo luật. Trong bối cảnh quan hệ phụ thuộc, cần xem xét tính tự nguyện thực chất và các căn cứ xử lý phù hợp.
+Consent, where relevant, does not eliminate the need to assess risk, necessity, rights fulfillment, or statutory DPIA duties. In dependent relationships, evaluate genuine voluntariness and appropriate processing bases.
 
-### 14.8. Không có người chịu trách nhiệm phê duyệt
+### 14.8. Having No Accountable Approver
 
-Nếu screening chỉ nằm trong file cá nhân của lập trình viên, không ai đảm bảo kết luận còn đúng khi sản phẩm tăng quy mô. Cần gắn với quy trình change management và owner cụ thể.
+If screening sits only in a developer's personal file, nobody ensures conclusions remain valid as the product scales. Must tie into change management and a specific owner.
 
-## 15. Tình huống tích hợp: từ phân tích cơ bản tới hồ sơ hóa khách hàng
+## 15. Integrated Scenario: From Basic Analytics to Customer Profiling
 
-**Giai đoạn 1 — Trang bán hàng đếm số lượt xem theo ngày.**  
-Ứng dụng chỉ gửi mã sự kiện không chứa ID ổn định và xuất báo cáo số lượt theo ngày. Nhóm xác minh không có SDK thu thập IP/ID khác ngoài dự kiến, thời hạn lưu ngắn, không liên kết hồ sơ cá nhân. Sau khi kiểm tra nghĩa vụ hiện hành, tổ chức có thể ghi kết quả **screening ngắn** nếu không có dấu hiệu cần DPIA đầy đủ.
+**Phase 1 — E-commerce site counts daily page views.**  
+The app sends only event codes containing no persistent IDs and outputs daily count reports. The team verifies no SDK collects unexpected IPs/IDs, retention is short, and no personal profiles are linked. After checking current obligations, the organization may record a **short screening** result if no full DPIA indicators apply.
 
-**Giai đoạn 2 — Thêm ID người dùng để theo dõi hành trình mua hàng.**  
-Sản phẩm kết nối sự kiện với tài khoản qua nhiều thiết bị và giữ dài hạn. Cần **sàng lọc lại** vì có định danh ổn định, mục đích mới và tăng khả năng suy luận hành vi.
+**Phase 2 — Adding user IDs to track shopping journeys.**  
+The product connects events to accounts across multiple devices and retains them long-term. Must **re-screen** due to persistent identifiers, new purpose, and increased behavioral inference capability.
 
-**Giai đoạn 3 — Thêm dữ liệu vị trí và lịch sử mua từ đối tác để dự đoán tình trạng kinh tế.**  
-Hệ thống kết hợp nhiều nguồn, suy ra thuộc tính nhạy cảm về đời sống và chia sẻ điểm dự đoán cho nhóm marketing. Có nhiều dấu hiệu rủi ro; nên **đánh giá DPIA/PIA chuyên sâu trước khi triển khai**, cùng kiểm tra quyền lựa chọn, cơ sở xử lý, bên nhận, phương án thay thế và thời hạn.
+**Phase 3 — Adding location data and partner purchase history to predict economic status.**  
+The system combines multiple sources, infers sensitive lifestyle attributes, and shares predicted scores with marketing. Multiple risk indicators exist; should perform an **in-depth DPIA/PIA before deployment**, alongside checking choice, processing basis, recipients, alternatives, and retention.
 
-**Giai đoạn 4 — Tự động quyết định hạn mức trả góp dựa trên hồ sơ.**  
-Hoạt động chuyển từ gợi ý marketing sang quyết định có thể ảnh hưởng tài chính. Phải **đánh giá lại đầy đủ theo phạm vi mới**, không dùng bản screening của giai đoạn 1 làm bằng chứng.
+**Phase 4 — Automatically deciding installment credit limits based on profiles.**  
+The activity shifts from marketing suggestions to decisions with potential financial impact. Must **fully re-assess under the new scope**, without using Phase 1's screening as evidence.
 
-### 15.1. Kết luận quản trị từ tình huống
+### 15.1. Governance Takeaways from the Scenario
 
-Cùng một sản phẩm có thể trải qua nhiều mức rủi ro theo thời gian. Điều quyết định **không phải tên sản phẩm hay thư viện dùng**, mà là:
+The same product can pass through multiple risk levels over time. What decides **is not the product name or library used**, but:
 
-- Dữ liệu thực sự được thu thập/nhận, kể cả dữ liệu suy luận.
-- Mục đích ban đầu và mục đích sử dụng mới.
-- Mức độ định danh, theo dõi và liên kết nguồn.
-- Số lượng và đặc điểm chủ thể bị ảnh hưởng.
-- Quyết định hoặc hậu quả tác động tới người dùng.
-- Người nhận, nơi xử lý, thời gian lưu và khả năng thực hiện quyền.
-- Nghĩa vụ pháp lý và điều kiện phê duyệt tại thời điểm hiện hành.
+- Data actually collected/received, including inferred data.
+- Initial purpose and new usage purposes.
+- Level of identification, tracking, and source linkage.
+- Number and characteristics of affected subjects.
+- Decisions or consequences impacting users.
+- Recipients, processing locations, retention duration, and ability to exercise rights.
+- Legal obligations and approval conditions at the current time.
 
-## 16. Checklist quyết định “khi nào cần DPIA/PIA”
+## 16. "When Is a DPIA/PIA Needed?" Decision Checklist
 
-- [ ] Hoạt động xử lý và mục đích đã được mô tả đủ cụ thể; đã kiểm tra **cơ sở xử lý và luật áp dụng**.
-- [ ] Đã xác định dự án mới hay thay đổi đáng kể so với hoạt động đã được đánh giá.
-- [ ] Đã phân loại dữ liệu trực tiếp, dữ liệu suy luận, dữ liệu nhạy cảm và đối tượng dễ bị tổn thương.
-- [ ] Đã xem xét quy mô, thời gian, tần suất, khu vực và khả năng kết hợp nguồn.
-- [ ] Đã đánh giá theo dõi có hệ thống, hồ sơ hóa, quyết định tự động và tác động đến cơ hội/quyền lợi.
-- [ ] Đã liệt kê bên nhận, SDK, nhà cung cấp, vị trí xử lý, chuyển dữ liệu và bản sao.
-- [ ] Đã xem phương án **ít dữ liệu hơn**, giới hạn mục đích, thời hạn và cách xóa.
-- [ ] Đã xem liệu người dùng được thông báo và có thể thực hiện các quyền liên quan ra sao.
-- [ ] Đã kiểm tra các danh mục/điều kiện DPIA bắt buộc theo pháp luật và chính sách có hiệu lực.
-- [ ] Nếu chưa rõ yếu tố rủi ro quan trọng, đã ghi kết quả **“chưa thể kết luận”** và việc cần bổ sung.
-- [ ] Nếu cần DPIA, đã giao owner và chặn triển khai hoạt động rủi ro cho đến khi điều kiện phù hợp được xử lý.
-- [ ] Nếu chưa cần DPIA đầy đủ, đã ghi lý do, người rà soát, kiểm soát tối thiểu và **mốc kích hoạt đánh giá lại**.
-- [ ] Đã phân biệt DPIA với security review, đánh giá nhà cung cấp và đánh giá chuyển dữ liệu nếu có.
-- [ ] Đã có cơ chế xem xét khi thay đổi mục đích, đối tác, công nghệ, mức độ nhạy cảm, quy mô hoặc xuất hiện sự cố.
+- [ ] Processing activity and purpose described specifically enough; **processing basis and applicable law** checked.
+- [ ] Identified whether this is a new project or significant change compared to already-assessed activities.
+- [ ] Classified direct data, inferred data, sensitive data, and vulnerable subjects.
+- [ ] Considered scale, duration, frequency, region, and ability to combine sources.
+- [ ] Evaluated systematic monitoring, profiling, automated decisions, and impacts on opportunities/benefits.
+- [ ] Listed recipients, SDKs, vendors, processing locations, transfers, and copies.
+- [ ] Considered **lower-data** options, purpose limits, retention limits, and deletion methods.
+- [ ] Examined whether users are informed and how they can exercise relevant rights.
+- [ ] Checked mandatory DPIA lists/conditions under effective law and policy.
+- [ ] If key risk factors are unclear, recorded **"inconclusive"** and items to supplement.
+- [ ] If DPIA is needed, assigned an owner and blocked launch of high-risk activities until conditions are handled.
+- [ ] If full DPIA not yet needed, recorded rationale, reviewer, baseline controls, and **re-assessment triggers**.
+- [ ] Distinguished DPIA from security reviews, vendor assessments, and transfer assessments where applicable.
+- [ ] Established review mechanisms upon changes in purpose, partners, technology, sensitivity, scale, or incidents.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Câu 1.** Một website chỉ nhớ chế độ sáng/tối trong trình duyệt và không gửi khóa lưu trữ lên server. Có nhất thiết phải làm DPIA đầy đủ không?
+**Question 1.** A website only remembers light/dark mode in the browser and never sends the storage key to the server. Is a full DPIA strictly mandatory?
 
-**Gợi ý:** Không thể kết luận nghĩa vụ pháp lý chung cho mọi trường hợp. Thường có thể thực hiện screening ngắn nếu dữ liệu ít rủi ro và không có xử lý bổ sung; vẫn phải kiểm tra quy định/chính sách áp dụng và dữ liệu thực tế của SDK.
+**Hint:** One cannot state a universal legal obligation for all cases. Usually a short screening suffices if data is low risk and no additional processing occurs; still verify applicable rules/policies and actual SDK data.
 
-**Câu 2.** Một công ty nhận diện khuôn mặt nhân viên để chấm công, nhưng template được mã hóa mạnh. Có thể kết luận không cần DPIA vì xác suất lộ dữ liệu thấp không?
+**Question 2.** A company uses employee facial recognition for attendance, but templates are strongly encrypted. Can it conclude no DPIA is needed because breach probability is low?
 
-**Gợi ý:** Không. Phải xem tính cần thiết, sinh trắc học, quan hệ lao động, theo dõi và tác động đến cá nhân; mã hóa chỉ giảm một phần rủi ro.
+**Hint:** No. Must examine necessity, biometrics, employment context, monitoring, and impacts on individuals; encryption mitigates only part of the risk.
 
-**Câu 3.** Một dịch vụ đã hoàn thành DPIA cho việc gửi thông báo đơn hàng. Sau đó đội marketing muốn dùng lịch sử mua và vị trí để phân khúc quảng cáo. Có được dùng lại kết luận cũ không?
+**Question 3.** A service completed a DPIA for sending order notifications. Later, marketing wants to use purchase history and location for ad segmentation. Can the old conclusion be reused?
 
-**Gợi ý:** Phải sàng lọc mục đích mới và rất có thể cần đánh giá bổ sung hoặc đầy đủ vì có thay đổi mục đích, dữ liệu và người nhận; đồng thời kiểm tra căn cứ xử lý.
+**Hint:** Must screen the new purpose and very likely need a supplemental or full assessment because purpose, data, and recipients changed; also check processing basis.
 
-**Câu 4.** Dự án chưa biết nhà cung cấp analytics có thu ID thiết bị hay chuyển dữ liệu ra nước ngoài không. Nên chọn “không cần DPIA” cho kịp tiến độ?
+**Question 4.** The project does not yet know whether the analytics vendor collects device IDs or transfers data abroad. Should it select "no DPIA needed" to meet deadlines?
 
-**Gợi ý:** Không. Kết luận là “chưa thể kết luận”; cần thu thập thông tin luồng dữ liệu, quyền truy cập và điều kiện pháp lý trước khi quyết định triển khai.
+**Hint:** No. The conclusion is "inconclusive"; must gather data flow, access, and legal condition details before deciding to deploy.
 
-**Câu 5.** Một mô hình tự động từ chối cấp dịch vụ nhưng không bị hacker tấn công. Có thể phát sinh rủi ro quyền riêng tư không?
+**Question 5.** An automated model denies service eligibility without being hacked. Can privacy risks arise?
 
-**Gợi ý:** Có. Việc xử lý đúng thiết kế vẫn có thể gây thiên lệch, thiếu minh bạch, khó giải thích hoặc tước cơ hội; DPIA phải đánh giá rủi ro với con người chứ không chỉ bảo mật.
+**Hint:** Yes. Operating as designed can still cause bias, lack of transparency, unexplainability, or loss of opportunity; a DPIA must assess risks to people, not just security.
 
-**Câu 6.** Một hoạt động có điểm rủi ro nội bộ thấp nhưng thuộc danh mục phải đánh giá theo luật đang áp dụng. Quyết định nào đúng?
+**Question 6.** An activity scores low on internal risk yet falls under a mandatory assessment list under applicable law. What is the right decision?
 
-**Gợi ý:** Phải thực hiện đánh giá theo nghĩa vụ pháp lý. Điểm nội bộ không thay thế quy định.
+**Hint:** Must perform the assessment per legal obligation. Internal scores do not override regulations.
 
-**Câu 7.** Một hoạt động được screening là chưa cần DPIA đầy đủ cách đây sáu tháng, nay thêm bên nhận dữ liệu và tăng thời hạn giữ từ một tháng lên ba năm. Có phải làm lại screening không?
+**Question 7.** An activity screened as not needing a full DPIA six months ago now adds a data recipient and extends retention from one month to three years. Must screening be redone?
 
-**Gợi ý:** Có. Đây là thay đổi người nhận và vòng đời; cần kiểm tra lại mục đích, rủi ro, căn cứ và kết luận.
+**Hint:** Yes. This changes recipients and lifecycle; must re-verify purpose, risks, basis, and conclusion.
 
-**Câu 8.** Thời điểm đúng để bắt đầu screening là trước khi viết code, trước pilot có dữ liệu thật hay ngay trước khi phát hành?
+**Question 8.** Is the right time to start screening before writing code, before a real-data pilot, or right before release?
 
-**Gợi ý:** Nên bắt đầu từ giai đoạn ý tưởng/thiết kế khi đủ thông tin mục đích và luồng dữ liệu, cập nhật khi thiết kế rõ hơn; hoàn thành đánh giá cần thiết trước hoạt động xử lý thuộc điều kiện yêu cầu, kể cả pilot dùng dữ liệu thật.
+**Hint:** Should start at ideation/design when purpose and data flow info are sufficient, updating as design clarifies; complete necessary assessments prior to processing covered by mandatory conditions, including real-data pilots.
 
-### Ghi nhớ cốt lõi
+### Core Takeaway
 
-**Cần sàng lọc nhu cầu PIA/DPIA khi bắt đầu hoặc thay đổi một hoạt động xử lý dữ liệu cá nhân; cần đánh giá chuyên sâu khi pháp luật/chính sách yêu cầu hoặc khi có khả năng gây rủi ro cao đối với quyền và lợi ích của cá nhân.** Các dấu hiệu quan trọng gồm dữ liệu nhạy cảm, giám sát có hệ thống, hồ sơ hóa và quyết định tự động, đối tượng dễ bị tổn thương, quy mô lớn, liên kết nguồn, công nghệ mới, chia sẻ nhiều bên và vòng đời khó kiểm soát. Quyết định phải có **bằng chứng, người chịu trách nhiệm, thời điểm phê duyệt và điều kiện xem xét lại**. DPIA/PIA hiệu quả giúp **thay đổi thiết kế trước khi rủi ro xảy ra**, gắn chặt với giảm thu thập, minh bạch, quyền chủ thể, lưu giữ, xóa và Privacy by Design.
+**Screen for PIA/DPIA needs when starting or changing a personal data processing activity; conduct an in-depth assessment when required by law/policy or when likely to pose high risks to individuals' rights and interests.** Key indicators include sensitive data, systematic monitoring, profiling and automated decisions, vulnerable subjects, large scale, source linkage, new technology, multi-party sharing, and hard-to-control lifecycles. Decisions must have **evidence, an accountable owner, approval timing, and review conditions**. Effective DPIA/PIA helps **change design before risks materialize**, tightly linked to data minimization, transparency, subject rights, retention, deletion, and Privacy by Design.

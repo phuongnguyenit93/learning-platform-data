@@ -1,139 +1,139 @@
-# Ghi audit việc phân phối khóa: Dấu vết kiểm toán từ cấp quyền đến xác nhận bên nhận
+# Auditing Key Distribution: Audit Trails from Authorization to Recipient Confirmation
 
-> **Chương:** Key distribution  
-> **Bài học:** Ghi audit việc phân phối  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key distribution  
+> **Lesson:** Auditing distribution  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understand the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connect symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key-protection systems.
 
-## 1. Tình huống mở đầu: “KMS gọi thành công” có nghĩa khóa đã đến nơi chưa?
+## 1. Opening Scenario: Does “KMS Call Succeeded” Mean the Key Reached Its Destination?
 
-Một hệ thống thương mại điện tử dùng một **Key Distribution Service** để cấp keying material cho các dịch vụ. `Billing Service` cần một DEK để mã hóa hóa đơn; `Payment Service` cần quyền ký bằng private key trong HSM; một đối tác cần nhận **wrapped secret key** để xác thực thông điệp.
+An e-commerce system uses a **Key Distribution Service** to issue keying material to services. The `Billing Service` needs a DEK to encrypt invoices; the `Payment Service` needs permission to sign using a private key in an HSM; and a partner needs to receive a **wrapped secret key** to authenticate messages.
 
-Một ngày, đội vận hành nhận được yêu cầu:
+One day, the operations team receives a request:
 
-> “Hãy chứng minh khóa `billing-dek-v7` đã được cấp cho đúng workload, đúng tenant, đúng thời điểm, qua cơ chế được cho phép và không ai khác nhận khóa đó.”
+> “Prove that key `billing-dek-v7` was issued to the right workload, the right tenant, at the right time, through an authorized mechanism, and that no one else received that key.”
 
-Dashboard chỉ hiển thị:
+The dashboard shows only:
 
 ```text
 2026-11-28 09:03:10 KMS GenerateDataKey SUCCESS
 ```
 
-Thông tin này **chưa đủ**. Nó không trả lời:
+This information is **not enough**. It does not answer:
 
-- Ai là người hoặc workload thực sự yêu cầu?
-- Có kiểm tra quyền theo tenant, environment và key purpose không?
-- KMS đã sinh DEK, nhưng **bên nhận nào** được cấp plaintext DEK?
-- Có một proxy/backend khác đã gọi KMS thay mặt workload không?
-- Wrapped DEK được gửi cho ai và đặt ở object nào?
-- Caller có nhận response không, hay bị timeout trước khi nhận?
-- Có retry tạo thêm DEK hoặc giao nhiều lần không?
-- Key version nào đang được dùng sau rotation?
-- Có chứng cứ bên nhận đã **tiếp nhận/kích hoạt** không?
-- Log có đủ tính toàn vẹn và thời hạn lưu để phục vụ điều tra không?
-- Có bị ghi **raw DEK, private key, password hoặc wrapped key blob** vào log không?
+- Which human or workload actually made the request?
+- Were permissions checked against the tenant, environment, and key purpose?
+- KMS generated the DEK, but **which recipient** was issued the plaintext DEK?
+- Did another proxy/backend call KMS on behalf of the workload?
+- To whom was the wrapped DEK sent, and in which object was it placed?
+- Did the caller receive the response, or did a timeout occur before receipt?
+- Did retries create additional DEKs or deliver the key multiple times?
+- Which key version is currently in use after rotation?
+- Is there evidence that the recipient **acknowledged/activated** it?
+- Do the logs have sufficient integrity and retention to support an investigation?
+- Were any **raw DEK, private key, password, or wrapped key blob** logged?
 
-**Ghi audit việc phân phối khóa** là thiết kế và vận hành **chuỗi sự kiện có thể kiểm chứng** liên quan tới yêu cầu, phê duyệt, đóng gói, chuyển giao, nhận, kích hoạt, thay đổi quyền và thu hồi quyền sử dụng khóa.
+**Auditing key distribution** is the design and operation of a **verifiable chain of events** covering requesting, approving, packaging, delivering, receiving, activating, changing permissions, and revoking key usage rights.
 
-Điểm cốt lõi:
+Key point:
 
-> **Audit là bằng chứng về những gì hệ thống quan sát và ghi nhận; audit không tự làm quy trình phân phối an toàn, cũng không tự chứng minh bên nhận đã thực sự nhận hoặc dùng khóa.**
+> **An audit record is evidence of what the system observed and recorded; auditing does not make a distribution process secure on its own, nor does it by itself prove that the recipient actually received or used the key.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **audit**, **application logging**, **tracing**, **security monitoring** và **cryptographic proof**.
-2. Xác định đầy đủ các mốc sự kiện trong quá trình phân phối khóa, kể cả **deny, timeout, retry và nhận xác nhận**.
-3. Thiết kế audit schema với **actor, recipient, immutable key ID/version, operation, tenant, result, correlation và policy version**.
-4. Biết **tuyệt đối không đưa key material** và những secret liên quan vào audit.
-5. Liên kết audit ứng dụng với KMS/HSM, IAM, PKI, secret manager, workload identity, SIEM và key inventory.
-6. Phân biệt các mô hình phân phối **key bytes/wrapped key**, **key handle/grant**, **public key/certificate** và **shared secret dẫn xuất qua giao thức**.
-7. Hiểu replay, idempotency, partial failure, event ordering và **delivery acknowledgement** trong môi trường phân tán.
-8. Thiết kế bảo vệ tính toàn vẹn, retention, phân quyền đọc/sửa và điều tra đối với audit evidence.
-9. Đọc ví dụ **Java 17 structured security audit event** không chứa bí mật.
-10. Xây dựng negative tests, runbook và chỉ số kiểm soát cho phân phối key trong production.
+1. Distinguish between **audit**, **application logging**, **tracing**, **security monitoring**, and **cryptographic proof**.
+2. Identify the full set of event milestones in key distribution, including **deny, timeout, retry, and acknowledgement receipt**.
+3. Design an audit schema with **actor, recipient, immutable key ID/version, operation, tenant, result, correlation, and policy version**.
+4. Know to **never include key material** or related secrets in audit records.
+5. Correlate application audit records with KMS/HSM, IAM, PKI, secret manager, workload identity, SIEM, and key inventory.
+6. Distinguish between distribution models for **key bytes/wrapped keys**, **key handles/grants**, **public keys/certificates**, and **protocol-derived shared secrets**.
+7. Understand replay, idempotency, partial failure, event ordering, and **delivery acknowledgement** in distributed environments.
+8. Design integrity protection, retention, read/write access controls, and investigation workflows for audit evidence.
+9. Read a **Java 17 structured security audit event** example that contains no secrets.
+10. Build negative tests, runbooks, and control metrics for key distribution in production.
 
 ---
 
-## 2. Trước hết: “Phân phối khóa” là những hoạt động nào?
+## 2. First: What Activities Count as “Key Distribution”?
 
-Trong quản lý khóa, **distribution** có thể nghĩa là **vận chuyển vật liệu khóa**, hoặc **cấp quyền sử dụng key đã nằm trong KMS/HSM**, hoặc **công bố public key**. Không được gộp thành một thao tác `KEY_SENT`.
+In key management, **distribution** may mean **transporting key material**, or **granting permission to use a key already inside a KMS/HSM**, or **publishing a public key**. These must not be collapsed into a single `KEY_SENT` action.
 
-### 2.1. Bốn hình thức phân phối
+### 2.1. Four Distribution Forms
 
-| Hình thức | Thực chất điều gì được chuyển? | Ví dụ | Audit cần lưu điều gì? |
+| Form | What is actually transferred? | Example | What must the audit record? |
 |---|---|---|---|
-| **Chuyển plaintext key có bảo vệ theo protocol** | Bên nhận có raw symmetric/secret material sau khi giải mã transport. | KMS `GenerateDataKey` trả plaintext DEK cho application. | Caller, key origin, scope, endpoint/API, kết quả, thời điểm, quyền được duyệt; **không log raw key**. |
-| **Chuyển wrapped/encrypted key** | Key material ở dạng được bảo vệ; bên nhận cần cơ chế unwrap. | Wrapped DEK trong envelope object; BYOK/HSM key transport. | Key reference, wrapping algorithm, recipient key/identity, context, giao nhận và policy. |
-| **Cấp handle/grant cho key non-exportable** | Quyền gọi operation lên key object, không chuyển raw private key. | HSM `Sign`, KMS `Decrypt` grant, tokenized key reference. | Principal nhận quyền, operations, key ID/version, grant TTL, approval, revoke. |
-| **Phân phối public key/certificate** | Public material và trust binding. | JWKS, X.509 certificate, SSH public key. | Issuer/subject, fingerprint công khai, version, trust chain, publication/activation/revocation. |
+| **Protocol-protected plaintext key transfer** | The recipient obtains raw symmetric/secret material after transport decryption. | KMS `GenerateDataKey` returns a plaintext DEK to the application. | Caller, key origin, scope, endpoint/API, outcome, timestamp, approved permissions; **never log the raw key**. |
+| **Wrapped/encrypted key transfer** | Key material in protected form; the recipient needs an unwrap mechanism. | Wrapped DEK in an envelope object; BYOK/HSM key transport. | Key reference, wrapping algorithm, recipient key/identity, context, delivery, and policy. |
+| **Issuing a handle/grant for a non-exportable key** | Permission to invoke operations on a key object, without transferring the raw private key. | HSM `Sign`, KMS `Decrypt` grant, tokenized key reference. | Principal granted access, operations, key ID/version, grant TTL, approval, revocation. |
+| **Public key/certificate distribution** | Public material and trust binding. | JWKS, X.509 certificate, SSH public key. | Issuer/subject, public fingerprint, version, trust chain, publication/activation/revocation. |
 
-Mức độ bí mật và bằng chứng cần thiết rất khác nhau. Ví dụ public key có thể được công bố rộng, nhưng tính toàn vẹn **identity → trusted public key** vẫn phải bảo vệ.
+Secrecy levels and required evidence differ substantially. For instance, a public key can be published broadly, yet the integrity of **identity → trusted public key** must still be protected.
 
-### 2.2. Distribution khác với generation và usage
+### 2.2. Distribution Differs from Generation and Usage
 
 ```text
-Generate:    vật liệu khóa được tạo.
-Distribute:  vật liệu/quyền sử dụng được cấp tới đối tượng đích.
-Activate:    bên nhận bắt đầu sử dụng khóa/khả năng mới.
-Use:         hoạt động Encrypt/Decrypt/Sign/MAC thực tế.
-Rotate:      chuyển sang key/key version mới.
-Revoke:      ngừng cho phép sử dụng, thu hồi grants/tokens.
-Destroy:     hủy vật liệu theo policy và dependency gate.
+Generate:    key material is created.
+Distribute:  key material/usage capability is issued to the target entity.
+Activate:    the recipient begins using the new key/capability.
+Use:         actual Encrypt/Decrypt/Sign/MAC operations.
+Rotate:      transition to a new key/key version.
+Revoke:      stop allowing usage, revoke grants/tokens.
+Destroy:     destroy material per policy and dependency gates.
 ```
 
-Một key có thể **được sinh nhưng chưa từng phân phối**. Một grant có thể **đã tạo nhưng recipient chưa gọi API**. Một private signing key có thể **không bao giờ rời HSM**, nhưng quyền `Sign` vẫn được phân phối.
+A key may be **generated without ever being distributed**. A grant may be **created without the recipient ever calling the API**. A private signing key may **never leave an HSM**, yet `Sign` capability is still distributed.
 
-Do đó audit `KEY_GENERATED` không được thay thế bằng audit `KEY_DISTRIBUTED`, và `GRANT_CREATED` không được tuyên bố thành `KEY_USED`.
+Therefore, a `KEY_GENERATED` audit event must not substitute for a `KEY_DISTRIBUTED` audit event, and `GRANT_CREATED` must not be claimed as `KEY_USED`.
 
-### 2.3. Một key có thể được phân phối tới nhiều recipient
+### 2.3. One Key May Be Distributed to Multiple Recipients
 
-Ví dụ:
+Example:
 
 ```text
-KEK trong KMS
+KEK in KMS
     |
-    +--> Grant cho workload A
-    +--> Grant cho workload B
-    +--> Temporary permission cho recovery operator
+    +--> Grant to workload A
+    +--> Grant to workload B
+    +--> Temporary permission for recovery operator
 ```
 
-Phạm vi thực sự chịu tác động là **tập các principal có khả năng dùng hoặc nhận key**, không phải chỉ số lượng raw key copies.
+The true blast radius is the **set of principals capable of using or receiving the key**, not just the count of raw key copies.
 
-Một audit log hữu ích phải giúp truy vấn:
+A useful audit log must support queries such as:
 
-> “Trong khoảng T0–T1, những principal nào từng được cấp quyền `Decrypt` đối với KEK K, bằng quy trình nào, và các grants nào đã bị thu hồi?”
+> “Between T0 and T1, which principals were ever granted `Decrypt` permission for KEK K, through which process, and which grants have been revoked?”
 
 ---
 
-## 3. Audit, log, trace và cryptographic proof: Không đồng nghĩa
+## 3. Audit, Logs, Traces, and Cryptographic Proof: Not Synonymous
 
-### 3.1. Các lớp bằng chứng
+### 3.1. Layers of Evidence
 
-| Thành phần | Mục đích | Điều không tự chứng minh |
+| Component | Purpose | What it does not prove by itself |
 |---|---|---|
-| **Application log** | Quan sát lỗi và luồng ứng dụng. | Không bảo đảm tính toàn vẹn, completeness hoặc security review. |
-| **Structured security audit event** | Ghi hành động nhạy cảm với schema ổn định, actor/resource/outcome. | Không chứng minh event chưa từng bị giả/sửa nếu sink không bảo vệ. |
-| **Distributed trace** | Liên kết request qua các service. | Trace sample có thể bị bỏ; trace ID không phải chứng cứ chữ ký. |
-| **KMS/HSM audit log** | Provider quan sát thao tác tạo, dùng, thay policy của key. | Không biết luôn business authorization của object/tenant. |
-| **Recipient acknowledgement** | Bên nhận xác nhận nhận package hoặc activate key. | Ack có thể chỉ chứng minh nhận HTTP response, không chứng minh giữ bí mật hay đã sử dụng đúng. |
-| **Signed receipt/attestation** | Một dạng bằng chứng được bảo vệ mật mã, với phạm vi định nghĩa. | Không tự bảo đảm danh tính/key custody nếu verification chain không đáng tin. |
-| **SIEM alert** | Phát hiện pattern bất thường để ứng cứu. | Alert không phải bằng chứng đầy đủ mọi lần phân phối. |
+| **Application log** | Observe errors and application flow. | Does not guarantee integrity, completeness, or security review suitability. |
+| **Structured security audit event** | Record sensitive actions with a stable schema, actor/resource/outcome. | Does not prove an event was never forged or altered if the sink is unprotected. |
+| **Distributed trace** | Correlate a request across services. | Traces may be sampled out; a trace ID is not cryptographic signature evidence. |
+| **KMS/HSM audit log** | Provider-observed key creation, usage, and policy changes. | Does not always know business-level authorization for an object or tenant. |
+| **Recipient acknowledgement** | Recipient confirms receiving a package or activating a key. | An ack may only prove receipt of an HTTP response, not secrecy preservation or proper usage. |
+| **Signed receipt/attestation** | A form of cryptographically protected evidence within a defined scope. | Does not inherently guarantee identity or key custody if the verification chain is untrusted. |
+| **SIEM alert** | Detect anomalous patterns for incident response. | An alert is not complete evidence of every distribution event. |
 
-### 3.2. Đừng dùng trace sampling cho audit bắt buộc
+### 3.2. Do Not Use Trace Sampling for Mandatory Auditing
 
-Một tracing system có thể lấy mẫu 1% request để giảm chi phí. Nếu sự kiện key distribution chỉ nằm trong trace, **99% thao tác có thể không để lại bằng chứng được yêu cầu**.
+A tracing system might sample 1% of requests to reduce cost. If key distribution events only exist in traces, **99% of operations may leave no required evidence**.
 
-Thiết kế đúng:
+Correct design:
 
 ```text
-Security audit path:  có coverage và retention theo policy.
-Observability trace:  hỗ trợ chẩn đoán, có thể sample.
+Security audit path:  has coverage and retention per policy.
+Observability trace:  supports diagnostics, may be sampled.
 ```
 
-Hai dòng có thể liên kết qua `traceId` và `correlationId`, nhưng không thay thế nhau.
+Both streams can link via `traceId` and `correlationId`, but they do not replace each other.
 
-### 3.3. Success ở lớp A không có nghĩa success ở lớp B
+### 3.3. Success at Layer A Does Not Mean Success at Layer B
 
 ```text
 IAM authorization      = ALLOW
@@ -143,21 +143,21 @@ Recipient app loaded DEK= UNKNOWN
 Object encryption       = NOT_CONFIRMED
 ```
 
-Mỗi event có **outcome riêng**. Không ghi một dòng “KEY_DISTRIBUTED=SUCCESS” vì service nguồn thấy KMS success.
+Each event has its **own outcome**. Do not emit a single `"KEY_DISTRIBUTED=SUCCESS"` line just because the calling service saw KMS succeed.
 
-### 3.4. Phạm vi của non-repudiation
+### 3.4. Scope of Non-Repudiation
 
-Một số sự kiện được ký số hoặc có signed receipt nhằm tăng khả năng quy trách nhiệm. Nhưng **non-repudiation** không đến từ việc đơn giản ký một JSON.
+Some events are digitally signed or carry a signed receipt to increase accountability. However, **non-repudiation** does not come from simply signing a JSON payload.
 
-Cần xét: chứng thực danh tính, quyền người ký, sự bảo vệ private key, đồng hồ/thời gian, chain of custody, cơ chế phê duyệt, khả năng sửa log và quy định pháp lý/kinh doanh.
+You must consider: identity proofing, signer authority, private key protection, clock/time trustworthiness, chain of custody, approval workflow, log mutability protections, and legal/business rules.
 
-**Audit có chữ ký** giúp kiểm tra tính toàn vẹn/nguồn gốc trong phạm vi thích hợp, nhưng không mặc nhiên bảo đảm người dùng không thể chối bỏ một hành động.
+**Signed audit records** help verify integrity and origin within an appropriate scope, but do not automatically guarantee a user cannot repudiate an action.
 
 ---
 
-## 4. Mô hình trạng thái phân phối có thể kiểm toán
+## 4. Auditable Distribution State Model
 
-### 4.1. Phân tách các mốc nghiệp vụ
+### 4.1. Separating Business Milestones
 
 ```mermaid
 flowchart TD
@@ -177,25 +177,25 @@ flowchart TD
     J --> K["REVOKED / EXPIRED / ROTATED"]
 ```
 
-Đây là **mô hình tham khảo**. Không phải provider nào cũng có API cho `RECEIVED` hoặc `ACTIVATED`; khi thiếu evidence phải dùng `UNKNOWN`, không tự suy luận.
+This is a **reference model**. Not every provider exposes APIs for `RECEIVED` or `ACTIVATED`; when evidence is missing, record `UNKNOWN` rather than inferring success.
 
-### 4.2. Tên trạng thái nên nói chính xác điều gì đã được chứng minh
+### 4.2. State Names Should State Exactly What Has Been Proven
 
-- `REQUESTED`: có yêu cầu, chưa chắc hợp lệ.
-- `POLICY_DENIED`: policy engine từ chối; ghi mã lý do, không ghi secret.
-- `APPROVED`: phê duyệt thành công theo rule/policy version.
-- `PREPARED`: key/wrapped material/grant đã tạo ở nguồn.
-- `ISSUED`: payload/handle/grant đã được phát từ service nguồn.
-- `TRANSPORT_DELIVERED`: transport layer xác nhận mức nào theo giao thức.
-- `RECEIVED`: recipient có acknowledgement đáng tin ở lớp đã định nghĩa.
-- `ACTIVATED`: recipient hoặc trusted manager xác nhận key version đang được dùng.
-- `EXPIRED/REVOKED`: entitlement hoặc key state thay đổi.
-- `FAILED`: thao tác kết thúc không thành công theo phạm vi.
-- `UNKNOWN`: không đủ bằng chứng để phân loại.
+- `REQUESTED`: a request arrived, not necessarily valid.
+- `POLICY_DENIED`: policy engine rejected it; record a reason code, never a secret.
+- `APPROVED`: approval succeeded under a specific rule/policy version.
+- `PREPARED`: key/wrapped material/grant was created at the source.
+- `ISSUED`: payload/handle/grant was emitted from the source service.
+- `TRANSPORT_DELIVERED`: the transport layer confirmed delivery to the extent defined by the protocol.
+- `RECEIVED`: the recipient provided a trustworthy acknowledgement at the defined layer.
+- `ACTIVATED`: the recipient or trusted manager confirmed the key version is actively in use.
+- `EXPIRED/REVOKED`: entitlement or key state changed.
+- `FAILED`: the operation ended unsuccessfully within its scope.
+- `UNKNOWN`: insufficient evidence to classify.
 
-### 4.3. Không tạo trạng thái “SUCCESS” không có object
+### 4.3. Do Not Create Objectless “SUCCESS” States
 
-Một event tốt:
+A good event:
 
 ```text
 operation=WRAPPED_KEY_DELIVERY
@@ -206,77 +206,77 @@ keyId=dek-opaque-017
 keyVersion=v3
 ```
 
-Một event mơ hồ:
+An ambiguous event:
 
 ```text
 message="key transfer successful"
 ```
 
-không đủ vì thiếu key, recipient, scope và stage.
+is insufficient because it lacks the key, recipient, scope, and stage.
 
-### 4.4. Có thể chỉ cấp capability thay vì gửi key bytes
+### 4.4. Capability-Only Issuance Without Sending Key Bytes
 
-Ví dụ HSM private signing key:
+Example with an HSM private signing key:
 
 ```text
 GRANT_REQUESTED
 GRANT_AUTHORIZED
 GRANT_CREATED
 GRANT_EFFECTIVE
-FIRST_SIGN_OBSERVED (nếu có)
+FIRST_SIGN_OBSERVED (if available)
 GRANT_REVOKED
 ```
 
-Không ghi `PRIVATE_KEY_SENT`, vì không có private key xuất khỏi HSM theo mô hình non-exportable.
+Do not record `PRIVATE_KEY_SENT`, because no private key leaves the HSM under the non-exportable model.
 
-### 4.5. Không bắt buộc tất cả hệ phải có delivery acknowledgement
+### 4.5. Not Every System Is Required to Have Delivery Acknowledgements
 
-Trong một số KMS API, service chỉ có thể ghi:
+In some KMS APIs, the service can only record:
 
 ```text
 KMS GenerateDataKey succeeded and response was returned at endpoint
 ```
 
-Ứng dụng không luôn biết recipient downstream đã dùng DEK hay không. Có thể xây ack/activation riêng ở application layer.
+The application does not always know whether a downstream recipient used the DEK. A separate application-layer ack/activation mechanism can be added if needed.
 
-**Thiếu một sự kiện không đồng nghĩa chắc chắn việc phân phối không xảy ra**; phải điều tra độ bao phủ, event loss, timeouts và callback retries.
+**Missing an event does not necessarily mean distribution did not occur**; coverage, event loss, timeouts, and callback retries must be investigated.
 
 ---
 
-## 5. Threat model của audit phân phối khóa
+## 5. Threat Model for Key Distribution Auditing
 
-### 5.1. Mối đe dọa chính
+### 5.1. Primary Threats
 
-| Rủi ro | Ví dụ | Control |
+| Risk | Example | Control |
 |---|---|---|
-| **Phân phối sai recipient** | DEK tenant A đến service B. | Authenticated recipient identity, tenant/purpose binding, IAM deny và audit. |
-| **Lộ raw key qua audit** | Log serialized KMS response có plaintext DEK. | Event schema allowlist, redaction, deny secret bytes. |
-| **Mất sự kiện** | App crash sau KMS call trước log commit. | Reliable outbox/reconciliation, provider log đối chiếu. |
-| **Sự kiện giả** | Attacker gửi `DELIVERED=true` không có proof. | Authenticated producer, verified receipt, write protections. |
-| **Sửa/xóa log** | Admin chỉnh lịch sử distribution. | Append-only/retention, integrity, separation of duties. |
-| **Replay request** | Giao cùng wrapped key nhiều lần hoặc tạo key mới khi retry. | Idempotency key, bounded retries, per-attempt audit. |
-| **Không thu hồi recipient** | Grant vẫn hiệu lực sau offboarding. | Grant expiry/revoke event, reconciliation. |
-| **Dùng sai key version** | Consumer dùng KEK v2 sau cutover v3. | Immutable key ID/version và activation evidence. |
-| **Không đồng bộ thời gian** | Nhiều region ghi timestamp lệch. | UTC, monotonic/local sequence, receivedAt, correlation. |
-| **Lộ tenant/PII qua context** | Encryption context chứa email/ID cá nhân. | Opaque IDs, minimization, RBAC/audit retention. |
-| **Compromised logger** | Workload có thể báo success giả. | Nhiều nguồn evidence, signer/sink trust, external verification. |
-| **Trích xuất key qua sink** | Audit platform cho phép đọc mọi secrets từ request dump. | Never-log-secret design, schema constraints, scanner. |
+| **Distribution to wrong recipient** | Tenant A DEK sent to service B. | Authenticated recipient identity, tenant/purpose binding, IAM deny, and audit. |
+| **Raw key exposure via audit** | Logging serialized KMS response containing plaintext DEK. | Event schema allowlist, redaction, forbid secret bytes. |
+| **Event loss** | App crashes after KMS call before audit commit. | Reliable outbox/reconciliation, cross-check provider logs. |
+| **Forged events** | Attacker submits `DELIVERED=true` without proof. | Authenticated producer, verified receipt, write protections. |
+| **Log tampering/deletion** | Admin alters distribution history. | Append-only/retention, integrity protection, separation of duties. |
+| **Request replay** | Delivering the same wrapped key multiple times or creating extra keys on retry. | Idempotency key, bounded retries, per-attempt audit. |
+| **Failure to revoke recipient** | Grant stays active after offboarding. | Grant expiry/revoke events, reconciliation. |
+| **Wrong key version used** | Consumer uses KEK v2 after cutover to v3. | Immutable key ID/version and activation evidence. |
+| **Clock skew** | Multiple regions log skewed timestamps. | UTC, monotonic/local sequence, receivedAt, correlation. |
+| **Tenant/PII leakage via context** | Encryption context contains personal email/national ID. | Opaque IDs, minimization, RBAC/audit retention. |
+| **Compromised logger** | Workload reports fake success. | Multiple evidence sources, signer/sink trust, external verification. |
+| **Secret extraction via sink** | Audit platform allows reading secrets from request dumps. | Never-log-secret design, schema constraints, scanners. |
 
-### 5.2. Audit không thay authorization
+### 5.2. Auditing Does Not Replace Authorization
 
-Việc ghi:
+Recording:
 
 ```text
 UNAUTHORIZED_KEY_DISTRIBUTION
 ```
 
-sau khi gửi raw key không thể thu hồi bản sao đã rơi vào tay attacker.
+after sending a raw key cannot recall the copy that fell into an attacker's hands.
 
-Ưu tiên **chặn trước** ở policy/IAM, và thêm audit để phát hiện bypass, điều tra và chứng minh.
+Prioritize **preventive blocking** at policy/IAM, and add auditing to detect bypasses, investigate, and prove controls.
 
-### 5.3. Đừng làm audit thành một kho bí mật thứ hai
+### 5.3. Do Not Turn Auditing Into a Second Secret Store
 
-Một thiết kế nguy hiểm:
+A dangerous design:
 
 ```json
 {
@@ -286,43 +286,43 @@ Một thiết kế nguy hiểm:
 }
 ```
 
-Nếu SIEM, log archive hoặc support portal bị lộ, attacker lấy được secret mà không cần phá KMS. **Audit data nên chứa key reference, outcome và metadata tối thiểu, không chứa raw key, private key hoặc wrapped material đầy đủ khi không cần thiết.**
+If the SIEM, log archive, or support portal is compromised, the attacker obtains the secret without breaking KMS. **Audit data should contain key references, outcomes, and minimal metadata—not raw keys, private keys, or full wrapped material when unnecessary.**
 
 ---
 
-## 6. Audit schema: Những trường tối thiểu và ý nghĩa
+## 6. Audit Schema: Minimum Fields and Semantics
 
-### 6.1. Sự kiện có cấu trúc
+### 6.1. Structured Events
 
-Một audit record có thể gồm các nhóm:
+An audit record can consist of the following groups:
 
-| Nhóm | Các trường ví dụ | Mục đích |
+| Group | Example fields | Purpose |
 |---|---|---|
-| **Event identity** | `eventId`, `eventType`, `schemaVersion`, `eventTimeUtc` | Định danh duy nhất và parser đúng version. |
-| **Request identity** | `correlationId`, `operationId`, `attemptNumber`, `traceId` | Nối những bước của một giao dịch. |
-| **Actor** | `initiatorPrincipal`, `serviceIdentity`, `delegatedActor` | Ai khởi tạo và có thực thi thay mặt ai. |
-| **Recipient** | `recipientPrincipal`, `recipientTenant`, `recipientEnvironment` | Ai được dự kiến nhận key/capability. |
-| **Key identity** | `immutableKeyId`, `keyVersion`, `keyPurpose`, `keyOrigin` | Truy vết vật liệu/phiên bản. |
-| **Distribution method** | `channel`, `deliveryMode`, `wrappingAlgorithm`, `recipientKeyRef` | Cơ chế cấp key và ranh giới. |
-| **Authorization** | `policyId`, `policyVersion`, `decision`, `approvalRef`, `grantRef` | Vì sao yêu cầu được cho phép/từ chối. |
-| **Result** | `stage`, `outcome`, `reasonCode`, `providerRequestId` | Kết quả thực tại từng layer. |
-| **Context** | `region`, `account`, `resourceId`, `tenantIdOpaque` | Scope và location nếu cần. |
-| **Evidence** | `receiptRef`, `providerAuditRef`, `manifestDigestRef` | Nguồn để kiểm chứng độc lập. |
-| **Collection** | `observedAtUtc`, `ingestedAtUtc`, `producerVersion` | Độ trễ và lineage của log. |
+| **Event identity** | `eventId`, `eventType`, `schemaVersion`, `eventTimeUtc` | Unique identification and version-aware parsing. |
+| **Request identity** | `correlationId`, `operationId`, `attemptNumber`, `traceId` | Link steps of a single transaction. |
+| **Actor** | `initiatorPrincipal`, `serviceIdentity`, `delegatedActor` | Who initiated and whether acting on someone's behalf. |
+| **Recipient** | `recipientPrincipal`, `recipientTenant`, `recipientEnvironment` | Who is intended to receive the key/capability. |
+| **Key identity** | `immutableKeyId`, `keyVersion`, `keyPurpose`, `keyOrigin` | Trace exact material and version. |
+| **Distribution method** | `channel`, `deliveryMode`, `wrappingAlgorithm`, `recipientKeyRef` | Issuance mechanism and boundary. |
+| **Authorization** | `policyId`, `policyVersion`, `decision`, `approvalRef`, `grantRef` | Why the request was allowed or denied. |
+| **Result** | `stage`, `outcome`, `reasonCode`, `providerRequestId` | Actual result at each layer. |
+| **Context** | `region`, `account`, `resourceId`, `tenantIdOpaque` | Scope and location where needed. |
+| **Evidence** | `receiptRef`, `providerAuditRef`, `manifestDigestRef` | Independent verification sources. |
+| **Collection** | `observedAtUtc`, `ingestedAtUtc`, `producerVersion` | Log latency and lineage. |
 
-Một số trường không có trong mọi sự kiện. Ví dụ một `POLICY_DENIED` thường chưa có `grantRef`. Không được điền giá trị giả chỉ để đủ schema.
+Some fields do not apply to every event. For example, `POLICY_DENIED` normally has no `grantRef`. Never populate fake values just to satisfy schema completeness.
 
-### 6.2. Immutable key ID khác alias
+### 6.2. Immutable Key ID Differs from Alias
 
-Giả sử:
+Suppose:
 
 ```text
 alias/payments-current -> key-2026-v4
 ```
 
-Sau cutover, alias có thể trỏ sang `key-2026-v5`. Nếu audit cũ chỉ lưu alias, người điều tra **không thể chắc chắn key material nào được phân phối**.
+After cutover, the alias may point to `key-2026-v5`. If historical audit logs stored only the alias, investigators **cannot be certain which key material was distributed**.
 
-Nên ghi:
+Record:
 
 ```text
 logicalKeyName = payments-current
@@ -330,11 +330,11 @@ resolvedImmutableKeyId = kms-opaquekey-204
 resolvedKeyVersion = v4
 ```
 
-và audit sự kiện alias resolution khi có ý nghĩa.
+and audit alias resolution events when meaningful.
 
-### 6.3. Actor và recipient không được trộn
+### 6.3. Do Not Conflate Actor and Recipient
 
-Ví dụ:
+Example:
 
 ```text
 Actor:      api-gateway-service
@@ -344,25 +344,25 @@ KeyOwner:   tenant-42
 Approver:   key-custodian role
 ```
 
-Một service có thể yêu cầu KMS thay mặt người khác, còn key được cấp tới một workload thứ ba. Các trường phải tách nếu threat model đòi hỏi.
+One service may call KMS on behalf of another, while the key is delivered to a third workload. Separate these fields whenever the threat model requires it.
 
-**Không lấy `actor` hay `tenantId` trực tiếp từ request body chưa xác thực**. Gắn danh tính từ mTLS, workload identity, verified token hoặc audit provider.
+**Never take `actor` or `tenantId` directly from an unauthenticated request body.** Bind identity from mTLS, workload identity, verified tokens, or provider audit records.
 
-### 6.4. UTC và thời gian nhận log
+### 6.4. UTC and Ingestion Timestamps
 
-Lưu ít nhất:
+Store at minimum:
 
 ```text
 eventTimeUtc
-observedAtUtc hoặc ingestedAtUtc
+observedAtUtc or ingestedAtUtc
 correlationId
 ```
 
-Trong hệ phân tán, đồng hồ các node có thể lệch. Không thể dựng thứ tự tuyệt đối chỉ từ timestamp nếu độ phân giải hoặc đồng bộ không đủ.
+In distributed systems, node clocks can drift. Absolute ordering cannot be reconstructed from timestamps alone if resolution or synchronization is insufficient.
 
-Khi cần causal ordering, dùng request/operation IDs, event sequence per operation, event parent links hoặc transaction log position.
+When causal ordering is required, use request/operation IDs, per-operation event sequences, parent event links, or transaction log positions.
 
-### 6.5. Outcome có ít nhất ba trạng thái
+### 6.5. Outcome Needs at Least Three States
 
 ```text
 SUCCEEDED
@@ -370,43 +370,43 @@ FAILED
 UNKNOWN
 ```
 
-`UNKNOWN` quan trọng khi:
+`UNKNOWN` is critical when:
 
-- KMS đã xử lý nhưng network timeout.
-- Wrapped key đã gửi nhưng recipient chưa ack.
-- Audit pipeline không truy vấn được.
-- Hệ thống chưa biết grant đã hiệu lực ở replica hay chưa.
+- KMS processed the call, but the network timed out.
+- The wrapped key was sent, but the recipient has not acknowledged.
+- The audit pipeline cannot be queried.
+- The system does not yet know whether a grant has propagated to replicas.
 
-**Không tự coi `UNKNOWN` là `SUCCEEDED`**; cũng không suy diễn chắc chắn `FAILED`.
+**Do not automatically treat `UNKNOWN` as `SUCCEEDED`**; likewise, do not assume it definitely `FAILED`.
 
 ---
 
-## 7. Những dữ liệu tuyệt đối không được ghi vào audit
+## 7. Data That Must Never Be Logged in Audit Records
 
-### 7.1. Danh mục cấm
+### 7.1. Prohibited Items
 
-Không đưa vào log:
+Never include in logs:
 
-- Raw DEK, KEK, symmetric HMAC key.
-- Private signing key, private SSH/TLS key.
-- DRBG seed, key derivation input bí mật, recovery seed.
-- Passphrase, PIN, OTP, API token hoặc bearer token.
-- Plaintext customer data hoặc toàn bộ object nhạy cảm.
-- KMS `GenerateDataKey` response chứa plaintext key.
-- HSM session tokens, import credentials hoặc wrapping secrets có thể sử dụng để lấy key.
-- Full decrypted key package, unprotected PKCS#8/PKCS#12 secret.
-- Thông tin từ exception/HTTP trace có thể chứa bí mật, kể cả trong query string.
+- Raw DEKs, KEKs, symmetric HMAC keys.
+- Private signing keys, private SSH/TLS keys.
+- DRBG seeds, secret key-derivation inputs, recovery seeds.
+- Passphrases, PINs, OTPs, API tokens, or bearer tokens.
+- Plaintext customer data or entire sensitive objects.
+- KMS `GenerateDataKey` responses containing plaintext keys.
+- HSM session tokens, import credentials, or wrapping secrets that could yield a key.
+- Full decrypted key packages, unprotected PKCS#8/PKCS#12 secrets.
+- Information from exceptions or HTTP traces that may contain secrets, including query strings.
 
-### 7.2. Có nên log wrapped DEK không?
+### 7.2. Should Wrapped DEKs Be Logged?
 
-**Thường không cần log toàn bộ wrapped DEK**. Wrapped material có thể không phải plaintext, nhưng:
+**Usually there is no need to log the full wrapped DEK.** Even though wrapped material is not plaintext, logging it:
 
-- Tạo bản sao ở hệ audit với quyền truy cập rộng hơn.
-- Tăng dữ liệu bị ảnh hưởng nếu KEK sau này compromised.
-- Có thể chứa provider-sensitive format hoặc identifier.
-- Khi log toàn bộ blob, log trở thành một phụ bản của key inventory/backup.
+- Creates an extra copy in an audit system with broader read access.
+- Expands the data exposed if the KEK is later compromised.
+- May expose provider-sensitive formats or identifiers.
+- Turns logs into a duplicate of the key inventory/backup store when full blobs are logged.
 
-Thay bằng:
+Instead, log:
 
 ```text
 wrappedDekReference = object/envelope-id
@@ -415,50 +415,50 @@ kmsKeyId = immutable-key-id
 kmsRequestId = provider-request-id
 ```
 
-Nếu cần kiểm chứng payload, lưu **digest/reference được thiết kế phù hợp** với integrity evidence, không biến log thành nơi cất material.
+If payload verification is needed, store a **properly designed digest/reference** for integrity evidence rather than turning logs into key storage.
 
-### 7.3. Có nên log SHA-256 của raw key?
+### 7.3. Should You Log SHA-256 of a Raw Key?
 
-Không mặc định an toàn. Hash của secret có entropy thấp có thể phục vụ tấn công thử đoán/offline validation. Với key mạnh, fingerprint của secret vẫn tăng khả năng liên kết các bản sao và có thể vi phạm key custody policy.
+Not safe by default. Hashes of low-entropy secrets can assist offline guessing/validation attacks. Even for strong keys, raw secret fingerprints increase linkability across copies and may violate key custody policies.
 
-Ưu tiên **key ID/version provider cấp**, **HSM handle**, **receipt ID** hoặc **metadata digest của package công khai/không chứa key bytes**.
+Prefer **provider-assigned key IDs/versions**, **HSM handles**, **receipt IDs**, or **metadata digests of public/non-key packages**.
 
-Nếu tổ chức yêu cầu key check value (KCV), chỉ dùng phương án được thiết kế chuẩn và có giới hạn phù hợp; không tự invent hash raw secret làm audit ID.
+If an organization requires a key check value (KCV), use only a standardized mechanism with appropriate constraints; never invent a raw-secret hash as an audit ID.
 
-### 7.4. Encryption context không tự là nơi lưu PII
+### 7.4. Encryption Context Is Not a Place for PII
 
-Nhiều KMS ghi encryption context vào audit. Tránh:
+Many KMS providers write encryption context directly into audit logs. Avoid:
 
 ```json
 {"customerEmail": "alice@example.org", "nationalId": "..."}
 ```
 
-Khi có thể, dùng opaque IDs:
+When possible, use opaque IDs:
 
 ```json
 {"tenantRef": "tenant-42", "purpose": "OBJECT_DEK"}
 ```
 
-Vẫn cần xem opaque ID có bị coi là dữ liệu nhạy cảm theo policy hay không.
+Still evaluate whether opaque IDs themselves are treated as sensitive metadata under policy.
 
-### 7.5. Redaction không chỉ bằng regex
+### 7.5. Redaction Takes More Than Regex
 
-Một regex xóa `BEGIN PRIVATE KEY` **không phát hiện mọi khóa nhị phân, base64, JWT hoặc exception serialization**.
+A regex stripping `BEGIN PRIVATE KEY` **fails to catch binary keys, base64 blobs, JWTs, or serialized exceptions**.
 
-Mạnh hơn:
+Stronger approach:
 
-1. **Allowlist event schema** chỉ chấp nhận các trường metadata định sẵn.
-2. Tách đối tượng audit khỏi KMS response chứa secret.
-3. Không dùng `toString()` của secret-bearing objects.
-4. Không log HTTP full bodies ở key APIs.
-5. Scan/test để phát hiện secret leakage.
-6. Hạn chế quyền đọc audit sink và retention.
+1. **Allowlist event schema** accepting only predefined metadata fields.
+2. Separate audit objects from secret-bearing KMS responses.
+3. Never call `toString()` on objects holding secrets.
+4. Never log full HTTP bodies on key APIs.
+5. Scan and test continuously for secret leakage.
+6. Restrict read permissions and retention on the audit sink.
 
 ---
 
-## 8. Chuỗi audit cho một lần cấp DEK bằng KMS
+## 8. Audit Chain for Issuing a DEK via KMS
 
-### 8.1. Phân phối plaintext DEK tới ứng dụng
+### 8.1. Distributing a Plaintext DEK to an Application
 
 ```mermaid
 sequenceDiagram
@@ -480,23 +480,23 @@ sequenceDiagram
     Gateway-->>Audit: RECIPIENT_ACK or DELIVERY_UNKNOWN
 ```
 
-**Lưu ý**: hình vẽ đơn giản hóa đường audit KMS. Trong thực tế provider gửi audit bất đồng bộ; thứ tự hiển thị event có thể khác. Không mặc định gateway nhận được KMS provider audit event ngay trong cùng transaction.
+**Note**: This diagram simplifies the KMS audit path. In practice, providers emit audit logs asynchronously; observed event arrival order may differ. Do not assume the gateway receives the KMS provider audit event within the same transaction.
 
-### 8.2. Không tuyên bố KMS đảm bảo recipient thực sự nhận bytes
+### 8.2. Do Not Claim KMS Guarantees the Recipient Received the Bytes
 
-Các trường hợp:
+Cases:
 
-| Gateway | KMS | Network/app | Outcome nên ghi |
+| Gateway | KMS | Network/App | Outcome to record |
 |---|---|---|---|
-| AUTHZ deny | Không gọi | Không có payload | `POLICY_DENIED`. |
-| AUTHZ allow | Generate failed | Không có DEK | `PREPARATION_FAILED`. |
+| AUTHZ deny | Not called | No payload | `POLICY_DENIED`. |
+| AUTHZ allow | Generate failed | No DEK | `PREPARATION_FAILED`. |
 | AUTHZ allow | Generate succeeded | Response timeout | `KEY_PREPARED`, `DELIVERY_UNKNOWN`. |
-| AUTHZ allow | Generate succeeded | Recipient ack hợp lệ | `DELIVERY_CONFIRMED` theo nghĩa ack. |
-| AUTHZ allow | Generate succeeded | Recipient báo apply key version mới | `ACTIVATED` với nguồn evidence rõ. |
+| AUTHZ allow | Generate succeeded | Valid recipient ack | `DELIVERY_CONFIRMED` per ack semantics. |
+| AUTHZ allow | Generate succeeded | Recipient reports applying new key version | `ACTIVATED` with explicit evidence source. |
 
-### 8.3. Một request ID xuyên suốt
+### 8.3. One Operation ID Throughout
 
-Ví dụ:
+Example:
 
 ```text
 operationId   = kd-54f2...
@@ -506,17 +506,17 @@ recipientAckId= ack-05dd...
 keyVersion    = dek-material-v8
 ```
 
-`operationId` đại diện quy trình cấp phát; `requestId` là một attempt; `kmsRequestId` giúp đối soát provider. Không trộn vì retry có thể tạo nhiều request IDs cho cùng operation.
+`operationId` represents the overall issuance workflow; `requestId` represents a single attempt; `kmsRequestId` enables provider reconciliation. Do not merge them, because retries can create multiple request IDs for one operation.
 
-### 8.4. Nếu KMS trả DEK plaintext thì audit khác metadata key
+### 8.4. Auditing Plaintext DEK Issuance Differs from Metadata-Only Keys
 
-Một audit record **không bao giờ** nên chứa:
+An audit record must **never** contain:
 
 ```text
 GenerateDataKeyResponse.plaintext
 ```
 
-Chỉ ghi:
+Log only:
 
 ```text
 kmsApi = GenerateDataKey
@@ -525,13 +525,13 @@ recipientPrincipal = billing-workload-id
 outcome = SUCCEEDED
 ```
 
-Cần lưu ý một số KMS API có thể trả cả plaintext và wrapped material; **việc KMS quản lý KEK không đồng nghĩa DEK chưa từng nằm trong app RAM**.
+Note that some KMS APIs return both plaintext and wrapped material; **having KMS manage the KEK does not mean the DEK never resided in application RAM**.
 
-### 8.5. Audit key usage là một chuỗi khác
+### 8.5. Auditing Key Usage Is a Separate Chain
 
-DEK đã cấp không tự chứng minh hóa đơn đã được mã hóa. Bên nhận có thể thất bại khi AES-GCM encrypt hoặc bị lỗi storage.
+Issuing a DEK does not prove the invoice was encrypted. The recipient might fail during AES-GCM encryption or hit a storage error.
 
-Có thể cần liên kết tiếp:
+Downstream correlation may track:
 
 ```text
 DEK_RECEIVED
@@ -540,13 +540,13 @@ ENVELOPE_STORED
 OBJECT_STORAGE_COMMIT_CONFIRMED
 ```
 
-Các sự kiện này phục vụ **end-to-end business trace**, nhưng không lẫn với giai đoạn phân phối.
+These events serve the **end-to-end business trace**, but must not be conflated with the distribution stage.
 
 ---
 
-## 9. Audit khi chỉ phân phối wrapped DEK hoặc encrypted key package
+## 9. Auditing Wrapped-DEK or Encrypted Key Package Distribution
 
-### 9.1. Luồng wrapped key
+### 9.1. Wrapped Key Flow
 
 ```text
 Sender / key manager
@@ -564,67 +564,67 @@ Recipient
   └─ optionally acknowledge activation
 ```
 
-### 9.2. Event schema gợi ý
+### 9.2. Recommended Event Schema
 
-| Mốc | Event | Bằng chứng |
+| Milestone | Event | Evidence |
 |---|---|---|
-| Đã xác minh recipient | `RECIPIENT_AUTHORIZED` | Principal, tenant, policy version. |
-| Key package được tạo | `KEY_PACKAGE_WRAPPED` | Wrapping key ID, algorithm, context reference. |
-| Package được phát | `KEY_PACKAGE_ISSUED` | Package ID, transport channel, destination. |
-| Transport nhận | `TRANSPORT_DELIVERED` | Message/request ID, delivery status của channel. |
-| Recipient đã nhận | `RECIPIENT_RECEIPT_VERIFIED` | Verified signed ack/token/session proof nếu có. |
-| Recipient đã mở/activate | `KEY_ACTIVATED` | Attestation/application audit theo protocol. |
-| Có lỗi | `KEY_PACKAGE_REJECTED` | Reason code không chứa secret. |
+| Recipient verified | `RECIPIENT_AUTHORIZED` | Principal, tenant, policy version. |
+| Key package created | `KEY_PACKAGE_WRAPPED` | Wrapping key ID, algorithm, context reference. |
+| Package issued | `KEY_PACKAGE_ISSUED` | Package ID, transport channel, destination. |
+| Transport accepted | `TRANSPORT_DELIVERED` | Message/request ID, channel delivery status. |
+| Recipient received | `RECIPIENT_RECEIPT_VERIFIED` | Verified signed ack/token/session proof if present. |
+| Recipient unwrapped/activated | `KEY_ACTIVATED` | Attestation/application audit per protocol. |
+| Failure occurred | `KEY_PACKAGE_REJECTED` | Secret-free reason code. |
 
-### 9.3. Recipient identity phải được xác thực
+### 9.3. Recipient Identity Must Be Authenticated
 
-Một ciphertext đã wrap đúng dưới recipient public key **không tự chứng minh public key đó thực sự thuộc recipient**.
+A ciphertext properly wrapped under a recipient's public key **does not by itself prove that public key actually belongs to the recipient**.
 
-Cần kiểm tra certificate, trust chain, fingerprint đã được đăng ký, key usage và identity mapping theo chính sách.
+Verify the certificate, trust chain, registered fingerprint, key usage, and identity mapping per policy.
 
-Audit nên ghi `recipientTrustedKeyRef`, không lấy fingerprint/key ID chỉ do client đưa lên mà không kiểm tra.
+Audit logs should record `recipientTrustedKeyRef`, never an unverified fingerprint or key ID supplied solely by the client.
 
-### 9.4. Ack khác khả năng dùng khóa
+### 9.4. An Ack Differs from Key Usability
 
-HTTP `200 OK` từ message broker có thể chỉ nói **broker nhận message**, không nói recipient đã xử lý.
+An HTTP `200 OK` from a message broker may mean only that **the broker queued the message**, not that the recipient processed it.
 
-Một ack từ recipient có thể chứng minh đã đọc package, nhưng chưa chắc đã unwrap/activate. Nếu compliance cần “key đã được phân phối và kích hoạt”, phải có một **sự kiện ở recipient** với nghĩa rõ ràng.
+Even an ack from the recipient may only prove receipt of the package, not successful unwrap or activation. If compliance requires “key distributed and activated,” there must be an explicit **recipient-side event** with clear semantics.
 
-### 9.5. HMAC/MAC receipts không phải non-repudiation mặc định
+### 9.5. HMAC/MAC Receipts Are Not Default Non-Repudiation
 
-Nếu hai bên dùng chung HMAC secret, cả hai có thể tạo MAC tương ứng. HMAC receipt có thể chứng minh thông điệp đến từ **một bên biết secret**, nhưng **không phân biệt tuyệt đối bên nào đã tạo**.
+If two parties share an HMAC secret, either party can compute the same MAC. An HMAC receipt proves a message came from **someone holding the shared secret**, but **cannot conclusively distinguish which party created it**.
 
-Khi yêu cầu truy trách nhiệm mạnh, cần thiết kế danh tính và signed receipts theo trust framework phù hợp.
+When strong attribution is required, design identities and signed receipts under an appropriate trust framework.
 
 ---
 
-## 10. Audit khi phân phối quyền dùng key non-exportable
+## 10. Auditing Capability Distribution for Non-Exportable Keys
 
-### 10.1. Không có raw private key di chuyển
+### 10.1. No Raw Private Key Moves
 
-Với HSM signing key:
+For an HSM signing key:
 
 ```text
 keyId = hsm-signing-key-v4
 privateKeyExportable = false
 ```
 
-Ứng dụng nhận quyền gọi `Sign`, không nhận raw private key.
+The application receives permission to invoke `Sign`, not the raw private key.
 
-Audit đúng:
+Correct audit trail:
 
 ```text
 GRANT_REQUESTED
 GRANT_APPROVED
 GRANT_CREATED
 GRANT_EFFECTIVE
-SIGN_OPERATION_OBSERVED (nếu có)
+SIGN_OPERATION_OBSERVED (if available)
 GRANT_REVOKED
 ```
 
-Không ghi `PRIVATE_KEY_TRANSFERRED`.
+Do not record `PRIVATE_KEY_TRANSFERRED`.
 
-### 10.2. Trường cần lưu
+### 10.2. Fields to Store
 
 ```text
 principalGranted
@@ -640,41 +640,41 @@ authorization outcome
 reasonCode
 ```
 
-### 10.3. Grant tồn tại khác grant được dùng
+### 10.3. Grant Existence Differs from Grant Usage
 
-Một grant có thể được tạo nhưng workload chưa từng gọi KMS. Nếu audit chỉ có `GRANT_CREATED`, kết luận:
+A grant may be created without the workload ever calling KMS. If the audit shows only `GRANT_CREATED`, conclude:
 
-> Workload đã **được cấp quyền**, không phải chắc chắn đã tạo chữ ký.
+> The workload was **granted permission**, not necessarily that it produced a signature.
 
-Khi cần audit hoạt động thực tế, đối chiếu KMS/HSM data-plane `Sign` events. Nếu dịch vụ có caching/aggregation, cần hiểu mức chi tiết provider thực sự ghi nhận.
+When actual usage evidence is needed, cross-check KMS/HSM data-plane `Sign` events. If the service uses caching or aggregation, understand the granularity the provider actually logs.
 
-### 10.4. Grants ngắn hạn và break-glass
+### 10.4. Short-Lived Grants and Break-Glass
 
-Một capability khẩn cấp có thể chỉ mở trong khoảng ngắn:
+An emergency capability may be opened briefly:
 
 ```text
 GRANT_CREATED reason=INCIDENT_RECOVERY
 grantExpiry=...
-GRANT_USED (nếu xảy ra)
+GRANT_USED (if it occurs)
 GRANT_REVOKED
 POST_INCIDENT_REVIEW_COMPLETED
 ```
 
-Phải có owner, approval, expiry và cơ chế xử lý khi revocation lỗi. Không biến `break-glass` thành tài khoản có quyền `Decrypt *` vĩnh viễn.
+There must be an owner, approval, expiry, and handling for revocation failure. Never turn `break-glass` into an account holding permanent `Decrypt *` permissions.
 
 ---
 
-## 11. Audit phân phối public key, certificate và trust anchors
+## 11. Auditing Distribution of Public Keys, Certificates, and Trust Anchors
 
-### 11.1. Public material không nhất thiết bí mật
+### 11.1. Public Material Is Not Necessarily Secret
 
-Khi công bố JWKS hoặc certificate:
+When publishing a JWKS or certificate:
 
-- Public key có thể được tải công khai.
-- Rủi ro chính là **key substitution**, stale key hoặc issuer mapping sai.
-- Cần chứng minh public key/version nào đã được phát hành, ai phê duyệt, khi nào active và revoked.
+- Public keys may be fetched publicly.
+- The primary risks are **key substitution**, stale keys, or wrong issuer mapping.
+- You must prove which public key/version was published, who approved it, when it became active, and when it was revoked.
 
-### 11.2. Event khuyến nghị
+### 11.2. Recommended Events
 
 ```text
 PUBLIC_KEY_REGISTERED
@@ -687,54 +687,54 @@ CERTIFICATE_REVOKED
 TRUST_ENTRY_REMOVED
 ```
 
-### 11.3. `kid` là selector, không phải authority
+### 11.3. `kid` Is a Selector, Not an Authority
 
-Một JWT header có:
+A JWT header containing:
 
 ```json
 {"kid":"payment-signing-v3","alg":"RS256"}
 ```
 
-không tự chứng minh key đúng. Verifier phải chọn public key từ **trust registry/issuer đã được cấu hình**, kiểm thuật toán cho phép và quan hệ danh tính.
+does not prove the key is legitimate. The verifier must resolve the public key from a **configured trust registry/issuer**, enforce allowed algorithms, and validate identity bindings.
 
-Audit việc publish/rotate JWKS nên gồm issuer, immutable public key reference/fingerprint, effective time, prior version và approval.
+Auditing JWKS publication/rotation should capture issuer, immutable public key reference/fingerprint, effective time, prior version, and approval.
 
-### 11.4. Certificate distribution và private key distribution khác nhau
+### 11.4. Certificate Distribution Differs from Private Key Distribution
 
-Không ghi:
+Do not log:
 
 ```text
 Certificate published -> private signing key distributed
 ```
 
-Một certificate thường chứa **public key**. Private key có thể vẫn giữ non-exportable trong HSM. Đây là sự khác biệt quan trọng khi đọc audit.
+A certificate normally carries only the **public key**. The private key may remain non-exportable inside an HSM. This distinction is critical when interpreting audit logs.
 
-### 11.5. Old public key không nên xóa mù quáng
+### 11.5. Do Not Blindly Delete Old Public Keys
 
-Public key cũ có thể cần verify chữ ký lịch sử trong retention. Audit trạng thái nên phân biệt:
+Old public keys may be needed to verify historical signatures during retention periods. Status auditing should distinguish:
 
 ```text
 SIGN_NEW disabled
 VERIFY_HISTORICAL allowed under policy
 ```
 
-Thu hồi trust do key compromise cần đánh giá các chứng cứ/chữ ký trong thời gian có thể bị ảnh hưởng.
+Trust revocation due to key compromise requires evaluating signatures and evidence from the potentially affected window.
 
 ---
 
-## 12. Audit key establishment qua TLS/ECDHE
+## 12. Auditing Key Establishment Over TLS/ECDHE
 
-### 12.1. Có phải TLS “phân phối session key” trực tiếp không?
+### 12.1. Does TLS Directly “Distribute Session Keys”?
 
-Trong authenticated ECDHE/TLS hiện đại, các bên thường trao đổi public ephemeral parameters và **dẫn xuất traffic secrets cục bộ** theo key schedule của protocol.
+In modern authenticated ECDHE/TLS, peers exchange public ephemeral parameters and **derive traffic secrets locally** following the protocol's key schedule.
 
-Không có một bản plaintext traffic key nhất thiết được “gửi” trực tiếp giữa hai bên. Vì vậy không nên thiết kế audit như:
+No plaintext traffic key is transmitted directly between peers. Do not design audit events like:
 
 ```text
 TLS_SESSION_KEY_DELIVERED bytes=...
 ```
 
-### 12.2. Audit có thể ghi gì?
+### 12.2. What Should Be Audited?
 
 ```text
 handshake protocol version
@@ -745,34 +745,34 @@ key establishment policy version
 result/time/correlation
 ```
 
-**Không log TLS traffic secrets, master secrets, exporter secrets hoặc key log files** trong production audit. Những tính năng key logging phục vụ debug có thể làm lộ toàn bộ traffic, cần bị chặn theo chính sách.
+**Never log TLS traffic secrets, master secrets, exporter secrets, or key log files** in production audit logs. Debugging key-logging features expose all encrypted traffic and must be blocked by policy.
 
-### 12.3. Audit handshake không tự chứng minh app data hợp lệ
+### 12.3. Handshake Audits Do Not Prove Application Data Authorization
 
-TLS giúp bảo vệ kênh với các bảo đảm phụ thuộc cấu hình và authentication. Nhưng **thành công handshake** không đồng nghĩa người gọi được phép lấy KEK hoặc DEK của tenant khác.
+TLS protects the transport channel with guarantees depending on configuration and authentication. However, a **successful handshake** does not mean the caller is authorized to fetch another tenant's KEK or DEK.
 
-Phải kiểm tra authorization ở lớp ứng dụng/KMS bên trên.
+Enforce authorization at the application/KMS layer above TLS.
 
-### 12.4. Khi dùng key agreement cho giao thức riêng
+### 12.4. Custom Key-Agreement Protocols
 
-Một giao thức tự thiết kế có thể cần audit:
+A custom key-agreement protocol may need to audit:
 
-- Peer identities đã được xác thực.
-- Protocol/parameter set được phép.
-- Key agreement session ID và transcript reference không bí mật.
+- Authenticated peer identities.
+- Approved protocol and parameter sets.
+- Key-agreement session ID and non-secret transcript reference.
 - Key confirmation outcome.
-- Key activation/expiration.
-- Replay rejection.
+- Key activation and expiration.
+- Replay rejections.
 
-Không ghi shared secret. Với giao thức phức tạp, ưu tiên protocol đã được thẩm định thay vì tự sáng tạo key distribution.
+Never log shared secrets. For complex workflows, prefer vetted standard protocols rather than inventing custom key distribution.
 
 ---
 
-## 13. Chống replay, retry và key cấp trùng
+## 13. Preventing Replay, Retries, and Duplicate Key Issuance
 
-### 13.1. Retry không đồng nghĩa duplicate distribution
+### 13.1. Retry Does Not Mean Duplicate Distribution
 
-Một request:
+A request:
 
 ```text
 operationId = dist-123
@@ -780,16 +780,16 @@ attempt 1 -> timeout
 attempt 2 -> success
 ```
 
-có thể có hai tình huống:
+could mean two different things:
 
-1. Attempt 1 chưa thực thi ở KMS; attempt 2 tạo/trao key mới.
-2. Attempt 1 **đã tạo key**, chỉ mất response; attempt 2 có thể tạo thêm key khác.
+1. Attempt 1 never executed in KMS; attempt 2 generated/issued a new key.
+2. Attempt 1 **already created a key**, only the response was lost; attempt 2 may have created a second key.
 
-Nếu audit ghi một event `SUCCESS` mà không có attempts, người điều tra không thấy key orphaned hoặc double issuance.
+If the audit logs a single `SUCCESS` without attempt tracking, investigators cannot spot orphaned keys or double issuance.
 
-### 13.2. Idempotency key
+### 13.2. Idempotency Keys
 
-Một giao thức có thể dùng:
+A protocol can use:
 
 ```text
 operationId / idempotencyToken
@@ -799,68 +799,68 @@ immutable target key ID or intended scope
 policy revision
 ```
 
-Khi provider hỗ trợ idempotency token, dùng đúng contract. Khi không hỗ trợ, cần **reconciliation** qua provider request ID/key registry, không giả định retry tự động an toàn.
+When the provider supports idempotency tokens, follow its contract strictly. When not supported, perform **reconciliation** via provider request IDs and the key registry rather than assuming retries are idempotent.
 
-### 13.3. Key distribution ledger theo operation
+### 13.3. Per-Operation Key Distribution Ledger
 
-Ví dụ:
+Example:
 
-| Operation | Attempt | Provider result | Recipient ack | Điều tra |
+| Operation | Attempt | Provider result | Recipient ack | Investigation finding |
 |---|---:|---|---|---|
-| `dist-201` | 1 | Success | Ack | Đã xác minh trong phạm vi ack. |
-| `dist-202` | 1 | Success | Timeout | Chưa biết recipient nhận hay chưa. |
-| `dist-202` | 2 | Success | Ack | Kiểm tra có hai DEK/packages hay không. |
-| `dist-203` | 1 | Denied | N/A | Không phát key. |
+| `dist-201` | 1 | Success | Ack | Verified within ack semantics. |
+| `dist-202` | 1 | Success | Timeout | Unknown whether recipient received it. |
+| `dist-202` | 2 | Success | Ack | Check whether two DEKs/packages exist. |
+| `dist-203` | 1 | Denied | N/A | No key issued. |
 
-Một dòng `dist-202 SUCCESS` che mất trạng thái chưa biết của attempt đầu.
+A single `dist-202 SUCCESS` row hides the unknown outcome of attempt 1.
 
-### 13.4. Chống replay package
+### 13.4. Preventing Package Replay
 
-Khi phân phối wrapped key bằng message queue/API:
+When delivering wrapped keys via message queue or API:
 
-- Có `packageId`, `keyVersion`, `recipientIdentity`, `issuedAt`, expiry hoặc freshness control phù hợp.
-- Xác thực package/recipient binding bằng cơ chế có integrity.
-- Kiểm tra state để không activate package/key version đã revoke.
-- Dùng deduplication/idempotent consumer.
-- Không tự coi timestamp là chống replay nếu attacker có thể thay timestamp hoặc đồng hồ lệch.
+- Include `packageId`, `keyVersion`, `recipientIdentity`, `issuedAt`, and appropriate expiry or freshness controls.
+- Verify package-to-recipient binding with an integrity mechanism.
+- Check key state to block activating revoked packages or versions.
+- Use consumer deduplication/idempotency.
+- Do not rely on timestamps alone against replay if attackers can alter timestamps or clocks drift.
 
-### 13.5. Event order và các hệ phân tán
+### 13.5. Event Ordering in Distributed Systems
 
-Log có thể tới SIEM không đúng thứ tự:
+Logs may arrive at the SIEM out of order:
 
 ```text
-KEY_ACTIVATED nhận trước DELIVERY_ACK vì network delay.
+KEY_ACTIVATED arrives before DELIVERY_ACK due to network delay.
 ```
 
-Đừng chỉ dùng `eventTime` để quy kết một service gian lận. Dùng `operationId`, `attempt`, `sequence`, producer identity và causal links; đánh dấu bất thường cần điều tra khi không thể xây dựng chuỗi hợp lệ.
+Do not accuse a service of forgery based solely on `eventTime`. Use `operationId`, `attempt`, `sequence`, producer identity, and causal links; flag anomalies for investigation when a valid sequence cannot be reconstructed.
 
 ---
 
-## 14. Reliable audit: Ghi log trước hay sau phân phối?
+## 14. Reliable Auditing: Log Before or After Distribution?
 
-### 14.1. Hai lỗ hổng kinh điển
+### 14.1. Two Classic Pitfalls
 
-**Ghi trước rồi thao tác thất bại:**
+**Logging success beforehand, then the operation fails:**
 
 ```text
 Audit: "DELIVERED"
 Network: send failed
 ```
 
-Log nói sai sự thật nếu stage ghi trước là `DELIVERED`; nên ghi `DELIVERY_ATTEMPTED`.
+The log is false if the pre-logged stage says `DELIVERED`; log `DELIVERY_ATTEMPTED` instead.
 
-**Thao tác thành công rồi crash trước log:**
+**Operation succeeds, then process crashes before logging:**
 
 ```text
 KMS GenerateDataKey SUCCESS
 Process crashes before application audit
 ```
 
-Provider có thể có event riêng, nhưng application audit bị thiếu.
+The provider may have its own event, but the application audit trail is missing.
 
-### 14.2. Sự kiện theo stage thay vì một event duy nhất
+### 14.2. Per-Stage Events Instead of One Monolithic Event
 
-Thiết kế tốt hơn:
+Better design:
 
 ```text
 REQUEST_ACCEPTED
@@ -872,11 +872,11 @@ DELIVERY_ACKNOWLEDGED / DELIVERY_UNKNOWN
 RECIPIENT_ACTIVATED (if evidenced)
 ```
 
-Mỗi stage được ghi sau khi có bằng chứng tương ứng. `CONFIRMED` của một layer không thay thế confirmation của layer khác.
+Emit each stage only after corresponding evidence arrives. Confirmation from one layer does not substitute for another layer.
 
-### 14.3. Transactional outbox cho trạng thái ở database
+### 14.3. Transactional Outbox for Database State
 
-Khi ứng dụng cập nhật một record trạng thái và tạo audit event, có thể ghi trong cùng transaction DB:
+When an application updates local state and emits an audit event, both can be committed in one database transaction:
 
 ```mermaid
 flowchart LR
@@ -887,18 +887,18 @@ flowchart LR
     Relay --> Sink["Audit ingestion / SIEM"]
 ```
 
-**Transactional outbox** giảm nguy cơ ứng dụng commit trạng thái thành công nhưng mất event trước khi gửi tới broker.
+A **transactional outbox** reduces the risk of committing state while losing the audit event before broker delivery.
 
-Tuy nhiên:
+However:
 
-- KMS/HSM calls **không nằm cùng transaction** của database ứng dụng.
-- Outbox relay có thể gửi lại nhiều lần → consumer phải idempotent.
-- Sự kiện trong outbox vẫn cần được bảo vệ integrity và access.
-- Không tuyên bố distributed exactly-once end-to-end nếu chưa chứng minh.
+- KMS/HSM calls are **not in the same transaction** as the application database.
+- The outbox relay may redeliver events → consumers must be idempotent.
+- Outbox rows still need integrity protection and access control.
+- Do not claim distributed end-to-end exactly-once semantics unless proven.
 
-### 14.4. KMS reconciliation giải quyết partial failure
+### 14.4. KMS Reconciliation Resolves Partial Failures
 
-Ví dụ:
+Example:
 
 ```text
 Application event REQUESTED recorded.
@@ -906,34 +906,34 @@ KMS CreateGrant succeeded.
 App crashed before GRANT_CREATED event.
 ```
 
-Một reconciliation job nên tìm sự kiện KMS/actual grant state phù hợp:
+A reconciliation job should query matching KMS events or actual grant state using:
 
 ```text
 operationId/requestId + keyRef + principal + time window
 ```
 
-và ghi **RECONCILIATION_OBSERVED** với nguồn evidence. Không tự bịa lại event như thể ứng dụng đã ghi tại thời điểm trước.
+and emit **RECONCILIATION_OBSERVED** citing the evidence source. Never fabricate a historical application event as if it had been written earlier.
 
-### 14.5. Audit pipeline outage: Fail closed hay degrade?
+### 14.5. Audit Pipeline Outage: Fail Closed or Degrade?
 
-Không có quy tắc duy nhất cho mọi workload:
+There is no single rule for every workload:
 
-- Với phân phối **root/recovery/signing master key**, tổ chức có thể yêu cầu durable audit acceptance trước khi tiếp tục thao tác nguy hiểm.
-- Với high-volume DEK issuance, có thể thiết kế local protected spool và asynchronous forwarding để tránh outage diện rộng, nếu policy cho phép.
-- Nếu yêu cầu pháp lý/bảo mật bắt buộc không thể chứng minh, có thể **fail closed** cho action mới và báo lỗi rõ.
-- Khi audit sink chậm, cần backpressure, bounded queue, retry và alert; không âm thầm bỏ event.
+- For **root/recovery/signing master key** distribution, policy may require durable audit acceptance before proceeding with high-risk operations.
+- For high-volume DEK issuance, a protected local spool with asynchronous forwarding may prevent broad outages if policy permits.
+- If mandatory regulatory/security guarantees cannot be maintained, **fail closed** on new actions with a clear error.
+- When the audit sink slows down, enforce backpressure, bounded queues, retries, and alerts; never silently drop events.
 
-Quyết định phải đánh giá **availability vs accountability**, độ bền local spool, khóa bảo vệ spool, failover và thời gian phục hồi.
+The decision must weigh **availability vs accountability**, local spool durability, spool protection keys, failover, and recovery time.
 
-### 14.6. Không cache raw keys trong audit spool
+### 14.6. Never Cache Raw Keys in Audit Spools
 
-Một event queue lưu trước khi gửi SIEM **chỉ chứa metadata đã cho phép**, không chứa raw key/recipient package. Mã hóa disk của spool không biến việc log secret thành một ý tưởng đúng.
+An event spool queuing events prior to SIEM delivery must **contain only approved metadata**, never raw keys or recipient packages. Encrypting the spool disk does not make logging secrets acceptable.
 
 ---
 
-## 15. Correlation giữa application, IAM, KMS và recipient
+## 15. Correlating Application, IAM, KMS, and Recipient
 
-### 15.1. Bốn góc nhìn
+### 15.1. Four Perspectives
 
 ```mermaid
 flowchart TB
@@ -948,50 +948,50 @@ flowchart TB
     Corr --> SIEM["SIEM / Security investigation"]
 ```
 
-### 15.2. Các trường kết nối
+### 15.2. Correlation Identifiers
 
-| Nguồn | ID cần thiết | Rủi ro nếu thiếu |
+| Source | Required ID | Risk if missing |
 |---|---|---|
-| API gateway | `requestId`, authenticated principal | Không biết requester thực. |
-| Policy engine | `authorizationDecisionId`, policy version | Không chứng minh lý do permit/deny. |
-| Distribution service | `operationId`, `attemptId`, key/recipient | Không biết stage và retry. |
-| KMS/HSM | `providerRequestId`, immutable key ref | Không biết key operation thực. |
-| Message broker/transport | Message/package ID | Không biết package được gửi/kênh nào. |
-| Recipient | Receipt/activation ID | Không biết có nhận/activate không. |
-| Inventory | Key origin/version/custody | Không biết key nào bị phân phối. |
+| API gateway | `requestId`, authenticated principal | Cannot identify true requester. |
+| Policy engine | `authorizationDecisionId`, policy version | Cannot prove permit/deny rationale. |
+| Distribution service | `operationId`, `attemptId`, key/recipient | Cannot track stages and retries. |
+| KMS/HSM | `providerRequestId`, immutable key ref | Cannot verify actual key operation. |
+| Message broker/transport | Message/package ID | Unknown package or delivery channel. |
+| Recipient | Receipt/activation ID | Unknown whether received/activated. |
+| Inventory | Key origin/version/custody | Unknown which key was distributed. |
 
-### 15.3. Không trộn request ID của tầng khác
+### 15.3. Do Not Conflate Request IDs Across Layers
 
-KMS request ID có thể được cấp **sau** khi KMS xử lý, trong khi operation ID của app đã có từ trước. Phải ghi rõ `idType`; không ghi một trường `id` dùng lẫn cả hai.
+A KMS request ID may be assigned **after** KMS processes the call, whereas the application's operation ID exists beforehand. Label `idType` explicitly; never overload a single `id` field for both.
 
-### 15.4. `traceId` không phải secret nhưng không phải quyền
+### 15.4. `traceId` Is Neither a Secret Nor a Credential
 
-Trace ID, correlation ID giúp nối dữ liệu, nhưng **không được dùng làm bearer token hay chứng minh authorization**. Đừng cấp quyền nhận khóa chỉ vì request chứa một correlation ID có vẻ hợp lệ.
+Trace IDs and correlation IDs help link records, but **must never serve as bearer tokens or proof of authorization**. Never grant key access simply because a request presents a valid-looking correlation ID.
 
-### 15.5. Đồng bộ đồng hồ
+### 15.5. Clock Synchronization
 
-Nên dùng UTC nhất quán, nhưng khi chứng cứ cần thứ tự chính xác phải xem:
+Use UTC consistently, and whenever evidence requires strict ordering, account for:
 
-- NTP/time synchronization và sai lệch cho phép.
-- KMS provider timestamp và application timestamp.
-- Ingest lag và pipeline delay.
-- Sequence per operation hoặc logical ordering.
-- Trusted time service nếu chính sách/chứng cứ yêu cầu.
+- NTP/time synchronization and allowable drift bounds.
+- KMS provider timestamps vs application timestamps.
+- Ingest lag and pipeline delay.
+- Per-operation sequence numbers or logical ordering.
+- Trusted time services if required by policy or evidentiary standards.
 
 ---
 
-## 16. Java 17: Xây structured audit event không chứa key bytes
+## 16. Java 17: Building Secret-Free Structured Audit Events
 
-Ví dụ này cho thấy cách **tạo sự kiện audit có cấu trúc** với những trường cho phép và escape JSON để tránh log injection. Nó **không tạo, không phân phối và không ghi key material**.
+This example demonstrates how to **construct structured audit events** with allowlisted fields and JSON escaping to prevent log injection. It **does not generate, distribute, or log key material**.
 
-Thiết kế:
+Design choices:
 
-- Dùng `enum` cho event type và outcome thay vì chuỗi tùy ý.
-- Audit event có `eventId`, `operationId`, `attempt`, `actor`, `recipient`, `immutableKeyId`, `keyVersion`, `policyVersion`, `reasonCode`.
-- Mọi identity trong ví dụ là **ID giả**, không có PII.
-- Không có trường `keyBytes`, `plaintextDek`, `privateKey` hoặc `kmsResponse`.
-- `toJson()` escape JSON strings, không `toString()` các đối tượng chứa secret.
-- Demo chỉ in sự kiện mô phỏng; production phải gửi tới sink được bảo vệ, có delivery/reconciliation.
+- Use `enum` values for event types and outcomes instead of arbitrary strings.
+- Audit events contain `eventId`, `operationId`, `attempt`, `actor`, `recipient`, `immutableKeyId`, `keyVersion`, `policyVersion`, `reasonCode`.
+- All identities in the example are **synthetic IDs** without PII.
+- No `keyBytes`, `plaintextDek`, `privateKey`, or `kmsResponse` fields exist.
+- `toJson()` escapes JSON strings and avoids `toString()` on secret-bearing objects.
+- The demo prints simulated events only; production systems must ship to a protected sink with reliable delivery and reconciliation.
 
 ```java
 import java.time.OffsetDateTime;
@@ -1138,7 +1138,7 @@ public final class KeyDistributionAuditDemo {
     }
 
     public static void main(String[] args) {
-        // Đây là request mô phỏng, KHÔNG có KMS call thật.
+        // Simulated request only, NO real KMS call.
         String operationId = "dist-demo-001";
 
         AuditEvent authorized = event(
@@ -1153,8 +1153,8 @@ public final class KeyDistributionAuditDemo {
                 "distribution-policy-v7",
                 "POLICY_ALLOW");
 
-        // Demo giả định có một acknowledgement hợp lệ.
-        // KHÔNG ghi event này trước khi xác minh receipt thật.
+        // Demo assumes a valid acknowledgement.
+        // NEVER record this event before verifying a real receipt.
         AuditEvent acknowledged = event(
                 operationId, 1,
                 EventType.RECIPIENT_ACK_VERIFIED,
@@ -1173,9 +1173,9 @@ public final class KeyDistributionAuditDemo {
 }
 ```
 
-### 16.1. Kết quả dự kiến
+### 16.1. Expected Output
 
-Mỗi dòng sẽ là JSON có các trường như:
+Each line will be JSON containing fields such as:
 
 ```json
 {
@@ -1197,33 +1197,33 @@ Mỗi dòng sẽ là JSON có các trường như:
 }
 ```
 
-`eventId` và thời gian thực tế khác mỗi lần chạy. Dòng JSON trên là **ví dụ về cấu trúc**, không phải kết quả đã chạy hay bằng chứng KMS thật.
+`eventId` and the actual timestamp vary on each run. The JSON above is a **structural example**, not observed runtime output or real KMS evidence.
 
-### 16.2. Vì sao cần JSON escaping?
+### 16.2. Why Is JSON Escaping Necessary?
 
-Nếu `reasonCode` hay một field không đáng tin chứa newline:
+If `reasonCode` or an untrusted field contains newlines:
 
 ```text
 DENIED
 KEY_DELIVERED=SUCCESS
 ```
 
-và logger ghi chuỗi thô không escape, log có thể bị **log injection/forgery** khi hiển thị theo dòng.
+and the logger writes raw unescaped strings, line-oriented logs can suffer **log injection/forgery**.
 
-Bộ escape ở ví dụ giúp giữ JSON string đúng cú pháp với những ký tự control thông dụng. Production nên dùng **serializer được kiểm thử** cùng schema validation/size limits, không duy trì một bộ JSON serializer tự viết cho mọi kiểu dữ liệu.
+The escaper in the example keeps JSON strings syntactically valid across standard control characters. Production services should use a **tested serializer** with schema validation and size limits rather than maintaining a hand-rolled serializer for arbitrary types.
 
-### 16.3. Những giới hạn của demo
+### 16.3. Limitations of the Demo
 
-- `AuditEvent` không chứa raw key nhưng **metadata vẫn có thể nhạy cảm**; cần xác thực input, chọn opaque IDs và kiểm soát quyền đọc.
-- `System.out.println()` chỉ minh họa output, **không phải durable audit sink**.
-- Không có actor authentication, KMS API, policy engine, receipt signature verification hay SIEM integration.
-- Không có transaction/outbox, retries, dedup, key distribution state machine hoặc clock sync.
-- Không tự chứng minh một receipt hợp lệ; `RECIPIENT_ACK_VERIFIED` trong demo chỉ là **sự kiện mô phỏng**.
-- JSON serializer không giới hạn độ dài fields; producer ngoài thực tế cần bounds/allowed characters để chống spam/DoS.
-- Event timestamp do host tạo, chưa có trusted timestamp attestation.
-- Không có hash chaining, signing, encryption at rest hay append-only storage.
+- `AuditEvent` excludes raw keys, yet **metadata can still be sensitive**; validate inputs, use opaque IDs, and enforce read access controls.
+- `System.out.println()` merely illustrates output and is **not a durable audit sink**.
+- There is no actor authentication, KMS API integration, policy engine, receipt signature verification, or SIEM pipeline.
+- There are no transactions/outbox, retries, deduplication, distribution state machine, or clock synchronization.
+- It does not validate a receipt; `RECIPIENT_ACK_VERIFIED` in the demo is purely a **simulated event**.
+- The JSON serializer enforces no field length bounds; production producers must limit lengths and allowed characters to resist log flooding/DoS.
+- Event timestamps come from the host without trusted timestamp attestation.
+- There is no hash chaining, batch signing, encryption at rest, or append-only storage.
 
-### 16.4. Mapping vào một hệ thống thật
+### 16.4. Mapping to a Production System
 
 ```text
 Authentication -> actorPrincipal
@@ -1235,43 +1235,43 @@ Audit sink     -> durable event ID, ingestion timestamp, integrity
 Inventory      -> key lifecycle, grant/recipient linkage
 ```
 
-Hãy phát sự kiện **sau khi tầng tương ứng cung cấp bằng chứng**, không điền `SUCCEEDED` trước khi network/KMS trả kết quả.
+Emit each event **after the corresponding layer provides evidence**; never populate `SUCCEEDED` before the network or KMS returns a result.
 
 ---
 
-## 17. Schema evolution, versioning và điều kiện kiểm tra
+## 17. Schema Evolution, Versioning, and Validation Rules
 
-### 17.1. Audit schema phải version hóa
+### 17.1. Audit Schemas Must Be Versioned
 
-Một tổ chức có thể bắt đầu với:
+An organization might start with:
 
 ```text
 v1: eventType, keyId, actor, outcome
 ```
 
-Sau đó bổ sung:
+and later add:
 
 ```text
 v2: recipient, keyVersion, tenant, operationId, policyVersion, receiptRef
 ```
 
-Nếu SIEM và query cũ không hiểu v2, điều tra có thể mất dữ liệu. Cần schema registry, compatibility tests và parser theo version.
+If legacy SIEM pipelines and queries cannot parse v2, investigations can lose visibility. Maintain a schema registry, compatibility tests, and version-aware parsers.
 
-### 17.2. Không dùng free-form log message làm nguồn dữ liệu chính
+### 17.2. Never Use Free-Form Log Messages as the Primary Data Source
 
-Sai:
+Wrong:
 
 ```text
 "Dispatched key " + key + " to " + receiver
 ```
 
-- Dễ log nhầm raw key object.
-- Không có schema ổn định.
-- Trộn actor và recipient.
-- Khó query, index và alert.
-- Dễ injection.
+- Easy to accidentally serialize raw key objects.
+- No stable schema.
+- Mixes actor and recipient.
+- Hard to query, index, and alert on.
+- Vulnerable to log injection.
 
-Tốt hơn:
+Better:
 
 ```json
 {
@@ -1282,9 +1282,9 @@ Tốt hơn:
 }
 ```
 
-### 17.3. Controlled vocabulary
+### 17.3. Controlled Vocabulary
 
-Dùng enum hoặc allowlist cho:
+Use enums or allowlists for:
 
 ```text
 eventType
@@ -1295,39 +1295,39 @@ environment
 reasonCode
 ```
 
-Không để một service ghi `OK`, service khác `SUCCESSFUL`, service thứ ba `Done`, rồi SIEM đếm sai.
+Never let one service log `OK`, another `SUCCESSFUL`, and a third `Done`, causing inaccurate SIEM counts.
 
-### 17.4. Bảo đảm thay đổi schema không làm log secret
+### 17.4. Ensure Schema Changes Never Leak Secrets
 
-Code review/test nên kiểm tra bất kỳ field mới nào:
+Code reviews and tests should check every new field:
 
-1. Có phải raw key hoặc bearer secret?
-2. Có PII hoặc customer data không?
-3. Có thể xuất hiện trong KMS encryption context/log không?
-4. Có cần retention lâu như audit không?
-5. Có được phép đọc bởi SOC/auditor không?
-6. Có bị attacker điều khiển để log injection/DoS không?
-7. Có canonical identity/version/format không?
+1. Is it a raw key or bearer secret?
+2. Does it contain PII or customer data?
+3. Might it end up inside KMS encryption contexts or provider logs?
+4. Does it require long audit retention?
+5. Are SOC/auditors permitted to read it?
+6. Is it attacker-controlled for log injection/DoS?
+7. Does it have a canonical identity, version, and format?
 
 ---
 
-## 18. Tính toàn vẹn và chống sửa log audit
+## 18. Integrity Protection and Tamper Resistance for Audit Logs
 
-### 18.1. Tại sao append-only cần thiết?
+### 18.1. Why Is Append-Only Required?
 
-Nếu attacker có quyền sửa log, họ có thể xóa sự kiện `GRANT_CREATED` hoặc thay `recipient=B` thành `recipient=A`.
+If an attacker can edit logs, they can delete `GRANT_CREATED` events or rewrite `recipient=B` to `recipient=A`.
 
-Audit cần bảo vệ:
+Audit protections must include:
 
-- Không cho workload tự xóa/sửa các bản ghi đã chấp nhận.
-- Tách quyền ghi (ingestion) và quyền đọc/retention admin.
-- Có cơ chế immutable retention/WORM hoặc append-only storage khi yêu cầu.
-- Có integrity verification, backup và audit truy cập chính audit store.
-- Quản lý đồng hồ, schema và source identity.
+- Preventing workloads from modifying or deleting accepted records.
+- Separating ingestion write permissions from read and retention-admin permissions.
+- Immutable retention/WORM or append-only storage where required.
+- Integrity verification, backups, and auditing access to the audit store itself.
+- Managing clocks, schemas, and producer identities.
 
-### 18.2. Hash chain
+### 18.2. Hash Chaining
 
-Một log segment có thể liên kết:
+A log segment can chain entries:
 
 ```text
 H0 = trusted checkpoint
@@ -1336,56 +1336,56 @@ H2 = Hash(H1 || canonicalEvent2)
 ...
 ```
 
-Nếu sửa bản ghi ở giữa, việc kiểm tra chain từ một **checkpoint được tin cậy** có thể phát hiện thay đổi.
+If a middle record is altered, verifying the chain from a **trusted checkpoint** detects the modification.
 
-**Giới hạn:** kẻ tấn công có thể viết lại cả chuỗi nếu có toàn quyền và không có checkpoint/chữ ký được giữ ở nơi độc lập. Hash chain không tự giải quyết **độ đầy đủ**: event chưa từng được ghi vẫn có thể không xuất hiện.
+**Limitation:** An attacker with full write access who holds no independent checkpoint/signature separation can rewrite the entire chain. Hash chaining also does not solve **completeness**: an event that was never written will simply be absent.
 
-### 18.3. Sign/MAC audit batches
+### 18.3. Signing/MACing Audit Batches
 
-Có thể ký số hoặc MAC các batch audit để tăng khả năng kiểm chứng. Cần:
+Audit batches can be digitally signed or MACed to improve verifiability. This requires:
 
-- Key riêng cho audit integrity, không dùng KEK/DEK đang phân phối.
-- Key custody và rotation.
-- Domain separation, canonical serialization và batch sequence.
-- Trusted verification keys và timestamp/checkpoint.
-- Quản lý missing segments và duplicate events.
-- Quy tắc đánh giá khi audit signer bị compromise.
+- Dedicated keys for audit integrity, never reusing distributed KEKs/DEKs.
+- Key custody and rotation.
+- Domain separation, canonical serialization, and batch sequence numbers.
+- Trusted verification keys and timestamps/checkpoints.
+- Handling missing segments and duplicate events.
+- Procedures for assessing impact if an audit signing key is compromised.
 
-**HMAC** có thể chứng minh integrity trong phạm vi bên giữ shared secret, nhưng không cung cấp non-repudiation giữa hai bên cùng biết HMAC key.
+**HMAC** proves integrity among parties holding the shared secret, but does not provide non-repudiation between two parties who both know the HMAC key.
 
-### 18.4. Encryption at rest của audit
+### 18.4. Encryption at Rest for Audit Stores
 
-Mã hóa audit store giúp bảo vệ confidentiality của metadata, nhưng không tự bảo đảm append-only hoặc không mất event.
+Encrypting the audit store protects metadata confidentiality, but does not inherently ensure append-only behavior or prevent event loss.
 
-Khi KMS key dùng mã hóa audit store bị xóa, tổ chức có thể **mất chứng cứ kiểm toán**. Vì vậy key lifecycle của audit sink cũng cần inventory, retention và DR.
+If the KMS key protecting the audit store is deleted, the organization may **lose audit evidence**. Therefore, the audit sink's own keys require inventory, retention, and DR controls.
 
-### 18.5. WORM không chặn khai sai tại nguồn
+### 18.5. WORM Does Not Prevent False Reporting at the Source
 
-Ngay cả khi lưu log immutable, một compromised app có thể cố ghi event giả `DELIVERED`. Muốn tăng độ tin cậy, phải **đối chiếu application với KMS/HSM, transport và recipient**.
+Even with immutable log storage, a compromised app may attempt to emit a fake `DELIVERED` event. To increase assurance, **cross-check application logs against KMS/HSM, transport, and recipient records**.
 
-WORM bảo vệ record sau khi ingest, không tự chứng minh record đúng khi được tạo.
+WORM protects records after ingestion; it does not prove a record was truthful when emitted.
 
 ---
 
-## 19. Quyền truy cập audit và separation of duties
+## 19. Audit Access Control and Separation of Duties
 
-### 19.1. Các vai trò chính
+### 19.1. Core Roles
 
-| Vai trò | Quyền phù hợp | Không nên có |
+| Role | Appropriate permissions | Should NOT have |
 |---|---|---|
-| **Distribution workload** | Ghi event thuộc own scope qua ingestion API. | Xóa/sửa lịch sử, đọc toàn bộ các tenant khác. |
-| **KMS operator** | Quản lý KMS/grants theo approval. | Đơn phương xóa audit evidence. |
-| **Security operations** | Đọc/điều tra/cảnh báo theo scope. | Raw key, sửa kết quả audit. |
-| **Auditor/compliance** | Read-only reports và integrity evidence. | Decrypt/Sign ngoài nhiệm vụ. |
-| **Audit platform admin** | Vận hành sink/retention theo change control. | Quyền sửa log tùy ý không được phát hiện. |
-| **Privacy owner** | Phê duyệt retention và data minimization. | Tự động xem raw key/client plaintext. |
-| **Incident responder** | Truy xuất evidence với workflow được kiểm toán. | Break-glass không thời hạn/không hậu kiểm. |
+| **Distribution workload** | Write events within own scope via ingestion API. | Delete/modify history, read all other tenants. |
+| **KMS operator** | Manage KMS/grants per approval. | Unilaterally delete audit evidence. |
+| **Security operations** | Read/investigate/alert within scope. | Raw keys, modify audit results. |
+| **Auditor/compliance** | Read-only reports and integrity evidence. | Decrypt/Sign outside duties. |
+| **Audit platform admin** | Operate sink/retention under change control. | Undetected arbitrary log modification. |
+| **Privacy owner** | Approve retention and data minimization. | Automatic access to raw keys/client plaintext. |
+| **Incident responder** | Retrieve evidence under an audited workflow. | Unbounded or unreviewed break-glass access. |
 
-### 19.2. Multi-tenant audit
+### 19.2. Multi-Tenant Auditing
 
-Không nên cho tenant A đọc sự kiện phân phối key của B chỉ vì chung một SIEM cluster. Audit index/retention/access phải xét tenant boundary, môi trường và dữ liệu nhạy cảm.
+Tenant A must not be able to read tenant B's key distribution events simply because they share a SIEM cluster. Audit indexing, retention, and access must account for tenant boundaries, environments, and data sensitivity.
 
-Một event có thể chỉ lộ:
+Even an event without keys exposes:
 
 ```text
 key existence
@@ -1395,15 +1395,15 @@ operation time
 service topology
 ```
 
-Đây vẫn là metadata có giá trị với attacker.
+This remains valuable metadata to an attacker.
 
-### 19.3. Không tự cấp quyền kiểm toán để dùng khóa
+### 19.3. Do Not Grant Key Usage Permissions Just for Auditing
 
-Để chứng minh rằng `DEK` được phân phối đúng, auditor thường **không cần và không nên có quyền Decrypt/Export raw DEK**. Họ cần access vào metadata, policy decisions, KMS request refs và test results.
+To verify that a `DEK` was distributed properly, auditors **do not need and should not hold Decrypt or raw DEK export rights**. They need access to metadata, policy decisions, KMS request references, and test results.
 
-### 19.4. Audit của quyền truy cập audit
+### 19.4. Auditing Access to Audit Logs
 
-Nên theo dõi:
+Track:
 
 ```text
 who read sensitive audit records
@@ -1413,31 +1413,31 @@ who disabled logging or ingestion
 who attempted deletion
 ```
 
-Một audit log bảo vệ khóa cần chính nó được quản trị như một tài sản an ninh.
+An audit log protecting cryptographic keys must itself be governed as a high-value security asset.
 
 ---
 
-## 20. SIEM và cảnh báo bất thường
+## 20. SIEM and Anomaly Alerting
 
-### 20.1. Những pattern nên phát hiện
+### 20.1. Patterns to Detect
 
-- Phân phối key tới recipient chưa thuộc allowlist.
-- `GRANT_CREATED` với `Decrypt *` hoặc scope quá rộng.
-- KMS GenerateDataKey tăng bất thường theo actor, tenant hoặc giờ.
-- Cấp cùng key tới môi trường `dev` và `prod` ngoài policy.
-- Quá nhiều requests denied rồi có một success.
-- Distribution attempt sau khi key `DISABLED`/`REVOKED`.
-- `RECIPIENT_ACK` không có `PACKAGE_ISSUED` tương ứng.
-- Repeated `DELIVERY_UNKNOWN` không được reconcile.
-- `KEY_ACTIVATED` thuộc version đã retire.
-- Import/BYOK không có approved source/provenance.
-- Key package gửi sang cross-region/cross-account trái data residency.
-- Audit ingestion bị tắt hoặc delay tăng.
-- Missing KMS events so với state change/inventory.
-- Emergency grant không bị thu hồi sau thời hạn.
-- Giao khóa đến một recipient bị offboarded.
+- Key distribution to a recipient not on the allowlist.
+- `GRANT_CREATED` with `Decrypt *` or overly broad scope.
+- Anomalous spike in KMS `GenerateDataKey` calls by actor, tenant, or time of day.
+- Issuing the same key to both `dev` and `prod` environments outside policy.
+- Repeated denied requests followed by a single success.
+- Distribution attempts after a key is `DISABLED`/`REVOKED`.
+- `RECIPIENT_ACK` without a matching `PACKAGE_ISSUED`.
+- Repeated `DELIVERY_UNKNOWN` events left unreconciled.
+- `KEY_ACTIVATED` for a retired version.
+- Import/BYOK lacking an approved source or provenance.
+- Key package sent cross-region/cross-account violating data residency.
+- Audit ingestion disabled or ingestion delay spiking.
+- KMS events missing compared to state changes or inventory.
+- Emergency grants not revoked after expiry.
+- Key issued to an offboarded recipient.
 
-### 20.2. Rule minh họa
+### 20.2. Illustrative Rule
 
 ```text
 RULE: KEY_DISTRIBUTION_OUT_OF_SCOPE
@@ -1453,23 +1453,23 @@ Then:
     open incident triage
 ```
 
-Đây là pseudo-rule, không phải syntax SIEM cụ thể. Nó phụ thuộc **trusted recipient registry**, không lấy allowlist từ chính event bị nghi sai.
+This is pseudo-logic, not vendor-specific SIEM syntax. It relies on a **trusted recipient registry**, never taking the allowlist from the suspected event itself.
 
-### 20.3. “Missing event” cần kiểm soát riêng
+### 20.3. “Missing Events” Require Dedicated Controls
 
-Một KMS operation có audit provider nhưng không có application request mapping có thể là:
+A KMS operation recorded in provider logs with no matching application request could be:
 
-- Direct KMS usage ngoài workflow.
-- Log bị mất.
-- KMS caching/batch behavior khác dự kiến.
-- Job maintenance hợp lệ nhưng thiếu correlation.
-- Compromised principal.
+- Direct KMS invocation bypassing the workflow.
+- Dropped application logs.
+- Unexpected KMS caching or batching behavior.
+- A legitimate maintenance job lacking correlation metadata.
+- A compromised principal.
 
-Không kết luận ngay là breach, nhưng cần điều tra có căn cứ.
+Do not jump immediately to assuming a breach, but investigate based on evidence.
 
-### 20.4. Cảnh báo không đồng nghĩa incident đã được xử lý
+### 20.4. An Alert Is Not a Resolved Incident
 
-Một detective control hữu hiệu cần:
+An effective detective control requires:
 
 ```text
 rule
@@ -1482,31 +1482,31 @@ evidence preservation
 closure criteria
 ```
 
-Alert không ai nhận có giá trị rất hạn chế.
+An alert with no assigned owner delivers little value.
 
 ---
 
-## 21. Metrics và kiểm soát độ bao phủ
+## 21. Metrics and Coverage Controls
 
-### 21.1. Các chỉ số hữu ích
+### 21.1. Useful Metrics
 
-| Metric | Ý nghĩa | Cảnh báo về cách diễn giải |
+| Metric | Meaning | Interpretation caveat |
 |---|---|---|
-| `% requests with authorization event` | Độ bao phủ policy decision. | Không chứng minh key delivery. |
-| `% issued packages with recipient ack` | Tỷ lệ có receipt trong scope hỗ trợ. | Ack có mức tin cậy khác nhau. |
-| `distribution unknown rate` | Tỷ lệ operation không rõ kết quả. | Không tự gộp vào success/failure. |
-| `audit ingestion lag p95/p99` | Độ trễ tới sink. | Xem percentile theo producer/region. |
-| `KMS-app reconciliation gap` | Chênh giữa API KMS và audit app. | Caching/batch/provider behavior ảnh hưởng. |
-| `% grants with owner and expiry` | Chất lượng capability distribution. | Grant ngắn hạn chưa chắc least privilege. |
-| `expired-grants-still-active` | Quyền quá hạn chưa revoke. | Cần lấy actual provider state. |
-| `keyVersion-activation-drift` | Bên nhận dùng key version khác dự kiến. | Phải có recipient evidence. |
-| `secret-leakage detections in logs` | Phát hiện field/bytes cấm. | Scanner có false negative; ưu tiên allowlist schema. |
-| `retention/integrity verification rate` | Audit evidence còn kiểm được. | Không tự chứng minh event completeness. |
-| `incident triage MTTR` | Phản ứng khi distribution bất thường. | Định nghĩa start/stop rõ ràng. |
+| `% requests with authorization event` | Policy decision coverage. | Does not prove key delivery. |
+| `% issued packages with recipient ack` | Receipt rate within supported scopes. | Acks carry varying trust strength. |
+| `distribution unknown rate` | Share of operations with unknown outcome. | Never fold into success or failure. |
+| `audit ingestion lag p95/p99` | Delay reaching the sink. | Inspect percentiles per producer and region. |
+| `KMS-app reconciliation gap` | Discrepancy between KMS APIs and app audits. | Caching, batching, and provider behavior affect counts. |
+| `% grants with owner and expiry` | Quality of capability distribution. | Short TTL alone does not imply least privilege. |
+| `expired-grants-still-active` | Expired entitlements not yet revoked. | Query actual provider state. |
+| `keyVersion-activation-drift` | Recipient uses a different version than expected. | Requires recipient-side evidence. |
+| `secret-leakage detections in logs` | Prohibited fields or bytes found. | Scanners have false negatives; prefer allowlist schemas. |
+| `retention/integrity verification rate` | Percentage of evidence still verifiable. | Does not prove event completeness. |
+| `incident triage MTTR` | Responsiveness to anomalous distribution. | Define start and stop timestamps clearly. |
 
-### 21.2. “100% audited” nên có định nghĩa
+### 21.2. “100% Audited” Requires an Explicit Definition
 
-Có thể cần nêu:
+Specify:
 
 ```text
 scope = production DEK issuance via Key Distribution Service
@@ -1516,22 +1516,22 @@ excluded = TLS ephemeral session secrets
 exception = approved migration workflow
 ```
 
-Nếu còn một con đường direct KMS API không qua distribution service, báo cáo “100%” phải xem đường đó nằm trong scope và có evidence tương ứng không.
+If a direct KMS API path exists outside the distribution service, a “100%” claim must verify whether that path is in scope and produces corresponding evidence.
 
 ### 21.3. PASS, FAIL, UNKNOWN, EXEMPTED
 
-- `PASS`: evidence phù hợp được xác minh.
-- `FAIL`: có vi phạm hoặc test không đạt.
-- `UNKNOWN`: không đủ evidence, collector/provider unavailable.
-- `EXEMPTED`: exception đã được approve, scope và expiry còn hiệu lực.
+- `PASS`: appropriate evidence verified.
+- `FAIL`: violation detected or test failed.
+- `UNKNOWN`: insufficient evidence, collector/provider unavailable.
+- `EXEMPTED`: approved exception with valid scope and expiry.
 
-**UNKNOWN không được tự chuyển thành PASS.**
+**`UNKNOWN` must never automatically flip to `PASS`.**
 
 ---
 
-## 22. Key inventory: Biết khóa nào đã đi đến đâu
+## 22. Key Inventory: Knowing Where Every Key Went
 
-### 22.1. Mối quan hệ cần lưu
+### 22.1. Relationships to Track
 
 ```mermaid
 flowchart TB
@@ -1545,9 +1545,9 @@ flowchart TB
     Life --> Audit["Lifecycle audit"]
 ```
 
-Một key có thể có nhiều recipients, nhiều grants và nhiều versions. Key inventory và audit events nên tham chiếu nhau bằng IDs bất biến.
+One key can have multiple recipients, multiple grants, and multiple versions. Key inventory and audit events should cross-reference each other using immutable IDs.
 
-### 22.2. Bản ghi phân phối tối thiểu
+### 22.2. Minimum Distribution Record
 
 ```yaml
 distributionId: kd-example-0004
@@ -1569,41 +1569,41 @@ policyVersion: key-dist-policy-v7
 auditCorrelationRef: event-collection-ref
 ```
 
-Ví dụ này **không chứa material**. Với KMS grant, `receiptStatus` có thể không phù hợp; việc capability có hiệu lực được chứng minh qua provider state, chứ không phải một gói tin chứa key.
+This example **contains no key material**. For a KMS grant, `receiptStatus` does not apply; capability effectiveness is established via provider state rather than a key-carrying package.
 
-### 22.3. Key rotation không tự revoke mọi quyền cũ
+### 22.3. Key Rotation Does Not Automatically Revoke Old Permissions
 
-Giả sử `alias/current` chuyển từ KEK-v2 sang KEK-v3:
+Suppose `alias/current` switches from KEK-v2 to KEK-v3:
 
-- Các grants đối với KEK-v2 có thể vẫn tồn tại tùy provider.
-- Wrapped DEKs cũ có thể vẫn cần v2.
-- Các client cache key reference/bytes.
-- Audit cần biết recipient nào còn quyền dùng v2.
-- Việc xóa v2 quá sớm có thể làm dữ liệu cũ không decrypt được.
+- Grants on KEK-v2 may remain active depending on the provider.
+- Older wrapped DEKs may still need v2.
+- Clients may cache key references or bytes.
+- Audits must identify which recipients retain access to v2.
+- Deleting v2 prematurely can make historical data unreadable.
 
-Inventory giúp trả lời **ai còn khả năng sử dụng khóa cũ**, không chỉ alias đang trỏ tới đâu.
+Inventory answers **who still has the ability to use older keys**, not just where the alias currently points.
 
-### 22.4. Không đưa raw key vào inventory
+### 22.4. Never Put Raw Keys Into Inventory
 
-Một bản ghi tốt:
+A good record:
 
 ```text
 keyId, materialVersion, purpose, origin, recipient, grant, auditRef
 ```
 
-Không:
+Never:
 
 ```text
 base64Key, plaintextDek, privateKeyPem
 ```
 
-Inventory là công cụ quản trị, không phải nơi lưu thêm một bản sao secret.
+Inventory is a governance tool, not another secret backup store.
 
 ---
 
-## 23. Audit và toàn vòng đời DEK/KEK trong envelope encryption
+## 23. Auditing the Full DEK/KEK Lifecycle in Envelope Encryption
 
-### 23.1. DEK distribution qua GenerateDataKey
+### 23.1. DEK Distribution via GenerateDataKey
 
 ```text
 Tenant T requests object encryption.
@@ -1613,7 +1613,7 @@ App encrypts payload with AES-GCM.
 App stores ciphertext + wrapped DEK + immutable KEK reference.
 ```
 
-Audit nên phân tách:
+Audit events should separate:
 
 ```text
 DEK_REQUEST_AUTHORIZED
@@ -1623,11 +1623,11 @@ DATA_ENCRYPTION_COMPLETED
 WRAPPED_DEK_STORED
 ```
 
-KMS audit không nhất thiết chứa thông tin `objectId` nếu context không cung cấp; ứng dụng cần ghi liên kết ở scope phù hợp, **không log plaintext DEK**.
+KMS audits may lack `objectId` unless provided in context; the application must record the association at the appropriate scope **without logging the plaintext DEK**.
 
-### 23.2. KEK grant distribution
+### 23.2. KEK Grant Distribution
 
-Khi cấp quyền unwrap cho reader:
+When granting unwrap capability to a reader:
 
 ```text
 KMS_GRANT_CREATED
@@ -1636,11 +1636,11 @@ DECRYPT_OPERATION_OBSERVED
 KMS_GRANT_REVOKED
 ```
 
-`DECRYPT_OPERATION_OBSERVED` không tự chứng minh người dùng cuối đã được business authorization; app phải audit user/resource/tenant đúng.
+`DECRYPT_OPERATION_OBSERVED` does not prove the end user had business authorization; the application must audit user/resource/tenant checks properly.
 
-### 23.3. Rewrap không đồng nghĩa phân phối DEK mới
+### 23.3. Rewrap Is Not Distributing a New DEK
 
-Ví dụ:
+Example:
 
 ```text
 DEK-A wrapped under KEK-v2
@@ -1658,37 +1658,37 @@ REWRAP_COMPLETED
 ENVELOPE_METADATA_COMMITTED
 ```
 
-**Không ghi `NEW_DEK_GENERATED` nếu chỉ rewrap cùng material**.
+**Never log `NEW_DEK_GENERATED` when only rewrapping the same material.**
 
 ### 23.4. Compromised DEK
 
-Khi raw DEK bị lộ, việc đổi wrapping key không làm DEK bí mật lại. Cần:
+Once a raw DEK is exposed, rotating the wrapping key does not make the DEK secret again. You must:
 
-1. Điều tra khi nào/key nào có thể đã bị phân phối hoặc đọc trái phép.
-2. Sinh DEK mới từ nguồn CSPRNG/KMS phù hợp.
-3. Re-encrypt dữ liệu trong phạm vi bị ảnh hưởng.
-4. Cập nhật metadata/key refs.
-5. Xử lý copies/backups/snapshots và access.
-6. Lưu audit các hành động khắc phục, không lưu raw DEKs.
+1. Investigate when and which keys may have been distributed or read without authorization.
+2. Generate a fresh DEK from an approved CSPRNG/KMS.
+3. Re-encrypt affected data.
+4. Update metadata and key references.
+5. Handle copies, backups, snapshots, and access paths.
+6. Audit remediation actions without logging raw DEKs.
 
-### 23.5. Hủy KEK cần nhìn distribution history
+### 23.5. Destroying a KEK Requires Reviewing Distribution History
 
-Nếu một KEK từng cấp quyền unwrap cho 20 ứng dụng, xóa KEK không tự khiến tất cả plaintext DEK caches biến mất. Cần xem:
+If a KEK was once granted unwrap permission for 20 applications, deleting the KEK does not automatically purge plaintext DEK caches. Check:
 
-- Recipients từng được cấp quyền.
+- Recipients ever granted permission.
 - Raw/wrapped DEK copies.
-- Các object/backups còn phụ thuộc KEK.
-- Grants/tokens vẫn còn.
-- Cache TTL và memory exposure.
-- Legal retention/DR.
+- Objects and backups still depending on the KEK.
+- Outstanding grants and tokens.
+- Cache TTLs and memory exposure.
+- Legal retention and DR requirements.
 
 ---
 
-## 24. Audit cross-tenant và cross-region
+## 24. Cross-Tenant and Cross-Region Auditing
 
-### 24.1. Xác định scope từ nguồn đáng tin
+### 24.1. Derive Scope from Trusted Sources
 
-Một request:
+A request:
 
 ```json
 {
@@ -1698,33 +1698,33 @@ Một request:
 }
 ```
 
-không nên được chấp thuận chỉ vì fields tự khớp nhau. Phải kiểm:
+must not be approved merely because its fields are internally consistent. Verify:
 
-- Authenticated initiator identity và tenant.
-- Authorized resource/key purpose.
-- Recipient identity được đăng ký.
-- Key ID thực sự thuộc tenant/scope.
-- Destination environment/region phù hợp.
-- Approval/key custody policy.
+- Authenticated initiator identity and tenant.
+- Authorized resource and key purpose.
+- Registered recipient identity.
+- That the key ID actually belongs to that tenant/scope.
+- Approved destination environment/region.
+- Approval and key custody policy.
 
-Audit phải phản ánh **quyết định đã kiểm tra**, không sao chép nhãn do client khai rồi gọi là bằng chứng.
+Audit logs must reflect **verified decisions**, not blindly copy client-supplied labels and treat them as evidence.
 
-### 24.2. Cross-region distribution
+### 24.2. Cross-Region Distribution
 
-Một key package từ region A tới B có thể gặp:
+A key package moving from region A to region B may encounter:
 
 - Data residency restrictions.
-- KMS key/replica availability khác nhau.
-- Clock skew và logging delay.
-- Recipient ở account/tenant khác.
-- Import/export policy khác.
-- Audit sink ở region B chưa sẵn.
+- Different KMS key or replica availability.
+- Clock skew and logging delays.
+- Recipients in different accounts or tenants.
+- Different import/export policies.
+- Unavailable audit sinks in region B.
 
-Nên ghi source region, destination region, key reference, recipient, approval và kết quả; không log raw transferred material.
+Log source region, destination region, key reference, recipient, approval, and outcome; never log raw transferred material.
 
-### 24.3. Khả năng nhiều audit sinks
+### 24.3. Handling Multiple Audit Sinks
 
-Một doanh nghiệp có thể lưu:
+An enterprise might store:
 
 ```text
 regional operational audit
@@ -1732,11 +1732,11 @@ central security SIEM
 regulated archive
 ```
 
-Cần kiểm soát **quyền dữ liệu nhạy cảm khi chuyển log qua region**, retention và consistency. Centralize không có nghĩa copy mọi PII/key package sang mọi nơi.
+Control **sensitive metadata exposure when shipping logs across regions**, as well as retention and consistency. Centralizing does not mean copying PII or key packages everywhere.
 
-### 24.4. Multi-tenant negative tests
+### 24.4. Multi-Tenant Negative Tests
 
-Một bộ test cần chứng minh:
+A test suite should prove:
 
 ```text
 Tenant A cannot request key for tenant B.
@@ -1745,15 +1745,15 @@ Tenant B cannot query A's audit evidence.
 A service cannot change recipient/keyId mid-operation without re-authorization.
 ```
 
-**Denied events** cũng phải được audit để điều tra hành vi dò khóa.
+**Denied events** must also be audited to investigate key-probing attempts.
 
 ---
 
-## 25. Auditing BYOK, key transport và imported material
+## 25. Auditing BYOK, Key Transport, and Imported Material
 
-### 25.1. BYOK có thêm ranh giới nguồn
+### 25.1. BYOK Adds a Source Boundary
 
-Khi một khách hàng mang key material vào KMS đích:
+When a customer brings key material into a destination KMS:
 
 ```text
 Source HSM/key custodian
@@ -1762,9 +1762,9 @@ Source HSM/key custodian
     -> destination KMS/HSM
 ```
 
-Audit phải liên kết **chuỗi provenance**, không chỉ destination import API thành công.
+Audit trails must link the entire **provenance chain**, not merely that the destination import API succeeded.
 
-### 25.2. Những sự kiện có giá trị
+### 25.2. High-Value Events
 
 ```text
 SOURCE_KEY_GENERATION_APPROVED
@@ -1778,15 +1778,15 @@ DESTINATION_ATTRIBUTES_VERIFIED
 SOURCE_COPY_DISPOSITION_RECORDED
 ```
 
-Không gộp “imported” thành “generated inside destination”.
+Never conflate “imported” with “generated inside destination.”
 
-### 25.3. Cấp quyền export là hành động nhạy cảm
+### 25.3. Authorizing Export Is Sensitive
 
-Một key được đánh dấu non-exportable tại destination **không xóa lịch sử nó từng tồn tại ở source**. Audit source export, số lượng bản sao, escrow và quyền recipient là thiết yếu.
+Marking a key non-exportable at the destination **does not erase the fact that it once existed at the source**. Auditing source exports, copy counts, escrow, and recipient permissions is essential.
 
-### 25.4. Audit import token
+### 25.4. Auditing Import Tokens
 
-Một số provider dùng import token/wrapping public key có expiry và ràng buộc destination. Audit có thể ghi:
+Some providers issue time-limited, destination-bound import tokens and wrapping public keys. Audits may record:
 
 ```text
 importSessionId
@@ -1797,40 +1797,40 @@ approvedWrappingMechanism
 outcome
 ```
 
-Không log **token secret/bearer credentials hoặc raw material**. Nếu token là public data theo API cụ thể, vẫn chỉ ghi những trường cần thiết.
+Never log **secret tokens, bearer credentials, or raw material**. Even when a token is public under a specific API, log only the necessary metadata fields.
 
-### 25.5. Reimport cùng material không phải rotation
+### 25.5. Reimporting the Same Material Is Not Rotation
 
-Nếu một imported KEK hết hạn tại destination và được reimport bằng **cùng bytes**, audit đúng là:
+If an imported KEK expires at the destination and is reimported with the **exact same bytes**, the accurate audit event is:
 
 ```text
 MATERIAL_REIMPORTED
 ```
 
-không phải `KEY_MATERIAL_ROTATED`.
+not `KEY_MATERIAL_ROTATED`.
 
-Khi cần material mới phải tạo/import mới có **provenance và key identity/version** phù hợp.
+When new material is needed, generate or import new bytes with distinct **provenance and key identity/version**.
 
 ---
 
-## 26. Retention, privacy và pháp lý của audit
+## 26. Audit Retention, Privacy, and Compliance
 
-### 26.1. Giữ bao lâu?
+### 26.1. How Long to Retain?
 
-Không có một con số retention audit áp dụng cho mọi tổ chức. Phải xem:
+No single retention period fits every organization. Consider:
 
-- Phân loại key/dữ liệu.
-- Quy định pháp lý, hợp đồng và ngành.
-- Thời hạn điều tra sự cố.
-- Vòng đời chứng thư/chữ ký và dữ liệu lịch sử.
-- Quyền riêng tư và data minimization.
-- Nhu cầu forensic, DR và retention/legal hold.
+- Key and data classification.
+- Legal, contractual, and industry regulations.
+- Incident investigation timelines.
+- Certificate/signature lifetimes and historical data lifespans.
+- Privacy and data minimization rules.
+- Forensics, DR, and retention/legal hold needs.
 
-Một signing key có thể được dùng cho chứng cứ tồn tại nhiều năm, nhưng không phải vì vậy mà cần lưu raw signature input hoặc PII trong audit vô hạn.
+A signing key may back evidence spanning years, but that does not justify storing raw signature inputs or PII indefinitely in audit logs.
 
-### 26.2. Nên lưu những trường nào để giảm privacy impact?
+### 26.2. Which Fields Minimize Privacy Impact?
 
-Ưu tiên:
+Prefer:
 
 ```text
 opaque tenant reference
@@ -1840,97 +1840,97 @@ operation/result/policy version
 event/request IDs
 ```
 
-Chỉ ghi user ID hoặc object ID chi tiết khi thật cần. Có thể dùng mapping được bảo vệ riêng để tra cứu khi điều tra có thẩm quyền.
+Record granular user IDs or object IDs only when strictly necessary. Separate protected mapping tables can support authorized investigations.
 
-### 26.3. Redaction khi export audit report
+### 26.3. Redaction When Exporting Audit Reports
 
-SOC/auditor có thể cần xem ai phân phối key nhưng không cần mọi tenant metadata. Hệ thống nên hỗ trợ:
+SOC analysts or auditors may need to inspect who distributed a key without seeing all tenant metadata. Support:
 
 - Role-based field filtering.
-- Scoped queries theo case/tenant.
-- Audit report export logging.
-- Retention/destroy theo policy.
-- Integrity evidence vẫn kiểm được sau khi trình bày bản đã redacted (qua cơ chế báo cáo riêng, không sửa bản gốc).
+- Case- or tenant-scoped queries.
+- Logging of audit report exports.
+- Policy-driven retention and destruction.
+- Verifiable integrity on redacted presentations via a dedicated reporting mechanism without altering original records.
 
-### 26.4. Legal hold và log integrity
+### 26.4. Legal Hold and Log Integrity
 
-Khi có điều tra, có thể cần **giữ nguyên các bằng chứng liên quan** bất chấp lịch xóa thông thường theo quy trình hợp pháp. Không nên tự động kéo dài retention cho mọi audit record vô hạn; cần rõ phạm vi, approval và kết thúc hold.
+During investigations, relevant evidence may need to be **preserved beyond normal deletion schedules** under an authorized legal process. Avoid indiscriminately extending retention indefinitely for every record; track scope, approval, and hold release cleanly.
 
 ---
 
-## 27. Kiểm thử audit key distribution
+## 27. Testing Key Distribution Auditing
 
-### 27.1. Functional cases
+### 27.1. Functional Cases
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| `T-AUD-01` | Request hợp lệ, cấp key thành công. | Đủ request/authz/preparation/issued events. |
-| `T-AUD-02` | Policy deny request. | Deny event có actor, keyRef, reasonCode. |
-| `T-AUD-03` | KMS failure. | Event `PREPARATION_FAILED`, không giả success. |
-| `T-AUD-04` | Network timeout sau KMS success. | `DELIVERY_UNKNOWN`, có reconciliation. |
-| `T-AUD-05` | Recipient ack hợp lệ. | `RECIPIENT_ACK_VERIFIED` có receiptRef. |
-| `T-AUD-06` | Key grant created và revoked. | Grant IDs, principal, TTL, lifecycle events. |
-| `T-AUD-07` | Public certificate publish. | Trust binding/issuer/keyVersion, không ghi private key. |
-| `T-AUD-08` | Retry cùng operationId. | Attempt IDs phân biệt, dedup/reconciliation. |
-| `T-AUD-09` | Rotate KEK/rewrap DEK. | Phân biệt key version, material và rewrap event. |
-| `T-AUD-10` | Recipient activation thất bại. | Không ghi activated success. |
+| `T-AUD-01` | Valid request, key issued successfully. | Complete request/authz/preparation/issued events. |
+| `T-AUD-02` | Policy denies request. | Deny event with actor, keyRef, reasonCode. |
+| `T-AUD-03` | KMS failure. | `PREPARATION_FAILED` event, no fake success. |
+| `T-AUD-04` | Network timeout after KMS success. | `DELIVERY_UNKNOWN`, reconciliation triggered. |
+| `T-AUD-05` | Valid recipient ack. | `RECIPIENT_ACK_VERIFIED` with receiptRef. |
+| `T-AUD-06` | Key grant created and revoked. | Grant IDs, principal, TTL, lifecycle events. |
+| `T-AUD-07` | Public certificate published. | Trust binding/issuer/keyVersion logged, no private key. |
+| `T-AUD-08` | Retry with same operationId. | Distinct attempt IDs, dedup/reconciliation. |
+| `T-AUD-09` | Rotate KEK / rewrap DEK. | Distinguishes key versions, material, and rewrap events. |
+| `T-AUD-10` | Recipient activation fails. | No activation success recorded. |
 
-### 27.2. Security negative cases
+### 27.2. Security Negative Cases
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| `T-SEC-01` | Tenant A request B's key. | Denied; không giao key; audit evidence. |
-| `T-SEC-02` | Actor không quyền `CreateGrant`. | KMS/IAM deny; ghi event phù hợp. |
-| `T-SEC-03` | Client giả `recipientPrincipal`. | Authz reject; audit true authenticated actor. |
-| `T-SEC-04` | Key disabled nhưng distribution request. | Reject; audit state/policy result. |
-| `T-SEC-05` | Key rotation nhưng dùng alias cũ. | Inventory/policy detect version mismatch. |
-| `T-SEC-06` | Log string chứa newline/JSON control chars. | JSON escaping/schema validation. |
-| `T-SEC-07` | Developer log KMS response. | Secret leak test fail, chặn release. |
-| `T-SEC-08` | Attacker giả recipient ack. | Signature/identity/receipt verification fail. |
-| `T-SEC-09` | Rewrite/delete accepted audit event. | Access deny hoặc integrity alert. |
-| `T-SEC-10` | Unknown import provenance. | Không báo generated/approved; review/deny. |
+| `T-SEC-01` | Tenant A requests B's key. | Denied; no key delivered; audit evidence logged. |
+| `T-SEC-02` | Actor lacks `CreateGrant` permission. | KMS/IAM deny; appropriate event recorded. |
+| `T-SEC-03` | Client spoofs `recipientPrincipal`. | Authz rejects; true authenticated actor audited. |
+| `T-SEC-04` | Distribution requested for disabled key. | Rejected; state/policy outcome audited. |
+| `T-SEC-05` | Key rotated while old alias used. | Inventory/policy detects version mismatch. |
+| `T-SEC-06` | Log string contains newlines/JSON control chars. | JSON escaping and schema validation hold. |
+| `T-SEC-07` | Developer logs raw KMS response. | Secret-leak test fails and blocks release. |
+| `T-SEC-08` | Attacker forges recipient ack. | Signature/identity/receipt verification fails. |
+| `T-SEC-09` | Attempt to rewrite/delete accepted audit event. | Access denied or integrity alert triggered. |
+| `T-SEC-10` | Unknown import provenance. | Never reported as generated/approved; reviewed/denied. |
 
-### 27.3. Resilience tests
+### 27.3. Resilience Tests
 
-- Audit sink timeout hoặc down trong thời gian giới hạn.
-- Outbox relay crash rồi khởi động lại.
+- Audit sink timeout or temporary outage.
+- Outbox relay crash and restart.
 - Duplicate broker messages.
-- Mất kết nối KMS giữa request và response.
-- Recipient ack đến muộn sau expiration.
-- Region failover gây event reordering.
-- Key disabled/revoked trong lúc đang delivery.
-- Clock skew giữa source và recipient.
-- Audit retention policy bị sửa trái phê duyệt.
-- Event quá lớn/contains unsafe fields bị reject.
-- Inventory service không sẵn để resolve immutable key ID.
-- KMS logs có call mà app audit không có.
+- KMS connection drop between request and response.
+- Recipient ack arriving late after expiry.
+- Region failover causing event reordering.
+- Key disabled/revoked mid-delivery.
+- Clock skew between source and recipient.
+- Unauthorized attempt to modify audit retention policy.
+- Oversized events or unsafe fields rejected.
+- Inventory service unavailable during immutable key ID resolution.
+- KMS logs show a call missing from application audits.
 
-### 27.4. Kiểm thử không dùng raw keys production
+### 27.4. Never Test Using Production Raw Keys
 
-Dùng test HSM/KMS resources, data giả và recipient test. Không cố tạo tình huống “xuất private key production” chỉ để xem audit bắt được hay không.
+Use test HSM/KMS resources, synthetic data, and test recipients. Never try to stage a “production private key export” merely to check whether auditing catches it.
 
-Nếu cần test audit cho privileged operations, có thể sử dụng API permission simulation hoặc test key/cert đã được phê duyệt, với scope và cleanup rõ ràng.
+To test auditing of privileged operations, use API permission simulations or approved test keys/certificates with clear scope and cleanup.
 
 ---
 
-## 28. Case study: Phân phối DEK và quyền ký cho nền tảng thanh toán
+## 28. Case Study: Distributing DEKs and Signing Rights for a Payment Platform
 
-### 28.1. Kiến trúc
+### 28.1. Architecture
 
-Nền tảng có:
+The platform includes:
 
-- `Invoice Service`: nhận DEK từ KMS để mã hóa object bằng AES-GCM.
-- `Payment Service`: ký message bằng private key non-exportable trong HSM.
-- `Key Distribution API`: kiểm tra policy, grant và key delivery khi cần.
-- `KMS/HSM`: tạo, bảo vệ và dùng khóa.
-- `Identity Platform`: workload identity, mTLS và tenant mapping.
-- `Object Storage`: giữ ciphertext, wrapped DEK và key references.
-- `Audit Platform/SIEM`: lưu events và giám sát.
-- `Key Inventory`: quản lý versions, grants và recipients.
+- `Invoice Service`: receives DEKs from KMS to encrypt objects with AES-GCM.
+- `Payment Service`: signs messages using a non-exportable private key in an HSM.
+- `Key Distribution API`: enforces policy, creates grants, and delivers keys as needed.
+- `KMS/HSM`: creates, protects, and operates on keys.
+- `Identity Platform`: workload identity, mTLS, and tenant mapping.
+- `Object Storage`: holds ciphertexts, wrapped DEKs, and key references.
+- `Audit Platform/SIEM`: stores events and monitors alerts.
+- `Key Inventory`: manages versions, grants, and recipients.
 
-### 28.2. Hai luồng audit riêng
+### 28.2. Two Separate Audit Flows
 
-**Luồng A — Cấp DEK:**
+**Flow A — DEK Issuance:**
 
 ```mermaid
 flowchart TD
@@ -1945,7 +1945,7 @@ flowchart TD
     F --> FA["Audit object commit"]
 ```
 
-**Luồng B — Quyền ký:**
+**Flow B — Signing Permission:**
 
 ```mermaid
 flowchart TD
@@ -1958,26 +1958,26 @@ flowchart TD
     D --> DA["HSM Sign operation audit"]
 ```
 
-Ở luồng B **không phân phối raw private key**, chỉ capability được cấp.
+In Flow B, **no raw private key is distributed**; only the capability is granted.
 
-### 28.3. Chuỗi sự kiện minh họa
+### 28.3. Illustrative Event Sequence
 
 ```text
-09:00:00 REQUEST_RECEIVED       op=kd-721  recipient=invoice-worker-3
-09:00:00 REQUEST_AUTHORIZED     op=kd-721  policy=dist-v9
-09:00:01 KEY_PREPARATION_CONFIRMED op=kd-721 providerReq=kms-112
-09:00:01 DELIVERY_ATTEMPTED     op=kd-721  attempt=1
-09:00:02 DELIVERY_UNKNOWN       op=kd-721  reason=NETWORK_TIMEOUT
-09:00:03 DELIVERY_ATTEMPTED     op=kd-721  attempt=2
-09:00:04 RECIPIENT_ACK_VERIFIED op=kd-721  receipt=ack-882
-09:00:05 ENVELOPE_STORED        op=kd-721  object=opaque-object-v7
+09:00:00 REQUEST_RECEIVED          op=kd-721  recipient=invoice-worker-3
+09:00:00 REQUEST_AUTHORIZED        op=kd-721  policy=dist-v9
+09:00:01 KEY_PREPARATION_CONFIRMED op=kd-721  providerReq=kms-112
+09:00:01 DELIVERY_ATTEMPTED        op=kd-721  attempt=1
+09:00:02 DELIVERY_UNKNOWN          op=kd-721  reason=NETWORK_TIMEOUT
+09:00:03 DELIVERY_ATTEMPTED        op=kd-721  attempt=2
+09:00:04 RECIPIENT_ACK_VERIFIED    op=kd-721  receipt=ack-882
+09:00:05 ENVELOPE_STORED           op=kd-721  object=opaque-object-v7
 ```
 
-Đây là timeline giả định. Khi điều tra phải kiểm tra attempt 1 có tạo/trao một DEK khác hay không, và **không gộp hai attempts thành một event success duy nhất**.
+This is a hypothetical timeline. During investigation, verify whether attempt 1 generated/issued a separate DEK, and **never collapse the two attempts into a single success event**.
 
-### 28.4. Incident: Grant ngoài phạm vi
+### 28.4. Incident: Out-of-Scope Grant
 
-Một security alert:
+A security alert:
 
 ```text
 GRANT_CREATED
@@ -1989,238 +1989,238 @@ approvalRef = none
 
 Runbook:
 
-1. Bảo toàn event IDs, KMS grant state và provider audit.
-2. Kiểm tra principal, IAM changes và approval.
-3. Thu hồi grant nếu không được phép; không xóa evidence.
-4. Điều tra mọi `Sign` calls trong cửa sổ grant hiệu lực.
-5. Đánh giá signing key compromise/abuse theo threat model.
-6. Tạo/rotate/revoke key khi thực sự cần và bảo vệ trust chain của verifier.
-7. Xác minh không có grants tương tự ở key/region khác.
-8. Sửa policy-as-code và reconciliation rules.
-9. Hậu kiểm response time, root cause và coverage.
+1. Preserve event IDs, KMS grant state, and provider audits.
+2. Inspect the principal, IAM changes, and approval records.
+3. Revoke the grant if unauthorized; do not delete evidence.
+4. Investigate all `Sign` calls within the grant's active window.
+5. Assess signing key compromise/abuse under the threat model.
+6. Create/rotate/revoke keys if actually needed and protect verifier trust chains.
+7. Verify no similar grants exist on other keys or regions.
+8. Fix policy-as-code and reconciliation rules.
+9. Conduct post-incident review on response time, root cause, and coverage.
 
-**Không giả định private key bytes đã bị xuất** chỉ vì có grant `Sign`; nhưng khả năng ký trái phép vẫn là sự cố nghiêm trọng.
+**Do not assume private key bytes were exported** merely because a `Sign` grant existed; nevertheless, unauthorized signing capability remains a critical incident.
 
-### 28.5. RACI minh họa
+### 28.5. Illustrative RACI
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Crypto policy owner** | Xác định yêu cầu audit, retention, exception và rủi ro còn lại. |
+| **Crypto policy owner** | Define audit requirements, retention, exceptions, and residual risk acceptance. |
 | **Key custodian/KMS owner** | Key origin, operation policies, grant lifecycle, provider logs. |
 | **Application owner** | Tenant authorization, distribution stage events, recipient contract. |
-| **Platform/SRE** | Reliable ingestion, outbox, monitoring và DR. |
+| **Platform/SRE** | Reliable ingestion, outbox, monitoring, and DR. |
 | **Security operations** | SIEM detection, response, evidence preservation. |
-| **Auditor** | Đánh giá control coverage và integrity evidence, không nhận raw keys. |
+| **Auditor** | Evaluate control coverage and integrity evidence without receiving raw keys. |
 
-### 28.6. Tiêu chí chấp nhận release
+### 28.6. Release Acceptance Criteria
 
-Trước release:
+Before release:
 
-1. Mọi key distribution paths nằm trong inventory và threat model.
-2. Authenticated actor, recipient, tenant và key scope được kiểm tra.
-3. Audit events đủ `operationId`, `eventType`, outcome và key ID/version.
-4. Không có raw key trong log/tracing/error responses.
-5. KMS provider audit và application audit có cơ chế đối soát.
-6. Deny/timeout/retry có events và không báo success giả.
-7. Có integrity/retention/access policy cho audit sink.
-8. Negative tests, chaos tests và incident drill được review.
-9. Grant expiration/revocation có evidence.
-10. Có dashboard cho `UNKNOWN` và audit coverage, không chỉ đếm successes.
+1. All key distribution paths are recorded in inventory and the threat model.
+2. Authenticated actor, recipient, tenant, and key scope are enforced.
+3. Audit events capture `operationId`, `eventType`, outcome, and key ID/version.
+4. No raw keys appear in logs, traces, or error responses.
+5. Reconciliation exists between KMS provider audits and application audits.
+6. Denials, timeouts, and retries emit accurate events with no false successes.
+7. Integrity, retention, and access policies protect the audit sink.
+8. Negative tests, chaos tests, and incident drills are reviewed.
+9. Grant expiration and revocation emit verifiable evidence.
+10. Dashboards track `UNKNOWN` rates and audit coverage, not just success counts.
 
 ---
 
-## 29. Sai lầm thường gặp khi ghi audit phân phối khóa
+## 29. Common Pitfalls in Auditing Key Distribution
 
-| Sai lầm | Tác động | Cách sửa |
+| Pitfall | Impact | Fix |
 |---|---|---|
-| Log raw DEK/KEK/private key để “chứng minh đã giao” | Biến audit thành nơi rò rỉ key. | Chỉ log refs, scope và outcome. |
-| Gộp `KEY_CREATED` thành `KEY_DELIVERED` | Không biết recipient có nhận không. | Audit từng stage riêng. |
-| Coi HTTP 200 của broker là recipient đã activate | Hiểu sai contract. | Verified recipient receipt/activation nếu cần. |
-| Ghi “SUCCESS” trước KMS/network call | Bằng chứng sai. | `ATTEMPTED`, rồi result đúng layer. |
-| Bỏ event khi request deny | Mất dấu vết probing. | Audit authorization failures. |
-| Retry mà không có operation/attempt IDs | Orphaned/double issuance. | Idempotency và reconciliation. |
-| Dùng alias mà không có key version | Không biết material nào đã cấp. | Immutable key ID/version. |
-| Log actor theo body input không xác thực | Attacker giả actor/tenant. | Workload identity và verified claims. |
-| Chỉ dựa vào KMS audit | Không biết business authorization/recipient. | App/KMS/recipient correlation. |
-| Chỉ dựa vào app log | Không biết KMS thực sự làm gì. | Provider logs và actual-state readback. |
-| Dùng sampled tracing làm audit bắt buộc | Thiếu events ngoài sample. | Dedicated audit pipeline. |
-| Xem timestamp là thứ tự tuyệt đối | Sai khi clock skew. | Operation sequence/causal IDs. |
-| Ghi wrapped DEK đầy đủ vô hạn | Tăng blast radius nếu KEK bị lộ. | Reference và metadata tối thiểu. |
-| Hash raw key làm fingerprint tùy ý | Có thể hỗ trợ offline guessing/linkability. | Provider key ID hoặc approved KCV. |
-| Chỉ mã hóa audit store, không chống sửa | Có thể vẫn delete/rewrite. | Append-only/retention/integrity. |
-| Chỉ dùng hash chain không có trusted checkpoint | Attacker có thể rewrite chain. | Independent checkpoint/signing và SoD. |
-| Coi WORM là log luôn đúng | Event có thể bị khai giả trước ingest. | Cross-source reconciliation. |
-| SIEM alert nhưng không có owner | Không phản ứng kịp. | On-call, SLA, runbook và drill. |
-| Không audit grant revoke | Không chứng minh entitlement đã kết thúc. | Grant lifecycle và actual state checks. |
-| Reimport cùng material báo `ROTATED` | Báo sai vòng đời. | Phân biệt reimport, rewrap, rekey. |
-| Key non-exportable nên “không cần audit distribution” | Capability vẫn có thể bị lạm dụng. | Audit grants và operations. |
-| Public key publish được coi private key distribution | Sai ranh giới bí mật. | Tách public trust vs private key custody. |
-| TLS handshake audit log session secret | Lộ traffic decryption secrets. | Chỉ log protocol/peer metadata. |
-| Audit retention không xét legal hold/DR | Mất evidence. | Versioned policy, backup và hold workflow. |
-| Tenant A đọc audit tenant B | Lộ metadata/key topology. | Scoped audit RBAC/ABAC. |
-| UNKNOWN chuyển thành PASS | Che khoảng trống evidence. | Reconciliation và escalation. |
+| Logging raw DEK/KEK/private key to “prove delivery” | Turns audit logs into a key leak source. | Log only refs, scope, and outcome. |
+| Collapsing `KEY_CREATED` into `KEY_DELIVERED` | Unknown whether recipient received it. | Audit each stage separately. |
+| Treating broker HTTP 200 as recipient activation | Misunderstands transport contract. | Require verified recipient receipt/activation when needed. |
+| Logging “SUCCESS” before KMS/network call | False evidence. | Log `ATTEMPTED`, then layer-accurate outcome. |
+| Dropping events on denied requests | Loses probing trail. | Audit authorization failures. |
+| Retrying without operation/attempt IDs | Orphaned or duplicate issuance. | Enforce idempotency and reconciliation. |
+| Logging alias without key version | Unknown which material was issued. | Log immutable key ID/version. |
+| Logging actor from unverified request body | Attackers spoof actor/tenant. | Derive from workload identity and verified claims. |
+| Relying solely on KMS audits | Misses business authorization and recipient. | Correlate app, KMS, and recipient records. |
+| Relying solely on app logs | Unknown what KMS actually executed. | Cross-check provider logs and actual-state readback. |
+| Using sampled tracing for mandatory auditing | Events dropped outside sample rate. | Use a dedicated audit pipeline. |
+| Treating timestamps as absolute ordering | Misleads under clock skew. | Use operation sequence and causal IDs. |
+| Logging full wrapped DEKs indefinitely | Expands blast radius if KEK compromises. | Store references and minimal metadata. |
+| Hashing raw keys as arbitrary fingerprints | May create offline guessing/linkability risks. | Use provider key IDs or approved KCVs. |
+| Encrypting audit store without tamper protection | Logs can still be deleted or rewritten. | Enforce append-only/retention/integrity controls. |
+| Using hash chains without independent checkpoints | Attackers can rewrite the full chain. | Use independent checkpoints/signing and SoD. |
+| Assuming WORM guarantees truthful events | Fake events could be emitted pre-ingest. | Perform cross-source reconciliation. |
+| Firing SIEM alerts with no owner | Incidents go unaddressed. | Assign on-call, SLAs, runbooks, and drills. |
+| Skipping audits on grant revocation | Cannot prove entitlement ended. | Audit grant lifecycle and check actual state. |
+| Reporting reimport of same material as `ROTATED` | Falsifies key lifecycle state. | Distinguish reimport, rewrap, and rekey. |
+| Assuming non-exportable keys need no distribution audit | Capability can still be abused. | Audit grants and operations. |
+| Treating public-key publication as private-key distribution | Misstates secrecy boundary. | Separate public trust from private-key custody. |
+| Logging TLS handshake session secrets | Exposes traffic decryption keys. | Log only protocol/peer metadata. |
+| Setting audit retention without legal hold or DR planning | Loss of evidence. | Maintain versioned policies, backups, and hold workflows. |
+| Letting tenant A read tenant B's audits | Exposes metadata and key topology. | Enforce scoped audit RBAC/ABAC. |
+| Converting `UNKNOWN` into `PASS` | Hides evidence gaps. | Reconcile and escalate. |
 
 ---
 
-## 30. Checklist production: Ghi audit việc phân phối
+## 30. Production Checklist: Auditing Key Distribution
 
-### Xác định phạm vi và sự kiện
+### Scope and Events
 
-- [ ] Liệt kê mọi cách phân phối: plaintext DEK, wrapped key, grants/handles, public keys và key agreement.
-- [ ] Phân biệt event request, authorize, prepare, issue, receipt, activate, revoke.
-- [ ] Có immutable key ID/version, purpose, tenant/environment, actor và recipient.
-- [ ] Có `operationId`, `attemptId`, provider request ID và correlation ID.
-- [ ] Event outcome phân biệt `SUCCEEDED`, `FAILED`, `UNKNOWN`.
-- [ ] Không tuyên bố recipient đã nhận khi chỉ có transport send success.
-- [ ] Audit cả denial và failure, không chỉ happy path.
-- [ ] Ghi grants và revoke/expiry cho key non-exportable.
+- [ ] Inventory all distribution paths: plaintext DEKs, wrapped keys, grants/handles, public keys, and key agreement.
+- [ ] Distinguish request, authorize, prepare, issue, receipt, activate, and revoke events.
+- [ ] Capture immutable key ID/version, purpose, tenant/environment, actor, and recipient.
+- [ ] Capture `operationId`, `attemptId`, provider request ID, and correlation ID.
+- [ ] Separate outcomes into `SUCCEEDED`, `FAILED`, and `UNKNOWN`.
+- [ ] Never claim recipient receipt based solely on transport send success.
+- [ ] Audit denials and failures, not just happy paths.
+- [ ] Audit grants, revocations, and expirations for non-exportable keys.
 
-### Không rò rỉ key material
+### Zero Key-Material Leakage
 
-- [ ] Không raw DEK/KEK/private key/HMAC secret/seed trong audit.
-- [ ] Không log KMS response bodies chứa plaintext.
-- [ ] Không lưu bearer/import token hoặc passphrase trong event.
-- [ ] Wrapped key blobs chỉ lưu khi thực sự cần và được policy bảo vệ; ưu tiên refs.
-- [ ] Không tự hash raw secret thành audit fingerprint.
-- [ ] Encryption context không chứa PII hoặc bí mật không cần thiết.
-- [ ] Audit schema có allowlist, sanitizer và size limits.
-- [ ] Tracing/debug/exception logs được kiểm tra secret leakage.
+- [ ] No raw DEK, KEK, private key, HMAC secret, or seed in audit logs.
+- [ ] Never log plaintext-bearing KMS response bodies.
+- [ ] Never store bearer/import tokens or passphrases in events.
+- [ ] Store wrapped key blobs only when truly required under policy; prefer references.
+- [ ] Never hash raw secrets as ad-hoc audit fingerprints.
+- [ ] Exclude PII and unnecessary secrets from encryption context.
+- [ ] Enforce allowlist schemas, sanitization, and size limits on audit events.
+- [ ] Check tracing, debug, and exception logs for secret leakage.
 
-### Tin cậy và bảo toàn evidence
+### Reliability and Evidence Preservation
 
-- [ ] Authenticated producer và principal/recipient identity đã được xác minh.
-- [ ] Audit ingestion có retry, bounded queue, backpressure và error visibility.
-- [ ] Có outbox/reconciliation khi KMS và database không transaction chung.
-- [ ] Có cơ chế chống sửa/xóa, backup, retention và integrity checks.
-- [ ] Audit sink áp least privilege, SoD và audit chính việc đọc/xuất log.
-- [ ] Có UTC, ingest timestamp, causal IDs/ordering khi cần.
-- [ ] Có policy xử lý audit outage, không âm thầm bỏ sự kiện.
-- [ ] Có schema versioning và compatibility tests.
-- [ ] Có privacy/access control cho multi-tenant audit metadata.
+- [ ] Verify authenticated producers, principals, and recipient identities.
+- [ ] Configure audit ingestion retries, bounded queues, backpressure, and error visibility.
+- [ ] Implement outbox/reconciliation where KMS and databases do not share transactions.
+- [ ] Enforce tamper/deletion resistance, backups, retention, and integrity verification.
+- [ ] Apply least privilege, SoD, and access auditing on the audit sink itself.
+- [ ] Include UTC timestamps, ingestion timestamps, and causal IDs/ordering where needed.
+- [ ] Define audit-outage behavior rather than silently dropping events.
+- [ ] Maintain schema versioning and compatibility tests.
+- [ ] Enforce privacy and tenant-scoped access controls on audit metadata.
 
-### Monitoring và lifecycle
+### Monitoring and Lifecycle
 
-- [ ] SIEM phát hiện recipient sai, grant quá rộng, distribution spike và deny probing.
-- [ ] Theo dõi delivery unknown, orphaned grants và audit ingestion lag.
-- [ ] Inventory liên kết key versions với recipients/grants/distributions.
-- [ ] Audit rotation/rewrap/rekey/reimport phân biệt chính xác.
-- [ ] Có evidence grant expiry/revoke và actual provider state.
-- [ ] HSM/KMS audit đối soát với ứng dụng và recipient khi có thể.
-- [ ] Có runbook cho compromised recipient, leaked key và illegal grants.
-- [ ] Legal hold/retention và key destruction không làm mất evidence.
+- [ ] SIEM alerts on unauthorized recipients, overly broad grants, distribution spikes, and deny probing.
+- [ ] Monitor delivery unknowns, orphaned grants, and audit ingestion lag.
+- [ ] Key inventory links key versions with recipients, grants, and distributions.
+- [ ] Audits distinguish accurately between rotation, rewrap, rekey, and reimport.
+- [ ] Grant expiry/revocation evidence is verified against actual provider state.
+- [ ] HSM/KMS audits reconcile against application and recipient records where supported.
+- [ ] Runbooks exist for compromised recipients, leaked keys, and unauthorized grants.
+- [ ] Legal hold, retention, and key destruction never destroy required audit evidence.
 
-### Kiểm thử
+### Testing
 
-- [ ] Có test hợp lệ và unauthorized cross-tenant/cross-environment.
-- [ ] Có test KMS timeout sau provider success và network retry.
-- [ ] Có test duplicate event, event out-of-order và reconciliation.
-- [ ] Có negative test forged acknowledgement.
-- [ ] Có test không lộ secrets qua log/trace.
-- [ ] Có test audit sink failure và behavior theo risk policy.
-- [ ] Có test integrity violation/tamper detection của audit store.
-- [ ] Không dùng production private key thật để test export.
-- [ ] Có owner cho alert và thử incident drill.
-- [ ] Không báo audit coverage 100% khi còn paths/evidence UNKNOWN.
-
----
-
-## 31. Câu hỏi tự kiểm tra
-
-**Câu 1.** KMS ghi `GenerateDataKey SUCCESS`. Đã đủ chứng minh DEK đến đúng recipient chưa?
-
-**Gợi ý:** chưa; KMS không biết tất cả business context và network/recipient acknowledgement.
-
-**Câu 2.** Phân phối key handle/grant có giống gửi raw private key không?
-
-**Gợi ý:** không. Cần audit quyền/capability và operations, trong khi private key có thể ở lại HSM.
-
-**Câu 3.** Vì sao không lưu raw key trong audit dù audit store được mã hóa?
-
-**Gợi ý:** tạo thêm bản sao và bề mặt truy cập secret, tăng rủi ro khi sink/KMS bị lộ.
-
-**Câu 4.** Sự khác nhau giữa `DELIVERY_ATTEMPTED` và `RECIPIENT_ACK_VERIFIED`?
-
-**Gợi ý:** một bên chứng minh đã thử gửi; bên kia chứng minh receipt theo protocol/identity kiểm chứng.
-
-**Câu 5.** Vì sao `HTTP 200` từ broker không luôn chứng minh recipient đã dùng key?
-
-**Gợi ý:** broker có thể chỉ ack queueing; recipient processing/activation là sự kiện khác.
-
-**Câu 6.** Actor, recipient và approver có thể là ba principal khác nhau không?
-
-**Gợi ý:** có, nhất là delegation và SoD.
-
-**Câu 7.** Khi KMS call đã thành công nhưng app crash trước ghi audit, làm sao xử lý?
-
-**Gợi ý:** outbox cho local state + provider-log reconciliation/actual state readback, không khẳng định transaction xuyên KMS.
-
-**Câu 8.** Vì sao retry không có idempotency dễ tạo thêm key/grant?
-
-**Gợi ý:** timeout không chứng minh thao tác đầu chưa diễn ra.
-
-**Câu 9.** Một alias trỏ sang key version mới; audit cũ chỉ lưu alias có đủ không?
-
-**Gợi ý:** không; cần immutable key ID/material version đã resolve tại thời điểm thực hiện.
-
-**Câu 10.** Trace ID có phải bằng chứng authentication hoặc authorization không?
-
-**Gợi ý:** không; chỉ là correlation ID.
-
-**Câu 11.** HMAC receipt có bảo đảm non-repudiation giữa hai bên cùng giữ HMAC secret không?
-
-**Gợi ý:** không; hai bên đều có thể tạo MAC.
-
-**Câu 12.** Vì sao audit public certificate publication khác audit private key delivery?
-
-**Gợi ý:** public material không phải private secret; trọng tâm là issuer/trust binding.
-
-**Câu 13.** Trong TLS/ECDHE hiện đại, có nên ghi traffic keys để chứng minh handshake không?
-
-**Gợi ý:** không. Keys được dẫn xuất theo protocol; ghi traffic secrets là rò rỉ nghiêm trọng.
-
-**Câu 14.** Hash chain của audit không có checkpoint độc lập có hạn chế gì?
-
-**Gợi ý:** attacker kiểm soát toàn bộ log có thể xây lại chuỗi; không chứng minh completeness.
-
-**Câu 15.** Khi audit pipeline không hoạt động, có nên tiếp tục cấp recovery master key không?
-
-**Gợi ý:** phụ thuộc risk policy; với thao tác rủi ro cao có thể yêu cầu fail closed hoặc durable evidence trước khi cho phép.
-
-**Câu 16.** Vì sao `UNKNOWN` cần được báo riêng?
-
-**Gợi ý:** timeout/missing receipt không đồng nghĩa thành công hay thất bại, cần reconcile.
-
-**Câu 17.** Đổi KEK và rewrap cùng DEK có nghĩa DEK được sinh mới không?
-
-**Gợi ý:** không; đó là thay lớp bảo vệ DEK.
-
-**Câu 18.** Có thể kết luận recipient không dùng key chỉ vì KMS audit không có mỗi lần decrypt không?
-
-**Gợi ý:** không; còn caching, provider behavior và app-side uses.
-
-**Câu 19.** Một key non-exportable trong HSM vẫn cần audit gì?
-
-**Gợi ý:** IAM grants, người được cấp quyền Sign/Decrypt, usage, expiration, revoke và policy changes.
-
-**Câu 20.** Một audit event ghi recipient do HTTP client khai. Tại sao không đáng tin?
-
-**Gợi ý:** client có thể giả mạo; phải đối chiếu authenticated identity và allowed recipient mapping.
-
-**Câu 21.** Tại sao không coi hash raw key là fingerprint an toàn mặc định?
-
-**Gợi ý:** có thể tạo oracle kiểm tra candidate với low-entropy material và tăng linkability.
-
-**Câu 22.** Một hệ thống log mọi event nhưng lưu retention không đủ và không có integrity control. Có đạt mục tiêu audit đầy đủ không?
-
-**Gợi ý:** chưa; cần khả năng xác minh, truy xuất và bảo toàn evidence theo chính sách.
+- [ ] Test authorized flows and unauthorized cross-tenant/cross-environment attempts.
+- [ ] Test KMS timeouts after provider success and network retries.
+- [ ] Test duplicate events, out-of-order arrivals, and reconciliation.
+- [ ] Negative-test forged acknowledgements.
+- [ ] Test that logs and traces never leak secrets.
+- [ ] Test audit sink failures and verify policy-compliant behavior.
+- [ ] Test tamper detection and integrity violation alerts on the audit store.
+- [ ] Never use live production private keys to test export auditing.
+- [ ] Assign owners to alerts and run incident drills.
+- [ ] Never report 100% audit coverage while `UNKNOWN` paths or blind spots exist.
 
 ---
 
-## 32. Tổng kết: Audit phân phối khóa phải là chuỗi bằng chứng, không phải một dòng log
+## 31. Self-Check Questions
 
-**Ghi audit việc phân phối** không chỉ là thêm `logger.info("Key sent")`. Mục tiêu là xác định **ai yêu cầu, ai phê duyệt, key ID/version nào, quyền hoặc material nào được cấp, cho ai, bằng cơ chế nào, kết quả ở từng layer và bằng chứng nào có thể kiểm tra độc lập**.
+**Q1.** KMS logged `GenerateDataKey SUCCESS`. Is that sufficient to prove the DEK reached the intended recipient?
 
-Một kiến trúc đáng tin cần liên kết:
+**Hint:** No; KMS lacks full business context and does not confirm network delivery or recipient acknowledgement.
+
+**Q2.** Is distributing a key handle/grant the same as sending a raw private key?
+
+**Hint:** No. You audit capabilities and operations, while the private key may stay inside the HSM.
+
+**Q3.** Why avoid storing raw keys in audit logs even if the audit store is encrypted?
+
+**Hint:** It creates extra copies and widens the secret access surface if the sink or its KMS key is compromised.
+
+**Q4.** What is the difference between `DELIVERY_ATTEMPTED` and `RECIPIENT_ACK_VERIFIED`?
+
+**Hint:** One proves sending was attempted; the other proves receipt verified per protocol and identity checks.
+
+**Q5.** Why doesn't an `HTTP 200` from a message broker always prove the recipient used the key?
+
+**Hint:** The broker may only acknowledge queueing; recipient processing and activation are separate events.
+
+**Q6.** Can actor, recipient, and approver be three distinct principals?
+
+**Hint:** Yes, especially with delegation and separation of duties.
+
+**Q7.** If a KMS call succeeded but the app crashed before logging the audit event, how should you handle it?
+
+**Hint:** Use an outbox for local state plus provider-log reconciliation and actual-state readback, without claiming distributed transactions across KMS.
+
+**Q8.** Why do retries without idempotency easily create extra keys or grants?
+
+**Hint:** A timeout does not prove the first call never executed.
+
+**Q9.** An alias now points to a new key version; is storing only the alias in older audit logs sufficient?
+
+**Hint:** No; store the immutable key ID and resolved material version at execution time.
+
+**Q10.** Is a Trace ID evidence of authentication or authorization?
+
+**Hint:** No; it is merely a correlation identifier.
+
+**Q11.** Does an HMAC receipt guarantee non-repudiation between two parties sharing the HMAC secret?
+
+**Hint:** No; either party can compute the MAC.
+
+**Q12.** Why does auditing public certificate publication differ from auditing private key delivery?
+
+**Hint:** Public material is not a private secret; the focus is issuer and trust binding.
+
+**Q13.** In modern TLS/ECDHE, should traffic keys be logged to prove a handshake occurred?
+
+**Hint:** No. Keys are protocol-derived; logging traffic secrets is a severe leak.
+
+**Q14.** What are the limitations of an audit hash chain without an independent checkpoint?
+
+**Hint:** An attacker controlling the entire log can rebuild the chain; it also fails to prove completeness.
+
+**Q15.** If the audit pipeline is down, should recovery master key distribution continue?
+
+**Hint:** Depends on risk policy; high-risk operations often fail closed or require durable evidence before proceeding.
+
+**Q16.** Why must `UNKNOWN` be reported separately?
+
+**Hint:** Timeouts and missing receipts mean neither confirmed success nor confirmed failure; reconciliation is required.
+
+**Q17.** Does rotating the KEK and rewrapping the same DEK mean a new DEK was generated?
+
+**Hint:** No; only the DEK's wrapping layer changed.
+
+**Q18.** Can you conclude a recipient never used a key just because KMS audit logs do not show every decryption?
+
+**Hint:** No; caching, provider logging behavior, and app-side usage also matter.
+
+**Q19.** What still needs auditing for a non-exportable HSM key?
+
+**Hint:** IAM grants, principals granted `Sign`/`Decrypt`, usage, expiration, revocation, and policy changes.
+
+**Q20.** Why is an audit event recording a client-declared recipient untrustworthy?
+
+**Hint:** The client can spoof it; verify against authenticated identity and allowed recipient mappings.
+
+**Q21.** Why isn't hashing a raw key safe by default as an audit fingerprint?
+
+**Hint:** It enables validation oracles on low-entropy material and increases linkability across copies.
+
+**Q22.** A system logs every event, but lacks sufficient retention and integrity controls. Does it meet full auditing goals?
+
+**Hint:** No; evidence must remain verifiable, retrievable, and protected throughout the required retention period.
+
+---
+
+## 32. Summary: Key Distribution Audits Must Be an Evidence Chain, Not a Single Log Line
+
+**Auditing key distribution** means far more than adding `logger.info("Key sent")`. The goal is establishing **who requested, who approved, which key ID/version, what permission or material was issued, to whom, via what mechanism, the outcome at every layer, and what evidence can be independently verified**.
+
+A trustworthy architecture connects:
 
 ```text
 Authenticated request
@@ -2233,33 +2233,33 @@ Authenticated request
     -> Correlated, protected audit evidence
 ```
 
-Những kết luận cần ghi nhớ:
+Key conclusions to remember:
 
-1. **Sinh khóa, cấp quyền, vận chuyển, nhận và sử dụng** là các giai đoạn khác nhau.
-2. **KMS success không tự chứng minh recipient nhận hoặc dùng key**.
-3. **Private key non-exportable không cần phân phối raw material**, nhưng grants/usage vẫn phải được audit.
-4. **Không ghi raw key/secret vào audit**; dùng immutable refs, metadata tối thiểu, reason codes và correlation.
-5. **Audit app + KMS/HSM + transport + recipient** cần được đối soát; mỗi nguồn chỉ biết phần mình.
-6. **UNKNOWN là trạng thái có ý nghĩa**, nhất là khi timeout hoặc thiếu acknowledgement.
-7. **Idempotency, outbox và reconciliation** quan trọng khi mạng/tiến trình lỗi.
-8. **Hash chaining/WORM/signature** có thể tăng integrity, nhưng không tự bảo đảm log đã đầy đủ hoặc sự kiện đúng ở nguồn.
-9. **Role-based access, retention, privacy và SIEM response** là các thành phần của kiểm soát vận hành, không phải tính năng phụ.
-10. **Audit giúp điều tra và chứng minh control**, nhưng phải kết hợp authorization, key management policy, HSM/KMS và incident response để ngăn phân phối sai từ đầu.
+1. **Key generation, capability granting, transport, receipt, and usage** are distinct stages.
+2. **KMS success does not automatically prove the recipient received or used the key.**
+3. **Non-exportable private keys do not distribute raw material**, yet grants and usage must still be audited.
+4. **Never log raw keys or secrets in audit trails**; use immutable references, minimal metadata, reason codes, and correlation IDs.
+5. **Application + KMS/HSM + transport + recipient audits** must be reconciled; each source sees only its own boundary.
+6. **`UNKNOWN` is a meaningful state**, especially during timeouts or missing acknowledgements.
+7. **Idempotency, outboxes, and reconciliation** are essential when networks or processes fail.
+8. **Hash chaining, WORM, and signatures** improve integrity, but do not by themselves guarantee completeness or truthfulness at the source.
+9. **Role-based access, retention, privacy, and SIEM response** are core operational controls, not afterthoughts.
+10. **Auditing enables investigation and control verification**, but must pair with authorization, key management policy, HSM/KMS controls, and incident response to prevent misdistribution upfront.
 
-Một hệ thống bảo vệ khóa an toàn phải trả lời được không chỉ **“khóa đang ở đâu?”**, mà còn **“khóa đã được cấp tới ai, qua những sự kiện được xác minh nào, và ai còn quyền sử dụng nó hôm nay?”**
+A secure key-protection system must answer not only **“Where is the key?”**, but also **“To whom has the key been distributed, through which verified events, and who still holds permission to use it today?”**
 
-### Tài liệu nền
+### Foundational References
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key distribution, key usage, lifecycle, authorization và cryptoperiod.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — thiết kế key management systems, quản trị, audit và quản lý trách nhiệm.
-- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — các nhóm control về audit, access control và system integrity.
-- **NIST SP 800-92**, *Guide to Computer Security Log Management* — thu thập, bảo vệ, phân tích và vận hành security logs.
-- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — wrapped key transport/storage.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module boundary, roles, services và key handling.
-- **PKCS #11 (Cryptoki) specification** — C_GenerateKey, C_WrapKey, C_UnwrapKey, key usage/grants và provider-specific audit considerations.
-- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3* — authenticated key establishment, key schedule và giới hạn log session secrets.
-- **Java SE 17**, *java.time, java.util.logging, java.security, JCA/JCE* — các API nền và lưu ý khi tích hợp logging/crypto.
-- **OWASP Logging Cheat Sheet** — sự kiện bảo mật, sanitization, tránh lộ secret/PII và log integrity.
-- **OWASP Key Management Cheat Sheet** — quản trị, phân phối, cấp quyền và lifecycle khóa.
-- **OWASP Secrets Management Cheat Sheet** — secret access, rotation, audit và incident response.
-- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption và bảo vệ dữ liệu.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key distribution, key usage, lifecycle, authorization, and cryptoperiods.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — key management system design, governance, auditing, and accountability.
+- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — control families for auditing, access control, and system integrity.
+- **NIST SP 800-92**, *Guide to Computer Security Log Management* — collecting, protecting, analyzing, and operating security logs.
+- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — wrapped key transport and storage.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module boundaries, roles, services, and key handling.
+- **PKCS #11 (Cryptoki) specification** — `C_GenerateKey`, `C_WrapKey`, `C_UnwrapKey`, key usage/grants, and provider-specific audit considerations.
+- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3* — authenticated key establishment, key schedule, and restrictions on logging session secrets.
+- **Java SE 17**, `java.time`, `java.util.logging`, `java.security`, JCA/JCE — foundational APIs and considerations when integrating logging and cryptography.
+- **OWASP Logging Cheat Sheet** — security events, sanitization, avoiding secret/PII exposure, and log integrity.
+- **OWASP Key Management Cheat Sheet** — key governance, distribution, provisioning, and lifecycle.
+- **OWASP Secrets Management Cheat Sheet** — secret access, rotation, auditing, and incident response.
+- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption, and data protection.

@@ -1,28 +1,28 @@
-# Resolver authorization — kiểm soát quyền truy cập ở từng trường và tài nguyên GraphQL
+# Resolver Authorization — Controlling Access at Every GraphQL Field and Resource
 
-> **Chương:** GraphQL  
-> **Bài học:** Resolver authorization  
-> **Phạm vi:** Application Security — Injection Prevention  
-> **Trọng tâm:** Tất cả các đường đọc/ghi tài nguyên qua GraphQL đều phải tuân theo chính sách **authentication, authorization, tenant isolation** và nguyên tắc **least privilege**; cú pháp GraphQL hợp lệ không đồng nghĩa truy cập hợp lệ.
+> **Chapter:** GraphQL  
+> **Lesson:** Resolver authorization  
+> **Scope:** Application Security — Injection Prevention  
+> **Focus:** Every resource read/write path through GraphQL must enforce **authentication, authorization, tenant isolation**, and the principle of **least privilege**; valid GraphQL syntax does not imply authorized access.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao GraphQL **resolver** là ranh giới thực thi nghiệp vụ và cần kiểm soát quyền ở cấp **operation, field, object, relationship và tenant**.
-2. Phân biệt **authentication (AuthN)**, **authorization (AuthZ)**, validation của schema, input validation, bảo vệ injection ở data layer và giới hạn độ phức tạp truy vấn.
-3. Tìm các đường **BOLA/IDOR**, **BFLA**, field-level data exposure và cross-tenant leaks qua `Query`, `Mutation`, `node(id)`, nested fields và aliases.
-4. Thiết kế **principal/context đáng tin**, service-level policy, fail-closed decisions và query/repository đã được scope theo người gọi.
-5. Bảo vệ **list/pagination**, relation traversal, field nhạy cảm, mutations, subscriptions, DataLoader, caching và GraphQL federation.
-6. Dùng **parameterized SQL/NoSQL APIs** trong resolvers, không ghép GraphQL arguments thành truy vấn của một interpreter khác.
-7. Triển khai ví dụ thực tế bằng TypeScript/GraphQL server, Python, Java hoặc Go và hiểu vị trí đặt kiểm tra quyền.
-8. Viết ma trận **multi-user, multi-tenant, multi-path** cùng integration tests để chứng minh dữ liệu không thể đọc hoặc sửa qua bất kỳ resolver nào ngoài quyền.
+1. Explain why a GraphQL **resolver** is a business enforcement boundary and requires access control at the **operation, field, object, relationship, and tenant** levels.
+2. Distinguish **authentication (AuthN)**, **authorization (AuthZ)**, schema validation, input validation, data-layer injection protection, and query complexity limits.
+3. Identify paths for **BOLA/IDOR**, **BFLA**, field-level data exposure, and cross-tenant leaks through `Query`, `Mutation`, `node(id)`, nested fields, and aliases.
+4. Design **trusted principal/context** objects, service-level policies, fail-closed decisions, and caller-scoped queries/repositories.
+5. Protect **lists/pagination**, relation traversal, sensitive fields, mutations, subscriptions, DataLoader, caching, and GraphQL federation.
+6. Use **parameterized SQL/NoSQL APIs** inside resolvers instead of concatenating GraphQL arguments into queries for another interpreter.
+7. Implement practical examples in TypeScript/GraphQL servers, Python, Java, or Go and understand where permission checks belong.
+8. Build a **multi-user, multi-tenant, multi-path** test matrix with integration tests proving data cannot be read or modified via any unauthorized resolver.
 
-## 1. Resolver authorization là gì?
+## 1. What Is Resolver Authorization?
 
-GraphQL cho phép client mô tả dữ liệu muốn nhận hoặc thao tác muốn thực hiện qua một schema. Server triển khai các **resolver functions** để lấy dữ liệu, thực thi nghiệp vụ và dựng kết quả trả về.
+GraphQL lets clients describe the data they want to receive or operations they want to run via a schema. The server implements **resolver functions** to fetch data, enforce business logic, and construct responses.
 
-Ví dụ:
+Example:
 
 ```graphql
 query InvoiceDetails($id: ID!) {
@@ -38,7 +38,7 @@ query InvoiceDetails($id: ID!) {
 }
 ```
 
-Mỗi trường có thể được xử lý bởi resolver riêng hoặc default resolver. Một request có thể đi qua nhiều bước:
+Each field can be handled by a dedicated resolver or a default resolver. A request can traverse multiple steps:
 
 ```text
 Query.invoice
@@ -50,13 +50,13 @@ Invoice.customer
 Customer.displayName
 ```
 
-**Resolver authorization** bảo đảm ở từng điểm truy cập, server chỉ cung cấp thông tin hoặc cho thực thi hành động nếu **principal hiện tại được phép đối với tài nguyên và trường cụ thể**.
+**Resolver authorization** ensures that at every access point, the server provides data or performs an action only if **the current principal is authorized for that specific resource and field**.
 
-Nó **không chỉ là check token tại HTTP endpoint `/graphql`**. Một request được xác thực vẫn có thể xin hóa đơn của tenant khác, đọc field chỉ dành cho kế toán, hoặc cập nhật record của người khác.
+It is **not merely checking a token at the `/graphql` HTTP endpoint**. An authenticated request can still ask for another tenant's invoice, read a field restricted to accountants, or update someone else's record.
 
-## 2. Vì sao GraphQL tạo nhiều đường truy cập hơn một endpoint REST?
+## 2. Why Does GraphQL Expose More Access Paths Than a REST Endpoint?
 
-Một API REST có thể tách các route `GET /invoices/:id`, `GET /customers/:id` và `PATCH /invoices/:id`. Trong GraphQL, client có thể yêu cầu nhiều loại dữ liệu trong **một operation**, gồm nested relationships.
+A REST API may separate routes such as `GET /invoices/:id`, `GET /customers/:id`, and `PATCH /invoices/:id`. In GraphQL, a client can request many kinds of data in **a single operation**, including nested relationships.
 
 ```graphql
 query {
@@ -75,72 +75,72 @@ query {
 }
 ```
 
-Nếu developer chỉ thêm authorization ở `Query.invoice` mà bỏ qua `Organization.invoices`, client có thể đi **đường nested** để đọc cùng tài nguyên.
+If a developer adds authorization only on `Query.invoice` while skipping `Organization.invoices`, a client can take the **nested path** to read the same resource.
 
-Ngược lại, nếu chỉ kiểm tra ở resolver `Organization.invoices` mà có `Query.node(id)` hoặc `Invoice.customer` dẫn đến tài nguyên tương tự, vẫn có đường truy cập khác.
+Conversely, checking only in `Organization.invoices` leaves other paths open if `Query.node(id)` or `Invoice.customer` leads to the same resource.
 
-**Một đối tượng GraphQL có thể được đi tới qua nhiều cạnh (edges).** Chính sách không được phụ thuộc vào việc client dùng đường truy vấn “dễ thấy” nào.
+**A GraphQL object can be reached through multiple edges.** Policy must never depend on which "obvious" query path the client uses.
 
-## 3. Các thành phần GraphQL cần nhận diện
+## 3. GraphQL Components to Identify
 
-| Thành phần | Vai trò | Câu hỏi an ninh |
+| Component | Role | Security question |
 | --- | --- | --- |
-| **Schema** | Khai báo type, fields, operations | Field nào tồn tại và có thể chọn? |
-| **Query** | Operation đọc dữ liệu | Ai được đọc tập tài nguyên nào? |
-| **Mutation** | Operation thay đổi state | Ai được thực hiện hành động gì trên object nào? |
-| **Subscription** | Nhận sự kiện liên tục | Ai được đăng ký và còn quyền tại thời điểm event? |
-| **Resolver** | Lấy/biến đổi dữ liệu cho field | Có kiểm tra quyền đúng scope không? |
-| **Parent/source** | Object đầu vào của field resolver | Có đáng tin về tenant/owner và trường được phép không? |
-| **Args/variables** | Giá trị do client điều khiển | Có validate kiểu, quota và ngữ nghĩa? |
-| **Context** | Principal, tenant, request dependencies | Có được tạo từ identity đã xác thực? |
-| **DataLoader** | Batch/cache đọc dữ liệu | Cache có tách theo principal/tenant và AuthZ không? |
-| **Repository/service** | Query DB hoặc gọi downstream | Có enforce data scope và policy ở mọi entrypoint? |
-| **Directives/middleware** | Logic tái sử dụng | Có thật sự thực thi, không chỉ gắn annotation? |
+| **Schema** | Declares types, fields, operations | Which fields exist and can be selected? |
+| **Query** | Read operation | Who may read which set of resources? |
+| **Mutation** | State-changing operation | Who may perform which action on which object? |
+| **Subscription** | Continuous event stream | Who may subscribe and do they retain access when events fire? |
+| **Resolver** | Fetches/transforms field data | Does it check permissions at the proper scope? |
+| **Parent/source** | Input object to a field resolver | Can it be trusted for tenant/owner and allowed fields? |
+| **Args/variables** | Client-controlled values | Are type, quota, and semantics validated? |
+| **Context** | Principal, tenant, request dependencies | Was it constructed from a verified identity? |
+| **DataLoader** | Batches/caches data reads | Is caching isolated by principal/tenant and AuthZ? |
+| **Repository/service** | Queries DB or calls downstream | Does it enforce data scope and policy at every entrypoint? |
+| **Directives/middleware** | Reusable logic | Is it actually enforced, not merely an annotation? |
 
-Schema validation xác nhận input **phù hợp kiểu GraphQL**. Nó **không biết** caller có quyền đối với `invoice(id: "i-481")` hay không.
+Schema validation verifies that input **conforms to GraphQL types**. It **does not know** whether the caller has permission for `invoice(id: "i-481")`.
 
-## 4. AuthN, AuthZ và input validation khác nhau
+## 4. AuthN, AuthZ, and Input Validation Are Distinct
 
-Một request có thể:
+A request may:
 
-- Có JWT hợp lệ nhưng không thuộc tenant của hóa đơn.
-- Có quyền xem hóa đơn nhưng không được đọc `internalNotes`.
-- Có quyền đọc nhưng không được mutation `approveInvoice`.
-- Có field arguments đúng schema nhưng chứa giá trị mà DB query builder không được nối thẳng vào SQL.
-- Có truy vấn hợp lệ nhưng depth/aliases quá lớn, dẫn tới DoS.
+- Carry a valid JWT yet not belong to the invoice's tenant.
+- Have permission to view an invoice yet not read `internalNotes`.
+- Have read permission yet not run the `approveInvoice` mutation.
+- Have schema-valid field arguments containing values that a DB query builder must not concatenate into SQL.
+- Be a valid query yet have excessive depth/aliases, causing DoS.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Caller là ai? | Kiểm tra JWT/session trên server |
-| **Operation authorization** | Được thực hiện hành động này không? | Chỉ finance role được approve |
-| **Object authorization** | Có quyền với object này không? | Invoice thuộc tenant hiện tại |
-| **Field authorization** | Có quyền đọc/sửa trường này không? | Ẩn `internalNotes` |
-| **Relation authorization** | Có được duyệt cạnh/nested list này không? | Chỉ được xem invoices thuộc organization |
-| **Validation** | Dữ liệu đúng kiểu/giá trị/range không? | `first` từ 1–50 |
-| **Injection prevention** | Dữ liệu có bị biến thành cú pháp của sink khác không? | SQL bind params |
-| **Resource limits** | Chi phí thực thi có trong ngân sách không? | Depth/complexity/alias budgets |
+| **Authentication** | Who is the caller? | Server-side JWT/session verification |
+| **Operation authorization** | Allowed to perform this action? | Only finance role may approve |
+| **Object authorization** | Allowed on this object? | Invoice belongs to current tenant |
+| **Field authorization** | Allowed to read/edit this field? | Hide `internalNotes` |
+| **Relation authorization** | Allowed to traverse this edge/nested list? | View only invoices in the organization |
+| **Validation** | Is data valid in type/value/range? | `first` from 1–50 |
+| **Injection prevention** | Can data become syntax in another sink? | SQL bind parameters |
+| **Resource limits** | Is execution cost within budget? | Depth/complexity/alias budgets |
 
-**Không được thay một lớp bằng lớp khác.** Đặc biệt, “GraphQL variables đã type-check” không phải “SQL được parameterized”, và “đã authenticated” không phải “được xem mọi object”.
+**Never substitute one layer for another.** In particular, "GraphQL variables are type-checked" does not mean "SQL is parameterized", and "authenticated" does not mean "allowed to view every object".
 
-## 5. Threat model: các nguồn và sink
+## 5. Threat Model: Sources and Sinks
 
-Một client có thể kiểm soát:
+A client can control:
 
 - Operation selection: `Query`, `Mutation`, `Subscription`.
-- GraphQL document, aliases, fragments, operation name (nếu cho ad hoc queries).
-- Arguments và variable values: `id`, `tenantId`, `filter`, `sort`, `first`, `cursor`.
-- Global ID được lấy từ một màn hình, log hoặc một tenant khác.
-- Các field input object dùng cho mutation.
-- Subscription filter, pagination và batch request envelope nếu được hỗ trợ.
+- GraphQL document, aliases, fragments, operation name (if ad hoc queries are allowed).
+- Arguments and variable values: `id`, `tenantId`, `filter`, `sort`, `first`, `cursor`.
+- Global IDs copied from another screen, log, or tenant.
+- Input object fields used in mutations.
+- Subscription filters, pagination, and batch request envelopes if supported.
 
-Một resolver có thể đọc/ghi:
+A resolver can read or write:
 
-- Database qua ORM/SQL/NoSQL.
-- Object storage, files và report exports.
+- Databases via ORM/SQL/NoSQL.
+- Object storage, files, and report exports.
 - Internal REST/gRPC services.
-- Cache, DataLoader và search index.
-- Payment/notification/workflow services.
-- AI tools hoặc command/template systems phía sau.
+- Caches, DataLoaders, and search indexes.
+- Payment, notification, or workflow services.
+- Downstream AI tools or command/template systems.
 
 ```mermaid
 flowchart LR
@@ -151,18 +151,18 @@ flowchart LR
     E --> F[Service policy]
     F --> G[Scoped data access]
     G --> H[DB / cache / external service]
-    D -. Không AuthZ .-> X[IDOR / BFLA / cross-tenant]
-    E -. Không AuthZ .-> X
+    D -. No AuthZ .-> X[IDOR / BFLA / cross-tenant]
+    E -. No AuthZ .-> X
     H --> I[Response field serialization]
 ```
 
-**Điểm tin cậy:** Dữ liệu input chỉ trở thành **tham số**, không tự là bằng chứng quyền. Context server phải xác định identity và policy; repository phải giữ data scope.
+**Trust boundary:** Input data acts strictly as **parameters**, never as proof of authorization. Server context must establish identity and policy; repositories must preserve data scope.
 
-## 6. BOLA/IDOR trong GraphQL
+## 6. BOLA/IDOR in GraphQL
 
-**Broken Object Level Authorization (BOLA)**, thường gặp dưới dạng IDOR, xảy ra khi client có thể tham chiếu một object bằng ID và server trả hoặc thao tác lên object mà không xác minh quyền.
+**Broken Object Level Authorization (BOLA)**, commonly seen as IDOR, occurs when a client can reference an object by ID and the server returns or operates on it without verifying permissions.
 
-Ví dụ:
+Example:
 
 ```graphql
 query GetInvoice($id: ID!) {
@@ -174,22 +174,22 @@ query GetInvoice($id: ID!) {
 }
 ```
 
-Resolver không an toàn:
+Unsafe resolver:
 
 ```typescript
 const resolvers = {
   Query: {
     invoice: (_parent: unknown, args: { id: string }, ctx: Context) => {
-      // KHÔNG AN TOÀN: tìm theo ID mà không xét principal/tenant.
+      // UNSAFE: looks up by ID without checking principal/tenant.
       return ctx.db.invoice.findUnique({ where: { id: args.id } });
     }
   }
 };
 ```
 
-Client chỉ cần thay `id`. ID có thể là UUID ngẫu nhiên, nhưng **khó đoán không đồng nghĩa được phép truy cập**.
+The client only changes `id`. Even if IDs are random UUIDs, **unguessable does not mean authorized**.
 
-Cách đúng: **tìm object trong phạm vi dữ liệu được phép**, sau đó áp chi tiết policy nếu cần.
+Correct approach: **fetch the object within the authorized data scope**, then apply granular policy checks if needed.
 
 ```typescript
 const resolvers = {
@@ -212,11 +212,11 @@ const resolvers = {
 };
 ```
 
-Ví dụ chỉ minh họa scope tenant; trong hệ thống có invoices chia sẻ hoặc ACL phức tạp, cần kiểm tra thêm **owner, membership, assignment, resource status và policy**. Truy vấn scoped không tự thay toàn bộ logic quyền.
+This example only illustrates tenant scoping; in systems with shared invoices or complex ACLs, you must also check **owner, membership, assignment, resource status, and policy**. A scoped query alone does not replace all authorization logic.
 
-## 7. BFLA: một mutation hợp lệ không đồng nghĩa được gọi
+## 7. BFLA: A Valid Mutation Does Not Mean Authorized to Call
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi caller truy cập một chức năng lẽ ra chỉ dành cho role/privilege khác.
+**Broken Function Level Authorization (BFLA)** occurs when a caller invokes functionality intended only for another role or privilege level.
 
 Schema:
 
@@ -227,7 +227,7 @@ type Mutation {
 }
 ```
 
-Schema nói hàm **tồn tại**, không quyết định user được gọi.
+The schema states the function **exists**, not who is permitted to call it.
 
 Anti-pattern:
 
@@ -238,7 +238,7 @@ Mutation: {
 }
 ```
 
-Cần kiểm tra **action + resource + principal**:
+Check **action + resource + principal**:
 
 ```typescript
 Mutation: {
@@ -263,11 +263,11 @@ Mutation: {
 }
 ```
 
-Các phương thức `requireVisibleInvoice`, `require` và `approveAuthorized` là **API thiết kế minh họa**, không phải built-in GraphQL. Implementation thật phải bảo vệ **time-of-check/time-of-use**, state transitions, concurrency và DB constraints trong service/transaction, không chỉ check một lần trong resolver.
+`requireVisibleInvoice`, `require`, and `approveAuthorized` are **illustrative design APIs**, not GraphQL built-ins. Real implementations must guard against **time-of-check/time-of-use**, state transitions, concurrency, and DB constraints inside the service/transaction, not merely check once in the resolver.
 
-## 8. Field-level data exposure: trường nhạy cảm cần quyền riêng
+## 8. Field-Level Data Exposure: Sensitive Fields Need Separate Permissions
 
-Một schema có thể có:
+A schema might define:
 
 ```graphql
 type User {
@@ -279,25 +279,25 @@ type User {
 }
 ```
 
-Khả năng đọc một `User` object **không đồng nghĩa** được đọc `email` hoặc `securityNotes`. Nếu parent object có thuộc tính `securityNotes` và GraphQL dùng **default field resolver**, field đó có thể được trả mà không đi qua policy custom.
+Permission to read a `User` object **does not imply** permission to read `email` or `securityNotes`. If the parent object carries a `securityNotes` property and GraphQL uses the **default field resolver**, that field can be returned without passing through any custom policy.
 
-Ví dụ không an toàn về thiết kế:
+Unsafe design example:
 
 ```typescript
-// GraphQL default resolver có thể đọc user.securityNotes
-// nếu schema expose field đó mà không có resolver kiểm quyền.
+// GraphQL default resolver can read user.securityNotes
+// if the schema exposes the field without an authorizing resolver.
 return ctx.db.user.findUnique({ where: { id } });
 ```
 
-Hướng thiết kế tốt:
+Good design choices:
 
-- Mỗi field nhạy cảm có explicit resolver gọi policy/service.
-- Hoặc service trả **DTO đã được project** chỉ gồm fields caller được phép.
-- Cân nhắc bỏ hẳn field không nên công bố khỏi schema public.
-- Nếu field có thể bị từ chối tùy user, thiết kế GraphQL nullability/error semantics phù hợp.
-- Test truy cập field qua **mọi parent path** và mọi role, không chỉ một query.
+- Give each sensitive field an explicit resolver calling a policy/service.
+- Or have the service return a **projected DTO** containing only fields the caller is permitted to see.
+- Consider omitting fields that should never be public from the public schema altogether.
+- If a field can be denied depending on the user, design GraphQL nullability and error semantics appropriately.
+- Test field access across **every parent path** and every role, not just a single query.
 
-### Field resolver minh họa
+### Illustrative field resolver
 
 ```typescript
 User: {
@@ -311,11 +311,11 @@ User: {
 }
 ```
 
-Cần nêu rõ trong API contract khi một field có thể null do **không có dữ liệu** hoặc do **không có quyền**. Một số sản phẩm muốn trả `FORBIDDEN` error thay vì null; lựa chọn ảnh hưởng UX, GraphQL null propagation và khả năng tiết lộ sự tồn tại của dữ liệu.
+Specify in the API contract when a field may be null due to **missing data** versus **insufficient permissions**. Some products prefer returning a `FORBIDDEN` error instead of null; the choice affects UX, GraphQL null propagation, and whether data existence is disclosed.
 
-## 9. Định nghĩa schema làm ví dụ xuyên suốt
+## 9. Running Example Schema
 
-Giả sử nền tảng quản lý hóa đơn đa tenant:
+Assume a multi-tenant invoicing platform:
 
 ```graphql
 scalar DateTime
@@ -370,25 +370,25 @@ type PageInfo {
 }
 ```
 
-Ở schema này:
+In this schema:
 
-- `invoice(id)` và `node(id)` cần object-level AuthZ.
-- `invoices` và `Customer.invoices` phải lọc theo quyền ngay trong dữ liệu đầu ra.
-- `Invoice.internalNotes`, `Customer.privateEmail`, `User.email` có field-level policy.
-- `approveInvoice` cần business action authorization và state validation.
-- Pagination phải được áp **trên tập đã scope**, tránh rò qua list/filter/cursor.
-- `Customer` được truy cập qua nested field vẫn phải được bảo vệ.
+- `invoice(id)` and `node(id)` require object-level AuthZ.
+- `invoices` and `Customer.invoices` must filter by permissions at the data source.
+- `Invoice.internalNotes`, `Customer.privateEmail`, and `User.email` have field-level policies.
+- `approveInvoice` requires business action authorization and state validation.
+- Pagination must apply **over the already-scoped set**, avoiding leaks through lists, filters, or cursors.
+- `Customer` reached via nested fields must still be protected.
 
-Schema không tự có policies. Chúng phải nằm trong resolver, service, repository, directive middleware **được triển khai và kiểm thử**.
+The schema carries no policies of its own. They must live in **implemented and tested** resolvers, services, repositories, or directive middleware.
 
-## 10. Context chứa principal thế nào cho đáng tin?
+## 10. How to Populate a Trustworthy Principal in Context
 
-GraphQL `context` thường mang thông tin request-level, ví dụ principal, tenant, locale, database connection, per-request loaders và logger.
+GraphQL `context` typically carries request-level information such as principal, tenant, locale, database connection, per-request loaders, and logger.
 
-**Không để client tự viết context**:
+**Never let the client write context**:
 
 ```typescript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 const context = {
   userId: req.body.userId,
   tenantId: req.body.tenantId,
@@ -396,7 +396,7 @@ const context = {
 };
 ```
 
-Thay bằng: middleware xác thực token/session, sau đó tạo principal từ identity đã xác minh.
+Instead, middleware authenticates the token/session and constructs the principal from the verified identity.
 
 ```typescript
 type Principal = {
@@ -422,23 +422,23 @@ function requirePrincipal(ctx: Context): Principal {
 }
 ```
 
-`GraphQLError` đến từ `graphql` package; `DatabaseClient`, `PolicyService`, `RequestLoaders` là interfaces của ứng dụng.
+`GraphQLError` comes from the `graphql` package; `DatabaseClient`, `PolicyService`, and `RequestLoaders` are application interfaces.
 
-**Quy tắc:**
+**Rules:**
 
-1. Validate token/signature, issuer, audience, expiry và session status theo auth stack.
-2. Tạo context phía server, không từ GraphQL variables.
-3. Tenant selection của user phải được kiểm tra dựa trên membership/authorization.
-4. Không sử dụng một mutable singleton context cho nhiều requests.
-5. Tránh log raw token hoặc toàn bộ context có credentials.
-6. Nếu context bị thiếu principal ở resolver yêu cầu quyền, **fail closed**.
-7. Đối với subscriptions/long-lived connections, có chính sách re-auth/revoke riêng.
+1. Validate token/signature, issuer, audience, expiry, and session status per your auth stack.
+2. Construct context server-side, never from GraphQL variables.
+3. User tenant selection must be checked against membership/authorization.
+4. Never share a mutable singleton context across requests.
+5. Avoid logging raw tokens or full contexts containing credentials.
+6. If context lacks a principal in a resolver requiring authentication, **fail closed**.
+7. For subscriptions/long-lived connections, define explicit re-auth/revocation policies.
 
-## 11. Một policy service thay vì tự lặp kiểm tra role rời rạc
+## 11. A Shared Policy Service Instead of Scattered Ad-Hoc Role Checks
 
-Một ứng dụng phát triển có thể có hàng trăm resolvers. Nếu mỗi resolver tự kiểm tra `role === "admin"` hoặc `tenantId` theo cách khác nhau, dễ tạo bypass và khó audit.
+A growing application can have hundreds of resolvers. If each resolver checks `role === "admin"` or `tenantId` differently, bypasses emerge and auditing becomes hard.
 
-Một service chung có thể định nghĩa:
+A shared service can define:
 
 ```typescript
 interface AuthorizationPolicy {
@@ -450,21 +450,21 @@ interface AuthorizationPolicy {
 }
 ```
 
-Quyết định phụ thuộc:
+Decisions depend on:
 
-- Principal identity và tenant membership.
-- Action `read`/`update`/`approve`.
-- Resource ownership, tenant, ACL và status.
-- Business attributes: project, department, assignment hoặc approval state.
-- Chính sách môi trường/feature gate khi thực sự có tác dụng bảo mật.
+- Principal identity and tenant membership.
+- Action: `read`, `update`, `approve`.
+- Resource ownership, tenant, ACL, and status.
+- Business attributes: project, department, assignment, or approval state.
+- Environment/feature-gate policies when they carry security impact.
 
-**Policy service không miễn trừ việc gọi nó.** Nếu một resolver khác truy cập repository trực tiếp và bỏ qua policy, vẫn có lỗ hổng. Một kiến trúc mạnh đưa **scoped data access và authorization** xuống service/repository, đồng thời áp field rules ở GraphQL boundary.
+**Having a policy service does not guarantee it is called.** If another resolver queries a repository directly and bypasses the policy, the vulnerability remains. A strong architecture pushes **scoped data access and authorization** down into services/repositories while enforcing field rules at the GraphQL boundary.
 
-## 12. Default deny và object fetch có scope
+## 12. Default Deny and Scoped Object Fetching
 
-Có hai kiểu thiết kế phổ biến:
+Two common patterns:
 
-**A. Fetch tùy ý rồi kiểm tra:**
+**A. Fetch freely then check:**
 
 ```typescript
 const invoice = await db.invoice.findUnique({ where: { id } });
@@ -474,7 +474,7 @@ if (!invoice || invoice.tenantId !== principal.tenantId) {
 return invoice;
 ```
 
-**B. Fetch trong scope được phép:**
+**B. Fetch within the permitted scope:**
 
 ```typescript
 return db.invoice.findFirst({
@@ -485,19 +485,19 @@ return db.invoice.findFirst({
 });
 ```
 
-B thường giảm khả năng dữ liệu vượt tenant đi sâu vào call stack. Nhưng nếu chính sách phức tạp hơn tenant equality, có thể phải dùng scoped query **và** policy decision riêng.
+Approach B usually reduces the chance of cross-tenant data flowing deeper into the call stack. When policies go beyond tenant equality, you may need both a scoped query **and** an explicit policy decision.
 
-Một số trường hợp authorization phụ thuộc record state cần đọc metadata tối thiểu trước khi quyết định. Khi đó, phương thức `requireAuthorized...` trong service phải giữ data access **nội bộ** và không lộ object chưa được phép ra resolver/response.
+When authorization depends on record state, minimal metadata may need to be read before deciding. In that case, `requireAuthorized...` methods in the service must keep data access **internal** and never expose unauthorized objects to resolvers or responses.
 
-**Default deny:** Nếu không tìm thấy principal, policy không rõ, ACL service unavailable hoặc tenant không khớp, **không tự cho phép**. Cần có handling rõ cho availability mà không mặc định mở rộng quyền.
+**Default deny:** If the principal is missing, policy is indeterminate, the ACL service is unavailable, or tenants do not match, **never allow by default**. Handle availability explicitly without broadening permissions.
 
-## 13. Global IDs và `node(id)`: opaque ID không là mật khẩu
+## 13. Global IDs and `node(id)`: Opaque IDs Are Not Passwords
 
-Một số GraphQL clients sử dụng global IDs, đôi khi mã hóa type và database ID thành Base64, ví dụ một giá trị có ý nghĩa tương tự `Invoice:481`.
+Some GraphQL clients use global IDs, sometimes Base64-encoding type and database ID into values representing something like `Invoice:481`.
 
-**Base64 không mã hóa và không xác thực quyền**. Ngay cả ID ngẫu nhiên cũng không chứng minh caller được đọc object.
+**Base64 is neither encryption nor authorization.** Even a random ID does not prove the caller may read the object.
 
-Ví dụ query:
+Example query:
 
 ```graphql
 query NodeLookup($id: ID!) {
@@ -515,19 +515,19 @@ query NodeLookup($id: ID!) {
 }
 ```
 
-Resolver tổng quát nguy hiểm nếu decode type/id rồi gọi `findById` và trả object ngay.
+A generic resolver is dangerous if it decodes type/id, calls `findById`, and returns the object immediately.
 
-Cách đúng:
+Proper approach:
 
-1. Parse ID theo grammar hẹp; từ chối type/format không hỗ trợ.
-2. Ánh xạ `type` sang **allowlist resolver/service** do server sở hữu.
-3. Tra object trong tenant scope và kiểm tra quyền đọc cho type đó.
-4. Khi field nhạy cảm được chọn, field resolver tiếp tục kiểm tra quyền tương ứng.
-5. Từ chối ID quá dài hoặc malformed; không lấy path/SQL/table name từ raw decoded string.
-6. Tránh tiết lộ sự tồn tại object qua thông báo lỗi khác nhau nếu policy muốn ẩn.
-7. Test cùng object qua `Query.invoice`, `Query.node` và nested routes.
+1. Parse IDs against a narrow grammar; reject unsupported types or formats.
+2. Map `type` through a server-owned **allowlist of resolvers/services**.
+3. Look up the object within tenant scope and verify read permission for that type.
+4. When sensitive fields are selected, field resolvers continue enforcing their corresponding permissions.
+5. Reject overly long or malformed IDs; never derive paths, SQL, or table names from raw decoded strings.
+6. Avoid leaking object existence via distinct error messages if policy requires hiding existence.
+7. Test the same object via `Query.invoice`, `Query.node`, and nested routes.
 
-### Registry khái niệm
+### Conceptual registry
 
 ```typescript
 const nodeLoaders = {
@@ -535,39 +535,39 @@ const nodeLoaders = {
   Customer: loadAuthorizedCustomer
 } as const;
 
-// KHÔNG truy cập database table bằng raw type input.
-// Chỉ dispatch qua registry đã review.
+// NEVER access database tables using raw decoded type input.
+// Dispatch only through a reviewed registry.
 ```
 
-**ID chỉ định danh. Quyền truy cập là một quyết định độc lập.**
+**IDs only identify. Access permission is an independent decision.**
 
-## 14. Tenant isolation phải được áp ở mọi query/relation
+## 14. Tenant Isolation Must Apply to Every Query and Relation
 
-Giả sử tenant A và B đều có invoices.
+Suppose tenants A and B both have invoices.
 
-Một API không an toàn:
+An unsafe API:
 
 ```typescript
 invoices: (_: unknown, args: { first: number }, ctx: Context) =>
   ctx.db.invoice.findMany({ take: args.first });
 ```
 
-Nó trả dữ liệu từ nhiều tenants nếu DB query không tự scope.
+This returns records from multiple tenants if the DB query does not scope them.
 
-Cách tốt hơn:
+Better approach:
 
 ```typescript
 invoices: async (_: unknown, args: { first?: number }, ctx: Context) => {
   const principal = requirePrincipal(ctx);
   const first = validatePageSize(args.first, 20, 50);
 
-  // Scope dựa vào cả tenant và assignment/role.
+  // Scope by both tenant and assignment/role.
   const where = principal.roles.includes("finance")
     ? { tenantId: principal.tenantId }
     : { tenantId: principal.tenantId, assignedUserId: principal.userId };
 
-  // Repository API minh họa: phải trả InvoiceConnection,
-  // lọc theo where TRƯỚC sort/cursor/pagination/count.
+  // Illustrative repository API: returns InvoiceConnection,
+  // filtering by `where` BEFORE sort/cursor/pagination/count.
   return ctx.invoiceRepository.listConnection({
     where,
     first,
@@ -576,18 +576,18 @@ invoices: async (_: unknown, args: { first?: number }, ctx: Context) => {
 }
 ```
 
-Cần kiểm tra thêm:
+Additional checks to verify:
 
-- Caller có quyền **list** loại tài nguyên này không?
-- Tenant có ACL/role filters khác nhau không?
-- Có record “shared with user” và logic union ACL không?
-- Filter do user cung cấp có thể loại bỏ/ghi đè tenant predicate không?
-- Cursor có thể bị thay để lấy dữ liệu tenant khác không?
-- Count/aggregate có scope tương tự không?
+- Is the caller allowed to **list** this resource type?
+- Do tenants have differing ACL/role filters?
+- Are there "shared with user" records requiring union ACL logic?
+- Can user-supplied filters remove or override the tenant predicate?
+- Can cursors be tampered with to read another tenant's data?
+- Do counts and aggregates share the exact same scope?
 
-**Tenant ID trong GraphQL arguments không phải source of truth.** Nếu ứng dụng hỗ trợ chuyển tenant, principal phải được kiểm tra membership trước khi chọn active tenant.
+**A `tenantId` in GraphQL arguments is never the source of truth.** If the app supports switching tenants, the principal's membership must be verified before activating the target tenant.
 
-## 15. List filtering phải diễn ra trước pagination và counting
+## 15. List Filtering Must Happen Before Pagination and Counting
 
 Anti-pattern:
 
@@ -596,29 +596,29 @@ const rows = await db.invoice.findMany({ take: 20 });
 return rows.filter(row => canReadInvoice(principal, row));
 ```
 
-Nó có thể khiến:
+This causes:
 
-- Page thiếu số phần tử và pagination sai.
-- `totalCount` tiết lộ số record ngoài quyền.
-- Cursor tiến qua records không được phép.
-- Bộ nhớ/DB workload tăng khi cố tìm thêm phần tử được phép.
-- Record sorting/search ảnh hưởng đầu ra dù data bị lọc sau đó.
+- Under-filled pages and broken pagination.
+- `totalCount` leaking the count of unauthorized records.
+- Cursors advancing across unauthorized records.
+- Wasted memory/DB work searching for more authorized items.
+- Sorting/searching affected by records filtered out afterward.
 
-**Ưu tiên apply auth scope ngay trong query** trước `ORDER BY`, `LIMIT`, cursor, count và aggregate.
+**Prefer applying auth scope directly inside the query** before `ORDER BY`, `LIMIT`, cursors, counts, and aggregates.
 
 ```text
-Đúng:
+Correct:
 Authorized scope → Business filters → Sort → Pagination → Response
 
-Dễ sai:
+Error-prone:
 All records → Sort → Limit → Filter unauthorized → Response
 ```
 
-Đối với policy rất phức tạp cần post-filter, phải thiết kế một thuật toán paging giữ giới hạn tài nguyên và không tiết lộ counts/cursors ngoài scope; không chỉ thêm `filter` ở cuối.
+For highly complex policies requiring post-filtering, design a paging algorithm that preserves resource bounds and does not leak unauthorized counts or cursors; do not merely tack `.filter()` onto the end.
 
-## 16. Nested resolver không được tin quyền từ parent một cách mù quáng
+## 16. Nested Resolvers Must Not Blindly Trust Parent Permissions
 
-Ví dụ:
+Example:
 
 ```graphql
 query {
@@ -631,7 +631,7 @@ query {
 }
 ```
 
-Ngay cả nếu `customer` được truy cập hợp lệ, caller **không nhất thiết có quyền đọc tất cả invoices của customer**.
+Even when `customer` was legitimately accessed, the caller **does not necessarily have permission to read all of that customer's invoices**.
 
 Anti-pattern:
 
@@ -644,7 +644,7 @@ Customer: {
 }
 ```
 
-Nên bổ sung scope theo tenant và policy của invoices:
+Add tenant scope and invoice policies:
 
 ```typescript
 Customer: {
@@ -665,23 +665,23 @@ Customer: {
 }
 ```
 
-Khi một nested resolver được tái sử dụng qua `node` hoặc một query khác, nó vẫn giữ check. **Không phụ thuộc client đã đi qua root resolver nào trước đó.**
+When a nested resolver is reused via `node` or another query, it keeps its check. **Never rely on which root resolver the client passed through beforehand.**
 
-## 17. Relation edges có thể lộ thông tin ngay cả khi field bị null
+## 17. Relation Edges Can Leak Info Even When Fields Are Null
 
-Một application có thể trả `customer { invoices { id } }` hoặc counts `customer { invoiceCount }`.
+An application might return `customer { invoices { id } }` or counts like `customer { invoiceCount }`.
 
-Dù trường nhạy cảm `totalAmount` bị ẩn, caller có thể học:
+Even if sensitive fields like `totalAmount` are hidden, the caller can still learn:
 
-- Có bao nhiêu hóa đơn.
-- Những IDs nào tồn tại.
-- Status của business process.
-- Thời điểm tài liệu được tạo.
-- Liên hệ giữa user và organization.
+- How many invoices exist.
+- Which IDs exist.
+- Business process status.
+- When documents were created.
+- Associations between users and organizations.
 
-**Authorization cần xét chính các edges, counts và metadata** chứ không chỉ raw PII.
+**Authorization must evaluate edges, counts, and metadata**, not only raw PII.
 
-Ví dụ:
+Example:
 
 ```graphql
 query {
@@ -692,11 +692,11 @@ query {
 }
 ```
 
-Nếu caller không được liệt kê invoices, cả `invoiceCount` cũng không nên lấy từ **all records** rồi trả số chính xác. Các aggregation resolvers thường bị bỏ sót khi review BOLA.
+If the caller is not allowed to list invoices, `invoiceCount` must not be computed from **all records** and returned accurately either. Aggregation resolvers are frequently overlooked during BOLA reviews.
 
-## 18. Mutations: quyền đọc khác quyền sửa, và input không được mass assign
+## 18. Mutations: Read Permission Differs from Edit Permission, and Inputs Must Not Mass Assign
 
-Ví dụ:
+Example:
 
 ```graphql
 mutation UpdateNote($id: ID!, $note: String!) {
@@ -707,25 +707,25 @@ mutation UpdateNote($id: ID!, $note: String!) {
 }
 ```
 
-Một người có quyền đọc hóa đơn **không mặc định** được sửa ghi chú. Resolver phải xác minh:
+Someone allowed to read an invoice is **not automatically** allowed to edit notes. The resolver must verify:
 
-- Caller được phép `invoice:edit_note`.
-- Invoice thuộc tenant/ACL hợp lệ.
-- Business state cho phép chỉnh sửa.
-- `note` có type, length, content policy.
-- Không cho client ghi tùy ý fields như `tenantId`, `approvedBy`, `status`.
+- The caller has `invoice:edit_note`.
+- The invoice belongs to a valid tenant/ACL.
+- Business state permits editing.
+- `note` satisfies type, length, and content policies.
+- Clients cannot write arbitrary fields like `tenantId`, `approvedBy`, or `status`.
 
 Anti-pattern:
 
 ```typescript
-// KHÔNG NÊN: mass assignment từ GraphQL input.
+// DO NOT DO THIS: mass assignment from GraphQL input.
 await db.invoice.update({
   where: { id },
   data: args.input
 });
 ```
 
-Hướng tốt hơn:
+Better approach:
 
 ```typescript
 await ctx.invoiceService.updateNote({
@@ -735,38 +735,38 @@ await ctx.invoiceService.updateNote({
 });
 ```
 
-`invoiceService.updateNote` phải kiểm tra quyền **trong transaction/mutation workflow** hoặc dùng một update có điều kiện đủ để giảm TOCTOU; không để resolver là lớp bảo vệ duy nhất nếu service có nhiều callers.
+`invoiceService.updateNote` must check permissions **within the transaction/mutation workflow** or use a sufficiently conditional update to mitigate TOCTOU; do not leave the resolver as the sole guard if the service has other callers.
 
-## 19. Role-based, attribute-based và relationship-based authorization
+## 19. Role-Based, Attribute-Based, and Relationship-Based Authorization
 
-Không phải ứng dụng nào cũng phù hợp check role đơn giản.
+Not every application fits simple role checks.
 
-| Mô hình | Quyết định dựa trên | Ví dụ |
+| Model | Decision based on | Example |
 | --- | --- | --- |
-| **RBAC** | Role của principal | Role finance được approve |
-| **ABAC** | Thuộc tính subject/resource/context | Tenant + status + department |
-| **ReBAC** | Mối quan hệ giữa subject và object | Member của project được đọc file |
-| **Ownership** | Chủ sở hữu tài nguyên | Creator được sửa draft của mình |
-| **Capability/delegation** | Quyền được cấp có scope và TTL | Link chia sẻ có thời hạn |
+| **RBAC** | Principal's role | Finance role may approve |
+| **ABAC** | Subject/resource/context attributes | Tenant + status + department |
+| **ReBAC** | Relationship between subject and object | Project member may read file |
+| **Ownership** | Resource owner | Creator may edit their own draft |
+| **Capability/delegation** | Scoped, TTL-bounded grant | Time-limited share link |
 
-Một policy hỗn hợp có thể là:
+A hybrid policy might look like:
 
 ```text
-allow invoice:read khi:
+allow invoice:read when:
     principal.tenant_id == invoice.tenant_id
-    và (
-        principal có role finance
-        hoặc principal được assignment đến invoice
-        hoặc principal có share permission hợp lệ
+    and (
+        principal has role finance
+        or principal is assigned to invoice
+        or principal holds a valid share permission
     )
-    và invoice không thuộc trạng thái bị khóa theo policy
+    and invoice is not in a policy-locked state
 ```
 
-**Không cần đưa toàn bộ logic RBAC/ABAC vào từng resolver.** Resolver nên gọi một service policy nhất quán, được kiểm thử cho từng action, resource và principal.
+**Do not scatter full RBAC/ABAC logic inside every resolver.** Resolvers should invoke a consistent, unit-tested policy service for each action, resource, and principal.
 
-## 20. Aliases: một operation có thể thử nhiều object IDs
+## 20. Aliases: One Operation Can Probe Many Object IDs
 
-GraphQL hỗ trợ aliases cho cùng field:
+GraphQL supports aliases on the same field:
 
 ```graphql
 query CheckSeveralObjects {
@@ -776,24 +776,24 @@ query CheckSeveralObjects {
 }
 ```
 
-Nếu resolver `invoice` đã có AuthZ theo từng object, các aliases vẫn bị chặn đúng. Nhưng nếu ứng dụng chỉ kiểm tra một biến `invoiceId` ở middleware trước request hoặc chỉ nhìn operation name, những lựa chọn khác có thể bị bỏ qua.
+If the `invoice` resolver enforces AuthZ per object, aliases are blocked properly. However, if the app only inspects a single `invoiceId` variable in pre-request middleware or checks only the operation name, additional selections can slip past.
 
-**Quy tắc:** Quyền không được kiểm tra theo assumption “một HTTP request chỉ truy cập một object”. Một document có thể chứa nhiều aliases, fragments và nested selections; **mọi đường truy cập đến tài nguyên** cần policy.
+**Rule:** Permissions must never be checked under the assumption that "one HTTP request accesses one object". A document can hold many aliases, fragments, and nested selections; **every access path to a resource** requires policy enforcement.
 
-### Aliases không phải bypass tự động
+### Aliases are not an automatic bypass
 
-Aliases là tính năng hợp lệ. Rủi ro xuất hiện khi AuthZ chỉ ở root/wrapper sai chỗ hoặc khi aliases được dùng để tăng số lần gọi dữ liệu. Vì vậy cần đồng thời:
+Aliases are a valid feature. Risk arises when AuthZ is placed in the wrong root/wrapper or when aliases amplify data queries. Therefore combine:
 
-- Authorization trong resolvers/services.
-- Cost analysis và giới hạn aliases/fields/operations.
-- Rate limit theo caller/tenant.
-- Audit phù hợp khi một request chứa nhiều hành động.
+- Authorization inside resolvers/services.
+- Cost analysis and alias/field/operation limits.
+- Rate limits per caller/tenant.
+- Appropriate auditing when a single request performs many actions.
 
-**Đừng khắc phục bằng cách vô hiệu mọi aliases nếu sản phẩm cần chúng** mà bỏ qua lỗi authorization gốc.
+**Do not "fix" this by disabling aliases if the product needs them** while leaving the underlying authorization flaw unpatched.
 
-## 21. Fragments và type conditions: bảo vệ field dù được chọn gián tiếp
+## 21. Fragments and Type Conditions: Protecting Fields Even When Selected Indirectly
 
-GraphQL fragments có thể yêu cầu cùng trường qua nhiều chỗ:
+GraphQL fragments can request the same field across multiple locations:
 
 ```graphql
 fragment ConfidentialInvoiceFields on Invoice {
@@ -809,11 +809,11 @@ query Example($id: ID!) {
 }
 ```
 
-Một cách bảo vệ sai là xem tên field trong text query hoặc blacklist một đoạn ký tự. Client có thể dùng fragments, aliases, inline fragments và operation khác.
+A flawed defense is scanning raw query text for field names or blacklisting substrings. Clients can use fragments, aliases, inline fragments, and alternate operations.
 
-**Nên kiểm tra quyền ở resolver của `Invoice.internalNotes`** và, khi cần, ở service đọc giá trị nhạy cảm, bất kể field được chọn theo cú pháp nào.
+**Enforce permissions in the `Invoice.internalNotes` resolver** and, where needed, in the service reading sensitive values, regardless of the syntax used to select the field.
 
-Với interfaces/unions:
+With interfaces/unions:
 
 ```graphql
 query {
@@ -824,22 +824,22 @@ query {
 }
 ```
 
-Mỗi concrete type field cần policy riêng; logic search/result filtering cũng cần scope. Fragment chỉ thay **cách chọn fields**, không tạo quyền.
+Each concrete type's fields need their own policy; search/result filtering logic must also be scoped. Fragments only change **how fields are selected**, never granting permissions.
 
-## 22. DataLoader: hiệu năng và rủi ro cache cross-user
+## 22. DataLoader: Performance and Cross-User Cache Risk
 
-DataLoader thường gom nhiều lần tải object thành một batch và cache kết quả để giảm N+1 queries. Nhưng cache sai scope có thể rò dữ liệu:
+DataLoader typically batches object loads and caches results to reduce N+1 queries. However, a mis-scoped cache can leak data:
 
 ```typescript
-// KHÔNG NÊN: singleton loader toàn ứng dụng, chỉ cache theo ID.
+// DO NOT DO THIS: app-wide singleton loader caching solely by ID.
 const invoiceLoader = new DataLoader(ids =>
   db.invoice.findMany({ where: { id: { in: [...ids] } } })
 );
 ```
 
-Nếu kết quả được cache theo `id` mà không gắn principal/tenant/permission, một user có quyền cao có thể làm cache chứa object rồi user khác nhận lại object đó.
+If results are cached by `id` without binding principal/tenant/permissions, a high-privilege user can populate the cache with an object that another user subsequently receives.
 
-### Thiết kế loader per request
+### Per-request loader design
 
 ```typescript
 function createRequestLoaders(
@@ -856,8 +856,8 @@ function createRequestLoaders(
           }
         });
 
-        // Tenant scope chưa đủ cho staff chỉ xem invoice được giao.
-        // Áp thêm policy object trên batch trước khi cache kết quả.
+        // Tenant scope alone is insufficient for staff limited to assigned invoices.
+        // Apply object-level policy on the batch before caching results.
         const permitted = rows.filter(row => canReadInvoice(principal, row));
         const byId = new Map(permitted.map(row => [row.id, row]));
         return ids.map(id => byId.get(id) ?? null);
@@ -867,30 +867,30 @@ function createRequestLoaders(
 }
 ```
 
-Các interfaces là của ứng dụng; `DataLoader` đến từ thư viện `dataloader`. Trong callback, **kết quả phải trả đúng thứ tự keys** và có placeholder cho ID không tồn tại/không được phép, vì batch query của DB không bảo đảm thứ tự.
+These interfaces belong to the application; `DataLoader` comes from the `dataloader` library. In the callback, **results must be returned in the exact key order** with placeholders for missing or unauthorized IDs, because DB batch queries do not guarantee order.
 
-**Per-request scope** giảm nguy cơ cross-user cache, nhưng:
+**Per-request scope** reduces cross-user cache risk, yet note:
 
-- Nếu context của một request hỗ trợ chuyển tenant/impersonation, cần invalidate/rebuild loader đúng principal.
-- Record có thể còn bị hạn chế bởi ACL ngoài tenant equality.
-- Loader batch service có thể cần permission-filtering per object.
-- Cache có thể chứa data trước mutation; cần invalidate/clear phù hợp.
-- Không dùng shared Redis cache theo `id` cho dữ liệu đã projection theo quyền, trừ khi cache key và access policy bao quát principal/scope.
+- If a single request context supports tenant switching or impersonation, invalidate/rebuild loaders for the active principal.
+- Records may still be restricted by ACLs beyond tenant equality.
+- Batch loader services may need per-object permission filtering.
+- Caches may hold stale data before a mutation; invalidate/clear appropriately.
+- Never use a shared Redis cache keyed only by `id` for permission-projected data, unless cache keys and access policies encompass principal and scope.
 
-**DataLoader giải bài toán N+1, không phải authorization engine.**
+**DataLoader solves N+1, not authorization.**
 
-## 23. DataLoader trả object nội bộ: phải kiểm tra field-level policy
+## 23. DataLoader Returning Internal Objects: Check Field-Level Policy
 
-Giả sử loader nạp toàn bộ DB record có `internalNotes`, `secretTags` và `customerEmail`. Dù `Query.invoice` có tenant check, một default field resolver có thể trả các thuộc tính đó nếu schema expose.
+Suppose a loader fetches a full DB record containing `internalNotes`, `secretTags`, and `customerEmail`. Even if `Query.invoice` checks tenant, a default field resolver can expose those properties if exposed in the schema.
 
-Tùy thiết kế:
+Design options:
 
-1. **DTO projection:** loader chỉ đọc fields an toàn cho phần lớn callers; fields nhạy cảm có loader riêng với AuthZ.
-2. **Explicit field resolver:** có `Invoice.internalNotes` gọi policy và nạp riêng nếu được phép.
-3. **Policy-aware data service:** trả model/projection phù hợp principal và action.
-4. **Data classification:** không gửi secrets vào GraphQL context nếu không cần.
+1. **DTO projection:** the loader fetches only fields safe for most callers; sensitive fields use a dedicated loader with AuthZ.
+2. **Explicit field resolver:** `Invoice.internalNotes` checks policy and loads separately if permitted.
+3. **Policy-aware data service:** returns models/projections tailored to the principal and action.
+4. **Data classification:** avoid placing secrets into GraphQL context objects unnecessarily.
 
-Ví dụ:
+Example:
 
 ```typescript
 Invoice: {
@@ -908,11 +908,11 @@ Invoice: {
 }
 ```
 
-**Repository method cũng phải giữ scope** nếu được dùng ở nơi khác. Nếu permission có thể thay giữa lúc check và read, cần xem yêu cầu transaction/snapshot hoặc backend-enforced policy tương ứng.
+**The repository method must also keep its scope** if called elsewhere. If permissions can change between check and read, consider transaction/snapshot requirements or backend-enforced policies.
 
-## 24. GraphQL variables giúp dữ liệu tách khỏi GraphQL document, nhưng không tự chống SQL injection
+## 24. GraphQL Variables Separate Data from the GraphQL Document, Not SQL Injection
 
-Một GraphQL request có thể gửi:
+A GraphQL request can send:
 
 ```graphql
 query SearchInvoices($term: String!) {
@@ -923,10 +923,10 @@ query SearchInvoices($term: String!) {
 }
 ```
 
-Variables là cách truyền values thay vì tạo GraphQL document bằng string concatenation. Tuy nhiên resolver vẫn có thể nối `term` vào SQL:
+Variables pass values instead of building GraphQL documents via string concatenation. Yet a resolver can still concatenate `term` into SQL:
 
 ```typescript
-// KHÔNG AN TOÀN: GraphQL variable không bảo vệ SQL string.
+// UNSAFE: GraphQL variable does not protect the SQL string.
 const sql =
   "SELECT id, number FROM invoices WHERE number LIKE '%" +
   args.term +
@@ -934,7 +934,7 @@ const sql =
 return db.unsafeQuery(sql);
 ```
 
-### Hướng đúng: bind parameters ở data sink
+### Right direction: bind parameters at the data sink
 
 ```typescript
 const term = validateSearchTerm(args.term);
@@ -947,13 +947,13 @@ const rows = await db.query(
 );
 ```
 
-Cú pháp `$1`/`$2`/`$3` minh họa driver SQL hỗ trợ positional binding, ví dụ PostgreSQL; API `db.query` là giả định. Trong SQL `LIKE`, dấu `%` và `_` vẫn là **wildcard semantics**: nếu mục tiêu là tìm **literal substring**, cần escape LIKE metacharacters đúng database dialect và dùng `ESCAPE` theo driver. Binding chống **SQL syntax injection** nhưng không tự bảo đảm logic tìm kiếm đúng.
+`$1`/`$2`/`$3` syntax illustrates SQL drivers supporting positional binding, such as PostgreSQL; the `db.query` API is hypothetical. In SQL `LIKE`, `%` and `_` keep **wildcard semantics**: if the goal is searching a **literal substring**, escape LIKE metacharacters per database dialect and use `ESCAPE` as supported by the driver. Binding prevents **SQL syntax injection**, not incorrect search logic.
 
-**GraphQL schema validation ≠ parameterization của SQL/NoSQL/LDAP/OS command.** Mỗi interpreter phía sau phải có phòng vệ theo ngữ cảnh.
+**GraphQL schema validation ≠ SQL/NoSQL/LDAP/OS command parameterization.** Each downstream interpreter needs context-appropriate defenses.
 
-## 25. Filter/sort inputs: không lấy tên cột hoặc field DB từ raw GraphQL arguments
+## 25. Filter/Sort Inputs: Never Take DB Column or Field Names from Raw GraphQL Arguments
 
-Ví dụ:
+Example:
 
 ```graphql
 query {
@@ -963,14 +963,14 @@ query {
 }
 ```
 
-Một anti-pattern là:
+An anti-pattern:
 
 ```typescript
-// KHÔNG NÊN cho user chọn cột/raw ORDER BY expression.
+// DO NOT let users pick raw column or ORDER BY expressions.
 const sql = "SELECT * FROM invoices ORDER BY " + args.sortBy;
 ```
 
-SQL parameters không dùng trực tiếp để bind **column identifiers** trong `ORDER BY`. Với GraphQL, dùng enum và mapping constant:
+SQL parameters cannot directly bind **column identifiers** in `ORDER BY`. In GraphQL, use enums and constant mappings:
 
 ```graphql
 enum InvoiceSortField {
@@ -1004,15 +1004,15 @@ function buildTrustedSort(field: keyof typeof SORT_COLUMNS,
 }
 ```
 
-Chỉ đưa `buildTrustedSort` output từ **server-owned maps** vào SQL syntax, và phải kết hợp tenant predicate/limit bindings như mục 24. Tùy ORM, ưu tiên API sort typed thay vì xây raw SQL.
+Insert only `buildTrustedSort` output from **server-owned maps** into SQL syntax, and combine with tenant predicate and limit bindings as in Section 24. Depending on the ORM, prefer typed sort APIs over building raw SQL.
 
 ### NoSQL/ORM
 
-Đừng chép raw GraphQL input object thẳng vào NoSQL query operators hoặc ORM `where` nếu input có thể chứa `$ne`, `$or`, nested operator objects, hoặc những field không được lọc. **Project từng field hợp lệ**, kiểm soát operator, limit và tenant predicate tại repository.
+Never copy raw GraphQL input objects directly into NoSQL query operators or ORM `where` clauses if input can contain `$ne`, `$or`, nested operator objects, or unallowed fields. **Project each valid field**, and control operators, limits, and tenant predicates in the repository.
 
-## 26. GraphQL input object và mass assignment ở mutations
+## 26. GraphQL Input Objects and Mass Assignment in Mutations
 
-Một schema có input object:
+A schema with an input object:
 
 ```graphql
 input UpdateInvoiceInput {
@@ -1023,9 +1023,9 @@ input UpdateInvoiceInput {
 }
 ```
 
-Nếu server trực tiếp đưa toàn input vào ORM update, client có thể thử thay `status`, `tenantId` hoặc trường privileged dù UI không hiển thị chúng.
+If the server passes the entire input straight into an ORM update, clients can attempt to change `status`, `tenantId`, or privileged fields even if the UI hides them.
 
-**Tốt hơn:** Thiết kế input theo **ý định nghiệp vụ**.
+**Better:** Design inputs around **business intent**.
 
 ```graphql
 input UpdateInvoiceNoteInput {
@@ -1038,7 +1038,7 @@ type Mutation {
 }
 ```
 
-Resolver/service map hẹp:
+Narrow resolver/service mapping:
 
 ```typescript
 const input = args.input;
@@ -1052,31 +1052,31 @@ return ctx.invoiceService.updateNoteAuthorized({
 });
 ```
 
-**Chỉ giảm field trong schema chưa đủ.** Service phải bảo vệ trạng thái/owner/tenant và các callers khác, đặc biệt khi dùng REST/batch job gọi cùng chức năng.
+**Trimming fields in the schema alone is not enough.** The service must guard state, owner, tenant, and other callers, especially when REST endpoints or batch jobs invoke the same logic.
 
-## 27. Authorization của mutations cần an toàn với concurrency
+## 27. Mutation Authorization Must Be Concurrency-Safe
 
-Một pattern dễ có race:
+A race-prone pattern:
 
 ```text
-T1: Resolver đọc Invoice.status = DRAFT
-T1: Resolver kiểm tra caller được approve
-T2: Request khác đổi owner/status hoặc revoke membership
-T1: Resolver cập nhật status = APPROVED
+T1: Resolver reads Invoice.status = DRAFT
+T1: Resolver checks caller may approve
+T2: Another request changes owner/status or revokes membership
+T1: Resolver updates status = APPROVED
 ```
 
-Nếu policy phụ thuộc trạng thái hiện thời hoặc tenant membership, cần bảo vệ **time-of-check/time-of-use (TOCTOU)**.
+When policy depends on current state or tenant membership, protect against **time-of-check/time-of-use (TOCTOU)**.
 
-Các hướng:
+Approaches:
 
-- Đọc/check/update trong transaction với isolation phù hợp.
-- Dùng **conditional update** gắn `tenant_id`, `status` và version/optimistic lock.
-- Lặp lại kiểm tra policy gần thời điểm commit khi cần.
-- Database row-level security hoặc constraints như lớp bổ sung khi phù hợp.
-- Side effects (email/payment/webhook) chỉ chạy sau commit hoặc qua outbox được cấp quyền.
-- Idempotency và state machine validation.
+- Read/check/update inside a transaction with appropriate isolation.
+- Use **conditional updates** binding `tenant_id`, `status`, and version/optimistic lock.
+- Re-check policy close to commit time when necessary.
+- Use database row-level security or constraints as an additional layer where appropriate.
+- Run side effects (emails/payments/webhooks) only after commit or through an authorized outbox.
+- Enforce idempotency and state-machine validation.
 
-### SQL conditional update (khái niệm)
+### SQL conditional update (conceptual)
 
 ```sql
 UPDATE invoices
@@ -1088,11 +1088,11 @@ WHERE id = :invoice_id
 RETURNING id, tenant_id, status, version;
 ```
 
-Đây là một phần của solution, không tự thể hiện đầy đủ RBAC: quyền approve vẫn phải được xác định từ principal và policy, không chỉ tenant match.
+This is part of the solution, not full RBAC on its own: approval rights must still be verified from principal and policy, not solely tenant matching.
 
-## 28. Pagination, cursors và counts không được rò scope
+## 28. Pagination, Cursors, and Counts Must Not Leak Scope
 
-Một số GraphQL APIs dùng Relay-style connections:
+Some GraphQL APIs use Relay-style connections:
 
 ```graphql
 query {
@@ -1103,30 +1103,30 @@ query {
 }
 ```
 
-Cần lưu ý:
+Key considerations:
 
-- `first` phải có max; không tin unbounded user value.
-- Cursor phải được parse/validate, không ghép vào SQL.
-- **Cursor không phải authentication token** và có thể được client sửa/nhìn thấy.
-- Mọi query dùng cursor phải kèm tenant/ACL scope.
-- `totalCount`/aggregates phải đếm trong authorized scope.
-- Sorting phải ổn định và deterministic cho pagination.
-- Không encode dữ liệu nhạy cảm vào cursor có thể giải mã được nếu API không muốn lộ.
-- Nếu cursor có chữ ký để chống tamper, vẫn không bỏ AuthZ.
-- Tránh leak qua pageInfo từ dataset ngoài quyền.
+- `first` must have a maximum; never trust unbounded user values.
+- Cursors must be parsed and validated, never concatenated into SQL.
+- **Cursors are not authentication tokens** and can be inspected or modified by clients.
+- Every cursor-based query must include tenant/ACL scope.
+- `totalCount` and aggregates must count only within the authorized scope.
+- Sorting must be stable and deterministic for pagination.
+- Do not encode sensitive data into decodable cursors if the API intends to keep it hidden.
+- Even if cursors are signed against tampering, never skip AuthZ.
+- Avoid leaking info via `pageInfo` from an unauthorized dataset.
 
-### Sai ở thứ tự
+### Ordering error
 
 ```text
 Bad: all invoices → global cursor → pagination → tenant filter
 Good: authorized invoices → business filters → cursor/pagination
 ```
 
-Nếu cần hỗ trợ sharing giữa tenants, policy phải quyết định allowed set trước khi counting/paging.
+When cross-tenant sharing must be supported, policy must determine the allowed set before counting or paging.
 
-## 29. Error handling: lỗi GraphQL có thể tiết lộ tồn tại tài nguyên
+## 29. Error Handling: GraphQL Errors Can Reveal Resource Existence
 
-Một server có thể trả:
+A server might return:
 
 ```json
 {
@@ -1141,37 +1141,37 @@ Một server có thể trả:
 }
 ```
 
-GraphQL errors có cấu trúc riêng; một response HTTP có thể mang status 200 khi execution xảy ra errors, tùy server/protocol/config. **Tests phải kiểm tra `data` và `errors`**, không chỉ status HTTP.
+GraphQL errors have their own structure; an HTTP response can carry status 200 even when execution errors occur, depending on server/protocol/config. **Tests must inspect `data` and `errors`**, not only HTTP status.
 
-Cân nhắc:
+Considerations:
 
-- Với object lookup ngoài quyền, trả `null`/`NOT_FOUND` có thể tránh lộ object existence nếu policy cần.
-- Với field có quyền khác, có thể trả null hoặc `FORBIDDEN` có kiểm soát.
-- Không trả raw stack trace, DB query, SQL errors, internal role names hoặc object owner ID.
-- Lỗi không được tự tiết lộ data qua `extensions`, `originalError` hoặc logging middleware.
-- Giữ correlation ID an toàn và audit denied decisions trong structured logs.
-- Không sử dụng lỗi thật chi tiết để client suy trạng thái giao dịch nhạy cảm nếu có thể tránh.
+- For unauthorized object lookups, returning `null`/`NOT_FOUND` can prevent leaking object existence if policy requires it.
+- For fields with distinct permissions, returning null or a controlled `FORBIDDEN` may fit.
+- Never return raw stack traces, DB queries, SQL errors, internal role names, or object owner IDs.
+- Errors must not leak data via `extensions`, `originalError`, or logging middleware.
+- Preserve safe correlation IDs and audit denied decisions in structured logs.
+- Avoid using detailed real errors that let clients infer sensitive transaction states where avoidable.
 
 ### GraphQL nullability
 
-Nếu một field khai báo `String!` nhưng resolver trả `null` do thiếu quyền, GraphQL có thể phát sinh error và **null propagation lên parent**, có thể làm mất nhiều phần dữ liệu hơn dự định. Thiết kế field sensitivity và nullability từ đầu; không chỉ thêm `return null` vào field non-null rồi bỏ qua response behavior.
+If a field is declared `String!` yet the resolver returns `null` due to missing permissions, GraphQL raises an error and performs **null propagation up to the parent**, potentially wiping out more data than intended. Design field sensitivity and nullability upfront; never just drop `return null` into a non-null field without verifying response behavior.
 
-## 30. Introspection và schema visibility không phải AuthZ
+## 30. Introspection and Schema Visibility Are Not AuthZ
 
-GraphQL introspection cho phép client xem schema/type/field information khi server cho phép. Điều này hữu ích cho tooling, nhưng không phải bảo vệ quyền dữ liệu.
+GraphQL introspection lets clients inspect schema, type, and field metadata when enabled by the server. This is useful for tooling, not data authorization.
 
-**Ngay cả khi tắt introspection ở production**, client có thể:
+**Even with introspection disabled in production**, a client can:
 
-- Biết field names từ frontend bundle, docs hoặc introspection trước đó.
-- Dùng persisted operations đã được chấp nhận.
-- Thử queries dựa trên schema đã biết.
-- Gọi nested fields qua nhiều đường khác nhau.
+- Learn field names from frontend bundles, docs, or earlier introspection.
+- Use approved persisted operations.
+- Probe queries based on known schemas.
+- Call nested fields across alternate paths.
 
-**Không thể coi giấu tên field là authorization.** Để bảo vệ thông tin nhạy cảm, field resolver/service phải kiểm tra quyền hoặc field không được nằm trong public schema. Có thể kiểm soát introspection theo môi trường/chính sách sản phẩm, nhưng nó không thay thực thi AuthZ.
+**Hiding field names cannot be treated as authorization.** To protect sensitive data, field resolvers/services must check permissions or omit the field from the public schema. Introspection can be gated per environment/product policy, but it never replaces AuthZ enforcement.
 
-## 31. Directives như `@auth`: chỉ hữu ích nếu thực thi thật
+## 31. Directives Like `@auth`: Useful Only If Actually Executed
 
-Một schema có thể khai báo custom directive:
+A schema may declare a custom directive:
 
 ```graphql
 directive @requiresRole(role: String!) on FIELD_DEFINITION
@@ -1182,23 +1182,23 @@ type Mutation {
 }
 ```
 
-**Directive declaration không tự tạo kiểm tra quyền.** Server phải có implementation hợp lệ áp policy vào execution path, hoặc build-time schema transform/wrapper.
+**A directive declaration does not automatically enforce permissions.** The server must wire a valid implementation into the execution path or use a build-time schema transform/wrapper.
 
-Các tình huống dễ sai:
+Common failure modes:
 
-1. Directive chỉ check role mà bỏ qua **resource-level AuthZ**.
-2. Field từ nested relation không được wrapper.
-3. Directive chạy sau resolver đã đọc dữ liệu/side effect.
-4. Field inherited/interface/federated bị bỏ qua do schema composition.
-5. Resolver ở framework khác không áp chung directive implementation.
-6. Developer thêm field mới nhưng quên directive.
-7. Query/mutation được xử lý ở một gateway khác không chạy directive.
+1. Directive checks role only, ignoring **resource-level AuthZ**.
+2. Fields on nested relations are not wrapped.
+3. Directive runs after the resolver already read data or triggered side effects.
+4. Inherited/interface/federated fields are skipped during schema composition.
+5. Resolvers in another framework omit the directive implementation.
+6. A developer adds a new field and forgets the directive.
+7. Queries/mutations pass through another gateway that does not execute the directive.
 
-**Defense-in-depth:** Directive/middleware có thể là lớp enforcement tiện lợi, nhưng **service-level policy** vẫn cần bảo vệ các đường gọi từ GraphQL, REST, jobs và event consumers.
+**Defense-in-depth:** Directives/middleware can be convenient enforcement layers, but **service-level policies** must still guard calls arriving from GraphQL, REST, background jobs, and event consumers.
 
-## 32. Persisted queries không thay authorization
+## 32. Persisted Queries Do Not Replace Authorization
 
-**Persisted queries** hoặc operation allowlists giới hạn những documents được phép thực thi, giúp kiểm soát attack surface và query cost. Nhưng một document được allowlist vẫn nhận variables:
+**Persisted queries** or operation allowlists restrict which documents may execute, helping limit attack surface and query cost. However, an allowlisted document still accepts variables:
 
 ```graphql
 query ApprovedOperation($id: ID!) {
@@ -1206,19 +1206,19 @@ query ApprovedOperation($id: ID!) {
 }
 ```
 
-Nếu caller thay `$id` thành ID của tenant khác, **operation document vẫn được phép**. Do đó:
+If the caller swaps `$id` for another tenant's ID, **the operation document is still allowed**. Therefore:
 
-- Kiểm tra principal/tenant/object/field ở resolvers.
-- Validate variables, IDs, page sizes và business constraints.
-- Có per-operation cost/role restrictions khi cần.
-- Không coi SHA hash của query là chứng chỉ user có quyền.
-- Khi client có nhiều vai trò, allowlist cũng phải áp policy phù hợp.
+- Check principal/tenant/object/field in resolvers.
+- Validate variables, IDs, page sizes, and business constraints.
+- Enforce per-operation cost/role restrictions as needed.
+- Never treat a query's SHA hash as proof the user is authorized.
+- When clients span multiple roles, the allowlist must also enforce role-appropriate policies.
 
-Persisted queries là **quản lý tài liệu truy vấn**, không phải object-level authorization.
+Persisted queries govern **which query documents exist**, not object-level authorization.
 
-## 33. Query depth/complexity và authorization là hai trục riêng
+## 33. Query Depth/Complexity and Authorization Are Separate Axes
 
-Một người dùng chỉ được đọc tài nguyên của mình vẫn có thể gửi một query hợp lệ nhưng quá tốn tài nguyên:
+A user permitted to read only their own resources can still send a valid yet prohibitively expensive query:
 
 ```graphql
 query {
@@ -1238,33 +1238,33 @@ query {
 }
 ```
 
-Rủi ro bao gồm:
+Risks include:
 
 - N+1 DB queries.
-- CPU/memory/IO quá cao.
-- GraphQL aliases tăng số field executions.
-- Depth recursion hoặc nhiều fragments.
-- List cardinality lớn, pagination không bị giới hạn.
-- Expensive aggregations hoặc search terms.
-- Repeated authorization service calls cũng gây DoS khi không có budget.
+- Excessive CPU/memory/I/O.
+- GraphQL aliases multiplying field executions.
+- Deep recursion or heavy fragment reuse.
+- Large list cardinality and unbounded pagination.
+- Expensive aggregations or search terms.
+- Repeated authorization service calls themselves causing DoS without a budget.
 
-Phòng vệ:
+Defenses:
 
-1. Max depth/cost được kiểm tra trước execution.
-2. Hạn mức `first`/`limit` và tổng nodes returned.
-3. Batching/DataLoader per request, không bỏ AuthZ.
-4. Rate/concurrency limit theo user/tenant/operation.
-5. Timeouts và cancellation phù hợp với DB/network clients.
-6. Persisted operations cho những clients cần kiểm soát chặt.
-7. Metrics per resolver/cost và alerts cho bất thường.
+1. Check max depth/cost before execution.
+2. Bound `first`/`limit` and total returned nodes.
+3. Use per-request batching/DataLoader without skipping AuthZ.
+4. Rate/concurrency limits per user/tenant/operation.
+5. Appropriate timeouts and cancellation on DB/network clients.
+6. Persisted operations for clients needing tighter controls.
+7. Per-resolver/cost metrics and anomaly alerts.
 
-**Giới hạn complexity không sửa IDOR**, cũng như AuthZ đúng không tự ngăn DoS.
+**Complexity limits do not fix IDOR**, just as correct AuthZ does not automatically prevent DoS.
 
-## 34. Subscriptions: quyền tại kết nối, đăng ký và thời điểm sự kiện
+## 34. Subscriptions: Permissions at Connection, Subscription, and Event Time
 
-GraphQL subscriptions cho phép gửi dữ liệu liên tục qua WebSocket hoặc cơ chế khác.
+GraphQL subscriptions push continuous updates over WebSockets or other transports.
 
-Ví dụ:
+Example:
 
 ```graphql
 subscription InvoiceUpdates($invoiceId: ID!) {
@@ -1276,30 +1276,30 @@ subscription InvoiceUpdates($invoiceId: ID!) {
 }
 ```
 
-Kiểm tra một lần lúc handshake có thể không đủ:
+Checking once during the handshake can be insufficient:
 
-- User có thể bị revoke role/tenant membership trong khi kết nối còn sống.
-- Invoice đổi owner/tenant hoặc bị xóa.
-- Subscription filter do user chọn có thể subscribe object ngoài quyền.
-- Message payload có fields nhạy cảm cần policy.
-- Shared pub/sub topic có thể trộn events giữa tenants.
-- Connection re-authentication và token expiry cần định nghĩa.
+- A user's role or tenant membership may be revoked while the connection stays open.
+- An invoice may change owner/tenant or be deleted.
+- User-chosen subscription filters might subscribe to unauthorized objects.
+- Message payloads may hold sensitive fields requiring policy checks.
+- Shared pub/sub topics could mix events across tenants.
+- Connection re-authentication and token expiration must be defined.
 
-### Chính sách nhiều thời điểm
+### Multi-point policy
 
-1. AuthN khi tạo connection/session.
-2. AuthZ khi đăng ký `invoiceId` hoặc topic.
-3. Scope event stream theo tenant/authorized resources.
-4. Recheck hoặc invalidate subscription khi quyền thay đổi, dựa trên threat model.
-5. Field-level AuthZ khi serialize mỗi event nếu data sensitivity yêu cầu.
-6. Rate limits cho subscription count, message rate và payload.
-7. Cleanup topics/loaders/context khi disconnect.
+1. AuthN when establishing the connection/session.
+2. AuthZ when subscribing to `invoiceId` or a topic.
+3. Scope the event stream by tenant/authorized resources.
+4. Recheck or invalidate subscriptions when permissions change, based on your threat model.
+5. Apply field-level AuthZ when serializing each event if data sensitivity requires it.
+6. Rate-limit subscription count, message rate, and payload size.
+7. Clean up topics, loaders, and contexts on disconnect.
 
-**Không coi WebSocket connection đã authenticate là giấy phép vô thời hạn xem mọi sự kiện mới.**
+**Never treat an authenticated WebSocket connection as perpetual permission to receive every future event.**
 
-## 35. GraphQL federation: gateway không thể là lớp quyền duy nhất
+## 35. GraphQL Federation: The Gateway Cannot Be the Only Authorization Layer
 
-Trong federated GraphQL, một gateway/router có thể ghép schema và chuyển execution tới subgraphs/services. Một yêu cầu đọc `Invoice.customer` có thể đi qua billing subgraph và customer subgraph.
+In federated GraphQL, a gateway/router composes schemas and routes execution across subgraphs/services. Reading `Invoice.customer` may span a billing subgraph and a customer subgraph.
 
 ```mermaid
 flowchart LR
@@ -1314,44 +1314,44 @@ flowchart LR
     B -. Scoped propagation .-> D
 ```
 
-Các điểm review:
+Review items:
 
-- Router phải xác thực client ở entrypoint phù hợp.
-- Subgraphs phải tin danh tính do router/service được xác thực chuyển đến, **không tự tin raw client `X-User-Id`/`X-Tenant-Id`**.
-- Dùng mTLS, signed service identity/delegation hoặc cơ chế nội bộ phù hợp.
-- Áp AuthZ tại mỗi subgraph/service cho tài nguyên nó sở hữu.
-- Dữ liệu representation/reference resolvers như `__resolveReference` cần **object-level authorization**.
-- Không cho router chuyển nguyên headers user-controlled vào internal identity headers mà không chuẩn hóa.
-- Các fields trong federation có thể được resolve độc lập; AuthZ không được phụ thuộc một root resolver ở subgraph khác đã chạy.
-- Cache xuyên subgraph phải gắn scope và policy.
+- The router must authenticate clients at the appropriate entrypoint.
+- Subgraphs must trust only identities forwarded by an authenticated router/service, **never raw client `X-User-Id`/`X-Tenant-Id` headers**.
+- Use mTLS, signed service identity/delegation, or appropriate internal authentication.
+- Enforce AuthZ inside each subgraph/service for the resources it owns.
+- Representation/reference resolvers such as `__resolveReference` require **object-level authorization**.
+- Never let the router forward raw user-controlled headers into internal identity headers without sanitization/overwriting.
+- Federated fields can be resolved independently; AuthZ must not assume a root resolver in another subgraph ran first.
+- Cross-subgraph caches must bind scope and policy.
 
-**Gateway có thể chặn thô, nhưng data-owning service vẫn phải thực thi quyền của dữ liệu mình quản lý.**
+**A gateway can enforce coarse checks, but the data-owning service must still enforce permissions on the data it manages.**
 
-## 36. Các đường truy cập khác: REST, jobs, DataLoader, exports
+## 36. Other Access Paths: REST, Jobs, DataLoader, Exports
 
-Một resolver có thể gọi `invoiceService.getById(id)`. Nếu service này cũng được gọi từ REST, background job, message consumer hoặc admin tool, **chỉ đặt check ở GraphQL resolver** dễ tạo lỗ hổng ở đường khác.
+A resolver may call `invoiceService.getById(id)`. If that service is also called by REST controllers, background jobs, message consumers, or admin tools, **putting checks only in the GraphQL resolver** leaves vulnerabilities on the other paths.
 
-Thiết kế theo hành vi:
+Behavioral architecture:
 
 ```text
-GraphQL resolver ─┐
-REST controller ──┤
-Background worker ┤→ invoiceService.requireAuthorized... → repository
-Admin service ────┘
+GraphQL resolver ──┐
+REST controller ───┤
+Background worker ─┼→ invoiceService.requireAuthorized... → repository
+Admin service ─────┘
 ```
 
-Mỗi entrypoint có thể có principal khác: user, service account hoặc scheduled job. Hệ thống cần phân biệt:
+Each entrypoint may carry a different principal: user, service account, or scheduled job. Distinguish clearly:
 
-- **User principal:** hành động thay người dùng, scope theo membership/quyền.
-- **Service principal:** quyền hẹp cho công việc đã được cấp phép.
-- **Admin operations:** cơ chế có audit và policy riêng, không coi “internal network” là đủ.
-- **Delegation/on-behalf-of:** ai đã yêu cầu và downstream được phép làm gì thay họ.
+- **User principal:** acts on behalf of a user, scoped by membership and permissions.
+- **Service principal:** narrowly scoped permissions for an authorized job.
+- **Admin operations:** dedicated audited policies, never assuming "internal network" suffices.
+- **Delegation/on-behalf-of:** who requested the action and what downstream services may do on their behalf.
 
-**Không dùng `system` principal rộng làm mặc định** khi GraphQL context thiếu user. Khi không có principal cho operation yêu cầu quyền, fail closed.
+**Never fall back to a broad `system` principal** when a GraphQL context lacks a user. Fail closed whenever an operation requiring authorization lacks a principal.
 
-## 37. TypeScript: một authorization policy dễ kiểm thử
+## 37. TypeScript: A Testable Authorization Policy
 
-Xét một policy tối giản: mọi principal chỉ có thể xem invoice trong tenant mình; finance có thể xem mọi invoice của tenant, còn nhân viên chỉ xem invoice được giao. Chỉ finance được đọc ghi chú nội bộ hoặc approve.
+Consider a minimal policy: every principal can only view invoices in their own tenant; finance can view all tenant invoices, while staff can view only assigned invoices. Only finance can read internal notes or approve.
 
 ```typescript
 type Principal = {
@@ -1395,19 +1395,19 @@ function canApproveInvoice(
 }
 ```
 
-**Đây là chính sách minh họa**, không phải chính sách thực tế phải áp cho mọi hệ thống. Điểm thiết kế:
+**This is an illustrative policy**, not a real policy required for every system. Design highlights:
 
-- Quyết định dựa trên **principal đã xác thực**, không raw GraphQL arguments.
-- Có **tenant equality** trước các điều kiện role/assignment.
-- Quyền `read`, `read_internal_notes`, `approve` là **các action khác nhau**.
-- `approve` còn phụ thuộc trạng thái resource.
-- Test được policy riêng mà không khởi động GraphQL server.
+- Decisions rely on the **authenticated principal**, not raw GraphQL arguments.
+- **Tenant equality** is checked before role/assignment conditions.
+- `read`, `read_internal_notes`, and `approve` are **distinct actions**.
+- `approve` also depends on resource state.
+- Policies can be unit-tested independently without starting a GraphQL server.
 
-Trong nghiệp vụ có sharing hoặc delegated access, phải diễn đạt rõ các ngoại lệ theo policy được duyệt, không thêm `|| isAdmin` rời rạc làm bỏ qua tenant boundary một cách vô tình.
+In business domains with sharing or delegated access, express exceptions explicitly in reviewed policies rather than scattering `|| isAdmin` checks that accidentally bypass tenant boundaries.
 
-## 38. TypeScript: repository query có scope và resolver dùng policy
+## 38. TypeScript: Scoped Repository Queries and Policy-Driven Resolvers
 
-Giả sử ứng dụng có repository trả object và service APIs:
+Suppose the application exposes repository and service APIs:
 
 ```typescript
 interface InvoiceRepository {
@@ -1435,7 +1435,7 @@ interface InvoiceService {
 }
 ```
 
-Resolver mẫu:
+Sample resolvers:
 
 ```typescript
 const resolvers = {
@@ -1496,15 +1496,15 @@ const resolvers = {
 };
 ```
 
-`isValidInvoiceId`, `validatePageSize` và `loadInternalNotesInTenant` là các APIs minh họa. Code cần được kết hợp với schema, context factory và library GraphQL hiện tại.
+`isValidInvoiceId`, `validatePageSize`, and `loadInternalNotesInTenant` are illustrative APIs. Wire this together with your actual schema, context factory, and GraphQL library.
 
-**Bất biến của repository `listReadable`:** Nó phải làm filtering theo tenant và principal/ACL **trước** pagination và tính `hasNextPage`. Nếu repository chỉ lọc tenant nhưng thiếu assignment role policy ở ví dụ, list sẽ rò những invoice của đồng nghiệp cùng tenant.
+**Invariant of repository `listReadable`:** It must filter by tenant and principal/ACL **before** pagination and computing `hasNextPage`. If the repository filters only by tenant and omits the assignment-role policy in this example, the list will leak colleagues' invoices within the same tenant.
 
-**Field-level:** Nếu `internalNotes` không được phép, trả `null` vì schema đã khai báo nullable; khi cần báo lỗi chi tiết, cần thiết kế error semantics phù hợp.
+**Field-level:** When `internalNotes` is unauthorized, it returns `null` because the schema marks it nullable; when detailed errors are needed, design error semantics accordingly.
 
-## 39. TypeScript: `node(id)` và nested access không bypass service
+## 39. TypeScript: `node(id)` and Nested Access Do Not Bypass Services
 
-Một global node loader có thể dispatch theo type sau khi validate định dạng:
+A global node loader can dispatch by type after validating format:
 
 ```typescript
 const nodeHandlers = {
@@ -1537,9 +1537,9 @@ async function resolveNode(
 }
 ```
 
-`parseTrustedGlobalIdFormat` phải kiểm tra length, format, type và value; không được map raw type thành table name hoặc dynamic method invocation. `ctx.customerService.findReadableById` là method giả định **có AuthZ**.
+`parseTrustedGlobalIdFormat` must validate length, format, type, and value; never map raw type strings into table names or dynamic method calls. `ctx.customerService.findReadableById` is a hypothetical method **enforcing AuthZ**.
 
-Đối với nested field:
+For nested fields:
 
 ```typescript
 const customerResolvers = {
@@ -1561,13 +1561,13 @@ const customerResolvers = {
 };
 ```
 
-Nếu schema khai báo `Customer.invoices: [Invoice!]!`, service trả **danh sách các invoice được phép**, không connection object. Một customer được phép xem không có nghĩa toàn bộ invoices của họ đều được phép xem.
+When the schema declares `Customer.invoices: [Invoice!]!`, the service returns **a list of permitted invoices**, not a connection object. Permission to view a customer does not mean all their invoices are readable.
 
-**Kiểm thử cùng fileId/invoiceId qua root, node và nested** mới chứng minh bảo vệ không phụ thuộc entrypoint.
+**Testing the same `fileId`/`invoiceId` via root, `node`, and nested paths** is what proves protection does not depend on the entrypoint.
 
-## 40. TypeScript: mutation có conditional update và authorize
+## 40. TypeScript: Mutations with Conditional Updates and Authorization
 
-Ví dụ service-level implementation minh họa:
+Illustrative service-level implementation:
 
 ```typescript
 async function approveInvoiceAuthorized(
@@ -1581,7 +1581,7 @@ async function approveInvoiceAuthorized(
     });
   }
 
-  // Toàn bộ transaction và cách lock là trách nhiệm của DB API.
+  // Transaction handling and locking semantics belong to the DB API.
   return db.transaction(async tx => {
     const invoice = await tx.invoice.findByIdForUpdateInTenant(
       invoiceId, principal.tenantId
@@ -1603,9 +1603,9 @@ async function approveInvoiceAuthorized(
 }
 ```
 
-Các methods ở đây là **pseudocode interfaces**: framework/ORM cần triển khai locking, transaction isolation, affected-row count, version conflict và commit semantics đúng cách. `updateApprovedIfSubmitted` không được tự bỏ `status == SUBMITTED`/tenant predicate khi update.
+These methods are **pseudocode interfaces**: the framework/ORM must implement locking, transaction isolation, affected-row counts, version conflicts, and commit semantics properly. `updateApprovedIfSubmitted` must never drop the `status == SUBMITTED` or tenant predicate on update.
 
-### Không để resolver trực tiếp gọi privileged service thiếu identity
+### Never let a resolver directly call an unauthenticated privileged service
 
 ```typescript
 Mutation: {
@@ -1619,11 +1619,11 @@ Mutation: {
 }
 ```
 
-Nếu một background job cần approve, nó phải có **service principal và policy riêng**, không gọi vào method “không cần quyền” rồi giả định internal network là trusted.
+If a background job needs to approve invoices, it must carry a **dedicated service principal and policy**, rather than calling an "unauthenticated" method under the assumption that the internal network is trusted.
 
-## 41. Python Strawberry: context principal và resolver kiểm tra object
+## 41. Python Strawberry: Context Principal and Object-Checking Resolvers
 
-Một ví dụ với **Strawberry GraphQL** thể hiện kiểm tra trước khi trả dữ liệu. Repository/service là thành phần giả định của ứng dụng.
+An example with **Strawberry GraphQL** illustrating checks before returning data. The repository/service is an assumed application component.
 
 ```python
 from dataclasses import dataclass
@@ -1678,7 +1678,7 @@ class Query:
     ) -> Invoice | None:
         principal = require_principal(info)
 
-        # Method giả định phải enforce tenant + assignment.
+        # Assumed method enforcing tenant + assignment.
         record = info.context.invoice_service.find_readable(
             principal, str(id)
         )
@@ -1692,19 +1692,19 @@ class Query:
         )
 ```
 
-**Lưu ý:** Đây là ví dụ minh họa API của Strawberry, không chứa ASGI/HTTP integration, token verification hoặc DB implementation. Đặc biệt, `read_notes` nên giữ scope và trả null/an toàn khi không còn quyền; không chỉ dựa vào call `can_read_notes` trước đó nếu policy có thể thay đổi.
+**Note:** This illustrates the Strawberry API only and omits ASGI/HTTP integration, token verification, and DB implementation. In particular, `read_notes` should stay scoped and return null/safely if permission is lost, rather than relying solely on the earlier `can_read_notes` call if policies can change.
 
-Các đặc điểm:
+Key traits:
 
-- `info.context` được server tạo từ request, không từ GraphQL variables.
-- Principal có tenant/roles đã xác minh.
-- `find_readable` kiểm tra quyền ở service.
-- Field nhạy cảm có resolver tách riêng.
-- Nếu field default resolver lấy thẳng model DB, cần thận trọng về thông tin ngoài ý định.
+- `info.context` is built server-side from the request, not from GraphQL variables.
+- Principal holds verified tenant and roles.
+- `find_readable` enforces permissions in the service.
+- Sensitive fields have dedicated resolvers.
+- When default field resolvers read directly from DB models, guard against unintended exposure.
 
-## 42. Java/Spring GraphQL: bảo vệ ở service, không chỉ controller mapping
+## 42. Java/Spring GraphQL: Protect in the Service, Not Just Controller Mappings
 
-Ví dụ trong Spring GraphQL:
+Example in Spring GraphQL:
 
 ```java
 import org.springframework.graphql.data.method.annotation.Argument;
@@ -1729,29 +1729,29 @@ public class InvoiceGraphqlController {
             throw new AccessDeniedException("Authentication required");
         }
 
-        // Service thực thi object-level policy và tenant scope.
+        // Service enforces object-level policy and tenant scope.
         return invoiceService.findReadableInvoice(principal, id);
     }
 }
 ```
 
-`InvoiceService`, `InvoiceDto` và `AccessDeniedException` là types giả định của ứng dụng (cần import/định nghĩa theo project). GraphQL framework map field `invoice` tới method có tên tương ứng.
+`InvoiceService`, `InvoiceDto`, and `AccessDeniedException` are illustrative application types (import/define per your project). The GraphQL framework maps the `invoice` field to the matching method.
 
-**Method-level security** như `@PreAuthorize` có thể bổ sung action-level rules nếu Spring Security được cấu hình đúng, nhưng:
+**Method-level security** such as `@PreAuthorize` can supplement action-level rules when Spring Security is properly configured, but:
 
-- Kiểm tra role không tự thay object-level checks.
-- Proxy/method security không phải luôn áp khi self-invocation hoặc gọi code ngoài proxy.
-- Field-level resolver như `@SchemaMapping(typeName="Invoice", field="internalNotes")` vẫn cần policy.
-- Cần test security ở đúng GraphQL execution path và service API.
-- Downstream data access cần hạn chế tenant, không để resolver lộ entity DB raw.
+- Role checks do not replace object-level checks.
+- Proxy/method security does not always trigger on self-invocation or calls bypassing the proxy.
+- Field-level resolvers such as `@SchemaMapping(typeName="Invoice", field="internalNotes")` still need policies.
+- Test security along the real GraphQL execution path and service API.
+- Downstream data access must constrain tenant scope, avoiding returning raw DB entities from resolvers.
 
-### Dùng DataFetcher hoặc @SchemaMapping
+### Using DataFetcher or `@SchemaMapping`
 
-Với nested relationship, method cần nhận nguồn `InvoiceDto`/`CustomerDto` và principal từ context, rồi gọi service có quyền. **Không tin parent object tự chứng minh caller có quyền đọc mọi quan hệ của nó.**
+For nested relationships, the method must accept the source `InvoiceDto`/`CustomerDto` and the principal from context, then call an authorized service. **Never treat a parent object as proof the caller may read all of its relationships.**
 
-## 43. Go gqlgen: context principal và scoped service
+## 43. Go gqlgen: Context Principal and Scoped Services
 
-Trong một ứng dụng sử dụng `gqlgen`, resolver có thể lấy `principal` từ Go `context.Context` (được authentication middleware đưa vào) và gọi service kiểm quyền.
+In a `gqlgen` application, resolvers retrieve `principal` from Go's `context.Context` (populated by authentication middleware) and call a permission-checking service.
 
 ```go
 package graph
@@ -1767,8 +1767,8 @@ type Principal struct {
     Roles    []string
 }
 
-// Các hàm và types dưới đây là interfaces minh họa,
-// không phải API có sẵn của gqlgen.
+// Functions and types below are illustrative interfaces,
+// not built-in gqlgen APIs.
 func (r *queryResolver) Invoice(
     ctx context.Context, id string,
 ) (*model.Invoice, error) {
@@ -1787,23 +1787,23 @@ func (r *queryResolver) Invoice(
 }
 ```
 
-Đoạn này là **pseudocode định hướng gqlgen**; `queryResolver`, `model.Invoice`, `auth.PrincipalFromContext` và `sanitizeGraphQLError` phải do project/generator cung cấp. Cần dùng đúng resolver signature và error extensions của version đang chạy.
+This is **gqlgen-style pseudocode**; `queryResolver`, `model.Invoice`, `auth.PrincipalFromContext`, and `sanitizeGraphQLError` must be supplied by your project/generator. Use the exact resolver signatures and error extensions of your running version.
 
-**Cần chú ý:** Go `context.Context` truyền request-scoped principal và cancellation; nó không chứng minh principal hợp lệ nếu middleware bỏ qua token validation. Không để user đưa raw `tenantId` vào context rồi tin đó là scope.
+**Important:** Go's `context.Context` carries request-scoped principal and cancellation; it does not prove the principal is valid if middleware skips token validation. Never let users inject raw `tenantId` into context and treat it as authoritative scope.
 
-Dùng repository APIs typed với tenant filter/ACL, không tạo SQL string từ `id`, `sortBy` hoặc các GraphQL inputs.
+Use typed repository APIs with tenant/ACL filters, never constructing SQL strings from `id`, `sortBy`, or other GraphQL inputs.
 
-## 44. ASP.NET Core/Hot Chocolate: attribute auth là một lớp, không phải mọi lớp
+## 44. ASP.NET Core/Hot Chocolate: Attribute Auth Is One Layer, Not Every Layer
 
-Một server .NET/Hot Chocolate có thể dùng attribute hoặc authorization middleware để yêu cầu login/role đối với field. Cách này hữu ích để chặn **operation-level** access, nhưng tài nguyên có scope vẫn cần service policy.
+A .NET/Hot Chocolate server can use attributes or authorization middleware to require login/roles on fields. This helps block **operation-level** access, yet scoped resources still require service policies.
 
-Pseudocode C#:
+C# pseudocode:
 
 ```csharp
 public sealed class Query
 {
-    // Attribute yêu cầu authentication/role có thể được áp
-    // tại schema/config; service vẫn phải kiểm tra object.
+    // Attributes requiring authentication/roles may be applied
+    // in schema/config; the service must still check the object.
     public async Task<InvoiceDto?> GetInvoice(
         string id,
         ClaimsPrincipal user,
@@ -1819,51 +1819,51 @@ public sealed class Query
 }
 ```
 
-`InvoiceDto` và `IInvoiceService` là types ứng dụng. Inject `ClaimsPrincipal` vào resolver phụ thuộc cơ chế parameter binding của framework/version; production có thể dùng `[GlobalState]`/`[Service]`/context/`IHttpContextAccessor` theo setup được hỗ trợ. **Không copy ví dụ như một method đã đầy đủ DI/schema registration**.
+`InvoiceDto` and `IInvoiceService` are application types. Injecting `ClaimsPrincipal` into a resolver depends on the framework/version's parameter-binding mechanism; production setups may use `[GlobalState]`, `[Service]`, context, or `IHttpContextAccessor` per configuration. **Do not copy this snippet as a complete DI/schema registration method.**
 
-Điều cốt lõi:
+Key points:
 
-- Attribute `[Authorize]` có thể chặn caller chưa login.
-- Role-based policy có thể kiểm soát function.
-- **Object-level checks** vẫn cần `FindReadableAsync`.
-- Field nhạy cảm như `Invoice.internalNotes` cần resolver/field middleware riêng.
-- Không trả full EF entity với sensitive properties mà schema lộ mặc định.
-- Test GraphQL result `data`/`errors` và multi-tenant queries.
+- `[Authorize]` attributes can block unauthenticated callers.
+- Role-based policies can govern functions.
+- **Object-level checks** still require `FindReadableAsync`.
+- Sensitive fields like `Invoice.internalNotes` need dedicated resolvers or field middleware.
+- Never return full EF entities with sensitive properties exposed by default.
+- Test GraphQL `data`/`errors` responses and multi-tenant queries.
 
-## 45. Ma trận quyền kiểm thử: user, tenant, action, đường query
+## 45. Permission Testing Matrix: User, Tenant, Action, Query Path
 
-Dựng fixtures tối thiểu:
+Set up minimal fixtures:
 
-- **User A1:** tenant A, role staff, được giao invoice A-1.
-- **User A2:** tenant A, role staff, không được giao invoice A-1.
-- **User AF:** tenant A, role finance, có quyền xem/approve invoice A.
-- **User B1:** tenant B, role finance, không có quyền với invoice A.
-- **Anonymous:** không có principal.
-- **Service account:** có quyền scoped riêng theo job, không mặc định toàn hệ thống.
+- **User A1:** tenant A, role staff, assigned invoice A-1.
+- **User A2:** tenant A, role staff, not assigned invoice A-1.
+- **User AF:** tenant A, role finance, permitted to view/approve invoice A.
+- **User B1:** tenant B, role finance, no access to invoice A.
+- **Anonymous:** no principal.
+- **Service account:** narrowly scoped permissions for a specific job, not system-wide by default.
 
-| Caller | Tài nguyên | Truy cập | Kỳ vọng |
+| Caller | Resource | Access | Expected |
 | --- | --- | --- | --- |
-| A1 | A-1 | `Query.invoice` | Xem fields thông thường |
-| A2 | A-1 | `Query.invoice` | Không thấy A-1 |
-| B1 | A-1 | `Query.invoice` | Không thấy A-1 |
-| Anonymous | A-1 | `Query.invoice` | Không truy cập |
-| A1 | A-1 | `Invoice.internalNotes` | Null/deny |
-| AF | A-1 | `Invoice.internalNotes` | Theo policy finance |
-| B1 | A-1 | `Query.node` | Không thấy A-1 |
-| A2 | A-1 | Nested `Customer.invoices` | Không thấy A-1 |
-| AF | A-1 ở trạng thái SUBMITTED | `approveInvoice` | Cho phép |
-| A1 | A-1 | `approveInvoice` | Từ chối |
-| B1 | A-1 | `approveInvoice` | Từ chối |
-| AF | B-1 | `approveInvoice` | Từ chối |
-| AF | A-1 đã APPROVED | `approveInvoice` | Từ chối/idempotency theo policy |
-| A1 | Tập invoices | List/pagination | Chỉ records được giao |
-| B1 | Tập invoices | Count/aggregate | Không đếm tenant A |
+| A1 | A-1 | `Query.invoice` | Sees standard fields |
+| A2 | A-1 | `Query.invoice` | Cannot see A-1 |
+| B1 | A-1 | `Query.invoice` | Cannot see A-1 |
+| Anonymous | A-1 | `Query.invoice` | No access |
+| A1 | A-1 | `Invoice.internalNotes` | Null/denied |
+| AF | A-1 | `Invoice.internalNotes` | Allowed per finance policy |
+| B1 | A-1 | `Query.node` | Cannot see A-1 |
+| A2 | A-1 | Nested `Customer.invoices` | Cannot see A-1 |
+| AF | A-1 in SUBMITTED state | `approveInvoice` | Allowed |
+| A1 | A-1 | `approveInvoice` | Denied |
+| B1 | A-1 | `approveInvoice` | Denied |
+| AF | B-1 | `approveInvoice` | Denied |
+| AF | A-1 already APPROVED | `approveInvoice` | Denied/idempotent per policy |
+| A1 | Invoice collection | List/pagination | Only assigned records |
+| B1 | Invoice collection | Count/aggregate | Does not count tenant A |
 
-**Quan trọng:** Chạy ma trận trên **các đường truy vấn khác nhau**: `invoice`, `node`, `customer.invoices`, `search`, mutation, subscription và DataLoader batch.
+**Important:** Run this matrix across **different query paths**: `invoice`, `node`, `customer.invoices`, `search`, mutations, subscriptions, and DataLoader batches.
 
-## 46. Jest/Vitest: unit tests cho policy decisions
+## 46. Jest/Vitest: Unit Tests for Policy Decisions
 
-Các hàm policy ở mục 37 có thể được test độc lập:
+The policy functions from Section 37 can be tested independently:
 
 ```typescript
 import { describe, it, expect } from "vitest";
@@ -1885,19 +1885,19 @@ const invoiceA = {
 };
 
 describe("invoice policy", () => {
-  it("chỉ đọc invoice được giao trong tenant", () => {
+  it("only reads assigned invoices within the tenant", () => {
     expect(canReadInvoice(a1, invoiceA)).toBe(true);
     expect(canReadInvoice(
       { ...a1, userId: "u-a2" }, invoiceA
     )).toBe(false);
   });
 
-  it("finance khác tenant không đọc được", () => {
+  it("denies finance from another tenant", () => {
     expect(canReadInvoice(financeB, invoiceA)).toBe(false);
     expect(canReadInternalNotes(financeB, invoiceA)).toBe(false);
   });
 
-  it("chỉ finance cùng tenant approve được SUBMITTED", () => {
+  it("allows only same-tenant finance to approve SUBMITTED", () => {
     expect(canApproveInvoice(financeA, invoiceA)).toBe(true);
     expect(canApproveInvoice(a1, invoiceA)).toBe(false);
     expect(canApproveInvoice(financeB, invoiceA)).toBe(false);
@@ -1908,23 +1908,23 @@ describe("invoice policy", () => {
 });
 ```
 
-**Lưu ý TypeScript:** Trong project bật strict literal unions, cần gán các fixtures theo `Principal`/`InvoiceRecord` hoặc dùng `satisfies` để status/roles được suy đúng kiểu. Code trên minh họa test logic; có thể điều chỉnh typing/import theo dự án.
+**TypeScript note:** In projects with strict literal unions, type the fixtures as `Principal`/`InvoiceRecord` or use `satisfies` so `status` and `roles` infer properly. The snippet illustrates test logic; adapt typing and imports to your project.
 
-Unit tests chỉ cho biết **policy function đúng**. Một resolver quên gọi policy vẫn có thể rò dữ liệu; cần integration test GraphQL execution thật.
+Unit tests only show that **the policy function is correct**. A resolver that forgets to invoke the policy can still leak data; real GraphQL execution integration tests are required.
 
-## 47. Integration test GraphQL: kiểm tra `data`, `errors` và nested paths
+## 47. GraphQL Integration Tests: Checking `data`, `errors`, and Nested Paths
 
-Một môi trường test có thể dùng GraphQL `execute/graphql` với schema, resolvers, context thực hoặc server HTTP của framework:
+A test environment can invoke GraphQL `execute/graphql` with the real schema, resolvers, and context, or go through the framework's HTTP server:
 
 ```typescript
 import { graphql } from "graphql";
 import { describe, it, expect } from "vitest";
 
-// schema và contextFor là fixtures của dự án.
-// contextFor("user-b") tạo principal đã xác thực của tenant B.
+// schema and contextFor are project fixtures.
+// contextFor("user-b") creates an authenticated principal for tenant B.
 
 describe("GraphQL authorization", () => {
-  it("từ chối invoice khác tenant", async () => {
+  it("denies cross-tenant invoice", async () => {
     const result = await graphql({
       schema,
       source: [
@@ -1937,11 +1937,11 @@ describe("GraphQL authorization", () => {
     });
 
     expect(result.data?.invoice).toBeNull();
-    // Tùy contract, có thể có FORBIDDEN error hoặc không.
-    // Không chỉ assert HTTP status 200/403.
+    // Depending on the contract, a FORBIDDEN error may or may not appear.
+    // Do not assert only HTTP status 200/403.
   });
 
-  it("không lộ ghi chú qua fragment", async () => {
+  it("does not leak notes via fragment", async () => {
     const result = await graphql({
       schema,
       source: [
@@ -1960,7 +1960,7 @@ describe("GraphQL authorization", () => {
     expect(result.data?.invoice?.internalNotes).toBeNull();
   });
 
-  it("aliases không bỏ qua object authorization", async () => {
+  it("aliases do not bypass object authorization", async () => {
     const result = await graphql({
       schema,
       source: [
@@ -1978,21 +1978,21 @@ describe("GraphQL authorization", () => {
 });
 ```
 
-Đây là **test blueprint**: cần fixture schema/DB/context, và test data phải tương ứng với chính sách. Nếu schema dùng non-null và field deny tạo error propagation, assertions phải điều chỉnh theo contract. **Chỉ cần một đường trả ID ngoài quyền là test thất bại**, dù các đường khác đã bảo vệ.
+This is a **test blueprint**: real schema, DB, and context fixtures are needed, and test data must align with policy. If the schema uses non-null fields and a field denial triggers error propagation, adjust assertions per the contract. **A single path returning an unauthorized ID fails the test**, even if all other paths are protected.
 
-## 48. Kiểm thử DataLoader, pagination và cache isolation
+## 48. Testing DataLoader, Pagination, and Cache Isolation
 
-Một unit test một resolver riêng lẻ không thể chứng minh cache và list queries đúng scope.
+Unit-testing a single resolver cannot prove that caches and list queries are properly scoped.
 
-### DataLoader theo request
+### Per-request DataLoader
 
-Test với hai principals:
+Test with two principals:
 
-1. Finance A trong tenant A gọi loader đọc invoice A-1.
-2. Finance B trong tenant B gọi loader với cùng ID A-1.
-3. Kết quả B phải là null/deny, dù A đã cache trước.
-4. Lặp lại khi requests song song và batch loader nhận nhiều IDs.
-5. Test shared cache (Redis/memory) nếu application sử dụng.
+1. Finance A in tenant A calls the loader to read invoice A-1.
+2. Finance B in tenant B calls the loader with the same ID A-1.
+3. B's result must be null/denied, even though A cached it earlier.
+4. Repeat with concurrent requests and batch loaders receiving multiple IDs.
+5. Test shared caches (Redis/in-memory) if the application uses them.
 
 ```typescript
 it("loaders do not leak across tenants", async () => {
@@ -2007,34 +2007,34 @@ it("loaders do not leak across tenants", async () => {
 });
 ```
 
-**Không tạo shared singleton loader** trong production khi dữ liệu/permission phụ thuộc principal. Đồng thời phải tránh dùng DataLoader cache lâu hơn thời hạn của request/session và clear cache sau mutation phù hợp.
+**Never create a shared singleton loader** in production when data or permissions depend on the principal. Also avoid keeping DataLoader caches beyond the request/session lifetime, and clear caches after relevant mutations.
 
-### Pagination và aggregates
+### Pagination and aggregates
 
-Với records của tenant A/B được trộn trong thứ tự thời gian:
+With records from tenants A and B interleaved chronologically:
 
-- Page 1, 2, 3 chỉ chứa records user được phép.
-- `totalCount`/`hasNextPage` phản ánh authorized dataset.
-- Cursor của tenant B không được dùng để đọc hoặc suy thông tin tenant A.
-- `first` âm, 0, quá lớn hoặc sai kiểu bị xử lý theo contract.
-- Filter và sort không ghi đè tenant/ACL predicates.
-- Không dùng `filter` sau `LIMIT` để giả lập phân quyền.
+- Pages 1, 2, 3 contain only records the user is authorized to view.
+- `totalCount`/`hasNextPage` reflect only the authorized dataset.
+- Tenant B's cursor cannot be used to read or infer tenant A's records.
+- Negative, zero, oversized, or wrong-type `first` values are handled per contract.
+- Filters and sorts cannot override tenant/ACL predicates.
+- Never use post-`LIMIT` `.filter()` to simulate authorization.
 
-## 49. Mutation bị từ chối không được gây side effect
+## 49. Denied Mutations Must Not Cause Side Effects
 
-Một lỗi nguy hiểm là thực thi write rồi mới check quyền:
+A dangerous bug is performing the write first and checking permissions afterward:
 
 ```typescript
-// KHÔNG AN TOÀN: check xảy ra sau thay đổi state.
+// UNSAFE: check happens after state mutation.
 const updated = await ctx.invoiceService.approve(args.id);
 if (!ctx.policy.canApproveInvoice(principal, updated)) {
   throw new GraphQLError("Forbidden");
 }
 ```
 
-Dù GraphQL trả lỗi, DB có thể đã thay đổi; email/webhook đã phát hoặc outbox đã chứa event.
+Even though GraphQL returns an error, the DB may already be updated, emails/webhooks sent, or outbox events written.
 
-Test đúng phải nhìn **state và side effects**:
+Proper tests must inspect **state and side effects**:
 
 ```typescript
 it("denied approve leaves state and outbox unchanged", async () => {
@@ -2059,54 +2059,54 @@ it("denied approve leaves state and outbox unchanged", async () => {
 });
 ```
 
-`executeGraphqlAs`, `testDb`, `testOutbox` là fixtures minh họa, cần kết nối với implementation thật. Nếu API dùng domain result thay vì GraphQL error, kiểm tra contract tương ứng. **Không tạo side effect trái phép** mới là bất biến quan trọng.
+`executeGraphqlAs`, `testDb`, and `testOutbox` are illustrative fixtures to wire to your real implementation. If the API returns domain result objects instead of GraphQL errors, test according to that contract. **No unauthorized side effects** is the critical invariant.
 
-Thêm race tests khi role/membership, status hoặc owner thay đổi đồng thời với mutation. Check phải được đảm bảo đủ gần commit bằng transaction/conditional update.
+Add race tests where role/membership, status, or owner changes concurrently with a mutation. Checks must be enforced close enough to commit via transactions and conditional updates.
 
-## 50. Subscription và federation: kiểm thử quyền khi ngữ cảnh thay đổi
+## 50. Subscriptions and Federation: Testing Permissions When Context Changes
 
-Đối với subscription `invoiceUpdated(invoiceId)`:
+For subscription `invoiceUpdated(invoiceId)`:
 
-1. User A subscribe invoice A-1 khi có quyền.
-2. User B thử subscribe cùng invoice → bị từ chối.
-3. Role/membership của user A bị revoke.
-4. Một update event mới được phát.
-5. User A không tiếp tục nhận dữ liệu nhạy cảm theo chính sách revalidation.
-6. Khi disconnect, hệ thống cleanup subscription, context và loader.
+1. User A subscribes to invoice A-1 while authorized.
+2. User B attempts to subscribe to the same invoice → denied.
+3. User A's role or tenant membership is revoked.
+4. A new update event is published.
+5. User A stops receiving sensitive data per the revalidation policy.
+6. On disconnect, the system cleans up subscriptions, contexts, and loaders.
 
-Quy tắc revoke có thể dựa vào TTL/re-auth hoặc check từng event. **Phải đặc tả và kiểm thử thời hạn quyền**, không mặc định WebSocket đã authenticate sẽ có quyền vô thời hạn.
+Revocation rules can rely on TTL/re-auth or per-event checks. **Specify and test permission lifetime**, rather than assuming an authenticated WebSocket stays authorized forever.
 
-Với federation, test trực tiếp các subgraphs:
+For federation, test subgraphs directly:
 
-- Không có service identity hợp lệ thì subgraph không được trả dữ liệu riêng.
-- Header `X-Tenant-Id` giả mạo từ client không thay scope.
-- `__resolveReference` trên ID khác tenant trả null/deny.
-- Nested field thuộc subgraph khác vẫn áp quyền riêng.
-- Cache của các tenants không chia sẻ privileged projection.
-- Khi AuthZ dependency unavailable, fail closed.
+- Without a valid service identity, subgraphs must not return private data.
+- Spoofed client `X-Tenant-Id` headers cannot change scope.
+- `__resolveReference` on a cross-tenant ID returns null/denied.
+- Nested fields owned by another subgraph still enforce their own permissions.
+- Caches for different tenants never share privileged projections.
+- When the AuthZ dependency is unavailable, fail closed.
 
-Gateway authorization và schema composition **không thay** bảo vệ ở data-owning services.
+Gateway authorization and schema composition **do not replace** protections in data-owning services.
 
-## 51. Property-based tests: đổi cú pháp query không được mở rộng quyền
+## 51. Property-Based Tests: Changing Query Syntax Must Not Expand Permissions
 
-Một bất biến có thể kiểm chứng:
+A testable invariant:
 
-> Với cùng principal, resource và action, đổi alias/fragment/operation name hoặc đường truy cập tương đương không được biến kết quả **deny** thành **allow**.
+> For the same principal, resource, and action, changing aliases, fragments, operation names, or equivalent traversal paths must never turn a **deny** result into **allow**.
 
-Các phép biến đổi hữu ích:
+Useful transformations:
 
-- Đổi alias và thứ tự fields.
-- Di chuyển selection vào named/inline fragment.
-- Dùng global `node(id)` thay root `invoice(id)`.
-- Tới cùng object qua `Customer.invoices`/search relation.
-- Thêm một field public vào query.
-- Gộp nhiều calls trong một operation.
+- Changing aliases and field order.
+- Moving selections into named or inline fragments.
+- Using global `node(id)` instead of root `invoice(id)`.
+- Reaching the same object via `Customer.invoices` or search relations.
+- Adding a public field to the query.
+- Combining multiple calls in one operation.
 
-Không so JSON byte-for-byte, vì aliases đổi key. Hãy chuẩn hóa kết quả thành **tập object IDs, trường nhạy cảm và side effects**. Đặt caps cho aliases/depth/examples để test không tự trở thành DoS.
+Do not compare JSON byte-for-byte, since aliases change keys. Normalize results to **sets of object IDs, sensitive fields, and side effects**. Cap aliases, depth, and examples so tests do not turn into self-inflicted DoS.
 
-## 52. Structured audit và giám sát GraphQL AuthZ
+## 52. Structured Audit and Monitoring for GraphQL AuthZ
 
-Một denied event có thể chứa:
+A denied event might contain:
 
 ```json
 {
@@ -2121,48 +2121,48 @@ Một denied event có thể chứa:
 }
 ```
 
-Nguyên tắc:
+Principles:
 
-- `principal_id` và `tenant_id` từ auth context.
-- `operation`/`object_type` từ schema field do server xác định.
-- Không log raw JWT, cookie, GraphQL variables có PII hoặc full query document khi không cần.
-- Có metrics query depth, complexity, aliases, timeouts và denied frequency.
-- Không để raw input tự chọn severity/event type.
-- Bảo vệ log viewer/collector khỏi log injection và áp retention/RBAC.
-- Khi policy service unavailable, ghi failure metric nhưng **không fail-open**.
+- `principal_id` and `tenant_id` come from auth context.
+- `operation`/`object_type` come from server-determined schema fields.
+- Never log raw JWTs, cookies, GraphQL variables containing PII, or full query documents unnecessarily.
+- Track metrics for query depth, complexity, aliases, timeouts, and denial frequency.
+- Never let raw input determine severity or event types.
+- Protect log viewers/collectors against log injection and enforce retention/RBAC.
+- When the policy service is unavailable, emit a failure metric and **never fail open**.
 
-**Structured logs hỗ trợ điều tra**, không thay authorization enforcement. Đừng biến một denied attempt thành việc xuất thông tin nhạy cảm ra log.
+**Structured logs assist investigations**; they do not replace authorization enforcement. Never turn a denied attempt into sensitive data exposure in logs.
 
-## 53. Case study: GraphQL quản lý hóa đơn đa tenant
+## 53. Case Study: Multi-Tenant Invoicing GraphQL Platform
 
-Một SaaS có staff và finance users trong nhiều doanh nghiệp.
+A SaaS serves staff and finance users across multiple businesses.
 
-### Thiết kế ban đầu có lỗ hổng
+### Flawed initial design
 
-- HTTP middleware chỉ kiểm JWT.
-- `Query.invoice` tìm theo ID, không scope.
-- `node(id)` decode global ID và query DB không auth.
-- `Customer.invoices` trả mọi hóa đơn của khách.
-- `Invoice.internalNotes` dùng default property resolver.
-- `Query.invoices` filter tenant sau pagination.
-- Một DataLoader singleton cache bằng invoice ID.
-- `approveInvoice` check role nhưng không check tenant/state.
-- Subgraph nhận raw `X-Tenant-Id` như trusted context.
-- Tests chỉ có user finance đọc invoice hợp lệ.
+- HTTP middleware checks only the JWT.
+- `Query.invoice` looks up by ID without scoping.
+- `node(id)` decodes global IDs and queries the DB without auth.
+- `Customer.invoices` returns every invoice for the customer.
+- `Invoice.internalNotes` uses the default property resolver.
+- `Query.invoices` filters tenant after pagination.
+- A singleton DataLoader caches by invoice ID.
+- `approveInvoice` checks role but ignores tenant and state.
+- Subgraphs trust raw `X-Tenant-Id` as context.
+- Tests cover only a finance user reading a valid invoice.
 
-### Thiết kế sửa
+### Fixed design
 
-1. Context/principal từ identity đã xác thực và active tenant được phép.
-2. Policy cho `invoice:read`, `invoice:read_notes`, `invoice:approve`.
-3. Scoped repository áp tenant/ACL trước sorting, pagination và count.
-4. Root, node, nested, search và DataLoader dùng cùng policy.
-5. Field nhạy cảm có explicit resolver hoặc DTO projection.
-6. Mutation check resource/action/state trong transaction, conditional update.
-7. DataLoader tạo theo request; cache invalidation khi thay đổi state.
-8. Subscriptions revalidate/revoke theo policy.
-9. Federation subgraphs xác thực provenance và enforce quyền.
-10. Query complexity, page sizes, aliases, rate limits cùng SQL parameterization.
-11. Tests phủ denied mutation side effects, cross-tenant và multi-path.
+1. Context/principal built from verified identity and permitted active tenant.
+2. Policies for `invoice:read`, `invoice:read_notes`, and `invoice:approve`.
+3. Scoped repositories enforce tenant/ACL before sorting, pagination, and counting.
+4. Root, node, nested, search, and DataLoader paths share the same policy.
+5. Sensitive fields use explicit resolvers or DTO projections.
+6. Mutations verify resource, action, and state inside transactions with conditional updates.
+7. DataLoaders are created per request; caches are invalidated on state changes.
+8. Subscriptions revalidate/revoke per policy.
+9. Federation subgraphs verify provenance and enforce permissions.
+10. Query complexity, page sizes, aliases, and rate limits pair with SQL parameterization.
+11. Tests cover denied mutation side effects, cross-tenant isolation, and multi-path traversal.
 
 ```mermaid
 flowchart TD
@@ -2177,87 +2177,80 @@ flowchart TD
     E --> J[Safe denial + structured audit]
 ```
 
-**Kết quả:** Mọi đường truy cập đến một invoice đều áp quyền tương đương, dù dữ liệu được chọn từ root, global node, nested field, fragment, alias, cache hay federation.
+**Outcome:** Every path to an invoice enforces equivalent permissions, whether reached via root, global node, nested field, fragment, alias, cache, or federation.
 
-## 54. Những ngộ nhận thường gặp
+## 54. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “JWT hợp lệ nên gọi resolver nào cũng được.” | AuthN không thay AuthZ theo action/object/field. |
-| “Đã có role admin thì được đọc mọi tenant.” | Cross-tenant admin scope cần chính sách rõ, không tự mặc định. |
-| “Schema validate là đủ để input an toàn.” | Còn SQL/NoSQL injection, quyền và quota. |
-| “ID dùng UUID/Base64 thì không thể IDOR.” | ID chỉ định danh; quyền độc lập. |
-| “Chặn field trong frontend là bảo mật.” | Client có thể gửi GraphQL selection khác. |
-| “Có quyền xem Customer thì xem mọi Invoice.” | Relation/child objects có policy riêng. |
-| “Ẩn introspection là AuthZ.” | Schema hiding không bảo vệ dữ liệu. |
-| “Directive @auth khai báo là tự chạy.” | Cần implementation/enforcement/test. |
-| “Persisted query là đã được authorize.” | Variables vẫn chọn object ngoài quyền. |
-| “Lọc row sau LIMIT vẫn an toàn.” | Counts, pagination/cursor có thể rò thông tin. |
-| “DataLoader chỉ ảnh hưởng hiệu năng.” | Shared cache sai scope có thể rò cross-tenant. |
-| “GraphQL variables cũng parameterize SQL.” | Cần bind ở SQL/NoSQL sink. |
-| “HTTP 200 nghĩa query không có lỗi quyền.” | GraphQL result có thể có `errors`. |
-| “Mutation trả FORBIDDEN thì DB không đổi.” | Cần test state/outbox/side effects. |
-| “Subscription login một lần là đủ mãi mãi.” | Quyền có thể bị revoke khi socket còn sống. |
-| “Gateway check đủ, subgraph không cần.” | Data owner vẫn phải enforce resource rights. |
-| “Depth limits sửa được IDOR.” | Availability controls và AuthZ độc lập. |
-| “Một happy-path test chứng minh an toàn.” | Cần phủ denied users, tenants và mọi đường truy cập. |
+| "Valid JWT means any resolver can be called." | AuthN does not replace AuthZ per action/object/field. |
+| "Admin role can read all tenants." | Cross-tenant admin access requires explicit policy, never implicit default. |
+| "Schema validation makes input safe." | SQL/NoSQL injection, permissions, and quotas still remain. |
+| "UUID/Base64 IDs prevent IDOR." | IDs only identify; authorization is independent. |
+| "Hiding fields in the frontend secures them." | Clients can send custom GraphQL selections. |
+| "Access to Customer grants access to all Invoices." | Related/child objects have their own policies. |
+| "Hiding introspection is AuthZ." | Hiding the schema does not protect data. |
+| "Declaring an `@auth` directive enforces it." | Execution implementation and tests are required. |
+| "Persisted queries are already authorized." | Variables can still target unauthorized objects. |
+| "Filtering rows after `LIMIT` is safe." | Counts, pagination, and cursors can leak info. |
+| "DataLoader affects performance only." | Mis-scoped shared caches leak data cross-tenant. |
+| "GraphQL variables parameterize SQL too." | Binding is still required at SQL/NoSQL sinks. |
+| "HTTP 200 means the query had no auth errors." | GraphQL results can contain `errors`. |
+| "If a mutation returns FORBIDDEN, the DB didn't change." | Verify state, outbox, and side effects in tests. |
+| "Authenticating a subscription once lasts forever." | Permissions can be revoked while sockets remain open. |
+| "Gateway checks suffice; subgraphs need none." | Data owners must still enforce resource rights. |
+| "Depth limits fix IDOR." | Availability controls and AuthZ are independent. |
+| "One happy-path test proves security." | Cover denied users, tenants, and all access paths. |
 
-## 55. Checklist review Resolver authorization
+## 55. Resolver Authorization Review Checklist
 
-- [ ] Đã inventory mọi Query, Mutation, Subscription, object field resolver, default resolver và global/reference lookup?
-- [ ] Context được server tạo từ authentication đã xác minh, không từ user/tenant/role variables?
-- [ ] Tenant selection được xác nhận membership; không tin tenant ID tự khai?
-- [ ] Có policy theo action + object + field + relation, không chỉ role?
-- [ ] Fail closed nếu principal/policy service thiếu hoặc không xác định?
-- [ ] `invoice(id)`, `node(id)` và nested relations đều enforce cùng quyền?
-- [ ] Fields nhạy cảm có resolver/DTO projection, không phụ thuộc frontend hiding?
-- [ ] List scope trước pagination, sorting, count và cursor?
-- [ ] Aggregates, counts, search và edges không lộ existence ngoài quyền?
-- [ ] Mutations không mass assign; action/resource/state được check trong transaction?
-- [ ] Denied mutations không ghi DB, outbox hoặc trigger external side effects?
-- [ ] Có optimistic/conditional update hoặc cơ chế kiểm soát TOCTOU?
-- [ ] GraphQL variables được bind tiếp ở SQL/NoSQL; sort/filter mapping allowlist?
-- [ ] DataLoader per-request hoặc cache key/authorization scope rõ ràng?
-- [ ] Shared cache không rò privileged projections giữa principals/tenants?
-- [ ] Có kiểm tra quyền khi dùng aliases, fragments, interfaces/unions và nhiều root fields?
-- [ ] Directives/middleware có implementation được kiểm thử trên mọi field cần thiết?
-- [ ] Introspection và persisted queries không bị coi là AuthZ boundary?
-- [ ] Depth/complexity/aliases/first/page size/rate/concurrency có quota?
-- [ ] Subscription filters được authorize và quyền được revalidate/revoke theo policy?
-- [ ] Subgraphs xác thực service identity, `__resolveReference` có object-level checks?
-- [ ] Services dùng chung bởi REST/jobs có quyền riêng, không tin mọi caller là GraphQL?
-- [ ] Error response không lộ DB stack, secrets, tenant/object metadata trái phép?
-- [ ] Tests kiểm tra `data`/`errors`, không chỉ HTTP status?
-- [ ] Có ma trận principal × tenant × resource × action cho allow và deny?
-- [ ] Có tests cùng object qua root, node, nested, search, fragment và alias?
-- [ ] Có test pagination/cursor/count với datasets nhiều tenant?
-- [ ] Có test DataLoader/cache cross-user và khi mutation xảy ra?
-- [ ] Có test denied mutation không side effects và quyền revoke/concurrency?
-- [ ] Có test subscriptions, federation và spoofed internal identity headers?
-- [ ] Structured audit dùng trusted fields, không log JWT hoặc variables nhạy cảm?
-- [ ] Có regression khi thêm field/resolver, thay policy, ORM, framework hoặc federation config?
+- [ ] Inventoried all Queries, Mutations, Subscriptions, object field resolvers, default resolvers, and global/reference lookups?
+- [ ] Context built server-side from verified authentication, never from user/tenant/role variables?
+- [ ] Tenant selection validated against membership; self-declared tenant IDs rejected?
+- [ ] Policies defined by action + object + field + relation, not role alone?
+- [ ] Fails closed when principal or policy service is missing or indeterminate?
+- [ ] `invoice(id)`, `node(id)`, and nested relations all enforce identical permissions?
+- [ ] Sensitive fields use dedicated resolvers or DTO projections rather than frontend hiding?
+- [ ] Lists scoped before pagination, sorting, counting, and cursor creation?
+- [ ] Aggregates, counts, searches, and edges avoid leaking unauthorized existence?
+- [ ] Mutations avoid mass assignment; action, resource, and state checked inside transactions?
+- [ ] Denied mutations write nothing to the DB, outbox, or external side effects?
+- [ ] Optimistic/conditional updates or TOCTOU controls in place?
+- [ ] GraphQL variables bound again in SQL/NoSQL; sort/filter mappings allowlisted?
+- [ ] DataLoader per-request or cache keys/authorization scopes clearly isolated?
+- [ ] Shared caches never leak privileged projections across principals/tenants?
+- [ ] Permissions verified across aliases, fragments, interfaces/unions, and multiple root fields?
+- [ ] Directives/middleware backed by tested implementations on every required field?
+- [ ] Introspection and persisted queries never treated as AuthZ boundaries?
+- [ ] Quotas enforced for depth, complexity, aliases, `first`/page size, rate, and concurrency?
+- [ ] Subscription filters authorized and permissions revalidated/revoked per policy?
+- [ ] Subgraphs authenticate service identity and enforce object-level checks in `__resolveReference`?
+- [ ] Services shared with REST/jobs enforce their own permissions rather than trusting every caller is GraphQL?
+- [ ] Error responses never expose DB stacks, secrets, or unauthorized tenant/object metadata?
+- [ ] Tests inspect `data`/`errors`, not only HTTP status?
+- [ ] Test matrix covers principal × tenant × resource × action for both allow and deny?
+- [ ] Tests access the same object via root, node, nested, search, fragment, and alias paths?
+- [ ] Tests cover pagination/cursors/counts with multi-tenant datasets?
+- [ ] Tests cover DataLoader/cache cross-user behavior and cache behavior on mutations?
+- [ ] Tests verify denied mutations cause no side effects, and test revocation/concurrency?
+- [ ] Tests cover subscriptions, federation, and spoofed internal identity headers?
+- [ ] Structured audits use trusted fields without logging JWTs or sensitive variables?
+- [ ] Regression suite runs on new fields/resolvers, policy changes, ORM/framework upgrades, or federation config updates?
 
-## 56. Ghi nhớ
+## 56. Key Takeaways
 
-**Resolver authorization** bảo đảm một GraphQL operation chỉ có thể đọc hoặc thay đổi **những đối tượng, fields và quan hệ được cấp quyền**, dù client dùng root query, global node lookup, nested resolver, alias, fragment, mutation, subscription hay federated subgraph.
+**Resolver authorization** ensures a GraphQL operation can read or modify **only authorized objects, fields, and relationships**, whether accessed via root queries, global node lookups, nested resolvers, aliases, fragments, mutations, subscriptions, or federated subgraphs.
 
-Cách tiếp cận đáng tin:
+A trustworthy approach:
 
-1. **Xác thực principal và tenant** trong context do server kiểm soát.
-2. **Policy theo action + resource + field**, không chỉ login/role.
-3. **Scoped service/repository** giữ quyền xuyên qua root, nested, lists và DataLoader.
-4. **Field-level protection** cho dữ liệu nhạy cảm, không tin default resolver hoặc frontend.
-5. **Mutation authorization** gắn với transaction/state, tránh side effects khi deny.
-6. **Subscriptions/cache/federation** có scope, authentication provenance và vòng đời quyền.
-7. **Injection prevention ở từng sink:** GraphQL variables không thay SQL parameter binding, NoSQL operator control hoặc input validation.
-8. **Kiểm thử đa đường:** multi-user/multi-tenant, root/node/nested/fragment/alias, paging/count, denied mutations và subscriptions.
-9. **Giới hạn chi phí và audit:** depth/aliases/rate/complexity và structured logging không rò dữ liệu.
+1. **Authenticate principal and tenant** inside a server-controlled context.
+2. **Enforce policies by action + resource + field**, not login/role alone.
+3. **Use scoped services/repositories** to carry permissions across root, nested, list, and DataLoader paths.
+4. **Protect sensitive fields** explicitly rather than trusting default resolvers or the frontend.
+5. **Tie mutation authorization** to transactions/state so denials cause zero side effects.
+6. **Scope subscriptions/caches/federation** with authenticated provenance and permission lifetimes.
+7. **Prevent injection at every sink:** GraphQL variables do not replace SQL parameter binding, NoSQL operator control, or input validation.
+8. **Test across all paths:** multi-user/multi-tenant, root/node/nested/fragment/alias, paging/counts, denied mutations, and subscriptions.
+9. **Bound cost and audit cleanly:** depth/aliases/rate/complexity limits and structured logs without data leaks.
 
-**Bất biến quan trọng:** **Client được chọn fields và gửi values theo schema GraphQL, nhưng không được tự cấp quyền đọc/ghi tài nguyên, quyết định tenant scope, truy cập field nhạy cảm hoặc sử dụng quyền của các dịch vụ phía sau. Mọi đường resolver tới cùng một tài nguyên phải áp cùng chính sách.**
-
-
-
-
-
-
-
+**Core invariant:** **Clients may select fields and pass values within the GraphQL schema, but must never grant themselves read/write permissions, choose tenant scope, access sensitive fields, or borrow downstream service privileges. Every resolver path reaching the same resource must enforce the same policy.**

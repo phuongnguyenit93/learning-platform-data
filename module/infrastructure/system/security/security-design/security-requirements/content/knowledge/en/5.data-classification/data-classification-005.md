@@ -1,286 +1,286 @@
-# Dữ liệu nhạy cảm
+# Sensitive Data
 
-## 1. Hiểu đúng dữ liệu nhạy cảm trong thiết kế yêu cầu bảo mật
+## 1. Understanding sensitive data properly in security requirements design
 
-**Dữ liệu nhạy cảm** là dữ liệu mà việc bị truy cập, tiết lộ, sửa đổi hoặc sử dụng ngoài mục đích được phép có thể gây tác động đáng kể cho cá nhân, tổ chức hoặc hoạt động của hệ thống. Mức nhạy cảm phụ thuộc vào nội dung, ngữ cảnh sử dụng, người nhận, khả năng kết hợp với nguồn khác và hậu quả có thể xảy ra.
+**Sensitive data** is data whose unauthorized access, disclosure, modification, or use outside permitted purposes could cause significant impact to individuals, the organization, or system operations. Sensitivity depends on content, usage context, recipients, combinability with other sources, and potential consequences.
 
-Một mật khẩu là dữ liệu nhạy cảm vì có thể mở đường truy cập vào hệ thống. Một bảng giá chưa công bố có thể nhạy cảm vì ảnh hưởng đến đàm phán. Một tập tọa độ không ghi tên vẫn có thể nhạy cảm nếu lịch sử di chuyển cho phép suy ra nơi ở hoặc danh tính của một người.
+A password is sensitive data because it can open access to a system. An unpublished price list can be sensitive because it affects negotiations. A set of coordinates without names can still be sensitive if movement history allows inferring a person's residence or identity.
 
-Trong phân loại dữ liệu, nhận diện dữ liệu nhạy cảm là đầu vào để quyết định mức bảo vệ. Trong thiết kế yêu cầu bảo mật, cần đi xa hơn nhãn phân loại: chỉ rõ ai được làm gì với dữ liệu, qua đường nào, với điều kiện nào và kiểm chứng bằng cách nào.
+In data classification, identifying sensitive data is an input to deciding protection levels. In security requirements design, you must go beyond the classification label: specify clearly who may do what with the data, via which paths, under what conditions, and how to verify it.
 
-Chuỗi công việc cần có là:
+The required workflow chain is:
 
-**Nhận diện dữ liệu → xác định tác động và đe dọa → phân loại → đặc tả yêu cầu → bố trí kiểm soát trong kiến trúc → kiểm chứng.**
+**Identify data → determine impact and threats → classify → specify requirements → place controls in architecture → verify.**
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Nhận diện dữ liệu nhạy cảm trực tiếp và dữ liệu trở nên nhạy cảm do kết hợp hoặc suy luận.
-- Phân biệt dữ liệu cá nhân, dữ liệu bí mật nghiệp vụ và thông tin xác thực.
-- Xác định phạm vi bảo vệ trên dữ liệu chính, bản sao, log, tệp xuất và môi trường thử nghiệm.
-- Viết yêu cầu về xác thực, phân quyền, che dữ liệu, lưu giữ, logging và phục hồi có tiêu chí đạt rõ ràng.
-- Liên kết từng yêu cầu với rủi ro, chủ sở hữu và bằng chứng kiểm chứng.
+- Identify directly sensitive data and data that becomes sensitive through combination or inference.
+- Distinguish personal data, business confidential data, and authentication credentials.
+- Define protection scope across primary data, copies, logs, exports, and test environments.
+- Write requirements for authentication, authorization, data masking, retention, logging, and recovery with clear pass criteria.
+- Link each requirement to risks, owners, and verification evidence.
 
-Bài sử dụng góc nhìn quản trị và kỹ thuật. Thuật ngữ “dữ liệu nhạy cảm” trong bài có phạm vi rộng; các thuật ngữ pháp lý có tên tương tự cần được xác định riêng theo nghĩa vụ thực tế áp dụng cho tổ chức.
+This lesson uses governance and technical perspectives. The term "sensitive data" here has a broad scope; legal terms with similar names must be identified separately according to actual obligations applicable to the organization.
 
-## 2. Những nhóm dữ liệu thường cần xem xét
+## 2. Categories of data that commonly require review
 
-Không nên chỉ tìm số giấy tờ hoặc số tài khoản rồi kết luận đã nhận diện đủ dữ liệu nhạy cảm. Thông tin nghiệp vụ, bí mật hệ thống và các dấu vết hoạt động cũng có thể tạo rủi ro lớn.
+Do not look only for government ID numbers or account numbers and conclude all sensitive data has been identified. Business information, system secrets, and activity traces can also create major risks.
 
-| Nhóm | Ví dụ | Tác động cần xem xét |
+| Category | Examples | Impacts to consider |
 |---|---|---|
-| Dữ liệu định danh và liên hệ | Họ tên, số điện thoại, địa chỉ, mã khách hàng có thể liên kết với một người | Giả mạo, lừa đảo, liên hệ ngoài mục đích, tiết lộ danh tính |
-| Dữ liệu riêng tư hoặc có tác động lớn đến cá nhân | Hồ sơ sức khỏe, đặc điểm sinh học, thông tin đời sống riêng tư | Tổn hại quyền riêng tư, phân biệt đối xử, ảnh hưởng khó đảo ngược |
-| Dữ liệu giao dịch và tài chính | Lịch sử mua hàng, thông tin thanh toán, dữ liệu đối soát | Gian lận, sai lệch giao dịch, lộ hoạt động kinh doanh |
-| Thông tin xác thực và vật liệu mật mã | Mật khẩu, token, khóa API, khóa riêng, mã khôi phục | Chiếm quyền, giả danh dịch vụ, giải mã hoặc ký trái phép |
-| Bí mật nghiệp vụ | Giá đàm phán, chiến lược sản phẩm, hợp đồng chưa công bố | Mất lợi thế cạnh tranh, vi phạm cam kết bảo mật |
-| Thông tin vận hành và kiến trúc | Cấu hình nội bộ, bản sao cơ sở dữ liệu, sơ đồ quyền truy cập | Hỗ trợ tấn công, mở rộng phạm vi xâm nhập |
-| Dữ liệu hành vi và vị trí | Lịch sử đăng nhập, truy cập, tìm kiếm, di chuyển | Theo dõi, suy luận đặc điểm cá nhân hoặc quan hệ |
-| Dữ liệu suy ra và siêu dữ liệu | Nhãn đánh giá rủi ro, tên tệp, thời điểm xuất dữ liệu, người tham gia một nhóm | Tiết lộ thông tin dù không chứa nội dung gốc |
+| Identifying and contact data | Full name, phone number, address, customer ID linkable to a person | Impersonation, fraud, out-of-purpose contact, identity disclosure |
+| Private or high-impact personal data | Health records, biometrics, private life details | Privacy harm, discrimination, hard-to-reverse impacts |
+| Transaction and financial data | Purchase history, payment info, reconciliation data | Fraud, transaction discrepancies, exposure of business operations |
+| Credentials and cryptographic material | Passwords, tokens, API keys, private keys, recovery codes | Privilege takeover, service spoofing, unauthorized decryption or signing |
+| Business confidential info | Negotiated pricing, product strategy, unpublished contracts | Loss of competitive advantage, breach of confidentiality commitments |
+| Operational and architectural info | Internal configs, database dumps, access permission maps | Assists attacks, expands intrusion scope |
+| Behavioral and location data | Login, access, search, and movement histories | Tracking, inferring personal traits or relationships |
+| Inferred data and metadata | Risk assessment labels, filenames, export timestamps, group memberships | Reveals information even without containing original content |
 
-Các nhóm có thể chồng lấp. Một bản sao lưu có thể đồng thời chứa dữ liệu cá nhân, thông tin giao dịch và bí mật kỹ thuật. Một token có thể liên kết với một người nhưng rủi ro chính còn là khả năng sử dụng nó để thực hiện hành động.
+Categories can overlap. A backup may simultaneously contain personal data, transaction info, and technical secrets. A token may link to a person while its primary risk is also the ability to use it to perform actions.
 
-Tên cột không đủ quyết định mức nhạy cảm. Cột `note` hoặc `description` có thể chứa thông tin riêng tư được nhập tự do; cột `id` có thể là mã ngẫu nhiên vô nghĩa bên ngoài hệ thống hoặc là định danh được nhiều bên cùng sử dụng.
+Column names do not suffice to determine sensitivity. A `note` or `description` column may contain free-form private information; an `id` column may be a random string meaningless outside the system or an identifier shared across multiple parties.
 
-### 2.1. Dữ liệu cá nhân không bao trùm mọi dữ liệu nhạy cảm
+### 2.1. Personal data does not encompass all sensitive data
 
-Dữ liệu về một cá nhân có thể cần bảo vệ ngay cả khi không phải bí mật kinh doanh. Ngược lại, một khóa ký phát hành ứng dụng hoặc kế hoạch mua lại doanh nghiệp vẫn có thể rất nhạy cảm dù không mô tả cá nhân nào.
+Data about an individual may need protection even if it is not a trade secret. Conversely, an application release signing key or a corporate acquisition plan can be highly sensitive even though it describes no individual.
 
-Vì vậy, bộ câu hỏi phân loại không nên dừng ở “có dữ liệu cá nhân không?”. Cần hỏi thêm:
+Therefore, classification questions should not stop at "is there personal data?". Also ask:
 
-- Dữ liệu có cho phép truy cập, giả mạo hoặc thay đổi hệ thống không?
-- Dữ liệu có làm lộ quyết định, hoạt động hoặc lợi thế của tổ chức không?
-- Dữ liệu có thể gây thiệt hại nếu bị kết hợp, công bố hoặc sử dụng sai mục đích không?
+- Does the data allow access, spoofing, or system modification?
+- Does the data expose decisions, operations, or competitive advantages of the organization?
+- Could the data cause harm if combined, published, or misused?
 
-### 2.2. Dữ liệu công khai vẫn có thể cần bảo vệ toàn vẹn và sẵn sàng
+### 2.2. Public data may still require integrity and availability protection
 
-Một thông báo đã được phép công bố có thể ít nhạy cảm về bí mật. Tuy nhiên, sửa thông báo đó thành hướng dẫn thanh toán giả hoặc làm nó không truy cập được vẫn gây thiệt hại.
+An announcement approved for publication may have low confidentiality sensitivity. However, altering that announcement into fake payment instructions or making it unavailable still causes harm.
 
-Phân loại về mức độ bí mật không thay thế đánh giá:
+Classification by confidentiality level does not replace evaluating:
 
-- **Tính bí mật:** ai được biết hoặc sử dụng dữ liệu?
-- **Tính toàn vẹn:** dữ liệu phải chính xác, đầy đủ và không bị sửa trái phép thế nào?
-- **Tính sẵn sàng:** dữ liệu cần có khi nào, và gián đoạn bao lâu thì gây tác động?
+- **Confidentiality:** who is permitted to know or use the data?
+- **Integrity:** how accurate, complete, and tamper-resistant must the data be?
+- **Availability:** when is the data needed, and how long an outage causes impact?
 
-Một tập dữ liệu có thể cần bảo vệ rất cao ở một chiều và thấp hơn ở chiều khác. Yêu cầu bảo mật cần thể hiện các khác biệt đó.
+A dataset may need very high protection on one dimension and lower protection on another. Security requirements must reflect those differences.
 
-## 3. Tính nhạy cảm phụ thuộc vào ngữ cảnh
+## 3. Sensitivity depends on context
 
-### 3.1. Nội dung và mức độ chi tiết
+### 3.1. Content and level of granularity
 
-Một thống kê tổng doanh thu đã công bố khác với danh sách giao dịch từng khách hàng. Thông tin ngày sinh đầy đủ thường cho phép liên kết chi tiết hơn một nhóm tuổi rộng. Tuy nhiên, giảm độ chi tiết không tự bảo đảm an toàn nếu tập dữ liệu vẫn chứa các thuộc tính dễ nhận diện khác.
+Published total revenue statistics differ from a per-customer transaction list. A full date of birth typically allows more detailed linking than a broad age bracket. However, reducing granularity does not automatically guarantee safety if the dataset still contains other easily identifiable attributes.
 
-Cần đánh giá đúng phiên bản dữ liệu được sử dụng: trường nào, độ chi tiết nào, khoảng thời gian nào và có dữ liệu tự do hay không.
+Evaluate the exact data version being used: which fields, what granularity, what time range, and whether free-form data is present.
 
-### 3.2. Quy mô và khả năng kết hợp
+### 3.2. Scale and combinability
 
-Một bản ghi có thể gây tác động hạn chế, nhưng hàng triệu bản ghi làm tăng số người bị ảnh hưởng và khả năng phân tích hành vi. Một tập dữ liệu chỉ chứa mã khách hàng cũng có thể trở nên nhạy cảm khi kết hợp với bảng ánh xạ mã sang thông tin liên hệ.
+A single record may have limited impact, whereas millions of records increase the number of affected people and behavioral analysis capability. A dataset containing only customer IDs can also become sensitive when combined with a mapping table linking IDs to contact details.
 
-Ví dụ:
+For example:
 
-- Tập A chứa mã người dùng và lịch sử truy cập.
-- Tập B chứa mã người dùng và địa chỉ liên hệ.
-- Người có quyền trên cả A và B có thể liên kết hoạt động với danh tính.
+- Dataset A contains user IDs and access histories.
+- Dataset B contains user IDs and contact addresses.
+- Someone with permissions on both A and B can link activities to identities.
 
-Đánh giá riêng từng tập mà bỏ qua quyền kết hợp có thể đánh giá thiếu rủi ro. Phân quyền cần xét cả những tập dữ liệu người dùng có thể truy cập đồng thời.
+Evaluating each dataset in isolation while ignoring join permissions can underestimate risk. Authorization must consider datasets a user can access concurrently.
 
-### 3.3. Đối tượng nhận và mục đích
+### 3.3. Recipients and purpose
 
-Nhân viên hỗ trợ có thể cần số điện thoại để liên hệ theo một yêu cầu của khách hàng. Điều đó không đồng nghĩa họ được tải danh sách số điện thoại để phân tích tùy ý.
+Support staff may need a phone number to contact a customer regarding a ticket. That does not mean they may download a phone number list for arbitrary analysis.
 
-Quyền truy cập nên gắn với:
+Access permissions should bind to:
 
-**Vai trò + hành động + đối tượng dữ liệu + mục đích được duyệt + điều kiện sử dụng.**
+**Role + action + data object + approved purpose + usage conditions.**
 
-Điều kiện có thể là khách hàng thuộc nhóm đang phụ trách, yêu cầu hỗ trợ còn hiệu lực, môi trường truy cập được phép hoặc thời hạn quyền chưa hết.
+Conditions may include customers belonging to an assigned group, an active support ticket, an approved access environment, or an unexpired permission window.
 
-### 3.4. Thời điểm và vòng đời
+### 3.4. Timing and lifecycle
 
-Một tài liệu có thể rất nhạy cảm trước ngày công bố và ít nhạy cảm hơn sau khi được công bố hợp lệ. Nhưng việc công bố một phần không làm các phụ lục, dữ liệu nguồn hoặc ghi chú nội bộ tự trở thành công khai.
+A document may be highly sensitive before its release date and less sensitive after valid publication. Yet publishing a portion does not automatically make appendices, source data, or internal notes public.
 
-Việc giảm mức phân loại cần có căn cứ, người có thẩm quyền phê duyệt và phạm vi phiên bản cụ thể. Không nên tự động hạ mức phân loại chỉ vì dữ liệu đã tồn tại lâu hoặc đã được gửi cho một đối tác.
+Downgrading a classification requires justification, authorized approval, and a specific version scope. Do not automatically lower classification merely because data has existed for a long time or was sent to a partner.
 
-### 3.5. Khả năng khắc phục sau khi bị lộ
+### 3.5. Recoverability after exposure
 
-Một token có thể bị vô hiệu hóa và cấp lại, dù vẫn phải xử lý hậu quả của thời gian bị sử dụng trái phép. Một số đặc điểm cá nhân hoặc thông tin đã bị phổ biến rộng khó thay đổi hoặc thu hồi.
+A token can be revoked and reissued, although consequences during unauthorized use must still be handled. Certain personal characteristics or widely disseminated information are hard to change or recall.
 
-Khi hậu quả khó đảo ngược, cần xem xét việc hạn chế thu thập, giảm số bản sao và giảm số người được tiếp cận ngay từ thiết kế.
+When consequences are hard to reverse, consider limiting collection, reducing copies, and minimizing who can access the data from initial design.
 
-## 4. Phân biệt các cách biến đổi dữ liệu
+## 4. Distinguishing data transformation methods
 
-Che dữ liệu, thay mã, mã hóa và tổng hợp phục vụ những mục đích khác nhau. Không nên coi chúng là các cách tương đương để biến dữ liệu nhạy cảm thành dữ liệu công khai.
+Masking, tokenization, encryption, and aggregation serve different purposes. Do not treat them as equivalent ways to turn sensitive data into public data.
 
-| Biện pháp | Ý nghĩa | Giới hạn cần đưa vào yêu cầu |
+| Measure | Meaning | Limitation to include in requirements |
 |---|---|---|
-| Che dữ liệu | Ẩn một phần hoặc thay cách hiển thị một giá trị | Dữ liệu gốc có thể vẫn còn trong phản hồi API, trang web hoặc cơ sở dữ liệu |
-| Thay định danh bằng mã thay thế | Dùng mã đại diện để giảm việc lộ định danh trực tiếp | Bảng ánh xạ và các thuộc tính còn lại có thể cho phép liên kết lại |
-| Mã hóa | Biến đổi dữ liệu để chỉ bên có khả năng giải mã phù hợp đọc được | Không ngăn người dùng hoặc ứng dụng được cấp quyền giải mã sử dụng sai dữ liệu |
-| Băm | Tạo giá trị đầu ra từ dữ liệu đầu vào để phục vụ một số mục đích kiểm tra hoặc đối chiếu | Giá trị đầu vào dễ đoán có thể bị dò; băm không tự tạo tính ẩn danh |
-| Tổng hợp | Gộp các bản ghi thành thống kê | Nhóm quá nhỏ hoặc truy vấn chồng lấp có thể làm lộ thông tin về một người |
-| Tạo dữ liệu tổng hợp | Tạo dữ liệu dùng cho kiểm thử hoặc phân tích theo phương pháp xác định | Cần đánh giá cách tạo; không mặc nhiên bảo đảm không tái hiện dữ liệu nguồn |
-| Ẩn danh hóa | Xử lý nhằm giảm khả năng nhận diện cá nhân đến mức được đánh giá là phù hợp trong ngữ cảnh xác định | Cần xét nguồn phụ trợ, cách liên kết và điều kiện sử dụng; bỏ tên chưa đủ |
+| Data masking | Partially hiding or changing how a value is displayed | Original data may still remain in API responses, web pages, or databases |
+| Identifier tokenization | Using proxy codes to reduce direct identifier exposure | Mapping tables and remaining attributes may allow re-linking |
+| Encryption | Transforming data so only parties with decryption capability can read it | Does not prevent users or apps with decryption rights from misusing data |
+| Hashing | Generating output values from input data for checking or matching purposes | Predictable inputs can be guessed; hashing does not automatically create anonymity |
+| Aggregation | Combining records into statistics | Small groups or overlapping queries can expose information about an individual |
+| Synthetic data generation | Creating data for testing or analytics via a defined method | Must evaluate generation method; does not automatically guarantee source data is not reproduced |
+| Anonymization | Processing to reduce individual identifiability to a level assessed as suitable in a defined context | Must consider auxiliary sources, linking methods, and usage conditions; dropping names is not enough |
 
-### 4.1. Che trên giao diện chưa phải giới hạn truy cập
+### 4.1. UI masking is not an access restriction
 
-Giả sử giao diện chỉ hiển thị `***` ở trường số điện thoại, nhưng phản hồi API vẫn chứa đầy đủ giá trị. Người có quyền mở công cụ mạng hoặc gọi trực tiếp API vẫn lấy được dữ liệu gốc.
+Suppose the UI shows only `***` in the phone number field, while the API response still contains the full value. Anyone able to open network tools or call the API directly still obtains the original data.
 
-Yêu cầu đúng phải xác định dữ liệu được trả về từ phía máy chủ cho từng quyền. Nếu người dùng không có quyền đọc một trường, hệ thống phải loại trường đó hoặc trả dạng đã được phê duyệt trước khi dữ liệu đến máy khách.
+A proper requirement must define data returned from the server side for each permission level. If a user lacks permission to read a field, the system must remove that field or return an approved form before data reaches the client.
 
-### 4.2. Thay mã vẫn cần bảo vệ
+### 4.2. Tokenized data still requires protection
 
-Mã `cust_demo_042` trong ví dụ là dữ liệu giả định. Trong hệ thống thật, một mã không chứa tên vẫn có thể liên kết với hóa đơn, log, email hoặc các tập dữ liệu khác.
+The code `cust_demo_042` in examples is synthetic data. In real systems, a code without a name can still link to invoices, logs, emails, or other datasets.
 
-Nếu giữ bảng ánh xạ, cần kiểm soát riêng bảng đó, danh tính được truy cập và thao tác liên kết lại. Các tập dữ liệu đã thay mã không nên được giảm mức bảo vệ chỉ vì không còn cột họ tên.
+If a mapping table is kept, control that table, authorized identities, and re-linking operations separately. Tokenized datasets should not have protections lowered merely because the full-name column is gone.
 
-### 4.3. Mã hóa không thay cho phân quyền và quản lý khóa
+### 4.3. Encryption does not replace authorization and key management
 
-Mã hóa khi truyền và khi lưu giúp giảm một số nguy cơ lộ dữ liệu. Nếu ứng dụng có quyền đọc dữ liệu gốc và trả dữ liệu đó cho sai người, mã hóa không khắc phục được lỗi phân quyền.
+Encryption in transit and at rest reduces certain data exposure risks. If an application is permitted to read raw data and returns it to the wrong person, encryption does not fix the authorization flaw.
 
-Yêu cầu cần xét cả:
+Requirements must also consider:
 
-- Danh tính nào được yêu cầu giải mã.
-- Phạm vi dữ liệu được giải mã.
-- Ai được quản trị khóa và ai được sử dụng khóa.
-- Cách thay đổi hoặc thu hồi quyền sử dụng khóa.
-- Khả năng phục hồi dữ liệu khi có sự cố về khóa.
+- Which identities may request decryption.
+- Scope of data decrypted.
+- Who administers keys and who uses keys.
+- How key usage permissions are rotated or revoked.
+- Ability to recover data if key incidents occur.
 
-Không đặt khóa giải mã cùng một nơi, cùng phạm vi quyền với mọi bản sao dữ liệu rồi coi việc mã hóa đã giải quyết đầy đủ rủi ro.
+Do not place decryption keys in the same location and permission scope as every data copy and assume encryption has fully mitigated risk.
 
-## 5. Nhận diện và lập hồ sơ dữ liệu nhạy cảm
+## 5. Identifying and profiling sensitive data
 
-### 5.1. Bắt đầu từ luồng dữ liệu và mục đích sử dụng
+### 5.1. Start from data flows and intended uses
 
-Cần xác định dữ liệu được thu thập ở đâu, xử lý bởi thành phần nào và đi đến những đích nào. Phạm vi thường rộng hơn cơ sở dữ liệu chính:
+Identify where data is collected, which components process it, and which destinations it reaches. Scope is typically broader than the primary database:
 
-- Biểu mẫu, tệp tải lên và dữ liệu nhập từ đối tác.
-- API, hàng đợi, bộ nhớ đệm và chỉ mục tìm kiếm.
-- Cơ sở dữ liệu, kho phân tích và bản sao đọc.
-- Log, trace, thông báo lỗi và công cụ theo dõi.
-- Tệp xuất, báo cáo, thông báo qua kênh liên lạc.
-- Bản sao lưu, kho lưu trữ dài hạn và môi trường thử nghiệm.
-- Dữ liệu tạm trên máy làm việc hoặc tại nhà cung cấp.
+- Forms, file uploads, and partner data feeds.
+- APIs, queues, caches, and search indexes.
+- Databases, analytics warehouses, and read replicas.
+- Logs, traces, error messages, and monitoring tools.
+- Exports, reports, and notifications over communication channels.
+- Backups, long-term archives, and test environments.
+- Temporary data on workstations or at vendors.
 
-Công cụ dò tìm mẫu có thể hỗ trợ phát hiện, nhưng không thay thế hiểu biết nghiệp vụ. Nó có thể bỏ sót dữ liệu tự do, dữ liệu đã mã hóa, bí mật có định dạng riêng hoặc thông tin nhạy cảm chỉ xuất hiện khi kết hợp.
+Pattern-detection tools can assist discovery, but do not replace business understanding. They can miss free-form data, encrypted data, custom-formatted secrets, or information that becomes sensitive only when combined.
 
-Để đánh giá kết quả dò tìm, có thể dùng một tập mẫu đã gán nhãn và được bảo vệ phù hợp. Cần xem cả trường hợp phát hiện nhầm lẫn trường hợp bỏ sót, thay vì chỉ đếm số kết quả tìm thấy.
+To evaluate detection results, a labeled and appropriately protected sample set can be used. Examine both false positives and false negatives rather than counting only total matches found.
 
-### 5.2. Thông tin tối thiểu cần ghi nhận
+### 5.2. Minimal information to record
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to answer |
 |---|---|
-| Mã tập dữ liệu và trường | Đang nói đến dữ liệu nào và phiên bản cấu trúc nào? |
-| Nội dung, nguồn và mục đích | Dữ liệu đến từ đâu, có thật sự cần cho mục đích đã duyệt không? |
-| Chủ sở hữu và người quản lý | Ai quyết định mức bảo vệ, ai triển khai và cung cấp bằng chứng? |
-| Mức phân loại và căn cứ | Tác động nào khiến dữ liệu cần mức bảo vệ đó? |
-| Vị trí, môi trường và bản sao | Dữ liệu đang tồn tại hoặc được tạo ra ở đâu? |
-| Đường truy cập và người nhận | Ai có thể đọc, sửa, xuất hoặc chia sẻ? |
-| Thời hạn và điều kiện lưu giữ | Khi nào phải xóa, khi nào phải tạm giữ theo quyết định có thẩm quyền? |
-| Quan hệ và khả năng liên kết | Có mã nối, bảng ánh xạ hoặc nguồn phụ trợ nào? |
-| Yêu cầu và bằng chứng | Những kiểm soát nào bắt buộc, kiểm chứng ở đâu? |
-| Thời điểm rà soát | Khi nào cần đánh giá lại, ai xác nhận kết quả? |
+| Dataset and field IDs | Which data and schema version are being described? |
+| Content, source, and purpose | Where does data come from, and is it truly needed for approved purposes? |
+| Owner and custodian | Who decides protection levels, and who implements and supplies evidence? |
+| Classification level and rationale | What impact makes this protection level necessary? |
+| Locations, environments, and copies | Where does data reside or get generated? |
+| Access paths and recipients | Who can read, edit, export, or share? |
+| Retention period and conditions | When must it be deleted, and when must it be placed on hold by competent decision? |
+| Relationships and linkability | What join keys, mapping tables, or auxiliary sources exist? |
+| Requirements and evidence | Which controls are mandatory, and where are they verified? |
+| Review schedule | When is reassessment due, and who confirms the results? |
 
-Hồ sơ này cũng có thể nhạy cảm vì mô tả nơi chứa dữ liệu và đường truy cập. Không ghi mật khẩu, token đang hoạt động hoặc khóa bí mật vào danh mục phân loại.
+This record itself can be sensitive because it describes where data lives and access paths. Never put passwords, active tokens, or secret keys into the classification catalog.
 
-### 5.3. Phân loại ở cấp trường và cấp tập dữ liệu
+### 5.3. Classification at field level and dataset level
 
-Ví dụ một tập hồ sơ khách hàng có các trường sau:
+Example customer profile dataset with the following fields:
 
-| Trường | Tính chất cần xem xét | Hướng yêu cầu |
+| Field | Characteristics to review | Requirement direction |
 |---|---|---|
-| `customer_id` | Định danh dùng để liên kết nhiều nguồn | Hạn chế truy vấn chéo, kiểm soát liên kết và xuất |
-| `display_name` | Có thể nhận diện hoặc hỗ trợ nhận diện | Chỉ trả cho vai trò và nghiệp vụ cần thiết |
-| `contact_phone` | Thông tin liên hệ trực tiếp | Che hoặc loại bỏ theo quyền, hạn chế xuất |
-| `support_note` | Nội dung tự do, có thể chứa thông tin riêng tư ngoài dự kiến | Giới hạn thu thập, rà soát nội dung, hạn chế log và tìm kiếm |
-| `account_status` | Có thể tiết lộ trạng thái quan hệ với dịch vụ | Giới hạn người xem, kiểm soát tính toàn vẹn |
-| `recovery_token` | Thông tin có thể cấp khả năng truy cập | Không đưa vào tập trả lời nghiệp vụ thông thường; quản lý theo vòng đời bí mật |
+| `customer_id` | Identifier used to link across sources | Restrict cross-queries, control linking and exports |
+| `display_name` | Can identify or assist identification | Return only to roles and workflows needing it |
+| `contact_phone` | Direct contact info | Mask or strip per permissions, restrict exports |
+| `support_note` | Free-form content; may hold unexpected private info | Limit collection, review content, restrict logging and search |
+| `account_status` | May reveal relationship status with the service | Restrict viewers, control integrity |
+| `recovery_token` | Information capable of granting access | Exclude from normal business responses; manage per secret lifecycle |
 
-Một tập dữ liệu chứa trường cần bảo vệ cao không nên bị giảm mức bảo vệ vì đa số trường còn lại ít nhạy cảm. Nếu muốn tạo phiên bản ít nhạy cảm hơn, cần mô tả phép biến đổi, trường được giữ, khả năng liên kết và phê duyệt phiên bản đầu ra.
+A dataset containing high-protection fields should not have its protection downgraded because most remaining fields are less sensitive. To produce a less sensitive version, describe the transformation, retained fields, linkability, and approval of the output version.
 
-Những nhãn như “Công khai”, “Nội bộ”, “Bí mật”, “Hạn chế” chỉ có ý nghĩa khi tổ chức định nghĩa tiêu chí và cách xử lý tương ứng. Tên nhãn trong bài là ví dụ, không phải thang phân loại bắt buộc.
+Labels such as "Public," "Internal," "Confidential," and "Restricted" have meaning only when the organization defines criteria and corresponding handling rules. Label names in this lesson are examples, not a mandatory scale.
 
-## 6. Tình huống xuyên suốt: dữ liệu hồ sơ khách hàng
+## 6. End-to-end scenario: customer profile data
 
-Xét một nền tảng có tập dữ liệu **DATA-CUST-005**, phục vụ hỗ trợ khách hàng. Đây là tình huống giả định; các thời hạn và ngưỡng ở phần yêu cầu là lựa chọn minh họa cần được đánh giá lại trước khi áp dụng.
+Consider a platform with dataset **DATA-CUST-005**, serving customer support. This is a hypothetical scenario; durations and thresholds in the requirements section are illustrative choices requiring reassessment before application.
 
-Phạm vi gồm dữ liệu hồ sơ trong môi trường sản xuất, bản sao đọc, tệp xuất được duyệt, log liên quan và bản sao lưu. Dữ liệu kiểm thử hoàn toàn giả định có hồ sơ riêng; nếu sao chép dữ liệu thật sang môi trường kiểm thử, bản sao đó vẫn thuộc phạm vi cần bảo vệ.
+Scope includes profile data in production, read replicas, approved export files, related logs, and backups. Purely synthetic test data has a separate record; if real data is copied to test environments, that copy remains in protection scope.
 
-- **Chủ sở hữu:** vai trò phụ trách nghiệp vụ hỗ trợ khách hàng, gắn với người đương nhiệm.
-- **Người quản lý:** nhóm vận hành ứng dụng và dữ liệu theo phân công.
-- **Mục đích:** giải quyết yêu cầu hỗ trợ được giao.
-- **Vai trò hỗ trợ thông thường:** xem trạng thái và thông tin hiển thị đã duyệt của khách hàng được phân công.
-- **Quyền xem thông tin liên hệ đầy đủ:** cấp riêng khi có nhu cầu hỗ trợ hợp lệ.
-- **Quyền xuất dữ liệu:** tách khỏi quyền xem từng hồ sơ, cần phê duyệt riêng.
-- **Mức phân loại:** “Hạn chế” theo chính sách minh họa, dựa trên tác động đến khách hàng khi bị lộ hoặc dùng sai mục đích.
+- **Owner:** role responsible for customer support operations, tied to the incumbent.
+- **Custodian:** application and data operations team per assignment.
+- **Purpose:** resolving assigned support tickets.
+- **Standard support role:** views status and approved display info of assigned customers.
+- **Permission to view full contact info:** granted separately when a valid support need exists.
+- **Data export permission:** separated from single-profile viewing, requiring separate approval.
+- **Classification level:** "Restricted" per illustrative policy, based on impact to customers if exposed or misused.
 
-Các đe dọa chính gồm:
+Key threats include:
 
-1. Tài khoản hợp lệ đọc hồ sơ ngoài phạm vi được giao.
-2. API hoặc log trả thêm dữ liệu nhạy cảm ngoài dự kiến.
-3. Người dùng xuất nhiều hồ sơ và chuyển đến nơi không được duyệt.
-4. Token khôi phục hoặc thông tin xác thực bị ghi vào log.
-5. Bản sao ở môi trường thử nghiệm hoặc sao lưu không có kiểm soát tương ứng.
-6. Dữ liệu bị sửa hoặc xóa trái phép, khiến hoạt động hỗ trợ gián đoạn hoặc đưa ra quyết định sai.
+1. Valid accounts reading profiles outside assigned scope.
+2. APIs or logs returning unexpected additional sensitive data.
+3. Users exporting many profiles and moving them to unapproved locations.
+4. Recovery tokens or credentials written into logs.
+5. Copies in test environments or backups lacking commensurate controls.
+6. Unauthorized data modification or deletion, disrupting support operations or causing wrong decisions.
 
-Phân loại đã giúp xác định nhu cầu bảo vệ, nhưng chưa phải một đặc tả. Phần tiếp theo chuyển các đe dọa này thành yêu cầu cụ thể.
+Classification identifies protection needs, but is not yet a specification. The next section translates these threats into concrete requirements.
 
-## 7. Chuyển phân loại thành yêu cầu bảo mật
+## 7. Translating classification into security requirements
 
-Một yêu cầu nên nêu rõ tài sản, điều kiện, hành vi bắt buộc, giới hạn, người chịu trách nhiệm và cách xác minh. Câu “dữ liệu nhạy cảm phải được bảo vệ” không đủ để triển khai hoặc kiểm thử.
+A requirement should state asset, condition, mandatory behavior, limits, accountable party, and verification method. "Sensitive data must be protected" is insufficient to implement or test.
 
-Khuôn có thể dùng:
+A usable template:
 
-> Với [dữ liệu và phạm vi], khi [điều kiện], [thành phần hoặc vai trò] phải [hành vi]. Giới hạn là [tập trường, phạm vi đối tượng, thời gian hoặc ngưỡng]. Bằng chứng gồm [đầu ra]. Kiểm chứng bằng [phương pháp và điều kiện đạt].
+> For [data and scope], when [condition], [component or role] must [behavior]. Limits are [field set, object scope, time, or threshold]. Evidence includes [outputs]. Verify via [method and pass criteria].
 
-Chủ sở hữu phê duyệt nhu cầu nghiệp vụ và giới hạn sử dụng; nhóm triển khai đưa yêu cầu vào hệ thống; người kiểm chứng đối chiếu hành vi thực tế với đặc tả. Nếu có ngoại lệ, quyết định phải có người có thẩm quyền, phạm vi, thời hạn và biện pháp bù đắp.
+The owner approves business need and usage limits; the implementation team builds requirements into the system; verifiers compare actual behavior against the specification. If an exception exists, the decision must record an authorized approver, scope, expiration, and compensating controls.
 
-### 7.1. Nhận diện trước khi phát hành
+### 7.1. Identification before release
 
-**SD-INV-01 — Kiểm kê và phân loại.** Trước khi phát hành một cấu trúc dữ liệu mới hoặc thay đổi trường của DATA-CUST-005, phải cập nhật danh sách trường, mục đích, mức phân loại, chủ sở hữu, đích lưu trữ và các đích nhận dữ liệu. Quy trình phát hành phải kiểm tra phê duyệt phân loại cho phiên bản cấu trúc đó.
+**SD-INV-01 — Inventory and classification.** Before releasing a new data structure or field change for DATA-CUST-005, update the field list, purpose, classification level, owner, storage destinations, and data sinks. The release pipeline must check classification approval for that schema version.
 
-**Kiểm chứng:** thử phát hành thay đổi thêm một trường nhưng chưa có hồ sơ tương ứng; quy trình phải chặn. Khi hồ sơ hợp lệ, đối chiếu danh sách trường với cấu trúc và hợp đồng API thực tế.
+**Verification:** attempt to release a change adding a field without a corresponding record; the pipeline must block it. Once the record is valid, reconcile the field list against the actual schema and API contracts.
 
-Yêu cầu này giúp tránh tình trạng hệ thống đã thu thập dữ liệu mới trong khi ma trận quyền và cơ chế lọc log vẫn dùng phiên bản cũ.
+This requirement prevents situations where the system collects new data while permission matrices and log filters still use an old version.
 
-### 7.2. Xác thực và phạm vi quyền
+### 7.2. Authentication and permission scope
 
-**SD-AUTH-01 — Xác thực cho thao tác nhạy cảm.** Các thao tác xem thông tin liên hệ đầy đủ, xuất dữ liệu và quản trị DATA-CUST-005 phải yêu cầu danh tính cá nhân đã xác thực đa yếu tố theo chính sách của tình huống. Danh tính dịch vụ phải có phạm vi quyền riêng và không được dùng như tài khoản tương tác dùng chung.
+**SD-AUTH-01 — Authentication for sensitive operations.** Viewing full contact info, exporting data, and administering DATA-CUST-005 must require a personal identity authenticated with multi-factor authentication per scenario policy. Service identities must have separate scoped permissions and must not be used as shared interactive accounts.
 
-**Kiểm chứng:** thực hiện từng thao tác qua mọi đường đã kiểm kê, gồm API và công cụ quản trị; phiên chưa đáp ứng điều kiện xác thực phải bị từ chối. Đối chiếu danh tính dịch vụ với danh sách nghiệp vụ được phép.
+**Verification:** exercise each operation across all inventoried paths, including APIs and admin tools; sessions failing authentication conditions must be rejected. Reconcile service identities against the approved business function list.
 
-**SD-ACC-01 — Kiểm tra quyền theo đối tượng và hành động.** Mỗi yêu cầu đọc hoặc thay đổi hồ sơ phải được máy chủ kiểm tra quyền theo vai trò, thao tác và khách hàng được phân công. Có quyền đọc không tự có quyền sửa hoặc xuất. Giá trị mã khách hàng hoặc nhãn quyền do máy khách gửi không được coi là bằng chứng cấp quyền.
+**SD-ACC-01 — Object- and action-level authorization.** Every request to read or modify a profile must be server-authorized by role, operation, and assigned customer. Read permission does not imply edit or export permission. Client-sent customer IDs or permission labels must not be treated as authorization evidence.
 
-**Kiểm chứng:** dùng tài khoản được giao khách hàng A để yêu cầu hồ sơ B, đổi mã đối tượng trong URL và gửi truy vấn theo lô chứa cả A lẫn B. Hệ thống phải xử lý theo hợp đồng đã định và không trả trường hay sự tồn tại của đối tượng ngoài quyền qua nội dung lỗi không cần thiết. Kiểm tra riêng thao tác sửa và xuất bằng tài khoản chỉ có quyền đọc.
+**Verification:** use an account assigned customer A to request profile B, swap object IDs in URLs, and send batch queries containing both A and B. The system must behave per defined contract and not leak out-of-scope fields or object existence via unnecessary error details. Separately test edit and export using a read-only account.
 
-Chính sách cấp quyền cần được thực thi ở mọi đường truy cập phù hợp. Một đường truy vấn trực tiếp hoặc một bản sao đọc có quyền rộng hơn có thể vô hiệu hóa giới hạn của API.
+Authorization policy must be enforced on every applicable access path. A direct query path or read replica with broader permissions can nullify API restrictions.
 
-### 7.3. Giới hạn trường dữ liệu và thu thập tối thiểu
+### 7.3. Field limits and minimal collection
 
-**SD-VIEW-01 — Danh sách trường được phép trả về.** Phản hồi cho vai trò hỗ trợ thông thường chỉ chứa các trường đã được duyệt cho nghiệp vụ. Trường liên hệ đầy đủ và token khôi phục phải bị loại khỏi phản hồi đó từ phía máy chủ. Thêm một trường vào mô hình lưu trữ không được tự động thêm trường đó vào phản hồi API.
+**SD-VIEW-01 — Allowlisted response fields.** Responses for standard support roles shall contain only fields approved for that workflow. Full contact fields and recovery tokens must be excluded from such responses on the server side. Adding a field to the storage model must not automatically add it to API responses.
 
-**Kiểm chứng:** đối chiếu hợp đồng phản hồi với dữ liệu trả về; kiểm tra trường lồng nhau, quan hệ mở rộng, tham số chọn trường, đường tải tệp và phản hồi lỗi. Thử thêm một trường giả định vào dữ liệu lưu trữ và xác nhận nó không tự xuất hiện trong đầu ra.
+**Verification:** reconcile response contracts against returned data; inspect nested fields, expanded relationships, field-selection parameters, download paths, and error responses. Try adding a hypothetical field to stored data and confirm it does not automatically appear in outputs.
 
-Đối với thu thập mới, chủ sở hữu phải trả lời “cần trường này để thực hiện nghiệp vụ nào?”. Nếu không có mục đích được duyệt, không nên thu thập chỉ vì có thể hữu ích về sau.
+For new collection, owners must answer "which business workflow needs this field?". Without an approved purpose, do not collect merely because it might be useful later.
 
-Trường ghi chú tự do cần hướng dẫn người dùng không nhập thông tin không cần thiết. Cảnh báo ở giao diện chỉ là một phần: còn cần giới hạn nơi hiển thị, tìm kiếm, xuất và ghi log của trường đó.
+Free-text note fields need user guidance not to enter unnecessary information. UI warnings are only one part: also restrict where that field is displayed, searched, exported, and logged.
 
-### 7.4. Quyền xuất và chia sẻ
+### 7.4. Export and sharing permissions
 
-**SD-EXP-01 — Xuất dữ liệu có phê duyệt và thời hạn.** Mỗi lần xuất hàng loạt phải gắn với yêu cầu được chủ sở hữu hoặc người được ủy quyền phê duyệt. Phê duyệt phải xác định người yêu cầu, tập đối tượng, tập trường, mục đích và nơi nhận được phép. Người yêu cầu không được tự phê duyệt.
+**SD-EXP-01 — Approved and time-limited exports.** Every bulk export must tie to a request approved by the owner or delegated authority. Approval must specify requester, object set, field set, purpose, and allowed destination. Requesters must not self-approve.
 
-Tệp xuất chỉ được tạo trong kho đã chỉ định, kiểm tra quyền ở mỗi lần tải và không được công khai bằng URL không cần xác thực. Tệp phải được xóa khỏi kho xuất trong tối đa 24 giờ kể từ khi tạo xong, trừ trường hợp tạm giữ đã được phê duyệt. Khi quyền bị thu hồi, yêu cầu tải tiếp theo phải bị từ chối dù người dùng vẫn giữ đường dẫn cũ.
+Export files may be created only in the designated store, check permissions on every download, and must not be exposed via unauthenticated URLs. Files must be deleted from the export store within at most 24 hours of completion, unless an approved hold applies. Upon permission revocation, subsequent download requests must be denied even if the user still holds the old link.
 
-**Kiểm chứng:** thử yêu cầu thiếu phê duyệt, người duyệt không đúng phạm vi, thêm trường ngoài phê duyệt, dùng danh tính khác tải tệp, tải sau thu hồi quyền và tải sau hết hạn. Kiểm tra nội dung thực tế cùng trạng thái xóa tại kho xuất, không chỉ thông báo trên giao diện.
+**Verification:** test requests missing approval, wrong-scope approver, unapproved extra fields, downloading with another identity, downloading after revocation, and downloading after expiration. Check actual file contents and deletion status in the export store, not just UI messages.
 
-Thời hạn tải không thu hồi được bản đã tải về. Vì vậy, quyết định xuất còn phải xét quyền lưu trữ tại nơi nhận, việc chuyển tiếp, thời hạn sử dụng và bằng chứng xử lý ở đích. Tệp xuất không tự trở thành ít nhạy cảm hơn cơ sở dữ liệu nguồn.
+Download expiration cannot recall files already downloaded. Therefore, export decisions must also consider storage rights at the destination, forwarding, usage lifetime, and handling evidence at the target. Exported files do not automatically become less sensitive than the source database.
 
-### 7.5. Logging có ích mà không làm lộ dữ liệu
+### 7.5. Useful logging without data exposure
 
-**SD-LOG-01 — Ghi sự kiện bằng cấu trúc cho phép.** Đọc thông tin liên hệ đầy đủ, thay đổi dữ liệu, cấp hoặc thu hồi quyền và xuất hàng loạt phải tạo sự kiện kiểm toán. Sự kiện phải có mã yêu cầu, danh tính tác động, hành động, mã đối tượng phù hợp, thời điểm, kết quả và mã phê duyệt nếu có.
+**SD-LOG-01 — Structured event logging.** Reading full contact info, modifying data, granting or revoking permissions, and bulk exporting must generate audit events. Events must include request ID, actor identity, action, appropriate object ID, timestamp, result, and approval ID if applicable.
 
-Log không được chứa mật khẩu, token, khóa bí mật, giá trị liên hệ đầy đủ hoặc toàn bộ nội dung hồ sơ. Với tình huống này, log kiểm toán được lưu 30 ngày; quyền đọc và sửa/xóa log phải tách theo vai trò đã duyệt. Người vận hành dữ liệu không mặc nhiên được sửa hoặc xóa log kiểm toán.
+Logs must not contain passwords, tokens, secret keys, full contact values, or full profile contents. In this scenario, audit logs are retained for 30 days; read and edit/delete permissions for logs must be separated by approved roles. Data operators do not automatically have permission to edit or delete audit logs.
 
-**Kiểm chứng:** sinh từng loại sự kiện và đối chiếu cấu trúc; gửi giá trị đánh dấu giả định vào header, tham số URL, thân yêu cầu và các nhánh lỗi để xác nhận không bị ghi ra log hoặc trace. Thử truy cập, sửa và xóa log bằng vai trò không được cấp quyền.
+**Verification:** trigger each event type and check structure; inject synthetic marker values into headers, URL parameters, request bodies, and error branches to verify they are not written to logs or traces. Attempt to access, edit, and delete logs with unauthorized roles.
 
-Một sự kiện minh họa chỉ dùng giá trị giả định:
+An illustrative event using synthetic values only:
 
 ```json
 {
@@ -293,129 +293,129 @@ Một sự kiện minh họa chỉ dùng giá trị giả định:
 }
 ```
 
-Mã tham chiếu giúp điều tra nhưng vẫn có thể liên kết về một người. Vì vậy, log có cấu trúc không tự trở thành dữ liệu công khai. Không ghi nguyên nội dung yêu cầu rồi kỳ vọng sẽ xóa hết trường nhạy cảm về sau; một số trường có thể đã đi qua nhiều hệ thống thu thập log.
+Reference IDs aid investigation yet can still link back to a person. Thus, structured logs do not automatically become public data. Do not log full request payloads expecting to scrub sensitive fields later; some fields may have already traversed multiple log collection systems.
 
-### 7.6. Mã hóa và bí mật phục vụ truy cập
+### 7.6. Encryption and access secrets
 
-**SD-CRY-01 — Bảo vệ đường truyền, bản lưu và quyền giải mã.** Các đường truyền, bản lưu và bản sao lưu trong phạm vi DATA-CUST-005 phải sử dụng cơ chế mã hóa theo hồ sơ thiết kế đã phê duyệt. Hồ sơ phải ghi rõ cơ chế, tham số cấu hình, cách xác minh đích kết nối, nơi quản lý khóa, danh tính được sử dụng khóa và quy trình phục hồi khóa.
+**SD-CRY-01 — Protecting transit, storage, and decryption rights.** Network transfers, primary stores, and backups within DATA-CUST-005 scope must use encryption per the approved design profile. The profile must specify mechanisms, configuration parameters, peer verification methods, key management location, identities permitted to use keys, and key recovery procedures.
 
-Quyền quản trị tài nguyên lưu trữ không được tự động kéo theo quyền đọc dữ liệu gốc. Những vai trò cần cả hai quyền phải được phê duyệt rõ ràng. Mật khẩu, token khôi phục và khóa API phải có quy tắc riêng về cấp, sử dụng, hết hạn, thu hồi và xử lý khi nghi bị lộ.
+Storage resource administration rights must not automatically grant raw data read rights. Roles needing both must be explicitly approved. Passwords, recovery tokens, and API keys must have separate rules for issuance, usage, expiration, revocation, and suspected compromise handling.
 
-**Kiểm chứng:** đối chiếu cấu hình với phiên bản hồ sơ đã duyệt; thử đường kết nối không đáp ứng điều kiện bảo vệ, danh tính không có quyền giải mã và trường hợp xác minh đích thất bại. Kiểm tra bản sao lưu và quyền tại dịch vụ quản lý khóa, không chỉ cơ sở dữ liệu chính.
+**Verification:** compare configurations against the approved profile version; test connections failing protection requirements, identities lacking decryption permission, and failed endpoint verification cases. Inspect backups and permissions in the key management service, not just the primary database.
 
-Không đưa bí mật đang hoạt động vào mã nguồn, cấu hình công khai hoặc log. Nếu bí mật bị lộ, chỉ xóa bản ghi chứa bí mật chưa bảo đảm an toàn; cần xem xét vô hiệu hóa hoặc thay thế theo quy trình sự cố và điều tra việc sử dụng.
+Never place active secrets in source code, public configurations, or logs. If a secret is exposed, deleting the record containing the secret does not guarantee safety; evaluate invalidation or rotation per incident procedures and investigate usage.
 
-### 7.7. Lưu giữ, xóa và phục hồi
+### 7.7. Retention, deletion, and recovery
 
-**SD-RET-01 — Xóa theo lịch lưu giữ có căn cứ.** Mỗi nhóm trường phải có mục đích, sự kiện bắt đầu tính thời hạn và thời hạn được chủ sở hữu phê duyệt. Trong tình huống này, dữ liệu đã được xác nhận hết hạn lưu giữ và không thuộc quyết định tạm giữ phải bị xóa khỏi các bản lưu đang hoạt động trong tối đa 24 giờ sau thời điểm hết hạn.
+**SD-RET-01 — Deletion on justified retention schedules.** Each field group must have an owner-approved purpose, retention start trigger event, and duration. In this scenario, data confirmed past retention expiration and not under a hold decision must be deleted from active stores within at most 24 hours after expiration.
 
-Bản sao lưu có chu kỳ lưu tối đa 30 ngày. Bản sao lưu không hỗ trợ xóa chọn lọc phải được hạn chế sử dụng, tự hết hạn theo lịch và áp dụng lại danh sách xóa trước khi dữ liệu phục hồi được đưa vào phục vụ. Danh sách xóa phải được bảo vệ, chứa lượng thông tin tối thiểu để thực thi và còn hiệu lực khi các bản sao có thể phục hồi vẫn tồn tại.
+Backups have a maximum 30-day retention cycle. Backups not supporting selective deletion must have usage restricted, expire on schedule, and reapply the deletion list before restored data enters service. The deletion list must be protected, contain minimal information for execution, and remain effective while recoverable copies exist.
 
-**Kiểm chứng:** tạo bản ghi thử với các mốc hết hạn khác nhau, có và không có tạm giữ; chạy theo lịch vận hành được định nghĩa, đối chiếu cơ sở dữ liệu, bản sao đọc, chỉ mục và bộ nhớ đệm thuộc phạm vi. Phục hồi từ bản sao trước khi xóa và xác nhận bản ghi đã xóa không tái xuất hiện trong dịch vụ.
+**Verification:** seed test records with varying expiration milestones, with and without holds; run per defined operational schedule, reconciling database, read replicas, indexes, and caches in scope. Restore from a pre-deletion backup and verify deleted records do not reappear in the service.
 
-Cần phân biệt hết hạn quyền truy cập, xóa bản ghi tại nguồn và xử lý mọi bản sao liên quan. Chúng là các đầu ra khác nhau và có thể cần phương pháp kiểm chứng khác nhau.
+Distinguish access permission expiration, source record deletion, and handling of all related copies. They are distinct deliverables and may require distinct verification methods.
 
-**SD-REC-01 — Phục hồi đúng dữ liệu và đúng quyền.** Trong kịch bản sự cố đã duyệt, mục tiêu mất dữ liệu tối đa RPO là 15 phút và mục tiêu phục hồi dịch vụ RTO là 4 giờ. Kiểm thử theo quý và sau thay đổi lớn ảnh hưởng phục hồi. Dữ liệu phục hồi phải qua kiểm tra toàn vẹn, áp dụng lại phân quyền hiện hành và các quyết định xóa trước khi mở truy cập.
+**SD-REC-01 — Recovering accurate data and permissions.** In approved incident scenarios, the maximum data loss target RPO is 15 minutes and the service recovery target RTO is 4 hours. Test quarterly and after major changes affecting recovery. Restored data must pass integrity checks and reapply current authorizations and deletion decisions before opening access.
 
-RPO đo mức lùi dữ liệu có thể phục hồi so với thời điểm sự cố; RTO được đo từ lúc sự cố làm nghiệp vụ không đáp ứng đến lúc nghiệp vụ đã chọn hoạt động và qua kiểm tra chấp nhận.
+RPO measures recoverable data lag relative to incident time; RTO is measured from when the incident renders the selected workflow unresponsive until that workflow operates and passes acceptance checks.
 
-**Kiểm chứng:** phục hồi trong môi trường cô lập; đo các mốc, kiểm tra tính đầy đủ của giao dịch, quyền đọc/sửa, phiên hoặc bí mật đã bị thu hồi và việc xử lý dữ liệu đã xóa. Không đưa bí mật cũ trở lại hoạt động chỉ vì chúng có mặt trong bản sao lưu.
+**Verification:** recover in an isolated environment; measure milestones, verify transaction completeness, read/edit permissions, revoked sessions or secrets, and handling of deleted data. Never bring old secrets back into service merely because they exist in a backup.
 
-### 7.8. Bản sao dùng cho phát triển và thử nghiệm
+### 7.8. Copies used for development and testing
 
-**SD-ENV-01 — Kiểm soát dữ liệu ngoài sản xuất.** Môi trường phát triển mặc định chỉ được dùng bộ dữ liệu giả định đã phê duyệt. Việc dùng dữ liệu sản xuất phải có ngoại lệ xác định mục đích, tập trường, người nhận, thời hạn, phép biến đổi và kiểm soát môi trường đích.
+**SD-ENV-01 — Controlling non-production data.** Development environments may use only approved synthetic datasets by default. Using production data requires an exception specifying purpose, field set, recipients, duration, transformation method, and target environment controls.
 
-**Kiểm chứng:** đối chiếu nguồn gốc bộ dữ liệu, yêu cầu phê duyệt, dữ liệu còn lại sau biến đổi và quyền truy cập thực tế. Kiểm tra cả bản tải xuống, ảnh chụp màn hình phục vụ hỗ trợ và công cụ theo dõi lỗi có thu thập nội dung từ môi trường đó.
+**Verification:** inspect dataset provenance, approval requests, residual data after transformation, and actual access permissions. Also inspect downloads, support screenshots, and error trackers collecting content from that environment.
 
-Chuyển dữ liệu thật sang môi trường thử nghiệm không làm giảm tính nhạy cảm. Một môi trường ít kiểm soát hơn thậm chí có thể làm rủi ro tăng lên.
+Moving real data to a test environment does not reduce sensitivity. A less-controlled environment can even increase risk.
 
-## 8. Đặt kiểm soát ở đúng điểm trong kiến trúc
+## 8. Placing controls at the right architectural points
 
-Sơ đồ dưới đây mô tả các đường dữ liệu cần xem xét. Đây là sơ đồ khái niệm, không phải cấu hình triển khai.
+The diagram below depicts data paths to examine. This is a conceptual diagram, not a deployment configuration.
 
 ```mermaid
 flowchart LR
-    U["Nhân viên hỗ trợ"] --> A["API: xác thực và kiểm tra quyền"]
-    A --> S["Dịch vụ: giới hạn trường và mục đích"]
-    S --> D["Kho dữ liệu hồ sơ"]
-    S --> E["Luồng xuất: phê duyệt và giới hạn đích"]
-    E --> X["Kho tệp xuất: quyền tải và thời hạn"]
-    A --> L["Kho log: sự kiện đã lọc"]
+    U["Support staff"] --> A["API: authentication and authorization checks"]
+    A --> S["Service: field and purpose limits"]
+    S --> D["Profile data store"]
+    S --> E["Export flow: approval and destination limits"]
+    E --> X["Export file store: download permissions and lifetime"]
+    A --> L["Log store: filtered events"]
     S --> L
-    D --> B["Sao lưu: bảo vệ và kiểm thử phục hồi"]
+    D --> B["Backups: protection and recovery tests"]
 ```
 
-Các điểm cần chú ý:
+Points of attention:
 
-- API phải kiểm tra quyền trước khi trả dữ liệu; không giao quyết định này hoàn toàn cho giao diện.
-- Dịch vụ phải tạo đầu ra theo danh sách trường được phép, tránh trả nguyên đối tượng lưu trữ.
-- Luồng xuất phải có chính sách riêng, vì xuất hàng loạt có tác động khác với xem từng hồ sơ.
-- Log cần được lọc tại nơi phát sinh, trước khi chuyển đến hệ thống thu thập.
-- Kho dữ liệu, bản sao đọc và công cụ quản trị cần chính sách truy cập phù hợp để tránh đường vòng.
-- Sao lưu cần bảo vệ bí mật, kiểm tra toàn vẹn và cơ chế phục hồi đáp ứng nhu cầu nghiệp vụ.
-- Tệp xuất, bản sao và log cần được đăng ký là các đích dữ liệu có trách nhiệm quản lý rõ ràng.
+- APIs must enforce authorization before returning data; never delegate this decision solely to the UI.
+- Services must construct outputs from an allowed field list, avoiding returning raw storage objects.
+- Export flows need separate policy because bulk export carries different impact than viewing single profiles.
+- Logs must be filtered at emission, before forwarding to collection systems.
+- Data stores, read replicas, and admin tools need matching access policies to prevent bypasses.
+- Backups require confidentiality protection, integrity checks, and recovery mechanisms meeting business needs.
+- Exports, copies, and logs must be registered as data sinks with clear management accountability.
 
-Một yêu cầu có thể cần nhiều điểm kiểm soát. Ngược lại, một cơ chế như mã hóa không đủ thay thế mọi yêu cầu bảo vệ dữ liệu nhạy cảm.
+One requirement may require multiple control points. Conversely, a single mechanism like encryption is insufficient to replace all sensitive data protection requirements.
 
-### 8.1. Logic quyết định minh họa
+### 8.1. Illustrative decision logic
 
 ```text
-Khi nhận yêu cầu đọc hồ sơ:
-    Xác minh danh tính và trạng thái phiên.
-    Xác định vai trò và phạm vi từ nguồn tin cậy phía máy chủ.
-    Kiểm tra quyền đối với hành động và hồ sơ được yêu cầu.
-    Nếu thiếu điều kiện: từ chối và ghi sự kiện không chứa dữ liệu gốc.
-    Nếu đủ điều kiện:
-        Chọn tập trường được phép cho nghiệp vụ hiện tại.
-        Tạo phản hồi từ tập trường đó.
-        Ghi sự kiện theo cấu trúc đã duyệt.
-        Trả phản hồi.
+When receiving a profile read request:
+    Verify identity and session state.
+    Determine role and scope from server-side trusted sources.
+    Check permission for the requested action and profile.
+    If conditions are missing: deny and log an event without raw data.
+    If conditions are met:
+        Select the allowed field set for the current workflow.
+        Build response from that field set.
+        Log event per approved schema.
+        Return response.
 
-Khi gặp trường hoặc nhãn chưa có trong chính sách:
-    Không tự đưa trường đó vào đầu ra.
-    Chuyển sang quy trình phân loại và phê duyệt thay đổi.
+When encountering a field or label missing from policy:
+    Do not automatically include that field in output.
+    Route to the classification and change-approval process.
 ```
 
-Đoạn trên là mã giả để diễn đạt yêu cầu. Một triển khai thực tế còn phải xử lý nhất quán giao dịch, lỗi, truy cập đồng thời và thay đổi quyền trong lúc xử lý.
+The above is pseudocode to express requirements. A real implementation must also handle transaction consistency, errors, concurrent access, and permission changes mid-processing.
 
-## 9. Liên kết rủi ro, yêu cầu và bằng chứng
+## 9. Linking risks, requirements, and evidence
 
-Một bảng truy vết giúp giải thích vì sao có yêu cầu và kiểm tra xem đe dọa nào chưa được xử lý.
+A traceability table helps explain why requirements exist and checks which threats remain unaddressed.
 
-| Rủi ro hoặc đe dọa | Yêu cầu chính | Bằng chứng phù hợp |
+| Risk or threat | Primary requirements | Appropriate evidence |
 |---|---|---|
-| Có trường mới nhưng chưa được phân loại | SD-INV-01, SD-VIEW-01 | Hồ sơ phiên bản cấu trúc, kết quả chặn phát hành, hợp đồng phản hồi |
-| Tài khoản hợp lệ đọc hồ sơ ngoài phạm vi | SD-AUTH-01, SD-ACC-01 | Ma trận quyền, log quyết định, kiểm thử theo đối tượng |
-| Giao diện che nhưng API vẫn trả dữ liệu gốc | SD-VIEW-01 | Phản hồi mạng đã kiểm tra, kết quả kiểm thử trường lồng nhau |
-| Tệp xuất bị chia sẻ rộng hoặc giữ quá hạn | SD-EXP-01, SD-RET-01 | Phê duyệt, nội dung tệp, cấu hình kho xuất, kết quả kiểm tra hết hạn |
-| Log làm lộ token hoặc dữ liệu hồ sơ | SD-LOG-01 | Cấu trúc sự kiện, thử nghiệm nhánh lỗi, cấu hình thu thập log |
-| Bản sao bị đọc bởi người không có quyền giải mã | SD-CRY-01 | Cấu hình mã hóa, quyền khóa, thử nghiệm truy cập bị từ chối |
-| Phục hồi làm tái xuất hiện dữ liệu đã xóa hoặc quyền cũ | SD-RET-01, SD-REC-01 | Biên bản phục hồi, đối chiếu danh sách xóa, kiểm tra quyền hiện hành |
-| Dữ liệu sản xuất bị dùng tùy ý ở môi trường phát triển | SD-ENV-01 | Nguồn gốc bộ dữ liệu, ngoại lệ, quyền và kết quả kiểm tra môi trường |
+| New field exists without classification | SD-INV-01, SD-VIEW-01 | Schema version record, release gate block result, response contract |
+| Valid account reads out-of-scope profile | SD-AUTH-01, SD-ACC-01 | Permission matrix, decision logs, object-level tests |
+| UI masks while API returns raw data | SD-VIEW-01 | Inspected network responses, nested-field test results |
+| Export file widely shared or kept past expiry | SD-EXP-01, SD-RET-01 | Approvals, file contents, export store config, expiration check results |
+| Logs leak tokens or profile data | SD-LOG-01 | Event schema, error-branch tests, log collection configs |
+| Copies read by someone lacking decryption rights | SD-CRY-01 | Encryption configs, key permissions, denied-access tests |
+| Recovery resurrects deleted data or old permissions | SD-RET-01, SD-REC-01 | Recovery report, deletion list reconciliation, current permission checks |
+| Production data used arbitrarily in development | SD-ENV-01 | Dataset provenance, exceptions, permissions, and environment check results |
 
-Bằng chứng phải chứng minh được yêu cầu tương ứng. Ảnh chụp một mục cấu hình mã hóa không chứng minh rằng người dùng chỉ đọc đúng hồ sơ được giao. Kết quả quét không thấy số điện thoại không chứng minh rằng tập dữ liệu không thể liên kết về cá nhân.
+Evidence must substantiate the corresponding requirement. A screenshot of an encryption toggle does not prove users read only assigned profiles. A scan finding no phone numbers does not prove a dataset cannot be linked back to individuals.
 
-Khi thay đổi kiến trúc hoặc mục đích sử dụng, cần cập nhật bảng truy vết. Thêm công cụ phân tích hoặc nhà cung cấp hỗ trợ có thể tạo đích dữ liệu và phạm vi người nhận mới.
+When architecture or usage purpose changes, update the traceability table. Adding an analytics tool or support vendor can introduce new data sinks and recipient scopes.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Vì sao chưa đủ | Cách điều chỉnh |
+| Mistake | Why it is insufficient | Adjustment |
 |---|---|---|
-| Chỉ coi số giấy tờ hoặc dữ liệu thanh toán là nhạy cảm | Bỏ sót bí mật hệ thống, dữ liệu hành vi và bí mật nghiệp vụ | Đánh giá tác động, mục đích và khả năng kết hợp |
-| Gắn một nhãn chung rồi không ghi cách xử lý | Không tạo được quyết định kỹ thuật hoặc tiêu chí kiểm thử | Gắn nhãn với yêu cầu về quyền, đầu ra, lưu giữ và bằng chứng |
-| Bỏ tên là coi đã ẩn danh | Các thuộc tính khác vẫn có thể liên kết về một người | Đánh giá lại định danh gián tiếp và nguồn phụ trợ |
-| Băm định danh dễ đoán rồi công bố | Có thể dò đầu vào hoặc liên kết nhiều tập dữ liệu | Đánh giá khả năng đoán, liên kết và mục đích công bố |
-| Mã hóa cơ sở dữ liệu nhưng cấp quyền đọc quá rộng | Người có quyền vẫn nhận dữ liệu gốc | Kết hợp phân quyền, giới hạn trường và kiểm soát xuất |
-| Che ở giao diện nhưng giữ dữ liệu gốc trong API | Người dùng vẫn có thể lấy dữ liệu ngoài giao diện | Lọc đầu ra tại máy chủ theo quyền |
-| Ghi toàn bộ yêu cầu để dễ điều tra | Log trở thành một bản sao nhạy cảm khó kiểm soát | Ghi sự kiện có cấu trúc, chỉ giữ trường cần thiết |
-| Cho rằng quyền xem bao gồm quyền xuất | Quy mô và khả năng chuyển tiếp dữ liệu tăng rủi ro | Tách quyền và phê duyệt xuất |
-| Chỉ xóa tại cơ sở dữ liệu chính | Dữ liệu vẫn còn ở bản sao, chỉ mục hoặc tệp xuất | Xác định phạm vi và kiểm chứng từng đích |
-| Có sao lưu là coi đã phục hồi được | Có thể thiếu khóa, cấu hình hoặc phục hồi quyền cũ | Kiểm thử nghiệp vụ, quyền và dữ liệu sau phục hồi |
-| Chuyển trách nhiệm hoàn toàn cho nhà cung cấp | Không còn đầu mối nội bộ quyết định mục đích và xác nhận đáp ứng | Giữ chủ sở hữu nội bộ, đặc tả trách nhiệm và bằng chứng nhận từ nhà cung cấp |
+| Treating only ID numbers or payment data as sensitive | Misses system secrets, behavioral data, and business secrets | Evaluate impact, purpose, and combinability |
+| Assigning a generic label without specifying handling | Produces no technical decisions or test criteria | Tie labels to permission, output, retention, and evidence requirements |
+| Dropping names and assuming anonymization | Other attributes can still link to a person | Re-evaluate indirect identifiers and auxiliary sources |
+| Hashing predictable identifiers and publishing | Inputs can be guessed or multiple datasets linked | Evaluate guessability, linkability, and publication purpose |
+| Encrypting the database with overly broad read permissions | Authorized callers still receive raw data | Combine authorization, field limits, and export controls |
+| Masking in UI while keeping raw data in API | Users can still fetch data outside the UI | Filter outputs server-side by permissions |
+| Logging full requests for easier debugging | Logs become an uncontrolled sensitive copy | Log structured events keeping only needed fields |
+| Assuming view permission includes export permission | Scale and forwarding capability increase risk | Separate permissions and approve exports |
+| Deleting only from the primary database | Data remains in replicas, indexes, or exports | Define scope and verify each sink |
+| Having backups equals being able to recover | Keys, configs, or current permissions may be missing | Test workflows, permissions, and data post-recovery |
+| Shifting total responsibility to vendors | Leaves no internal owner to decide purpose and confirm compliance | Retain internal owner, specify responsibilities, and obtain vendor evidence |
 
-## 11. Bài tập thực hành
+## 11. Practice exercise
 
-Một hệ thống tiếp nhận yêu cầu hỗ trợ lưu các trường:
+A ticket intake system stores these fields:
 
 ```text
 case_id
@@ -429,37 +429,37 @@ resolution_status
 created_at
 ```
 
-Nhân viên chỉ được xử lý yêu cầu được phân công. Nhóm phân tích muốn nhận dữ liệu để tìm loại lỗi thường gặp. Nhóm phát triển muốn có dữ liệu để tái hiện lỗi. Các tệp đính kèm có thể chứa ảnh chụp màn hình do khách hàng gửi.
+Staff may handle only assigned tickets. The analytics team wants data to find common error types. The development team wants data to reproduce bugs. Attachments may contain customer-submitted screenshots.
 
-Thực hiện:
+Complete the following:
 
-1. Xác định trường nhạy cảm trực tiếp, trường có thể nhạy cảm do nội dung tự do và trường có thể liên kết với nguồn khác.
-2. Vẽ các đích dữ liệu, gồm log, tệp xuất, bản sao lưu và dữ liệu phục vụ phát triển.
-3. Ghi chủ sở hữu, người quản lý và căn cứ phân loại của từng tập đầu ra.
-4. Thiết kế một phiên bản dữ liệu cho nhóm phân tích theo mục đích đã nêu; giải thích vì sao từng trường còn lại là cần thiết.
-5. Viết yêu cầu đọc theo người được phân công, yêu cầu xuất và yêu cầu không ghi dữ liệu gốc vào log.
-6. Với mỗi yêu cầu, đưa ra một trường hợp hợp lệ, một trường hợp phải bị từ chối và bằng chứng cần thu.
-7. Mô tả cách xử lý khi phục hồi bản sao lưu chứa một yêu cầu hỗ trợ đã hết hạn lưu giữ.
+1. Identify directly sensitive fields, fields potentially sensitive due to free-form content, and fields linkable to other sources.
+2. Diagram the data sinks, including logs, exports, backups, and development-support data.
+3. Record owner, custodian, and classification basis for each output dataset.
+4. Design a data version for the analytics team matching the stated purpose; explain why each remaining field is necessary.
+5. Write requirements for reading by assigned staff, exporting, and keeping raw data out of logs.
+6. For each requirement, provide one valid test case, one case that must be denied, and required evidence.
+7. Describe how to handle restoring a backup containing a ticket whose retention period has expired.
 
-Gợi ý tự đánh giá:
+Self-assessment hints:
 
-- Không mặc định tệp đính kèm hoặc nội dung mô tả chỉ chứa thông tin kỹ thuật.
-- Không coi thay email bằng mã là đủ để chia sẻ toàn bộ nội dung tự do.
-- Không dùng thao tác che giao diện để chứng minh API không lộ dữ liệu.
-- Không gửi dữ liệu thật sang môi trường phát triển khi chưa có quyết định và kiểm soát tương ứng.
-- Không chấp nhận câu “đã bảo vệ” nếu chưa chỉ ra hành vi, phạm vi và tiêu chí đạt.
+- Do not assume attachments or descriptions contain technical info only.
+- Do not assume replacing email with an ID suffices to share all free-form content.
+- Do not use UI masking to prove the API does not leak data.
+- Do not send real data to development environments without a corresponding decision and controls.
+- Do not accept "protected" unless behavior, scope, and pass criteria are specified.
 
-## 12. Các câu hỏi cần trả lời trước khi chốt yêu cầu
+## 12. Questions to answer before finalizing requirements
 
-Trước khi chấp nhận một đặc tả cho dữ liệu nhạy cảm, cần trả lời được:
+Before accepting a specification for sensitive data, verify you can answer:
 
-- Dữ liệu nào nhạy cảm, trong ngữ cảnh nào và tác động là gì?
-- Ai có thẩm quyền quyết định mục đích, phân loại và người nhận?
-- Dữ liệu đang tồn tại ở những bản sao, môi trường và đường truyền nào?
-- Ai được đọc, sửa, xuất hoặc liên kết dữ liệu, với điều kiện nào?
-- Trường mới hoặc trường chưa phân loại có được ngăn xuất hiện ngoài dự kiến không?
-- Log và công cụ theo dõi có đang tạo thêm bản sao dữ liệu gốc không?
-- Cơ chế lưu giữ, xóa và phục hồi có nhất quán với nhau không?
-- Mỗi yêu cầu có bằng chứng và phương pháp kiểm chứng phù hợp không?
+- Which data is sensitive, in what context, and what is the impact?
+- Who holds authority to decide purpose, classification, and recipients?
+- Across which copies, environments, and transit paths does the data exist?
+- Who may read, edit, export, or link the data, under what conditions?
+- Are new or unclassified fields blocked from unexpected output?
+- Are logs and monitoring tools creating additional copies of raw data?
+- Are retention, deletion, and recovery mechanisms consistent with one another?
+- Does every requirement have appropriate evidence and verification methods?
 
-Một nhãn phân loại hữu ích phải dẫn đến hành vi bảo vệ cụ thể. Khi dữ liệu nhạy cảm được nối với rủi ro, quyền quyết định, kiến trúc và tiêu chí kiểm thử, nhóm phát triển mới có cơ sở để triển khai và chứng minh hệ thống đáp ứng yêu cầu.
+A useful classification label must lead to concrete protective behavior. Only when sensitive data is connected to risks, decision authority, architecture, and test criteria does the development team have a basis to implement and prove the system meets requirements.

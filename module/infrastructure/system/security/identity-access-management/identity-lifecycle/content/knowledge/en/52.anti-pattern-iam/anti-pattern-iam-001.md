@@ -1,205 +1,205 @@
-# Tài khoản dùng chung: anti-pattern trong quản lý vòng đời danh tính IAM
+# Shared Accounts: An Anti-Pattern in IAM Identity Lifecycle Management
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong quản lý định danh và truy cập (Identity and Access Management – IAM), một nguyên tắc nền tảng là **mỗi hành động của con người phải có thể gắn với một danh tính cá nhân xác định**. Từ lúc nhân sự gia nhập (Joiner), chuyển vai trò (Mover) cho đến lúc rời tổ chức (Leaver), hệ thống cần biết chính xác ai có quyền gì, quyền đó được cấp vì lý do nào và khi nào phải thu hồi.
+In Identity and Access Management (IAM), a foundational principle is that **every human action must be attributable to an identifiable individual identity**. From the moment a person joins (Joiner), changes roles (Mover), until they leave the organization (Leaver), the system must know precisely who holds which permissions, why those permissions were granted, and when they must be revoked.
 
-**Tài khoản dùng chung** xuất hiện khi hai hay nhiều người đăng nhập, vận hành hoặc thực hiện tác vụ bằng **cùng một danh tính đăng nhập** của ứng dụng/hệ thống, chẳng hạn cả đội hỗ trợ dùng `support-admin` và cùng biết mật khẩu. Cách làm này có thể tạo cảm giác thuận tiện nhưng phá vỡ mối liên hệ giữa *người thực hiện* và *hành động được ghi nhận*.
+A **shared account** occurs when two or more people sign in, operate, or perform tasks using the **same login identity** of an application/system—for example, an entire support team using `support-admin` and sharing the same password. This practice may feel convenient, but it breaks the link between the *actual actor* and the *recorded action*.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Nhận diện tài khoản dùng chung của con người và phân biệt nó với nhóm quyền, danh tính dịch vụ và tài khoản khẩn cấp.
-- Giải thích hệ quả với truy vết, MFA, SSO, RBAC/ABAC, kiểm toán và quy trình Joiner–Mover–Leaver.
-- Đề xuất cách chuyển đổi ứng dụng sang tài khoản cá nhân; đồng thời áp dụng biện pháp kiểm soát bù trừ khi hệ thống cũ chưa hỗ trợ.
-- Xây dựng dấu hiệu phát hiện, tiêu chí nghiệm thu và quy trình rà soát để tránh quyền truy cập tồn dư.
+- Identify human shared accounts and distinguish them from permission groups, service identities, and break-glass accounts.
+- Explain the consequences for traceability, MFA, SSO, RBAC/ABAC, auditing, and the Joiner–Mover–Leaver workflow.
+- Propose ways to migrate applications to individual accounts while applying compensating controls when legacy systems do not yet support them.
+- Establish detection indicators, acceptance criteria, and review processes to prevent residual access.
 
-## 2. Anti-pattern xảy ra chính xác ở đâu?
+## 2. Where Exactly Does the Anti-Pattern Occur?
 
-Trong một phiên làm việc có ba khái niệm khác nhau:
+Within a working session, there are three distinct concepts:
 
-1. **Người dùng thực tế (human actor):** cá nhân thực hiện hành động, ví dụ nhân viên An.
-2. **Danh tính/principal:** chủ thể được hệ thống xác thực và cấp quyền, ví dụ `an.nguyen` hoặc `ops-admin`.
-3. **Thông tin xác thực và phiên:** mật khẩu, khóa, MFA, token, cookie phiên hoặc vé truy cập dùng để chứng minh và duy trì danh tính đó.
+1. **Actual user (human actor):** the individual performing the action, such as employee An.
+2. **Identity/principal:** the subject authenticated and authorized by the system, such as `an.nguyen` or `ops-admin`.
+3. **Credentials and session:** passwords, keys, MFA, tokens, session cookies, or access tickets used to prove and maintain that identity.
 
-Vấn đề cốt lõi là **nhiều human actor cùng sử dụng một principal tương tác**. Việc chia sẻ mật khẩu là cách triển khai phổ biến, nhưng ngay cả khi mỗi người đi qua cổng SSO riêng rồi bị ánh xạ vào cùng một user `admin` ở ứng dụng đích, nhật ký của ứng dụng vẫn có thể mất thông tin về người thực hiện.
+The core problem is **multiple human actors sharing a single interactive principal**. Password sharing is a common implementation, but even if each person goes through an individual SSO portal and is then mapped to the same `admin` user in the target application, the application's logs can still lose information about the actual actor.
 
-| Trường hợp | Có phải anti-pattern tài khoản dùng chung? | Lý do |
+| Scenario | Is it a shared-account anti-pattern? | Reason |
 |---|---|---|
-| An và Bình đều đăng nhập vào `ops-admin` bằng cùng thông tin xác thực | **Có** | Ứng dụng chỉ nhìn thấy một principal cho hai người |
-| An và Bình có tài khoản cá nhân, cùng thuộc nhóm IdP `operations` | **Không** | Nhóm chia sẻ *quyền*, mỗi hoạt động vẫn mang danh tính riêng |
-| Mỗi người đăng nhập qua SSO nhưng ứng dụng gộp mọi người thành `local-admin` | **Có nguy cơ tương đương** | Cần kiểm tra khả năng gắn hoạt động tại đích với người thật |
-| Job sao lưu tự động dùng danh tính workload riêng, không ai đăng nhập tương tác | **Không mặc nhiên** | Đây là danh tính phi con người; vẫn phải kiểm soát chủ sở hữu, quyền và khóa |
-| Tài khoản khẩn cấp được giữ trong kho bảo mật và chỉ truy cập theo quy trình kiểm soát | **Ngoại lệ cần quản trị** | Mục đích hạn chế; phải có dấu vết người lấy quyền, cảnh báo và rà soát |
+| An and Binh both sign in to `ops-admin` using the same credentials | **Yes** | The application sees only one principal for two people |
+| An and Binh have individual accounts and both belong to the IdP group `operations` | **No** | The group shares *permissions*, while each activity still carries an individual identity |
+| Each person signs in via SSO, but the application merges everyone into `local-admin` | **Equivalent risk** | Must verify the ability to attribute target activity to the real person |
+| An automated backup job uses its own workload identity, with no interactive human sign-in | **Not by default** | This is a non-human identity; owner, permissions, and keys must still be controlled |
+| An emergency account is stored in a secure vault and accessed only under controlled procedures | **Governed exception** | Restricted purpose; must have retrieval audit trails, alerts, and reviews |
 
-**Phân biệt quan trọng:** chia sẻ *role* hoặc *group* là cơ chế RBAC thông thường; chia sẻ *định danh đăng nhập* làm suy yếu tính quy trách nhiệm. Tài khoản dịch vụ có thể được dùng bởi một workload hoặc một tập thành phần được thiết kế rõ ràng, nhưng không phải lý do hợp lệ để nhiều nhân viên dùng nó như tài khoản cá nhân.
+**Important distinction:** sharing a *role* or *group* is a normal RBAC mechanism; sharing a *login identity* undermines accountability. A service account may be used by a workload or a clearly designed set of components, but that is not a valid reason for multiple employees to use it as a personal account.
 
-## 3. Vì sao tài khoản dùng chung gây rủi ro?
+## 3. Why Do Shared Accounts Create Risk?
 
-### 3.1. Mất khả năng quy trách nhiệm trong kiểm toán
+### 3.1. Loss of Accountability in Audits
 
-Nếu nhật ký chỉ ghi `principal=ops-admin` và hành động `DELETE_USER`, tổ chức chưa thể khẳng định An hay Bình đã xóa user. Địa chỉ IP, thời gian hoặc máy trạm có thể giúp điều tra nhưng không luôn xác định được con người, nhất là khi dùng VPN, máy nhảy, phiên chung hoặc NAT.
+If logs record only `principal=ops-admin` and action `DELETE_USER`, the organization cannot confirm whether An or Binh deleted the user. IP addresses, timestamps, or workstation IDs can assist investigations, but they do not always identify the human actor—especially when using VPNs, jump hosts, shared sessions, or NAT.
 
-Quy trình kiểm toán thường cần chuỗi bằng chứng: **người yêu cầu → phê duyệt → đăng nhập/phiên → quyền được sử dụng → hành động tại ứng dụng**. Tài khoản dùng chung làm đứt chuỗi tại mắt xích danh tính.
+Audit processes typically require a chain of evidence: **requester → approver → login/session → used permission → application action**. Shared accounts break this chain at the identity link.
 
-### 3.2. Thu hồi quyền theo Joiner–Mover–Leaver trở nên không đáng tin cậy
+### 3.2. Revocation Under Joiner–Mover–Leaver Becomes Unreliable
 
-| Giai đoạn | Với tài khoản cá nhân | Với tài khoản dùng chung |
+| Stage | With individual accounts | With shared accounts |
 |---|---|---|
-| **Joiner** | Xác minh cá nhân; tạo principal riêng trong IdP; cấp nhóm/role theo công việc | Gửi một mật khẩu hoặc token đang được nhiều người biết; thiếu dấu vết cấp riêng |
-| **Mover** | Gỡ nhóm/role cũ và cấp quyền mới theo vai trò, kiểm tra phiên còn hiệu lực | Người chuyển bộ phận có thể tiếp tục dùng credential cũ của cả đội |
-| **Leaver** | Vô hiệu danh tính, chấm dứt phiên, thu hồi token/khóa và quyền liên quan | Disable tài khoản của cá nhân tại IdP chưa chắc vô hiệu được credential chung |
-| **Rà soát định kỳ** | Đối chiếu từng người với nhu cầu nghiệp vụ và người phê duyệt | Người quản lý có thể chỉ thấy một account mà không biết tất cả người đang sử dụng |
+| **Joiner** | Verify the individual; create a dedicated principal in the IdP; assign groups/roles based on job function | Send a password or token already known by many people; lacks individual provisioning records |
+| **Mover** | Remove old groups/roles and grant new permissions by role; check active sessions | A person transferring departments can continue using the team's old credential |
+| **Leaver** | Disable the identity, terminate sessions, revoke tokens/keys and related permissions | Disabling the individual's account in the IdP does not necessarily invalidate the shared credential |
+| **Periodic review** | Reconcile each individual against business need and approver | Managers may see only one account without knowing everyone using it |
 
-**Đổi mật khẩu chung sau khi một người nghỉ việc chỉ giảm một phần rủi ro.** Người đó có thể còn token, cookie, API key, SSH key hoặc phiên sống; mật khẩu mới cũng có thể bị chia sẻ lại. Phải kiểm tra và thu hồi tất cả đường truy cập còn hiệu lực.
+**Changing a shared password after someone leaves reduces only part of the risk.** That person may still hold tokens, cookies, API keys, SSH keys, or active sessions; the new password may also be shared again. All valid access paths must be inspected and revoked.
 
-### 3.3. MFA, SSO và các điều kiện truy cập khó bảo đảm
+### 3.3. MFA, SSO, and Access Conditions Are Hard to Enforce
 
-- **MFA:** nếu nhiều người dùng chung một thiết bị OTP, mã phục hồi hoặc phiên đã đăng nhập, bước xác thực yếu đi. MFA gắn riêng từng cá nhân sẽ đáng tin cậy hơn.
-- **SSO/IdP:** một IdP có thể quản lý người dùng tốt nhưng không sửa được vấn đề khi ứng dụng đích vẫn dùng chung principal hoặc chấp nhận đăng nhập local ngoài SSO.
-- **SCIM:** SCIM giúp đồng bộ vòng đời tài khoản và nhóm từ IdP sang ứng dụng; nếu mọi người vẫn dùng account chung không được quản lý theo từng người, provisioning/deprovisioning không giải quyết được việc thu hồi theo cá nhân.
-- **RBAC/ABAC:** role, thuộc tính bộ phận, cấp bậc, thiết bị và ngữ cảnh chỉ có ý nghĩa khi hệ thống biết đúng chủ thể. Principal dùng chung thường phải nhận **hợp quyền** của nhiều người, dễ dẫn tới thừa đặc quyền.
-- **Kiểm soát phiên:** khó xác định ai cần bị chặn, ai có thể tiếp tục và phiên nào cần vô hiệu mà không ảnh hưởng toàn đội.
+- **MFA:** if multiple people share a single OTP device, recovery codes, or an authenticated session, the authentication step is weakened. MFA bound individually to each person is far more reliable.
+- **SSO/IdP:** an IdP can manage users well, yet cannot fix the issue when the target application still uses a shared principal or accepts local logins outside SSO.
+- **SCIM:** SCIM synchronizes account and group lifecycles from the IdP to applications; if everyone still uses a shared account not managed per individual, provisioning/deprovisioning cannot handle individual revocation.
+- **RBAC/ABAC:** roles, department attributes, job levels, devices, and context are meaningful only when the system knows the true subject. A shared principal often has to receive the **union of permissions** of multiple people, easily leading to over-privilege.
+- **Session control:** it is difficult to determine who needs to be blocked, who can continue, and which sessions must be invalidated without disrupting the entire team.
 
-### 3.4. Tăng phạm vi ảnh hưởng khi lộ bí mật
+### 3.4. Expanded Blast Radius When Secrets Leak
 
-Một credential được phổ biến cho nhiều người thường có nhiều bản sao: tin nhắn nhóm, ghi chú, file cấu hình, trình quản lý mật khẩu cá nhân hoặc pipeline. Khi bí mật lộ, bên phòng thủ khó biết ai đã thấy nó và khó xoay vòng mà không làm gián đoạn người dùng hoặc dịch vụ phụ thuộc.
+A credential distributed to many people typically has many copies: group chats, notes, configuration files, personal password managers, or pipelines. When the secret leaks, defenders struggle to determine who has seen it and cannot rotate it without disrupting dependent users or services.
 
-## 4. Tình huống thực tế: tài khoản `ops-admin` của đội vận hành
+## 4. Real-World Scenario: The Operations Team's `ops-admin` Account
 
-Giả sử ứng dụng quản trị đơn hàng có một user `ops-admin` với quyền tạo đơn hoàn tiền và sửa cấu hình. Ba nhân viên An, Bình, Chi cùng dùng user đó:
+Suppose an order management application has a single `ops-admin` user with permissions to create refund orders and modify configuration. Three employees—An, Binh, and Chi—all use that user:
 
-1. **Tháng 1 – Joiner:** Chi vào đội và được gửi mật khẩu `ops-admin` qua nhóm chat. Không có bản ghi cấp quyền trực tiếp cho Chi tại ứng dụng.
-2. **Tháng 3 – Mover:** Bình chuyển sang phòng khác. Nhóm IdP cũ của Bình bị gỡ nhưng Bình vẫn biết credential local của ứng dụng.
-3. **Tháng 4 – Leaver:** An rời công ty. Tài khoản cá nhân của An bị khóa nhưng các phiên `ops-admin` chưa được kiểm kê hoặc hủy.
-4. **Tháng 5 – Incident:** một đơn hoàn tiền bất thường được tạo lúc 22:15. Log chỉ lưu `actor=ops-admin`; cả ba người đều từng có khả năng truy cập.
+1. **Month 1 – Joiner:** Chi joins the team and is sent the `ops-admin` password via group chat. There is no direct permission grant record for Chi in the application.
+2. **Month 3 – Mover:** Binh transfers to another department. Binh's old IdP group is removed, but Binh still knows the application's local credential.
+3. **Month 4 – Leaver:** An leaves the company. An's personal account is locked, but active `ops-admin` sessions are neither inventoried nor terminated.
+4. **Month 5 – Incident:** an anomalous refund order is created at 22:15. Logs record only `actor=ops-admin`; all three people had potential access.
 
-Ví dụ nhật ký chưa đủ để quy trách nhiệm:
+Example of a log insufficient for accountability:
 
 ```text
 2026-05-10T22:15:03Z actor=ops-admin action=REFUND_CREATE order=O-2048
 ```
 
-Sau khi mỗi người có principal riêng, sự kiện có thể được liên kết với chủ thể và quyết định cấp quyền:
+Once each person has an individual principal, the event can be linked to the subject and authorization decision:
 
 ```text
 2026-05-10T22:15:03Z actor=chi.tran action=REFUND_CREATE order=O-2048
   session=s-982 request=r-551 role=refund-operator decision=allowed
 ```
 
-Log thứ hai **tăng khả năng truy vết**, nhưng vẫn cần log xác thực, chính sách lưu giữ, tính toàn vẹn và tương quan sự kiện để điều tra đầy đủ. `actor` ở ứng dụng cũng không được lấy từ header do client tự khai báo mà phải đến từ xác thực đáng tin cậy.
+The second log **improves traceability**, but authentication logs, retention policies, log integrity, and event correlation are still needed for a complete investigation. The `actor` in the application must also come from trusted authentication rather than a client-supplied header.
 
-## 5. Nguyên nhân phổ biến và dấu hiệu nhận biết
+## 5. Common Root Causes and Detection Indicators
 
-Tài khoản dùng chung thường hình thành do ứng dụng đời cũ chỉ có một user quản trị; đội ngũ dùng chung để tiết kiệm thời gian cấp quyền; hạn chế license; nhà cung cấp chỉ hỗ trợ một account tích hợp; quy trình cấp quyền chậm; hoặc việc xử lý sự cố dựa trên mật khẩu “truyền đời”. Một tài khoản ban đầu được lập để chạy dịch vụ cũng có thể dần bị dùng để đăng nhập thủ công.
+Shared accounts often arise because legacy applications support only one admin user; teams share accounts to save provisioning time; license restrictions; vendors supporting only one integration account; slow access request processes; or incident handling relying on "hand-me-down" passwords. An account originally created to run a service can also gradually turn into a manual login account.
 
-Dấu hiệu đáng điều tra:
+Indicators worth investigating:
 
-- Tài khoản tên `admin`, `team`, `support`, `shared`, `operator` hoặc `svc-*` có nhiều người biết credential. **Tên chỉ là gợi ý, không phải bằng chứng kết luận.**
-- Một tài khoản người dùng xuất hiện trên nhiều thiết bị, vị trí hoặc phiên cùng lúc với mẫu hoạt động bất thường.
-- Không xác định được **một người chịu trách nhiệm nghiệp vụ** và một người quản trị kỹ thuật cho account đặc quyền.
-- Bằng chứng cấp/thu hồi quyền dựa vào “đã gửi mật khẩu cho nhóm” thay vì ticket, phê duyệt và đối tượng người dùng cụ thể.
-- Tài khoản local vẫn hoạt động sau khi người dùng đã bị khóa tại IdP; token hoặc phiên không bị thu hồi khi nghỉ việc.
-- Danh tính service có đăng nhập interactive; cùng secret xuất hiện trong nhiều script, máy chủ hoặc kho mã.
-- Nhật ký ứng dụng ghi toàn bộ tác vụ rủi ro cao dưới một tên account và không có mã phiên đối chiếu được với người thực hiện.
+- Accounts named `admin`, `team`, `support`, `shared`, `operator`, or `svc-*` whose credentials are known by multiple people. **Names are only hints, not conclusive proof.**
+- A user account appearing across multiple devices, locations, or concurrent sessions with anomalous activity patterns.
+- No identifiable **single business owner** and technical administrator for a privileged account.
+- Evidence of granting/revoking access relying on "sent password to the group" instead of tickets, approvals, and specific user subjects.
+- Local accounts remaining active after a user is disabled in the IdP; tokens or sessions not revoked upon termination.
+- Service identities having interactive logins; the same secret appearing in multiple scripts, servers, or code repositories.
+- Application logs recording all high-risk operations under a single account name with no session ID correlating to the human actor.
 
-Đánh giá dựa trên **bằng chứng kết hợp**: cấu hình ứng dụng, quy trình cấp quyền, bản ghi PAM/vault, IdP, danh sách người được quyền truy cập và log hệ thống. Không tự động kết luận vi phạm chỉ từ việc một user dùng nhiều máy.
+Assessments must rely on **corroborating evidence**: application configuration, provisioning workflows, PAM/vault records, IdP data, authorized user lists, and system logs. Do not automatically conclude a violation merely because one user operates from multiple machines.
 
-## 6. Kiến trúc thay thế: danh tính người dùng riêng, quyền có thể chia sẻ
+## 6. Alternative Architecture: Individual User Identities, Shared Permissions
 
-Thiết kế mục tiêu nối đúng vòng đời nhân sự với danh tính và phiên truy cập:
+The target design properly connects the workforce lifecycle to identities and access sessions:
 
 ```mermaid
 flowchart TD
-    HR[HR hoặc nguồn danh tính nhân sự] --> JML[Joiner / Mover / Leaver]
-    JML --> IDP[IdP: tài khoản cá nhân, MFA, nhóm]
-    IDP --> SSO[SSO: đăng nhập theo từng người]
-    IDP --> SCIM[SCIM / provisioning: tạo, cập nhật, vô hiệu hóa]
-    SSO --> APP[Ứng dụng: xác thực danh tính riêng]
+    HR[HR or workforce identity source] --> JML[Joiner / Mover / Leaver]
+    JML --> IDP[IdP: individual accounts, MFA, groups]
+    IDP --> SSO[SSO: per-person sign-in]
+    IDP --> SCIM[SCIM / provisioning: create, update, disable]
+    SSO --> APP[Application: authenticates individual identity]
     SCIM --> APP
-    POLICY[RBAC / ABAC / phê duyệt / JIT] --> APP
-    APP --> AUDIT[Audit: actor, session, hành động, quyết định]
+    POLICY[RBAC / ABAC / approval / JIT] --> APP
+    APP --> AUDIT[Audit: actor, session, action, decision]
     IDP --> AUDIT
     JML --> AUDIT
 ```
 
-**Joiner:** xác minh người, tạo tài khoản cá nhân trong IdP, buộc MFA, gán nhóm/role tối thiểu; tạo user ứng dụng bằng SCIM hoặc cơ chế được hỗ trợ; đảm bảo SSO có thể truyền định danh ổn định tới ứng dụng.
+**Joiner:** verify the person, create an individual account in the IdP, enforce MFA, assign least-privilege groups/roles; create the application user via SCIM or a supported mechanism; ensure SSO can pass a stable identifier to the application.
 
-**Mover:** sự kiện đổi vai trò kích hoạt **thu hồi quyền cũ trước hoặc cùng thời điểm cấp quyền mới** theo quy trình kiểm soát; cập nhật group và thuộc tính ABAC; xét lại vai trò đặc quyền, tài khoản phụ, quyền local và các phiên đang hoạt động.
+**Mover:** a role-change event triggers **revoking old permissions before or at the same time as granting new permissions** under a controlled workflow; update groups and ABAC attributes; review privileged roles, secondary accounts, local permissions, and active sessions.
 
-**Leaver:** vô hiệu tài khoản trong IdP và hệ thống đích; thu hồi phiên, refresh token, API token, quyền liên kết, quyền truy cập kho bí mật và tài khoản phụ do nhân sự sở hữu; kiểm tra những ứng dụng không được SCIM bao phủ. Ghi nhận bằng chứng hoàn tất và ngoại lệ.
+**Leaver:** disable the account in the IdP and target systems; revoke sessions, refresh tokens, API tokens, federated access, secrets vault access, and secondary accounts owned by the person; check applications not covered by SCIM. Record completion evidence and exceptions.
 
-Nếu nghiệp vụ cần nhiều người cùng quyền, cấp cho mỗi người một account riêng rồi **gán chung role/group**. Khi cần đặc quyền tạm thời, cân nhắc just-in-time (JIT), phê duyệt và session audit qua Privileged Access Management (PAM), thay cho mật khẩu quản trị chia sẻ thường trực.
+If the business requires multiple people to hold the same permissions, give each person an individual account and **assign a shared role/group**. When temporary elevation is needed, consider just-in-time (JIT) access, approvals, and session auditing via Privileged Access Management (PAM) instead of standing shared admin passwords.
 
-## 7. Kế hoạch loại bỏ tài khoản dùng chung
+## 7. Plan to Eliminate Shared Accounts
 
-### Bước 1. Lập danh mục và phân loại
+### Step 1. Inventory and Classification
 
-Với từng tài khoản nghi vấn, xác nhận: hệ thống; môi trường; có thể đăng nhập tương tác hay không; người đang sử dụng; owner nghiệp vụ/kỹ thuật; quyền thực tế; phương thức xác thực; loại secret/token; tích hợp phụ thuộc; yêu cầu sẵn sàng; mức độ rủi ro. Không công bố mật khẩu trong báo cáo kiểm kê.
+For each suspected account, confirm: system; environment; whether interactive login is possible; current users; business/technical owner; effective permissions; authentication method; secret/token type; dependent integrations; availability requirements; and risk level. Do not expose passwords in inventory reports.
 
-Phân loại thành **human shared**, **non-human/workload**, **break-glass**, hoặc **chưa xác định**. Dùng bằng chứng từ ứng dụng và owner để phân loại thay vì chỉ dựa vào tiền tố `svc` hoặc `admin`.
+Classify into **human shared**, **non-human/workload**, **break-glass**, or **unidentified**. Use evidence from the application and owner rather than relying solely on prefixes like `svc` or `admin`.
 
-### Bước 2. Ưu tiên xử lý theo ảnh hưởng
+### Step 2. Prioritize Remediation by Impact
 
-Ưu tiên tài khoản quản trị hạ tầng, IAM, dữ liệu nhạy cảm, thanh toán, production và tài khoản có thể vượt chính sách SSO/MFA. Tạm ngăn việc cấp mới credential chung; thiết lập giám sát bổ sung đối với những tài khoản chưa thể chuyển ngay.
+Prioritize infrastructure admin accounts, IAM, sensitive data, payments, production, and accounts capable of bypassing SSO/MFA policies. Freeze the issuance of new shared credentials; establish additional monitoring for accounts that cannot be migrated immediately.
 
-### Bước 3. Tạo danh tính và phân quyền theo từng người
+### Step 3. Create Individual Identities and Per-Person Authorization
 
-- Tích hợp IdP và SSO nếu ứng dụng hỗ trợ; triển khai SCIM hoặc provisioning được kiểm soát để tạo/cập nhật/vô hiệu user.
-- Chỉ định danh tính ổn định cho từng người; tách quyền chuẩn và quyền quản trị theo nhu cầu.
-- Xây role RBAC dựa trên công việc; dùng thuộc tính ABAC (bộ phận, loại thiết bị, ngữ cảnh) khi hệ thống hỗ trợ và dữ liệu thuộc tính đáng tin cậy.
-- Kiểm thử các tác vụ nghiệp vụ với quyền tối thiểu và quy trình phê duyệt cho thao tác nhạy cảm.
-- Yêu cầu tài khoản cá nhân có MFA phù hợp và chính sách phiên. Kiểm tra rằng ứng dụng ghi **actor cá nhân tại đích**, kể cả khi xác thực diễn ra ở IdP.
+- Integrate IdP and SSO if supported by the application; implement SCIM or controlled provisioning to create/update/disable users.
+- Assign a stable identity to each person; separate standard permissions from administrative permissions as needed.
+- Build RBAC roles based on job functions; use ABAC attributes (department, device type, context) when supported by the system and when attribute data is trustworthy.
+- Test business tasks with least privilege and approval workflows for sensitive operations.
+- Require individual accounts to have appropriate MFA and session policies. Verify that the application logs the **individual actor at the target**, even when authentication occurs at the IdP.
 
-### Bước 4. Cắt quyền khỏi tài khoản cũ an toàn
+### Step 4. Safely Cut Over from the Old Account
 
-Kiểm tra lần cuối tất cả tác vụ, lịch chạy, integration, webhook và token có thể đang phụ thuộc vào tài khoản cũ. Chuyển tác vụ máy móc sang workload identity riêng, chuyển người dùng sang tài khoản cá nhân, rồi **vô hiệu tài khoản tương tác chung** khi các luồng đã chạy ổn định.
+Perform a final check of all jobs, schedules, integrations, webhooks, and tokens that may depend on the old account. Migrate machine tasks to dedicated workload identities, migrate users to individual accounts, and then **disable the shared interactive account** once flows are running stably.
 
-Thu hồi phiên và token còn hiệu lực; xóa quyền local, khóa truy cập và secret không còn cần thiết; xoay vòng secret đối với luồng hợp lệ buộc phải duy trì. Ghi nhận thời điểm cắt, các phụ thuộc đã chuyển, người xác nhận và kế hoạch khôi phục nếu có sự cố. Tránh chỉ “đổi mật khẩu rồi coi như hoàn tất”.
+Revoke valid sessions and tokens; remove local permissions, access keys, and unnecessary secrets; rotate secrets for legitimate flows that must remain. Record the cutover timestamp, migrated dependencies, verifier, and incident rollback plan. Avoid merely "changing the password and calling it done."
 
-### Bước 5. Đối soát và duy trì
+### Step 5. Reconcile and Sustain
 
-Chạy kiểm tra Joiner–Mover–Leaver trên các ứng dụng được tích hợp và cả ứng dụng ngoại lệ. Đối chiếu danh sách người được phê duyệt với quyền thực tế, log sử dụng và danh tính owner. Đặt lịch rà soát định kỳ, cảnh báo khi account chung tái xuất hiện hoặc danh tính dịch vụ đăng nhập tương tác.
+Run Joiner–Mover–Leaver checks across both integrated and exception applications. Reconcile approved user lists against effective permissions, usage logs, and owner identities. Schedule periodic reviews and alert when shared accounts reappear or service identities log in interactively.
 
-## 8. Khi ứng dụng cũ không hỗ trợ tài khoản cá nhân
+## 8. When Legacy Applications Do Not Support Individual Accounts
 
-Không phải hệ thống nào cũng có SSO, SCIM hoặc user riêng. Khi chưa thể thay ứng dụng, có thể áp dụng **kiểm soát bù trừ có thời hạn**:
+Not every system supports SSO, SCIM, or individual users. When an application cannot yet be replaced, **time-bound compensating controls** can be applied:
 
-| Biện pháp | Giá trị | Giới hạn cần hiểu |
+| Control | Value | Limitations to understand |
 |---|---|---|
-| PAM hoặc vault có checkout gắn user cá nhân | Biết ai đã yêu cầu lấy credential, thời điểm, lý do và phê duyệt | Log của ứng dụng đích vẫn có thể chỉ hiện một account |
-| Proxy/jump host cấp phiên riêng, ghi log thao tác | Tăng khả năng liên kết phiên với nhân viên, hỗ trợ điều tra | Cần bảo vệ log và ngăn đường truy cập trực tiếp ngoài proxy |
-| Cấp quyền trong cửa sổ thời gian ngắn, yêu cầu JIT/approval | Thu hẹp thời gian tồn tại của đặc quyền | Không thay thế nguyên tắc một người một principal khi ứng dụng hỗ trợ |
-| Cất secret trong vault, giới hạn người biết, rotate sau mỗi đợt cấp | Giảm lan truyền credential, hỗ trợ thu hồi | Không thể khẳng định ai thao tác chỉ từ việc ai đã xem secret |
-| Giới hạn mạng, thiết bị, nguồn đăng nhập và cảnh báo | Thu hẹp bề mặt tấn công | Không khắc phục thiếu định danh con người ở lớp ứng dụng |
+| PAM or vault with checkout tied to individual user | Identifies who requested the credential, when, why, and who approved | Target application logs may still show only a single account |
+| Proxy/jump host issuing individual sessions with action logging | Improves correlation between sessions and employees, aiding investigations | Must protect logs and block direct access paths bypassing the proxy |
+| Short-window access grants requiring JIT/approval | Narrows the lifetime of standing privileges | Does not replace one-person-one-principal when the application supports it |
+| Storing secrets in a vault, limiting viewers, rotating after each checkout | Reduces credential sprawl and aids revocation | Cannot prove who acted solely from who viewed the secret |
+| Network, device, login source restrictions, and alerting | Narrows the attack surface | Does not fix missing human attribution at the application layer |
 
-Mỗi ngoại lệ cần có **owner, lý do nghiệp vụ, phạm vi hệ thống, người được phép sử dụng, quyền tối thiểu, ngày xem xét lại, kế hoạch thay thế và bằng chứng giám sát**. Nếu nhà cung cấp chỉ bán một license được chia sẻ, bộ phận nghiệp vụ và pháp lý cần kiểm tra điều kiện sử dụng; khó khăn về chi phí hoặc khả năng kỹ thuật không làm rủi ro biến mất.
+Every exception must have an **owner, business justification, system scope, authorized users, least privilege, review date, replacement plan, and monitoring evidence**. If a vendor sells only a single shared license, business and legal teams must verify usage terms; cost or technical constraints do not eliminate the risk.
 
-Tránh cho nhiều người biết secret vĩnh viễn. Nếu PAM dùng một account chung phía sau, cấu hình để mỗi checkout có xác thực cá nhân, giới hạn phiên, ghi nhận người sử dụng và ngăn dùng ngoài PAM ở mức khả thi. Một lớp proxy hoạt động đúng vẫn **không tự động biến log của ứng dụng thành log định danh cá nhân**; phải duy trì tương quan chứng cứ.
+Avoid letting multiple people know permanent secrets. If PAM uses a shared backend account, configure each checkout with individual authentication, session limits, user attribution, and technical barriers against out-of-band use outside PAM wherever feasible. Even a properly working proxy layer **does not automatically turn target application logs into individual-identity logs**; evidence correlation must be maintained.
 
-## 9. Tài khoản dịch vụ và tài khoản khẩn cấp: quản trị đúng ngoại lệ
+## 9. Service Accounts and Break-Glass Accounts: Governing Legitimate Exceptions
 
-### 9.1. Danh tính phi con người (service/workload identity)
+### 9.1. Non-Human Identities (Service/Workload Identity)
 
-Service account phục vụ ứng dụng, batch job, pipeline hoặc tích hợp hệ thống; nó không nên được sử dụng làm tài khoản người dùng tương tác hằng ngày. Quản trị tối thiểu bao gồm:
+A service account serves applications, batch jobs, pipelines, or system integrations; it must not be used as a daily interactive user account. Minimum governance includes:
 
-- Một mục đích/workload được định danh rõ; tách danh tính cho các dịch vụ có phạm vi và quyền khác nhau khi khả thi.
-- Có owner chịu trách nhiệm, môi trường sử dụng, lịch rà soát, quyền tối thiểu và nhật ký hoạt động.
-- Ưu tiên danh tính liên kết workload/federation hoặc chứng chỉ/token ngắn hạn do nền tảng cấp; tránh secret tĩnh phân phối rộng.
-- Cất secret còn bắt buộc trong secrets manager; giới hạn nơi truy cập, xoay vòng và thu hồi khi thay ứng dụng/owner.
-- Cấm hoặc cảnh báo interactive login không nằm trong thiết kế; không cho nhân viên dùng service account để né MFA.
-- Khi owner rời công ty, chuyển quyền sở hữu và quyền truy cập quản trị secret, rà soát các phụ thuộc; không tùy tiện xóa danh tính đang phục vụ production.
+- A clearly identified purpose/workload; separate identities for services with distinct scopes and permissions where feasible.
+- An accountable owner, target environment, review schedule, least privilege, and activity logs.
+- Preference for workload identity federation or platform-issued short-lived certificates/tokens; avoid widely distributed static secrets.
+- Store remaining mandatory secrets in a secrets manager; restrict access locations, rotate, and revoke when applications/owners change.
+- Prohibit or alert on unintended interactive logins; do not allow employees to use service accounts to bypass MFA.
+- When an owner leaves the company, transfer ownership and secret-management access, and review dependencies; do not arbitrarily delete identities serving production.
 
-Một service principal có thể được nhiều thành phần hợp lệ sử dụng theo kiến trúc, nhưng phải đánh giá khả năng tách workload để giảm quyền chéo và phạm vi ảnh hưởng. Khái niệm “nhiều tiến trình” khác với “nhiều nhân viên dùng chung thông tin đăng nhập”.
+A service principal may legitimately be used by multiple components by architecture, but splitting workloads should be evaluated to reduce cross-permissions and blast radius. "Multiple processes" is different from "multiple employees sharing login credentials."
 
-### 9.2. Tài khoản truy cập khẩn cấp (break-glass)
+### 9.2. Emergency Access Accounts (Break-Glass)
 
-Để tránh bị khóa toàn bộ quyền quản trị khi IdP/SSO gặp sự cố, tổ chức có thể cần danh tính khẩn cấp ngoài luồng bình thường. Ưu tiên các account khẩn cấp **riêng theo người được ủy quyền** nếu nền tảng cho phép. Trường hợp bất khả kháng phải có account chung, chỉ sử dụng với các kiểm soát như lưu credential trong vault được bảo vệ; phê duyệt hoặc quy tắc truy cập khẩn; cảnh báo tức thời; log phiên; ghi ticket lý do; rà soát sau sự kiện; thu hồi phiên và xoay vòng credential khi kết thúc.
+To avoid total administrative lockout during IdP/SSO outages, organizations may need emergency identities outside normal flows. Prefer **individual break-glass accounts per authorized responder** when the platform allows. Where a shared account is unavoidable, use it only with controls such as storing credentials in a protected vault; emergency approval or access rules; immediate alerting; session logging; reason ticketing; post-incident review; and session revocation plus credential rotation upon completion.
 
-Break-glass phải được kiểm thử khả năng hoạt động theo lịch kiểm soát nhưng **không trở thành đường đăng nhập thuận tiện thường ngày**. Không vô hiệu cơ chế cứu hộ chỉ để đạt mục tiêu “xóa sạch mọi tài khoản chung” khi chưa có giải pháp thay thế an toàn.
+Break-glass accounts must be tested for operability on a controlled schedule, yet **must not become a convenient daily login path**. Do not disable recovery mechanisms merely to achieve a "zero shared accounts" goal before a safe alternative exists.
 
-## 10. Chính sách mẫu và phát hiện liên tục
+## 10. Sample Policy and Continuous Detection
 
-Ví dụ sau là **quy định minh họa do tổ chức tự định nghĩa**, không phải schema chuẩn của SCIM/IdP hay cấu hình sẵn dùng của một nhà cung cấp:
+The following example is an **illustrative organization-defined rule**, not a standard SCIM/IdP schema or out-of-the-box vendor configuration:
 
 ```yaml
 identityPolicy:
@@ -222,7 +222,7 @@ identityPolicy:
     reviewDeadlineRequired: true
 ```
 
-Có thể phát hiện *ứng viên cần kiểm tra* qua số thiết bị mà một human principal sử dụng trong thời gian ngắn. Ví dụ truy vấn minh họa trên bảng log giả định `auth_events`:
+*Candidates requiring investigation* can be detected via the number of devices used by a human principal within a short timeframe. Illustrative query on a hypothetical `auth_events` log table:
 
 ```sql
 SELECT principal_id,
@@ -235,7 +235,7 @@ GROUP BY principal_id
 HAVING COUNT(DISTINCT device_id) >= 5;
 ```
 
-Truy vấn này **không chứng minh tài khoản bị chia sẻ**: một cá nhân có thể sử dụng nhiều thiết bị. Cần bổ sung sự kiện PAM, phiên, danh sách người được phê duyệt, thông tin chủ tài khoản và điều tra các ngoại lệ. Với dữ liệu checkout PAM (nếu có), một account đích được nhiều người checkout là bằng chứng trực tiếp hơn để xác định nó đang được chia sẻ:
+This query **does not prove an account is shared**: one individual may use multiple devices. It must be combined with PAM events, sessions, approved user lists, account owner information, and exception investigations. With PAM checkout data (if available), a target account checked out by multiple people is more direct evidence that it is shared:
 
 ```sql
 SELECT target_principal,
@@ -246,37 +246,37 @@ GROUP BY target_principal
 HAVING COUNT(DISTINCT checked_out_by) > 1;
 ```
 
-Trước khi phát cảnh báo vi phạm, đối chiếu account với danh mục workload/break-glass và hồ sơ ngoại lệ hợp lệ. Dữ liệu log nên có actor, principal, session/correlation ID, timestamp đồng bộ, hành động, tài nguyên, kết quả, nguồn xác thực và quyết định cấp quyền. Bảo vệ log khỏi sửa/xóa trái phép và quy định thời gian lưu theo nhu cầu kiểm toán.
+Before raising a violation alert, cross-check the account against the workload/break-glass inventory and valid exception records. Log data should capture actor, principal, session/correlation ID, synchronized timestamps, action, resource, outcome, authentication source, and authorization decision. Protect logs from unauthorized modification/deletion and define retention periods per audit needs.
 
-## 11. Tiêu chí nghiệm thu và chỉ số theo dõi
+## 11. Acceptance Criteria and Monitoring Metrics
 
-Một chương trình xử lý tài khoản dùng chung chỉ hoàn tất khi chứng minh được **tính riêng biệt của danh tính, khả năng thu hồi và quy trách nhiệm**:
+A shared-account remediation program is complete only when it proves **identity uniqueness, revocability, and accountability**:
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| Verification question | Expected evidence |
 |---|---|
-| Mỗi nhân viên có principal riêng ở ứng dụng quan trọng? | Danh sách IdP và user ứng dụng đối chiếu được với nguồn nhân sự |
-| Tác vụ nhạy cảm có liên kết đến người thật? | Log ứng dụng + xác thực + phiên + phê duyệt truy vết được cùng một actor |
-| Khi Mover, quyền cũ có bị thu hồi? | Sự kiện thay đổi vai trò, bản ghi gỡ nhóm/role và kiểm tra quyền thực tế |
-| Khi Leaver, mọi đường truy cập có bị đóng? | Disable tại IdP/đích; revoke phiên/token; kiểm tra tài khoản local, vault và ngoại lệ |
-| Service identity có mục đích, owner và quyền phù hợp? | Inventory workload, quyền hiện hành, secret/rotation và log thực thi |
-| Ngoại lệ tài khoản chung có được kiểm soát? | Hồ sơ phê duyệt, log PAM, owner, ngày xem xét lại, lộ trình thay thế |
+| Does each employee have an individual principal in critical applications? | IdP and application user lists reconciled against the workforce source |
+| Are sensitive operations linked to a real person? | Application + authentication + session + approval logs trace to the same actor |
+| During Mover, are old permissions revoked? | Role-change events, group/role removal records, and effective permission checks |
+| During Leaver, are all access paths closed? | Disabled in IdP/target; sessions/tokens revoked; local accounts, vaults, and exceptions checked |
+| Do service identities have proper purpose, owner, and permissions? | Workload inventory, current permissions, secret/rotation records, and execution logs |
+| Are shared-account exceptions controlled? | Approval records, PAM logs, owner, review date, replacement roadmap |
 
-Chỉ số tham khảo gồm **số tài khoản interactive dùng chung còn tồn tại**, **số tài khoản đặc quyền không có owner**, **tỷ lệ ứng dụng có deprovisioning tự động**, **thời gian thu hồi quyền khi Mover/Leaver**, **số phiên bất thường của service account**, và **số ngoại lệ quá hạn rà soát**. Đọc xu hướng kết hợp phạm vi hệ thống được giám sát; số lượng phát hiện tăng có thể do khả năng quan sát tốt hơn chứ chưa chắc do rủi ro tăng.
+Reference metrics include **number of remaining interactive shared accounts**, **number of privileged accounts without an owner**, **percentage of applications with automated deprovisioning**, **time to revoke permissions on Mover/Leaver**, **number of anomalous service-account sessions**, and **number of overdue exception reviews**. Interpret trends alongside the scope of monitored systems; rising detections may reflect better visibility rather than increased risk.
 
-## 12. Tự kiểm tra tư duy
+## 12. Self-Check Scenarios
 
-**Tình huống A:** Năm nhân viên hỗ trợ đều ở nhóm RBAC `refund-operator`; mỗi người đăng nhập bằng user cá nhân, MFA riêng và log ghi định danh từng người. Đây có phải tài khoản dùng chung?  
-**Không.** Họ chia sẻ quyền theo vai trò, không chia sẻ principal.
+**Scenario A:** Five support staff are all in the `refund-operator` RBAC group; each logs in with an individual user, dedicated MFA, and logs record each person's identity. Is this a shared account?  
+**No.** They share role-based permissions, not a principal.
 
-**Tình huống B:** Công ty tắt account IdP của nhân sự nghỉ việc, nhưng người này vẫn biết mật khẩu quản trị local mà cả nhóm đang dùng. Đã hoàn thành Leaver chưa?  
-**Chưa.** Phải thu hồi đường truy cập local, kiểm soát các phiên/token còn sống và chuyển sang danh tính cá nhân hoặc biện pháp bù trừ có bằng chứng.
+**Scenario B:** The company disables a departing employee's IdP account, but that person still knows the local admin password used by the whole team. Is Leaver complete?  
+**No.** Local access paths must be revoked, active sessions/tokens controlled, and the system migrated to individual identities or documented compensating controls.
 
-**Tình huống C:** Một job CI/CD dùng token riêng được cấp quyền deploy; token nằm trong secrets manager và có owner. Có cần xóa token vì đó là “tài khoản dùng chung”?  
-**Không mặc nhiên.** Đây là danh tính workload cần quản trị quyền, nguồn sử dụng, thời hạn và secret; nên ưu tiên credential ngắn hạn khi khả thi. Không được dùng nó để con người đăng nhập thay account cá nhân.
+**Scenario C:** A CI/CD job uses a dedicated token granted deploy permissions; the token sits in a secrets manager and has an owner. Should the token be deleted as a "shared account"?  
+**Not by default.** This is a workload identity requiring governance over permissions, usage sources, expiration, and secrets; short-lived credentials should be preferred where feasible. It must not be used by humans to sign in instead of personal accounts.
 
-**Tình huống D:** Hệ thống legacy chỉ có `root`. Mỗi kỹ sư lấy quyền qua PAM cá nhân, phiên được ghi hình. Đã giải quyết hoàn toàn anti-pattern?  
-**Chưa.** PAM giúp quy trách nhiệm ở lớp truy cập, nhưng ứng dụng đích vẫn ghi `root`. Cần kiểm soát đường vòng và duy trì kế hoạch nâng cấp sang account riêng.
+**Scenario D:** A legacy system only has `root`. Each engineer checks out access via individual PAM, and sessions are recorded. Is the anti-pattern completely resolved?  
+**No.** PAM provides accountability at the access layer, but the target application still logs `root`. Bypass paths must be blocked and an upgrade plan to individual accounts maintained.
 
-## Kết luận
+## Conclusion
 
-Trong IAM, **tài khoản dùng chung của con người là một anti-pattern vì làm đứt mối liên hệ giữa người, quyền và hành động**. Rủi ro lan xuyên suốt Joiner–Mover–Leaver: cấp quyền không theo cá nhân, thay đổi vai trò không thu hồi triệt để, người rời tổ chức còn khả năng truy cập, và kiểm toán không quy trách nhiệm rõ ràng. Thiết kế phù hợp dùng **danh tính người dùng riêng + SSO/MFA + RBAC/ABAC + provisioning/deprovisioning + nhật ký có thể tương quan**, đồng thời quản trị tách biệt danh tính workload và truy cập khẩn cấp. Với hệ thống legacy, các kiểm soát bù trừ phải được theo dõi như ngoại lệ có thời hạn và có bằng chứng.
+In IAM, **human shared accounts are an anti-pattern because they sever the link between person, permission, and action**. The risk spans across Joiner–Mover–Leaver: permissions are not granted per individual, role changes fail to revoke cleanly, departing staff retain access, and audits cannot establish clear accountability. A sound design uses **individual user identities + SSO/MFA + RBAC/ABAC + provisioning/deprovisioning + correlatable logs**, while separately governing workload identities and emergency access. For legacy systems, compensating controls must be tracked as time-bound, evidence-backed exceptions.

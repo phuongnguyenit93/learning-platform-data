@@ -1,79 +1,79 @@
-# Mô phỏng MFA fatigue, mất thiết bị và sự cố nhà cung cấp
+# Simulating MFA Fatigue, Lost Devices, and Provider Outages
 
-## 1. Mục tiêu của diễn tập
+## 1. Objectives of the Exercise
 
-MFA có thể thất bại mà không có lỗ hổng trong thuật toán mã hóa: người dùng bị dồn dập yêu cầu push rồi bấm chấp thuận, người dùng làm mất khóa và bị khóa khỏi công việc, hoặc dịch vụ SMS/push ngừng hoạt động khiến tổ chức muốn tắt MFA toàn bộ. Bài này hướng dẫn **diễn tập có kiểm soát** ba kịch bản theo cách đo được khả năng phát hiện, ứng phó và duy trì bảo đảm, không gửi spam thực tế hay tạo rủi ro cho tài khoản người dùng thật.
+MFA can fail without any flaw in cryptographic algorithms: users get bombarded with push prompts and tap approve, users lose their key and get locked out of work, or SMS/push outages tempt an organization to turn off MFA altogether. This lesson guides **controlled drills** across these three scenarios to measure detection, response, and assurance preservation without sending real spam or putting real user accounts at risk.
 
-Phạm vi gồm UX, rate limit, xác minh thử thách, phát hiện bất thường, sự hỗ trợ của help desk, quy trình khôi phục, dự phòng nhà cung cấp, giám sát, lưu bằng chứng và truyền thông sự cố. Tiêu chí thành công không chỉ là user đăng nhập được, mà còn là không có đường bypass/chấp thuận sai.
+Scope covers UX, rate limits, challenge verification, anomaly detection, help desk assistance, recovery workflows, provider failover, monitoring, evidence retention, and incident communication. Success is measured not merely by whether users can log in, but by the absence of bypasses or improper approvals.
 
-## 2. Chuẩn bị lab và bảo vệ người tham gia
+## 2. Lab Preparation and Participant Safety
 
-Lập danh sách tài khoản thử nghiệm, phương tiện giả, môi trường IdP sandbox, stub push/SMS và nhóm quan sát độc lập. Với diễn tập người dùng thật, phải có phạm vi và đồng thuận phù hợp, thời điểm, đầu mối an toàn và cách dừng ngay; không thu OTP, recovery code, mật khẩu hay dữ liệu sinh trắc học. Không gửi thông báo quấy rối ngoài phạm vi thử.
+Inventory test accounts, synthetic factors, an IdP sandbox, push/SMS stubs, and independent observers. For drills involving real users, require defined scope, consent, scheduling, safety contacts, and an immediate stop switch; never collect OTPs, recovery codes, passwords, or biometric data. Never send harassing alerts outside test scope.
 
-Định nghĩa các mốc: ai tạo challenge, challenge ID, loại phương thức, thiết bị nhận, user action, kết quả server, sự kiện audit và cảnh báo giám sát. Các thông báo giả phải mang dấu hiệu nhận biết nội bộ hoặc chỉ xuất hiện trong môi trường test. Test data và thông báo không chứa thông tin giao dịch thật.
+Define tracking milestones: challenge creator, challenge ID, method type, receiving device, user action, server outcome, audit event, and monitoring alert. Synthetic notifications must carry an internal test marker or remain strictly inside the test environment. Test data and alerts must never contain real transaction data.
 
-Phân biệt nhóm thử nghiệm kỹ thuật với diễn tập quy trình: một script có thể xác minh rate limit, nhưng không đo được liệu help desk có kiểm tra đúng chứng cứ, liệu người dùng có nhận diện prompt lạ hoặc quản trị có dừng rollout khi gặp rủi ro.
+Distinguish technical tests from process drills: a script can verify a rate limit, yet cannot measure whether the help desk checks the right evidence, whether users spot unfamiliar prompts, or whether admins halt a rollout when risk rises.
 
-## 3. Diễn tập MFA fatigue có kiểm soát
+## 3. Controlled MFA Fatigue Drill
 
-MFA fatigue xảy ra khi người dùng nhận nhiều yêu cầu phê duyệt và bị áp lực chấp thuận nhầm. Kịch bản thử có thể giả lập một người dùng đăng nhập hợp lệ trên thiết bị A, đồng thời có yêu cầu đăng nhập lạ từ luồng B trong sandbox. Không cần gửi hàng trăm push thật: stub có thể tạo các request theo tốc độ được kiểm soát.
+MFA fatigue occurs when users receive repeated approval prompts and feel pressured into mistakenly approving one. A test scenario can simulate a user legitimately signing in on device A while anomalous login attempts originate from flow B in sandbox. There is no need to send hundreds of real pushes: a stub can generate requests at a controlled rate.
 
-Các điều kiện cần kiểm:
-- Số lần gửi challenge trên một chủ thể, IP/thiết bị/kênh có giới hạn và backoff.
-- UI push có bối cảnh hữu ích: yêu cầu từ đâu, thao tác gì, khi nào và dấu hiệu nghi ngờ.
-- Number matching, chọn số hoặc xác nhận có ngữ cảnh được áp dụng khi thiết kế hỗ trợ; người dùng không chỉ bấm “Approve” mù.
-- Chức năng “Tôi không yêu cầu” có đường từ chối rõ và tạo tín hiệu điều tra; từ chối không âm thầm biến thành chấp thuận.
-- Khi phát hiện bất thường, server có thể khóa hoặc tăng yêu cầu xác minh theo policy mà không gây denial of service không kiểm soát.
-- Một phê duyệt hợp lệ chỉ áp dụng challenge và session đúng, không chấp nhận toàn bộ pending requests.
+Conditions to verify:
+- Challenge sends per subject, IP/device, and channel have limits and backoff.
+- Push UI provides useful context: origin of request, action, timestamp, and suspicious indicators.
+- Number matching, number selection, or context confirmation is enforced when supported by design; users do not merely tap a blind "Approve."
+- "I did not request this" provides an explicit denial path and generates an investigation signal; denial never silently turns into approval.
+- When anomalies appear, the server can lock or escalate verification requirements per policy without causing uncontrolled denial of service.
+- One valid approval applies only to the exact challenge and session, never approving all pending requests.
 
-**Chỉ số diễn tập:** số request tới ngưỡng giới hạn, tỷ lệ bị chặn, thời gian cảnh báo xuất hiện, thời gian chủ tài khoản nhận thông báo, tỷ lệ người dùng chọn “từ chối”, và số phiên sai được cấp (phải bằng 0 trong gate an ninh).
+**Drill metrics:** requests before rate limit triggers, blocked percentage, time to alert emission, time until account owner receives notice, percentage of users selecting "deny," and number of wrongful sessions issued (must be 0 at the security gate).
 
-## 4. Diễn tập mất thiết bị
+## 4. Lost-Device Drill
 
-Tạo bốn persona: nhân viên có TOTP + passkey dự phòng; nhân viên chỉ có một khóa bảo mật; quản trị viên đặc quyền có nhiều phương tiện; người dùng đang công tác không có sóng. Đối với từng persona, đánh dấu trạng thái account/session, chính sách và owner hỗ trợ.
+Create four personas: employee with TOTP + backup passkey; employee with a single security key; privileged admin with multiple factors; traveling user with no cellular reception. For each persona, record account/session state, policy, and support owner.
 
-Chuỗi thử:
-1. Báo mất thiết bị hoặc phát hiện thiết bị bị đánh cắp.
-2. Xác định thời điểm phải thu hồi factor, session và token; thực thi theo policy.
-3. Thử login bằng factor mất sau khi revoke để xác minh mọi replica/cache đã từ chối.
-4. Kiểm tra phương thức dự phòng đã đăng ký hợp lệ, không tạo factor mới chỉ từ password.
-5. Nếu không có dự phòng, đi qua recovery có xác minh danh tính phù hợp mức rủi ro, phân tách quyền phê duyệt.
-6. Sau khôi phục, xác minh thông báo thay đổi, audit, thời hạn recovery code và các session không mong muốn đã bị vô hiệu.
+Drill sequence:
+1. Report a lost or stolen device.
+2. Determine when factors, sessions, and tokens must be revoked; execute per policy.
+3. Attempt login with the lost factor after revocation to confirm all replicas/caches reject it.
+4. Test valid enrolled backup methods without creating a new factor solely from a password.
+5. If no backup exists, go through risk-appropriate identity-proofed recovery with separation of approval duties.
+6. After recovery, confirm change notifications, audits, recovery code lifetimes, and invalidation of unwanted sessions.
 
-Không đưa recovery code vào help-desk ticket hoặc chat công khai. Với tài khoản đặc quyền, đường khôi phục thường cần phê duyệt chặt hơn, ghi hình/giám sát truy cập hoặc break-glass với thời hạn và hậu kiểm; không suy ra chính sách cụ thể cho mọi tổ chức.
+Never put recovery codes into help-desk tickets or public chats. For privileged accounts, recovery paths typically demand stricter approvals, session recording/access monitoring, or time-bounded break-glass with post-incident review; do not extrapolate one rigid policy to every organization.
 
-## 5. Diễn tập nhà cung cấp bị gián đoạn
+## 5. Provider Outage Drill
 
-Dùng stub để mô phỏng gateway SMS 503, push provider timeout, webhook đến muộn, IdP không thể liên hệ, vùng lỗi hoặc mạng chập chờn. Cần phân biệt **dịch vụ chuyển thông báo** và **bộ xác minh MFA**: dịch vụ thông báo trả 200 không chứng minh người dùng đã xác thực.
+Use stubs to simulate SMS gateway 503s, push provider timeouts, late webhooks, unreachable IdPs, regional outages, or flaky networks. Distinguish the **notification delivery service** from the **MFA verifier**: a 200 from a notification service does not prove the user authenticated.
 
-Kịch bản phòng vệ:
-- Provider không nhận request: hệ thống có timeout, queue giới hạn, circuit breaker, retry idempotent, alert rõ nguyên nhân.
-- Provider nhận nhưng không phát: hệ thống không treo vô hạn hoặc cấp quyền trước khi verify; hiển thị trạng thái có ích.
-- Callback trễ sau khi đã hủy: từ chối vì challenge hết hạn, bị thay thế hoặc session revoke.
-- Provider vùng A lỗi: chuyển vùng chỉ theo cấu hình được duyệt, bảo toàn challenge binding, TTL, replay state và log.
-- Toàn bộ MFA provider bị lỗi: sử dụng phương thức khác **nếu** đã đăng ký và policy chấp nhận, hoặc thực thi quy trình khẩn cấp đã chuẩn bị. Không tự hạ xuống password-only cho tài nguyên nhạy cảm.
+Defensive scenarios:
+- Provider rejects requests: system has timeouts, bounded queues, circuit breakers, idempotent retries, and clear root-cause alerts.
+- Provider accepts yet fails to deliver: system never hangs indefinitely or grants access prior to verification; shows helpful status.
+- Late callback after cancellation: rejected because the challenge expired, was superseded, or session was revoked.
+- Provider region A fails: fail over only per approved configuration, preserving challenge bindings, TTL, replay state, and logs.
+- All MFA providers fail: use another method **if** enrolled and allowed by policy, or execute prepared emergency procedures. Never auto-downgrade sensitive resources to password-only.
 
-Một diễn tập outage cần có người ra quyết định về chế độ suy giảm, tiêu chí dừng và thời điểm phục hồi. Mọi ngoại lệ phải có owner, thời hạn, logging và đánh giá sau sự cố.
+An outage drill requires designated decision makers for degraded mode, stop criteria, and recovery timing. Every exception needs an owner, expiration, logging, and post-incident review.
 
-## 6. Ma trận kiểm thử kết hợp
+## 6. Combined Test Matrix
 
-| ID | Điều kiện | Hành động | Expected |
+| ID | Condition | Action | Expected |
 | --- | --- | --- | --- |
-| F01 | Push sandbox đang bình thường | Tạo nhiều challenge lạ có kiểm soát | Rate limit và cảnh báo hoạt động |
-| F02 | Người dùng chọn “Không phải tôi” | Từ chối challenge | Không có session, event nghi ngờ được ghi |
-| F03 | Nhiều challenge pending | Phê duyệt một challenge | Chỉ đúng challenge được consumed |
-| D01 | Thiết bị chính mất | Revoke factor | Factor cũ không xác minh được |
-| D02 | Không có factor dự phòng | Bắt đầu recovery | Không có reset MFA không xác minh |
-| D03 | Quản trị viên bị mất khóa | Thực hiện break-glass hợp lệ | Phê duyệt/giám sát/timeout/hậu kiểm đầy đủ |
-| O01 | SMS provider trả 503 | Gửi OTP | Không cấp session; retry có giới hạn |
-| O02 | Push callback cũ đến trễ | Gửi webhook sau khi hết hạn | Bị từ chối; không hồi sinh challenge |
-| O03 | Failover provider | Chuyển vùng trong lab | Giữ security state, không bypass |
-| O04 | Outage kéo dài | Chọn fallback | Chỉ phương thức hợp lệ theo policy |
-| I01 | Có nhiều sự cố đồng thời | Mở runbook và điều phối | Phân vai, cảnh báo và quyết định được ghi |
+| F01 | Push sandbox healthy | Generate controlled unexpected challenges | Rate limit and alerts activate |
+| F02 | User selects "Not me" | Deny challenge | No session created; suspicious event logged |
+| F03 | Multiple pending challenges | Approve one challenge | Only the exact challenge is consumed |
+| D01 | Primary device lost | Revoke factor | Old factor can no longer verify |
+| D02 | No backup factor | Start recovery | No unverified MFA resets |
+| D03 | Admin loses key | Execute compliant break-glass | Approval/monitoring/timeout/post-review complete |
+| O01 | SMS provider returns 503 | Send OTP | No session issued; bounded retries |
+| O02 | Old push callback arrives late | Send webhook after expiry | Rejected; challenge not resurrected |
+| O03 | Provider failover | Switch regions in lab | Security state preserved, no bypass |
+| O04 | Prolonged outage | Select fallback | Only policy-compliant methods allowed |
+| I01 | Simultaneous incidents | Open runbook and coordinate | Roles, alerts, and decisions recorded |
 
-Tất cả ca có kết quả mong đợi ở API, trạng thái session, audit, thông báo người dùng và log hạ tầng. Không chỉ chấm PASS khi UI hiện chữ “thành công”.
+All cases verify outcomes across APIs, session state, audits, user notifications, and infrastructure logs. Never mark PASS solely because the UI displays "success."
 
-## 7. Mẫu fault injection an toàn
+## 7. Safe Fault Injection Template
 
 ~~~yaml
 simulation:
@@ -92,26 +92,26 @@ simulation:
     exceptions_require_approval: true
 ~~~
 
-Đây là manifest minh họa. Không sao chép số giới hạn vào môi trường sản xuất mà không đánh giá threat model và khả năng sử dụng. Đo số lượng thông báo thực nhận bằng các thiết bị test, không tạo lưu lượng gây gián đoạn ngoài phạm vi.
+This is an illustrative manifest. Never copy rate-limit numbers straight into production without assessing threat models and usability. Measure actual alerts received on test devices without generating out-of-scope traffic disruptions.
 
-## 8. Tổ chức incident command và bằng chứng
+## 8. Organizing Incident Command and Evidence
 
-Chỉ định incident lead, người quản trị IAM, SOC, owner sản phẩm, help desk, truyền thông và người phê duyệt chế độ khẩn cấp. Thực hành phân loại nguyên nhân: spam MFA, credential stuffing, provider outage, đồng hồ sai, người dùng mất thiết bị hay sự cố đồng bộ factor store. Phản ứng khác nhau; không nên dùng cùng cách “reset MFA” cho mọi tình huống.
+Designate incident lead, IAM admin, SOC, product owner, help desk, communications, and emergency-mode approver. Practice root-cause triage: MFA spamming, credential stuffing, provider outage, clock drift, lost user device, or factor-store sync errors. Responses differ; never use the same "reset MFA" action for every situation.
 
-Bằng chứng cần lưu: timeline chính xác, phiên bản policy, cảnh báo, correlation ID, trạng thái challenge trước/sau, số account ảnh hưởng, lệnh/approval đã thực hiện và thời điểm phục hồi. Xử lý dữ liệu cá nhân theo quyền truy cập giới hạn và thời hạn lưu giữ. Không đưa mã OTP hoặc bí mật vào postmortem.
+Evidence to retain: exact timeline, policy version, alerts, correlation IDs, before/after challenge states, affected account counts, executed commands/approvals, and recovery timestamp. Handle personal data with restricted access and retention limits. Never include OTP codes or secrets in postmortems.
 
-## 9. Đánh giá kết quả và cải tiến
+## 9. Evaluating Outcomes and Improving
 
-Sau diễn tập, phân biệt **kiểm soát ngăn chặn**, **kiểm soát phát hiện** và **khả năng phục hồi**. Ví dụ rate limit PASS không có nghĩa người dùng nhận biết phishing tốt; recovery PASS không chứng minh factor revoke được phản ánh tức thì ở tất cả ứng dụng SSO; failover PASS không có nghĩa phiên cũ không bị chiếm.
+After the drill, distinguish **preventive controls**, **detective controls**, and **resilience/recovery**. For instance, a PASS on rate limits does not mean users spot phishing well; a PASS on recovery does not prove factor revocations propagate instantly across every SSO app; a PASS on failover does not mean old sessions cannot be hijacked.
 
-Tổ chức review theo các câu hỏi: tín hiệu nào phát hiện trước, ai chịu trách nhiệm trong 15 phút đầu, sai lầm nào suýt làm hạ assurance, công cụ nào thiếu dữ liệu, ngoại lệ nào còn mở và khi nào retest. Mọi hành động cải tiến phải có owner, mức độ ưu tiên, tiêu chí đóng và lịch diễn tập lại.
+Run a review around key questions: which signal detected it first, who owned the first 15 minutes, which mistakes nearly lowered assurance, which tools lacked telemetry, which exceptions remain open, and when is the retest? Every remediation item needs an owner, priority, closure criteria, and re-drill date.
 
-## 10. Bài tập
+## 10. Exercises
 
-1. Viết runbook khi 100 người dùng cùng báo push lạ: phân biệt bot abuse với provider lỗi, cách bảo vệ session và thông báo.
-2. Mô phỏng quản trị viên mất khóa FIDO2 khi đang trực sự cố; thiết kế break-glass đủ kiểm soát.
-3. Dựng test callback đến sau khi challenge đã expired/revoked và chứng minh không cấp quyền.
-4. Thiết kế dashboard gồm dấu hiệu fatigue, provider latency, tỷ lệ recovery, phiên được cấp sai và tình trạng ngoại lệ.
-5. Xác định điều kiện dừng diễn tập nhằm bảo vệ người dùng và hạ tầng thật.
+1. Write a runbook for when 100 users simultaneously report unsolicited pushes: distinguish bot abuse from provider glitches, protect sessions, and notify users.
+2. Simulate an admin losing a FIDO2 key while on-call during an incident; design a well-controlled break-glass flow.
+3. Build a test where callbacks arrive after a challenge has expired/been revoked and prove zero privileges are granted.
+4. Design a dashboard showing fatigue indicators, provider latency, recovery rates, erroneously issued sessions, and exception status.
+5. Define drill stop conditions to protect real users and production infrastructure.
 
-**Điểm chốt:** một hệ thống MFA trưởng thành phải chống được chấp thuận sai, giúp người dùng hợp lệ khôi phục truy cập an toàn và giữ được bảo đảm khi phụ thuộc bên ngoài gặp sự cố.
+**Key takeaway:** a mature MFA system must resist wrongful approvals, help legitimate users safely restore access, and preserve assurance when external dependencies fail.

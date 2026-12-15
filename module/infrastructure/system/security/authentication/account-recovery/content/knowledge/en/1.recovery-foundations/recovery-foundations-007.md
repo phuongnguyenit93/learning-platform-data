@@ -1,240 +1,240 @@
-# Thuật ngữ khôi phục tài khoản dành cho người học
+# Account Recovery Terminology for Learners
 
-## 1. Vì sao cần hiểu đúng thuật ngữ?
+## 1. Why Is Accurate Terminology Necessary?
 
-Trong một luồng khôi phục tài khoản, câu “người dùng đã được xác minh” thường chưa đủ rõ. Hệ thống đã xác minh rằng người đó nhận được email, sở hữu một khóa đã đăng ký, có danh tính ngoài đời phù hợp hay được phép thay MFA? Những kết quả này liên quan với nhau nhưng không thể dùng thay thế cho nhau.
+In an account recovery flow, the statement "the user has been verified" is usually not clear enough. Did the system verify that the person received an email, possesses a registered key, matches a real-world identity, or is permitted to replace MFA? These outcomes are related but cannot be used interchangeably.
 
-Tương tự, “đổi mật khẩu”, “khôi phục tài khoản” và “đăng xuất mọi thiết bị” mô tả các thay đổi khác nhau. Nếu đặc tả dùng chúng như từ đồng nghĩa, nhóm phát triển có thể vô tình cấp quyền lớn hơn dự định hoặc bỏ sót phiên vẫn còn hoạt động.
+Similarly, "change password," "account recovery," and "sign out all devices" describe different changes. If a specification uses them as synonyms, development teams may inadvertently grant broader permissions than intended or leave active sessions behind.
 
-Bài học thuộc chương **Recovery Foundations**, cung cấp vốn từ để đọc, trao đổi và thiết kế các luồng khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mỗi thuật ngữ cần được hiểu cùng đối tượng mà nó tác động và điều mà nó thực sự chứng minh.
+This lesson belongs to the **Recovery Foundations** chapter, providing the vocabulary to read, discuss, and design recovery flows when losing a password, MFA, a passkey, or an authentication device. Every term must be understood alongside the object it affects and what it actually proves.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt tài khoản, định danh, danh tính, thông tin xác thực và phương tiện xác thực.
-- Giải thích sự khác nhau giữa xác thực, phân quyền và kiểm chứng danh tính.
-- Dùng đúng các từ chỉ mã, token, liên kết và yêu cầu khôi phục.
-- Phân biệt thay thông tin xác thực với thu hồi phiên và thu hồi quyền truy cập.
-- Đọc một mô tả luồng và chỉ ra những cụm từ mơ hồ cần được làm rõ.
+- Distinguish account, identifier, identity, credential, and authenticator.
+- Explain the differences among authentication, authorization, and identity proofing.
+- Correctly use words for recovery codes, tokens, links, and requests.
+- Distinguish credential changes from session revocation and access revocation.
+- Read a flow description and point out vague phrases needing clarification.
 
-## 2. Nhóm thuật ngữ về tài khoản và chủ thể
+## 2. Terminology for Accounts and Principals
 
-### 2.1. Account, account identifier và identity
+### 2.1. Account, Account Identifier, and Identity
 
-| Thuật ngữ | Cách gọi tiếng Việt | Ý nghĩa trong khôi phục tài khoản |
+| Term | Vietnamese Equivalent | Meaning in Account Recovery |
 | --- | --- | --- |
-| Account | Tài khoản | Bản ghi trong dịch vụ, gắn với dữ liệu, thông tin xác thực, quyền và lịch sử hoạt động |
-| Account identifier | Định danh tài khoản | Giá trị giúp tìm hoặc tham chiếu tài khoản, như tên đăng nhập, email đăng nhập hoặc mã tài khoản |
-| Identity | Danh tính | Tập thuộc tính mô tả một chủ thể trong một ngữ cảnh; có thể là danh tính trong dịch vụ hoặc danh tính ngoài đời |
-| Account holder | Chủ tài khoản | Chủ thể có quyền sử dụng hoặc kiểm soát tài khoản theo mô hình của dịch vụ |
-| Claimant | Người đưa ra yêu cầu xác thực hoặc khôi phục | Chủ thể đang tuyên bố mình có quyền truy cập; hệ thống chưa thể mặc định tuyên bố đó đúng |
-| Principal | Chủ thể bảo mật | Thực thể được hệ thống gắn các hành động và quyền, có thể là người dùng hoặc tài khoản dịch vụ |
+| Account | Tài khoản | Record in the service, bound to data, credentials, permissions, and activity history |
+| Account identifier | Định danh tài khoản | Value used to look up or reference an account, such as username, login email, or account ID |
+| Identity | Danh tính | Set of attributes describing a principal in a context; may be an in-service identity or real-world identity |
+| Account holder | Chủ tài khoản | Principal authorized to use or control the account under the service's model |
+| Claimant | Người đưa ra yêu cầu xác thực hoặc khôi phục | Principal asserting access rights; the system cannot assume that assertion is true by default |
+| Principal | Chủ thể bảo mật | Entity to which the system attaches actions and permissions, such as a user or service account |
 
-**Định danh giúp tìm tài khoản; nó không tự chứng minh quyền kiểm soát tài khoản.** Biết email của một người không có nghĩa được phép đặt lại mật khẩu cho người đó.
+**An identifier helps locate an account; it does not itself prove account control.** Knowing someone's email does not mean being permitted to reset their password.
 
-Email cũng có thể đảm nhiệm nhiều vai trò: định danh đăng nhập, địa chỉ liên hệ và kênh khôi phục. Các vai trò phải được phân biệt ngay cả khi cùng dùng một giá trị. Đổi địa chỉ nhận thông báo không nhất thiết được phép đổi định danh đăng nhập hoặc bằng chứng khôi phục.
+An email can also serve multiple roles: login identifier, contact address, and recovery channel. These roles must be distinguished even when using the same value. Changing a notification address does not necessarily permit changing the login identifier or recovery evidence.
 
-Danh tính trong dịch vụ có thể chỉ là một biệt danh. Một giấy tờ mang tên thật không tự động chứng minh mối liên hệ với tài khoản biệt danh nếu dịch vụ chưa có cơ sở liên kết đáng tin cậy. Khi nghe “đã xác minh danh tính”, cần hỏi tiếp: danh tính nào, bằng cách nào và liên kết với tài khoản nào?
+An in-service identity may be merely a pseudonym. A document bearing a real name does not automatically prove a link to a pseudonymous account if the service has no trustworthy prior linkage basis. When hearing "identity verified," ask further: which identity, by what method, and linked to which account?
 
-### 2.2. Credential, authenticator và authentication factor
+### 2.2. Credential, Authenticator, and Authentication Factor
 
-Ba thuật ngữ này thường bị dịch gộp thành “thông tin đăng nhập”, nhưng chúng giúp diễn đạt ba khía cạnh khác nhau.
+These three terms are often lumped together as "login info," yet they express three distinct aspects.
 
-| Thuật ngữ | Cách hiểu thực hành | Ví dụ |
+| Term | Practical Understanding | Examples |
 | --- | --- | --- |
-| Credential | Thông tin xác thực | Mật khẩu hoặc thông tin khóa được dùng trong cơ chế xác thực; cách dùng chi tiết của từ này có thể khác theo giao thức |
-| Authenticator | Phương tiện xác thực | Thành phần người dùng sử dụng hoặc kiểm soát để xác thực, như ứng dụng tạo OTP, khóa bảo mật hoặc bộ xác thực trên thiết bị |
-| Authentication factor | Yếu tố xác thực | Loại bằng chứng: điều người dùng biết, thứ họ sở hữu hoặc đặc điểm thuộc về họ |
-| Authentication method | Phương thức xác thực | Cách thực hiện xác thực, chẳng hạn mật khẩu, OTP hoặc passkey |
+| Credential | Authentication information | Password or key information used in an authentication mechanism; exact usage varies by protocol |
+| Authenticator | Authentication device/component | Component the user uses or controls to authenticate, such as an OTP generator app, security key, or on-device authenticator |
+| Authentication factor | Factor category | Evidence type: something the user knows, something they possess, or an inherent characteristic |
+| Authentication method | Method of authentication | Way authentication is carried out, such as password, OTP, or passkey |
 
-Một khóa bảo mật là phương tiện xác thực, có thể quản lý nhiều thông tin xác thực cho các dịch vụ khác nhau. Một điện thoại có thể chứa nhiều phương tiện hoặc phương thức: ứng dụng OTP, passkey và phiên email. Vì vậy, mất một thiết bị có thể làm mất nhiều đường truy cập cùng lúc.
+A security key is an authenticator, capable of managing multiple credentials for different services. One phone can hold multiple authenticators or methods: an OTP app, passkeys, and an email session. Thus, losing one device can remove multiple access paths simultaneously.
 
-Không nên đếm số màn hình để suy ra số yếu tố. Mật khẩu rồi đến câu hỏi bí mật vẫn chủ yếu dựa vào điều người dùng biết. Một phương tiện cũng có thể yêu cầu mở khóa cục bộ bằng PIN hoặc sinh trắc học; việc nó đáp ứng yêu cầu xác thực nào còn phụ thuộc cơ chế và chính sách thực tế.
+Do not count screens to infer factor count. A password followed by a security question still relies primarily on something the user knows. An authenticator may also require local unlocking via PIN or biometrics; which authentication requirements it satisfies depends on actual mechanism and policy.
 
-## 3. Nhóm thuật ngữ về việc kiểm tra và cấp quyền
+## 3. Terminology for Verification and Authorization
 
-### 3.1. Authentication và authorization
+### 3.1. Authentication and Authorization
 
-**Authentication — xác thực** là quá trình kiểm tra bằng chứng để xác lập chủ thể đang truy cập theo cơ chế của hệ thống. **Authorization — phân quyền hoặc cho phép thực hiện** là quyết định chủ thể đó được làm gì.
+**Authentication** is the process of checking evidence to establish the accessing principal under the system's mechanism. **Authorization** is deciding what that principal is permitted to do.
 
-Ví dụ, việc kiểm tra một token khôi phục thành công có thể cho phép người yêu cầu đặt mật khẩu mới. Nó không mặc nhiên cho phép xuất dữ liệu, đổi email hay cấp quyền quản trị. Phạm vi được phép thực hiện phải được quyết định riêng.
+For example, successfully checking a recovery token may permit the requester to set a new password. It does not implicitly permit exporting data, changing email, or granting admin roles. The permitted scope must be decided separately.
 
-Trong trao đổi kỹ thuật, nên nói “đã xác thực bằng phương thức X” và “được phép thực hiện thao tác Y” thay cho một câu chung chung là “đã qua bảo mật”.
+In technical discussions, say "authenticated using method X" and "authorized to perform operation Y" rather than a vague phrase like "passed security."
 
-### 3.2. Verification và identity proofing
+### 3.2. Verification and Identity Proofing
 
-**Verification — xác minh hoặc kiểm tra tính đúng đắn** là một từ rộng. Cần nêu đối tượng đang được kiểm tra: xác minh email, xác minh chữ ký, xác minh mã hoặc xác minh thông tin trên giấy tờ.
+**Verification** is a broad term. State the object being checked: email verification, signature verification, code verification, or document information verification.
 
-**Identity proofing — kiểm chứng danh tính** là quá trình thiết lập mức tin cậy rằng một chủ thể gắn với danh tính được khai báo. Tùy mô hình, quá trình có thể kiểm tra bằng chứng danh tính và sự liên kết giữa bằng chứng với người yêu cầu. Đây không phải tên gọi thay thế cho mọi lần đăng nhập.
+**Identity proofing** is the process of establishing confidence that a principal corresponds to a claimed identity. Depending on the model, the process may check identity evidence and the binding between that evidence and the requester. This is not an alternate name for every sign-in.
 
-| Kết quả kiểm tra | Có thể diễn đạt điều gì? | Không nên tự suy ra điều gì? |
+| Verification Outcome | What Can Be Stated? | What Should Not Be Implicitly Inferred? |
 | --- | --- | --- |
-| Mã gửi tới email hợp lệ | Người yêu cầu có khả năng lấy mã tại kênh đó trong điều kiện của quy trình | Toàn bộ tài khoản và thiết bị đều an toàn |
-| Chữ ký từ khóa đã đăng ký hợp lệ | Bên yêu cầu sử dụng được khóa tương ứng theo cơ chế xác thực | Người đang cầm thiết bị chắc chắn là chủ tài khoản trong mọi hoàn cảnh |
-| Giấy tờ được kiểm tra | Một phần hoặc toàn bộ kiểm tra danh tính theo quy trình đã hoàn tất | Danh tính đó tự động sở hữu mọi tài khoản cùng tên |
-| Nhân viên phê duyệt yêu cầu | Một quyết định xét duyệt đã được đưa ra theo thẩm quyền | Mọi thay đổi thông tin xác thực đã được thực thi thành công |
+| Code sent to email is valid | Requester can retrieve codes on that channel under the process's conditions | Entire account and devices are safe |
+| Signature from registered key is valid | Requester can use the corresponding key per the authentication mechanism | Person holding the device is certainly the account holder in all circumstances |
+| Documents checked | Part or all of identity checking per process completed | That identity automatically owns every account with the same name |
+| Agent approved request | A review decision was made under authority | All credential changes succeeded |
 
-### 3.3. Assurance, evidence và risk signal
+### 3.3. Assurance, Evidence, and Risk Signal
 
-- **Evidence — bằng chứng:** thông tin hoặc kết quả kiểm tra được dùng để hỗ trợ quyết định, chẳng hạn sử dụng được khóa đã đăng ký hoặc mã dự phòng hợp lệ.
-- **Assurance — mức bảo đảm:** mức tin cậy mà quy trình đem lại cho một kết luận cụ thể. Không nên diễn đạt bằng “chắc chắn tuyệt đối”.
-- **Risk signal — tín hiệu rủi ro:** dữ liệu ngữ cảnh giúp đánh giá nguy cơ, chẳng hạn nhiều yêu cầu liên tiếp, thay kênh khôi phục gần đây hoặc thiết bị mới.
-- **Risk assessment — đánh giá rủi ro:** quá trình xem xét khả năng bị lạm dụng và tác động để chọn cách xử lý phù hợp.
+- **Evidence:** information or check results used to support a decision, such as using a registered key or valid backup code.
+- **Assurance:** the level of confidence a process provides for a specific conclusion. Avoid phrasing it as "absolute certainty."
+- **Risk signal:** contextual data aiding threat evaluation, such as repeated consecutive requests, recent recovery channel change, or a new device.
+- **Risk assessment:** the process of evaluating abuse likelihood and impact to choose suitable handling.
 
-Một IP quen có thể là tín hiệu thuận lợi, nhưng không tự trở thành bằng chứng đủ để tắt MFA. Thiết bị mới có thể làm tăng nhu cầu kiểm tra, nhưng cũng là tình huống bình thường của người vừa mất thiết bị. Tín hiệu cần được đặt trong bối cảnh, không dùng như kết luận sở hữu tài khoản.
+A familiar IP can be a favorable signal, yet does not itself become evidence sufficient to disable MFA. A new device can increase verification needs, yet is also normal for someone who just lost a device. Signals must be placed in context, not used as conclusions of account ownership.
 
-## 4. Nhóm thuật ngữ về mật khẩu, MFA và passkey
+## 4. Terminology for Passwords, MFA, and Passkeys
 
-### 4.1. Password, OTP và MFA
+### 4.1. Password, OTP, and MFA
 
-| Thuật ngữ | Giải thích | Điểm dễ nhầm |
+| Term | Explanation | Common Confusion |
 | --- | --- | --- |
-| Password | Mật khẩu, một bí mật dùng trong cơ chế xác thực dựa trên điều người dùng biết | Đổi mật khẩu không tự làm mọi phiên cũ hết hiệu lực |
-| OTP — One-Time Password | Mật khẩu hoặc mã dùng một lần trong một cơ chế xác thực | Không phải mọi OTP đều là mã khôi phục; cũng không phải mọi OTP đều được gửi qua SMS |
-| TOTP — Time-based One-Time Password | OTP được tính theo bí mật dùng chung và thời gian | Mã có giá trị theo cửa sổ thời gian; không nên mô tả là liên kết đặt lại mật khẩu |
-| MFA — Multi-Factor Authentication | Xác thực sử dụng các yếu tố thuộc những loại khác nhau theo cơ chế áp dụng | Hai bước trên giao diện chưa chắc là hai yếu tố |
-| 2FA — Two-Factor Authentication | Trường hợp xác thực hai yếu tố | Tên gọi không cho biết phương thức cụ thể là SMS, OTP hay khóa bảo mật |
-| Backup authenticator | Phương tiện xác thực dự phòng đã được thiết lập | Có thể là đường đăng nhập hợp lệ, không nhất thiết là thủ tục khôi phục đặc biệt |
+| Password | A secret used in knowledge-based authentication | Changing a password does not automatically invalidate all old sessions |
+| OTP — One-Time Password | A single-use password or code in an authentication mechanism | Not every OTP is a recovery code; nor is every OTP sent via SMS |
+| TOTP — Time-based One-Time Password | OTP computed from a shared secret and time | Code is valid for a time window; should not be described as a password reset link |
+| MFA — Multi-Factor Authentication | Authentication using factors of different categories under the applied mechanism | Two screens in the UI are not necessarily two factors |
+| 2FA — Two-Factor Authentication | Two-factor authentication case | The name does not specify whether the method is SMS, OTP, or security key |
+| Backup authenticator | Pre-configured backup authenticator | May be a valid login path, not necessarily a special recovery procedure |
 
-“Dùng một lần” là thuộc tính cần được thực thi theo cơ chế tương ứng. Ví dụ, một mã TOTP đang nằm trong cửa sổ thời gian có thể bị gửi lại; hệ thống phải có kiểm soát chống sử dụng lại phù hợp. Không thể kết luận một cơ chế chống phát lại tốt chỉ từ chữ OTP trong tên gọi.
+"One-time" is a property that must be enforced by the corresponding mechanism. For example, a TOTP code within its time window could be resubmitted; the system must have appropriate reuse controls. One cannot conclude strong replay protection solely from the word OTP in the name.
 
-### 4.2. Passkey và security key
+### 4.2. Passkey and Security Key
 
-**Passkey** là thông tin xác thực dựa trên cặp khóa, được dùng trong một cơ chế xác thực khóa công khai. Dịch vụ xác minh bằng phần khóa công khai và thông tin liên quan; khóa riêng được sử dụng qua phương tiện xác thực, không được gửi cho dịch vụ như mật khẩu.
+A **passkey** is a key-pair-based credential used in a public-key authentication mechanism. The service verifies using the public key and related data; the private key is used via the authenticator and is not sent to the service like a password.
 
-**Security key — khóa bảo mật** thường chỉ một thiết bị xác thực chuyên dụng. Thiết bị này có thể lưu và sử dụng passkey. Vì vậy, passkey và khóa bảo mật không phải hai tên gọi đồng nghĩa: một từ chỉ thông tin xác thực, một từ thường chỉ phương tiện.
+A **security key** typically refers to a dedicated authentication device. This device can store and use passkeys. Thus, passkey and security key are not synonyms: one denotes a credential, the other typically denotes an authenticator.
 
-Các cách gọi cần phân biệt:
+Distinctions to keep clear:
 
-- **Synced passkey — passkey đồng bộ:** có thể được cung cấp trên các thiết bị thông qua cơ chế đồng bộ của nhà cung cấp. Khả năng truy cập lại phụ thuộc cơ chế và điều kiện của nhà cung cấp đó.
-- **Device-bound passkey — passkey gắn với thiết bị:** bị ràng buộc với thiết bị theo cơ chế triển khai. Mất thiết bị có thể làm mất khả năng sử dụng passkey này.
-- **Local user verification — xác minh người dùng cục bộ:** kiểm tra trên phương tiện xác thực, chẳng hạn PIN hoặc sinh trắc học. Dịch vụ nhận kết quả theo giao thức, không nhận mẫu vân tay hay khuôn mặt chỉ vì người dùng đăng nhập bằng passkey.
+- **Synced passkey:** can be made available across devices via a provider's sync mechanism. Regaining access depends on that provider's mechanism and conditions.
+- **Device-bound passkey:** bound to the device per implementation mechanism. Losing the device may lose the ability to use this passkey.
+- **Local user verification:** checks on the authenticator, such as PIN or biometrics. The service receives the protocol result, not fingerprint or facial templates merely because the user signed in with a passkey.
 
-Mất điện thoại không đồng nghĩa mọi passkey đã mất. Cần kiểm tra còn passkey khác đã đăng ký hoặc còn khả năng sử dụng bản đồng bộ hay không. Ngược lại, không nên hứa rằng dịch vụ có thể tái tạo khóa riêng của passkey gắn với thiết bị chỉ từ tên tài khoản.
+Losing a phone does not mean all passkeys are lost. Check whether another registered passkey remains or a synced copy is usable. Conversely, do not promise the service can reconstruct a device-bound passkey's private key solely from an account name.
 
-### 4.3. Recovery code và backup code
+### 4.3. Recovery Code and Backup Code
 
-**Recovery code — mã khôi phục** và **backup code — mã dự phòng** thường được sản phẩm dùng để gọi các mã được cấp trước, lưu lại và dùng khi không sử dụng được phương thức thông thường. Trong một số sản phẩm, hai tên này chỉ cùng một loại mã; trong sản phẩm khác, chúng có phạm vi khác nhau.
+**Recovery code** and **backup code** are commonly used by products to name pre-issued codes stored and used when normal methods cannot be used. In some products, the two names refer to the same code type; in others, they have different scopes.
 
-Cần đọc chính sách cụ thể để biết mã:
+Read the specific policy to know whether the code:
 
-- Thay thế một bước MFA hay khởi động một quy trình khôi phục riêng.
-- Có cần dùng cùng mật khẩu hoặc bằng chứng khác không.
-- Được dùng một lần, được thay bộ mới hoặc bị vô hiệu hóa trong trường hợp nào.
+- Substitutes for an MFA step or starts a separate recovery process.
+- Must be used alongside a password or other evidence.
+- Is single-use, gets replaced as a new batch, or is invalidated under certain conditions.
 
-Không suy ra rằng ai giữ một mã dự phòng đều được toàn quyền đổi email, mật khẩu và MFA. Tên gọi của mã không đủ để xác định quyền mà nó cấp.
+Do not infer that holding a backup code grants full permission to change email, password, and MFA. The code's name alone does not determine the permissions it grants.
 
-## 5. Nhóm thuật ngữ về các luồng khôi phục
+## 5. Terminology for Recovery Flows
 
-| Thuật ngữ | Cách hiểu | Ví dụ hoặc giới hạn |
+| Term | Understanding | Examples or Limits |
 | --- | --- | --- |
-| Account recovery | Khôi phục khả năng xác thực và truy cập một tài khoản hiện có khi không dùng được đường thông thường | Có thể bao gồm thay yếu tố bị mất; không tự cấp thêm quyền nghiệp vụ |
-| Password change | Đổi mật khẩu trong bối cảnh đã xác lập quyền thực hiện | Người dùng đang truy cập chọn thay mật khẩu và đáp ứng yêu cầu xác thực lại |
-| Password reset | Đặt lại mật khẩu qua đường được phép khi không sử dụng được mật khẩu hiện tại | Không mặc nhiên tắt MFA |
-| MFA reset | Đặt lại hoặc thay thế cấu hình MFA theo phạm vi đã được cấp phép | Từ “reset” phải chỉ rõ yếu tố nào bị gỡ và điều kiện đăng ký lại |
-| Account unlock | Mở khóa tài khoản khỏi một trạng thái hạn chế | Không đồng nghĩa đặt lại mật khẩu hoặc kết luận tài khoản không bị xâm nhập |
-| Account reinstatement | Khôi phục trạng thái hoạt động của tài khoản bị đình chỉ theo chính sách | Có thể thuộc xử lý vi phạm hoặc quản trị, tách biệt với chứng minh quyền truy cập |
-| Compromised-account recovery | Khôi phục khi nghi hoặc biết tài khoản đã bị chiếm đoạt | Cần xem xét kênh, yếu tố và phiên có thể đã thuộc kẻ tấn công |
-| Re-enrollment | Đăng ký lại phương thức hoặc phương tiện xác thực | Thêm ứng dụng OTP mới sau khi được phép thay yếu tố cũ |
-| Recovery channel | Kênh được dùng trong quy trình khôi phục | Email hoặc kênh khác đã được thiết lập theo chính sách; không tự đồng nghĩa với yếu tố đủ mạnh |
-| Recovery contact | Người hoặc điểm liên hệ hỗ trợ khôi phục theo mô hình sản phẩm | Quyền của họ phụ thuộc thiết kế; không mặc định được toàn quyền lấy tài khoản |
+| Account recovery | Restoring authentication and access capability for an existing account when normal paths fail | May include replacing lost factors; does not automatically grant extra business roles |
+| Password change | Changing password within an already-established authorized context | Signed-in user chooses to change password and meets re-authentication requirements |
+| Password reset | Resetting password via a permitted path when current password is unusable | Does not implicitly disable MFA |
+| MFA reset | Resetting or replacing MFA configuration within an authorized scope | The word "reset" must specify which factor is removed and re-enrollment conditions |
+| Account unlock | Unlocking an account from a restricted state | Does not mean resetting password or concluding the account was not compromised |
+| Account reinstatement | Restoring active status of a suspended account per policy | May belong to violation handling or governance, separate from proving access rights |
+| Compromised-account recovery | Recovering when account takeover is suspected or known | Must examine channels, factors, and sessions potentially belonging to the attacker |
+| Re-enrollment | Registering an authentication method or authenticator again | Adding a new OTP app after being permitted to replace the old factor |
+| Recovery channel | Channel used in a recovery process | Email or other channel set up per policy; not implicitly equivalent to a strong factor |
+| Recovery contact | Person or contact point assisting recovery per product model | Their authority depends on design; not implicitly granted full account takeover power |
 
-“Khôi phục thiết bị” cũng cần nói rõ đối tượng. Khôi phục bản sao lưu của điện thoại, khôi phục tài khoản tại nhà cung cấp đồng bộ và khôi phục quyền truy cập vào một ứng dụng là ba quy trình có thể thuộc ba hệ thống khác nhau.
+"Device recovery" must also specify its target. Restoring a phone backup, recovering an account at a sync provider, and recovering access to an application are three processes that may belong to three different systems.
 
-Trong đăng nhập liên kết, **Identity Provider — IdP**, hay nhà cung cấp danh tính, chịu trách nhiệm cho phần xác thực mà nó cung cấp. Ứng dụng sử dụng kết quả xác thực vẫn quản lý liên kết tài khoản, phiên và quyền của mình. Khôi phục tài khoản tại IdP không tự giải quyết mọi phiên hoặc thay đổi trong ứng dụng.
+In federated sign-in, the **Identity Provider (IdP)** is responsible for the authentication it supplies. Applications consuming authentication results still manage their own account links, sessions, and permissions. Recovering an account at the IdP does not automatically resolve every session or change inside the application.
 
-## 6. Nhóm thuật ngữ về yêu cầu, mã và token
+## 6. Terminology for Requests, Codes, and Tokens
 
-### 6.1. Recovery request không phải recovery token
+### 6.1. A Recovery Request Is Not a Recovery Token
 
-**Recovery request — yêu cầu khôi phục** là một đối tượng hoặc bản ghi nghiệp vụ, thể hiện có người yêu cầu thực hiện một hành động cho tài khoản. Nó có thể có mã yêu cầu, thời điểm tạo, mục đích, trạng thái và lịch sử xử lý.
+A **recovery request** is a business object or record representing that someone requested an action for an account. It may have a request ID, creation time, purpose, state, and processing history.
 
-**Request ID — mã định danh yêu cầu** giúp tra cứu đối tượng đó. Trừ khi hệ thống chủ ý thiết kế nó như một bí mật cấp quyền, việc biết mã yêu cầu không được coi là đủ quyền thực hiện thao tác. Trong đặc tả, nên tách rõ mã tra cứu và bí mật có khả năng cấp quyền.
+A **Request ID** helps look up that object. Unless the system intentionally designed it as an authorization secret, knowing a request ID must not be treated as sufficient permission to execute an operation. Specifications should separate lookup identifiers from capability-granting secrets.
 
-**Recovery token — token khôi phục** là giá trị được dùng trong một bước khôi phục theo mục đích đã định. Token có thể được gửi trong liên kết hoặc nhập dưới dạng mã. Quyền thực tế phụ thuộc việc máy chủ kiểm tra token và trạng thái liên quan.
+A **recovery token** is a value used in a recovery step for a defined purpose. The token may be sent inside a link or entered as a code. Actual permissions depend on the server checking the token and related state.
 
-Một **recovery link — liên kết khôi phục** thường là URL đưa người dùng đến quy trình và có thể mang token. Liên kết là hình thức truyền hoặc mở luồng; token là giá trị nhạy cảm bên trong nếu thiết kế sử dụng nó. Việc tải trang qua liên kết không nhất thiết đã hoàn tất thay đổi tài khoản.
+A **recovery link** is typically a URL bringing the user to the process and may carry a token. The link is the transport or flow-opening vehicle; the token is the sensitive value inside if the design uses one. Loading a page via a link does not necessarily mean account changes have completed.
 
-### 6.2. Những thuộc tính thường đi cùng token
+### 6.2. Attributes Commonly Associated with Tokens
 
-| Thuật ngữ | Ý nghĩa | Câu hỏi cần trả lời |
+| Term | Meaning | Question to Answer |
 | --- | --- | --- |
-| Secret | Bí mật | Giá trị nào phải được bảo vệ khỏi người không có quyền? |
-| Bearer token | Token mà quyền sử dụng dựa vào việc nắm giữ nó và đáp ứng kiểm tra liên quan | Nếu bị lộ, người khác có thể dùng nó làm gì? |
-| Scope hoặc purpose | Phạm vi hoặc mục đích | Token chỉ cho đổi mật khẩu hay còn cho thay MFA? |
-| Binding | Sự ràng buộc | Token được gắn với tài khoản, yêu cầu và thao tác nào? |
-| Expiration | Thời điểm hết hạn | Sau thời điểm nào máy chủ phải từ chối token? |
-| TTL — Time To Live | Khoảng thời gian hiệu lực theo quy tắc đã định | TTL bắt đầu từ lúc phát hành hay một mốc khác? |
-| Single-use | Dùng một lần | Khi nào quyền được tiêu thụ và làm sao ngăn sử dụng lại? |
-| Invalidation | Làm mất hiệu lực | Khi nào token bị vô hiệu hóa trước hạn hoặc do thay đổi trạng thái? |
-| Entropy hoặc unpredictability | Độ khó đoán của giá trị bí mật | Kẻ tấn công có thể đoán ra giá trị hợp lệ trong điều kiện thực tế không? |
+| Secret | Confidential value | Which value must be protected from unauthorized parties? |
+| Bearer token | Token whose usage right relies on possessing it and passing related checks | If leaked, what can someone else do with it? |
+| Scope or purpose | Permitted boundaries or intent | Does the token only allow changing password, or also replacing MFA? |
+| Binding | Association constraints | Which account, request, and operation is the token bound to? |
+| Expiration | Expiration timestamp | After what time must the server reject the token? |
+| TTL — Time To Live | Validity duration under defined rules | Does TTL start from issuance or another milestone? |
+| Single-use | Usable only once | When is the permission consumed and how is reuse prevented? |
+| Invalidation | Rendering invalid | When is a token invalidated early or due to state changes? |
+| Entropy or unpredictability | Unpredictability of the secret value | Can an attacker guess a valid value under practical conditions? |
 
-Một token còn hạn chưa chắc còn dùng được: nó có thể đã được sử dụng, bị hủy hoặc bị vô hiệu hóa sau một sự kiện bảo mật. Vì vậy, “hợp lệ” thường là kết quả của nhiều kiểm tra, không chỉ là so sánh thời gian.
+An unexpired token is not necessarily still usable: it may have been used, cancelled, or invalidated after a security event. Thus, "valid" is usually the result of multiple checks, not just a timestamp comparison.
 
-Độ dài chuỗi cũng không tự bảo đảm khó đoán. Một giá trị dài được tạo từ thông tin tài khoản dễ biết vẫn có thể dự đoán được. Tương tự, mã hóa hình thức biểu diễn không tự tạo thêm bằng chứng hay quyền.
+String length also does not guarantee unpredictability. A long value generated from easily known account data can still be predictable. Likewise, encoding representation does not itself create additional evidence or permissions.
 
-### 6.3. Challenge, replay và atomic consumption
+### 6.3. Challenge, Replay, and Atomic Consumption
 
-**Challenge — thử thách xác thực** là dữ liệu hoặc yêu cầu mà bên xác thực dùng để kiểm tra một phản hồi trong một ngữ cảnh cụ thể. Chẳng hạn, dịch vụ có thể yêu cầu phương tiện xác thực tạo chữ ký cho một thử thách. Challenge không mặc nhiên là bí mật cấp quyền như bearer token.
+A **challenge** is data or a request used by a verifier to check a response in a specific context. For example, a service might ask an authenticator to sign a challenge. A challenge is not implicitly a capability-granting secret like a bearer token.
 
-**Replay — phát lại** là việc dùng lại một bằng chứng hoặc thông điệp trước đó để cố được chấp nhận thêm lần nữa. Chữ “one-time” chỉ có ý nghĩa an toàn khi cơ chế thực sự ngăn việc sử dụng lại theo yêu cầu của nó.
+**Replay** is reusing prior evidence or a prior message in an attempt to be accepted again. The word "one-time" only carries security meaning when the mechanism genuinely prevents reuse as required.
 
-**Atomic consumption — tiêu thụ quyền một cách nguyên tử** diễn tả yêu cầu kiểm tra và đánh dấu sử dụng sao cho hai thao tác cạnh tranh không cùng tiêu thụ một quyền dùng một lần để thực hiện hai thay đổi độc lập. Thuật ngữ này nói về tính nhất quán của việc thực thi; nó không chỉ là việc giao diện vô hiệu hóa nút bấm.
+**Atomic consumption** describes the requirement to check and mark usage such that two concurrent operations cannot both consume a single-use permission to perform two independent changes. This term concerns execution consistency; it is not merely the UI disabling a button.
 
-**Idempotency — tính lũy đẳng** diễn tả việc gửi lại cùng một thao tác không tạo thêm tác động nghiệp vụ ngoài tác động dự định. Nó hữu ích khi trình duyệt gửi lại yêu cầu sau lỗi mạng, nhưng không thay thế kiểm tra quyền hoặc đặc tính dùng một lần của token.
+**Idempotency** describes sending the same operation again without creating additional business effects beyond the intended one. It helps when a browser retries after a network error, but does not replace authorization checks or a token's single-use property.
 
-### 6.4. Hashing, encryption và encoding
+### 6.4. Hashing, Encryption, and Encoding
 
-Ba từ này thường xuất hiện khi thảo luận cách lưu hoặc truyền bí mật:
+These three terms frequently appear when discussing how secrets are stored or transmitted:
 
-- **Hashing — băm:** tạo giá trị băm theo một hàm; không phải cơ chế giải mã để lấy lại đầu vào. Cách băm phù hợp phụ thuộc loại dữ liệu, độ khó đoán và mục tiêu bảo vệ.
-- **Encryption — mã hóa có khóa:** biến dữ liệu thành dạng cần khóa phù hợp để khôi phục nội dung.
-- **Encoding — mã hóa biểu diễn:** đổi cách biểu diễn, như Base64 hoặc mã hóa ký tự trong URL; không tự giữ bí mật dữ liệu.
+- **Hashing:** producing a digest via a function; not a decryption mechanism to recover the input. Appropriate hashing depends on data type, unpredictability, and protection goal.
+- **Encryption:** transforming data into a form requiring an appropriate key to recover the content.
+- **Encoding:** changing representation, such as Base64 or URL character encoding; does not itself keep data confidential.
 
-Không dùng câu “token đã mã hóa nên an toàn” nếu thực tế chỉ chuyển sang Base64. Băm cũng không tự cứu được một mã có không gian đoán quá nhỏ nếu không có các biện pháp bảo vệ phù hợp.
+Do not say "the token is encrypted so it's safe" if it was actually only Base64-encoded. Hashing also cannot save a code with too small a guessing space without suitable protections.
 
-## 7. Nhóm thuật ngữ về phiên và quyền sau khôi phục
+## 7. Terminology for Sessions and Post-Recovery Permissions
 
-### 7.1. Session, cookie, access token và refresh token
+### 7.1. Session, Cookie, Access Token, and Refresh Token
 
-| Thuật ngữ | Giải thích | Điều cần tránh suy diễn |
+| Term | Explanation | Inferences to Avoid |
 | --- | --- | --- |
-| Session | Phiên: trạng thái hoặc ngữ cảnh cho phép các yêu cầu tiếp theo được gắn với một lần xác lập truy cập | Phiên không nhất thiết chỉ tồn tại trong một tab trình duyệt |
-| Session cookie | Cookie dùng để tham chiếu hoặc mang dữ liệu liên quan đến phiên theo thiết kế | Xóa cookie trên một trình duyệt không tự thu hồi mọi phiên ở máy chủ |
-| Access token | Token được dùng để truy cập tài nguyên trong phạm vi và thời hạn áp dụng | Token khôi phục không tự là access token |
-| Refresh token | Token dùng để xin access token mới theo cơ chế áp dụng | Thu hồi nó không bảo đảm mọi access token đã phát hành lập tức mất hiệu lực |
-| Recovery session | Phiên phục vụ một phần hoặc toàn bộ quá trình khôi phục | Cần quy định quyền; không mặc nhiên được mọi quyền như phiên thông thường |
-| Restricted session | Phiên bị giới hạn quyền hoặc chức năng | Giới hạn phải được thực thi tại API, không chỉ bằng cách ẩn nút |
-| Step-up authentication | Xác thực bổ sung để đáp ứng yêu cầu cao hơn cho một hành động | Đã có phiên không có nghĩa được bỏ qua mọi kiểm tra bổ sung |
-| Reauthentication | Xác thực lại trước một thao tác hoặc sau một sự kiện | Có thể cần phương thức phù hợp với rủi ro, không chỉ một lần nhấp xác nhận |
+| Session | State or context allowing subsequent requests to associate with an established access | A session does not necessarily exist only in one browser tab |
+| Session cookie | Cookie used to reference or carry session-related data per design | Deleting cookies in one browser does not automatically revoke all sessions on the server |
+| Access token | Token used to access resources within applicable scope and expiration | A recovery token is not automatically an access token |
+| Refresh token | Token used to request new access tokens per applicable mechanism | Revoking it does not guarantee all issued access tokens immediately become invalid |
+| Recovery session | Session serving part or all of the recovery process | Must specify permissions; not implicitly granted all permissions of a normal session |
+| Restricted session | Session with limited permissions or functionality | Restrictions must be enforced at APIs, not just by hiding buttons |
+| Step-up authentication | Additional authentication to meet higher requirements for an action | Having a session does not mean skipping all extra checks |
+| Reauthentication | Authenticating again before an operation or after an event | May require a method suited to risk, not just clicking confirm |
 
-Cookie và token có thể liên quan trong cùng một thiết kế nhưng không đồng nghĩa. Cookie là cơ chế lưu và gửi dữ liệu trong trình duyệt; token là giá trị có ý nghĩa theo giao thức hoặc ứng dụng. Cách chọn cơ chế ảnh hưởng đến việc bảo vệ và thu hồi, nhưng không thể suy ra chỉ từ tên gọi “session”.
+Cookies and tokens can relate within the same design but are not synonymous. A cookie is a storage and transport mechanism in browsers; a token is a value meaningful per protocol or application. Mechanism choices affect protection and revocation, which cannot be inferred solely from the word "session."
 
-### 7.2. Credential revocation và session revocation
+### 7.2. Credential Revocation and Session Revocation
 
-**Credential revocation — thu hồi thông tin xác thực** là làm cho một thông tin xác thực không còn được chấp nhận. Ví dụ, vô hiệu hóa passkey đã đăng ký trên tài khoản làm cho dịch vụ từ chối sử dụng thông tin xác thực đó trong những lần xác thực tiếp theo.
+**Credential revocation** makes a credential no longer accepted. For example, disabling a registered passkey on an account causes the service to reject using that credential in subsequent authentications.
 
-**Session revocation — thu hồi phiên** là làm mất khả năng sử dụng phiên theo cơ chế của hệ thống. Một phiên được tạo trước khi passkey bị thu hồi có thể cần được xử lý riêng. Thu hồi passkey cũng không có nghĩa đã xóa khóa riêng khỏi thiết bị hoặc khỏi mọi bản đồng bộ.
+**Session revocation** terminates the ability to use a session under the system's mechanism. A session created before a passkey was revoked may need separate handling. Revoking a passkey also does not mean the private key was deleted from the device or from all synced copies.
 
-**Logout — đăng xuất** có thể chỉ kết thúc phiên hiện tại. **Global logout — đăng xuất toàn bộ** cần được định nghĩa về phạm vi: những ứng dụng nào, những loại token nào và thời gian thực thi đến đâu. Không nên dùng cụm từ này nếu chỉ xóa cookie trên máy đang sử dụng.
+**Logout** may only end the current session. **Global logout** must have its scope defined: which applications, which token types, and what enforcement latency. Do not use this phrase if only deleting cookies on the current machine.
 
-**Remembered device — thiết bị được ghi nhớ** thường là trạng thái tin cậy hoặc thuận tiện được dịch vụ lưu để điều chỉnh trải nghiệm xác thực. Nó không tự chứng minh thiết bị đang do đúng người sử dụng và cần được xem xét khi xử lý mất thiết bị.
+**Remembered device** is typically a trust or convenience state stored by the service to tailor authentication experience. It does not itself prove the device is currently used by the right person and must be reviewed when handling a lost device.
 
-## 8. Nhóm thuật ngữ về trạng thái và quyết định
+## 8. Terminology for States and Decisions
 
-Một yêu cầu khôi phục thường tồn tại qua nhiều bước. Hiểu đúng tên trạng thái giúp tránh nhầm việc “đã được cho phép” với việc “đã hoàn tất”.
+A recovery request typically spans multiple steps. Understanding state names accurately avoids confusing "allowed" with "completed."
 
-| Trạng thái hoặc quyết định | Cách hiểu |
+| State or Decision | Meaning |
 | --- | --- |
-| Initiated hoặc requested | Yêu cầu đã được khởi tạo; chưa nói lên người yêu cầu có quyền |
-| Pending verification | Đang chờ hoàn tất kiểm tra bằng chứng |
-| Pending review | Đang chờ xét duyệt theo quy trình |
-| Approved hoặc authorized | Đã có quyết định cho phép phạm vi thao tác cụ thể; có thể vẫn chưa thực hiện thay đổi |
-| Completed | Thay đổi và các điều kiện hoàn tất đã được thực hiện theo định nghĩa của luồng |
-| Rejected hoặc denied | Yêu cầu bị từ chối theo điều kiện hoặc quyết định áp dụng |
-| Expired | Yêu cầu hoặc quyền đã hết hạn |
-| Cancelled | Yêu cầu bị hủy theo cơ chế cho phép |
+| Initiated or requested | Request has been created; says nothing yet about whether requester has rights |
+| Pending verification | Waiting to complete evidence checks |
+| Pending review | Waiting for review per workflow |
+| Approved or authorized | Decision made permitting a specific operation scope; change may not yet be executed |
+| Completed | Change and completion conditions executed per flow definition |
+| Rejected or denied | Request rejected per conditions or applied decision |
+| Expired | Request or permission has expired |
+| Cancelled | Request cancelled per permitted mechanism |
 
-Tên chính xác tùy hệ thống. Điều quan trọng là điều kiện chuyển trạng thái phải rõ ràng và được thực thi ở máy chủ.
+Exact names vary by system. What matters is that state transition conditions are explicit and enforced on the server.
 
 ```text
 REQUESTED
@@ -242,61 +242,61 @@ REQUESTED
     → AUTHORIZED_FOR_MFA_REPLACEMENT
     → COMPLETED
 
-Nhánh khác tùy chính sách: PENDING_REVIEW, REJECTED, EXPIRED, CANCELLED.
+Other branches per policy: PENDING_REVIEW, REJECTED, EXPIRED, CANCELLED.
 ```
 
-Trong ví dụ này, `AUTHORIZED_FOR_MFA_REPLACEMENT` diễn đạt rõ quyền thay MFA. Nếu chỉ ghi `VERIFIED`, người đọc không biết đã kiểm tra điều gì và còn được phép làm gì tiếp theo.
+In this example, `AUTHORIZED_FOR_MFA_REPLACEMENT` clearly expresses permission to replace MFA. Writing only `VERIFIED` leaves readers unsure what was checked and what may be done next.
 
-**Cooldown — thời gian chờ** là khoảng trì hoãn theo chính sách trước một hành động hoặc lần thử tiếp theo. **Rate limiting — giới hạn tần suất** là kiểm soát số lượng hoặc tốc độ thao tác theo các chiều được chọn. Hai cơ chế có thể kết hợp, nhưng một khoảng chờ trên giao diện không tự tạo ra giới hạn tần suất phía máy chủ.
+**Cooldown** is a policy-driven delay before an action or next attempt. **Rate limiting** is controlling the quantity or speed of operations across chosen dimensions. Both can combine, yet a UI countdown does not create server-side rate limiting.
 
-## 9. Nhóm thuật ngữ về rủi ro và lạm dụng
+## 9. Terminology for Risks and Abuse
 
-| Thuật ngữ | Ý nghĩa trong khôi phục | Ví dụ dễ hình dung |
+| Term | Meaning in Recovery | Illustrative Example |
 | --- | --- | --- |
-| Account takeover — ATO | Chiếm quyền kiểm soát tài khoản trái phép | Kẻ tấn công thay mật khẩu và MFA qua một đường khôi phục yếu |
-| Account enumeration | Dò xem tài khoản nào tồn tại | So sánh thông báo hoặc hành vi của chức năng quên mật khẩu |
-| Phishing | Lừa người dùng tiết lộ bí mật hoặc thực hiện hành động trên bối cảnh giả mạo | Trang giả yêu cầu nhập mã dự phòng |
-| Social engineering | Thao túng con người để vượt quy trình hoặc tiết lộ thông tin | Giả làm người dùng khẩn cấp để yêu cầu nhân viên gỡ MFA |
-| SIM swap | Chuyển quyền kiểm soát số điện thoại sang SIM do kẻ khác sử dụng | Kẻ tấn công nhận được SMS vốn gửi đến số của nạn nhân |
-| Brute force | Thử nhiều giá trị để tìm bí mật hoặc mã hợp lệ | Thử liên tục mã khôi phục có không gian đoán nhỏ |
-| Replay attack | Dùng lại bằng chứng hoặc thông điệp đã có | Gửi lại token đã sử dụng để cố thực hiện thêm thay đổi |
-| Race condition | Kết quả phụ thuộc việc các thao tác cạnh tranh xen kẽ không được kiểm soát đúng | Hai yêu cầu cùng kiểm tra mã còn dùng được rồi cùng đổi thông tin |
-| Recovery abuse | Lạm dụng chức năng khôi phục để gây tác động ngoài mục đích hợp lệ | Gửi hàng nghìn email hoặc tạo nhiều yêu cầu làm quá tải hỗ trợ |
-| Denial of service | Làm suy giảm hoặc ngăn khả năng sử dụng dịch vụ | Lạm dụng cơ chế khóa để người dùng hợp lệ không truy cập được |
+| Account takeover — ATO | Unauthorized takeover of account control | Attacker replaces password and MFA via a weak recovery path |
+| Account enumeration | Probing which accounts exist | Comparing messages or behaviors of the forgot-password feature |
+| Phishing | Tricking users into revealing secrets or acting in a spoofed context | Fake page asking for backup codes |
+| Social engineering | Manipulating people to bypass procedures or disclose info | Impersonating an urgent user asking staff to remove MFA |
+| SIM swap | Transferring control of a phone number to a SIM used by someone else | Attacker receives SMS originally sent to victim's number |
+| Brute force | Trying many values to find a valid secret or code | Repeatedly guessing recovery codes with a small value space |
+| Replay attack | Reusing existing evidence or messages | Resubmitting a used token to attempt additional changes |
+| Race condition | Outcome depends on improperly controlled interleaving of concurrent ops | Two requests both check a code is usable and both change data |
+| Recovery abuse | Misusing recovery functionality to cause effects outside legitimate intent | Sending thousands of emails or creating tickets to overload support |
+| Denial of service | Degrading or blocking service usability | Abusing lockout mechanisms so legitimate users cannot access |
 
-**Threat — mối đe dọa** chỉ nguồn hoặc tình huống có thể gây hại; **vulnerability — điểm yếu** là điều kiện có thể bị khai thác; **impact — tác động** là hậu quả nếu sự việc xảy ra. “Email bị chiếm quyền” có thể là tình huống đe dọa, còn việc cho email đó đủ quyền tắt mọi yếu tố là một lựa chọn thiết kế cần được đánh giá trong bối cảnh rủi ro.
+**Threat** denotes a source or scenario capable of causing harm; **vulnerability** is an exploitable condition; **impact** is the consequence if the event occurs. "Compromised email" may be a threat scenario, while letting that email disable all factors is a design choice that must be evaluated in risk context.
 
-Không phải mọi lần khôi phục thất bại đều là tấn công. Người dùng có thể nhập sai mã, dùng liên kết cũ hoặc gặp lỗi mạng. Phân loại sự kiện giúp vận hành đưa ra phản hồi phù hợp mà không phải tiết lộ thêm dữ liệu nhạy cảm cho bên chưa xác thực.
+Not every failed recovery is an attack. Users may mistype codes, use old links, or hit network errors. Categorizing events helps operations provide suitable responses without leaking extra sensitive data to unauthenticated parties.
 
-## 10. Thuật ngữ về thông báo, nhật ký và xử lý thủ công
+## 10. Terminology for Notifications, Logs, and Manual Handling
 
-**Notification — thông báo** là hành động cho một bên biết sự kiện đã xảy ra hoặc sắp xảy ra. Gửi thông báo đổi MFA tới email cũ có thể hỗ trợ phát hiện thay đổi trái phép. Nó không đồng nghĩa chủ tài khoản đã đọc hoặc phê duyệt thay đổi.
+**Notification** is the action of informing a party that an event occurred or is about to occur. Sending an MFA-change notification to an old email can help detect unauthorized changes. It does not mean the account holder read or approved the change.
 
-**Audit log hoặc audit trail — nhật ký hoặc dấu vết kiểm toán** ghi lại các sự kiện và quyết định cần truy vết: yêu cầu nào, loại thao tác nào, kết quả nào, chủ thể thực hiện và thời điểm. Nhật ký không nên chứa token thô, mật khẩu hoặc mã dự phòng có thể dùng lại.
+**Audit log or audit trail** records events and decisions needed for traceability: which request, which operation type, which outcome, acting principal, and timestamp. Logs should not contain raw tokens, passwords, or reusable backup codes.
 
-**Manual review — xét duyệt thủ công** là việc người có thẩm quyền đánh giá yêu cầu theo quy trình. **Escalation — chuyển cấp** là đưa tình huống vượt thẩm quyền hoặc độ phức tạp hiện tại đến cấp xử lý thích hợp. Cả hai đều cần điều kiện và giới hạn, không có nghĩa nhân viên được tự bỏ mọi kiểm tra.
+**Manual review** is an authorized person evaluating a request per procedure. **Escalation** routes a situation exceeding current authority or complexity to an appropriate handling tier. Both require conditions and limits, never meaning staff can arbitrarily skip all checks.
 
-**Exception — ngoại lệ** cần được diễn đạt thành một cơ chế có căn cứ và thẩm quyền nếu sản phẩm hỗ trợ. “Nhân viên thấy hợp lý” là mô tả quá mơ hồ để xác định bằng chứng, trách nhiệm hoặc quyền được cấp.
+**Exception** must be expressed as a grounded, authorized mechanism if the product supports it. "Agent finds it reasonable" is too vague to specify evidence, accountability, or granted permissions.
 
-## 11. Ví dụ đọc một luồng bằng các thuật ngữ đã học
+## 11. Example: Reading a Flow Using Learned Terminology
 
-### 11.1. Tình huống
+### 11.1. Scenario
 
-Minh mất điện thoại chứa ứng dụng TOTP và một passkey. Minh vẫn nhớ mật khẩu, còn mã dự phòng được lưu riêng nhưng không còn quyền truy cập email trên điện thoại. Dịch vụ quy định mã dự phòng có thể thay bước OTP sau khi mật khẩu hợp lệ, rồi cho phép đăng ký lại MFA theo chính sách.
+Minh loses his phone containing a TOTP app and a passkey. Minh still remembers his password, has backup codes stored separately, yet no longer has email access on the phone. The service specifies a backup code can substitute for the OTP step after a valid password, then permit re-enrolling MFA per policy.
 
-### 11.2. Diễn giải từng bước
+### 11.2. Step-by-Step Interpretation
 
-1. **Minh nhập email đăng nhập.** Email đang được dùng như `account identifier`. Bước này tìm tài khoản, chưa chứng minh Minh là chủ tài khoản.
-2. **Hệ thống kiểm tra mật khẩu.** Một bằng chứng xác thực đã được kiểm tra. Điều đó chưa tự cho phép bỏ yếu tố thứ hai.
-3. **Minh cung cấp mã dự phòng.** Theo chính sách của ví dụ, đây là bằng chứng thay thế bước OTP. Máy chủ kiểm tra phạm vi, trạng thái và việc dùng lại mã.
-4. **Hệ thống cho phép thay MFA.** Đây là quyết định `authorization` cho một hành động cụ thể. Nếu dùng phiên hạn chế, quyền của phiên phải được kiểm tra tại các chức năng liên quan.
-5. **Minh đăng ký phương thức mới.** Đây là `re-enrollment`. Yếu tố cũ được xử lý theo điều kiện chốt thay đổi để tránh trạng thái đã gỡ cũ nhưng chưa có mới.
-6. **Hệ thống xử lý tài sản trên thiết bị mất.** Việc thu hồi passkey đã đăng ký là `credential revocation`; thu hồi các phiên liên quan là `session revocation`. Hai việc cần được phân biệt.
-7. **Hệ thống ghi nhận và thông báo.** `Audit trail` phục vụ truy vết; `notification` giúp phát hiện thay đổi. Chúng không thay thế bằng chứng đã dùng để cấp quyền ở bước trước.
+1. **Minh enters login email.** Email is used here as an `account identifier`. This step locates the account; it does not yet prove Minh is the account holder.
+2. **System checks password.** One authentication piece of evidence was verified. That does not automatically permit dropping the second factor.
+3. **Minh provides a backup code.** Under this example's policy, this substitutes for the OTP step. The server checks scope, state, and code reuse.
+4. **System allows replacing MFA.** This is an `authorization` decision for a specific action. If using a restricted session, session permissions must be enforced across relevant functions.
+5. **Minh registers a new method.** This is `re-enrollment`. The old factor is handled under change-commit conditions to avoid removing the old one without having a new one.
+6. **System handles assets on the lost device.** Disabling the registered passkey is `credential revocation`; revoking related sessions is `session revocation`. The two must be distinguished.
+7. **System records and notifies.** The `audit trail` serves traceability; `notification` helps detect changes. They do not replace the evidence used to authorize the earlier step.
 
-Nếu không còn mã dự phòng hoặc bằng chứng được chấp nhận khác, quy trình có thể phải xét duyệt hoặc không thể khôi phục. Không có thuật ngữ nào biến việc thiếu bằng chứng thành đủ quyền chỉ bằng cách gọi yêu cầu là “khẩn cấp”.
+If no backup code or other accepted evidence remains, the process may require review or be unrecoverable. No terminology turns missing evidence into sufficient permission merely by calling a request "urgent."
 
-### 11.3. Một bản ghi khái niệm
+### 11.3. A Conceptual Record
 
 ```text
 request_id: R-EXAMPLE-42
@@ -308,62 +308,62 @@ granted_scope: ENROLL_REPLACEMENT_MFA
 session_policy: RESTRICTED_UNTIL_COMPLETION
 ```
 
-Đây là ví dụ minh họa ngôn ngữ đặc tả, không phải cấu trúc dữ liệu bắt buộc hoặc mã triển khai. Bản ghi không chứa mật khẩu, mã dự phòng hay token thô. Các tên trường giúp người đọc tách được đối tượng yêu cầu, bằng chứng đã kiểm tra, quyết định và quyền được cấp.
+This illustrates specification language, not a mandatory data structure or production code. The record contains no passwords, backup codes, or raw tokens. Field names help readers separate the request object, verified evidence, decision, and granted permission.
 
-## 12. Thay câu mơ hồ bằng câu có thể kiểm chứng
+## 12. Replacing Vague Statements with Verifiable Statements
 
-| Câu dễ gây hiểu sai | Cách diễn đạt rõ hơn |
+| Misleading Statement | Clearer Phrasing |
 | --- | --- |
-| “Đã xác minh người dùng” | “Đã kiểm tra mã gửi đến kênh email đã đăng ký; kết quả này được dùng cho bước xác minh email” |
-| “Token hợp lệ nên cho vào tài khoản” | “Token đáp ứng kiểm tra tài khoản, mục đích, thời hạn và trạng thái; chỉ cấp quyền đặt mật khẩu mới” |
-| “Đã reset bảo mật” | “Đã thay phương thức OTP cũ bằng phương thức mới; chính sách xử lý phiên được áp dụng riêng” |
-| “Đăng xuất mọi thiết bị rồi” | “Đã thu hồi các phiên và token trong phạm vi xác định; nêu rõ loại token còn hiệu lực và độ trễ nếu có” |
-| “Có hai bước nên là MFA” | “Cần xác định hai bước sử dụng những loại yếu tố nào và cơ chế có đáp ứng chính sách MFA không” |
-| “Passkey đã được khôi phục” | “Đã lấy lại khả năng dùng passkey qua cơ chế đồng bộ” hoặc “đã đăng ký passkey mới sau khôi phục” |
-| “Email mới đã xác minh nên được đổi chủ tài khoản” | “Đã kiểm tra khả năng nhận mã tại email mới; quyền thay email tài khoản cần bằng chứng và quyết định riêng” |
-| “Hỗ trợ đã duyệt, vậy là hoàn tất” | “Yêu cầu đã được phê duyệt; còn phải thực hiện thay đổi và đáp ứng điều kiện hoàn tất” |
+| "User verified" | "Verified code sent to registered email channel; result used for email verification step" |
+| "Valid token so let into account" | "Token satisfies account, purpose, expiration, and state checks; grants password reset permission only" |
+| "Security reset" | "Replaced old OTP method with new method; session handling policy applied separately" |
+| "Signed out all devices" | "Revoked sessions and tokens within defined scope; explicitly states remaining valid token types and latency if any" |
+| "Two steps so it's MFA" | "Must specify which factor categories both steps use and whether mechanism satisfies MFA policy" |
+| "Passkey recovered" | "Regained ability to use passkey via sync mechanism" or "enrolled new passkey after recovery" |
+| "New email verified so account owner changed" | "Verified ability to receive code at new email; permission to change account email needs separate evidence and decision" |
+| "Support approved, so done" | "Request approved; change still needs execution and completion conditions satisfied" |
 
-Khi đọc một yêu cầu sản phẩm, hãy tìm bốn thành phần: **đối tượng**, **bằng chứng**, **quyền được cấp** và **thay đổi có hiệu lực**. Thiếu một thành phần thường làm câu mô tả khó triển khai hoặc khó kiểm tra.
+When reading a product requirement, look for four parts: **target object**, **evidence**, **granted permission**, and **effective change**. Missing one part usually makes a description hard to implement or verify.
 
-## 13. Tự kiểm tra thuật ngữ
+## 13. Terminology Self-Check
 
-### Câu 1: Mã yêu cầu có phải bí mật khôi phục không?
+### Question 1: Is a Request ID a Recovery Secret?
 
-Nhân viên hỗ trợ đưa người dùng một mã để tra cứu tiến độ. Có nên cho phép dùng mã đó để đổi mật khẩu?
+Support staff give a user an ID to track progress. Should the user be allowed to use that ID to change their password?
 
-**Gợi ý:** Không suy ra quyền đổi mật khẩu từ khả năng tra cứu. Cần phân biệt `request ID` với bí mật hoặc bằng chứng được thiết kế để cấp quyền khôi phục.
+**Hint:** Do not infer permission to change a password from lookup ability. Distinguish a `request ID` from secrets or evidence designed to grant recovery permissions.
 
-### Câu 2: Xác minh email có phải kiểm chứng danh tính không?
+### Question 2: Is Email Verification Identity Proofing?
 
-Một người nhập đúng mã nhận qua email. Hệ thống đã kiểm chứng danh tính ngoài đời của người đó chưa?
+Someone enters the right code received via email. Has the system proofed that person's real-world identity?
 
-**Gợi ý:** Chưa thể kết luận như vậy. Kết quả kiểm tra liên quan đến khả năng lấy mã tại kênh email. Kiểm chứng danh tính ngoài đời và liên kết danh tính với tài khoản là các kết luận khác.
+**Hint:** One cannot conclude that. The check outcome relates to ability to retrieve codes on the email channel. Real-world identity proofing and linking identity to the account are different conclusions.
 
-### Câu 3: Gỡ passkey có phải đăng xuất thiết bị không?
+### Question 3: Is Removing a Passkey Signing Out a Device?
 
-Một passkey bị vô hiệu hóa trong tài khoản. Phiên được tạo trước đó trên điện thoại mất có chắc đã dừng hoạt động không?
+A passkey is disabled on an account. Are sessions created earlier on the lost phone guaranteed to stop working?
 
-**Gợi ý:** Không chắc. `Credential revocation` và `session revocation` tác động đến các đối tượng khác nhau. Cần biết cơ chế và chính sách xử lý phiên.
+**Hint:** Not guaranteed. `Credential revocation` and `session revocation` act on different objects. One must know the session handling mechanism and policy.
 
-### Câu 4: Hai bước có đồng nghĩa hai yếu tố không?
+### Question 4: Do Two Steps Equal Two Factors?
 
-Người dùng nhập mật khẩu rồi trả lời một câu hỏi bí mật. Có thể gọi ngay là 2FA không?
+A user enters a password and then answers a secret question. Can this immediately be called 2FA?
 
-**Gợi ý:** Không nên. Cả hai chủ yếu dựa vào điều người dùng biết. Số bước không tự chứng minh các loại yếu tố độc lập.
+**Hint:** Should not be. Both rely primarily on something the user knows. Step count does not itself prove independent factor categories.
 
-### Câu 5: Token chưa hết hạn có chắc còn dùng được không?
+### Question 5: Is an Unexpired Token Necessarily Still Usable?
 
-Người dùng mở lại liên kết sau khi đã hoàn tất đặt mật khẩu mới. Thời gian hết hạn vẫn chưa đến. Hệ thống có phải cho dùng tiếp không?
+A user reopens a link after finishing setting a new password. The expiration time has not arrived yet. Must the system allow continued use?
 
-**Gợi ý:** Không. Thời hạn chỉ là một điều kiện. Token dùng một lần đã được tiêu thụ phải bị từ chối cho lần sử dụng lại, dù chưa đến thời điểm hết hạn.
+**Hint:** No. Expiration is only one condition. A consumed single-use token must be rejected for reuse, even before expiration time.
 
-## 14. Các cặp cần ghi nhớ
+## 14. Pairs to Remember
 
-- **Định danh / bằng chứng:** biết tài khoản nào khác với chứng minh quyền truy cập tài khoản đó.
-- **Xác thực / phân quyền:** kiểm tra chủ thể khác với cho phép một hành động.
-- **Xác minh kênh / kiểm chứng danh tính:** nhận được mã không tự chứng minh danh tính ngoài đời hoặc toàn bộ quyền sở hữu.
-- **Thông tin xác thực / phương tiện xác thực / yếu tố:** thứ được dùng để xác thực, thành phần sử dụng nó và loại bằng chứng cần được diễn đạt riêng.
-- **Mã yêu cầu / token khôi phục:** tra cứu tiến độ khác với nắm giữ một bí mật có thể cấp quyền.
-- **Đặt lại mật khẩu / thay MFA:** hai thay đổi có mục đích và điều kiện khác nhau.
-- **Thu hồi thông tin xác thực / thu hồi phiên:** ngăn xác thực lần sau khác với ngăn tiếp tục sử dụng quyền truy cập đã cấp.
-- **Phê duyệt / hoàn tất:** quyết định cho phép khác với thay đổi đã được thực hiện đầy đủ.
+- **Identifier / evidence:** knowing which account differs from proving access rights to that account.
+- **Authentication / authorization:** verifying a principal differs from permitting an action.
+- **Channel verification / identity proofing:** receiving a code does not automatically prove real-world identity or full ownership.
+- **Credential / authenticator / factor:** what is used to authenticate, the component using it, and the evidence category must be expressed separately.
+- **Request ID / recovery token:** tracking progress differs from holding a capability-granting secret.
+- **Password reset / MFA replacement:** two changes with different purposes and conditions.
+- **Credential revocation / session revocation:** preventing future authentication differs from stopping continued use of already-granted access.
+- **Approval / completion:** a decision permitting something differs from the change having been fully executed.

@@ -1,59 +1,59 @@
-# Giới hạn độ dài, tốc độ yêu cầu và số lần thử xác minh
+# Length Limits, Request Rate Limits, and Verification Attempt Limits
 
-JWT có thể được ký đúng nhưng vẫn trở thành nguồn gây quá tải nếu verifier phải parse một token quá lớn, xử lý JSON lồng sâu, thử nhiều khóa, gọi JWKS liên tục hoặc thực hiện quá nhiều phép xác minh mật mã cho một request. Ngược lại, giới hạn quá thấp hoặc áp dụng không nhất quán giữa load balancer, gateway và resource server có thể làm token hợp lệ bị từ chối, gây lỗi khó chẩn đoán và tạo ra hành vi bảo mật khác nhau giữa các tầng.
+A JWT can be validly signed yet still become a source of overload if the verifier must parse an oversized token, process deeply nested JSON, try multiple keys, call JWKS repeatedly, or perform too many cryptographic verifications per request. Conversely, limits that are too low or applied inconsistently across load balancers, gateways, and resource servers can cause valid tokens to be rejected, produce hard-to-diagnose failures, and yield inconsistent security behavior across layers.
 
-Bài này thuộc chương **Hiệu năng và vận hành** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho mọi hệ thống xác minh JWT, độc lập ngôn ngữ lập trình, runtime và framework.
+This article belongs to the **Performance and Operations** chapter of the **Security - JSON Web Token (JWT)** module. The content applies to any JWT verification system, independent of programming language, runtime, and framework.
 
-## 1. Mục tiêu và nguyên tắc thiết kế
+## 1. Objectives and Design Principles
 
-Sau bài học, người đọc có thể:
+After completing this lesson, the reader can:
 
-1. Xác định giới hạn kích thước cho HTTP request, JWT compact serialization, từng segment và dữ liệu sau giải mã.
-2. Giới hạn độ phức tạp của header, claims, JSON parser và nested token.
-3. Thiết kế rate limit, concurrency limit và work budget cho request xác minh.
-4. Giới hạn số candidate key, số lần thử chữ ký và số lần refresh JWKS.
-5. Tránh CPU, memory, I/O và network exhaustion do token hoặc request độc hại.
-6. Phối hợp giới hạn giữa proxy, gateway, authorization server và resource server.
-7. Đo lường, kiểm thử tải và điều chỉnh giới hạn dựa trên năng lực thực tế.
+1. Define size limits for HTTP requests, JWT compact serialization, individual segments, and decoded data.
+2. Bound the complexity of headers, claims, JSON parsers, and nested tokens.
+3. Design rate limits, concurrency limits, and work budgets for verification requests.
+4. Cap candidate keys, signature verification attempts, and JWKS refreshes.
+5. Prevent CPU, memory, I/O, and network exhaustion caused by malicious tokens or requests.
+6. Coordinate limits across proxies, gateways, authorization servers, and resource servers.
+7. Measure, load-test, and tune limits based on measured system capacity.
 
-**Nguyên tắc cốt lõi:** giới hạn phải được áp dụng trước khi thực hiện công việc tốn tài nguyên, phải nhất quán trên toàn đường đi của request và phải dựa trên token profile cùng năng lực đã đo của hệ thống. Không có một giá trị byte, request/second hoặc timeout chuẩn áp dụng cho mọi triển khai JWT.
+**Core principle:** limits must be enforced before performing resource-intensive work, must be consistent across the entire request path, and must derive from the token profile and measured system capacity. There is no universal byte count, requests-per-second, or timeout value applicable to every JWT deployment.
 
-## 2. Vì sao JWT cần resource limits?
+## 2. Why Does JWT Need Resource Limits?
 
-JWT thường được gửi trong mỗi request API. Một request có thể kích hoạt nhiều thao tác:
+JWTs are commonly sent on every API request. A single request can trigger multiple operations:
 
-- Nhận và lưu trữ HTTP headers.
-- Parse compact serialization và Base64url-decode các segment.
-- Parse JSON header và claims.
-- Tra cứu key trong JWKS/cache/database/KMS.
-- Xác minh chữ ký hoặc giải mã JWE.
-- Kiểm tra claims, scope, tenant và authorization policy.
-- Ghi log, metrics, trace và audit event.
+- Receiving and buffering HTTP headers.
+- Parsing compact serialization and Base64url-decoding segments.
+- Parsing JSON headers and claims.
+- Looking up keys in JWKS/cache/database/KMS.
+- Verifying signatures or decrypting JWEs.
+- Validating claims, scopes, tenants, and authorization policies.
+- Recording logs, metrics, traces, and audit events.
 
-Attacker có thể khai thác từng bước bằng token quá lớn, JSON phức tạp, key ID ngẫu nhiên, thuật toán tốn CPU hoặc request rate cao. Một token không hợp lệ vẫn có thể tiêu tốn tài nguyên trước khi bị từ chối.
+Attackers can exploit each step via oversized tokens, complex JSON, random key IDs, CPU-heavy algorithms, or high request rates. Even an invalid token can consume resources before rejection.
 
-### 2.1. Ba loại giới hạn cần phối hợp
+### 2.1. Three Types of Limits to Coordinate
 
-| Nhóm giới hạn | Kiểm soát | Ví dụ |
+| Limit Category | Controls | Examples |
 | --- | --- | --- |
-| **Size limit** | Kích thước đầu vào và dữ liệu trung gian | Request header, JWT bytes, decoded payload, JSON depth |
-| **Rate limit** | Số request trong một khoảng thời gian | Request/second theo IP, client, tenant hoặc route |
-| **Work/attempt limit** | Công việc tối đa cho một request | Candidate keys, chữ ký được thử, JWKS refresh, nested depth |
+| **Size limit** | Size of inputs and intermediate data | Request headers, JWT bytes, decoded payload, JSON depth |
+| **Rate limit** | Request count over a time window | Requests/second per IP, client, tenant, or route |
+| **Work/attempt limit** | Maximum work per request | Candidate keys, tried signatures, JWKS refreshes, nested depth |
 
-Rate limit không thay thế size limit. Một request/second vẫn có thể làm cạn memory nếu mỗi token có kích thước rất lớn. Tương tự, token nhỏ vẫn có thể gây CPU exhaustion nếu verifier thử nhiều thuật toán hoặc khóa.
+Rate limits do not replace size limits. Even one request per second can exhaust memory if each token is huge. Likewise, small tokens can still cause CPU exhaustion if the verifier tries many algorithms or keys.
 
-## 3. Xác định ranh giới xử lý và thứ tự áp dụng giới hạn
+## 3. Defining Processing Boundaries and Enforcement Order
 
-Giới hạn hiệu quả cần đặt tại đúng tầng:
+Effective limits must sit at the right layer:
 
-1. **Network/load balancer:** giới hạn connection, request header tổng, body, timeout và tốc độ kết nối.
-2. **HTTP server/API gateway:** giới hạn header field, số lượng header, request rate, concurrency và route.
-3. **JWT admission/parser:** giới hạn tổng bytes, số segment, decoded size, JSON depth và cấu trúc.
-4. **Key resolver:** giới hạn candidate key, cache lookup, database query và JWKS refresh.
-5. **Crypto verifier/decryptor:** giới hạn thuật toán, key strength, số lần xác minh và thời gian xử lý.
-6. **Authorization/business layer:** giới hạn quyền, tenant, truy vấn và side effect.
+1. **Network/load balancer:** limits connections, total request headers, body, timeouts, and connection rates.
+2. **HTTP server/API gateway:** limits header fields, header count, request rates, concurrency, and routes.
+3. **JWT admission/parser:** limits total bytes, segment count, decoded size, JSON depth, and structure.
+4. **Key resolver:** limits candidate keys, cache lookups, database queries, and JWKS refreshes.
+5. **Crypto verifier/decryptor:** limits algorithms, key strengths, verification attempts, and processing time.
+6. **Authorization/business layer:** limits permissions, tenants, queries, and side effects.
 
-Không đợi đến sau khi parse toàn bộ payload mới kiểm tra kích thước. Không đợi đến sau khi thử nhiều khóa mới áp dụng attempt limit. Kiểm tra rẻ và có thể thực hiện an toàn nên diễn ra trước công việc tốn tài nguyên.
+Do not wait until after parsing the entire payload to check size. Do not wait until after trying many keys to apply attempt limits. Cheap, safe checks should execute before expensive work.
 
 ~~~mermaid
 flowchart TD
@@ -74,220 +74,220 @@ flowchart TD
     H --> X
 ~~~
 
-Các bước phải fail closed khi token vượt giới hạn của profile. Request bị từ chối ở admission hoặc parser không được gây side effect nghiệp vụ.
+Steps must fail closed when a token exceeds profile limits. Requests rejected at admission or parsing must not trigger business side effects.
 
-## 4. Giới hạn kích thước HTTP request
+## 4. HTTP Request Size Limits
 
-JWT thường nằm trong HTTP Authorization header, cookie hoặc một vị trí khác do ứng dụng quy định. Giới hạn ở HTTP layer có thể chặn request trước khi JWT parser được gọi.
+JWTs typically reside in the HTTP `Authorization` header, a cookie, or another application-defined location. HTTP-layer limits can block requests before the JWT parser is invoked.
 
-Các kích thước cần quản lý:
+Sizes to manage:
 
-- Tổng kích thước request headers.
-- Kích thước từng header field, đặc biệt Authorization và Cookie.
-- Số lượng header fields.
-- Kích thước request body nếu token được gửi trong body theo một protocol cụ thể.
-- Kích thước URL/query nếu hệ thống có endpoint nhận token qua URL.
+- Total request headers size.
+- Individual header field sizes, especially `Authorization` and `Cookie`.
+- Number of header fields.
+- Request body size if tokens are sent in the body per a specific protocol.
+- URL/query size if any endpoint accepts tokens via URL.
 
-HTTP/2 hoặc HTTP/3 có cơ chế nén header, nhưng giới hạn của ứng dụng thường cần tính trên giá trị header sau khi giải nén và trước khi xử lý. Không coi header compression là biện pháp chống oversized header.
+HTTP/2 and HTTP/3 feature header compression, but application limits generally need to be measured on decompressed header values before processing. Do not treat header compression as protection against oversized headers.
 
-### 4.1. Chọn nơi đặt giới hạn
+### 4.1. Choosing Where to Enforce Limits
 
-Nếu load balancer cho phép header lớn hơn gateway, còn gateway cho phép lớn hơn backend, một request có thể đi qua nhiều tầng rồi bị từ chối ở tầng sau. Ngược lại, nếu tầng ngoài từ chối sớm hơn nhiều so với policy backend, client có thể gặp lỗi khác nhau tùy đường đi.
+If a load balancer permits larger headers than the gateway, and the gateway permits larger headers than the backend, a request can traverse several layers before being rejected deeper inside. Conversely, if outer layers reject much earlier than backend policy, clients may observe inconsistent errors depending on the route.
 
-Thiết kế nên:
+Designs should:
 
-- Định nghĩa một profile giới hạn được quản trị tập trung.
-- Đồng bộ cấu hình trên ingress, gateway và service.
-- Để tầng ngoài chặn sớm với giới hạn tương thích với tầng trong.
-- Chừa headroom cho các header hợp lệ khác như tracing, correlation và cookie.
-- Kiểm tra thực tế sau TLS termination và qua mọi proxy.
+- Define a centrally governed limit profile.
+- Synchronize configuration across ingress, gateway, and services.
+- Let outer layers reject early with limits compatible with inner layers.
+- Reserve headroom for legitimate headers such as tracing, correlation, and cookies.
+- Test realistically after TLS termination and through all proxies.
 
-### 4.2. HTTP status và thông báo lỗi
+### 4.2. HTTP Statuses and Error Responses
 
-Có thể dùng:
+You may use:
 
-- **413 Content Too Large** khi request content/body vượt giới hạn áp dụng.
-- **431 Request Header Fields Too Large** khi request headers hoặc một header field quá lớn.
-- **400 Bad Request** khi token/header sai định dạng theo contract của endpoint.
-- **429 Too Many Requests** khi rate limit được kích hoạt.
-- **503 Service Unavailable** khi hệ thống chủ động shed load do quá tải tạm thời.
+- **413 Content Too Large** when request content/body exceeds applicable limits.
+- **431 Request Header Fields Too Large** when request headers or a header field is too large.
+- **400 Bad Request** when the token/header violates endpoint format contracts.
+- **429 Too Many Requests** when rate limits trigger.
+- **503 Service Unavailable** when the system proactively sheds load due to temporary overload.
 
-Không tiết lộ giới hạn nội bộ, key store path hoặc chi tiết parser trong response. Client cần nhận được lỗi có thể xử lý và correlation ID để hỗ trợ điều tra.
+Do not expose internal limits, key store paths, or parser internals in responses. Clients should receive actionable errors and a correlation ID to assist investigation.
 
-## 5. Giới hạn kích thước JWT compact serialization
+## 5. JWT Compact Serialization Size Limits
 
-Với compact JWS, token có ba segment phân tách bằng hai dấu chấm. Với compact JWE, token có năm segment phân tách bằng bốn dấu chấm. Nếu endpoint chỉ hỗ trợ một dạng serialization, phải kiểm tra đúng số segment trước khi parse sâu.
+For compact JWS, a token has three segments separated by two dots. For compact JWE, a token has five segments separated by four dots. If an endpoint supports only one serialization format, verify the exact segment count before deep parsing.
 
-Các giới hạn nên xác định riêng:
+Limits to define individually:
 
-| Thành phần | Vì sao cần giới hạn |
+| Component | Why Limit It |
 | --- | --- |
-| Tổng token bytes | Chặn input lớn trước khi copy, decode hoặc parse |
-| Protected header segment | Header thường nhỏ; hạn chế metadata và JSON bất thường |
-| Payload segment | Claims lớn làm tăng memory và parser cost |
-| Signature segment | Giới hạn theo thuật toán và key size được hỗ trợ |
-| JWE encrypted-key/IV/tag | Ngăn segment sai kích thước hoặc dữ liệu dư thừa |
-| Decoded header/payload | Base64url text có kích thước khác dữ liệu sau decode |
+| Total token bytes | Block oversized input before copying, decoding, or parsing |
+| Protected header segment | Headers should be small; restrict abnormal metadata and JSON |
+| Payload segment | Large claims increase memory and parser cost |
+| Signature segment | Bound by supported algorithms and key sizes |
+| JWE encrypted-key/IV/tag | Prevent incorrectly sized segments or excess data |
+| Decoded header/payload | Base64url text size differs from decoded byte size |
 
-JWT compact serialization dùng ký tự ASCII trong các segment Base64url và dấu phân cách. Đo kích thước theo bytes ở ranh giới HTTP và token parser, không dựa vào số ký tự của chuỗi Unicode đã được decode từ nơi khác.
+JWT compact serialization uses ASCII characters across Base64url segments and separators. Measure size in bytes at HTTP and token-parser boundaries rather than relying on Unicode character counts decoded elsewhere.
 
-### 5.1. Không có một giới hạn JWT phổ quát
+### 5.1. No Universal JWT Limit Exists
 
-RFC JWT/JOSE định nghĩa cấu trúc và thuật toán nhưng không đưa ra một giới hạn kích thước duy nhất cho mọi deployment. Giới hạn phải xét:
+JWT/JOSE RFCs define structure and algorithms without specifying a single size limit for every deployment. Limits must consider:
 
-- Claims bắt buộc và custom claims thực sự cần thiết.
-- Số lượng role/scope/group.
-- Kích thước key/certificate hoặc header metadata.
-- Giới hạn của proxy, server, SDK và client.
-- Chi phí parse/verify và memory budget.
-- Khả năng tương thích với các hệ thống nhận token.
+- Required and genuinely needed custom claims.
+- Number of roles/scopes/groups.
+- Size of keys/certificates or header metadata.
+- Limits of proxies, servers, SDKs, and clients.
+- Parse/verify cost and memory budget.
+- Compatibility with token-consuming systems.
 
-Ví dụ, một API có thể đặt ngưỡng compact token vài kilobyte, trong khi token profile có certificate chain hoặc dữ liệu đặc thù có thể cần khác. Mọi con số phải được đo và kiểm thử xuyên suốt đường đi.
+For instance, an API may cap compact tokens at a few kilobytes, whereas a token profile carrying certificate chains or specialized data may differ. All figures must be measured and tested end-to-end.
 
-### 5.2. Đo trước khi decode
+### 5.2. Measure Before Decoding
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Kiểm tra tổng bytes của token.
-2. Kiểm tra số lượng segment và độ dài từng segment.
-3. Tính giới hạn decoded size dự kiến trước khi cấp phát buffer lớn.
-4. Base64url-decode bằng parser có giới hạn.
-5. Kiểm tra kích thước decoded bytes.
-6. Chỉ sau đó mới parse JSON với depth/member limits.
+1. Check total token bytes.
+2. Check segment count and each segment's length.
+3. Compute expected decoded size limit before allocating large buffers.
+4. Base64url-decode using a bounded parser.
+5. Check decoded byte size.
+6. Only then parse JSON with depth/member limits.
 
-Không decode một payload không giới hạn vào memory rồi mới kiểm tra rằng nó quá lớn.
+Never decode an unbounded payload into memory only to check afterward that it was too large.
 
-## 6. Giới hạn cấu trúc JSON và claims
+## 6. JSON and Claims Structural Limits
 
-Một payload nhỏ vẫn có thể có cấu trúc gây tốn tài nguyên hoặc tạo khác biệt giữa parser:
+Even a small payload can contain structures that consume excessive resources or create parser discrepancies:
 
-- JSON nesting quá sâu.
-- Object có rất nhiều members.
-- Array có quá nhiều phần tử.
-- String rất dài.
-- Số có biểu diễn cực lớn hoặc vượt kiểu dữ liệu của implementation.
+- Deeply nested JSON.
+- Objects with huge numbers of members.
+- Arrays with too many elements.
+- Very long strings.
+- Numbers with extreme representations or exceeding implementation types.
 - Duplicate member names.
-- Unicode escape hoặc invalid UTF-8 theo cách parser xử lý không nhất quán.
+- Unicode escapes or invalid UTF-8 handled inconsistently across parsers.
 
-Đặt giới hạn cho:
+Set limits on:
 
-| Thành phần | Policy nên có |
+| Component | Recommended Policy |
 | --- | --- |
-| JSON nesting depth | Độ sâu tối đa được hỗ trợ |
-| Object members | Số member tối đa ở mỗi object hoặc toàn document |
-| Array elements | Số phần tử tối đa |
-| String length | Độ dài tối đa cho claim theo profile |
-| Numeric claims | Miền giá trị và kiểu dữ liệu được chấp nhận |
-| Duplicate names | Từ chối hoặc quy tắc xử lý duy nhất, nhất quán |
-| Total decoded bytes | Giới hạn payload/header sau decode |
+| JSON nesting depth | Maximum supported depth |
+| Object members | Max members per object or entire document |
+| Array elements | Max element count |
+| String length | Max claim string length per profile |
+| Numeric claims | Accepted numeric range and data type |
+| Duplicate names | Reject or enforce a single consistent rule |
+| Total decoded bytes | Cap decoded payload/header bytes |
 
-Không cần cho phép mọi kiểu JSON ở mọi claim. Ví dụ, iss, sub, jti, typ và kid thường cần string; exp, iat, nbf cần NumericDate theo profile. Kiểm tra kiểu và độ dài theo schema/token profile sau khi parser đã được giới hạn.
+Not every claim needs to allow arbitrary JSON types. For example, `iss`, `sub`, `jti`, `typ`, and `kid` typically require strings; `exp`, `iat`, and `nbf` require `NumericDate` per profile. Validate types and lengths against the schema/token profile after bounded parsing.
 
-## 7. Giới hạn số lượng claims và kích thước từng claim
+## 7. Limiting Claim Count and Individual Claim Size
 
-JWT không phải nơi lưu toàn bộ hồ sơ người dùng hoặc danh sách dữ liệu nghiệp vụ lớn. Claims càng nhiều thì token càng lớn, request càng nặng và càng nhiều dịch vụ có thể đọc dữ liệu đó.
+JWT is not a store for entire user profiles or large business datasets. More claims make tokens larger, requests heavier, and expose data to more services.
 
-Thiết kế:
+Design guidelines:
 
-- Chỉ đưa claims cần cho audience và mục đích cụ thể.
-- Dùng scope/role gọn, tránh nhúng toàn bộ permission graph.
-- Không nhúng danh sách hàng nghìn resource ID vào access token.
-- Giới hạn custom claim theo schema và owner.
-- Tránh lặp lại cùng một dữ liệu ở nhiều claim.
-- Dùng API hoặc datastore để truy xuất dữ liệu lớn thay vì nhúng vào token.
-- Có versioning khi thay đổi schema claims.
+- Include only claims needed for the specific audience and purpose.
+- Use concise scopes/roles; avoid embedding entire permission graphs.
+- Do not embed lists of thousands of resource IDs in access tokens.
+- Govern custom claims by schema and owner.
+- Avoid duplicating the same data across multiple claims.
+- Use APIs or datastores to fetch large datasets rather than embedding them in tokens.
+- Version claim schema changes.
 
-Nếu một token vượt giới hạn do claims phình to, cần sửa token profile hoặc cách lấy dữ liệu. Tăng giới hạn vô hạn chỉ chuyển chi phí sang mọi request và mọi service nhận token.
+If a token exceeds limits due to claim bloat, fix the token profile or data-retrieval pattern. Raising limits endlessly merely shifts cost onto every request and every service receiving the token.
 
-## 8. Giới hạn JWE, nested JWT và giải nén
+## 8. Limiting JWE, Nested JWTs, and Decompression
 
-JWE thêm encrypted key, IV, ciphertext và authentication tag. Kích thước token có thể lớn hơn đáng kể so với plaintext, đặc biệt khi dùng key wrapping hoặc nhiều recipient trong JSON serialization.
+JWE adds encrypted key, IV, ciphertext, and authentication tag. Token size can grow considerably over plaintext, especially with key wrapping or multiple recipients in JSON serialization.
 
-Nếu hỗ trợ JWE, cần giới hạn:
+If supporting JWE, bound:
 
-- Tổng compact JWE bytes.
-- Kích thước từng segment.
-- Recipient/key management operations theo profile.
-- Plaintext bytes sau authenticated decryption.
-- Số lớp nested JWT và tổng kích thước sau giải mã.
-- Số lần decrypt/key unwrap tối đa.
+- Total compact JWE bytes.
+- Individual segment sizes.
+- Recipient/key management operations per profile.
+- Plaintext bytes after authenticated decryption.
+- Nested JWT layer count and total decrypted size.
+- Maximum decryption/key-unwrap operations.
 
-### 8.1. Nested token depth
+### 8.1. Nested Token Depth
 
-Không parse lặp không giới hạn khi một token chứa một token khác. Đặt maximum nesting depth theo profile. Nếu endpoint chỉ chấp nhận một cấu trúc cụ thể, từ chối token lồng sâu hơn.
+Do not parse recursively without bounds when one token wraps another. Set a maximum nesting depth per profile. If an endpoint accepts only a specific structure, reject deeper nesting.
 
-### 8.2. Compression và decompression bombs
+### 8.2. Compression and Decompression Bombs
 
-JWE có thể sử dụng compression header parameter zip trong một số profile/triển khai. Nén có thể giảm wire size nhưng dữ liệu sau giải nén có thể lớn hơn nhiều.
+JWE may use the `zip` compression header parameter in certain profiles/implementations. Compression shrinks wire size, but decompressed data can be vastly larger.
 
-Nếu không có nhu cầu rõ ràng, tránh bật compression. Nếu hỗ trợ:
+Unless there is a clear requirement, avoid enabling compression. If supported:
 
-- Chỉ cho phép thuật toán compression được profile định nghĩa.
-- Xác thực integrity/authentication của JWE trước khi giải nén plaintext.
-- Giới hạn decompressed bytes và expansion ratio.
-- Giới hạn CPU/time của decompressor.
-- Từ chối output vượt ngưỡng trước khi chuyển cho JSON parser hoặc business logic.
+- Permit only compression algorithms defined by the profile.
+- Verify JWE integrity/authentication before decompressing plaintext.
+- Cap decompressed bytes and expansion ratio.
+- Limit decompressor CPU/time.
+- Reject output exceeding thresholds before passing it to the JSON parser or business logic.
 
-Không để một token nhỏ sau truyền tải tạo ra payload rất lớn trong memory.
+Never let a small wire token expand into a massive in-memory payload.
 
-## 9. Rate limit cho request xác minh JWT
+## 9. Rate Limiting JWT Verification Requests
 
-Rate limit giới hạn số request có thể đi vào một route hoặc nhóm tài nguyên trong một khoảng thời gian. Với JWT, cần tách rate limit trước và sau khi xác minh.
+Rate limiting bounds how many requests can enter a route or resource group over a time interval. With JWTs, separate pre-authentication and post-authentication rate limits.
 
-### 9.1. Pre-authentication rate limit
+### 9.1. Pre-Authentication Rate Limits
 
-Trước khi xác minh token, không được tin sub, client_id, tenant hoặc role lấy từ JWT chưa xác minh. Có thể dùng các tín hiệu ở lớp network/ingress:
+Before verifying a token, never trust `sub`, `client_id`, `tenant`, or `role` taken from an unverified JWT. Use network/ingress-layer signals instead:
 
-- IP hoặc network prefix, nếu kiến trúc cho phép và đã xử lý NAT.
-- Connection identity đã được xác thực ở tầng trước.
-- API key/client identifier độc lập với JWT nếu có.
-- Route, method và loại request.
+- IP or network prefix, where architecture allows and NAT is accounted for.
+- Connection identity authenticated at an earlier layer.
+- Independent API key/client identifier if present alongside JWT.
+- Route, method, and request type.
 - Global service budget.
 
-Không dùng claim chưa xác minh để cấp quota cao hơn hoặc miễn rate limit.
+Never use unverified claims to grant higher quotas or bypass rate limits.
 
-### 9.2. Post-authentication rate limit
+### 9.2. Post-Authentication Rate Limits
 
-Sau khi JWT và profile đã được xác minh, có thể áp dụng quota theo:
+After verifying the JWT and profile, enforce quotas by:
 
-- Issuer/client identity đã xác minh.
-- Cặp (iss, sub) nếu quota theo người dùng là cần thiết.
-- Tenant đã xác minh và được ánh xạ từ claim đáng tin.
-- Scope/operation class hoặc nhóm API.
-- Chi phí nghiệp vụ và mức độ nhạy cảm.
+- Verified issuer/client identity.
+- `(iss, sub)` pair if per-user quotas are needed.
+- Verified tenant mapped from trusted claims.
+- Scope/operation class or API group.
+- Business cost and sensitivity.
 
-Không dùng sub đơn lẻ làm key toàn cục khi có nhiều issuer.
+Never use `sub` alone as a global key when multiple issuers exist.
 
-### 9.3. Nhiều tầng rate limit
+### 9.3. Multi-Layered Rate Limiting
 
-Một thiết kế thực tế có thể có:
+A practical design may combine:
 
-1. Global rate limit để bảo vệ toàn service.
-2. Per-route limit để bảo vệ endpoint tốn tài nguyên.
-3. Per-client/tenant limit để phân bổ công bằng.
-4. Per-user limit cho nghiệp vụ cần kiểm soát theo tài khoản.
-5. Verification-specific limit để bảo vệ CPU crypto và key resolver.
+1. Global rate limit to protect the entire service.
+2. Per-route limit to protect expensive endpoints.
+3. Per-client/tenant limit for fair allocation.
+4. Per-user limit for operations needing per-account control.
+5. Verification-specific limit to protect crypto CPU and key resolvers.
 
-Không nên chỉ rate limit theo IP vì nhiều người dùng có thể chia sẻ NAT, còn attacker có thể phân tán qua nhiều IP. Kết hợp nhiều chiều và điều chỉnh theo threat model.
+Do not rely solely on IP rate limiting, since legitimate users share NATs while attackers distribute across IPs. Combine multiple dimensions and tune for your threat model.
 
-## 10. Thuật toán rate limiting và concurrency limiting
+## 10. Rate Limiting and Concurrency Limiting Algorithms
 
-Một số cách triển khai thường dùng:
+Common mechanisms:
 
-| Cơ chế | Đặc điểm | Khi phù hợp |
+| Mechanism | Characteristics | Best Fit |
 | --- | --- | --- |
-| Fixed window | Đơn giản, đếm theo cửa sổ cố định | Quota dễ hiểu, chấp nhận burst ở ranh giới |
-| Sliding window | Giảm burst tại ranh giới cửa sổ | Quota cần chính xác hơn |
-| Token bucket | Cho phép burst có giới hạn, duy trì average rate | API có traffic dao động |
-| Leaky bucket | Làm phẳng tốc độ xử lý | Downstream cần tốc độ ổn định |
-| Concurrency limit | Giới hạn số request đang chạy cùng lúc | Công việc CPU/memory nặng |
-| Work budget | Giới hạn tổng chi phí ước lượng | Request có cost khác nhau |
+| Fixed window | Simple, counts per fixed interval | Easy quotas, tolerates boundary bursts |
+| Sliding window | Smooths bursts across window boundaries | More accurate quota enforcement |
+| Token bucket | Allows bounded bursts, maintains average rate | APIs with fluctuating traffic |
+| Leaky bucket | Smooths output processing rate | Downstreams needing steady pace |
+| Concurrency limit | Caps simultaneous in-flight requests | CPU/memory-heavy work |
+| Work budget | Caps total estimated cost | Requests with heterogeneous costs |
 
-Rate limit và concurrency limit giải quyết hai vấn đề khác nhau. Một hệ thống có thể nhận request ở tốc độ vừa phải nhưng giữ mỗi request rất lâu, làm số tác vụ đang chạy tăng không giới hạn. Ngược lại, request ngắn có thể có rate cao nhưng concurrency thấp.
+Rate limits and concurrency limits solve different problems. A system can receive requests at a moderate rate yet hold each request long enough for in-flight tasks to grow unboundedly. Conversely, fast requests can have high rates with low concurrency.
 
-### 10.1. Token bucket
+### 10.1. Token Bucket
 
-Token bucket có capacity tối đa và refill theo thời gian. Mỗi request tiêu thụ một hoặc nhiều token theo cost:
+A token bucket has a maximum capacity and refills over time. Each request consumes one or more tokens based on cost:
 
 ~~~text
 bucket = min(capacity, bucket + elapsed_time * refill_rate)
@@ -299,181 +299,181 @@ else:
     reject_with_429()
 ~~~
 
-Request xác minh chữ ký có thể có cost khác request health check. Không cần biến mọi request thành một đơn vị chi phí giống nhau nếu các operation có độ nặng khác biệt.
+A signature-verification request may carry a different cost than a health check. Do not treat every request as equal unit cost when operations differ substantially in weight.
 
-### 10.2. Concurrency và bulkhead
+### 10.2. Concurrency and Bulkheads
 
-Giới hạn số crypto verification đang chạy song song theo CPU budget. Tách pool hoặc semaphore cho:
+Cap concurrent crypto verifications to match the CPU budget. Isolate pools or semaphores for:
 
 - JWT signature verification.
-- JWE decryption/key unwrap.
-- JWKS network refresh.
-- Database/key registry lookup.
+- JWE decryption/key unwrapping.
+- JWKS network refreshes.
+- Database/key registry lookups.
 
-Bulkhead giúp một nhóm công việc quá tải không chiếm hết tài nguyên của các nhóm còn lại. Khi hết capacity, reject hoặc shed load nhanh thay vì xếp hàng không giới hạn.
+Bulkheads prevent an overloaded task group from starving remaining workloads. When capacity is exhausted, reject or shed load fast rather than queueing unboundedly.
 
-## 11. Giới hạn số lần thử xác minh chữ ký
+## 11. Limiting Signature Verification Attempts
 
-Verifier không nên thử nhiều khóa, issuer hoặc thuật toán cho đến khi một phép xác minh tình cờ thành công. Việc thử lần lượt nhiều candidate làm tăng CPU cost và có thể tạo key confusion.
+A verifier must not try multiple keys, issuers, or algorithms until one happens to succeed. Iterating candidates increases CPU cost and risks key confusion.
 
-Policy đề xuất:
+Recommended policy:
 
-- Chọn issuer/key set từ trust configuration đã quản trị.
-- Chỉ cho phép thuật toán trong allowlist của token profile.
-- Dùng key ID để exact lookup trong đúng key set.
-- Lọc key theo key type, curve, algorithm, use và key_ops phù hợp.
-- Chỉ chấp nhận đúng một candidate key.
-- Giới hạn số lần refresh JWKS khi key ID không tồn tại.
-- Không fallback sang issuer, key hoặc algorithm khác.
+- Select the issuer/key set from managed trust configuration.
+- Allow only algorithms in the token profile's allowlist.
+- Use key ID for exact lookup in the proper key set.
+- Filter keys by compatible key type, curve, algorithm, `use`, and `key_ops`.
+- Accept only a single candidate key.
+- Cap JWKS refreshes when a key ID is missing.
+- Never fall back to another issuer, key, or algorithm.
 
-Nếu profile cho phép token không có key ID, phải định nghĩa cách chọn khóa bằng metadata tin cậy và giới hạn candidate count. Nếu có nhiều candidate không thể phân biệt một cách an toàn, từ chối token thay vì thử toàn bộ key set.
+If a profile allows tokens without key IDs, define key selection via trusted metadata and cap candidate counts. If multiple indistinguishable candidates remain, reject the token rather than trying the whole key set.
 
-### 11.1. Một request nên có verification budget rõ ràng
+### 11.1. Every Request Needs a Clear Verification Budget
 
-Với compact JWS profile đơn giản, mục tiêu thường là một key candidate và một phép verify chữ ký. Những profile hỗ trợ nhiều chữ ký hoặc nhiều recipient phải đặt giới hạn riêng và kiểm tra chúng trước khi thực hiện từng phép crypto.
+For simple compact JWS profiles, the target is typically one candidate key and one signature verification. Profiles supporting multiple signatures or recipients must enforce explicit bounds and check them before executing each crypto operation.
 
-Không nhầm retry request với số lần verify nội bộ. Một request bị retry qua nhiều tầng có thể lặp lại toàn bộ chi phí parse, key lookup và verify; cần kiểm soát retry ở client, gateway và service.
+Do not confuse request retries with internal verification attempts. A request retried across multiple layers can repeat the entire parse, key lookup, and verification cost; control retries across clients, gateways, and services.
 
-## 12. Giới hạn thuật toán và kích thước khóa
+## 12. Limiting Algorithms and Key Sizes
 
-Thuật toán và key size ảnh hưởng trực tiếp đến CPU, memory và latency:
+Algorithms and key sizes directly impact CPU, memory, and latency:
 
-- RSA verification có chi phí phụ thuộc kích thước modulus và provider.
-- ECDSA/EdDSA có profile key/curve và chi phí khác nhau.
-- HMAC thường nhanh hơn nhưng yêu cầu bảo vệ shared secret và constant-time comparison.
-- JWE key management và content decryption có chi phí khác nhau.
+- RSA verification cost depends on modulus size and provider.
+- ECDSA/EdDSA have different key/curve profiles and costs.
+- HMAC is typically faster but requires protecting shared secrets and constant-time comparison.
+- JWE key management and content decryption incur distinct costs.
 
-Biện pháp:
+Controls:
 
-- Allowlist thuật toán theo issuer và token profile.
-- Chỉ hỗ trợ key size/curve đáp ứng security policy.
-- Không cho token tự chọn thuật toán ngoài allowlist.
-- Từ chối key type/curve không phù hợp trước khi gọi crypto provider.
-- Đo CPU/latency theo thuật toán và key size trên phần cứng production-like.
-- Tránh fallback sang thuật toán yếu hoặc thử nhiều thuật toán.
+- Allowlist algorithms per issuer and token profile.
+- Support only key sizes/curves meeting security policy.
+- Never let tokens pick algorithms outside the allowlist.
+- Reject incompatible key types/curves before invoking the crypto provider.
+- Measure CPU/latency by algorithm and key size on production-like hardware.
+- Avoid falling back to weak algorithms or trying multiple algorithms.
 
-Không chọn thuật toán chỉ vì benchmark nhanh nhất. Security strength, interoperability, key lifecycle và threat model vẫn là tiêu chí chính.
+Never pick an algorithm purely because it won a microbenchmark. Security strength, interoperability, key lifecycle, and threat model remain primary criteria.
 
-## 13. Giới hạn JWKS refresh và key lookup
+## 13. Limiting JWKS Refreshes and Key Lookups
 
-Một kiểu tấn công phổ biến là gửi nhiều token có key ID ngẫu nhiên để buộc verifier liên tục tải JWKS, truy vấn database hoặc gọi key service. Nếu mỗi request unknown key kích hoạt một network fetch, chi phí của attacker có thể được nhân lên trên toàn hệ thống.
+A common attack sends many tokens with random key IDs to force verifiers into continuous JWKS fetches, database queries, or key service calls. If each unknown-key request triggers a network fetch, the attacker's cost is amplified system-wide.
 
-Thiết kế key resolver:
+Key resolver design:
 
-- JWKS URI phải đến từ issuer/trust configuration đã quản trị.
-- Không fetch URL do JWT header tùy ý cung cấp.
-- Chỉ refresh khi lookup đúng issuer/key set không tìm thấy key và policy cho phép.
-- Dùng single-flight để các request đồng thời cùng chờ một lần refresh.
-- Có cooldown theo issuer/key set, không theo từng key ID ngẫu nhiên.
-- Giới hạn timeout, response bytes, số JWK và số redirect.
-- Validate TLS, issuer metadata, JSON structure và key metadata trước khi cập nhật cache.
-- Nếu refresh không thành công, không dùng key bất kỳ hoặc thử key của issuer khác.
+- JWKS URIs must come from managed issuer/trust configuration.
+- Never fetch URLs provided arbitrarily in JWT headers.
+- Refresh only when lookup in the proper issuer/key set fails and policy allows.
+- Use single-flight so concurrent requests wait on a single refresh.
+- Apply cooldowns per issuer/key set, not per random key ID.
+- Bound timeouts, response bytes, JWK count, and redirect count.
+- Validate TLS, issuer metadata, JSON structure, and key metadata before updating caches.
+- If refresh fails, never use arbitrary keys or try keys from another issuer.
 
-### 13.1. Unknown key không được tạo fetch storm
+### 13.1. Unknown Keys Must Not Trigger Fetch Storms
 
-Ví dụ, một đợt request chứa hàng nghìn key ID khác nhau không nên tạo hàng nghìn lượt tải JWKS. Refresh cần được gộp theo trusted issuer profile. Sau khi một lần refresh thành công, các request có thể tra cứu lại trong cùng key set mới.
+For example, a burst of requests with thousands of distinct key IDs must not trigger thousands of JWKS fetches. Refreshes should coalesce per trusted issuer profile. Once a refresh succeeds, waiting requests can re-lookup inside the newly updated key set.
 
-Negative cache có thể ghi nhớ tạm thời key ID không tồn tại, nhưng phải giới hạn TTL và cardinality để attacker không tạo vô hạn entry. Sau khi key set thay đổi thành công, negative entries liên quan cần được làm mới hoặc hết hạn theo policy.
+Negative caches can briefly remember nonexistent key IDs, but must bound TTL and cardinality so attackers cannot allocate unbounded entries. When the key set updates cleanly, related negative entries must be refreshed or expired per policy.
 
-### 13.2. Giới hạn response JWKS
+### 13.2. Bounding JWKS Responses
 
-Không chỉ request JWT mới cần giới hạn. JWKS response từ upstream cũng là dữ liệu bên ngoài:
+JWT requests are not the only inputs needing bounds. Upstream JWKS responses are also external data:
 
-- Giới hạn response body bytes.
-- Giới hạn số lượng JWK.
-- Giới hạn độ dài kid và kích thước từng key.
-- Từ chối JSON malformed, duplicate member hoặc key metadata không hợp lệ theo profile.
-- Giới hạn thời gian DNS, connect, TLS và response.
-- Không cho redirect dẫn đến host hoặc network ngoài trust policy.
+- Cap response body bytes.
+- Cap number of JWKs.
+- Cap `kid` length and individual key size.
+- Reject malformed JSON, duplicate members, or profile-invalid key metadata.
+- Bound DNS, connect, TLS, and response timeouts.
+- Disallow redirects to hosts or networks outside trust policy.
 
-Một JWKS quá lớn có thể làm tăng memory, parse time và chi phí lựa chọn khóa cho mọi request sau đó.
+An oversized JWKS can inflate memory, parse time, and key-selection cost for every subsequent request.
 
-## 14. Timeout, retry và backoff
+## 14. Timeouts, Retries, and Backoff
 
-Retry có thể tăng độ tin cậy trước lỗi mạng tạm thời, nhưng retry không giới hạn làm khuếch đại tải khi dependency đang suy giảm.
+Retries improve reliability against transient network errors, but unbounded retries amplify load when a dependency degrades.
 
-Phân biệt các trường hợp:
+Distinguish cases:
 
-- **Chữ ký sai:** không retry phép verify; cùng input và key sẽ tiếp tục sai.
-- **Key ID không tồn tại:** có thể refresh trusted JWKS một lần theo cooldown rồi lookup lại.
-- **JWKS timeout hoặc lỗi mạng:** retry giới hạn với exponential backoff và jitter, tùy ngân sách thời gian request.
-- **Database/key service tạm lỗi:** dùng circuit breaker và timeout; không giữ request vô hạn.
-- **Request bị rate limited:** client tuân theo Retry-After nếu có, đồng thời dùng backoff.
-- **Token hết hạn hoặc claims sai:** không retry như lỗi hạ tầng.
+- **Invalid signature:** do not retry verification; identical input and key will continue failing.
+- **Missing key ID:** may refresh trusted JWKS once per cooldown and re-lookup.
+- **JWKS timeout or network error:** bounded retries with exponential backoff and jitter, within the request's time budget.
+- **Transient database/key-service error:** use circuit breakers and timeouts; never hold requests indefinitely.
+- **Rate-limited request:** clients honor `Retry-After` if present alongside backoff.
+- **Expired token or invalid claims:** do not retry as an infrastructure error.
 
-Đặt timeout riêng cho từng dependency và tổng deadline cho request. Tổng thời gian chờ các lần retry phải nằm trong deadline còn lại của request.
+Set individual timeouts per dependency and an overall deadline for the request. Total retry wait time must fit within the remaining request deadline.
 
-### 14.1. Exponential backoff có jitter
+### 14.1. Exponential Backoff with Jitter
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 delay = min(max_delay, base_delay * 2^attempt)
 wait = random(0, delay)
 ~~~
 
-Jitter giúp các client không đồng loạt retry cùng thời điểm sau một outage. Số lần retry phải có giới hạn; khi hết budget, trả lỗi tạm thời phù hợp và cho phép caller thử lại sau.
+Jitter prevents clients from retrying simultaneously in lockstep after an outage. Retry counts must be bounded; once exhausted, return an appropriate transient error allowing the caller to retry later.
 
-Không retry POST hoặc thao tác nghiệp vụ không idempotent một cách tự động nếu không có idempotency strategy. Việc retry xác minh JWT và retry business operation là hai vấn đề khác nhau.
+Do not automatically retry POST or non-idempotent business operations without an idempotency strategy. Retrying JWT verification and retrying business operations are distinct concerns.
 
-## 15. Cache key, cache lifetime và kết quả xác minh
+## 15. Caching Keys, Cache Lifetimes, and Verification Results
 
-Cache giúp giảm key lookup và công việc lặp lại, nhưng cache sai phạm vi có thể làm verifier chọn nhầm key hoặc tiếp tục tin key đã bị thu hồi.
+Caching reduces key lookups and repeated work, but improperly scoped caching can cause verifiers to select wrong keys or keep trusting revoked keys.
 
-### 15.1. Cache public key
+### 15.1. Public Key Caching
 
-Cache key nên gắn với trust context, ví dụ:
+Cache keys should include trust context, for example:
 
 ~~~text
 environment + issuer_profile + jwks_set + kid
 ~~~
 
-Không cache chỉ theo key ID vì hai issuer có thể cùng dùng một giá trị. Cache entry cần lưu metadata đủ để kiểm tra algorithm, key type, key purpose và thời gian cập nhật.
+Never cache solely by key ID since two issuers can share the same string. Cache entries must retain enough metadata to validate algorithm, key type, key purpose, and update timestamp.
 
-### 15.2. Cache lifetime
+### 15.2. Cache Lifetime
 
-- Tôn trọng cache policy của JWKS endpoint trong giới hạn tối đa do verifier đặt.
-- Có upper bound để key cũ không được giữ vô hạn.
-- Có quy trình refresh khi unknown key xuất hiện.
-- Có cách invalidation khi issuer/key bị thu hồi hoặc có incident.
-- Không tiếp tục dùng stale key vô thời hạn chỉ vì JWKS endpoint đang lỗi.
-- Nếu hỗ trợ bounded stale-if-error, phải xác định rõ thời gian tối đa và rủi ro chấp nhận.
+- Respect the JWKS endpoint's cache policy within upper bounds set by the verifier.
+- Enforce an upper bound so stale keys are not held indefinitely.
+- Refresh when unknown keys appear per policy.
+- Provide invalidation when issuers/keys are revoked or during incidents.
+- Do not retain stale keys indefinitely just because the JWKS endpoint is down.
+- If supporting bounded `stale-if-error`, explicitly define maximum duration and accepted risk.
 
-### 15.3. Cache kết quả xác minh
+### 15.3. Caching Verification Results
 
-Cache kết quả verify có thể giảm CPU nhưng cần đặc biệt thận trọng. Nếu dùng:
+Caching verification results can reduce CPU usage but requires special care. If used:
 
-- Key cache phải dựa trên hash của toàn bộ compact token hoặc một định danh collision-resistant phù hợp.
-- Gắn kết quả với issuer profile, audience, algorithm policy và validation context.
-- TTL cache không được vượt thời hạn token còn hiệu lực.
-- Xem xét revocation, denylist, session version và thay đổi policy.
-- Không để kết quả đã xác minh cho một audience được tái sử dụng ở audience khác.
-- Không dùng cache để bỏ qua sender-constraining proof hoặc request-specific checks như DPoP.
+- Cache keys must derive from a hash of the entire compact token or an appropriate collision-resistant identifier.
+- Bind results to issuer profile, audience, algorithm policy, and validation context.
+- Cache TTL must not exceed the token's remaining valid lifetime.
+- Account for revocation, denylists, session versions, and policy changes.
+- Never reuse a result verified for one audience on another audience.
+- Never use caching to bypass sender-constraining proofs or request-specific checks like DPoP.
 
-Trong nhiều hệ thống, cache public key và cache JWKS là đủ; cache kết quả xác minh chỉ nên triển khai khi benchmark chứng minh lợi ích và policy có thể được bảo toàn.
+In many systems, caching public keys and JWKS suffices; verification-result caching should only be added when benchmarks prove clear benefit and policy invariants can be preserved.
 
-## 16. Giới hạn concurrency và hàng đợi
+## 16. Concurrency and Queue Limits
 
-Rate limit kiểm soát tốc độ đến; concurrency limit kiểm soát số công việc đang chạy. Khi verifier dùng worker pool hoặc async task queue, cần giới hạn:
+Rate limits control arrival rate; concurrency limits control in-flight work. When verifiers use worker pools or async task queues, cap:
 
-- Số request đang chờ.
-- Số request đang parse/verify.
-- Số crypto operations đồng thời.
-- Số JWKS fetch đang chạy.
-- Số database/key service calls đang chờ.
-- Thời gian tối đa một request được giữ trong queue.
+- Queued requests waiting.
+- Requests actively parsing/verifying.
+- Concurrent crypto operations.
+- In-flight JWKS fetches.
+- Waiting database/key-service calls.
+- Maximum queue wait time per request.
 
-Không dùng queue không giới hạn để hấp thụ burst. Queue quá dài làm tăng latency, giữ memory và có thể khiến request hết hạn trước khi được xử lý. Khi queue đầy, reject sớm hoặc shed load có kiểm soát.
+Do not use unbounded queues to absorb bursts. Long queues inflate latency, tie up memory, and cause requests to expire before processing. When queues fill, reject early or shed load gracefully.
 
-### 16.1. Bulkhead và ưu tiên
+### 16.1. Bulkheads and Prioritization
 
-Tách tài nguyên cho các nhóm công việc có profile khác nhau. Ví dụ, JWKS refresh không nên chiếm hết worker dành cho request API thông thường. Health check cũng không nên cạnh tranh với lượng lớn crypto verification.
+Isolate resources for workloads with distinct profiles. For example, JWKS refreshes should not starve normal API request workers. Health checks should not contend with large bursts of crypto verification.
 
-Ưu tiên phải dựa trên chính sách được quản trị, không dựa trên role hoặc claim chưa xác minh.
+Prioritization must derive from governed policy, never unverified roles or claims.
 
-## 17. Pseudocode admission và verification budget
+## 17. Admission and Verification Budget Pseudocode
 
-Ví dụ tổng quát:
+General illustration:
 
 ~~~text
 function handleProtectedRequest(request):
@@ -522,11 +522,11 @@ function handleProtectedRequest(request):
         concurrencyGate.release(request.route)
 ~~~
 
-Đây là pseudocode về thứ tự và ngân sách, không phải API của một thư viện cụ thể. Triển khai thực tế phải bảo đảm mọi nhánh reject đều giải phóng semaphore/tài nguyên, không đọc claims chưa xác minh để cấp quyền và không thực hiện business side effect trước khi hoàn tất xác minh.
+This pseudocode illustrates ordering and budgets, not a specific library API. Real implementations must ensure every rejection branch releases semaphores/resources, never reads unverified claims to grant privileges, and never executes business side effects prior to complete verification.
 
-## 18. Ví dụ cấu hình giới hạn
+## 18. Example Limits Configuration
 
-Ví dụ dưới đây minh họa cách gom policy vào một cấu hình có version. Các con số chỉ là giá trị khởi đầu để thử nghiệm; cần điều chỉnh theo token profile, HTTP stack, traffic và benchmark của hệ thống.
+The example below illustrates consolidating policies into a versioned configuration. Numbers are starting baselines for testing; tune for your token profiles, HTTP stack, traffic, and system benchmarks.
 
 ~~~yaml
 limits:
@@ -565,190 +565,190 @@ limits:
     max_queue_wait_ms: 20
 ~~~
 
-Không sao chép nguyên các con số này vào production mà không đo tải và xác nhận tương thích. Ví dụ, tổng request header phải đủ chỗ cho các header hợp lệ khác; max token bytes phải phù hợp với mọi issuer/client; crypto deadline phải dựa trên phần cứng và thuật toán thực tế.
+Do not copy these values directly to production without load testing and compatibility checks. For instance, total request headers must leave headroom for legitimate headers; max token bytes must fit all issuers/clients; crypto deadlines must reflect real hardware and algorithms.
 
-Giữ policy có version và triển khai đồng nhất ở ingress, gateway và verifier. Nếu cần khác nhau giữa các profile, khai báo profile rõ ràng thay vì để từng service tự đặt ngưỡng không kiểm soát.
+Keep policies versioned and deployed consistently at ingress, gateway, and verifiers. If different profiles require distinct limits, declare profiles explicitly rather than letting individual services invent ad-hoc thresholds.
 
-## 19. Quan sát hiệu năng và giới hạn
+## 19. Observing Performance and Limits
 
-Theo dõi cả lưu lượng, chi phí và kết quả từ chối:
+Monitor traffic, cost, and rejection outcomes:
 
-**Kích thước và parser**
+**Size and parser**
 
-- Phân bố kích thước JWT theo profile (p50, p95, p99, max).
-- Số request bị từ chối do HTTP header, token bytes, segment hoặc JSON limits.
-- Parse latency và decoded bytes.
-- Tỷ lệ token có claims lớn hoặc schema bất thường.
+- JWT size distribution per profile (p50, p95, p99, max).
+- Rejections due to HTTP header, token bytes, segment, or JSON limits.
+- Parse latency and decoded bytes.
+- Share of tokens with oversized claims or abnormal schemas.
 
-**Rate và concurrency**
+**Rate and concurrency**
 
-- Request rate theo route và nhóm client.
-- Số request đang chạy, queue depth và queue wait.
-- Tỷ lệ 429/503 và số lần shed load.
-- Tỷ lệ retry và timeout.
+- Request rate by route and client group.
+- Active in-flight requests, queue depth, and queue wait.
+- 429/503 rates and load-shedding counts.
+- Retry and timeout rates.
 
-**Key lookup và crypto**
+**Key lookup and crypto**
 
-- Key cache hit/miss.
-- JWKS refresh count, latency, failure và response size.
-- Candidate key count và unknown key rate.
-- Signature verification count/latency theo algorithm.
-- JWE decrypt/key unwrap count/latency.
-- CPU time, memory và crypto worker saturation.
+- Key cache hits/misses.
+- JWKS refresh counts, latency, failures, and response sizes.
+- Candidate key counts and unknown-key rates.
+- Signature verification counts/latency by algorithm.
+- JWE decryption/key-unwrap counts/latency.
+- CPU time, memory, and crypto worker saturation.
 
-Không dùng raw JWT, access token, key ID tùy ý, subject hoặc IP làm metric label có cardinality cao. Dùng token profile, algorithm, reason code và nhóm route đã chuẩn hóa. Log chi tiết phải được giới hạn, phân quyền và không chứa credential.
+Never use raw JWTs, access tokens, arbitrary key IDs, subjects, or IPs as high-cardinality metric labels. Use token profile, algorithm, reason code, and normalized route groups. Detailed logs must be bounded, access-controlled, and credential-free.
 
-## 20. Kiểm thử tải và kiểm thử giới hạn
+## 20. Load Testing and Limit Testing
 
-Kiểm thử phải chứng minh cả request hợp lệ được xử lý lẫn request vượt ngưỡng bị chặn trước khi tiêu tốn tài nguyên lớn.
+Testing must prove both that legitimate requests succeed and that over-limit requests are blocked before consuming significant resources.
 
-### 20.1. Size boundary tests
+### 20.1. Size Boundary Tests
 
-- Token có kích thước ngay dưới giới hạn.
-- Token đúng bằng giới hạn.
-- Token vượt một byte.
-- Header segment hoặc payload segment vượt giới hạn riêng.
-- Base64url segment decode ra kích thước vượt giới hạn.
-- JSON depth, member count, array count và string length ở ranh giới.
-- JWE plaintext sau giải mã hoặc giải nén vượt giới hạn.
+- Token immediately below the limit.
+- Token exactly at the limit.
+- Token one byte over the limit.
+- Header or payload segment exceeding its individual limit.
+- Base64url segment decoding to a size over the limit.
+- JSON depth, member count, array count, and string length at boundaries.
+- JWE plaintext after decryption or decompression exceeding limits.
 
-Ghi rõ boundary semantics: giới hạn thường cho phép giá trị bằng ngưỡng và từ chối khi lớn hơn, nhưng phải nhất quán giữa mọi tầng.
+Document boundary semantics clearly: limits usually allow values equal to the threshold and reject strictly greater values, and must behave consistently across all layers.
 
-### 20.2. Rate và concurrency tests
+### 20.2. Rate and Concurrency Tests
 
-- Traffic bình thường, burst ngắn và sustained overload.
-- Nhiều client cùng NAT.
-- Một client gửi request vượt quota.
-- Attacker phân tán request qua nhiều nguồn.
-- Crypto verification chậm làm tăng inflight count.
-- Queue đầy và timeout xảy ra đồng thời.
-- Rate limiter hoặc distributed store bị lỗi.
+- Normal traffic, short bursts, and sustained overload.
+- Multiple clients behind shared NAT.
+- A single client exceeding quota.
+- Attackers distributing requests across many sources.
+- Slow crypto verification inflating in-flight counts.
+- Simultaneous queue saturation and timeouts.
+- Rate limiter or distributed store failures.
 
-Đo throughput, p95/p99 latency, CPU, memory, queue depth và tỷ lệ reject. Xác nhận service vẫn phục hồi sau burst và không tiếp tục giữ queue cũ.
+Measure throughput, p95/p99 latency, CPU, memory, queue depth, and rejection rates. Verify the service recovers cleanly after bursts without retaining stale queues.
 
-### 20.3. Verification-attempt tests
+### 20.3. Verification-Attempt Tests
 
-- Key ID hợp lệ có đúng một candidate.
-- Unknown key chỉ kích hoạt số lần JWKS refresh đã định.
-- Nhiều key cùng khớp gây reject thay vì thử lần lượt.
-- Algorithm ngoài allowlist bị từ chối trước crypto.
-- JWE có recipient hoặc nested depth vượt giới hạn bị từ chối.
-- Chữ ký sai không kích hoạt retry verify.
-- Một request không vượt crypto work budget.
+- Valid key ID yields exactly one candidate.
+- Unknown key triggers at most the configured JWKS refresh count.
+- Multiple matching keys cause rejection rather than sequential trial.
+- Disallowed algorithm is rejected prior to crypto.
+- JWE exceeding recipient or nesting depth limits is rejected.
+- Invalid signature triggers no verification retry.
+- Single request never exceeds its crypto work budget.
 
-### 20.4. Negative side-effect tests
+### 20.4. Negative Side-Effect Tests
 
-Xác nhận request bị từ chối do size/rate/verification limit không tạo đơn hàng, không cập nhật dữ liệu, không gửi email hoặc không thực hiện thao tác nghiệp vụ. Kiểm tra cả log và downstream calls để phát hiện side effect xảy ra trước bước reject.
+Confirm requests rejected for size/rate/verification limits do not create orders, mutate records, send emails, or execute business actions. Check logs and downstream calls for any side effect occurring prior to rejection.
 
-## 21. Triển khai và thay đổi giới hạn an toàn
+## 21. Rolling Out and Changing Limits Safely
 
-Giới hạn quá chặt có thể gây outage; giới hạn quá rộng có thể không bảo vệ được hệ thống. Thay đổi policy nên được triển khai có quan sát:
+Overly tight limits can cause outages; overly loose limits fail to protect the system. Roll out policy changes observably:
 
-1. Thu thập baseline kích thước token, request rate và verify latency.
-2. Xác định client/profile hợp lệ có giá trị lớn nhất và lý do.
-3. Thử policy mới ở staging với proxy và gateway giống production.
-4. Chạy shadow measurement hoặc cảnh báo khi request gần ngưỡng trước khi enforce nếu kiến trúc cho phép.
-5. Triển khai theo nhóm nhỏ/canary.
-6. Theo dõi reject rate, latency, support errors và dependency load.
-7. Có rollback về policy version trước nếu xuất hiện lỗi tương thích.
-8. Thông báo cho issuer/client khi giới hạn ảnh hưởng đến contract.
+1. Collect baselines for token size, request rates, and verification latency.
+2. Identify legitimate clients/profiles with the largest values and understand why.
+3. Test the new policy in staging with production-like proxies and gateways.
+4. Run shadow measurement or warnings when requests approach thresholds prior to enforcement where architecture permits.
+5. Roll out via small groups/canary.
+6. Monitor rejection rates, latency, support errors, and dependency load.
+7. Maintain rollback to the previous policy version if compatibility issues emerge.
+8. Notify issuers/clients when limits affect API contracts.
 
-Không tự động tăng giới hạn sau mỗi đợt reject. Trước hết xác định đó là client hợp lệ có nhu cầu thực hay dấu hiệu tấn công/claims phình to.
+Never automatically raise limits after every wave of rejections. First determine whether it reflects genuine legitimate client need or an attack/claim bloat.
 
-## 22. Xử lý khi hệ thống quá tải
+## 22. Handling System Overload
 
-Khi verifier hoặc dependency quá tải:
+When verifiers or dependencies are overloaded:
 
-- Từ chối sớm request mới khi đã hết admission capacity.
-- Giữ queue có giới hạn và deadline ngắn.
-- Dùng circuit breaker cho JWKS/database/KMS khi dependency lỗi kéo dài.
-- Gộp refresh đồng thời theo issuer.
-- Tránh retry storm và tránh gọi dependency cho từng request lỗi.
-- Ưu tiên duy trì các endpoint cần thiết theo policy vận hành.
-- Trả 429 khi quota của caller bị vượt; trả 503 khi service không thể nhận thêm công việc.
-- Phát cảnh báo theo saturation và error budget, không chỉ theo CPU.
+- Reject new requests early once admission capacity is exhausted.
+- Keep queues bounded with tight deadlines.
+- Apply circuit breakers to JWKS/database/KMS during prolonged dependency errors.
+- Coalesce concurrent refreshes per issuer.
+- Avoid retry storms and avoid calling dependencies on every failing request.
+- Prioritize keeping critical endpoints operational per operations policy.
+- Return `429` when caller quota is exceeded; return `503` when the service cannot accept additional work.
+- Alert on saturation and error budgets, not CPU alone.
 
-### 22.1. Rate limiter phụ thuộc vào datastore
+### 22.1. Rate Limiters Dependent on Datastores
 
-Nếu distributed rate-limit store bị lỗi, cần có policy fallback được định trước. Một số endpoint rủi ro cao có thể fail closed; endpoint ít nhạy cảm có thể dùng local conservative limit trong thời gian ngắn. Không mặc định fail open cho mọi route vì điều đó có thể biến sự cố của limiter thành cửa mở cho DoS.
+If a distributed rate-limit store fails, apply a predefined fallback policy. High-risk endpoints may fail closed; lower-sensitivity endpoints may briefly fall back to conservative local limits. Never default to fail-open across all routes, as that turns a limiter outage into an open door for DoS.
 
-Fallback phải có thời hạn, metrics và cảnh báo. Khi datastore phục hồi, tránh đồng bộ lại state theo cách tạo burst hoặc deadlock.
+Fallbacks must be time-bounded, metered, and alerted. Upon datastore recovery, avoid resynchronizing state in ways that cause bursts or deadlocks.
 
-## 23. Những anti-pattern cần tránh
+## 23. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-Pattern | Consequence | Mitigation |
 | --- | --- | --- |
-| Không giới hạn tổng token bytes | Memory/CPU tăng theo input attacker | Reject trước decode khi vượt profile limit |
-| Chỉ giới hạn HTTP body, bỏ qua header | Authorization/Cookie header có thể quá lớn | Giới hạn tổng headers và từng field |
-| Parse/decode rồi mới kiểm tra size | Cấp phát memory trước khi reject | Pre-check bytes và decoded-size bound |
-| Nhúng toàn bộ profile/permission vào JWT | Token lớn và claims phình theo thời gian | Data minimization và claim schema |
-| Rate limit chỉ theo IP | NAT false positive và distributed bypass | Kết hợp global, route, client và authenticated identity |
-| Dùng sub chưa xác minh làm quota key | Attacker tự chọn quota identity | Chỉ dùng network context trước verify |
-| Thử mọi key/algorithm đến khi thành công | CPU exhaustion và key confusion | Allowlist, exact lookup, một candidate |
-| Unknown kid kích hoạt JWKS fetch mỗi request | Network/CPU exhaustion | Single-flight, cooldown và negative cache |
-| Retry vô hạn khi dependency lỗi | Retry storm và queue tăng | Deadline, backoff, jitter và max attempts |
-| Queue không giới hạn | Memory tăng và latency không kiểm soát | Bounded queue, concurrency gate và shed load |
-| Cache key chỉ theo kid | Cross-issuer collision | Cache namespace theo trusted issuer/key set |
-| Cache key hoặc verify result quá lâu | Key revoke/policy change không có hiệu lực | TTL bound và invalidation policy |
-| Nới ngưỡng để xử lý token phình to | Mở rộng chi phí trên mọi request | Sửa issuer claims và profile |
-| Ghi toàn bộ JWT khi lỗi | Credential leakage và log amplification | Log reason code, request ID và metadata an toàn |
+| Unbounded total token bytes | Memory/CPU scales with attacker input | Reject before decoding when profile limits are exceeded |
+| Limiting HTTP body only, ignoring headers | Authorization/Cookie headers can grow arbitrarily | Limit total headers and individual fields |
+| Parsing/decoding before size checks | Allocates memory before rejection | Pre-check byte length and decoded-size bounds |
+| Embedding full profile/permissions in JWT | Large tokens and creeping claim bloat | Data minimization and strict claim schemas |
+| Rate limiting solely by IP | NAT false positives and distributed bypass | Combine global, route, client, and authenticated identity |
+| Using unverified `sub` as quota key | Attackers pick arbitrary quota identities | Use only network context prior to verification |
+| Trying every key/algorithm until one passes | CPU exhaustion and key confusion | Allowlist, exact lookup, single candidate |
+| Unknown `kid` fetches JWKS every request | Network/CPU exhaustion | Single-flight, cooldown, and negative caching |
+| Unlimited retries on dependency errors | Retry storms and growing queues | Deadlines, backoff, jitter, and max attempts |
+| Unbounded queues | Memory growth and runaway latency | Bounded queues, concurrency gates, and load shedding |
+| Cache keyed by `kid` alone | Cross-issuer collisions | Namespace caches by trusted issuer/key set |
+| Caching keys or verify results too long | Key revocations/policy changes fail to take effect | Upper TTL bounds and invalidation policies |
+| Raising limits to accommodate bloated tokens | Spreads cost across every request | Fix issuer claims and profiles |
+| Logging full JWTs on error | Credential leakage and log amplification | Log reason code, request ID, and safe metadata |
 
-## 24. Checklist giới hạn và vận hành
+## 24. Limits and Operations Checklist
 
-**Kích thước**
+**Size**
 
-- [ ] Có giới hạn tổng request headers và từng header field.
-- [ ] Có giới hạn tổng compact JWT bytes.
-- [ ] Có giới hạn từng segment và decoded header/payload.
-- [ ] JSON parser có depth, member, array và string limits.
-- [ ] Có giới hạn JWE plaintext, decompression và nested depth nếu hỗ trợ.
-- [ ] Giới hạn được đồng bộ giữa ingress, gateway và resource server.
+- [ ] Limits enforced on total request headers and individual header fields.
+- [ ] Limit enforced on total compact JWT bytes.
+- [ ] Limits enforced on individual segments and decoded headers/payloads.
+- [ ] JSON parser enforces depth, member, array, and string limits.
+- [ ] Limits set on JWE plaintext, decompression, and nesting depth if supported.
+- [ ] Limits synchronized across ingress, gateway, and resource servers.
 
-**Rate và concurrency**
+**Rate and Concurrency**
 
-- [ ] Có global và per-route rate limit.
-- [ ] Có per-client/tenant limit sau khi identity được xác minh.
-- [ ] Pre-auth limit không tin claims từ JWT chưa xác minh.
-- [ ] Có concurrency gate, bounded queue và shed-load policy.
-- [ ] Rate limiter có fallback policy và metrics khi datastore lỗi.
+- [ ] Global and per-route rate limits active.
+- [ ] Per-client/tenant limits enforced after identity verification.
+- [ ] Pre-auth limits never trust claims from unverified JWTs.
+- [ ] Concurrency gate, bounded queue, and load-shedding policy active.
+- [ ] Rate limiter has fallback policy and metrics when datastore fails.
 
-**Verification attempts**
+**Verification Attempts**
 
-- [ ] Thuật toán nằm trong allowlist.
-- [ ] Key lookup nằm trong trusted issuer/key set.
-- [ ] Candidate key count được giới hạn và ambiguity bị reject.
-- [ ] Không thử lần lượt mọi key hoặc algorithm.
-- [ ] JWKS refresh có single-flight, cooldown, timeout và response-size limit.
-- [ ] Retry có deadline, backoff, jitter và maximum attempts.
-- [ ] JWE recipient/decrypt và nested processing có work budget.
+- [ ] Algorithms restricted to an allowlist.
+- [ ] Key lookup scoped to trusted issuer/key set.
+- [ ] Candidate key count bounded and ambiguity rejected.
+- [ ] No sequential trial across all keys or algorithms.
+- [ ] JWKS refresh enforces single-flight, cooldown, timeout, and response-size limits.
+- [ ] Retries enforce deadline, backoff, jitter, and maximum attempts.
+- [ ] JWE recipient/decrypt and nested processing have a work budget.
 
-**Cache và quan sát**
+**Caching and Observability**
 
-- [ ] Cache key bao gồm issuer/profile/key-set context.
-- [ ] Cache lifetime có upper bound và revoke/invalidation strategy.
-- [ ] Metrics có size, rate, concurrency, key lookup, crypto latency và reject reason.
-- [ ] Không log JWT, secret hoặc dùng raw token/subject làm metric label.
-- [ ] Có cảnh báo cho unknown-kid flood, JWKS refresh spike và saturation.
+- [ ] Cache keys include issuer/profile/key-set context.
+- [ ] Cache lifetimes have an upper bound and revocation/invalidation strategy.
+- [ ] Metrics track size, rate, concurrency, key lookup, crypto latency, and reject reasons.
+- [ ] No logging of JWTs, secrets, or using raw tokens/subjects as metric labels.
+- [ ] Alerts configured for unknown-kid floods, JWKS refresh spikes, and saturation.
 
-**Kiểm thử và thay đổi**
+**Testing and Change Management**
 
-- [ ] Có test ngay dưới, bằng và vượt mỗi size boundary.
-- [ ] Có burst, sustained load, distributed traffic và queue-full tests.
-- [ ] Có test số candidate key, refresh count và crypto budget.
-- [ ] Request bị reject không gây business side effect.
-- [ ] Có canary, rollback và versioning cho limit policy.
+- [ ] Tests cover just below, at, and above every size boundary.
+- [ ] Burst, sustained load, distributed traffic, and queue-full tests executed.
+- [ ] Tests cover candidate key count, refresh count, and crypto budgets.
+- [ ] Rejected requests produce zero business side effects.
+- [ ] Canary, rollback, and versioning established for limit policies.
 
-## 25. Tài liệu chuẩn tham khảo
+## 25. Reference Standards
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS và xác minh chữ ký.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE, authenticated decryption và các bước xử lý.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và key selection metadata.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE và yêu cầu tham số.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và serialization.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm allowlist, validation và phòng token confusion.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status, request semantics và Content Too Large.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): 429 Too Many Requests và 431 Request Header Fields Too Large.
-- [OWASP API4:2023 — Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): giới hạn tài nguyên API, request và chi phí xử lý.
-- [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): kiểm soát tài nguyên và giảm thiểu DoS.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure and signature verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE, authenticated decryption, and processing steps.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key selection metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and parameter requirements.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and serialization.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm allowlists, validation, and preventing token confusion.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP statuses, request semantics, and Content Too Large.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): 429 Too Many Requests and 431 Request Header Fields Too Large.
+- [OWASP API4:2023 — Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): API resource limits, requests, and processing costs.
+- [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource controls and DoS mitigation.
 
-**Ghi nhớ:** giới hạn kích thước chặn input lớn; rate limit kiểm soát tốc độ; concurrency và verification budget giới hạn công việc đang chạy trên mỗi request. Hãy đặt giới hạn trước bước tốn tài nguyên, ràng buộc key lookup với trust configuration, giới hạn JWKS refresh/retry, đo trên toàn đường đi và kiểm thử boundary cùng tình huống quá tải.
+**Key takeaway:** size limits block oversized inputs; rate limits control arrival speed; concurrency and verification budgets cap in-flight work per request. Enforce limits before expensive operations, bind key lookups to trust configurations, cap JWKS refreshes/retries, measure end-to-end, and test both boundaries and overload conditions.

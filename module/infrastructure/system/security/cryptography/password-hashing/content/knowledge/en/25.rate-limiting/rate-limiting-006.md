@@ -1,230 +1,230 @@
-# Captcha và challenge trong bảo vệ luồng đăng nhập
+# CAPTCHA and Challenges in Login Flow Protection
 
-## 1. Bài toán: có password hashing tốt nhưng API vẫn có thể bị thử đoán
+## 1. The Problem: Strong Password Hashing Alone Does Not Stop API Guessing
 
-Một ứng dụng có thể lưu mật khẩu bằng **Argon2id**, **bcrypt**, **scrypt** hoặc **PBKDF2** với salt riêng và chi phí tính toán phù hợp, nhưng kẻ tấn công vẫn có thể gửi rất nhiều yêu cầu đăng nhập **trực tuyến**. Nếu người dùng tái sử dụng một mật khẩu bị lộ, kẻ tấn công thậm chí không cần phá hash mà chỉ thử chính mật khẩu đó qua API.
+An application may store passwords using **Argon2id**, **bcrypt**, **scrypt**, or **PBKDF2** with unique salts and appropriate computational cost, yet attackers can still send huge volumes of **online** login requests. If a user reuses a leaked password, the attacker does not even have to crack the hash—they simply submit that password directly through the API.
 
-**CAPTCHA** và các loại **challenge** là biện pháp bổ sung để phân biệt, làm chậm hoặc tăng công sức đối với lưu lượng tự động có dấu hiệu lạm dụng. Trong chương **Rate limiting** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chúng phải được đặt cạnh các lớp kiểm soát khác: giới hạn tốc độ, hạn chế số tác vụ KDF đồng thời, theo dõi rủi ro, xác thực mạnh và bảo vệ phiên.
+**CAPTCHA** and other **challenge** mechanisms add an extra step to distinguish, slow down, or raise the effort required for automated traffic exhibiting signs of abuse. Within the **Rate limiting** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, they belong alongside other control layers: rate limiting, concurrent KDF task caps, risk monitoring, strong authentication, and session protection.
 
-Giả sử một bot gửi hàng nghìn lần thử đăng nhập từ nhiều địa chỉ mạng. **Rate limiting** giới hạn khối lượng theo các khóa nhận diện; **challenge** có thể đòi thêm một bước trước khi cho thực hiện thao tác tốn CPU hoặc nhạy cảm. Tuy nhiên, một CAPTCHA bị giải hoặc vượt qua **không chứng minh người gửi là người dùng hợp lệ**, cũng không có nghĩa mật khẩu được cung cấp là đúng.
+Suppose a bot sends thousands of login attempts across many network addresses. **Rate limiting** caps volume against identifying keys; a **challenge** can require an additional step before executing CPU-intensive or sensitive actions. However, a solved or passed CAPTCHA **does not prove the sender is a legitimate user**, nor does it mean the supplied password is correct.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt CAPTCHA, challenge theo rủi ro, MFA và rate limiting, nêu đúng mục tiêu của từng lớp.
-2. Lập mô hình các mối đe dọa **brute force, password spraying, credential stuffing, account enumeration và DoS** tại login.
-3. Thiết kế chính sách **chỉ thách thức khi cần**, tránh gây bất lợi không cần thiết cho người dùng hợp lệ.
-4. Xác minh challenge **ở phía server**, kiểm tra thời hạn, mục đích, origin và chống phát lại theo khả năng provider.
-5. Tích hợp bước challenge mà không cho client tự quyết định kết quả hoặc bỏ qua nhánh bảo vệ.
-6. Đánh giá khả năng tiếp cận, quyền riêng tư, tỷ lệ chặn nhầm, chi phí vận hành và sự cố phụ thuộc nhà cung cấp.
-7. Viết kiểm thử end-to-end và theo dõi hiệu quả bằng metrics, audit event an toàn.
+1. Distinguish CAPTCHA, risk-based challenges, MFA, and rate limiting, stating the exact role of each layer.
+2. Model **brute force, password spraying, credential stuffing, account enumeration, and DoS** threats at login.
+3. Design policies that **challenge only when warranted**, avoiding unnecessary harm to legitimate users.
+4. Verify challenges **server-side**, validating expiration, purpose, origin, and replay resistance within provider capabilities.
+5. Integrate the challenge step without letting clients decide outcomes or bypass defense branches.
+6. Evaluate accessibility, privacy, false-block rates, operational costs, and provider-dependency failures.
+7. Write end-to-end tests and monitor effectiveness with safe metrics and audit events.
 
-> **Nguyên tắc chính:** CAPTCHA không thay thế **password KDF**, **rate limiting**, **MFA**, giới hạn tải hoặc bảo vệ session. Nó là một **tín hiệu/bước giảm lạm dụng**, không phải bằng chứng danh tính.
+> **Core Principle:** CAPTCHA does not replace a **password KDF**, **rate limiting**, **MFA**, load limits, or session protection. It is an **anti-abuse signal/friction step**, not proof of identity.
 
-## 2. Threat model: CAPTCHA/challenge đang chống điều gì?
+## 2. Threat Model: What Do CAPTCHAs and Challenges Mitigate?
 
-| Mối đe dọa | Hành vi đối phương | Challenge có thể giúp | Không tự giải quyết được |
+| Threat | Adversary Behavior | How Challenges Help | What They Cannot Solve Alone |
 | --- | --- | --- | --- |
-| **Online brute force** | Liên tục thử mật khẩu cho một tài khoản | Tăng chi phí tương tác của luồng đáng ngờ | Mật khẩu yếu, giới hạn tốc độ và khả năng chịu tải |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên nhiều tài khoản | Cản trở một phần lưu lượng tự động | Phân tán trên nhiều IP/thiết bị và enumeration |
-| **Credential stuffing** | Dùng cặp user/password đã lộ | Có thể giảm tốc độ chiến dịch tự động | Kẻ có mật khẩu đúng vẫn có thể vượt CAPTCHA; cần MFA/passkeys |
-| **Account enumeration** | Dò identifier có tồn tại hay không | Giới hạn khối lượng tra cứu | Thông báo, mã lỗi và độ trễ khác nhau vẫn có thể làm lộ trạng thái |
-| **DoS vào KDF** | Gửi lượng lớn request khiến CPU/RAM cạn | Có thể chặn trước bước tính KDF đối với traffic đáng ngờ | Cần concurrency limit, queue/backpressure và rate limiting |
-| **Spam reset/OTP** | Yêu cầu gửi nhiều mã/email đến nạn nhân | Thêm ma sát cho form công khai | Không thay cooldown, quota gửi và chống abuse theo đích |
-| **Bot tạo tài khoản** | Tự động đăng ký hàng loạt | Hạn chế phần mềm tự động đơn giản | Không chứng minh danh tính hoặc ngăn tài khoản giả do người thật tạo |
+| **Online brute force** | Repeatedly guessing passwords for one account | Increases interaction cost for suspicious flows | Weak passwords, rate limits, and capacity resilience |
+| **Password spraying** | Trying a few common passwords across many accounts | Blocks some portion of automated traffic | Distributed IPs/devices and enumeration |
+| **Credential stuffing** | Testing leaked user/password pairs | Can slow down automated campaigns | Attackers with valid passwords can still solve/bypass CAPTCHA; requires MFA/passkeys |
+| **Account enumeration** | Probing whether identifiers exist | Caps bulk lookup throughput | Differing messages, error codes, and latency can still leak state |
+| **KDF DoS** | Flooding requests to exhaust CPU/RAM | Can block suspicious traffic before KDF execution | Needs concurrency limits, queues/backpressure, and rate limiting |
+| **Reset/OTP spam** | Requesting many codes/emails to harass a victim | Adds friction to public forms | Does not replace cooldowns, send quotas, and per-target anti-abuse |
+| **Automated account creation** | Bulk automated signups | Deters simple automation scripts | Does not verify identity or stop human-created fake accounts |
 
-CAPTCHA là biện pháp chống **tự động hóa** ở mức nhất định, không nhất thiết chống được bot tinh vi, người giải thuê, trình duyệt bị điều khiển hoặc nguồn đã bị xâm nhập. Không thiết kế chính sách với giả định “đã vượt CAPTCHA thì request hoàn toàn đáng tin”.
+CAPTCHA mitigates **automation** up to a point; it does not reliably stop sophisticated bots, paid human solvers, driven browsers, or compromised hosts. Never design a policy assuming "once CAPTCHA is passed, the request is fully trustworthy."
 
-**Phân biệt hai môi trường tấn công:**
+**Distinguish two attack environments:**
 
-- **Đoán ngoại tuyến:** kẻ tấn công đã có password hash, salt và cost từ DB bị lộ; họ thử mật khẩu trên máy riêng. Không có login request để challenge. Cần KDF có cost phù hợp, salt riêng, mật khẩu khó đoán và bảo vệ DB/backup.
-- **Đoán trực tuyến:** kẻ tấn công đi qua API của ứng dụng; rate limiter, challenge, MFA và giám sát có cơ hội can thiệp. Nhưng chính API cũng phải tránh bị biến thành công cụ DoS.
+- **Offline guessing:** The attacker already has password hashes, salts, and costs from a breached DB; they test passwords on private hardware. There are no login requests to challenge. Defense requires an appropriately tuned KDF, unique salts, hard-to-guess passwords, and DB/backup security.
+- **Online guessing:** The attacker goes through the application's API; rate limiters, challenges, MFA, and monitoring can intervene. At the same time, the API itself must not become a DoS amplification target.
 
-## 3. CAPTCHA, challenge, rate limiting và MFA khác nhau như thế nào?
+## 3. How Do CAPTCHA, Challenges, Rate Limiting, and MFA Differ?
 
-| Cơ chế | Câu hỏi cần trả lời | Trạng thái có thể kết luận | Giới hạn quan trọng |
+| Mechanism | Question It Answers | What State Can Be Concluded | Key Limitation |
 | --- | --- | --- | --- |
-| **Rate limiting** | “Nguồn/đối tượng này còn được phép gửi bao nhiêu request?” | Cho phép, trì hoãn hoặc từ chối theo quota | Một khóa IP không đủ khi bot phân tán hoặc dùng NAT |
-| **CAPTCHA** | “Request có tín hiệu giống thao tác của người hơn bot không?” | Challenge được giải hoặc risk signal đạt ngưỡng | Không xác minh danh tính hay bí mật mật khẩu |
-| **Adaptive challenge** | “Có cần thêm bước dựa trên rủi ro của flow này?” | Bổ sung thao tác được yêu cầu/hoàn thành | Quy tắc và dữ liệu rủi ro có thể sai, gây false positive |
-| **MFA / passkey** | “Người này có kiểm soát yếu tố xác thực được đăng ký không?” | Một hay nhiều yếu tố được xác minh | Phải thực hiện đúng protocol, chống phishing/replay |
-| **Password KDF verify** | “Mật khẩu nhập có khớp verifier đã lưu không?” | Mật khẩu khớp/không khớp | Không chứng minh request không phải bot hoặc account chưa bị chiếm |
-| **Device attestation** | “Client có đáp ứng một số thuộc tính thiết bị/app không?” | Tín hiệu về môi trường client | Không luôn khả dụng, có thể bị bypass và ảnh hưởng quyền riêng tư |
+| **Rate limiting** | "How many requests is this source/subject still allowed to send?" | Allowed, delayed, or denied per quota | IP-only keys fall short under distributed bots or NAT |
+| **CAPTCHA** | "Does this request look more like human interaction than a bot?" | Challenge solved or risk signal meets threshold | Does not verify identity or password secrecy |
+| **Adaptive challenge** | "Does this flow's risk require an extra step?" | Additional step requested/completed | Rules and risk data can err, causing false positives |
+| **MFA / passkey** | "Does this person control a registered authentication factor?" | One or more factors verified | Must implement protocol correctly and resist phishing/replay |
+| **Password KDF verify** | "Does the input password match the stored verifier?" | Password matches / does not match | Does not prove request isn't a bot or account isn't compromised |
+| **Device attestation** | "Does the client meet expected device/app properties?" | Signal about the client environment | Not always available, can be bypassed, carries privacy implications |
 
-### 3.1. Các loại challenge phổ biến
+### 3.1. Common Challenge Types
 
-1. **Visual CAPTCHA:** nhận diện hình, chọn đối tượng, ghép hình hoặc giải tác vụ trực quan; có chi phí tiếp cận và có thể bị công cụ tự động vượt qua.
-2. **Audio/accessible alternatives:** cung cấp cách hoàn thành không phụ thuộc hình ảnh; vẫn cần đánh giá khả năng sử dụng thực tế.
-3. **Background risk challenge:** nhà cung cấp đánh giá tín hiệu trình duyệt, mạng hoặc hành vi, có thể không yêu cầu người dùng thao tác. Kết quả là **tín hiệu xác suất**, không phải quyết định xác thực cuối cùng.
-4. **Proof-of-work/client computation:** buộc client thực hiện tính toán; có thể làm khó automation đơn giản nhưng bất lợi cho thiết bị yếu, pin và người dùng mạng chậm.
-5. **Step-up authentication:** yêu cầu thêm một yếu tố đã đăng ký hoặc phương thức có assurance cao hơn. Đây là **xác thực tăng cường**, không nên gọi đơn giản là CAPTCHA.
-6. **Cooldown/interactive retry:** trì hoãn có kiểm soát hoặc yêu cầu người dùng chủ động thử lại. Đây là cơ chế điều tiết, không phải bằng chứng “người thật”.
+1. **Visual CAPTCHA:** Image recognition, object selection, puzzle sliding, or visual tasks; carries accessibility costs and can be defeated by automated solvers.
+2. **Audio/accessible alternatives:** Non-visual completion paths; real-world usability must still be tested.
+3. **Background risk challenge:** Provider evaluates browser, network, or behavioral signals, potentially without user interaction. Results are **probabilistic signals**, not final auth decisions.
+4. **Proof-of-work / client computation:** Forces client-side computation; slows simple automation yet penalizes low-power devices, battery life, and slow networks.
+5. **Step-up authentication:** Requests another enrolled factor or higher-assurance method. This is **stronger authentication**, not merely a CAPTCHA.
+6. **Cooldown / interactive retry:** Controlled delay or requiring deliberate user retry. This is throttling, not proof of "humanity."
 
-Một sản phẩm có thể phối hợp nhiều loại, nhưng cần tránh chồng quá nhiều lớp gây vòng lặp challenge vô hạn. Chọn **mức ma sát tối thiểu đáp ứng rủi ro** và có đường hỗ trợ an toàn.
+A product may combine multiple mechanisms while avoiding stacked challenge loops. Pick the **minimum friction commensurate with risk** and provide safe support paths.
 
-## 4. Dùng challenge theo rủi ro, không bắt mọi người giải liên tục
+## 4. Challenge Based on Risk—Do Not Force Everyone Through Constant Prompts
 
-Đặt CAPTCHA cho mọi lượt đăng nhập có thể làm giảm bot đơn giản nhưng cũng gây phiền, đặc biệt với người dùng có khuyết tật, kết nối yếu, trình duyệt riêng tư hoặc thiết bị cũ. Chính sách tốt thường kết hợp tín hiệu để quyết định **không thách thức / thách thức / chặn hoặc điều tiết**.
+Putting a CAPTCHA on every login deters basic bots yet frustrates legitimate users—especially people with disabilities, slow connections, privacy-hardened browsers, or older devices. Good policies combine signals to choose between **no challenge / challenge / block or throttle**.
 
-### 4.1. Các tín hiệu được cân nhắc
+### 4.1. Signals to Consider
 
-| Nhóm tín hiệu | Ví dụ | Cách diễn giải thận trọng |
+| Signal Category | Examples | Careful Interpretation |
 | --- | --- | --- |
-| Lưu lượng theo nguồn | Tần suất request, lượng identifier khác nhau, tỷ lệ lỗi | NAT/VPN/proxy có thể dùng chung IP |
-| Lịch sử theo tài khoản | Số lần thất bại, thay đổi kênh/method bất thường | Không khóa cứng chỉ vì người khác cố ý thử sai |
-| Flow/session | Có token flow hợp lệ, cookie mới, request không theo trình tự | Cookie mất không đồng nghĩa người dùng là bot |
-| Tốc độ gửi và trình tự | Request bất thường, lặp cùng bước, nhiều form submit | Người dùng dùng autofill, trợ năng hoặc retry mạng |
-| Tín hiệu client từ provider | Risk score hoặc kết quả check có ký xác thực | Score có false positive và có thể thay đổi theo vùng/thiết bị |
-| Chính sách hạ tầng | KDF queue cao, nguy cơ DoS, cạn CPU | Cần bảo vệ tài nguyên trước khi chạy hàm hash tốn kém |
+| Source traffic | Request rate, distinct identifiers tried, error ratio | NAT/VPN/proxies can share a single IP |
+| Account history | Failure count, unusual channel/method changes | Never hard-lock solely because outsiders submit wrong guesses |
+| Flow / session | Valid flow token, fresh cookie, out-of-order requests | Missing cookies do not prove a user is a bot |
+| Submission speed & sequence | Abnormal cadence, repeating steps, multiple form submits | Users employ autofill, assistive tech, or retry on flaky networks |
+| Client signals from provider | Risk score or signed verification check | Scores have false positives and vary by region/device |
+| Infrastructure state | Deep KDF queue, DoS risk, CPU exhaustion | Protect compute resources before running expensive hashes |
 
-Không nên coi **IP địa lý, loại trình duyệt hoặc thiết bị hỗ trợ trợ năng** là bằng chứng tội lỗi. Sử dụng tín hiệu phải đáp ứng chính sách quyền riêng tư, giới hạn retention và đánh giá tác động đối với nhóm người dùng.
+Never treat **geographic IP, browser type, or assistive-technology usage** as proof of malice. Signal collection must respect privacy policies, retention limits, and impact across user groups.
 
-### 4.2. Ví dụ ma trận quyết định
+### 4.2. Example Decision Matrix
 
-Các ngưỡng bên dưới **chỉ minh họa cách tổ chức policy**, không phải cấu hình an toàn mặc định cho mọi dịch vụ.
+Thresholds below **only illustrate policy structure**; they are not safe defaults for every service.
 
-| Rủi ro/điều kiện | Hành động | Giải thích |
+| Risk / Condition | Action | Rationale |
 | --- | --- | --- |
-| Lưu lượng bình thường, chưa có tín hiệu abuse | **Cho kiểm tra mật khẩu** theo quota | Không thêm ma sát không cần thiết |
-| Một vài lần sai hoặc tín hiệu lạ mức trung bình | **Yêu cầu challenge** trước verify tiếp | Tăng chi phí tự động hóa mà không khóa tài khoản |
-| Lưu lượng dồn dập, vượt quota nghiêm trọng | **Throttle/429 hoặc từ chối tạm** | Đừng cho phép giải CAPTCHA để vô hiệu hóa hard limit |
-| User có thiết bị không thể giải CAPTCHA | **Phương án accessible hoặc bước thay thế an toàn** | Không loại trừ người dùng hợp lệ |
-| Đăng nhập có mật khẩu đúng nhưng nguy cơ chiếm tài khoản cao | **MFA/passkey step-up** | CAPTCHA không chứng minh quyền sở hữu tài khoản |
-| Provider challenge lỗi | **Degraded/fallback policy được phê duyệt** | Không mặc định “mọi request đều được thông qua” |
+| Normal traffic, no abuse signals | **Allow password check** within quota | Avoid unnecessary user friction |
+| A few failures or moderate anomaly signals | **Require challenge** before further verification | Raises automation cost without locking the account |
+| Heavy flood severely exceeding quota | **Throttle / 429 or temporary reject** | Never allow solving CAPTCHA to bypass hard limits |
+| User's device cannot solve visual CAPTCHA | **Accessible option or safe alternative step** | Do not exclude legitimate users |
+| Password valid, high account-takeover risk | **MFA / passkey step-up** | CAPTCHA does not prove account ownership |
+| Challenge provider outage | **Approved degraded / fallback policy** | Never default to "let every request through" |
 
-**Giới hạn cứng về tải phải luôn thắng.** Nếu CPU/pod đang đầy, một request mang CAPTCHA “đã giải” vẫn phải tuân theo quota, queue và năng lực KDF. Nếu không, kẻ tấn công chỉ cần qua challenge một lần rồi gửi lượng lớn công việc xác minh.
+**Hard load limits must always win.** If CPU/pods are saturated, even a request bearing a "solved" CAPTCHA must obey quotas, queues, and KDF capacity. Otherwise, an attacker solves one challenge and floods verification work.
 
-## 5. Thiết kế luồng đăng nhập có challenge
+## 5. Designing a Challenge-Aware Login Flow
 
 ```mermaid
 flowchart TD
-    A["POST /login: identifier + password qua HTTPS"] --> B["Validate kích thước/kiểu; xác định flow ID"]
-    B --> C["Rate limiter phân tán + giới hạn KDF concurrency"]
-    C --> D{"Quota còn cho phép?"}
-    D -- "Không" --> E["Throttle / 429; audit chung"]
-    D -- "Có" --> F["Risk policy quyết định challenge"]
-    F --> G{"Cần challenge?"}
-    G -- "Không" --> L["Tra tài khoản, verify mật khẩu với KDF"]
-    G -- "Có" --> H["Server yêu cầu challenge theo flow/action"]
-    H --> I["Client hoàn tất CAPTCHA / phương án thay thế"]
-    I --> J["Server gọi provider verify qua kênh bảo mật"]
-    J --> K{"Token valid, đúng action/host/flow, chưa hết hạn/phát lại?"}
-    K -- "Không" --> M["Từ chối bước challenge, kiểm soát retry"]
-    K -- "Có" --> N["Đánh dấu token/flow đã sử dụng"]
+    A["POST /login: identifier + password over HTTPS"] --> B["Validate size/types; resolve flow ID"]
+    B --> C["Distributed rate limiter + KDF concurrency cap"]
+    C --> D{"Quota remaining?"}
+    D -- "No" --> E["Throttle / 429; generic audit"]
+    D -- "Yes" --> F["Risk policy decides challenge"]
+    F --> G{"Challenge needed?"}
+    G -- "No" --> L["Look up account, verify password with KDF"]
+    G -- "Yes" --> H["Server requires challenge bound to flow/action"]
+    H --> I["Client completes CAPTCHA / accessible alternative"]
+    I --> J["Server calls provider verify over secure channel"]
+    J --> K{"Token valid, matches action/host/flow, unexpired/unreplayed?"}
+    K -- "No" --> M["Reject challenge step, bound retries"]
+    K -- "Yes" --> N["Mark token/flow as used"]
     N --> L
-    L --> O{"Mật khẩu và chính sách tài khoản hợp lệ?"}
-    O -- "Không" --> P["Lỗi chung, cập nhật giới hạn thử"]
-    O -- "Có" --> Q["MFA/step-up nếu policy yêu cầu"]
-    Q --> R["Tạo session theo chính sách và audit"]
+    L --> O{"Password and account policy valid?"}
+    O -- "No" --> P["Generic error, update attempt limits"]
+    O -- "Yes" --> Q["MFA/step-up if policy requires"]
+    Q --> R["Create session per policy and audit"]
 ```
 
-Trong sơ đồ, bước thách thức chỉ được xét **sau khi kiểm soát quota/tài nguyên ban đầu**. Tài khoản tồn tại hay không **không được tiết lộ qua văn bản challenge hay lỗi**. Việc yêu cầu challenge theo identifier cần tránh tạo kênh **account enumeration**: cùng một identifier giả có thể bị đối phương thử có chủ ý để xem khác biệt.
+In this flow, the challenge check happens **only after initial quota/resource controls**. Whether an account exists **must not leak through challenge prompts or error text**. Triggering challenges per identifier must avoid creating an **account enumeration** oracle: adversaries may deliberately probe fake identifiers to observe differences.
 
-### 5.1. Thời điểm tính toán password hash
+### 5.1. When to Compute the Password Hash
 
-Khi server đã áp dụng rate limit và đã hoàn tất challenge bắt buộc, mới nên thực hiện KDF verify tốn CPU/RAM. Ví dụ Argon2id có thể cấp hàng chục MiB RAM cho một lượt verify; nếu request tự động vượt qua lớp lọc ban đầu không bị chặn, lượng KDF đồng thời có thể vượt giới hạn.
+Perform CPU/RAM-heavy KDF verification only after enforcing rate limits and passing any required challenge. For instance, Argon2id may allocate tens of MiB of RAM per verification; if unblocked automated requests slip past initial filters, concurrent KDFs can exceed capacity.
 
-Nhưng không được dùng challenge làm lý do **bỏ qua xác minh mật khẩu, bỏ qua MFA hoặc giảm cost**. Verifier phải đọc đúng salt/thuật toán/chi phí đã lưu; nâng cost/rehash chỉ sau khi đã verify đúng và có điều kiện giao dịch an toàn.
+However, never use a challenge as an excuse to **skip password verification, skip MFA, or weaken cost**. The verifier must load the stored salt/algorithm/cost; upgrade costs via rehashing only after valid verification and under safe transactional conditions.
 
-### 5.2. Account enumeration và thông điệp lỗi
+### 5.2. Account Enumeration and Error Messages
 
-Những phản hồi như “Tài khoản này cần CAPTCHA vì đã có nhiều lần sai”, “Email chưa được đăng ký nên không cần challenge” có thể tiết lộ trạng thái tài khoản. Đối với client chưa xác thực:
+Responses like "This account requires a CAPTCHA due to too many failed attempts" or "This email is not registered, no challenge needed" leak account status. For unauthenticated clients:
 
-- Dùng **thông điệp đăng nhập thất bại trung tính** theo chính sách.
-- Không để status code, nhánh MFA, thời gian hoặc sự hiện diện challenge làm lộ trực tiếp thông tin không được phép biết.
-- Có thể yêu cầu challenge theo **flow/risk tín hiệu chung** thay vì dựa thuần vào sự tồn tại của account.
-- Kiểm thử cả identifier có và không có tài khoản; khác biệt timing có thể tồn tại ngoài text.
+- Return **neutral login failure messages** per policy.
+- Avoid letting status codes, MFA branches, timing, or challenge presence directly reveal private account state.
+- Trigger challenges based on **general flow/risk signals** rather than purely on whether an account record exists.
+- Test with both existing and non-existent identifiers; timing gaps can exist beyond response text.
 
-Không có lời hứa rằng **mọi request có thời gian phản hồi giống nhau**. Mục tiêu là giảm sự khác biệt có thể khai thác trong threat model thực tế.
+No system can promise **every request takes the exact same millisecond**. The goal is eliminating exploitable differences within your actual threat model.
 
-## 6. Challenge token là credential tạm thời, không phải “đã xác minh”
+## 6. Challenge Tokens Are Temporary Credentials, Not "Verified Status"
 
-Phần lớn CAPTCHA hiện đại trả một **opaque response token** cho client. Token đó được gửi **về server ứng dụng**, sau đó server gọi **endpoint kiểm tra của nhà cung cấp** bằng secret/cơ chế xác thực được cấp cho server. Một kết quả từ JavaScript hoặc tham số `captcha_passed=true` do client tự gửi **không đáng tin**.
+Most modern CAPTCHAs return an **opaque response token** to the client. That token is submitted **to your application server**, which then calls the **provider's verification endpoint** using a server-side secret/authentication mechanism. Client-side JavaScript results or parameters like `captcha_passed=true` sent by the client are **untrusted**.
 
-### 6.1. Các bước xác minh bắt buộc
+### 6.1. Mandatory Verification Checks
 
-1. **Bảo vệ secret:** khóa server-side verify nằm trong secret manager/vault, không đưa vào HTML/JS, app mobile hoặc log.
-2. **Chỉ gọi verify endpoint chính thức:** outbound HTTPS, TLS validation, tên host cho phép, timeout hữu hạn, không dùng URL do client cung cấp.
-3. **Kiểm tra kết quả xác minh:** không chỉ `HTTP 200`; đọc trường **success/valid** và các dữ liệu đã được provider chứng thực theo contract.
-4. **Đúng origin/hostname/site key:** chống token tạo cho một website khác được dùng lại ở dịch vụ này. Tên trường và logic tùy provider.
-5. **Đúng action:** nếu dùng action-specific token, giá trị `login` phải được server kỳ vọng; không để token ở trang công khai khác qua được login.
-6. **Đúng flow/bối cảnh:** challenge liên quan request/session/action cần được liên kết bằng trạng thái **do server phát hành**, không chỉ so string client tự gắn.
-7. **Thời hạn và chống phát lại:** tôn trọng TTL/single-use do provider quy định, bổ sung kiểm soát reuse ở phía server khi cần. Không nhận token đã dùng hoặc quá hạn.
-8. **Chính sách score:** với provider trả risk score, phải so ngưỡng **cấu hình server-side** và xử lý các trường hợp không đủ score/thiếu metadata.
-9. **Trước khi chấp nhận:** xác nhận request vẫn tuân thủ quota và concurrency limit; challenge thành công không xóa lịch sử vi phạm quota.
+1. **Protect the secret:** Keep server-side verify secrets in a secret manager/vault—never in HTML/JS, mobile apps, or logs.
+2. **Call only the official verify endpoint:** Outbound HTTPS, TLS validation, allowlisted hostname, bounded timeouts—never use client-supplied URLs.
+3. **Check the verification payload:** Do not stop at `HTTP 200`; inspect **success/valid** fields and provider-attested metadata per contract.
+4. **Verify origin/hostname/site key:** Prevents tokens minted for another site from being replayed against your service. Field names and semantics vary by provider.
+5. **Verify action:** When using action-specific tokens, ensure the server expects `login`; reject tokens minted on other public pages.
+6. **Verify flow/context:** Bind challenges to a **server-issued** request/session/action state rather than matching strings self-reported by clients.
+7. **Expiration and replay protection:** Enforce provider TTL/single-use rules and add server-side replay checks where needed. Reject expired or already-used tokens.
+8. **Score policy:** For score-returning providers, compare against **server-configured** thresholds and handle missing scores/metadata safely.
+9. **Before admitting:** Re-confirm the request still satisfies quotas and concurrency limits; solving a challenge never erases prior quota violations.
 
-Các provider có API/metadata khác nhau: không được giả định mọi dịch vụ đều trả `hostname`, `action`, `score`, `challenge_ts` hoặc định danh một lần dưới cùng tên field. Hãy **đọc tài liệu của provider thực tế** và kiểm thử cả phản hồi thiếu trường. Phần code sau mô tả contract nội bộ của ứng dụng, **không đại diện format response của một hãng cụ thể**.
+Provider APIs and metadata differ: never assume every service returns `hostname`, `action`, `score`, `challenge_ts`, or single-use IDs under identical field names. **Read your specific provider's documentation** and test missing-field responses. Code below describes internal application contracts, **not any specific vendor's wire format**.
 
-### 6.2. Kết quả verify hợp lệ nhưng vẫn phải chống reuse
+### 6.2. Valid Verification Still Requires Replay Protection
 
-Ví dụ: một challenge được hoàn tất khi người dùng mở form. Nếu app cho phép gửi cùng một token trên vô số request đăng nhập, kết quả challenge có thể biến thành “vé đi qua” để thử hàng nghìn mật khẩu.
+Example: a challenge is solved when opening a form. If the API accepts that same token across countless login requests, a single challenge becomes a "free pass" to guess thousands of passwords.
 
-Để giảm rủi ro:
+Mitigations:
 
-- Token do provider có TTL ngắn, **one-time** hoặc cơ chế chống replay theo contract cần được kích hoạt đúng.
-- Liên kết challenge với **flow ID/action** hoặc ngữ cảnh rủi ro được server quản lý, không cho người dùng đổi action/tài khoản tùy ý sau khi có token.
-- Nếu provider không thực thi one-time theo ngữ cảnh của ứng dụng, dùng **atomic claim** một dấu vết token an toàn trong kho có TTL, tránh race giữa nhiều node.
-- Sau khi check thành công, quota vẫn áp dụng; không đổi trạng thái `rate_limited` thành `unlimited`.
-- Không ghi token nguyên văn vào DB audit hoặc logs; nếu cần tạo khóa replay, dùng digest/HMAC chỉ lưu ở kho TTL bảo vệ chặt.
+- Enforce short TTLs, **one-time** provider tokens, or contract replay protections properly.
+- Bind the challenge to a server-managed **flow ID/action** or risk context so callers cannot swap actions or accounts after obtaining a token.
+- If the provider does not enforce single-use within your context, perform an **atomic claim** on a safe token digest in a TTL-backed store to avoid multi-node races.
+- After successful verification, quotas remain enforced; never turn `rate_limited` into `unlimited`.
+- Never write raw tokens to audit DBs or logs; if storing a replay key, keep only a keyed digest/HMAC inside a tightly restricted TTL store.
 
-### 6.3. Ba loại kết quả quan trọng
+### 6.3. Three Critical Verification Outcomes
 
-| Kết quả | Ý nghĩa | Xử lý |
+| Outcome | Meaning | Handling |
 | --- | --- | --- |
-| **Verified** | Nhà cung cấp xác nhận token hợp lệ theo bối cảnh và policy | Đi tiếp tới bước KDF nếu quota và risk policy vẫn cho phép |
-| **Rejected** | Token thiếu, sai, hết hạn, đã dùng hoặc không hợp lệ | Từ chối hoặc yêu cầu challenge mới có kiểm soát |
-| **Unavailable** | Timeout, lỗi mạng, provider outage, response không đáng tin | Áp dụng **fallback policy được phê duyệt**, không coi là Verified |
+| **Verified** | Provider confirms token is valid for context and policy | Proceed to KDF if quotas and risk policy still allow |
+| **Rejected** | Token missing, invalid, expired, reused, or mismatched | Reject or issue a fresh challenge with bounded retries |
+| **Unavailable** | Timeout, network error, provider outage, untrusted response | Apply **approved fallback policy**; never treat as Verified |
 
-Không đánh đồng `unavailable` với `rejected` trong metric điều tra, và **không tự động bỏ qua challenge khi provider lỗi**. Với người dùng thật, lỗi provider cần có trải nghiệm thử lại hoặc đường thay thế được bảo vệ, không làm kẹt trong vòng CAPTCHA.
+Never conflate `unavailable` with `rejected` in operational metrics, and **never silently bypass challenges when the provider fails**. For real users, provider outages need clear retry guidance or protected alternatives rather than trapping them in broken CAPTCHA loops.
 
-## 7. Thiết kế trải nghiệm: an toàn nhưng không loại trừ người dùng
+## 7. Designing UX: Secure Without Excluding Users
 
-### 7.1. CAPTCHA phải có phương án tiếp cận
+### 7.1. CAPTCHAs Must Be Accessible
 
-CAPTCHA chọn hình ảnh hoặc đọc ký tự méo có thể gây khó cho người khiếm thị, khiếm thính, người có hạn chế vận động, nhận thức hoặc sử dụng thiết bị hỗ trợ. Một hệ thống chỉ cung cấp thử thách bằng hình ảnh có thể **chặn người dùng hợp lệ**, trái với mục tiêu dịch vụ.
+Image selection or distorted-text CAPTCHAs create major barriers for people who are blind, deaf, or have motor, cognitive, or assistive-technology needs. Relying solely on visual puzzles can **lock out legitimate users**, undermining service goals.
 
-Những điều nên chuẩn bị:
+Preparations to include:
 
-- Đánh giá theo **WCAG** và yêu cầu accessibility đang áp dụng; cung cấp phương án tương đương không phụ thuộc một giác quan.
-- Cho phép thao tác bằng bàn phím, trình đọc màn hình, hiển thị thông báo lỗi có thể tiếp cận và có timeout phù hợp.
-- Nếu cung cấp audio challenge, phải kiểm tra chất lượng thực tế, không xem “có nút âm thanh” là đã đủ hỗ trợ mọi người.
-- Có đường thay thế an toàn khi người dùng không thể hoàn tất challenge, ví dụ step-up đã đăng ký, hỗ trợ đã xác minh hoặc một cơ chế chống bot khác được phê duyệt.
-- Kiểm tra trường hợp kết nối chậm, trình duyệt chặn script/third-party cookie, app mobile và mạng có độ trễ cao.
-- Không yêu cầu vô số lần challenge khi người dùng nhập sai một ký tự hoặc làm mới trang.
+- Evaluate against **WCAG** and applicable accessibility requirements; offer equivalent options not tied to a single sensory modality.
+- Support keyboard navigation, screen readers, accessible error announcements, and generous timeouts.
+- If offering audio challenges, verify real usability—simply having an "audio button" does not guarantee accessibility.
+- Provide a safe fallback when a user cannot complete a challenge, such as registered step-up auth, verified support, or another approved anti-bot control.
+- Test slow connections, script/third-party-cookie-blocking browsers, mobile apps, and high-latency networks.
+- Do not force endless new challenges whenever a user mistypes a single character or refreshes the page.
 
-### 7.2. Quyền riêng tư và bên thứ ba
+### 7.2. Privacy and Third Parties
 
-Một nhà cung cấp CAPTCHA có thể xử lý IP, thiết bị, tín hiệu trình duyệt, cookie, hành vi tương tác hoặc telemetry khác để phát hiện bot. Đây là một **quyết định xử lý dữ liệu**, không chỉ là chọn widget UI.
+A CAPTCHA provider may process IPs, device traits, browser signals, cookies, interaction telemetry, or other behavioral data for bot detection. Integrating one is a **data-processing decision**, not merely adding a UI widget.
 
-Trước khi tích hợp, cần đánh giá:
+Before integration, evaluate:
 
-1. Loại dữ liệu thực sự được gửi, nơi xử lý/lưu, thời hạn và điều kiện của provider.
-2. Yêu cầu pháp lý/hợp đồng, chính sách cookie/consent nếu áp dụng.
-3. Khả năng người dùng không chấp nhận theo dõi mà vẫn có đường đăng nhập hợp lệ.
-4. Khả năng chạy trên môi trường hạn chế mạng hoặc khu vực provider không hoạt động.
-5. Chính sách giữ/truy cập log sự kiện challenge, không ghi token hoặc fingerprint thiết bị quá mức.
+1. Exactly what data is transmitted, where it is processed/stored, retention periods, and provider terms.
+2. Legal/contractual obligations and cookie/consent policies where applicable.
+3. How users who reject tracking can still complete legitimate logins.
+4. Operation in restricted networks or regions where the provider is blocked/unreachable.
+5. Retention and access controls on challenge logs—avoid over-collecting tokens or device fingerprints.
 
-Không hiển thị nội dung “Xác minh bạn là con người” như một lời khẳng định đã định danh người dùng. Kết quả CAPTCHA tốt nhất vẫn chỉ là **tín hiệu về khả năng tự động hóa**.
+Never display "Verify you are human" as if it established user identity. At best, a CAPTCHA output is a **signal about automation likelihood**.
 
-### 7.3. UX mẫu khi cần challenge
+### 7.3. Sample UX Copy When a Challenge Is Needed
 
 ```text
-Chúng tôi cần thực hiện thêm một bước xác minh để bảo vệ
-luồng đăng nhập của bạn.
+We need to run one extra verification step to help protect
+your sign-in.
 
-Hoàn thành thử thách bên dưới hoặc chọn phương án hỗ trợ
-tiếp cận được cung cấp.
+Complete the check below or choose an available
+accessibility option.
 
-Nếu bước xác minh không hoạt động, bạn có thể thử lại sau
-hoặc dùng kênh hỗ trợ chính thức.
+If this check does not load, please try again shortly
+or contact official support.
 ```
 
-Không nêu “Bạn bị nghi là bot”, không công khai điểm rủi ro chi tiết hoặc lý do từ khóa tài khoản. Nếu challenge thất bại do server/provider, không quy lỗi cho người dùng và không làm họ mất cơ hội đăng nhập chỉ vì lỗi hạ tầng.
+Never say "You are suspected of being a bot," and never expose detailed risk scores or account-lock reasons. When challenges fail due to server/provider issues, never blame the user or permanently block login over an infrastructure error.
 
-## 8. Code Python: ra quyết định challenge tách biệt với xác minh mật khẩu
+## 8. Python Code: Decoupling Challenge Decisions from Password Verification
 
-Ví dụ đầu tiên là một **policy engine thuần** dùng dữ liệu tổng hợp do hệ thống tạo ra. Nó **không triển khai một rate limiter phân tán** và không lấy chỉ số từ client. Các ngưỡng là **giả định để học logic**, không phải cấu hình production.
+This first example is a **pure policy engine** operating on synthetic server-derived signals. It **does not implement a distributed rate limiter** and reads no trust indicators from the client. Thresholds are **illustrative assumptions for learning logic**, not production settings.
 
 ```python
 from dataclasses import dataclass
@@ -239,7 +239,7 @@ class GateAction(str, Enum):
 
 @dataclass(frozen=True)
 class AbuseSignals:
-    # Các chỉ số do hệ thống thu thập/kiểm tra, không do client tự khai.
+    # Metrics collected/verified by the system, never self-reported by clients.
     hard_quota_exceeded: bool
     recent_failures: int
     many_identifiers_from_source: bool
@@ -248,7 +248,7 @@ class AbuseSignals:
 
 
 def choose_gate(signals: AbuseSignals) -> GateAction:
-    # Throttle là giới hạn cứng. Challenge không bao giờ vượt qua nó.
+    # Throttle is a hard limit. Challenges must never override it.
     if signals.hard_quota_exceeded or signals.kdf_pool_saturated:
         return GateAction.THROTTLE
 
@@ -262,7 +262,7 @@ def choose_gate(signals: AbuseSignals) -> GateAction:
     return GateAction.ALLOW
 
 
-# Ví dụ sử dụng:
+# Usage example:
 normal = AbuseSignals(False, 0, False, False, False)
 suspicious = AbuseSignals(False, 5, False, False, False)
 overloaded = AbuseSignals(True, 5, True, True, True)
@@ -272,23 +272,23 @@ assert choose_gate(suspicious) == GateAction.CHALLENGE
 assert choose_gate(overloaded) == GateAction.THROTTLE
 ```
 
-**Điều cần giữ khi chuyển từ ví dụ sang production:**
+**Requirements when moving from example to production:**
 
-- Bộ đếm phải dùng **state chia sẻ** giữa các node hoặc cơ chế có tính nhất quán phù hợp. Nếu mỗi pod dùng bộ đếm in-memory riêng, có thể bị vượt quota khi traffic được phân tán.
-- **Không khóa tài khoản chỉ vì các lần thất bại do người khác tạo ra**. Giảm nguy cơ bị lạm dụng để chặn nạn nhân; cân nhắc tín hiệu rủi ro thay vì một ngưỡng cố định theo account.
-- Ngưỡng `recent_failures >= 4` chỉ minh họa nhánh code; phải hiệu chỉnh bằng dữ liệu vận hành, threat model, false positive và yêu cầu sẵn sàng.
-- `kdf_pool_saturated` được kiểm tra **trước** công việc KDF; cần semaphore/queue thực, không chỉ đọc cờ metric quá hạn.
-- Kết quả `ALLOW` **không có nghĩa login thành công**, mà chỉ nghĩa request có thể tiếp tục bước xác minh mật khẩu theo quota.
+- Counters must use **shared state** across nodes or consistent enforcement. Per-pod in-memory counters can be bypassed under distributed traffic.
+- **Never lock an account solely because someone else submitted failures.** Guard against victim lockout DoS; weigh broader risk signals instead of one rigid per-account threshold.
+- `recent_failures >= 4` merely illustrates the branch; calibrate with operational data, threat modeling, false positives, and availability targets.
+- Check `kdf_pool_saturated` **before** KDF work using a real semaphore/queue, not stale metric flags.
+- Returning `ALLOW` **does not mean login succeeded**; it only permits advancing to password verification within quota.
 
-## 9. Code giả lập tích hợp server-side challenge verification
+## 9. Pseudocode for Server-Side Challenge Verification Integration
 
-Ví dụ sau trình bày **hợp đồng giữa ứng dụng, provider verifier và kho replay**. Đây là *pseudocode gần Python*: các đối tượng `rate_limiter`, `challenge_provider`, `replay_store`, `flow_store` và `password_verifier` là các adapter cần tự triển khai theo framework/provider được chọn, **không phải đoạn code production chạy nguyên văn**.
+The example below shows the **contract between the application, provider verifier, and replay store**. It is *Python-like pseudocode*: `rate_limiter`, `challenge_provider`, `replay_store`, `flow_store`, and `password_verifier` are adapters to implement for your framework/provider—**not ready-to-run production code**.
 
 ```python
 def post_login(req, services):
     flow = services.flow_store.load_verified_flow(req.flow_id)
     if flow is None or flow.is_expired():
-        return deny_generic()  # Không tiết lộ tài khoản tồn tại.
+        return deny_generic()  # Do not reveal account existence.
 
     if not valid_identifier_and_password_size(req):
         return deny_generic()
@@ -308,7 +308,7 @@ def post_login(req, services):
         if not token:
             return challenge_required(flow.public_ref)
 
-        # secret, endpoint, timeout và TLS do server cấu hình.
+        # secret, endpoint, timeout, and TLS are server-configured.
         result = services.challenge_provider.verify(
             response_token=token,
             expected_hostname=services.config.login_hostname,
@@ -322,13 +322,13 @@ def post_login(req, services):
             services.audit.emit("auth.challenge.rejected", flow.id)
             return challenge_required(flow.public_ref)
 
-        # Kiểm tra ngữ cảnh đã được server phát hành, không tin giá trị
-        # flow_id/action/hostname do client tự khai là bằng chứng.
+        # Verify server-issued context; never trust client-asserted
+        # flow_id/action/hostname as proof.
         if not services.flow_store.matches_verified_result(flow, result):
             return challenge_required(flow.public_ref)
 
-        # claim_once phải nguyên tử trên các node và có TTL.
-        # Chỉ dùng token fingerprint an toàn, không log token rõ.
+        # claim_once must be atomic across nodes with a TTL.
+        # Use only a safe token fingerprint; never log raw tokens.
         if not services.replay_store.claim_once(
             token_fingerprint=services.token_hmac(token),
             flow_id=flow.id,
@@ -336,7 +336,7 @@ def post_login(req, services):
         ):
             return challenge_required(flow.public_ref)
 
-    # Sau challenge, vẫn có quota, KDF concurrency và chống abuse.
+    # Even after a challenge, quotas, KDF concurrency, and anti-abuse still apply.
     with services.kdf_pool.acquire_or_reject():
         user = services.accounts.find_for_login(req.identifier)
         stored = user.password_hash if user else services.dummy_verifier
@@ -348,210 +348,210 @@ def post_login(req, services):
         services.audit.emit("auth.login.failed", flow.id)
         return deny_generic()
 
-    # MFA / step-up vẫn phải được xử lý trước khi cấp phiên.
+    # MFA / step-up must still complete before issuing a session.
     return services.auth_flow.continue_after_password(user, flow)
 ```
 
-### 9.1. Các bất biến bảo mật trong mã giả
+### 9.1. Security Invariants in the Pseudocode
 
-1. **Challenge response từ client không phải chứng cứ tự thân**; server phải tự gọi provider hoặc verifier tin cậy.
-2. Không chấp nhận `captcha_passed`, `risk_score`, `hostname` hay `action` do client tự gửi như kết luận đã được xác minh.
-3. **Nguồn mạng** cần lấy từ reverse proxy/chains tin cậy; header `X-Forwarded-For` do client tự tạo có thể bị giả mạo.
-4. **Fingerprint token** chỉ dùng trong replay store có TTL và quyền truy cập chặt; không lưu token hoặc HMAC key trong audit.
-5. `claim_once` phải thực hiện **atomic compare-and-set**, không phải `GET` rồi `SET` rời nhau có thể bị race giữa các node.
-6. Khi provider thiếu kết quả chắc chắn, state là `unavailable`, **không** `verified`; chính sách phản hồi phải rõ ràng.
-7. Nếu flow hoặc token hết hạn, client cần **phát challenge mới**, không tái dùng token cũ vô thời hạn.
-8. Password KDF dùng salt/thuật toán/cost **đã lưu**. Không tạo hash mới với salt mới rồi so chuỗi; không dùng SHA-256 trực tiếp làm password hash.
-9. Lịch sử thất bại, rate limit và limit KDF **không bị reset** chỉ vì challenge thành công.
-10. Đăng nhập thành công chỉ sau khi MFA/policy và việc tạo session **thực sự hoàn tất**, không ghi success khi mới qua CAPTCHA.
+1. **A client challenge response is not self-proving**; the server must call the trusted provider or verifier itself.
+2. Never accept client-supplied `captcha_passed`, `risk_score`, `hostname`, or `action` as verified facts.
+3. **Network source** must come from trusted reverse proxies/chains; client `X-Forwarded-For` headers can be spoofed.
+4. **Token fingerprints** belong only in a tightly restricted TTL replay store; never log tokens or HMAC keys in audits.
+5. `claim_once` must use **atomic compare-and-set**, not separate `GET` and `SET` calls prone to multi-node races.
+6. When the provider fails to return a definitive verification, the state is `unavailable`, **not** `verified`; apply an explicit response policy.
+7. If the flow or token expires, the client must **solve a fresh challenge**, never reuse old tokens indefinitely.
+8. The password KDF uses the **stored** salt/algorithm/cost. Never hash with a new salt and compare strings; never use raw SHA-256 for passwords.
+9. Failure history, rate limits, and KDF caps **do not reset** merely because a challenge succeeded.
+10. Login succeeds only after MFA/policies and session issuance **actually complete**, never upon passing CAPTCHA alone.
 
-### 9.2. Ví dụ pattern atomic replay claim
+### 9.2. Example Atomic Replay-Claim Pattern
 
-Trong hệ thống dùng một kho hỗ trợ lệnh ghi có điều kiện theo TTL, ý tưởng là:
+On stores supporting conditional TTL writes, the pattern is:
 
 ```text
 key = "challenge-used:" + HMAC(server_key, opaque_response_token)
 created = atomic_SET_if_absent(key, flow_id, TTL)
 
 if created:
-    # Tiếp tục sau khi provider đã chứng nhận token hợp lệ.
+    # Proceed after provider confirms token validity.
 else:
-    # Token đã được dùng cho một flow; không cho reuse.
+    # Token already consumed for a flow; reject reuse.
 ```
 
-Đừng dùng cùng một khóa **pepper mật khẩu** hoặc khóa ký session cho purpose audit/replay; nên tách domain và vòng đời khóa. Token fingerprint của một challenge cũng là metadata nhạy cảm nếu có thể liên kết với người dùng; chỉ lưu trong replay store thời gian cần thiết. TTL ở đây phải được thiết kế tương thích với vòng đời token của provider và deadline của flow, **không được tự kéo dài thời hạn token**.
+Never reuse the **password pepper** or session-signing key for audit/replay keys; separate key domains and lifecycles. A challenge token fingerprint is still sensitive metadata if linkable to users; retain it in the replay store only as long as necessary. Match the TTL to the provider's token lifetime and flow deadline, and **never extend token validity**.
 
-## 10. Provider outage, fail-open/fail-closed và khả năng sẵn sàng
+## 10. Provider Outages, Fail-Open/Fail-Closed, and Availability
 
-Một provider CAPTCHA có thể chậm, bị chặn theo mạng/khu vực, hết hạn quota hoặc lỗi DNS/TLS. Nếu ứng dụng **không bao giờ cho đăng nhập khi provider hỏng**, dịch vụ có thể mất khả dụng. Ngược lại, nếu **tự động bỏ challenge khi provider hỏng**, đối phương có thể lợi dụng tình trạng này để tăng thử đoán.
+A CAPTCHA provider can become slow, get blocked on certain networks/regions, exhaust quotas, or suffer DNS/TLS failures. If an app **blocks all logins whenever the provider fails**, availability suffers. Conversely, if it **automatically skips challenges on failure**, adversaries can exploit outages to ramp up guessing.
 
-### 10.1. Ba chính sách cần phân biệt
+### 10.1. Three Policies to Distinguish
 
-| Chính sách | Lợi ích | Rủi ro/điều kiện |
+| Policy | Benefit | Risks / Conditions |
 | --- | --- | --- |
-| **Fail closed** với luồng rủi ro cao | Không bỏ qua bước kiểm soát bắt buộc | Người dùng hợp lệ có thể không đăng nhập khi provider lỗi |
-| **Fallback sang challenge khác** đã duyệt | Giữ khả năng đăng nhập khi một provider lỗi | Phải có độ tin cậy phù hợp, không biến thành “đường yếu” |
-| **Cho tiếp tục có điều kiện** theo mức rủi ro thấp | Duy trì sẵn sàng cho lưu lượng ít rủi ro | Phải giữ quota, MFA, giới hạn KDF và ghi nhận quyết định giảm bảo vệ |
+| **Fail closed** on high-risk flows | Preserves mandatory security control | Legitimate users cannot log in during provider outages |
+| **Fallback to another approved challenge** | Preserves login availability during single-provider outages | Fallback must remain trustworthy rather than becoming a weak link |
+| **Conditional continuation** under low risk | Keeps low-risk traffic flowing | Must keep quotas, MFA, KDF caps, and log the degraded decision |
 
-**Không có lựa chọn duy nhất phù hợp mọi hệ thống.** Threat model, đối tượng người dùng, nghĩa vụ tuân thủ và mức độ nhạy cảm của tài khoản quyết định. Mọi fallback phải có điều kiện server-side, thời hạn, theo dõi và đường phục hồi; không phải cờ client `skip_captcha=1`.
+**No single rule fits every system.** Your threat model, user base, compliance obligations, and account sensitivity determine the choice. Every fallback must enforce server-side conditions, time bounds, monitoring, and recovery paths—never a client flag like `skip_captcha=1`.
 
-### 10.2. Tránh biến xác minh provider thành DoS
+### 10.2. Avoid Turning Provider Verification into a DoS Vector
 
-- Giới hạn chiều dài token/response trước khi gọi verify endpoint.
-- Timeout và giới hạn concurrency cho các request outbound; kết nối lỗi nhanh không được retry vô hạn trong login request.
-- Sử dụng circuit breaker/backoff và metric để phát hiện outage.
-- Tách worker pool/circuit breaker của challenge API khỏi pool xử lý KDF nếu cần.
-- Không gửi mật khẩu hoặc password hash trong request verify provider.
-- Không cho client chỉ định URL verify hoặc site secret.
-- Giám sát **p95/p99** của cả challenge verify và password KDF; tránh đo duy nhất thời gian tương tác phía client.
+- Bound token/response length before calling the verify endpoint.
+- Set timeouts and concurrency caps on outbound calls; fail fast without infinite retries inside login requests.
+- Use circuit breakers, backoff, and metrics to detect outages.
+- Isolate challenge API worker pools/circuit breakers from the KDF pool if needed.
+- Never send passwords or password hashes to the challenge provider.
+- Never allow clients to specify the verify URL or site secret.
+- Monitor **p95/p99** of both challenge verification and password KDF execution, not just client-side solve times.
 
-Nếu lưu lượng bị chặn trước KDF nhưng dồn toàn bộ sang provider verification không kiểm soát, bạn chỉ **chuyển điểm nghẽn sang một dependency khác**, không giải quyết bài toán chịu tải.
+If blocked traffic never reaches the KDF yet floods outbound provider verification unthrottled, you have merely **shifted the bottleneck to another dependency** rather than solving capacity protection.
 
-## 11. Quyền riêng tư và audit sự kiện challenge
+## 11. Privacy and Auditing Challenge Events
 
-Một hệ thống cần biết *vì sao challenge được yêu cầu, nó có hoạt động không và ảnh hưởng người dùng ra sao*; nhưng không cần ghi mọi fingerprint thiết bị hoặc token.
+Systems need visibility into *why challenges triggered, whether they worked, and how they impacted users*—without logging every device fingerprint or token.
 
-### 11.1. Event taxonomy gợi ý
+### 11.1. Suggested Event Taxonomy
 
-| Event | Ý nghĩa | Dữ liệu gợi ý |
+| Event | Meaning | Suggested Fields |
 | --- | --- | --- |
-| `auth.challenge.required` | Policy yêu cầu challenge | `flow_id`, loại challenge, policy version, risk bucket |
-| `auth.challenge.verified` | Provider xác minh thành công theo action/host | `flow_id`, verifier category, latency bucket |
-| `auth.challenge.rejected` | Token sai, hết hạn, không đúng action hoặc replay | Reason enum, `flow_id`, không có raw token |
-| `auth.challenge.unavailable` | Provider timeout/không trả kết quả hợp lệ | Error category, provider ID, circuit state |
-| `auth.challenge.accessibility_fallback` | Người dùng chọn đường tiếp cận khác | Phương án được chọn, không cần lưu tình trạng sức khỏe/khuyết tật |
-| `auth.login.throttled` | Hard limit được kích hoạt | Rule ID, risk bucket, nguồn đã được giảm thiểu |
-| `auth.login.failed` | Đã qua các bước nhưng credential/policy không đạt | Outcome chung; không tiết lộ user tồn tại |
+| `auth.challenge.required` | Policy demanded a challenge | `flow_id`, challenge type, policy version, risk bucket |
+| `auth.challenge.verified` | Provider verified token for action/host | `flow_id`, verifier category, latency bucket |
+| `auth.challenge.rejected` | Invalid, expired, wrong-action, or replayed token | Reason enum, `flow_id`, no raw token |
+| `auth.challenge.unavailable` | Provider timeout or invalid response | Error category, provider ID, circuit state |
+| `auth.challenge.accessibility_fallback` | User selected accessible alternative | Chosen option; never store health/disability status |
+| `auth.login.throttled` | Hard limit triggered | Rule ID, risk bucket, minimized source info |
+| `auth.login.failed` | Passed gates but credential/policy failed | Generic outcome; never reveal user existence |
 
-**Không ghi:** mật khẩu nhập, password hash, salt/pepper, CAPTCHA response token, API secret, cookie, access/refresh token, toàn bộ raw response của provider, danh sách fingerprint không cần thiết hoặc chi tiết sức khỏe người dùng.
+**Never log:** entered passwords, password hashes, salts/peppers, CAPTCHA response tokens, API secrets, cookies, access/refresh tokens, full raw provider payloads, excessive device fingerprints, or user medical/accessibility details.
 
-Đối với IP, device signal và hành vi duyệt web, cần kiểm soát theo **mục đích, chính sách quyền riêng tư, retention và quyền truy cập**. Nếu cần giả danh identifier trước khi tập hợp thống kê, dùng keyed HMAC có khóa được quản lý; băm trực tiếp email bằng SHA-256 **không tự bảo đảm ẩn danh**.
+For IPs, device signals, and browsing telemetry, enforce **purpose limitation, privacy rules, retention caps, and access controls**. If pseudonymizing identifiers for aggregate analytics, use a keyed HMAC with managed keys; plain SHA-256 of emails **does not guarantee anonymity**.
 
-### 11.2. Metrics để biết challenge có hữu ích hay không
+### 11.2. Metrics to Judge Challenge Effectiveness
 
-Theo dõi kết hợp:
+Monitor together:
 
-- Tỷ lệ request yêu cầu challenge trên tổng login attempts và theo **risk bucket**.
-- Tỷ lệ challenge được hoàn tất, bị từ chối, hết hạn, bị dùng lại, provider không sẵn sàng.
-- **Thời gian hoàn thành** challenge p50/p95/p99 và tỷ lệ người dùng bỏ cuộc.
-- Số lượng login đã qua challenge nhưng thất bại mật khẩu, cùng số lần hard throttle.
-- Tỷ lệ đăng nhập hợp lệ hoàn tất trước/sau khi bật challenge; false positives dựa trên mẫu được kiểm chứng.
-- CPU/RAM KDF, số lần KDF bị chặn trước khi chạy, queue depth và tỷ lệ DoS.
-- Chênh lệch theo browser, thiết bị, vùng mạng và **trải nghiệm tiếp cận**, với dữ liệu đã giảm thiểu và không dùng để suy đoán nhạy cảm.
-- Provider latency, lỗi TLS, rate/quota provider và chi phí vận hành.
+- Fraction of total login attempts requiring a challenge, segmented by **risk bucket**.
+- Rates of challenges completed, rejected, expired, replayed, and provider-unavailable.
+- **Challenge completion time** (p50/p95/p99) and user abandonment rate.
+- Logins passing the challenge that still fail password check, plus hard-throttle counts.
+- Valid login completion rate before/after enabling challenges; false positives verified on labeled samples.
+- KDF CPU/RAM, KDF calls blocked pre-execution, queue depth, and DoS indicators.
+- Breakdowns across browsers, devices, network regions, and **accessibility paths**, using minimized data without inferring sensitive traits.
+- Provider latency, TLS errors, provider rate/quota limits, and operational cost.
 
-**CAPTCHA completion rate cao không tự động là an toàn.** Nó có thể cho thấy người dùng thật dễ hoàn thành, nhưng cũng có thể có bot vượt challenge; cần so với các tín hiệu hậu xác thực và chống abuse khác.
+**A high CAPTCHA completion rate does not automatically mean security.** It may show real users solve it easily, or that bots are defeating it; correlate with post-authentication and anti-abuse signals.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Sai lầm | Cách xử lý đúng |
+| Mistake | Correct Approach |
 | --- | --- |
-| “Cứ có CAPTCHA là không cần rate limiting.” | Giữ quota và giới hạn KDF concurrency **trước và sau** challenge. |
-| “Client gửi `captcha_passed=true` thì tin.” | Server phải tự verify với provider/primitive tin cậy. |
-| “Provider trả HTTP 200 là hợp lệ.” | Kiểm tra **success/valid**, hostname, action, TTL, policy và lỗi theo contract. |
-| “Token đã giải có thể dùng vô hạn lần.” | Kiểm soát single-use/replay, binding với flow/action, TTL. |
-| “CAPTCHA đúng thì bỏ MFA.” | CAPTCHA không xác thực quyền sở hữu tài khoản. |
-| “Sau CAPTCHA, thử password miễn phí.” | Challenge không reset hard quota hoặc bỏ giới hạn tài nguyên. |
-| “Tài khoản không có thì không hiện CAPTCHA.” | Nhánh khác có thể lộ **account enumeration**. |
-| “Bị thử sai 5 lần thì khóa cứng tài khoản.” | Dễ bị lạm dụng gây khóa nạn nhân; dùng policy theo rủi ro và giới hạn hợp lý. |
-| “Dùng IP client từ `X-Forwarded-For` bất kỳ.” | Chỉ tin thông tin từ proxy/chains đã cấu hình. |
-| “Chỉ dùng bài chọn hình ảnh là đủ accessibility.” | Cần phương án tương đương và kiểm thử với công cụ trợ năng. |
-| “Score provider là bằng chứng người dùng thật.” | Score là **tín hiệu xác suất** có false positives/negatives. |
-| “Provider lỗi thì mặc định bỏ CAPTCHA.” | Áp dụng fallback/fail-open/fail-closed **đã được phê duyệt**. |
-| “Chụp raw CAPTCHA token vào SIEM để debug.” | Token có thể được lạm dụng; chỉ lưu event/result an toàn. |
-| “CAPTCHA giải được là account không bị chiếm.” | Credential stuffing vẫn có thể dùng mật khẩu đúng; cần MFA/passkeys. |
-| “Có CAPTCHA thì password KDF có thể chạy nhanh hơn.” | Bảo vệ offline phụ thuộc KDF có cost, salt và DB protection riêng. |
-| “Một lần đo tỷ lệ hoàn thành là đủ.” | Cần theo dõi UX, false positives, abuse, provider outage và tác động theo thời gian. |
+| "Once we have CAPTCHA, we don't need rate limiting." | Keep quotas and KDF concurrency caps **before and after** challenges. |
+| "Trust `captcha_passed=true` from the client." | Server must verify directly with the trusted provider/primitive. |
+| "Provider HTTP 200 means valid." | Inspect **success/valid**, hostname, action, TTL, policy, and error fields per contract. |
+| "A solved token can be reused indefinitely." | Enforce single-use/replay protection, flow/action binding, and TTL. |
+| "Skip MFA when CAPTCHA passes." | CAPTCHA does not authenticate account ownership. |
+| "Allow unlimited password tries after CAPTCHA." | Challenges never reset hard quotas or remove resource caps. |
+| "Skip CAPTCHA for non-existent accounts." | Differing branches leak **account enumeration**. |
+| "Hard-lock the account after 5 failed attempts." | Easily abused to lock victims out; use risk policies and reasonable limits. |
+| "Trust any client IP from `X-Forwarded-For`." | Trust only configured proxy/ingress chains. |
+| "Image puzzles alone satisfy accessibility." | Provide equivalent accessible alternatives and test with assistive tools. |
+| "Provider score proves a real user." | Scores are **probabilistic signals** with false positives and negatives. |
+| "Skip CAPTCHA automatically whenever the provider errors." | Apply an **approved** fallback / fail-open / fail-closed policy. |
+| "Dump raw CAPTCHA tokens into SIEM for debugging." | Tokens can be abused; log only safe events/results. |
+| "Solved CAPTCHA means the account won't be compromised." | Credential stuffing still succeeds with reused valid passwords; require MFA/passkeys. |
+| "CAPTCHA lets us run a faster password KDF." | Offline defense relies on KDF cost, salts, and DB protection independently. |
+| "Measuring completion rate once is enough." | Continuously monitor UX, false positives, abuse, provider outages, and drift. |
 
-## 13. Bài tập tình huống có lời giải
+## 13. Case Study Exercises with Solutions
 
-### Bài 1 — CAPTCHA thay rate limit?
+### Exercise 1 — CAPTCHA Instead of Rate Limiting?
 
-**Đề:** Một nhóm bỏ mọi giới hạn số request đăng nhập vì đã bật CAPTCHA ở UI. Điều gì có thể xảy ra?
+**Prompt:** A team removes all login request limits after enabling CAPTCHA in the UI. What can go wrong?
 
-**Lời giải:** Bot có thể vượt/thuê giải CAPTCHA hoặc gửi request tới API không qua UI; không có quota vẫn có nguy cơ brute force, credential stuffing và làm cạn CPU/RAM khi KDF chạy. Cần rate limiting ở server, giới hạn KDF concurrency, challenge theo rủi ro và MFA.
+**Solution:** Bots can bypass or pay to solve CAPTCHAs, or hit the API directly bypassing the UI; without quotas, brute force, credential stuffing, and KDF CPU/RAM exhaustion remain serious risks. Keep server-side rate limiting, KDF concurrency caps, risk-based challenges, and MFA.
 
-### Bài 2 — Tin kết quả client
+### Exercise 2 — Trusting Client Results
 
-**Đề:** Frontend gửi `{"captcha_ok": true}`, backend đọc cờ này để bỏ qua challenge. Vì sao không an toàn?
+**Prompt:** The frontend sends `{"captcha_ok": true}` and the backend reads that flag to skip verification. Why is this insecure?
 
-**Lời giải:** Client là môi trường do đối phương kiểm soát. Họ có thể tự gửi cờ. Backend phải nhận opaque token và **tự xác minh qua provider**, kiểm tra kết quả, action/hostname, TTL và chống replay theo contract.
+**Solution:** The client runs in an adversary-controlled environment; attackers can send that flag themselves. The backend must receive an opaque token and **verify it with the provider**, checking outcome, action/hostname, TTL, and replay per contract.
 
-### Bài 3 — Provider trả HTTP 200
+### Exercise 3 — Provider Returns HTTP 200
 
-**Đề:** Endpoint verify của provider trả HTTP 200 với JSON ghi `success=false`, nhưng app vẫn cho login tiếp. Sai ở đâu?
+**Prompt:** The provider's verify endpoint returns HTTP 200 with JSON `success=false`, yet the app allows login to proceed. What is wrong?
 
-**Lời giải:** HTTP 200 chỉ nói request HTTP được xử lý, **không chứng minh CAPTCHA hợp lệ**. Cần đọc kết quả xác thực, metadata phù hợp, trạng thái lỗi và policy nội bộ trước khi đi tới password KDF.
+**Solution:** HTTP 200 only means the HTTP request was processed—**not that the CAPTCHA passed**. Inspect verification status, metadata, errors, and internal policy before advancing to the password KDF.
 
-### Bài 4 — Một token dùng để thử nhiều mật khẩu
+### Exercise 4 — One Token Used for Many Password Attempts
 
-**Đề:** Một CAPTCHA được giải lúc đầu, sau đó API chấp nhận cùng token cho 100 lần thử khác nhau. Cần cải thiện gì?
+**Prompt:** One CAPTCHA is solved initially, and the API then accepts that same token for 100 different password guesses. What needs fixing?
 
-**Lời giải:** Thực thi token **TTL/single-use**, gắn với flow/action, dùng atomic replay claim khi cần, giới hạn số lần thử độc lập với challenge và không cho token làm vé miễn quota.
+**Solution:** Enforce token **TTL/single-use**, bind to flow/action, use atomic replay claims if needed, limit attempt counts independently of challenges, and never let tokens bypass quotas.
 
-### Bài 5 — Phân biệt tài khoản qua CAPTCHA
+### Exercise 5 — Distinguishing Accounts via CAPTCHA
 
-**Đề:** Trang login chỉ hiện CAPTCHA sau ba lần sai khi email có tài khoản, nhưng luôn bỏ qua nếu email không tồn tại. Rủi ro nào xuất hiện?
+**Prompt:** The login page shows a CAPTCHA after three wrong tries only if the email exists, and never shows one if it does not. What risk arises?
 
-**Lời giải:** Đối phương có thể dùng **sự hiện diện CAPTCHA** để suy đoán tồn tại account. Cần thiết kế risk signal và thông điệp chung cho identifier chưa xác thực, đánh giá timing/status và giới hạn tốc độ tra cứu.
+**Solution:** Adversaries can use **CAPTCHA presence** to enumerate accounts. Apply uniform risk signals and messages across unauthenticated identifiers, audit timing/status, and limit lookup rates.
 
-### Bài 6 — Người dùng không giải được hình
+### Exercise 6 — Users Unable to Solve Visual Puzzles
 
-**Đề:** Một người dùng dùng trình đọc màn hình không thể hoàn tất CAPTCHA chọn hình ảnh. Nhóm đề xuất “người dùng cứ nhờ người khác giải hộ”. Phản biện?
+**Prompt:** A screen-reader user cannot complete an image-selection CAPTCHA. Someone suggests "just ask someone else to solve it for you." Critique this.
 
-**Lời giải:** Đây là vấn đề accessibility và có thể gây chia sẻ thông tin đăng nhập không an toàn. Cần phương án tương đương theo yêu cầu accessibility, thử nghiệm với trợ năng và đường hỗ trợ/step-up phù hợp, không bắt người dùng tiết lộ mật khẩu.
+**Solution:** This is an accessibility failure and encourages unsafe credential/session sharing. Provide accessible equivalents per accessibility standards, test with assistive tech, and offer safe support/step-up paths without forcing users to share passwords.
 
-### Bài 7 — Outage provider
+### Exercise 7 — Provider Outage
 
-**Đề:** CAPTCHA provider timeout trong 15 phút; ứng dụng muốn tự bật `skip_challenge` cho mọi request. Nên quyết định thế nào?
+**Prompt:** The CAPTCHA provider times out for 15 minutes; the app proposes setting `skip_challenge` globally. How should you decide?
 
-**Lời giải:** Không tự động bypass mọi luồng. Áp dụng **degraded policy được phê duyệt**: hard limit và bảo vệ KDF vẫn còn, có thể fallback challenge khác; với rủi ro cao, fail closed hoặc yêu cầu thử lại. Ghi event outage và cảnh báo.
+**Solution:** Do not blindly bypass every flow. Apply an **approved degraded policy**: hard limits and KDF protections stay active, optionally fall back to another challenge, and fail closed or ask high-risk flows to retry. Emit outage events and alerts.
 
-### Bài 8 — KDF DoS khi challenge thành công
+### Exercise 8 — KDF DoS After Challenge Success
 
-**Đề:** Một hệ thống có giới hạn 10 worker Argon2id nhưng cho phép 300 request đã giải CAPTCHA cùng lúc vào verifier. Tại sao vẫn rủi ro?
+**Prompt:** A system caps Argon2id at 10 workers yet lets 300 CAPTCHA-solved requests enter the verifier at once. Why is this still risky?
 
-**Lời giải:** CAPTCHA không giới hạn tài nguyên. Nếu 300 request cùng chạy KDF, RAM/CPU có thể cạn; cần **semaphore/queue có backpressure**, hard quota và xử lý overcapacity trước khi verify.
+**Solution:** CAPTCHA does not cap compute resources. Allowing 300 concurrent KDFs can exhaust RAM/CPU; enforce a **semaphore/queue with backpressure**, hard quotas, and over-capacity rejection before verifying.
 
-### Bài 9 — Bot dùng mật khẩu bị lộ
+### Exercise 9 — Bot Uses a Leaked Password
 
-**Đề:** Một bot vượt CAPTCHA và nhập đúng mật khẩu người dùng đã tái sử dụng từ một vụ rò rỉ. CAPTCHA đã “thất bại” như thế nào?
+**Prompt:** A bot bypasses CAPTCHA and submits a user's exact password reused from a breach. How did CAPTCHA "fail"?
 
-**Lời giải:** CAPTCHA chỉ giảm khả năng tự động hóa, **không xác minh quyền sở hữu mật khẩu hay yếu tố khác**. Cần MFA/passkeys, theo dõi credential stuffing, kiểm tra mật khẩu lộ khi đặt/đổi mật khẩu, bảo vệ session và risk-based step-up.
+**Solution:** CAPTCHA only curbs automation—**it does not verify password ownership or additional factors**. Pair with MFA/passkeys, credential-stuffing detection, breached-password checks on set/change, session protection, and risk-based step-up.
 
-### Bài 10 — Đánh giá hiệu quả rollout
+### Exercise 10 — Evaluating Rollout Effectiveness
 
-**Đề:** Sau khi bật CAPTCHA, tỷ lệ hoàn thành challenge đạt 98%. Có đủ kết luận hệ thống chống bot tốt mà không ảnh hưởng người dùng?
+**Prompt:** After enabling CAPTCHA, challenge completion hits 98%. Is that enough to conclude bots are stopped with zero user harm?
 
-**Lời giải:** Chưa đủ. Đo false positives/abandonment, độ trễ, tác động tới người dùng dùng trợ năng, lượng thử sai sau challenge, hard throttle, KDF resource, provider outage và tỷ lệ login hợp lệ; không chỉ nhìn completion rate.
+**Solution:** Not enough. Measure false positives/abandonment, latency, assistive-tech impact, post-challenge failures, hard throttles, KDF load, provider outages, and legitimate login completion—never look at completion rate alone.
 
-## 14. Checklist triển khai thực tế
+## 14. Practical Implementation Checklist
 
-- [ ] Đã mô tả threat model: brute force, password spraying, credential stuffing, enumeration và DoS.
-- [ ] Có **rate limiter server-side** phân tán và giới hạn KDF concurrency; CAPTCHA không thể override hard limits.
-- [ ] Challenge theo policy/risk, không bắt tất cả người dùng giải vô lý hoặc tạo lockout bị lạm dụng.
-- [ ] Có phương án **accessibility** và cách xử lý khi script/provider không khả dụng.
-- [ ] Backend **xác minh token với provider**, không tin cờ client `captcha_ok`.
-- [ ] Kiểm tra success, action, hostname/origin/site key, hạn dùng và score theo **contract provider**.
-- [ ] Có biện pháp chống **replay** và binding với flow/action; atomic claim/TTL nếu cần.
-- [ ] Secret verify ở server/secret manager, không nhúng vào JS, mobile app hoặc log.
-- [ ] Gọi provider qua HTTPS/TLS có xác minh, URL đã allowlist, timeout và giới hạn concurrency.
-- [ ] Không ghi token challenge, mật khẩu, password hash, OTP, cookie, API secret hoặc provider raw payload vào audit/traces.
-- [ ] Không làm lộ sự tồn tại tài khoản qua việc có/không challenge, lỗi hoặc timing rõ rệt.
-- [ ] Sau challenge vẫn verify mật khẩu bằng **KDF với salt/cost đã lưu**, thực thi MFA và chính sách session.
-- [ ] Provider outage có chính sách fallback/fail-open/fail-closed được phê duyệt, được ghi audit và đo metrics.
-- [ ] Theo dõi p95/p99 thời gian challenge, tỷ lệ hoàn tất/bị từ chối, false positive và tác động tới trải nghiệm.
-- [ ] Kiểm thử phân tán nhiều node, dùng lại token, expired token, action khác, provider error, quota cạn và KDF overload.
-- [ ] Rà soát quyền riêng tư, điều khoản xử lý dữ liệu bên thứ ba và khả năng truy cập của người dùng.
+- [ ] Documented threat model: brute force, password spraying, credential stuffing, enumeration, and DoS.
+- [ ] Distributed **server-side rate limiter** and KDF concurrency cap enforced; CAPTCHA never overrides hard limits.
+- [ ] Challenges triggered by policy/risk without forcing everyone through constant prompts or creating abusable lockouts.
+- [ ] **Accessibility** alternatives and handling for blocked scripts / unavailable providers in place.
+- [ ] Backend **verifies tokens with the provider**, never trusting client flags like `captcha_ok`.
+- [ ] Validates success, action, hostname/origin/site key, expiration, and score per **provider contract**.
+- [ ] **Replay protection** and flow/action binding enforced, using atomic claims/TTL where required.
+- [ ] Verify secret stored on server / in secret manager, never embedded in JS, mobile apps, or logs.
+- [ ] Provider calls use verified HTTPS/TLS, allowlisted URLs, bounded timeouts, and concurrency caps.
+- [ ] Challenge tokens, passwords, password hashes, OTPs, cookies, API secrets, and raw provider payloads excluded from audits/traces.
+- [ ] Account existence not leaked via challenge presence, error messages, or obvious timing gaps.
+- [ ] Post-challenge password verification still uses **KDF with stored salt/cost**, enforcing MFA and session policy.
+- [ ] Approved fallback / fail-open / fail-closed policy defined for provider outages, audited, and measured.
+- [ ] Monitor p95/p99 challenge latency, completion/rejection rates, false positives, and UX impact.
+- [ ] Test multi-node concurrency, token reuse, expired tokens, mismatched actions, provider errors, exhausted quotas, and KDF overload.
+- [ ] Review privacy, third-party data-processing terms, and user accessibility.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được luồng **CAPTCHA/challenge theo rủi ro** để giảm tự động hóa không mong muốn mà **không bỏ rate limiting**, xác minh token ở phía server, chống dùng lại và lộ thông tin tài khoản, xử lý provider lỗi, hỗ trợ accessibility và kiểm soát tài nguyên của password KDF; đồng thời nhận biết CAPTCHA **không chứng minh danh tính, không thay MFA và không chống được dò đoán hash ngoại tuyến**.
+**Completion Criteria:** You can design a **risk-based CAPTCHA/challenge** flow that curbs unwanted automation **without dropping rate limiting**, verifies tokens server-side, prevents replay and account enumeration, handles provider outages, supports accessibility, and bounds password KDF resources—while recognizing CAPTCHA **does not prove identity, replace MFA, or stop offline hash guessing**.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ login, chống thử đoán, kiểm soát tài khoản và nhiều yếu tố.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): phòng chống credential stuffing và đánh đổi của CAPTCHA/challenge.
-- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): mô hình đe dọa từ hoạt động tự động.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): KDF, salt, cost và phòng vệ khi password hash bị lộ.
-- [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/): nguyên tắc hỗ trợ khả năng tiếp cận cho cơ chế đăng nhập và thử thách tương tác.
-- [Cloudflare Turnstile — server-side validation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/): ví dụ hướng dẫn một provider về kiểm chứng token tại server, TTL và tính dùng một lần; tham số cụ thể phụ thuộc provider.
-- [Google reCAPTCHA — Verify the user's response](https://developers.google.com/recaptcha/docs/verify): minh họa cơ chế xác minh response token ở server và lý do không tin kết quả client.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login protection, guessing defense, account controls, and multi-factor authentication.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): credential stuffing defenses and CAPTCHA/challenge trade-offs.
+- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): threat modeling for automated abuse.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): KDFs, salts, costs, and defenses against leaked password hashes.
+- [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/): accessibility principles for login mechanisms and interactive challenges.
+- [Cloudflare Turnstile — server-side validation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/): example provider documentation on server-side token validation, TTLs, and single-use behavior; exact fields depend on provider.
+- [Google reCAPTCHA — Verify the user's response](https://developers.google.com/recaptcha/docs/verify): illustrates server-side response token verification and why client results cannot be trusted.

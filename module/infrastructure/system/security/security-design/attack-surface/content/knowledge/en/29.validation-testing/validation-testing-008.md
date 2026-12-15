@@ -1,145 +1,145 @@
-# Configuration review
+# Configuration Review
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Validation và testing**. Bài học hướng dẫn cách rà soát cấu hình hệ thống để xác định thiết lập làm tăng bề mặt tấn công, tạo quyền vượt mức cần thiết hoặc làm suy yếu khả năng phát hiện và ứng phó. Configuration review cần kiểm tra cấu hình được khai báo, cấu hình thực tế có hiệu lực và mục đích nghiệp vụ của từng thiết lập trước khi chấp nhận thay đổi hoặc đưa hệ thống vào vận hành.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Validation and testing** chapter. It guides how to review system configurations to identify settings that expand the attack surface, grant excessive permissions, or weaken detection and response capabilities. A configuration review must inspect declared configurations, actual effective configurations, and the business purpose of each setting before accepting changes or putting a system into operation.
 
-## 1. Configuration review là gì?
+## 1. What is a configuration review?
 
-**Configuration review** là quá trình đánh giá có hệ thống các thiết lập của ứng dụng, hệ điều hành, cloud, mạng, danh tính, database, container, nền tảng triển khai và công cụ vận hành. Mục tiêu là xác định cấu hình có phù hợp với yêu cầu bảo mật, baseline, kiến trúc và rủi ro của tài sản hay không.
+A **configuration review** is the systematic evaluation of settings across applications, operating systems, cloud platforms, networks, identities, databases, containers, deployment platforms, and operational tools. Its goal is to determine whether configurations align with security requirements, baselines, architecture, and asset risk.
 
-Một cấu hình có thể nằm trong file, biến môi trường, command-line argument, database setting, control plane, policy của cloud hoặc giao diện quản trị. Cấu hình cuối cùng mà hệ thống sử dụng có thể được tổng hợp từ nhiều lớp: giá trị mặc định, file cấu hình, environment variable, secret manager, tham số deploy, policy kế thừa và thay đổi runtime.
+A configuration may reside in files, environment variables, command-line arguments, database settings, control planes, cloud policies, or administrative UIs. The final configuration used by a system can be composed from multiple layers: default values, config files, environment variables, secret managers, deployment parameters, inherited policies, and runtime changes.
 
-Vì vậy, việc đọc một file cấu hình duy nhất chưa đủ để kết luận hệ thống đang an toàn. Reviewer cần hiểu nguồn giá trị, thứ tự ưu tiên, phạm vi áp dụng và cách xác minh giá trị hiệu lực.
+Therefore, reading a single config file is insufficient to conclude a system is secure. Reviewers must understand value sources, precedence order, scope of application, and how to verify effective values.
 
-## 2. Vì sao cấu hình sai làm tăng bề mặt tấn công?
+## 2. Why do misconfigurations expand the attack surface?
 
-Một thiết lập sai có thể mở thêm điểm vào, làm lộ dữ liệu hoặc cho phép một danh tính thực hiện hành động ngoài phạm vi cần thiết.
+A wrong setting can open additional entry points, expose data, or let an identity perform actions beyond its required scope.
 
-| Nhóm cấu hình | Ví dụ sai lệch | Rủi ro |
+| Configuration Group | Example Discrepancy | Risk |
 |---|---|---|
-| Network | Mở cổng quản trị cho toàn Internet | Dò quét, brute force hoặc khai thác dịch vụ quản trị |
-| Identity and access | Role có quyền `*` trên mọi tài nguyên | Tăng phạm vi tác động khi credential bị chiếm |
-| Storage | Bucket hoặc object cho phép public read/write | Lộ hoặc sửa dữ liệu |
-| Application | Debug mode, stack trace hoặc admin endpoint bật trong production | Lộ thông tin và mở chức năng ngoài dự kiến |
-| TLS and certificates | Tắt xác minh chứng thư hoặc dùng cấu hình yếu | Mất bảo vệ danh tính và tính toàn vẹn của kênh |
-| Database | Tài khoản ứng dụng có quyền quản trị schema hoặc server | Mở rộng tác động khi ứng dụng bị khai thác |
-| Container and orchestration | Container privileged, host network hoặc mount nhạy cảm | Thoát khỏi ranh giới container hoặc truy cập node |
-| Logging and monitoring | Tắt audit hoặc log thiếu sự kiện quan trọng | Khó phát hiện và điều tra sự cố |
-| Secrets | Secret nằm trong image, repository hoặc log | Credential có thể bị trích xuất và tái sử dụng |
-| CORS and headers | Cho phép origin rộng hoặc thiếu header bảo vệ phù hợp | Mở rộng khả năng truy cập hoặc khai thác từ trình duyệt |
+| Network | Exposing management ports to the entire Internet | Scanning, brute force, or exploitation of admin services |
+| Identity and access | Role with `*` permissions across all resources | Expanded blast radius if credentials are compromised |
+| Storage | Bucket or object allowing public read/write | Data exposure or tampering |
+| Application | Debug mode, stack traces, or admin endpoints enabled in production | Information disclosure and unintended exposed functions |
+| TLS and certificates | Disabling certificate verification or using weak settings | Loss of identity protection and channel integrity |
+| Database | Application account holding schema or server admin privileges | Expanded impact if the application is exploited |
+| Container and orchestration | Privileged container, host network, or sensitive mounts | Container escape or node access |
+| Logging and monitoring | Auditing disabled or logs missing critical events | Difficulty detecting and investigating incidents |
+| Secrets | Secrets embedded in images, repositories, or logs | Credentials can be extracted and reused |
+| CORS and headers | Allowing broad origins or omitting suitable protective headers | Expanded browser-based access or exploitation |
 
-Không phải mọi cấu hình khác baseline đều là lỗ hổng. Một số khác biệt có thể cần thiết cho nghiệp vụ hoặc do đặc thù nền tảng. Điều quan trọng là phải có lý do, người phê duyệt, phạm vi và bằng chứng cho ngoại lệ.
+Not every configuration deviating from a baseline is a vulnerability. Some deviations may be required for business needs or platform specifics. What matters is having justification, an approver, a defined scope, and evidence for the exception.
 
-## 3. Xác định phạm vi và nguồn cấu hình
+## 3. Defining scope and configuration sources
 
-Trước khi review, xác định tài sản, môi trường, phiên bản, owner và phạm vi kiểm tra. Tìm các nguồn có thể ảnh hưởng đến cấu hình hiệu lực:
+Before reviewing, identify assets, environments, versions, owners, and inspection scope. Locate sources that can affect effective configuration:
 
-- File cấu hình ứng dụng, manifest, lockfile và tham số khởi động.
-- Biến môi trường, secret manager, configuration service và feature flag.
-- Infrastructure as Code, module, template và tham số pipeline.
-- Cloud policy, security group, IAM role, storage policy và control plane setting.
-- OS baseline, package, service unit, host firewall và runtime parameter.
-- Kubernetes manifest, Helm values, admission policy, namespace và service account.
-- Database parameter, account, role, extension và network binding.
-- Reverse proxy, load balancer, API gateway, WAF và TLS certificate configuration.
-- Logging, alerting, backup, retention và disaster recovery setting.
+- Application config files, manifests, lockfiles, and startup flags.
+- Environment variables, secret managers, configuration services, and feature flags.
+- Infrastructure as Code, modules, templates, and pipeline parameters.
+- Cloud policies, security groups, IAM roles, storage policies, and control plane settings.
+- OS baselines, packages, service units, host firewalls, and runtime parameters.
+- Kubernetes manifests, Helm values, admission policies, namespaces, and service accounts.
+- Database parameters, accounts, roles, extensions, and network bindings.
+- Reverse proxies, load balancers, API gateways, WAFs, and TLS certificate configurations.
+- Logging, alerting, backup, retention, and disaster recovery settings.
 
-Ghi nhận mối quan hệ giữa cấu hình nguồn và cấu hình đang chạy. Ví dụ, một biến môi trường có thể ghi đè giá trị trong file; một policy ở cấp organization có thể kế thừa xuống project; một tham số runtime có thể được thay đổi qua console mà không cập nhật IaC.
+Document relationships between source configs and running configs. For example, an environment variable can override a config file value; an organization-level policy can inherit down to a project; a runtime parameter can be altered in the console without updating IaC.
 
-## 4. Xây dựng baseline bảo mật
+## 4. Establishing security baselines
 
-Baseline là tập hợp cấu hình mong muốn cho một loại tài sản hoặc môi trường. Baseline nên dựa trên yêu cầu bảo mật, kiến trúc, hướng dẫn của nhà cung cấp, tiêu chuẩn nội bộ và mức độ rủi ro. Có thể tham khảo các benchmark như CIS khi phù hợp, nhưng cần xác nhận phiên bản, phạm vi và tính tương thích với workload.
+A baseline is the desired set of configurations for an asset class or environment. Baselines should derive from security requirements, architecture, vendor guidance, internal standards, and risk levels. Benchmarks such as CIS can be referenced where appropriate, after verifying versions, scope, and workload compatibility.
 
-Một baseline cần mô tả:
+A baseline should specify:
 
-1. Thiết lập nào bắt buộc, khuyến nghị hoặc không áp dụng.
-2. Giá trị mong muốn và phạm vi tài sản được áp dụng.
-3. Lý do bảo mật và rủi ro mà thiết lập giảm thiểu.
-4. Cách thu thập giá trị hiệu lực và cách kiểm thử.
-5. Điều kiện ngoại lệ, người phê duyệt và thời hạn rà soát.
-6. Chủ sở hữu baseline và lịch cập nhật khi nền tảng thay đổi.
+1. Which settings are mandatory, recommended, or not applicable.
+2. Desired values and the applicable asset scope.
+3. Security rationale and the risks mitigated by each setting.
+4. How to collect effective values and how to test them.
+5. Exception criteria, approvers, and review timelines.
+6. Baseline owner and update cadence when platforms change.
 
-Không nên sao chép một baseline chung cho mọi môi trường. Development, staging, production, hệ thống xử lý dữ liệu nhạy cảm và workload chuyên dụng có thể cần cấu hình khác nhau. Mỗi khác biệt phải được giải thích bằng yêu cầu rõ ràng.
+Do not copy one generic baseline across every environment. Development, staging, production, sensitive-data systems, and specialized workloads may require different settings. Every difference must be justified by clear requirements.
 
-## 5. Quy trình configuration review
+## 5. Configuration review workflow
 
-Một quy trình review có thể triển khai theo các bước:
+A review workflow can follow these steps:
 
-1. **Xác định mục tiêu:** tài sản, môi trường, thay đổi hoặc baseline cần đánh giá.
-2. **Thu thập bằng chứng:** lấy cấu hình nguồn, cấu hình hiệu lực, phiên bản và owner.
-3. **So sánh baseline:** tìm giá trị khác biệt, thiết lập thiếu hoặc cấu hình không được quản lý.
-4. **Phân tích tác động:** xác định tài sản, điểm vào, danh tính, dữ liệu và đường tấn công liên quan.
-5. **Xác minh ngoại lệ:** kiểm tra lý do nghiệp vụ, kiểm soát bù, phê duyệt và thời hạn.
-6. **Đưa ra kết luận:** pass, fail, needs investigation hoặc approved exception theo tiêu chí nội bộ.
-7. **Theo dõi khắc phục:** gán owner, mức ưu tiên, hạn hoàn thành và bằng chứng sửa.
-8. **Kiểm tra lại:** xác minh cấu hình hiệu lực sau thay đổi và lưu kết quả review.
+1. **Define target:** asset, environment, change, or baseline to evaluate.
+2. **Collect evidence:** gather source configs, effective configs, versions, and owners.
+3. **Compare against baseline:** spot differing values, missing settings, or unmanaged configurations.
+4. **Analyze impact:** identify affected assets, entry points, identities, data, and attack paths.
+5. **Verify exceptions:** inspect business justification, compensating controls, approvals, and expirations.
+6. **Record verdict:** pass, fail, needs investigation, or approved exception per internal criteria.
+7. **Track remediation:** assign owner, priority, due date, and fix evidence.
+8. **Retest:** verify effective configuration after changes and archive review results.
 
 ```mermaid
 flowchart TD
-    A[Chọn tài sản và phạm vi] --> B[Thu thập cấu hình nguồn và runtime]
-    B --> C[So sánh baseline]
-    C --> D{Có sai lệch?}
-    D -->|Không| E[Kiểm tra bằng chứng và ghi PASS]
-    D -->|Có| F[Phân tích rủi ro và tác động]
-    F --> G{Ngoại lệ được phê duyệt?}
-    G -->|Có| H[Ghi exception và thời hạn]
-    G -->|Không| I[Tạo remediation và owner]
-    I --> J[Áp dụng thay đổi]
-    H --> K[Review lại theo lịch]
-    J --> L[Kiểm tra cấu hình hiệu lực]
+    A[Select asset and scope] --> B[Collect source and runtime configs]
+    B --> C[Compare against baseline]
+    C --> D{Discrepancy found?}
+    D -->|No| E[Verify evidence and record PASS]
+    D -->|Yes| F[Analyze risk and impact]
+    F --> G{Approved exception?}
+    G -->|Yes| H[Record exception and expiration]
+    G -->|No| I[Create remediation and assign owner]
+    I --> J[Apply change]
+    H --> K[Re-review on schedule]
+    J --> L[Verify effective configuration]
     L --> K
     E --> K
 ```
 
-## 6. Các nhóm cấu hình cần rà soát
+## 6. Configuration domains to review
 
-### Network và exposure
+### Network and exposure
 
-Kiểm tra public IP, listener, port, route, firewall, security group, ingress, egress, DNS, proxy và network policy. Xác nhận chỉ nguồn cần thiết được kết nối và không có giao diện quản trị, debug hoặc database bị mở rộng. Kiểm tra cả IPv4 và IPv6, cùng các đường qua NAT, peering và load balancer.
+Check public IPs, listeners, ports, routes, firewalls, security groups, ingress, egress, DNS, proxies, and network policies. Confirm only required sources can connect and no admin, debug, or database interfaces are overly exposed. Check both IPv4 and IPv6, along with paths through NAT, peering, and load balancers.
 
-### Identity và authorization
+### Identity and authorization
 
-Rà soát user, service account, role, policy, group membership, federation, trust relationship và credential. Tìm wildcard permission, quyền quản trị không cần thiết, account không có owner, key dài hạn và principal không còn sử dụng. Xác nhận quyền được giới hạn theo tài nguyên, hành động, tenant và thời gian.
+Review users, service accounts, roles, policies, group memberships, federation, trust relationships, and credentials. Look for wildcard permissions, unnecessary admin rights, ownerless accounts, long-lived keys, and unused principals. Confirm permissions are scoped by resource, action, tenant, and time.
 
-### Application và API
+### Application and API
 
-Kiểm tra debug mode, admin route, CORS, security header, cookie, session, request size, timeout, upload, serialization, error handling và rate limit. Xác nhận secret không nằm trong client bundle hoặc log. Cấu hình xác thực và phân quyền phải phù hợp với endpoint và loại dữ liệu.
+Check debug modes, admin routes, CORS, security headers, cookies, sessions, request sizes, timeouts, uploads, serialization, error handling, and rate limits. Confirm secrets do not appear in client bundles or logs. Authentication and authorization settings must match endpoints and data classes.
 
-### Data store và backup
+### Data stores and backups
 
-Rà soát network binding, authentication, database role, encryption at rest, key management, backup access, retention, replication và public access. Xác nhận tài khoản ứng dụng chỉ có quyền cần thiết và backup không bị mở rộng cho principal không liên quan.
+Review network bindings, authentication, database roles, encryption at rest, key management, backup access, retention, replication, and public access. Confirm application accounts hold only required privileges and backups are not exposed to unrelated principals.
 
-### OS, container và orchestration
+### OS, containers, and orchestration
 
-Kiểm tra service đang chạy, package, patch level, user privilege, filesystem permission, container capability, privileged mode, host path, host network, namespace, admission control và image provenance. Xác định cấu hình có thể cho phép container tác động đến node hoặc workload khác.
+Check running services, packages, patch levels, user privileges, filesystem permissions, container capabilities, privileged mode, host paths, host networks, namespaces, admission controls, and image provenance. Identify settings that could allow containers to affect the host node or other workloads.
 
-### Logging, monitoring và recovery
+### Logging, monitoring, and recovery
 
-Xác nhận audit được bật cho thao tác nhạy cảm, log có thời gian lưu phù hợp, đồng bộ thời gian, cảnh báo có owner và backup có thể khôi phục. Không ghi token, password, private key hoặc dữ liệu cá nhân vượt nhu cầu.
+Confirm auditing is enabled for sensitive actions, logs have appropriate retention, clocks are synchronized, alerts have owners, and backups are restorable. Never log tokens, passwords, private keys, or personal data beyond necessity.
 
-## 7. Đánh giá sai lệch theo rủi ro
+## 7. Risk-based discrepancy evaluation
 
-Một sai lệch cần được đánh giá theo tác động thực tế, không chỉ theo số lượng setting khác baseline. Xem xét:
+A discrepancy must be evaluated by real-world impact, not just by the count of settings differing from baseline. Consider:
 
-- Mức độ phơi bày của tài sản và khả năng tiếp cận từ Internet hoặc tenant khác.
-- Quyền mà cấu hình cấp cho user, service hoặc workload.
-- Độ nhạy cảm của dữ liệu và chức năng bị ảnh hưởng.
-- Khả năng kết hợp sai lệch với điểm yếu khác để tạo attack path.
-- Khả năng phát hiện, phạm vi ảnh hưởng và thời gian tồn tại.
-- Kiểm soát bù có thực sự được triển khai và kiểm thử hay chỉ được mô tả trên giấy.
+- Asset exposure and reachability from the Internet or other tenants.
+- Privileges granted by the configuration to users, services, or workloads.
+- Sensitivity of affected data and functions.
+- Ability to chain the discrepancy with other weaknesses to form an attack path.
+- Detectability, blast radius, and duration of existence.
+- Whether compensating controls are genuinely deployed and tested, rather than merely documented on paper.
 
-Ví dụ, quyền `read` rộng trên dữ liệu công khai có thể ít nghiêm trọng hơn quyền `write` trên kho dữ liệu khách hàng. Một port quản trị công khai kết hợp với mật khẩu mặc định có thể tạo đường tấn công trực tiếp. Một thiết lập TLS không theo baseline cần được đánh giá theo loại dữ liệu, peer và khả năng downgrade thực tế.
+For instance, broad `read` permission on public data may be less severe than `write` permission on a customer data store. A public management port combined with default credentials can create a direct attack path. A non-baseline TLS setting must be judged by data class, peers, and practical downgrade potential.
 
-Phân loại kết quả theo tiêu chí nội bộ, ví dụ critical, high, medium, low hoặc informational. Ghi rõ bằng chứng và lý do để người xử lý có thể tái hiện đánh giá.
+Classify results per internal criteria, such as critical, high, medium, low, or informational. Document evidence and reasoning so others can reproduce the assessment.
 
-## 8. Ví dụ: rà soát cấu hình storage cloud
+## 8. Example: reviewing cloud storage configuration
 
-Một nhóm triển khai bucket để lưu file xuất báo cáo. Review phát hiện bucket có policy cho phép public read và service account của ứng dụng có quyền quản trị toàn bộ bucket. File xuất có thể chứa thông tin khách hàng.
+A team deploys a bucket to store exported reports. The review finds a bucket policy allowing public read access and the application's service account holding administrative permissions over the entire bucket. Exported files may contain customer data.
 
-**Phân tích:** public read làm dữ liệu có thể truy cập ngoài dự kiến; quyền quản trị rộng làm tăng tác động nếu credential ứng dụng bị chiếm. Cần kiểm tra policy hiệu lực ở cấp bucket, project/account và organization, cùng cấu hình public access block và quyền truy cập qua URL được ký.
+**Analysis:** public read exposes data unintentionally; broad admin rights increase blast radius if application credentials are compromised. Effective policies must be checked at the bucket, project/account, and organization levels, alongside public access block settings and signed URL access.
 
-**Khắc phục:** tắt public access theo baseline, giới hạn service account chỉ đọc/ghi prefix cần thiết, tách quyền quản trị cho pipeline, bật audit access và xác định retention. Nếu có yêu cầu chia sẻ công khai một số file, dùng bucket hoặc prefix riêng với dữ liệu đã được phê duyệt và thời hạn rõ ràng.
+**Remediation:** disable public access per baseline, restrict the service account to read/write only on the required prefix, separate admin permissions for pipelines, enable access auditing, and define retention. If certain files must be shared publicly, use a separate bucket or prefix with approved data and explicit expirations.
 
-Ví dụ checklist review:
+Example review checklist:
 
 ```text
 asset: report-export-bucket
@@ -166,69 +166,69 @@ owner: storage-platform-team
 retest: verify effective policy and access from an external principal
 ```
 
-Đây là ví dụ minh họa cách ghi kết quả, không phải định dạng bắt buộc của một sản phẩm cloud cụ thể. Khi sửa, kiểm tra các policy kế thừa và đường truy cập thay thế để chắc chắn public access thực sự bị chặn.
+This example illustrates how to record results, not a mandatory format for any specific cloud product. When fixing, inspect inherited policies and alternative access paths to ensure public access is genuinely blocked.
 
-## 9. Quản lý ngoại lệ và thay đổi cấu hình
+## 9. Exception management and configuration changes
 
-Có thể cần ngoại lệ khi một workload phụ thuộc vào thiết lập khác baseline. Ngoại lệ phải ghi:
+Exceptions may be needed when a workload depends on a non-baseline setting. Exceptions must document:
 
-- Tài sản, môi trường và setting cụ thể.
-- Giá trị hiện tại và giá trị mong muốn.
-- Lý do nghiệp vụ và tác động nếu thay đổi.
-- Rủi ro còn lại và biện pháp bù đã kiểm chứng.
-- Owner, người phê duyệt và ngày hết hạn.
-- Điều kiện kích hoạt review lại hoặc thu hồi ngoại lệ.
+- Specific asset, environment, and setting.
+- Current value and desired value.
+- Business justification and impact of changing.
+- Residual risk and verified compensating controls.
+- Owner, approver, and expiration date.
+- Conditions triggering re-review or exception revocation.
 
-Mọi thay đổi cần được review trước khi triển khai nếu có thể. Kiểm tra diff, nguồn thay đổi, người phê duyệt, phạm vi tác động và kế hoạch rollback. Với thay đổi khẩn cấp, lưu lý do, người thực hiện và review sau triển khai theo quy trình.
+All changes should be reviewed prior to deployment whenever possible. Inspect diffs, change sources, approvers, blast radius, and rollback plans. For emergency changes, document the reason, implementer, and post-deployment review per procedure.
 
-Đưa cấu hình vào Infrastructure as Code hoặc configuration management khi phù hợp để có lịch sử, review và khả năng tái tạo. Hạn chế thay đổi thủ công qua console; nếu cần, cập nhật lại nguồn khai báo để tránh lần deploy sau ghi đè hoặc tạo drift.
+Manage configurations in Infrastructure as Code or configuration management where appropriate to retain history, review, and reproducibility. Minimize manual console edits; when unavoidable, reconcile declarative sources promptly so subsequent deployments do not overwrite them or introduce drift.
 
-## 10. Bằng chứng và chất lượng review
+## 10. Evidence and review quality
 
-Kết quả review cần đủ để người khác kiểm tra lại. Bằng chứng có thể gồm:
+Review results must be sufficient for others to re-verify. Evidence can include:
 
-- Snapshot cấu hình hiệu lực, command output hoặc API response đã loại bỏ bí mật.
-- File cấu hình, commit, pull request hoặc version của module IaC.
-- Phiên bản baseline và quy tắc đánh giá đã sử dụng.
-- Tài sản, môi trường, thời điểm, reviewer và người chịu trách nhiệm.
-- Kết quả kiểm thử truy cập hoặc policy evaluation.
-- Ticket khắc phục, exception approval và bằng chứng retest.
+- Snapshots of effective configuration, command outputs, or secret-redacted API responses.
+- Config files, commits, pull requests, or IaC module versions.
+- Baseline version and evaluation rules used.
+- Asset, environment, timestamp, reviewer, and accountable owner.
+- Access test or policy evaluation results.
+- Remediation tickets, exception approvals, and retest evidence.
 
-Không đưa secret, token, private key hoặc dữ liệu cá nhân vào ảnh chụp, ticket hay báo cáo. Nếu cần bằng chứng về secret, chỉ ghi metadata như secret ID, owner và trạng thái rotation.
+Never put secrets, tokens, private keys, or personal data in screenshots, tickets, or reports. When evidence about a secret is needed, record only metadata such as secret ID, owner, and rotation status.
 
-Review cần phân biệt `not applicable`, `not checked`, `failed` và `passed`. Không coi một mục chưa kiểm tra là pass. Nếu công cụ không đọc được cấu hình hiệu lực hoặc thiếu quyền, ghi rõ giới hạn và yêu cầu owner cung cấp bằng chứng.
+Reviews must distinguish `not applicable`, `not checked`, `failed`, and `passed`. Never treat an unchecked item as a pass. If a tool cannot read effective config or lacks permissions, document the limitation and obtain evidence from the owner.
 
-## 11. Kiểm thử quy trình configuration review
+## 11. Testing the configuration review process
 
-Kiểm thử chất lượng quy trình bằng các tình huống:
+Validate review process quality with scenarios:
 
-1. Thay một security group để mở port quản trị rộng; review phải phát hiện sai lệch và liên kết với tài sản.
-2. Đặt environment variable ghi đè giá trị an toàn trong file; quy trình phải phát hiện giá trị runtime thực tế.
-3. Tạo role có wildcard permission; review phải xác định principal, resource và hành động được cấp.
-4. Bật debug mode trong production manifest; pipeline hoặc reviewer phải phát hiện.
-5. Tạo public storage policy qua quyền kế thừa ở cấp cao hơn; review phải kiểm tra effective policy.
-6. Thêm ngoại lệ có thời hạn; hệ thống phải lưu owner, approver và ngày hết hạn.
-7. Thay cấu hình qua console nhưng không cập nhật IaC; quy trình phải ghi nhận khác biệt giữa nguồn khai báo và runtime.
-8. Khắc phục một finding; retest phải xác minh giá trị hiệu lực và đường truy cập thực tế.
-9. Cung cấp bằng chứng chứa secret trong môi trường thử nghiệm; quy trình báo cáo phải loại bỏ hoặc che dữ liệu nhạy cảm.
+1. Modify a security group to open an admin port broadly; the review must detect the drift and link it to the asset.
+2. Set an environment variable overriding a safe file value; the process must detect the actual runtime value.
+3. Create a role with wildcard permissions; the review must identify the principal, resources, and granted actions.
+4. Enable debug mode in a production manifest; the pipeline or reviewer must catch it.
+5. Create public storage access via inherited higher-level permissions; the review must inspect effective policy.
+6. Add a time-bound exception; the system must record owner, approver, and expiration date.
+7. Change a setting via console without updating IaC; the process must flag divergence between declared source and runtime.
+8. Remediate a finding; retesting must verify both the effective value and actual access path.
+9. Supply test evidence containing a dummy secret in a test environment; the reporting workflow must strip or redact sensitive data.
 
-Theo dõi tỷ lệ tài sản được review đúng lịch, số sai lệch theo mức rủi ro, tuổi tồn tại của finding, số ngoại lệ quá hạn, tỷ lệ retest thành công và số cấu hình không có owner. Dùng kết quả để cải thiện baseline và phạm vi kiểm tra.
+Track the percentage of assets reviewed on schedule, discrepancies by risk level, finding age, overdue exceptions, retest pass rate, and ownerless configurations. Use results to refine baselines and check coverage.
 
-## 12. Checklist configuration review
+## 12. Configuration review checklist
 
-- [ ] Phạm vi, môi trường, owner và mục tiêu review được xác định.
-- [ ] Đã thu thập cả cấu hình khai báo và cấu hình hiệu lực.
-- [ ] Baseline có phiên bản, owner, phạm vi và tiêu chí rõ ràng.
-- [ ] Network, identity, application, data store, OS/container và logging được xem xét.
-- [ ] Sai lệch được liên kết với tài sản, dữ liệu, quyền và attack path.
-- [ ] Ngoại lệ có lý do, biện pháp bù, approver và ngày hết hạn.
-- [ ] Thay đổi cấu hình có diff, review, kế hoạch triển khai và rollback.
-- [ ] Bằng chứng đủ để tái hiện nhưng không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Kết quả phân biệt pass, fail, not checked và not applicable.
-- [ ] Finding có owner, ưu tiên, hạn xử lý và bằng chứng retest.
-- [ ] Cấu hình runtime và nguồn IaC được đối chiếu.
-- [ ] Baseline và lịch review được cập nhật khi kiến trúc hoặc nền tảng thay đổi.
+- [ ] Scope, environments, owners, and review objectives are defined.
+- [ ] Both declared and effective configurations have been collected.
+- [ ] Baselines have versions, owners, scopes, and clear criteria.
+- [ ] Network, identity, application, data store, OS/container, and logging are covered.
+- [ ] Discrepancies are linked to assets, data, permissions, and attack paths.
+- [ ] Exceptions include justification, compensating controls, approvers, and expiration dates.
+- [ ] Configuration changes include diffs, reviews, rollout plans, and rollbacks.
+- [ ] Evidence enables reproduction without containing secrets or sensitive data.
+- [ ] Results distinguish pass, fail, not checked, and not applicable.
+- [ ] Findings include owner, priority, deadline, and retest evidence.
+- [ ] Runtime configurations and IaC sources are reconciled.
+- [ ] Baselines and review schedules are updated when architecture or platforms change.
 
-## Kết luận
+## Conclusion
 
-Configuration review giúp phát hiện các thiết lập làm tăng bề mặt tấn công trước khi chúng trở thành đường vào hoặc mở rộng quyền. Hãy xác định đúng phạm vi, thu thập cấu hình hiệu lực, so sánh với baseline, đánh giá tác động theo tài sản và luồng dữ liệu, quản lý ngoại lệ có thời hạn rồi retest sau khắc phục. Bằng chứng rõ ràng và review định kỳ giúp duy trì cấu hình phù hợp khi hệ thống phát triển.
+Configuration reviews catch settings that widen the attack surface before they become entry points or privilege amplifiers. Define clear scope, gather effective configurations, compare against baselines, assess impact by asset and data flow, govern time-bound exceptions, and retest after remediation. Clear evidence and periodic reviews keep configurations aligned as systems evolve.

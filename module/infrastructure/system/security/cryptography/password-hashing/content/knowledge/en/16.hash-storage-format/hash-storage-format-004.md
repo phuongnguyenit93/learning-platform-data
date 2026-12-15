@@ -1,226 +1,226 @@
-# Salt encoding: lưu salt đúng byte, đúng định dạng và xác minh nhất quán
+# Salt encoding: storing exact salt bytes, proper formats, and consistent verification
 
-Trong hệ thống lưu mật khẩu an toàn, mỗi mật khẩu nên được xử lý bằng thuật toán **password hashing** như Argon2id, scrypt, bcrypt hoặc PBKDF2 với một **salt ngẫu nhiên riêng**. Salt giúp hai người dùng có cùng mật khẩu vẫn tạo ra các bản ghi hash khác nhau, hạn chế việc tái sử dụng phép tính và các bảng hash tính sẵn khi cơ sở dữ liệu hoặc backup bị lộ.
+In a secure password storage system, every password should be processed by a **password hashing** algorithm such as Argon2id, scrypt, bcrypt, or PBKDF2 with a **unique random salt**. A salt ensures two users with the same password still produce different hash records, limiting computation reuse and precomputed hash tables if the database or backups are leaked.
 
-Salt về bản chất là **một dãy byte**, trong khi cơ sở dữ liệu, JSON, API hoặc chuỗi password hash thường lưu dưới dạng **văn bản**. Phép chuyển byte thành văn bản được gọi là **salt encoding**. Tưởng như chỉ là một chi tiết lưu trữ, nhưng lựa chọn và thực thi encoding sai có thể khiến người dùng không đăng nhập được, khiến bản ghi hash không thể khôi phục, hoặc làm ứng dụng vô tình tạo salt có ít tính ngẫu nhiên hơn dự kiến.
+A salt is fundamentally a **sequence of bytes**, whereas databases, JSON, APIs, or password hash strings often store **text**. Converting bytes into text is called **salt encoding**. While it may appear to be a mere storage detail, choosing or implementing encoding incorrectly can lock users out of logging in, render hash records unrecoverable, or cause an application to inadvertently produce salts with less randomness than intended.
 
-Bài học này tập trung vào việc **sinh salt, biểu diễn và đọc lại salt mà không thay đổi giá trị byte**, so sánh Base64/hex và định dạng tự mô tả, kiểm tra đầu vào trước khi chạy KDF, đồng thời minh họa cách tích hợp an toàn trong luồng tạo và xác minh mật khẩu.
+This lesson focuses on **generating salts, representing and reading salts back without altering byte values**, comparing Base64/hex and self-describing formats, validating inputs before running a KDF, and illustrating safe integration in password creation and verification flows.
 
-## 1. Salt là byte ngẫu nhiên, không phải chuỗi ký tự tùy ý
+## 1. A salt is random bytes, not an arbitrary character string
 
-Salt là dữ liệu được chọn bằng **bộ sinh số ngẫu nhiên an toàn cho mật mã (CSPRNG)**, độc lập cho mỗi lần tạo password verifier. Một ví dụ thông dụng là **16 byte ngẫu nhiên**, tương đương 128 bit không gian giá trị trước khi mã hóa.
+A salt is data chosen by a **cryptographically secure pseudorandom number generator (CSPRNG)**, independently for each password verifier creation. A common example is **16 random bytes**, equivalent to 128 bits of value space before encoding.
 
-- **Salt là ngẫu nhiên:** không lấy trực tiếp username, email, ngày sinh, timestamp hoặc chuỗi cố định làm salt.
-- **Salt là riêng biệt:** hai lần tạo hash, kể cả với cùng mật khẩu, nên có salt mới được sinh độc lập.
-- **Salt không cần giữ bí mật:** thông thường nó được lưu ngay cùng password hash để thư viện có thể xác minh về sau.
-- **Pepper là thứ khác:** nếu sử dụng, pepper là bí mật được quản lý độc lập, không nên lưu cạnh bảng hash.
-- **Salt không thay thế work factor:** biết salt không ngăn kẻ tấn công thử đoán; Argon2id/scrypt/bcrypt/PBKDF2 phải có tham số chi phí phù hợp.
+- **Salts are random:** never use a username, email, date of birth, timestamp, or fixed string directly as a salt.
+- **Salts are unique:** two hash creations, even for the same password, should have independently generated fresh salts.
+- **Salts do not need to be secret:** normally they are stored right alongside the password hash so the library can verify later.
+- **A pepper is different:** if used, a pepper is an independently managed secret and should not be stored next to the hash table.
+- **Salts do not replace work factors:** knowing the salt does not stop an attacker from guessing; Argon2id/scrypt/bcrypt/PBKDF2 must have appropriate cost parameters.
 
-Ví dụ 16 byte giả định được biểu diễn dưới dạng hex:
+Example of 16 hypothetical bytes represented in hex:
 
 ```text
-Salt bytes (16 byte):
+Salt bytes (16 bytes):
   8e 4a 02 b1 76 2d f9 30 ac 05 6c d8 13 7b e2 49
 
-Hex của CÙNG dãy byte:
+Hex of the SAME byte sequence:
   8e4a02b1762df930ac056cd8137be249
 ```
 
-Hex là **cách hiển thị**, không phải một salt mới. Nếu chuyển từ hex sang Base64 đúng cách, hash được xác minh bằng cùng một dãy byte ban đầu.
+Hex is a **display representation**, not a new salt. If converted properly from hex to Base64, the hash verifies using the exact same original byte sequence.
 
-### Lưu chuỗi hex khác với dùng các ký tự hex làm salt
+### Storing a hex string vs. using the hex characters as the salt
 
-Với 16 byte như trên:
+Given the 16 bytes above:
 
-- `bytes.fromhex("8e4a02b1...")` tạo lại đúng byte gốc.
-- `"8e4a02b1...".encode("utf-8")` tạo ra **32 byte ASCII**, gồm các byte mã hóa ký tự `8`, `e`, `4`, `a`…; đó **không phải** 16 byte salt ban đầu.
+- `bytes.fromhex("8e4a02b1...")` reconstructs the exact original bytes.
+- `"8e4a02b1...".encode("utf-8")` produces **32 ASCII bytes**, consisting of the bytes encoding the characters `8`, `e`, `4`, `a`…; that is **not** the original 16-byte salt.
 
-Đây là lỗi đặc biệt nguy hiểm khi chuyển giữa các dịch vụ dùng ngôn ngữ lập trình khác nhau. Ở bước xác minh, phải **decode chuỗi salt về byte** rồi mới đưa byte đó vào KDF, thay vì hash chuỗi ký tự biểu diễn.
+This is an especially dangerous bug when migrating across services written in different programming languages. At verification time, you must **decode the salt string back to bytes** before feeding those bytes into the KDF, instead of hashing the representational character string.
 
-## 2. Encoding và hashing là hai thao tác khác nhau
+## 2. Encoding and hashing are two different operations
 
-**Encoding** chỉ đổi cách biểu diễn, có thể khôi phục lại dữ liệu ban đầu:
+**Encoding** only changes representation and can recover the original data:
 
 ```text
-16 byte salt --hex encode--> 32 ký tự ASCII
+16-byte salt --hex encode--> 32 ASCII characters
              <--hex decode--
 
-16 byte salt --Base64 encode--> 24 ký tự (có padding)
+16-byte salt --Base64 encode--> 24 characters (padded)
              <--Base64 decode--
 ```
 
-**Password hashing** sử dụng mật khẩu, salt và tham số chi phí để tạo giá trị kiểm tra mật khẩu. Không có bước “decode password hash về mật khẩu gốc”:
+**Password hashing** uses the password, salt, and cost parameters to compute a password verification value. There is no “decode password hash back to original password” step:
 
 ```mermaid
 flowchart TD
-    A[CSPRNG sinh salt dạng byte] --> B[Salt bytes]
-    B --> C[Password KDF: Argon2id, scrypt, bcrypt hoặc PBKDF2]
-    P[Mật khẩu người dùng] --> C
-    K[Tham số thuật toán và chi phí] --> C
-    C --> D[Derived hash bytes hoặc chuỗi verifier]
-    B --> E[Encode salt theo định dạng lưu]
-    E --> F[(Bản ghi: thuật toán, tham số, salt, hash)]
+    A[CSPRNG generates byte salt] --> B[Salt bytes]
+    B --> C[Password KDF: Argon2id, scrypt, bcrypt, or PBKDF2]
+    P[User password] --> C
+    K[Algorithm and cost parameters] --> C
+    C --> D[Derived hash bytes or verifier string]
+    B --> E[Encode salt in storage format]
+    E --> F[(Record: algorithm, parameters, salt, hash)]
     D --> F
-    F --> G[Đọc metadata, decode salt và verify]
-    G --> H{Mật khẩu ứng viên khớp?}
+    F --> G[Read metadata, decode salt, and verify]
+    G --> H{Candidate password matches?}
 ```
 
-Đừng nhầm **Base64 là mã hóa bảo mật**. Base64 và hex không có khóa và có thể đảo ngược tức thì. Đối thủ đã lấy được CSDL hash thường đọc được cả salt và tham số. Mức bảo vệ đến từ mật khẩu khó đoán, **KDF có chi phí cao**, salt riêng và kiểm soát truy cập dữ liệu; không đến từ việc giấu dạng mã hóa của salt.
+Do not mistake **Base64 for security encryption**. Base64 and hex are unkeyed and trivially reversible. An adversary who steals a hash DB can typically read both the salt and parameters. Protection comes from hard-to-guess passwords, a **high-cost KDF**, unique salts, and data access controls; not from hiding how the salt is encoded.
 
-## 3. So sánh hex, Base64 và Base64url
+## 3. Comparing hex, Base64, and Base64url
 
-Ba biểu diễn thường dùng cho dữ liệu nhị phân:
+Three common representations for binary data:
 
-| Encoding | Bảng ký tự | Padding | 16 byte salt có độ dài | Ưu điểm / lưu ý |
+| Encoding | Character set | Padding | Length for 16-byte salt | Pros / notes |
 | --- | --- | --- | --- | --- |
-| **Hex** | `0-9a-f` hoặc chữ hoa `A-F` | Không cần | **32 ký tự** | Dễ xem, debug và đối chiếu; gấp đôi số ký tự so với byte |
-| **Base64 chuẩn RFC 4648** | `A-Z`, `a-z`, `0-9`, `+`, `/` | Thường dùng `=` | **24 ký tự**, thường có `==` ở cuối với 16 byte | Gọn hơn hex; cần quy ước rõ padding |
-| **Base64url** | `A-Z`, `a-z`, `0-9`, `-`, `_` | Có thể có hoặc bỏ `=` theo giao thức | **24 ký tự có padding hoặc 22 ký tự không padding** | Thuận tiện cho dữ liệu URL-safe; phải chỉ rõ quy tắc padding |
+| **Hex** | `0-9a-f` or uppercase `A-F` | Not needed | **32 characters** | Easy to inspect, debug, and compare; double the character count vs. bytes |
+| **Standard Base64 RFC 4648** | `A-Z`, `a-z`, `0-9`, `+`, `/` | Usually uses `=` | **24 characters**, usually ending in `==` for 16 bytes | More compact than hex; requires clear padding convention |
+| **Base64url** | `A-Z`, `a-z`, `0-9`, `-`, `_` | May include or omit `=` per protocol | **24 characters padded or 22 characters unpadded** | Convenient for URL-safe data; must state padding rules explicitly |
 
-Mỗi kiểu **có thể biểu diễn cùng một salt 16 byte**; không kiểu nào làm tăng độ ngẫu nhiên của salt. Ví dụ, 16 byte sinh ngẫu nhiên đều vẫn có 128 bit không gian giá trị dù được biểu diễn bằng 32 chữ số hex hay 22 ký tự Base64url không padding.
+Each style **can represent the exact same 16-byte salt**; none increases the randomness of the salt. For example, 16 randomly generated bytes still have 128 bits of value space whether shown as 32 hex digits or 22 unpadded Base64url characters.
 
-### Cùng một định dạng nhưng khác quy ước vẫn có thể không tương thích
+### Same format with different conventions can still be incompatible
 
-Cần thống nhất cả:
+You must also agree on:
 
-- **Bảng ký tự:** Base64 chuẩn có `+` và `/`; Base64url thay bằng `-` và `_`.
-- **Padding:** một bên yêu cầu dấu `=`, bên còn lại cấm dấu `=`.
-- **Chữ hoa/chữ thường:** Base64 **phân biệt chữ hoa/thường**; không được chuyển chữ khi lưu hoặc khi so khớp.
-- **Quy tắc canonical:** cùng một dãy byte phải có một cách biểu diễn chuẩn duy nhất theo giao thức.
-- **Giới hạn độ dài:** phải kiểm tra độ dài byte **sau khi decode**, không chỉ số ký tự bên ngoài.
+- **Character set:** standard Base64 has `+` and `/`; Base64url replaces them with `-` and `_`.
+- **Padding:** one side requires `=`, while another forbids `=`.
+- **Case sensitivity:** Base64 is **case-sensitive**; never alter case during storage or comparison.
+- **Canonical rule:** the same byte sequence must have one unique canonical representation under the protocol.
+- **Length limits:** check the byte length **after decoding**, not merely the outer character count.
 
-Ví dụ 16 byte có thể cho chuỗi Base64url không padding dài 22 ký tự, nhưng điều đó **không có nghĩa 22 ký tự đều là dữ liệu ngẫu nhiên độc lập**. Một số bit ở ký tự cuối bị giới hạn bởi cơ chế mã hóa, và các biến thể không canonical cần được từ chối nếu giao thức yêu cầu một biểu diễn duy nhất.
+For instance, 16 bytes can produce a 22-character unpadded Base64url string, yet that **does not mean all 22 characters carry independent random data**. Certain bits in the final character are constrained by the encoding mechanics, and non-canonical variants should be rejected when the protocol requires a single canonical representation.
 
-### Bảng quy đổi nhanh
+### Quick conversion table
 
-| Salt gốc | Hex | Base64 có padding | Base64 không padding |
+| Raw salt | Hex | Padded Base64 | Unpadded Base64 |
 | --- | ---: | ---: | ---: |
-| 16 byte | 32 ký tự | 24 ký tự | 22 ký tự |
-| 24 byte | 48 ký tự | 32 ký tự | 32 ký tự |
-| 32 byte | 64 ký tự | 44 ký tự | 43 ký tự |
+| 16 bytes | 32 chars | 24 chars | 22 chars |
+| 24 bytes | 48 chars | 32 chars | 32 chars |
+| 32 bytes | 64 chars | 44 chars | 43 chars |
 
-Độ dài Base64url có cùng kích thước với Base64 chuẩn khi áp dụng cùng quy tắc padding; khác biệt chủ yếu là bảng ký tự.
+Base64url lengths match standard Base64 under the same padding rule; the difference is primarily the character alphabet.
 
-## 4. Salt encoding trong chuỗi password hash tự mô tả
+## 4. Salt encoding in self-describing password hash strings
 
-Không phải hệ thống nào cũng lưu salt thành một cột riêng. Nhiều thư viện password hashing cung cấp một **chuỗi verifier đã mã hóa đầy đủ**, gồm thuật toán, phiên bản, tham số, salt và kết quả hash. Đây thường là cách đơn giản và ít lỗi hơn so với việc tự xây định dạng.
+Not every system stores the salt in a separate column. Many password hashing libraries provide a **complete encoded verifier string** containing the algorithm, version, parameters, salt, and hash output. This is usually simpler and less error-prone than inventing a custom format.
 
-### Ví dụ Argon2id theo định dạng PHC
+### Argon2id example in PHC format
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ```
 
-Đây chỉ là **khung minh họa**, không phải một chuỗi hash hợp lệ để verify.
+This is only an **illustrative skeleton**, not a valid hash string for verification.
 
-Ý nghĩa:
+Meaning:
 
-- `argon2id`: tên biến thể Argon2.
-- `v=19`: phiên bản Argon2 trong cú pháp thường gặp.
-- `m=65536,t=3,p=1`: chi phí bộ nhớ, số lượt xử lý và mức song song; `m` tính theo KiB.
-- `<salt-base64>`: dữ liệu salt được biểu diễn dưới dạng Base64 theo quy ước của định dạng.
-- `<hash-base64>`: kết quả dẫn xuất đã mã hóa để lưu dạng văn bản.
+- `argon2id`: Argon2 variant name.
+- `v=19`: Argon2 version in common syntax.
+- `m=65536,t=3,p=1`: memory cost, pass count, and parallelism; `m` is in KiB.
+- `<salt-base64>`: salt data represented in Base64 per format convention.
+- `<hash-base64>`: derived output encoded for text storage.
 
-Trong các chuỗi PHC thường gặp, giá trị salt và hash dùng dạng Base64 **không padding** theo cú pháp của thư viện. Không được tự ý coi nó là Base64url, thêm dấu `=`, đổi `/` sang `_` hoặc chuyển chữ thường nếu thư viện không quy định vậy.
+In typical PHC strings, salt and hash values use **unpadded** Base64 per library syntax. Do not arbitrarily treat it as Base64url, append `=`, change `/` to `_`, or lowercase characters unless the library specifies doing so.
 
-**Cách tích hợp được ưu tiên:** lưu nguyên chuỗi do thư viện `PasswordHasher.hash()` trả về và gọi `PasswordHasher.verify()` với chuỗi đó. Tránh tự tách `$` và decode salt để xác minh, trừ khi bạn đang xây một bộ chuyển đổi định dạng được đánh giá kỹ lưỡng.
+**Preferred integration approach:** store the exact string returned by `PasswordHasher.hash()` and call `PasswordHasher.verify()` with that string. Avoid splitting on `$` and decoding the salt manually for verification unless you are building a thoroughly reviewed format converter.
 
-### Ví dụ bcrypt
+### bcrypt example
 
-Chuỗi bcrypt thường có cấu trúc tương tự:
+A bcrypt string typically has a structure like:
 
 ```text
-$2b$12$<22-ký-tự-salt><31-ký-tự-hash>
+$2b$12$<22-char-salt><31-char-hash>
 ```
 
-Trong định dạng bcrypt phổ biến, **16 byte salt** được biểu diễn thành **22 ký tự** bằng biến thể Base64 của bcrypt, **không giống hoàn toàn Base64 chuẩn**. Bảng chữ cái và cách mã hóa của bcrypt có quy tắc riêng; không lấy hàm Base64 chuẩn rồi gắn kết quả vào chuỗi bcrypt.
+In the common bcrypt format, a **16-byte salt** is represented as **22 characters** using bcrypt's Base64 variant, which is **not identical to standard Base64**. Bcrypt's alphabet and encoding have specific rules; never run standard Base64 and splice the result into a bcrypt string.
 
-Ngoài salt encoding, bcrypt còn có giới hạn đầu vào mật khẩu thường gặp **72 byte**; đó là giới hạn xử lý **mật khẩu**, không phải độ dài salt. Khi duy trì bcrypt legacy, cần để thư viện đáng tin cậy xử lý cả format, salt, phiên bản và giới hạn đầu vào.
+Beyond salt encoding, bcrypt also has a common **72-byte** password input limit; that is a **password** processing limit, not the salt length. When maintaining legacy bcrypt, let a trusted library handle format, salt, version, and input limits.
 
-### PBKDF2 và scrypt
+### PBKDF2 and scrypt
 
-PBKDF2 và scrypt có thể xuất hiện trong nhiều định dạng lưu khác nhau tùy thư viện hoặc nền tảng. Không tồn tại một chuỗi lưu **duy nhất** mà mọi thư viện PBKDF2/scrypt đều phải dùng. Nếu cần thiết kế format riêng, ít nhất phải ghi:
+PBKDF2 and scrypt can appear in different storage formats depending on the library or platform. There is no **single** storage string that every PBKDF2/scrypt library must use. If you must design a custom format, record at least:
 
-| Trường | Ví dụ nội dung | Lý do |
+| Field | Example content | Reason |
 | --- | --- | --- |
-| `scheme` / `version` | `pbkdf2-hmac-sha256-v2` | Biết parser và thuật toán nào phải dùng |
-| `parameters` | PBKDF2: iterations; scrypt: N/r/p | Xác minh đúng work factor của bản ghi |
-| `salt_encoding` hoặc quy ước của scheme | `base64url-no-padding` | Biết cách decode chính xác |
-| `salt` | Chuỗi biểu diễn của salt ngẫu nhiên | Cung cấp lại đúng byte đã dùng |
-| `derived_key` / `digest` | Byte kết quả đã encode | Dùng để so sánh sau khi dẫn xuất |
-| `input_policy` khi cần | `utf8-exact-v1` hoặc `nfc-v1` | Nhất quán cách biến mật khẩu Unicode thành byte |
+| `scheme` / `version` | `pbkdf2-hmac-sha256-v2` | Identifies which parser and algorithm to use |
+| `parameters` | PBKDF2: iterations; scrypt: N/r/p | Verifies the record's exact work factor |
+| `salt_encoding` or scheme convention | `base64url-no-padding` | Identifies how to decode accurately |
+| `salt` | Encoded string of the random salt | Restores the exact bytes originally used |
+| `derived_key` / `digest` | Encoded output bytes | Used for comparison after derivation |
+| `input_policy` when needed | `utf8-exact-v1` or `nfc-v1` | Ensures consistent conversion of Unicode passwords to bytes |
 
-Nếu định dạng đã tự quy định encoding salt, không nhất thiết lưu thêm `salt_encoding` trên từng tài khoản; dùng một **phiên bản scheme** rõ ràng để tránh những bản ghi sử dụng quy tắc lẫn lộn.
+If the format itself dictates salt encoding, storing `salt_encoding` per account is unnecessary; use an explicit **scheme version** to prevent records from mixing rules.
 
-## 5. Thiết kế bản ghi để đọc lại an toàn
+## 5. Designing records for safe re-reading
 
-Một cấu trúc logic minh họa cho PBKDF2 có thể là:
+An illustrative logical structure for PBKDF2 might look like:
 
 ```yaml
 password_verifier:
   scheme: "pbkdf2-hmac-sha256-demo-v2"
-  iterations: 450000          # Minh họa, không phải số vòng lặp khuyến nghị
+  iterations: 450000          # Illustrative, not a recommended iteration count
   salt_format: "base64url-nopad"
-  salt: "<22 ký tự Base64url của 16 byte salt>"
-  digest: "<43 ký tự Base64url của 32 byte derived key>"
+  salt: "<22 Base64url chars of 16-byte salt>"
+  digest: "<43 Base64url chars of 32-byte derived key>"
   input_policy: "utf8-exact-v1"
 ```
 
-Cả `salt` và `digest` là dữ liệu có thể đọc trong bản ghi, **không phải khóa mã hóa**. `iterations` và `scheme` cũng không phải bí mật. Với ứng dụng nhiều phiên bản, cần biết policy cũ để verify trước khi rehash.
+Both `salt` and `digest` are readable fields inside the record, **not encryption keys**. `iterations` and `scheme` are not secrets either. In multi-version applications, you must know the legacy policy to verify before rehashing.
 
-Một schema CSDL thực tế có thể chọn một trong hai cách:
+A practical database schema can choose either approach:
 
-1. **Một cột `password_hash` dạng văn bản** chứa nguyên chuỗi tự mô tả do thư viện tạo; thường được ưu tiên khi thư viện hỗ trợ định dạng ổn định.
-2. **Các trường cấu trúc tách biệt** như `scheme`, `parameters`, `salt` và `digest`; hữu ích cho định dạng KDF không có chuỗi chuẩn, nhưng đòi hỏi validation và versioning nghiêm ngặt hơn.
+1. **A single text `password_hash` column** holding the complete library-generated self-describing string; generally preferred when the library supports a stable format.
+2. **Separate structured fields** such as `scheme`, `parameters`, `salt`, and `digest`; useful for KDFs lacking a standard string format, though requiring stricter validation and versioning.
 
-Với trường nhị phân, CSDL có thể lưu salt trực tiếp bằng kiểu `BINARY`/`VARBINARY`/`BYTEA` phù hợp thay vì Base64. Trong trường hợp này, **không cần encode thành văn bản trong CSDL**. Chỉ chuyển sang một dạng văn bản khi phải đi qua JSON, cấu hình hoặc giao thức không hỗ trợ binary và phải decode khi đọc lại.
+With binary fields, a database can store the salt directly in an appropriate `BINARY`/`VARBINARY`/`BYTEA` column instead of Base64. In that case, **there is no need to text-encode inside the DB**. Convert to a text form only when passing through JSON, configs, or protocols lacking binary support, and decode back when reading.
 
-### Cẩn trọng với collation và xử lý chuỗi
+### Be careful with collation and string processing
 
-Encoded salt và verifier là dữ liệu **phân biệt từng byte**:
+Encoded salts and verifiers are **byte-sensitive** data:
 
-- Tránh thao tác `lowercase`, `uppercase`, `trim` hoặc chuẩn hóa Unicode trên chuỗi Base64/hex/verifier.
-- Nếu có so khớp hoặc index theo chuỗi đã encode, phải dùng quy tắc **phân biệt hoa/thường và tương đương theo byte** phù hợp; collation không phân biệt hoa/thường có thể tạo lỗi logic.
-- Chọn chiều dài cột đủ chứa **toàn bộ chuỗi verifier**, kể cả khi tham số hay thuật toán đổi trong tương lai; không cắt ngầm phần salt hoặc hash.
-- Khi tạo JSON, đảm bảo các ký tự `+`, `/`, `=` và `$` được giữ nguyên theo quy tắc định dạng; đừng nhầm encode cho đường dẫn URL với encode hash.
-- Không chèn chuỗi verifier vào URL, log hoặc telemetry chỉ vì nó “không phải mật khẩu bản rõ”. Nó vẫn là dữ liệu xác thực nhạy cảm trong bối cảnh rò rỉ.
+- Avoid `lowercase`, `uppercase`, `trim`, or Unicode normalization on Base64/hex/verifier strings.
+- If matching or indexing on encoded strings, use appropriate **case-sensitive and byte-equivalent** rules; case-insensitive collations can cause logic bugs.
+- Choose a column length large enough for the **entire verifier string**, even if parameters or algorithms change in the future; never silently truncate the salt or hash.
+- When building JSON, ensure `+`, `/`, `=`, and `$` characters remain intact per format rules; do not confuse URL path encoding with hash encoding.
+- Never insert verifier strings into URLs, logs, or telemetry merely because they are “not plaintext passwords”. They remain sensitive authentication material in a breach context.
 
-## 6. Luồng lưu và xác minh: decode trước khi chạy KDF
+## 6. Storage and verification flow: decode before running the KDF
 
-Một quy trình cơ bản khi ứng dụng quản lý format riêng:
+A basic workflow when an application manages a custom format:
 
 ```mermaid
 flowchart TD
-    A[Đăng ký / đổi mật khẩu] --> B[CSPRNG tạo salt bytes]
-    B --> C[KDF trên mật khẩu + salt bytes + chi phí]
-    C --> D[Encode salt và digest bằng quy tắc version cố định]
-    D --> E[(Lưu scheme, params, salt text, digest text)]
-    E --> F[Đăng nhập: đọc bản ghi và kiểm tra metadata]
-    F --> G[Decode salt và digest về byte]
-    G --> H[Kiểm tra độ dài và canonical encoding]
-    H --> I[KDF lại với mật khẩu ứng viên và salt bytes]
-    I --> J[So sánh digest an toàn]
-    J --> K{Trùng khớp?}
-    K -->|Có| L[Tiếp tục xác thực, cân nhắc rehash]
-    K -->|Không| M[Từ chối xác thực]
+    A[Register / change password] --> B[CSPRNG generates salt bytes]
+    B --> C[KDF on password + salt bytes + cost]
+    C --> D[Encode salt and digest using fixed versioned rules]
+    D --> E[(Store scheme, params, salt text, digest text)]
+    E --> F[Login: read record and validate metadata]
+    F --> G[Decode salt and digest back to bytes]
+    G --> H[Check length and canonical encoding]
+    H --> I[Re-run KDF with candidate password and salt bytes]
+    I --> J[Compare digests safely]
+    J --> K{Match?}
+    K -->|Yes| L[Proceed with auth, consider rehash]
+    K -->|No| M[Reject authentication]
 ```
 
-**Ba ranh giới kiểm tra chính:**
+**Three main validation boundaries:**
 
-1. **Trước decode:** giới hạn kích thước chuỗi, kiểm tra bảng ký tự, version và kiểu dữ liệu; không cho một chuỗi hàng chục MB làm bộ giải mã tốn RAM vô hạn.
-2. **Sau decode:** kiểm tra **số byte** salt/digest đúng theo chính sách; không tin số ký tự `salt` bên ngoài làm bằng chứng.
-3. **Trước chạy KDF:** chỉ chấp nhận tham số/thuật toán đã được phê duyệt. Một bản ghi bị sửa với work factor cực lớn có thể gây tiêu thụ CPU/RAM bất thường trong lần đăng nhập.
+1. **Before decoding:** cap string size, check alphabet, version, and data types; do not let a multi-megabyte string exhaust decoder memory.
+2. **After decoding:** verify the **byte length** of the salt/digest per policy; do not trust the outer `salt` character count as proof.
+3. **Before running the KDF:** accept only approved parameters/algorithms. A tampered record with an enormous work factor can cause abnormal CPU/RAM usage during login.
 
-**Không được thay salt lỗi bằng chuỗi rỗng, salt mặc định hoặc salt mới** khi verify. Nếu salt không thể decode hoặc không đúng định dạng, hãy coi bản ghi là lỗi xác minh/cần xử lý dữ liệu, không âm thầm thay giá trị rồi thử lại.
+**Never substitute an empty string, default salt, or new salt for a malformed salt** during verification. If a salt cannot be decoded or fails format checks, treat the record as a verification/data error requiring investigation rather than silently substituting a value and retrying.
 
-## 7. Python: encode và decode salt một cách canonical
+## 7. Python: canonical salt encoding and decoding
 
-Đoạn mã dưới đây chỉ sử dụng thư viện chuẩn Python. Nó minh họa cách:
+The snippet below uses only the Python standard library. It demonstrates how to:
 
-- Tạo **16 byte salt ngẫu nhiên** bằng `secrets.token_bytes`.
-- Encode dưới dạng **Base64url không padding**.
-- Decode có kiểm tra **bảng chữ cái, độ dài, tính canonical**.
-- Phân biệt **16 byte ban đầu** với **22 ký tự ASCII** sau khi encode.
+- Generate **16 random salt bytes** with `secrets.token_bytes`.
+- Encode as **unpadded Base64url**.
+- Decode while checking **alphabet, length, and canonical form**.
+- Distinguish **16 original bytes** from **22 ASCII characters** after encoding.
 
 ```python
 import base64
@@ -237,7 +237,7 @@ def b64url_encode_nopad(value: bytes) -> str:
 
 
 def b64url_decode_canonical(text: str, expected_size: int) -> bytes:
-    # Không chấp nhận khoảng trắng, padding, dấu + hoặc /.
+    # Reject whitespace, padding, +, or /.
     if not isinstance(text, str):
         raise ValueError("Expected an encoded text value")
     if len(text) > MAX_ENCODED_CHARS:
@@ -256,7 +256,7 @@ def b64url_decode_canonical(text: str, expected_size: int) -> bytes:
     if len(decoded) != expected_size:
         raise ValueError("Wrong decoded byte length")
 
-    # Ngăn nhiều chuỗi không canonical cùng giải mã ra một giá trị.
+    # Prevent multiple non-canonical strings from decoding to the same value.
     if b64url_encode_nopad(decoded) != text:
         raise ValueError("Non-canonical Base64url representation")
 
@@ -268,23 +268,23 @@ encoded = b64url_encode_nopad(salt)
 restored = b64url_decode_canonical(encoded, SALT_SIZE)
 
 assert len(salt) == 16
-assert len(encoded) == 22  # Ký tự, không phải byte entropy mới
+assert len(encoded) == 22  # Characters, not extra bytes of entropy
 assert restored == salt
 ```
 
-### Vì sao kiểm tra canonical?
+### Why check canonical form?
 
-Ở một số bộ giải mã Base64, những bit padding không dùng hoặc cách viết có/không dấu `=` có thể được xử lý lỏng lẻo. Nếu hệ thống chấp nhận nhiều chuỗi khác nhau đại diện cùng dữ liệu, thao tác so sánh, audit, tạo fingerprint hoặc chuẩn hóa bản ghi có thể trở nên không nhất quán.
+In some Base64 decoders, unused padding bits or writing with/without `=` may be handled loosely. If a system accepts multiple distinct strings representing the same data, comparisons, auditing, fingerprinting, or record normalization can become inconsistent.
 
-Trong ví dụ, decode xong sẽ **encode lại bằng quy tắc đã công bố** rồi so sánh với chuỗi nhập. Những cách viết khác quy ước bị từ chối thay vì được tự động “sửa”. Điều này đặc biệt hữu ích với một schema mới cần định dạng dữ liệu nhất quán. Khi đọc dữ liệu legacy, trước tiên phải biết chính xác format cũ để chuyển đổi có kiểm soát.
+In the example, after decoding, it **re-encodes under the declared rule** and compares against the input string. Non-conforming spellings are rejected rather than automatically “fixed”. This is especially helpful in a new schema requiring consistent data formatting. When reading legacy data, first verify the exact old format to convert under control.
 
-**Giới hạn minh họa:** `MAX_ENCODED_CHARS` là hàng rào đơn giản. Một hệ thống thực tế nên ấn định kích thước chính xác cho từng trường theo scheme, giới hạn cả kích thước bản ghi và xử lý lỗi parser riêng. Không dùng đoạn code tự viết này để phân tích chuỗi PHC của Argon2id hoặc định dạng bcrypt.
+**Illustration limits:** `MAX_ENCODED_CHARS` is a simple guardrail. A real system should set exact per-field lengths per scheme, cap total record size, and handle parser errors separately. Do not use this custom snippet to parse Argon2id PHC strings or bcrypt formats.
 
-## 8. Python: tạo và xác minh verifier PBKDF2 có salt encoded
+## 8. Python: creating and verifying a PBKDF2 verifier with encoded salt
 
-Ví dụ này cho thấy **mật khẩu được đưa vào PBKDF2 cùng salt bytes**, còn chuỗi Base64url chỉ dùng khi lưu. Chúng ta dùng PBKDF2-HMAC-SHA-256 vì thư viện chuẩn có `hashlib.pbkdf2_hmac`, không phải vì đây luôn là lựa chọn tốt nhất cho hệ thống mới. Với hệ thống có thư viện phù hợp, **Argon2id thường được ưu tiên** nhờ tham số memory-hard.
+This example shows the **password passed into PBKDF2 alongside salt bytes**, while the Base64url string is used only for storage. We use PBKDF2-HMAC-SHA-256 because the standard library includes `hashlib.pbkdf2_hmac`, not because it is always the best choice for new systems. Where suitable libraries are available, **Argon2id is generally preferred** for its memory-hard properties.
 
-Số vòng lặp trong ví dụ chỉ dùng để minh họa **policy có phiên bản**; không phải ngưỡng khuyến nghị hoặc tuyên bố tuân thủ.
+The iteration count in the example illustrates only a **versioned policy**; it is neither a recommended threshold nor a compliance claim.
 
 ```python
 from dataclasses import dataclass
@@ -292,9 +292,9 @@ import hashlib
 import hmac
 import secrets
 
-# Dùng lại b64url_encode_nopad/b64url_decode_canonical ở ví dụ trước.
+# Reuses b64url_encode_nopad/b64url_decode_canonical from the previous example.
 POLICY = "pbkdf2-sha256-example-v1"
-ITERATIONS = 450_000  # Chỉ minh họa, cần benchmark/chính sách thực tế
+ITERATIONS = 450_000  # Illustrative only; benchmark/check actual policy
 SALT_SIZE = 16
 DIGEST_SIZE = 32
 MAX_PASSWORD_BYTES = 1024
@@ -311,7 +311,7 @@ class Verifier:
 def password_bytes(password: str) -> bytes:
     if not isinstance(password, str):
         raise TypeError("Password must be a string")
-    # Chính sách minh họa: UTF-8 nguyên bản, không tự trim/normalize.
+    # Illustrative policy: raw UTF-8, no automatic trim/normalize.
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
         raise ValueError("Password input too long")
@@ -340,7 +340,7 @@ def register(password: str) -> Verifier:
 
 
 def verify(candidate: str, record: Verifier) -> bool:
-    # Không nhận work factor tùy ý từ bản ghi.
+    # Do not accept arbitrary work factors from the record.
     if record.policy != POLICY or record.iterations != ITERATIONS:
         raise ValueError("Unsupported verifier policy")
 
@@ -359,13 +359,13 @@ assert verify("Passphrase ví dụ bằng tiếng Việt", record)
 assert not verify("Mật khẩu khác", record)
 ```
 
-Đoạn code này là **ví dụ ghép cùng các hàm encode/decode ở mục 7**, không phải hai file độc lập có thể chạy riêng nếu chưa nhập lại các hàm hỗ trợ. Bản ghi `Verifier` cần được serialize có cấu trúc khi lưu; không ghi mật khẩu bản rõ vào CSDL hoặc log. Trong production, parser, validation, giới hạn tác vụ và các lỗi backend phải được kiểm tra đầy đủ. Không che giấu lỗi dữ liệu hỏng như thể đó chỉ là mật khẩu sai; phản hồi bên ngoài vẫn nên dùng thông báo không tiết lộ chi tiết xác thực.
+This snippet is an **example combined with the encode/decode helpers in section 7**, not two standalone runnable files unless you include those helpers. The `Verifier` record must be structured-serialized on save; never write plaintext passwords to the DB or logs. In production, parsing, validation, task limits, and backend errors must be thoroughly handled. Do not mask data-corruption errors as mere wrong passwords; external responses should still use non-revealing authentication messages.
 
-Nếu chính sách chuyển từ `450_000` sang số vòng lặp khác hoặc từ PBKDF2 sang Argon2id, hệ thống **phải xác minh bản ghi cũ theo policy cũ trước**, rồi mới hash lại từ mật khẩu vừa nhập, với salt mới và tham số mới. Không lấy số vòng lặp mới để xác minh trực tiếp digest cũ.
+If policy changes from `450_000` to another iteration count or from PBKDF2 to Argon2id, the system **must verify old records under the old policy first**, then rehash from the newly entered password with a new salt and new parameters. Never apply the new iteration count directly to verify an old digest.
 
-## 9. Khi dùng Argon2id, nên để thư viện lo salt encoding
+## 9. With Argon2id, let the library handle salt encoding
 
-Với `argon2-cffi`, API `PasswordHasher` cung cấp phép hash và verify trên chuỗi đã mã hóa. Thư viện xử lý sinh salt, lưu tham số và encoding theo định dạng mà nó hỗ trợ:
+With `argon2-cffi`, the `PasswordHasher` API provides hashing and verification over encoded strings. The library handles salt generation, parameter storage, and encoding in its supported format:
 
 ```python
 from argon2 import PasswordHasher, Type
@@ -373,7 +373,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB, ví dụ để đo tải
+    memory_cost=65536,  # KiB, example for load testing
     time_cost=3,
     parallelism=1,
 )
@@ -387,38 +387,38 @@ except (InvalidHashError, VerificationError):
 
 assert valid
 
-# Nếu policy cost hiện hành khác với cost trong stored_hash,
-# chỉ đề nghị rehash SAU KHI xác minh đúng.
+# If current cost policy differs from the cost in stored_hash,
+# propose rehash ONLY AFTER valid verification.
 if valid and hasher.check_needs_rehash(stored_hash):
     new_stored_hash = hasher.hash("Mật khẩu Unicode ví dụ")
-    # Ứng dụng thực tế cập nhật CSDL có điều kiện theo hash cũ.
+    # Real apps perform conditional DB update matching the old hash.
 ```
 
-**Lưu ý:** đoạn mã dùng mật khẩu giả lập để minh họa, không in giá trị hash và không lưu mật khẩu trong mã ứng dụng production. Các tham số `m/t/p` cần được benchmark trên tải và tài nguyên thực tế. Đặc biệt, một phép Argon2id dùng 64 MiB theo cấu hình có thể gây áp lực bộ nhớ đáng kể khi nhiều lượt verify chạy đồng thời.
+**Note:** the snippet uses a mock password for illustration; do not print hash values or store passwords in production code. `m/t/p` parameters must be benchmarked under actual load and resources. In particular, an Argon2id call using 64 MiB per configuration can create substantial memory pressure when many verifications run concurrently.
 
-### Vì sao không tự parse PHC để “lấy salt”?
+### Why avoid manually parsing PHC to “extract the salt”?
 
-Mỗi định dạng có thể có quy tắc khác nhau về vị trí trường, thứ tự tham số, bảng chữ cái, padding và phiên bản. Tự parse dễ dẫn đến:
+Each format can have different rules for field positions, parameter ordering, character alphabets, padding, and versions. Manual parsing easily leads to:
 
-- Giải mã theo Base64url trong khi định dạng yêu cầu một biến thể khác.
-- Bỏ qua tham số `m/t/p` cũ, dùng sai chi phí khi verify.
-- Cắt nhầm các ký tự `$` hoặc xử lý sai định dạng bcrypt vốn gộp salt và hash.
-- Chấp nhận dữ liệu không canonical hoặc chuỗi quá dài gây tiêu tốn bộ nhớ.
-- Thiếu cơ chế nâng cấp và tương thích thư viện.
+- Decoding as Base64url when the format requires another variant.
+- Ignoring legacy `m/t/p` parameters and verifying with the wrong cost.
+- Splitting `$` characters incorrectly or mishandling bcrypt's merged salt-and-hash format.
+- Accepting non-canonical data or overly long strings causing excess memory use.
+- Missing upgrade mechanisms and library compatibility.
 
-Nếu không có yêu cầu chuyển đổi dữ liệu đặc biệt, **lưu nguyên kết quả `hash()`, xác minh bằng `verify()` và nâng cấp bằng `check_needs_rehash()`** là đường đi đơn giản hơn, ít nguy cơ lỗi encoding.
+Unless you have special data conversion needs, **storing the verbatim `hash()` output, verifying via `verify()`, and upgrading via `check_needs_rehash()`** is the simpler path with far less encoding risk.
 
-## 10. Migration: đổi encoding mà không làm thay salt
+## 10. Migration: changing encoding without changing the salt
 
-Giả sử CSDL cũ lưu `salt_hex`, còn schema mới muốn lưu `salt_b64url`. Đây là một thay đổi **cách biểu diễn**, không phải thay đổi thuật toán hay mật khẩu.
+Suppose a legacy DB stores `salt_hex`, while a new schema wants `salt_b64url`. This is a **representation** change, not an algorithm or password change.
 
-Quy trình đúng là:
+The proper procedure is:
 
-1. Xác định định dạng và chiều dài salt cũ, giải mã **hex → byte**.
-2. Kiểm tra số byte đúng theo scheme cũ.
-3. Mã hóa **cùng byte đó → Base64url** theo quy tắc mới.
-4. Lưu phiên bản định dạng mới cùng tham số KDF/digest gốc, nếu giao thức cho phép.
-5. Kiểm tra bằng một tập bản ghi thử nghiệm rằng **decode hai biểu diễn cho ra cùng byte**, và việc verify không đổi.
+1. Determine the legacy format and salt length, decoding **hex → bytes**.
+2. Verify the byte count matches the legacy scheme.
+3. Encode **those exact bytes → Base64url** per the new rule.
+4. Store the new format version alongside the original KDF parameters/digest, if the protocol allows.
+5. Verify on a test batch of records that **decoding both representations yields identical bytes**, and verification behavior is unchanged.
 
 ```python
 import base64
@@ -433,123 +433,123 @@ assert len(salt_bytes) == 16
 assert b64url_decode_canonical(new_salt_b64url, 16) == salt_bytes
 ```
 
-Đoạn code trên dùng lại hàm `b64url_decode_canonical` ở mục 7 để kiểm tra vòng đi-về.
+The snippet above reuses `b64url_decode_canonical` from section 7 to test the round-trip.
 
-Nếu chỉ thay cách encode salt và **giữ nguyên byte, KDF, tham số, đầu vào mật khẩu và digest**, việc xác minh có thể tiếp tục thành công mà **không cần biết mật khẩu bản rõ**. Tuy nhiên, nếu thay salt bytes thực sự hoặc thay cách xử lý mật khẩu, kết quả KDF sẽ khác; cần tạo lại verifier **từ mật khẩu người dùng nhập sau khi xác minh thành công**, hoặc yêu cầu đặt lại mật khẩu.
+If you only change the salt encoding while **preserving the exact bytes, KDF, parameters, password input, and digest**, verification can continue succeeding **without needing the plaintext password**. However, if you actually replace the salt bytes or alter password handling, the KDF output will differ; you must recreate the verifier **from the user-entered password after valid verification**, or require a password reset.
 
-### Kế hoạch migration trên hệ thống đang chạy
+### Migration plan on a live system
 
-- Định nghĩa rõ `format_version` hoặc `scheme` để backend nhận biết cả bản ghi mới và cũ trong thời gian chuyển đổi.
-- Triển khai bộ đọc hỗ trợ format cũ và mới trước khi ghi dữ liệu mới; tránh việc một replica đăng nhập không hiểu format vừa được replica khác ghi.
-- Thực hiện chuyển đổi từng nhóm dữ liệu có kiểm tra; ghi số bản ghi thành công/thất bại, không ghi salt, digest hay mật khẩu vào log chẩn đoán khi không cần thiết.
-- Dùng cập nhật có điều kiện theo version hoặc dữ liệu cũ, tránh ghi đè khi người dùng đổi mật khẩu đồng thời.
-- Bảo vệ backup lịch sử; bản backup cũ có thể vẫn dùng schema cũ và cần bộ khôi phục/verifier tương ứng.
-- Giữ đường đặt lại mật khẩu an toàn cho các bản ghi không thể xác minh hoặc chuyển đổi đáng tin cậy.
+- Define `format_version` or `scheme` clearly so the backend recognizes both new and old records during the transition.
+- Deploy readers supporting both old and new formats before writing new data; prevent one login replica from failing to understand a format just written by another replica.
+- Convert records in verified batches; log success/failure counts without unnecessarily logging salts, digests, or passwords.
+- Use conditional updates keyed on version or prior data to avoid overwriting concurrent password changes.
+- Protect historical backups; older backups may still use the old schema and need corresponding restore/verifier support.
+- Keep a secure password reset path for records that cannot be reliably verified or converted.
 
-## 11. Những lỗi salt encoding thường gặp
+## 11. Common salt encoding mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Dùng `username.encode()` làm salt | Salt dự đoán được và có thể trùng hoặc không ngẫu nhiên | Sinh bằng CSPRNG riêng cho mỗi bản ghi |
-| Dùng **chuỗi Base64 UTF-8** làm salt thay vì decode | Byte đưa vào KDF khác byte ban đầu; verify thất bại hoặc format không tương thích | Decode Base64 về byte trước KDF |
-| Đọc hex bằng `.encode("utf-8")` thay cho `bytes.fromhex()` | Tăng chiều dài và đổi nội dung salt | Giải mã đúng kiểu biểu diễn |
-| Coi Base64url và Base64 PHC là một | Nhầm `-`/`_` với `+`/`/` hoặc quy tắc padding | Theo đúng spec của format/thư viện |
-| Dùng Base64 chuẩn để tự dựng chuỗi bcrypt | Bcrypt có biến thể Base64 riêng | Để thư viện bcrypt tạo/verify chuỗi |
-| Lấy số ký tự encoded làm số byte entropy | Đánh giá sai độ dài và nguồn ngẫu nhiên | Đo `len(decoded_bytes)` và xác nhận CSPRNG |
-| Tự thêm/xóa `=`, `trim` hoặc chuyển chữ thường | Tạo chuỗi không canonical hoặc không còn đúng format | Phiên bản hóa quy ước; encode/decode nhất quán |
-| Lưu `VARCHAR` quá ngắn và bị cắt ngầm | Salt hoặc verifier bị mất dữ liệu; login thất bại | Chọn kiểu/cỡ cột phù hợp, từ chối khi vượt giới hạn |
-| Chấp nhận salt text không giới hạn độ dài | Có thể gây tốn CPU/RAM trong decode hoặc parser | Kiểm tra scheme và chiều dài đầu vào trước decode |
-| Tin trực tiếp tham số KDF lấy từ bản ghi không hợp lệ | Bản ghi bị sửa có thể yêu cầu chi phí lớn gây DoS | Giới hạn thuật toán, phiên bản và cost được phép |
-| Khi decode lỗi thì dùng salt rỗng hoặc salt mới | Thay đổi kết quả xác minh và che giấu lỗi dữ liệu | Từ chối bản ghi lỗi, điều tra hoặc reset mật khẩu |
-| Đổi salt bytes trong migration mà giữ nguyên digest | Không thể verify cùng mật khẩu theo công thức cũ | Chỉ re-encode cùng byte; đổi salt thật cần rehash |
-| Log toàn bộ encoded verifier để debug | Tăng bề mặt rò rỉ dữ liệu cho tấn công ngoại tuyến | Chỉ log metadata và mã lỗi đã lọc bí mật |
+| Using `username.encode()` as salt | Salt is predictable and can collide or lack randomness | Generate per record via CSPRNG |
+| Using the **UTF-8 Base64 string** as salt instead of decoding | Bytes fed to KDF differ from original bytes; verification fails or format mismatches | Decode Base64 to bytes before KDF |
+| Reading hex with `.encode("utf-8")` instead of `bytes.fromhex()` | Increases length and alters salt content | Decode according to the representation |
+| Treating Base64url and PHC Base64 as identical | Confuses `-`/`_` with `+`/`/` or padding rules | Follow exact format/library spec |
+| Using standard Base64 to hand-craft bcrypt strings | bcrypt uses a custom Base64 variant | Let the bcrypt library create/verify strings |
+| Treating encoded char count as entropy bytes | Misjudges length and randomness source | Measure `len(decoded_bytes)` and confirm CSPRNG |
+| Adding/removing `=`, calling `trim`, or lowercasing | Creates non-canonical strings or breaks format | Version conventions; encode/decode consistently |
+| Using too-short `VARCHAR` causing silent truncation | Salt or verifier loses data; login fails | Pick proper column types/sizes, reject oversize inputs |
+| Accepting unbounded salt text | Can waste CPU/RAM during decode or parsing | Validate scheme and input length before decoding |
+| Trusting KDF parameters from an invalid record directly | Tampered records can trigger high costs causing DoS | Bound allowed algorithms, versions, and costs |
+| Using empty or new salt on decode failure | Alters verification outcome and hides data errors | Reject malformed records, investigate or reset password |
+| Changing salt bytes in migration while keeping the digest | Cannot verify the same password under the old formula | Re-encode the exact same bytes; changing salt requires rehashing |
+| Logging full encoded verifiers for debugging | Expands leak surface for offline cracking | Log only sanitized metadata and error codes |
 
-## 12. Kiểm thử end-to-end cho salt encoding
+## 12. End-to-end testing for salt encoding
 
-Ngoài kiểm tra từng hàm encode/decode, cần xác minh toàn bộ quy trình đăng ký, đăng nhập, nâng cấp và phục hồi:
+Beyond unit-testing encode/decode functions, verify the complete registration, login, upgrade, and recovery lifecycle:
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Expected result |
 | --- | --- |
-| Sinh 16 byte salt và encode/decode qua Base64url | Trả lại **đúng 16 byte ban đầu** |
-| Cùng mật khẩu nhưng đăng ký hai lần | Hash khác nhau vì thư viện sinh salt riêng |
-| Giải mã salt bằng hàm sai hoặc dùng text UTF-8 làm salt | Bộ kiểm thử phát hiện kết quả không tương đương |
-| Chữ hoa/thường trong Base64 bị đổi | Parser từ chối hoặc xác minh không thành công; không tự sửa |
-| Padding không canonical hoặc ký tự ngoài bảng chữ cái | Parser từ chối có kiểm soát |
-| Salt sau decode thiếu hoặc thừa byte | Từ chối trước khi gọi KDF |
-| Metadata yêu cầu cost quá cao hoặc phiên bản không biết | Từ chối/ghi nhận lỗi dữ liệu, không thực thi KDF tùy ý |
-| Mật khẩu Unicode có dấu ở đăng ký và đăng nhập | Cùng một chính sách Unicode/UTF-8, xác minh ổn định |
-| Đổi salt hex sang Base64url nhưng giữ nguyên byte | Verifier cũ vẫn xác minh đúng theo định dạng mới |
-| Rehash từ Argon2id cost cũ sang cost mới | Salt mới và hash mới chỉ xuất hiện sau verify thành công |
-| CSDL khôi phục từ backup còn format cũ | Bộ đọc nhận diện format cũ và xác minh theo metadata lưu |
-| Hai replica dùng phiên bản ứng dụng khác nhau trong rollout | Cả hai vẫn hiểu format đã được phép đọc hoặc rollout được điều phối tránh lỗi |
+| Generate 16-byte salt and Base64url encode/decode | Returns **exact original 16 bytes** |
+| Register twice with the same password | Hashes differ because the library generates unique salts |
+| Decode salt with wrong function or use UTF-8 text as salt | Test suite catches non-equivalent results |
+| Case altered inside Base64 | Parser rejects or verification fails; never auto-corrects |
+| Non-canonical padding or out-of-alphabet characters | Parser rejects in a controlled manner |
+| Decoded salt has too few or too many bytes | Rejected before invoking the KDF |
+| Metadata demands excessive cost or unknown version | Rejected/logged as data error; never executes arbitrary KDF |
+| Unicode password with accents on registration and login | Consistent Unicode/UTF-8 policy, stable verification |
+| Convert hex salt to Base64url keeping exact bytes | Legacy verifier still verifies under the new format |
+| Rehash from old Argon2id cost to new cost | New salt and new hash appear only after valid verification |
+| DB restored from backup with old format | Reader recognizes old format and verifies via stored metadata |
+| Two replicas running different app versions during rollout | Both understand permitted formats or rollout is staged to avoid errors |
 
-### Kiểm thử thuộc tính thay vì chỉ vài ví dụ cố định
+### Property-based testing rather than a few fixed examples
 
-Với mỗi byte salt ngẫu nhiên được tạo trong môi trường thử nghiệm, kiểm tra thuộc tính:
+For every random byte salt generated in a test environment, verify the property:
 
 ```text
 decode(encode(salt_bytes)) == salt_bytes
 ```
 
-Thử với các byte `0x00`, `0xff`, byte có bit cao và các dãy có nhiều byte `0x00` để tránh giả định salt là văn bản UTF-8 hợp lệ. Cũng nên thử các chuỗi sai định dạng như có dấu cách, có padding khi quy tắc cấm, hoặc có ký tự `+` trong Base64url không padding.
+Test with `0x00`, `0xff`, high-bit bytes, and sequences with many `0x00` bytes to avoid assuming salts are valid UTF-8 text. Also test malformed strings such as spaces, padding when prohibited, or `+` in unpadded Base64url.
 
-Test Unicode cho **mật khẩu** là một nhóm kiểm thử riêng: byte salt không cần Unicode normalization; mật khẩu Unicode phải được biến thành byte theo đúng chính sách đã sử dụng khi tạo hash, chẳng hạn UTF-8 nguyên bản hoặc NFC rồi UTF-8.
+Unicode tests for **passwords** are a separate test group: salt bytes do not need Unicode normalization; Unicode passwords must be converted to bytes using the exact policy applied at hash creation, such as raw UTF-8 or NFC followed by UTF-8.
 
-## 13. Tình huống thực hành
+## 13. Practical scenarios
 
-### Tình huống A — Chuỗi salt dài 22 ký tự
+### Scenario A — 22-character salt string
 
-Một bản ghi có salt Base64url không padding gồm 22 ký tự. Developer kết luận rằng salt chứa **22 byte ngẫu nhiên**.
+A record has a 22-character unpadded Base64url salt. A developer concludes the salt contains **22 random bytes**.
 
-**Câu hỏi:** Kết luận này có đúng không?
+**Question:** Is this conclusion correct?
 
-**Gợi ý trả lời:** Không. Với cách mã hóa này, 22 ký tự thường có thể biểu diễn **16 byte** salt. Phải decode theo định dạng rồi kiểm tra độ dài byte, không dựa vào độ dài chuỗi bên ngoài để suy entropy.
+**Suggested answer:** No. Under this encoding, 22 characters typically represent **16 bytes** of salt. Always decode per format and check the byte length rather than inferring entropy from outer string length.
 
-### Tình huống B — Dùng nhầm text của salt
+### Scenario B — Using the salt text by mistake
 
-Luồng đăng ký gọi KDF với `salt_bytes`, nhưng luồng đăng nhập đọc chuỗi hex từ CSDL rồi gọi `salt_hex.encode("utf-8")` trước khi verify.
+The registration flow calls the KDF with `salt_bytes`, while the login flow reads the hex string from the DB and calls `salt_hex.encode("utf-8")` before verifying.
 
-**Câu hỏi:** Vì sao người dùng không đăng nhập được dù mật khẩu đúng?
+**Question:** Why can users not log in even with the right password?
 
-**Gợi ý trả lời:** Luồng đăng nhập sử dụng byte của **ký tự hex**, không phải byte salt gốc. Phải gọi `bytes.fromhex(salt_hex)` để khôi phục đúng salt ban đầu.
+**Suggested answer:** The login flow is passing the bytes of the **hex characters**, not the original salt bytes. Call `bytes.fromhex(salt_hex)` to recover the exact original salt.
 
-### Tình huống C — Trích salt từ bcrypt bằng Base64 chuẩn
+### Scenario C — Extracting bcrypt salt with standard Base64
 
-Nhóm kỹ thuật muốn chuyển 16 byte salt của bcrypt sang cột riêng. Họ lấy 22 ký tự trong chuỗi bcrypt và decode bằng Base64url chuẩn rồi dùng lại khi tạo hash mới.
+An engineering team wants to move bcrypt's 16-byte salt into a separate column. They take the 22 characters from the bcrypt string, decode them with standard Base64url, and reuse them when creating new hashes.
 
-**Câu hỏi:** Điều gì chưa đúng?
+**Question:** What is wrong here?
 
-**Gợi ý trả lời:** bcrypt có quy tắc Base64 riêng. Không được giả định 22 ký tự là Base64url chuẩn; phải dùng chức năng thư viện hoặc bộ chuyển đổi được kiểm thử theo định dạng bcrypt, tốt nhất tiếp tục lưu và verify chuỗi bcrypt nguyên vẹn trong hệ thống cũ.
+**Suggested answer:** bcrypt has its own Base64 rules. Never assume those 22 characters are standard Base64url; use library functions or a converter tested against the bcrypt specification, and ideally keep storing and verifying the complete bcrypt string intact for legacy accounts.
 
-### Tình huống D — Chuyển hex sang Base64url
+### Scenario D — Converting hex to Base64url
 
-Hệ thống cũ lưu salt bằng hex và digest PBKDF2, hệ thống mới cần Base64url. Nhóm vận hành muốn tạo salt ngẫu nhiên mới cho mọi bản ghi rồi giữ nguyên digest.
+An old system stores salts in hex alongside PBKDF2 digests, and the new system requires Base64url. Operations wants to generate fresh random salts for every record while keeping existing digests.
 
-**Câu hỏi:** Có giữ được khả năng xác minh không?
+**Question:** Will verification still work?
 
-**Gợi ý trả lời:** Không. Thay salt bytes đổi kết quả KDF. Nếu chỉ đổi encoding, hãy decode hex về byte rồi encode lại **đúng cùng dãy byte** thành Base64url. Nếu cần salt mới, phải tạo verifier mới từ mật khẩu được xác minh hợp lệ.
+**Suggested answer:** No. Changing the salt bytes alters the KDF output. If only changing the encoding, decode hex to bytes and re-encode the **exact same bytes** as Base64url. If fresh salts are desired, compute new verifiers from validly verified passwords.
 
-### Tình huống E — Hash có salt đúng nhưng mật khẩu yếu
+### Scenario E — Properly salted hashes with weak passwords
 
-Một bản backup chứa hàng chục nghìn hash Argon2id với salt ngẫu nhiên riêng, chuỗi PHC đầy đủ và tham số đã được benchmark. Một số tài khoản vẫn bị chiếm vì dùng mật khẩu rất phổ biến.
+A backup contains tens of thousands of Argon2id hashes with unique random salts, full PHC strings, and benchmarked parameters. Several accounts are still compromised because they used very common passwords.
 
-**Câu hỏi:** Có phải salt encoding không an toàn?
+**Question:** Was the salt encoding insecure?
 
-**Gợi ý trả lời:** Không nhất thiết. Salt encoding chỉ là cách lưu salt, không ngăn đối thủ thử mật khẩu phổ biến. Cần kiểm tra độ mạnh mật khẩu, MFA, bảo vệ backup và luồng đăng nhập, trong khi tiếp tục duy trì Argon2id với chi phí phù hợp.
+**Suggested answer:** Not necessarily. Salt encoding only stores the salt; it does not prevent attackers from testing common passwords. Address password strength, MFA, backup security, and login flow controls, while maintaining Argon2id with appropriate costs.
 
-## 14. Checklist cho schema và code review
+## 14. Schema and code review checklist
 
-1. **Nguồn sinh salt:** CSPRNG, mỗi lần tạo password verifier một salt mới; không lấy trực tiếp dữ liệu người dùng.
-2. **Đơn vị rõ ràng:** biết số **byte** salt sau decode, không suy từ chiều dài chuỗi hex/Base64.
-3. **Quy ước encoding duy nhất theo scheme:** hex, Base64, Base64url, PHC hoặc bcrypt; ghi rõ bảng chữ cái/padding.
-4. **Ưu tiên API thư viện:** khi có chuỗi verifier tự mô tả, lưu nguyên và gọi `verify` thay vì tự parse.
-5. **Nếu lưu format riêng:** ghi thuật toán, phiên bản, cost, salt, digest và phiên bản xử lý mật khẩu Unicode nếu cần.
-6. **Không thao tác làm biến đổi encoded data:** không trim/casefold, không chuẩn hóa Unicode, không cắt ngầm hoặc dùng collation sai.
-7. **Parser nghiêm ngặt:** giới hạn kích thước, kiểm tra alphabet, canonical encoding, độ dài byte và dữ liệu hỏng.
-8. **Rào chắn KDF:** validate thuật toán và tham số trước khi thực thi; giới hạn RAM, CPU và số yêu cầu đồng thời.
-9. **Migration an toàn:** đổi encoding mà giữ nguyên salt bytes; nếu đổi salt bytes, phải rehash từ mật khẩu đúng.
-10. **Bảo vệ CSDL/backup:** salt không cần bí mật nhưng password verifier là dữ liệu nhạy cảm, cần phân quyền và bảo vệ truy cập.
-11. **Kiểm thử khôi phục:** xác minh được bản ghi cũ khi đọc backup; có đường đặt lại mật khẩu nếu dữ liệu hoặc format không khôi phục an toàn.
-12. **Đánh giá toàn bộ mô hình bảo mật:** salt riêng kết hợp thuật toán Argon2id/scrypt/bcrypt/PBKDF2 cấu hình đúng, mật khẩu mạnh, MFA và giám sát bất thường.
+1. **Salt source:** CSPRNG, a fresh salt per password verifier creation; never derive directly from user attributes.
+2. **Clear units:** know the salt **byte** count after decoding, never infer from hex/Base64 string length.
+3. **Single encoding convention per scheme:** hex, Base64, Base64url, PHC, or bcrypt; explicitly document alphabet/padding.
+4. **Prefer library APIs:** when self-describing verifier strings exist, store verbatim and call `verify` instead of custom parsing.
+5. **If storing a custom format:** record algorithm, version, cost, salt, digest, and Unicode password handling version if needed.
+6. **Never mutate encoded data:** no trim/casefold, no Unicode normalization, no silent truncation, and no wrong collations.
+7. **Strict parser:** enforce size limits, alphabet checks, canonical encoding, byte length, and malformed-data rejection.
+8. **KDF guardrails:** validate algorithm and parameters prior to execution; cap RAM, CPU, and concurrency.
+9. **Safe migration:** change encoding while keeping salt bytes identical; if changing salt bytes, rehash from a valid password.
+10. **Protect DB/backups:** salts need not be secret, but password verifiers are sensitive data requiring least-privilege access control.
+11. **Test recovery:** verify old records read from backups; maintain a password reset path if data or formats cannot be safely recovered.
+12. **Review the full security model:** combine unique salts with properly configured Argon2id/scrypt/bcrypt/PBKDF2, strong passwords, MFA, and anomaly monitoring.
 
-**Salt encoding là cam kết bảo toàn dữ liệu, không phải lớp mã hóa bí mật.** Dù chọn hex, Base64 hay định dạng tự mô tả của Argon2id/bcrypt, điều quan trọng là **luôn đưa lại đúng salt bytes vào thuật toán xác minh với đúng tham số và quy tắc đầu vào đã dùng khi tạo hash**. Để giảm lỗi, ưu tiên để thư viện password hashing xử lý cả sinh salt, định dạng lưu và verify; nếu buộc phải tự thiết kế schema, hãy phiên bản hóa, giới hạn dữ liệu đầu vào, kiểm tra canonical và thử nghiệm cả đường migration/restore.
+**Salt encoding is a data-preservation commitment, not a secret encryption layer.** Whether choosing hex, Base64, or Argon2id/bcrypt self-describing formats, what matters is **always feeding the exact original salt bytes back into the verification algorithm with the exact parameters and input rules used when creating the hash**. To reduce errors, prefer letting the password hashing library handle salt generation, storage format, and verification; if forced to design a custom schema, version it, bound inputs, enforce canonical encoding, and test migration/restore paths end to end.

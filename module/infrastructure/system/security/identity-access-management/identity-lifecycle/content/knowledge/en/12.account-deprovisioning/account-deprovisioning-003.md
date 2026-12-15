@@ -1,143 +1,143 @@
-# Xóa account trong Account Deprovisioning (IAM)
+# Deleting Accounts in Account Deprovisioning (IAM)
 
-Một nhân viên đã nghỉ việc, tài khoản trên Identity Provider (IdP) đã bị vô hiệu hóa, các nhóm quyền cũng đã được thu hồi. Vài tuần sau, nhóm vận hành muốn **xóa hẳn account** để không còn tài khoản cũ trên ứng dụng. Nhưng account đó có thể đang sở hữu tài liệu dự án, lịch chạy tự động, lịch sử phê duyệt hoặc bản ghi cần giữ để kiểm toán. Nếu xóa quá sớm, tổ chức có thể làm mất dữ liệu cần thiết; nếu giữ account hoạt động quá lâu, quyền truy cập tồn dư có thể tiếp tục tồn tại.
+An employee has resigned, their account on the Identity Provider (IdP) has been disabled, and permission groups have been revoked. A few weeks later, the operations team wants to **permanently delete the account** so no old account remains in applications. However, that account might own project documents, automated schedules, approval histories, or records required for audit retention. Deleting too early can cause loss of necessary data; keeping an active account too long can allow residual access to persist.
 
-Trong **Account Deprovisioning**, **xóa account (account deletion)** là thao tác loại bỏ bản ghi tài khoản khỏi một hệ thống theo chính sách vòng đời, sau khi đã kiểm soát khả năng truy cập, xử lý các phụ thuộc và đáp ứng yêu cầu lưu giữ dữ liệu. Đây thường là một bước **sau khi ngăn truy cập và thu hồi quyền** trong giai đoạn **Leaver** của mô hình **Joiner–Mover–Leaver (JML)**. Tuy nhiên, có trường hợp account cần bị xóa để sửa lỗi cấp phát trùng hoặc kết thúc một tích hợp, không nhất thiết chỉ khi nhân viên nghỉ việc.
+In **Account Deprovisioning**, **account deletion** is the operation of removing an account record from a system according to lifecycle policy, after access capability has been controlled, dependencies handled, and data retention requirements satisfied. This is typically a step **after blocking access and revoking permissions** during the **Leaver** phase of the **Joiner–Mover–Leaver (JML)** model. However, there are cases where an account must be deleted to fix duplicate provisioning errors or end an integration, not strictly when an employee leaves.
 
-Bài học tập trung vào **khi nào nên xóa account, cần chuẩn bị gì, thực hiện bằng cách nào và xác minh ra sao**. Các ví dụ kết nối **IdP, SSO, SCIM, RBAC/ABAC, account đặc quyền, tài khoản dịch vụ, kiểm toán** và phương pháp giảm **quyền truy cập tồn dư (residual access)**.
+This lesson focuses on **when to delete an account, what to prepare, how to execute it, and how to verify it**. Examples connect **IdP, SSO, SCIM, RBAC/ABAC, privileged accounts, service accounts, and auditing**, as well as methods to reduce **residual access**.
 
-## 1. Account deletion là gì?
+## 1. What is Account Deletion?
 
-**Account** là đối tượng do một hệ thống quản lý để nhận biết một chủ thể và liên kết chủ thể đó với trạng thái đăng nhập, quyền, tài nguyên hoặc lịch sử sử dụng. Một **identity tổ chức** có thể liên kết tới nhiều account: một account tại IdP, một account ở ứng dụng SaaS, một account nội bộ, một tài khoản quản trị riêng và các account có quyền theo môi trường.
+An **Account** is an object managed by a system to recognize a subject and associate that subject with login state, permissions, resources, or usage history. An **organizational identity** may link to multiple accounts: an IdP account, a SaaS application account, an internal account, a separate administrative account, and environment-scoped accounts.
 
-**Xóa account** là thao tác khiến đối tượng account đích không còn tồn tại hoặc không còn được hiển thị như một đối tượng hoạt động theo hợp đồng của hệ thống. Tuy nhiên, từ “xóa” có thể mang ý nghĩa khác nhau tùy sản phẩm:
+**Deleting an account** is the operation that causes the target account object to no longer exist or no longer be presented as an active object under the system's contract. However, the word "delete" can carry different meanings depending on the product:
 
-- **Hard delete:** loại bỏ đối tượng chính khỏi kho dữ liệu đang hoạt động theo hành vi sản phẩm; khả năng khôi phục và xử lý bản sao phụ thuộc chính sách hệ thống.
-- **Soft delete:** đánh dấu đối tượng đã xóa hoặc đưa vào vùng giữ tạm, có thể khôi phục trong thời gian nhất định.
-- **Scheduled deletion:** lên lịch xóa sau khoảng lưu giữ, hạn chờ khôi phục hoặc điều kiện bổ sung.
-- **Logical deactivation:** chỉ vô hiệu hóa sử dụng account; đây là thao tác khác với xóa dù một số giao diện sản phẩm có thể gộp dưới nhãn “remove user”.
+- **Hard delete:** removes the primary object from the active data store per product behavior; recoverability and copy handling depend on system policy.
+- **Soft delete:** marks the object as deleted or moves it to a holding area, recoverable for a certain period.
+- **Scheduled deletion:** schedules deletion after a retention period, recovery waiting period, or additional conditions.
+- **Logical deactivation:** merely disables account usage; this is a different operation from deletion even though some product UIs lump it under the label "remove user".
 
-Không thể suy ra rằng **bấm Delete ở giao diện** đồng nghĩa mọi dữ liệu, phiên, token hoặc bản sao lưu đã biến mất ngay lập tức. Kết quả phải được hiểu theo **hợp đồng API và cơ chế lưu trữ thực tế** của hệ thống đó.
+You cannot infer that **clicking Delete in the UI** means all data, sessions, tokens, or backup copies vanish immediately. The outcome must be understood according to the **API contract and actual storage mechanisms** of that system.
 
-### 1.1. Phân biệt identity, account, quyền và dữ liệu
+### 1.1. Distinguishing Identity, Account, Permissions, and Data
 
-| Thành phần | Ý nghĩa | Khi xóa account cần lưu ý |
+| Component | Meaning | Considerations When Deleting an Account |
 |---|---|---|
-| **Identity tổ chức** | Bản ghi đại diện cho người, nhà thầu hoặc workload trong phạm vi IAM. | Có thể cần giữ identity, trạng thái và lịch sử để kiểm toán hoặc tái tuyển dụng. |
-| **Account đích** | Đối tượng trên IdP, SaaS, hệ thống nội bộ hoặc cloud. | Là đối tượng được xóa theo từng hệ thống. |
-| **Entitlement / role** | Quyền của account hoặc principal đối với tài nguyên. | Cần thu hồi hoặc xác minh không còn hiệu lực. |
-| **Credential / token** | Bí mật hoặc chứng thực dùng để đăng nhập/gọi API. | Phải xử lý độc lập nếu vẫn được chấp nhận sau khi xóa account. |
-| **Session** | Phiên truy cập đã mở. | Có thể tồn tại tới khi bị kết thúc hoặc hết hạn theo cơ chế hệ thống. |
-| **Owned resource** | Tài liệu, khóa, repository, job, bản ghi hoặc cấu hình do account sở hữu. | Có thể cần bàn giao, giữ lại hoặc xóa theo chính sách riêng. |
-| **Audit record** | Bằng chứng về truy cập và thay đổi. | Cần giữ đúng retention và quyền truy cập, tách khỏi quyền đăng nhập. |
+| **Organizational identity** | Record representing a person, contractor, or workload in IAM scope. | May need to retain identity, status, and history for audit or rehire. |
+| **Target account** | Object in IdP, SaaS, internal system, or cloud. | The object being deleted per system. |
+| **Entitlement / role** | Permissions of the account or principal over resources. | Must be revoked or verified no longer effective. |
+| **Credential / token** | Secret or authenticator used to log in / call APIs. | Must be handled independently if still accepted after account deletion. |
+| **Session** | Already-opened access session. | May persist until terminated or expired per system mechanism. |
+| **Owned resource** | Documents, keys, repositories, jobs, records, or configs owned by the account. | May need handover, retention, or deletion under separate policy. |
+| **Audit record** | Evidence of access and changes. | Must retain per retention and access policy, separate from login rights. |
 
-Một account có thể bị xóa nhưng identity tổ chức vẫn ở trạng thái lưu trữ; điều này giúp biết ai từng truy cập hệ thống và đã được thu hồi những quyền gì. Ngược lại, xóa identity nguồn khi các account đích vẫn tồn tại có thể khiến tài khoản trở thành **orphan account** khó truy vết.
+An account may be deleted while the organizational identity remains archived; this helps track who previously accessed systems and what permissions were revoked. Conversely, deleting the source identity while target accounts still exist can turn those accounts into **orphan accounts** that are hard to trace.
 
-### 1.2. Xóa account khác gì khóa hoặc thu hồi quyền?
+### 1.2. How Account Deletion Differs from Disabling or Revoking Permissions
 
-| Hành động | Mục tiêu chính | Có thể khôi phục? | Bảo đảm cần kiểm tra |
+| Action | Primary Goal | Recoverable? | Assurance to Check |
 |---|---|---|---|
-| **Disable / suspend account** | Chặn hoặc hạn chế việc sử dụng account theo cơ chế của hệ thống. | Thường có thể kích hoạt lại nếu chính sách cho phép. | Đăng nhập mới bị chặn; phiên/token cũ được xử lý riêng. |
-| **Revoke entitlement** | Bỏ một quyền, nhóm, vai trò hoặc ủy quyền. | Có thể cấp lại theo quy trình. | Không còn effective access trái chính sách. |
-| **Revoke credential/session** | Làm credential hoặc phiên không còn được chấp nhận. | Tùy loại; credential mới thường cần phát hành lại. | Target thực sự từ chối credential/phiên cũ. |
-| **Delete account** | Loại đối tượng account khỏi hệ thống theo hợp đồng xóa. | Tùy hard/soft delete và thời hạn khôi phục. | Account không còn theo API/registry và không còn đường truy cập. |
-| **Archive/retain records** | Giữ dữ liệu/hồ sơ có căn cứ mà không duy trì quyền. | Có quy trình truy xuất riêng. | Bằng chứng lưu giữ đúng chính sách, không kích hoạt lại account. |
+| **Disable / suspend account** | Block or restrict account usage per system mechanism. | Usually reactivable if policy permits. | New logins blocked; old sessions/tokens handled separately. |
+| **Revoke entitlement** | Remove a permission, group, role, or delegation. | Can be re-granted via workflow. | No remaining effective access violating policy. |
+| **Revoke credential/session** | Make credentials or sessions no longer accepted. | Depends on type; new credentials usually need reissuance. | Target actually rejects old credentials/sessions. |
+| **Delete account** | Remove account object from system per deletion contract. | Depends on hard/soft delete and recovery window. | Account no longer exists in API/registry and no access paths remain. |
+| **Archive/retain records** | Keep justified data/records without maintaining access. | Has separate retrieval process. | Retention evidence follows policy, does not reactivate account. |
 
-**Tắt đăng nhập ngay** và **xóa đối tượng về sau** thường là hai mốc khác nhau. Trong Leaver khẩn cấp, không nên chờ đến thời gian được phép xóa dữ liệu mới chặn truy cập.
+**Disabling login immediately** and **deleting the object later** are usually two different milestones. In an urgent Leaver scenario, do not wait until data deletion is permitted before blocking access.
 
-## 2. Khi nào nên xóa account?
+## 2. When Should an Account Be Deleted?
 
-Xóa account cần có **sự kiện nguồn đáng tin, chính sách hợp lệ và điều kiện hoàn tất**. Các tình huống phổ biến gồm:
+Deleting an account requires a **trusted source event, valid policy, and completion conditions**. Common scenarios include:
 
-1. **Leaver đã hoàn tất ngăn truy cập:** nhân viên hoặc nhà thầu rời tổ chức, account đích không còn cần phục vụ công việc, dữ liệu và tài nguyên đã được xử lý theo quy định.
-2. **Account tạm thời hết hạn:** tài khoản cho thử nghiệm hoặc hợp tác ngắn hạn đã vượt thời hạn và không còn nhu cầu.
-3. **Sửa account tạo nhầm hoặc bị trùng:** account không phải bản ghi chính được chọn; cần tránh nhầm với identity thật và chuyển dữ liệu nếu có.
-4. **Ứng dụng hoặc tenant bị ngừng sử dụng:** các account chỉ thuộc phạm vi ứng dụng đó có thể được xóa theo quy trình đóng hệ thống.
-5. **Service/workload ngừng hoạt động:** service account, principal hoặc bot không còn được workload nào sử dụng.
-6. **Yêu cầu xóa dữ liệu hợp lệ:** chính sách bảo vệ dữ liệu hoặc quyền của chủ thể có thể yêu cầu xử lý account và dữ liệu liên quan trong phạm vi pháp luật áp dụng.
+1. **Leaver with access blocking complete:** the employee or contractor has left the organization, the target account is no longer needed for work, and data/resources have been handled per regulations.
+2. **Temporary account expired:** accounts for trials or short-term collaborations have passed expiration and are no longer needed.
+3. **Fixing mistakenly created or duplicate accounts:** non-primary records selected for removal; avoid confusing with the real identity and migrate data if any.
+4. **Application or tenant decommissioned:** accounts scoped strictly to that application can be deleted as part of the system shutdown process.
+5. **Service/workload retired:** service accounts, principals, or bots no longer used by any workload.
+6. **Valid data erasure request:** data protection policies or data subject rights may require processing accounts and related data within applicable law.
 
-Mỗi tình huống có **quy trình phê duyệt, dữ liệu cần giữ và ràng buộc kỹ thuật** khác nhau. Không nên áp đặt quy tắc “nhân viên nghỉ là xóa tất cả ngay” cho mọi account, cũng không nên giữ mãi các account đã không còn chủ thể hợp lệ.
+Each scenario has different **approval workflows, data retention needs, and technical constraints**. Do not impose a rule of "employee leaves = delete everything immediately" across all accounts, nor keep accounts forever once they no longer have a valid subject.
 
-### 2.1. Đánh giá các điều kiện trước khi xóa
+### 2.1. Evaluating Conditions Before Deletion
 
-| Câu hỏi | Vì sao cần trả lời? |
+| Question | Why It Must Be Answered |
 |---|---|
-| Danh tính đã hết tư cách sử dụng account này chưa? | Tránh xóa account của người đang hoạt động hoặc nhầm bản ghi. |
-| Account có còn là đường truy cập hợp lệ cho workload/ứng dụng không? | Tránh làm gián đoạn tích hợp còn chạy. |
-| Đã khóa, thu hồi quyền, phiên và credential liên quan chưa? | Giảm nguy cơ truy cập tồn dư trong thời gian chờ xóa. |
-| Có tài nguyên hoặc dữ liệu do account sở hữu không? | Tránh mất tài liệu, lịch chạy, khóa quản trị và bản ghi nghiệp vụ. |
-| Có yêu cầu lưu giữ hoặc tạm dừng xóa không? | Đáp ứng chính sách giữ hồ sơ, điều tra hoặc nghĩa vụ pháp lý. |
-| Có thể khôi phục account hoặc dữ liệu nếu thao tác nhầm không? | Đánh giá tính không thể đảo ngược trước khi áp dụng. |
-| Ai là người có thẩm quyền phê duyệt xóa? | Ngăn lạm dụng chức năng quản trị và kiểm soát SoD. |
-| Làm sao chứng minh account đã bị xóa tại target? | Không nhầm phản hồi tiếp nhận lệnh với hoàn tất. |
+| Has the identity lost eligibility to use this account? | Avoid deleting an active person's account or the wrong record. |
+| Is the account still a valid access path for a workload/application? | Avoid disrupting running integrations. |
+| Have access, permissions, sessions, and related credentials been blocked/revoked? | Reduce residual access risk while awaiting deletion. |
+| Are there resources or data owned by the account? | Avoid losing documents, schedules, admin keys, and business records. |
+| Is there a retention requirement or deletion hold? | Meet record-keeping policies, investigations, or legal obligations. |
+| Can the account or data be recovered if operated by mistake? | Assess irreversibility before applying. |
+| Who has authority to approve deletion? | Prevent misuse of admin functions and enforce SoD controls. |
+| How can account deletion at the target be proven? | Do not confuse command acknowledgment with completion. |
 
-**Tư cách nhân sự kết thúc** không tự quyết định **lịch xóa dữ liệu**. Tổ chức cần tách chính sách thu hồi truy cập khỏi lịch lưu giữ/xóa thông tin.
+**Termination of personnel status** does not automatically dictate the **data deletion schedule**. Organizations must separate access revocation policy from information retention/deletion schedules.
 
-## 3. Xóa account trong vòng đời Joiner–Mover–Leaver
+## 3. Account Deletion in the Joiner–Mover–Leaver Lifecycle
 
-### 3.1. Joiner: chuẩn bị cho khả năng deprovision ngay từ khi tạo
+### 3.1. Joiner: Preparing for Deprovisionability From Creation
 
-Khi cấp account ban đầu, hệ thống nên ghi:
+During initial account provisioning, the system should record:
 
-- **Identity nguồn** và khóa liên kết ổn định.
-- **Target system**, định danh account tại target và phương thức provisioning.
-- **Owner**, mục đích sử dụng, loại account, môi trường và ngày hiệu lực.
-- **Các loại quyền** đã cấp, đường cấp và cơ chế thu hồi tương ứng.
-- **Tài nguyên phụ thuộc** được tạo sau này và cách bàn giao.
-- **Retention/deletion policy** áp dụng cho account và dữ liệu của target.
+- **Source identity** and stable correlation key.
+- **Target system**, target account identifier, and provisioning method.
+- **Owner**, intended purpose, account type, environment, and effective date.
+- **Granted permission types**, grant path, and corresponding revocation mechanism.
+- **Dependent resources** created later and how to hand them over.
+- **Retention/deletion policy** applicable to the target's accounts and data.
 
-Nếu account được tạo mà không có chủ sở hữu, không có ánh xạ target ID hoặc không biết cách vô hiệu hóa, tới Leaver tổ chức sẽ khó thu hồi đầy đủ.
+If accounts are created without owners, target ID mappings, or known disablement methods, the organization will struggle to deprovision thoroughly upon Leaver.
 
-### 3.2. Mover: thường điều chỉnh quyền, chưa cần xóa account
+### 3.2. Mover: Usually Adjust Permissions, Not Yet Delete Account
 
-Khi nhân viên chuyển phòng ban, IAM thường nên **tính lại quyền mục tiêu**, gỡ role/nhóm cũ và cấp role/nhóm mới. Xóa account có thể cần nếu người đó **không còn quyền sử dụng một ứng dụng riêng** của phòng ban cũ và chính sách yêu cầu dọn account sau thời gian chờ.
+When an employee changes departments, IAM should typically **recompute target permissions**, remove old roles/groups, and grant new roles/groups. Account deletion may be needed if the person **no longer has rights to use a dedicated application** from the former department and policy requires cleaning up the account after a waiting period.
 
-Ví dụ một nhân viên chuyển từ Support sang Finance:
+For example, an employee moves from Support to Finance:
 
-- Giữ account IdP và danh tính tổ chức để tiếp tục làm việc.
-- Gỡ quyền CRM không còn phù hợp.
-- Cấp quyền báo cáo Finance theo phê duyệt.
-- Nếu CRM chỉ phục vụ Support, **khóa và lên lịch xóa account CRM** khi dữ liệu/tài nguyên liên quan đã được xử lý.
-- Đảm bảo session và credential của CRM bị thu hồi theo khả năng ứng dụng.
+- Keep the IdP account and organizational identity to continue working.
+- Remove CRM permissions that are no longer appropriate.
+- Grant Finance reporting permissions upon approval.
+- If CRM only serves Support, **disable and schedule deletion of the CRM account** once related data/resources are handled.
+- Ensure CRM sessions and credentials are revoked per application capability.
 
-Vì vậy, Mover có thể kích hoạt deprovision **một số account đích**, nhưng không đồng nghĩa xóa mọi account của nhân viên.
+Thus, Mover can trigger deprovisioning of **certain target accounts**, without deleting all accounts of the employee.
 
-### 3.3. Leaver: ngăn truy cập trước, dọn account theo chính sách
+### 3.3. Leaver: Block Access First, Clean Up Accounts per Policy
 
-Một luồng Leaver có thể trải qua:
+A Leaver flow may proceed through:
 
-1. Nhận sự kiện kết thúc công tác có thẩm quyền.
-2. Đến thời điểm hiệu lực, **vô hiệu hóa đăng nhập** và thu hồi quyền, phiên, token, credential ở những nơi cần thiết.
-3. Xác minh đường truy cập đã bị chặn.
-4. Bàn giao tài nguyên, lịch chạy, ownership và quyền quản trị.
-5. Đánh giá retention, legal hold và các ngoại lệ theo chính sách.
-6. Khi đủ điều kiện, gửi thao tác **xóa account** tới từng ứng dụng đích.
-7. Đọc lại trạng thái, theo dõi lỗi và lưu bằng chứng.
-8. Giữ lại các hồ sơ cần thiết một cách an toàn nhưng không duy trì quyền đăng nhập của người đã rời đi.
+1. Receive an authoritative employment termination event.
+2. At the effective time, **disable login** and revoke permissions, sessions, tokens, and credentials where required.
+3. Verify access paths have been blocked.
+4. Hand over resources, schedules, ownership, and administrative rights.
+5. Evaluate retention, legal holds, and policy exceptions.
+6. When eligible, send **account deletion** operations to each target application.
+7. Read back state, monitor errors, and store evidence.
+8. Securely retain necessary records without preserving login rights for the departed person.
 
-Sự kiện **Leaver** và sự kiện **DeleteEligible** nên được xem là các mốc khác nhau trong thiết kế nếu tổ chức có yêu cầu lưu giữ.
+The **Leaver** event and the **DeleteEligible** event should be treated as separate milestones in design if the organization has retention requirements.
 
-## 4. Xác định đúng account cần xóa
+## 4. Identifying the Right Account to Delete
 
-Rủi ro nghiêm trọng nhất của một lệnh Delete là **chọn sai đối tượng**. Một người có thể có nhiều account; một email có thể được dùng lại; và các ứng dụng có thể sử dụng ID khác nhau.
+The most severe risk of a Delete command is **targeting the wrong object**. One person can have multiple accounts; an email address can be reused; and applications may use different IDs.
 
-### 4.1. Mô hình ánh xạ
+### 4.1. Mapping Model
 
 ```text
-Danh tính tổ chức: person-1045
+Organizational identity: person-1045
     │
     ├── IdP account: idp-user-f75
     ├── SaaS CRM: crm-user-218
     ├── Cloud account: cloud-principal-a31
     └── Admin account: admin-user-1045
 
-Ứng dụng đích dùng targetAccountId riêng,
-IAM giữ liên kết person-1045 → targetAccountId.
+Target applications use their own targetAccountId;
+IAM maintains the mapping person-1045 → targetAccountId.
 ```
 
-Mọi thao tác xóa phải giải quyết đúng **target system + target account ID**. Không nên truy tìm rồi xóa account chỉ bằng tên hiển thị hoặc email trùng khớp, nhất là khi có account cũ, account mới, tài khoản quản trị riêng hoặc khách bên ngoài.
+Every delete operation must resolve the exact **target system + target account ID**. Never look up and delete accounts purely by display name or matching email, especially when old accounts, new accounts, separate admin accounts, or external guests exist.
 
-### 4.2. Ví dụ dữ liệu để lập lệnh xóa
+### 4.2. Example Data for Constructing a Delete Command
 
 ```json
 {
@@ -154,155 +154,155 @@ Mọi thao tác xóa phải giải quyết đúng **target system + target accou
 }
 ```
 
-Đây là **schema minh họa**, không phải payload của API thực tế. Các ngày, chính sách và mã đều là dữ liệu giả. Trong triển khai, cần xác định nguồn có thẩm quyền cho `sourceStatus`, cách tính `deleteEligibleAt` và cách kiểm tra không có thay đổi mới khiến lệnh xóa trở nên sai.
+This is an **illustrative schema**, not a real API payload. Dates, policies, and IDs are synthetic data. In implementation, determine the authoritative source for `sourceStatus`, how `deleteEligibleAt` is calculated, and how to verify no recent change has invalidated the deletion command.
 
-### 4.3. Kiểm tra tái tuyển dụng và danh tính trùng
+### 4.3. Checking Rehires and Duplicate Identities
 
-Giả sử một nhân viên nghỉ việc rồi quay lại trước khi account cũ được xóa. Job xóa chạy theo lịch cũ có thể xóa account đang được dùng cho lần làm việc mới nếu không kiểm tra lại trạng thái nguồn.
+Suppose an employee leaves and returns before the old account is deleted. A scheduled deletion job running from the old schedule could delete an account now used for the new employment if it fails to recheck source status.
 
-Trước khi áp dụng Delete cần:
+Before applying Delete:
 
-- Đọc lại **trạng thái hiện hành** của identity và quan hệ công tác.
-- Đối chiếu **phiên bản sự kiện/retention policy** với kế hoạch xóa đã lưu.
-- Xác minh account đích vẫn ánh xạ đến đúng chủ thể và không được gán lại cho người khác.
-- Dừng hoặc điều chỉnh kế hoạch nếu có **rehire, tái kích hoạt hoặc thay đổi owner** được phê duyệt.
-- Tuyệt đối không tự khôi phục entitlement cũ cho người tái tuyển dụng chỉ vì account chưa bị xóa.
+- Re-read the **current state** of the identity and employment relationship.
+- Compare the **event/retention policy version** against the stored deletion plan.
+- Verify the target account still maps to the exact subject and has not been reassigned to someone else.
+- Halt or adjust the plan if there is an approved **rehire, reactivation, or owner change**.
+- Never automatically restore old entitlements for a rehired person merely because the account has not yet been deleted.
 
-## 5. Kiểm kê các phụ thuộc trước khi xóa
+## 5. Inventorying Dependencies Before Deletion
 
-Một account có thể là **chủ sở hữu tài nguyên** hoặc được tham chiếu trong nhiều luồng nghiệp vụ. Trước khi xóa, cần kiểm tra các phụ thuộc không thể giải quyết bằng cách chỉ gỡ nhóm quyền.
+An account may be a **resource owner** or referenced across many business flows. Before deleting, check dependencies that cannot be resolved merely by removing permission groups.
 
-| Loại phụ thuộc | Ví dụ | Hành động cần cân nhắc |
+| Dependency Type | Example | Action to Consider |
 |---|---|---|
-| **Tệp và tài liệu** | Thư mục chung, tài liệu do người dùng sở hữu. | Chuyển owner hoặc lưu trữ đúng policy trước khi xóa account. |
-| **Repository và dự án** | Repository cá nhân nhưng được dùng bởi dự án. | Chuyển owner, khóa nhánh, phân quyền lại người duy trì. |
-| **Lịch chạy và automation** | Job được cấu hình chạy với user token. | Thay cơ chế chứng thực bằng workload identity phù hợp. |
-| **Ứng dụng và tài nguyên cloud** | Project, dashboard, subscription hoặc resource phụ thuộc principal. | Kiểm tra quyền quản lý sau khi xóa; bàn giao ownership. |
-| **Phê duyệt và workflow** | Yêu cầu đang chờ quản lý hoặc account cũ duyệt. | Định tuyến lại theo approver có thẩm quyền. |
-| **Email/lịch làm việc** | Hộp thư hoặc lịch chứa thông tin cần bàn giao. | Xử lý theo yêu cầu lưu giữ và quyền riêng tư. |
-| **Tài khoản kỹ thuật liên quan** | Service account do nhân viên từng quản lý. | Chuyển owner; thu hồi quyền cá nhân; đánh giá secret. |
-| **Nhật ký và hồ sơ giao dịch** | Dấu vết ai đã tạo, phê duyệt hay sửa dữ liệu. | Giữ audit theo chính sách bằng ID ổn định. |
-| **Khóa và chứng chỉ** | SSH key, API key hoặc certificate phát hành dưới account. | Revoke hoặc rotate khi cần; kiểm tra đường truy cập thực tế. |
+| **Files and documents** | Shared folders, user-owned documents. | Transfer owner or archive per policy before deleting account. |
+| **Repositories and projects** | Personal repositories used by a project. | Transfer owner, lock branches, reassign maintainers. |
+| **Schedules and automation** | Jobs configured to run with user tokens. | Replace authentication mechanism with appropriate workload identity. |
+| **Cloud apps and resources** | Projects, dashboards, subscriptions, or principal-dependent resources. | Verify management rights post-deletion; hand over ownership. |
+| **Approvals and workflows** | Requests pending approval by manager or old account. | Reroute to an authorized approver. |
+| **Email / calendars** | Mailboxes or calendars containing handover information. | Handle per retention and privacy requirements. |
+| **Related technical accounts** | Service accounts previously managed by the employee. | Transfer owner; revoke personal permissions; evaluate secrets. |
+| **Logs and transaction records** | Audit trail of who created, approved, or edited data. | Retain audit per policy using stable IDs. |
+| **Keys and certificates** | SSH keys, API keys, or certificates issued under the account. | Revoke or rotate as needed; verify actual access paths. |
 
-Không nên vì tài nguyên chưa được bàn giao mà **giữ quyền đăng nhập của Leaver**. Có thể khóa account trước, duy trì dữ liệu ở trạng thái được bảo vệ trong thời gian bàn giao và chỉ xóa đối tượng sau khi thỏa điều kiện.
+Never **keep a Leaver's login access active** just because resources have not been handed over yet. You can disable the account first, keep data in a protected state during handover, and delete the object only after conditions are satisfied.
 
-### 5.1. Tài nguyên cần giữ khác với quyền cá nhân cần giữ
+### 5.1. Resources to Retain vs. Personal Access to Retain
 
-Một tài liệu do người rời đi tạo có thể còn là tài sản nghiệp vụ cần thiết. Dữ liệu có thể được chuyển quyền quản lý sang người khác theo chính sách, nhưng điều đó **không yêu cầu giữ account cũ hoạt động**.
+A document created by a departing person may still be a necessary business asset. Data can be transferred to another manager per policy, but that **does not require keeping the old account active**.
 
-Tương tự, một account ứng dụng có thể là owner của một tích hợp. Trước khi xóa account, hãy xác định cách chuyển ownership hoặc tái cấu hình tích hợp, không âm thầm làm hỏng tiến trình sản xuất.
+Similarly, an application account may be the owner of an integration. Before deleting the account, determine how to transfer ownership or reconfigure the integration rather than silently breaking production processes.
 
-## 6. Chính sách lưu giữ, xóa dữ liệu và tính không thể đảo ngược
+## 6. Retention Policies, Data Deletion, and Irreversibility
 
-### 6.1. Retention và legal hold
+### 6.1. Retention and Legal Hold
 
-Không phải mọi dữ liệu gắn với account đều được xóa tại cùng thời điểm. Một số bản ghi có thể phải giữ để đáp ứng chính sách kế toán, kiểm toán, an toàn, điều tra hoặc yêu cầu pháp lý. Có tình huống **legal hold** tạm dừng việc xóa những dữ liệu thuộc phạm vi bảo toàn.
+Not all data attached to an account is deleted at the same time. Certain records must be kept to meet accounting, audit, safety, investigative, or legal requirements. There are **legal hold** situations that pause deletion of data within the preservation scope.
 
-Doanh nghiệp cần phân biệt:
+Organizations must distinguish:
 
-- **Thời điểm ngăn truy cập:** khi chủ thể không còn tư cách sử dụng.
-- **Thời điểm account đủ điều kiện xóa:** sau kiểm tra phụ thuộc và chính sách.
-- **Thời điểm dữ liệu được xóa/ẩn danh:** theo loại dữ liệu, hệ thống và căn cứ lưu giữ.
-- **Thời điểm bản sao lưu hết hạn:** phụ thuộc chu kỳ backup và chính sách khôi phục.
-- **Thời hạn giữ audit:** có thể khác thời hạn tồn tại của account hoạt động.
+- **Time to block access:** when the subject loses eligibility to use the system.
+- **Time account becomes eligible for deletion:** after dependency and policy checks.
+- **Time data is deleted/anonymized:** based on data type, system, and retention basis.
+- **Time backups expire:** dependent on backup cycles and recovery policies.
+- **Audit retention period:** may differ from the lifespan of an active account.
 
-Một lệnh Delete account không tự xóa mọi dấu vết trong backup, hệ thống sao chép hoặc nhật ký. Khi xử lý yêu cầu xóa dữ liệu cá nhân, phải xác định **phạm vi dữ liệu**, các ngoại lệ lưu giữ hợp lệ và cơ chế thực thi trên từng hệ thống theo pháp luật áp dụng.
+An account Delete command does not automatically erase all traces in backups, replicas, or logs. When fulfilling personal data deletion requests, identify **data scope**, valid retention exceptions, and execution mechanisms on each system under applicable law.
 
-### 6.2. Soft delete, hard delete và khôi phục
+### 6.2. Soft Delete, Hard Delete, and Recovery
 
-| Cơ chế | Hành vi điển hình | Điều phải làm rõ |
+| Mechanism | Typical Behavior | What Must Be Clarified |
 |---|---|---|
-| **Disable** | Account vẫn tồn tại nhưng bị chặn sử dụng. | Phiên/token cũ và tài khoản cục bộ có bị chặn không? |
-| **Soft delete** | Account chuyển sang trạng thái hoặc vùng đã xóa. | Có thể khôi phục trong bao lâu và quyền có quay lại không? |
-| **Hard delete** | Đối tượng bị loại khỏi kho tài khoản đang hoạt động. | Dữ liệu, backup, audit và liên kết ngoài còn ở đâu? |
-| **Tombstone** | Giữ dấu vết kỹ thuật tối thiểu rằng account đã bị xóa. | Mục đích, dữ liệu giữ lại và thời hạn. |
-| **Anonymization** | Bỏ hoặc biến đổi thông tin nhận dạng theo phương pháp được phê duyệt. | Đã thực sự đạt mục tiêu bảo vệ dữ liệu hay chỉ đổi tên hiển thị? |
+| **Disable** | Account still exists but is blocked from use. | Are old sessions/tokens and local accounts blocked? |
+| **Soft delete** | Account moves to deleted state or deleted area. | How long can it be recovered, and do permissions come back? |
+| **Hard delete** | Object is removed from active account store. | Where do data, backups, audits, and external links remain? |
+| **Tombstone** | Retains minimal technical marker that account was deleted. | Purpose, retained fields, and duration. |
+| **Anonymization** | Removes or transforms identifying info using an approved method. | Does it genuinely meet data protection goals or just rename display name? |
 
-Trong một số ứng dụng, xóa account có thể kéo theo xóa tài nguyên hoặc chuyển chúng sang trạng thái “owner unknown”. Phải hiểu hành vi của từng sản phẩm trước khi gọi API.
+In some applications, deleting an account may cascade-delete resources or switch them to an "owner unknown" state. Understand each product's behavior before calling the API.
 
-### 6.3. Phương án khôi phục khi xóa nhầm
+### 6.3. Recovery Plan for Accidental Deletion
 
-Nếu account còn trong thời gian soft-delete, việc khôi phục có thể khả thi; nhưng **khôi phục account không đồng nghĩa được tự động khôi phục mọi quyền cũ**. Quy trình cần xác minh danh tính, lý do, phê duyệt và quyền mục tiêu hiện hành.
+If an account is still within a soft-delete window, recovery may be feasible; however, **recovering an account does not mean automatically restoring all old permissions**. The workflow must verify identity, rationale, approval, and current target permissions.
 
-Với hard delete không thể đảo ngược, phương án khôi phục có thể chỉ là **tạo account mới và phục hồi dữ liệu hợp lệ từ nguồn/backup**, không thể bảo đảm khôi phục toàn bộ identity kỹ thuật cũ. Trước khi xóa phải biết rõ rủi ro này.
+With irreversible hard deletes, the recovery option may only be **creating a new account and restoring valid data from sources/backups**, with no guarantee of restoring the entire old technical identity. Understand this risk before deleting.
 
-## 7. Workflow xóa account an toàn
+## 7. Safe Account Deletion Workflow
 
-Một quy trình có thể gồm các giai đoạn từ xác minh đến đóng kết quả.
+A process can comprise stages from verification to closure.
 
-### Bước 1 — Nhận trigger có thẩm quyền
+### Step 1 — Receive an Authoritative Trigger
 
-Nhận sự kiện Leaver, account hết hạn, ứng dụng ngừng sử dụng hoặc quyết định xóa hợp lệ. Ghi mã sự kiện, chủ thể, nguồn, thời điểm và loại thao tác. Không cho phép một request không xác thực chỉ định tùy ý ID account cần xóa.
+Receive a Leaver event, account expiration, application retirement, or valid deletion decision. Log event ID, subject, source, timestamp, and operation type. Never allow an unauthenticated request to arbitrarily specify an account ID for deletion.
 
-### Bước 2 — Xác minh account đích
+### Step 2 — Verify the Target Account
 
-Ánh xạ identity nguồn sang account trong ứng dụng. Đọc lại trạng thái hiện hành để chắc chắn account vẫn thuộc đúng chủ thể; kiểm tra trùng hoặc việc account đã được chuyển owner.
+Map the source identity to the application account. Read back current status to ensure the account still belongs to the right subject; check for duplicates or whether the account has already changed owners.
 
-### Bước 3 — Bảo đảm truy cập đã bị chặn
+### Step 3 — Ensure Access Is Blocked
 
-Nếu sự kiện đã làm mất tư cách truy cập, vô hiệu hóa đăng nhập, thu hồi quyền đặc biệt, group, phiên và credential có thể thu hồi. Không chờ lịch xóa dữ liệu rồi mới thực hiện bước này.
+If the event invalidated access eligibility, disable login and revoke privileged access, groups, sessions, and revocable credentials. Do not wait for the data deletion schedule to perform this step.
 
-### Bước 4 — Thu thập phụ thuộc và điều kiện retention
+### Step 4 — Gather Dependencies and Retention Conditions
 
-Liệt kê tài nguyên do account sở hữu, các yêu cầu đang chờ, dữ liệu phải giữ, legal hold và yêu cầu bàn giao. Đánh giá rủi ro xóa không thể đảo ngược.
+List resources owned by the account, pending requests, mandatory retained data, legal holds, and handover requirements. Assess the risk of irreversible deletion.
 
-### Bước 5 — Tạo quyết định và phê duyệt
+### Step 5 — Formulate Decision and Approval
 
-Dựa trên policy và owner có thẩm quyền, xác định nên giữ ở trạng thái disabled, soft delete, hard delete hay xử lý thủ công. Với tài khoản nhạy cảm, yêu cầu sự tách biệt giữa người đề nghị, người thực hiện và người xác minh khi chính sách quy định.
+Based on policy and authorized owners, determine whether to keep disabled, soft delete, hard delete, or handle manually. For sensitive accounts, require separation between requester, executor, and verifier where policy mandates.
 
-### Bước 6 — Thực hiện theo hợp đồng hệ thống đích
+### Step 6 — Execute per Target System Contract
 
-Dùng SCIM, API riêng, connector hoặc tác vụ quản trị thủ công để xóa **đúng account ID**. Ghi nhận mã request và kết quả. Đối với ứng dụng không cho xóa ngay vì dữ liệu phụ thuộc, theo dõi kế hoạch và owner thay vì ép thao tác gây mất dữ liệu.
+Use SCIM, custom APIs, connectors, or manual admin tasks to delete the **exact account ID**. Record request ID and outcome. For applications that disallow immediate deletion due to dependent data, track the plan and owner instead of forcing data-losing operations.
 
-### Bước 7 — Readback và đối soát
+### Step 7 — Readback and Reconciliation
 
-Truy vấn lại account đích, kiểm tra trạng thái xóa theo hợp đồng của hệ thống, cùng khả năng đăng nhập và đường quyền còn tồn tại. Kết quả API 200/204 chỉ chứng minh một bước của quy trình, không thay thế mọi kiểm tra cần thiết.
+Re-query the target account, verify deletion state per the system's contract, along with any remaining login paths or permissions. An API 200/204 result proves only one step of the workflow and does not replace all necessary checks.
 
-### Bước 8 — Lưu audit và đóng tác vụ
+### Step 8 — Save Audit and Close Task
 
-Lưu bằng chứng, phiên bản policy, kết quả từng hệ thống, tài nguyên đã bàn giao và ngoại lệ. Đặt lịch kiểm tra lại khi xóa bất đồng bộ hoặc có thời hạn soft-delete.
+Save evidence, policy version, per-system results, handed-over resources, and exceptions. Schedule follow-up checks when deletion is asynchronous or involves a soft-delete window.
 
-### 7.1. Sơ đồ trạng thái
+### 7.1. State Diagram
 
 ```mermaid
 flowchart TD
-    E["Sự kiện xóa hợp lệ"] --> V["Xác minh identity, account ID và nguồn"]
-    V --> B["Chặn truy cập / thu hồi quyền cần thiết"]
-    B --> D["Kiểm phụ thuộc, ownership, retention"]
-    D --> Q{"Đủ điều kiện xóa?"}
-    Q -->|"Chưa"| H["Giữ disabled, mở yêu cầu bàn giao / review"]
+    E["Valid Deletion Event"] --> V["Verify identity, account ID, and source"]
+    V --> B["Block access / revoke required permissions"]
+    B --> D["Check dependencies, ownership, retention"]
+    D --> Q{"Eligible for deletion?"}
+    Q -->|"No"| H["Keep disabled, open handover / review request"]
     H --> D
-    Q -->|"Đủ"| A["Phê duyệt và chọn soft/hard delete"]
-    A --> X["SCIM / API / connector / thao tác thủ công"]
-    X --> R{"Readback target đúng tiêu chí?"}
-    R -->|"Có"| L["Audit, đóng tác vụ và lịch hậu kiểm"]
-    R -->|"Không"| F["Retry có kiểm soát / escalation"]
+    Q -->|"Yes"| A["Approve and select soft/hard delete"]
+    A --> X["SCIM / API / connector / manual operation"]
+    X --> R{"Target readback meets criteria?"}
+    R -->|"Yes"| L["Audit, close task, and schedule post-check"]
+    R -->|"No"| F["Controlled retry / escalation"]
     F --> R
 ```
 
-Sơ đồ là **mô hình nghiệp vụ minh họa**. Trong các ca Leaver khẩn cấp, bước chặn truy cập có thể cần thực hiện song song và ưu tiên ngay khi sự kiện có hiệu lực, trong khi bàn giao và xóa account diễn ra về sau.
+The diagram is an **illustrative operational model**. In urgent Leaver cases, the access-blocking step may need to run in parallel and take immediate priority at the event effective time, while handover and account deletion occur later.
 
-## 8. Xóa account qua IdP, SCIM và các connector
+## 8. Deleting Accounts via IdP, SCIM, and Connectors
 
-### 8.1. IdP và SSO
+### 8.1. IdP and SSO
 
-IdP thường là một nguồn quan trọng cho việc xác thực, tài khoản liên kết và nhóm. **Single Sign-On (SSO)** cho phép ứng dụng tin cậy kết quả xác thực từ IdP qua giao thức như SAML hoặc OpenID Connect (OIDC).
+The IdP is often a primary source for authentication, linked accounts, and groups. **Single Sign-On (SSO)** allows applications to trust authentication results from the IdP via protocols like SAML or OpenID Connect (OIDC).
 
-Khi account IdP bị xóa:
+When an IdP account is deleted:
 
-- Ứng dụng SSO có thể không cho tạo phiên đăng nhập mới qua IdP đó.
-- Các **phiên đã mở** ở ứng dụng có thể tiếp tục tồn tại tùy thời hạn/cơ chế.
-- Các ứng dụng có **tài khoản local** có thể vẫn cho đăng nhập trực tiếp.
-- Quyền hoặc account được cấp qua SCIM/API có thể vẫn tồn tại tới khi quy trình deprovision xử lý.
-- Secret, API key hoặc token cấp từ hệ thống khác có thể vẫn cần thu hồi riêng.
+- SSO applications may disallow creating new login sessions via that IdP.
+- **Already-open sessions** at applications may persist depending on lifetime/mechanisms.
+- Applications with **local accounts** may still allow direct login.
+- Permissions or accounts provisioned via SCIM/API may still exist until handled by the deprovision workflow.
+- Secrets, API keys, or tokens issued by other systems may still require separate revocation.
 
-Do đó **xóa tài khoản tại IdP không thay thế quy trình xử lý từng account đích**. Trước khi xóa chính account IdP, nên đảm bảo còn dữ liệu ánh xạ để xác định các target cần xử lý; tránh mất dấu tài khoản còn tồn tại.
+Therefore, **deleting an account at the IdP does not replace handling each target account**. Before deleting the IdP account itself, ensure mapping data remains available to identify targets needing cleanup; avoid losing track of lingering accounts.
 
-### 8.2. SCIM DELETE là thao tác gì?
+### 8.2. What Is SCIM DELETE?
 
-**System for Cross-domain Identity Management (SCIM)** cung cấp API quản lý các tài nguyên chuẩn như User và Group ở hệ thống hỗ trợ. Với một tài nguyên User xác định, SCIM 2.0 có thao tác **DELETE** trên đường dẫn tài nguyên.
+**System for Cross-domain Identity Management (SCIM)** provides APIs to manage standard resources such as User and Group on supporting systems. For an identified User resource, SCIM 2.0 provides a **DELETE** operation on the resource path.
 
-Ví dụ HTTP mang tính minh họa:
+Illustrative HTTP example:
 
 ```http
 DELETE /scim/v2/Users/scim-user-218 HTTP/1.1
@@ -310,49 +310,49 @@ Host: example.invalid
 Authorization: Bearer <access-token>
 ```
 
-Khi xử lý thành công theo SCIM, server thường phản hồi **`204 No Content`**. Một lần GET hoặc thao tác truy vấn theo ID sau khi đã xóa có thể cho biết tài nguyên không còn được tìm thấy, chẳng hạn `404 Not Found`, theo hành vi SCIM. Dù vậy cần tuân thủ **hợp đồng và tài liệu triển khai thực tế** của SCIM provider; một số sản phẩm có cơ chế soft-delete, đồng bộ chậm hoặc trạng thái lưu trữ riêng.
+Upon successful SCIM processing, the server typically responds with **`204 No Content`**. A subsequent GET or query by ID after deletion may indicate the resource is no longer found, such as `404 Not Found`, per SCIM behavior. Nevertheless, follow the **actual contract and implementation documentation** of the SCIM provider; some products have soft-delete mechanisms, slow synchronization, or distinct archive states.
 
-**Quan trọng:** ID trong `/Users/{id}` phải là **ID tài nguyên SCIM tại ứng dụng đích**, không mặc định là employeeId hoặc email từ HRIS. Một lệnh DELETE nhầm ID có thể xóa account của người khác.
+**Important:** The ID in `/Users/{id}` must be the **SCIM resource ID at the target application**, not defaulting to an employeeId or email from HRIS. A DELETE command with the wrong ID can delete someone else's account.
 
-### 8.3. SCIM active=false không đồng nghĩa DELETE
+### 8.3. SCIM active=false Does Not Mean DELETE
 
-Trong SCIM, thuộc tính `active` có thể biểu thị việc User đang được xem là hoạt động hay không, tùy tính năng hỗ trợ. Cập nhật User thành `active=false` là một kiểu **thay đổi trạng thái**; nó khác với gọi DELETE để xóa tài nguyên.
+In SCIM, the `active` attribute can represent whether the User is considered active, depending on supported features. Updating a User to `active=false` is a **state change**; it differs from calling DELETE to remove the resource.
 
-| Lệnh/biện pháp | Mục tiêu | Điều còn phải kiểm tra |
+| Command / Measure | Objective | What Still Needs Checking |
 |---|---|---|
-| Cập nhật `active=false` | Vô hiệu hóa User trong ứng dụng hỗ trợ. | Cách ứng dụng xử lý đăng nhập, phiên, quyền và dữ liệu. |
-| Gỡ membership Group | Thu hồi các quyền được cấp qua nhóm. | Role trực tiếp/nhóm khác có giữ quyền không? |
-| DELETE User | Xóa tài nguyên User theo SCIM/server. | Tài nguyên, soft-delete, account cục bộ, log và token có còn không? |
-| Xóa một User trực tiếp trong UI target | Thực hiện thay đổi không qua nguồn provisioning. | Connector có tự tạo lại khi đồng bộ không? |
-| Ngừng đồng bộ từ IdP | Dừng hoặc thay đổi provisioning tùy chính sách. | Account đích đã bị khóa/xóa hay vẫn giữ nguyên? |
+| Update `active=false` | Disable User in supporting application. | How the app handles logins, sessions, permissions, and data. |
+| Remove Group membership | Revoke permissions granted via group. | Do direct roles or other groups retain permissions? |
+| DELETE User | Delete User resource per SCIM/server. | Do resources, soft-delete, local accounts, logs, and tokens remain? |
+| Delete a User directly in target UI | Make change bypassing provisioning source. | Will the connector recreate it upon sync? |
+| Stop syncing from IdP | Halt or alter provisioning per policy. | Was the target account disabled/deleted or left untouched? |
 
-**SCIM không phải giao thức quản lý mọi loại secret, session hoặc token.** Nếu account có khóa API hoặc quyền nội bộ nằm ngoài vùng quản lý SCIM, tổ chức cần API, connector hoặc tác vụ riêng để xử lý.
+**SCIM is not a protocol for managing every kind of secret, session, or token.** If an account has API keys or internal permissions outside SCIM's management scope, the organization needs dedicated APIs, connectors, or manual tasks to handle them.
 
-### 8.4. Thứ tự xóa giữa IdP và ứng dụng
+### 8.4. Deletion Order Between IdP and Applications
 
-Không nên áp dụng một thứ tự duy nhất cho mọi hệ thống. Một nguyên tắc hữu ích là:
+Do not apply a single rigid order to all systems. A useful guideline is:
 
-1. Ngăn đường truy cập có rủi ro ở thời điểm hiệu lực.
-2. Giữ được **bản đồ identity ↔ target account** trong registry/audit.
-3. Thu hồi quyền và xử lý các phụ thuộc theo từng ứng dụng.
-4. Xóa target account theo chính sách.
-5. Chỉ xóa bản ghi nguồn quản lý hoặc account trung tâm khi vẫn bảo đảm đối soát và điều kiện retention.
+1. Block risky access paths at the effective time.
+2. Preserve the **identity ↔ target account map** in the registry/audit.
+3. Revoke permissions and handle dependencies per application.
+4. Delete target accounts per policy.
+5. Delete the source management record or central account only when reconciliation and retention conditions remain satisfied.
 
-Trong thực tế, connector có thể tự động xóa các target sau khi một nguồn thay đổi. Cần hiểu rõ hành vi này và bảo vệ dữ liệu liên quan trước khi chạy hàng loạt.
+In practice, connectors may automatically delete targets when a source changes. Understand this behavior thoroughly and protect related data before running bulk operations.
 
-### 8.5. API riêng và ứng dụng không hỗ trợ xóa
+### 8.5. Custom APIs and Applications Without Deletion Support
 
-Một số ứng dụng chỉ cho **disable** vì bản ghi giao dịch tham chiếu trực tiếp tới account; một số khác chỉ có API quản trị riêng hoặc giao diện thao tác thủ công.
+Some applications only allow **disable** because transaction records directly reference the account; others have only proprietary admin APIs or manual UI operations.
 
-Trong trường hợp không hỗ trợ xóa, tổ chức có thể dùng trạng thái disabled, ẩn khỏi giao diện hoạt động hoặc bảo toàn bản ghi theo cơ chế hợp lệ. Tác vụ cần ghi rõ **khả năng sản phẩm, trạng thái đã đạt và việc chưa thể xóa**, không gắn nhãn hoàn tất xóa nếu thực tế chưa có thao tác tương ứng.
+Where deletion is not supported, the organization can use a disabled state, hide from active views, or preserve records via an approved mechanism. The task must clearly record **product capability, achieved state, and inability to delete**, never marking deletion complete if no corresponding operation exists.
 
-## 9. RBAC, ABAC và quyền đặc biệt sau khi xóa
+## 9. RBAC, ABAC, and Special Permissions After Deletion
 
-### 9.1. Quyền theo vai trò (RBAC)
+### 9.1. Role-Based Permissions (RBAC)
 
-**Role-Based Access Control (RBAC)** có thể cấp quyền thông qua role trực tiếp, nhóm hoặc nhóm lồng nhau. Khi account bị xóa, phải kiểm tra các grant liên quan có thực sự bị loại bỏ theo hành vi target hay không.
+**Role-Based Access Control (RBAC)** can grant permissions through direct roles, groups, or nested groups. When an account is deleted, verify whether related grants are actually removed per target behavior.
 
-Ví dụ:
+Example:
 
 ```text
 person-1045
@@ -362,96 +362,96 @@ person-1045
   └── App-local account: legacy-admin-1045
 ```
 
-Xóa User ở ứng dụng báo cáo **không tự chứng minh** role `billing-admin` của một ứng dụng khác hoặc account `legacy-admin-1045` đã bị thu hồi.
+Deleting the User in the reporting application **does not prove** that the `billing-admin` role in another application or the `legacy-admin-1045` account has been revoked.
 
-### 9.2. Thuộc tính và ngữ cảnh (ABAC)
+### 9.2. Attributes and Context (ABAC)
 
-**Attribute-Based Access Control (ABAC)** dùng trạng thái identity, đơn vị, vai trò, phạm vi tài nguyên và context để ra quyết định. Một account đã xóa có thể vẫn tồn tại dưới dạng subject claim trong token cũ, tùy cơ chế.
+**Attribute-Based Access Control (ABAC)** uses identity status, department, role, resource scope, and context to make decisions. A deleted account may still exist as a subject claim in an old token, depending on the mechanism.
 
-Ví dụ policy:
+Policy example:
 
 ```text
-allow request khi:
+allow request when:
     subject.lifecycleState == ACTIVE
     AND account.isEnabled
     AND resource.ownerDepartment == subject.department
-    AND request đáp ứng điều kiện xác thực
+    AND request meets authentication conditions
 ```
 
-Đây là **pseudocode**, không phải cú pháp chính sách chuẩn. Nếu resource server chỉ dựa vào token tự chứa còn hạn mà không kiểm tra trạng thái hiện hành, thao tác xóa account ở nguồn có thể **chưa đủ để chặn token tức thì**. Cần xem xét TTL, revoke, introspection hoặc policy tại target theo khả năng triển khai.
+This is **pseudocode**, not standard policy syntax. If a resource server relies only on a valid self-contained token without checking current state, deleting the account at the source may **not suffice to block the token immediately**. Consider TTL, revocation, introspection, or target-side policies per implementation capability.
 
-### 9.3. Tài khoản quản trị cần được kiểm tra kỹ hơn
+### 9.3. Administrative Accounts Require Closer Inspection
 
-Với Administrator, trước khi xóa cần xem cả:
+For Administrators, before deleting, also examine:
 
-- Account quản trị riêng và group/role admin.
-- **Privileged Access Management (PAM)** và khả năng nâng quyền **Just-in-Time (JIT)**.
-- Role **eligible** trong hệ thống quản lý danh tính đặc quyền, kể cả khi hiện chưa active.
-- Session console, SSH, VPN, bastion và khóa truy cập.
-- Quyền sửa chính sách, gán role, trust hoặc secret để **tự nâng quyền gián tiếp**.
-- Tài khoản break-glass được quản trị riêng và cơ chế bàn giao.
+- Separate administrative accounts and admin groups/roles.
+- **Privileged Access Management (PAM)** and **Just-in-Time (JIT)** elevation capabilities.
+- **Eligible** roles in privileged identity management systems, even if currently inactive.
+- Console sessions, SSH, VPN, bastion, and access keys.
+- Permissions to edit policies, assign roles, trusts, or secrets that enable **indirect self-escalation**.
+- Separately governed break-glass accounts and handover mechanisms.
 
-Không nên xóa account break-glass của cả tổ chức chỉ vì một custodian nghỉ việc. Phải thu hồi **quyền sử dụng cá nhân** của người đó, thay credential nếu cần và duy trì phương án phục hồi hợp lệ.
+Do not delete an organization-wide break-glass account just because one custodian resigns. Revoke that individual's **personal access**, rotate credentials if needed, and maintain valid recovery procedures.
 
-## 10. Xóa account thuộc về workload và service account
+## 10. Deleting Workload and Service Accounts
 
-**Service account, bot, workload identity hoặc CI/CD principal** cũng có vòng đời, nhưng sự kiện nguồn có thể là **ngừng ứng dụng, hủy pipeline hoặc thay đổi tích hợp**, không phải HRIS Leaver.
+**Service accounts, bots, workload identities, or CI/CD principals** also have lifecycles, though their trigger events may be **application retirement, pipeline cancellation, or integration changes**, rather than HRIS Leaver.
 
-### 10.1. Vì sao không được tự xóa khi owner nghỉ việc?
+### 10.1. Why Not Automatically Delete When the Owner Resigns?
 
-Một nhân viên từng tạo service account `svc-payment-sync`. Khi nhân viên nghỉ, quy trình nên:
+Suppose an employee created the service account `svc-payment-sync`. When the employee leaves, the process should:
 
-1. Thu hồi quyền cá nhân của nhân viên đối với bí mật và tài khoản kỹ thuật.
-2. Kiểm tra service account đang phục vụ workload nào.
-3. Chuyển **owner team** và người chịu trách nhiệm tới đội phù hợp.
-4. Đánh giá credential mà người rời đi từng có thể truy xuất; xoay vòng khi cần.
-5. Kiểm tra quyền của service account có còn đúng mục đích workload không.
-6. Chỉ xóa service account nếu workload đã ngừng hoặc không còn cần danh tính đó.
+1. Revoke the employee's personal access to secrets and technical accounts.
+2. Check which workload the service account serves.
+3. Transfer **owner team** and accountable custodian to the appropriate team.
+4. Assess credentials the departing person could have accessed; rotate as needed.
+5. Verify whether the service account's permissions remain appropriate for the workload's purpose.
+6. Delete the service account only if the workload is retired or that identity is no longer needed.
 
-Việc xóa ngay account dịch vụ đang chạy có thể làm hỏng thanh toán, backup, đồng bộ dữ liệu hoặc triển khai production. Ngược lại, giữ mãi account của một workload đã bị hủy tạo **orphan machine identity**.
+Immediately deleting a running service account can break payments, backups, data synchronization, or production deployments. Conversely, keeping an account forever for a retired workload creates an **orphan machine identity**.
 
-### 10.2. Luồng xóa service account khi workload đã ngừng
+### 10.2. Service Account Deletion Flow When Workload Is Retired
 
-| Bước | Kiểm tra |
+| Step | Check |
 |---|---|
-| Xác minh workload decommission | Có quyết định nguồn đáng tin và chủ sở hữu chịu trách nhiệm. |
-| Kiểm tra phụ thuộc | Cron job, container, API, secrets, integration có còn dùng principal không? |
-| Chặn cấp credential mới | Không cho workload cũ nhận token hoặc cert mới. |
-| Thu hồi quyền | Gỡ role, policy, binding, trust và grant trực tiếp. |
-| Thu hồi bí mật/credential | API key, client secret, khóa SSH, certificate; xác minh bản cũ bị chặn. |
-| Xóa account/principal | Thực hiện qua IAM hoặc API theo target ID đúng. |
-| Đối soát | Principal không còn, ứng dụng còn hoạt động không bị lỗi ngoài dự kiến. |
-| Lưu bằng chứng | Owner, lý do, thời điểm, kết quả và ngoại lệ. |
+| Verify workload decommission | Trusted source decision and accountable owner exist. |
+| Check dependencies | Do cron jobs, containers, APIs, secrets, or integrations still use the principal? |
+| Block new credential issuance | Prevent the old workload from obtaining new tokens or certs. |
+| Revoke permissions | Remove roles, policies, bindings, trusts, and direct grants. |
+| Revoke secrets/credentials | API keys, client secrets, SSH keys, certificates; verify old ones are blocked. |
+| Delete account/principal | Execute via IAM or API using exact target ID. |
+| Reconcile | Principal no longer exists, remaining apps run without unexpected errors. |
+| Save evidence | Owner, rationale, timestamp, outcome, and exceptions. |
 
-Tài khoản máy nên có **inventory, owner, purpose, môi trường, hạn review và cách decommission** ngay từ khi được tạo.
+Machine accounts should have **inventory, owner, purpose, environment, review deadline, and decommission method** defined from creation.
 
-## 11. Xử lý lỗi, sự kiện trùng và xóa nhầm
+## 11. Handling Errors, Duplicate Events, and Accidental Deletion
 
 ### 11.1. Idempotency
 
-Các workflow có thể nhận cùng sự kiện nhiều lần. Nếu Delete đã thành công, lệnh chạy lại có thể trả về trạng thái **không tìm thấy tài nguyên**.
+Workflows may receive the same event multiple times. If Delete already succeeded, rerunning the command may return a **resource not found** status.
 
-Đây **có thể** là kết quả phù hợp với trạng thái mục tiêu, nhưng phải dựa trên bối cảnh:
+This **may** align with the desired state, but must be evaluated in context:
 
-- Lệnh đầu có từng được gửi tới **đúng target account** không?
-- Có bằng chứng lần xóa trước đã được thực thi không?
-- Account hiện không tồn tại hay chỉ bị ẩn do lỗi quyền/API?
-- Có account mới nào dùng lại cùng tên nhưng mang ID khác không?
+- Was the first command ever sent to the **right target account**?
+- Is there evidence the previous deletion was executed?
+- Does the account genuinely not exist, or is it hidden due to permission/API errors?
+- Is there a new account reusing the same name under a different ID?
 
-**Không nên coi mọi 404 là xóa thành công**: 404 cũng có thể do sai ID hoặc target không hỗ trợ truy vấn như kỳ vọng. Cần kết hợp ID ổn định, nhật ký request và readback theo hợp đồng.
+**Do not treat every 404 as a successful deletion**: a 404 can also stem from a wrong ID or a target not supporting queries as expected. Combine stable IDs, request logs, and contract-based readback.
 
-### 11.2. Sự kiện đến sai thứ tự
+### 11.2. Out-of-Order Events
 
-Ví dụ:
+Example:
 
-- 01/12: HRIS phát sự kiện Leaver.
-- 05/12: người đó được tái tuyển dụng theo một quyết định mới, identity được kích hoạt theo chính sách.
-- 10/12: job xóa cũ chạy theo lịch không kiểm tra lại trạng thái.
-- Kết quả: account đang phục vụ công việc mới bị xóa nhầm.
+- 12/01: HRIS emits a Leaver event.
+- 12/05: the person is rehired under a new decision; the identity is activated per policy.
+- 12/10: the old scheduled deletion job runs without rechecking state.
+- Result: the account serving the new employment is deleted by mistake.
 
-Giải pháp là **revalidate trước DELETE**: đọc trạng thái hiện hành, phiên bản nguồn, target account mapping, thời điểm đủ điều kiện và các điều kiện chính sách. Đừng tin rằng một tác vụ đã lên lịch từ vài tuần trước vẫn đúng ở thời điểm thực thi.
+The solution is to **revalidate before DELETE**: read current state, source version, target account mapping, eligibility timestamp, and policy conditions. Never trust that a task scheduled weeks ago remains valid at execution time.
 
-### 11.3. Quy trình có thể xử lý lại an toàn
+### 11.3. Safely Re-executable Process
 
 ```text
 deleteAccountWhenEligible(job):
@@ -483,76 +483,76 @@ deleteAccountWhenEligible(job):
         scheduleControlledRetryOrEscalation(job)
 ```
 
-Đây là **pseudocode minh họa**, không phải triển khai có thể dùng trực tiếp. Hệ thống thật còn cần transaction/concurrency control, version check hoặc khóa theo account để tránh việc một luồng đang tạo lại account trong lúc luồng khác xóa.
+This is **illustrative pseudocode**, not production-ready implementation. Real systems also need transaction/concurrency control, version checks, or per-account locking to prevent one flow from recreating an account while another deletes it.
 
-### 11.4. Không tự rollback bằng cách mở lại quyền đã hết hiệu lực
+### 11.4. Do Not Roll Back by Reopening Invalidated Access
 
-Nếu thao tác xóa target A thành công nhưng target B thất bại, không nên khôi phục account của người Leaver tại A chỉ để “giữ nhất quán” khi không còn cơ sở truy cập hợp lệ.
+If deleting target A succeeds but target B fails, do not restore the Leaver's account at A just to "stay consistent" when no valid access basis remains.
 
-Thay vào đó, theo dõi **kết quả theo từng target**, retry hoặc xử lý thủ công tại B, và bảo toàn bằng chứng. Nếu xóa nhầm một account của người đang hoạt động, phải dùng quy trình khôi phục có phê duyệt với **quyền mục tiêu hiện tại**.
+Instead, track **per-target outcomes**, retry or handle B manually, and preserve evidence. If an active person's account is deleted by mistake, use an approved recovery process with **current target permissions**.
 
-## 12. Readback: làm sao chứng minh đã xóa account?
+## 12. Readback: How to Prove an Account Has Been Deleted?
 
-Một tác vụ Delete chỉ được xem là hoàn thành theo **tiêu chí kiểm chứng của từng hệ thống**.
+A Delete task is considered complete only per **each system's verification criteria**.
 
-### 12.1. Bằng chứng kỹ thuật
+### 12.1. Technical Evidence
 
-Có thể cần:
+May require:
 
-- **Kết quả thao tác:** mã request, phản hồi API, thời điểm và target đã nhận lệnh.
-- **Trạng thái tài nguyên:** truy vấn bằng ID xác nhận account không còn ở phạm vi hoạt động theo hợp đồng.
-- **Trạng thái truy cập:** đường đăng nhập, session, token hoặc quyền hiệu lực không còn cho phép truy cập trái chính sách.
-- **Quyền/khoá liên quan:** role, group, direct grant, API key hoặc SSH key còn sót đã được xử lý.
-- **Tài nguyên phụ thuộc:** owner mới, lịch chạy và dữ liệu cần giữ đã được bàn giao.
-- **Ngoại lệ lưu trữ:** những bản sao/hồ sơ được giữ có căn cứ và nằm ngoài đường đăng nhập thông thường.
-- **Chỉ số hậu kiểm:** không xuất hiện account được tự tạo lại bởi connector sau xóa.
+- **Operation outcome:** request ID, API response, timestamp, and target that received the command.
+- **Resource state:** query by ID confirming the account is no longer in active scope per contract.
+- **Access state:** login paths, sessions, tokens, or effective permissions no longer allow access violating policy.
+- **Related permissions/keys:** remaining roles, groups, direct grants, API keys, or SSH keys handled.
+- **Dependent resources:** new owner, schedules, and mandatory retained data handed over.
+- **Archive exceptions:** copies/records validly retained outside normal login paths.
+- **Post-check metrics:** no account automatically recreated by a connector after deletion.
 
-Đối với soft delete, trạng thái cần xác minh là **đã vào trạng thái xóa phù hợp chính sách**, đồng thời xác định khi nào việc xóa tiếp theo xảy ra.
+For soft delete, the state to verify is **having entered the policy-compliant deleted state**, while determining when subsequent purge occurs.
 
-### 12.2. Trạng thái công việc gợi ý
+### 12.2. Suggested Job States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `ACCESS_BLOCKED` | Đã chặn đường truy cập yêu cầu, đang chờ điều kiện xóa. |
-| `RETENTION_HOLD` | Chưa được xóa vì yêu cầu giữ dữ liệu/bằng chứng. |
-| `TRANSFER_PENDING` | Chưa bàn giao xong tài nguyên phụ thuộc. |
-| `DELETE_SCHEDULED` | Đã lên lịch xóa theo thời điểm hợp lệ. |
-| `DELETE_REQUESTED` | Đã gửi lệnh xóa, chưa đủ bằng chứng hoàn tất. |
-| `SOFT_DELETED` | Account đang trong trạng thái soft delete đã kiểm chứng. |
-| `DELETION_VERIFIED` | Readback đạt tiêu chí xóa theo policy của target. |
-| `MANUAL_ACTION_REQUIRED` | Target cần người xử lý hoặc không hỗ trợ API phù hợp. |
-| `FAILED_RETRYABLE` | Lỗi có thể thử lại có kiểm soát. |
+| `ACCESS_BLOCKED` | Required access paths blocked, awaiting deletion conditions. |
+| `RETENTION_HOLD` | Not yet deleted due to data/evidence retention requirements. |
+| `TRANSFER_PENDING` | Dependent resources not yet fully handed over. |
+| `DELETE_SCHEDULED` | Deletion scheduled for a valid timestamp. |
+| `DELETE_REQUESTED` | Delete command sent, insufficient evidence of completion. |
+| `SOFT_DELETED` | Account is in a verified soft-delete state. |
+| `DELETION_VERIFIED` | Readback meets target deletion policy criteria. |
+| `MANUAL_ACTION_REQUIRED` | Target requires human action or lacks suitable API support. |
+| `FAILED_RETRYABLE` | Error eligible for controlled retry. |
 
-Các trạng thái trên là **đề xuất mô hình**, không phải chuẩn dùng chung. Không nên gắn `DELETION_VERIFIED` khi chỉ có bằng chứng đã gửi lệnh.
+These states are a **modeling suggestion**, not a universal standard. Never assign `DELETION_VERIFIED` when only command-sent evidence exists.
 
-### 12.3. Sơ đồ đối soát
+### 12.3. Reconciliation Diagram
 
 ```mermaid
 sequenceDiagram
-    participant S as Nguồn có thẩm quyền
+    participant S as Authoritative Source
     participant IAM as IAM / IGA
-    participant T as Ứng dụng đích
+    participant T as Target Application
     participant AU as Audit
 
-    S->>IAM: Sự kiện và thời điểm đủ điều kiện xóa
-    IAM->>IAM: Revalidate nguồn, owner, retention
-    IAM->>T: Disable / Revoke theo policy
-    T-->>IAM: Trạng thái truy cập
-    IAM->>IAM: Kiểm phụ thuộc và điều kiện Delete
-    IAM->>T: Yêu cầu DELETE đúng targetAccountId
-    T-->>IAM: Phản hồi xử lý
-    IAM->>T: Readback account và quyền
-    T-->>IAM: Trạng thái thực tế
-    IAM->>AU: Ghi kết quả, bằng chứng, ngoại lệ
+    S->>IAM: Event and deletion-eligibility timestamp
+    IAM->>IAM: Revalidate source, owner, retention
+    IAM->>T: Disable / Revoke per policy
+    T-->>IAM: Access state
+    IAM->>IAM: Check dependencies and Delete conditions
+    IAM->>T: DELETE request for exact targetAccountId
+    T-->>IAM: Processing response
+    IAM->>T: Read back account and permissions
+    T-->>IAM: Actual state
+    IAM->>AU: Record outcome, evidence, exceptions
 ```
 
-Nếu ứng dụng xóa bất đồng bộ, phải có mốc kiểm tra lại và cơ chế xử lý khi tài nguyên còn xuất hiện sau thời hạn dự kiến.
+If the application deletes asynchronously, there must be a re-check schedule and handling mechanism if the resource still appears past the expected deadline.
 
-## 13. Ví dụ xuyên suốt: xóa account SaaS sau Leaver
+## 13. End-to-End Example: Deleting a SaaS Account After Leaver
 
-Giả sử nhân viên Linh nghỉ việc từ **17:00 ngày 15/12/2026**. Linh có account IdP và account của một ứng dụng quản lý dự án. Account SaaS sở hữu 12 tài liệu nhóm và là người phê duyệt của 3 yêu cầu đang chờ.
+Suppose employee Linh resigns effective **17:00 on 15/12/2026**. Linh has an IdP account and a project management SaaS account. The SaaS account owns 12 team documents and is the approver on 3 pending requests.
 
-### 13.1. Trạng thái ban đầu
+### 13.1. Initial State
 
 ```yaml
 identityId: person-linh
@@ -570,57 +570,57 @@ accounts:
     deletionState: NOT_ELIGIBLE
 ```
 
-YAML là dữ liệu minh họa. Mốc xóa SaaS phải được xác định từ policy và tình trạng phụ thuộc, không suy ra từ ngày nghỉ việc một cách máy móc.
+This YAML is illustrative data. The SaaS deletion milestone must be determined from policy and dependency status, not mechanically derived from the resignation date.
 
-### 13.2. Phân tích trước xóa
+### 13.2. Pre-Deletion Analysis
 
-| Hạng mục | Tình trạng | Hành động |
+| Item | Status | Action |
 |---|---|---|
-| Đăng nhập IdP | Đã disabled. | Kiểm tra thêm phiên và app-local login theo khả năng. |
-| Role/nhóm SaaS | Đã thu hồi quyền. | Readback effective access. |
-| Tài liệu dự án | Còn 12 tài liệu thuộc account. | Resource owner quyết định chuyển quyền sở hữu hoặc lưu giữ. |
-| Yêu cầu phê duyệt | 3 yêu cầu đang chờ. | Chuyển tới approver có thẩm quyền, giữ audit người duyệt cũ. |
-| Quy định lưu giữ | Có thời hạn chờ theo policy nội bộ. | Lên lịch xóa sau khi đáp ứng điều kiện. |
-| Token API cá nhân | Còn một token đã phát hành. | Thu hồi tại SaaS nếu được hỗ trợ; xác minh không còn được chấp nhận. |
-| Lịch sử hoạt động | Cần cho audit. | Lưu bằng chứng theo chính sách, không duy trì truy cập. |
+| IdP login | Disabled. | Also check sessions and app-local logins per capability. |
+| SaaS roles/groups | Permissions revoked. | Read back effective access. |
+| Project documents | 12 documents belong to account. | Resource owner decides ownership transfer or retention. |
+| Approval requests | 3 pending requests. | Transfer to authorized approver, preserve old approver audit trail. |
+| Retention policy | Waiting period per internal policy. | Schedule deletion after conditions are met. |
+| Personal API token | One issued token remains. | Revoke at SaaS if supported; verify no longer accepted. |
+| Activity history | Needed for audit. | Retain evidence per policy without keeping access. |
 
-### 13.3. Thực hiện và xác minh
+### 13.3. Execution and Verification
 
-Quy trình có thể chạy như sau:
+The process may run as follows:
 
-1. IAM tiếp tục giữ cả account IdP và SaaS ở trạng thái không thể đăng nhập.
-2. Chủ dự án chuyển 12 tài liệu sang owner được phê duyệt.
-3. Workflow chuyển 3 yêu cầu chờ sang người có thẩm quyền sau khi kiểm tra chính sách và SoD.
-4. Hệ thống xác minh token/phiên cá nhân đã bị chặn.
-5. Khi hết thời hạn giữ tài khoản và không có hold khác, IAM kiểm tra lại identity nguồn và target ID.
-6. Connector thực hiện thao tác xóa tương ứng với khả năng SaaS.
-7. IAM đọc lại account và quyền, ghi trạng thái `DELETION_VERIFIED` hoặc ngoại lệ nếu chưa đạt.
-8. Audit vẫn lưu được identity, nguồn sự kiện và kết quả theo policy.
+1. IAM continues keeping both IdP and SaaS accounts unable to log in.
+2. The project owner transfers the 12 documents to an approved owner.
+3. The workflow transfers the 3 pending requests to an authorized person after policy and SoD checks.
+4. The system verifies personal tokens/sessions are blocked.
+5. When the account holding period expires and no other hold exists, IAM rechecks the source identity and target ID.
+6. The connector executes the deletion operation matching the SaaS capability.
+7. IAM reads back the account and permissions, recording `DELETION_VERIFIED` or an exception if criteria are not met.
+8. Audit retains identity, source event, and outcomes per policy.
 
-**Kết quả mong muốn:** account SaaS không còn là đường truy cập cho Linh; dự án vẫn giữ được dữ liệu hợp lệ; log không mất khả năng truy vết; không còn role/token cá nhân ngoài chính sách.
+**Desired outcome:** the SaaS account is no longer an access path for Linh; the project retains valid data; logs retain traceability; no personal roles/tokens remain outside policy.
 
-### 13.4. Khi nhân viên quay lại trước thời điểm xóa
+### 13.4. When the Employee Returns Before Deletion Time
 
-Nếu Linh tái tuyển dụng trước khi lệnh Delete SaaS được thực thi, IAM phải kiểm tra lại trạng thái và quyết định **hủy, hoãn hoặc điều chỉnh kế hoạch xóa** theo chính sách. Không được áp dụng job cũ chỉ vì nó đã vào hàng đợi. Quyền truy cập cho lần làm việc mới cần được tính lại, không mặc định khôi phục role cũ.
+If Linh is rehired before the SaaS Delete command executes, IAM must recheck status and decide to **cancel, postpone, or adjust the deletion plan** per policy. Do not execute an old job merely because it is already queued. Access permissions for the new employment must be recomputed rather than restoring old roles by default.
 
-## 14. Xóa account của nhà thầu và tài khoản tạm thời
+## 14. Deleting Contractor and Temporary Accounts
 
-Với nhà thầu, thời điểm kết thúc hợp đồng có thể là một thuộc tính rất quan trọng. Quy trình nên:
+For contractors, the contract end timestamp can be a critical attribute. The process should:
 
-- Xác minh hợp đồng và sponsor từ nguồn có thẩm quyền.
-- Hết hạn thì thu hồi quyền và ngăn đăng nhập đúng thời điểm.
-- Bàn giao tài nguyên hoặc deliverable cho người bảo trợ/tài nguyên chủ sở hữu.
-- Giữ hồ sơ cần thiết về công việc và phê duyệt theo retention.
-- Xóa các account target theo điều kiện riêng, không chỉ theo ngày hết hạn ghi trên profile.
-- Đánh giá gia hạn hoặc hợp đồng tiếp theo để không xóa nhầm account đang được tái sử dụng hợp lệ.
+- Verify contract and sponsor from an authoritative source.
+- Upon expiration, revoke permissions and block login on time.
+- Hand over resources or deliverables to the sponsor / resource owner.
+- Retain necessary work and approval records per retention rules.
+- Delete target accounts under separate conditions, not solely by the expiration date written on a profile.
+- Evaluate extensions or subsequent contracts so an account legitimately reused is not deleted by mistake.
 
-Tài khoản khách, đối tác và người dùng bên ngoài có thể không có hồ sơ HRIS. Nguồn authority có thể là **hệ thống hợp đồng, lời mời được quản lý hoặc owner của ứng dụng**. Không nên đòi cùng tập thuộc tính của nhân viên rồi tự tạo dữ liệu giả để vượt validation.
+Guest, partner, and external user accounts may lack HRIS records. The authoritative source may be a **contract system, managed invitation, or application owner**. Do not require the exact same attribute set as employees and fabricate dummy data to pass validation.
 
-## 15. Kiểm toán và chỉ số đánh giá chất lượng account deletion
+## 15. Auditing and Quality Metrics for Account Deletion
 
-### 15.1. Nhật ký tối thiểu
+### 15.1. Minimum Log Fields
 
-Một audit record xóa account có thể bao gồm:
+An account deletion audit record may include:
 
 ```json
 {
@@ -640,111 +640,111 @@ Một audit record xóa account có thể bao gồm:
 }
 ```
 
-Dữ liệu minh họa này cố tình không chứa access token, mật khẩu hoặc bí mật. Trong thực tế, có thể lưu tham chiếu phê duyệt, kết quả bàn giao, tình trạng legal hold và bằng chứng readback, nhưng cần tránh lưu thông tin cá nhân quá mức hoặc secrets vào log.
+This illustrative data intentionally excludes access tokens, passwords, or secrets. In practice, approval references, handover results, legal hold status, and readback evidence may be stored, while avoiding logging excessive personal data or secrets.
 
-### 15.2. Chỉ số vận hành
+### 15.2. Operational Metrics
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| **Access-block latency** | Từ khi Leaver có hiệu lực đến khi mọi đường truy cập cần thiết bị chặn mất bao lâu? |
-| **Deletion eligibility latency** | Từ khi ngừng truy cập đến khi account đủ điều kiện xóa mất bao lâu? |
-| **Deletion verification rate** | Bao nhiêu lệnh xóa có readback đạt tiêu chí target? |
-| **Residual account count** | Bao nhiêu account đáng lẽ đã deprovision nhưng vẫn tồn tại ngoài policy? |
-| **Orphan account count** | Có bao nhiêu account không còn liên kết với identity/owner hợp lệ? |
-| **Retention hold backlog** | Bao nhiêu account chưa thể xóa và có owner/hạn theo dõi không? |
-| **Ownership transfer completion** | Bao nhiêu tài nguyên phụ thuộc đã bàn giao đúng trước khi xóa? |
-| **Post-delete recreation rate** | Có bao nhiêu account bị connector tạo lại sau khi xóa vì nguồn đồng bộ còn active? |
-| **Privileged residual access** | Có account/token/role admin nào còn hiệu lực sau khi phải thu hồi? |
-| **Manual deletion overdue** | Bao nhiêu hệ thống không hỗ trợ API đang có tác vụ xóa quá hạn? |
+| **Access-block latency** | How long from Leaver effective time until all necessary access paths are blocked? |
+| **Deletion eligibility latency** | How long from access termination until the account becomes eligible for deletion? |
+| **Deletion verification rate** | How many delete commands have readback meeting target criteria? |
+| **Residual account count** | How many accounts that should have been deprovisioned still exist outside policy? |
+| **Orphan account count** | How many accounts are no longer linked to a valid identity/owner? |
+| **Retention hold backlog** | How many accounts cannot be deleted yet, and do they have owners/tracking deadlines? |
+| **Ownership transfer completion** | How many dependent resources were properly handed over before deletion? |
+| **Post-delete recreation rate** | How many accounts are recreated by connectors after deletion because the sync source remains active? |
+| **Privileged residual access** | Are any admin accounts/tokens/roles still valid after they should have been revoked? |
+| **Manual deletion overdue** | How many systems without API support have overdue deletion tasks? |
 
-**Không dùng số lượng account đã xóa làm chỉ số duy nhất.** Một hệ thống xóa nhanh nhưng gây mất dữ liệu hoặc để lại token có quyền cao không phải là quy trình deprovision tốt.
+**Do not use the count of deleted accounts as the sole metric.** A system that deletes fast while causing data loss or leaving high-privilege tokens active is not a good deprovisioning process.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Xóa account ngay khi nhận Leaver mà không kiểm tra dữ liệu phụ thuộc. | Mất tài liệu, ownership, lịch chạy hoặc workflow đang chờ. | Chặn truy cập trước, bàn giao và kiểm tra retention trước Delete. |
-| Đồng nhất `active=false` với DELETE. | Báo xóa thành công khi account vẫn tồn tại. | Định nghĩa rõ disable, soft delete, hard delete và tiêu chí readback. |
-| Tin xóa IdP sẽ xóa mọi SaaS account. | Tài khoản và quyền ở target vẫn còn. | Kiểm kê liên kết, provisioning và deprovision từng target. |
-| Xóa theo email/tên hiển thị. | Có thể xóa nhầm người trùng tên hoặc email được cấp lại. | Dùng subjectId và targetAccountId ổn định. |
-| Không xử lý token và phiên trước khi xóa. | Access token đã phát hành hoặc session có thể còn hiệu lực. | Revoke/session control và kiểm tra tại target. |
-| Xóa identity nguồn trước khi tìm hết account đích. | Mất liên kết, tạo orphan accounts. | Giữ ánh xạ phục vụ đối soát và audit. |
-| Không kiểm tra thay đổi từ khi lên lịch xóa. | Xóa account đã tái kích hoạt hoặc đổi owner. | Revalidate nguồn và mapping ngay trước DELETE. |
-| Không kiểm tra legal hold và retention. | Xóa dữ liệu phải lưu; khó phục hồi, vi phạm chính sách. | Kiểm tra điều kiện xóa, phân quyền và phê duyệt. |
-| Chỉ nhìn phản hồi API thành công. | Lệnh chưa được áp dụng hoặc xóa bất đồng bộ chưa hoàn tất. | Readback, retry và theo dõi kết quả. |
-| Tự xóa service account khi người tạo nghỉ việc. | Gián đoạn workload sản xuất. | Chuyển owner, thu hồi quyền cá nhân, đánh giá dịch vụ. |
-| Xóa account nhưng để connector tạo lại. | Account quay trở lại sau đợt đồng bộ tiếp theo. | Đồng bộ trạng thái mục tiêu và quản lý source-of-truth. |
-| Xóa log/audit theo account mặc định. | Mất lịch sử điều tra và bằng chứng kiểm toán. | Tách retention/audit khỏi quyền đăng nhập và dữ liệu không cần giữ. |
-| Xem mọi 404 sau DELETE là thành công. | Sai ID, lỗi quyền hay sai endpoint có thể bị che khuất. | Đối chiếu target ID, request history và trạng thái thực tế. |
-| Xử lý lỗi bằng cách khôi phục toàn bộ quyền Leaver. | Tái mở đường truy cập trái chính sách. | Theo dõi lỗi từng target, không rollback cấp quyền không hợp lệ. |
+| Deleting account immediately on Leaver without checking dependent data. | Loss of documents, ownership, schedules, or pending workflows. | Block access first, hand over, and check retention before Delete. |
+| Equating `active=false` with DELETE. | Reporting successful deletion while the account still exists. | Clearly define disable, soft delete, hard delete, and readback criteria. |
+| Believing deleting IdP deletes all SaaS accounts. | Accounts and permissions at targets remain. | Inventory linkages, provisioning, and deprovision each target. |
+| Deleting by email / display name. | May delete the wrong person with a matching name or reassigned email. | Use stable subjectId and targetAccountId. |
+| Not handling tokens and sessions before deletion. | Issued access tokens or sessions may remain valid. | Revoke/session controls and verify at target. |
+| Deleting source identity before finding all target accounts. | Loss of correlation, creating orphan accounts. | Retain mappings for reconciliation and audit. |
+| Not checking changes since scheduling deletion. | Deleting a reactivated or reassigned account. | Revalidate source and mapping right before DELETE. |
+| Not checking legal hold and retention. | Deleting mandatory retained data; hard to recover, policy violation. | Check deletion eligibility, authorization, and approval. |
+| Looking only at successful API responses. | Command not yet applied or asynchronous deletion incomplete. | Readback, retry, and monitor outcomes. |
+| Automatically deleting service account when creator resigns. | Production workload disruption. | Transfer owner, revoke personal rights, evaluate service. |
+| Deleting account but letting connector recreate it. | Account returns after next sync cycle. | Synchronize target state and manage source-of-truth. |
+| Deleting logs/audits by default along with the account. | Loss of investigation history and audit evidence. | Separate retention/audit from login rights and unneeded data. |
+| Treating every 404 after DELETE as success. | Wrong ID, permission errors, or wrong endpoint may be masked. | Verify target ID, request history, and actual state. |
+| Handling errors by restoring all Leaver permissions. | Reopening access paths against policy. | Track errors per target; do not roll back into invalid grants. |
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-### Tình huống A — Xóa account nhưng còn tài liệu
+### Scenario A — Deleting an Account That Still Holds Documents
 
-Một nhân viên nghỉ việc. IAM đã vô hiệu hóa account SaaS, nhưng nhân viên sở hữu một thư mục chứa tài liệu dự án đang dùng. Bộ phận IT đề xuất xóa account ngay.
+An employee resigns. IAM has disabled the SaaS account, but the employee owns a folder containing active project documents. IT proposes deleting the account immediately.
 
-**Câu hỏi:** Cần kiểm tra và thực hiện gì trước khi Delete?
+**Question:** What must be checked and done before Delete?
 
-**Gợi ý:** xác định tài nguyên thuộc owner nào, chính sách giữ lại, quyền chuyển owner và yêu cầu bàn giao. Tiếp tục chặn đăng nhập trong thời gian xử lý; chỉ xóa sau khi đủ điều kiện.
+**Hint:** identify which owner the resources belong to, retention policy, ownership transfer rights, and handover requirements. Continue blocking login during processing; delete only after conditions are met.
 
-### Tình huống B — SCIM báo 204
+### Scenario B — SCIM Reports 204
 
-Connector gửi DELETE tới `/Users/scim-user-218` và nhận 204. Tổ chức đánh dấu toàn bộ Leaver là hoàn tất, dù một ứng dụng cũ vẫn có tài khoản local cùng nhân viên.
+The connector sends DELETE to `/Users/scim-user-218` and receives 204. The organization marks the entire Leaver as complete, even though a legacy app still has a local account for the same employee.
 
-**Câu hỏi:** 204 chứng minh điều gì và chưa chứng minh điều gì?
+**Question:** What does 204 prove, and what does it fail to prove?
 
-**Gợi ý:** phản hồi áp dụng cho thao tác SCIM ở target đã gọi; cần đọc lại tài nguyên theo hợp đồng target, đồng thời kiểm tra các account, quyền, token và phiên ở hệ thống khác.
+**Hint:** the response applies to the SCIM operation on the called target; the resource must be read back per the target contract, and accounts, permissions, tokens, and sessions in other systems must be checked.
 
-### Tình huống C — Xóa nhầm sau tái tuyển dụng
+### Scenario C — Accidental Deletion After Rehire
 
-Một người nghỉ việc rồi quay lại sau 10 ngày. Job xóa account theo lịch 30 ngày vẫn còn. Đến hạn, job không đọc lại trạng thái nguồn và xóa account đang hoạt động.
+Someone leaves and returns after 10 days. A 30-day scheduled account deletion job still exists. At the due date, the job does not re-read source status and deletes the active account.
 
-**Câu hỏi:** Hệ thống thiếu cơ chế kiểm soát nào?
+**Question:** Which control is missing from the system?
 
-**Gợi ý:** kiểm tra phiên bản nguồn, trạng thái identity hiện hành, hiệu lực kế hoạch và target account mapping ngay trước DELETE; hủy kế hoạch lỗi thời.
+**Hint:** checking source version, current identity state, plan validity, and target account mapping right before DELETE; canceling stale plans.
 
-### Tình huống D — Service account không còn owner
+### Scenario D — Service Account Without an Owner
 
-Một ứng dụng backup dùng service principal do nhân viên nghỉ việc tạo ra. Account dịch vụ có quyền đọc dữ liệu sản xuất; không ai xác định được owner hiện tại.
+A backup application uses a service principal created by a departed employee. The service account has read access to production data; no one can identify the current owner.
 
-**Câu hỏi:** Có nên xóa ngay hay tiếp tục giữ nguyên?
+**Question:** Should it be deleted immediately or kept as is?
 
-**Gợi ý:** xác minh workload còn hoạt động, xác định owner có thẩm quyền, rà soát scope và credential, thu hồi quyền cá nhân của Leaver, thiết lập vòng đời; chỉ xóa khi không còn nhu cầu hoặc theo quyết định decommission hợp lệ.
+**Hint:** verify the workload is still active, identify an authorized owner, review scope and credentials, revoke the Leaver's personal rights, establish lifecycle governance; delete only when no longer needed or under a valid decommission decision.
 
-### Tình huống E — Xóa tài khoản quản trị nhưng token còn hạn
+### Scenario E — Admin Account Deleted While Token Remains Valid
 
-Một account cloud admin đã bị xóa khỏi cổng quản trị. Access token được phát hành trước đó vẫn có thể được resource server chấp nhận tới khi hết hạn.
+A cloud admin account was deleted from the management portal. A previously issued access token can still be accepted by the resource server until expiration.
 
-**Câu hỏi:** Tại sao thao tác Delete chưa đủ để kết luận truy cập đã chấm dứt?
+**Question:** Why is the Delete operation insufficient to conclude access has ended?
 
-**Gợi ý:** cần kiểm tra cách resource server xử lý token đã cấp, khả năng revoke/chặn tại target, TTL và readback quyền hiệu lực. Xóa đối tượng quản trị và ngừng chấp nhận credential là các nhiệm vụ có thể cần thực hiện riêng.
+**Hint:** inspect how the resource server handles issued tokens, revocation/blocking capabilities at target, TTL, and effective-permission readback. Removing the admin object and ceasing credential acceptance may be tasks requiring separate execution.
 
-## 18. Checklist trước khi đóng tác vụ xóa account
+## 18. Checklist Before Closing an Account Deletion Task
 
-1. Đã xác minh **nguồn sự kiện**, người có thẩm quyền và thời điểm hiệu lực chưa?
-2. Đã ánh xạ đúng **subjectId → target system → targetAccountId** chưa?
-3. Account còn thuộc đúng chủ thể, không bị tái sử dụng hoặc đổi owner chưa?
-4. Đã kiểm tra **trạng thái mới nhất** ngay trước thao tác Delete chưa?
-5. Có chặn đăng nhập và thu hồi quyền, phiên, credential liên quan theo mức rủi ro chưa?
-6. Đã xác minh quyền qua **RBAC/ABAC, direct grant, group lồng nhau** hoặc PAM/JIT chưa?
-7. Có dữ liệu, file, lịch chạy, repository hoặc workflow nào cần bàn giao không?
-8. Đã xử lý owner của tài nguyên, tài khoản dịch vụ và bot liên quan chưa?
-9. Có retention, legal hold hoặc nghĩa vụ bảo toàn dữ liệu đang hiệu lực không?
-10. Đã phân biệt **disable, soft delete, hard delete và archive** theo khả năng của target chưa?
-11. Có kế hoạch khôi phục phù hợp nếu xóa nhầm và thao tác còn khả năng đảo ngược không?
-12. Lệnh SCIM/API có sử dụng **đúng ID tại target** và quyền thao tác hợp lệ không?
-13. Đã xem connector có thể **tạo lại account sau xóa** hay không?
-14. Có log request, actor, quyết định, policy, thời điểm và kết quả thực thi không?
-15. Đã **readback** trạng thái account và quyền ở hệ thống đích chưa?
-16. Những target thất bại có retry có kiểm soát, owner và thời hạn giải quyết chưa?
-17. Những bản ghi cần giữ có được lưu an toàn và tách khỏi quyền đăng nhập không?
-18. Đã tránh đánh dấu hoàn tất khi chỉ có phản hồi API mà chưa đủ bằng chứng chưa?
-19. Có kiểm tra khác biệt giữa số account đã xóa và quyền truy cập thực sự còn tồn dư không?
-20. Việc đóng Leaver có đáp ứng **tiêu chí nghiệp vụ và kiểm toán** của tổ chức không?
+1. Have the **event source**, authorized party, and effective timestamp been verified?
+2. Is **subjectId → target system → targetAccountId** mapped accurately?
+3. Does the account still belong to the exact subject, without being reused or having changed owners?
+4. Was the **latest state** checked immediately before the Delete operation?
+5. Have logins been blocked and related permissions, sessions, and credentials revoked according to risk level?
+6. Have permissions via **RBAC/ABAC, direct grants, nested groups**, or PAM/JIT been verified?
+7. Are there any data, files, schedules, repositories, or workflows requiring handover?
+8. Have owners of related resources, service accounts, and bots been addressed?
+9. Are any retention rules, legal holds, or data preservation obligations in effect?
+10. Have **disable, soft delete, hard delete, and archive** been distinguished according to target capabilities?
+11. Is there an appropriate recovery plan if deleted by mistake and the operation is reversible?
+12. Does the SCIM/API command use the **exact target ID** and valid operational permissions?
+13. Has it been checked whether a connector might **recreate the account after deletion**?
+14. Are logs recorded for request, actor, decision, policy, timestamp, and execution result?
+15. Has account and permission state been **read back** at the target system?
+16. Do failed targets have controlled retries, an owner, and a resolution deadline?
+17. Are mandatory retained records stored securely and separated from login permissions?
+18. Has marking complete solely on an API response without sufficient evidence been avoided?
+19. Has the gap between deleted account count and actual residual access been checked?
+20. Does closing the Leaver meet the organization's **business and audit criteria**?
 
-## Kết luận
+## Conclusion
 
-**Xóa account trong Account Deprovisioning** là thao tác hoàn tất vòng đời một tài khoản đích theo chính sách, sau khi đã xác định đúng đối tượng, **chặn truy cập, thu hồi quyền và credential liên quan, bàn giao tài nguyên và xét điều kiện lưu giữ dữ liệu**. Xóa account không đồng nghĩa xóa identity tổ chức, xóa mọi dữ liệu hay kết thúc ngay mọi phiên/token trong mọi sản phẩm.
+**Account deletion in Account Deprovisioning** is the operation that completes a target account's lifecycle per policy, after identifying the right object, **blocking access, revoking related permissions and credentials, handing over resources, and evaluating data retention conditions**. Deleting an account does not mean deleting the organizational identity, deleting all data, or immediately terminating all sessions/tokens across every product.
 
-Trong mô hình **Joiner–Mover–Leaver**, **IdP/SSO** hỗ trợ xác thực, **SCIM/API/connector** giúp cập nhật hoặc xóa tài nguyên tài khoản tại ứng dụng đích, **RBAC/ABAC** định nghĩa quyền hợp lệ, còn **IAM/IGA, PAM và kiểm toán** giúp quản lý quyết định và chứng minh kết quả. Một quy trình tốt kiểm tra lại trạng thái trước DELETE, xử lý từng target, **đối soát sau thực thi** và theo dõi ngoại lệ đến khi account không còn là đường truy cập ngoài chính sách, từ đó giảm quyền truy cập tồn dư mà vẫn bảo toàn dữ liệu và hoạt động hợp lệ.
+In the **Joiner–Mover–Leaver** model, **IdP/SSO** supports authentication, **SCIM/APIs/connectors** update or delete account resources in target applications, **RBAC/ABAC** defines valid permissions, and **IAM/IGA, PAM, and auditing** govern decisions and prove outcomes. A sound workflow rechecks state before DELETE, processes per target, **reconciles post-execution**, and tracks exceptions until the account is no longer an out-of-policy access path, thereby reducing residual access while preserving valid data and operations.

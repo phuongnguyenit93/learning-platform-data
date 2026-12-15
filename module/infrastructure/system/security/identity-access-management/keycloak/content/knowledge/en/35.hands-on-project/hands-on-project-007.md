@@ -1,74 +1,74 @@
-# Tích hợp thư mục người dùng và kiểm tra đồng bộ
+# Integrating a User Directory and Verifying Synchronization
 
-Bài thực hành này kết nối Keycloak với một thư mục LDAP thử nghiệm, nhập thông tin người dùng, ánh xạ thuộc tính và kiểm tra cách thay đổi ở thư mục xuất hiện trong Keycloak. Bạn sẽ kiểm tra cả trường hợp thêm mới, sửa thông tin, thay đổi group, đổi tên và xóa người dùng, thay vì chỉ dừng ở thông báo kết nối thành công.
+This hands-on lab connects Keycloak to a test LDAP directory, imports user records, maps attributes, and verifies how directory changes propagate into Keycloak. You will test additions, attribute modifications, group membership updates, renames, and deletions rather than stopping at a successful connection check.
 
-Ví dụ sử dụng OpenLDAP và mô hình một chiều: thư mục là nguồn chính cho danh tính và mật khẩu; Keycloak cung cấp đăng nhập OIDC/SAML, quản lý phiên và phân phối thông tin cho ứng dụng. Nội dung áp dụng độc lập với ngôn ngữ lập trình của ứng dụng.
+Examples use OpenLDAP and a one-way model: the directory is the source of truth for identities and passwords; Keycloak handles OIDC/SAML sign-in, session management, and claim distribution to applications. The concepts apply independently of application programming languages.
 
-## 1. Mục tiêu và phạm vi của lab
+## 1. Lab Objectives and Scope
 
-Sau bài thực hành, bạn cần chứng minh được:
+After completing this lab, you must prove that:
 
-- Tài khoản bind chỉ có quyền cần thiết để tìm và đọc thuộc tính phục vụ tích hợp.
-- Keycloak tìm thấy đúng tập người dùng, không nhập tài khoản dịch vụ ngoài phạm vi.
-- Người dùng đăng nhập bằng mật khẩu do LDAP quản lý.
-- Các thuộc tính được đồng bộ theo đúng nguồn và đúng chiều.
-- Một định danh LDAP ổn định được dùng để giữ liên kết khi tên hoặc DN thay đổi.
-- Thay đổi membership được phản ánh vào quyền sau đúng thao tác và thời điểm đã xác định.
-- Việc ngừng hoạt động hoặc xóa người dùng không bị nhầm với thu hồi mọi phiên và token ngay lập tức.
-- Có bằng chứng để phân biệt lỗi mạng, TLS, bind, search, mapper và cache.
+- The bind account holds only the permissions needed to search and read attributes required for integration.
+- Keycloak discovers the intended user set without importing out-of-scope service accounts.
+- Users authenticate using passwords managed by LDAP.
+- Attributes synchronize from the intended source in the intended direction.
+- A stable LDAP identifier preserves account linkage across renames and DN moves.
+- Membership changes reflect in permissions after explicit operations and expected timing.
+- Disabling or deleting a user is not mistaken for instant revocation of all active sessions and tokens.
+- You have evidence distinguishing network, TLS, bind, search, mapper, and cache failures.
 
-Lab không sử dụng dữ liệu thật. Các lệnh LDAP dưới đây dùng công cụ dòng lệnh OpenLDAP, chạy trong môi trường Bash có `ldapsearch`, `ldapadd`, `ldapmodify`, `ldappasswd` và `ldapwhoami`. Khi chạy công cụ từ container hoặc máy hỗ trợ, cần bảo đảm chúng dùng cùng đường mạng và CA phù hợp với môi trường Keycloak.
+This lab uses no real data. The LDAP commands below use OpenLDAP CLI tools running in a Bash environment with `ldapsearch`, `ldapadd`, `ldapmodify`, `ldappasswd`, and `ldapwhoami`. When running tools from a container or helper host, ensure they share the appropriate network path and CA trust with Keycloak.
 
-## 2. Hiểu mô hình trước khi cấu hình
+## 2. Understanding the Model Before Configuring
 
 ```mermaid
 flowchart LR
-    A[LDAP: người dùng, mật khẩu, group] -->|Search và đọc thuộc tính qua TLS| B[LDAP provider của Keycloak]
-    B -->|Import và mapper| C[Bản ghi người dùng tại Keycloak]
-    D[Người dùng đăng nhập] --> B
-    B -->|Xác thực credential theo provider| A
-    C --> E[Phiên SSO và access token]
-    E --> F[Ứng dụng hoặc API]
+    A[LDAP: users, passwords, groups] -->|Search and read attributes over TLS| B[Keycloak LDAP provider]
+    B -->|Import and mappers| C[User record in Keycloak]
+    D[User login] --> B
+    B -->|Verify credentials via provider| A
+    C --> E[SSO sessions and access tokens]
+    E --> F[Application or API]
 ```
 
-Trong cấu hình nhập người dùng thường dùng, Keycloak có bản ghi cục bộ liên kết tới LDAP. Điều đó không có nghĩa Keycloak sao chép mật khẩu LDAP thành credential cục bộ. Thiết kế của bài tiếp tục dựa vào LDAP để xác minh mật khẩu.
+In standard import configurations, Keycloak maintains a local record linked to LDAP. That does not mean Keycloak copies LDAP passwords into local credentials. This lab design continues delegating password verification to LDAP.
 
-Có ít nhất bốn loại trạng thái khác nhau:
+There are at least four distinct layers of state:
 
-| Trạng thái | Nơi tồn tại | Vì sao cần phân biệt |
+| State | Where It Lives | Why Distinguish It |
 |---|---|---|
-| Thuộc tính và credential gốc | LDAP | Nguồn chính cho thông tin được chọn |
-| Bản ghi người dùng liên kết | Database Keycloak | Chứa định danh nội bộ và thông tin nhập hoặc bổ sung |
-| Cache người dùng và membership | Keycloak và cơ chế provider | Có thể khiến thay đổi chưa được thấy ngay |
-| Phiên, refresh token, access token | Keycloak và ứng dụng | Có vòng đời riêng, không tự biến mất khi sửa một thuộc tính LDAP |
+| Authoritative attributes and credentials | LDAP | Source of truth for selected fields |
+| Linked user record | Keycloak database | Holds internal ID and imported or local supplementary data |
+| User and membership caches | Keycloak and provider layer | May delay visibility of recent directory changes |
+| Sessions, refresh tokens, access tokens | Keycloak and applications | Have independent lifecycles; do not vanish when an LDAP attribute changes |
 
-Một lần đồng bộ thành công không bảo đảm cả bốn lớp đã thay đổi đồng thời.
+A single successful sync does not guarantee all four layers updated simultaneously.
 
-## 3. Chuẩn bị thư mục thử nghiệm
+## 3. Preparing the Test Directory
 
-Chuẩn bị một OpenLDAP riêng có suffix `dc=lab,dc=example`, tài khoản quản trị thư mục và TLS đã hoạt động. Chọn phiên bản cụ thể của Keycloak và LDAP, ghi lại cấu hình và cơ chế triển khai để tái lập. Không dùng bản sao dữ liệu nhân sự thật cho lab.
+Prepare a dedicated OpenLDAP instance with suffix `dc=lab,dc=example`, a directory admin account, and working TLS. Pin specific Keycloak and LDAP versions and record configuration and deployment mechanics for reproducibility. Never use copies of real HR data in the lab.
 
-Quy ước của bài:
+Lab conventions:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
-| Realm Keycloak | `directory-lab` |
-| LDAP URL | `ldap://ldap.lab.example:389` với StartTLS bắt buộc |
+| Keycloak realm | `directory-lab` |
+| LDAP URL | `ldap://ldap.lab.example:389` with mandatory StartTLS |
 | Base DN | `dc=lab,dc=example` |
 | Users DN | `ou=people,dc=lab,dc=example` |
 | Groups DN | `ou=groups,dc=lab,dc=example` |
 | Bind DN | `uid=keycloak-reader,ou=services,dc=lab,dc=example` |
-| Thuộc tính đăng nhập | `uid` |
-| Thuộc tính UUID | `entryUUID` |
+| Login attribute | `uid` |
+| UUID attribute | `entryUUID` |
 | User object class | `inetOrgPerson` |
 
-`ldap.lab.example` là tên minh họa. Phải cấu hình phân giải tên và chứng chỉ có tên phù hợp trong môi trường của bạn. Không đổi sang địa chỉ IP nếu chứng chỉ không bao gồm IP đó rồi tắt kiểm tra chứng chỉ để vượt lỗi.
+`ldap.lab.example` is an illustrative hostname. Configure name resolution and a certificate covering that name in your environment. Do not switch to an IP address lacking certificate coverage and disable certificate verification to bypass errors.
 
-Nếu dùng LDAPS thay cho StartTLS, dùng URI và cổng tương ứng, cấu hình trust đúng và không áp dụng các tùy chọn StartTLS một cách máy móc. Bài chọn StartTLS để thống nhất các lệnh.
+If using LDAPS instead of StartTLS, use the matching URI and port, configure proper trust, and do not blindly apply StartTLS flags. This lab standardizes on StartTLS for command consistency.
 
-### 3.1. Tạo OU, người dùng và group
+### 3.1. Creating OUs, Users, and Groups
 
-Giả sử suffix gốc đã tồn tại, tạo `seed.ldif`:
+Assuming the root suffix exists, create `seed.ldif`:
 
 ```ldif
 dn: ou=people,dc=lab,dc=example
@@ -125,9 +125,9 @@ cn: expense-reviewers
 member: uid=carol,ou=people,dc=lab,dc=example
 ```
 
-Không có mật khẩu rõ trong LDIF. Dùng cơ chế đặt mật khẩu của thư mục để máy chủ lưu theo chính sách hash được cấu hình.
+There are no plaintext passwords in the LDIF. Use the directory's password-setting tool so the server stores hashes under configured policy.
 
-Khai báo biến cho công cụ, thay đường dẫn CA bằng đường dẫn thực:
+Export tool variables, replacing the CA path with your actual path:
 
 ```bash
 export LAB_LDAP_URI='ldap://ldap.lab.example:389'
@@ -137,16 +137,16 @@ export LAB_LDAP_READER='uid=keycloak-reader,ou=services,dc=lab,dc=example'
 export LDAPTLS_CACERT='/path/to/lab-ca.pem'
 ```
 
-Nạp dữ liệu bằng tài khoản quản trị của thư mục thử nghiệm:
+Load the seed data using the test directory admin account:
 
 ```bash
 ldapadd -x -H "$LAB_LDAP_URI" -ZZ \
   -D "$LAB_LDAP_ADMIN" -W -f seed.ldif
 ```
 
-Nếu một entry đã tồn tại, kiểm tra trạng thái trước khi chạy lại; không xóa dữ liệu một cách tự động để làm lệnh thành công.
+If an entry already exists, inspect state before rerunning; do not blindly delete data just to make the command succeed.
 
-Đặt mật khẩu cho từng tài khoản bằng chế độ nhập tương tác. Ví dụ:
+Set passwords interactively for each account. For example:
 
 ```bash
 ldappasswd -x -H "$LAB_LDAP_URI" -ZZ \
@@ -154,24 +154,24 @@ ldappasswd -x -H "$LAB_LDAP_URI" -ZZ \
   'uid=alice,ou=people,dc=lab,dc=example'
 ```
 
-Lặp lại cho `bob`, `carol` và tài khoản `keycloak-reader`, sử dụng mật khẩu riêng. `-W` yêu cầu nhập mật khẩu bind; `-S` yêu cầu nhập mật khẩu mới. Không dùng tham số chứa mật khẩu rõ nếu nó có thể xuất hiện trong lịch sử shell hoặc danh sách tiến trình.
+Repeat for `bob`, `carol`, and `keycloak-reader` with distinct passwords. `-W` prompts for the bind password; `-S` prompts for the new password. Never pass plaintext passwords as CLI flags where they may appear in shell history or process listings.
 
-### 3.2. Cấp quyền tối thiểu cho bind account
+### 3.2. Granting Least Privilege to the Bind Account
 
-Cấu hình ACL tại thư mục để tài khoản `keycloak-reader` được tìm kiếm người dùng dưới `ou=people`, đọc những thuộc tính cần thiết và đọc group dưới `ou=groups`. Tài khoản này không cần quyền quản trị toàn thư mục, ghi thuộc tính hoặc đọc nội dung `userPassword` trong thiết kế xác thực của bài.
+Configure directory ACLs so `keycloak-reader` can search users under `ou=people`, read required attributes, and read groups under `ou=groups`. In this lab's authentication design, this account does not need full directory admin rights, attribute write access, or read access to `userPassword`.
 
-ACL cụ thể phụ thuộc cách thư mục đã được triển khai, thứ tự rule và chính sách password. Không áp dụng một đoạn ACL cắt rời vào production mà chưa kiểm tra tác động tới các rule hiện có.
+Exact ACL syntax depends on directory implementation, rule ordering, and password policy. Never paste an isolated ACL snippet into production without checking its impact on existing rules.
 
-Kiểm tra cả hai chiều:
+Verify both directions:
 
-- Bind account đọc được `uid`, tên, email, UUID và thuộc tính thời điểm cần cho đồng bộ.
-- Bind account không sửa được người dùng, không thêm group và không đọc được thông tin mật khẩu bị cấm.
+- The bind account can read `uid`, name, email, UUID, and timestamp attributes needed for sync.
+- The bind account cannot modify users, add groups, or read restricted password hashes.
 
-Các phép thử ghi trái phép chỉ thực hiện trên entry lab được chỉ định. Nếu phép ghi không được phép lại thành công, đó là lỗi ACL cần sửa trước khi tích hợp Keycloak.
+Perform negative write tests strictly against designated lab entries. If an unauthorized write succeeds, fix the ACL before integrating Keycloak.
 
-### 3.3. Kiểm tra từ đúng đường mạng
+### 3.3. Testing from the Actual Network Path
 
-Dùng bind account thực hiện search:
+Search using the bind account:
 
 ```bash
 ldapsearch -x -H "$LAB_LDAP_URI" -ZZ \
@@ -181,107 +181,107 @@ ldapsearch -x -H "$LAB_LDAP_URI" -ZZ \
   uid cn sn givenName mail entryUUID modifyTimestamp
 ```
 
-Kết quả mong đợi có ba người dùng nghiệp vụ và các thuộc tính cần đọc. `entryUUID` và `modifyTimestamp` là thuộc tính vận hành; cần yêu cầu rõ khi tìm kiếm và bảo đảm ACL cho phép đọc chúng.
+Expect the three business users and all requested attributes. `entryUUID` and `modifyTimestamp` are operational attributes; request them explicitly and verify ACLs permit reading them.
 
-Kiểm tra bind bằng người dùng:
+Test user binding:
 
 ```bash
 ldapwhoami -x -H "$LAB_LDAP_URI" -ZZ \
   -D 'uid=alice,ou=people,dc=lab,dc=example' -W
 ```
 
-Thử thêm một lần với mật khẩu sai, kết quả phải bị từ chối. Việc reader bind thành công không chứng minh mật khẩu của `alice` đã được thiết lập hoặc xác thực được.
+Retry once with an incorrect password and confirm rejection. A successful reader bind does not prove `alice`'s password is set or authenticable.
 
-Nếu Keycloak chạy trong container, `localhost` bên trong container không phải máy LDAP hoặc máy host. Kiểm tra DNS, đường mạng và CA từ môi trường có điều kiện tương đương tiến trình Keycloak.
+If Keycloak runs in a container, `localhost` inside that container is neither the LDAP server nor the host machine. Verify DNS, routing, and CA trust from an environment matching the Keycloak process.
 
-## 4. Tạo LDAP provider trong Keycloak
+## 4. Creating the LDAP Provider in Keycloak
 
-Tạo realm `directory-lab`, sau đó thêm LDAP user federation provider trong realm đó. Không tích hợp dữ liệu ứng dụng vào `master`.
+Create realm `directory-lab`, then add an LDAP user federation provider inside it. Never integrate application directories into `master`.
 
-Cấu hình theo ý nghĩa sau; tên trường có thể khác giữa các phiên bản:
+Configure according to these semantics; field names may differ by version:
 
-| Thiết lập | Giá trị hoặc yêu cầu |
+| Setting | Value or Requirement |
 |---|---|
-| Vendor | Loại phù hợp OpenLDAP hoặc Other theo phiên bản |
+| Vendor | `OpenLDAP` or `Other` appropriate to version |
 | Connection URL | `ldap://ldap.lab.example:389` |
-| StartTLS | Bật và bắt buộc dùng TLS cho đường kết nối này |
+| StartTLS | On, enforcing TLS on this connection |
 | Bind DN | `uid=keycloak-reader,ou=services,dc=lab,dc=example` |
-| Bind credential | Lấy từ bí mật đã chuẩn bị, không đưa vào ảnh chụp hoặc repo |
+| Bind credential | From prepared secrets; exclude from screenshots or repos |
 | Users DN | `ou=people,dc=lab,dc=example` |
-| Search scope | Subtree nếu cần bao gồm các OU con |
+| Search scope | Subtree if nested OUs must be included |
 | Username LDAP attribute | `uid` |
 | RDN LDAP attribute | `uid` |
 | UUID LDAP attribute | `entryUUID` |
 | User object classes | `inetOrgPerson` |
-| Import Users | Bật |
+| Import Users | On |
 | Edit Mode | `READ_ONLY` |
-| Sync Registrations | Tắt |
+| Sync Registrations | Off |
 
-Cấu hình trust của Keycloak để tin CA của LDAP theo cơ chế được hỗ trợ ở phiên bản đang chạy. Không giả định CA được tin trên máy vận hành thì tự được tin bên trong container Keycloak.
+Configure Keycloak's truststore to trust the LDAP CA via the mechanism supported by your running version. Do not assume a CA trusted by the operator's workstation is automatically trusted inside the Keycloak container.
 
-### 4.1. Kiểm tra kết nối và xác thực riêng
+### 4.1. Testing Connection and Authentication Separately
 
-Dùng chức năng kiểm tra connection, rồi kiểm tra authentication của provider. Hai bước này xác nhận những điều khác nhau: có thể mở kết nối nhưng bind sai mật khẩu, hoặc bind đúng nhưng search base và ACL không cho thấy người dùng.
+Run the provider's connection test, then its authentication test. These validate different things: you can reach the TCP/TLS socket yet fail bind credentials, or bind successfully yet have search bases or ACLs hiding users.
 
-Sau đó vẫn phải thử search/import và đăng nhập người dùng. Một kết quả “Test authentication successful” cho bind account không chứng minh toàn bộ luồng người dùng đã hoạt động.
+You must still test searching/importing and actual user login afterward. A "Test authentication successful" result for the bind account does not prove the full user login flow works.
 
-### 4.2. Vì sao chọn READ_ONLY và Import Users?
+### 4.2. Why Choose `READ_ONLY` and `Import Users`?
 
-`READ_ONLY` thể hiện thư mục là nguồn chính và không cho phép lab ghi ngược những thay đổi thuộc phạm vi provider. `Import Users` tạo bản ghi liên kết tại Keycloak, giúp quản lý các thuộc tính và chức năng liên quan theo mô hình federation.
+`READ_ONLY` reflects that the directory is the source of truth and prevents the lab from writing provider-scoped changes back to LDAP. `Import Users` creates linked records in Keycloak, enabling management of related attributes and functions under the federation model.
 
-Không suy ra rằng mọi thông tin ở bản ghi Keycloak đều được LDAP quản lý. Role gán cục bộ, required action, membership hoặc thuộc tính khác có thể có nguồn khác tùy mapper và thiết kế. Cần xác định nguồn theo từng loại dữ liệu.
+Do not assume every field on a Keycloak user record is managed by LDAP. Locally assigned roles, required actions, memberships, or custom attributes may come from other sources depending on mappers and design. Identify the authoritative source per data category.
 
-Không chuyển sang `UNSYNCED` hoặc `WRITABLE` chỉ để làm một thao tác chỉnh sửa hết báo lỗi. Mỗi mode thay đổi kỳ vọng về nơi lưu dữ liệu và cách xác thực; phải thiết kế riêng nếu thật sự cần ghi ngược.
+Do not switch to `UNSYNCED` or `WRITABLE` merely to silence an edit error. Each mode changes storage expectations and authentication behavior; design write-back deliberately if truly required.
 
-## 5. Kiểm tra mapper và hợp đồng thuộc tính
+## 5. Inspecting Mappers and Attribute Contracts
 
-Provider thường tạo một số mapper mặc định. Kiểm tra chúng trước khi thêm mapper mới để tránh trùng hoặc xung đột.
+Providers typically create default mappers. Inspect them before adding new mappers to avoid duplicates or conflicts.
 
-| Thuộc tính Keycloak | Nguồn LDAP | Hướng của bài |
+| Keycloak Attribute | LDAP Source | Lab Direction |
 |---|---|---|
-| Username | `uid` | LDAP sang Keycloak |
-| First name | `givenName` | LDAP sang Keycloak |
-| Last name | `sn` | LDAP sang Keycloak |
-| Email | `mail` | LDAP sang Keycloak |
-| Liên kết định danh | `entryUUID` qua cơ chế provider | Ổn định theo entry |
-| Thời điểm sửa đổi | `modifyTimestamp` hoặc cơ chế tương ứng của provider | Phục vụ đồng bộ thay đổi |
+| Username | `uid` | LDAP to Keycloak |
+| First name | `givenName` | LDAP to Keycloak |
+| Last name | `sn` | LDAP to Keycloak |
+| Email | `mail` | LDAP to Keycloak |
+| Identity linkage | `entryUUID` via provider mechanism | Stable per entry |
+| Modification timestamp | `modifyTimestamp` or provider equivalent | Supports changed-user sync |
 
-Với từng mapper, ghi rõ hành vi khi nhập ban đầu, khi đồng bộ và khi người dùng được tra cứu lại. Những tùy chọn như luôn đọc từ LDAP hoặc bắt buộc giá trị có thể ảnh hưởng việc dữ liệu cục bộ bị ghi đè và kết quả khi thuộc tính thiếu.
+For each mapper, document behavior during initial import, scheduled sync, and user lookup. Options like "Always Read Value From LDAP" or mandatory flags affect whether local data gets overwritten and how missing attributes behave.
 
-Không tự động đánh dấu email là đã được xác minh chỉ vì LDAP có trường `mail`. Quyết định tin cậy email cần dựa trên quy trình quản lý thuộc tính tại nguồn và rủi ro của ứng dụng.
+Do not automatically mark emails as verified solely because LDAP holds a `mail` attribute. Email trust decisions should reflect how attributes are governed at the source and application risk.
 
-### 5.1. UUID khác username và DN
+### 5.1. UUID Differs from Username and DN
 
-`uid=alice` là tên đăng nhập, DN là vị trí entry, còn `entryUUID` là định danh ổn định được máy chủ LDAP duy trì cho entry đó. Đổi tên hoặc chuyển OU có thể thay DN mà không đổi UUID. Xóa entry rồi tạo entry mới cùng tên thường tạo UUID mới.
+`uid=alice` is the login name, the DN is the entry's tree location, and `entryUUID` is a stable identifier maintained by the LDAP server for that entry. Renaming or moving across OUs changes the DN without altering the UUID. Deleting an entry and creating a new entry with the same name normally produces a new UUID.
 
-Trong bài, không dùng `mail` hoặc `uid` làm UUID. Email và tên đăng nhập có thể được đổi hoặc tái sử dụng. Việc một người mới có cùng email không phải căn cứ để liên kết họ với danh tính cũ và các quyền còn sót.
+In this lab, never use `mail` or `uid` as the UUID. Emails and usernames can be renamed or recycled. A new person receiving an old email is no grounds to link them to the previous identity and leftover privileges.
 
-Nếu có nhiều provider hoặc tài khoản cục bộ trùng username, phải xác định quy tắc ưu tiên và xử lý xung đột trước khi đưa vào sử dụng. Không liên kết tài khoản dựa trên suy đoán từ một lần import báo lỗi.
+If multiple providers or local accounts share colliding usernames, define precedence and conflict-handling rules before deployment. Never merge accounts on a guess after an import error.
 
-## 6. Đồng bộ đầy đủ lần đầu và lưu baseline
+## 6. Initial Full Sync and Saving a Baseline
 
-Chạy thao tác đồng bộ tất cả người dùng của provider. Ghi lại thời điểm, provider, phạm vi, thời lượng và kết quả thêm/cập nhật/thất bại do công cụ thực tế trả về.
+Run the provider's full user synchronization. Record timestamp, provider, scope, duration, and added/updated/failed counts reported by the tool.
 
-Baseline kỳ vọng:
+Expected baseline:
 
-| Kiểm tra | Kết quả |
+| Check | Result |
 |---|---|
-| Người dùng nghiệp vụ | Có alice, bob, carol |
-| Bind account | Không được nhập vì nằm ngoài Users DN |
-| Liên kết federation | Người dùng trỏ đúng LDAP provider |
-| Tên và email | Khớp dữ liệu LDAP |
-| Người dùng trùng | Không phát sinh tài khoản thứ hai ngoài dự kiến |
-| Quyền quản trị | Không tự cấp quyền quản trị nền tảng |
+| Business users | `alice`, `bob`, `carol` present |
+| Bind account | Not imported (outside Users DN) |
+| Federation link | Users point to the exact LDAP provider |
+| Names and emails | Match LDAP data |
+| Duplicate users | No unexpected duplicate records |
+| Admin privileges | No platform admin roles granted |
 
-Ghi lại ID người dùng Keycloak và UUID LDAP để phục vụ kiểm tra đổi tên. Không chỉnh thủ công những thuộc tính liên kết nội bộ để làm hai tài khoản “khớp nhau”.
+Record Keycloak user IDs and LDAP UUIDs to prepare for rename testing. Never manually edit internal linkage attributes just to force two accounts to "match."
 
-Đăng nhập bằng `alice` qua một client OIDC thử nghiệm đã được cấu hình Authorization Code với PKCE hoặc một ứng dụng kiểm thử hợp lệ. Dùng mật khẩu LDAP đúng và sai để phân biệt import hồ sơ với xác thực thật.
+Sign in as `alice` through a test OIDC client configured with Authorization Code and PKCE or a valid test app. Test both correct and incorrect LDAP passwords to separate profile import from real authentication.
 
-Để kiểm tra mật khẩu mới thực sự được hỏi, sử dụng phiên sạch hoặc buộc luồng tái xác thực phù hợp. Một phiên SSO đã tồn tại có thể cho người dùng vào ứng dụng mà không thực hiện LDAP bind mới.
+To confirm the password is actually challenged, use a clean session or enforce re-authentication. An existing SSO session can let a user enter the app without triggering a new LDAP bind.
 
-## 7. Kiểm tra sửa đổi và đồng bộ thay đổi
+## 7. Testing Attribute Edits and Changed-User Sync
 
-Tạo `change-alice-mail.ldif`:
+Create `change-alice-mail.ldif`:
 
 ```ldif
 dn: uid=alice,ou=people,dc=lab,dc=example
@@ -290,28 +290,28 @@ replace: mail
 mail: alice.updated@lab.example
 ```
 
-Thực hiện bằng tài khoản quản trị thư mục:
+Apply using the directory admin account:
 
 ```bash
 ldapmodify -x -H "$LAB_LDAP_URI" -ZZ \
   -D "$LAB_LDAP_ADMIN" -W -f change-alice-mail.ldif
 ```
 
-Trình tự kiểm chứng:
+Verification sequence:
 
-1. Search LDAP xác nhận giá trị mới và `modifyTimestamp` đã thay đổi.
-2. Chưa chạy đồng bộ, quan sát dữ liệu Keycloak để nhận biết ảnh hưởng của cache và mapper đọc trực tiếp.
-3. Chạy đồng bộ người dùng thay đổi theo provider.
-4. Kiểm tra lại người dùng ở Keycloak.
-5. Lấy token mới từ ứng dụng để kiểm tra claim nếu client có mapper email tương ứng.
+1. Search LDAP to confirm the new value and updated `modifyTimestamp`.
+2. Before running sync, inspect Keycloak data to observe cache and direct-read mapper effects.
+3. Run changed-users sync on the provider.
+4. Re-inspect the user in Keycloak.
+5. Obtain a fresh token from the application to check the claim if the client maps email.
 
-Không dùng một access token cũ để kết luận đồng bộ email thất bại. JWT đã phát hành chứa bản chụp claim tại thời điểm cấp và không tự sửa khi hồ sơ thay đổi.
+Never use a stale access token to conclude email sync failed. An issued JWT holds a snapshot of claims from issuance time and does not mutate when profile data changes.
 
-Đồng bộ thay đổi phụ thuộc thuộc tính thời gian, khả năng truy vấn, ACL và cơ chế của provider. Nếu trường thời gian không đọc được hoặc bị ánh xạ sai, cần sửa nguyên nhân; chạy full sync liên tục chỉ có thể che bớt lỗi chứ không chứng minh incremental sync đã đúng.
+Changed-user sync relies on timestamp attributes, query filters, ACLs, and provider support. If timestamps are unreadable or mis-mapped, fix the root cause; repeatedly running full sync only masks the bug without proving incremental sync works.
 
-## 8. Kiểm tra thêm người dùng mới
+## 8. Testing Adding a New User
 
-Tạo `add-dan.ldif`:
+Create `add-dan.ldif`:
 
 ```ldif
 dn: uid=dan,ou=people,dc=lab,dc=example
@@ -323,42 +323,42 @@ givenName: Dan
 mail: dan@lab.example
 ```
 
-Nạp entry, đặt mật khẩu riêng, rồi chạy đồng bộ thích hợp:
+Load the entry, set an individual password, and run the appropriate sync:
 
 ```bash
 ldapadd -x -H "$LAB_LDAP_URI" -ZZ \
   -D "$LAB_LDAP_ADMIN" -W -f add-dan.ldif
 ```
 
-Kiểm tra chỉ có một bản ghi liên kết cho `dan`, không tự có role đặc quyền, và người dùng đăng nhập được bằng mật khẩu LDAP. Nếu cấu hình cho phép tra cứu và nhập theo nhu cầu khi người dùng đăng nhập lần đầu, ghi rõ người dùng xuất hiện vì lần đăng nhập hay vì job đồng bộ; hai đường này không phải cùng một bằng chứng.
+Verify only one linked record exists for `dan`, no privileged roles are attached, and the user authenticates with their LDAP password. If configuration permits on-demand lookup/import on first login, note explicitly whether the user appeared via login or via the sync job; those two paths are not identical evidence.
 
-## 9. Ánh xạ group và kiểm tra quyền
+## 9. Group Mapping and Permission Verification
 
-Đồng bộ hồ sơ người dùng và đồng bộ group là các luồng liên quan nhưng không được mặc định là một thao tác. Thêm LDAP group mapper theo mô hình:
+User profile sync and group sync are related operations, not automatically a single step. Add an LDAP group mapper modeled as:
 
-| Thuộc tính mapper | Giá trị hoặc yêu cầu |
+| Mapper Property | Value or Requirement |
 |---|---|
 | LDAP groups DN | `ou=groups,dc=lab,dc=example` |
 | Group name attribute | `cn` |
 | Group object class | `groupOfNames` |
 | Membership attribute | `member` |
 | Membership value type | DN |
-| Hướng dữ liệu | LDAP sang Keycloak, không ghi ngược trong lab |
+| Data direction | LDAP to Keycloak; no write-back in lab |
 
-Các mode của group mapper có thể quyết định nhập membership một lần, đọc lại từ LDAP hoặc kết hợp với dữ liệu cục bộ. Chọn mode phù hợp phiên bản và yêu cầu đọc từ LDAP; ghi lại hành vi đã kiểm thử. Không cho rằng `READ_ONLY` của provider tự định nghĩa đầy đủ cách group mapper đồng bộ membership.
+Group mapper modes control whether memberships import once, re-read from LDAP, or merge with local groups. Select the mode suited to your version and LDAP-authoritative needs, and document tested behavior. Never assume `READ_ONLY` on the user provider alone fully defines how the group mapper synchronizes memberships.
 
-Dùng thao tác đồng bộ LDAP groups sang Keycloak nếu mapper cung cấp. Không dùng chiều đồng bộ Keycloak groups sang LDAP trong bài này.
+Use the mapper's "sync LDAP groups to Keycloak" action if provided. Do not use Keycloak-to-LDAP group sync in this lab.
 
-Tạo một client nghiệp vụ mẫu `expense-api`, với client role `expense-read` và `expense-approve`. Gán:
+Create a sample business client `expense-api` with client roles `expense-read` and `expense-approve`. Assign:
 
-- Group nhập từ `expense-readers`: `expense-read`.
-- Group nhập từ `expense-reviewers`: `expense-read`, `expense-approve`.
+- Group imported from `expense-readers`: `expense-read`.
+- Group imported from `expense-reviewers`: `expense-read`, `expense-approve`.
 
-Rà soát group cha và role cục bộ để bảo đảm không có nguồn quyền khác. Kiểm tra kết quả ban đầu: `alice` và `bob` được đọc; `carol` được đọc và duyệt.
+Audit parent groups and local roles to ensure no extra permission sources exist. Verify initial state: `alice` and `bob` can read; `carol` can read and approve.
 
-### 9.1. Thu hồi membership
+### 9.1. Membership Revocation
 
-Tạo `remove-alice-membership.ldif`:
+Create `remove-alice-membership.ldif`:
 
 ```ldif
 dn: cn=expense-readers,ou=groups,dc=lab,dc=example
@@ -367,21 +367,21 @@ delete: member
 member: uid=alice,ou=people,dc=lab,dc=example
 ```
 
-Nhóm vẫn còn `bob`, phù hợp yêu cầu `groupOfNames` có member. Nếu xóa member cuối cùng, cần xử lý theo schema thư mục, không suy ra mọi server cho phép một group rỗng.
+The group still retains `bob`, satisfying `groupOfNames` non-empty member requirements. Removing the last member requires handling per directory schema; do not assume every directory allows empty groups.
 
-Sau khi sửa LDAP:
+After updating LDAP:
 
-1. Search group xác nhận member đã mất ở nguồn.
-2. Thực hiện bước đồng bộ hoặc tra cứu membership đúng với mode mapper.
-3. Kiểm tra membership hiệu lực ở Keycloak, xử lý cache theo quy trình lab khi cần.
-4. Lấy token mới và kiểm tra không còn role đọc do group đó cấp.
-5. Gọi API được bảo vệ và xác nhận yêu cầu không còn được cho phép.
+1. Search the group to confirm the member is gone at the source.
+2. Execute the sync or membership refresh matching the mapper mode.
+3. Inspect effective memberships in Keycloak, handling cache per lab procedure if needed.
+4. Obtain a fresh token and confirm the group-granted read role is absent.
+5. Call the protected API and confirm the request is denied.
 
-Nếu role vẫn còn, kiểm tra role trực tiếp, group khác, composite role và default role trước khi kết luận LDAP mapper hỏng. Đừng chữa bằng cách xóa ngẫu nhiên role trong Keycloak khi LDAP vẫn là nguồn quyền theo thiết kế.
+If the role persists, check direct roles, other groups, composite roles, and default roles before concluding the LDAP mapper is broken. Never fix this by deleting roles randomly in Keycloak when LDAP remains the designed authority.
 
-## 10. Kiểm tra đổi tên và tính liên tục của danh tính
+## 10. Testing Renames and Identity Continuity
 
-Ghi lại ID Keycloak và `entryUUID` hiện tại của `alice`. Tạo `rename-alice.ldif`:
+Record `alice`'s current Keycloak ID and `entryUUID`. Create `rename-alice.ldif`:
 
 ```ldif
 dn: uid=alice,ou=people,dc=lab,dc=example
@@ -390,107 +390,107 @@ newrdn: uid=alice.renamed
 deleteoldrdn: 1
 ```
 
-Chạy bằng `ldapmodify` với tài khoản quản trị lab. Sau đó kiểm tra LDAP để xác nhận DN và `uid` mới, còn `entryUUID` không thay đổi.
+Apply via `ldapmodify` using the lab admin account. Inspect LDAP to confirm the new DN and `uid`, while `entryUUID` remains unchanged.
 
-Nếu thư mục không có cơ chế cập nhật tham chiếu khi rename, các giá trị `member` chứa DN cũ có thể không tự thay đổi. Cần sửa tham chiếu theo quy trình thư mục và kiểm tra lại. Lỗi group do DN cũ không phải bằng chứng UUID của người dùng bị thay đổi.
+If the directory lacks referential integrity for renames, `member` values referencing the old DN may not update automatically. Update references per directory procedure and recheck. Group breakage caused by a stale DN is not evidence that the user's UUID changed.
 
-Sau thao tác đồng bộ và tra cứu phù hợp, kiểm tra:
+After appropriate sync and lookups, check:
 
-- Bản ghi Keycloak có tiếp tục liên kết với cùng entry LDAP không?
-- Có phát sinh người dùng trùng không?
-- Tên đăng nhập hiển thị có được cập nhật theo mapper và chính sách username không?
-- Đăng nhập bằng tên nào được chấp nhận sau thay đổi?
-- Role và group có bị giữ sai hoặc mất ngoài dự kiến không?
+- Does the Keycloak record remain linked to the same LDAP entry?
+- Were any duplicate users created?
+- Did the displayed username update per mapper and username-edit policy?
+- Which login name is accepted after the change?
+- Were roles or groups unintentionally retained or lost?
 
-Không mặc định mọi cấu hình sẽ đổi username cục bộ ngay khi LDAP đổi `uid`. Việc đồng bộ username còn phụ thuộc mapper, chế độ nhập và khả năng thay đổi username của triển khai. Nếu yêu cầu tổ chức là giữ định danh ổn định nhưng cho phép đổi tên đăng nhập, phải xác nhận rõ đường hỗ trợ và kết quả trên phiên bản đang chạy.
+Do not assume every setup updates local usernames immediately when LDAP changes `uid`. Username synchronization depends on mappers, import mode, and username-mutability settings. If organizational requirements call for keeping a stable ID while allowing username renames, verify exact support and behavior on your running version.
 
-Nếu không đạt kết quả mong muốn, dừng thí nghiệm và ghi nhận khác biệt. Không xóa người dùng Keycloak rồi tạo lại chỉ để màn hình hết hiển thị tên cũ, vì làm vậy có thể thay định danh và quan hệ dữ liệu ứng dụng.
+If behavior does not match expectations, halt the test and document the discrepancy. Never delete and recreate the Keycloak user merely to stop the UI from showing the old name, as doing so changes internal IDs and breaks application data relationships.
 
-## 11. Kiểm tra khóa, xóa và thu hồi
+## 11. Testing Locking, Deletion, and Revocation
 
-### 11.1. Không giả định LDAP có trường enabled thống nhất
+### 11.1. Do Not Assume LDAP Has a Uniform `enabled` Field
 
-`inetOrgPerson` không tự quy định một trường khóa tài khoản chung cho mọi thư mục. OpenLDAP có thể dùng password policy hoặc cơ chế riêng; Active Directory có các thuộc tính và mapper liên quan tới trạng thái tài khoản khác.
+`inetOrgPerson` does not define a universal account-lock attribute across all directories. OpenLDAP may use password policies or custom mechanisms; Active Directory uses distinct account-status flags and mappers.
 
-Vì vậy, không thêm tùy ý `enabled: false` vào LDAP rồi coi như Keycloak phải hiểu. Xác định cơ chế khóa thực của thư mục, cách nó ảnh hưởng LDAP bind và mapper nào phản ánh trạng thái cần thiết.
+Therefore, do not invent an arbitrary `enabled: false` attribute in LDAP expecting Keycloak to understand it. Identify your directory's real locking mechanism, how it affects LDAP binds, and which mapper reflects the required status.
 
-### 11.2. Xóa entry không đồng nghĩa xóa mọi trạng thái liên quan
+### 11.2. Deleting an Entry Does Not Clear All Related State
 
-Trên dữ liệu lab, chọn `dan` làm người dùng thử xóa sau khi đã lưu ID và baseline. Xóa bằng công cụ quản trị thư mục theo quy trình của bạn, rồi kiểm tra riêng:
+On lab data, choose `dan` as the deletion test user after saving ID and baseline. Delete via directory admin tools per your workflow, then verify each layer separately:
 
-| Lớp | Điều phải kiểm tra |
+| Layer | What Must Be Checked |
 |---|---|
-| LDAP | Entry không còn, bind bằng credential cũ không thành công |
-| Keycloak user | Người dùng liên kết còn được liệt kê hay đã bị loại bỏ theo cấu hình? |
-| Đồng bộ | Job báo kết quả gì và có xử lý tình huống nguồn không còn entry không? |
-| Đăng nhập mới | Một lần xác thực mật khẩu thực sự phải không cho người dùng đã xóa đăng nhập |
-| Phiên hiện có | Có tiếp tục dùng được theo chính sách phiên không? |
-| API | Access token cũ còn được chấp nhận tới lúc nào? |
+| LDAP | Entry gone; bind with old credentials fails |
+| Keycloak user | Is the linked user still listed or purged per configuration? |
+| Sync | What did the job report, and does it handle entries missing from source? |
+| Fresh login | An actual password authentication attempt must reject the deleted user |
+| Existing sessions | Do they remain valid per session policy? |
+| API | Until what time are previously issued access tokens still accepted? |
 
-Không mặc định full sync sẽ đối chiếu và xóa mọi bản ghi không còn thấy tại LDAP. Cơ chế phát hiện người dùng không còn hợp lệ, tùy chọn loại bỏ trong lúc tra cứu và hành vi sync phụ thuộc phiên bản và cấu hình provider. Cần ghi lại kết quả thật.
+Do not assume full sync reconciles and deletes every record missing from LDAP. Orphaned-user detection, lookup eviction, and sync deletion behavior depend on version and provider configuration. Record actual observed behavior.
 
-Người dùng còn một phiên SSO hợp lệ có thể không thực hiện LDAP bind mới khi vào ứng dụng. Access token đã ký được API xác minh cục bộ có thể còn hiệu lực tới `exp`. Thao tác xóa entry không tự chứng minh đã thu hồi phiên, refresh token, offline session hoặc phiên riêng của ứng dụng.
+A user with a valid SSO session may not trigger a new LDAP bind when entering an application. Signed access tokens verified locally by APIs may remain valid until `exp`. Deleting an LDAP entry does not by itself prove SSO sessions, refresh tokens, offline sessions, or app sessions were revoked.
 
-### 11.3. Quy trình offboarding cần nhiều bước
+### 11.3. Offboarding Workflows Require Multiple Steps
 
-Một quy trình thực tế phải phối hợp trạng thái ở nguồn, việc chặn xác thực mới, cập nhật bản ghi liên kết, thu hồi phiên cần thiết và xử lý quyền cục bộ còn tồn tại. Nếu cần chặn truy cập gấp, không chờ job đồng bộ hồ sơ định kỳ mà không có biện pháp kiểm soát bổ sung.
+Real-world offboarding must coordinate source status, blocking new authentication, updating linked records, revoking required sessions, and cleaning up leftover local permissions. When urgent access cutoff is needed, do not rely solely on periodic profile sync jobs without supplementary controls.
 
-Không chuyển người dùng federation thành tài khoản cục bộ hoặc đặt mật khẩu cục bộ để vượt trạng thái bị khóa tại LDAP. Việc unlink hoặc chuyển nguồn danh tính là một thay đổi riêng cần đánh giá quyền còn sót và lịch sử định danh.
+Never convert a federated user into a local account or set a local password to bypass an LDAP lock. Unlinking or changing identity sources is a separate change requiring audit of leftover privileges and identity history.
 
-## 12. Cache, lịch đồng bộ và tải hệ thống
+## 12. Caches, Sync Schedules, and System Load
 
-Sau khi các bước thủ công hoạt động, cấu hình lịch full sync và changed sync theo nhu cầu. Ví dụ lab có thể chọn một chu kỳ thay đổi ngắn để quan sát, còn full sync dài hơn; phải kiểm tra đơn vị thời gian của từng trường.
+Once manual steps work, configure full sync and changed sync schedules as needed. For example, a lab might use a short changed-sync interval for observation and a longer full-sync interval; verify time units on each field.
 
-Lựa chọn cache có thể làm thay đổi thời gian quan sát. Nếu dùng cache với max lifespan khoảng một phút trong lab, ghi lại giá trị và đơn vị thực. Khi làm thử nghiệm có kiểm soát, có thể sử dụng cơ chế làm sạch cache được phiên bản hỗ trợ; không coi việc làm sạch cache liên tục là chiến lược vận hành lâu dài.
+Cache settings alter observation timing. If using a cache with a ~1-minute max lifespan in the lab, record exact values and units. During controlled testing, you may use version-supported cache clearing; never treat continuous cache clearing as a long-term operational strategy.
 
-Cần ghi các mốc riêng:
+Record distinct timestamps:
 
 ```text
-T0: LDAP nhận thay đổi
-T1: Job hoặc lượt tra cứu đọc thấy thay đổi
-T2: Bản ghi hoặc membership Keycloak phản ánh thay đổi
-T3: Token mới mang claim tương ứng
-T4: API hoặc ứng dụng thực thi quyền mới
+T0: LDAP receives the change
+T1: Sync job or lookup reads the change
+T2: Keycloak user record or membership reflects the change
+T3: New token carries the updated claim
+T4: API or application enforces the new permission
 ```
 
-Độ trễ giữa các mốc có nguyên nhân khác nhau. Nếu chỉ đo từ T0 tới job báo thành công, chưa biết người dùng còn sử dụng token cũ được bao lâu.
+Delays between milestones have different causes. Measuring only from T0 until the sync job reports success tells you nothing about how long users can still use old tokens.
 
-Khi tăng quy mô, theo dõi số entry, kích thước trang tìm kiếm, timeout, giới hạn thư mục, thời lượng job, mức lỗi và khả năng chồng lấn lịch. Trong cụm Keycloak, xác nhận cách job được điều phối; không tự chạy cùng một job thủ công ở mọi replica để “đồng bộ nhanh hơn”.
+At scale, monitor entry counts, search page sizes, timeouts, directory limits, job durations, error rates, and schedule overlap. In clustered Keycloak, verify how sync jobs are coordinated; never trigger the same manual job concurrently across every replica to "sync faster."
 
-## 13. Thử lỗi để kiểm tra đường chẩn đoán
+## 13. Fault Injection to Test Diagnostic Paths
 
-Thực hiện trên lab, từng thay đổi một và có bước hoàn nguyên:
+Apply one change at a time in the lab, with an explicit rollback step:
 
-| Tình huống thử | Điều mong đợi và cách chẩn đoán |
+| Fault Scenario | Expected Behavior and Diagnosis |
 |---|---|
-| Sai mật khẩu bind account | Authentication test hoặc search thất bại; không mở rộng ACL để chữa |
-| CA không được Keycloak tin | Lỗi TLS; sửa trust và hostname, không tắt kiểm tra chứng chỉ |
-| Users DN sai | Search không thấy người dùng hoặc trả lỗi base; kiểm tra cùng bind account |
-| ACL chặn entryUUID | Thiếu định danh ổn định; dừng trước khi nhập dữ liệu hàng loạt |
-| ACL chặn modifyTimestamp | Kiểm tra incremental sync không hoạt động như kỳ vọng |
-| LDAP tạm ngừng hoạt động | Phân biệt đăng nhập mới với phiên còn tồn tại; quan sát log và timeout |
-| Username trùng với tài khoản cục bộ | Phát hiện xung đột và xử lý theo quy tắc đã định |
-| Membership đổi nhưng role còn | Kiểm tra mapper, cache, role cấp trực tiếp và token cũ |
+| Wrong bind account password | Authentication test or search fails; never broaden ACLs to fix |
+| CA untrusted by Keycloak | TLS error; fix truststore and hostname, never disable certificate checks |
+| Wrong Users DN | Search finds zero users or fails base check; test with exact bind account |
+| ACL blocks `entryUUID` | Missing stable identifier; halt before bulk import |
+| ACL blocks `modifyTimestamp` | Incremental sync fails to behave as expected |
+| LDAP temporarily unavailable | Distinguish new logins from existing sessions; inspect logs and timeouts |
+| Username collides with local account | Detect collision and handle per defined policy |
+| Membership changed but role remains | Check mappers, cache, direct grants, and stale tokens |
 
-Trong thử nghiệm LDAP mất kết nối, không mặc định mọi người bị đăng xuất ngay hoặc mọi đăng nhập đều tiếp tục nhờ cache. Kết quả tùy luồng, phiên và provider. Tuy nhiên không được cho phép một đường fallback làm tài khoản bị thu hồi ở thư mục vẫn đăng nhập như người dùng cục bộ ngoài thiết kế.
+During LDAP outage tests, never assume everyone gets logged out immediately or every login continues via cache. Outcomes depend on flow, session state, and provider. However, there must never be a fallback allowing a directory-revoked user to authenticate as a local user outside design.
 
-Không ghi bind credential, mật khẩu người dùng hoặc token vào log chẩn đoán. Khi cần tăng mức log, giới hạn thời gian, nơi lưu và quyền truy cập; kiểm tra nội dung trước khi chia sẻ.
+Never log bind credentials, user passwords, or tokens in diagnostic logs. When raising log levels temporarily, constrain duration, storage, and access permissions, and redact content before sharing.
 
-## 14. Ma trận nghiệm thu
+## 14. Acceptance Matrix
 
-| Ca kiểm tra | Bằng chứng cần lưu |
+| Test Case | Evidence to Retain |
 |---|---|
-| Kết nối TLS và bind reader | Thời điểm, endpoint, kết quả đã lọc bí mật |
-| ACL tối thiểu | Search thành công và phép ghi bị từ chối |
-| Full sync đầu tiên | Số người dùng, lỗi và liên kết provider |
-| Xác thực người dùng | Mật khẩu đúng được chấp nhận, sai bị từ chối trong phiên sạch |
-| Sửa email | Giá trị ở LDAP, ở Keycloak và trong token mới |
-| Thêm người dùng | Không trùng, đúng nguồn và không tự có quyền đặc biệt |
-| Thu hồi group | Membership nguồn, quyền hiệu lực và token mới không còn role |
-| Đổi tên | UUID giữ nguyên, liên kết và hành vi username được giải thích |
-| Xóa hoặc khóa | Đăng nhập mới bị chặn, trạng thái phiên và token cũ được đo riêng |
-| Lỗi LDAP hoặc TLS | Không phát sinh fallback ngoài thiết kế, có thông tin chẩn đoán phù hợp |
+| TLS connection and reader bind | Timestamp, endpoint, secret-redacted result |
+| Least-privilege ACL | Successful search and rejected write attempt |
+| Initial full sync | User count, errors, and provider linkage |
+| User authentication | Valid password accepted, invalid rejected in clean session |
+| Email modification | Values in LDAP, Keycloak, and fresh token |
+| User addition | No duplicates, right source, no unexpected privileges |
+| Group revocation | Source membership, effective permissions, and fresh token lacking role |
+| Rename | Unchanged UUID, linkage, and documented username behavior |
+| Deletion or lock | New logins blocked; existing sessions and tokens measured separately |
+| LDAP or TLS fault | No out-of-design fallbacks; diagnostic signals visible |
 
-Báo cáo cuối nên ghi phiên bản, cấu hình provider và mapper đã lọc bí mật, lịch sync, chính sách cache, kết quả từng ca cùng các khác biệt quan sát được. Không trình bày kết quả dự kiến như thể đã được kiểm thử trên hệ thống thật.
+The final report should document versions, secret-redacted provider and mapper configs, sync schedules, cache policies, per-case results, and observed discrepancies. Never present expected behavior as though it had already been tested on a real system.
 
-Một tích hợp thư mục đạt yêu cầu khi bạn giải thích được không chỉ người dùng xuất hiện bằng cách nào, mà cả dữ liệu nào thuộc nguồn nào, thay đổi đi qua những lớp trạng thái nào và quyền truy cập bị thu hồi trong thời gian bao lâu.
+A directory integration meets requirements when you can explain not just how users appear, but which source owns which data, which state layers changes traverse, and how long access revocation actually takes.

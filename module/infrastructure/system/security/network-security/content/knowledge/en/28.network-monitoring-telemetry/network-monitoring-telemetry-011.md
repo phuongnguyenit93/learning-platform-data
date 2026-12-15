@@ -1,141 +1,141 @@
-# Giảm nhiễu trong cảnh báo mạng
+# Noise Reduction in Network Alerting
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nhiễu cảnh báo**, **false positive**, **true positive lặp lại**, **sự kiện trùng**, **sự kiện hợp lệ nhưng cần ghi nhận**, **false negative** và **sự cố có ảnh hưởng thực**.
-2. Giải thích vì sao mạng hiện đại sinh quá nhiều tín hiệu từ **firewall, IDS/IPS, NDR, NetFlow/IPFIX, DNS, proxy, VPN/ZTNA, EDR, Kubernetes, cloud flow logs và SIEM**; không xem giảm số lượng thông báo là mục tiêu duy nhất.
-3. Thiết kế pipeline **thu thập → chuẩn hóa → kiểm chất lượng → bổ sung ngữ cảnh → loại trùng → nhóm tương quan → xếp ưu tiên → điều phối case → phản hồi học hỏi**.
-4. Chọn **khóa deduplication**, **cửa sổ thời gian**, **grouping/correlation key**, **ngưỡng**, **hysteresis** và **cooldown** mà vẫn giữ bằng chứng cần thiết và phát hiện các sự cố mới.
-5. Hiệu chỉnh một quy tắc phát hiện theo **mức độ rủi ro của tài sản, hành vi nguồn, kết quả kiểm soát, threat intelligence, phạm vi quan sát và tính thời điểm**.
-6. Áp dụng suppression, allowlist, maintenance window và exception có **owner, lý do, phạm vi, thời hạn, audit và kiểm thử âm tính**, không tạo vùng mù vĩnh viễn.
-7. Phân biệt **SOC alert**, **observability signal**, **incident**, **case**, **page**, **ticket** và lý do vì sao một alert đã được nhóm không nên xóa raw telemetry.
-8. Đo **precision, false-positive rate, recall, false-negative risk, alert-to-incident ratio, MTTD, MTTA, MTTR, triage time và telemetry coverage** với định nghĩa mẫu số phù hợp.
-9. Phân tích mô hình thực tế: internal vulnerability scans, DNS NXDOMAIN spikes, IDS signatures, DDoS/connection bursts, NAT/IPv6 identity collision, cloud/Kubernetes churn và log pipeline replay.
-10. Thực hành **mô hình Python ngoại tuyến** xử lý các sự kiện giả lập, viết ma trận nghiệm thu và runbook xử lý khi detector quá ồn hoặc bị giảm độ nhạy.
+1. Distinguish **alert noise**, **false positives**, **repeated true positives**, **duplicate events**, **legitimate events worth recording**, **false negatives**, and **incidents with real impact**.
+2. Explain why modern networks generate excessive signals across **firewalls, IDS/IPS, NDR, NetFlow/IPFIX, DNS, proxies, VPN/ZTNA, EDR, Kubernetes, cloud flow logs, and SIEMs**—without treating raw alert count reduction as the sole objective.
+3. Design the pipeline **ingest → normalize → quality-check → enrich → deduplicate → correlate/group → prioritize → orchestrate cases → feedback tuning**.
+4. Select **deduplication keys**, **time windows**, **grouping/correlation keys**, **thresholds**, **hysteresis**, and **cooldowns** while preserving needed evidence and still catching new incidents.
+5. Tune detection rules by **asset risk level, source behavior, enforcement outcome, threat intelligence, observation scope, and timing**.
+6. Apply suppressions, allowlists, maintenance windows, and exceptions with **owner, rationale, scope, expiration, auditing, and negative tests**, avoiding permanent blind spots.
+7. Distinguish **SOC alerts**, **observability signals**, **incidents**, **cases**, **pages**, and **tickets**, and understand why grouped alerts must never delete raw telemetry.
+8. Measure **precision, false-positive rate, recall, false-negative risk, alert-to-incident ratio, MTTD, MTTA, MTTR, triage time, and telemetry coverage** with valid denominators.
+9. Analyze realistic scenarios: internal vulnerability scans, DNS NXDOMAIN spikes, IDS signatures, DDoS/connection bursts, NAT/IPv6 identity collisions, cloud/Kubernetes churn, and log pipeline replays.
+10. Practice an **offline Python model** over synthetic events, build an acceptance matrix, and follow runbooks when a detector is too noisy or loses sensitivity.
 
-## 1. Bài toán: 20.000 cảnh báo không đồng nghĩa 20.000 cuộc tấn công
+## 1. The Problem: 20,000 Alerts Do Not Equal 20,000 Attacks
 
-Trong một hệ thống có nhiều nguồn telemetry, một kết nối hoặc một đợt hoạt động có thể bị ghi nhận đồng thời bởi:
+In environments with multiple telemetry sources, a single connection or burst of activity can be recorded simultaneously by:
 
-- Firewall trên host, firewall biên và cloud network firewall.
-- IDS/IPS có nhiều signature phát hiện trên cùng gói tin hoặc phiên.
-- NDR trên TAP/SPAN, virtual network mirroring hoặc sensor ở nhiều điểm.
-- DNS resolver báo domain đáng ngờ hoặc NXDOMAIN lặp lại.
-- Proxy/Secure Web Gateway chặn hostname, URL hoặc CONNECT request.
-- VPN/ZTNA ghi lại thiết bị, phiên, ngắt kết nối và authentication failure.
-- EDR ghi nhận process/network context trên endpoint.
-- SIEM chạy rule dựa trên log đã được gửi vào, có thể tái phát alert giống nguồn.
-- Hệ thống vận hành ghi timeout, retry, 401/403, 5xx hoặc kết nối bị reset.
+- Host firewalls, perimeter firewalls, and cloud network firewalls.
+- IDS/IPS sensors matching multiple signatures on the same packet or session.
+- NDR tapping SPAN/TAP ports, virtual mirroring, or multi-point sensors.
+- DNS resolvers reporting suspicious domains or repeated NXDOMAINs.
+- Proxies/Secure Web Gateways blocking hostnames, URLs, or CONNECT requests.
+- VPN/ZTNA gateways logging devices, sessions, disconnects, and auth failures.
+- EDR recording process and network context on the endpoint.
+- SIEM rules running over ingested logs and re-triggering identical source alerts.
+- Operational telemetry logging timeouts, retries, 401/403, 5xx, or connection resets.
 
-Một tác nhân quét một máy chủ bằng nhiều cổng có thể sinh hàng trăm alerts; một bản cập nhật proxy có thể tạo hàng nghìn lỗi TLS hợp lệ; một job quét lỗ hổng nội bộ có quyền có thể trông giống một cuộc quét xâm nhập.
+An actor scanning one server across many ports can fire hundreds of alerts; a proxy certificate update can trigger thousands of benign TLS errors; an authorized internal vulnerability scan can resemble an intrusion sweep.
 
-Nếu gửi từng alert tới người trực ca, đội SOC phải dành phần lớn thời gian để đóng những trường hợp giống nhau. Điều đó có thể làm chậm phát hiện xâm nhập thực sự.
+Paging an on-call responder for every single alert forces the SOC to spend most of its time closing identical tickets, slowing detection of genuine intrusions.
 
-Nhưng **giảm số cảnh báo xuống một phần mười** không tự chứng minh bảo mật tốt lên. Nếu một quy tắc bị tắt làm bỏ sót lateral movement, ransomware hoặc exfiltration, dashboards có thể rất “yên tĩnh” trong khi rủi ro tăng.
+Yet **cutting alerts by 90%** does not automatically improve security. If turning off a noisy rule blinds the team to lateral movement, ransomware, or exfiltration, dashboards look peaceful while real risk climbs.
 
-**Mục tiêu đúng:** giảm khối lượng thông báo **không tạo thêm thông tin quyết định**, giữ **dấu vết và độ phủ phát hiện**, đồng thời tăng khả năng ưu tiên những hành vi gây rủi ro thật.
+**The right objective:** eliminate notifications that **add no decision value**, preserve **audit trails and detection coverage**, and surface truly risky behaviors faster.
 
-> **Nguyên tắc:** **Giảm nhiễu ở lớp điều phối cảnh báo, không tùy tiện xóa tín hiệu gốc.** Một sự kiện được deduplicate khỏi hàng đợi thông báo vẫn phải có thể được truy tìm qua số lần xuất hiện, thời gian, nguồn và bằng chứng, trong phạm vi retention/nguồn dữ liệu cho phép.
+> **Principle:** **Reduce noise at the alert-orchestration layer, not by arbitrarily discarding underlying signals.** An event deduplicated out of the notification queue must still remain traceable by occurrence count, timestamps, sources, and evidence within approved retention and data limits.
 
-### 1.1. Ví dụ nhanh
+### 1.1. Quick Example
 
-Giả sử firewall ghi 900 lần cùng một Pod thử tới một IP không được phép trên TCP/443 trong 5 phút.
+Suppose a firewall logs 900 attempts from the same Pod to an unapproved IP on TCP/443 over 5 minutes.
 
-- **Sự kiện gốc (raw events):** có thể là 900 bản ghi.
-- **Phát hiện:** một hoạt động bị policy deny liên tục.
-- **Notification:** có thể chỉ cần **một** thông báo ban đầu và một cập nhật về tần suất.
-- **Incident:** có thể là một case hoặc chưa phải incident, tùy context.
-- **Bằng chứng:** giữ count, first/last seen, source identity, destination, deny action và sample references.
-- **Escalation:** nếu cùng Pod chuyển sang hàng chục đích hoặc nguồn bị EDR đánh dấu compromised, hệ thống cần **nâng ưu tiên** hoặc mở case khác, không mãi im lặng vì đã thấy IP trước đó.
+- **Raw events:** potentially 900 log records.
+- **Detection:** persistent policy-denied connection activity.
+- **Notification:** perhaps **one** initial page plus a frequency update.
+- **Incident:** possibly one case or not yet an incident, depending on context.
+- **Evidence:** retain count, first/last seen, source identity, destination, deny action, and sample references.
+- **Escalation:** if that Pod pivots to dozens of targets or gets flagged by EDR as compromised, the system must **escalate priority** or open a fresh case rather than staying muted just because it already saw that IP earlier.
 
-### 1.2. Liên hệ module bảo mật mạng
+### 1.2. Link to the Network Security Module
 
-Bài thuộc chương **Giám sát mạng và telemetry**, trong module `SECURITY_NETWORK_SECURITY` về các lớp phòng vệ, phân đoạn, firewall, VPN, IDS/IPS, DNS, wireless, cloud security, giám sát xâm nhập và kiến trúc mạng an toàn.
+This lesson belongs to **Network Monitoring and Telemetry** inside the `SECURITY_NETWORK_SECURITY` module covering defense layers, segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless, cloud security, intrusion monitoring, and secure network architecture.
 
-Giảm nhiễu phải hiểu **đường mạng thực**: nguồn có thể ở Kubernetes Pod, NAT gateway hoặc VPN client; một IP công khai có thể đại diện nhiều workloads; một cảnh báo IDS có thể là traffic đã bị chặn, trong khi một kết nối được phép ra domain lạ có thể quan trọng hơn.
+Effective noise reduction requires understanding the **real network path**: sources may sit behind Kubernetes Pods, NAT gateways, or VPN clients; a single public IP may represent many workloads; an IDS alert may concern blocked traffic, whereas an allowed connection to an unfamiliar external domain may carry far more weight.
 
-## 2. Thuật ngữ: sự kiện, detection, alert, case và incident
+## 2. Terminology: Event, Detection, Alert, Case, and Incident
 
-| Khái niệm | Ý nghĩa | Không suy ra |
+| Term | Meaning | Do Not Infer |
 |---|---|---|
-| **Raw event** | Bản ghi do sensor/app phát sinh tại thời điểm quan sát | Đã có hành vi nguy hiểm |
-| **Log ingestion record** | Bản ghi đã đến pipeline phân tích | Sự kiện mới: có thể replay/trùng |
-| **Detection** | Quy tắc/mô hình chỉ ra điều kiện bất thường/đe dọa | Đã xác nhận sự cố |
-| **Alert** | Đối tượng cần attention/triage do detection tạo | Phải gửi page riêng cho từng event |
-| **Notification/page** | Tín hiệu gửi người trực qua chat, email, pager | Phải đại diện một incident riêng |
-| **Case** | Hồ sơ để điều tra và gom bằng chứng | Đã xác nhận malicious |
-| **Incident** | Sự việc an ninh được phân loại theo quy trình tổ chức | Luôn có nhiều cảnh báo |
-| **False positive (FP)** | Detector phát hiện/đánh giá sai trường hợp theo tiêu chí và ground truth | Tín hiệu gốc chắc chắn vô giá trị |
-| **True positive (TP)** | Detection đúng theo định nghĩa rule/ground truth | Mỗi lần lặp cần notification |
-| **False negative (FN)** | Hành vi thuộc phạm vi detection cần phát hiện nhưng bị bỏ sót | Có thể đo đủ chỉ từ alert logs |
-| **True negative (TN)** | Hành vi không thuộc loại cần cảnh báo và detector không báo | Tất cả benign traffic đều phải được lưu/đếm chi tiết |
-| **Benign true positive** | Phát hiện đúng hành vi, nhưng hoạt động được phê duyệt hoặc không cần SOC intervention | Phát hiện sai về mặt kỹ thuật |
-| **Duplicate alert** | Nhiều thông báo cho cùng hiện tượng theo định nghĩa tương đương | Nhiều events tuyệt đối vô hại |
-| **Alert fatigue** | Sự quá tải khiến người vận hành bỏ qua/chậm xử lý alerts | Chỉ xảy ra khi có FP |
-| **Suppression** | Quy tắc không tạo/không gửi một số alerts mới trong scope xác định | Dữ liệu gốc nên bị xóa |
-| **Deduplication** | Nhận diện records/alerts trùng và biểu diễn hợp nhất | Có thể gom mọi alerts chung IP |
-| **Correlation** | Kết nối nhiều tín hiệu có quan hệ để tạo bối cảnh/tình huống | Mọi tín hiệu cùng timestamp là một attack |
-| **Enrichment** | Thêm asset owner, business role, threat intel, identity, change ticket | Tất cả dữ liệu bổ sung đều chính xác/mới |
+| **Raw event** | Record emitted by a sensor/app at observation time | Dangerous behavior confirmed |
+| **Log ingestion record** | Record delivered to the analytics pipeline | Brand-new occurrence; could be replay/duplicate |
+| **Detection** | Rule/model match indicating an anomalous or threat condition | Confirmed security incident |
+| **Alert** | Triage/attention unit generated by a detection | Requires a separate page per event |
+| **Notification/page** | Signal pushed to responders via chat, email, or pager | Must represent a distinct incident |
+| **Case** | Investigation workspace collecting linked evidence | Confirmed maliciousness |
+| **Incident** | Security occurrence classified under organizational IR rules | Always produces large alert floods |
+| **False positive (FP)** | Detector triggers wrongly against rule criteria and ground truth | Underlying raw signal is useless |
+| **True positive (TP)** | Accurate match per rule intent and ground truth | Every repeat merits a new page |
+| **False negative (FN)** | In-scope malicious/policy behavior missed by detector | Measurable from alert logs alone |
+| **True negative (TN)** | Normal traffic ignored as intended | All benign traffic must be stored verbatim |
+| **Benign true positive** | Technically accurate match on authorized or harmless activity | Detector logic misfired technically |
+| **Duplicate alert** | Repeated notifications for the same equivalent phenomenon | High event counts are harmless |
+| **Alert fatigue** | Overload causing analysts to delay or ignore real alerts | Happens only from FPs |
+| **Suppression** | Policy withholding new alerts/pages inside defined bounds | Raw telemetry should be deleted |
+| **Deduplication** | Recognizing duplicate records/alerts and consolidating representation | Blindly merging every alert sharing an IP |
+| **Correlation** | Linking related multi-source signals into shared context | Shared timestamp implies single attack |
+| **Enrichment** | Attaching asset owner, role, threat intel, identity, change tickets | All enriched attributes are always fresh/exact |
 
-### 2.1. “Ồn” không phải đồng nghĩa “sai”
+### 2.1. “Noisy” Does Not Mean “Wrong”
 
-Một signature IDS có thể phát hiện **đúng** hàng nghìn probes bị firewall chặn. Đó không phải FP theo nghĩa signature, nhưng có thể là **một phát hiện bị lặp lại** và không cần hàng nghìn lần paging.
+An IDS signature may **accurately** catch thousands of probes already blocked by a firewall. That is not a signature FP, yet it represents **one repeated episode** that needs no thousand pages.
 
-Một scanner hợp lệ của đội an ninh cũng có thể bị rule “port scan detected” phát hiện đúng. Hành vi quét là thật; business context quyết định đây là hoạt động được duyệt, **không phải kết luận IDS đo sai**.
+An authorized security scanner can also accurately trigger a “port scan detected” rule. The scanning activity is real; business context marks it authorized—not an IDS measurement error.
 
-Ngược lại, một alert “malware C2 confirmed” phát ra do parser hiểu nhầm log có thể là FP cần sửa **rule hoặc parser**, không chỉ thêm suppression.
+Conversely, a “malware C2 confirmed” alert caused by a broken log parser is a genuine FP requiring a **rule or parser fix**, not just suppression.
 
-### 2.2. Ba thứ cần tính riêng
+### 2.2. Three Quantities to Track Separately
 
-1. **Số raw events**: phản ánh volume/telemetry.
-2. **Số detection episodes/cases có ý nghĩa**: phản ánh vấn đề cần điều tra.
-3. **Số pages/tickets gửi người trực**: phản ánh tải công việc.
+1. **Raw event count:** measures telemetry volume.
+2. **Meaningful detection episodes/cases:** measures investigative phenomena.
+3. **Pages/tickets sent to responders:** measures human workload.
 
-Khi tuning, giữ cả ba chỉ số. Một quy tắc gom 500 events vào 1 case là giảm notification noise; nó **không có nghĩa traffic đã giảm 500 lần**.
+When tuning, report all three. Collapsing 500 events into 1 case reduces notification noise; it **does not mean network traffic dropped 500x**.
 
-## 3. Nguồn gốc nhiễu trong telemetry mạng
+## 3. Sources of Noise in Network Telemetry
 
-### 3.1. Nhiễu từ dữ liệu đầu vào
+### 3.1. Input Data Noise
 
-- Collector gửi **duplicate** do retry/at-least-once delivery.
-- Agent mất mạng rồi replay backlog cũ.
-- Log forwarder đổi parser hoặc timezone.
-- Một số sensor quan sát cùng gói tin trên nhiều TAP/SPAN.
-- NAT/Proxy làm mất source identity, tạo nhóm không đúng.
-- Cloud flow logs có **aggregation/sampling**; thời gian ghi khác thời gian packet.
-- DNS cache/prefetch tạo truy vấn nhưng không có connection.
-- IPv4/IPv6 dual-stack tạo hai đường quan sát cho một hoạt động ứng dụng.
-- Clock skew giữa thiết bị và SIEM khiến event vào sai window.
-- Container/Pod đổi IP hoặc node khi autoscale, gây churn.
-- Health check/retry/timeout tạo volume lớn nhưng ít thông tin mới.
+- Collectors sending **duplicates** from retries or at-least-once delivery.
+- Disconnected agents replaying old backlogs upon reconnect.
+- Forwarders altering parser behavior or timezones.
+- Multiple sensors observing the same packets across redundant TAP/SPANs.
+- NAT/proxies masking source identity and collapsing unrelated flows.
+- Cloud flow logs using **aggregation/sampling**, logging window times rather than packet times.
+- DNS caching/prefetching issuing lookups without connections.
+- IPv4/IPv6 dual-stack generating two paths for one application action.
+- Clock skew between devices and the SIEM placing events in wrong windows.
+- Container/Pod IP and node churn from autoscaling.
+- Health checks, retries, and timeouts creating huge volumes of low-novelty records.
 
-### 3.2. Nhiễu từ detection rules
+### 3.2. Detection Rule Noise
 
-- Signature quá rộng, match trên traffic benign.
-- Severity mặc định cao dù attack đã bị chặn và không có impact.
-- Một rule tạo alert trên **mỗi packet** thay vì một tập hành vi.
-- Nhiều rules khác nhau cùng phát hiện một hoạt động mà không liên kết.
-- Domain/IP threat feed cũ, confidence không rõ hoặc hết hạn.
-- Anomaly threshold không tính baseline theo nhóm service.
-- Không phân biệt scanner được duyệt với reconnaissance bên ngoài.
-- Không phân biệt test/staging với production.
-- Đánh đồng network timeout với attack.
-- Sử dụng một static threshold cho hệ thống có nhịp ngày/đêm hoặc batch jobs.
+- Overly broad signatures matching benign traffic.
+- Hardcoded high severity even when traffic was blocked with zero impact.
+- Packet-level alerting instead of behavioral episode grouping.
+- Overlapping rules independently alerting on the exact same activity without correlation.
+- Stale threat intelligence feeds lacking confidence scores or expiration TTLs.
+- Anomaly thresholds ignoring service-group baselines.
+- Failing to distinguish approved scanners from external reconnaissance.
+- Failing to distinguish test/staging from production.
+- Confusing network timeouts with active attacks.
+- Applying static thresholds to workloads with strong day/night or batch seasonality.
 
-### 3.3. Nhiễu từ điều phối và quy trình
+### 3.3. Orchestration and Workflow Noise
 
-- Cùng case được gửi nhiều kênh: email, chat, pager và ticket.
-- Paging alert mức low/medium như incident critical.
-- Reopen mỗi 5 phút khi điều kiện chưa hết.
-- Incident đã có owner nhưng alert mới vẫn tạo case khác.
-- Không có cooldown hoặc trạng thái acknowledged/investigating.
-- Một maintenance event tạo hàng nghìn exceptions không có phạm vi.
-- SOAR tự chạy playbook trên mỗi bản ghi lặp mà không idempotency.
-- Phản hồi từ analyst không quay lại detector/asset inventory.
+- Dispatching the same case across email, chat, pager, and ticketing simultaneously.
+- Paging low/medium alerts as critical incidents.
+- Re-opening alerts every 5 minutes while a condition stays active.
+- Opening duplicate cases for an incident already assigned to an owner.
+- Missing cooldowns or acknowledged/investigating states.
+- Maintenance windows generating thousands of unscoped ad-hoc exceptions.
+- Non-idempotent SOAR playbooks running on every repeated record.
+- Analyst dispositions never flowing back into rules or asset inventories.
 
-## 4. Kiến trúc pipeline giảm nhiễu đúng lớp
+## 4. Layered Noise-Reduction Pipeline Architecture
 
 ```mermaid
 flowchart LR
@@ -154,59 +154,59 @@ flowchart LR
     F --> D
 ```
 
-Trong một kiến trúc thật, raw logs có thể được giữ trong SIEM/log lake theo retention, hoặc tại nguồn phù hợp. Tên các bước không yêu cầu mua một sản phẩm duy nhất.
+In production, raw logs may reside in the SIEM or an object/log lake per retention policy, or remain accessible at authoritative sources. Step names do not prescribe any single vendor product.
 
-**Trình tự thực thi nên bảo toàn bằng chứng:** ingestion quality và parser validation trước khi tính fingerprint; enrichment trước risk scoring; grouping trước paging; feedback sau triage.
+**Execution order must preserve evidence:** verify ingestion quality and parsing before computing fingerprints; enrich before risk scoring; group before paging; feed triage verdicts back into rules.
 
-### 4.1. Ranh giới an toàn
+### 4.1. Safety Boundaries
 
-- **Đầu vào không đáng tin tuyệt đối:** logs có thể bị thiếu, giả mạo, gửi trễ hoặc chứa payload do attacker điều khiển.
-- **Nguồn identity:** hostname, label và địa chỉ IP không nhất thiết đủ xác thực user/workload.
-- **Đồng hồ:** event time khác ingest time; không dùng thời gian nhận làm thời gian xảy ra khi điều tra.
-- **Policy:** thay suppression rule cần review như thay detection logic.
-- **Bằng chứng:** giảm notification nhưng không tùy tiện xóa event hoặc telemetry theo cách làm mất khả năng điều tra.
-- **Độ phủ:** một dashboard giảm alerts cũng có thể vì sensor chết; phải theo dõi heartbeat/ingestion separately.
+- **Never treat inputs as fully trusted:** logs can be dropped, forged, delayed, or contain attacker-controlled fields.
+- **Identity provenance:** self-reported hostnames, labels, and raw IPs do not guarantee verified workload/user identity.
+- **Clocks:** event time differs from ingest time; never investigate solely using receipt time.
+- **Policy discipline:** edits to suppression rules require review just like detection code.
+- **Evidence preservation:** cut notifications without discarding raw telemetry needed for forensics.
+- **Coverage monitoring:** falling alerts can mean dead sensors; track heartbeats and ingestion rates independently.
 
-### 4.2. Phân chia control plane, data plane và analytics
+### 4.2. Separating Control, Data, and Analytics Planes
 
-| Mặt phẳng | Thành phần | Điều cần kiểm |
+| Plane | Components | What to Verify |
 |---|---|---|
-| **Data/enforcement** | Firewall, IPS, EDR containment, DNS resolver, ZTNA PEP | Traffic được allow/deny/thực thi thế nào |
-| **Telemetry** | Sensors, TAP/SPAN, flow exporter, log pipeline | Event có thật, đầy đủ và đúng thời điểm không |
-| **Analytics** | Parser, SIEM, NDR, detection engine, enrichment | Rule có đúng semantics/correlation không |
-| **Operations** | Case management, paging, SOAR, change ticket | Ai xử lý, tình trạng, hạn hồi đáp |
-| **Governance** | Detection owner, risk acceptance, privacy, retention | Ai được suppress và khi nào phải rà lại |
+| **Data/enforcement** | Firewalls, IPS, EDR containment, DNS resolvers, ZTNA PEPs | How traffic is actually allowed, denied, or blocked |
+| **Telemetry** | Sensors, TAP/SPAN, flow exporters, log pipelines | Whether events are real, complete, and timely |
+| **Analytics** | Parsers, SIEM, NDR, detection engines, enrichment | Whether rules carry accurate semantics and correlation |
+| **Operations** | Case management, paging, SOAR, change tickets | Ownership, status, and response SLAs |
+| **Governance** | Detection owners, risk acceptance, privacy, retention | Who may suppress rules and when reviews occur |
 
-**Đừng nhầm giảm alert với thay đổi policy chặn traffic.** Một rule suppress 900 firewall denied connections không mở firewall; ngược lại, tắt signature IPS có thể làm thay đổi cả **khả năng phòng vệ**, không chỉ số trang paging.
+**Do not confuse alert reduction with changing traffic enforcement.** Suppressing 900 repeated firewall-deny alerts does not open the firewall; conversely, disabling an IPS rule can weaken **preventive security**, not merely cut pages.
 
-## 5. Chuẩn hóa schema trước khi loại trùng
+## 5. Standardizing Schemas Before Deduplication
 
-### 5.1. Những trường tối thiểu
+### 5.1. Minimum Fields
 
-Một network alert normalized có thể có:
+A normalized network alert should capture:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id` | ID nguồn nếu thực sự duy nhất theo producer |
-| `sensor_id` và `sensor_type` | Nguồn có phát record và coverage ở đâu |
-| `event_time` | Thời điểm xảy ra theo sensor |
-| `ingest_time` | Thời điểm pipeline nhận record |
-| `rule_id` + `rule_version` | Detector/semantics tạo alert |
-| `source_identity` | User/Pod/workload/device đã được xác minh khi có |
-| `src_ip`, `src_port`, `dst_ip`, `dst_port`, `transport` | Bối cảnh 5-tuple/flow khi có |
-| `network_zone`, `environment` | Segmentation production/staging/DMZ etc. |
+| `event_id` | Producer ID when genuinely unique per producer |
+| `sensor_id` and `sensor_type` | Which sensor emitted the record and where coverage sits |
+| `event_time` | Occurrence timestamp recorded by sensor |
+| `ingest_time` | Pipeline receipt timestamp |
+| `rule_id` + `rule_version` | Exact detector and logic version |
+| `source_identity` | Verified user/Pod/workload/device identity when available |
+| `src_ip`, `src_port`, `dst_ip`, `dst_port`, `transport` | 5-tuple/flow metadata where present |
+| `network_zone`, `environment` | Segmentation zone and prod/staging/DMZ context |
 | `direction`, `action` | Ingress/egress, allow/deny/reset/detected |
-| `hostname`/DNS QNAME/SNI/HTTP authority | Tên ở đúng layer, không hoán đổi |
-| `flow_id`/`session_id` | Nối các record cùng flow/session nếu có |
-| `signature/category` | Loại detection và version |
-| `event_count`, `first_seen`, `last_seen` | Tần suất và thời gian nhóm |
-| `threat_evidence`, `asset_criticality` | Enrichment có provenance/TTL |
+| `hostname`/DNS QNAME/SNI/HTTP authority | Protocol-specific name kept cleanly at its true layer |
+| `flow_id`/`session_id` | Key linking records of the same flow/session |
+| `signature/category` | Detection classification and signature revision |
+| `event_count`, `first_seen`, `last_seen` | Frequency and episode span |
+| `threat_evidence`, `asset_criticality` | Enrichment carrying provenance and TTL |
 | `disposition` | Benign, TP, FP, unknown, investigating |
-| `original_event_ref` | Liên kết tới bản ghi gốc không lộ secret |
+| `original_event_ref` | Pointer to raw record without exposing secrets |
 
-Không phải sensor nào cũng hỗ trợ tất cả trường; **trường không có phải được ghi là unknown**, không suy fabricated ID từ một IP NAT chung.
+Not every sensor populates all fields; **missing fields must remain unknown**, never fabricated from a shared NAT IP.
 
-### 5.2. Ví dụ event dạng JSON giả lập
+### 5.2. Synthetic JSON Event Example
 
 ```json
 {
@@ -237,69 +237,69 @@ Không phải sensor nào cũng hỗ trợ tất cả trường; **trường kh�
 }
 ```
 
-Sự kiện này chỉ giả lập. `198.51.100.0/24` thuộc dải địa chỉ tài liệu, không là đích tấn công thực. `identity_verified=true` chỉ được đặt khi có **hệ xác minh danh tính đáng tin**, không phải vì container tự khai tên.
+This event is purely synthetic. `198.51.100.0/24` is a documentation block, not a live target. `identity_verified=true` belongs only when backed by **trustworthy identity attribution**, never self-asserted container labels.
 
-### 5.3. Bốn thao tác chuẩn hóa thường gặp
+### 5.3. Four Essential Normalization Steps
 
-1. **Timestamp:** lưu theo UTC với độ chính xác, nguồn đồng hồ, độ lệch nếu biết; phân biệt sensor/collector receipt.
-2. **Network addresses:** phân biệt IPv4/IPv6, IPv4-mapped IPv6 khi parser/API cần; giữ đúng address family và zone.
-3. **L3/L4 semantics:** transport, direction, action, pre/post NAT addresses, TCP flags hoặc flow state nếu nguồn cung cấp.
-4. **Application context:** DNS QNAME, proxy CONNECT host, HTTP Host, SNI, TLS certificate identity là các loại bằng chứng khác nhau.
+1. **Timestamps:** store UTC with resolution, clock source, and known offset; keep sensor vs collector receipt distinct.
+2. **Network addresses:** track IPv4 vs IPv6 explicitly, converting IPv4-mapped IPv6 cleanly per parser APIs while keeping address family and zone intact.
+3. **L3/L4 semantics:** preserve transport, direction, action, pre/post-NAT addresses, TCP flags, or flow state where provided.
+4. **Application context:** DNS QNAME, proxy CONNECT host, HTTP Host, SNI, and TLS certificate identity represent distinct evidence layers.
 
-### 5.4. Không normalize quá mức
+### 5.4. Avoid Over-Normalization
 
-- Trộn `dst_port=22` với `dst_port=443` có thể che dịch chuyển kỹ thuật tấn công.
-- Trộn `deny` với `allow` làm mất thông tin enforcement outcome.
-- Trộn IPv6 và IPv4 chỉ vì cùng hostname có thể che bypass.
-- Trộn hai tenants dùng chung SaaS domain làm sai scope.
-- Bỏ namespace/cluster khi 2 service accounts cùng tên có thể tạo identity collision.
-- Trộn `probe-only` với `successful-transfer` khiến severity đánh giá sai.
+- Merging `dst_port=22` and `dst_port=443` masks shifts in attacker behavior.
+- Merging `deny` and `allow` destroys enforcement outcomes.
+- Collapsing IPv6 and IPv4 merely because they share a hostname conceals bypasses.
+- Merging two tenants sharing one SaaS domain corrupts tenant scope.
+- Stripping namespace/cluster from identically named service accounts creates identity collisions.
+- Merging `probe-only` with `successful-transfer` distorts severity.
 
-## 6. Chất lượng telemetry là điều kiện tiên quyết
+## 6. Telemetry Quality Comes First
 
-### 6.1. Trước khi tuning phải xác nhận nguồn có khỏe không
+### 6.1. Verify Source Health Before Tuning
 
-Một detector không phát cảnh báo có thể vì:
+A silent detector can stem from:
 
-- IDS sensor không nhận SPAN/TAP traffic.
-- Firewall exporter bị rate-limit, log sampling hoặc drop.
-- Collector backlog/replay vượt giới hạn.
-- NTP lệch làm tất cả events rơi ngoài correlation window.
-- Pipeline parser fail sau schema upgrade.
-- Index/storage đầy, retention thay đổi.
-- Sensor bị disable trong maintenance nhưng không re-enable.
-- CNI cloud region mới chưa bật flow logging.
-- Source IP sau NAT không còn gắn với workload.
-- Proxy đang fail-open hoặc client đi direct egress path.
+- IDS sensor receiving no SPAN/TAP traffic.
+- Firewall log exporters rate-limiting, sampling, or dropping logs.
+- Collector backlogs or replay caps overflowing.
+- NTP skew pushing events outside correlation windows.
+- Pipeline parsers breaking after vendor schema updates.
+- Full disks/indices or shifted retention settings.
+- Sensors disabled during maintenance and never re-enabled.
+- New cloud regions/CNIs missing flow-log enablement.
+- Post-NAT IPs no longer matching workload inventories.
+- Proxies failing open or clients bypassing via direct egress.
 
-Vì thế mỗi dashboard noise reduction nên có **ingestion health/coverage**. “Không có alerts” khi source mất telemetry là **giảm khả năng nhìn thấy**, không phải thành công.
+Every noise-reduction dashboard therefore needs **ingestion health and coverage panels**. Zero alerts during sensor silence represents **blindness**, not success.
 
-### 6.2. Các kiểm tra chất lượng
+### 6.2. Quality Checks
 
-| Kiểm tra | Ý nghĩa | Khi fail |
+| Check | Meaning | On Failure |
 |---|---|---|
-| Sensor heartbeat/freshness | Nguồn còn gửi telemetry | Alert pipeline health |
-| Expected event rate | Volume so với baseline theo thời điểm | Điều tra spikes hoặc silent gaps |
-| Parser failure rate | Tỷ lệ không parse được trường bắt buộc | Giữ raw + repair, không drop âm thầm |
-| Duplicate ingestion rate | Retry/replay đã tăng? | Dedup theo producer ID và investigate |
-| Event time vs ingest lag | Độ trễ và out-of-order | Điều chỉnh watermark, không tùy tiện tăng suppression |
-| Missing source identity | NAT/correlation thất bại? | Gắn uncertain identity và giảm tự động đóng |
-| Rule version consistency | Sensor dùng signature set nào? | Detect configuration drift |
-| Network coverage | IPv4/IPv6, cloud/AZ/VPC, Kubernetes nodes | Có blind spots cần xử lý |
-| Deny/allow semantics | Sensor ghi policy enforcement hay detection-only? | Không suy đã chặn nếu chỉ detect |
-| Log integrity & access | Raw evidence có bị sửa/xóa ngoài quyền? | Escalate audit/control issue |
+| Sensor heartbeat/freshness | Source actively shipping telemetry | Raise pipeline health alert |
+| Expected event rate | Volume vs time-aligned baseline | Investigate spikes or sudden silence |
+| Parser failure rate | Fraction missing mandatory fields | Keep raw + repair; never silently drop |
+| Duplicate ingestion rate | Spikes in retries/replays | Dedup by producer ID and fix shipper |
+| Event time vs ingest lag | Delivery latency and out-of-order flow | Adjust watermarks; never stretch suppressions blindly |
+| Missing source identity | Broken NAT/asset correlation | Flag uncertain identity; block auto-close |
+| Rule version consistency | Active signature/detector revisions | Alert on config drift |
+| Network coverage | IPv4/IPv6, cloud AZs/VPCs, Kubernetes nodes | Escalate uncovered blind spots |
+| Deny/allow semantics | Active blocking vs passive detection-only | Never claim blocked if detection-only |
+| Log integrity & access | Unauthorized edits or purges | Escalate audit/security finding |
 
-## 7. Deduplication: bỏ thông báo trùng nhưng giữ hành vi
+## 7. Deduplication: Remove Alert Spam Without Losing Behavior
 
-### 7.1. Hai loại trùng khác nhau
+### 7.1. Two Distinct Types of Duplicates
 
-**Record duplicate**: cùng sự kiện được gửi nhiều lần do retry/log fan-out. Có thể loại trùng bằng **ID nguồn được định nghĩa duy nhất** và scope producer, cùng retention TTL theo pipeline.
+**Record duplicate:** the identical event delivered multiple times by retries or fan-out shippers. Deduplicate via **producer-unique immutable event IDs** within a bounded pipeline retention window.
 
-**Semantic duplicate alert**: nhiều sự kiện thật nhưng chỉ mô tả cùng một episode cần xử lý, ví dụ 700 firewall denies từ cùng workload tới cùng đích trong 10 phút. Không nên xóa chúng như thể chỉ có 1 packet; nên **gom thành một alert với count, first/last seen và các bằng chứng tổng hợp**.
+**Semantic duplicate alert:** hundreds of distinct real events forming one operational episode—such as 700 firewall denies from one workload to the same destination in 10 minutes. Never discard them as if only one packet occurred; **consolidate into one alert carrying count, first/last seen, and summary evidence**.
 
-### 7.2. Fingerprint phù hợp theo rule
+### 7.2. Rule-Specific Fingerprints
 
-Một fingerprint không có công thức chung cho tất cả detection. Ví dụ với firewall deny:
+No single fingerprint fits every detector. For firewall denies:
 
 ```text
 (
@@ -313,35 +313,35 @@ Một fingerprint không có công thức chung cho tất cả detection. Ví d�
 )
 ```
 
-Với DNS NXDOMAIN flood có thể group theo **source + parent domain + detection type + time window**, giữ count/unique subdomains/NXDOMAIN ratio.
+For DNS NXDOMAIN floods, group by **source + parent domain + detection type + window**, preserving count, unique subdomains, and NXDOMAIN ratio.
 
-Với scan nhiều ports từ một nguồn, nếu fingerprint chứa `dst_port` sẽ tạo một alert mỗi port; nếu bỏ port hoàn toàn lại mất bằng chứng multiport scan. Cách hợp lý là **group scan episode theo source/destination/trust zone**, đồng thời lưu **distinct port count, set/range và tốc độ scan**.
+For multi-port scans from one host, putting `dst_port` in the fingerprint spawns one alert per port, yet removing port altogether hides multi-port spread. Instead, **group scan episodes by source/destination/trust zone** while retaining **distinct port count, port set/range, and scan cadence**.
 
-### 7.3. Những thuộc tính không nên tự bỏ
+### 7.3. Attributes That Must Not Be Stripped
 
-- Source user/workload/tenant/cluster khi có verified identity.
-- Mức nhạy asset và direction.
-- Detection type/severity và trạng thái enforcement.
-- Change/trust context: approved scanner hay unknown source.
-- Event time và last seen.
-- Sequence của các pha tấn công (scan → brute force → access → data transfer).
-- Sự kiện xuất hiện ở destination mới/sensitive hơn.
-- State chuyển từ deny sang allow hoặc từ detection-only sang block.
+- Verified source user, workload, tenant, and cluster identity.
+- Asset sensitivity and traffic direction.
+- Detection category, severity, and enforcement verdict.
+- Trust/change context: approved scanner vs unknown host.
+- First-seen and last-seen event timestamps.
+- Attack phase progression (scan → brute force → access → transfer).
+- Pivoting toward newer or higher-criticality destinations.
+- State transitions from deny to allow, or detection-only to blocked.
 
-**Nếu fingerprint quá thô, cùng một chữ “scan” có thể gom cả một bảo trì bình thường và một lateral-movement incident.**
+**Coarse fingerprints collapse benign maintenance and real lateral movement into the same bucket.**
 
-### 7.4. Sliding window, tumbling window và episode timeout
+### 7.4. Sliding, Tumbling, and Episode Windows
 
-- **Tumbling window**: chia theo các khoảng cố định, ví dụ từng 5 phút. Một hoạt động liên tục qua ranh giới có thể thành nhiều alerts.
-- **Sliding window**: đánh giá trong khoảng trượt, hữu ích cho ngưỡng “N lần trong 5 phút”; cần bảo vệ khỏi counting phức tạp/cardinality.
-- **Session/episode window**: một nhóm tiếp tục khi có event đến gần thời điểm cuối; có TTL/cooldown và max duration rõ.
-- **Watermark**: chính sách chấp nhận event-time trễ/out-of-order; không phải cách xóa mọi sự kiện đến muộn.
+- **Tumbling windows:** fixed non-overlapping intervals (e.g., 5 minutes). Activity straddling boundaries splits across alerts.
+- **Sliding windows:** rolling evaluation ideal for “N times in 5 minutes,” requiring safeguards against cardinality/counting bloat.
+- **Session/episode windows:** stay open while events arrive before inactivity timeouts, bounded by explicit TTL/cooldown/max duration.
+- **Watermarks:** define how long pipelines wait for out-of-order event timestamps—not an excuse to discard late security data silently.
 
-Cần chọn theo hành vi. Brute-force threshold 10 phút không nên áp y nguyên cho DNS fast flux hay firewall long-lived flow.
+Match window geometry to behavior. A 10-minute brute-force window fits neither fast-flux DNS nor long-lived C2 flows.
 
-### 7.5. Một thông báo vẫn có nhịp cập nhật và nâng cấp
+### 7.5. Single Notifications Still Support Updates and Escalation
 
-Thay vì gửi 500 pages, có thể:
+Instead of firing 500 pages:
 
 ```text
 t0        New episode alert: 25 denied connections / minute
@@ -351,11 +351,11 @@ t0+15m    EDR high severity incident -> page immediately
 t0+20m    Source isolated -> case remains with evidence
 ```
 
-**Cooldown không được ngăn escalation khi tình huống thay đổi đáng kể**.
+**Cooldowns must never suppress escalation when risk increases materially.**
 
-## 8. Multi-signal correlation: từ 5 cảnh báo thành 1 tình huống có nghĩa
+## 8. Multi-Signal Correlation: Turning 5 Alerts into 1 Meaningful Case
 
-### 8.1. Ví dụ attack chain
+### 8.1. Attack Chain Example
 
 ```mermaid
 flowchart LR
@@ -367,37 +367,37 @@ flowchart LR
     R --> O["One incident with linked evidence"]
 ```
 
-Một DNS domain lần đầu được thấy có thể không đáng page. Nhưng cùng máy có EDR active malware alert, proxy bắt đầu gửi nhiều bytes và firewall ghi outbound allowed, tập bằng chứng cần được nâng ưu tiên.
+A single newly observed domain rarely justifies waking an engineer. Yet paired on the same host with an EDR malware alert, heavy proxy bytes, and an allowed firewall egress flow, the combined chain demands urgent priority.
 
-### 8.2. Correlation không chỉ dựa vào trùng thời điểm
+### 8.2. Correlation Relies on More Than Timestamps
 
-Những thuộc tính hữu ích:
+Strong correlation attributes:
 
-- Verified endpoint/process/workload identity.
-- IP mapping theo thời gian khi DHCP/NAT/VPN.
-- Session/flow ID, source/destination zone.
-- Application owner và change ticket.
-- Alert type và dependency graph.
-- Threat intelligence IOC, hash/process và campaign context.
-- Dữ liệu flow: bytes, duration, TCP flags, successful vs blocked.
-- User identity, device posture và access role.
-- Timestamps trong causal window hợp lý.
+- Verified endpoint, process, and workload identities.
+- Time-bound IP assignments across DHCP, NAT, and VPNs.
+- Session/flow IDs and source/destination security zones.
+- Application owners and change tickets.
+- Alert categories and service dependency graphs.
+- Threat intel IOCs, binary hashes, and campaign links.
+- Flow characteristics: bytes, duration, TCP flags, allowed vs blocked.
+- User accounts, device posture, and IAM roles.
+- Timestamps aligned within plausible causal bounds.
 
-Những quan hệ **chỉ trùng IP public NAT, hostname SaaS chung, tên Pod tái sử dụng hoặc cùng phút** có thể là yếu và cần confidence score chứ không tự merge case.
+Joins relying purely on **shared NAT public IPs, common SaaS domains, reused Pod names, or same-minute timestamps** are weak; assign confidence scores instead of permanently fusing cases.
 
-### 8.3. Correlation key có thứ bậc
+### 8.3. Tiered Correlation Keys
 
-Một thiết kế có thể dùng:
+A clean design defines tiers:
 
-1. **High confidence:** cùng verified workload/device ID hoặc session ID.
-2. **Medium confidence:** cùng source scoped IP + namespace/VPC + thời gian lease/NAT mapping.
-3. **Low confidence:** cùng public NAT IP, shared DNS resolver, generic proxy IP.
+1. **High confidence:** shared verified workload/device ID or explicit session ID.
+2. **Medium confidence:** shared scoped IP + namespace/VPC + matching DHCP/NAT lease window.
+3. **Low confidence:** shared public NAT IP, enterprise resolver, or shared proxy IP.
 
-Chỉ group tự động theo high-confidence keys cho hành vi nhạy cảm; low-confidence relationships có thể **gợi ý liên quan** để analyst xem, không làm merge evidence không thể tách.
+Auto-group sensitive actions only on high-confidence keys; surface low-confidence links as **investigative hints** without merging unrelated cases irreversibly.
 
-### 8.4. Sequence và khoảng thời gian
+### 8.4. Sequencing and Time Intervals
 
-Một detection chain kiểu:
+Consider a chain:
 
 ```text
 Host A: new process execution
@@ -406,201 +406,203 @@ Host A: new process execution
   -> suspicious outbound volume
 ```
 
-Nếu các events xảy ra trong một cửa sổ nhân quả có lý do, có thể tăng risk. Nhưng nếu sự kiện đầu tiên là bản ghi backlog phát muộn từ hôm trước, correlation theo **ingest_time** có thể tạo chuỗi sai.
+When events unfold in credible causal order, risk climbs. Yet if the first event arrived late from yesterday's backlog replay, correlating by **ingest_time** creates illusory chains.
 
-**Hãy ưu tiên event_time có validation, latency budget và out-of-order handling**, đồng thời ghi rõ những gaps.
+**Correlate on validated `event_time`** with latency budgets, out-of-order watermarks, and explicit gap tags.
 
-## 9. Noise reduction bằng context: tài sản, chủ sở hữu và mức rủi ro
+## 9. Contextual Noise Reduction: Assets, Owners, and Risk
 
-### 9.1. Asset criticality ảnh hưởng priority
+### 9.1. Asset Criticality Drives Priority
 
-Không nên xem 100 firewall denies từ máy test ngang với 1 successful unauthorized SSH trên production domain controller.
+100 firewall denies from a test lab VM do not equal 1 successful unauthorized SSH login on a production domain controller.
 
-Bảng ví dụ:
+Illustrative matrix:
 
-| Nguồn/đích | Hành vi | Độ ưu tiên minh họa |
+| Source/Target | Behavior | Illustrative Priority |
 |---|---|---|
-| Sandbox canary scanner | TCP port-scan theo approved schedule | Low/log, không page |
-| Production database | Outbound to unknown Internet IP | High, triage |
-| Externally exposed web server | Repeated blocked TCP SYN | Aggregate, xem attack scale |
-| Admin management subnet | Successful anomalous SSH/RDP connection | High/critical nếu trái policy |
-| Employee workstation | DNS lookup CDN mới từ approved browser | Low/monitor theo context |
-| EDR quarantined host | Repeated outbound C2 indicators | Critical/incident |
-| SaaS sanctioned app | Legitimate backup data transfer | Monitor baseline, không tự exfil incident |
-| Kubernetes workload | New port exposed/cross-namespace connection | Priority theo service, change và policy |
+| Sandbox canary scanner | Scheduled TCP port scan | Low/log only, do not page |
+| Production database | Outbound flow to unknown external IP | High, triage immediately |
+| Internet-facing web server | Repeated blocked TCP SYN probes | Aggregate and track scale |
+| Admin management subnet | Anomalous successful SSH/RDP session | High/critical if off-policy |
+| Employee workstation | Browser lookup of fresh CDN domain | Low/contextual tracking |
+| EDR-quarantined host | Repeated outbound C2 indicators | Critical incident |
+| Sanctioned SaaS app | Scheduled legitimate backup transfer | Track baseline; avoid exfil false alarm |
+| Kubernetes workload | Newly exposed port / cross-namespace flow | Priority by service, change record, and policy |
 
-**Số sự kiện không thể thay trực tiếp cho mức nguy cơ**. Một hành vi đơn lẻ có tác động cao cần vượt qua threshold và dedup gate được cấu hình cho những trường hợp lặp lại.
+**Event counts never substitute for impact.** High-impact single events must bypass count-based thresholds and repeat-alert gates.
 
-### 9.2. Business context giúp giảm true-positive noise
+### 9.2. Business Context Curbs True-Positive Noise
 
-Dữ liệu có thể bổ sung:
+Helpful contextual feeds include:
 
-- Approved vulnerability scan job và scanner identity.
-- Release deployment/maintenance window có ticket.
-- Approved vendor updates/backup schedule.
-- Load test run ID và nguồn traffic.
-- Network topology change, failover exercise.
-- Known service health checks và retries.
-- Identity provisioning/scheduled certificate rotation.
+- Authorized vulnerability scan jobs and scanner identities.
+- Ticketed deployment and maintenance windows.
+- Approved vendor software updates and backup schedules.
+- Load-test run IDs and traffic generator sources.
+- Planned network topology shifts and DR failover exercises.
+- Known health probes and retry behaviors.
+- Scheduled certificate rotations and identity provisioning.
 
-Context cần **nguồn và thời hạn**. Không tin client có header `X-Approved-Scanner: true` hoặc Pod label tự khai nếu policy cần bảo đảm identity.
+Every context signal needs **verified provenance and an expiry**. Never trust client headers like `X-Approved-Scanner: true` or self-applied Pod labels when security identity matters.
 
-### 9.3. Tránh “approved identity = mọi hành vi đều được bỏ qua”
+### 9.3. Avoid “Approved Identity = Blank Check”
 
-Scanner được phép quét các subnets nhất định và trong cửa sổ đã phê duyệt. Nếu cùng scanner bắt đầu kết nối đến secrets store ngoài scope hoặc gửi dữ liệu tới Internet, suppression phải **không** bao phủ những hoạt động đó.
+An authorized scanner may probe designated subnets during an approved window. If that scanner suddenly queries secrets vaults out of scope or exfiltrates files externally, suppressions must **not** apply.
 
-Một approved backup job cũng có thể bị compromise. Context giúp giải thích, không phải immunity card cho nguồn.
+Even scheduled backup hosts can be compromised. Context explains legitimate patterns—it never grants total immunity.
 
-## 10. Detection rule tuning: sửa rule trước khi thêm suppressions
+## 10. Rule Tuning: Fix the Detector Before Suppressing Alerts
 
-### 10.1. Chẩn đoán vấn đề ở đúng lớp
+### 10.1. Fixing Problems at the Right Layer
 
-| Vấn đề | Cách xử lý ưu tiên |
+| Root Problem | Preferred Remediation |
 |---|---|
-| Parser hiểu nhầm timestamp/IP/port | Sửa parser, schema tests và replay |
-| Rule match hành vi benign phổ biến | Thêm điều kiện detection, validate trên historical samples |
-| Rule đúng nhưng 10.000 alerts/episode | Alert grouping và rate-limit notification |
-| Rule có severity quá cao | Dùng asset/impact/action context, review severity |
-| Feed IOC đã cũ | Kiểm feed age/confidence, revoke stale entries |
-| Một sensor gửi duplicate raw records | Record-ID dedup và pipeline reliability repair |
-| Approved scan tạo cảnh báo lặp | Narrow exception theo scanner identity, scope, time |
-| Anomaly model drift do rollout | Rebaseline có change context, canary test |
-| Source identity thiếu sau NAT | Sửa correlation/flow attribution, không group chung mọi user |
-| SOC queue quá tải dù detection đúng | Routing, tiering, ownership và automation idempotent |
+| Parser misreads timestamps/IPs/ports | Fix parser, add schema tests, replay sample logs |
+| Rule fires on routine benign patterns | Refine conditions and validate on historical traffic |
+| Valid rule emits 10,000 alerts/episode | Add episode grouping and notification rate limits |
+| Rule assigns inflated severity | Incorporate asset criticality, impact, and block state |
+| Stale IOC threat feed | Check feed age/confidence; purge expired IOCs |
+| Sensor emits duplicate raw records | Enable record-ID dedup and repair shipper retries |
+| Approved scans cause recurring pages | Scope exceptions by verified scanner, target, and window |
+| Baseline drifted post-rollout | Rebaseline with change context and canary checks |
+| Missing source identity behind NAT | Fix temporal NAT/flow attribution rather than merging users |
+| SOC overloaded despite accurate alerts | Improve routing, tiering, ownership, and idempotent SOAR |
 
-### 10.2. Tune rule theo vòng lặp khoa học
+### 10.2. Disciplined Tuning Loop
 
-1. Định nghĩa detection intent: hành vi nào thật sự muốn thấy?
-2. Chọn **historical events** đại diện gồm benign, malicious đã xác minh, rare cases và changes.
-3. Xem phần trăm alerts theo source/asset/rule.
-4. Phân tích FP, duplicate, benign TP và unknown riêng.
-5. Đề xuất điều kiện mới hoặc grouping.
-6. Chạy replay/simulation **không tác động production**.
-7. Kiểm test cases đã xác nhận malicious vẫn phát hiện, nhất là high-risk.
-8. Review với detection owner + SOC/network team.
-9. Deploy canary/report-only và đo thay đổi precision/recall/coverage.
-10. Promote khi đạt tiêu chí, ghi policy version/change ticket.
-11. Theo dõi drift và rollback nếu missed detections tăng.
+1. Clarify detection intent: what threat/fault should this rule catch?
+2. Curate representative **historical corpora** mixing benign, confirmed malicious, rare edge cases, and rollouts.
+3. Inspect alert shares by source, asset, and rule.
+4. Separate FPs, duplicates, benign TPs, and unknowns.
+5. Propose sharper conditions or episode grouping.
+6. Run offline replay/simulations **isolated from production**.
+7. Verify confirmed malicious test cases—especially critical ones—still fire.
+8. Peer-review changes with detection owners, SOC, and network engineers.
+9. Deploy in shadow/canary mode measuring precision, recall, and coverage shifts.
+10. Promote upon passing gates with version tags and change tickets.
+11. Watch for drift and keep rollback ready if blind spots emerge.
 
-### 10.3. Không “tune” bằng cách xóa ground truth khó chịu
+### 10.3. Never Fake Better Precision by Deleting Hard Ground Truth
 
-Nếu 70% alerts từ một rule là benign vì scanner maintenance, không nên **xóa toàn bộ dữ liệu scanner** khỏi evaluation dataset rồi báo precision tăng. Cần báo:
+If 70% of alerts came from scheduled scanners, never **strip scanner data** from evaluation sets to boast inflated precision. Report instead:
 
-- Precision raw và precision sau grouping.
-- Tỷ lệ alerts được suppress có căn cứ.
-- Số benign episodes vs malicious episodes.
-- Detection recall trên các nhóm có rủi ro.
-- Coverage của environments, protocols và tenants.
-- Những điều kiện mà suppression sẽ không còn được áp.
+- Raw precision and post-grouping precision.
+- Fraction of notifications legitimately suppressed.
+- Benign vs malicious episode counts.
+- Detection recall across high-risk scenarios.
+- Coverage across environments, protocols, and tenants.
+- Exact boundaries where suppressions stop matching.
 
-Một dashboard tốt phải ghi rõ **metrics before/after cùng population**, tránh đo hai tập nguồn khác nhau.
+Before/after dashboards must measure **identical populations** rather than changing datasets mid-comparison.
 
-## 11. Ngưỡng, baseline và hành vi thay đổi theo thời gian
+## 11. Thresholds, Baselines, and Time-Varying Behavior
 
-### 11.1. Static threshold không hợp cho mọi mạng
+### 11.1. Static Thresholds Do Not Fit Every Network
 
-Rule kiểu “hơn 100 failed connections trong 5 phút” có thể bình thường với proxy health checks nhưng nghiêm trọng với một IoT device chỉ liên hệ một server.
+“Over 100 failed connections in 5 minutes” may be routine for proxy health probes yet alarming for a dedicated IoT sensor contacting a single server.
 
-Thay vì ngưỡng toàn cục, có thể tách:
+Segment thresholds by:
 
-- VPC/namespace, source service, tài sản criticality.
-- Working hours vs scheduled batch windows.
-- Protocol và app behavior (DNS, HTTPS, SSH/RDP).
+- VPC/namespace, source service, and asset criticality.
+- Business hours vs scheduled batch windows.
+- Protocol and application semantics (DNS, HTTPS, SSH/RDP).
 - Source role (scanner, edge proxy, database, employee laptop).
-- Traffic type (deny, allow, handshake failure, bytes transferred).
-- Deploy/release/DR context.
+- Telemetry outcome (deny, allow, handshake failure, bytes transferred).
+- Deployment, release, and DR posture.
 
-### 11.2. Baseline theo seasonality
+### 11.2. Seasonality-Aware Baselines
 
-- Giờ làm việc vs ban đêm.
-- Weekday vs weekend.
-- End-of-month finance jobs.
-- Vulnerability scans theo lịch.
-- Backup và batch processing.
-- Business campaigns, sales peak, release days.
-- Cloud autoscaling và cluster rebuilds.
+Account for:
 
-Baselines phải được cập nhật có kiểm soát. Không tự học lại toàn bộ baseline trong lúc attack kéo dài; một attacker có thể làm hành vi bất thường dần trở thành “bình thường” (baseline poisoning).
+- Working hours vs overnight periods.
+- Weekdays vs weekends.
+- Month-end finance workloads.
+- Scheduled vulnerability scans.
+- Nightly backups and batch jobs.
+- Sales campaigns, peak shopping, and release days.
+- Cloud autoscaling and cluster rebuilds.
 
-### 11.3. Hysteresis và cooldown
+Update baselines under strict governance. Never allow automatic relearning during ongoing attacks, lest adversaries slowly train their behavior into “normal” (**baseline poisoning**).
 
-Nếu rate ngưỡng:
+### 11.3. Hysteresis and Cooldown
 
-- **Bật cảnh báo** khi quá 150 events/5 phút.
-- **Đóng trạng thái** khi dưới 70 events/5 phút liên tiếp trong 10 phút.
-- **Cooldown thông báo** 15 phút khi case đã có owner.
+Example thresholds:
 
-Đây là số **minh họa**, cần hiệu chỉnh theo traffic thực. Hysteresis tránh trạng thái bật/tắt liên tục quanh threshold; cooldown ngăn spam nhưng không chặn escalation khi có IOC high-confidence hoặc asset critical.
+- **Trigger alert** above 150 events per 5 minutes.
+- **Clear state** only below 70 events per 5 minutes sustained for 10 minutes.
+- **Notification cooldown** of 15 minutes once an episode has an owner.
 
-### 11.4. Khi nào dùng quantile, EWMA hoặc robust statistics?
+Figures are **illustrative only** and require tuning against real traffic. Hysteresis stops boundary flapping, while cooldowns curb spam—never blocking critical escalations on high-confidence IOCs or crown-jewel assets.
 
-Có thể dùng:
+### 11.4. When to Use Quantiles, EWMA, or Robust Statistics?
 
-- **Quantiles**: chọn threshold gần phân vị cao của baseline, cần kiểm mùa vụ và tail risk.
-- **EWMA**: làm mượt tốc độ, nhạy với thay đổi liên tục theo mức alpha.
-- **Median/MAD**: bền hơn với outliers so với mean/std trong một số dữ liệu.
-- **Change-point detection**: phát hiện chuyển trạng thái so với baseline.
-- **Rate of change**: phát hiện burst/tăng đột ngột.
-- **Distinct counts**: IP/port/hostnames duy nhất thay vì raw event count.
+Options include:
 
-Các mô hình đều có assumptions, cần đo false positives và missed detections. Không áp “ML anomaly score” mà không có explainability, drift monitoring và fallback khi model không khỏe.
+- **Quantiles:** high-percentile bounds from historical baselines, adjusted for seasonality and tails.
+- **EWMA:** smoothed rate tracking tuned via alpha responsiveness.
+- **Median/MAD:** outlier-resistant spreads outperforming mean/standard deviation on skewed data.
+- **Change-point detection:** spots abrupt shifts from historical levels.
+- **Rate of change:** catches sudden bursts.
+- **Distinct counts:** tracks unique IPs/ports/hostnames rather than raw volume.
 
-## 12. Phân loại mức độ ưu tiên và routing tới đúng người
+Every model rests on assumptions and must track both FPs and missed detections. Never deploy opaque “ML anomaly scores” lacking explainability, drift tracking, and fallbacks.
 
-### 12.1. Một alert cần hai nhãn: severity và confidence
+## 12. Prioritization and Accurate Routing
 
-- **Severity/impact**: nếu hành vi đúng thì ảnh hưởng tới tài sản/dữ liệu bao nhiêu?
-- **Confidence**: bằng chứng xác thực/đầy đủ/đáng tin tới đâu?
+### 12.1. Every Alert Needs Severity and Confidence
 
-Ví dụ “potential exfil” ở production database có impact cao nhưng confidence thấp khi chỉ có DNS query; có thể urgent triage nhưng chưa tuyên bố confirmed data theft.
+- **Severity/impact:** if real, how badly are critical assets or data affected?
+- **Confidence:** how complete, corroborated, and reliable is the evidence?
 
-### 12.2. Ma trận routing minh họa
+For example, “potential exfil” from a production database carries high impact yet low confidence if seen only in DNS queries—justifying rapid triage rather than premature claims of confirmed theft.
 
-| Impact | Confidence | Hành động gợi ý |
+### 12.2. Illustrative Routing Matrix
+
+| Impact | Confidence | Recommended Action |
 |---|---|---|
-| Critical | High | Page on-call + incident, retention evidence |
+| Critical | High | Immediate on-call page + incident + evidence lock |
 | High | Medium | Urgent case + analyst verification |
-| High | Low | Priority investigation, explicit gaps, không auto-dismiss |
-| Medium | High | Triage queue, auto-enrichment, group |
-| Low | Low | Monitor/aggregate; review nếu pattern đổi |
-| Approved maintenance | Verified | Scoped suppression hoặc ticket update, không global drop |
-| Sensor unhealthy | Any | **Telemetry health incident**, không kết luận “không bị tấn công” |
+| High | Low | Priority investigation flagging missing evidence; no auto-close |
+| Medium | High | Triage queue + auto-enrichment + episode grouping |
+| Low | Low | Aggregate/monitor; escalate if behavior shifts |
+| Approved maintenance | Verified | Scoped suppression or ticket update; no global mute |
+| Sensor unhealthy | Any | **Telemetry health incident**; never assume zero attacks |
 
-Một organization có thể có bảng khác theo asset/data risk và staffing. Các từ `critical`/`high` phải dựa trên taxonomy nội bộ để không gây hiểu nhầm.
+Organizations adapt tiers around asset criticality and staffing; standardize internal definitions of `critical` and `high` to avoid confusion.
 
-### 12.3. Page khác case khác dashboard
+### 12.3. Pages vs Cases vs Dashboards
 
-- **Page:** cần con người phản ứng ngay; có owner/on-call và escalation.
-- **Case/ticket:** cần điều tra nhưng không nhất thiết đánh thức người trực ngoài giờ.
-- **Dashboard/trend:** dùng phân tích dài hạn, capacity và tuning.
-- **Automated enrichment:** thu các thuộc tính đáng tin trong phạm vi dữ liệu/pháp lý, có timeout/cache.
-- **SOAR containment:** chỉ thực hiện khi preconditions rõ, authorization và rollback; tránh tự động isolate hàng loạt do rule sai.
+- **Page:** demands prompt human response with clear on-call ownership and escalation.
+- **Case/ticket:** requires investigation without necessarily waking staff off-hours.
+- **Dashboard/trend:** supports long-term tuning, capacity planning, and audits.
+- **Automated enrichment:** fetches authorized context safely under timeouts and caching.
+- **SOAR containment:** runs only with explicit preconditions, authorization, and rollback—never bulk-isolating fleets on noisy rules.
 
-Một SOC có thể giữ 900 raw events, 1 case, 2 case updates và 1 page lúc risk tăng. Đó là một kết quả tốt nếu **không mất detection quan trọng**.
+Retaining 900 raw events rolled into 1 case, 2 updates, and 1 escalation page is a strong outcome whenever **zero critical signals are lost**.
 
-## 13. Suppression, mute, maintenance và exception: dùng đúng phạm vi
+## 13. Scoped Suppression, Muting, Maintenance, and Exceptions
 
-### 13.1. Tên gọi không đồng nghĩa
+### 13.1. Terms Are Not Interchangeable
 
-| Cơ chế | Ý nghĩa | Đề phòng |
+| Mechanism | Meaning | Safeguard |
 |---|---|---|
-| **Dedup alert** | Hợp nhất thông báo cùng episode, vẫn giữ counts/evidence | Gom quá rộng làm mất sự cố mới |
-| **Notification cooldown** | Không page nhiều lần trong khoảng được duyệt | Không che escalation/critical alerts |
-| **Scoped suppression** | Không tạo/trình một số alerts khi điều kiện đã xác minh | Không suppress toàn rule/tenant vô hạn |
-| **Maintenance mute** | Tạm ngưng page trong cửa sổ bảo trì cụ thể | Không tắt hard-block/incident detection |
-| **Benign behavior allowlist** | Nhận diện hành vi hợp lệ đã kiểm chứng | Có thể bị lợi dụng nếu source bị compromise |
-| **Rule disabled** | Dừng detection hoặc action ở một số nơi | Tạo blind spot rõ; cần change review |
-| **Source log filtering** | Không thu/giữ một số bản ghi từ đầu | Có thể phá forensic/compliance; chỉ dùng khi retention/quyền cho phép |
-| **Rate-limit notifications** | Hạn lượng thông báo, giữ counts và overload signal | Attacker có thể flood để che sự kiện mới |
-| **Case acknowledgement** | Người chịu trách nhiệm đã nhận case | Không chứng minh incident đã giải quyết |
-| **Risk acceptance** | Chủ rủi ro chấp nhận điều kiện có giới hạn | Không miễn trách nhiệm giám sát và review |
+| **Alert dedup** | Consolidates repeat notifications for one episode keeping counts/evidence | Never merge broad targets obscuring new incidents |
+| **Notification cooldown** | Suppresses repeat pages inside an approved interval | Never block critical risk escalations |
+| **Scoped suppression** | Withholds select alerts under tightly verified conditions | Never disable whole rules or tenants indefinitely |
+| **Maintenance mute** | Pauses pages during bounded maintenance windows | Never turn off hard-block or EDR critical detections |
+| **Benign behavior allowlist** | Recognizes verified expected workflows | Monitor for compromised allowed sources |
+| **Rule disabled** | Turns off detection or blocking in defined scopes | Creates explicit blind spots; requires change approval |
+| **Source log filtering** | Drops logs prior to ingestion | Threatens forensics/compliance; requires legal/retention sign-off |
+| **Notification rate-limit** | Caps page floods while keeping counts and overflow alerts | Watch for attacker flood masking |
+| **Case acknowledgement** | Responder accepted ownership | Does not mean the issue is fixed |
+| **Risk acceptance** | Risk owner formally accepts bounded exposure | Does not end monitoring or periodic review |
 
-**Ưu tiên giảm nhiễu ở notification/routing**, sau đó grouping, sau đó sửa logic phát hiện nếu đã có bằng chứng; **tắt sensor hoặc bỏ raw logs** thường là lựa chọn cuối cùng, cần phân tích impact và retention.
+**Reduce noise first at notification/routing**, next at episode grouping, then in rule logic backed by evidence; **disabling sensors or purging raw logs** is a last resort demanding formal impact and retention reviews.
 
-### 13.2. Một exception đủ an toàn phải có gì?
+### 13.2. Anatomy of a Safe Exception
 
 ```yaml
-# PSEUDOCODE: không phải cấu hình thực thi trực tiếp trên SIEM.
+# PSEUDOCODE: not directly executable SIEM syntax.
 exception_id: NET-NOISE-EX-011
 detection_family: authorized-network-scanning
 environment: staging
@@ -622,33 +624,33 @@ expires_at_utc: "2026-11-29T00:00:00Z"
 review_after: completed-scan
 ```
 
-Cần xác minh:
+Verify that:
 
-- Identity scanner được xác thực ở nguồn đáng tin, không chỉ IP tự khai.
-- Đích, cổng, protocol và thời gian đúng ticket.
-- Suppression chỉ áp **detection có nghĩa liên quan hoạt động duyệt**, không che EDR high-risk hoặc data exfil.
-- Rule có expiry; hết hạn tự trở lại kiểm soát cũ.
-- Một lần quét sai vùng/secrets host làm suppression **không match**.
-- Số events đã group/suppress và thông tin owner vẫn được ghi.
+- Scanner identity is authenticated from a trusted source, never self-claimed IPs alone.
+- Destinations, ports, protocols, and UTC windows match the approved ticket.
+- Suppression touches **only the matching scan alert family**, leaving EDR high-risk and data-exfil detections untouched.
+- Expiration enforces automatic reversion to default monitoring.
+- Out-of-scope targets or ports immediately break the match.
+- Grouped/suppressed event counts and owner metadata remain logged.
 
-### 13.3. Quy tắc không được âm thầm tắt
+### 13.3. Signals That Must Never Be Silently Silenced
 
-Một số tín hiệu nên được xem xét để **override suppression/cooldown** theo chính sách:
+Certain signals should trigger **suppression/cooldown overrides** per policy:
 
-- Confirmed malware/known active C2 từ feed có độ tin cậy cao.
-- Successful unauthorized admin access tới crown-jewel assets.
-- DLP confirmed restricted data export hoặc evidence đáng tin về exfiltration.
-- Security agent/sensor tampering và telemetry coverage loss diện rộng.
-- Active lateral movement hoặc privileged identity compromise.
-- Traffic bất thường **ngoài approved maintenance scope** dù source là scanner.
-- Incident severity tăng do target/allow-action mới.
-- Mối quan hệ nhiều tín hiệu mới xác nhận một chuỗi tấn công.
+- High-confidence malware or active C2 alerts from vetted intelligence.
+- Successful unauthorized admin access to crown-jewel assets.
+- Confirmed DLP restricted exports or corroborated exfiltration evidence.
+- Security agent/sensor tampering or widespread telemetry loss.
+- Active lateral movement or privileged credential compromise.
+- Anomalous traffic **outside approved maintenance scope**, even from a scanner host.
+- Risk spikes from newly targeted critical assets or deny→allow transitions.
+- Newly correlated multi-signal attack chains.
 
-Đây là **mẫu guardrail**, không phải mọi high-severity vendor alert đều đáng pager. Ngay cả ngoại lệ khẩn cấp cũng cần xử lý false positive bằng triage và evidence.
+Treat this as a **guardrail pattern**; triage vendor high-severity noise cleanly with evidence rather than paging blindly on every signature.
 
-### 13.4. Shadow evaluation khi áp suppression
+### 13.4. Shadow Metrics Under Suppression
 
-Khi suppress notification, vẫn có thể chạy một luồng **shadow metrics**:
+Whenever notifications are suppressed, keep **shadow visibility** running:
 
 ```text
 raw_matches = 12,400
@@ -660,291 +662,291 @@ covered_assets = 580
 telemetry_missing_assets = 2
 ```
 
-Các con số minh họa. Điều cần thấy là **detector vẫn match, episodes vẫn tính, nguy cơ vẫn được rà**, chứ không chỉ số “3 notification” trông đẹp.
+Numbers are illustrative. Notice that **rules still evaluate, episodes stay counted, and risks stay audited**—rather than pretending only 3 events happened.
 
-## 14. Scanner được phê duyệt: ví dụ giảm cảnh báo mà không mở đường tấn công
+## 14. Authorized Scanners: Cutting Noise Without Opening Blind Spots
 
-### 14.1. Nguồn hợp lệ có thể tạo hành vi giống reconnaissance
+### 14.1. Legitimate Activity Mimicking Reconnaissance
 
-Một scanner kiểm tra port 22/80/443 trên 1.000 servers có thể phát sinh:
+A vulnerability scanner probing ports 22/80/443 across 1,000 servers triggers:
 
 - IDS “port scan” signatures.
-- Firewall denies trên ports không phục vụ.
-- Login/handshake failures.
-- DNS/PTR queries.
-- Alert “new source contacting management zone”.
-- CPU/network spikes và application WAF logs.
+- Firewall denies on closed ports.
+- Auth/handshake errors.
+- DNS/PTR lookups.
+- “New peer contacting management zone” alerts.
+- CPU/bandwidth bursts and WAF errors.
 
-Nếu scanner được phê duyệt, mục tiêu không phải dừng mọi detection — nó còn giúp xác minh sensor coverage — mà là **tránh pages lặp vô ích** trong scope đã duyệt.
+When scans are authorized, you still want detections running to verify sensor health—you simply want to **avoid pointless per-port pages** inside approved bounds.
 
-### 14.2. Cách xác minh approved scan
+### 14.2. Verifying an Authorized Scan
 
-1. Có job/ticket/mục đích và owner đúng.
-2. Source host/agent identity xác minh.
-3. Khoảng thời gian bắt đầu/kết thúc được duyệt.
-4. Destination subnets/assets và ports được giới hạn.
-5. Chế độ scanning có phù hợp change control và production risk không.
-6. Mức độ ảnh hưởng ứng dụng và timeout thresholds.
-7. Alerts còn dùng để kiểm network posture và coverage không.
-8. Kết quả scan/điểm bất thường có được chuyển về team có trách nhiệm không.
+1. Valid job ticket, purpose, and owner.
+2. Verified source host/agent identity.
+3. Approved UTC start and end window.
+4. Scoped target subnets/assets and port sets.
+5. Scan intensity aligned with change controls and outage risk.
+6. Tracked application latency and timeout impact.
+7. Alerts preserved to audit network posture and sensor visibility.
+8. Scan results and anomalous findings delivered to owning teams.
 
-### 14.3. Ví dụ quyết định
+### 14.3. Illustrative Exception Decisions
 
-| Sự kiện | Có match exception? | Hành động |
+| Event | Exception Match? | Action |
 |---|---|---|
-| Scanner đúng ID quét staging test zone trong giờ | Có | Group + log + không page từng port |
-| Scanner đúng ID quét production DB ngoài ticket | Không | Alert theo zone critical |
-| Nguồn IP giống scanner nhưng identity không verified | Không đủ | Review/alert, không tự suppress |
-| Scanner trong giờ bảo trì gửi file ra unknown SaaS | Không | Exfil/egress alert bình thường |
-| Scanner xuất hiện với EDR high-risk incident | Hard override | Escalate |
-| Scanner tiếp tục quét sau expiry | Không | New episode/owner review |
-| Scanner quét trong scope nhưng gây service outage | Security/availability event | Escalate vận hành/incident |
+| Verified scanner scans staging zone inside approved window | Yes | Group + log; suppress per-port paging |
+| Verified scanner scans production DB outside ticket | No | Alert on critical-zone violation |
+| Matching IP lacks verified scanner identity | Insufficient | Alert/review; do not auto-suppress |
+| Scanner uploads files to unknown SaaS during maintenance | No | Fire normal exfil/egress alert |
+| Scanner host triggers high-risk EDR malware alert | Hard override | Escalate immediately |
+| Scanner keeps probing past expiration TTL | No | Open new episode and notify owner |
+| In-scope scan causes service availability outage | Security/availability incident | Escalate to operations and IR |
 
-### 14.4. Không giả định tool signature không bao giờ bị lạm dụng
+### 14.4. Never Assume Scanner Credentials Cannot Be Abused
 
-Một server scanner có thể bị chiếm quyền. Nếu suppression chỉ dựa trên **source IP** mà mạng NAT chia sẻ, attacker có thể lợi dụng để giảm khả năng được chú ý. Tận dụng workload/service identity, asset ownership và change windows để giữ scope càng hẹp càng tốt.
+Scanners can be compromised. Relying purely on **source IP** inside NAT lets attackers hide behind scanner exemptions. Combine workload/service identity, asset ownership, and strict change windows to keep scopes razor-thin.
 
-## 15. IDS/IPS: trùng signature, độ nhạy và kết quả chặn
+## 15. IDS/IPS: Overlapping Signatures, Sensitivity, and Blocking Outcomes
 
-### 15.1. Nhiều signatures có thể cùng match
+### 15.1. Multiple Signatures Matching One Request
 
-IDS/IPS có thể phát hiện từ:
+IDS/IPS engines match across:
 
-- TCP flags/flow anomalies.
-- HTTP parser/URI/user-agent signatures.
+- TCP flag and flow anomalies.
+- HTTP URI/header/user-agent signatures.
 - DNS/TLS metadata.
-- Protocol decoding, malformed packets.
-- Threat intel signature/domain/IP.
-- Repeated requests hay scan heuristics.
+- Protocol decoders and malformed packet rules.
+- Domain/IP threat intel lists.
+- Request-rate and scan heuristics.
 
-Một request có thể match nhiều signatures cùng lúc. **Không nên chỉ group theo source IP**; cần phân biệt attack family và asset, đồng thời nối các signatures vào một episode nếu chúng cùng mô tả một chuỗi hành vi.
+A single request can fire multiple signatures simultaneously. **Never group purely by source IP**; organize by attack family and asset while linking overlapping signatures into one cohesive episode.
 
-### 15.2. “Detected” khác “blocked”
+### 15.2. “Detected” Differs from “Blocked”
 
-Một IPS có thể báo:
+An IPS emits verdicts such as:
 
-- `alert`: quan sát match.
-- `drop`: packet/flow bị chặn (theo engine/action log).
-- `reject`: cơ chế từ chối theo protocol.
-- `pass`/bypass: traffic không được inspection trong phạm vi rule.
+- `alert`: signature observed.
+- `drop`: packet/flow discarded per engine logging.
+- `reject`: active protocol reset/rejection.
+- `pass`/bypass: uninspected traffic under bypass rules.
 
-Ngữ nghĩa chính xác phụ thuộc engine, data path và cấu hình. **Alert IDS không tự chứng minh cuộc tấn công đã đi qua, nhưng cũng không tự chứng minh đã bị ngăn**.
+Exact semantics depend on engine placement and config. **An IDS alert neither proves an attack bypassed defenses nor proves it was blocked.**
 
-Với một loạt blocked exploit probes:
+For waves of blocked exploit probes:
 
-- Giữ số lần và nguồn, evidence của action=blocked.
-- Không page cho mỗi probe khi không có impact.
-- Tăng ưu tiên nếu mục tiêu đặc biệt nhạy cảm, xuất hiện successful exploitation indicator, hoặc traffic từ trusted internal host.
-- Không tự tắt IPS rule nếu rule đang chặn khai thác thật.
+- Track counts, sources, and proof of `action=blocked`.
+- Avoid paging per probe when no compromise indicators exist.
+- Escalate if targets are sensitive, post-exploit signs emerge, or probes originate from internal hosts.
+- Never disable an effective IPS block rule just to quiet logs while real exploits continue arriving.
 
-### 15.3. Cách tune signature hiệu quả
+### 15.3. Disciplined Signature Tuning
 
-1. Xác định original signature intent và protocol parser version.
-2. Lấy samples traffic hợp lệ và malware/exploit test cases được phê duyệt.
-3. Kiểm source/dest/service context, port mapping và TLS visibility.
-4. Xem signature có match request pattern quá chung không.
-5. Điều chỉnh condition/sub-signature/reputation scope, nếu engine hỗ trợ.
-6. Thử trên pcap/test corpus **có quyền**, không truy cập traffic người dùng trái chính sách.
-7. So số episodes, severity, missed known detections.
-8. Apply canary hoặc alert-only trước khi IPS block rules thay đổi.
-9. Theo dõi engine health, performance, packet drops và SSL inspection gaps.
-10. Có rollback nếu legitimate traffic tăng false positives.
+1. Confirm original signature intent and protocol parser version.
+2. Collect authorized benign traffic samples alongside approved exploit test cases.
+3. Inspect source/dest/service context, nonstandard ports, and TLS visibility.
+4. Check whether conditions match overly broad patterns.
+5. Narrow conditions, sub-signatures, or contextual exclusions where engines allow.
+6. Test against **authorized lab PCAPs/corpora** without accessing unauthorized user payloads.
+7. Compare episode counts, severities, and missed regression threats.
+8. Deploy canary or alert-only modes before editing IPS blocking actions.
+9. Monitor engine CPU, capture packet drops, and TLS inspection gaps.
+10. Keep instant rollback ready if benign traffic breaks.
 
-### 15.4. Packet loss là một nguyên nhân “giảm nhiễu” giả
+### 15.4. Packet Drops Masquerading as Noise Reduction
 
-Khi một IDS sensor quá tải, số alerts có thể giảm vì **packet drops**, không phải threat giảm. Cần đo sensor capture drops, throughput, CPU, fan-out và network tap coverage. Một rule tune làm giảm CPU đúng là có ích, nhưng vẫn phải chứng minh detection coverage trên các traffic mẫu.
+When an IDS sensor saturates, alert volume plunges because of **packet loss**, not safer networks. Monitor capture drops, throughput, CPU, fan-out, and TAP integrity. Tuning rules to cut CPU helps—provided coverage tests still pass afterward.
 
-## 16. Firewall và cloud flow alerts: correlation theo source và kết quả
+## 16. Firewalls and Cloud Flows: Source Attribution and Enforcement
 
-### 16.1. Một kết nối có thể được ghi nhiều lần
+### 16.1. One Connection Recorded Multiple Times
 
-- Host firewall ghi outbound deny.
-- Subnet firewall ghi cùng packet deny.
-- Cloud network firewall cũng ghi reject.
-- SIEM rule chạy trên cả ba nguồn.
-- Traffic analyzer dựng flow từ netflow records.
+- Host firewall logs outbound deny.
+- Subnet NACL/firewall logs the same drop.
+- Cloud firewall emits a reject record.
+- SIEM rules evaluate all three streams.
+- Flow analytics emits a matching NetFlow record.
 
-Một packet không nên tạo **năm incidents độc lập** nếu tất cả có cùng causal episode. Có thể group bằng verified source/dest/time/transport và giữ **sensor-specific observations**.
+A single blocked connection must not open **five separate incidents**. Group across verified source/dest/timestamp/transport while keeping **per-sensor verdict details intact**.
 
-Nhưng lưu ý: hai firewalls ở hai zones khác nhau có thể báo **hai enforcement decisions khác nhau**; không được xóa chi tiết làm mất khả năng biết policy nào thực sự chặn.
+Notice that two firewalls in separate zones can enforce **different policies**; never delete details identifying which boundary stopped the packet.
 
-### 16.2. NAT/proxy và source attribution
+### 16.2. NAT/Proxy and Source Attribution
 
-| Ngữ cảnh | Rủi ro correlation sai | Cách xử lý |
+| Context | Misattribution Risk | Proper Handling |
 |---|---|---|
-| Nhiều Pods qua Node SNAT | Chung public/source NAT IP | Dùng Pod UID, namespace, node/NAT mapping theo thời gian |
-| Nhiều employees qua SWG | Proxy IP đại diện tất cả users | Dùng verified proxy client identity/session |
-| VPN clients đổi IP | DHCP/reassignment theo thời gian | Dùng user/device/VPN lease/session ID |
-| SaaS shared IP/CDN | Nhiều domains một IP | Giữ hostname/tenant/HTTP context khi có |
-| Dual-stack clients | IPv4 và IPv6 flows trông khác | Map device identity, không auto-merge mất distinction |
-| Multi-region cloud | IP trùng trong private address spaces | Include VPC/VNet/account/cluster ID |
-| Kubernetes Pod restart | Tên Pod/ngắn hạn thay IP | Dùng stable workload owner và Pod UID cho event |
-| DHCP reuse | Một IP sau nhiều giờ thuộc host khác | Dùng lease timeline, timestamp |
+| Multiple Pods behind Node SNAT | Shared node/public NAT IP | Track Pod UID, namespace, and time-bound node/NAT mapping |
+| Employees behind SWG | Proxy IP stands in for everyone | Join verified proxy user/client session logs |
+| Roaming VPN clients | DHCP lease rotation over time | Use user/device/VPN session IDs |
+| Shared CDN/SaaS IPs | Multiple domains on one IP | Preserve hostname, tenant, and HTTP context |
+| Dual-stack clients | IPv4 and IPv6 look disconnected | Link via device identity without erasing address family |
+| Multi-region clouds | Overlapping RFC1918 subnets | Always include VPC/VNet/account/cluster IDs |
+| Kubernetes Pod restarts | Pod names and IPs churn | Track stable workload controller + Pod UID per event |
+| DHCP address reuse | Same IP belongs to new host hours later | Join DHCP leases by exact event timestamp |
 
-### 16.3. Một firewall deny burst có thể là misconfiguration
+### 16.3. A Firewall Deny Burst Can Mean Misconfiguration
 
-Ứng dụng đổi endpoint DNS/port nhưng egress policy chưa cập nhật có thể tạo hàng nghìn denies. Trước khi gắn malware:
+An app migrating ports or endpoints before egress rules update creates thousands of denies. Before declaring malware:
 
-- Xem deployment/change event và app error rate.
-- Kiểm destination owner, hostname/port và TLS identity.
-- So với baseline của workload.
-- Kiểm EDR/anomaly indicators độc lập.
-- Xác minh firewall rule và approved business dependency.
-- Khi sửa, cấp **narrow allow** với owner/ticket, không mở `0.0.0.0/0` toàn mạng.
+- Check deployment/change history and app error logs.
+- Verify destination owner, hostname/port, and TLS identity.
+- Compare against the workload's normal baseline.
+- Check independent EDR/anomaly signals.
+- Confirm approved dependency status before updating policy.
+- Grant **narrow allow rules** tied to owners/tickets—never open `0.0.0.0/0`.
 
-Một detector tốt có thể gắn label **operational misconfiguration** thay vì security incident; vẫn nên giữ thông tin sai lệch chính sách.
+Tag proven breakages as **operational misconfiguration** while keeping policy-drift audit trails.
 
-## 17. DNS và proxy: tránh báo động hàng loạt do tên miền động
+## 17. DNS and Proxies: Avoiding Alert Storms on Dynamic Domains
 
-### 17.1. DNS không chứng minh kết nối
+### 17.1. DNS Does Not Prove Connection
 
-Một QNAME mới trong resolver có thể do browser prefetch hoặc caching, không có TCP/QUIC session. Một alert “domain new = exfil” từ DNS query đơn lẻ dễ tạo noise và false conclusions.
+A new QNAME at the resolver may come from browser prefetching or caching with zero TCP/QUIC traffic. Alerting “new domain = exfiltration” on isolated DNS queries creates heavy noise and wrong conclusions.
 
-Hãy kết hợp:
+Combine:
 
-- Nguồn/process/identity.
-- QNAME/registered-domain bằng PSL/IDNA normalization.
-- DNS response, NXDOMAIN/NOERROR, CNAME chain.
-- Flow/proxy connection thành công hay bị deny.
-- Domain reputation/registration evidence với timestamp.
-- DLP/SaaS object audit nếu cần xác định data movement.
+- Source device/process/identity.
+- PSL/IDNA-normalized QNAME and registered domain.
+- Response RCODEs (`NXDOMAIN`/`NOERROR`) and CNAME chains.
+- Follow-up flow or proxy verdicts (allowed vs denied).
+- Domain age/reputation evidence stamped with query time.
+- DLP or SaaS object audits when assessing data movement.
 
-### 17.2. NXDOMAIN spikes và DGA-like behavior
+### 17.2. NXDOMAIN Spikes and DGA-Like Patterns
 
-| Signal | Có thể do | Điều cần kiểm |
+| Signal | Possible Causes | What to Inspect |
 |---|---|---|
-| 1.000 NXDOMAIN từ một máy | DGA, bad resolver config, automation bug | Process, entropy, unique parent domains, EDR |
-| Nhiều subdomain random dưới vendor CDN | Tracking/artifact IDs hoặc DNS tunneling | Vendor ownership, traffic shape, process |
-| Nhiều QNAME first-seen sau rollout | Client upgrade, new CDN, malware | Change ticket, destinations, host roles |
-| DNS retries đều mỗi 5s | Health check với service down | Resolver health, app logs |
-| Query volume tăng sau DNS cache TTL giảm | Hợp lệ, misconfig hoặc attack | TTL/source patterns |
-| DoH traffic không vào DNS logs | Browser secure DNS hoặc bypass | Endpoint/proxy/network coverage |
+| 1,000 NXDOMAINs from one host | DGA, broken resolver config, automation loop | Process, entropy, unique parent domains, EDR |
+| Random subdomains under vendor CDN | Telemetry/artifact keys or DNS tunneling | Vendor ownership, traffic cadence, process |
+| Surge of first-seen QNAMEs post-rollout | Client update, CDN switch, or malware | Change tickets, targets, host roles |
+| Steady DNS retries every 5s | Health probe hitting dead service | Resolver health and app error logs |
+| Query surge after lowering TTL | Valid caching change, misconfig, or attack | TTL history and source patterns |
+| DoH absent from internal DNS logs | Secure browser DNS or bypass | Endpoint/proxy/network egress visibility |
 
-Entropy hoặc độ dài label **không đủ** xác nhận DGA/tunneling. Group theo parent domain cần giữ per-subdomain diversity, request rate và outcome để không che nội dung bất thường.
+Entropy or label length **alone never confirms** DGA or tunneling. Grouping by parent domain must keep subdomain diversity, query rate, and outcomes visible.
 
-### 17.3. Proxy TLS failures
+### 17.3. Proxy TLS Failures
 
-Một rollout certificate hoặc truststore có thể tạo:
+A certificate rotation or trust-store glitch can flood:
 
 - 502/503/504 proxy errors.
-- TLS handshake failure.
-- Certificate hostname/trust errors.
-- Repeated CONNECT retries.
-- DNS resolution errors.
-- Authentication 407 loops.
+- TLS handshake aborts.
+- Hostname or trust-chain mismatches.
+- Tight CONNECT retry loops.
+- DNS lookup failures.
+- HTTP 407 auth loops.
 
-Những alert này có thể được group thành **một service degradation episode** sau khi xác minh cause, nhưng không nên tự tắt TLS validation hoặc hạ severity cho tất cả errors. Nếu một subset lỗi tập trung ở **high-risk domain** hoặc một client bị EDR compromise, vẫn cần case riêng.
+Once root cause is verified, consolidate these into **one service degradation episode** without turning off TLS validation or permanently downgrading all errors. Keep a separate alert track if errors target **high-risk domains** or come from an EDR-compromised host.
 
-### 17.4. ECH, DoH, HTTP/3 và IPv6 là visibility limits
+### 17.4. ECH, DoH, HTTP/3, and IPv6 as Visibility Limits
 
-- Encrypted ClientHello (ECH) có thể che tên máy chủ bên trong TLS.
-- DoH/DoT có thể không hiển thị ở DNS resolver được quản trị.
-- HTTP/3 dùng QUIC/UDP, có thể đi qua path không giống HTTP/1.1/TCP.
-- IPv6 có thể được route bên ngoài IPv4 NAT/inspection gateway.
-- HTTPS CONNECT tunnel không cho proxy tự đọc payload nếu không terminate TLS hợp lệ.
+- Encrypted ClientHello (ECH) obscures true SNI inside TLS.
+- DoH/DoT hides queries from managed internal resolvers.
+- HTTP/3 uses QUIC/UDP, traversing paths differently than TCP/443 proxies.
+- IPv6 traffic can route around IPv4-only NAT/inspection gateways.
+- HTTPS CONNECT tunnels withhold inner request payloads without authorized TLS termination.
 
-Một detector có ít alerts hơn sau khi client chuyển sang QUIC/DoH **có thể là giảm độ nhìn thấy**. Phải đo coverage và không coi sự im lặng đó là giảm nguy cơ.
+Fewer alerts after clients shift to QUIC/DoH often reflects **shrinking visibility**, not declining threats. Measure coverage explicitly.
 
-## 18. DDoS, brute-force và high-volume traffic
+## 18. DDoS, Brute Force, and High-Volume Traffic
 
-### 18.1. Volume lớn có hai cách nhìn
+### 18.1. Managing Volume Without Losing Situational Awareness
 
-Trong một DDoS burst, số packets/requests tăng nhanh. Mục tiêu SOC không phải gửi page cho mỗi packet, mà là xem:
+During DDoS floods, packet and request counters explode. SOC responders need visibility into:
 
-- Attack onset/end times.
-- Protocol, layer, source distribution, destination/port.
-- Impact lên service latency, 5xx, saturation và availability.
-- CDN/WAF/IPS mitigation action.
-- Rate/bot-score/ASN/geography context (không suy malicious chỉ từ địa lý).
-- Sự thay đổi pattern, hiệu quả mitigation và residual traffic.
+- Attack onset and end timestamps.
+- Layer, protocol, source spread, and target ports/VIPs.
+- Impact on latency, 5xx rates, saturation, and availability.
+- CDN/WAF/IPS mitigation verdicts.
+- Rate, bot scores, ASNs, and geo context (without conflating geography with guilt).
+- Attack shifts, mitigation effectiveness, and residual traffic hitting origin.
 
-Có thể giữ **một incident DDoS chính** cùng các episode con và timeline, không tạo hàng nghìn page. Nhưng nếu xuất hiện target mới (ví dụ management API) hoặc kết hợp credential attack, phải **escalate riêng**.
+Track **one master DDoS incident** with sub-episodes and timeline updates rather than thousands of individual pages—escalating separately if new targets (like management APIs) or credential attacks appear concurrently.
 
-### 18.2. Brute-force login/SSH
+### 18.2. Login and SSH Brute Force
 
-Đối với failed-authentication bursts:
+For auth-failure bursts:
 
-- Group theo source identity/IP scoped, target account/service, protocol và window.
-- Giữ số tài khoản, attempts và success events.
-- Không để 10.000 failed logins che **một successful login** sau chuỗi thất bại.
-- Phân biệt service account cấu hình sai mật khẩu và password spraying nhiều tài khoản.
-- Correlate MFA, IAM, VPN identity/EDR, không chỉ firewall TCP connection count.
+- Group by scoped source identity/IP, target account/service, protocol, and time window.
+- Record distinct targeted accounts, attempt counts, and successes.
+- Never allow 10,000 failed logins to bury **one subsequent successful login**.
+- Separate misconfigured service-account passwords from multi-account password spraying.
+- Correlate MFA, IAM, VPN sessions, and EDR rather than firewall TCP connection counts alone.
 
-Một rule “suppress 401 nếu đã có 100 lỗi” có thể che account takeover thành công nếu không có **success override**.
+A naive “suppress 401s after 100 failures” rule hides account takeover unless gated by a **success override**.
 
-### 18.3. Health check và retry storms
+### 18.3. Health Checks and Retry Storms
 
-Sau outage, clients retry ồ ạt tạo 5xx/timeouts:
+After outages, client retry waves trigger 5xx and timeout floods:
 
-- Nhóm theo **downstream service + release/incident time** khi có evidence.
-- Giữ separate view của unauthorized access, TLS trust issues và security attacks.
-- Dùng backoff/jitter ở clients để giảm chính traffic, không chỉ giảm alerts.
-- Bảo đảm observability của dependent services không bị mất.
-- Không đóng incident chỉ vì page count giảm khi proxy bị tắt.
+- Group around **downstream service + release/incident window** when backed by evidence.
+- Keep unauthorized access, TLS trust failures, and active exploit alerts isolated.
+- Enforce client backoff and jitter to stop the retry traffic itself, not just mute alerts.
+- Protect observability collectors of dependent services from overloading.
+- Never close incidents merely because proxy shutdowns dropped request logs.
 
-## 19. VPN/ZTNA, Wi-Fi và network access telemetry
+## 19. VPN/ZTNA, Wi-Fi, and Network Access Telemetry
 
-### 19.1. Lỗi xác thực lặp có thể là vận hành hoặc attack
+### 19.1. Repeated Auth Failures: Operational vs Attack
 
-Các nguồn:
+Common causes:
 
-- VPN client credential expired/cached password cũ.
-- MDM/device certificate rotation.
-- 802.1X/RADIUS/EAP-TLS failure do CA/trust thay đổi.
-- Captive portal/roaming mạng không dây.
-- MFA push fatigue/phishing.
-- Password spraying hoặc compromised account.
-- ZTNA posture stale và session renewal.
-- Wireless AP roaming, DHCP lease churn.
+- Expired cached VPN passwords.
+- MDM or device certificate rotations.
+- 802.1X/RADIUS/EAP-TLS breakage from CA/trust updates.
+- Wireless roaming and captive portal timeouts.
+- MFA push fatigue or phishing attempts.
+- Password spraying or compromised accounts.
+- Stale ZTNA posture checks and session renewals.
+- Access-point roaming and DHCP lease churn.
 
-Một rule chỉ “100 authentication failures” dễ phân loại sai. Cần **user/device identity, target, connection result, certificate reason, timing, nguồn mạng và successful follow-up**.
+A threshold like “100 authentication failures” misclassifies operational glitches. Inspect **user/device identity, target, failure code, certificate error, timing, network path, and subsequent successes**.
 
-### 19.2. Correlate đúng sự kiện
+### 19.2. Correlating Related Failures
 
 ```text
 09:00 Device certificate rotated
 09:01 500 Wi-Fi 802.1X errors, same EAP validation reason
-09:02 New devices mostly cannot connect
+09:02 Mostly newly provisioned devices failing to connect
 09:05 Certificate chain configuration rolled back
-09:06 Auth success rate returns
+09:06 Auth success rate recovers
 ```
 
-Có thể gom thành **một incident về PKI/Wi-Fi availability**, nhưng các attempt từ account lạ hoặc management zone khác vẫn cần nhìn riêng.
+Consolidate this as a **single PKI/Wi-Fi availability episode**, while inspecting attempts targeting unknown accounts or management zones separately.
 
-### 19.3. Không dùng danh tính giả
+### 19.3. Never Trust Spoofable Identifiers
 
-- MAC address có thể randomized/spoofed.
-- Một IP VPN có thể tái cấp cho người dùng khác.
-- SSID chỉ là network name, không phải verified client identity.
-- User-agent/header do client tự gửi không đủ.
-- Một RADIUS `Access-Reject` không chứng minh malicious attempt.
+- MAC addresses can be randomized or spoofed.
+- VPN IPs rotate among users across leases.
+- SSIDs are unauthenticated network strings, not verified identities.
+- Client-supplied User-Agent headers are trivially forged.
+- RADIUS `Access-Reject` alone never proves malicious intent.
 
-Chỉ suppress theo verified user/device/certificate/controller session và scope đã kiểm.
+Scope suppressions exclusively to verified users, certificates, device IDs, and controller sessions.
 
-## 20. Cloud và Kubernetes: event churn do kiến trúc động
+## 20. Cloud and Kubernetes: Dynamic Architectural Churn
 
-### 20.1. Vì sao cloud sinh nhiều tín hiệu tương tự?
+### 20.1. Why Dynamic Infrastructure Emits Heavy Noise
 
-- VM autoscaling và ephemeral IPs.
-- Nodes/pods bị recreate, rolling updates.
-- Service discovery và DNS names thay đổi.
-- Security group/NACL policy changes.
-- Container image pulls, registry redirects và cloud metadata access.
-- Load balancer health checks.
-- Cross-AZ/region failover.
-- Kubernetes NetworkPolicy/CNI updates.
-- Egress gateway/SNAT khiến source attribution khác.
-- Managed services sinh log theo aggregation period.
+- VM autoscaling and ephemeral IPs.
+- Frequent Pod restarts and rolling updates.
+- Dynamic service discovery and internal DNS churn.
+- Security group, NACL, and route updates.
+- Image pulls, registry redirects, and instance metadata queries.
+- Load-balancer health checks.
+- Cross-AZ and regional failovers.
+- Kubernetes NetworkPolicy and CNI upgrades.
+- Egress gateways and node SNAT obscuring client pods.
+- Cloud flow logs delivered in periodic aggregation windows.
 
-**Một mới-đích hay mới-IP sau deployment chưa chắc là security incident**, nhưng có thể là policy drift; cần xem change/IaC context và application owner.
+**A newly observed destination or IP after a deploy is not automatically an incident**, though it may indicate policy drift—verify via IaC/change context and app owners.
 
-### 20.2. Pod identity và thời gian tồn tại
+### 20.2. Pod Identity and Lifespan
 
-Ví dụ:
+Example:
 
 ```text
 Pod name: payments-7f9d5d-a1b2c
-Pod UID:  0a1b2c... (chỉ ví dụ)
+Pod UID:  0a1b2c... (illustrative only)
 Namespace: billing
 Owner: Deployment/payments
 ServiceAccount: payments-sa
@@ -952,49 +954,49 @@ Node: node-03
 Pod IP: 10.42.3.18
 ```
 
-Khi Pod restart hoặc reschedule, IP/UID có thể đổi. Với một network incident, nên giữ cả:
+Restarts and reschedules rotate names, UIDs, and IPs. Preserve:
 
-- Pod UID cho event cụ thể.
-- Stable controller/workload identity nếu verified.
-- Namespace, cluster/tenant, owner và service account.
-- Time-bound Pod-IP mapping.
-- CNI policy decision và flow path.
+- Exact Pod UID for the specific event.
+- Verified controller/workload identity.
+- Namespace, cluster/tenant, owner, and service account.
+- Time-bounded Pod-to-IP history.
+- CNI policy decisions and datapaths.
 
-**Một ServiceAccount name không là khóa toàn cluster**; phải xét namespace/cluster và credential verification nếu dùng làm identity chính.
+**ServiceAccount names are not globally unique across clusters or namespaces**; scope by namespace/cluster and verify token binding.
 
-### 20.3. Kubernetes NetworkPolicy và IDS
+### 20.3. Kubernetes NetworkPolicy and IDS
 
-Một policy egress/ingress có thể khiến nhiều `deny` events. Cần xác minh:
+Strict ingress/egress policies naturally emit `deny` logs. Verify that:
 
-- CNI đang enforce, policies match đúng Pods.
-- Standard NetworkPolicy là additive allow, không có native FQDN/app identity selector.
-- HostNetwork traffic được xử lý khác ở nhiều CNI.
-- DNS/CoreDNS/NodeLocal DNS path có thể khác pod-to-pod.
-- Namespace mới có label khác khiến policy deny.
-- App rollout làm thay destination port.
-- Flow logs post-NAT có đủ source attribution không.
+- The active CNI enforces NetworkPolicies on target Pods.
+- Standard NetworkPolicies are additive allowlists lacking native FQDN selectors.
+- `hostNetwork` traffic often follows separate host enforcement paths.
+- DNS/CoreDNS/NodeLocal DNSCache flows differ from Pod-to-Pod paths.
+- Newly labeled namespaces do not break selector matches silently.
+- Rolling updates did not shift listening ports.
+- Post-NAT flow logs still link back to originating Pods.
 
-Không “giảm nhiễu” bằng cách tạo `allow all egress` để firewall ngừng ghi denies. Sửa đúng dependency và policy, hoặc group denied episodes.
+Never “quiet noise” by switching policies to `allow all egress`. Fix broken dependencies and policy selectors, or aggregate repeated denies cleanly.
 
-### 20.4. Threat context không mất giá trị vì workload ephemeral
+### 20.4. Ephemeral Workloads Retain Real Risk
 
-Một container vừa được deploy có thể tạo bất thường **outbound tới Internet**. Đừng suppress mọi traffic của Pods mới chỉ vì cluster có autoscaling. Thêm deployment revision/approved destination context, vẫn giữ critical alerts về C2, secrets access, lateral movement và exfiltration.
+Newly spun-up containers can establish **unauthorized external C2 or exfiltration channels**. Never blanket-suppress egress alerts on fresh Pods merely because autoscaling happens often. Enrich with deployment revisions and approved dependencies while keeping C2, secrets access, lateral movement, and exfil rules active.
 
-## 21. Pipeline reliability: retry, replay, late events và cardinality
+## 21. Pipeline Reliability: Retries, Replays, Late Events, and Cardinality
 
-### 21.1. At-least-once delivery có thể tạo duplicate
+### 21.1. At-Least-Once Delivery Creates Duplicates
 
-Một queue/log forwarder đảm bảo gửi ít nhất một lần có thể phát lại bản ghi khi retry sau timeout. Nếu event có stable producer ID, có thể dùng key:
+Shippers offering at-least-once guarantees replay records after timeouts. Where producers emit monotonic immutable IDs, deduplicate by:
 
 ```text
 (sensor_id, immutable_event_id, producer_epoch)
 ```
 
-trong một retention window được kiểm soát. Nếu event ID được reset sau restart, cần producer epoch/sequence semantics phù hợp, không tự tin hai events ID giống là cùng record.
+inside a bounded retention window. If event IDs reset on sensor restarts, require `producer_epoch` or sequence numbers rather than assuming identical IDs mean duplicates.
 
-**Hash toàn JSON raw không chắc là khóa tốt**: timestamp ingest hoặc các trường annotation khác nhau có thể làm cùng event hash khác nhau; ngược lại các sự kiện thật có payload giống hệt nhau.
+**Hashing entire JSON strings is brittle**: ingestion timestamps or enrichment metadata differ across retries, while genuinely distinct packets can produce identical payload fields.
 
-### 21.2. Event-time vs processing-time
+### 21.2. Event-Time vs Processing-Time
 
 ```text
 Event A occurs:  10:00:00
@@ -1006,62 +1008,62 @@ C arrives SIEM: 10:00:05
 B arrives SIEM: 10:03:00 (collector retry)
 ```
 
-Nếu correlation chỉ dựa processing-time, B có thể bị group thành incident khác hoặc tạo chuỗi thời gian sai. Cần:
+Correlating on processing-time scrambles B into the wrong episode or out of causal sequence. Enforce:
 
-- Event timestamp validation/clock skew monitoring.
-- Bounded out-of-order allowance/watermarks.
-- Late-event update hoặc new evidence attachment policy.
-- Không để dữ liệu quá trễ tự thay đổi quyết định containment đã đóng.
-- Audit ai/tại sao case được reopen.
+- Event-timestamp validation and clock-skew monitoring.
+- Bounded out-of-order grace periods and watermarks.
+- Defined late-arrival handling for updating open cases or attaching evidence.
+- Rules preventing late backlogs from silently closing active containment decisions.
+- Audit logs whenever late events reopen closed cases.
 
-### 21.3. Tránh state vô hạn và cardinality explosion
+### 21.3. Avoiding Unbounded State and Cardinality Explosions
 
-Fingerprint theo `src_ip × dst_ip × dst_port × signature × user × hostname` có thể tạo hàng triệu keys dưới scan/DDoS. Cần:
+Fingerprinting `src_ip × dst_ip × dst_port × signature × user × hostname` creates millions of keys during scans or DDoS floods. Enforce:
 
-- TTL/state eviction và memory limits có metrics.
-- Cardinality limits theo nguồn/rule.
-- Aggregation ở levels phù hợp (source-to-target episode).
-- Giữ heavy hitters/unique counts trong phạm vi cho phép.
-- Backpressure và overflow fallback: **đưa overflow alert** thay vì drop im lặng.
-- Phân biệt “high volume because attack” với “pipeline cannot keep up”.
+- State TTLs, eviction policies, and memory-usage metrics.
+- Per-source and per-rule cardinality caps.
+- Aggregation at episode levels (source-to-target behavior).
+- Bounded memory structures for heavy hitters and distinct sets.
+- Backpressure and overflow alarms: **alert on overflow** rather than silently dropping events.
+- Separation between “attack flood volume” and “analytics pipeline overload.”
 
-### 21.4. Idempotent incident creation và SOAR
+### 21.4. Idempotent Case Creation and SOAR
 
-Khi một detector retry mở case, dùng **idempotency key** dựa trên stable episode identity để không tạo hàng chục tickets. Nhưng:
+When retries trigger duplicate webhook deliveries, bind **idempotency keys** to stable episode identities so only one case opens. Simultaneously ensure:
 
-- New severity escalation phải cập nhật case và page.
-- New distinct target có thể mở subcase hoặc episode khác.
-- Case closure/reopen có quy tắc rõ.
-- SOAR playbook phải kiểm authorization/asset criticality trước khi isolate.
-- Rate-limit notifications không được làm mất hành động containment được chấp thuận.
-- Cần log automation outcome và rollback khi case là false positive.
+- Rising severity escalates the existing case and fires new pages.
+- Distinct new targets split sub-cases or separate episodes appropriately.
+- Clear closure and reopen rules apply.
+- SOAR playbooks validate authorization and asset criticality before isolating workloads.
+- Notification throttling never drops approved containment triggers.
+- Failed or false-positive automations log full actions and rollback states.
 
-## 22. Bảng quyết định giảm nhiễu theo loại sự kiện
+## 22. Event-Class Noise Reduction Decision Table
 
-| Loại tín hiệu | Có thể giảm bằng | Không được bỏ |
+| Signal Type | Safe Noise Reduction | Never Discard |
 |---|---|---|
-| Firewall repeated deny same source/dest | Dedup window, count/time update | New target, allow transition, critical asset |
-| Approved scanner port scans | Scoped maintenance exception | Wrong scope/time, identity unverified |
-| IDS repeated blocked signatures | Attack-family grouping | Successful exploit indicator, IPS disabled |
-| DNS NXDOMAIN burst | Group by source/parent + unique count | DGA/tunneling behavior và EDR correlation |
-| Proxy TLS handshake errors after cert rollout | Correlate change event + service incident | Suspicious origin/cert mismatch nhóm khác |
-| VPN password failures | Group by user/device/realm/window | Success after failures, spraying cross-users |
-| DDoS L3/L7 requests | Episode + rate/impact dashboards | New target or mitigation failure |
-| Kubernetes Pod restart/IP churn | Stable workload context, UID for forensic | Unexpected egress, namespace identity shift |
-| Cloud flow logs replay | Producer-ID dedup, time validation | Distinct flows và changed actions |
-| EDR high-severity alerts | Case correlation | Independent critical compromises |
-| SIEM alert for missing logs | Group health incident by sensor family | Each newly uncovered critical zone |
-| DLP restricted export | Case grouping with evidence | Fresh file/tenant/recipient, successful export |
+| Repeated firewall denies (same source/dest) | Episode dedup window keeping counts/times | New destinations, allow transitions, critical targets |
+| Approved vulnerability scanner probes | Scoped maintenance exception | Out-of-scope targets/times, unverified identity |
+| Repeated blocked IDS signatures | Attack-family episode grouping | Post-exploit signs, disabled IPS enforcement |
+| DNS NXDOMAIN bursts | Group by source/parent + unique counts | DGA/tunneling patterns and EDR correlations |
+| Proxy TLS errors post-cert rollout | Correlate with change record + service degradation case | Unrelated high-risk domains or mismatch clusters |
+| VPN auth failures | Group by user/device/realm/window | Success after burst, multi-user password spraying |
+| DDoS L3/L7 floods | Master incident + rate/impact dashboards | Pivots to management APIs or mitigation failures |
+| Kubernetes Pod restarts/IP churn | Stable workload owner + forensic Pod UID | Unapproved egress, cross-namespace identity shifts |
+| Cloud flow log replays | Producer-ID dedup + time validation | Distinct flows or verdict changes |
+| EDR high-severity alerts | Multi-signal case correlation | Independent critical compromises |
+| SIEM missing-log alerts | Group pipeline health by sensor family | Newly blind critical security zones |
+| DLP restricted exports | Evidence-backed case grouping | Fresh files/tenants/recipients, successful transfers |
 
-**Một rule có thể dùng nhiều kỹ thuật:** record dedup, behavior correlation, asset-aware severity và notification cooldown, nhưng không mặc định suppress toàn bộ.
+**A single rule often blends techniques:** record dedup, behavioral correlation, criticality weighting, and notification cooldowns—without blanket-muting whole controls.
 
-## 23. Pseudocode policy-as-code có guardrails
+## 23. Guardrailed Policy-as-Code Pseudocode
 
-### 23.1. Mẫu chính sách ý định
+### 23.1. Declarative Policy Intent Example
 
 ```yaml
-# PSEUDOCODE ONLY — không phải rule syntax của Sigma, Suricata,
-# Splunk, Elastic, Sentinel hay SOAR engine cụ thể.
+# PSEUDOCODE ONLY — not native rule syntax for Sigma, Suricata,
+# Splunk, Elastic, Sentinel, or any specific SOAR engine.
 policy_id: network-alert-noise-v1
 owner: detection-engineering
 default_behavior:
@@ -1117,28 +1119,28 @@ safety:
   rollback_on_coverage_loss: true
 ```
 
-Các khóa trên là **mô tả ý định**. Để dùng thực tế, phải dịch sang engine tương ứng, xác nhận tính năng, state handling, user access, retention và policy version.
+These keys express **design intent**. Implementing them requires translating into your target engine's native syntax, state semantics, RBAC, retention, and versioning.
 
-### 23.2. Chính sách là một artifact cần review
+### 23.2. Policies Are Reviewable Engineering Artifacts
 
-Một pull request tuning nên kèm:
+Every tuning pull request should document:
 
-- Rule ID, intent, code owner và target environments.
-- Trước/sau: số alerts, episodes, pages, triage hours.
-- Có hay không thay đổi khả năng **prevent** nếu engine là IPS.
-- Corpus replay: labeled TP/FP, edge cases, critical tests.
-- Sensor coverage/lag không đổi hoặc đã giải thích.
-- Thời hạn/owner cho suppression mới.
-- Plan rollout, rollback và monitoring thresholds.
-- Tác động riêng tư khi enrichment thêm user/process context.
+- Rule ID, detection intent, owner, and target environments.
+- Before/after metrics: raw matches, episodes, pages, and triage hours.
+- Any effect on **preventive blocking** when IPS rules change.
+- Corpus replay results across labeled TPs, FPs, edge cases, and critical tests.
+- Proof that sensor coverage and lag stayed healthy.
+- Explicit owner and expiration TTL for any suppression.
+- Canary rollout plan, rollback steps, and safety thresholds.
+- Privacy impact whenever enrichment adds user or process fields.
 
-Không coi “giảm 80% alert volume” là đủ để merge một rule suppress critical evidence.
+Never approve a tuning PR solely on “80% fewer alerts” if critical detection coverage dropped.
 
-## 24. Đo hiệu quả giảm nhiễu mà không đánh mất phát hiện
+## 24. Measuring Noise Reduction Without Losing Detection
 
-### 24.1. Precision và recall
+### 24.1. Precision and Recall
 
-Với tập đánh giá có ground truth về **đúng đơn vị** (ví dụ detection episodes, không trộn với individual packets):
+On a ground-truth evaluation dataset sharing the **same unit of analysis** (e.g., detection episodes rather than raw packets):
 
 \[
 \operatorname{Precision} = \frac{TP}{TP + FP}
@@ -1157,94 +1159,94 @@ F_1 = 2\cdot\frac{\operatorname{Precision}\cdot\operatorname{Recall}}
 {\operatorname{Precision}+\operatorname{Recall}}
 \]
 
-Nếu mẫu số bằng 0 thì tỷ số **không được xác định** trong tập đo đó, không tự đặt bằng 100%.
+Whenever a denominator equals 0, report the ratio as **undefined** for that sample rather than faking 100%.
 
-**Recall khó đo** vì cần biết sự cố thật mà detector **bỏ sót**; không thể lấy toàn bộ alerts làm ground truth để kết luận “FN=0”. Cần incident retrospectives, purple-team tests được phép, labeled corpus và kiểm source coverage.
+**Recall is difficult to measure** because you must know real incidents the detector **missed**; alert logs alone cannot tell you `FN=0`. Combine incident retrospectives, authorized purple-team exercises, labeled test corpora, and sensor-coverage audits.
 
-### 24.2. Ví dụ so sánh trước/sau
+### 24.2. Before/After Comparison Example
 
-| Chỉ số trên cùng tập 1.000 episodes có nhãn | Trước tuning | Sau tuning |
+| Metric on Same 1,000 Labeled Episodes | Before Tuning | After Tuning |
 |---|---:|---:|
 | Malicious episodes (ground truth) | 40 | 40 |
-| TP được phát hiện | 36 | 35 |
-| FN bỏ sót | 4 | 5 |
+| Detected TPs | 36 | 35 |
+| Missed FNs | 4 | 5 |
 | Benign episodes | 960 | 960 |
-| FP bị báo | 144 | 45 |
-| TN | 816 | 915 |
-| Alerts TP+FP | 180 | 80 |
-| Precision | 20% | 43,75% |
-| Recall | 90% | 87,5% |
+| False Positive alerts | 144 | 45 |
+| TNs | 816 | 915 |
+| Total Alerts (TP+FP) | 180 | 80 |
+| Precision | 20% | 43.75% |
+| Recall | 90% | 87.5% |
 
-Bảng là **ví dụ toán học**. Precision tăng nhưng recall giảm một chút: cần xem **một episode mới bị bỏ sót thuộc loại nào**. Nếu là ransomware lateral movement/production exfil, thay đổi có thể không chấp nhận dù giảm nhiều noise.
+Numbers are **strictly mathematical illustrations**. Precision more than doubled while recall dipped slightly—so inspect **which single episode was newly missed**. If that FN was ransomware lateral movement or production data theft, the trade is unacceptable regardless of noise savings.
 
-### 24.3. Alert volume reduction khác detection improvement
+### 24.3. Alert Volume Reduction vs Detection Improvement
 
-Nếu 10.000 raw alerts được gom thành 300 episodes mà không thay detector matching, thì đây chủ yếu là **notification/case management improvement**, không phải thay recall/precision của detector gốc một cách thần kỳ.
+Compressing 10,000 raw alerts into 300 episodes without altering matching logic improves **notification and case ergonomics**, not the base rule's underlying precision or recall.
 
-Báo riêng:
+Report separately:
 
 - Raw detection matches.
 - Deduplicated episodes.
 - Cases opened.
 - Pages delivered.
-- Cases validated true malicious/benign.
-- Suppressed notification count by rule.
-- Escalation overrides.
-- Confirmed detections missed.
-- Sensor/pipeline health.
+- Confirmed malicious vs benign dispositions.
+- Suppressed notifications by rule.
+- Critical escalation overrides.
+- Known missed detections.
+- Sensor and pipeline health.
 
-### 24.4. MTTD, MTTA, MTTR và backlog
+### 24.4. MTTD, MTTA, MTTR, and Backlog
 
-- **MTTD (Mean Time To Detect):** thời gian từ điểm khởi đầu được định nghĩa đến khi phát hiện; cần biết ground-truth start time, không suy chỉ từ alert_time.
-- **MTTA (Mean Time To Acknowledge):** từ alert/page đến khi người chịu trách nhiệm xác nhận.
-- **MTTR:** tùy tổ chức có thể nghĩa *Mean Time To Respond/Resolve/Remediate*; phải ghi định nghĩa dùng.
-- **Triage effort:** thời gian thực/analyst xử lý một case/episode.
-- **Backlog aging:** số cases chờ quá SLA và tuổi phân bố.
-- **Noise rate:** tỷ lệ pages không yêu cầu hành động mới hoặc nhóm trùng, với định nghĩa rõ.
+- **MTTD (Mean Time To Detect):** elapsed time from true incident onset to detection; demands ground-truth start time, not alert timestamp alone.
+- **MTTA (Mean Time To Acknowledge):** page/alert dispatch to responder acknowledgement.
+- **MTTR:** explicitly state whether defined as *Respond*, *Resolve*, or *Remediate*.
+- **Triage effort:** actual analyst minutes spent per case/episode.
+- **Backlog aging:** cases breaching SLA and their age distribution.
+- **Noise rate:** share of pages requiring zero new action or representing duplicate episodes, clearly defined.
 
-Các giá trị trung bình có thể che tail latency; báo thêm p50/p90/p95 và cohort theo severity nếu phù hợp.
+Averages obscure long tails; publish p50/p90/p95 broken down by severity tier.
 
-### 24.5. Guardrail metrics tối thiểu
+### 24.5. Minimum Guardrail Metrics
 
-1. Critical TP recall và high-impact scenario coverage không giảm dưới tiêu chí duyệt.
-2. Sensor heartbeat, traffic coverage, parser success và backlog ổn.
-3. Noisy rule giảm pages nhưng **raw count/case evidence** còn.
-4. Không có suppressions vô thời hạn hoặc missing owner.
-5. Những new targets/severity increases vẫn tạo escalation.
-6. False-negative findings được review và khắc phục.
-7. SOC time-to-triage và acknowledgement cải thiện.
-8. Application availability không bị ảnh hưởng do policy prevent thay đổi ngoài dự kiến.
+1. Critical TP recall and high-impact scenario coverage stay at or above approved bars.
+2. Sensor heartbeats, traffic coverage, parser health, and pipeline queues stay green.
+3. Noisy rules send fewer pages while retaining **raw counts and case evidence**.
+4. Zero permanent suppressions and zero ownerless rules.
+5. Fresh targets or rising severities still escalate properly.
+6. Discovered false negatives generate root-cause remediation.
+7. SOC time-to-triage and MTTA visibly improve.
+8. Application availability suffers zero unintended preventive-block regressions.
 
-## 25. Lab Python ngoại tuyến: record dedup, episode grouping và critical override
+## 25. Offline Python Lab: Record Dedup, Episode Grouping, and Critical Override
 
-### 25.1. Đề bài
+### 25.1. Exercise Design
 
-Trong lab này, các sự kiện là dữ liệu **giả lập trong bộ nhớ**. Không đọc PCAP, không gọi API, không mở socket, không query DNS, không thay rule SIEM/IDS/IPS/firewall và **không chạy mã trong bước tạo tài liệu**.
+In this lab, all events are **synthetic in-memory records**. No PCAPs are read, no APIs called, no sockets opened, no DNS queried, no SIEM/IDS/IPS/firewall rules modified, and **no execution occurs while authoring documentation**.
 
-Ta mô phỏng ba điều kiện:
+We model key behaviors:
 
-1. Một log forwarder gửi cùng record ID hai lần: chỉ **một** event gốc được tính.
-2. Một episode firewall deny có nhiều events: tạo một nhóm và tăng count, không page liên tục.
-3. Khi xuất hiện một **critical asset, EDR incident hoặc severity critical** trong episode: phát **PAGE** lần đầu, dù nhóm đang ở cooldown hoặc sự kiện phát sinh từ scanner được phê duyệt.
-4. Approved scanner trong **đúng scope** không page khi chỉ scan bình thường; vượt scope với severity cao sẽ page.
-5. Một destination mới hoặc trạng thái action đổi từ deny sang allow: tạo episode độc lập.
-6. Một cửa sổ thời gian khác: tạo episode mới để tránh gom vô hạn.
-7. Không dùng `source IP` chung sau NAT làm identity cho mọi nguồn trong hệ production: code ở đây giả định nguồn đã được chuẩn hóa đủ.
+1. A log forwarder replays an identical `(sensor_id, event_id)`: count it **once**.
+2. Repeated firewall denies inside one episode aggregate count and update timestamps without paging repeatedly.
+3. When a **critical asset, active EDR incident, or critical severity** hits an episode: emit **PAGE_ESCALATION** immediately, overriding cooldowns or scanner exemptions.
+4. Authorized scanners strictly **inside approved scope** suppress per-port paging; stepping out of scope with high severity triggers paging.
+5. Shifting destinations or deny→allow transitions split into separate episodes.
+6. Stepping into a fresh time window starts a fresh episode rather than merging forever.
+7. Never use shared post-NAT `source IP` blindly in production; this toy script assumes normalized verified identities.
 
-### 25.2. Dữ liệu và code
+### 25.2. Data and Code
 
 ```python
 from dataclasses import dataclass
 from typing import Dict, FrozenSet, Tuple
 
-WINDOW_SECONDS = 300  # Ví dụ: tumbling window 5 phút
+WINDOW_SECONDS = 300  # Example: 5-minute tumbling window
 
 
 @dataclass(frozen=True)
 class NetworkEvent:
     sensor_id: str
     event_id: str
-    event_time: int  # Giây, chuẩn hóa từ event timestamp
+    event_time: int  # Seconds normalized from event timestamp
     environment: str
     family: str
     source: str
@@ -1267,8 +1269,8 @@ class NoiseReducer:
 
     @staticmethod
     def episode_key(e: NetworkEvent):
-        # Scanner episode gom nhiều ports, nhưng giữ tập ports
-        # trong evidence; firewall-deny vẫn tách theo destination port.
+        # Scanner episodes group multiple ports while keeping the port set
+        # in evidence; firewall denies remain partitioned by destination port.
         port_key = None if e.family == "scan" else e.port
         source_key = (
             e.source if e.source_verified
@@ -1286,8 +1288,8 @@ class NoiseReducer:
         )
 
     def ingest(self, e: NetworkEvent):
-        # Record duplicate: chỉ khi sensor_id + event_id là
-        # cặp định danh duy nhất theo hợp đồng producer.
+        # Record duplicate: valid only when sensor_id + event_id form
+        # a unique pair per producer contract.
         record_key = (e.sensor_id, e.event_id)
         if record_key in self.seen_record_ids:
             return "RECORD_DUPLICATE", None
@@ -1432,307 +1434,307 @@ assert sum(
 ) == 11
 ```
 
-### 25.3. Kết quả kỳ vọng
+### 25.3. Expected Outcome
 
-**12 tình huống**, với 11 record IDs duy nhất sau khi bỏ một duplicate, sẽ tạo **5 episodes**:
+Across **12 cases** representing 11 unique record IDs after dropping one duplicate, the logic produces **5 episodes**:
 
-- Episode firewall denies ban đầu gom 4 events và page khi critical context xuất hiện.
-- Episode scanner gom 4 events thuộc cùng nguồn và đích, có evidence về nhiều ports; vượt scope gây page.
-- Destination mới tạo một episode riêng.
-- Cửa sổ thời gian khác tạo một episode riêng.
-- Chuyển sang action=`allow` tạo một episode riêng và page do severity=high.
+- Initial firewall denies group 4 events and trigger paging once critical context appears.
+- Scanner events group 4 probes sharing source/destination while retaining ports in evidence, paging on the out-of-scope call.
+- A new destination opens its own episode.
+- A new fixed time window opens its own episode.
+- Shifting to `action=allow` opens a separate episode and pages due to high severity.
 
-**Lưu ý:** Mã chỉ minh họa logic. Nó chưa được chạy trong quy trình tạo bài; “kỳ vọng” không phải báo cáo test thực thi.
+**Note:** Code illustrates design logic only. It has not been executed during documentation authoring; “expected” does not represent live test execution output.
 
-### 25.4. Giới hạn phải được thiết kế thêm cho hệ production
+### 25.4. Production Engineering Gaps Still Needed
 
-- `seen_record_ids` là set không có TTL, cần storage/eviction và restart persistence.
-- `event_id` phải có hợp đồng duy nhất; nhiều producer có thể reset IDs.
-- `episode_key` dùng **fixed tumbling windows**, có thể tách hoạt động ở mép cửa sổ.
-- Không có watermark và xử lý out-of-order event-time thật.
-- `critical_asset` và `edr_active_incident` được tin như dữ liệu synthetic; thực tế cần provenance và freshness.
-- Approved scanner scope phải xét network targets/ports/ticket/time, không chỉ boolean.
-- State dict không có cardinality limit, backpressure và incident lifecycle.
-- Không có confirmed exploit, DLP, IAM, flow/session correlation hoặc asset graph.
-- `source` là tên logic; production cần verified workload/device identity và NAT/lease mapping theo thời gian.
-- Nếu một critical event mới xuất hiện **sau khi** một episode đã page, hệ thống thật vẫn cần **escalation update** phù hợp, không chỉ chặn duplicate page; lab giữ một lần page/episode để giản lược.
-- Không có con đường publish/correlation tới SIEM/SOAR/PEP; không có thay đổi mạng thật.
+- `seen_record_ids` lacks TTL eviction and durable restart persistence.
+- `event_id` requires monotonic uniqueness guarantees across producer restarts.
+- `episode_key` uses **fixed tumbling windows**, splitting activity crossing boundaries.
+- Lacks true event-time watermarks and out-of-order handling.
+- Trusts `critical_asset` and `edr_active_incident` flags directly instead of checking provenance and freshness.
+- Real scanner scope validation checks target CIDRs, ports, tickets, and UTC intervals rather than booleans.
+- In-memory state lacks cardinality caps, backpressure handling, and full incident lifecycles.
+- Lacks exploit confirmation, DLP, IAM, session correlation, and asset dependency graphs.
+- `source` uses a flat string; production needs verified workload/device identity and historical NAT/lease mapping.
+- When a fresh critical condition emerges **after** an earlier page, production needs **escalation updates** rather than limiting an episode to a single lifetime page.
+- Connects to no live SIEM/SOAR/PEP endpoints and alters no live infrastructure.
 
-**Không dùng code lab như engine SOC production hoặc công cụ chặn traffic.** Đây là mô hình để hiểu key/window và guardrails.
+**Never use lab snippets as production SOC engines or traffic blockers.** Use them solely to explore grouping keys, windows, and safety guardrails.
 
-### 25.5. Bài tập mở rộng
+### 25.5. Extension Exercises
 
-1. Đổi tumbling window sang session episode timeout với max duration.
-2. Thêm late events/watermark và test event_time đến sai thứ tự.
-3. Lưu `severity_max` và phát escalation **mỗi khi mức nguy cơ tăng**, không chỉ lần page đầu.
-4. Thêm source device + Pod UID + cluster/tenant ID để chống collision.
-5. Thêm approved scanner scopes theo port/CIDR/UTC interval.
-6. Thêm suppression TTL có owner và signed change context.
-7. Thêm log store/retention, giữ event IDs cho forensic.
-8. Thêm sensor heartbeat và alert khi ingestion đột ngột bằng 0.
-9. Thêm checksum/sequence để phân biệt retry và events có payload giống nhau.
-10. Thêm synthetic DNS NXDOMAIN bursts và distinct QNAME count.
-11. Thêm true positives/false positives labeled corpus và tính precision/recall.
-12. Thêm correlation nhiều source sensors với confidence levels.
-13. Thêm alert when source identity unverified nhưng destination critical.
-14. Thêm IPv6 routes và phân biệt IPv4-mapped addresses.
-15. Thêm rate-limit có overflow alarm thay vì silent drop.
-16. Thêm idempotency key cho SOAR containment và case creation.
-17. Thêm privacy redaction cho user/token/URL query.
-18. Thêm two-phase canary rollout và automated rollback triggers.
+1. Convert tumbling windows into inactivity-timed session episodes with max duration bounds.
+2. Add late-arrival watermarks and test out-of-order `event_time` delivery.
+3. Track `severity_max` and emit escalation alerts **whenever severity rises**, not only on the first page.
+4. Add device ID + Pod UID + cluster/tenant ID to eliminate key collisions.
+5. Enforce approved scanner scopes across ports, CIDRs, and UTC intervals.
+6. Add suppression TTLs backed by owner and signed change context.
+7. Persist raw event references in an evidence store with retention controls.
+8. Add sensor heartbeats alerting when ingestion suddenly falls to zero.
+9. Handle sequence numbers/epochs to separate retries from identical-payload events.
+10. Add synthetic DNS NXDOMAIN bursts tracking unique QNAME counts.
+11. Score precision/recall over a labeled true-positive/false-positive corpus.
+12. Correlate overlapping sensors carrying explicit confidence ratings.
+13. Alert when unverified source identities target critical assets.
+14. Support IPv6 routes and normalize IPv4-mapped addresses cleanly.
+15. Add bounded state eviction with overflow alarms instead of silent drops.
+16. Enforce idempotency keys across SOAR containment and case creation.
+17. Apply redaction removing user tokens and URL query secrets.
+18. Simulate two-phase canary rollouts with automated coverage-loss rollbacks.
 
-## 26. Ma trận nghiệm thu giảm nhiễu end-to-end
+## 26. End-to-End Noise Reduction Acceptance Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| T01 | Một raw log được gửi 2 lần với cùng immutable event ID | Record dedup, count 1 |
-| T02 | Hai events khác ID nhưng cùng payload | Không vội xóa record thật |
-| T03 | Một nguồn gửi 900 firewall denies/5 phút tới cùng đích | Một episode, count/time đầy đủ |
-| T04 | Cùng source/target nhưng TCP deny và allow | Tách episodes/action |
-| T05 | Source khác chung NAT IP | Không merge nếu verified identity khác |
-| T06 | Pod thay IP sau restart | Giữ UID mapping và stable workload context |
-| T07 | Hai clusters có private IP trùng | Include cluster/VPC/tenant |
-| T08 | IPv4 và IPv6 cùng hostname | Không làm mất address-family path |
-| T09 | IDS 3 signatures cùng packet/flow | Correlate thành case nhưng giữ signatures |
-| T10 | IDS signature báo alert-only | Không suy traffic bị blocked |
-| T11 | IPS báo drop, EDR confirmed compromise | Escalate theo incident context |
-| T12 | Sensor IPS packet drop tăng, alerts giảm | Trigger telemetry health alarm |
-| T13 | SIEM parser đổi schema làm thiếu dst_port | Alert parser failure và ngăn bogus grouping |
-| T14 | Log forwarder retry/replay backlog | Producer-ID dedup và audit lag |
-| T15 | Event arrive trễ 3 phút | Watermark/late-event handling đúng |
-| T16 | Event_time tương lai do clock skew | Quarantine/review timestamp, không silent ignore |
-| T17 | Collector backlog tăng, events im lặng | Health/latency alarm |
-| T18 | Service mới deploy tạo DNS queries lặp | Change-aware baseline, vẫn giữ new egress risks |
-| T19 | DNS NXDOMAIN burst do config lỗi | Aggregate, owner correction |
-| T20 | DNS NXDOMAIN burst cùng EDR DGA alert | Escalate suspicious activity |
-| T21 | First-seen domain nhưng no connection | Không gán data transfer |
-| T22 | DoH làm DNS resolver không thấy query | Coverage flag, không claim no activity |
-| T23 | QUIC/UDP traffic không trong TCP proxy logs | Coverage parity và alert sensor gap |
-| T24 | IPv6 direct path ngoài firewall | Critical blind spot review |
-| T25 | Approved vuln scanner trong ticket scope | Group, không page trùng |
-| T26 | Scanner cùng identity ngoài ticket window | Không suppress |
-| T27 | Scanner dùng wrong destination subnet | Không suppress |
-| T28 | Scanner đúng source nhưng source identity chưa verified | Không trust exception |
-| T29 | Scanner phát C2 indicator high confidence | Hard override/page |
-| T30 | Scanner trong scope gửi restricted file trái mục đích | DLP/egress alert vẫn hoạt động |
-| T31 | Maintenance ticket hết hạn | Suppression tự ngừng |
-| T32 | Một exception không có owner | Reject/fail review |
-| T33 | Suppression file cấu hình được nhưng chưa deploy | Không tuyên bố effective |
-| T34 | Policy update chưa đến một SIEM replica | Detect drift |
-| T35 | Correlation với source IP NAT dùng chung | Low confidence, không auto-merge |
-| T36 | Cùng source mở đích production critical mới | New episode/escalation |
-| T37 | High severity mới trong cooldown | Critical override page |
-| T38 | Một incident đã acknowledged vẫn có repeated events | Update counts/evidence, không spam |
-| T39 | Một case đóng rồi hành vi tái diễn ngoài episode TTL | New case/reopen có trace |
-| T40 | DDoS tạo hàng triệu requests | Bounded state + aggregate, overflow alert |
-| T41 | DDoS chuyển target sang management API | Tách hoặc escalate |
-| T42 | Brute-force failed auth theo một user | Group, giữ count/time |
-| T43 | Một successful login sau failed bursts | Override/correlate takeover concern |
-| T44 | Password spraying tới nhiều users | Group đúng distribution, không nhầm một password loop |
-| T45 | VPN device certificate rotation lỗi | Maintenance context, PKI incident |
-| T46 | 802.1X auth failure từ device chưa đăng ký | Không suppress theo MAC đơn thuần |
-| T47 | Legitimate health checks tạo 5xx sau outage | Correlate vận hành, giữ app security alerts |
-| T48 | App backup upload lớn theo lịch | Không tự xem exfil |
-| T49 | DB upload large file tới unapproved SaaS | High-risk alert không bị suppress |
-| T50 | DLP sensitive export match nhưng proxy tunnel metadata-only | Không claim inspected clean |
-| T51 | Cloud flow logs sampling được tăng | Metrics ghi sampling/coverage change |
-| T52 | New AZ/region không bật logs | Coverage alert |
-| T53 | New Kubernetes namespace thay pod selectors | Detect policy/log coverage drift |
-| T54 | Node image pull events không phải Pod egress | Attribution chính xác |
-| T55 | NDR sees one flow from two TAPs | Source-aware dedup, retain sensor evidence |
-| T56 | Threat feed IOC đã hết TTL | Review/refresh verdict |
-| T57 | Malicious domain dùng shared CDN IP | Không blanket-group/block unrelated traffic |
-| T58 | Raw alerts 10k → episodes 100 | Counts preserved, không claim traffic dropped |
-| T59 | Pages giảm nhưng critical recall giảm | Block tuning/rollback |
-| T60 | Pages giảm do sensor offline | Fail health gate |
-| T61 | Canaries trong replay still detected | Positive detection regression PASS |
-| T62 | Authorized scanner test không tạo page storm | Suppression scope PASS |
-| T63 | Bad actor dùng scanner-like behavior ngoài scope | Detection vẫn phát |
-| T64 | Rule version mới chỉ chạy staging | Không suy production coverage |
-| T65 | Correlation event_time bị lệch | Flag clock skew |
-| T66 | Multiple clients share same SaaS hostname | Không trộn user/session identity |
-| T67 | Quá nhiều unique fingerprint keys | Bounded memory, overflow alarm |
-| T68 | Partial enrichment timeout | Không auto-dismiss critical alert |
-| T69 | Raw log có bearer tokens/URL query | Redaction, restricted access |
-| T70 | Analyst marks benign rule | Feedback with evidence, not global ignore |
-| T71 | FP alert được khắc phục bằng parser fix | Replay corpus và regression |
-| T72 | TP but approved maintenance | Record benign TP label và exception scope |
-| T73 | False negative discovered via incident retrospective | Add regression case + report recall |
-| T74 | Precision denominator bằng 0 | Report undefined, không giả 100% |
-| T75 | Labeled dataset trước/sau khác population | Không claim precision comparison hợp lệ |
-| T76 | Pipeline ingest backlog trong DR | Health + late-event recovery |
-| T77 | SIEM outage và failover | Replayed records dedup, alerts không mất |
-| T78 | Page routing tới on-call nhóm sai | Owner/route test, escalation đúng |
-| T79 | SOAR retry tạo nhiều incident tickets | Idempotency bảo đảm một case |
-| T80 | SOAR isolation failed nhưng case marked closed | Enforcement/automation evidence kiểm |
-| T81 | One alert thuộc nhiều attack techniques | Preserve distinct signals và correlation |
-| T82 | Incident critical mới trong cùng IP/time | Không bị rule dedup quá thô che |
-| T83 | Firewall deny spike do app configuration | Chuyển operational ownership có evidence |
-| T84 | Firewall deny spike cùng EDR compromise | Security escalation |
-| T85 | Change window không đúng giờ UTC | Suppression không match |
-| T86 | Suppression record được duyệt nhưng thiếu expiry | Reject/timebox |
-| T87 | Tuning tăng latency detection vượt SLA | Rollback/review |
-| T88 | Rate-limit notification nhưng case updates bị mất | Fail audit/test |
-| T89 | Case severity theo impact và confidence | Reason codes/audit rõ |
-| T90 | Giảm noise xong, SOC triage time thực sự giảm | Measure with comparable cohort |
+| T01 | Identical raw log re-sent twice with same immutable ID | Record dedup; count remains 1 |
+| T02 | Two distinct IDs carrying identical payload fields | Do not silently drop real event |
+| T03 | 900 firewall denies from one host in 5 min to same target | Single episode preserving count and timestamps |
+| T04 | Same source/target mixes TCP deny and allow | Separate episodes per action |
+| T05 | Distinct sources share public NAT IP | Never merge when verified identities differ |
+| T06 | Pod IP rotates after restart | Retain UID mapping and stable workload context |
+| T07 | Two clusters overlap RFC1918 private IPs | Partition keys by cluster/VPC/tenant |
+| T08 | Dual-stack client connects over IPv4 and IPv6 | Preserve both address-family paths cleanly |
+| T09 | IDS fires 3 signatures on the same packet/flow | Correlate into one case retaining all signatures |
+| T10 | Alert-only IDS signature fires | Never infer traffic was blocked |
+| T11 | IPS drops packet while EDR confirms compromise | Escalate based on corroborated compromise |
+| T12 | IPS packet drops spike as alerts plunge | Trigger telemetry health alert |
+| T13 | SIEM parser update drops `dst_port` field | Alert parser breakage; halt erroneous grouping |
+| T14 | Forwarder replays backlog after disconnect | Producer-ID dedup + audit lag tracking |
+| T15 | Events arrive 3 minutes late | Handled accurately by watermark/late policy |
+| T16 | Clock skew places `event_time` in the future | Quarantine/flag timestamp rather than silent discard |
+| T17 | Collector queue backs up causing silence | Health/latency alert triggers |
+| T18 | Newly deployed service bursts DNS lookups | Change-aware baseline keeps unexpected egress checks |
+| T19 | DNS NXDOMAIN burst from config typo | Aggregated with owner remediation |
+| T20 | DNS NXDOMAIN burst paired with EDR DGA hit | Escalate suspicious compromise chain |
+| T21 | First-seen DNS domain with zero connections | Never claim data transfer occurred |
+| T22 | DoH hides lookups from enterprise DNS resolver | Flag coverage gap rather than assuming silence |
+| T23 | QUIC/UDP bypasses TCP proxy logs | Surface transport parity and sensor gap alert |
+| T24 | IPv6 route bypasses firewall | Escalate critical blind spot |
+| T25 | Authorized vulnerability scanner inside ticket window | Grouped without duplicate per-port paging |
+| T26 | Authorized scanner probes outside approved window | Suppress fails to match; alert fires |
+| T27 | Authorized scanner probes unapproved subnet | Suppress fails to match; alert fires |
+| T28 | Matching IP claims scanner role without verification | Untrusted identity; alert without suppression |
+| T29 | Scanner emits high-confidence C2 indicator | Critical override forces immediate page |
+| T30 | In-scope scanner transfers restricted files | DLP/egress rules fire normally |
+| T31 | Maintenance ticket expires | Suppression disables automatically |
+| T32 | Exception missing an owner | Rejected during policy review |
+| T33 | Suppression file merged but undeployed | Never claim effective suppression |
+| T34 | Policy update missed one SIEM replica | Config-drift check flags mismatch |
+| T35 | Shared NAT IP links two alerts | Marked low confidence; never auto-merged |
+| T36 | Host pivots to new critical production target | Opens new episode / escalates risk |
+| T37 | Fresh high-severity event lands inside cooldown | Critical override triggers page |
+| T38 | Acknowledged episode sees continuing events | Updates counters/evidence silently without spam |
+| T39 | Activity resumes after case closed and TTL lapsed | Reopens or creates linked fresh episode |
+| T40 | DDoS flood sends millions of requests | Bounded episode summary + overflow alarm |
+| T41 | DDoS shifts onto management API | Splits or escalates critical target |
+| T42 | Credential brute force against one account | Grouped preserving attempt count and duration |
+| T43 | Successful login follows failed-login burst | Success override escalates suspected takeover |
+| T44 | Password spraying hits many accounts slowly | Grouped across spread rather than per-account loop |
+| T45 | Broken VPN device certificate rotation | Contextualized as PKI maintenance incident |
+| T46 | 802.1X auth failures from unregistered devices | Never suppressed on MAC address alone |
+| T47 | Legitimate health probes spike 5xx after outage | Correlated operationally keeping security rules intact |
+| T48 | Scheduled large app backup upload | Tracked cleanly without exfiltration false alarm |
+| T49 | DB uploads big file to unapproved SaaS | High-risk alert overrides suppression |
+| T50 | DLP catches export while proxy only logs metadata | Never assert payload inspected clean |
+| T51 | Cloud flow log sampling rate altered | Metrics annotate sampling/coverage change |
+| T52 | New AZ/region lacks flow logs | Coverage-gap alert fires |
+| T53 | New Kubernetes namespace breaks pod selectors | Policy/logging drift alert triggers |
+| T54 | Node image pulls excluded from Pod egress blame | Accurate attribution separates node vs Pod |
+| T55 | NDR sees flow across two TAPs | Source-aware dedup retaining dual sensor context |
+| T56 | Threat feed IOC expires past TTL | Review/retire stale verdict |
+| T57 | Malicious domain resolves to shared CDN IP | Never blanket-block or merge unrelated tenants |
+| T58 | 10k raw alerts compressed into 100 episodes | Counts preserved without claiming traffic dropped |
+| T59 | Pages drop alongside critical recall drop | Block promotion and trigger rollback |
+| T60 | Pages drop because sensor went offline | Fail pipeline health gate |
+| T61 | Replay corpus still catches canary threats | Positive detection regression passes |
+| T62 | Authorized scan test creates no page storm | Scoped suppression passes |
+| T63 | Malicious test mimics scanner pattern out of scope | Detection triggers accurately |
+| T64 | Rule deployed only to staging | Never claim production protection |
+| T65 | Event timestamps exhibit severe clock skew | Flag clock anomaly cleanly |
+| T66 | Clients share common SaaS hostname | Preserve separate user/session attribution |
+| T67 | Attack spikes unique fingerprint cardinality | Bounded memory triggers overflow alarm |
+| T68 | Enrichment lookup partially times out | Never auto-dismiss critical alerts |
+| T69 | Raw logs carry bearer tokens / query secrets | Redacted and locked behind RBAC |
+| T70 | Analyst closes alert as benign | Structured feedback refined with evidence; no global disable |
+| T71 | FP fixed at parser layer | Verified via replay regression suite |
+| T72 | TP on approved maintenance | Tagged benign TP with documented exception scope |
+| T73 | Retrospective uncovers missed incident (FN) | Added to regression tests; recall recalculated |
+| T74 | Precision denominator hits 0 | Reported as undefined, not 100% |
+| T75 | Before/after datasets evaluate different cohorts | Invalid comparison flagged and rejected |
+| T76 | Pipeline backlog builds during DR failover | Health alert + ordered late recovery |
+| T77 | SIEM failover replays queued logs | Producer-ID dedup prevents duplicate floods |
+| T78 | Alert routes to wrong on-call rotation | Routing test catches and fixes escalation path |
+| T79 | Webhook retries trigger multiple SOAR runs | Idempotency keys ensure single case |
+| T80 | SOAR isolation fails while ticket marks closed | Enforcement verification gate catches mismatch |
+| T81 | One alert spans multiple ATT&CK techniques | Preserve distinct signals in unified correlation |
+| T82 | Critical incident starts on same IP/window | Coarse dedup prevented from swallowing new crisis |
+| T83 | App misconfig drives firewall deny surge | Handed to ops owner with supporting evidence |
+| T84 | Firewall denies align with EDR compromise | Security escalation triggered immediately |
+| T85 | Maintenance window logged in wrong timezone (non-UTC) | Suppression fails to match |
+| T86 | Approved suppression lacks expiry date | Rejected or timeboxed by policy linter |
+| T87 | Tuning spikes detection latency past SLA | Rollback / redesign triggered |
+| T88 | Notification rate-limit drops critical case updates | Fails verification audit |
+| T89 | Case severity reflects impact and confidence | Audited reason codes attached |
+| T90 | Post-tuning SOC triage workload drops genuinely | Verified over comparable cohorts |
 
-Ma trận **90 tình huống tham khảo**, cần chọn theo công nghệ và vùng mạng của tổ chức. Một trường hợp không áp dụng phải được ghi `N/A` với lý do; một lần timeout hoặc không có alert **không tự là PASS** khi sensor/đích có thể không hoạt động.
+This **90-case reference matrix** should be tailored to organizational stacks and network zones. Mark inapplicable items `N/A` with justification; silent timeouts never equal `PASS` when sensors or targets may be down.
 
-## 27. Runbook triage một quy tắc quá ồn
+## 27. Runbook: Triaging an Overly Noisy Rule
 
-### Giai đoạn A — Đừng vội tắt rule
+### Phase A — Do Not Disable the Rule Prematurely
 
-1. Xác định rule ID/version, sensor, source zones, severity và behavior intent.
-2. Kiểm telemetry health, parser/version changes và ingestion replay.
-3. Đo raw events, unique event IDs, episodes, pages, cases và severity distribution.
-4. Lấy tập mẫu có cơ sở: nhiều nguồn/khung giờ/tài sản, không chỉ một event.
-5. Gắn labels: FP, true-positive malicious, true-positive benign, duplicate, unknown.
-6. Đánh giá một số cases có rủi ro cao và những vùng chưa có visibility.
-7. Xác định impact nếu rule bị suppress hoàn toàn trong 24h.
-8. Ghi change ticket và detector owner, tham khảo SOC/network/app teams.
+1. Identify rule ID/version, sensors, source zones, severity, and detection intent.
+2. Check telemetry health, parser/schema changes, and ingestion replays.
+3. Measure raw events, unique event IDs, episodes, pages, cases, and severities.
+4. Inspect a grounded sample spanning sources, hours, and assets—not one anecdote.
+5. Label samples explicitly: FP, malicious TP, benign TP, duplicate, or unknown.
+6. Audit high-risk cases and potential visibility gaps.
+7. Estimate risk exposure if the rule went dark for 24 hours.
+8. Open a change ticket and consult detection owners, SOC, network, and app teams.
 
-### Giai đoạn B — Xác định root cause
+### Phase B — Fix the Root Cause
 
-9. Nếu duplicate ingestion, sửa producer ID/retry/state handling.
-10. Nếu parser bug, sửa mapping/timestamp/IP/port/action và regression tests.
-11. Nếu benign maintenance, thiết kế exception scoped/expiring.
-12. Nếu signature quá rộng, tune condition hoặc enrich context.
-13. Nếu alert trên mỗi packet, đổi notification sang episode/correlation.
-14. Nếu severity quá cao, tách impact/confidence và page routing.
-15. Nếu cloud/Kubernetes churn, thêm workload owner/deploy context.
-16. Nếu nguồn telemetry quá tải, scale/repair sensor và kiểm drops.
+9. Duplicate ingestion → fix producer IDs, retries, and shipper state.
+10. Parser errors → fix field/timestamp/IP/port/action mappings and add regression tests.
+11. Benign maintenance → build tightly scoped, expiring exceptions.
+12. Overbroad signatures → refine match criteria or require contextual enrichment.
+13. Per-packet alerting → move paging to episode/correlation layers.
+14. Inflated severity → decouple asset impact, evidence confidence, and routing.
+15. Cloud/Kubernetes churn → enrich with workload ownership and deploy context.
+16. Sensor overload → scale/repair sensors and eliminate packet drops.
 
-### Giai đoạn C — Validate và deploy
+### Phase C — Validate and Deploy
 
-17. Tạo historical replay dataset gồm verified threats, benign và edge cases.
-18. So precision/recall hoặc detection scenario coverage theo same population.
-19. Đặc biệt test critical override, new source/target, allow transition và cross-tenant boundaries.
-20. Giữ raw events, counts, first/last seen, sensor evidence và policy version.
-21. Apply canary/report-only đối với thay đổi detection trước khi production.
-22. Theo dõi alert/episode/page rates, MTTD, coverage và app SLO.
-23. Promote hoặc rollback theo rule cụ thể; không global suppression.
-24. Lưu quyết định, người duyệt, expiry và review date.
+17. Assemble historical replay datasets mixing verified threats, benign traffic, and edge cases.
+18. Compare precision, recall, and scenario coverage on identical populations.
+19. Verify critical overrides, new targets, allow transitions, and tenant isolation.
+20. Preserve raw events, counts, first/last seen, sensor refs, and policy versions.
+21. Roll out detection changes in shadow or canary mode prior to full promotion.
+22. Track alert/episode/page rates, MTTD, coverage, and application SLOs.
+23. Promote or roll back surgically per rule rather than blanket-suppressing alerts.
+24. Record decisions, approvers, expirations, and next review dates.
 
-### Giai đoạn D — Sau rollout
+### Phase D — Post-Rollout Verification
 
-25. Kiểm số events/cases thực tế chứ không chỉ chat notifications.
-26. Kiểm các known malicious test cases vẫn phát hiện.
-27. Kiểm telemetry lag/packet drops không tăng.
-28. Xem analyst triage feedback và examples mới.
-29. Hết maintenance, thu hồi exceptions và negative test.
-30. Đánh giá lại khi có major release, network architecture change hoặc threat pattern mới.
+25. Verify raw event/case counters directly rather than relying solely on quiet chat channels.
+26. Verify known malicious regression scenarios still fire cleanly.
+27. Confirm telemetry lag and packet drops did not rise.
+28. Review analyst triage feedback and newly emerging examples.
+29. Retire temporary maintenance exceptions on schedule and run negative tests.
+30. Re-evaluate after major software releases, network redesigns, or new threat techniques.
 
-**Không đóng vấn đề chỉ với câu “đã hết ồn”.** Cần chỉ ra đã sửa nguồn nhiễu nào và bằng chứng rằng khả năng phát hiện quan trọng vẫn còn.
+**Never close a tuning effort merely stating “it's quiet now.”** Document which noise source was fixed and present proof that core detections still fire.
 
-## 28. Runbook khi giảm nhiễu gây bỏ sót sự cố
+## 28. Runbook: When Noise Reduction Causes Missed Incidents
 
-### Giai đoạn A — Nhận diện khoảng mù
+### Phase A — Diagnose the Blind Spot
 
-1. Xác định incident hoặc threat scenario không được detector phát hiện.
-2. Kiểm timeline: event thật → sensor → ingest → parser → rule → grouping → routing → case.
-3. Xác định event bị **mất**, **không match**, **group sai**, **suppress sai** hay **page sai**.
-4. Ghi đúng thời điểm thay policy, change ticket và rollout region.
-5. Kiểm sensor heartbeat/coverage, packet drops, backlog và clock drift.
-6. Bảo toàn raw telemetry và case evidence theo retention/quyền.
+1. Identify the missed incident or threat scenario.
+2. Walk the entire pipeline timeline: real event → sensor → ingest → parser → rule → grouping → routing → case.
+3. Determine whether signals were **dropped**, **unmatched**, **mis-grouped**, **wrongly suppressed**, or **mis-routed**.
+4. Pinpoint exact policy change timestamps, tickets, and rollout regions.
+5. Audit sensor heartbeats, coverage, packet drops, ingestion backlogs, and clock skew.
+6. Preserve raw telemetry and case records under retention policies.
 
-### Giai đoạn B — Containment và rollback hẹp
+### Phase B — Surgical Containment and Rollback
 
-7. Khôi phục rule/policy hoặc vô hiệu hóa đúng exception gây blind spot.
-8. Không tắt tất cả tuning controls nếu chỉ một fingerprint sai.
-9. Với active security incident, theo SOC plan chặn/contain nguồn/đích bị ảnh hưởng.
-10. Kiểm active sessions và app/identity controls nếu policy thay đổi ở PEP.
-11. Phối hợp on-call và application owners khi rollback có rủi ro availability.
-12. Ghi rollback outcome, không chỉ PR merge.
+7. Restore the disabled rule/policy or revoke the exact over-broad exception causing the gap.
+8. Avoid reverting healthy tuning globally if only one fingerprint broke.
+9. If an active security incident is ongoing, contain affected sources/targets per SOC runbook.
+10. Verify active sessions and app/identity controls if PEP enforcement drifted.
+11. Coordinate with on-call and app owners when rolling back blocking policies risks availability.
+12. Verify live rollback effectiveness rather than assuming PR merges deployed everywhere.
 
-### Giai đoạn C — Regression và hậu kiểm
+### Phase C — Regression and Postmortem
 
-13. Viết test case mô phỏng missed scenario trên lab/recorded events được phép.
-14. Sửa key/grouping/threshold/rule logic có thể giải thích.
-15. Kiểm cả positive và negative scenario với same dataset.
-16. Xem FP giảm bao nhiêu so với detection loss và SLO impact.
-17. Rà những cases/campaigns khác bị cùng suppression ảnh hưởng.
-18. Kiểm multi-AZ/region sensor parity.
-19. Bổ sung alert for suppression overflow và telemetry health.
-20. Cập nhật playbook, owner và review interval.
+13. Add a test case reproducing the missed scenario over authorized lab/recorded logs.
+14. Fix grouping keys, windows, thresholds, or rule logic transparently.
+15. Verify both positive and negative tests against the identical corpus.
+16. Weigh false-positive impact against missed detections and SLO risks.
+17. Check whether other campaigns or cases were silently masked by the same suppression.
+18. Verify sensor parity across AZs and regions.
+19. Add alerts for suppression overflow and telemetry gaps.
+20. Update playbooks, rule ownership, and review cadences.
 
-**False negative thường không hiện ra trong dashboard alerts**. Incident retrospectives và detection validation là nguồn cần thiết để tìm những gì pipeline đã bỏ qua.
+**False negatives rarely announce themselves in alert queues.** Incident retrospectives and structured detection testing are essential to uncover silent blind spots.
 
-## 29. Dashboards và báo cáo cho SOC, Detection Engineering và Platform
+## 29. Dashboards and Reporting for SOC, Detection Engineering, and Platform Teams
 
-### 29.1. Dashboard cho ca trực
+### 29.1. Shift Responder Dashboard
 
-- Critical/high-priority open cases và thời gian chờ.
-- Active incidents với threat confidence/asset impact.
-- Top noisy rule families theo pages và episodes.
-- Rule recently tuned, exception sắp hết hạn.
-- Recent critical overrides trong cooldown windows.
-- Telemetry coverage/heartbeat và parser health warnings.
-- Case ownership, escalation SLA và next action.
+- Open critical/high cases and SLA wait timers.
+- Active incidents displaying threat confidence and asset impact.
+- Top noisy rule families by pages and episodes.
+- Recently tuned rules and expiring exceptions.
+- Recent critical escalation overrides inside cooldowns.
+- Sensor coverage/heartbeat and parser health alerts.
+- Case ownership, escalation SLAs, and next steps.
 
-### 29.2. Dashboard cho Detection Engineering
+### 29.2. Detection Engineering Dashboard
 
-- Raw matches → dedup records → episodes → pages theo rule/version.
-- Phân loại FP/benign TP/malicious TP/unknown qua labeled cases.
-- Precision/recall nơi có ground truth, test corpus coverage.
-- Alert counts theo environment, business service, source asset.
-- Distinct sources/targets và top cardinality patterns.
-- Suppression counts và expiry.
-- Replay/late-arrival/backpressure metrics.
-- Drift giữa SIEM rules/IDS signatures/production configurations.
+- Funnel from raw matches → deduped records → episodes → pages per rule/version.
+- Labeled verdicts split across FP, benign TP, malicious TP, and unknown.
+- Precision/recall where ground truth exists alongside test-corpus coverage.
+- Alert distribution by environment, business service, and asset tier.
+- Unique source/target counts and high-cardinality hotspots.
+- Suppression match volumes and approaching expirations.
+- Replay, late-arrival, and collector backpressure trends.
+- Drift checks comparing SIEM rules, IDS signatures, and production configs.
 
-### 29.3. Dashboard cho Network/Platform
+### 29.3. Network/Platform Dashboard
 
-- Firewall rule denies vs permitted traffic theo service.
-- Sensor packet drops, flow exporter health.
-- DNS resolver query success/latency và NXDOMAIN rate.
-- VPN/802.1X/PKI health anomalies và certificate-change correlation.
-- NAT/egress attribution gaps.
-- Cloud VPC/VNet/region coverage và CNI policy.
-- Proxy TLS failure, 407/502/504 rates, IPv4/IPv6/QUIC parity.
-- Network maintenance windows và high-impact alerts.
+- Firewall denies vs permitted traffic per service.
+- Sensor packet drops and flow exporter health.
+- DNS resolver latency, success rates, and NXDOMAIN spikes.
+- VPN/802.1X/PKI errors and certificate-rotation overlays.
+- NAT and egress attribution gaps.
+- Cloud VPC/VNet/region flow coverage and CNI enforcement health.
+- Proxy TLS errors, 407/502/504 rates, and IPv4/IPv6/QUIC parity.
+- Planned maintenance windows alongside high-impact infrastructure alerts.
 
-### 29.4. Tránh tối ưu nhầm KPI
+### 29.4. Avoiding Perverse KPIs
 
-Một dashboard chỉ khen nhóm có **ít alerts nhất** dễ khiến rule bị tắt hoặc severity bị hạ. Nên kết hợp:
+Rewarding teams purely for having the **fewest alerts** incentivizes silencing rules and downgrading severities. Measure instead:
 
-- SOC workload và triage efficiency.
-- **Detection effectiveness** và missed-scenario retrospectives.
-- Telemetry completeness.
-- Prevention policy outcomes khi có IPS/firewall.
-- Tác động người dùng/ứng dụng.
-- Phần việc thực tế đã giải quyết, không chỉ số trang paging.
+- SOC workload alongside triage efficiency.
+- **Detection effectiveness** and missed-scenario retrospectives.
+- End-to-end telemetry completeness.
+- Real preventive enforcement outcomes across IPS/firewalls.
+- Application and user availability impact.
+- Meaningful risk resolved, never raw page volume cut blindly.
 
-## 30. Quyền riêng tư, log integrity và chi phí thu thập
+## 30. Privacy, Log Integrity, and Collection Costs
 
-### 30.1. Không để noise reduction thành lý do bỏ audit
+### 30.1. Noise Reduction Must Not Destroy Auditability
 
-Raw network telemetry có thể chứa địa chỉ, usernames, URL paths/queries, DNS names, application identifiers và đôi khi payload. Cần:
+Raw network telemetry frequently contains IPs, usernames, URLs/query strings, DNS names, app identifiers, and occasional payloads. Enforce:
 
-- Data minimization theo mục tiêu điều tra.
-- Mask/redact secrets, bearer tokens, cookies, private keys và PII không cần.
-- RBAC, separation of duties và access audits trên log store.
-- Retention, encryption at rest/in transit và legal hold theo chính sách.
-- Không đưa raw private hostnames/URLs sang public enrichment service tùy tiện.
-- Đảm bảo aggregated episode vẫn có pointers/evidence IDs để forensic.
-- Giảm duplicate storage khi có bằng chứng, không xóa mọi bản ghi cùng payload.
+- Data minimization aligned to investigative objectives.
+- Masking/redaction of secrets, bearer tokens, cookies, private keys, and unnecessary PII.
+- Strict RBAC, separation of duties, and access audits on log stores.
+- Policy-backed retention, encryption at rest/in transit, and legal holds.
+- Prohibitions on sending internal hostnames/URLs to public enrichment APIs arbitrarily.
+- Forensic pointers linking summarized episodes cleanly back to immutable evidence.
+- Record deduplication eliminating waste without wiping unique payload-identical events.
 
-### 30.2. Chi phí và tính hiệu quả
+### 30.2. Balancing Cost and Detection Fidelity
 
-High-volume firewall/flow logs có thể rất đắt. Có thể tối ưu:
+High-volume firewall and flow logs get expensive quickly. Optimize safely via:
 
-- Lưu raw high-risk events lâu hơn lower-risk theo policy.
-- Batch/aggregate logs tại nguồn **nếu** vẫn giữ các thuộc tính cần detection.
-- Sampling có documented rate và kiểm impact tới rare-event detection.
-- Separate cold storage cho forensic, hot data cho triage.
-- Early quality validation để giảm event parser failures.
-- Tight field selection, không in full payload mặc định.
-- Sử dụng count/min/max/unique sets với bounded memory trong streaming.
+- Tiered retention keeping high-risk events hot longer than routine low-risk traffic.
+- Edge batching/aggregation **provided** required detection attributes stay intact.
+- Documented sampling rates paired with explicit rare-event sensitivity audits.
+- Separating cold forensic archives from hot triage indexes.
+- Early schema checks discarding malformed junk without blind drops.
+- Tight field allowlists rather than logging full request/packet payloads.
+- Bounded streaming sketches for min/max/count/distinct metrics.
 
-**Sampling không phải miễn phí về detection:** nếu một cuộc tấn công chỉ tạo vài events hiếm, sampling có thể bỏ qua chúng. Những critical sources thường cần mức fidelity khác.
+**Sampling carries a detection price:** sparse attacks emitting just a handful of packets can vanish below sample rates. High-value assets often demand unsampled fidelity.
 
-### 30.3. Giữ lineage và khả năng giải thích
+### 30.3. Preserving Lineage and Explainability
 
-Mỗi case/episode nên có:
+Every consolidated episode/case should retain:
 
 ```text
 case_id
@@ -1748,303 +1750,303 @@ analyst disposition
 timeline of updates
 ```
 
-Nếu không biết vì sao 100 alerts trở thành một case, đội điều tra khó phân biệt tuning hợp lệ với blind spot.
+Without lineage explaining why 100 alerts merged into one case, investigators cannot distinguish valid noise reduction from dangerous blind spots.
 
-## 31. Triển khai tuần tự và rollback an toàn
+## 31. Phased Rollout and Safe Rollback
 
-### 31.1. Giai đoạn 1 — Inventory/measure
+### 31.1. Phase 1 — Inventory and Baseline Measurement
 
-- Lập danh mục detection owners và sources.
-- Đo baseline alert volume theo rule, sensor, environment, asset.
-- Kiểm coverage/heartbeat và parser quality.
-- Xác định top contributors vào SOC workload.
-- Phân loại noise nguyên nhân và lấy labeled data samples.
-- Chọn thay đổi ít rủi ro trước: record duplicates, paging duplicates.
+- Catalog detection owners and telemetry sources.
+- Baseline raw and paged alert volumes by rule, sensor, environment, and asset.
+- Verify sensor heartbeats, coverage, and parser health.
+- Rank top drivers of SOC triage fatigue.
+- Classify noise sources using curated labeled samples.
+- Target lowest-risk wins first: duplicate raw delivery and redundant paging.
 
-### 31.2. Giai đoạn 2 — Shadow/replay
+### 31.2. Phase 2 — Shadow Mode and Replay Validation
 
-- Thiết kế fingerprint/group/window với lý do và owner.
-- Chạy replay trên events được phép; không tác động live firewall/IPS.
-- Kiểm malicious regression cases và negative scenarios.
-- So TP/FP/unknown theo **cùng tập dữ liệu**.
-- Thử sensor outages, late events, clock skew, NAT identity collisions.
-- Đặt suppression expiry, critical override và overflow alarm.
-- Rà privacy/retention của enrichment fields.
+- Specify fingerprint keys, grouping windows, rationale, and rule owners.
+- Replay authorized logs offline without altering live firewalls/IPS.
+- Test malicious regression suites alongside edge/negative controls.
+- Compare TP/FP/unknown strictly across **identical populations**.
+- Simulate sensor outages, late arrivals, clock skew, and NAT collisions.
+- Enforce suppression TTLs, critical overrides, and state-overflow alarms.
+- Audit enrichment fields for privacy and retention compliance.
 
-### 31.3. Giai đoạn 3 — Canary
+### 31.3. Phase 3 — Canary Rollout
 
-- Chạy trên staging hoặc một phần source zones.
-- Giữ old/new rule decisions song song nếu sản phẩm hỗ trợ.
-- Đo MTTD, precision proxies/actual labels, page rate, backlog.
-- Review SOC analyst feedback, no missing critical threat scenarios.
-- Kiểm SIEM/IDS/IPS version parity và case routing.
-- Xử lý exceptions theo timebox.
-- Promote sau approval rõ ràng.
+- Enable changes in staging or a small slice of production zones.
+- Run old and new rule pipelines side by side where supported.
+- Measure MTTD, precision, page rates, and triage backlogs.
+- Collect SOC analyst feedback verifying zero missed critical threats.
+- Confirm SIEM/IDS/IPS version parity and proper alert routing.
+- Enforce strict expiration windows on temporary exceptions.
+- Promote broadly only after documented sign-off.
 
-### 31.4. Giai đoạn 4 — Bảo trì định kỳ
+### 31.4. Phase 4 — Ongoing Maintenance
 
-- Revalidate thresholds khi application topology/traffic đổi.
-- Kiểm rule owners và expired suppressions hàng kỳ.
-- Kiểm replay corpus có threat patterns mới.
-- Audit những incidents không có alert đi trước.
-- Rà sensor coverage multi-region/IPv6/QUIC và packet loss.
-- Cập nhật on-call runbooks và SOAR idempotency.
-- Rút kinh nghiệm từ false positive và false negative.
-- Có rollback plan cho mọi change gây giảm critical detection coverage.
+- Re-tune baselines and thresholds as topology and traffic evolve.
+- Audit rule ownership and expire/renew stale suppressions periodically.
+- Refresh replay corpora with new attacker techniques.
+- Investigate every unalerted incident via postmortems.
+- Audit sensor parity across regions, IPv6, QUIC, and packet-drop counters.
+- Keep on-call runbooks and SOAR idempotency up to date.
+- Continuously fold both FP and FN lessons back into engineering.
+- Maintain tested rollback paths whenever coverage dips.
 
-## 32. Các anti-pattern phổ biến
+## 32. Common Anti-Patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Cách thay |
+| Anti-Pattern | Why It Is Dangerous | Better Alternative |
 |---|---|---|
-| “Ít alerts là SOC tốt” | Có thể sensor ngừng hoạt động | Đo coverage và detection |
-| Tắt rule IPS vì nhiều pages | Có thể mất prevention | Group alert trước, review IPS action riêng |
-| Xóa raw logs sau dedup | Mất forensic/retention | Giữ source refs, count/time |
-| Fingerprint chỉ theo source IP | NAT/shared proxy/lease reuse collision | Verified identity + environment/time |
-| Group scan chỉ theo IP, bỏ tất cả target ports | Mất multiport behavior | Lưu unique ports và distribution |
-| Group deny và allow cùng nhau | Che policy bypass/successful access | Include action/flow state |
-| Suppress approved scanner toàn thời gian | Source bị compromise hoặc quét trái scope | Change-window/target/port/identity |
-| Cho wildcard exception không expiry | Tạo blind spot vĩnh viễn | Time-boxed reviewed rule |
-| Dùng hostname tự khai làm verified identity | Dễ spoof | Trusted inventory/credential |
-| Chỉ xét ingest_time | Replay/lag tạo episode giả | Event-time và watermark |
-| Không đo duplicate ingestion | Gán blame sai cho rule | Producer-ID dedup và pipeline health |
-| Không giới hạn state cardinality | Memory exhaustion/alert drop | TTL/limits/overflow alarms |
-| Cooldown che mọi critical alerts | Escalation bị trễ | Critical override và risk change handling |
-| Chuyển severity của mọi IDS alerts sang low | Che true severe incidents | Contextual impact/confidence |
-| Có EDR alert nhưng không nối DNS/firewall | Mất attack chain | Multi-signal correlation |
-| DNS first seen = malicious | SaaS/CDN churn | Threat and business context |
-| Nhiều NXDOMAIN = DGA confirmed | Misconfig, retry, software hợp lệ | EDR/process/timing correlation |
-| NAT source IP = một người dùng | IP đại diện nhiều clients | Pre-NAT/session attribution |
-| Pod IP = workload ổn định | Pod reschedule/identity churn | Pod UID + owner + cluster |
-| Không kiểm IPv6/UDP/QUIC | Blind spots | Multi-protocol coverage |
-| DDoS page mỗi packet | On-call saturation | Incident aggregation/rate dashboard |
-| Brute force group bỏ successful login | Che account takeover | Success override |
-| Suppress trong maintenance cả EDR incident | Tạo blind spot | Exception scopes và hard gates |
-| Lọc source logs chỉ để giảm tiền | Bỏ rare critical evidence | Retention tiers/sampling analysis |
-| Đổi test dataset trước/sau | So precision sai | Same labeled population |
-| FP thấp nhưng FN không đo | Không biết missed attacks | Incident retrospective/purple tests |
-| MTTD đo từ ingest thay vì event start | Bỏ lộ detection delay | Rõ mốc/clock quality |
-| SOAR mở ticket mỗi retry | Incident duplicates | Idempotency keys |
-| Dùng raw log chứa token cho enrichment | Credential leakage | Sanitization/RBAC |
-| “Không có alert” sau failover | Có thể không có telemetry | Sensor health validation |
-| Suppression file có nhưng không audit | Không biết ai đã tắt | Change owner/version/expiry |
+| “Fewer alerts means a healthier SOC” | Sensors might simply be offline | Track coverage and recall alongside alert volume |
+| Disabling IPS rules to stop page noise | Eliminates active blocking protection | Group alerts first; review IPS prevention separately |
+| Deleting raw logs after deduplication | Destroys forensic and compliance trails | Retain pointers, counts, and bounded originals |
+| Fingerprinting purely by source IP | Collisions across NAT, proxies, and leases | Combine verified identity, zone, and time |
+| Grouping scans while discarding ports | Obscures multi-port reconnaissance scope | Store unique port sets and count distributions |
+| Grouping allow and deny actions together | Masks successful policy bypasses | Separate keys by verdict and flow state |
+| Blanket-muting approved scanners forever | Allows compromised scanners or off-scope scans | Constrain by ticket window, ports, targets, and verified ID |
+| Wildcard exceptions without expirations | Leaves permanent monitoring blind spots | Require owners, reviews, and auto-expiry TTLs |
+| Trusting self-declared hostnames as identity | Easily spoofed by workloads/clients | Bind against trusted inventory/credential telemetry |
+| Correlating strictly by `ingest_time` | Delays/replays scramble attack timelines | Correlate on validated `event_time` and watermarks |
+| Ignoring duplicate log ingestion | Blames detectors for shipper retries | Deduplicate by producer ID and fix shipper health |
+| Unbounded state cardinality | Triggers memory exhaustion and dropped alerts | Set eviction TTLs, caps, and overflow alarms |
+| Letting cooldowns silence critical alerts | Delays response to escalating crises | Enforce critical and risk-jump overrides |
+| Downgrading all IDS alerts to low | Buries genuinely severe compromises | Scale priority by asset impact and confidence |
+| Leaving EDR isolated from DNS/firewall signals | Fragments multi-stage attack chains | Implement multi-signal episode correlation |
+| Treating every first-seen domain as malicious | Constant churn from CDNs and SaaS | Pair with threat intel and business context |
+| Calling any NXDOMAIN spike DGA | Misreads typos, search suffixes, and bugs | Correlate EDR processes, timing, and parent diversity |
+| Mapping NAT source IPs to single users | Blames wrong employee for shared egress | Require pre-NAT or session-level attribution |
+| Treating Pod IPs as durable identity keys | Rescheduling swaps Pod IPs constantly | Key on Pod UID, owner, and cluster |
+| Ignoring IPv6, UDP, and QUIC paths | Leaves major blind spots | Enforce multi-protocol sensor parity |
+| Paging on every packet during DDoS | Floods on-call responders | Consolidate into campaign summaries and impact charts |
+| Grouping brute force while hiding successes | Masks credential compromise | Enforce mandatory login-success overrides |
+| Silencing EDR inside network maintenance | Blinds endpoint compromise alerts | Constrain exemptions strictly by scope and hard gates |
+| Dropping firewall logs purely for budget | Loses rare critical investigative clues | Use tiered retention and verified sampling analysis |
+| Swapping evaluation corpora mid-tuning | Falsifies precision improvements | Measure before/after on identical populations |
+| Measuring low FPs while ignoring FNs | Hides blind spots | Audit retrospectives and purple-team tests |
+| Measuring MTTD from ingest instead of onset | Conceals pipeline lag | Track clock quality, start time, and ingest latency |
+| Letting SOAR retries open duplicate tickets | Floods ticketing systems | Bind SOAR actions with idempotency keys |
+| Copying raw token logs into enrichments | Leaks bearer secrets broadly | Sanitize inputs and lock behind RBAC |
+| Celebrating “zero alerts” after DR failover | Pipeline might be disconnected | Verify DR sensor health and parity explicitly |
+| Editing suppression files outside audit control | Hides unauthorized rule silencing | Enforce version control, owners, and expirations |
 
-## 33. Câu hỏi ôn tập và đáp án
+## 33. Review Questions and Answers
 
-**Câu 1 — Nhiễu là gì?** Một firewall ghi 500 blocked packets do cùng một nguồn. Có chắc 500 FP?
+**Q1 — What counts as noise?** A firewall logs 500 blocked packets from one host. Are those guaranteed to be 500 false positives?
 
-**Đáp án:** Không. Có thể 500 true events/true-positive denies thuộc một episode. Nên group notification nhưng giữ counts, first/last seen và evidence.
+**Answer:** No. Those may be 500 true-positive deny events forming a single episode. Consolidate notifications while retaining total counts, timestamps, and evidence.
 
-**Câu 2 — Dedup record.** Vì sao cùng JSON payload chưa chắc là cùng event?
+**Q2 — Record deduplication.** Why does matching JSON payload text not guarantee two logs are duplicates?
 
-**Đáp án:** Hai packet/flows thật có thể có các trường giống nhau. Ưu tiên stable producer event IDs với scope và sequence semantics rõ.
+**Answer:** Distinct real packets or flows can share identical fields. Deduplicate using unique immutable producer event IDs, scope, and restart-aware sequence numbers.
 
-**Câu 3 — Nhiều sensors.** Một IDS và một firewall cùng thấy flow; có được xóa một source không?
+**Q3 — Overlapping sensors.** Both an IDS and a firewall see the same flow. Should one stream be deleted at ingestion?
 
-**Đáp án:** Không tùy tiện. Có thể correlate cùng case nhưng giữ sensor-specific evidence và action.
+**Answer:** Never arbitrarily. Correlate them into the same case while preserving sensor-specific actions and observations.
 
-**Câu 4 — FP vs benign TP.** Scanner được duyệt bị rule scan báo đúng. Đây luôn là FP?
+**Q4 — FP vs benign TP.** A legitimate authorized scanner triggers a port-scan rule accurately. Is that always a false positive?
 
-**Đáp án:** Không. Hành vi scan là thật; với business context đây có thể là benign TP không cần page.
+**Answer:** No. Scanning genuinely occurred; with verified business context it is a benign true positive that should be grouped without paging.
 
-**Câu 5 — False negative.** Không có alert trong SIEM có chứng minh không có attack không?
+**Q5 — False negatives.** Zero SIEM alerts proves no attack happened, correct?
 
-**Đáp án:** Không. Có thể detector bỏ sót hoặc sensor không thu được traffic.
+**Answer:** Incorrect. Detectors might miss behavior, or sensors/pipelines might be losing telemetry.
 
-**Câu 6 — Một case.** 10.000 raw alerts thành 1 incident có nghĩa network chỉ có 1 event?
+**Q6 — One case.** Compressing 10,000 raw alerts into 1 incident means only 1 network event took place?
 
-**Đáp án:** Không. Số events và episodes/notifications là các phép đếm khác nhau.
+**Answer:** No. Raw event counts, episodes, and responder notifications measure completely separate layers.
 
-**Câu 7 — NAT.** Vì sao không group mọi alerts theo public egress IP?
+**Q7 — NAT.** Why never group all alerts globally by public egress IP?
 
-**Đáp án:** IP có thể đại diện nhiều workloads/users qua NAT/proxy; cần attribution trước NAT hoặc verified identity.
+**Answer:** That IP may mask hundreds of users/workloads behind NAT or proxies; pre-NAT or verified identity attribution is required.
 
-**Câu 8 — Pod.** Pod IP thay đổi khi rolling update. Nên correlate theo gì?
+**Q8 — Pods.** Pod IPs shift during rolling updates. What keys support clean correlation?
 
-**Đáp án:** Pod UID, namespace, cluster, owner/controller và time-bound IP mapping theo use case.
+**Answer:** Pod UID, namespace, cluster, controller owner, and time-bounded IP mappings.
 
-**Câu 9 — DNS.** NXDOMAIN spike có chứng minh DGA không?
+**Q9 — DNS.** Does an NXDOMAIN spike alone prove DGA malware?
 
-**Đáp án:** Không. Cần process/EDR/baseline/unique parent domains và behavior context.
+**Answer:** No. Combine EDR process identity, baselines, unique parent domains, and timing context.
 
-**Câu 10 — IDS.** Signature match có chứng minh exploit thành công không?
+**Q10 — IDS.** Does a signature match prove an exploit succeeded?
 
-**Đáp án:** Không. Cần engine action, flow outcome, host/app evidence; match có thể bị block hoặc FP.
+**Answer:** No. Verify enforcement verdicts, follow-up flow outcomes, and host/app telemetry; traffic may have been blocked or benign.
 
-**Câu 11 — IPS.** Tắt một rule IPS để giảm pages có thể thay đổi gì ngoài notification?
+**Q11 — IPS.** Disabling an IPS rule to quiet alerts affects what besides paging?
 
-**Đáp án:** Có thể mất khả năng chặn traffic; cần review data/enforcement plane và tác động prevention riêng.
+**Answer:** It can eliminate active traffic blocking; audit the enforcement plane and preventive impact separately.
 
-**Câu 12 — Event time.** Log bị forward trễ 5 phút nhưng rule dùng ingest_time. Rủi ro?
+**Q12 — Event time.** A forwarder lags 5 minutes while a rule evaluates `ingest_time`. What fails?
 
-**Đáp án:** Correlation time/sequence sai, tạo episode giả hoặc bỏ chuỗi sự kiện. Dùng event-time validation và watermark.
+**Answer:** Causal sequences and time windows break, creating phantom or fragmented episodes. Validate `event_time` and use watermarks.
 
-**Câu 13 — Cooldown.** Một incident critical mới xuất hiện trong khoảng mute. Có nên đợi hết mute?
+**Q13 — Cooldowns.** A brand-new critical incident fires inside a mute period. Should alerting wait until mute ends?
 
-**Đáp án:** Không theo guardrail critical override; phải xét ngay khi risk tăng hoặc tình huống mới.
+**Answer:** Never under critical-override guardrails; escalate promptly whenever criticality or scope shifts sharply.
 
-**Câu 14 — Scanner.** Scanner được duyệt quét ngoài subnet trong ticket. Suppression có nên match?
+**Q14 — Scanners.** An approved scanner probes a subnet omitted from its ticket. Should the suppression still match?
 
-**Đáp án:** Không. Exception phải giới hạn source, target, port, environment và time.
+**Answer:** No. Exceptions must strictly bind source, destination, port, environment, and UTC schedule.
 
-**Câu 15 — Hysteresis.** Vì sao dùng ngưỡng bật cao hơn ngưỡng tắt?
+**Q15 — Hysteresis.** Why set trigger thresholds higher than clear thresholds?
 
-**Đáp án:** Giảm alert flapping quanh threshold và giúp episode ổn định, trừ critical conditions cần immediate override.
+**Answer:** To curb alert flapping around boundary values and stabilize episodes—while exempting critical instant overrides.
 
-**Câu 16 — Risk.** Một successful unauthorized admin login có ít events hơn 1.000 firewall denies. Điều nào ưu tiên?
+**Q16 — Risk weighting.** One successful unauthorized admin login produces fewer events than 1,000 firewall denies. Which carries higher priority?
 
-**Đáp án:** Theo impact và confidence, successful unauthorized admin access thường cần escalation cao hơn, không chỉ theo count.
+**Answer:** Factoring impact and confidence, successful unauthorized admin access merits far higher urgency than blocked scans.
 
-**Câu 17 — Approved maintenance.** Có được suppress toàn bộ EDR alerts trong giờ kiểm thử?
+**Q17 — Maintenance windows.** Can all EDR alerts be suppressed cleanly during maintenance?
 
-**Đáp án:** Không. Chỉ nhóm detection thuộc scope được phê duyệt; active high-risk incident là trường hợp cần override.
+**Answer:** No. Scope exceptions strictly to expected noisy detections while keeping active compromise overrides running.
 
-**Câu 18 — Precision.** TP=30, FP=70 trên một tập alerts có nhãn. Precision bằng bao nhiêu?
+**Q18 — Precision.** A labeled alert sample yields TP=30 and FP=70. What is precision?
 
-**Đáp án:** 30%, với cùng đơn vị events/episodes đã định nghĩa.
+**Answer:** 30%, measured cleanly across consistent event or episode units.
 
-**Câu 19 — Recall.** TP=90, FN=10. Recall bao nhiêu?
+**Q19 — Recall.** Given TP=90 and FN=10, what is recall?
 
-**Đáp án:** 90%. Nhưng cần ground truth để nhận diện FN, không thể tính chỉ từ alerts.
+**Answer:** 90%—bearing in mind ground truth is needed to reveal FNs rather than reading alert queues alone.
 
-**Câu 20 — Denominator.** Detector không báo bất cứ gì. Có thể khẳng định precision=100%?
+**Q20 — Zero denominator.** A detector emits zero alerts altogether. Is precision 100%?
 
-**Đáp án:** Không. Nếu TP+FP=0 thì precision không xác định trong tập đó.
+**Answer:** No. When `TP+FP=0`, precision is mathematically undefined on that sample.
 
-**Câu 21 — MTTD.** Có thể tính MTTD chính xác chỉ từ lúc SIEM nhận log không?
+**Q21 — MTTD.** Can true MTTD be computed purely from SIEM receipt timestamps?
 
-**Đáp án:** Không. Cần xác định khi nào hành vi/sự cố bắt đầu và thời điểm detection, cộng clock/ingest latency.
+**Answer:** No. Ground-truth incident onset, detection timestamps, clock skew, and ingestion lag must all be accounted for.
 
-**Câu 22 — Source health.** Alert volume giảm 90% sau khi sensor packet drops tăng. Đây là tuning thành công?
+**Q22 — Sensor health.** Alert volume plunges 90% right as sensor packet drops jump. Was tuning successful?
 
-**Đáp án:** Không. Nhiều khả năng mất coverage, cần sửa sensor/capture path.
+**Answer:** No. Coverage likely collapsed; repair the sensor capture path immediately.
 
-**Câu 23 — Proxy.** TLS error tăng sau certificate rollover. Nên tắt TLS verify để giảm noise?
+**Q23 — Proxies.** TLS errors surge after certificate rotation. Should TLS verification be disabled to clear noise?
 
-**Đáp án:** Không. Sửa CA/chain/SNI/hostname hoặc app config, rồi group related operational alerts.
+**Answer:** Never. Repair CA chains, SNI/hostname configs, or trust stores, then group related operational errors.
 
-**Câu 24 — DDoS.** Có nên page mỗi HTTP request bị WAF chặn không?
+**Q24 — DDoS.** Should every WAF-blocked HTTP flood request generate a page?
 
-**Đáp án:** Không. Aggregate theo campaign/impact nhưng giữ đủ rate/target/mitigation evidence và escalation.
+**Answer:** No. Aggregate by campaign and impact while preserving rates, targets, mitigation metrics, and target-shift escalations.
 
-**Câu 25 — Password spraying.** Group failed logins của một account có thể bỏ sót điều gì?
+**Q25 — Password spraying.** Grouping failed logins solely by target user misses what threat?
 
-**Đáp án:** Spraying nhiều accounts; cần distinct accounts và source correlation, cùng success events.
+**Answer:** Multi-account password spraying; track distinct accounts per source alongside subsequent login successes.
 
-**Câu 26 — EDR.** Một firewall deny episode được group rồi EDR xác nhận malware. Cần làm gì?
+**Q26 — EDR.** An episode of grouped firewall denies gets paired with an EDR malware confirmation. What happens next?
 
-**Đáp án:** Escalate case/page theo confidence/impact, không để dedup/cooldown che tín hiệu mới.
+**Answer:** Escalate the case and page immediately based on combined risk, overriding cooldowns.
 
-**Câu 27 — False positives.** Giảm FP bằng cách xóa benign samples khỏi test dataset có hợp lệ không?
+**Q27 — Evaluation integrity.** Can you reduce false positives by removing benign test samples from evaluation sets?
 
-**Đáp án:** Không cho so sánh before/after. Phải dùng cùng population và báo source changes.
+**Answer:** Not for before/after comparisons. Evaluate identical populations and disclose dataset edits transparently.
 
-**Câu 28 — Cloud.** Autoscaling Pods làm nhiều IP mới; có nên suppress mọi new connections?
+**Q28 — Cloud scale.** Pod autoscaling rotates IPs frequently. Should all alerts on newly observed connections be muted?
 
-**Đáp án:** Không. Bổ sung deployment/verified workload identity context và vẫn phát hiện unexpected egress.
+**Answer:** No. Enrich with deployment revisions and verified workload identities while keeping unexpected egress detections enabled.
 
-**Câu 29 — Rủi ro dữ liệu.** Một domain được approved nhận restricted upload sai tenant. Detector có được bỏ qua không?
+**Q29 — Data risk.** An approved external domain receives restricted data uploaded to the wrong tenant. Can detectors ignore it?
 
-**Đáp án:** Không. Destination allowlist không thay DLP/app IAM và data owner controls.
+**Answer:** No. Domain allowlists never replace DLP, app-layer IAM, or data-owner controls.
 
-**Câu 30 — SIEM outage.** Không có alerts trong vùng DR sau failover. Cần làm gì?
+**Q30 — Failover.** Alerts drop to zero in the DR region right after failover. What comes first?
 
-**Đáp án:** Xác minh source/collector/transport/parser/route health và coverage parity, không tự đánh giá DR an toàn.
+**Answer:** Verify sensor, collector, transport, parser, and routing parity before assuming DR is clean.
 
-**Câu 31 — Logging.** Muốn giảm chi phí, có thể xóa toàn bộ packet logs ở critical zone không?
+**Q31 — Cost cutting.** Can all packet logging in critical zones simply be deleted to save money?
 
-**Đáp án:** Chỉ khi có retention/detection impact assessment và controls thay thế được duyệt; không cắt mù.
+**Answer:** Only after formal retention/detection impact reviews and approved compensating controls—never cut blindly.
 
-**Câu 32 — SOAR.** Một alert retry tạo năm ticket. Sửa ở đâu?
+**Q32 — SOAR.** One retried alert opens five duplicate tickets. Where is the fix?
 
-**Đáp án:** Idempotency key và incident lifecycle handling, giữ evidence và separate escalation.
+**Answer:** Enforce episode-scoped idempotency keys and clean incident lifecycle rules while preserving updates and escalations.
 
-**Câu 33 — Scope.** Một alert từ IP NAT không có user mapping có thể auto-merge vào case của một nhân viên không?
+**Q33 — Identity scope.** Should an alert tied only to an unmapped shared NAT IP auto-merge into one employee's case?
 
-**Đáp án:** Không nên; confidence thấp, cần time-bound attribution.
+**Answer:** No; mark low confidence and require time-bound attribution logs.
 
-**Câu 34 — Exception expiry.** Suppression cho scanner đã hết hạn. Có được giữ theo “last known good” vô hạn không?
+**Q34 — Exception expiration.** A scanner exemption expired. Should it remain active indefinitely as “last known good”?
 
-**Đáp án:** Không. Revalidate/renew với owner, scope và approvals; mặc định rule áp bình thường khi hết hạn.
+**Answer:** No. Require owner revalidation, scope checks, and explicit renewal; default to normal alerting once expired.
 
-**Câu 35 — Đo thành công.** Hai metrics nào không thể thiếu bên cạnh pages giảm?
+**Q35 — Measuring success.** Besides fewer pages, which two metrics are mandatory?
 
-**Đáp án:** Detection effectiveness (critical scenario coverage/TP recall) và telemetry health/coverage; thêm SOC triage time để đo lợi ích vận hành.
+**Answer:** Detection effectiveness (critical coverage and TP recall) and telemetry health/coverage—ideally paired with SOC triage hours saved.
 
-**Câu 36 — Quy trình.** Nêu thứ tự cải thiện một noisy rule.
+**Q36 — Tuning workflow.** Outline the proper order for fixing a noisy rule.
 
-**Đáp án:** Kiểm sensor/parser quality → phân loại noise/ground truth → sửa detection/dedup/grouping → thêm context và scope exception → replay tests cả TP/FN → canary → đo pages, MTTD/recall/coverage → promote và review.
+**Answer:** Check sensor/parser health → classify noise and ground truth → fix rule/dedup/grouping → add business context and scoped exceptions → replay TP and FN tests → canary deploy → verify pages, MTTD, recall, and coverage → promote and review periodically.
 
-## 34. Checklist triển khai và nghiệm thu
+## 34. Deployment and Acceptance Checklist
 
-- [ ] Đã phân biệt raw event, detection, alert, page, case và incident trong metrics.
-- [ ] Không coi số pages thấp là đủ để kết luận an toàn.
-- [ ] Có danh mục sensors (firewall, IDS/IPS, NDR, DNS, proxy, VPN, EDR, cloud, CNI) và owners.
-- [ ] Có heartbeat/ingestion health, lag, parser error, packet-drop monitoring.
-- [ ] Event timestamps chuẩn UTC và có đánh giá clock skew/out-of-order.
-- [ ] Source identity và NAT/proxy/VPN/Pod lease mappings có provenance rõ.
-- [ ] Log schema chuẩn hóa action, protocol, port, address family, rule version, zone.
-- [ ] Không trộn deny/allow, detection/prevention hoặc critical/noncritical action trong một fingerprint quá rộng.
-- [ ] Có stable producer IDs cho record dedup, TTL và replay semantics.
-- [ ] Semantic dedup vẫn giữ event count, distinct sources/targets/ports và first/last seen.
-- [ ] Fingerprint có phân biệt cluster, environment, tenant, workload identity khi cần.
-- [ ] Có window type/size, late-event policy, state eviction và overflow alerts.
-- [ ] Correlation dùng identity và causal evidence, không chỉ shared NAT IP/timestamp.
-- [ ] Các tín hiệu high confidence/critical có đường override cooldown/suppression.
-- [ ] New targets, successful access, data export và EDR compromise có thể nâng mức ưu tiên.
-- [ ] Approved scanners/maintenance exemptions có verified identity, scope/time/ticket/owner/expiry.
-- [ ] Không có suppressions global hoặc không thời hạn chưa được phê duyệt.
-- [ ] Không tắt IDS/IPS enforcement chỉ để giảm notifications.
-- [ ] Known benign behavior có business context, vẫn được revalidate.
-- [ ] IDS packet drops/visibility loss được cảnh báo độc lập.
-- [ ] DNS NXDOMAIN/DGA/rare-domain heuristics không tự được xem là confirmed attack.
-- [ ] Proxy TLS/CONNECT errors được phân loại đúng network/auth/app layer.
-- [ ] IPv6/QUIC/DoH/hostNetwork/secondary cloud region coverage được kiểm.
-- [ ] Cloud autoscaling, Kubernetes churn và NAT source attribution được xử lý.
-- [ ] Auth fail bursts được correlate với successful login và account distribution.
-- [ ] DDoS alerts có episode summaries và impact/mitigation metrics.
-- [ ] SIEM/SOAR case creation idempotent và có escalation/closure logic.
-- [ ] Detector owners ghi rõ severity vs confidence và routing on-call.
-- [ ] Raw evidence được bảo vệ, có references và retention đúng chính sách.
-- [ ] URL queries/tokens/private keys/PII được redacted theo privacy controls.
-- [ ] Labeled corpus có malicious, benign, duplicate, sensor outage và clock skew cases.
-- [ ] Trước/sau tuning dùng cùng evaluation population và cùng unit of analysis.
-- [ ] Precision/recall/FPR được tính khi có denominators/ground truth hợp lệ.
-- [ ] Critical FN scenarios và time-to-detect không tăng vượt tiêu chí phê duyệt.
-- [ ] Có MTTD, MTTA, MTTR và backlog metrics với định nghĩa rõ.
-- [ ] Alert volume reduction được báo riêng raw matches, episodes, cases và pages.
-- [ ] Pilot/canary trước rollout; version parity qua cluster/region/AZ.
-- [ ] Có rollback trigger khi packet loss, coverage gap hoặc missed detections tăng.
-- [ ] SOC/Network/Platform có runbook triage và tuning owner.
-- [ ] Suppression expiry/review và analyst feedback được theo dõi định kỳ.
-- [ ] Không đóng một noisy rule chỉ vì đã hết pages; có evidence detection coverage.
-- [ ] Bài học sẽ trải qua QA chuyên môn ở STEP 6 NEW trước khi xuất bản.
+- [ ] Raw events, detections, alerts, pages, cases, and incidents separated clearly in metrics.
+- [ ] Low page volume never assumed sufficient proof of security.
+- [ ] Complete inventory and ownership across sensors (firewalls, IDS/IPS, NDR, DNS, proxies, VPN, EDR, cloud, CNI).
+- [ ] Collector heartbeats, ingestion health, lag, parser errors, and packet-drop alarms active.
+- [ ] UTC timestamps standardized alongside clock-skew and out-of-order tracking.
+- [ ] Source identities and NAT/proxy/VPN/Pod lease mappings carry clear provenance.
+- [ ] Normalized schemas capture action, protocol, port, address family, rule version, and zone.
+- [ ] Broad fingerprints never mix deny/allow, detection/prevention, or critical/non-critical actions.
+- [ ] Record dedup uses immutable producer IDs with bounded TTLs and replay semantics.
+- [ ] Semantic dedup retains event counts, distinct sources/targets/ports, and first/last seen.
+- [ ] Fingerprints partition by cluster, environment, tenant, and verified workload identity as required.
+- [ ] Window geometry, late-event watermarks, state eviction, and overflow alarms defined.
+- [ ] Correlation prioritizes verified identity and causal chains over bare NAT IP/timestamp coincidence.
+- [ ] Critical and high-confidence signals enforce mandatory overrides across cooldowns/suppressions.
+- [ ] Fresh targets, allowed transitions, bulk exports, and EDR compromises escalate priority properly.
+- [ ] Approved scanner/maintenance exemptions bind verified identity, targets/ports, ticket, owner, and expiry.
+- [ ] Zero unapproved global or perpetual suppressions active.
+- [ ] IPS blocking protections never disabled purely to quiet notifications.
+- [ ] Documented benign baselines carry business context and scheduled revalidation.
+- [ ] IDS packet drops and visibility gaps alert independently.
+- [ ] DNS NXDOMAIN/DGA/rare-domain heuristics never auto-assert confirmed attacks alone.
+- [ ] Proxy TLS/CONNECT failures accurately distinguish network, auth, and application faults.
+- [ ] IPv6, QUIC, DoH, hostNetwork, and secondary cloud regions verified in coverage audits.
+- [ ] Cloud autoscaling, Kubernetes churn, and NAT attribution modeled cleanly.
+- [ ] Auth failure bursts correlate with subsequent successes and targeted account spreads.
+- [ ] DDoS alerts preserve episode summaries plus impact and mitigation metrics.
+- [ ] SIEM/SOAR case workflows enforce idempotency and structured escalation/closure.
+- [ ] Rule owners distinguish severity vs confidence and validate on-call routing.
+- [ ] Raw forensic evidence preserved behind pointers and policy-compliant retention.
+- [ ] URL queries, tokens, private keys, and PII redacted per privacy controls.
+- [ ] Evaluation corpora include malicious, benign, duplicate, outage, and clock-skew tests.
+- [ ] Before/after comparisons evaluate identical populations and units of analysis.
+- [ ] Precision, recall, and FPR calculated strictly where valid denominators and ground truth exist.
+- [ ] Critical FN exposure and detection latency remain within approved thresholds.
+- [ ] MTTD, MTTA, MTTR, and backlog tracked with explicit published definitions.
+- [ ] Noise-reduction metrics report raw matches, episodes, cases, and pages independently.
+- [ ] Pilot/canary rollouts enforce version parity across clusters, regions, and AZs.
+- [ ] Rollback triggers tested for rising packet loss, coverage gaps, or missed detections.
+- [ ] SOC, network, and platform teams share documented runbooks and rule ownership.
+- [ ] Exception expirations and analyst dispositions audited regularly.
+- [ ] No noisy rule marked resolved solely from quiet queues without preserved detection coverage.
+- [ ] Lesson scheduled for technical QA review at STEP 6 NEW prior to publication.
 
-## 35. Tài liệu tham khảo
+## 35. References
 
-- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems (IDPS)](https://csrc.nist.gov/pubs/sp/800/94/final): nguyên tắc IDS/IPS, signature, anomaly, event management và limitations.
-- [NIST SP 800-137 — Information Security Continuous Monitoring (ISCM)](https://csrc.nist.gov/pubs/sp/800/137/final): continuous security monitoring, information quality và governance.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): phát hiện, ứng cứu và cải thiện incident response.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy context, identity và bảo vệ theo resource.
-- [MITRE ATT&CK — Enterprise Techniques](https://attack.mitre.org/techniques/enterprise/): phân loại hành vi tấn công, detection engineering và attack chains.
-- [MITRE ATT&CK — Network Service Discovery](https://attack.mitre.org/techniques/T1046/): phân tích reconnaissance/lateral movement ở network layer.
-- [MITRE ATT&CK — Brute Force](https://attack.mitre.org/techniques/T1110/): bối cảnh authentication failure và credential attacks.
-- [MITRE ATT&CK — Application Layer Protocol: DNS](https://attack.mitre.org/techniques/T1071/004/): DNS communication và hành vi cần correlate.
-- [MITRE ATT&CK — Exfiltration Over C2 Channel](https://attack.mitre.org/techniques/T1041/): hành vi exfil và data-flow evidence.
-- [Suricata Documentation](https://docs.suricata.io/en/latest/): event/flow metadata, IDS/IPS rules và EVE JSON schema (xác minh theo phiên bản).
-- [Zeek Documentation](https://docs.zeek.org/en/current/): network transaction logs, connection identifiers và script-based analysis.
-- [Sigma Documentation](https://sigmahq.io/docs/): quy tắc phát hiện có thể tái sử dụng và định nghĩa fields/detection semantics.
-- [OpenTelemetry — Observability primer](https://opentelemetry.io/docs/concepts/observability-primer/): logs, metrics, traces và correlation context.
-- [Open Cybersecurity Schema Framework (OCSF)](https://ocsf.io/): chuẩn schema cybersecurity events và data normalization.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): network isolation, policy semantics và CNI assumptions.
-- [Kubernetes — Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/): log collection và cluster logging paths.
-- [AWS — VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): flow record visibility, aggregation và log limitations.
-- [Microsoft Learn — Virtual network flow logs](https://learn.microsoft.com/en-us/azure/network-watcher/vnet-flow-logs-overview): network flow logging theo phạm vi Azure.
-- [Google Cloud — VPC Flow Logs](https://cloud.google.com/vpc/docs/flow-logs): sampling, aggregation và cloud flow metadata.
-- [RFC 7011 — Specification of the IP Flow Information Export (IPFIX) Protocol](https://www.rfc-editor.org/rfc/rfc7011): flow export và semantics ở network telemetry.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): timestamp representation và UTC offsets.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): encrypted transport và visibility limitations.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): QUIC/UDP characteristics ảnh hưởng telemetry.
-- **Tài liệu SIEM/SOAR/NDR/IDS/IPS/EDR/firewall/cloud/CNI cụ thể của tổ chức:** cần kiểm schema, license/capability, rule versions, sampling, ingestion và data-plane enforcement.
-- **Chính sách retention, privacy, change management và incident severity nội bộ:** áp dụng khi lưu raw logs, enrich identity và tạo/sửa suppressions.
+- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems (IDPS)](https://csrc.nist.gov/pubs/sp/800/94/final): principles of IDS/IPS, signatures, anomaly detection, event handling, and limits.
+- [NIST SP 800-137 — Information Security Continuous Monitoring (ISCM)](https://csrc.nist.gov/pubs/sp/800/137/final): continuous monitoring, information quality, and governance.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): detection, response, and continuous improvement.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy context, identity attribution, and resource-level defense.
+- [MITRE ATT&CK — Enterprise Techniques](https://attack.mitre.org/techniques/enterprise/): adversary taxonomy, detection engineering, and attack chains.
+- [MITRE ATT&CK — Network Service Discovery](https://attack.mitre.org/techniques/T1046/): network-layer reconnaissance and lateral discovery analysis.
+- [MITRE ATT&CK — Brute Force](https://attack.mitre.org/techniques/T1110/): authentication failure bursts and credential attacks.
+- [MITRE ATT&CK — Application Layer Protocol: DNS](https://attack.mitre.org/techniques/T1071/004/): DNS communications and correlation context.
+- [MITRE ATT&CK — Exfiltration Over C2 Channel](https://attack.mitre.org/techniques/T1041/): exfiltration indicators and data-flow evidence.
+- [Suricata Documentation](https://docs.suricata.io/en/latest/): event/flow metadata, IDS/IPS rules, and EVE JSON schemas (verify by version).
+- [Zeek Documentation](https://docs.zeek.org/en/current/): network transaction logs, connection UIDs, and scriptable analysis.
+- [Sigma Documentation](https://sigmahq.io/docs/): portable detection signatures, fields, and rule semantics.
+- [OpenTelemetry — Observability primer](https://opentelemetry.io/docs/concepts/observability-primer/): logs, metrics, traces, and correlation context.
+- [Open Cybersecurity Schema Framework (OCSF)](https://ocsf.io/): standardized cybersecurity event schemas and normalization.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): network isolation, policy semantics, and CNI assumptions.
+- [Kubernetes — Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/): cluster logging collection paths.
+- [AWS — VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): flow visibility, aggregation, and logging limits.
+- [Microsoft Learn — Virtual network flow logs](https://learn.microsoft.com/en-us/azure/network-watcher/vnet-flow-logs-overview): Azure virtual network flow telemetry.
+- [Google Cloud — VPC Flow Logs](https://cloud.google.com/vpc/docs/flow-logs): sampling, aggregation, and GCP flow metadata.
+- [RFC 7011 — Specification of the IP Flow Information Export (IPFIX) Protocol](https://www.rfc-editor.org/rfc/rfc7011): flow export and network telemetry semantics.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): timestamp representation and UTC offsets.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): encrypted transport and visibility limits.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): QUIC/UDP traits shaping telemetry.
+- **Organization-specific SIEM/SOAR/NDR/IDS/IPS/EDR/firewall/cloud/CNI documentation:** verify exact schemas, licensing/capabilities, rule versions, sampling, ingestion, and dataplane behavior.
+- **Internal retention, privacy, change-management, and incident-severity policies:** govern raw log retention, identity enrichment, and suppression lifecycles.
 
-**Ghi nhớ:** **Giảm nhiễu cảnh báo mạng không phải là tắt phát hiện, xóa log hoặc hạ mức độ nguy hiểm cho mọi cảnh báo.** Cách làm đúng là **xác minh sức khỏe telemetry, chuẩn hóa danh tính và thời gian, phân biệt record duplicate với true repeated events, nhóm episodes và attack chains, thêm asset/business context, đặt thresholds/cooldowns có critical overrides, giới hạn exceptions theo owner/scope/TTL, đo precision/recall lẫn coverage và kiểm nghiệm trên scenarios độc hại đã biết**. Chỉ khi số pages giảm **mà khả năng phát hiện sự cố quan trọng và bằng chứng điều tra vẫn được bảo toàn**, hệ thống giám sát mạng mới thực sự hiệu quả hơn.
+**Key takeaway:** **Network alert noise reduction never means turning off detections, deleting logs, or downgrading all warnings.** Sound engineering means **verifying telemetry health, normalizing identities and timestamps, distinguishing duplicate delivery from repeated real events, grouping episodes and attack chains, enriching with asset/business context, configuring thresholds/cooldowns with critical overrides, gating exceptions by owner/scope/TTL, measuring precision/recall alongside coverage, and validating against known threat scenarios**. Only when page counts decline **while critical incident detection and forensic evidence remain intact** does network monitoring truly become more effective.

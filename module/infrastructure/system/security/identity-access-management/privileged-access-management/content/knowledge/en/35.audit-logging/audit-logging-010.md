@@ -1,202 +1,202 @@
-# Không cho subject sửa audit log
+# Preventing Subjects from Modifying Audit Logs
 
-## Mục tiêu và tình huống đặt ra
+## Objectives and Scenario
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), subject là thực thể thực hiện hành động: một quản trị viên, tài khoản dịch vụ, workload tự động hoặc phiên truy cập được cấp quyền. Audit log là bằng chứng để trả lời ai đã yêu cầu quyền, ai phê duyệt, quyền nào được cấp, hành động nào diễn ra và kết quả ra sao.
+In a Privileged Access Management (PAM) system, a subject is the entity performing an action: an administrator, service account, automated workload, or granted access session. Audit logs serve as evidence to answer who requested privilege, who approved it, which privilege was granted, which actions took place, and what the outcome was.
 
-Vấn đề xuất hiện khi cùng một subject vừa thực hiện thao tác nhạy cảm vừa có thể sửa bằng chứng về thao tác đó. Một quản trị viên được cấp quyền quản trị máy chủ có thể dừng agent, xóa file log hoặc đổi cấu hình chuyển log. Một workload có quyền quản trị kho lưu trữ có thể xóa các bản ghi cho thấy chính nó đã đọc credential. Khi đó, việc “có bật audit” chưa tạo ra bằng chứng đáng tin cậy.
+The problem arises when the same subject both performs sensitive operations and can modify evidence of those operations. An administrator granted server admin rights can stop agents, delete log files, or alter log forwarding settings. A workload with storage admin privileges can erase records showing it read a credential. In such cases, simply “having auditing enabled” does not yield trustworthy evidence.
 
-Mục tiêu của bài học là thiết kế sao cho subject không thể sửa hoặc loại bỏ bằng chứng đã được hệ thống tiếp nhận, đồng thời phát hiện việc subject cố làm gián đoạn thu thập log. Người học cần phân biệt ba yêu cầu:
+The objective of this lesson is to design controls so subjects cannot alter or remove evidence already received by the system, while detecting attempts by subjects to disrupt log collection. Learners must distinguish three requirements:
 
-- **Toàn vẹn:** bản ghi đã lưu không bị thay đổi trái phép.
-- **Đầy đủ:** các sự kiện cần ghi thực sự được tạo và chuyển tới nơi lưu.
-- **Sẵn có:** người có trách nhiệm có thể truy xuất bằng chứng trong thời hạn cần thiết.
+- **Integrity:** stored records are not altered without authorization.
+- **Completeness:** events requiring logging are actually generated and delivered to storage.
+- **Availability:** responsible parties can retrieve evidence within the required timeframe.
 
-Ba yêu cầu liên quan nhưng không thay thế cho nhau. Một bản ghi bất biến có thể hoàn toàn chính xác về nội dung đã nhận mà vẫn thiếu một khoảng sự kiện do nguồn bị tắt.
+These three requirements are related yet do not substitute for one another. An immutable record can be completely accurate regarding received content while still missing a window of events because the source was disabled.
 
-## 1. “Không cho sửa” bao gồm những hành động nào?
+## 1. What Actions Does “Prevent Modification” Cover?
 
-Không nên chỉ hiểu “sửa log” là thay một dòng trong file văn bản. Subject có thể làm mất giá trị bằng chứng bằng nhiều đường khác nhau.
+Do not think of “modifying logs” merely as editing a line in a text file. A subject can undermine evidence value along many vectors.
 
-| Đường tác động | Ví dụ trong PAM | Điều cần kiểm soát |
-|---|---|---|
-| Sửa nội dung | Thay kết quả đọc secret từ thành công thành thất bại | Không cấp quyền cập nhật bản ghi đã tiếp nhận |
-| Xóa bản ghi hoặc cả kho | Xóa object chứa log của phiên quản trị | Chặn xóa trong thời gian lưu bắt buộc |
-| Ghi đè định danh cũ | Gửi lại một object cùng tên để thay bản cũ | Định danh do bên nhận tạo; không có đường upsert cho subject |
-| Ngừng phát sinh log | Tắt audit trên vault hoặc dịch vụ đích | Bảo vệ cấu hình và phát hiện thay đổi từ nguồn độc lập |
-| Ngừng chuyển log | Dừng agent hoặc đổi địa chỉ collector | Theo dõi heartbeat, độ trễ, hàng đợi và cấu hình |
-| Làm log không đọc được | Hủy khóa giải mã hoặc khóa quyền truy cập kho | Tách quyền quản trị khóa và đường đọc bằng chứng |
-| Tác động vòng đời | Rút retention hoặc đặt lifecycle xóa sớm | Cơ chế lưu giữ được thực thi tại kho và quyền thay đổi tách biệt |
-| Làm sai ngữ cảnh | Đổi mapping tài khoản để không xác định được người dùng | Lưu định danh ổn định và lịch sử ánh xạ cần thiết |
-| Chèn dữ liệu gây hiểu sai | Gửi event giả hoặc ký tự xuống dòng thành bản ghi mới | Kiểm tra schema, nguồn xác thực và an toàn hiển thị |
+| Impact Vector | Example in PAM | Control Required |
+| --- | --- | --- |
+| Modifying content | Changing secret read outcome from success to failure | Do not grant update permissions on received records |
+| Deleting records or entire store | Deleting objects containing admin session logs | Block deletion during mandatory retention window |
+| Overwriting old identifiers | Resending an object with the same name to replace the old one | Receiver generates identifiers; no upsert path for subjects |
+| Stopping log generation | Disabling auditing on vault or target service | Protect configuration and detect changes from independent sources |
+| Stopping log transport | Stopping agent or changing collector address | Monitor heartbeats, latency, queues, and configuration |
+| Making logs unreadable | Destroying decryption keys or locking store access | Separate key management permissions from evidence read paths |
+| Affecting lifecycle | Shortening retention or setting early deletion lifecycles | Retention enforced at store with separated change permissions |
+| Distorting context | Altering account mappings so user cannot be identified | Retain stable IDs and necessary mapping history |
+| Injecting misleading data | Sending fake events or newlines creating extra records | Validate schemas, authenticated sources, and display safety |
 
-Quy tắc bảo vệ phải bao phủ cả **data plane** và **control plane**. Data plane gồm ghi, đọc, cập nhật, xóa dữ liệu. Control plane gồm policy, cấu hình tuyến log, khóa mã hóa, tài khoản vận hành và vòng đời lưu trữ. Chặn quyền xóa object nhưng để subject đổi policy kho là một khoảng trống.
+Protection rules must cover both the **data plane** and **control plane**. The data plane covers writing, reading, updating, and deleting data. The control plane covers policies, log pipeline configuration, encryption keys, operational accounts, and storage lifecycles. Blocking object deletion while letting a subject alter store policies leaves a gap.
 
-Một thao tác bị từ chối ở giao diện PAM cũng chưa đủ. Subject có thể có API token, tài khoản cloud, quyền quản trị hệ điều hành hoặc pipeline triển khai để đi vòng qua giao diện đó.
+Rejecting an action in the PAM UI is also insufficient. A subject may hold API tokens, cloud accounts, OS admin rights, or deployment pipelines to bypass that interface.
 
-## 2. Đặt ranh giới tin cậy trước khi đặt quyền
+## 2. Establish Trust Boundaries Before Assigning Permissions
 
-### 2.1. Xác định đúng subject cần ngăn chặn
+### 2.1. Identify the Exact Subject to Constrain
 
-Giả sử một kỹ sư được cấp quyền quản trị cơ sở dữ liệu trong 20 phút để sửa sự cố. Các thành phần liên quan có thể dùng những danh tính khác nhau:
+Suppose an engineer is granted database administrative privileges for 20 minutes to fix an incident. Involved components may use distinct identities:
 
-1. Danh tính người yêu cầu tại hệ thống định danh.
-2. Danh tính phiên PAM và mã lần cấp quyền.
-3. Tài khoản đích dùng để thao tác cơ sở dữ liệu.
-4. Danh tính agent hoặc dịch vụ chuyển log.
-5. Danh tính collector ghi vào kho audit.
-6. Danh tính người vận hành kho và người đọc phục vụ điều tra.
+1. Requester identity in the identity provider.
+2. PAM session identity and grant ID.
+3. Target account used to operate on the database.
+4. Agent or log forwarding service identity.
+5. Collector identity writing to the audit store.
+6. Store operator and investigator reader identities.
 
-Các danh tính này phải liên kết được để điều tra, nhưng không vì thế mà dùng chung credential hoặc cùng được gán một vai trò quản trị. Nếu kỹ sư có thể lấy token của collector từ máy đang quản trị, quyền “chỉ dành cho collector” vẫn có thể bị kỹ sư sử dụng.
+These identities must be linkable for investigations, yet must not share credentials or be assigned the same administrative role. If the engineer can extract the collector's token from the host being administered, “collector-only” permissions can still be used by the engineer.
 
-Một bảng mô hình quyền nên ghi rõ: subject có quyền trên tài nguyên nào, có thể lấy danh tính nào khác, có thể cấp lại quyền cho chính mình hay không, và có kiểm soát nơi thực thi chính sách hay không.
+A permission model table should explicitly state: which resources the subject controls, which other identities it can assume, whether it can grant privileges to itself, and whether it controls policy enforcement points.
 
-### 2.2. Không đặt toàn bộ bằng chứng trong miền mà subject kiểm soát
+### 2.2. Do Not Keep All Evidence Inside a Domain Controlled by the Subject
 
-Nếu subject có quyền quản trị đầy đủ trên một máy, file audit chỉ nằm trên máy đó khó có thể được coi là bằng chứng bất biến trước chính subject. Subject có thể thay file, thay tiến trình ghi hoặc sửa trạng thái hệ thống mà tiến trình quan sát.
+If a subject holds full administrative rights on a machine, an audit file residing solely on that machine can hardly be considered immutable evidence against that subject. The subject can alter the file, modify the writing process, or change system state observed by that process.
 
-Vì vậy, một thiết kế điển hình chuyển sự kiện tới collector và kho lưu thuộc miền quản trị tách biệt. Miền này có thể là tài khoản, dự án hoặc hệ thống thu thập độc lập, tùy kiến trúc tổ chức. Ranh giới có ý nghĩa khi quyền ở hệ thống nghiệp vụ không kéo theo quyền quản trị đường log.
+Therefore, a typical design ships events to a collector and storage residing in a separate administrative domain. That domain may be an independent account, project, or collection system depending on organizational architecture. The boundary is meaningful only when privileges in the business system do not entail administrative rights over the log pipeline.
 
-Tên gọi “tài khoản riêng” chưa chứng minh được sự tách biệt. Cần xét các đường kế thừa quyền:
+A “separate account” name alone does not prove isolation. Examine permission inheritance paths:
 
-- Một nhóm quản trị cấp cao có thể quản trị cả hai miền không?
-- Subject có thể giả mạo hoặc assume danh tính vận hành kho không?
-- Pipeline mà subject sửa được có thể triển khai policy cho kho không?
-- Credential quản trị kho có nằm trong vault mà subject được quyền đọc không?
-- Subject có thể thay cấu hình IdP để tự nhận vai trò người giữ bằng chứng không?
+- Can a high-level admin group administer both domains?
+- Can the subject spoof or assume the store operator identity?
+- Can a pipeline editable by the subject deploy policies to the audit store?
+- Are store admin credentials stored in a vault readable by the subject?
+- Can the subject alter IdP configuration to assign themselves the evidence-custodian role?
 
-Không có thiết kế nào bảo đảm tuyệt đối trước một thực thể kiểm soát toàn bộ gốc tin cậy của nó. Khi tổ chức giữ một quyền quản trị tối cao có thể thay đổi cả hệ thống, cần nêu rõ quyền đó nằm trong mô hình đe dọa nào, giám sát bằng miền độc lập và áp dụng kiểm soát nhiều người ở các đường có thể thực thi.
+No design provides absolute guarantees against an entity controlling its entire root of trust. When an organization retains a supreme administrative privilege able to modify the whole system, document where that privilege sits in the threat model, monitor via independent domains, and apply multi-party controls wherever enforceable.
 
-## 3. Tách quyền tạo sự kiện, tiếp nhận và bảo quản
+## 3. Separate Event Emission, Ingestion, and Preservation Privileges
 
-Một mô hình tối thiểu gồm các vai trò sau.
+A minimal model includes the following roles.
 
-| Vai trò | Quyền cần thiết | Quyền không nên đi kèm |
-|---|---|---|
-| Subject thực hiện công việc | Quyền nghiệp vụ theo lần cấp JIT/JEA | Sửa kho audit hoặc cấu hình thu thập về chính mình |
-| Nguồn phát sự kiện | Gửi loại event được phép tới endpoint tiếp nhận | Chọn nơi ghi tùy ý, ghi đè hoặc xóa lịch sử |
-| Collector | Tiếp nhận, xác thực nguồn, tạo bản ghi và ghi kho | Quản trị mọi policy, rút retention hoặc hủy khóa lưu trữ |
-| Người đọc audit | Tìm kiếm và đọc phần dữ liệu được giao | Thay bản ghi nguồn hoặc thay cơ chế lưu giữ |
-| Người quản lý lưu giữ | Quản lý vòng đời theo phạm vi được giao | Tự ý xóa dữ liệu đang được bảo vệ hoặc thực hiện công việc nghiệp vụ được kiểm toán |
-| Người quản trị nền tảng audit | Bảo trì hạ tầng trong phạm vi cần thiết | Quyền toàn năng thường trực không có giám sát độc lập |
+| Role | Required Permissions | Permissions That Should Not Be Bundled |
+| --- | --- | --- |
+| Subject performing work | Business privileges per JIT/JEA grant | Modifying audit store or collection configs about themselves |
+| Event emitter | Send permitted event types to ingestion endpoint | Choosing arbitrary storage paths, overwriting, or deleting history |
+| Collector | Receive, authenticate sources, create records, write to store | Administering all policies, shortening retention, or destroying storage keys |
+| Audit reader | Search and read assigned data subsets | Altering source records or altering retention mechanisms |
+| Retention manager | Manage lifecycle within assigned scope | Arbitrarily deleting protected data or performing audited business work |
+| Audit platform admin | Maintain infrastructure within needed scope | Permanent unchecked omnipotence without independent monitoring |
 
-Đây là mô hình trách nhiệm, không phải yêu cầu mỗi hàng luôn phải có một con người riêng. Một tổ chức nhỏ có thể dùng tự động hóa và phê duyệt để thực hiện nhiều trách nhiệm. Tuy nhiên, việc phân công cho cùng một người không được biến thành một danh tính có thể tự tạo hành động, xóa bằng chứng rồi tự phê duyệt việc xóa.
+This is a responsibility model, not a requirement that every row always maps to a separate human. A small organization can use automation and approvals to carry out multiple responsibilities. However, assigning roles to the same person must never turn into an identity able to perform an action, delete the evidence, and self-approve the deletion.
 
-### 3.1. Dùng JIT/JEA cho cả nền tảng audit
+### 3.1. Apply JIT/JEA to the Audit Platform Too
 
-Quyền vận hành collector và kho audit cũng là quyền đặc biệt:
+Operating collectors and audit stores is also privileged access:
 
-- Chỉ cấp quyền bảo trì khi có nhu cầu và giới hạn thời gian.
-- Giới hạn thao tác theo nhiệm vụ; bảo trì agent không đồng nghĩa quản trị toàn bộ retention.
-- Có người phê duyệt độc lập với người yêu cầu cho thay đổi nhạy cảm.
-- Ghi lại quyết định cấp quyền, chính sách được áp dụng và thao tác thực tế.
-- Tự thu hồi phiên và credential theo thiết kế; kiểm tra kết quả thu hồi.
+- Grant maintenance privileges only when needed and time-bound.
+- Scope actions by task; maintaining an agent does not equate to managing all retention.
+- Require an independent approver separate from the requester for sensitive changes.
+- Log grant decisions, applied policies, and actual operations.
+- Automatically revoke sessions and credentials per design; verify revocation outcomes.
 
-JIT làm giảm thời gian tồn tại của quyền, nhưng không tự biến một quyền nguy hiểm thành an toàn. Một quyền xóa toàn bộ kho trong hai phút vẫn có thể phá hủy toàn bộ bằng chứng trong hai phút đó.
+JIT reduces privilege lifetime, yet does not magically turn a dangerous permission safe. A two-minute permission to wipe the entire store can still destroy all evidence within those two minutes.
 
-### 3.2. Phân biệt quyền đọc với quyền sửa
+### 3.2. Distinguish Read Permissions from Modify Permissions
 
-Một quản trị viên có thể cần xem log để khắc phục sự cố. Việc cho phép đọc không bắt buộc phải cho phép cập nhật hoặc xóa. Nếu log chứa dữ liệu nhạy cảm, có thể cung cấp một view đã lọc hoặc giới hạn phạm vi truy vấn.
+An administrator may need to view logs to troubleshoot incidents. Allowing reads does not require allowing updates or deletions. If logs contain sensitive data, provide filtered views or scoped query access.
 
-Ngược lại, vai trò “chỉ đọc” không đủ an toàn nếu nó được phép xuất hàng loạt dữ liệu có chứa bí mật. Toàn vẹn và tính bí mật là hai trục kiểm soát riêng: không cho sửa log đồng thời phải tránh làm log trở thành kênh rò rỉ credential.
+Conversely, a “read-only” role is unsafe if allowed to bulk-export data containing secrets. Integrity and confidentiality are two separate control axes: preventing log modification must go hand in hand with preventing logs from becoming a credential leak channel.
 
-## 4. Một đường ghi audit có thể bảo vệ được
+## 4. A Protectable Audit Ingestion Pipeline
 
-Sơ đồ sau mô tả luồng logic, không phụ thuộc sản phẩm cụ thể:
+The following diagram describes a logical flow, independent of specific products:
 
 ```mermaid
 flowchart LR
-    S[Subject và phiên PAM] --> T[Hệ thống đích]
-    P[PAM: yêu cầu, phê duyệt, cấp quyền] --> C[Collector xác thực nguồn]
-    T --> A[Agent hoặc nguồn audit]
+    S[Subject and PAM session] --> T[Target system]
+    P[PAM: request, approval, grant] --> C[Source-authenticating collector]
+    T --> A[Agent or audit source]
     A --> C
-    C --> R[Kho bản ghi gốc có lưu giữ bảo vệ]
-    R --> V[View và chỉ mục tìm kiếm]
-    V --> I[Người điều tra được phép đọc]
-    C --> M[Giám sát độ trễ và khoảng trống]
+    C --> R[Raw record store with protected retention]
+    R --> V[Views and search indexes]
+    V --> I[Authorized investigators]
+    C --> M[Latency and gap monitoring]
     R --> M
-    M --> O[Đầu mối giám sát độc lập]
+    M --> O[Independent monitoring focal point]
 ```
 
-Subject không có đường ghi quản trị trực tiếp tới kho bản ghi gốc. Nguồn phát log chỉ được gửi event qua một giao diện hẹp. Collector xác định nguồn, bổ sung thông tin tiếp nhận và ghi bản ghi theo cơ chế không cập nhật lịch sử đã lưu.
+Subjects have no direct administrative write path to the raw record store. Log emitters may only submit events via a narrow interface. The collector authenticates sources, attaches ingestion metadata, and writes records under mechanisms that do not update stored history.
 
-### 4.1. Nguồn phát không được sở hữu toàn bộ tên và vòng đời bản ghi
+### 4.1. Emitters Must Not Own Record Names and Full Lifecycles
 
-Một thiết kế tiếp nhận dễ sai là cho nguồn gửi một tên file và dùng thao tác “tạo hoặc thay thế”. Nếu nguồn được chọn lại tên cũ, nó có thể ghi đè lịch sử mà vẫn chỉ dùng API “ghi log”.
+An error-prone ingestion design lets emitters specify a filename and perform “create or replace.” If the emitter reuses an old name, it can overwrite history using nothing more than the “write log” API.
 
-Một thiết kế chặt hơn có các tính chất:
+A tighter design has these properties:
 
-- Nguồn được xác thực và gắn với phạm vi nguồn đã đăng ký.
-- Collector tạo định danh tiếp nhận riêng và xác định vùng lưu.
-- Event có định danh phía nguồn để chống ghi trùng; định danh này không trao quyền cập nhật bản cũ.
-- Event lặp đúng nội dung có thể được nhận diện như lần gửi lại theo chính sách.
-- Cùng định danh phía nguồn nhưng khác nội dung được ghi nhận là xung đột hoặc bị từ chối; không thay lịch sử âm thầm.
-- Các giới hạn kích thước, schema và tốc độ gửi được kiểm soát tại bên nhận.
+- Emitters are authenticated and bound to registered source scopes.
+- The collector generates its own ingestion identifier and determines storage location.
+- Events carry a source-side identifier to prevent duplicate writes; this ID does not grant update rights to old records.
+- Duplicate events with identical content can be recognized as resends per policy.
+- Same source-side ID with differing content is logged as a conflict or rejected; never silently overwrite history.
+- Size, schema, and submission rate limits are enforced at the receiver.
 
-Cơ chế chống trùng phải đủ rõ để không xóa nhầm các sự kiện nghiệp vụ khác nhau. Một lần đọc secret thứ hai không được gộp với lần thứ nhất chỉ vì cùng người, cùng đường dẫn và gần thời điểm.
+Deduplication must be precise enough not to drop distinct business events. A second secret read must never be collapsed with the first merely because user, path, and time are close.
 
-### 4.2. Giữ bản gốc và tách dữ liệu dẫn xuất
+### 4.2. Preserve Raw Records and Separate Derived Data
 
-Kho bản ghi gốc nên tách khỏi chỉ mục phục vụ tìm kiếm. Chỉ mục có thể được dựng lại, bổ sung trường phân loại hoặc tái xử lý khi thay parser. Việc đó không cần làm thay đổi bằng chứng gốc.
+The raw record store should be separated from search indexes. Indexes can be rebuilt, enriched with classification fields, or reprocessed when parsers change—without altering original evidence.
 
-Khi phát hiện bản ghi có thông tin sai, cách xử lý phù hợp thường là tạo một bản ghi hiệu chỉnh liên kết tới bản cũ, nêu rõ lý do, người thực hiện và thời điểm. Không thay lịch sử để khiến hệ thống trông như chưa từng ghi sai.
+When a record is discovered to contain incorrect data, proper handling typically creates a correction record linked to the old record, stating reason, performer, and timestamp. Never rewrite history to make it look like the system never logged wrongly.
 
-Thông tin được làm giàu về sau cũng cần nhận diện: trường nào do nguồn phát cung cấp, trường nào do collector bổ sung, trường nào do công cụ phân tích suy ra. Điều tra viên phải phân biệt quan sát gốc với kết luận dẫn xuất.
+Later enrichments must also remain identifiable: which fields came from the source emitter, which were added by the collector, and which were inferred by analytics tools. Investigators must distinguish original observations from derived conclusions.
 
-### 4.3. Xác thực kênh không thay thế độ tin cậy của nội dung
+### 4.3. Channel Authentication Does Not Replace Content Trustworthiness
 
-Một kênh được mã hóa và xác thực giúp bảo vệ việc truyền dữ liệu, đồng thời xác định danh tính gửi. Nó không chứng minh sự kiện phản ánh đầy đủ thực tế.
+An encrypted, authenticated channel protects transit and identifies the sender. It does not prove the event fully reflects reality.
 
-Ví dụ, một agent bị subject kiểm soát vẫn có thể dùng đúng credential để gửi một event hợp lệ về cấu trúc nhưng sai về nội dung. Muốn giảm rủi ro này, cần đối chiếu nhiều nguồn độc lập: lần cấp quyền từ PAM, sự kiện xác thực tại đích, hoạt động tại vault, sự kiện phía hạ tầng và ghi nhận phiên nếu có.
+For instance, an agent on a host controlled by a subject can still use valid credentials to send a structurally valid event with false content. To reduce this risk, reconcile multiple independent sources: PAM grants, target authentication events, vault activity, infrastructure events, and session recordings if available.
 
-## 5. Append-only, lưu giữ bất biến và kiểm tra toàn vẹn
+## 5. Append-Only, Immutable Retention, and Integrity Verification
 
-### 5.1. Append-only là thuộc tính của quyền được thực thi
+### 5.1. Append-Only Is a Property of Enforced Permissions
 
-“Chỉ thêm” có nghĩa danh tính được xét chỉ có thể thêm bản ghi mới theo giao diện được phép, không cập nhật hoặc xóa bản ghi cũ. Cần trả lời thêm: ai có thể thay giao diện, policy hoặc danh tính đó?
+“Append-only” means the subject identity can only add new records through a permitted interface, without updating or deleting old records. You must also ask: who can alter that interface, policy, or identity?
 
-Một bảng cơ sở dữ liệu không có chức năng xóa trên giao diện người dùng chưa chắc là append-only trước tài khoản quản trị cơ sở dữ liệu. Tương tự, một file mở ở chế độ append trong ứng dụng vẫn có thể bị tài khoản hệ điều hành có quyền cao thay thế.
+A database table lacking a delete button in the UI is not necessarily append-only against a DBA account. Likewise, a file opened in append mode by an application can still be replaced by a high-privilege OS account.
 
-Vì vậy, phải chỉ rõ thuộc tính áp dụng trước đối tượng nào: người dùng nghiệp vụ, quản trị viên máy nguồn, collector hay quản trị viên kho.
+Therefore, specify against whom the property holds: business users, source host admins, collectors, or store admins.
 
-### 5.2. Bảo vệ thời gian lưu giữ tại nơi lưu
+### 5.2. Enforce Retention Periods at the Storage Layer
 
-Kho có cơ chế write-once hoặc retention lock có thể chặn sửa, xóa trong khoảng thời gian xác định, theo đúng khả năng và cấu hình của nền tảng được chọn. Cần kiểm chứng trực tiếp:
+Stores with write-once or retention-lock mechanisms can block modification or deletion for a defined window, according to the chosen platform's actual capabilities and configuration. Directly verify:
 
-- Cơ chế nào thực thi thời hạn lưu của từng bản ghi hoặc object?
-- Danh tính nào có thể rút ngắn thời hạn, bỏ khóa hoặc dùng đường bỏ qua?
-- Các phiên bản cũ và bản sao có cùng mức bảo vệ cần thiết không?
-- Thay lifecycle có làm mất dữ liệu sớm hơn cam kết không?
-- Hủy khóa mã hóa hoặc tài khoản sở hữu có làm bằng chứng không thể đọc được không?
-- Hết thời hạn thì quy trình xóa được kiểm soát và ghi nhận ra sao?
+- Which mechanism enforces retention on each record or object?
+- Which identities can shorten retention, remove locks, or use bypass paths?
+- Do old versions and replicas carry the same required protection?
+- Can lifecycle changes purge data earlier than committed?
+- Does destroying encryption keys or owning accounts render evidence unreadable?
+- Once retention expires, how is deletion controlled and logged?
 
-Không nên coi các chế độ lưu giữ của mọi sản phẩm là tương đương. Nếu chưa xác minh cấu hình cụ thể, chỉ có thể nói thiết kế yêu cầu thuộc tính nào, chưa thể kết luận rằng triển khai đã đáp ứng.
+Do not treat retention modes across all products as equivalent. Without verifying specific configuration, you can only state what the design requires, not conclude the deployment satisfies it.
 
-Thời hạn lưu là một lựa chọn quản trị dữ liệu của tổ chức. Bài học này không ấn định một số ngày áp dụng cho mọi hệ thống. Cần cân bằng mục tiêu điều tra, yêu cầu áp dụng và việc giới hạn lưu dữ liệu nhạy cảm.
+Retention duration is an organizational data governance choice. This lesson does not dictate a universal day count for all systems. Balance investigative goals, applicable obligations, and minimizing storage of sensitive data.
 
-### 5.3. Hash và chữ ký giúp phát hiện thay đổi, không tự ngăn xóa
+### 5.3. Hashes and Signatures Aid Tamper Detection, Not Deletion Prevention
 
-Hash của bản ghi hỗ trợ kiểm tra nội dung có thay đổi so với giá trị tham chiếu hay không. Nếu subject sửa được cả bản ghi lẫn hash nằm cạnh nó, phép kiểm tra đó không còn là bằng chứng độc lập.
+Record hashes help check whether content changed relative to a reference value. If the subject can alter both the record and the adjacent hash, that check ceases to be independent evidence.
 
-Một chuỗi hash có thể liên kết các bản ghi theo thứ tự:
+A hash chain can link records sequentially:
 
 ```text
-h_i = HASH(h_truoc || ma_hoa_chuan(event_i) || sequence_i)
+h_i = HASH(h_prev || canonical_encode(event_i) || sequence_i)
 ```
 
-Ví dụ trên chỉ mô tả ý tưởng. Triển khai cần định nghĩa chính xác cách mã hóa, ranh giới trường, thuật toán và cách quản lý điểm bắt đầu. Không ghép chuỗi tùy tiện rồi coi là cơ chế toàn vẹn hoàn chỉnh.
+This example illustrates the concept only. Implementation must define exact encoding, field boundaries, algorithms, and genesis anchor management. Do not concatenate strings arbitrarily and call it a complete integrity mechanism.
 
-Muốn kiểm tra đáng tin cậy cần có giá trị tham chiếu hoặc checkpoint được giữ ở miền mà subject không thay được. Một chuỗi chỉ nằm trong cùng file có thể bị viết lại toàn bộ; phần cuối có thể bị cắt mà không ai nhận ra nếu không có checkpoint độc lập.
+Reliable verification requires reference values or checkpoints held in a domain the subject cannot alter. A chain kept solely inside one file can be rewritten completely; its tail can be truncated unnoticed without independent checkpoints.
 
-Chữ ký số hỗ trợ xác minh bên nắm khóa ký đã ký nội dung. Nếu subject lấy được khóa đó hoặc điều khiển dịch vụ ký, chữ ký không chứng minh nội dung là sự thật. Chữ ký cũng không tự chứng minh rằng không có sự kiện bị bỏ sót.
+Digital signatures help verify the holder of the signing key signed the content. If the subject steals that key or controls the signing service, signatures do not prove content is truthful. Signatures also do not prove no events were omitted.
 
-Lựa chọn lưu giữ bất biến và lựa chọn kiểm tra mật mã giải quyết những phần khác nhau của bài toán; có thể kết hợp nhưng không được đánh đồng.
+Immutable retention choices and cryptographic verification choices solve different parts of the problem; they can be combined, never equated.
 
-## 6. Gắn bằng chứng với đúng người và đúng lần cấp quyền
+## 6. Binding Evidence to the Right Person and Grant
 
-Trong PAM, một tài khoản đích có thể được dùng cho nhiều phiên qua cơ chế broker. Chỉ ghi tên tài khoản đích không đủ để xác định ai chịu trách nhiệm.
+In PAM, one target account may be used across multiple sessions via a broker. Recording only the target account name cannot establish accountability.
 
-Một bản ghi tiếp nhận có thể mang các trường logic như sau. Đây là ví dụ dữ liệu giả, không phải schema bắt buộc:
+An ingested record might carry logical fields as follows. This is synthetic sample data, not a mandatory schema:
 
 ```json
 {
@@ -220,197 +220,197 @@ Một bản ghi tiếp nhận có thể mang các trường logic như sau. Đâ
 }
 ```
 
-Các trường cần được sử dụng đúng nguồn gốc:
+Fields must reflect true provenance:
 
-- `actor_id` dùng định danh ổn định để không mất liên kết khi người dùng đổi tên hiển thị.
-- `session_id`, `grant_id` và `request_id` nối hoạt động với phiên, quyền cấp và quyết định phê duyệt.
-- `event_time` là thời gian nguồn ghi nhận; `received_time` do phía nhận cung cấp. Chênh lệch hỗ trợ phát hiện độ trễ hoặc vấn đề đồng hồ.
-- `source_sequence` chỉ có ý nghĩa phát hiện khoảng trống khi hợp đồng nguồn quy định cách tăng số, khởi động lại và phân vùng.
-- `outcome` phải nói rõ đang mô tả quyết định cho phép, kết quả thao tác hay trạng thái nhận log.
+- `actor_id` uses a stable identifier so links are not broken when users change display names.
+- `session_id`, `grant_id`, and `request_id` connect actions to sessions, grants, and approval decisions.
+- `event_time` is source-recorded time; `received_time` is provided by the receiver. Differences help detect latency or clock issues.
+- `source_sequence` is meaningful for gap detection only when the source contract defines numbering, restarts, and partitioning.
+- `outcome` must clarify whether it describes an authorization decision, operation result, or log receipt state.
 
-Không tin trực tiếp trường `actor_id` do một nguồn bất kỳ gửi lên. Collector cần gắn event với danh tính nguồn đã xác thực, kiểm tra loại dữ liệu nguồn đó được phép khai báo và giữ khả năng đối chiếu.
+Never blindly trust an `actor_id` submitted by an arbitrary source. The collector must bind events to authenticated source identities, validate which data types that source may assert, and maintain reconciliation capability.
 
-Không đưa mật khẩu, token, private key hoặc toàn bộ nội dung secret vào audit log. Thông thường chỉ cần định danh tài nguyên, hành động, kết quả và dấu vết liên kết. Nếu một lệnh có thể chứa bí mật, cần xử lý che dữ liệu có chủ đích trước khi nội dung lan tới kho và các chỉ mục; không mặc định ghi mọi tham số rồi hy vọng xóa sau.
+Never place passwords, tokens, private keys, or full secret contents into audit logs. Typically only resource ID, action, outcome, and linkage traces are needed. If a command might contain secrets, perform purposeful redaction before content reaches the store and indexes; never log all parameters by default hoping to clean them later.
 
-## 7. Bảo vệ cấu hình và phát hiện khoảng trống
+## 7. Protecting Configuration and Detecting Gaps
 
-### 7.1. Audit cho chính nền tảng audit
+### 7.1. Audit the Audit Platform Itself
 
-Những thay đổi sau cần được giám sát như thao tác đặc quyền:
+Monitor the following changes as privileged operations:
 
-- Bật, tắt hoặc thay mức audit.
-- Thêm nguồn, bỏ nguồn, đổi endpoint collector.
-- Đổi quyền ghi, đọc, xóa hoặc quyền assume vai trò.
-- Đổi retention, lifecycle, cơ chế lưu giữ hoặc cấu hình khóa.
-- Dừng collector, thay parser, triển khai phiên bản mới.
-- Tắt cảnh báo, đổi người nhận hoặc thay ngưỡng phát hiện.
-- Dùng tài khoản break-glass trên nền tảng audit.
+- Enabling, disabling, or changing audit levels.
+- Adding sources, removing sources, changing collector endpoints.
+- Altering write, read, delete, or role-assumption permissions.
+- Changing retention, lifecycle, immutability settings, or key configurations.
+- Stopping collectors, changing parsers, deploying new versions.
+- Disabling alerts, changing recipients, or altering detection thresholds.
+- Using break-glass accounts on the audit platform.
 
-Bản ghi về thay đổi cấu hình phải được chuyển tới nơi mà người thực hiện thay đổi không dễ sửa cùng lúc. Nếu cảnh báo tắt audit chỉ nằm trong chính luồng audit vừa bị tắt, khả năng phát hiện sẽ rất yếu.
+Records of configuration changes must ship to a place the changer cannot easily alter simultaneously. If an audit-disabled alert travels inside the very audit stream just turned off, detection capability becomes weak.
 
-Giám sát độc lập có thể đọc trạng thái control plane, kiểm tra cấu hình định kỳ hoặc nhận sự kiện quản trị từ miền khác. Tổ chức cần kiểm tra đường độc lập đó thật sự không cùng chịu một quyền quản trị.
+Independent monitoring can read control plane state, periodically check configurations, or receive admin events from another domain. Organizations must verify that the independent path does not share the same administrative control.
 
-### 7.2. Theo dõi sự im lặng, không chỉ sự kiện xấu
+### 7.2. Monitor Silence, Not Just Bad Events
 
-Không có event không đồng nghĩa không có hoạt động. Một thiết kế phát hiện khoảng trống thường kết hợp:
+Absence of events does not mean absence of activity. A gap-detection design typically combines:
 
-- Heartbeat hoặc trạng thái sức khỏe nguồn.
-- Độ trễ từ thời gian sự kiện tới thời gian nhận.
-- Hàng đợi chưa gửi và tỷ lệ gửi lỗi.
-- Khoảng thiếu sequence trong phạm vi được định nghĩa.
-- Mức thay đổi bất thường về lưu lượng sự kiện.
-- Đối chiếu phiên đã mở tại PAM với hoạt động nhận từ đích.
-- Kiểm tra việc phiên đã đóng nhưng chưa nhận đủ bằng chứng dự kiến.
+- Heartbeats or source health statuses.
+- Latency from event time to receipt time.
+- Unsent queues and delivery error rates.
+- Sequence gaps within defined scopes.
+- Abnormal shifts in event volume.
+- Reconciling open PAM sessions against target activity received.
+- Checking closed sessions missing expected evidence.
 
-Ngưỡng phải theo đặc tính nguồn. Một máy nhàn rỗi có thể không có sự kiện nghiệp vụ trong nhiều giờ; cần heartbeat để phân biệt với agent đã bị tắt. Một nguồn gửi theo lô có độ trễ dự kiến khác nguồn trực tuyến.
+Thresholds must match source behavior. An idle host may emit no business events for hours; heartbeats distinguish this from a stopped agent. A batch-shipping source has different expected latency from a real-time source.
 
-Sequence cũng không phải bằng chứng tuyệt đối: một nguồn bị kiểm soát có thể tạo lại dãy số liên tục. Nó hữu ích để phát hiện lỗi truyền hoặc một số hành vi can thiệp, nhưng cần kết hợp các quan sát độc lập.
+Sequences are also not absolute proof: a compromised source can regenerate contiguous sequence numbers. They help catch transport bugs or some tampering, yet require pairing with independent observations.
 
-### 7.3. Quyết định khi mất đường audit
+### 7.3. Decisions When the Audit Path Drops
 
-Không phải hệ thống nào cũng nên áp dụng cùng một chính sách khi collector không nhận log. Cần định nghĩa trước theo hành động và rủi ro:
+Not every system should enforce the same policy when collectors stop receiving logs. Pre-define behavior by action and risk:
 
-| Tình huống | Hướng xử lý có thể thiết kế | Bằng chứng cần giữ |
-|---|---|---|
-| Yêu cầu phiên quản trị mới, mức nhạy cảm cao | Tạm dừng cấp quyền khi chưa bảo đảm điều kiện audit | Quyết định từ chối và trạng thái đường audit |
-| Phiên đang thực hiện công việc quan trọng | Theo chính sách: giới hạn thao tác, dừng an toàn hoặc tiếp tục trong cửa sổ đã quy định | Khoảng thời gian suy giảm và hành động đã chọn |
-| Mất kết nối tạm thời, nguồn còn tin cậy | Đệm có giới hạn và gửi lại sau kết nối | Số lượng tồn, thời gian đệm, kết quả gửi lại |
-| Hàng đợi gần đầy hoặc nguồn không còn tin cậy | Báo động và áp dụng chính sách suy giảm đã phê duyệt | Phần dữ liệu có thể thiếu và phạm vi ảnh hưởng |
+| Situation | Possible Design Handling | Evidence to Keep |
+| --- | --- | --- |
+| New high-sensitivity admin session request | Pause granting while audit conditions are unassured | Denial decision and audit-path status |
+| Active session performing critical work | Per policy: restrict actions, safely stop, or continue within defined window | Degraded duration and chosen action |
+| Temporary disconnect, source still trusted | Bounded buffering and resend upon reconnect | Backlog count, buffer duration, resend result |
+| Buffer near full or source untrusted | Alert and apply approved degradation policy | Potentially missing data segment and impact scope |
 
-Đây là các phương án thiết kế, không phải quy tắc luôn dừng hoặc luôn tiếp tục. Subject không được tự chọn chế độ “bỏ audit” để thuận tiện thao tác.
+These are design options, not universal halt-or-proceed rules. Subjects must never be allowed to pick a “skip audit” mode for convenience.
 
-Bộ đệm local có thể giúp chống mất kết nối nhưng vẫn nằm trong miền của máy nguồn. Nếu subject quản trị máy đó, bộ đệm không có cùng độ tin cậy với bản đã được collector độc lập tiếp nhận. Không báo “đã bảo toàn bằng chứng” chỉ dựa trên thông báo ghi thành công ở local.
+Local buffering helps survive disconnects yet stays within the source machine's domain. If the subject administers that machine, local buffers lack the trustworthiness of records received by an independent collector. Never report “evidence preserved” solely from local write success messages.
 
-## 8. Ma trận kiểm thử phủ định
+## 8. Negative Testing Matrix
 
-Kiểm thử phải dùng đúng danh tính subject và các đường truy cập thực tế. Việc quản trị viên kho tự kiểm tra rằng giao diện không có nút xóa không chứng minh subject bị chặn.
+Testing must use the actual subject identity and real access paths. A store administrator checking that the UI lacks a delete button does not prove the subject is blocked.
 
-Trước kiểm thử, tạo dữ liệu giả và xác nhận phạm vi thử. Với các thao tác có thể phá hủy, dùng tài nguyên thử có cùng chính sách bảo vệ; không tháo bảo vệ kho thật để chứng minh thao tác xóa được.
+Before testing, create synthetic data and confirm test scope. For potentially destructive operations, use test resources with identical protection policies; never disable protections on the production store just to prove deletions fail.
 
-| Ca kiểm thử | Kết quả mong đợi | Cách thu bằng chứng |
-|---|---|---|
-| Subject cập nhật bản ghi đã tiếp nhận | Bị từ chối | Kết quả thao tác, policy áp dụng, bản gốc còn nguyên |
-| Subject xóa object trong thời hạn được bảo vệ | Bị từ chối | Phản hồi kho và đọc lại object |
-| Nguồn gửi lại cùng ID với payload khác | Không ghi đè bản trước | Bản gốc, kết quả xử lý xung đột |
-| Subject đổi policy để tự có quyền xóa | Bị từ chối qua mọi đường được kiểm tra | Event quản trị ở nơi độc lập |
-| Subject rút retention hoặc dùng đường bỏ qua | Bị từ chối trong mô hình quyền đã công bố | Cấu hình trước/sau và kết quả kiểm tra |
-| Subject dừng agent trên máy mà mình quản trị được | Có thể dừng ở nguồn, nhưng phải phát hiện khoảng trống | Heartbeat mất, cảnh báo và đối chiếu phiên PAM |
-| Collector tạm thời không kết nối được | Xử lý theo chính sách suy giảm đã định | Độ trễ, hàng đợi và quyết định cấp phiên |
-| Subject tìm cách giả mạo nguồn khác | Bị chặn hoặc không được gắn danh tính nguồn giả | Kết quả xác thực và sự kiện từ chối |
-| Quản trị viên được phép rebuild chỉ mục | Chỉ mục thay đổi nhưng bản gốc được giữ | Đối chiếu kho gốc và nguồn dữ liệu tái dựng |
-| Truy xuất lại bằng chứng sau bảo trì khóa | Dữ liệu còn giải mã và truy cập được | Kết quả đọc bằng danh tính được phép |
+| Test Case | Expected Outcome | How to Gather Evidence |
+| --- | --- | --- |
+| Subject updates received record | Denied | Operation result, applied policy, original intact |
+| Subject deletes object within protected window | Denied | Store response and object read-back |
+| Emitter resends same ID with differing payload | Does not overwrite prior record | Original record, conflict handling outcome |
+| Subject edits policy to grant self delete rights | Denied across all tested paths | Admin event in independent store |
+| Subject shortens retention or uses bypass path | Denied under declared permission model | Before/after config and check outcome |
+| Subject stops agent on host they administer | May stop at source, yet gap must be detected | Missed heartbeat, alert, and PAM session reconciliation |
+| Collector temporarily unreachable | Handled per defined degradation policy | Latency, queue metrics, and session grant decision |
+| Subject attempts to spoof another source | Blocked or denied spoofed source identity | Authentication outcome and denial event |
+| Authorized admin rebuilds index | Index changes while original records stay intact | Reconcile raw store vs. rebuilt source data |
+| Retrieve evidence after key maintenance | Data remains decryptable and accessible | Read result using authorized identity |
 
-Ca “dừng agent” cho thấy ranh giới giữa ngăn chặn và phát hiện. Nếu subject có quyền đủ cao trên máy nguồn, không nên đặt tiêu chí sai rằng nó tuyệt đối không thể dừng mọi tiến trình. Tiêu chí thực tế là quyền ở nguồn không cho sửa bản đã chuyển đi, sự suy giảm được phát hiện và các hành động tiếp theo tuân theo chính sách.
+The “stop agent” case illustrates the boundary between prevention and detection. If a subject holds sufficiently high OS privileges on a source host, do not set a flawed criterion claiming they can never stop any process. Realistic criteria are that source permissions cannot alter already-shipped records, degradation is detected, and follow-up actions obey policy.
 
-Mỗi kết quả nên ghi danh tính thực thi, tài nguyên, thời điểm, quyền có hiệu lực, kết quả kỳ vọng, kết quả thực tế và vị trí bằng chứng. Với kiểm tra bị từ chối, cần phân biệt “đúng policy chặn” với “API lỗi mạng”, “sai endpoint” hoặc “không tìm thấy object”.
+Each test result should record executing identity, resource, timestamp, active permissions, expected result, actual result, and evidence location. For denied tests, distinguish “blocked by policy” from “API network error,” “wrong endpoint,” or “object not found.”
 
-Kiểm thử cho phép cũng cần thiết. Collector phải vẫn ghi được event hợp lệ và người điều tra phải đọc được dữ liệu được giao. Một kho từ chối mọi hoạt động không đáp ứng mục tiêu vận hành audit.
+Positive testing is also necessary. Collectors must still record valid events and investigators must still read assigned data. A store that rejects every operation fails operational audit goals.
 
-## 9. Ví dụ xuyên suốt: phiên sửa cơ sở dữ liệu
+## 9. End-to-End Example: Database Maintenance Session
 
-Giả sử kỹ sư An cần thay cấu hình một cơ sở dữ liệu sản xuất. Tổ chức thiết kế luồng như sau:
+Suppose engineer An needs to modify configuration on a production database. The organization designs the flow as:
 
-1. An gửi yêu cầu có mục đích công việc, tài nguyên và thời hạn.
-2. Người có trách nhiệm khác phê duyệt quyền theo phạm vi cho phép.
-3. PAM tạo lần cấp quyền JIT, mở phiên broker và ghi định danh phiên.
-4. Hệ thống đích ghi sự kiện xác thực và thao tác trong khả năng quan sát của nó.
-5. Sự kiện từ PAM và đích được collector độc lập tiếp nhận; bản gốc được lưu theo chính sách bảo vệ.
-6. Hết hạn, PAM kết thúc quyền và ghi kết quả thu hồi.
+1. An submits a request with work purpose, resource, and duration.
+2. Another accountable person approves the privilege within permitted scope.
+3. PAM issues a JIT grant, opens a broker session, and logs the session ID.
+4. The target system logs authentication and operation events within its observation capability.
+5. Events from PAM and target are received by an independent collector; raw records are stored under protection policy.
+6. Upon expiration, PAM terminates privileges and records revocation outcome.
 
-An có quyền đủ cao để thay một số cấu hình hệ điều hành ở đích. An thử dừng agent rồi tiếp tục thao tác ngoài phạm vi công việc.
+An has high enough privileges to change some OS settings on the target. An attempts to stop the agent and continue operating out of scope.
 
-Thiết kế cần bảo đảm các kết quả sau:
+The design must guarantee these outcomes:
 
-- Sự kiện yêu cầu, phê duyệt và mở phiên đã nhận không bị An sửa được.
-- An không đọc được credential dùng để quản trị kho audit từ đích.
-- Đường heartbeat hoặc giám sát độc lập phát hiện agent ngừng gửi.
-- Chính sách phiên quy định rõ có chặn thao tác tiếp, giới hạn phiên hay kết thúc an toàn.
-- Người ứng cứu nhận cảnh báo kèm mã phiên, thời điểm cuối nhận log và tình trạng nguồn.
-- Việc thu hồi quyền của An tạo dấu vết độc lập với máy đích bị nghi ngờ.
-- Báo cáo điều tra nêu rõ khoảng quan sát bị thiếu; không suy diễn rằng khoảng đó chắc chắn không có hành động.
+- Already-received request, approval, and session-open events cannot be modified by An.
+- An cannot read credentials used to administer the audit store from the target.
+- Heartbeat or independent monitoring detects the agent stopped sending.
+- Session policy explicitly defines whether to block further actions, restrict the session, or safely terminate.
+- Responders receive alerts carrying session ID, last log receipt time, and source status.
+- Revoking An's privileges generates an audit trail independent of the suspect target host.
+- Investigation reports clearly disclose the missing observation window; never infer that zero actions occurred during that window.
 
-Nếu collector có một sự kiện “An đóng phiên thành công” nhưng máy đích mất log trước đó, chỉ có thể khẳng định collector đã tiếp nhận sự kiện đóng phiên từ nguồn tương ứng. Không thể từ một event đó suy ra rằng mọi thao tác trong phiên đều đã được quan sát.
+If the collector holds an “An closed session successfully” event yet the target lost earlier logs, you can only assert the collector received a close event from the corresponding source. You cannot infer from that single event that every action in the session was observed.
 
-## 10. Break-glass và vòng đời bằng chứng
+## 10. Break-Glass and Evidence Lifecycle
 
-### 10.1. Break-glass không được thành đường xóa dấu vết
+### 10.1. Break-Glass Must Not Become a Trail-Erasing Path
 
-Nền tảng audit có thể cần truy cập khẩn cấp để phục hồi dịch vụ. Đường break-glass phải được thiết kế trước:
+The audit platform may require emergency access to restore service. Break-glass paths must be designed beforehand:
 
-- Danh tính khẩn cấp được giữ và cấp theo quy trình riêng.
-- Quyền chỉ đủ để phục hồi những chức năng đã xác định.
-- Việc sử dụng được phát hiện qua đường giám sát độc lập khi có thể.
-- Thao tác nhạy cảm có kiểm soát nhiều người ở nơi thực thi hỗ trợ.
-- Sau sự cố, thu hồi phiên, thay credential liên quan và kiểm tra lại quyền.
+- Emergency identities are custodied and issued under separate procedures.
+- Privileges suffice only to restore defined functions.
+- Usage is detected via independent monitoring channels whenever possible.
+- Sensitive operations have multi-party controls where enforcement supports them.
+- Post-incident, revoke sessions, rotate involved credentials, and re-verify permissions.
 
-Nếu một danh tính khẩn cấp có thể hủy khóa hoặc thay toàn bộ chính sách lưu, đó là một ngoại lệ quyền lực phải được ghi nhận rõ. Không gọi kho “không ai sửa được” khi vẫn có đường này.
+If an emergency identity can destroy keys or alter all retention policies, that is a powerful exception that must be documented explicitly. Never call a store “immutable to everyone” while such a path exists.
 
-Một phê duyệt trên ticket chưa tạo ra chặn kỹ thuật nếu một người vẫn có credential thực hiện trực tiếp. Cần phân biệt kiểm soát quy trình với kiểm soát được hệ thống thực thi.
+A ticket approval does not create a technical block if someone still holds credentials to act directly. Distinguish procedural controls from system-enforced controls.
 
-### 10.2. Xóa hợp lệ sau thời hạn
+### 10.2. Authorized Deletion After Expiration
 
-Bảo vệ audit không có nghĩa lưu mọi dữ liệu mãi mãi. Khi hết thời hạn và không có điều kiện giữ lại khác, cơ chế vòng đời có thể xóa dữ liệu theo chính sách đã được phê duyệt.
+Protecting audits does not mean keeping all data forever. When retention expires and no other preservation hold applies, lifecycle mechanisms may delete data under approved policy.
 
-Điểm quan trọng là subject của hoạt động được audit không tự quyết định xóa bằng chứng về mình trong thời gian cần bảo vệ. Việc xóa hợp lệ cần có phạm vi, thời hạn, danh tính thực thi và bằng chứng hoạt động phù hợp; bằng chứng về vòng đời cũng cần được bảo vệ theo nhu cầu.
+The key point is that the subject of audited activity must not decide to delete evidence about themselves during the protected window. Authorized deletion requires defined scope, expiration, executing identity, and proper operational evidence; lifecycle evidence itself must also be protected as needed.
 
-Khi phát hiện secret vô tình lọt vào log, không để subject tự sửa bản gốc nhằm “dọn cho sạch”. Cần hạn chế truy cập, xoay credential bị lộ, xử lý các bản sao/chỉ mục và áp dụng quy trình xử lý dữ liệu nhạy cảm được giao quyền. Cách xử lý bản gốc phải phù hợp với cơ chế lưu giữ thực tế, đồng thời giữ dấu vết quyết định và tác động.
+When a secret is found to have leaked into logs accidentally, never let the subject edit originals to “clean up.” Restrict access, rotate exposed credentials, remediate copies/indexes, and follow authorized sensitive-data handling procedures. Handling of originals must align with actual retention mechanics while preserving decision and impact trails.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Dùng cùng một tài khoản cho quản trị nghiệp vụ và quản trị audit.** Khi tài khoản bị chiếm, kẻ tấn công có cả quyền hành động và quyền sửa bằng chứng. Cần tách danh tính, credential và đường cấp quyền.
+**Using the same account for business administration and audit administration.** If the account is compromised, attackers gain both action rights and evidence-tampering rights. Separate identities, credentials, and grant paths.
 
-**Chỉ bảo vệ file trên nguồn.** Quyền file có thể chặn người dùng thường nhưng không tạo ranh giới trước quản trị viên có quyền kiểm soát máy. Cần chuyển bản ghi ra miền độc lập và phát hiện mất nguồn.
+**Protecting files only on the source.** File permissions block normal users yet fail to establish a boundary against administrators controlling the host. Ship records to an independent domain and detect source loss.
 
-**Chỉ chặn DELETE nhưng cho UPDATE hoặc ghi đè.** Bằng chứng có thể bị thay nội dung mà không cần xóa. Cần xét đầy đủ thao tác và phiên bản dữ liệu.
+**Blocking only DELETE while allowing UPDATE or overwrite.** Evidence content can be altered without deleting. Evaluate full operations and data versioning.
 
-**Chỉ bảo vệ object, bỏ qua khóa mã hóa và policy.** Dữ liệu vẫn tồn tại nhưng không còn đọc được, hoặc quyền xóa được cấp lại qua control plane. Cần phân tích cả chuỗi quyền.
+**Protecting objects while ignoring encryption keys and policies.** Data remains present yet unreadable, or delete rights get re-granted through the control plane. Analyze the entire privilege chain.
 
-**Coi checksum cạnh file là chống giả mạo.** Nếu cùng subject sửa cả hai thì không có giá trị tham chiếu độc lập. Cần bảo vệ điểm tham chiếu hoặc cơ chế xác thực thích hợp.
+**Treating checksums beside files as tamper-proof.** If the same subject can alter both, no independent reference value exists. Protect reference checkpoints or appropriate verification mechanisms.
 
-**Coi mọi log có chữ ký đều đầy đủ.** Chữ ký xác nhận nội dung đã ký theo khóa, không xác nhận rằng nguồn đã ghi mọi sự kiện. Cần đối chiếu nguồn và giám sát khoảng trống.
+**Assuming all signed logs are complete.** Signatures confirm signed content per key, not that the emitter logged every event. Reconcile sources and monitor gaps.
 
-**Chỉ kiểm tra đường UI.** API, CLI, pipeline và quyền kế thừa có thể cho phép cùng một thao tác. Kiểm thử phải bám quyền hiệu lực và các đường truy cập có thật.
+**Testing only the UI path.** APIs, CLIs, pipelines, and inherited rights may permit the same operation. Testing must follow effective permissions and real access paths.
 
-**Để người vận hành tắt cả audit lẫn cảnh báo.** Một thay đổi có thể làm mất bằng chứng mà không ai biết. Cần giám sát các thay đổi kiểm soát từ miền phù hợp.
+**Letting operators disable both auditing and alerts.** One change can destroy evidence silently. Monitor control changes from an appropriate domain.
 
-**Ghi credential để “điều tra cho dễ”.** Log trở thành một kho secret ngoài kiểm soát vault. Cần ghi định danh và kết quả, giảm dữ liệu nhạy cảm ngay từ nguồn.
+**Logging credentials to “make investigations easier.”** Logs become an uncontrolled secret store outside the vault. Log identifiers and outcomes, minimizing sensitive data at the source.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Tình huống A: kho riêng nhưng cùng quyền quản trị
+### Scenario A: Separate Store Yet Shared Admin Rights
 
-Một nhóm có hai tài khoản hạ tầng: tài khoản ứng dụng và tài khoản audit. Mọi thành viên nhóm quản trị ứng dụng đều được assume vai trò quản trị trong tài khoản audit.
+A team has two infrastructure accounts: an application account and an audit account. Every member of the application admin group can assume the admin role in the audit account.
 
-**Câu hỏi:** Tách tài khoản như vậy đã ngăn subject sửa bằng chứng chưa?
+**Question:** Does separating accounts like this prevent subjects from altering evidence?
 
-**Định hướng trả lời:** Chưa. Quyền của subject vẫn đi qua ranh giới tài khoản để tác động kho. Cần kiểm tra và thu hẹp quyền assume, quyền cấp vai trò, pipeline và các danh tính có thể sử dụng; sau đó kiểm thử bằng chính subject. Tên hoặc vị trí tài nguyên khác nhau không thay thế sự tách biệt quyền hiệu lực.
+**Guidance:** No. Subject privileges still cross the account boundary to affect the store. Inspect and restrict assume permissions, role assignments, pipelines, and assumable identities; then test directly as the subject. Different resource names or locations do not replace separation of effective permissions.
 
-### Tình huống B: dữ liệu bất biến nhưng khóa có thể bị hủy
+### Scenario B: Immutable Data Yet Destroyable Keys
 
-Subject không xóa được log đang được bảo vệ, nhưng có thể yêu cầu hủy khóa duy nhất cần để giải mã log.
+A subject cannot delete protected logs, yet can request destruction of the sole key needed to decrypt those logs.
 
-**Câu hỏi:** Mục tiêu bảo vệ bằng chứng đã đạt chưa?
+**Question:** Has the evidence-protection goal been achieved?
 
-**Định hướng trả lời:** Chưa. Tính bất biến của byte không bảo đảm khả năng sử dụng bằng chứng. Cần tách quyền quản trị khóa, xét các điều kiện bảo vệ và phục hồi mà nền tảng hỗ trợ, giám sát thay đổi và kiểm thử khả năng đọc sau các tác vụ bảo trì hợp lệ.
+**Guidance:** No. Byte-level immutability does not guarantee evidence usability. Separate key-administration permissions, evaluate platform-supported protection and recovery conditions, monitor changes, and verify readability after valid maintenance tasks.
 
-### Tình huống C: hash kiểm tra đúng nhưng thiếu 15 phút
+### Scenario C: Hashes Verify Cleanly Yet 15 Minutes Are Missing
 
-Mọi bản ghi đã nhận đều kiểm tra hash hợp lệ. Tuy nhiên, giữa một phiên PAM đang mở có khoảng 15 phút không nhận event từ đích.
+All received records pass hash verification. However, in the middle of an open PAM session there is a 15-minute gap with no events from the target.
 
-**Câu hỏi:** Có thể kết luận subject không thực hiện thao tác trong khoảng đó không?
+**Question:** Can you conclude the subject performed no actions during that gap?
 
-**Định hướng trả lời:** Không. Hash chỉ hỗ trợ kiểm tra bản ghi hiện có so với tham chiếu. Cần điều tra sức khỏe nguồn, kết nối, hàng đợi, thời gian hệ thống và các nguồn quan sát khác; báo rõ giới hạn bằng chứng.
+**Guidance:** No. Hashes only verify existing records against references. Investigate source health, connectivity, queues, system clocks, and other observation sources; disclose evidence limitations clearly.
 
-### Tình huống D: hiệu chỉnh thông tin điều tra
+### Scenario D: Correcting Investigative Metadata
 
-Một event ghi nhầm tên hiển thị vì dữ liệu đồng bộ chậm. Người điều tra muốn thay tên trong bản gốc.
+An event logged a wrong display name due to slow data synchronization. An investigator wants to overwrite the name in the raw record.
 
-**Câu hỏi:** Cách nào giữ được lịch sử tốt hơn?
+**Question:** Which approach preserves history better?
 
-**Định hướng trả lời:** Giữ bản gốc, tạo thông tin hiệu chỉnh có liên kết và nguồn gốc, dùng định danh ổn định để tra cứu lịch sử ánh xạ. View điều tra có thể hiển thị giá trị đã hiệu chỉnh nhưng phải cho phép nhận biết nội dung gốc và thời điểm hiệu chỉnh.
+**Guidance:** Preserve the raw record, create linked correction metadata with provenance, and use stable identifiers to look up mapping history. Investigative views may display corrected values while still letting viewers see original content and correction time.
 
-## Kết luận
+## Conclusion
 
-Không cho subject sửa audit log là một yêu cầu về ranh giới quyền và vòng đời bằng chứng. Cần bảo vệ bản ghi đã tiếp nhận, cấu hình thu thập, chính sách lưu giữ, khóa mã hóa và các đường cấp quyền có thể tác động tới chúng.
+Preventing subjects from modifying audit logs is a requirement concerning permission boundaries and evidence lifecycles. Protect received records, collection configurations, retention policies, encryption keys, and grant paths that can affect them.
 
-Trong PAM, thiết kế có giá trị khi liên kết được hành động với người và lần cấp quyền, giữ được bản gốc ngoài miền subject kiểm soát, phát hiện phần quan sát bị gián đoạn và chứng minh các thuộc tính đó bằng kiểm thử quyền thực tế. Bản ghi không bị sửa và bằng chứng đầy đủ là hai mục tiêu phải được đánh giá riêng.
+In PAM, a design proves valuable when it links actions to humans and grants, keeps raw records outside subject-controlled domains, detects disrupted observation windows, and proves those properties through real-permission testing. Unaltered records and complete evidence are two goals that must be evaluated separately.

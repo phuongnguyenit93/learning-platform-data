@@ -1,144 +1,144 @@
-# Brute force trong mô hình đe dọa của password hashing
+# Brute Force in the Threat Model of Password Hashing
 
-**Chương:** Mô hình đe dọa  
-**Chủ đề:** Brute force  
-**Phạm vi:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa; hiểu vai trò của salt, chi phí tính toán, nâng cấp hash và kiểm soát luồng đăng nhập.
+**Chapter:** Threat Model  
+**Topic:** Brute force  
+**Scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing; distinguishing password hashing from encryption; understanding the roles of salts, computational cost, hash upgrades, and login flow controls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích brute force là gì, phân biệt các cách đoán mật khẩu và nhận diện điểm khác nhau giữa tấn công **online** và **offline**.
-2. Phân tích tài sản cần bảo vệ, khả năng của kẻ tấn công và hậu quả khi hệ thống lưu mật khẩu bằng hash nhanh hoặc hash thiếu salt.
-3. Giải thích vì sao **Argon2id, scrypt, bcrypt, PBKDF2**, salt ngẫu nhiên và tham số chi phí làm thay đổi giá thành thử đoán nhưng không bảo đảm một mật khẩu yếu trở nên an toàn.
-4. Thiết kế các lớp phòng vệ cho đăng nhập, khôi phục tài khoản, nâng cấp hash và quan sát hành vi bất thường.
-5. Kiểm tra một phương án password hashing bằng các tình huống tấn công cụ thể, thay vì chỉ nhìn vào tên thuật toán.
+1. Explain what brute force is, distinguish different password-guessing methods, and identify the differences between **online** and **offline** attacks.
+2. Analyze the assets to protect, attacker capabilities, and consequences when a system stores passwords with fast or unsalted hashes.
+3. Explain why **Argon2id, scrypt, bcrypt, PBKDF2**, random salts, and cost parameters change the price of guessing without guaranteeing that a weak password becomes safe.
+4. Design defensive layers for login, account recovery, hash upgrades, and anomalous behavior monitoring.
+5. Evaluate a password hashing scheme using concrete attack scenarios rather than looking solely at the algorithm name.
 
-## 1. Brute force là gì?
+## 1. What Is Brute Force?
 
-**Brute force (dò đoán vét cạn)** là hành vi thử nhiều giá trị mật khẩu ứng viên cho đến khi tìm được giá trị thỏa điều kiện xác thực. Nếu không biết gì về mật khẩu và không có cách thông minh hơn, kẻ tấn công có thể lần lượt thử các phần tử trong không gian mật khẩu. Trong thực tế, thứ tự thử thường bị chi phối bởi xác suất con người chọn mật khẩu: các chuỗi phổ biến, từ điển, biến thể có số hoặc ký tự đặc biệt và dữ liệu từng bị lộ thường được ưu tiên.
+**Brute force** is the act of testing many candidate password values until one satisfies the authentication condition. With no prior knowledge of the password and no smarter strategy, an attacker can sequentially try elements in the password space. In practice, testing order is heavily shaped by human password habits: common strings, dictionaries, variations with digits or special characters, and previously leaked data are prioritized.
 
-Cần phân biệt một số thuật ngữ gần nhau:
+Several closely related terms should be distinguished:
 
-| Kỹ thuật | Cách thử | Điểm cần phân biệt |
+| Technique | Testing approach | Key distinction |
 | --- | --- | --- |
-| Brute force thuần túy | Liệt kê nhiều tổ hợp trong một không gian ký tự hoặc một tập ứng viên | Quy mô tăng nhanh theo chiều dài và tập ký tự |
-| Dictionary / rule-based guessing | Thử từ phổ biến và các biến thể có xác suất cao | Có thể thành công sớm đối với mật khẩu con người dễ đoán |
-| Password spraying | Thử một vài mật khẩu phổ biến trên nhiều tài khoản | Tận dụng việc giới hạn theo *mỗi tài khoản* chưa đủ |
-| Credential stuffing | Thử các cặp tên đăng nhập–mật khẩu đã bị lộ từ dịch vụ khác | Là hành vi tái sử dụng thông tin xác thực, không nhất thiết phải đoán |
-| Online guessing | Gửi yêu cầu đến endpoint đăng nhập hoặc xác thực | Chịu tác động của giới hạn tốc độ, MFA, giám sát và chính sách ứng dụng |
-| Offline guessing | Có dữ liệu hash bị lộ, tự kiểm tra ứng viên trên thiết bị của kẻ tấn công | Không phải gửi từng lần thử đến máy chủ; rate limit của endpoint không có tác dụng |
+| Pure brute force | Enumerating combinations across a character set or candidate space | Size grows rapidly with length and character set |
+| Dictionary / rule-based guessing | Trying common words and high-probability variations | Can succeed early against predictable human passwords |
+| Password spraying | Trying a few common passwords across many accounts | Exploits insufficient *per-account* rate limiting |
+| Credential stuffing | Trying username–password pairs leaked from other services | Reuses stolen credentials rather than necessarily guessing |
+| Online guessing | Sending requests to a login or authentication endpoint | Subject to rate limits, MFA, monitoring, and application policy |
+| Offline guessing | Holding leaked hash data and testing candidates on the attacker's own hardware | Does not send each attempt to the server; endpoint rate limits have no effect |
 
-**Điểm cốt lõi:** hash mật khẩu không được thiết kế để “giải mã” ngược. Kẻ tấn công chọn một ứng viên, tính hoặc xác minh nó với thông tin hash đã lấy được, rồi so kết quả. Vấn đề an toàn phụ thuộc vào độ khó đoán của mật khẩu, hàm dẫn xuất mật khẩu, salt, tham số chi phí và các bí mật bổ sung có được giữ riêng hay không.
+**Core point:** password hashes are not designed to be "decrypted" backward. An attacker picks a candidate, computes or verifies it against the stolen hash data, and compares the result. Security depends on password unpredictability, the password derivation function, salt, cost parameters, and whether any additional secrets remain isolated.
 
-## 2. Tài sản, ranh giới tin cậy và khả năng của kẻ tấn công
+## 2. Assets, Trust Boundaries, and Attacker Capabilities
 
-Khi lập mô hình đe dọa, phải chỉ rõ kẻ tấn công **đang có quyền truy cập vào đâu**. Không thể dùng cùng một biện pháp để xử lý mọi tình huống.
+When threat modeling, you must specify **where the attacker currently has access**. You cannot rely on the same control to address every scenario.
 
-| Kịch bản | Kẻ tấn công có gì? | Mục tiêu | Kiểm soát chủ yếu |
+| Scenario | What does the attacker have? | Objective | Primary controls |
 | --- | --- | --- | --- |
-| A. Đoán qua form đăng nhập | Địa chỉ endpoint, danh sách tên tài khoản có thể tồn tại | Vượt qua xác thực qua nhiều lần gửi request | Rate limit nhiều chiều, phát hiện bất thường, MFA/passkey |
-| B. Lộ bảng người dùng | Giá trị hash và salt đã lưu, có thể kèm tham số thuật toán | Đoán mật khẩu **offline** để đăng nhập hoặc tái sử dụng ở nơi khác | KDF chuyên dụng như Argon2id, salt riêng, mật khẩu mạnh |
-| C. Lộ cả DB lẫn cấu hình ứng dụng | Dữ liệu ở kịch bản B và một phần bí mật vận hành | Giảm chi phí đoán nếu pepper hoặc khóa cũng bị lộ | Phân tách bí mật khỏi DB, hạn chế quyền, giám sát truy cập |
-| D. Dùng mật khẩu bị lộ từ nơi khác | Các cặp tài khoản–mật khẩu thật từ nguồn bên ngoài | Chiếm tài khoản dùng lại mật khẩu | MFA/passkey, chặn mật khẩu bị lộ, phát hiện stuffing |
-| E. Lạm dụng luồng khôi phục | Khả năng gửi yêu cầu quên mật khẩu hoặc thử mã xác minh | Đổi mật khẩu mà không biết mật khẩu cũ | Token mạnh, một lần sử dụng, hạn ngắn, giới hạn yêu cầu |
+| A. Guessing via login form | Endpoint address, list of possibly existing usernames | Bypass authentication by sending many requests | Multi-dimensional rate limiting, anomaly detection, MFA/passkeys |
+| B. Users table exposed | Stored hash and salt values, possibly algorithm parameters | Guess passwords **offline** to log in or reuse elsewhere | Dedicated KDF like Argon2id, per-record salt, strong passwords |
+| C. Both DB and app config exposed | Data from Scenario B plus some operational secrets | Reduce guessing cost if pepper or keys were also exposed | Separate secrets from DB, least privilege, access monitoring |
+| D. Using passwords leaked elsewhere | Real account–password pairs from external sources | Take over accounts that reuse passwords | MFA/passkeys, breached-password blocking, stuffing detection |
+| E. Abusing recovery flow | Ability to send forgot-password requests or guess verification codes | Change password without knowing the old password | Strong single-use short-lived tokens, request rate limits |
 
-Các tài sản cần bảo vệ gồm **mật khẩu gốc**, **khả năng chứng minh danh tính**, **hash đã lưu**, **pepper nếu có**, **token đặt lại mật khẩu** và **phiên đăng nhập**. Ranh giới quan trọng nằm giữa trình duyệt và máy chủ xác thực, giữa máy chủ và cơ sở dữ liệu, cũng như giữa cơ sở dữ liệu và kho lưu bí mật.
+Assets to protect include **raw passwords**, **the ability to prove identity**, **stored hashes**, **pepper if used**, **password reset tokens**, and **login sessions**. Critical trust boundaries sit between the browser and the authentication server, between the server and the database, and between the database and the secret store.
 
-Một tình huống đánh giá cụ thể:
+A concrete evaluation scenario:
 
-> Cơ sở dữ liệu người dùng bị sao chép, nhưng máy chủ đăng nhập vẫn hoạt động và khóa/bí mật trong dịch vụ quản lý khóa chưa bị lộ. Kẻ tấn công có thể thử đoán offline trên bản sao đó; giới hạn 5 lần đăng nhập sai tại API không ngăn được thử nghiệm trên máy của họ.
+> The users database is copied, while the login server remains operational and keys/secrets in the key management service have not been exposed. The attacker can run offline guesses against that copy; a limit of 5 failed logins at the API does not stop testing on their own machine.
 
-Vì vậy, với kịch bản B, ưu tiên kiểm soát ở **định dạng hash và chi phí xác minh**, bên cạnh việc giảm khả năng lộ DB. Với kịch bản A, ưu tiên kiểm soát ở **luồng xác thực và các điểm có thể gửi yêu cầu**.
+Therefore, for Scenario B, prioritize controls in **hash format and verification cost**, alongside reducing the likelihood of DB exposure. For Scenario A, prioritize controls in the **authentication flow and request-accepting endpoints**.
 
 ```mermaid
 flowchart TD
-    A["Kẻ tấn công muốn lấy quyền truy cập tài khoản"] --> B{"Có hash và salt bị lộ?"}
-    B -->|Không| C["Thử qua đăng nhập online"]
-    B -->|Có| D["Thử đoán offline trên bản sao dữ liệu"]
-    C --> E["Rate limit, phát hiện bất thường, MFA/passkey"]
-    D --> F["KDF chậm, tốn bộ nhớ; mật khẩu khó đoán"]
-    E --> G["Giảm xác suất chiếm tài khoản"]
+    A["Attacker wants account access"] --> B{"Have exposed hash and salt?"}
+    B -->|No| C["Attempt via online login"]
+    B -->|Yes| D["Attempt offline guessing on copied data"]
+    C --> E["Rate limiting, anomaly detection, MFA/passkeys"]
+    D --> F["Slow, memory-hard KDF; hard-to-guess passwords"]
+    E --> G["Reduce probability of account takeover"]
     F --> G
 ```
 
-## 3. Chi phí dò đoán: không gian mật khẩu và tốc độ thử
+## 3. Guessing Cost: Password Space and Testing Speed
 
-Gọi:
+Let:
 
-- **N** là số ứng viên có thể có trong một không gian được giả định phân bố đều.
-- **R** là số ứng viên có thể kiểm tra trong một giây theo mô hình cụ thể.
-- **T** là thời gian cần để kiểm tra ứng viên.
+- **N** be the number of possible candidates in a space assumed to be uniformly distributed.
+- **R** be the number of candidates testable per second under a given model.
+- **T** be the time required to test candidates.
 
-Khi vét cạn hết không gian, `T ≈ N / R`. Nếu mật khẩu được chọn **đều và ngẫu nhiên** từ không gian đó, thời gian trung bình để gặp đúng giá trị xấp xỉ `N / (2 × R)`. Đây chỉ là phép tính minh họa. Trong thực tế, mật khẩu không phân bố đều, tốc độ có thể thay đổi theo phần cứng, số luồng xử lý, thuật toán, tham số và giới hạn hệ thống.
+When exhaustively scanning the space, `T ≈ N / R`. If a password is chosen **uniformly and randomly** from that space, the average time to hit the right value is approximately `N / (2 × R)`. This is only an illustrative calculation. In practice, passwords are not uniformly distributed, and speed varies by hardware, thread count, algorithm, parameters, and system limits.
 
-**Ví dụ minh họa (không phải số đo thực tế của thuật toán):** một mã gồm 6 chữ số có `10^6 = 1.000.000` khả năng. Nếu một hệ thống trực tuyến cho phép đều đặn 10 lần thử mỗi giây trên cùng tài khoản và không có bảo vệ khác, kẻ tấn công có thể thử hết trong khoảng 27,8 giờ; thời gian trung bình theo giả định ngẫu nhiên là khoảng 13,9 giờ. Hệ thống phải giới hạn việc thử đoán, thay vì dựa vào việc người dùng tự đặt mã khó đoán.
+**Illustrative example (not a real-world algorithm benchmark):** a 6-digit code has `10^6 = 1,000,000` possibilities. If an online system steadily allows 10 attempts per second on the same account with no other protections, an attacker can exhaust all possibilities in about 27.8 hours; average time under a uniform random assumption is about 13.9 hours. The system must limit guessing rather than relying on users picking hard-to-guess codes.
 
-Ở kịch bản **offline**, `R` phụ thuộc rất mạnh vào định dạng hash:
+In the **offline** scenario, `R` depends strongly on the hash format:
 
-- Hash tổng quát rất nhanh (ví dụ dùng SHA-256 trực tiếp cho mật khẩu) cho phép tính nhiều ứng viên với chi phí thấp. SHA-256 rất hữu ích cho các bài toán khác, nhưng **không đủ làm password hashing độc lập**.
-- Hàm dẫn xuất mật khẩu chuyên dụng (*password KDF*) tạo chi phí trên **mỗi lần thử**. Argon2id và scrypt còn yêu cầu bộ nhớ đáng kể, làm việc mở rộng thử đoán song song trở nên đắt hơn.
-- Kẻ tấn công vẫn có thể dùng nhiều máy hoặc nhiều bộ xử lý. Không thể lấy thời gian một lần xác minh trên máy chủ rồi suy ra chắc chắn thời gian phá một mật khẩu ngoài thực tế.
+- Very fast general-purpose hashes (e.g., using SHA-256 directly for passwords) allow computing vast numbers of candidates at low cost. SHA-256 is valuable for other problems, but **insufficient as standalone password hashing**.
+- Dedicated password derivation functions (*password KDFs*) impose a cost on **every attempt**. Argon2id and scrypt also require significant memory, making parallel guessing much more expensive to scale.
+- Attackers can still deploy multiple machines or processors. You cannot take the duration of a single verification on your server and extrapolate a guaranteed real-world cracking time.
 
-Độ dài chỉ là một phần của khả năng chống đoán. `Password123!` có thể dài hơn một chuỗi ngẫu nhiên ngắn nhưng thường vẫn nằm rất sớm trong danh sách mật khẩu được thử. **Mật khẩu dài, khó đoán, duy nhất cho từng dịch vụ** và trình quản lý mật khẩu giúp giảm nguy cơ này.
+Length is only part of guess resistance. `Password123!` may be longer than a short random string yet still appear very early in attacker guess lists. **Long, unpredictable passwords unique to each service** and password managers help reduce this risk.
 
-## 4. Vì sao salt quan trọng, và salt không làm được gì?
+## 4. Why Salts Matter—and What Salts Cannot Do
 
-Salt là dữ liệu ngẫu nhiên được tạo **riêng cho mỗi mật khẩu khi hash**. Một bản ghi thường lưu định dạng hash bao gồm tên thuật toán, tham số chi phí, salt và kết quả dẫn xuất. Salt **không phải bí mật** và có thể nằm ngay cạnh hash.
+A salt is random data generated **uniquely for each password when hashed**. A record typically stores a hash format containing the algorithm name, cost parameters, salt, and derived result. A salt is **not a secret** and may sit right next to the hash.
 
-Giả sử hai người dùng có cùng mật khẩu `VíDụ-ChỉĐểMinhHọa`:
+Suppose two users share the same password `Example-Illustration-Only`:
 
-- Nếu dùng hash không có salt, kết quả thường giống nhau, tiết lộ việc hai tài khoản dùng cùng mật khẩu và cho phép tái sử dụng kết quả tính trước.
-- Nếu mỗi bản ghi có salt riêng, kết quả thường khác nhau; bảng tính trước dùng chung cho mọi tài khoản trở nên kém hiệu quả.
-- Nếu kẻ tấn công đã biết salt của **một** tài khoản, họ vẫn có thể thử từng mật khẩu ứng viên với salt đó. Salt **không thay thế** mật khẩu mạnh hoặc KDF tốn chi phí.
+- If hashed without a salt, the outputs typically match, revealing that two accounts share the same password and allowing reuse of precomputed results.
+- If each record has its own salt, the outputs differ; a shared precomputed table across all accounts becomes ineffective.
+- If an attacker already knows the salt for **one** account, they can still test candidate passwords one by one with that salt. A salt **does not replace** a strong password or a costly KDF.
 
-Nên để thư viện password hashing đáng tin cậy tạo salt bằng bộ sinh số ngẫu nhiên an toàn; kích thước 16 byte (128 bit) là lựa chọn thông dụng. Không tự tạo salt từ tên đăng nhập, thời gian hiện tại, ID tuần tự hoặc một chuỗi cố định dùng chung.
+Let a reputable password hashing library generate the salt using a secure random generator; 16 bytes (128 bits) is a common choice. Never construct salts from usernames, current timestamps, sequential IDs, or a shared constant string.
 
-**Pepper** là một bí mật bổ sung của hệ thống, khác với salt. Nếu dùng pepper, nó phải được giữ **bên ngoài DB** trong kho bí mật phù hợp, với chính sách truy cập và xoay vòng. Pepper có thể tăng sức chống chịu khi chỉ DB bị lộ, nhưng làm phát sinh bài toán vận hành, mất bí mật và di chuyển hash khi xoay vòng. Không được giả định pepper giúp ích nếu nó cũng bị kẻ tấn công lấy được.
+A **pepper** is an additional system-wide secret distinct from a salt. If used, it must be stored **outside the DB** in an appropriate secret store with access and rotation policies. A pepper can increase resilience when only the DB is exposed, but introduces operational challenges around secret loss and hash migration during rotation. Never assume a pepper helps if the attacker can also retrieve it.
 
-## 5. Chọn thuật toán hash phù hợp cho mật khẩu
+## 5. Choosing an Appropriate Password Hashing Algorithm
 
-| Thuật toán | Đặc tính cần biết | Lưu ý khi phòng brute force |
+| Algorithm | Key properties to know | Notes for defending against brute force |
 | --- | --- | --- |
-| **Argon2id** | KDF chống thử đoán bằng chi phí thời gian **và bộ nhớ**; kết hợp đặc tính của Argon2i/Argon2d | Lựa chọn mặc định tốt cho hệ thống mới khi môi trường hỗ trợ; đo tải và điều chỉnh `memory_cost`, `time_cost`, `parallelism` |
-| **scrypt** | KDF tốn bộ nhớ, có tham số chi phí CPU/bộ nhớ | Phương án phù hợp khi Argon2id không có sẵn; cấu hình phải được kiểm thử theo giới hạn tài nguyên |
-| **bcrypt** | Hash mật khẩu có salt, chi phí điều chỉnh bằng work factor | Vẫn có thể phù hợp với hệ thống đang dùng; cần lưu ý giới hạn đầu vào **72 byte** ở nhiều triển khai và cách thư viện xử lý đầu vào dài |
-| **PBKDF2** | KDF dựa trên HMAC với số vòng lặp điều chỉnh được | Có giá trị trong môi trường cần tương thích hoặc ràng buộc tiêu chuẩn; không memory-hard như Argon2id/scrypt |
-| **MD5/SHA-1/SHA-256 trực tiếp** | Hash tổng quát, tính rất nhanh | **Không dùng trực tiếp để lưu mật khẩu**, kể cả khi nối thêm salt |
+| **Argon2id** | KDF resisting guesses via time **and memory** cost; combines Argon2i/Argon2d traits | Strong default choice for new systems when supported; benchmark load and tune `memory_cost`, `time_cost`, `parallelism` |
+| **scrypt** | Memory-hard KDF with CPU/memory cost parameters | Suitable option when Argon2id is unavailable; configuration must be tested against resource limits |
+| **bcrypt** | Salted password hash with tunable work factor | Can remain suitable for existing systems; watch the **72-byte** input limit in many implementations and how libraries handle long inputs |
+| **PBKDF2** | HMAC-based KDF with tunable iteration count | Valuable where compatibility or standards constraints apply; not memory-hard like Argon2id/scrypt |
+| **Direct MD5/SHA-1/SHA-256** | General-purpose hash, computes very fast | **Do not use directly to store passwords**, even when concatenated with a salt |
 
-Không tự thiết kế thuật toán hash riêng, lặp SHA-256 theo công thức tùy ý hoặc “mã hóa hai chiều rồi giải mã để so sánh”. **Mã hóa** yêu cầu khóa để khôi phục bản rõ; **password hashing** dùng phép dẫn xuất một chiều để xác minh ứng viên mà không cần phục hồi mật khẩu gốc.
+Do not design your own hash algorithm, iterate SHA-256 with an ad-hoc formula, or "two-way encrypt and decrypt to compare." **Encryption** requires a key to recover plaintext; **password hashing** uses a one-way derivation to verify a candidate without recovering the original password.
 
-Chi phí của KDF phải đáp ứng hai mục tiêu cùng lúc: mỗi lần thử đoán đủ đắt đối với kẻ tấn công, còn hệ thống có thể xác minh các phiên đăng nhập hợp lệ trong giới hạn độ trễ và tài nguyên. Không có một bộ tham số cố định luôn tối ưu cho mọi ứng dụng.
+A KDF's cost must balance two objectives simultaneously: each guess must be expensive enough for an attacker, while the system can verify legitimate logins within latency and resource limits. No single fixed parameter set is optimal for all applications.
 
-Cách điều chỉnh chi phí:
+How to tune cost:
 
-1. Chọn một thư viện đã được duy trì và một cấu hình khởi điểm theo hướng dẫn hiện hành của thư viện hoặc tiêu chuẩn an toàn.
-2. Benchmark thao tác hash và verify trên phần cứng triển khai thật, đo p95/p99 của độ trễ, CPU, bộ nhớ và số yêu cầu đồng thời.
-3. Tính bộ nhớ cực đại theo mức đồng thời. Ví dụ, cấu hình tiêu thụ khoảng 64 MiB cho mỗi phép xác minh có thể cần khoảng **3,2 GiB** nếu 50 phép chạy đồng thời, chưa tính overhead khác. Cần đặt giới hạn đồng thời để không biến chi phí KDF thành điểm gây cạn tài nguyên.
-4. Chốt và ghi nhận phiên bản thuật toán, tham số, cơ chế nâng cấp và ngân sách tài nguyên trong cấu hình vận hành.
-5. Định kỳ đo lại và nâng chi phí khi phần cứng hoặc mức đe dọa thay đổi, đồng thời bảo đảm các hash cũ tiếp tục xác minh được.
+1. Pick a maintained library and a starting configuration from current library or security standard guidance.
+2. Benchmark hash and verify operations on real deployment hardware, measuring p95/p99 latency, CPU, memory, and concurrent requests.
+3. Calculate peak memory based on concurrency. For example, a configuration consuming roughly 64 MiB per verification may require about **3.2 GiB** for 50 concurrent runs, before other overhead. Set concurrency limits so KDF cost does not become a resource exhaustion vector.
+4. Lock in and document the algorithm version, parameters, upgrade mechanism, and resource budget in operational configuration.
+5. Re-benchmark periodically and increase cost as hardware or threat levels evolve, while ensuring old hashes continue to verify.
 
-## 6. Ví dụ Python: hash, verify và nâng cấp khi đăng nhập
+## 6. Python Example: Hash, Verify, and Upgrade on Login
 
-Ví dụ sau sử dụng thư viện `argon2-cffi` với Argon2id. Tham số `64 MiB / 3 passes / 1 lane` chỉ **minh họa kỹ thuật**: phải benchmark và đối chiếu khuyến nghị hiện hành trước khi sử dụng thực tế.
+The following example uses `argon2-cffi` with Argon2id. The `64 MiB / 3 passes / 1 lane` parameters are **technical illustrations only**: benchmark and check current guidance before production use.
 
 ```python
-# Cài đặt thư viện trong môi trường dự án: python -m pip install argon2-cffi
+# Install library in project environment: python -m pip install argon2-cffi
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
 hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
-    memory_cost=65536,   # Đơn vị KiB: 64 MiB
+    memory_cost=65536,   # Unit KiB: 64 MiB
     parallelism=1,
     hash_len=32,
     salt_len=16,
 )
 
 def hash_password(raw_password: str) -> str:
-    # Thư viện tự tạo salt mới bằng nguồn ngẫu nhiên an toàn.
-    # Chỉ lưu giá trị trả về, không lưu raw_password.
+    # The library generates a new salt using a secure random source.
+    # Store only the returned value, never raw_password.
     return hasher.hash(raw_password)
 
 def verify_and_maybe_rehash(
@@ -149,124 +149,124 @@ def verify_and_maybe_rehash(
     except (VerificationError, InvalidHashError):
         return False, None
 
-    # Chỉ nâng cấp sau khi mật khẩu đã được xác minh thành công.
+    # Upgrade only after the password has been successfully verified.
     if hasher.check_needs_rehash(stored_hash):
         return True, hasher.hash(raw_password)
     return True, None
 ```
 
-Cách tích hợp chức năng này vào luồng thực tế:
+How to integrate this into a real flow:
 
-1. Tìm bản ghi người dùng theo định danh đã chuẩn hóa; áp dụng rate limit và các biện pháp chống tự động hóa ở lớp xác thực.
-2. Gọi `verify_and_maybe_rehash` với mật khẩu vừa được người dùng gửi qua kết nối bảo mật.
-3. Nếu sai, trả về lỗi đăng nhập **chung**, ghi nhận lần thất bại và áp dụng chính sách giới hạn thử tiếp.
-4. Nếu đúng, hoàn thành các bước xác thực còn lại (ví dụ MFA/risk challenge), sau đó mới cấp phiên đăng nhập.
-5. Nếu có hash mới, ghi trở lại DB **theo điều kiện hash cũ chưa bị thay đổi** (*compare-and-swap*), để tránh ghi đè khi có đăng nhập song song hoặc người dùng vừa đổi mật khẩu.
+1. Look up the user record by normalized identifier; apply rate limiting and anti-automation controls at the authentication layer.
+2. Call `verify_and_maybe_rehash` with the password submitted by the user over a secure connection.
+3. If wrong, return a **generic** login error, record the failure, and apply retry-limiting policy.
+4. If right, complete remaining authentication steps (e.g., MFA/risk challenge) before issuing a session.
+5. If a new hash is produced, write it back to the DB **conditioned on the old hash still being unchanged** (*compare-and-swap*) to prevent overwriting during concurrent logins or a simultaneous password change.
 
-Chuỗi được lưu từ Argon2id có thể mang định dạng như `$argon2id$v=19$m=65536,t=3,p=1$...`, chứa thông tin cần cho verify và hỗ trợ nâng cấp dần. Đừng tự tách trường hoặc so sánh chuỗi hash bằng phép so sánh thông thường; sử dụng API verify của thư viện. Ví dụ chỉ minh họa phần password hashing, **chưa phải** một endpoint đăng nhập hoàn chỉnh với rate limit, giám sát, quản lý phiên và khôi phục tài khoản.
+A stored Argon2id string may look like `$argon2id$v=19$m=65536,t=3,p=1$...`, holding the details needed for verification and gradual upgrades. Do not manually split fields or compare hash strings using regular equality; use the library's verify API. This example illustrates only password hashing—it is **not** a complete login endpoint with rate limiting, monitoring, session management, and account recovery.
 
-## 7. Phòng brute force qua endpoint đăng nhập
+## 7. Preventing Brute Force via the Login Endpoint
 
-Một KDF tốt làm chậm việc xử lý mật khẩu, nhưng **không thay thế** lớp phòng vệ online. Ngược lại, một dịch vụ có rate limit mạnh vẫn có thể bị tấn công offline nếu bảng hash bị sao chép.
+A good KDF slows down password processing, yet **does not replace** online defenses. Conversely, a service with strong rate limiting can still be attacked offline if the hash table is copied.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đăng nhập qua TLS"] --> B["Chuẩn hóa định danh và tra trạng thái giới hạn"]
-    B --> C{"Đã vượt chính sách rủi ro?"}
-    C -->|Có| D["Giãn nhịp / challenge / từ chối tạm thời"]
-    C -->|Chưa| E["Tra tài khoản và verify bằng password KDF"]
-    E --> F{"Mật khẩu hợp lệ?"}
-    F -->|Không| G["Ghi nhận thất bại, phản hồi lỗi chung"]
-    F -->|Có| H["MFA / kiểm tra rủi ro nếu cần"]
-    H --> I{"Hoàn tất xác thực?"}
-    I -->|Không| G
-    I -->|Có| J["Cấp phiên an toàn; cập nhật hash nếu cần"]
+    A["Login request over TLS"] --> B["Normalize identifier and check limit state"]
+    B --> C{"Exceeded risk policy?"}
+    C -->|Yes| D["Backoff / challenge / temporary deny"]
+    C -->|No| E["Look up account and verify with password KDF"]
+    E --> F{"Valid password?"}
+    F -->|No| G["Record failure, return generic error"]
+    F -->|Yes| H["MFA / risk check if needed"]
+    H --> I{"Authentication complete?"}
+    I -->|No| G
+    I -->|Yes| J["Issue secure session; update hash if needed"]
 ```
 
-Các lớp kiểm soát nên phối hợp:
+Control layers should work together:
 
-- **Giới hạn thử đoán theo nhiều chiều:** tài khoản, nguồn truy cập, nhóm địa chỉ, thiết bị/phiên và dấu hiệu tự động hóa. Chỉ giới hạn theo IP dễ bị né bằng nhiều nguồn; chỉ khóa theo tài khoản dễ bị lạm dụng để gây từ chối dịch vụ cho người dùng thật.
-- **Giãn nhịp và challenge thích ứng:** tăng thời gian chờ, yêu cầu kiểm tra bổ sung hoặc tạm từ chối sau hành vi đáng ngờ. Tránh cơ chế khóa vĩnh viễn chỉ vì vài lần sai.
-- **MFA và passkey:** thêm một yếu tố độc lập hoặc xác thực chống phishing giúp giảm tác động của mật khẩu bị đoán hoặc tái sử dụng. Cần bảo vệ cả cơ chế recovery để không tạo đường vòng.
-- **Phản hồi nhất quán:** không tiết lộ qua thông báo, mã lỗi hoặc thời gian phản hồi rằng tài khoản có tồn tại hay không; tuy nhiên cách làm giảm rò rỉ thời gian cần cân đối với chi phí KDF và nguy cơ DoS.
-- **Phát hiện hành vi:** nhiều tài khoản bị thử từ một nguồn, nhiều nguồn cùng thử một tài khoản, tỷ lệ lỗi tăng đột biến, đăng nhập thành công sau chuỗi thất bại hoặc đổi hành vi địa lý/thiết bị.
-- **Vận hành phân tán:** bộ đếm rate limit cần dùng chung giữa các instance và có quy tắc hết hạn thích hợp. Thao tác kiểm tra, tăng bộ đếm phải chống điều kiện đua.
-- **Bảo vệ tài khoản sau đăng nhập:** theo dõi sự kiện đăng nhập bất thường, bảo vệ đổi mật khẩu, cấp phiên, token khôi phục và thông báo cho chủ tài khoản khi thích hợp.
+- **Multi-dimensional guess limits:** account, traffic source, address range, device/session, and automation signals. IP-only limits are easily bypassed with multiple sources; per-account-only lockouts can be abused to cause denial of service to real users.
+- **Adaptive backoff and challenges:** increase wait times, require extra checks, or temporarily deny after suspicious behavior. Avoid permanent lockouts after just a few wrong attempts.
+- **MFA and passkeys:** adding an independent factor or phishing-resistant authentication reduces the impact of guessed or reused passwords. Protect recovery mechanisms as well so they do not become a bypass.
+- **Consistent responses:** do not disclose via messages, error codes, or response times whether an account exists; however, techniques to reduce timing leaks must be balanced against KDF cost and DoS risk.
+- **Behavior detection:** many accounts probed from one source, many sources probing one account, sudden spikes in error rates, login success following failure streaks, or geographic/device shifts.
+- **Distributed operation:** rate-limit counters must be shared across instances with appropriate expiration rules. Checking and incrementing counters must prevent race conditions.
+- **Post-login account protection:** monitor anomalous logins, protect password changes, session issuance, and recovery tokens, and notify account owners when appropriate.
 
-Một ví dụ thiết kế sai: “Khóa tài khoản sau 5 lần sai trong 24 giờ, không có cơ chế mở khóa hợp lý”. Kẻ tấn công có thể cố ý thử sai với hàng nghìn người dùng để khiến họ bị khóa. Một thiết kế tốt phối hợp giãn nhịp, hạn mức nhiều chiều, phát hiện rủi ro và cơ chế phục hồi an toàn.
+An example of flawed design: "Lock account for 24 hours after 5 wrong attempts, with no sensible unlock mechanism." An attacker can deliberately enter wrong passwords for thousands of users to lock them out. A sound design combines backoff, multi-dimensional quotas, risk detection, and secure recovery.
 
-## 8. Các ngộ nhận và lỗi thiết kế thường gặp
+## 8. Common Misconceptions and Design Flaws
 
-| Ngộ nhận / lỗi | Vì sao nguy hiểm | Cách sửa |
+| Misconception / flaw | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| “Có HTTPS là hết brute force” | HTTPS bảo vệ truyền tải, không giới hạn số lần thử hoặc tốc độ đoán offline | Kết hợp TLS với xác thực và lưu hash an toàn |
-| “Có rate limit nên hash SHA-256 trực tiếp cũng ổn” | Rate limit của API mất tác dụng khi DB hash bị lộ | Dùng password KDF thích hợp |
-| “Thêm salt thì không thể dò đoán” | Salt thường được lưu công khai cùng hash; mỗi ứng viên vẫn có thể thử | Salt riêng **và** KDF có chi phí phù hợp |
-| “Hash lại với cùng một salt cho mọi tài khoản cho tiện” | Tăng khả năng tính lại kết quả hàng loạt và tiết lộ trùng mật khẩu | Salt ngẫu nhiên riêng cho từng bản ghi |
-| “Bcrypt nhận đầu vào dài bao nhiêu cũng như nhau” | Một số cách triển khai giới hạn 72 **byte**, có thể làm mất phần cuối mật khẩu | Kiểm tra giới hạn, xử lý đầu vào dài theo khuyến nghị thư viện; không tự cắt âm thầm |
-| “Dùng KDF càng nặng càng tốt” | Có thể gây nghẽn đăng nhập hoặc tạo điều kiện DoS qua các yêu cầu rẻ đối với kẻ tấn công | Benchmark, giới hạn đồng thời, áp dụng chống lạm dụng |
-| “So sánh hash bằng `==` là đủ” | Không phản ánh đúng định dạng hash có salt/chi phí; so sánh thủ công dễ sai và có rủi ro thời gian | Gọi API verify của thư viện |
-| “Chỉ bảo vệ form đăng nhập” | Kẻ tấn công có thể chuyển sang API mobile, reset mật khẩu hoặc mã OTP | Bao phủ mọi điểm xác thực và phục hồi |
+| "HTTPS stops brute force" | HTTPS protects transit, not attempt counts or offline guessing speed | Combine TLS with secure authentication controls and hash storage |
+| "With rate limiting, direct SHA-256 hashing is fine" | API rate limits become useless once the hash DB is exposed | Use an appropriate password KDF |
+| "Adding a salt makes guessing impossible" | Salts are usually stored publicly with the hash; each candidate can still be tested | Per-record salt **and** appropriately costly KDF |
+| "Hash every account with the same salt for convenience" | Enables bulk recomputation and reveals matching passwords | Unique random salt per record |
+| "bcrypt treats any password length the same" | Some implementations have a 72-**byte** limit, silently losing the tail of the password | Check limits, handle long inputs per library guidance; do not silently truncate |
+| "Make the KDF as heavy as possible" | Can bottleneck logins or create a DoS vector via cheap attacker requests | Benchmark, cap concurrency, apply anti-abuse controls |
+| "Comparing hashes with `==` is enough" | Does not account for salted/parameterized formats; manual comparison is error-prone and has timing risks | Call the library's verify API |
+| "Only protect the login form" | Attackers can pivot to mobile APIs, password reset, or OTP codes | Cover every authentication and recovery path |
 
-Một điểm quan trọng khác: **không ghi mật khẩu gốc, mã OTP hoặc token khôi phục vào log**. Khi cần giám sát, log sự kiện tối thiểu: thời điểm, loại thất bại, định danh nội bộ hoặc giá trị đã hạn chế nhận dạng, nguồn truy cập và quyết định của bộ kiểm soát, theo chính sách quyền riêng tư của hệ thống.
+Another key point: **never log raw passwords, OTP codes, or recovery tokens**. When monitoring is needed, log minimal event metadata: timestamp, failure type, internal or pseudonymized identifier, access source, and control decision, in line with the system's privacy policy.
 
-## 9. Nâng cấp hash khi hệ thống thay đổi
+## 9. Upgrading Hashes When the System Evolves
 
-Hệ thống đang dùng bcrypt, scrypt hoặc PBKDF2 không nhất thiết phải buộc mọi người đặt lại mật khẩu ngay lập tức chỉ để chuyển sang Argon2id. Một chiến lược thông dụng:
+A system using bcrypt, scrypt, or PBKDF2 does not necessarily have to force everyone to reset their passwords immediately just to switch to Argon2id. A common strategy:
 
-1. Lưu hoặc nhận diện **định dạng và tham số** của hash hiện tại theo từng bản ghi; dùng đúng cơ chế verify tương ứng.
-2. Khi đăng nhập thành công, kiểm tra liệu bản ghi có cần chuyển sang thuật toán/tham số mới không.
-3. Tính hash mới bằng chính mật khẩu vừa được xác minh, salt mới do thư viện sinh, rồi cập nhật có điều kiện.
-4. Với tài khoản không đăng nhập trong thời gian dài, chuẩn bị quy trình đổi mật khẩu/khôi phục có bảo vệ; không thể suy ra mật khẩu gốc chỉ từ hash cũ để tự chuyển đổi.
-5. Đảm bảo mọi điểm **đặt và đổi mật khẩu** từ nay dùng cấu hình mới, kiểm thử rollback và theo dõi tỷ lệ hash còn cũ.
+1. Store or detect the **format and parameters** of the current hash per record; invoke the matching verify mechanism.
+2. On successful login, check whether the record needs migration to a new algorithm/parameters.
+3. Compute the new hash using the just-verified password and a new library-generated salt, then update conditionally.
+4. For accounts that have not logged in for a long time, prepare a protected password change/recovery flow; you cannot infer the original password from the old hash alone to convert it automatically.
+5. Ensure all **password creation and change** paths use the new configuration going forward, test rollback, and track the proportion of legacy hashes remaining.
 
-Nếu hệ thống từng lưu hash nhanh hoặc không có salt, phải đánh giá mức độ rủi ro theo khả năng bị lộ dữ liệu và sức mạnh mật khẩu; trong trường hợp rủi ro cao, có thể phải kích hoạt quy trình đổi mật khẩu bắt buộc và bảo vệ tài khoản bổ sung. Không giả định “rehash lại chuỗi hash cũ” tương đương với việc hash mật khẩu gốc bằng KDF mới.
+If the system previously stored fast or unsalted hashes, assess risk based on exposure likelihood and password strength; in high-risk cases, trigger mandatory password changes and extra account protections. Never assume "rehashing the old hash string" is equivalent to hashing the original password with the new KDF.
 
-## 10. Kiểm chứng phòng vệ bằng kịch bản cụ thể
+## 10. Verifying Defenses with Concrete Scenarios
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 | --- | --- |
-| Hai tài khoản tạo cùng mật khẩu | Hash lưu khác nhau nhờ salt độc lập; mỗi tài khoản vẫn xác minh đúng |
-| Đúng mật khẩu / sai mật khẩu | Verify trả kết quả chính xác, dữ liệu sai không làm rò rỉ chi tiết nội bộ |
-| Dữ liệu hash bị lỗi hoặc sai định dạng | Thất bại an toàn, có khả năng điều tra, không bỏ qua xác thực |
-| Đăng nhập sai liên tục vào một tài khoản | Có giãn nhịp/giới hạn hoặc challenge thích hợp; không dễ khóa tài khoản vĩnh viễn |
-| Một nguồn thử một mật khẩu trên nhiều tài khoản | Cơ chế phát hiện spraying không phụ thuộc duy nhất vào bộ đếm mỗi tài khoản |
-| Nhiều nguồn phân tán thử cùng tài khoản | Bộ đếm và giám sát hoạt động nhất quán qua nhiều instance |
-| DB hash và salt giả định bị lộ | Đội phòng thủ đánh giá khả năng dò đoán offline, mức chi phí KDF và mật khẩu yếu; không dựa vào rate limit API |
-| Hash cũ xác minh thành công | Chỉ sau verify thành công mới nâng cấp; dữ liệu mới mang tham số hiện hành |
-| Thử nhiều đăng nhập đồng thời | Bộ nhớ/CPU của KDF và hàng đợi vẫn trong ngân sách; không gây cạn tài nguyên dễ dàng |
-| Quên mật khẩu, OTP, token đặt lại | Có thời hạn, giới hạn thử, một lần sử dụng khi phù hợp và không tiết lộ trạng thái tài khoản |
+| Two accounts created with the same password | Stored hashes differ due to independent salts; both accounts still verify correctly |
+| Correct password / wrong password | Verify returns accurate results; invalid inputs do not leak internal details |
+| Corrupted or malformed hash data | Fails safely, remains investigable, does not bypass authentication |
+| Repeated wrong logins against one account | Appropriate backoff/throttling or challenge applies; does not easily lock permanently |
+| One source tries one password across many accounts | Spraying detection does not rely solely on per-account counters |
+| Many distributed sources target the same account | Counters and monitoring operate consistently across instances |
+| Simulated DB hash and salt exposure | Defenders evaluate offline guessing feasibility, KDF cost, and weak passwords; do not rely on API rate limits |
+| Legacy hash verified successfully | Upgraded only after successful verify; new data carries current parameters |
+| High concurrent login attempts | KDF memory/CPU and queues stay within budget; no easy resource exhaustion |
+| Forgot password, OTP, reset tokens | Have expiration, attempt limits, single use where appropriate, and do not disclose account status |
 
-Để đánh giá rủi ro định kỳ, theo dõi những chỉ số như: tỷ lệ đăng nhập thất bại, số tài khoản bị thử trên mỗi nguồn, số nguồn thử vào một tài khoản, số lần challenge/rate limit được kích hoạt, độ trễ p95/p99 của verify, mức dùng bộ nhớ khi đồng thời cao, tỷ lệ hash sử dụng thuật toán cũ và xu hướng mật khẩu bị phát hiện trong danh sách đã lộ. Dữ liệu giám sát không nên chứa mật khẩu gốc.
+For periodic risk assessment, track metrics such as: failed login rate, accounts targeted per source, sources targeting a single account, challenge/rate-limit trigger counts, verify p95/p99 latency, memory usage under high concurrency, percentage of hashes on legacy algorithms, and trends in passwords matching known breach lists. Monitoring data should never contain raw passwords.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một dịch vụ giới hạn 3 lần đăng nhập sai mỗi phút. Nếu kẻ tấn công có bản sao bảng `users` gồm hash và salt, chính sách này có làm giảm tốc độ thử offline không?
+**Question 1.** A service limits failed logins to 3 attempts per minute. If an attacker has a copy of the `users` table with hashes and salts, does this policy reduce offline guessing speed?
 
-**Đáp án:** Không. Kẻ tấn công tính ứng viên trên hệ thống của họ mà không gửi request đến dịch vụ. Biện pháp phù hợp là password KDF có chi phí đủ cao, salt riêng, mật khẩu khó đoán và bảo vệ dữ liệu/bí mật.
+**Answer:** No. The attacker tests candidates on their own system without sending requests to the service. Appropriate controls are a sufficiently costly password KDF, per-record salts, hard-to-guess passwords, and protection of data and secrets.
 
-**Câu 2.** Vì sao hai người dùng dùng cùng mật khẩu vẫn nên có hai giá trị hash khác nhau?
+**Question 2.** Why should two users with the same password still have two different hash values?
 
-**Đáp án:** Salt riêng ngăn việc dùng một kết quả hash hoặc bảng tính trước cho tất cả tài khoản, đồng thời hạn chế lộ thông tin về mật khẩu trùng nhau.
+**Answer:** Per-record salts prevent using one hash result or precomputed table across all accounts, while limiting exposure of duplicate passwords.
 
-**Câu 3.** Vì sao không tăng `memory_cost` của Argon2id lên mức cao nhất có thể?
+**Question 3.** Why shouldn't Argon2id's `memory_cost` be raised as high as possible?
 
-**Đáp án:** Vì hệ thống phải xác minh yêu cầu hợp lệ trong mức tài nguyên cho phép. Tham số quá lớn có thể làm quá tải CPU/bộ nhớ hoặc bị khai thác gây DoS khi có nhiều yêu cầu song song.
+**Answer:** Because the system must verify legitimate requests within available resources. Excessively large parameters can overload CPU/memory or be exploited for DoS under parallel requests.
 
-**Câu 4.** Phương án nào giúp chống credential stuffing tốt hơn: chỉ tăng vòng lặp PBKDF2 hay kết hợp passkey/MFA, phát hiện hành vi và giới hạn thử?
+**Question 4.** Which is better against credential stuffing: only increasing PBKDF2 iterations, or combining passkeys/MFA, behavioral detection, and attempt limits?
 
-**Đáp án:** Phương án thứ hai. Credential stuffing thường sử dụng mật khẩu **đã đúng** bị lộ từ nơi khác, nên chỉ tăng chi phí hash không ngăn được việc đăng nhập nếu thiếu các kiểm soát bổ sung.
+**Answer:** The second approach. Credential stuffing typically uses **already-correct** passwords leaked elsewhere, so simply raising hash cost does not block logins if supplemental controls are missing.
 
-**Câu 5.** Khi nâng cấp bcrypt lên Argon2id, có thể lấy chuỗi hash bcrypt đã lưu làm “mật khẩu” đưa qua Argon2id rồi coi như đã chuyển đổi hoàn toàn không?
+**Question 5.** When upgrading bcrypt to Argon2id, can the stored bcrypt hash string be fed as the "password" into Argon2id and considered a complete migration?
 
-**Đáp án:** Không. Muốn nâng cấp đúng cách, cần xác minh mật khẩu gốc do người dùng nhập rồi tạo Argon2id hash mới từ **mật khẩu gốc**. Nếu không có mật khẩu gốc, phải đợi lần đăng nhập hoặc dùng quy trình đặt lại mật khẩu có bảo vệ.
+**Answer:** No. To upgrade properly, verify the original password entered by the user and then create a new Argon2id hash from the **original password**. Without the original password, you must wait for a login or use a protected password reset flow.
 
-## Tóm tắt kiến thức trọng tâm
+## Core Summary
 
-Brute force là mối đe dọa đối với cả **luồng xác thực trực tuyến** lẫn **cơ sở dữ liệu hash bị lộ**. Online guessing cần giới hạn tốc độ, giám sát, MFA/passkey và bảo vệ tất cả đường xác thực. Offline guessing cần mật khẩu khó đoán, **salt ngẫu nhiên riêng** và **password KDF có chi phí phù hợp** như Argon2id. Nâng cấp hash khi đăng nhập thành công và đo tải trước khi tăng tham số là cách duy trì an toàn mà vẫn giữ hệ thống hoạt động ổn định. Không có một biện pháp đơn lẻ nào thay thế được mô hình đe dọa đầy đủ.
+Brute force threatens both the **online authentication flow** and **exposed hash databases**. Online guessing requires rate limiting, monitoring, MFA/passkeys, and protection across all authentication paths. Offline guessing requires hard-to-guess passwords, **unique random salts**, and an **appropriately costly password KDF** such as Argon2id. Upgrading hashes on successful login and benchmarking load before raising parameters keeps security strong while preserving system stability. No single control replaces a complete threat model.
 
-## Tài liệu đối chiếu
+## Reference Materials
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — thuật toán, salt, pepper và work factor.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — kiểm soát đăng nhập, lỗi xác thực và phòng thử đoán.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — thiết kế và tham số kỹ thuật của Argon2.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — algorithms, salt, pepper, and work factors.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — login controls, authentication errors, and guessing defenses.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — design and technical parameters of Argon2.

@@ -1,164 +1,164 @@
-# Perfect forward secrecy trong TLS: bảo vệ phiên quá khứ trước lộ khóa dài hạn
+# Perfect Forward Secrecy in TLS: Protecting Past Sessions Against Long-Term Key Compromise
 
-## 1. Perfect forward secrecy là gì?
+## 1. What Is Perfect Forward Secrecy?
 
-**Perfect forward secrecy (PFS)**, thường được gọi ngắn hơn là **forward secrecy (FS)**, là một tính chất của cơ chế thiết lập khóa phiên: **nếu khóa xác thực dài hạn của một bên bị lộ về sau, kẻ tấn công đã ghi lại lưu lượng trước đó cũng không thể chỉ nhờ khóa dài hạn ấy mà tính được các khóa phiên cũ**, với điều kiện các giả định mật mã được thỏa mãn và bí mật phiên tạm thời đã được quản lý đúng cách.
+**Perfect forward secrecy (PFS)**, often shortened to **forward secrecy (FS)**, is a property of a session key establishment mechanism: **if one party's long-term authentication key is compromised later, an attacker who recorded prior traffic cannot derive old session keys from that long-term key alone**, provided cryptographic assumptions hold and ephemeral session secrets were properly managed.
 
-Ví dụ, người nghe lén ghi lại các kết nối HTTPS của một hệ thống trong tháng 1. Đến tháng 6, họ lấy được **private key của chứng chỉ TLS server**. Nếu các kết nối tháng 1 đã sử dụng **ephemeral (EC)Diffie–Hellman** đúng cách, việc có private key chứng chỉ tháng 6 **không đủ** để giải mã các bản ghi tháng 1 đã lưu. Ngược lại, ở cơ chế **TLS 1.2 RSA key transport** cũ, private key RSA dùng để giải mã premaster secret có thể giúp giải mã các phiên cũ đã bị ghi lại.
+For example, an eavesdropper captures a system's HTTPS connections in January. By June, they steal **the private key of the TLS server certificate**. If January's connections properly used **ephemeral (EC)Diffie–Hellman**, obtaining the certificate's private key in June **is insufficient** to decrypt the captured January records. Conversely, in legacy **TLS 1.2 RSA key transport**, the RSA private key used to decrypt the premaster secret can enable decrypting recorded past sessions.
 
-**PFS không có nghĩa dữ liệu không bao giờ bị giải mã.** Nó không bảo vệ trước máy chủ bị xâm nhập **ngay khi phiên đang chạy**, khóa phiên bị rò rỉ, lỗi ứng dụng, người dùng đăng nhập sai trang, hay endpoint chủ động lưu bản rõ và chuyển cho kẻ tấn công.
+**PFS does not mean data can never be decrypted.** It does not protect against a server compromised **while a session is active**, leaked session keys, application bugs, users logging into phishing pages, or an endpoint explicitly saving plaintext and handing it to an attacker.
 
-Trong module **SECURITY_NETWORK_SECURITY**, PFS là một phần quan trọng khi xây dựng **kênh truyền an toàn** cùng TLS, VPN, xác thực, firewall, phân đoạn, DNS security và giám sát. Bài học tập trung vào **bí mật của những phiên TLS đã hoàn tất trước sự kiện lộ khóa dài hạn**, đồng thời nêu rõ tác động của TLS termination, session resumption, 0-RTT và quản trị khóa trong thực tế.
+In the **SECURITY_NETWORK_SECURITY** module, PFS is a key building block for **secure transport channels** alongside TLS, VPNs, authentication, firewalls, segmentation, DNS security, and monitoring. This lesson focuses on **the confidentiality of TLS sessions completed prior to a long-term key compromise**, while highlighting real-world impacts of TLS termination, session resumption, 0-RTT, and key governance.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mô hình **ghi lại hôm nay, giải mã sau** (*harvest now, decrypt later*) và giới hạn của PFS.
-2. Phân biệt **khóa xác thực dài hạn**, **bí mật Diffie–Hellman tạm thời**, **traffic keys** và **resumption PSK/ticket keys**.
-3. So sánh **TLS 1.2 RSA key transport**, **TLS 1.2 ECDHE/DHE** và **TLS 1.3**.
-4. Phân tích vì sao **TLS 1.3 PSK-only** và **0-RTT** không mang cùng bảo đảm FS như một handshake mới dùng (EC)DHE.
-5. Kiểm tra đúng **protocol, negotiated key exchange, resumption mode và TLS termination point**, thay vì suy từ certificate/cipher name đơn lẻ.
-6. Xây dựng chính sách, ca kiểm thử và kế hoạch ứng phó khi private key, ticket key hoặc session secret bị lộ.
+1. Explain the **harvest now, decrypt later** model and the boundaries of PFS.
+2. Distinguish **long-term authentication keys**, **ephemeral Diffie–Hellman secrets**, **traffic keys**, and **resumption PSK/ticket keys**.
+3. Compare **TLS 1.2 RSA key transport**, **TLS 1.2 ECDHE/DHE**, and **TLS 1.3**.
+4. Analyze why **TLS 1.3 PSK-only** and **0-RTT** do not carry the same FS assurances as a fresh handshake using (EC)DHE.
+5. Verify **protocol, negotiated key exchange, resumption mode, and TLS termination points** accurately, instead of inferring from a certificate or cipher name alone.
+6. Design policies, test cases, and incident response plans when private keys, ticket keys, or session secrets leak.
 
-## 2. Vấn đề: “ghi lại hôm nay, giải mã sau”
+## 2. The Problem: “Harvest Now, Decrypt Later”
 
-Một kẻ nghe lén trên Wi-Fi, ISP, mạng trung gian hoặc đường mirror có thể **lưu các bản ghi TLS được mã hóa**. Họ chưa đọc được payload tại thời điểm đó, nhưng có thể chờ một bí mật về sau bị lộ.
+An eavesdropper on Wi-Fi, an ISP, a transit network, or a mirror tap can **record encrypted TLS records**. They cannot read the payload at the time, yet may wait for a secret to leak later.
 
 ~~~mermaid
 flowchart LR
-    C["Client"] -->|"TLS session tháng 1"| S["Server"]
-    C -. "Encrypted packets" .-> E["Đối tượng nghe lén: lưu traffic"]
-    S -. "Tháng 6: private key bị lộ" .-> K["Kẻ tấn công có khóa dài hạn"]
-    E --> Q{"Có thể giải mã dữ liệu tháng 1?"}
+    C["Client"] -->|"TLS session in Jan"| S["Server"]
+    C -. "Encrypted packets" .-> E["Eavesdropper: records traffic"]
+    S -. "June: private key leaked" .-> K["Attacker holds long-term key"]
+    E --> Q{"Can January data be decrypted?"}
     K --> Q
-    Q -- "TLS 1.2 RSA key transport" --> X["Có thể, nếu ghi đủ handshake và có các điều kiện cần"]
-    Q -- "Fresh (EC)DHE + không lộ session secrets" --> N["Không chỉ nhờ private key chứng chỉ"]
+    Q -- "TLS 1.2 RSA key transport" --> X["Yes, if full handshake recorded and conditions hold"]
+    Q -- "Fresh (EC)DHE + session secrets unexposed" --> N["Not from certificate private key alone"]
 ~~~
 
-Mô hình này đặt ra một câu hỏi rất cụ thể: **lộ khóa X sau khi phiên kết thúc có làm lộ bí mật trao đổi trong phiên cũ không?** Câu trả lời phụ thuộc **cách sinh bí mật khóa phiên**, không chỉ phụ thuộc việc dữ liệu được mã hóa bằng AES hay ChaCha20.
+This model poses one sharp question: **does exposing key X after a session ends expose the secrets exchanged inside that old session?** The answer depends on **how session key material was generated**, not merely whether data was encrypted with AES or ChaCha20.
 
-### 2.1. Bốn loại bí mật cần tách biệt
+### 2.1. Four Types of Secrets to Keep Separate
 
-| Bí mật / khóa | Mục đích | Nếu bị lộ, điều gì đáng lo? |
+| Secret / Key | Purpose | What Is Worrisome If Compromised? |
 | --- | --- | --- |
-| **Private key chứng chỉ server** | Chứng minh danh tính server trong handshake có xác thực chứng chỉ | Giả mạo danh tính/tấn công phiên tương lai; đối với TLS 1.2 RSA key transport có thể lộ dữ liệu phiên cũ đã ghi |
-| **Ephemeral DH/ECDH private value** | Tham gia trao đổi bí mật dùng cho một handshake | Nếu lộ cùng các dữ kiện cần thiết, có thể ảnh hưởng khóa phiên liên quan |
-| **Handshake/application traffic secrets** | Sinh khóa mã hóa/xác thực TLS records của phiên | Có thể giải mã hoặc giả mạo traffic trong phạm vi secret/cipher state liên quan |
-| **Resumption PSK/ticket-encryption key** | Cho phép tiếp tục phiên hoặc khôi phục thông tin resumption | Ảnh hưởng phụ thuộc TLS version, PSK mode, thời gian tồn tại và cơ chế lưu/sinh vé |
+| **Server certificate private key** | Proves server identity in certificate-authenticated handshakes | Identity impersonation/future session attacks; for TLS 1.2 RSA key transport, can expose recorded past sessions |
+| **Ephemeral DH/ECDH private value** | Participates in secret agreement for one handshake | If leaked with required context, can compromise associated session keys |
+| **Handshake/application traffic secrets** | Derive encryption/authentication keys for session TLS records | Can decrypt or forge traffic within the affected secret/cipher state |
+| **Resumption PSK/ticket-encryption key** | Allows resuming a session or recovering resumption state | Impact varies by TLS version, PSK mode, lifetime, and ticket issuance/storage |
 
-**PFS chủ yếu nói về lộ khóa dài hạn ở một thời điểm sau phiên**, không bao trùm trường hợp một đối tượng đã lấy được **ephemeral secret, key log hoặc traffic secret** của phiên cũ từ bộ nhớ, log, crash dump hay backup. Vì vậy, **xóa và giới hạn lưu giữ bí mật tạm thời** là điều kiện thực hành quan trọng.
+**PFS primarily addresses future compromise of long-term keys**, not scenarios where an adversary already extracted an old session's **ephemeral secret, key log, or traffic secret** from memory, logs, crash dumps, or backups. Hence **erasing and minimizing retention of ephemeral secrets** is a vital operational condition.
 
-## 3. Nhắc lại: TLS handshake làm những việc gì?
+## 3. Recap: What Does the TLS Handshake Do?
 
-TLS tạo một kênh truyền được bảo vệ trên nền transport, thường là TCP cho HTTPS truyền thống; **QUIC** sử dụng TLS 1.3 để thiết lập khóa bảo vệ các gói QUIC trên UDP. Handshake TLS thực hiện ba nhóm chức năng:
+TLS builds a protected channel over a transport, typically TCP for traditional HTTPS; **QUIC** uses TLS 1.3 to derive keys protecting QUIC packets over UDP. The TLS handshake performs three sets of functions:
 
-1. **Thỏa thuận phiên bản và thuật toán** được hỗ trợ.
-2. **Xác thực peer** theo mô hình, thường là server certificate; có thể có client authentication.
-3. **Thiết lập traffic secrets** để mã hóa và xác thực dữ liệu ứng dụng.
+1. **Negotiate supported versions and algorithms.**
+2. **Authenticate peers** per model—typically server certificate; client authentication may occur.
+3. **Establish traffic secrets** to encrypt and authenticate application data.
 
-Ba nhóm chức năng liên quan nhưng không giống nhau. **Chứng chỉ xác thực server**, còn bí mật phiên trong một handshake FS thường được tạo bằng **fresh ephemeral Diffie–Hellman** và key derivation. Việc trình duyệt hiển thị “ổ khóa HTTPS” chỉ cho biết một số điều kiện kết nối được thỏa mãn; nó **không đủ để chứng minh mọi request/resumption/0-RTT đã có cùng bảo đảm FS**.
+These three functions are related yet distinct. **Certificates authenticate the server**, whereas session secrets in an FS handshake are normally generated via **fresh ephemeral Diffie–Hellman** and key derivation. A browser showing an “HTTPS padlock” confirms only that certain connection criteria passed; it **is insufficient to prove all requests/resumptions/0-RTT shared identical FS guarantees**.
 
-### 3.1. Vai trò của public-key cryptography và symmetric cryptography
+### 3.1. Roles of Public-Key and Symmetric Cryptography
 
-| Giai đoạn | Ví dụ cơ chế | Điều quan trọng |
+| Phase | Example Mechanism | Key Point |
 | --- | --- | --- |
-| Nhận diện server | X.509 certificate và chữ ký số trong handshake | Client xác minh tên, CA chain, hiệu lực và chính sách trust |
-| Sinh bí mật chung | Ephemeral (EC)DHE hoặc cơ chế khác tùy phiên bản/mode | Quyết định phần lớn tính chất forward secrecy |
-| Dẫn xuất khóa | KDF/HKDF, transcript binding theo phiên bản TLS | Phân tách secrets cho từng mục đích/hướng |
-| Bảo vệ dữ liệu | AEAD như AES-GCM hoặc ChaCha20-Poly1305 | Confidentiality và integrity của records/packets theo khóa |
+| Server identification | X.509 certificate and digital signature in handshake | Client checks name, CA chain, validity, and trust policy |
+| Shared secret agreement | Ephemeral (EC)DHE or other mode per version | Primarily determines forward secrecy property |
+| Key derivation | KDF/HKDF, transcript binding per TLS version | Separates secrets per purpose and direction |
+| Data protection | AEAD like AES-GCM or ChaCha20-Poly1305 | Confidentiality and integrity of records/packets per key |
 
-**Không nhầm AEAD với PFS.** AES-GCM bảo vệ dữ liệu bằng một khóa đối xứng; PFS giải thích vì sao **lộ khóa xác thực dài hạn** không tự cho phép tính lại **khóa đối xứng của những phiên trước**.
+**Do not confuse AEAD with PFS.** AES-GCM protects data with a symmetric key; PFS explains why **compromising a long-term auth key** does not let someone recompute **past sessions' symmetric keys**.
 
-## 4. Diffie–Hellman và ý nghĩa của “ephemeral”
+## 4. Diffie–Hellman and the Meaning of “Ephemeral”
 
-**Diffie–Hellman (DH)** là cơ chế thỏa thuận bí mật chung mà hai bên có thể dùng các giá trị công khai trao đổi qua mạng để tính cùng một bí mật mà người chỉ nhìn thấy các giá trị công khai khó tính được, dựa trên giả định toán học của nhóm được chọn.
+**Diffie–Hellman (DH)** is a shared-secret agreement mechanism allowing two parties to compute the same secret using public values exchanged over a network, while anyone observing only public values cannot feasibly compute it under the chosen group's mathematical assumptions.
 
-Với mô hình DH truyền thống minh họa:
+Conceptual classical DH illustration:
 
-- Hai bên biết công khai \(p\) và \(g\).
-- Client chọn bí mật \(a\), gửi \(A=g^a\bmod p\).
-- Server chọn bí mật \(b\), gửi \(B=g^b\bmod p\).
-- Client tính \(K=B^a\bmod p\); server tính \(K=A^b\bmod p\).
-- Hai giá trị bằng nhau: \(g^{ab}\bmod p\).
+- Both parties publicly know \(p\) and \(g\).
+- Client picks secret \(a\), sends \(A=g^a\bmod p\).
+- Server picks secret \(b\), sends \(B=g^b\bmod p\).
+- Client computes \(K=B^a\bmod p\); server computes \(K=A^b\bmod p\).
+- Both values match: \(g^{ab}\bmod p\).
 
-**Không dùng số nhỏ trong ví dụ toán học để tạo khóa thật.** Hệ thống thực dùng nhóm/đường cong, thuật toán, tham số và xác thực handshake được lựa chọn theo chuẩn cùng thư viện mật mã có kiểm chứng.
+**Never use tiny textbook numbers to generate real keys.** Production systems use standardized groups/curves, algorithms, parameters, and handshake authentication from vetted cryptographic libraries.
 
-### 4.1. Ephemeral khác static key agreement thế nào?
+### 4.1. How Does Ephemeral Differ from Static Key Agreement?
 
-**Ephemeral** ở đây nghĩa là bí mật đóng góp cho handshake được **tạo mới và có tuổi thọ giới hạn**, không dùng một khóa DH cố định lâu dài để dẫn xuất tất cả các phiên. Chữ **E** trong **DHE** hoặc **ECDHE** nhấn mạnh tính tạm thời này.
+**Ephemeral** here means each handshake's secret contribution is **freshly generated with a bounded lifetime**, rather than reusing one fixed long-term DH key to derive all sessions. The **E** in **DHE** or **ECDHE** emphasizes this temporary nature.
 
 ~~~mermaid
 sequenceDiagram
     participant C as TLS Client
     participant S as TLS Server
-    Note over C: Sinh ephemeral private a
-    Note over S: Sinh ephemeral private b
+    Note over C: Generate ephemeral private a
+    Note over S: Generate ephemeral private b
     C->>S: Public share A
-    S->>C: Public share B + chữ ký/xác thực phù hợp
+    S->>C: Public share B + matching signature/auth
     C->>C: DH(a, B) -> shared secret
     S->>S: DH(b, A) -> shared secret
-    Note over C,S: Dẫn xuất traffic secrets theo transcript/key schedule
-    Note over C,S: Không lưu ephemeral private values lâu hơn cần thiết
+    Note over C,S: Derive traffic secrets per transcript/key schedule
+    Note over C,S: Do not retain ephemeral private values longer than needed
 ~~~
 
-Trong **ECDHE**, phép toán được thực hiện trên **nhóm elliptic-curve** hoặc nhóm khóa trao đổi tương ứng, không dùng biểu thức lũy thừa modulo như DHE cổ điển. **X25519** và **secp256r1** là những lựa chọn thường thấy theo hỗ trợ giao thức và thư viện; không giả định tất cả client/server dùng cùng nhóm.
+In **ECDHE**, operations run over **elliptic-curve groups** or matching key-exchange groups, not classical modular exponentiation like DHE. **X25519** and **secp256r1** are common choices depending on protocol and library support; never assume all clients/servers use the same group.
 
-### 4.2. Vì sao private key của chứng chỉ không giải mã được bí mật DH?
+### 4.2. Why Can't the Certificate Private Key Decrypt DH Secrets?
 
-Trong handshake **ECDHE được xác thực bằng chứng chỉ**, private key chứng chỉ thường được dùng để **ký hoặc chứng minh danh tính trong handshake**, chứ **không dùng để giải mã trực tiếp một premaster secret đã được client gửi dưới dạng RSA-encrypted** như cơ chế RSA key transport cũ.
+In a **certificate-authenticated ECDHE handshake**, the certificate private key is normally used to **sign or prove identity in the handshake**, rather than **directly decrypting a client-sent RSA-encrypted premaster secret** as in legacy RSA key transport.
 
-Người nghe lén có thể lưu **public key share của client/server, chữ ký, certificate chain** và encrypted TLS records. Sau này có private key chứng chỉ không tự tiết lộ **a** hoặc **b** từng dùng trong trao đổi DH, với giả định thuật toán an toàn và các bí mật tạm đã bị loại bỏ đúng.
+An eavesdropper can record **client/server public key shares, signatures, certificate chain**, and encrypted TLS records. Later stealing the certificate private key does not reveal **`a`** or **`b`** used in the DH exchange, assuming sound algorithms and proper erasure of ephemeral secrets.
 
-**Giới hạn:** Nếu đối tượng đánh cắp được **ephemeral private value** hoặc session/traffic secret bằng cách xâm nhập endpoint khi phiên chạy, bảo đảm nêu trên không còn áp dụng cho secret đã lộ. Nếu private key chứng chỉ bị lộ **trước handshake**, kẻ tấn công còn có thể tìm cách **mạo danh server** trong các phiên mà client chấp nhận danh tính đó.
+**Limitation:** If an adversary steals the **ephemeral private value** or session/traffic secret by compromising the endpoint mid-session, that guarantee no longer shields the leaked secret. If the certificate private key leaks **before a handshake**, attackers can also try **impersonating the server** in sessions trusting that identity.
 
-### 4.3. Freshness và việc tái sử dụng khóa tạm
+### 4.3. Freshness and Reusing Ephemeral Keys
 
-Một thiết kế chỉ có chữ “ECDHE” trong tên nhưng **tái sử dụng bí mật ephemeral quá rộng**, lưu bí mật lâu dài hoặc dùng thư viện yếu có thể không đáp ứng kỳ vọng giảm thiệt hại khi lộ bí mật. Cần dùng thư viện TLS hiện đại, RNG thích hợp, quản lý lifecycle và các chính sách được hỗ trợ; không tự viết cơ chế sinh/xóa khóa tại tầng ứng dụng.
+A design with “ECDHE” in its name that **reuses ephemeral secrets too broadly**, persists secrets long-term, or uses weak libraries may fail to limit compromise damage as expected. Use modern TLS libraries, proper RNGs, sound lifecycle management, and supported policies; never write custom key generation/erasure at the application layer.
 
-## 5. TLS 1.2: RSA key transport so với DHE/ECDHE
+## 5. TLS 1.2: RSA Key Transport vs. DHE/ECDHE
 
-TLS 1.2 có nhiều kiểu **key exchange**, với tính chất forward secrecy khác nhau. Chỉ xem giao thức ghi “TLSv1.2” là không đủ.
+TLS 1.2 supports multiple **key exchange** types with different forward secrecy properties. Seeing `TLSv1.2` alone is not enough.
 
-### 5.1. RSA key transport (không có PFS theo mô hình lộ server RSA key)
+### 5.1. RSA Key Transport (No PFS Against Server RSA Key Compromise)
 
 ~~~text
-TLS 1.2 RSA key transport — sơ đồ khái niệm:
+TLS 1.2 RSA key transport — conceptual flow:
 
-Client chọn premaster secret.
-Client mã hóa premaster secret bằng RSA public key server.
-Client gửi dữ liệu RSA-encrypted trong handshake.
-Server dùng RSA private key tương ứng để giải mã.
-Hai bên dẫn xuất master secret và record keys.
+Client generates premaster secret.
+Client encrypts premaster secret with server's RSA public key.
+Client sends RSA-encrypted data in handshake.
+Server uses matching RSA private key to decrypt it.
+Both derive master secret and record keys.
 
-Nếu ai đó lưu handshake cũ và sau này lấy được RSA private key,
-họ có thể giải mã premaster secret đã lưu rồi dẫn xuất record keys,
-trong điều kiện transcript và dữ liệu cần thiết đều có sẵn.
+If someone saved the old handshake and later steals the RSA private key,
+they can decrypt the saved premaster secret and derive record keys,
+provided the needed transcript and data were captured.
 ~~~
 
-Ví dụ tên cipher suite TLS 1.2 thường gặp trong tài liệu cũ:
+Example TLS 1.2 cipher suite name common in older docs:
 
 ~~~text
 TLS_RSA_WITH_AES_128_GCM_SHA256
 ~~~
 
-Ở đây **RSA sau tiền tố TLS_** biểu thị kiểu key exchange/authentication liên quan RSA key transport, chứ không chỉ là chứng chỉ dùng RSA. Cần xem **negotiated cipher suite và handshake thực tế**.
+Here **`RSA` after the `TLS_` prefix** denotes RSA key transport key exchange/authentication, not simply an RSA certificate. Always check the **negotiated cipher suite and actual handshake**.
 
-### 5.2. ECDHE/DHE key exchange (hỗ trợ FS theo giả định đúng)
+### 5.2. ECDHE/DHE Key Exchange (Supports FS Under Proper Assumptions)
 
 ~~~text
 TLS 1.2 ephemeral key exchange:
 
-Server gửi tham số/key share tạm và dữ liệu xác thực/chữ ký.
-Client gửi key share tạm của mình.
-Hai bên tính shared secret từ ephemeral private/public values.
-Từ đó dẫn xuất master secret và record keys.
+Server sends ephemeral params/key share and auth/signature data.
+Client sends its ephemeral key share.
+Both compute shared secret from ephemeral private/public values.
+From there they derive master secret and record keys.
 
-Lộ server certificate private key sau khi phiên kết thúc:
-  Không tự suy ra ephemeral shared secret từng sử dụng.
+Server certificate private key leaked after session ends:
+  Does not reveal the ephemeral shared secret used.
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
@@ -166,27 +166,27 @@ TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 TLS_DHE_RSA_WITH_AES_128_GCM_SHA256
 ~~~
 
-Trong hai tên **ECDHE_RSA** và **ECDHE_ECDSA**, phần đầu **ECDHE** là kiểu trao đổi khóa tạm; **RSA/ECDSA** nói về cơ chế xác thực. **Chứng chỉ RSA vẫn có thể được dùng trong kết nối có PFS**, miễn key exchange thực sự là ECDHE/DHE, không phải TLS_RSA.
+In **`ECDHE_RSA`** and **`ECDHE_ECDSA`**, the leading **`ECDHE`** is the ephemeral key exchange; **`RSA`/`ECDSA`** specifies the authentication mechanism. **An RSA certificate can still be used in connections with PFS**, as long as the key exchange is genuinely ECDHE/DHE rather than `TLS_RSA`.
 
-### 5.3. So sánh TLS 1.2
+### 5.3. Comparing TLS 1.2 Modes
 
-| Đặc điểm | TLS 1.2 RSA key transport | TLS 1.2 ECDHE/DHE |
+| Feature | TLS 1.2 RSA Key Transport | TLS 1.2 ECDHE/DHE |
 | --- | --- | --- |
-| Trao bí mật chung | Client gửi premaster secret đã mã hóa bằng RSA public key của server | Hai bên tính bí mật từ các private shares tạm |
-| Private key chứng chỉ | Có thể giải mã premaster secret đã ghi trong handshake | Dùng cho xác thực/chữ ký, không trực tiếp giải DH secret |
-| FS khi sau này lộ khóa chứng chỉ | **Không**, với các phiên đã được ghi đầy đủ | **Có**, dưới giả định thuật toán và ephemeral secrecy phù hợp |
-| Chứng chỉ RSA có dùng được? | Có | **Có** với ECDHE_RSA/DHE_RSA |
-| Mức phù hợp hiện nay | Không nên chọn cho thiết kế TLS mới | Là lựa chọn có FS khi còn phải hỗ trợ TLS 1.2 |
+| Sharing the secret | Client sends premaster secret encrypted under server's RSA public key | Both compute secret from ephemeral private shares |
+| Certificate private key | Can decrypt premaster secret captured in handshake | Used for auth/signatures, never directly decrypts DH secret |
+| FS if cert key leaks later | **No**, for fully captured sessions | **Yes**, under sound algorithms and ephemeral secrecy |
+| Can an RSA cert be used? | Yes | **Yes**, with `ECDHE_RSA`/`DHE_RSA` |
+| Modern suitability | Avoid in new TLS designs | FS-capable choice when TLS 1.2 remains needed |
 
-**Quan trọng:** TLS 1.2 session resumption, session ticket và cách lưu master secret có các điều kiện riêng; không được suy từ cipher suite **của phiên gốc** rằng mọi **phiên resumed** có bảo đảm độc lập tương đương một handshake ECDHE mới. Phần sau phân tích riêng vấn đề này.
+**Important:** TLS 1.2 session resumption, session tickets, and master secret storage carry their own conditions; never infer from the **original session's** cipher suite that all **resumed sessions** share equivalent independent FS to a fresh ECDHE handshake. The next section analyzes this separately.
 
-## 6. TLS 1.3: handshake mới dựa trên (EC)DHE và PSK
+## 6. TLS 1.3: New Handshake Based on (EC)DHE and PSK
 
-TLS 1.3 bỏ các cơ chế legacy như **RSA key transport** và nhiều tùy chọn cipher/protocol cũ. Trong handshake có **(EC)DHE key exchange**, các bên trao đổi key shares tạm và dẫn xuất secrets bằng **HKDF-based key schedule** với ràng buộc transcript.
+TLS 1.3 drops legacy mechanisms like **RSA key transport** and many old cipher/protocol options. In handshakes with **(EC)DHE key exchange**, peers swap ephemeral key shares and derive secrets via an **HKDF-based key schedule** bound to the transcript.
 
-Tuy nhiên, **không nên phát biểu “mọi kiểu bắt tay TLS 1.3 đều có PFS như nhau”**. TLS 1.3 cho phép **PSK key exchange** và **PSK+(EC)DHE**, còn **0-RTT early data** có tính chất riêng.
+However, **do not state “every TLS 1.3 handshake provides identical PFS.”** TLS 1.3 permits **PSK key exchange** and **PSK+(EC)DHE**, while **0-RTT early data** carries distinct properties.
 
-### 6.1. Full handshake với (EC)DHE
+### 6.1. Full Handshake with (EC)DHE
 
 ~~~mermaid
 sequenceDiagram
@@ -194,19 +194,19 @@ sequenceDiagram
     participant S as Server
     C->>S: ClientHello + supported_versions + key_share
     S->>C: ServerHello + selected key_share
-    Note over C,S: Ephemeral (EC)DHE shared secret và HKDF key schedule
+    Note over C,S: Ephemeral (EC)DHE shared secret and HKDF key schedule
     S->>C: EncryptedExtensions + Certificate + CertificateVerify + Finished
     C->>S: Finished
-    Note over C,S: Application traffic bảo vệ bởi traffic secrets
+    Note over C,S: Application traffic protected by traffic secrets
     C->>S: 1-RTT encrypted request
     S->>C: 1-RTT encrypted response
 ~~~
 
-Trong TLS 1.3, phần lớn handshake sau **ServerHello** đã được mã hóa; sự hiện diện của **certificate authentication** và các thông điệp cụ thể phụ thuộc kiểu handshake (PSK-only có khác biệt). Sơ đồ cho **full certificate-authenticated handshake** theo hướng đơn giản hóa.
+In TLS 1.3, most of the handshake after **ServerHello** is encrypted; presence of **certificate authentication** and exact messages depend on handshake type (PSK-only differs). The diagram shows a simplified **full certificate-authenticated handshake**.
 
-### 6.2. Cipher suite TLS 1.3 không tự cho biết group trao đổi khóa
+### 6.2. TLS 1.3 Cipher Suites Do Not Reveal the Key-Exchange Group
 
-Ví dụ TLS 1.3 có cipher suite:
+TLS 1.3 cipher suite examples:
 
 ~~~text
 TLS_AES_128_GCM_SHA256
@@ -214,122 +214,122 @@ TLS_AES_256_GCM_SHA384
 TLS_CHACHA20_POLY1305_SHA256
 ~~~
 
-Các tên trên tập trung vào **AEAD và hash trong key schedule**. Chúng **không ghi ECDHE_RSA hoặc X25519 trong tên** như nhiều cipher suite TLS 1.2. Để xác minh FS của kết nối TLS 1.3, cần biết **loại handshake/key exchange thực sự**: có ephemeral key_share? Có PSK-only? Có 0-RTT?
+These names focus on **AEAD and key-schedule hash**. They **do not embed `ECDHE_RSA` or `X25519` in the name** like many TLS 1.2 suites. To verify a TLS 1.3 connection's FS, check the **actual handshake/key exchange mode**: was there an ephemeral `key_share`? Was it PSK-only? Was 0-RTT used?
 
-### 6.3. Ba trường hợp cần phân biệt
+### 6.3. Three Cases to Distinguish
 
-| Trường hợp | Bí mật dùng tạo keys | Bảo đảm FS quan trọng |
+| Case | Secrets Used to Derive Keys | Key FS Assurance |
 | --- | --- | --- |
-| **Full (EC)DHE handshake** | Fresh ephemeral DH và key schedule TLS 1.3 | Lộ certificate private key sau này không tự làm lộ phiên cũ |
-| **PSK + (EC)DHE** | Kết hợp resumption PSK với fresh ephemeral DH | 1-RTT traffic có FS theo các điều kiện của handshake và DH |
-| **PSK-only / psk_ke** | Phụ thuộc PSK, không có fresh DH contribution | **Không có cùng FS** khi PSK liên quan bị lộ về sau |
+| **Full (EC)DHE handshake** | Fresh ephemeral DH and TLS 1.3 key schedule | Future cert private key leak doesn't expose past session |
+| **PSK + (EC)DHE** | Combines resumption PSK with fresh ephemeral DH | 1-RTT traffic has FS per handshake and DH assumptions |
+| **PSK-only / `psk_ke`** | Relies on PSK, no fresh DH contribution | **Lacks equivalent FS** if related PSK leaks later |
 
-Với **0-RTT data**, ngay cả một resumed connection có fresh (EC)DHE cho 1-RTT sau đó, **0-RTT early data không nhận được forward secrecy từ ephemeral DH chưa diễn ra**. Không nhập chung hai loại dữ liệu dưới một nhãn “TLS 1.3 secure”.
+For **0-RTT data**, even on a resumed connection with fresh (EC)DHE for later 1-RTT, **0-RTT early data does not receive forward secrecy from an ephemeral DH that hasn't completed yet**. Never lump both data classes under one “TLS 1.3 secure” label.
 
-## 7. Session resumption, PSK và 0-RTT: điểm dễ hiểu sai
+## 7. Session Resumption, PSK, and 0-RTT: Common Pitfalls
 
-Tối ưu bắt tay giúp giảm độ trễ và tải máy chủ, nhưng có thể thay đổi mô hình ảnh hưởng khi bí mật bị lộ.
+Handshake optimizations cut latency and server CPU, yet can reshape blast radius when secrets leak.
 
-### 7.1. Session resumption là gì?
+### 7.1. What Is Session Resumption?
 
-Trong TLS, **session resumption** cho phép client/server thiết lập một kết nối mới dựa trên thông tin được lưu từ phiên trước, tránh lặp lại toàn bộ các bước tốn chi phí. TLS 1.2 có session IDs và session tickets theo các cơ chế tương ứng; TLS 1.3 dùng **resumption PSKs** (thường được phân phối thông qua NewSessionTicket).
+In TLS, **session resumption** lets client/server open a new connection using saved state from a prior session, avoiding repeating all expensive steps. TLS 1.2 uses session IDs and session tickets per their mechanisms; TLS 1.3 uses **resumption PSKs** (often distributed via `NewSessionTicket`).
 
-**Resumption secret không phải private key của chứng chỉ**. Một hệ thống có thể bảo vệ tốt certificate key nhưng để **ticket keys/PSKs tồn tại quá lâu hoặc chia sẻ rộng** trong cluster, làm tăng phạm vi ảnh hưởng nếu bị lộ.
+**A resumption secret is not the certificate's private key.** A system can guard certificate keys strictly while leaving **ticket keys/PSKs alive too long or shared broadly** across clusters, widening exposure if compromised.
 
-### 7.2. TLS 1.2 session ticket và tính chất khóa
+### 7.2. TLS 1.2 Session Tickets and Key Properties
 
-Trong một số cơ chế TLS 1.2 session ticket, thông tin phiên gồm **master secret** được server bảo vệ trong ticket bằng một **ticket-encryption key**. Nếu key này và ticket/resumption transcript tương ứng bị lộ về sau, kẻ tấn công có thể khôi phục dữ liệu khóa cần thiết cho những phiên bị ảnh hưởng, tùy thiết kế/cách triển khai.
+In certain TLS 1.2 session ticket schemes, session state including the **master secret** is encrypted inside a ticket using a server **ticket-encryption key**. If that key and matching ticket/resumption transcripts leak later, an attacker may recover key material for affected sessions depending on design/implementation.
 
-Vì vậy, **ECDHE ở handshake ban đầu không bảo đảm mọi resumption liên quan có FS độc lập**, đặc biệt nếu **master secret hoặc ticket-encryption key** bị lưu lâu, trích xuất được hay bị dùng chung trên nhiều máy chủ.
+Thus **ECDHE in the initial handshake does not guarantee all related resumptions have independent FS**, especially if **master secrets or ticket-encryption keys** live too long, are extractable, or are shared across many servers.
 
-**Không gộp mọi cơ chế session ticket làm một cấu trúc cố định**: TLS 1.2 và TLS 1.3 có **key schedule và ticket semantics khác nhau**, các nhà cung cấp có thể dùng thiết kế lưu state/key rotation khác nhau. Cần xác minh phiên bản/protocol và hành vi của TLS stack cụ thể.
+**Do not lump all session ticket mechanisms into one fixed structure**: TLS 1.2 and TLS 1.3 have **different key schedules and ticket semantics**, and vendors vary in state storage and key rotation designs. Verify the exact protocol version and TLS stack behavior.
 
-### 7.3. TLS 1.3 psk_dhe_ke so với psk_ke
+### 7.3. TLS 1.3 `psk_dhe_ke` vs. `psk_ke`
 
 ~~~mermaid
 flowchart TD
-    A["TLS 1.3 resumption"] --> B{"Có fresh (EC)DHE contribution?"}
-    B -- "Có: psk_dhe_ke" --> C["1-RTT traffic: FS theo ephemeral DH"]
-    B -- "Không: psk_ke" --> D["1-RTT traffic dựa trên PSK: không có FS từ DH mới"]
-    A --> E{"Có 0-RTT early data?"}
-    E -- "Có" --> F["Early data: không FS; có replay risk"]
-    E -- "Không" --> G["Không phát sinh early data"]
+    A["TLS 1.3 resumption"] --> B{"Fresh (EC)DHE contribution?"}
+    B -- "Yes: psk_dhe_ke" --> C["1-RTT traffic: FS via ephemeral DH"]
+    B -- "No: psk_ke" --> D["1-RTT traffic PSK-based: no FS from fresh DH"]
+    A --> E{"0-RTT early data?"}
+    E -- "Yes" --> F["Early data: no FS; replay risk"]
+    E -- "No" --> G["No early data sent"]
 ~~~
 
-Với **psk_dhe_ke**, quá trình resumption tạo key shares tạm mới để kết hợp PSK và DH secret. **Với psk_ke**, traffic secrets không được củng cố bằng một fresh ephemeral DH của handshake mới.
+With **`psk_dhe_ke`**, resumption generates fresh ephemeral key shares combining PSK and DH secret. **With `psk_ke`**, traffic secrets are not reinforced by a fresh handshake ephemeral DH.
 
-### 7.4. 0-RTT early data: thêm rủi ro replay
+### 7.4. 0-RTT Early Data: Adding Replay Risk
 
-**0-RTT** cho phép client gửi một số dữ liệu ứng dụng sớm dựa trên PSK đã có, **trước khi hoàn tất fresh handshake**. Early data có thể được mã hóa nhưng **không có forward secrecy** theo mô hình này và có thể bị **replay** trong các điều kiện nhất định.
+**0-RTT** lets clients send some application data early using an existing PSK **before a fresh handshake finishes**. Early data may be encrypted yet **lacks forward secrecy** under this model and can be **replayed** under certain conditions.
 
-Các hệ thống bật 0-RTT cần:
+Systems enabling 0-RTT must:
 
-- Chỉ cho phép những request/operation **replay-safe** theo thiết kế; không tự coi mọi HTTP GET là vô hại nếu phía sau có side effect.
-- Có kiểm soát replay ở server/edge theo năng lực triển khai và phạm vi cụm.
-- Ghi rõ endpoint nào được chấp nhận early data, thời hạn/ticket và lý do nghiệp vụ.
-- Không cho phép thanh toán, chuyển tiền, thay mật khẩu hoặc nghiệp vụ không idempotent qua 0-RTT nếu không có cơ chế chống replay chặt chẽ và được thiết kế đúng.
-- Test được cả **resumed 1-RTT** và **early data**; không nhầm mã hóa với bảo vệ replay/FS.
+- Permit only operations **replay-safe** by design; never treat all HTTP GETs as harmless if side effects exist behind them.
+- Enforce server/edge replay controls per deployment capability and cluster scope.
+- Document which endpoints accept early data, ticket lifetimes, and business rationale.
+- Disallow payments, fund transfers, password changes, or non-idempotent logic over 0-RTT without rigorous, properly engineered anti-replay controls.
+- Test both **resumed 1-RTT** and **early data**; never confuse encryption with replay safety/FS.
 
-### 7.5. Bảng tổng hợp theo tình huống lộ bí mật
+### 7.5. Summary Matrix by Secret Compromise Scenario
 
-| Phiên / dữ liệu | Lộ **certificate private key** sau phiên | Lộ **PSK/ticket/traffic secret** liên quan |
+| Session / Data | **Certificate Private Key** Leaks Post-Session | Related **PSK/Ticket/Traffic Secret** Leaks |
 | --- | --- | --- |
-| TLS 1.2 RSA key transport | Có thể giải mã phiên ghi lại nếu đủ dữ liệu | Có nguy cơ tùy secret bị lộ |
-| TLS 1.2 ECDHE full handshake | Không tự giải mã được chỉ từ cert key | Traffic/master secret hoặc resumption state bị lộ có thể phá bảo vệ |
-| TLS 1.3 full (EC)DHE | Không tự giải mã được chỉ từ cert key | Nếu traffic/ephemeral secret thực tế bị lộ, có thể ảnh hưởng phiên |
-| TLS 1.3 resumption **psk_dhe_ke**, 1-RTT | Không tự giải mã được chỉ từ cert key | Fresh DH bổ sung FS cho 1-RTT trước trường hợp lộ PSK về sau, theo mô hình bảo mật |
-| TLS 1.3 resumption **psk_ke**, 1-RTT | Không tự giải mã được chỉ từ cert key | Lộ PSK có thể ảnh hưởng 1-RTT đã được ghi |
-| TLS 1.3 **0-RTT early data** | Không tự giải mã được chỉ từ cert key | Lộ PSK liên quan có thể ảnh hưởng early data; còn có replay risk |
+| TLS 1.2 RSA key transport | Recorded sessions decryptable if enough data captured | Exposed depending on leaked secret |
+| TLS 1.2 ECDHE full handshake | Cannot decrypt from cert key alone | Leaked traffic/master secret or resumption state can break protection |
+| TLS 1.3 full (EC)DHE | Cannot decrypt from cert key alone | Actual leaked traffic/ephemeral secret can compromise session |
+| TLS 1.3 resumption **`psk_dhe_ke`**, 1-RTT | Cannot decrypt from cert key alone | Fresh DH adds FS for 1-RTT against future PSK leak per security model |
+| TLS 1.3 resumption **`psk_ke`**, 1-RTT | Cannot decrypt from cert key alone | PSK compromise can expose recorded 1-RTT |
+| TLS 1.3 **0-RTT early data** | Cannot decrypt from cert key alone | Related PSK compromise can expose early data; also carries replay risk |
 
-**Điều cần nhớ:** “Certificate private key bị lộ” và “resumption PSK/ticket key hoặc traffic secret bị lộ” là **những sự kiện khác nhau**. PFS phải luôn được đánh giá cùng câu hỏi **bí mật nào lộ, lúc nào, phiên nào, và attacker đã ghi được những gì**.
+**Keep in mind:** “Certificate private key leaked” and “resumption PSK/ticket key or traffic secret leaked” are **different events**. Always assess PFS alongside **which secret leaked, when, which sessions, and what the attacker captured**.
 
-## 8. Forward secrecy khác key rotation và post-compromise security
+## 8. Forward Secrecy Differs from Key Rotation and Post-Compromise Security
 
-**Key rotation** thay khóa theo chu kỳ, làm giảm tuổi thọ của bí mật. **PFS** là tính chất rằng **lộ khóa dài hạn về sau không làm lộ session keys cũ theo cơ chế thiết lập khóa**. Hai điều này bổ trợ nhau nhưng **không đồng nhất**.
+**Key rotation** replaces keys periodically, shortening secret lifetimes. **PFS** is the property that **later compromise of long-term keys does not expose old session keys per the key-establishment mechanism**. These complement each other **yet are not identical**.
 
-**Post-compromise security (PCS)** là khái niệm khác: sau khi một attacker từng biết một số bí mật tại thời điểm t, giao thức có thể **phục hồi bảo mật cho những phiên/đoạn về sau** khi có trao đổi khóa mới và attacker không còn kiểm soát các đầu. Không tự suy PCS từ một kết nối được mô tả là PFS.
+**Post-compromise security (PCS)** is another concept: after an attacker learns secrets at time *t*, a protocol can **recover security for future sessions/epochs** once a fresh key exchange occurs and the attacker no longer controls the endpoints. Never assume PCS simply because a connection claims PFS.
 
-### 8.1. Thay chứng chỉ không thay bí mật phiên cũ
+### 8.1. Replacing a Certificate Does Not Change Old Session Secrets
 
-Một certificate được thay mới không làm thay đổi khóa đối xứng đã dùng mã hóa bản ghi của những phiên đã kết thúc. Nếu handshake cũ thiếu FS, **chỉ rotate certificate hôm nay không làm traffic tháng trước an toàn trở lại** khi private key tương ứng đã bị lộ và bản ghi đã được lưu.
+Issuing a new certificate does not alter symmetric keys already used to encrypt records in finished sessions. When an old handshake lacked FS, **rotating the certificate today cannot restore secrecy to last month's traffic** if the old private key leaked and records were saved.
 
-### 8.2. TLS 1.3 KeyUpdate không tạo thêm Diffie–Hellman mới
+### 8.2. TLS 1.3 `KeyUpdate` Does Not Perform Fresh Diffie–Hellman
 
-TLS 1.3 có thông điệp **KeyUpdate** để dẫn xuất traffic keys tiếp theo từ secret trước đó. **KeyUpdate không tự trao đổi một fresh ephemeral DH secret**. Vì vậy, nếu attacker đã có traffic secret cần thiết để tính chuỗi cập nhật, một KeyUpdate đơn thuần **không tạo ra bảo đảm PCS tương đương một authenticated fresh handshake**.
+TLS 1.3 provides **`KeyUpdate`** to derive subsequent traffic keys from the prior secret. **`KeyUpdate` does not exchange a fresh ephemeral DH secret.** Hence if an attacker already holds the traffic secret needed to step the key chain forward, `KeyUpdate` alone **does not provide PCS equivalent to an authenticated fresh handshake**.
 
-### 8.3. Đặt câu hỏi đúng
+### 8.3. Asking the Right Questions
 
 ~~~text
-Sai:  "Đã rotate certificate nên mọi bản ghi TLS cũ đều an toàn."
-Đúng: "Handshake cũ dùng cơ chế gì, có PFS không,
-       và những session/ticket/traffic secrets nào đã từng bị lộ?"
+Wrong: "We rotated the certificate, so all old TLS captures are safe."
+Right: "What mechanism did old handshakes use, did they have FS,
+        and which session/ticket/traffic secrets were ever exposed?"
 
-Sai:  "TLS 1.3 luôn PFS, kể cả 0-RTT."
-Đúng: "Kiểm tra full/PSK-DHE/PSK-only và early-data mode."
+Wrong: "TLS 1.3 is always PFS, including 0-RTT."
+Right: "Check full/PSK-DHE/PSK-only and early-data modes."
 
-Sai:  "Một KeyUpdate khôi phục an toàn sau khi lộ traffic secret."
-Đúng: "KeyUpdate không tự có fresh DH; phải đánh giá threat model."
+Wrong: "A KeyUpdate restores security after traffic secret compromise."
+Right: "KeyUpdate has no fresh DH; assess the threat model."
 ~~~
 
-## 9. Giới hạn của PFS và các tình huống không cứu được dữ liệu
+## 9. Limits of PFS and Scenarios Where Data Cannot Be Saved
 
-| Tình huống | PFS giúp gì? | Điều còn phải giải quyết |
+| Scenario | How Does PFS Help? | What Still Needs Solving? |
 | --- | --- | --- |
-| Kẻ nghe lén lưu TLS cũ, sau này lấy **private key chứng chỉ server** | Bảo vệ bí mật phiên cũ khi dùng fresh ephemeral DH đúng cách | Thu hồi credential, xác minh hoạt động giả mạo và các phiên tương lai |
-| Máy chủ bị nhiễm mã độc **ngay trong phiên** | Không che được plaintext/traffic secret khỏi endpoint đã bị chiếm | Hardening, EDR, giảm quyền, cô lập, điều tra |
-| Khóa phiên bị ghi trong debug log hoặc crash dump | Không ngăn attacker dùng chính session secret đã lưu | Không lưu secrets, bảo vệ dump/log, chính sách retention |
-| Browser/client bị chiếm quyền | Không ngăn attacker đọc dữ liệu trước/sau TLS tại client | Endpoint security, identity, ứng dụng |
-| TLS 1.3 0-RTT request bị replay | Không giải quyết replay risk | Chỉ nhận operations replay-safe, anti-replay controls |
-| CA/chứng chỉ bị dùng để mạo danh server trong phiên **tương lai** | Không ngăn một peer giả mạo được client tin cậy | Certificate validation, revocation, trust lifecycle |
-| Khóa ticket/PSK hoặc cache resumption lộ | Không thể giả định mọi phiên resumed vẫn có FS | PSK-DHE, ticket rotation, scope và expiry |
-| Kẻ tấn công có khả năng phá giả định toán học của DH | Bảo đảm FS cổ điển có thể bị đe dọa | Thuật toán/nhóm được đánh giá, chuyển đổi mật mã khi cần |
-| TLS được kết thúc tại reverse proxy rồi backend dùng HTTP | Chỉ bảo vệ đoạn TLS đã thiết lập | TLS/mTLS cho chặng backend, segmentation, IAM |
+| Eavesdropper saves old TLS, steals **server cert private key** later | Protects past session secrecy when fresh ephemeral DH used properly | Revoke credentials, investigate impersonation and future sessions |
+| Server infected with malware **during the session** | Cannot hide plaintext/traffic secrets from a compromised endpoint | Hardening, EDR, least privilege, isolation, forensics |
+| Session keys written to debug log or crash dump | Does not stop attacker using the captured session secret directly | Never log secrets, secure dumps/logs, retention policy |
+| Browser/client compromised | Cannot stop attacker reading pre/post-TLS data on client | Endpoint security, identity, app controls |
+| TLS 1.3 0-RTT request replayed | Does not address replay risk | Accept only replay-safe operations, anti-replay controls |
+| CA/certificate abused to spoof server in **future** sessions | Does not stop a rogue peer trusted by the client | Certificate validation, revocation, trust lifecycle |
+| Ticket/PSK key or resumption cache leaks | Cannot assume resumed sessions retain FS | PSK-DHE, ticket rotation, scoping, and expiry |
+| Attacker breaks mathematical DH assumptions | Classical FS guarantees can be threatened | Vetted algorithms/groups, crypto agility when needed |
+| TLS terminates at reverse proxy then backend uses HTTP | Protects only the established TLS segment | Backend TLS/mTLS, segmentation, IAM |
 
-**PFS không phải mã hóa đầu-cuối (end-to-end encryption)** theo nghĩa người dùng duy nhất đọc được. CDN/WAF/load balancer đã **kết thúc TLS hợp lệ** vẫn có thể thấy plaintext để cache, kiểm tra hoặc định tuyến; PFS bảo vệ các phiên TLS trên những đoạn được thiết lập, không tự ngăn sự truy cập có chủ đích tại điểm giải mã.
+**PFS is not end-to-end encryption** in the sense that only the end user can read it. CDNs/WAFs/load balancers that **legitimately terminate TLS** still see plaintext for caching, inspection, or routing; PFS shields TLS sessions along the established segments, without blocking intentional access at decryption points.
 
-## 10. PFS tại reverse proxy, CDN, WAF và service mesh
+## 10. PFS at Reverse Proxies, CDNs, WAFs, and Service Meshes
 
-Trong doanh nghiệp, TLS có thể được **kết thúc, kiểm tra và thiết lập lại nhiều lần**. Mỗi chặng TLS là một phiên/nhóm phiên có thuật toán, keys, ticket state và chính sách riêng.
+In enterprises, TLS may be **terminated, inspected, and re-established multiple times**. Each TLS hop represents a session/group of sessions with independent algorithms, keys, ticket state, and policies.
 
 ~~~mermaid
 flowchart LR
@@ -339,112 +339,112 @@ flowchart LR
     A --> D[("Database")]
 ~~~
 
-**Chỉ cần một chặng quan trọng không dùng TLS hoặc không đáp ứng FS là bảo đảm toàn tuyến không còn đồng đều.** Ví dụ:
+**Just one critical hop lacking TLS or FS makes end-to-end assurance uneven.** Example:
 
 ~~~text
-Client -> CDN:         TLS 1.3 ECDHE, certificate validation đúng
+Client -> CDN:         TLS 1.3 ECDHE, proper certificate validation
 CDN -> Reverse proxy:  TLS 1.2 RSA key transport (legacy)
-Proxy -> Application:  HTTP plaintext
+Proxy -> Application:  Plaintext HTTP
 
-Nhận định:
-  Client -> CDN có FS theo handshake phù hợp.
-  CDN -> Proxy thiếu FS trong RSA key transport.
-  Proxy -> App không có bảo vệ TLS ở lớp vận chuyển này.
+Assessment:
+  Client -> CDN has FS per valid handshake.
+  CDN -> Proxy lacks FS under RSA key transport.
+  Proxy -> App has no transport-layer TLS protection.
 
-Không thể mô tả toàn bộ chuỗi là "PFS end-to-end".
+Cannot label the entire chain "end-to-end PFS".
 ~~~
 
-### 10.1. Mỗi điểm kết thúc TLS là một ranh giới tin cậy
+### 10.1. Every TLS Termination Point Is a Trust Boundary
 
-| Vị trí | Có thể quan sát gì? | Kiểm soát bổ sung |
+| Location | What Is Visible? | Additional Controls |
 | --- | --- | --- |
-| Browser/client | Payload trước khi TLS mã hóa và sau khi giải mã | Endpoint security, certificate validation, browser policy |
-| CDN/WAF tại TLS termination | HTTP URI, headers, body theo quyền và cấu hình | Quyền truy cập logs, retention, mã hóa dữ liệu, WAF policy |
-| Reverse proxy/ingress | Request sau khi giải mã tại proxy | mTLS tới backend, least privilege, log sanitization |
-| Service mesh sidecar | Lưu lượng sau khi mTLS được chấm dứt tại proxy/sidecar | Workload identity, sidecar hardening, network policy |
-| Application process | Dữ liệu ứng dụng được xử lý | Authorization, secrets handling, input validation |
-| NIDS trên đoạn TLS mã hóa | IP/port, timing, record/handshake metadata còn quan sát được | Kết hợp proxy/app/endpoint logs, không suy đoán plaintext |
+| Browser/client | Payload before TLS encryption and after decryption | Endpoint security, certificate validation, browser policy |
+| CDN/WAF at TLS termination | HTTP URI, headers, body per access and config | Log access controls, retention, encryption at rest, WAF policy |
+| Reverse proxy/ingress | Decrypted request at proxy | Backend mTLS, least privilege, log sanitization |
+| Service mesh sidecar | Traffic after mTLS terminates at proxy/sidecar | Workload identity, sidecar hardening, network policy |
+| Application process | Processed application data | Authorization, secrets handling, input validation |
+| NIDS on encrypted TLS segment | IPs/ports, timing, visible record/handshake metadata | Correlate proxy/app/endpoint logs; never guess plaintext |
 
-**TLS 1.3 handshake metadata:** Một phần handshake và nhiều thông tin sau ServerHello đã được mã hóa; trong một số trường hợp **SNI** còn có thể quan sát, nhưng **Encrypted ClientHello (ECH)** khi thực sự được hỗ trợ/triển khai có thể giảm thông tin lộ. Không dựa vào việc sensor thấy certificate của TLS 1.3 trên dây như một giả định mặc định.
+**TLS 1.3 handshake metadata:** parts of the handshake and most post-ServerHello messages are encrypted; **SNI** can still be visible in many cases, whereas **Encrypted ClientHello (ECH)** when actually supported/deployed reduces exposed fields. Never rely on a wire sensor seeing TLS 1.3 certificates by default.
 
-### 10.2. mTLS và PFS là hai mục tiêu khác nhau
+### 10.2. mTLS and PFS Are Two Separate Goals
 
-**Mutual TLS (mTLS)** xác thực cả client và server theo credential thích hợp. **Forward secrecy** phụ thuộc cách tạo traffic secrets. Một kết nối có **mTLS nhưng dùng cơ chế key exchange không cung cấp FS** (chẳng hạn TLS 1.2 legacy) vẫn có rủi ro khi lộ khóa dài hạn; một kết nối TLS có PFS nhưng **không có client certificate** vẫn có thể hợp lệ nếu ứng dụng dùng cơ chế xác thực client khác.
+**Mutual TLS (mTLS)** authenticates both client and server via appropriate credentials. **Forward secrecy** depends on how traffic secrets are established. A connection with **mTLS using a non-FS key exchange** (e.g., legacy TLS 1.2) remains exposed to long-term key compromise; a TLS connection with PFS yet **no client certificate** can still be valid if the app authenticates clients via another layer.
 
-**Không coi PFS là biện pháp thay cho mTLS, OAuth, API authorization hoặc segmentation.**
+**Never treat PFS as a substitute for mTLS, OAuth, API authorization, or segmentation.**
 
-## 11. TLS 1.3 và QUIC / HTTP/3
+## 11. TLS 1.3 and QUIC / HTTP/3
 
-**QUIC** tích hợp cơ chế handshake **TLS 1.3** để dẫn xuất keys bảo vệ packet/streams của QUIC. HTTP/3 chạy trên QUIC; nó không phải HTTP/2 trong một TCP/TLS record layer truyền thống.
+**QUIC** integrates the **TLS 1.3** handshake to derive keys protecting QUIC packets/streams. HTTP/3 runs over QUIC; it is not HTTP/2 inside a traditional TCP/TLS record layer.
 
-Các đặc điểm cần phân biệt:
+Traits to distinguish:
 
-- **QUIC 1-RTT** được bảo vệ bằng keys dẫn xuất từ handshake TLS 1.3 và hưởng tính chất của key exchange đã sử dụng.
-- **QUIC 0-RTT** có những hạn chế tương tự TLS 1.3 early data về **FS và replay**, nên ứng dụng vẫn phải có chính sách cho phép thao tác an toàn trước khi handshake hoàn tất.
-- QUIC có các **packet-number spaces và cơ chế key update riêng theo đặc tả QUIC**; không bê nguyên thông điệp TLS KeyUpdate của TLS over TCP để giải thích mọi packet QUIC.
-- **TLS 1.3 cipher suite name** một mình vẫn không nói đầy đủ đã dùng PSK-only hay PSK+(EC)DHE và early-data state.
-- NIDS ở biên thấy UDP/QUIC metadata và các trường còn lộ theo phiên bản, không mặc nhiên thấy HTTP/3 headers hay body sau bảo vệ.
+- **QUIC 1-RTT** is protected by keys derived from the TLS 1.3 handshake and inherits the properties of the chosen key exchange.
+- **QUIC 0-RTT** shares similar **FS and replay** limitations to TLS 1.3 early data, so apps still need policies permitting only safe operations prior to handshake completion.
+- QUIC defines **its own packet-number spaces and key update mechanics per QUIC specs**; never apply TLS-over-TCP `KeyUpdate` rules directly to interpret QUIC packets.
+- **A TLS 1.3 cipher suite name** alone still fails to distinguish PSK-only from PSK+(EC)DHE or early-data state.
+- Perimeter NIDS see UDP/QUIC metadata and version-exposed fields, not encrypted HTTP/3 headers or bodies.
 
-Trong kiến trúc đa giao thức, một website có thể phục vụ **HTTPS over TCP/TLS** và **HTTP/3 over QUIC**. Cần kiểm chứng **cả hai entrypoints** khi tuyên bố chính sách FS cho public API.
+In multi-protocol architectures, a site may serve **HTTPS over TCP/TLS** and **HTTP/3 over QUIC**. Verify **both entrypoints** before claiming an FS policy holds for a public API.
 
-## 12. IPsec VPN PFS khác PFS của TLS như thế nào?
+## 12. How IPsec VPN PFS Differs from TLS PFS
 
-Khái niệm forward secrecy cũng xuất hiện ở **IPsec/IKE**, nhưng **thuật ngữ trên giao diện cấu hình và vòng đời SA** có thể khác TLS.
+Forward secrecy also exists in **IPsec/IKE**, though **UI terminology and SA lifecycles** differ from TLS.
 
-| Khía cạnh | TLS | IPsec / IKEv2 |
+| Aspect | TLS | IPsec / IKEv2 |
 | --- | --- | --- |
-| Kênh được bảo vệ | TLS records hoặc QUIC protected packets | ESP data plane theo CHILD_SA |
-| Xác thực | Thường server certificate, có thể mTLS/PSK | Certificate, PSK và phương thức được IKE hỗ trợ |
-| Trao đổi khóa tạm | (EC)DHE trong handshake thích hợp | DH/ECDH khi thương lượng IKE_SA và có thể khi tạo/rekey CHILD_SA theo chính sách |
-| Đơn vị khóa | Handshake/application traffic secrets, resumption state | IKE_SA/CHILD_SA, khóa ESP hai chiều |
-| Rekey | Handshake mới, traffic key updates và resumption theo protocol | IKE_SA/CHILD_SA rekey theo protocol và chính sách |
-| Câu hỏi FS | Lộ server authentication key về sau có lộ phiên TLS cũ? | Lộ khóa dài hạn hoặc SA/key material tương ứng có ảnh hưởng traffic đã ghi ở CHILD_SA nào? |
+| Protected channel | TLS records or QUIC protected packets | ESP data plane per `CHILD_SA` |
+| Authentication | Usually server certificate, optionally mTLS/PSK | Certificates, PSK, and IKE-supported methods |
+| Ephemeral key exchange | (EC)DHE in matching handshakes | DH/ECDH during `IKE_SA` negotiation and optionally on `CHILD_SA` creation/rekey per policy |
+| Key units | Handshake/application traffic secrets, resumption state | `IKE_SA`/`CHILD_SA`, directional ESP keys |
+| Rekey | New handshake, traffic key updates, and resumption per protocol | `IKE_SA`/`CHILD_SA` rekey per protocol and policy |
+| FS question | Does later compromise of server auth key reveal old TLS sessions? | Does compromise of long-term key or SA/key material affect traffic recorded under which `CHILD_SA`? |
 
-Không diễn giải nút bật “PFS group” trên firewall IPsec thành bằng chứng mọi kết nối **HTTPS chạy bên trong VPN** có FS. Hai lớp **TLS và IPsec** có key exchange độc lập.
+Never interpret ticking “PFS group” on an IPsec firewall as proof that **HTTPS connections inside the VPN** have TLS FS. **TLS and IPsec** maintain independent key exchanges.
 
-**Phòng vệ nhiều lớp:** IPsec site-to-site có thể bảo vệ kết nối giữa gateway, còn HTTPS/mTLS bảo vệ ứng dụng xuyên qua nhiều hop. Nếu gateway IPsec hoặc TLS proxy bị chiếm quyền, dữ liệu tại điểm giải mã vẫn cần được bảo vệ bằng **authorization, endpoint controls và logging**.
+**Defense in depth:** site-to-site IPsec can shield gateway-to-gateway links while HTTPS/mTLS shields apps across hops. If an IPsec gateway or TLS proxy is breached, decrypted data at that point still needs **authorization, endpoint controls, and logging**.
 
-## 13. Cách xác minh PFS trên TLS 1.2 và TLS 1.3
+## 13. How to Verify PFS on TLS 1.2 and TLS 1.3
 
-Không nên khẳng định “máy chủ hỗ trợ TLS 1.3” đồng nghĩa “mọi client đang dùng TLS 1.3 (EC)DHE”. Một kết nối thực tế phụ thuộc **client capabilities, server policy, load balancer/CDN, SNI, ALPN, resumption mode, từng region và rollout version**.
+Never claim “server supports TLS 1.3” equals “all clients use TLS 1.3 (EC)DHE.” Live connections depend on **client capabilities, server policy, load balancer/CDN, SNI, ALPN, resumption mode, region, and rollout version**.
 
-### 13.1. Thu những bằng chứng nào?
+### 13.1. What Evidence to Collect?
 
-| Bằng chứng | Giúp trả lời | Không tự chứng minh |
+| Evidence | Helps Answer | Does Not Prove Alone |
 | --- | --- | --- |
-| **Negotiated protocol version** | Kết nối dùng TLS 1.2 hay 1.3 | Kiểu key exchange chi tiết của resumption |
-| **TLS 1.2 cipher suite** | Có RSA key transport hay ECDHE/DHE ở full handshake? | Secret có bị log/lộ hoặc session resumption bảo vệ ra sao |
-| **TLS 1.3 key_share/group và PSK mode** | Có fresh (EC)DHE contribution hay PSK-only? | Early data đã bị replay hay chưa |
-| **Resumption/early-data state** | Có resume, psk_dhe_ke/psk_ke, 0-RTT? | Mọi ticket key/PSK được lưu an toàn |
-| **TLS termination mapping** | Những hop nào độc lập chạy TLS? | Backend plaintext đã được bảo vệ bằng một lớp khác |
-| **Server policy/configuration** | Những protocol/algorithm/mode nào được phép | Mọi node đã deploy config giống nhau |
-| **Handshake/client telemetry** | Phân bố protocol/mode theo client/region | Không có phiên bị bỏ sót do sampling |
-| **Certificate lifecycle** | Chứng chỉ/identity có hợp lệ và được bảo vệ? | Có FS chỉ vì certificate dùng RSA/ECDSA/EdDSA |
+| **Negotiated protocol version** | Did the connection use TLS 1.2 or 1.3? | Detailed resumption key exchange |
+| **TLS 1.2 cipher suite** | RSA key transport or ECDHE/DHE in full handshake? | Whether secrets leaked or how resumption behaves |
+| **TLS 1.3 `key_share`/group and PSK mode** | Fresh (EC)DHE contribution or PSK-only? | Whether early data was replayed |
+| **Resumption/early-data state** | Resumed, `psk_dhe_ke`/`psk_ke`, 0-RTT? | Whether all ticket keys/PSKs are stored securely |
+| **TLS termination mapping** | Which hops run independent TLS? | Whether backend plaintext is guarded by another layer |
+| **Server policy/configuration** | Which protocols/algorithms/modes are allowed? | Whether all nodes deployed identical config |
+| **Handshake/client telemetry** | Protocol/mode split by client/region | Zero missed sessions due to sampling |
+| **Certificate lifecycle** | Are certs/identities valid and protected? | FS simply because cert uses RSA/ECDSA/EdDSA |
 
-### 13.2. Ví dụ lệnh kiểm tra trong lab được ủy quyền
+### 13.2. Example Commands in an Authorized Lab
 
-Trên **máy lab do bạn quản lý**, có thể tham khảo cách đọc kết quả handshake bằng công cụ TLS của hệ điều hành. Các lệnh dưới đây **thực hiện kết nối mạng tới dịch vụ** và chỉ nên chạy trong môi trường được cấp phép. Không có yêu cầu chạy các lệnh này trong bài.
+On **a lab machine you administer**, you can inspect handshake output using OS TLS tools. These commands **open network connections to a service** and must run only in authorized environments. Running them is optional for reading this lesson.
 
 ~~~sh
-# TLS 1.2: đọc negotiated cipher suite và xác nhận certificate.
-# Thay lab.example.org bằng hostname LAB thực sự thuộc quyền quản lý.
+# TLS 1.2: read negotiated cipher suite and verify certificate.
+# Replace lab.example.org with a real LAB hostname under your control.
 openssl s_client -connect lab.example.org:443 \
   -servername lab.example.org -tls1_2 -brief
 
-# TLS 1.3: đọc version, cipher, chứng chỉ/verification.
+# TLS 1.3: read version, cipher, cert/verification.
 openssl s_client -connect lab.example.org:443 \
   -servername lab.example.org -tls1_3 -brief
 ~~~
 
-**Không coi tùy chọn -brief là báo cáo đầy đủ về PFS.** Tên cipher TLS 1.3 không nêu key exchange group; kết quả kết nối ban đầu không đại diện cho **resumption/0-RTT**. Ngoài ra, các tùy chọn và cách trình bày output phụ thuộc **OpenSSL version**. Cần xem logs/telemetry hoặc phép kiểm thích hợp của TLS stack để biết PSK mode và early-data handling thực tế.
+**Do not treat `-brief` as a full PFS audit.** TLS 1.3 cipher names omit key-exchange groups; initial connections do not represent **resumption/0-RTT**. Moreover, flags and output formats vary by **OpenSSL version**. Inspect TLS stack logs/telemetry or tailored checks to see actual PSK modes and early-data handling.
 
-**Certificate verification:** Khi dùng s_client trong lab, cần xem kết quả kiểm tra trust/hostname theo cấu hình và phiên bản; một lệnh handshake có thể hoàn thành dù certificate không đáng tin nếu công cụ chưa được cấu hình từ chối lỗi. Đừng dùng **“handshake success”** làm bằng chứng danh tính peer đã xác thực đúng.
+**Certificate verification:** when running `s_client` in a lab, inspect trust/hostname verification results per config and version; a handshake can finish even with an untrusted certificate if the tool isn't configured to fail on errors. Never cite **“handshake success”** as proof peer identity was properly verified.
 
-### 13.3. Đọc tên cipher suite TLS 1.2 đúng cách
+### 13.3. Reading TLS 1.2 Cipher Suite Names Properly
 
 ~~~text
 TLS_RSA_WITH_AES_128_GCM_SHA256
-    ^^^            = RSA key transport (không FS khi RSA cert key lộ)
+    ^^^            = RSA key transport (no FS if RSA cert key leaks)
 
 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
     ^^^^^ ^^^      = ECDHE key exchange, RSA authentication
@@ -453,41 +453,41 @@ TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
     ^^^^^ ^^^^^    = ECDHE key exchange, ECDSA authentication
 
 TLS_AES_128_GCM_SHA256
-    (TLS 1.3)      = AEAD/hash; key exchange mode phải xem riêng
+    (TLS 1.3)      = AEAD/hash; key exchange mode must be checked separately
 ~~~
 
-Không kết luận dựa trên chuỗi **RSA** ở mọi vị trí: **ECDHE_RSA có forward secrecy** theo key exchange, còn **TLS_RSA** key transport không có tính chất đó trong threat model nói trên.
+Never jump to conclusions from the string **`RSA`** anywhere in the name: **`ECDHE_RSA` has forward secrecy** via its key exchange, whereas **`TLS_RSA`** key transport lacks that property under this threat model.
 
-### 13.4. Những điểm dễ bỏ sót trong kiểm tra
+### 13.4. Commonly Missed Audit Points
 
-1. Trang công khai chạy TLS 1.3 nhưng một **legacy API subdomain** vẫn chấp nhận TLS 1.2 RSA key transport.
-2. CDN edge hỗ trợ FS nhưng chặng **CDN → origin** dùng TLS cũ hoặc HTTP plaintext.
-3. API ở **một region** được nâng cấp nhưng các region/đường DR khác chưa cập nhật.
-4. **IPv6** trỏ đến load balancer khác với IPv4 hoặc có chính sách TLS khác.
-5. **HTTP/3/QUIC** dùng 0-RTT dù bản kiểm tra chỉ tập trung HTTPS/TCP.
-6. TLS 1.3 dùng **PSK-only** trên một profile đặc biệt dù full handshake mặc định có (EC)DHE.
-7. **Ticket key** dùng chung cho nhiều nodes tồn tại lâu ngoài ý định, làm tăng phạm vi ảnh hưởng nếu lộ.
-8. Các bản **session key logs, heap dumps và backups** vẫn chứa secrets của phiên cũ.
+1. Public website runs TLS 1.3 yet a **legacy API subdomain** still accepts TLS 1.2 RSA key transport.
+2. CDN edge supports FS yet **CDN → origin** uses legacy TLS or plaintext HTTP.
+3. API in **one region** upgraded while other regions/DR paths lag behind.
+4. **IPv6** routes to a different load balancer than IPv4 or carries a different TLS policy.
+5. **HTTP/3/QUIC** allows 0-RTT while audits checked only HTTPS/TCP.
+6. TLS 1.3 uses **PSK-only** on a special profile even though full handshakes default to (EC)DHE.
+7. Shared **ticket keys** across many nodes outlive safe rotation windows, widening leak impact.
+8. **Session key logs, heap dumps, and backups** retain secrets from past sessions.
 
-## 14. Thiết kế chính sách TLS khuyến khích forward secrecy
+## 14. Designing TLS Policies That Favor Forward Secrecy
 
-Một chính sách hợp lý không phải chỉ “bật PFS”. Cần phối hợp **protocol versions, handshake modes, algorithms, session resumption, certificate controls, termination architecture và client compatibility**.
+A sound policy is never just “turn on PFS.” It coordinates **protocol versions, handshake modes, algorithms, session resumption, certificate controls, termination topology, and client compatibility**.
 
-### 14.1. Nguyên tắc cấu hình
+### 14.1. Configuration Principles
 
-- Ưu tiên **TLS 1.3 với (EC)DHE hoặc PSK+(EC)DHE** trong những trường hợp phù hợp.
-- Khi phải hỗ trợ **TLS 1.2**, chỉ cho phép các **ECDHE/DHE cipher suites** được phê duyệt; không chấp nhận RSA key transport chỉ vì client rất cũ mà không qua đánh giá rủi ro.
-- Chọn **nhóm trao đổi khóa hiện đại**, thư viện TLS cập nhật và entropy/RNG được cung cấp bởi nền tảng đáng tin.
-- Duy trì **certificate validation** đúng tên miền, trust chain và thời hạn; không tắt xác thực peer để “có PFS”.
-- Với TLS 1.3 resumption, ưu tiên **psk_dhe_ke** nếu cần duy trì FS cho dữ liệu 1-RTT; xác định ticket lifetime/rotation theo chính sách.
-- Chỉ bật **0-RTT** cho trường hợp nghiệp vụ đã phân tích **replay** và rủi ro early-data secrecy.
-- Bảo vệ **private keys, resumption state, traffic secrets và logs**; không xuất key material vào hệ thống quan sát.
-- Áp dụng chính sách cho **toàn bộ termination points**, kể cả CDN, WAF, reverse proxy, ingress, sidecar, DR region và IPv6.
+- Prefer **TLS 1.3 with (EC)DHE or PSK+(EC)DHE** where appropriate.
+- When **TLS 1.2** must stay active, permit only approved **ECDHE/DHE cipher suites**; never accept RSA key transport for an ancient client without formal risk review.
+- Pick **modern key-exchange groups**, patched TLS libraries, and trusted platform entropy/RNGs.
+- Maintain **certificate validation** for domain name, trust chain, and expiry; never disable peer checks to “get PFS.”
+- For TLS 1.3 resumption, prefer **`psk_dhe_ke`** when maintaining FS for 1-RTT data; set ticket lifetimes/rotation by policy.
+- Enable **0-RTT** only for business flows analyzed for **replay** and early-data secrecy risks.
+- Protect **private keys, resumption state, traffic secrets, and logs**; never export key material into observability pipelines.
+- Enforce policy across **all termination points**, including CDNs, WAFs, reverse proxies, ingress, sidecars, DR regions, and IPv6.
 
-### 14.2. Mẫu chính sách khai báo, không phải cấu hình production
+### 14.2. Declarative Policy Template (Not a Production Config)
 
 ~~~yaml
-# MẪU MỤC TIÊU BẢO MẬT - không phải schema của một TLS server cụ thể.
+# SECURITY TARGET SAMPLE - not a schema for a specific TLS server.
 policy_id: tls-fs-prod
 scope:
   - edge-public-api
@@ -515,113 +515,113 @@ verification:
   review_resumption_early_data: true
 ~~~
 
-**Đây là chính sách mục tiêu**, không phải thông số mà mọi server đều hỗ trợ đặt bằng các tên trên. Khả năng ép **psk_dhe_ke**, vô hiệu hóa **psk_ke**, chỉnh ticket policy hoặc phân biệt 0-RTT phụ thuộc TLS stack/framework/provider. Hãy **kiểm tra hành vi thương lượng thực tế** thay vì giả định phần mềm thực thi đầy đủ một bảng YAML.
+**This is a target policy**, not parameters every server exposes under these names. Whether you can mandate `psk_dhe_ke`, disable `psk_ke`, tune ticket policies, or isolate 0-RTT depends on your TLS stack/framework/provider. Always **test live negotiation behavior** rather than assuming software enforces every YAML line.
 
-### 14.3. Cân nhắc backward compatibility
+### 14.3. Backward Compatibility Considerations
 
-Loại bỏ RSA key transport hoặc TLS versions cũ có thể khiến **client legacy không kết nối**. Điều này cần xử lý bằng **inventory client, kế hoạch nâng cấp, deprecation window, canary, thông báo đối tác và rollback có giới hạn**, chứ không bật lại mọi cipher yếu hoặc tắt certificate validation không thời hạn.
+Dropping RSA key transport or old TLS versions can break **legacy clients**. Handle this via **client inventories, upgrade plans, deprecation windows, canaries, partner notices, and bounded rollbacks**—never by reopening weak ciphers or disabling certificate validation indefinitely.
 
-Nếu phải giữ một endpoint legacy, có thể cân nhắc **tách biệt hostname/zone, giới hạn identity/nguồn, tăng logging và kế hoạch loại bỏ**, theo phê duyệt rủi ro. Đừng để exception cho một đối tác khiến toàn bộ public edge chấp nhận RSA key transport.
+If a legacy endpoint must remain temporarily, consider **isolating hostname/zone, restricting identities/sources, increasing logging, and setting a retirement plan** under risk sign-off. Never let one partner exception expose RSA key transport across the entire public edge.
 
-## 15. Cipher suite, certificate và key exchange: tình huống gây nhầm
+## 15. Cipher Suite, Certificate, and Key Exchange: Confusing Cases
 
-### 15.1. Server dùng chứng chỉ RSA có PFS được không?
+### 15.1. Can a Server Using an RSA Certificate Have PFS?
 
-**Có.** Với TLS 1.2 **ECDHE_RSA**, RSA chứng thực key exchange tạm; với TLS 1.3 certificate RSA có thể xác thực handshake với fresh (EC)DHE. **Thuật toán ký trong chứng chỉ** và **cách tạo traffic secret** là hai vấn đề khác.
+**Yes.** With TLS 1.2 **`ECDHE_RSA`**, RSA authenticates the ephemeral key exchange; with TLS 1.3, an RSA certificate can authenticate a handshake running fresh (EC)DHE. **The certificate signing algorithm** and **how traffic secrets are derived** are separate concerns.
 
-### 15.2. Server dùng chứng chỉ ECDSA có chắc PFS?
+### 15.2. Does an ECDSA Certificate Guarantee PFS?
 
-**Không thể kết luận chỉ từ certificate.** Phải xem giao thức/handshake và những dữ liệu/secret liên quan. ECDSA là thuật toán chữ ký, không tự quyết định mọi resumption/PSK-only/early-data cases.
+**No conclusions can be drawn from the certificate alone.** Inspect the protocol/handshake and related secret handling. ECDSA is a signature algorithm; it does not govern resumption/PSK-only/early-data modes.
 
-### 15.3. AES-256 có PFS hơn AES-128 không?
+### 15.3. Does AES-256 Give Better PFS Than AES-128?
 
-AES key length ảnh hưởng **mức an toàn mật mã của symmetric encryption**, nhưng không tự quyết định forward secrecy khi lộ **certificate private key**. **TLS 1.2 RSA_WITH_AES_256** có thể vẫn thiếu FS, trong khi **ECDHE_WITH_AES_128** có FS theo mô hình khóa tạm.
+AES key length governs **the cryptographic margin of symmetric encryption**, not forward secrecy against **certificate private key compromise**. **TLS 1.2 `RSA_WITH_AES_256`** can still lack FS, while **`ECDHE_WITH_AES_128`** has FS under the ephemeral key model.
 
-### 15.4. Đã đổi tên thuật toán cipher suite, có nghĩa đã đổi key exchange?
+### 15.4. Changing Cipher Suite Name Means Key Exchange Changed?
 
-**Không nhất thiết**. Trong TLS 1.3, cipher suite chủ yếu biểu diễn AEAD/hash; group và PSK mode thương lượng riêng. Với TLS 1.2, nhiều cipher names bao hàm key exchange. Cần đọc theo **đúng phiên bản**.
+**Not necessarily.** In TLS 1.3, cipher suites express mainly AEAD/hash; groups and PSK modes negotiate separately. In TLS 1.2, many cipher names embed key exchange. Always read according to **the exact version**.
 
-### 15.5. Server đã khóa TLS1.3-only có thể bỏ qua review resumption không?
+### 15.5. Can a TLS 1.3-Only Server Skip Reviewing Resumption?
 
-**Không.** 0-RTT và psk_ke có tính chất khác với full fresh (EC)DHE. Cần xem resumption policy, lifetime, ticket key protection và sổ audit của các điểm kết thúc TLS.
+**No.** 0-RTT and `psk_ke` behave differently from full fresh (EC)DHE. Review resumption policies, lifetimes, ticket key protection, and audit trails at all TLS termination points.
 
-## 16. Quan hệ giữa PFS và quản trị vòng đời khóa
+## 16. Relationship Between PFS and Key Lifecycle Governance
 
-Một chương trình quản lý khóa đầy đủ cần xét cả **identity keys** và **session/PSK secrets**, chứ không chỉ gia hạn chứng chỉ trước ngày hết hạn.
+A complete key management program governs both **identity keys** and **session/PSK secrets**, not just renewing certificates before expiration.
 
-### 16.1. Danh mục bí mật và chủ sở hữu
+### 16.1. Secret Inventory and Typical Owners
 
-| Loại | Owner thường gặp | Vòng đời cần quản lý |
+| Type | Typical Owner | Lifecycle to Govern |
 | --- | --- | --- |
-| Certificate private key ở CDN/edge | PKI/Platform/Security cùng nhà cung cấp | Tạo, lưu trong KMS/HSM nếu phù hợp, quyền truy cập, renew/revoke |
-| Internal mTLS workload keys | Platform/Service Mesh/Security | Xác thực workload, rotation tự động, hạn chế export |
-| Ephemeral (EC)DHE values | TLS stack/runtime | Sinh mới đúng cách, không lưu ngoài nhu cầu handshake |
-| Application traffic secrets | TLS implementation/process memory | Giới hạn truy cập RAM/dump, debug logging, lifetime |
-| TLS session tickets/PSKs | Edge/Ingress/TLS platform | Scope, expiry, key rotation, phân phối cluster, revoke/disable |
-| Backup/crash/core dumps | SRE/Security | Encryption, access control, retention, secure deletion |
-| TLS configuration/policy | Network/Platform/Security | Version control, approval, test compatibility, deployment audit |
+| CDN/edge cert private keys | PKI/Platform/Security with provider | Generation, KMS/HSM storage if suitable, access rights, renew/revoke |
+| Internal mTLS workload keys | Platform/Service Mesh/Security | Workload authentication, auto-rotation, export restrictions |
+| Ephemeral (EC)DHE values | TLS stack/runtime | Fresh generation, never persist past handshake need |
+| Application traffic secrets | TLS implementation/process memory | Restrict RAM/dump access, debug logging, lifetimes |
+| TLS session tickets/PSKs | Edge/Ingress/TLS platform | Scope, expiry, key rotation, cluster distribution, revoke/disable |
+| Backups/crash/core dumps | SRE/Security | Encryption, access control, retention, secure deletion |
+| TLS configuration/policy | Network/Platform/Security | Version control, approval, compatibility tests, deploy audits |
 
-### 16.2. Dùng HSM/KMS có tự tạo PFS không?
+### 16.2. Does Using an HSM/KMS Automatically Provide PFS?
 
-**Không.** HSM/KMS có thể bảo vệ private key chứng chỉ, hạn chế export, hỗ trợ audit và giảm khả năng bị đánh cắp credential. Nhưng nếu kết nối TLS 1.2 vẫn dùng **RSA key transport**, sau khi private key tương ứng bị lộ qua một con đường nào đó thì phiên cũ đã ghi vẫn có thể giải mã. **PFS là tính chất của quá trình thiết lập traffic secrets**, không phải nhãn của nơi lưu certificate key.
+**No.** An HSM/KMS protects certificate private keys, blocks export, aids auditing, and reduces theft risk. Yet if TLS 1.2 connections still use **RSA key transport**, any future leak of the matching private key through another path can still decrypt recorded sessions. **PFS is a property of traffic-secret establishment**, not a label for where the certificate key is stored.
 
-Ngược lại, dùng ECDHE nhưng để traffic secrets trong **core dump không kiểm soát** vẫn có thể làm lộ phiên. Cần đồng thời có **FS và bảo vệ key material**.
+Conversely, using ECDHE while leaking traffic secrets into **unguarded core dumps** still exposes sessions. You need both **FS and key-material protection**.
 
-### 16.3. Ticket key rotation: làm đúng nhưng đừng hứa quá mức
+### 16.3. Ticket Key Rotation: Do It Right Without Overpromising
 
-Giảm lifetime và phạm vi ticket keys có thể giảm hậu quả của sự cố lộ key, nhưng **không tạo FS cho những phiên PSK-only hoặc early data đã ghi** nếu secret của chúng đã bị lấy và attacker có transcript liên quan. Rotation là phòng vệ giảm phạm vi/tuổi thọ, không phải phép hoàn nguyên bảo mật cho bản ghi quá khứ.
+Shortening ticket key lifetimes and scopes shrinks the blast radius of a leak, **yet does not retroactively create FS for recorded PSK-only sessions or early data** if their secrets were stolen alongside transcripts. Rotation limits blast radius and lifespan; it cannot unwind past exposures.
 
-## 17. Forward secrecy, bảo vệ DNS và phân tích lưu lượng mã hóa
+## 17. Forward Secrecy, DNS Protection, and Encrypted Traffic Analysis
 
-PFS ảnh hưởng khả năng **giải mã dữ liệu cũ bằng private key bị lộ**; nó không làm metadata mạng biến mất. Dù TLS có FS:
+PFS affects **decrypting past data using a compromised private key**; it does not eliminate network metadata. Even with FS-enabled TLS:
 
-- Firewall/flow logs vẫn thường thấy **source/destination IP, port, hướng, thời lượng, bps/pps**.
-- DNS query có thể quan sát được ngoài TLS nếu client vẫn dùng DNS thông thường; **DoT/DoH** có lớp mã hóa khác cần đánh giá.
-- **SNI/ALPN/handshake metadata** có phạm vi hiển thị tùy TLS version, ECH, QUIC và vị trí sensor.
-- NIDS có thể phát hiện một số **dấu hiệu mạng hoặc handshake**, nhưng không tự đọc được HTTP payload mã hóa nếu không có quyền/điểm giải mã.
-- Logs sau điểm TLS termination có thể chứa payload hoặc dữ liệu cá nhân; **không dựa vào PFS để bỏ qua log redaction và data minimization**.
+- Firewall/flow logs still normally capture **source/destination IPs, ports, direction, duration, bps/pps**.
+- DNS queries remain observable outside TLS if clients use plain DNS; **DoT/DoH** introduce separate encryption layers to evaluate.
+- **SNI/ALPN/handshake metadata** vary in visibility by TLS version, ECH, QUIC, and sensor placement.
+- NIDS can spot certain **network or handshake indicators**, yet cannot read encrypted HTTP payloads without authorized decryption points.
+- Post-termination logs may hold payloads or PII; **never rely on PFS to skip log redaction and data minimization**.
 
-### 17.1. Vì sao không nên thu key logs để “cải thiện IDS” ở Production?
+### 17.1. Why Not Capture Key Logs to “Improve IDS” in Production?
 
-Một số TLS stacks hỗ trợ **session-key logging** phục vụ debug. Khi session traffic secrets bị ghi ra file, **người có file và packet capture tương ứng có thể giải mã traffic**, làm mất phần bảo đảm bí mật bạn kỳ vọng đối với những phiên đó.
+Some TLS stacks support **session-key logging** for debugging. Once session traffic secrets are written to disk, **anyone with that file and matching packet capture can decrypt traffic**, undermining expected confidentiality for those sessions.
 
-Nếu cần debug sâu trong **lab được cấp quyền**, dùng dữ liệu tổng hợp và quản lý keylog nghiêm ngặt, không chứa PII/credential thật. Trong Production, ưu tiên **WAF/proxy/application telemetry tại điểm termination được phép**, và chỉ thu dữ liệu cần thiết theo chính sách tổ chức.
+For deep debugging in an **authorized lab**, use synthetic data and guard keylogs strictly with zero real PII/credentials. In Production, prefer **WAF/proxy/application telemetry at authorized termination points**, collecting only data permitted by policy.
 
-### 17.2. Giám sát an ninh kênh truyền
+### 17.2. Transport Security Monitoring
 
-| Nguồn | Có thể cung cấp | Không suy diễn |
+| Source | Can Provide | Do Not Infer |
 | --- | --- | --- |
-| Edge TLS telemetry | Version, negotiated cipher, resumption/early-data theo hỗ trợ | Mọi phiên có FS nếu chỉ biết TLS 1.3 |
-| Reverse proxy logs | TLS termination và request metadata theo cấu hình | Inner backend hop được bảo vệ nếu không xác minh |
-| Packet capture trên WAN | Traffic mã hóa, metadata handshake còn hiển thị | Có thể đọc được payload vì lấy được public certificate |
-| PKI/KMS audit | Ai truy cập certificate key, vòng đời certificate | Không có session secret leaked |
-| SIEM/EDR | Dấu hiệu lộ file, dump, process compromise | Có thể giải mã TLS quá khứ chỉ từ alert |
-| DNS/security logs | Query/hostname theo khả năng quan sát | Dữ liệu DNS đã được PFS che tự động |
+| Edge TLS telemetry | Version, negotiated cipher, resumption/early-data per support | That all sessions have FS merely from TLS 1.3 |
+| Reverse proxy logs | TLS termination and request metadata per config | That inner backend hops are protected unverified |
+| WAN packet capture | Encrypted traffic, visible handshake metadata | That payloads are readable from obtaining a public cert |
+| PKI/KMS audit | Who accessed cert keys, certificate lifecycle | That zero session secrets leaked |
+| SIEM/EDR | Signs of file leaks, dumps, process compromise | Ability to decrypt past TLS from alerts alone |
+| DNS/security logs | Queries/hostnames within sensor visibility | That DNS queries were auto-hidden by PFS |
 
-## 18. PFS và “harvest now, decrypt later” trước khả năng lượng tử
+## 18. PFS and “Harvest Now, Decrypt Later” Against Quantum Capability
 
-Đây là một khác biệt cần hiểu rõ: **PFS cổ điển không đồng nghĩa chống được một kẻ có máy tính lượng tử đủ mạnh trong tương lai**.
+This distinction must be clear: **classical PFS does not protect against an adversary wielding a sufficiently powerful quantum computer in the future**.
 
-Với **ECDHE/DHE truyền thống**, các **public key shares** nằm trong transcript ghi lại. Một đối thủ trong tương lai có khả năng chạy **thuật toán lượng tử phá bài toán discrete logarithm** ở mức đủ lớn có thể suy ra bí mật trao đổi từ các public values đã ghi; do đó **chỉ triển khai ECDHE cổ điển không bảo vệ chắc chắn trước kiểu “thu hoạch traffic ngày nay để giải mã khi có công nghệ lượng tử”**.
+With **traditional ECDHE/DHE**, **public key shares** sit inside recorded transcripts. A future adversary capable of running **quantum algorithms breaking the discrete logarithm problem** at scale could derive exchanged secrets from captured public values; thus **classical ECDHE alone cannot guarantee protection against “harvest traffic today, decrypt once quantum capability arrives.”**
 
-| Mô hình kẻ tấn công | PFS ECDHE cổ điển bảo vệ tới đâu? |
+| Adversary Model | How Far Does Classical ECDHE PFS Protect? |
 | --- | --- |
-| Nghe lén hôm nay, **sau này trộm server certificate private key** | Chống lộ session secrets cũ chỉ do certificate key bị lấy, nếu các giả định đúng |
-| Nghe lén hôm nay, **sau này trộm ephemeral/traffic secret đã được lưu** | Không bảo vệ phần secret cụ thể đã bị lộ |
-| Nghe lén hôm nay, **sau này có năng lực lượng tử phá DH/ECDH cổ điển** | Không bảo đảm chống được chỉ bằng ECDHE cổ điển |
-| Dùng **key establishment có tính chất hậu lượng tử** theo profile được chuẩn hóa và hỗ trợ | Có thể giảm rủi ro tương ứng, nhưng cần đánh giá cả thành phần thuật toán, authentication, downgrade, implementation |
+| Eavesdrop today, **steal server cert private key later** | Stops decrypting old session secrets from cert key alone, if assumptions hold |
+| Eavesdrop today, **steal persisted ephemeral/traffic secret later** | Does not protect the specific leaked secret |
+| Eavesdrop today, **gain quantum power breaking classical DH/ECDH later** | No guarantee from classical ECDHE alone |
+| Deploy **post-quantum key establishment** per standardized, supported profiles | Can mitigate corresponding risk, while still assessing algorithms, auth, downgrade, and implementation |
 
-Các hướng **post-quantum key establishment** và **hybrid key exchange** nhằm giảm rủi ro này, nhưng **không được nhầm thuật toán, nhóm và trạng thái chuẩn hóa/triển khai**. Một hybrid mechanism được đánh giá đúng có mục tiêu giữ an toàn nếu ít nhất một thành phần key establishment đáp ứng giả định của nó; kết luận thực tế phải theo **protocol specification, version, implementation và chính sách** của nền tảng.
+**Post-quantum key establishment** and **hybrid key exchange** aim to close this gap, **yet never confuse algorithms, groups, and standardization/deployment status**. A well-designed hybrid mechanism aims to stay secure if at least one key-establishment component holds; real conclusions depend on platform **protocol specification, version, implementation, and policy**.
 
-**Điểm cần nhớ:** PFS đáp lại câu hỏi **“lộ identity private key về sau có giải mã được phiên cũ không?”**. Bảo vệ chống giải mã tương lai bằng công nghệ lượng tử còn đòi hỏi **giả định mật mã và cơ chế trao đổi khóa phù hợp**, không chỉ một checkbox “forward secrecy”.
+**Key point:** PFS answers **“will later compromise of the identity private key decrypt old sessions?”** Defending against future quantum decryption additionally demands **suitable cryptographic assumptions and key-exchange mechanisms**, not just a “forward secrecy” checkbox.
 
-## 19. Thực hành Python offline: phân loại bằng chứng forward secrecy
+## 19. Offline Python Practice: Classifying Forward Secrecy Evidence
 
-Bài lab này **không thiết lập kết nối TLS, không kết nối Internet, không sinh hay giải mã khóa**, và chỉ xử lý một số bản ghi **mô phỏng đã gắn nhãn handshake**. Mục tiêu là học cách **đặt câu hỏi có điều kiện** thay vì suy PFS từ một trường đơn giản.
+This lab **opens no TLS connections, touches no Internet, and generates or decrypts no keys**, processing only **simulated handshake-labeled records**. The aim is practicing **conditional questioning** rather than inferring PFS from a single field.
 
-### 19.1. Bài toán
+### 19.1. Problem
 
-Cho một inventory về các kiểu handshake, quyết định liệu kiểu đó **có forward secrecy trước tình huống lộ server authentication key sau phiên** hay không. Phải báo rõ khi không đủ bằng chứng hoặc với 0-RTT.
+Given an inventory of handshake descriptors, classify whether each **retains forward secrecy against post-session server authentication key compromise**. Clearly flag insufficient evidence or 0-RTT cases.
 
 ~~~python
 from dataclasses import dataclass
@@ -644,7 +644,7 @@ class Handshake:
 
 
 def classify(handshake: Handshake) -> dict:
-    """Chỉ phân loại ngữ nghĩa đã khai báo; không xác minh một kết nối thật."""
+    """Classifies declared semantics only; does not verify a live connection."""
     exchange = handshake.exchange
     if handshake.version == "TLS1.2":
         if exchange == "rsa_key_transport":
@@ -706,7 +706,7 @@ assert classify(samples[4])["early_data_assessment"] == (
 )
 ~~~
 
-Kết quả dự kiến, rút gọn:
+Expected summary output:
 
 ~~~text
 old-rsa NO_FS_CERT_KEY_EXPOSURE NOT_APPLICABLE
@@ -717,166 +717,166 @@ tls13-psk-dhe FS_IF_EPHEMERAL_SECRETS_ERASED NO_FS_AND_REPLAY_RISK
 tls13-psk-only NO_FRESH_DH_FS_IF_PSK_COMPROMISED NOT_APPLICABLE
 ~~~
 
-### 19.2. Cách giải thích các nhãn
+### 19.2. Interpreting the Labels
 
-| Nhãn | Diễn giải |
+| Label | Interpretation |
 | --- | --- |
-| NO_FS_CERT_KEY_EXPOSURE | Phiên TLS 1.2 RSA key transport có nguy cơ giải mã khi server RSA key về sau bị lộ và có đủ transcript |
-| FS_IF_EPHEMERAL_SECRETS_ERASED | Có FS theo mô hình phù hợp khi ephemeral secret không lộ và thuật toán an toàn |
-| REVIEW_MASTER_SECRET_AND_TICKET_KEYS | Không đủ dữ kiện về session resumption để kết luận FS độc lập |
-| NO_FRESH_DH_FS_IF_PSK_COMPROMISED | PSK-only không có fresh DH; nếu PSK bị lộ về sau, traffic bị ảnh hưởng có thể không có FS |
-| NO_FS_AND_REPLAY_RISK | 0-RTT early data không có FS và có replay considerations |
-| INVALID_COMBINATION | Ví dụ dữ liệu gắn nhãn không phù hợp các trường hợp mà mô hình hỗ trợ |
+| `NO_FS_CERT_KEY_EXPOSURE` | TLS 1.2 RSA key transport session risks decryption if server RSA key leaks later with full transcript |
+| `FS_IF_EPHEMERAL_SECRETS_ERASED` | Has FS under proper model if ephemeral secrets don't leak and algorithms hold |
+| `REVIEW_MASTER_SECRET_AND_TICKET_KEYS` | Insufficient session resumption facts to conclude independent FS |
+| `NO_FRESH_DH_FS_IF_PSK_COMPROMISED` | PSK-only lacks fresh DH; if PSK leaks later, affected traffic may lack FS |
+| `NO_FS_AND_REPLAY_RISK` | 0-RTT early data lacks FS and carries replay considerations |
+| `INVALID_COMBINATION` | Example record labeled inconsistently with supported model combinations |
 
-**Cảnh báo quan trọng:** Hàm không làm kiểm toán TLS thật. Nó không chứng minh thư viện sinh DH keys đúng, không kiểm tra certificate validation, không đánh giá khả năng chống tấn công lượng tử, không kiểm tra ticket key lifecycle và không nhận biết endpoint bị chiếm quyền. Đặc biệt **TLS 1.3 PSK-only vẫn có thể không bị giải mã chỉ từ certificate key**, nhưng **không có fresh DH FS trước PSK compromise**: phải xác định **bí mật bị lộ là gì**.
+**Important caveat:** this function does not perform real TLS auditing. It does not prove libraries generate DH keys properly, check certificate validation, assess quantum resistance, inspect ticket key lifecycles, or detect compromised endpoints. Notably, **TLS 1.3 PSK-only may still resist decryption from the certificate key alone**, yet **lacks fresh DH FS against PSK compromise**: always ask **which secret was exposed**.
 
-### 19.3. Bài tập mở rộng
+### 19.3. Extension Exercises
 
-1. Thêm trường **secret_compromised** với các giá trị certificate/private key, resumption PSK, traffic secret, ephemeral private value.
-2. Tách kết quả thành **FS against certificate-key compromise** và **FS against PSK compromise**, không dùng một boolean duy nhất.
-3. Mô hình thêm từng **TLS termination hop** (CDN/ingress/service mesh) và tính một bảng coverage theo hop.
-4. Thêm cờ **key_log_present** để giải thích vì sao PFS không ngăn việc giải mã khi đã có traffic secrets.
-5. Tạo bản ghi TLS 1.3 resumed với **PSK-DHE và 0-RTT**; kết luận riêng **early data** và **1-RTT data**.
-6. Thêm trường **quantum_adversary** và ghi kết quả “KHÔNG ĐỦ BẢO ĐẢM CHỈ VỚI ECDHE CỔ ĐIỂN”, không suy đó là tấn công đang xảy ra.
+1. Add a **`secret_compromised`** field taking values `certificate/private key`, `resumption PSK`, `traffic secret`, `ephemeral private value`.
+2. Split output into **`FS against certificate-key compromise`** and **`FS against PSK compromise`** rather than one single boolean.
+3. Model individual **TLS termination hops** (CDN/ingress/service mesh) and compute a per-hop coverage table.
+4. Add a **`key_log_present`** flag explaining why PFS fails to prevent decryption once traffic secrets exist.
+5. Create a TLS 1.3 resumed record with **PSK-DHE and 0-RTT**; evaluate **early data** separately from **1-RTT data**.
+6. Add **`quantum_adversary`** emitting “INSUFFICIENT GUARANTEE WITH CLASSICAL ECDHE ALONE” without asserting an active attack.
 
-## 20. Case study 1: lộ certificate private key sau khi traffic đã bị ghi
+## 20. Case Study 1: Certificate Private Key Leaked After Traffic Was Recorded
 
-**Tình huống giả định:** Một công ty có website HTTPS, truy cập khách hàng trong quý I bị một bên chưa rõ danh tính ghi lại trên đường WAN. Quý II, có dấu hiệu private key TLS server đã bị sao chép trái phép khỏi một máy chủ. Đội an ninh cần đánh giá **dữ liệu quá khứ có thể bị giải mã hay không**.
+**Hypothetical scenario:** a company runs an HTTPS site whose Q1 customer traffic on the WAN was recorded by an unknown party. In Q2, signs show a TLS server private key was copied improperly from a host. Security must evaluate whether **historical data can be decrypted**.
 
-### 20.1. Phân tích theo từng ứng dụng
+### 20.1. Per-Application Analysis
 
-| Dịch vụ | Quan sát từ cấu hình/lưu vết hợp lệ | Đánh giá ban đầu |
+| Service | Observed from Authorized Config/Logs | Initial Assessment |
 | --- | --- | --- |
-| **API A** | TLS 1.2, full handshake ECDHE_RSA, session resumption được kiểm soát riêng | Không thể chỉ dựa vào việc mất RSA cert key mà suy giải mã được các full ECDHE handshakes cũ |
-| **API B legacy** | TLS 1.2 RSA key transport còn cho phép | Có nguy cơ bản ghi cũ bị giải mã khi private key tương ứng bị lộ |
-| **Public Web C** | TLS 1.3 full (EC)DHE, có resumption; 0-RTT chưa bật | Các full handshakes có FS theo giả định; vẫn phải review PSK/ticket lifecycle |
-| **Ingress nội bộ** | TLS từ edge tới origin nhưng cấu hình chưa được kiểm kê | **Chưa đủ dữ kiện** để kết luận mức độ lộ |
+| **API A** | TLS 1.2, full `ECDHE_RSA` handshakes, session resumption governed separately | Losing the RSA cert key alone cannot decrypt past full ECDHE handshakes |
+| **Legacy API B** | TLS 1.2 RSA key transport still allowed | Past records risk decryption if the matching private key leaked |
+| **Public Web C** | TLS 1.3 full (EC)DHE, resumption enabled; 0-RTT off | Full handshakes have FS per assumptions; still review PSK/ticket lifecycle |
+| **Internal Ingress** | Edge-to-origin TLS exists, config uninventoried | **Insufficient evidence** to determine exposure |
 
-**Không thể kết luận từ tên chứng chỉ hoặc thuật toán AES**. Để đánh giá cần biết **vùng traffic đã ghi, private key nào lộ, TLS version/cipher/handshake modes thực tế, ticket/PSK scope, thời gian hiệu lực và các key logs/dumps**.
+**You cannot conclude from certificate names or AES algorithms.** Assessing impact requires knowing **which traffic was captured, which private key leaked, actual TLS versions/ciphers/handshake modes, ticket/PSK scope, validity periods, and any key logs/dumps**.
 
-### 20.2. Các hành động phù hợp
+### 20.2. Appropriate Actions
 
-1. **Khoanh incident:** Xác định private key bị ảnh hưởng, nơi lưu, thời gian truy cập trái quyền và dịch vụ sử dụng.
-2. **Ngăn lạm dụng tiếp diễn:** Thu hồi/rotate chứng chỉ và khóa, điều tra identity, cấu hình TLS và quyền truy cập secrets theo quy trình.
-3. **Phân loại dữ liệu quá khứ:** Tách những phiên **RSA key transport** với những phiên **ephemeral DH full handshake**, và resumption/early data thành các nhóm riêng.
-4. **Xem bí mật khác có bị lộ không:** Ticket-encryption keys, resumption state, TLS key logs, core dumps, memory snapshots có thể thay đổi nghiêm trọng đánh giá.
-5. **Rà soát client/proxy trust:** Sự kiện lộ key có thể gây **mạo danh server về sau** nếu attacker có thể đưa client đến điểm giả.
-6. **Thông báo rủi ro có chứng cứ:** Không hứa “mọi bản ghi quá khứ vẫn bí mật” nếu chưa xác minh đầy đủ tất cả TLS hops/PSK modes.
-7. **Cải tiến kiến trúc:** Thu hẹp RSA key transport, thực thi FS trên các chặng, bảo vệ key/ticket logs, áp dụng quan sát/audit phù hợp.
+1. **Scope the incident:** identify affected private keys, storage locations, unauthorized access windows, and services using them.
+2. **Stop ongoing abuse:** revoke/rotate certificates and keys; audit identities, TLS configs, and secret access per procedure.
+3. **Classify historical traffic:** separate **RSA key transport** sessions from **ephemeral DH full handshakes**, and analyze resumption/early data separately.
+4. **Check other leaked secrets:** ticket-encryption keys, resumption state, TLS key logs, core dumps, and memory snapshots can drastically alter findings.
+5. **Review client/proxy trust:** key leaks enable **future server impersonation** if attackers steer clients to spoofed endpoints.
+6. **Communicate evidence-based risk:** never promise “all historical captures remain secret” until all TLS hops and PSK modes are verified.
+7. **Improve architecture:** retire RSA key transport, enforce FS per hop, guard key/ticket logs, and add proper observability/auditing.
 
-**Điểm quan trọng:** Việc đổi chứng chỉ là cần thiết để giảm nguy cơ **mạo danh trong tương lai**, nhưng **không đảo ngược việc ghi và giải mã đã có thể xảy ra** ở các phiên thiếu PFS.
+**Key point:** rotating certificates is vital to curb **future impersonation**, yet **cannot undo capture and decryption risks** on past sessions lacking PFS.
 
-## 21. Case study 2: TLS 1.3, resumption và 0-RTT trên API
+## 21. Case Study 2: TLS 1.3, Resumption, and 0-RTT on an API
 
-**Tình huống giả định:** Một API thanh toán qua CDN dùng TLS 1.3 và cho phép 0-RTT trên một số endpoints để giảm độ trễ. Bộ phận vận hành ghi trong báo cáo rằng “đã có PFS vì toàn bộ edge chạy TLS 1.3”. Một tháng sau, đội phát triển phát hiện một endpoint tạo đơn hàng đã chấp nhận early data.
+**Hypothetical scenario:** a payment API behind a CDN uses TLS 1.3 and enables 0-RTT on several endpoints for latency. Operations wrote in a report that “PFS is present because the entire edge runs TLS 1.3.” A month later, developers discover an order-creation endpoint accepted early data.
 
-### 21.1. Câu hỏi đánh giá
+### 21.1. Assessment Questions
 
-- **Full handshake** có fresh (EC)DHE và certificate validation đúng không?
-- **Resumption 1-RTT** có chọn **psk_dhe_ke** hay **psk_ke**?
-- Endpoint tạo đơn hàng có xử lý **0-RTT early data** không?
-- Một thao tác tạo đơn có được thiết kế idempotent/replay-safe trên tất cả các lớp CDN, API gateway, queue và database không?
-- **Ticket lifetime và chống replay** hoạt động ra sao khi request đến nhiều region/edge nodes?
-- Logs có phân biệt early data với requests sau full/resumed 1-RTT không?
+- Do **full handshakes** use fresh (EC)DHE and proper certificate validation?
+- Does **1-RTT resumption** select **`psk_dhe_ke`** or **`psk_ke`**?
+- Did the order-creation endpoint process **0-RTT early data**?
+- Is order creation engineered to be idempotent/replay-safe across CDN, API gateway, queues, and database?
+- How do **ticket lifetimes and anti-replay** behave across multi-region/edge nodes?
+- Do logs distinguish early data from post-full/resumed-1-RTT requests?
 
-### 21.2. Kế hoạch cải tiến
+### 21.2. Improvement Plan
 
-1. Không gọi “toàn bộ TLS 1.3 có PFS” mà **ghi chính xác resumption mode và early-data policy**.
-2. **Không cho phép 0-RTT** ở những endpoints có side effects nếu chưa có thiết kế chống replay phù hợp; ưu tiên xác nhận server đã hoàn thành handshake trước khi xử lý giao dịch nhạy cảm.
-3. Kiểm chứng **PSK-DHE cho 1-RTT** theo khả năng TLS stack.
-4. Áp dụng **ticket management, authentication, rate limiting và observability** với quyền truy cập tối thiểu.
-5. Kiểm thử cả **retry, replay simulation trong lab được phép, cross-region và cache behavior** mà không gửi yêu cầu gây hại tới dịch vụ công cộng.
-6. Sửa tài liệu báo cáo để phân biệt **forward secrecy** với **replay safety**, vốn là hai thuộc tính khác nhau.
+1. Stop claiming “all TLS 1.3 has PFS”; **document exact resumption modes and early-data policies**.
+2. **Disallow 0-RTT** on side-effecting endpoints lacking vetted anti-replay designs; prefer ensuring the server completes the handshake before processing sensitive transactions.
+3. Verify **PSK-DHE for 1-RTT** per TLS stack support.
+4. Apply **ticket governance, authentication, rate limiting, and least-privilege observability**.
+5. Test **retries, authorized lab replay simulation, cross-region, and cache behavior** without sending harmful traffic to public services.
+6. Update documentation to separate **forward secrecy** from **replay safety**, which are distinct properties.
 
-**Bài học:** Cải thiện latency bằng session resumption/0-RTT có giá trị, nhưng đánh giá bảo mật phải ghi rõ **loại dữ liệu, bí mật nào bảo vệ nó và những tác động nếu request bị gửi lại**.
+**Lesson:** session resumption/0-RTT latency wins are valuable, yet security reviews must state **data classes, which secrets guard them, and consequences if requests are replayed**.
 
-## 22. Runbook xử lý sự cố lộ khóa và đánh giá dữ liệu quá khứ
+## 22. Runbook: Key Compromise Incident and Historical Data Assessment
 
-### 22.1. Các pha incident response
+### 22.1. Incident Response Phases
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện lộ khóa/chứng chỉ hoặc session secret"] --> B["Xác định chính xác loại secret và phạm vi"]
-    B --> C["Cô lập nguồn rò, bảo toàn bằng chứng, luân chuyển credential"]
-    C --> D["Xây timeline: lúc bị lộ, phiên TLS, ticket/PSK"]
-    D --> E{"Key exchange của traffic cũ?"}
-    E -- "RSA key transport / PSK-only bị lộ" --> F["Đánh giá nguy cơ giải mã bản ghi cũ"]
-    E -- "Fresh ephemeral (EC)DHE" --> G["Xác minh ephemeral/traffic secrets không bị lộ"]
-    E -- "Thiếu telemetry" --> H["Ghi trạng thái chưa kết luận, bổ sung evidence"]
-    F --> I["Ứng phó, thông báo, giảm thiểu và hậu kiểm"]
+    A["Detect key/certificate or session secret leak"] --> B["Identify exact secret type and scope"]
+    B --> C["Isolate leak source, preserve evidence, rotate credentials"]
+    C --> D["Build timeline: exposure window, TLS sessions, tickets/PSKs"]
+    D --> E{"Key exchange of old traffic?"}
+    E -- "RSA key transport / leaked PSK-only" --> F["Assess historical capture decryption risk"]
+    E -- "Fresh ephemeral (EC)DHE" --> G["Verify ephemeral/traffic secrets unexposed"]
+    E -- "Missing telemetry" --> H["Mark inconclusive, gather evidence"]
+    F --> I["Respond, notify, mitigate, and postmortem"]
     G --> I
     H --> I
 ~~~
 
-### 22.2. Thu bằng chứng mà không làm rò thêm bí mật
+### 22.2. Gathering Evidence Without Leaking More Secrets
 
-| Nhóm | Dữ liệu cần có | Nguyên tắc bảo vệ |
+| Category | Needed Data | Protection Principle |
 | --- | --- | --- |
-| Certificate/PKI | Key ID, certificate fingerprint, serial, issuer, thời gian, hệ thống dùng | Không xuất private key để đối chiếu |
-| TLS configurations | Protocol, allowed key exchange, ticket/0-RTT policies | Tránh công khai endpoint nội bộ nhạy cảm ngoài phạm vi |
-| Handshake telemetry | TLS 1.2 cipher, TLS 1.3 PSK/DHE mode, early-data state | Chỉ thu trường cần thiết, giảm dữ liệu cá nhân |
-| Key lifecycle | KMS/HSM access audit, backup/restore, key log/core dump traces | Hạn chế người xem, ngăn lan truyền khóa trong ticket |
-| Network topology | CDN/edge/origin/mTLS termination chain | Phân quyền theo environment/zone |
-| Incident timeline | Trước/sau lộ, thời điểm traffic đã ghi có thể tồn tại | Đánh dấu độ tin cậy, không khẳng định khi thiếu evidence |
-| Business impact | Loại dữ liệu nhạy cảm, hành trình người dùng | Phối hợp pháp lý/bảo mật theo nghĩa vụ tổ chức |
+| Certificate/PKI | Key ID, cert fingerprint, serial, issuer, dates, consuming systems | Never export private keys for comparison |
+| TLS configs | Protocols, allowed key exchanges, ticket/0-RTT policies | Avoid publishing sensitive internal endpoints out of scope |
+| Handshake telemetry | TLS 1.2 ciphers, TLS 1.3 PSK/DHE modes, early-data state | Collect only required fields, minimize personal data |
+| Key lifecycle | KMS/HSM access audits, backups/restores, key log/core dump traces | Restrict viewers, block key propagation into tickets |
+| Network topology | CDN/edge/origin/mTLS termination chain | Scope permissions by environment/zone |
+| Incident timeline | Pre/post-leak window, when captured traffic may exist | State confidence level; never assert without evidence |
+| Business impact | Sensitive data categories, user journeys | Coordinate legal/security per organizational obligations |
 
-### 22.3. Ma trận ra quyết định minh họa
+### 22.3. Illustrative Decision Matrix
 
-| Bí mật lộ | Loại handshake | Mối quan tâm chính | Hướng xử lý |
+| Leaked Secret | Handshake Type | Primary Concern | Action Direction |
 | --- | --- | --- | --- |
-| Server certificate private key | TLS 1.2 RSA key transport | Bản ghi cũ có thể giải mã; giả mạo peer | Rotate/revoke, đánh giá dữ liệu và khách hàng bị ảnh hưởng |
-| Server certificate private key | Full TLS 1.2 ECDHE / TLS 1.3 (EC)DHE | Giả mạo phiên tương lai, cần xác minh không có secret khác lộ | Rotate/revoke, kiểm tra ephemeral/session logs |
-| Resumption PSK/ticket state | TLS 1.3 psk_ke hoặc 0-RTT | Traffic cũ/early data và replay trong phạm vi secret | Revoke/rotate PSK, chặn 0-RTT nhạy cảm, đánh giá affected sessions |
-| Session traffic secret | Một phiên đang hoặc đã chạy | Records thuộc phạm vi key bị lộ | Cô lập nguồn rò, giảm lưu key logs, rotate/reconnect theo playbook |
-| Ephemeral DH private value | Phiên trao đổi DH liên quan | Mất FS của phiên bị ảnh hưởng nếu kết hợp dữ liệu cần thiết | Điều tra endpoint memory/dumps, thay secrets/cấu hình bảo vệ |
-| Chỉ public certificate bị lấy | Bất kỳ | Public cert vốn công khai | Không coi đây là lộ private key; xác minh dữ kiện |
+| Server cert private key | TLS 1.2 RSA key transport | Past captures decryptable; peer impersonation | Rotate/revoke, assess impacted data and customers |
+| Server cert private key | Full TLS 1.2 ECDHE / TLS 1.3 (EC)DHE | Future session impersonation; confirm no other secret leaked | Rotate/revoke, inspect ephemeral/session logs |
+| Resumption PSK/ticket state | TLS 1.3 `psk_ke` or 0-RTT | Past/early-data traffic and replay within secret scope | Revoke/rotate PSK, block sensitive 0-RTT, assess affected sessions |
+| Session traffic secret | One active or past session | Records under that leaked key | Isolate leak source, curb key logging, rotate/reconnect per playbook |
+| Ephemeral DH private value | Affected DH exchange session | Loss of FS on impacted session if paired with needed data | Inspect endpoint memory/dumps, rotate secrets/hardening |
+| Only public certificate taken | Any | Public certs are already public | Do not treat as private key leak; verify facts |
 
-**Không tự công bố mức độ lộ dữ liệu trên cơ sở một rule tự động**. Incident commander, PKI/Platform, SOC, người sở hữu dữ liệu và bộ phận chuyên trách nghĩa vụ thông báo phải đưa ra kết luận theo bằng chứng và chính sách của tổ chức.
+**Never auto-declare data exposure scope based on a single automated rule.** The incident commander, PKI/Platform, SOC, data owners, and compliance/legal leads must make findings based on evidence and policy.
 
-### 22.4. Tiêu chí hoàn tất ứng phó
+### 22.4. Incident Response Completion Criteria
 
-- Key/credential bị lộ đã được **cô lập, thay thế hoặc thu hồi** theo hướng dẫn PKI và ảnh hưởng đã được xem xét.
-- Đã xác định **những TLS endpoints/regions** dùng key đó và các nhánh còn thiếu thông tin.
-- Đã phân biệt **TLS 1.2 RSA, full ECDHE, resumption/PSK/0-RTT**.
-- Session key logging/core dumps/ticket keys có owner, xử lý bảo mật và retention rõ.
-- Client/partner không bị gián đoạn ngoài dự kiến khi rotate certificate; xác thực peer không bị nới lỏng.
-- Regression tests cho **TLS handshake, resumption, backend TLS và authorization** đạt yêu cầu.
-- Có postmortem, action owners và thời hạn xử lý các biện pháp còn thiếu.
+- Compromised keys/credentials **isolated, replaced, or revoked** per PKI guidance with impact reviewed.
+- **All TLS endpoints/regions** using that key mapped, with blind spots documented.
+- **TLS 1.2 RSA, full ECDHE, and resumption/PSK/0-RTT** cleanly separated.
+- Session key logs/core dumps/ticket keys have owners, secure handling, and clear retention.
+- Clients/partners experience no unexpected outages on cert rotation; peer validation not weakened.
+- Regression tests for **TLS handshake, resumption, backend TLS, and authorization** pass.
+- Postmortem, action owners, and deadlines logged for remaining gaps.
 
-## 23. Ma trận kiểm thử TLS forward secrecy trước khi triển khai
+## 23. Pre-Deployment Testing Matrix for TLS Forward Secrecy
 
-Ma trận này dành cho **các endpoint lab, staging hoặc hệ thống được phép kiểm thử**. Những phép thử kết nối chủ động, thay đổi TLS policy, thay key hoặc giả lập sự cố phải có **approval, scope, canary và rollback**; không bật debug chứa secrets lên Production để xác minh PFS.
+This matrix targets **lab, staging, or authorized test endpoints**. Active connection tests, TLS policy changes, key rotations, or fault simulations require **approval, scope, canary, and rollback**; never enable secret-bearing debug logging in Production to verify PFS.
 
-| Test ID | Tình huống | Kỳ vọng và bằng chứng |
+| Test ID | Scenario | Expectation and Evidence |
 | --- | --- | --- |
-| FS-01 | Full TLS 1.2 với ECDHE_RSA | Negotiated key exchange ECDHE; certificate validation đúng |
-| FS-02 | Full TLS 1.2 với ECDHE_ECDSA | ECDHE bảo vệ phiên; ECDSA là xác thực, không bị nhầm với key exchange |
-| FS-03 | Client đề nghị TLS 1.2 RSA key transport đã bị cấm | Server không thương lượng RSA key transport trái policy |
-| FS-04 | Full TLS 1.3 với key_share hợp lệ | Có fresh (EC)DHE, certificate/identity được kiểm tra |
-| FS-05 | TLS 1.3 dùng AES-GCM | Không tự kết luận FS chỉ từ cipher name; đọc mode/group |
-| FS-06 | TLS 1.3 resumed với psk_dhe_ke | Có fresh DH contribution cho 1-RTT traffic |
-| FS-07 | TLS 1.3 resumed với psk_ke | Cảnh báo không có fresh-DH FS theo PSK-compromise model |
-| FS-08 | TLS 1.3 0-RTT được bật trên lab | Early data được phân loại riêng, kiểm soát replay và route |
-| FS-09 | 0-RTT đến endpoint tạo đơn/ghi dữ liệu | Không xử lý sớm ngoài chính sách replay-safe |
-| FS-10 | TLS 1.2 resumed session ID/ticket | Review master secret, ticket key scope và tuổi thọ, không suy từ full ECDHE |
-| FS-11 | Certificate server dùng RSA cùng ECDHE | Báo FS đúng; không coi chứng chỉ RSA là thiếu FS |
-| FS-12 | Certificate server dùng ECDSA nhưng handshake không rõ | Không kết luận PFS chỉ từ thuật toán ký |
-| FS-13 | Client kết nối qua IPv4 và IPv6 | Cùng policy TLS theo mục tiêu, không lệch cipher/termination |
-| FS-14 | CDN edge dùng TLS 1.3, origin legacy TLS 1.2 | Báo thiếu FS ở hop origin nếu dùng RSA key transport |
-| FS-15 | Backend service mesh dùng mTLS | Xác minh identity và key exchange ở chặng backend độc lập |
-| FS-16 | Website cung cấp HTTPS/TCP và HTTP/3/QUIC | Kiểm tra cả hai, đặc biệt early data và resumption |
-| FS-17 | Load balancer failover tới region dự phòng | Policy, certificate/key lifecycle và PSK mode không drift |
-| FS-18 | Certificate private key bị rotate trong lab | Kết nối mới hợp lệ, không nới certificate validation |
-| FS-19 | Ticket key rotation/expiry trong lab | Resumption hoạt động hoặc fallback theo policy, không mở lại 0-RTT ngoài chủ đích |
-| FS-20 | TLS keylog vô tình bật trong cấu hình mô phỏng | Policy validation cảnh báo/prohibit với Production |
-| FS-21 | Một client legacy không hỗ trợ policy mới | Có danh sách ảnh hưởng/giải pháp nâng cấp, không tự mở TLS yếu đại trà |
-| FS-22 | NIDS không thấy plaintext HTTPS | Không dùng thiếu HTTP signature để kết luận mã hóa hoặc PFS lỗi |
-| FS-23 | Session key material bị lộ trong kịch bản tabletop | Nhận diện PFS không bảo vệ nếu traffic secret trực tiếp lộ |
-| FS-24 | Post-quantum threat model | Ghi rõ classical ECDHE không bảo đảm chống giải mã lượng tử trong tương lai |
-| FS-25 | Một API không được cấp quyền sau TLS termination | **DENY** vẫn áp dụng dù handshake có FS và certificate hợp lệ |
-| FS-26 | Rollback TLS policy sau regression lỗi | Chỉ hoàn nguyên theo approval, không làm lộ key/giảm trust validation |
+| FS-01 | Full TLS 1.2 with `ECDHE_RSA` | Negotiated key exchange ECDHE; valid certificate verification |
+| FS-02 | Full TLS 1.2 with `ECDHE_ECDSA` | ECDHE shields session; ECDSA is auth, not confused with key exchange |
+| FS-03 | Client proposes banned TLS 1.2 RSA key transport | Server rejects RSA key transport per policy |
+| FS-04 | Full TLS 1.3 with valid `key_share` | Fresh (EC)DHE used, cert/identity validated |
+| FS-05 | TLS 1.3 using AES-GCM | Do not infer FS from cipher name alone; check mode/group |
+| FS-06 | TLS 1.3 resumed with `psk_dhe_ke` | Fresh DH contribution for 1-RTT traffic |
+| FS-07 | TLS 1.3 resumed with `psk_ke` | Flags lack of fresh-DH FS under PSK-compromise model |
+| FS-08 | TLS 1.3 0-RTT enabled in lab | Early data classified separately, replay and routing controlled |
+| FS-09 | 0-RTT hitting order/write endpoint | Early execution blocked outside replay-safe policy |
+| FS-10 | TLS 1.2 resumed session ID/ticket | Review master secret, ticket key scope, and lifetime; don't infer from full ECDHE |
+| FS-11 | Server cert uses RSA alongside ECDHE | Reports FS accurately; never flags RSA cert as lacking FS |
+| FS-12 | Server cert uses ECDSA yet handshake unclear | Never conclude PFS from signing algorithm alone |
+| FS-13 | Client connects via IPv4 and IPv6 | Identical target TLS policy, no cipher/termination drift |
+| FS-14 | CDN edge uses TLS 1.3, legacy TLS 1.2 origin | Flags missing FS on origin hop if using RSA key transport |
+| FS-15 | Backend service mesh uses mTLS | Verifies identity and key exchange on backend hop independently |
+| FS-16 | Site serves HTTPS/TCP and HTTP/3/QUIC | Test both, especially early data and resumption |
+| FS-17 | Load balancer fails over to DR region | Policy, cert/key lifecycle, and PSK modes do not drift |
+| FS-18 | Cert private key rotated in lab | Fresh connections valid, cert checks unrelaxed |
+| FS-19 | Ticket key rotation/expiry in lab | Resumption works or falls back per policy, never silently re-enables 0-RTT |
+| FS-20 | TLS keylog accidentally enabled in mock config | Policy validation flags/prohibits for Production |
+| FS-21 | Legacy client fails new policy | Impact list and upgrade plan tracked; never broadly re-open weak TLS |
+| FS-22 | NIDS sees no HTTPS plaintext | Never treat missing HTTP signatures as broken crypto or broken PFS |
+| FS-23 | Session key material leaked in tabletop | Recognizes PFS fails to protect directly leaked traffic secrets |
+| FS-24 | Post-quantum threat model | Documents classical ECDHE lacks future quantum decryption guarantee |
+| FS-25 | Unauthorized API call after TLS termination | **DENY** still applies despite FS handshake and valid cert |
+| FS-26 | TLS policy rollback after regression | Reverts only per approval, without leaking keys or relaxing trust checks |
 
-### 23.1. Mẫu bằng chứng của từng test
+### 23.1. Per-Test Evidence Template
 
 ~~~text
 TEST ID / CHANGE ID:
@@ -897,92 +897,92 @@ Owner / reviewer / timestamp:
 Rollback / follow-up:
 ~~~
 
-**Hai lớp kiểm chứng khác nhau:** (1) **Cơ chế TLS và key schedule có thuộc tính FS mong muốn**. (2) **Ứng dụng bảo vệ đúng dữ liệu và quyền truy cập**. Một kết nối có FS vẫn có thể tới API thiếu authorization, hoặc một origin đã giải mã TLS vẫn có thể phát plaintext vào mạng không tin cậy.
+**Two separate verification layers:** (1) **TLS and key schedule provide the desired FS properties**. (2) **The application protects data and access rights properly**. An FS connection can still hit an API lacking authorization, or a TLS-terminating origin can still emit plaintext onto an untrusted network.
 
-## 24. Các nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “PFS nghĩa là khóa TLS không bao giờ bị lộ.” | FS giới hạn hậu quả của việc lộ **một số khóa dài hạn về sau**; session secrets vẫn có thể bị lộ. |
-| “Có AES-256 là có PFS.” | AES là thuật toán symmetric encryption, FS phụ thuộc key establishment. |
-| “Server dùng certificate RSA thì không thể có PFS.” | ECDHE_RSA/TLS 1.3 dùng chứng chỉ RSA vẫn có thể có FS. |
-| “Certificate ECDSA bảo đảm FS.” | Thuật toán chữ ký không tự quyết định key exchange/resumption. |
-| “TLS 1.2 luôn không có FS.” | TLS 1.2 ECDHE/DHE full handshakes có FS theo giả định phù hợp. |
-| “TLS 1.3 cipher name cho biết key-exchange group.” | TLS 1.3 tách AEAD/hash khỏi group và PSK mode. |
-| “TLS 1.3 có FS cho mọi PSK-only/0-RTT data.” | PSK-only thiếu fresh DH; 0-RTT không có FS và có replay risk. |
-| “Resumption luôn an toàn tương đương full ECDHE handshake mới.” | Cần phân biệt TLS 1.2 tickets và TLS 1.3 psk_dhe_ke/psk_ke/0-RTT. |
-| “Rotate certificate xong là phiên RSA cũ không thể giải mã.” | Nếu RSA key cũ đã bị lộ và transcript đã ghi, đổi cert không đảo ngược rủi ro. |
-| “KeyUpdate khôi phục bảo mật sau compromise.” | TLS 1.3 KeyUpdate không tự tạo fresh DH. |
-| “HSM giúp mọi kết nối có PFS.” | HSM bảo vệ khóa, nhưng FS là thuộc tính của trao đổi khóa phiên. |
-| “PFS cũng bảo vệ trước compromised endpoint.” | Endpoint có thể thấy plaintext và session secret ngay khi hoạt động. |
-| “Có PFS tại CDN nghĩa là có PFS trên mọi chặng backend.” | Mỗi TLS termination hop phải được xác minh riêng. |
-| “HTTPS có PFS thì NIDS sẽ nhìn thấy HTTP để quét signature.” | TLS che payload khỏi sensor không có quyền giải mã tại đúng điểm. |
-| “PFS bảo vệ cả source IP, traffic timing và metadata.” | Những dữ liệu ngoài vùng TLS mã hóa có thể vẫn quan sát được. |
-| “PFS cổ điển giải quyết hoàn toàn vấn đề lượng tử.” | ECDHE/DHE cổ điển không tự bảo vệ trước thuật toán lượng tử đủ mạnh về sau. |
-| “Mã hóa 0-RTT bảo vệ khỏi replay.” | Early data được mã hóa nhưng có replay concern riêng. |
-| “TLS/mTLS có PFS đồng nghĩa user được phép truy cập DB.” | Identity/authorization/segmentation phải được kiểm tra độc lập. |
+| “PFS means TLS keys can never leak.” | FS limits fallout of **later compromise of certain long-term keys**; session secrets can still leak. |
+| “Having AES-256 means having PFS.” | AES is symmetric encryption; FS stems from key establishment. |
+| “A server with an RSA cert cannot have PFS.” | `ECDHE_RSA`/TLS 1.3 with RSA certificates still achieve FS. |
+| “An ECDSA certificate guarantees PFS.” | Signature algorithms do not determine key exchange/resumption. |
+| “TLS 1.2 never has FS.” | TLS 1.2 ECDHE/DHE full handshakes have FS under proper assumptions. |
+| “TLS 1.3 cipher names show the key-exchange group.” | TLS 1.3 separates AEAD/hash from groups and PSK modes. |
+| “TLS 1.3 gives FS to all PSK-only/0-RTT data.” | PSK-only lacks fresh DH; 0-RTT has no FS and carries replay risk. |
+| “Resumption is always as safe as a fresh ECDHE handshake.” | Distinguish TLS 1.2 tickets and TLS 1.3 `psk_dhe_ke`/`psk_ke`/0-RTT. |
+| “Rotating the cert stops old RSA sessions from being decrypted.” | If the old RSA key leaked and transcripts were saved, rotating certs doesn't undo risk. |
+| “`KeyUpdate` restores security post-compromise.” | TLS 1.3 `KeyUpdate` does not inject fresh DH. |
+| “HSMs give every connection PFS.” | HSMs guard keys, while FS is a property of session key exchange. |
+| “PFS protects against a compromised endpoint.” | Endpoints see plaintext and active session secrets in memory. |
+| “PFS at the CDN means PFS across all backend hops.” | Every TLS termination hop must be verified independently. |
+| “With PFS HTTPS, NIDS will see HTTP to scan signatures.” | TLS hides payloads from sensors lacking authorized decryption at the right point. |
+| “PFS hides source IP, traffic timing, and metadata.” | Data outside encrypted TLS payloads remains observable. |
+| “Classical PFS solves quantum threats completely.” | Classical ECDHE/DHE does not protect against sufficiently powerful future quantum algorithms. |
+| “Encrypting 0-RTT stops replay.” | Early data is encrypted yet has distinct replay risks. |
+| “TLS/mTLS with PFS allows users to access the DB.” | Identity/authorization/segmentation must be verified independently. |
 
-## 25. Câu hỏi tự kiểm tra và bài tập kiến trúc
+## 25. Self-Check Questions and Architecture Exercise
 
-1. **PFS bảo vệ trước sự kiện lộ khóa nào?** Trong mô hình điển hình, lộ private key xác thực dài hạn của server sau khi phiên kết thúc không tự lộ các session keys cũ đã thiết lập bằng fresh ephemeral (EC)DHE.
-2. **Vì sao TLS 1.2 RSA key transport thiếu tính chất đó?** Premaster secret được mã hóa bằng RSA public key của server; private key RSA bị lộ sau này có thể giải mã premaster secret trong handshake đã ghi.
-3. **ECDHE_RSA có PFS không?** Có theo giả định key exchange, dù certificate dùng RSA để xác thực.
-4. **AES-GCM có phải cơ chế sinh PFS không?** Không; nó là AEAD dùng các symmetric traffic keys được dẫn xuất từ key schedule.
-5. **ECDHE khác ECDSA?** ECDHE trao đổi bí mật khóa tạm; ECDSA là chữ ký số dùng xác thực.
-6. **TLS 1.3 có cơ chế RSA key transport không?** Không như TLS 1.2; nhưng PSK-only và 0-RTT vẫn cần đánh giá riêng về FS.
-7. **PSK-DHE khác PSK-only ở đâu?** PSK-DHE có đóng góp fresh ephemeral DH cho 1-RTT, còn PSK-only không.
-8. **0-RTT early data có PFS như 1-RTT sau PSK-DHE không?** Không. Early data phát trước fresh DH hoàn tất, cũng có replay concerns.
-9. **TLS 1.2 resumption có luôn kế thừa FS độc lập từ full ECDHE không?** Không; phải xét master secret, session tickets và khóa bảo vệ chúng.
-10. **Lộ traffic secret khác lộ certificate private key thế nào?** Có traffic secret liên quan có thể ảnh hưởng trực tiếp bản ghi của phiên; FS không che được secret đã lộ.
-11. **Tại sao rotate key không sửa được bản ghi RSA cũ?** Dữ liệu đã ghi vẫn có thể giải mã với private key cũ đã bị lộ.
-12. **PFS có chống được kẻ nghe lén tương lai sử dụng máy tính lượng tử đủ mạnh không?** PFS dựa trên DH/ECDH cổ điển không bảo đảm trước nguy cơ đó.
-13. **Khi TLS kết thúc ở CDN, PFS bảo vệ đến đâu?** Tới CDN trên chặng tương ứng; chặng CDN → origin phải kiểm tra và bảo vệ riêng.
-14. **Tại sao HTTPS/TCP tốt không đủ để kết luận HTTP/3?** QUIC có handshake và 0-RTT/resumption riêng; phải kiểm thử entrypoint QUIC.
-15. **mTLS và FS có thể tồn tại độc lập không?** Có: mTLS là xác thực hai phía, FS là tính chất thiết lập session secrets.
-16. **Nếu chỉ có TLS version và AES cipher name, có đủ kết luận FS không?** Không, nhất là TLS 1.3; phải biết key exchange mode và resumption.
-17. **KeyUpdate trong TLS 1.3 có phải một lần (EC)DHE mới không?** Không. Nó dẫn xuất keys tiếp theo từ secrets trước.
-18. **Làm sao bảo đảm lưu lượng Dev không vào Prod DB dù đã có PFS?** Bằng authentication/authorization, firewall, segmentation, identity-aware policy và kiểm thử DENY.
+1. **Which key-compromise event does PFS guard against?** In the standard model, later compromise of the server's long-term authentication private key does not expose old session keys established with fresh ephemeral (EC)DHE.
+2. **Why does TLS 1.2 RSA key transport lack this property?** The premaster secret is encrypted under the server's RSA public key; a later-leaked RSA private key can decrypt premaster secrets from captured handshakes.
+3. **Does `ECDHE_RSA` have PFS?** Yes under key-exchange assumptions, even though the certificate uses RSA for authentication.
+4. **Is AES-GCM a PFS-generating mechanism?** No; it is AEAD using symmetric traffic keys derived from the key schedule.
+5. **How does ECDHE differ from ECDSA?** ECDHE agrees on ephemeral key secrets; ECDSA is a digital signature used for authentication.
+6. **Does TLS 1.3 include RSA key transport?** Not like TLS 1.2; yet PSK-only and 0-RTT still need separate FS checks.
+7. **How does PSK-DHE differ from PSK-only?** PSK-DHE adds fresh ephemeral DH for 1-RTT, whereas PSK-only does not.
+8. **Does 0-RTT early data have FS like 1-RTT after PSK-DHE?** No. Early data is sent before fresh DH completes and carries replay concerns.
+9. **Does TLS 1.2 resumption always inherit independent FS from full ECDHE?** No; check master secrets, session tickets, and keys guarding them.
+10. **How does a traffic-secret leak differ from a cert private-key leak?** Holding a traffic secret directly compromises that session's records; FS cannot shield leaked secrets.
+11. **Why doesn't rotating keys fix old RSA captures?** Captured data can still be decrypted with the previously leaked old private key.
+12. **Does PFS defend against future eavesdroppers with powerful quantum computers?** PFS built on classical DH/ECDH provides no guarantee against that threat.
+13. **When TLS terminates at a CDN, how far does PFS protect?** Up to the CDN on that hop; CDN → origin must be checked and protected separately.
+14. **Why isn't healthy HTTPS/TCP proof for HTTP/3?** QUIC uses its own handshake and 0-RTT/resumption; test QUIC entrypoints explicitly.
+15. **Can mTLS and FS exist independently?** Yes: mTLS is mutual authentication, while FS is a property of session secret establishment.
+16. **Is knowing only TLS version and AES cipher name enough to prove FS?** No, especially in TLS 1.3; check key-exchange mode and resumption.
+17. **Is TLS 1.3 `KeyUpdate` a fresh (EC)DHE exchange?** No. It derives subsequent keys from prior secrets.
+18. **How do you stop Dev traffic from hitting the Prod DB even with PFS?** Through authentication/authorization, firewalls, segmentation, identity-aware policies, and DENY tests.
 
-### Bài tập tổng hợp
+### Synthesis Exercise
 
-Một công ty triển khai public API qua CDN, reverse proxy ở cloud, nhiều microservices mTLS, ứng dụng mobile và đối tác TLS 1.2. CDN hỗ trợ TLS 1.3, có session resumption; chặng origin đang là TLS 1.2 và một số đối tác cũ chỉ kết nối được bằng RSA key transport.
+An enterprise exposes a public API through a CDN, cloud reverse proxy, mTLS microservices, mobile apps, and TLS 1.2 partners. The CDN supports TLS 1.3 with session resumption; the origin hop uses TLS 1.2, and a few legacy partners connect only via RSA key transport.
 
-Hãy xây dựng một tài liệu thiết kế gồm:
+Draft a design document including:
 
-1. **Sơ đồ các TLS termination hops** và điểm thực sự có plaintext.
-2. **Ma trận TLS 1.2/TLS 1.3 key exchange** cho từng endpoint; phân biệt RSA authentication với RSA key transport.
-3. **Resumption design** xác định PSK-DHE, PSK-only, ticket lifetime, ticket-key access và 0-RTT replay.
-4. **Kế hoạch nâng cấp legacy clients**, canary, thông báo đối tác và chính sách ngoại lệ giới hạn.
-5. **Threat model** cho người nghe lén WAN, lộ certificate key sau này, keylog leaks, compromised proxy, future quantum capability.
-6. **Kế hoạch xác minh** gồm TLS-over-TCP/QUIC, IPv4/IPv6, origin/mTLS và DR region.
-7. **Ít nhất tám test ALLOW/DENY và FS** có bằng chứng version, handshake mode, resumption mode, owner và rollback.
-8. **Kịch bản tabletop** khi certificate key bị lộ, phân loại mức ảnh hưởng giữa full ECDHE và legacy RSA handshake.
+1. **Diagram of TLS termination hops** and where plaintext genuinely appears.
+2. **TLS 1.2/TLS 1.3 key exchange matrix** per endpoint, separating RSA authentication from RSA key transport.
+3. **Resumption design** detailing PSK-DHE, PSK-only, ticket lifetimes, ticket-key access, and 0-RTT replay.
+4. **Legacy client upgrade plan**, canary, partner outreach, and bounded exception policy.
+5. **Threat model** covering WAN eavesdroppers, future cert-key compromise, keylog leaks, compromised proxies, and future quantum capability.
+6. **Verification plan** spanning TLS-over-TCP/QUIC, IPv4/IPv6, origin/mTLS, and DR regions.
+7. **At least eight ALLOW/DENY and FS tests** citing version, handshake mode, resumption mode, owner, and rollback.
+8. **Tabletop scenario** for a certificate-key compromise, contrasting blast radius between full ECDHE and legacy RSA handshakes.
 
-**Tiêu chí đánh giá:** Không chỉ nói “bật TLS 1.3” mà phải chỉ ra **mỗi kết nối tạo traffic secret bằng cách nào, bí mật nào có thể bị lộ, lớp nào thực thi authorization và giới hạn của bằng chứng thu được**.
+**Grading criterion:** Never just say “enable TLS 1.3”—explicitly show **how each connection derives traffic secrets, which secrets can leak, which layer enforces authorization, and the limits of collected evidence**.
 
-## 26. Checklist bảo đảm forward secrecy trong TLS
+## 26. Checklist for Ensuring Forward Secrecy in TLS
 
-- [ ] Đã xác định **threat model**: khóa nào lộ, lúc nào, attacker ghi được loại traffic nào?
-- [ ] Đã vẽ đủ các điểm **TLS termination** từ client/edge tới backend/service mesh?
-- [ ] Đã kiểm kê **protocol version và negotiated key exchange** của kết nối thực tế?
-- [ ] Những kết nối TLS 1.2 cần FS đã loại **RSA key transport** theo chính sách?
-- [ ] Các kết nối TLS 1.2 còn dùng thuật toán/nhóm **ECDHE/DHE** được phê duyệt?
-- [ ] TLS 1.3 handshake mới có fresh **(EC)DHE** khi mục tiêu là FS?
-- [ ] TLS 1.3 resumed 1-RTT đã phân biệt **psk_dhe_ke** và **psk_ke**?
-- [ ] Chính sách **0-RTT** được định nghĩa, các thao tác có side effects không được chấp nhận tùy tiện?
-- [ ] Đã kiểm tra **certificate validation**, peer identity và trust chain?
-- [ ] Certificate private keys, resumption state, ticket keys và traffic secrets có owner/retention rõ?
-- [ ] Không ghi **TLS keylog/secret values** trong Production logs, core dumps hoặc ticket trái chính sách?
-- [ ] Có xem xét độ mạnh nhóm DH/curve, TLS library, random number generation và bảo trì phần mềm?
-- [ ] Có bảo vệ hoặc mTLS phù hợp cho các chặng **CDN → origin → backend**, không chỉ browser → CDN?
-- [ ] Chính sách TLS đồng bộ trên **IPv4, IPv6, QUIC/HTTP/3, DR region và load balancer**?
-- [ ] IDS/IPS/SIEM có nguồn telemetry hợp pháp ở đúng điểm nhìn thấy dữ liệu cần phân tích?
-- [ ] Đã phân biệt **PFS**, **key rotation**, **post-compromise security** và **post-quantum confidentiality**?
-- [ ] Các kết nối remote-access/VPN và HTTPS nội bộ được đánh giá **tách biệt từng key exchange**?
-- [ ] Đã chạy ma trận kiểm thử **full handshake, resumption, early data và certificate rotation** trong môi trường được phép?
-- [ ] Đã đánh giá tác động với client legacy, có migration plan và ngoại lệ có ngày kết thúc?
-- [ ] Có quy trình điều tra khi **certificate private key, ticket key hoặc traffic secret** bị lộ?
-- [ ] Authorization, firewall và segmentation vẫn được xác minh **sau TLS termination**?
-- [ ] Có change record, approval, canary/rollback và người phụ trách cập nhật chính sách?
+- [ ] Defined **threat model**: which keys leak, when, and which traffic attackers record?
+- [ ] Mapped all **TLS termination** points from client/edge through backend/service mesh?
+- [ ] Inventoried **protocol versions and negotiated key exchanges** of live connections?
+- [ ] TLS 1.2 connections requiring FS eliminated **RSA key transport** per policy?
+- [ ] Remaining TLS 1.2 connections use approved **ECDHE/DHE** algorithms/groups?
+- [ ] Fresh TLS 1.3 handshakes use fresh **(EC)DHE** when FS is required?
+- [ ] TLS 1.3 resumed 1-RTT distinguishes **`psk_dhe_ke`** from **`psk_ke`**?
+- [ ] **0-RTT** policy defined, barring side-effecting operations from unvetted early acceptance?
+- [ ] Verified **certificate validation**, peer identity, and trust chains?
+- [ ] Certificate private keys, resumption state, ticket keys, and traffic secrets have clear owners/retention?
+- [ ] No **TLS keylog/secret values** written to Production logs, core dumps, or tickets against policy?
+- [ ] Reviewed DH/curve group strengths, TLS libraries, RNGs, and software maintenance?
+- [ ] Protected or applied mTLS on **CDN → origin → backend** hops, not only browser → CDN?
+- [ ] TLS policies synchronized across **IPv4, IPv6, QUIC/HTTP/3, DR regions, and load balancers**?
+- [ ] IDS/IPS/SIEM receive authorized telemetry from points with visibility into required data?
+- [ ] Distinguished **PFS**, **key rotation**, **post-compromise security**, and **post-quantum confidentiality**?
+- [ ] Remote-access/VPN connections and internal HTTPS evaluated **independently per key exchange**?
+- [ ] Executed test matrix for **full handshake, resumption, early data, and certificate rotation** in authorized setups?
+- [ ] Assessed legacy client impact with migration plans and end-dated exceptions?
+- [ ] Documented incident runbooks for **certificate private key, ticket key, or traffic secret** compromise?
+- [ ] Authorization, firewalls, and segmentation verified **beyond TLS termination**?
+- [ ] Change records, approvals, canary/rollback, and policy-update owners in place?
 
-**Kết luận:** **Perfect forward secrecy** giúp bảo vệ **bí mật của những phiên đã kết thúc** trước trường hợp **khóa xác thực dài hạn bị lộ về sau**, nhờ sử dụng **bí mật trao đổi khóa tạm thời** và cách quản lý chúng đúng. Trong TLS 1.2 cần phân biệt **RSA key transport** với **ECDHE/DHE**; trong TLS 1.3 phải xét **full handshake, PSK-DHE, PSK-only và 0-RTT**, không đánh đồng tất cả với một mức FS. PFS không thay thế **bảo mật endpoint, xác thực, phân quyền, bảo vệ ticket/session secrets, kiểm soát TLS termination hoặc kế hoạch hậu lượng tử**. Một kiến trúc mạng an toàn cần chứng minh **từng chặng kết nối được bảo vệ đúng cơ chế, dữ liệu cần giữ bí mật không bị lộ và những truy cập trái quyền vẫn bị chặn**.
+**Conclusion:** **Perfect forward secrecy** protects **the confidentiality of completed past sessions** against **future compromise of long-term authentication keys** by using **ephemeral key-exchange secrets** and managing them properly. In TLS 1.2, distinguish **RSA key transport** from **ECDHE/DHE**; in TLS 1.3, inspect **full handshakes, PSK-DHE, PSK-only, and 0-RTT**, rather than assigning one blanket FS guarantee. PFS does not replace **endpoint security, authentication, authorization, ticket/session secret protection, TLS termination governance, or post-quantum planning**. A secure network architecture must prove **every hop is protected properly, secrets stay unexposed, and unauthorized access remains blocked**.

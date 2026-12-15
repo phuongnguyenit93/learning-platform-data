@@ -1,329 +1,329 @@
 # Phishing response
 
-## 1. Phishing response là gì?
+## 1. What is Phishing Response?
 
-**Phishing response (ứng phó phishing)** là quy trình phát hiện, đánh giá, khoanh vùng, loại bỏ và khôi phục sau khi người dùng hoặc tổ chức gặp một chiến dịch giả mạo nhằm đánh cắp credential, chiếm session, lừa chấp thuận MFA/OAuth hoặc cài mã độc. Mục tiêu là ngăn attacker tiếp tục sử dụng quyền đã lấy được, xác định phạm vi ảnh hưởng, khôi phục quyền kiểm soát tài khoản và giảm khả năng tái diễn.
+**Phishing response** is the process of detecting, assessing, containing, eradicating, and recovering after a user or organization encounters a spoofing campaign aimed at stealing credentials, hijacking sessions, tricking MFA/OAuth approvals, or installing malware. The goal is to stop the attacker from continuing to use captured access, determine the scope of impact, restore control over accounts, and reduce the likelihood of recurrence.
 
-Một sự kiện phishing không chỉ xảy ra khi người dùng nhập password vào trang giả. Attacker có thể đánh cắp session cookie, dụ người dùng chấp thuận push MFA, yêu cầu cấp OAuth consent cho một ứng dụng độc hại, lừa cài profile/certificate hoặc gửi tệp đính kèm có mã độc. Mỗi trường hợp cần cách xử lý khác nhau.
+A phishing incident does not occur only when a user types a password onto a fake page. Attackers can steal session cookies, trick users into approving MFA pushes, request OAuth consent for malicious apps, lure users into installing profiles/certificates, or deliver malicious attachments. Each case requires a different handling approach.
 
-Ví dụ: một nhân viên nhận email giả mạo bộ phận IT và mở trang đăng nhập giống cổng công ty. Họ nhập password và mã TOTP. Đội ứng phó phải xem credential nào đã lộ, chặn các phiên và token có thể đã được cấp, kiểm tra factor hoặc OAuth grant mới, tìm email tương tự gửi cho đồng nghiệp và xác minh thiết bị có bị xâm nhập hay không.
+Example: an employee receives a spoofed email from the IT department and opens a login page resembling the company portal. They enter their password and TOTP code. The response team must determine which credentials were exposed, block potentially issued sessions and tokens, check for new factors or OAuth grants, locate similar emails sent to colleagues, and verify whether the endpoint was compromised.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, phishing response kết nối credential, MFA, passkey, federation, token, session và account recovery. Phản ứng hiệu quả phải xử lý toàn bộ đường truy cập bị ảnh hưởng thay vì chỉ đổi password rồi coi sự cố đã kết thúc.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, phishing response connects credentials, MFA, passkeys, federation, tokens, sessions, and account recovery. An effective response must address every affected access path rather than merely changing the password and considering the incident closed.
 
-## 2. Phân biệt các tình huống phishing
+## 2. Distinguishing Phishing Scenarios
 
-Trước khi chọn biện pháp containment, cần xác định người dùng đã làm gì và attacker có thể đã thu được gì:
+Before selecting containment measures, determine what the user did and what the attacker may have obtained:
 
-| Tình huống | Tài sản có thể bị lộ | Hướng xử lý ban đầu |
+| Scenario | Potentially exposed assets | Initial handling direction |
 | --- | --- | --- |
-| Chỉ nhận hoặc mở email | Thông tin về mục tiêu; có thể có tracking pixel hoặc tải nội dung từ xa. | Báo cáo email, kiểm tra message và chiến dịch; không mặc định tài khoản đã bị chiếm. |
-| Mở liên kết nhưng không nhập dữ liệu | Metadata trình duyệt, IP, fingerprint; có thể kích hoạt exploit nếu thiết bị chưa vá. | Ghi nhận URL/thời điểm, kiểm tra redirect và endpoint telemetry; đánh giá thiết bị. |
-| Nhập username/password | Credential có thể bị attacker thu thập và thử ngay. | Đổi password từ thiết bị tin cậy, thu hồi session/token, kiểm tra đăng nhập và factor. |
-| Nhập OTP hoặc chấp thuận push | Attacker có thể relay phiên đăng nhập theo thời gian thực. | Thu hồi phiên/token vừa tạo, xác minh factor, kiểm tra đăng nhập và yêu cầu step-up an toàn. |
-| Nhập recovery code | Một hoặc nhiều bí mật dự phòng có thể đã bị lộ. | Tiêu thụ/thu hồi code còn lại, khôi phục factor và session theo policy. |
-| Chấp thuận OAuth consent | Ứng dụng bên thứ ba có thể nhận quyền truy cập API/dữ liệu. | Thu hồi grant, refresh token và quyền ứng dụng; kiểm tra hoạt động API sau consent. |
-| Tải hoặc chạy tệp | Thiết bị có thể bị nhiễm mã độc hoặc bị điều khiển. | Cô lập endpoint theo quy trình EDR, bảo toàn bằng chứng và điều tra persistence. |
-| Cài certificate/profile hoặc cấu hình | Thiết bị có thể tin CA/proxy độc hại hoặc bị thay đổi cấu hình xác thực. | Gỡ cấu hình sau khi ghi nhận, đánh giá trust store, thiết bị và credential liên quan. |
-| Session cookie/token bị đánh cắp | Attacker có thể truy cập mà không cần password. | Revoke session/token, kiểm tra thiết bị và nguồn đánh cắp; đổi password một mình không đủ. |
+| Received or opened email only | Target details; possibly tracking pixels or remote content loads. | Report email, inspect message and campaign; do not assume account compromise. |
+| Opened link without entering data | Browser metadata, IP, fingerprint; potential exploit trigger on unpatched devices. | Record URL/timestamp, inspect redirects and endpoint telemetry; evaluate device. |
+| Entered username/password | Credentials may be captured and immediately tested. | Change password from trusted device, revoke sessions/tokens, audit logins and factors. |
+| Entered OTP or approved push | Attacker may relay the login session in real time. | Revoke newly created sessions/tokens, verify factors, audit logins, require safe step-up. |
+| Entered recovery code | One or more backup secrets may be exposed. | Consume/revoke remaining codes, restore factors and sessions per policy. |
+| Approved OAuth consent | Third-party app may receive API/data access. | Revoke grants, refresh tokens, and app permissions; audit post-consent API activity. |
+| Downloaded or ran a file | Device may be infected with malware or remotely controlled. | Isolate endpoint via EDR workflow, preserve evidence, and investigate persistence. |
+| Installed certificate/profile or config | Device may trust malicious CA/proxy or have altered auth settings. | Remove configuration after recording, audit trust store, device, and related credentials. |
+| Session cookie/token stolen | Attacker can access without knowing password. | Revoke sessions/tokens, inspect device and theft source; changing password alone is insufficient. |
 
-Không kết luận mức độ sự cố chỉ dựa trên câu trả lời “tôi chỉ bấm link”. Cần đối chiếu với email gateway, browser/EDR, IdP, proxy, DNS, OAuth audit và log ứng dụng trong khoảng thời gian liên quan.
+Never judge incident severity solely by the user's statement "I only clicked the link". Cross-check email gateways, browser/EDR, IdP, proxy, DNS, OAuth audit, and application logs over the relevant timeframe.
 
-## 3. Nguyên tắc ứng phó
+## 3. Response Principles
 
-Một quy trình ứng phó tốt tuân theo các nguyên tắc:
+A sound response workflow follows core principles:
 
-1. **Hành động nhanh theo mức rủi ro:** chặn quyền đang bị lạm dụng trước khi hoàn tất điều tra dài.
-2. **Không làm mất bằng chứng:** giữ email gốc, header, URL, timestamp, log IdP và endpoint telemetry theo quy trình.
-3. **Dùng kênh liên lạc tin cậy:** xác minh người báo cáo qua directory hoặc số liên hệ đã biết, không dựa vào thông tin trong email đáng ngờ.
-4. **Contain toàn bộ đường truy cập:** credential, session, refresh token, OAuth grant, authenticator và thiết bị có thể cùng bị ảnh hưởng.
-5. **Giảm thiểu tác động phụ:** thu hồi đúng tài khoản, tenant, ứng dụng và thiết bị; ghi nhận ngoại lệ khi phải ngắt dịch vụ.
-6. **Khôi phục từ môi trường tin cậy:** đổi credential trên thiết bị đã kiểm tra, với quy trình recovery có bảo đảm phù hợp.
-7. **Kiểm tra persistence:** tìm factor mới, mailbox rule, OAuth app, forwarding, API key hoặc session lạ được attacker cài lại.
-8. **Ghi nhận quyết định:** lưu ai đã làm gì, lúc nào, theo policy nào và kết quả ra sao.
+1. **Act rapidly commensurate with risk:** block abused access before waiting for lengthy investigations to conclude.
+2. **Preserve evidence:** retain original emails, headers, URLs, timestamps, IdP logs, and endpoint telemetry per procedure.
+3. **Use trusted communication channels:** verify reporters via directories or known numbers, never via details inside suspicious emails.
+4. **Contain all access paths:** credentials, sessions, refresh tokens, OAuth grants, authenticators, and devices may be affected simultaneously.
+5. **Minimize collateral impact:** revoke specifically affected accounts, tenants, apps, and devices; document exceptions when disrupting services.
+6. **Recover from a trusted environment:** change credentials on verified clean devices via appropriately assured recovery workflows.
+7. **Check for persistence:** hunt for new factors, mailbox rules, OAuth apps, forwarding, API keys, or rogue sessions planted by the attacker.
+8. **Document decisions:** record who did what, when, under which policy, and with what outcome.
 
-Không yêu cầu người dùng gửi password, OTP, recovery code hoặc token cho đội hỗ trợ để “kiểm tra”. Nhân viên IT không cần biết các bí mật đó để xử lý sự cố.
+Never ask users to send passwords, OTPs, recovery codes, or tokens to support staff to "verify". IT staff do not need those secrets to handle an incident.
 
-## 4. Ai tham gia ứng phó?
+## 4. Who Participates in Response?
 
-Tổ chức cần biết ai có quyền ra quyết định và ai chịu trách nhiệm thực thi:
+Organizations must know who holds decision authority and who executes actions:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Người dùng/người báo cáo | Báo cáo qua kênh chính thức, cung cấp thời điểm và hành động đã thực hiện, không tiếp tục tương tác với trang giả. |
-| Service desk | Tiếp nhận, xác minh người báo cáo, tạo incident và chuyển đúng đội; không tự bỏ qua quy trình identity proofing. |
-| SOC/security operations | Phân tích tín hiệu, xác định phạm vi, điều phối containment và theo dõi hoạt động attacker. |
-| IAM/identity team | Thu hồi session, token, grant, credential và xử lý account recovery. |
-| Endpoint/IT operations | Kiểm tra hoặc cô lập thiết bị, xử lý mã độc và khôi phục cấu hình. |
-| Email/collaboration admin | Tìm, quarantine hoặc xóa các bản sao phishing; kiểm tra mailbox rule và OAuth app. |
-| Incident commander | Phân loại mức độ, phân công owner, quyết định escalation và cập nhật tình hình. |
-| Legal/privacy/compliance | Đánh giá nghĩa vụ thông báo, dữ liệu cá nhân và yêu cầu lưu giữ bằng chứng khi phù hợp. |
+| User/reporter | Report via official channel, supply timestamps and actions taken, stop interacting with the fake site. |
+| Service desk | Intake, verify reporter identity, open incident, and route to the right team; never bypass identity-proofing steps. |
+| SOC/security operations | Analyze signals, scope impact, coordinate containment, and track attacker activity. |
+| IAM/identity team | Revoke sessions, tokens, grants, credentials, and handle account recovery. |
+| Endpoint/IT operations | Inspect or isolate devices, remediate malware, and restore configurations. |
+| Email/collaboration admin | Locate, quarantine, or purge phishing copies; inspect mailbox rules and OAuth apps. |
+| Incident commander | Classify severity, assign owners, decide escalation, and provide status updates. |
+| Legal/privacy/compliance | Assess notification obligations, personal data impact, and evidence preservation requirements where applicable. |
 
-Với tài khoản đặc quyền, tài khoản dịch vụ hoặc hệ thống quan trọng, cần escalation tới owner có thẩm quyền. Không để một nhân viên hỗ trợ tự quyết định xóa factor cuối cùng hoặc vô hiệu hóa tài khoản production mà không theo quy trình khẩn cấp đã được phê duyệt.
+For privileged accounts, service accounts, or critical systems, escalate to authorized owners. Never allow a single support agent to unilaterally delete the last factor or disable production accounts outside approved emergency procedures.
 
-## 5. Tiếp nhận báo cáo và triage
+## 5. Report Intake and Triage
 
-Khi nhận được báo cáo phishing, hãy tạo incident record và thu thập thông tin tối thiểu:
+Upon receiving a phishing report, create an incident record and gather minimum details:
 
-- Người báo cáo, tài khoản, tenant và phương thức liên hệ đã xác minh.
-- Thời điểm nhận email, mở liên kết, nhập credential, chấp thuận MFA hoặc chạy tệp.
-- URL, domain, địa chỉ gửi, subject, message ID và email gốc nếu có.
-- Loại thông tin đã nhập: password, OTP, recovery code, thông tin cá nhân hay không có gì.
-- Có chấp thuận push, OAuth consent, cài extension/profile/certificate hoặc tải/chạy tệp không.
-- Thiết bị, trình duyệt và mạng được sử dụng.
-- Dấu hiệu bất thường sau đó như MFA prompt không mong muốn, email gửi đi lạ hoặc thông báo đăng nhập mới.
+- Reporter, account, tenant, and verified contact method.
+- Timestamps for receiving the email, opening links, entering credentials, approving MFA, or running files.
+- URL, domain, sender address, subject, message ID, and original email if available.
+- Type of data entered: password, OTP, recovery code, personal data, or nothing.
+- Whether push, OAuth consent, extensions/profiles/certificates, or file downloads/executions occurred.
+- Device, browser, and network used.
+- Subsequent anomalies such as unexpected MFA prompts, strange sent emails, or new login alerts.
 
-Nếu có thể, yêu cầu người dùng báo cáo email bằng chức năng Report Phishing hoặc chuyển email gốc dưới dạng attachment theo quy trình nội bộ. Tránh yêu cầu forward thông thường nếu việc đó làm mất header hoặc metadata cần thiết.
+If possible, ask users to report emails via a Report Phishing button or attach the original email per internal procedures. Avoid regular forwarding if it strips headers or metadata needed for investigation.
 
-### 5.1. Phân loại mức độ
+### 5.1. Severity Classification
 
-Một ma trận tham khảo:
+A reference matrix:
 
-| Mức | Dấu hiệu | Phản ứng |
+| Level | Indicators | Response |
 | --- | --- | --- |
-| **Informational** | Email đáng ngờ được báo cáo, chưa có tương tác. | Phân tích mẫu, tìm người nhận khác và quarantine chiến dịch. |
-| **Suspected exposure** | Người dùng mở link hoặc nhập dữ liệu nhưng chưa thấy đăng nhập bất thường. | Triage nhanh, kiểm tra log, cân nhắc reset/revoke theo loại dữ liệu đã nhập. |
-| **Confirmed account compromise** | Có đăng nhập lạ, session/token bất thường, push bị chấp thuận ngoài ý muốn hoặc factor bị thêm. | Containment ngay, revoke phiên/grant, bảo vệ account và điều tra persistence. |
-| **Endpoint compromise** | Tệp chạy, exploit hoặc dấu hiệu malware/remote control. | Cô lập endpoint, incident response thiết bị và xoay credential từ thiết bị sạch. |
-| **Widespread campaign** | Nhiều người nhận, nhiều tài khoản bị ảnh hưởng hoặc có quyền đặc quyền/dữ liệu nhạy cảm. | Incident commander điều phối, containment diện rộng có kiểm soát và đánh giá nghĩa vụ thông báo. |
+| **Informational** | Suspicious email reported with no interaction. | Analyze sample, locate other recipients, and quarantine campaign. |
+| **Suspected exposure** | User opened link or entered data with no anomalous login seen yet. | Rapid triage, check logs, consider reset/revoke based on data entered. |
+| **Confirmed account compromise** | Unfamiliar login, anomalous session/token, unintended push approval, or added factor. | Immediate containment, revoke sessions/grants, protect account, and investigate persistence. |
+| **Endpoint compromise** | File executed, exploit triggered, or malware/remote-control signs. | Isolate endpoint, run device incident response, and rotate credentials from a clean device. |
+| **Widespread campaign** | Many recipients, multiple affected accounts, or privileged/sensitive data involved. | Incident commander coordinates, controlled broad containment, and notification obligation assessment. |
 
-Ma trận này giúp ưu tiên, không thay thế quy trình phân loại sự cố chính thức của tổ chức.
+This matrix aids prioritization and does not replace the organization's formal incident classification policy.
 
-## 6. Quy trình ứng phó tổng thể
+## 6. Overall Response Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận báo cáo hoặc cảnh báo phishing"] --> B["Triage: ai, khi nào, đã làm gì?"]
-    B --> C["Bảo toàn email, URL, log và endpoint evidence"]
-    C --> D{"Có credential/session/token hoặc thiết bị bị lộ?"}
-    D -->|Không rõ / chỉ mở link| E["Điều tra telemetry và phạm vi chiến dịch"]
-    D -->|Có khả năng| F["Contain: revoke session, token, grant, factor theo rủi ro"]
-    E --> G["Tìm người nhận và tài khoản liên quan"]
+    A["Receive phishing report or alert"] --> B["Triage: who, when, what happened?"]
+    B --> C["Preserve email, URL, logs, and endpoint evidence"]
+    C --> D{"Were credentials/sessions/tokens or devices exposed?"}
+    D -->|Unclear / link click only| E["Investigate telemetry and campaign scope"]
+    D -->|Likely| F["Contain: revoke sessions, tokens, grants, factors per risk"]
+    E --> G["Identify other recipients and affected accounts"]
     F --> G
-    G --> H["Loại bỏ email, app, rule, malware hoặc persistence"]
-    H --> I["Khôi phục từ thiết bị/kênh tin cậy"]
-    I --> J["Giám sát tăng cường và xác nhận an toàn"]
-    J --> K["Đóng incident, lưu evidence và bài học"]
+    G --> H["Eradicate emails, apps, rules, malware, or persistence"]
+    H --> I["Recover from trusted device/channel"]
+    I --> J["Enhanced monitoring and safety confirmation"]
+    J --> K["Close incident, archive evidence and lessons learned"]
 ~~~
 
-Các giai đoạn có thể diễn ra song song. Nếu có bằng chứng attacker đang dùng tài khoản đặc quyền, containment không nên chờ hoàn tất phân tích toàn bộ email.
+Phases may run in parallel. If evidence shows an attacker actively using a privileged account, containment must not wait for complete analysis of every email.
 
-## 7. Containment khi password bị lộ
+## 7. Containment When Passwords Are Exposed
 
-Nếu người dùng đã nhập password vào trang giả hoặc nghi password bị đánh cắp:
+If a user entered their password on a fake site or password theft is suspected:
 
-1. Xác minh người báo cáo qua kênh tin cậy.
-2. Kiểm tra log IdP và ứng dụng để xác định lần đăng nhập, thiết bị, IP, session và hành động sau thời điểm lộ.
-3. Đổi password từ thiết bị sạch và website chính thức; không dùng liên kết trong email đáng ngờ.
-4. Thu hồi session đang hoạt động và refresh token theo policy. Nếu access token tự chứa không có cơ chế revoke tức thời, đánh giá TTL, denylist hoặc session version.
-5. Kiểm tra MFA enrollment, recovery email/phone, passkey, security key và recovery code; thu hồi phương thức lạ.
-6. Kiểm tra các lần đăng nhập thất bại/thành công trên các ứng dụng dùng cùng IdP.
-7. Nếu password được tái sử dụng ở dịch vụ khác, hướng dẫn người dùng thay đổi tại các dịch vụ đó bằng kênh chính thức.
-8. Theo dõi đăng nhập mới và cảnh báo sau khi khôi phục.
+1. Verify the reporter via a trusted channel.
+2. Inspect IdP and application logs to identify logins, devices, IPs, sessions, and actions after exposure.
+3. Change the password from a clean device and official website; never use links in suspicious emails.
+4. Revoke active sessions and refresh tokens per policy. If self-contained access tokens lack instant revocation, evaluate TTLs, denylists, or session versions.
+5. Inspect MFA enrollments, recovery email/phone, passkeys, security keys, and recovery codes; revoke unfamiliar methods.
+6. Audit failed/successful logins across applications sharing the same IdP.
+7. If the password was reused on other services, instruct the user to change it on those services via official channels.
+8. Monitor new logins and alerts post-recovery.
 
-Đổi password mà không revoke session/token có thể để attacker tiếp tục dùng phiên đã tạo trước đó. Ngược lại, revoke session mà không đổi password bị lộ cho phép attacker đăng nhập lại.
+Changing a password without revoking sessions/tokens can leave the attacker actively using pre-existing sessions. Conversely, revoking sessions without changing an exposed password lets the attacker log right back in.
 
-Nếu thiết bị có thể bị malware điều khiển, không yêu cầu người dùng đổi password trên chính thiết bị đó trước khi kiểm tra. Credential mới có thể bị đánh cắp ngay lập tức.
+If the device may be controlled by malware, do not tell the user to change their password on that same device before inspection. New credentials could be stolen immediately.
 
-## 8. Containment khi OTP hoặc push MFA bị lạm dụng
+## 8. Containment When OTP or MFA Push Is Abused
 
-Khi người dùng nhập OTP vào trang giả hoặc chấp thuận push không do họ khởi tạo, attacker có thể đã hoàn tất một phiên đăng nhập thật thông qua relay.
+When a user enters an OTP on a fake page or approves an uninitiated push, the attacker may have completed a real sign-in session via relay.
 
-Hành động:
+Actions:
 
-- Xác định thời điểm và factor đã được sử dụng.
-- Revoke session/token được tạo trong khoảng thời gian liên quan.
-- Kiểm tra IdP authentication log, source/device, client và ứng dụng đích.
-- Xem xét tạm ngưng factor hoặc yêu cầu đăng ký lại nếu secret/thiết bị có nguy cơ bị lộ.
-- Kiểm tra push prompt bất thường, number matching, fatigue pattern và các lần chấp thuận liên tiếp.
-- Xác minh không có factor mới được attacker đăng ký sau khi vào được tài khoản.
-- Hướng dẫn người dùng từ chối prompt không do họ chủ động khởi tạo và báo cáo ngay.
+- Identify the timestamp and factor used.
+- Revoke sessions/tokens created during the relevant timeframe.
+- Inspect IdP authentication logs, sources/devices, clients, and target applications.
+- Consider temporarily suspending the factor or requiring re-enrollment if the secret/device is at risk of exposure.
+- Inspect unusual push prompts, number matching, fatigue patterns, and consecutive approvals.
+- Verify no new factors were enrolled by the attacker after gaining access.
+- Instruct users to deny uninitiated prompts and report immediately.
 
-Không phải mọi OTP đều cần rotate secret. Nếu người dùng chỉ nhập một mã TOTP trong một trang giả nhưng secret TOTP chưa bị lộ, secret có thể vẫn an toàn; tuy nhiên phiên relay cần được thu hồi và phải đánh giá xem attacker có truy cập được enrollment secret hay không. Nếu secret TOTP bị lộ, thu hồi factor và enroll secret mới.
+Not every OTP incident requires rotating the secret. If a user only entered a single TOTP code on a fake site without exposing the TOTP seed, the secret may still be safe; however, the relayed session must be revoked and whether the attacker accessed enrollment secrets must be evaluated. If the TOTP secret was exposed, revoke the factor and enroll a new secret.
 
-## 9. Containment khi session cookie hoặc token bị đánh cắp
+## 9. Containment When Session Cookies or Tokens Are Stolen
 
-Session theft có thể xảy ra qua phishing proxy, malware, XSS, browser extension độc hại hoặc thiết bị bị xâm nhập. Attacker có thể dùng cookie/token mà không cần biết password.
+Session theft can occur via phishing proxies, malware, XSS, malicious browser extensions, or compromised devices. Attackers can use cookies/tokens without knowing the password.
 
-Các bước:
+Steps:
 
-1. Xác định session ID, token family, principal, client và resource server bị ảnh hưởng nếu log cho phép.
-2. Revoke session phía server hoặc tăng session version để vô hiệu hóa phiên cũ.
-3. Revoke refresh token family và authorization grant liên quan khi có nguy cơ.
-4. Với access token opaque, gọi cơ chế revocation/introspection phù hợp.
-5. Với JWT access token tự chứa, xác định giới hạn thu hồi thực tế: token có thể còn hiệu lực tới expiry nếu resource server chỉ xác minh chữ ký và claim. Dùng TTL ngắn, denylist, token version hoặc introspection khi kiến trúc hỗ trợ.
-6. Kiểm tra request API bất thường, dữ liệu đã đọc/xuất, thay đổi profile, tạo credential và hành động quản trị.
-7. Nếu nguồn là endpoint bị xâm nhập, cô lập thiết bị và xử lý nguyên nhân trước khi cấp session mới.
+1. Identify affected session IDs, token families, principals, clients, and resource servers if logs permit.
+2. Revoke sessions server-side or increment session versions to invalidate old sessions.
+3. Revoke associated refresh token families and authorization grants when at risk.
+4. For opaque access tokens, invoke the appropriate revocation/introspection mechanism.
+5. For self-contained JWT access tokens, assess practical revocation limits: tokens may remain valid until expiry if resource servers verify only signatures and claims. Use short TTLs, denylists, token versions, or introspection where architecture supports.
+6. Audit anomalous API requests, data read/exported, profile changes, credential creation, and admin actions.
+7. If the source is a compromised endpoint, isolate the device and remediate root cause before issuing fresh sessions.
 
-Không giả định nút “Log out” ở browser đã vô hiệu hóa cookie bị đánh cắp. Logout chỉ có tác dụng nếu server-side session hoặc token liên quan được revoke và resource server thực thi trạng thái đó.
+Never assume clicking "Log out" in a browser invalidates a stolen cookie. Logout is effective only if server-side sessions or related tokens are revoked and resource servers enforce that state.
 
-## 10. Containment khi bị OAuth consent phishing
+## 10. Containment for OAuth Consent Phishing
 
-OAuth consent phishing lừa người dùng cấp quyền cho một ứng dụng bên thứ ba. Attacker có thể nhận access token hoặc refresh token theo grant được chấp thuận, truy cập email, file, profile hoặc API khác tùy scope.
+OAuth consent phishing tricks users into granting permissions to a third-party application. Attackers can obtain access tokens or refresh tokens under the approved grant, accessing emails, files, profiles, or other APIs depending on scopes.
 
-Phản ứng:
+Response:
 
-1. Xác định application/client ID, publisher, redirect URI, user, tenant, thời điểm consent và các scope được cấp.
-2. Kiểm tra consent grant và token activity trong audit của IdP/resource provider.
-3. Thu hồi grant hoặc user consent; chặn ứng dụng theo policy nếu cần.
-4. Thu hồi refresh token và các phiên/credential ứng dụng liên quan theo khả năng của nền tảng.
-5. Đánh giá access token đã phát hành: token có thể còn hiệu lực tới expiry nếu resource server không hỗ trợ revoke/introspection.
-6. Tìm hoạt động đọc, tải, gửi hoặc chia sẻ dữ liệu sau thời điểm consent.
-7. Kiểm tra app registration, service principal, delegated permissions và quyền application-level do admin consent.
-8. Tìm người dùng khác đã cấp cùng ứng dụng hoặc cùng publisher/client ID.
-9. Thông báo owner dữ liệu và đánh giá nghĩa vụ xử lý dữ liệu nếu có truy cập trái phép.
+1. Identify application/client ID, publisher, redirect URI, user, tenant, consent timestamp, and granted scopes.
+2. Inspect consent grants and token activity in IdP/resource provider audit logs.
+3. Revoke the grant or user consent; block the application per policy if needed.
+4. Revoke refresh tokens and related app sessions/credentials per platform capabilities.
+5. Assess issued access tokens: tokens may remain active until expiry if resource servers lack revocation/introspection support.
+6. Hunt for data reads, downloads, sends, or shares occurring after consent.
+7. Inspect app registrations, service principals, delegated permissions, and admin-consented application-level permissions.
+8. Identify other users who consented to the same application or publisher/client ID.
+9. Notify data owners and assess data-handling obligations if unauthorized access occurred.
 
-Xóa ứng dụng khỏi danh sách giao diện người dùng chưa chắc đã thu hồi grant ở IdP. Cần xác nhận trạng thái consent/token ở hệ thống quản lý danh tính và resource service.
+Removing an app from a user UI list does not necessarily revoke the grant at the IdP. Confirm consent/token status in the identity system and resource services.
 
-## 11. Containment khi tải hoặc chạy tệp độc hại
+## 11. Containment for Downloading or Running Malicious Files
 
-Nếu người dùng tải tệp nhưng chưa chạy, ghi nhận tên tệp, hash, nguồn tải và vị trí lưu; chuyển cho đội endpoint/security kiểm tra theo quy trình. Không mở tệp để “xem thử”.
+If the user downloaded a file without running it, record filename, hash, download source, and storage location; escalate to endpoint/security teams per procedure. Never open the file to "inspect it".
 
-Nếu tệp đã chạy hoặc có dấu hiệu thực thi:
+If the file ran or execution signs exist:
 
-- Cô lập thiết bị khỏi mạng theo công cụ EDR/incident procedure; tránh tự ý tắt nguồn nếu việc đó làm mất bằng chứng cần thiết.
-- Ghi nhận hostname, user, thời điểm, process tree, file hash, network connection và alert liên quan.
-- Bảo toàn disk/memory evidence theo hướng dẫn điều tra số.
-- Xác định credential, cookie, token, SSH key, certificate hoặc secret có thể đã truy cập từ thiết bị.
-- Thu hồi hoặc rotate bí mật có khả năng bị đọc, thực hiện từ một thiết bị sạch.
-- Kiểm tra persistence như scheduled task, startup item, browser extension, remote access tool và cấu hình proxy.
-- Reimage hoặc khôi phục thiết bị theo quy trình đã được phê duyệt; không chỉ xóa tệp được phát hiện.
+- Isolate the device from the network via EDR/incident tools; avoid abruptly powering off if doing so destroys needed volatile evidence.
+- Record hostname, user, timestamp, process tree, file hashes, network connections, and related alerts.
+- Preserve disk/memory evidence per digital forensics guidance.
+- Determine which credentials, cookies, tokens, SSH keys, certificates, or secrets may have been accessed from the device.
+- Revoke or rotate potentially read secrets, performing operations from a clean device.
+- Check persistence such as scheduled tasks, startup items, browser extensions, remote access tools, and proxy configurations.
+- Reimage or restore the device per approved procedures; never merely delete the detected file.
 
-Không tự ý xóa tệp, dọn browser profile hoặc chạy công cụ không được phê duyệt trước khi đội ứng phó thu thập bằng chứng.
+Never delete files, wipe browser profiles, or run unapproved cleanup tools before responders collect evidence.
 
-## 12. Tìm và loại bỏ chiến dịch phishing
+## 12. Hunting and Eradicating the Phishing Campaign
 
-Containment một tài khoản là chưa đủ nếu email vẫn nằm trong hộp thư của nhiều người.
+Containing a single account is insufficient if the email remains in other users' inboxes.
 
-Đội email/security nên:
+Email/security teams should:
 
-1. Dùng message ID, sender, subject, header, URL, attachment hash và đặc điểm nội dung để tìm bản sao.
-2. Quarantine hoặc xóa message theo quy trình; tránh xóa nhầm thư hợp lệ do sender bị giả mạo.
-3. Kiểm tra các alias, mailing list, shared mailbox và forwarding route.
-4. Chặn domain/URL/hash ở email gateway, DNS, secure web gateway hoặc EDR phù hợp.
-5. Kiểm tra domain tương tự, redirect chain và hạ tầng gửi liên quan.
-6. Tìm người dùng đã click, nhập credential, consent hoặc chạy attachment.
-7. Cảnh báo người dùng bằng kênh nội bộ đã xác minh, kèm dấu hiệu nhận biết và cách báo cáo.
+1. Use message ID, sender, subject, headers, URLs, attachment hashes, and content features to locate copies.
+2. Quarantine or purge messages per procedure; avoid mistakenly deleting legitimate mail from spoofed senders.
+3. Check aliases, mailing lists, shared mailboxes, and forwarding routes.
+4. Block domains/URLs/hashes at email gateways, DNS, secure web gateways, or EDR as appropriate.
+5. Inspect similar domains, redirect chains, and related sending infrastructure.
+6. Identify users who clicked, entered credentials, consented, or ran attachments.
+7. Alert users via a verified internal channel with recognition signs and reporting instructions.
 
-Chặn một IP hoặc domain không nên được thực hiện mù quáng nếu đó là hạ tầng chia sẻ của nhà cung cấp hợp lệ. Dùng IOC có ngữ cảnh, thời hạn và quy trình rà soát false positive.
+Blocking an IP or domain must not be done blindly if it is shared legitimate provider infrastructure. Use contextual IOCs, expirations, and false-positive review processes.
 
-## 13. Kiểm tra persistence sau khi attacker truy cập
+## 13. Checking for Persistence After Attacker Access
 
-Sau khi chiếm được tài khoản, attacker thường cố giữ quyền ngay cả khi password đã đổi. Hãy kiểm tra:
+After compromising an account, attackers often try to retain access even after passwords change. Check for:
 
-- Passkey, security key, TOTP factor hoặc thiết bị mới được enrollment.
-- Recovery email, số điện thoại và recovery code bị thay đổi.
-- OAuth consent, enterprise application, service principal hoặc delegated permission lạ.
-- Mailbox forwarding, inbox rule, delegate, shared mailbox permission và app password.
-- API key, personal access token, certificate hoặc client secret mới.
-- Session, refresh token và thiết bị tin cậy không nhận diện.
-- Thay đổi role, group membership, conditional access hoặc security policy.
-- Thay đổi thông tin liên hệ, phương thức thông báo và kênh recovery.
-- Quy tắc tự động, scheduled task, browser extension hoặc remote access tool trên endpoint.
+- Newly enrolled passkeys, security keys, TOTP factors, or devices.
+- Altered recovery email, phone number, and recovery codes.
+- Unfamiliar OAuth consents, enterprise applications, service principals, or delegated permissions.
+- Mailbox forwarding, inbox rules, delegates, shared mailbox permissions, and app passwords.
+- New API keys, personal access tokens, certificates, or client secrets.
+- Unrecognized sessions, refresh tokens, and trusted devices.
+- Changes to roles, group memberships, conditional access, or security policies.
+- Changes to contact details, notification methods, and recovery channels.
+- Automation rules, scheduled tasks, browser extensions, or remote access tools on endpoints.
 
-Kiểm tra theo phạm vi thời gian bắt đầu từ trước thời điểm click/credential exposure. Attacker có thể đã truy cập trước khi người dùng nhận ra email giả.
+Search a time window starting before the click/credential exposure. The attacker may have accessed the account before the user realized the email was fake.
 
-## 14. Khôi phục tài khoản an toàn
+## 14. Secure Account Recovery
 
-Chỉ khôi phục khi đã xử lý nguyên nhân và xác định được cách attacker có thể truy cập:
+Recover only after addressing root causes and identifying how the attacker may have accessed the account:
 
-1. Xác minh người dùng qua kênh tin cậy; nếu họ mất toàn bộ factor, dùng account recovery/identity proofing đã được phê duyệt.
-2. Dùng thiết bị sạch hoặc thiết bị đã được xác nhận an toàn.
-3. Đổi password nếu bị lộ, yếu hoặc tái sử dụng; không tái dùng bí mật cũ.
-4. Enroll lại passkey/security key/TOTP nếu factor hoặc thiết bị có nguy cơ bị lộ.
-5. Cấp bộ recovery code mới và thu hồi bộ cũ nếu có khả năng đã bị truy cập.
-6. Xóa factor, OAuth grant, session, API key và credential không nhận diện.
-7. Khôi phục recovery email/phone và xác minh các thay đổi bằng kênh độc lập.
-8. Áp dụng step-up hoặc thời gian chờ cho thay đổi nhạy cảm nếu policy yêu cầu.
-9. Thông báo người dùng về những thay đổi đã thực hiện và cách báo cáo dấu hiệu tái diễn.
-10. Bật giám sát tăng cường trong khoảng thời gian theo incident policy.
+1. Verify the user via a trusted channel; if all factors are lost, use approved account recovery/identity proofing.
+2. Use a clean device or one confirmed safe.
+3. Change passwords if exposed, weak, or reused; never reuse old secrets.
+4. Re-enroll passkeys/security keys/TOTP if factors or devices are at risk of exposure.
+5. Issue a fresh set of recovery codes and revoke old ones if potentially accessed.
+6. Remove unrecognized factors, OAuth grants, sessions, API keys, and credentials.
+7. Restore recovery email/phone and verify changes via an independent channel.
+8. Apply step-up or waiting periods for sensitive changes if policy requires.
+9. Notify users of completed changes and how to report signs of recurrence.
+10. Enable heightened monitoring for a period defined by incident policy.
 
-Không tự động mở khóa chỉ vì password mới đã được đặt. Account status, factor, session, grant và endpoint cần được xác minh độc lập.
+Never automatically unlock an account solely because a new password was set. Account status, factors, sessions, grants, and endpoints must be verified independently.
 
-## 15. Bảo toàn bằng chứng và điều tra
+## 15. Evidence Preservation and Investigation
 
-Evidence cần đủ để dựng lại timeline và xác định phạm vi:
+Evidence must suffice to reconstruct the timeline and determine scope:
 
-| Nguồn | Bằng chứng cần giữ |
+| Source | Evidence to retain |
 | --- | --- |
-| Email gateway | Email gốc, full headers, message ID, sender, recipient, URL và attachment metadata. |
-| Browser/proxy/DNS | URL, redirect chain, thời điểm truy cập, domain lookup và request metadata theo policy. |
-| Identity provider | Login success/failure, MFA event, device, session, token issuance và factor enrollment. |
-| OAuth platform | Consent grant, client ID, scopes, app publisher, token activity và admin consent. |
-| Endpoint/EDR | Process tree, file hash, network connection, alert, device timeline và containment action. |
-| Application/API | Request, resource access, data export, role change và hành động quản trị. |
-| Incident system | Người xử lý, thời gian, quyết định, approval, action result và correlation ID. |
+| Email gateway | Original email, full headers, message ID, sender, recipient, URLs, and attachment metadata. |
+| Browser/proxy/DNS | URLs, redirect chains, access timestamps, domain lookups, and request metadata per policy. |
+| Identity provider | Login successes/failures, MFA events, devices, sessions, token issuance, and factor enrollments. |
+| OAuth platform | Consent grants, client IDs, scopes, app publishers, token activity, and admin consents. |
+| Endpoint/EDR | Process trees, file hashes, network connections, alerts, device timelines, and containment actions. |
+| Application/API | Requests, resource accesses, data exports, role changes, and administrative actions. |
+| Incident system | Handlers, timestamps, decisions, approvals, action outcomes, and correlation IDs. |
 
-Giữ nguyên timestamp và timezone; ghi nguồn thu thập, người thu thập và cách bảo toàn. Hạn chế quyền truy cập evidence và tuân thủ retention/privacy policy. Không đưa password, OTP, recovery code, session cookie hoặc token plaintext vào incident ticket.
+Preserve exact timestamps and timezones; record collection source, collector, and preservation method. Restrict access to evidence and comply with retention/privacy policies. Never put plaintext passwords, OTPs, recovery codes, session cookies, or tokens into incident tickets.
 
-Không chỉ dựa vào screenshot của trang phishing. Email headers, DNS/proxy log và IdP event thường giúp xác định đường đi và thời điểm thực tế chính xác hơn.
+Do not rely solely on screenshots of the phishing site. Email headers, DNS/proxy logs, and IdP events usually pinpoint paths and timing far more accurately.
 
-## 16. Truyền thông với người dùng và tổ chức
+## 16. Communicating with Users and the Organization
 
-Thông báo cần rõ ràng, không đổ lỗi cho người dùng:
+Notifications must be clear and blameless toward users:
 
-- Nêu điều gì đã xảy ra ở mức đã xác minh.
-- Nêu hành động người dùng cần thực hiện ngay và kênh hỗ trợ chính thức.
-- Không yêu cầu gửi credential, OTP, recovery code hoặc token.
-- Hướng dẫn từ chối MFA prompt không do họ khởi tạo.
-- Cho biết cách báo cáo nếu phát hiện login, email gửi đi hoặc thay đổi tài khoản bất thường.
-- Với chiến dịch diện rộng, cung cấp dấu hiệu nhận diện và phạm vi ảnh hưởng đã được xác minh.
+- State what occurred at the verified level of certainty.
+- Specify immediate actions users must take and official support channels.
+- Never request credentials, OTPs, recovery codes, or tokens.
+- Instruct users to deny MFA prompts they did not initiate.
+- Explain how to report unusual logins, sent emails, or account changes.
+- For broad campaigns, share recognition indicators and verified impact scope.
 
-Không gửi thông báo reset password hoặc recovery qua chính địa chỉ/URL đáng ngờ. Dùng portal nội bộ, số điện thoại hoặc kênh đã công bố từ trước.
+Never send password reset or recovery notices via the suspicious address/URL itself. Use internal portals, phone numbers, or pre-published channels.
 
-## 17. Ví dụ: nhân viên nhập password và TOTP vào trang giả
+## 17. Example: Employee Enters Password and TOTP on a Fake Page
 
-Một nhân viên nhận email giả mạo thông báo hết hạn phiên. Họ mở liên kết, nhập password và mã TOTP. Vài phút sau, họ nhận được thông báo đăng nhập từ thiết bị lạ.
+An employee receives a spoofed email warning of session expiration. They open the link and enter their password and TOTP code. Minutes later, they receive a sign-in notification from an unfamiliar device.
 
-**Phản ứng:**
+**Response:**
 
-1. Service desk xác minh nhân viên qua directory và tạo incident.
-2. SOC thu thập email gốc, URL, thời điểm nhập dữ liệu và thông báo đăng nhập.
-3. IAM kiểm tra IdP log, xác định session được tạo từ nguồn lạ và revoke session/refresh token liên quan.
-4. Nhân viên dùng thiết bị sạch truy cập portal chính thức, đổi password và xác minh factor.
-5. Đội IAM kiểm tra enrollment mới, recovery contact và session khác; thu hồi mục không nhận diện.
-6. SOC tìm các email có cùng message ID/URL, quarantine bản sao và xác định người nhận đã tương tác.
-7. Đội email/security kiểm tra hoạt động mailbox và OAuth grant để phát hiện persistence.
-8. Endpoint team kiểm tra browser/EDR nếu có dấu hiệu tải tệp hoặc extension.
-9. Nhân viên đăng ký lại factor nếu secret hoặc thiết bị bị lộ, sau đó nhận recovery code mới.
-10. Đội ứng phó theo dõi đăng nhập, token và hoạt động API; chỉ đóng incident khi containment và recovery được xác nhận.
+1. Service desk verifies the employee via the directory and creates an incident.
+2. SOC collects the original email, URL, data-entry timestamp, and login notification.
+3. IAM inspects IdP logs, identifies the session created from the unfamiliar source, and revokes related sessions/refresh tokens.
+4. Employee uses a clean device to access the official portal, change their password, and verify factors.
+5. IAM inspects new enrollments, recovery contacts, and other sessions; revokes unrecognized items.
+6. SOC hunts for emails with the same message ID/URL, quarantines copies, and identifies other interacting recipients.
+7. Email/security team audits mailbox activity and OAuth grants for persistence.
+8. Endpoint team inspects browser/EDR if signs of file downloads or extensions exist.
+9. Employee re-enrolls factors if secrets or devices were exposed, then receives fresh recovery codes.
+10. Response team monitors logins, tokens, and API activity; closes the incident only once containment and recovery are confirmed.
 
-**Điểm quan trọng:** TOTP có thể bị relay theo thời gian thực. Đổi password mà không revoke phiên do attacker tạo có thể để họ tiếp tục truy cập.
+**Key point:** TOTP can be relayed in real time. Changing a password without revoking the attacker-created session can leave them with ongoing access.
 
-## 18. Các lỗi ứng phó thường gặp
+## 18. Common Response Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đổi password | Session/token đã cấp vẫn có thể hoạt động. | Revoke session/refresh token và kiểm tra access token theo kiến trúc. |
-| Chỉ xóa email phishing khỏi inbox người báo cáo | Các bản sao khác vẫn còn và tiếp tục lừa người dùng. | Tìm theo IOC trên toàn tenant và quarantine chiến dịch. |
-| Coi mọi lần click là đã chiếm tài khoản | Gây gián đoạn và giảm độ tin cậy của quy trình. | Phân loại theo hành động, evidence và risk. |
-| Bỏ qua OAuth consent | App bên thứ ba vẫn có thể truy cập API/dữ liệu. | Revoke grant/token và kiểm tra app/service principal. |
-| Không kiểm tra factor mới | Attacker giữ đường truy cập sau khi password đổi. | Rà soát enrollment, recovery method và authenticator. |
-| Không kiểm tra mailbox rule/forwarding | Attacker tiếp tục đọc hoặc chuyển tiếp email. | Kiểm tra persistence và quyền mailbox. |
-| Dùng thiết bị nghi nhiễm để đổi password | Credential mới có thể bị đánh cắp ngay. | Khôi phục từ thiết bị sạch đã xác minh. |
-| Không bảo toàn email/log gốc | Mất khả năng dựng timeline và phạm vi. | Thu thập evidence theo quy trình trước khi dọn dẹp. |
-| Gửi OTP/recovery code cho IT | Tạo thêm nơi lộ bí mật và mở đường social engineering. | Nhân viên không bao giờ cần biết secret người dùng. |
-| Thu hồi diện rộng không đánh giá tác động | Có thể làm gián đoạn hệ thống và workload quan trọng. | Scope theo principal/resource, incident approval và kế hoạch khôi phục. |
-| Đóng incident sau khi login lại được | Persistence hoặc dữ liệu đã bị truy cập chưa được điều tra. | Kiểm tra grant, session, factor, mailbox, endpoint và API activity. |
-| Không theo dõi sau recovery | Attacker có thể đăng nhập lại hoặc tái enrollment. | Giám sát tăng cường và xác nhận trạng thái an toàn. |
+| Only changing the password | Issued sessions/tokens may remain active. | Revoke sessions/refresh tokens and address access tokens per architecture. |
+| Only deleting phishing email from reporter's inbox | Remaining copies keep deceiving other users. | Hunt by IOCs tenant-wide and quarantine the campaign. |
+| Treating every click as account compromise | Causes disruption and erodes trust in process. | Triage by actions taken, evidence, and risk. |
+| Ignoring OAuth consent | Third-party apps retain API/data access. | Revoke grants/tokens and inspect apps/service principals. |
+| Not checking new factors | Attacker keeps access after password changes. | Audit enrollments, recovery methods, and authenticators. |
+| Not checking mailbox rules/forwarding | Attacker continues reading or forwarding email. | Inspect persistence and mailbox permissions. |
+| Using suspected infected device to change password | New credentials may be stolen immediately. | Recover from a verified clean device. |
+| Not preserving original emails/logs | Loses ability to reconstruct timeline and scope. | Collect evidence per workflow prior to cleanup. |
+| Sending OTPs/recovery codes to IT | Creates extra secret exposure and invites social engineering. | Staff never need to know user secrets. |
+| Broad revocation without impact assessment | Can disrupt critical systems and workloads. | Scope by principal/resource with incident approval and recovery plans. |
+| Closing incident once user can log in again | Persistence or accessed data remains uninvestigated. | Audit grants, sessions, factors, mailboxes, endpoints, and API activity. |
+| Skipping post-recovery monitoring | Attacker may re-login or re-enroll. | Maintain heightened monitoring and confirm safe state. |
 
-## 19. Checklist phishing response
+## 19. Phishing Response Checklist
 
-Khi xử lý một báo cáo phishing, hãy kiểm tra:
+When handling a phishing report, verify:
 
-1. Đã xác minh người báo cáo qua kênh liên lạc tin cậy chưa?
-2. Người dùng đã nhận email, mở link, nhập password/OTP/recovery code, chấp thuận push/OAuth hay chạy tệp?
-3. Email gốc, header, URL, message ID, attachment metadata và timestamp đã được bảo toàn chưa?
-4. Có đăng nhập lạ, session/token mới, MFA event hoặc factor enrollment không nhận diện không?
-5. Session, refresh token, OAuth grant và credential bị ảnh hưởng đã được revoke theo policy chưa?
-6. Access token tự chứa còn hiệu lực tới khi nào và resource server có hỗ trợ revoke/introspection không?
-7. Recovery email/phone, recovery code, passkey, TOTP và security key có bị thay đổi không?
-8. Có mailbox rule, forwarding, delegate, OAuth app, API key hoặc service principal lạ không?
-9. Thiết bị có tải/chạy tệp, cài extension/profile/certificate hoặc có EDR alert không?
-10. Có tìm và quarantine các bản sao phishing trên toàn tổ chức chưa?
-11. Password/factor mới có được tạo từ thiết bị và kênh tin cậy không?
-12. Có xác minh lại account status, session, grant và authorization sau recovery không?
-13. Bằng chứng có được lưu với quyền truy cập, nguồn và retention phù hợp không?
-14. Người dùng và owner hệ thống đã nhận thông báo qua kênh chính thức chưa?
-15. Có giám sát tăng cường, người chịu trách nhiệm và tiêu chí đóng incident rõ ràng không?
+1. Was the reporter verified via a trusted communication channel?
+2. Did the user receive the email, open the link, enter password/OTP/recovery code, approve push/OAuth, or run a file?
+3. Were the original email, headers, URL, message ID, attachment metadata, and timestamps preserved?
+4. Are there unfamiliar logins, new sessions/tokens, MFA events, or unrecognized factor enrollments?
+5. Have affected sessions, refresh tokens, OAuth grants, and credentials been revoked per policy?
+6. How long do self-contained access tokens remain valid, and do resource servers support revocation/introspection?
+7. Were recovery email/phone, recovery codes, passkeys, TOTP, or security keys modified?
+8. Are there unfamiliar mailbox rules, forwarding, delegates, OAuth apps, API keys, or service principals?
+9. Did the device download/run files, install extensions/profiles/certificates, or trigger EDR alerts?
+10. Have phishing copies been hunted and quarantined organization-wide?
+11. Were new passwords/factors created from a trusted device and channel?
+12. Were account status, sessions, grants, and authorizations re-verified post-recovery?
+13. Is evidence stored with proper access controls, provenance, and retention?
+14. Have affected users and system owners been notified via official channels?
+15. Are heightened monitoring, assigned ownership, and clear incident closure criteria in place?
 
-**Kết luận:** Phishing response phải bắt đầu bằng việc xác định người dùng đã tương tác ở mức nào, sau đó khoanh vùng credential, session, token, OAuth grant, authenticator và thiết bị có thể bị ảnh hưởng. Đổi password chỉ là một phần của containment; cần revoke phiên/quyền đã cấp, tìm persistence, bảo toàn bằng chứng và khôi phục từ thiết bị tin cậy. Chỉ đóng incident khi đã kiểm tra phạm vi, xác nhận các đường truy cập bị lạm dụng đã được xử lý và có giám sát sau khôi phục.
+**Conclusion:** Phishing response must begin by determining how deeply the user interacted, then containing potentially affected credentials, sessions, tokens, OAuth grants, authenticators, and devices. Changing the password is only one part of containment; issued sessions/permissions must be revoked, persistence hunted, evidence preserved, and recovery performed from trusted devices. Close the incident only after scoping impact, verifying all abused access paths are remediated, and establishing post-recovery monitoring.

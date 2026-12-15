@@ -1,10 +1,10 @@
-# Kiểm tra nonce
+# Checking the Nonce
 
-## 1. Vì sao xác minh chữ ký HMAC vẫn cần kiểm tra nonce?
+## 1. Why Does Verifying an HMAC Signature Still Require Checking a Nonce?
 
-Một HTTP request được ký bằng HMAC chứng minh — với điều kiện secret được bảo vệ và giao thức được thực thi đúng — rằng bên tạo chữ ký có secret hợp lệ và **những byte nằm trong hợp đồng ký** không bị thay đổi. Tuy nhiên, nếu kẻ tấn công **sao chép nguyên request đã ký**, HMAC vẫn đúng: attacker không cần biết secret để gửi lại cùng message và tag.
+An HTTP request signed with HMAC proves—assuming the secret is protected and the protocol is properly implemented—that the signing party held the valid secret and **the bytes covered by the signing contract** were not altered. However, if an attacker **copies the signed request verbatim**, the HMAC still verifies: the attacker needs no secret to resend the exact same message and tag.
 
-Ví dụ giao dịch thanh toán:
+Example payment transaction:
 
 ```http
 POST /v1/payments?merchantId=m-42 HTTP/1.1
@@ -19,112 +19,112 @@ X-Signature: <base64-hmac-sha256>
 {"orderId":"O-42","amount":250000,"currency":"VND"}
 ```
 
-Các trường trên chỉ là **dữ liệu kiểm thử**. Timestamp cố định, nonce toàn chữ `A` và placeholder chữ ký không dùng cho production.
+The fields above are **test data only**. The fixed timestamp, all-`A` nonce, and signature placeholder are not for production use.
 
-Nếu client ký request một lần và server nhận nó hai lần, lần thứ hai có thể có **cùng HMAC hợp lệ**. Kiểm timestamp chỉ giới hạn khoảng thời gian được chấp nhận; nó **không phân biệt lần đầu với lần phát lại bên trong cửa sổ ấy**.
+If a client signs a request once and the server receives it twice, the second delivery can carry the **exact same valid HMAC**. Checking the timestamp only bounds the acceptance interval; it **cannot distinguish the first delivery from a replay inside that window**.
 
-**Nonce** (*number used once*) giải quyết phần “đã thấy request này chưa”: sender gửi một giá trị mới trong mỗi lần ký, đưa nó vào canonical request, còn verifier **ghi nhận nguyên tử giá trị đã chấp nhận**. Một nonce đã ghi được coi là đã sử dụng; request tiếp theo lặp nonce trong phạm vi kiểm soát bị từ chối.
+A **nonce** (*number used once*) solves "have we seen this request already?": the sender supplies a fresh value on every signing attempt, includes it in the canonical request, and the verifier **atomically records accepted values**. Once recorded, a nonce is spent; subsequent requests repeating that nonce within the control scope are rejected.
 
-Bài **“Kiểm tra nonce”** thuộc chương **Xác minh request** của mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Mô-đun hướng tới thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bao gồm phương thức, URI, headers hoặc body theo hợp đồng; người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+The lesson **"Checking the Nonce"** belongs to the **Verifying Requests** chapter of the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module. The module targets designing HTTP request authentication using HMAC with a shared secret and a canonical request covering method, URI, headers, or body per contract; learners practice signature verification, replay protection via timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing authentication from authorization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nonce phải **được ký** và được kiểm tra **sau khi HMAC hợp lệ**.
-- Thiết kế format, cách tạo và kiểm tra nonce bằng Java 17.
-- Sử dụng **atomic insert-if-absent** với TTL phù hợp trên một replay store dùng chung.
-- Xử lý retry, concurrency, multiple nodes, key rotation, proxy/gateway và failure của kho nonce.
-- Xây dựng test vector, concurrency tests, security regression và phân biệt anti-replay với authorization/idempotency.
+- Explain why the nonce must **be signed** and checked **after HMAC verification succeeds**.
+- Design nonce formatting, generation, and validation in Java 17.
+- Use **atomic insert-if-absent** with an appropriate TTL on a shared replay store.
+- Handle retries, concurrency, multiple nodes, key rotation, proxies/gateways, and nonce store outages.
+- Build test vectors, concurrency tests, security regressions, and distinguish anti-replay from authorization/idempotency.
 
-## 2. Phân biệt nonce, timestamp, HMAC và idempotency key
+## 2. Distinguishing Nonce, Timestamp, HMAC, and Idempotency Key
 
-| Cơ chế | Chức năng | Không giải quyết được điều gì? |
+| Mechanism | Purpose | What Can It Not Solve? |
 | --- | --- | --- |
-| **HMAC** | Xác thực bên nắm secret; kiểm tra toàn vẹn dữ liệu **đã ký** | Không nhớ request đã được nhận lần nào |
-| **Timestamp** | Giới hạn khoảng thời gian chữ ký được chấp nhận | Không chặn request được phát lại trong cửa sổ hợp lệ |
-| **Nonce** | Định danh một lần gửi; phát hiện lần dùng lại khi server có lưu trạng thái | Không bảo đảm thao tác nghiệp vụ được thực hiện đúng một lần |
-| **Idempotency key** | Gom các lần thử hợp lệ thành **cùng ý định nghiệp vụ** | Không thay thế HMAC hay xác thực |
-| **Authorization** | Kiểm tra principal được phép hành động trên tài nguyên nào | Không thay thế chữ ký và chống replay |
+| **HMAC** | Authenticates holder of secret; verifies integrity of **signed** data | Does not remember whether the request was already received |
+| **Timestamp** | Bounds the time window during which a signature is accepted | Does not block requests replayed inside the valid window |
+| **Nonce** | Identifies a single transmission; detects reuse via stateful server tracking | Does not guarantee a business operation runs only once |
+| **Idempotency key** | Groups valid attempts into the **same business intent** | Does not replace HMAC or authentication |
+| **Authorization** | Checks which actions a principal may perform on which resources | Does not replace signatures or replay protection |
 
-Xét ba request:
+Consider three requests:
 
 ```text
-Gửi lần đầu:
+First submission:
   Timestamp = T1
   Nonce     = N1
   Signature = HMAC(secret, canonical(T1, N1, ...))
   Idempotency-Key = PAYMENT-O42
 
-Kẻ tấn công phát lại:
+Attacker replay:
   Timestamp = T1
   Nonce     = N1
-  Signature = cùng chữ ký cũ
+  Signature = exact same old signature
   Idempotency-Key = PAYMENT-O42
 
-Client retry hợp lệ:
+Legitimate client retry:
   Timestamp = T2
   Nonce     = N2
   Signature = HMAC(secret, canonical(T2, N2, ...))
   Idempotency-Key = PAYMENT-O42
 ```
 
-**Lần phát lại** có thể vẫn vượt qua timestamp và HMAC, nhưng nonce `N1` đã tồn tại trong replay store, nên bị chặn. **Lần retry hợp lệ** sử dụng nonce `N2` mới; sau khi qua anti-replay, business layer dùng idempotency key `PAYMENT-O42` để không tạo thanh toán trùng.
+The **replay** would pass timestamp and HMAC, yet nonce `N1` already exists in the replay store and is blocked. The **legitimate retry** uses a fresh nonce `N2`; after passing anti-replay, the business layer uses idempotency key `PAYMENT-O42` to avoid creating a duplicate payment.
 
-Điểm cần thiết kế cẩn thận: **một nonce đã được reserve không tự “được hoàn lại” khi nghiệp vụ thất bại**. Retry phải có nonce và chữ ký mới. Lần gửi lại có thể bị anti-replay từ chối ngay cả khi business chưa chạy, vì server không thể suy từ request cũ rằng kết quả trước đó an toàn để thực hiện lại.
+One point requiring careful design: **a reserved nonce is never "refunded" when business logic fails**. Retries must carry a fresh nonce and signature. Resending the old attempt may be rejected by anti-replay even if business logic never ran, because the server cannot safely infer from an old request that re-executing it is benign.
 
-## 3. Nonce cần có những thuộc tính nào?
+## 3. What Properties Must a Nonce Have?
 
-Một nonce trong hệ thống HMAC server-to-server nên có:
+A nonce in a server-to-server HMAC system should be:
 
-1. **Mới cho mỗi lần ký request**: không cố ý tái sử dụng giữa các endpoint hoặc request khác nhau của cùng client.
-2. **Xác suất trùng rất thấp**: đủ không gian giá trị và nguồn ngẫu nhiên mật mã.
-3. **Format chính xác**: client và server nhất trí encoding, độ dài và case.
-4. **Được ràng buộc với HMAC**: nonce là dữ liệu ký; không được sửa nonce trong một request cũ mà giữ signature.
-5. **Phạm vi chống trùng rõ ràng**: thường theo **authenticated principal/client**, không chỉ theo key ID.
-6. **Kho giữ trạng thái dùng chung đủ nhất quán**: nhiều node cùng nhận một nonce không được cùng chấp nhận nó.
-7. **Thời gian lưu đủ dài**: nonce không được biến mất khi timestamp tương ứng còn có thể được chấp nhận.
+1. **Fresh per signing attempt:** never intentionally reused across endpoints or distinct requests from the same client.
+2. **Negligible collision probability:** sufficiently large value space and cryptographic randomness source.
+3. **Exact format:** client and server agree on encoding, length, and casing.
+4. **Bound to HMAC:** the nonce is signed data; altering a nonce on an old request must invalidate the signature.
+5. **Clear anti-replay scope:** typically scoped by **authenticated principal/client**, not merely by key ID.
+6. **Consistent shared state store:** multiple nodes receiving the same nonce concurrently must never all accept it.
+7. **Sufficient retention duration:** the nonce must not vanish while its corresponding timestamp could still be accepted.
 
-Nonce **không nhất thiết cần bí mật**: nó được gửi qua request header, và server có thể quan sát nó. Khó đoán và khó trùng vẫn có lợi, nhưng **nguồn xác thực thực sự là HMAC**; không được dùng một nonce ngẫu nhiên làm bằng chứng sở hữu secret.
+Nonces **do not need to be secret**: they travel in request headers and are observable. Unpredictability and collision resistance remain beneficial, yet **the real proof of authenticity is the HMAC**; never treat a random nonce as proof of secret possession.
 
-### 3.1. Nên dùng bao nhiêu bit?
+### 3.1. How Many Bits Should Be Used?
 
-Trong hợp đồng minh họa, sender tạo **16 byte từ CSPRNG**, tức **128 bit ngẫu nhiên**, rồi mã hóa bằng **Base64URL không padding**:
+In the illustrative contract, the sender generates **16 bytes from a CSPRNG**—i.e., **128 random bits**—and encodes them using **unpadded Base64URL**:
 
 ```text
-16 bytes ngẫu nhiên
+16 random bytes
         |
         v
 Base64URL without padding
         |
         v
-22 ký tự ASCII
+22 ASCII characters
 ```
 
-Không gian 128 bit làm xác suất trùng ngẫu nhiên rất thấp với số lượng request thực tế của phần lớn API. Xác suất trùng theo hiệu ứng *birthday bound* tăng theo bình phương số nonce đã tạo, nên cần tính toán theo tải thực tế nếu hệ thống có quy mô đặc biệt lớn. **Không thể thay yêu cầu atomic replay store** chỉ bằng “128 bit gần như không trùng”: nonce có thể bị **cố ý phát lại y nguyên**.
+A 128-bit space keeps accidental collision probability negligible for practical API volumes. Under the *birthday bound*, collision probability grows with the square of generated nonces, so evaluate actual load for ultra-high-scale systems. **Never substitute "128 bits rarely collide" for an atomic replay store**: an attacker can **intentionally replay the exact same nonce verbatim**.
 
-Không tạo nonce bằng cách chỉ lấy `System.currentTimeMillis()`, một biến đếm cục bộ dễ reset, `Math.random()` hoặc chuỗi cố định. Timestamp và nonce là **hai trường độc lập**.
+Never generate nonces solely from `System.currentTimeMillis()`, an easily reset local counter, `Math.random()`, or a fixed string. Timestamp and nonce are **two independent fields**.
 
-### 3.2. Tránh tự ghép nhiều thành phần không cần thiết
+### 3.2. Avoid Ad-Hoc Multi-Part Concatenation
 
-Một thiết kế như `nonce = timestamp + ":" + clientId` có thể trùng khi hai request được ký trong cùng thời điểm, lại làm lộ quy tắc sinh và không giải quyết concurrency. Có thể kết hợp một bộ đếm bền vững với giá trị ngẫu nhiên trong một giao thức riêng, nhưng cần thiết kế và kiểm thử **phạm vi duy nhất**. Với ví dụ Java, 16 byte `SecureRandom` là lựa chọn đơn giản, dễ tích hợp.
+A design like `nonce = timestamp + ":" + clientId` can collide when two requests are signed within the same timestamp unit, exposes generation patterns, and fails under concurrency. A persistent counter combined with randomness can work in a custom protocol, provided **uniqueness scope** is explicitly designed and tested. In Java examples, 16 `SecureRandom` bytes is simple and easy to integrate.
 
-## 4. Quy định format nonce chính tắc
+## 4. Defining the Canonical Nonce Format
 
-Hợp đồng **HMAC-SHA256-V1** trong bài chọn:
+The **HMAC-SHA256-V1** contract in this lesson selects:
 
-| Thuộc tính | Quy tắc |
+| Property | Rule |
 | --- | --- |
-| Raw nonce | Chính xác **16 byte** do CSPRNG tạo |
-| Header | `X-Nonce`, đúng **một** giá trị |
-| Encoding | Base64URL, **không padding** |
-| Độ dài | Chính xác **22 ký tự ASCII** |
+| Raw nonce | Exactly **16 bytes** generated by a CSPRNG |
+| Header | `X-Nonce`, exactly **one** value |
+| Encoding | Base64URL, **no padding** |
+| Length | Exactly **22 ASCII characters** |
 | Alphabet | `A-Z a-z 0-9 - _` |
-| Dấu `=` | **Không có** |
-| Newline/tab/space | Không được phép |
-| Canonical form | Decode thành 16 byte, encode lại URL no-padding phải **bằng hệt** chuỗi nhận |
-| Ràng buộc chữ ký | Dòng `x-nonce:<nonce>` nằm trong canonical request |
-| Replay scope | Theo **principal đã xác thực**, không theo header chưa xác thực tùy ý |
+| `=` characters | **None** |
+| Newline/tab/space | Disallowed |
+| Canonical form | Decoding to 16 bytes and re-encoding unpadded URL must **match identically** |
+| Signature binding | Line `x-nonce:<nonce>` sits inside the canonical request |
+| Replay scope | Scoped by **authenticated principal**, not arbitrary unverified headers |
 
-Ví dụ nonce của **16 byte toàn số 0**:
+Example nonce of **16 zero bytes**:
 
 ```text
 Raw bytes (hex):
@@ -134,48 +134,48 @@ Base64URL no-padding:
 AAAAAAAAAAAAAAAAAAAAAA
 ```
 
-Đây chỉ là **test vector về encoding**, **không phải nonce tốt cho production**. Không sử dụng chuỗi toàn `A` để ký request thật.
+This is an **encoding test vector only**, **not a good production nonce**. Never use an all-`A` string to sign real requests.
 
-### 4.1. Vì sao cần kiểm tra encoding chính tắc?
+### 4.1. Why Check Canonical Encoding?
 
-Một số decoder Base64 có thể chấp nhận những chuỗi không được canonical hóa, chẳng hạn giá trị với *pad bits* không chuẩn hoặc thiếu/thừa padding trong một số chế độ. Hai chuỗi khác nhau có thể tạo cùng byte sau decode, trong khi tầng lưu nonce theo text và tầng khác lại lưu theo byte.
+Some Base64 decoders accept non-canonical strings—for instance, values with non-canonical *pad bits* or missing/extra padding under permissive modes. Two distinct strings could decode to identical bytes, while one layer keys the nonce store by text and another by bytes.
 
-Để tránh mâu thuẫn:
+To prevent mismatches:
 
-1. Kiểm tra **đúng 22 ký tự** và alphabet Base64URL.
-2. Decode thành raw bytes; yêu cầu **đúng 16 byte**.
-3. Encode lại bằng `Base64.getUrlEncoder().withoutPadding()`.
-4. So kết quả encode lại với chuỗi nhận vào.
-5. Từ chối input không chính tắc **trước khi HMAC và replay store**.
+1. Check **exact 22-character length** and Base64URL alphabet.
+2. Decode to raw bytes; require **exact 16 bytes**.
+3. Re-encode using `Base64.getUrlEncoder().withoutPadding()`.
+4. Compare the re-encoded string against the input string.
+5. Reject non-canonical input **before HMAC and replay store**.
 
-Không tự “sửa” chuỗi nonce bằng `trim`, `replace`, thêm dấu `=` hoặc chuyển sang Basic Base64 khi giao thức đã chọn URL no-padding.
+Never "fix" a nonce string using `trim`, `replace`, appending `=`, or switching to Basic Base64 when the protocol chose unpadded Base64URL.
 
-### 4.2. Header trùng là lỗi input
+### 4.2. Duplicate Headers Are an Input Error
 
-Ví dụ:
+Example:
 
 ```http
 X-Nonce: AAAAAAAAAAAAAAAAAAAAAA
 x-nonce: BBBBBBBBBBBBBBBBBBBBBB
 ```
 
-Hai header có cùng tên HTTP theo quy tắc **case-insensitive**. Nếu gateway lấy giá trị đầu, verifier lấy giá trị cuối hoặc một thư viện gộp chúng, các tầng sẽ không thống nhất request nào được xác thực.
+Both headers share the same HTTP field name under **case-insensitivity**. If a gateway takes the first value, the verifier takes the last, or a library merges them, layers will disagree on which request is being verified.
 
-Hợp đồng mẫu yêu cầu **chính xác một header nonce**. Ứng dụng cần từ chối duplicate ở ranh giới còn thấy đủ dữ liệu; nếu HTTP framework đã gộp trước khi ứng dụng đọc, cấu hình gateway/HTTP server chống duplicate tại ingress.
+The sample contract requires **exactly one nonce header**. The application must reject duplicates at a boundary where raw occurrences remain visible; if the HTTP framework merges headers before the app reads them, configure the gateway/HTTP server to block duplicates at ingress.
 
-## 5. Nonce phải xuất hiện trong canonical request được ký
+## 5. Nonce Must Appear in the Signed Canonical Request
 
-Một lỗi thiết kế nguy hiểm là chỉ kiểm tra nonce trong header nhưng **không đưa nonce vào dữ liệu HMAC**.
+A dangerous design flaw is checking a nonce header **without including the nonce in the HMAC input**.
 
-Giả sử request được ký bằng:
+Suppose a request is signed with:
 
 ```text
 HMAC(secret, method || path || timestamp || bodyHash)
 ```
 
-Attacker sao chép request cũ rồi chỉ đổi `X-Nonce` thành giá trị khác. Vì chữ ký **không phụ thuộc nonce**, HMAC vẫn khớp và replay store có thể xem đó là một request chưa từng gặp.
+An attacker copies an old request and simply swaps `X-Nonce` to another value. Since the signature **does not depend on the nonce**, the HMAC still matches and the replay store treats it as an unseen request.
 
-Đúng hơn:
+Better:
 
 ```text
 canonical = version
@@ -188,11 +188,11 @@ canonical = version
 signature = HMAC-SHA-256(secret, UTF8(canonical))
 ```
 
-**Nonce cần được ký ở phía sender, rồi server dùng chính nonce nhận được để dựng canonical request**. Không để server tự sinh nonce khác khi xác minh. Không để nonce nằm trong `X-Signature` cùng một biểu diễn tự do mà hợp đồng không chỉ định cách parse.
+**The nonce must be signed by the sender, and the server uses that exact received nonce to build the canonical request.** Never let the server generate a different nonce during verification. Never embed the nonce in `X-Signature` with an ad-hoc format lacking an explicit parsing specification.
 
-### 5.1. Test vector HMAC có nonce
+### 5.1. HMAC Test Vector with Nonce
 
-Để có dữ liệu tự kiểm, xét một request mẫu cố định:
+For self-verification, examine a fixed sample request:
 
 ```http
 POST /v1/payments?merchantId=m-42 HTTP/1.1
@@ -206,13 +206,13 @@ X-Signature: <signature-from-vector>
 {"orderId":"O-42","amount":250000,"currency":"VND"}
 ```
 
-Body **đúng 51 byte UTF-8**, không có LF cuối. `SHA-256(bodyBytes)` ở dạng hex lowercase:
+The body is **exactly 51 UTF-8 bytes**, with no trailing LF. `SHA-256(bodyBytes)` in lowercase hex:
 
 ```text
 ea646bb8b1903a83256034142a633e90ffad35b3a40bb4c5f0e8f1eb4f4f27f9
 ```
 
-Canonical request gồm **10 dòng**, nối bằng **LF**, **không có LF cuối**:
+Canonical request consisting of **10 lines**, joined by **LF**, **no trailing LF**:
 
 ```text
 HMAC-SHA256-V1
@@ -227,23 +227,23 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 ea646bb8b1903a83256034142a633e90ffad35b3a40bb4c5f0e8f1eb4f4f27f9
 ```
 
-Secret **chỉ dành cho thử nghiệm**, gồm 32 byte ASCII:
+**Test-only** secret, 32 ASCII bytes:
 
 ```text
 0123456789abcdef0123456789abcdef
 ```
 
-HMAC-SHA-256 đầy đủ **32 byte**, Base64 Basic có padding:
+Full **32-byte** HMAC-SHA-256, standard padded Base64:
 
 ```text
 GMGNFyHLvQHRH53KE9+jTILR1qc0HauQJiX06bXm1n0=
 ```
 
-**Lưu ý quan trọng:** test vector này có nonce/timestamp cố định và secret công khai, nên **không dùng làm request thật**. Nó dành để so byte canonical, HMAC, cách encode. Để kiểm anti-replay, cần cố định **đồng hồ server bằng `Clock.fixed(...)`** và dùng một replay store giả có tính nguyên tử trong test.
+**Important note:** this test vector has a fixed nonce/timestamp and a public secret, so **never use it as a live request**. It is meant for checking canonical bytes, HMAC, and encoding. To test anti-replay, pin the **server clock with `Clock.fixed(...)`** and use an atomic mock replay store in tests.
 
-### 5.2. Nếu chỉ đổi nonce thì sao?
+### 5.2. What If Only the Nonce Changes?
 
-Giữ nguyên method, path, query, timestamp, body và secret nhưng đổi `x-nonce`:
+Keep method, path, query, timestamp, body, and secret unchanged while changing `x-nonce`:
 
 ```text
 x-nonce:AAAAAAAAAAAAAAAAAAAAAA
@@ -252,62 +252,62 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 x-nonce:AAAAAAAAAAAAAAAAAAAAAQ
 ```
 
-Canonical request **khác byte**. Một request dùng nonce mới phải tính **HMAC mới**. Chỉ thay header nonce và tái sử dụng `X-Signature` cũ sẽ thất bại ở bước xác minh HMAC **trước khi vào replay store**.
+The canonical request **differs byte-for-byte**. A request with a new nonce requires computing a **new HMAC**. Merely altering the nonce header while reusing the old `X-Signature` will fail at HMAC verification **before ever reaching the replay store**.
 
-## 6. Thứ tự xác minh: HMAC trước khi ghi nonce
+## 6. Verification Order: HMAC Before Recording the Nonce
 
-Không nên kiểm replay bằng cách “đọc nonce, lưu nonce, rồi mới kiểm chữ ký”. Điều này mở đường cho attacker không biết secret gửi input giả và **chiếm nonce** của một client, khiến request hợp lệ bị từ chối.
+Never check replay by "read nonce, store nonce, then check signature". That lets an attacker without the secret send forged inputs and **occupy a client's nonces**, causing legitimate requests to fail.
 
-Luồng khuyến nghị:
+Recommended flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Giới hạn kích thước, kiểm headers và nonce format]
-    B --> C[Kiểm timestamp trong cửa sổ]
-    C --> D[Tra secret ứng viên theo clientId/keyId]
-    D --> E[Dựng canonical request từ dữ liệu thực nhận]
-    E --> F[Tính HMAC và kiểm tra raw tag]
-    F --> G{HMAC hợp lệ?}
-    G -- Không --> X[Từ chối]
-    G -- Có --> H[Lấy authenticated principal]
-    H --> I[Atomic insert-if-absent nonce vào replay store]
-    I --> J{Reserve thành công?}
-    J -- Không --> Y[Từ chối replay hoặc lỗi store]
-    J -- Có --> K[Authorization trên tài nguyên]
-    K --> L[Idempotency và xử lý nghiệp vụ]
+    A[Receive HTTP request] --> B[Size limits, validate headers and nonce format]
+    B --> C[Check timestamp within window]
+    C --> D[Look up candidate secret by clientId/keyId]
+    D --> E[Build canonical request from actual received data]
+    E --> F[Compute HMAC and check raw tag]
+    F --> G{HMAC valid?}
+    G -- No --> X[Reject]
+    G -- Yes --> H[Obtain authenticated principal]
+    H --> I[Atomic insert-if-absent nonce into replay store]
+    I --> J{Reserve succeeded?}
+    J -- No --> Y[Reject replay or store error]
+    J -- Yes --> K[Authorization on resource]
+    K --> L[Idempotency and business execution]
 ```
 
-Một số kiểm tra **format** và **timestamp** có thể làm trước HMAC để giảm tải, nhưng **không được coi client ID/key ID là principal đáng tin hoặc ghi nonce trước khi HMAC khớp**. Tầng nhận request cần chống các trường hợp input mơ hồ, ví dụ nhiều `X-Nonce` hoặc hai `X-Timestamp`.
+Some **format** and **timestamp** checks can precede HMAC to shed load, yet **never treat client ID/key ID as a trusted principal or record the nonce before the HMAC matches**. The ingress layer must block ambiguous inputs like multiple `X-Nonce` or two `X-Timestamp` headers.
 
-**Một nonce được chấp nhận** nghĩa là server đã xác thực HMAC và thao tác reserve nguyên tử thành công, **không đồng nghĩa** giao dịch nghiệp vụ đã thành công. Với thanh toán, xử lý retry và idempotency phải giải quyết sự khác biệt này.
+**An accepted nonce** means the server verified HMAC and atomically reserved the nonce—it **does not mean** the business transaction succeeded. For payments, retries and idempotency must handle that distinction.
 
-### 6.1. Có nên kiểm authorization trước khi reserve nonce?
+### 6.1. Should Authorization Run Before Reserving the Nonce?
 
-Với một yêu cầu có HMAC hợp lệ, hệ thống có thể kiểm một số **chính sách thuần túy** trước khi reserve để tránh lưu nonce cho request không được phép. Tuy nhiên, phải có **thứ tự nhất quán** và không để bất kỳ tác dụng phụ nào xảy ra trước bước chống replay. Trong hợp đồng minh họa, ta chọn:
+For a valid-HMAC request, a system might evaluate certain **pure policy checks** before reserving to avoid storing nonces for unauthorized requests. However, **consistent ordering** is essential, and zero side effects may occur prior to anti-replay. In the illustrative contract, we choose:
 
 ```text
-HMAC hợp lệ -> reserve nonce nguyên tử -> authorization -> nghiệp vụ
+Valid HMAC -> atomic nonce reserve -> authorization -> business logic
 ```
 
-Ưu điểm là cùng một request đã ký không thể được thử lại nhiều lần chỉ vì bước authorization thay đổi. Nhược điểm là nonce cũng bị tiêu thụ khi authorization thất bại. Đây là **lựa chọn policy**, không phải bảo đảm giao thức HTTP bắt buộc mọi hệ thống dùng cùng thứ tự.
+The advantage is that the exact same signed request cannot be retried repeatedly just because authorization rules change. The trade-off is that the nonce is also spent when authorization fails. This is a **policy choice**, not an HTTP protocol mandate requiring every system to use the same order.
 
-## 7. Replay store và khóa chống trùng phải được thiết kế như thế nào?
+## 7. How Must the Replay Store and Anti-Duplicate Key Be Designed?
 
-Replay store là một cơ chế **có trạng thái**, dùng để ghi nhận nonce đã sử dụng. Một `Set` trong bộ nhớ của **một** API instance không phù hợp khi nhiều máy xử lý request song song.
+A replay store is a **stateful** mechanism tracking spent nonces. An in-memory `Set` inside **one** API instance is unsuitable when multiple machines process requests concurrently.
 
-Ví dụ yêu cầu hai instance:
+Example with two instances:
 
 ```text
-Request R có HMAC hợp lệ, nonce N
+Request R with valid HMAC, nonce N
 
                     +--> API instance A --> Replay store
 Client/attacker ----|
                     +--> API instance B --> Replay store
 
-Yêu cầu: nhiều nhất MỘT instance reserve được N.
+Requirement: at most ONE instance may reserve N.
 ```
 
-API cần một thao tác **kiểm tra + ghi** nguyên tử (*atomic insert-if-absent*). Hai bước riêng:
+The API requires an atomic **check + write** (*atomic insert-if-absent*). Two separate steps:
 
 ```text
 if (!exists(key)) {
@@ -316,11 +316,11 @@ if (!exists(key)) {
 }
 ```
 
-**không an toàn** trong môi trường đồng thời: hai thread hoặc hai node có thể cùng đọc “chưa tồn tại” rồi cùng chấp nhận.
+are **unsafe** under concurrency: two threads or two nodes can both read "not found" and both accept.
 
-### 7.1. Định nghĩa replay key
+### 7.1. Defining the Replay Key
 
-Với chính sách **nonce duy nhất trên mỗi client đã xác thực**:
+Under a **nonce unique per authenticated client** policy:
 
 ```text
 replayKey = "hmac-replay:v1:"
@@ -329,64 +329,64 @@ replayKey = "hmac-replay:v1:"
           + nonce
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `authenticatedPrincipalId` phải đến từ **key resolver sau HMAC hợp lệ**, không chỉ tin `X-Client-Id` tự khai.
-- Phải phân tách thành phần rõ ràng, chuẩn hóa ID và giới hạn độ dài để không tạo **key collisions** do ghép chuỗi mơ hồ.
-- Nếu principal ID được lưu dưới dạng chuỗi có dấu phân cách, cần encode/hash ID trước khi dùng làm store key.
-- **Không cần thêm key ID** vào replay key nếu chính sách nonce duy nhất trên mọi phiên bản secret của cùng client. Khi rotation, client có thể đổi `key-old` sang `key-new`; nonce cũ vẫn phải bị phát hiện.
-- Có thể hash một phần key trước khi lưu để giảm dữ liệu nhạy cảm trong hệ thống lưu trữ/log, nhưng phải bảo đảm mapping ổn định.
+- `authenticatedPrincipalId` must come from the **key resolver after valid HMAC**, never merely trusting a self-declared `X-Client-Id`.
+- Separate components cleanly, normalize IDs, and enforce length limits to prevent **key collisions** from ambiguous concatenation.
+- If a principal ID can contain delimiter characters, encode/hash the ID before embedding it in store keys.
+- **Do not include key ID** in the replay key if policy requires nonce uniqueness across all secret versions of the same client. During rotation, a client switching from `key-old` to `key-new` must still have old nonces caught.
+- Parts of the key may be hashed before storage to reduce sensitive data in stores/logs, provided the mapping remains deterministic.
 
-**Không phải lúc nào cũng nên dùng nonce toàn hệ thống**. Hai client độc lập có thể vô tình sinh cùng nonce; scope theo principal cho phép chúng hoạt động mà không cản nhau.
+**System-wide global nonces are not always desirable.** Two independent clients might rarely generate colliding nonces; scoping by principal lets them operate without interfering with each other.
 
-### 7.2. Redis có thể cung cấp primitive gì?
+### 7.2. What Primitive Can Redis Provide?
 
-Một mẫu nguyên tử khi dùng Redis là:
+An atomic pattern when using Redis is:
 
 ```redis
 SET hmac-replay:v1:client-42:AAAAAAAAAAAAAAAAAAAAAA 1 NX EX 420
 ```
 
-Diễn giải:
+Explanation:
 
-- `NX`: chỉ ghi nếu key **chưa có**.
-- `EX 420`: tự hết hạn sau **420 giây**; đây là ví dụ cần điều chỉnh theo timestamp policy.
-- Kết quả ghi thành công: lần đầu reserve nonce.
-- Không ghi được vì key đã tồn tại: request dùng lại nonce và bị từ chối.
+- `NX`: write only if the key **does not exist**.
+- `EX 420`: auto-expire after **420 seconds**; this is an example that must match your timestamp policy.
+- Write succeeds: first reservation of the nonce.
+- Write fails because key exists: request reused a nonce and is rejected.
 
-**Cảnh báo vận hành:** một câu lệnh Redis nguyên tử trên một primary **không tự bảo đảm không mất replay records trong mọi trường hợp replication/failover**. Hệ thống nhiều vùng, replica bất đồng bộ hoặc backup/restore có thể khiến nonce đã ghi biến mất. Đối với API nhạy cảm, phải đánh giá tính nhất quán, durability, chiến lược failover, khả năng chịu partition và SLA của kho nonce.
+**Operational warning:** an atomic Redis command on one primary **does not automatically prevent replay record loss across all replication/failover events**. Multi-region deployments, asynchronous replicas, or backup/restores can lose recently written nonces. For sensitive APIs, evaluate consistency, durability, failover strategy, partition tolerance, and replay store SLAs.
 
-Nếu replay store timeout hoặc unavailable, không tự động chuyển sang chế độ **“cho qua vì HMAC đã đúng”**. Thường cần **fail closed** cho thao tác nhạy cảm, trả lỗi có thể retry bằng một request **ký mới**.
+If the replay store times out or is unavailable, never automatically fall back to **"let it pass because HMAC succeeded"**. Sensitive operations generally require **failing closed**, returning an error retryable with a **freshly signed** request.
 
-## 8. TTL của nonce phải bao trùm cửa sổ timestamp
+## 8. Nonce TTL Must Span the Entire Timestamp Window
 
-Nếu nonce biến mất trong khi timestamp vẫn được chấp nhận, bản sao request cũ có thể được dùng lại.
+If a nonce entry disappears while its timestamp is still accepted, an old request copy can be replayed.
 
-Giả sử chính sách thời gian:
+Suppose the time policy is:
 
 \[
 \text{serverNow} - 300 \le \text{signedTimestamp} \le \text{serverNow} + 60
 \]
 
-Tức request có thể cũ tối đa **300 giây**, hoặc có timestamp tương lai tối đa **60 giây**. Hãy xét trường hợp một request có timestamp **ở tương lai đúng 60 giây** tại thời điểm được chấp nhận:
+Meaning a request can be up to **300 seconds** old, or up to **60 seconds** in the future. Consider a request whose timestamp is **exactly 60 seconds in the future** when first accepted:
 
 ```text
-Tại lúc reserve:
-  serverNow      = 1000
+At reservation time:
+  serverNow       = 1000
   signedTimestamp = 1060
   maxFutureSkew   = 60
   maxPastAge      = 300
 
-Cùng timestamp có thể được chấp nhận đến:
+The same timestamp remains acceptable until:
   serverNow = signedTimestamp + 300 = 1360
 
-Khoảng thời gian còn lại:
-  1360 - 1000 = 360 giây
+Remaining duration:
+  1360 - 1000 = 360 seconds
 ```
 
-Nếu TTL chỉ là **300 giây tính từ lúc reserve**, nonce có thể hết hạn ở `now=1300` nhưng timestamp còn hợp lệ cho đến `1360`. Replay sau khi nonce bị xóa có thể được chấp nhận lại.
+If TTL were only **300 seconds from reservation time**, the nonce would expire at `now=1300` while the timestamp stays valid until `1360`. Replaying after nonce eviction would then succeed.
 
-Một cách thiết kế:
+A sound design:
 
 ```text
 replayDeadline = signedTimestamp + maxPastAgeSeconds
@@ -394,21 +394,21 @@ remaining      = replayDeadline - serverNow
 ttl            = max(1, remaining + consistencyAndClockMarginSeconds)
 ```
 
-Trong ví dụ đơn giản, có thể chọn TTL cố định **420 giây** = 300 past + 60 future + 60 margin. Tuy nhiên **60 giây margin chỉ là giả định vận hành**, không tự bảo đảm an toàn cho cluster có clock offset lớn hơn, time jumps hoặc độ trễ chưa được kiểm soát.
+In a simple setup, a fixed TTL of **420 seconds** = 300 past + 60 future + 60 margin can be chosen. However, **60 seconds of margin is purely an operational assumption**, not an automatic safety guarantee for clusters with larger clock offsets, time jumps, or unmeasured latencies.
 
-### 8.1. Tại sao không chỉ dùng `timestamp + window` mà bỏ qua skew giữa các node?
+### 8.1. Why Not Use `timestamp + window` While Ignoring Cross-Node Skew?
 
-Một node có thể có đồng hồ **nhanh**, node khác **chậm**. Request đầu tiên được node nhanh chấp nhận, sau đó bản sao đến node chậm, nơi timestamp có thể còn hợp lệ lâu hơn. Replay store dùng chung phải giữ nonce đến khi **không node hợp lệ nào** còn chấp nhận timestamp tương ứng.
+One node's clock may run **fast** while another runs **slow**. The first request hits the fast node and is accepted, while a replay hits the slow node where the timestamp remains valid longer. The shared replay store must retain the nonce until **no valid node** will still accept that timestamp.
 
-Cần định nghĩa **clock-skew bound thực tế**, giám sát đồng bộ NTP/clock và có margin thích hợp. Không thể chữa một hệ thống có đồng hồ tùy ý bằng cách chọn TTL cố định rồi coi luôn an toàn.
+Define a realistic **clock-skew bound**, monitor NTP/clock sync, and size margins accordingly. Choosing a fixed TTL cannot magically fix a system with unbounded clock drift.
 
-### 8.2. Không dùng độ dài nonce để suy TTL
+### 8.2. Never Derive TTL from Nonce Length
 
-Nonce 128 bit chỉ mô tả **độ lớn không gian giá trị**. Nó không quyết định bao nhiêu giây request còn hợp lệ. TTL của nonce phải được suy ra từ **timestamp acceptance policy và clock/cluster assumptions**, không phải từ việc nonce dài 16 byte hay 22 ký tự.
+A 128-bit nonce describes only **value-space size**. It has no bearing on how many seconds a request remains valid. Nonce TTL must be derived from **timestamp acceptance policy and clock/cluster assumptions**, not from a 16-byte or 22-character nonce length.
 
-## 9. Java 17: tạo và kiểm nonce Base64URL chính tắc
+## 9. Java 17: Generating and Validating Canonical Base64URL Nonces
 
-Utility sau có hai trách nhiệm rõ ràng: **tạo nonce mới** từ `SecureRandom` và **kiểm tra cú pháp/encoding chính tắc** của nonce nhận vào.
+The following utility has two clear responsibilities: **generating fresh nonces** from `SecureRandom` and **validating canonical syntax/encoding** of incoming nonces.
 
 ```java
 import java.security.SecureRandom;
@@ -450,7 +450,7 @@ public final class NonceCodecV1 {
             return false;
         }
 
-        // Phát hiện chuỗi Base64URL có pad bits không chính tắc.
+        // Detect Base64URL strings with non-canonical pad bits.
         String canonical = Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(raw);
@@ -459,29 +459,29 @@ public final class NonceCodecV1 {
 }
 ```
 
-Ví dụ sender:
+Sender example:
 
 ```java
 String nonce = NonceCodecV1.fresh();
 String timestamp = Long.toString(
         java.time.Instant.now().getEpochSecond());
 
-// Gắn cả hai vào canonical request TRƯỚC khi tạo HMAC.
+// Include both in canonical request BEFORE computing HMAC.
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `SecureRandom` dùng chung như một nguồn tạo số ngẫu nhiên mật mã; ở ứng dụng thực tế cần chú ý cấu hình CSPRNG và khả năng khởi tạo của nền tảng.
-- Không gọi `fresh()` mỗi khi xây dựng **lại** canonical request ở cùng một lần ký. Tạo nonce **một lần**, lưu trong request object và gửi đúng giá trị đã ký.
-- `isCanonical` chỉ kiểm **format**, không kiểm uniqueness hay việc nonce đã từng được dùng.
-- Nonce `AAAAAAAAAAAAAAAAAAAAAA` (16 byte zero) vẫn **hợp lệ về encoding** nhưng là **giá trị test không phù hợp production**. Không thể chứng minh entropy của client từ một chuỗi nonce đơn lẻ.
-- Một server không thể dựa vào `isCanonical` để xác thực client. HMAC phải được xác minh độc lập.
+- `SecureRandom` is shared as a cryptographic random generator; in real applications pay attention to CSPRNG configuration and platform seeding.
+- Never call `fresh()` each time you **rebuild** the canonical request during one signing attempt. Generate the nonce **once**, hold it in the request object, and send the exact signed value.
+- `isCanonical` checks **format** only, not uniqueness or whether the nonce was already spent.
+- The `AAAAAAAAAAAAAAAAAAAAAA` nonce (16 zero bytes) is **valid encoding** yet a **test value unsuitable for production**. A server cannot prove client entropy from observing a single nonce string.
+- A server cannot rely on `isCanonical` to authenticate a client. HMAC must be verified independently.
 
-## 10. Java 17: verifier xác minh HMAC rồi reserve nonce
+## 10. Java 17: Verifier Checking HMAC Before Reserving the Nonce
 
-Ví dụ dưới đây tập trung vào **vị trí kiểm nonce trong pipeline**. Để code đủ rõ, hợp đồng `HMAC-SHA256-V1` giả định **endpoint cố định** `POST /v1/payments?merchantId=m-42`, Content-Type `application/json` và các signed headers của mục 5. Một triển khai dùng nhiều route phải có **canonicalization tổng quát theo contract** và kiểm soát HTTP parsing.
+The example below focuses on **where nonce checking sits in the pipeline**. To keep the code clear, the `HMAC-SHA256-V1` contract assumes a **fixed endpoint** `POST /v1/payments?merchantId=m-42`, Content-Type `application/json`, and the signed headers from Section 5. Multi-route deployments require **generalized contract canonicalization** and HTTP parser controls.
 
-### 10.1. Mô hình request và hai interface hạ tầng
+### 10.1. Request Model and Two Infrastructure Interfaces
 
 ```java
 import java.util.Objects;
@@ -511,7 +511,7 @@ public final class ReplayContractsV1 {
         }
     }
 
-    // Key chỉ được trả về nếu đang còn hiệu lực cho đúng client.
+    // Key is returned only if currently valid for the right client.
     public record ActiveKey(String principalId, byte[] secret) {
         public ActiveKey {
             Objects.requireNonNull(principalId, "principalId");
@@ -535,8 +535,8 @@ public final class ReplayContractsV1 {
 
     @FunctionalInterface
     public interface ReplayStore {
-        // TRUE khi key chưa có và đã ghi mới nguyên tử.
-        // Store lỗi phải ném exception / từ chối, không trả TRUE.
+        // TRUE when key was absent and atomically inserted.
+        // Store errors must throw exception / reject, never return TRUE.
         boolean reserveOnce(
                 String authenticatedPrincipalId,
                 String nonce,
@@ -545,9 +545,9 @@ public final class ReplayContractsV1 {
 }
 ```
 
-**Đây là abstraction cho ứng dụng**, không phải thư viện Redis đã được cài sẵn. `KeyResolver` phải đảm bảo `principalId` thực sự gắn với client và secret còn hiệu lực; không suy principal chỉ từ `X-Client-Id` chưa được xác thực. `ReplayStore` phải triển khai atomic insert-if-absent ở kho dùng chung.
+**These are application abstractions**, not pre-built Redis bindings. `KeyResolver` must ensure `principalId` genuinely maps to the client and an active secret; never derive principal solely from an unverified `X-Client-Id`. `ReplayStore` must perform atomic insert-if-absent in shared storage.
 
-### 10.2. Logic xác minh và ghi nhận nonce
+### 10.2. Verification and Nonce Recording Logic
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -581,8 +581,8 @@ public final class HmacReplayVerifierV1 {
         Objects.requireNonNull(keys, "keys");
         Objects.requireNonNull(replay, "replay");
 
-        // HTTP adapter phải từ chối duplicate signed headers,
-        // content coding ngoài hợp đồng và body quá lớn trước đây.
+        // HTTP adapter must have already rejected duplicate signed headers,
+        // out-of-contract content coding, and oversized bodies.
         if (!"POST".equals(r.method())
                 || !"/v1/payments".equals(r.publicPath())
                 || !"merchantId=m-42".equals(r.rawQuery())
@@ -605,7 +605,7 @@ public final class HmacReplayVerifierV1 {
             return false;
         }
 
-        // clientId và keyId chỉ là input tra secret ứng viên.
+        // clientId and keyId are only inputs to look up candidate secret.
         ReplayContractsV1.ActiveKey active =
                 keys.resolveActive(r.clientId(), r.keyId());
         if (active == null) {
@@ -654,8 +654,8 @@ public final class HmacReplayVerifierV1 {
             return false;
         }
 
-        // Chỉ sau HMAC đúng mới được ghi nonce!
-        // TTL=420 là giả định ví dụ; phải kiểm với skew cluster.
+        // Record nonce ONLY after valid HMAC!
+        // TTL=420 is an illustrative assumption; validate against cluster skew.
         return replay.reserveOnce(
                 active.principalId(), r.nonce(), REPLAY_TTL_SECONDS);
     }
@@ -666,25 +666,25 @@ public final class HmacReplayVerifierV1 {
 }
 ```
 
-Đoạn code trên minh họa **logic xác minh HMAC + anti-replay**, không bao gồm việc đọc HTTP request, body buffering, authorization hoặc chuyển principal sang tầng tiếp theo. Chỉ trả `true` khi HMAC **và** lần reserve nonce đều thành công.
+The code above demonstrates **HMAC + anti-replay verification logic**, excluding HTTP request parsing, body buffering, authorization, or propagating the principal downstream. It returns `true` only when both HMAC **and** nonce reservation succeed.
 
-**Giới hạn có chủ đích:**
+**Intentional limitations:**
 
-- Endpoint và canonical path/query đang **cố định**. Không dùng class này để xác thực bất kỳ URI khác nếu chưa thiết kế lại hợp đồng.
-- `bodyBytes` phải lấy từ **raw body thực nhận**, không serialize lại JSON object.
-- Header duplicate, malformed HTTP, các quy tắc proxy và content coding phải được xử lý ở **HTTP adapter/gateway trước**.
-- Replay store phải **fail closed** khi unavailable; không bắt exception rồi coi như reserve thành công.
-- `ActiveKey` chỉ chứa secret của client/key ID **đang được chấp nhận**. Thu hồi hoặc rotation phải được key resolver cưỡng chế.
-- Sau khi `verify(...)` trả `true`, tầng gọi phải thiết lập principal được resolver xác nhận và **kiểm tra authorization**. Giá trị boolean trong ví dụ không phải một access-control decision.
-- Cửa sổ `300/60` và TTL `420` là chính sách minh họa; cần ràng buộc rõ với clock skew và failure mode thực tế của deployment.
+- Endpoint and canonical path/query are **hard-coded**. Never use this class for any other URI without redesigning the contract.
+- `bodyBytes` must come from the **actual received raw body**, never reserialized from a JSON object.
+- Duplicate headers, malformed HTTP, proxy rules, and content coding must be handled earlier by the **HTTP adapter/gateway**.
+- The replay store must **fail closed** when unavailable; never catch an exception and treat reservation as successful.
+- `ActiveKey` returns only secrets of **currently accepted** client/key IDs. Revocation or rotation must be enforced by the key resolver.
+- Once `verify(...)` returns `true`, the caller must establish the resolver-verified principal and **check authorization**. The boolean in this example is not an access-control decision.
+- The `300/60` window and `420` TTL are illustrative policies; bind them explicitly to real deployment clock skew and failure modes.
 
-### 10.3. Lỗi quan trọng: không được lấy nonce làm một phần của khóa secret
+### 10.3. Critical Bug: Never Use the Nonce as Part of Secret Selection
 
-Secret resolver không được chọn secret chỉ theo nonce, hay coi nonce khó đoán như một credential. `X-Client-Id` + `X-Key-Id` chỉ cung cấp **khóa tra ứng viên**, HMAC mới xác thực sở hữu secret. Replay store chỉ bắt đầu có ý nghĩa sau bước xác thực đó.
+A secret resolver must never select a secret purely by nonce, or treat an unpredictable nonce as a credential. `X-Client-Id` + `X-Key-Id` only supply the **candidate lookup key**, while HMAC authenticates secret possession. The replay store becomes meaningful only after that authentication succeeds.
 
-## 11. Redis replay store: triển khai nguyên tử, kiểm soát failure
+## 11. Redis Replay Store: Atomic Implementation and Failure Control
 
-Một triển khai Redis của interface `ReplayStore` có thể dùng **một câu lệnh `SET ... NX EX`**:
+A Redis implementation of `ReplayStore` can use a **single `SET ... NX EX` command**:
 
 ```text
 function reserveOnce(principalId, nonce, ttlSeconds):
@@ -700,45 +700,45 @@ function reserveOnce(principalId, nonce, ttlSeconds):
         fail closed; do not return true
 ```
 
-Một ví dụ command giả lập:
+Simulated command example:
 
 ```redis
 SET hmac-replay:v1:client-42:AAAAAAAAAAAAAAAAAAAAAA 1 NX EX 420
 ```
 
-Lệnh không dùng `GET` rồi `SET` riêng rẽ, vì hai node có thể cùng thấy key chưa tồn tại. Không dùng biến static `Set` theo từng JVM trong hệ thống load-balanced: request được gửi đến node khác sẽ bỏ qua bộ nhớ cục bộ.
+Never split into `GET` then `SET`, as two nodes could both observe the key absent. Never use a per-JVM static `Set` in a load-balanced system: requests hitting another node bypass local memory.
 
-### 11.1. Kết quả timeout là mơ hồ
+### 11.1. Timeouts Are Ambiguous
 
-Giả sử Redis đã **ghi nonce** nhưng phản hồi mạng bị mất. Verifier thấy timeout và không biết reserve thành công hay thất bại. Cách an toàn cho một request có side effect là **không chấp nhận nó**. Sender có thể retry bằng **nonce mới và chữ ký mới** theo idempotency key của cùng ý định.
+Suppose Redis **recorded the nonce** yet the network reply was lost. The verifier sees a timeout and cannot tell whether reservation succeeded or failed. The safe choice for a side-effecting request is **rejecting it**. The sender can retry with a **new nonce and new signature** carrying the same intent's idempotency key.
 
-Không nên tự làm:
+Never write:
 
 ```text
 try:
     reserveOnce(...)
 catch timeout:
-    return true  // SAI: fail open
+    return true  // WRONG: fail open
 ```
 
-Nếu Redis failover làm mất bản ghi đã có, yêu cầu có chữ ký cũ có thể được chấp nhận lại. Cần chọn kiến trúc **durability/replication/fencing/consistency** theo mức nhạy cảm nghiệp vụ, test failover, và hiểu rõ mức bảo đảm thật của hệ thống. **Atomic trên một node không tự đồng nghĩa với exactly-once toàn hệ thống**.
+If a Redis failover loses existing records, previously signed requests could be accepted again. Select **durability/replication/fencing/consistency** architecture matching business sensitivity, test failovers, and understand your system's true guarantees. **Atomicity on one node does not automatically mean system-wide exactly-once.**
 
-### 11.2. Tối ưu nhưng không được mất trạng thái
+### 11.2. Sizing Without Losing State
 
-Mỗi request HMAC hợp lệ tiêu thụ một replay record trong TTL. Ví dụ một client gửi nhiều request/giây, số record sống đồng thời có thể lớn. Hệ thống phải:
+Every valid HMAC request consumes one replay entry for the duration of the TTL. If a client sends many requests per second, concurrent live entries can grow large. The system must:
 
-- Ước lượng **số key tối đa** theo lưu lượng × TTL × số principal.
-- Giới hạn kích thước nonce, client ID, request và rate theo client/IP phù hợp.
-- Đặt quota và giám sát dung lượng/tỷ lệ eviction của replay store.
-- Không cấu hình eviction làm xóa record **sớm hơn TTL** trong khi request vẫn có thể được xác minh.
-- Bảo vệ replay store bằng mạng nội bộ, authentication và quyền truy cập tối thiểu.
-- Không dùng một cache “best-effort” có thể tự xóa nonce tùy áp lực bộ nhớ rồi vẫn cho request đi tiếp.
+- Estimate **maximum key count** from traffic × TTL × principal count.
+- Bound nonce size, client ID, request size, and per-client/IP rates appropriately.
+- Set quotas and monitor replay store capacity and eviction rates.
+- Never configure eviction policies that purge records **earlier than TTL** while requests remain verifiable.
+- Protect the replay store via internal networking, authentication, and least-privilege access.
+- Never use a "best-effort" cache that evicts nonces under memory pressure while still letting requests proceed.
 
-Nếu hết dung lượng, nên **từ chối an toàn** và điều tra capacity thay vì âm thầm bỏ qua anti-replay.
+If capacity runs out, **fail closed** and investigate capacity rather than silently bypassing anti-replay.
 
-## 12. Concurrency, nhiều node và multi-region
+## 12. Concurrency, Multiple Nodes, and Multi-Region
 
-Replay protection cần được kiểm thử ở **đúng kiến trúc triển khai**.
+Replay protection must be tested under the **actual deployment architecture**.
 
 ```mermaid
 sequenceDiagram
@@ -747,54 +747,54 @@ sequenceDiagram
     participant B as API instance B
     participant R as Atomic replay store
     participant P as Business handler
-    Note over A,B: Hai bản sao cùng request có HMAC hợp lệ, nonce N
+    Note over A,B: Two copies of the same request with valid HMAC, nonce N
     A->>R: reserveOnce(client-42, N)
     B->>R: reserveOnce(client-42, N)
-    R-->>A: OK, reserve thành công
+    R-->>A: OK, reservation succeeded
     R-->>B: Key already exists
-    A->>P: Cho phép tiếp tục authorization/nghiệp vụ
-    B-->>B: Từ chối replay
+    A->>P: Permit proceeding to authorization/business logic
+    B-->>B: Reject replay
 ```
 
-**Yêu cầu:** nhiều nhất một verifier được phép tiếp tục sau `reserveOnce` đối với cùng replay key trong một cửa sổ hợp lệ. Kiểm thử phải chạy **đồng thời**, không chỉ gửi hai request tuần tự.
+**Requirement:** at most one verifier may proceed past `reserveOnce` for the same replay key within a validity window. Tests must run **concurrently**, not merely sequentially.
 
-### 12.1. Kiểm tra qua các instance
+### 12.1. Cross-Instance Testing
 
-Với load balancer:
+Behind a load balancer:
 
-1. Gửi một request ký hợp lệ đến instance A; nó reserve nonce.
-2. Gửi **nguyên request** đến instance B.
-3. B phải từ chối replay dù chưa từng xử lý request ấy.
-4. Lặp lại qua restart, failover và những tuyến mạng thực tế mà hệ thống hỗ trợ.
+1. Send a validly signed request to instance A; it reserves the nonce.
+2. Send the **exact same request** to instance B.
+3. B must reject it as a replay even though B never saw the first request.
+4. Repeat across restarts, failovers, and every network path supported by the system.
 
-Nếu mỗi instance giữ `HashSet` riêng, test sẽ chứng minh lỗ hổng ngay khi request chuyển node.
+If each instance maintains its own `HashSet`, the test exposes the flaw immediately when requests hit different nodes.
 
-### 12.2. Multi-region có hai kho eventual-consistency
+### 12.2. Multi-Region with Two Eventual-Consistency Stores
 
-Nếu region A và region B dùng hai kho nonce bất đồng bộ, hai bản replay có thể đến **gần như đồng thời** trước khi bản ghi từ A được sao chép sang B. Mỗi kho có thể tự cho phép insert. **Đồng bộ “eventually” là chưa đủ** để bảo đảm chặn replay tức thời toàn cục.
+If region A and region B use two asynchronously replicated nonce stores, two replay copies can arrive **near-simultaneously** before A's write replicates to B. Each store could allow the insert independently. **"Eventual" synchronization is insufficient** to guarantee global instant replay blocking.
 
-Các lựa chọn thiết kế tùy yêu cầu:
+Design options depending on requirements:
 
-- Dùng một kho có **linearizable/strongly consistent conditional insert** trong phạm vi cần bảo vệ.
-- Phân tuyến **cố định một principal về một vùng chủ sở hữu** với cơ chế failover giữ được fencing/consistency.
-- Giảm phạm vi bảo đảm được công bố, nếu nghiệp vụ không yêu cầu strict anti-replay toàn cục, nhưng không quảng bá điều kiện yếu thành “exactly once”.
-- Kết hợp **idempotency có tính bền vững** và cơ chế chống trùng ở business layer cho thao tác có side effect.
+- Use a store providing **linearizable/strongly consistent conditional inserts** within the protected scope.
+- Pin **each principal to one owning region** with failover mechanisms preserving fencing/consistency.
+- Narrow the published guarantee if business needs do not demand strict global anti-replay, without advertising weak conditions as "exactly once".
+- Pair with **durable idempotency** and business-layer deduplication for side-effecting operations.
 
-Đặt nonce store ở mọi node mà không có chiến lược consistency **không** giải quyết được replay xuyên vùng.
+Placing a local nonce store on every node without a consistency strategy **does not** prevent cross-region replays.
 
-## 13. Retry, timeout, idempotency và “exactly once”
+## 13. Retries, Timeouts, Idempotency, and "Exactly Once"
 
-Một request có HMAC hợp lệ có thể thất bại ở nhiều thời điểm:
+A request with a valid HMAC can fail at several points:
 
 ```text
-A. HMAC sai
-B. HMAC đúng nhưng reserve nonce thất bại
-C. Reserve nonce thành công nhưng authorization thất bại
-D. Reserve nonce thành công, nghiệp vụ chưa chạy, server crash
-E. Nghiệp vụ đã chạy, response bị mất trên mạng
+A. Bad HMAC
+B. Valid HMAC yet nonce reservation fails
+C. Nonce reservation succeeds yet authorization fails
+D. Nonce reservation succeeds, business not yet run, server crashes
+E. Business ran, response lost on network
 ```
 
-Trong các tình huống C–E, **nonce có thể đã được tiêu thụ**. Sender gửi lại nguyên request cũ sẽ bị coi là replay. Cách retry phù hợp là sinh **timestamp mới, nonce mới và signature mới**, giữ **idempotency key** của cùng ý định nghiệp vụ.
+In cases C–E, **the nonce may already be spent**. Resending the old request verbatim will be treated as a replay. The proper retry strategy is generating a **fresh timestamp, fresh nonce, and fresh signature**, while keeping the **idempotency key** of the same business intent.
 
 ```mermaid
 sequenceDiagram
@@ -806,59 +806,59 @@ sequenceDiagram
     C->>V: POST (T1,N1,S1) + Idempotency-Key PAY-O42
     V->>R: Reserve (principal,N1)
     R-->>V: First use
-    V->>I: Xử lý PAY-O42
-    Note over C,I: Response bị mất, sender timeout
-    C->>C: Sinh T2,N2 và ký S2 mới
-    C->>V: POST (T2,N2,S2) + cùng PAY-O42
+    V->>I: Process PAY-O42
+    Note over C,I: Response lost, sender times out
+    C->>C: Generate T2,N2 and sign new S2
+    C->>V: POST (T2,N2,S2) + same PAY-O42
     V->>R: Reserve (principal,N2)
     R-->>V: First use
-    V->>I: Tra idempotency key PAY-O42
-    I-->>C: Trả kết quả cũ; không tạo giao dịch mới
+    V->>I: Look up idempotency key PAY-O42
+    I-->>C: Return prior result; do not create new transaction
 ```
 
-**Không được coi nonce store là cơ chế exactly-once nghiệp vụ.** Nó chặn một lần gửi có nonce đã được reserve, nhưng không biết nghiệp vụ có commit hay chưa. Một idempotency store cần liên kết principal, thao tác, request intent và trạng thái xử lý, dùng transaction/constraint phù hợp với business database.
+**Never treat the nonce store as a business exactly-once mechanism.** It blocks a second transmission carrying an already-reserved nonce, yet does not know whether business logic committed. An idempotency store must bind principal, operation, request intent, and processing state using appropriate transactions/constraints in the business database.
 
-### 13.1. Nên ký Idempotency-Key hay không?
+### 13.1. Should Idempotency-Key Be Signed?
 
-Nếu `Idempotency-Key` có thể thay đổi cách server xử lý thanh toán, nó là **trường ảnh hưởng ngữ nghĩa request**. Hợp đồng ký nên bao gồm nó hoặc ràng buộc bằng cách khác đủ tin cậy. Nếu không, một kẻ trung gian có thể sửa idempotency key mà HMAC vẫn hợp lệ, gây hành vi khác với ý định đã được ký.
+If `Idempotency-Key` can alter how the server processes a payment, it is a **request-semantics-affecting field**. The signing contract should include it or bind it through another trustworthy mechanism. Otherwise an intermediary could modify the idempotency key while keeping a valid HMAC, causing behavior differing from the signed intent.
 
-### 13.2. Request bị đánh cắp trước lần gửi đầu
+### 13.2. Request Stolen Before First Delivery
 
-Nonce store bảo vệ khỏi **lần sử dụng thứ hai**, nhưng nếu attacker có được request đã ký và gửi **trước khi request hợp lệ đến server**, bản sao của attacker có thể **thắng cuộc đua reserve**. Anti-replay không bảo đảm chỉ sender ban đầu mới có thể dùng **bản ghi đầu tiên** của một chữ ký bị lộ.
+A nonce store protects against the **second use**, yet if an attacker intercepts a signed request and delivers it **before the legitimate request reaches the server**, the attacker's copy can **win the reservation race**. Anti-replay does not ensure only the original sender can submit the **first copy** of an exposed signature.
 
-Cần dùng **HTTPS/TLS**, giữ kín log và trace, tránh truyền request có chữ ký qua kênh không an toàn, áp dụng authorization, transaction constraints và idempotency. Nonce không thay thế cơ chế bảo mật đường truyền.
+Use **HTTPS/TLS**, keep logs and traces confidential, avoid sending signed requests over insecure channels, and enforce authorization, transaction constraints, and idempotency. Nonces never replace transport security.
 
-## 14. Key rotation: phạm vi nonce nên gắn với principal
+## 14. Key Rotation: Nonce Scope Should Bind to Principal
 
-Khi client xoay khóa:
+When a client rotates keys:
 
 ```text
 client-42:
-  key-A (cũ, có thể còn hiệu lực trong giai đoạn chuyển tiếp)
-  key-B (mới, đang hoạt động)
+  key-A (old, possibly still active during overlap)
+  key-B (new, currently active)
 ```
 
-Nếu replay key là `(clientId, keyId, nonce)`, cùng nonce `N` có thể được chấp nhận với key A, rồi lại được chấp nhận với key B (nếu request được ký lại tương ứng). Với chính sách “nonce **một lần trên mỗi client**”, đây là hành vi không mong muốn.
+If the replay key is `(clientId, keyId, nonce)`, the same nonce `N` could be accepted under key A, then accepted again under key B (if re-signed accordingly). Under a "nonce **once per client**" policy, that is undesirable.
 
-Nên dùng:
+Prefer:
 
 ```text
 replayKey = (authenticatedPrincipalId, nonce)
 ```
 
-Như vậy, một nonce đã dùng không được tái sử dụng chỉ vì key ID đổi. Tuy nhiên, key resolver phải định danh đúng **cùng một principal** cho các key được phép trong giai đoạn rotation.
+That way, a spent nonce cannot be reused simply by switching key IDs. However, the key resolver must map all overlapping rotation keys to the **exact same principal**.
 
-### 14.1. HMAC đúng nhưng key bị thu hồi
+### 14.1. Valid HMAC Yet Key Revoked
 
-Một request ký bằng secret bị thu hồi **không được chấp nhận** dù timestamp còn hạn và nonce chưa dùng. Key resolver phải kiểm tra hiệu lực theo policy hiện tại. **Nonce không khôi phục hiệu lực secret**; nó là lớp chống replay sau khi key đã được công nhận.
+A request signed with a revoked secret **must never be accepted** even when the timestamp is valid and the nonce is fresh. The key resolver must enforce validity per current policy. **Nonces do not restore validity to a revoked secret**; they form the replay layer after key eligibility passes.
 
-### 14.2. Nếu secret bị lộ, nonce store có giúp chặn giả mạo không?
+### 14.2. If a Secret Leaks, Does the Nonce Store Stop Forgeries?
 
-Không. Attacker biết secret có thể tạo request hoàn toàn mới với **nonce mới và HMAC mới**. Replay store sẽ xem nonce đó chưa từng sử dụng và cho qua bước anti-replay. Biện pháp cần thiết là **thu hồi/xoay key bị lộ**, điều tra phạm vi ảnh hưởng, giảm quyền nếu cần, và áp dụng authorization.
+No. An attacker holding the secret can mint brand-new requests with **fresh nonces and fresh HMACs**. The replay store sees an unused nonce and lets it pass anti-replay. The required response is **revoking/rotating the compromised key**, investigating impact, restricting permissions if needed, and enforcing authorization.
 
-## 15. Gateway, HTTP headers và ranh giới tin cậy
+## 15. Gateways, HTTP Headers, and Trust Boundaries
 
-Nonce là một thành phần của **canonical request**, nên phải được bảo toàn khi đi qua hạ tầng:
+Because the nonce is part of the **canonical request**, it must be preserved cleanly across infrastructure:
 
 ```text
 Sender
@@ -871,39 +871,39 @@ Sender
   -> Business handler
 ```
 
-Các tình huống đáng chú ý:
+Key scenarios:
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| Gateway tự tạo `X-Nonce` sau khi client ký | HMAC không khớp; nonce không được sender ký | Nonce phải do sender tạo trước bước ký |
-| Gateway đổi case tên header | Thường không ảnh hưởng nếu canonicalize tên đúng | Tên header lowercase trong canonical contract |
-| Gateway sửa giá trị nonce | HMAC sai | Không sửa signed header |
-| Duplicate `X-Nonce` | Verifier/router chọn giá trị khác nhau | Từ chối duplicate ở ingress |
-| Proxy gộp nonce headers | Mất thông tin về số giá trị gốc | Từ chối ambiguity trước khi merge |
-| Proxy rewrite method/path/body | HMAC sai hoặc verifier xác thực nhầm dữ liệu | Xác minh ở điểm thấy public original request |
-| Gateway và backend cùng reserve nonce | Backend coi request hợp lệ thành replay | Chỉ **một điểm** chịu trách nhiệm reserve, hoặc có hop-specific contract |
-| Mỗi node dùng store riêng | Replay qua load balancer | Kho dùng chung/nhất quán |
-| Replay TTL quá ngắn | Nonce biến mất khi timestamp còn hợp lệ | TTL theo window + skew margin |
-| CORS preflight `OPTIONS` | Trình duyệt không gửi HMAC nghiệp vụ trong preflight | Xử lý preflight theo CORS policy, không coi đó là signed payment |
-| Key rotation tại gateway/backend không đồng bộ | Cùng request được đánh giá key khác nhau | Đồng bộ key policy và nơi xác minh |
+| Gateway auto-generates `X-Nonce` after client signs | HMAC mismatch; nonce was not signed by sender | Nonce must be created by sender before signing |
+| Gateway changes header name casing | Usually harmless if canonicalized properly | Lowercase header names in canonical contract |
+| Gateway modifies nonce value | Bad HMAC | Never alter signed headers |
+| Duplicate `X-Nonce` | Verifier/router pick different values | Reject duplicates at ingress |
+| Proxy merges nonce headers | Loses original count of values | Reject ambiguity before merging |
+| Proxy rewrites method/path/body | Bad HMAC or verifier checks wrong data | Verify where original public request is visible |
+| Both gateway and backend reserve nonce | Backend rejects legitimate request as replay | **Single point** owns reservation, or use hop-specific contract |
+| Each node uses local store | Replay across load balancer | Shared/consistent store |
+| Replay TTL too short | Nonce disappears while timestamp stays valid | TTL spans window + skew margin |
+| CORS preflight `OPTIONS` | Browser sends no business HMAC on preflight | Handle preflight via CORS policy, never treat as signed payment |
+| Out-of-sync key rotation across gateway/backend | Same request judged under different key states | Sync key policy and verification location |
 
-### 15.1. Khi gateway xác minh trước backend
+### 15.1. When Gateway Verifies Upstream of Backend
 
-Một phương án phổ biến là **gateway kiểm HMAC + timestamp + nonce**, rồi chuyển **authenticated principal** qua kênh nội bộ được bảo vệ. Backend **không tin** `X-Authenticated-Client` do Internet gửi trực tiếp; gateway phải xóa/ghi đè mọi header nhận diện giả mạo trước khi chuyển.
+A common pattern is having the **gateway check HMAC + timestamp + nonce**, then forwarding the **authenticated principal** over a protected internal channel. The backend **distrusts** Internet-sent `X-Authenticated-Client`; the gateway must strip/overwrite any spoofed identity headers before forwarding.
 
-Trong phương án này, backend không nên **reserve cùng nonce** lần nữa trong cùng replay scope, vì gateway đã tiêu thụ nonce. Backend thực hiện authorization và nghiệp vụ dựa trên principal/tài nguyên đáng tin.
+In this setup, the backend should not **reserve the same nonce** again in the same replay scope, since the gateway already spent it. The backend performs authorization and business logic based on the trusted principal/resource.
 
-Phương án khác là backend xác minh trực tiếp; khi đó gateway phải bảo toàn signed method, URI, headers và body, đồng thời **không tự sửa nonce** hay nhập nhằng dữ liệu từ `X-Original-URI` do client tự khai.
+Alternatively, the backend verifies directly; then the gateway must preserve signed method, URI, headers, and body verbatim, and **never rewrite the nonce** or introduce ambiguity from caller-declared `X-Original-URI`.
 
-### 15.2. TLS vẫn cần thiết
+### 15.2. TLS Remains Essential
 
-HMAC bảo vệ **tính toàn vẹn của những phần được ký** và bên nắm secret, không mã hóa nội dung HTTP. TLS giúp giữ bí mật request và giảm nguy cơ attacker đánh cắp một bản có thể phát lại. Replay store không thể bù hoàn toàn cho kết nối không an toàn hoặc log chứa toàn bộ request cùng chữ ký còn hiệu lực.
+HMAC protects **integrity of signed parts** and proves secret possession, without encrypting HTTP content. TLS protects request confidentiality and reduces the chance of an attacker stealing a replayable request. A replay store cannot compensate for cleartext transport or logs recording full valid requests and signatures.
 
-## 16. Kiểm thử nonce: unit, concurrency và end-to-end
+## 16. Testing Nonces: Unit, Concurrency, and End-to-End
 
-Cần test **nhiều lớp khác nhau**. Không chỉ viết một test gọi `sign` rồi `verify` bởi cả hai có thể cùng mắc lỗi canonicalization hoặc cùng dùng một replay store giả thiếu atomicity.
+Test across **multiple layers**. Never rely solely on one test calling `sign` then `verify`, since both could share a canonicalization bug or use a fake non-atomic replay store.
 
-### 16.1. Unit tests cho format và encoding
+### 16.1. Unit Tests for Format and Encoding
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -947,9 +947,9 @@ class NonceCodecV1Test {
 }
 ```
 
-Test này kiểm **format**. Một nonce toàn `A` được xem là hợp lệ về Base64URL no-padding, nhưng test không chứng minh sender đã dùng CSPRNG. Chất lượng nguồn ngẫu nhiên cần được đảm bảo qua **thiết kế và cấu hình**, không thể suy đầy đủ từ một giá trị quan sát.
+This tests **format**. An all-`A` nonce is valid unpadded Base64URL, yet the test does not prove the sender used a CSPRNG. Randomness quality must be assured by **design and configuration**, not inferred from a single observed value.
 
-### 16.2. Test HMAC ràng buộc nonce, dùng golden vector
+### 16.2. Testing HMAC Nonce Binding Using Golden Vectors
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -997,8 +997,8 @@ class HmacReplayVerifierV1Test {
                 (client, keyId) -> new ReplayContractsV1.ActiveKey(
                         client, SECRET);
 
-        // Fake store: putIfAbsent nguyên tử nhưng KHÔNG có TTL,
-        // chỉ dùng cho unit test.
+        // Fake store: atomic putIfAbsent yet NO TTL,
+        // for unit testing only.
         ReplayContractsV1.ReplayStore store =
                 (principal, nonce, ttl) ->
                         seen.putIfAbsent(
@@ -1025,7 +1025,7 @@ class HmacReplayVerifierV1Test {
                 (client, keyId) -> new ReplayContractsV1.ActiveKey(
                         client, SECRET);
 
-        // Nonce mới vẫn là Base64URL canonical, khác 1 byte.
+        // New nonce is still canonical Base64URL, differs by 1 byte.
         var changed = parts("AAAAAAAAAAAAAAAAAAAAAQ");
         assertTrue(NonceCodecV1.isCanonical(changed.nonce()));
         assertFalse(HmacReplayVerifierV1.verify(
@@ -1037,11 +1037,11 @@ class HmacReplayVerifierV1Test {
 }
 ```
 
-**Đây là các ví dụ JUnit 5**, chưa chạy build hoặc test tự động trong STEP 4. `KeyResolver` và `ReplayStore` ở đây là **test doubles**: chúng đơn giản hóa việc xác minh thứ tự. Production phải tra key đang hoạt động, từ chối key bị thu hồi, triển khai TTL và trạng thái lưu trữ thật.
+**These are JUnit 5 examples**, not executed via automated build/test in STEP 4. `KeyResolver` and `ReplayStore` here are **test doubles**: they simplify verifying ordering. Production must resolve active keys, reject revoked keys, and implement real TTLs and persistent storage.
 
-### 16.3. Concurrency test cho atomic reserve
+### 16.3. Concurrency Test for Atomic Reservation
 
-Một unit test của replay store có thể chạy nhiều tác vụ đồng thời với **cùng principal và nonce**:
+A replay store unit test can fire many concurrent tasks with the **same principal and nonce**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1053,9 +1053,8 @@ class AtomicReplayStoreTest {
 
     @Test
     void atMostOneReservationWins() throws Exception {
-        // Trong test giả, ConcurrentHashMap cung cấp putIfAbsent
-        // nguyên tử trong cùng một JVM. Không dùng nó làm store
-        // production cho nhiều instance!
+        // In mock test, ConcurrentHashMap provides atomic putIfAbsent
+        // within one JVM. Never use it as a multi-instance production store!
         ConcurrentMap<String, Boolean> seen =
                 new ConcurrentHashMap<>();
         ReplayContractsV1.ReplayStore store =
@@ -1093,111 +1092,110 @@ class AtomicReplayStoreTest {
 }
 ```
 
-Test concurrency in-memory chỉ chứng minh fake store hoạt động trong **một process**. Cần thêm integration test với kho nonce thật: nhiều JVM/containers/regions đồng thời reserve cùng replay key, kiểm thử timeout, restart, failover, eviction và clock skew.
+In-memory concurrency tests prove only that the fake store works in **one process**. Add integration tests against the real nonce store: multiple JVMs/containers/regions reserving the same replay key concurrently, testing timeouts, restarts, failovers, eviction, and clock skew.
 
-### 16.4. Ma trận kiểm thử bảo mật
+### 16.4. Security Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Nonce mới, timestamp hợp lệ, HMAC đúng | Reserve thành công và tiếp tục authorization |
-| HMAC sai, nonce mới | **Không ghi nonce**, từ chối |
-| Nonce đã dùng, HMAC vẫn đúng | Từ chối replay |
-| Sửa nonce nhưng giữ signature cũ | HMAC không khớp |
-| Nonce sai alphabet/độ dài/padding | Từ chối trước reserve |
-| Nonce có Base64URL pad bits không canonical | Từ chối qua decode/re-encode |
-| Trùng `X-Nonce` hoặc `X-Timestamp` | Từ chối input mơ hồ |
-| Nonce trùng giữa hai request cùng client khác endpoint | Từ chối nếu scope là principal toàn client |
-| Nonce trùng giữa hai client khác nhau | Được xét độc lập theo principal |
-| Nonce trùng sau key rotation cùng client | Từ chối nếu scope không theo key ID |
-| Timestamp quá hạn hoặc quá xa tương lai | Từ chối; không reserve |
-| Timestamp tương lai sát biên cho phép | TTL đủ bao trùm thời gian còn hợp lệ |
-| TTL hết trước timestamp | **Test phát hiện lỗi**, sửa cấu hình |
-| Đồng thời 32 request cùng nonce | Nhiều nhất một reserve thành công |
-| Replay qua hai node cùng cluster | Bản sau bị từ chối |
-| Replay qua multi-region | Đánh giá tính nhất quán thật; không chấp nhận hai bản |
-| Redis timeout sau khi có thể ghi | Fail closed; không tự coi thành công |
-| Redis failover mất record | Test phát hiện; cần chính sách durability phù hợp |
-| Body/path/header đã ký bị sửa | HMAC sai, không reserve |
-| HMAC đúng nhưng key đã bị thu hồi | Key resolver từ chối |
-| HMAC đúng, nonce mới, client sai merchant | Authorization từ chối |
-| Client retry với nonce mới và cùng idempotency key | Anti-replay cho phép; nghiệp vụ không thực hiện trùng |
-| CORS preflight OPTIONS | Không áp dụng nonce của request nghiệp vụ; CORS policy xử lý riêng |
+| Fresh nonce, valid timestamp, valid HMAC | Reservation succeeds and proceeds to authorization |
+| Bad HMAC, fresh nonce | **Do not record nonce**, reject |
+| Spent nonce, valid HMAC | Reject replay |
+| Alter nonce while keeping old signature | HMAC mismatch |
+| Nonce wrong alphabet/length/padding | Reject prior to reservation |
+| Nonce with non-canonical Base64URL pad bits | Reject via decode/re-encode |
+| Duplicate `X-Nonce` or `X-Timestamp` | Reject ambiguous input |
+| Same nonce across two requests from same client to different endpoints | Reject if scope is client-wide principal |
+| Same nonce across two different clients | Evaluated independently per principal |
+| Same nonce after key rotation for same client | Reject if scope is not keyed by key ID |
+| Expired or far-future timestamp | Reject; do not reserve |
+| Future timestamp near allowed upper edge | TTL sufficiently spans remaining validity |
+| TTL expires before timestamp | **Test catches bug**, fix config |
+| 32 concurrent requests with same nonce | At most one reservation succeeds |
+| Replay across two cluster nodes | Second request rejected |
+| Replay across multiple regions | Evaluate true consistency; never accept both |
+| Redis timeout after possible write | Fail closed; never assume success |
+| Redis failover loses record | Test detects gap; enforce appropriate durability policy |
+| Signed body/path/header modified | Bad HMAC, no reservation |
+| Valid HMAC yet revoked key | Key resolver rejects |
+| Valid HMAC, fresh nonce, wrong merchant | Authorization rejects |
+| Client retry with fresh nonce and same idempotency key | Anti-replay allows; business logic avoids duplication |
+| CORS preflight OPTIONS | Business nonce not applied; CORS policy handles separately |
 
-### 16.5. Test TTL không được dựa hoàn toàn vào `Thread.sleep`
+### 16.5. TTL Tests Should Not Rely Purely on `Thread.sleep`
 
-Một test chờ 420 giây để thấy nonce hết hạn là chậm và dễ không ổn định. Nên dùng một replay store test có **đồng hồ ảo/injectable clock**, hoặc integration test với TTL nhỏ phù hợp môi trường thử nghiệm, đồng thời test riêng **hàm tính TTL** theo `signedTimestamp` và `serverNow`.
+A test sleeping 420 seconds to observe nonce expiry is slow and flaky. Use a test replay store with a **virtual/injectable clock**, or integration tests with smaller test-env TTLs, alongside dedicated unit tests of the **TTL calculation function** over `signedTimestamp` and `serverNow`.
 
-Với production backend, test thời gian của verifier bằng `Clock.fixed(...)` để kiểm biên `now-300` và `now+60` mà không phụ thuộc ngày chạy test.
+On production backends, test verifier time handling using `Clock.fixed(...)` to verify `now-300` and `now+60` boundaries independent of test execution date.
 
-## 17. Vận hành, giám sát và giới hạn nguồn lực
+## 17. Operations, Monitoring, and Resource Limits
 
-Replay store là thành phần **trên đường đi đồng bộ của xác thực**, nên nó ảnh hưởng cả bảo mật lẫn availability.
+Because the replay store sits on the **synchronous authentication path**, it impacts both security and availability.
 
-Các chỉ số đáng theo dõi:
+Metrics worth tracking:
 
-- Tỷ lệ `nonce_reserve_success`, `nonce_replay_rejected` và `nonce_store_error`.
-- Latency của thao tác reserve, timeout và retry đến store.
-- Dung lượng store, số key đang sống, memory pressure/eviction.
-- Độ lệch clock giữa các API node, tỷ lệ timestamp quá cũ/tương lai.
-- Tỷ lệ request bị từ chối vì nonce encoding sai, header duplicate hoặc key không hợp lệ.
-- Lưu lượng bất thường theo client/principal và tỷ lệ retry sau timeout.
+- Rates of `nonce_reserve_success`, `nonce_replay_rejected`, and `nonce_store_error`.
+- Latency of reserve operations, timeouts, and retries to the store.
+- Store capacity, active key count, memory pressure/eviction.
+- Clock skew across API nodes, rates of too-old/future timestamps.
+- Rejection rates for malformed nonce encoding, duplicate headers, or invalid keys.
+- Anomalous traffic per client/principal and post-timeout retry rates.
 
-**Không log raw secret hoặc toàn bộ signed request** để debug trong production. Một bản sao còn HMAC và timestamp hiệu lực có thể bị đánh cắp rồi dùng để tranh reserve nonce. Nonce không phải secret, nhưng logging nó kết hợp với toàn bộ request và signature có thể tăng rủi ro.
+**Never log raw secrets or full signed requests** for production debugging. Any captured copy with a valid HMAC and live timestamp could be stolen and used to race nonce reservation. Nonces are not secrets, yet logging them alongside full requests and signatures increases risk.
 
-Khi trả lỗi, tránh công khai dữ liệu nội bộ của key resolver, trạng thái secret hoặc replay store. Hệ thống có thể dùng một thông báo chung cho request không hợp lệ, kèm request ID để điều tra trong logs được kiểm soát. Tùy API, một replay có thể trả lỗi xác thực hoặc mã xung đột; **status code cụ thể là hợp đồng sản phẩm**, không phải một thuộc tính của HMAC.
+When returning errors, avoid exposing internal key resolver, secret state, or replay store details. Return a generic invalid-request message with a request ID for investigation in controlled logs. Depending on the API, a replay may return an authentication error or conflict code; **the exact status code is a product contract**, not a property of HMAC.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ có timestamp, không có nonce | Replay trong cửa sổ hợp lệ | Ký nonce và dùng replay store |
-| Có nonce header nhưng không ký | Attacker thay nonce giữ HMAC cũ | Đưa nonce vào canonical request |
-| Lưu nonce trước kiểm HMAC | Input giả chiếm nonce hợp lệ | Reserve sau khi HMAC đúng |
-| `GET` trước rồi `SET` | Race condition nhiều node | Atomic insert-if-absent |
-| Nonce store theo từng JVM | Replay qua load balancer | Store dùng chung đủ nhất quán |
-| TTL chỉ bằng maxPastAge, bỏ future skew | Record hết hạn khi timestamp còn valid | TTL tính theo remaining window + margin |
-| Gắn replay key với key ID | Reuse nonce qua rotation | Scope theo authenticated principal |
-| Store lỗi thì cho request qua | Bỏ qua anti-replay | Fail closed |
-| Header duplicate không bị phát hiện | Verifier và downstream chọn nonce khác | Từ chối duplicate tại ingress |
-| Không giới hạn độ dài nonce | Tăng memory/CPU trước xác thực | Format chặt và request limits |
-| Nonce lấy từ `System.currentTimeMillis()` | Dễ trùng khi concurrency, quy tắc đoán được | CSPRNG đủ bit |
-| Retry y nguyên signed request | Bị chặn replay dù client đang retry | Timestamp, nonce, signature mới |
-| Mỗi retry dùng idempotency key mới | Có thể tạo nhiều giao dịch | Giữ idempotency key của cùng intent |
-| Dùng nonce thay authorization | Client hợp lệ vượt quyền tenant | Phân quyền trên principal + tài nguyên |
-| Double verification với cùng store | Backend tự coi request đã xác minh ở gateway là replay | Chỉ một điểm reserve hoặc hop-specific scope |
-| Multi-region eventual consistency | Hai bản sao cùng được chấp nhận | Chọn cơ chế consistency phù hợp |
-| Replay store tự eviction key sớm | Bản sao được chấp nhận lại | Bảo đảm TTL/durability và quota |
+| Timestamp only, no nonce | Replays within valid window | Sign nonce and use replay store |
+| Nonce header present yet unsigned | Attacker swaps nonce keeping old HMAC | Put nonce inside canonical request |
+| Saving nonce before checking HMAC | Forged input occupies legitimate nonces | Reserve only after valid HMAC |
+| `GET` then `SET` | Multi-node race condition | Atomic insert-if-absent |
+| Per-JVM nonce store | Replays bypass across load balancer | Shared sufficiently consistent store |
+| TTL equals maxPastAge only, omitting future skew | Record expires while timestamp stays valid | Derive TTL from remaining window + margin |
+| Keying replay entries by key ID | Nonce reusable across rotation | Scope by authenticated principal |
+| Letting requests pass on store outage | Anti-replay bypassed | Fail closed |
+| Undetected duplicate headers | Verifier and downstream pick different nonces | Reject duplicates at ingress |
+| Unbounded nonce length | Memory/CPU inflation before auth | Strict format and request limits |
+| Deriving nonce from `System.currentTimeMillis()` | Collisions under concurrency, predictable rules | CSPRNG with sufficient bits |
+| Retrying exact same signed request | Blocked as replay even on client retry | Fresh timestamp, nonce, signature |
+| Using a new idempotency key per retry | Risks creating duplicate transactions | Keep same intent's idempotency key |
+| Treating nonce as authorization | Legitimate client accesses other tenants | Authorize on principal + resource |
+| Double verification against shared store | Backend treats gateway-verified request as replay | Single reservation point or hop-specific scope |
+| Multi-region eventual consistency | Both copies accepted concurrently | Pick matching consistency mechanism |
+| Replay store evicts keys early | Copies accepted again | Guarantee TTL/durability and quotas |
 
-## 19. Bài tập thực hành
+## 19. Hands-on Exercises
 
-Một API thanh toán `POST /v1/payments` dùng HMAC-SHA-256, timestamp Unix seconds, nonce 128 bit Base64URL không padding và nhiều API instances cùng xử lý request. Cửa sổ thời gian chấp nhận là **300 giây quá khứ, 60 giây tương lai**.
+A payment API `POST /v1/payments` uses HMAC-SHA-256, Unix epoch seconds timestamp, 128-bit unpadded Base64URL nonce, and multiple API instances serving requests. Acceptance window is **300 seconds past, 60 seconds future**.
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao HMAC và timestamp đều hợp lệ nhưng request vẫn có thể là replay?
-2. Nonce 16 byte tạo thành bao nhiêu ký tự Base64URL không padding? Format có đủ để chứng minh nonce được tạo bằng CSPRNG không?
-3. Vì sao client phải thêm nonce vào canonical request **trước khi** gọi `Mac.doFinal`?
-4. Nếu attacker thay nonce nhưng giữ signature cũ, bước nào từ chối?
-5. Server có nên reserve nonce trước khi kiểm HMAC để “chặn spam” không? Giải thích.
-6. Hai node cùng chạy `if (!exists) put`. Vì sao cả hai có thể cho request đi qua?
-7. Nếu dùng Redis, primitive `SET key value NX EX ttl` giúp giải quyết phần nào của vấn đề? Nó có tự bảo đảm không mất record khi failover không?
-8. Với `maxPastAge=300`, `maxFutureSkew=60`, tại sao TTL chỉ 300 giây có thể chưa đủ?
-9. Nonce key nên gắn với client ID chưa xác thực, key ID hay **principal sau xác thực**? Vì sao?
-10. Khi secret chuyển từ key A sang B, có nên cho cùng nonce được dùng lại trên cùng client không?
-11. Server reserve nonce thành công rồi crash trước khi gửi response. Client nên retry thế nào để không làm lặp thanh toán?
-12. Một replay store theo vùng có replication bất đồng bộ liệu có đủ để chống hai bản request đến đồng thời ở hai region?
-13. Nếu attacker có được signed request và gửi trước client, nonce store có luôn ngăn attacker không? Cần những lớp bảo vệ nào khác?
-14. Một request có HMAC đúng và nonce mới nhưng chỉ được quyền với merchant `m-42` lại gọi `m-99`. Server phải phản ứng thế nào?
-15. Viết test đa luồng chứng minh **32 lời gọi cùng nonce** chỉ một lời gọi reserve thành công.
-16. Liệt kê các lỗi proxy/gateway có thể làm nonce header và canonical request không thống nhất.
+1. Why can a request with valid HMAC and timestamp still be a replay?
+2. How many unpadded Base64URL characters does a 16-byte nonce produce? Is format enough to prove the nonce came from a CSPRNG?
+3. Why must the client add the nonce to the canonical request **before** calling `Mac.doFinal`?
+4. If an attacker swaps the nonce while keeping the old signature, which step rejects it?
+5. Should the server reserve the nonce before checking HMAC to "block spam"? Explain.
+6. Two nodes both run `if (!exists) put`. Why can both let the request proceed?
+7. If using Redis, which part of the problem does `SET key value NX EX ttl` solve? Does it automatically prevent record loss during failover?
+8. With `maxPastAge=300` and `maxFutureSkew=60`, why can a 300-second TTL be insufficient?
+9. Should the replay key be tied to unverified client ID, key ID, or **post-authentication principal**? Why?
+10. When rotating from key A to key B, should the same nonce be reusable for the same client?
+11. The server reserves a nonce and crashes before sending the response. How should the client retry without duplicating payment?
+12. Is a regional replay store with asynchronous replication sufficient to block two requests arriving simultaneously in two regions?
+13. If an attacker intercepts a signed request and sends it ahead of the client, will a nonce store always stop the attacker? What other defenses are required?
+14. A request has valid HMAC and fresh nonce yet is authorized only for merchant `m-42` while targeting `m-99`. How must the server respond?
+15. Write a multithreaded test proving that among **32 concurrent calls with the same nonce**, only one reservation succeeds.
+16. List proxy/gateway bugs that can cause the nonce header and canonical request to diverge.
 
-**Gợi ý đáp án:** (1) HMAC không lưu lịch sử, timestamp chỉ giới hạn thời gian; (2) 22 ký tự, không chứng minh entropy; (3) để nonce được HMAC bảo vệ; (4) HMAC mismatch; (5) không, tránh chiếm nonce bằng request giả; (6) check và put tách rời tạo race; (7) atomic insert-if-absent + TTL, chưa giải quyết mọi sự cố replication; (8) timestamp tương lai có thể còn hợp lệ đến 360 giây sau lúc reserve; (9) principal đã xác thực, với scope thống nhất; (10) không nếu nonce duy nhất theo client; (11) timestamp/nonce/signature mới, giữ idempotency key; (12) không bảo đảm strict replay protection; (13) không, cần TLS và bảo vệ signed request/secret; (14) authorization từ chối; (15) dùng concurrency test/integration test như mục 16; (16) duplicate headers, rewrite, header value transformation, hai điểm reserve cùng một store.
+**Suggested answers:** (1) HMAC keeps no history, timestamp only bounds time; (2) 22 chars, does not prove entropy; (3) so HMAC protects the nonce; (4) HMAC mismatch; (5) no, prevents occupying nonces via forged requests; (6) separate check and put create a race; (7) atomic insert-if-absent + TTL, does not solve all replication failures; (8) a future timestamp can remain valid up to 360 seconds after reservation; (9) authenticated principal, with consistent scope; (10) no if nonces are unique per client; (11) new timestamp/nonce/signature, keep idempotency key; (12) does not guarantee strict replay protection; (13) no, requires TLS and protecting signed requests/secrets; (14) authorization denies; (15) use concurrency/integration tests as in Section 16; (16) duplicate headers, rewrites, header value mutation, two reservation points sharing one store.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Kiểm tra nonce là bước bắt buộc khi muốn ngăn một request HMAC hợp lệ bị phát lại trong thời gian timestamp còn hiệu lực.** Với hợp đồng minh họa, sender tạo **16 byte ngẫu nhiên mật mã** và gửi **Base64URL không padding 22 ký tự**, đồng thời **ký giá trị nonce trong canonical request**. Server kiểm cú pháp, timestamp và HMAC trước, rồi dùng **atomic insert-if-absent** để chấp nhận nonce đúng một lần trong replay scope của principal đã xác thực.
+**Checking the nonce is mandatory whenever you must prevent a valid HMAC request from being replayed while its timestamp remains valid.** In the illustrative contract, the sender generates **16 cryptographically random bytes**, sends **22 unpadded Base64URL characters**, and **signs the nonce inside the canonical request**. The server validates syntax, timestamp, and HMAC first, then uses **atomic insert-if-absent** to accept a nonce strictly once within the authenticated principal's replay scope.
 
-Cơ chế này chỉ đáng tin khi replay store có **tính nhất quán phù hợp, TTL bao trùm toàn bộ timestamp window, chính sách fail closed**, và khi gateway/backend cùng tuân theo điểm xác minh đã chọn. Cần kiểm thử concurrency, multi-node/multi-region, clock skew, key rotation, malformed headers, retry và store failure.
+This mechanism is trustworthy only when the replay store has **appropriate consistency, a TTL covering the full timestamp window, fail-closed behavior**, and when gateway and backend honor the chosen verification point. Test concurrency, multi-node/multi-region behavior, clock skew, key rotation, malformed headers, retries, and store outages.
 
-Cuối cùng, **nonce không thay thế authorization hay idempotency**: một request có nonce mới vẫn có thể thiếu quyền; một retry hợp lệ có nonce mới vẫn có thể thực thi cùng nghiệp vụ nếu thiếu cơ chế chống trùng business. Đối với hệ thống thanh toán và API nhạy cảm, an toàn đến từ việc phối hợp **HMAC + timestamp + nonce store + TLS + key management + authorization + idempotency**, không phải từ bất kỳ trường header đơn lẻ nào.
-
+Finally, **nonces do not replace authorization or idempotency**: a request with a fresh nonce may still lack permissions; a valid retry with a fresh nonce may still execute the same business operation without business deduplication. For payments and sensitive APIs, security comes from combining **HMAC + timestamp + nonce store + TLS + key management + authorization + idempotency**, never from any single header field alone.

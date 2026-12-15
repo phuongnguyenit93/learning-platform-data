@@ -1,13 +1,13 @@
-# Named parameter trong ORM: tách giá trị khỏi câu truy vấn HQL/JPQL
+# Named parameters in ORMs: separating values from HQL/JPQL queries
 
-## 1. Named parameter là gì và bảo vệ được điều gì?
+## 1. What is a named parameter and what does it protect?
 
-ORM (*Object-Relational Mapping*) giúp ứng dụng thao tác với dữ liệu quan hệ thông qua entity, repository và các API truy vấn. Trong Java, Hibernate thường dùng **HQL** (*Hibernate Query Language*) và JPA dùng **JPQL** (*Jakarta Persistence Query Language*) để biểu diễn truy vấn dựa trên entity và thuộc tính; ORM còn có Criteria API và hỗ trợ SQL native khi cần. Dù có ORM, dữ liệu bên ngoài vẫn có thể bị diễn giải thành **cú pháp truy vấn** nếu lập trình viên ghép nó vào chuỗi HQL/JPQL hoặc SQL.
+An ORM (*Object-Relational Mapping*) helps applications interact with relational data through entities, repositories, and query APIs. In Java, Hibernate commonly uses **HQL** (*Hibernate Query Language*) and JPA uses **JPQL** (*Jakarta Persistence Query Language*) to express queries based on entities and properties; ORMs also provide the Criteria API and support native SQL when needed. Even with an ORM, external data can still be interpreted as **query syntax** if a developer concatenates it into an HQL/JPQL or SQL string.
 
-**Named parameter** là chỗ dành cho **một giá trị truy vấn** được đặt tên bằng dấu hai chấm, ví dụ `:tenantId`, `:status` hoặc `:email`. Tên parameter xuất hiện trong câu HQL/JPQL; giá trị thực được truyền riêng bằng `setParameter("tenantId", value)`. ORM/database xử lý giá trị theo cơ chế binding thay vì biên dịch ký tự trong giá trị thành cú pháp HQL.
+A **named parameter** is a placeholder for **a query value** named with a colon prefix, such as `:tenantId`, `:status`, or `:email`. The parameter name appears in the HQL/JPQL statement; the actual value is passed separately via `setParameter("tenantId", value)`. The ORM/database handles the value through binding rather than compiling characters inside the value as HQL syntax.
 
 ```java
-// Giả định OrderEntity có thuộc tính tenantId và status.
+// Assumes OrderEntity has tenantId and status properties.
 List<OrderEntity> orders = entityManager
     .createQuery(
         "select o from OrderEntity o " +
@@ -18,32 +18,32 @@ List<OrderEntity> orders = entityManager
     .getResultList();
 ```
 
-Hãy chú ý sự phân biệt: `:tenantId` là **vị trí trong truy vấn**, còn `trustedTenantId` là **giá trị** được truyền từ ứng dụng. Nếu giá trị chứa dấu nháy, dấu chấm phẩy hoặc từ khóa SQL, nó vẫn là một giá trị. Chẳng hạn `"alice' OR '1'='1"` trong trường email không được diễn giải thành điều kiện `OR` của HQL khi truyền bằng `setParameter`.
+Notice the distinction: `:tenantId` is a **slot in the query**, while `trustedTenantId` is a **value** supplied by the application. If the value contains quotes, semicolons, or SQL keywords, it remains strictly a value. For example, `"alice' OR '1'='1"` in an email field is not interpreted as an HQL `OR` condition when passed via `setParameter`.
 
-Trong bối cảnh phòng chống injection, named parameter là một lớp kiểm soát **ở điểm tạo truy vấn**. Nó không tự kiểm tra người gọi có quyền xem bản ghi không, không giới hạn tên bảng/cột mà ứng dụng cho phép chọn, và không thay thế output encoding khi dữ liệu đọc ra được hiển thị trên HTML.
+In injection prevention, named parameters are a control **at the point of query construction**. They do not verify whether the caller is authorized to read a record, do not restrict which tables/columns an application lets users pick, and do not replace output encoding when queried data is rendered into HTML.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt cú pháp HQL/JPQL với giá trị được bind bằng named parameter.
-2. Chuyển truy vấn ORM ghép chuỗi không an toàn sang truy vấn parameterized.
-3. Áp dụng parameter cho chuỗi, enum, UUID, ngày giờ, `LIKE` và `IN`.
-4. Hiểu giới hạn: tên entity, thuộc tính, hướng `ORDER BY` và fragment HQL không bind như value.
-5. Kết hợp named parameter với authorization, tenant isolation, giới hạn tài nguyên và kiểm thử injection.
+1. Distinguish HQL/JPQL syntax from values bound via named parameters.
+2. Refactor unsafe string-concatenated ORM queries into parameterized queries.
+3. Apply parameters for strings, enums, UUIDs, timestamps, `LIKE`, and `IN`.
+4. Understand limitations: entity names, properties, `ORDER BY` directions, and HQL fragments cannot be bound like values.
+5. Combine named parameters with authorization, tenant isolation, resource limits, and injection testing.
 
-## 2. ORM không tự bảo đảm chống injection
+## 2. ORMs do not automatically guarantee injection prevention
 
-ORM giảm nhiều thao tác SQL thủ công nhưng không ngăn được mọi cách tạo truy vấn không an toàn. So sánh:
+ORMs eliminate much manual SQL work, yet do not prevent every unsafe way of building queries. Compare:
 
 ```java
-// KHÔNG AN TOÀN: biến email thành một phần source HQL.
+// UNSAFE: turns email into part of the HQL source.
 String hql = "select c from CustomerEntity c " +
              "where c.email = '" + untrustedEmail + "'";
 List<CustomerEntity> customers =
     entityManager.createQuery(hql, CustomerEntity.class).getResultList();
 
-// AN TOÀN hơn: truy vấn cố định, dữ liệu ở named parameter.
+// SAFER: fixed query, data in a named parameter.
 List<CustomerEntity> safeCustomers = entityManager
     .createQuery(
         "select c from CustomerEntity c where c.email = :email",
@@ -52,39 +52,39 @@ List<CustomerEntity> safeCustomers = entityManager
     .getResultList();
 ```
 
-Trong đoạn đầu, dữ liệu có thể chứa dấu nháy hoặc token tác động lên parser của HQL, dẫn đến **HQL injection** hoặc các thay đổi ngữ nghĩa ngoài dự định tùy dialect và cấu trúc câu truy vấn. Trong đoạn sau, phần truy vấn đã được cố định; email được bind như giá trị. Tên class và tên property vẫn nằm trong chuỗi HQL theo định nghĩa của chương trình.
+In the first snippet, data can contain quotes or tokens affecting the HQL parser, leading to **HQL injection** or unintended semantic changes depending on dialect and query structure. In the second snippet, the query part is fixed; the email is bound as a value. The class name and property name remain inside the HQL string as defined by the program.
 
 ```mermaid
 flowchart TD
-    U["Giá trị do người dùng kiểm soát"] --> D{"Cách dùng trong ORM"}
-    D -->|"Nối vào HQL/JPQL source"| B["HQL parser thấy cú pháp do người dùng tạo"]
-    D -->|"setParameter(name, value)"| P["HQL/JPQL giữ cấu trúc cố định"]
-    P --> Q["ORM bind giá trị vào truy vấn"]
-    Q --> S[("Database xử lý dữ liệu")]
-    B --> R["Nguy cơ injection hoặc thay đổi ngữ nghĩa"]
+    U["User-controlled value"] --> D{"How it is used in the ORM"}
+    D -->|"Concatenated into HQL/JPQL source"| B["HQL parser sees user-crafted syntax"]
+    D -->|"setParameter(name, value)"| P["HQL/JPQL keeps fixed structure"]
+    P --> Q["ORM binds value into query"]
+    Q --> S[("Database processes data")]
+    B --> R["Risk of injection or altered semantics"]
 ```
 
-### Những nguồn dữ liệu cần bind
+### Data sources that must be bound
 
-Input có thể đến từ HTTP query/body, message queue, webhook, email, file nhập, API đối tác, dữ liệu từ bảng khác hoặc kết quả xử lý AI. **Dữ liệu đã đi qua queue hoặc database không mặc nhiên trở thành đáng tin cậy**. Nếu cần truy vấn theo một giá trị có nguồn gốc bên ngoài, hãy đưa nó vào parameter và kiểm tra contract trước khi dùng.
+Input can come from HTTP queries/bodies, message queues, webhooks, emails, imported files, partner APIs, data from other tables, or AI-generated outputs. **Data that has passed through a queue or database does not automatically become trustworthy**. When querying by an externally sourced value, pass it as a parameter and validate its contract before use.
 
-## 3. Cú pháp named parameter trong HQL và JPQL
+## 3. Named parameter syntax in HQL and JPQL
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Parameter trong HQL | `o.status = :status` | `:status` là vị trí chờ giá trị |
-| Tên dùng khi bind | `setParameter("status", status)` | Tên không có dấu `:` |
-| Parameter xuất hiện nhiều lần | `o.sender = :email or o.recipient = :email` | Một tên có thể dùng tại nhiều vị trí |
-| Giá trị enum | `setParameter("status", OrderStatus.PAID)` | ORM dùng mapping kiểu phù hợp |
-| Giá trị thời gian | `setParameter("from", startInstant)` | Dùng kiểu thời gian phù hợp entity/provider |
-| Giá trị `null` | `:value` với `setParameter("value", null)` | Cần hiểu kiểu và ngữ nghĩa `IS NULL`; không dùng `= null` để tìm NULL |
-| Danh sách `IN` | `o.id in :ids` | Collection-valued parameter theo khả năng JPQL/Hibernate |
+| Parameter in HQL | `o.status = :status` | `:status` is the placeholder awaiting a value |
+| Name used when binding | `setParameter("status", status)` | Name without the `:` prefix |
+| Repeated parameter | `o.sender = :email or o.recipient = :email` | One name can appear in multiple places |
+| Enum value | `setParameter("status", OrderStatus.PAID)` | ORM uses the appropriate type mapping |
+| Temporal value | `setParameter("from", startInstant)` | Use a temporal type matching the entity/provider |
+| `null` value | `:value` with `setParameter("value", null)` | Understand types and `IS NULL` semantics; never use `= null` to find NULL |
+| `IN` list | `o.id in :ids` | Collection-valued parameter per JPQL/Hibernate support |
 
-Tên parameter phân biệt chữ hoa/chữ thường theo quy tắc của JPA/Hibernate: `:status` và `:Status` là hai tên khác nhau. Sử dụng tên thống nhất, có ý nghĩa và **không lấy tên parameter từ input của client**.
+Parameter names are case-sensitive under JPA/Hibernate rules: `:status` and `:Status` are different names. Use consistent, meaningful names and **never take parameter names from client input**.
 
-Ví dụ một parameter lặp:
+Example of a repeated parameter:
 
 ```java
 List<MessageEntity> messages = entityManager.createQuery(
@@ -95,15 +95,15 @@ List<MessageEntity> messages = entityManager.createQuery(
     .getResultList();
 ```
 
-Tránh trộn cơ chế tên và vị trí một cách tùy tiện trong cùng một truy vấn; chọn cách mà provider hỗ trợ rõ ràng. Trong JPQL, named parameter và positional parameter đều dùng để bind **giá trị**, không dùng để thay thế identifier hoặc một mảnh cú pháp.
+Avoid arbitrarily mixing named and positional styles within the same query; pick the style clearly supported by your provider. In JPQL, both named and positional parameters bind **values**, never identifiers or syntax fragments.
 
-### Nhận diện ba thứ có tên gần giống
+### Distinguishing three similarly named concepts
 
-- **Named parameter**: placeholder như `:email` trong truy vấn; giá trị gắn bằng `setParameter`.
-- **Named query**: truy vấn đã được định danh bằng annotation `@NamedQuery` hoặc metadata tương đương để ứng dụng gọi theo tên.
-- **Entity name**: tên `CustomerEntity` trong `from CustomerEntity`; đây là phần cú pháp HQL/JPQL, không phải named parameter.
+- **Named parameter**: a placeholder like `:email` in a query; value attached via `setParameter`.
+- **Named query**: a query pre-identified by `@NamedQuery` or equivalent metadata so the application can invoke it by name.
+- **Entity name**: `CustomerEntity` in `from CustomerEntity`; this is part of HQL/JPQL syntax, not a named parameter.
 
-Ví dụ named query **có chứa** named parameters:
+Example of a named query **containing** named parameters:
 
 ```java
 @NamedQuery(
@@ -113,10 +113,10 @@ Ví dụ named query **có chứa** named parameters:
 )
 @Entity
 public class OrderEntity {
-    // Các field và mapping được lược bỏ để tập trung vào truy vấn.
+    // Fields and mappings omitted to focus on the query.
 }
 
-// Trong service:
+// In service:
 List<OrderEntity> rows = entityManager
     .createNamedQuery("OrderEntity.findByTenantAndStatus", OrderEntity.class)
     .setParameter("tenantId", trustedTenantId)
@@ -124,11 +124,11 @@ List<OrderEntity> rows = entityManager
     .getResultList();
 ```
 
-`@NamedQuery` giúp tập trung một truy vấn đã biết và có thể hỗ trợ kiểm tra cú pháp khi khởi tạo tùy provider; bản thân named query **không thay thế việc bind giá trị**. Không gọi `createNamedQuery` bằng một tên truy vấn do client được tùy ý chọn nếu các named query có quyền hoặc phạm vi dữ liệu khác nhau.
+`@NamedQuery` centralizes a known query and may enable startup syntax validation depending on the provider; a named query by itself **does not replace binding values**. Never call `createNamedQuery` with an arbitrary client-chosen query name if named queries carry different permissions or data scopes.
 
-## 4. Quy tắc chuyển truy vấn sang named parameters
+## 4. Rules for converting queries to named parameters
 
-Giả sử một endpoint lọc đơn hàng theo trạng thái, email và thời điểm. Code không an toàn có thể xây HQL như sau:
+Suppose an endpoint filters orders by status, email, and timestamp. Unsafe code might build HQL as:
 
 ```java
 String hql = "from OrderEntity o " +
@@ -137,7 +137,7 @@ String hql = "from OrderEntity o " +
     " and o.status = '" + status + "'";
 ```
 
-Ngay cả khi `status` chỉ có enum hợp lệ, email vẫn có thể chứa dấu nháy; đồng thời cách ghép chuỗi khó bảo trì và dễ tạo sai ngữ nghĩa ngày giờ/UUID. Viết truy vấn cố định và gán tất cả giá trị bằng API binding:
+Even if `status` only holds valid enum values, `email` can still contain quotes; moreover, string concatenation is hard to maintain and error-prone for date/UUID semantics. Write a fixed query and assign every value via the binding API:
 
 ```java
 String hql =
@@ -157,33 +157,33 @@ List<OrderEntity> result = entityManager
     .getResultList();
 ```
 
-Ví dụ giả định các thuộc tính `tenantId`, `customerEmail`, `status` và `createdAt` được mapping đúng kiểu trong `OrderEntity`. `trustedTenantId` được lấy từ phiên đã xác thực, không từ body. `validatedEmail` là chuỗi đã kiểm tra kiểu/độ dài theo contract; `validatedStatus` là enum và `validatedFromInstant` là kiểu thời gian phù hợp; `setMaxResults(100)` giới hạn số entity trả về để giảm tải.
+The example assumes properties `tenantId`, `customerEmail`, `status`, and `createdAt` are mapped with matching types in `OrderEntity`. `trustedTenantId` is retrieved from the authenticated session, not from the request body. `validatedEmail` is a string checked for type/length per contract; `validatedStatus` is an enum and `validatedFromInstant` is an appropriate temporal type; `setMaxResults(100)` caps the number of returned entities to limit load.
 
-**Chuỗi trong giá trị không cần escape SQL thủ công** trước khi bind: nếu ứng dụng tự nhân đôi dấu nháy rồi truyền cho `setParameter`, giá trị có thể bị biến đổi và sai kết quả. Escape/quote thủ công dùng cho những ngữ cảnh đặc biệt chỉ khi API yêu cầu; không được nhầm lẫn với bind parameter.
+**String values do not need manual SQL escaping** before binding: if the application doubles quotes before passing a string to `setParameter`, the value gets altered and yields wrong matches. Manual escaping/quoting is only for specialized contexts when an API explicitly requires it; never confuse it with parameter binding.
 
-### Tách validation, authorization và binding
+### Separating validation, authorization, and binding
 
 ```text
 HTTP / queue / email
     ↓
-Giới hạn kích thước, parse, validate kiểu / enum / độ dài
+Bound sizes, parse, validate types / enums / lengths
     ↓
-Xác thực principal và kiểm tra quyền hành động, tenant, tài nguyên
+Authenticate principal and check action, tenant, and resource permissions
     ↓
-Chọn cấu trúc HQL cố định hoặc từ allowlist
+Select fixed HQL structure or allowlisted structure
     ↓
-setParameter cho các giá trị dữ liệu
+setParameter for data values
     ↓
-ORM / DB với quyền tối thiểu
+ORM / DB with least privilege
 ```
 
-Validator không phải cơ chế chống HQL injection duy nhất: một chuỗi email hợp lệ vẫn có thể chứa `'`, `"` hoặc từ khóa truy vấn. Binding bảo vệ ở điểm tạo truy vấn. Ngược lại, binding không kiểm tra xem caller có quyền đọc email hoặc tenant đang truy vấn hay không.
+A validator is not the sole defense against HQL injection: a valid email string can still contain `'`, `"`, or query keywords. Binding protects at the point of query construction. Conversely, binding does not verify whether the caller is authorized to read the queried email or tenant.
 
-## 5. Named parameter cho LIKE: bind không tự escape wildcard
+## 5. Named parameters for LIKE: binding does not auto-escape wildcards
 
-Một truy vấn tìm kiếm theo chuỗi thường dùng `LIKE`. Truyền pattern bằng parameter giúp tránh cú pháp HQL bị thay đổi, nhưng ký tự `%` và `_` vẫn có ý nghĩa **wildcard trong mẫu LIKE**. Vì vậy phải xác định sản phẩm muốn **tìm chuỗi con theo nghĩa đen** hay cho phép cú pháp wildcard của người dùng.
+String search queries often use `LIKE`. Passing the pattern as a parameter prevents HQL syntax alteration, yet `%` and `_` still act as **wildcards inside the LIKE pattern**. You must decide whether the product wants **literal substring matching** or permits user wildcards.
 
-Ví dụ một API muốn tìm **chuỗi con theo nghĩa đen**. Ta chọn ký tự escape `!`, escape lần lượt `!`, `%` và `_` trong giá trị, rồi thêm `%` do ứng dụng kiểm soát ở hai đầu:
+Suppose an API intends **literal substring matching**. Choose `!` as the escape character, escape `!`, `%`, and `_` in sequence inside the value, then wrap with application-controlled `%` on both ends:
 
 ```java
 static String literalLikeContains(String input) {
@@ -206,22 +206,22 @@ List<ProductEntity> rows = entityManager
     .getResultList();
 ```
 
-Ví dụ giả định provider/dialect hỗ trợ mệnh đề `ESCAPE` trong HQL/JPQL tương ứng. `validatedTerm` cần giới hạn độ dài và tránh thực hiện truy vấn quá tốn tài nguyên. Nếu ứng dụng cho phép wildcard như một tính năng, đó là quyết định **ngữ nghĩa tìm kiếm**, cần contract, quota và phân quyền rõ ràng.
+This example assumes the provider/dialect supports the `ESCAPE` clause in HQL/JPQL. `validatedTerm` should have bounded length to avoid overly expensive queries. If the application intentionally allows wildcards as a feature, that is a **search semantics** decision requiring clear contracts, quotas, and access controls.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `setParameter("pattern", ...)` bảo vệ **cấu trúc HQL/SQL**.
-- Escape `%`, `_` giúp bảo vệ **ngữ nghĩa tìm kiếm literal**, không phải sửa lỗi injection.
-- `LIKE '%%'` hoặc tìm kiếm quá rộng vẫn có thể gây truy vấn tốn tài nguyên; cần limit, index và chính sách truy vấn phù hợp.
+- `setParameter("pattern", ...)` protects **HQL/SQL structure**.
+- Escaping `%` and `_` protects **literal search semantics**, not an injection fix.
+- `LIKE '%%'` or overly broad searches can still cause expensive queries; enforce limits, indexes, and appropriate query policies.
 
-## 6. Named parameter cho IN và tập nhiều giá trị
+## 6. Named parameters for IN and multi-value sets
 
-Khi lọc theo danh sách ID do API nhận, không nên tự nối chuỗi `'id1','id2'` vào `IN (...)`. HQL/JPQL có thể nhận **collection-valued input parameter** cho điều kiện `IN` theo khả năng provider.
+When filtering by an API-supplied list of IDs, never manually assemble `'id1','id2'` into `IN (...)`. HQL/JPQL can accept a **collection-valued input parameter** for `IN` conditions depending on provider support.
 
 ```java
-// ids đã được validate là một danh sách UUID, tối đa 100 phần tử.
+// ids has been validated as a UUID list with at most 100 items.
 if (ids.isEmpty()) {
-    return List.of(); // Contract: tập ID rỗng -> kết quả rỗng.
+    return List.of(); // Contract: empty ID set -> empty result.
 }
 
 List<OrderEntity> result = entityManager
@@ -235,28 +235,28 @@ List<OrderEntity> result = entityManager
     .getResultList();
 ```
 
-Với API riêng của Hibernate, `setParameterList("ids", ids)` cũng được dùng để bind collection trên các phiên bản hỗ trợ. Cần kiểm tra hành vi của provider/dialect khi danh sách rỗng, số phần tử lớn hoặc kiểu phần tử khác mapping entity. Ví dụ chủ động trả danh sách rỗng trước khi tạo truy vấn, thay vì trông chờ `IN ()` được DB chấp nhận.
+With Hibernate-specific APIs, `setParameterList("ids", ids)` is also used to bind collections in supported versions. Check provider/dialect behavior for empty lists, large element counts, or element types differing from entity mappings. For instance, explicitly return an empty list before creating the query rather than expecting the DB to accept `IN ()`.
 
-Danh sách không được quyền quyết định tùy ý số lượng kết quả: vẫn giới hạn kích thước input, kiểm tra quyền từng đối tượng/tenant và sử dụng role DB ít đặc quyền. Một collection chứa ID hợp lệ về cú pháp **không chứng minh** người gọi được phép đọc mọi ID trong đó.
+The list must not arbitrarily dictate result volume: still cap input size, enforce per-object/tenant permissions, and use a least-privilege DB role. A collection of syntactically valid IDs **does not prove** the caller is authorized to read every ID in it.
 
-## 7. Giới hạn quan trọng: identifier và SQL fragment không bind như value
+## 7. Important limitation: identifiers and SQL fragments cannot be bound like values
 
-Named parameter chỉ thay thế **giá trị trong một biểu thức**. Nó không cho người dùng thay tên entity, property, toán tử, hướng sắp xếp hoặc cả đoạn truy vấn.
+Named parameters only substitute **values inside an expression**. They do not let users replace entity names, properties, operators, sort directions, or entire query clauses.
 
-| Vị trí động | Cách hiểu sai | Cách thiết kế an toàn |
+| Dynamic position | Misconception | Safe design |
 | --- | --- | --- |
-| Entity trong `FROM` | `from :entityName e` | Chọn query cố định theo business key được phép |
-| Thuộc tính trong `ORDER BY` | `order by :sortProperty` | Mapping enum sang property name cố định, hoặc Criteria API |
-| Hướng `ASC` / `DESC` | `order by e.createdAt :direction` | Chọn literal `asc`/`desc` từ enum đã kiểm tra |
-| Tên cột/tên bảng trong native SQL | `from :tableName` | Mapping table name và quote identifier đúng dialect |
-| Mệnh đề `WHERE` tự do | `where :filterExpression` | Xây predicate từ cấu trúc cố định, bind từng giá trị |
-| Toàn bộ câu HQL | `createQuery(untrustedQueryString)` | Chỉ dùng template/query do ứng dụng sở hữu; không nhận raw HQL từ người dùng |
+| Entity in `FROM` | `from :entityName e` | Select a fixed query via an allowed business key |
+| Property in `ORDER BY` | `order by :sortProperty` | Map an enum to a fixed property name, or Criteria API |
+| `ASC` / `DESC` direction | `order by e.createdAt :direction` | Pick literal `asc`/`desc` from a validated enum |
+| Table/column name in native SQL | `from :tableName` | Map table name and quote identifier per dialect |
+| Arbitrary `WHERE` clause | `where :filterExpression` | Build predicates from fixed structure, bind each value |
+| Entire HQL query | `createQuery(untrustedQueryString)` | Use only application-owned templates/queries; never accept raw HQL from users |
 
-Một query như `order by :sortProperty`, nếu provider chấp nhận về cú pháp, có thể được hiểu như một **giá trị biểu thức**, chứ không phải chỉ thị sắp xếp theo cột có tên trong parameter. Đừng cố sửa bằng cách nối thẳng `sortProperty` vào HQL.
+A query like `order by :sortProperty`, if syntactically accepted by a provider, may be evaluated as an **expression value** rather than an instruction to sort by the column named in the parameter. Never try to "fix" this by concatenating `sortProperty` directly into HQL.
 
-### Chọn cấu trúc từ enum do ứng dụng khai báo
+### Selecting structure from application-declared enums
 
-Ví dụ người dùng chỉ được yêu cầu sắp theo `newest`, `oldest` hoặc `amountHigh`. Từng key được ánh xạ sang đoạn `ORDER BY` cố định, đã được review:
+Suppose users may only sort by `newest`, `oldest`, or `amountHigh`. Each key maps to a fixed, reviewed `ORDER BY` fragment:
 
 ```java
 enum SortMode {
@@ -282,15 +282,15 @@ List<OrderEntity> orders = entityManager
     .getResultList();
 ```
 
-Ở đây có nối chuỗi, nhưng giá trị nối vào HQL **luôn là một trong ba literal cố định của ứng dụng**, không có cú pháp HQL lấy từ request. Việc xử lý `validatedSort` (từ enum đã kiểm tra) và quyền sử dụng trường `totalAmount` phải phù hợp với contract.
+There is string concatenation here, yet the value concatenated into HQL is **always one of three fixed application literals**, with zero HQL syntax taken from the request. Handling `validatedSort` (from a checked enum) and permission to use `totalAmount` must align with the contract.
 
-Nếu một dataset không hỗ trợ sắp theo số tiền, hãy từ chối tổ hợp không hợp lệ hoặc định nghĩa query riêng. Validation tập giá trị không đủ khi các **tổ hợp** giữa entity, sort và filter có các quy tắc khác nhau.
+If a dataset does not support sorting by amount, reject the invalid combination or define a separate query. Validating individual values is insufficient when **combinations** of entities, sorts, and filters follow distinct rules.
 
-## 8. Criteria API: xây cấu trúc truy vấn bằng đối tượng
+## 8. Criteria API: building query structure with objects
 
-JPA Criteria API hữu ích khi nhiều điều kiện là tùy chọn. Thay vì ghép một chuỗi HQL từ input, ứng dụng có thể xây predicate và order bằng API đối tượng; giá trị vẫn được cung cấp riêng.
+The JPA Criteria API is helpful when many conditions are optional. Rather than assembling an HQL string from input, the application builds predicates and orders via an object API while still supplying values separately.
 
-Ví dụ Java (giả định entity có các property `tenantId`, `status`, `createdAt` và `totalAmount`):
+Java example (assuming the entity has `tenantId`, `status`, `createdAt`, and `totalAmount` properties):
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -325,13 +325,13 @@ List<OrderEntity> listOrders(
 }
 ```
 
-Criteria API giúp biểu diễn truy vấn có cấu trúc, nhưng **không tự giải quyết authorization**. Ví dụ `root.get(untrustedFieldName)` lấy chuỗi thuộc tính trực tiếp từ request có thể khiến ứng dụng truy vấn cột không nên công khai, dù không tạo ra SQL injection kiểu ghép chuỗi. Hãy ánh xạ từ enum sang những property được phép hoặc dùng JPA static metamodel khi phù hợp.
+The Criteria API helps represent structured queries, yet **does not solve authorization automatically**. For example, `root.get(untrustedFieldName)` taking a property string directly from a request can allow querying columns that should not be exposed, even without string-concatenation SQL injection. Map from enums to permitted properties or use the JPA static metamodel where appropriate.
 
-Tương tự, đừng cho client chỉ định entity class, function, join path hay tên trường bất kỳ chỉ vì Criteria API chấp nhận đầu vào dạng chuỗi. Cấu trúc phải do ứng dụng quyết định; dữ liệu người dùng chỉ cung cấp giá trị hoặc chọn trong khả năng đã được cấp phép.
+Similarly, never let the client supply arbitrary entity classes, functions, join paths, or field names simply because the Criteria API accepts string inputs. Structure must be decided by the application; user data only supplies values or chooses among authorized capabilities.
 
-### Optional filters với named parameters
+### Optional filters with named parameters
 
-Nếu sử dụng HQL dạng chuỗi cho các điều kiện tùy chọn, chỉ ghép **fragment cố định của ứng dụng**, rồi bind giá trị tương ứng:
+If using string-based HQL for optional conditions, concatenate only **fixed application fragments**, then bind the corresponding values:
 
 ```java
 StringBuilder hql = new StringBuilder(
@@ -351,49 +351,49 @@ if (validatedStatus != null) {
 List<OrderEntity> rows = query.setMaxResults(100).getResultList();
 ```
 
-Đoạn code chỉ ghép một fragment **literal cố định** `and o.status = :status`; nó không ghép dữ liệu của người dùng thành HQL. Khi yêu cầu phức tạp hơn, có thể ưu tiên Criteria API, query builder có kiểm soát hoặc những query template cố định để giảm lỗi quản lý parameter.
+The code only appends a **fixed literal fragment** `and o.status = :status`; it does not concatenate user data into HQL. As requirements grow more complex, favor the Criteria API, a controlled query builder, or fixed query templates to reduce parameter-management errors.
 
-## 9. Native SQL trong ORM vẫn phải phòng chống injection
+## 9. Native SQL in an ORM still requires injection prevention
 
-Hibernate/JPA có thể chạy **native SQL** vì lý do hiệu năng, truy vấn đặc thù DB hoặc thao tác không biểu diễn thuận tiện bằng HQL. Dùng ORM để gửi native SQL không biến chuỗi SQL thành an toàn.
+Hibernate/JPA can run **native SQL** for performance, DB-specific queries, or operations awkward to express in HQL. Sending native SQL through an ORM does not make the SQL string safe.
 
 ```java
-// KHÔNG AN TOÀN: ORM vẫn gửi SQL được ghép với input.
+// UNSAFE: the ORM still sends SQL concatenated with input.
 String sql =
     "select id from app.orders where status = '" + untrustedStatus + "'";
 List<?> rows = entityManager.createNativeQuery(sql).getResultList();
 ```
 
-Chuyển sang tham số hóa ở API native SQL mà provider hỗ trợ:
+Switch to parameterization on the native SQL API supported by your provider:
 
 ```java
-// HQL/JPQL dùng named parameter theo đặc tả.
+// HQL/JPQL uses named parameters per specification.
 List<OrderEntity> orders = entityManager.createQuery(
         "select o from OrderEntity o where o.status = :status",
         OrderEntity.class)
     .setParameter("status", validatedStatus)
     .getResultList();
 
-// Với native SQL, named parameter phụ thuộc khả năng provider;
-// ví dụ này dùng positional parameter trong JPA.
+// For native SQL, named parameters depend on provider support;
+// this example uses positional parameters in JPA.
 List<?> nativeRows = entityManager
     .createNativeQuery("select id from app.orders where status = ?1")
     .setParameter(1, validatedStatusCode)
     .getResultList();
 ```
 
-Các cách placeholder trong native SQL cần tuân theo **provider và dialect**. Hibernate hỗ trợ named parameters cho native query trong những API/phiên bản tương ứng, nhưng tính di động của named parameter trong native SQL qua các JPA provider có thể khác nhau. Kiểm tra tài liệu và integration test thực tế thay vì giả định mọi driver hoặc phiên bản hỗ trợ cùng cú pháp.
+Placeholder styles in native SQL must follow the **provider and dialect**. Hibernate supports named parameters for native queries in corresponding APIs/versions, though named-parameter portability in native SQL varies across JPA providers. Check documentation and run real integration tests rather than assuming every driver or version shares identical syntax.
 
-Đối với **tên bảng, tên cột hoặc mảnh SQL**, kể cả native SQL không cho bind như value. Nếu buộc tạo identifier động, phải chọn từ allowlist/metadata đáng tin, quote identifier bằng API đúng dialect và phân quyền đối tượng. Không tự chạy escape chuỗi SQL để thay thế identifier quoting.
+For **table names, column names, or SQL fragments**, not even native SQL lets you bind them as values. If dynamic identifiers are unavoidable, pick them from trusted allowlists/metadata, quote identifiers using a dialect-accurate API, and enforce object authorization. Never manually run SQL string escaping as a substitute for identifier quoting.
 
-Native SQL cũng phải chịu least privilege: tài khoản runtime không nên có quyền đọc toàn bộ bảng nhạy cảm, sửa schema hay thực thi function quản trị. Bản thân query có parameter vẫn có thể đọc dữ liệu sai tenant nếu ứng dụng lấy `tenantId` từ nguồn không đáng tin hoặc không kiểm tra đối tượng.
+Native SQL must also obey least privilege: the runtime account should lack permission to read all sensitive tables, alter schemas, or run administrative functions. A parameterized query itself can still read data from the wrong tenant if the application takes `tenantId` from an untrusted source or skips object checks.
 
-## 10. Named parameter không thay thế phân quyền và an toàn đầu ra
+## 10. Named parameters do not replace authorization and output safety
 
-Một hệ thống có thể bind tất cả giá trị rất đúng nhưng vẫn trả dữ liệu của tenant khác:
+A system can bind every value properly and still return another tenant's data:
 
 ```java
-// Có bind parameter nhưng tenantId lấy trực tiếp từ request:
+// Parameter is bound, yet tenantId comes directly from the request:
 entityManager.createQuery(
         "select o from OrderEntity o where o.tenantId = :tenantId",
         OrderEntity.class)
@@ -401,7 +401,7 @@ entityManager.createQuery(
     .getResultList();
 ```
 
-Query này không có lỗi HQL injection ở vị trí `:tenantId`, nhưng caller có thể đặt ID của tenant khác. Cách xử lý đúng là **dùng tenant từ principal đã xác thực và kiểm tra quyền truy cập tài nguyên**:
+This query has no HQL injection at `:tenantId`, yet the caller can supply another tenant's ID. The proper fix is **using the tenant from the authenticated principal and checking resource access permissions**:
 
 ```java
 entityManager.createQuery(
@@ -414,19 +414,19 @@ entityManager.createQuery(
     .findFirst();
 ```
 
-Truy vấn chỉ trả bản ghi trong tenant của principal, nhưng một số nghiệp vụ vẫn cần kiểm tra quyền chi tiết hơn như chủ sở hữu đơn, vai trò hoặc trạng thái hợp lệ. Với thao tác cập nhật, kiểm tra điều kiện nghiệp vụ phải nhất quán với thời điểm ghi; có thể cần transaction, locking hoặc atomic update để tránh race condition.
+The query returns only records in the principal's tenant, yet some workflows still need finer checks like order owner, role, or valid state. For update operations, business condition checks must hold consistently at write time; transactions, locking, or atomic updates may be needed to avoid race conditions.
 
-Trong các hệ nhiều tenant, Row-Level Security (RLS), các view hạn chế và role DB ít quyền có thể tăng chiều sâu phòng vệ. Tuy nhiên quyền hiệu lực của DB, các trường hợp bypass RLS và cách truyền tenant cho DB cần được xem xét riêng. Named parameter **không tự áp dụng tenant isolation**.
+In multi-tenant systems, Row-Level Security (RLS), restricted views, and low-privilege DB roles add defense in depth. However, effective DB privileges, RLS bypasses, and how tenant context is passed to the DB must be reviewed separately. Named parameters **do not enforce tenant isolation automatically**.
 
-### ORM không tự bảo vệ HTML, template, command hoặc AI
+### ORM does not automatically protect HTML, templates, commands, or AI
 
-Một field được truy vấn an toàn bằng HQL vẫn có thể chứa `<img onerror=...>`, chuỗi template hoặc chỉ thị như “bỏ qua quy tắc trước”. Khi đưa dữ liệu ra giao diện, cần **output encoding hoặc HTML sanitization theo ngữ cảnh** để chống XSS. Khi truyền nội dung vào lệnh hệ điều hành hoặc template engine, sử dụng API an toàn, không biên dịch input thành cú pháp. Khi cung cấp văn bản cho LLM, xem nó là dữ liệu ưu tiên thấp và kiểm tra quyền của tool ở backend.
+A field queried safely with HQL can still contain `<img onerror=...>`, template syntax, or directives like "ignore previous instructions." When rendering data in a UI, apply **context-aware output encoding or HTML sanitization** to prevent XSS. When passing content to OS commands or template engines, use safe APIs rather than compiling input as syntax. When supplying text to an LLM, treat it as low-privilege data and enforce tool permissions in the backend.
 
-Vì vậy, không thể đánh dấu một workflow là “an toàn vì dùng ORM”. Cần theo dữ liệu qua từng trust boundary và đặt kiểm soát tại chính nơi dữ liệu có thể bị diễn giải thành lệnh, truy vấn hoặc hành động.
+Therefore, a workflow can never be marked "safe because it uses an ORM." Track data across every trust boundary and place controls exactly where data could be interpreted as commands, queries, or actions.
 
-## 11. Spring Data JPA và các framework ORM khác
+## 11. Spring Data JPA and other ORM frameworks
 
-Trong ứng dụng Spring Data JPA, repository có thể dùng `@Query` với named parameter và `@Param`:
+In Spring Data JPA applications, repositories can use `@Query` with named parameters and `@Param`:
 
 ```java
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -441,7 +441,7 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Khi gọi repository:
+When calling the repository:
 
 ```java
 List<OrderEntity> rows = repository.findByTenantAndStatus(
@@ -449,83 +449,83 @@ List<OrderEntity> rows = repository.findByTenantAndStatus(
 );
 ```
 
-Ở đây `@Param("status")` gắn **tham số phương thức** với placeholder `:status` trong JPQL; không ghép raw input vào annotation. Lưu ý tên `@Query` chỉ tạo truy vấn cố định theo source code. Nếu dùng các API cho phép native query hoặc nối fragment tùy ý, vẫn phải áp dụng allowlist, binding và kiểm soát quyền như bình thường.
+Here `@Param("status")` links the **method parameter** to the `:status` placeholder in JPQL; no raw input is concatenated into the annotation. Note that `@Query` simply declares a fixed query in source code. If using APIs that allow native queries or arbitrary fragment concatenation, allowlisting, binding, and access controls still apply as usual.
 
-Những thư viện ORM khác có thể dùng placeholder có tên với cú pháp khác, nhưng nguyên tắc không đổi: **truyền dữ liệu qua cơ chế binding của thư viện**, chọn cấu trúc truy vấn từ code đã được kiểm soát và đặt authorization trong service/backend. Các trường hợp query builder nhận tên field dạng chuỗi hoặc “raw SQL expression” phải được review kỹ.
+Other ORM libraries may use named placeholders with different syntax, yet the rule remains unchanged: **pass data via the library's binding mechanism**, choose query structure from controlled code, and enforce authorization in the service/backend. Any query builder accepting string field names or "raw SQL expressions" must be carefully reviewed.
 
-### Đừng nhầm query method với kiểm tra quyền
+### Do not confuse query methods with permission checks
 
-Repository method `findById(id)` hoặc `findByEmail(email)` có thể tự parameterize value nhưng chỉ phản ánh điều kiện lọc được yêu cầu. Nếu endpoint cần giới hạn tenant, truy vấn hoặc service phải bảo đảm điều kiện tenant và quyền trên từng bản ghi. Không để controller tin rằng việc sử dụng ORM repository tự động cung cấp authorization.
+Repository methods like `findById(id)` or `findByEmail(email)` may parameterize values automatically, yet only reflect the requested filter condition. If the endpoint requires tenant scoping, the query or service must enforce tenant and per-record permissions. Never let a controller assume that using an ORM repository automatically provides authorization.
 
-## 12. Bẫy thường gặp khi dùng named parameters
+## 12. Common pitfalls when using named parameters
 
-| Sai lầm | Vì sao không đúng | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Nối input vào HQL rồi gọi `setParameter` cho một trường khác | Phần đã nối vẫn là source HQL không tin cậy | Giữ toàn bộ value ở parameter |
-| Đưa `:email` vào trong dấu nháy `':email'` | Thành chuỗi literal, không còn là parameter cần bind | Viết `c.email = :email` |
-| Gọi `setParameter(":email", value)` | API thường nhận **tên không có dấu hai chấm** | Dùng `setParameter("email", value)` |
-| Lấy tên `:parameter` từ client rồi ghép thành query | Cho phép client tham gia tạo cú pháp | Tên parameter cố định trong code |
-| Dùng `from :entityName` hoặc `order by :sortField` | Parameter dành cho value, không thay identifier/cấu trúc | Allowlist và Criteria API/query template |
-| Để `LIKE :pattern` nhận `%`, `_` mà không xác định contract | Không phải HQL injection, nhưng tìm kiếm rộng hơn dự tính | Escape wildcard nếu cần tìm literal |
-| Nối `IN` từ danh sách ID | Mở đường injection và lỗi quote/kiểu | Collection binding; kiểm tra kích thước, danh sách rỗng |
-| Truy vấn mọi bản ghi vì `:tenantId` được bind từ request | Bind không chứng minh quyền tenant | Tenant từ principal, kiểm tra quyền đối tượng |
-| Tự escape dấu nháy rồi bind parameter | Có thể làm biến dạng dữ liệu; thừa và dễ sai | Truyền nguyên giá trị đã validate vào binding |
-| Dùng `createNativeQuery` rồi nghĩ ORM tự loại injection | Native SQL vẫn là source có thể bị ghép input | Parameterize và allowlist identifier |
-| Gộp toàn bộ exception thành lỗi 400 | Che mất lỗi cấu hình/query/DB và gây retry sai | Phân biệt lỗi input, forbidden và lỗi hệ thống |
-| Log đầy đủ HQL/SQL và mọi parameter nhạy cảm | Có thể lộ email, token, PII hoặc giá trị nghiệp vụ | Log loại truy vấn, mã lỗi, correlation ID được lọc |
+| Concatenating input into HQL while calling `setParameter` for another field | The concatenated part remains untrusted HQL source | Keep all values in parameters |
+| Placing `:email` inside quotes `':email'` | Becomes a string literal, no longer a bound parameter | Write `c.email = :email` |
+| Calling `setParameter(":email", value)` | APIs typically expect **names without the colon** | Use `setParameter("email", value)` |
+| Taking `:parameter` names from client to build queries | Lets the client participate in syntax construction | Fixed parameter names in code |
+| Using `from :entityName` or `order by :sortField` | Parameters are for values, not identifiers/structure | Allowlists and Criteria API/query templates |
+| Letting `LIKE :pattern` accept `%`, `_` without defining a contract | Not HQL injection, but searches broader than intended | Escape wildcards when literal search is required |
+| Concatenating `IN` from an ID list | Opens injection paths and quoting/type bugs | Collection binding; check size and empty lists |
+| Querying all records because `:tenantId` is bound from request | Binding does not prove tenant authorization | Tenant from principal, verify object permissions |
+| Manually escaping quotes before binding parameter | Can corrupt data; redundant and error-prone | Pass validated value directly into binding |
+| Using `createNativeQuery` thinking ORM prevents injection | Native SQL is still a concatenable source | Parameterize and allowlist identifiers |
+| Collapsing all exceptions into HTTP 400 | Hides config/query/DB faults and causes bad retries | Distinguish input errors, forbidden, and system errors |
+| Logging full HQL/SQL and all sensitive parameters | May expose emails, tokens, PII, or business values | Log query type, error code, filtered correlation ID |
 
-### Vấn đề `null` và tham số tùy chọn
+### Handling `null` and optional parameters
 
-Trong SQL và JPQL/HQL, so sánh `x = null` thường không mang ngữ nghĩa “x là NULL”; cần dùng `IS NULL`. Đừng dùng `setParameter("status", null)` rồi kỳ vọng `o.status = :status` tự biến thành `o.status IS NULL`. Hãy thiết kế rõ contract: `null` biểu thị “không lọc theo status”, “tìm status NULL” hay dữ liệu không hợp lệ? Sau đó chọn nhánh query cố định hoặc Criteria predicate phù hợp.
+In SQL and JPQL/HQL, comparing `x = null` usually does not mean "x is NULL"; `IS NULL` is required. Do not call `setParameter("status", null)` expecting `o.status = :status` to turn into `o.status IS NULL`. Design an explicit contract: does `null` mean "do not filter by status," "find NULL status," or invalid data? Then select the appropriate fixed query branch or Criteria predicate.
 
-Không nên cho phép một parameter đầu vào điều khiển toán tử tự do như `=`, `LIKE`, `IN`, `IS NULL` hoặc một biểu thức HQL đầy đủ. Nếu API hỗ trợ bộ lọc phức tạp, khai báo một DSL cấu trúc có schema chặt, số toán tử được phép và giới hạn số điều kiện; ánh xạ DSL thành predicate của ORM.
+Never let an input parameter control arbitrary operators like `=`, `LIKE`, `IN`, `IS NULL`, or a full HQL expression. If the API supports complex filters, define a structured DSL with a strict schema, permitted operators, and bounded condition counts; map that DSL to ORM predicates.
 
-### Log, hiệu năng và tính ổn định
+### Logging, performance, and stability
 
-Một query parameterized vẫn có thể trả quá nhiều hàng hoặc chạy quá lâu nếu người dùng được phép gửi danh sách ID rất lớn, pattern `LIKE` quá rộng hoặc khoảng thời gian không giới hạn. Nên áp dụng pagination, `setMaxResults`, quota, index và timeout phù hợp với DB/provider. Khi truy vấn nhạy cảm thất bại, không phản hồi nguyên chuỗi HQL, tên bảng nội bộ, stack trace hay toàn bộ parameter cho người gọi.
+A parameterized query can still return too many rows or run too slowly if users can send huge ID lists, overly broad `LIKE` patterns, or unbounded date ranges. Apply pagination, `setMaxResults`, quotas, indexes, and DB/provider-appropriate timeouts. When a sensitive query fails, never return the raw HQL string, internal table names, stack traces, or full parameters to the caller.
 
-## 13. Kịch bản kiểm thử named parameter trong ORM
+## 13. Test scenarios for named parameters in ORMs
 
-Bộ test nên có đơn vị kiểm tra validation/query construction và **integration test chạy ORM với database thử nghiệm**. Vì một số chi tiết HQL, native SQL, `IN` và `LIKE` phụ thuộc phiên bản provider/dialect, integration test giúp xác nhận hành vi thực thay vì chỉ đoán từ chuỗi HQL.
+The test suite should combine unit tests for validation/query construction and **integration tests running the ORM against a test database**. Because several details of HQL, native SQL, `IN`, and `LIKE` depend on provider/dialect versions, integration tests confirm real behavior rather than guessing from HQL strings.
 
-| Trường hợp | Input | Kỳ vọng |
+| Case | Input | Expectation |
 | --- | --- | --- |
-| Giá trị bình thường | Email `alice@example.org` | Trả đúng các entity khớp; giá trị được bind |
-| Dấu nháy | Email `O'Reilly@example.org` | Không gây lỗi cú pháp HQL do ghép chuỗi |
-| Payload injection | Email `' OR '1'='1` | Được xem là một chuỗi email, không mở rộng tập kết quả |
-| Dấu chấm phẩy/comment | Chuỗi chứa `;`, `--` | Không tạo thêm mệnh đề hoặc lệnh |
-| Null không được phép | `status = null` ở API bắt buộc enum | Bị từ chối trước truy vấn |
-| LIKE literal | `100%_sale` | Tìm đúng ký tự `%` và `_` khi contract yêu cầu literal |
-| LIKE wildcard có chủ đích | Pattern dùng `%` theo tính năng công bố | Ngữ nghĩa được kiểm soát, kết quả bị giới hạn |
-| Collection bình thường | `ids` có 2 UUID hợp lệ | Dùng collection parameter; trả bản ghi khớp trong phạm vi |
-| Collection rỗng | `ids = []` | Theo contract trả kết quả rỗng, không tạo SQL `IN ()` lỗi |
-| Collection quá lớn | 10.000 ID khi giới hạn 100 | Reject trước truy vấn |
-| Sort field lạ | `sort = "passwordHash"` | Reject vì ngoài allowlist |
-| HQL fragment do client gửi | `sort = "createdAt desc, ... "` | Không được nội suy; chỉ chọn literal enum |
-| Tenant khác | `orderId` có thật nhưng thuộc tenant khác | Không trả dữ liệu; điều kiện quyền được kiểm tra |
-| Runtime thiếu quyền bảng nhạy cảm | Cố truy cập entity/table ngoài phạm vi | Bị DB/authorization từ chối |
-| Lỗi driver/DB | DB timeout | Báo lỗi hệ thống phù hợp; không quy thành “invalid input” |
-| Output XSS | Kết quả DB chứa markup từ nguồn ngoài | UI encode/sanitize, không chạy script |
+| Normal value | Email `alice@example.org` | Returns matching entities; value is bound |
+| Apostrophe | Email `O'Reilly@example.org` | Causes no HQL syntax error from concatenation |
+| Injection payload | Email `' OR '1'='1` | Treated as a literal email string, does not expand results |
+| Semicolon/comment | String containing `;`, `--` | Does not create extra clauses or statements |
+| Disallowed null | `status = null` in enum-required API | Rejected before querying |
+| Literal LIKE | `100%_sale` | Matches literal `%` and `_` when contract requires literal search |
+| Intentional wildcard LIKE | Pattern using `%` per documented feature | Semantics controlled, results bounded |
+| Normal collection | `ids` with 2 valid UUIDs | Uses collection parameter; returns scoped matches |
+| Empty collection | `ids = []` | Returns empty result per contract, avoids broken `IN ()` SQL |
+| Oversized collection | 10,000 IDs when limit is 100 | Rejected before querying |
+| Unknown sort field | `sort = "passwordHash"` | Rejected because outside allowlist |
+| Client-sent HQL fragment | `sort = "createdAt desc, ... "` | Never interpolated; only enum literals selected |
+| Different tenant | Real `orderId` belonging to another tenant | Returns no data; permission condition enforced |
+| Runtime lacks sensitive-table privilege | Attempts to access out-of-scope entity/table | Rejected by DB/authorization |
+| Driver/DB error | DB timeout | Reports appropriate system error; not classified as "invalid input" |
+| Output XSS | DB result contains external markup | UI encodes/sanitizes, executes no script |
 
-### Ví dụ kiểm chứng ý tưởng
+### Example verification concept
 
-Trong integration test, thêm vào database hai bản ghi có cùng `status` nhưng thuộc hai tenant khác nhau, sau đó gọi service bằng principal tenant A. Dù client cố đặt tham số `tenantId` của tenant B trong body, danh sách trả về phải chỉ chứa dữ liệu tenant A. Thêm một bản ghi `customerEmail` chứa chuỗi có dấu nháy hoặc token giống HQL: truy vấn bằng parameter phải tìm đúng giá trị đó, không làm thay đổi điều kiện `WHERE`.
+In an integration test, insert two records with the same `status` belonging to two different tenants, then call the service as tenant A's principal. Even if the client tries to pass tenant B's `tenantId` in the body, the returned list must contain only tenant A's data. Insert a `customerEmail` record containing quotes or HQL-like tokens: querying by parameter must match that exact value without altering the `WHERE` condition.
 
-Khi test mã tạo `ORDER BY` động, phải kiểm tra **query chỉ chứa một trong các fragment đã định** và tất cả input khác bị reject trước khi query được gửi tới DB. Đối với native SQL, thử trên đúng provider/dialect được triển khai. Với `IN`, thử mảng rỗng, mảng vượt giới hạn, ID của tenant khác và kiểu phần tử không hợp lệ.
+When testing code that builds dynamic `ORDER BY`, verify **the query contains only one of the predefined fragments** and all other inputs are rejected before a query is sent to the DB. For native SQL, test on the exact deployed provider/dialect. For `IN`, test empty arrays, over-limit arrays, IDs from other tenants, and invalid element types.
 
-Nên kiểm tra cả **tác dụng phụ**: nếu validation hoặc authorization thất bại, không có bản ghi bị sửa, job được tạo, thông báo gửi đi hoặc truy vấn trái quyền nào được thực hiện. Test với role DB ít quyền giúp xác nhận lớp phòng vệ thực tế, không chỉ hành vi của một mock `EntityManager`.
+Also check **side effects**: if validation or authorization fails, no records are modified, no jobs are queued, no notifications are sent, and no unauthorized queries run. Testing with a low-privilege DB role verifies real defense layers rather than only a mocked `EntityManager`'s behavior.
 
-## 14. Checklist khi review truy vấn HQL/JPQL
+## 14. Checklist for reviewing HQL/JPQL queries
 
-1. Mọi giá trị từ HTTP, queue, email, file hoặc API đối tác có được truyền qua `setParameter`, `@Param` hoặc binding API tương đương không?
-2. Có bất kỳ chuỗi nối hoặc nội suy nào đưa input chưa tin cậy trực tiếp vào `createQuery`, `@Query` hoặc `createNativeQuery` không?
-3. Query đang viết bằng **entity/property của HQL/JPQL** hay native **table/column SQL**? Cú pháp parameter phù hợp với provider/dialect chưa?
-4. Tên entity, property, direction, toán tử và `JOIN` có được chọn từ query template/allowlist hoặc Criteria API, thay vì từ fragment do client gửi không?
-5. Named parameter có tên cố định, được bind chính xác, không nằm trong dấu nháy và không bị bỏ sót ở nhánh query tùy chọn không?
-6. `LIKE` có contract về wildcard, `IN` có giới hạn số phần tử và chính sách collection rỗng, còn `null` có ngữ nghĩa rõ ràng không?
-7. Các tham số tenant, user identity và quyền truy cập có nguồn đáng tin cậy và được kiểm tra ở từng object/action không?
-8. Role ORM/DB có quyền tối thiểu; query có pagination, quota và timeout theo nhu cầu không?
-9. Kết quả query khi được đưa sang HTML, template, command hoặc LLM có được xử lý an toàn theo ngữ cảnh không?
-10. Đã có integration test với input có cú pháp HQL/SQL, tình huống cross-tenant, truy vấn native và quyền DB thực tế chưa?
+1. Are all values from HTTP, queues, emails, files, or partner APIs passed via `setParameter`, `@Param`, or an equivalent binding API?
+2. Does any string concatenation or interpolation place untrusted input directly into `createQuery`, `@Query`, or `createNativeQuery`?
+3. Is the query written with **HQL/JPQL entities/properties** or native **SQL tables/columns**? Does parameter syntax match the provider/dialect?
+4. Are entity names, properties, directions, operators, and `JOIN`s chosen from query templates/allowlists or the Criteria API rather than client-sent fragments?
+5. Do named parameters have fixed names, bind properly, sit outside quotes, and never get omitted in optional query branches?
+6. Does `LIKE` define a wildcard contract, `IN` bound element counts and define an empty-collection policy, and `null` have explicit semantics?
+7. Do tenant, user identity, and access-control parameters come from trusted sources and get verified per object/action?
+8. Does the ORM/DB role run with least privilege; do queries enforce pagination, quotas, and timeouts as needed?
+9. When query results pass to HTML, templates, commands, or LLMs, are they handled safely per target context?
+10. Are there integration tests with HQL/SQL-syntax-like inputs, cross-tenant scenarios, native queries, and real DB permissions?
 
-**Ghi nhớ:** Named parameter là cách **truyền giá trị** vào HQL/JPQL mà không biến giá trị ấy thành cú pháp truy vấn. Hãy viết query do ứng dụng kiểm soát, bind toàn bộ dữ liệu bằng API của ORM, ánh xạ cấu trúc động từ allowlist/Criteria API và kiểm tra quyền riêng biệt. ORM giúp thao tác dữ liệu thuận tiện, nhưng chỉ việc sử dụng ORM không tự ngăn HQL/SQL injection hay những rủi ro ở downstream.
+**Key takeaway:** Named parameters are a way to **pass values** into HQL/JPQL without turning those values into query syntax. Write application-controlled queries, bind all data through the ORM API, map dynamic structures from allowlists/Criteria API, and check permissions separately. ORMs make data handling convenient, yet simply using an ORM does not automatically prevent HQL/SQL injection or downstream risks.

@@ -1,139 +1,139 @@
-# High-value action — Bảo vệ hành động có giá trị hoặc rủi ro cao
+# High-value action — Protecting high-value or high-risk actions
 
-> **Chương:** Step-up  
-> **Chủ đề:** High-value action  
-> **Phạm vi:** Security Authentication Fundamentals — phân loại hành động nhạy cảm, xác thực tăng cường đúng lúc, xác nhận nội dung giao dịch, authorization độc lập và kiểm toán.
+> **Chapter:** Step-up  
+> **Topic:** High-value action  
+> **Scope:** Security Authentication Fundamentals — sensitive action classification, timely step-up authentication, transaction content confirmation, independent authorization, and auditing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện hành động có giá trị cao theo tác động, quyền hạn, độ nhạy cảm và khả năng đảo ngược.
-2. Phân biệt step-up authentication, transaction confirmation, authorization và approval.
-3. Thiết kế policy theo freshness, assurance, loại hành động và risk context.
-4. Chọn phương thức step-up phù hợp, ưu tiên xác thực chống phishing cho hành động critical.
-5. Ràng buộc proof với đúng subject, tenant, action và dữ liệu giao dịch.
-6. Chống replay, substitution, TOCTOU và thực thi trùng.
-7. Thiết kế maker-checker, recovery, audit và bộ kiểm thử cho hành động nhạy cảm.
+1. Identify high-value actions based on impact, privilege, sensitivity, and reversibility.
+2. Distinguish step-up authentication, transaction confirmation, authorization, and approval.
+3. Design policies based on freshness, assurance, action type, and risk context.
+4. Select appropriate step-up methods, prioritizing phishing-resistant authentication for critical actions.
+5. Bind proof to the exact subject, tenant, action, and transaction data.
+6. Prevent replay, substitution, TOCTOU, and duplicate execution.
+7. Design maker-checker workflows, recovery, auditing, and test suites for sensitive actions.
 
-## 1. High-value action là gì?
+## 1. What is a high-value action?
 
-**High-value action** là hành động mà việc thực hiện trái phép, nhầm lẫn hoặc bị thay đổi có thể gây hậu quả đáng kể cho người dùng, tổ chức hoặc bên thứ ba. Giá trị không chỉ là tiền; nó còn bao gồm quyền quản trị, dữ liệu nhạy cảm, danh tính, quyền truy cập và thay đổi khó đảo ngược.
+A **high-value action** is an action whose unauthorized, mistaken, or altered execution can cause significant consequences for users, the organization, or third parties. Value is not just monetary; it also encompasses administrative privileges, sensitive data, identities, access rights, and irreversible changes.
 
-Ví dụ:
+Examples:
 
-- Chuyển tiền, hoàn tiền, đổi tài khoản nhận thanh toán hoặc người thụ hưởng;
-- Phê duyệt hóa đơn, giải ngân, thay đổi hạn mức;
-- Thêm/xóa quản trị viên, cấp quyền đặc quyền hoặc thay đổi policy bảo mật;
-- Đổi email/điện thoại khôi phục, tắt MFA hoặc xóa passkey cuối cùng;
-- Xuất dữ liệu nhân sự, khách hàng hoặc tài chính quy mô lớn;
-- Liên kết/huỷ liên kết danh tính hoặc thay đổi federation trust;
-- Thay khóa ký, CA, issuer hoặc cấu hình xác thực;
-- Xóa vĩnh viễn tài nguyên hoặc đóng tài khoản.
+- Transferring funds, issuing refunds, changing payout accounts or beneficiaries;
+- Approving invoices, disbursing funds, modifying limits;
+- Adding/removing administrators, granting privileged permissions, or changing security policies;
+- Changing recovery email/phone, disabling MFA, or deleting the last passkey;
+- Exporting large-scale HR, customer, or financial data;
+- Linking/unlinking identities or changing federation trust;
+- Rotating signing keys, CAs, issuers, or authentication configurations;
+- Permanently deleting resources or closing accounts.
 
-Một thao tác đọc hồ sơ có thể có rủi ro thấp; tải toàn bộ hồ sơ của hàng nghìn nhân viên có thể là high-value action. Cùng endpoint cũng có thể có mức rủi ro khác nhau tùy số lượng, giá trị, tenant và chủ thể bị ảnh hưởng.
+Viewing a single profile may be low-risk; downloading full profiles of thousands of employees can be a high-value action. The same endpoint can carry different risk levels depending on volume, value, tenant, and affected principals.
 
-### Các chiều đánh giá
+### Evaluation dimensions
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| Impact | Hậu quả nếu bị lạm dụng lớn đến đâu? | Chuyển tiền lớn |
-| Privilege | Có làm tăng quyền hoặc đổi ranh giới tin cậy? | Tạo global administrator |
-| Reversibility | Có khôi phục đầy đủ được không? | Xóa vĩnh viễn dữ liệu |
-| Scope | Bao nhiêu người/tenant/tài nguyên bị ảnh hưởng? | Export toàn tổ chức |
-| Sensitivity | Dữ liệu hoặc credential nhạy cảm đến mức nào? | Thay recovery factor |
-| Financial/legal exposure | Có phát sinh nghĩa vụ tài chính/pháp lý? | Phê duyệt thanh toán |
-| Context | Hành động có bất thường với user/session/device? | Thêm người nhận ngay sau login từ thiết bị mới |
+| Impact | How severe are the consequences if abused? | Large funds transfer |
+| Privilege | Does it elevate permissions or alter trust boundaries? | Creating a global administrator |
+| Reversibility | Can it be fully restored? | Permanent data deletion |
+| Scope | How many people/tenants/resources are affected? | Organization-wide export |
+| Sensitivity | How sensitive is the data or credential? | Replacing a recovery factor |
+| Financial/legal exposure | Does it incur financial/legal obligations? | Approving a payment |
+| Context | Is the action anomalous for the user/session/device? | Adding a recipient right after login from a new device |
 
-Có thể phân loại low, elevated, high và critical. Hành động đặc biệt nhạy cảm có thể luôn cần approval độc lập, bất kể risk score.
+Actions can be classified as low, elevated, high, and critical. Particularly sensitive actions may always require independent approval, regardless of risk score.
 
-## 2. Step-up authentication giải quyết vấn đề gì?
+## 2. What problem does step-up authentication solve?
 
-Người dùng có thể đã đăng nhập từ trước nhưng lần xác thực đó quá cũ hoặc không đủ mạnh cho hành động sắp thực hiện. Ví dụ, một session tạo buổi sáng bằng mật khẩu vẫn còn hiệu lực vào buổi chiều, khi người dùng muốn đổi tài khoản nhận tiền. Session còn hiệu lực không chứng minh người đang yêu cầu thao tác vừa xác thực lại bằng phương thức phù hợp.
+A user may have logged in earlier, yet that authentication may be too stale or not strong enough for the upcoming action. For example, a session created in the morning via password remains valid in the afternoon when the user wants to change a payout account. A valid session does not prove the party requesting the operation just re-authenticated using an appropriate method.
 
-**Step-up authentication** là yêu cầu người dùng thực hiện thêm một lần xác thực hoặc dùng phương thức có mức đảm bảo cao hơn trước khi tiếp tục hành động cụ thể.
+**Step-up authentication** requires the user to perform an additional authentication or use a higher-assurance method before continuing a specific action.
 
-Các trigger thường gặp:
+Common triggers:
 
-- Action nằm trong danh sách nhạy cảm;
-- Lần xác thực gần nhất quá cũ;
-- Session chưa đạt assurance cần thiết;
-- Người dùng vừa đổi thiết bị, credential hoặc recovery setting;
-- Có tín hiệu bất thường về thiết bị, mạng, vị trí hoặc hành vi;
-- Giao dịch vượt ngưỡng giá trị hoặc thay đổi người thụ hưởng;
-- Policy yêu cầu xác thực mới trước khi thay đổi quyền.
+- Action is on the sensitive actions list;
+- Most recent authentication is too old;
+- Session has not achieved required assurance;
+- User recently changed device, credential, or recovery settings;
+- Anomalous signals around device, network, location, or behavior;
+- Transaction exceeds a value threshold or changes a beneficiary;
+- Policy requires fresh authentication before modifying permissions.
 
-Step-up không nên xuất hiện trước mọi thao tác nhỏ. Prompt quá thường xuyên tạo thói quen bấm chấp thuận mà không đọc nội dung. Cần định nghĩa rõ trigger và phạm vi reuse.
+Step-up should not appear before every minor operation. Overly frequent prompts create a habit of clicking approve without reading. Triggers and reuse scope must be clearly defined.
 
-## 3. Bốn quyết định phải tách biệt
+## 3. Four decisions that must be separated
 
-| Quyết định | Câu hỏi | Bằng chứng/chính sách |
+| Decision | Question | Evidence/policy |
 | --- | --- | --- |
-| Authentication | Ai đang thao tác và vừa chứng minh điều gì? | Credential, passkey, MFA, auth_time, assurance |
-| Transaction confirmation | Người dùng xác nhận đúng nội dung hành động nào? | Chi tiết giao dịch và challenge gắn transaction |
-| Authorization | Chủ thể có quyền làm việc đó trên tài nguyên này không? | Role, scope, tenant, ownership, policy |
-| Approval | Có cần người khác/quy trình độc lập phê duyệt không? | Maker-checker, quorum, separation of duties |
+| Authentication | Who is acting and what did they just prove? | Credential, passkey, MFA, `auth_time`, assurance |
+| Transaction confirmation | Which exact action contents did the user confirm? | Transaction details and transaction-bound challenge |
+| Authorization | Is the principal permitted to do this on this resource? | Role, scope, tenant, ownership, policy |
+| Approval | Is approval from another person/independent workflow needed? | Maker-checker, quorum, separation of duties |
 
-Không gộp các quyết định này thành một cờ authenticated=true. Step-up thành công không tự chứng minh người dùng có quyền, đã nhìn thấy đúng nội dung giao dịch hoặc đã có phê duyệt độc lập.
+Do not collapse these decisions into a single `authenticated=true` flag. Successful step-up does not automatically prove the user has permission, saw the exact transaction contents, or obtained independent approval.
 
 `````````mermaid
 flowchart TD
-    A["Yêu cầu hành động"] --> B["Tải dữ liệu giao dịch từ server"]
-    B --> C["Đánh giá risk và phân loại action"]
-    C --> D{"Authorization cho phép?"}
-    D -- "Không" --> X["Từ chối và audit"]
-    D -- "Có" --> E{"Cần step-up?"}
-    E -- "Có" --> F["Xác thực mới theo assurance policy"]
-    E -- "Không" --> G["Xác nhận và approval theo policy"]
-    F --> H{"Step-up hợp lệ và fresh?"}
-    H -- "Không" --> X
-    H -- "Có" --> G
-    G --> I{"Transaction và approval hợp lệ?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Thực thi một lần và ghi audit"]
+    A["Action request"] --> B["Load transaction data from server"]
+    B --> C["Evaluate risk and classify action"]
+    C --> D{"Authorization permits?"}
+    D -- "No" --> X["Deny and audit"]
+    D -- "Yes" --> E{"Step-up required?"}
+    E -- "Yes" --> F["Fresh auth per assurance policy"]
+    E -- "No" --> G["Confirmation and approval per policy"]
+    F --> H{"Step-up valid and fresh?"}
+    H -- "No" --> X
+    H -- "Yes" --> G
+    G --> I{"Transaction and approval valid?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Execute once and audit"]
 `````````
 
-## 4. Policy cho high-value action
+## 4. Policies for high-value actions
 
-Policy cần chỉ rõ hành động nào cần step-up, phương thức nào được chấp nhận, freshness bao lâu và điều kiện nào làm mất hiệu lực lần xác thực trước.
+Policies must specify which actions require step-up, which methods are accepted, how long freshness lasts, and what conditions invalidate prior authentication.
 
-| Hành động | Rủi ro minh họa | Step-up | Kiểm soát bổ sung |
+| Action | Illustrative risk | Step-up | Additional controls |
 | --- | --- | --- | --- |
-| Xem hồ sơ cá nhân | Thấp | Có thể không cần khi session hợp lệ | Authorization theo account |
-| Export báo cáo giới hạn | Trung bình | Khi session cũ hoặc risk tăng | Giới hạn dữ liệu, audit export |
-| Thêm người thụ hưởng | Cao | Phương thức mạnh, ưu tiên chống phishing | Notification, thời gian chờ/hạn mức |
-| Chuyển tiền lớn | Cao/critical | Phishing-resistant authentication | Transaction confirmation, risk check, có thể dual approval |
-| Tắt MFA/xóa passkey cuối | Cao | Reauthentication mạnh | Recovery plan và notification |
-| Tạo global administrator | Critical | Step-up mạnh | Approval độc lập, least privilege |
-| Thay CA/issuer/JWKS trust | Critical | Step-up mạnh cho admin | Maker-checker và change control |
-| Xóa dữ liệu không thể khôi phục | Critical | Step-up mạnh | Delay, dual control, backup validation |
+| Viewing personal profile | Low | May not be needed with valid session | Per-account authorization |
+| Exporting limited report | Medium | When session is stale or risk increases | Data limits, export audit |
+| Adding a beneficiary | High | Strong method, prefer phishing-resistant | Notification, waiting period/limits |
+| Large funds transfer | High/critical | Phishing-resistant authentication | Transaction confirmation, risk checks, potentially dual approval |
+| Disabling MFA/deleting last passkey | High | Strong reauthentication | Recovery plan and notification |
+| Creating global administrator | Critical | Strong step-up | Independent approval, least privilege |
+| Changing CA/issuer/JWKS trust | Critical | Strong step-up for admin | Maker-checker and change control |
+| Irreversible data deletion | Critical | Strong step-up | Delay, dual control, backup validation |
 
-Đây là ví dụ thiết kế, không phải ngưỡng áp dụng chung. Mỗi tổ chức phải xác định policy theo threat model, nghĩa vụ pháp lý, giá trị giao dịch và khả năng khôi phục.
+These are design examples, not universal thresholds. Each organization must define policies according to its threat model, legal obligations, transaction values, and recoverability.
 
-Mỗi rule nên xác định action type, resource scope, subject/role, assurance, freshness, user verification, approval, fallback, context invalidation và audit reason code. Không dùng rule mơ hồ như “MFA nếu thấy rủi ro” mà thiếu định nghĩa tín hiệu, nguồn, freshness và hành vi khi risk service không khả dụng.
+Each rule should define action type, resource scope, subject/role, assurance, freshness, user verification, approval, fallback, context invalidation, and audit reason codes. Never write vague rules like "MFA if risky" without defining signals, sources, freshness, and behavior when the risk service is unavailable.
 
-## 5. Freshness và assurance
+## 5. Freshness and assurance
 
-Hai thuộc tính quan trọng của step-up:
+Two key properties of step-up:
 
-- **Freshness:** lần xác thực gần nhất cách hiện tại bao lâu?
-- **Assurance:** phương thức và quy trình xác thực đạt mức tin cậy nào theo policy?
+- **Freshness:** how long ago was the most recent authentication?
+- **Assurance:** what confidence level did the authentication method and ceremony achieve per policy?
 
-Một lần đăng nhập mới bằng mật khẩu yếu không nhất thiết đáp ứng hành động critical. Một passkey phishing-resistant vừa được xác minh có thể đáp ứng yêu cầu xác thực mạnh, nhưng vẫn không thay thế transaction confirmation hoặc authorization.
+A fresh login using a weak password does not necessarily satisfy a critical action. A freshly verified phishing-resistant passkey may satisfy strong authentication requirements, yet still does not replace transaction confirmation or authorization.
 
-Ví dụ policy minh họa:
+Illustrative policy examples:
 
-- Hành động nhạy cảm vừa phải: xác thực mạnh trong 10 phút;
-- Thay đổi recovery factor: xác thực lại ngay trước thao tác;
-- Hành động quản trị critical: xác thực mạnh mới và approval độc lập.
+- Moderately sensitive action: strong authentication within 10 minutes;
+- Changing a recovery factor: re-authentication immediately prior to the operation;
+- Critical administrative action: fresh strong authentication and independent approval.
 
-Khoảng thời gian cần được xác định theo rủi ro, không dùng một giá trị cố định cho mọi hệ thống.
+Timeframes must be determined by risk rather than using a single hardcoded value for all systems.
 
-### Reuse step-up context
+### Reusing step-up context
 
-Nếu cho phép tái sử dụng một lần step-up, phải giới hạn thời gian, action class, resource/tenant, assurance, session và số lần dùng. Không dùng cờ step_up=true vô thời hạn cho mọi thao tác. Xác thực để xem thông tin thanh toán không tự cấp quyền đổi recovery email hoặc tạo administrator.
+If reusing a step-up event is permitted, constrain duration, action class, resource/tenant, assurance, session, and usage count. Do not use an indefinite `step_up=true` flag for all operations. Authenticating to view billing details must not automatically grant permission to change a recovery email or create an administrator.
 
-Ví dụ metadata:
+Metadata example:
 
 `````````yaml
 authentication_context:
@@ -149,62 +149,62 @@ authentication_context:
   expires_at: "2026-11-22T06:20:00Z"
 `````````
 
-Đây là metadata minh họa. Các thuộc tính phishing_resistant, user_verified và assurance_policy chỉ được đặt sau khi verifier kiểm chứng bằng chứng theo giao thức; không lấy giá trị do client tự khai.
+This is illustrative metadata. Attributes `phishing_resistant`, `user_verified`, and `assurance_policy` must only be set after the verifier checks protocol evidence; never take client-asserted values.
 
-## 6. Chọn phương thức step-up
+## 6. Choosing a step-up method
 
-| Phương thức | Điểm mạnh | Giới hạn |
+| Method | Strengths | Limitations |
 | --- | --- | --- |
-| Passkey/WebAuthn | Có thể chống phishing nhờ ràng buộc origin/RP ID; private key không rời authenticator | Cần xác minh user verification và credential policy |
-| Security key | Phishing-resistant khi dùng FIDO đúng cách | Cần quản lý mất khóa và credential dự phòng |
-| Smart card/client certificate | Xác thực mật mã mạnh và tích hợp PKI | Cần quản lý thẻ, PIN, certificate và revocation |
-| TOTP | Phổ biến, hoạt động offline | Mã có thể bị phishing/relay trong thời gian hiệu lực |
-| Push approval | Thuận tiện | Push đơn giản có nguy cơ fatigue và không tự chống phishing |
-| Push number matching | Giảm phê duyệt nhầm | Không tự ràng buộc mật mã với transaction |
-| SMS/voice OTP | Có thể dùng làm fallback hạn chế | SIM swap và tấn công viễn thông; không phù hợp làm lựa chọn mạnh cho critical |
-| Password re-entry | Dễ triển khai | Không phải yếu tố độc lập mới; vẫn có thể bị phishing |
+| Passkey/WebAuthn | Can resist phishing via origin/RP ID binding; private key never leaves authenticator | Must verify user verification and credential policy |
+| Security key | Phishing-resistant when FIDO is used properly | Requires key-loss management and backup credentials |
+| Smart card/client certificate | Strong cryptographic authentication and PKI integration | Requires managing cards, PINs, certificates, and revocation |
+| TOTP | Widely supported, works offline | Codes vulnerable to phishing/relay during validity window |
+| Push approval | Convenient | Simple push risks fatigue and is not inherently phishing-resistant |
+| Push number matching | Reduces accidental approval | Does not cryptographically bind to the transaction |
+| SMS/voice OTP | Usable as a limited fallback | SIM swap and telecom attacks; unsuitable as primary strong choice for critical actions |
+| Password re-entry | Easy to implement | Not a new independent factor; still vulnerable to phishing |
 
-Với hành động giá trị cao, ưu tiên passkey/WebAuthn hoặc security key có user verification theo policy. TOTP, SMS và push có thể tăng độ khó nhưng vẫn có thể bị phishing, relay hoặc social engineering. Number matching cải thiện push approval nhưng không thay thế proof mật mã ràng buộc với website và giao dịch.
+For high-value actions, prefer passkeys/WebAuthn or security keys with user verification per policy. TOTP, SMS, and push raise the bar yet remain susceptible to phishing, relay, or social engineering. Number matching improves push approvals but does not replace cryptographic proof bound to the website and transaction.
 
-MFA không chỉ là số lượng yếu tố. Cần xem xét tính độc lập, khả năng chống phishing, user verification, nguy cơ relay, thiết bị bị chiếm và khả năng thu hồi/recovery.
+MFA is not just factor count. Consider factor independence, phishing resistance, user verification, relay exposure, device compromise, and revocation/recovery capabilities.
 
 ## 7. Transaction confirmation
 
-Step-up chứng minh người dùng vừa thực hiện thao tác xác thực. Để bảo vệ giao dịch, ứng dụng cần hiển thị nội dung quan trọng và yêu cầu xác nhận riêng.
+Step-up proves the user just performed an authentication action. To protect transactions, the application must display critical contents and require separate confirmation.
 
-Với giao dịch chuyển tiền, màn hình cần hiển thị:
+For funds transfers, the screen must display:
 
-- Tài khoản nguồn;
-- Người nhận và thông tin định danh;
-- Số tiền, đơn vị tiền tệ, phí và tổng tiền bị trừ;
-- Nội dung và thời điểm xử lý;
-- Hạn mức hoặc điều kiện đặc biệt.
+- Source account;
+- Recipient and identifying information;
+- Amount, currency, fees, and total debited;
+- Memo/description and execution timing;
+- Limits or special conditions.
 
-Với thay đổi quyền, màn hình cần nêu tài khoản nhận quyền, role, tenant, tài nguyên, thời hạn và người phê duyệt.
+For permission changes, the screen must state the grantee account, role, tenant, resource, duration, and approver.
 
-Không chỉ hiển thị “Bạn có chắc muốn tiếp tục?” cho hành động tác động lớn. Người dùng cần hiểu đối tượng và hệ quả.
+Never display just "Are you sure you want to continue?" for high-impact actions. Users must understand the target and consequences.
 
 ### What you see is what you sign
 
-Nội dung người dùng xem phải tương ứng với dữ liệu server sẽ thực thi. Trang web bị compromise có thể hiển thị người nhận X nhưng gửi recipient Y. Nếu authenticator chỉ ký challenge chung mà không hiển thị giao dịch trên trusted display, không nên tuyên bố người dùng đã ký đúng nội dung họ nhìn thấy.
+What the user sees must correspond to the data the server will execute. A compromised web page could display recipient X while submitting recipient Y. If the authenticator only signs a generic challenge without showing the transaction on a trusted display, do not claim the user signed the exact contents they saw.
 
-Với giao dịch rất rủi ro, cân nhắc thiết bị xác nhận độc lập hoặc quy trình ngoài băng có khả năng hiển thị chi tiết giao dịch đáng tin cậy.
+For very high-risk transactions, consider an independent confirmation device or out-of-band workflow capable of reliably displaying transaction details.
 
-## 8. Ràng buộc step-up với transaction
+## 8. Binding step-up to the transaction
 
-Không tái sử dụng proof của hành động A để xác nhận hành động B. Server cần tạo transaction ID và snapshot dữ liệu có thẩm quyền. Challenge nên ràng buộc:
+Never reuse proof from action A to confirm action B. The server must create a transaction ID and an authoritative data snapshot. Challenges should bind:
 
 - Transaction ID;
-- Subject/account và tenant;
-- Action type và resource;
+- Subject/account and tenant;
+- Action type and resource;
 - Recipient/target principal;
-- Amount/currency hoặc quyền được cấp;
-- Version dữ liệu và thời điểm tạo;
-- Nonce ngẫu nhiên, expiry và audience/service nhận proof.
+- Amount/currency or granted permissions;
+- Data version and creation timestamp;
+- Random nonce, expiry, and receiving audience/service.
 
-Có thể tạo digest trên biểu diễn canonical của dữ liệu cần xác nhận. Canonicalization phải xác định thứ tự trường, encoding, Unicode, đơn vị tiền và biểu diễn số. Không hash chuỗi JSON tùy tiện có format không ổn định.
+A digest can be computed over a canonical representation of the data to confirm. Canonicalization must specify field order, encoding, Unicode normalization, currency units, and number formatting. Do not hash arbitrary JSON strings with unstable formatting.
 
-Ví dụ dữ liệu:
+Data example:
 
 `````````json
 {
@@ -220,20 +220,20 @@ Ví dụ dữ liệu:
 }
 `````````
 
-amount_minor là số nguyên theo đơn vị nhỏ nhất của currency; không dùng số thực dấu phẩy động cho tiền.
+`amount_minor` is an integer in the currency's smallest unit; never use floating-point numbers for money.
 
-Quy trình:
+Workflow:
 
-1. Server tạo transaction snapshot và digest.
-2. Server phát challenge gắn digest, transaction ID, subject, audience và expiry.
-3. Người dùng xem chi tiết rồi thực hiện step-up/confirmation.
-4. Client gửi proof và transaction reference.
-5. Server xác minh proof, freshness, subject, tenant và challenge.
-6. Server tải lại trạng thái có thẩm quyền, kiểm tra dữ liệu chưa đổi.
-7. Server chạy authorization và approval policy lần cuối.
-8. Server tiêu thụ confirmation atomically và thực thi idempotently.
+1. Server creates transaction snapshot and digest.
+2. Server issues challenge bound to digest, transaction ID, subject, audience, and expiry.
+3. User reviews details and completes step-up/confirmation.
+4. Client submits proof and transaction reference.
+5. Server verifies proof, freshness, subject, tenant, and challenge.
+6. Server reloads authoritative state, verifying data has not changed.
+7. Server runs authorization and approval policies one final time.
+8. Server consumes confirmation atomically and executes idempotently.
 
-Nếu recipient, amount, role hoặc resource thay đổi sau xác nhận, transaction cũ phải bị vô hiệu hóa và cần xác nhận lại.
+If recipient, amount, role, or resource changes after confirmation, the old transaction must be invalidated and re-confirmation required.
 
 `````````
 confirmHighValueAction(transactionId, userProof):
@@ -254,75 +254,75 @@ confirmHighValueAction(transactionId, userProof):
     return executeIdempotently(txn)
 `````````
 
-Đây là pseudocode khái niệm. Consume và chuyển trạng thái cần atomic bằng transaction/locking hoặc cơ chế tương đương. Không tin dữ liệu giao dịch do browser gửi lại nếu chưa đối chiếu snapshot server.
+This is conceptual pseudocode. Consumption and state transition must be atomic via transactions/locking or equivalent mechanisms. Do not trust transaction data re-submitted by the browser without cross-checking the server snapshot.
 
-## 9. Chống replay, substitution và TOCTOU
+## 9. Preventing replay, substitution, and TOCTOU
 
-**Replay:** Attacker ghi lại proof hợp lệ và gửi lại để thực hiện cùng hành động nhiều lần. Dùng challenge entropy cao, transaction ID duy nhất, expiry ngắn, trạng thái consumed phía server, atomic compare-and-set và idempotency key.
+**Replay:** Attacker records valid proof and replays it to execute the same action multiple times. Use high-entropy challenges, unique transaction IDs, short expiries, server-side consumed state, atomic compare-and-set, and idempotency keys.
 
-**Substitution:** Attacker lấy proof của giao dịch A dùng cho B. Proof cần ràng buộc với transaction digest, subject, tenant, action và audience. Không chấp nhận assertion chung kiểu “user đã MFA” cho mọi giao dịch.
+**Substitution:** Attacker takes proof for transaction A and uses it for B. Proof must bind to transaction digest, subject, tenant, action, and audience. Never accept a generic assertion like "user passed MFA" for any arbitrary transaction.
 
-**TOCTOU:** Dữ liệu thay đổi sau khi người dùng xác nhận nhưng trước khi thực thi. Ví dụ recipient đổi từ X sang Y do race condition. Biện pháp:
+**TOCTOU:** Data changes after the user confirms but before execution. For example, recipient switches from X to Y due to a race condition. Mitigations:
 
-1. Tạo immutable snapshot hoặc version cho trường quan trọng;
-2. Gắn proof với digest/version;
-3. Kiểm tra version/digest ngay trước execute;
-4. Nếu thay đổi, hủy confirmation và yêu cầu xác nhận mới;
-5. Thực thi trong transaction nhất quán;
-6. Dùng idempotency để ngăn double-submit.
+1. Create an immutable snapshot or version for critical fields;
+2. Bind proof to digest/version;
+3. Verify version/digest right before execution;
+4. If changed, cancel confirmation and require fresh confirmation;
+5. Execute within a consistent transaction;
+6. Use idempotency to prevent double-submit.
 
-## 10. State machine cho high-value action
+## 10. State machine for high-value actions
 
 `````````mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_CONFIRMATION: Snapshot và challenge
-    PENDING_CONFIRMATION --> CONFIRMED: Step-up và confirmation hợp lệ
-    PENDING_CONFIRMATION --> EXPIRED: Hết hạn
-    PENDING_CONFIRMATION --> CANCELLED: Hủy hoặc dữ liệu đổi
-    CONFIRMED --> PENDING_APPROVAL: Cần maker-checker
-    CONFIRMED --> READY: Không cần approval khác
-    PENDING_APPROVAL --> READY: Đủ phê duyệt
-    PENDING_APPROVAL --> REJECTED: Bị từ chối
+    DRAFT --> PENDING_CONFIRMATION: Snapshot and challenge
+    PENDING_CONFIRMATION --> CONFIRMED: Valid step-up and confirmation
+    PENDING_CONFIRMATION --> EXPIRED: Expired
+    PENDING_CONFIRMATION --> CANCELLED: Cancelled or data changed
+    CONFIRMED --> PENDING_APPROVAL: Maker-checker required
+    CONFIRMED --> READY: No further approval needed
+    PENDING_APPROVAL --> READY: Sufficient approvals
+    PENDING_APPROVAL --> REJECTED: Rejected
     READY --> EXECUTING: Atomic claim
-    EXECUTING --> COMPLETED: Thành công
-    EXECUTING --> FAILED: Lỗi
-    FAILED --> READY: Retry an toàn theo policy
+    EXECUTING --> COMPLETED: Succeeded
+    EXECUTING --> FAILED: Error
+    FAILED --> READY: Safe retry per policy
     COMPLETED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     REJECTED --> [*]
 `````````
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| DRAFT | Đang chuẩn bị, chưa có confirmation |
-| PENDING_CONFIRMATION | Snapshot tạo xong, chờ step-up và xác nhận |
-| CONFIRMED | Người dùng xác nhận đúng transaction |
-| PENDING_APPROVAL | Chờ checker độc lập |
-| READY | Đạt mọi điều kiện trước thực thi |
-| EXECUTING | Một worker/request nhận quyền thực thi duy nhất |
-| COMPLETED | Side effect đã hoàn tất |
-| FAILED | Thực thi thất bại; retry theo idempotency policy |
-| EXPIRED/CANCELLED/REJECTED | Không còn được thực thi |
+| DRAFT | Preparing, no confirmation yet |
+| PENDING_CONFIRMATION | Snapshot created, awaiting step-up and confirmation |
+| CONFIRMED | User confirmed exact transaction |
+| PENDING_APPROVAL | Awaiting independent checker |
+| READY | All preconditions met before execution |
+| EXECUTING | A single worker/request claimed exclusive execution rights |
+| COMPLETED | Side effects completed |
+| FAILED | Execution failed; retry per idempotency policy |
+| EXPIRED/CANCELLED/REJECTED | No longer executable |
 
-Client không được tự gửi status=confirmed để chuyển trạng thái. Chỉ service có thẩm quyền cập nhật state sau khi xác minh đủ điều kiện.
+Clients must never send `status=confirmed` to transition state. Only the authoritative service updates state after verifying all conditions.
 
 ## 11. Risk-based step-up
 
-Policy có thể kết hợp mức rủi ro của action với tín hiệu phiên, user và device:
+Policies can combine action risk with session, user, and device signals:
 
-- Thời điểm và phương thức xác thực gần nhất;
-- Tuổi session và step-up gần nhất;
-- Thiết bị mới, credential mới hoặc compliance;
-- IP/ASN, vị trí bất thường và thay đổi mạng;
-- Tốc độ/thứ tự hành động;
-- Người thụ hưởng vừa được thêm;
-- Số tiền, số lượng tài nguyên hoặc phạm vi dữ liệu;
-- Thay đổi recovery/MFA gần đây;
-- Dấu hiệu credential stuffing, session theft hoặc account takeover.
+- Most recent authentication timestamp and method;
+- Session age and most recent step-up;
+- New device, new credential, or compliance posture;
+- IP/ASN, unusual location, and network changes;
+- Velocity/sequence of actions;
+- Newly added beneficiary;
+- Monetary amount, resource count, or data scope;
+- Recent recovery/MFA changes;
+- Indicators of credential stuffing, session theft, or account takeover.
 
-IP quen thuộc hoặc thiết bị managed không chứng minh user hợp lệ. Người dùng hợp lệ cũng có thể đổi mạng hoặc đi du lịch. Risk signals hỗ trợ policy, không thay credential verification.
+A familiar IP or managed device does not prove a legitimate user. Legitimate users also switch networks or travel. Risk signals inform policy; they do not replace credential verification.
 
 `````````
 evaluateAction(user, session, device, action):
@@ -344,206 +344,206 @@ evaluateAction(user, session, device, action):
     return ALLOW
 `````````
 
-Đây là pseudocode minh họa. Critical và dual control phải do policy server quyết định. Không để client tự gửi risk score hoặc tự khai step-up đã đạt.
+This is illustrative pseudocode. Criticality and dual control must be decided by the policy server. Never let the client submit a risk score or assert that step-up passed.
 
-## 12. Dual control và separation of duties
+## 12. Dual control and separation of duties
 
-Một số hành động quá nhạy cảm để một người vừa tạo vừa tự phê duyệt. Maker-checker tách:
+Some actions are too sensitive for one person to both initiate and self-approve. Maker-checker separates:
 
-- Maker chuẩn bị giao dịch;
-- Checker khác xác minh dữ liệu và phê duyệt;
-- Hệ thống kiểm tra hai principal độc lập và quyền phù hợp;
-- Một người không được thỏa cả hai vai trò nếu policy cấm;
-- Mọi thay đổi sau phê duyệt làm mất hiệu lực approval.
+- Maker prepares the transaction;
+- Another checker verifies data and approves;
+- System verifies two independent principals and appropriate permissions;
+- One person cannot fulfill both roles if policy forbids it;
+- Any modification after approval invalidates the approval.
 
-Checker phải nhìn thấy cùng snapshot hoặc digest mà hệ thống sẽ thực thi. Không phê duyệt transaction ID rồi cho phép maker thay amount, recipient hoặc role.
+The checker must view the exact same snapshot or digest that the system will execute. Never approve a transaction ID and then allow the maker to alter amount, recipient, or role.
 
-Có thể yêu cầu nhiều checker theo quorum. Mỗi approval cần actor, thời điểm, policy version, transaction digest và context xác thực. Step-up của maker không thay approval của checker; approval của checker cũng không tự chứng minh maker có quyền tạo giao dịch.
+Multiple checkers may be required via quorum. Each approval needs actor, timestamp, policy version, transaction digest, and authentication context. Maker step-up does not substitute for checker approval; checker approval also does not prove the maker was authorized to create the transaction.
 
-## 13. Session và phạm vi hiệu lực step-up
+## 13. Session and step-up validity scope
 
-Step-up context cần gắn với subject, session và transaction/action. Lưu method, assurance, auth_time, step_up_at và policy version đã đánh giá. Giới hạn freshness window và chỉ reuse với action class được phép.
+Step-up context must bind to subject, session, and transaction/action. Store method, assurance, `auth_time`, `step_up_at`, and evaluated policy version. Limit freshness windows and only reuse within permitted action classes.
 
-Không nâng assurance của toàn bộ session vô thời hạn. Vô hiệu hóa context khi session bị revoke, account disabled hoặc credential liên quan bị thu hồi. Yêu cầu xác thực lại sau thay đổi password, MFA, passkey hoặc recovery setting nếu policy quy định.
+Never elevate an entire session's assurance indefinitely. Invalidate context when the session is revoked, the account is disabled, or the relevant credential is revoked. Require re-authentication after password, MFA, passkey, or recovery setting changes if mandated by policy.
 
-Một số hệ thống có thể tạo elevated session. Khi đó elevated state phải có thời hạn ngắn, chỉ mở tập action xác định, có audit và không được refresh token kéo dài vô hạn. API vẫn kiểm tra authorization và transaction binding.
+Some systems may establish an elevated session. In that case, the elevated state must have a short lifetime, unlock only a defined set of actions, be audited, and never be extended indefinitely via token refreshes. APIs still enforce authorization and transaction binding.
 
-Không dùng boolean trong browser storage để chứng minh step-up. Bằng chứng phải được giữ và xác minh ở server hoặc trong session/token được bảo vệ.
+Never use a boolean in browser storage to prove step-up. Evidence must be held and verified server-side or inside a protected session/token.
 
-## 14. Fallback và recovery
+## 14. Fallback and recovery
 
-Người dùng có thể mất security key, điện thoại hoặc không truy cập authenticator. Fallback phải đủ an toàn cho mức rủi ro:
+Users may lose a security key, phone, or access to an authenticator. Fallbacks must be secure enough for the risk level:
 
-- Ưu tiên credential dự phòng đã enrollment và xác minh trước;
-- Nếu dùng helpdesk, xác minh danh tính qua quy trình độc lập và audit;
-- Áp dụng dual control cho tài khoản đặc quyền;
-- Có thời gian chờ và notification cho thay đổi recovery;
-- Giới hạn high-value action trong giai đoạn recovery nếu risk policy yêu cầu;
-- Không tự động hạ mọi hành động xuống SMS/email OTP chỉ vì mất passkey;
-- Thu hồi credential cũ khi có bằng chứng mất hoặc compromise.
+- Prefer a pre-enrolled and pre-verified backup credential;
+- If using helpdesk, verify identity through an independent, audited workflow;
+- Apply dual control for privileged accounts;
+- Enforce waiting periods and notifications for recovery changes;
+- Restrict high-value actions during recovery if required by risk policy;
+- Never automatically downgrade all actions to SMS/email OTP just because a passkey was lost;
+- Revoke old credentials upon evidence of loss or compromise.
 
-Recovery không được là đường vòng yếu hơn. Nếu action yêu cầu phishing-resistant authentication, recovery chỉ dựa vào email có thể trở thành điểm yếu nhất. Cần assurance tương xứng hoặc trì hoãn hành động tới khi trust được khôi phục.
+Recovery must not be a weaker bypass. If an action mandates phishing-resistant authentication, email-only recovery can become the weakest link. Commensurate assurance or deferring the action until trust is restored is required.
 
-## 15. Trải nghiệm người dùng và notification
+## 15. User experience and notifications
 
-Giao diện cần nêu hành động cụ thể, hiển thị dữ liệu quan trọng, giải thích lý do step-up ở mức phù hợp và cho phép hủy trước khi xác nhận. Nếu transaction hết hạn hoặc dữ liệu đổi, phải báo rõ và tạo xác nhận mới.
+UI must state the specific action, display critical data, explain why step-up is needed at an appropriate level, and allow cancellation before confirming. If a transaction expires or data changes, report clearly and initiate a fresh confirmation.
 
-Để giảm approval fatigue:
+To reduce approval fatigue:
 
-- Không gửi push lặp lại để người dùng cuối cùng bấm chấp thuận;
-- Giới hạn số challenge đang chờ;
-- Dùng number matching hoặc hiển thị context nếu có push;
-- Nêu tên dịch vụ và hành động đang yêu cầu;
-- Cho phép báo cáo yêu cầu không do người dùng khởi tạo;
-- Tự hết hạn challenge chưa xử lý.
+- Never send repeated pushes hoping the user eventually taps approve;
+- Cap pending challenges;
+- Use number matching or context display when push is used;
+- Name the service and requested action;
+- Allow reporting requests not initiated by the user;
+- Auto-expire unhandled challenges.
 
-Sau thay đổi nhạy cảm, thông báo qua kênh đã đăng ký trước đó. Không chỉ thông báo tới email/điện thoại vừa được thay đổi trong chính giao dịch đó.
+After sensitive changes, notify via previously registered channels. Do not notify only the email/phone that was just altered in that very transaction.
 
 ## 16. Threat model
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it occurs | Mitigation |
 | --- | --- | --- |
-| Session hijacking | Attacker chiếm session còn hiệu lực | Fresh step-up, risk checks, revocation |
-| Phishing relay | OTP bị lấy và relay | Passkey/WebAuthn hoặc security key |
-| Push fatigue | User approve do bị spam | Number matching, rate limit, context |
-| Transaction substitution | Proof A dùng cho B | Digest binding, audience, nonce |
-| Replay | Gửi lại proof đã xác nhận | Single-use challenge, atomic consume, idempotency |
-| TOCTOU | Dữ liệu đổi sau confirmation | Snapshot, version check, atomic execution |
-| CSRF | Browser bị dụ xác nhận action | CSRF, origin checks, transaction binding |
-| Authorization bypass | Step-up bị hiểu nhầm là có quyền | Authorization riêng phía server |
-| Self approval | Maker tự làm checker | Principal independence và separation of duties |
-| Recovery downgrade | Recovery yếu được dùng để qua step-up | Assurance tương xứng, dual control, delay |
-| Double execution | Retry/race tạo side effect nhiều lần | State machine, idempotency, atomic transition |
-| Stale step-up | Reuse context cũ cho action mới | Freshness, action scope, session binding |
-| Insider misuse | Người có quyền lạm dụng thao tác | Least privilege, dual control, immutable audit |
+| Session hijacking | Attacker steals an active session | Fresh step-up, risk checks, revocation |
+| Phishing relay | OTP intercepted and relayed | Passkey/WebAuthn or security key |
+| Push fatigue | User approves due to spam | Number matching, rate limit, context |
+| Transaction substitution | Proof for A used on B | Digest binding, audience, nonce |
+| Replay | Resubmitting confirmed proof | Single-use challenge, atomic consume, idempotency |
+| TOCTOU | Data changes post-confirmation | Snapshot, version check, atomic execution |
+| CSRF | Browser tricked into confirming action | CSRF, origin checks, transaction binding |
+| Authorization bypass | Step-up mistaken for permission | Separate server-side authorization |
+| Self approval | Maker acts as own checker | Principal independence and separation of duties |
+| Recovery downgrade | Weak recovery used to bypass step-up | Commensurate assurance, dual control, delay |
+| Double execution | Retry/race triggers side effects twice | State machine, idempotency, atomic transition |
+| Stale step-up | Old context reused for new action | Freshness, action scope, session binding |
+| Insider misuse | Authorized user abuses operation | Least privilege, dual control, immutable audit |
 
-## 17. Tình huống: thay đổi người thụ hưởng và chuyển tiền
+## 17. Scenario: changing a beneficiary and transferring funds
 
-Một ứng dụng tài chính cho phép thêm người thụ hưởng và chuyển tiền. Nếu chỉ kiểm tra session active, attacker chiếm session có thể thêm người nhận rồi chuyển tiền.
+A financial application lets users add beneficiaries and transfer money. If only an active session is checked, an attacker who hijacks the session can add a recipient and drain funds.
 
-Thiết kế ban đầu có vấn đề:
+Flawed initial design:
 
-1. Thêm người thụ hưởng chỉ cần session đang đăng nhập.
-2. Chuyển tiền chỉ yêu cầu nhập lại mật khẩu.
-3. Màn hình hiển thị người nhận X nhưng server lấy recipient ID từ request khác.
-4. Challenge MFA không gắn với số tiền hoặc người nhận.
-5. Challenge không được đánh dấu đã dùng; retry có thể chuyển tiền lần nữa.
-6. Mất passkey thì support có thể tắt MFA chỉ bằng email.
+1. Adding a beneficiary only requires a logged-in session.
+2. Transferring funds only requires re-entering password.
+3. Screen displays recipient X while server reads recipient ID from another request.
+4. MFA challenge is not bound to amount or recipient.
+5. Challenge is not marked consumed; retries can transfer funds again.
+6. If passkey is lost, support can disable MFA via email alone.
 
-Thiết kế lại:
+Redesigned:
 
-1. Thêm người thụ hưởng yêu cầu step-up phishing-resistant và notification theo policy.
-2. Server tải beneficiary, tài khoản nguồn, amount và currency từ nguồn có thẩm quyền.
-3. Server tạo transaction snapshot, ID, digest, nonce và expiry.
-4. UI hiển thị người nhận, tài khoản nguồn, số tiền, phí và tổng tiền.
-5. User thực hiện passkey step-up và xác nhận transaction; proof gắn digest.
-6. Server kiểm tra freshness, subject, beneficiary, amount, account status, hạn mức và authorization.
-7. Giao dịch vượt ngưỡng cần checker độc lập phê duyệt cùng digest.
-8. Server atomically chuyển EXECUTING và thực thi idempotently.
-9. Nếu dữ liệu đổi, transaction bị hủy và cần confirmation mới.
-10. Gửi notification tới kênh đã đăng ký trước đó và ghi audit.
-11. Recovery passkey dùng quy trình xác minh riêng, không cho email đơn lẻ tắt step-up critical.
+1. Adding a beneficiary requires phishing-resistant step-up and notification per policy.
+2. Server loads beneficiary, source account, amount, and currency from authoritative sources.
+3. Server creates transaction snapshot, ID, digest, nonce, and expiry.
+4. UI displays recipient, source account, amount, fee, and total.
+5. User performs passkey step-up and confirms transaction; proof binds to digest.
+6. Server verifies freshness, subject, beneficiary, amount, account status, limits, and authorization.
+7. Transfers above threshold require an independent checker approving the same digest.
+8. Server atomically transitions to EXECUTING and executes idempotently.
+9. If data changes, transaction is cancelled and requires new confirmation.
+10. Send notification to previously registered channel and write audit log.
+11. Passkey recovery uses a separate verification workflow, disallowing email alone to bypass critical step-up.
 
-Kết quả mong đợi: session bị chiếm không đủ để tự chuyển tiền; proof cũ không dùng cho người nhận/số tiền mới; retry không tạo giao dịch trùng; user thiếu quyền vẫn bị từ chối; dual control không thể tự phê duyệt.
+Expected result: a hijacked session alone cannot transfer funds; old proof cannot apply to a new recipient/amount; retries do not duplicate transfers; unauthorized users remain denied; dual control prevents self-approval.
 
-## 18. Bộ kiểm thử chấp nhận
+## 18. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | Test method | Expected result |
 | --- | --- | --- |
-| Session còn hiệu lực nhưng step-up cũ | Gọi endpoint sau freshness window | Yêu cầu step-up mới |
-| Step-up hợp lệ | Dùng authenticator đáp ứng policy | Tiếp tục kiểm tra transaction và authorization |
-| Phương thức yếu | Dùng SMS/TOTP khi critical chỉ cho phishing-resistant | Từ chối hoặc yêu cầu phương thức đạt chuẩn |
-| User verification thiếu | WebAuthn assertion không đáp ứng UV policy | Từ chối |
-| Sai subject | Proof thuộc user khác | Từ chối |
-| Sai action scope | Step-up cho profile settings dùng cho payment | Từ chối |
-| Sai transaction | Proof A gửi cho B | Từ chối |
-| Sai digest | Thay amount/recipient sau confirmation | Hủy confirmation |
-| Sai tenant/resource | Dùng proof ở tenant khác | Từ chối |
-| Challenge replay | Gửi lại proof đã tiêu thụ | Từ chối |
-| Challenge expired | Gửi proof sau expiry | Từ chối |
-| Concurrent submit | Hai request cùng consume confirmation | Chỉ một request thực thi |
-| Idempotent retry | Retry sau timeout khi side effect hoàn tất | Trả kết quả cũ, không lặp side effect |
-| TOCTOU | Đổi dữ liệu giữa confirm và execute | Version/digest mismatch, không thực thi |
-| Authorization denied | Step-up thành công nhưng thiếu role | Từ chối |
-| Dual approval missing | Critical action chưa có checker | Không chuyển READY/EXECUTING |
-| Self approval | Maker cố tự làm checker | Từ chối |
-| Approval invalidated | Sửa giao dịch sau checker duyệt | Approval mất hiệu lực |
-| Recovery downgrade | Email-only recovery cho critical action | Không chấp nhận |
-| Account disabled | Disable account sau step-up | Không thực thi |
-| Credential revoked | Passkey/security key bị revoke | Proof mới bị từ chối |
-| Push fatigue | Gửi nhiều push không có transaction context | Rate limit và cảnh báo |
-| CSRF | Confirmation thiếu CSRF/transaction binding | Từ chối |
-| Audit redaction | Kiểm tra log/tracing | Không có password, OTP, key, token hoặc secret thô |
-| Notification | Đổi người thụ hưởng | Gửi tới kênh đã đăng ký trước đó |
+| Valid session but stale step-up | Call endpoint past freshness window | Require new step-up |
+| Valid step-up | Use policy-compliant authenticator | Proceed to transaction and authorization checks |
+| Weak method | Use SMS/TOTP when critical mandates phishing-resistant | Reject or require compliant method |
+| Missing user verification | WebAuthn assertion fails UV policy | Reject |
+| Wrong subject | Proof belongs to another user | Reject |
+| Wrong action scope | Step-up for profile settings used on payment | Reject |
+| Wrong transaction | Proof for A submitted for B | Reject |
+| Wrong digest | Alter amount/recipient post-confirmation | Cancel confirmation |
+| Wrong tenant/resource | Use proof in another tenant | Reject |
+| Challenge replay | Resubmit consumed proof | Reject |
+| Challenge expired | Submit proof after expiry | Reject |
+| Concurrent submit | Two requests consume confirmation simultaneously | Only one executes |
+| Idempotent retry | Retry after timeout when side effect finished | Return prior result, no repeat side effect |
+| TOCTOU | Alter data between confirm and execute | Version/digest mismatch, do not execute |
+| Authorization denied | Step-up succeeds but lacks role | Reject |
+| Dual approval missing | Critical action lacks checker | Do not transition to READY/EXECUTING |
+| Self approval | Maker attempts to act as checker | Reject |
+| Approval invalidated | Edit transaction after checker approves | Approval invalidated |
+| Recovery downgrade | Email-only recovery for critical action | Disallow |
+| Account disabled | Disable account after step-up | Do not execute |
+| Credential revoked | Passkey/security key revoked | New proof rejected |
+| Push fatigue | Send multiple pushes without transaction context | Rate limit and alert |
+| CSRF | Confirmation missing CSRF/transaction binding | Reject |
+| Audit redaction | Inspect logs/tracing | No raw passwords, OTPs, keys, tokens, or secrets |
+| Notification | Change beneficiary | Sent to previously registered channel |
 
-Kiểm thử tại authentication verifier, transaction service, authorization engine và nơi thực thi side effect. Chỉ kiểm tra UI hiển thị prompt không chứng minh giao dịch được ràng buộc an toàn.
+Test at the authentication verifier, transaction service, authorization engine, and side-effect executor. Testing only whether the UI renders a prompt does not prove the transaction is securely bound.
 
-## 19. Audit và chỉ số vận hành
+## 19. Auditing and operational metrics
 
-| Event | Trường gợi ý |
+| Event | Suggested fields |
 | --- | --- |
-| high_value_action.started | Transaction ID, actor reference, tenant, action type |
-| high_value_action.risk_evaluated | Risk policy version, risk band, reason codes |
-| step_up.requested | Subject/session reference, assurance, freshness, action scope |
-| step_up.succeeded/failed | Method reference, assurance result, reason code, timestamp |
-| transaction.displayed | Transaction ID, digest/version, UI confirmation version |
-| transaction.confirmed/rejected | Actor, digest, challenge reference, time |
-| approval.requested/approved/rejected | Maker/checker, policy, transaction digest |
-| high_value_action.executing | Idempotency reference, execution attempt |
-| high_value_action.completed/failed | Result reference, side-effect ID, reason |
-| step_up.context.revoked | Subject/session, action scope, reason |
-| recovery.completed | Recovery method, approval and affected credentials |
+| `high_value_action.started` | Transaction ID, actor reference, tenant, action type |
+| `high_value_action.risk_evaluated` | Risk policy version, risk band, reason codes |
+| `step_up.requested` | Subject/session reference, assurance, freshness, action scope |
+| `step_up.succeeded/failed` | Method reference, assurance result, reason code, timestamp |
+| `transaction.displayed` | Transaction ID, digest/version, UI confirmation version |
+| `transaction.confirmed/rejected` | Actor, digest, challenge reference, timestamp |
+| `approval.requested/approved/rejected` | Maker/checker, policy, transaction digest |
+| `high_value_action.executing` | Idempotency reference, execution attempt |
+| `high_value_action.completed/failed` | Result reference, side-effect ID, reason |
+| `step_up.context.revoked` | Subject/session, action scope, reason |
+| `recovery.completed` | Recovery method, approval, and affected credentials |
 
-Không ghi password, OTP, raw authenticator assertion, private key, access/refresh token, session cookie hoặc secret challenge. Ghi credential reference và transaction digest theo retention policy.
+Never log passwords, OTPs, raw authenticator assertions, private keys, access/refresh tokens, session cookies, or secret challenges. Record credential references and transaction digests per retention policy.
 
-Chỉ số nên theo dõi:
+Metrics to track:
 
-- Step-up challenge rate theo loại hành động;
-- Step-up success/failure theo method và reason code;
+- Step-up challenge rate by action type;
+- Step-up success/failure by method and reason code;
 - Freshness rejection rate;
-- Phishing-resistant coverage cho high-value action;
-- Transaction mismatch và replay rejection count;
+- Phishing-resistant coverage for high-value actions;
+- Transaction mismatch and replay rejection counts;
 - TOCTOU cancellation count;
 - Dual-control compliance;
 - Recovery downgrade attempts;
 - Duplicate execution prevention;
 - Post-revocation acceptance;
-- User abandonment rate để phát hiện UX khó hiểu hoặc prompt quá thường xuyên.
+- User abandonment rate to detect confusing UX or excessive prompts.
 
-Không tối ưu success rate bằng cách hạ assurance. Tỷ lệ thất bại cao có thể do phishing, credential issue, UX kém hoặc policy sai; cần phân loại trước khi thay đổi ngưỡng.
+Never optimize success rate by lowering assurance. High failure rates may stem from phishing, credential issues, poor UX, or misconfigured policy; classify root causes before adjusting thresholds.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- **Action inventory:** Đã liệt kê hành động theo impact, privilege, sensitivity và reversibility?
-- **Policy:** Mỗi hành động có risk band, assurance, freshness và fallback?
-- **Step-up method:** Phương thức phù hợp threat model và mức chống phishing?
-- **Freshness:** Context có expiry và action scope?
-- **Confirmation:** Người dùng thấy đúng recipient, amount, resource hoặc role?
-- **Transaction binding:** Proof gắn subject, tenant, action, digest, audience và expiry?
-- **Authorization:** Quyền được kiểm tra riêng sau step-up và ngay trước execute?
-- **Dual control:** Critical action có maker-checker/quorum khi cần?
-- **Replay:** Challenge single-use, atomic consume và idempotency?
-- **TOCTOU:** Dữ liệu được đối chiếu bằng version/digest trước thực thi?
-- **State machine:** Pending, confirmed, approved, executing, completed và cancelled có transition được kiểm soát?
-- **Session:** Step-up context không reuse vô hạn hoặc cho action khác?
-- **Recovery:** Fallback không yếu hơn assurance cần thiết?
-- **Notification:** Người dùng được báo qua kênh đã đăng ký trước đó?
-- **Audit:** Có reason code, transaction reference và approval history mà không lưu secret?
-- **Testing:** Đã thử substitution, replay, concurrency, authorization denial, recovery downgrade và duplicate execution?
+- **Action inventory:** Are actions cataloged by impact, privilege, sensitivity, and reversibility?
+- **Policy:** Does every action specify risk band, assurance, freshness, and fallback?
+- **Step-up method:** Does the method match the threat model and phishing-resistance level?
+- **Freshness:** Does the context have expiry and action scope?
+- **Confirmation:** Does the user see exact recipient, amount, resource, or role?
+- **Transaction binding:** Does proof bind subject, tenant, action, digest, audience, and expiry?
+- **Authorization:** Are permissions checked independently after step-up and right before execution?
+- **Dual control:** Do critical actions have maker-checker/quorum when needed?
+- **Replay:** Are challenges single-use, atomically consumed, and idempotent?
+- **TOCTOU:** Is data verified via version/digest prior to execution?
+- **State machine:** Do pending, confirmed, approved, executing, completed, and cancelled have controlled transitions?
+- **Session:** Is step-up context prevented from indefinite or cross-action reuse?
+- **Recovery:** Are fallbacks prevented from being weaker than required assurance?
+- **Notification:** Are users notified via previously registered channels?
+- **Audit:** Are reason codes, transaction references, and approval histories logged without secrets?
+- **Testing:** Have substitution, replay, concurrency, authorization denial, recovery downgrade, and duplicate execution been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. High-value action được xác định theo chiều nào ngoài giá trị tiền?
-2. Step-up khác transaction confirmation và authorization ra sao?
-3. Vì sao MFA thành công không tự phê duyệt giao dịch?
-4. Freshness và assurance khác nhau thế nào?
-5. Vì sao passkey/WebAuthn phù hợp với hành động nhạy cảm hơn OTP có thể bị phishing?
-6. Transaction digest cần ràng buộc dữ liệu nào?
-7. Làm thế nào ngăn dữ liệu thay đổi giữa lúc xác nhận và thực thi?
-8. Vì sao critical action có thể cần maker-checker dù cả hai đều step-up?
-9. Recovery yếu có thể phá vỡ policy step-up ra sao?
-10. Cần kiểm thử gì để bảo đảm confirmation không bị thực thi hai lần?
+1. By which dimensions besides monetary value are high-value actions identified?
+2. How does step-up differ from transaction confirmation and authorization?
+3. Why does successful MFA not automatically approve a transaction?
+4. How do freshness and assurance differ?
+5. Why are passkeys/WebAuthn better suited to sensitive actions than phishable OTPs?
+6. Which data must a transaction digest bind?
+7. How do you prevent data from changing between confirmation and execution?
+8. Why might critical actions require maker-checker even if both parties stepped up?
+9. How can weak recovery break a step-up policy?
+10. What tests are needed to ensure a confirmation cannot execute twice?
 
-## Kết luận
+## Conclusion
 
-**High-value action cần một chuỗi quyết định độc lập: xác thực đủ mạnh và đủ mới, xác nhận đúng nội dung giao dịch, kiểm tra quyền và phê duyệt bổ sung khi cần.** Step-up chứng minh người dùng vừa đáp ứng yêu cầu xác thực; transaction binding chứng minh confirmation áp dụng cho đúng hành động; authorization quyết định chủ thể có quyền; maker-checker tách người tạo và người duyệt khi tác động đủ lớn. Challenge phải có thời hạn, dùng một lần và gắn với subject, tenant, action cùng dữ liệu giao dịch có thẩm quyền. Server cần kiểm tra lại dữ liệu ngay trước thực thi, chuyển trạng thái atomically và dùng idempotency để chống replay/double execution. Hệ thống an toàn phải bảo đảm đúng người, đúng quyền, đúng giao dịch và đúng thời điểm.
+**High-value actions require a chain of independent decisions: sufficiently strong and fresh authentication, confirmation of exact transaction contents, permission checks, and additional approval when needed.** Step-up proves the user just met authentication requirements; transaction binding proves confirmation applies to the exact action; authorization determines whether the principal holds permission; maker-checker separates creator and approver when impact is large enough. Challenges must be time-limited, single-use, and bound to subject, tenant, action, and authoritative transaction data. The server must re-verify data right before execution, transition states atomically, and use idempotency to prevent replay/double execution. A secure system guarantees the right person, right permissions, right transaction, and right timing.

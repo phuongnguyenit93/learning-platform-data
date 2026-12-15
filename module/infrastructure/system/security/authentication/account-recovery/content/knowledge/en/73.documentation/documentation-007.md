@@ -1,122 +1,122 @@
-# Recovery change log — Lịch sử thay đổi luồng khôi phục tài khoản
+# Recovery change log — Account recovery flow change history
 
-## 1. Recovery change log ghi lại điều gì?
+## 1. What does a recovery change log record?
 
-**Recovery change log** là lịch sử có cấu trúc của các thay đổi làm ảnh hưởng đến cách hệ thống khôi phục tài khoản. Một mục thay đổi tốt cho biết hành vi cũ, hành vi mới, lý do thay đổi, phạm vi áp dụng, thời điểm có hiệu lực, cách xử lý yêu cầu đang chạy và bằng chứng xác nhận việc triển khai.
+A **Recovery change log** is a structured history of changes affecting how the system recovers accounts. A good change entry states old behavior, new behavior, rationale, applicable scope, effective timing, handling of in-flight requests, and deployment verification evidence.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, đối tượng cần theo dõi bao gồm khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Thay đổi có thể xuất phát từ mã nguồn, chính sách, cấu hình, feature flag, nhà cung cấp xác minh hoặc quy trình hỗ trợ. Vì vậy, chỉ có danh sách commit của ứng dụng là chưa đủ để giải thích hành vi thực tế.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tracked items include recovery for lost passwords, MFA, passkeys, or authentication devices. Changes may originate from source code, policies, configurations, feature flags, verification providers, or support workflows. Therefore, an application commit list alone cannot explain real behavior.
 
-Ví dụ, một đội giảm thời hạn liên kết đặt lại mật khẩu từ 15 phút xuống 10 phút. Dòng ghi chú “cải thiện bảo mật recovery” không trả lời được các câu hỏi sau:
+For example, a team reduces password-reset link lifetime from 15 minutes to 10 minutes. A note saying `"improve recovery security"` fails to answer:
 
-- Liên kết đã phát hành trước thời điểm thay đổi còn dùng được theo hạn cũ không?
-- Cấu hình mới áp dụng cho tất cả khu vực hay chỉ một nhóm thử nghiệm?
-- Nếu người dùng đã hoàn tất xác minh nhưng chưa đổi mật khẩu, họ có cần bắt đầu lại không?
-- Nếu phải rollback ứng dụng, liên kết đã dùng hoặc đã bị thu hồi có hoạt động trở lại không?
-- Bộ phận hỗ trợ căn cứ vào phiên bản nào để giải thích một trường hợp cụ thể?
+- Do links issued prior to the change remain usable under the old lifetime?
+- Does the new config apply across all regions or only a test cohort?
+- If a user finished verification yet has not changed their password, must they start over?
+- If the application rolls back, do consumed or revoked links become active again?
+- Which version does support rely on when explaining a specific case?
 
-Recovery change log giúp trả lời những câu hỏi đó bằng dữ liệu kiểm chứng được. Nó là tài liệu về **sự thay đổi của cơ chế bảo vệ**, không phải kho chứa bí mật xác thực hoặc hồ sơ xác minh của từng người dùng.
+The recovery change log answers these questions with verifiable facts. It documents **changes to protective mechanisms**, not a vault holding authentication secrets or individual user verification dossiers.
 
-Sau bài học, người học có thể thiết kế một mục change log đủ thông tin, liên kết thay đổi với phiên bản chính sách, mô tả tương thích cho yêu cầu đang chạy và dùng lịch sử thay đổi khi điều tra sự cố.
+After this lesson, learners will be able to design an informative change log entry, link changes to policy versions, describe compatibility for in-flight requests, and use change history during incident investigations.
 
-Tất cả mã định danh, ngày giờ, chỉ số, phiên bản và giá trị cấu hình trong ví dụ dưới đây đều là dữ liệu giả định phục vụ học tập. Các thời hạn và ngưỡng minh họa không phải giá trị chuẩn cho mọi hệ thống.
+All identifiers, timestamps, metrics, versions, and config values in the examples below are hypothetical data for learning purposes. Illustrative durations and thresholds are not standard values for every system.
 
-## 2. Phân biệt change log với những tài liệu liên quan
+## 2. Distinguish change logs from related documents
 
-Nhiều hệ thống đã có release note và audit log nhưng vẫn không tái dựng được việc thay đổi recovery. Nguyên nhân thường là mỗi tài liệu giải quyết một câu hỏi khác nhau.
+Many systems already have release notes and audit logs yet still fail to reconstruct recovery changes. Usually this happens because each document answers a different question.
 
-| Tài liệu hoặc nguồn dữ liệu | Câu hỏi chính | Ví dụ trong recovery | Giới hạn |
+| Document or data source | Primary question | Recovery example | Limitations |
 | --- | --- | --- | --- |
-| Git history | Mã nguồn nào đã thay đổi? | Sửa hàm kiểm tra hạn token | Không tự phản ánh cấu hình đang bật trong production |
-| ADR hoặc quyết định thiết kế | Vì sao chọn phương án này? | Vì sao tách luồng mất MFA khỏi đặt lại mật khẩu | Không chứng minh phương án đã có hiệu lực |
-| Recovery change log | Hành vi recovery đã thay đổi thế nào và trong phạm vi nào? | Revision mới thay đổi TTL và quy tắc chuyển tiếp | Cần đối chiếu với bằng chứng triển khai |
-| Deployment/configuration event | Thành phần nào thực sự được kích hoạt lúc nào? | Config revision được bật tại khu vực A | Không thay phần giải thích quyết định và tác động |
-| Recovery audit event | Một yêu cầu cụ thể đã đi qua quyết định nào? | Yêu cầu bị từ chối vì recovery epoch đã bị thu hồi | Không thay lịch sử thay đổi toàn hệ thống |
-| Runbook | Người vận hành phải làm gì? | Dừng phát hành token khi nhà cung cấp có sự cố | Mô tả thao tác hiện hành, không tự lưu mọi phiên bản đã áp dụng |
-| Release note cho người dùng | Người dùng cần biết hoặc làm gì? | Đăng nhập lại sau khi khôi phục thành công | Cần lược bỏ chi tiết nội bộ không phục vụ người dùng |
+| Git history | Which source code changed? | Edited token expiration check function | Does not reflect active config in production |
+| ADR or design decision | Why was this option chosen? | Why lost-MFA flow separated from password reset | Does not prove the option took effect |
+| Recovery change log | How did recovery behavior change and in which scope? | New revision changes TTL and transition rules | Requires cross-checking with deployment evidence |
+| Deployment/configuration event | Which component actually activated and when? | Config revision enabled in region A | Does not replace decision and impact explanations |
+| Recovery audit event | Which decision governed one specific request? | Request rejected because recovery epoch was revoked | Does not replace system-wide change history |
+| Runbook | What must operators do? | Halt token issuance during provider outage | Describes current ops, does not retain every past version |
+| User release notes | What do users need to know or do? | Sign in again after successful recovery | Must omit internal details unhelpful to users |
 
-Một chuỗi liên kết có ích là:
+A useful traceability chain is:
 
 ```text
 Change ID
-  -> quyết định thiết kế
-  -> artifact mã nguồn + artifact cấu hình
-  -> kết quả kiểm thử
-  -> sự kiện kích hoạt theo phạm vi
-  -> phiên bản chính sách trong recovery audit event
+  -> design decision
+  -> code artifacts + config artifacts
+  -> test results
+  -> scoped activation events
+  -> policy version in recovery audit events
 ```
 
-Các liên kết này cho phép đi theo cả hai chiều. Từ một thay đổi, đội vận hành tìm được yêu cầu chịu ảnh hưởng. Từ một yêu cầu bất thường, đội điều tra xác định được chính sách và các thay đổi đã tác động đến nó.
+These links support traversing in both directions. From a change, operations can find affected requests. From an anomalous request, investigators can identify the governing policy and changes that influenced it.
 
-Một tài liệu ghi “đã triển khai” chưa đủ chứng minh production đã dùng chính sách đó. Cần có deployment event, cấu hình quan sát được hoặc bằng chứng tương đương từ hệ thống thực thi. Ngược lại, việc một binary đã được triển khai không chứng minh feature flag bên trong binary đã được kích hoạt.
+A document stating `"deployed"` does not prove production enforces that policy. Deployment events, observable configurations, or equivalent evidence from execution systems are required. Conversely, deploying a binary does not prove a feature flag inside that binary was enabled.
 
-## 3. Những thay đổi nào phải được ghi nhận?
+## 3. Which changes must be recorded?
 
-Tiêu chí thực tế là: **thay đổi có thể làm thay đổi điều kiện được khôi phục, mức rủi ro, trải nghiệm hoặc khả năng giải thích quyết định hay không?** Nếu có, nên tạo mục change log hoặc liên kết nó vào một thay đổi đã được quản lý.
+A practical criterion is: **could the change alter recovery eligibility, risk level, user experience, or decision explainability?** If yes, create a change log entry or link it to a managed change.
 
-### 3.1. Thay đổi token và mã khôi phục
+### 3.1. Token and recovery code changes
 
-Nhóm này bao gồm thời hạn sử dụng, cách phát hành, cách lưu dấu kiểm tra, điều kiện dùng một lần, ràng buộc với tài khoản và tenant, điều kiện thu hồi, quy tắc phát hành lại, định dạng và phiên bản parser.
+This group includes lifetimes, issuance mechanisms, verification storage, single-use conditions, account and tenant bindings, revocation conditions, re-issuance rules, formats, and parser versions.
 
-Một thay đổi từ token định dạng A sang B cần nói rõ thành phần nào phát hành B, thành phần nào còn chấp nhận A và thời điểm kết thúc chấp nhận A. Không thể chỉ ghi “hỗ trợ token mới” rồi bỏ qua liên kết cũ còn trong hộp thư người dùng.
+Changing from token format A to B must specify which components issue B, which still accept A, and when acceptance of A ends. One cannot simply write `"support new tokens"` while ignoring old links sitting in user inboxes.
 
-Các nguyên tắc nền như token đủ khó đoán, có thời hạn phù hợp và bị vô hiệu sau khi sử dụng được trình bày trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Change log của sản phẩm phải chỉ ra thay đổi cụ thể nào đã tác động đến cách thực thi những nguyên tắc đó.
+Foundational principles such as sufficiently unpredictable tokens, appropriate lifetimes, and invalidation upon use appear in [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). A product's change log must specify which concrete change affected how those principles are enforced.
 
-### 3.2. Thay đổi bằng chứng và mức xác minh
+### 3.2. Evidence and verification-level changes
 
-Ví dụ gồm thay đổi bằng chứng cần có khi mất MFA, điều kiện chuyển sang xác minh thủ công, quy tắc dùng thiết bị đã đăng ký hoặc quy trình đăng ký lại authenticator.
+Examples include changing evidence required for lost MFA, triggers routing to manual verification, rules for using registered devices, or authenticator re-enrollment flows.
 
-Đối với passkey, cần diễn đạt chính xác rằng hệ thống thay đổi cách chứng minh quyền sở hữu tài khoản và đăng ký authenticator mới. Không mô tả khôi phục tài khoản như khả năng lấy lại khóa riêng passkey từ máy chủ. Việc đồng bộ hoặc phục hồi credential ở phía nhà cung cấp passkey là một cơ chế riêng, cần phân biệt với quy trình của dịch vụ.
+For passkeys, state accurately that the system changes how account ownership is proven and a new authenticator is enrolled. Never describe account recovery as retrieving a passkey private key from the server. Credential sync or recovery at a passkey provider is a separate mechanism that must be distinguished from the service's workflow.
 
-Nếu một thay đổi cho phép dùng phương thức yếu hơn khi nhà cung cấp mạnh hơn bị lỗi, đó là thay đổi đường đi của cơ chế xác minh. Nó cần được xem xét như một thay đổi bảo mật, kể cả khi mục đích ban đầu chỉ là giảm lỗi vận hành.
+If a change permits a weaker method when a stronger provider fails, that alters the verification path. It must be reviewed as a security change even if the original goal was purely reducing operational errors.
 
-### 3.3. Thay đổi kiểm soát lạm dụng
+### 3.3. Anti-abuse control changes
 
-Phải xem xét các thay đổi về giới hạn yêu cầu, resend, số lần nhập sai, chống tự động hóa, tín hiệu rủi ro và hành vi khi các dịch vụ kiểm soát đó không phản hồi.
+Review changes to request limits, resends, failed-attempt caps, anti-automation, risk signals, and behavior when control services fail to respond.
 
-Nội dung nội bộ cần đủ chi tiết để vận hành và kiểm tra. Bản thông báo công khai thường chỉ cần nêu tác động người dùng, cách xử lý khi gặp giới hạn và kênh hỗ trợ. Không mặc định công khai mọi ngưỡng hoặc tín hiệu phát hiện chỉ vì chúng xuất hiện trong change log nội bộ.
+Internal records need enough detail for operations and testing. Public notices usually only state user impact, how to proceed upon hitting limits, and support channels. Never default to publishing all detection thresholds or signals merely because they appear in internal change logs.
 
-### 3.4. Thay đổi hậu quả sau khôi phục
+### 3.4. Post-recovery consequence changes
 
-Việc đặt lại mật khẩu, thay MFA hoặc đăng ký authenticator mới có thể tác động đến session, refresh token, thiết bị tin cậy và các yêu cầu recovery đang chờ. Change log phải nêu rõ từng loại trạng thái bị thu hồi, giữ lại hoặc yêu cầu xác minh thêm.
+Password resets, MFA changes, or enrolling new authenticators can impact sessions, refresh tokens, trusted devices, and pending recovery requests. The change log must clearly list which states are revoked, preserved, or require extra verification.
 
-“Đăng xuất mọi nơi” là một mô tả quá rộng nếu triển khai thực tế chỉ thu hồi refresh token mà access token còn sống đến hết hạn. Tài liệu cần mô tả đúng mô hình session và giới hạn hiệu lực của việc thu hồi mà hệ thống đã triển khai.
+`"Sign out everywhere"` is overly broad if the real implementation only revokes refresh tokens while access tokens stay valid until expiry. Documentation must accurately describe the implemented session model and revocation effectiveness limits.
 
-### 3.5. Thay đổi trải nghiệm và hỗ trợ
+### 3.5. Experience and support changes
 
-Thay đổi thông báo, ngôn ngữ, màn hình chờ, cách thể hiện thời hạn, accessibility hoặc kịch bản hỗ trợ cũng có thể làm thay đổi khả năng hoàn tất recovery.
+Changes to notifications, copy, waiting screens, lifetime displays, accessibility, or support scripts can also alter recovery completion ability.
 
-Ví dụ, giao diện hiển thị “liên kết hết hạn sau 15 phút” trong khi backend đã áp dụng 10 phút là một sai lệch cần ghi nhận và sửa. Thay đổi chỉ nằm trong email template cũng có thể khiến liên kết không hoạt động hoặc khiến người dùng hiểu sai yêu cầu xác minh.
+For example, a UI showing `"link expires in 15 minutes"` while backend already enforces 10 minutes is a discrepancy that must be logged and fixed. Changes solely inside email templates can also break links or mislead users about verification requirements.
 
-## 4. Cấu trúc của một mục change log có thể kiểm chứng
+## 4. Structure of an auditable change log entry
 
-Không cần dùng một schema giống nhau cho mọi tổ chức. Tuy nhiên, nên trả lời đủ các nhóm thông tin sau.
+Organizations need not use identical schemas. However, entries should cover the following categories.
 
-| Nhóm | Nội dung nên có | Sai sót thường gặp |
+| Category | Expected content | Common mistakes |
 | --- | --- | --- |
-| Định danh | Change ID ổn định, phiên bản bản ghi, chủ sở hữu | Chỉ dùng tên release không duy nhất |
-| Lý do | Vấn đề, mục tiêu, rủi ro cần giảm | “Tăng cường bảo mật” không có hành vi cụ thể |
-| Hành vi | Trước/sau, phương thức recovery chịu tác động | Chỉ liệt kê file mã nguồn |
-| Phạm vi | Môi trường, khu vực, cohort, tenant policy | Ghi “production” khi mới bật một phần |
-| Thời gian | Thời điểm dự kiến, thời điểm kích hoạt thực tế | Dùng ngày sửa tài liệu làm ngày có hiệu lực |
-| Tương thích | Yêu cầu mới, token cũ, yêu cầu đang chạy, client cũ | Ngầm giả định mọi đối tượng dùng chính sách mới |
-| Phiên bản | App, config, policy, template hoặc provider mapping | Dùng một số version đại diện cho mọi thành phần |
-| Kiểm chứng | Test run, deployment event, quan sát sau triển khai | Chỉ có tên người phê duyệt |
-| Rollback | Điều kiện kích hoạt, thao tác được phép, giới hạn | Tưởng rollback khôi phục cả trạng thái đã thu hồi |
-| Truyền thông | Runbook, hỗ trợ, thông báo người dùng | Backend thay đổi nhưng hướng dẫn vẫn cũ |
-| Bảo vệ dữ liệu | Phân loại truy cập, dữ liệu bị loại bỏ | Đính kèm token thật hoặc giấy tờ xác minh |
+| Identity | Stable Change ID, record version, owner | Using non-unique release names |
+| Rationale | Problem, objective, risk being reduced | `"Harden security"` without concrete behavior |
+| Behavior | Before/after, affected recovery methods | Listing only source file paths |
+| Scope | Environment, regions, cohorts, tenant policies | Writing `"production"` when only partially enabled |
+| Timing | Planned time, actual activation time | Using doc edit date as effective date |
+| Compatibility | New requests, old tokens, in-flight requests, old clients | Implicitly assuming all objects follow new policy |
+| Versions | App, config, policy, templates, or provider mappings | Using one version number for every component |
+| Verification | Test runs, deployment events, post-deploy observations | Listing only approver names |
+| Rollback | Trigger conditions, allowed actions, limits | Assuming rollback restores revoked states |
+| Communications | Runbooks, support, user notices | Backend changes while guides stay outdated |
+| Data protection | Access classification, redacted fields | Attaching real tokens or identity scans |
 
-Chủ sở hữu phải là vai trò hoặc đội có trách nhiệm duy trì thay đổi. Định danh người phê duyệt có thể nằm trong hệ thống kiểm soát thay đổi có phân quyền, thay vì sao chép tên và thông tin liên lạc sang mọi tài liệu.
+Owners should be accountable roles or teams maintaining the change. Approver identities may live inside an access-controlled change-management system rather than copying names and contact info across every doc.
 
-### Ví dụ bản ghi phê duyệt
+### Example approved change record
 
-Ví dụ sau minh họa một bản ghi đã được phê duyệt, chưa tự khẳng định đã được kích hoạt. Các trường và quy ước là thiết kế minh họa của bài học.
+The example below shows an approved record, without asserting it has already activated. Fields and conventions are illustrative lesson designs.
 
 ```yaml
 schema_version: 1
 change_id: REC-CHANGE-0042
 record_revision: 1
 record_kind: APPROVED_CHANGE
-title: Giam TTL cho lien ket dat lai mat khau moi
+title: Reduce TTL for new password reset links
 owner_team: identity-platform
 service: SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY
 decision_ref: ADR-REC-0042
@@ -130,8 +130,8 @@ scope:
     - PASSWORD_RESET_EMAIL
 
 reason:
-  problem: Thoi gian lien ket con hieu luc dai hon muc tieu rui ro
-  goal: Rut ngan cua so su dung cua lien ket moi
+  problem: Link validity window exceeds risk target
+  goal: Shorten usable window for new links
 
 versions:
   policy_before: recovery-policy-r17
@@ -178,128 +178,128 @@ approval_ref: APPROVAL-REC-0042
 approved_at: '2030-04-09T12:30:00Z'
 ```
 
-Các mã `ADR-REC-0042`, `TEST-RUN-0042` và những mã tương tự là tham chiếu giả định, không phải tuyên bố đã có bằng chứng thật. Trong hệ thống thực tế, tham chiếu phải phân giải được đến artifact phù hợp quyền truy cập, có phiên bản và có chính sách lưu giữ rõ ràng.
+IDs such as `ADR-REC-0042` and `TEST-RUN-0042` are hypothetical references, not claims of real existing evidence. In real systems, references must resolve to appropriately access-controlled, versioned artifacts with explicit retention policies.
 
-`not_before` biểu thị thời điểm sớm nhất dự kiến được kích hoạt. Thời điểm có hiệu lực thực tế phải lấy từ sự kiện activation theo từng phạm vi. Nếu triển khai bị hoãn, không sửa ngược `not_before` để tạo cảm giác kế hoạch và thực tế luôn trùng nhau.
+`not_before` indicates the earliest planned activation time. Actual effective timestamps must come from per-scope activation events. If deployment is delayed, never back-edit `not_before` to make plans and reality appear identical.
 
-## 5. Tách phiên bản ứng dụng, chính sách và cấu hình
+## 5. Separate application, policy, and configuration versions
 
-Một binary có thể phục vụ nhiều policy revision cùng lúc. Một cấu hình có thể bật hành vi đã có sẵn trong binary từ vài tuần trước. Vì thế, không dùng duy nhất `application_release` để suy ra quy tắc recovery.
+One binary can serve multiple policy revisions simultaneously. One config edit can enable behavior sitting dormant in a binary for weeks. Hence, never rely solely on `application_release` to deduce recovery rules.
 
-Nên phân biệt các định danh sau:
+Distinguish these identifiers:
 
-- **Application release:** phiên bản mã nguồn thực thi.
-- **Policy revision:** phiên bản ý nghĩa nghiệp vụ và bảo mật của quyết định recovery.
-- **Configuration revision:** tập giá trị cấu hình cụ thể và nguồn cấp cấu hình.
-- **Token format version:** phiên bản cấu trúc và cách giải mã token, nếu có.
-- **Message/template revision:** phiên bản nội dung giao tiếp với người dùng.
-- **Rollout revision:** định nghĩa nhóm áp dụng và trạng thái phân phối chính sách.
+- **Application release:** executing source-code version.
+- **Policy revision:** business and security semantics of recovery decisions.
+- **Configuration revision:** concrete config value set and config source.
+- **Token format version:** token structure and decoding rules, if any.
+- **Message/template revision:** version of user-facing communications.
+- **Rollout revision:** cohort definitions and policy distribution states.
 
-Ví dụ `identity-service-7.4.0` hỗ trợ cả `recovery-policy-r17` và `r18`, nhưng chỉ region A đang phát hành token mới theo `r18`. Một ticket ở region B chưa thể được giải thích bằng quy tắc mới chỉ vì đội phát triển đã phát hành binary 7.4.0.
+For example, `identity-service-7.4.0` supports both `recovery-policy-r17` and `r18`, yet only region A issues new tokens under `r18`. A ticket in region B cannot be explained by the new rules merely because developers shipped binary 7.4.0.
 
-Không suy ra “bảo mật hơn” bằng cách so sánh số revision. Revision r19 có thể đổi nhà cung cấp hoặc sửa thông báo mà không tăng mức xác minh. Hai policy cũng có thể khác nhau theo nhiều chiều: hạn token ngắn hơn nhưng yêu cầu bằng chứng nhẹ hơn. Không có phép `max(version)` hoặc “chọn policy mới nhất” đủ để quyết định policy nào phù hợp cho một yêu cầu cũ.
+Do not infer `"more secure"` by comparing revision numbers. Revision `r19` might swap providers or adjust copy without raising verification strength. Two policies may also differ across dimensions: shorter token lifetimes paired with lighter evidence requirements. Neither `max(version)` nor `"pick latest policy"` suffices to determine which policy governed an older request.
 
-Nếu tổ chức dùng Semantic Versioning cho một API, điều đó không tự định nghĩa cách version recovery policy. Cần mô tả riêng những gì được xem là thay đổi tương thích, thay đổi cần xác minh lại và thay đổi phải dừng yêu cầu cũ.
+If an organization uses Semantic Versioning for APIs, that does not define how recovery policies are versioned. Separately define what counts as compatible changes, changes needing re-verification, and changes requiring old requests to terminate.
 
-## 6. Thời điểm có hiệu lực và yêu cầu đang chạy
+## 6. Effective timing and in-flight requests
 
-Đây là phần quan trọng nhất khi change log được dùng để giải thích một trường hợp thật. Recovery thường kéo dài qua nhiều bước và có thể diễn ra trên nhiều thiết bị, khu vực hoặc dịch vụ.
+This is the most critical section when change logs are used to explain real cases. Recovery spans multiple steps and can traverse multiple devices, regions, or services.
 
-### 6.1. Các mốc thời gian khác nhau
+### 6.1. Distinct timestamps
 
-Không gộp các mốc sau vào một trường `date`:
+Never collapse these milestones into a single `date` field:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| `authored_at` | Bản ghi được tạo |
-| `approved_at` | Phạm vi thay đổi được phê duyệt |
-| `scheduled_at` | Thời điểm dự kiến thực hiện |
-| `activated_at` | Hệ thống thực thi đã kích hoạt trong phạm vi cụ thể |
-| `observed_at` | Hệ thống quan sát nhận được bằng chứng |
-| `superseded_at` | Một thay đổi khác thay thế hành vi này |
-| `rolled_back_at` | Đã áp dụng hành vi rollback trong phạm vi cụ thể |
+| `authored_at` | Record created |
+| `approved_at` | Change scope approved |
+| `scheduled_at` | Planned execution time |
+| `activated_at` | Executing system activated within specific scope |
+| `observed_at` | Observing system received evidence |
+| `superseded_at` | Another change replaced this behavior |
+| `rolled_back_at` | Rollback behavior applied within specific scope |
 
-Timestamp nên có timezone rõ ràng. Ví dụ sử dụng UTC với hậu tố `Z`; giao diện có thể hiển thị thêm giờ địa phương. Đối với nhiều hệ thống phân tán, đồng hồ có thể lệch, sự kiện có thể đến muộn. Ngoài timestamp, cần định danh sự kiện, revision được áp dụng và quan hệ nhân quả hoặc sequence do nguồn có thẩm quyền cấp khi phù hợp.
+Timestamps should carry explicit timezones, such as UTC with a `Z` suffix; UIs can convert to local time for display. Across distributed systems, clocks may skew and events may arrive late. Beyond timestamps, record event IDs, applied revisions, and causal or authoritative sequence numbers where relevant.
 
-Không dùng thời điểm client hiển thị trang để chọn policy. Trạng thái ở backend và cơ chế chọn policy tại điểm thực thi mới quyết định hành vi.
+Never use the time a client rendered a page to pick a policy. Backend state and enforcement-point policy selection govern behavior.
 
-### 6.2. Ví dụ ranh giới TTL
+### 6.2. TTL boundary example
 
-Giả sử region A kích hoạt `recovery-policy-r18` lúc `14:00:00Z`:
+Assume region A activates `recovery-policy-r18` at `14:00:00Z`:
 
-| Token | Thời điểm phát hành | Policy đã lưu | Hạn đã lưu | Hành vi theo ví dụ |
+| Token | Issued at | Stored policy | Stored expiry | Example behavior |
 | --- | --- | --- | --- | --- |
-| A | `13:55:00Z` | r17 | `14:10:00Z` | Giữ hạn đã lưu, vẫn kiểm tra sử dụng và thu hồi |
-| B | `14:01:00Z` | r18 | `14:11:00Z` | Dùng TTL mới 10 phút |
+| A | `13:55:00Z` | r17 | `14:10:00Z` | Keeps stored expiry; still checks usage and revocation |
+| B | `14:01:00Z` | r18 | `14:11:00Z` | Uses new 10-minute TTL |
 
-Không tính lại hạn token A thành `14:05:00Z` chỉ vì cấu hình hiện tại là 10 phút, trừ khi thay đổi đã chủ động phê duyệt hành vi đó. Nếu cần rút ngắn hiệu lực của token cũ vì rủi ro, phải ghi rõ cơ chế vô hiệu hoặc hạn chế bổ sung, phạm vi và thông báo tương ứng.
+Do not recalculate token A's expiry to `14:05:00Z` merely because active config is 10 minutes, unless the change explicitly approved doing so. If risk requires shortening old tokens' validity, document the extra invalidation/restriction mechanism, scope, and corresponding notice.
 
-Cũng không kéo dài hạn token B đến `14:16:00Z` khi rollback cấu hình về 15 phút. Hạn đã được cấp cho một token cụ thể cần có ngữ nghĩa ổn định theo thiết kế, không tăng giảm ngẫu nhiên theo giá trị config tại mỗi lần kiểm tra.
+Likewise, never extend token B's expiry to `14:16:00Z` upon rolling config back to 15 minutes. Expiry granted to a specific token needs stable semantics per design rather than fluctuating unpredictably with live config at every check.
 
-### 6.3. Pin policy có giới hạn
+### 6.3. Bounded policy pinning
 
-Một phương án là lưu `policyRevision` trên recovery request và các giá trị đã quyết định tại thời điểm phát hành, chẳng hạn `expiresAt`. Như vậy, một yêu cầu đang chạy có thể tiếp tục theo quy tắc đã được cam kết.
+One approach persists `policyRevision` on the recovery request along with issuance-time values such as `expiresAt`. In-flight requests can thus proceed under committed rules.
 
-Tuy nhiên, “pin policy” không có nghĩa là bỏ qua trạng thái bảo mật hiện tại. Những kiểm tra như tài khoản bị khóa, token đã dùng, recovery epoch bị thu hồi, authenticator bị đánh dấu xâm phạm hoặc lệnh dừng khẩn cấp vẫn cần được thực thi theo thiết kế.
+However, `"policy pinning"` never means ignoring current security state. Checks such as locked accounts, consumed tokens, revoked recovery epochs, compromised authenticators, or emergency halts must still execute as designed.
 
-Có thể mô tả quyết định tại thời điểm hoàn tất như sau:
+Completion-time decisions can be framed as:
 
 ```text
-Quyết định hoàn tất
-  = điều kiện của yêu cầu theo policy đã gắn
-  + trạng thái token/yêu cầu hiện tại
-  + trạng thái bảo mật có thẩm quyền hiện tại
-  + ràng buộc khẩn cấp đang áp dụng
+Completion decision
+  = request conditions under pinned policy
+  + current token/request state
+  + current authoritative security state
+  + active emergency constraints
 ```
 
-Dấu cộng ở đây là tập các điều kiện phải kiểm tra, không phải phép cộng điểm rủi ro. Hệ thống phải định nghĩa rõ điều kiện nào có thể phủ quyết yêu cầu cũ, thay vì trộn tùy ý các trường của hai policy thành một policy chưa từng được phê duyệt.
+The plus signs represent conjunctions of required checks, not arithmetic risk scores. The system must clearly define which conditions override older requests rather than arbitrarily blending fields from two policies into an unapproved hybrid policy.
 
-Khi một ràng buộc mới không thể áp dụng an toàn cho yêu cầu cũ, lựa chọn có thể là yêu cầu xác minh bổ sung, chuyển xử lý thủ công hoặc bắt đầu lại. Change log cần ghi rõ lựa chọn đã được quyết định và trải nghiệm tương ứng.
+When a new constraint cannot safely apply to older requests, options include requiring supplemental verification, routing to manual handling, or starting over. The change log must record the chosen rule and resulting user experience.
 
-## 7. Mô tả tác động theo từng phương thức khôi phục
+## 7. Describe impacts per recovery method
 
-Một mục change log không nên ghi chung “recovery thay đổi” nếu chỉ một phương thức bị tác động. Phân loại rõ giúp tránh áp dụng nhầm quy tắc của đặt lại mật khẩu vào luồng mất MFA hoặc passkey.
+A change log entry should not write generically `"recovery changed"` if only one method is affected. Clear categorization avoids misapplying password-reset rules to lost-MFA or passkey flows.
 
-| Phương thức hoặc tình huống | Thông tin cần làm rõ trong thay đổi |
+| Method or scenario | Details change must clarify |
 | --- | --- |
-| Quên mật khẩu nhưng còn MFA | Đặt lại mật khẩu có giữ yêu cầu MFA khi đăng nhập không; session nào bị tác động |
-| Mất MFA nhưng còn mật khẩu | Bằng chứng bổ sung, thời gian chờ, quyền của hỗ trợ, điều kiện đăng ký MFA mới |
-| Mất passkey hoặc thiết bị giữ passkey | Cách chứng minh tài khoản, đăng ký credential mới, xử lý credential cũ |
-| Dùng recovery code | Quy tắc tiêu thụ một lần, thay bộ mã, vô hiệu bộ mã cũ |
-| Mất mọi phương thức xác thực | Điều kiện xét duyệt thủ công, giới hạn quyền sau khôi phục, tuyến escalation |
-| Nghi bị chiếm tài khoản | Phạm vi chặn, vô hiệu bằng chứng bị nghi xâm phạm, xử lý session và recovery còn chờ |
+| Forgot password while holding MFA | Whether password reset preserves MFA prompt at sign-in; which sessions are affected |
+| Lost MFA while holding password | Supplementary evidence, waiting periods, support permissions, new MFA enrollment rules |
+| Lost passkey or passkey device | How account is proven, new credential enrollment, handling of old credentials |
+| Using recovery codes | Single-use rules, code-set rotation, invalidation of old code sets |
+| Lost all authentication methods | Manual review conditions, post-recovery privilege limits, escalation paths |
+| Suspected account compromise | Blocking scope, invalidation of suspected evidence, handling pending sessions and recoveries |
 
-Ví dụ, thay đổi yêu cầu xác minh bổ sung cho “mất MFA” không tự có nghĩa mọi người quên mật khẩu đều phải đi qua hỗ trợ. Tài liệu phải chỉ ra điều kiện phân luồng và policy thực thi điều kiện đó.
+For instance, tightening verification for `"lost MFA"` does not mean everyone forgetting a password must go through support. Documentation must state routing conditions and which policy enforces them.
 
-Với session, nên liệt kê theo loại: session ứng dụng web, refresh token, session ở nhà cung cấp danh tính, remembered device và session quản trị. Nếu sản phẩm chỉ kiểm soát một phần trong số đó, giới hạn này phải xuất hiện trong mô tả tác động và hướng dẫn hỗ trợ.
+For sessions, enumerate by type: web app sessions, refresh tokens, identity-provider sessions, remembered devices, and admin sessions. If the product controls only a subset, that limitation must appear in impact descriptions and support guides.
 
-## 8. Vòng đời thay đổi và bằng chứng triển khai
+## 8. Change lifecycle and deployment evidence
 
-Một quy trình đơn giản có thể dùng các bước sau. Tên trạng thái là quy ước minh họa, không phải trạng thái bắt buộc của mọi nền tảng.
+A simple workflow can follow these steps. State names are illustrative conventions, not mandatory platform states.
 
 ```mermaid
 flowchart TD
-    A[Soạn thay đổi và tác động] --> B[Đánh giá thiết kế và tương thích]
-    B --> C[Kiểm thử và chuẩn bị bằng chứng]
-    C --> D[Phê duyệt bản ghi cụ thể]
-    D --> E[Kích hoạt theo từng phạm vi]
-    E --> F[Quan sát và đối chiếu thực tế]
-    F --> G[Hoàn tất hoặc mở rộng phạm vi]
-    F --> H[Rollback hoặc biện pháp hạn chế]
-    H --> I[Ghi sự kiện tiếp nối và xử lý ảnh hưởng]
+    A[Draft change and impact] --> B[Design and compatibility review]
+    B --> C[Test and prepare evidence]
+    C --> D[Approve specific record]
+    D --> E[Activate per scope]
+    E --> F[Observe and reconcile reality]
+    F --> G[Complete or expand scope]
+    F --> H[Rollback or mitigating controls]
+    H --> I[Record follow-up events and handle impact]
 ```
 
-### 8.1. Trước khi kích hoạt
+### 8.1. Before activation
 
-Bản nháp cần xác định hành vi trước/sau và các bất biến phải giữ. Bản phê duyệt nên gắn với đúng artifact mã nguồn, config, kế hoạch rollout và kết quả kiểm thử. Nếu artifact thay đổi sau phê duyệt, phải đánh giá lại phần liên quan; không dùng phê duyệt của artifact cũ để hợp thức hóa artifact mới.
+Drafts must specify before/after behavior and preserved invariants. Approvals should bind to exact code artifacts, configs, rollout plans, and test results. If artifacts change post-approval, re-evaluate affected parts; never use an old artifact's approval to validate a new artifact.
 
-Một thay đổi nhỏ về wording có thể chỉ cần người sở hữu nội dung và sản phẩm xem xét. Thay đổi bằng chứng định danh, đường đi fallback hoặc điều kiện ghi đè của hỗ trợ cần mức xem xét phù hợp tác động. Cách phân quyền do tổ chức xác định, thay vì biến mọi thay đổi thành cùng một thủ tục.
+A minor wording tweak might need only content and product owners. Changes to identity evidence, fallback paths, or support overrides require review commensurate with impact. Organizations define approval tiers rather than forcing every change through identical ceremony.
 
-### 8.2. Trong lúc kích hoạt
+### 8.2. During activation
 
-Mỗi phạm vi cần có sự kiện riêng hoặc một cấu trúc biểu diễn được trạng thái riêng. Nếu một vùng thành công và vùng khác thất bại, không gắn một nhãn “deployed” toàn cục rồi bỏ qua khác biệt.
+Each scope needs separate events or a structure representing per-scope state. If one region succeeds while another fails, never apply a global `"deployed"` label and ignore the divergence.
 
-Ví dụ sự kiện activation:
+Example activation event:
 
 ```json
 {
@@ -317,46 +317,46 @@ Ví dụ sự kiện activation:
 }
 ```
 
-Sự kiện này cũng chỉ là dữ liệu minh họa. Trong vận hành, nguồn phát sự kiện cần có quyền xác nhận activation. Một webhook tự khai `eventType` như trên chưa đủ đáng tin nếu chưa xác thực nguồn và chưa đối chiếu việc áp dụng config.
+This event is also illustrative data. In operations, event emitters must hold authority to confirm activation. A self-declared webhook claiming `eventType` above is untrustworthy without source authentication and config-application verification.
 
-### 8.3. Sau khi kích hoạt
+### 8.3. After activation
 
-Theo dõi cả an toàn và khả năng khôi phục của chủ tài khoản hợp lệ. Ví dụ: tỷ lệ hoàn tất, tỷ lệ hết hạn, tỷ lệ chuyển hỗ trợ, thời gian giao thông báo, lỗi tiêu thụ token, chênh lệch hành vi giữa các vùng và số lần policy không thể phân giải.
+Monitor both security and legitimate owner recoverability. Examples: completion rates, expiration rates, support escalation rates, notification delivery latency, token-consumption errors, regional behavior skew, and policy resolution failures.
 
-Không coi tỷ lệ hoàn tất cao hơn là bằng chứng thay đổi an toàn hơn. Nó có thể đến từ việc giảm kiểm soát hoặc thay đổi mẫu người dùng. Cũng không coi số ticket ít hơn là bằng chứng không có tác động: người dùng có thể bỏ cuộc trước khi liên hệ.
+Do not treat higher completion rates as proof a change is safer. It could stem from weakened controls or shifted user cohorts. Nor treat fewer tickets as proof of zero impact: users may simply abandon before contacting support.
 
-Khi rollout theo phần trăm, cần theo dõi cohort được chọn bằng quy tắc gì và có ổn định trên một yêu cầu hay không. Nếu mỗi bước bốc lại cohort, người dùng có thể nhận email theo policy cũ nhưng hoàn tất theo policy mới mà hệ thống không có chủ đích.
+During percentage rollouts, track how cohorts are assigned and whether assignments stay sticky across a single request. Re-bucketing at each step can cause users to receive an email under the old policy yet finalize unexpectedly under the new policy.
 
-## 9. Rollback recovery không phải quay ngược mọi dữ liệu
+## 9. Recovery rollbacks do not rewind all data
 
-Rollback ứng dụng hoặc cấu hình chỉ thay đổi cách thực thi từ thời điểm rollback theo phạm vi được định nghĩa. Nó không tự đảo ngược hậu quả đã phát sinh của recovery.
+Application or config rollbacks only alter execution starting from rollback time within defined scope. They do not automatically undo recovery consequences that already occurred.
 
-Các ví dụ trạng thái đã xảy ra cần được xử lý riêng:
+Examples of already-occurred states requiring separate handling:
 
-- Token đã bị tiêu thụ hoặc thu hồi.
-- Recovery code đã sử dụng.
-- Mật khẩu đã đổi.
-- Authenticator cũ đã bị gỡ hoặc authenticator mới đã được đăng ký.
-- Session hoặc refresh token đã bị thu hồi.
-- Thông báo đã được gửi hoặc dữ liệu đã chuyển sang nhà cung cấp.
+- Consumed or revoked tokens.
+- Used recovery codes.
+- Changed passwords.
+- Removed old authenticators or enrolled new authenticators.
+- Revoked sessions or refresh tokens.
+- Dispatched notifications or data sent to providers.
 
-Không phục hồi token đã tiêu thụ từ bản backup chỉ để “khớp với phiên bản trước”. Một thao tác như vậy có thể làm sống lại quyền khôi phục đã kết thúc. Tương tự, không tự khôi phục authenticator đã được xác định là bị xâm phạm.
+Never restore consumed tokens from backups merely to `"match the prior version."` Doing so can resurrect terminated recovery authority. Likewise, never automatically restore authenticators determined compromised.
 
-Một mục rollback tốt trả lời ba câu hỏi riêng:
+A good rollback entry answers three separate questions:
 
-1. Sau rollback, yêu cầu mới dùng hành vi nào?
-2. Yêu cầu đang chạy và bằng chứng đã phát hành được xử lý thế nào?
-3. Trạng thái bảo mật đã thay đổi cần biện pháp khắc phục nào và ai có thẩm quyền thực hiện?
+1. Post-rollback, which behavior do new requests use?
+2. How are in-flight requests and already-issued evidence handled?
+3. Which mutated security states require remediation, and who holds authority to execute it?
 
-Trong ví dụ TTL, rollback có thể cho phép token mới quay lại hạn 15 phút sau đánh giá rủi ro. Token đã phát hành theo hạn 10 phút vẫn giữ hạn đã lưu, còn token đã tiêu thụ vẫn bị từ chối. Nếu lý do đổi TTL ban đầu là một mối đe dọa đang khai thác, quay về 15 phút có thể không được phép; phương án xử lý phải là hạn chế phạm vi hoặc tạm dừng phát hành theo runbook đã được duyệt.
+In the TTL example, a rollback might let new tokens return to 15 minutes after risk review. Tokens issued under 10 minutes keep their stored expiry, while consumed tokens remain rejected. If the original TTL reduction responded to an active threat, returning to 15 minutes might be prohibited; mitigation must instead restrict scope or pause issuance per approved runbook.
 
-Change log phải phản ánh **rollback đã thực hiện**, bao gồm phạm vi, thời gian và giới hạn. Không xóa mục thay đổi ban đầu rồi thay bằng “không có thay đổi” vì một giai đoạn production đã thực sự vận hành theo hành vi mới.
+The change log must reflect the **executed rollback**, including scope, timing, and limits. Never delete the original change entry and replace it with `"no change"`, because production genuinely operated under the new behavior for a period.
 
-## 10. Liên kết change log với recovery audit event
+## 10. Link change logs to recovery audit events
 
-Change log giải thích cơ chế; audit event giúp biết cơ chế nào đã tham gia một quyết định cụ thể. Hai nguồn nên liên kết bằng các định danh ổn định, không bằng cách sao chép toàn bộ nội dung tài liệu vào từng log.
+Change logs explain mechanisms; audit events show which mechanisms participated in a specific decision. Link the two via stable identifiers rather than copying entire documents into every log entry.
 
-Một audit event giả định:
+A hypothetical audit event:
 
 ```json
 {
@@ -372,67 +372,67 @@ Một audit event giả định:
 }
 ```
 
-`requestRef` là định danh tương quan, không phải token recovery. Nó không cấp quyền hoàn tất yêu cầu và cũng không được dùng thay việc kiểm tra quyền truy cập khi tra cứu hồ sơ. Các định danh tương quan vẫn có thể liên kết với dữ liệu cá nhân nên cần được quản lý theo phân loại dữ liệu của hệ thống.
+`requestRef` is a correlation ID, not a recovery token. It grants neither completion authority nor authorization overrides when looking up cases. Correlation IDs can still link to personal data and must follow system data classifications.
 
-Một quyết định có thể chịu ảnh hưởng của nhiều thay đổi: policy của request, revision của kiểm soát khẩn cấp, config provider hoặc quy tắc tenant. Khi đó nên lưu các revision thực sự tham gia quyết định và tham chiếu phù hợp; không ép tất cả về một `changeId` duy nhất rồi làm mất nguyên nhân.
+One decision may reflect multiple changes: request policy, emergency control revision, provider config, or tenant rules. Record the revisions actually involved and matching references; avoid flattening everything into a single `changeId` and losing root causes.
 
-Với hệ thống phân tán, event có thể được gửi lại. `eventId` ổn định và cơ chế xử lý trùng giúp tránh đếm hai lần một activation hoặc một quyết định. Thứ tự nhận event không luôn là thứ tự xảy ra; khi cần tái dựng, phải dùng quan hệ sự kiện và nguồn thời gian đã xác định.
+In distributed systems, events may be redelivered. Stable `eventId` values and deduplication prevent double-counting activations or decisions. Receipt order does not always equal occurrence order; when reconstructing timelines, rely on causal links and defined time sources.
 
-### Điều tra một trường hợp cụ thể
+### Investigating a specific case
 
-Giả sử người dùng báo liên kết hết hạn sớm. Người điều tra có quyền phù hợp thực hiện:
+Suppose a user reports a link expired prematurely. Appropriately authorized investigators perform:
 
-1. Tìm request bằng tham chiếu hỗ trợ đã xác minh, không yêu cầu người dùng gửi nguyên liên kết chứa token vào ticket.
-2. Đọc `issuedAt`, `expiresAt`, policy đã gắn và kết quả kiểm tra thực tế.
-3. Xác định khu vực, cohort và config đã được sử dụng tại thời điểm phát hành.
-4. Đối chiếu activation event với mục change log tương ứng.
-5. Kiểm tra email template và hướng dẫn đã được gửi cho request đó.
-6. Kết luận đó là hành vi đúng theo policy, sai lệch triển khai, sai nội dung thông báo hay vấn đề phân phối email.
+1. Locate the request via a verified support reference without asking the user to paste the token-bearing link into a ticket.
+2. Inspect `issuedAt`, `expiresAt`, pinned policy, and actual check results.
+3. Determine region, cohort, and config active at issuance time.
+4. Correlate activation events with the matching change log entry.
+5. Check email templates and instructions delivered for that request.
+6. Conclude whether this was intended policy behavior, deployment drift, messaging mismatch, or email delivery delay.
 
-Nếu không có bằng chứng phiên bản thực tế, kết luận phải thể hiện phần chưa xác định. Không suy đoán policy chỉ từ giờ người dùng nhớ được hoặc từ nhãn release đang hiển thị trên dashboard hiện tại.
+Without evidence of live versions, conclusions must mark uncertain portions. Never guess policy from the timestamp a user recalls or from a release badge on today's dashboard.
 
-## 11. Dữ liệu nhạy cảm và tính toàn vẹn của lịch sử
+## 11. Sensitive data and history integrity
 
-Recovery change log thường được nhiều đội đọc hơn hồ sơ xác minh tài khoản. Vì vậy, phải thiết kế nội dung để không biến nó thành đường rò dữ liệu.
+Recovery change logs are typically read by more teams than account verification dossiers. Content must therefore be designed so it never becomes a data leak path.
 
-OWASP khuyến nghị loại bỏ hoặc bảo vệ các dữ liệu nhạy cảm như mật khẩu, access token, định danh session và thông tin cá nhân khi ghi log. Bài học áp dụng nguyên tắc tối thiểu hóa đó cho change log và artifact đính kèm: chỉ lưu thông tin cần để giải thích thay đổi, còn bằng chứng nhạy cảm đặt trong hệ thống có quyền truy cập phù hợp. Xem [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends excluding or protecting sensitive data like passwords, access tokens, session IDs, and personal data when logging. This lesson applies that minimization principle to change logs and attachments: retain only facts needed to explain changes, keeping sensitive evidence inside appropriately access-controlled systems. See [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-### 11.1. Nội dung không nên đưa vào change log
+### 11.1. Content excluded from change logs
 
-Không đưa token thật, OTP, recovery code, mật khẩu, session cookie, khóa bí mật, URL chứa token, ảnh giấy tờ hoặc toàn bộ đoạn hội thoại xác minh vào bản ghi thay đổi. Ví dụ minh họa nên dùng dữ liệu tổng hợp và được ghi rõ là giả định.
+Exclude real tokens, OTPs, recovery codes, passwords, session cookies, secret keys, token-bearing URLs, ID scans, or full verification transcripts from change entries. Illustrative examples should use synthetic data clearly marked hypothetical.
 
-Hash một dữ liệu không tự làm nó an toàn để công khai. Hash của dữ liệu có miền giá trị nhỏ có thể bị thử hết; định danh đã băm cũng có thể tiếp tục cho phép liên kết giữa các nguồn. Nếu cần kiểm tra toàn vẹn artifact, hãy băm artifact đã được phép lưu và bảo vệ chính artifact đó bằng quyền truy cập phù hợp.
+Hashing data does not automatically make it safe to publish. Hashes over small-domain values can be brute-forced; hashed identifiers can still correlate across sources. To verify artifact integrity, hash approved-to-store artifacts and protect those artifacts with appropriate access control.
 
-Các screenshot phải được xem xét cả vùng URL, nội dung email, mã QR, dữ liệu tự điền và metadata. Việc che một dòng trên màn hình không bảo đảm file gốc hoặc revision trước của tài liệu đã hết chứa dữ liệu nhạy cảm.
+Screenshots must be checked for URL bars, email content, QR codes, autofill values, and metadata. Blurring one line on screen does not guarantee original files or prior document revisions are scrubbed of sensitive data.
 
-### 11.2. Append-only và bản sửa đính chính
+### 11.2. Append-only and corrections
 
-Có thể cho phép chỉnh sửa tự do khi bản ghi còn là draft. Sau khi một revision được phê duyệt hoặc dùng làm bằng chứng, nên giữ revision đó và ghi đính chính bằng một revision hoặc sự kiện mới có tham chiếu.
+Free editing may be allowed while an entry stays a draft. Once a revision is approved or cited as evidence, preserve that revision and record corrections via a new referenced revision or event.
 
-Ví dụ:
+Example:
 
 ```text
 REC-CHANGE-0042 / approved revision 1
   -> ACTIVATION-0042-A
-  -> CORRECTION-0042-01: sửa mô tả phạm vi, không sửa thời điểm thực thi
+  -> CORRECTION-0042-01: corrected scope description, did not alter execution timestamp
   -> ROLLBACK-0042-A
 ```
 
-Bản hiển thị hiện tại có thể tổng hợp chuỗi sự kiện thành trạng thái dễ đọc. Tuy nhiên, phải giữ được bản ghi nguồn và chỉ rõ nội dung nào được đính chính. Không sửa timestamp cũ để làm mất sự khác biệt giữa kế hoạch và thực tế.
+Current views may aggregate event chains into readable state. However, source records must persist and clearly mark what was corrected. Never rewrite historical timestamps to erase discrepancies between plans and reality.
 
-`Append-only` ở mức API chưa đủ nếu một tài khoản quản trị vẫn có thể sửa trực tiếp dữ liệu và xóa mọi dấu vết. Các biện pháp như giới hạn quyền ghi, audit truy cập, lưu trữ bất biến theo chính sách và kiểm tra toàn vẹn giúp tăng độ tin cậy. Một chuỗi hash tự quản lý cũng chưa tự chứng minh dữ liệu không bị thay nếu kẻ sửa có thể viết lại cả chuỗi và điểm neo.
+API-level `append-only` is insufficient if an admin account can directly mutate records and scrub all traces. Write restrictions, access audits, policy-driven immutable storage, and integrity checks strengthen trust. A self-managed hash chain likewise does not prove immutability if an editor can rewrite both chain and anchor.
 
-### 11.3. Lưu giữ và quyền truy cập
+### 11.3. Retention and access control
 
-Thời gian lưu giữ cần phù hợp yêu cầu điều tra, thời gian tương thích của policy, nghĩa vụ của tổ chức và phân loại dữ liệu. Không lấy một con số chung áp dụng cho cả tài liệu công khai, hồ sơ phê duyệt và bằng chứng xác minh cá nhân.
+Retention periods must align with investigative needs, policy compatibility windows, organizational obligations, and data classifications. Never apply one blanket number across public docs, approval records, and personal verification evidence.
 
-Cần xác định ai được đọc bản kỹ thuật, ai được phê duyệt, ai được bổ sung sự kiện và ai được xuất báo cáo. Việc xuất một bản change log hoặc evidence bundle sang công cụ khác cũng phải giữ phân loại truy cập tương ứng.
+Specify who may read technical entries, who may approve, who may append events, and who may export reports. Exporting change logs or evidence bundles into external tools must preserve matching access classifications.
 
-## 12. Ví dụ Java: kiểm tra chất lượng cấu trúc bản ghi
+## 12. Java example: checking record structural quality
 
-Tự động hóa hữu ích cho việc phát hiện thiếu trường, thiếu kế hoạch xử lý token cũ hoặc thiếu tham chiếu kiểm thử. Nó không thể tự kết luận một chính sách khôi phục là an toàn chỉ vì YAML đúng schema.
+Automation helps detect missing fields, missing old-token plans, or missing test references. It cannot conclude a recovery policy is secure merely because YAML passes schema validation.
 
-Ví dụ Java 17 sau minh họa các điều kiện tối thiểu trước khi nhận một bản ghi phê duyệt. Chương trình chỉ xử lý metadata change log; nó không phát hành token hay thực hiện recovery.
+The Java 17 example below illustrates minimum checks before admitting an approved record. The program handles change-log metadata only; it neither issues tokens nor performs recovery.
 
 ```java
 import java.time.Instant;
@@ -524,100 +524,100 @@ public final class RecoveryChangeValidator {
 }
 ```
 
-Validator này có giới hạn có chủ đích:
+This validator has intentional limitations:
 
-- Chuỗi tham chiếu không rỗng chưa chứng minh evidence tồn tại hoặc kiểm thử đã thành công.
-- `scopeRef` có giá trị chưa chứng minh bộ chọn cohort trong production dùng đúng phạm vi.
-- Các cờ rollback chỉ diễn đạt hợp đồng; cần kiểm tra đường thực thi để bảo đảm không làm sống lại token.
-- Thời gian hợp lệ chưa chứng minh activation đã xảy ra.
-- Chương trình không kiểm tra secret, phân quyền phê duyệt hoặc chữ ký artifact.
+- Non-empty reference strings do not prove evidence exists or tests passed.
+- A populated `scopeRef` does not prove production cohort selectors use the exact scope.
+- Rollback flags merely express contract intent; execution paths must be checked to ensure tokens are never resurrected.
+- Valid timestamps do not prove activation occurred.
+- The program does not check secrets, approval permissions, or artifact signatures.
 
-Nếu đưa vào pipeline thực tế, cần thêm bước phân giải tham chiếu, xác minh artifact, kiểm tra quyền và đối chiếu sự kiện triển khai. Không gọi `validate()` rồi tự gắn nhãn “security approved”.
+If integrated into a real pipeline, add reference resolution, artifact verification, permission checks, and deployment event correlation. Never call `validate()` and slap on a `"security approved"` label.
 
-Luồng khẩn cấp có thể có cơ chế phê duyệt và bằng chứng khác. Khi đó nên có loại bản ghi và quy tắc rõ ràng cho luồng đó, thay vì sửa ngược `approvedAt` để vượt validator của luồng thông thường.
+Emergency flows may use distinct approval and evidence mechanisms. Those require dedicated record types and clear rules rather than backdating `approvedAt` to slip past normal-flow validators.
 
-## 13. Kiểm chứng thay đổi bằng các tình huống có ý nghĩa
+## 13. Verify changes with meaningful scenarios
 
-Bộ kiểm chứng cần bám vào phần hành vi thực sự thay đổi. Với ví dụ TTL, kiểm tra việc đọc đúng số 600 trong config là chưa đủ; cần quan sát kết quả ở ranh giới thời gian và qua các trạng thái token.
+Verification suites must target the behavior actually changing. In the TTL example, checking that config reads `600` is insufficient; observe outcomes across time boundaries and token states.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Token phát hành trước activation | Dùng hạn đã lưu và policy đã gắn theo hợp đồng chuyển tiếp |
-| Token phát hành sau activation | Dùng policy và TTL mới trong đúng scope |
-| Hai yêu cầu cùng tiêu thụ token | Chỉ một lần hoàn tất thành công theo cơ chế atomic của hệ thống |
-| Token đã bị thu hồi trước rollback | Vẫn bị từ chối sau rollback |
-| Token đã dùng trước rollback | Không dùng lại được |
-| Token mới của scope ngoài rollout | Không bị áp nhầm policy thử nghiệm |
-| Request bắt đầu ở vùng A và tiếp tục ở vùng B | Policy và trạng thái có thẩm quyền được phân giải nhất quán |
-| Email đến chậm | Nội dung hướng dẫn đúng, không phát sinh gia hạn ngầm |
-| Audit pipeline nhận event trùng hoặc muộn | Không tạo trạng thái activation hoặc số liệu sai |
-| Config revision không tồn tại hoặc không đọc được | Đi theo hành vi lỗi đã được thiết kế, không tự hạ mức xác minh |
+| Token issued pre-activation | Uses stored expiry and pinned policy per transition contract |
+| Token issued post-activation | Uses new policy and TTL within exact scope |
+| Two requests consume same token | Only one succeeds per the system's atomic mechanism |
+| Token revoked pre-rollback | Remains rejected post-rollback |
+| Token consumed pre-rollback | Cannot be reused |
+| New token outside rollout scope | Not accidentally governed by trial policy |
+| Request starts in region A and continues in region B | Authoritative policy and state resolve consistently |
+| Delayed email delivery | Instructions accurate; no silent lifetime extension |
+| Audit pipeline receives duplicate or late events | No corrupt activation states or false metrics |
+| Config revision missing or unreadable | Follows designed failure mode; never silently weakens verification |
 
-Một vấn đề quan trọng là tính nhất quán giữa các node. Nếu token đã được tiêu thụ trên node A nhưng node B vẫn chấp nhận bản sao trạng thái cũ, ghi đúng change log không sửa được lỗi đó. Artifact kiểm thử phải chứng minh cơ chế thực thi đáp ứng bất biến, còn change log ghi lại kết quả và các giới hạn đã biết.
+A critical issue is cross-node consistency. If a token is consumed on node A yet node B still accepts stale state replicas, writing an accurate change log cannot fix that bug. Test artifacts must prove enforcement satisfies invariants, while change logs record outcomes and known limits.
 
-Đối với thay đổi session, kiểm chứng cả loại session được tuyên bố thu hồi và độ trễ hiệu lực thực tế. Đối với thay đổi MFA hoặc passkey, kiểm chứng việc yêu cầu xác minh và đăng ký authenticator đúng luồng, thay vì chỉ kiểm tra màn hình mới xuất hiện.
+For session changes, test both session types claimed revoked and actual propagation latency. For MFA or passkey changes, test verification requirements and proper authenticator enrollment rather than checking only whether a new screen appears.
 
-## 14. Viết thông báo cho các đối tượng khác nhau
+## 14. Write notices tailored to each audience
 
-Cùng một thay đổi có thể cần nhiều cách trình bày. Nên giữ Change ID hoặc mapping nội bộ để liên kết, trong khi chọn thông tin phù hợp từng đối tượng.
+One change may require multiple presentations. Retain the Change ID or internal mapping for linkage while tailoring information to each audience.
 
-### 14.1. Bản kỹ thuật nội bộ
+### 14.1. Internal technical summary
 
-Ví dụ:
+Example:
 
-> REC-CHANGE-0042 giảm TTL token đặt lại mật khẩu mới từ 900 xuống 600 giây cho cohort đã xác định tại region A. Token cũ giữ `expiresAt` đã lưu và tiếp tục chịu kiểm tra thu hồi. Thời điểm activation thực tế được ghi trong ACTIVATION-0042-A. Không thay cơ chế tiêu thụ một lần hoặc chính sách session. Rollback không khôi phục token đã dùng, đã thu hồi hoặc kéo dài hạn token hiện có.
+> REC-CHANGE-0042 reduces new password-reset token TTL from 900 to 600 seconds for the designated cohort in region A. Existing tokens keep stored `expiresAt` and remain subject to revocation checks. Actual activation time is recorded in ACTIVATION-0042-A. Single-use enforcement and session policy are unchanged. Rollbacks do not restore consumed/revoked tokens or extend existing token lifetimes.
 
-Bản nội bộ liên kết đến kế hoạch rollout, test run, artifact và runbook. Nếu có điều kiện phát hiện lạm dụng cần hạn chế truy cập, đặt chi tiết đó trong nguồn bằng chứng có quyền phù hợp.
+Internal versions link to rollout plans, test runs, artifacts, and runbooks. If abuse-detection conditions require restricted access, keep those details inside appropriately access-controlled evidence sources.
 
-### 14.2. Hướng dẫn hỗ trợ
+### 14.2. Support guidance
 
-Ví dụ:
+Example:
 
-> Một số liên kết đặt lại mật khẩu mới có thời hạn ngắn hơn. Khi tiếp nhận phản ánh, dùng tham chiếu yêu cầu để kiểm tra thời điểm phát hành và hạn hệ thống đã lưu. Nếu liên kết hết hạn, hướng dẫn người dùng tạo yêu cầu mới theo quy trình. Không yêu cầu người dùng gửi token hoặc nguyên liên kết vào ticket. Không hứa gia hạn liên kết cũ.
+> Some new password-reset links now have shorter lifetimes. When handling reports, use the request reference to check issuance time and system-stored expiry. If a link expired, guide the user to create a new request per procedure. Never ask users to send tokens or full links in tickets. Never promise to extend old links.
 
-Hướng dẫn cần chỉ rõ tuyến escalation nếu dữ liệu hệ thống mâu thuẫn với email người dùng nhận được. Nhân viên hỗ trợ không nên tự bỏ qua policy mới chỉ vì tài liệu cũ còn ghi hạn dài hơn.
+Guidance must specify escalation paths if system records conflict with the email a user received. Support staff should not waive new policy merely because an old guide still mentions a longer lifetime.
 
-### 14.3. Thông báo cho người dùng
+### 14.3. User notice
 
-Ví dụ, nếu thông báo này đúng với phạm vi thực tế đã kích hoạt:
+Example, provided the notice matches actually activated scope:
 
-> Chúng tôi đã điều chỉnh thời hạn của liên kết đặt lại mật khẩu mới. Vui lòng dùng liên kết trong thời gian được nêu ở email. Nếu liên kết hết hạn, bạn có thể gửi yêu cầu mới. Bộ phận hỗ trợ không cần mật khẩu hoặc mã khôi phục của bạn để tiếp nhận phản ánh.
+> We have adjusted the validity window for new password-reset links. Please use your link within the timeframe stated in your email. If your link expires, you can submit a new request. Support does not need your password or recovery codes to assist with your inquiry.
 
-Nếu rollout chỉ áp dụng một nhóm, cách diễn đạt không được tạo ấn tượng toàn bộ người dùng đã chuyển. Nếu thay đổi đòi hỏi đăng nhập lại, có thời gian chờ hoặc cần thực hiện bước bổ sung, phải nói cụ thể phần người dùng cần làm.
+If a rollout affects only one cohort, wording must not imply all users have switched. If a change requires signing in again, introduces waiting periods, or demands extra steps, explicitly state what users must do.
 
-Tránh hứa tuyệt đối như “tài khoản không thể bị chiếm đoạt” hoặc “mọi phiên đăng nhập đều kết thúc ngay” khi hệ thống không bảo đảm điều đó. Nội dung đúng và có ích cho người dùng quan trọng hơn một thông điệp bảo mật chung chung.
+Avoid absolute promises like `"your account cannot be compromised"` or `"all sessions end immediately"` when the system does not guarantee them. Accurate, helpful guidance matters more than generic security slogans.
 
-## 15. Thay đổi khẩn cấp, đính chính và sai lệch tài liệu
+## 15. Emergency changes, corrections, and documentation drift
 
-Trong một sự cố, đội vận hành có thể cần dừng một kênh recovery, thu hồi một thế hệ token hoặc chặn một luồng hỗ trợ. Quy trình khẩn cấp nên được thiết kế trước với thẩm quyền và dấu vết tối thiểu phù hợp, thay vì dựa vào thao tác không được ghi nhận.
+During an incident, operations may need to halt a recovery channel, revoke a token generation, or block a support flow. Emergency workflows should be designed beforehand with appropriate authority and minimum audit trails rather than relying on unrecorded actions.
 
-Một bản ghi khẩn cấp nên có Change ID, Incident ID, người hoặc vai trò có thẩm quyền, thời điểm thực thi thật, scope, revision thực thi, đối tượng bị vô hiệu và bằng chứng quan sát. Phần đánh giá đầy đủ có thể được bổ sung sau theo quy trình, nhưng không được ghi lùi ngày phê duyệt hoặc thay đổi lịch sử activation.
+An emergency record should include Change ID, Incident ID, authorized actor/role, real execution time, scope, active revision, invalidated objects, and observed evidence. Full assessments can be appended later per procedure, yet approval dates must never be backdated or activation history rewritten.
 
-Ví dụ: lúc 16:20 đội vận hành dừng phát hành email reset tại một khu vực do phát hiện sai cấu hình domain. Bản ghi được hoàn thiện lúc 16:45 phải phân biệt hai thời điểm đó. Hệ thống có thể còn gửi các email đã nằm trong queue; mục thay đổi cần nêu đã xử lý queue và token đã phát hành thế nào, thay vì mặc định việc dừng API đã dừng toàn bộ đường gửi.
+For example, at 16:20 operations halts reset email issuance in one region due to a domain misconfiguration. A record finalized at 16:45 must keep those two timestamps distinct. The system might still dispatch emails already queued; the change entry must state how queues and already-issued tokens were handled rather than assuming stopping the API halted all delivery paths.
 
-Nếu phát hiện change log ghi “thu hồi toàn bộ recovery token” nhưng triển khai chỉ thu hồi một tenant, cần:
+If a change log is found stating `"revoked all recovery tokens"` while implementation only revoked one tenant:
 
-1. Giữ bằng chứng bản ghi và trạng thái thực tế tại thời điểm phát hiện.
-2. Đính chính phạm vi bằng bản ghi có liên kết.
-3. Đánh giá tác động của khoảng thời gian tài liệu không khớp.
-4. Sửa nguồn điều khiển hoặc tài liệu theo quyết định đúng thẩm quyền.
-5. Cập nhật hướng dẫn hỗ trợ và thông báo nếu sai lệch ảnh hưởng người dùng.
+1. Preserve evidence of the record and actual state at discovery time.
+2. Issue a linked correction clarifying scope.
+3. Assess impact for the window when documentation diverged.
+4. Fix the controlling system or documentation per authorized decision.
+5. Update support guides and notices if the discrepancy affected users.
 
-Không tự động mở rộng tác động trên production để làm cho hệ thống khớp một câu đã ghi sai. Tài liệu không phải quyền thực thi thao tác thu hồi hoặc thay đổi tài khoản.
+Never blindly broaden production impact merely to make the system match a miswritten sentence. Documentation does not grant authority to revoke or mutate accounts.
 
-## 16. Duy trì change log như một phần của hệ thống recovery
+## 16. Maintain the change log as part of the recovery system
 
-Change log có giá trị lâu dài khi có thể tra cứu, kiểm chứng và đối chiếu với hành vi thực tế. Một bản ghi giàu chữ nhưng thiếu định danh, phạm vi và evidence vẫn khó sử dụng khi xảy ra sự cố.
+Change logs deliver long-term value when searchable, verifiable, and reconcilable against actual behavior. A verbose entry missing identifiers, scope, and evidence remains hard to use during incidents.
 
-Một quy trình duy trì có thể gồm:
+A maintenance workflow may include:
 
-- Khi đề xuất thay đổi: tạo bản ghi, xác định hành vi trước/sau và đối tượng đang tồn tại.
-- Khi kiểm thử: gắn kết quả theo artifact và các tình huống chuyển tiếp thực tế.
-- Khi phê duyệt: cố định revision được phê duyệt và phạm vi được phép kích hoạt.
-- Khi triển khai: bổ sung activation event theo từng scope và revision thực thi.
-- Khi quan sát: ghi kết quả, sai lệch, rollback hoặc quyết định mở rộng rollout.
-- Khi thay thế: liên kết thay đổi kế tiếp, giữ lịch sử và áp dụng chính sách lưu giữ.
+- When proposing a change: create the entry, define before/after behavior and existing-object handling.
+- When testing: attach results by artifact and real transition scenarios.
+- When approving: lock the approved revision and permitted activation scope.
+- When deploying: append per-scope activation events and active revisions.
+- When observing: record outcomes, discrepancies, rollbacks, or rollout expansion decisions.
+- When superseding: link the next change, preserve history, and apply retention policy.
 
-Có thể kiểm tra định kỳ các dấu hiệu drift: policy có trong production nhưng không có change record; change record tuyên bố active nhưng không có evidence; runbook và template còn phiên bản cũ; evidence link không thể truy cập; hoặc không thể tái dựng policy cho một recovery request trong thời hạn cần điều tra.
+Periodic checks can catch drift signals: policy live in production without a change record; change record claiming active without evidence; outdated runbooks and templates; inaccessible evidence links; or inability to reconstruct the governing policy for a recovery request within investigative windows.
 
-Khi cần ưu tiên, hãy bắt đầu từ ba câu hỏi có giá trị trực tiếp: **hành vi nào đã đổi, người dùng/yêu cầu nào bị ảnh hưởng và bằng chứng nào xác nhận thời điểm có hiệu lực?** Sau đó bổ sung tương thích, rollback và truyền thông theo mức tác động của thay đổi. Đó là nền tảng để lịch sử thay đổi hỗ trợ việc khôi phục tài khoản an toàn và có thể giải thích.
+When prioritizing, start from three directly actionable questions: **which behavior changed, which users/requests are affected, and which evidence confirms effective timing?** Then add compatibility, rollback, and communication details proportional to change impact. That forms the foundation enabling change history to support secure, explainable account recovery.

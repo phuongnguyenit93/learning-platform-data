@@ -1,344 +1,344 @@
-# Xác định trust boundary trước khi chọn công cụ
+# Defining Trust Boundaries Before Choosing Tools
 
-## 1. Vì sao kiến trúc bảo mật phải bắt đầu từ ranh giới tin cậy?
+## 1. Why Must Security Architecture Start from Trust Boundaries?
 
-Khi thiết kế mạng an toàn, câu hỏi đầu tiên không nên là “mua firewall nào?”, “có cần service mesh không?” hay “chọn VPN hay Zero Trust?”. Câu hỏi đúng hơn là: **những chủ thể nào được phép tương tác với tài sản nào, với loại dữ liệu nào, qua ranh giới nào và trong điều kiện nào?**
+When designing a secure network, the first question should not be “which firewall should we buy?”, “do we need a service mesh?”, or “should we choose VPN or Zero Trust?”. The better question is: **which principals are allowed to interact with which assets, with what types of data, across which boundaries, and under what conditions?**
 
-**Trust boundary** (ranh giới tin cậy) là vị trí logic hoặc vật lý mà tại đó một yêu cầu, dữ liệu hay chủ thể chuyển từ **ngữ cảnh tin cậy này** sang **ngữ cảnh có giả định, mức bảo đảm hoặc quyền hạn khác**. Tại điểm chuyển giao, hệ thống cần xác định lại những điều không được phép mặc định tin tưởng: danh tính, nguồn gốc, tính toàn vẹn, thẩm quyền, loại dữ liệu và hành vi được phép.
+A **trust boundary** is a logical or physical location where a request, data, or principal transitions from **one trust context** to **another context with different assumptions, assurance levels, or privileges**. At the handoff point, the system must re-verify what cannot be implicitly trusted: identity, origin, integrity, authority, data classification, and permitted behavior.
 
-Trong chương **Quyết định kiến trúc bảo mật mạng** thuộc mô-đun **SECURITY_NETWORK_SECURITY**, việc xác định trust boundary là cơ sở lựa chọn và phối hợp phân đoạn mạng, firewall, VPN, IDS/IPS, DNS security, bảo vệ Wi-Fi, mTLS, WAF, dịch vụ định danh và chính sách trong cloud. Chọn công cụ trước khi hiểu ranh giới thường dẫn tới:
+In the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module, defining trust boundaries forms the foundation for selecting and coordinating network segmentation, firewalls, VPNs, IDS/IPS, DNS security, Wi-Fi protection, mTLS, WAF, identity services, and cloud policies. Choosing tools before understanding boundaries often leads to:
 
-- Có firewall mạnh ở Internet edge nhưng luồng giữa các workload nội bộ lại quá rộng.
-- Có VPN mã hóa nhưng mặc định tin toàn bộ người dùng sau khi vào mạng.
-- Có WAF ở API public nhưng đường quản trị hoặc endpoint nội bộ truy cập trực tiếp được origin.
-- Có security group nhưng không xác minh traffic qua NAT, proxy, overlay hoặc service mesh.
-- Có nhiều sản phẩm an ninh mà không rõ lớp nào ra quyết định **cho phép**, lớp nào chỉ **quan sát** và ai chịu trách nhiệm kiểm chứng.
+- Having a strong firewall at the Internet edge while flows between internal workloads are overly permissive.
+- Having an encrypted VPN while implicitly trusting all users once they enter the network.
+- Having a WAF on public APIs while administrative paths or internal endpoints can reach the origin directly.
+- Having security groups without verifying traffic through NAT, proxies, overlays, or a service mesh.
+- Having many security products without clarity on which layer makes the **allow** decision, which layer only **observes**, and who is responsible for verification.
 
-**Mục tiêu bài học:** nhận diện boundary từ tài sản và luồng nghiệp vụ; mô hình hóa đối tượng và giả định tin cậy; chọn kiểm soát đúng chức năng; làm rõ quyền thực thi, phát hiện và quan sát; ghi nhận trade-off trong quyết định kiến trúc; thiết kế phép kiểm thử chứng minh boundary được áp dụng như kỳ vọng.
+**Lesson objectives:** identify boundaries from assets and business flows; model subjects and trust assumptions; select controls by function; clarify enforcement, detection, and observability responsibilities; document trade-offs in architectural decisions; and design test cases that prove boundaries are enforced as intended.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Trust domain** | Phạm vi cùng chia sẻ một bộ giả định và cơ chế bảo đảm nhất định | Một workload identity domain với cùng chính sách cấp danh tính |
-| **Trust boundary** | Điểm chuyển giữa hai ngữ cảnh có yêu cầu xác minh khác nhau | Internet → API gateway; workload → database |
-| **Security zone** | Nhóm tài sản được áp một tập chính sách mạng | GUEST, APP, DATABASE, ADMIN |
-| **Asset / crown jewel** | Tài sản hoặc dữ liệu cần bảo vệ, theo mức tác động nghiệp vụ | Hệ thống thanh toán, dữ liệu định danh khách hàng |
-| **Principal / identity** | Chủ thể được xác thực để yêu cầu tài nguyên | User, service account, workload, thiết bị |
-| **Policy enforcement point (PEP)** | Điểm thực thi allow/deny hoặc giới hạn hành động | Firewall, API gateway, proxy, workload policy |
-| **Policy decision point (PDP)** | Thành phần đánh giá điều kiện truy cập theo chính sách | Authorization service, IAM policy engine |
-| **Control plane** | Nơi thay đổi, phân phối hoặc điều phối cấu hình và chính sách | Cloud API, Kubernetes API, SDN controller |
-| **Data plane** | Nơi traffic ứng dụng thực tế được chuyển tiếp hoặc xử lý | Router, load balancer, service-to-service path |
-| **Management plane** | Giao diện quản trị và giám sát hệ thống | SSH, API quản trị, bastion, NMS |
-| **Attack surface** | Những điểm tương tác có thể bị lạm dụng | Listener, API, admin endpoint, trust relationship |
+| **Trust domain** | A scope sharing a specific set of assumptions and assurance mechanisms | A workload identity domain with a common identity issuance policy |
+| **Trust boundary** | Transition point between two contexts with different verification requirements | Internet → API gateway; workload → database |
+| **Security zone** | A group of assets to which a set of network policies is applied | GUEST, APP, DATABASE, ADMIN |
+| **Asset / crown jewel** | An asset or data requiring protection, based on business impact | Payment system, customer identity data |
+| **Principal / identity** | An authenticated subject requesting a resource | User, service account, workload, device |
+| **Policy enforcement point (PEP)** | Point that enforces allow/deny or restricts actions | Firewall, API gateway, proxy, workload policy |
+| **Policy decision point (PDP)** | Component that evaluates access conditions against policy | Authorization service, IAM policy engine |
+| **Control plane** | Where configuration and policy are changed, distributed, or orchestrated | Cloud API, Kubernetes API, SDN controller |
+| **Data plane** | Where actual application traffic is forwarded or processed | Router, load balancer, service-to-service path |
+| **Management plane** | Administrative and system monitoring interfaces | SSH, admin API, bastion, NMS |
+| **Attack surface** | Interaction points that can be abused | Listener, API, admin endpoint, trust relationship |
 
-**Trust boundary không đồng nghĩa VLAN, subnet, firewall hoặc một đường kẻ trên sơ đồ.** Một VLAN là công cụ tổ chức mạng; bên trong cùng VLAN vẫn có thể tồn tại nhiều identity và mức tin cậy khác nhau. Ngược lại, một boundary ứng dụng có thể nằm **bên trong cùng một máy hoặc một pod**, nơi traffic qua loopback không đi qua network firewall bên ngoài.
+**A trust boundary is not synonymous with a VLAN, subnet, firewall, or a line on a diagram.** A VLAN is a network organization tool; within the same VLAN, multiple identities and trust levels may still coexist. Conversely, an application boundary may lie **inside the same machine or pod**, where traffic over loopback does not traverse an external network firewall.
 
-### 2.1. “Trusted network” không có nghĩa mọi thành phần đều đáng tin
+### 2.1. “Trusted Network” Does Not Mean Every Component Is Trustworthy
 
-Một gói tin đến từ subnet nội bộ không chứng minh người gửi đã được xác thực, được phép gọi API hay đang sử dụng thiết bị an toàn. IP nguồn có thể thay đổi qua DHCP/NAT, proxy có thể che nguồn gốc, và một workload nội bộ vẫn có thể bị xâm nhập.
+A packet arriving from an internal subnet does not prove that the sender is authenticated, authorized to call an API, or using a secure device. Source IPs can change through DHCP/NAT, proxies can obscure origin, and an internal workload can still be compromised.
 
-Trong thiết kế hướng **Zero Trust**, không có quyền truy cập chỉ vì vị trí mạng thuận tiện: hệ thống xác minh rõ ràng danh tính và điều kiện truy cập, cấp quyền tối thiểu và đánh giá liên tục khi phù hợp. Điều này **không loại bỏ nhu cầu phân đoạn mạng**; network segmentation và identity-aware authorization là các lớp bổ sung, không thay thế hoàn toàn cho nhau.
+In a **Zero Trust**–oriented design, access is never granted solely because of a convenient network location: the system explicitly verifies identity and access conditions, enforces least privilege, and continuously evaluates when appropriate. This **does not eliminate the need for network segmentation**; network segmentation and identity-aware authorization are complementary layers, not full replacements for each other.
 
-## 3. Bắt đầu từ tài sản, dữ liệu và tác động nghiệp vụ
+## 3. Start from Assets, Data, and Business Impact
 
-Trước khi chọn điểm đặt firewall hoặc gateway, hãy lập một danh sách đủ thực tế:
+Before deciding where to place a firewall or gateway, compile a realistic inventory:
 
-| Câu hỏi | Thông tin nên thu |
+| Question | Information to collect |
 | --- | --- |
-| Chức năng nào là trọng yếu? | Luồng đặt hàng, thanh toán, xác thực, quản trị, sao lưu |
-| Tài sản nào xử lý chúng? | API, queue, database, DNS, identity provider, VPN, certificate authority |
-| Dữ liệu có mức nhạy cảm nào? | Công khai, nội bộ, bí mật, dữ liệu được quản lý bởi quy định cụ thể |
-| Ai được truy cập? | Người dùng cuối, nhân viên, nhà thầu, ứng dụng, job tự động |
-| Tác động nếu bị truy cập trái phép? | Rò rỉ thông tin, sửa giao dịch, nâng quyền |
-| Tác động nếu bị gián đoạn? | Mất doanh thu, không thể đăng nhập, mất quyền quản trị |
-| Chủ sở hữu là ai? | Business owner, service owner, IAM owner, network owner |
-| RTO/RPO hoặc yêu cầu phục hồi? | Thời hạn gián đoạn và mức mất dữ liệu chấp nhận được |
+| Which functions are critical? | Ordering, payment, authentication, administration, backup flows |
+| Which assets process them? | APIs, queues, databases, DNS, identity providers, VPNs, certificate authorities |
+| What is the data sensitivity level? | Public, internal, confidential, data governed by specific regulations |
+| Who is allowed to access? | End users, employees, contractors, applications, automated jobs |
+| What is the impact of unauthorized access? | Data leakage, transaction tampering, privilege escalation |
+| What is the impact of disruption? | Revenue loss, inability to log in, loss of administrative control |
+| Who is the owner? | Business owner, service owner, IAM owner, network owner |
+| RTO/RPO or recovery requirements? | Acceptable outage duration and data loss threshold |
 
-Một thiết bị có vai trò nhỏ về lưu lượng nhưng tác động lớn về quyền quản trị có thể quan trọng hơn nhiều server ứng dụng. Ví dụ **PKI, IdP, DNS authoritative, VPN gateway và cloud organization administrator** là các phụ thuộc chung; xâm nhập hoặc lỗi ở chúng có thể ảnh hưởng nhiều trust domain.
+A device with low traffic volume but high administrative power can be more critical than many application servers. For example, **PKI, IdP, authoritative DNS, VPN gateways, and cloud organization administrators** are shared dependencies; compromise or failure in them can affect multiple trust domains.
 
-### 3.1. Phân loại luồng theo dữ liệu, không chỉ theo cổng
+### 3.1. Classify Flows by Data, Not Only by Port
 
-Hai request cùng đi qua TCP/443 có thể khác hẳn rủi ro: một request lấy ảnh công khai, một request chỉnh quyền người dùng hoặc tải dữ liệu khách hàng. Vì vậy, ma trận boundary cần ghi **mục đích nghiệp vụ, loại thao tác và phân quyền ứng dụng**, không chỉ source IP, destination IP và port.
+Two requests both traversing TCP/443 can carry completely different risks: one fetches a public image, while another modifies user permissions or downloads customer data. Therefore, a boundary matrix must record **business purpose, operation type, and application-level permissions**, not only source IP, destination IP, and port.
 
-Ví dụ:
+Examples:
 
-| Luồng | Dữ liệu/hành động | Mức rủi ro |
+| Flow | Data/action | Risk level |
 | --- | --- | --- |
-| Người dùng → public catalog API | Đọc thông tin công khai | Thường thấp hơn các thao tác có quyền |
-| Người dùng → orders API | Tạo đơn, thay đổi trạng thái nghiệp vụ | Cần xác thực và ủy quyền theo đối tượng |
-| Payment service → payment database | Ghi trạng thái giao dịch | Quyền cao, yêu cầu giới hạn chính xác |
-| Quản trị viên → firewall management API | Thay đổi phân đoạn toàn mạng | Nhạy cảm cao dù số request rất ít |
-| Backup service → repository | Đọc hoặc ghi bản sao cấu hình có secret | Nhạy cảm về bí mật, tính toàn vẹn và phục hồi |
+| User → public catalog API | Read public information | Usually lower than privileged operations |
+| User → orders API | Create order, change business state | Requires authentication and object-level authorization |
+| Payment service → payment database | Write transaction state | High privilege, requires strict restriction |
+| Administrator → firewall management API | Modify network-wide segmentation | High sensitivity despite very few requests |
+| Backup service → repository | Read or write configuration backups containing secrets | Sensitive regarding secrecy, integrity, and recovery |
 
-## 4. Lập bản đồ luồng dữ liệu trước khi đặt ranh giới
+## 4. Map Data Flows Before Placing Boundaries
 
-Một **data-flow diagram (DFD)** hữu ích hơn sơ đồ chỉ liệt kê các ô thiết bị vì nó diễn tả **chủ thể, dữ liệu, hướng đi và nơi có quyết định tin cậy**.
+A **data-flow diagram (DFD)** is more useful than a diagram that only lists device boxes because it expresses **principals, data, direction, and where trust decisions occur**.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng Internet] --> E[Public DNS / Edge]
+    U[Internet User] --> E[Public DNS / Edge]
     E --> W[WAF / Reverse proxy]
     W --> A[Order API]
     A --> P[Payment service]
     P --> D[(Payment database)]
     A --> Q[(Order database)]
-    I[Identity provider] -. Cấp và xác thực danh tính .-> A
+    I[Identity provider] -. Issue and verify identity .-> A
     I -. Workload identity .-> P
-    O[Admin qua MFA] --> B[Bastion / Privileged access]
+    O[Admin via MFA] --> B[Bastion / Privileged access]
     B --> M[Management plane]
-    M -. Cấu hình và chính sách .-> W
-    M -. Cấu hình và chính sách .-> A
-    T[Telemetry] -. Thu sự kiện .-> W
-    T -. Thu sự kiện .-> P
+    M -. Config and policy .-> W
+    M -. Config and policy .-> A
+    T[Telemetry] -. Collect events .-> W
+    T -. Collect events .-> P
 ~~~
 
-Các trust boundary chính có thể là:
+The primary trust boundaries might be:
 
-1. **B1 — Internet → Edge:** khách chưa xác thực đến dịch vụ public.
-2. **B2 — Edge → Ứng dụng:** proxy chuyển request, có thể thay đổi IP, TLS và header.
-3. **B3 — Service → Service:** ứng dụng gọi dịch vụ có quyền nghiệp vụ khác.
-4. **B4 — Service → Database:** chuyển sang tài nguyên có dữ liệu nhạy cảm.
-5. **B5 — Admin → Management plane:** chủ thể đặc quyền thay đổi cấu hình hoặc chính sách.
-6. **B6 — Workload → Identity/PKI:** yêu cầu cấp hoặc xác minh danh tính và chứng chỉ.
-7. **B7 — Workload → Telemetry/Backup:** chuyển dữ liệu vận hành có thể chứa secrets hoặc thông tin nhạy cảm.
+1. **B1 — Internet → Edge:** unauthenticated external users reaching public services.
+2. **B2 — Edge → Application:** proxy forwarding requests, potentially modifying IP, TLS, and headers.
+3. **B3 — Service → Service:** application calling a service with different business privileges.
+4. **B4 — Service → Database:** crossing into a resource holding sensitive data.
+5. **B5 — Admin → Management plane:** privileged principal modifying configuration or policy.
+6. **B6 — Workload → Identity/PKI:** requesting issuance or verification of identity and certificates.
+7. **B7 — Workload → Telemetry/Backup:** transferring operational data that may contain secrets or sensitive information.
 
-Đây là **bản đồ logic**, chưa khẳng định đường đi packet vật lý. Bước tiếp theo là thêm subnet, VPC/VNet, VLAN/VRF, NAT, proxy, VPN, service mesh và các giao diện thực thi vào từng nhánh.
+This is a **logical map**, not yet asserting physical packet paths. The next step is adding subnets, VPCs/VNets, VLANs/VRFs, NAT, proxies, VPNs, service mesh, and enforcement interfaces to each branch.
 
-### 4.1. Mỗi mũi tên là một câu hỏi bảo mật
+### 4.1. Every Arrow Is a Security Question
 
-Đối với từng luồng, ghi:
+For each flow, record:
 
-- **Ai chủ động?** User, service identity, thiết bị hay một tiến trình quản trị?
-- **Tới đâu?** FQDN, service, API route, workload ID và IP/port tại từng hop.
-- **Để làm gì?** Read, write, administrative action, health check hay replication?
-- **Thông tin nào vượt ranh giới?** Payload, credential, token, metadata hoặc cấu hình?
-- **Kiểm soát nào xác minh?** Identity, authorization, network ACL, encryption, rate limit, schema validation?
-- **Ai quan sát và chứng minh?** Access log, audit, firewall, flow logs, trace, NDR hay endpoint log?
-- **Nếu kiểm soát thất bại thì sao?** Lộ dữ liệu, lateral movement, mất availability hoặc policy drift?
+- **Who initiates?** User, service identity, device, or an administrative process?
+- **Where to?** FQDN, service, API route, workload ID, and IP/port at each hop.
+- **For what purpose?** Read, write, administrative action, health check, or replication?
+- **What information crosses the boundary?** Payload, credentials, tokens, metadata, or configuration?
+- **Which controls verify it?** Identity, authorization, network ACL, encryption, rate limit, schema validation?
+- **Who observes and proves it?** Access logs, audit, firewall, flow logs, traces, NDR, or endpoint logs?
+- **What if the control fails?** Data exposure, lateral movement, loss of availability, or policy drift?
 
-Nếu không trả lời được ai phát sinh và vì sao cần một kết nối, chưa nên tạo rule mở rộng chỉ để “đảm bảo dịch vụ chạy”.
+If you cannot answer who originates a connection and why it is needed, do not create broad rules just to “make sure the service works”.
 
-## 5. Phân loại trust boundary theo vai trò
+## 5. Classify Trust Boundaries by Role
 
-| Loại boundary | Ví dụ | Sự tin cậy thay đổi | Kiểm soát cần cân nhắc |
+| Boundary type | Example | How trust changes | Controls to consider |
 | --- | --- | --- | --- |
-| **Internet / external edge** | Internet → public API | Người ngoài chưa được xác thực vào hệ thống | DDoS protection, TLS, gateway, WAF theo rủi ro |
-| **Network zone** | GUEST → APP, APP → DATABASE | Network origin và độ nhạy tài sản | Firewall, ACL, microsegmentation, route |
-| **Identity** | Contractor → admin portal | Quyền người dùng và device posture | MFA, IdP, PAM, conditional access |
-| **Service identity** | Order service → Payment service | Quyền workload và scope API | mTLS/workload identity, authz ứng dụng |
-| **Data classification** | API → dữ liệu nhạy cảm | Mức độ bí mật/toàn vẹn tăng | Least privilege, kiểm soát đối tượng, audit, encryption |
-| **Control/management plane** | Admin → cloud API, firewall CLI | Có quyền thay đổi hệ thống | PAM, MFA, tách tài khoản, audit, approval |
-| **Cloud tenancy** | Account/project A → B | Ownership, IAM, billing, policy khác | Cross-account role, explicit trust, private connectivity |
-| **Cluster/namespace** | Pod ở namespace X → namespace Y | Chủ sở hữu workload/policy khác | NetworkPolicy, service auth, CNI/mesh controls |
-| **Wireless/remote access** | Wi-Fi khách hoặc VPN user → LAN | Thiết bị và mạng nguồn ít bảo đảm hơn | NAC/802.1X, client isolation, identity-aware access |
-| **Third party / supply chain** | SaaS, CDN, nhà cung cấp → hệ thống | Không kiểm soát đầy đủ chính sách phía kia | Contract, scoped integration, token scope, audit |
+| **Internet / external edge** | Internet → public API | Unauthenticated outsiders entering the system | DDoS protection, TLS, gateway, risk-based WAF |
+| **Network zone** | GUEST → APP, APP → DATABASE | Network origin and asset sensitivity | Firewall, ACL, microsegmentation, routing |
+| **Identity** | Contractor → admin portal | User privileges and device posture | MFA, IdP, PAM, conditional access |
+| **Service identity** | Order service → Payment service | Workload privileges and API scope | mTLS/workload identity, application authz |
+| **Data classification** | API → sensitive data | Confidentiality/integrity requirements increase | Least privilege, object-level control, audit, encryption |
+| **Control/management plane** | Admin → cloud API, firewall CLI | Ability to alter the system itself | PAM, MFA, account separation, audit, approval |
+| **Cloud tenancy** | Account/project A → B | Different ownership, IAM, billing, policy | Cross-account role, explicit trust, private connectivity |
+| **Cluster/namespace** | Pod in namespace X → namespace Y | Different workload/policy owners | NetworkPolicy, service auth, CNI/mesh controls |
+| **Wireless/remote access** | Guest Wi-Fi or VPN user → LAN | Lower-assurance device and source network | NAC/802.1X, client isolation, identity-aware access |
+| **Third party / supply chain** | SaaS, CDN, vendor → system | Incomplete control over the other party's policies | Contract, scoped integration, token scope, audit |
 
-**Boundary có thể chồng lên nhau.** Khi request từ người dùng Internet đi qua WAF tới một service trong Kubernetes và service truy vấn database, có thể xuất hiện ranh giới về Internet, identity, workload, dữ liệu và quản trị trên cùng một đường nghiệp vụ.
+**Boundaries can overlap.** When a request from an Internet user goes through a WAF to a service in Kubernetes and the service queries a database, Internet, identity, workload, data, and management boundaries may all appear along the same business path.
 
-### 5.1. Boundary động không thể diễn tả chỉ bằng subnet tĩnh
+### 5.1. Dynamic Boundaries Cannot Be Expressed Solely by Static Subnets
 
-Trong cloud và container, pod IP, instance IP hoặc load balancer target có thể đổi theo autoscaling. Một service có thể gồm nhiều endpoint được cấp mới trong vài phút. Khi đó chính sách nên ưu tiên **identity và nhóm tài nguyên có thể quản trị** (label/selector, security group, service account, workload identity) thay vì danh sách IP viết tay, trong giới hạn tính năng nền tảng.
+In cloud and container environments, pod IPs, instance IPs, or load balancer targets can change with autoscaling. A service may consist of multiple endpoints newly provisioned within minutes. In such cases, policies should prioritize **identities and manageable resource groups** (labels/selectors, security groups, service accounts, workload identities) rather than hand-written IP lists, within platform capabilities.
 
-## 6. Dựng đúng đường đi request và response
+## 6. Construct the Exact Request and Response Paths
 
-Một lỗi thiết kế phổ biến là đặt kiểm soát tại vị trí **không thực sự thấy lưu lượng cần kiểm soát**.
+A common design mistake is placing a control where it **does not actually see the traffic it needs to control**.
 
 ~~~text
-Client Internet
+Internet Client
    |
-   | TCP/TLS tới VIP công khai
+   | TCP/TLS to public VIP
    v
-CDN / WAF / Reverse proxy  <-- có thể kết thúc TLS tại đây
+CDN / WAF / Reverse proxy  <-- TLS may terminate here
    |
-   | TCP/TLS mới tới backend; có thể đổi IP/port và HTTP version
+   | new TCP/TLS to backend; IP/port and HTTP version may change
    v
 API gateway / Service mesh
    |
-   | gọi dịch vụ theo workload identity
+   | service call via workload identity
    v
 Application service
    |
-   | quyền database theo tài khoản ứng dụng
+   | database permissions via application account
    v
 Database
 ~~~
 
-Không được giả định proxy chuyển nguyên packet hoặc duy trì cùng TCP sequence qua hai chặng. **L7 reverse proxy** thường là một TCP/TLS endpoint riêng, rồi tạo kết nối upstream mới. WAF ở edge có thể chặn request trước khi backend nhận được; ngược lại, giao tiếp nội bộ hoặc một đường direct-to-origin nếu cấu hình sai có thể **không đi qua WAF**.
+Do not assume a proxy forwards packets verbatim or preserves the same TCP sequence across two hops. An **L7 reverse proxy** is typically a separate TCP/TLS endpoint that establishes a new upstream connection. An edge WAF can block a request before the backend receives it; conversely, internal communication or a misconfigured direct-to-origin path may **bypass the WAF**.
 
-### 6.1. NAT và địa chỉ gốc
+### 6.1. NAT and Original Addresses
 
-Sau SNAT, server có thể chỉ thấy IP của proxy hoặc NAT gateway. Header **X-Forwarded-For** không phải bằng chứng tầng IP và có thể bị giả mạo nếu gateway không chuẩn hóa từ nguồn tin cậy. Nếu muốn thực thi chính sách theo danh tính client, phải xác định cách đưa identity đã xác minh qua boundary, không chỉ dựa trên header do caller tự khai.
+After SNAT, a server may only see the IP of a proxy or NAT gateway. The **X-Forwarded-For** header is not IP-layer proof and can be spoofed if the gateway does not normalize it from trusted sources. If policy enforcement relies on client identity, you must define how verified identity crosses the boundary rather than relying solely on self-asserted caller headers.
 
-### 6.2. Đường về và route bất đối xứng
+### 6.2. Return Paths and Asymmetric Routing
 
-Stateful firewall cần thấy hoặc có trạng thái phù hợp cho lưu lượng hai chiều. Với ECMP, policy routing, nhiều VPN gateway hoặc multi-region, request và response có thể đi qua các đường khác nhau. Một packet vào được không bảo đảm response quay về đúng. Khi quyết định đặt enforcement point, phải kiểm tra **forward path, return path, failover path** và vị trí log.
+A stateful firewall must see or maintain appropriate state for bidirectional traffic. With ECMP, policy routing, multiple VPN gateways, or multi-region setups, requests and responses may take different paths. A packet getting in does not guarantee the response returns properly. When choosing an enforcement point, check the **forward path, return path, failover path**, and log locations.
 
-### 6.3. Encryption không thay thế authorization
+### 6.3. Encryption Does Not Replace Authorization
 
-TLS/mTLS bảo vệ kênh truyền và có thể xác thực danh tính đầu cuối theo cấu hình, nhưng **không tự quyết định** một user được sửa giao dịch nào, service được truy vấn record nào hoặc workload được gọi API nhạy cảm nào. Bên nhận vẫn phải áp chính sách ủy quyền ở mức tài nguyên/hành động; network ACL cũng không thay được authorization theo đối tượng.
+TLS/mTLS protects the transport channel and can authenticate endpoint identities when configured, but it **does not by itself decide** which transaction a user may modify, which records a service may query, or which sensitive APIs a workload may invoke. The receiver must still enforce resource/action-level authorization; network ACLs cannot replace object-level authorization either.
 
-## 7. Threat modeling tại từng boundary
+## 7. Threat Modeling at Each Boundary
 
-Threat modeling nên bắt đầu từ **điều cần bảo vệ, ai kiểm soát mỗi phía, attacker có thể bắt đầu từ đâu và tác động nếu kiểm soát thất bại**, thay vì liệt kê lỗ hổng từ sản phẩm đã chọn.
+Threat modeling should start from **what needs protection, who controls each side, where an attacker might start, and the impact if a control fails**, rather than listing vulnerabilities from a pre-selected product.
 
-Khung **STRIDE** có thể dùng để đặt câu hỏi:
+The **STRIDE** framework can be used to formulate questions:
 
-| Nhóm đe dọa | Câu hỏi tại boundary | Biện pháp kiến trúc gợi ý |
+| Threat category | Question at boundary | Suggested architectural measures |
 | --- | --- | --- |
-| **Spoofing** | Caller hoặc workload có thể giả mạo danh tính? | Authentication, mTLS, signed identity, chống spoofing ở mạng |
-| **Tampering** | Dữ liệu hoặc chính sách có thể bị sửa trên đường đi? | TLS, integrity, signed configs, policy audit |
-| **Repudiation** | Có thể truy ra ai đã gọi và thay đổi gì? | Audit trail, request ID, trusted time, log integrity |
-| **Information disclosure** | Secret, payload hoặc metadata có vượt boundary sai mục đích? | Encryption, data minimization, ACL, token scope |
-| **Denial of service** | Thành phần nào có thể bị làm cạn tài nguyên? | Rate limits, quota, isolation, capacity, circuit breakers |
-| **Elevation of privilege** | Quyền từ vùng thấp có thể biến thành quyền cao hơn? | Least privilege, IAM/PAM, resource-level authz, isolation |
+| **Spoofing** | Can a caller or workload forge its identity? | Authentication, mTLS, signed identity, network anti-spoofing |
+| **Tampering** | Can data or policies be modified in transit? | TLS, integrity checks, signed configs, policy audit |
+| **Repudiation** | Can we trace who called and what changed? | Audit trail, request ID, trusted time, log integrity |
+| **Information disclosure** | Can secrets, payloads, or metadata cross the boundary improperly? | Encryption, data minimization, ACLs, token scope |
+| **Denial of service** | Which component can have its resources exhausted? | Rate limits, quotas, isolation, capacity, circuit breakers |
+| **Elevation of privilege** | Can privileges from a lower zone become higher privileges? | Least privilege, IAM/PAM, resource-level authz, isolation |
 
-Không nên áp máy móc mọi biện pháp cho mọi luồng. Ví dụ WAF không thay được mTLS giữa backend, và service mesh không bảo vệ management API của cloud nếu IAM quá rộng.
+Do not mechanically apply every measure to every flow. For example, a WAF does not replace mTLS between backends, and a service mesh does not protect cloud management APIs if IAM permissions are overly broad.
 
-### 7.1. Phân tích một giả thuyết
+### 7.1. Analyzing a Hypothesis
 
-**Tài sản:** cơ sở dữ liệu thanh toán. **Đối tượng giả định:** workload order-service bị kiểm soát ở mức quyền ứng dụng. **Boundary:** order-service → payment-service → payment database.
+**Asset:** payment database. **Assumed compromised principal:** `order-service` workload compromised at application privilege level. **Boundary:** `order-service` → `payment-service` → payment database.
 
-Các câu hỏi:
+Questions:
 
-1. Order-service có cần gọi trực tiếp database không, hay chỉ qua payment-service?
-2. Nếu có quyền gọi payment-service, những API/hành động nào được phép?
-3. Identity của workload có được xác minh độc lập với IP và hostname không?
-4. Secret database có được cấp tối thiểu cho đúng service không?
-5. Nếu order-service bị xâm nhập, phạm vi lan truyền bị giới hạn tới đâu?
-6. Audit có đủ service identity, request/correlation ID và kết quả ủy quyền để điều tra không?
+1. Does `order-service` need to call the database directly, or only through `payment-service`?
+2. If allowed to call `payment-service`, which APIs/actions are permitted?
+3. Is the workload's identity verified independently of IP and hostname?
+4. Are database secrets scoped with least privilege to only the proper service?
+5. If `order-service` is compromised, how far is lateral spread constrained?
+6. Do audit logs contain sufficient service identity, request/correlation ID, and authorization results for investigation?
 
-Thiết kế tốt có thể gồm **cấm đường DB trực tiếp**, chỉ cấp quyền API nghiệp vụ tối thiểu, xác thực workload, kiểm tra authz theo hành động và quan sát đầy đủ. Không nên chỉ thêm một firewall appliance rồi kết luận đã giải quyết được tất cả các câu hỏi.
+A sound design may include **forbidding direct DB paths**, granting only minimal business API permissions, authenticating workloads, checking action-level authz, and ensuring full observability. Do not just add a firewall appliance and conclude all questions are solved.
 
-## 8. Từ boundary đến yêu cầu kiểm soát
+## 8. From Boundaries to Control Requirements
 
-Sau khi hiểu boundary, viết yêu cầu theo **khả năng bảo vệ** trước, sau đó mới ánh xạ tới sản phẩm.
+Once boundaries are understood, write requirements in terms of **protective capabilities** first, then map them to products.
 
-| Yêu cầu kiểm soát | Vị trí/cơ chế có thể dùng | Bằng chứng kiểm tra |
+| Control requirement | Possible location/mechanism | Verification evidence |
 | --- | --- | --- |
-| Chặn traffic giữa hai zone ngoài allowlist | Firewall, router ACL, CNI network policy | Rule, flow logs, test allow/deny |
-| Xác thực user ở cổng truy cập | Identity provider, MFA, access gateway, NAC | Auth logs, session identity |
-| Xác thực service-to-service | mTLS, workload identity, signed tokens | Certificate/principal, handshake, logs |
-| Phân quyền API theo hành động/đối tượng | Application authz, API gateway phù hợp | Response 403, audit decision, test cases |
-| Bảo vệ dữ liệu trên đường đi | TLS, VPN/IPsec ở boundary phù hợp | Config, negotiated protocol/cipher, cert validation |
-| Lọc HTTP đầu vào | WAF, input validation, API schema/rate limit | WAF decision, request trace và negative test |
-| Hạn chế quản trị đặc quyền | PAM, bastion, admin MFA, JIT access | Login/session logs, change record |
-| Phát hiện hoạt động bất thường | IDS/NDR, endpoint telemetry, SIEM | Alert + raw event, sensor coverage |
-| Hạn chế egress theo dịch vụ | Egress firewall, proxy, DNS policy, identity policy | Destination mapping, deny/allow logs |
-| Bảo vệ điều khiển cloud | IAM least privilege, org policy, audit, scoped roles | Policy evaluation, change log, review |
-| Khôi phục sau cấu hình lỗi | Versioned/immutable backup, runbook, restore drills | Restore test, RPO/RTO, evidence |
+| Block traffic between two zones outside allowlist | Firewall, router ACL, CNI network policy | Rules, flow logs, allow/deny tests |
+| Authenticate users at access gateway | Identity provider, MFA, access gateway, NAC | Auth logs, session identity |
+| Authenticate service-to-service | mTLS, workload identity, signed tokens | Certificate/principal, handshake, logs |
+| Authorize API by action/object | Application authz, appropriate API gateway | 403 responses, audit decisions, test cases |
+| Protect data in transit | TLS, VPN/IPsec at appropriate boundary | Config, negotiated protocol/cipher, cert validation |
+| Filter inbound HTTP input | WAF, input validation, API schema/rate limit | WAF decisions, request traces and negative tests |
+| Restrict privileged administration | PAM, bastion, admin MFA, JIT access | Login/session logs, change records |
+| Detect anomalous activity | IDS/NDR, endpoint telemetry, SIEM | Alerts + raw events, sensor coverage |
+| Restrict egress by service | Egress firewall, proxy, DNS policy, identity policy | Destination mapping, deny/allow logs |
+| Protect cloud control plane | IAM least privilege, org policy, audit, scoped roles | Policy evaluation, change logs, reviews |
+| Recover from misconfiguration | Versioned/immutable backups, runbooks, restore drills | Restore tests, RPO/RTO, evidence |
 
-**Enforcement khác detection.** Một NDR sensor có thể phát hiện hành vi nhưng không chặn nếu không có chức năng/thẩm quyền IPS. Một firewall có thể chặn L3/L4 nhưng không biết người dùng được phép sửa đơn hàng nào. Chọn đúng **nhiệm vụ cần thực thi** và chỉ định owner cho từng lớp.
+**Enforcement differs from detection.** An NDR sensor can detect behavior but cannot block if it lacks IPS capability/authority. A firewall can block at L3/L4 but does not know which order a user is allowed to edit. Choose the right **enforcement duty** and assign an owner to each layer.
 
-## 9. Quy trình quyết định kiến trúc: chọn yêu cầu trước công cụ
+## 9. Architecture Decision Process: Requirements Before Tools
 
 ~~~mermaid
 flowchart TD
-    A[Xác định rủi ro nghiệp vụ và tài sản] --> B[Liệt kê chủ thể, luồng và mức nhạy cảm]
-    B --> C[Đánh dấu trust boundaries, kể cả đường quản trị]
-    C --> D[Phân tích đe dọa và kịch bản thất bại]
-    D --> E[Viết policy: ai, được làm gì, với điều kiện nào]
-    E --> F[Đặt yêu cầu enforcement, identity và telemetry]
-    F --> G[So sánh phương án và trade-off]
-    G --> H[Quyết định và ghi ADR]
-    H --> I[Kiểm thử positive, negative và failure paths]
-    I --> J[Quan sát, review thay đổi và cải tiến]
+    A[Identify business risks and assets] --> B[List principals, flows, and sensitivity levels]
+    B --> C[Mark trust boundaries, including management paths]
+    C --> D[Analyze threats and failure scenarios]
+    D --> E[Write policy: who, can do what, under what conditions]
+    E --> F[Define enforcement, identity, and telemetry requirements]
+    F --> G[Compare options and trade-offs]
+    G --> H[Decide and record ADR]
+    H --> I[Test positive, negative, and failure paths]
+    I --> J[Observe, review changes, and improve]
 ~~~
 
-### 9.1. Ví dụ lựa chọn công cụ sai thứ tự
+### 9.1. Example of Choosing Tools in the Wrong Order
 
-Đề xuất ban đầu: “Triển khai WAF vì mạng có nhiều API”. Nhưng rủi ro lớn nhất có thể là **workload nội bộ dùng chung database credential** và có thể đọc dữ liệu không thuộc chức năng. WAF ở Internet edge chỉ xử lý HTTP đi qua nó; không thay thế phân quyền database hoặc kiểm soát giao tiếp nội bộ.
+Initial proposal: “Deploy a WAF because the network has many APIs.” However, the biggest risk might be **internal workloads sharing database credentials** and being able to read data outside their function. A WAF at the Internet edge only inspects HTTP passing through it; it does not replace database permissions or internal communication controls.
 
-Đề xuất tốt hơn: xác định quyền giữa services, tài khoản DB riêng, giới hạn kết nối network, authz theo nghiệp vụ, rồi đánh giá WAF như lớp bổ sung cho các request public. Thứ tự này tạo ra kiến trúc có thể chứng minh nhu cầu của từng control.
+Better proposal: define permissions between services, separate DB accounts, restrict network connectivity, enforce business-level authz, and then evaluate a WAF as an additional layer for public requests. This sequence creates an architecture where the need for each control can be justified.
 
-### 9.2. So sánh phương án theo tiêu chí
+### 9.2. Compare Options Against Criteria
 
-Đối với cùng một boundary, so các lựa chọn theo:
+For the same boundary, compare options based on:
 
-- **Điểm áp policy có thật sự nằm trên data path không?**
-- **Định danh nào đáng tin?** IP/subnet, user, service account, certificate, workload ID?
-- **Độ chi tiết chính sách:** L3/L4, URL/method, object permission, dữ liệu?
-- **Phạm vi:** on-prem, cloud, container, IPv4/IPv6, east-west, multi-region?
-- **Khả năng chịu lỗi:** fail-open hay fail-closed, phụ thuộc IdP/KMS/CA, HA và disaster recovery?
-- **Tác động vận hành:** latency, throughput, log volume, cost, policy drift, nâng cấp/cấp chứng chỉ?
-- **Khả năng kiểm chứng:** loại log, mapping source/target, test cases, alert và phản ứng?
-- **Quyền sở hữu:** ai sửa policy, xử lý sự cố, kiểm toán và giải thích ngoại lệ?
+- **Is the policy enforcement point actually on the data path?**
+- **Which identity is trustworthy?** IP/subnet, user, service account, certificate, workload ID?
+- **Policy granularity:** L3/L4, URL/method, object permission, data?
+- **Scope:** on-prem, cloud, container, IPv4/IPv6, east-west, multi-region?
+- **Fault tolerance:** fail-open vs. fail-closed, IdP/KMS/CA dependencies, HA and disaster recovery?
+- **Operational impact:** latency, throughput, log volume, cost, policy drift, upgrades/cert rotation?
+- **Verifiability:** log types, source/target mapping, test cases, alerts and response?
+- **Ownership:** who edits policy, handles incidents, audits, and justifies exceptions?
 
-Kết quả không nhất thiết là một công cụ đơn lẻ. Thường cần phối hợp **network isolation + identity + authorization + encryption + telemetry** ở những điểm phù hợp.
+The outcome does not have to be a single tool. Often it requires combining **network isolation + identity + authorization + encryption + telemetry** at appropriate points.
 
-## 10. Xây ma trận policy theo luồng thay vì mở theo “mạng nội bộ”
+## 10. Build a Per-Flow Policy Matrix Instead of Opening by “Internal Network”
 
-Ví dụ hệ thống order/payment:
+Example order/payment system:
 
-| Nguồn đã xác minh | Đích | Giao thức và tác vụ | Yêu cầu authorization | Network policy | Quan sát |
+| Verified source | Destination | Protocol and operation | Authorization requirement | Network policy | Observability |
 | --- | --- | --- | --- | --- | --- |
-| Internet user | Public API gateway | HTTPS/443, request công khai | Authn/Authz cho route yêu cầu login | Chỉ public listener được chỉ định | WAF/access log |
-| Order service identity | Payment service | mTLS HTTPS/8443, tạo yêu cầu thanh toán | Chỉ API được phép theo service role | Chỉ order → payment | Request/trace/mesh audit |
-| Payment service identity | Payment DB | TCP/5432, truy cập dữ liệu thanh toán | DB account least privilege | Chỉ payment → DB | DB audit/flow |
-| Order service identity | Payment DB | Không có nhu cầu | Không cấp credential | **Deny** | Firewall/CNI deny |
-| Contractor VPN user | Admin console | Không được phép | Không có admin role | **Deny** | VPN/IAM/firewall |
-| Admin thuộc nhóm vận hành | Management plane | HTTPS/SSH qua bastion được quản lý | MFA/PAM/JIT theo policy | Chỉ qua admin zone | Session audit |
-| Workload | DNS resolver nội bộ | UDP/TCP/53 đến resolver được chỉ định | DNS policy theo zone | Giới hạn resolver | DNS log và flow |
-| Backup service | Kho backup | TLS/443, đúng repository | Service identity và scoped write | Egress allowlist | Backup/KMS audit |
+| Internet user | Public API gateway | HTTPS/443, public requests | Authn/Authz for routes requiring login | Designated public listener only | WAF/access logs |
+| Order service identity | Payment service | mTLS HTTPS/8443, create payment request | Permitted APIs only by service role | Order → payment only | Request/trace/mesh audit |
+| Payment service identity | Payment DB | TCP/5432, access payment data | Least-privilege DB account | Payment → DB only | DB audit/flow |
+| Order service identity | Payment DB | No business need | Issue no credentials | **Deny** | Firewall/CNI deny |
+| Contractor VPN user | Admin console | Not permitted | No admin role | **Deny** | VPN/IAM/firewall |
+| Admin in operations team | Management plane | HTTPS/SSH via managed bastion | MFA/PAM/JIT per policy | Admin zone only | Session audit |
+| Workload | Internal DNS resolver | UDP/TCP/53 to designated resolver | Zone-based DNS policy | Restrict to resolver | DNS logs and flow |
+| Backup service | Backup repository | TLS/443, designated repository | Service identity and scoped write | Egress allowlist | Backup/KMS audit |
 
-Các cổng là **minh họa**, không phải mẫu mặc định mọi hệ thống. Ma trận chính sách cần gắn với tài sản thật, owner và các trường hợp ứng dụng có thể chạy HTTP/2, QUIC hoặc giao thức quản trị khác.
+The ports are **illustrative**, not a default template for every system. The policy matrix must tie to real assets, owners, and cases where applications may run HTTP/2, QUIC, or other management protocols.
 
-### 10.1. Default deny không có nghĩa triển khai mù quáng
+### 10.1. Default Deny Does Not Mean Blind Deployment
 
-Mục tiêu thường là **deny traffic không được khai báo**, nhưng trước khi áp dụng cần kiểm kê DNS, NTP, telemetry, health check, secret delivery, control plane và các kết nối khởi tạo của ứng dụng. Áp quy tắc rộng trong production mà chưa kiểm thử có thể làm mất dịch vụ và khả năng quản trị. Nên triển khai theo nhóm nhỏ, dùng staging/canary, quan sát log và có rollback đã được phê duyệt.
+The goal is usually to **deny undeclared traffic**, but before enforcing it, inventory DNS, NTP, telemetry, health checks, secret delivery, control plane, and application startup connections. Applying broad rules in production without testing can break services and administrative access. Roll out in small groups using staging/canary, inspect logs, and maintain an approved rollback plan.
 
-## 11. Boundary quản trị thường nguy hiểm hơn traffic ứng dụng
+## 11. Management Boundaries Are Often More Dangerous Than Application Traffic
 
-Một kiến trúc có public API được bảo vệ kỹ nhưng giao diện quản trị của firewall, VPN, DNS hoặc cloud controller mở cho cả mạng người dùng vẫn thiếu ranh giới quan trọng.
+An architecture with tightly protected public APIs but a firewall, VPN, DNS, or cloud controller management interface open to the entire user network still lacks a critical boundary.
 
-Các quy tắc định hướng:
+Guiding rules:
 
-1. Tách **management plane** khỏi data plane bằng network và identity policy phù hợp.
-2. Hạn chế nguồn truy cập quản trị vào các điểm được kiểm soát (PAM/bastion, admin VPN, private access).
-3. Dùng MFA và tài khoản cá nhân hoặc service identity chuyên biệt; tránh shared admin account không truy vết.
-4. Giới hạn đặc quyền theo vai trò, thời gian và tác vụ; thu hồi khi không cần.
-5. Bảo vệ API keys, backup configs, certificate private keys, DNS admin và IAM admin.
-6. Ghi audit thay đổi chính sách, đăng nhập, quyền được cấp và những hành vi nhạy cảm.
-7. Kiểm tra tài khoản break-glass/khôi phục **có kiểm soát**, vì phụ thuộc hoàn toàn vào IdP có thể khóa cả đội ứng cứu khi IdP gặp sự cố.
+1. Separate the **management plane** from the data plane using appropriate network and identity policies.
+2. Restrict administrative access sources to controlled points (PAM/bastion, admin VPN, private access).
+3. Use MFA and individual accounts or dedicated service identities; avoid untraceable shared admin accounts.
+4. Limit privileges by role, time, and task; revoke when no longer needed.
+5. Protect API keys, backup configs, certificate private keys, DNS admin, and IAM admin.
+6. Audit policy changes, logins, granted privileges, and sensitive actions.
+7. Test **controlled** break-glass/recovery accounts, because total reliance on an IdP can lock out the entire response team during an IdP outage.
 
-**Boundary quản trị không chỉ là TCP/22 hoặc /443.** Một API cloud có thể được truy cập từ bất kỳ đâu nhưng quyền lực thực sự đến từ IAM; cần đánh giá tổ hợp identity, authorization, token lifetime, session protection và audit.
+**A management boundary is not just TCP/22 or /443.** A cloud API might be reachable from anywhere, while real power comes from IAM; evaluate the combination of identity, authorization, token lifetime, session protection, and audit.
 
-## 12. VPN, Wi-Fi, DNS và định danh: các boundary dễ bị đánh giá sai
+## 12. VPN, Wi-Fi, DNS, and Identity: Easily Misjudged Boundaries
 
-### 12.1. VPN không biến người dùng thành “nội bộ đáng tin”
+### 12.1. VPN Does Not Turn Users into “Trusted Internals”
 
-VPN/IPsec cung cấp kết nối được bảo vệ ở tầng thích hợp, nhưng người dùng sau VPN vẫn có thể là nhà thầu, thiết bị không quản lý hoặc tài khoản bị đánh cắp. Hạn chế những resource có thể tiếp cận theo **danh tính, trạng thái thiết bị, nhóm quyền, zone và mục đích sử dụng**. Split tunneling, route được đẩy và DNS suffix có thể làm đường đi khác với sơ đồ dự kiến.
+VPN/IPsec provides a protected connection at the appropriate layer, yet users behind a VPN may still be contractors, unmanaged devices, or compromised accounts. Restrict reachable resources by **identity, device posture, permission group, zone, and intended purpose**. Split tunneling, pushed routes, and DNS suffixes can cause paths to differ from the intended diagram.
 
-### 12.2. Wi-Fi khách và mạng không dây doanh nghiệp
+### 12.2. Guest Wi-Fi and Enterprise Wireless Networks
 
-SSID không tự bảo đảm cách ly. Cần xác định ranh giới giữa guest, BYOD, corporate-managed, IoT và management. 802.1X/RADIUS/NAC giúp xác minh thiết bị/người dùng hoặc gán quyền, nhưng vẫn cần kiểm tra VLAN mapping, client isolation, ACL, DHCP và DNS policy. Một thiết bị kết nối SSID thành công chưa chứng minh nó được phép truy cập backend.
+An SSID does not guarantee isolation on its own. Define boundaries between guest, BYOD, corporate-managed, IoT, and management networks. 802.1X/RADIUS/NAC helps verify devices/users or assign roles, but you still need to check VLAN mapping, client isolation, ACLs, DHCP, and DNS policies. A device connecting successfully to an SSID does not prove it is allowed to access backends.
 
-### 12.3. DNS là dependency lẫn bề mặt quyết định đường đi
+### 12.3. DNS Is Both a Dependency and a Path-Determining Surface
 
-Một DNS resolver đáng tin không làm tên miền được phân giải trở thành dịch vụ an toàn. Cần xem **ai được phép dùng resolver nào**, có split-horizon/DoH/DoT hay không, cách quản lý record, DNSSEC theo nhu cầu, và quyền thay zone. Thay đổi DNS record có thể làm request đi tới một điểm xử lý khác, bỏ qua security control đang đặt ở đường cũ.
+A trusted DNS resolver does not make resolved domain names safe services. Check **who is allowed to use which resolver**, whether split-horizon/DoH/DoT is present, how records are managed, DNSSEC where needed, and zone modification permissions. Changing a DNS record can steer requests to a different processing point, bypassing security controls placed along the old path.
 
-### 12.4. IDS/IPS là điểm nhìn, không phải bằng chứng bao phủ toàn diện
+### 12.4. IDS/IPS Is a Vantage Point, Not Proof of Complete Coverage
 
-Sensor ở một interface chỉ thấy traffic đi qua đó; east-west traffic trong pod, loopback, cloud private link hoặc mạng mã hóa có thể không xuất hiện ở sensor tại edge. Phải mô hình hóa **coverage** theo luồng và lựa chọn thêm application logs, EDR hoặc cloud telemetry khi cần. TLS decryption để phục vụ kiểm soát có rủi ro riêng về privacy, key handling và availability, chỉ thực hiện trong phạm vi quyền phù hợp.
+A sensor on an interface only sees traffic passing through it; east-west traffic inside pods, loopback, cloud private links, or encrypted networks may not appear at edge sensors. Model **coverage** per flow and supplement with application logs, EDR, or cloud telemetry when needed. TLS decryption for inspection carries its own privacy, key handling, and availability risks, and should only be done within appropriate authorization.
 
-## 13. Cloud và Kubernetes: boundary dựa trên workload identity
+## 13. Cloud and Kubernetes: Boundaries Based on Workload Identity
 
-### 13.1. Cloud VPC và account/project
+### 13.1. Cloud VPCs and Accounts/Projects
 
-VPC/VNet, subnet, route table, security group/NSG, NACL và cloud firewall cung cấp các điểm thực thi ở những lớp khác nhau. **Network isolation không tương đương IAM isolation**: workload có thể không tới database qua TCP nhưng vẫn có cloud API permission quá rộng để đọc snapshot hoặc thay security policy.
+VPCs/VNets, subnets, route tables, security groups/NSGs, NACLs, and cloud firewalls provide enforcement points at different layers. **Network isolation is not equivalent to IAM isolation**: a workload might not reach a database over TCP yet still have overly broad cloud API permissions to read snapshots or modify security policies.
 
-Khi phân tích một ranh giới cloud, nên lập hai sơ đồ:
+When analyzing a cloud boundary, draw two diagrams:
 
-- **Data path:** workload → gateway/LB → private endpoint → dữ liệu.
-- **Control path:** principal → IAM role → cloud API → thay đổi network resource hoặc data access.
+- **Data path:** workload → gateway/LB → private endpoint → data.
+- **Control path:** principal → IAM role → cloud API → modify network resources or access data.
 
-Một thiết kế chỉ đánh giá data path có thể bỏ qua quyền thay đổi chính ranh giới bằng control plane.
+A design that only evaluates the data path may miss permissions capable of altering the boundary itself via the control plane.
 
-### 13.2. Kubernetes NetworkPolicy và các giới hạn
+### 13.2. Kubernetes NetworkPolicy and Its Limits
 
-Kubernetes **NetworkPolicy** tiêu chuẩn thường mô tả quy tắc ở mức L3/L4 đối với pod đã được chọn, tùy CNI có hỗ trợ thực thi. Nó không tự thực hiện authorization theo HTTP method hoặc object. **Ingress và egress isolation là những chiều riêng**; tạo quy tắc default-deny ingress không có nghĩa tự động chặn mọi egress.
+Standard Kubernetes **NetworkPolicy** typically describes L3/L4 rules for selected pods, depending on CNI enforcement support. It does not perform authorization by HTTP method or object on its own. **Ingress and egress isolation are separate dimensions**; creating a default-deny ingress rule does not automatically block all egress.
 
-Ví dụ mẫu policy khái niệm cho namespace **payments** (cần chỉnh nhãn và DNS/telemetry dependencies theo cụm thật):
+Conceptual policy example for the **payments** namespace (adjust labels and DNS/telemetry dependencies for your actual cluster):
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -365,214 +365,214 @@ spec:
           port: 8443
 ~~~
 
-**Cách hiểu chính xác:**
+**Accurate interpretation:**
 
-- Policy lựa chọn các pod có nhãn **app=payment-service** ở namespace **payments**.
-- Với pod được chọn, ingress chỉ cho traffic được quy tắc cho phép, cộng với ảnh hưởng của những NetworkPolicy khác cùng chọn pod (các quy tắc allow được hợp nhất theo ngữ nghĩa của Kubernetes).
-- Bởi hai selector **namespaceSelector** và **podSelector** nằm cùng một phần tử của danh sách **from**, chúng được kết hợp để chọn **order-service pod thuộc namespace orders**. Nếu tách thành hai phần tử riêng, ý nghĩa sẽ khác và có thể mở rộng phạm vi không mong muốn.
-- Policy này **không định nghĩa egress isolation**, không xác minh service identity bằng mật mã và không thay thế authorization tại payment-service.
-- Điều kiện hỗ trợ, behavior khi đi qua Service, node/host network, overlay hoặc policy bổ sung phụ thuộc CNI và kiến trúc cụm; cần kiểm thử trên đúng nền tảng.
+- The policy selects pods labeled **app=payment-service** in the **payments** namespace.
+- For selected pods, ingress permits only traffic allowed by this rule, combined with any other NetworkPolicies selecting the same pods (allow rules are unioned under Kubernetes semantics).
+- Because **namespaceSelector** and **podSelector** appear in the same item of the **from** list, they combine to select **order-service pods in the orders namespace**. Separating them into two distinct items would change the meaning and potentially widen scope unintentionally.
+- This policy **does not define egress isolation**, does not cryptographically verify service identity, and does not replace authorization within `payment-service`.
+- Support conditions, behavior across Services, node/host networks, overlays, or additional policies depend on the CNI and cluster architecture; test on the actual target platform.
 
-Trong cùng một pod, container thường chia sẻ network namespace; NetworkPolicy không phải công cụ tách biệt từng container trên loopback. Nếu boundary cần nằm giữa hai tiến trình trong pod, cần xem lại cách đóng gói, identity và ứng dụng.
+Inside the same pod, containers usually share a network namespace; NetworkPolicy is not a tool to isolate containers over loopback. If a boundary is needed between two processes in a pod, reconsider packaging, identity, and application design.
 
-### 13.3. Service mesh và mTLS
+### 13.3. Service Mesh and mTLS
 
-Service mesh có thể cấp workload identity và áp mTLS/authorization giữa các proxy, nhưng cần xác minh:
+A service mesh can issue workload identities and enforce mTLS/authorization between proxies, but verify:
 
-- Traffic nào đi qua sidecar/ambient dataplane và traffic nào có thể bypass?
-- Danh tính nào được ràng buộc với certificate hoặc token?
-- Policy có kiểm tra đúng **source principal, service, action và namespace** không?
-- Có khả năng fail-open, policy drift hoặc lỗi cấp chứng chỉ không?
-- Mesh log có ánh xạ đúng request tới workload hay chỉ ghi proxy identity?
+- Which traffic passes through the sidecar/ambient dataplane and which traffic might bypass it?
+- Which identity is bound to the certificate or token?
+- Do policies accurately check **source principal, service, action, and namespace**?
+- Is there any risk of fail-open, policy drift, or certificate issuance failure?
+- Do mesh logs map requests accurately to workloads or only record proxy identity?
 
-Việc bật mTLS **không tự làm mọi traffic được phép trở nên tối thiểu**; authorization và egress policy vẫn cần thiết.
+Enabling mTLS **does not automatically make all permitted traffic minimal**; authorization and egress policies are still required.
 
-## 14. Vận hành và availability cũng là một phần của boundary
+## 14. Operations and Availability Are Also Part of the Boundary
 
-Đặt enforcement point thường tạo thêm phụ thuộc và điểm có thể thất bại. Trước khi chọn vị trí, đánh giá:
+Placing an enforcement point often introduces dependencies and potential failure points. Before choosing a placement, evaluate:
 
-| Rủi ro vận hành | Câu hỏi thiết kế |
+| Operational risk | Design question |
 | --- | --- |
-| Hỏng IdP | Người dùng và service còn truy cập được gì, có cơ chế emergency recovery? |
-| Hết hạn certificate | mTLS có ngừng toàn bộ service-to-service traffic không? |
-| WAF/API gateway quá tải | Có HA, rate limiting hoặc degradation plan phù hợp không? |
-| Firewall state table đầy | Failover và route có giữ được phiên và policy không? |
-| DNS resolver lỗi | Resolver redundancy, caching và application behavior ra sao? |
-| Mất network telemetry | Có cảnh báo sensor blind spot và log pipeline outage không? |
-| Cloud region/network partition | Kịch bản failover có đi qua boundary mới không? |
-| Sai policy rollout | Có canary, rollback, kiểm tra quyền quản trị và test lại không? |
+| IdP outage | What can users and services still access, and is there an emergency recovery mechanism? |
+| Certificate expiration | Will mTLS halt all service-to-service traffic? |
+| WAF/API gateway overload | Are there appropriate HA, rate limiting, or degradation plans? |
+| Firewall state table exhaustion | Do failover and routing preserve sessions and policies? |
+| DNS resolver failure | What are resolver redundancy, caching, and application behaviors? |
+| Loss of network telemetry | Are there alerts for sensor blind spots and log pipeline outages? |
+| Cloud region/network partition | Does the failover scenario cross new boundaries? |
+| Bad policy rollout | Are there canary, rollback, admin permission checks, and re-testing? |
 
-**Fail-open/fail-closed** không có đáp án chung. Một cổng bảo vệ dữ liệu nhạy cảm thường cần hạn chế truy cập khi xác minh thất bại; nhưng điều đó cũng có thể ảnh hưởng availability. Quyết định phải dựa trên rủi ro nghiệp vụ, lựa chọn degradation an toàn và quy trình khôi phục đã kiểm thử, không đặt mặc định vì tiện vận hành.
+**Fail-open/fail-closed** has no universal answer. A gateway protecting sensitive data often needs to restrict access when verification fails; however, that can also impact availability. The decision must rest on business risk, safe degradation options, and tested recovery procedures—not set as a default out of operational convenience.
 
-## 15. Ví dụ hoàn chỉnh: quyết định bảo vệ dịch vụ thanh toán
+## 15. Complete Example: Decision to Protect a Payment Service
 
-### 15.1. Bối cảnh và yêu cầu
+### 15.1. Context and Requirements
 
-Một hệ thống giả định có:
+A hypothetical system consists of:
 
-- Public order API: nhận request từ Internet.
-- Order service: xử lý đơn, gọi payment service.
-- Payment service: xử lý giao dịch và có quyền truy cập payment database.
-- Admin portal: chỉ nhóm vận hành được quản trị qua danh tính mạnh.
-- Cloud control plane: quản lý load balancer, security group và tài nguyên dữ liệu.
+- Public order API: receives requests from the Internet.
+- Order service: processes orders, calls payment service.
+- Payment service: processes transactions and has access to the payment database.
+- Admin portal: administered exclusively by the operations team via strong identity.
+- Cloud control plane: manages load balancers, security groups, and data resources.
 
-**Rủi ro chính:** nếu order service hoặc tài khoản nhà thầu bị lạm dụng, đối tượng không được phép trực tiếp đọc/ghi payment database hoặc sửa cấu hình mở rộng quyền. **Yêu cầu availability:** order API vẫn phục vụ được phần chức năng không phụ thuộc payment khi dịch vụ thanh toán bị sự cố, nếu phù hợp nghiệp vụ.
+**Primary risk:** if the order service or a contractor account is abused, the actor must not be able to directly read/write the payment database or modify configuration to escalate privileges. **Availability requirement:** the order API should continue serving non-payment functionality when the payment service experiences an outage, if business-appropriate.
 
-### 15.2. Xác định boundary
+### 15.2. Identifying Boundaries
 
-| Boundary | Giả định không được tin tự động | Yêu cầu kiểm soát |
+| Boundary | Assumptions not to trust automatically | Control requirements |
 | --- | --- | --- |
-| Internet → Edge | Caller và nội dung request | TLS, input validation, rate limit, auth cho API phù hợp |
-| Edge → Order service | Header, source IP và request identity | Tin header chỉ từ proxy đã xác minh; authn/authz |
-| Order → Payment | Workload identity và quyền gọi nghiệp vụ | Network allowlist + workload auth + API authz |
-| Payment → DB | Quyền truy cập dữ liệu và secret DB | Chỉ payment được kết nối; DB role least privilege |
-| Contractor → Management | User/device không thuộc nhóm admin | Không cấp route/role quản trị, deny và audit |
-| Operator → Cloud control plane | Quyền sửa policy/mở đường truy cập | MFA/PAM/JIT, scoped IAM và audit |
+| Internet → Edge | Callers and request contents | TLS, input validation, rate limits, auth for appropriate APIs |
+| Edge → Order service | Headers, source IP, and request identity | Trust headers only from verified proxy; authn/authz |
+| Order → Payment | Workload identity and business call permissions | Network allowlist + workload auth + API authz |
+| Payment → DB | Data access rights and DB secrets | Only payment connects; least-privilege DB role |
+| Contractor → Management | User/device not in admin group | Grant no management route/role, deny and audit |
+| Operator → Cloud control plane | Rights to edit policies/open access paths | MFA/PAM/JIT, scoped IAM, and audit |
 
-### 15.3. Chọn phương án theo yêu cầu
+### 15.3. Selecting Options by Requirements
 
-**Phương án A: chỉ chặn theo subnet.** Có giá trị giảm reachability nhưng kém chi tiết khi pod IP thay đổi, cùng subnet có nhiều service và ứng dụng vẫn có thể lạm dụng quyền nếu đã tới được API.
+**Option A: subnet-only blocking.** Useful for reducing reachability, but lacks granularity when pod IPs change, multiple services share a subnet, and an application can still abuse permissions once it reaches an API.
 
-**Phương án B: chỉ bật mTLS/service mesh.** Tăng xác thực workload và bảo vệ kênh, nhưng nếu cho phép tất cả service gọi nhau hoặc DB role quá rộng, vẫn không đạt least privilege; còn phải quản lý certificate, mesh dataplane và fallback.
+**Option B: mTLS/service mesh only.** Improves workload authentication and channel protection, but if all services are allowed to call each other or DB roles are too broad, it fails least privilege; it also adds certificate, mesh dataplane, and fallback management.
 
-**Phương án C: phân lớp kiểm soát theo boundary.** Kết hợp segment/NetworkPolicy, service identity, authorization theo API, DB role riêng, security group và cloud IAM cho control plane; log được nối qua request ID và workload principal. Phương án này bảo vệ nhiều kiểu thất bại hơn nhưng có chi phí thiết kế policy, quan sát và khôi phục cao hơn.
+**Option C: layered controls by boundary.** Combines segmentation/NetworkPolicy, service identity, API authorization, dedicated DB roles, security groups, and cloud IAM for the control plane; logs are correlated via request ID and workload principal. This option protects against more failure modes, at a higher cost in policy design, observability, and recovery.
 
-Lựa chọn có thể ưu tiên C ở những đoạn rủi ro cao, đồng thời triển khai theo giai đoạn có kiểm thử. Không nhất thiết áp cùng một công nghệ cho toàn hệ thống.
+The selection may prioritize C on high-risk segments while rolling out in tested phases. It is not necessary to apply the exact same technology across the entire system.
 
-### 15.4. Ma trận kiểm thử chấp nhận
+### 15.4. Acceptance Test Matrix
 
-| Mã test | Nguồn | Đích/hành động | Kỳ vọng | Bằng chứng |
+| Test ID | Source | Target/action | Expected outcome | Evidence |
 | --- | --- | --- | --- | --- |
-| T01 | Public client | GET route public của gateway | Cho phép nếu route công khai | Edge log + HTTP status |
-| T02 | Public client không có quyền | Ghi đơn hàng của người khác | Từ chối ở ứng dụng | Authz audit + response phù hợp |
-| T03 | Order workload hợp lệ | Gọi payment API cho phép | Cho phép theo identity và scope | Mesh/app trace |
-| T04 | Order workload | Kết nối payment DB trực tiếp | Từ chối ở network policy | Flow/CNI log + DB absence có giới hạn |
-| T05 | Workload ngoài allowlist | Gọi payment API | Từ chối | Network/authz log |
-| T06 | Contractor VPN test identity | Truy cập admin portal | Từ chối | VPN/IAM/gateway audit |
-| T07 | Admin đã có MFA/PAM | Tác vụ quản trị đã phê duyệt | Chỉ đúng vai trò/phiên | Privileged session audit |
-| T08 | Identity provider unavailable (lab) | Gọi API nhạy cảm | Hành vi fail mode theo thiết kế | Health/decision/error logs |
-| T09 | Failover to alternate region (lab) | Luồng order → payment | Vẫn qua boundary đã duyệt | Route + network/security logs |
+| T01 | Public client | GET public gateway route | Allow if route is public | Edge log + HTTP status |
+| T02 | Unauthorized public client | Write another user's order | Deny at application | Authz audit + appropriate response |
+| T03 | Valid order workload | Call permitted payment API | Allow by identity and scope | Mesh/app trace |
+| T04 | Order workload | Connect directly to payment DB | Deny at network policy | Flow/CNI log + bounded DB absence |
+| T05 | Workload outside allowlist | Call payment API | Deny | Network/authz log |
+| T06 | Contractor VPN test identity | Access admin portal | Deny | VPN/IAM/gateway audit |
+| T07 | Admin with MFA/PAM | Approved administrative task | Correct role/session only | Privileged session audit |
+| T08 | Identity provider unavailable (lab) | Call sensitive API | Fail mode behavior per design | Health/decision/error logs |
+| T09 | Failover to alternate region (lab) | Order → payment flow | Still traverses approved boundaries | Route + network/security logs |
 
-**Bài test phải được phê duyệt và giới hạn vào lab/staging hoặc một cửa sổ vận hành có kiểm soát.** Các phép thử T04/T05 không cần đọc dữ liệu thật; dùng endpoint/test marker và kiểm chứng policy. Với kết quả “không thấy log”, kiểm tra độ bao phủ của nguồn trước khi kết luận.
+**Tests must be approved and restricted to lab/staging or a controlled maintenance window.** Tests T04/T05 do not need to read real data; use endpoints/test markers and verify policy. For “no logs observed” results, verify source coverage before drawing conclusions.
 
-## 16. Viết Architecture Decision Record (ADR) để giữ lại lý do
+## 16. Write an Architecture Decision Record (ADR) to Preserve Rationale
 
-Một **Architecture Decision Record** không chỉ ghi “sẽ dùng firewall X”, mà giữ **bối cảnh, ranh giới đã xác định, yêu cầu bảo mật, phương án, trade-off và cách kiểm chứng**. Khi topology thay đổi, nhóm khác có thể hiểu vì sao một rule hoặc identity policy tồn tại.
+An **Architecture Decision Record** does not merely state “use firewall X”; it preserves **context, identified boundaries, security requirements, options, trade-offs, and verification methods**. When topology changes, future teams can understand why a rule or identity policy exists.
 
 ~~~markdown
-# ADR-EXAMPLE-001: Phân tách Order và Payment
+# ADR-EXAMPLE-001: Separating Order and Payment
 
-Trạng thái: Proposed
-Ngày: 2026-11-28
-Chủ sở hữu: Platform Security + Payment Service Owner
+Status: Proposed
+Date: 2026-11-28
+Owner: Platform Security + Payment Service Owner
 
-## Bối cảnh
-- Order service gọi Payment API.
-- Không có nhu cầu Order service truy cập Payment DB trực tiếp.
-- Workload có thể tăng/giảm động trong Kubernetes.
+## Context
+- Order service calls the Payment API.
+- Order service has no need to access the Payment DB directly.
+- Workloads can scale dynamically in Kubernetes.
 
-## Ranh giới và rủi ro
+## Boundaries and Risks
 - Boundary A: Order workload -> Payment service.
 - Boundary B: Payment service -> Payment DB.
-- Rủi ro: lateral movement và lạm dụng database credentials.
+- Risks: lateral movement and database credential abuse.
 
-## Yêu cầu
-- Chỉ Order workload được phép gọi Payment API theo scope.
-- Chỉ Payment workload được phép mở session đến DB.
-- Request và quyết định deny phải có audit phù hợp.
-- Có test positive, negative, failover và rollback.
+## Requirements
+- Only the Order workload is allowed to call the Payment API within scope.
+- Only the Payment workload is allowed to open sessions to the DB.
+- Requests and deny decisions must have appropriate auditing.
+- Positive, negative, failover, and rollback tests are required.
 
-## Phương án
-- A: chỉ network IP ACL.
-- B: chỉ service mesh mTLS.
+## Options
+- A: network IP ACLs only.
+- B: service mesh mTLS only.
 - C: network segmentation + workload identity + authz + DB role.
 
-## Quyết định
-- Chọn C cho boundary nhạy cảm.
-- Triển khai canary và kiểm thử trên từng đường trước khi mở rộng.
+## Decision
+- Choose C for sensitive boundaries.
+- Deploy via canary and test each path before expanding.
 
-## Hệ quả và rủi ro còn lại
-- Tăng độ phức tạp policy/certificate lifecycle.
-- Phụ thuộc vào CNI/mesh/IdP và khả năng quan sát.
-- Cần giám sát policy drift và diễn tập phục hồi.
+## Consequences and Residual Risks
+- Increases policy/certificate lifecycle complexity.
+- Depends on CNI/mesh/IdP and observability.
+- Requires monitoring policy drift and practicing recovery.
 
-## Kiểm chứng
-- T01..T09 trong test matrix của dự án.
-- Ghi owner và ngày review lại khi topology/identity đổi.
+## Verification
+- T01..T09 in the project test matrix.
+- Record owner and re-review date when topology/identity changes.
 ~~~
 
-Đây là mẫu tài liệu, không phải một quyết định đã phê duyệt cho production. Trạng thái ADR có thể đi qua Proposed → Accepted → Superseded khi có thay đổi; không chỉnh sửa lý do cũ như thể quyết định chưa từng tồn tại.
+This is a documentation template, not an approved production decision. An ADR's status can progress through Proposed → Accepted → Superseded as changes occur; do not rewrite past rationale as though the previous decision never existed.
 
-## 17. Các lỗi thiết kế thường xuất phát từ chọn công cụ quá sớm
+## 17. Common Design Mistakes Stemming from Premature Tool Selection
 
-| Sai lầm | Tại sao sai | Cách điều chỉnh |
+| Mistake | Why it is wrong | Correction |
 | --- | --- | --- |
-| Có firewall ở Internet nên cho phép toàn bộ east-west | Boundary nội bộ không được bảo vệ | Xác định service/data trust boundaries và microsegmentation |
-| Coi VPN user là tài khoản nội bộ đáng tin | Kênh kết nối không chứng minh quyền ứng dụng | Identity-aware access và least privilege |
-| Dùng IP allowlist để thay hoàn toàn authentication | IP có thể bị dùng chung, NAT hoặc thay đổi | Kết hợp workload/user identity và application authz |
-| Bật mTLS rồi bỏ qua authorization | Mã hóa và xác thực kênh không định nghĩa quyền hành động | Kiểm tra scope/role/đối tượng ở API |
-| Đặt WAF trên edge rồi nghĩ bảo vệ cả nội bộ | Đường backend hoặc direct origin có thể bỏ qua WAF | Kiểm tra từng ingress path và backend controls |
-| Đồng nhất VLAN với security boundary hoàn chỉnh | Nhiều máy trong VLAN vẫn có thể ngang quyền | Segmentation theo workload, host và identity |
-| Bỏ qua management/control plane | Attacker có thể thay chính policy an ninh | IAM, PAM, audit và policy-as-code review |
-| Chỉ vẽ đường request | Response, failover và asymmetric routing có thể khác | Vẽ cả return path và failure paths |
-| Chỉ mô hình hóa IPv4 hoặc TCP | IPv6, UDP/QUIC, DNS và management protocols bị bỏ sót | Inventory protocol/address family theo luồng |
-| Không kiểm tra hostname qua CDN/LB | Endpoint được quét không phải origin | Ghi TLS termination, VIP/backend mapping |
-| Áp default deny toàn cụm ngay | Dịch vụ phụ thuộc DNS/NTP/telemetry có thể dừng | Inventory dependency, canary, rollback |
-| Cho rằng security group đủ bảo vệ cloud | IAM/API permissions có thể vượt data path | Mô hình hóa control plane và resource permissions |
-| Chỉ dựa trên alert IDS | Không biết traffic có đi qua sensor | Đánh giá coverage, packet/flow và endpoint logs |
-| Chọn sản phẩm bằng bảng tính năng mà không có yêu cầu | Không đo được hiệu quả của biện pháp | Viết boundary policy và acceptance tests trước |
-| Không ghi ADR/owner | Chính sách bị xóa hoặc mở rộng thiếu căn cứ | Lưu quyết định, owner, lý do và ngày review |
+| Having an Internet firewall so allowing all east-west | Internal boundaries are left unprotected | Define service/data trust boundaries and microsegmentation |
+| Treating VPN users as trusted internal accounts | The transport channel does not prove app privileges | Identity-aware access and least privilege |
+| Using IP allowlists to replace authentication | IPs can be shared, NATed, or changed | Combine workload/user identity and application authz |
+| Enabling mTLS and skipping authorization | Channel encryption and authentication do not define action rights | Check scope/role/object at the API |
+| Placing a WAF at the edge and assuming internal protection | Backend paths or direct origin access can bypass WAF | Inspect every ingress path and backend controls |
+| Equating a VLAN with a complete security boundary | Hosts inside a VLAN may still be peers | Segment by workload, host, and identity |
+| Ignoring the management/control plane | Attackers can alter the security policy itself | IAM, PAM, audit, and policy-as-code review |
+| Drawing only the request path | Responses, failovers, and asymmetric routing may differ | Map return paths and failure paths as well |
+| Modeling only IPv4 or TCP | IPv6, UDP/QUIC, DNS, and management protocols are missed | Inventory protocols/address families per flow |
+| Not checking hostnames behind CDN/LB | Scanned endpoint is not the origin | Record TLS termination, VIP/backend mapping |
+| Applying cluster-wide default deny immediately | Dependencies like DNS/NTP/telemetry can break | Inventory dependencies, canary, rollback |
+| Assuming security groups suffice to protect cloud | IAM/API permissions can bypass data paths | Model the control plane and resource permissions |
+| Relying solely on IDS alerts | Unknown whether traffic reaches the sensor | Assess coverage, packet/flow, and endpoint logs |
+| Selecting products via feature checklists without requirements | Control effectiveness cannot be measured | Write boundary policies and acceptance tests first |
+| Omitting ADR/owner | Policies get deleted or widened without justification | Document decision, owner, rationale, and review date |
 
-## 18. Quy trình thực hành cho một dự án mới
+## 18. Practical Workflow for a New Project
 
-Một nhóm thiết kế có thể triển khai theo các bước:
+A design team can proceed through these steps:
 
-### Bước 1 — Tập hợp bối cảnh
+### Step 1 — Gather Context
 
-Lấy thông tin nghiệp vụ, tài sản, mức độ nhạy cảm dữ liệu, user/persona, các dịch vụ phụ thuộc, RTO/RPO và ownership. Chưa chọn thiết bị hay sản phẩm.
+Collect business information, assets, data sensitivity, users/personas, dependent services, RTO/RPO, and ownership. Do not pick appliances or products yet.
 
-### Bước 2 — Vẽ các luồng và điểm thay đổi quyền
+### Step 2 — Diagram Flows and Privilege Transitions
 
-Vẽ request/response, luồng quản trị, identity, backup, DNS, telemetry và cloud control plane. Với mỗi luồng, ghi điểm bắt đầu, đích và điều kiện truy cập hợp lệ. Đánh dấu nơi có **principal hoặc trust domain mới**.
+Diagram request/response, management flows, identity, backups, DNS, telemetry, and cloud control plane. For each flow, record origin, destination, and valid access conditions. Mark where **a new principal or trust domain** appears.
 
-### Bước 3 — Đưa ra giả thuyết đe dọa
+### Step 3 — Formulate Threat Hypotheses
 
-Cho mỗi boundary, hỏi điều gì xảy ra nếu caller giả mạo, workload bị xâm nhập, token bị lộ, route thay đổi, control plane bị chiếm hoặc dữ liệu rời vùng được phép.
+For each boundary, ask what happens if the caller spoofs identity, a workload is compromised, a token leaks, routing changes, the control plane is hijacked, or data leaves the authorized zone.
 
-### Bước 4 — Viết policy bằng ngôn ngữ nghiệp vụ
+### Step 4 — Write Policies in Business Language
 
-Ví dụ: “Order service được phép yêu cầu tạo giao dịch qua Payment API nhưng không được truy cập Payment DB”, “Nhà thầu không được tới management network”, “Cloud admin phải dùng MFA/PAM theo vai trò”. Chính sách này độc lập với tên sản phẩm.
+For example: “Order service may request transaction creation via Payment API but may not access Payment DB”, “Contractors may not reach the management network”, “Cloud admins must use role-based MFA/PAM.” These policies are independent of vendor product names.
 
-### Bước 5 — Chọn vị trí và cơ chế thực thi
+### Step 5 — Select Enforcement Locations and Mechanisms
 
-Đánh giá firewall/ACL, security group, NetworkPolicy, mTLS/mesh, API authorization, IdP/PAM, WAF, DNS policy, EDR/NDR và audit theo đúng vai trò từng control. Kiểm tra đường bypass, HA/failover và chi phí vận hành.
+Evaluate firewalls/ACLs, security groups, NetworkPolicy, mTLS/mesh, API authorization, IdP/PAM, WAF, DNS policies, EDR/NDR, and auditing according to each control's role. Check bypass paths, HA/failover, and operational cost.
 
-### Bước 6 — Ghi quyết định và kiểm thử
+### Step 6 — Record Decisions and Test
 
-Tạo ADR, policy matrix, positive/negative cases, identity evidence, network flow logs, ứng dụng trace và recovery plan. Chạy trong môi trường được phép, từ đúng zone và danh tính. Không kết luận an toàn khi chỉ kiểm tra một source hoặc một port.
+Create the ADR, policy matrix, positive/negative cases, identity evidence, network flow logs, application traces, and recovery plan. Run in an authorized environment from the proper zones and identities. Do not declare security based on testing only one source or one port.
 
-### Bước 7 — Rà soát trong vòng đời
+### Step 7 — Review Across the Lifecycle
 
-Khi thêm dịch vụ, region, VPN profile, SaaS, thay IAM, tăng IPv6 hoặc thay mesh/CNI, cập nhật boundary diagram và acceptance tests. Kiểm soát đúng hôm nay có thể không còn nằm trên đường đi sau một thay đổi routing hoặc topology.
+When adding services, regions, VPN profiles, SaaS, changing IAM, enabling IPv6, or changing mesh/CNI, update boundary diagrams and acceptance tests. A control that sits on the path today may no longer be on the path after a routing or topology change.
 
-## 19. Checklist xác định trust boundary trước khi chọn công cụ
+## 19. Checklist for Defining Trust Boundaries Before Choosing Tools
 
-- [ ] Đã liệt kê dịch vụ nghiệp vụ, tài sản quan trọng, dữ liệu nhạy cảm và owner.
-- [ ] Đã xác định user, device, service/workload identities và điều kiện xác minh.
-- [ ] Đã vẽ DFD cho request, response, DNS, identity, quản trị, telemetry và backup.
-- [ ] Đã đánh dấu nơi đổi trust domain, quyền hành động, dữ liệu hoặc ownership.
-- [ ] Đã phân biệt network zone, identity boundary, data boundary và control plane.
-- [ ] Đã xác minh đường đi thực qua NAT, proxy, TLS termination, load balancer, VPN, cloud và service mesh.
-- [ ] Đã xem xét return path, failover, asymmetric routing, IPv6 và UDP/QUIC khi phù hợp.
-- [ ] Đã đặt giả thuyết về spoofing, tampering, information disclosure, DoS và privilege escalation.
-- [ ] Đã viết rõ ai được làm gì, trên tài nguyên nào, với điều kiện và mục đích nào.
-- [ ] Đã chọn enforcement point **thật sự nhìn thấy và kiểm soát** traffic/hành động tương ứng.
-- [ ] Đã tách authentication, authorization, encryption, segmentation và detection thành các yêu cầu khác nhau.
-- [ ] Đã bảo vệ management plane, cloud IAM và secret/PKI dependencies.
-- [ ] Đã phân tích fail mode, HA, recovery, rollback và tác động performance/cost.
-- [ ] Đã định nghĩa log, request identity, sensor coverage và bằng chứng kiểm chứng.
-- [ ] Đã lập ma trận kiểm thử được phép, gồm positive, negative và failure-path cases.
-- [ ] Đã lưu ADR cùng các phương án bị loại, trade-off, owner và mốc review.
-- [ ] Đã quy định rà soát lại boundary khi topology, service identity hoặc dữ liệu thay đổi.
+- [ ] Listed business services, critical assets, sensitive data, and owners.
+- [ ] Identified user, device, service/workload identities, and verification conditions.
+- [ ] Drawn DFDs for requests, responses, DNS, identity, management, telemetry, and backups.
+- [ ] Marked where trust domains, action privileges, data sensitivity, or ownership change.
+- [ ] Distinguished network zones, identity boundaries, data boundaries, and the control plane.
+- [ ] Verified actual paths through NAT, proxies, TLS termination, load balancers, VPNs, cloud, and service mesh.
+- [ ] Considered return paths, failover, asymmetric routing, IPv6, and UDP/QUIC where applicable.
+- [ ] Formulated hypotheses for spoofing, tampering, information disclosure, DoS, and privilege escalation.
+- [ ] Explicitly written who can do what, on which resource, under what conditions and purpose.
+- [ ] Selected enforcement points that **actually see and control** the corresponding traffic/actions.
+- [ ] Separated authentication, authorization, encryption, segmentation, and detection into distinct requirements.
+- [ ] Protected the management plane, cloud IAM, and secret/PKI dependencies.
+- [ ] Analyzed fail modes, HA, recovery, rollback, and performance/cost impacts.
+- [ ] Defined logs, request identities, sensor coverage, and verification evidence.
+- [ ] Built an authorized test matrix including positive, negative, and failure-path cases.
+- [ ] Recorded an ADR with rejected options, trade-offs, owners, and review triggers.
+- [ ] Defined triggers to re-review boundaries when topology, service identity, or data changes.
 
-**Kết luận:** trust boundary là **điều phải hiểu trước khi quyết định chọn công cụ**, không phải đường viền thêm vào sơ đồ sau khi mua firewall, WAF hay service mesh. Khi bắt đầu từ tài sản, quyền truy cập, dữ liệu và đường đi, nhóm kiến trúc có thể chọn đúng lớp kiểm soát cho đúng ranh giới, chứng minh hiệu quả bằng kiểm thử có giới hạn và duy trì một hệ thống mạng an toàn ngay cả khi ứng dụng, danh tính và hạ tầng liên tục thay đổi.
+**Conclusion:** trust boundaries are **what must be understood before choosing tools**, not borders drawn onto a diagram after buying a firewall, WAF, or service mesh. Starting from assets, access rights, data, and paths lets the architecture team choose the right control layer for each boundary, prove effectiveness through bounded testing, and maintain a secure network even as applications, identities, and infrastructure continuously evolve.

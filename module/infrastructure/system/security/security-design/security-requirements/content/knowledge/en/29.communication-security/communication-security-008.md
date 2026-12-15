@@ -1,86 +1,86 @@
 # Webhook signature
 
-## 1. Chữ ký webhook bảo vệ điều gì?
+## 1. What do webhook signatures protect?
 
-Trong chương **Communication security**, webhook signature là cơ chế giúp bên nhận kiểm tra một thông báo webhook có được tạo bởi chủ thể giữ khóa phù hợp và các thành phần được bảo vệ có còn nguyên vẹn hay không.
+In the **Communication security** chapter, a webhook signature is a mechanism enabling the recipient to verify whether a webhook notification was created by a principal holding the right key and whether protected components remain intact.
 
-Webhook thường là một HTTP request do hệ thống khác chủ động gửi khi có sự kiện, chẳng hạn tài liệu hoàn tất, đơn đổi trạng thái hoặc tác vụ xử lý xong. Endpoint nhận có thể phải mở ra ngoài, trong khi một request giả có thể khiến ứng dụng thay đổi dữ liệu.
+A webhook is typically an HTTP request initiated by another system when an event occurs, such as document completion, order status change, or finished background work. The receiving endpoint may need to be externally exposed, while a forged request could cause the application to alter data.
 
-Một yêu cầu như “webhook phải có chữ ký” chưa đủ. Cần xác định:
+A requirement like "webhooks must be signed" is insufficient. Specify:
 
-- Những byte và trường nào được bảo vệ.
-- Khóa thuộc bên gửi nào, endpoint nào và môi trường nào.
-- Cách xử lý timestamp, phiên bản thuật toán và header.
-- Cách chặn phát lại mà vẫn nhận được retry hợp lệ.
-- Khi nào được trả thành công và cách ngăn tác dụng phụ trùng.
-- Bằng chứng nào nối request nhận được với quyết định nghiệp vụ.
+- Which bytes and fields are protected.
+- Which sender, endpoint, and environment the key belongs to.
+- How timestamps, algorithm versions, and headers are handled.
+- How replays are blocked while still accepting valid retries.
+- When success may be returned and how duplicate side effects are prevented.
+- What evidence connects the received request to the business decision.
 
-Mục tiêu của bài là chuyển rủi ro giao tiếp thành chuỗi yêu cầu:
+The lesson's goal is to turn communication risk into a requirement chain:
 
-**Nguồn sự kiện → phạm vi khóa → dữ liệu được bảo vệ → xác minh → chống phát lại → xử lý nghiệp vụ và audit.**
+**Event source → key scope → protected data → verification → replay protection → business handling and audit.**
 
-Các tên header, định dạng thông điệp, ngưỡng và thời hạn trong bài là **profile minh họa cho hệ thống giả định**, không phải giao thức dùng chung của mọi nhà cung cấp. Khi tích hợp một hệ thống thực tế, phải thực hiện đúng hợp đồng ký và giao hàng của hệ thống đó.
+Header names, message formats, thresholds, and lifetimes in this lesson are an **illustrative profile for a hypothetical system**, not a universal protocol across all providers. When integrating with a real system, follow that provider's exact signing and delivery contract.
 
-## 2. Phân biệt tính toàn vẹn, nguồn gửi và các kiểm soát khác
+## 2. Distinguishing integrity, origin, and other controls
 
-### 2.1. HMAC và chữ ký bất đối xứng
+### 2.1. HMAC and asymmetric signatures
 
-Trong nhiều tích hợp, “signature” là mã xác thực HMAC tính từ một secret dùng chung. Bên giữ secret có thể tạo và kiểm tra mã này.
+In many integrations, a "signature" is an HMAC authentication tag computed from a shared secret. Any party holding the secret can both generate and verify this tag.
 
-Với chữ ký bất đối xứng, bên gửi dùng khóa riêng và bên nhận kiểm tra bằng khóa công khai đã được xác lập tin cậy. Cơ chế phân phối khóa, lựa chọn thuật toán và luân chuyển phải được đặc tả tương ứng.
+With asymmetric signatures, the sender uses a private key and the recipient verifies using a trusted public key. Key distribution, algorithm selection, and rotation must be specified accordingly.
 
-Hai mô hình không có cùng thuộc tính:
+The two models do not share identical properties:
 
-| Thuộc tính | HMAC | Chữ ký bất đối xứng |
+| Property | HMAC | Asymmetric signature |
 |---|---|---|
-| Bí mật dùng để tạo thông điệp | Secret dùng chung | Khóa riêng của bên ký |
-| Dữ liệu để kiểm tra | Cũng cần secret | Khóa công khai tin cậy |
-| Bên nhận có thể tạo mã hợp lệ không? | Có, nếu giữ cùng secret | Không chỉ từ khóa công khai |
-| Vấn đề cần quản lý | Phạm vi secret, rò rỉ và phân phối | Nguồn khóa công khai, ánh xạ key ID và vòng đời khóa |
+| Secret used to create message tag | Shared secret | Signer's private key |
+| Data needed to verify | Also requires the secret | Trusted public key |
+| Can the recipient forge a valid tag? | Yes, if holding the same secret | No, not from the public key alone |
+| Concerns to manage | Secret scoping, exposure, and distribution | Public-key origin, key-ID mapping, and key lifecycle |
 
-Không dùng HMAC như bằng chứng phân biệt tuyệt đối bên nào trong hai bên giữ secret đã tạo thông điệp. Đồng thời, không tự thiết kế một phép ghép hash thay thế cho HMAC hoặc một thuật toán chữ ký đã được chọn.
+Never treat HMAC as non-repudiation proof distinguishing which of the two secret-holders created a message. Likewise, never invent a custom hash-concatenation scheme to replace HMAC or a chosen signature algorithm.
 
-### 2.2. Chữ ký không mã hóa nội dung
+### 2.2. Signatures do not encrypt content
 
-Một payload có chữ ký vẫn có thể đọc được nếu không có kênh bảo mật. Webhook cần HTTPS với kiểm tra đúng danh tính server và chính sách TLS phù hợp để bảo vệ đường truyền.
+A signed payload remains readable without an encrypted channel. Webhooks require HTTPS with proper server-identity verification and TLS policy to protect data in transit.
 
-HTTPS không thay thế xác thực thông điệp theo hợp đồng webhook. Ngược lại, signature không thay thế xác thực server, phân quyền endpoint hoặc bảo vệ dữ liệu trong log.
+HTTPS does not replace message authentication under the webhook contract. Conversely, signatures do not replace server authentication, endpoint authorization, or log data protection.
 
-### 2.3. Signature không chứng minh nghiệp vụ được phép
+### 2.3. A signature does not prove business authorization
 
-Một sự kiện được ký hợp lệ chỉ chứng minh theo mô hình khóa và dữ liệu đã ký. Bên nhận vẫn cần kiểm tra:
+A validly signed event proves only properties according to the key model and signed data. The recipient must still verify:
 
-- Loại sự kiện có được xử lý không.
-- Nguồn gửi có quyền thông báo cho tenant và đối tượng này không.
-- Dữ liệu có hợp lệ và phù hợp trạng thái hiện tại không.
-- Sự kiện đã xử lý, đến muộn hoặc trái thứ tự hay chưa.
+- Whether the event type is enabled for processing.
+- Whether the sender is authorized to notify for this tenant and object.
+- Whether the data is valid and consistent with current state.
+- Whether the event was already processed, arrived late, or arrived out of order.
 
-Secret của một đối tác không được biến thành quyền cập nhật tùy ý toàn bộ tài nguyên.
+A partner's secret must never become arbitrary authority to update all resources.
 
-## 3. Mô hình đe dọa và hợp đồng thông điệp
+## 3. Threat model and message contract
 
-| Rủi ro | Tác động | Hướng đặc tả |
+| Risk | Impact | Specification direction |
 |---|---|---|
-| Request giả từ Internet | Tạo thay đổi nghiệp vụ trái phép | Xác minh thông điệp bằng khóa đúng phạm vi |
-| Sửa payload hoặc trường quyết định | Thay đối tượng, số lượng hoặc trạng thái | Xác định đầy đủ dữ liệu được bảo vệ |
-| Phát lại request hợp lệ | Tạo tác dụng phụ nhiều lần | Timestamp được bảo vệ và deduplication bền vững |
-| Đổi endpoint hoặc tenant | Dùng thông điệp hợp lệ ở ngữ cảnh khác | Ràng buộc audience và phạm vi khóa |
-| Retry sau mất response | Xử lý lại một sự kiện đã commit | Event identity ổn định, inbox và idempotency |
-| Dùng key ID hoặc thuật toán tùy ý | Chọn khóa hoặc chế độ không được phép | Allowlist profile, lookup tin cậy, không fallback |
-| Parser hoặc proxy làm đổi byte | Từ chối nhầm hoặc kiểm tra sai nội dung | Bảo toàn byte và thống nhất quy tắc encoding |
-| Secret bị lộ | Tạo thông điệp có mã xác thực hợp lệ | Phân tách secret, thu hồi, luân chuyển và đối soát |
+| Forged request from the Internet | Unauthorized business state change | Verify message with properly scoped key |
+| Tampered payload or decision fields | Alters target object, quantity, or status | Define complete protected data scope |
+| Replayed valid request | Triggers side effects multiple times | Protected timestamp and durable deduplication |
+| Swapped endpoint or tenant | Uses valid message in another context | Bind audience and key scope |
+| Retry after lost response | Re-processes an already-committed event | Stable event identity, inbox, and idempotency |
+| Arbitrary key ID or algorithm | Selects disallowed key or mode | Profile allowlist, trusted lookup, no fallback |
+| Parser or proxy mutates bytes | False rejections or verifying wrong content | Preserve bytes and align encoding rules |
+| Exposed secret | Forged messages carry valid auth tags | Secret isolation, revocation, rotation, and reconciliation |
 
-Hợp đồng phải định nghĩa riêng **sự kiện logic** và **lần giao hàng**. Một sự kiện có thể được giao nhiều lần, mỗi lần có timestamp và signature mới nhưng cùng event ID và cùng nội dung sự kiện.
+The contract must define **logical event** and **delivery attempt** separately. One event may be delivered multiple times, each with a new timestamp and signature yet the same event ID and event content.
 
-Không dùng request ID của proxy làm event ID nếu mỗi retry lại có request ID khác. Ngược lại, không lấy một field do request chưa xác minh tự khai làm căn cứ cập nhật nghiệp vụ trước khi kiểm tra.
+Do not use a proxy request ID as the event ID if each retry receives a new request ID. Conversely, never treat a field self-declared by an unverified request as grounds for business updates prior to verification.
 
-## 4. Profile HMAC minh họa và dữ liệu được bảo vệ
+## 4. Illustrative HMAC profile and protected data
 
-### 4.1. Các thành phần
+### 4.1. Components
 
-Ví dụ endpoint chỉ nhận `POST` với payload JSON và không dùng content encoding nén. Mỗi cấu hình endpoint xác định sẵn producer và `endpoint_id` từ nguồn tin cậy.
+Example endpoint accepts only `POST` with JSON payloads and no compressed content encoding. Each endpoint configuration pre-defines the producer and `endpoint_id` from a trusted source.
 
-Bên gửi có thể dùng các header:
+The sender may supply headers:
 
 ```http
 Webhook-Version: v1
@@ -91,22 +91,22 @@ Webhook-Signature: <64_lowercase_hex_characters>
 Content-Type: application/json
 ```
 
-Các giá trị trong dấu `<...>` là chỗ giữ chỗ, không phải chữ ký hoặc timestamp hợp lệ để triển khai.
+Values in `<...>` are placeholders, not valid signatures or timestamps for deployment.
 
-Profile quy định:
+The profile specifies:
 
-- `endpoint_id`, `key_id` và `event_id` là chuỗi ASCII có độ dài và tập ký tự hữu hạn, không chứa ký tự xuống dòng.
-- Timestamp là số nguyên giây Unix ở dạng thập phân chuẩn hóa, không có dấu hoặc khoảng trắng và không có số 0 dư ở đầu.
-- Mỗi header bảo mật chỉ được xuất hiện một lần; không ghép các giá trị mơ hồ.
-- Phiên bản `v1` xác định duy nhất HMAC-SHA-256 và quy tắc biểu diễn.
-- Signature là 32 byte được biểu diễn thành đúng 64 ký tự hex chữ thường.
-- Secret là dữ liệu ngẫu nhiên đủ độ mạnh được cấp qua kênh quản lý bí mật; trong ví dụ dùng 32 byte ngẫu nhiên mật mã.
+- `endpoint_id`, `key_id`, and `event_id` are ASCII strings of bounded length and character set containing no newlines.
+- Timestamp is a Unix integer in seconds in canonical decimal form, with no sign, whitespace, or leading zeros.
+- Each security header may appear at most once; never merge ambiguous values.
+- Version `v1` uniquely fixes HMAC-SHA-256 and representation rules.
+- Signature is 32 bytes encoded as exactly 64 lowercase hex characters.
+- Secret is high-entropy random material provisioned via secret management; the example uses 32 cryptographically random bytes.
 
-Server không cho request chọn một thuật toán khác ngoài profile. Key ID chỉ dùng để tìm khóa đã được cấu hình trong đúng phạm vi, không phải địa chỉ để tải khóa tùy ý.
+The server never lets requests select another algorithm outside the profile. Key ID serves solely to look up an already-configured key within the exact scope, never as an address to fetch arbitrary keys.
 
-### 4.2. Chuỗi byte dùng để tính HMAC
+### 4.2. Byte string used for HMAC
 
-Ký hiệu `LF` là byte xuống dòng và `||` là phép nối byte:
+Let `LF` denote the newline byte and `||` denote byte concatenation:
 
 ```text
 signed_bytes =
@@ -121,65 +121,65 @@ tag = HMAC-SHA-256(secret, signed_bytes)
 signature = lowercase_hex(tag)
 ```
 
-Các trường trước body bị giới hạn để không chứa delimiter. Body là phần cuối có độ dài được xác định bởi HTTP request nên không cần suy ranh giới từ một nội dung JSON đã parse.
+Fields preceding the body are constrained so they cannot contain delimiters. The body is the trailing segment whose length is determined by HTTP framing, eliminating any need to infer boundaries from parsed JSON.
 
-Đây là profile minh họa có quy tắc riêng. Không áp dụng công thức này thay cho công thức của một đối tác dùng giao thức khác.
+This is an illustrative profile with its own rules. Never apply this formula in place of a partner's actual protocol formula.
 
-### 4.3. Raw body có nghĩa chính xác là gì?
+### 4.3. What exactly does `raw_body` mean?
 
-Trong profile này, `raw_body` là byte payload do HTTP server cung cấp sau khi xử lý framing truyền tải, trước khi parse JSON hoặc chuẩn hóa nội dung. Không ký ranh giới chunk của HTTP.
+In this profile, `raw_body` is the payload bytes delivered by the HTTP server after transport framing removal, prior to JSON parsing or content canonicalization. HTTP chunk boundaries are not signed.
 
-Vì profile không nhận content encoding nén, không có bước giải nén làm thay đổi byte trước xác minh. Nếu một tích hợp hỗ trợ encoding khác, hợp đồng phải chỉ rõ phía nào ký biểu diễn nào.
+Because the profile rejects compressed content encodings, no decompression step alters bytes before verification. If an integration supports other encodings, the contract must specify which side signs which representation.
 
-Các biến đổi như đổi khoảng trắng, đổi thứ tự field JSON, đổi newline, decode rồi encode lại Unicode có thể thay đổi byte và làm HMAC khác. Không parse JSON rồi serialize lại để đoán byte mà bên gửi đã ký.
+Transformations like changing whitespace, reordering JSON fields, changing newlines, or decoding and re-encoding Unicode alter bytes and change the HMAC. Never parse JSON and re-serialize to guess what bytes the sender signed.
 
-Middleware hoặc proxy không được làm thay đổi biểu diễn được bảo vệ mà không có thiết kế tương ứng. Cần kiểm thử bằng byte thực tế qua toàn bộ đường truyền.
+Middleware or proxies must not alter the protected representation without corresponding design. Test with actual bytes across the entire delivery path.
 
-### 4.4. Ràng buộc với ngữ cảnh
+### 4.4. Binding to context
 
-`endpoint_id` được bên nhận lấy từ cấu hình route có thẩm quyền, không tin một audience do caller tự khai. Nhờ vậy thông điệp của một endpoint không tự dùng được ở endpoint khác có cùng cấu trúc.
+`endpoint_id` is obtained by the receiver from authoritative route configuration rather than trusting a caller-declared audience. That prevents a message intended for one endpoint from automatically working on another endpoint with the same schema.
 
-Khóa cũng cần được ràng buộc producer, môi trường và endpoint theo policy. Không dùng chung một secret giữa mọi tenant và mọi môi trường chỉ để giảm số lượng cấu hình.
+Keys must also bind producer, environment, and endpoint per policy. Do not share one secret across all tenants and environments merely to reduce configuration count.
 
-Với profile JSON cố định, Content-Type và method ngoài hợp đồng bị từ chối thay vì được dùng để chọn parser khác. Những tham số có thể thay đổi nghiệp vụ phải nằm trong dữ liệu đã bảo vệ hoặc được ràng buộc an toàn bằng hợp đồng, không được thêm ở bước thực thi từ một header chưa được ký.
+With a fixed JSON profile, non-contract Content-Types and methods are rejected rather than used to pick another parser. Parameters capable of altering business logic must lie inside protected data or be safely bound by contract, never added at execution time from an unsigned header.
 
-## 5. Quy trình xác minh phía nhận
+## 5. Receiver verification workflow
 
-### 5.1. Từ tiếp nhận tới quyết định
+### 5.1. From intake to decision
 
-Một pipeline có thể gồm:
+A pipeline may consist of:
 
-1. Kiểm tra route, method, Content-Type, encoding và giới hạn header.
-2. Đọc body theo streaming có cận, giữ nguyên byte cần xác minh.
-3. Kiểm tra cú pháp header, phiên bản và định dạng signature.
-4. Tìm khóa trong cấu hình tin cậy của đúng producer và endpoint.
-5. Tạo lại `signed_bytes` theo đúng profile.
-6. So sánh tag bằng hàm kiểm tra thời gian hằng phù hợp của thư viện mật mã.
-7. Kiểm tra cửa sổ timestamp bằng đồng hồ có thẩm quyền.
-8. Parse và kiểm tra schema, event ID, loại sự kiện và phạm vi nghiệp vụ.
-9. Ghi nhận sự kiện theo quy tắc chống trùng trước khi công nhận đã nhận bền vững.
+1. Check route, method, Content-Type, encoding, and header limits.
+2. Read body via bounded streaming, preserving exact bytes for verification.
+3. Validate header syntax, version, and signature format.
+4. Look up key in trusted configuration for the exact producer and endpoint.
+5. Reconstruct `signed_bytes` per exact profile.
+6. Compare tag using the cryptographic library's constant-time verification function.
+7. Check timestamp window against an authoritative clock.
+8. Parse and validate schema, event ID, event type, and business scope.
+9. Record the event under deduplication rules before acknowledging durable receipt.
 
-Có thể loại request sớm vì cú pháp, kích thước hoặc giá trị ngoài hợp đồng. Tuy nhiên, không xem các trường chưa xác minh là nguồn thẩm quyền để cập nhật dữ liệu hoặc cấp quyền.
+Requests may be rejected early for syntax, size, or out-of-contract values. However, never treat unverified fields as authoritative grounds to update data or grant permissions.
 
-### 5.2. So sánh đúng tag và kiểm soát input
+### 5.2. Proper tag comparison and input control
 
-Tag cần được decode theo định dạng chặt chẽ về độ dài và ký tự trước khi so sánh byte. Không chấp nhận signature thiếu, nhiều giá trị không được hỗ trợ hoặc chuỗi bị cắt.
+Decode tags strictly for length and character set before byte comparison. Never accept missing signatures, unsupported multi-values, or truncated strings.
 
-Dùng hàm HMAC và hàm kiểm tra tag của thư viện phù hợp. Không dùng so sánh chuỗi tự viết có thể dừng sớm theo ký tự đầu khác nhau.
+Use appropriate library HMAC and tag-comparison functions. Never write custom string comparisons that short-circuit on the first differing character.
 
-Hành vi thời gian hằng của phép so sánh không có nghĩa toàn bộ endpoint phải trả lời trong thời gian giống hệt nhau với mọi request. Các kiểm soát cú pháp, giới hạn và lookup vẫn cần thiết để hạn chế chi phí.
+Constant-time tag comparison does not mean the entire endpoint must respond in identical wall-clock time for every request. Syntax checks, bounds, and lookup controls remain necessary to cap processing costs.
 
-Không thử mọi secret có trong hệ thống khi key ID không tồn tại. Nếu hỗ trợ một tập khóa chuyển tiếp, tập đó phải có cận và nằm trong cùng phạm vi tin cậy.
+Never try every secret in the system when a key ID does not exist. If a transitional key set is supported, that set must be bounded and belong to the same trust scope.
 
-### 5.3. Parser không được chạy nghiệp vụ trước xác minh
+### 5.3. Parsers must not execute business logic prior to verification
 
-Giữ raw body không đồng nghĩa bắt buộc nạp mọi request vào bộ nhớ không giới hạn. Có thể đọc có cận hoặc dùng vùng đệm được kiểm soát theo thiết kế.
+Preserving raw body does not mean buffering unbounded requests in memory. Bounded reads or controlled buffers may be used by design.
 
-Sau khi signature hợp lệ, vẫn phải parse bằng quy tắc rõ ràng: schema, độ sâu, độ dài field, kiểu dữ liệu và cách xử lý field trùng. Không để các parser khác nhau chọn giá trị khác nhau cho cùng một trường có ý nghĩa bảo mật.
+Even after a valid signature, parse with explicit rules: schema, depth, field lengths, types, and duplicate-field handling. Never let different parsers choose different values for the same security-relevant field.
 
-Nếu event ID xuất hiện cả ở header đã được bảo vệ và body, hai giá trị phải khớp theo hợp đồng. Producer principal và tenant được phép không lấy tùy ý từ body; chúng phải được ràng buộc với cấu hình nguồn gửi và policy.
+If event ID appears in both a protected header and the body, both values must match per contract. Permitted producer principals and tenants must never be taken arbitrarily from the body; they must bind to sender configuration and policy.
 
-### 5.4. Mã giả
+### 5.4. Pseudocode
 
 ```text
 receive_webhook(request):
@@ -214,163 +214,163 @@ receive_webhook(request):
     return delivery_receipt_after_durable_result(result)
 ```
 
-Mã giả mô tả trách nhiệm, không phải code triển khai chạy nguyên trạng. Việc hết hiệu lực khóa, định dạng input, trạng thái lưu trữ và kết quả xung đột phải có quy tắc cụ thể.
+Pseudocode expresses responsibilities, not deployable code verbatim. Key expiration, input formatting, persistence states, and conflict outcomes require concrete rules.
 
-Không thực hiện side effect nghiệp vụ chỉ vì HMAC hợp lệ ở bước giữa. Cổng tiếp nhận còn phải kiểm soát schema, phạm vi và chống trùng.
+Never execute business side effects mid-pipeline simply because HMAC passed. The intake gate must also enforce schema, scope, and deduplication.
 
-## 6. Chống phát lại và xử lý giao hàng lặp
+## 6. Replay protection and handling duplicate deliveries
 
-### 6.1. Timestamp phải được bảo vệ
+### 6.1. Timestamps must be protected
 
-Nếu timestamp không nằm trong dữ liệu được ký, người phát lại có thể thay nó bằng thời gian mới. Trong profile minh họa, timestamp đã là thành phần của HMAC.
+If timestamps lie outside signed data, a replayer can replace them with the current time. In the illustrative profile, the timestamp is an HMAC component.
 
-Ví dụ bên nhận chấp nhận:
+Example receiver acceptance:
 
 ```text
-now - 300 giây <= signed_timestamp <= now + 60 giây
+now - 300 seconds <= signed_timestamp <= now + 60 seconds
 ```
 
-Hai biên đều được tính là nằm trong cửa sổ ở ví dụ này. Cần quy định đơn vị, đồng hồ, độ lệch và hành vi khi đồng hồ ngoài mức cho phép.
+Both boundaries are inclusive in this example. Specify units, clocks, skew, and behavior when clocks are out of bounds.
 
-Cửa sổ này hạn chế việc dùng một lần giao hàng quá cũ, nhưng không ngăn cùng request được phát nhiều lần trong 5 phút. Nó cũng không biết sự kiện đã làm thay đổi dữ liệu hay chưa.
+This window limits acceptance of overly stale deliveries, yet does not stop the same request from being sent repeatedly within 5 minutes. Nor does it know whether the event already altered data.
 
-### 6.2. Event ID ổn định và receipt bền vững
+### 6.2. Stable event IDs and durable receipts
 
-Một khóa chống trùng có thể là:
+A deduplication key may be:
 
 ```text
 (producer_principal_id, endpoint_id, event_id)
 ```
 
-Không dùng key ID làm producer identity duy nhất vì một producer có thể luân chuyển khóa. Nếu đổi khóa làm đổi namespace chống trùng, cùng sự kiện có thể bị xử lý lại.
+Never use key ID as the sole producer identity because producers rotate keys. If rotating keys changed the deduplication namespace, the same event could be reprocessed.
 
-Với cùng khóa logic:
+For the same logical key:
 
-- Chưa có: ghi nhận một sự kiện mới.
-- Đã có và cùng payload bất biến: trả receipt phù hợp mà không tạo tác dụng phụ mới.
-- Đã có nhưng khác payload: từ chối hoặc đưa vào đối soát như xung đột, không âm thầm ghi đè.
+- Absent: record a new event.
+- Present with identical immutable payload: return the appropriate receipt without creating new side effects.
+- Present with differing payload: reject or route to reconciliation as a conflict; never silently overwrite.
 
-Profile ví dụ yêu cầu retry giữ nguyên byte body. Sender cần lưu sự kiện và biểu diễn đã chốt, không serialize lại theo một cách khác mỗi lần thử. Nếu một hệ thống cho phép thay biểu diễn hoặc nội dung theo retry, phải định nghĩa phép so sánh khác có tính quyết định; không áp dụng quy tắc digest raw body một cách mù quáng.
+The example profile requires retries to preserve exact body bytes. Senders must persist the event and finalized byte representation rather than re-serializing differently on each attempt. If a system permits representation or content changes across retries, define another deterministic comparison; never blindly apply raw-body digest rules.
 
-### 6.3. Retry hợp lệ khác phát lại không được kiểm soát
+### 6.3. Valid retries differ from uncontrolled replays
 
-Trong profile này, mỗi lần giao lại có timestamp và signature mới, nhưng giữ event ID và body:
-
-```text
-Lần 1: event_id=evt_001, body=B, timestamp=T1, signature=S1
-Lần 2: event_id=evt_001, body=B, timestamp=T2, signature=S2
-```
-
-Nếu lần 1 đã commit receipt nhưng mất response, lần 2 vẫn được xác minh rồi nhận receipt cũ. Không bỏ xác minh chỉ vì event ID đã tồn tại; nếu không, một người biết ID có thể tác động endpoint mà không có bằng chứng nguồn gửi.
-
-Phát lại request cũ trong cửa sổ có thể vẫn có signature hợp lệ, nhưng chỉ được hấp thụ như một bản giao trùng. Sau cửa sổ, timestamp cũ không được dùng để vượt xác thực, kể cả ID đã từng được nhận.
-
-### 6.4. Tuổi sự kiện và thời hạn giữ deduplication
-
-Timestamp của lần giao hàng không phải thời điểm sự kiện phát sinh. Một retry được ký hôm nay có thể mang sự kiện cũ nhiều ngày.
-
-Ví dụ policy bổ sung:
-
-- Body có `occurredAt` bất biến, được bảo vệ bởi HMAC.
-- Không nhận sự kiện quá 72 giờ hoặc có thời điểm phát sinh vượt quá mức tương lai 60 giây.
-- Receipt chống trùng giữ ít nhất 7 ngày kể từ lần tiếp nhận đầu.
-- Event ID không được producer tái sử dụng cho một sự kiện khác.
-
-Các mốc này cần tương thích với hợp đồng retry. Cửa sổ tuổi sự kiện ngăn việc sau khi xóa receipt lại nhận một sự kiện cũ như mới chỉ vì sender tạo signature mới.
-
-Nếu không có giới hạn tuổi sự kiện đáng tin hoặc có nhu cầu replay lịch sử dài hơn, cần cơ chế replay riêng và bất biến nghiệp vụ đủ bền. Không tự kết luận TTL của một cache chống trùng giải quyết mọi phát lại.
-
-### 6.5. Inbox và tác dụng phụ
-
-Ghi receipt phải nguyên tử theo khóa chống trùng. Hai request đồng thời cùng đọc “chưa có” rồi đều xử lý sẽ phá mục tiêu.
-
-Một thiết kế thường tách:
+In this profile, each redelivery has a fresh timestamp and signature while preserving event ID and body:
 
 ```text
-Request đã xác minh
-  -> Inbox bền vững, duy nhất theo event identity
-  -> Worker xử lý theo trạng thái
-  -> Thay đổi nghiệp vụ và outbox
-  -> Tác dụng phụ bên ngoài theo hợp đồng idempotency/đối soát
+Attempt 1: event_id=evt_001, body=B, timestamp=T1, signature=S1
+Attempt 2: event_id=evt_001, body=B, timestamp=T2, signature=S2
 ```
 
-Trong cùng kho giao dịch, cập nhật nghiệp vụ và đánh dấu inbox đã xử lý cần được phối hợp phù hợp. Nếu gọi hệ thống ngoài, một transaction local không tự bảo đảm tác dụng phụ chỉ xảy ra một lần.
+If attempt 1 committed the receipt yet lost the response, attempt 2 is still verified and receives the existing receipt. Never skip verification merely because the event ID already exists; otherwise anyone knowing an ID could hit the endpoint without origin proof.
 
-Sau khi inbox đã lưu bằng chứng xác minh, worker xử lý nội bộ dùng record tin cậy đó. Không áp lại cửa sổ timestamp HTTP như thể công việc chờ trong queue là một request Internet mới; quyền và điều kiện nghiệp vụ hiện tại vẫn cần kiểm tra theo policy.
+Replaying an old request inside the window can still verify, yet must only be absorbed as a duplicate delivery. Past the window, an old timestamp must not bypass authentication even if the ID was seen before.
 
-### 6.6. Thứ tự sự kiện là một yêu cầu riêng
+### 6.4. Event age and deduplication retention
 
-Signature không làm các webhook đến đúng thứ tự. Deduplication cũng không ngăn một sự kiện cũ ghi đè trạng thái mới.
+Delivery timestamp is not when the event occurred. A retry signed today may carry an event several days old.
 
-Có thể cần version của đối tượng, sequence hoặc đối soát từ nguồn có thẩm quyền. Cách xử lý phải dựa trên hợp đồng nghiệp vụ, không lấy timestamp giao hàng mới hơn làm bằng chứng trạng thái nghiệp vụ mới hơn.
+Example supplemental policy:
 
-Nếu cần truy vấn lại nguồn, endpoint và quyền truy vấn phải được xác định an toàn. Không tự tải một URL bất kỳ trong payload chỉ vì payload đã được ký bởi một đối tác.
+- Body carries immutable `occurredAt`, protected by HMAC.
+- Reject events older than 72 hours or occurring more than 60 seconds in the future.
+- Retain deduplication receipts at least 7 days from initial receipt.
+- Producers must never reuse an event ID for a different event.
 
-## 7. Vòng đời khóa, proxy và hành vi khi có lỗi
+These horizons must align with the retry contract. Event-age bounds prevent an expired receipt from letting an old event be accepted as new simply because the sender generated a fresh signature.
 
-### 7.1. Quản lý secret theo phạm vi
+Without reliable event-age bounds or when longer historical replays are needed, build dedicated replay mechanisms and durable business invariants. Never assume a deduplication-cache TTL handles all replays.
 
-Secret cần được tạo bằng nguồn ngẫu nhiên phù hợp, phân phối qua cơ chế quản lý bí mật và chỉ cấp cho thành phần cần ký hoặc xác minh.
+### 6.5. Inbox and side effects
 
-Phải quy định encoding khi lưu cấu hình. Một secret được biểu diễn bằng base64 cần được giải mã theo hợp đồng để lấy đúng byte; không tự dùng chuỗi hiển thị như khóa nếu profile không quy định như vậy.
+Recording receipts must be atomic by deduplication key. Two concurrent requests both reading "absent" and both processing breaks the objective.
 
-Không đưa secret vào URL, body webhook, repository, ảnh triển khai hoặc log. Mỗi producer, endpoint và môi trường cần có phạm vi khóa rõ để sự cố một khóa không mở rộng ngoài dự kiến.
+Designs commonly separate:
 
-Nếu dùng chữ ký bất đối xứng, khóa công khai không phải bí mật nhưng nguồn của nó phải đáng tin. Không tin một public key hoặc một URL tải khóa do chính request chưa xác minh đưa ra.
+```text
+Verified request
+  -> Durable inbox, unique by event identity
+  -> State-driven worker
+  -> Business changes and outbox
+  -> External side effects per idempotency/reconciliation contract
+```
 
-### 7.2. Luân chuyển và thu hồi
+Within the same transactional store, business updates and inbox completion markers must coordinate appropriately. When calling external systems, a local transaction cannot make HTTP calls and local updates atomic by itself.
 
-Một kế hoạch có thể phân biệt:
+Once the inbox stores verification evidence, internal workers rely on that trusted record. Do not re-apply the HTTP timestamp window as if queued internal work were a fresh Internet request; current business permissions and conditions still require checking per policy.
 
-- Khóa đang dùng để ký.
-- Khóa cũ còn được xác minh trong thời gian chuyển tiếp.
-- Khóa đã hết quyền xác minh.
-- Khóa bị thu hồi do sự cố.
+### 6.6. Event ordering is a separate requirement
 
-Khoảng đồng tồn tại phải có cận, được kiểm thử và không làm đổi producer identity của sự kiện. Bên gửi có thể ký retry bằng khóa mới trong khi giữ event ID và body cũ.
+Signatures do not make webhooks arrive in order. Deduplication likewise does not prevent an older event from overwriting newer state.
 
-Nếu khóa bị lộ, không mặc nhiên tiếp tục tin đến hết khoảng chuyển tiếp thông thường. Cần quy trình chặn sử dụng, phân phối trạng thái, điều tra các sự kiện đã nhận và phục hồi giao hàng có kiểm soát.
+Object versions, sequence numbers, or reconciliation from an authoritative source may be needed. Base handling on the business contract rather than treating a newer delivery timestamp as proof of newer business state.
 
-Key ID được bảo vệ trong profile ví dụ, nhưng lookup vẫn phải kiểm tra nó thuộc endpoint và producer nào, còn hiệu lực xác minh hay không. Một key ID hợp lệ ở test không được tìm ra secret production.
+If querying back to the source is needed, endpoints and query rights must be defined safely. Never fetch an arbitrary URL inside a payload merely because the payload was signed by a partner.
 
-### 7.3. Bảo toàn dữ liệu qua proxy và framework
+## 7. Key lifecycle, proxies, and failure behavior
 
-Framework cần cho verifier tiếp cận byte body theo hợp đồng. Một middleware parse JSON rồi thay body bằng dữ liệu serialize lại có thể làm mất biểu diễn gốc.
+### 7.1. Scoped secret management
 
-Nếu xác minh ở gateway rồi chuyển request nội bộ, phải định nghĩa nguồn tin cậy của kết quả và binding với nội dung thực sự được xử lý. Không nhận một header `signature_verified=true` từ Internet.
+Secrets must be generated from suitable randomness, distributed via secret management, and granted only to components that sign or verify.
 
-Nếu gateway thay nội dung sau xác minh, signature gốc không tự chứng minh biểu diễn đã biến đổi. Cần quan hệ dẫn xuất và ngữ cảnh nội bộ được bảo vệ, hoặc một giao thức xác thực phù hợp cho đoạn sau.
+Specify storage encoding. A base64-represented secret must be decoded per contract to obtain exact bytes; never use the display string as the key unless the profile specifies doing so.
 
-### 7.4. Phản hồi và retry
+Never put secrets in URLs, webhook bodies, repositories, deployment images, or logs. Each producer, endpoint, and environment needs distinct key scope so one key incident does not spread unexpectedly.
 
-Hợp đồng phản hồi cần phân biệt:
+With asymmetric signatures, public keys are not secret, yet their origin must be trusted. Never trust a public key or key-fetch URL supplied by an unverified request itself.
 
-| Tình huống | Hành vi minh họa |
+### 7.2. Rotation and revocation
+
+A plan may distinguish:
+
+- Active signing key.
+- Old key still valid for verification during transition.
+- Key whose verification authority expired.
+- Key revoked due to incident.
+
+Coexistence windows must be bounded, tested, and must not change the event's producer identity. Senders may sign retries with the new key while keeping the old event ID and body.
+
+If a key is compromised, do not automatically trust it through the routine transition window. Run procedures to block use, distribute status, investigate received events, and recover delivery under control.
+
+Key ID is protected in the illustrative profile, yet lookup must still confirm it belongs to the right endpoint and producer and remains eligible for verification. A test key ID must never resolve to a production secret.
+
+### 7.3. Preserving data across proxies and frameworks
+
+Frameworks must give verifiers access to body bytes per contract. Middleware that parses JSON and replaces the body with re-serialized data destroys the original representation.
+
+If verifying at a gateway before forwarding internally, define the trusted source of verification results and binding to actual processed content. Never accept a `signature_verified=true` header from the Internet.
+
+If the gateway alters content after verification, the original signature does not prove the transformed representation. Require derived-lineage and protected internal context, or an appropriate authentication protocol for the downstream segment.
+
+### 7.4. Responses and retries
+
+The response contract must distinguish:
+
+| Situation | Illustrative behavior |
 |---|---|
-| Cú pháp hoặc schema không hỗ trợ | Phản hồi 4xx theo hợp đồng, không xử lý nghiệp vụ |
-| Không xác minh được signature hoặc freshness | Từ chối với thông báo ngoài đủ tổng quát; log phân biệt nguyên nhân |
-| Cùng event ID nhưng khác payload | Báo xung đột và ghi nhận điều tra, không ghi đè |
-| Sự kiện mới đã commit inbox | Trả receipt 2xx theo hợp đồng |
-| Bản giao trùng đã xác minh và cùng nội dung | Trả receipt phù hợp mà không tạo hiệu ứng mới |
-| Chưa thể lưu bền vững | Không trả như thể đã nhận thành công; dùng lỗi tạm thời nếu phù hợp |
+| Unsupported syntax or schema | 4xx response per contract, no business processing |
+| Unverifiable signature or freshness | Reject with sufficiently generic external message; log distinct cause |
+| Same event ID, different payload | Report conflict and record for investigation; do not overwrite |
+| New event committed to inbox | Return 2xx receipt per contract |
+| Verified duplicate with identical content | Return appropriate receipt without creating new side effects |
+| Unable to persist durably | Do not return success as if accepted; use transient error if appropriate |
 
-Trong ví dụ, `202 Accepted` nghĩa là đã tiếp nhận bền vững để xử lý, không có nghĩa nghiệp vụ đã hoàn tất. Producer phải hiểu đúng ý nghĩa này.
+In the example, `202 Accepted` means durably received for processing, not that business work finished. Producers must understand this exact meaning.
 
-Nếu receipt đã commit nhưng response mất trên mạng, producer có thể retry. Receiver phải chịu được tình huống này, không cố hứa một response 2xx sẽ luôn đến được bên gửi.
+If the receipt committed yet the response was lost on the network, the producer may retry. The receiver must tolerate this rather than promising 2xx responses always reach the sender.
 
-Backoff, giới hạn retry và thời hạn giao hàng phải được hai bên thống nhất. Không dùng lỗi xác thực như lý do retry vô hạn hoặc chuyển sang endpoint không kiểm tra chữ ký.
+Backoff, retry limits, and delivery deadlines must be agreed by both sides. Never use authentication failures as grounds for infinite retries or switching to an unsigned endpoint.
 
-## 8. Ví dụ đặc tả: webhook thông báo báo cáo sẵn sàng
+## 8. Specification example: report-ready notification webhook
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Đối tác gửi sự kiện `report.ready` tới một endpoint đã đăng ký của cổng tài liệu. Sự kiện chỉ được dùng cho tenant và báo cáo mà đối tác đó được phép thông báo.
+A partner sends `report.ready` events to a registered endpoint on the document portal. Events apply only to tenants and reports that partner is permitted to announce.
 
-Rủi ro `R-WHS-01` là request giả hoặc phát lại làm công bố sai báo cáo, tạo thông báo trùng hoặc cập nhật nhầm tenant.
+Risk `R-WHS-01` is forged or replayed requests publishing the wrong report, issuing duplicate notifications, or updating the wrong tenant.
 
-Ví dụ dùng profile HMAC ở trên, giới hạn body 1 MiB, chỉ nhận JSON không nén, timestamp giao hàng lùi tối đa 300 giây và vượt tương lai tối đa 60 giây. Tuổi sự kiện tối đa 72 giờ, receipt giữ tối thiểu 7 ngày.
+The example uses the HMAC profile above, a 1 MiB body limit, uncompressed JSON only, delivery timestamp at most 300 seconds in the past and 60 seconds in the future. Maximum event age is 72 hours, and receipts are retained at least 7 days.
 
-Payload logic có thể gồm:
+Logical payload may include:
 
 ```json
 {
@@ -382,115 +382,115 @@ Payload logic có thể gồm:
 }
 ```
 
-Giá trị thời gian chỉ minh họa schema. Khi kiểm thử hợp lệ phải dùng thời gian nằm trong các cửa sổ đã định nghĩa; không dùng con số cố định này như thông điệp còn hiệu lực.
+Timestamp values illustrate schema only. Valid tests must use times within defined windows; never hardcode this static number as a currently valid message.
 
-### 8.2. Tập yêu cầu có thể kiểm chứng
+### 8.2. Verifiable requirement set
 
-| ID | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| SEC-WHS-01 | Endpoint chỉ nhận method, media type, encoding và profile được allowlist; dữ liệu tệp body thực nhận không vượt 1 MiB. Header bảo mật có giới hạn độ dài, cú pháp và không xuất hiện lặp mơ hồ. |
-| SEC-WHS-02 | Receiver phải tính HMAC trên đúng byte và các trường của profile. Không parse/serialize JSON để thay thế raw body được ký. |
-| SEC-WHS-03 | Key ID chỉ lookup trong nguồn cấu hình tin cậy của producer và endpoint. Khóa sai môi trường, bị thu hồi hoặc hết quyền xác minh không được chấp nhận. |
-| SEC-WHS-04 | Signature được decode chặt chẽ và kiểm tra bằng hàm phù hợp của thư viện mật mã; không chấp nhận thiếu, sai độ dài hoặc fallback sang không xác minh. |
-| SEC-WHS-05 | Timestamp thuộc dữ liệu được bảo vệ và phải nằm trong cửa sổ `now - 300 <= ts <= now + 60`. Đồng hồ hoặc cấu hình ngoài điều kiện tin cậy phải có hành vi xử lý rõ ràng. |
-| SEC-WHS-06 | Chỉ sau xác minh mới parse nghiệp vụ, kiểm tra schema và quyền nguồn gửi. Event ID trong header và body phải khớp; partner không được tự chọn tenant ngoài phạm vi. |
-| SEC-WHS-07 | Inbox duy nhất theo producer, endpoint và event ID; retry cùng body nhận lại receipt, khác body tạo xung đột. Key rotation không đổi namespace chống trùng. |
-| SEC-WHS-08 | Chỉ nhận sự kiện có `occurredAt` trong giới hạn 72 giờ và độ lệch tương lai 60 giây theo policy; receipt giữ ít nhất 7 ngày từ lần nhận đầu. Producer không tái sử dụng ID cho sự kiện khác. |
-| SEC-WHS-09 | Response tiếp nhận thành công chỉ phát sau commit inbox và trạng thái đủ để phục hồi việc xử lý. Không cần chờ hoàn tất mọi tác vụ bên ngoài để trả receipt nếu hợp đồng dùng xử lý bất đồng bộ. |
-| SEC-WHS-10 | Hai request đồng thời cùng sự kiện không được tạo hai kết quả nghiệp vụ trái hợp đồng. Business update, trạng thái inbox và outbox phải được phối hợp theo ranh giới giao dịch đã chọn. |
-| SEC-WHS-11 | Retry worker, message lặp hoặc lỗi sau side effect phải dùng định danh thao tác ổn định và đối soát phù hợp. Không tuyên bố một transaction local bảo đảm đúng một lần ở mọi hệ thống ngoài. |
-| SEC-WHS-12 | Sự kiện đến muộn hoặc trái thứ tự không được ghi đè phiên bản báo cáo mới hơn chỉ vì timestamp giao hàng mới hơn. |
-| SEC-WHS-13 | Chính sách luân chuyển, thu hồi khóa và khoảng cache phải có phiên bản, thời hạn và bằng chứng kiểm thử. Không giữ secret cũ trong tập xác minh vô thời hạn. |
-| SEC-WHS-14 | Log được producer, endpoint, event reference, profile, key reference, quyết định xác minh, replay/xung đột và kết quả xử lý; không log secret, toàn bộ signature hoặc payload nhạy cảm dư thừa. |
+| SEC-WHS-01 | Endpoint accepts only allowlisted methods, media types, encodings, and profiles; actual received body bytes never exceed 1 MiB. Security headers have bounded lengths, syntax, and no ambiguous repetition. |
+| SEC-WHS-02 | Receiver computes HMAC over the exact bytes and fields of the profile. Never parse/re-serialize JSON to substitute for signed raw bytes. |
+| SEC-WHS-03 | Key ID looks up only in trusted configuration for that producer and endpoint. Wrong-environment, revoked, or expired-verification keys are rejected. |
+| SEC-WHS-04 | Signature is strictly decoded and checked using an appropriate cryptographic library function; never accept missing, wrong-length, or fall back to unverified mode. |
+| SEC-WHS-05 | Timestamp is protected data and must satisfy `now - 300 <= ts <= now + 60`. Out-of-bounds clocks or configs must have explicit handling behavior. |
+| SEC-WHS-06 | Only post-verification may business parsing, schema checks, and sender-permission checks run. Event IDs in header and body must match; partners cannot pick out-of-scope tenants. |
+| SEC-WHS-07 | Inbox is unique per producer, endpoint, and event ID; retries with identical body return receipts, differing bodies raise conflicts. Key rotation does not change the deduplication namespace. |
+| SEC-WHS-08 | Accept only events with `occurredAt` within 72 hours and 60-second future skew per policy; retain receipts at least 7 days from first receipt. Producers never reuse IDs for distinct events. |
+| SEC-WHS-09 | Acceptance response emits only after committing inbox and state sufficient to recover processing. Waiting for all external tasks is unnecessary before returning a receipt when using async processing. |
+| SEC-WHS-10 | Concurrent requests for the same event must not produce two out-of-contract business outcomes. Business updates, inbox state, and outboxes coordinate per chosen transaction boundary. |
+| SEC-WHS-11 | Worker retries, duplicate messages, or post-side-effect crashes must use stable operation identifiers and proper reconciliation. Never claim a local transaction guarantees once-only effects across all external systems. |
+| SEC-WHS-12 | Late or out-of-order events must not overwrite newer report versions merely because delivery timestamps are newer. |
+| SEC-WHS-13 | Key rotation, revocation, and cache windows must have versioning, deadlines, and test evidence. Never retain old secrets in the verification set indefinitely. |
+| SEC-WHS-14 | Logs capture producer, endpoint, event reference, profile, key reference, verification decision, replay/conflict, and processing outcome; never log secrets, full signatures, or excess sensitive payloads. |
 
-Các quyết định về freshness dùng đồng hồ có thẩm quyền. Không lấy timestamp do request gửi làm “thời gian hiện tại” để tự kiểm tra chính nó.
+Freshness decisions use an authoritative clock. Never take the request-supplied timestamp as "current time" to validate itself.
 
-Signature hợp lệ không cho phép công bố một tệp đang bị cách ly hoặc thuộc người không được chia sẻ. Sự kiện `report.ready` cần liên kết đúng báo cáo, phiên bản và các điều kiện an toàn của tài nguyên trước khi tạo kết quả.
+A valid signature does not permit publishing a quarantined file or one belonging to an unshared user. `report.ready` events must link to the right report, version, and resource safety conditions before producing results.
 
-### 8.3. Ranh giới tiếp nhận và xử lý
+### 8.3. Intake and processing boundaries
 
 ```text
 Internet
-  -> HTTPS endpoint và giới hạn tiếp nhận
-  -> verifier theo profile/khóa đúng phạm vi
-  -> schema, freshness sự kiện và quyền nguồn gửi
+  -> HTTPS endpoint and admission limits
+  -> verifier per scoped profile/key
+  -> schema, event freshness, and sender permissions
   -> inbox commit
-  -> receipt 202
-  -> worker đọc inbox tin cậy
-  -> cập nhật có điều kiện theo reportVersion
-  -> outbox/thông báo với xử lý lặp phù hợp
+  -> 202 receipt
+  -> worker reads trusted inbox
+  -> conditional update by reportVersion
+  -> outbox/notification with proper duplicate handling
 ```
 
-Nếu kho inbox không sẵn sàng, không bỏ qua bước này rồi thực hiện nghiệp vụ trực tiếp. Nếu backlog tăng, cần backpressure và cận lưu trữ; không nới xác thực để cải thiện tỷ lệ nhận.
+If the inbox store is unavailable, never skip this step and execute business logic directly. If backlogs grow, apply backpressure and storage limits; never relax authentication to improve acceptance rates.
 
-## 9. Tiêu chí kiểm thử và bằng chứng
+## 9. Testing criteria and evidence
 
-### 9.1. Tạo fixture đúng hợp đồng
+### 9.1. Build fixtures true to contract
 
-Dùng secret kiểm thử riêng, clock kiểm soát được và một signer độc lập với verifier khi có thể. Chuẩn bị byte body, các trường ký và expected tag đã chốt để phát hiện hai phía cùng lặp một lỗi.
+Use dedicated test secrets, controllable clocks, and a signer independent of the verifier when possible. Prepare fixed body bytes, signed fields, and expected tags to catch shared bugs implemented on both sides.
 
-Kiểm thử cần đi qua proxy và middleware thực tế để xác nhận byte verifier đọc đúng biểu diễn. Không chỉ gọi trực tiếp một hàm HMAC trên chuỗi JSON tự tạo.
+Tests must traverse actual proxies and middleware to confirm the verifier reads the exact representation. Never only invoke an HMAC helper directly on hand-crafted JSON strings.
 
-### 9.2. Ma trận kiểm chứng
+### 9.2. Verification matrix
 
-| Ca kiểm thử | Thiết lập và kích thích | Kết quả mong đợi |
+| Test case | Setup and stimulus | Expected result |
 |---|---|---|
-| T01 — Thông điệp hợp lệ | Đúng profile, endpoint, khóa, body, thời gian và phạm vi | Commit một inbox record và trả receipt theo hợp đồng |
-| T02 — Sửa trường đã bảo vệ | Đổi timestamp, event ID, key ID hoặc audience nhưng giữ tag cũ | Không xác minh thành công; không tạo side effect |
-| T03 — Đổi byte body | Đổi một byte hoặc khoảng trắng JSON mà không ký lại | Tag không khớp; không dùng JSON serialize lại để làm thông điệp “hợp lệ” |
-| T04 — Header không hợp lệ | Thiếu, lặp, quá dài, signature sai độ dài hoặc timestamp không chuẩn | Từ chối có kiểm soát; không chọn ngẫu nhiên một giá trị thuận lợi |
-| T05 — Profile hoặc khóa sai | Phiên bản ngoài allowlist, key ID không thuộc endpoint hoặc khóa đã thu hồi | Không fallback; không thử toàn bộ secret của hệ thống |
-| T06 — Biên timestamp | Thử đúng biên lùi 300 giây, tương lai 60 giây và vượt mỗi biên một giây | Kết quả khớp quy ước bao gồm biên đã định nghĩa |
-| T07 — Phát lại trong cửa sổ | Gửi nhiều lần cùng request còn hợp lệ | Có thể xác minh nhưng chỉ một sự kiện và không thêm hiệu ứng nghiệp vụ |
-| T08 — Retry có chữ ký mới | Giữ body và event ID, đổi timestamp và tag hợp lệ | Dùng cùng receipt/operation identity, không xử lý thành sự kiện mới |
-| T09 — Cùng ID khác payload | Ký hợp lệ hai body khác nhau cho cùng event identity | Phát hiện xung đột; không ghi đè bản đã nhận |
-| T10 — Hai request đồng thời | Dùng barrier cho nhiều request cùng event ID qua nhiều replica | Chỉ một inbox record mới và không có hai kết quả nghiệp vụ trái hợp đồng |
-| T11 — Crash quanh commit | Dừng trước inbox commit, sau inbox commit hoặc quanh transaction worker | Không ACK giả trước lưu; retry và phục hồi không tạo tác dụng phụ ngoài hợp đồng |
-| T12 — Body qua middleware | Dùng JSON có Unicode, newline và khoảng trắng qua đường triển khai thực | Verifier dùng đúng byte; xử lý framing không bị nhầm thành phần nội dung |
-| T13 — Giới hạn tiếp nhận | Body vượt 1 MiB, media type hoặc encoding ngoài profile | Bị chặn theo policy; không dùng body tự khai nhỏ hơn thực tế |
-| T14 — Sai tenant hoặc đối tượng | Producer có tag hợp lệ nhưng gửi báo cáo ngoài phạm vi | Không cập nhật đối tượng trái quyền |
-| T15 — Trái thứ tự | Nhận phiên bản báo cáo mới trước phiên bản cũ | Trạng thái không bị lùi chỉ vì bản giao cũ có timestamp mới |
-| T16 — Luân chuyển | Retry cùng sự kiện bằng khóa mới, sau đó thử khóa cũ đã hết quyền xác minh | Khóa mới giữ cùng namespace chống trùng; khóa hết hiệu lực bị từ chối |
-| T17 — Đổi endpoint/môi trường | Dùng request của endpoint khác hoặc cấu hình test để gửi production | Không hợp lệ trong phạm vi mới |
-| T18 — Tuổi sự kiện và retention | Sau khi receipt hết thời gian giữ, ký lại sự kiện quá cũ với timestamp giao hàng mới | Không nhận lại như sự kiện mới; policy tuổi sự kiện vẫn chặn |
-| T19 — Queue xử lý chậm | Inbox đã xác minh chờ quá cửa sổ timestamp HTTP rồi worker xử lý | Không coi đây là request Internet mới; vẫn kiểm tra điều kiện nghiệp vụ theo policy |
+| T01 — Valid message | Matches profile, endpoint, key, timing, and scope | Commits one inbox record and returns receipt per contract |
+| T02 — Tampered protected field | Change timestamp, event ID, key ID, or audience keeping old tag | Verification fails; creates no side effects |
+| T03 — Altered body byte | Flip one byte or JSON whitespace without re-signing | Tag mismatch; never re-serialize JSON to treat message as "valid" |
+| T04 — Invalid headers | Missing, repeated, oversized, wrong-length signature, or non-canonical timestamp | Controlled rejection; never picks a convenient value at random |
+| T05 — Wrong profile or key | Non-allowlisted version, key ID outside endpoint, or revoked key | No fallback; never iterates through all system secrets |
+| T06 — Timestamp boundaries | Test -300s boundary, +60s future boundary, and one second past each | Matches defined inclusive boundary conventions |
+| T07 — In-window replay | Resend identical valid request multiple times | May verify, yet yields only one event and no extra business effects |
+| T08 — Re-signed retry | Keep body and event ID; change timestamp and valid tag | Uses same receipt/operation identity; not treated as new event |
+| T09 — Same ID, different payload | Validly sign two distinct bodies for same event identity | Conflict detected; never overwrites received record |
+| T10 — Concurrent requests | Barrier multiple requests with same event ID across multiple replicas | Only one new inbox record and no duplicate business outcomes |
+| T11 — Crashes around commit | Halt before inbox commit, after inbox commit, or around worker transaction | No false ACK before persistence; retries/recovery yield no out-of-contract side effects |
+| T12 — Body through middleware | JSON containing Unicode, newlines, and whitespace through real deploy path | Verifier reads exact bytes; framing not confused with content |
+| T13 — Admission limits | Body over 1 MiB, out-of-profile media type or encoding | Blocked per policy; never trusts smaller declared sizes over actual bytes |
+| T14 — Wrong tenant or object | Producer holds valid tag yet targets out-of-scope report | Unauthorized object remains unmodified |
+| T15 — Out of order | Receive newer report version before older version | State never regresses just because stale delivery carries a newer timestamp |
+| T16 — Rotation | Retry same event with new key, then try expired old key | New key preserves deduplication namespace; retired key rejected |
+| T17 — Endpoint/env swap | Send another endpoint's request or test config to production | Invalid in the new scope |
+| T18 — Event age and retention | After receipt retention expires, re-sign overly old event with fresh delivery timestamp | Never accepted as new event; event-age policy still blocks |
+| T19 — Slow processing queue | Verified inbox sits past HTTP timestamp window before worker runs | Not treated as fresh Internet request; business conditions still checked per policy |
 
-T09 cần được tạo bằng khóa kiểm thử đủ quyền để chứng minh quy tắc chống xung đột sau xác minh. Một payload bị sửa mà không ký lại chỉ kiểm chứng toàn vẹn, chưa kiểm chứng inbox.
+T09 must be created with a valid test key to prove post-verification conflict rules. A modified payload without re-signing tests only integrity, not inbox conflict handling.
 
-Với T10 và T11, đối chiếu cả inbox, thay đổi nghiệp vụ, outbox và kết quả bên ngoài. Đếm response 2xx không chứng minh không có tác dụng phụ trùng.
+For T10 and T11, inspect inbox, business changes, outbox, and external outcomes. Counting 2xx responses does not prove absence of duplicate side effects.
 
-Với T18, phải kiểm soát cả thời gian nguồn sự kiện, thời gian receiver và tình trạng khóa. Một lỗi hết hạn khóa không thay thế bằng chứng chính sách tuổi sự kiện đã hoạt động.
+For T18, control source event time, receiver time, and key validity. A key-expiration error does not substitute for proof that the event-age policy works.
 
-### 9.3. Bằng chứng cần giữ
+### 9.3. Evidence to retain
 
 ```text
-producer/endpoint/profile có thẩm quyền
-  -> các trường và digest của byte đã xác minh
-  -> quyết định signature và freshness
-  -> inbox identity và kết quả chống trùng
-  -> thao tác nghiệp vụ/outbox
-  -> receipt hoặc kết quả đối soát
+authoritative producer/endpoint/profile
+  -> verified byte fields and digest
+  -> signature and freshness decisions
+  -> inbox identity and deduplication outcome
+  -> business operation/outbox
+  -> receipt or reconciliation result
 ```
 
-Báo cáo ghi clock, phiên bản profile, khóa kiểm thử, số replica, lịch gây lỗi và trạng thái đầu. Không đưa secret thật vào hồ sơ kiểm thử hoặc bản ghi chia sẻ.
+Reports record clocks, profile version, test keys, replica counts, fault injection schedule, and initial states. Never place real secrets in test records or shared logs.
 
-## 10. Liên kết rủi ro, yêu cầu và kiến trúc
+## 10. Linking risks, requirements, and architecture
 
-| Rủi ro hoặc mục tiêu | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng |
+| Risk or objective | Related requirements | Architectural decision | Evidence |
 |---|---|---|---|
-| R-WHS-01: Request giả hoặc bị sửa | SEC-WHS-01–04 | Verifier strict, raw body và key lookup đúng phạm vi | T01–T05, T12, T13 |
-| Phát lại gây thay đổi lặp | SEC-WHS-05, 07, 08 | Timestamp được ký, inbox duy nhất và tuổi sự kiện | T06–T10, T18 |
-| ACK nhưng mất công việc hoặc xử lý lặp khi crash | SEC-WHS-09–11 | Inbox bền vững, worker giao dịch và outbox/idempotency | T11, T19 |
-| Producer hợp lệ cập nhật sai đối tượng | SEC-WHS-06 | Ràng buộc tenant, báo cáo và loại sự kiện | T14 |
-| Sự kiện cũ ghi đè dữ liệu mới | SEC-WHS-12 | Quy tắc version và đối soát nghiệp vụ | T15 |
-| Luân chuyển làm mở lại replay hoặc giữ khóa cũ | SEC-WHS-03, 07, 13 | Producer identity ổn định và trạng thái khóa có cận | T16, T17 |
-| Không giải thích được quyết định | SEC-WHS-14 | Audit có cấu trúc và liên kết inbox với tác dụng phụ | Đối chiếu chuỗi sự kiện tới kết quả |
+| R-WHS-01: Forged or tampered request | SEC-WHS-01–04 | Strict verifier, raw body, and scoped key lookup | T01–T05, T12, T13 |
+| Replay causes repeated changes | SEC-WHS-05, 07, 08 | Signed timestamp, unique inbox, and event age | T06–T10, T18 |
+| ACK yet lost work or duplicate handling on crash | SEC-WHS-09–11 | Durable inbox, transactional worker, and outbox/idempotency | T11, T19 |
+| Valid producer updates wrong target | SEC-WHS-06 | Tenant, report, and event-type bindings | T14 |
+| Stale event overwrites newer data | SEC-WHS-12 | Versioning rules and business reconciliation | T15 |
+| Rotation reopens replay or keeps old keys | SEC-WHS-03, 07, 13 | Stable producer identity and bounded key state | T16, T17 |
+| Decisions cannot be explained | SEC-WHS-14 | Structured audits linking inbox to side effects | Trace event chain to outcome |
 
-Khi thay framework, proxy, format body, retry policy hoặc hệ thống quản lý khóa, cần đánh giá lại các yêu cầu liên quan. Bật một thư viện xác minh không thay thế kiểm chứng toàn bộ đường nhận và xử lý.
+Whenever changing frameworks, proxies, body formats, retry policies, or key-management systems, re-evaluate affected requirements. Enabling a verification library does not replace verifying the entire intake and processing pipeline.
 
-## 11. Logging và vận hành
+## 11. Logging and operations
 
-Một record có thể có:
+A record may contain:
 
 ```text
 request_reference
@@ -506,53 +506,53 @@ reason_code
 received_at, verified_at
 ```
 
-Các trường được lấy từ request trước xác minh phải được phân biệt với danh tính và dữ liệu đã được tin cậy. Không ghi producer đã xác thực chỉ vì caller tự nhận một tên trong header.
+Fields extracted from requests prior to verification must be distinguished from trusted identities and data. Never log an authenticated producer solely because the caller claimed a name in a header.
 
-Không log secret, raw signature hoặc toàn bộ payload theo mặc định. Những dữ liệu cần cho xử lý và đối soát được lưu trong kho phù hợp, có quyền truy cập và thời hạn riêng; retention audit không nhất thiết đồng nhất với retention body.
+Never log secrets, raw signatures, or full payloads by default. Data needed for processing and reconciliation is stored in appropriate stores with dedicated access controls and retention; audit retention need not match body retention.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Request hợp lệ, signature không khớp và profile không hỗ trợ.
-- Timestamp quá cũ, vượt tương lai và sự kiện quá tuổi.
-- Key lookup lỗi, khóa hết hiệu lực hoặc thu hồi chưa lan truyền.
-- Sự kiện mới, giao trùng, payload xung đột và retry.
-- Tuổi inbox chưa xử lý, lỗi worker, outbox và số việc cần đối soát.
-- Độ trễ tiếp nhận bền vững, backlog và mức sử dụng tài nguyên.
+- Valid requests, signature mismatches, and unsupported profiles.
+- Stale timestamps, future timestamps, and over-age events.
+- Key lookup failures, expired keys, or unpropagated revocations.
+- New events, duplicate deliveries, payload conflicts, and retries.
+- Unprocessed inbox age, worker errors, outbox errors, and items needing reconciliation.
+- Durable intake latency, backlogs, and resource utilization.
 
-Không đưa event ID, raw key ID không giới hạn hoặc digest làm nhãn metric tùy ý. Lưu chi tiết trong log được kiểm soát và giới hạn tác động của request lỗi hàng loạt.
+Do not place arbitrary event IDs, unbounded raw key IDs, or digests as metric labels. Keep details in controlled logs and bound the impact of bulk invalid-request bursts.
 
-Khi signature lỗi tăng, cần phân biệt sai secret, sai byte do middleware, đồng hồ, profile và hoạt động không hợp lệ. Không khắc phục bằng cách tạm bỏ xác minh trên endpoint thật.
+When signature errors spike, distinguish wrong secrets, middleware byte mutations, clock skew, profile mismatches, and invalid traffic. Never remediate by temporarily disabling verification on live endpoints.
 
-Khi secret bị lộ, signature hợp lệ không còn đủ để phân biệt sự kiện thật với sự kiện giả trong phạm vi ảnh hưởng. Cần chặn khóa, đối soát nguồn, xem xét các thay đổi đã tạo và phục hồi theo quy trình.
+When a secret is exposed, valid signatures no longer distinguish real events from forged ones within the affected scope. Block the key, reconcile with the source, review created changes, and recover per procedure.
 
-Replay vận hành phải có danh tính, phạm vi, lý do và bằng chứng riêng. Không xóa receipt hàng loạt hoặc đổi event ID để ép mọi sự kiện cũ thành mới mà không kiểm tra hậu quả nghiệp vụ.
+Operational replays require their own identity, scope, reason, and evidence. Never mass-delete receipts or swap event IDs to force old events through as new without checking business consequences.
 
-## 12. Các lỗi đặc tả thường gặp
+## 12. Common specification mistakes
 
-| Phát biểu | Điểm thiếu | Cách viết rõ hơn |
+| Statement | What is missing | Clearer phrasing |
 |---|---|---|
-| “Có HTTPS nên không cần kiểm tra nguồn webhook” | TLS server authentication chưa xác thực thông điệp theo hợp đồng | Đặc tả xác thực nguồn và dữ liệu được bảo vệ |
-| “Chỉ hash body là đủ” | Hash không có khóa có thể được tính lại khi sửa body | Dùng HMAC hoặc chữ ký theo profile được chọn |
-| “Ký JSON đã parse cho tiện” | Có thể khác byte bên gửi ký | Giữ đúng biểu diễn hoặc dùng canonicalization đã được cả hai bên định nghĩa |
-| “Timestamp không cần ký” | Có thể bị đổi khi phát lại | Bảo vệ timestamp cùng các trường quyết định |
-| “Có cửa sổ 5 phút là không replay được” | Cùng request vẫn có thể dùng nhiều lần trong cửa sổ | Kết hợp event identity và lưu chống trùng bền vững |
-| “Key ID là producer ID” | Rotation có thể làm đổi namespace chống trùng | Giữ producer principal độc lập với phiên bản khóa |
-| “Retry phải có event ID mới” | Làm mất khả năng nhận diện cùng sự kiện | Giữ ID và nội dung bất biến, thay metadata giao hàng theo hợp đồng |
-| “Trả 2xx rồi lưu sau” | Có thể mất sự kiện dù sender đã ngừng retry | ACK sau tiếp nhận bền vững |
-| “Signature đúng thì cập nhật mọi tenant được” | Nguồn có thể chỉ có quyền một phạm vi | Kiểm tra quyền đối tượng và loại sự kiện |
-| “Cache dedup hết hạn thì nhận lại như mới” | Có thể mở replay lịch sử | Định nghĩa tuổi sự kiện, retention và đường replay có kiểm soát |
+| "We have HTTPS so webhook origin checks are unneeded" | TLS server auth does not authenticate messages per contract | Specify origin auth and protected data |
+| "Just hashing the body is enough" | Unkeyed hashes can be recomputed after altering body | Use HMAC or signatures per chosen profile |
+| "Sign parsed JSON for convenience" | Bytes may differ from what sender signed | Preserve exact bytes or use mutually defined canonicalization |
+| "Timestamps don't need signing" | Can be altered during replay | Protect timestamp alongside decision fields |
+| "A 5-minute window stops replay" | Same request remains valid repeatedly inside window | Combine event identity with durable deduplication |
+| "Key ID is the producer ID" | Rotation can alter deduplication namespace | Keep producer principal independent of key version |
+| "Retries need a new event ID" | Loses ability to recognize the same event | Keep ID and content immutable; update delivery metadata per contract |
+| "Return 2xx then persist later" | Events can be lost after sender stops retrying | ACK only after durable receipt |
+| "Valid signature updates all tenants" | Source may hold rights only for one scope | Check object permissions and event type |
+| "When dedup cache expires, process as new" | Opens historical replay | Define event age, retention, and controlled replay paths |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Bạn thiết kế endpoint nhận sự kiện tài liệu đã xử lý từ một đối tác. Hãy viết tập yêu cầu gồm:
+You are designing an endpoint receiving document-processed events from a partner. Write a requirement set covering:
 
-1. Producer identity, endpoint audience, môi trường và phạm vi khóa.
-2. Các byte và field được ký, quy tắc encoding, header và phiên bản.
-3. Cửa sổ timestamp, tuổi sự kiện, độ lệch clock và hành vi lỗi.
-4. Event identity, quy tắc retry, xung đột payload và retention.
-5. Ranh giới inbox, response tiếp nhận và tác dụng phụ nghiệp vụ.
-6. Quy tắc khi sự kiện đến muộn, trái thứ tự hoặc thuộc tenant khác.
-7. Ca kiểm thử sửa byte, phát lại, rotation và crash sau commit.
-8. Chuỗi truy vết từ rủi ro tới yêu cầu, kiến trúc và bằng chứng.
+1. Producer identity, endpoint audience, environment, and key scope.
+2. Signed bytes and fields, encoding rules, headers, and versioning.
+3. Timestamp window, event age, clock skew, and failure behavior.
+4. Event identity, retry rules, payload conflicts, and retention.
+5. Inbox boundary, intake response, and business side effects.
+6. Rules when events arrive late, out of order, or for another tenant.
+7. Test cases for byte tampering, replay, rotation, and post-commit crashes.
+8. Traceability chain from risks to requirements, architecture, and evidence.
 
-Tự kiểm tra: **Receiver có chứng minh được nguồn và tính toàn vẹn của đúng thông điệp đang xử lý, đồng thời kiểm soát được số lần thông điệp đó tạo tác dụng phụ không?** Nếu chỉ có một header tên “signature” mà không trả lời được các câu hỏi này, yêu cầu vẫn còn thiếu.
+Self-check: **Does the receiver prove the origin and integrity of the exact message being processed while controlling how many times that message creates side effects?** If there is merely a header named "signature" without answering these questions, requirements remain incomplete.

@@ -1,33 +1,33 @@
-# Subject mapping — Ánh xạ chủ thể liên kết thành tài khoản nội bộ
+# Subject mapping — Mapping federated principals to internal accounts
 
-Một nhân viên đăng nhập vào ứng dụng SaaS bằng SSO của công ty. Nhà cung cấp danh tính (Identity Provider, IdP) trả về một định danh chủ thể; ứng dụng cần biết lần đăng nhập này tương ứng với tài khoản nội bộ nào, thuộc tenant nào và được cấp quyền gì. Nếu ánh xạ sai, nhân viên có thể vào nhầm tài khoản, nhìn thấy dữ liệu của tổ chức khác hoặc nhận quyền quản trị không phù hợp. Nếu dùng email làm khóa định danh, việc đổi địa chỉ hoặc cấp lại hộp thư có thể dẫn tới chiếm đoạt tài khoản.
+An employee logs into a SaaS application using corporate SSO. The Identity Provider (IdP) returns a subject identifier; the application must determine which internal account this login corresponds to, which tenant it belongs to, and what permissions are granted. If mapped incorrectly, the employee could enter the wrong account, view another organization's data, or receive unintended administrative privileges. If email is used as the identifier key, an address change or mailbox reassignment can lead to account takeover.
 
-**Subject mapping** là quá trình chuyển một danh tính đã được xác minh từ hệ thống liên kết (federation) thành một principal/tài khoản nội bộ ổn định. Đây là cầu nối giữa kết quả xác thực bên ngoài và mô hình người dùng, tenant, vai trò, dữ liệu của ứng dụng.
+**Subject mapping** is the process of translating a verified identity from a federated system into a stable internal principal/account. It bridges external authentication results with the application's user, tenant, role, and data models.
 
-Bài học thuộc chương **Federation** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối subject mapping với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, xác minh claim, phòng chống giả mạo/replay và thiết kế ánh xạ danh tính an toàn.
+This lesson belongs to the **Federation** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** course. Its contents connect subject mapping to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will learn how to model trust boundaries, validate claims, prevent spoofing/replay, and design secure identity mapping.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt external subject, internal user ID, tenant membership, account linking và provisioning.
-- Giải thích vì sao OIDC thường dùng cặp `iss + sub` làm khóa danh tính bên ngoài và vì sao email không phải khóa ổn định.
-- Nhận biết public subject, pairwise subject và các dạng NameID trong SAML.
-- Thiết kế bảng ánh xạ với khóa duy nhất, lịch sử, trạng thái và ràng buộc tenant.
-- Xác minh token/assertion trước khi ánh xạ; không lấy claim chưa được kiểm chứng làm định danh hoặc quyền.
-- Xử lý xung đột, đổi email, đổi tên, chuyển tenant, deprovisioning và tái cấp subject.
-- Tách subject mapping khỏi liên kết tài khoản, cấp quyền và đồng bộ hồ sơ.
-- Viết tiêu chí kiểm thử cho collision, account takeover, issuer mix-up, tenant isolation và thay đổi vòng đời danh tính.
+- Distinguish external subject, internal user ID, tenant membership, account linking, and provisioning.
+- Explain why OIDC typically uses the `iss + sub` pair as the external identity key and why email is not a stable key.
+- Recognize public subjects, pairwise subjects, and SAML `NameID` formats.
+- Design mapping tables with unique constraints, history, status, and tenant scoping.
+- Verify tokens/assertions before mapping; never treat unverified claims as identifiers or permissions.
+- Handle conflicts, email changes, name changes, tenant moves, deprovisioning, and subject reassignment.
+- Separate subject mapping from account linking, authorization, and profile synchronization.
+- Write test criteria for collisions, account takeover, issuer mix-up, tenant isolation, and identity lifecycle changes.
 
-## 2. Các định danh trong hệ thống liên kết
+## 2. Identifiers in a federated system
 
-Một hệ thống liên kết thường có ít nhất ba lớp định danh:
+A federated system typically has at least three layers of identifiers:
 
-1. **External subject:** định danh chủ thể do IdP phát hành trong phạm vi issuer/protocol.
-2. **Internal principal:** định danh ổn định do ứng dụng tự quản lý, ví dụ `user_id`.
-3. **Membership/authorization context:** mối quan hệ giữa principal với tenant, tổ chức, vai trò và tài nguyên.
+1. **External subject:** principal identifier issued by the IdP within the issuer/protocol scope.
+2. **Internal principal:** stable identifier managed by the application itself, such as `user_id`.
+3. **Membership/authorization context:** the relationship between the principal and tenants, organizations, roles, and resources.
 
-Ví dụ:
+Example:
 
 ```text
 OIDC identity
@@ -42,34 +42,34 @@ Internal principal
             └── tenant_id = tenant_research, role = viewer
 ```
 
-External subject không nên được dùng trực tiếp làm khóa chính cho toàn bộ dữ liệu nghiệp vụ. Ứng dụng cần một ID nội bộ ổn định để liên kết đơn hàng, hồ sơ, audit log và các credential nội bộ. Khi người dùng đổi IdP hoặc có thêm phương thức đăng nhập, ứng dụng có thể cập nhật bảng liên kết mà không phải đổi mọi khóa dữ liệu.
+The external subject should not be used directly as the primary key across all business data. The application needs a stable internal ID to link orders, profiles, audit logs, and local credentials. When a user switches IdPs or adds login methods, the application can update the mapping table without rewriting every foreign key in its data.
 
-### 2.1. Subject không phải username
+### 2.1. A subject is not a username
 
-Username, email, tên hiển thị và số điện thoại thường được dùng để tìm kiếm hoặc giao tiếp với người dùng. Chúng có thể thay đổi, được cấp lại, trùng lặp hoặc có phạm vi duy nhất khác nhau. Subject là định danh giao thức được IdP phát hành theo quy tắc cụ thể; ứng dụng cần lưu cùng issuer và phạm vi tin cậy của nó.
+Usernames, emails, display names, and phone numbers are typically used for lookup or user communication. They can change, be reassigned, collide, or vary in uniqueness scope. A subject is a protocol identifier issued by the IdP under specific rules; the application must store it alongside its issuer and trust scope.
 
-### 2.2. Phân biệt identity với attributes và permissions
+### 2.2. Distinguishing identity from attributes and permissions
 
-| Thành phần | Ví dụ | Cách sử dụng |
+| Component | Example | How to use |
 | --- | --- | --- |
-| Subject identifier | OIDC `iss + sub`; SAML persistent NameID trong phạm vi đã thỏa thuận | Tìm bản ghi danh tính bên ngoài đã được xác minh |
-| Profile attributes | `email`, `name`, `locale`, `phone_number` | Hiển thị/cập nhật hồ sơ theo chính sách |
-| Organization attributes | `groups`, `department`, `employee_number` | Dữ liệu đầu vào cho chính sách thành viên/quyền nếu đã xác minh và được cho phép |
-| Internal principal ID | `user_id` do ứng dụng tạo | Khóa ổn định cho dữ liệu và audit nội bộ |
-| Authorization | Vai trò, scope, quyền trên tài nguyên | Quyết định riêng tại server; không suy ra chỉ từ việc subject đã được ánh xạ |
+| Subject identifier | OIDC `iss + sub`; SAML persistent `NameID` within agreed scope | Look up the verified external identity record |
+| Profile attributes | `email`, `name`, `locale`, `phone_number` | Display/update profile per policy |
+| Organization attributes | `groups`, `department`, `employee_number` | Input to membership/permission policies if verified and authorized |
+| Internal principal ID | Application-generated `user_id` | Stable key for internal data and auditing |
+| Authorization | Roles, scopes, resource permissions | Decided independently on the server; never inferred solely because the subject mapped |
 
-Một danh tính hợp lệ không tự động có quyền truy cập mọi tài nguyên. Subject mapping trả lời **“đây là principal nội bộ nào?”**; authorization trả lời **“principal này được phép làm gì?”**.
+A valid identity does not automatically hold access to every resource. Subject mapping answers **"which internal principal is this?"**; authorization answers **"what is this principal allowed to do?"**.
 
-## 3. OIDC subject: issuer và sub
+## 3. OIDC subject: issuer and sub
 
-Trong OpenID Connect (OIDC), ID token chứa claim:
+In OpenID Connect (OIDC), an ID token contains the claims:
 
-- `iss` — issuer, định danh nhà phát hành.
-- `sub` — subject, định danh người dùng trong phạm vi issuer.
+- `iss` — issuer, identifying the issuing authority.
+- `sub` — subject, identifying the user within the issuer's scope.
 
-Cặp **`(iss, sub)`** là khóa nhận diện chủ thể tiêu chuẩn cho relying party sau khi ID token đã được xác minh. `sub` phải ổn định, duy nhất trong phạm vi issuer theo cam kết của OIDC và không được tái gán cho người khác. Ứng dụng phải so khớp issuer đúng với cấu hình tin cậy; không bỏ qua `iss` rồi chỉ tìm theo `sub`.
+The **`(iss, sub)`** pair is the standard principal identification key for relying parties once the ID token has been verified. `sub` must be stable, unique within the issuer per OIDC guarantees, and never reassigned to another person. Applications must match `iss` exactly against trusted configuration; never ignore `iss` and search solely by `sub`.
 
-Ví dụ ID token payload minh họa:
+Illustrative ID token payload example:
 
 ```json
 {
@@ -82,101 +82,101 @@ Ví dụ ID token payload minh họa:
 }
 ```
 
-Đây chỉ là payload ví dụ, không phải token có thể sử dụng. Chỉ dùng claim sau khi xác minh chữ ký, issuer, audience, thời hạn, nonce và các điều kiện OIDC liên quan. Một JSON decode thành công không phải xác minh danh tính.
+This is an example payload only, not a usable token. Consume claims only after verifying signature, issuer, audience, expiration, nonce, and relevant OIDC conditions. A successful JSON decode is not identity verification.
 
 ### 3.1. Public subject
 
-Với public subject, IdP phát cùng một `sub` cho một người dùng ở các client trong phạm vi áp dụng. Điều này thuận tiện cho việc nhận diện cùng chủ thể giữa các ứng dụng, nhưng có thể làm tăng khả năng tương quan hoạt động giữa dịch vụ.
+With a public subject, the IdP issues the same `sub` for a user across applicable clients. This makes identifying the same principal across applications convenient, though it can increase cross-service activity correlation.
 
 ### 3.2. Pairwise subject
 
-Với pairwise subject, IdP tạo subject khác nhau cho cùng người dùng ở các client/sector khác nhau nhằm hạn chế việc các relying party liên kết hoạt động của người dùng với nhau. Cùng một người có thể có:
+With a pairwise subject, the IdP generates different subjects for the same user across different clients/sectors to limit relying parties from correlating user activity. One person may have:
 
 ```text
-issuer + sub_for_app_A  -> cùng người dùng
-issuer + sub_for_app_B  -> cùng người dùng
+issuer + sub_for_app_A  -> same person
+issuer + sub_for_app_B  -> same person
 ```
 
-Nhưng ứng dụng A không thể tự suy ra rằng hai giá trị subject thuộc cùng người chỉ bằng cách so sánh chuỗi. Việc liên kết cần một cơ chế được IdP hỗ trợ và sự cho phép/bằng chứng phù hợp, hoặc quy trình account linking mà người dùng chứng minh quyền kiểm soát hai phía.
+However, application A cannot deduce on its own that two subject values belong to the same person merely by comparing strings. Linking requires an IdP-supported mechanism and appropriate consent/proof, or an account linking workflow where the user proves control over both sides.
 
-### 3.3. Sector identifier và client registration
+### 3.3. Sector identifier and client registration
 
-Pairwise subject có thể được tạo theo sector identifier được định nghĩa trong cấu hình OIDC. Việc thay đổi client ID, redirect URI, sector hoặc cấu hình IdP có thể làm subject thay đổi tùy cách nhà cung cấp triển khai. Khi chuyển ứng dụng/đăng ký client, phải kiểm tra tác động tới subject mapping và có kế hoạch migration được xác minh. Không tự ghép subject mới với tài khoản cũ chỉ dựa vào email giống nhau.
+Pairwise subjects may be generated based on a sector identifier defined in OIDC configuration. Changing a client ID, redirect URI, sector, or IdP configuration can alter the subject depending on provider implementation. When migrating applications/client registrations, inspect impacts on subject mapping and maintain a verified migration plan. Never merge a new subject with an old account solely based on matching email.
 
-### 3.4. Khi nào cần thêm provider connection ID?
+### 3.4. When is a provider connection ID also needed?
 
-Nếu cùng một issuer được cấu hình trong nhiều kết nối tin cậy khác nhau, chẳng hạn hai enterprise connection có chính sách tenant, client registration hoặc phạm vi quản trị độc lập, mô hình dữ liệu có thể cần thêm `federation_connection_id` để xác định đúng trust context. Trường này là ranh giới cấu hình do ứng dụng quản lý; nó không thay thế `iss + sub` và không được dùng để hợp thức hóa một issuer/token chưa xác minh.
+If the same issuer is configured across multiple distinct trust connections—such as two enterprise connections with independent tenant policies, client registrations, or administrative scopes—the data model may also require a `federation_connection_id` to identify the exact trust context. This field is an application-managed configuration boundary; it does not replace `iss + sub` and must never be used to validate an unverified issuer/token.
 
-## 4. Subject trong SAML
+## 4. Subject in SAML
 
-Trong SAML 2.0, danh tính chủ thể thường được biểu diễn qua `NameID` trong Subject của assertion. NameID có thể mang Format và NameQualifier/SPNameQualifier tùy profile và thỏa thuận giữa IdP với Service Provider (SP).
+In SAML 2.0, principal identity is typically represented via `NameID` inside the assertion's Subject. `NameID` may carry `Format` and `NameQualifier`/`SPNameQualifier` depending on the profile and agreement between IdP and Service Provider (SP).
 
-Một số dạng thường gặp:
+Common formats:
 
-| NameID format | Ý nghĩa điển hình | Lưu ý khi mapping |
+| NameID format | Typical meaning | Mapping notes |
 | --- | --- | --- |
-| `persistent` | Định danh ổn định, riêng theo quan hệ IdP–SP | Có thể dùng làm external subject nếu profile/thỏa thuận đảm bảo tính ổn định và không tái gán |
-| `transient` | Định danh tạm thời cho một phiên/luồng | Không dùng làm ID tài khoản lâu dài |
-| `emailAddress` | NameID mang dạng địa chỉ email | Email có thể đổi/cấp lại; không mặc định là khóa bền vững |
-| `unspecified` | Nhà phát hành không nêu format cụ thể | Phải dựa vào hợp đồng tích hợp và tài liệu IdP để xác định semantics |
+| `persistent` | Stable identifier specific to the IdP–SP relationship | Can serve as external subject if profile/agreement guarantees stability and no reassignment |
+| `transient` | Temporary identifier for a single session/flow | Do not use as a long-term account ID |
+| `emailAddress` | `NameID` formatted as an email address | Emails can change/be reassigned; do not assume a durable key |
+| `unspecified` | Issuer does not specify a concrete format | Must rely on integration contract and IdP docs to determine semantics |
 
-Khi ánh xạ SAML, không chỉ lấy chuỗi NameID. Cần xác minh assertion:
+When mapping SAML, do not merely grab the `NameID` string. Verify the assertion:
 
-- Chữ ký theo profile: assertion hoặc response được ký ở vị trí mà SP yêu cầu.
-- Issuer đúng IdP đã cấu hình.
-- Audience restriction dành cho SP.
-- Recipient, Destination và ACS endpoint phù hợp.
-- `InResponseTo` khớp AuthnRequest đang chờ trong SP-initiated flow.
-- Conditions, NotBefore, NotOnOrAfter và clock skew.
-- SubjectConfirmationData và phương thức xác nhận theo profile.
-- Assertion ID chưa được xử lý trước đó để chống replay.
+- Signature per profile: assertion or response signed in the position required by the SP.
+- Issuer matches the configured IdP.
+- Audience restriction targets the SP.
+- Recipient, Destination, and ACS endpoint match.
+- `InResponseTo` matches a pending `AuthnRequest` in SP-initiated flows.
+- Conditions, `NotBefore`, `NotOnOrAfter`, and clock skew.
+- `SubjectConfirmationData` and confirmation method per profile.
+- Assertion ID has not been processed previously to prevent replay.
 
-NameID chỉ có ý nghĩa trong ngữ cảnh issuer và thỏa thuận federation. Nếu IdP thay NameID format hoặc thay giá trị, cần migration có kiểm soát, không tự suy ra cùng một người từ email.
+`NameID` is meaningful only within the issuer context and federation agreement. If the IdP changes `NameID` format or values, controlled migration is required—never infer the same person from email.
 
-## 5. Quy trình subject mapping an toàn
+## 5. Secure subject mapping workflow
 
-Một luồng OIDC điển hình:
+A typical OIDC flow:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
-    participant RP as Ứng dụng / RP
+    participant RP as Application / RP
     participant IdP as OpenID Provider
     participant DB as Identity store
-    U->>B: Chọn đăng nhập SSO
-    B->>RP: Bắt đầu login
-    RP->>RP: Tạo state, nonce, PKCE và transaction
-    RP-->>B: Redirect tới IdP
+    U->>B: Select SSO login
+    B->>RP: Start login
+    RP->>RP: Generate state, nonce, PKCE, and transaction
+    RP-->>B: Redirect to IdP
     B->>IdP: Authorization request
-    IdP->>U: Xác thực theo chính sách
+    IdP->>U: Authenticate per policy
     IdP-->>B: Authorization code + state
     B->>RP: Callback
-    RP->>IdP: Đổi code bằng PKCE
+    RP->>IdP: Exchange code with PKCE
     IdP-->>RP: ID token
-    RP->>RP: Verify token và federation context
+    RP->>RP: Verify token and federation context
     RP->>DB: Lookup external identity (iss, sub)
-    DB-->>RP: Internal principal hoặc chưa có mapping
-    RP->>RP: Kiểm tra trạng thái, tenant và policy
-    RP-->>B: Tạo phiên ứng dụng hoặc yêu cầu linking/provisioning
+    DB-->>RP: Internal principal or unmapped
+    RP->>RP: Check status, tenant, and policy
+    RP-->>B: Create app session or require linking/provisioning
 ```
 
-### Các bước bắt buộc
+### Mandatory steps
 
-1. **Chọn đúng trust configuration:** xác định IdP/connection, issuer, client ID, tenant context và redirect URI từ cấu hình máy chủ.
-2. **Khởi tạo giao dịch:** tạo state ngẫu nhiên, nonce và PKCE verifier theo flow; lưu transaction có TTL, intent và browser/session binding phù hợp.
-3. **Xác minh kết quả:** kiểm tra code exchange, chữ ký ID token, `iss`, `aud`, `azp` khi áp dụng, `exp`, `iat`, `nonce` và các claim liên quan.
-4. **Lấy external key:** sử dụng issuer/subject từ token đã xác minh; không lấy subject/email từ query string hoặc form.
-5. **Tra mapping:** tìm external identity theo khóa và trust context chính xác.
-6. **Kiểm tra trạng thái:** principal còn active? mapping có revoked/blocked? tenant membership còn hiệu lực? có yêu cầu xác thực mới hoặc step-up không?
-7. **Xử lý chưa có mapping:** theo chính sách JIT provisioning, onboarding hoặc account linking; không tự gắn với tài khoản có email trùng.
-8. **Tạo phiên:** chỉ sau khi danh tính và chính sách cho phép; xoay session ID, đặt mức bảo đảm/độ mới đúng theo kết quả.
+1. **Select the right trust configuration:** determine IdP/connection, issuer, client ID, tenant context, and redirect URI from server configuration.
+2. **Initiate transaction:** generate random `state`, `nonce`, and PKCE verifier per flow; store the transaction with TTL, intent, and browser/session binding.
+3. **Verify result:** check code exchange, ID token signature, `iss`, `aud`, `azp` when applicable, `exp`, `iat`, `nonce`, and relevant claims.
+4. **Extract external key:** use issuer/subject from the verified token; never read subject/email from query strings or forms.
+5. **Look up mapping:** query external identity by exact key and trust context.
+6. **Check status:** is the principal active? Is the mapping revoked/blocked? Is tenant membership valid? Is fresh authentication or step-up required?
+7. **Handle unmapped identity:** follow JIT provisioning, onboarding, or account linking policies; never attach to an account solely due to matching email.
+8. **Create session:** only after identity and policy permit; rotate session ID and record assurance/freshness accurately from the result.
 
-Nếu dùng SAML, thay bước OIDC token bằng việc xác minh assertion/response đầy đủ trước khi lấy NameID và attributes. Không dùng một assertion chưa xác minh để tạo tài khoản hoặc cập nhật mapping.
+If using SAML, replace the OIDC token step with full assertion/response verification before extracting `NameID` and attributes. Never use an unverified assertion to create accounts or update mappings.
 
-## 6. Thiết kế bảng ánh xạ
+## 6. Designing the mapping table
 
-Một mô hình tối thiểu có thể tách internal user, external identity và tenant membership:
+A minimal model separates internal users, external identities, and tenant memberships:
 
 ```sql
 CREATE TABLE users (
@@ -209,128 +209,128 @@ CREATE TABLE tenant_memberships (
 );
 ```
 
-Đây là ví dụ cấu trúc; nếu một issuer có các namespace/connection độc lập, unique key cần phản ánh trust boundary đã được thiết kế, chẳng hạn thêm connection ID khi semantics của tích hợp yêu cầu. Không thêm tenant vào unique key một cách tùy tiện: điều đó có thể cho phép cùng một external subject được gắn với nhiều principal khác nhau mà không có chính sách linking rõ ràng.
+This is a structural example; if one issuer has independent namespaces/connections, the unique key must reflect the designed trust boundary, such as including connection ID when integration semantics require it. Never add `tenant` to the unique key arbitrarily: doing so could let the same external subject bind to multiple different principals without an explicit linking policy.
 
-### Nguyên tắc dữ liệu
+### Data principles
 
-- `users.id` do ứng dụng tạo và không đổi khi người dùng thay email hoặc IdP.
-- External identity giữ nguyên giá trị issuer/subject đã xác minh; không normalize subject bằng cách trim, lowercase hoặc biến đổi tùy tiện.
-- Issuer được so sánh theo metadata/cấu hình tin cậy và quy tắc giao thức; không tự thay slash, scheme hoặc host để “khớp gần đúng”.
-- Unique constraint ở database ngăn hai tiến trình đồng thời tạo cùng mapping.
-- Trạng thái mapping cần hỗ trợ active, revoked/blocked và audit lịch sử.
-- Không xóa dấu vết mapping ngay khi unlink/deprovision nếu cần ngăn tái liên kết trái phép hoặc phục vụ điều tra.
-- Giữ dữ liệu profile/attributes tách khỏi khóa danh tính để có thể cập nhật mà không thay mapping.
+- `users.id` is application-generated and remains unchanged if the user changes emails or IdPs.
+- External identity preserves exact verified issuer/subject values; do not normalize subjects by trimming, lowercasing, or arbitrary transformations.
+- Issuers are compared per trusted metadata/config and protocol rules; never alter slashes, schemes, or hosts for "approximate matching."
+- Database unique constraints prevent concurrent processes from creating duplicate mappings.
+- Mapping status must support `active`, `revoked`/`blocked`, and audit history.
+- Do not immediately purge mapping records upon unlink/deprovision if needed to block unauthorized re-linking or support investigations.
+- Keep profile/attribute data separate from the identity key so it can be updated without changing the mapping.
 
-## 7. Vì sao không mapping theo email?
+## 7. Why not map by email?
 
-Email là thuộc tính hồ sơ và có thể là kênh liên lạc, nhưng không phải định danh federation bền vững. Email có thể:
+Email is a profile attribute and potential communication channel, not a durable federation identifier. Emails can:
 
-- Thay đổi khi người dùng đổi tên hoặc chuyển công ty.
-- Bị thu hồi rồi cấp lại cho người khác.
-- Dùng alias hoặc nhiều địa chỉ cho cùng một hộp thư.
-- Bị IdP cung cấp chưa xác minh hoặc với semantics khác nhau.
-- Trùng giữa hai tenant/nhà cung cấp.
-- Không được gửi trong token/assertion hoặc có thể bị ẩn vì privacy policy.
+- Change when users change names or switch companies.
+- Be revoked and reassigned to another person.
+- Use aliases or multiple addresses for the same mailbox.
+- Be supplied unverified by an IdP or with different semantics.
+- Collide across two tenants/providers.
+- Be omitted from tokens/assertions or hidden due to privacy policies.
 
-Ngay cả claim OIDC `email_verified: true` cũng chỉ nói IdP xác nhận địa chỉ email theo chính sách của họ. Nó không tự chứng minh email đó là khóa định danh ổn định trong ứng dụng, cũng không chứng minh người đang đăng nhập có quyền nhận một tài khoản nội bộ đã tồn tại.
+Even the OIDC claim `email_verified: true` only states the IdP confirmed the email address under its own policy. It does not prove the email is a stable identifier in the application, nor does it prove the logging-in user has the right to claim an existing internal account.
 
-**Ví dụ chiếm tài khoản:** nhân viên Alice rời công ty, hộp thư `alice@company.test` được cấp lại cho Bob. Nếu ứng dụng tự tìm user theo email và gắn phiên SSO của Bob vào tài khoản Alice, Bob có thể nhận dữ liệu hoặc quyền cũ. Subject mapping theo issuer/subject đã xác minh, cùng quy trình quản lý nhân sự/deprovisioning, giúp tránh kiểu gắn nhầm này.
+**Account takeover example:** Employee Alice leaves the company, and the mailbox `alice@company.test` is reassigned to Bob. If the application automatically looks up users by email and attaches Bob's SSO login to Alice's account, Bob inherits Alice's old data and permissions. Subject mapping via verified issuer/subject, combined with HR/deprovisioning processes, prevents this misbinding.
 
-Email có thể được dùng để gợi ý cho người dùng rằng một tài khoản có thể đã tồn tại, nhưng liên kết phải yêu cầu chứng minh quyền kiểm soát tài khoản hiện tại và danh tính ngoài theo một luồng được bảo vệ.
+Email can be used to hint to a user that an account might already exist, but linking must require proving control of both the existing account and the external identity in a protected flow.
 
-## 8. Subject mapping, account linking và provisioning
+## 8. Subject mapping, account linking, and provisioning
 
-Ba hoạt động thường đi cùng nhau nhưng cần tách rõ:
+Three activities often go together yet must remain distinct:
 
-| Hoạt động | Câu hỏi được giải quyết | Ví dụ |
+| Activity | Question solved | Example |
 | --- | --- | --- |
-| **Subject mapping** | External subject đã xác minh tương ứng với principal nội bộ nào? | `(iss, sub) → user_id` |
-| **Account linking** | Người dùng có chủ đích liên kết một danh tính/credential khác vào tài khoản hiện có không? | Đang đăng nhập bằng mật khẩu, thêm SSO của công ty |
-| **Provisioning** | Tài khoản và membership được tạo/cập nhật/vô hiệu hóa theo nguồn quản trị nào? | SCIM tạo user, cập nhật department và disable khi nghỉ việc |
+| **Subject mapping** | Which internal principal corresponds to this verified external subject? | `(iss, sub) → user_id` |
+| **Account linking** | Did the user intentionally link another identity/credential to an existing account? | Logged in with password, adding corporate SSO |
+| **Provisioning** | By which administrative source are accounts and memberships created/updated/disabled? | SCIM creates user, updates department, and disables upon offboarding |
 
 ### 8.1. Just-in-time provisioning
 
-JIT provisioning tạo principal hoặc membership lần đầu người dùng đăng nhập SSO thành công. Trước khi tạo, cần xác minh issuer/subject, connection, tenant, điều kiện domain/organization, trạng thái nhân sự và các policy. Không tự tạo tài khoản từ mọi assertion hợp lệ nếu ứng dụng chỉ cho phép người thuộc tổ chức đã được phê duyệt.
+JIT provisioning creates a principal or membership the first time a user successfully logs in via SSO. Before creating, verify issuer/subject, connection, tenant, domain/organization conditions, HR status, and policies. Do not auto-create accounts from every valid assertion if the application admits only approved organization members.
 
 ### 8.2. SCIM provisioning
 
-SCIM thường dùng `id` do Service Provider cấp và `externalId` do client/IdP quản lý trong phạm vi tích hợp. `externalId` có thể hữu ích để đồng bộ đối tượng, nhưng không mặc định là OIDC subject hoặc khóa toàn cục. Cần ghi rõ namespace, nguồn sở hữu và cách xử lý khi externalId thay đổi/trùng.
+SCIM typically uses a Service Provider-assigned `id` and a client/IdP-managed `externalId` within the integration scope. `externalId` can help synchronize objects, but is not automatically an OIDC subject or global key. Document the namespace, owning source, and handling when `externalId` changes/collides.
 
-Provisioning có thể cập nhật trạng thái user/group/role, trong khi subject mapping dùng để xác định danh tính đăng nhập. Không để một lần đăng nhập tự động khôi phục tài khoản đã bị SCIM disable nếu nguồn quản trị vẫn đánh dấu người dùng không còn hoạt động.
+Provisioning can update user/group/role status, while subject mapping resolves login identity. Never let a login automatically reactivate an account disabled by SCIM if the authoritative source still marks the user inactive.
 
-### 8.3. Mapping claim sang quyền
+### 8.3. Mapping claims to permissions
 
-Claim `groups`, `roles` hoặc `department` chỉ được dùng để tính quyền nếu:
+Claims like `groups`, `roles`, or `department` may be used to compute permissions only if:
 
-- Claim đến từ issuer/connection được tin cậy và token/assertion đã xác minh.
-- Có allowlist claim và mapping rule được quản trị; không lấy role tùy ý từ dữ liệu người dùng.
-- Mapping có phạm vi tenant rõ ràng và không cấp quyền vượt quá quyền IdP được phép quản lý.
-- Thay đổi nhóm/quyền có thời gian hiệu lực, audit và cơ chế thu hồi.
-- API vẫn kiểm tra quyền tại server cho từng tài nguyên.
+- The claim originates from a trusted issuer/connection and verified token/assertion.
+- Claim allowlists and governed mapping rules exist; never take arbitrary roles from user data.
+- Mappings have explicit tenant scope and grant no permissions beyond what the IdP is authorized to manage.
+- Group/permission changes have validity bounds, auditing, and revocation mechanisms.
+- APIs still enforce server-side authorization for every resource.
 
-Không ánh xạ chuỗi `admin` trong một claim không rõ nguồn gốc thành quyền quản trị toàn hệ thống.
+Never map an `admin` string in an unsourced claim to system-wide administrative privileges.
 
-## 9. Xử lý collision, migration và thay đổi danh tính
+## 9. Handling collisions, migrations, and identity changes
 
-| Tình huống | Xử lý an toàn | Tránh làm |
+| Situation | Safe handling | What to avoid |
 | --- | --- | --- |
-| External subject đã map tới user A, người dùng hiện đăng nhập user B | Chặn linking; đưa vào quy trình giải quyết xung đột có xác minh | Chuyển mapping tự động |
-| Email thay đổi, subject không đổi | Cập nhật profile theo policy; giữ mapping | Tạo user mới vì email khác |
-| Subject thay đổi do IdP đổi client/sector | Migration được IdP xác nhận hoặc account linking có xác thực hai phía | Tự ghép theo email/tên |
-| Hai IdP cùng trả email giống nhau | Giữ hai external identity riêng cho tới khi có bằng chứng linking | Coi email giống nhau là cùng người |
-| User bị deprovision ở IdP | Disable membership/session theo policy; giữ audit và mapping tombstone | Xóa mapping rồi cho người khác chiếm lại |
-| User được tái tuyển dụng hoặc subject được cấp lại | Dùng quy trình reactivation có kiểm chứng và chính sách chống tái gán | Tự khôi phục quyền cũ chỉ vì subject/email trùng |
-| Hai request JIT tạo mapping cùng lúc | Unique constraint và transaction; một kết quả nhất quán | Chỉ kiểm tra tồn tại ở tầng ứng dụng |
-| Tenant thay IdP hoặc connection | Chuyển đổi có kế hoạch, đối chiếu mapping và quyền | Thay issuer/connection trong dữ liệu mà không audit |
+| External subject already mapped to user A, user is logged into user B | Block linking; route to verified conflict resolution workflow | Automatically transferring mapping |
+| Email changes, subject unchanged | Update profile per policy; keep mapping | Creating a new user because email differs |
+| Subject changes due to IdP client/sector change | IdP-confirmed migration or two-sided authenticated account linking | Auto-merging by email/name |
+| Two IdPs emit the same email | Keep two separate external identities until linking proof exists | Treating identical emails as the same person |
+| User deprovisioned at IdP | Disable membership/sessions per policy; retain audit and mapping tombstone | Deleting mapping and letting someone else claim it |
+| User rehired or subject reassigned | Verified reactivation workflow and anti-reassignment policy | Restoring old permissions solely from matching subject/email |
+| Concurrent JIT requests create same mapping | Unique constraint and transaction; one consistent outcome | Checking existence only at application layer |
+| Tenant changes IdP or connection | Planned transition, reconcile mappings and permissions | Altering issuer/connection in database without audit |
 
-### 9.1. Collision
+### 9.1. Collisions
 
-Collision xảy ra khi một external key đã gắn với principal khác hoặc dữ liệu từ hai nguồn xung đột. Hệ thống phải fail closed: không cấp phiên cho principal mới, không chuyển mapping và không gộp dữ liệu. Có thể trả thông báo chung cho người dùng, tạo sự kiện bảo mật và yêu cầu bộ phận hỗ trợ xác minh theo quy trình.
+A collision occurs when an external key is already bound to another principal or data from two sources conflicts. The system must fail closed: do not issue a session for the new principal, do not transfer the mapping, and do not merge data. Return a generic message to the user, emit a security event, and require support verification per procedure.
 
 ### 9.2. Migration
 
-Khi chuyển IdP hoặc thay OIDC client registration, hãy lập kế hoạch:
+When switching IdPs or changing OIDC client registrations, plan carefully:
 
-1. Xác định subject cũ và subject mới từ nguồn IdP đáng tin.
-2. Xác minh người dùng/tổ chức có quyền thực hiện chuyển đổi.
-3. Kiểm tra mapping hiện tại, xung đột và tenant membership.
-4. Tạo liên kết mới có audit, giữ lại lịch sử cần thiết.
-5. Thử nghiệm trên nhóm pilot; theo dõi đăng nhập và quyền sau migration.
-6. Thu hồi đường đăng nhập cũ khi chuyển đổi hoàn tất và chính sách cho phép.
+1. Identify old subjects and new subjects from a trustworthy IdP source.
+2. Verify the user/organization is authorized to perform the migration.
+3. Audit existing mappings, conflicts, and tenant memberships.
+4. Create new links with auditing, retaining necessary history.
+5. Test on a pilot group; monitor logins and permissions post-migration.
+6. Revoke old login paths once transition completes and policy allows.
 
-Không dùng email làm phép nối duy nhất cho migration hàng loạt nếu không có bằng chứng bổ sung và quy trình xử lý ngoại lệ.
+Never use email as the sole join key for bulk migrations without additional proof and exception handling.
 
-## 10. Deprovisioning và vòng đời mapping
+## 10. Deprovisioning and mapping lifecycle
 
-Khi nhân viên nghỉ việc, nguồn quản trị (IdP/HR/SCIM) có thể disable user hoặc xóa membership. Ứng dụng cần phân biệt:
+When an employee leaves, the authoritative source (IdP/HR/SCIM) may disable the user or remove membership. The application must distinguish:
 
-- **Disable external identity:** không chấp nhận đăng nhập mới từ external subject đó.
-- **Disable internal principal:** khóa tài khoản nội bộ theo quyết định quản trị.
-- **Remove tenant membership:** thu hồi quyền trong một tổ chức nhưng có thể vẫn cho phép user truy cập tenant khác.
-- **Revoke sessions/tokens:** ngăn tiếp tục dùng phiên và token đã cấp.
-- **Unlink identity:** xóa quan hệ đăng nhập theo yêu cầu được xác minh; không đồng nghĩa xóa user hay dữ liệu nghiệp vụ.
+- **Disable external identity:** stop accepting new logins from that external subject.
+- **Disable internal principal:** lock the internal account per administrative decision.
+- **Remove tenant membership:** revoke access in one organization while potentially still allowing access to another tenant.
+- **Revoke sessions/tokens:** stop continued use of issued sessions and tokens.
+- **Unlink identity:** remove a login association upon verified request; this does not mean deleting the user or business data.
 
-Deprovisioning phải có hiệu lực nhất quán trên các API và phiên hiện tại theo SLA. Một mapping còn tồn tại trong database không có nghĩa nó vẫn active; trạng thái và nguồn quản lý phải được kiểm tra.
+Deprovisioning must take effect consistently across APIs and active sessions within SLA. A mapping row existing in the database does not mean it is still active; status and authoritative state must be checked.
 
-Nên giữ tombstone/audit cho external subject đã bị vô hiệu hóa để ngăn việc một subject bị tái gán hoặc một request cũ vô tình tạo lại tài khoản. Thời gian lưu phải phù hợp chính sách dữ liệu và nghĩa vụ riêng tư.
+Retain a tombstone/audit record for disabled external subjects to prevent a reassigned subject or an old request from accidentally recreating the account. Retention duration must align with data policies and privacy obligations.
 
-## 11. Bảo mật claim và dữ liệu từ IdP
+## 11. Securing claims and IdP data
 
-Sau khi xác minh token/assertion, vẫn cần xử lý claim cẩn trọng:
+Even after verifying tokens/assertions, handle claims cautiously:
 
-- Không tin claim ngoài schema/hợp đồng được định nghĩa.
-- Kiểm tra kiểu dữ liệu, độ dài và encoding; không đưa claim thẳng vào HTML hoặc câu truy vấn.
-- Không coi email, display name hoặc group name là duy nhất nếu IdP không cam kết.
-- Không tự động cấp role đặc quyền từ claim do nhiều IdP khác nhau quản lý.
-- Xử lý claim thiếu/không nhất quán theo fail-closed cho quyết định nhạy cảm.
-- Không log toàn bộ assertion/ID token hoặc thông tin cá nhân nếu không cần.
-- Lưu nguồn và thời điểm cập nhật attribute nếu cần audit, nhưng tránh lưu dư thừa.
+- Do not trust claims outside the defined schema/contract.
+- Validate data types, lengths, and encoding; never inject claims directly into HTML or queries.
+- Do not treat email, display name, or group name as unique unless guaranteed by the IdP.
+- Do not automatically grant privileged roles from claims managed by multiple distinct IdPs.
+- Fail closed on missing/inconsistent claims for sensitive decisions.
+- Do not log full assertions/ID tokens or unnecessary personal information.
+- Record source and update timestamp of attributes if needed for auditing, while avoiding redundant storage.
 
-Với OIDC, xác minh ít nhất chữ ký, issuer, audience, thời hạn và nonce theo flow; kiểm tra `azp`, `auth_time`, `acr` khi có ý nghĩa. Với SAML, xác minh chữ ký, issuer, audience, recipient, destination, thời hạn, InResponseTo và chống replay assertion. Không thực hiện subject mapping trước khi kết quả xác thực được kiểm tra đầy đủ.
+With OIDC, verify at least signature, issuer, audience, expiration, and nonce per flow; verify `azp`, `auth_time`, and `acr` when meaningful. With SAML, verify signature, issuer, audience, recipient, destination, expiration, `InResponseTo`, and assertion replay protection. Never perform subject mapping before authentication results are fully validated.
 
-## 12. Pseudocode: resolve subject mapping
+## 12. Pseudocode: resolving subject mapping
 
-Ví dụ minh họa OIDC backend. Các hàm là trách nhiệm logic, không phải API của một thư viện cụ thể:
+Illustrative OIDC backend example. Functions represent logical responsibilities, not a specific library API:
 
 ```ts
 async function resolveFederatedLogin(idToken, transaction) {
@@ -367,87 +367,87 @@ async function resolveFederatedLogin(idToken, transaction) {
 }
 ```
 
-Phần `handleUnmappedIdentity` phải tuân theo policy JIT provisioning/onboarding/linking. Nó không được tìm user bằng email rồi tự gắn subject. Khi insert mapping, dùng transaction và unique constraint để xử lý hai request đồng thời; nếu collision, không cấp phiên theo mapping vừa thất bại.
+`handleUnmappedIdentity` must obey JIT provisioning/onboarding/linking policy. It must never search for a user by email and auto-attach the subject. When inserting a mapping, use a transaction and unique constraint to handle concurrent requests; upon collision, do not issue a session from the failed mapping.
 
-### Ví dụ xử lý identity chưa được ánh xạ
+### Example handling of an unmapped identity
 
 ```text
-IF issuer/subject đã có active mapping:
-    kiểm tra principal và membership -> tạo phiên
-ELSE IF mapping bị blocked/tombstoned:
-    từ chối và chuyển quy trình hỗ trợ
-ELSE IF tenant cho phép JIT provisioning:
-    xác minh tổ chức/claim allowlist -> tạo principal + mapping + membership
-ELSE IF user đang đăng nhập tài khoản nội bộ và chủ động link:
-    xác thực lại tài khoản đích + xác minh external identity -> tạo mapping
+IF issuer/subject already has an active mapping:
+    check principal and membership -> create session
+ELSE IF mapping is blocked/tombstoned:
+    reject and route to support workflow
+ELSE IF tenant allows JIT provisioning:
+    verify organization/claim allowlist -> create principal + mapping + membership
+ELSE IF user is logged into an internal account and explicitly linking:
+    reauthenticate target account + verify external identity -> create mapping
 ELSE:
-    yêu cầu onboarding/admin approval hoặc từ chối
+    require onboarding/admin approval or reject
 ```
 
-## 13. Tình huống thực tế: SaaS nhiều tenant dùng SSO
+## 13. Real-world scenario: multi-tenant SaaS using SSO
 
-Một SaaS quản lý dự án phục vụ hai công ty: Acme và Northwind. Cả hai dùng SSO. Một nhân viên có thể được mời vào nhiều tenant với vai trò khác nhau.
+A project management SaaS serves two companies: Acme and Northwind. Both use SSO. One employee can be invited into multiple tenants with different roles.
 
-### Mô hình phù hợp
+### Appropriate model
 
-- Mỗi IdP/connection được cấu hình với issuer, client ID, tenant, chính sách và claim mapping riêng.
-- Ứng dụng xác minh ID token của đúng connection đã khởi tạo.
-- Cặp issuer/subject đã xác minh ánh xạ tới một internal principal ổn định.
-- Membership của principal trong Acme và Northwind được lưu riêng; role được xác định theo tenant và policy.
-- Khi người dùng đăng nhập từ Acme, ứng dụng chọn tenant context đã được xác minh; không lấy tenant ID tùy ý từ query string.
+- Each IdP/connection is configured with its own issuer, client ID, tenant, policies, and claim mappings.
+- The application verifies the ID token against the exact connection initiated.
+- The verified issuer/subject pair maps to a stable internal principal.
+- Principal memberships in Acme and Northwind are stored separately; roles are determined per tenant and policy.
+- When a user logs in from Acme, the application uses the verified tenant context; never accept an arbitrary tenant ID from query strings.
 
-### Lỗi nguy hiểm
+### Dangerous mistakes
 
-1. Hai IdP cùng trả `alex@example.test`; ứng dụng ghép theo email và trộn tài khoản.
-2. Token của Acme được gửi tới callback/connection Northwind; ứng dụng chỉ kiểm tra chữ ký mà bỏ qua issuer/audience.
-3. Claim `groups=["admins"]` từ IdP của Acme được dùng làm quyền admin toàn hệ thống.
-4. Nhân viên bị disable trong Acme nhưng local session và refresh token vẫn hoạt động vô thời hạn.
-5. Subject mới sau migration bị ghép với user cũ chỉ vì display name/email giống nhau.
+1. Both IdPs return `alex@example.test`; the application merges by email and mixes accounts.
+2. An Acme token is sent to Northwind's callback/connection; the application verifies only the signature and skips issuer/audience.
+3. A `groups=["admins"]` claim from Acme's IdP is treated as system-wide admin permission.
+4. An employee is disabled in Acme, yet local sessions and refresh tokens keep working indefinitely.
+5. A new subject after migration is merged with an old user simply because display name/email match.
 
-### Cách xử lý
+### Remediation
 
-Xác minh trust context, mapping theo external subject, tenant membership độc lập, role allowlist theo connection, session/token revocation và quy trình migration có bằng chứng. Một người có thể là employee ở tenant này và guest ở tenant khác; quyền không được tự động lan giữa các tenant.
+Verify trust context, map by external subject, isolate tenant memberships, enforce per-connection role allowlists, revoke sessions/tokens, and run evidenced migrations. One person can be an employee in one tenant and a guest in another; privileges must never automatically bleed across tenants.
 
-## 14. Tiêu chí chấp nhận và kiểm thử
+## 14. Acceptance criteria and testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| OIDC ID token hợp lệ, đúng issuer/audience/nonce, subject đã map | Đăng nhập vào đúng internal principal |
-| Token có chữ ký hợp lệ nhưng issuer khác connection | Từ chối |
-| Token đúng issuer nhưng sai audience hoặc nonce | Từ chối |
-| Cùng `sub` nhưng issuer khác | Không coi là cùng external identity |
-| Email giống nhau nhưng subject khác | Không tự động liên kết hoặc gộp tài khoản |
-| Email thay đổi, issuer/subject không đổi | Mapping giữ nguyên; profile cập nhật theo policy |
-| Pairwise subject khác giữa hai client | Không tự suy ra cùng người; cần linking/migration có xác minh |
-| SAML transient NameID | Không dùng làm khóa tài khoản lâu dài |
-| SAML assertion sai audience, recipient, InResponseTo hoặc đã replay | Từ chối, không tạo mapping |
-| Hai request đồng thời tạo cùng mapping | Unique constraint đảm bảo chỉ có một mapping nhất quán |
-| External identity đã gắn với user A nhưng người dùng đang đăng nhập user B | Chặn link và xử lý collision |
-| Mapping bị tombstone/blocked | Không tự tạo lại hoặc cấp phiên |
-| User bị deprovision trong tenant A | Thu hồi membership/phiên theo policy; tenant B được đánh giá riêng |
-| Claim groups có giá trị ngoài allowlist | Không cấp role từ claim đó |
-| Tenant context do client sửa | Server dùng context đã xác minh; không truy cập tenant khác |
-| IdP migration tạo subject mới | Chỉ chuyển mapping sau quy trình xác minh và audit |
+| Valid OIDC ID token, exact issuer/audience/nonce, mapped subject | Sign into the exact internal principal |
+| Validly signed token, but issuer differs from connection | Reject |
+| Correct issuer, but wrong audience or nonce | Reject |
+| Same `sub`, different issuer | Do not treat as the same external identity |
+| Same email, different subject | Do not automatically link or merge accounts |
+| Email changes, issuer/subject unchanged | Mapping stays intact; profile updates per policy |
+| Different pairwise subjects across two clients | Do not infer same person; require verified linking/migration |
+| SAML transient `NameID` | Do not use as long-term account key |
+| SAML assertion with wrong audience, recipient, `InResponseTo`, or replayed | Reject, do not create mapping |
+| Two concurrent requests create same mapping | Unique constraint ensures one consistent mapping |
+| External identity linked to user A while logged into user B | Block link and handle collision |
+| Tombstoned/blocked mapping | Do not recreate or issue session |
+| User deprovisioned in tenant A | Revoke membership/sessions per policy; tenant B evaluated separately |
+| `groups` claim contains out-of-allowlist value | Do not grant role from that claim |
+| Client-altered tenant context | Server uses verified context; no cross-tenant access |
+| IdP migration generates new subject | Transfer mapping only after verified workflow and audit |
 
-### Chỉ số vận hành
+### Operational metrics
 
-Theo dõi số mapping mới, collision, linking thủ công, JIT provisioning thất bại, subject thay đổi sau migration, deprovisioning latency, phiên còn hiệu lực sau disable và tỷ lệ đăng nhập sai tenant. Không ghi toàn bộ token/assertion hoặc thông tin cá nhân không cần thiết trong log.
+Track new mappings, collisions, manual linking, failed JIT provisioning, post-migration subject changes, deprovisioning latency, sessions remaining active after disablement, and wrong-tenant login rates. Never write full tokens/assertions or unnecessary personal data to logs.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercise
 
-Một nền tảng SaaS nhận đăng nhập từ hai IdP doanh nghiệp. IdP A phát `sub=abc123` và email `sam@company.test`; IdP B cũng phát `sub=abc123` nhưng email `sam@partner.test`. Người dùng đã có tài khoản nội bộ tạo bằng mật khẩu và muốn thêm cả hai SSO. Sau đó công ty thay đổi OIDC client registration khiến pairwise subject của IdP A thay đổi.
+A SaaS platform accepts logins from two enterprise IdPs. IdP A emits `sub=abc123` and email `sam@company.test`; IdP B also emits `sub=abc123` but email `sam@partner.test`. The user already has a password-created local account and wants to add both SSOs. Later, the company changes its OIDC client registration, causing IdP A's pairwise subject to change.
 
-Hãy:
+Tasks:
 
-1. Xác định external identity key cho từng IdP và giải thích vì sao không dùng `sub` đơn lẻ.
-2. Thiết kế quy trình liên kết hai IdP vào một internal principal mà không dựa vào email trùng.
-3. Mô tả cách xử lý pairwise subject thay đổi sau migration.
-4. Phân biệt subject mapping với tenant membership và role mapping.
-5. Nêu cách deprovision user tại IdP A nhưng vẫn giữ quyền hợp lệ ở IdP B nếu chính sách cho phép.
-6. Viết test case cho issuer mix-up, collision, replay và JIT provisioning race condition.
+1. Determine the external identity key for each IdP and explain why bare `sub` must not be used.
+2. Design a workflow to link both IdPs to one internal principal without relying on matching emails.
+3. Describe how to handle the changed pairwise subject after migration.
+4. Distinguish subject mapping from tenant membership and role mapping.
+5. Explain how to deprovision the user at IdP A while preserving valid access at IdP B if policy allows.
+6. Write test cases for issuer mix-up, collision, replay, and JIT provisioning race conditions.
 
-**Gợi ý đánh giá:** câu trả lời tốt phải nêu rõ issuer/subject, trust connection, internal user ID, tenant membership và nguồn của claim. Phải giải thích được vì sao mapping sai có thể gây account takeover hoặc cross-tenant data exposure và cách fail closed khi có xung đột.
+**Evaluation guide:** A strong answer specifies issuer/subject, trust connection, internal user ID, tenant membership, and claim sources. It explains how faulty mapping can cause account takeover or cross-tenant data exposure and how to fail closed on conflicts.
 
 ---
 
-**Ghi nhớ:** subject mapping biến danh tính liên kết đã được xác minh thành principal nội bộ. Với OIDC, dùng **issuer + subject** trong đúng trust context; với SAML, hiểu format và phạm vi của NameID. Giữ internal user ID ổn định, tách profile/tenant membership/authorization, không tự ghép theo email, và quản lý collision, migration cùng deprovisioning bằng quy trình có audit.
+**Takeaway:** subject mapping turns a verified federated identity into an internal principal. For OIDC, use **issuer + subject** within the right trust context; for SAML, understand `NameID` format and scope. Keep internal user IDs stable, separate profiles/tenant memberships/authorization, never auto-merge by email, and govern collisions, migrations, and deprovisioning with audited workflows.

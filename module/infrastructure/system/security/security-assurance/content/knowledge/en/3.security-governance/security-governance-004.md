@@ -1,174 +1,174 @@
-# Chủ sở hữu rủi ro trong quản trị bảo mật và security assurance
+# Risk Owner in Security Governance and Security Assurance
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **chủ sở hữu rủi ro (risk owner)** chịu trách nhiệm về điều gì và vì sao vai trò này phải gắn với mục tiêu kinh doanh hoặc mục tiêu vận hành.
-2. Phân biệt chủ sở hữu rủi ro với người sở hữu tài sản, hệ thống, biện pháp kiểm soát, người thực hiện xử lý và bộ phận kiểm toán.
-3. Xác định người chịu trách nhiệm cho một rủi ro cụ thể, kể cả rủi ro liên phòng ban, rủi ro từ nhà cung cấp và rủi ro thay đổi theo thời gian.
-4. Lập hồ sơ rủi ro, lựa chọn cách xử lý, đánh giá rủi ro còn lại và tổ chức quyết định chấp nhận rủi ro đúng thẩm quyền.
-5. Thiết kế luồng bằng chứng để chứng minh quyết định quản trị có cơ sở, các **security controls** được thực hiện và phát hiện được theo dõi đến khi khắc phục.
+1. Explain what a **risk owner** is accountable for and why this role must align with business or operational objectives.
+2. Distinguish the risk owner from asset owners, system owners, control owners, remediation implementers, and audit functions.
+3. Identify the accountable owner for a specific risk, including cross-departmental risks, vendor risks, and risks evolving over time.
+4. Maintain risk records, select treatment options, evaluate residual risk, and orchestrate risk acceptance decisions with proper authority.
+5. Design an evidence flow demonstrating that governance decisions are well-founded, **security controls** are executed, and findings are tracked through remediation.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, quản trị bảo mật là phần nối giữa mục tiêu bảo vệ hệ thống và việc chứng minh các mục tiêu ấy được đáp ứng. Chủ sở hữu rủi ro phải bảo đảm rằng rủi ro có người chịu trách nhiệm, có quyết định xử lý rõ ràng, có bằng chứng kiểm tra và được xem xét lại trong suốt quá trình phát triển, triển khai và vận hành.
+Within the **SECURITY_SECURITY_ASSURANCE** module, security governance bridges the goals of protecting systems and proving those goals are met. The risk owner must ensure a risk has an accountable party, clear treatment decisions, verification evidence, and periodic review across development, deployment, and operations.
 
-## 1. Chủ sở hữu rủi ro là ai?
+## 1. Who is a risk owner?
 
-**Chủ sở hữu rủi ro** là cá nhân hoặc chức danh được tổ chức giao **trách nhiệm giải trình về một rủi ro** ảnh hưởng đến mục tiêu mà họ phụ trách. Người này chịu trách nhiệm bảo đảm rủi ro được hiểu, được đánh giá, có phương án xử lý phù hợp, được theo dõi và được báo cáo hoặc chuyển cấp khi vượt thẩm quyền.
+A **risk owner** is an individual or role assigned **accountability for a risk** affecting the objectives they oversee. This person is responsible for ensuring the risk is understood, assessed, given a suitable treatment plan, monitored, and reported or escalated when exceeding authority.
 
-Một rủi ro bảo mật có thể được mô tả dưới dạng:
+A security risk can be articulated using the form:
 
-> Do **[nguồn đe dọa hoặc điều kiện yếu]**, **[sự kiện có thể xảy ra]**, dẫn đến **[hệ quả đối với mục tiêu nghiệp vụ]**.
+> Due to **[threat source or weak condition]**, **[an event may occur]**, leading to **[consequences for a business objective]**.
 
-Ví dụ:
+Example:
 
-> Do cơ chế phê duyệt hoàn tiền không gắn với phiên bản dữ liệu đã được duyệt, người có quyền chỉnh sửa có thể thay người nhận sau khi phê duyệt, dẫn đến chuyển tiền sai và mất uy tín của dịch vụ thanh toán.
+> Because refund approval is not bound to the approved data version, a user with edit rights can change the recipient after approval, resulting in misdirected payouts and reputational damage to the payment service.
 
-Rủi ro này cần một chủ thể chịu trách nhiệm về **kết quả kinh doanh và vận hành của quy trình hoàn tiền**. Trưởng bộ phận thanh toán có thể là chủ sở hữu phù hợp nếu có trách nhiệm về quy trình, quyền ưu tiên ngân sách và quyền đưa vấn đề lên cấp có thẩm quyền. Nhóm bảo mật có thể phát hiện rủi ro, nhóm kỹ thuật có thể sửa lỗi, nhưng điều đó **không tự động** khiến họ trở thành chủ sở hữu rủi ro.
+This risk requires someone accountable for the **business and operational outcomes of the refund workflow**. The Head of Payments may be an appropriate owner if they own the process, hold budget prioritization authority, and can escalate issues to executive leadership. Security may discover the risk and engineering may fix the defect, yet that does **not automatically** make them the risk owner.
 
-### 1.1. “Sở hữu” không đồng nghĩa với tự làm mọi việc
+### 1.1. "Owning" does not mean doing everything yourself
 
-Chủ sở hữu rủi ro thường không trực tiếp triển khai MFA, sửa API, thiết lập SIEM hay chạy kiểm thử. Họ cần:
+Risk owners usually do not deploy MFA, patch APIs, configure a SIEM, or run tests directly. They must:
 
-- **Hiểu hệ quả:** Rủi ro đe dọa mục tiêu, tài sản, khách hàng, nghĩa vụ hoặc mức dịch vụ nào?
-- **Chịu trách nhiệm quyết định:** Ưu tiên xử lý, đề xuất nguồn lực, thời hạn và xác định người thực hiện.
-- **Nắm trạng thái thực tế:** Biện pháp đã được triển khai đến đâu, có hoạt động đúng và đủ hay chưa?
-- **Xem xét bằng chứng:** Có kết quả kiểm thử, đánh giá, vận hành và đối soát đáng tin cậy không?
-- **Quản lý rủi ro còn lại:** Sau khi áp dụng kiểm soát vẫn còn khả năng và tác động nào? Có nằm trong ngưỡng được phép hay cần chuyển cấp?
-- **Duy trì trách nhiệm:** Theo dõi đến khi rủi ro được xử lý, đóng hợp lệ hoặc chuyển giao chính thức cho người kế nhiệm.
+- **Understand consequences:** Which objectives, assets, customers, obligations, or service levels does the risk threaten?
+- **Hold decision accountability:** Prioritize treatment, propose resources and timelines, and designate implementers.
+- **Know actual posture:** How far have safeguards been implemented, and are they working accurately and sufficiently?
+- **Review evidence:** Are there credible testing, assessment, operational, and reconciliation results?
+- **Manage residual risk:** After controls are applied, what likelihood and impact remain? Are they within allowed thresholds or do they require escalation?
+- **Sustain accountability:** Track until the risk is treated, validly closed, or formally handed over to a successor.
 
-**Nguyên tắc:** Có thể giao việc thực hiện cho người khác nhưng không thể mặc nhiên chuyển trách nhiệm giải trình bằng cách tạo ticket hoặc thêm tên người khác vào bảng công việc.
+**Principle:** Execution tasks can be delegated to others, yet accountability cannot be implicitly transferred merely by creating a ticket or putting someone else's name on a task board.
 
-### 1.2. Các khái niệm liên quan
+### 1.2. Related concepts
 
-| Thuật ngữ | Ý nghĩa trong quản trị rủi ro |
+| Term | Meaning in risk governance |
 |---|---|
-| **Risk owner – Chủ sở hữu rủi ro** | Chịu trách nhiệm giải trình về việc quản lý một rủi ro ảnh hưởng đến mục tiêu được giao. |
-| **Risk source / threat – Nguồn rủi ro / mối đe dọa** | Điều kiện hoặc tác nhân có khả năng dẫn đến sự kiện gây hại. |
-| **Inherent risk – Rủi ro vốn có** | Mức rủi ro ước lượng trước khi xem xét hiệu quả của các biện pháp kiểm soát thuộc phạm vi đánh giá. |
-| **Residual risk – Rủi ro còn lại** | Mức rủi ro ước lượng sau khi xét đến các biện pháp kiểm soát đang hoạt động và hiệu quả được xác minh. |
-| **Risk appetite – Khẩu vị rủi ro** | Loại và mức rủi ro tổ chức sẵn sàng theo đuổi hoặc duy trì để đạt mục tiêu, do cấp quản trị phù hợp xác lập. |
-| **Risk tolerance – Ngưỡng chịu đựng rủi ro** | Mức dao động hoặc giới hạn cho phép đối với một rủi ro/chỉ số cụ thể trong phạm vi khẩu vị rủi ro. |
-| **Risk treatment – Xử lý rủi ro** | Lựa chọn và thực hiện hành động như tránh, giảm, chia sẻ/chuyển giao một phần hệ quả hoặc chấp nhận rủi ro. |
-| **Risk acceptance – Chấp nhận rủi ro** | Quyết định có thẩm quyền, có ghi nhận căn cứ, đồng ý giữ mức rủi ro còn lại xác định trong điều kiện và thời hạn cụ thể. |
+| **Risk owner** | Accountable for managing a risk affecting assigned objectives. |
+| **Risk source / threat** | Condition or actor capable of causing a harmful event. |
+| **Inherent risk** | Estimated risk level prior to considering the effectiveness of controls within assessment scope. |
+| **Residual risk** | Estimated risk level after accounting for active controls and their verified effectiveness. |
+| **Risk appetite** | Type and amount of risk an organization is willing to pursue or retain to meet objectives, set by appropriate governance. |
+| **Risk tolerance** | Allowable variation or limit for a specific risk/metric within risk appetite. |
+| **Risk treatment** | Selecting and executing actions such as avoiding, mitigating, partially sharing/transferring consequences, or accepting risk. |
+| **Risk acceptance** | An authorized decision, with recorded rationale, agreeing to retain a defined residual risk under specific conditions and timeframe. |
 
-Không nên lấy việc “đã triển khai kiểm soát” làm bằng chứng rằng rủi ro còn lại đã giảm. Mức rủi ro còn lại phải xét đến **phạm vi áp dụng và hiệu quả thực tế của kiểm soát**, kể cả điểm yếu chưa được xử lý.
+Do not treat "control implemented" as proof that residual risk has decreased. Residual risk must consider **coverage scope and actual control effectiveness**, including unaddressed weaknesses.
 
-## 2. Phân biệt các vai trò dễ nhầm lẫn
+## 2. Distinguishing easily confused roles
 
-Một hệ thống thường có nhiều người cùng tham gia quản trị rủi ro; cần xác định rõ ai chịu trách nhiệm cuối cùng và ai cung cấp chuyên môn hay thực hiện công việc.
+Multiple people typically participate in governing risk for a system; it is essential to clarify who holds ultimate accountability versus who provides specialist advice or executes tasks.
 
-| Vai trò | Trách nhiệm chính | Ví dụ trong dịch vụ hoàn tiền |
+| Role | Primary responsibility | Example in refund service |
 |---|---|---|
-| **Risk owner** | Đánh giá tác động đến mục tiêu, ưu tiên và theo dõi xử lý, chịu trách nhiệm giải trình về rủi ro còn lại và chuyển cấp đúng thẩm quyền | Trưởng bộ phận Thanh toán |
-| **Asset / information owner** | Xác định giá trị, phân loại, nhu cầu bảo vệ và quyền sử dụng thông tin/tài sản | Chủ sở hữu dữ liệu giao dịch |
-| **System / service owner** | Chịu trách nhiệm vận hành, vòng đời và yêu cầu đối với một hệ thống/dịch vụ | Người quản lý dịch vụ Payment API |
-| **Control owner** | Chịu trách nhiệm thiết kế, vận hành và cung cấp bằng chứng về một kiểm soát cụ thể | Trưởng nhóm nền tảng phụ trách phân quyền API |
-| **Action owner** | Thực hiện một hành động khắc phục cụ thể theo hạn đã giao | Lập trình viên sửa kiểm tra trạng thái phê duyệt |
-| **Security / Risk / Compliance** | Tư vấn phương pháp, hỗ trợ đánh giá, kiểm tra tuân thủ, giám sát và chất vấn độc lập theo chức năng | Nhóm security assurance đánh giá kết quả kiểm thử |
-| **Người có thẩm quyền chấp nhận rủi ro** | Phê duyệt giữ rủi ro còn lại theo phạm vi ủy quyền; có thể là risk owner hoặc cấp cao hơn | Giám đốc phụ trách khối nghiệp vụ nếu mức rủi ro vượt hạn mức của trưởng bộ phận |
-| **Internal audit / bộ phận bảo đảm độc lập** | Kiểm tra thiết kế và tính hiệu lực của quản trị/kiểm soát theo nhiệm vụ độc lập | Kiểm toán đánh giá dấu vết phê duyệt và bằng chứng xử lý |
+| **Risk owner** | Assesses impact on objectives, prioritizes and tracks treatment, accountable for residual risk and proper escalation | Head of Payments |
+| **Asset / information owner** | Determines value, classification, protection needs, and usage rights of information/assets | Transaction data owner |
+| **System / service owner** | Accountable for operations, lifecycle, and requirements of a system/service | Payment API service manager |
+| **Control owner** | Accountable for designing, operating, and supplying evidence for a specific safeguard | Platform team lead overseeing API authorization |
+| **Action owner** | Executes a specific remediation task by an assigned due date | Developer fixing approval-state validation |
+| **Security / Risk / Compliance** | Advises on methodology, supports assessments, checks compliance, monitors, and independently challenges | Security assurance team evaluating test results |
+| **Risk acceptance authority** | Approves retaining residual risk within delegated scope; may be the risk owner or a higher tier | Business unit director if risk exceeds department head limits |
+| **Internal audit / independent assurance** | Evaluates governance/control design and effectiveness per independent mandate | Audit reviewing approval trails and remediation evidence |
 
-Một người có thể kiêm nhiều vai trò khi quy mô tổ chức nhỏ, nhưng phải xem xét **xung đột lợi ích**. Chẳng hạn, nếu cùng một người thiết kế kiểm soát, tự đánh giá kiểm soát và tự phê duyệt ngoại lệ, kết luận assurance sẽ yếu vì thiếu sự chất vấn độc lập. Không nên gọi kiểm toán viên là “chủ sở hữu” của rủi ro họ đang kiểm toán.
+One person may hold multiple roles in a smaller organization, yet **conflicts of interest** must be evaluated. For example, if the same individual designs a control, self-assesses it, and approves their own exceptions, assurance conclusions will be weak due to lack of independent challenge. Auditors should never be labeled the "owner" of risks they audit.
 
-### 2.1. Phân biệt trách nhiệm giải trình và quyền phê duyệt
+### 2.1. Distinguishing accountability and approval authority
 
-**Accountability** (trách nhiệm giải trình) nghĩa là một chủ thể phải trả lời được: “Rủi ro này có được quản lý và chuyển cấp thích hợp không?”. **Authority** (thẩm quyền) nghĩa là chủ thể có quyền quyết định đến mức nào.
+**Accountability** means an actor must answer: "Is this risk being properly managed and escalated?" **Authority** defines how far that actor is empowered to decide.
 
-Risk owner có thể **chịu trách nhiệm theo dõi rủi ro cao** nhưng **không có thẩm quyền chấp nhận rủi ro cao đó**. Khi vượt giới hạn được ủy quyền, họ cần lập hồ sơ, đề xuất phương án và gửi đến cấp phê duyệt phù hợp; không tự cho phép kéo dài ngoại lệ.
+A risk owner may be **accountable for tracking a high risk** yet **lack authority to accept that high risk**. When exceeding delegated limits, they must compile a briefing, propose options, and submit it to the proper approval tier—never self-authorizing indefinite extensions.
 
-Ví dụ minh họa về phân quyền nội bộ (tổ chức phải tự quy định theo mức rủi ro và pháp lý của mình):
+Illustrative example of internal delegation (each organization must define its own rules per risk level and legal obligations):
 
-| Mức rủi ro còn lại | Vai trò đề xuất | Người có thể chấp nhận |
+| Residual risk level | Suggested role | Who may accept |
 |---|---|---|
-| Thấp, trong ngưỡng đã được ban hành | Risk owner | Risk owner theo ủy quyền |
-| Trung bình, có ảnh hưởng đến nhiều nhóm | Risk owner và bộ phận bảo mật cùng đánh giá | Người quản lý khối nghiệp vụ được ủy quyền |
-| Cao, vượt khẩu vị hoặc có tác động nghiêm trọng | Risk owner chuẩn bị hồ sơ và chuyển cấp | Hội đồng rủi ro/lãnh đạo có thẩm quyền theo chính sách; có thể yêu cầu giảm rủi ro thay vì chấp nhận |
-| Liên quan yêu cầu pháp luật hoặc nghĩa vụ bắt buộc không được phép miễn trừ | Risk owner phối hợp pháp chế/compliance | Không thể hợp thức hóa việc vi phạm chỉ bằng một quyết định chấp nhận nội bộ |
+| Low, within published thresholds | Risk owner | Risk owner under delegation |
+| Medium, impacting multiple teams | Risk owner and security jointly assess | Authorized business unit manager |
+| High, exceeding appetite or severe impact | Risk owner prepares package and escalates | Risk committee / authorized executive per policy; may require mitigation instead of acceptance |
+| Involving legal mandates or non-waivable obligations | Risk owner coordinates with legal/compliance | Violation cannot be legitimized solely via internal acceptance |
 
-Đây là **ví dụ về cơ chế quản trị**, không phải khung thẩm quyền bắt buộc áp dụng cho mọi doanh nghiệp.
+This is an **example governance mechanism**, not a mandatory authority framework applicable to all enterprises.
 
-## 3. Chọn đúng người sở hữu rủi ro
+## 3. Selecting the right risk owner
 
-### 3.1. Bắt đầu từ mục tiêu chịu tác động
+### 3.1. Start from the affected objective
 
-Để chọn risk owner, đặt các câu hỏi theo thứ tự:
+To select a risk owner, ask these questions in order:
 
-1. **Điều gì bị đe dọa?** Ví dụ: tính chính xác của thanh toán, bảo mật hồ sơ khách hàng, tính sẵn sàng của dịch vụ.
-2. **Mục tiêu nào chịu hậu quả?** Doanh thu, trải nghiệm khách hàng, nghĩa vụ hợp đồng, an toàn người dùng, mức dịch vụ, nghĩa vụ pháp lý.
-3. **Ai chịu trách nhiệm về mục tiêu đó?** Xác định chức danh quản lý quy trình/đơn vị nghiệp vụ, không suy từ người phát hiện lỗ hổng.
-4. **Người ấy có thể huy động nguồn lực và ra quyết định trong hạn mức không?** Nếu không, cấp quản trị cần ủy quyền hoặc bổ nhiệm người phù hợp.
-5. **Ai cần phối hợp?** Asset owner, service owner, control owner, nhà cung cấp, security, pháp chế và người phê duyệt ngoại lệ.
+1. **What is threatened?** E.g., payment accuracy, customer record confidentiality, service availability.
+2. **Which objective suffers the consequence?** Revenue, customer experience, contractual obligations, user safety, service levels, legal compliance.
+3. **Who is accountable for that objective?** Identify the manager of the business process or unit, not the person who happened to discover the flaw.
+4. **Can that person mobilize resources and decide within limits?** If not, governance must delegate authority or appoint a suitable owner.
+5. **Who must collaborate?** Asset owner, service owner, control owner, vendors, security, legal, and exception approvers.
 
-Một risk owner phù hợp thường có đủ bốn điều kiện: **chịu tác động trực tiếp từ kết quả**, **hiểu quy trình và hậu quả**, **có khả năng điều phối hành động**, và **có kênh chuyển cấp rõ ràng**. Không nên gán rủi ro cho cá nhân chỉ vì họ lập báo cáo, là người tạo ticket đầu tiên hoặc đang trực ca.
+A suitable risk owner typically meets four conditions: **directly impacted by the outcome**, **understands the process and consequences**, **can coordinate action**, and **has a clear escalation channel**. Never assign a risk to an individual merely because they wrote the report, opened the initial ticket, or happened to be on call.
 
-### 3.2. Rủi ro liên phòng ban và bên thứ ba
+### 3.2. Cross-departmental and third-party risks
 
-**Rủi ro liên phòng ban:** Giả sử một sự cố có thể đồng thời ảnh hưởng thanh toán, vận hành hạ tầng và chăm sóc khách hàng. Các nhóm có thể đồng sở hữu **nhiều hành động**, nhưng một mục rủi ro nên có **một đầu mối chịu trách nhiệm giải trình rõ ràng**. Nếu tác động thuộc nhiều mục tiêu độc lập, tổ chức có thể lập các mục rủi ro liên kết, mỗi mục có một chủ sở hữu và một cấp điều phối chung.
+**Cross-departmental risks:** Suppose an outage simultaneously affects payments, infrastructure operations, and customer support. Teams can co-own **multiple actions**, yet a single risk item should have **one clear accountable focal point**. If impacts span distinct independent objectives, the organization may create linked risk entries, each with one owner and shared executive coordination.
 
-**Rủi ro nhà cung cấp:** Việc thuê dịch vụ cloud, cổng thanh toán hay đơn vị vận hành **không tự chuyển toàn bộ trách nhiệm với khách hàng và mục tiêu kinh doanh** sang nhà cung cấp. Chủ sở hữu rủi ro nội bộ cần theo dõi hợp đồng, báo cáo bảo đảm, SLA, quyền kiểm tra, sự cố, kiểm soát bù trừ và kế hoạch thoát dịch vụ. Nhà cung cấp có thể là control owner của phần họ vận hành, trong khi doanh nghiệp vẫn có risk owner nội bộ.
+**Vendor risks:** Using cloud services, payment gateways, or managed operators **does not automatically transfer full accountability to customers and business objectives** onto the vendor. An internal risk owner must monitor contracts, assurance reports, SLAs, audit rights, incidents, compensating controls, and exit plans. A vendor may serve as control owner for the parts they operate, while the enterprise retains an internal risk owner.
 
-**Rủi ro trong dự án:** Product owner hoặc project manager không mặc nhiên là risk owner dài hạn. Khi dịch vụ bàn giao sang vận hành, phải xác định ai kế nhiệm và chuyển kèm hồ sơ rủi ro, ngoại lệ, bằng chứng kiểm thử và thời hạn đánh giá lại.
+**Project-phase risks:** A product owner or project manager is not automatically the long-term risk owner. When a service transitions to operations, designate the successor and hand over risk records, exceptions, test evidence, and reassessment dates.
 
-**Khi chưa xác định được chủ sở hữu:** Rủi ro phải được chuyển tới người quản lý chịu trách nhiệm điều phối danh mục hoặc cấp bảo trợ có quyền phân công. Không để rủi ro tồn tại với tên “TBD”, “Security team” hoặc tên một nhóm quá rộng mà thiếu người chịu trách nhiệm cụ thể quá thời hạn quy định.
+**When no owner is yet identified:** Route the risk to the portfolio manager or sponsor empowered to assign ownership. Never leave risks sitting with "TBD," "Security team," or an overly broad group name lacking a named individual past the defined SLA.
 
-### 3.3. Ví dụ RACI cho một rủi ro
+### 3.3. Example RACI for a risk
 
-RACI giúp tránh nhập nhằng khi nhiều nhóm cùng tham gia: **R** = thực hiện (Responsible), **A** = chịu trách nhiệm cuối cùng cho hoạt động (Accountable), **C** = được tham vấn (Consulted), **I** = được thông báo (Informed).
+RACI clarifies involvement when multiple teams participate: **R** = Responsible (executes), **A** = Accountable (ultimately answerable for the activity), **C** = Consulted, **I** = Informed.
 
-| Hoạt động | Risk owner nghiệp vụ | Control owner kỹ thuật | Security / GRC | Cấp phê duyệt ngoại lệ |
+| Activity | Business risk owner | Technical control owner | Security / GRC | Exception approval tier |
 |---|---|---|---|---|
-| Xác định tác động và mức ưu tiên nghiệp vụ | **A/R** | C | C | I |
-| Đánh giá nguyên nhân kỹ thuật, khả năng khai thác | A | R | R | I |
-| Lựa chọn kế hoạch giảm rủi ro và nguồn lực | **A/R** | R | C | I |
-| Triển khai biện pháp kiểm soát | A | **R** | C | I |
-| Kiểm tra hiệu quả và cung cấp bằng chứng | A | R | **R** | I |
-| Ra quyết định chấp nhận rủi ro vượt ủy quyền | R (đề xuất) | C | C | **A** |
-| Theo dõi hạn, chuyển cấp và tái đánh giá | **A/R** | R | C | I |
+| Determine business impact and priority | **A/R** | C | C | I |
+| Assess technical root cause and exploitability | A | R | R | I |
+| Select mitigation plan and resources | **A/R** | R | C | I |
+| Implement controls | A | **R** | C | I |
+| Verify effectiveness and supply evidence | A | R | **R** | I |
+| Decide to accept risk above delegation | R (proposes) | C | C | **A** |
+| Track deadlines, escalate, and reassess | **A/R** | R | C | I |
 
-Ma trận trên là một **mẫu minh họa** và cần tinh chỉnh theo quy trình nội bộ. Trong từng hoạt động nên xác định một chủ thể **A** thực sự có quyền; không có nghĩa mọi hoạt động đều phải để risk owner làm A nếu tổ chức phân tách trách nhiệm kiểm thử độc lập hoặc phê duyệt.
+This matrix is an **illustrative template** requiring adaptation to internal procedures. Each activity should identify one **A** actor with real authority; it does not mean the risk owner must hold A for every task when the organization separates independent verification or approvals.
 
-## 4. Hồ sơ rủi ro: nguồn thông tin để ra quyết định có bằng chứng
+## 4. Risk records: the basis for evidence-backed decisions
 
-Chủ sở hữu rủi ro cần một hồ sơ đủ rõ để người khác có thể hiểu được **rủi ro là gì, hiện ở mức nào, ai đang làm gì, và căn cứ nào hỗ trợ nhận định**.
+A risk owner needs records clear enough for others to understand **what the risk is, its current level, who is doing what, and what basis supports the assessment**.
 
-### 4.1. Thông tin tối thiểu cần quản lý
+### 4.1. Minimum information to manage
 
-| Nhóm thông tin | Nội dung cần ghi nhận |
+| Information group | Details to record |
 |---|---|
-| Định danh và phạm vi | Risk ID duy nhất, tên rủi ro, hệ thống/quy trình/tài sản, mục tiêu chịu ảnh hưởng |
-| Mô tả và nguyên nhân | Tác nhân/điều kiện, sự kiện rủi ro, hệ quả; giả định và phụ thuộc quan trọng |
-| Phân vai | Risk owner theo chức danh và người đang đảm nhiệm, nhóm tham gia, control owner, người phê duyệt nếu khác |
-| Đánh giá | Khả năng xảy ra, tác động, phương pháp đánh giá, rủi ro vốn có, rủi ro còn lại, độ tin cậy và ngày đánh giá |
-| Kiểm soát | Kiểm soát đang có, phạm vi, tình trạng vận hành, điểm yếu và bằng chứng hiệu lực |
-| Kế hoạch xử lý | Phương án, action owner, mốc hoàn thành, nguồn lực, phụ thuộc, điều kiện thành công |
-| Quyết định | Phê duyệt/chấp nhận/chuyển cấp, người có thẩm quyền, điều kiện, thời hạn hiệu lực |
-| Bằng chứng | Link đến threat model, yêu cầu, test, audit, log, monitoring, báo cáo nhà cung cấp, ticket |
-| Vòng đời | Trạng thái mở/đang xử lý/chờ xác minh/chấp nhận có thời hạn/đóng; lần xem xét cuối và lần xem xét tiếp theo |
+| Identity and scope | Unique Risk ID, risk title, system/process/asset, affected objectives |
+| Description and causes | Threat actors/conditions, risk event, consequences; key assumptions and dependencies |
+| Role assignment | Risk owner role and current incumbent, participating teams, control owner, approver if distinct |
+| Assessment | Likelihood, impact, assessment methodology, inherent risk, residual risk, confidence level, and assessment date |
+| Controls | Existing controls, scope, operational status, weaknesses, and effectiveness evidence |
+| Treatment plan | Option, action owner, target milestones, resources, dependencies, success criteria |
+| Decisions | Approval/acceptance/escalation, authorized decision maker, conditions, validity period |
+| Evidence | Links to threat models, requirements, tests, audits, logs, monitoring, vendor reports, tickets |
+| Lifecycle | Open/in-progress/pending verification/time-bound acceptance/closed status; last and next review dates |
 
-**Mô tả rủi ro tốt:** “Do kiểm tra quyền ở API hoàn tiền chỉ dựa vào vai trò mà không kiểm tra người thụ hưởng của lệnh đã duyệt, nhân viên có quyền sửa hồ sơ có thể thay đích nhận tiền, gây chi trả sai.”
+**Good risk description:** "Because authorization checks in the refund API rely solely on role without verifying the beneficiary of the approved order, staff with edit access can alter the payout destination, causing misdirected payments."
 
-**Mô tả chưa đủ:** “API nguy hiểm”, “Thiếu security”, “Cần thêm phân quyền”. Các mô tả này chưa cho thấy *tình huống gây hại, mục tiêu chịu tác động và lý do cần xử lý*.
+**Insufficient description:** "Risky API," "Lacks security," "Needs more authorization." These fail to state *the harmful scenario, impacted objective, and rationale for remediation*.
 
-### 4.2. Một hồ sơ minh họa
+### 4.2. An illustrative record
 
 ```json
 {
   "riskId": "RSK-PAY-017",
-  "title": "Thay người nhận tiền sau khi hoàn tiền đã được duyệt",
-  "businessObjective": "Chi đúng người thụ hưởng đã phê duyệt",
+  "title": "Altering payout recipient after refund approval",
+  "businessObjective": "Disburse funds only to the approved beneficiary",
   "affectedService": "Refund Service",
-  "riskOwnerRole": "Truong bo phan Thanh toan",
-  "controlOwnerRole": "Truong nhom Payment Platform",
-  "riskStatement": "Du lieu nguoi thu huong co the bi sua sau khi duyet, dan den chuyen tien sai",
+  "riskOwnerRole": "Head of Payments",
+  "controlOwnerRole": "Payment Platform Team Lead",
+  "riskStatement": "Beneficiary data can be modified post-approval, causing misdirected payouts",
   "inherentRating": "HIGH",
   "currentControls": [
-    "Phan quyen cap API",
-    "Ghi nhat ky phe duyet"
+    "API-level authorization",
+    "Approval audit logging"
   ],
   "controlGaps": [
-    "Chua khoa phien ban noi dung da duyet",
-    "Chua tai xac minh nguoi nhan truoc khi chi"
+    "Approved payload version is not locked",
+    "Beneficiary is not re-verified prior to disbursement"
   ],
   "residualRating": "HIGH",
   "treatment": "MITIGATE",
@@ -184,243 +184,243 @@ Chủ sở hữu rủi ro cần một hồ sơ đủ rõ để người khác c�
 }
 ```
 
-Các giá trị là **dữ liệu giả lập để học**, không biểu thị hồ sơ của hệ thống có thật. Ví dụ dùng tên vai trò để dễ nhận biết; hệ thống quản lý thực tế cần ánh xạ đến **người đảm nhiệm cụ thể**, người thay thế và lịch sử thay đổi chủ sở hữu.
+These values are **synthetic learning data**, not a real system record. The example uses role names for clarity; real management systems must map to **specific named individuals**, backups, and ownership change history.
 
-### 4.3. Đánh giá mức rủi ro với độ tin cậy phù hợp
+### 4.3. Rating risk with appropriate confidence
 
-Có thể sử dụng thang định tính **Thấp / Trung bình / Cao** hoặc thang nhiều mức hơn, miễn tổ chức quy định rõ tiêu chí. Ví dụ, tác động “Cao” có thể liên quan đến chuyển tiền sai, mất dữ liệu quan trọng hoặc ngừng dịch vụ vượt ngưỡng chấp nhận. Xác suất nên xét **khả năng khai thác, mức phơi bày, lịch sử sự cố và hiệu quả kiểm soát**, không chỉ dựa vào cảm giác.
+Qualitative scales such as **Low / Medium / High** or multi-tier scales can be used, provided the organization defines clear criteria. For example, "High" impact may relate to misdirected funds, loss of critical data, or outages exceeding tolerance. Likelihood should consider **exploitability, exposure, incident history, and control effectiveness**, rather than intuition alone.
 
-Ví dụ cho RSK-PAY-017:
+Example for RSK-PAY-017:
 
-- **Trước khi xem xét kiểm soát:** Khả năng xảy ra cao, tác động cao → mức rủi ro vốn có cao.
-- **Hiện tại:** Có xác thực và log nhưng thiếu ràng buộc phê duyệt với nội dung cuối cùng → mức rủi ro còn lại vẫn cao.
-- **Sau khi khắc phục và xác minh:** Nếu kiểm thử chứng minh mọi thay đổi người nhận đều buộc duyệt lại, kiểm soát quyền đang hoạt động và đối soát phát hiện sai lệch, risk owner có thể **đề xuất** đánh giá lại khả năng xảy ra. Tác động tiềm tàng của một lần sai sót không nhất thiết giảm theo.
+- **Before considering controls:** High likelihood, high impact → high inherent risk.
+- **Current state:** Authentication and logging exist, yet binding between approval and final executed payload is missing → residual risk remains high.
+- **After remediation and verification:** If tests prove any recipient change invalidates approval, authorization checks work, and reconciliation detects mismatches, the risk owner can **propose** lowering the likelihood rating. Potential impact of a single error does not necessarily drop alongside it.
 
-Điểm số trong ma trận chỉ giúp **ưu tiên và giao tiếp nhất quán**; không phải một phép đo chính xác tuyệt đối. Cần ghi nhận giả định, bất định và việc thiếu bằng chứng, đặc biệt với rủi ro có tác động nghiêm trọng nhưng ít dữ liệu lịch sử.
+Matrix scores only aid **consistent prioritization and communication**; they are not exact physical measurements. Document assumptions, uncertainties, and missing evidence—especially for high-impact risks with limited historical data.
 
-## 5. Quy trình quyết định và xử lý rủi ro
+## 5. Risk decision and treatment workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận diện mục tiêu và rủi ro"] --> B["Bổ nhiệm risk owner<br/>và lập hồ sơ"]
-    B --> C["Đánh giá vốn có, kiểm soát hiện tại,<br/>rủi ro còn lại"]
-    C --> D{"Có trong khẩu vị<br/>và phạm vi thẩm quyền?"}
-    D -- "Không" --> E["Đề xuất giảm/tránh/chia sẻ<br/>hoặc chuyển cấp quyết định"]
-    D -- "Có" --> F["Quyết định xử lý<br/>và phê duyệt theo chính sách"]
+    A["Identify objectives and risks"] --> B["Appoint risk owner<br/>and create record"]
+    B --> C["Assess inherent risk, current controls,<br/>and residual risk"]
+    C --> D{"Within risk appetite<br/>and delegated authority?"}
+    D -- "No" --> E["Propose mitigate/avoid/share<br/>or escalate decision"]
+    D -- "Yes" --> F["Decide treatment<br/>and approve per policy"]
     E --> F
-    F --> G["Triển khai hành động,<br/>kiểm thử và lưu bằng chứng"]
-    G --> H["Đánh giá hiệu quả và<br/>rủi ro còn lại"]
-    H --> I{"Đạt điều kiện<br/>xử lý?"}
-    I -- "Chưa" --> E
-    I -- "Đạt" --> J["Giám sát, tái đánh giá<br/>và báo cáo"]
+    F --> G["Execute actions,<br/>test, and store evidence"]
+    G --> H["Evaluate effectiveness and<br/>residual risk"]
+    H --> I{"Meets treatment<br/>criteria?"}
+    I -- "Not yet" --> E
+    I -- "Yes" --> J["Monitor, reassess,<br/>and report"]
     J --> C
 ```
 
-### 5.1. Bốn nhóm phương án xử lý
+### 5.1. Four categories of treatment options
 
-| Phương án | Khi nào phù hợp | Điều risk owner phải làm |
+| Option | When appropriate | What the risk owner must do |
 |---|---|---|
-| **Tránh (avoid)** | Dừng hoặc thay đổi hoạt động tạo rủi ro khi hệ quả không thể chấp nhận | Đánh giá hệ quả kinh doanh, đề nghị thay đổi phạm vi hoặc ngừng tính năng |
-| **Giảm (mitigate/reduce)** | Có thể giảm khả năng xảy ra hoặc tác động bằng kiểm soát | Giao hành động, cấp nguồn lực, đặt hạn, kiểm tra hiệu quả và đánh giá lại |
-| **Chia sẻ/chuyển giao một phần (share/transfer)** | Có cơ chế hợp đồng, bảo hiểm hoặc đối tác gánh một phần tổn thất/hoạt động | Kiểm tra giới hạn hợp đồng, rủi ro phụ thuộc và trách nhiệm vẫn còn của tổ chức |
-| **Chấp nhận (accept/retain)** | Rủi ro còn lại nằm trong phạm vi được cấp quyền hoặc có phê duyệt ngoại lệ hợp lệ | Lưu căn cứ, người phê duyệt, điều kiện, thời hạn và tín hiệu cần xem xét lại |
+| **Avoid** | Stop or change the risk-creating activity when consequences are unacceptable | Assess business impact; propose scope reduction or feature suspension |
+| **Mitigate / Reduce** | Likelihood or impact can be lowered via controls | Assign actions, secure resources, set deadlines, verify effectiveness, and reassess |
+| **Share / Partially transfer** | Contractual, insurance, or partner mechanisms absorb part of the loss/operation | Examine contractual limits, dependency risks, and retained organizational accountability |
+| **Accept / Retain** | Residual risk falls within delegated authority or holds valid exception approval | Document rationale, approver, conditions, duration, and triggers requiring review |
 
-Việc **không sửa một điểm yếu vì thiếu ngân sách** không tự động tương đương với một quyết định chấp nhận rủi ro hợp lệ. Nếu không đủ nguồn lực, risk owner phải nêu rõ hệ quả, phương án tạm thời và chuyển cấp quyết định.
+**Leaving a weakness unfixed due to budget constraints** does not automatically constitute a valid risk acceptance decision. Without sufficient resources, the risk owner must articulate consequences, interim mitigations, and escalate the decision.
 
-### 5.2. Chấp nhận rủi ro cần căn cứ gì?
+### 5.2. What grounds does risk acceptance require?
 
-Một yêu cầu chấp nhận rủi ro nên trả lời:
+A risk acceptance request should answer:
 
-1. **Phạm vi chính xác:** Hệ thống, môi trường, dữ liệu, tính năng và thời gian áp dụng; không dùng ngoại lệ mơ hồ cho toàn tổ chức.
-2. **Hậu quả dự kiến:** Tác động tới khách hàng, nghiệp vụ, tuân thủ và các rủi ro liên kết.
-3. **Đánh giá rủi ro còn lại:** Giả định, kiểm soát đang hoạt động, hạn chế của bằng chứng và người thẩm định.
-4. **Lựa chọn thay thế:** Vì sao không tránh hoặc giảm thêm ngay? Các phương án nào đã cân nhắc?
-5. **Điều kiện an toàn tạm thời:** Giám sát tăng cường, hạn mức nghiệp vụ, yêu cầu duyệt tay, giảm phạm vi truy cập, phương án dừng/khôi phục.
-6. **Người quyết định và thẩm quyền:** Ai ký, theo quy chế nào, có vượt khẩu vị rủi ro hoặc ràng buộc pháp lý không?
-7. **Ngày hết hạn và điều kiện tái mở:** Thay đổi kiến trúc, sự cố, lỗ hổng mới, chỉ báo vượt ngưỡng hoặc hết hiệu lực ngoại lệ.
+1. **Exact scope:** Systems, environments, data, features, and applicable duration; avoid vague organization-wide waivers.
+2. **Expected consequences:** Impact on customers, operations, compliance, and linked risks.
+3. **Residual risk assessment:** Assumptions, active controls, evidence limitations, and reviewer.
+4. **Alternatives considered:** Why not avoid or further mitigate right now? Which alternatives were weighed?
+5. **Interim safety conditions:** Enhanced monitoring, transaction limits, manual approval gates, narrowed access, kill-switch/recovery plans.
+6. **Decision maker and authority:** Who signs, under which policy, and does it breach risk appetite or legal constraints?
+7. **Expiration date and reopening triggers:** Architecture changes, incidents, new vulnerabilities, breached thresholds, or waiver expiry.
 
-**Minh họa:** Tổ chức cần chạy thử tính năng hoàn tiền với giới hạn tối đa **200.000 VND mỗi giao dịch** trước khi hoàn tất kiểm soát tự động đối soát. Risk owner đề xuất chỉ cho phép nhóm thử nghiệm nội bộ, duyệt thủ công hai cấp, cảnh báo theo ngày và tắt tính năng nếu xuất hiện một giao dịch lệch. Người có thẩm quyền có thể cho phép ngoại lệ **đến ngày cụ thể** nếu đánh giá phù hợp chính sách. Sau thời hạn đó, ngoại lệ **không tự gia hạn** và không thay thế yêu cầu khắc phục.
+**Illustration:** An organization needs to pilot a refund feature capped at **200,000 VND per transaction** before automated reconciliation controls finish. The risk owner proposes limiting access to an internal test group, dual manual approvals, daily alerting, and disabling the feature if even one mismatched transaction appears. An authorized executive may allow a **time-bounded exception** if aligned with policy. Beyond that deadline, the exception **does not auto-renew** and does not replace remediation requirements.
 
-### 5.3. Rủi ro còn lại và quyết định đóng hồ sơ
+### 5.3. Residual risk and closure decisions
 
-Chỉ nên kết luận “rủi ro đã giảm xuống mức X” khi có bằng chứng rằng kiểm soát tương ứng **đã được triển khai trên đúng phiên bản/môi trường**, **phủ đúng đối tượng cần bảo vệ** và **vận hành hiệu quả**. Cần phân biệt:
+Conclude "risk reduced to level X" only when evidence confirms corresponding controls are **deployed on the right version/environment**, **cover the intended target objects**, and **operate effectively**. Distinguish:
 
-- **Action completed:** Lập trình viên báo đã sửa code.
-- **Control implemented:** Bản sửa đã được tích hợp và triển khai đúng phạm vi.
-- **Control effective:** Kiểm thử hoặc quan sát vận hành cho thấy kiểm soát thực sự ngăn chặn/phát hiện trường hợp đe dọa đã định nghĩa.
-- **Risk reassessed:** Risk owner cập nhật mức rủi ro còn lại dựa trên bằng chứng, được rà soát theo cơ chế áp dụng.
-- **Risk closed/retired:** Rủi ro không còn áp dụng hoặc đã xử lý đủ điều kiện đóng theo chính sách; nếu vẫn còn rủi ro được chấp nhận, cần trạng thái và lịch giám sát phù hợp.
+- **Action completed:** Developer reports code has been fixed.
+- **Control implemented:** Fix is integrated and deployed across the right scope.
+- **Control effective:** Testing or operational observation shows the control actually prevents/detects the defined threat case.
+- **Risk reassessed:** Risk owner updates residual risk based on evidence, reviewed per governing mechanism.
+- **Risk closed/retired:** Risk no longer applies or meets closure criteria per policy; if accepted risk remains, maintain appropriate status and monitoring cadence.
 
-Đóng ticket kỹ thuật không đồng nghĩa đóng rủi ro; tự đánh dấu “đã giải quyết” khi chưa kiểm chứng có thể làm mất dấu vết quản trị.
+Closing an engineering ticket does not equal closing a risk; self-marking "resolved" without verification destroys governance traceability.
 
-## 6. Risk owner trong chương trình security assurance
+## 6. Risk owner in the security assurance program
 
-Security assurance cần chứng minh **mục tiêu bảo mật được chuyển thành yêu cầu, kiểm soát, kiểm thử, audit và khắc phục phát hiện**. Chủ sở hữu rủi ro không nhất thiết tự tạo bằng chứng, nhưng phải bảo đảm có đường truy vết từ vấn đề nghiệp vụ đến kết luận.
+Security assurance must prove **security objectives translate into requirements, controls, tests, audits, and finding remediation**. The risk owner does not necessarily produce the evidence directly, yet must ensure traceability from the business problem to the conclusion.
 
-### 6.1. Truy vết từ rủi ro đến bằng chứng
+### 6.1. Traceability from risk to evidence
 
-| Bước | Điều cần khẳng định | Loại bằng chứng phù hợp | Vai trò đóng góp |
+| Step | What must be asserted | Suitable evidence types | Contributing roles |
 |---|---|---|---|
-| Mục tiêu | Hoàn tiền được chi đúng người đã duyệt | Mô tả quy trình, yêu cầu nghiệp vụ, bất biến phê duyệt | Business/risk owner |
-| Rủi ro | Người nhận có thể bị sửa sau duyệt | Threat model, sơ đồ luồng dữ liệu, báo cáo đánh giá rủi ro | Security + service owner |
-| Yêu cầu bảo mật | Mọi thay đổi sau duyệt phải được phê duyệt lại | Yêu cầu có mã định danh, tiêu chí chấp nhận | Risk owner + phân tích nghiệp vụ |
-| Kiểm soát | Server đối chiếu phiên bản nội dung được duyệt và quyền người thực thi | Thiết kế API, chính sách phân quyền, cấu hình triển khai | Control owner |
-| Xác minh | Không thể chi theo nội dung bị sửa hoặc xử lý trùng | Kết quả integration/security test, kiểm thử đồng thời/replay | QA + security assurance |
-| Vận hành | Bất thường bị phát hiện và xử lý trong thời hạn quy định | Dashboard, log truy vết, cảnh báo, báo cáo đối soát | Operations + control owner |
-| Khắc phục | Phát hiện sai được sửa và tái kiểm chứng | Ticket, nguyên nhân gốc, commit, bản triển khai, retest | Action owner + kiểm định |
-| Kết luận | Rủi ro còn lại được đánh giá đúng và có quyết định hợp lệ | Hồ sơ risk register, biên bản quyết định, liên kết bằng chứng | **Risk owner** + cấp có thẩm quyền |
+| Objective | Refunds pay only the approved recipient | Process description, business requirements, approval invariants | Business/risk owner |
+| Risk | Recipient can be altered post-approval | Threat model, data flow diagram, risk assessment report | Security + service owner |
+| Security requirement | Any post-approval change invalidates and requires re-approval | Requirement with ID, acceptance criteria | Risk owner + business analyst |
+| Control | Server validates approved payload version and executor permissions | API design, authorization policy, deployment config | Control owner |
+| Verification | Cannot disburse altered payload or duplicate execution | Integration/security test results, concurrency/replay tests | QA + security assurance |
+| Operations | Anomalies are detected and handled within SLA | Dashboards, audit logs, alerts, reconciliation reports | Operations + control owner |
+| Remediation | Defects are fixed and re-verified | Tickets, root cause, commits, deployment build, re-test | Action owner + verifier |
+| Conclusion | Residual risk is accurately assessed with a valid decision | Risk register entry, decision record, evidence links | **Risk owner** + authorized approver |
 
-Ví dụ một **assurance argument** đơn giản:
+Example of a simple **assurance argument**:
 
-- **Claim:** Trong phạm vi cổng hoàn tiền, người có quyền sửa hồ sơ không thể làm lệnh đã duyệt chuyển tiền sang người nhận khác mà không được duyệt lại.
-- **Argument:** Server khóa phiên bản nội dung phê duyệt, kiểm tra lại ở thời điểm thực thi và có nhật ký độc lập.
-- **Evidence:** Test thay đổi người nhận sau phê duyệt, test vượt quyền, review quy tắc chuyển trạng thái, kết quả triển khai của phiên bản đang chạy và báo cáo đối soát.
-- **Limitation:** Nếu một đường tích hợp cũ chưa chạy bộ kiểm thử tương ứng, kết luận trên **chưa bao phủ** đường đó; risk owner phải ghi nhận và xử lý khoảng trống.
+- **Claim:** Within the refund portal scope, a staff member with edit permissions cannot redirect an approved order to a different beneficiary without re-approval.
+- **Argument:** The server locks the approved payload version, re-checks it at execution time, and maintains immutable logs.
+- **Evidence:** Tests modifying recipient post-approval, privilege-escalation tests, state-transition rule review, deployment verification of the live version, and reconciliation reports.
+- **Limitation:** If a legacy integration path has not run the corresponding test suite, the claim **does not yet cover** that path; the risk owner must log and address the gap.
 
-Bằng chứng cần có mã yêu cầu/kiểm soát, phiên bản, phạm vi môi trường, thời điểm, người chịu trách nhiệm và kết quả. Một thông báo chung “All tests passed” hoặc một ảnh chụp dashboard không rõ hệ thống/phiên bản không đủ cơ sở kết luận cho toàn bộ rủi ro.
+Evidence must capture requirement/control ID, version, environment scope, timestamp, accountable party, and results. A generic "All tests passed" message or an unlabeled dashboard screenshot without system/version context cannot support a risk-wide conclusion.
 
-### 6.2. Trách nhiệm trong các đợt audit
+### 6.2. Responsibilities during audits
 
-Khi được audit, risk owner cần có khả năng:
+When audited, a risk owner must be able to:
 
-- Giải thích vì sao rủi ro liên quan mục tiêu đơn vị và được ưu tiên ở mức hiện tại.
-- Chỉ ra kiểm soát nào đang giảm rủi ro, người sở hữu kiểm soát, giới hạn áp dụng và bằng chứng hiệu quả.
-- Giải thích những phát hiện chưa khắc phục, nguồn lực, mốc xử lý, ngoại lệ và người có thẩm quyền quyết định.
-- Cung cấp lịch sử thay đổi mức rủi ro, chủ sở hữu, quyết định xử lý và bằng chứng tái kiểm chứng.
-- Phối hợp điều tra phát hiện mới, nhưng vẫn để bên đánh giá độc lập **thử thách kết luận** khi cần.
+- Explain why the risk relates to unit objectives and why it carries its current priority.
+- Point out which controls mitigate the risk, their control owners, applicability limits, and effectiveness evidence.
+- Explain open findings, resources, remediation milestones, exceptions, and authorized decision makers.
+- Supply historical changes in risk rating, ownership, treatment decisions, and re-verification evidence.
+- Cooperate in investigating new findings while allowing independent assessors to **challenge conclusions** as needed.
 
-Không nên để chính người có trách nhiệm đóng rủi ro tự ý chỉnh sửa báo cáo audit hoặc loại bỏ phát hiện không thuận lợi. Hệ thống chứng cứ cần có phân quyền, lịch sử phiên bản và retention phù hợp.
+The person accountable for closing a risk should not unilaterally alter audit reports or suppress unfavorable findings. Evidence repositories require access controls, version history, and proper retention.
 
-## 7. Vòng quản trị liên tục: ai làm gì và khi nào?
+## 7. Continuous governance cycle: who does what and when?
 
-Một chương trình hiệu quả kết hợp đánh giá **theo lịch** với đánh giá lại **do sự kiện kích hoạt**.
+An effective program combines **scheduled** reviews with **event-driven** reassessments.
 
-### 7.1. Nhịp hoạt động gợi ý
+### 7.1. Recommended operating cadence
 
-| Thời điểm | Việc cần thực hiện | Đầu ra có thể kiểm chứng |
+| Moment | Tasks to perform | Verifiable outputs |
 |---|---|---|
-| Khi thiết kế tính năng hoặc bắt đầu dự án | Nhận diện tài sản/mục tiêu, đánh giá rủi ro sơ bộ, bổ nhiệm chủ sở hữu | Risk register, bản phân vai, yêu cầu bảo mật |
-| Khi chốt kiến trúc hoặc trước triển khai | Rà soát thay đổi ranh giới tin cậy, kiểm soát, tiêu chí kiểm thử | Threat model, thiết kế kiểm soát, test plan |
-| Trước khi phát hành | Đánh giá rủi ro còn lại, phát hiện còn mở, thẩm quyền ngoại lệ | Bản kiểm chứng, quyết định phát hành/ngoại lệ có điều kiện |
-| Trong vận hành | Xem KRI, sai lệch, sự cố, hiệu quả kiểm soát, hạn hành động | Dashboard, log, ticket, biên bản xem xét |
-| Khi có thay đổi lớn hoặc sự cố | Đánh giá lại tác động/xác suất, cập nhật người chịu trách nhiệm và kế hoạch | Bản cập nhật risk register, thay đổi kiểm soát |
-| Theo chu kỳ được quy định | Soát chất lượng hồ sơ, bằng chứng, quyền chấp nhận, ngoại lệ sắp hết hạn | Báo cáo quản trị, danh sách quyết định cần gia hạn/chấm dứt |
+| Feature design or project kickoff | Identify assets/objectives, initial risk assessment, appoint owner | Risk register, role assignment, security requirements |
+| Architecture freeze or pre-deployment | Review trust boundary shifts, controls, verification criteria | Threat model, control design, test plan |
+| Pre-release | Evaluate residual risk, open findings, exception authority | Verification record, release / conditional exception decision |
+| In production operations | Review KRIs, drift, incidents, control efficacy, action deadlines | Dashboards, logs, tickets, review minutes |
+| Major change or incident | Reassess impact/likelihood, update owners and plans | Updated risk register, control updates |
+| Defined periodic cycle | Audit record quality, evidence, acceptance authority, expiring exceptions | Governance report, list of decisions to renew/terminate |
 
-Nhịp xem xét có thể khác nhau theo mức độ rủi ro. Rủi ro trọng yếu cần xem xét nhanh hơn rủi ro thấp. Tần suất cụ thể phải do tổ chức quy định theo nghiệp vụ và quy định áp dụng.
+Review cadence can vary by risk severity. Critical risks require faster review than low risks. Specific frequencies must be defined by the organization based on business operations and applicable rules.
 
-### 7.2. Sự kiện kích hoạt tái đánh giá
+### 7.2. Reassessment triggers
 
-Chủ sở hữu rủi ro cần xem xét lại khi xảy ra một trong các điều kiện sau:
+The risk owner must revisit the risk whenever any of the following occur:
 
-- Có lỗ hổng nghiêm trọng, khai thác thực tế hoặc sự cố ảnh hưởng đến tài sản liên quan.
-- Thay đổi mã, kiến trúc, mô hình quyền, cấu hình, nhà cung cấp hoặc nơi lưu dữ liệu.
-- Số lượng người dùng, giao dịch, độ nhạy dữ liệu hoặc phạm vi kinh doanh tăng đáng kể.
-- Kiểm thử phát hiện biện pháp kiểm soát không còn hiệu lực hoặc không bao phủ hệ thống mới.
-- Chỉ số vận hành vượt ngưỡng, đối soát xuất hiện sai lệch hoặc cảnh báo mất log.
-- Ngoại lệ sắp hết hạn, hành động khắc phục trễ mốc hoặc người sở hữu chuyển vị trí.
-- Có yêu cầu pháp lý, hợp đồng hoặc chính sách quản trị mới ảnh hưởng quyết định trước đó.
+- A critical vulnerability, active exploit, or incident impacts related assets.
+- Changes in code, architecture, permission models, configurations, vendors, or data storage locations.
+- Significant growth in user count, transactions, data sensitivity, or business scope.
+- Tests reveal a control has lost effectiveness or fails to cover new systems.
+- Operational metrics breach thresholds, reconciliations show discrepancies, or log-loss alerts trigger.
+- Exceptions approach expiration, remediation tasks slip, or the owner changes roles.
+- New legal, contractual, or governance policy requirements affect prior decisions.
 
-### 7.3. Các chỉ số dùng cho giám sát và báo cáo
+### 7.3. Metrics for monitoring and reporting
 
-| Chỉ số | Cách diễn giải / hành động của risk owner |
+| Metric | Risk owner's interpretation / action |
 |---|---|
-| **Tỷ lệ rủi ro có chủ sở hữu hợp lệ** | Rủi ro thiếu người chịu trách nhiệm phải được phân công/chuyển cấp |
-| **Rủi ro cao quá hạn xử lý** | Yêu cầu giải trình nguyên nhân, hỗ trợ nguồn lực và quyết định lại |
-| **Ngoại lệ sắp hết hạn hoặc đã quá hạn** | Đánh giá lại trước ngày hết hạn; không để gia hạn ngầm |
-| **Tỷ lệ kiểm soát trọng yếu có bằng chứng kiểm thử trên bản đang chạy** | Phát hiện khoảng trống giữa thiết kế và thực tế triển khai |
-| **Phát hiện audit chưa tái kiểm chứng sau sửa** | Không coi sửa code là khắc phục hoàn tất khi chưa retest |
-| **Số lần lệch đối soát, giao dịch trùng, chuyển trạng thái sai** | Chỉ báo gần với mục tiêu toàn vẹn của quy trình thanh toán |
-| **Thời gian phát hiện và xử lý bất thường** | Đánh giá khả năng phát hiện, phản ứng và giảm tác động |
+| **Percentage of risks with a valid owner** | Ownerless risks must be assigned or escalated |
+| **Overdue high risks** | Demand root-cause explanation, support resources, and re-decide |
+| **Expiring or overdue exceptions** | Reassess prior to expiration; never allow silent renewals |
+| **Percentage of critical controls with test evidence on live builds** | Uncover gaps between design and deployed reality |
+| **Audit findings unverified post-fix** | Never treat merged code as complete remediation without re-testing |
+| **Reconciliation mismatches, duplicate transactions, invalid state transitions** | Leading indicators close to payment integrity objectives |
+| **Time to detect and handle anomalies** | Assess detection, response, and impact-reduction capability |
 
-Chỉ số phải đi kèm **ngữ cảnh và mức độ bao phủ**. Số cảnh báo giảm có thể là dấu hiệu tốt hoặc là hệ thống giám sát bị lỗi. Số rủi ro “đã đóng” tăng không chứng minh chương trình tiến bộ nếu hồ sơ bị đóng thiếu bằng chứng.
+Metrics must carry **context and coverage scope**. Dropping alert counts might be good news or indicate a broken monitoring pipeline. Rising counts of "closed" risks do not prove program progress if records were closed without evidence.
 
-## 8. Tình huống thực hành: xử lý rủi ro hoàn tiền sai người
+## 8. Practical scenario: handling misdirected-refund risk
 
-Một doanh nghiệp vận hành API hoàn tiền. Trong đợt đánh giá, nhóm security phát hiện nhân viên hỗ trợ có thể đổi trường `beneficiaryAccount` sau khi quản lý đã duyệt lệnh hoàn tiền. Dịch vụ chạy trên cloud của nhà cung cấp; đội Payment Platform chịu trách nhiệm API, đội kế toán thực hiện đối soát và trưởng bộ phận Thanh toán chịu trách nhiệm số tiền chi trả.
+An enterprise runs a refund API. During assessment, security discovers support staff can modify the `beneficiaryAccount` field after a manager approves the refund order. The service runs on a cloud provider; the Payment Platform team owns the API, Accounting handles reconciliation, and the Head of Payments is accountable for payout accuracy.
 
-### Bước 1 — Chỉ định chủ sở hữu phù hợp
+### Step 1 — Designate the right owner
 
-Risk owner nên là **người quản lý chịu trách nhiệm về tính đúng đắn của hoạt động hoàn tiền** và có quyền điều phối thay đổi trong quy trình. Tùy sơ đồ tổ chức, đó có thể là trưởng bộ phận Thanh toán hoặc chức danh được giao trách nhiệm tương đương.
+The risk owner should be the **manager accountable for refund accuracy** with authority to coordinate process changes. Depending on the org chart, this may be the Head of Payments or an equivalently mandated role.
 
-Nhóm security là bên phát hiện và đánh giá. Payment Platform là control owner các kiểm tra API. Kế toán chịu trách nhiệm đối soát. Cloud provider vận hành phần hạ tầng đã cam kết; doanh nghiệp **vẫn phải có risk owner nội bộ** cho rủi ro hoàn tiền sai.
+Security is the discoverer and assessor. Payment Platform is the control owner for API checks. Accounting handles reconciliation. The cloud provider operates committed infrastructure; the enterprise **still requires an internal risk owner** for misdirected-refund risk.
 
-### Bước 2 — Xác định mức rủi ro và mục tiêu
+### Step 2 — Define risk level and objective
 
-- **Mục tiêu:** Chỉ hoàn tiền đúng người nhận, số tiền và nội dung đã được duyệt.
-- **Điều kiện yếu:** Quyết định phê duyệt không ràng buộc với phiên bản dữ liệu được thực thi.
-- **Sự kiện có thể xảy ra:** Người có quyền chỉnh sửa đổi đích nhận tiền sau duyệt.
-- **Hệ quả:** Chi sai, tổn thất tài chính, khiếu nại khách hàng, công tác đối soát và điều tra.
-- **Đánh giá hiện tại:** Rủi ro còn lại cao trong tình huống minh họa vì kiểm soát phân quyền hiện tại chưa ngăn sửa sau duyệt.
+- **Objective:** Disburse refunds solely to the approved recipient, amount, and details.
+- **Weak condition:** Approval decisions are not bound to the executed payload version.
+- **Possible event:** Authorized staff alters payout destination post-approval.
+- **Consequences:** Misdirected payouts, financial loss, customer complaints, reconciliation and investigation overhead.
+- **Current assessment:** High residual risk in this illustrative scenario because current role-based checks fail to block post-approval modification.
 
-Risk owner không được giảm mức rủi ro chỉ nhờ lời hứa “sprint sau sẽ sửa”; chỉ có thể ghi nhận **kế hoạch giảm rủi ro dự kiến** và tiếp tục quản lý mức rủi ro hiện tại.
+The risk owner cannot lower the risk rating based merely on a promise to "fix it next sprint"; they may only log a **planned mitigation** and continue managing current risk.
 
-### Bước 3 — Giao hành động và tiêu chí đạt
+### Step 3 — Assign actions and pass criteria
 
-| Hành động | Người thực hiện | Bằng chứng cần có |
+| Action | Implementer | Required evidence |
 |---|---|---|
-| Ràng buộc quyết định phê duyệt với bản dữ liệu hoàn tiền đã xem | Payment Platform | Thiết kế, commit, review, test sửa trường sau duyệt |
-| Kiểm tra lại quyền và phiên bản trước khi thực thi | Payment Platform | Integration test, kết quả đồng thời/replay |
-| Thêm đối soát người nhận thực tế với người nhận đã duyệt | Kế toán + platform | Báo cáo đối soát, thử nghiệm sai lệch mẫu |
-| Bổ sung log độc lập về thay đổi và phê duyệt | Platform/Operations | Mẫu log, cấu hình quyền và retention, kết quả thử xóa/sửa |
-| Đánh giá lại rủi ro sau triển khai | **Risk owner**, có tư vấn security | Bản ghi risk register, bằng chứng review và quyết định còn lại |
+| Bind approval decision to the reviewed refund payload version | Payment Platform | Design, commit, review, tests modifying fields post-approval |
+| Re-verify permissions and version prior to execution | Payment Platform | Integration tests, concurrency/replay results |
+| Add reconciliation between actual payee and approved payee | Accounting + platform | Reconciliation reports, sample mismatch tests |
+| Add immutable logging for changes and approvals | Platform/Operations | Log samples, permission/retention configs, tamper/deletion tests |
+| Reassess risk post-deployment | **Risk owner**, advised by security | Risk register update, review evidence, residual decision |
 
-### Bước 4 — Quyết định nếu chưa sửa kịp trước ngày ra mắt
+### Step 4 — Decide if not fixed before launch
 
-Risk owner cần trình rõ các lựa chọn: **lùi ra mắt**, **giảm phạm vi**, **tạm vô hiệu hóa hoàn tiền tự động**, hoặc **xin chấp nhận rủi ro có thời hạn với kiểm soát bù trừ**, nếu chính sách cho phép. Ví dụ chỉ xử lý hoàn tiền bằng quy trình duyệt thủ công hai người với hạn mức thấp và đối soát hằng ngày. Không thể xem việc trưởng bộ phận tự nói “đồng ý ra mắt” là quyết định hợp lệ nếu mức rủi ro vượt phạm vi thẩm quyền.
+The risk owner must present clear options: **delay launch**, **reduce scope**, **temporarily disable automated refunds**, or **request a time-bound risk acceptance with compensating controls**, if policy permits. For example, processing refunds solely via two-person manual approval with low caps and daily reconciliation. A department head casually saying "okay to ship" is invalid if risk exceeds delegated authority.
 
-### Bước 5 — Tái kiểm chứng và cập nhật hồ sơ
+### Step 5 — Re-verify and update records
 
-Sau triển khai, nhóm kiểm thử xác minh rằng sửa người nhận làm vô hiệu phê duyệt, API từ chối thực thi khi phiên bản đã đổi và hệ thống xử lý yêu cầu lặp đúng quy tắc. Risk owner đọc bằng chứng, đánh giá phần rủi ro còn lại, cập nhật trạng thái và lịch theo dõi. Nếu vẫn còn luồng xử lý batch cũ chưa được kiểm thử, cần giữ rủi ro tương ứng mở hoặc tạo mục liên kết phù hợp; không kết luận kiểm soát đã bao phủ toàn bộ dịch vụ.
+Post-deployment, testers verify that editing the recipient invalidates approval, the API rejects execution upon version mismatch, and duplicate requests follow idempotency rules. The risk owner reviews evidence, assesses residual risk, updates status, and sets follow-up cadence. If a legacy batch path remains untested, keep the corresponding risk open or create a linked entry; do not claim coverage across the entire service.
 
-## 9. Những sai lầm thường gặp
+## 9. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Pitfall | Why it is dangerous | Remediation |
 |---|---|---|
-| Mọi rủi ro bảo mật đều được gán cho CISO/security team | Trách nhiệm đối với hệ quả nghiệp vụ bị tách khỏi người quyết định mục tiêu | Gán risk owner theo mục tiêu bị ảnh hưởng; security tư vấn và giám sát |
-| Gán rủi ro cho tên nhóm, không có người chịu trách nhiệm cụ thể | Khó điều phối, chuyển cấp và truy cứu quyết định | Ghi rõ chức danh, người đang giữ vai trò và người kế nhiệm |
-| Risk owner có trách nhiệm nhưng không có kênh quyết định | Hành động bị tắc ở ngân sách và thẩm quyền | Thiết kế phân cấp ủy quyền, chuyển cấp và thời hạn phản hồi |
-| Giao ticket cho kỹ thuật rồi xem như đã chuyển quyền sở hữu rủi ro | Khắc phục kỹ thuật không giải quyết hết đánh giá tác động và chấp nhận còn lại | Tách risk owner, control owner và action owner |
-| Chấp nhận rủi ro không có ngày hết hạn hoặc phạm vi | Ngoại lệ tạm thời biến thành trạng thái mặc định | Yêu cầu hạn, điều kiện và trigger tái đánh giá |
-| Chỉ thu bằng chứng triển khai mà không kiểm tra hiệu quả | Có cấu hình nhưng không biết kiểm soát thực sự chặn được rủi ro không | Kiểm thử hành vi, giám sát vận hành, đối soát và kiểm chứng độc lập |
-| Giảm mức rủi ro dựa trên kế hoạch tương lai | Báo cáo đánh giá mức rủi ro thấp hơn thực tế | Tách trạng thái *current* và *target*; chỉ đánh giá lại sau bằng chứng |
-| Chuyển hết trách nhiệm cho nhà cung cấp | Không ai nội bộ quản lý mục tiêu và rủi ro phụ thuộc | Duy trì internal risk owner, đánh giá cam kết và bằng chứng của nhà cung cấp |
+| Every security risk is assigned to the CISO/security team | Business accountability is detached from those deciding objectives | Assign risk owners by affected objective; security advises and oversees |
+| Assigning risks to team names without a named individual | Hard to coordinate, escalate, and trace decisions | Specify role title, current incumbent, and successor |
+| Risk owner holds accountability without decision channels | Actions stall on budgets and authority | Establish delegation tiers, escalation paths, and response SLAs |
+| Assigning a ticket to engineering and assuming risk ownership transferred | Technical fixes do not cover impact assessment or residual acceptance | Separate risk owner, control owner, and action owner |
+| Accepting risk without expiration or scope | Temporary waivers become permanent defaults | Mandate expiration, conditions, and reassessment triggers |
+| Collecting implementation evidence without testing effectiveness | Config exists, yet no proof it blocks the risk | Perform behavioral testing, operational monitoring, reconciliation, and independent checks |
+| Lowering risk rating based on future plans | Reports understate actual current risk | Separate *current* and *target* posture; re-rate only after evidence |
+| Transferring full responsibility to vendors | No one internally manages objectives and dependency risk | Keep an internal risk owner; assess vendor commitments and evidence |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-assessment exercises
 
-### Bài tập 1 — Chọn chủ sở hữu
+### Exercise 1 — Selecting an owner
 
-Một hệ thống nhân sự lưu thông tin lương trên cloud. Nhóm cloud quản lý mã hóa lưu trữ, nhóm HR định nghĩa ai được xem/sửa lương, bộ phận bảo mật chạy kiểm thử, và nhà cung cấp cloud vận hành hạ tầng.
+An HR system stores payroll data in the cloud. The cloud team manages storage encryption, HR defines who can view/edit salaries, security runs tests, and the cloud provider operates infrastructure.
 
-**Câu hỏi:** Ai nên là risk owner cho rủi ro “nhân viên có thể xem hoặc sửa bảng lương ngoài phạm vi được phép”? Ai là control owner cho IAM và mã hóa? Nếu rủi ro cao hơn ngưỡng HR được chấp nhận, ai phải làm gì?
+**Questions:** Who should own the risk "employees can view or modify payroll outside authorized scope"? Who owns the IAM and encryption controls? If risk exceeds HR's tolerance, who must do what?
 
-**Gợi ý:** Hãy gắn risk owner với người chịu trách nhiệm về quy trình/dữ liệu lương, phân công control owner cho từng biện pháp và thiết lập việc chuyển cấp đến người có quyền phê duyệt cao hơn. Security và kiểm toán cung cấp đánh giá, không thay thế trách nhiệm nghiệp vụ.
+**Guidance:** Tie the risk owner to the party accountable for payroll process/data, assign control owners per safeguard, and escalate to higher approval authority. Security and audit supply evaluations, not substitutes for business ownership.
 
-### Bài tập 2 — Đánh giá quyết định chấp nhận
+### Exercise 2 — Evaluating an acceptance decision
 
-Đội dự án phát hiện thiếu kiểm tra quyền ở một API quan trọng. Ticket ghi “Accepted by developer, fix next quarter”, nhưng không có mức rủi ro còn lại, người phê duyệt, phạm vi sử dụng hay ngày xem lại.
+A project team discovers missing authorization checks on a critical API. The ticket says "Accepted by developer, fix next quarter," lacking residual risk level, approver, scope, or review date.
 
-**Câu hỏi:** Hồ sơ thiếu những thông tin nào? Có thể coi đây là quyết định chấp nhận hợp lệ chưa? Cần đưa ra những lựa chọn xử lý nào trước khi hệ thống đi vào vận hành?
+**Questions:** What information is missing from the record? Is this a valid acceptance decision? What treatment options should be presented before production?
 
-**Gợi ý:** Lập mô tả rủi ro theo nguyên nhân–sự kiện–hệ quả, xác nhận risk owner, đánh giá tác động, nêu giải pháp giảm rủi ro hoặc dừng tính năng và trình người có thẩm quyền; nếu có ngoại lệ phải giới hạn thời gian/phạm vi, lưu điều kiện và bằng chứng.
+**Guidance:** Write a cause–event–consequence risk statement, confirm the risk owner, assess impact, propose mitigation or disabling the feature, and escalate to authorized approvers; any exception must bound duration/scope and record conditions and evidence.
 
-### Bài tập 3 — Thiết kế bằng chứng assurance
+### Exercise 3 — Designing assurance evidence
 
-Một bản vá đã được merge, nhưng chưa rõ chạy trên môi trường production hay chưa. Control owner đã đóng ticket, còn audit yêu cầu chứng minh lỗ hổng không khai thác được nữa.
+A patch was merged, yet it is unclear if it runs in production. The control owner closed the ticket, while audit demands proof the flaw is no longer exploitable.
 
-**Câu hỏi:** Risk owner cần yêu cầu ít nhất năm loại bằng chứng nào để quyết định đánh giá lại rủi ro?
+**Questions:** What are at least five types of evidence the risk owner should require before re-rating the risk?
 
-**Gợi ý:** Có thể dùng liên kết yêu cầu và test case, review mã, định danh artifact, bản ghi triển khai production, kết quả kiểm thử trên phiên bản đang chạy, trạng thái giám sát và kết quả retest bởi bên có đủ độc lập.
+**Guidance:** Link requirements and test cases, code reviews, artifact identifiers, production deployment logs, test results on the live version, monitoring status, and re-test results from a sufficiently independent party.
 
-## 11. Checklist ngắn dành cho risk owner
+## 11. Quick checklist for risk owners
 
-Trước mỗi lần chấp thuận kế hoạch hoặc báo cáo trạng thái, hãy kiểm tra:
+Before approving any plan or reporting status, verify:
 
-- **Tôi có sở hữu đúng mục tiêu chịu hậu quả không?** Nếu không, đã chuyển giao cho đúng chủ thể chưa?
-- **Rủi ro được mô tả rõ nguyên nhân, sự kiện và tác động chưa?**
-- **Các kiểm soát đang có và rủi ro còn lại đã được xác minh bằng bằng chứng cập nhật chưa?**
-- **Mỗi hành động có người thực hiện, hạn, tiêu chí đạt và nguồn lực rõ ràng chưa?**
-- **Ngoại lệ hoặc quyết định chấp nhận có đúng thẩm quyền, phạm vi và thời hạn chưa?**
-- **Có tín hiệu giám sát, lịch tái đánh giá và quy trình chuyển cấp khi điều kiện thay đổi chưa?**
-- **Tôi có thể truy từ mục tiêu → rủi ro → yêu cầu → security control → kiểm thử/audit → khắc phục → quyết định còn lại hay chưa?**
+- [ ] **Do I own the right objective suffering consequences?** If not, has it been handed over to the right owner?
+- [ ] **Is the risk clearly described with cause, event, and impact?**
+- [ ] **Have existing controls and residual risk been verified with current evidence?**
+- [ ] **Does every action have a clear implementer, due date, pass criteria, and resources?**
+- [ ] **Do exceptions or acceptances carry proper authority, scope, and expiration dates?**
+- [ ] **Are monitoring signals, reassessment schedules, and escalation paths established for changing conditions?**
+- [ ] **Can I trace from objective → risk → requirement → security control → test/audit → remediation → residual decision?**
 
-Khi những câu hỏi này đều có câu trả lời và bằng chứng kiểm chứng được, vai trò chủ sở hữu rủi ro mới thực sự đóng góp vào một chương trình **security assurance liên tục**, thay vì chỉ là một tên người trong danh sách rủi ro.
+Only when these questions have verifiable answers and evidence does the risk owner truly contribute to a **continuous security assurance** program, rather than being just a name on a risk spreadsheet.

@@ -1,69 +1,69 @@
-# KeyFactory trong Java Cryptography Architecture
+# KeyFactory in the Java Cryptography Architecture
 
-**KeyFactory** là lớp engine của Java Cryptography Architecture (JCA) dùng để chuyển đổi giữa biểu diễn khóa (KeySpec) và đối tượng khóa Java (Key). Ứng dụng có thể tạo đối tượng PublicKey hoặc PrivateKey từ dữ liệu khóa đã mã hóa, trích xuất một dạng KeySpec từ đối tượng khóa có thể xuất, hoặc chuyển khóa sang cách biểu diễn do provider hiện tại hỗ trợ.
+**KeyFactory** is an engine class in the Java Cryptography Architecture (JCA) used to convert between key representations (KeySpec) and Java key objects (Key). Applications can construct PublicKey or PrivateKey objects from encoded key data, extract a KeySpec from an exportable key object, or translate a key into a representation supported by the current provider.
 
-KeyFactory thường xuất hiện khi ứng dụng nhận khóa công khai từ chứng thư, nạp khóa riêng từ tệp PKCS#8, hoặc cần trao đổi khóa giữa các thư viện mật mã. Nó không tự sinh một cặp khóa mới, không lưu trữ khóa như KeyStore và cũng không thực hiện mã hóa dữ liệu như Cipher. Hiểu đúng vai trò này giúp ứng dụng chuyển đổi khóa mà vẫn giữ được ranh giới bảo vệ key material trong vòng đời quản lý khóa.
+KeyFactory commonly appears when an application receives a public key from a certificate, loads a private key from a PKCS#8 file, or exchanges keys between cryptographic libraries. It does not generate new key pairs, does not store keys like KeyStore, and does not encrypt data like Cipher. Understanding this boundary helps applications convert keys while preserving key material protection throughout the key management lifecycle.
 
-## 1. KeyFactory nằm ở đâu trong JCA?
+## 1. Where Does KeyFactory Fit in JCA?
 
-JCA cung cấp các lớp engine có giao diện thống nhất để ứng dụng sử dụng thuật toán mật mã thông qua provider. **KeyFactory** chịu trách nhiệm chuyển đổi biểu diễn của khóa bất đối xứng thành đối tượng khóa mà các API khác có thể sử dụng.
+JCA provides engine classes with a uniform interface so applications consume cryptographic algorithms via providers. **KeyFactory** handles converting asymmetric key representations into key objects usable by other APIs.
 
-Ví dụ, một ứng dụng nhận khóa công khai RSA ở dạng DER được mã hóa Base64 trong PEM. Ứng dụng giải mã Base64 để lấy byte DER, bọc byte đó bằng **X509EncodedKeySpec**, rồi dùng KeyFactory RSA để tạo **PublicKey**. Sau đó PublicKey có thể được truyền cho Cipher, Signature hoặc một API phù hợp khác.
+For example, an application receives an RSA public key in Base64-encoded DER inside a PEM file. The application Base64-decodes the bytes into DER, wraps them in an **X509EncodedKeySpec**, and uses an RSA KeyFactory to generate a **PublicKey**. The PublicKey can then be passed to Cipher, Signature, or another suitable API.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| KeyFactory | Chuyển đổi giữa KeySpec và đối tượng Key. |
-| KeySpec | Mô tả khóa bằng cấu trúc cụ thể hoặc dữ liệu mã hóa. |
-| PublicKey / PrivateKey | Giao diện đối tượng khóa công khai và khóa riêng. |
-| Provider | Cung cấp triển khai KeyFactory và kiểu khóa tương ứng. |
-| KeyPairGenerator | Sinh cặp khóa công khai/riêng mới. |
-| SecretKeyFactory | Chuyển đổi hoặc tạo khóa bí mật đối xứng từ KeySpec phù hợp. |
-| KeyStore | Lưu và quản lý các mục khóa/chứng thư theo alias. |
+| KeyFactory | Converts between KeySpec and Key objects. |
+| KeySpec | Describes a key via specific mathematical components or encoded data. |
+| PublicKey / PrivateKey | Interfaces representing public and private key objects. |
+| Provider | Supplies the KeyFactory implementation and corresponding key types. |
+| KeyPairGenerator | Generates new public/private key pairs. |
+| SecretKeyFactory | Converts or creates symmetric secret keys from an appropriate KeySpec. |
+| KeyStore | Stores and manages key/certificate entries by alias. |
 
-KeyFactory được lấy theo tên thuật toán, chẳng hạn RSA hoặc EC:
+KeyFactory is obtained by algorithm name, such as RSA or EC:
 
 ~~~java
 KeyFactory rsaFactory = KeyFactory.getInstance("RSA");
 KeyFactory ecFactory = KeyFactory.getInstance("EC");
 ~~~
 
-Provider được chọn phải hỗ trợ thuật toán và loại KeySpec được yêu cầu. Khi làm việc với HSM hoặc provider chuyên dụng, cần kiểm tra tài liệu provider vì khả năng xuất/nhập khóa, định dạng mã hóa và loại KeySpec được hỗ trợ có thể khác nhau.
+The selected provider must support the requested algorithm and KeySpec type. When working with HSMs or specialized providers, consult provider documentation because key import/export capabilities, encoding formats, and supported KeySpec types may differ.
 
-## 2. KeySpec và các định dạng khóa phổ biến
+## 2. KeySpec and Common Key Formats
 
-**KeySpec** là mô tả dữ liệu của khóa. Một số KeySpec mô tả các thành phần toán học của khóa; một số khác chứa toàn bộ biểu diễn khóa đã mã hóa.
+A **KeySpec** is a data specification of a key. Some KeySpecs describe a key's mathematical parameters; others contain the entire encoded key representation.
 
-| KeySpec | Dữ liệu mô tả | Trường hợp sử dụng |
+| KeySpec | Data Described | Use Case |
 |---|---|---|
-| X509EncodedKeySpec | Khóa công khai được mã hóa theo cấu trúc SubjectPublicKeyInfo của X.509. | Nạp khóa công khai từ PEM có nhãn PUBLIC KEY hoặc dữ liệu DER tương ứng. |
-| PKCS8EncodedKeySpec | Khóa riêng được mã hóa theo cấu trúc PrivateKeyInfo của PKCS#8. | Nạp khóa riêng từ PEM có nhãn PRIVATE KEY hoặc dữ liệu DER tương ứng. |
-| RSAPublicKeySpec | Modulus và public exponent của RSA. | Tạo PublicKey RSA từ các thành phần toán học. |
-| RSAPrivateKeySpec | Modulus và private exponent của RSA. | Tạo PrivateKey RSA từ thành phần khóa phù hợp. |
-| RSAPrivateCrtKeySpec | Các thành phần RSA CRT như p, q, dP, dQ và qInv. | Tạo khóa riêng RSA có thông tin CRT khi nguồn dữ liệu cung cấp đầy đủ. |
-| ECPublicKeySpec | Điểm công khai và tham số đường cong elliptic. | Tạo khóa công khai EC từ các thành phần EC. |
-| ECPrivateKeySpec | Giá trị bí mật và tham số đường cong elliptic. | Tạo khóa riêng EC từ các thành phần EC. |
+| X509EncodedKeySpec | Public key encoded per X.509 SubjectPublicKeyInfo structure. | Loading a public key from PEM labeled PUBLIC KEY or corresponding DER bytes. |
+| PKCS8EncodedKeySpec | Private key encoded per PKCS#8 PrivateKeyInfo structure. | Loading a private key from PEM labeled PRIVATE KEY or corresponding DER bytes. |
+| RSAPublicKeySpec | RSA modulus and public exponent. | Creating an RSA PublicKey from mathematical components. |
+| RSAPrivateKeySpec | RSA modulus and private exponent. | Creating an RSA PrivateKey from appropriate key components. |
+| RSAPrivateCrtKeySpec | RSA CRT components such as p, q, dP, dQ, and qInv. | Creating an RSA private key with CRT values when the source supplies full parameters. |
+| ECPublicKeySpec | Public point and elliptic curve parameters. | Creating an EC public key from EC components. |
+| ECPrivateKeySpec | Private scalar and elliptic curve parameters. | Creating an EC private key from EC components. |
 
-Hai định dạng mã hóa thường gặp cần phân biệt:
+Two common encoded formats to distinguish:
 
-- **X.509 SubjectPublicKeyInfo** (thường được gọi ngắn là X.509 encoded public key) chứa thuật toán và khóa công khai. Java biểu diễn dạng này bằng X509EncodedKeySpec.
-- **PKCS#8 PrivateKeyInfo** chứa thuật toán và dữ liệu khóa riêng. Java biểu diễn dạng này bằng PKCS8EncodedKeySpec.
+- **X.509 SubjectPublicKeyInfo** (often abbreviated as X.509-encoded public key) contains the algorithm and public key. Java represents this with X509EncodedKeySpec.
+- **PKCS#8 PrivateKeyInfo** contains the algorithm and private key data. Java represents this with PKCS8EncodedKeySpec.
 
-Tên PEM là một chỉ dấu hữu ích nhưng phải đọc đúng loại cấu trúc:
+PEM labels are useful indicators, but the underlying structure must be parsed accurately:
 
-| Nhãn PEM | Nội dung |
+| PEM Label | Content |
 |---|---|
-| BEGIN PUBLIC KEY | SubjectPublicKeyInfo, thường dùng với X509EncodedKeySpec. |
-| BEGIN PRIVATE KEY | PKCS#8 không mã hóa, thường dùng với PKCS8EncodedKeySpec. |
-| BEGIN ENCRYPTED PRIVATE KEY | PKCS#8 được mã hóa; cần giải mã bằng mật khẩu và thuật toán bảo vệ trước khi tạo PKCS8EncodedKeySpec. |
-| BEGIN RSA PUBLIC KEY | Khóa công khai RSA dạng PKCS#1, không phải SubjectPublicKeyInfo. |
-| BEGIN RSA PRIVATE KEY | Khóa riêng RSA dạng PKCS#1, không phải PKCS#8. |
-| BEGIN CERTIFICATE | Chứng thư X.509; dùng CertificateFactory để phân tích chứng thư rồi lấy khóa công khai. |
+| BEGIN PUBLIC KEY | SubjectPublicKeyInfo, typically used with X509EncodedKeySpec. |
+| BEGIN PRIVATE KEY | Unencrypted PKCS#8, typically used with PKCS8EncodedKeySpec. |
+| BEGIN ENCRYPTED PRIVATE KEY | Encrypted PKCS#8; must be decrypted using password and protection algorithm before creating PKCS8EncodedKeySpec. |
+| BEGIN RSA PUBLIC KEY | PKCS#1 RSA public key, not SubjectPublicKeyInfo. |
+| BEGIN RSA PRIVATE KEY | PKCS#1 RSA private key, not PKCS#8. |
+| BEGIN CERTIFICATE | X.509 certificate; use CertificateFactory to parse the certificate and extract the public key. |
 
-Không được đưa trực tiếp mọi nội dung PEM vào X509EncodedKeySpec hoặc PKCS8EncodedKeySpec. Cần xác định đúng cấu trúc DER bên trong. Với khóa RSA dạng PKCS#1, ứng dụng cần chuyển đổi sang cấu trúc phù hợp hoặc dùng thư viện hỗ trợ định dạng đó. Với khóa riêng được mã hóa, phải giải mã theo định dạng và thuật toán đã sử dụng trước khi đưa dữ liệu PKCS#8 đã giải mã vào KeyFactory.
+Do not feed arbitrary PEM content directly into X509EncodedKeySpec or PKCS8EncodedKeySpec. Identify the exact inner DER structure. For PKCS#1 RSA keys, convert to the appropriate structure or use a library supporting that format. For encrypted private keys, decrypt according to the format and algorithm used before passing the decrypted PKCS#8 bytes to KeyFactory.
 
-## 3. Tạo PublicKey từ dữ liệu X.509
+## 3. Creating a PublicKey from X.509 Data
 
-Ví dụ sau đọc một tệp PEM có nhãn PUBLIC KEY, loại bỏ phần nhãn, giải mã Base64 và tạo PublicKey RSA:
+The following example reads a PEM file labeled PUBLIC KEY, strips the headers, Base64-decodes the body, and creates an RSA PublicKey:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -93,9 +93,9 @@ public class PublicKeyLoader {
 }
 ~~~
 
-Ví dụ yêu cầu tệp có đúng nhãn PUBLIC KEY và chứa SubjectPublicKeyInfo của RSA. Trong mã sản xuất, cần kiểm tra nhãn PEM, giới hạn kích thước đầu vào, xử lý lỗi Base64/DER và xác minh thuật toán mong đợi. Đọc được khóa công khai không đồng nghĩa đã xác minh danh tính của chủ sở hữu khóa; ứng dụng cần kiểm tra chứng thư, chữ ký hoặc kênh phân phối đáng tin cậy theo giao thức.
+The example expects a file with the exact PUBLIC KEY label containing RSA SubjectPublicKeyInfo. In production code, validate PEM headers, bound input size, handle Base64/DER errors, and verify the expected algorithm. Parsing a public key does not verify the key owner's identity; applications must validate certificates, signatures, or a trusted distribution channel per protocol.
 
-Nếu đầu vào là chứng thư X.509, nên dùng **CertificateFactory**:
+If the input is an X.509 certificate, use **CertificateFactory**:
 
 ~~~java
 import java.io.InputStream;
@@ -119,11 +119,11 @@ public class CertificatePublicKeyReader {
 }
 ~~~
 
-CertificateFactory phân tích cấu trúc chứng thư. Việc kiểm tra chuỗi chứng thư, thời hạn, mục đích sử dụng và trust anchor là công việc xác minh chứng thư riêng; chỉ gọi getPublicKey không xác nhận chứng thư đáng tin cậy.
+CertificateFactory parses the certificate structure. Validating the certificate chain, expiration, intended usage, and trust anchor is a separate certificate verification responsibility; calling getPublicKey alone does not confirm the certificate is trusted.
 
-## 4. Tạo PrivateKey từ PKCS#8
+## 4. Creating a PrivateKey from PKCS#8
 
-Với tệp PEM có nhãn **BEGIN PRIVATE KEY**, phần Base64 thường biểu diễn PKCS#8 PrivateKeyInfo không mã hóa. Có thể chuyển nó thành PrivateKey như sau:
+For a PEM file labeled **BEGIN PRIVATE KEY**, the Base64 section typically represents unencrypted PKCS#8 PrivateKeyInfo. It can be converted to a PrivateKey as follows:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -153,17 +153,17 @@ public class PrivateKeyLoader {
 }
 ~~~
 
-Đây là ví dụ minh họa thao tác đọc khóa riêng chưa mã hóa. Các ví dụ dùng Files.readString và String.lines nên yêu cầu JDK 11 trở lên; với JDK cũ hơn, có thể đọc bằng Files.readAllBytes hoặc BufferedReader và xử lý từng dòng tương ứng. Tệp khóa riêng cần được bảo vệ bằng quyền hệ thống tệp, mã hóa khi lưu và kênh cấp phát bí mật phù hợp. Không đưa nội dung PEM, byte DER, số mũ bí mật hoặc đối tượng khóa vào log. Nếu không cần xuất khóa khỏi HSM/KMS, nên dùng handle khóa do provider cung cấp thay vì nạp key material vào heap của ứng dụng.
+This snippet illustrates reading an unencrypted private key. The examples use Files.readString and String.lines, which require JDK 11 or later; on older JDKs, read via Files.readAllBytes or BufferedReader and process lines accordingly. Private key files must be protected by filesystem permissions, encryption at rest, and proper secret provisioning channels. Never log PEM contents, DER bytes, private exponents, or key objects. When keys do not need to leave an HSM/KMS, use provider-supplied key handles instead of loading key material onto the application heap.
 
-### Khóa riêng PKCS#8 được mã hóa
+### Encrypted PKCS#8 Private Keys
 
-PEM có nhãn **BEGIN ENCRYPTED PRIVATE KEY** chứa cấu trúc EncryptedPrivateKeyInfo. KeyFactory không tự hỏi mật khẩu và không giải mã cấu trúc này. Ứng dụng phải thực hiện bước giải mã theo thuật toán bảo vệ PKCS#8 trước, sau đó mới đưa PrivateKeyInfo đã giải mã vào PKCS8EncodedKeySpec.
+PEM labeled **BEGIN ENCRYPTED PRIVATE KEY** contains an EncryptedPrivateKeyInfo structure. KeyFactory does not prompt for a password and does not decrypt this structure. The application must first decrypt it according to the PKCS#8 protection algorithm, and then pass the decrypted PrivateKeyInfo into PKCS8EncodedKeySpec.
 
-Quá trình giải mã cần xác định chính xác thuật toán mã hóa, salt, iteration count, IV và các tham số KDF. Dùng thư viện hoặc công cụ được duy trì và hỗ trợ định dạng cụ thể; không tự triển khai thuật toán giải mã PEM. Mật khẩu phải được lấy từ nguồn bí mật được kiểm soát và không ghi ra log. Tránh ghi khóa riêng đã giải mã ra tệp tạm không được bảo vệ.
+Decryption requires accurately determining the encryption algorithm, salt, iteration count, IV, and KDF parameters. Use a maintained library or tool supporting the specific format; never implement PEM decryption algorithms manually. Passwords must be sourced from controlled secret storage and never logged. Avoid writing decrypted private keys to unprotected temporary files.
 
-## 5. Tạo khóa từ các thành phần toán học
+## 5. Creating Keys from Mathematical Components
 
-KeyFactory cũng có thể tạo khóa từ KeySpec chứa các thành phần toán học. Ví dụ với RSA, khóa công khai được mô tả bằng modulus (n) và public exponent (e):
+KeyFactory can also construct keys from a KeySpec containing mathematical components. For RSA, a public key is described by modulus (n) and public exponent (e):
 
 ~~~java
 import java.math.BigInteger;
@@ -180,13 +180,13 @@ RSAPublicKeySpec spec =
 PublicKey publicKey = factory.generatePublic(spec);
 ~~~
 
-Ví dụ chỉ minh họa việc tạo đối tượng từ các thành phần đã có. Dữ liệu khóa phải đến từ nguồn đáng tin cậy và được kiểm tra theo chính sách thuật toán của ứng dụng. Không tự ghép modulus và exponent tùy ý hoặc chấp nhận khóa RSA có kích thước quá nhỏ.
+This example merely illustrates creating an object from existing components. Key data must originate from a trusted source and be checked against the application's algorithm policy. Never assemble arbitrary moduli and exponents or accept insufficiently small RSA keys.
 
-Với EC, KeySpec cần có tham số đường cong phù hợp cùng điểm công khai hoặc giá trị riêng. Việc chọn đường cong, kiểm tra điểm và tham số phải tuân theo chuẩn và chính sách của provider. Không nên tự xây dựng các tham số đường cong tùy ý trong ứng dụng nếu không có yêu cầu và đánh giá chuyên môn.
+For EC, the KeySpec requires appropriate curve parameters along with the public point or private scalar. Curve selection, point validation, and parameters must comply with standards and provider policies. Applications should not construct arbitrary custom curve parameters without specialized expertise and review.
 
-## 6. Lấy KeySpec từ đối tượng Key
+## 6. Extracting a KeySpec from a Key Object
 
-Chiều chuyển đổi ngược dùng **getKeySpec**. Nếu đối tượng khóa có thể xuất và provider hỗ trợ loại KeySpec yêu cầu, ứng dụng có thể lấy biểu diễn tương ứng:
+The reverse conversion uses **getKeySpec**. If a key object is exportable and the provider supports the requested KeySpec class, the application can retrieve the corresponding representation:
 
 ~~~java
 import java.security.KeyFactory;
@@ -203,110 +203,110 @@ System.out.println("Public exponent: "
         + spec.getPublicExponent());
 ~~~
 
-Ví dụ chỉ in thông tin công khai để minh họa việc kiểm tra cấu trúc. Với khóa riêng, không in các thành phần bí mật như private exponent hoặc CRT values.
+This example prints only public metadata to illustrate inspecting structure. For private keys, never print secret components such as private exponents or CRT values.
 
-Các phương thức phổ biến của KeyFactory:
+Common KeyFactory methods:
 
-| Phương thức | Chức năng |
+| Method | Function |
 |---|---|
-| generatePublic(KeySpec) | Tạo PublicKey từ KeySpec công khai. |
-| generatePrivate(KeySpec) | Tạo PrivateKey từ KeySpec khóa riêng. |
-| getKeySpec(Key, Class) | Lấy KeySpec có kiểu được yêu cầu từ đối tượng Key. |
-| translateKey(Key) | Chuyển một đối tượng Key sang dạng khóa mà provider của KeyFactory có thể sử dụng. |
+| generatePublic(KeySpec) | Creates a PublicKey from a public KeySpec. |
+| generatePrivate(KeySpec) | Creates a PrivateKey from a private KeySpec. |
+| getKeySpec(Key, Class) | Extracts a KeySpec of the requested type from a Key object. |
+| translateKey(Key) | Converts a Key object into a form usable by the KeyFactory's provider. |
 
-Không phải mọi đối tượng Key đều có thể xuất thành KeySpec. Khóa nằm trong HSM, smart card hoặc provider có chính sách không cho xuất có thể chỉ cung cấp một handle không chứa key material. Trong trường hợp đó, getEncoded có thể trả về null và getKeySpec có thể thất bại. Đây là đặc tính bảo vệ có chủ đích, không phải lỗi cần khắc phục bằng cách trích xuất bí mật.
+Not every Key object can be exported as a KeySpec. Keys residing inside an HSM, smart card, or non-exportable provider may return only a handle containing no raw key material. In such cases, getEncoded may return null and getKeySpec may fail. This is an intentional protection property, not a bug to work around by extracting secrets.
 
-## 7. Chuyển đổi khóa giữa các Provider
+## 7. Translating Keys Across Providers
 
-JCA cho phép nhiều provider cùng cung cấp triển khai cho một thuật toán. Đối tượng khóa được tạo bởi provider A có thể không được provider B chấp nhận trực tiếp. **translateKey** cho phép KeyFactory thử chuyển đổi đối tượng khóa sang dạng mà provider đích hỗ trợ:
+JCA allows multiple providers to supply implementations for the same algorithm. A key object created by provider A may not be accepted directly by provider B. **translateKey** lets a KeyFactory attempt to convert a key object into a form supported by the target provider:
 
 ~~~java
 KeyFactory targetFactory = KeyFactory.getInstance("RSA");
 Key translatedKey = targetFactory.translateKey(sourceKey);
 ~~~
 
-Khả năng chuyển đổi phụ thuộc vào loại khóa, provider và khả năng xuất/nhập. Nếu khóa không thể xuất hoặc provider đích không hỗ trợ định dạng tương ứng, thao tác có thể thất bại. Không nên giả định translateKey luôn tạo bản sao tương đương hoặc giữ nguyên mọi thuộc tính bảo vệ của khóa phần cứng.
+Translation capability depends on key type, providers, and export/import support. If the key is non-exportable or the target provider does not support the format, translation may fail. Never assume translateKey always creates an equivalent copy or preserves hardware protection attributes.
 
-Khi tích hợp HSM, provider có thể trả về đối tượng khóa đại diện cho một khóa nằm trong thiết bị. Các thao tác ký hoặc giải mã có thể được thực hiện bên trong HSM mà không xuất private key. Nếu chuyển đổi sang provider khác làm mất ranh giới này hoặc buộc xuất key material, không thực hiện nếu chưa được chính sách bảo mật cho phép.
+When integrating an HSM, the provider may return a key object representing a key inside the device. Signing or decryption can then execute inside the HSM without exporting the private key. If translating to another provider breaks this boundary or forces exporting key material, do not do it unless explicitly authorized by security policy.
 
-## 8. Phân biệt KeyFactory với các API liên quan
+## 8. Distinguishing KeyFactory from Related APIs
 
-Các API JCA có tên gần nhau nhưng giải quyết những nhiệm vụ khác nhau:
+Several JCA APIs have similar names but perform distinct tasks:
 
-| API | Nhiệm vụ chính | Ví dụ |
+| API | Primary Task | Example |
 |---|---|---|
-| KeyPairGenerator | Sinh cặp khóa công khai và khóa riêng mới. | Tạo cặp RSA hoặc EC. |
-| KeyFactory | Tạo đối tượng PublicKey/PrivateKey từ KeySpec, hoặc chuyển đổi khóa. | Nạp RSA public key từ X509EncodedKeySpec. |
-| SecretKeyFactory | Chuyển đổi KeySpec thành SecretKey hoặc ngược lại cho một số thuật toán bí mật. | Tạo SecretKey từ PBEKeySpec theo thuật toán được hỗ trợ. |
-| KeyGenerator | Sinh khóa bí mật đối xứng mới. | Tạo khóa AES. |
-| KeyStore | Lưu, tra cứu và quản lý khóa/chứng thư theo alias. | Nạp PrivateKeyEntry từ PKCS12. |
-| CertificateFactory | Phân tích chứng thư và CRL. | Đọc X.509 certificate từ PEM/DER. |
-| Cipher / Signature | Thực hiện mã hóa/giải mã hoặc ký/xác minh. | AES-GCM, RSA-OAEP, SHA256withRSA. |
+| KeyPairGenerator | Generates new public and private key pairs. | Creating an RSA or EC pair. |
+| KeyFactory | Creates PublicKey/PrivateKey objects from KeySpec, or translates keys. | Loading an RSA public key from X509EncodedKeySpec. |
+| SecretKeyFactory | Converts KeySpec to SecretKey or vice versa for certain secret-key algorithms. | Creating a SecretKey from PBEKeySpec for supported algorithms. |
+| KeyGenerator | Generates new symmetric secret keys. | Creating an AES key. |
+| KeyStore | Stores, looks up, and manages keys/certificates by alias. | Loading a PrivateKeyEntry from PKCS12. |
+| CertificateFactory | Parses certificates and CRLs. | Reading an X.509 certificate from PEM/DER. |
+| Cipher / Signature | Performs encryption/decryption or signing/verification. | AES-GCM, RSA-OAEP, SHA256withRSA. |
 
-Một quy trình thực tế có thể kết hợp nhiều API: CertificateFactory đọc chứng thư, ứng dụng xác minh chuỗi tin cậy, getPublicKey lấy khóa công khai, KeyFactory chuyển đổi nếu cần, rồi Signature kiểm tra chữ ký. Với khóa riêng được lưu trong KeyStore, ứng dụng có thể lấy đối tượng PrivateKey từ alias và dùng Signature mà không cần trích xuất khóa thành KeySpec.
+A practical workflow can combine multiple APIs: CertificateFactory reads the certificate, the application validates the trust chain, getPublicKey retrieves the public key, KeyFactory converts if needed, and Signature verifies the signature. For private keys stored in a KeyStore, the application can retrieve the PrivateKey object by alias and pass it to Signature without extracting the key into a KeySpec.
 
-## 9. Các thuật toán và khả năng tương thích
+## 9. Algorithms and Compatibility
 
-KeyFactory được lấy theo tên thuật toán mà provider đăng ký. Các thuật toán phổ biến gồm:
+KeyFactory is requested by the algorithm name registered by a provider. Common algorithms include:
 
-- **RSA**: khóa công khai và riêng RSA; thường dùng với chữ ký số và mã hóa khóa phiên.
-- **EC**: khóa elliptic curve; thường dùng trong ECDSA và ECDH.
-- **DSA**: thuật toán chữ ký số cũ, chỉ sử dụng khi yêu cầu tương thích và chính sách còn cho phép.
-- **Ed25519**: chữ ký số Edwards curve trên các JDK/provider có hỗ trợ.
+- **RSA:** RSA public and private keys; typically used with digital signatures and session key wrapping.
+- **EC:** elliptic curve keys; typically used in ECDSA and ECDH.
+- **DSA:** legacy digital signature algorithm, used only when required for compatibility and still allowed by policy.
+- **Ed25519:** Edwards-curve digital signatures on JDKs/providers with support.
 
-Tên thuật toán, KeySpec và định dạng mã hóa phải tương thích. Ví dụ, KeyFactory RSA không thể được yêu cầu tạo một khóa EC từ X509EncodedKeySpec. Provider cũng có thể từ chối khóa có độ dài hoặc tham số không được hỗ trợ.
+Algorithm name, KeySpec, and encoded format must match. For instance, an RSA KeyFactory cannot be asked to build an EC key from an X509EncodedKeySpec. Providers may also reject keys with unsupported lengths or parameters.
 
-Trước khi triển khai, cần kiểm tra:
+Before deploying, check:
 
-1. Phiên bản JDK và provider có hỗ trợ thuật toán cần dùng không.
-2. Định dạng đầu vào là X.509, PKCS#8 hay một định dạng riêng khác.
-3. Độ dài khóa, đường cong và tham số có đáp ứng chính sách an toàn không.
-4. Ứng dụng có cần xuất khóa hay chỉ cần sử dụng khóa qua provider.
-5. Các môi trường phát triển, kiểm thử và sản xuất có cùng khả năng tương thích không.
+1. Whether the JDK version and provider support the required algorithm.
+2. Whether the input format is X.509, PKCS#8, PKCS#1, or another encoding.
+3. Whether key length, curve, and parameters satisfy security policy.
+4. Whether the application needs to export the key or merely use it via the provider.
+5. Whether development, test, and production environments share identical compatibility.
 
-## 10. Rủi ro và biện pháp bảo vệ
+## 10. Risks and Safeguards
 
-**Nhầm định dạng khóa.** PKCS#1, PKCS#8 và SubjectPublicKeyInfo là các cấu trúc khác nhau. Phải xác định đúng nhãn PEM và loại KeySpec trước khi parse. Không xử lý bằng cách xóa nhãn rồi mặc định mọi byte đều có cùng cấu trúc.
+**Confusing key formats.** PKCS#1, PKCS#8, and SubjectPublicKeyInfo are distinct structures. Identify the exact PEM label and KeySpec type before parsing. Never strip headers and assume all bytes share the same structure.
 
-**Tin khóa công khai mà chưa xác minh.** Tạo được PublicKey chỉ chứng minh dữ liệu có thể được parse theo thuật toán. Cần xác minh khóa gắn với danh tính đúng qua chứng thư, chữ ký hoặc kênh phân phối đã xác thực.
+**Trusting an unverified public key.** Constructing a PublicKey only proves the bytes can be parsed for the algorithm. Verify that the key binds to the right identity through a certificate, signature, or authenticated distribution channel.
 
-**Để lộ khóa riêng khi xuất.** getEncoded hoặc getKeySpec có thể tạo bản sao dữ liệu khóa trong bộ nhớ. Hạn chế thao tác xuất, không ghi ra log, không gửi qua kênh không an toàn và xóa các buffer có thể kiểm soát sau khi dùng. Ưu tiên khóa không thể xuất trong HSM khi yêu cầu bảo vệ cao.
+**Exposing private keys during export.** getEncoded or getKeySpec can create copies of key data in memory. Minimize export operations, never log them, never send over insecure channels, and clear controllable buffers after use. Prefer non-exportable keys in an HSM when high protection is needed.
 
-**Dùng khóa yếu hoặc sai tham số.** Kiểm tra độ dài RSA, đường cong EC, thuật toán và chính sách provider. Không tự tạo tham số mật mã tùy ý từ dữ liệu không đáng tin.
+**Using weak keys or invalid parameters.** Validate RSA key length, EC curve, algorithm, and provider policies. Never accept arbitrary cryptographic parameters from untrusted inputs.
 
-**Coi KeyFactory là nơi lưu khóa.** KeyFactory chỉ chuyển đổi biểu diễn. Việc lưu trữ, phân quyền, sao lưu, xoay vòng và hủy phải do KeyStore, KMS/HSM hoặc hệ thống quản lý khóa đảm nhiệm.
+**Treating KeyFactory as key storage.** KeyFactory only converts representations. Storage, access control, backup, rotation, and destruction must be handled by KeyStore, KMS/HSM, or a key management system.
 
-**Nhầm khóa riêng được mã hóa với PKCS8EncodedKeySpec.** PKCS8EncodedKeySpec nhận PrivateKeyInfo đã giải mã. Với EncryptedPrivateKeyInfo, cần giải mã trước bằng quy trình được hỗ trợ.
+**Confusing encrypted private keys with PKCS8EncodedKeySpec.** PKCS8EncodedKeySpec expects decrypted PrivateKeyInfo. For EncryptedPrivateKeyInfo, decrypt first via a supported workflow.
 
-**Ép chuyển khóa HSM sang khóa có thể xuất.** translateKey không bảo đảm duy trì tính không thể xuất. Phải xác minh provider đích và chính sách thiết bị trước khi chuyển đổi.
+**Forcing HSM keys into exportable keys.** translateKey does not guarantee preserving non-exportability. Verify the target provider and device policy before translating.
 
-## 11. KeyFactory trong vòng đời quản lý khóa
+## 11. KeyFactory in the Key Management Lifecycle
 
-KeyFactory tham gia vào các bước tiếp nhận và sử dụng biểu diễn khóa, nhưng không sở hữu toàn bộ vòng đời:
+KeyFactory participates in ingesting and converting key representations, but does not own the full lifecycle:
 
-| Giai đoạn | Vai trò của KeyFactory | Kiểm soát quản lý khóa |
+| Stage | Role of KeyFactory | Key Management Controls |
 |---|---|---|
-| Tạo | Có thể dựng đối tượng từ KeySpec; việc sinh cặp khóa thuộc KeyPairGenerator hoặc KMS/HSM. | Sinh khóa bằng nguồn ngẫu nhiên và thuật toán được phê duyệt. |
-| Cấp phát | Chuyển đổi khóa nhận từ chứng thư, PEM hoặc hệ thống khác. | Xác minh nguồn, danh tính, mục đích và quyền nhận khóa. |
-| Lưu trữ | Không phải kho lưu trữ; có thể tạo đối tượng trước khi đưa vào KeyStore nếu cần. | Bảo vệ key material, phân quyền và quản lý bản sao. |
-| Sử dụng | Cung cấp đối tượng khóa cho Signature, Cipher hoặc API liên quan. | Giới hạn quyền sử dụng và ưu tiên thao tác trong HSM/KMS khi phù hợp. |
-| Xoay vòng | Parse hoặc chuyển đổi khóa mới khi triển khai. | Gắn phiên bản, chuyển tải sử dụng và duy trì khả năng tương thích cần thiết. |
-| Thu hồi | Không tự thu hồi khóa hay chứng thư. | Ngừng sử dụng, cập nhật truststore/đối tác và xử lý chứng thư theo quy trình. |
-| Hủy | Không tự xóa key material khỏi mọi bản sao. | Hủy trong KMS/HSM, xử lý bản sao, cache, tệp tạm và backup theo chính sách. |
+| Creation | Can build objects from KeySpec; generating key pairs belongs to KeyPairGenerator or KMS/HSM. | Generate keys using approved random sources and algorithms. |
+| Provisioning | Converts keys received from certificates, PEM, or external systems. | Verify provenance, identity, purpose, and authorization. |
+| Storage | Not a storage repository; can build objects before storing into KeyStore if needed. | Protect key material, enforce access control, and manage copies. |
+| Usage | Supplies key objects to Signature, Cipher, or related APIs. | Restrict usage permissions and prefer in-HSM/KMS execution where appropriate. |
+| Rotation | Parses or converts new keys during rollout. | Assign versions, shift active usage, and maintain required compatibility. |
+| Revocation | Does not revoke keys or certificates itself. | Cease usage, update truststores/partners, and process certificate revocation. |
+| Destruction | Does not wipe key material from all copies automatically. | Destroy in KMS/HSM, and handle copies, caches, temp files, and backups per policy. |
 
-Một ứng dụng nên lưu metadata về thuật toán, phiên bản khóa, nguồn gốc và mục đích sử dụng cùng đối tượng tham chiếu khóa. Không lưu khóa riêng trong metadata hoặc log. Khi định dạng khóa thay đổi, cần có quy trình chuyển đổi và kiểm thử để bảo đảm các ứng dụng phụ thuộc vẫn đọc được khóa hợp lệ.
+An application should store metadata about algorithm, key version, provenance, and intended purpose alongside key references. Never store private keys in metadata or logs. When key formats change, establish conversion procedures and tests to ensure dependent applications continue reading valid keys.
 
-## 12. Checklist khi sử dụng KeyFactory
+## 12. KeyFactory Usage Checklist
 
-- [ ] Đã xác định đúng thuật toán và provider cần sử dụng.
-- [ ] Đã xác định chính xác định dạng đầu vào: X.509, PKCS#8, PKCS#1 hay định dạng khác.
-- [ ] Đã chọn đúng KeySpec cho loại khóa và định dạng tương ứng.
-- [ ] Đã kiểm tra nguồn gốc và danh tính gắn với khóa công khai.
-- [ ] Khóa riêng được bảo vệ và không xuất nếu không cần thiết.
-- [ ] Không ghi key material hoặc dữ liệu PEM nhạy cảm vào log.
-- [ ] Đã kiểm tra độ dài khóa, tham số và khả năng tương thích của JDK/provider.
-- [ ] Không giả định getEncoded/getKeySpec luôn hoạt động với khóa HSM.
-- [ ] Đã phân biệt KeyFactory với KeyPairGenerator, SecretKeyFactory, KeyStore và CertificateFactory.
-- [ ] Có quy trình cấp phát, xoay vòng, thu hồi và hủy khóa ở cấp hệ thống.
+- [ ] Identified the exact algorithm and provider to use.
+- [ ] Verified the exact input format: X.509, PKCS#8, PKCS#1, or another encoding.
+- [ ] Selected the matching KeySpec for the key type and format.
+- [ ] Verified provenance and identity bound to the public key.
+- [ ] Private keys are protected and not exported unnecessarily.
+- [ ] Key material or sensitive PEM contents are never written to logs.
+- [ ] Checked key length, parameters, and JDK/provider compatibility.
+- [ ] Did not assume getEncoded/getKeySpec always work on HSM keys.
+- [ ] Distinguished KeyFactory from KeyPairGenerator, SecretKeyFactory, KeyStore, and CertificateFactory.
+- [ ] System-level provisioning, rotation, revocation, and destruction workflows are in place.
 
-KeyFactory là cầu nối giữa biểu diễn khóa và đối tượng khóa mà các API JCA sử dụng. Nó giúp Java nạp, trích xuất hoặc chuyển đổi khóa theo chuẩn và theo khả năng của provider. Khi chọn đúng KeySpec, xác minh nguồn khóa và giữ nguyên ranh giới bảo vệ của HSM/KMS, ứng dụng có thể tích hợp khóa từ nhiều hệ thống mà vẫn duy trì kiểm soát trong toàn bộ vòng đời quản lý khóa.
+KeyFactory bridges key representations and the key objects consumed by JCA APIs. It helps Java load, extract, or translate keys per standards and provider capabilities. By selecting the right KeySpec, verifying key provenance, and preserving HSM/KMS protection boundaries, applications can integrate keys across systems while maintaining control throughout the key management lifecycle.

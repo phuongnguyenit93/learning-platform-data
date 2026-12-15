@@ -1,18 +1,18 @@
-# Session là gì?
+# What Is a Session?
 
-Bạn đăng nhập vào một cổng học tập, mở danh sách khóa học rồi xem tiến độ. Mỗi thao tác tạo ra một hoặc nhiều HTTP request, nhưng ứng dụng không yêu cầu nhập lại mật khẩu ở từng request. Thay vào đó, ứng dụng sử dụng một ngữ cảnh truy cập được duy trì qua thời gian: **session**, hay phiên.
+You log in to a learning portal, open the course catalog, and view your progress. Each action generates one or more HTTP requests, yet the application does not ask you to re-enter your password on every request. Instead, the application uses an access context maintained over time: a **session**.
 
-Trong IAM, một phiên đã xác thực cho phép ứng dụng tiếp tục nhận biết ngữ cảnh xác thực của bên đang truy cập, trong giới hạn thời gian và chính sách cụ thể. Phiên giúp cân bằng trải nghiệm với việc kiểm soát ai đang sử dụng hệ thống, bằng chứng xác thực còn phù hợp không và quyền nào được phép áp dụng.
+In IAM, an authenticated session allows an application to continue recognizing the authentication context of the accessing party within specific time limits and policies. Sessions help balance user experience with controlling who is using the system, whether the authentication evidence is still suitable, and what permissions are allowed to apply.
 
-Session không chỉ xuất hiện sau đăng nhập. Một giỏ hàng của khách chưa đăng nhập cũng có thể được gắn với phiên. Vì vậy, cần phân biệt khái niệm session nói chung với **authenticated session**, tức phiên mang ngữ cảnh xác thực đã được hệ thống chấp nhận.
+A session does not only appear after login. An unauthenticated guest's shopping cart can also be bound to a session. Therefore, it is necessary to distinguish the general concept of a session from an **authenticated session**, which is a session carrying an authentication context that has been accepted by the system.
 
-Sau bài học, người học có thể mô tả cách một phiên hoạt động qua nhiều request, phân biệt session với cookie và token, giải thích vòng đời phiên và nhận diện vai trò của session trong MFA, SSO và phân quyền.
+After this lesson, learners can describe how a session operates across multiple requests, distinguish a session from a cookie and a token, explain the session lifecycle, and identify the role of sessions in MFA, SSO, and authorization.
 
-## 1. Vì sao ứng dụng cần session?
+## 1. Why Do Applications Need Sessions?
 
-HTTP là giao thức stateless: ngữ nghĩa giao thức không tự duy trì một trạng thái đăng nhập giữa các message. Ứng dụng có thể bổ sung cơ chế trạng thái ở phía trên HTTP. [Nguồn: RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)
+HTTP is a stateless protocol: the protocol semantics do not inherently maintain a login state between messages. Applications can add state mechanisms on top of HTTP. [Source: RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)
 
-Xét ba request:
+Consider three requests:
 
 ```http
 POST /login
@@ -22,76 +22,76 @@ GET /courses
 GET /my-progress
 ```
 
-Nếu request thứ hai chỉ chứa đường dẫn `/courses`, đường dẫn đó không nói ai đang gọi. Ứng dụng cần một cơ chế nối request với ngữ cảnh mà nó đã xác lập trước đó.
+If the second request only contains the path `/courses`, that path does not indicate who is calling. The application needs a mechanism to link the request to the context it previously established.
 
-Một giải pháp phổ biến là:
+A common solution is:
 
-1. Người dùng hoàn tất các bước xác thực mà ứng dụng yêu cầu.
-2. Server thiết lập ngữ cảnh phiên và cấp một bí mật hoặc phương tiện ràng buộc phiên cho client.
-3. Client trình bày phương tiện đó trong các request tiếp theo.
-4. Server kiểm tra tính hợp lệ trước khi sử dụng ngữ cảnh của phiên.
+1. The user completes the authentication steps required by the application.
+2. The server establishes a session context and issues a secret or session-binding artifact to the client.
+3. The client presents that artifact in subsequent requests.
+4. The server validates it before using the session context.
 
-NIST mô tả sự liên tục của phiên đã xác thực dựa trên một session secret được phát hành khi xác thực, được trình bày trực tiếp hoặc chứng minh quyền sở hữu bằng cơ chế mật mã. [Nguồn: NIST SP 800-63B-4 — Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings)
+NIST describes the continuity of an authenticated session as relying on a session secret issued upon authentication, which is presented directly or whose possession is proven via cryptographic mechanisms. [Source: NIST SP 800-63B-4 — Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings)
 
-### Một kết nối không phải một phiên đăng nhập
+### A Connection Is Not a Login Session
 
-Giữ nguyên kết nối TCP/TLS không tự chứng minh request thuộc cùng một tài khoản. Ngược lại, người dùng có thể đổi kết nối mạng mà phiên ứng dụng vẫn tiếp tục nếu cơ chế ràng buộc và policy cho phép.
+Keeping a TCP/TLS connection open does not by itself prove that requests belong to the same account. Conversely, a user can switch network connections while the application session continues if the binding mechanism and policy allow it.
 
-IP, User-Agent hoặc tên thiết bị có thể là tín hiệu để đánh giá rủi ro. Chúng không nên được hiểu như một bí mật xác thực đáng tin cậy tự thân: nhiều người có thể dùng chung IP, còn thiết bị có thể đổi mạng trong lúc sử dụng.
+IP address, User-Agent, or device name can serve as signals for risk evaluation. They should not be treated as a trustworthy authentication secret on their own: multiple users can share an IP address, and a device can switch networks while in use.
 
-## 2. Các khái niệm dễ bị gọi chung là “session”
+## 2. Concepts Easily Grouped Together as "Session"
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Session | Ngữ cảnh tương tác được ứng dụng duy trì qua nhiều request | Một phiên sử dụng cổng học tập |
-| Session state | Dữ liệu mô tả ngữ cảnh đó | Chủ thể, thời điểm xác thực, hạn sử dụng |
-| Session ID | Định danh hoặc giá trị tham chiếu tới phiên trong một thiết kế cụ thể | Chuỗi opaque dùng tìm bản ghi phía server |
-| Session secret | Bí mật dùng ràng buộc bên gửi với phiên | Giá trị cookie bí mật trong mô hình bearer |
-| Cookie | Cơ chế trình duyệt lưu và gửi một giá trị theo phạm vi quy định | Cookie chứa session ID |
-| Token | Artifact được phát hành theo một mục đích và quy tắc xác minh | Token truy cập API hoặc token phục vụ phiên |
-| User ID | Định danh của tài khoản | ID nội bộ của người học |
+| Session | An interaction context maintained by an application across multiple requests | A session using a learning portal |
+| Session state | Data describing that context | Subject, authentication time, expiration |
+| Session ID | An identifier or reference value pointing to a session in a specific design | An opaque string used to look up a server-side record |
+| Session secret | A secret used to bind the sender to a session | A secret cookie value in a bearer model |
+| Cookie | A browser mechanism to store and send a value within a defined scope | A cookie containing a session ID |
+| Token | An artifact issued for a specific purpose and verification rules | An API access token or a session-serving token |
+| User ID | An account identifier | A learner's internal ID |
 
-Một giá trị session ID có thể đồng thời là bí mật mang quyền nếu ai biết nó cũng có thể trình bày nó để sử dụng phiên. Trong trường hợp đó, tên gọi “ID” không làm nó bớt nhạy cảm.
+A session ID value can simultaneously be a bearer secret if anyone who knows it can present it to use the session. In that case, calling it an "ID" does not make it any less sensitive.
 
-Cookie không phải toàn bộ session. Nó có thể chỉ chứa một giá trị dùng tra cứu ngữ cảnh phía server. Cookie cũng có thể phục vụ mục đích không liên quan đăng nhập, chẳng hạn lưu tùy chọn giao diện.
+A cookie is not the entire session. It may simply contain a value used to look up server-side context. A cookie can also serve purposes unrelated to login, such as storing UI preferences.
 
-Token cũng không phải từ đồng nghĩa với session. Một API access token có mục đích, đối tượng sử dụng và hạn riêng; nó không tự chứng minh người dùng vẫn đang ngồi trước trình duyệt.
+A token is also not synonymous with a session. An API access token has its own purpose, audience, and expiration; it does not by itself prove the user is still sitting in front of the browser.
 
-### User ID không thay thế được session secret
+### A User ID Cannot Replace a Session Secret
 
-Giả sử request gửi:
+Suppose a request sends:
 
 ```http
 GET /my-progress
 X-User-Id: learner-42
 ```
 
-Nếu server chỉ tin header đó, người gọi có thể thay `learner-42` bằng định danh khác. Biết tên của tài khoản không chứng minh quyền sử dụng tài khoản.
+If the server simply trusts that header, a caller can replace `learner-42` with another identifier. Knowing an account's name does not prove authorization to use the account.
 
-Trong mô hình session opaque, client gửi một bí mật khó đoán; server dùng nó để tìm và kiểm tra ngữ cảnh do chính server quản lý. Việc gắn chủ thể được thực hiện từ nguồn đã được xác minh, không từ lời khai tùy ý của client.
+In an opaque session model, the client sends a hard-to-guess secret; the server uses it to locate and validate context managed by the server itself. Subject binding is performed from a verified source, not from arbitrary client claims.
 
-## 3. Một phiên dựa trên trạng thái phía server hoạt động thế nào?
+## 3. How Does a Server-Side State-Based Session Work?
 
-Đây là mô hình minh họa phổ biến, không phải kiến trúc duy nhất:
+This is a common illustrative model, not the only architecture:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng
-    participant S as Kho phiên
-    B->>A: Hoàn tất xác thực theo policy
-    A->>S: Tạo ngữ cảnh phiên đã xác thực
-    A-->>B: Set-Cookie chứa session secret mới
-    B->>A: GET /my-progress kèm Cookie
-    A->>S: Tra cứu và kiểm tra phiên
-    S-->>A: Chủ thể, thời hạn, trạng thái xác thực
-    A->>A: Kiểm tra quyền trên tài nguyên yêu cầu
-    A-->>B: Trả dữ liệu được phép
+    participant B as Browser
+    participant A as Application
+    participant S as Session Store
+    B->>A: Complete authentication per policy
+    A->>S: Create authenticated session context
+    A-->>B: Set-Cookie containing new session secret
+    B->>A: GET /my-progress with Cookie
+    A->>S: Look up and validate session
+    S-->>A: Subject, expiration, authentication state
+    A->>A: Check permissions on requested resource
+    A-->>B: Return authorized data
 ```
 
-### 3.1. Server tạo ngữ cảnh sau xác thực
+### 3.1. Server Creates Context After Authentication
 
-Một bản ghi phiên có thể được hình dung như sau. Đây là dữ liệu mô tả, không phải schema bắt buộc:
+A session record can be envisioned as follows. This is descriptive data, not a mandatory schema:
 
 ```text
 session_ref: internal-session-reference
@@ -107,153 +107,153 @@ revoked_at: null
 security_version: 7
 ```
 
-Không phải ứng dụng nào cũng lưu mọi trường trên. Điểm cần giữ là ngữ cảnh đủ để quyết định phiên nào đang truy cập, bằng chứng nào đã được chấp nhận và điều kiện nào làm phiên mất hiệu lực.
+Not every application stores all of the fields above. The key is retaining enough context to determine which session is accessing, what evidence has been accepted, and what conditions invalidate the session.
 
-Session state không cần chứa plaintext mật khẩu hoặc TOTP seed. Giữ credential dài hạn trong mỗi bản ghi phiên sẽ mở rộng nơi lưu bí mật mà việc tiếp tục tương tác không cần đến.
+Session state does not need to store plaintext passwords or TOTP seeds. Keeping long-term credentials in every session record expands the locations where secrets are stored unnecessarily for continued interaction.
 
-### 3.2. Client giữ giá trị ràng buộc phiên
+### 3.2. Client Holds the Session-Binding Value
 
-Response minh họa trên HTTPS:
+Illustrative response over HTTPS:
 
 ```http
 Set-Cookie: __Host-session=<opaque-secret>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Sau đó, trình duyệt gửi cookie phù hợp với các request nằm trong phạm vi của nó:
+Afterward, the browser sends the matching cookie with requests within its scope:
 
 ```http
 GET /my-progress HTTP/1.1
 Cookie: __Host-session=<opaque-secret>
 ```
 
-Trong mô hình này, client không cần nhận cả bản ghi quyền và lịch sử xác thực. Nó giữ một giá trị để server liên hệ với ngữ cảnh đã thiết lập.
+In this model, the client does not need to receive the entire record of permissions and authentication history. It holds a value for the server to correlate with the established context.
 
-Các thuộc tính trong ví dụ có ý nghĩa khác nhau: `Secure` giới hạn việc gửi cookie qua kết nối an toàn; `HttpOnly` ngăn JavaScript đọc cookie qua API cookie; `SameSite` ảnh hưởng việc gửi trong bối cảnh cross-site. Tiền tố `__Host-` có các ràng buộc về host và `Path` trên trình duyệt hỗ trợ. [Nguồn: MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
+The attributes in the example have distinct meanings: `Secure` restricts sending the cookie over secure connections; `HttpOnly` prevents JavaScript from reading the cookie via cookie APIs; `SameSite` affects sending in cross-site contexts. The `__Host-` prefix imposes constraints on host and `Path` in supporting browsers. [Source: MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 
-Đây là minh họa cơ chế, chưa phải cấu hình đầy đủ cho mọi luồng SSO hoặc triển khai đa domain. `HttpOnly` cũng không ngăn một script độc hại thực hiện hành động trong trang đang mở; còn `SameSite` không thay thế toàn bộ việc chống CSRF.
+This illustrates the mechanism, not a complete configuration for every SSO flow or multi-domain deployment. `HttpOnly` also does not prevent a malicious script from performing actions within an open page; and `SameSite` does not replace all CSRF protections.
 
-### 3.3. Mỗi request cần được đánh giá
+### 3.3. Every Request Must Be Evaluated
 
-Với request truy cập tài nguyên được bảo vệ, ứng dụng cần xác định ít nhất:
+For a request accessing a protected resource, the application needs to determine at least:
 
-- Artifact phiên có được chấp nhận và liên hệ với ngữ cảnh hợp lệ không?
-- Phiên còn hạn, chưa bị thu hồi và không vượt giới hạn trạng thái không?
-- Tài khoản còn được phép truy cập trong phạm vi yêu cầu không?
-- Bằng chứng xác thực có đáp ứng hành động hiện tại không?
-- Chủ thể có quyền đối với đúng tài nguyên đang yêu cầu không?
+- Is the session artifact accepted and correlated with a valid context?
+- Is the session still within its lifetime, unrevoked, and within state limits?
+- Is the account still permitted to access within the requested scope?
+- Does the authentication evidence satisfy the current action?
+- Does the subject have permission for the exact resource being requested?
 
-Không nhất thiết cả năm câu hỏi đều tạo ra một truy vấn database riêng. Nhưng nếu một câu trả lời được cache hoặc mã hóa trong token, hệ thống phải biết điều kiện cập nhật và giới hạn độ cũ của nó.
+Not all five questions necessarily produce a separate database query. However, if an answer is cached or encoded in a token, the system must know its update conditions and staleness limits.
 
-## 4. Session liên kết xác thực với phân quyền, không thay thế phân quyền
+## 4. Sessions Link Authentication to Authorization, Not Replace Authorization
 
-**Authentication** xác minh bằng chứng danh tính. **Session management** duy trì và kiểm tra ngữ cảnh tương tác theo thời gian. **Authorization** quyết định một chủ thể được thực hiện hành động nào trên tài nguyên nào.
+**Authentication** verifies identity evidence. **Session management** maintains and validates the interaction context over time. **Authorization** decides which actions a subject is permitted to perform on which resources.
 
-Ví dụ, một phiên hợp lệ xác định người gọi là người học A. Người học A có thể xem tiến độ của mình, nhưng điều đó chưa cho phép họ thay đường dẫn thành tiến độ của người học B.
+For example, a valid session identifies the caller as learner A. Learner A can view their own progress, but that does not allow them to change the path to view learner B's progress.
 
 ```text
-Phiên hợp lệ
-    → xác định chủ thể A
-    → yêu cầu xem tiến độ của B
-    → kiểm tra quyền trên tài nguyên của B
-    → từ chối nếu A không được phép
+Valid session
+    → identifies subject A
+    → requests to view B's progress
+    → checks permissions on B's resource
+    → denies if A is not permitted
 ```
 
-RBAC có thể xác định A là người học hoặc giảng viên. ABAC có thể xét tenant, khóa học, quan hệ với lớp và điều kiện truy cập. Chỉ kiểm tra “đã đăng nhập” là thiếu nếu endpoint cần các điều kiện đó.
+RBAC may identify A as a learner or instructor. ABAC may evaluate tenant, course, class relationship, and access conditions. Checking only "logged in" is insufficient if the endpoint requires those conditions.
 
-Quyền cũng có thể thay đổi khi phiên đang tồn tại. Nếu một vai trò bị thu hồi nhưng session giữ bản sao quyền từ lúc đăng nhập mãi mãi, người dùng có thể tiếp tục dùng quyền cũ. Cách xử lý cần thuộc thiết kế policy và cache, không thể suy ra từ việc session ID vẫn hợp lệ.
+Permissions can also change while a session exists. If a role is revoked but the session retains a snapshot of permissions from login forever, the user may continue using stale permissions. How this is handled belongs to policy and cache design and cannot be inferred merely from the session ID still being valid.
 
-Nguyên tắc ít quyền nhất còn áp dụng cho phạm vi phiên. Một phiên recovery có thể được phép đặt lại credential nhưng không được đọc dữ liệu quản trị. Một phiên bootstrap có thể được phép đăng ký MFA nhưng chưa dùng được các chức năng nghiệp vụ yêu cầu MFA.
+The principle of least privilege also applies to session scope. A recovery session may be allowed to reset credentials but not read administrative data. A bootstrap session may be allowed to enroll MFA but not yet use business functions that require MFA.
 
-## 5. Có session không đồng nghĩa đã hoàn tất đăng nhập
+## 5. Having a Session Does Not Mean Login Is Complete
 
-Một ứng dụng có thể duy trì nhiều loại ngữ cảnh:
+An application may maintain multiple types of contexts:
 
-| Ngữ cảnh | Ví dụ quyền được cấp | Điều chưa thể suy ra |
+| Context | Example Granted Capability | What Cannot Yet Be Inferred |
 | --- | --- | --- |
-| Anonymous | Giữ giỏ hàng hoặc lựa chọn ngôn ngữ | Đã biết danh tính người dùng |
-| Đã qua bước đầu, còn chờ MFA | Trình bày thử thách tiếp theo | Đã đáp ứng policy đăng nhập đầy đủ |
-| Authenticated | Truy cập chức năng nằm trong quyền và mức xác thực hiện có | Mọi hành động nhạy cảm đều được phép |
-| Step-up/recent authentication | Thực hiện một hành động cần bằng chứng mới hoặc mạnh hơn | Toàn bộ quyền trong mọi phiên khác cũng được nâng |
-| Recovery hoặc enrollment có giới hạn | Hoàn tất một thay đổi credential được phép | Có phiên nghiệp vụ đầy đủ |
+| Anonymous | Keep shopping cart or language preference | User identity is known |
+| Passed first step, awaiting MFA | Present next challenge | Full login policy has been satisfied |
+| Authenticated | Access features within current permissions and authentication level | All sensitive actions are permitted |
+| Step-up/recent authentication | Perform an action requiring fresh or stronger evidence | All privileges in all other sessions are also elevated |
+| Limited recovery or enrollment | Complete an allowed credential change | Full operational session exists |
 
-Các tên trạng thái trên là ví dụ mô hình. Điều quan trọng là backend thực thi phạm vi, thay vì chỉ ẩn các nút trên giao diện.
+The state names above are illustrative model examples. What matters is that the backend enforces the scope, rather than merely hiding buttons in the UI.
 
-Một tài khoản có `mfa_enabled=true` cũng chưa chứng minh một phiên cụ thể đã thực hiện MFA. Thuộc tính tài khoản mô tả khả năng hoặc cấu hình; ngữ cảnh phiên cần phản ánh bằng chứng của giao dịch xác thực thực tế.
+An account having `mfa_enabled=true` also does not prove a specific session performed MFA. An account attribute describes capability or configuration; the session context must reflect the evidence of the actual authentication transaction.
 
-Nếu đã có phiên anonymous trước đăng nhập, phải kiểm soát chuyển tiếp sang phiên authenticated. OWASP khuyến nghị đổi session ID sau thay đổi mức đặc quyền, đặc biệt khi đăng nhập, để chống session fixation. [Nguồn: OWASP — Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change)
+If an anonymous session existed before login, the transition to an authenticated session must be controlled. OWASP recommends changing the session ID after any privilege level change, especially upon login, to prevent session fixation. [Source: OWASP — Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change)
 
-Ý nghĩa là không để một giá trị mà bên tấn công đã biết hoặc áp đặt trước xác thực tiếp tục đại diện cho quyền sau xác thực. Việc giữ lại dữ liệu an toàn như ngôn ngữ giao diện khác với giữ nguyên bí mật ràng buộc phiên.
+The point is not to allow a value known to or imposed by an attacker before authentication to continue representing privileges after authentication. Retaining safe data like UI language is different from keeping the same session-binding secret.
 
-## 6. Vòng đời: tạo, sử dụng, xác thực lại và kết thúc
+## 6. Lifecycle: Creation, Use, Reauthentication, and Termination
 
-Session có khởi đầu và điều kiện kết thúc. Nếu chỉ có một ID không bao giờ hết hạn, thiết kế chưa kiểm soát đầy đủ vòng đời truy cập.
+A session has a beginning and termination conditions. If there is only an ID that never expires, the design does not adequately control the access lifecycle.
 
-| Giai đoạn | Điều xảy ra |
+| Phase | What Happens |
 | --- | --- |
-| Tạo | Hệ thống thiết lập ngữ cảnh và artifact ràng buộc phiên |
-| Sử dụng | Request trình bày artifact; server kiểm tra trước khi dùng ngữ cảnh |
-| Cập nhật | Một số trạng thái được cập nhật theo policy, chẳng hạn hoạt động gần nhất |
-| Reauthentication | Người dùng cung cấp lại bằng chứng khi policy yêu cầu |
-| Hết hạn | Một giới hạn thời gian làm phiên không còn được chấp nhận |
-| Thu hồi | Hệ thống chủ động làm phiên mất hiệu lực trước hạn |
-| Logout | Người dùng yêu cầu kết thúc phiên trong phạm vi được hỗ trợ |
+| Creation | System establishes context and session-binding artifact |
+| Use | Request presents artifact; server validates before using context |
+| Update | Certain state is updated per policy, such as last activity |
+| Reauthentication | User provides evidence again when policy requires |
+| Expiration | A time limit causes the session to no longer be accepted |
+| Revocation | System actively invalidates the session before expiration |
+| Logout | User requests ending the session within the supported scope |
 
-### Hai đồng hồ thường gặp
+### Two Common Clocks
 
-NIST phân biệt giới hạn tổng thời gian phiên với giới hạn không hoạt động. Phiên bị kết thúc khi giới hạn áp dụng hết hạn; các giá trị cụ thể phụ thuộc mức bảo đảm và bối cảnh. [Nguồn: NIST — Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication)
+NIST distinguishes between an overall session time limit and an inactivity limit. A session is terminated when an applicable limit expires; specific values depend on the assurance level and context. [Source: NIST — Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication)
 
-Ví dụ một sản phẩm chọn idle timeout 20 phút và overall timeout 8 giờ. Đây là tham số minh họa, không phải khuyến nghị mặc định cho mọi hệ thống.
+For example, a product chooses a 20-minute idle timeout and an 8-hour overall timeout. These are illustrative parameters, not default recommendations for every system.
 
 ```text
-Phút 0:   xác thực, bắt đầu phiên.
-Phút 10:  có hoạt động được policy công nhận.
-Phút 31:  gửi request tiếp theo.
-          Đã 21 phút không hoạt động → idle timeout đã hết.
+Minute 0:   authenticate, start session.
+Minute 10:  activity recognized by policy occurs.
+Minute 31:  next request is sent.
+            21 minutes of inactivity → idle timeout has expired.
 ```
 
-Cookie vẫn có thể còn trong trình duyệt ở phút 31. Việc còn gửi được cookie không làm server phải tiếp tục chấp nhận phiên.
+The cookie may still exist in the browser at minute 31. Still being able to send the cookie does not obligate the server to continue accepting the session.
 
-Nếu người dùng liên tục hoạt động, giới hạn tổng vẫn có thể yêu cầu xác thực lại. Việc “có request đi qua” không nên được hiểu là được kéo dài vô hạn bất chấp policy.
+If the user is continuously active, the overall limit may still require reauthentication. Merely "having requests pass through" should not be treated as extending indefinitely regardless of policy.
 
-Ứng dụng cũng cần định nghĩa hoạt động nào được tính. Các request nền, polling hoặc tải tài nguyên không luôn phản ánh người dùng còn hiện diện. Đó là quyết định thiết kế cần rõ ràng, đặc biệt với trang để mở lâu trên máy dùng chung.
+The application also needs to define which activities count. Background requests, polling, or resource loading do not always reflect that the user is still present. This is a design decision that must be explicit, especially for pages left open on shared machines.
 
-### Cookie hết hạn và phiên hết hạn khác nhau
+### Cookie Expiration and Session Expiration Are Different
 
-Thời hạn cookie điều khiển khả năng lưu/gửi tại trình duyệt. Thời hạn và trạng thái phiên điều khiển việc chấp nhận ở server hoặc verifier. Cả hai cần phối hợp nhưng không thể thay thế nhau.
+Cookie expiration controls storage/transmission capability in the browser. Session expiration and state control acceptance at the server or verifier. Both must work together, but neither can replace the other.
 
-Không nên chỉ dựa vào một bộ đếm JavaScript để kết thúc quyền truy cập. Người dùng có thể sửa client hoặc gọi API trực tiếp; quyết định từ chối phải được thực thi trên đường phục vụ tài nguyên.
+One should not rely solely on a JavaScript timer to end access. Users can modify the client or call APIs directly; the denial decision must be enforced on the resource-serving path.
 
-### Logout và thu hồi cần có phạm vi
+### Logout and Revocation Need Scope
 
-Xóa cookie tại một trình duyệt khiến trình duyệt đó không còn trình bày giá trị như trước. Nếu bản sao bí mật đã bị lấy ở nơi khác và vẫn được server chấp nhận, việc xóa cookie local chưa vô hiệu hóa bản sao đó.
+Deleting a cookie in one browser stops that browser from presenting the value as before. If a copy of the secret was captured elsewhere and is still accepted by the server, deleting the local cookie does not invalidate that copy.
 
-Đăng xuất phiên hiện tại, đăng xuất mọi thiết bị và kết thúc phiên SSO là các yêu cầu có phạm vi khác nhau. Giao diện cần mô tả đúng điều hệ thống thực thi.
+Logging out of the current session, logging out of all devices, and ending an SSO session are requests with different scopes. The UI needs to accurately describe what the system executes.
 
-## 7. Trạng thái phía server và trạng thái trong token
+## 7. Server-Side State and Token-Based State
 
-Một phiên không bắt buộc được lưu bằng một object trong bộ nhớ của đúng một server. Có nhiều cách biểu diễn và triển khai:
+A session does not have to be stored as an in-memory object on a single server. There are multiple ways to represent and implement it:
 
-| Mô hình | Client thường giữ gì? | Nơi quyết định/ngữ cảnh được kiểm tra |
+| Model | What Does the Client Typically Hold? | Where Are Decisions/Context Checked? |
 | --- | --- | --- |
-| Server-side session | Giá trị opaque tham chiếu tới phiên | Kho phiên và logic ứng dụng |
-| Artifact có chữ ký mang thông tin | Token chứa các trường được bảo vệ tính toàn vẹn | Verifier kiểm tra mật mã và policy; có thể thêm trạng thái khác |
-| Mô hình kết hợp | Cookie phiên, token API hoặc nhiều artifact với vai trò riêng | Nhiều thành phần được phối hợp theo thiết kế |
+| Server-side session | An opaque value referencing the session | Session store and application logic |
+| Signed artifact carrying information | A token containing integrity-protected fields | Verifier checks cryptography and policy; may add other state |
+| Hybrid model | Session cookie, API tokens, or multiple artifacts with distinct roles | Multiple components coordinated by design |
 
-Mô hình server-side giúp thay đổi trạng thái tại nơi lưu, nhưng còn phải xử lý chia sẻ kho, cache và khả năng sẵn sàng. Một ứng dụng chạy nhiều node không nên mặc định mọi request sẽ trở lại đúng node đang giữ phiên trong RAM.
+A server-side model makes changing state at the storage location straightforward, but still has to handle store sharing, caching, and availability. A multi-node application should not assume every request will return to the exact node holding the session in RAM.
 
-Mô hình token có thể giảm tra cứu trạng thái cho một số request, nhưng không tự giải quyết logout, thu hồi quyền và thay đổi chính sách tức thời. Nếu cần chấm dứt trước hạn, hệ thống phải có cơ chế thực thi hoặc mô tả rõ thời gian artifact còn được chấp nhận.
+A token model can reduce state lookups for some requests, but does not automatically solve logout, permission revocation, and immediate policy changes. If early termination is needed, the system must have an enforcement mechanism or clearly describe how long the artifact remains accepted.
 
-JWT là một định dạng có thể tham gia một thiết kế, không phải bằng chứng rằng toàn bộ hệ thống không có trạng thái. Tên định dạng cũng không quyết định token có được dùng cho API nào hoặc đại diện cho bằng chứng gì; verifier phải kiểm tra theo mục đích của artifact.
+JWT is a format that can participate in a design, not proof that the entire system is stateless. The format name also does not dictate which APIs a token may be used for or what evidence it represents; the verifier must check according to the artifact's intended purpose.
 
-NIST lưu ý access token và refresh token có thể còn hiệu lực sau khi phiên xác thực đã kết thúc. Không dùng sự hiện diện của access token như bằng chứng độc lập rằng người dùng vẫn còn hiện diện. [Nguồn: NIST — Access Tokens](https://pages.nist.gov/800-63-4/sp800-63b.html#access-tokens)
+NIST notes that access tokens and refresh tokens may remain valid after an authentication session has ended. Do not use the presence of an access token as standalone evidence that the user is still present. [Source: NIST — Access Tokens](https://pages.nist.gov/800-63-4/sp800-63b.html#access-tokens)
 
-Vì vậy, câu hỏi “ứng dụng dùng cookie hay token?” chưa đủ để biết thiết kế phiên. Cần hỏi thêm nơi giữ ngữ cảnh, nơi xác minh, hạn sử dụng và cơ chế thu hồi.
+Therefore, asking "does the application use cookies or tokens?" is not enough to know the session design. One must also ask where context is held, where verification occurs, what the expiration is, and what the revocation mechanism is.
 
-## 8. Liên hệ với Java và HttpSession
+## 8. Connection to Java and HttpSession
 
-Trong Jakarta Servlet, `HttpSession` cung cấp cách duy trì dữ liệu qua nhiều request và có thể tồn tại qua nhiều kết nối. Nó là cơ chế session của container, không phải lời khẳng định rằng người dùng đã xác thực. [Nguồn: Jakarta Servlet — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html)
+In Jakarta Servlet, `HttpSession` provides a way to persist data across multiple requests and may span multiple connections. It is a container session mechanism, not an assertion that the user is authenticated. [Source: Jakarta Servlet — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html)
 
-Hai giá trị sau trả lời hai câu hỏi khác nhau. Đoạn mã giả định đang ở trong quá trình xử lý một `HttpServletRequest` tên `request`:
+The following two values answer two different questions. The snippet assumes execution within the processing of an `HttpServletRequest` named `request`:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -263,91 +263,91 @@ HttpSession currentSession = request.getSession(false);
 Principal currentUser = request.getUserPrincipal();
 ```
 
-`getSession(false)` lấy session hợp lệ hiện có hoặc trả `null`, không yêu cầu tạo mới. `getUserPrincipal()` phản ánh principal theo cơ chế xác thực được container/tích hợp cung cấp. [Nguồn: Jakarta Servlet — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html)
+`getSession(false)` retrieves an existing valid session or returns `null`, without requesting creation of a new one. `getUserPrincipal()` reflects the principal according to the authentication mechanism provided by the container/integration. [Source: Jakarta Servlet — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html)
 
-| Kết quả | Cách hiểu có thể phù hợp |
+| Result | Potentially Appropriate Interpretation |
 | --- | --- |
-| Có session, chưa có principal | Có trạng thái anonymous hoặc luồng chưa xác thực |
-| Có session và principal | Có cả hai ngữ cảnh; vẫn cần kiểm tra quyền |
-| Không có session, có principal | Có thể đang dùng cách xác thực không cần HttpSession |
-| Không có cả hai | Không có những ngữ cảnh này trong request hiện tại |
+| Has session, no principal | Anonymous state or unauthenticated flow exists |
+| Has session and principal | Both contexts exist; authorization checks are still required |
+| No session, has principal | May be using an authentication method that does not need HttpSession |
+| Neither exists | Neither context is present in the current request |
 
-Framework có thể quản lý security context bằng cơ chế riêng. Đoạn mã chỉ minh họa sự khác biệt khái niệm, không phải một bộ lọc đăng nhập đầy đủ cho mọi ứng dụng Java.
+A framework may manage the security context via its own mechanism. The snippet only illustrates the conceptual difference, not a complete login filter for every Java application.
 
-### Tạo session không phải xác thực người dùng
+### Creating a Session Is Not Authenticating a User
 
-Lời gọi `request.getSession()` có thể tạo session mới. Nếu viết một điều kiện kiểu “lấy được session thì cho truy cập”, ứng dụng có thể tự tạo session anonymous rồi coi đó là đã đăng nhập.
+Calling `request.getSession()` can create a new session. If a condition is written like "if a session is obtained, allow access," the application could automatically create an anonymous session and treat it as logged in.
 
-Tương tự, lưu `loggedIn=true` từ dữ liệu client không tạo bằng chứng. Framework hoặc thành phần xác thực cần thiết lập ngữ cảnh từ quy trình đã kiểm tra, còn ứng dụng áp dụng phân quyền dựa trên ngữ cảnh tin cậy đó.
+Similarly, storing `loggedIn=true` from client data does not create evidence. The framework or authentication component must establish the context from a verified process, while the application enforces authorization based on that trusted context.
 
-`HttpSession.invalidate()` kết thúc session tương ứng của container. Nó không tự hủy mọi session của cùng người dùng ở các trình duyệt khác, token API độc lập hoặc phiên của IdP. Việc kết thúc toàn bộ cần chức năng phối hợp riêng.
+`HttpSession.invalidate()` ends the corresponding container session. It does not automatically destroy all sessions of the same user in other browsers, standalone API tokens, or IdP sessions. Full termination requires separate coordinated functionality.
 
-## 9. Một người dùng có thể có nhiều phiên
+## 9. One User Can Have Multiple Sessions
 
-Một người có thể dùng laptop, điện thoại và máy tính bảng đồng thời. Mỗi client có thể có phiên và mức xác thực khác nhau. User ID giống nhau không có nghĩa session secret, thời điểm đăng nhập và quyền truy cập hiện hành của mọi phiên đều giống nhau.
+A single person may use a laptop, phone, and tablet simultaneously. Each client may have a different session and authentication level. Having the same User ID does not mean the session secret, login time, and current access permissions of every session are identical.
 
-Trong cùng một hồ sơ trình duyệt, nhiều tab thường dùng chung cookie phù hợp. Vì vậy, mở tab mới chưa chắc tạo phiên đăng nhập mới. Mô hình chia sẻ này cũng giải thích vì sao đăng xuất ở một tab có thể ảnh hưởng tab khác.
+Within the same browser profile, multiple tabs typically share matching cookies. Therefore, opening a new tab does not necessarily create a new login session. This sharing model also explains why logging out in one tab can affect another tab.
 
-Đóng tab không tự gửi một tín hiệu đáng tin rằng người dùng đã kết thúc tương tác. Kết thúc truy cập nên dựa trên logout và các giới hạn được server thực thi, thay vì phụ thuộc hoàn toàn vào một sự kiện trên trình duyệt.
+Closing a tab does not automatically send a reliable signal that the user has ended their interaction. Access termination should rely on logout and server-enforced limits, rather than depending entirely on a browser event.
 
-### SSO có nhiều ngữ cảnh liên quan
+### SSO Involves Multiple Related Contexts
 
-Ví dụ, người dùng có phiên tại IdP và phiên local ở cổng học tập. Cổng học tập có thể chuyển hướng đến IdP để nhận kết quả xác thực rồi thiết lập phiên của mình.
+For example, a user has a session at the IdP and a local session at the learning portal. The learning portal may redirect to the IdP to receive an authentication result and then establish its own session.
 
-Phiên local hết hạn trong khi phiên IdP còn hợp lệ có thể dẫn đến việc người dùng quay lại cổng mà không phải gõ mật khẩu lần nữa. Điều đó không chứng minh session local cũ chưa hết hạn; có thể một quy trình xác thực mới đã sử dụng phiên IdP còn hiệu lực.
+The local session expiring while the IdP session remains valid may lead to the user returning to the portal without typing a password again. That does not prove the old local session never expired; a new authentication flow may have used the still-valid IdP session.
 
-Ngược lại, đăng xuất khỏi cổng không tự bảo đảm phiên IdP đã kết thúc. Đây là lý do cần xác định phạm vi khi nói “đăng xuất khỏi ứng dụng” hoặc “đăng xuất khỏi hệ thống SSO”.
+Conversely, logging out of the portal does not automatically guarantee the IdP session has ended. This is why scope must be defined when saying "log out of the application" or "log out of the SSO system."
 
-Danh tính workload sử dụng client credential hoặc chứng thư có vòng đời truy cập riêng. Không phải mọi lần gọi API của một service đều là một phiên trình duyệt của con người, dù chúng đều cần kiểm soát artifact và quyền.
+Workload identities using client credentials or certificates have their own access lifecycle. Not every API call by a service is a human browser session, though all require artifact and permission controls.
 
-## 10. Những rủi ro xuất phát từ việc giữ ngữ cảnh truy cập
+## 10. Risks Stemming from Maintaining Access Context
 
-Session giảm nhu cầu liên tục nhập credential, nhưng tạo ra một artifact có thể bị dùng lại nếu bị đánh cắp hoặc xử lý sai.
+Sessions reduce the need to repeatedly enter credentials, but create an artifact that can be reused if stolen or mishandled.
 
-| Rủi ro | Hiểu đúng ở mức nền tảng |
+| Risk | Foundational Understanding |
 | --- | --- |
-| Session hijacking | Bên khác lấy được phương tiện sử dụng phiên và tìm cách mạo danh |
-| Session fixation | Giá trị đã bị biết/áp đặt trước xác thực tiếp tục mang quyền sau đăng nhập |
-| Phiên sống quá lâu | Bằng chứng cũ tiếp tục được dùng ngoài giới hạn mong muốn |
-| Quyền trong phiên bị cũ | Bản sao quyền không phản ánh thu hồi hoặc thay đổi hiện hành |
-| Chỉ logout phía client | Bản sao artifact ở nơi khác còn có thể được chấp nhận |
-| Nhầm ngữ cảnh | Dùng recovery session hoặc phiên chờ MFA như phiên đầy đủ |
-| Lộ qua quan sát hệ thống | Session secret xuất hiện trong URL, log, trace hoặc công cụ hỗ trợ |
+| Session hijacking | Another party obtains the session usage artifact and attempts impersonation |
+| Session fixation | A value known/imposed before authentication continues carrying privileges after login |
+| Overly long-lived sessions | Stale evidence continues to be used beyond intended limits |
+| Stale permissions in session | Cached permission copy does not reflect current revocations or changes |
+| Client-only logout | Copies of the artifact elsewhere may still be accepted |
+| Context confusion | Using a recovery session or MFA-pending session as a full session |
+| Exposure via system observability | Session secret appears in URLs, logs, traces, or support tools |
 
-Session secret trong mô hình bearer cần được bảo vệ như một bí mật mang quyền. MFA đã dùng lúc đăng nhập không tự ngăn một bên khác sử dụng cookie bị lấy sau đó; đó là một phần lý do quản lý phiên vẫn cần thiết khi hệ thống có MFA.
+A session secret in a bearer model must be protected as a capability-bearing secret. MFA used at login does not automatically prevent another party from using a cookie captured afterward; that is part of why session management remains necessary when a system has MFA.
 
-Không đặt mật khẩu, seed hoặc toàn bộ session secret vào log để theo dõi request. Có thể dùng tham chiếu nội bộ hoặc mã tương quan không dùng được để truy cập, kèm kiểm soát quyền đọc dữ liệu vận hành.
+Do not place passwords, seeds, or full session secrets in logs for request tracking. Internal references or correlation IDs that cannot be used for access may be used instead, along with access controls on operational data.
 
-Đối với request thay đổi trạng thái qua trình duyệt, cần xem xét cả CSRF lẫn việc bảo vệ cookie. Việc server nhận đúng cookie không luôn chứng minh người dùng chủ động muốn thực hiện hành động đó.
+For state-changing requests via browsers, both CSRF and cookie protection must be considered. The server receiving the right cookie does not always prove the user intentionally wanted to perform that action.
 
-## 11. Tình huống tổng hợp và cách kiểm tra cách hiểu
+## 11. Synthesis Scenario and How to Verify Understanding
 
-Một người học mở cổng bằng hai tab và một ứng dụng trên điện thoại. Hai tab dùng chung cookie trong hồ sơ trình duyệt; điện thoại có ngữ cảnh truy cập riêng.
+A learner opens the portal in two tabs and a mobile app. The two tabs share cookies within the browser profile; the phone has its own access context.
 
-Sau khi hoàn tất xác thực, trình duyệt nhận artifact phiên mới. Server dùng nó để nhận diện người học, nhưng vẫn kiểm tra người học có được xem đúng tiến độ và tài liệu yêu cầu hay không.
+After completing authentication, the browser receives a new session artifact. The server uses it to identify the learner, yet still checks whether the learner is allowed to view the exact progress and materials requested.
 
-Khi người đó chuyển sang chức năng quản lý lớp cần bằng chứng mới, hệ thống yêu cầu step-up cho ngữ cảnh phù hợp. Phiên trên điện thoại không tự nhận cùng mức xác thực chỉ vì cùng tài khoản.
+When that person switches to a class management function requiring fresh evidence, the system requires step-up authentication for the appropriate context. The session on the phone does not automatically receive the same authentication level just because it belongs to the same account.
 
-Nếu người quản trị thu hồi quyền quản lý lớp, những request sau cần bị xử lý theo cam kết cập nhật quyền của hệ thống. Cookie còn hạn không phải lý do giữ nguyên đặc quyền đã bị thu hồi.
+If an administrator revokes class management permission, subsequent requests must be handled according to the system's permission update guarantees. A still-valid cookie is not a reason to retain revoked privileges.
 
-Khi chọn logout trình duyệt, server kết thúc phiên trong phạm vi được công bố. Nếu chức năng chỉ logout phiên hiện tại, điện thoại có thể vẫn còn phiên riêng. Nếu chọn logout mọi thiết bị, hệ thống phải thực thi đúng phạm vi đó thay vì chỉ xóa cookie ở hai tab.
+When selecting browser logout, the server ends the session within the declared scope. If the feature only logs out the current session, the phone may still keep its own session. If "log out of all devices" is chosen, the system must enforce that exact scope rather than only deleting cookies in the two tabs.
 
-Các tình huống dưới đây giúp đánh giá hiểu đúng về session:
+The scenarios below help evaluate a sound understanding of sessions:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Chỉ tạo HttpSession trước đăng nhập | Không tự có quyền của người dùng đã xác thực |
-| Gửi một session ID tùy ý hoặc user ID | Không tự được gắn với tài khoản được khai |
-| Giữ cookie sau khi server cho phiên hết hạn | Request được bảo vệ vẫn bị từ chối |
-| Phiên đã xác thực gọi tài nguyên của người khác | Phân quyền tài nguyên vẫn được thực thi |
-| Cùng người dùng có hai client | Vòng đời và mức xác thực có thể khác nhau |
-| Đổi session ID sau xác thực | Artifact trước đó không tiếp tục đại diện cùng quyền trái thiết kế |
-| Tài khoản hoặc quyền bị thu hồi | Ngữ cảnh truy cập được cập nhật/từ chối theo cơ chế đã công bố |
-| Đăng xuất một ứng dụng SSO | Phân biệt phiên local với phiên IdP và các ứng dụng khác |
+| Only creating an HttpSession before login | Does not automatically grant authenticated user permissions |
+| Sending an arbitrary session ID or user ID | Is not automatically bound to the claimed account |
+| Keeping cookie after server expires the session | Protected requests are still denied |
+| Authenticated session requests another person's resource | Resource authorization is still enforced |
+| Same user with two clients | Lifecycles and authentication levels may differ |
+| Rotating session ID after authentication | Previous artifact does not continue representing the same privileges contrary to design |
+| Account or permission is revoked | Access context is updated/denied per declared mechanism |
+| Logging out of one SSO application | Distinguish local session from IdP session and other applications |
 
-Một mô tả session đầy đủ cần trả lời được: ngữ cảnh thuộc chủ thể nào, client chứng minh sự liên tục bằng gì, server hoặc verifier chấp nhận đến khi nào và sự kiện nào khiến ngữ cảnh không còn được sử dụng. Các chi tiết như cookie, kho phiên hay token đều phục vụ những câu hỏi đó.
+A complete session description must be able to answer: which subject does the context belong to, how does the client prove continuity, until when does the server or verifier accept it, and what events render the context no longer usable. Details such as cookies, session stores, or tokens all serve those questions.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b.html#session-management)

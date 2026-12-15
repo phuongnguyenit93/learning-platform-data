@@ -1,97 +1,97 @@
-# Disaster recovery IAM: Phục hồi thảm họa mà không đánh đổi quyền truy cập
+# IAM Disaster Recovery: Recovering from Disasters Without Compromising Access Control
 
-## 1. Disaster recovery IAM là gì?
+## 1. What Is IAM Disaster Recovery?
 
-**Disaster recovery (DR) cho Identity and Access Management (IAM)** là tập hợp kiến trúc, quy trình, dữ liệu, con người và kiểm thử nhằm khôi phục những chức năng quản lý danh tính và quyền truy cập sau một sự cố nghiêm trọng. Thảm họa có thể làm mất một vùng hạ tầng, phá hỏng dữ liệu, cô lập mạng, khiến Identity Provider (IdP) không còn khả dụng, làm mất quyền quản trị hoặc buộc hệ thống phải ngừng hoạt động để điều tra xâm nhập.
+**Disaster recovery (DR) for Identity and Access Management (IAM)** is the combination of architecture, procedures, data, personnel, and testing designed to restore identity and access management functions after a major incident. A disaster may destroy an infrastructure region, corrupt data, partition networks, render the Identity Provider (IdP) unavailable, lock out administrative access, or force a system shutdown to investigate an intrusion.
 
-Một chiến lược DR thành công không chỉ đưa màn hình SSO trở lại. Nó còn phải giữ **tính đúng đắn của danh tính và quyền**:
+A successful DR strategy does more than bring the SSO screen back online. It must preserve **identity and permission correctness**:
 
-- Người dùng hợp lệ được xác thực và truy cập trong phạm vi cho phép.
-- Người đã nghỉ việc (**Leaver**) không bị tái kích hoạt khi dữ liệu cũ được phục hồi.
-- Nhân viên thay đổi vai trò (**Mover**) không nhận lại nhóm/quyền đã thu hồi.
-- Nhân viên mới (**Joiner**) được tạo tài khoản đúng định danh, tránh tạo trùng ở IdP hoặc ứng dụng đích.
-- Ứng dụng, tài khoản dịch vụ và hệ thống quản trị không tự động bỏ kiểm tra xác thực/ủy quyền để đạt chỉ tiêu uptime.
-- Các quyết định khẩn cấp và thao tác phục hồi vẫn có bằng chứng kiểm toán.
+- Valid users authenticate and access resources within permitted boundaries.
+- Departed employees (**Leavers**) are not reactivated when older data is restored.
+- Employees who changed roles (**Movers**) do not regain revoked groups/permissions.
+- New employees (**Joiners**) receive accounts with accurate identifiers without duplicates at the IdP or target apps.
+- Applications, service accounts, and admin planes never automatically drop authentication/authorization checks to meet uptime targets.
+- Emergency decisions and recovery actions retain audit evidence.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, IAM gắn với vòng đời **Joiner–Mover–Leaver**, nguồn danh tính từ HR, directory, IdP, SSO, SCIM, chính sách **RBAC/ABAC**, tài khoản dịch vụ và cơ chế thu hồi quyền. DR phải bảo vệ được **toàn bộ chuỗi này**, không chỉ một database.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, IAM connects the **Joiner–Mover–Leaver** lifecycle with HR identity sources, directories, IdPs, SSO, SCIM, **RBAC/ABAC** policies, service accounts, and revocation mechanisms. DR must protect **this entire chain**, not just a single database.
 
-### Ví dụ mở đầu
+### Opening Example
 
-08:00, vùng A chứa IdP và directory chính ngừng hoạt động. Vùng B có máy chủ dự phòng nhưng còn thiếu một số cập nhật nhóm và disable tài khoản từ 07:55 đến 08:00. Trong khoảng đó HR đã xác nhận hai trường hợp Leaver và một thay đổi quyền admin. Nếu chuyển tất cả traffic sang B ngay, đăng nhập có thể hoạt động trở lại nhưng các quyền đã thu hồi có nguy cơ xuất hiện lại.
+At 08:00, region A hosting the primary IdP and directory goes down. Region B holds standby servers, but still lacks several group updates and account disablements from 07:55 to 08:00. During those five minutes, HR confirmed two Leaver departures and one admin permission removal. Shifting all traffic to B immediately might restore logins, yet revoked permissions risk reappearing.
 
-Quyết định DR ở đây không phải “có region B hay không”, mà là **region B đã đủ điều kiện phục vụ những request nào, cần đối soát dữ liệu gì và khi nào được mở lại các thao tác nhạy cảm**.
+The DR decision here is not "do we have region B?", but **which requests region B is qualified to serve, what data needs reconciliation, and when sensitive operations may reopen**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt DR với backup, high availability, failover và business continuity.
-2. Lập bản đồ phụ thuộc IAM, phân nhóm chức năng cần khôi phục theo mức ưu tiên.
-3. Đặt RTO/RPO và các *security invariants* cho xác thực, cấp quyền, thu hồi và provisioning.
-4. Thiết kế DR topology, cơ chế phục hồi khóa, dữ liệu và phiên đăng nhập.
-5. Xây dựng runbook chuyển vùng, khôi phục, đối soát JML và failback.
-6. Diễn tập mất vùng, mất IdP/directory, mất signing key, đứt replication và sự cố bảo mật.
+1. Distinguish DR from backup, high availability, failover, and business continuity.
+2. Map IAM dependencies and prioritize functions for restoration.
+3. Define RTO/RPO and *security invariants* for authentication, authorization, revocation, and provisioning.
+4. Design DR topologies and recovery mechanisms for keys, data, and login sessions.
+5. Build runbooks for regional failover, restoration, JML reconciliation, and failback.
+6. Drill region loss, IdP/directory loss, signing-key loss, broken replication, and security incidents.
 
-## 2. DR khác backup và high availability ở điểm nào?
+## 2. How Does DR Differ from Backup and High Availability?
 
-| Năng lực | Câu hỏi giải quyết | Ví dụ | Giới hạn |
+| Capability | Question Addressed | Example | Limitation |
 |---|---|---|---|
-| **High availability (HA)** | Một thành phần hỏng thì dịch vụ có tiếp tục không? | Hai IdP instance ở hai availability zone | Không tự khắc phục xóa dữ liệu hoặc cấu hình lỗi lan sang tất cả instance |
-| **Failover** | Chuyển traffic/workload sang nơi còn khỏe như thế nào? | Chuyển từ region A sang B | Có thể chuyển sang dữ liệu stale, key/policy không tương thích |
-| **Backup/restore** | Lấy lại trạng thái từ recovery point nào? | Restore directory snapshot và journal | Có thể mất thay đổi sau snapshot; thường không khôi phục dịch vụ tức thì |
-| **Disaster recovery** | Khôi phục **chuỗi năng lực IAM** tới trạng thái vận hành đúng ra sao? | Khôi phục IdP, directory, khóa ký, SSO, SCIM, audit và quyền JML | Phải điều phối cả con người, dữ liệu, mạng, bảo mật và hệ thống đích |
-| **Business continuity** | Hoạt động nghiệp vụ duy trì ở mức nào trong và sau thảm họa? | Một số nghiệp vụ chỉ đọc tiếp tục bằng token hợp lệ | Không tương đương phục hồi toàn bộ IAM |
+| **High availability (HA)** | Does the service continue if one component breaks? | Two IdP instances across two availability zones | Does not fix data deletions or bad configs replicating to all instances |
+| **Failover** | How do we shift traffic/workloads to a healthy location? | Shifting from region A to B | May fail over to stale data or incompatible keys/policies |
+| **Backup/restore** | Which recovery point do we restore state from? | Restoring directory snapshot and journal | May miss post-snapshot changes; usually not instantaneous recovery |
+| **Disaster recovery** | How do we restore the **IAM capability chain** to accurate operations? | Restoring IdP, directory, signing keys, SSO, SCIM, auditing, and JML rights | Must coordinate people, data, networking, security, and target systems |
+| **Business continuity** | What level of business operations continues during and after a disaster? | Selected read-only operations continuing with valid tokens | Not equivalent to full IAM restoration |
 
-**Replication không phải backup**: lỗi xóa tài khoản, thay đổi policy sai hay mã độc có thể lan tới các bản sao. **Backup không tự bảo đảm RTO**: dù còn snapshot, việc khôi phục IdP có thể cần database, secret store, khóa giải mã và kết nối mạng mà chính sự cố đã làm mất.
+**Replication is not backup**: accidental account deletions, bad policy changes, or malware can propagate to replicas. **Backups do not guarantee RTO**: even with intact snapshots, restoring the IdP may require databases, secret stores, decryption keys, and network links that the disaster itself wiped out.
 
-DR cần cả năng lực **vận hành giảm chức năng an toàn** (*degraded mode*) lẫn kế hoạch quay trở lại vận hành bình thường.
+DR requires both **safe reduced-functionality operations** (*degraded mode*) and a plan to return to normal operations.
 
-## 3. Xác định các luồng IAM trọng yếu trước khi thiết kế DR
+## 3. Identifying Critical IAM Flows Before Designing DR
 
-Một hệ thống có thể có nhiều đường phụ thuộc khác nhau. Đừng gọi tất cả là “IAM down” mà không phân biệt tác động.
+Systems often have multiple dependency paths. Never lump everything under "IAM is down" without differentiating impact.
 
-### 3.1 Ma trận chức năng và phụ thuộc
+### 3.1 Function and Dependency Matrix
 
-| Luồng nghiệp vụ | Thành phần thường phụ thuộc | Biểu hiện khi hỏng | Điều cần khôi phục |
+| Business Flow | Typical Dependencies | Failure Symptoms | What Must Be Restored |
 |---|---|---|---|
-| Đăng nhập OIDC mới | IdP, directory/identity store, MFA, DNS, TLS, `/authorize`, `/token` | Redirect, MFA hoặc code exchange lỗi | End-to-end login đúng issuer, client và policy |
-| Đăng nhập SAML mới | IdP, metadata, signing certificate, mạng | Không tạo/xác minh được assertion | Trust, audience, recipient, signature và federation route |
-| Refresh token | Authorization server, session/refresh state, key service | Access token hết hạn nhưng không refresh được | Token endpoint và revocation đúng |
-| API dùng JWT cục bộ | JWT verifier, JWKS/public-key cache, RBAC/ABAC | Có thể tiếp tục dù IdP down, trừ khi cần policy trực tuyến | Chữ ký, claim, độ mới của quyền và revocation |
-| API dùng opaque token | Introspection endpoint, cache theo chính sách | Request có thể lỗi khi introspection mất | Endpoint hoặc degraded policy có TTL được phê duyệt |
-| Directory search/bind/write | AD/LDAP, DNS, Kerberos, replica, storage | Login, tra cứu hoặc cập nhật tài khoản lỗi | Read/write path và consistency của account state |
-| Joiner | HR, IAM orchestrator, IdP/directory, SCIM | Không tạo được account/nhóm | Durable event, idempotency và target confirmation |
-| Mover | Group/role/attribute, policy, SCIM | Quyền cũ và mới có thể cùng tồn tại | Desired state mới và thu hồi role cũ |
-| Leaver | Disable, revoke, session, token, SaaS | Quyền truy cập tồn dư | Chặn đăng nhập và xác nhận từng enforcement point |
-| Tài khoản dịch vụ | Token issuer, client credential, workload trust, KMS | Không xin token mới hoặc service auth thất bại | Issuer/key/credential được phục hồi an toàn |
-| Quản trị IAM | SSO admin, PAM, console, MFA, break-glass | Operator bị khóa khỏi hệ thống cần sửa | Đường quản trị độc lập có kiểm toán |
-| Audit và incident response | Event journal, SIEM, log pipeline, clock | Không quan sát được thay đổi quyền | Bằng chứng đầy đủ hoặc xác định được log gap |
+| New OIDC login | IdP, directory/identity store, MFA, DNS, TLS, `/authorize`, `/token` | Redirects, MFA, or code exchange fail | End-to-end login with right issuer, clients, and policies |
+| New SAML login | IdP, metadata, signing certificates, network | Cannot generate/verify assertions | Trust, audience, recipient, signature, and federation route |
+| Token refresh | Authorization server, session/refresh state, key service | Access tokens expire and cannot renew | Token endpoint and accurate revocation |
+| API using local JWT validation | JWT verifier, JWKS/public-key cache, RBAC/ABAC | May continue while IdP is down unless online policy required | Signatures, claims, permission freshness, and revocation |
+| API using opaque tokens | Introspection endpoint, policy-bounded cache | Requests fail when introspection drops | Endpoint or degraded policy with approved TTL |
+| Directory search/bind/write | AD/LDAP, DNS, Kerberos, replicas, storage | Logins, lookups, or account updates fail | Read/write paths and account-state consistency |
+| Joiner | HR, IAM orchestrator, IdP/directory, SCIM | Cannot create accounts/groups | Durable events, idempotency, and target confirmation |
+| Mover | Groups/roles/attributes, policies, SCIM | Old and new permissions may coexist | Latest desired state and old-role revocation |
+| Leaver | Disablement, revocation, sessions, tokens, SaaS | Residual access | Block logins and confirm every enforcement point |
+| Service accounts | Token issuer, client credentials, workload trust, KMS | Cannot obtain fresh tokens or service auth fails | Safely restored issuer/keys/credentials |
+| IAM administration | SSO admin, PAM, consoles, MFA, break-glass | Operators locked out of systems needing repair | Independent, audited admin path |
+| Auditing & incident response | Event journal, SIEM, log pipelines, clocks | Loss of visibility into permission edits | Complete evidence or explicitly tracked log gaps |
 
-Không phải sản phẩm nào cũng chạy đủ các thành phần. Ví dụ, một IdP có thể dùng identity store nội bộ và không gọi LDAP mỗi lần login; ứng dụng khác có thể tự giữ session sau SSO. Phải lập **sơ đồ phụ thuộc thực tế** từ trace, cấu hình và kiểm thử.
+Not every product runs all components. For instance, an IdP may use an internal identity store without calling LDAP on every login; another app may keep its own session after SSO. Build an **actual dependency map** from traces, configs, and testing.
 
-### 3.2 Control plane và data plane
+### 3.2 Control Plane and Data Plane
 
-Trong kiến trúc IAM có thể phân biệt về mặt logic:
+Logically, IAM architecture separates into:
 
-- **Identity/control plane**: tạo user, chỉnh role, policy, issuing tokens, directory writes, JML orchestration, connector config.
-- **Enforcement/data plane**: API, gateway, ứng dụng và dịch vụ thực thi quyết định truy cập dựa trên token/phiên/chính sách.
-- **Management/recovery plane**: console, backup repository, KMS/HSM recovery, PAM hoặc break-glass, audit control.
+- **Identity/control plane**: creating users, editing roles, policies, issuing tokens, directory writes, JML orchestration, connector config.
+- **Enforcement/data plane**: APIs, gateways, applications, and services enforcing access decisions from tokens/sessions/policies.
+- **Management/recovery plane**: consoles, backup repositories, KMS/HSM recovery, PAM or break-glass, audit controls.
 
-Khi IdP outage, một API dùng JWT đã được xác minh và chính sách hợp lệ có thể tiếp tục phục vụ cho đến giới hạn token. Điều này không chứng minh control plane đã phục hồi: đăng nhập mới, refresh token, disable account hoặc cấp quyền có thể vẫn lỗi.
+During an IdP outage, an API validating verified JWTs and valid policies can continue serving until token expiry. This does not prove the control plane has recovered: new logins, refreshes, account disablement, or permission grants may still fail.
 
-### 3.3 Sơ đồ các dependency trong DR
+### 3.3 DR Dependency Diagram
 
 ```mermaid
 flowchart TB
-    HR["HR / nguồn sự kiện JML"] --> IAM["IAM workflow + durable journal"]
+    HR["HR / JML event source"] --> IAM["IAM workflow + durable journal"]
     IAM --> DIR["Directory / LDAP / AD"]
     IAM --> IDP["IdP / SSO / Token Service"]
     IAM --> Q["SCIM queue + connectors"]
-    Q --> SAAS["SaaS / ứng dụng đích"]
+    Q --> SAAS["SaaS / target apps"]
     DIR --> IDP
     MFA["MFA / directory federation"] --> IDP
     KMS["KMS/HSM + signing/encryption keys"] --> IDP
-    IDP --> APP["Ứng dụng / session"]
+    IDP --> APP["Application / session"]
     APP --> API["API / Gateway"]
     PDP["RBAC/ABAC PDP"] --> API
     DIR --> PDP
@@ -102,206 +102,206 @@ flowchart TB
     REC["DR runbook + emergency access"] --> IAM
     REC --> DIR
     REC --> IDP
-    BK["Backup + recovery manifest"] --> REC
+    BK["Backups + recovery manifest"] --> REC
 ```
 
-Sơ đồ cho thấy DR có thể thất bại dù bản sao IdP còn sống: directory, KMS, MFA, network, policy, queue và đường quản trị đều có thể là **điểm lỗi chung**.
+The diagram shows DR can fail even if an IdP replica survives: directories, KMS, MFA, networking, policies, queues, and administrative paths can all act as **shared points of failure**.
 
-## 4. Phân loại thảm họa theo phạm vi và mức tin cậy
+## 4. Classifying Disasters by Scope and Trust Level
 
-### 4.1 Sự cố hạ tầng
+### 4.1 Infrastructure Incidents
 
-- Mất node/cluster, một availability zone, một region hoặc connectivity giữa các region.
-- DNS, load balancer, reverse proxy, certificate/TLS, storage, KMS/HSM hay MFA provider lỗi.
-- Mất đường quản trị khiến operator không thể thực hiện failover mặc dù standby có sẵn.
+- Loss of a node/cluster, availability zone, region, or cross-region connectivity.
+- DNS, load balancer, reverse proxy, certificate/TLS, storage, KMS/HSM, or MFA provider failures.
+- Loss of administrative access preventing operators from executing failover even when standby exists.
 
-### 4.2 Sự cố dữ liệu và cấu hình
+### 4.2 Data and Configuration Incidents
 
-- Directory database hỏng, IdP config bị thay nhầm, schema migration thất bại.
-- Sự kiện JML bị mất hoặc thứ tự cập nhật nhóm/role bị đảo.
-- Backup cũ không tương thích với policy hoặc signing key hiện hành.
-- Replication lag hoặc split brain khiến hai region có trạng thái disable khác nhau.
+- Corrupted directory database, misconfigured IdP settings, failed schema migrations.
+- Lost JML events or inverted group/role update ordering.
+- Older backups incompatible with current policies or signing keys.
+- Replication lag or split brain giving two regions conflicting disable states.
 
-### 4.3 Sự cố an ninh
+### 4.3 Security Incidents
 
-- Nghi khóa ký bị lộ, tài khoản admin bị chiếm, policy bị thay trái phép, ransomware hoặc identity store bị đầu độc.
-- Không thể tin tất cả replica hoặc recovery point chỉ vì chúng đang online.
-- Quy trình ưu tiên **containment, bảo toàn bằng chứng, chọn điểm sạch và rotate/revoke** trước khi mở rộng traffic.
+- Suspected compromised signing keys, hijacked admin accounts, unauthorized policy edits, ransomware, or poisoned identity stores.
+- Replicas or recovery points cannot be trusted solely because they are online.
+- Procedures prioritize **containment, evidence preservation, clean point selection, and rotate/revoke** before widening traffic.
 
-Không dùng quy trình “failover sang replica bất kỳ” cho tình huống nghi compromise. Bản sao có thể chứa cùng dữ liệu độc hại; phục hồi availability mà không kiểm trust có thể duy trì hoặc mở rộng xâm nhập.
+Never run a blind "fail over to any replica" procedure during suspected compromise. Standby copies may hold the same malicious data; restoring availability without verifying trust can sustain or widen an intrusion.
 
-## 5. Xác định RTO, RPO và mức phục vụ tối thiểu
+## 5. Defining RTO, RPO, and Minimum Service Levels
 
-### 5.1 Các khái niệm
+### 5.1 Core Concepts
 
-- **RTO (Recovery Time Objective):** thời gian mục tiêu khôi phục chức năng sau sự cố.
-- **RPO (Recovery Point Objective):** khoảng dữ liệu thay đổi tối đa chấp nhận mất khi quay về recovery point.
-- **MTTD (Mean Time To Detect):** thời gian trung bình để phát hiện.
-- **MTTR (Mean Time To Restore/Recover):** thời gian trung bình phục hồi, cần nói rõ định nghĩa khi báo cáo.
-- **Mức phục vụ tối thiểu:** những chức năng còn phải cung cấp trong khi DR chưa hoàn tất, ví dụ API đọc với JWT hợp lệ, ghi nhận Leaver events, khóa khẩn cấp tài khoản bị compromise.
+- **RTO (Recovery Time Objective):** target duration to restore a function after an incident.
+- **RPO (Recovery Point Objective):** maximum acceptable data-change loss when reverting to a recovery point.
+- **MTTD (Mean Time To Detect):** average time to detect incidents.
+- **MTTR (Mean Time To Restore/Recover):** average recovery duration, with its exact definition stated in reporting.
+- **Minimum service level:** functions that must still operate before full DR finishes—e.g., read APIs with valid JWTs, capturing Leaver events, emergency locking of compromised accounts.
 
-Giả sử RTO đăng nhập là 30 phút, nhưng thời gian cần để phát hiện outage, phê duyệt chuyển vùng, khởi động standby và kiểm thử đăng nhập đã cộng lại thành 50 phút. Kiến trúc sẽ không đạt RTO dù bản sao chạy ổn sau khi được bật. Cần đo **end-to-end timeline** bằng game day.
+Suppose login RTO is 30 minutes, yet outage detection, regional cutover approval, standby startup, and login validation together take 50 minutes. The architecture fails RTO even though the standby runs cleanly once started. Measure the **end-to-end timeline** in game days.
 
-### 5.2 RTO/RPO phải theo chức năng
+### 5.2 RTO/RPO Must Be Per-Function
 
-| Năng lực | Mục tiêu cần định nghĩa | Điều kiện an toàn đi kèm |
+| Capability | Target to Define | Accompanying Safety Condition |
 |---|---|---|
-| Đăng nhập workforce | Thời gian khôi phục giao dịch SSO hợp lệ | MFA, issuer, session và account state đúng |
-| Token issuance cho workload | Khả năng xin token mới theo SLA của dịch vụ | Trust/scope của workload vẫn bị giới hạn |
-| Directory write | Thời gian mở lại create/modify/disable | Không đảo trạng thái disabled sau failover |
-| Provisioning Joiner | Tuổi backlog tối đa | Không tạo duplicate ở SaaS |
-| Thu hồi Mover/Leaver | Deadline thực thi theo từng target | Không cho quyền cũ vượt thời hạn quy định |
-| Policy RBAC/ABAC | Thời gian sử dụng được chính sách đủ mới | Fail closed cho thao tác nhạy cảm khi stale |
-| Audit | Giới hạn mất log và thời gian replay | Có thể truy xuất quyết định và hoạt động khẩn cấp |
-| Management plane | Thời gian operator có quyền phục hồi | Break-glass có authentication và audit |
+| Workforce login | Time to restore valid SSO transactions | Accurate MFA, issuer, sessions, and account states |
+| Workload token issuance | Ability to obtain fresh tokens per service SLA | Workload trust/scopes remain bounded |
+| Directory writes | Time to reopen create/modify/disable | Disabled states do not revert post-failover |
+| Joiner provisioning | Maximum backlog age | No duplicate SaaS accounts |
+| Mover/Leaver revocation | Execution deadline per target | No stale permissions past mandated deadlines |
+| RBAC/ABAC policies | Time to serve sufficiently fresh policies | Fail closed on sensitive operations when stale |
+| Auditing | Acceptable log loss and replay time | Decisions and emergency actions remain traceable |
+| Management plane | Time until operators hold recovery access | Break-glass enforces authentication and auditing |
 
-**RPO của database không đủ để mô tả rủi ro Leaver**. Một bản snapshot cách 10 phút có thể chứa một account vẫn active dù quyết định nghỉ việc đã có hiệu lực 2 phút trước. Security có thể yêu cầu không mất **bất kỳ sự kiện thu hồi quan trọng nào**, bằng journal/nguồn có thẩm quyền độc lập và xử lý pending.
+**Database RPO alone cannot describe Leaver risk.** A 10-minute-old snapshot may keep an account active despite a termination effective 2 minutes ago. Security may mandate losing **zero critical revocation decisions**, achieved via durable independent journals/authoritative sources and pending-state enforcement.
 
-### 5.3 Ví dụ ngân sách phục hồi
+### 5.3 Example Recovery Budget
 
-Một RTO giả định 30 phút có thể được phân bổ theo các khâu:
+A hypothetical 30-minute RTO might allocate across phases:
 
-| Khâu | Ngân sách minh họa |
+| Phase | Illustrative Budget |
 |---|---:|
-| Phát hiện và phân loại | 5 phút |
-| Quyết định, phê duyệt và mở đường admin | 5 phút |
-| Khởi động/chuyển vùng kỹ thuật | 8 phút |
-| Kiểm consistency, keys, identity và security | 7 phút |
-| Mở traffic và xác minh | 5 phút |
-| **Tổng** | **30 phút** |
+| Detection and triage | 5 minutes |
+| Decision, approval, and opening admin path | 5 minutes |
+| Technical startup/regional failover | 8 minutes |
+| Consistency, keys, identity, and security checks | 7 minutes |
+| Open traffic and verify | 5 minutes |
+| **Total** | **30 minutes** |
 
-Đây chỉ là ví dụ để lập kế hoạch, không phải tiêu chuẩn cho mọi hệ thống. Nếu bài kiểm tra an ninh chưa đạt, không được rút ngắn bằng cách bỏ bước xác minh quyền đã bị thu hồi.
+This is a planning example only, not a universal standard. If security checks fail, never cut corners by skipping verification of revoked permissions.
 
-## 6. Chọn kiến trúc DR: cold, warm, hot và active-active
+## 6. Choosing a DR Architecture: Cold, Warm, Hot, and Active-Active
 
-| Topology | Đặc điểm | Ưu điểm | Thách thức IAM |
+| Topology | Characteristics | Advantages | IAM Challenges |
 |---|---|---|---|
-| **Cold standby** | Khôi phục hạ tầng/dữ liệu từ backup khi có sự cố | Chi phí vận hành thường thấp hơn | RTO dài; phụ thuộc restore keys, config, DNS, JML replay |
-| **Warm standby** | Có môi trường dự phòng sẵn một phần, đồng bộ state/config | Phục hồi nhanh hơn cold | Cần chứng minh độ mới của dữ liệu, phiên và keys |
-| **Hot standby / active-passive** | Region phụ có thể tiếp nhận traffic sau failover | RTO có thể ngắn | Split-brain, replica lag, credential/session continuity |
-| **Active-active** | Nhiều vùng cùng phục vụ | Chịu lỗi một vùng, giảm thời gian cutover | Consistency, conflict, partition, trạng thái disable và role removal |
+| **Cold standby** | Rebuild infrastructure/data from backups upon failure | Generally lower running cost | Long RTO; relies on restoring keys, configs, DNS, JML replay |
+| **Warm standby** | Partially prepared backup environment syncing state/configs | Faster recovery than cold | Must prove data, session, and key freshness |
+| **Hot standby / active-passive** | Secondary region ready to take traffic on failover | Potentially short RTO | Split-brain, replica lag, credential/session continuity |
+| **Active-active** | Multiple regions serving concurrently | Tolerates regional loss, reduces cutover time | Consistency, conflicts, partitions, disable states, and role removals |
 
-Các thuật ngữ và SLA cụ thể tùy nhà cung cấp. **Hai region không bảo đảm DR thành công** nếu cùng dựa vào một tenant quản trị, một KMS, một DNS hoặc một nguồn JML duy nhất.
+Exact terms and SLAs vary by provider. **Two regions do not guarantee DR success** if both share one management tenant, one KMS, one DNS, or one single JML source.
 
-### 6.1 Ranh giới vùng lỗi
+### 6.1 Failure Domain Boundaries
 
-Thử phân tích mất đồng thời:
+Analyze simultaneous losses of:
 
-1. Availability zone chứa IdP instance và database primary.
-2. Cả region cùng KMS endpoint, object storage hoặc load balancer.
-3. Toàn bộ tenant IdP hoặc managed directory service.
-4. Mạng nội bộ/corporate VPN và DNS.
-5. Tài khoản/cloud management plane hoặc PAM dùng chung.
-6. Bên cung cấp MFA/federation và đường liên lạc ứng cứu.
+1. Availability zone hosting IdP instances and the primary database.
+2. Entire region including KMS endpoints, object storage, or load balancers.
+3. Entire IdP tenant or managed directory service.
+4. Internal network/corporate VPN and DNS.
+5. Shared cloud/account management plane or PAM.
+6. External MFA/federation providers and incident communication channels.
 
-Một “backup IdP” ở region B nhưng vẫn cần gọi directory của region A có thể không giúp khi A mất hoàn toàn. Cần kiểm tra **đường xác thực đầu cuối**, không chỉ tính sẵn sàng của node.
+A "backup IdP" in region B that still calls region A's directory will not survive a full loss of A. Test **end-to-end authentication paths**, not just node liveness.
 
-### 6.2 Dữ liệu nào cần đồng bộ liên vùng?
+### 6.2 Which Data Must Sync Across Regions?
 
-- Tài khoản, lifecycle state (ACTIVE/DISABLED), group/role, attributes và version.
-- IdP realm/tenant config, clients, federation trust, SAML metadata, OIDC issuer.
-- Signing key và encryption material theo cơ chế KMS/HSM được hỗ trợ.
-- Session/refresh token state nếu kiến trúc thực sự cần continuity; không tự phục hồi session đã revoke.
-- Policy RBAC/ABAC và cấu hình resource servers.
-- Event journal, SCIM mapping, retry state, deduplication keys và audit.
+- Accounts, lifecycle state (ACTIVE/DISABLED), groups/roles, attributes, and versions.
+- IdP realm/tenant configs, clients, federation trusts, SAML metadata, OIDC issuers.
+- Signing keys and encryption material per KMS/HSM-supported mechanisms.
+- Session/refresh token state if architecture genuinely needs continuity; never resurrect revoked sessions.
+- RBAC/ABAC policies and resource server configurations.
+- Event journals, SCIM mappings, retry state, deduplication keys, and audits.
 
-Không phải mọi dữ liệu đều cần active-active. Với session ngắn hạn, tổ chức có thể chọn **buộc xác thực lại** sau failover thay vì đồng bộ session phức tạp, miễn RTO và trải nghiệm chấp nhận được.
+Not everything needs active-active sync. For short-lived sessions, organizations may opt to **force re-authentication** after failover instead of complex session synchronization, provided RTO and UX remain acceptable.
 
-### 6.3 Ràng buộc OIDC/SAML khi chuyển vùng
+### 6.3 OIDC/SAML Constraints During Regional Failover
 
-- OIDC `iss` phải được resource server tin cậy, `aud` đúng API; không tự sửa hoặc bỏ kiểm issuer.
-- Public keys qua JWKS phải tương ứng với private signing key của issuer đang phát hành token.
-- Nếu hostname/issuer thay đổi khi chuyển vùng, ứng dụng phải được cấu hình trust trước, hoặc dùng một issuer ổn định theo thiết kế được hỗ trợ.
-- Với SAML, SP cần metadata/chứng thư và endpoints tương ứng; vẫn kiểm signature, audience, recipient, thời hạn và replay.
-- Redirect URI, cookie domain, TLS và DNS cache có thể khiến login lỗi dù IdP vùng phụ đã khỏe.
+- OIDC `iss` must be trusted by resource servers and `aud` must match the API; never alter or skip issuer checks.
+- Public keys via JWKS must match the private signing key used by the active issuer.
+- If hostname/issuer changes on failover, applications must pre-trust it, or use a stable issuer under supported design.
+- For SAML, SPs need matching metadata/certificates and endpoints; keep checking signatures, audience, recipient, lifetimes, and replay.
+- Redirect URIs, cookie domains, TLS, and DNS caching can break logins even after the standby IdP is healthy.
 
-DNS failover đơn thuần không giải quyết được key trust, client registration, account mapping hay trạng thái thu hồi.
+DNS failover alone will not solve key trust, client registrations, account mappings, or revocation state.
 
-## 7. Security invariants khi IAM chuyển vùng
+## 7. Security Invariants During IAM Failover
 
-**Security invariant** là điều kiện không được vi phạm ngay cả khi một số chức năng phải giảm hoặc dừng:
+A **security invariant** is a condition that must hold even when functionality must degrade or stop:
 
-1. Không cho phép truy cập bằng token sai chữ ký, sai issuer/audience hoặc hết hạn.
-2. Không phát hành phiên mới cho tài khoản đã bị disable theo trạng thái có thẩm quyền đủ mới.
-3. Không tự cấp lại role/nhóm đã thu hồi do replay event hoặc đọc replica cũ.
-4. Một request đặc quyền phải có bằng chứng quyền hiện hành theo deadline/cấp độ rủi ro; thiếu bằng chứng thì **fail closed**.
-5. Không tự chuyển tenant/identity binding giữa hai issuer nếu chưa kiểm chứng.
-6. Các credential khẩn cấp chỉ phục vụ mục đích recovery được phép và bị thu hồi sau incident.
-7. Những quyết định quan trọng có audit hoặc cơ chế lưu bền vững/đối soát log khi audit sink lỗi.
+1. Never permit access with tokens failing signature, issuer/audience, or expiration checks.
+2. Never issue new sessions for accounts disabled per sufficiently fresh authoritative state.
+3. Never re-grant revoked roles/groups due to event replays or reading stale replicas.
+4. Privileged requests must present current permission proof per deadline/risk tier; lacking proof, **fail closed**.
+5. Never shift tenant/identity bindings across issuers without verification.
+6. Emergency credentials serve only approved recovery goals and are revoked post-incident.
+7. Critical decisions are audited or durably buffered/reconciled if audit sinks fail.
 
-### 7.1 Vấn đề stale identity state
+### 7.1 The Stale Identity State Problem
 
-Tại 10:00, directory A xác nhận disable user U. Replica B còn ghi nhận U đang ACTIVE. 10:01, A mất kết nối. Nếu traffic login chuyển thẳng sang B, U có thể tiếp tục đăng nhập. Đây là **lỗi tính đúng đắn của quyền**, dù availability được khôi phục nhanh.
+At 10:00, directory A confirms disabling user U. Replica B still lists U as ACTIVE. At 10:01, A disconnects. Shifting login traffic straight to B lets U keep logging in. This is an **authorization correctness failure** despite fast availability recovery.
 
-Có thể dùng các kiểm soát phù hợp hệ thống:
+Applicable system-aligned controls:
 
-- Xác định **điểm ghi có thẩm quyền** và version/watermark mới nhất trước cutover.
-- Gửi revocation/disable với độ ưu tiên cao qua journal hoặc channel độc lập.
-- Yêu cầu dữ liệu đủ mới với thao tác đặc quyền; tạm hạn chế khi replica chưa hội tụ.
-- Fencing writer cũ để tránh hai nơi cùng nhận thay đổi mâu thuẫn.
-- Sau cutover, đối soát trạng thái trên directory, IdP, PDP, ứng dụng và SCIM targets.
+- Identify the **authoritative write point** and latest version/watermark before cutover.
+- Push revocations/disablements with high priority over journals or independent channels.
+- Require sufficiently fresh data for privileged operations; temporarily restrict while replicas converge.
+- Fence older writers so two sites do not accept conflicting edits.
+- Post-cutover, reconcile states across directory, IdP, PDP, applications, and SCIM targets.
 
-Không thể mặc định một sản phẩm directory hỗ trợ consistent reads xuyên region hoặc version toàn cục. Cách kiểm tra phải dựa trên semantics thực tế của storage và replication.
+Never assume a directory product provides cross-region consistent reads or global versioning by default. Base verification on actual storage and replication semantics.
 
-### 7.2 Mô hình state của một region DR
+### 7.2 State Model of a DR Region
 
 ```mermaid
 stateDiagram-v2
     [*] --> STANDBY
-    STANDBY --> VALIDATING: Có incident / yêu cầu thử nghiệm
-    VALIDATING --> RESTRICTED: Hạ tầng phục hồi, cần đối soát security
-    VALIDATING --> STANDBY: Không đạt tiêu chí
-    RESTRICTED --> SERVING: Keys + account/role + policy đạt cổng kiểm
-    RESTRICTED --> STANDBY: Phát hiện dữ liệu không tin cậy
-    SERVING --> RECONCILING: Có backlog / sai lệch mới
-    RECONCILING --> SERVING: Đã xác minh hội tụ
-    RECONCILING --> RESTRICTED: Không bảo đảm quyền
-    SERVING --> FAILBACK: Primary đã phục hồi và được duyệt
-    FAILBACK --> STANDBY: Session / data / routing hoàn tất
+    STANDBY --> VALIDATING: Incident / test requested
+    VALIDATING --> RESTRICTED: Infrastructure up, security reconciliation needed
+    VALIDATING --> STANDBY: Criteria failed
+    RESTRICTED --> SERVING: Keys + accounts/roles + policies pass gates
+    RESTRICTED --> STANDBY: Untrusted data detected
+    SERVING --> RECONCILING: New backlog / drift detected
+    RECONCILING --> SERVING: Convergence verified
+    RECONCILING --> RESTRICTED: Cannot guarantee permissions
+    SERVING --> FAILBACK: Primary recovered and approved
+    FAILBACK --> STANDBY: Sessions / data / routing complete
 ```
 
-Sơ đồ chỉ minh họa state machine điều phối. Hệ thống cụ thể phải có **định nghĩa guard conditions** cho từng bước, owner phê duyệt và đường rollback khi health hoặc security regression.
+The diagram illustrates an orchestration state machine only. Specific systems must define explicit **guard conditions** per transition, approving owners, and rollback paths upon health or security regressions.
 
-## 8. DR cho JML: bảo toàn desired state và thu hồi
+## 8. DR for JML: Preserving Desired State and Revocations
 
-### 8.1 Joiner khi primary outage
+### 8.1 Joiner During Primary Outage
 
-Nếu HR đã xác nhận nhân viên mới nhưng directory hoặc IdP chính chưa tạo được account, IAM nên:
+If HR confirmed a new hire while the primary directory or IdP cannot create the account, IAM should:
 
-1. Ghi event trong durable store với event ID, subject ID ổn định và thời điểm hiệu lực.
-2. Giữ desired state cho tài khoản/nhóm; đánh dấu `PENDING_IDP`, `PENDING_DIRECTORY` hoặc `PENDING_TARGET` rõ ràng.
-3. Nếu region phụ là đường provisioning được phê duyệt, chỉ tạo account sau khi kiểm identity binding và authoritative state.
-4. Dùng idempotency/lookup để tránh tạo tài khoản trùng khi replay sau timeout.
-5. Đối soát thực tế ở IdP và mỗi SaaS target qua SCIM.
+1. Persist the event in durable storage with event ID, stable subject ID, and effective time.
+2. Track desired account/group state; clearly flag `PENDING_IDP`, `PENDING_DIRECTORY`, or `PENDING_TARGET`.
+3. If the secondary region is an approved provisioning path, create accounts only after verifying identity bindings and authoritative state.
+4. Use idempotency/lookups to avoid duplicate accounts when replaying after timeouts.
+5. Reconcile actual state at the IdP and every SaaS target via SCIM.
 
-Không tạo account local/backup thiếu liên kết với danh tính chuẩn chỉ để vượt qua outage.
+Never create local/backup accounts unlinked from canonical identity merely to get around an outage.
 
-### 8.2 Mover trong giai đoạn replication lag
+### 8.2 Mover During Replication Lag
 
-Khi chuyển từ Finance sang Support, IAM có thể phải **gỡ** `finance-approver` trước khi **thêm** `support-agent`, theo chính sách và rủi ro. Nếu failover sang region B chưa nhận role removal, user có thể giữ cả hai vai trò.
+When transferring from Finance to Support, IAM may need to **remove** `finance-approver` before **adding** `support-agent`, per policy and risk. Failing over to region B before it receives the role removal lets the user hold both roles.
 
-Cần:
+Required measures:
 
-- Desired entitlements với version/sequence hoặc cơ chế xác định trạng thái mới nhất.
-- Invalidation của policy cache/JWT session theo khả năng từng enforcement point.
-- Ưu tiên thu hồi quyền đặc quyền hơn bổ sung quyền không khẩn cấp khi quá tải.
-- Kiểm tra trực tiếp ở application target, không suy từ trạng thái queue.
-- Giới hạn giao dịch nhạy cảm khi độ mới của policy/group chưa chứng minh được.
+- Desired entitlements with versions/sequences or mechanisms determining latest state.
+- Policy cache/JWT session invalidation per enforcement point capabilities.
+- Prioritize revoking privileged permissions over non-urgent grants under overload.
+- Inspect target apps directly rather than inferring from queue state.
+- Restrict sensitive transactions while policy/group freshness remains unproven.
 
-### 8.3 Leaver là tiêu chí quyết định cutover
+### 8.3 Leaver Is the Deciding Criterion for Cutover
 
-Trong DR, **disable thành công tại directory A** không bảo đảm session SaaS, refresh token hoặc JWT cũ đã bị thu hồi ở API. Phải có quy trình riêng:
+In DR, **successful disablement at directory A** does not guarantee SaaS sessions, refresh tokens, or existing JWTs are revoked at APIs. Maintain a dedicated workflow:
 
-1. Nhận Leaver event và persist ngoài các thành phần có thể mất trong thảm họa.
-2. Gửi disable/revoke tới mọi target còn truy cập được, ưu tiên tài nguyên nhạy cảm.
-3. Dùng channel độc lập hoặc policy hạn chế để chặn truy cập trong thời gian primary/backup chưa hội tụ.
-4. Đánh dấu từng target `CONFIRMED_DISABLED`, `PENDING_CRITICAL`, `RETRYING` hoặc `ESCALATED`.
-5. Sau cutover/restore, replay theo event ID và đối soát trạng thái hiện hành ở từng đích.
-6. Đo **residual access window**, không chỉ thời gian directory ghi nhận lệnh disable.
+1. Ingest Leaver events and persist them outside components vulnerable to the disaster.
+2. Send disable/revoke to all reachable targets, prioritizing sensitive resources.
+3. Use independent channels or restrictive policies to block access while primary/backup remain unconverged.
+4. Label each target `CONFIRMED_DISABLED`, `PENDING_CRITICAL`, `RETRYING`, or `ESCALATED`.
+5. After cutover/restore, replay by event ID and reconcile live state at every target.
+6. Measure the **residual access window**, not just when the directory recorded the disable command.
 
-Một region DR **không được coi là an toàn cho mọi luồng** chỉ vì nó có thể cấp access token. Khả năng kiểm tra Leaver và revoked privileged roles là điều kiện cổng cần thiết.
+A DR region **must not be deemed safe for all flows** merely because it can issue access tokens. Validating Leavers and revoked privileged roles is a required gate.
 
-### 8.4 Pseudocode bảo vệ trạng thái JML sau phục hồi
+### 8.4 Pseudocode Protecting JML State Post-Recovery
 
 ```text
 for subject in recovery_scope:
@@ -324,335 +324,335 @@ for subject in recovery_scope:
         keep_privileged_actions_blocked(subject)
 ```
 
-Đây là pseudocode kiến trúc, không phải implementation chạy trực tiếp. `authoritative_jml_state` phải có đường tin cậy độc lập hoặc một quy trình được phê duyệt khi nguồn chuẩn mất kết nối; version phải phù hợp semantics của hệ thống, không lấy ngẫu nhiên từ timestamp client.
+This is architectural pseudocode, not runnable implementation. `authoritative_jml_state` requires an independent trusted path or approved procedure when canonical sources lose connectivity; versions must align with system semantics rather than arbitrary client timestamps.
 
-## 9. Key management, token và session trong DR
+## 9. Key Management, Tokens, and Sessions in DR
 
-### 9.1 Khóa ký JWT và JWKS
+### 9.1 JWT Signing Keys and JWKS
 
-Resource server chỉ tin token có chữ ký từ issuer/khóa được phép. Trong DR cần chuẩn bị:
+Resource servers trust only tokens signed by permitted issuers/keys. Prepare for DR:
 
-- Khả năng truy cập hoặc khôi phục private signing key theo KMS/HSM hỗ trợ, với quyền và audit phù hợp.
-- Phân phối public keys/JWKS ổn định tới verifier, xử lý key rotation và cache.
-- Quy tắc cho token đã phát hành trước thảm họa: còn hiệu lực đến `exp` hay cần thu hồi vì rủi ro?
-- Cơ chế làm mới khi xuất hiện `kid` chưa biết; không bỏ signature verification.
-- Khả năng thu hồi khóa bị nghi compromise theo quy trình an ninh riêng.
+- Ability to access or recover private signing keys as supported by KMS/HSM with proper permissions and auditing.
+- Stable public-key/JWKS distribution to verifiers, handling key rotation and caches.
+- Rules for pre-disaster issued tokens: remain valid until `exp` or require revocation due to risk?
+- Refresh mechanism when encountering an unknown `kid`; never drop signature checks.
+- Ability to revoke suspected-compromised keys under dedicated security procedures.
 
-Không xuất private key ra kho không kiểm soát hoặc dùng cùng một secret chia sẻ cho toàn bộ ứng dụng để “cứu SSO”.
+Never export private keys to uncontrolled stores or share one static secret across all apps to "rescue SSO."
 
-### 9.2 Opaque token và introspection
+### 9.2 Opaque Tokens and Introspection
 
-Với opaque token, API có thể phụ thuộc authorization server qua introspection. Nếu endpoint primary lỗi, cần failover endpoint đã được phê duyệt hoặc degraded policy có TTL giới hạn và điều kiện dùng. **Cache `active=true` tạo cửa sổ revocation lag**; không cho phép mọi request vô hạn khi introspection không có.
+With opaque tokens, APIs may depend on the authorization server via introspection. If the primary endpoint fails, use an approved failover endpoint or degraded policy with bounded TTLs and usage constraints. **Caching `active=true` creates a revocation-lag window**; never allow arbitrary requests indefinitely when introspection is down.
 
-### 9.3 Phiên người dùng và refresh token
+### 9.3 User Sessions and Refresh Tokens
 
-Có hai hướng:
+Two approaches exist:
 
-- **Session continuity**: đồng bộ được trạng thái phiên/refresh token một cách nhất quán, giữ hoạt động của các phiên hợp lệ.
-- **Reauthentication**: không restore session cũ, yêu cầu người dùng đăng nhập lại qua vùng DR.
+- **Session continuity**: consistently replicate session/refresh-token state, keeping valid sessions alive.
+- **Reauthentication**: do not restore old sessions; require users to log in again via the DR region.
 
-Lựa chọn phụ thuộc sản phẩm, SLA và độ nhạy. Restore session snapshot cũ có thể **hồi sinh phiên đã bị logout/revoke**. Khi an ninh không được chứng minh, reauthentication hoặc thu hồi có kiểm soát có thể an toàn hơn.
+Choice depends on product, SLA, and sensitivity. Restoring older session snapshots can **resurrect logged-out/revoked sessions**. When security cannot be verified, reauthentication or controlled revocation is safer.
 
-### 9.4 MFA và certificate
+### 9.4 MFA and Certificates
 
-DR phải tính đến MFA provider, thiết bị đăng ký, passkey/recovery methods và kênh challenge. Không tự tắt MFA toàn tenant khi provider outage. Nếu có phương thức dự phòng, phải có assurance thích hợp và độc lập với dependency lỗi.
+DR must cover MFA providers, enrolled devices, passkeys/recovery methods, and challenge channels. Never disable MFA tenant-wide during provider outages. Backup methods must maintain appropriate assurance and independence from the broken dependency.
 
-SAML signing certificate, OIDC client secrets, TLS cert, federation metadata và redirect/ACS config cần có inventory và runbook khôi phục. Kiểm chứng bằng một **login end-to-end**, không chỉ HTTP 200 tại health endpoint.
+SAML signing certificates, OIDC client secrets, TLS certs, federation metadata, and redirect/ACS settings need inventories and recovery runbooks. Validate via **end-to-end logins**, not just HTTP 200 on health endpoints.
 
-## 10. DR cho service accounts và automation
+## 10. DR for Service Accounts and Automation
 
-Workload identity và service account thường nằm ngoài luồng SSO nhân viên, nhưng lại có thể phụ thuộc authorization server để lấy token mới.
+Workload identities and service accounts sit outside employee SSO yet often depend on the authorization server for fresh tokens.
 
-Một số tình huống:
+Typical scenarios:
 
-- Dịch vụ có access token JWT hợp lệ tiếp tục hoạt động đến `exp`; khi token endpoint mất thì refresh/client credentials mới thất bại.
-- Workload identity federation có thể phụ thuộc một issuer hoặc trust chain riêng với workforce IdP.
-- Service account trong AD/Kerberos có thể không lấy được service ticket mới nếu domain controller/KDC outage.
-- Automation khôi phục cần secret, mTLS certificate hoặc quyền cloud management plane vốn được giữ trong chính hệ thống đang lỗi.
+- Services holding valid JWT access tokens continue until `exp`; once the token endpoint drops, refreshes/new client credentials fail.
+- Workload identity federation may depend on a separate issuer or trust chain from the workforce IdP.
+- AD/Kerberos service accounts may fail to get new service tickets during DC/KDC outages.
+- Recovery automation may need secrets, mTLS certificates, or cloud management-plane rights stored inside the broken system itself.
 
-Chính sách DR nên ghi rõ owner, issuer, audience/scope, cách cấp credential dự phòng, thời hạn, rotation, revocation và audit. Đường dự phòng cho máy **không được** là một API key toàn quyền dùng chung không hết hạn.
+DR policies must specify owners, issuers, audiences/scopes, backup credential issuance, lifetimes, rotation, revocation, and auditing. Machine fallbacks must **never** be an unexpired, shared, all-powerful API key.
 
-## 11. Break-glass: khôi phục quyền quản trị trước khi cần nó
+## 11. Break-Glass: Recovering Admin Access Before You Need It
 
-Nếu cần vào IdP console để sửa SSO nhưng console lại yêu cầu login qua cùng SSO đang lỗi, đội vận hành rơi vào vòng phụ thuộc. Cần chuẩn bị **emergency access**:
+If fixing SSO requires entering the IdP console, yet the console requires SSO through that broken IdP, operators face a circular dependency. Prepare **emergency access**:
 
-- Identity khẩn cấp và phương thức xác thực độc lập phù hợp khả năng nền tảng.
-- Credential custody/escrow có thể sử dụng khi SSO/PAM chính down.
-- Kênh liên lạc, incident record và cơ chế approval không chỉ sống trong cùng IdP.
-- Phạm vi quyền tối thiểu để sửa hệ thống trọng yếu, time box, cảnh báo và session audit.
-- Quy trình đóng session, revoke/quay vòng credential, kiểm tra quyền theo JML.
+- Emergency identities and independent authentication methods suited to the platform.
+- Credential custody/escrow usable when primary SSO/PAM are down.
+- Communication channels, incident records, and approval workflows that do not live solely inside the broken IdP.
+- Least-privilege scope to fix critical systems, time boxing, alerts, and session audits.
+- Session closure, credential revocation/rotation, and JML-aligned permission checks.
 
-Break-glass phải có **diễn tập trong điều kiện mất IdP, PAM, DNS hoặc network**, vì một tài khoản admin dự phòng dùng chung MFA đang outage không tạo được khả năng khôi phục.
+Break-glass must be **drilled during simulated loss of IdP, PAM, DNS, or networks**, because a backup admin sharing the broken MFA provider fails to recover anything.
 
-Đây không phải quyền bỏ qua token verification hay authorization trên các API nghiệp vụ. Nó chỉ dành cho người/tài nguyên đã định nghĩa trong quy trình cứu hộ.
+This is not authority to skip token verification or authorization on business APIs. It applies strictly to designated personnel and resources in the rescue procedure.
 
-## 12. Runbook disaster recovery IAM: từ sự cố đến cutover
+## 12. IAM Disaster Recovery Runbook: From Incident to Cutover
 
-### Giai đoạn A — Phát hiện và khai báo
+### Phase A — Detection and Declaration
 
-1. Quan sát synthetic OIDC/SAML login, token endpoint, directory read/write, MFA, JWKS, policy engine, SCIM queue và health liên vùng.
-2. Phân loại tác động: chỉ node, site, region, data corruption, network partition hay nghi compromise.
-3. Xác định user cohorts/tenants/clients và workload bị ảnh hưởng, đồng thời phân biệt login mới với phiên hiện hữu.
-4. Kích hoạt incident commander, IAM operator, infrastructure owner và Security contact theo severity.
-5. Mở kênh liên lạc và quản trị **không phụ thuộc SSO lỗi**; bảo toàn bằng chứng nếu nghi tấn công.
+1. Observe synthetic OIDC/SAML logins, token endpoints, directory read/write, MFA, JWKS, policy engines, SCIM queues, and cross-region health.
+2. Classify impact: node-only, site, region, data corruption, network partition, or suspected compromise.
+3. Identify affected user cohorts/tenants/clients and workloads; separate new logins from active sessions.
+4. Activate incident commander, IAM operator, infrastructure owner, and Security contact per severity.
+5. Open communication and admin channels **independent of the broken SSO**; preserve evidence if intrusion is suspected.
 
-### Giai đoạn B — Ổn định và giữ an toàn
+### Phase B — Stabilization and Safety Preservation
 
-1. Giảm retry storm/circuit breaker, giới hạn login retries và thay đổi cấu hình không khẩn cấp.
-2. Cho các request có JWT/session hợp lệ tiếp tục **chỉ trong phạm vi policy cho phép**.
-3. Ghi bền vững các sự kiện JML và đánh dấu Leaver/privileged role changes ưu tiên cao.
-4. Nếu nguồn quyền chưa đủ mới, tạm hạn chế thao tác nhạy cảm; không tắt signature, issuer/audience hoặc MFA để tăng tỷ lệ 200.
-5. Xác định những hệ thống đích có đường revoke độc lập và xử lý ngay khi có thể.
+1. Enable retry-storm protections/circuit breakers; throttle login retries and freeze non-urgent config changes.
+2. Permit requests with valid JWTs/sessions **strictly within policy boundaries**.
+3. Durably record JML events and flag Leavers/privileged role changes as high priority.
+4. If permission sources lack freshness, temporarily restrict sensitive operations; never drop signatures, issuer/audience, or MFA to raise 200 rates.
+5. Identify targets with independent revocation paths and execute immediately where possible.
 
-### Giai đoạn C — Chọn đường khôi phục
+### Phase C — Selecting the Recovery Path
 
-1. So sánh topology còn khỏe, recovery points và độ tin cậy của dữ liệu vùng DR.
-2. Kiểm directory/IdP replication lag, trạng thái disabled, revoked sessions và policy versions.
-3. Kiểm KMS/signing key, trust OIDC/SAML, DNS, TLS, MFA, directory/Kerberos và khả năng login E2E.
-4. Kiểm quyền break-glass, sự sẵn sàng của operator và phê duyệt cutover.
-5. Chọn full failover hoặc limited/degraded service theo guard conditions và risk acceptance đã định trước.
+1. Compare healthy topologies, recovery points, and data trustworthiness in the DR region.
+2. Check directory/IdP replication lag, disabled states, revoked sessions, and policy versions.
+3. Verify KMS/signing keys, OIDC/SAML trusts, DNS, TLS, MFA, directory/Kerberos, and E2E login capability.
+4. Confirm break-glass access, operator readiness, and cutover approval.
+5. Select full failover or limited/degraded service per predefined guard conditions and risk acceptance.
 
-### Giai đoạn D — Chuyển vùng / phục hồi
+### Phase D — Failover / Restoration
 
-1. Fencing nguồn ghi cũ nếu nguy cơ split brain, theo đúng khả năng của database/directory.
-2. Khôi phục thứ tự phụ thuộc: mạng/DNS/TLS, key/data stores, directory, IdP/token service, policy, connectors và audit, tùy topology thực tế.
-3. Áp dụng config/issuer/trust đã được phê duyệt, không tin nguồn lạ.
-4. Replay/reconcile JML events mới hơn recovery point; ưu tiên disable và role removals.
-5. Kiểm **positive và negative test** trước khi mở rộng traffic.
-6. Tăng traffic từng bước, theo dõi login/token/API errors, QPS, replication, queue và security alerts.
+1. Fence older writers if split-brain risk exists, per database/directory capabilities.
+2. Restore in dependency order: network/DNS/TLS, key/data stores, directory, IdP/token service, policies, connectors, and auditing per actual topology.
+3. Apply approved configs/issuers/trusts; never trust unvetted sources.
+4. Replay/reconcile post-recovery-point JML events; prioritize disablements and role removals.
+5. Run **positive and negative tests** before widening traffic.
+6. Ramp traffic incrementally; monitor login/token/API errors, QPS, replication, queues, and security alerts.
 
-### Giai đoạn E — Xác minh sau cutover
+### Phase E — Post-Cutover Verification
 
-- OIDC authorization-code flow/refresh và SAML SSO thực sự hoàn tất đúng chính sách.
-- Token phát hành từ region DR có `iss`, `aud`, signature, `exp`, scopes và keys đúng; token giả bị từ chối.
-- User Leaver bị từ chối đăng nhập, Mover không còn quyền cũ, privileged user yêu cầu step-up theo policy.
-- Directory search/write, replication và KDC/Kerberos hoạt động nếu thuộc phạm vi.
-- SCIM retries idempotent, target status được readback, không có duplicate account.
-- M2M có thể lấy token mới mà không vượt quyền.
-- Audit và incident logs có đủ dấu vết hoặc có gap được ghi nhận và xử lý.
+- OIDC authorization-code/refresh flows and SAML SSO complete properly per policy.
+- Tokens issued from the DR region carry valid `iss`, `aud`, signatures, `exp`, scopes, and keys; forged tokens are denied.
+- Leaver logins are rejected, Movers lack old permissions, and privileged users enforce policy-required step-up.
+- Directory search/write, replication, and KDC/Kerberos operate where in scope.
+- SCIM retries are idempotent, target states read back cleanly, and zero duplicate accounts occur.
+- M2M workloads fetch new tokens without privilege escalation.
+- Audits and incident logs capture full trails, or gaps are explicitly logged and handled.
 
-### Giai đoạn F — Duy trì chế độ DR
+### Phase F — Operating in DR Mode
 
-1. Theo dõi backlog, revocation lag, policy drift và tài khoản/session khẩn cấp.
-2. Giới hạn thay đổi cấu hình tùy ý để dễ failback, nhưng không chặn thu hồi quyền bắt buộc.
-3. Định kỳ kiểm tình trạng primary, bảo đảm không tự tiếp nhận ghi mâu thuẫn.
-4. Ghi timeline, actual RTO/RPO, trạng thái security correctness và những exception được phê duyệt.
+1. Monitor backlogs, revocation lag, policy drift, and emergency accounts/sessions.
+2. Curb ad-hoc config edits to ease failback, without ever blocking mandatory revocations.
+3. Periodically check the primary site to ensure it does not independently accept conflicting writes.
+4. Record timeline, actual RTO/RPO, security-correctness status, and approved exceptions.
 
-## 13. Failback: trở lại primary là một lần chuyển dữ liệu nữa
+## 13. Failback: Returning to Primary Is Another Data Migration
 
-Khi vùng A phục hồi, không nên chỉ đổi DNS về A. Trong thời gian vùng B phục vụ, có thể đã phát sinh Joiner mới, Mover/Leaver, group changes, sessions, admin changes và SCIM updates.
+When region A recovers, never simply flip DNS back to A. While region B served traffic, new Joiners, Movers/Leavers, group edits, sessions, admin changes, and SCIM updates may have occurred.
 
-### Quy trình failback an toàn
+### Safe Failback Procedure
 
-1. **Tuyên bố primary đã được sửa và đáng tin cậy**, không còn lỗi gốc hoặc dấu hiệu compromise.
-2. **Chọn nguồn trạng thái hiện hành**: region B đang phục vụ có thể chứa những thay đổi mới hơn region A.
-3. **Khôi phục và hội tụ** dữ liệu IAM, directory, IdP, keys, policies, JML journal và connector mapping theo semantics được hỗ trợ.
-4. **Fencing/điều phối writes** để tránh hai vùng cùng nhận thay đổi không nhất quán.
-5. **Đối soát Leaver, Mover, credential và revocation**; không cho ACTIVE cũ từ A ghi đè DISABLED mới của B.
-6. **Kiểm end-to-end** OIDC/SAML, token, session, API, SCIM, service accounts và audit trên đường về A.
-7. **Chuyển traffic có kiểm soát**, quan sát lỗi và rollback nếu xuất hiện sai lệch.
-8. **Đóng quyền khẩn cấp**, rà soát log gap và kết thúc incident sau khi trạng thái các target đã được xác nhận.
+1. **Declare primary fixed and trustworthy**, free of root-cause faults or compromise signs.
+2. **Designate the current state authority**: active region B may hold changes newer than region A.
+3. **Restore and converge** IAM data, directories, IdPs, keys, policies, JML journals, and connector mappings per supported semantics.
+4. **Fence/coordinate writes** so both regions never accept inconsistent edits concurrently.
+5. **Reconcile Leavers, Movers, credentials, and revocations**; never let stale ACTIVE from A overwrite newer DISABLED from B.
+6. **Verify end-to-end** OIDC/SAML, tokens, sessions, APIs, SCIM, service accounts, and audits back through A.
+7. **Shift traffic gradually**, monitor errors, and roll back if drift appears.
+8. **Close emergency access**, review log gaps, and close the incident after confirming target states.
 
-### Rủi ro split brain và thứ tự sự kiện
+### Split-Brain and Event-Ordering Risks
 
-Ví dụ, trong partition:
+Example during a partition:
 
-- Vùng A ghi nhận `U.DISABLED` theo Leaver.
-- Vùng B nhận lại một event `U.ACTIVE` cũ hoặc thao tác enable trái quy trình.
-- Khi ghép lại, nếu xử lý theo “message đến sau thắng”, user U có thể active trở lại.
+- Region A records `U.DISABLED` for a Leaver.
+- Region B receives an older `U.ACTIVE` event or an out-of-process enable action.
+- On reconnection, "last message wins" reactivates user U.
 
-Biện pháp là xác định nguồn quyền có thẩm quyền, versioning/fencing và quy tắc đối soát cho mỗi loại state. Không dùng timestamp từ client không đồng bộ như chứng cứ tuyệt đối rằng một event mới hơn.
+Mitigate by defining authoritative write ownership, versioning/fencing, and per-state reconciliation rules. Never rely on unsynchronized client timestamps as absolute proof an event is newer.
 
-## 14. Quản trị khôi phục sau sự cố bảo mật
+## 14. Managing Recovery After a Security Incident
 
-Khi có dấu hiệu xâm nhập IdP hoặc directory, quy trình DR cần thêm **trust verification**:
+When IdP or directory compromise is suspected, DR adds **trust verification**:
 
-1. Khoanh vùng tài khoản/quyền bị lộ, bảo vệ bằng chứng trước khi reset hoặc restore.
-2. Xác định recovery point sạch; snapshot mới nhất có thể chứa user admin, role hoặc signing key do attacker chiếm quyền.
-3. Dùng một đường quản trị và credential được kiểm chứng, không dựa vào secret nghi lộ.
-4. Restore cấu hình/dữ liệu vào môi trường kiểm soát, kiểm tra policy, account/linking, MFA enrollment và revoked credential.
-5. Rotate/re-key phù hợp với sự cố, vô hiệu hóa token/session bị ảnh hưởng; thông báo tới resource servers/clients nếu trust/key thay đổi.
-6. Chạy test bảo mật và đối soát toàn bộ JML/SCIM trước khi mở lại traffic.
-7. Ghi nhật ký forensic, thời điểm compromise, bằng chứng và quyết định chấp nhận rủi ro.
+1. Isolate exposed accounts/permissions and preserve evidence before resetting or restoring.
+2. Identify a clean recovery point; the newest snapshot may contain attacker-created admins, roles, or compromised signing keys.
+3. Operate through verified admin paths and credentials rather than suspect secrets.
+4. Restore config/data into a controlled environment; audit policies, account bindings, MFA enrollments, and revoked credentials.
+5. Rotate/re-key appropriately and invalidate affected tokens/sessions; notify resource servers/clients if trust/keys change.
+6. Run security tests and full JML/SCIM reconciliation before reopening traffic.
+7. Record forensic logs, compromise window, evidence, and risk acceptance decisions.
 
-Với ransomware hoặc identity data tampering, **availability xanh** không có nghĩa hệ thống an toàn. Một restore nhanh dùng dữ liệu chưa tin cậy có thể giúp attacker duy trì quyền.
+In ransomware or identity-tampering incidents, **green availability** does not mean safe. Rapidly restoring untrusted data can preserve attacker persistence.
 
-## 15. Monitoring và readiness của DR IAM
+## 15. DR Monitoring and Readiness
 
-### 15.1 Những chỉ số cần theo dõi
+### 15.1 Metrics to Monitor
 
-| SLI/metric | Vì sao quan trọng | Ví dụ tín hiệu cảnh báo |
+| SLI/Metric | Why It Matters | Example Alert Signal |
 |---|---|---|
-| Synthetic OIDC/SAML login success | Đo trực tiếp trải nghiệm SSO | Login thất bại ở nhiều vùng/clients |
-| Token issuance/refresh success | Phát hiện control plane lỗi | `/token` 5xx/timeout tăng |
-| JWKS fetch và unknown `kid` | Khóa không sẵn hoặc key rotation lỗi | Token mới bị từ chối |
-| Directory read/write và replication lag | Dữ liệu identity có đủ mới? | Disable user chưa hội tụ |
-| JML backlog / oldest event age | Provisioning/revocation đang bị kẹt | Leaver pending quá deadline |
-| Target-level revocation confirmation | Đo thu hồi quyền thực tế | SaaS vẫn active dù IAM đã disable |
-| Policy version/freshness drift | Tránh stale authorization | Role admin khác nguồn chuẩn |
-| RTO/RPO actual | Đánh giá khả năng khôi phục | Game day vượt mục tiêu |
-| Backup age / restore test result | Chứng minh có recovery point usable | Backup thành công nhưng không restore được |
-| Break-glass activation | Phát hiện sử dụng quyền khẩn cấp | Đăng nhập ngoài incident hoặc không có audit |
-| Audit delivery lag/gaps | Phục hồi khả năng truy vết | Log sink ngừng nhận sự kiện |
-| Split-brain/replication conflict | Tránh trạng thái IAM mâu thuẫn | Hai nguồn nhận writes cùng đối tượng |
+| Synthetic OIDC/SAML login success | Measures SSO UX directly | Logins failing across regions/clients |
+| Token issuance/refresh success | Detects control-plane faults | Spike in `/token` 5xx/timeouts |
+| JWKS fetch and unknown `kid` | Missing keys or broken rotation | New tokens rejected |
+| Directory read/write and replication lag | Is identity data fresh enough? | Account disablements unconverged |
+| JML backlog / oldest event age | Provisioning/revocation stalled | Leaver pending past deadline |
+| Target-level revocation confirmation | Measures real permission removal | SaaS stays active despite IAM disable |
+| Policy version/freshness drift | Prevents stale authorization | Admin roles differ from source of truth |
+| Actual RTO/RPO | Evaluates recovery capability | Game day breaches targets |
+| Backup age / restore test result | Proves usable recovery points | Backups pass job status but fail restore |
+| Break-glass activation | Detects emergency privilege use | Login outside incidents or missing audit |
+| Audit delivery lag/gaps | Restores traceability | Log sink stops receiving events |
+| Split-brain/replication conflicts | Prevents contradictory IAM state | Two sources accepting writes on same object |
 
-### 15.2 Readiness score không chỉ là số replica
+### 15.2 Readiness Score Is Not Just Replica Count
 
-Một DR readiness review có thể yêu cầu bằng chứng cho:
+A DR readiness review may demand evidence of:
 
-- Dependency map và owners hiện hành.
-- Cấu hình các region/issuer/clients/keys tương thích, có version kiểm soát.
-- Backup có integrity và test restore thành công.
-- Event JML bền vững, có khả năng replay idempotent.
-- Runbook được thực hành với mất hẳn primary, không chỉ restart instance.
-- Đường break-glass, MFA, KMS, DNS và network hoạt động độc lập trong tình huống cần cứu.
-- Negative tests chứng minh user bị disable và role bị revoke không được cấp lại.
+- Up-to-date dependency maps and owners.
+- Compatible, version-controlled configs across regions/issuers/clients/keys.
+- Integrity-checked backups and successful restore tests.
+- Durable JML events with idempotent replay capability.
+- Runbooks practiced against full primary loss, not just instance restarts.
+- Break-glass, MFA, KMS, DNS, and networking operating independently when rescue is needed.
+- Negative tests proving disabled users and revoked roles stay blocked.
 
-Một hệ thống có hai vùng nhưng chưa từng thử logout, Leaver và key rotation trong failover vẫn có **rủi ro DR chưa được kiểm chứng**.
+A two-region deployment that has never tested logout, Leavers, and key rotation during failover still carries **unverified DR risk**.
 
-## 16. Game day: kiểm thử DR IAM
+## 16. Game Day: Testing IAM DR
 
-Diễn tập phải có phạm vi được ủy quyền, môi trường thử hoặc cơ chế giảm thiểu rủi ro khi chạy gần production, người chịu trách nhiệm, điều kiện dừng và cách rollback.
+Drills require authorized scope, test environments or risk controls near production, accountable owners, stop conditions, and rollback procedures.
 
-| Kịch bản | Mục tiêu kiểm thử | Điều kiện PASS |
+| Scenario | Test Objective | PASS Condition |
 |---|---|---|
-| Mất một IdP instance | HA và client retry không tạo lỗi dây chuyền | Login mới hoàn tất trong mục tiêu, policy giữ nguyên |
-| Mất toàn region IdP | DR cutover theo RTO | E2E SSO qua vùng phụ, issuer/key đúng |
-| Mất directory write path | Phân biệt read availability với JML update | Leaver pending được cảnh báo; đường revoke độc lập được dùng |
-| Partition giữa hai region | Tránh split brain và stale entitlement | Không tái kích hoạt account disabled hoặc role đã thu hồi |
-| Mất JWKS endpoint khi verifier có cache | Khả năng kiểm token offline có giới hạn | Token đúng còn hợp lệ; `kid` lạ/sai chữ ký bị từ chối |
-| Key rotation trong failover | Public/private keys tương thích | Verifier không chấp nhận token không tin cậy |
-| Mất MFA provider | Không tự bỏ MFA toàn tenant | Chỉ fallback đã được phê duyệt hoạt động |
-| SCIM target offline lúc Leaver | Replay và target confirmation | Không gắn COMPLETED nếu chưa disable thực tế |
-| Restore từ snapshot trước Leaver | Bảo vệ security invariants | Leaver bị disable sau reconcile, không có quyền admin cũ |
-| Primary quay lại sau hoạt động vùng DR | Failback nhất quán | JML và group/policy hội tụ, không split brain |
-| PAM/SSO outage cùng lúc | Break-glass độc lập | Operator được phép vào console, có audit và time box |
-| Audit pipeline down | Khôi phục bằng chứng | Có log buffer/replay hoặc gap được xác định rõ |
-| Nghi signing key compromise | Security DR | Key/token không còn tin cậy bị xử lý, không mở trust bừa bãi |
+| Loss of one IdP instance | HA and client retries avoid cascading faults | New logins finish on target; policies hold |
+| Loss of entire IdP region | DR cutover within RTO | E2E SSO via secondary region; accurate issuer/keys |
+| Loss of directory write path | Separate read availability from JML updates | Pending Leavers alerted; independent revoke paths used |
+| Partition between two regions | Prevent split-brain and stale entitlements | No disabled accounts or revoked roles reactivated |
+| Loss of JWKS endpoint while verifiers hold cache | Bounded offline token checking | Valid tokens accepted; unknown `kid`/bad signatures denied |
+| Key rotation during failover | Compatible public/private keys | Verifiers reject untrusted tokens |
+| Loss of MFA provider | No blanket MFA bypass tenant-wide | Only pre-approved fallback operates |
+| SCIM target offline during Leaver | Replay and target confirmation | Never marked COMPLETED without real disablement |
+| Restore from pre-Leaver snapshot | Preserve security invariants | Leaver disabled post-reconcile; no old admin rights |
+| Primary returns after DR operation | Consistent failback | JML and groups/policies converge; no split-brain |
+| Simultaneous PAM/SSO outage | Independent break-glass | Authorized operator reaches console with audit and time box |
+| Audit pipeline down | Evidence recovery | Durable log buffering/replay or explicitly tracked gap |
+| Suspected signing key compromise | Security DR | Untrusted keys/tokens handled; no reckless trust widening |
 
-### 16.1 Một bài thực hành end-to-end
+### 16.1 End-to-End Practice Exercise
 
-Giả sử môi trường thử có IdP A, IdP B, directory hai vùng, gateway xác minh JWT và hai SaaS target:
+Suppose a test environment has IdP A, IdP B, dual-region directories, a JWT-validating gateway, and two SaaS targets:
 
-1. Đưa một nhóm test user vào trạng thái bình thường, gồm Joiner, Mover và Leaver giả lập.
-2. Tạo một sự kiện `Mover` thu hồi role `payment-approver`; tạo một sự kiện `Leaver` với thời điểm hiệu lực rõ.
-3. Chủ động gây replication lag từ A sang B trong phạm vi thử nghiệm.
-4. Mô phỏng region A unavailable, kích hoạt quy trình DR có incident ID.
-5. Xác minh B không cấp lại quyền `payment-approver` và không cho Leaver đăng nhập.
-6. Kiểm API JWT hợp lệ được phục vụ theo policy, token sai chữ ký hoặc sai issuer bị từ chối.
-7. Kiểm SCIM target status; event pending phải được retry/reconcile theo version.
-8. Khôi phục A, diễn tập failback với fencing và kiểm snapshot/desired state mới nhất.
-9. Đóng break-glass, thu hồi session/credential tạm và rà soát audit.
-10. Ghi RTO/RPO actual, thời gian residual access, các điểm thiếu trong runbook và hành động cải tiến.
+1. Place a group of test users in normal state, including simulated Joiner, Mover, and Leaver accounts.
+2. Trigger a `Mover` event revoking `payment-approver`; trigger a `Leaver` event with an explicit effective time.
+3. Intentionally induce replication lag from A to B within test scope.
+4. Simulate region A unavailability; declare DR with an incident ID.
+5. Verify B neither re-grants `payment-approver` nor allows the Leaver to log in.
+6. Confirm valid JWTs are served per policy while invalid signatures or issuers are denied.
+7. Check SCIM target status; pending events must retry/reconcile by version.
+8. Restore A, drill failback with fencing, and verify latest snapshots/desired state.
+9. Close break-glass, revoke temp sessions/credentials, and inspect audits.
+10. Document actual RTO/RPO, residual access durations, runbook gaps, and improvements.
 
-### 16.2 Tiêu chí nghiệm thu
+### 16.2 Acceptance Criteria
 
-Một diễn tập **PASS** khi:
+A drill **PASSES** when:
 
-- Các chức năng được ưu tiên đáp ứng RTO/RPO đã xác định **hoặc** sai lệch được báo cáo đúng như chưa đạt mục tiêu.
-- Các negative test bảo mật thành công: user disabled, revoked role, invalid token và tenant mismatch bị từ chối.
-- Không có event JML quan trọng bị mất hoặc bị coi hoàn tất khi chưa có bằng chứng đích.
-- Không có writes mâu thuẫn ngoài kiểm soát; failback đã hội tụ và audit truy vết được.
+- Prioritized functions meet defined RTO/RPO **or** deviations are accurately reported as missed targets.
+- Security negative tests pass: disabled users, revoked roles, invalid tokens, and tenant mismatches are denied.
+- Zero critical JML events are lost or marked complete without target evidence.
+- Zero uncontrolled conflicting writes occur; failback converges and audits are traceable.
 
-**Không coi diễn tập PASS chỉ vì login thành công.** Khả năng cấp nhầm quyền trong lúc failover là một lỗi có thể nghiêm trọng hơn downtime.
+**Never mark a drill PASS merely because logins succeeded.** Mis-granting permissions during failover can be worse than downtime.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-**“Có backup là đã có DR.”** Thiếu key recovery, network, console, runbook và người vận hành thì bản sao chưa giúp khôi phục chức năng.
+**"Having backups equals having DR."** Without key recovery, networking, consoles, runbooks, and operators, copies alone do not restore functionality.
 
-**“DNS failover đủ để đổi vùng IdP.”** Issuer, JWKS, cert, client registration, session và directory data vẫn có thể không tương thích.
+**"DNS failover is enough to switch IdP regions."** Issuers, JWKS, certificates, client registrations, sessions, and directory data may still mismatch.
 
-**“Active-active luôn tốt hơn active-passive.”** Độ phức tạp consistency và split brain có thể khiến dữ liệu disable/role sai. Chọn topology theo khả năng kiểm soát và kiểm thử.
+**"Active-active is always better than active-passive."** Consistency complexity and split-brain can corrupt disable/role states. Match topology to what you can control and test.
 
-**“Region B healthy nên mọi user đều an toàn.”** Replica khỏe nhưng stale vẫn có thể cho Leaver đăng nhập.
+**"Region B is healthy, so all users are safe."** A healthy but lagging replica can still let Leavers log in.
 
-**“JWT cache cho phép phục vụ mãi đến khi IdP lên.”** Token hết hạn hoặc sai signature vẫn phải bị từ chối; quyền động có thể yêu cầu dữ liệu mới.
+**"JWT caching lets us keep serving forever until the IdP comes up."** Expired or bad-signature tokens must still be denied; dynamic permissions may demand fresh data.
 
-**“Phục hồi snapshot là xong offboarding.”** Snapshot trước sự kiện Leaver có thể tạo lại account active; cần replay và target readback.
+**"Restoring a snapshot finishes offboarding."** Pre-Leaver snapshots can resurrect active accounts; replay and target readback are mandatory.
 
-**“Khi DR, tạm tắt MFA và kiểm token.”** Đây là bypass authentication, không phải giải pháp khôi phục hợp lệ.
+**"During DR, temporarily turn off MFA and token checks."** That is authentication bypass, not valid recovery.
 
-**“Bật primary lại ngay khi vùng A có ping.”** Cần data synchronization, fencing, key trust, audit và đối soát JML trước failback.
+**"Bring primary back the instant region A responds to ping."** Synchronize data, fence writers, verify key trust, audit, and reconcile JML before failback.
 
-**“Audit có thể bổ sung bằng trí nhớ sau incident.”** Nên có kênh log bền vững/độc lập, correlation ID và đánh dấu rõ mọi khoảng mất bằng chứng.
+**"Audits can be reconstructed from memory post-incident."** Maintain durable/independent logging, correlation IDs, and clear marking of any evidence gaps.
 
-**“Bản backup mới nhất luôn sạch.”** Nếu bị compromise, recovery point gần nhất có thể chứa backdoor/privileged account trái phép.
+**"The newest backup is always clean."** After compromise, the latest recovery point may hold backdoors or rogue privileged accounts.
 
-**“Không cần diễn tập vì vendor có SLA cao.”** SLA của một thành phần không chứng minh đường SSO, provisioning và authorization toàn hệ thống đáp ứng RTO.
+**"No need to drill because our vendor has a high SLA."** A single component's SLA does not prove end-to-end SSO, provisioning, and authorization meet RTO.
 
-## 18. Checklist chuẩn bị và ứng cứu
+## 18. Preparation and Response Checklist
 
-### Trước thảm họa
+### Before a Disaster
 
-- [ ] Lập bản đồ phụ thuộc IdP, directory, MFA, DNS, KMS, SSO, SCIM, RBAC/ABAC và audit.
-- [ ] Có RTO/RPO riêng cho login, token, provisioning, revocation, policy và management plane.
-- [ ] Xác định failure domains, topology và đường bảo vệ replication/split brain.
-- [ ] Backup có integrity, encryption, retention và restore/key-recovery test.
-- [ ] Có durable JML journal, idempotency và target-level reconciliation.
-- [ ] Có issuer/key/federation configuration tương thích khi failover.
-- [ ] Có break-glass độc lập và kênh incident communication ngoài SSO.
-- [ ] Game day đã thử cả positive và negative security cases.
+- [ ] Dependency map covering IdP, directory, MFA, DNS, KMS, SSO, SCIM, RBAC/ABAC, and auditing?
+- [ ] Separate RTO/RPO per login, tokens, provisioning, revocation, policy, and management plane?
+- [ ] Failure domains, topology, and replication/split-brain safeguards defined?
+- [ ] Backups verified for integrity, encryption, retention, and restore/key recovery?
+- [ ] Durable JML journal, idempotency, and target-level reconciliation in place?
+- [ ] Compatible issuer/key/federation configurations ready for failover?
+- [ ] Independent break-glass path and out-of-band incident communications ready?
+- [ ] Game days tested both positive and negative security cases?
 
-### Trong thảm họa
+### During a Disaster
 
-- [ ] Xác định phạm vi và phân loại outage, corruption hay compromise.
-- [ ] Giữ authentication/authorization invariants; không mở đặc quyền do thiếu dữ kiện.
-- [ ] Ưu tiên Leaver và privileged role revocation; ghi trạng thái pending rõ ràng.
-- [ ] Chọn DR recovery point/region đủ tin cậy, kiểm keys và dữ liệu mới nhất.
-- [ ] Fencing nguồn ghi cũ khi cần; kiểm split brain trước cutover.
-- [ ] Kiểm end-to-end login, token, policy, SCIM, service accounts và audit.
-- [ ] Mở traffic theo từng nhóm đã xác minh, theo dõi RTO và security correctness.
+- [ ] Scope confirmed and classified as outage, corruption, or compromise?
+- [ ] Authentication/authorization invariants upheld; never expanding privileges for missing data?
+- [ ] Leavers and privileged role revocations prioritized; pending states clearly tracked?
+- [ ] Trustworthy DR recovery point/region chosen with keys and freshest data verified?
+- [ ] Older writers fenced where needed; split-brain checked before cutover?
+- [ ] End-to-end login, tokens, policies, SCIM, service accounts, and audits tested?
+- [ ] Traffic opened incrementally per verified cohort, tracking RTO and security correctness?
 
-### Sau khi phục hồi
+### After Recovery
 
-- [ ] Reconcile Joiner/Mover/Leaver, group/roles, MFA, session và SCIM target.
-- [ ] Failback có kế hoạch, version/freshness checks và xác minh trust.
-- [ ] Thu hồi emergency access, rotate credential nếu cần, đóng các phiên tạm.
-- [ ] Xác định residual access window và mọi audit gap.
-- [ ] Ghi actual RTO/RPO, root cause, bài học và cập nhật game day/runbook.
+- [ ] Joiner/Mover/Leaver, groups/roles, MFA, sessions, and SCIM targets reconciled?
+- [ ] Planned failback with version/freshness checks and trust verification?
+- [ ] Emergency access revoked, credentials rotated if needed, temporary sessions closed?
+- [ ] Residual access window and any audit gaps documented?
+- [ ] Actual RTO/RPO, root cause, and lessons documented; game days/runbooks updated?
 
-## 19. Câu hỏi và bài tập thực hành
+## 19. Questions and Practice Exercises
 
-### Tình huống A — Failover nhanh nhưng mở lại quyền Leaver
+### Case A — Fast Failover Reopens Leaver Access
 
-IdP A hỏng lúc 10:00. Replica B chỉ mới nhận cập nhật đến 09:55. HR đã ghi nhận nhân viên nghỉ việc lúc 09:58 và IDM A đã disable người này. Sau failover, user vẫn có thể đăng nhập tại B.
+IdP A fails at 10:00. Replica B only holds updates up to 09:55. HR recorded an employee departure at 09:58 and IdM A disabled the account. After failover, the user can still log in at B.
 
-**Yêu cầu:** nêu security invariant bị vi phạm, các dữ liệu cần đối soát trước cutover và biện pháp hạn chế nếu replica chưa đủ mới.
+**Task:** State the violated security invariant, data needing reconciliation before cutover, and mitigations if the replica lacks sufficient freshness.
 
-*Gợi ý:* Durable Leaver journal, revocation priority, watermark/version, fail closed cho hành động nhạy cảm và target confirmation.
+*Hint:* Durable Leaver journal, revocation priority, watermark/version, fail-closed for sensitive actions, and target confirmations.
 
-### Tình huống B — Đủ máy chủ nhưng không có khóa ký
+### Case B — Servers Ready, Signing Keys Missing
 
-Region dự phòng có database và cấu hình IdP nhưng không truy xuất được signing key ở KMS của region chính. Resource servers từ chối tất cả token mới bằng `unknown_kid`.
+The standby region has the database and IdP config, but cannot reach signing keys in the primary region's KMS. Resource servers reject all new tokens with `unknown_kid`.
 
-**Yêu cầu:** giải thích vì sao đây là lỗi DR dependency, đề xuất quy trình key recovery/rotation và các negative test không được bỏ qua.
+**Task:** Explain why this is a DR dependency failure, propose a key recovery/rotation procedure, and list negative tests that must not be skipped.
 
-*Gợi ý:* KMS/HSM independence, private/public key trust, `iss`/`aud`, JWKS distribution và incident audit.
+*Hint:* KMS/HSM independence, private/public key trust, `iss`/`aud`, JWKS distribution, and incident auditing.
 
-### Tình huống C — M2M gián đoạn sau 15 phút
+### Case C — M2M Breaks After 15 Minutes
 
-Một nhóm service sử dụng client credentials, access token có thời hạn ngắn. Trong 15 phút đầu IdP outage, request API vẫn thành công, rồi bắt đầu trả 401.
+A group of services uses client credentials with short-lived access tokens. During the first 15 minutes of an IdP outage, API calls succeed, then start returning 401.
 
-**Yêu cầu:** phân tích đường phụ thuộc và chọn phương án DR/fallback thích hợp mà không tạo một shared secret toàn quyền.
+**Task:** Analyze the dependency path and pick an appropriate DR/fallback design without creating a shared all-powerful secret.
 
-*Gợi ý:* Token issuer, endpoint phát hành, workload identity, certificate/secret recovery, scopes và failover tests.
+*Hint:* Token issuer, issuance endpoint, workload identity, certificate/secret recovery, scopes, and failover tests.
 
-### Tình huống D — Primary phục hồi với dữ liệu cũ
+### Case D — Primary Returns with Stale Data
 
-Region B đã xử lý 12 Joiner, 5 Mover và 3 Leaver trong thời gian DR. Region A vừa hoạt động lại, nhưng dữ liệu vẫn ở thời điểm trước thảm họa. Một operator muốn đổi DNS về A ngay.
+Region B processed 12 Joiners, 5 Movers, and 3 Leavers during DR. Region A comes back online holding pre-disaster data. An operator wants to switch DNS back to A right away.
 
-**Yêu cầu:** viết các bước failback, xác định điều kiện không được mở traffic và cách chứng minh tất cả trạng thái đã hội tụ.
+**Task:** Write the failback steps, specify conditions blocking traffic opening, and explain how to prove all state has converged.
 
-*Gợi ý:* Source-of-truth, fencing, replay/idempotency, version, session/keys và SCIM target readback.
+*Hint:* Source of truth, fencing, replay/idempotency, versioning, sessions/keys, and SCIM target readback.
 
-### Tình huống E — Replica khỏe nhưng nghi bị xâm nhập
+### Case E — Healthy Replica Suspected Compromised
 
-Một admin account bất thường xuất hiện ở cả A và B trước khi outage. Backup gần nhất cũng chứa account đó. Đội vận hành đề nghị restore ngay vì user đang không đăng nhập được.
+An anomalous admin account appears in both A and B prior to the outage. The newest backup also contains that account. Operations proposes restoring immediately because users cannot log in.
 
-**Yêu cầu:** nêu sự khác biệt giữa DR do lỗi hạ tầng và DR sau compromise; xác định recovery point, credential và bằng chứng cần kiểm tra.
+**Task:** Contrast infrastructure DR with post-compromise DR; identify recovery points, credentials, and evidence to inspect.
 
-*Gợi ý:* Containment, clean recovery, forensic evidence, rotate/revoke và test quyền âm.
+*Hint:* Containment, clean recovery, forensic evidence, rotate/revoke, and negative permission tests.
 
-## 20. Điều cần ghi nhớ
+## 20. Key Takeaways
 
-**Disaster recovery IAM** là khả năng đưa **cả chuỗi xác thực, cấp quyền, quản lý vòng đời danh tính và kiểm toán** trở lại hoạt động đúng sau thảm họa. Backup và HA là thành phần của giải pháp, không phải toàn bộ giải pháp. Muốn DR hiệu quả, tổ chức phải hiểu dependency, chọn topology phù hợp, có quyền quản trị độc lập, bảo vệ signing keys và kiểm thử RTO/RPO thực tế. Quan trọng nhất, mọi lần restore, failover và failback phải đối soát **Joiner–Mover–Leaver**, đặc biệt **disable Leaver và thu hồi quyền đặc quyền**, trước khi coi hệ thống đã phục hồi an toàn.
+**IAM disaster recovery** is the capability to restore **the full chain of authentication, authorization, identity lifecycle management, and auditing** to accurate operation after a disaster. Backups and HA are components of the solution, not the entire solution. Effective DR requires understanding dependencies, choosing appropriate topologies, maintaining independent admin access, protecting signing keys, and testing real RTO/RPO. Above all, every restore, failover, and failback must reconcile **Joiner–Mover–Leaver**—especially **Leaver disablements and privileged role revocations**—before declaring the system safely recovered.

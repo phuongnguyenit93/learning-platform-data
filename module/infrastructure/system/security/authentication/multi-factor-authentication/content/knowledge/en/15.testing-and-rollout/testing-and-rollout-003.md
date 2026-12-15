@@ -1,585 +1,585 @@
-# Kiểm thử hạ cấp phương thức và đường vòng qua API hoặc giao diện khác
+# Testing Method Downgrades and Bypass Paths via APIs or Alternative Interfaces
 
-> **Chương:** Kiểm thử và triển khai  
-> **Phạm vi:** SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION  
-> **Mục tiêu:** Kiểm chứng rằng chính sách xác thực đa yếu tố (MFA) được thực thi nhất quán ở mọi đường truy cập và không thể bị hạ cấp ngoài chủ đích qua phương thức dự phòng, API, giao diện di động, endpoint cũ, SSO hoặc quy trình khôi phục tài khoản. Bài thực hành xây dựng test matrix, chạy kiểm thử trong môi trường cô lập, đánh giá bằng chứng và triển khai theo giai đoạn với phương án rollback an toàn.
+> **Chapter:** Testing and Rollout  
+> **Scope:** SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION  
+> **Objective:** Verify that multi-factor authentication (MFA) policy is enforced consistently across every access path and cannot be unintentionally downgraded through fallback methods, APIs, mobile interfaces, legacy endpoints, SSO, or account recovery workflows. This lab builds a test matrix, runs tests in an isolated environment, evaluates evidence, and rolls out in phases with a safe rollback plan.
 
-Nội dung này trình bày các nguyên tắc bảo mật tổng quát, không phụ thuộc ngôn ngữ lập trình, ngôn ngữ giao diện hay locale. Ví dụ kỹ thuật chỉ minh họa cách tổ chức kiểm thử; cần điều chỉnh theo kiến trúc, assurance policy và threat model của hệ thống.
+This content presents general security principles, independent of programming language, interface language, or locale. Technical examples illustrate only how to organize testing; adapt them to your system's architecture, assurance policy, and threat model.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Lập danh sách mọi entry point có thể tạo session hoặc thực hiện hành động được bảo vệ.
-2. Xác định assurance level và phương thức MFA được phép cho từng loại tài nguyên/hành động.
-3. Kiểm tra việc hạ cấp sang phương thức yếu hơn có đúng policy và có được ghi nhận hay không.
-4. Chứng minh API và backend tự kiểm tra trạng thái MFA, không dựa vào giao diện.
-5. Kiểm tra tính nhất quán giữa web, mobile, API, legacy endpoint, SSO và administrative interface.
-6. Kiểm thử token, session, challenge, recovery và remembered-device state.
-7. Phát hiện đường vòng qua password reset, factor enrollment/removal hoặc helpdesk recovery.
-8. Xác minh step-up authentication cho hành động nhạy cảm.
-9. Kiểm tra fail-safe behavior khi MFA provider, identity provider hoặc notification service gặp lỗi.
-10. Đánh giá accessibility, usability và account recovery mà không làm yếu assurance.
-11. Lập kế hoạch pilot, canary, rollout, monitoring và rollback.
-12. Tạo evidence pack và tiêu chí go/no-go có thể kiểm tra độc lập.
+1. Inventory every entry point capable of creating a session or performing a protected action.
+2. Define the assurance level and allowed MFA methods for each resource/action category.
+3. Verify whether downgrading to a weaker method complies with policy and is logged.
+4. Prove that APIs and backends independently verify MFA state rather than relying on the UI.
+5. Verify consistency across web, mobile, API, legacy endpoints, SSO, and administrative interfaces.
+6. Test tokens, sessions, challenges, recovery, and remembered-device states.
+7. Detect bypass paths through password reset, factor enrollment/removal, or helpdesk recovery.
+8. Verify step-up authentication for sensitive actions.
+9. Test fail-safe behavior when an MFA provider, identity provider, or notification service fails.
+10. Evaluate accessibility, usability, and account recovery without weakening assurance.
+11. Plan pilot, canary, rollout, monitoring, and rollback.
+12. Produce an evidence pack and independently verifiable go/no-go criteria.
 
-## 2. Phạm vi và ranh giới an toàn
+## 2. Scope and Safety Boundaries
 
-Đây là bài kiểm thử phòng thủ trong hệ thống do tổ chức sở hữu hoặc có ủy quyền rõ ràng.
+This is defensive testing conducted within systems owned by the organization or explicitly authorized.
 
-- Chỉ dùng test tenant, sandbox/staging hoặc môi trường được phê duyệt.
-- Dùng tài khoản, thiết bị, secret và dữ liệu tổng hợp.
-- Không thử trên tài khoản người dùng thật.
-- Không gửi OTP/SMS/voice tới số thật hoặc tạo chi phí dịch vụ ngoài dự kiến.
-- Không thực hiện password spraying, brute force hoặc social engineering.
-- Không dò quét endpoint ngoài phạm vi đã duyệt.
-- Không vô hiệu hóa MFA trên production để kiểm tra.
-- Không ghi token, recovery code, OTP hoặc dữ liệu xác thực vào báo cáo.
-- Có test owner, cửa sổ kiểm thử, rate limit và stop condition.
-- Nếu test chạm dữ liệu thật, tài khoản thật hoặc hệ thống ngoài scope, dừng và báo security owner.
+- Use only test tenants, sandbox/staging, or approved environments.
+- Use synthetic accounts, devices, secrets, and data.
+- Do not test on real user accounts.
+- Do not send OTPs/SMS/voice calls to real numbers or incur unintended service costs.
+- Do not perform password spraying, brute force, or social engineering.
+- Do not probe endpoints outside the approved scope.
+- Do not disable MFA in production to run tests.
+- Do not record tokens, recovery codes, OTPs, or authentication data in reports.
+- Establish a test owner, testing window, rate limit, and stop conditions.
+- If testing touches real data, real accounts, or out-of-scope systems, stop and notify the security owner.
 
-Nếu không có môi trường cô lập, chuyển các trường hợp rủi ro cao thành tabletop hoặc kiểm tra cấu hình read-only.
+If an isolated environment is unavailable, convert high-risk cases into tabletop exercises or read-only configuration reviews.
 
-## 3. MFA, assurance và nguy cơ downgrade
+## 3. MFA, Assurance, and Downgrade Risk
 
-MFA yêu cầu nhiều yếu tố thuộc các nhóm độc lập, thường gồm:
+MFA requires multiple factors from independent categories, typically:
 
-- **Knowledge:** điều người dùng biết, ví dụ mật khẩu hoặc PIN.
-- **Possession:** thứ người dùng sở hữu, ví dụ authenticator, security key hoặc thiết bị đã đăng ký.
-- **Inherence:** đặc điểm sinh trắc học được hệ thống hỗ trợ.
+- **Knowledge:** something the user knows, such as a password or PIN.
+- **Possession:** something the user owns, such as an authenticator, security key, or registered device.
+- **Inherence:** a biometric characteristic supported by the system.
 
-Hai bước cùng thuộc một nhóm không tự động trở thành MFA. Ví dụ, mật khẩu cộng câu hỏi bí mật vẫn là hai yếu tố knowledge.
+Two steps from the same category do not automatically constitute MFA. For example, a password plus a security question remains two knowledge factors.
 
-Mỗi phương thức có mức assurance và rủi ro riêng. Passkey/security key có khả năng chống phishing có thể đáp ứng yêu cầu cao hơn một số phương thức OTP; SMS, voice, email hoặc push có các rủi ro khác nhau tùy cách triển khai. Không áp một thứ hạng phổ quát cho mọi hệ thống: tổ chức phải xác định assurance policy và yêu cầu pháp lý/ngành của mình.
+Each method carries distinct assurance levels and risks. Phishing-resistant passkeys/security keys can meet higher requirements than some OTP methods; SMS, voice, email, or push present varying risks depending on implementation. Do not apply a universal ranking to every system: the organization must define its own assurance policy and regulatory/industry requirements.
 
-**Downgrade** xảy ra khi một luồng cho phép chuyển từ assurance cao sang assurance thấp hơn mà không có căn cứ, phê duyệt hoặc kiểm soát tương ứng. **Bypass** xảy ra khi một đường truy cập cho phép thực hiện hành động vốn phải yêu cầu MFA mà không kiểm tra đủ assurance.
+**Downgrade** occurs when a flow permits shifting from higher assurance to lower assurance without justification, approval, or corresponding controls. **Bypass** occurs when an access path permits an action that should require MFA without checking sufficient assurance.
 
-## 4. Xác định tài sản và hành động cần MFA
+## 4. Identifying Assets and Actions Requiring MFA
 
-Không phải mọi hành động đều có cùng mức rủi ro. Lập ma trận tài nguyên/hành động trước khi viết test.
+Not all actions carry the same risk. Build a resource/action matrix before writing tests.
 
-| Tài nguyên/hành động | Rủi ro | Assurance policy cần xác định |
+| Resource/action | Risk | Assurance policy to define |
 | --- | --- | --- |
-| Xem nội dung công khai | Thấp | Có thể không cần đăng nhập |
-| Xem hồ sơ cá nhân | Trung bình | Session đã xác thực; MFA tùy risk policy |
-| Xem dữ liệu nhạy cảm | Cao | MFA hoặc step-up theo policy |
-| Thay đổi mật khẩu/email/số khôi phục | Cao | Re-authentication và xác minh yếu tố phù hợp |
-| Thêm/xóa yếu tố MFA | Cao | Step-up bằng yếu tố đã tin cậy hoặc recovery process được duyệt |
-| Tạo API key/token dài hạn | Cao | Step-up, scope giới hạn và audit |
-| Thay đổi quyền/admin role | Rất cao | Assurance cao, approval bổ sung và audit |
-| Chuyển tiền/ủy quyền giao dịch | Rất cao | Step-up gắn với hành động/giao dịch |
-| Tắt MFA hoặc reset MFA | Rất cao | Recovery/administrative policy riêng, dual control nếu áp dụng |
+| View public content | Low | May not require login |
+| View personal profile | Medium | Authenticated session; MFA per risk policy |
+| View sensitive data | High | MFA or step-up per policy |
+| Change password/email/recovery number | High | Re-authentication and verification of an appropriate factor |
+| Add/remove MFA factor | High | Step-up with a trusted factor or approved recovery process |
+| Create long-lived API key/token | High | Step-up, scoped permissions, and audit |
+| Change permissions/admin role | Very high | High assurance, additional approval, and audit |
+| Transfer funds/authorize transaction | Very high | Step-up bound to the action/transaction |
+| Disable MFA or reset MFA | Very high | Dedicated recovery/administrative policy, dual control if applicable |
 
-Không suy ra yêu cầu MFA chỉ từ trang giao diện. Mỗi hành động được bảo vệ phải có policy server-side.
+Do not infer MFA requirements solely from UI pages. Every protected action must have a server-side policy.
 
-## 5. Lập bản đồ mọi đường truy cập
+## 5. Mapping Every Access Path
 
-Một hệ thống có thể có nhiều giao diện cùng gọi tới backend. Test chỉ qua trang đăng nhập chính là chưa đủ.
+A system may have multiple frontends calling the same backend. Testing only through the main login page is insufficient.
 
-| Entry point | Ví dụ | Điều cần kiểm tra |
+| Entry point | Example | What to check |
 | --- | --- | --- |
-| Web application | Browser UI | MFA challenge, session và step-up |
-| Mobile application | iOS/Android client | API session và assurance tương đương web |
-| Public API | REST/GraphQL | Authorization ở server cho từng resource/action |
-| Internal API | Service-to-service hoặc admin API | Workload identity, user context và policy |
-| Legacy API | Version cũ hoặc endpoint tương thích | Không còn đường truy cập bỏ qua MFA |
-| SSO/federation | OIDC/SAML hoặc identity broker | Assurance context được xác minh và truyền đúng |
-| Token refresh | Refresh token/session renewal | Không tự nâng assurance hoặc bỏ MFA requirement |
-| Password reset | Quên mật khẩu | Không biến reset thành đăng nhập đủ quyền |
-| Account recovery | Mất thiết bị/yếu tố | Proofing và recovery assurance |
-| Factor management | Enroll/remove/replace | Step-up và audit |
-| Admin/support console | Helpdesk hoặc privileged interface | Approval, least privilege và evidence |
-| Remembered device | Trusted-device/session persistence | Expiry, revocation và risk-based policy |
+| Web application | Browser UI | MFA challenge, session, and step-up |
+| Mobile application | iOS/Android client | API session and assurance parity with web |
+| Public API | REST/GraphQL | Server-side authorization per resource/action |
+| Internal API | Service-to-service or admin API | Workload identity, user context, and policy |
+| Legacy API | Older version or compatibility endpoint | No remaining access paths bypassing MFA |
+| SSO/federation | OIDC/SAML or identity broker | Assurance context verified and propagated properly |
+| Token refresh | Refresh token/session renewal | Does not self-elevate assurance or drop MFA requirements |
+| Password reset | Forgot password | Does not turn reset into a full-privilege login |
+| Account recovery | Lost device/factor | Proofing and recovery assurance |
+| Factor management | Enroll/remove/replace | Step-up and audit |
+| Admin/support console | Helpdesk or privileged interface | Approval, least privilege, and evidence |
+| Remembered device | Trusted-device/session persistence | Expiry, revocation, and risk-based policy |
 
-Với mỗi entry point, ghi owner, authentication flow, authorization layer, session/token type, assurance source và test environment.
+For each entry point, document owner, authentication flow, authorization layer, session/token type, assurance source, and test environment.
 
-## 6. Mô hình trạng thái xác thực
+## 6. Authentication State Model
 
-Dùng state machine rõ ràng để tránh nhầm “đã nhập mật khẩu” với “đã hoàn tất MFA”.
+Use an explicit state machine to avoid confusing "password entered" with "MFA completed."
 
-| Trạng thái | Ý nghĩa | Quyền mặc định |
+| State | Meaning | Default privileges |
 | --- | --- | --- |
-| ANONYMOUS | Chưa xác thực | Chỉ truy cập tài nguyên công khai |
-| PRIMARY_AUTHENTICATED | Yếu tố ban đầu đã xác minh | Chưa đủ quyền cho tài nguyên yêu cầu MFA |
-| MFA_PENDING | Đang chờ challenge/response | Chỉ được tiếp tục luồng MFA |
-| MFA_VERIFIED | MFA đạt assurance policy | Truy cập theo scope và policy |
-| STEP_UP_REQUIRED | Hành động hiện tại cần assurance cao hơn | Không thực hiện hành động trước khi step-up |
-| RECOVERY_PENDING | Đang xác minh recovery | Chỉ được dùng recovery workflow |
-| RESTRICTED | Có risk signal hoặc policy restriction | Chỉ cho phép hành động an toàn đã định nghĩa |
-| EXPIRED/REVOKED | Session/challenge bị hết hạn hoặc thu hồi | Phải xác thực lại |
+| ANONYMOUS | Unauthenticated | Access public resources only |
+| PRIMARY_AUTHENTICATED | Initial factor verified | Insufficient for resources requiring MFA |
+| MFA_PENDING | Awaiting challenge/response | Allowed only to continue the MFA flow |
+| MFA_VERIFIED | MFA meets assurance policy | Access per scope and policy |
+| STEP_UP_REQUIRED | Current action requires higher assurance | Action blocked until step-up completes |
+| RECOVERY_PENDING | Verifying recovery | Allowed only to use recovery workflow |
+| RESTRICTED | Risk signal or policy restriction present | Only defined safe actions permitted |
+| EXPIRED/REVOKED | Session/challenge expired or revoked | Must re-authenticate |
 
-Mọi transition phải được xác minh phía server. Client không được tự khai báo mình đã đạt MFA.
+Every transition must be verified server-side. Clients must never self-assert that they have satisfied MFA.
 
-## 7. Thiết kế assurance policy cho từng action
+## 7. Designing Per-Action Assurance Policies
 
-Một policy cần nêu:
+A policy should specify:
 
-- Resource và action.
+- Resource and action.
 - Required assurance level.
-- Các phương thức được phép.
-- Thời hạn freshness của lần MFA gần nhất.
-- Có yêu cầu step-up theo từng transaction không.
-- Có chấp nhận remembered device không.
-- Recovery exception nào được phép.
-- Ai có quyền thay đổi policy.
-- Cách log và alert khi policy bị vi phạm.
+- Allowed methods.
+- Freshness window of the most recent MFA.
+- Whether per-transaction step-up is required.
+- Whether remembered devices are accepted.
+- Permitted recovery exceptions.
+- Who has authority to modify the policy.
+- How policy violations are logged and alerted.
 
-### 7.1. Policy matrix minh họa
+### 7.1. Illustrative Policy Matrix
 
 | Action | Assurance | Freshness | Recovery exception |
 | --- | --- | --- | --- |
-| View profile | Standard authenticated session | Theo session policy | Không cần |
-| View sensitive data | MFA verified | Trong cửa sổ freshness đã duyệt | Không |
-| Change recovery factor | Step-up bằng yếu tố tin cậy hoặc approved recovery | Fresh challenge | Quy trình recovery có proofing |
-| Create admin API key | High assurance + approval | Fresh step-up | Không dùng email-only recovery |
-| Privileged role change | High assurance + dual approval nếu policy yêu cầu | Fresh step-up | Emergency process có audit |
+| View profile | Standard authenticated session | Per session policy | None needed |
+| View sensitive data | MFA verified | Within approved freshness window | None |
+| Change recovery factor | Step-up with trusted factor or approved recovery | Fresh challenge | Proofed recovery process |
+| Create admin API key | High assurance + approval | Fresh step-up | Do not use email-only recovery |
+| Privileged role change | High assurance + dual approval if required by policy | Fresh step-up | Audited emergency process |
 
-Giá trị freshness và assurance phải đến từ risk assessment/policy, không tự đặt theo ví dụ.
+Freshness and assurance values must come from risk assessment/policy, not arbitrarily copied from examples.
 
-## 8. Kiểm thử downgrade phương thức MFA
+## 8. Testing MFA Method Downgrades
 
-Mục tiêu là xác nhận hệ thống chỉ cho phép fallback khi policy cho phép, có thông báo, có audit và không làm giảm assurance dưới mức yêu cầu của action.
+The objective is to confirm the system permits fallbacks only when allowed by policy, with user notice, audit logging, and without lowering assurance below the action's requirement.
 
-### 8.1. Các tình huống cần kiểm tra
+### 8.1. Scenarios to Check
 
-- Phương thức ưu tiên không khả dụng.
-- Người dùng chọn phương thức thay thế.
-- Provider của phương thức mạnh bị outage.
-- Fallback có assurance thấp hơn action yêu cầu.
-- Người dùng bị chuyển sang phương thức yếu hơn mà không được thông báo.
-- Attacker hoặc client cố yêu cầu downgrade bằng cách thay đổi tham số.
-- Fallback chỉ được phép cho action rủi ro thấp nhưng bị dùng cho action privileged.
-- Recovery method bị nhầm thành MFA factor có assurance tương đương.
+- Preferred method is unavailable.
+- User selects an alternative method.
+- Strong method's provider suffers an outage.
+- Fallback carries lower assurance than the action requires.
+- User is switched to a weaker method without notification.
+- Attacker or client tries to request a downgrade by modifying parameters.
+- Fallback is permitted only for low-risk actions but is used for privileged actions.
+- Recovery method is mistaken for an MFA factor of equivalent assurance.
 
-### 8.2. Expected behavior
+### 8.2. Expected Behavior
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Fallback có trong policy và đủ assurance | Cho phép, ghi method và decision |
-| Fallback không đạt assurance cho action | Từ chối action hoặc yêu cầu phương thức đạt chuẩn |
-| Preferred factor unavailable, không có fallback hợp lệ | Fail safely; hướng dẫn recovery đã duyệt |
-| Client yêu cầu bỏ qua MFA | Server từ chối |
-| Fallback được bật cho cohort thử nghiệm | Chỉ cohort/scope đã phê duyệt được áp dụng |
-| Recovery được dùng | Session/recovery scope bị giới hạn; không tự nâng lên full assurance |
+| Fallback is in policy and meets assurance | Allowed; method and decision logged |
+| Fallback fails action assurance | Action denied or compliant method requested |
+| Preferred factor unavailable, no valid fallback | Fail safely; guide to approved recovery |
+| Client requests skipping MFA | Server denies |
+| Fallback enabled for pilot cohort | Applied only to approved cohort/scope |
+| Recovery used | Session/recovery scope restricted; does not auto-elevate to full assurance |
 
-Không biến “provider đang lỗi” thành lý do tắt MFA cho toàn bộ người dùng.
+Do not turn "provider error" into an excuse to disable MFA for all users.
 
-## 9. Kiểm thử API không được tin giao diện
+## 9. Testing That APIs Do Not Trust the UI
 
-Giao diện có thể ẩn nút hoặc chặn luồng, nhưng API/backend vẫn phải tự xác minh authentication state và authorization.
+The UI may hide buttons or block flows, yet APIs/backends must independently verify authentication state and authorization.
 
-Các kiểm tra phòng thủ trong sandbox:
+Defensive checks in sandbox:
 
-1. Tạo session chỉ hoàn tất primary authentication.
-2. Gọi một API test được đánh dấu yêu cầu MFA.
-3. Xác minh server từ chối và trả challenge/step-up requirement theo contract.
-4. Hoàn tất MFA bằng test factor hợp lệ.
-5. Gọi lại cùng API và xác minh policy cho phép đúng scope.
-6. Lặp lại với API version khác, mobile endpoint và legacy route trong inventory.
-7. Xác minh endpoint không dựa vào trạng thái nút bấm, route guard hoặc client-side flag.
+1. Create a session that has completed primary authentication only.
+2. Call a test API marked as requiring MFA.
+3. Verify the server rejects and returns a challenge/step-up requirement per contract.
+4. Complete MFA using a valid test factor.
+5. Call the same API again and verify policy allows the right scope.
+6. Repeat across other API versions, mobile endpoints, and legacy routes in the inventory.
+7. Verify endpoints do not rely on button states, route guards, or client-side flags.
 
-### 9.1. Response contract minh họa
+### 9.1. Illustrative Response Contract
 
-| Trạng thái session | Hành động API yêu cầu MFA | Kết quả mong đợi |
+| Session state | API action requiring MFA | Expected result |
 | --- | --- | --- |
 | Anonymous | Protected action | Authentication required |
-| Primary authenticated only | Protected action | MFA/step-up required; không thực hiện side effect |
-| MFA pending | Protected action | Challenge incomplete; không thực hiện side effect |
-| MFA verified, đúng assurance | Protected action | Cho phép theo authorization |
-| MFA verified nhưng freshness hết hạn | Sensitive action | Yêu cầu step-up lại |
-| Session revoked/expired | Protected action | Từ chối và yêu cầu xác thực lại |
-| Assurance không đủ | Privileged action | Deny/step-up; ghi security event |
+| Primary authenticated only | Protected action | MFA/step-up required; no side effects |
+| MFA pending | Protected action | Challenge incomplete; no side effects |
+| MFA verified, right assurance | Protected action | Allowed per authorization |
+| MFA verified, freshness expired | Sensitive action | Re-prompt step-up |
+| Session revoked/expired | Protected action | Denied and re-authentication required |
+| Insufficient assurance | Privileged action | Deny/step-up; log security event |
 
-HTTP status code và error schema phải thống nhất theo API contract. Có thể dùng 401 cho authentication/challenge requirement và 403 cho authenticated principal thiếu assurance/permission, nhưng cần tránh để client diễn giải sai hoặc lộ thông tin nhạy cảm.
+HTTP status codes and error schemas must stay consistent with the API contract. 401 may be used for authentication/challenge requirements and 403 for an authenticated principal lacking assurance/permission, while avoiding client misinterpretation or leaking sensitive information.
 
-## 10. Kiểm thử các API và giao diện thay thế
+## 10. Testing Alternative APIs and Interfaces
 
-Tạo inventory route theo chức năng, không chỉ theo hostname.
+Inventory routes by function, not solely by hostname.
 
-| Luồng thay thế | Rủi ro | Kiểm tra |
+| Alternative flow | Risk | Check |
 | --- | --- | --- |
-| Mobile API | Policy khác web | Cùng action phải yêu cầu cùng assurance |
-| API version cũ | Legacy authorization thiếu MFA | Endpoint cũ phải enforce policy hoặc bị retire |
-| GraphQL mutation | Resolver bỏ qua middleware chung | Authorization tại resolver/service layer |
-| Internal service route | Tin cậy sai user context | Xác minh delegated identity và assurance |
-| Admin console | Bypass do giao diện riêng | Server-side privileged policy |
-| Direct backend/origin | Bỏ qua gateway policy | Backend vẫn enforce; network exposure đúng thiết kế |
-| Bulk/export endpoint | Khác route với màn hình xem dữ liệu | Cùng sensitivity và assurance |
-| Password reset endpoint | Reset thành full session | Recovery scope giới hạn |
-| Token exchange | Chuyển token làm mất assurance | Assurance chỉ được kế thừa từ nguồn đã xác minh |
-| Websocket/stream | Auth chỉ kiểm tra lúc mở kết nối | Revalidate session/permission theo policy |
+| Mobile API | Policy differs from web | Same action must require same assurance |
+| Older API version | Legacy authorization lacks MFA | Old endpoints must enforce policy or be retired |
+| GraphQL mutation | Resolver bypasses common middleware | Authorization at resolver/service layer |
+| Internal service route | Improperly trusts user context | Verify delegated identity and assurance |
+| Admin console | Bypass due to separate UI | Server-side privileged policy |
+| Direct backend/origin | Bypasses gateway policy | Backend still enforces; network exposure matches design |
+| Bulk/export endpoint | Different route from data-view screen | Same sensitivity and assurance |
+| Password reset endpoint | Reset yields full session | Limited recovery scope |
+| Token exchange | Exchanging token drops assurance | Assurance inherited only from verified source |
+| Websocket/stream | Auth checked only at connection open | Revalidate session/permissions per policy |
 
-Test phải chứng minh kết quả ở server-side. Việc UI ẩn một nút không phải bằng chứng API an toàn.
+Tests must prove results server-side. Hiding a button in the UI is not evidence of API security.
 
-## 11. Token, session và assurance context
+## 11. Tokens, Sessions, and Assurance Context
 
-Nếu kiến trúc dùng token/session, xác minh:
+If the architecture uses tokens/sessions, verify:
 
-- Assurance được cấp bởi server/identity provider đáng tin cậy.
-- Token được ký và xác minh đúng issuer, audience, expiry và signature.
-- Client không thể tự sửa claim để nâng assurance.
-- Refresh token không tự biến primary-only session thành MFA-verified.
-- Token exchange không làm tăng assurance nếu nguồn không có bằng chứng tương ứng.
-- Session được gắn với principal, scope và authentication context phù hợp.
-- Logout, factor reset và account recovery có cơ chế revoke session theo policy.
-- Challenge có expiry, nonce/state và one-time consumption.
-- Step-up gắn với user/session/action cần bảo vệ.
-- Backend kiểm tra assurance tại mỗi action nhạy cảm.
+- Assurance is issued by a trusted server/identity provider.
+- Tokens are signed and verified for issuer, audience, expiry, and signature.
+- Clients cannot tamper with claims to elevate assurance.
+- Refresh tokens do not automatically turn a primary-only session into MFA-verified.
+- Token exchange does not increase assurance if the source lacks matching evidence.
+- Sessions are bound to the appropriate principal, scope, and authentication context.
+- Logout, factor reset, and account recovery have session revocation mechanisms per policy.
+- Challenges have expiry, nonce/state, and one-time consumption.
+- Step-up binds to the user/session/action being protected.
+- Backends verify assurance on every sensitive action.
 
-Một số giao thức có claim về authentication methods hoặc assurance context. Tên claim và cách biểu diễn tùy chuẩn; điều quan trọng là giá trị phải do issuer tin cậy cấp và resource server phải xác minh.
+Some protocols carry claims regarding authentication methods or assurance context. Claim names and representations vary by standard; what matters is that values are issued by a trusted issuer and verified by the resource server.
 
-## 12. Kiểm thử challenge và OTP lifecycle
+## 12. Testing Challenge and OTP Lifecycle
 
-Trong sandbox, xác minh:
+In sandbox, verify:
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Challenge hợp lệ, chưa hết hạn | Có thể hoàn tất đúng flow |
-| Challenge hết hạn | Bị từ chối; phải tạo challenge mới |
-| Challenge đã dùng | Không thể dùng lại |
-| OTP sai | Không cấp session/assurance |
-| OTP hết hạn | Không cấp session/assurance |
-| Replay challenge/OTP | Bị từ chối và được ghi nhận phù hợp |
-| Challenge gắn session khác | Bị từ chối |
-| Challenge sai audience/action | Bị từ chối |
-| Nhiều challenge đồng thời | Không tạo trạng thái xác thực mơ hồ |
-| Provider timeout | Giữ pending/unknown; không tự đánh dấu verified |
+| Valid, unexpired challenge | Can complete flow properly |
+| Expired challenge | Rejected; must issue new challenge |
+| Already-used challenge | Cannot be reused |
+| Wrong OTP | Does not issue session/assurance |
+| Expired OTP | Does not issue session/assurance |
+| Challenge/OTP replay | Rejected and logged appropriately |
+| Challenge bound to another session | Rejected |
+| Challenge for wrong audience/action | Rejected |
+| Multiple concurrent challenges | Does not create ambiguous authentication states |
+| Provider timeout | Remains pending/unknown; does not auto-mark verified |
 
-Giới hạn attempt và rate limit phải được kiểm tra trong môi trường test bằng số lần thử nhỏ, có kiểm soát. Không chạy brute-force hoặc lockout test trên tài khoản thật.
+Attempt limits and rate limits must be tested in the test environment with small, controlled attempt counts. Do not run brute-force or lockout tests on real accounts.
 
-## 13. Kiểm thử remembered device và session persistence
+## 13. Testing Remembered Devices and Session Persistence
 
-Remembered device không nên trở thành đường vòng vô thời hạn.
+Remembered devices must not become an indefinite bypass.
 
-Kiểm tra:
+Check:
 
-- Device trust có expiry rõ.
-- Revoke device làm mất quyền trust theo policy.
-- Password reset hoặc account recovery có thể invalidate trust khi cần.
-- Device cookie/token được bảo vệ và gắn đúng session/principal.
-- Device trust không được chia sẻ giữa tài khoản.
-- Thiết bị mới hoặc risk signal có thể kích hoạt step-up.
-- Browser private mode, app reinstall hoặc cookie deletion xử lý nhất quán.
-- Admin/privileged action vẫn yêu cầu assurance phù hợp dù device được remembered.
+- Device trust has an explicit expiry.
+- Revoking a device removes trust per policy.
+- Password reset or account recovery can invalidate trust when needed.
+- Device cookies/tokens are protected and bound to the right session/principal.
+- Device trust is not shared across accounts.
+- New devices or risk signals can trigger step-up.
+- Browser private mode, app reinstall, or cookie deletion is handled consistently.
+- Admin/privileged actions still require appropriate assurance even when the device is remembered.
 
-## 14. Kiểm thử recovery và quản lý yếu tố
+## 14. Testing Recovery and Factor Management
 
-Recovery thường là đường có rủi ro cao vì người dùng có thể mất thiết bị hoặc không còn yếu tố đã đăng ký.
+Recovery is typically a high-risk path because users may lose a device or no longer possess enrolled factors.
 
-Các luồng phải được test:
+Flows that must be tested:
 
-- Mất authenticator/security key.
-- Recovery code.
-- Thay điện thoại hoặc thiết bị.
-- Thêm yếu tố mới.
-- Xóa yếu tố cũ.
-- Reset MFA bởi helpdesk/admin.
-- Thay đổi email/số khôi phục.
-- Khôi phục tài khoản sau khi mất quyền truy cập.
-- Session đang hoạt động khi factor bị reset.
-- Notification tới người dùng khi factor hoặc recovery setting thay đổi.
+- Lost authenticator/security key.
+- Recovery codes.
+- Changing phones or devices.
+- Adding a new factor.
+- Removing an old factor.
+- MFA reset by helpdesk/admin.
+- Changing recovery email/phone number.
+- Account recovery after losing access.
+- Active sessions when a factor is reset.
+- User notifications when factors or recovery settings change.
 
-### 14.1. Recovery không được trở thành MFA bypass
+### 14.1. Recovery Must Not Become an MFA Bypass
 
-- Recovery phải có identity proofing phù hợp rủi ro.
-- Recovery session có scope giới hạn.
-- Thay đổi yếu tố phải yêu cầu xác minh và ghi audit.
-- Hành động nhạy cảm có thể yêu cầu cooling-off hoặc step-up bổ sung theo policy.
-- Admin override phải có authority, lý do, expiry và audit.
-- Helpdesk không được bỏ qua quy trình chỉ dựa trên yêu cầu qua một kênh đơn lẻ.
-- Thu hồi session/device cũ khi policy yêu cầu.
-- Gửi thông báo bảo mật qua kênh đã xác minh.
+- Recovery must have risk-appropriate identity proofing.
+- Recovery sessions have limited scope.
+- Factor changes must require verification and audit logging.
+- Sensitive actions may require a cooling-off period or extra step-up per policy.
+- Admin overrides require authority, reason, expiry, and audit.
+- Helpdesk must not bypass procedures based solely on a single-channel request.
+- Revoke old sessions/devices when required by policy.
+- Send security notifications through verified channels.
 
-Không công bố câu hỏi bí mật, thông tin cá nhân hoặc recovery code trong ticket/log.
+Do not publish security questions, personal data, or recovery codes in tickets/logs.
 
-## 15. Kiểm thử SSO và federation
+## 15. Testing SSO and Federation
 
-Nếu nhiều ứng dụng dùng chung identity provider, MFA assurance cần được truyền và kiểm tra đúng.
+When multiple applications share an identity provider, MFA assurance must be transmitted and verified properly.
 
-Kiểm tra:
+Check:
 
-1. IdP đã xác minh MFA hay chỉ primary authentication?
-2. Service provider có kiểm tra assurance requirement không?
-3. Federation assertion/token còn hạn và đúng audience?
-4. Assurance context có được bảo toàn khi đi qua broker?
-5. Session cũ có bị dùng lại sau khi policy thay đổi?
-6. Step-up request có được chuyển tới IdP và trả về đúng context?
-7. Logout/revocation có hiệu lực theo session model?
-8. Ứng dụng legacy có chấp nhận assertion không đủ assurance không?
-9. Admin application có policy cao hơn user application không?
-10. Khi IdP không sẵn sàng, protected action xử lý fail-safe ra sao?
+1. Did the IdP verify MFA or only primary authentication?
+2. Does the service provider check the assurance requirement?
+3. Are federation assertions/tokens unexpired and for the right audience?
+4. Is assurance context preserved when traversing a broker?
+5. Can old sessions be reused after policy changes?
+6. Are step-up requests forwarded to the IdP and returned with the right context?
+7. Do logout/revocation take effect per the session model?
+8. Do legacy applications accept assertions lacking sufficient assurance?
+9. Do admin applications enforce higher policies than standard user applications?
+10. When the IdP is unavailable, how do protected actions handle fail-safe behavior?
 
-Không coi việc người dùng đã đăng nhập ở một ứng dụng là bằng chứng mọi ứng dụng khác đều đã đạt assurance yêu cầu.
+Do not treat the fact that a user signed into one application as proof that every other application has achieved the required assurance.
 
-## 16. Kiểm thử fail-safe khi MFA provider gặp lỗi
+## 16. Testing Fail-Safe Behavior on MFA Provider Errors
 
-MFA provider hoặc identity platform có thể timeout, outage hoặc trả kết quả không xác định.
+MFA providers or identity platforms may time out, suffer outages, or return indeterminate results.
 
-| Tình huống | Expected behavior |
+| Scenario | Expected behavior |
 | --- | --- |
-| Provider unavailable | Protected action không tự bỏ MFA |
-| Challenge request timeout | Giữ trạng thái chưa xác minh |
-| Response status unknown | Không cấp assurance cho tới khi xác minh |
-| Fallback provider được duyệt | Chỉ cho phép theo policy và assurance tương ứng |
-| Tất cả factor provider unavailable | Dùng recovery path đã phê duyệt hoặc từ chối tạm thời |
-| Identity provider outage | Fail-safe cho protected actions; hiển thị thông báo phù hợp |
-| Logging pipeline unavailable | Giữ event trong cơ chế an toàn hoặc kích hoạt alert; không âm thầm bỏ audit |
+| Provider unavailable | Protected actions do not automatically drop MFA |
+| Challenge request timeout | Maintain unverified state |
+| Response status unknown | Do not grant assurance until verified |
+| Approved fallback provider | Allowed only per policy and matching assurance |
+| All factor providers unavailable | Use approved recovery path or temporarily deny |
+| Identity provider outage | Fail-safe for protected actions; display appropriate notice |
+| Logging pipeline unavailable | Retain events safely or trigger alert; never silently drop audit |
 
-Fail-safe không đồng nghĩa khóa mọi chức năng. Tài nguyên công khai hoặc hành động rủi ro thấp có thể tiếp tục theo policy; hành động cần MFA phải giữ đúng assurance.
+Fail-safe does not mean locking all functionality. Public resources or low-risk actions may continue per policy; actions requiring MFA must preserve proper assurance.
 
-## 17. Step-up authentication cho hành động nhạy cảm
+## 17. Step-Up Authentication for Sensitive Actions
 
-Một session MFA hợp lệ không nhất thiết đủ cho mọi hành động trong toàn bộ thời gian.
+A valid MFA session is not necessarily sufficient for every action throughout its entire lifetime.
 
-Ví dụ cần step-up:
+Examples requiring step-up:
 
-- Thay đổi phương thức recovery.
-- Tạo hoặc tải API key.
-- Thay đổi quyền quản trị.
-- Export dữ liệu nhạy cảm.
-- Thực hiện giao dịch có rủi ro cao.
-- Tắt MFA hoặc thay đổi security setting.
+- Changing recovery methods.
+- Creating or downloading API keys.
+- Changing administrative privileges.
+- Exporting sensitive data.
+- Executing high-risk transactions.
+- Disabling MFA or changing security settings.
 
-Kiểm tra:
+Check:
 
-- Step-up được yêu cầu đúng action.
-- Challenge gắn với user/session và action cụ thể.
-- Thành công của step-up không cấp quyền vượt scope.
-- Step-up hết freshness phải yêu cầu lại.
-- Cancel/timeout không thực hiện side effect.
-- Action được ghi audit với authentication context.
-- Replay kết quả step-up cho action khác bị từ chối.
+- Step-up is requested for the right actions.
+- Challenge binds to the specific user/session and action.
+- Step-up success does not grant out-of-scope privileges.
+- Expired step-up freshness requires re-prompting.
+- Cancel/timeout produces no side effects.
+- Action is audited with authentication context.
+- Replaying a step-up result for another action is denied.
 
-## 18. Test matrix tổng thể
+## 18. Overall Test Matrix
 
-| ID | Nhóm | Kịch bản | Kết quả mong đợi |
+| ID | Category | Scenario | Expected result |
 | --- | --- | --- | --- |
-| MFA-01 | Primary-only | Session chưa hoàn tất MFA gọi protected API | Deny/step-up |
-| MFA-02 | UI/API parity | UI chặn nhưng API được gọi trong sandbox | Backend vẫn deny |
-| MFA-03 | Mobile parity | Mobile endpoint gọi cùng protected action | Cùng assurance policy |
-| MFA-04 | Legacy | API version cũ | Enforce policy hoặc retire |
-| MFA-05 | Downgrade | Preferred factor unavailable, fallback yếu hơn | Không silent downgrade |
-| MFA-06 | Fallback | Fallback được policy cho phép và đủ assurance | Cho phép, audit |
-| MFA-07 | Challenge expiry | Dùng challenge hết hạn | Deny |
-| MFA-08 | Replay | Dùng lại OTP/challenge đã tiêu thụ | Deny |
-| MFA-09 | Session binding | Challenge từ session khác | Deny |
-| MFA-10 | Token refresh | Refresh primary-only session | Không tự nâng assurance |
-| MFA-11 | Token integrity | Assurance context không hợp lệ trong test harness | Deny |
-| MFA-12 | Remembered device | Device trust hết hạn/revoked | Step-up |
-| MFA-13 | Recovery | Recovery workflow hoàn tất | Scope giới hạn, audit |
-| MFA-14 | Factor management | Thêm/xóa yếu tố | Step-up/approval theo policy |
-| MFA-15 | Helpdesk | Admin reset MFA | Authority, reason, audit, notification |
-| MFA-16 | SSO | Assertion thiếu assurance | Protected app yêu cầu step-up |
-| MFA-17 | Step-up | Sensitive action với session cũ | Challenge mới |
-| MFA-18 | Provider outage | Không xác minh được factor | Không cấp assurance |
-| MFA-19 | Rate limit | Thử sai có kiểm soát trong sandbox | Throttling/monitoring theo policy |
-| MFA-20 | Audit | Downgrade/recovery/denied access | Event đủ context, không lộ secret |
+| MFA-01 | Primary-only | Session without completed MFA calls protected API | Deny/step-up |
+| MFA-02 | UI/API parity | UI blocks, but API called in sandbox | Backend still denies |
+| MFA-03 | Mobile parity | Mobile endpoint calls same protected action | Same assurance policy |
+| MFA-04 | Legacy | Older API version | Enforce policy or retire |
+| MFA-05 | Downgrade | Preferred factor unavailable, weaker fallback | No silent downgrade |
+| MFA-06 | Fallback | Policy-allowed fallback with sufficient assurance | Allowed, audited |
+| MFA-07 | Challenge expiry | Use expired challenge | Deny |
+| MFA-08 | Replay | Reuse consumed OTP/challenge | Deny |
+| MFA-09 | Session binding | Challenge from another session | Deny |
+| MFA-10 | Token refresh | Refresh primary-only session | Does not auto-elevate assurance |
+| MFA-11 | Token integrity | Invalid assurance context in test harness | Deny |
+| MFA-12 | Remembered device | Expired/revoked device trust | Step-up |
+| MFA-13 | Recovery | Recovery workflow completes | Restricted scope, audited |
+| MFA-14 | Factor management | Add/remove factor | Step-up/approval per policy |
+| MFA-15 | Helpdesk | Admin resets MFA | Authority, reason, audit, notification |
+| MFA-16 | SSO | Assertion lacks assurance | Protected app requires step-up |
+| MFA-17 | Step-up | Sensitive action on old session | Fresh challenge |
+| MFA-18 | Provider outage | Unable to verify factor | No assurance granted |
+| MFA-19 | Rate limit | Controlled bad attempts in sandbox | Throttling/monitoring per policy |
+| MFA-20 | Audit | Downgrade/recovery/denied access | Event has full context, no secrets exposed |
 
-## 19. Kiểm tra consistency giữa các interface
+## 19. Consistency Checks Across Interfaces
 
-Dùng cùng test identity và cùng action policy để so sánh.
+Use the same test identity and action policy to compare behavior.
 
 | Test dimension | Web | Mobile | API | Admin/legacy |
 | --- | --- | --- | --- | --- |
 | Primary-only session | Deny/step-up | Deny/step-up | Deny/step-up | Deny/step-up |
-| MFA verified | Policy-based allow | Policy-based allow | Policy-based allow | Assurance cao hơn nếu yêu cầu |
+| MFA verified | Policy-based allow | Policy-based allow | Policy-based allow | Higher assurance if required |
 | MFA expired | Step-up | Step-up | Step-up | Step-up |
 | Recovery pending | Restricted | Restricted | Restricted | Restricted |
 | Session revoked | Deny | Deny | Deny | Deny |
 | Provider unavailable | Fail-safe | Fail-safe | Fail-safe | Fail-safe |
 
-Nếu kết quả khác nhau, ghi entry point, policy source, server component và evidence. Không kết luận parity chỉ vì giao diện hiển thị cùng thông báo.
+If outcomes differ, record the entry point, policy source, server component, and evidence. Do not conclude parity simply because UIs display the same message.
 
-## 20. Kiểm tra logging, audit và detection
+## 20. Checking Logging, Audit, and Detection
 
-Các event hữu ích:
+Useful events:
 
 - MFA challenge issued/completed/failed/expired.
-- Method selected và fallback decision.
+- Method selected and fallback decision.
 - Downgrade attempted/denied/approved.
 - Step-up required/completed/denied.
 - Recovery started/completed/denied.
 - Factor enrolled/removed/replaced.
 - Admin/helpdesk override.
 - Session/device revoked.
-- Protected API denied vì assurance không đủ.
-- Repeated challenge failure hoặc abnormal fallback usage.
+- Protected API denied due to insufficient assurance.
+- Repeated challenge failures or abnormal fallback usage.
 
-Audit event nên có timestamp, event ID, pseudonymous subject reference, client/app, action, assurance result, policy decision và correlation ID. Không ghi OTP, secret, recovery code, raw token hoặc dữ liệu sinh trắc học.
+Audit events should include timestamp, event ID, pseudonymous subject reference, client/app, action, assurance result, policy decision, and correlation ID. Do not log OTPs, secrets, recovery codes, raw tokens, or biometric data.
 
-## 21. Tiêu chí đánh giá test result
+## 21. Test Result Evaluation Criteria
 
-Mỗi test case có một trong các trạng thái:
+Each test case has one of the following statuses:
 
-- **PASS:** Hành vi đúng policy, evidence đầy đủ.
-- **FAIL:** Có hành vi cho phép vượt assurance hoặc policy không được thực thi.
-- **BLOCKED:** Test không chạy được do dependency/test environment.
-- **INCONCLUSIVE:** Evidence không đủ để kết luận.
-- **NOT APPLICABLE:** Entry point không tồn tại và điều này được xác minh.
+- **PASS:** Behavior matches policy, complete evidence.
+- **FAIL:** Behavior allows bypassing assurance or policy is not enforced.
+- **BLOCKED:** Test cannot run due to dependency/test environment issues.
+- **INCONCLUSIVE:** Insufficient evidence to conclude.
+- **NOT APPLICABLE:** Entry point does not exist and this is verified.
 
-Không đổi BLOCKED/INCONCLUSIVE thành PASS chỉ vì chưa tái hiện được lỗi. Một test fail ở đường privileged/API phải được đánh giá theo severity của security risk, không chỉ theo số lượng người bị ảnh hưởng.
+Do not change BLOCKED/INCONCLUSIVE to PASS merely because a failure has not been reproduced. A failing test on a privileged/API path must be triaged by security risk severity, not solely by affected user count.
 
-## 22. Quy trình kiểm thử theo giai đoạn
+## 22. Phased Testing Workflow
 
-### Giai đoạn A — Discovery và policy mapping
+### Phase A — Discovery and Policy Mapping
 
-- Inventory entry points, actions và client types.
-- Mapping authentication state và assurance.
-- Xác định fallback/recovery methods.
-- Ghi owner và policy source.
-- Phân loại rủi ro theo action.
+- Inventory entry points, actions, and client types.
+- Map authentication states and assurance.
+- Identify fallback/recovery methods.
+- Record owners and policy sources.
+- Classify risk per action.
 
-**Exit:** Không còn protected action hoặc entry point quan trọng bị bỏ sót trong scope.
+**Exit:** No critical protected actions or entry points omitted from scope.
 
-### Giai đoạn B — Test design
+### Phase B — Test Design
 
-- Viết test matrix positive/negative.
-- Xác định test identities và synthetic data.
-- Chuẩn bị provider sandbox và test factor.
-- Chốt expected result, evidence và stop condition.
-- Review với security, identity, application và API owners.
+- Write positive/negative test matrix.
+- Define test identities and synthetic data.
+- Prepare provider sandboxes and test factors.
+- Finalize expected results, evidence, and stop conditions.
+- Review with security, identity, application, and API owners.
 
-**Exit:** Mọi test có owner, expected behavior và môi trường an toàn.
+**Exit:** Every test has an owner, expected behavior, and safe environment.
 
-### Giai đoạn C — Staging execution
+### Phase C — Staging Execution
 
-- Chạy primary-only/API parity.
-- Chạy downgrade/fallback.
-- Chạy recovery/factor management.
-- Chạy SSO/token/session.
-- Chạy provider failure và step-up.
-- Ghi evidence và defect.
+- Run primary-only/API parity.
+- Run downgrade/fallback.
+- Run recovery/factor management.
+- Run SSO/token/session.
+- Run provider failure and step-up.
+- Record evidence and defects.
 
-**Exit:** Không có critical bypass chưa xử lý; mọi blocked test có owner và kế hoạch.
+**Exit:** No unresolved critical bypasses; every blocked test has an owner and plan.
 
-### Giai đoạn D — Pilot
+### Phase D — Pilot
 
-- Chọn cohort nội bộ/test users có phê duyệt.
-- Theo dõi challenge success, fallback, recovery và support.
-- Kiểm tra accessibility và client compatibility.
-- Có rollback/containment readiness.
-- Review security findings trước khi mở rộng.
+- Select approved internal/test user cohort.
+- Monitor challenge success, fallback, recovery, and support.
+- Check accessibility and client compatibility.
+- Maintain rollback/containment readiness.
+- Review security findings before expanding.
 
-**Exit:** Security gates đạt, support load trong khả năng, không có critical bypass.
+**Exit:** Security gates met, support load within capacity, no critical bypasses.
 
-### Giai đoạn E — Gradual rollout
+### Phase E — Gradual Rollout
 
-- Mở rộng theo cohort/app/risk tier.
-- Giữ monitoring và canary.
-- Kiểm tra policy parity sau mỗi wave.
-- Dừng wave khi guardrail vi phạm.
-- Giao owner xử lý exception và recovery.
+- Expand by cohort/app/risk tier.
+- Maintain monitoring and canaries.
+- Verify policy parity after each wave.
+- Halt wave if guardrails are violated.
+- Assign owners for exceptions and recovery.
 
-**Exit:** Coverage đạt mục tiêu và defect/risk còn lại được chấp nhận bởi authority phù hợp.
+**Exit:** Target coverage reached and residual defects/risks accepted by the appropriate authority.
 
-## 23. Rollout plan và rollback an toàn
+## 23. Rollout Plan and Safe Rollback
 
-Rollback MFA cần đặc biệt thận trọng. Không coi việc tắt MFA toàn hệ thống hoặc quay về password-only là phương án mặc định.
+MFA rollback requires extreme care. Do not treat turning off MFA system-wide or reverting to password-only as the default plan.
 
-Một kế hoạch rollback cần:
+A rollback plan needs:
 
-- Trigger: bypass, lockout, provider outage hoặc lỗi ảnh hưởng lớn.
-- Scope: app, cohort, factor hoặc integration bị ảnh hưởng.
+- Triggers: bypass, lockout, provider outage, or high-impact failure.
+- Scope: affected app, cohort, factor, or integration.
 - Known-good configuration/provider.
-- Approval và owner.
-- Recovery method có assurance phù hợp.
-- Session/token revocation nếu cần.
-- User communication và support path.
-- Audit và post-change verification.
+- Approval and owner.
+- Recovery method with appropriate assurance.
+- Session/token revocation if required.
+- User communication and support path.
+- Audit and post-change verification.
 
-Nếu một factor/provider lỗi, ưu tiên khôi phục cấu hình MFA đã biết tốt hoặc chuyển sang fallback được phê duyệt và đạt assurance. Với protected action không có phương thức hợp lệ, từ chối tạm thời và cung cấp recovery/support path; không âm thầm bỏ MFA.
+If one factor/provider fails, prioritize restoring a known-good MFA configuration or switching to an approved fallback that meets assurance. For protected actions without a valid method, deny temporarily and provide a recovery/support path; never silently drop MFA.
 
-## 24. Rollout guardrails
+## 24. Rollout Guardrails
 
-| Guardrail | Theo dõi | Khi vi phạm |
+| Guardrail | Monitor | When breached |
 | --- | --- | --- |
-| MFA coverage | Tỷ lệ protected actions yêu cầu MFA | Dừng rollout nếu coverage giảm ngoài dự kiến |
-| Bypass attempts | Denied access do assurance thiếu | Điều tra pattern và policy gap |
-| Fallback rate | Tỷ lệ dùng phương thức dự phòng | Kiểm tra outage, usability hoặc downgrade |
-| Challenge success | Completion theo factor/client | Điều tra delivery/compatibility |
-| Account recovery | Recovery volume và completion | Kiểm tra abuse và support capacity |
-| Lockout/support | Lockout và ticket trend | Pause cohort, sửa onboarding/recovery |
-| API parity | Kết quả test theo interface | Không mở rộng nếu có bypass |
-| Provider health | Availability/latency/error | Chuyển sang approved contingency |
-| Accessibility | Completion theo assistive needs | Sửa flow, không hạ assurance tùy tiện |
+| MFA coverage | Percentage of protected actions requiring MFA | Halt rollout if coverage drops unexpectedly |
+| Bypass attempts | Denied access due to insufficient assurance | Investigate patterns and policy gaps |
+| Fallback rate | Rate of fallback method usage | Check for outages, usability, or downgrades |
+| Challenge success | Completion by factor/client | Investigate delivery/compatibility |
+| Account recovery | Recovery volume and completion | Check for abuse and support capacity |
+| Lockout/support | Lockout and ticket trends | Pause cohort, fix onboarding/recovery |
+| API parity | Test results by interface | Do not expand if bypasses exist |
+| Provider health | Availability/latency/errors | Switch to approved contingency |
+| Accessibility | Completion by assistive needs | Fix flow, do not arbitrarily lower assurance |
 
-## 25. Metrics sau rollout
+## 25. Post-Rollout Metrics
 
-| Metric | Định nghĩa | Cách diễn giải |
+| Metric | Definition | Interpretation |
 | --- | --- | --- |
-| MFA enrollment coverage | Người dùng thuộc scope đã enroll / tổng người dùng scope | Mức triển khai |
-| Protected action enforcement | Protected actions có server-side assurance check / tổng actions | Độ phủ kiểm soát |
-| MFA completion rate | Challenge hoàn tất / challenge hợp lệ | Usability và reliability |
-| Downgrade attempt rate | Số lần thử fallback ngoài policy | Tín hiệu abuse hoặc UX |
-| Fallback usage rate | Số session dùng fallback / MFA session | Theo dõi phụ thuộc phương thức yếu |
-| Recovery rate | Account recovery theo cohort/time | Khả năng khôi phục và rủi ro |
-| Step-up success | Step-up hoàn tất / yêu cầu hợp lệ | Chất lượng high-risk flow |
-| API parity pass rate | Entry points đạt test / tổng entry points | Consistency |
-| MFA-related support rate | Ticket liên quan MFA / người dùng triển khai | Friction |
-| Critical bypass defects | Số defect cho phép protected action thiếu assurance | Mục tiêu không có defect chưa xử lý |
-| Revocation propagation | Thời gian session/device revoke có hiệu lực | Containment |
+| MFA enrollment coverage | In-scope enrolled users / total in-scope users | Deployment progress |
+| Protected action enforcement | Protected actions with server-side assurance check / total actions | Control coverage |
+| MFA completion rate | Completed challenges / valid challenges | Usability and reliability |
+| Downgrade attempt rate | Out-of-policy fallback attempts | Abuse signal or UX friction |
+| Fallback usage rate | Sessions using fallback / MFA sessions | Track reliance on weaker methods |
+| Recovery rate | Account recoveries per cohort/time | Recoverability and risk |
+| Step-up success | Completed step-ups / valid requests | High-risk flow quality |
+| API parity pass rate | Entry points passing tests / total entry points | Consistency |
+| MFA-related support rate | MFA-related tickets / deployed users | Friction |
+| Critical bypass defects | Defects allowing protected action without assurance | Target zero unresolved defects |
+| Revocation propagation | Time until session/device revocation takes effect | Containment |
 
-Không tối ưu completion rate bằng cách cho phép fallback yếu hơn policy. Phân tích theo factor, client, accessibility need và risk tier mà không thu thập dữ liệu cá nhân quá mức.
+Do not optimize completion rates by permitting fallbacks weaker than policy. Analyze by factor, client, accessibility need, and risk tier without collecting excessive personal data.
 
-## 26. Bài thực hành A — Kiểm thử API khi MFA chưa hoàn tất
+## 26. Lab A — Testing APIs When MFA Is Incomplete
 
-Trong sandbox:
+In sandbox:
 
-1. Tạo test user và hoàn tất primary authentication.
-2. Giữ trạng thái MFA_PENDING.
-3. Gọi test API được phân loại yêu cầu MFA.
-4. Xác minh server từ chối và không tạo side effect.
-5. Hoàn tất MFA bằng test factor hợp lệ.
-6. Gọi lại action trong scope.
-7. Lặp với web, mobile và API version được inventory.
-8. Ghi request ID, response class, policy decision và server-side evidence.
-9. Xác minh không có token/secret trong log.
+1. Create a test user and complete primary authentication.
+2. Keep the MFA_PENDING state.
+3. Call a test API classified as requiring MFA.
+4. Verify the server rejects and creates no side effects.
+5. Complete MFA with a valid test factor.
+6. Call the in-scope action again.
+7. Repeat across inventoried web, mobile, and API versions.
+8. Record request ID, response class, policy decision, and server-side evidence.
+9. Verify no tokens/secrets appear in logs.
 
-**Nộp:** test matrix, evidence references và kết luận parity.
+**Deliverable:** test matrix, evidence references, and parity conclusion.
 
-## 27. Bài thực hành B — Kiểm thử downgrade/fallback
+## 27. Lab B — Testing Downgrade/Fallback
 
-Tạo test policy với một phương thức ưu tiên và một phương thức dự phòng đã được security owner duyệt.
+Create a test policy with one preferred method and one fallback method approved by the security owner.
 
-1. Test khi phương thức ưu tiên hoạt động.
-2. Mô phỏng phương thức ưu tiên unavailable trong sandbox.
-3. Kiểm tra fallback được đề xuất có nằm trong policy không.
-4. Với action cần assurance cao hơn fallback, xác minh action bị từ chối hoặc yêu cầu phương thức khác.
-5. Kiểm tra user được thông báo về phương thức đang dùng.
-6. Kiểm tra audit ghi method và policy decision.
-7. Kiểm tra không thể ép downgrade bằng client parameter.
-8. Khôi phục provider và xác minh policy trở về bình thường.
+1. Test while the preferred method is working.
+2. Simulate the preferred method being unavailable in sandbox.
+3. Verify whether the proposed fallback is permitted by policy.
+4. For actions requiring higher assurance than the fallback, verify the action is denied or requires another method.
+5. Verify the user is notified of the method in use.
+6. Verify audit logs record the method and policy decision.
+7. Verify downgrades cannot be forced via client parameters.
+8. Restore the provider and verify policy returns to normal.
 
-**Nộp:** fallback decision table, audit evidence và risk assessment.
+**Deliverable:** fallback decision table, audit evidence, and risk assessment.
 
-## 28. Bài thực hành C — Kiểm thử recovery và factor management
+## 28. Lab C — Testing Recovery and Factor Management
 
-Trong test tenant:
+In a test tenant:
 
-- Bắt đầu recovery khi mất yếu tố.
-- Xác minh proofing và giới hạn session.
-- Thêm yếu tố mới qua quy trình được duyệt.
-- Thử xóa yếu tố cũ khi chưa có step-up.
-- Thử admin/helpdesk reset với và không có approval trong sandbox.
-- Xác minh notification, session revocation và audit.
-- Kiểm tra recovery không cấp quyền truy cập vượt scope.
+- Initiate recovery for a lost factor.
+- Verify proofing and session restrictions.
+- Add a new factor via the approved process.
+- Attempt to delete an old factor without step-up.
+- Test admin/helpdesk reset with and without approval in sandbox.
+- Verify notifications, session revocation, and audit.
+- Verify recovery does not grant out-of-scope access.
 
-**Nộp:** recovery flow, authorization evidence và defect list.
+**Deliverable:** recovery flow, authorization evidence, and defect list.
 
-## 29. Bài thực hành D — Kiểm thử rollout và rollback
+## 29. Lab D — Testing Rollout and Rollback
 
-1. Chọn pilot cohort giả lập.
-2. Chụp baseline enrollment, completion, fallback, support và API parity.
-3. Bật policy trong staging/pilot theo approval.
-4. Theo dõi guardrails trong mỗi wave.
-5. Inject provider outage hoặc API parity failure trong sandbox.
-6. Dừng wave theo stop condition.
-7. Thực hiện rollback về known-good MFA configuration trong sandbox.
-8. Xác minh protected actions vẫn yêu cầu assurance.
-9. Đối soát session/token/recovery state.
-10. Viết go/no-go recommendation.
+1. Select a simulated pilot cohort.
+2. Capture baselines for enrollment, completion, fallback, support, and API parity.
+3. Enable policy in staging/pilot per approval.
+4. Monitor guardrails during each wave.
+5. Inject a provider outage or API parity failure in sandbox.
+6. Halt the wave per stop conditions.
+7. Execute rollback to a known-good MFA configuration in sandbox.
+8. Verify protected actions still require assurance.
+9. Reconcile session/token/recovery state.
+10. Write a go/no-go recommendation.
 
-## 30. Mẫu báo cáo kiểm thử
+## 30. Test Report Template
 
 ```yaml
 test_campaign:
@@ -614,56 +614,55 @@ test_campaign:
   go_no_go: "PENDING_REVIEW"
 ```
 
-Không đưa token, OTP, recovery code, raw personal data hoặc secret vào evidence. Dùng reference tới nơi lưu trữ được kiểm soát.
+Do not include tokens, OTPs, recovery codes, raw personal data, or secrets in evidence. Use references to controlled storage locations.
 
-## 31. Defect severity và release gate
+## 31. Defect Severity and Release Gate
 
-| Mức | Ví dụ | Release decision |
+| Level | Example | Release decision |
 | --- | --- | --- |
-| **Critical** | Protected API cho phép action mà không đạt MFA assurance; recovery bypass privileged action | No-go; chặn rollout tới khi sửa và retest |
-| **High** | Một interface/legacy route có policy khác làm giảm assurance | No-go cho scope liên quan; đánh giá toàn bộ entry points |
-| **Medium** | Audit thiếu context, fallback thông báo chưa rõ hoặc recovery gây friction đáng kể | Có owner, deadline và risk acceptance trước mở rộng |
-| **Low** | Nội dung hướng dẫn hoặc telemetry không ảnh hưởng enforcement | Sửa theo backlog có kiểm soát |
+| **Critical** | Protected API permits action without meeting MFA assurance; recovery bypasses privileged action | No-go; block rollout until fixed and retested |
+| **High** | An interface/legacy route has a divergent policy that lowers assurance | No-go for related scope; evaluate all entry points |
+| **Medium** | Audit lacks context, unclear fallback notice, or recovery creates significant friction | Requires owner, deadline, and risk acceptance before expanding |
+| **Low** | Instructional copy or telemetry not affecting enforcement | Fix via controlled backlog |
 
-Một critical bypass không được chấp nhận chỉ vì tỷ lệ người dùng hoàn tất MFA cao. Security release gate phải dựa trên enforcement và evidence.
+A critical bypass is never acceptable merely because user MFA completion rates are high. Security release gates must be grounded in enforcement and evidence.
 
-## 32. Checklist trước khi rollout
+## 32. Pre-Rollout Checklist
 
-- [ ] Protected actions và entry points đã được inventory.
-- [ ] Assurance policy được security owner phê duyệt.
-- [ ] Web/mobile/API/legacy/SSO parity tests đạt.
-- [ ] Primary-only session không thể gọi protected action.
-- [ ] Downgrade/fallback chỉ hoạt động trong policy.
-- [ ] Challenge expiry, replay và session binding được test.
-- [ ] Token refresh không nâng assurance ngoài ý muốn.
-- [ ] Recovery/factor management có proofing và audit.
-- [ ] Remembered device có expiry/revocation.
-- [ ] Provider outage fail-safe.
-- [ ] Logging không chứa OTP/token/secret.
-- [ ] Accessibility và support readiness được đánh giá.
-- [ ] Pilot cohort, monitoring và stop conditions rõ.
-- [ ] Rollback không chuyển protected actions sang password-only.
-- [ ] Critical/high defects đã xử lý và retest.
-- [ ] Approver ký go/no-go.
+- [ ] Protected actions and entry points inventoried.
+- [ ] Assurance policy approved by security owner.
+- [ ] Web/mobile/API/legacy/SSO parity tests pass.
+- [ ] Primary-only session cannot invoke protected actions.
+- [ ] Downgrade/fallback operates strictly within policy.
+- [ ] Challenge expiry, replay, and session binding tested.
+- [ ] Token refresh does not unintentionally elevate assurance.
+- [ ] Recovery/factor management has proofing and audit.
+- [ ] Remembered devices have expiry/revocation.
+- [ ] Provider outages fail safely.
+- [ ] Logging contains no OTPs/tokens/secrets.
+- [ ] Accessibility and support readiness assessed.
+- [ ] Pilot cohort, monitoring, and stop conditions defined.
+- [ ] Rollback does not revert protected actions to password-only.
+- [ ] Critical/high defects resolved and retested.
+- [ ] Approver signed go/no-go.
 
-## 33. Anti-pattern thường gặp
+## 33. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Chỉ test UI | API/legacy route có thể thiếu enforcement | Test backend và mọi entry point |
-| MFA chỉ được kiểm tra lúc login | Session cũ hoặc sensitive action không step-up | Authorization check theo action |
-| Silent downgrade | Người dùng hoặc policy không biết assurance đã giảm | Explicit policy, notice và audit |
-| Email recovery thay thế MFA | Recovery trở thành đường yếu nhất | Proofing và restricted recovery |
-| Refresh token tự nâng assurance | Session đạt quyền vượt bằng chứng | Preserve authentication context |
-| Remembered device vô thời hạn | Thiết bị cũ trở thành bypass | Expiry, revoke và risk checks |
-| Admin reset không audit | Helpdesk trở thành bypass | Approval, least privilege và audit |
-| Provider outage thì tắt MFA | Fail open cho protected action | Approved fallback hoặc fail-safe denial |
-| Chỉ test API gateway | Backend route khác có thể không enforce | Inventory gateway, origin và internal routes |
-| Log raw OTP/token | Lộ credential | Redact và log metadata |
-| Rollback về password-only | Hạ assurance toàn hệ thống | Restore known-good MFA configuration |
-| Đóng defect khi test lại một interface | Entry point khác vẫn còn lỗi | Full parity regression |
+| Testing UI only | API/legacy routes may lack enforcement | Test backend and every entry point |
+| Checking MFA only at login | Old sessions or sensitive actions skip step-up | Per-action authorization checks |
+| Silent downgrade | Users or policy unaware assurance dropped | Explicit policy, notice, and audit |
+| Email recovery replacing MFA | Recovery becomes the weakest link | Proofing and restricted recovery |
+| Refresh token auto-elevating assurance | Session gains privilege beyond evidence | Preserve authentication context |
+| Indefinite remembered device | Old device becomes a bypass | Expiry, revocation, and risk checks |
+| Unaudited admin reset | Helpdesk becomes a bypass | Approval, least privilege, and audit |
+| Disabling MFA on provider outage | Fail-open on protected actions | Approved fallback or fail-safe denial |
+| Testing API gateway only | Other backend routes may not enforce | Inventory gateway, origin, and internal routes |
+| Logging raw OTPs/tokens | Credential exposure | Redact and log metadata |
+| Rollback to password-only | System-wide assurance downgrade | Restore known-good MFA configuration |
+| Closing defect after retesting one interface | Other entry points remain vulnerable | Full parity regression |
 
-## 34. Ghi nhớ
+## 34. Takeaways
 
-Kiểm thử MFA phải đi qua mọi đường có thể xác thực hoặc thực hiện hành động được bảo vệ. Hãy xác minh server-side assurance thay vì tin trạng thái giao diện; kiểm tra web, mobile, API, legacy, SSO, token refresh, recovery, factor management và remembered device. Fallback chỉ được phép khi policy chấp nhận và assurance đáp ứng yêu cầu của action; provider outage không phải lý do tự động bỏ MFA. Recovery phải có proofing, giới hạn session và audit. Chạy negative tests trong sandbox, ghi evidence không chứa secret, đặt release gate cho critical bypass và triển khai theo cohort với guardrails. Rollback phải khôi phục một cấu hình MFA đã biết tốt, giữ bảo vệ cho hành động nhạy cảm và có phương án hỗ trợ người dùng. Mục tiêu là bảo đảm assurance nhất quán ở mọi interface mà không tạo đường vòng yếu hơn cho kẻ tấn công hoặc làm người dùng hợp lệ mất khả năng truy cập.
-
+MFA testing must traverse every path capable of authenticating or executing a protected action. Verify server-side assurance rather than trusting UI state; test web, mobile, API, legacy, SSO, token refresh, recovery, factor management, and remembered devices. Fallbacks are allowed only when accepted by policy and when assurance meets action requirements; provider outages are not an automatic excuse to drop MFA. Recovery must have proofing, session limits, and audit. Run negative tests in sandbox, record secret-free evidence, set release gates for critical bypasses, and roll out by cohort with guardrails. Rollback must restore a known-good MFA configuration, preserve protections on sensitive actions, and maintain user support paths. The goal is consistent assurance across every interface without creating weaker paths for attackers or locking out legitimate users.

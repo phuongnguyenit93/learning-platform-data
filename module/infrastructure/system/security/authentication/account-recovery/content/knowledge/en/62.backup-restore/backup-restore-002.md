@@ -1,96 +1,96 @@
 # Recovery data encryption
 
-## 1. Mã hóa dữ liệu recovery để bảo vệ điều gì?
+## 1. What does encrypting recovery data protect?
 
-Hệ thống khôi phục tài khoản xử lý nhiều dữ liệu nhạy cảm: thông tin liên hệ, kết quả xác minh danh tính, bằng chứng hỗ trợ, quyết định phê duyệt và trạng thái các quyền recovery. Khi những dữ liệu đó được sao lưu, ranh giới bảo vệ mở rộng sang kho backup, công cụ xuất dữ liệu, môi trường khôi phục và hệ thống quản lý khóa.
+Account recovery systems process highly sensitive data: contact information, identity verification results, supporting evidence, approval decisions, and the state of recovery privileges. When that data is backed up, the protection boundary extends to backup stores, export tools, restore environments, and key management systems.
 
-**Recovery data encryption** là việc mã hóa các dữ liệu recovery cần bảo mật trong quá trình lưu, truyền và phục hồi, đi kèm cách quản lý khóa, kiểm tra toàn vẹn và kiểm soát quyền giải mã.
+**Recovery data encryption** is the encryption of recovery data requiring confidentiality during storage, transit, and restoration, accompanied by key management, integrity verification, and decryption access control.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, mục tiêu không chỉ là làm cho một tệp backup khó đọc. Hệ thống phải bảo đảm người lấy được bản sao dữ liệu không đồng thời lấy được khả năng giải mã, còn người vận hành restore không mặc nhiên có quyền khôi phục tài khoản của người dùng.
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the goal is not just to make a backup file unreadable. The system must ensure that someone obtaining a data copy does not simultaneously obtain the ability to decrypt it, and that an operator performing a restore does not by default gain permission to recover user accounts.
 
-Mã hóa cũng không tự chứng minh một yêu cầu recovery là hợp lệ. Một bản sao lưu được giải mã thành công vẫn có thể chứa token đã hết hạn, quyền đã bị thu hồi hoặc kết quả xác minh không còn đủ độ mới. Tính bí mật của dữ liệu và tính hợp lệ của quyền truy cập là hai vấn đề riêng.
+Encryption also does not by itself prove a recovery request is valid. A successfully decrypted backup can still contain expired tokens, revoked privileges, or verification results that are no longer fresh enough. Data confidentiality and access validity are two separate concerns.
 
-## 2. Phân loại dữ liệu trước khi mã hóa
+## 2. Classify data before encrypting
 
-Không nên giải quyết mọi loại dữ liệu bằng cách lưu bản rõ rồi mã hóa chung một thư mục.
+Do not handle every data type by storing plaintext and encrypting a single shared directory.
 
-| Dữ liệu | Cách xử lý chính | Lưu ý cho backup |
-|---|---|---|
-| Mật khẩu | Cơ chế băm mật khẩu phù hợp, không lưu bản rõ có thể giải mã | Password hash vẫn là dữ liệu nhạy cảm cần bảo vệ |
-| Token recovery ngẫu nhiên | Thường chỉ lưu giá trị kiểm chứng một chiều nếu không cần đọc lại token | Backup không nên chứa token bearer bản rõ |
-| Recovery code | Lưu theo cơ chế kiểm chứng và trạng thái sử dụng phù hợp | Restore không được làm mã đã dùng thành chưa dùng |
-| Bằng chứng và dữ liệu xác minh | Thu thập tối thiểu, mã hóa và giới hạn quyền đọc | Có vòng đời riêng, không đưa toàn bộ vào mọi backup |
-| Kênh liên hệ | Mã hóa khi cần cùng kiểm soát truy cập | Phải bảo toàn liên kết giữa giá trị và trạng thái xác minh |
-| Quyết định, trạng thái case | Bảo vệ bí mật và toàn vẹn theo mức nhạy cảm | Cần phiên bản, provenance và cơ chế chống rollback |
-| Bí mật cần đọc để vận hành | Mã hóa có quản lý khóa chuyên dụng nếu thực sự cần lưu | Không đưa khóa giải mã vào cùng gói backup |
+| Data | Primary handling | Notes for backup |
+| --- | --- | --- |
+| Passwords | Appropriate password hashing mechanism, never store decryptable plaintext | Password hashes remain sensitive data requiring protection |
+| Random recovery tokens | Typically store only a one-way verification value if reading the token back is unnecessary | Backups should not contain plaintext bearer tokens |
+| Recovery codes | Store using appropriate verification mechanism and usage state | Restore must not turn used codes into unused ones |
+| Evidence and verification data | Minimal collection, encrypted with restricted read access | Has its own lifecycle; do not put all of it into every backup |
+| Contact channels | Encrypt when needed together with access control | Must preserve the binding between value and verification state |
+| Decisions, case states | Protect confidentiality and integrity according to sensitivity | Needs versioning, provenance, and anti-rollback mechanisms |
+| Secrets that must be read for operations | Encrypt with dedicated key management if truly needed in storage | Never include decryption keys in the same backup package |
 
-Ví dụ, nếu backend chỉ cần kiểm tra token do người dùng đưa lại, không nên lưu token bản rõ chỉ vì đã có mã hóa ổ đĩa. Giảm dữ liệu có thể đọc lại giúp giảm hậu quả khi cả kho dữ liệu và quyền giải mã bị xâm phạm.
+For example, if the backend only needs to verify a token presented by the user, do not store the plaintext token simply because disk encryption is enabled. Reducing readable data limits the blast radius when both the data store and decryption permissions are compromised.
 
-Một hash của giá trị có thể đoán được không tự bảo đảm bí mật. Không dùng hash thông thường của số điện thoại hoặc thông tin định danh có không gian tìm kiếm nhỏ như một cách thay thế tùy ý cho mã hóa. Mỗi mục đích cần một cơ chế được thiết kế riêng.
+A hash of a guessable value does not by itself guarantee confidentiality. Do not use a plain hash of a phone number or low-entropy identifier as an arbitrary substitute for encryption. Each purpose requires a mechanism designed specifically for it.
 
-## 3. Mô hình đe dọa cho backup và restore
+## 3. Threat model for backup and restore
 
-Cần xác định đối tượng tấn công có thể lấy được những gì:
+Identify what an attacker might obtain:
 
-- Một tệp backup hoặc snapshot bị lộ từ kho lưu trữ.
-- Một tài khoản vận hành có quyền tải backup nhưng không có quyền giải mã.
-- Một ứng dụng bị chiếm quyền và có thể gọi dịch vụ quản lý khóa trong phạm vi của nó.
-- Một tệp backup bị sửa, thay bằng bản cũ hoặc ghép các phần từ nhiều snapshot.
-- Một môi trường restore ghi bản rõ vào thư mục tạm, log hoặc crash dump.
-- Một cấu hình cấp quyền giải mã quá rộng cho nhiều tenant.
+- A backup file or snapshot exposed from a storage repository.
+- An operations account with permission to download backups but without permission to decrypt.
+- A compromised application able to call the key management service within its scope.
+- A backup file modified, replaced with an older copy, or spliced from multiple snapshots.
+- A restore environment writing plaintext into temporary directories, logs, or crash dumps.
+- An overly broad decryption permission configuration spanning multiple tenants.
 
-Mã hóa backup hữu ích khi người lấy dữ liệu không có khóa hoặc quyền dùng khóa. Nó không tự bảo vệ khỏi một ứng dụng đang được cấp quyền giải mã mà đã bị chiếm quyền. Tình huống đó cần thêm giới hạn phạm vi, phát hiện sử dụng khóa bất thường và kiểm soát truy cập tới dữ liệu.
+Backup encryption helps when the party obtaining the data lacks the key or permission to use the key. It does not by itself protect against an application that already holds decryption permissions and has been compromised. That scenario requires additional scope restrictions, anomalous key-usage detection, and data access controls.
 
-Cũng cần bảo vệ đường xuất và nhập. Backup đã mã hóa trong object storage không giúp được nhiều nếu công cụ tạo backup trước đó lưu bản rõ không được kiểm soát trong thư mục tạm hoặc hệ thống CI.
+Export and import paths must also be protected. Encrypted backups in object storage help little if the backup creation tool previously writes uncontrolled plaintext into temporary folders or CI systems.
 
-## 4. Các lớp mã hóa và phạm vi của chúng
+## 4. Encryption layers and their scope
 
-| Lớp | Bảo vệ điển hình | Giới hạn |
-|---|---|---|
-| Mã hóa đường truyền | Dữ liệu giữa các dịch vụ và nơi lưu | Không bảo vệ bản rõ sau khi một đầu kết nối nhận được |
-| Mã hóa ổ đĩa hoặc dịch vụ lưu trữ | Thiết bị, snapshot hoặc vật mang tin trong mô hình tương ứng | Người có quyền đọc qua dịch vụ vẫn có thể nhận bản rõ |
-| Mã hóa tệp backup | Gói dữ liệu được tải hoặc sao chép ra ngoài hệ thống | Cần bảo vệ khóa và công cụ giải mã riêng |
-| Mã hóa ở tầng ứng dụng | Các trường hoặc đối tượng nhạy cảm trước khi tới nơi lưu | Tăng yêu cầu về schema, truy vấn, khóa và di chuyển dữ liệu |
+| Layer | Typical protection | Limitations |
+| --- | --- | --- |
+| Transport encryption | Data between services and storage locations | Does not protect plaintext after an endpoint receives it |
+| Disk or storage-service encryption | Devices, snapshots, or media under the corresponding model | Users with read access through the service can still receive plaintext |
+| Backup file encryption | Data packages downloaded or copied outside the system | Requires protecting keys and decryption tooling separately |
+| Application-layer encryption | Sensitive fields or objects before reaching storage | Increases requirements on schemas, queries, keys, and data migration |
 
-Các lớp có thể bổ sung cho nhau. Không nên gọi mọi thứ là “đã mã hóa” mà không biết người dùng dịch vụ nào vẫn có thể đọc bản rõ.
+Layers can complement one another. Do not call everything "encrypted" without knowing which service users can still read plaintext.
 
-Metadata cũng cần được xem xét: tên tệp, đường dẫn object, tag, số lượng bản ghi và kích thước có thể làm lộ tenant hoặc sự tồn tại của một case. Mã hóa payload không che giấu toàn bộ metadata đó.
+Metadata must also be considered: filenames, object paths, tags, record counts, and sizes can reveal tenants or the existence of a case. Encrypting the payload does not hide all such metadata.
 
-## 5. Envelope encryption và tách khóa khỏi dữ liệu
+## 5. Envelope encryption and separating keys from data
 
-Một mô hình thường dùng là **envelope encryption**:
+A commonly used model is **envelope encryption**:
 
-1. Tạo khóa mã hóa dữ liệu, gọi là DEK, bằng nguồn ngẫu nhiên mật mã hoặc dịch vụ quản lý khóa được phép.
-2. Dùng DEK để mã hóa backup hoặc một phân đoạn của backup.
-3. Bọc DEK bằng khóa quản lý cấp cao hơn, gọi là KEK, qua dịch vụ quản lý khóa hoặc phần cứng thích hợp.
-4. Lưu ciphertext, DEK đã bọc và metadata giải mã cần thiết.
-5. Giữ KEK cùng quyền sử dụng nó ngoài gói backup.
+1. Generate a data encryption key, called a DEK, using a cryptographic random source or authorized key management service.
+2. Use the DEK to encrypt the backup or a segment of the backup.
+3. Wrap the DEK with a higher-level managed key, called a KEK, via a key management service or suitable hardware.
+4. Store the ciphertext, wrapped DEK, and necessary decryption metadata.
+5. Keep the KEK and permission to use it outside the backup package.
 
 ```mermaid
 flowchart LR
-    P[Dữ liệu recovery được phép sao lưu] --> E[Mã hóa bằng DEK]
-    D[DEK mới] --> E
-    D --> W[Bọc DEK qua dịch vụ quản lý khóa]
-    K[KEK được quản lý riêng] --> W
-    E --> C[Ciphertext và metadata]
-    W --> B[DEK đã bọc]
-    C --> S[Kho backup]
+    P[Backup-eligible recovery data] --> E[Encrypt with DEK]
+    D[New DEK] --> E
+    D --> W[Wrap DEK via key management service]
+    K[Separately managed KEK] --> W
+    E --> C[Ciphertext and metadata]
+    W --> B[Wrapped DEK]
+    C --> S[Backup store]
     B --> S
 ```
 
-Lưu DEK đã bọc cạnh ciphertext là bình thường trong mô hình này: DEK đã bọc chỉ có thể dùng sau khi được giải bọc hợp lệ. Lưu DEK bản rõ hoặc thông tin đăng nhập toàn quyền của dịch vụ khóa cạnh backup sẽ làm mất ranh giới bảo vệ.
+Storing the wrapped DEK next to the ciphertext is normal in this model: the wrapped DEK can only be used after valid unwrapping. Storing a plaintext DEK or full-privilege credentials for the key service next to the backup breaks the protection boundary.
 
-Phân tách khóa có thể theo backup, segment, tenant hoặc nhóm dữ liệu. Mỗi lựa chọn ảnh hưởng tới phạm vi thiệt hại, khả năng phục hồi, số thao tác khóa và vòng đời lưu trữ. Không có một mức phân tách phù hợp cho mọi hệ thống.
+Key separation can be by backup, segment, tenant, or data group. Each choice affects blast radius, recoverability, number of key operations, and retention lifecycle. No single separation granularity fits every system.
 
-Quyền tải backup, quyền giải bọc khóa và quyền đưa dữ liệu vào production nên được xem xét riêng. Một tác vụ máy được phép restore không có nghĩa mọi người vận hành nó đều cần xem nội dung bản rõ.
+Permission to download backups, permission to unwrap keys, and permission to load data into production should be evaluated separately. A machine job permitted to restore does not mean every human operating it needs to view plaintext contents.
 
-## 6. Mã hóa có xác thực và dữ liệu ngữ cảnh
+## 6. Authenticated encryption and context data
 
-Đối với dữ liệu cần bảo mật và phát hiện sửa đổi, nên dùng cơ chế mã hóa có xác thực theo thiết kế được hỗ trợ, chẳng hạn AES-GCM trong một cấu hình hợp lệ.
+For data requiring confidentiality and tamper detection, use an authenticated encryption mechanism under a supported design, such as AES-GCM in a valid configuration.
 
-Mã hóa có xác thực cung cấp ciphertext và tag kiểm tra. Khi giải mã, nếu khóa, nonce, ciphertext hoặc dữ liệu xác thực bổ sung không khớp, hệ thống phải coi giải mã là thất bại. Không trả về một phần bản rõ rồi tiếp tục restore.
+Authenticated encryption produces ciphertext and a verification tag. Upon decryption, if the key, nonce, ciphertext, or additional authenticated data does not match, the system must treat decryption as failed. Never return partial plaintext and continue restoring.
 
-**AAD**, tức dữ liệu xác thực bổ sung, được bảo vệ tính toàn vẹn nhưng không được mã hóa. Nó có thể ràng buộc ciphertext với ngữ cảnh:
+**AAD**, i.e., additional authenticated data, is integrity-protected but not encrypted. It can bind ciphertext to context:
 
 ```text
 application = account-recovery
@@ -101,53 +101,53 @@ segment_reference = segment_example_12
 data_category = recovery-evidence
 ```
 
-Không đưa bí mật hoặc thông tin cá nhân không cần thiết vào AAD vì AAD có thể được lưu, vận chuyển hoặc ghi nhận ở dạng đọc được.
+Do not put secrets or unnecessary personal data into AAD because AAD may be stored, transported, or logged in readable form.
 
-AAD phải có encoding và định dạng xác định. Không ghép chuỗi tùy ý có thể diễn giải theo nhiều cách. Khi restore, ngữ cảnh mong đợi phải được đối chiếu với manifest và kế hoạch restore đã được xác thực, không chỉ tin mọi metadata trong tệp người dùng đưa vào.
+AAD must have deterministic encoding and formatting. Do not concatenate strings arbitrarily in ways that could be parsed ambiguously. During restore, the expected context must be verified against the authenticated manifest and restore plan, rather than blindly trusting metadata inside a user-supplied file.
 
-Ràng buộc ngữ cảnh giúp phát hiện việc tráo dữ liệu giữa tenant hoặc segment, nhưng không tự chứng minh đây là backup mới nhất. Một backup cũ nguyên vẹn vẫn có tag hợp lệ; chống rollback cần mốc và chính sách riêng.
+Context binding helps detect swapping data across tenants or segments, but does not by itself prove this is the latest backup. An intact old backup still has a valid tag; rollback protection requires separate checkpoints and policies.
 
-## 7. Nonce, phạm vi dùng khóa và giới hạn dữ liệu
+## 7. Nonces, key usage scope, and data limits
 
-Với AES-GCM, không được tái sử dụng cùng nonce cho hai lần mã hóa khác nhau dưới cùng khóa. Vi phạm điều này có thể phá vỡ bảo đảm bảo mật của chế độ mã hóa.
+With AES-GCM, the same nonce must never be reused for two different encryptions under the same key. Violating this can break the confidentiality and authenticity guarantees of the cipher mode.
 
-Nonce 12 byte là một cấu hình phổ biến cho GCM. Có thể dùng nguồn ngẫu nhiên mật mã theo một chính sách có giới hạn số lần dùng khóa, hoặc một cơ chế cấp nonce bảo đảm duy nhất. Không tự lấy timestamp, mã tài khoản hoặc số thứ tự dễ bị reset làm nonce nếu chưa có thiết kế bảo đảm tính duy nhất.
+A 12-byte nonce is a common configuration for GCM. You can use a cryptographic random source under a policy limiting key usage count, or a nonce allocation mechanism guaranteeing uniqueness. Do not use timestamps, account IDs, or easily reset sequence numbers as nonces without a design guaranteeing uniqueness.
 
-Nonce ngẫu nhiên không có nghĩa xác suất trùng bằng không. Hệ thống cần giới hạn khối lượng mã hóa theo khóa và có chính sách thay khóa phù hợp với thiết kế mật mã đang dùng. Tạo DEK mới cho mỗi backup hoặc nhóm phân đoạn thích hợp giúp quản lý phạm vi đó.
+Random nonces do not mean zero collision probability. The system must limit encryption volume per key and enforce a key rotation policy matching the cryptographic design in use. Generating a new DEK per backup or appropriate segment group helps manage that scope.
 
-Khôi phục snapshot của một bộ đếm nonce có thể làm bộ đếm quay về giá trị cũ. Việc nhân bản môi trường chứa trạng thái sinh ngẫu nhiên cũng cần được xem xét. Sau restore, tác vụ tạo backup mới không được vô tình tiếp tục sử dụng lại một cặp khóa và nonce cũ.
+Restoring a snapshot of a nonce counter can roll the counter back to an old value. Cloning environments containing random-generator state must also be considered. After restore, new backup jobs must not accidentally reuse an old key and nonce pair.
 
-Giới hạn kích thước mỗi thông điệp, tổng dữ liệu và số lần mã hóa bằng một khóa phải theo thư viện, chế độ và chính sách được áp dụng. Không thiết kế một tệp backup không giới hạn rồi đưa tất cả vào một lần gọi mật mã.
+Per-message size limits, total data limits, and encryption counts under a single key must follow the library, mode, and policy applied. Do not design an unbounded backup file and feed all of it into a single cryptographic call.
 
-## 8. Định dạng gói dữ liệu được mã hóa
+## 8. Encrypted data package format
 
-Một envelope minh họa:
+An illustrative envelope:
 
 ```json
 {
   "formatVersion": 2,
   "algorithm": "AES-256-GCM",
   "keyReference": "kek-version-example-9",
-  "wrappedDek": "<base64-cua-DEK-da-boc>",
-  "nonce": "<base64-cua-nonce>",
+  "wrappedDek": "<base64-of-wrapped-DEK>",
+  "nonce": "<base64-of-nonce>",
   "aadFormatVersion": 1,
   "backupRef": "backup_example_607",
   "segmentRef": "segment_example_12",
-  "ciphertextWithTag": "<base64-cua-ciphertext-va-tag>"
+  "ciphertextWithTag": "<base64-of-ciphertext-and-tag>"
 }
 ```
 
-Base64 chỉ là cách biểu diễn byte, không phải mã hóa bảo mật. Các placeholder trên không phải dữ liệu có thể sử dụng để giải mã.
+Base64 is only a byte representation, not security encryption. The placeholders above are not usable data for decryption.
 
-Metadata phải đủ để đọc dữ liệu cũ nhưng không được cho phép người gửi chọn tùy ý thuật toán yếu hoặc tham chiếu khóa ngoài phạm vi. Bộ đọc cần allowlist định dạng, thuật toán, độ dài nonce, kích thước payload và nguồn khóa được phép.
+Metadata must be sufficient to read old data without allowing a sender to arbitrarily choose weak algorithms or out-of-scope key references. The reader must allowlist supported formats, algorithms, nonce lengths, payload sizes, and permitted key sources.
 
-`keyReference` cần nhận diện khóa hoặc phiên bản thích hợp để tìm đúng khóa giải bọc. Nếu dùng alias thay đổi theo thời gian, phải bảo toàn thông tin cần thiết để không nhầm rằng alias hiện tại chính là khóa từng bảo vệ backup cũ.
+`keyReference` must identify the appropriate key or version to locate the right unwrapping key. If using an alias that changes over time, preserve the necessary information so you do not mistake the current alias for the key that protected an old backup.
 
-Không giải bọc khóa từ mọi envelope chưa được phân loại và phân quyền. Yêu cầu restore phải ràng buộc với backup và tenant được phép trước khi tác vụ dùng quyền gọi dịch vụ khóa.
+Never unwrap keys from unclassified or unauthorized envelopes. Restore requests must be bound to an authorized backup and tenant before the job exercises its permission to call the key service.
 
-## 9. Minh họa AES-GCM bằng Java
+## 9. Illustrating AES-GCM in Java
 
-Ví dụ sau mã hóa một payload nhỏ trong bộ nhớ. `dek` là khóa AES có kích thước được chính sách cho phép và được cấp qua cơ chế quản lý khóa riêng. Ví dụ không triển khai bọc DEK, manifest, lưu trữ hoặc phân quyền restore.
+The following example encrypts a small payload in memory. `dek` is an AES key of policy-approved size provisioned through a separate key management mechanism. The example does not implement DEK wrapping, manifests, storage, or restore authorization.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -211,24 +211,24 @@ public final class RecoveryDataCipher {
 }
 ```
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- Không có khóa hardcode hay mật khẩu được cắt thành một mảng byte để làm DEK.
-- Mỗi lần mã hóa tạo một nonce mới; hệ thống ngoài ví dụ vẫn phải quản lý giới hạn dùng khóa và rủi ro trùng nonce.
-- Nonce được lưu cùng ciphertext, không cần giữ bí mật.
-- Tag được kiểm tra trong `doFinal`; caller chỉ nhận bản rõ khi bước này thành công.
-- AAD khi giải mã phải khớp đúng các byte khi mã hóa, đồng thời phản ánh ngữ cảnh restore được phép.
-- Sao chép mảng trong record tránh việc bên gọi sửa envelope qua tham chiếu mảng đã truyền hoặc nhận.
+- No hardcoded keys or passwords sliced into a byte array to serve as a DEK.
+- Each encryption generates a new nonce; systems outside the example must still manage key usage limits and nonce collision risk.
+- The nonce is stored alongside the ciphertext and does not need to be kept secret.
+- The tag is verified inside `doFinal`; the caller only receives plaintext when this step succeeds.
+- AAD during decryption must match the exact bytes used during encryption while also reflecting the authorized restore context.
+- Defensive array copying in the record prevents callers from mutating the envelope via passed or returned array references.
 
-Nếu xác thực tag thất bại, tầng gọi phải dừng xử lý payload, không thử bỏ tag hoặc chuyển sang chế độ “giải mã không kiểm tra”. Lỗi bên ngoài không nên tiết lộ chi tiết khóa hay phân biệt quá mức các trạng thái nội bộ cho người không có quyền.
+If tag verification fails, the calling layer must stop processing the payload and never attempt to strip the tag or fall back to an "unverified decryption" mode. External errors should not disclose key details or overly distinguish internal states to unauthorized parties.
 
-Đoạn mã giữ payload trong bộ nhớ nên không phù hợp để đọc một backup lớn không giới hạn. Bản rõ và khóa trong bộ nhớ, heap dump hoặc crash dump vẫn cần được bảo vệ; thu gom rác không phải cam kết xóa bí mật tức thì.
+This snippet holds the payload in memory and is therefore unsuitable for reading an unboundedly large backup. Plaintext and keys in memory, heap dumps, or crash dumps still require protection; garbage collection is not a guarantee of immediate secret erasure.
 
-## 10. Mã hóa backup lớn theo phân đoạn
+## 10. Segment-based encryption for large backups
 
-Với dữ liệu lớn, có thể dùng định dạng streaming được thiết kế cho mã hóa có xác thực hoặc chia thành các phân đoạn có ranh giới rõ ràng. Không tự sáng tác cách nối các ciphertext rồi bỏ qua kiểm tra toàn gói.
+For large datasets, use a streaming format designed for authenticated encryption or split into segments with clear boundaries. Do not invent a way to concatenate ciphertexts and skip whole-package verification.
 
-Nếu mã hóa từng chunk, cần ràng buộc ít nhất:
+If encrypting per chunk, bind at least:
 
 ```text
 backup_reference
@@ -238,84 +238,84 @@ format_version
 data_category
 ```
 
-Manifest được bảo vệ cần mô tả tập chunk mong đợi, thứ tự, độ dài hoặc các thông tin đối chiếu thích hợp và cách nhận diện hoàn tất. Mỗi chunk hợp lệ riêng lẻ chưa chứng minh backup không bị cắt phần cuối, đảo thứ tự hoặc ghép từ nhiều backup.
+A protected manifest must describe the expected chunk set, ordering, lengths or suitable reconciliation details, and how completion is identified. Each chunk being individually valid does not prove the backup was not truncated at the end, reordered, or spliced from multiple backups.
 
-Nonce phải không trùng trong phạm vi khóa. Nếu suy ra nonce từ chỉ số chunk, cần bảo đảm cùng khóa không được dùng lại cho một backup khác có cùng chỉ số. Một thiết kế có DEK mới theo backup vẫn cần quy tắc quản lý khóa và chỉ số rõ ràng.
+Nonces must be unique within the key's scope. If deriving nonces from chunk indices, ensure the same key is never reused for another backup with the same indices. Even a design with a fresh DEK per backup still needs explicit key and index management rules.
 
-Không đưa bản rõ đã giải mã vào cơ sở dữ liệu đang phục vụ người dùng trước khi các kiểm tra bắt buộc của đơn vị phục hồi hoàn tất. Có thể dùng staging cách ly rồi chỉ chuyển sang bước nhập khi manifest và dữ liệu cần thiết đã được xác minh.
+Do not load decrypted plaintext into a user-facing database before mandatory checks for the recovery unit finish. Isolated staging can be used, moving to the import step only once the manifest and required data have been verified.
 
-Nếu dữ liệu có nén, giới hạn kích thước đầu ra và tài nguyên giải nén. Một payload được xác thực không có nghĩa nó luôn có kích thước an toàn để xử lý; nguồn tạo hoặc môi trường trước đó cũng có thể đã bị xâm phạm.
+If data is compressed, limit decompression output size and resources. An authenticated payload does not guarantee a safe size to process; the source or an earlier environment could also have been compromised.
 
-## 11. Quản lý vòng đời khóa
+## 11. Key lifecycle management
 
-Khóa mã hóa dữ liệu, khóa bọc dữ liệu và thông tin truy cập dịch vụ khóa cần vòng đời riêng.
+Data encryption keys, key wrapping keys, and key-service access credentials require separate lifecycles.
 
-| Hoạt động | Yêu cầu chính |
-|---|---|
-| Tạo khóa | Dùng nguồn mật mã phù hợp, xác định mục đích và phạm vi |
-| Cấp quyền | Chỉ workload được phép mới giải bọc khóa của backup thuộc phạm vi |
-| Sử dụng | Ghi nhận thao tác khóa mà không ghi vật liệu khóa hoặc bản rõ |
-| Luân chuyển | Giữ khả năng đọc dữ liệu còn trong thời hạn, xác định dữ liệu nào cần mã hóa lại |
-| Thu hồi | Phân biệt ngăn sử dụng mới với hậu quả đối với backup cũ |
-| Hủy khóa | Có thẩm quyền, kiểm tra phụ thuộc và xử lý các bản sao khóa |
+| Activity | Core requirement |
+| --- | --- |
+| Key creation | Use an appropriate cryptographic source, define purpose and scope |
+| Authorization | Only permitted workloads may unwrap keys for backups within scope |
+| Usage | Log key operations without logging key material or plaintext |
+| Rotation | Preserve readability of data still within retention, identify which data needs re-encryption |
+| Revocation | Distinguish preventing new use from the impact on old backups |
+| Destruction | Require authority, check dependencies, and handle key copies |
 
-Thay KEK có thể chỉ cần bọc lại DEK, tùy cơ chế của dịch vụ và mô hình đe dọa. Thay DEK thường cần mã hóa lại dữ liệu liên quan. Bọc lại DEK không làm dữ liệu an toàn trở lại nếu DEK bản rõ đã bị lộ; người có DEK và ciphertext cũ vẫn có thể đọc bản cũ.
+Rotating a KEK may only require re-wrapping DEKs, depending on the service mechanism and threat model. Rotating a DEK usually requires re-encrypting the associated data. Re-wrapping a DEK does not make data safe again if the plaintext DEK was exposed; anyone holding the DEK and old ciphertext can still read the old copy.
 
-Nếu nghi một khóa bị xâm phạm, cần xác định dữ liệu, khoảng thời gian và các bản sao chịu ảnh hưởng. Chỉ cập nhật alias “current-key” không xóa được khả năng đọc các ciphertext đã bị lấy trước đó.
+If a key is suspected compromised, identify the affected data, time window, and copies. Simply updating a "current-key" alias does not revoke the ability to read ciphertexts exfiltrated earlier.
 
-Mất khóa cũng là mất khả năng phục hồi dữ liệu. Kế hoạch bảo vệ khóa phải cân bằng kiểm soát truy cập với khả năng restore được phép, tránh đặt mọi phương tiện mở khóa vào đúng hệ thống đang cần khôi phục.
+Losing keys also means losing the ability to recover data. Key protection plans must balance access control with authorized restore capability, avoiding placing all unlocking mechanisms inside the very system needing recovery.
 
-Quy trình khẩn cấp cần có phạm vi, thời hạn, người chịu trách nhiệm và dấu vết; không duy trì một khóa giải mã chung được chia sẻ qua chat chỉ để thuận tiện khi có sự cố.
+Emergency procedures must have defined scope, duration, accountable owners, and audit trails; do not maintain a shared decryption key passed around in chat just for convenience during an incident.
 
-## 12. Quy trình giải mã và restore an toàn
+## 12. Secure decryption and restore workflow
 
-Một trình tự khái quát:
+A high-level sequence:
 
-1. Xác thực yêu cầu restore và thẩm quyền của tác nhân hoặc workload.
-2. Xác định chính xác backup, tenant, loại dữ liệu và mục đích sử dụng.
-3. Kiểm tra manifest, định dạng, phiên bản và các mốc tin cậy cần thiết.
-4. Kiểm tra tham chiếu khóa và quyền giải bọc trong phạm vi cho phép.
-5. Giải bọc DEK bằng ngữ cảnh được quy định.
-6. Giải mã có xác thực vào môi trường staging được bảo vệ.
-7. Kiểm tra cấu trúc, phạm vi và tính đầy đủ của dữ liệu đã giải mã.
-8. Đối chiếu trạng thái bảo mật hiện hành trước khi đưa dữ liệu vào hoạt động.
-9. Nhập dữ liệu theo quy trình restore có kiểm soát và lưu audit cần thiết.
-10. Dọn các bản rõ tạm và kết thúc quyền truy cập tạm theo chính sách.
+1. Authenticate the restore request and the authority of the actor or workload.
+2. Identify the exact backup, tenant, data category, and intended purpose.
+3. Verify the manifest, format, version, and required trust checkpoints.
+4. Verify the key reference and unwrapping permissions within the allowed scope.
+5. Unwrap the DEK using the specified context.
+6. Perform authenticated decryption into a protected staging environment.
+7. Validate structure, scope, and completeness of decrypted data.
+8. Reconcile current security state before putting data into operation.
+9. Import data through a controlled restore workflow and record necessary audit entries.
+10. Clean up temporary plaintext and terminate temporary access per policy.
 
-Encryption context của một dịch vụ quản lý khóa, nếu được sử dụng, cần khớp quy tắc bọc khóa. Nó không thay thế mọi kiểm tra phân quyền của ứng dụng và không nên chứa dữ liệu nhạy cảm nếu dịch vụ có thể ghi context vào audit.
+A key management service's encryption context, if used, must match wrapping rules. It does not replace all application authorization checks and should not contain sensitive data if the service can log context to audit records.
 
-Môi trường staging cần kiểm soát người đọc, tệp tạm, dump và kết nối mạng. Không tải backup thật vào máy cá nhân hoặc môi trường phát triển chỉ vì có thể lấy khóa.
+Staging environments require controls over readers, temporary files, dumps, and network connections. Never download production backups onto personal laptops or development environments just because keys are accessible.
 
-Nếu thiếu khóa hoặc xác thực dữ liệu thất bại, báo restore chưa hoàn tất. Không tự chuyển sang backup bất kỳ khác mà không kiểm tra phạm vi, độ mới và sự cho phép của kế hoạch phục hồi.
+If keys are missing or data verification fails, report the restore as incomplete. Do not automatically switch to another arbitrary backup without verifying scope, freshness, and recovery plan authorization.
 
-## 13. Giải mã thành công không đồng nghĩa quyền còn hợp lệ
+## 13. Successful decryption does not mean privileges remain valid
 
-Giả sử backup lúc T0 chứa một recovery grant chưa dùng. Tại T1, grant đã được sử dụng và MFA đã thay đổi. Nếu restore về T0, ciphertext có thể hoàn toàn nguyên vẹn nhưng trạng thái nghiệp vụ đã bị lùi.
+Suppose a backup at T0 contains an unused recovery grant. At T1, the grant was used and MFA changed. If restoring to T0, the ciphertext may be completely intact, yet business state has moved backward.
 
-Các dữ liệu cần đối chiếu có thể gồm:
+Data requiring reconciliation may include:
 
-- Token và recovery code đã tiêu thụ hoặc thu hồi.
-- Phiên đã bị vô hiệu hóa và mốc phiên bản bảo mật tài khoản.
-- Quyết định đã bị hủy, request đã hết hạn hoặc bị từ chối.
-- Kênh liên hệ và trạng thái xác minh đã thay đổi.
-- Tài khoản đã đóng hoặc đã merge vào tài khoản khác.
-- Cảnh báo rủi ro và điều kiện kiểm soát đang có hiệu lực.
+- Consumed or revoked tokens and recovery codes.
+- Invalidated sessions and account security version checkpoints.
+- Canceled decisions, expired or rejected requests.
+- Changed contact channels and verification states.
+- Closed accounts or accounts merged into another account.
+- Risk alerts and active control conditions.
 
-Không dùng thời điểm ghi trong tệp backup làm nguồn duy nhất để xác định thời gian hiện tại. Thời hạn phải được kiểm tra theo ngữ cảnh có thẩm quyền của quá trình restore và hệ thống hoạt động sau đó.
+Do not use timestamps recorded inside the backup file as the sole source of current time. Expirations must be evaluated against the authoritative context of the restore process and the active system thereafter.
 
-Nếu không thể chứng minh các quyền recovery cũ vẫn hợp lệ, chính sách an toàn có thể yêu cầu vô hiệu hóa chúng và cấp lại qua quy trình mới được cho phép. Không giải mã token cũ rồi gửi lại cho người dùng như một cách “khôi phục đầy đủ”.
+If old recovery privileges cannot be proven still valid, security policy may require invalidating them and re-issuing through a newly authorized flow. Never decrypt old tokens and resend them to users as a way to achieve "full recovery."
 
-Tương tự, dữ liệu bằng chứng đã mã hóa được đọc lại không có nghĩa kết luận xác minh cũ vẫn đủ cho mọi quyết định mới. Phải kiểm tra mục đích, phạm vi và độ mới theo chính sách recovery hiện hành.
+Similarly, reading back encrypted evidence data does not mean old verification conclusions remain sufficient for every new decision. Purpose, scope, and freshness must be checked against current recovery policy.
 
-## 14. Audit, retention và xử lý sự cố
+## 14. Audit, retention, and incident handling
 
-Audit cho thao tác mã hóa và restore có thể lưu:
+Audits for encryption and restore operations can store:
 
 ```text
 backup_reference / segment_reference
 tenant_reference / data_category
 format_version / algorithm_identifier
-key_reference, không phải khóa
+key_reference, not the key itself
 actor_or_workload_reference
 restore_operation_reference
 requested_at / completed_at
@@ -323,41 +323,41 @@ outcome / controlled_error_code
 manifest_reference
 ```
 
-Không ghi DEK bản rõ, token recovery, payload đã giải mã hoặc nội dung bằng chứng vào log lỗi. Cũng cần kiểm tra cơ chế ghi request của proxy, tracing và công cụ chẩn đoán để tránh dữ liệu nhạy cảm lọt qua đường khác.
+Do not log plaintext DEKs, recovery tokens, decrypted payloads, or evidence contents into error logs. Also inspect request logging in proxies, tracing, and diagnostic tools to prevent sensitive data from leaking through another channel.
 
-Phân biệt lỗi quyền dùng khóa, khóa không còn sẵn có, metadata không hợp lệ, tag không khớp và dữ liệu nghiệp vụ không đủ điều kiện restore trong hệ thống giám sát nội bộ. Phản hồi bên ngoài giới hạn theo quyền và mục đích; không biến lỗi giải mã thành công cụ dò tenant hay trạng thái backup.
+In internal monitoring, distinguish key-permission errors, unavailable keys, invalid metadata, tag mismatches, and business data ineligible for restore. External responses are restricted by permission and purpose; never turn decryption errors into an oracle for probing tenants or backup state.
 
-Vòng đời backup phải phù hợp với dữ liệu bên trong. Mã hóa không cho phép bỏ qua việc xóa hoặc hạn chế lưu. Hủy khóa có thể là một phần của thiết kế kết thúc khả năng đọc, nhưng cần xét bản sao khóa, DEK đã giải bọc, bản rõ tạm và những bản sao dữ liệu khác.
+Backup lifecycles must match the data inside them. Encryption does not permit bypassing deletion or retention limits. Key destruction can be part of a design to end readability, but key copies, unwrapped DEKs, temporary plaintext, and other data copies must be accounted for.
 
-Không hủy khóa đang bảo vệ các backup còn phải đọc mà chưa xác định hậu quả. Ngược lại, không giữ mọi khóa và mọi backup vô thời hạn chỉ vì lo mất khả năng phục hồi.
+Do not destroy keys protecting backups that still must be read without assessing the consequences. Conversely, do not retain every key and every backup indefinitely out of fear of losing recoverability.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Một dịch vụ có backup dữ liệu recovery chứa metadata case, kết quả assessment và các tham chiếu bằng chứng. Bằng chứng nhạy cảm được lưu theo nhóm dữ liệu riêng, không sao chép vào mọi log hoặc bản xuất hỗ trợ.
+A service backs up recovery data containing case metadata, assessment results, and evidence references. Sensitive evidence is stored in a separate data group and never copied into general logs or support exports.
 
-1. Tác vụ backup chọn đúng phạm vi dữ liệu, tạo DEK mới cho đơn vị mã hóa và bọc DEK qua dịch vụ khóa.
-2. Payload được mã hóa có xác thực, gắn AAD với backup, segment, tenant và phiên bản định dạng.
-3. Kho backup giữ ciphertext, nonce, DEK đã bọc và manifest phù hợp; không có DEK bản rõ trong gói dữ liệu.
-4. Một người có quyền tải backup nhưng không có quyền giải bọc khóa không thể đọc payload chỉ bằng tệp đã tải.
-5. Khi cần restore, workload được cấp quyền giới hạn đối với backup cụ thể, kiểm tra manifest rồi giải mã vào staging.
-6. Một segment bị tráo từ backup khác không khớp ngữ cảnh mong đợi và không được nhập vào hệ thống.
-7. Dữ liệu nguyên vẹn được đối chiếu với các mốc thu hồi, tiêu thụ token và phiên bản bảo mật hiện hành.
-8. Grant đã dùng sau thời điểm backup không được tái kích hoạt; trạng thái cũ được xử lý theo quy trình phục hồi bảo mật.
-9. Sau khi hoàn tất, hệ thống lưu audit kết quả và xử lý bản rõ tạm theo chính sách, không đưa nội dung vào báo cáo vận hành.
+1. The backup job selects the exact data scope, generates a fresh DEK for the encryption unit, and wraps the DEK via the key service.
+2. The payload is encrypted with authenticated encryption, binding AAD to backup, segment, tenant, and format version.
+3. The backup store holds ciphertext, nonce, wrapped DEK, and the appropriate manifest; no plaintext DEK is in the package.
+4. Someone with permission to download backups but without permission to unwrap keys cannot read the payload from the downloaded file alone.
+5. When a restore is needed, a workload is granted scoped permission for the specific backup, verifies the manifest, and decrypts into staging.
+6. A segment swapped from another backup does not match the expected context and is not imported into the system.
+7. Intact data is reconciled against current revocation, token consumption, and security version checkpoints.
+8. Grants used after the backup time are not reactivated; old state is handled via secure recovery procedures.
+9. After completion, the system audits the result and disposes of temporary plaintext per policy, without putting contents into operational reports.
 
-Nếu không lấy được khóa, tác vụ báo lỗi có kiểm soát và giữ nguyên trạng thái chưa restore. Nhân viên không được yêu cầu người dùng gửi mật khẩu, OTP hoặc recovery code để thay thế khóa mã hóa backup của hệ thống.
+If the key cannot be obtained, the job reports a controlled error and leaves state unrestored. Staff must never ask users to send passwords, OTPs, or recovery codes to substitute for the system's backup encryption keys.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-- **Lưu khóa bản rõ cạnh backup:** người lấy tệp có đủ điều kiện giải mã.
-- **Dùng mã hóa thay cho băm mật khẩu:** giữ khả năng đọc lại bí mật không cần thiết.
-- **Lưu bearer token chỉ vì ổ đĩa đã mã hóa:** tăng hậu quả khi quyền giải mã bị lộ.
-- **Tái sử dụng nonce dưới cùng DEK:** làm hỏng bảo đảm mật mã.
-- **Bỏ kiểm tra tag khi gặp lỗi:** nhập dữ liệu không được xác thực.
-- **Tin metadata do người gửi chọn:** cho phép tráo tenant, chọn khóa hoặc thuật toán ngoài phạm vi.
-- **Xác thực từng chunk nhưng không kiểm tra manifest:** bỏ sót cắt ngắn, tráo thứ tự hoặc thiếu dữ liệu.
-- **Giải mã trực tiếp vào hệ thống đang hoạt động:** có thể để dữ liệu chưa đủ kiểm tra gây tác động.
-- **Coi backup cũ nguyên vẹn là trạng thái hiện hành:** làm sống lại token, phiên hoặc tài khoản đã bị vô hiệu hóa.
-- **Ghi bản rõ vào log hoặc tệp tạm không kiểm soát:** tạo đường rò rỉ nằm ngoài kho backup đã mã hóa.
+- **Storing plaintext keys next to backups:** anyone obtaining the file has everything needed to decrypt.
+- **Using encryption instead of password hashing:** retains unnecessary ability to read secrets back.
+- **Storing bearer tokens simply because disk encryption is on:** increases impact when decryption permissions are compromised.
+- **Reusing nonces under the same DEK:** breaks cryptographic guarantees.
+- **Skipping tag verification on error:** imports unauthenticated data.
+- **Trusting caller-supplied metadata:** allows swapping tenants or selecting out-of-scope keys or algorithms.
+- **Authenticating individual chunks without verifying the manifest:** misses truncation, reordering, or missing data.
+- **Decrypting directly into the live system:** can let insufficiently checked data cause side effects.
+- **Treating an intact old backup as current state:** revives invalidated tokens, sessions, or accounts.
+- **Writing plaintext into uncontrolled logs or temp files:** creates leaks outside the encrypted backup store.
 
-Mã hóa dữ liệu recovery hiệu quả khi định dạng, ngữ cảnh, khóa và quyền giải mã được quản lý cùng nhau. Trong backup và restore, hệ thống cần bảo vệ bí mật của dữ liệu, phát hiện sửa đổi và kiểm tra lại ý nghĩa bảo mật của trạng thái được phục hồi, để một bản sao cũ không trở thành đường vòng cấp lại quyền truy cập.
+Encrypting recovery data is effective when format, context, keys, and decryption permissions are managed together. During backup and restore, the system must protect data confidentiality, detect tampering, and re-verify the security meaning of restored state so an old copy never becomes a bypass that re-grants access.

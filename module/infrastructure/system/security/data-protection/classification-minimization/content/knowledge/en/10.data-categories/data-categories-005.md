@@ -1,142 +1,142 @@
-# Health data: Phân loại và tối thiểu hóa dữ liệu sức khỏe
+# Health data: Classifying and Minimizing Health Data
 
-> **Chương:** Nhóm dữ liệu  
-> **Phạm vi:** Nhận diện dữ liệu sức khỏe, đánh giá mức nhạy cảm và xác định mục đích xử lý; triển khai giới hạn thu thập, phân quyền, masking, lưu giữ và xóa, đồng thời bảo vệ API, log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Data Categories  
+> **Scope:** Identifying health data, assessing sensitivity levels, and defining processing purposes; implementing collection limits, access control, masking, retention, and deletion while protecting APIs, logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **health data** (dữ liệu sức khỏe) ở góc độ thiết kế bảo vệ dữ liệu, bao gồm thông tin trực tiếp, thông tin suy luận và dữ liệu liên kết.
-2. Phân biệt **loại dữ liệu sức khỏe** với **mức phân loại nhạy cảm**, **khả năng định danh**, **căn cứ xử lý** và **mục đích xử lý**; tránh gắn nhãn theo tên trường một cách máy móc.
-3. Lập inventory các nguồn dữ liệu sức khỏe như hồ sơ chăm sóc, kết quả đo, nhật ký thiết bị, lịch hẹn, API, log, event, analytics, backup và môi trường thử nghiệm.
-4. Ánh xạ từng mục đích sang tập trường, độ chi tiết, người nhận và thời gian sống **đủ nhưng không thừa**.
-5. Đánh giá nguy cơ từ lộ thông tin, dữ liệu sai, thiếu tính sẵn sàng và khả năng tái định danh; đề xuất kiểm soát phù hợp theo từng chặng.
-6. Thiết kế sơ bộ hợp đồng API, field-level/record-level authorization, masking, chính sách retention và cơ chế kiểm thử cho dữ liệu sức khỏe.
-7. Giải thích giới hạn của pseudonymization, tokenization, tổng hợp và dữ liệu giả; biết khi nào cần owner hoặc bộ phận chuyên trách xem xét.
+1. Explain **health data** from a data protection design perspective, including direct information, inferred information, and linked data.
+2. Distinguish **health data category** from **sensitivity classification level**, **identifiability**, **processing basis**, and **processing purpose**; avoid mechanical labeling by field name.
+3. Inventory health data sources such as care records, measurement results, device logs, appointments, APIs, logs, events, analytics, backups, and test environments.
+4. Map each purpose to a set of fields, granularity, recipients, and lifespan that is **sufficient yet not excessive**.
+5. Assess risks from data exposure, inaccurate data, lack of availability, and re-identification potential; propose appropriate controls at each stage.
+6. Draft API contracts, field-level/record-level authorization, masking, retention policies, and testing mechanisms for health data.
+7. Explain the limitations of pseudonymization, tokenization, aggregation, and synthetic data; know when to escalate to owners or specialized teams for review.
 
-## 1. Health data là gì?
+## 1. What is health data?
 
-**Health data** là dữ liệu có liên quan đến tình trạng sức khỏe thể chất hoặc tinh thần, việc chăm sóc, khám, điều trị, theo dõi hoặc kết quả liên quan tới sức khỏe của một người, tùy cách dữ liệu được tạo, kết hợp và sử dụng. Trong phân loại và tối thiểu hóa dữ liệu, điều quan trọng không phải chỉ là một trường có tên `diagnosis` hay `medical_record`, mà còn là **dữ liệu đó tiết lộ hoặc cho phép suy luận điều gì về một cá nhân**.
+**Health data** is data related to an individual's physical or mental health status, care, examination, treatment, monitoring, or health-related outcomes, depending on how the data is created, combined, and used. In data classification and minimization, what matters is not merely whether a field is named `diagnosis` or `medical_record`, but **what the data reveals or allows inferring about an individual**.
 
-Ví dụ:
+Examples:
 
-- Kết quả xét nghiệm gắn với người bệnh rõ ràng là thông tin liên quan đến sức khỏe.
-- Một bản ghi `appointment_date` tại cơ sở chuyên khoa có thể tiết lộ ngữ cảnh sức khỏe khi kết hợp với danh tính, loại dịch vụ hoặc nơi khám.
-- Nhịp tim, giấc ngủ và mức vận động từ thiết bị đeo có thể là dữ liệu sức khỏe trong một hoạt động theo dõi sức khỏe; một số phép đo tương tự trong mục đích khác cần được đánh giá theo nội dung và ngữ cảnh.
-- Một điểm rủi ro hoặc kết quả suy luận từ mô hình có thể tiết lộ tình trạng sức khỏe dù hệ thống không lưu chẩn đoán gốc.
+- Lab test results linked to a patient are clearly health-related information.
+- An `appointment_date` record at a specialty clinic can reveal health context when combined with identity, service type, or facility location.
+- Heart rate, sleep, and activity levels from a wearable device can be health data in a health-monitoring activity; similar measurements in another context must be evaluated by content and context.
+- A risk score or model inference can disclose a health condition even if the system stores no raw diagnosis.
 
-**Không đồng nhất mọi dữ liệu trong một bệnh viện với dữ liệu sức khỏe**: mã lỗi dịch vụ, thông số tải CPU hoặc một hóa đơn mua thiết bị thông thường có thể không trực tiếp mô tả tình trạng sức khỏe. Tuy nhiên, metadata như thời gian, địa điểm, mã dịch vụ, tên khoa hoặc mã hồ sơ có thể trở nên nhạy cảm khi liên kết với một cá nhân.
+**Do not equate all data inside a hospital with health data**: service error codes, CPU load metrics, or a routine equipment purchase invoice might not directly describe health status. However, metadata such as timestamps, locations, service codes, department names, or record IDs can become sensitive when linked to an individual.
 
-### 1.1. Vì sao đây là nhóm dữ liệu cần quan tâm đặc biệt?
+### 1.1. Why Does This Data Category Require Special Attention?
 
-Nếu dữ liệu sức khỏe bị dùng sai hoặc tiết lộ ngoài mục đích, người có dữ liệu có thể gặp tác động về quyền riêng tư, sự kỳ thị, phân biệt đối xử, tổn hại tâm lý hoặc an toàn. Nếu dữ liệu bị sửa sai hoặc không sẵn sàng khi cần, hệ thống có thể đưa ra quyết định chăm sóc hoặc hỗ trợ không phù hợp. Do đó, cùng với **confidentiality (bí mật)**, cần xem xét cả **integrity (toàn vẹn)** và **availability (sẵn sàng)**.
+If health data is misused or disclosed beyond its purpose, data subjects may face privacy harm, stigma, discrimination, psychological distress, or safety risks. If data is tampered with or unavailable when needed, systems may drive inappropriate care or support decisions. Therefore, alongside **confidentiality**, both **integrity** and **availability** must be evaluated.
 
-Một nhãn `health_data` chỉ giúp nhận diện nội dung; **nhãn không tự ngăn truy cập, không tự bảo đảm dữ liệu đúng và không tự xác định thời hạn lưu**. Muốn kiểm soát hiệu quả phải liên kết nhãn với mục đích, quyền, ranh giới chia sẻ, hệ thống thực thi và quy trình kiểm chứng.
+A `health_data` label merely identifies content; **a label alone does not block access, guarantee accuracy, or determine retention duration**. Effective control requires binding the label to purpose, permissions, sharing boundaries, enforcement mechanisms, and verification workflows.
 
-## 2. Các nhóm health data điển hình
+## 2. Typical Health Data Subcategories
 
-Bảng sau dùng taxonomy minh họa. Tổ chức phải điều chỉnh theo loại hình dịch vụ, quy định áp dụng và dữ liệu thực tế.
+The following table uses an illustrative taxonomy. Organizations must adapt it to their service types, applicable regulations, and actual data.
 
-| Nhóm | Ví dụ | Điểm cần chú ý khi phân loại |
+| Subcategory | Examples | Key Points When Classifying |
 | --- | --- | --- |
-| **Tình trạng và bệnh sử** | Bệnh sử, tình trạng được ghi nhận, triệu chứng, dị ứng | Độ nhạy cảm cao khi gắn danh tính; cần kiểm soát toàn vẹn |
-| **Chẩn đoán và nhận định chuyên môn** | Kết luận chuyên môn, ghi chú khám, đánh giá sức khỏe | Có thể chứa văn bản tự do và thông tin bên thứ ba |
-| **Xét nghiệm và kết quả đo** | Kết quả xét nghiệm, huyết áp, nhịp tim, dấu hiệu sinh tồn | Phải giữ ngữ cảnh đo, đơn vị, thời điểm, nguồn |
-| **Điều trị và can thiệp** | Kế hoạch điều trị, đơn thuốc, lần thực hiện thủ thuật | Rủi ro nếu sửa sai hoặc thiếu thông tin ở tác vụ phù hợp |
-| **Sức khỏe tinh thần** | Hồ sơ tham vấn, ghi chú tâm lý, trạng thái hỗ trợ | Mức tác động riêng tư cao; giới hạn người nhận cụ thể |
-| **Dữ liệu di truyền/sinh học** | Kết quả phân tích di truyền, mẫu/chỉ số có liên quan | Có thể tiết lộ thông tin về người thân, khó khắc phục khi lộ |
-| **Dữ liệu sinh trắc học** | Đặc trưng sinh học được xử lý để nhận dạng hoặc liên quan sức khỏe | Phân biệt việc dùng để nhận dạng và suy luận tình trạng sức khỏe |
-| **Dữ liệu thiết bị/ứng dụng** | Nhật ký thiết bị đo, nhịp tim, hoạt động, giấc ngủ | Có thể tăng độ nhạy cảm qua chuỗi thời gian và suy luận |
-| **Sử dụng dịch vụ chăm sóc** | Lịch hẹn, tên chuyên khoa, lần khám, lượt tư vấn | Metadata có thể tiết lộ loại chăm sóc nhận được |
-| **Tài chính liên quan chăm sóc** | Chi tiết yêu cầu bồi hoàn, mã dịch vụ, khoản thanh toán | Kết hợp tài chính và loại dịch vụ có thể tiết lộ sức khỏe |
-| **Kết quả suy luận/dự báo** | Cờ nguy cơ, điểm mô hình, nhóm chăm sóc | Không tự giảm nhạy cảm chỉ vì dữ liệu do thuật toán tạo |
-| **Giao tiếp và tài liệu tải lên** | Chat hỗ trợ sức khỏe, thư giới thiệu, hình ảnh/chứng từ | Dữ liệu phi cấu trúc có thể chứa nhiều trường nhạy cảm ngoài dự kiến |
+| **Conditions and medical history** | Medical history, recorded conditions, symptoms, allergies | High sensitivity when tied to identity; requires integrity controls |
+| **Diagnoses and clinical assessments** | Professional conclusions, clinical notes, health evaluations | May contain free text and third-party information |
+| **Lab tests and measurements** | Lab results, blood pressure, heart rate, vital signs | Must preserve measurement context, units, timestamp, and source |
+| **Treatment and interventions** | Treatment plans, prescriptions, procedure records | Risk if altered or missing in relevant workflows |
+| **Mental health** | Counseling records, psychological notes, support status | High privacy impact; restrict specific recipients |
+| **Genetic/biological data** | Genetic analysis results, related samples/markers | Can reveal info about relatives; hard to remediate if exposed |
+| **Biometric data** | Biometric features processed for identification or health inference | Distinguish use for identification vs. inferring health status |
+| **Device/app data** | Measurement device logs, heart rate, activity, sleep | Sensitivity can escalate through time series and inference |
+| **Care service usage** | Appointments, specialty name, visits, consultation sessions | Metadata can reveal the type of care received |
+| **Care-related financial data** | Claim details, service codes, payment records | Combining financial details with service type can reveal health status |
+| **Inferred/predicted outputs** | Risk flags, model scores, care cohorts | Sensitivity does not automatically drop just because data is algorithmic |
+| **Communications and uploaded documents** | Health support chats, referral letters, images/records | Unstructured data can hold unexpected sensitive fields |
 
-Một trường có thể thuộc nhiều nhóm, ví dụ bản ghi xét nghiệm có **thời điểm**, **kết quả**, **danh tính**, **cơ sở thực hiện** và **người đọc**. Nhãn ở cấp bảng giúp định hướng nhưng thường chưa đủ cho kiểm soát theo field hoặc theo người nhận.
+A single record may span multiple categories—for example, a lab record includes **timestamp**, **result**, **identity**, **performing facility**, and **reader**. Table-level labels provide orientation but are often insufficient for field-level or recipient-level control.
 
-## 3. Dữ liệu sức khỏe trực tiếp, dẫn xuất và suy luận
+## 3. Direct, Derived, and Inferred Health Data
 
-Phân loại chỉ dựa vào trường được nhập trực tiếp sẽ bỏ sót dữ liệu tạo ra trong quá trình phân tích.
+Classifying solely by directly entered fields overlooks data created during analysis.
 
-### 3.1. Trực tiếp
+### 3.1. Direct
 
-Là thông tin được người dùng, nhân viên được phép hoặc thiết bị cung cấp và có nội dung liên quan đến sức khỏe: kết quả đo, ghi chú triệu chứng, dữ liệu toa thuốc, hồ sơ chăm sóc.
+Information provided by users, authorized staff, or devices whose content relates to health: measurement values, symptom notes, prescription records, and care records.
 
-### 3.2. Dẫn xuất
+### 3.2. Derived
 
-Là dữ liệu được biến đổi từ nguồn ban đầu, chẳng hạn tổng số lần theo dõi một chỉ số, mức thay đổi giữa hai kết quả đo hoặc trạng thái “cần đánh giá thêm”. **Dẫn xuất không tự đồng nghĩa với vô danh**: mã tham chiếu, liên kết bản ghi hoặc dữ liệu kết hợp vẫn có thể chỉ tới một người.
+Data transformed from an original source, such as total counts of monitoring checks, delta between two measurements, or a "needs further review" status. **Derived does not automatically mean anonymous**: reference codes, record links, or combined attributes can still point to one person.
 
-### 3.3. Suy luận
+### 3.3. Inferred
 
-Là thông tin có thể được dự đoán hoặc suy ra từ hành vi, sử dụng dịch vụ, vị trí, truy vấn tìm kiếm, chuỗi vận động hoặc các biến đầu vào khác. Việc hệ thống không lưu `diagnosis` không bảo đảm đầu ra không tiết lộ điều gì liên quan đến sức khỏe.
+Information predicted or deduced from behavior, service usage, location, search queries, activity sequences, or other input variables. Not storing a `diagnosis` column does not guarantee outputs reveal nothing about health.
 
 ```mermaid
 flowchart LR
-    A[Dữ liệu đầu vào: đo lường / lần khám / lịch hoạt động] --> B[Biến đổi, tổng hợp hoặc mô hình]
-    B --> C[Kết quả dẫn xuất hoặc dự báo]
-    A --> D[Danh tính / mã tham chiếu / liên kết khác]
-    C --> E{Có thể liên kết tới cá nhân và tiết lộ sức khỏe?}
+    A[Input data: measurements / visits / activity logs] --> B[Transform, aggregate, or model]
+    B --> C[Derived or predicted output]
+    A --> D[Identity / reference code / other links]
+    C --> E{Can it link to a person and reveal health info?}
     D --> E
-    E -->|Có hoặc chưa rõ| F[Đánh giá nhãn, mục đích, quyền và rủi ro]
-    E -->|Rủi ro đã được đánh giá thấp| G[Áp dụng kiểm soát tương xứng]
+    E -->|Yes or unclear| F[Assess label, purpose, permissions, and risk]
+    E -->|Risk assessed as low| G[Apply commensurate controls]
 ```
 
-Không nên tự động hạ nhãn sau khi hash, tokenize hoặc chuyển chẩn đoán thành một cờ `true/false`. Cờ vẫn có thể tiết lộ thông tin nhạy cảm nếu xuất hiện cạnh định danh, hoặc là một dấu hiệu sức khỏe quan trọng khi được dùng ra quyết định.
+Do not automatically downgrade a label after hashing, tokenizing, or turning a diagnosis into a `true/false` flag. A flag can still disclose sensitive information when paired with an identifier, or serve as a critical health indicator when used in decision-making.
 
-## 4. Phân biệt nhóm dữ liệu sức khỏe với các khái niệm pháp lý và bảo mật
+## 4. Distinguishing Health Data Category from Legal and Security Concepts
 
-| Thuật ngữ | Câu hỏi mà nó giải quyết | Lưu ý |
+| Term | Question It Addresses | Notes |
 | --- | --- | --- |
-| **Health data** | Dữ liệu nói gì về sức khỏe hoặc việc chăm sóc? | Phân loại theo nội dung và ngữ cảnh |
-| **Personal data / dữ liệu cá nhân** | Có liên quan tới người được nhận diện hoặc có thể nhận diện không? | Mã giả hoặc khả năng liên kết gián tiếp vẫn phải được xem xét |
-| **Special-category / sensitive data** | Khuôn khổ pháp lý áp dụng có đặt yêu cầu tăng cường không? | Tiêu chí và điều kiện phụ thuộc từng nơi và từng hệ thống |
-| **Protected health information (PHI)** | Một khuôn khổ cụ thể có xem đây là thông tin y tế được bảo vệ không? | Không áp đặt thuật ngữ của một nước lên mọi hệ thống |
-| **Classification level** | Tác động khi lộ, sửa hoặc dùng sai cao đến mức nào? | Có thể là Confidential/Restricted theo taxonomy nội bộ |
-| **Processing purpose** | Dữ liệu được dùng để hoàn thành việc gì? | Cần xác định rõ, không suy ra từ loại dữ liệu |
-| **Legal/policy basis** | Điều kiện nào cho phép hoặc yêu cầu xử lý? | Không tự có chỉ vì tổ chức là đơn vị chăm sóc |
-| **Authorization** | Actor nào được đọc/sửa/chia sẻ bản ghi trong tình huống nào? | Role chung không thay thế quyền theo hồ sơ và mục đích |
+| **Health data** | What does the data say about health or care? | Categorization by content and context |
+| **Personal data** | Does it relate to an identified or identifiable person? | Pseudonyms or indirect linkability must still be evaluated |
+| **Special-category / sensitive data** | Does an applicable legal framework impose heightened requirements? | Criteria and conditions depend on jurisdiction and system |
+| **Protected health information (PHI)** | Does a specific framework treat this as protected health info? | Do not impose one country's terminology onto every system |
+| **Classification level** | How severe is the impact of exposure, alteration, or misuse? | May be Confidential/Restricted per internal taxonomy |
+| **Processing purpose** | What task is the data used to accomplish? | Must be explicitly defined, never inferred from data type |
+| **Legal/policy basis** | What condition permits or requires processing? | Not automatically satisfied just because the organization provides care |
+| **Authorization** | Which actor may read/write/share the record in what scenario? | Broad roles do not replace record- and purpose-scoped permissions |
 
-Một số khuôn khổ pháp lý, ví dụ GDPR, coi dữ liệu sức khỏe của một cá nhân là loại dữ liệu được điều chỉnh đặc biệt và có các điều kiện xử lý riêng; trong bối cảnh Hoa Kỳ, khái niệm PHI thuộc phạm vi áp dụng của HIPAA. Các ví dụ chỉ giúp phân biệt **khái niệm**, không xác định tổ chức cụ thể đang chịu luật nào hoặc có đủ điều kiện xử lý nào.
+Some legal frameworks, such as GDPR, treat an individual's health data as a special category with specific processing conditions; in the US context, the PHI concept falls under HIPAA scope. These examples merely distinguish **concepts**; they do not determine which laws or legal bases apply to a specific organization.
 
-Trong triển khai thực tế, phải xác minh **phạm vi lãnh thổ, vai trò pháp lý, loại hoạt động, quy định đang có hiệu lực và các ngoại lệ** với bộ phận chuyên trách. Không gắn nhãn `health` rồi suy ra mọi việc xử lý đều hợp pháp, cũng không giả định chỉ cần người dùng đồng ý là có thể dùng dữ liệu không giới hạn.
+In real deployments, verify **territorial scope, legal roles, activity types, applicable regulations, and exceptions** with specialized teams. Do not attach a `health` label and assume all processing is lawful, nor assume user consent alone permits unlimited data usage.
 
-## 5. Đánh giá tác động của health data theo CIA
+## 5. Assessing CIA Impact of Health Data
 
-Một cách thiết kế tốt là đánh giá **bí mật, toàn vẹn và sẵn sàng** cùng lúc.
+Good design evaluates **confidentiality, integrity, and availability** simultaneously.
 
-| Thuộc tính | Sự cố điển hình | Hệ quả cần cân nhắc | Biện pháp định hướng |
+| Property | Typical Incident | Consequences to Consider | Directional Controls |
 | --- | --- | --- | --- |
-| **Confidentiality** | API trả kết quả khám cho tài khoản khác | Lộ tình trạng sức khỏe, xâm phạm riêng tư | Authorization theo bản ghi, output tối thiểu, chống xuất hàng loạt |
-| **Integrity** | Kết quả đo bị sửa hoặc ghép nhầm người | Ra quyết định dựa trên thông tin sai | Xác minh nguồn, version, kiểm soát ghi, audit và kiểm tra tính nhất quán |
-| **Availability** | Hệ thống không cho truy cập dữ liệu cần trong tác vụ phù hợp | Chậm xử lý hoặc thiếu ngữ cảnh quan trọng | Dự phòng, khôi phục, theo dõi lỗi và quy trình an toàn khi dữ liệu không có |
-| **Purpose misuse** | Dữ liệu chăm sóc được chuyển sang quảng cáo không qua đánh giá | Dùng ngoài kỳ vọng và phạm vi được duyệt | Tách mục đích, hạn chế consumer, kiểm tra egress |
-| **Linkage/re-identification** | Tập dữ liệu “đã bỏ tên” còn mã, ngày hiếm và đặc trưng đặc biệt | Có thể nối lại thông tin tới một cá nhân | Đánh giá rủi ro liên kết, giảm chi tiết, hạn chế phát hành |
-| **Lifecycle drift** | CSV, log, backup, DLQ và test giữ dữ liệu quá nhu cầu | Tăng phạm vi phơi lộ và khó thực hiện xóa | Inventory bản sao, retention theo nơi lưu, kiểm chứng |
+| **Confidentiality** | API returns lab results to another account | Health status exposure, privacy violation | Record-level authorization, minimal output, bulk-export restrictions |
+| **Integrity** | Measurement altered or matched to wrong person | Decisions made on false information | Source verification, versioning, write controls, auditing, consistency checks |
+| **Availability** | System blocks needed data during an authorized workflow | Delayed handling or missing critical context | Redundancy, recovery, error monitoring, safe fallback when data is missing |
+| **Purpose misuse** | Care data diverted to advertising without review | Usage beyond expectations and approved scope | Purpose isolation, consumer restrictions, egress checks |
+| **Linkage/re-identification** | "Name-stripped" dataset retains codes, rare dates, unique traits | Information re-linked to an individual | Linkage risk assessment, coarsening, release restrictions |
+| **Lifecycle drift** | CSVs, logs, backups, DLQs, and tests keep data past need | Expanded exposure surface and deletion gaps | Copy inventory, per-store retention, verification |
 
-Đừng tự tạo quy tắc “tất cả health data là Restricted” trừ khi taxonomy tổ chức thực sự quy định như vậy. Mức nhãn phải dựa trên tác động, khả năng định danh, quy mô, đối tượng, ngữ cảnh, quy định và kết quả đánh giá được ghi nhận. Một trường có độ nhạy cảm cao có thể cần kiểm soát toàn vẹn và sẵn sàng mạnh **ngoài** biện pháp giữ bí mật.
+Do not invent a blanket rule like "all health data is Restricted" unless organizational taxonomy genuinely dictates it. Labels must reflect impact, identifiability, scale, subjects, context, regulations, and documented assessments. High-sensitivity fields may require strong integrity and availability controls **in addition to** confidentiality safeguards.
 
-## 6. Kiểm kê health data ở đâu?
+## 6. Where Should Health Data Be Inventoried?
 
-Health data thường phân tán hơn một bảng `patients`. Inventory cần tìm cả **nguồn gốc, đường biến đổi và bản sao**.
+Health data is usually more scattered than a single `patients` table. Inventorying must trace **sources, transformation paths, and copies**.
 
-| Nơi phát sinh/lưu | Ví dụ | Câu hỏi kiểm kê |
+| Origin / Storage Location | Examples | Inventory Questions |
 | --- | --- | --- |
-| Hồ sơ chính | Bảng hồ sơ, kết quả khám, bản ghi đo | Trường nào là sức khỏe, ai sở hữu, quyền và retention? |
-| API/portal | Endpoint tra cứu hồ sơ, tải kết quả | Trường nào trả về cho từng vai trò và trạng thái? |
-| Hệ thống tích hợp | Message, API đối tác, trao đổi hồ sơ | Người nhận được phép lấy gì, có lưu bản sao không? |
-| Thiết bị và ứng dụng | Telemetry, dữ liệu wearables, tệp thiết bị | Độ chính xác, tần suất, nguồn và thời gian sống? |
-| Kênh giao tiếp | Chat, email, ticket, file đính kèm | Có nội dung sức khỏe chưa được gắn nhãn không? |
-| Analytics/warehouse | Bảng phân tích, cohort, báo cáo | Có dòng cá nhân, chỉ số suy luận, nhóm nhỏ hoặc liên kết không? |
-| Log/traces | Request body, exception, correlation ID | Có thu lại dữ liệu thô hay các mã liên kết nhạy cảm không? |
-| Cache/event/DLQ | Kết quả truy vấn, payload retry | TTL, consumer, replay và bản sao phát sinh? |
-| Backup/archive | Snapshot, object version, file export | Quyền, lịch giữ, phục hồi và quy trình xóa? |
-| Dev/test/staging | Fixture, snapshot, crash dump, CI artifact | Có dữ liệu thật không, ai có quyền, khi nào dọn dẹp? |
+| Primary records | Profile tables, exam results, measurement records | Which fields are health-related, who owns them, permissions, and retention? |
+| APIs/portals | Record lookup endpoints, result downloads | Which fields are returned per role and state? |
+| Integration systems | Messages, partner APIs, record exchanges | What are recipients permitted to fetch; do they keep copies? |
+| Devices and apps | Telemetry, wearables data, device files | Accuracy, frequency, source, and lifespan? |
+| Communication channels | Chats, emails, tickets, attachments | Is there unlabeled health content? |
+| Analytics/warehouse | Analytical tables, cohorts, reports | Are there individual rows, inferred metrics, small groups, or links? |
+| Logs/traces | Request bodies, exceptions, correlation IDs | Are raw values or sensitive linkable IDs captured? |
+| Caches/events/DLQs | Query results, retry payloads | TTL, consumers, replays, and spawned copies? |
+| Backups/archives | Snapshots, object versions, file exports | Permissions, retention schedules, restores, and deletion procedures? |
+| Dev/test/staging | Fixtures, snapshots, crash dumps, CI artifacts | Is real data present, who has access, when is it purged? |
 
-### 6.1. Mẫu metadata inventory
+### 6.1. Inventory Metadata Template
 
 ```yaml
-# Dữ liệu minh họa; không phải cấu hình bắt buộc.
+# Illustrative data; not a mandatory configuration.
 asset_id: prod/health/observations/measurement_value
 environment: production
 data_category: health.measurement
@@ -158,46 +158,46 @@ evidence:
   last_verified: pending
 ```
 
-Đây là một bản ghi **chưa xác nhận đầy đủ**, nên `state` và `last_verified` phản ánh điều đó. Không điền số ngày lưu hoặc căn cứ pháp lý suy đoán. Inventory nên dùng định danh tài sản và metadata; không cần đính kèm tên, kết quả hoặc giấy tờ của người thật để mô tả loại dữ liệu.
+This record is **not yet fully confirmed**, as reflected by `state` and `last_verified`. Do not fill in guessed retention days or legal bases. Inventories should use asset identifiers and metadata; never attach real people's names, results, or documents to describe data types.
 
-### 6.2. Quét phát hiện cũng là xử lý dữ liệu
+### 6.2. Discovery Scanning Is Also Data Processing
 
-Một scanner có thể gợi ý nhãn nhờ schema, tên cột, mẫu định dạng và nội dung. Tuy nhiên, nội dung văn bản tự do, ảnh hoặc kết quả suy luận có thể gây bỏ sót. Công cụ quét phải được giới hạn quyền và lượng dữ liệu đọc, ưu tiên metadata, tránh gửi toàn bộ dữ liệu thật sang một dịch vụ quét bên ngoài nếu không cần. Dương tính giả và âm tính giả cần cơ chế owner rà soát thay vì tự coi kết quả máy là kết luận chắc chắn.
+Scanners can suggest labels from schemas, column names, format patterns, and content. However, free text, images, or inferred outputs can be missed. Scanners must have restricted permissions and read volumes, prioritize metadata, and avoid sending raw data to external scanning services unnecessarily. False positives and false negatives require an owner-review mechanism rather than treating automated output as conclusive.
 
-## 7. Xác định mục đích rõ trước khi chọn trường
+## 7. Defining Clear Purposes Before Selecting Fields
 
-Nhóm dữ liệu sức khỏe không cho biết **lý do sử dụng**. Hãy tách các mục đích ví dụ:
+The health data category alone does not specify **why data is used**. Separate example purposes:
 
-1. Hiển thị đúng lịch hẹn đã được đặt cho người có quyền.
-2. Cung cấp thông tin đo/quan sát cần thiết cho nhân sự được giao nhiệm vụ chăm sóc.
-3. Gửi thông báo về một lịch hẹn đã chọn.
-4. Tổng hợp số lượt sử dụng dịch vụ theo thời gian để hoạch định năng lực.
-5. Điều tra lỗi kỹ thuật hoặc kiểm tra truy cập trái phép.
+1. Display booked appointments to authorized persons.
+2. Provide necessary measurement/observation data to staff assigned to a care task.
+3. Send notifications about a selected appointment.
+4. Aggregate service utilization over time for capacity planning.
+5. Investigate technical errors or check unauthorized access.
 
-Mỗi mục đích có bộ trường và người nhận khác nhau:
+Each purpose has different fields and recipients:
 
-| Mục đích | Trường có thể đủ | Trường không nên mặc định có |
+| Purpose | Potentially Sufficient Fields | Fields Not Needed by Default |
 | --- | --- | --- |
-| Nhắc lịch hẹn | Mã lịch, thời gian, kênh liên lạc đã chọn, thông tin cần cho thông báo | Kết quả xét nghiệm, chẩn đoán, toàn bộ bệnh sử |
-| Xem lịch của chính mình | Thông tin lịch hẹn liên quan và trạng thái | Hồ sơ của người khác, dữ liệu chuyên môn ngoài chức năng |
-| Xem quan sát được giao | Chỉ quan sát liên quan, đơn vị, thời điểm, nguồn và ngữ cảnh cần thiết | Toàn bộ hồ sơ từ mọi chuyên khoa nếu không phục vụ nhiệm vụ |
-| Thống kê tải hệ thống | Số lượt theo kỳ, nhóm và mức tổng hợp an toàn | Dòng dữ liệu chi tiết có định danh |
-| Chẩn đoán lỗi API | Request reference, mã lỗi, thời điểm, loại thao tác | Raw body, kết quả sức khỏe, token hoặc ghi chú chuyên môn |
-| Kiểm thử phần mềm | Dữ liệu giả đủ kịch bản bình thường/ngoại lệ | Bản sao production gốc hoặc ảnh hồ sơ thật |
+| Appointment reminder | Appointment ID, time, chosen contact channel, notification info | Lab results, diagnoses, full medical history |
+| Viewing own appointments | Relevant appointment details and status | Other people's records, clinical data outside the feature |
+| Viewing assigned observations | Only relevant observations, units, timestamps, source, and needed context | Entire records across all specialties if unrelated to the duty |
+| System load statistics | Counts by period, group, and safe aggregation level | Granular rows with identifiers |
+| API error diagnostics | Request reference, error code, timestamp, operation type | Raw bodies, health results, tokens, or clinical notes |
+| Software testing | Synthetic data covering normal/edge scenarios | Raw production copies or real patient record images |
 
-Phạm vi thực tế phải được người có chuyên môn nghiệp vụ xác nhận; một người dùng có thể cần thông tin chi tiết hơn trong một tác vụ hợp lệ, nhưng **điều đó không cấp quyền cho mọi hệ thống và mọi nhân viên**.
+Actual scope must be confirmed by domain specialists; a user may need more detailed data for a legitimate task, yet **that does not grant access to every system or every employee**.
 
-### 7.1. Tập dữ liệu đủ nhưng không thừa
+### 7.1. Sufficient Yet Non-Excessive Datasets
 
-Tối thiểu hóa không chỉ là cắt hết các trường nhạy cảm. Nếu một tác vụ cần giá trị đo cùng đơn vị, thời điểm và nguồn, chỉ truyền con số mà bỏ ngữ cảnh có thể dẫn tới hiểu sai. Tương tự, nếu một thông tin cảnh báo thực sự cần cho nhiệm vụ đang diễn ra, xóa ngay có thể gây hậu quả không mong muốn.
+Minimization is not merely stripping every sensitive field. If a task requires a measurement value alongside its unit, timestamp, and source, passing only the number without context can cause misinterpretation. Similarly, if an alert detail is genuinely needed for an active task, deleting it prematurely can cause unintended harm.
 
-Nên kiểm tra: *Nếu bỏ trường này, chức năng còn thực hiện đúng, an toàn và trong phạm vi được duyệt không? Nếu thay bằng trạng thái, mã vùng, số đếm hoặc một phần thông tin thì có đủ không?*
+Check: *If this field is removed, can the function still execute accurately, safely, and within approved scope? Would a status, region code, count, or partial value suffice?*
 
-## 8. Hạn chế thu thập tại ingress và lưu trữ
+## 8. Constraining Collection at Ingress and Storage
 
-### 8.1. Lược đồ đầu vào riêng cho từng nghiệp vụ
+### 8.1. Distinct Input Schemas per Business Operation
 
-API đặt lịch có thể không cần nhận toàn bộ hồ sơ sức khỏe:
+A booking API does not need to accept an entire health profile:
 
 ```json
 {
@@ -207,24 +207,24 @@ API đặt lịch có thể không cần nhận toàn bộ hồ sơ sức khỏe
 }
 ```
 
-Dữ liệu trên là giả. Trong hệ thống thật, server phải xác định người dùng từ danh tính đã xác thực, kiểm tra quyền đặt lịch và trạng thái dịch vụ. Client tự gửi một trường `purpose=care` không chứng minh rằng mọi trường bổ sung đều cần thiết.
+This is synthetic data. In real systems, the server must determine the user from the authenticated identity and check booking rights and service state. A client sending `purpose=care` does not prove all extra fields are needed.
 
-Điều kiện kiểm soát:
+Control requirements:
 
-- Có schema/DTO allowlist theo chức năng và kiểm tra field thừa.
-- Tránh yêu cầu bệnh sử, file chẩn đoán hoặc tài liệu định danh “để sau này có thể dùng”.
-- Chỉ thu thông tin bổ sung tại bước và tình huống có nhu cầu được xác nhận.
-- Giới hạn dung lượng upload, nội dung chấp nhận, thời gian lưu file tạm và thông tin trả về trong lỗi.
-- Không đưa dữ liệu sức khỏe vào URL/query string, log validation hoặc thông báo lỗi công khai khi không cần.
-- Tách dữ liệu nhập tự do khỏi metadata vận hành; không `log(request)` hoặc `toString()` nguyên entity.
+- Enforce per-feature schema/DTO allowlists and reject extra fields.
+- Avoid requesting medical history, diagnostic files, or ID documents "for possible future use."
+- Collect additional info only at steps and conditions with confirmed need.
+- Limit upload sizes, accepted formats, temporary file retention, and details returned in errors.
+- Keep health data out of URLs/query strings, validation logs, and public error messages unless strictly required.
+- Separate free-text inputs from operational metadata; never `log(request)` or `toString()` full entities.
 
-### 8.2. Truy vấn và projection theo nhiệm vụ
+### 8.2. Task-Scoped Queries and Projections
 
-Thay vì lấy mọi cột của hồ sơ, một truy vấn cho giao diện danh sách lịch có thể chỉ chọn trường cần:
+Instead of fetching every profile column, an appointment list query can select only required fields:
 
 ```sql
--- Minh họa nguyên tắc projection; điều kiện quyền phải được
--- tích hợp từ nguồn đáng tin trong ứng dụng/cơ sở dữ liệu.
+-- Illustrates projection principle; authorization conditions must
+-- come from a trusted source in the application/database.
 SELECT appointment_ref, scheduled_at, service_display_name, status
 FROM appointments
 WHERE patient_account_id = :authorized_patient_account_id
@@ -232,40 +232,40 @@ WHERE patient_account_id = :authorized_patient_account_id
 ORDER BY scheduled_at;
 ```
 
-Biến `:authorized_patient_account_id` phải được lấy và kiểm tra từ phiên đã xác thực, **không** được tin nếu client tự đưa ID người khác. Với đội chăm sóc, còn cần kiểm tra nhân sự được giao, quan hệ với hồ sơ, trạng thái nhiệm vụ và chính sách của tổ chức. Projection giúp giảm dữ liệu đọc và truyền nhưng **không thay thế authorization**.
+`:authorized_patient_account_id` must be derived and verified from the authenticated session, **never** trusted if passed directly by the client for another person. For care teams, also verify assigned staff, record relationship, task status, and organizational policy. Projections reduce read and transmitted data, yet **do not replace authorization**.
 
-## 9. Phân quyền cho health data: role, bản ghi, mục đích
+## 9. Authorization for Health Data: Roles, Records, and Purposes
 
-Một quyền như `DOCTOR`, `NURSE` hoặc `SUPPORT` không nên tự cấp khả năng xem toàn bộ kho thông tin sức khỏe. Đánh giá quyền cần kết hợp:
+A role like `DOCTOR`, `NURSE`, or `SUPPORT` should not automatically grant access to the entire health repository. Authorization checks must combine:
 
-| Điều kiện | Câu hỏi |
+| Condition | Question |
 | --- | --- |
-| **Identity / authentication** | Người hoặc service gọi là ai? |
-| **Role / duty** | Vai trò có được thực hiện loại hành động này không? |
-| **Relationship** | Có quan hệ nhiệm vụ được phê duyệt với hồ sơ cụ thể không? |
-| **Purpose** | Hành động thuộc mục đích đã được xem xét nào? |
-| **Resource/field** | Được xem bản ghi, trường hoặc dạng dẫn xuất nào? |
-| **Time and workflow state** | Quyền còn có hiệu lực trong ca/tác vụ này không? |
-| **Recipient and egress** | Đang chuyển tới bên nào, có cần đúng trường đó không? |
-| **Audit and review** | Có thể kiểm tra ai truy cập, tại sao và theo chính sách gì không? |
+| **Identity / authentication** | Which user or service is calling? |
+| **Role / duty** | Is the role permitted to perform this type of action? |
+| **Relationship** | Does an approved duty relationship exist with this specific record? |
+| **Purpose** | Does the action belong to a reviewed, approved purpose? |
+| **Resource/field** | Which records, fields, or derived views may be read? |
+| **Time and workflow state** | Is access still valid during this shift/task? |
+| **Recipient and egress** | Where is it going, and does that destination need those exact fields? |
+| **Audit and review** | Can we inspect who accessed what, why, and under which policy? |
 
-Ví dụ một nhân viên hỗ trợ kỹ thuật có thể cần mã lịch và trạng thái để xử lý lỗi hiển thị; không nhất thiết cần xem kết quả xét nghiệm. Một người thuộc đội chăm sóc được giao trường hợp hợp lệ có thể cần quan sát, nhưng không vì thế được xuất hàng loạt hồ sơ của mọi người.
+For example, technical support staff may need appointment IDs and statuses to troubleshoot UI errors; they do not necessarily need lab results. An assigned care team member may need observations, yet should not be able to bulk-export everyone's records.
 
-### 9.1. Truy cập khẩn cấp (*break-glass*)
+### 9.1. Emergency Access (*Break-Glass*)
 
-Trong một số hệ thống, có thể có nhu cầu truy cập đặc biệt để ứng phó tình huống khẩn cấp. Cơ chế này cần được thiết kế **trước sự kiện**, với xác thực mạnh, actor/thẩm quyền, lý do, phạm vi hồ sơ, thời gian hiệu lực, cảnh báo, nhật ký và rà soát sau truy cập.
+Some systems require special emergency access mechanisms. These must be designed **before incidents occur**, with strong authentication, authorized actor checks, reason capture, record scope, time limits, alerts, logging, and post-access review.
 
-**Không cho phép client tự gắn `emergency=true` để bỏ qua mọi kiểm tra quyền.** Điều kiện xử lý khẩn cấp phải dựa trên quy trình nghiệp vụ và khuôn khổ pháp lý áp dụng, không phải một nút kỹ thuật tự định nghĩa.
+**Never let clients pass `emergency=true` to bypass all authorization checks.** Emergency handling conditions must follow business procedures and applicable legal frameworks, not an arbitrary technical flag.
 
-### 9.2. Masking và field-level output
+### 9.2. Masking and Field-Level Output
 
-Với trang quản lý lịch, có thể chỉ cần trạng thái `HAS_REPORT` hoặc `REVIEW_REQUIRED`; việc xem báo cáo gốc cần endpoint và điều kiện quyền khác. Masking trên giao diện không đủ nếu API vẫn trả nguyên bản kết quả trong response và browser có thể đọc chúng qua developer tools.
+A scheduling page might need only `HAS_REPORT` or `REVIEW_REQUIRED` status; viewing the original report requires a separate endpoint and authorization criteria. UI masking is insufficient if the API returns raw results in the response readable via browser developer tools.
 
-## 10. Trao đổi dữ liệu giữa API, service và hệ thống chăm sóc
+## 10. Exchanging Data Across APIs, Services, and Care Systems
 
-Một hệ thống có thể dùng API riêng, chuẩn trao đổi như HL7 FHIR hoặc các hợp đồng khác. Chuẩn định dạng **giúp biểu diễn và trao đổi**, nhưng không tự xác nhận quyền, mục đích hay mức tối thiểu của payload. Trong FHIR, tài nguyên có thể biểu diễn người bệnh, lần hẹn, quan sát, tình trạng bệnh và nhiều thông tin khác; **việc có thể trả một resource đầy đủ không có nghĩa là người nhận cần mọi field của resource đó**.
+Systems may use custom APIs, exchange standards like HL7 FHIR, or other contracts. Format standards **aid representation and exchange**, yet do not verify permissions, purpose, or minimal payload scope. In FHIR, resources can represent patients, encounters, observations, conditions, and more; **the ability to return a full resource does not mean the recipient needs every field in it**.
 
-Ví dụ API trả trạng thái có thể dùng một projection rất nhỏ:
+For example, a status API can use a tiny projection:
 
 ```json
 {
@@ -275,28 +275,28 @@ Ví dụ API trả trạng thái có thể dùng một projection rất nhỏ:
 }
 ```
 
-Một API cho nhân viên được phép xem quan sát có thể cần mã quan sát, giá trị, đơn vị, thời điểm và thông tin nguồn phù hợp. Nếu hệ thống tạo FHIR `Observation`, phải kiểm soát **search parameters, scopes, compartment/resource ownership, bundle, include/revinclude, paging và audit** theo kiến trúc thực tế. Chỉ giới hạn mỗi URL endpoint mà không kiểm tra trường và resource liên quan có thể để lộ hồ sơ ngoài phạm vi.
+An API for staff authorized to view observations may need observation ID, value, unit, timestamp, and appropriate source metadata. If the system exposes a FHIR `Observation`, control **search parameters, scopes, compartment/resource ownership, bundles, include/revinclude, paging, and audits** per actual architecture. Restricting only the URL endpoint without checking fields and linked resources can leak out-of-scope records.
 
-### 10.1. Ranh giới và nơi nhận
+### 10.1. Boundaries and Recipients
 
 ```mermaid
 flowchart TD
-    U[Người dùng hoặc đội được giao] --> A[API xác thực + quyền theo hồ sơ]
-    A --> S[Service theo mục đích]
-    S --> DB[(Kho health data có phân loại)]
-    S --> P[Projection đủ trường]
-    P --> C[Consumer được phê duyệt]
-    S --> L[Audit / log tối thiểu]
-    DB --> B[Backup có vòng đời và quyền]
-    S --> E[Event chỉ chứa dữ liệu cần]
-    DB --> T[Test: dữ liệu tổng hợp]
+    U[User or assigned team] --> A[Authenticated API + record authorization]
+    A --> S[Purpose-scoped service]
+    S --> DB[(Classified health data store)]
+    S --> P[Sufficient-field projection]
+    P --> C[Approved consumer]
+    S --> L[Minimal audit / logs]
+    DB --> B[Lifecycle- & access-controlled backup]
+    S --> E[Event with necessary data only]
+    DB --> T[Test: synthetic data]
 ```
 
-Trước khi chia sẻ, kiểm tra bên nhận có cần dữ liệu gốc hay chỉ cần **trạng thái, mã tham chiếu hoặc kết quả tổng hợp**. Không mặc nhiên serialize nguyên hồ sơ vào event hoặc message chỉ vì producer sẵn có object đó.
+Before sharing, check whether the recipient needs raw data or merely a **status, reference ID, or aggregated result**. Never serialize whole records into events or messages simply because the producer holds that object in memory.
 
-### 10.2. Event và xử lý bất đồng bộ
+### 10.2. Events and Asynchronous Processing
 
-Sự kiện hoàn tất cập nhật lịch có thể chỉ cần:
+An appointment status update event may only need:
 
 ```json
 {
@@ -307,37 +307,37 @@ Sự kiện hoàn tất cập nhật lịch có thể chỉ cần:
 }
 ```
 
-Ngay cả `appointmentRef` vẫn có thể liên kết tới cá nhân. Cần bảo vệ broker, consumer, retry, DLQ, message headers, tracing baggage, thời hạn giữ và replay. Không thêm kết quả xét nghiệm hoặc ghi chú riêng tư vào event thông báo lịch nếu không có nhu cầu cụ thể.
+Even `appointmentRef` can link to an individual. Protect brokers, consumers, retries, DLQs, message headers, tracing baggage, retention limits, and replays. Never add lab results or private notes to scheduling events without specific necessity.
 
-## 11. Lưu trữ an toàn và tính toàn vẹn của hồ sơ
+## 11. Secure Storage and Record Integrity
 
-Health data có thể cần đồng thời **mã hóa phù hợp**, quản lý khóa, phân quyền chi tiết, kiểm soát ghi và khả năng phục hồi.
+Health data may simultaneously require **appropriate encryption**, key management, granular authorization, write controls, and resilience.
 
-- **Mã hóa khi truyền và khi lưu:** bảo vệ đường truyền liên dịch vụ, dữ liệu trên đĩa, backup và nơi đẩy file; mã hóa không làm dữ liệu trở thành không cần kiểm soát sau khi giải mã.
-- **Quản lý khóa và bí mật:** dùng giải pháp quản lý khóa/secret theo quyền, vòng đời và phân tách nhiệm vụ; tránh hard-code hoặc đưa secret vào log.
-- **Kiểm soát ghi:** xác minh actor có quyền thêm/sửa từng loại bản ghi; sử dụng version hoặc cơ chế chống ghi đè để bảo vệ toàn vẹn.
-- **Dấu vết thay đổi:** lưu ai thay đổi, khi nào, nguồn và phiên bản phù hợp. Chọn mức chi tiết audit đủ để truy vết nhưng không sao chép vô hạn nội dung nhạy cảm.
-- **Ngữ cảnh chuyên môn:** các giá trị đo có thể cần đơn vị, mốc thời gian, độ tin cậy, nguồn, trạng thái và quy trình chỉnh sửa; xóa metadata quan trọng có thể làm hiểu sai giá trị.
-- **Tính sẵn sàng:** backup và diễn tập khôi phục phù hợp mục tiêu vận hành, có phương án khi dữ liệu bị thiếu hoặc cũ.
+- **Encryption in transit and at rest:** protect inter-service links, data on disk, backups, and file transfers; encryption does not remove control requirements once decrypted.
+- **Key and secrets management:** use scoped, lifecycle-managed key/secret solutions with separation of duties; avoid hardcoding or logging secrets.
+- **Write controls:** verify actors have rights to add/modify each record type; use versioning or overwrite protection to preserve integrity.
+- **Change trails:** record who changed what, when, source, and version. Choose audit detail sufficient for traceability without copying sensitive content indefinitely.
+- **Domain context:** measurements may require units, timestamps, reliability, source, status, and correction workflows; stripping critical metadata can misrepresent values.
+- **Availability:** backups and recovery drills suited to operational targets, with fallback procedures when data is missing or stale.
 
-Cần phân biệt **được phép đọc dữ liệu** với **được phép thay đổi dữ liệu**. Tình huống dữ liệu sức khỏe bị sửa hoặc ghép nhầm người có thể nghiêm trọng dù không có ai bên ngoài nhìn thấy dữ liệu.
+Distinguish **permission to read data** from **permission to modify data**. Scenarios where health data is corrupted or matched to the wrong person can be severe even if no outsider sees it.
 
-## 12. Masking, tokenization và giảm khả năng nhận diện
+## 12. Masking, Tokenization, and De-identification
 
-| Biện pháp | Khi có ích | Điều không được suy ra |
+| Measure | When Useful | What Not to Assume |
 | --- | --- | --- |
-| **Redaction / bỏ trường** | Consumer không cần thông tin chi tiết | Không chứng minh dữ liệu đã biến mất khỏi DB hoặc log |
-| **Display masking** | Người dùng chỉ cần nhận diện một phần mã/liên hệ | API có thể vẫn mang giá trị gốc nếu không lọc ở server |
-| **Pseudonymization** | Tách định danh trực tiếp khỏi tập dùng cho một nhiệm vụ | Vẫn có thể liên kết ngược bằng khóa hoặc dữ liệu ngoài |
-| **Tokenization** | Thay định danh bằng token và giới hạn quyền vào bảng ánh xạ | Token không mặc nhiên vô danh, mapping cũng phải được bảo vệ |
-| **Hashing** | Đối sánh phù hợp với miền dữ liệu và thiết kế đã đánh giá | Hash giá trị có miền nhỏ có thể bị dò hoặc liên kết |
-| **Aggregation** | Số lượt, phân bố, xu hướng không cần mức cá nhân | Nhóm nhỏ/đặc điểm hiếm có thể tiết lộ thông tin |
-| **Synthetic data** | Test, demo và kiểm thử ca bệnh giả | Không bảo đảm không rò rỉ nếu mô hình sinh từ dữ liệu thật và sao chép mẫu hiếm |
-| **Giảm độ chính xác** | Báo cáo chỉ cần tháng/nhóm tuổi/khu vực | Vẫn phải kiểm tra khả năng tái nhận diện từ tập kết hợp |
+| **Redaction / field removal** | Consumer does not need detailed info | Does not prove data was removed from DBs or logs |
+| **Display masking** | User only needs to recognize part of an ID/contact | API may still transmit raw values unless filtered server-side |
+| **Pseudonymization** | Separating direct identifiers from task datasets | Can still be re-linked via keys or external data |
+| **Tokenization** | Replacing identifiers with tokens and gating mapping table access | Tokens are not automatically anonymous; mappings also need protection |
+| **Hashing** | Matching suited to data domain and vetted design | Small-domain hashes can be guessed or linked |
+| **Aggregation** | Counts, distributions, trends without individual granularity | Small groups/rare traits can still expose individuals |
+| **Synthetic data** | Testing, demos, and mock clinical scenarios | Does not guarantee zero leakage if trained on real data and memorizing rare patterns |
+| **Coarsening** | Reports needing only month/age bracket/region | Must still check re-identification from combined datasets |
 
-### 12.1. Ví dụ giảm chi tiết cho báo cáo
+### 12.1. Example of Coarsening for Reporting
 
-Báo cáo số lượt hẹn theo tháng có thể dùng:
+A monthly appointment count report can use:
 
 ```sql
 SELECT service_category,
@@ -349,17 +349,17 @@ WHERE scheduled_at >= :from_time
 GROUP BY service_category, DATE_TRUNC('month', scheduled_at);
 ```
 
-Cú pháp `DATE_TRUNC` thay đổi theo hệ cơ sở dữ liệu. Kết quả có thể vẫn mang rủi ro nếu nhóm quá nhỏ hoặc chuyên khoa hiếm, đặc biệt khi kết hợp với dữ liệu công khai. Đánh giá **ngưỡng nhóm, khả năng liên kết, cách phân quyền và mục đích phát hành** trước khi hạ nhãn hoặc công bố.
+`DATE_TRUNC` syntax varies by database engine. Results can still carry risk if groups are too small or specialties are rare, especially when combined with public data. Assess **group thresholds, linkability, access controls, and release purpose** before downgrading labels or publishing.
 
-### 12.2. Một trường suy luận vẫn có thể nhạy cảm
+### 12.2. Inferred Fields Can Still Be Sensitive
 
-Kết quả `requires_follow_up=true` có thể không chứa tên bệnh, nhưng nếu gắn `patientRef` thì vẫn tiết lộ trạng thái liên quan đến sức khỏe. Mức bảo vệ phải được đánh giá theo nội dung suy ra và ngữ cảnh sử dụng.
+An output like `requires_follow_up=true` may contain no disease name, yet alongside `patientRef` it still discloses a health-related state. Protection levels must reflect the inferred meaning and usage context.
 
-## 13. Log, trace, metrics và xử lý lỗi
+## 13. Logs, Traces, Metrics, and Error Handling
 
-Đây là một trong những nơi dễ tạo **bản sao health data ngoài mục đích**. Middleware hoặc APM có thể ghi request/response body, exception, header, URL hoặc thuộc tính trace.
+This is one of the easiest places to spawn **unintended health data copies**. Middleware or APM agents may capture request/response bodies, exceptions, headers, URLs, or trace attributes.
 
-Ví dụ một log ít dữ liệu hơn:
+Example of a leaner log event:
 
 ```json
 {
@@ -371,68 +371,68 @@ Ví dụ một log ít dữ liệu hơn:
 }
 ```
 
-Mã tham chiếu vẫn có thể liên kết tới người bệnh qua hệ thống nội bộ, nên audit log phải có quyền và retention phù hợp. Không đưa họ tên thật, ghi chú khám, kết quả xét nghiệm, token hay toàn bộ payload vào log chỉ để tìm sự cố.
+Reference codes can still link back to patients through internal systems, so audit logs require appropriate permissions and retention. Never inject real names, clinical notes, lab results, tokens, or whole payloads into logs just to troubleshoot errors.
 
-| Đường rò rỉ | Rủi ro | Kiểm soát |
+| Leakage Path | Risk | Control |
 | --- | --- | --- |
-| HTTP URL/query | Chứa mã hồ sơ nhạy cảm, từ khóa triệu chứng | Tránh thông tin sức khỏe trong URL khi có lựa chọn tốt hơn, giới hạn access log |
-| Raw request logging | Chép nguyên form, file upload, kết quả | Logger có schema allowlist; không thu body mặc định |
-| Exception/error tracking | Message phản chiếu giá trị đo hoặc ghi chú | Dùng mã lỗi, tham chiếu và metadata đủ chẩn đoán |
-| Distributed tracing | Span/baggage chứa patient ID hoặc kết quả | Không đưa dữ liệu sức khỏe làm trace attribute |
-| Metrics | Nhãn hiếm theo người/loại bệnh | Nhóm chỉ số phù hợp, không dùng định danh cá nhân làm label |
-| DLQ/retry | Lưu nhiều lần payload chi tiết | Event tối giản, quyền và TTL, kiểm soát replay |
-| Heap dump/crash report | Chứa dữ liệu trong bộ nhớ đã giải mã | Kiểm soát tạo, quyền truy cập, thời hạn và xóa |
-| Ticket/screenshot | Nhân viên đính kèm hồ sơ thật | Dùng dữ liệu giả hoặc bằng chứng được giảm chi tiết |
+| HTTP URLs/queries | Containing sensitive record IDs, symptom keywords | Avoid health info in URLs where better options exist; limit access logs |
+| Raw request logging | Capturing entire forms, uploaded files, results | Loggers with schema allowlists; disable default body capture |
+| Exception/error tracking | Messages reflecting measurement values or notes | Use error codes, references, and diagnostic-only metadata |
+| Distributed tracing | Spans/baggage containing patient IDs or results | Keep health data out of trace attributes |
+| Metrics | Rare labels by individual/condition | Group metrics properly; never use personal IDs as labels |
+| DLQ/retry | Persisting detailed payloads repeatedly | Minimal events, permissions and TTL, controlled replays |
+| Heap dumps/crash reports | Containing decrypted in-memory data | Control generation, read permissions, lifespan, and deletion |
+| Tickets/screenshots | Staff attaching real patient records | Use synthetic data or reduced-detail evidence |
 
-**Masking ở dashboard xem log là quá muộn nếu collector đã nhận dữ liệu gốc.** Hãy lọc ở điểm tạo log hoặc trước khi dữ liệu rời vùng xử lý có thẩm quyền; kiểm tra cả đường thành công lẫn lỗi.
+**Masking in a log-viewer UI is too late if the collector already ingested raw data.** Filter at log creation or before data leaves the authoritative processing boundary; test both success and error paths.
 
-## 14. Cache, session, backup và dữ liệu dẫn xuất
+## 14. Caches, Sessions, Backups, and Derived Data
 
-Một bản ghi được bảo vệ trong kho chính vẫn có thể xuất hiện ở những nơi khác:
+A record protected in the primary store can still surface elsewhere:
 
-- **Cache/session:** DTO hoặc kết quả trả về có thể được lưu với key có khả năng định danh; kiểm tra TTL, invalidation, quyền theo tenant/người dùng, replication và persistence.
-- **Search index:** chỉ mục nội dung ghi chú khám hoặc tài liệu scan có thể lưu bản sao, cần quyền tìm kiếm và lifecycle riêng.
-- **Analytics:** ETL và warehouse có thể biến dữ liệu gốc thành bảng dẫn xuất; mỗi sink cần mục đích, nhãn và quyền.
-- **File export:** CSV, PDF hoặc object lưu tạm có thể nằm ngoài đường xóa database; phải có owner, thời hạn và kiểm soát chia sẻ.
-- **Backup/archive:** có thể cần để khôi phục, nhưng phải có mã hóa, quyền, lịch giữ và quy trình ứng xử với dữ liệu đã hết hạn khi restore.
-- **Thiết bị/edge:** dữ liệu lưu cục bộ trên thiết bị di động, kiosk hoặc thiết bị đo cũng có thể chứa thông tin sức khỏe cần chính sách.
-- **Message broker và DLQ:** cả bản gốc, retry và replay đều là các bản sao có thời gian sống riêng.
+- **Caches/sessions:** DTOs or responses may be stored under identifying keys; check TTL, invalidation, tenant/user isolation, replication, and persistence.
+- **Search indexes:** indexes of clinical notes or scanned documents may hold copies requiring search authorization and separate lifecycles.
+- **Analytics:** ETLs and warehouses turn source data into derived tables; every sink needs purpose, labels, and permissions.
+- **File exports:** CSVs, PDFs, or temporary objects may bypass database deletion paths; enforce owners, lifespans, and sharing controls.
+- **Backups/archives:** needed for recovery, yet require encryption, access limits, retention schedules, and post-restore handling of expired data.
+- **Devices/edge:** data stored locally on mobile devices, kiosks, or measurement hardware can also hold health data needing policy governance.
+- **Message brokers and DLQs:** originals, retries, and replays are copies with separate lifespans.
 
-Khi thực hiện xóa dữ liệu chính, không tuyên bố mọi bit đã biến mất ngay khỏi backup bất biến nếu cơ chế thực tế chưa hỗ trợ. Cần chính sách vòng đời bản sao, hạn chế sử dụng và bước kiểm tra sau restore để tránh hồi sinh dữ liệu đã quá hạn hoặc bị hạn chế.
+When deleting primary records, never claim every bit vanished instantly from immutable backups if mechanisms do not support it. Maintain copy lifecycle policies, usage restrictions, and post-restore checks to prevent resurrecting expired or restricted data.
 
-## 15. Retention và xóa dữ liệu sức khỏe
+## 15. Retention and Deletion of Health Data
 
-Không có một **số ngày lưu duy nhất** phù hợp mọi loại hồ sơ, quốc gia, loại hình chăm sóc và mục đích. Lịch retention phải dựa trên kết quả đánh giá nguồn nghĩa vụ, quy trình nghiệp vụ và loại dữ liệu.
+No single **retention day count** fits all record types, jurisdictions, care models, and purposes. Retention schedules must reflect assessed obligations, business workflows, and data categories.
 
-Đối với từng nhóm, nên có:
+For each category, document:
 
-| Thuộc tính vòng đời | Câu hỏi |
+| Lifecycle Attribute | Question |
 | --- | --- |
-| `purpose_id` | Vì sao dữ liệu cần được giữ ở hệ thống này? |
-| `record_category` | Hồ sơ chuyên môn, lịch hẹn, log, kết quả đo, export hay bản sao test? |
-| `start_event` | Bắt đầu tính thời hạn từ lúc tạo, kết thúc sự kiện hay một mốc khác? |
-| `retention_rule_ref` | Chính sách nào đã được chủ trách nhiệm phê duyệt? |
-| `exceptions` | Có nghĩa vụ giữ, vụ việc đang mở hoặc yêu cầu hợp lệ khác không? |
-| `allowed_uses_while_retained` | Giữ có đồng nghĩa được dùng tiếp cho phân tích/tiếp thị không? |
-| `end_action` | Xóa, giảm chi tiết, hạn chế quyền hoặc chuyển dạng theo chính sách nào? |
-| `copies` | Kho nào còn bản sao và có thể kiểm chứng ra sao? |
+| `purpose_id` | Why must this system retain the data? |
+| `record_category` | Clinical record, appointment, log, measurement, export, or test copy? |
+| `start_event` | Does the clock start at creation, event completion, or another milestone? |
+| `retention_rule_ref` | Which policy was approved by accountable owners? |
+| `exceptions` | Are there retention obligations, open cases, or other valid holds? |
+| `allowed_uses_while_retained` | Does retention allow continued use for analytics/marketing? |
+| `end_action` | Delete, coarsen, restrict access, or transform per policy? |
+| `copies` | Which stores hold copies and how can execution be verified? |
 
-### 15.1. Giữ đúng phần cần, xử lý phần còn lại
+### 15.1. Keep Only What Is Required, Process the Rest
 
-Giả sử một hoạt động chăm sóc đã kết thúc. Một số hồ sơ có thể cần tiếp tục lưu theo nghĩa vụ hợp lệ, nhưng:
+Suppose a care activity concludes. Some records may require continued retention under valid obligations, yet:
 
-- cache phục vụ phiên xem trực tiếp có thể không còn cần;
-- file export tạm và snapshot debug không nên mặc định giữ cùng thời hạn;
-- một bộ dữ liệu staging chứa giá trị thật có thể phải được dọn theo chính sách môi trường test;
-- việc dùng bản ghi để huấn luyện mô hình hoặc quảng cáo cần được đánh giá như mục đích khác, không tự động dựa trên sự tồn tại của hồ sơ gốc.
+- caches serving active viewing sessions are no longer needed;
+- temporary exports and debug snapshots should not default to the same lifespan;
+- staging datasets containing real values may require purging per test-environment policy;
+- using records for model training or advertising must be assessed as a separate purpose, never assumed from the primary record's existence.
 
-Khi có yêu cầu xóa, đánh giá **đúng loại dữ liệu, điều kiện pháp lý, nghĩa vụ và ngoại lệ áp dụng**. Không từ chối toàn bộ chỉ vì có một số hồ sơ phải giữ, cũng không xóa dữ liệu chuyên môn bắt buộc mà chưa đánh giá ảnh hưởng và nguồn yêu cầu.
+Upon a deletion request, assess **data type, legal conditions, obligations, and applicable exceptions**. Never reject everything simply because some records must be kept, nor delete mandatory clinical records without assessing impact and request validity.
 
-## 16. Health data trong môi trường kiểm thử và phát triển
+## 16. Health Data in Testing and Development Environments
 
-Mục đích kiểm thử không mặc nhiên cần dùng hồ sơ thật. Hãy ưu tiên **synthetic fixtures** có kiểu trường, ràng buộc, trường hợp biên và quan hệ dữ liệu đúng để kiểm thử.
+Testing does not inherently require real records. Prefer **synthetic fixtures** with valid field types, constraints, edge cases, and relational structure.
 
-Ví dụ dataset giả:
+Example synthetic dataset:
 
 ```json
 {
@@ -448,40 +448,40 @@ Ví dụ dataset giả:
 }
 ```
 
-Đây không phải kết quả y tế có ý nghĩa chuyên môn; chỉ dùng để minh họa cấu trúc và kiểm thử dữ liệu.
+This is not a clinically meaningful result; it only illustrates data structure and testing.
 
-Các điều kiện vận hành:
+Operational requirements:
 
-1. Không lấy toàn bộ database production làm fixture mặc định.
-2. Không dùng văn bản tự do/ảnh thật của người bệnh cho demo, ticket hoặc screenshot nếu dữ liệu giả đủ.
-3. Kiểm tra tính nhất quán của dữ liệu giả giữa người, lịch, quan sát, trạng thái và các ca lỗi.
-4. Nếu dùng phương pháp tạo synthetic từ dữ liệu thật, đánh giá nguy cơ sao chép mẫu cá biệt và rò rỉ đặc trưng nhận dạng.
-5. Nếu trường hợp rất đặc biệt thực sự cần dữ liệu thật, phải có mục đích, thẩm quyền, quy trình giảm thông tin, giới hạn quyền và thời hạn; không chỉ đổi tên rồi gọi là ẩn danh.
-6. Dọn dẹp file tạm, crash dump, test logs, CI artifact và bản sao backup của môi trường thử nghiệm.
+1. Do not use full production database dumps as default fixtures.
+2. Do not use real free-text notes/images from patients for demos, tickets, or screenshots when synthetic data suffices.
+3. Verify relational consistency across people, appointments, observations, statuses, and error cases.
+4. If generating synthetic data from real data, assess risks of memorizing outlier cases and leaking identifying traits.
+5. If an extraordinary exception genuinely requires real data, document purpose, authority, data reduction, access limits, and expiration; never merely rename records and call them anonymous.
+6. Clean up temporary files, crash dumps, test logs, CI artifacts, and test-environment backups.
 
-## 17. Sử dụng thứ cấp: nghiên cứu, phân tích và AI
+## 17. Secondary Use: Research, Analytics, and AI
 
-Dữ liệu được thu thập cho một hoạt động chăm sóc hoặc theo dõi không tự động được phép dùng cho **nghiên cứu, mô hình dự đoán, tiếp thị hoặc tính năng AI**. Mỗi mục đích mới phải được đánh giá về cơ sở xử lý, phạm vi người nhận, độ chi tiết, rủi ro và điều kiện áp dụng.
+Data collected for care or monitoring is not automatically authorized for **research, predictive modeling, marketing, or AI features**. Each new purpose requires evaluating processing basis, recipient scope, granularity, risk, and applicable conditions.
 
-### 17.1. Những câu hỏi bắt buộc
+### 17.1. Mandatory Questions
 
-- Mục tiêu phân tích cụ thể là gì; có thể thực hiện trên thống kê tổng hợp hoặc dữ liệu đã giảm khả năng nhận diện không?
-- Cần bao nhiêu bản ghi và trường, khoảng thời gian nào, có cần dữ liệu tự do hay ảnh không?
-- Có xuất dữ liệu đến dịch vụ AI/nhà cung cấp ngoài tổ chức không? Họ lưu input, output, log hoặc dùng lại dữ liệu như thế nào?
-- Có dữ liệu của nhóm dễ bị tổn thương hoặc thông tin đặc biệt nhạy cảm không?
-- Kết quả suy luận mới có tự tạo thêm health data không?
-- Ai có quyền truy cập model output, các embedding, vector store hoặc kết quả phân tích có khả năng liên kết?
-- Khi kết thúc mục đích, xóa hoặc giới hạn sử dụng cả dữ liệu nguồn, bản sao, feature và artifact dẫn xuất thế nào?
+- What is the specific analytical goal; can it be achieved via aggregate statistics or data with reduced identifiability?
+- How many records and fields are needed, over what timeframe, and are free text or images required?
+- Will data leave the organization to external AI services/vendors? How do they store or reuse inputs, outputs, and logs?
+- Does it involve vulnerable groups or heightened-sensitivity details?
+- Do new inferred outputs themselves generate new health data?
+- Who has access to model outputs, embeddings, vector stores, or linkable analytical outputs?
+- When the purpose ends, how are source data, copies, features, and derived artifacts deleted or restricted?
 
-**Mã hóa, pseudonymization hay gọi một tập là “de-identified” không thay thế việc đánh giá khả năng tái định danh, mục đích và điều kiện xử lý.** Với dữ liệu hiếm, nhóm nhỏ hoặc văn bản tự do, nguy cơ nhận diện có thể còn đáng kể dù đã bỏ tên.
+**Encryption, pseudonymization, or labeling a dataset "de-identified" does not replace evaluating re-identification risk, purpose, and processing conditions.** With rare values, small cohorts, or free text, identification risk can remain substantial even after stripping names.
 
-### 17.2. Dữ liệu suy luận mới cũng phải có owner
+### 17.2. Newly Inferred Data Also Needs an Owner
 
-Nếu một pipeline tạo ra `health_risk_segment` từ hồ sơ đã có, đó không chỉ là output kỹ thuật. Cần ghi loại dữ liệu, ý nghĩa suy luận, người nhận, độ tin cậy, mục đích, retention, nguồn gốc và khả năng bị lạm dụng. Không dùng kết quả dự đoán như sự thật lâm sàng mà không có quy trình chuyên môn và kiểm chứng phù hợp.
+If a pipeline derives `health_risk_segment` from existing records, it is not just a technical output. Document data type, inferred meaning, recipients, reliability, purpose, retention, provenance, and misuse potential. Never treat predictive outputs as clinical truth without domain workflows and validation.
 
-## 18. Chính sách mẫu: kết nối health data với automation
+## 18. Sample Policy: Connecting Health Data to Automation
 
-Đây là **pseudo policy-as-code** nhằm giải thích cách biến metadata thành kiểm soát; không phải cú pháp chạy trực tiếp của một engine hoặc quy định bắt buộc.
+This is **pseudo policy-as-code** showing how metadata maps to controls; it is not executable syntax for a specific engine or a mandatory specification.
 
 ```yaml
 policy_id: health_observation_access
@@ -521,140 +521,139 @@ lifecycle:
   deletion_exceptions_require_review: true
 ```
 
-Một quyết định `allow` chỉ hợp lệ khi **actor/role, quan hệ với hồ sơ, mục đích, trạng thái và nơi nhận** được lấy từ nguồn đáng tin, không tin hoàn toàn vào header do client tự gửi. Phải có enforcement tại API/query/egress; nếu policy engine ra quyết định nhưng job export không sử dụng quyết định đó, dữ liệu vẫn có thể rời hệ thống.
+An `allow` decision is valid only when **actor/role, record relationship, purpose, state, and destination** come from trusted sources—never trusting client-supplied headers blindly. Enforcement must exist at APIs/queries/egress; if a policy engine evaluates rules yet an export job ignores it, data can still leave the system.
 
-### 18.1. Khi metadata thiếu hoặc engine lỗi
+### 18.1. When Metadata Is Missing or Engines Fail
 
-Cần quy định rõ hành vi theo mức rủi ro: ví dụ hạn chế xuất dữ liệu sức khỏe hàng loạt khi không thể xác minh quyền, chuyển trường hợp mơ hồ sang review và có đường xử lý phù hợp cho tác vụ quan trọng. Không có một lựa chọn `fail-open` hay `fail-closed` đúng trong mọi tình huống; thiết kế phải cân bằng bảo vệ dữ liệu và nhu cầu vận hành hợp lệ, có kiểm thử.
+Define risk-appropriate behavior: e.g., restrict bulk health exports when permissions cannot be verified, route ambiguous cases to review, and provide safe handling for critical workflows. Neither `fail-open` nor `fail-closed` fits every scenario; designs must balance data protection with legitimate operational needs and be tested.
 
-## 19. Kiểm thử và phát hiện sai lệch
+## 19. Testing and Detecting Drift
 
-Kiểm thử nên xác nhận **dòng dữ liệu thực tế**, không chỉ sự tồn tại của nhãn trong catalog.
+Testing should verify **actual data flows**, not just catalog label existence.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Người dùng xem lịch của chính mình | Chỉ thấy lịch có quyền, không thấy hồ sơ người khác |
-| Nhân viên hỗ trợ xem lỗi đặt lịch | Chỉ nhận metadata xử lý, không xem quan sát/chẩn đoán |
-| Nhân sự được giao xem một quan sát | Có quyền đúng bản ghi, đúng mục đích; đủ đơn vị, thời điểm và nguồn cần thiết |
-| Actor không có quan hệ với hồ sơ | Truy cập bị từ chối ở server và không rò rỉ trong thông báo lỗi |
-| API trả trạng thái lịch | Không trả toàn bộ bệnh sử vì tiện reuse serializer |
-| Event trạng thái mới | Không chép kết quả khám, ghi chú hoặc file đính kèm |
-| Logger/APM được bật debug | Không có raw health body trong log, trace hoặc lỗi |
-| File export cho analytics | Chỉ có tập trường/độ chi tiết được duyệt; kiểm tra nhóm nhỏ |
-| Dữ liệu từ production sang test | Không tự copy; dùng synthetic hoặc quy trình đánh giá riêng |
-| Quy tắc retention đến hạn | Kiểm tra nghĩa vụ/ngoại lệ, thực thi ở các nơi có bản sao |
-| Backup được restore | Dữ liệu bị hạn chế/quá hạn không bị tái sử dụng ngoài mục đích |
-| Thêm cột hoặc consumer mới | Kích hoạt rà soát nhãn, mục đích, quyền, nơi nhận và vòng đời |
+| User views own appointments | Sees only authorized appointments, never others' records |
+| Support staff views booking error | Receives only handling metadata, not observations/diagnoses |
+| Assigned staff views an observation | Authorized for the exact record and purpose; receives required unit, timestamp, and source |
+| Actor without record relationship | Access denied server-side with no leak in error messages |
+| API returns appointment status | Does not return full medical history by reusing a serializer |
+| New status event | Does not copy exam results, notes, or attachments |
+| Logger/APM in debug mode | No raw health bodies in logs, traces, or errors |
+| Export file for analytics | Contains only approved fields/granularity; small-group checks enforced |
+| Production to test data flow | No automatic copying; uses synthetic data or separate review process |
+| Retention rule matures | Checks obligations/exceptions; executes across copy locations |
+| Backup restored | Restricted/expired data is not reused out of purpose |
+| New column or consumer added | Triggers review of labels, purpose, permissions, recipients, and lifecycle |
 
-Một test hành vi:
+A behavioral test:
 
 ```text
 Given:
-  - hồ sơ sức khỏe có ghi chú riêng tư và kết quả theo dõi
-  - actor là nhân viên hỗ trợ chỉ xử lý lịch hẹn
+  - a health record has private notes and monitoring results
+  - actor is a support agent handling appointments only
 When:
-  - actor gọi endpoint danh sách lịch
+  - actor calls the appointment list endpoint
 Then:
-  - response có mã lịch, giờ, dịch vụ và trạng thái cần thiết
-  - không chứa raw observation, diagnosis hoặc free_text_note
-  - quyền được kiểm tra theo hồ sơ/người dùng ở server
-  - log/trace/event không chép health payload
-  - lỗi validation và exception không phản chiếu trường nhạy cảm
+  - response contains appointment ID, time, service, and needed status
+  - contains no raw observation, diagnosis, or free_text_note
+  - record/user authorization is enforced on the server
+  - logs/traces/events do not copy health payloads
+  - validation and exception errors do not echo sensitive fields
 ```
 
-### 19.1. Chỉ số vận hành hữu ích
+### 19.1. Useful Operational Metrics
 
-- Tỷ lệ tài sản/field health data đã có owner, mục đích và nhãn được xác nhận.
-- Tỷ lệ API/event/export có field allowlist và kiểm thử authorization theo hồ sơ.
-- Số đường dữ liệu sức khỏe chưa có lineage hoặc nơi nhận chưa được kiểm kê.
-- Số lần policy bị bypass, truy cập trái phạm vi hoặc quyền quá rộng được phát hiện.
-- Số log/traces/CI artifact/bản sao test chứa health data không được phép.
-- Số job xóa/giảm dữ liệu thất bại, bản sao quá hạn và ngoại lệ retention chưa được rà soát.
-- Chất lượng phát hiện nhãn: dương tính giả, âm tính giả trên mẫu được đánh giá an toàn.
+- Percentage of health data assets/fields with confirmed owner, purpose, and label.
+- Percentage of APIs/events/exports with field allowlists and record-scoped authorization tests.
+- Count of health data paths lacking lineage or uninventoried recipients.
+- Count of policy bypasses, out-of-scope access, or overly broad permissions detected.
+- Count of logs/traces/CI artifacts/test copies containing unauthorized health data.
+- Count of failed deletion/reduction jobs, expired copies, and unreviewed retention exceptions.
+- Labeling detection quality: false positives and false negatives on safely evaluated samples.
 
-Chỉ số “100% trường đã có nhãn” không chứng minh hệ thống tối thiểu hóa. Phải đối soát **mục đích được duyệt với trường thực tế đọc, lưu và chia sẻ**.
+A metric of "100% of fields labeled" does not prove minimization. You must reconcile **approved purposes against fields actually read, stored, and shared**.
 
-## 20. Phản ứng khi phát hiện lộ hoặc sử dụng sai health data
+## 20. Responding to Exposure or Misuse of Health Data
 
-Khi phát hiện dữ liệu sức khỏe ở nơi không phù hợp (log collector, file export, dashboard sai quyền, môi trường thử nghiệm), cần:
+When health data is found in an inappropriate place (log collectors, file exports, mis-scoped dashboards, test environments):
 
-1. **Xác minh:** loại dữ liệu, cách liên kết tới cá nhân, đường xuất, phạm vi có thể bị ảnh hưởng, thời gian và người có thể truy cập; giảm việc sao chép dữ liệu khi điều tra.
-2. **Khoanh vùng:** ngăn phát sinh bản sao mới, thu hồi/hạn chế quyền, dừng export hoặc consumer sai khi phù hợp.
-3. **Đánh giá tác động:** xem hậu quả quyền riêng tư, toàn vẹn, an toàn, khả năng dữ liệu bị xem/sửa và quy mô người bị ảnh hưởng.
-4. **Xử lý bản sao:** đánh giá log, APM, cache, event, DLQ, export, backup và test; thu hồi, xóa hoặc hạn chế theo quyền và khả năng kỹ thuật.
-5. **Khắc phục nguyên nhân:** sửa DTO, authorization, query, serializer, log policy, event schema hoặc pipeline.
-6. **Kiểm chứng:** chạy test với dữ liệu giả, kiểm tra đường thành công và lỗi, xác minh không tiếp tục rò rỉ.
-7. **Giải trình:** lưu bằng chứng metadata, owner, quyết định, kết quả và thực hiện các nghĩa vụ thông báo/xử lý theo quy định áp dụng nếu có.
+1. **Verify:** data types, linkage to individuals, egress path, potential blast radius, timeframe, and who could access it; minimize copying data during investigation.
+2. **Contain:** stop generating new copies, revoke/restrict access, halt improper exports or consumers where appropriate.
+3. **Assess impact:** evaluate privacy, integrity, and safety consequences, likelihood of viewing/tampering, and affected subject count.
+4. **Remediate copies:** inspect logs, APM, caches, events, DLQs, exports, backups, and tests; revoke, delete, or restrict per authority and technical feasibility.
+5. **Fix root cause:** patch DTOs, authorization, queries, serializers, log policies, event schemas, or pipelines.
+6. **Verify:** run tests with synthetic data across success and failure paths, confirming no ongoing leakage.
+7. **Accountability:** record metadata evidence, owners, decisions, outcomes, and fulfill applicable notification/remediation duties if required.
 
-Không tự khẳng định thời hạn báo cáo sự cố hay chế độ pháp lý chỉ từ nhãn `health_data`. Không đưa hồ sơ sức khỏe thật vào ticket điều tra nhiều người xem nếu có thể sử dụng tham chiếu, mô tả được rút gọn hoặc bằng chứng bảo vệ riêng.
+Never assert incident reporting deadlines or legal regimes solely from a `health_data` label. Never paste real health records into widely visible investigation tickets when references, redacted summaries, or separately protected evidence suffice.
 
-## 21. Tình huống thực hành: Cổng đặt lịch và theo dõi sức khỏe
+## 21. Practice Scenario: Appointment and Health Tracking Portal
 
-Một nền tảng cung cấp lịch hẹn và theo dõi chỉ số sức khỏe đang dùng bảng `members`, `appointments`, `observations` và `documents`. Đội sản phẩm gắn nhãn `restricted` cho bảng `observations`, nhưng:
+A platform providing scheduling and health metric tracking uses tables `members`, `appointments`, `observations`, and `documents`. The product team labeled `observations` as `restricted`, yet:
 
-- Endpoint lịch hẹn dùng chung serializer với hồ sơ người dùng và trả kèm tóm tắt quan sát.
-- Một dịch vụ notification nhận nguyên `MemberProfile` cùng tài liệu tải lên dù chỉ cần gửi giờ hẹn.
-- Error handler ghi toàn bộ request/response body vào kho log của bên thứ ba.
-- Báo cáo vận hành tạo CSV từng cá nhân gồm thời gian hẹn, khoa khám và ghi chú riêng tư.
-- Nhóm QA sao chép production sang staging và chỉ đổi tên người dùng thành `Test User`.
-- Cache giữ kết quả đo lâu hơn mức cần cho màn hình; backup được phục hồi nhưng không chạy lại quy trình đối chiếu hạn sử dụng.
-- Một đội đề xuất dùng các kết quả đo đó để xây mô hình dự đoán sản phẩm mới mà chưa xác định mục đích riêng.
+- The appointment endpoint shares a serializer with user profiles and includes observation summaries.
+- A notification service receives the entire `MemberProfile` plus uploaded documents just to send appointment times.
+- An error handler logs full request/response bodies to a third-party log store.
+- Operational reports generate individual-level CSVs containing appointment times, clinics, and private notes.
+- QA copies production to staging and only renames users to `Test User`.
+- Caches retain measurement results longer than screens need; backups are restored without re-running expiration reconciliation.
+- A team proposes using those measurements to train a new product prediction model without defining a separate purpose.
 
-**Yêu cầu:** Chỉ rõ health data nằm ở đâu, những rủi ro phân loại/tối thiểu hóa, các mục đích cần tách, kiểm soát nào phải thay và làm sao xác minh.
+**Task:** Identify where health data resides, classification/minimization risks, purposes requiring separation, controls to change, and how to verify.
 
-### 21.1. Phân loại và kiểm kê
+### 21.1. Classification and Inventory
 
-| Nguồn/luồng | Loại dữ liệu liên quan | Vấn đề cần kiểm tra |
+| Source / Flow | Related Data Types | Issues to Inspect |
 | --- | --- | --- |
-| `observations` | Kết quả đo + thời gian + định danh tham chiếu | Nhãn, quyền xem/ghi, nguồn, tính toàn vẹn, retention |
-| `documents` | File sức khỏe và metadata tài liệu | Quyền download, file tạm, object storage, backup |
-| `appointments` | Lịch và loại dịch vụ có thể tiết lộ ngữ cảnh | Nội dung trả cho đúng người và người nhận |
-| Notification payload | Hồ sơ/tài liệu bị chia sẻ quá nhu cầu | Chỉ nên truyền trạng thái/giờ/kênh cần |
-| Log collector | Bản sao raw body ngoài mục đích | Kiểm soát nguồn log và nơi nhận |
-| Report CSV | Lịch từng cá nhân + ghi chú | Thu hẹp thành số liệu/nhóm an toàn |
-| Staging | Dữ liệu thật được đổi tên | Nguy cơ tái định danh; ưu tiên synthetic |
-| Cache/backup | Bản sao khác vòng đời | TTL, restore, bản ghi đến hạn |
-| Pipeline mô hình mới | Đầu vào và suy luận sức khỏe | Cần đánh giá mục đích, điều kiện và bên nhận mới |
+| `observations` | Measurements + timestamps + reference IDs | Labels, read/write permissions, source, integrity, retention |
+| `documents` | Health files and document metadata | Download permissions, temp files, object storage, backups |
+| `appointments` | Schedule and service types revealing context | Content returned to right people and recipients |
+| Notification payload | Profiles/documents overshared beyond need | Should pass only status/time/channel needed |
+| Log collector | Out-of-purpose raw body copies | Control log sources and destinations |
+| Report CSV | Individual schedules + notes | Narrow to safe aggregate figures/cohorts |
+| Staging | Real data merely renamed | Re-identification risk; prefer synthetic data |
+| Cache/backup | Copies with differing lifecycles | TTL, restores, expired records |
+| New model pipeline | Health inputs and inferences | Requires evaluating new purpose, conditions, and recipients |
 
-### 21.2. Thiết kế lại theo mục đích
+### 21.2. Purpose-Driven Redesign
 
-**Mục đích A — Nhắc lịch:** Notification service chỉ cần mã lịch, giờ và kênh thông báo đã chọn; không nhận kết quả đo hay tài liệu. Nếu thông báo qua kênh có thể bị người khác xem, cần xem xét giảm nội dung để tránh tiết lộ loại dịch vụ nhạy cảm.
+**Purpose A — Appointment reminders:** Notification service needs only appointment ID, time, and chosen notification channel—not measurements or documents. If notifications go via channels visible to others, consider reducing content to avoid disclosing sensitive service types.
 
-**Mục đích B — Xem thông tin theo dõi đã được phép:** Chỉ actor có quan hệ phù hợp với đúng hồ sơ mới được truy cập các quan sát cần thiết; giữ giá trị, đơn vị, thời điểm và nguồn đủ để không hiểu sai. Không dùng serializer nguyên entity cho mọi client.
+**Purpose B — Viewing authorized tracking info:** Only actors with a valid relationship to the exact record access needed observations; preserve values, units, timestamps, and sources to avoid misinterpretation. Do not share whole-entity serializers across all clients.
 
-**Mục đích C — Báo cáo tải dịch vụ:** Ưu tiên số lượng theo kỳ/nhóm thay cho CSV theo từng người; đánh giá nhóm nhỏ và khả năng liên kết. Ghi chú riêng tư không phải input mặc định.
+**Purpose C — Service load reporting:** Prefer period/group counts over individual CSVs; check small groups and linkability. Private notes are not default inputs.
 
-**Mục đích D — Khắc phục lỗi:** Log mã thao tác, loại lỗi, correlation ID, thời điểm; tránh raw body/health records. Kiểm tra SDK, gateway và APM, không chỉ ứng dụng chính.
+**Purpose D — Error troubleshooting:** Log operation codes, error types, correlation IDs, and timestamps; avoid raw bodies/health records. Check SDKs, gateways, and APM—not just the main app.
 
-**Mục đích E — Kiểm thử:** Synthetic fixtures mô phỏng quan sát, lịch và file giả; một bản sao production không được hợp thức hóa chỉ bằng đổi tên.
+**Purpose E — Testing:** Synthetic fixtures simulating observations, appointments, and mock files; a production copy is not legitimized merely by renaming users.
 
-**Mục đích F — Mô hình mới:** Chưa được mặc nhiên dùng. Cần hồ sơ mục đích, đánh giá tính cần thiết, điều kiện xử lý, rủi ro suy luận và cơ chế bảo vệ riêng trước khi triển khai.
+**Purpose F — New model:** Cannot be used by default. Requires purpose documentation, necessity review, processing conditions, inference risk assessment, and dedicated controls prior to launch.
 
-### 21.3. Tiêu chí kiểm chứng
+### 21.3. Verification Criteria
 
-1. Endpoint lịch không còn trả bất kỳ quan sát/ghi chú sức khỏe ngoài hợp đồng.
-2. Quyền theo hồ sơ/actor được kiểm tra ở server; thử chéo tài khoản thất bại.
-3. Notification payload, event và error response không chép dữ liệu sức khỏe thô.
-4. Log/traces/APM không nhận raw health body trong đường bình thường hoặc lỗi.
-5. Báo cáo vận hành không chứa dữ liệu theo cá nhân ngoài nhu cầu đã duyệt; kiểm tra rủi ro nhóm nhỏ.
-6. Môi trường test dùng dữ liệu giả hoặc qua luồng đánh giá đặc biệt, có quyền và lịch kết thúc.
-7. Cache, export, backup và dữ liệu dẫn xuất có owner/retention, restore không làm dữ liệu quá hạn tiếp tục hoạt động.
-8. Đề xuất mô hình mới chưa được nối vào production khi mục đích và điều kiện xử lý chưa được đánh giá.
+1. Appointment endpoint no longer returns out-of-contract observations/notes.
+2. Record/actor authorization is enforced server-side; cross-account attempts fail.
+3. Notification payloads, events, and error responses never copy raw health data.
+4. Logs/traces/APM receive no raw health bodies on normal or error paths.
+5. Operational reports contain no individual-level data outside approved need; small-group risk checked.
+6. Test environments use synthetic data or go through a special reviewed exception with permissions and expiration.
+7. Caches, exports, backups, and derived data have owners/retention; restores do not reactivate expired data.
+8. New model proposal is blocked from production until purpose and processing conditions are evaluated.
 
-### 21.4. Câu hỏi tự kiểm tra
+### 21.4. Self-Check Questions
 
-1. Vì sao lịch hẹn với tên một chuyên khoa có thể là health data trong ngữ cảnh này?
-2. Cờ `requires_follow_up` có cần bảo vệ nếu đã bỏ chẩn đoán gốc nhưng vẫn gắn mã người bệnh?
-3. Việc dùng FHIR/chuẩn API có tự bảo đảm mỗi người nhận chỉ có đúng trường cần thiết không?
-4. Khi nào phải giữ đơn vị đo, thời gian và nguồn để tránh làm sai nghĩa của một giá trị?
-5. Vì sao pseudonymization chỉ đổi tên và giữ mã liên kết chưa chắc đủ để công bố dữ liệu?
-6. Khi xóa dữ liệu khỏi DB chính, cần đối soát nơi nào khác?
-7. Vì sao dữ liệu thu thập cho chăm sóc không tự động dùng được cho huấn luyện mô hình mới?
-8. Làm sao chứng minh một thay đổi đã ngăn lộ thông tin sức khỏe trong log đường lỗi?
+1. Why can an appointment with a specialty name constitute health data in this context?
+2. Does a `requires_follow_up` flag need protection if the raw diagnosis is removed yet a patient ID remains?
+3. Does using FHIR/API standards automatically guarantee each recipient receives only necessary fields?
+4. When must measurement units, timestamps, and sources be preserved to avoid distorting a value's meaning?
+5. Why is pseudonymization that replaces names while keeping linkage IDs not necessarily sufficient for publishing data?
+6. When deleting data from the primary DB, what other locations must be reconciled?
+7. Why cannot data collected for care be automatically used to train a new model?
+8. How do you prove a fix prevented health data leakage in error-path logs?
 
-## 22. Tổng kết
+## 22. Summary
 
-**Health data** không chỉ là chẩn đoán hay kết quả xét nghiệm trực tiếp. Nó có thể bao gồm lịch sử chăm sóc, dữ liệu đo, hành vi gắn ngữ cảnh sức khỏe và **kết quả dẫn xuất/suy luận** có thể liên kết tới một cá nhân. Việc phân loại phải xét cả nội dung, khả năng định danh, bối cảnh và tác động khi bị lộ, sửa hoặc không sẵn sàng.
+**Health data** goes beyond direct diagnoses or lab results. It can include care histories, measurements, health-contextualized behaviors, and **derived/inferred outputs** linkable to an individual. Classification must weigh content, identifiability, context, and impacts of exposure, tampering, or unavailability.
 
-Thiết kế tốt phải đi theo chuỗi **kiểm kê đúng nguồn và bản sao → xác định mục đích → chọn dữ liệu đủ và cần → phân loại/ghi nhãn → cấp quyền theo bản ghi và tác vụ → giới hạn API/event/log/analytics/test → quản lý retention/xóa và backup → kiểm thử và đối soát thực tế**. Bảo vệ health data hiệu quả là giảm mọi dữ liệu và bản sao không cần thiết, **đồng thời giữ tính đúng đắn và tính sẵn sàng của thông tin thật sự cần cho nhiệm vụ được phép**.
-
+Effective design follows the chain: **inventory sources and copies -> define purposes -> select sufficient and necessary data -> classify/label -> authorize by record and task -> restrict APIs/events/logs/analytics/tests -> manage retention/deletion and backups -> test and reconcile in practice**. Protecting health data effectively means cutting unnecessary data and copies **while preserving the accuracy and availability of information genuinely needed for authorized duties**.

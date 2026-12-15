@@ -1,12 +1,12 @@
-# Metric latency HMAC
+# HMAC Latency Metrics
 
-## 1. Vì sao phải đo latency HMAC authentication?
+## 1. Why Measure HMAC Authentication Latency?
 
-Xác thực một HTTP request bằng **HMAC (Hash-based Message Authentication Code)** chứng minh phía gửi biết shared secret và dữ liệu được ký không bị sửa. Trong mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**, hợp đồng ký có thể bao gồm HTTP method, URI, signed headers và SHA-256 của body. Bên nhận còn cần kiểm key ownership/lifecycle, timestamp, nonce chống replay và tách authentication khỏi authorization.
+Authenticating an HTTP request with **HMAC (Hash-based Message Authentication Code)** proves the sender possesses the shared secret and the signed data was not altered. In the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module, the signing contract may include the HTTP method, URI, signed headers, and SHA-256 of the body. The receiver must also verify key ownership/lifecycle, timestamp, anti-replay nonce, and separate authentication from authorization.
 
-**Phép `Mac.doFinal` không nhất thiết là nguyên nhân chậm nhất.** Một request có thể mất vài chục microseconds để tính HMAC-SHA-256 nhưng hàng chục milliseconds để tra key catalog, Vault/KMS hoặc Redis replay store. Nếu dashboard chỉ ghi `http.server.requests`, cũng khó biết latency nằm ở xác thực hay business database.
+**The `Mac.doFinal` operation is not necessarily the slowest part.** A request may take tens of microseconds to compute HMAC-SHA-256 yet tens of milliseconds to look up the key catalog, Vault/KMS, or Redis replay store. If dashboards only record `http.server.requests`, it is also hard to tell whether latency comes from authentication or the business database.
 
-Ví dụ:
+Example:
 
 ```text
 Client → Gateway → API HMAC Filter → Controller → Database
@@ -23,17 +23,17 @@ Client → Gateway → API HMAC Filter → Controller → Database
               overhead:     2.8 ms
 ```
 
-Số liệu chỉ là **minh họa**, không phải performance benchmark. Nếu báo `HMAC latency = 0.1 ms`, bạn mới đo **cryptographic primitive**, chưa đo toàn bộ request authentication. Nếu báo `HMAC latency = 445 ms`, bạn lại lẫn cả xử lý nghiệp vụ.
+These figures are **illustrative only**, not a performance benchmark. Reporting `HMAC latency = 0.1 ms` measures only the **cryptographic primitive**, not full request authentication. Reporting `HMAC latency = 445 ms` mixes in business processing.
 
-Bài **“Metric latency HMAC”** thuộc chương **Monitoring**. Sau bài này người học có thể định nghĩa ranh giới đo, ghi Micrometer `Timer` và histogram, phân tích p50/p95/p99, xây PromQL dashboard/alerts, đo Spring MVC và WebFlux đúng lifecycle, tránh leak secret qua metric labels và kiểm thử giả lập KMS/Redis timeout, key rotation, proxy/gateway và replay.
+This lesson **"HMAC Latency Metrics"** belongs to the **Monitoring** chapter. After this lesson, learners can define measurement boundaries, record Micrometer `Timer`s and histograms, analyze p50/p95/p99, build PromQL dashboards/alerts, instrument Spring MVC and WebFlux with proper lifecycles, avoid leaking secrets through metric labels, and test simulated KMS/Redis timeouts, key rotation, proxies/gateways, and replays.
 
-**Quy tắc tối quan trọng:** phép đo không được thay đổi kết quả xác thực. Khi key, MAC, timestamp hoặc nonce chưa được xác minh, **không cấp authenticated principal**, kể cả metrics backend lỗi.
+**Paramount rule:** measurement must never alter authentication verdicts. When key, MAC, timestamp, or nonce has not been verified, **do not grant an authenticated principal**, even if the metrics backend fails.
 
-## 2. Định nghĩa `auth_total` và các stage latency
+## 2. Defining `auth_total` and Stage Latencies
 
 ```mermaid
 flowchart TD
-    A[HTTP request vào HMAC security boundary] --> B[Đọc body có giới hạn]
+    A[HTTP request enters HMAC security boundary] --> B[Bounded body read]
     B --> C[Parse & canonicalize request]
     C --> D[Lookup credential record]
     D --> E[Access shared secret / KMS]
@@ -48,36 +48,36 @@ flowchart TD
     M --> N[Business endpoint]
 ```
 
-Định nghĩa metric contract **trước khi viết code**:
+Define the metric contract **before writing code**:
 
-| Metric/stage | Bắt đầu | Kết thúc | Không bao gồm |
+| Metric / Stage | Start | End | Excluded |
 | --- | --- | --- | --- |
-| `auth_total` | HMAC boundary thực sự bắt đầu đọc/kiểm request | Biết chắc verified/rejected/unavailable | Authorization, controller, business |
-| `body_read` | Bắt đầu đọc `Flux<DataBuffer>` hoặc servlet body | Có đủ body bytes hoặc lỗi/over limit | JSON decode cho nghiệp vụ |
-| `canonicalize` | Parse signed fields/canonical input | Có canonical byte sequence và body digest | Remote key lookup |
-| `key_lookup` | Tra scoped key record | Found/not found/error | MAC operation |
-| `secret_access` | Đọc Vault/KMS/HSM hoặc cache | Có owned key/material/result | Body upload |
-| `mac_verify` | Đã có canonical bytes và key | Full tag + strict decode/constant-time compare xong | Vault network RTT |
+| `auth_total` | HMAC boundary begins reading/checking request | Verdict known: verified/rejected/unavailable | Authorization, controller, business |
+| `body_read` | Start reading `Flux<DataBuffer>` or servlet body | Full body bytes read or error/over limit | JSON decode for business logic |
+| `canonicalize` | Parse signed fields/canonical input | Canonical byte sequence and body digest ready | Remote key lookup |
+| `key_lookup` | Query scoped key record | Found/not found/error | MAC operation |
+| `secret_access` | Read Vault/KMS/HSM or cache | Owned key/material/result retrieved | Body upload |
+| `mac_verify` | Canonical bytes and key ready | Full tag + strict decode/constant-time compare done | Vault network RTT |
 | `freshness` | Parse/check timestamp/key applicability | Pass/reject | Redis |
-| `nonce_reserve` | Gửi atomic insert-if-absent | Trả true/false/error | Business idempotency ledger |
+| `nonce_reserve` | Send atomic insert-if-absent | Returns true/false/error | Business idempotency ledger |
 
-`auth_total` là **một sample trên một authentication attempt**, kể cả những attempt thất bại trong security boundary. Các request bị CDN chặn trước backend **không có `auth_total` ở backend**; phải có ingress metrics riêng.
+`auth_total` records **one sample per authentication attempt**, including attempts that fail inside the security boundary. Requests blocked by a CDN before reaching the backend **produce no `auth_total` on the backend**; maintain separate ingress metrics.
 
-### 2.1. Các stage có thể chồng lắp
+### 2.1. Stages Can Overlap
 
-Nếu implementation chạy lookup và một thao tác khác song song, `sum(stage duration)` có thể **lớn hơn** hoặc **nhỏ hơn** elapsed `auth_total` vì scheduling, retries và overlap. Ngay cả tuần tự, **p95(A) + p95(B) không bằng p95(A+B)**: percentiles là các quan sát khác nhau.
+If an implementation runs lookup and another operation concurrently, `sum(stage duration)` can be **greater** or **less** than elapsed `auth_total` due to scheduling, retries, and overlap. Even sequentially, **p95(A) + p95(B) does not equal p95(A+B)**: percentiles are distinct observations.
 
-### 2.2. HMAC thành công nhưng HTTP 403
+### 2.2. Valid HMAC Yet HTTP 403
 
-Nếu principal đã được HMAC xác thực mà không có quyền `payments:create`, ghi `auth_total{outcome="success"}`. Tầng authorization ghi deny và trả **403**. Không đổi success của authentication thành rejected chỉ vì HTTP status.
+If a principal authenticated via HMAC lacks the `payments:create` permission, record `auth_total{outcome="success"}`. The authorization layer records denial and returns **403**. Never flip authentication success to rejected merely because of the HTTP status.
 
-### 2.3. HMAC bị reject nhanh vẫn là lỗi
+### 2.3. Fast HMAC Rejections Are Still Failures
 
-Một đợt BAD_MAC do proxy rewrite path có thể khiến p95 authentication **giảm** (reject sớm), trong khi người dùng không thực hiện được request nào. Latency phải xem cùng **accepted rate, rejected rate, unavailable rate và HTTP 5xx**.
+A wave of `BAD_MAC` errors from a proxy path rewrite can cause p95 authentication latency to **drop** (early rejection) while no users can complete requests. Always view latency alongside **accepted rate, rejected rate, unavailable rate, and HTTP 5xx**.
 
-## 3. Dùng đồng hồ nào?
+## 3. Which Clock Should Be Used?
 
-**Đo duration:** `System.nanoTime()` hoặc Micrometer `Timer.Sample` với monotonic clock abstraction.
+**Measuring duration:** `System.nanoTime()` or Micrometer `Timer.Sample` backed by a monotonic clock abstraction.
 
 ```java
 long start = System.nanoTime();
@@ -85,11 +85,11 @@ try {
     verifySignedRequest();
 } finally {
     long elapsedNanos = System.nanoTime() - start;
-    // Unit: nanoseconds; không phải epoch time.
+    // Unit: nanoseconds; not epoch time.
 }
 ```
 
-**Kiểm signed timestamp:** `Instant.now(clock)` hoặc `Clock.instant()` để so Unix epoch seconds theo freshness window.
+**Checking signed timestamps:** `Instant.now(clock)` or `Clock.instant()` to compare Unix epoch seconds against the freshness window.
 
 ```java
 java.time.Instant now = serverClock.instant();
@@ -99,40 +99,40 @@ java.time.Instant signedAt =
 boolean fresh =
     !signedAt.isBefore(now.minusSeconds(300))
     && !signedAt.isAfter(now.plusSeconds(60));
-// Ví dụ: tối đa 300 s quá khứ, 60 s tương lai.
-// Parser vẫn phải reject timestamp ngoài grammar/overflow.
+// Example: up to 300 s past, 60 s future.
+// Parser must still reject out-of-grammar/overflow timestamps.
 ```
 
-Không lấy `timestampSeconds` do caller cung cấp làm thời gian bắt đầu đo latency. Nó có thể lệch 30 giây hoặc bị attacker giả mạo.
+Never take caller-supplied `timestampSeconds` as the start time for measuring latency. It can be skewed by 30 seconds or spoofed by an attacker.
 
-**Không dùng `System.currentTimeMillis()` tính elapsed** vì NTP/cập nhật wall clock có thể khiến duration sai hoặc âm. `System.nanoTime()` không dùng làm ký timestamp, vì không biểu diễn UTC epoch.
+**Do not use `System.currentTimeMillis()` for elapsed time** because NTP/wall-clock adjustments can make durations inaccurate or negative. Do not use `System.nanoTime()` to sign timestamps, as it does not represent UTC epoch time.
 
-### 3.1. Clock skew là metric khác
+### 3.1. Clock Skew Is a Separate Metric
 
-Nếu client timestamp lệch server 40 giây, đó là **signed timestamp skew/request age**, không phải độ trễ tính MAC. Có thể quan sát absolute skew bằng `DistributionSummary` và fixed reason counters cho `STALE_TIMESTAMP`. Cần định rõ units và tránh lấy raw timestamp/nonce làm label.
+If a client timestamp differs from the server by 40 seconds, that is **signed timestamp skew/request age**, not MAC computation latency. Observe absolute skew using a `DistributionSummary` and fixed reason counters for `STALE_TIMESTAMP`. Specify units clearly and avoid putting raw timestamps or nonces into labels.
 
-### 3.2. Latency đo trên hệ thống nào?
+### 3.2. On Which System Is Latency Measured?
 
-- Server `auth_total`: thời gian security boundary tiêu tốn.
+- Server `auth_total`: time consumed inside the security boundary.
 - Gateway duration: routing, TLS, WAF, rewrites, queuing.
-- Client observed latency: network + gateway + backend auth/business.
-- Per dependency duration: Vault/KMS, catalog, Redis.
+- Client-observed latency: network + gateway + backend auth/business.
+- Per-dependency duration: Vault/KMS, catalog, Redis.
 
-Không cộng các duration chồng lắp mà không nhìn trace spans tương quan.
+Do not add overlapping durations together without inspecting correlated trace spans.
 
-## 4. Micrometer: nên dùng meter nào?
+## 4. Micrometer: Which Meter Should Be Used?
 
-| Meter | Dùng để làm gì | Cảnh báo |
+| Meter | What It Is Used For | Caution |
 | --- | --- | --- |
-| `Timer` | Auth total và stage durations; count/sum/histogram | Chọn boundaries và units thống nhất |
-| `Counter` | BAD_MAC, STALE, REPLAY, KEY_REVOKED, DEPENDENCY_DOWN | Labels là fixed enums |
-| `DistributionSummary` | Body bytes, absolute clock skew | Không nhầm milliseconds với seconds |
-| `Gauge` | In-flight verifications, queue depth, pool saturation | Giá trị tức thời, không dùng thay Counter |
-| `LongTaskTimer` | Long-lived streamed/spooled uploads | Không cần cho một MAC ngắn |
-| HTTP server observations | End-to-end HTTP status/latency | Không đồng nghĩa với HMAC latency |
-| Tracing spans | Điều tra slow request có correlation | Sampling, scrubbing; không thay histogram |
+| `Timer` | Auth total and stage durations; count/sum/histogram | Choose consistent boundaries and units |
+| `Counter` | `BAD_MAC`, `STALE`, `REPLAY`, `KEY_REVOKED`, `DEPENDENCY_DOWN` | Labels must be fixed enums |
+| `DistributionSummary` | Body bytes, absolute clock skew | Do not confuse milliseconds with seconds |
+| `Gauge` | In-flight verifications, queue depth, pool saturation | Instantaneous value; do not substitute for Counter |
+| `LongTaskTimer` | Long-lived streamed/spooled uploads | Unnecessary for a brief MAC |
+| HTTP server observations | End-to-end HTTP status/latency | Not synonymous with HMAC latency |
+| Tracing spans | Investigate slow requests with correlation | Sampling, scrubbing; does not replace histograms |
 
-Trong bài, tập tên Micrometer logical:
+In this lesson, logical Micrometer names:
 
 ```text
 hmac.auth.duration
@@ -143,7 +143,7 @@ hmac.auth.inflight
 hmac.auth.body.bytes
 ```
 
-Khi xuất qua Prometheus, `Timer` tên `hmac.auth.duration` thường tạo các series dạng:
+When exported to Prometheus, a `Timer` named `hmac.auth.duration` typically produces series such as:
 
 ```text
 hmac_auth_duration_seconds_bucket
@@ -151,29 +151,29 @@ hmac_auth_duration_seconds_count
 hmac_auth_duration_seconds_sum
 ```
 
-Tên/labels cụ thể tùy registry và Micrometer version; cần kiểm series thực trên endpoint Prometheus của môi trường dự án.
+Exact names/labels depend on the registry and Micrometer version; verify actual series on the project's Prometheus endpoint.
 
-## 5. Labels phải hữu hạn và không chứa credentials
+## 5. Labels Must Be Finite and Free of Credentials
 
-Một đề xuất **allowlist**:
+A suggested **allowlist**:
 
-| Label | Giá trị cho phép | Không dùng |
+| Label | Allowed Values | Do NOT Use |
 | --- | --- | --- |
-| `route` | `payments_create`, `webhook_ingest`, `other` | Raw URI chứa tenant/order ID |
-| `stage` | `body_read`, `canonicalize`, `key_lookup`, `secret_access`, `mac_verify`, `freshness`, `nonce_reserve` | Tên function tự động theo stacktrace |
+| `route` | `payments_create`, `webhook_ingest`, `other` | Raw URI containing tenant/order ID |
+| `stage` | `body_read`, `canonicalize`, `key_lookup`, `secret_access`, `mac_verify`, `freshness`, `nonce_reserve` | Automatic function names from stack traces |
 | `outcome` | `success`, `rejected`, `unavailable`, `error`, `cancelled` | `Throwable.getMessage()` |
 | `dependency` | `catalog`, `secret_store`, `replay_store` | Redis/Vault URL/host/token |
-| `profile` | `v1`, `v2` từ server config | Giá trị signed header raw |
+| `profile` | `v1`, `v2` from server config | Raw signed header values |
 
-**Tuyệt đối không đưa** `sharedSecret`, key bytes/Base64/hex, `expectedMac`, supplied `X-Signature`, `Authorization`, nonce, raw body, `X-Client-Id` hoặc `X-Key-Id` vào metric labels.
+**Never put** `sharedSecret`, key bytes/Base64/hex, `expectedMac`, supplied `X-Signature`, `Authorization`, nonce, raw body, `X-Client-Id`, or `X-Key-Id` into metric labels.
 
-### 5.1. Vì sao tenant/client/keyId không phù hợp label mặc định?
+### 5.1. Why Are Tenant/Client/KeyId Unsuitable as Default Labels?
 
-Chúng có thể có hàng triệu giá trị và còn là **untrusted lookup hints** trước MAC. Attacker có thể tạo tùy ý `X-Client-Id` gây **high-cardinality DoS** trên metrics backend, đồng thời lộ credential inventory ở dashboards.
+They can take millions of values and are **untrusted lookup hints** prior to MAC checks. Attackers can send arbitrary `X-Client-Id`s causing a **high-cardinality DoS** on the metrics backend while exposing credential inventory on dashboards.
 
-Dùng **server-controlled route enums**. Nếu cần điều tra theo client, dùng restricted audit/tracing với authenticated identity và retention/ACL riêng, không cho mỗi khách hàng một histogram không giới hạn.
+Use **server-controlled route enums**. If per-client investigation is needed, use restricted audits/tracing with authenticated identities and dedicated retention/ACLs rather than unbounded per-customer histograms.
 
-### 5.2. Route label phải lấy từ trusted matcher
+### 5.2. Route Labels Must Come from a Trusted Matcher
 
 ```java
 enum HmacRouteV1 {
@@ -189,56 +189,56 @@ enum HmacRouteV1 {
 }
 ```
 
-Không làm:
+Do not do this:
 
 ```java
-// SAI: raw path và keyId từ HTTP request
+// WRONG: raw path and keyId from HTTP request
 registry.timer(
     "hmac.auth.duration",
     "path", request.getRequestURI(),
     "keyId", request.getHeader("X-Key-Id"));
 ```
 
-### 5.3. Labels hữu hạn vẫn phải tính ngân sách histogram
+### 5.3. Even Finite Labels Need a Histogram Budget
 
-Số series có thể gần bằng `routes × outcomes × buckets × pods × regions`. Một cấu hình 3 routes × 5 outcomes × 30 buckets × 50 pods đã có hàng chục nghìn series cho metric này. Cần capacity review và `MeterFilter.maximumAllowableTags`/resource controls theo version thực tế.
+Series count approaches `routes × outcomes × buckets × pods × regions`. A setup with 3 routes × 5 outcomes × 30 buckets × 50 pods already creates tens of thousands of series for this single metric. Conduct capacity reviews and enforce `MeterFilter.maximumAllowableTags`/resource controls per your version.
 
-## 6. SLO: đo đúng phân phối và mẫu đủ lớn
+## 6. SLOs: Measuring Distributions Properly with Sufficient Samples
 
-Một **SLI** latency là phép đo có contract; **SLO** là mục tiêu của nó trong cửa sổ cụ thể. Ví dụ **giả định, không phải ngưỡng chuẩn**:
+A latency **SLI** is a contracted measurement; an **SLO** is its target over a defined window. **Hypothetical example, not a standard threshold**:
 
 ```text
 Route class: payments_create
 Eligible observations: successful HMAC authentication attempts
-SLO: 99% auth_total <= 100 ms trong rolling 30 ngày
+SLO: 99% auth_total <= 100 ms over rolling 30 days
 Secondary:
   HMAC rejection/unavailable rate
   all-attempt p95/p99
   key_lookup/nonce_reserve p95
-  HTTP end-to-end latency và 5xx
+  HTTP end-to-end latency and 5xx
 ```
 
-Cần báo song song **availability**: nếu mọi attempt thất bại rất nhanh thì latency có vẻ đẹp nhưng service không làm được việc gì.
+Report **availability** alongside latency: if every attempt fails very fast, latency looks great while the service gets no work done.
 
-### 6.1. Các percentile
+### 6.1. Percentiles
 
-- p50: trung vị.
-- p95: 95% samples không vượt mức ước tính.
-- p99: 99% samples không vượt mức ước tính.
+- p50: median.
+- p95: 95% of samples do not exceed the estimated bound.
+- p99: 99% of samples do not exceed the estimated bound.
 
-Một p99 của 20 samples rất dễ nhiễu. Kết hợp **sample count** và time window; đừng đưa ra cam kết độ chính xác khi lưu lượng ít.
+A p99 computed from 20 samples is noisy. Pair with **sample count** and time windows; never make precision commitments under low traffic.
 
-### 6.2. Không trung bình p99 giữa pods
+### 6.2. Never Average p99 Across Pods
 
-`(p99_A + p99_B) / 2` **không bằng p99 toàn service**. Dùng histogram buckets tổng hợp và `histogram_quantile` trên tốc độ tăng buckets qua các pods.
+`(p99_A + p99_B) / 2` **does not equal service-wide p99**. Aggregate histogram buckets and apply `histogram_quantile` to bucket rates across pods.
 
-### 6.3. Bucket quanh SLO và unit
+### 6.3. Buckets Around the SLO and Units
 
-Khi SLO 100 ms, các boundaries 10, 25, 50, 75, 100, 200, 500 ms và 1 s có giá trị hơn các bucket toàn ở 5–30 giây. Classic histogram trả seconds cho `le`, ví dụ `le="0.1"` là 100 ms. Histogram quantile là **ước lượng có sai số phụ thuộc độ rộng buckets**.
+For a 100 ms SLO, boundaries at 10, 25, 50, 75, 100, 200, 500 ms, and 1 s are far more informative than buckets clustered at 5–30 seconds. Classic histograms report `le` in seconds—for instance, `le="0.1"` is 100 ms. Histogram quantiles are **estimates whose error depends on bucket width**.
 
-## 7. Java 17 + Micrometer: metric helper đơn giản, dễ audit
+## 7. Java 17 + Micrometer: Simple, Auditable Metric Helper
 
-Lớp dưới chỉ chấp nhận **enum route/stage/outcome**, không nhận client/key/raw path.
+The class below accepts only **route/stage/outcome enums**, never client IDs, key IDs, or raw paths.
 
 ```java
 import java.time.Duration;
@@ -288,8 +288,8 @@ public final class HmacLatencyMetricsV1 {
         try {
             return Timer.start(registry);
         } catch (RuntimeException telemetryError) {
-            // Monitoring lỗi không được thay kết quả HMAC.
-            // Theo dõi registry health bằng kênh riêng.
+            // Monitoring failures must never alter HMAC outcomes.
+            // Track registry health through a separate channel.
             return null;
         }
     }
@@ -353,19 +353,19 @@ public final class HmacLatencyMetricsV1 {
 }
 ```
 
-### 7.1. `Timer.Sample.stop` phải thực hiện đúng một lần
+### 7.1. `Timer.Sample.stop` Must Run Exactly Once
 
-Nếu gọi `stop` ở cả catch và finally, count tăng hai lần cho cùng attempt. Chọn **một điểm dừng duy nhất**; với Servlet thường ở `finally` của verifier; với Reactor là `doFinally` trong subscription.
+Calling `stop` in both `catch` and `finally` double-counts the attempt. Pick **one single stop point**: in Servlet typically the verifier's `finally`; in Reactor, `doFinally` inside the subscription.
 
-### 7.2. Timer units
+### 7.2. Timer Units
 
-`Timer` tự quản lý units trong registry. Nếu ghi bằng `Timer.record(5, TimeUnit.MILLISECONDS)` khác với `record(5, TimeUnit.NANOSECONDS)` đến một triệu lần. Ưu tiên `Timer.Sample` để tránh nhầm millisecond/nanosecond.
+`Timer` manages units internally in the registry. Recording `Timer.record(5, TimeUnit.MILLISECONDS)` differs from `record(5, TimeUnit.NANOSECONDS)` by a factor of one million. Prefer `Timer.Sample` to avoid millisecond/nanosecond mistakes.
 
-### 7.3. Histograms có overhead
+### 7.3. Histograms Carry Overhead
 
-`Timer.builder(...).register(registry)` cùng meter ID trả về meter đã đăng ký, nhưng lookup/tags/histogram vẫn có overhead. Với hot paths có thể cache timers theo các enum combinations đã xác định và benchmark; không dùng request ID làm meter name hoặc tag.
+`Timer.builder(...).register(registry)` with identical meter IDs returns the registered meter, yet lookup/tags/histograms still have overhead. On hot paths, cache timers for defined enum combinations and benchmark; never use request IDs as meter names or tags.
 
-## 8. Đo từng stage đồng bộ bằng `try/finally`
+## 8. Timing Individual Synchronous Stages with `try/finally`
 
 ```java
 import java.util.Objects;
@@ -395,7 +395,7 @@ public final class HmacStageTimingV1 {
 }
 ```
 
-Áp dụng vào verifier:
+Applying to the verifier:
 
 ```java
 var keyRecord = timing.timed(route,
@@ -406,39 +406,39 @@ byte[] expectedTag = timing.timed(route,
     HmacLatencyMetricsV1.Stage.MAC_VERIFY,
     () -> hmac.compute(keyRecord, canonicalBytes));
 
-// Chưa được return authenticated principal lúc này:
-// phải kiểm key state, timestamp, full tag và atomic nonce.
+// Do NOT return an authenticated principal yet:
+// must still check key state, timestamp, full tag, and atomic nonce.
 ```
 
-Stage bị exception vẫn có duration do `finally`. Một lần `Vault timeout` có thể làm `secret_access` mất 2 giây rồi fail closed; nếu chỉ đo success, sự cố này bị ẩn.
+Failed stages still record duration via `finally`. A `Vault timeout` can make `secret_access` take 2 seconds before failing closed; measuring only successes would hide this incident.
 
-**Cảnh báo với reactive code:** nếu `operation.call()` chỉ trả một `Mono` lazy, timer sẽ đo **thời gian tạo publisher**, không phải thời gian I/O. Instrument Reactor theo subscription ở phần sau.
+**Warning for reactive code:** if `operation.call()` merely returns a lazy `Mono`, the timer measures **publisher assembly time**, not I/O time. Instrument Reactor per subscription as shown later.
 
-## 9. Phân loại outcome: success, rejected, unavailable, error, cancelled
+## 9. Outcome Classification: `success`, `rejected`, `unavailable`, `error`, `cancelled`
 
-Một authentication attempt cần được phân loại **một lần duy nhất**:
+An authentication attempt must be classified **exactly once**:
 
-| Outcome | Điều kiện | HTTP có thể thấy | Authenticated? |
+| Outcome | Condition | Possible HTTP Observed | Authenticated? |
 | --- | --- | --- | --- |
-| `success` | Full MAC, key policy, timestamp, nonce pass | 2xx, 403 hoặc downstream 5xx | Có |
-| `rejected` | Invalid signature, revoked key, stale timestamp, replay | 401; 400/413 theo input policy | Không |
-| `unavailable` | Vault/KMS/catalog/Redis timeout | 503 | Không |
-| `error` | Unexpected verifier bug/config invalid | 500 | Không được cấp |
-| `cancelled` | Reactive subscription hủy trước quyết định | Có thể không có response | Không |
+| `success` | Full MAC, key policy, timestamp, nonce pass | 2xx, 403, or downstream 5xx | Yes |
+| `rejected` | Invalid signature, revoked key, stale timestamp, replay | 401; 400/413 per input policy | No |
+| `unavailable` | Vault/KMS/catalog/Redis timeout | 503 | No |
+| `error` | Unexpected verifier bug/invalid config | 500 | Must not grant |
+| `cancelled` | Reactive subscription cancelled before decision | May have no response | No |
 
-Nếu HMAC đúng nhưng `@PreAuthorize` trả 403, `auth_total{outcome="success"}` **vẫn là success**. Authorization denied là một meter khác. Nếu backend reject rất nhanh do proxy rewrite URI hoặc attack BAD_MAC flood, p95 có thể đẹp bất thường nhưng acceptance rate giảm. Theo dõi đồng thời **counts, outcomes và latency**.
+If HMAC passes yet `@PreAuthorize` returns 403, `auth_total{outcome="success"}` **remains success**. Authorization denied is a separate meter. If the backend rejects very fast due to a proxy URI rewrite or `BAD_MAC` flood, p95 can look unusually low while acceptance rate drops. Monitor **counts, outcomes, and latency** together.
 
-### 9.1. Stage chưa chạy không có sample
+### 9.1. Unexecuted Stages Have No Samples
 
-Một request sai Base64 signature có thể bị reject trước `key_lookup` hoặc `nonce_reserve`. Không có sample stage đó **không có nghĩa stage lỗi**. Hãy dùng `auth_total` counts làm denominator attempts đi vào boundary.
+A request with invalid Base64 signature may be rejected before `key_lookup` or `nonce_reserve`. Lack of samples in those stages **does not mean the stages failed**. Use `auth_total` counts as the denominator for attempts entering the boundary.
 
-### 9.2. Lỗi hạ tầng khác bad MAC
+### 9.2. Infrastructure Failures Differ from Bad MACs
 
-Redis timeout khi reserve nonce không xác nhận được replay uniqueness. Không fallback local `HashSet` trong môi trường nhiều nodes; ghi `unavailable`, trả **503/fail closed**. Metrics không được cấp quyền authenticate nếu storage không trả kết quả.
+A Redis timeout during nonce reservation cannot confirm replay uniqueness. Never fall back to a local `HashSet` in multi-node environments; record `unavailable` and return **503/fail closed**. Metrics must never authorize authentication if storage fails to respond.
 
-## 10. Đo total ở Servlet filter mà không tính controller
+## 10. Measuring Total in a Servlet Filter Without Counting the Controller
 
-Một verifier contract:
+A verifier contract:
 
 ```java
 import java.security.Principal;
@@ -468,7 +468,7 @@ public interface HmacRequestVerifierV1 {
 }
 ```
 
-Exceptions an toàn, không chứa raw secret hoặc tag:
+Safe exceptions containing no raw secrets or tags:
 
 ```java
 public final class HmacVerifierFailuresV1 {
@@ -490,7 +490,7 @@ public final class HmacVerifierFailuresV1 {
 }
 ```
 
-Filter Java 17 đo **chính xác block verifier**:
+Java 17 filter timing **exactly the verifier block**:
 
 ```java
 import java.io.IOException;
@@ -589,35 +589,35 @@ public final class TimedHmacFilterV1
 }
 ```
 
-### 10.1. Ranh giới và giới hạn
+### 10.1. Boundaries and Limitations
 
-- `Timer.Sample` dừng sau authentication decision, **trước** `entryPoint.commence`, `chain.doFilter` và response streaming.
-- Nếu verifier đã consume body, `Verified.replayableRequest()` phải giữ đúng raw bytes cho MVC controller. Không để filter ký body A rồi controller nhận B.
-- Unknown/revoked key, bad MAC, timestamp stale, nonce replay là reject 401; body size quá lớn có thể trả **413** bằng exception mapping bổ sung, vẫn không set context.
-- Lỗi `AccessDeniedException` từ downstream phải là 403 qua Spring Security, không catch thành BAD_MAC.
-- `SecurityContextHolder` được clear trong `finally` để servlet thread tái sử dụng không rò principal.
-- Mẫu giả định một dedicated HMAC chain, không browser cookie-based authentication. Không đăng ký filter hai lần ở servlet container và security chain.
+- `Timer.Sample` stops right after the authentication decision, **before** `entryPoint.commence`, `chain.doFilter`, and response streaming.
+- If the verifier consumed the body, `Verified.replayableRequest()` must supply exact raw bytes to the MVC controller. Never let the filter sign body A while the controller reads body B.
+- Unknown/revoked keys, bad MACs, stale timestamps, and nonce replays reject with 401; oversized bodies can return **413** via additional exception mapping, still without setting context.
+- Downstream `AccessDeniedException` must yield 403 via Spring Security, never caught as `BAD_MAC`.
+- `SecurityContextHolder` is cleared in `finally` so reused servlet threads never leak principals.
+- Assumes a dedicated HMAC chain, not browser cookie-based auth. Never double-register the filter in both the servlet container and security chain.
 
-### 10.2. Instrumentation phải best-effort
+### 10.2. Instrumentation Must Be Best-Effort
 
-Ví dụ tối giản giả định Micrometer recorder không throw. **Production instrumentation phải không thay đổi authentication result**. Một registry/custom exporter lỗi không được biến request HMAC hợp lệ thành HTTP 500 hoặc che mất exception của verifier. Bọc `metrics.start/stop` trong safe best-effort adapter, chỉ log một **fixed instrumentation category** nếu recorder lỗi (không log secret).
+Minimal examples assume Micrometer recorders do not throw. **Production instrumentation must never change authentication results**. A failing registry/custom exporter must not turn a valid HMAC request into HTTP 500 or mask verifier exceptions. Wrap `metrics.start/stop` in a safe best-effort adapter, logging only a **fixed instrumentation category** on recorder failure (no secrets).
 
-Điều này **khác** với key catalog/Vault/nonce store unavailable: đó là dependency bảo mật thiết yếu và phải **fail closed**, không bị coi như monitoring outage.
+This **differs** from key catalog/Vault/nonce store unavailability: those are essential security dependencies and must **fail closed**, never treated as mere monitoring outages.
 
-## 11. Đo reactive latency theo subscription thay vì tạo `Mono`
+## 11. Measuring Reactive Latency by Subscription Instead of `Mono` Assembly
 
-Spring WebFlux/Reactor là lazy. Đo như sau sẽ sai:
+Spring WebFlux/Reactor is lazy. Measuring like this is wrong:
 
 ```java
 long started = System.nanoTime();
 Mono<VerifiedCaller> mono = verifier.verify(exchange);
 long duration = System.nanoTime() - started;
-// Chỉ đo assembly, không tính thời gian I/O khi subscribe.
+// Only measures assembly, excluding I/O time upon subscribe.
 ```
 
-Cũng không được tự gọi `subscribe()` để chạy verifier rồi lập tức `chain.filter`; downstream có thể xử lý business trước MAC check.
+Nor should you call `subscribe()` manually to run the verifier and immediately invoke `chain.filter`; downstream may execute business logic before MAC verification.
 
-### 11.1. Instrument bằng `Mono.defer` + `doFinally`
+### 11.1. Instrumenting with `Mono.defer` + `doFinally`
 
 ```java
 import java.util.Objects;
@@ -687,28 +687,28 @@ public final class ReactiveHmacTimingV1 {
 }
 ```
 
-### 11.2. Vì sao dùng Supplier?
+### 11.2. Why Use `Supplier`?
 
-`Mono.just(blockingVaultLookup())` đã thực hiện blocking call trước khi tạo `Mono`. `Supplier<Mono<T>>` + `defer` trì hoãn việc tạo publisher tới subscription, nhưng **không tự biến blocking client thành nonblocking**. Với Vault/Redis/JDBC blocking, phải chọn reactive client hoặc offload có giới hạn qua `boundedElastic` cùng timeout/bulkhead.
+`Mono.just(blockingVaultLookup())` executes the blocking call before constructing the `Mono`. `Supplier<Mono<T>>` + `defer` defers publisher creation until subscription, though it **does not turn a blocking client into non-blocking**. For blocking Vault/Redis/JDBC clients, switch to reactive clients or isolate via bounded `boundedElastic` with timeouts/bulkheads.
 
-### 11.3. Vì sao `doFinally` thay vì chỉ `doOnNext`?
+### 11.3. Why `doFinally` Instead of Only `doOnNext`?
 
-- `doOnNext` không chạy khi lỗi hoặc cancel.
-- `doFinally` chạy khi complete, error hoặc cancel.
-- `Mono.empty()` từ verifier là **contract violation**, được chuyển thành reject thay vì coi là authentication success.
-- Mỗi subscription tạo sample/AtomicReference riêng, không dùng global mutable state.
+- `doOnNext` does not run on errors or cancellations.
+- `doFinally` runs on completion, error, or cancellation.
+- `Mono.empty()` from a verifier is a **contract violation**, converted into a rejection rather than treated as authentication success.
+- Each subscription allocates its own `sample`/`AtomicReference`, avoiding global mutable state.
 
-### 11.4. Không tính thời gian downstream trong auth timer
+### 11.4. Exclude Downstream Duration from the Auth Timer
 
-Trong custom WebFilter, chỉ bọc **verification publisher**:
+In a custom `WebFilter`, wrap only the **verification publisher**:
 
 ```java
 return timing.authAttempt(
     HmacLatencyMetricsV1.Route.PAYMENTS_CREATE,
     () -> verifier.verify(exchange))
   .flatMap(verified -> {
-      // VerifiedCaller đã đủ HMAC + nonce checks.
-      // Adapter tạo Authentication từ trusted principal.
+      // VerifiedCaller has passed HMAC + nonce checks.
+      // Adapter builds Authentication from trusted principal.
       return chain.filter(verified.decoratedExchange())
           .contextWrite(
               ReactiveSecurityContextHolder
@@ -717,15 +717,15 @@ return timing.authAttempt(
   });
 ```
 
-`verified.decoratedExchange()` và `makeAuthentication(...)` là **application adapter pseudo-API**, không phải methods có sẵn của Spring. Downstream được compose sau verifier, không ở trong `authAttempt`. Body decorator phải phát lại exact bytes đã verify.
+`verified.decoratedExchange()` and `makeAuthentication(...)` are **application adapter pseudo-APIs**, not built-in Spring methods. Downstream composes after the verifier, outside `authAttempt`. The body decorator must replay exact verified bytes.
 
-### 11.5. Meter errors trong reactive hooks
+### 11.5. Meter Errors Inside Reactive Hooks
 
-`doFinally` đo được cancellation nhưng một exception của metrics recorder cần được bắt/sanitize để không che error chính; kiểm instrumentation health riêng. Không đặt `onErrorResume(Throwable.class, e -> 401)` quanh cả `chain.filter` vì sẽ đổi authorization/business errors thành HMAC failures.
+`doFinally` captures cancellations, yet exceptions from the metrics recorder must be caught/sanitized so they do not mask the primary error; track instrumentation health separately. Never wrap `chain.filter` in `onErrorResume(Throwable.class, e -> 401)` because that turns authorization/business errors into HMAC failures.
 
-## 12. WebFlux: body-read duration và total boundary
+## 12. WebFlux: Body-Read Duration and Total Boundary
 
-Nếu HMAC ký raw-body digest, thời gian nhận `Flux<DataBuffer>` có thể lớn hơn nhiều so với `Mac.doFinal`. Muốn `auth_total` tính cả body, **bọc toàn bộ body read + verify**:
+If HMAC signs the raw-body digest, receiving `Flux<DataBuffer>` can take much longer than `Mac.doFinal`. To include body read inside `auth_total`, **wrap both body read + verify**:
 
 ```java
 return timing.authAttempt(
@@ -738,22 +738,22 @@ return timing.authAttempt(
         verifier.verify(exchange, bytes)));
 ```
 
-`boundedBodyReader`, `verifier` là **application ports minh họa**. Nếu chỉ đặt `authAttempt` **bên trong `flatMap(bytes -> ...)`**, body read không nằm trong total — một contract khác, không phù hợp nếu SLO nói “xác thực toàn request”.
+`boundedBodyReader` and `verifier` are **illustrative application ports**. Placing `authAttempt` **inside `flatMap(bytes -> ...)`** excludes body read from total—a different contract that does not match SLOs claiming "full request authentication."
 
-**Bắt buộc**:
-- Body size bound toàn bytes, không chỉ mỗi chunk; over-limit được reject **413** trước business.
-- `DataBufferUtils.join(...,maxByteCount)` phải release joined buffer khi đã copy và cleanup accumulated buffers trên error/cancel theo operator semantics.
-- Không tái subscribe source body; downstream nhận `ServerHttpRequestDecorator` phát lại exact raw bytes.
-- Không gửi body tới controller trước full MAC/freshness/nonce pass.
-- Nếu upload lớn, dùng quota-protected spool/storage + streaming digest + verify-before-business barrier, không nâng in-memory limit vô hạn.
+**Mandatory rules**:
+- Enforce body size limits on total bytes, not just per chunk; over-limit payloads reject with **413** before business logic.
+- `DataBufferUtils.join(..., maxByteCount)` must release the joined buffer once copied and clean up accumulated buffers on error/cancel per operator semantics.
+- Never re-subscribe the source body; downstream receives a `ServerHttpRequestDecorator` replaying exact raw bytes.
+- Never send the body to controllers before full MAC/freshness/nonce passes.
+- For large uploads, use quota-protected spool/storage + streaming digests + a verify-before-business barrier rather than raising in-memory limits indefinitely.
 
-Metric stage có thể đo thời gian **network upload** chứ không chỉ CPU hashing; đặt `body_read` cạnh body-size histogram, gateway latency và client/network diagnostics.
+The stage metric may reflect **network upload** time rather than CPU hashing alone; view `body_read` alongside body-size histograms, gateway latency, and client/network diagnostics.
 
-## 13. PromQL: p50, p95, p99 trên toàn service
+## 13. PromQL: Service-Wide p50, p95, p99
 
-Giả định exporter có classic histogram `hmac_auth_duration_seconds_bucket`, labels `route`, `outcome` và bucket boundary `le`.
+Assume the exporter emits classic histogram `hmac_auth_duration_seconds_bucket` with `route`, `outcome`, and bucket boundary `le` labels.
 
-**p95 successful authentication trên route payment, gộp mọi pods:**
+**p95 of successful authentications on the payment route across all pods:**
 
 ```promql
 histogram_quantile(
@@ -781,21 +781,21 @@ histogram_quantile(
 )
 ```
 
-**p50:** thay argument đầu của `histogram_quantile` bằng `0.50`.
+**p50:** replace the first argument of `histogram_quantile` with `0.50`.
 
-**Không** tính `avg(p99_pod)`. Percentiles không cộng tuyến tính; muốn tính toàn service thì **sum bucket rates theo `le` trước khi chạy histogram_quantile**.
+**Never** compute `avg(p99_pod)`. Percentiles do not add linearly; for service-wide percentiles, **sum bucket rates by `le` before running `histogram_quantile`**.
 
-### 13.1. Kết quả là ước lượng
+### 13.1. Results Are Estimates
 
-Prometheus classic histogram nội suy trong buckets. Nếu bucket quanh SLO quá thưa, độ chính xác p95/p99 giảm. Với native histogram hoặc backend khác, schema và query có thể khác. Kiểm actual series/units ở môi trường mục tiêu.
+Prometheus classic histograms interpolate within buckets. If buckets near the SLO are sparse, p95/p99 accuracy drops. Native histograms or other backends use different schemas and queries. Verify actual series/units in your target environment.
 
-### 13.2. Số samples quan trọng
+### 13.2. Sample Count Matters
 
-Một p99 dựa trên vài requests có phương sai lớn. Dashboard cần hiển thị request count/rate bên cạnh percentile, thêm minimum traffic guard cho alerts.
+A p99 computed from a few requests has high variance. Dashboards should display request count/rate next to percentiles, and alerts need minimum traffic guards.
 
-## 14. PromQL: SLO dưới 100 ms, throughput, unavailable rate
+## 14. PromQL: Sub-100 ms SLO, Throughput, Unavailable Rate
 
-**Tỷ lệ successful authentications ≤100 ms** trong 30 phút (giả định có bucket `le="0.1"`):
+**Share of successful authentications ≤100 ms** over 30 minutes (assuming bucket `le="0.1"` exists):
 
 ```promql
 sum(rate(hmac_auth_duration_seconds_bucket{
@@ -810,9 +810,9 @@ sum(rate(hmac_auth_duration_seconds_count{
 }[30m]))
 ```
 
-Nếu không có success samples thì **không coi denominator zero là 100% đạt SLO**; dùng availability SLI khác.
+If there are zero success samples, **never treat a zero denominator as 100% SLO attainment**; rely on a separate availability SLI.
 
-**Attempts/sec theo outcome:**
+**Attempts/sec by outcome:**
 
 ```promql
 sum by (outcome) (
@@ -835,7 +835,7 @@ sum(rate(hmac_auth_duration_seconds_count{
 }[5m]))
 ```
 
-**Mean latency** (khác p95):
+**Mean latency** (distinct from p95):
 
 ```promql
 sum(rate(hmac_auth_duration_seconds_sum{
@@ -849,7 +849,7 @@ sum(rate(hmac_auth_duration_seconds_count{
 }[5m]))
 ```
 
-**p95 cho từng stage:**
+**p95 per stage:**
 
 ```promql
 histogram_quantile(
@@ -862,59 +862,60 @@ histogram_quantile(
 )
 ```
 
-**Không** dùng `sum(stage p95)` để ước lượng p95 total: mỗi stage có subset requests khác, và stages có thể overlap.
+**Never** use `sum(stage p95)` to estimate total p95: each stage observes a different request subset, and stages can overlap.
 
-## 15. Dashboard: phải đặt latency cạnh outcome và dependency
+## 15. Dashboards: Pairing Latency with Outcomes and Dependencies
 
-| Panel | Chỉ số | Câu hỏi |
+| Panel | Metric | Question |
 | --- | --- | --- |
-| Auth total p50/p95/p99 success | `auth_total` by route | Request hợp lệ chậm không? |
-| Auth total all outcomes | p95 và counts | Có BAD_MAC flood/timeout? |
-| Attempts/sec theo outcome | `_count` rates | Success/reject/unavailable thay đổi? |
-| Stage latency p95/p99 | body, key, secret, MAC, nonce | Cổ chai ở đâu? |
-| Key catalog/cache | Lookup timing + hit/miss fixed labels | Cache warmup/DB slow? |
-| Vault/KMS | Client RTT, timeout, quota | Key access bị nghẽn? |
-| Redis replay | Reserve RTT/errors | Network/atomic store bận? |
-| Body bytes vs body-read | Summary/timer | Payload/client upload lớn hơn? |
-| Key revocation consistency | Propagation lag | Node vẫn verify revoked key? |
+| Auth total p50/p95/p99 success | `auth_total` by route | Are valid requests slow? |
+| Auth total all outcomes | p95 and counts | Is there a `BAD_MAC` flood or timeout? |
+| Attempts/sec by outcome | `_count` rates | Are success/reject/unavailable shifting? |
+| Stage latency p95/p99 | body, key, secret, MAC, nonce | Where is the bottleneck? |
+| Key catalog/cache | Lookup timing + fixed hit/miss labels | Cold cache or slow DB? |
+| Vault/KMS | Client RTT, timeouts, quotas | Is key access congested? |
+| Redis replay | Reserve RTT/errors | Network or atomic store busy? |
+| Body bytes vs. body-read | Summary/timer | Larger payloads or slower client uploads? |
+| Key revocation consistency | Propagation lag | Are nodes still verifying revoked keys? |
 | Timestamp reject/skew | Fixed error counters | Server/client clock drift? |
-| In-flight requests | Gauge/pool saturation | Backpressure, queueing? |
-| HTTP p95/5xx | Built-in metrics | Business bottleneck sau auth? |
+| In-flight requests | Gauge/pool saturation | Backpressure or queuing? |
+| HTTP p95/5xx | Built-in metrics | Post-auth business bottleneck? |
 
-**Không dùng `requestId` làm metric label.** Request ID phù hợp hơn với restricted logs/traces được sampling. Không đẩy toàn bộ client/tenant inventory vào public Prometheus label sets.
+**Never use `requestId` as a metric label.** Request IDs belong in sampled, restricted logs/traces. Never push entire client/tenant inventories into public Prometheus label sets.
 
-## 16. Alerts: latency, failed auth và khả năng phục vụ
+## 16. Alerts: Latency, Failed Auth, and Availability
 
-Các threshold sau **chỉ minh họa**, phải điều chỉnh theo SLO/baseline và traffic thực:
+The thresholds below are **illustrative only**, and must be calibrated to real SLOs/baselines and traffic:
 
-| Signal | Ngưỡng tham khảo | Hành động |
+| Signal | Reference Threshold | Action |
 | --- | --- | --- |
-| Success auth p95 | >100 ms 10 phút với đủ samples | Tách stage p95 và dependencies |
-| Success auth p99 | >250 ms 15 phút | Kiểm tail, pool/queue/Vault/Redis |
-| Unavailable ratio | >1% với đủ attempts | Dependency outage, fail closed |
-| Traffic có mà success gần 0 | Kéo dài >5 phút | Kiểm auth outage/rotation/clock |
-| Nonce reserve p95 | >3× baseline | Redis/network/capacity |
-| Secret access p95 | >3× baseline | Vault/KMS quota/cache |
-| BAD_MAC/replay spike | Vượt baseline | Attack, gateway rewrite hoặc client bug |
-| In-flight/queue saturation | Gần/beyond capacity | Backpressure, timeouts |
-| Key revoked vẫn được accept | Bất kỳ confirmed event | Security incident ngay |
+| Success auth p95 | >100 ms for 10 min with sufficient samples | Break down stage p95 and dependencies |
+| Success auth p99 | >250 ms for 15 min | Inspect tail, pools/queues/Vault/Redis |
+| Unavailable ratio | >1% with sufficient attempts | Dependency outage, fail closed |
+| Traffic present yet success near 0 | Lasts >5 min | Check auth outage/rotation/clocks |
+| Nonce reserve p95 | >3× baseline | Check Redis/network/capacity |
+| Secret access p95 | >3× baseline | Check Vault/KMS quotas/cache |
+| `BAD_MAC`/replay spike | Exceeds baseline | Attack, gateway rewrite, or client bug |
+| In-flight/queue saturation | Near/beyond capacity | Backpressure, timeouts |
+| Revoked key accepted | Any confirmed event | Immediate security incident |
 
-### 16.1. Không hy sinh bảo mật để cứu latency
+### 16.1. Never Sacrifice Security to Save Latency
 
-Không tự động tắt HMAC, bỏ Redis nonce reserve, bỏ key revocation check hoặc mở timestamp window vô hạn để làm dashboard xanh. Một verifier không xác minh được → **fail closed**, metrics ghi `unavailable`.
+Never disable HMAC, skip Redis nonce reservation, skip key revocation checks, or widen timestamp windows indefinitely to turn dashboards green. An unverified request → **fail closed**, and metrics record `unavailable`.
 
-### 16.2. Availability và latency SLO phải tách
+### 16.2. Keep Availability and Latency SLOs Separate
 
-Một service 503 toàn bộ requests trong 1 ms có latency bị reject rất nhanh, nhưng availability = 0. Nếu SLO latency chỉ tính success, cần availability/throughput alerts bổ sung và dashboard show counts.
+A service returning 503 for every request in 1 ms has ultra-low rejection latency yet availability = 0. If latency SLOs measure only successes, add availability/throughput alerts and show counts on dashboards.
 
-### 16.3. Time windows và sample thresholds
+### 16.3. Time Windows and Sample Thresholds
 
-Một p99 từ 4 requests không tương đương 4.000 requests. Dùng minimum volume, alert cooldown và đánh giá ratio + absolute rates, tránh cảnh báo sai khi low traffic.
-## 17. Các metric phụ: body size, failure reason và in-flight
+A p99 over 4 requests is not comparable to 4,000 requests. Enforce minimum volume, alert cooldowns, and evaluate both ratios and absolute rates to avoid false pages at low traffic.
 
-### 17.1. HMAC rejection counters dùng fixed enum
+## 17. Supplementary Metrics: Body Size, Failure Reasons, and In-Flight
 
-Latencies chỉ cho biết request mất bao lâu, không biết **vì sao reject**. Tách một counter:
+### 17.1. HMAC Rejection Counters Using Fixed Enums
+
+Latencies tell you how long a request took, not **why it was rejected**. Maintain a separate counter:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -953,11 +954,11 @@ public final class HmacReasonMetricsV1 {
 }
 ```
 
-**Không chuyển raw `exception.getMessage()` thành label.** Unknown credential, revoked, bad MAC có thể dùng generic public HTTP 401 để chống enumeration; internal reason counters cần bảo vệ bằng ACL, không expose cho khách hàng bên ngoài.
+**Never convert raw `exception.getMessage()` into a label.** Unknown credentials, revoked keys, and bad MACs can return a generic public HTTP 401 to prevent enumeration; internal reason counters need ACL protection and must not be exposed externally.
 
-### 17.2. Body bytes không phải duration
+### 17.2. Body Bytes Are Not Duration
 
-`DistributionSummary` phù hợp ghi size và total counts, nhưng không thêm raw body payload, signature, body digest vào label:
+`DistributionSummary` fits sizes and total counts, without adding raw body payloads, signatures, or body digests as labels:
 
 ```java
 io.micrometer.core.instrument.DistributionSummary.builder(
@@ -968,11 +969,11 @@ io.micrometer.core.instrument.DistributionSummary.builder(
     .record(rawBodyByteLength);
 ```
 
-Cần xác định recorder nên chỉ ghi **non-negative sizes**, tránh cộng một body nhiều lần khi filter bị register trùng.
+Ensure recorders only log **non-negative sizes**, and avoid recording the same body multiple times if a filter is double-registered.
 
-### 17.3. In-flight verifier gauge
+### 17.3. In-Flight Verifier Gauge
 
-Gauge có thể gắn vào một `AtomicInteger` sống lâu hơn request:
+A gauge can bind to an `AtomicInteger` outliving requests:
 
 ```java
 java.util.concurrent.atomic.AtomicInteger inFlight =
@@ -984,7 +985,7 @@ io.micrometer.core.instrument.Gauge.builder(
         java.util.concurrent.atomic.AtomicInteger::get)
     .register(registry);
 
-// Tại boundary:
+// At the boundary:
 inFlight.incrementAndGet();
 try {
     verify();
@@ -993,83 +994,83 @@ try {
 }
 ```
 
-Production nên giữ **strong reference** đến gauge-state object, tránh gauge mất nguồn quan sát vì GC. Với reactive phải increment/decrement **trong subscription/doFinally**, không ở publisher assembly. Gauge là số đang thực hiện, không phải cumulative request count.
+Production code must retain a **strong reference** to the gauge-state object so GC does not drop the observed source. In reactive stacks, increment/decrement **inside subscription/`doFinally`**, not at publisher assembly. Gauges show instantaneous in-flight count, not cumulative request counts.
 
-### 17.4. Phân loại backend unavailable
+### 17.4. Classifying Unavailable Backends
 
-Một fixed enum `dependency=key_catalog|secret_store|replay_store` giúp tách Vault/KMS và Redis. Không đưa internal hostname, port, key locator hoặc Vault token vào label, log hoặc trace.
+A fixed enum `dependency=key_catalog|secret_store|replay_store` separates Vault/KMS from Redis. Never place internal hostnames, ports, key locators, or Vault tokens into labels, logs, or traces.
 
-## 18. HMAC latency dưới key rotation
+## 18. HMAC Latency Under Key Rotation
 
-Một client có thể dùng hai versions của cùng credential trong planned rotation:
+A client may hold two versions of the same credential during planned rotation:
 
 ```text
 tenant-42/client-api
-  key A -> VERIFY_ONLY (grace chưa hết)
+  key A -> VERIFY_ONLY (grace unexpired)
   key B -> CURRENT_SIGNER
 
-HMAC A hợp lệ + key A còn verify-eligible -> authenticate
-HMAC B hợp lệ + key B còn verify-eligible -> authenticate
-HMAC A đúng toán học nhưng A REVOKED -> 401
+Valid HMAC A + verify-eligible key A -> authenticate
+Valid HMAC B + verify-eligible key B -> authenticate
+Mathematically valid HMAC A but A REVOKED -> 401
 ```
 
-**Không đo** rotation bằng cách mở rộng `auth_total` để chờ cả một job rotate key. Đo riêng:
+**Do not measure** rotation by stretching `auth_total` to wait on a background key-rotation job. Measure separately:
 
 - Key catalog lookup latency.
-- Secret cache hit/miss và load latency.
+- Secret cache hit/miss and load latency.
 - Vault/KMS key provisioning/refresh durations (background ops).
-- Revocation propagation lag giữa regions.
-- Success/rejection rates **trước, trong và sau cutover**.
-- Query timeouts/fallback logic của verifier.
+- Revocation propagation lag across regions.
+- Success/rejection rates **before, during, and after cutover**.
+- Verifier query timeouts/fallback logic.
 
-### 18.1. Tránh tags `keyId` trong latency histogram
+### 18.1. Avoid `keyId` Tags in Latency Histograms
 
-Khi client liên tục rotate, mỗi key ID thành label mới sẽ làm tăng time series. Để kiểm điều gì đang chậm, dùng fixed `key_phase=current|verify_only|unknown` **chỉ nếu privacy/cardinality policy cho phép và lấy từ trusted catalog**, hoặc sử dụng restricted audit/tracing.
+As clients rotate keys continuously, every key ID as a label grows time series endlessly. To inspect what is slowing down, use fixed `key_phase=current|verify_only|unknown` **only if privacy/cardinality policies allow and sourced from the trusted catalog**, or rely on restricted audits/tracing.
 
-### 18.2. Một key cũ bị revoke vẫn có thể tính MAC nhanh
+### 18.2. A Revoked Old Key Can Still Compute a Fast MAC
 
-HMAC tính ra tag đúng nhưng key A bị revoke là **authentication reject**, không phải success. `mac_verify` latency thấp **không làm revocation thành công**. Một incident khi key revoked vẫn được accept đòi kiểm state consistency, không chỉ tune performance.
+A valid MAC with a revoked key A is an **authentication rejection**, never a success. Low `mac_verify` latency **does not make revocation healthy**. An incident where a revoked key is still accepted requires state-consistency debugging, not performance tuning.
 
-### 18.3. Cache warmup làm thay đổi latency distribution
+### 18.3. Cache Warmup Shifts Latency Distributions
 
-Trong rollout, cold caches khiến `secret_access` tăng, rồi giảm khi cache warm. Dashboard nên hiển thị deployment/restart annotations và baseline trước/sau, không kết luận thuật toán HMAC thay đổi chỉ vì p99 giảm sau vài phút.
+During rollouts, cold caches raise `secret_access`, which then drops once warm. Dashboards should mark deployment/restart annotations and pre/post baselines instead of concluding the HMAC algorithm changed just because p99 dropped after a few minutes.
 
-### 18.4. Key rotation có thể thay principal không?
+### 18.4. Does Key Rotation Change the Principal?
 
-Nếu A và B cùng client principal, `Authentication` business principal ổn định; retry dùng key B, timestamp/nonce/signature mới nhưng giữ business `Idempotency-Key`. Đừng dựa trên key ID để scope business idempotency ledger hoặc nonce replay keys theo mặc định khi policy nonce single-use per-principal.
+If A and B belong to the same client principal, the `Authentication` business principal stays stable; retries use key B with a new timestamp/nonce/signature while preserving the business `Idempotency-Key`. Do not scope business idempotency ledgers or nonce replay keys by key ID by default when policy demands single-use nonces per principal.
 
-## 19. Replay store là nguồn latency và security correctness
+## 19. Replay Store as Both Latency Source and Security Correctness Gate
 
-Anti-replay đòi **atomic insert-if-absent** (ví dụ Redis `SET key value NX EX ...`) trên tất cả verifier nodes. Đo công đoạn `nonce_reserve` từ lúc gửi tới lúc có kết quả:
+Anti-replay requires **atomic insert-if-absent** (e.g., Redis `SET key value NX EX ...`) across all verifier nodes. Time `nonce_reserve` from dispatch until result:
 
-| Store result | Nghĩa | HMAC authentication | Monitoring |
+| Store Result | Meaning | HMAC Authentication | Monitoring |
 | --- | --- | --- | --- |
-| `true` | Nonce chưa dùng, reserve thành công | Có thể tiếp tục xác thực | Stage latency + success |
+| `true` | Nonce unused, reserved successfully | May proceed with auth | Stage latency + success |
 | `false` | Duplicate/replay | Reject 401 | Stage latency + replay counter |
-| Timeout/error | Không chắc nonce đã được ghi chưa | Fail closed 503 | Stage latency + unavailable |
-| Local fallback allow | Không chứng minh uniqueness đa node | **Không được triển khai** | Không coi success |
+| Timeout/error | Uncertain whether nonce was written | Fail closed 503 | Stage latency + unavailable |
+| Local fallback allow | Does not prove multi-node uniqueness | **Must never be implemented** | Never treat as success |
 
-### 19.1. Vì sao timeout vẫn phải có timer sample?
+### 19.1. Why Timeouts Still Need Timer Samples
 
-Nếu `nonce_reserve` chạy 2 giây rồi timeout, đó là một sample tail quan trọng. Nếu chỉ ghi duration ở successful `reserveOnce`, dashboard bỏ lỡ tình huống nghiêm trọng nhất.
+If `nonce_reserve` hangs for 2 seconds and times out, that is a critical tail sample. Recording durations only on successful `reserveOnce` calls blinds dashboards to the worst outages.
 
-### 19.2. Nonce TTL không phải latency
+### 19.2. Nonce TTL Is Not Latency
 
-TTL được xác định từ timestamp freshness window + margin theo contract, không từ `auth_total p99`. Một nonce có thể cần giữ hàng trăm giây dù HMAC authentication chỉ mất vài chục ms.
+TTL comes from the contracted timestamp freshness window + margin, not from `auth_total` p99. A nonce may need retention for hundreds of seconds even though HMAC authentication takes tens of milliseconds.
 
-### 19.3. Replay spike và retry storm
+### 19.3. Replay Spikes and Retry Storms
 
-Client retry **nguyên signed request** do timeout → nonce cũ → nhiều 401 replay. Client đúng phải tạo **timestamp/nonce/signature mới** khi retry; giữ `Idempotency-Key` cho cùng business intent.
+Clients retrying **exact signed requests** after timeouts reuse old nonces → waves of 401 replays. Proper clients must generate **fresh timestamps/nonces/signatures** on retries while keeping `Idempotency-Key` for the same business intent.
 
-Nếu retry storm làm Redis chậm, dashboard có thể thấy `nonce_reserve p99` tăng đồng thời `replay rejection rate` tăng. Đừng vô hiệu hóa nonce store để khắc phục latency.
+If a retry storm slows Redis, dashboards show `nonce_reserve` p99 rising alongside `replay rejection rate`. Never disable the nonce store to alleviate latency.
 
-### 19.4. Tránh tag theo nonce
+### 19.4. Avoid Tagging by Nonce
 
-Nonce thường khác mỗi request. Một metric label theo nonce có thể làm cardinality gần bằng số requests, phá monitoring backend và tiết lộ authentication attempts.
+Nonces typically differ on every request. A metric label on nonces creates cardinality near total request volume, crashing monitoring backends and leaking authentication attempts.
 
-## 20. Timestamp validation và nhận diện clock-skew incident
+## 20. Timestamp Validation and Spotting Clock-Skew Incidents
 
-Timestamp signed bảo vệ chống replay, nhưng `timestamp_age_seconds` và `auth_duration_seconds` có ý nghĩa hoàn toàn khác:
+Signed timestamps guard against replay, yet `timestamp_age_seconds` and `auth_duration_seconds` mean completely different things:
 
 ```text
 Server current Unix epoch: T
@@ -1078,23 +1079,23 @@ Elapsed MAC verification: 0.08 milliseconds
 Elapsed full authentication: 42 milliseconds
 ```
 
-Một request gần hết freshness window có thể được chấp nhận nếu trong policy. Nếu client clock lệch và quá cửa sổ, rejection rate tăng nhưng `mac_verify` vẫn nhanh.
+A request nearing the end of the freshness window passes if within policy. If a client's clock drifts outside the window, rejection rates climb while `mac_verify` stays fast.
 
-### 20.1. Signed timestamp là attacker-controlled trước MAC
+### 20.1. Signed Timestamps Are Attacker-Controlled Before MAC
 
-Không ghi client raw `X-Timestamp` vào labels; parser phải kiểm canonical numeric form và giới hạn range/overflow. Chỉ sau MAC mới diễn giải signed timestamp như authenticated data; trước đó có thể dùng nó làm **untrusted format hint** nhưng không gán authenticated identity.
+Never put raw client `X-Timestamp` into labels; parsers must check canonical numeric format and range/overflow bounds. Only after MAC passes should signed timestamps be interpreted as authenticated data; prior to MAC, they serve at most as **untrusted format hints** without attributing identity.
 
-### 20.2. Metric clock skew nên có bounds
+### 20.2. Clock Skew Metrics Need Bounds
 
-Có thể đo **absolute skew** (non-negative) ở các bucket hữu hạn, thêm direction fixed label `future|past|on_time` nếu cần. Tránh việc một malformed value như `999999999999999999999` làm overflow hoặc ghi giá trị âm không hợp lệ vào summary.
+You can measure **absolute skew** (non-negative) in finite buckets, adding a fixed `future|past|on_time` direction label if needed. Prevent malformed values like `999999999999999999999` from overflowing or writing invalid negative values to summaries.
 
-### 20.3. Multi-region server clock
+### 20.3. Multi-Region Server Clocks
 
-Khi node region A và B lệch đồng hồ, cùng request có thể accepted/rejected khác nhau. Theo dõi server clock sync service metrics và freshness rejections theo region, không tăng timestamp window vô hạn để “sửa p99”.
+When nodes in regions A and B drift apart, the same request can be accepted in one and rejected in another. Monitor server time-sync metrics and freshness rejections per region; never widen timestamp windows endlessly to "fix p99."
 
-## 21. Gateway/proxy: HMAC latency ở đâu và signed target là gì?
+## 21. Gateways/Proxies: Where Is HMAC Latency and What Is the Signed Target?
 
-Reverse proxy có thể rewrite:
+Reverse proxies can rewrite:
 
 ```text
 Client signed:
@@ -1104,41 +1105,41 @@ Gateway forwards:
   POST /internal/payments?merchantId=m-42
 ```
 
-Nếu canonical contract ký **public raw path** nhưng verifier đọc **rewritten internal path**, tag mismatch. Backend có thể trả 401 rất nhanh và `auth_total` trông “tốt” dù toàn bộ traffic hỏng.
+If the canonical contract signs the **public raw path** while the verifier reads the **rewritten internal path**, tags mismatch. The backend returns 401 rapidly and `auth_total` looks "healthy" even while all traffic fails.
 
-### 21.1. Cần tách metric gateway và backend
+### 21.1. Separate Gateway and Backend Metrics
 
-| Component | Đo | Cần kiểm |
+| Component | Measures | What to Check |
 | --- | --- | --- |
-| CDN/WAF | TLS, body read, rate limits, 413/429 | Headers/URI/body transformation |
-| API Gateway | Routing/rewrite, upstream RTT | Raw canonical target / signed headers |
-| Backend HMAC filter | Verify/auth_total stages | HMAC policy/secret/nonce |
-| Authorization | Rights/resource ownership | 403/404 sau auth |
-| Business | DB, payment, idempotency | Latency sau auth |
+| CDN/WAF | TLS, body read, rate limits, 413/429 | Header/URI/body mutations |
+| API Gateway | Routing/rewrites, upstream RTT | Raw canonical target / signed headers |
+| Backend HMAC filter | Verify/`auth_total` stages | HMAC policy/secret/nonce |
+| Authorization | Permissions/resource ownership | Post-auth 403/404 |
+| Business | DB, payments, idempotency | Post-auth latency |
 
-### 21.2. Không dùng untrusted gateway metadata làm metric label
+### 21.2. Do Not Use Untrusted Gateway Metadata as Metric Labels
 
-`X-Forwarded-For`, `X-Original-URI` hoặc `X-Authenticated-Principal` do client Internet khai không tự đáng tin. Gateway phải strip inbound assertion headers và bảo vệ internal metadata. Trong metrics chỉ dùng server-owned route class/region, không raw forwarded headers.
+Internet-client-claimed `X-Forwarded-For`, `X-Original-URI`, or `X-Authenticated-Principal` are not inherently trustworthy. Gateways must strip inbound assertion headers and protect internal metadata. Metrics should use only server-owned route classes/regions, never raw forwarded headers.
 
-### 21.3. Double verification làm giả replay incident
+### 21.3. Double Verification Creates Fake Replay Incidents
 
-Nếu gateway đã verify HMAC **và reserve nonce**, backend không được reserve cùng nonce lần thứ hai như thể đó là một attempt mới. Lần thứ hai sẽ bị xem là replay, làm 401 và khiến `nonce_reserve p95` có thể tăng. Chọn **một trust boundary** hoặc dùng protected internal assertion sau gateway verify.
+If a gateway already verified HMAC **and reserved the nonce**, the backend must not reserve the same nonce a second time as if it were a fresh attempt. The second check flags a replay, returns 401, and inflates `nonce_reserve` p95. Choose **one trust boundary** or pass a protected internal assertion after gateway verification.
 
-### 21.4. HTTP/1.1 và HTTP/2
+### 21.4. HTTP/1.1 and HTTP/2
 
-Header name case-insensitivity, duplicate signed headers, chunking, content encoding và query percent-encoding có thể ảnh hưởng canonical bytes. Negative tests cần gửi qua ingress thực; chỉ test trực tiếp WebFilter không thể phát hiện mọi transformation phía trước.
+Header case-insensitivity, duplicate signed headers, chunking, content encoding, and query percent-encoding all affect canonical bytes. Negative tests must traverse real ingress; testing the `WebFilter` directly misses upstream transformations.
 
-## 22. Một synthetic golden fixture để tách crypto correctness khỏi latency
+## 22. A Synthetic Golden Fixture Separating Crypto Correctness from Latency
 
-**Không dùng production key để benchmark hoặc viết test outputs.** Với một **test-only HMAC-SHA-256 V1 profile**, có thể cung cấp raw key và canonical bytes cố định để kiểm đúng MAC sau đó mới đo performance.
+**Never use production keys for benchmarks or test outputs.** With a **test-only HMAC-SHA-256 V1 profile**, you can fix a raw key and canonical bytes to verify MAC correctness before measuring performance.
 
-Fixture giả định:
+Assumed fixture:
 
 - Method: `POST`.
 - Path: `/v1/payments`.
 - Query: `merchantId=m-42`.
 - Signed headers: Content-Type, client ID, key ID, timestamp, nonce.
-- Body raw bytes: UTF-8 JSON **không có LF cuối**.
+- Raw body bytes: UTF-8 JSON **with no trailing LF**.
 - Full HMAC-SHA-256 32 bytes, Base64 Basic padded 44 ASCII chars.
 
 Body **56 UTF-8 bytes**:
@@ -1147,19 +1148,19 @@ Body **56 UTF-8 bytes**:
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-SHA-256 raw body:
+SHA-256 of raw body:
 
 ```text
 eaeb86c57439a64c80d023bc882535c45ebfcabb7617add8d2a628637faab41a
 ```
 
-Test key **32 raw bytes**, dưới dạng hex:
+Test key **32 raw bytes**, in hex:
 
 ```text
 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 ```
 
-Canonical **10 dòng, LF giữa dòng, không LF cuối, 236 UTF-8 bytes**:
+Canonical **10 lines, LF between lines, no trailing LF, 236 UTF-8 bytes**:
 
 ```text
 HMAC-LATENCY-V1
@@ -1184,29 +1185,29 @@ Base64 Basic padded:
 YbtU2+hWhAaa0YnZ1YnnVQ+DsWQdTk0QP4b88Uv9XoM=
 ```
 
-Nếu chỉ sửa `amountMinor: 250000 → 250001`, body hash sẽ là:
+Changing only `amountMinor: 250000 → 250001` changes the body hash to:
 
 ```text
 db14082abf9cce1c093d31baca5cb661e24b54afe5650eb13f5bef67bb217d28
 ```
 
-Với canonical mới, expected tag:
+With the updated canonical input, the expected tag is:
 
 ```text
 QGykiLsO7gLNyocC2J6SJ3tIeEtAG9d5rwip7WhELjY=
 ```
 
-Các giá trị được **tính độc lập bằng SHA-256 và HMAC-SHA-256 trên raw bytes**. Trong production, **không** dùng test secret, timestamp hoặc nonce cố định.
+These values were **independently computed using SHA-256 and HMAC-SHA-256 over raw bytes**. In production, **never** use fixed test secrets, timestamps, or nonces.
 
-### 22.1. Golden fixture không phải benchmark
+### 22.1. Golden Fixtures Are Not Benchmarks
 
-Golden vector kiểm **correctness**; thời gian chạy trên một developer laptop, CI runner hoặc emulated clock không phải latency p99 production. Không ghi thời gian một lần chạy `Mac.doFinal` rồi khẳng định SLO.
+Golden vectors verify **correctness**; runtimes on a developer laptop, CI runner, or emulated clock are not production p99 latency. Never time a single `Mac.doFinal` call and claim an SLO.
 
-### 22.2. Vì sao dùng fixture trong bài Monitoring?
+### 22.2. Why Include a Fixture in a Monitoring Lesson?
 
-Nếu tối ưu canonicalization/cache khiến `mac_verify p95` giảm nhưng full tag sai, đó là **security regression**. Performance testing phải chạy **sau khi** correctness/golden tests đã pass.
+If optimizing canonicalization/caching lowers `mac_verify` p95 while corrupting full tags, that is a **security regression**. Performance testing must run **after** correctness/golden tests pass.
 
-## 23. JUnit 5: golden HMAC fixture, không phụ thuộc production secrets
+## 23. JUnit 5: Golden HMAC Fixture Independent of Production Secrets
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1285,11 +1286,11 @@ class HmacLatencyGoldenV1Test {
 }
 ```
 
-Đây là kiểm tra chữ ký đúng, không đo `Timer`. Để kiểm monitoring, cần thêm `MockClock` và integration tests ở mục kế.
+This tests signature correctness, not `Timer`s. To verify monitoring, add `MockClock` and integration tests in the next sections.
 
-## 24. JUnit 5 + Micrometer `MockClock`: test duration không phải sleep thật
+## 24. JUnit 5 + Micrometer `MockClock`: Testing Durations Without Real Sleeps
 
-Thay vì gọi `Thread.sleep(100)` rồi assert timing, dùng clock giả của Micrometer để kiểm việc ghi đúng timer/count/units một cách deterministic:
+Instead of calling `Thread.sleep(100)` and asserting timing, use Micrometer's mock clock to deterministically verify timers, counts, and units:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1372,21 +1373,21 @@ class HmacLatencyMetricsV1Test {
 }
 ```
 
-**Ý nghĩa:** timer stage 8 ms và total 25 ms có scope khác nhau. Test không nói rằng production Redis luôn tốn 8 ms hoặc SLO chắc chắn đạt.
+**Significance:** the 8 ms stage timer and 25 ms total timer have distinct scopes. The test does not claim production Redis always takes 8 ms or that SLOs are guaranteed.
 
-### 24.1. Vì sao `MockClock` quan trọng?
+### 24.1. Why `MockClock` Matters
 
-Trong unit test, `Thread.sleep` phụ thuộc scheduler/CI load; assertions kiểu `latency == 100ms` dễ flake. `MockClock` kiểm logic instrumentation, còn performance thật cần benchmark/load tests.
+In unit tests, `Thread.sleep` depends on OS schedulers/CI load; assertions like `latency == 100ms` flake easily. `MockClock` tests instrumentation logic, whereas real performance needs benchmarks and load tests.
 
-### 24.2. Hạn chế của `SimpleMeterRegistry`
+### 24.2. Limitations of `SimpleMeterRegistry`
 
-`SimpleMeterRegistry` tiện kiểm counts và recorded durations, nhưng không chứng minh Prometheus buckets đã được exporter phát theo tên/units dự kiến. Cần **Prometheus registry integration test** hoặc kiểm HTTP metrics endpoint tương ứng.
+`SimpleMeterRegistry` easily verifies counts and recorded durations, yet does not prove Prometheus buckets are exported with expected names/units. Run a **Prometheus registry integration test** or inspect the corresponding HTTP metrics endpoint.
 
-## 25. Không lộ secret qua tags, meter names, traces và exemplars
+## 25. Never Leak Secrets via Tags, Meter Names, Traces, or Exemplars
 
-Một metric không được chứa raw secret ngay cả khi dashboard “chỉ nội bộ”.
+A metric must never contain raw secrets even on "internal-only" dashboards.
 
-### 25.1. Test canary để phát hiện high-risk labels
+### 25.1. Canary Test to Detect High-Risk Labels
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1429,11 +1430,11 @@ class HmacMetricLeakV1Test {
 }
 ```
 
-**Giới hạn:** test giúp bảo vệ schema của helper; sentinel phải được inject vào **HTTP request, exception cause, secret store adapter** trong integration tests nữa. Nếu instrumentation khác ghi raw signed headers, test riêng helper không phát hiện.
+**Limitation:** this test protects the helper's schema; sentinels must also be injected into **HTTP requests, exception causes, and secret store adapters** in integration tests. If other instrumentation logs raw signed headers, testing the helper alone will not catch it.
 
-### 25.2. Tracing/exemplars nên dùng thông tin nào?
+### 25.2. Which Details Should Tracing/Exemplars Include?
 
-Một trace có thể gắn `traceId`/`spanId` để drill down sampled request, nhưng **không** gắn:
+A trace can carry `traceId`/`spanId` to drill down sampled requests, yet must **never** include:
 
 ```text
 hmac.secret.raw
@@ -1446,14 +1447,15 @@ http.request.body
 vault.secret_path
 ```
 
-Ngay cả `X-Client-Id` hoặc `X-Key-Id` có thể là metadata nhạy cảm và không nên được thu thập tự động. Traces cần **sampling, redaction, ACL và retention**.
+Even `X-Client-Id` or `X-Key-Id` can be sensitive metadata and should not be captured automatically. Traces need **sampling, redaction, ACLs, and retention**.
 
-### 25.3. Không dùng client timestamp làm trace duration
+### 25.3. Do Not Use Client Timestamps as Trace Durations
 
-`http.request.header.x-timestamp` là signed request metadata, không phải monotonic clock. Trace spans phải dùng server-side start/end measurements; nếu hai services lệch wall clocks, cần xem span causal chain và đồng bộ clock.
-## 26. Test reactive `Mono.defer`, cancellation và outcome với StepVerifier
+`http.request.header.x-timestamp` is signed request metadata, not a monotonic clock. Trace spans must use server-side start/end measurements; if two services have skewed wall clocks, inspect causal span chains and synchronize clocks.
 
-Với WebFlux, lỗi phổ biến là **start timer khi tạo publisher**, không phải khi subscribe. Một unit test nên kiểm publisher chưa chạy trước subscription, sau đó đúng một `Timer.Sample` được stop.
+## 26. Testing Reactive `Mono.defer`, Cancellation, and Outcomes with `StepVerifier`
+
+In WebFlux, a common bug is **starting the timer when creating the publisher**, rather than on subscription. Unit tests should verify the publisher has not executed before subscription, and that exactly one `Timer.Sample` stops afterward.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1486,7 +1488,7 @@ class ReactiveHmacTimingV1Test {
                 return Mono.just("verified");
             }));
 
-        // Assembly chưa kích hoạt source.
+        // Assembly has not triggered the source.
         assertEquals(0, subscriptions.get());
 
         StepVerifier.create(authPublisher)
@@ -1547,34 +1549,34 @@ class ReactiveHmacTimingV1Test {
 }
 ```
 
-**Giới hạn:** `SimpleMeterRegistry` kiểm counts/durations, không xác nhận WebFlux HTTP security chain hoặc Prometheus exporter. Với async schedulers thật, callback `doFinally` có thể chạy sát thời điểm verifier hoàn tất; test cần đồng bộ đúng tín hiệu thay vì dựa vào `Thread.sleep`.
+**Limitation:** `SimpleMeterRegistry` tests counts/durations, not the WebFlux HTTP security chain or Prometheus exporter. With real async schedulers, `doFinally` callbacks may execute right around verifier completion; tests should synchronize on signals properly rather than relying on `Thread.sleep`.
 
-### 26.1. Test về `@WithMockUser`
+### 26.1. Notes on `@WithMockUser`
 
-`@WithMockUser` có thể hỗ trợ authorization tests, nhưng **không** chứng minh HMAC MAC/freshness/nonce checks hoạt động hoặc được đo đúng. Tách:
-- HMAC integration tests gửi request ký thật với test-only secret và deterministic clock.
-- Authorization tests cấp trusted principal qua test security context để kiểm quyền.
-- Metrics tests đo number of attempts/outcomes/stages độc lập.
+`@WithMockUser` helps authorization tests, yet **never** proves HMAC MAC/freshness/nonce checks run or are metered properly. Separate:
+- HMAC integration tests sending genuinely signed requests with test-only secrets and deterministic clocks.
+- Authorization tests injecting trusted principals via test security contexts to check permissions.
+- Metric tests verifying attempt/outcome/stage counts independently.
 
-### 26.2. Test lỗi upstream sau khi body đã đọc một phần
+### 26.2. Testing Upstream Errors After Partial Body Reads
 
-Cho `Flux<DataBuffer>` phát vài chunks rồi ném `RuntimeException` hoặc cancel. Kiểm `body_read` có duration, pooled buffers được release, **không phát authenticated principal** và không có business side effects.
+Make `Flux<DataBuffer>` emit several chunks and then throw `RuntimeException` or cancel. Verify `body_read` records duration, pooled buffers are released, **no authenticated principal is emitted**, and zero business side effects occur.
 
-## 27. Test Spring Security filter order và phạm vi Timer
+## 27. Testing Spring Security Filter Order and Timer Boundaries
 
-Có thể test filter trực tiếp với `MockHttpServletRequest`/`MockHttpServletResponse` để chứng minh:
+You can test the filter directly with `MockHttpServletRequest`/`MockHttpServletResponse` to prove:
 
-1. Verifier chạy đúng một lần.
-2. Sau verify thành công, `SecurityContextHolder.getContext().getAuthentication()` có principal trong downstream chain.
-3. Timer `auth_total` dừng **trước** khi downstream bắt đầu.
-4. Khi verifier reject, downstream không được gọi và outcome = `rejected`.
-5. Khi verifier unavailable, downstream không được gọi, HTTP 503 và outcome = `unavailable`.
-6. Downstream ném `AccessDeniedException`/`ServletException` **không** tạo thêm HMAC timer sample.
-7. `SecurityContextHolder` không rò giữa hai requests trên cùng thread.
+1. The verifier runs exactly once.
+2. After successful verification, `SecurityContextHolder.getContext().getAuthentication()` holds the principal in the downstream chain.
+3. The `auth_total` timer stops **before** downstream starts.
+4. When the verifier rejects, downstream is not called and `outcome = rejected`.
+5. When the verifier is unavailable, downstream is not called, HTTP 503 is returned, and `outcome = unavailable`.
+6. Downstream throwing `AccessDeniedException`/`ServletException` **does not** emit another HMAC timer sample.
+7. `SecurityContextHolder` never leaks across two requests on the same thread.
 
-### 27.1. Test verifier success và downstream delay
+### 27.1. Testing Verifier Success and Downstream Delay
 
-Pseudo-test ý tưởng:
+Conceptual pseudo-test:
 
 ```text
 MockClock = 0 ms
@@ -1587,24 +1589,24 @@ Filter completes
 Expected:
   hmac.auth.duration success count = 1
   hmac.auth.duration totalTime = 20 ms
-  http end-to-end duration ~320 ms (nếu HTTP metric được cấu hình)
+  http end-to-end duration ~320 ms (if HTTP metrics configured)
 ```
 
-Đây là test hữu ích vì nó chứng minh **không lẫn authentication với controller latency**.
+This test is valuable because it proves **authentication latency is unmixed with controller latency**.
 
-### 27.2. Test failed auth và zero side effects
+### 27.2. Testing Failed Auth and Zero Side Effects
 
 ```text
 Fake verifier throws Rejected after 11 ms
-EntryPoint returns 401 generic
+EntryPoint returns generic 401
 Controller must NOT run
 Metric: outcome=rejected, 11 ms, count=1
 SecurityContext authentication = null
 ```
 
-Không nên assert 401 chỉ dựa trên `response.getStatus()` mà bỏ qua việc chain đã được gọi hay chưa.
+Never assert 401 solely via `response.getStatus()` without verifying whether the chain was invoked.
 
-### 27.3. Test secret-manager timeout
+### 27.3. Testing Secret-Manager Timeout
 
 ```text
 Fake verifier waits/advances 2s, throws Unavailable
@@ -1614,132 +1616,132 @@ Stage: secret_access ~2s
 No fallback key/no business side effect
 ```
 
-Không biến outage thành `rejected BAD_MAC`, vì incident cần đúng phân loại và response.
+Never turn outages into `rejected BAD_MAC`, because incident response requires accurate classification and responses.
 
-### 27.4. Test actual Spring Security filter chain
+### 27.4. Testing the Actual Spring Security Filter Chain
 
-Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` hoặc `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())` để kiểm:
-- HMAC filter được đăng ký đúng một lần.
-- `ExceptionTranslationFilter` xử lý 403 downstream.
-- Không thể truy cập API bằng session/cookie cũ khi thiếu HMAC của request hiện tại.
-- Các routes HMAC mới không bị bỏ sót bởi security matcher.
-- HTTP metrics không tự ghi raw header/signature/key ID làm tags.
+Use `@SpringBootTest` + `@AutoConfigureMockMvc` or `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())` to verify:
+- The HMAC filter is registered exactly once.
+- `ExceptionTranslationFilter` handles downstream 403s.
+- APIs cannot be accessed using old sessions/cookies when the current request lacks HMAC.
+- New HMAC routes are not missed by security matchers.
+- HTTP metrics do not automatically record raw headers/signatures/key IDs as tags.
 
-## 28. Đo performance thực: benchmark MAC và load test toàn pipeline
+## 28. Real Performance Measurement: MAC Benchmarks and Full-Pipeline Load Tests
 
-### 28.1. Unit test duration không phải performance benchmark
+### 28.1. Unit Test Durations Are Not Performance Benchmarks
 
-`MockClock` có thể kiểm `count=1` và `duration=45ms` một cách deterministic, nhưng duration 45ms là **giả lập**. Nó không cho biết JCA `Mac` thật tiêu tốn bao lâu trên CPU production.
+`MockClock` deterministically checks `count=1` and `duration=45ms`, yet 45 ms is **simulated**. It says nothing about how long real JCA `Mac` takes on production CPUs.
 
-### 28.2. Microbenchmark crypto
+### 28.2. Crypto Microbenchmarks
 
-Nếu thật sự cần xác định chi phí HMAC SHA-256:
-- Dùng **JMH** hoặc benchmark harness tương đương để có warmup/fork/measurement rõ.
-- Dùng test-only key và body fixtures, các kích thước payload điển hình.
-- Đảm bảo JIT không loại bỏ phép tính; consume result.
-- Đo `Mac.getInstance/init` tách biệt với `doFinal` nếu implementation tái dùng per-thread instances có kiểm soát.
-- Không tái sử dụng chung một mutable `Mac` instance giữa threads; `Mac` không bảo đảm thread-safe.
-- Không log raw HMAC output/key trong benchmark results.
-- Không đưa p99 microbenchmark vào API SLO trực tiếp.
+If you genuinely need to measure HMAC-SHA-256 cost:
+- Use **JMH** or an equivalent benchmark harness for proper warmup/forking/measurement.
+- Use test-only keys and body fixtures across representative payload sizes.
+- Prevent JIT dead-code elimination; consume results.
+- Measure `Mac.getInstance/init` separately from `doFinal` if the implementation reuses controlled per-thread instances.
+- Never share a mutable `Mac` instance across threads; `Mac` is not thread-safe.
+- Never log raw HMAC outputs/keys in benchmark results.
+- Never plug microbenchmark p99 directly into API SLOs.
 
-Đây là **hướng dẫn**, không phải tuyên bố đã chạy JMH. STEP 4 chỉ soạn tài liệu.
+This is **guidance**, not a claim of running JMH.
 
-### 28.3. Load test toàn security pipeline
+### 28.3. Full Security Pipeline Load Testing
 
-Chạy signed requests hợp lệ ở nhiều concurrency levels qua đúng gateway, verifier, KMS/cache và Redis replay backend. Đo:
+Run validly signed requests across multiple concurrency levels through the real gateway, verifier, KMS/cache, and Redis replay backend. Measure:
 - p50/p95/p99 `auth_total`.
-- Throughput, reject/unavailable counts và stages.
-- Heap/direct-memory, event-loop blocked time, GC, connection pools.
-- Tài nguyên KMS/Vault quotas, Redis latency.
-- New nonce/timestamp cho mỗi attempt (không vô tình tạo replay storm của load generator).
-- Business idempotency cho retries (không charge thật hoặc có sandbox ledger).
-- Độ trễ khi cache cold, key rotation và multi-region.
+- Throughput, reject/unavailable counts, and stages.
+- Heap/direct memory, blocked event-loop time, GC, connection pools.
+- KMS/Vault quotas and Redis latency.
+- Fresh nonce/timestamp per attempt (do not accidentally create a replay storm from the load generator).
+- Business idempotency on retries (no real charges, or use a sandbox ledger).
+- Latency under cold caches, key rotation, and multi-region traffic.
 
-**Không** dùng production shared secrets trong benchmark fixtures hoặc công bố authentication proof thật qua logs.
+**Never** put production shared secrets in benchmark fixtures or publish real authentication proofs in logs.
 
-### 28.4. Đo overhead của instrumentation
+### 28.4. Measuring Instrumentation Overhead
 
-So load test bật/tắt histogram với cùng workload để biết overhead. Giảm bucket counts/labels hợp lý nếu chi phí lớn; **không tắt xác thực** để đạt latency goal. Nếu cần sampling cho tracing, histograms aggregate nên vẫn ghi đủ observations theo khả năng registry.
+Compare load tests with histograms enabled vs. disabled under the same workload to measure overhead. Reduce bucket counts/labels sensibly if cost is high; **never disable authentication** to meet latency goals. When tracing requires sampling, aggregate histograms should still record full observations within registry capacity.
 
-## 29. Ma trận kiểm thử Monitoring HMAC
+## 29. HMAC Monitoring Test Matrix
 
-### 29.1. Unit tests cho metric contract
+### 29.1. Unit Tests for the Metric Contract
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| U01 | Một auth thành công | Một `auth_total success` sample |
-| U02 | Auth BAD_MAC reject | Một `rejected` sample, không success |
+| U01 | One successful auth | One `auth_total success` sample |
+| U02 | Auth `BAD_MAC` reject | One `rejected` sample, zero success |
 | U03 | Unknown credential reject | Generic auth rejection, fixed reason |
-| U04 | Key revoked | Reject dù MAC đúng |
-| U05 | Timestamp stale | Reject và timestamp reason counter |
-| U06 | Nonce replay | Reject và replay reason counter |
-| U07 | Redis reserve timeout | `unavailable`, không success |
-| U08 | Vault timeout | `unavailable`, không success |
-| U09 | Verifier unexpected exception | `error`, không authenticated |
-| U10 | Verifier trả null trong Servlet | Error/fail closed, timer stop |
-| U11 | `Mono.empty()` từ reactive verifier | Reject/fail closed |
-| U12 | Reactor subscriber cancel | `cancelled` sample, không success |
-| U13 | Mono assembly không subscribe | Không có latency sample |
-| U14 | Mono subscribe một lần | Một sample |
-| U15 | Downstream controller chậm 300 ms | Không cộng 300 ms vào auth_total |
-| U16 | MAC stage 1 ms, Vault 50 ms | Stage metrics phân biệt |
-| U17 | Body read 200 ms, MAC 0.1 ms | Auth_total gồm body nếu contract yêu cầu |
-| U18 | Body quá MAX | 413/no auth, metric theo policy |
-| U19 | Exact body limit | Đọc/verify hoặc reject policy đúng |
-| U20 | Request chứa signed body tampered | Bad MAC, no business |
-| U21 | Golden original fixture | Full tag khớp |
-| U22 | Golden changed amount | Tag mới khác |
-| U23 | `MockClock` tiến 45 ms | Total timer 45 ms |
-| U24 | `MockClock` stage 8 ms, total 25 ms | Hai timers độc lập |
-| U25 | Timer sample bị double stop | Test phát hiện count>1 |
-| U26 | Timer unit ms vs ns | Tránh sai 1e6 |
-| U27 | Metric labels chứa raw key/signature | Test phải fail |
-| U28 | Meter route unknown | Gắn fixed `other` |
-| U29 | `X-Client-Id` random flood | Không tạo labels mới |
-| U30 | Exception.getMessage() chứa Vault URL | Không gắn vào label |
-| U31 | Auth success, authz denied 403 | Auth outcome vẫn success |
-| U32 | Http business 500 sau auth pass | Không ghi auth error lần hai |
-| U33 | Sample count = 0 | Không coi percentile/ratio là đạt SLO |
-| U34 | Registry instrumentation throw | Không đổi authentication decision |
-| U35 | `inflight` sau exception | Gauge trở về mức cũ |
-| U36 | `DataBuffer` cancellation | Release đúng, metric cancelled |
+| U04 | Revoked key | Reject even with valid MAC |
+| U05 | Stale timestamp | Reject and timestamp reason counter |
+| U06 | Nonce replay | Reject and replay reason counter |
+| U07 | Redis reserve timeout | `unavailable`, zero success |
+| U08 | Vault timeout | `unavailable`, zero success |
+| U09 | Verifier unexpected exception | `error`, unauthenticated |
+| U10 | Verifier returns null in Servlet | Error/fail closed, timer stopped |
+| U11 | `Mono.empty()` from reactive verifier | Reject/fail closed |
+| U12 | Reactor subscriber cancel | `cancelled` sample, zero success |
+| U13 | Mono assembled without subscribe | Zero latency samples |
+| U14 | Mono subscribed once | One sample |
+| U15 | Downstream controller takes 300 ms | 300 ms excluded from `auth_total` |
+| U16 | MAC stage 1 ms, Vault 50 ms | Stage metrics distinguish both |
+| U17 | Body read 200 ms, MAC 0.1 ms | `auth_total` includes body if contract requires |
+| U18 | Body exceeds MAX | 413/no auth, metric per policy |
+| U19 | Exact body limit | Read/verify or reject per policy |
+| U20 | Request with tampered signed body | Bad MAC, no business execution |
+| U21 | Golden original fixture | Full tag matches |
+| U22 | Golden changed amount | New tag differs |
+| U23 | `MockClock` advances 45 ms | Total timer 45 ms |
+| U24 | `MockClock` stage 8 ms, total 25 ms | Two independent timers |
+| U25 | Timer sample double-stopped | Test catches count > 1 |
+| U26 | Timer units ms vs. ns | Avoid 1e6 factor mistakes |
+| U27 | Metric labels contain raw key/signature | Test must fail |
+| U28 | Unknown meter route | Assigned fixed `other` |
+| U29 | Random `X-Client-Id` flood | No new labels created |
+| U30 | `Exception.getMessage()` holds Vault URL | Never attached to labels |
+| U31 | Auth success, authz denied 403 | Auth outcome stays `success` |
+| U32 | HTTP business 500 after auth passes | Do not record second auth error |
+| U33 | Sample count = 0 | Never treat percentile/ratio as meeting SLO |
+| U34 | Registry instrumentation throws | Does not alter authentication decision |
+| U35 | `inflight` after exception | Gauge returns to baseline |
+| U36 | `DataBuffer` cancellation | Properly released, metric `cancelled` |
 
-### 29.2. Integration/operations tests
+### 29.2. Integration / Operational Tests
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| I01 | Signed request thực qua MockMvc | Auth timer + HTTP metric đúng boundaries |
-| I02 | Signed request thực qua WebTestClient | Timing bắt đầu trên subscribe |
-| I03 | HMAC filter đăng ký hai lần | Detect double count/double nonce reserve |
-| I04 | Cookie request A, unsigned request B | B 401, auth metric rejected |
-| I05 | Two pods same nonce | Chỉ một authenticated, replay metrics |
-| I06 | Redis p99 degraded | `nonce_reserve` và total p99 tăng |
-| I07 | Secret-store cold cache | `secret_access` stage tăng |
-| I08 | Key rotation A→B | Outcome ổn định khi cả hai verify-eligible |
-| I09 | A bị emergency revoked | Rejected + revocation consistency alert |
-| I10 | Key cache stale ở một region | SLO propagation test, không bypass |
-| I11 | Cross-tenant keyId text trùng | Lookup scope an toàn, metrics không leak |
-| I12 | Gateway rewrite signed path | 401 spike, backend auth latency có thể giảm |
-| I13 | Gateway 413/429 trước HMAC | Backend không có auth sample; ingress có count |
-| I14 | HTTP/2 duplicate signed header | Reject ở ingress, generic response |
-| I15 | Client retry nguyên nonce | Replay count tăng, không business duplication |
-| I16 | Retry fresh nonce cùng Idempotency-Key | Không double payment |
-| I17 | Vault timeout/circuit breaker | 503, metrics unavailable, no auth |
-| I18 | Redis timeout sau MAC pass | 503 fail closed |
-| I19 | Client cancel mid-body | No auth/business, buffer cleanup |
-| I20 | Client cancel after nonce reserve | Retry semantics đúng, không xóa nonce mù |
-| I21 | High request concurrency | Memory/CPU/bulkhead trong SLO |
-| I22 | HMAC metrics exporter outage | Không ảnh hưởng decision |
-| I23 | External APM auto-capture headers | Không lộ signature/secret |
-| I24 | Prometheus classic bucket schema | PromQL trả đúng units/labels |
-| I25 | Multi-pod percentile aggregation | Sum buckets trước histogram_quantile |
-| I26 | Low sample count | Alerts có volume guard |
-| I27 | Deployment/cache warmup | Dashboard nhận diện restart/cold cache |
-| I28 | Network degraded gateway→backend | Gateway/server timers khác nhau có lý |
-| I29 | Authorization 403 wave | Không báo nhầm HMAC verification failure |
+| I01 | Real signed request via `MockMvc` | Auth timer + HTTP metric at exact boundaries |
+| I02 | Real signed request via `WebTestClient` | Timing starts on subscribe |
+| I03 | Double-registered HMAC filter | Detect double counting / double nonce reserve |
+| I04 | Cookie request A, unsigned request B | B gets 401, auth metric `rejected` |
+| I05 | Two pods same nonce | At most one authenticated, replay metrics |
+| I06 | Redis p99 degraded | `nonce_reserve` and total p99 rise |
+| I07 | Secret-store cold cache | `secret_access` stage rises |
+| I08 | Key rotation A→B | Outcomes stable while both verify-eligible |
+| I09 | A emergency revoked | Rejected + revocation consistency alert |
+| I10 | Stale key cache in one region | SLO propagation test, no bypass |
+| I11 | Cross-tenant identical `keyId` text | Scoped lookup safe, metrics leak-free |
+| I12 | Gateway rewrites signed path | 401 spike, backend auth latency may drop |
+| I13 | Gateway 413/429 before HMAC | Backend has no auth sample; ingress counts |
+| I14 | HTTP/2 duplicate signed header | Rejected at ingress, generic response |
+| I15 | Client retries exact same nonce | Replay count rises, no business duplication |
+| I16 | Retry fresh nonce with same `Idempotency-Key` | No double payment |
+| I17 | Vault timeout/circuit breaker | 503, metrics `unavailable`, no auth |
+| I18 | Redis timeout after MAC passes | 503 fail closed |
+| I19 | Client cancels mid-body | No auth/business, buffer cleanup |
+| I20 | Client cancels after nonce reserve | Correct retry semantics, no blind nonce delete |
+| I21 | High request concurrency | Memory/CPU/bulkheads within SLO |
+| I22 | HMAC metrics exporter outage | Does not affect verdicts |
+| I23 | External APM auto-captures headers | Never leaks signatures/secrets |
+| I24 | Prometheus classic bucket schema | PromQL returns right units/labels |
+| I25 | Multi-pod percentile aggregation | Sums buckets before `histogram_quantile` |
+| I26 | Low sample count | Alerts enforce volume guard |
+| I27 | Deployment/cache warmup | Dashboard highlights restarts/cold caches |
+| I28 | Degraded network gateway→backend | Gateway/server timers diverge logically |
+| I29 | Authorization 403 wave | Never misreported as HMAC verification failure |
 | I30 | Full load test with test-only credentials | p95/p99 + throughput + error ratios |
 
-### 29.3. Fault injection có giá trị
+### 29.3. High-Value Fault Injections
 
 ```text
 F1. Vault read timeout 2 seconds.
@@ -1747,209 +1749,203 @@ F2. KMS quota exceeded.
 F3. Key catalog database slow query.
 F4. Redis insert-if-absent timeout (unknown commit).
 F5. Redis returns nonce already present.
-F6. HMAC key revoked but one region cache stale.
+F6. HMAC key revoked yet one region cache stale.
 F7. Client timestamp outside freshness window.
 F8. Gateway rewrites signed public path.
-F9. Gateway removes/sorts signed headers differently.
-F10. Body upload becomes slow; MAC CPU remains fast.
+F9. Gateway strips/sorts signed headers differently.
+F10. Body upload slows down; MAC CPU stays fast.
 F11. Body exceeds MAX by exactly 1 byte.
 F12. Reactor subscription cancelled mid-body.
 F13. Verifier throws unexpected RuntimeException.
 F14. Micrometer registry throws at start/stop.
 F15. App filter is registered twice.
-F16. HMAC tag is truncated or malformed Base64.
+F16. HMAC tag truncated or malformed Base64.
 F17. Attack sends unique X-Client-Id per request.
 F18. Error cause contains a test-only secret canary.
 F19. Controller database takes 3 seconds after auth.
 F20. One region's server clock drifts.
 F21. Monitoring backend drops histogram buckets.
-F22. Query averages p99 across pods accidentally.
+F22. Query accidentally averages p99 across pods.
 F23. JVM heap/direct-memory pressure during burst.
 F24. KMS/Redis connection-pool exhaustion.
 ```
 
-Mỗi injection cần đối chiếu **HMAC correctness, HTTP status, SecurityContext, auth_total/stage latency, resource usage và leak-free labels/logs**. Không dựa riêng vào p99 để khẳng định hệ thống an toàn.
+Evaluate every injection across **HMAC correctness, HTTP status, `SecurityContext`, `auth_total`/stage latency, resource usage, and leak-free labels/logs**. Never rely on p99 alone to declare a system safe.
 
-## 30. Runbook: p99 HMAC tăng đột biến
+## 30. Runbook: Sudden HMAC p99 Spike
 
-### 30.1. Phân loại nguồn trước
+### 30.1. Classify the Source First
 
-1. Kiểm `auth_total success p95/p99`, window, sample volume và deployment annotations.
-2. Kiểm `outcome` success/rejected/unavailable/cancelled counts.
-3. So với `http.server.requests` và gateway durations để biết vấn đề auth hay business/network.
-4. Xem p95/p99 các stage `body_read`, `key_lookup`, `secret_access`, `mac_verify`, `nonce_reserve`.
-5. Kiểm cache hit/miss, KMS quota, Redis latency, connection pools và queue/in-flight.
-6. Xem traffic mix: body size, route class, multi-region, retries/clock skew.
-7. Sử dụng sampled trace/approved audit correlation để drill-down, không cần log raw key/signature.
+1. Check `auth_total success p95/p99`, window, sample volume, and deployment annotations.
+2. Check `outcome` counts across `success`/`rejected`/`unavailable`/`cancelled`.
+3. Compare against `http.server.requests` and gateway durations to isolate auth vs. business/network.
+4. Inspect p95/p99 across stages: `body_read`, `key_lookup`, `secret_access`, `mac_verify`, `nonce_reserve`.
+5. Inspect cache hit/miss, KMS quotas, Redis latency, connection pools, and queues/in-flight.
+6. Check traffic mix: body sizes, route classes, multi-region, retries/clock skew.
+7. Use sampled traces/approved audit correlations to drill down without logging raw keys/signatures.
 
-### 30.2. Nếu `secret_access` chậm
+### 30.2. If `secret_access` Is Slow
 
-- Kiểm Vault/KMS health, quotas, network, IAM/RBAC backend và client connection pool.
-- Tách cache misses do rollout/rotation với outage thực.
-- Cân nhắc warmed trusted cache với **revocation SLA/TTL** rõ ràng; không giữ key revoked verify-eligible vô hạn.
-- Giới hạn concurrent KMS calls; không mở retry loop vô hạn gây thundering herd.
-- Nếu không xác minh được key, **503 fail closed**, không fallback secret khác.
+- Check Vault/KMS health, quotas, network, IAM/RBAC backend, and client connection pools.
+- Distinguish rollout/rotation cache misses from real outages.
+- Consider warmed trusted caches with an explicit **revocation SLA/TTL**; never retain revoked keys verify-eligible indefinitely.
+- Cap concurrent KMS calls; avoid unbounded retry loops causing thundering herds.
+- If keys cannot be verified, **503 fail closed**, never falling back to another secret.
 
-### 30.3. Nếu `nonce_reserve` chậm
+### 30.3. If `nonce_reserve` Is Slow
 
-- Kiểm Redis latency, CPU, memory, network, cluster redirects, connection pool, blocked clients.
-- Đảm bảo atomic insert-if-absent, TTL phù hợp signed timestamp window.
-- Nếu timeout, không suy rằng nonce chưa tồn tại; không accept request.
-- Kiểm retry storm: client phải dùng **fresh timestamp/nonce/signature**, giữ business Idempotency-Key.
-- Kiểm hai tầng gateway/backend có đang **cùng reserve nonce** không.
+- Check Redis latency, CPU, memory, network, cluster redirects, connection pools, and blocked clients.
+- Ensure atomic insert-if-absent with TTL matching the signed timestamp window.
+- On timeouts, never assume the nonce is unused; never accept the request.
+- Check retry storms: clients must use **fresh timestamps/nonces/signatures** while keeping business `Idempotency-Key`.
+- Verify gateway and backend are **not both reserving the nonce**.
 
-### 30.4. Nếu `mac_verify` chậm
+### 30.4. If `mac_verify` Is Slow
 
-- Kiểm body digest/canonical bytes size và CPU/GC.
-- Benchmark primitive với test-only key và representative body sizes.
-- Kiểm tạo `Mac`/`SecretKeySpec` trên mỗi request, overhead của JCA provider và serialization.
-- Không chia một mutable `Mac` instance giữa threads để “tối ưu”.
-- Không đổi sang truncated MAC tag không có contract, không bỏ constant-time compare.
-- Kiểm full-tag length và canonical Base64 strict parse.
+- Check body digest/canonical byte sizes and CPU/GC.
+- Benchmark the primitive with test-only keys and representative body sizes.
+- Check per-request `Mac`/`SecretKeySpec` instantiation, JCA provider overhead, and serialization.
+- Never share a mutable `Mac` instance across threads to "optimize."
+- Never switch to non-contract truncated MAC tags or drop constant-time comparison.
+- Check full-tag length and strict canonical Base64 parsing.
 
-### 30.5. Nếu `body_read` chậm
+### 30.5. If `body_read` Is Slow
 
-- Kiểm client network, gateway buffer settings, compression/decompression rules, body size distribution.
-- Bật body limit, read timeouts và backpressure; dùng spool-to-storage cho uploads lớn.
-- WebFlux pooled `DataBuffer` leak, direct memory và event-loop blocking có thể kéo latency dài.
-- HMAC chỉ được xác thực khi đã có **full raw body bytes** theo contract, không phát business side effect trước đó.
+- Check client networks, gateway buffer settings, compression/decompression rules, and body size distributions.
+- Enforce body limits, read timeouts, and backpressure; spool large uploads to storage.
+- WebFlux pooled `DataBuffer` leaks, direct memory pressure, and event-loop blocking can stretch latency.
+- HMAC must verify only once **full raw body bytes** per contract are obtained, with zero prior business side effects.
 
-### 30.6. Nếu p99 giảm nhưng success rate giảm mạnh
+### 30.6. If p99 Drops While Success Rate Plunges
 
-Đây là tín hiệu rất đáng chú ý. Có thể:
-- Gateway rewrite URI, làm HMAC mismatch nhanh.
-- Key A vừa revoke hoặc rotation rollout sai.
-- Timestamp skew khiến nhiều request bị reject sớm.
-- Attacker spam invalid requests làm phân phối all-attempt khác đi.
-- CDN chặn traffic trước backend, khiến auth histogram chỉ còn requests nhanh.
+This is a critical warning sign. Possible causes:
+- Gateway rewrites URIs, causing fast HMAC mismatches.
+- Key A was just revoked or rotation rollout broke.
+- Timestamp skew rejects many requests early.
+- An attacker floods invalid requests, shifting the all-attempt distribution.
+- CDN blocks traffic ahead of backend, leaving only fast requests in the auth histogram.
 
-Không kết luận “đã khắc phục latency” nếu authenticated success/HTTP business success giảm.
+Never conclude "latency is fixed" if authenticated successes or HTTP business successes fell.
 
-## 31. Checklist review code và dashboard
+## 31. Code and Dashboard Review Checklist
 
-### 31.1. Đo đúng
+### 31.1. Accurate Measurement
 
-- [ ] `auth_total` có start/end boundary rõ, không bao controller/business.
-- [ ] Nếu contract nói auth gồm body, body read nằm trong total.
-- [ ] Từng stage có timer riêng; lỗi/timeout/cancel không mất sample.
-- [ ] Dùng `System.nanoTime`/Micrometer, không dùng client timestamp làm duration.
-- [ ] Server `Clock` cho timestamp freshness độc lập với monotonic latency clock.
-- [ ] Một attempt có tối đa một total outcome; không double `stop`.
-- [ ] `Mono.defer` start timer trên subscription; `doFinally` xử lý error/cancel.
-- [ ] Servlet filter stop timer trước `chain.doFilter`.
-- [ ] Body reader và pooled buffer cleanup đúng semantics.
-- [ ] Signed request full tag/nonce/key lifecycle vẫn được kiểm đầy đủ.
-- [ ] Metrics backend outage không thay đổi authentication decision.
+- [ ] `auth_total` has clear start/end boundaries excluding controller/business logic.
+- [ ] If the contract includes body in auth, body read sits inside total.
+- [ ] Each stage has its own timer; errors/timeouts/cancellations do not drop samples.
+- [ ] Uses `System.nanoTime`/Micrometer, never client timestamps for duration.
+- [ ] Server `Clock` for timestamp freshness is independent of monotonic latency clocks.
+- [ ] One attempt gets at most one total outcome; no double `stop`.
+- [ ] `Mono.defer` starts timers on subscription; `doFinally` handles errors/cancellations.
+- [ ] Servlet filter stops the timer before `chain.doFilter`.
+- [ ] Body readers and pooled buffers follow clean release semantics.
+- [ ] Signed request full tag/nonce/key lifecycle remains fully enforced.
+- [ ] Metrics backend outages never alter authentication decisions.
 
-### 31.2. An toàn dữ liệu
+### 31.2. Data Safety
 
-- [ ] Meter names/labels không chứa secret, signature, nonce, raw body, expected MAC.
-- [ ] `route`/`outcome`/`stage`/`dependency` lấy từ trusted fixed enums.
-- [ ] Không lấy raw `X-Client-Id`/`X-Key-Id`/`X-Original-URI` làm metric label.
-- [ ] Không gắn `exception.getMessage()` hoặc Vault paths vào tags.
-- [ ] Prometheus/APM/traces có ACL, retention và scrubbing.
-- [ ] Server-generated requestId chỉ nằm trong traces/logs phù hợp, không là metric label.
-- [ ] Canary test kiểm exporter, gateway, logs không lộ key material.
+- [ ] Meter names/labels never contain secrets, signatures, nonces, raw bodies, or expected MACs.
+- [ ] `route`/`outcome`/`stage`/`dependency` come from trusted fixed enums.
+- [ ] Never use raw `X-Client-Id`/`X-Key-Id`/`X-Original-URI` as metric labels.
+- [ ] Never attach `exception.getMessage()` or Vault paths to tags.
+- [ ] Prometheus/APM/traces enforce ACLs, retention, and scrubbing.
+- [ ] Server-generated `requestId` stays in appropriate traces/logs, never as a metric label.
+- [ ] Canary tests verify exporters, gateways, and logs do not leak key material.
 
-### 31.3. SLO và vận hành
+### 31.3. SLOs and Operations
 
-- [ ] Histogram buckets bao quanh latency SLO và query đúng đơn vị seconds.
-- [ ] p95/p99 được aggregate theo buckets, không average per-pod quantiles.
-- [ ] Có minimum sample guard/cửa sổ phù hợp traffic.
-- [ ] Latency SLO và auth availability SLO độc lập.
-- [ ] Dashboard hiển thị success/rejected/unavailable rates cùng latency.
-- [ ] Stage p99 không bị hiểu nhầm là total p99 hoặc sum(stage p99).
-- [ ] Có metrics ingress cho requests bị WAF/gateway reject trước backend.
-- [ ] Theo dõi Vault/KMS/Redis quotas, queue depth, cache hit/miss, retries.
-- [ ] Key rotation/revocation propagation được kiểm multi-region.
-- [ ] Runbook rõ khi `nonce_reserve`/`secret_access` chậm hoặc outage.
+- [ ] Histogram buckets bracket the latency SLO and query units are seconds.
+- [ ] p95/p99 aggregate across buckets rather than averaging per-pod quantiles.
+- [ ] Minimum sample guards/windows match traffic profiles.
+- [ ] Latency SLOs and auth availability SLOs remain independent.
+- [ ] Dashboards show success/rejected/unavailable rates alongside latency.
+- [ ] Stage p99 is never confused with total p99 or `sum(stage p99)`.
+- [ ] Ingress metrics track requests rejected by WAF/gateway before the backend.
+- [ ] Monitor Vault/KMS/Redis quotas, queue depths, cache hits/misses, and retries.
+- [ ] Key rotation/revocation propagation is tested multi-region.
+- [ ] Clear runbooks exist for `nonce_reserve`/`secret_access` slowdowns or outages.
 
-## 32. Bài tập thực hành: thiết kế dashboard latency HMAC
+## 32. Practice Exercise: Designing an HMAC Latency Dashboard
 
-Một hệ thống payment Java 17 có Spring Security, Redis replay store, Vault secret manager, API gateway và 3 regions. Client ký request trên method/URI/headers/SHA-256(raw body). Mỗi authenticated request phải vượt full HMAC verification, timestamp freshness, nonce reserve và quyền `payments:create`.
+A Java 17 payment system runs Spring Security, a Redis replay store, Vault secret manager, an API gateway, and 3 regions. Clients sign requests over method/URI/headers/SHA-256(raw body). Every authenticated request must pass full HMAC verification, timestamp freshness, nonce reservation, and the `payments:create` permission.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `Mac.doFinal` latency khác `auth_total` như thế nào?
-2. Vì sao HTTP endpoint latency không phải HMAC latency?
-3. `auth_total` nên dừng trước hay sau controller?
-4. Một request HMAC hợp lệ nhưng thiếu quyền nên có `outcome` nào?
-5. Một request Vault timeout nên map `outcome` và HTTP status nào?
-6. Redis reserve false khác Redis timeout ra sao?
-7. Dùng `System.nanoTime()` để làm gì? Dùng `Clock` cho mục đích nào?
-8. Vì sao không đo elapsed bằng signed `X-Timestamp`?
-9. Timer vs Counter vs Gauge khác nhau thế nào?
-10. Vì sao `body_read` là latency dù chưa tính MAC?
-11. Khi body bị chia chunks, stage body đo thế nào?
-12. Vì sao không gọi `subscribe()` thủ công để verifier chạy song song?
-13. `Mono.defer`/`doFinally` giúp đo stage trong WebFlux ra sao?
-14. Vì sao `Mono.empty()` từ verifier phải bị reject?
-15. Những outcome nào nên có trên auth_total?
-16. Vì sao `X-Client-Id` và `X-Key-Id` không nên là metric labels?
-17. Percentiles p50/p95/p99 biểu diễn điều gì?
-18. Vì sao không lấy average p99 của các pods?
-19. Khi SLO ≤100 ms, bucket `le="0.1"` có nghĩa gì?
-20. Nếu không có samples trong 30 phút, SLO ratio có coi đạt 100% được không?
-21. Một service 503 toàn bộ nhưng p95 reject thấp có đang khỏe không?
-22. Tại sao cần stage `key_lookup` tách khỏi `secret_access`?
-23. Khi key A VERIFY_ONLY và B CURRENT_SIGNER, có thể tăng latency vì điều gì?
-24. Key A đã REVOKED nhưng MAC đúng, server có được cấp principal không?
-25. Khi `nonce_reserve` p99 tăng, nên kiểm các thành phần nào?
-26. Tại sao `Idempotency-Key` không thay thế nonce?
-27. Gateway rewrite path khiến 401 tăng nhanh và latency giảm, cần chẩn đoán thế nào?
-28. Vì sao dùng JMH cho MAC microbenchmark nhưng MockClock cho timer unit test?
-29. Golden HMAC fixture cần dùng production key không?
-30. Một sentinel secret xuất hiện trong Prometheus label là lỗi gì?
-31. Nếu instrumentation recorder throw, có nên thay đổi authentication result không?
-32. Hãy nêu 5 negative/fault-injection tests cho monitoring HMAC.
+1. How does `Mac.doFinal` latency differ from `auth_total`?
+2. Why is HTTP endpoint latency not HMAC latency?
+3. Should `auth_total` stop before or after the controller?
+4. Which `outcome` should a valid HMAC lacking permission receive?
+5. Which `outcome` and HTTP status should a Vault timeout map to?
+6. How does Redis reserve returning `false` differ from a Redis timeout?
+7. What is `System.nanoTime()` used for? What is `Clock` used for?
+8. Why not measure elapsed time using signed `X-Timestamp`?
+9. How do Timer, Counter, and Gauge differ?
+10. Why is `body_read` part of latency even before MAC computation?
+11. When a body arrives in chunks, how is the body stage measured?
+12. Why not call `subscribe()` manually to run the verifier in parallel?
+13. How do `Mono.defer`/`doFinally` help time stages in WebFlux?
+14. Why must `Mono.empty()` from a verifier be rejected?
+15. Which outcomes belong on `auth_total`?
+16. Why should `X-Client-Id` and `X-Key-Id` not be metric labels?
+17. What do percentiles p50/p95/p99 represent?
+18. Why not average p99 across pods?
+19. With SLO ≤100 ms, what does bucket `le="0.1"` mean?
+20. If there are zero samples in 30 minutes, does the SLO ratio count as 100% met?
+21. Is a service returning 503 for everything with low reject p95 healthy?
+22. Why separate the `key_lookup` stage from `secret_access`?
+23. When key A is `VERIFY_ONLY` and B is `CURRENT_SIGNER`, what can raise latency?
+24. Key A is `REVOKED` yet the MAC is valid—may the server grant a principal?
+25. When `nonce_reserve` p99 climbs, which components should be checked?
+26. Why does `Idempotency-Key` not replace nonces?
+27. A gateway path rewrite spikes 401s while latency drops—how do you diagnose it?
+28. Why use JMH for MAC microbenchmarks yet `MockClock` for timer unit tests?
+29. Should golden HMAC fixtures use production keys?
+30. What kind of bug is a secret sentinel appearing in a Prometheus label?
+31. If the instrumentation recorder throws, should the authentication result change?
+32. Name 5 negative/fault-injection tests for HMAC monitoring.
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. `Mac.doFinal` chỉ crypto; `auth_total` còn body, catalog, secret, timestamp và nonce.
-2. HTTP còn gateway/authorization/controller/DB.
-3. Trước controller, khi có authentication decision.
-4. `success`; authorization 403 riêng.
+1. `Mac.doFinal` is crypto only; `auth_total` includes body, catalog, secret, timestamp, and nonce.
+2. HTTP also includes gateway/authorization/controller/DB.
+3. Before the controller, once the authentication decision is reached.
+4. `success`; 403 authorization is separate.
 5. `unavailable`/503 fail closed.
-6. False là duplicate biết chắc; timeout không chứng minh uniqueness.
-7. NanoTime đo elapsed; Clock xác minh signed epoch timestamp.
-8. Là dữ liệu client có thể khai, không phải monotonic duration.
-9. Timer đo duration; Counter đếm occurrences; Gauge đo giá trị tức thời.
-10. HMAC ký body phải đọc đủ bytes trước verify.
-11. Đo từ subscription/read start đến full bytes/error/cancel; giới hạn tổng bytes.
-12. Downstream có thể chạy trước verification, tạo authentication bypass.
-13. Start trên subscribe; stop trên complete/error/cancel.
-14. Empty không có proof of verification.
+6. `false` is a confirmed duplicate; timeout does not prove uniqueness.
+7. `nanoTime` measures elapsed time; `Clock` validates signed epoch timestamps.
+8. It is client-supplied data, not monotonic duration.
+9. Timer measures durations; Counter counts occurrences; Gauge reads instantaneous values.
+10. Body-signing HMAC must read all bytes before verifying.
+11. Measure from subscription/read start until full bytes/error/cancel; enforce total byte limits.
+12. Downstream may run before verification, creating an authentication bypass.
+13. Start on subscribe; stop on complete/error/cancel.
+14. Empty provides no proof of verification.
 15. Success, rejected, unavailable, error, cancelled.
-16. High cardinality và lộ metadata/untrusted input.
-17. Các percentiles của duration distribution.
-18. Percentiles không cộng tuyến tính; aggregate histogram buckets.
-19. Bucket cho duration ≤0.1 seconds =100 ms.
-20. Không; denominator 0 là không có quan sát.
-21. Không, availability bằng 0.
-22. Phân biệt catalog lookup và Vault/KMS/cache latency.
-23. Cache cold, key-store calls, catalog version checks, revoked state propagation.
-24. Không; key state thắng dù tag toán học đúng.
-25. Redis, network, cluster redirects, connection pools, queue, retry storm.
-26. Nonce chặn HTTP replay; idempotency chặn business duplicate.
-27. So canonical public target với backend view, gateway metrics và BAD_MAC rate.
-28. JMH đo performance thật; MockClock kiểm instrumentation deterministic.
-29. Không; chỉ dùng test-only key.
-30. Secret leak và metric-cardinality/privacy breach; revoke nếu raw production key lộ.
-31. Không; instrumentation best-effort, auth quyết định độc lập.
-32. Vault timeout, Redis timeout, duplicate nonce, body too large, subscriber cancel, gateway rewrite, metric recorder throw.
+16. High cardinality and leaking metadata/untrusted inputs.
+17. Percentiles of the duration distribution.
+18. Percentiles do not add linearly; aggregate histogram buckets.
+19. Bucket for durations ≤0.1 seconds = 100 ms.
+20. No; a zero denominator means zero observations.
+21. No; availability is zero.
+22. Distinguishes catalog lookups from Vault/KMS/cache latency.
+23. Cold caches, key-store calls, catalog version checks, revoked-state propagation.
+24. No; key state overrides mathematically valid tags.
+25. Redis, network, cluster redirects, connection pools, queues, retry storms.
+26. Nonces block HTTP replays; idempotency blocks business duplicates.
+27. Compare canonical public target against backend view, gateway metrics, and `BAD_MAC` rates.
+28. JMH measures real performance; `MockClock` tests instrumentation deterministically.
+29. No; use test-only keys exclusively.
+30. A secret leak and metric-cardinality/privacy breach; revoke if a live production key leaked.
+31. No; instrumentation is best-effort while auth decides independently.
+32. Vault timeout, Redis timeout, duplicate nonce, oversized body, subscriber cancel, gateway rewrite, metric recorder throw.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Metric latency HMAC** phải nói rõ nó đang đo **phép MAC thuần, một stage, toàn authentication boundary hay cả HTTP endpoint**. Không có ranh giới rõ, p95/p99 dễ đẹp giả khi reject nhanh hoặc bị phóng đại do controller chậm.
+**HMAC latency metrics** must state explicitly whether they measure **raw MAC crypto, a single stage, the full authentication boundary, or the entire HTTP endpoint**. Without clear boundaries, p95/p99 look falsely good on fast rejections or falsely inflated by slow controllers.
 
-Dùng **monotonic `Timer`** cho duration, **server `Clock`** cho signed timestamp freshness, histogram buckets để tổng hợp percentiles trên pods, và fixed enum labels để không làm lộ shared secret, full HMAC tag, client/key IDs hoặc nonce. Đo cả **success, rejected, unavailable, error và cancellation**; giữ latency SLO đi kèm **availability và security correctness**.
+Use **monotonic `Timer`s** for durations, **server `Clock`** for signed timestamp freshness, histogram buckets to aggregate percentiles across pods, and fixed enum labels to prevent leaking shared secrets, full HMAC tags, client/key IDs, or nonces. Measure **success, rejected, unavailable, error, and cancellation** alike; keep latency SLOs paired with **availability and security correctness**.
 
-Trong Spring MVC, stop timer khi verifier hoàn thành **trước authorization/controller**. Trong WebFlux, start timer tại **subscription bằng `Mono.defer`** và stop trên termination bằng `doFinally`; body-read latency phải được bao gồm nếu contract `auth_total` nói vậy. Khi Vault/KMS/Redis timeout, **fail closed** không tạo authenticated principal, bất kể tác động lên p99.
+In Spring MVC, stop timers when the verifier finishes **before authorization/controllers**. In WebFlux, start timers at **subscription via `Mono.defer`** and stop on termination via `doFinally`; include body-read latency whenever the `auth_total` contract mandates it. When Vault/KMS/Redis time out, **fail closed** without creating an authenticated principal, regardless of impact on p99.
 
-Một hệ thống production tốt kết hợp **JCA golden vectors, Micrometer MockClock unit tests, Servlet/WebFlux integration tests, Prometheus/trace dashboards, multi-region key rotation/replay/concurrency fault injection và runbook**. Thành công là **request được xác thực an toàn, latency đo đúng, telemetry không rò secret và các quyết định vận hành dựa trên dữ liệu đáng tin**.
-
-
-
-
-
-
+A strong production setup combines **JCA golden vectors, Micrometer `MockClock` unit tests, Servlet/WebFlux integration tests, Prometheus/trace dashboards, multi-region key rotation/replay/concurrency fault injections, and runbooks**. Success means **requests are authenticated securely, latency is measured accurately, telemetry leaks no secrets, and operational decisions rest on trustworthy data**.

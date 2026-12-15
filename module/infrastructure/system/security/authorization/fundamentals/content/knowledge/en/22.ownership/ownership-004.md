@@ -1,60 +1,60 @@
-# Ownership approval — Phê duyệt thay đổi quyền sở hữu an toàn
+# Ownership approval — Securely approving ownership changes
 
-> **Chương:** Ownership  
+> **Chapter:** Ownership  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Thiết kế quy trình **yêu cầu, phê duyệt, chấp nhận và hoàn tất chuyển quyền sở hữu** với kiểm soát theo chủ thể, hành động, tài nguyên và ngữ cảnh.
+> **Topic:** Designing a workflow to **request, approve, accept, and finalize ownership transfer** with controls over subject, action, resource, and context.
 
-Một chủ tài liệu `u17` sắp rời dự án và muốn chuyển `doc42` cho `u18`. Nếu server cho phép bất kỳ user có quyền `document.update` gửi `{"ownerId":"u18"}`, thì việc thay tên tài liệu có thể trở thành con đường chuyển thẩm quyền quản lý, thậm chí tự cấp owner cho người gọi. Khi owner có quyền chia sẻ hoặc phân công người khác, hậu quả có thể vượt xa việc chỉnh một thuộc tính thông thường.
+A document owner `u17` is leaving a project and wants to transfer `doc42` to `u18`. If the server lets any user with `document.update` send `{"ownerId":"u18"}`, renaming a document becomes a path to transfer governance authority—or even grant ownership to the caller. When an owner can manage shares or assign others, the impact far exceeds editing an ordinary attribute.
 
-**Ownership approval** là kiểm soát việc **ai được đề xuất, ai được phê duyệt, ai được chấp nhận và khi nào quan hệ owner thực sự được thay**. Quy trình này thuộc authorization, không đơn thuần là kiểm tra người gọi đã đăng nhập. Trong hệ thống đa tenant, nó phải đi cùng RBAC/ABAC, object-level authorization, chính sách thay đổi quan hệ ReBAC, kiểm toán và enforcement ở server.
+**Ownership approval** controls **who may propose, who may approve, who may accept, and when the owner relationship actually changes**. This workflow belongs to authorization, not merely checking whether the caller is logged in. In multi-tenant systems, it must pair with RBAC/ABAC, object-level authorization, ReBAC relation-change policies, auditing, and server-side enforcement.
 
-Bài học dùng một chính sách minh họa: **chủ hiện tại khởi tạo yêu cầu, reviewer độc lập phê duyệt, chủ mới chấp nhận**, rồi backend chuyển owner khi mọi điều kiện vẫn hợp lệ. Một sản phẩm khác có thể dùng quy trình hai bước hoặc nhiều reviewer; sự khác biệt phải được định nghĩa **tường minh** trong policy, không phát sinh do tình cờ viết code.
+This lesson uses an illustrative policy: **current owner initiates the request, an independent reviewer approves, the new owner accepts**, and the backend transfers ownership only while all conditions remain valid. Another product may use a two-step flow or multiple reviewers; differences must be **explicitly** defined in policy rather than emerging accidentally from code.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt owner, admin, reviewer, requester, recipient và service executor.
-- Phân biệt **approval decision** với **ownership transfer đã commit**.
-- Đặt permission và kiểm soát Separation of Duties cho từng action.
-- Thiết kế state machine, expiration, cancellation, acceptance và ownership revision.
-- Thực thi qua PEP/PDP/PIP/PAP, TypeScript và transaction SQL có guard.
-- Xử lý consistency, cache, ReBAC relation store, race condition và break-glass.
-- Kiểm thử tự phê duyệt, giả approval, vượt tenant, sai đối tượng và rollback.
+- Distinguish owner, admin, reviewer, requester, recipient, and service executor.
+- Distinguish an **approval decision** from a **committed ownership transfer**.
+- Define per-action permissions and Separation of Duties controls.
+- Design state machines, expiration, cancellation, acceptance, and ownership revisions.
+- Enforce via PEP/PDP/PIP/PAP, TypeScript, and guarded SQL transactions.
+- Handle consistency, caches, ReBAC relation stores, race conditions, and break-glass recovery.
+- Test self-approval, forged approvals, cross-tenant bypass, wrong objects, and rollbacks.
 
-## 1. Tại sao thay đổi owner là thao tác nhạy cảm?
+## 1. Why is changing owner a sensitive operation?
 
-Ownership có thể là một thuộc tính như `document.ownerId` hoặc một relation kiểu `document:doc42#owner@user:u17`. Tùy policy, owner có thể quản lý chia sẻ, yêu cầu chuyển chủ, sửa bản nháp hoặc nhận trách nhiệm pháp lý/nghiệp vụ.
+Ownership may be an attribute like `document.ownerId` or a relation like `document:doc42#owner@user:u17`. Depending on policy, an owner may manage sharing, request transfers, edit drafts, or bear legal/business accountability.
 
-**Không mặc định owner có mọi quyền.** Một owner có thể không được duyệt tài liệu của chính mình, export dữ liệu restricted, xóa thông tin thuộc diện retention hoặc đổi owner mà không có quy trình phê duyệt.
+**Never assume an owner holds all permissions.** An owner may be forbidden from approving their own document, exporting restricted data, deleting records under retention, or changing owner without an approval workflow.
 
-| Tác động khi đổi owner | Rủi ro | Biện pháp |
+| Impact of changing owner | Risk | Countermeasure |
 |---|---|---|
-| Đổi quyền truy cập theo owner | Tự nâng đặc quyền | Permission transfer riêng và reviewer |
-| Thay người chịu trách nhiệm | Chuyển cho người không đồng ý | Target acceptance |
-| Ảnh hưởng ACL/ReBAC | Owner cũ/mới có quyền quản lý khác | Revision, consistency, invalidation |
-| Ghi đè một owner hiện hành khác | Lost update/race | Transaction và optimistic concurrency |
-| Bỏ tài nguyên không có owner | Orphan resource | Invariant và atomic replacement |
-| Thay owner giữa các tenant | Cross-tenant escalation | Kiểm scope resource và target |
-| Bỏ dấu vết quy trình | Không biết ai đã duyệt | Audit provenance và outcome |
+| Changes owner-based access | Self-privilege escalation | Dedicated transfer permission and reviewer |
+| Changes accountable person | Transferring to a non-consenting user | Target acceptance |
+| Affects ACLs/ReBAC | Old/new owners hold different management rights | Revisions, consistency, invalidation |
+| Overwrites another current owner | Lost update/race | Transactions and optimistic concurrency |
+| Leaves resource without owner | Orphaned resource | Invariants and atomic replacement |
+| Changes owner across tenants | Cross-tenant escalation | Validate resource and target scopes |
+| Drops workflow trail | Unknown who approved | Audit provenance and outcome |
 
-**Dấu hiệu sai:** `ownerId` được cập nhật như `title`, `description` hoặc `timezone` bằng PATCH chung.
+**Warning sign:** `ownerId` updated alongside `title`, `description`, or `timezone` via a generic PATCH.
 
-## 2. Phân biệt owner, requester, reviewer, recipient và executor
+## 2. Distinguishing owner, requester, reviewer, recipient, and executor
 
-| Vai trò | Trách nhiệm | Không tự suy ra |
+| Role | Responsibility | Must not assume |
 |---|---|---|
-| **Current owner** | Chủ hiện tại của resource | Không tự được duyệt mọi transfer |
-| **Requester / maker** | Người gửi đề nghị chuyển | Không tự có quyền approve |
-| **Ownership reviewer / checker** | Đánh giá đề nghị theo policy | Không tự được đọc mọi dữ liệu của resource |
-| **Recipient / target** | Chủ sở hữu dự kiến | Chưa là owner trước commit |
-| **Tenant admin** | Quản lý thành viên tenant | Không mặc nhiên là ownership reviewer |
-| **Executor service** | Thực thi transfer sau khi đủ điều kiện | Không tự có quyền tạo request hoặc thay policy |
-| **Auditor** | Kiểm tra chuỗi phê duyệt | Không tự được thay owner |
+| **Current owner** | Current owner of the resource | Cannot unilaterally approve every transfer |
+| **Requester / maker** | Submits the transfer proposal | Does not automatically hold approve permission |
+| **Ownership reviewer / checker** | Evaluates proposal against policy | Does not automatically read all resource contents |
+| **Recipient / target** | Intended future owner | Not yet owner before commit |
+| **Tenant admin** | Manages tenant members | Not implicitly an ownership reviewer |
+| **Executor service** | Executes transfer once conditions are met | Cannot unilaterally create requests or alter policy |
+| **Auditor** | Audits the approval chain | Cannot unilaterally change owner |
 
-Ví dụ reviewer chỉ cần xem metadata: tenant, loại tài nguyên, owner cũ, owner mới, classification, trạng thái, lý do và hiệu lực. Nếu không cần đọc nội dung tài liệu thì **không cấp permission đọc nội dung** chỉ để xét transfer.
+For example, a reviewer only needs metadata: tenant, resource type, old owner, new owner, classification, status, reason, and expiration. If reading document content is unnecessary, **do not grant content-read permission** merely to review a transfer.
 
-## 3. Permission riêng cho từng action
+## 3. Separate permissions for each action
 
-Một registry hành động có thể chứa:
+An action registry might contain:
 
 ~~~text
 document.ownership.requestTransfer
@@ -67,30 +67,30 @@ document.ownership.recover
 document.ownership.viewAudit
 ~~~
 
-Phân quyền theo hành động nghiệp vụ:
+Authorize by business action:
 
-| Action | Chủ thể có thể được cấp | Kiểm tra bắt buộc |
+| Action | Eligible subjects | Mandatory checks |
 |---|---|---|
-| `requestTransfer` | Owner hiện hành | Đúng object/tenant, target đủ điều kiện |
-| `approveTransfer` | Reviewer độc lập | Role, scope, SoD, MFA, trạng thái request |
-| `rejectTransfer` | Reviewer đủ quyền | Đúng request chưa kết thúc |
-| `acceptTransfer` | Chính target | Danh tính trùng target, request còn hiệu lực |
-| `cancelTransfer` | Requester/current owner hoặc quản trị được cấp | Chưa hoàn tất |
-| `executeTransfer` | Backend/worker | Có approval và acceptance hợp lệ, recheck trạng thái |
-| `recover` | Break-glass actor riêng | Bằng chứng ngoại lệ, kiểm soát độc lập |
+| `requestTransfer` | Current owner | Exact object/tenant, eligible target |
+| `approveTransfer` | Independent reviewer | Role, scope, SoD, MFA, request state |
+| `rejectTransfer` | Authorized reviewer | Valid non-terminal request |
+| `acceptTransfer` | Exact target | Identity matches target, request still valid |
+| `cancelTransfer` | Requester/current owner or authorized admin | Not yet completed |
+| `executeTransfer` | Backend/worker | Valid approval and acceptance, recheck state |
+| `recover` | Dedicated break-glass actor | Exception evidence, independent controls |
 
-**Có permission `document.updateContent` không đồng nghĩa có `requestTransfer`.** Có quyền approve không đồng nghĩa có quyền execute hoặc thay requester/target.
+**Holding `document.updateContent` does not imply `requestTransfer`.** Holding approve permission does not imply execute permission or changing requester/target.
 
-Action mới phải **DENY mặc định**; tránh wildcard `document.manage` tự cấp thêm thao tác ownership rủi ro cao khi phần mềm phát triển.
+New actions must **DENY by default**; avoid wildcards like `document.manage` silently granting high-risk ownership operations as software evolves.
 
-## 4. Tình huống xuyên suốt: hai tenant
+## 4. Running scenario: two tenants
 
-Dữ liệu giả định:
+Hypothetical data:
 
 ~~~text
 Tenant t1:
   u17: owner doc42, active
-  u18: member được đề xuất nhận doc42, active
+  u18: member proposed to receive doc42, active
   u19: ownership_reviewer, active
   u20: editor, active
   u21: tenant_admin, active
@@ -115,72 +115,72 @@ Transfer tr42:
   expiresAt=2026-12-05T00:00:00Z
 ~~~
 
-Chính sách học tập:
+Learning policy:
 
-1. Owner hiện hành được tạo transfer nếu tài liệu active, unlocked.
-2. Target phải có membership active **cùng tenant**.
-3. Reviewer có role `ownership_reviewer` ở tenant đó, độc lập với requester, old owner và target.
-4. Reviewer phải đạt MFA freshness theo policy; không dùng timestamp client.
-5. Target tự chấp nhận bằng danh tính đã xác thực.
-6. Chỉ khi approval + acceptance còn hiệu lực và resource chưa đổi mới finalize.
-7. `tenant_admin` không tự là reviewer; cross-tenant transfer dùng action riêng.
-8. Request chờ xử lý không tạo owner hoặc permission mới.
+1. Current owner may request transfer if the document is active and unlocked.
+2. Target must hold active membership in the **same tenant**.
+3. Reviewer must hold `ownership_reviewer` in that tenant, independent of requester, old owner, and target.
+4. Reviewer must meet MFA freshness per policy; never use client timestamps.
+5. Target self-accepts using an authenticated identity.
+6. Finalize only while approval + acceptance remain valid and the resource is unchanged.
+7. `tenant_admin` is not implicitly a reviewer; cross-tenant transfers use a separate action.
+8. Pending requests grant no new owner status or permissions.
 
-### Ma trận quyết định
+### Decision matrix
 
-| Yêu cầu | Kết quả | Vì sao |
+| Request | Outcome | Reason |
 |---|---|---|
-| u17 tạo tr42 chuyển doc42 cho u18 | PENDING hợp lệ | Chủ hiện tại, target t1 |
-| u18 tạo transfer doc42 thay u17 | DENY | Chưa phải owner |
-| u17 duyệt chính tr42 | DENY | Không độc lập |
-| u19 t1 duyệt tr42, MFA mới | Có thể PERMIT | Reviewer đúng scope |
-| u20 duyệt tr42 | DENY | Editor không là reviewer |
-| u21 tenant admin duyệt tr42 | DENY | Không có permission reviewer |
-| u19 reviewer t1 duyệt transfer doc44 t2 | DENY | Tại t2 chỉ là viewer |
-| u18 chấp nhận tr42 | Có thể PERMIT | Đúng recipient |
-| u20 chấp nhận thay u18 | DENY | Không phải target |
-| Reviewer approve nhưng recipient chưa accept | Chưa đổi owner | Thiếu acceptance |
-| Recipient accept nhưng reviewer chưa approve | Chưa đổi owner | Thiếu approval |
-| tr42 đã approved nhưng doc42 đổi owner/version | Không finalize | Dữ kiện stale |
-| tr42 đã hết hạn | Không finalize | Hết thời hạn |
-| u17 chuyển doc42 sang u30 thuộc t2 | DENY | Target không thuộc tenant t1 |
-| Tạo transfer trên doc43 archived/locked | DENY theo policy thường | Resource không đủ điều kiện |
+| u17 creates tr42 transferring doc42 to u18 | Valid PENDING | Current owner, target in t1 |
+| u18 creates transfer for doc42 on behalf of u17 | DENY | Not yet owner |
+| u17 approves tr42 themselves | DENY | Not independent |
+| u19 in t1 approves tr42 with recent MFA | May PERMIT | Scoped reviewer |
+| u20 approves tr42 | DENY | Editor is not reviewer |
+| u21 tenant admin approves tr42 | DENY | Lacks reviewer permission |
+| u19 reviewer in t1 approves transfer for doc44 in t2 | DENY | Only viewer in t2 |
+| u18 accepts tr42 | May PERMIT | Exact recipient |
+| u20 accepts on behalf of u18 | DENY | Not the target |
+| Reviewer approves, recipient has not accepted | Owner unchanged | Missing acceptance |
+| Recipient accepts, reviewer has not approved | Owner unchanged | Missing approval |
+| tr42 approved, then doc42 changes owner/version | Cannot finalize | Stale facts |
+| tr42 expired | Cannot finalize | Past expiration |
+| u17 transfers doc42 to u30 in t2 | DENY | Target not in tenant t1 |
+| Create transfer on archived/locked doc43 | DENY under standard policy | Ineligible resource |
 
-## 5. Ownership state khác approval state
+## 5. Ownership state differs from approval state
 
-Không được dùng `state=APPROVED` làm bằng chứng owner đã đổi.
+Never treat `state=APPROVED` as proof the owner has already changed.
 
 ~~~mermaid
 flowchart TD
     A[Request PENDING] --> B[Reviewer approval]
     A --> C[Target acceptance]
     B --> D[APPROVED]
-    C --> E[Đã ghi nhận acceptance]
-    D --> F{Đã accept và hiện trạng còn hợp lệ?}
+    C --> E[Acceptance recorded]
+    D --> F{Accepted and current state still valid?}
     E --> F
-    F -- Chưa --> G[Giữ owner cũ]
-    F -- Có --> H[Transaction đổi owner]
+    F -- Not yet --> G[Keep old owner]
+    F -- Yes --> H[Transaction changes owner]
     H --> I[COMPLETED]
     A --> J[REJECTED CANCELLED EXPIRED]
     D --> J
 ~~~
 
-Target có thể accept trước hoặc sau approval; acceptance là **thông tin tách biệt**, không phải state owner. Những transition cần tuân hợp đồng:
+Target can accept before or after approval; acceptance is **separate metadata**, not owner state. Transitions must honor contracts:
 
-| Transfer state | Owner thật | Được làm gì? |
+| Transfer state | Real owner | Allowed actions |
 |---|---|---|
-| `PENDING` | Old owner | Review, accept, cancel theo quyền |
-| `APPROVED` | Old owner | Chờ điều kiện finalize |
-| `REJECTED` | Old owner | Không execute |
-| `CANCELLED` | Old owner | Không execute |
-| `EXPIRED` | Old owner | Không execute |
-| `COMPLETED` | New owner | Quan hệ owner đã đổi |
+| `PENDING` | Old owner | Review, accept, cancel per permissions |
+| `APPROVED` | Old owner | Awaiting finalization conditions |
+| `REJECTED` | Old owner | Cannot execute |
+| `CANCELLED` | Old owner | Cannot execute |
+| `EXPIRED` | Old owner | Cannot execute |
+| `COMPLETED` | New owner | Owner relation changed |
 
-**Invariant:** Chỉ state `COMPLETED` sau commit mới đại diện cho việc thay quyền sở hữu. Không viết logic kiểu “nếu có transfer pending thì toOwner là owner”.
+**Invariant:** Only `COMPLETED` after commit represents an ownership change. Never write logic like "if a pending transfer exists, treat `toOwner` as owner".
 
-## 6. Approval phải gắn với đúng đề nghị
+## 6. Approvals must bind to a specific proposal
 
-Một approval hợp lệ cần gắn với **request cụ thể**, không phải một chữ ký chung “cho phép chuyển owner”.
+A valid approval must bind to a **specific request**, not a blanket "allowed to transfer owner" flag.
 
 ~~~text
 transferRequestId
@@ -192,16 +192,16 @@ policyVersion
 ownershipVersionAtRequest
 approvalTimestamp
 approvalExpiry
-reason hoặc evidence
+reason or evidence
 ~~~
 
-Nếu sau khi reviewer duyệt mà target đổi từ `u18` thành `u20`, approval trước đó **không được tái dùng**. Với thay đổi những trường trọng yếu, thường nên hủy request cũ và yêu cầu tạo lại, không cho PATCH làm thay target trên một request approved.
+If after reviewer approval the target changes from `u18` to `u20`, the prior approval **must not be reused**. For material field changes, usually cancel the old request and require a new one rather than letting PATCH swap targets on an approved request.
 
-**Transfer ID cũng là một object cần kiểm quyền.** Reviewer có role đúng tenant nhưng không có quyền với một request ở project khác có thể vẫn phải DENY nếu policy giới hạn reviewer theo project hoặc classification.
+**Transfer ID is also an object requiring authorization.** A reviewer holding a tenant-level role may still receive DENY for a request in another project if policy scopes reviewers by project or classification.
 
 ## 7. Separation of Duties: maker–checker
 
-Với chính sách ba bên minh họa:
+In the illustrative three-party policy:
 
 ~~~text
 reviewerId != requesterId
@@ -209,20 +209,20 @@ reviewerId != fromOwnerId
 reviewerId != toOwnerId
 ~~~
 
-Chính sách có thể kiểm:
+Policies can enforce:
 
-- Reviewer không được là người tạo đề nghị.
-- Reviewer không được là current owner hoặc proposed owner.
-- Reviewer có quyền duyệt trong đúng tenant/project.
-- Nếu quy định cần hai reviewers, các approval phải đến từ **hai danh tính độc lập**.
-- Reviewer role phải còn hiệu lực tại thời điểm áp policy yêu cầu.
-- Không được tự cấp role reviewer để tự duyệt qua một API changeRole thiếu bảo vệ.
+- Reviewer must not be the requester.
+- Reviewer must not be the current owner or proposed owner.
+- Reviewer holds approval permission in the exact tenant/project.
+- If two reviewers are required, approvals must come from **two independent identities**.
+- Reviewer role must remain active when policy enforces it.
+- Users cannot self-assign the reviewer role via an unprotected `changeRole` API to self-approve.
 
-**Static SoD** cấm role xung đột ngay khi gán. **Dynamic SoD** cho phép user có nhiều vai trò nhưng không được tự duyệt **request cụ thể** liên quan đến mình. Chỉ so user ID không tự bảo đảm hai tài khoản thuộc hai người thực; yêu cầu đó cần quản trị danh tính bổ sung nếu có.
+**Static SoD** forbids conflicting roles at assignment time. **Dynamic SoD** lets a user hold multiple roles while forbidding self-approval on a **specific request** involving them. Comparing user IDs alone does not guarantee two accounts belong to two distinct human beings; that requires additional identity governance if needed.
 
-## 8. Target acceptance là bằng chứng từ chủ mới
+## 8. Target acceptance is evidence from the new owner
 
-Đề nghị chuyển quyền không nên ghi:
+A transfer request must never record:
 
 ~~~json
 {
@@ -232,81 +232,81 @@ Chính sách có thể kiểm:
 }
 ~~~
 
-chỉ vì client gửi. Backend phải tự xác minh target:
+merely because the client sent it. The backend must verify the target itself:
 
 ~~~text
-actor.id từ authentication = transfer.toOwnerId
-AND target có membership active tại transfer.tenantId
-AND transfer chưa cancelled/rejected/expired/completed
-AND resource và target không bị thay
-=> ghi targetAcceptedBy = actor.id
+actor.id from authentication == transfer.toOwnerId
+AND target has active membership in transfer.tenantId
+AND transfer is not cancelled/rejected/expired/completed
+AND resource and target have not changed
+=> record targetAcceptedBy = actor.id
 ~~~
 
-Nếu có email invitation, link chấp nhận phải gắn đúng identity/resource/expiry; một link bị chuyển tiếp **không tự chứng minh** người bấm là recipient được chỉ định.
+If email invitations are used, acceptance links must bind identity/resource/expiry; a forwarded link **does not prove** the clicker is the designated recipient.
 
-Acceptance giúp tránh đẩy trách nhiệm sang tài khoản không biết hoặc không thể nhận quyền. Nhưng **target accept chưa phải reviewer approve** và cũng chưa tự làm owner đổi.
+Acceptance prevents dumping accountability onto an unaware or ineligible account. Yet **target acceptance is neither reviewer approval nor an immediate owner change**.
 
-## 9. Tenant isolation và target eligibility
+## 9. Tenant isolation and target eligibility
 
-Một document thuộc `t1` chỉ có thể được chuyển cho người trong t1 theo policy mẫu. Server phải kiểm:
+A document in `t1` can only be transferred to someone in `t1` under the sample policy. The server must check:
 
-- Tenant thực của document, không tin tenant string ở URL.
-- Membership của old owner, requester, reviewer, target theo policy.
-- Target đang active/không bị đình chỉ, đủ điều kiện sở hữu.
-- Giới hạn project/classification/SoD/quota nếu có.
-- Permission reviewer đúng scope.
-- Không lấy permission `reviewer@t1` để duyệt object `t2`.
+- Actual tenant of the document, never trusting a tenant string in the URL.
+- Memberships of old owner, requester, reviewer, and target per policy.
+- Target is active/unsuspended and eligible for ownership.
+- Project/classification/SoD/quota constraints if any.
+- Reviewer permission matches scope.
+- Never use `reviewer@t1` permission to approve a `t2` object.
 
-**Không giải quyết cross-tenant bằng cách sửa `document.tenantId` cho khớp target.** Chuyển dữ liệu qua tenant là một thao tác khác, cần chính sách migration/approval và bảo vệ các ACL, dữ liệu, audit tương ứng.
+**Do not solve cross-tenant transfers by editing `document.tenantId` to match the target.** Moving data across tenants is a distinct migration operation requiring governance/approval and protection of ACLs, data, and audits.
 
-Nếu target còn ở trạng thái lời mời `pending`, hệ thống cần quy định rõ khi nào đủ điều kiện nhận owner; không mặc định một địa chỉ email có thật là membership active.
+If a target still has a `pending` invitation, policy must explicitly define when they become eligible to own; never treat an unverified email address as active membership.
 
-## 10. RBAC, ABAC, ReBAC và object-level cùng tham gia
+## 10. RBAC, ABAC, ReBAC, and object-level controls working together
 
-| Cơ chế | Ví dụ |
+| Mechanism | Example |
 |---|---|
-| RBAC | `ownership_reviewer@t1` được phép approve |
-| ABAC | Document active/unlocked, request còn hạn |
+| RBAC | `ownership_reviewer@t1` is permitted to approve |
+| ABAC | Document active/unlocked, request unexpired |
 | ReBAC | `document:doc42#owner@user:u17` |
-| Object-level | Transfer `tr42` đúng doc42 và reviewer scope |
-| Tenant | Reviewer/target nằm trong tenant tài liệu |
-| Context | MFA còn mới, policy version, ownership revision |
-| SoD | Reviewer khác maker/oldOwner/target |
-| Deny by default | Không đủ bằng chứng -> không thực thi |
+| Object-level | Transfer `tr42` matches doc42 and reviewer scope |
+| Tenant | Reviewer/target belong to the document's tenant |
+| Context | Fresh MFA, policy version, ownership revision |
+| SoD | Reviewer differs from maker/oldOwner/target |
+| Deny by default | Insufficient evidence -> refuse execution |
 
-Owner có thể được tính từ graph, nhưng **quyền thay owner relation** vẫn là permission riêng. Không cho gửi tuple `document#owner@user:u18` qua một endpoint chia sẻ viewer thông thường.
+Owner may be resolved from a graph, yet **permission to mutate the owner relation** remains a separate permission. Never allow injecting `document#owner@user:u18` through a generic viewer-sharing endpoint.
 
-## 11. Kiến trúc PEP – PDP – PIP – PAP
+## 11. PEP – PDP – PIP – PAP architecture
 
 ~~~mermaid
 flowchart TD
-    A[Requester gửi đề nghị] --> B[PEP xác thực actor và action]
-    B --> C[PIP tải current owner tenant target]
-    D[PAP cung cấp policy/version] --> E[PDP kiểm requestTransfer]
+    A[Requester submits proposal] --> B[PEP authenticates actor and action]
+    B --> C[PIP loads current owner, tenant, target]
+    D[PAP supplies policy/version] --> E[PDP checks requestTransfer]
     C --> E
     E --> F{PERMIT?}
-    F -- Không --> G[Chặn]
-    F -- Có --> H[Tạo PENDING transfer]
-    H --> I[Reviewer và target dùng API riêng]
-    I --> J[PDP kiểm approve/accept]
-    J --> K{Đủ điều kiện finalize?}
-    K -- Không --> L[Chờ hoặc từ chối]
-    K -- Có --> M[Transaction đổi owner]
-    M --> N[Audit revision cache/outbox]
+    F -- No --> G[Block]
+    F -- Yes --> H[Create PENDING transfer]
+    H --> I[Reviewer and target use separate APIs]
+    I --> J[PDP checks approve/accept]
+    J --> K{Conditions met to finalize?}
+    K -- No --> L[Wait or deny]
+    K -- Yes --> M[Transaction changes owner]
+    M --> N[Audit, revision, cache/outbox]
     G --> N
     L --> N
 ~~~
 
-- **PEP:** Chặn trước side effect ở API/service/worker.
-- **PDP:** Quyết định quyền cho từng action riêng.
-- **PIP:** Lấy owner, membership, resource state, transfer, MFA, approval.
-- **PAP:** Quản lý policy, MFA freshness, reviewer scopes, thời hạn và version.
-- **Data layer:** Kiểm lại điều kiện tại commit, transaction và constraints.
-- **Audit/consistency:** Theo dõi quyết định và phân phối quyền mới.
+- **PEP:** Blocks before side effects across APIs/services/workers.
+- **PDP:** Decides authorization per distinct action.
+- **PIP:** Fetches owner, membership, resource state, transfer, MFA, and approvals.
+- **PAP:** Manages policies, MFA freshness, reviewer scopes, expirations, and versions.
+- **Data layer:** Re-checks conditions at commit time with transactions and constraints.
+- **Audit/consistency:** Tracks decisions and propagates updated permissions.
 
-Phân tách các trách nhiệm không bắt buộc phải thành microservices, nhưng không được có endpoint phụ có khả năng đổi owner mà bỏ qua policy.
+Separating these responsibilities does not mandate microservices, but there must be no backdoor endpoint able to alter ownership while bypassing policy.
 
-## 12. TypeScript: mô hình dữ kiện đáng tin
+## 12. TypeScript: trusted evidence model
 
 ~~~ts
 type TenantRole =
@@ -373,9 +373,9 @@ const stepUp = (code: string): Decision =>
   ({ effect: "STEP_UP_REQUIRED", reasonCode: code });
 ~~~
 
-**Nguồn thẩm quyền:** Subject từ hệ thống xác thực; role, document và transfer từ DB/PIP; MFA timestamp từ authentication service; now từ server; policyVersion từ PAP. Không nhận các field này làm bằng chứng từ body.
+**Authoritative sources:** Subject from authentication; roles, documents, and transfers from DB/PIP; MFA timestamp from authentication service; `now` from server clock; `policyVersion` from PAP. Never accept these fields as evidence from the request body.
 
-## 13. TypeScript: chính sách approve transfer
+## 13. TypeScript: transfer approval policy
 
 ~~~ts
 const MFA_MAX_AGE_MS = 5 * 60_000;
@@ -450,20 +450,20 @@ function decideApproveTransfer(
 }
 ~~~
 
-Các lớp bảo vệ:
+Layers of defense:
 
-1. Reviewer có role đúng tenant, không lấy role tại tenant khác.
-2. Transfer gắn **đúng document thực**.
-3. Không approve request đã bị hủy, từ chối, hoàn tất hoặc hết hạn.
-4. Owner/status/ownershipVersion chưa thay đổi từ lúc request.
-5. Reviewer không trùng requester, from owner hoặc target.
-6. Target vẫn đủ điều kiện nhận quyền.
-7. MFA phải đủ mới; `STEP_UP_REQUIRED` không cho thay trạng thái.
-8. Không có nhánh mặc định cấp quyền.
+1. Reviewer holds role in the exact tenant, not borrowed from another tenant.
+2. Transfer binds to the **actual document**.
+3. Cannot approve cancelled, rejected, completed, or expired requests.
+4. Owner/status/ownershipVersion unchanged since request creation.
+5. Reviewer differs from requester, `fromOwner`, and target.
+6. Target remains eligible to receive ownership.
+7. MFA must be sufficiently fresh; `STEP_UP_REQUIRED` performs no state mutation.
+8. No default allow branch.
 
-**Giới hạn ví dụ:** Chưa có reviewer assignment theo project hoặc nhiều cấp approval; nếu sản phẩm có các yêu cầu này, thêm vào policy. Hàm chỉ đánh giá; DB cần guard tại lúc ghi.
+**Example limitations:** Does not model project-scoped reviewer assignment or multi-tier approvals; add them to policy if required. This function only evaluates; the DB needs write-time guards.
 
-## 14. Unit test cho reviewer policy
+## 14. Unit tests for reviewer policy
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -522,11 +522,11 @@ expect(decideApproveTransfer(
 ).effect).toBe("DENY");
 ~~~
 
-Unit test **không chứng minh API thật gọi PDP**, hoặc DB không ghi trước lúc check. Phải có integration tests và concurrency tests.
+Unit tests **do not prove the real API calls the PDP**, nor that the DB refuses writes before checks. Integration tests and concurrency tests are mandatory.
 
-## 15. Chính sách hoàn tất transfer sau approval
+## 15. Policy for finalizing transfer after approval
 
-Owner chỉ được cập nhật khi **đủ approval, acceptance và các dữ kiện hiện hành**.
+Owner may only be updated when **approval, acceptance, and current facts are all satisfied**.
 
 ~~~ts
 function decideFinalizeTransfer(
@@ -564,22 +564,22 @@ function decideFinalizeTransfer(
 }
 ~~~
 
-**Hạn chế:** Đây mới là kiểm tra điều kiện nghiệp vụ. Backend cần xác minh **approval provenance** (reviewer nào, quyền có hợp lệ, policy version, việc approval đã bị hủy hay không), nguồn acceptance, service executor và tất cả điều kiện khác ngay khi thực thi.
+**Limitation:** This only checks business preconditions. The backend must verify **approval provenance** (which reviewer, valid authority, policy version, whether approval was revoked), acceptance source, executor service identity, and all other conditions right at execution time.
 
-Một object JSON có `state="APPROVED"` do client tạo **không phải approval hợp lệ**.
+A JSON object with `state="APPROVED"` crafted by a client **is not a valid approval**.
 
-## 16. API workflow phải tách hành động
+## 16. Workflow APIs must separate actions
 
-| Endpoint minh họa | Action | Trường body có thể nhận |
+| Illustrative endpoint | Action | Acceptable body fields |
 |---|---|---|
 | `POST /documents/:id/ownership-transfers` | requestTransfer | targetUserId, reason |
 | `POST /ownership-transfers/:id/approve` | approveTransfer | reviewNote |
 | `POST /ownership-transfers/:id/reject` | rejectTransfer | reason |
 | `POST /ownership-transfers/:id/accept` | acceptTransfer | confirmation |
 | `POST /ownership-transfers/:id/cancel` | cancelTransfer | reason |
-| Internal finalize service | executeTransfer | Transfer ID có provenance |
+| Internal finalize service | executeTransfer | Transfer ID with provenance |
 
-Ví dụ PEP:
+PEP example:
 
 ~~~ts
 async function approveTransferEndpoint(request: Request) {
@@ -620,20 +620,20 @@ async function approveTransferEndpoint(request: Request) {
 }
 ~~~
 
-Đây là **pseudocode**, không phải API thư viện sẵn có. `approveWithGuard` phải kiểm lại những điều kiện liên quan ở database/transaction. Không nên dùng quyết định PERMIT đã tính trước như giấy phép vĩnh viễn.
+This is **pseudocode**, not a prebuilt library API. `approveWithGuard` must re-verify relevant conditions in the database/transaction. Never treat a precomputed PERMIT decision as a permanent pass.
 
-Đối với `acceptTransfer`, actor xác thực **bắt buộc trùng `toOwnerId`**. Đối với finalize, service identity phải được cấp quyền đúng action và scope, không dùng queue message của client như bằng chứng.
+For `acceptTransfer`, the authenticated actor **must equal `toOwnerId`**. For finalize, the service identity must be authorized for that action and scope, never treating a client-supplied queue message as proof.
 
-## 17. Field-level authorization: không cho body tự đặt trạng thái
+## 17. Field-level authorization: never let the body set state
 
-Một endpoint không an toàn:
+An unsafe endpoint:
 
 ~~~ts
-// SAI: client chọn state, reviewer, owner tùy ý.
+// WRONG: client arbitrarily chooses state, reviewer, owner.
 await transferRepository.update(transferId, request.body);
 ~~~
 
-Một payload tấn công:
+An attack payload:
 
 ~~~json
 {
@@ -645,22 +645,22 @@ Một payload tấn công:
 }
 ~~~
 
-Server phải quản lý:
+The server must manage:
 
-- `requesterId` từ chủ thể tạo request.
-- `fromOwnerId` từ document thật.
-- `reviewerId` từ reviewer xác thực đủ quyền.
-- `targetAcceptedBy` từ recipient xác thực.
-- `approvedAt` và `completedAt` từ server clock.
-- `state` từ state machine.
-- `expectedOwnershipVersion` từ tài nguyên.
-- `policyVersion` từ PAP/registry.
+- `requesterId` from the authenticated subject creating the request.
+- `fromOwnerId` from the actual document.
+- `reviewerId` from the authenticated, authorized reviewer.
+- `targetAcceptedBy` from the authenticated recipient.
+- `approvedAt` and `completedAt` from the server clock.
+- `state` from the state machine.
+- `expectedOwnershipVersion` from the resource.
+- `policyVersion` from the PAP/registry.
 
-Action yêu cầu transfer có thể chỉ nhận `targetUserId` và `reason`. Không được dùng PATCH tài liệu để thay `ownerId` hoặc JSON Patch tới `/ownership/ownerId`, kể cả khi actor có permission cập nhật tiêu đề.
+The transfer-request action may accept only `targetUserId` and `reason`. Never permit document PATCH or JSON Patch to `/ownership/ownerId` to alter `ownerId`, even if the actor has permission to update titles.
 
-## 18. SQL: bảng transfer và ràng buộc cơ sở
+## 18. SQL: transfer table and foundational constraints
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE ownership_transfer_requests (
@@ -697,24 +697,24 @@ CREATE TABLE ownership_transfer_requests (
   )
 );
 
--- Chính sách ví dụ: một transfer đang mở trên một document.
+-- Example policy: one open transfer per document.
 CREATE UNIQUE INDEX ux_active_ownership_transfer
 ON ownership_transfer_requests(tenant_id, document_id)
 WHERE state IN ('PENDING', 'APPROVED');
 ~~~
 
-**Lược đồ minh họa**, chưa có đầy đủ FK/composite keys, constraint về resource tenant, index, audit append-only và policy multi-approval. Kiểm `reviewer_id <> requester_id` trong DB hữu ích nhưng **không thay** việc xác thực reviewer và MFA.
+**Illustrative schema**, lacking full FKs/composite keys, resource-tenant constraints, indexes, append-only audits, and multi-approval policies. Checking `reviewer_id <> requester_id` in the DB is useful, yet **does not replace** reviewer authentication and MFA.
 
-Lưu ý: request quá hạn có `state=PENDING` vẫn nằm trong unique index. Workflow phải đánh dấu `EXPIRED` có thẩm quyền để cho phép tạo request mới; không dựa vào predicate thời gian biến động trong partial index.
+Note: expired requests still in `state=PENDING` remain inside the unique index. The workflow must authoritatively mark them `EXPIRED` before allowing a new request; never rely on non-immutable time predicates in a partial index.
 
 ## 19. SQL: guarded approval
 
-Một statement minh họa kiểm state, old owner, reviewer và target ngay khi ghi:
+An illustrative statement verifying state, old owner, reviewer, and target at write time:
 
 ~~~sql
 -- $1 = transferId
--- $2 = reviewerId từ authentication
--- $3 = tenantId từ trusted context
+-- $2 = reviewerId from authentication
+-- $3 = tenantId from trusted context
 UPDATE ownership_transfer_requests AS tr
 SET state = 'APPROVED',
     reviewer_id = $2,
@@ -753,18 +753,18 @@ WHERE tr.id = $1
 RETURNING tr.id, tr.state;
 ~~~
 
-Nếu `RETURNING` không trả hàng, **không được thông báo approval đã thành công**.
+If `RETURNING` yields no rows, **never report that approval succeeded**.
 
-Query chưa tự kiểm MFA hoặc policy reviewer-scope theo project, và một `EXISTS` trong isolation không phù hợp chưa bảo đảm chống mọi race khi membership bị thay đồng thời. Cần **transaction/locking và kiểm chính sách** đáp ứng mức bảo đảm của sản phẩm.
+This query does not check MFA or project-scoped reviewer policies by itself, and an `EXISTS` under weak isolation does not protect against all concurrent membership changes. Use **transactions/locking and policy checks** matching the product's assurance requirements.
 
-## 20. SQL: đổi owner nguyên tử khi finalize
+## 20. SQL: atomic owner switch upon finalization
 
-Thao tác hoàn tất phải đổi owner **cùng transaction** với đánh dấu transfer completed:
+Finalization must update the owner **in the same transaction** as marking the transfer completed:
 
 ~~~sql
 BEGIN;
 
--- 1. Khóa request và document.
+-- 1. Lock request and document.
 SELECT tr.id, tr.state, tr.from_owner_id,
        tr.to_owner_id, tr.target_accepted_by,
        tr.reviewer_id, tr.expires_at,
@@ -777,10 +777,10 @@ JOIN documents AS d
 WHERE tr.id = $1
 FOR UPDATE OF tr, d;
 
--- 2. Service kiểm đủ approval provenance, policy,
---    target eligibility và session/context; nếu sai ROLLBACK.
+-- 2. Service verifies full approval provenance, policy,
+--    target eligibility, and session/context; if invalid, ROLLBACK.
 
--- 3. Có guard trên state/acceptance/old owner/version.
+-- 3. Guard on state/acceptance/old owner/version.
 UPDATE documents AS d
 SET owner_id = tr.to_owner_id,
     ownership_version = d.ownership_version + 1
@@ -806,7 +806,7 @@ WHERE tr.id = $1
   )
 RETURNING d.id, d.owner_id, d.ownership_version;
 
--- Nếu lệnh trước không trả đúng 1 hàng -> ROLLBACK.
+-- If the previous statement did not return exactly 1 row -> ROLLBACK.
 
 UPDATE ownership_transfer_requests
 SET state = 'COMPLETED',
@@ -814,165 +814,165 @@ SET state = 'COMPLETED',
 WHERE id = $1 AND state = 'APPROVED'
 RETURNING id;
 
--- Nếu lệnh thứ hai không trả đúng 1 hàng -> ROLLBACK.
--- Ghi audit/outbox trong cùng transaction rồi COMMIT.
+-- If the second statement did not return exactly 1 row -> ROLLBACK.
+-- Write audit/outbox in the same transaction, then COMMIT.
 
 COMMIT;
 ~~~
 
-**Đây là quy trình minh họa**, không phải script chạy nguyên văn không cần service điều khiển transaction giữa các câu lệnh. `reviewer_id IS NOT NULL` không tự chứng minh reviewer đã được phê duyệt đúng; cần kiểm provenance và chính sách tại bước 2.
+**This is an illustrative workflow**, not a verbatim script that runs without service-layer transaction control between statements. `reviewer_id IS NOT NULL` does not prove the reviewer was validly authorized; verify provenance and policy in step 2.
 
 Invariants:
 
-- Không có trạng thái document đổi owner nhưng transfer vẫn `APPROVED` sau commit thất bại.
-- Không có `COMPLETED` nếu document chưa đổi owner.
-- Không bỏ owner cũ trước khi owner mới được thiết lập.
-- Có kiểm old owner và version, chống ghi đè transfer mới.
-- Revision tăng đúng một lần khi đổi thành công.
-- Retry cùng transfer không cập nhật lần hai.
+- Never leave the document owner changed while the transfer stays `APPROVED` after a failed commit.
+- Never reach `COMPLETED` if the document owner did not change.
+- Never drop the old owner before establishing the new owner.
+- Enforce old owner and version to prevent overwriting newer transfers.
+- Increment revision exactly once on successful change.
+- Retrying the same transfer must not update a second time.
 
-Nếu sản phẩm hỗ trợ **nhiều owner**, bất biến cần điều chỉnh, không máy móc áp “đúng một owner”.
+If the product supports **multiple owners**, adapt the invariant accordingly rather than rigidly enforcing "exactly one owner".
 
-## 21. TOCTOU và transfer trở nên lỗi thời
+## 21. TOCTOU and transfers becoming stale
 
-Một race:
+A race condition:
 
 ~~~text
-09:00 tr42 tạo khi owner=u17, ownershipVersion=8
-09:05 reviewer phê duyệt
-09:06 một luồng khác chuyển doc42 sang u20, version=9
-09:07 worker tr42 chạy, cố đặt owner=u18
+09:00 tr42 created when owner=u17, ownershipVersion=8
+09:05 reviewer approves
+09:06 another flow transfers doc42 to u20, version=9
+09:07 tr42 worker runs, attempts to set owner=u18
 ~~~
 
-Nếu không kiểm version và fromOwnerId, worker sẽ **ghi đè owner hiện tại** bằng approval cho trạng thái cũ. Cần:
+Without checking version and `fromOwnerId`, the worker **overwrites the current owner** using an approval tied to an obsolete state. Required safeguards:
 
-- Gắn transfer với oldOwner và ownershipVersion.
-- Recheck resource/tenant/membership ở approve và finalize.
-- Lock hoặc optimistic concurrency ở DB.
-- Invalid/stale request không được tự đổi fromOwner/target.
-- Định nghĩa conflict outcome và quy trình tạo lại request.
-- Không cache quyết định PERMIT cho phép chuyển owner quá lâu.
+- Bind transfers to `oldOwner` and `ownershipVersion`.
+- Recheck resource/tenant/membership at approve and finalize.
+- Use DB locks or optimistic concurrency.
+- Invalid/stale requests must not auto-mutate `fromOwner`/target.
+- Define conflict outcomes and request recreation flows.
+- Do not cache transfer Permit decisions for long durations.
 
-### Reviewer bị thu hồi quyền sau approval
+### Reviewer loses permissions after approval
 
-Hai chính sách có thể hợp lệ tùy nghiệp vụ:
+Two policies can be valid depending on business rules:
 
-1. **Approval hợp lệ tại thời điểm commit:** Approval đã ký/ghi nhận giữ hiệu lực nếu chưa bị hủy, trong phạm vi/version/hạn đã định.
-2. **Approval phải còn hiệu lực khi finalize:** Backend tái kiểm reviewer membership/role trước commit.
+1. **Approval valid at commit time:** A signed/recorded approval stays valid if unrevoked within its scope, version, and expiry.
+2. **Approval must remain valid at finalization:** Backend rechecks reviewer membership/role before commit.
 
-Hãy **chọn tường minh một trong hai**, có audit và test. Không để hành vi tình cờ phụ thuộc TTL cache.
+**Explicitly choose one of the two**, with auditing and tests. Never let behavior depend accidentally on cache TTLs.
 
-## 22. ReBAC relation store và dual-write
+## 22. ReBAC relation stores and dual-writes
 
-Có hệ thống lưu owner bằng tuple:
+Some systems store ownership as a tuple:
 
 ~~~text
 document:doc42#owner@user:u17
 ~~~
 
-trong graph service, còn transfer workflow nằm ở PostgreSQL. Nếu đổi DB state rồi gọi graph API, **hai nơi có thể bất đồng**:
+in a graph service while transfer workflows live in PostgreSQL. Updating DB state and then calling the graph API can cause **divergence**:
 
 ~~~text
 1. PostgreSQL: transfer.state=COMPLETED
-2. Graph: old owner u17 vẫn tồn tại
-3. Graph: new owner u18 chưa được tạo
+2. Graph: old owner u17 still exists
+3. Graph: new owner u18 not yet created
 ~~~
 
-Một transaction PostgreSQL **không bao phủ graph service ngoài DB**.
+A PostgreSQL transaction **does not cover an external graph service**.
 
-Giải pháp có thể là:
+Solutions include:
 
-- Một **authoritative owner store**; graph là dữ liệu dẫn xuất.
-- Relation service làm nguồn owner với batch/conditional mutation/revision theo khả năng engine.
-- Saga có trạng thái `FINALIZING`, retry/idempotency và reconciler.
-- Transactional outbox để đồng bộ graph, trong khi PEP kiểm consistency trước action nhạy cảm.
-- Chặn tạm thời các mutation khi ownership state bất nhất thay vì fail-open.
+- A single **authoritative owner store**; graph acts as derived data.
+- Relation service acts as owner source with atomic batch/conditional mutations/revisions per engine capabilities.
+- Saga with `FINALIZING` state, retries/idempotency, and a reconciler.
+- Transactional outbox to sync the graph while PEPs verify consistency before sensitive actions.
+- Temporarily blocking mutations during ownership inconsistency rather than failing open.
 
-Với ReBAC dạng tuple, `remove(oldOwner)` và `add(newOwner)` phải theo cơ chế nguyên tử hoặc một workflow bảo vệ tương đương; không mặc định gọi hai API tuần tự là một giao dịch.
+With tuple-based ReBAC, `remove(oldOwner)` and `add(newOwner)` must use an atomic mechanism or equivalent safeguard; never assume two sequential API calls form a transaction.
 
-## 23. Cache, consistency và thu hồi quyền owner cũ
+## 23. Caches, consistency, and revoking the old owner's permissions
 
-Sau transfer, owner cũ có thể vẫn giữ `ALLOW` cũ trong cache:
+After transfer, the old owner may still retain a cached `ALLOW`:
 
 ~~~text
 cache(u17, document.share, doc42) = PERMIT
-doc42.ownerId đổi thành u18
-u17 gọi share qua quyết định cache cũ
+doc42.ownerId changes to u18
+u17 calls share via stale cache decision
 ~~~
 
-Các biện pháp:
+Countermeasures:
 
-- Invalidate cached authorization decisions liên quan owner/resource.
-- Dùng ownership revision và policyVersion trong consistency context.
-- Với hành động quản lý quyền, kiểm lại owner ở backend ngay trước write.
-- Không tin claim `isOwner=true` được nhúng vào token tồn tại lâu.
-- Nếu graph/replica lag, buộc đọc snapshot đáp ứng yêu cầu bảo mật.
-- Quản lý grant đã cấp, signed URL và job cũ riêng, không coi transfer tự thu hồi tất cả.
+- Invalidate cached authorization decisions tied to owner/resource.
+- Include ownership revision and `policyVersion` in consistency context.
+- For permission-management actions, recheck owner in the backend right before writing.
+- Never trust `isOwner=true` claims embedded in long-lived tokens.
+- If graph/replica lag occurs, force reads from snapshots meeting security requirements.
+- Handle granted ACLs, signed URLs, and prior jobs separately; do not assume transfer revokes everything automatically.
 
-**Mất owner không đồng nghĩa mất mọi quyền:** u17 vẫn có thể là project viewer/editor theo đường cấp quyền khác. Nếu policy muốn thu hồi **toàn bộ** quyền cũ, phải kiểm mọi grant path có liên quan và thực hiện đúng các action được cấp.
+**Losing ownership does not mean losing all permissions:** `u17` may still be a project viewer/editor via another grant path. If policy mandates revoking **all** old access, inspect all relevant grant paths and invoke the corresponding revocation actions.
 
-Một consistency token/revision có thể hỗ trợ read-after-write, nhưng **không phải permission** và không bảo đảm an toàn nếu PEP không sử dụng đúng semantics của engine.
+A consistency token/revision can support read-after-write, yet it is **not a permission** and does not ensure safety unless the PEP applies the engine's exact semantics.
 
-## 24. Expiration, cancellation, rejection và retry
+## 24. Expiration, cancellation, rejection, and retries
 
-Transfer có `expiresAt` là điều kiện của PDP/executor:
+Transfer `expiresAt` is a condition for the PDP/executor:
 
 ~~~text
 tr42.state = PENDING
 tr42.expiresAt = 2026-12-05T00:00:00Z
 ~~~
 
-Nếu đã quá hạn nhưng cleanup chưa chuyển state thành `EXPIRED`, **không được finalize**. Không lấy việc background job dọn dữ liệu như lớp kiểm quyền duy nhất.
+If expired even when cleanup has not transitioned state to `EXPIRED`, **do not finalize**. Never rely on a background cleanup job as the sole authorization check.
 
-Các trạng thái cuối:
+Terminal states:
 
-- **REJECTED:** Reviewer từ chối, không được dùng lại approval.
-- **CANCELLED:** Requester/actor được phép hủy trước completion.
-- **EXPIRED:** Hết hạn, không được tiếp tục approve/accept/finalize.
-- **COMPLETED:** Owner đã đổi theo commit; retry không được đổi lần nữa.
+- **REJECTED:** Reviewer declined; approval cannot be reused.
+- **CANCELLED:** Requester/authorized actor cancelled before completion.
+- **EXPIRED:** Past deadline; cannot continue to approve/accept/finalize.
+- **COMPLETED:** Owner changed on commit; retries must not transfer again.
 
-Idempotency key có thể giúp tạo request không trùng và xử lý retry đúng operation, nhưng idempotency **không thay authorization**. Nếu một request đã hoàn tất, retry không được tăng version hoặc tái chuyển.
+Idempotency keys prevent duplicate requests and handle retries cleanly, yet idempotency **does not replace authorization**. Once a request is completed, retries must not bump versions or re-transfer.
 
-## 25. Break-glass khi owner không còn hoạt động
+## 25. Break-glass when the owner is inactive
 
-Owner có thể bị đình chỉ hoặc rời tổ chức trước khi đề xuất transfer. Cần luồng **ownership recovery** riêng, không mở một lỗ hổng cho admin tự sửa `ownerId`.
+An owner may be suspended or leave the organization before proposing a transfer. You need a dedicated **ownership recovery** flow, not a backdoor letting admins freely edit `ownerId`.
 
-Chính sách break-glass có thể yêu cầu:
+Break-glass policy can require:
 
-1. Permission `document.ownership.recover` rất hạn chế.
-2. Ticket/incident ID và lý do khẩn cấp rõ ràng.
-3. Hai reviewer độc lập hoặc phê duyệt bảo mật cấp cao.
-4. MFA/reauth mạnh và hạn sử dụng ngắn.
-5. Target đủ điều kiện và scope được giới hạn đúng resource/tenant.
-6. Không cho người xử lý tự chuyển về chính mình nếu policy cấm.
-7. Audit, cảnh báo và hậu kiểm.
-8. Commit/consistency bảo vệ invariant tương đương transfer thường.
+1. Highly restricted `document.ownership.recover` permission.
+2. Clear incident/ticket ID and emergency justification.
+3. Two independent reviewers or senior security approval.
+4. Strong MFA/reauth and short duration.
+5. Eligible target scoped strictly to the exact resource/tenant.
+6. Prohibiting the handler from self-transferring if policy forbids it.
+7. Auditing, alerts, and post-incident review.
+8. Commit/consistency invariants equivalent to normal transfers.
 
-**Break-glass là policy có kiểm soát, không phải backdoor.**
+**Break-glass is a controlled policy, not a backdoor.**
 
-## 26. Các đường bypass cần kiểm toán
+## 26. Bypass paths to audit
 
-| Đường | Rủi ro | Phòng vệ |
+| Path | Risk | Defense |
 |---|---|---|
-| PATCH `document.ownerId` | Vượt approval | Field-level allowlist, command riêng |
-| Generic admin update | Tenant admin tự đổi chủ | Cùng policy/SoD |
-| GraphQL mutation | Resolver ghi owner thẳng DB | PDP/PEP tại resolver/service |
-| gRPC nội bộ | Service nhận owner tùy ý | Service identity và phạm vi |
-| Worker/queue | Thực thi approval cũ | Recheck khi finalize |
-| ReBAC tuple writer | Tự thêm owner relation | Mutation authorization |
-| Role management | User tự cấp role reviewer | Chống self-grant |
-| Parent/group changes | Đổi quyền thừa kế gián tiếp | Policy riêng và impact review |
-| Bulk ownership update | Chỉ check object đầu | Authorize từng object |
-| Cache PERMIT cũ | Owner cũ tiếp tục share | Invalidation/revision |
-| DB migration script | Thay owner không audit | DB roles và change process |
-| Transfer ID đoán được | Đọc/duyệt request tenant khác | BOLA check trên transfer |
-| Response chứa token/PII | Rò thông tin audit | DTO và field-level read policy |
+| PATCH `document.ownerId` | Bypasses approval | Field-level allowlist, dedicated command |
+| Generic admin update | Tenant admin unilaterally changes owner | Same policy/SoD |
+| GraphQL mutation | Resolver writes owner directly to DB | PDP/PEP in resolver/service |
+| Internal gRPC | Service accepts arbitrary owner | Service identity and scope |
+| Worker/queue | Executes stale approval | Recheck at finalization |
+| ReBAC tuple writer | Unilaterally adds owner relation | Mutation authorization |
+| Role management | User self-grants reviewer role | Anti-self-grant controls |
+| Parent/group changes | Indirectly alters inherited permissions | Dedicated policy and impact review |
+| Bulk ownership update | Checks only the first object | Authorize every object |
+| Stale `PERMIT` cache | Old owner continues sharing | Invalidation/revisions |
+| DB migration script | Modifies owner without audit | DB roles and change governance |
+| Guessable Transfer ID | Reads/approves cross-tenant requests | BOLA check on transfer |
+| Response leaks tokens/PII | Exposes audit secrets | DTOs and field-level read policies |
 
-**Một API transfer an toàn không đủ nếu endpoint legacy vẫn có thể cập nhật owner.** Phải kiểm mọi entry point có side effect tương đương.
+**One secure transfer API is not enough if a legacy endpoint can still update `ownerId`.** Audit every entry point capable of producing equivalent side effects.
 
-## 27. Audit và bằng chứng approval
+## 27. Auditing and approval evidence
 
-Audit nên lưu decision và enforcement outcome:
+Audits should record both decisions and enforcement outcomes:
 
 ~~~json
 {
@@ -992,7 +992,7 @@ Audit nên lưu decision và enforcement outcome:
 }
 ~~~
 
-Sau commit:
+Post-commit:
 
 ~~~json
 {
@@ -1008,50 +1008,50 @@ Sau commit:
 }
 ~~~
 
-Nếu PDP PERMIT nhưng SQL trả conflict, outcome phải là `CONFLICT` hoặc `NOT_APPLIED`, không ghi `APPLIED` giả.
+If the PDP returns PERMIT while SQL returns a conflict, the outcome must be `CONFLICT` or `NOT_APPLIED`, never a false `APPLIED`.
 
-Audit cần trả lời **ai đề xuất, ai duyệt, ai accept, chính sách nào được dùng, điều kiện nào được recheck, owner đã đổi thật chưa, và quyền cũ có còn hiệu lực sai không**. Không lưu MFA secret, access token, cookie hay nội dung tài liệu nhạy cảm. Quyền đọc audit cần giới hạn theo tenant và mục đích công việc.
+Audits must answer **who proposed, who approved, who accepted, which policy applied, which conditions were rechecked, whether owner truly changed, and whether stale permissions persisted**. Never store MFA secrets, access tokens, cookies, or sensitive document contents. Restrict audit read access by tenant and job need.
 
-## 28. Ma trận kiểm thử tổng hợp
+## 28. Comprehensive test matrix
 
-| Test | Kết quả mong đợi |
+| Test | Expected outcome |
 |---|---|
-| Owner tạo request hợp lệ tới target cùng tenant | PENDING |
-| Không là owner tạo transfer | DENY |
-| Tenant admin không có requestTransfer | DENY |
-| Target ngoài tenant | DENY |
-| Target inactive | DENY |
-| Document locked/archived | DENY |
-| Target trùng owner | Reject hoặc no-op đúng contract |
-| Client gửi `reviewerId` giả | Không tăng quyền |
-| Client gửi `state=COMPLETED` | Reject |
-| Reviewer đúng role, tenant, MFA mới | PERMIT approval |
-| Reviewer ở tenant khác | DENY |
-| Requester tự duyệt | DENY |
-| Target tự duyệt | DENY |
-| Reviewer trùng current owner | DENY |
-| Reviewer chưa MFA mới | STEP_UP_REQUIRED; chưa ghi |
-| MFA thành công nhưng role vừa bị thu hồi | Recheck, DENY |
-| Approval request ở tenant khác | DENY |
-| Request đã REJECTED/CANCELLED | DENY |
-| Request hết hạn | DENY |
-| Resource ownershipVersion đã đổi | DENY/stale |
-| Target accept đúng danh tính | Ghi acceptance, chưa đổi owner |
-| Người khác accept thay target | DENY |
-| Approved nhưng chưa accepted | Chưa finalize |
-| Accepted nhưng chưa approved | Chưa finalize |
-| Target rời tenant trước finalize | Không đổi owner |
-| Hai transfer race | Tối đa một commit hợp lệ |
-| SQL owner update thành công nhưng transfer update lỗi | Rollback cả transaction |
-| Retry finalize sau completed | Không tăng version lần hai |
-| PDP/PIP lỗi | Không thực thi |
-| Worker không có quyền execute | DENY |
-| GraphQL/admin PATCH thử thay owner trực tiếp | Không bypass |
-| ReBAC/DB chưa đồng bộ | Xử lý theo consistency policy |
-| Owner cũ dùng cache PERMIT cũ | Không cho ghi trái quyền |
-| Audit PERMIT nhưng DB conflict | Outcome NOT_APPLIED |
+| Owner creates valid request to same-tenant target | PENDING |
+| Non-owner creates transfer | DENY |
+| Tenant admin without `requestTransfer` | DENY |
+| Target outside tenant | DENY |
+| Inactive target | DENY |
+| Locked/archived document | DENY |
+| Target equals owner | Reject or no-op per contract |
+| Client sends fake `reviewerId` | No privilege escalation |
+| Client sends `state=COMPLETED` | Reject |
+| Reviewer has exact role, tenant, fresh MFA | PERMIT approval |
+| Reviewer from different tenant | DENY |
+| Requester self-approves | DENY |
+| Target self-approves | DENY |
+| Reviewer equals current owner | DENY |
+| Reviewer lacks fresh MFA | STEP_UP_REQUIRED; no write |
+| MFA succeeds but role was just revoked | Recheck, DENY |
+| Approval request in another tenant | DENY |
+| Already REJECTED/CANCELLED request | DENY |
+| Expired request | DENY |
+| Resource `ownershipVersion` changed | DENY/stale |
+| Target accepts with matching identity | Records acceptance, owner unchanged |
+| Someone else accepts on behalf of target | DENY |
+| Approved but not yet accepted | Do not finalize |
+| Accepted but not yet approved | Do not finalize |
+| Target leaves tenant before finalization | Owner unchanged |
+| Two racing transfers | At most one valid commit |
+| SQL owner update succeeds, transfer update fails | Roll back entire transaction |
+| Retry finalize after completed | Do not increment version twice |
+| PDP/PIP failure | Do not execute |
+| Worker lacks execute permission | DENY |
+| GraphQL/admin PATCH tries direct owner change | No bypass |
+| ReBAC/DB out of sync | Handle per consistency policy |
+| Old owner uses stale `PERMIT` cache | Refuses unauthorized write |
+| Audit PERMIT yet DB conflicts | Outcome NOT_APPLIED |
 
-### Unit test bổ sung
+### Additional unit tests
 
 ~~~ts
 expect(decideApproveTransfer(
@@ -1081,79 +1081,79 @@ expect(decideApproveTransfer(
 ).effect).toBe("STEP_UP_REQUIRED");
 ~~~
 
-**Integration test** phải xác minh request/approval/acceptance trong DB, transaction outcome, event/outbox, quyền owner cũ/mới ở các API thật, và không có side effect khi DENY hoặc step-up.
+**Integration tests** must verify request/approval/acceptance records in the DB, transaction outcomes, events/outbox, old/new owner permissions on live APIs, and zero side effects on DENY or step-up.
 
-## 29. Bài tập tình huống
+## 29. Case study
 
-Giả sử doc42 thuộc tenant t1, owner=u17, ownershipVersion=8; u18 là target, u19 là reviewer t1. Transfer tr42 PENDING, target chưa accept, expires sau bảy ngày.
+Suppose `doc42` belongs to tenant `t1`, owner=`u17`, `ownershipVersion=8`; `u18` is target, `u19` is reviewer in `t1`. Transfer `tr42` is PENDING, target has not accepted, expires in seven days.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có được đổi `ownerId` trực tiếp qua permission `document.updateTitle` không?
-2. Vì sao permission request, approve, accept và execute phải tách?
-3. u19 approve tr42 thì u18 đã thành owner chưa?
-4. u18 accept trước reviewer thì owner đã đổi chưa?
-5. Reviewer là u17 hoặc u18 thì vi phạm điều gì?
-6. Reviewer có role tại tenant t2 nhưng không có tại t1 thì sao?
-7. Target không còn membership trước finalize thì sao?
-8. Doc42 owner đổi sang u20 sau khi request được tạo thì approval cũ có còn áp dụng?
-9. Owner version giúp chống lỗi gì?
-10. Vì sao không nhận `approvedBy` từ body?
-11. Nếu DB cập nhật owner nhưng không thể complete transfer thì phải làm gì?
-12. Nếu owner ở ReBAC graph ngoài database, hai lần gọi remove/add có nguyên tử không?
-13. Nếu owner cũ vẫn là group viewer, có phải lỗi transfer không?
-14. Cache quyền owner cũ gây rủi ro gì?
-15. Expiration đã qua nhưng cleanup chưa chạy, có execute không?
-16. Idempotent retry có được tăng ownershipVersion tiếp không?
-17. Tenant admin có mặc nhiên quyền reviewer không?
-18. Break-glass khi owner mất quyền cần kiểm soát nào?
-19. Reviewer bị thu hồi role sau approve cần xử lý ra sao?
-20. Audit phải phân biệt decision và outcome như thế nào?
+1. Can `ownerId` be changed directly using `document.updateTitle` permission?
+2. Why must request, approve, accept, and execute permissions be separated?
+3. Once `u19` approves `tr42`, has `u18` become owner yet?
+4. If `u18` accepts before the reviewer, has the owner changed yet?
+5. If the reviewer is `u17` or `u18`, what rule is violated?
+6. What if the reviewer holds the role in `t2` but not in `t1`?
+7. What if the target loses membership before finalization?
+8. If `doc42` changes owner to `u20` after the request is created, does the old approval still apply?
+9. What bug does `ownershipVersion` prevent?
+10. Why not accept `approvedBy` from the body?
+11. If the DB updates owner yet fails to mark the transfer completed, what must happen?
+12. If owners live in an external ReBAC graph, are two calls (remove/add) atomic?
+13. If the old owner remains a group viewer, is that a transfer bug?
+14. What risk does caching the old owner's permissions pose?
+15. Expiration passed while cleanup hasn't run—can it execute?
+16. Should an idempotent retry increment `ownershipVersion` again?
+17. Does a tenant admin automatically hold reviewer permission?
+18. Which controls are needed for break-glass when an owner loses access?
+19. How should a reviewer losing their role after approving be handled?
+20. How must auditing distinguish decision from outcome?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **Không**, phải qua command transfer và policy riêng.
-2. Mỗi bước có actor, điều kiện và hậu quả khác nhau.
-3. **Chưa**, approval không tự chuyển quyền.
-4. **Chưa**, vẫn cần approval và commit.
-5. **Separation of Duties**: reviewer không độc lập.
-6. **DENY**, quyền theo scope tenant.
-7. Không finalize; target không đủ điều kiện.
-8. Không; request gắn owner/version cũ đã stale.
-9. Ngăn race và ghi đè owner hợp lệ khác.
-10. Reviewer phải lấy từ authentication và record có thẩm quyền.
-11. Rollback toàn bộ transaction.
-12. Không, trừ khi relation engine hỗ trợ mutation nguyên tử/cơ chế tương đương.
-13. Không nhất thiết; mất owner không có nghĩa mất mọi quyền.
-14. Owner cũ có thể share/update trái permission hiện hành.
-15. **Không**, PDP/executor phải kiểm expiresAt.
-16. **Không**, completed request phải không có hiệu ứng lại.
-17. Không, role quản trị và approval riêng.
-18. Permission recovery riêng, MFA, approval độc lập, audit, scope chặt.
-19. Chọn rõ quy tắc hiệu lực approval tại thời điểm ký hay khi execute.
-20. PERMIT là quyết định; APPLIED/CONFLICT là kết quả DB thực.
+1. **No**; it must go through a dedicated transfer command and policy.
+2. Each step has distinct actors, conditions, and consequences.
+3. **Not yet**; approval does not transfer ownership by itself.
+4. **Not yet**; approval and commit are still required.
+5. **Separation of Duties**: the reviewer is not independent.
+6. **DENY**; roles are scoped per tenant.
+7. Do not finalize; target is no longer eligible.
+8. No; the request is bound to a stale owner/version.
+9. Prevents race conditions and overwriting another valid owner.
+10. Reviewer identity must come from authentication and authoritative records.
+11. Roll back the entire transaction.
+12. No, unless the relation engine supports atomic mutations or an equivalent mechanism.
+13. Not necessarily; losing ownership does not strip independent grants.
+14. Old owner may continue sharing/updating against current policy.
+15. **No**; PDP/executor must check `expiresAt`.
+16. **No**; a completed request must have no repeated side effect.
+17. No; administration and approval roles are distinct.
+18. Separate recovery permission, MFA, independent approval, auditing, strict scope.
+19. Explicitly choose whether approval validity is evaluated at signing time or execution time.
+20. PERMIT is the policy decision; APPLIED/CONFLICT is the real DB result.
 
-## 30. Checklist triển khai Ownership approval
+## 30. Ownership approval implementation checklist
 
-- [ ] Ownership được xác định từ một nguồn thẩm quyền rõ ràng.
-- [ ] Quyền owner không được hiểu là mọi quyền admin/approval.
-- [ ] Có action riêng request, approve, accept, reject, cancel, execute và recover.
-- [ ] Actor từ authentication; current owner, tenant, membership từ dữ liệu tin cậy.
-- [ ] Reviewer đủ quyền theo tenant/resource và độc lập với requester/from/to.
-- [ ] Target được xác thực, thuộc scope và chấp nhận khi policy yêu cầu.
-- [ ] Transfer gắn from/to, resource, tenant, policyVersion, expiration, ownershipVersion.
-- [ ] Pending/Approved không tạo owner relation trước commit.
-- [ ] State machine cấm chuyển trực tiếp từ cancelled/rejected/expired sang completed.
-- [ ] Field ownerId, reviewerId, approvedAt, completedAt và state chỉ do server ghi.
-- [ ] MFA/step-up và multi-review được thực thi khi policy yêu cầu.
-- [ ] PEP/PDP bảo vệ REST, GraphQL, gRPC, admin API, batch và worker.
-- [ ] Guarded transaction recheck owner, target, state, expiry và version.
-- [ ] Owner transfer, request state, revision và audit/outbox commit nhất quán.
-- [ ] ReBAC graph/DB dual-write có chiến lược consistency và partial failure.
-- [ ] Cache, role/token và quyền owner cũ được làm mới theo yêu cầu thu hồi.
-- [ ] Break-glass có policy recovery, SoD và audit riêng.
-- [ ] Audit decision tách enforcement outcome, không log bí mật.
-- [ ] Test self-approval, target giả, cross-tenant, stale owner, concurrency, expiry và bypass.
-- [ ] Mỗi thay đổi policy/role cho phép transfer phải được review tác động.
+- [ ] Ownership is resolved from a single clear authoritative source.
+- [ ] Owner status is never interpreted as blanket admin/approval authority.
+- [ ] Separate actions exist for request, approve, accept, reject, cancel, execute, and recover.
+- [ ] Actor comes from authentication; current owner, tenant, and membership from trusted data.
+- [ ] Reviewer is authorized within tenant/resource scope and independent of requester/from/to.
+- [ ] Target is verified, within scope, and accepts when required by policy.
+- [ ] Transfer binds from/to, resource, tenant, `policyVersion`, expiration, and `ownershipVersion`.
+- [ ] Pending/Approved states create no owner relation prior to commit.
+- [ ] State machine forbids jumping directly from cancelled/rejected/expired to completed.
+- [ ] `ownerId`, `reviewerId`, `approvedAt`, `completedAt`, and `state` are written exclusively by the server.
+- [ ] MFA/step-up and multi-review are enforced when mandated by policy.
+- [ ] PEP/PDP protect REST, GraphQL, gRPC, admin APIs, batches, and workers.
+- [ ] Guarded transactions recheck owner, target, state, expiry, and version.
+- [ ] Owner transfer, request state, revision, and audit/outbox commit consistently.
+- [ ] ReBAC graph/DB dual-writes have a consistency and partial-failure strategy.
+- [ ] Caches, roles/tokens, and old owner permissions refresh within revocation guarantees.
+- [ ] Break-glass has dedicated recovery policy, SoD, and auditing.
+- [ ] Decision audits are separated from enforcement outcomes and log no secrets.
+- [ ] Tests cover self-approval, forged targets, cross-tenant, stale owners, concurrency, expiry, and bypasses.
+- [ ] Every policy/role change permitting transfers undergoes impact review.
 
-**Điểm ghi nhớ:** **Ownership approval không phải cờ `approved=true` hoặc thao tác sửa `ownerId` thông thường.** Đó là **quy trình phân quyền nhiều bước**, trong đó requester, reviewer và recipient được kiểm theo **subject – action – resource – context**; chỉ **transaction hoàn tất hợp lệ** mới đổi ownership, với tenant isolation, SoD, state/version, consistency và audit.
+**Key takeaway:** **Ownership approval is neither an `approved=true` flag nor a routine `ownerId` edit.** It is a **multi-step authorization workflow** where requester, reviewer, and recipient are verified across **subject – action – resource – context**; only a **valid completed transaction** changes ownership, backed by tenant isolation, SoD, state/version checks, consistency, and auditing.

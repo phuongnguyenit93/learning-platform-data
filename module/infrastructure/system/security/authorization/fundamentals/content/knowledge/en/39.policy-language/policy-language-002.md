@@ -1,99 +1,99 @@
-# Effect Permit và Deny trong policy language
+# Permit and Deny Effects in Policy Languages
 
-Trong hệ thống phân quyền, một chính sách có thể diễn đạt rằng **một hành động được cho phép** hoặc **một hành động bị từ chối**. Hai hiệu lực phổ biến của quy tắc là `Permit` và `Deny`. Nghe có vẻ chỉ là hai giá trị Boolean, nhưng cách hiểu chúng trở nên phức tạp khi không có quy tắc nào phù hợp, nhiều quy tắc mâu thuẫn, thiếu thuộc tính để đánh giá hoặc dịch vụ chính sách gặp sự cố.
+In an authorization system, a policy can express that **an action is allowed** or that **an action is denied**. The two common rule effects are `Permit` and `Deny`. They may sound like just two Boolean values, but interpreting them becomes complex when no rule applies, multiple rules conflict, attributes needed for evaluation are missing, or the policy service experiences a failure.
 
-Bài học thuộc chương **Policy language** của module **`SECURITY_AUTHORIZATION_FUNDAMENTALS`**. Mục tiêu là nắm cách biểu diễn và kết hợp hiệu lực `Permit`/`Deny` trong quyết định dựa trên **subject – action – resource – context**, áp dụng vào RBAC, ABAC, phân quyền đối tượng và tenant, thực thi tại server, quản lý phiên bản chính sách, ghi nhận audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Policy language** chapter of the **`SECURITY_AUTHORIZATION_FUNDAMENTALS`** module. The goal is to understand how to represent and combine `Permit`/`Deny` effects in decisions based on **subject – action – resource – context**, applying them to RBAC, ABAC, object-level permissions, and tenants, server-side enforcement, policy versioning, audit logging, and testing for access vulnerabilities.
 
-Ví dụ xuyên suốt: trong ứng dụng quản lý tài liệu nhiều tenant, người dùng có vai trò `editor` được sửa tài liệu phù hợp của tenant mình, nhưng **không được sửa tài liệu đã khóa**. Hai quy tắc này có thể tạo ra một `Permit` và một `Deny` cho cùng yêu cầu. Hệ thống phải biết hiệu lực nào thắng và bảo đảm quyết định cuối cùng được thực thi ở server.
+Running example: in a multi-tenant document management application, a user with the `editor` role may update eligible documents in their tenant, but **must not update locked documents**. These two rules can produce one `Permit` and one `Deny` for the same request. The system must know which effect wins and ensure the final decision is enforced on the server.
 
-## 1. Permit và Deny là hiệu lực của quy tắc
+## 1. Permit and Deny Are Rule Effects
 
-**Effect** mô tả kết quả mà một rule muốn áp dụng **khi target và điều kiện của rule được thỏa mãn**:
+An **effect** describes the outcome a rule intends to apply **when the rule's target and condition are satisfied**:
 
-- **`Permit`**: quy tắc đóng góp quyết định cho phép. Ví dụ: người có role `editor` trong tenant A được cập nhật tài liệu `internal` thuộc tenant A.
-- **`Deny`**: quy tắc đóng góp quyết định từ chối. Ví dụ: cấm cập nhật tài liệu khi `resource.locked = true`, dù chủ thể có role `editor`.
+- **`Permit`**: the rule contributes an allow decision. Example: a user with the `editor` role in tenant A is allowed to update an `internal` document belonging to tenant A.
+- **`Deny`**: the rule contributes a deny decision. Example: forbid updating a document when `resource.locked = true`, even if the subject holds the `editor` role.
 
-Một rule thường gồm các thành phần:
+A rule typically contains the following components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `id` | Định danh quy tắc để quản trị và audit | `deny-update-locked` |
-| `target` | Giới hạn loại subject/action/resource hoặc phạm vi áp dụng | `action = document:update` |
-| `condition` | Biểu thức Boolean trên các thuộc tính đã được xác minh | `resource.locked = true` |
-| `effect` | Kết quả của rule khi áp dụng | `Deny` |
-| `metadata` | Phiên bản, mô tả, nguồn và thông tin quản trị | `revision = 12` |
+| `id` | Rule identifier for governance and auditing | `deny-update-locked` |
+| `target` | Restricts subject/action/resource types or applicability scope | `action = document:update` |
+| `condition` | Boolean expression over verified attributes | `resource.locked = true` |
+| `effect` | Outcome of the rule when it applies | `Deny` |
+| `metadata` | Version, description, source, and governance info | `revision = 12` |
 
-Không phải mọi yêu cầu đều khớp mọi rule. Vì vậy, **`Deny` của một rule phù hợp** khác với **mặc định từ chối khi không tìm thấy rule cho phép**. Sự khác biệt này quan trọng cho việc giải thích quyết định và thiết kế thuật toán kết hợp.
+Not every request matches every rule. Therefore, a **`Deny` from a matching rule** differs from **default deny when no allowing rule is found**. This distinction matters for explaining decisions and designing combining algorithms.
 
-Trong một số policy language, tên effect có thể là `permit`/`deny`, `allow`/`deny` hoặc một kiểu dữ liệu tương đương. Bài học dùng `Permit` và `Deny` làm khái niệm chung; cú pháp cụ thể phụ thuộc engine.
+In some policy languages, effect names may be `permit`/`deny`, `allow`/`deny`, or an equivalent data type. This lesson uses `Permit` and `Deny` as general concepts; exact syntax depends on the engine.
 
-## 2. Kết quả đánh giá: nhiều hơn hai trạng thái
+## 2. Evaluation Outcomes: More Than Two States
 
-Khi thiết kế PDP (*Policy Decision Point*), nên tách các kết quả sau:
+When designing a PDP (*Policy Decision Point*), separate the following outcomes:
 
-| Kết quả | Ý nghĩa | Có được thực thi hành động? |
+| Outcome | Meaning | May Execute Action? |
 | --- | --- | --- |
-| **`Permit`** | Đã xác định chính sách cho phép yêu cầu | Có, nếu các ràng buộc bắt buộc khác cũng được đáp ứng |
-| **`Deny`** | Có quy tắc áp dụng từ chối, hoặc quyết định cuối cùng theo thuật toán kết hợp là từ chối | Không |
-| **`NotApplicable`** | Không có rule áp dụng trong phạm vi đang đánh giá | Không, khi hệ thống dùng mặc định từ chối |
-| **`Indeterminate`** | Không thể xác định hiệu lực vì thiếu dữ liệu bắt buộc, lỗi policy hoặc lỗi evaluator | Không; phải xử lý an toàn và ghi nhận lỗi |
+| **`Permit`** | Determined that policy allows the request | Yes, provided other mandatory constraints are also met |
+| **`Deny`** | An applicable rule denies, or the combined final decision is deny | No |
+| **`NotApplicable`** | No rule applies within the evaluated scope | No, when the system uses deny by default |
+| **`Indeterminate`** | Unable to determine effect due to missing required data, policy error, or evaluator error | No; must fail safely and log the error |
 
-Bốn trạng thái này là một **mô hình đánh giá minh họa**. Một số chuẩn/engine có thể phân nhỏ `Indeterminate` hoặc dùng kết quả khác. Tuy vậy, ba khác biệt về mặt nghiệp vụ luôn cần rõ:
+These four states are an **illustrative evaluation model**. Some standards/engines may subdivide `Indeterminate` or use other outcomes. Nevertheless, three business distinctions must always remain clear:
 
-1. **Quy tắc không phù hợp:** target không khớp hoặc condition hợp lệ nhưng trả `false` → `NotApplicable`.
-2. **Quy tắc từ chối:** target phù hợp, condition là `true` và effect là `Deny` → `Deny`.
-3. **Không đánh giá được:** điều kiện đòi hỏi một thuộc tính đáng tin cậy mà hệ thống không lấy được → `Indeterminate`, không được tự đổi thành `Permit`.
+1. **Rule does not apply:** target does not match, or condition is valid and evaluates to `false` → `NotApplicable`.
+2. **Rule denies:** target matches, condition is `true`, and effect is `Deny` → `Deny`.
+3. **Unable to evaluate:** condition requires a trusted attribute that the system cannot obtain → `Indeterminate`, never silently converted to `Permit`.
 
-Ví dụ với quy tắc “cấm sửa tài liệu đã khóa”:
+Example with the rule "forbid updating locked documents":
 
-| Yêu cầu | Đánh giá rule |
+| Request | Rule Evaluation |
 | --- | --- |
-| Sửa tài liệu có `locked=true` | `Deny` |
-| Sửa tài liệu có `locked=false` | `NotApplicable` đối với riêng rule này |
-| Đọc tài liệu, không phải sửa | `NotApplicable` vì target `action` không khớp |
-| Sửa tài liệu nhưng không biết `locked` do lỗi tải dữ liệu | `Indeterminate` |
+| Update document with `locked=true` | `Deny` |
+| Update document with `locked=false` | `NotApplicable` for this rule alone |
+| Read document, not update | `NotApplicable` because the `action` target does not match |
+| Update document, but `locked` is unknown due to data loading error | `Indeterminate` |
 
-`NotApplicable` **không tương đương** với `Permit`. Chẳng hạn quy tắc cấm sửa tài liệu đã khóa trả `NotApplicable` cho tài liệu chưa khóa; người dùng vẫn cần có quy tắc cho phép sửa.
+`NotApplicable` **is not equivalent** to `Permit`. For instance, the rule forbidding updates to locked documents returns `NotApplicable` for unlocked documents; the user still needs a rule permitting updates.
 
-## 3. Từ request đến quyết định cuối cùng
+## 3. From Request to Final Decision
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Xác thực subject]
-    B -->|Không hợp lệ| X[401 / dừng request]
-    B -->|Hợp lệ| C[Tải tenant và resource đáng tin cậy]
-    C -->|Ngoài phạm vi nhìn thấy| N[404 theo chính sách]
-    C -->|Có tài nguyên| D[PEP gửi subject + action + resource + context]
-    D --> E[PDP chọn bộ quy tắc áp dụng]
-    E --> F[Kiểm tra target và conditions]
-    F --> G{Kết hợp kết quả rules}
-    G -->|Permit| H[PEP thực thi có kiểm soát]
-    G -->|Deny| I[PEP chặn và audit]
-    G -->|NotApplicable| J[Mặc định từ chối]
-    G -->|Indeterminate| K[Chặn và báo lỗi đánh giá]
-    H --> L[Audit kết quả nghiệp vụ]
+    A[HTTP request] --> B[Authenticate subject]
+    B -->|Invalid| X[401 / stop request]
+    B -->|Valid| C[Load trusted tenant and resource]
+    C -->|Outside visible scope| N[404 per policy]
+    C -->|Resource found| D[PEP sends subject + action + resource + context]
+    D --> E[PDP selects applicable rule set]
+    E --> F[Check targets and conditions]
+    F --> G{Combine rule outcomes}
+    G -->|Permit| H[PEP executes under controls]
+    G -->|Deny| I[PEP blocks and audits]
+    G -->|NotApplicable| J[Deny by default]
+    G -->|Indeterminate| K[Block and report evaluation error]
+    H --> L[Audit business outcome]
 ```
 
-Ở đây:
+Here:
 
-- **PEP** (*Policy Enforcement Point*) nằm tại server/API/service thực thi và có trách nhiệm chặn thao tác.
-- **PDP** (*Policy Decision Point*) đánh giá chính sách; nó trả về quyết định, không trực tiếp sửa dữ liệu của ứng dụng.
-- **PIP** (*Policy Information Point*), nếu kiến trúc dùng tên này, cung cấp thuộc tính từ nguồn danh tính, membership, tài nguyên hoặc ngữ cảnh đáng tin cậy.
-- **Policy repository** lưu/phiên bản hóa các quy tắc; PDP cần biết mình đang dùng phiên bản nào.
+- **PEP** (*Policy Enforcement Point*) resides at the executing server/API/service and is responsible for blocking the operation.
+- **PDP** (*Policy Decision Point*) evaluates policies; it returns a decision and does not directly modify application data.
+- **PIP** (*Policy Information Point*), if the architecture uses this term, supplies attributes from trusted identity, membership, resource, or context sources.
+- **Policy repository** stores/versions the rules; the PDP must know which version it is using.
 
-Không nên dùng Boolean `true`/`false` cho mọi bước vì dễ nhầm “rule không khớp” với “rule từ chối”, hoặc nhầm lỗi evaluator với một quyết định bình thường. Hợp đồng giữa PDP và PEP nên có kiểu kết quả rõ và quy tắc xử lý trường hợp không chắc chắn.
+Do not use Boolean `true`/`false` for every step because it makes it easy to confuse "rule did not match" with "rule denied", or confuse an evaluator error with a normal decision. The contract between PDP and PEP should define explicit result types and handling rules for uncertain cases.
 
-## 4. Ví dụ rule theo RBAC, ABAC và tenant
+## 4. Example Rules with RBAC, ABAC, and Tenant
 
-Giả sử tenant A có chính sách:
+Suppose tenant A has the following policy:
 
-1. `Deny` khi chủ thể cố sửa tài liệu của tenant khác.
-2. `Deny` khi tài liệu đã khóa.
-3. `Permit` khi chủ thể là `editor` trong tenant đang xét, tài liệu chưa khóa và thuộc cùng tenant.
-4. `Permit` khi chủ thể là chủ sở hữu tài liệu, tài liệu chưa khóa và thuộc cùng tenant.
-5. Nếu không có quy tắc `Permit` phù hợp, **mặc định từ chối**.
+1. `Deny` when a subject attempts to update a document belonging to another tenant.
+2. `Deny` when the document is locked.
+3. `Permit` when the subject is an `editor` in the current tenant, the document is unlocked, and it belongs to the same tenant.
+4. `Permit` when the subject is the document owner, the document is unlocked, and it belongs to the same tenant.
+5. If no `Permit` rule matches, **deny by default**.
 
-Một biểu diễn khai báo minh họa:
+An illustrative declarative representation:
 
 ```json
 {
@@ -139,74 +139,74 @@ Một biểu diễn khai báo minh họa:
 }
 ```
 
-**Lưu ý:** Đây là **JSON mô tả ý tưởng**, chưa phải cú pháp chuẩn của một policy engine cụ thể. Các khóa điều kiện được viết để người học đọc dễ hiểu; production cần định nghĩa schema, toán tử, kiểu dữ liệu và cách xử lý thuộc tính thiếu trước khi có thể đưa tài liệu này vào evaluator.
+**Note:** This is **conceptual JSON for illustration**, not the standard syntax of a specific policy engine. Condition keys are written for learner readability; production requires defining schemas, operators, data types, and missing-attribute handling before feeding such documents into an evaluator.
 
-Cũng cần lưu ý: một rule `Deny` theo tenant là **lớp phòng vệ bổ sung**. Service vẫn phải ràng buộc tenant ở lớp truy vấn tài nguyên để không rò rỉ metadata của đối tượng ngoài phạm vi trước khi PDP chạy.
+Also note: a tenant-based `Deny` rule is an **additional defense layer**. Services must still enforce tenant boundaries at the resource query layer so metadata of out-of-scope objects is not leaked before the PDP runs.
 
-### Ví dụ diễn giải
+### Interpretation Examples
 
-| Chủ thể | Resource | Điều kiện liên quan | Kết quả cuối với `deny-overrides` |
+| Subject | Resource | Relevant Condition | Final Result with `deny-overrides` |
 | --- | --- | --- | --- |
-| Editor tại A | Tài liệu A, chưa khóa | `permit-editor` khớp | `Permit` |
-| Editor tại A | Tài liệu A, đã khóa | `deny-locked` khớp | `Deny` |
-| Editor tại B | Tài liệu A | `deny-cross-tenant` khớp | `Deny` |
-| Viewer tại A, không phải owner | Tài liệu A, chưa khóa | Không có `Permit` phù hợp | `Deny` theo mặc định |
-| Owner tại A, không có role editor | Tài liệu A, chưa khóa | `permit-owner` khớp | `Permit` |
-| Editor tại A | Không xác minh được `locked` | Không đánh giá được điều kiện bắt buộc | `Indeterminate`; PEP dừng |
+| Editor at A | Document A, unlocked | `permit-editor` matches | `Permit` |
+| Editor at A | Document A, locked | `deny-locked` matches | `Deny` |
+| Editor at B | Document A | `deny-cross-tenant` matches | `Deny` |
+| Viewer at A, not owner | Document A, unlocked | No matching `Permit` | `Deny` by default |
+| Owner at A, without editor role | Document A, unlocked | `permit-owner` matches | `Permit` |
+| Editor at A | Unable to verify `locked` | Cannot evaluate required condition | `Indeterminate`; PEP stops |
 
-Trong bảng, việc đối chiếu `rolesInTenant` luôn dùng role của **tenant đã xác minh**, không dùng role tổng hợp của người dùng trên tất cả tenant.
+In the table, checking `rolesInTenant` always uses roles from the **verified tenant**, never an aggregated list of the user's roles across all tenants.
 
-## 5. Khi nhiều quy tắc mâu thuẫn: combining algorithm
+## 5. When Multiple Rules Conflict: Combining Algorithms
 
-Một yêu cầu có thể khớp đồng thời nhiều rule. Chẳng hạn `editor` đang cố sửa tài liệu bị khóa: quy tắc role nói `Permit`, còn rule khóa tài liệu nói `Deny`. **Thuật toán kết hợp** quyết định hiệu lực chung của tập quy tắc.
+A single request can match multiple rules simultaneously. For example, an `editor` tries to update a locked document: the role rule says `Permit`, while the lock rule says `Deny`. A **combining algorithm** determines the overall effect of the rule set.
 
-| Thuật toán | Cách hiểu | Khi nên cân nhắc |
+| Algorithm | Interpretation | When to Consider |
 | --- | --- | --- |
-| **Deny-overrides** | Một `Deny` áp dụng được ưu tiên hơn các `Permit`; phải xử lý `Indeterminate` có thể ảnh hưởng kết quả một cách an toàn | Chính sách có các lệnh cấm bắt buộc, tenant isolation, dữ liệu nhạy cảm |
-| **Permit-overrides** | Một `Permit` áp dụng được ưu tiên hơn `Deny` theo ngữ nghĩa cụ thể của engine | Quy trình ngoại lệ được thiết kế và đánh giá rủi ro chặt chẽ |
-| **First-applicable** | Chọn hiệu lực của rule đầu tiên có thể áp dụng theo thứ tự đã xác định | Hệ thống mà thứ tự rule được quản trị, review và kiểm thử rõ ràng |
-| **Only-one-applicable** | Chỉ chấp nhận một rule áp dụng; nhiều rule áp dụng là xung đột cần giải quyết | Muốn ngăn chồng chéo và buộc tác giả chính sách phân tách điều kiện |
+| **Deny-overrides** | An applicable `Deny` takes precedence over `Permit`; must safely handle `Indeterminate` that could affect the outcome | Policies with mandatory prohibitions, tenant isolation, sensitive data |
+| **Permit-overrides** | An applicable `Permit` takes precedence over `Deny` per engine semantics | Tightly designed and risk-assessed exception workflows |
+| **First-applicable** | Picks the effect of the first applicable rule in a defined order | Systems where rule order is strictly governed, reviewed, and tested |
+| **Only-one-applicable** | Accepts only one applicable rule; multiple applicable rules indicate a conflict to resolve | Preventing overlaps and forcing policy authors to keep conditions disjoint |
 
-Không có thuật toán nào “đúng cho mọi tình huống”. Mỗi cách cần định nghĩa chính xác cho `NotApplicable` và `Indeterminate`. Ví dụ, một evaluator dùng deny-overrides nhưng có rule Deny gặp lỗi đánh giá không thể tùy tiện lấy một Permit khác làm kết quả cuối; nếu rule bị lỗi có thể đã từ chối, cách xử lý an toàn là `Indeterminate` (trừ khi đã có Deny chắc chắn từ rule khác).
+No single algorithm is "right for every situation." Each approach must precisely define `NotApplicable` and `Indeterminate`. For example, an evaluator using deny-overrides where a Deny rule hits an evaluation error cannot arbitrarily pick another Permit as the final result; if the errored rule might have denied, safe handling is `Indeterminate` (unless a definite Deny already came from another rule).
 
-### Hai trường hợp cần phân biệt
+### Two Cases to Distinguish
 
-**Trường hợp A — có Deny chắc chắn:** `deny-locked` trả `Deny`, `permit-editor` trả `Permit`. Với deny-overrides, kết quả là `Deny`.
+**Case A — definite Deny:** `deny-locked` returns `Deny`, `permit-editor` returns `Permit`. Under deny-overrides, the result is `Deny`.
 
-**Trường hợp B — Deny chưa biết do lỗi:** không tải được `resource.locked` nên `deny-locked` trả `Indeterminate`, trong khi một rule Permit khác có thể khớp. Bộ kết hợp thận trọng phải xử lý thành `Indeterminate` hoặc một trạng thái từ chối an toàn theo đặc tả, không lẳng lặng trả `Permit`.
+**Case B — unknown Deny due to error:** failing to load `resource.locked` causes `deny-locked` to return `Indeterminate`, while another Permit rule could match. A cautious combiner must resolve to `Indeterminate` or a safe deny state per specification, never silently returning `Permit`.
 
-Các chuẩn như XACML có những biến thể kết quả và thuật toán kết hợp chi tiết hơn. Khi dùng một engine cụ thể, phải kiểm tra **đúng đặc tả và phiên bản triển khai**, thay vì suy diễn từ tên thuật toán.
+Standards such as XACML define more detailed outcome variants and combining algorithms. When using a specific engine, verify the **exact specification and implementation version**, rather than inferring behavior from the algorithm name alone.
 
-## 6. Mặc định từ chối (deny by default) và explicit deny
+## 6. Deny by Default and Explicit Deny
 
-**Deny by default** là nguyên tắc: nếu hệ thống không có căn cứ xác thực để cho phép yêu cầu, PEP không thực thi. Nó khác với một **explicit Deny rule**.
+**Deny by default** is the principle that if the system lacks a verified basis to allow a request, the PEP does not execute it. It differs from an **explicit Deny rule**.
 
-- **Explicit Deny:** chính sách nêu điều cấm rõ ràng, ví dụ “tài liệu đã khóa thì không cho sửa”.
-- **Implicit/default deny:** không có Permit hợp lệ cho hành động đó, ví dụ `viewer` không có rule sửa tài liệu.
-- **Indeterminate:** không xác định được quyền vì lỗi; hành động phải dừng, nhưng audit vận hành cần biết đây là lỗi đánh giá, không phải một `Deny` hợp lệ của chính sách.
+- **Explicit Deny:** policy states an explicit prohibition, e.g., "locked documents must not be edited."
+- **Implicit/default deny:** no valid Permit exists for that action, e.g., `viewer` has no document-update rule.
+- **Indeterminate:** unable to determine authorization due to error; the action must halt, but operational audits need to know this was an evaluation error rather than a valid policy `Deny`.
 
-Deny by default giúp an toàn khi bổ sung tài nguyên, endpoint hoặc role mới. Nếu một API chưa có rule cho `report:export`, không nên cho xuất chỉ vì có `document:read` hoặc một role tên “manager”.
+Deny by default provides safety when adding new resources, endpoints, or roles. If an API does not yet have a rule for `report:export`, it must not allow exports just because the user has `document:read` or a role named "manager."
 
-**“Có một rule Permit” chưa đủ** nếu chính sách còn có Deny áp dụng theo thuật toán kết hợp, nếu bối cảnh không đáng tin cậy hoặc nếu PEP chưa thực hiện kiểm tra bắt buộc. Kết quả cuối phải được tính từ toàn bộ tập rule thuộc phạm vi đang dùng, sau đó được thực thi ở server.
+**"Having one Permit rule" is not enough** if the policy also has an applicable Deny under the combining algorithm, if the context is untrusted, or if the PEP has not performed mandatory checks. The final result must be computed from the entire active rule set in scope and enforced on the server.
 
-## 7. Tách effect khỏi kết quả HTTP và nghiệp vụ
+## 7. Separating Effects from HTTP and Business Outcomes
 
-`Permit`/`Deny` là kết quả phân quyền; HTTP status là cách API truyền đạt kết quả xử lý. Không nên đồng nhất hai tầng này:
+`Permit`/`Deny` are authorization outcomes; HTTP status codes are how an API communicates processing results. These two layers should not be conflated:
 
-| Tình huống | Quyết định quyền | HTTP thường dùng | Ý nghĩa |
+| Situation | Authorization Decision | Common HTTP Status | Meaning |
 | --- | --- | --- | --- |
-| Không có token hoặc token không hợp lệ | Chưa thể xác thực để đánh giá | `401 Unauthorized` | Yêu cầu xác thực |
-| Đã xác thực, quy tắc cấm hành động | `Deny` | `403 Forbidden` | Không đủ quyền |
-| Tài nguyên nằm ngoài tenant được phép nhìn thấy | Không tiết lộ tài nguyên; có thể từ chối trước PDP | `404 Not Found` | Che giấu sự tồn tại theo chính sách |
-| Không rule nào áp dụng | `NotApplicable` → default deny | `403` hoặc `404` theo chính sách | Không có căn cứ cấp quyền |
-| Evaluator/nguồn thuộc tính gặp sự cố | `Indeterminate` | `500`/`503` đã chuẩn hóa | Lỗi hệ thống, không được thực thi |
-| Policy `Permit`, thao tác ghi DB bị lỗi | `Permit` | `500` hoặc lỗi nghiệp vụ phù hợp | Có quyền nhưng thao tác chưa thành công |
+| Missing or invalid token | Not yet authenticated for evaluation | `401 Unauthorized` | Authentication required |
+| Authenticated, rule forbids action | `Deny` | `403 Forbidden` | Insufficient permissions |
+| Resource outside visible tenant | Do not reveal resource; may reject before PDP | `404 Not Found` | Conceal existence per policy |
+| No rule applies | `NotApplicable` → default deny | `403` or `404` per policy | No basis to grant permission |
+| Evaluator/attribute source fails | `Indeterminate` | Standardized `500`/`503` | System error, must not execute |
+| Policy `Permit`, DB write fails | `Permit` | `500` or appropriate business error | Authorized, but operation did not succeed |
 
-Lưu ý **`Permit` không có nghĩa dữ liệu đã được sửa thành công**. Transaction có thể rollback sau khi kiểm quyền. Audit nên tách quyết định quyền với kết quả hành động thực sự.
+Note that **`Permit` does not mean data was successfully modified**. A transaction may roll back after the permission check. Auditing should separate the authorization decision from the actual outcome of the action.
 
-## 8. Ví dụ TypeScript: evaluator đơn giản với deny-overrides
+## 8. TypeScript Example: Simple Evaluator with Deny-Overrides
 
-Ví dụ xây dựng một bộ đánh giá minh họa cho hành động `document:update`. Điều kiện được khai báo bằng **các toán tử giới hạn**, không chạy mã tùy ý từ chính sách. Để ngắn gọn, dữ liệu đã được giả định có kiểu đúng; production cần schema validation, xác thực nguồn thông tin và kiểm tra phiên bản chính sách.
+The example builds an illustrative evaluator for the `document:update` action. Conditions are declared using **bounded operators**, without running arbitrary code from policies. For brevity, inputs are assumed to be properly typed; production requires schema validation, information-source verification, and policy version checks.
 
 ```ts
 type Effect = "Permit" | "Deny";
@@ -214,7 +214,7 @@ type RuleResult = Effect | "NotApplicable" | "Indeterminate";
 
 type Subject = Readonly<{
   id: string;
-  tenantId: string;       // Tenant đã xác minh của request.
+  tenantId: string;       // Verified tenant of the request.
   rolesInTenant: readonly string[];
 }>;
 
@@ -223,7 +223,7 @@ type Resource = Readonly<{
   type: "document";
   tenantId: string;
   ownerId: string;
-  locked: boolean | null; // null: không lấy được dữ kiện cần thiết.
+  locked: boolean | null; // null: unable to obtain required fact.
 }>;
 
 type AuthorizationRequest = Readonly<{
@@ -285,7 +285,7 @@ function checkCondition(
 ): boolean {
   const { subject, resource } = req;
 
-  // Một thuộc tính được yêu cầu nhưng không xác minh được là lỗi.
+  // A required attribute that cannot be verified is an error.
   if (!subject.tenantId || !resource.tenantId) {
     throw new Error("MISSING_TENANT");
   }
@@ -320,8 +320,8 @@ function evaluateRule(
   }
 
   try {
-    // Đánh giá tất cả điều kiện để không bỏ qua lỗi thuộc tính.
-    // Điều kiện false => rule không áp dụng, miễn là không gặp lỗi.
+    // Evaluate all conditions so attribute errors are not skipped.
+    // A false condition => rule is not applicable, provided no error occurred.
     let applies = true;
     for (const condition of rule.all) {
       if (!checkCondition(condition, req)) applies = false;
@@ -356,7 +356,7 @@ function evaluateDenyOverrides(
   if (denyRuleIds.length > 0) {
     return { result: "Deny", matchedRuleIds: denyRuleIds };
   }
-  // Không có Deny chắc chắn: lỗi có thể che giấu một Deny khác.
+  // No definite Deny: an error might have masked another Deny.
   if (hasIndeterminate) {
     return { result: "Indeterminate", matchedRuleIds: [] };
   }
@@ -369,34 +369,34 @@ function evaluateDenyOverrides(
 function mayUpdateDocument(req: AuthorizationRequest): boolean {
   const decision = evaluateDenyOverrides(rules, req);
 
-  // PEP chỉ chấp nhận Permit xác định.
-  // Audit nên ghi riêng decision.result và policy revision.
+  // PEP accepts only a definite Permit.
+  // Auditing should separately record decision.result and policy revision.
   return decision.result === "Permit";
 }
 ```
 
-Đây là **mô hình học tập** cho một tập rule cố định; chưa có kiểm tra schema của policy, nguồn thuộc tính, quyền tenant tại repository, luồng audit và tình huống thay đổi tài nguyên giữa lúc kiểm tra và ghi. Khi dùng trong ứng dụng thật:
+This is a **learning model** for a fixed rule set; it does not yet include policy schema validation, attribute provenance, tenant scoping at the repository, audit flows, or handling resource changes between check and write. When used in a real application:
 
-1. **Dữ liệu đáng tin cậy:** `subject.id` và `rolesInTenant` từ xác thực/membership ở server; `resource.tenantId`, `ownerId`, `locked` từ DB của dịch vụ sở hữu tài nguyên. Không tin `roles`/`tenantId` do client tự khai.
-2. **Truy vấn theo tenant:** tải tài nguyên với điều kiện tenant đã xác minh; không gửi ra ngoài thông tin đối tượng trước khi kiểm quyền.
-3. **Lỗi không biến thành Permit:** `NotApplicable`, `Deny`, `Indeterminate` đều chặn thao tác. Nhưng handler nên phân biệt từ chối quyền và lỗi hạ tầng để log, audit và HTTP đúng.
-4. **Revision chính sách:** quyết định cần gắn với version hoặc hash policy đang có hiệu lực; không dùng snapshot sai tenant hoặc quá cũ theo chính sách độ tươi.
-5. **Kiểm tra lại khi ghi:** nếu `locked`, owner, tenant hoặc membership có thể đổi, thao tác cập nhật phải có transaction, điều kiện cập nhật hoặc kiểm tra lại quyền trong ranh giới nhất quán.
-6. **Giới hạn DSL:** production chỉ cho phép toán tử, tên thuộc tính, loại dữ liệu và phép kết hợp đã được định nghĩa rõ; tuyệt đối không dùng `eval` đối với chính sách nhập từ nơi không đáng tin cậy.
+1. **Trusted data:** `subject.id` and `rolesInTenant` come from server-side authentication/membership; `resource.tenantId`, `ownerId`, and `locked` come from the resource-owning service's DB. Do not trust client-claimed `roles`/`tenantId`.
+2. **Tenant-scoped queries:** load resources using the verified tenant condition; never emit object information externally before checking permissions.
+3. **Errors never become Permit:** `NotApplicable`, `Deny`, and `Indeterminate` all block the operation. However, handlers should distinguish permission denials from infrastructure errors for proper logging, auditing, and HTTP responses.
+4. **Policy revision:** decisions should be tied to the active policy version or hash; do not use a wrong-tenant snapshot or one that is too stale for the freshness policy.
+5. **Re-check on write:** if `locked`, owner, tenant, or membership can change, the update operation must use a transaction, conditional update, or re-check permissions within a consistency boundary.
+6. **DSL restrictions:** production allows only well-defined operators, attribute names, data types, and combinators; never use `eval` on policies loaded from untrusted sources.
 
-### Lưu ý về điều kiện thiếu dữ liệu
+### Note on Missing-Data Conditions
 
-Trong ví dụ, `locked = null` được dùng để mô phỏng dữ liệu không xác định. Hệ thống thực tế cần phân biệt giữa “tài liệu thực sự có giá trị `null` hợp lệ” và “không thể đọc dữ liệu vì lỗi”. Nếu `null` là giá trị nghiệp vụ hợp lệ thì ngữ nghĩa rule phải được quy định riêng.
+In the example, `locked = null` is used to simulate unknown data. Real systems must distinguish between "the document legitimately has a valid `null` value" and "unable to read data due to an error." If `null` is a valid business value, rule semantics must be specified separately.
 
-## 9. Tính đúng đắn của tenant và quyền theo đối tượng
+## 9. Tenant Correctness and Object-Level Permissions
 
-Một chính sách `Permit` theo role là nguồn dễ tạo lỗ hổng **BOLA/IDOR** khi không đi kèm điều kiện tài nguyên. Ví dụ:
+A role-based `Permit` policy is a common source of **BOLA/IDOR** vulnerabilities when unaccompanied by resource conditions. Example:
 
 ```text
-Sai:
+Wrong:
   Permit if "editor" in subject.allRoles
 
-Đúng hơn:
+Better:
   Permit if
     "editor" in subject.rolesFor(activeTenant)
     AND subject.tenantId == resource.tenantId
@@ -404,30 +404,30 @@ Sai:
     AND action == "document:update"
 ```
 
-Ở phiên bản sai, `editor` của tenant B có thể cấp quyền sửa tài liệu tenant A. Ở phiên bản đúng hơn, policy xét role gắn với tenant đang làm việc, resource thuộc tenant đó và trạng thái đối tượng. Cũng phải đảm bảo server xác thực membership tenant trước khi xây context.
+In the wrong version, an `editor` of tenant B could be granted permission to edit tenant A's document. In the better version, the policy checks the role bound to the active tenant, that the resource belongs to that tenant, and the object's state. The server must also verify tenant membership before building the context.
 
-**Quyền đối tượng** còn có thể dựa vào chủ sở hữu, người được chia sẻ, dự án hoặc trạng thái phê duyệt. Một rule `Permit` cho owner không đương nhiên vượt qua quy tắc `Deny` đối với tài liệu khóa nếu combining algorithm đã chọn `deny-overrides`.
+**Object permissions** can also rely on owner, shared users, projects, or approval states. An owner `Permit` rule does not inherently override a `Deny` rule on locked documents if the combining algorithm is `deny-overrides`.
 
-Nếu tổ chức cho phép ngoại lệ, nên định nghĩa quy trình và policy rõ ràng, ví dụ một action riêng `document:unlock` được cấp cho quản trị viên, thay vì ngầm chuyển một rule Permit tổng quát thành lệnh bỏ qua mọi Deny.
+If an organization allows exceptions, it should define explicit workflows and policies—such as a separate `document:unlock` action granted to administrators—rather than implicitly turning a general Permit rule into an override of all Denies.
 
-## 10. Nghĩa vụ và ràng buộc bổ sung sau Permit
+## 10. Obligations and Additional Constraints After Permit
 
-Một số policy engine có thể trả cùng quyết định `Permit` những **obligation** hoặc **advice**:
+Some policy engines can return **obligations** or **advice** alongside a `Permit` decision:
 
-- Yêu cầu xác thực tăng cường trước khi xuất dữ liệu nhạy cảm.
-- Bắt buộc tạo audit record bền vững cho thao tác đổi quyền.
-- Giới hạn các trường được trả về hoặc yêu cầu che dữ liệu.
-- Áp dụng bộ lọc bản ghi theo tenant và quyền đối tượng.
+- Require step-up authentication before exporting sensitive data.
+- Mandate creating a durable audit record for permission-changing operations.
+- Restrict returned fields or require data masking.
+- Apply record filters by tenant and object permissions.
 
-Không nên coi `Permit` là giấy phép bỏ qua các nghĩa vụ bắt buộc. Nếu kết quả có một obligation phải thực thi mà PEP không hỗ trợ, chính sách cần quy định hành vi an toàn; thông thường phải từ chối tác động thay vì tiếp tục.
+Do not treat `Permit` as a license to ignore mandatory obligations. If a result includes a mandatory obligation that the PEP does not support, the policy must specify safe behavior; usually the action must be rejected rather than proceeding.
 
-Ví dụ, rule `Permit` cho phép xuất báo cáo nhưng yêu cầu xác thực mạnh gần đây. Nếu hệ thống chưa kiểm tra được trạng thái xác thực mạnh, không được xuất báo cáo chỉ vì `effect = Permit`.
+For example, a `Permit` rule allows exporting a report but requires recent strong authentication. If the system cannot verify strong authentication status, it must not export the report merely because `effect = Permit`.
 
-Cách triển khai nghĩa vụ phụ thuộc engine và giao thức giữa PDP/PEP. Với ví dụ TypeScript ở trên, obligation chưa được mô hình hóa; muốn thêm phải mở rộng kiểu quyết định và thực thi đúng ở PEP.
+How obligations are implemented depends on the engine and the protocol between PDP/PEP. In the TypeScript example above, obligations are not modeled; adding them requires extending the decision type and enforcing them properly in the PEP.
 
-## 11. Phiên bản chính sách, audit và quan sát
+## 11. Policy Versioning, Auditing, and Observability
 
-Một quyết định phân quyền chỉ có thể được giải thích đầy đủ khi biết nó dùng **phiên bản policy nào** và các thuộc tính nào đã được xác minh tại thời điểm đó. Ví dụ bản ghi audit nội bộ:
+An authorization decision can only be fully explained when you know **which policy version** it used and which attributes were verified at that time. Example internal audit record:
 
 ```json
 {
@@ -447,36 +447,36 @@ Một quyết định phân quyền chỉ có thể được giải thích đầ
 }
 ```
 
-Audit trên là dữ liệu **phía server**, không phải thông điệp trả về client. Trong response, hệ thống có thể trả mã công khai `ACCESS_DENIED` và `requestId`; không cần tiết lộ cấu trúc role, điều kiện ABAC hoặc những rule đang bảo vệ tài nguyên.
+The audit above is **server-side** data, not a message returned to the client. In the response, the system may return a public code `ACCESS_DENIED` and `requestId`; there is no need to expose role structures, ABAC conditions, or the rules protecting the resource.
 
-Cần phân biệt audit quyết định `Permit`/`Deny` với audit **hành động thực hiện thành công/thất bại**. Một lần `Permit` vẫn có thể dẫn tới transaction rollback. Với một yêu cầu bị từ chối, điểm thực thi quyền nên tạo dấu vết đủ để tra cứu; nếu policy engine bị lỗi, log cần đánh dấu lỗi phân giải/đánh giá thay vì giả là Deny hợp lệ.
+Distinguish auditing the `Permit`/`Deny` decision from auditing **whether the action succeeded or failed**. A `Permit` can still end in a transaction rollback. For a denied request, the enforcement point should leave a sufficient trace for lookup; if the policy engine failed, logs should mark a resolution/evaluation error instead of pretending it was a valid Deny.
 
-Có thể theo dõi số lượng `Permit`, `Deny`, `NotApplicable`, `Indeterminate` theo service, action và phiên bản policy ở mức tổng hợp. Không đặt token, email, `requestId` hay `resourceId` vào nhãn metric có số lượng giá trị lớn; đưa các giá trị cần tra cứu vào log được kiểm soát quyền truy cập.
+Aggregate counts of `Permit`, `Deny`, `NotApplicable`, and `Indeterminate` can be tracked by service, action, and policy version. Do not put tokens, emails, `requestId`, or `resourceId` into high-cardinality metric labels; place lookup values in access-controlled logs.
 
-## 12. Kiểm thử Permit/Deny theo ma trận
+## 12. Matrix Testing for Permit/Deny
 
-Kiểm thử phải xác minh cả **kết quả quyết định** và **việc không phát sinh tác dụng phụ trái phép**.
+Testing must verify both the **decision outcome** and the **absence of unauthorized side effects**.
 
-| Ca | Kết quả kỳ vọng | Tác dụng phụ |
+| Case | Expected Result | Side Effects |
 | --- | --- | --- |
-| Editor A cập nhật tài liệu A chưa khóa | `Permit` | Chỉ cập nhật đúng tài liệu được phép |
-| Editor A cập nhật tài liệu A đã khóa | `Deny` dù rule editor cho phép | Không sửa dữ liệu |
-| Editor B thử cập nhật tài liệu A | `Deny` hoặc chặn trước PDP theo tenant | Không đọc/ghi ngoài tenant |
-| Viewer A không phải owner cập nhật tài liệu A | `NotApplicable` → default deny | Không sửa dữ liệu |
-| Owner A cập nhật tài liệu A chưa khóa | `Permit` | Có thể sửa nếu mọi kiểm tra khác đạt |
-| Tài liệu thiếu trạng thái `locked` bắt buộc | `Indeterminate` hoặc lỗi an toàn tương đương | Không sửa dữ liệu |
-| Policy bundle không tải được | Lỗi vận hành, fail closed | Không thực thi |
-| Không có rule cho `document:read` trong bộ policy chỉ có update | `NotApplicable` → default deny | Không trả dữ liệu |
-| Hai rule Permit và Deny cùng khớp | `Deny` với `deny-overrides` | Không thực thi |
-| Rule Deny lỗi, rule Permit khớp | Không được tự cấp Permit | Không thực thi |
-| Policy revision bị thu hồi hoặc sai tenant | Không sử dụng policy sai phạm vi | Không thực thi |
-| Role bị thu hồi khi token còn hạn | Quyết định dựa trên grant hiện hành theo yêu cầu độ tươi | Không tiếp tục quyền cũ ngoài giới hạn cho phép |
-| Resource bị khóa giữa kiểm tra và commit | Kiểm tra lại/ràng buộc transaction | Không ghi trái điều kiện |
-| Gửi role/tenant giả từ client | Server bỏ qua bằng chứng không đáng tin | Không mở rộng quyền |
-| PEP nhận `Permit` với obligation bắt buộc chưa thực thi được | Từ chối hoặc chuyển sang luồng thỏa obligation | Không bỏ qua nghĩa vụ |
-| Response trả lỗi nhưng DB vẫn thay đổi | Test thất bại; phát hiện lỗ hổng | Phải rollback hoặc chặn trước tác động |
+| Editor A updates unlocked document A | `Permit` | Updates only the permitted document |
+| Editor A updates locked document A | `Deny` despite editor rule permitting | No data modification |
+| Editor B tries to update document A | `Deny` or blocked pre-PDP by tenant | No cross-tenant read/write |
+| Viewer A (not owner) updates document A | `NotApplicable` → default deny | No data modification |
+| Owner A updates unlocked document A | `Permit` | Can update if all other checks pass |
+| Document missing required `locked` state | `Indeterminate` or equivalent safe error | No data modification |
+| Policy bundle fails to load | Operational error, fail closed | No execution |
+| No rule for `document:read` in update-only policy | `NotApplicable` → default deny | No data returned |
+| Both Permit and Deny rules match | `Deny` with `deny-overrides` | No execution |
+| Deny rule errors, Permit rule matches | Must not auto-grant Permit | No execution |
+| Policy revision revoked or wrong tenant | Do not use out-of-scope policy | No execution |
+| Role revoked while token still valid | Decision uses current grant per freshness requirement | Do not continue stale access past allowed window |
+| Resource locked between check and commit | Re-check / transaction constraint | Do not write violating condition |
+| Forged role/tenant sent from client | Server ignores untrusted evidence | No privilege escalation |
+| PEP receives `Permit` with unsupported mandatory obligation | Reject or route to obligation-fulfillment flow | Do not skip obligation |
+| Response returns error but DB still changes | Test fails; vulnerability detected | Must roll back or block before effect |
 
-Một ví dụ test ở mức evaluator:
+An example evaluator-level test:
 
 ```ts
 const req: AuthorizationRequest = {
@@ -501,45 +501,45 @@ if (decision.result !== "Deny") {
 }
 ```
 
-Đối với hệ thống thật, bổ sung integration test từ request đến service/database và negative test BOLA/IDOR. Test evaluator trả `Deny` là cần thiết nhưng chưa chứng minh rằng mọi endpoint đều thực thi đúng kết quả đó.
+For real systems, add integration tests from request down to service/database and negative BOLA/IDOR tests. Testing that the evaluator returns `Deny` is necessary, but does not prove every endpoint enforces that outcome properly.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Dùng `NotApplicable` như `Permit`:** không có rule áp dụng nhưng API vẫn trả dữ liệu.
-- **Biến mọi lỗi evaluator thành `Deny` trong audit:** hành động được chặn nhưng vận hành không phân biệt được policy cấm với hệ thống lỗi.
-- **Chỉ kiểm tra role mà bỏ qua resource:** role editor ở một tenant thành quyền sửa ở tenant khác.
-- **Áp dụng sai combining algorithm:** cho một rule Permit vượt lệnh cấm bắt buộc vì dùng `permit-overrides` ngoài chủ đích.
-- **Phụ thuộc vào thứ tự rule không được quản lý:** một policy mới đưa lên đầu khiến `first-applicable` thay đổi quyền ngoài dự kiến.
-- **Có rule `Deny` nhưng quên PEP:** endpoint/worker vẫn thực thi vì không gọi policy engine.
-- **Ghi `Permit` là hoàn tất nghiệp vụ:** log sai khi transaction hoặc worker thất bại.
-- **Không có default deny:** action mới hoặc resource mới vô tình mở quyền truy cập.
-- **Cache quyết định thiếu subject/action/resource/tenant:** tái sử dụng `Permit` cho yêu cầu khác.
-- **Cho evaluator chạy mã tùy ý trong rule:** biến policy thành bề mặt thực thi mã và khó kiểm soát thay đổi.
+- **Treating `NotApplicable` as `Permit`:** no rule applies, yet the API still returns data.
+- **Turning every evaluator error into `Deny` in audits:** the action is blocked, but operations cannot distinguish policy denials from system failures.
+- **Checking only role and ignoring the resource:** an editor role in one tenant turns into edit access in another tenant.
+- **Using the wrong combining algorithm:** letting a Permit rule override a mandatory prohibition due to unintended `permit-overrides`.
+- **Relying on unmanaged rule ordering:** putting a new policy at the top changes permissions unexpectedly under `first-applicable`.
+- **Having a `Deny` rule but forgetting the PEP:** endpoints/workers still execute because they do not invoke the policy engine.
+- **Logging `Permit` as business completion:** misleading logs when the transaction or worker fails.
+- **No deny by default:** new actions or resources accidentally open access.
+- **Decision cache keys missing subject/action/resource/tenant:** reusing `Permit` for a different request.
+- **Letting the evaluator run arbitrary code inside rules:** turns policies into a code execution surface and makes changes hard to govern.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Ứng dụng quản lý đơn hàng có các yêu cầu:
+An order management application has these requirements:
 
-- Role `sales` trong tenant được xem đơn hàng của tenant mình.
-- Role `manager` trong tenant được cập nhật đơn hàng chưa khóa.
-- Không người dùng nào được cập nhật đơn hàng của tenant khác.
-- Đơn hàng đã `archived` thì không được cập nhật, kể cả manager.
-- Mọi action chưa được khai báo đều bị từ chối.
+- The `sales` role in a tenant can view orders of their own tenant.
+- The `manager` role in a tenant can update unlocked orders.
+- No user may update orders belonging to another tenant.
+- Orders marked `archived` must not be updated, even by a manager.
+- Any undeclared action is denied.
 
-Hãy thiết kế các rule `Permit` và `Deny` có target, condition, effect rõ ràng, chọn combining algorithm và giải thích lựa chọn đó. Sau đó xét các yêu cầu: manager cập nhật đơn chưa khóa; manager cập nhật đơn đã lưu trữ; manager của tenant B cập nhật đơn tenant A; sales đọc đơn của tenant mình; và yêu cầu cập nhật khi không lấy được thuộc tính `archived`.
+Design `Permit` and `Deny` rules with clear targets, conditions, and effects, choose a combining algorithm, and justify your choice. Then evaluate these requests: manager updates an unlocked order; manager updates an archived order; manager of tenant B updates an order of tenant A; sales reads an order of their own tenant; and an update request when the `archived` attribute cannot be retrieved.
 
-**Gợi ý đánh giá:** Với `deny-overrides`, một `Deny` cấm cập nhật đơn đã lưu trữ phải thắng `Permit` theo role manager. Cùng tenant vẫn là điều kiện cần, còn thuộc tính `archived` không xác định phải chặn cập nhật. Cần kiểm quyền tại server và ràng buộc tenant khi tải đơn, không chỉ ghi ra JSON policy.
+**Evaluation hints:** With `deny-overrides`, a `Deny` forbidding updates to archived orders must beat the manager role's `Permit`. Same tenant remains a prerequisite, and an unknown `archived` attribute must block the update. Permissions must be enforced on the server and tenant-scoped when loading orders, not merely written down in JSON policy.
 
-## 15. Checklist áp dụng
+## 15. Implementation Checklist
 
-Trước khi phát hành một policy language mới hoặc sửa các rule hiện có, xác nhận:
+Before releasing a new policy language or modifying existing rules, confirm:
 
-1. Mỗi rule có target, condition và effect `Permit`/`Deny` rõ ràng, dùng thuộc tính từ nguồn đáng tin cậy.
-2. `NotApplicable` và `Indeterminate` có cách xử lý được định nghĩa, an toàn và được kiểm thử.
-3. Combining algorithm được lựa chọn công khai, đặc biệt khi có mâu thuẫn Permit/Deny.
-4. Mặc định từ chối khi không có căn cứ Permit hợp lệ; không bỏ qua các nghĩa vụ bắt buộc.
-5. Tenant, quyền đối tượng, action và trạng thái resource đều được kiểm tra tại server, kể cả ở worker hoặc endpoint nội bộ.
-6. Có policy revision, audit quyết định, test thay đổi quyền và biện pháp rollback khi phát hành sai.
-7. Test tiêu cực xác minh rằng thao tác bị chặn **không gây thay đổi dữ liệu hoặc rò rỉ tài nguyên**.
+1. Every rule has a clear target, condition, and `Permit`/`Deny` effect using attributes from trusted sources.
+2. `NotApplicable` and `Indeterminate` have defined, safe, and tested handling.
+3. The combining algorithm is explicitly chosen, especially for Permit/Deny conflicts.
+4. Default deny applies when no valid Permit basis exists; mandatory obligations are never skipped.
+5. Tenant, object permissions, action, and resource state are all checked on the server, including in workers and internal endpoints.
+6. Policy revisions, decision audits, permission-change tests, and rollback procedures are in place for bad releases.
+7. Negative tests verify that blocked operations **cause no data modification or resource leakage**.
 
-Hiểu đúng `Permit` và `Deny` giúp lập trình viên biến yêu cầu bảo mật thành chính sách có thể đọc, đánh giá và kiểm thử. Sự an toàn đến từ **ngữ nghĩa nhất quán**, **dữ liệu tin cậy**, **thuật toán kết hợp được xác định rõ** và **thực thi quyết định tại server** cho đúng chủ thể, hành động, tài nguyên và ngữ cảnh.
+Understanding `Permit` and `Deny` properly helps developers turn security requirements into readable, evaluable, and testable policies. Security comes from **consistent semantics**, **trusted data**, **well-defined combining algorithms**, and **server-side enforcement** for the right subject, action, resource, and context.

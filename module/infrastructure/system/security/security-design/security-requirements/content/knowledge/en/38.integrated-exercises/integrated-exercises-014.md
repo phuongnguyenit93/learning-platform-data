@@ -1,516 +1,516 @@
-# Checklist production security readiness
+# Production Security Readiness Checklist
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of the Practice Exercise
 
-Production security readiness là việc đánh giá một phiên bản, cấu hình và môi trường cụ thể đã đủ điều kiện bảo mật để đưa vào vận hành hay chưa.
+Production security readiness evaluates whether a specific version, configuration, and environment meet security conditions for operating in production.
 
-Checklist là công cụ hỗ trợ quyết định đó. Nó cần liên kết được với yêu cầu, rủi ro, kiến trúc và bằng chứng. Một dấu tích “đã bật xác thực” chưa cho biết mọi API có kiểm tra phiên hay không. Một báo cáo “backup thành công” chưa chứng minh có thể khôi phục dữ liệu và tiếp tục nghiệp vụ an toàn.
+A checklist is a tool supporting that decision. It must link to requirements, risks, architecture, and evidence. A checkmark saying "authentication enabled" does not show whether every API checks sessions. A "backup succeeded" report does not prove data can be restored and business resumed safely.
 
-Bài thực hành yêu cầu tạo một bộ hồ sơ để người có thẩm quyền đánh giá:
+The exercise requires producing a dossier enabling authorized decision-makers to evaluate:
 
-- Phạm vi phát hành và các đường xử lý thực tế.
-- Các yêu cầu bảo mật bắt buộc và điều kiện chặn phát hành.
-- Bằng chứng, phiên bản, môi trường và giới hạn kiểm chứng.
-- Khoảng trống, ngoại lệ, trách nhiệm và thời hạn.
-- Khả năng quan sát, ngăn tác động và phục hồi sau triển khai.
+- Release scope and actual processing paths.
+- Mandatory security requirements and release-blocking conditions.
+- Evidence, versions, environments, and verification limits.
+- Gaps, exceptions, accountability, and due dates.
+- Post-deployment observability, blast-radius containment, and recovery.
 
-Kết quả không phải lời khẳng định hệ thống “an toàn tuyệt đối”. Kết quả là một quyết định có phạm vi, dựa trên những điều đã được kiểm chứng và phần rủi ro còn lại đã được xử lý đúng thẩm quyền.
+The outcome is not a claim that the system is "100% secure". It is a scoped decision grounded in verified facts alongside residual risks handled under proper authority.
 
-Các mốc thời gian, vai trò và ngưỡng trong bài là giả định minh họa, không phải chuẩn bắt buộc chung cho mọi sản phẩm.
+Time milestones, roles, and thresholds in this exercise are illustrative assumptions, not universal mandatory standards for every product.
 
-## 2. Đề bài: phát hành tính năng xuất báo cáo nhiều tenant
+## 2. Problem Statement: Releasing a Multi-Tenant Report Export Feature
 
-### 2.1. Bối cảnh sản phẩm
+### 2.1. Product Context
 
-Một nền tảng phục vụ nhiều doanh nghiệp, mỗi doanh nghiệp là một tenant:
+A platform serves multiple enterprises, each enterprise being a tenant:
 
-1. Người dùng đăng nhập qua dịch vụ danh tính tập trung.
-2. API kiểm tra quyền tạo báo cáo.
-3. Yêu cầu hợp lệ tạo công việc trong hàng đợi.
-4. Worker truy vấn dữ liệu, tạo và lưu tệp riêng tư.
-5. API tải kiểm tra quyền trước khi cấp nội dung.
-6. Người quản trị có thể thu hồi quyền và tạm dừng chức năng xuất.
-7. Audit ghi hành động quan trọng; backup phục vụ phục hồi.
+1. Users log in via a centralized identity service.
+2. The API checks permissions to create reports.
+3. Valid requests enqueue jobs in a queue.
+4. Workers query data, create, and store private files.
+5. The download API checks permissions before serving content.
+6. Administrators can revoke permissions and pause export functionality.
+7. Audit records critical actions; backups support recovery.
 
-Bản phát hành RC-EXPORT-07 bổ sung đường tải và thay đổi cách worker xác định phạm vi tenant. Đây là thay đổi tác động trực tiếp đến ranh giới dữ liệu.
+Release RC-EXPORT-07 adds a download path and changes how the worker resolves tenant scope. This change directly impacts data boundaries.
 
-### 2.2. Phạm vi đánh giá
+### 2.2. Assessment Scope
 
-Checklist phải bao phủ:
+The checklist must cover:
 
-- Artifact ứng dụng, worker và định nghĩa cấu hình liên quan.
-- Tích hợp danh tính, nguồn quyền và vòng đời phiên.
-- Các điểm tạo, xử lý và tải báo cáo đã liệt kê.
-- Hàng đợi chính, xử lý thử lại và hàng đợi lỗi.
-- Kho tệp, cache, chỉ mục và bản sao trong phạm vi.
-- Danh tính kỹ thuật, bí mật và quyền triển khai.
-- Audit, cảnh báo, phương án hạn chế tác động và phục hồi.
-- Luồng vận hành sau khi triển khai.
+- Application artifacts, workers, and related configuration definitions.
+- Identity integration, permission sources, and session lifecycles.
+- All listed report creation, processing, and download points.
+- Primary queues, retry handling, and dead-letter queues.
+- File stores, caches, indices, and in-scope backups.
+- Technical identities, secrets, and deployment permissions.
+- Audit, alerting, impact-containment controls, and recovery.
+- Post-deployment operational workflows.
 
-Một môi trường thử tương tự production không tự chứng minh production có cấu hình đúng. Cần ghi những phần được kiểm chứng trước phát hành và những điều phải kiểm tra tại môi trường đích.
+A production-like staging environment does not prove production is configured accurately. Document what was verified pre-release and what must be checked in the target environment.
 
-### 2.3. Kiến trúc và ranh giới tin cậy
+### 2.3. Architecture and Trust Boundaries
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> API["API: xác thực và quyền"]
-    ID["Dịch vụ danh tính"] --> API
-    API --> DB[("Dữ liệu nghiệp vụ và quyền")]
-    API --> Q["Hàng đợi công việc"]
-    Q --> W["Worker xuất"]
+    U["User"] --> API["API: auth and permissions"]
+    ID["Identity service"] --> API
+    API --> DB[("Business and permission data")]
+    API --> Q["Job queue"]
+    Q --> W["Export worker"]
     W --> DB
-    W --> OBJ[("Kho tệp riêng tư")]
+    W --> OBJ[("Private file store")]
     API --> OBJ
-    API --> AUD["Nguồn audit"]
+    API --> AUD["Audit emitter"]
     W --> AUD
-    AUD --> STORE[("Kho audit và tra cứu")]
-    DB --> BAK[("Backup")]
+    AUD --> STORE[("Audit and search store")]
+    DB --> BAK[("Backups")]
     OBJ --> BAK
 ```
 
-Ngoài ranh giới trình duyệt–máy chủ, cần xét:
+Beyond the browser–server boundary, examine:
 
-- Ranh giới tenant A và tenant B.
-- Ranh giới giữa người khởi tạo và quyền của worker.
-- Ranh giới giữa thông điệp nhận được và dữ liệu đã xác minh.
-- Ranh giới giữa quyết định cho phép và việc trả nội dung.
-- Ranh giới giữa dữ liệu phục hồi cũ và trạng thái quyền hiện hành.
-- Ranh giới giữa ứng dụng và hệ thống quản trị triển khai.
+- Boundary between tenant A and tenant B.
+- Boundary between initiator and worker permissions.
+- Boundary between received messages and verified data.
+- Boundary between allow decisions and serving content.
+- Boundary between old recovered data and current permission state.
+- Boundary between application and deployment management systems.
 
-Sơ đồ là đầu vào để hỏi và kiểm chứng, không phải bằng chứng các ranh giới đã được bảo vệ.
+Diagrams are inputs for questioning and verification, not proof that boundaries are protected.
 
-## 3. Các yêu cầu nguồn của bài tập
+## 3. Source Requirements of the Exercise
 
-| ID | Cam kết cần kiểm chứng |
+| ID | Commitment to verify |
 | --- | --- |
-| SEC-ID-01 | Chỉ phiên ứng dụng hợp lệ từ tích hợp danh tính đã được xác minh mới đi vào API bảo vệ |
-| SEC-AZ-01 | Mọi đường tạo và tải kiểm tra danh tính, tenant, đối tượng và quyền hành động ở phía máy chủ |
-| SEC-JOB-01 | Worker xử lý đúng tenant của công việc đã được cấp quyền và kiểm tra lại quyền hiện hành trước khi tạo nội dung |
-| SEC-VAL-01 | Đầu vào có schema, kiểu, miền giá trị, giới hạn tài nguyên và hành vi từ chối rõ |
-| SEC-DATA-01 | Tệp không công khai; phản hồi, log và bản xuất chỉ có dữ liệu được phép |
-| SEC-KEY-01 | Danh tính kỹ thuật và bí mật có phạm vi tối thiểu, được quản lý và có đường thu hồi/thay thế đã kiểm chứng |
-| SEC-AUD-01 | Quyết định cấp nội dung và thay đổi quyền có dấu vết bền vững theo chính sách đã chốt |
-| SEC-OPS-01 | Có người trực, cảnh báo có người nhận và phương án hạn chế tác động trên các đường thuộc phạm vi |
-| SEC-REC-01 | Phục hồi đáp ứng mục tiêu thời gian/dữ liệu, áp lại quyền và xử lý công việc cũ trước khi mở lại |
-| SEC-REL-01 | Artifact triển khai đúng artifact đã được kiểm chứng; thay đổi cấu hình được truy vết |
+| SEC-ID-01 | Only valid app sessions from verified identity integration enter protected APIs |
+| SEC-AZ-01 | All create and download paths check identity, tenant, object, and action permissions server-side |
+| SEC-JOB-01 | Worker processes the exact authorized job's tenant and re-checks current permissions before generating content |
+| SEC-VAL-01 | Inputs have clear schemas, types, value domains, resource limits, and rejection behavior |
+| SEC-DATA-01 | Files are non-public; responses, logs, and exports contain allowed data only |
+| SEC-KEY-01 | Technical identities and secrets follow least scope, are managed, and have verified revocation/rotation paths |
+| SEC-AUD-01 | Content-delivery decisions and permission changes have durable trails per finalized policy |
+| SEC-OPS-01 | On-call staff, alert recipients, and impact-containment controls exist for in-scope paths |
+| SEC-REC-01 | Recovery meets time/data targets, re-applies permissions, and reconciles stale jobs before reopening |
+| SEC-REL-01 | Deployed artifact matches the exact verified artifact; config changes are traceable |
 
-Mỗi hàng tóm tắt cần được dẫn tới đặc tả chi tiết có phiên bản. Không dùng chính bảng tóm tắt này thay mọi tiêu chí hành vi.
+Each summary row must link to detailed versioned specs. Never use this summary table itself in place of behavioral criteria.
 
-### 3.1. Các quyết định giả định đã được chốt
+### 3.1. Finalized Assumed Decisions
 
-- Phiên hết hiệu lực khi chạm hạn nhàn rỗi 15 phút hoặc tuổi tuyệt đối 8 giờ, theo mốc máy chủ.
-- Tài khoản bị vô hiệu hóa tại nguồn ứng dụng phải mất khả năng sử dụng phiên trong tối đa 60 giây từ mốc commit.
-- Yêu cầu xuất có tối đa 10.000 bản ghi trong phạm vi được phép và khoảng ngày tối đa 31 ngày, tính cả hai đầu.
-- Tệp được tải qua API kiểm tra quyền; không có đường tải công khai hoặc liên kết mang quyền độc lập ngoài danh mục.
-- Worker phải kiểm tra lại quyền trước khi tạo nội dung xuất.
-- Quyết định cho phép cấp nội dung phải được lưu audit bền vững trước byte nội dung được bảo vệ đầu tiên.
-- Trong diễn tập mất kho nghiệp vụ thuộc phạm vi, mục tiêu phục hồi dịch vụ là 60 phút và mức mất dữ liệu nghiệp vụ tối đa là 15 phút.
-- Tạm dừng xuất phải ngăn yêu cầu mới và job chưa bắt đầu cấp nội dung trong tối đa 5 phút từ khi lệnh được nguồn điều khiển xác nhận.
+- Sessions expire upon hitting 15-minute idle or 8-hour absolute age, per server clocks.
+- Accounts disabled at the application source must lose session usability within at most 60 seconds from commit.
+- Export requests cap at 10,000 records within permitted scope and a date range of at most 31 days, inclusive of both ends.
+- Files download via permission-checked APIs; no public download paths or out-of-catalog capability links exist.
+- Workers must re-check permissions before generating export content.
+- Content-delivery allow decisions must be durably audited before the first protected content byte.
+- In in-scope business-store-loss drills, service recovery target is 60 minutes and max business data loss is 15 minutes.
+- Pausing exports must block new requests and jobs that have not begun serving content within at most 5 minutes from control-source confirmation.
 
-Chính sách phải đặc tả riêng thao tác đã qua điểm cấp nội dung hoặc luồng truyền đang chạy. Không hứa thu hồi được dữ liệu mà người dùng đã tải trước đó.
+Policies must separately specify operations past content-delivery start or active transfer streams. Never promise reclaiming data users already downloaded.
 
-RPO 15 phút không cho phép khôi phục lại quyền đã bị thu hồi một cách tùy ý. Sau phục hồi, phải có nguồn đối soát và điều kiện mở lại theo SEC-REC-01.
+A 15-minute RPO does not allow arbitrarily restoring revoked permissions. Post-recovery, reconciliation sources and reopening conditions must obey SEC-REC-01.
 
-## 4. Một checklist có thể dùng để quyết định
+## 4. A Checklist Usable for Decision-Making
 
-### 4.1. Mỗi dòng là một mệnh đề có thể đánh giá
+### 4.1. Each Row Is an Evaluable Statement
 
-Mẫu dòng:
+Row template:
 
-| Trường | Nội dung cần có |
+| Field | Required content |
 | --- | --- |
-| Check ID | Định danh ổn định |
-| Requirement/Risk ID | Yêu cầu và rủi ro nguồn |
-| Phạm vi | Artifact, cấu hình, môi trường, đường truy cập |
-| Tiêu chí đạt | Hành vi và ngưỡng cụ thể |
-| Phương pháp | Test, rà soát, kiểm tra cấu hình hoặc diễn tập |
-| Bằng chứng | Tham chiếu có phiên bản và kết quả |
-| Người chịu trách nhiệm | Ai cung cấp và ai rà soát |
-| Kết quả | PASS, FAIL, INCONCLUSIVE, NOT_RUN hoặc NOT_APPLICABLE |
-| Khoảng trống | Điều chưa đáp ứng và tác động |
-| Quyết định liên quan | Chặn, hành động khắc phục hoặc ngoại lệ hợp lệ |
+| Check ID | Stable identifier |
+| Requirement/Risk ID | Source requirement and risk |
+| Scope | Artifact, configuration, environment, access paths |
+| Passing criterion | Specific behavior and thresholds |
+| Method | Test, review, config inspection, or drill |
+| Evidence | Versioned reference and outcome |
+| Accountable owner | Who provides and who reviews |
+| Result | PASS, FAIL, INCONCLUSIVE, NOT_RUN, or NOT_APPLICABLE |
+| Gap | Unmet items and impact |
+| Related decision | Block, remediation action, or valid exception |
 
-“Có phân quyền” là một chủ đề. “Tài khoản tenant B không tải được báo cáo tenant A qua mọi đường đã liệt kê, đồng thời không nhận nội dung hoặc metadata bị cấm” mới là tiêu chí.
+"Has authorization" is a topic. "Tenant B accounts cannot download tenant A reports across all listed paths, and receive no prohibited content or metadata" is a criterion.
 
-Không biến mọi tiêu chí thành tỷ lệ tùy ý. Một điều kiện nhị phân rõ có thể đủ đo được.
+Do not force every criterion into an arbitrary percentage. A clear binary condition can be sufficiently measurable.
 
-### 4.2. Giữ kết quả kiểm chứng riêng với quyết định phát hành
+### 4.2. Keep Verification Results Separate from Release Decisions
 
-| Kết quả kiểm chứng | Ý nghĩa |
+| Verification result | Meaning |
 | --- | --- |
-| PASS | Bằng chứng hỗ trợ tiêu chí trong phạm vi đã ghi |
-| FAIL | Có quan sát trái tiêu chí |
-| INCONCLUSIVE | Đã có hoạt động nhưng thiếu cơ sở đáng tin để kết luận |
-| NOT_RUN | Chưa thực hiện |
-| NOT_APPLICABLE | Không áp dụng và có cơ sở được người có trách nhiệm xác nhận |
+| PASS | Evidence supports the criterion within recorded scope |
+| FAIL | Observation contradicts the criterion |
+| INCONCLUSIVE | Activity occurred yet lacks reliable basis to conclude |
+| NOT_RUN | Not yet executed |
+| NOT_APPLICABLE | Does not apply with rationale confirmed by accountable roles |
 
-Một yêu cầu FAIL vẫn là FAIL nếu có quyết định chấp nhận rủi ro. Ngoại lệ giải thích quyết định trong phạm vi cho phép; nó không sửa kết quả kiểm chứng.
+A FAIL requirement remains FAIL even with a risk-acceptance decision. Exceptions explain authorized decisions within permitted scope; they do not rewrite verification outcomes.
 
-Không áp dụng được phải có lý do. “Chưa làm” hoặc “không có thời gian” không phải NOT_APPLICABLE.
+Not applicable requires rationale. "Not done yet" or "out of time" is never NOT_APPLICABLE.
 
-### 4.3. Điều kiện chặn của bài tập
+### 4.3. Exercise Blocking Conditions
 
-Các điều kiện sau chặn phát hành theo chính sách bài tập và không được dùng ngoại lệ thông thường để bỏ qua:
+The following conditions block release under exercise policy and cannot be bypassed via routine exceptions:
 
-- Có đường đã xác nhận đọc hoặc xuất chéo tenant.
-- Có bí mật đang có hiệu lực bị lộ mà chưa được xử lý.
-- Không chứng minh được artifact đích đúng artifact đã kiểm chứng.
-- Không có cơ sở đáp ứng điều kiện audit bắt buộc trước khi cấp nội dung.
-- Chưa diễn tập hoặc không đáp ứng điều kiện phục hồi bắt buộc của phạm vi.
-- Không có người tiếp nhận cảnh báo và phương án hạn chế tác động đã kiểm chứng.
+- A confirmed cross-tenant read or export path exists.
+- An active secret is exposed and unhandled.
+- Unable to prove the target artifact matches the verified artifact.
+- Lacks basis satisfying mandatory pre-delivery audit conditions.
+- Undrilled or unmet mandatory recovery conditions for the scope.
+- Lacks alert recipients and verified impact-containment controls.
 
-Nếu muốn đổi chính sách hoặc phạm vi sản phẩm, phải qua quy trình thay đổi có thẩm quyền và đánh giá lại. Không gắn nhãn “rủi ro được chấp nhận” vào một điều kiện hiện không được phép miễn trừ.
+Changing policy or product scope requires an authorized change process and re-evaluation. Never attach an "accepted risk" label to a condition currently disallowed from waiver.
 
-Đối với nghĩa vụ bên ngoài hoặc cam kết bắt buộc đã xác định, nhóm kỹ thuật không tự có quyền loại bỏ bằng quyết định nội bộ.
+For external obligations or confirmed mandatory commitments, engineering teams lack authority to waive them via internal decisions alone.
 
-## 5. Checklist phạm vi, rủi ro và artifact
+## 5. Scope, Risk, and Artifact Checklist
 
-| Check ID | Tiêu chí | Bằng chứng cần có |
+| Check ID | Criterion | Required evidence |
 | --- | --- | --- |
-| RD-SCP-01 | Danh mục điểm vào gồm API tạo, API tải, worker, retry và kênh quản trị; không còn đường chưa được quyết định | Sơ đồ và danh mục có phiên bản, kết quả đối chiếu với triển khai |
-| RD-SCP-02 | Những thay đổi ở RC-EXPORT-07 đã được đánh giá tác động lên ranh giới tenant và danh tính worker | Mô hình đe dọa cập nhật, yêu cầu phát sinh và quyết định |
-| RD-ART-01 | Artifact ứng viên có định danh bất biến và liên kết tới nguồn, cấu hình build và báo cáo kiểm chứng | Digest, hồ sơ build và bằng chứng bảo vệ nơi phát hành |
-| RD-ART-02 | Kế hoạch triển khai tham chiếu chính artifact đã kiểm chứng; không dùng nhãn thay đổi như định danh duy nhất | Manifest triển khai và đối chiếu digest |
-| RD-DEP-01 | Phụ thuộc trực tiếp/gián tiếp trong phạm vi đã được rà soát; phát hiện ảnh hưởng được xử lý theo rủi ro và chính sách | Danh mục phụ thuộc, kết quả phân tích, quyết định phát hiện |
-| RD-CFG-01 | Cấu hình đích có phiên bản, nguồn thay đổi và người có quyền; debug hoặc tài khoản thử không mở ngoài phạm vi | Rà soát cấu hình hiệu lực và quyền triển khai |
+| RD-SCP-01 | Entry-point catalog covers create API, download API, worker, retries, and admin channels; no undecided paths remain | Versioned diagrams and catalogs reconciled against implementation |
+| RD-SCP-02 | Changes in RC-EXPORT-07 assessed for impact on tenant boundaries and worker identity | Updated threat model, derived requirements, and decisions |
+| RD-ART-01 | Candidate artifact has immutable ID linked to source, build config, and verification reports | Digest, build records, and release-repo protection evidence |
+| RD-ART-02 | Deployment plan references exact verified artifact; never uses mutable tags as sole ID | Deployment manifest and digest comparison |
+| RD-DEP-01 | In-scope direct/transitive dependencies reviewed; impactful findings handled per risk and policy | Dependency inventory, analysis results, finding decisions |
+| RD-CFG-01 | Target config is versioned, change-controlled, and properly permissioned; debug or test accounts closed outside scope | Effective config review and deployment-permission checks |
 
-Một chữ ký hoặc digest hỗ trợ xác minh nguồn và nội dung theo cơ chế được chọn. Nó không tự chứng minh artifact không có lỗi hoặc pipeline tạo artifact không bị lạm dụng.
+A signature or digest supports source and content verification per chosen mechanisms. It does not prove the artifact is bug-free or its build pipeline was uncompromised.
 
-Một kết quả quét không có phát hiện không thay thế test nghiệp vụ như phân quyền tenant hoặc thu hồi quyền.
+A clean scan result does not substitute for business tests like tenant authorization or permission revocation.
 
-Nếu phát hiện phụ thuộc có vẻ không tới được trong cấu hình thực tế, quyết định phải có cơ sở và giới hạn. Không chỉ ghi “không ảnh hưởng” mà thiếu phân tích.
+If a dependency finding appears unreachable in actual config, the decision requires grounded rationale and scope limits. Never write "not affected" without analysis.
 
-## 6. Checklist xác thực và phân quyền
+## 6. Authentication and Authorization Checklist
 
-### 6.1. Xác thực và phiên
+### 6.1. Authentication and Sessions
 
-| Check ID | Tiêu chí | Cách kiểm chứng chính |
+| Check ID | Criterion | Primary verification |
 | --- | --- | --- |
-| RD-ID-01 | Sai nguồn danh tính, sai mục đích nhận, quá hạn hoặc sai ràng buộc giao dịch không tạo phiên | Test tích hợp với kết quả tổng hợp hợp lệ và không hợp lệ |
-| RD-ID-02 | Định danh và mức xác thực không lấy từ trường client tự khai | Thay trường actor, tenant, mức MFA và đối chiếu nguồn máy chủ |
-| RD-SES-01 | Idle, tuổi tuyệt đối và logout đúng chính sách trên các instance | Test trước/đúng/sau ngưỡng, phát lại phiên cũ sau logout |
-| RD-SES-02 | Vô hiệu hóa tài khoản thu hồi đúng các phiên trong 60 giây | Nhiều phiên, nhiều instance, mốc commit có kiểm soát |
-| RD-MFA-01 | Thao tác yêu cầu xác thực bổ sung không chấp nhận cờ tự khai hoặc bằng chứng sai phiên | Test thiếu, cũ, sai subject và phiên đã thu hồi |
-| RD-ID-FAIL-01 | Lỗi danh tính hoặc kho phiên không làm ứng dụng tự cho phép | Diễn tập lỗi và đối chiếu hành vi đã chốt |
+| RD-ID-01 | Wrong identity source, wrong audience, expired, or wrong transaction binding creates no session | Integration tests with valid and invalid synthetic results |
+| RD-ID-02 | Identity and auth level not taken from caller-asserted fields | Alter actor, tenant, MFA level fields and inspect server sources |
+| RD-SES-01 | Idle, absolute age, and logout follow policy across instances | Before/at/after threshold tests; replay old session post-logout |
+| RD-SES-02 | Account disablement revokes sessions within 60 seconds | Multiple sessions, multiple instances, controlled commit timestamp |
+| RD-MFA-01 | Operations requiring step-up reject self-asserted flags or wrong-session proof | Missing, stale, wrong-subject, and revoked-session tests |
+| RD-ID-FAIL-01 | Identity or session-store failures do not cause fail-open access | Fault drills matching finalized failure behavior |
 
-Đăng nhập thành công chưa chứng minh đủ quyền cho mọi thao tác. MFA đúng cũng không thay thế ranh giới tenant.
+Successful login does not prove sufficient permissions for every operation. Valid MFA also does not substitute for tenant boundaries.
 
-Không ghi PASS cho tích hợp thực nếu chỉ dùng stub luôn trả “đã xác minh”. Stub hữu ích cho logic nhưng phải giữ rõ phạm vi bằng chứng.
+Never mark PASS for real integration if using only stubs that always return "verified". Stubs help test logic yet must keep evidence scope explicit.
 
-### 6.2. Phân quyền xuyên suốt luồng xuất
+### 6.2. Authorization Across the Export Flow
 
-| Check ID | Tiêu chí | Cách kiểm chứng chính |
+| Check ID | Criterion | Primary verification |
 | --- | --- | --- |
-| RD-AZ-01 | Người đúng tenant và đủ quyền tạo được báo cáo đúng dữ liệu | Positive control với bộ dữ liệu có dấu nhận diện |
-| RD-AZ-02 | Người tenant B không tạo hoặc tải được báo cáo tenant A | API trực tiếp, thay mã đối tượng, các đường tải liên quan |
-| RD-AZ-03 | Người cùng tenant nhưng thiếu quyền xuất bị từ chối | Kiểm tra phản hồi, job, tệp và lời gọi ngoài |
-| RD-AZ-04 | Worker không dùng tenant từ thông điệp chưa xác minh để chọn dữ liệu | Message tổng hợp có giá trị mâu thuẫn, kiểm tra dữ liệu đầu ra |
-| RD-AZ-05 | Quyền bị thu hồi trước khi worker xử lý làm job bị hủy theo hợp đồng | Giữ worker tại điểm đồng bộ, thu hồi rồi cho tiếp tục |
-| RD-AZ-06 | Tệp tạo trước phát hành không vượt chính sách tải hiện hành | Thử bản cũ, metadata, preview và cache trong phạm vi |
+| RD-AZ-01 | Right-tenant authorized user creates report with exact data | Positive control with marked dataset |
+| RD-AZ-02 | Tenant B user cannot create or download tenant A reports | Direct APIs, swapped object IDs, related download paths |
+| RD-AZ-03 | Same-tenant user lacking export rights is denied | Inspect response, jobs, files, and outbound calls |
+| RD-AZ-04 | Worker does not use unverified message tenant to pick data | Synthetic messages with conflicting values; inspect output data |
+| RD-AZ-05 | Revoking permissions before worker processes cancels job per contract | Hold worker at sync point, revoke, then resume |
+| RD-AZ-06 | Pre-release files do not bypass current download policy | Test old copies, metadata, previews, and caches in scope |
 
-Tình huống bị từ chối phải kiểm tra cả không có nội dung và không có tác dụng phụ trái phép. Trả 403 nhưng vẫn tạo tệp không phải PASS.
+Denied cases must verify both zero content and zero unauthorized side effects. Returning 403 while still creating a file is not PASS.
 
-Với race condition, dùng điểm đồng bộ của bộ thử. Một khoảng sleep cố định không chứng minh thay đổi quyền xảy ra trước điểm quyết định cần kiểm tra.
+For race conditions, use test-harness synchronization points. Fixed sleeps do not prove permission changes occurred prior to the decision point under test.
 
-Checklist không tự chứng minh không có đường tải ngoài danh mục. RD-SCP-01 và việc đối chiếu kiến trúc có vai trò xác định độ bao phủ.
+Checklists alone do not prove no unlisted download paths exist. RD-SCP-01 and architecture reconciliation establish coverage.
 
-## 7. Checklist đầu vào, dữ liệu và bí mật
+## 7. Input, Data, and Secrets Checklist
 
-| Check ID | Tiêu chí | Bằng chứng |
+| Check ID | Criterion | Evidence |
 | --- | --- | --- |
-| RD-VAL-01 | Schema, kiểu, thiếu/null, trường lạ và miền giá trị được thực thi phía máy chủ | Test phân vùng, biên và request giữ đúng biểu diễn |
-| RD-VAL-02 | Giới hạn body, độ sâu và số lượng được kiểm tra ở tầng thích hợp | Test parser và giới hạn tài nguyên theo hồ sơ |
-| RD-VAL-03 | 10.000 bản ghi và khoảng 31 ngày được diễn giải nhất quán | Test biên, ngày hợp lệ và quan hệ liên trường |
-| RD-DATA-01 | Kho tệp không cho người dùng hoặc danh tính ngoài phạm vi đọc trực tiếp | Cấu hình hiệu lực, test đọc bằng danh tính tổng hợp |
-| RD-DATA-02 | Bản xuất có đúng tập trường và tenant; không thu thêm dữ liệu ngoài mục đích | So sánh nội dung với tập kỳ vọng, marker và schema |
-| RD-DATA-03 | Phản hồi, lỗi và log không chứa token hoặc nội dung bị cấm | Luồng thành công, từ chối, lỗi, queue lỗi và bản xuất |
-| RD-KEY-01 | Không có bí mật trong mã, artifact hoặc cấu hình chia sẻ; workload lấy bí mật từ cơ chế được phê duyệt | Rà soát có giới hạn, cấu hình và quyền nguồn bí mật |
-| RD-KEY-02 | Thu hồi/thay thế bí mật làm quyền cũ hết hiệu lực đúng ngưỡng đã chốt | Diễn tập với bí mật thử, kiểm tra phiên bản cũ/mới |
-| RD-PRIV-01 | Lưu giữ, xóa và bản sao của dữ liệu báo cáo có chính sách được xác nhận | Bản đồ dữ liệu, test vòng đời và kết quả từng kho |
+| RD-VAL-01 | Schemas, types, missing/null, unknown fields, and value domains enforced server-side | Equivalence-partition, boundary, and representation-preserving tests |
+| RD-VAL-02 | Body, depth, and count limits checked at appropriate layers | Parser and resource-limit tests per profile |
+| RD-VAL-03 | 10,000 records and 31-day range interpreted consistently | Boundary, valid-date, and cross-field tests |
+| RD-DATA-01 | File store disallows direct reads by users or out-of-scope identities | Effective configuration and synthetic-identity read tests |
+| RD-DATA-02 | Exports contain exact field set and tenant; no out-of-purpose data collected | Compare contents against expected set, markers, and schema |
+| RD-DATA-03 | Responses, errors, and logs contain no tokens or prohibited contents | Success, denial, error, dead-letter queue, and export flows |
+| RD-KEY-01 | Zero secrets in code, artifacts, or shared configs; workloads fetch secrets via approved mechanisms | Bounded scans, configs, and secret-source permissions |
+| RD-KEY-02 | Secret revocation/rotation invalidates old rights within finalized thresholds | Drills with test secrets checking old/new versions |
+| RD-PRIV-01 | Retention, deletion, and backups of report data have confirmed policies | Data map, lifecycle tests, and per-store outcomes |
 
-Không dùng dữ liệu thật để dễ nhận ra rò rỉ. Tạo dữ liệu tổng hợp, tenant thử và marker riêng cho từng trường.
+Avoid real data so leaks are easy to spot. Generate synthetic data, test tenants, and distinct per-field markers.
 
-Mã hóa không thay thế phân quyền. Không tìm thấy marker cũng chưa chứng minh mọi nơi không chứa dữ liệu: cần biết nguồn, thời gian và phép biến đổi đã quan sát.
+Encryption does not replace authorization. Not finding a marker also does not prove everywhere is clean: know which sources, windows, and transformations were inspected.
 
-Input validation không thay truy vấn tham số hóa, mã hóa đầu ra hoặc kiểm soát nơi sử dụng dữ liệu. Nếu những cơ chế đó có liên quan, phải có yêu cầu và kiểm chứng riêng.
+Input validation does not replace parameterized queries, output encoding, or sink controls. Where those mechanisms apply, require dedicated requirements and verification.
 
-## 8. Checklist audit, giám sát và ứng cứu
+## 8. Audit, Monitoring, and Incident Response Checklist
 
-### 8.1. Audit phải có ngữ nghĩa và độ bền
+### 8.1. Audit Needs Semantics and Durability
 
-| Check ID | Tiêu chí | Cách kiểm chứng |
+| Check ID | Criterion | Verification |
 | --- | --- | --- |
-| RD-AUD-01 | Tạo, hủy, hoàn tất job; quyết định tải và thay đổi quyền có đúng sự kiện trong danh mục | Chuỗi hợp lệ, bị từ chối và lỗi qua các thành phần |
-| RD-AUD-02 | Actor, tenant, tài nguyên, outcome, policy version và correlation ID phản ánh ngữ cảnh đã xác minh | Trường giả từ client, message mâu thuẫn và đối chiếu dữ liệu |
-| RD-AUD-03 | Thay đổi quyền đã commit không thiếu sự kiện bền vững tương ứng trong mô hình lỗi đã chốt | Fault injection quanh commit, outbox và khởi động lại |
-| RD-AUD-04 | Nội dung bảo vệ không được gửi trước khi có xác nhận audit bền vững bắt buộc | Ngắt kênh ghi trước điểm cấp nội dung, quan sát byte đầu tiên |
-| RD-AUD-05 | Chuyển lặp không làm đếm thêm hành động; cùng ID khác nội dung không bị ghi đè âm thầm | Retry, mất phản hồi và sự kiện xung đột |
-| RD-AUD-06 | Quyền đọc, xuất và quản trị audit giữ đúng phạm vi; vòng đời và phục hồi được kiểm tra | Tenant, vai trò, hết hạn, giữ thêm và restore |
+| RD-AUD-01 | Job create/cancel/complete, download decisions, and permission changes emit cataloged events | Valid, denied, and failed chains across components |
+| RD-AUD-02 | Actor, tenant, resource, outcome, policy version, and correlation ID reflect verified context | Client-forged fields, conflicting messages, and data reconciliation |
+| RD-AUD-03 | Committed permission changes lack no matching durable event in finalized fault model | Fault injection around commit, outbox, and restarts |
+| RD-AUD-04 | Protected content is not sent prior to mandatory durable audit confirmation | Sever write channel before content delivery; inspect first bytes |
+| RD-AUD-05 | Redelivery does not double-count actions; same ID with differing content is not silently overwritten | Retries, lost acks, and conflicting events |
+| RD-AUD-06 | Audit read, export, and admin rights stay scoped; lifecycle and recovery tested | Tenants, roles, expiration, holds, and restore |
 
-Cần định nghĩa bền vững trước loại lỗi nào. Một lệnh gửi không báo lỗi có thể chỉ đưa dữ liệu vào bộ nhớ; chưa chắc đáp ứng điều kiện.
+Define durability against which failure classes. A non-error send call may only buffer in memory, failing conditions.
 
-Sự kiện “được phép cấp nội dung” không tự chứng minh người nhận đã tải xong. Giữ sự kiện quyết định và quan sát kết quả truyền riêng, với giới hạn rõ.
+A "permitted to serve content" event does not prove the recipient finished downloading. Keep decision events and transfer observations distinct with clear limits.
 
-Khi chưa ghi được audit bắt buộc, hệ thống phải xử lý theo chính sách tác vụ đã chốt. Không chuyển một hành vi trái quyền thành được phép chỉ để tránh thiếu log.
+When mandatory audit writes fail, handle per finalized job policy. Never turn an unauthorized action into allowed just to avoid missing logs.
 
-### 8.2. Giám sát và đường phản ứng có người nhận
+### 8.2. Monitoring and Owned Response Paths
 
-| Check ID | Tiêu chí | Cách kiểm chứng |
+| Check ID | Criterion | Verification |
 | --- | --- | --- |
-| RD-MON-01 | Cảnh báo bao phủ dấu hiệu truy cập sai tenant, lỗi quyền worker và mất pipeline audit theo chính sách | Tín hiệu tổng hợp và quan sát quy tắc, tuyến nhận |
-| RD-MON-02 | Có người phụ trách và tuyến dự phòng khi người đầu không xác nhận | Diễn tập người trực vắng, kênh lỗi và hết hạn |
-| RD-MON-03 | Theo dõi được độ trễ, backlog, mất sự kiện hoặc khoảng chưa quan sát | Dừng producer/collector có kiểm soát, kiểm tra cảnh báo và dashboard |
-| RD-IR-01 | Runbook nêu ai được tạm dừng xuất, phạm vi, tác động và cách xác nhận hiệu lực | Diễn tập bằng danh tính đúng/sai quyền |
-| RD-IR-02 | Lệnh tạm dừng có hiệu lực trên request mới và job chưa bắt đầu cấp nội dung trong 5 phút | Nhiều instance, worker giữ chờ và đường tải liên quan |
-| RD-IR-03 | Kênh tiếp nhận báo cáo lỗ hổng hoạt động và có chủ sở hữu | Báo cáo thử tới bên nhận mô phỏng hoặc phạm vi diễn tập |
+| RD-MON-01 | Alerts cover wrong-tenant access signals, worker permission errors, and lost audit pipelines per policy | Synthetic signals and rule/routing inspection |
+| RD-MON-02 | Primary owner and escalation path exist when primary fails to acknowledge | Drills with absent responder, broken channel, and timeout |
+| RD-MON-03 | Latency, backlog, lost events, or blind windows are tracked | Controlled stop of producer/collector; verify alerts and dashboards |
+| RD-IR-01 | Runbook states who can pause exports, scope, impact, and how to confirm effect | Drills using authorized and unauthorized identities |
+| RD-IR-02 | Pause command takes effect on new requests and unstarted-delivery jobs within 5 minutes | Multi-instance, held workers, and related download paths |
+| RD-IR-03 | Vulnerability reporting intake channel works and has an owner | Test report to simulated receiver or drill scope |
 
-Runbook là hướng dẫn thực hiện và xác minh hành động. Có tài liệu không đồng nghĩa hành động đã chạy được.
+A runbook guides execution and verification. Having a document does not mean the action actually runs.
 
-Tín hiệu được gửi không đồng nghĩa người trực đã nhận trách nhiệm. Tiêu chí phải nêu rõ điểm kết thúc: hệ thống nhận, kênh chuyển tiếp chấp nhận hay người trực xác nhận.
+Sending a signal does not mean on-call accepted ownership. Criteria must specify the endpoint: system received, relay accepted, or responder acknowledged.
 
-Tạm dừng chức năng phải giữ được thao tác quản trị cần thiết để điều tra hoặc phục hồi theo chính sách. Không tạo cơ chế tạm dừng mà không có đường kiểm soát việc mở lại.
+Pausing features must preserve admin actions needed to investigate or recover per policy. Never build a kill switch lacking controlled reopening procedures.
 
-### 8.3. Ngưỡng cảnh báo cần có cơ sở
+### 8.3. Alert Thresholds Need Grounding
 
-Đặc tả quy tắc không chỉ ghi “cảnh báo nếu nhiều lỗi”:
+Rule specs must go beyond "alert on many errors":
 
-- Nguồn sự kiện và điều kiện lọc.
-- Cửa sổ thời gian và ngưỡng.
-- Mức độ, vai trò nhận và đường dự phòng.
-- Cách gộp lặp nhưng không làm mất thông tin quan trọng.
-- Hành vi khi nguồn sự kiện không còn gửi.
-- Phương pháp diễn tập và mốc đánh giá lại.
+- Event sources and filter conditions.
+- Time windows and thresholds.
+- Severity, receiving roles, and escalation paths.
+- Deduplication without losing critical details.
+- Behavior when event sources stop sending.
+- Drill methods and re-evaluation schedules.
 
-Các giá trị phải được chọn cho bối cảnh cụ thể. Một dashboard không có cảnh báo khi pipeline ngừng gửi có thể tạo cảm giác bình thường giả.
+Thresholds must match specific contexts. A dashboard silent when the pipeline stops emitting can create a false sense of normalcy.
 
-## 9. Checklist backup, phục hồi và rollback
+## 9. Backup, Recovery, and Rollback Checklist
 
-### 9.1. Backup thành công chưa đủ để sẵn sàng
+### 9.1. Successful Backups Are Not Yet Readiness
 
-| Check ID | Tiêu chí | Bằng chứng |
+| Check ID | Criterion | Evidence |
 | --- | --- | --- |
-| RD-REC-01 | Có đủ dữ liệu, cấu hình, schema, khóa và quyền cần cho kịch bản phục hồi | Danh mục phụ thuộc và kết quả khôi phục |
-| RD-REC-02 | Diễn tập mất kho nghiệp vụ trong phạm vi đáp ứng 60 phút và mất dữ liệu không quá 15 phút | Timeline có mốc rõ, dữ liệu thử và phép đối chiếu |
-| RD-REC-03 | Quyền đã thu hồi không tự được chấp nhận sau restore dữ liệu cũ | Tài khoản/phiên cũ, nguồn đối soát và cổng mở lại |
-| RD-REC-04 | Job cũ, retry và tệp đã tạo được đối soát trước khi nối lại xử lý | Job lặp, message cũ, trạng thái tệp và quyền hiện hành |
-| RD-REC-05 | Quyết định xóa hoặc hết hạn dữ liệu được áp lại trước khi mở đường truy cập | Backup có dữ liệu cũ, chính sách hiện hành và kiểm tra các bản sao |
-| RD-RBK-01 | Rollback có điều kiện kích hoạt, người có quyền và phương án dữ liệu tương thích | Diễn tập ứng viên, migration và cấu hình liên quan |
-| RD-RBK-02 | Rollback không đưa lỗ hổng hoặc bí mật đã thu hồi trở lại | Đối chiếu phiên bản đích, quyền, cấu hình và kiểm thử bảo vệ |
+| RD-REC-01 | Sufficient data, configs, schemas, keys, and rights exist for recovery scenarios | Dependency catalog and restore outcomes |
+| RD-REC-02 | In-scope business-store-loss drill meets 60 minutes and max 15-minute data loss | Timestamped timeline, test data, and reconciliation |
+| RD-REC-03 | Revoked permissions are not accepted after restoring old data | Old accounts/sessions, reconciliation source, and reopening gate |
+| RD-REC-04 | Stale jobs, retries, and created files reconcile before resuming processing | Duplicate jobs, stale messages, file states, and current rights |
+| RD-REC-05 | Deletion or expiration decisions re-apply before opening access paths | Backups with old data, current policy, and copy checks |
+| RD-RBK-01 | Rollback has triggers, authorized actors, and compatible data plans | Candidate drills, migrations, and related configs |
+| RD-RBK-02 | Rollback does not reintroduce fixed vulnerabilities or revoked secrets | Target version, permissions, configs, and protection tests |
 
-Mốc RTO trong bài tập bắt đầu khi diễn tập xác nhận kịch bản mất kho nghiệp vụ và kích hoạt quy trình khôi phục, kết thúc khi các chức năng trong phạm vi hoạt động với dữ liệu, quyền và điều kiện an toàn đã kiểm tra.
+Exercise RTO starts when the drill confirms business-store loss and triggers recovery, ending when in-scope functions operate with verified data, permissions, and safety conditions.
 
-Mốc đó không phải thời gian phát hiện một sự cố thật bất kỳ hoặc thời gian khôi phục toàn bộ hạ tầng trong mọi tình huống. Nếu cần mục tiêu rộng hơn, phải đặc tả thêm.
+That mark is neither arbitrary real-incident detection time nor full infrastructure recovery in all scenarios. Broader targets require explicit specs.
 
-RPO được đánh giá bằng các cập nhật đã xác nhận trước sự cố diễn tập và trạng thái được khôi phục. Một timestamp backup chỉ là một đầu vào; cần biết dữ liệu thực sự phục hồi đến mốc nào.
+RPO evaluates against confirmed updates prior to the drill incident and the restored state. A backup timestamp is only one input; know the exact point data actually recovered to.
 
-### 9.2. Quyền hiện hành và trạng thái đã thu hồi
+### 9.2. Current Permissions and Revoked State
 
-Để không tái mở quyền cũ, phải biết nguồn có thẩm quyền sau phục hồi.
+Preventing old permissions from reopening requires knowing the post-recovery authoritative source.
 
-Ví dụ:
+Example:
 
-1. Tạo backup có USER-A vẫn được quyền xuất.
-2. Thu hồi quyền tại nguồn có thẩm quyền.
-3. Phục hồi backup cũ trong môi trường diễn tập.
-4. Giữ API và worker chưa được mở cho xử lý nghiệp vụ.
-5. Đối soát quyền với nguồn hiện hành được thiết kế.
-6. Thử phiên và job cũ của USER-A.
-7. Chỉ mở lại khi điều kiện truy cập đúng.
+1. Take a backup where USER-A still holds export rights.
+2. Revoke permissions at the authoritative source.
+3. Restore the old backup in a drill environment.
+4. Keep API and workers closed to business traffic.
+5. Reconcile permissions against the designed current source.
+6. Test USER-A's old sessions and jobs.
+7. Reopen only once access conditions hold.
 
-Nếu dữ liệu quyền và nguồn đối soát đều bị khôi phục về cùng trạng thái cũ, việc “kiểm tra lại quyền” có thể vẫn trả kết quả sai. Đây là vấn đề thiết kế cần giải quyết, không phải một dòng checklist để đánh dấu dự kiến.
+If both permission data and the reconciliation source rolled back to the same old state, "re-checking permissions" can still return wrong answers. That is a design problem to solve, not a checkbox to mark planned.
 
-### 9.3. Rollback khác recovery
+### 9.3. Rollback Differs from Recovery
 
-Rollback thường đưa phiên bản hoặc cấu hình về trạng thái trước. Recovery phục hồi khả năng hoạt động sau mất mát hoặc lỗi trong phạm vi đã xác định.
+Rollback usually reverts version or config to a prior state. Recovery restores operational capability after loss or failure within defined scope.
 
-Không phải thay đổi nào cũng rollback an toàn:
+Not every change rolls back safely:
 
-- Schema cũ có thể không đọc được dữ liệu mới.
-- Worker cũ có thể diễn giải message khác.
-- Bản cũ có thể chứa lỗ hổng vừa được sửa.
-- Bí mật cũ có thể đã bị thu hồi.
-- Dữ liệu đã trả cho người dùng không thể được thu lại bằng rollback.
+- Old schemas may fail to read new data.
+- Old workers may misinterpret messages.
+- Old builds may contain newly patched vulnerabilities.
+- Old secrets may already be revoked.
+- Data already served to users cannot be taken back by rollback.
 
-Kế hoạch có thể chọn roll-forward hoặc tạm dừng một chức năng thay vì quay về một phiên bản không còn đáp ứng điều kiện. Phương án phải được chọn và kiểm chứng theo tình huống, không mặc định nút “rollback” giải quyết mọi tác động.
+Plans may choose roll-forward or pausing a feature instead of reverting to a non-compliant build. Choose and verify approaches per scenario rather than assuming a "rollback" button undoes all effects.
 
-## 10. Kế hoạch đánh giá trước, trong và sau triển khai
+## 10. Pre-, Mid-, and Post-Deployment Evaluation Plan
 
-### 10.1. Trước khi quyết định phát hành
+### 10.1. Before Release Decisions
 
-- Chốt artifact, cấu hình dự kiến và phạm vi.
-- Rà soát yêu cầu, mô hình đe dọa và nghĩa vụ liên quan.
-- Chạy các kiểm chứng cần thiết trên ứng viên.
-- Đánh giá giới hạn và khác biệt môi trường.
-- Giải quyết điều kiện chặn, phát hiện và ngoại lệ.
-- Chốt người quyết định, kế hoạch triển khai, giám sát và hạn chế tác động.
+- Lock artifacts, planned configs, and scope.
+- Review requirements, threat models, and related obligations.
+- Execute required verifications on the candidate.
+- Assess limits and environment differences.
+- Resolve blockers, findings, and exceptions.
+- Confirm decision-makers, rollout plan, monitoring, and blast-radius containment.
 
-Đây là thời điểm để nhận diện công việc chưa đủ, không phải đổi trạng thái test chưa chạy thành PASS vì lịch phát hành đã đến.
+This is the moment to surface insufficient work, not to flip unrun tests to PASS because release day arrived.
 
-### 10.2. Trong triển khai có kiểm soát
+### 10.2. During Controlled Rollout
 
-Có thể sử dụng phạm vi nhỏ theo thiết kế triển khai của sản phẩm, nhưng phải có:
+Small initial scope may align with product rollout design, provided it has:
 
-- Danh sách người hoặc traffic thuộc phạm vi.
-- Điều kiện không cho tiếp tục mở rộng.
-- Cách xác nhận artifact và cấu hình đích.
-- Quan sát hành vi an toàn bằng dữ liệu tổng hợp.
-- Người theo dõi và quyền tạm dừng.
-- Cơ chế không làm lộ dữ liệu thật trong smoke test.
+- List of in-scope users or traffic.
+- Halt criteria blocking further expansion.
+- Verification of target artifacts and configs.
+- Safe behavior observation using synthetic data.
+- Assigned monitors and pause authority.
+- Mechanisms preventing real data exposure in smoke tests.
 
-Canary hoặc mở theo tenant không tự tạo ranh giới bảo vệ. Nếu đường lỗi dùng chung cho toàn bộ kho dữ liệu, phạm vi tác động có thể rộng hơn phạm vi traffic được hướng vào ứng viên.
+Canary or per-tenant rollout does not create automatic protection boundaries. If a buggy code path shares the whole data store, blast radius can exceed traffic routed to the candidate.
 
-### 10.3. Kiểm tra tại môi trường đích
+### 10.3. Verification in the Target Environment
 
-Những điểm chỉ biết chắc sau triển khai phải có kế hoạch xác nhận:
+Items verifiable only post-deploy need a confirmation plan:
 
-| Kiểm tra | Điều cần đối chiếu |
+| Check | What to compare |
 | --- | --- |
-| Artifact thực tế | Digest tại workload khớp artifact đã phê duyệt |
-| Cấu hình hiệu lực | Nguồn quyền, tenant routing, debug và chính sách kho tệp |
-| Danh tính kỹ thuật | Đúng principal, đúng phạm vi, không dùng quyền thử rộng |
-| Audit | Sự kiện thử đi qua đúng nguồn, schema và kho |
-| Cảnh báo | Tín hiệu tổng hợp đến đúng vai trò hoặc bên nhận diễn tập |
-| Đường dữ liệu | Tài khoản thử chỉ nhận dữ liệu tổng hợp của mình |
-| Điều khiển tác động | Người có quyền gọi được điều khiển theo quy trình, người khác không gọi được |
+| Actual artifact | Workload digest matches approved artifact |
+| Effective configuration | Permission source, tenant routing, debug flags, and file-store policy |
+| Technical identities | Right principals, right scope, no broad test rights |
+| Audit | Test events traverse right emitters, schemas, and stores |
+| Alerts | Synthetic signals reach right drill roles or receivers |
+| Data paths | Test accounts receive only their own synthetic data |
+| Impact controls | Authorized roles can trigger controls per runbook; others cannot |
 
-Không chạy một test gây mất dịch vụ thật chỉ vì nó có trong danh mục diễn tập. Kế hoạch phải xác định môi trường, cửa sổ và phạm vi phù hợp; bằng chứng từ diễn tập trước vẫn cần được đánh giá quan hệ với môi trường đích.
+Never run service-disrupting tests on live production merely because they are in a drill list. Plans specify right environments, windows, and scopes; prior drill evidence still needs relevance evaluation against the target environment.
 
-### 10.4. Theo dõi sau phát hành
+### 10.4. Post-Release Monitoring
 
-Ghi cửa sổ theo dõi và người phụ trách, các tín hiệu cần xem, điều kiện nâng mức incident và tiêu chí kết thúc theo dõi tăng cường.
+Document monitoring windows and owners, signals to watch, incident-escalation conditions, and criteria for ending heightened watch.
 
-Kết thúc cửa sổ này không làm mọi rủi ro biến mất. Các trách nhiệm vận hành, cập nhật phụ thuộc, vòng đời dữ liệu và theo dõi phát hiện vẫn tiếp tục.
+Closing this window does not make all risks vanish. Operational duties, dependency updates, data lifecycles, and detection monitoring continue.
 
-Nếu một kiểm tra đích bắt buộc không đạt, hành động theo tiêu chí đã chốt. Không mở rộng triển khai chỉ vì các test trước phát hành đều xanh.
+If a mandatory target-environment check fails, act per finalized criteria. Never expand rollout merely because pre-release tests were green.
 
-## 11. Ví dụ quyết định với bằng chứng chưa đủ
+## 11. Example Decision with Insufficient Evidence
 
-### 11.1. Kết quả lần đánh giá đầu
+### 11.1. Initial Assessment Results
 
-| Check ID | Kết quả | Quan sát |
+| Check ID | Result | Observation |
 | --- | --- | --- |
-| RD-ID-01 | PASS | Tích hợp xác minh đúng các trường hợp đã liệt kê |
-| RD-AZ-02 | FAIL | Đường preview trả metadata của báo cáo tenant A cho tài khoản tenant B |
-| RD-AUD-04 | INCONCLUSIVE | Chỉ có log đã gọi hàm gửi; chưa biết sự kiện có bền vững trước nội dung không |
-| RD-REC-03 | NOT_RUN | Chưa thử tài khoản bị thu hồi trên dữ liệu restore |
-| RD-MON-02 | FAIL | Kênh báo nhận thành công nhưng không có người hoặc tuyến dự phòng |
-| RD-CFG-01 | PASS một phần phạm vi | Cấu hình staging đã xem; cấu hình đích chờ kiểm tra trước mở traffic |
+| RD-ID-01 | PASS | Integration verified listed cases accurately |
+| RD-AZ-02 | FAIL | Preview path returns tenant A report metadata to tenant B account |
+| RD-AUD-04 | INCONCLUSIVE | Logs show send function called; unclear if event persists durably before content |
+| RD-REC-03 | NOT_RUN | Revoked accounts not yet tested on restored data |
+| RD-MON-02 | FAIL | Alert channel acknowledges receipt yet lacks responder or escalation path |
+| RD-CFG-01 | PASS partial scope | Staging config reviewed; target config pending verification before opening traffic |
 
-Không sử dụng nhãn “PASS một phần” như một kết quả chung để che phần thiếu. Với RD-CFG-01, nên tách thành dòng staging và dòng kiểm tra đích hoặc giữ kết quả tổng là INCONCLUSIVE cho phạm vi yêu cầu đầy đủ.
+Never use "partial PASS" as an overall status to hide gaps. For RD-CFG-01, split into a staging row and target-check row, or keep overall status INCONCLUSIVE for full required scope.
 
-**Quyết định:** chưa đủ điều kiện phát hành theo chính sách bài tập.
+**Decision:** not ready for release under exercise policy.
 
-Lý do là có đường chéo tenant, thiếu cơ sở audit bắt buộc, chưa kiểm tra phục hồi quyền và không có đường nhận cảnh báo đáp ứng yêu cầu.
+Reasons: confirmed cross-tenant path, missing mandatory audit basis, unverified post-recovery permissions, and non-compliant alert reception path.
 
-Không tính trung bình số dòng PASS để bỏ qua các điều kiện chặn. Nhiều test tốt ở nơi khác không bù cho một đường vẫn trả dữ liệu sai phạm vi.
+Do not average PASS rows to waive blockers. Many good tests elsewhere do not offset one path still returning out-of-scope data.
 
-### 11.2. Hành động khắc phục
+### 11.2. Remediation Actions
 
-- Sửa quy tắc quyền chung và kiểm tra mọi đường preview, tải, worker liên quan.
-- Định nghĩa điểm xác nhận audit bền vững, bổ sung thiết kế và diễn tập lỗi.
-- Diễn tập restore với quyền đã thu hồi và job cũ.
-- Thiết lập owner, tuyến dự phòng và diễn tập kênh nhận.
-- Tách kiểm tra cấu hình đích thành điều kiện trước mở traffic.
-- Thu bằng chứng mới gắn với artifact ứng viên mới.
+- Fix shared permission rules and test all related preview, download, and worker paths.
+- Define durable audit acknowledgment points; supplement design and fault drills.
+- Drill restore with revoked permissions and stale jobs.
+- Establish owners, escalation paths, and drill receiving channels.
+- Separate target-config verification into a pre-traffic gate.
+- Collect fresh evidence bound to the new candidate artifact.
 
-Sau sửa, chỉ chạy lại phần cần thiết và phần bị tác động bởi thay đổi. Nếu artifact hoặc cấu hình đổi làm kết luận cũ không còn áp dụng, phải xem lại phạm vi tương ứng.
+After fixes, re-run only needed and change-impacted parts. If artifacts or configs change enough to invalidate prior conclusions, re-review matching scope.
 
-### 11.3. Một ngoại lệ có thể quản lý
+### 11.3. A Manageable Exception
 
-Giả sử một cải tiến giao diện tra cứu audit theo tiện ích nội bộ chưa hoàn thành, trong khi chức năng tra cứu bắt buộc hiện tại và các mục tiêu thời gian vẫn đạt.
+Suppose an internal-convenience UI enhancement for audit search is unfinished, while mandatory current search functions and timing targets pass.
 
-Nếu chính sách cho phép ngoại lệ cho cải tiến đó, hồ sơ cần:
+If policy permits an exception for that enhancement, the dossier needs:
 
-- Yêu cầu hoặc mục backlog và phạm vi chính xác.
-- Tác động, bằng chứng về biện pháp hiện có và giới hạn.
-- Chủ sở hữu, người có thẩm quyền quyết định.
-- Biện pháp tạm thời, thời hạn, điều kiện hết hiệu lực.
-- Lịch kiểm tra lại và hành động khi quá hạn.
+- Exact requirement or backlog item and scope.
+- Impact, evidence of existing controls, and limits.
+- Owner and authorized decision-maker.
+- Temporary mitigations, expiration date, and invalidation triggers.
+- Re-check schedule and action when overdue.
 
-Không đổi kết quả chưa đạt thành PASS. Nếu đây chỉ là tính năng tiện ích chưa phải yêu cầu bắt buộc cho phạm vi phát hành, hồ sơ cũng cần thể hiện đúng điều đó thay vì tạo ngoại lệ giả.
+Never flip an unmet result to PASS. If it is merely a nice-to-have feature rather than a mandatory release-scope requirement, reflect that accurately instead of creating a fake exception.
 
-Ngoại lệ hợp lệ cho mục này không cho phép bỏ qua các điều kiện chặn đã nêu tại phần 4.
+Valid exceptions for this item never waive blocking conditions listed in Section 4.
 
-## 12. Mẫu hồ sơ readiness và quyết định
+## 12. Readiness Dossier and Decision Template
 
-### 12.1. Bản kê có phiên bản
+### 12.1. Versioned Manifest
 
 ```yaml
 readinessId: READY-RC-EXPORT-07
 policyVersion: PRODUCTION-GATE-1
 candidate:
-  applicationDigest: "<digest đã kiểm chứng>"
-  workerDigest: "<digest đã kiểm chứng>"
-  configurationVersion: "<phiên bản cấu hình dự kiến>"
+  applicationDigest: "<verified digest>"
+  workerDigest: "<verified digest>"
+  configurationVersion: "<planned configuration version>"
 scope:
   environments:
-    - "<môi trường đích>"
+    - "<target environment>"
   paths:
-    - "API tạo báo cáo"
-    - "Worker và retry"
-    - "API preview và tải"
+    - "Report creation API"
+    - "Worker and retries"
+    - "Preview and download APIs"
   excluded:
-    - "<chỉ ghi loại trừ có cơ sở và thẩm quyền>"
+    - "<document only justified and authorized exclusions>"
 checks:
   - id: RD-AZ-02
     requirementId: SEC-AZ-01
-    result: "<PASS hoặc kết quả thực tế>"
-    evidenceRef: "<bằng chứng theo phiên bản>"
-    reviewedBy: "<vai trò rà soát>"
+    result: "<PASS or actual result>"
+    evidenceRef: "<versioned evidence>"
+    reviewedBy: "<reviewing role>"
 openFindings:
-  - "<phát hiện và trạng thái, nếu có>"
+  - "<findings and statuses, if any>"
 exceptions:
-  - "<quyết định ngoại lệ hợp lệ, nếu có>"
+  - "<valid exception decisions, if any>"
 targetEnvironmentChecks:
-  - "<điều kiện phải xác nhận trước mở traffic>"
+  - "<conditions to confirm before opening traffic>"
 decision:
-  state: "<NOT_READY, READY hoặc quyết định theo chính sách>"
-  authority: "<người/nhóm có thẩm quyền>"
-  decidedAt: "<mốc có múi giờ>"
-  basis: "<cơ sở và giới hạn>"
+  state: "<NOT_READY, READY, or policy state>"
+  authority: "<authorized person/group>"
+  decidedAt: "<timestamp with timezone>"
+  basis: "<rationale and limits>"
 followUp:
-  owner: "<vai trò theo dõi>"
-  nextReviewAt: "<mốc theo chính sách>"
+  owner: "<tracking role>"
+  nextReviewAt: "<policy-based timestamp>"
 ```
 
-Các chỗ trong dấu `<...>` là chỗ điền, không phải bằng chứng đã có. Không dùng trạng thái READY khi những điều kiện bắt buộc còn mở mà chính sách chưa cho phép.
+Placeholders in `<...>` are fields to fill, not existing evidence. Never set READY while unwaivable mandatory conditions remain open.
 
-Nếu quyết định chỉ cho phép triển khai vào phạm vi hạn chế để kiểm tra đích, phải ghi rõ phạm vi được phép, chưa được phép và điều kiện mở tiếp. Không diễn giải thành phê duyệt production không giới hạn.
+If a decision permits deploying only to limited scope for target checks, state allowed scope, disallowed scope, and further expansion gates. Never interpret that as unlimited production approval.
 
-### 12.2. Bản ghi bằng chứng
+### 12.2. Evidence Records
 
-Mỗi bằng chứng cần có:
+Every evidence record needs:
 
-- Check ID, Requirement ID và test hoặc hoạt động kiểm tra.
-- Artifact, bộ thử, cấu hình, môi trường.
-- Dữ liệu tổng hợp, danh tính và điều kiện trước.
-- Hành động, kết quả mong đợi và thực tế.
-- Mốc thời gian, nguồn quan sát, sai số khi liên quan.
-- Kết quả từng assertion và giới hạn.
-- Người thực hiện, người rà soát và tham chiếu phát hiện.
+- Check ID, Requirement ID, and test or inspection activity.
+- Artifact, test suite, configuration, environment.
+- Synthetic data, identities, and preconditions.
+- Actions, expected outcomes, and actual outcomes.
+- Timestamps, observation sources, and skew where relevant.
+- Per-assertion outcomes and limits.
+- Executor, reviewer, and finding references.
 
-Một ảnh dashboard xanh hoặc một đường dẫn “latest” không đủ giữ cơ sở cho quyết định cũ. Cần định danh cố định và khả năng truy cập trong vòng đời đã chốt.
+A green dashboard screenshot or a "latest" link cannot sustain old decisions. Fixed identifiers and accessibility throughout the finalized lifecycle are needed.
 
-Nếu báo cáo bị che dữ liệu, giữ ngữ cảnh đủ để đánh giá; bản đã che có định danh hoặc hash riêng theo cơ chế quản lý bằng chứng của dự án.
+If reports are redacted, keep enough context to evaluate; redacted versions carry their own IDs or hashes per project evidence management.
 
-## 13. Kiểm thử chính checklist và cơ chế gate
+## 13. Testing the Checklist and Gate Mechanism Itself
 
-Checklist cũng có thể bị sử dụng sai. Có thể kiểm tra các quy tắc quyết định bằng tình huống tổng hợp:
+Checklists can also be misused. Decision rules can be tested with synthetic scenarios:
 
-| Tình huống | Kết quả mong đợi theo chính sách |
+| Scenario | Expected outcome per policy |
 | --- | --- |
-| Mọi dòng có bằng chứng PASS, không còn điều kiện bắt buộc mở | Có thể chuyển tới người có thẩm quyền ra quyết định |
-| Một điều kiện chặn FAIL | Không cho đánh dấu đủ điều kiện bằng số điểm trung bình |
-| Test chưa chạy nhưng pipeline tổng xanh | Không coi yêu cầu tương ứng đã kiểm chứng |
-| Bằng chứng thuộc artifact cũ | Yêu cầu đánh giá tác động hoặc bằng chứng mới |
-| Cùng digest nhưng cấu hình quyền đổi | Xem lại những kết luận phụ thuộc cấu hình |
-| Ngoại lệ đã hết hạn | Không tiếp tục sử dụng như quyết định còn hiệu lực |
-| NOT_APPLICABLE thiếu cơ sở | Không chấp nhận trạng thái như đã đóng |
-| Một vùng đã triển khai, vùng khác chưa | Báo trạng thái theo phạm vi, không ghi đã hoàn tất mọi nơi |
-| Người không có thẩm quyền đổi gate | Bị từ chối, có dấu vết phù hợp |
-| Kho bằng chứng không truy cập được | Không suy ra PASS từ nhãn cũ nếu chưa thể đối chiếu theo chính sách |
+| All rows have PASS evidence, zero open mandatory conditions | Ready to route to authorized decision-maker |
+| One blocking condition FAILS | Disallow marking ready via average scores |
+| Test not run yet overall pipeline is green | Do not mark corresponding requirement verified |
+| Evidence belongs to an old artifact | Require impact assessment or fresh evidence |
+| Same digest yet permission config changed | Re-review conclusions dependent on configuration |
+| Exception expired | Stop treating as an active decision |
+| NOT_APPLICABLE lacks basis | Do not accept status as closed |
+| One region deployed, another pending | Report status per scope; do not mark complete everywhere |
+| Unauthorized user alters gate | Rejected, with appropriate audit trail |
+| Evidence store unreachable | Do not infer PASS from old labels if unreconcilable per policy |
 
-Mã giả cho quyết định:
+Decision pseudocode:
 
 ```text
 assessment = loadVersionedReadinessRecord()
@@ -536,48 +536,48 @@ requireAuthorizedDecision()
 return READY_FOR_DEFINED_SCOPE
 ```
 
-Đây là mã giả, không phải công cụ kiểm chứng triển khai. Một chương trình kiểm tra hồ sơ có thể phát hiện thiếu trường hoặc sai trạng thái, nhưng không tự chứng minh bằng chứng thật sự hỗ trợ tiêu chí.
+This is pseudocode, not an implementation verification tool. A dossier-linting script can catch missing fields or wrong statuses, yet cannot prove evidence truly supports criteria.
 
-Nếu quy tắc cho phép NOT_APPLICABLE trên một dòng chặn, phải mô hình hóa phạm vi trước khi xác định dòng đó còn là kiểm tra bắt buộc hay không. Không dùng ngoại lệ rỗng để bỏ mệnh đề bắt buộc.
+If rules permit NOT_APPLICABLE on a blocking row, model scope before deciding whether that row remains mandatory. Never use empty exceptions to skip mandatory clauses.
 
-Một công cụ gate phải phân biệt được quyết định triển khai phạm vi hạn chế và quyết định mở rộng vận hành theo chính sách của sản phẩm.
+Gate tooling must distinguish limited-scope rollout decisions from broad operational expansion per product policy.
 
-## 14. Tự đánh giá bài thực hành
+## 14. Self-Evaluation of the Practice Exercise
 
-Có thể chấm năm nhóm, mỗi nhóm 0–4 điểm:
+Score five groups, 0–4 points each:
 
-| Nhóm | Dấu hiệu đạt tối đa |
+| Group | Signs of maximum score |
 | --- | --- |
-| Phạm vi và truy vết | Điểm vào, ranh giới, artifact và rủi ro liên kết rõ |
-| Tiêu chí kiểm chứng | Có trường hợp hợp lệ, bị cấm, lỗi và biên theo kiến trúc |
-| Vận hành và phục hồi | Có người nhận, điều khiển tác động, restore và dữ liệu quyền hiện hành |
-| Bằng chứng và quyết định | Giữ kết quả thực, giới hạn, ngoại lệ và đúng thẩm quyền |
-| Vòng đời phát hành | Tách trước/đích/sau triển khai, có điều kiện xem lại |
+| Scope and traceability | Entry points, boundaries, artifacts, and risks linked clearly |
+| Verification criteria | Valid, prohibited, failure, and boundary cases matching architecture |
+| Operations and recovery | Alert recipients, impact controls, restore, and current permission data |
+| Evidence and decisions | Preserves true outcomes, limits, exceptions, and proper authority |
+| Release lifecycle | Separates pre/target/post-deploy with re-review triggers |
 
-Quy ước điểm:
+Scoring convention:
 
-- 0: thiếu.
-- 1: có tên chủ đề nhưng chưa có tiêu chí.
-- 2: có tiêu chí nhưng thiếu phạm vi hoặc bằng chứng.
-- 3: rõ và dùng được, còn khoảng trống nhỏ đã ghi.
-- 4: nhất quán, truy vết và kiểm chứng đầy đủ trong phạm vi bài tập.
+- 0: missing.
+- 1: topic name present without criteria.
+- 2: criteria present yet lacking scope or evidence.
+- 3: clear and usable, with small documented gaps.
+- 4: consistent, traceable, and fully verifiable within exercise scope.
 
-Điểm tổng không ghi đè điều kiện chặn. Một bài được nhiều điểm về trình bày nhưng cho phép phát hành khi đã biết lộ dữ liệu chéo tenant vẫn cần sửa.
+Total points never override blocking conditions. A submission scoring high on presentation yet allowing release with known cross-tenant data leakage still requires fixing.
 
-## 15. Checklist bàn giao của người học
+## 15. Learner Handover Checklist
 
-- [ ] Phạm vi phát hành có artifact, cấu hình, môi trường và đường xử lý.
-- [ ] Rủi ro và yêu cầu có ID, phiên bản và chủ sở hữu.
-- [ ] Mỗi dòng checklist có tiêu chí cụ thể, phương pháp và bằng chứng.
-- [ ] Xác thực, MFA và phân quyền được đánh giá như các điều kiện liên quan nhưng độc lập.
-- [ ] Ranh giới tenant được kiểm tra từ API đến worker và tải nội dung.
-- [ ] Dữ liệu, bí mật, log và các bản sao có chính sách rõ.
-- [ ] Audit bắt buộc có điểm bền vững và hành vi lỗi được kiểm chứng.
-- [ ] Cảnh báo có người nhận, tuyến dự phòng và mốc xác nhận.
-- [ ] Phương án hạn chế tác động có quyền, phạm vi và cách xác minh hiệu lực.
-- [ ] Restore kiểm tra cả dữ liệu, quyền, job cũ và điều kiện mở lại.
-- [ ] Rollback không đưa lỗ hổng hoặc bí mật cũ trở lại.
-- [ ] Điều kiện chặn, ngoại lệ và nghĩa vụ áp dụng không bị gộp thành điểm số.
-- [ ] Kiểm tra ở môi trường đích và theo dõi sau phát hành có người phụ trách.
-- [ ] Quyết định có thẩm quyền, phạm vi, cơ sở và điều kiện xem lại.
-- [ ] PASS chỉ phản ánh phần đã được kiểm chứng, không thay cho lời hứa an toàn tuyệt đối.
+- [ ] Release scope includes artifacts, configs, environments, and processing paths.
+- [ ] Risks and requirements carry IDs, versions, and owners.
+- [ ] Every checklist row has concrete criteria, methods, and evidence.
+- [ ] Authentication, MFA, and authorization are evaluated as related yet independent conditions.
+- [ ] Tenant boundaries are checked from API through worker and content delivery.
+- [ ] Data, secrets, logs, and copies have explicit policies.
+- [ ] Mandatory audit has durable write points and verified failure behaviors.
+- [ ] Alerts have recipients, escalation paths, and acknowledgment marks.
+- [ ] Impact-containment controls have permissions, scope, and effect verification.
+- [ ] Restore checks data, keys, permissions, stale jobs, and reopening conditions.
+- [ ] Rollback does not reintroduce old vulnerabilities or secrets.
+- [ ] Blocking conditions, exceptions, and applicable obligations are not collapsed into scores.
+- [ ] Target-environment checks and post-release monitoring have owners.
+- [ ] Decisions carry authority, scope, basis, and re-review conditions.
+- [ ] PASS reflects verified scope only, never substituting for absolute-security promises.

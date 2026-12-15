@@ -1,105 +1,105 @@
-# Post Login Flow và bước xác thực bổ sung
+# Post Login Flow and Additional Authentication Steps
 
-Người dùng đã đăng nhập thành công ở IdP bên ngoài, nhưng ứng dụng nội bộ cần thêm một bằng chứng xác thực do tổ chức kiểm soát. Chẳng hạn, tài khoản đối tác được xác thực qua IdP riêng rồi phải dùng OTP hoặc một phương thức được chấp nhận tại Keycloak trước khi tiếp tục.
+A user has successfully logged in at an external IdP, yet an internal application requires extra authentication evidence controlled by the organization. For instance, a partner account authenticates through its own IdP and must then use OTP or another accepted method in Keycloak before continuing.
 
-**Post Login Flow** cho phép gắn các bước bổ sung sau lần xác thực qua một identity provider. Đây là một điểm kiểm soát trong đường đăng nhập qua broker, với phạm vi cần hiểu rõ: nó không tự chạy ở mọi HTTP request và không tự thay thế chính sách phiên, step-up hay phân quyền của ứng dụng.
+**Post Login Flow** allows attaching extra steps after authenticating through an identity provider. It is a control point along the broker login path with a scope that must be understood clearly: it does not automatically run on every HTTP request, nor does it automatically replace session, step-up, or application authorization policies.
 
-Bài này thuộc chương Identity brokering của nền tảng quản lý danh tính tập trung Keycloak. Nội dung áp dụng cho ứng dụng dùng OIDC hoặc SAML, độc lập với ngôn ngữ lập trình và framework phía ứng dụng.
+This lesson belongs to the Identity Brokering chapter of the centralized identity management platform Keycloak. The content applies to applications using OIDC or SAML, independent of application programming languages and frameworks.
 
-## 1. Post Login Flow nằm ở đâu?
+## 1. Where Does the Post Login Flow Sit?
 
-Một lần đăng nhập qua broker có thể được hình dung như sau:
+A brokered login can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng bắt đầu đăng nhập qua Keycloak] --> B[Chuyển tới IdP ngoài]
-    B --> C[IdP xác thực và trả kết quả]
-    C --> D[Keycloak kiểm tra phản hồi giao thức]
-    D --> E{Đã có liên kết danh tính?}
-    E -->|Chưa| F[First Broker Login Flow]
-    E -->|Có| G[Chọn tài khoản đã liên kết]
-    F --> H[Post Login Flow nếu được cấu hình]
+    A[Application starts login via Keycloak] --> B[Redirect to external IdP]
+    B --> C[IdP authenticates and returns result]
+    C --> D[Keycloak validates protocol response]
+    D --> E{Identity link exists?}
+    E -->|No| F[First Broker Login Flow]
+    E -->|Yes| G[Select linked account]
+    F --> H[Post Login Flow if configured]
     G --> H
-    H --> I[Các bước còn lại và required actions theo luồng]
-    I --> J[Hoàn tất và trả kết quả cho ứng dụng nếu đủ điều kiện]
+    H --> I[Remaining steps and required actions per flow]
+    I --> J[Complete and return result to application if eligible]
 ```
 
-Sơ đồ mô tả vị trí trách nhiệm, không liệt kê mọi bước xử lý nội bộ của Keycloak. Nếu First Broker Login Flow không hoàn tất, không được coi rằng người dùng đã có quyền đi tiếp chỉ vì upstream xác thực thành công.
+This diagram illustrates responsibility placement, not every internal Keycloak processing step. If the First Broker Login Flow does not finish, do not consider the user authorized to proceed just because upstream authentication succeeded.
 
-Keycloak mô tả Post Login Flow là nơi thực hiện hành động xác thực bổ sung sau đăng nhập qua provider, đồng thời có ví dụ bắt buộc OTP tại [Server Administration Guide: Post login flow](https://www.keycloak.org/docs/latest/server_admin/index.html#_post_login_flow).
+Keycloak describes the Post Login Flow as the place to perform additional authentication actions after provider login, including an example requiring OTP in [Server Administration Guide: Post login flow](https://www.keycloak.org/docs/latest/server_admin/index.html#_post_login_flow).
 
-### Phân biệt các thành phần liên quan
+### Distinguishing Related Components
 
-| Thành phần | Câu hỏi chính |
+| Component | Primary Question |
 |---|---|
-| Kiểm tra phản hồi OIDC/SAML | Kết quả từ IdP ngoài có hợp lệ trong quan hệ tin cậy này không? |
-| First Broker Login Flow | Danh tính chưa liên kết sẽ được tạo mới hoặc gắn vào tài khoản nào? |
-| Post Login Flow | Sau lần xác thực qua provider này, cần thêm bước nào? |
-| Required action | Tài khoản còn hành động bắt buộc nào phải hoàn tất? |
-| Browser flow | Yêu cầu đăng nhập qua trình duyệt được xử lý bằng những đường nào? |
-| Chính sách step-up | Ngữ cảnh hiện tại đã đạt mức xác thực mà client hoặc thao tác yêu cầu chưa? |
-| Phân quyền ứng dụng | Danh tính đã xác thực được làm gì với tài nguyên này? |
+| OIDC/SAML response validation | Is the external IdP's result valid within this trust relationship? |
+| First Broker Login Flow | Should an unlinked identity be created or attached to which account? |
+| Post Login Flow | After authenticating via this provider, what extra steps are needed? |
+| Required action | What mandatory account actions remain for the user to finish? |
+| Browser flow | Through which paths are browser login requests processed? |
+| Step-up policy | Does the current context meet the authentication level required by the client or action? |
+| Application authorization | What may the authenticated identity do with this resource? |
 
-Tạo đúng tài khoản không chứng minh đã hoàn tất MFA. Hoàn tất một bước OTP cũng không tự cấp role quản trị hoặc quyền truy cập tenant.
+Creating the right account does not prove MFA was completed. Completing an OTP step does not automatically grant admin roles or tenant access either.
 
-## 2. Khi nào nên dùng bước bổ sung?
+## 2. When Should Additional Steps Be Used?
 
-Các tình huống phù hợp gồm:
+Suitable situations include:
 
-- Một IdP ngoài chỉ cung cấp mức xác thực mà tổ chức chưa coi là đủ cho ứng dụng nội bộ.
-- Tổ chức muốn giữ một yếu tố xác thực bổ sung dưới quyền quản lý của mình.
-- Các provider có mức tin cậy khác nhau và cần chính sách bổ sung riêng.
-- Đăng nhập qua provider phải đi qua một bước xác thực mà browser flow hiện tại không bao phủ.
+- An external IdP only provides an authentication level the organization deems insufficient for internal applications.
+- The organization wants to retain an extra authentication factor under its own management.
+- Different providers carry different trust levels and require distinct supplementary policies.
+- Provider logins must pass through a verification step not covered by the current browser flow.
 
-Ví dụ chính sách:
+Policy examples:
 
-| Provider | Mức tin cậy được tổ chức chấp nhận | Chính sách bổ sung minh họa |
+| Provider | Trust Level Accepted by Organization | Illustrative Additional Policy |
 |---|---|---|
-| IdP đối tác | Đủ xác nhận tài khoản đối tác | Yêu cầu phương thức bổ sung tại Keycloak |
-| IdP doanh nghiệp | Có hợp đồng mức bảo đảm và tín hiệu được kiểm chứng | Áp dụng chính sách theo mức bảo đảm thực tế |
-| Provider xã hội | Phù hợp cho tài khoản thông thường | Không tự cấp quyền đặc biệt; yêu cầu bổ sung khi chính sách cần |
+| Partner IdP | Sufficient to verify partner accounts | Require an additional method in Keycloak |
+| Enterprise IdP | Has assurance contract and verified signals | Apply policy according to actual assurance level |
+| Social provider | Suitable for ordinary accounts | Never auto-grant special privileges; require extra steps when policy demands |
 
-Bảng này là thiết kế minh họa. Không suy mức tin cậy từ tên thương hiệu provider. Cùng một IdP có thể cho phép nhiều phương thức, nhiều tenant hoặc nhiều mức xác thực khác nhau.
+This table is an illustrative design. Do not infer trust levels from provider brand names. The same IdP can permit multiple methods, multiple tenants, or differing authentication levels.
 
-### Không đặt mọi nhu cầu vào một flow
+### Do Not Stuff Every Requirement Into One Flow
 
-Một thông báo điều khoản, một biểu mẫu hoàn thiện hồ sơ hoặc yêu cầu thay credential có thể phù hợp với required action hơn. Một thao tác chuyển tiền hoặc thay tài khoản thanh toán có thể cần step-up ngay trước thao tác, kể cả người dùng đã đăng nhập từ lâu.
+Terms acceptance, profile completion forms, or credential change prompts may fit required actions better. A money transfer or payout account change may require step-up right before the action, even if the user logged in long ago.
 
-Post Login Flow hữu ích khi điểm kiểm soát cần gắn với lần đăng nhập qua provider. Chọn nó vì đúng thời điểm và phạm vi, không chỉ vì tên có chữ “login”.
+Post Login Flow is effective when the checkpoint belongs on provider login events. Choose it for matching timing and scope, not merely because its name contains "login."
 
-## 3. Phạm vi “sau đăng nhập” cần hiểu chính xác
+## 3. Accurately Understanding the Scope of "Post Login"
 
-### 3.1. Mỗi lần qua provider khác mỗi lần mở ứng dụng
+### 3.1. Per Provider Login Differs from Per Application Launch
 
-Giả sử người dùng đăng nhập ứng dụng A qua IdP ngoài và hoàn tất OTP tại Keycloak. Sau đó họ mở ứng dụng B khi phiên SSO Keycloak còn hợp lệ.
+Suppose a user logs into Application A via an external IdP and completes OTP in Keycloak. Later they open Application B while their Keycloak SSO session remains valid.
 
-Keycloak có thể dùng phiên SSO để xử lý đăng nhập B mà không chuyển sang provider ngoài lần nữa. Khi không có một lần xác thực broker mới, không được kỳ vọng Post Login Flow của provider tự chạy lại chỉ vì có client khác.
+Keycloak can use the SSO session to process B's login without redirecting back to the external provider. Without a fresh broker authentication, do not expect the provider's Post Login Flow to automatically re-run merely because another client is accessed.
 
 ```text
-Lần 1:
-  Ứng dụng A → Keycloak → IdP ngoài → Post Login Flow → A
+Attempt 1:
+  Application A → Keycloak → External IdP → Post Login Flow → A
 
-Lần 2 khi SSO còn hợp lệ:
-  Ứng dụng B → Keycloak → dùng phiên phù hợp → B
+Attempt 2 while SSO remains valid:
+  Application B → Keycloak → uses appropriate session → B
 ```
 
-Nếu ứng dụng B cần bằng chứng mới hoặc mức xác thực cao hơn, yêu cầu đó phải được thể hiện trong chính sách đăng nhập/step-up và được kiểm tra ở ứng dụng, thay vì chỉ dựa vào việc đã cấu hình Post Login Flow.
+If Application B requires fresher proof or a higher authentication level, that requirement must appear in login/step-up policies and be verified by the application, rather than relying solely on having configured a Post Login Flow.
 
-### 3.2. Không bảo vệ các đường chưa đi qua provider
+### 3.2. Does Not Protect Paths Bypassing the Provider
 
-Một người dùng có thể còn đường đăng nhập cục bộ, một provider khác hoặc cơ chế phục hồi khác. Gắn flow vào provider A không tự áp dụng cùng kiểm tra cho các đường đó.
+A user may still have a local login path, another provider, or another recovery mechanism. Binding a flow to provider A does not automatically apply identical checks to those paths.
 
-Cần lập bản đồ các đường thành công của cùng tài khoản. Một nhánh mạnh nhưng một nhánh khác bỏ qua bước bắt buộc có thể làm chính sách tổng thể yếu hơn dự kiến.
+Map every successful path for the same account. One strong branch alongside another branch skipping mandatory steps can make overall policy weaker than expected.
 
-### 3.3. Thay flow không tự hủy token đang lưu hành
+### 3.3. Changing a Flow Does Not Invalidate Outstanding Tokens
 
-Nếu hôm nay mới bật bước OTP, người dùng đã có phiên hoặc access token từ trước không tự được yêu cầu OTP ngay ở từng API request. Cần đánh giá chính sách phiên, thời hạn token và kế hoạch triển khai nếu muốn mức bảo đảm mới áp dụng sớm.
+If you enable an OTP step today, users holding prior sessions or access tokens will not automatically be prompted for OTP on each API request. Evaluate session policies, token lifetimes, and rollout plans if the new assurance level must take effect early.
 
-Đây là vấn đề chuyển đổi chính sách, không phải lý do để mặc định thu hồi mọi phiên. Nhóm vận hành cần chọn cách phù hợp với yêu cầu và tác động người dùng.
+This is a policy transition concern, not a reason to revoke all sessions by default. Operations teams must select an approach matching requirements and user impact.
 
-## 4. Ví dụ đơn giản: bắt buộc OTP sau IdP
+## 4. Simple Example: Requiring OTP After an IdP
 
-Với yêu cầu dùng một phương thức OTP duy nhất, một flow tối giản có thể gồm:
+To require a single OTP method, a minimal flow might look like:
 
 ```text
 Flow: post-partner-otp
@@ -108,160 +108,160 @@ Type: basic flow
 └── OTP Form                  REQUIRED
 ```
 
-Cấu trúc này là ví dụ cho môi trường thử nghiệm cần OTP. Nó không phải một tệp cấu hình import và không phải chính sách phù hợp cho mọi tổ chức.
+This structure is an example for a test environment requiring OTP. It is not an import config file and not a policy suitable for every organization.
 
-Trong trường hợp người dùng đã có OTP hợp lệ trên tài khoản Keycloak, bước xác minh OTP được yêu cầu. Khi chưa có credential tương ứng, cấu hình REQUIRED có thể dẫn tới quy trình thiết lập OTP qua required action, như ví dụ chính thức của Keycloak. Cần bảo đảm required action, OTP policy và giao diện thực tế hỗ trợ đường đó.
+When a user already has a valid OTP on their Keycloak account, the OTP verification step is required. When no matching credential exists, REQUIRED configuration can trigger OTP setup via a required action, as in Keycloak's official example. Ensure required actions, OTP policy, and actual UI support that path.
 
-### Quy trình cấu hình thử nghiệm
+### Test Configuration Procedure
 
-1. **Chuẩn bị realm và provider thử nghiệm.** Luồng OIDC/SAML cơ bản phải đăng nhập được và liên kết đúng tài khoản trước khi thêm bước bổ sung.
-2. **Tạo flow riêng.** Trong Authentication → Flows, tạo basic flow với tên rõ ràng như `post-partner-otp`.
-3. **Thêm OTP Form.** Đặt requirement là REQUIRED theo mục tiêu của ví dụ; kiểm tra không có nhánh thành công khác bỏ qua nó.
-4. **Đối chiếu enrollment.** Kiểm tra Configure OTP, OTP policy, theme và trường hợp người dùng chưa có OTP.
-5. **Bind vào provider.** Tại Identity Providers → provider cần bảo vệ, chọn flow ở trường Post Login Flow rồi lưu.
-6. **Thử bằng phiên mới.** Dùng tài khoản thử nghiệm và một ngữ cảnh không bị phiên SSO cũ che mất đường broker.
-7. **Thử cả trường hợp thất bại.** Nhập sai, hủy, để hết phiên và thử tài khoản chưa có OTP.
-8. **Xác minh ở ứng dụng.** Chỉ nhận kết quả đăng nhập phù hợp sau khi các điều kiện bắt buộc được đáp ứng.
+1. **Prepare test realm and provider.** Baseline OIDC/SAML login and proper account linking must work before adding extra steps.
+2. **Create a dedicated flow.** Under Authentication → Flows, create a basic flow with a clear name like `post-partner-otp`.
+3. **Add OTP Form.** Set requirement to REQUIRED per the example's goal; verify no other success branch bypasses it.
+4. **Verify enrollment.** Check Configure OTP, OTP policy, themes, and users lacking OTP.
+5. **Bind to provider.** Under Identity Providers → target provider, select the flow in Post Login Flow and save.
+6. **Test with a fresh session.** Use a test account and a context not masked by an old SSO session bypassing the broker path.
+7. **Test failure cases too.** Wrong codes, cancellations, session expiration, and accounts without OTP.
+8. **Verify at the application.** Accept login results only after mandatory conditions are met.
 
-Tên trường và thao tác giao diện có thể thay đổi theo phiên bản. Binding ở đây thuộc provider; không nhầm với thao tác bind flow làm Browser Flow của toàn realm.
+Field names and UI actions vary by version. This binding belongs to the provider; do not confuse it with binding a flow as the entire realm's Browser Flow.
 
-### Vì sao không sao chép nguyên browser flow?
+### Why Not Copy the Entire Browser Flow?
 
-Browser flow có thể chứa Cookie, Identity Provider Redirector, Username Password Form và các nhánh phục vụ mục đích khác. Đưa nguyên cây đó vào Post Login Flow có thể tạo đường bỏ qua kiểm tra, yêu cầu mật khẩu cục bộ không phù hợp hoặc vòng chuyển hướng lại provider.
+A browser flow can contain Cookie, Identity Provider Redirector, Username Password Form, and branches serving other purposes. Dropping that entire tree into Post Login Flow can create check-bypass paths, prompt inappropriately for local passwords, or cause redirect loops back to the provider.
 
-Hãy tạo flow có nhiệm vụ rõ: người dùng đã được broker xác định, bước còn thiếu là gì? Chỉ thêm các execution phù hợp với ngữ cảnh đó và kiểm tra mọi đường thành công.
+Build a flow with a clear job: the user is already identified by the broker—what step is missing? Add only executions fitting that context and test every successful path.
 
-## 5. Enrollment khác xác minh một phương thức đã có
+## 5. Enrollment Differs from Verifying an Existing Method
 
-Có ít nhất ba trạng thái:
+There are at least three states:
 
-| Trạng thái | Việc hệ thống cần làm |
+| State | What the System Must Do |
 |---|---|
-| Chưa có phương thức bổ sung | Thiết lập theo quy trình được phép hoặc từ chối/hướng dẫn enrollment |
-| Đã có phương thức | Xác minh quyền kiểm soát phương thức đó |
-| Mất phương thức | Chạy quy trình khôi phục với mức bảo đảm phù hợp |
+| No additional method configured | Set up via an allowed workflow or reject/guide enrollment |
+| Method already exists | Verify control over that method |
+| Method lost | Run a recovery process with appropriate assurance |
 
-Một nhánh “chỉ yêu cầu OTP nếu user đã cấu hình” không bắt buộc người chưa có OTP phải đạt cùng chính sách. Nhánh CONDITIONAL có thể bị bỏ qua chính vì người dùng chưa có phương thức.
+A branch saying "require OTP only if user configured it" does not force users without OTP to meet the same policy. A CONDITIONAL branch can be skipped precisely because the user lacks a method.
 
-Tài liệu về conditions của Keycloak có ví dụ điều kiện 2FA, nhánh từ chối khi chưa cấu hình và nhánh bắt buộc thiết lập OTP. Tham khảo [Authentication conditions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/conditions.adoc).
+Keycloak's conditions documentation includes 2FA condition examples, deny branches when unconfigured, and forced OTP setup branches. See [Authentication conditions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/conditions.adoc).
 
-### Rủi ro ở lần thiết lập đầu
+### Risks on Initial Setup
 
-Giả sử kẻ tấn công chỉ có khả năng đăng nhập vào tài khoản upstream của nạn nhân, còn nạn nhân chưa có phương thức bổ sung ở Keycloak. Nếu chính sách cho phép người vừa qua upstream tự đăng ký OTP mới ngay, kẻ tấn công có thể đăng ký phương thức của mình.
+Suppose an attacker can only log into the victim's upstream account, while the victim has no extra method configured in Keycloak yet. If policy lets anyone coming straight from upstream enroll a new OTP immediately, the attacker could register their own method.
 
-Hành vi đó không nhất thiết là lỗi của OTP Form: nó phản ánh chính sách tin cậy khi enrollment. Tổ chức phải quyết định bằng chứng nào được chấp nhận để gắn phương thức đầu tiên.
+That behavior is not necessarily an OTP Form bug: it reflects enrollment trust policy. The organization must decide what evidence is accepted to attach a first factor.
 
-Các mô hình có thể gồm enrollment trước trong quy trình được kiểm soát, lời mời đã kiểm chứng, phê duyệt phù hợp hoặc bước xác minh bổ sung. Mỗi mô hình cần được thiết kế thành quy trình thực tế; không thể giải quyết bằng một label “MFA” trên giao diện.
+Models may include pre-enrollment inside a governed workflow, verified invitations, proper approvals, or extra verification steps. Each model must be built into an actual workflow; it cannot be solved by putting an "MFA" label on the UI.
 
-### Khôi phục không trở thành đường vòng
+### Recovery Must Not Become a Bypass
 
-Nếu người dùng chọn mất thiết bị rồi một đường khôi phục bỏ toàn bộ kiểm tra, Post Login Flow mạnh ở đường thông thường cũng không đáp ứng mục tiêu tổng thể. Thiết kế phải bao phủ gỡ phương thức, đăng ký lại, recovery code và hỗ trợ quản trị.
+If users click "lost device" and a recovery path skips all checks, even a strong Post Login Flow on the normal path misses the overall goal. Design must cover removing methods, re-registration, recovery codes, and admin support.
 
-Không tạo mã OTP cố định hoặc cho nhân viên hỗ trợ tắt bước bắt buộc chỉ vì upstream đã đăng nhập thành công. Bất kỳ ngoại lệ nào cũng cần có căn cứ xác minh và quyền thực hiện được tổ chức xác định.
+Never issue static OTP codes or let support staff toggle off mandatory steps solely because upstream login succeeded. Any exception needs verified justification and organizationally defined authorization.
 
-## 6. Cho phép nhiều phương thức mà vẫn giữ điều kiện bắt buộc
+## 6. Allowing Multiple Methods While Preserving Mandatory Checks
 
-Một tổ chức có thể cho phép OTP hoặc WebAuthn. Bài toán không chỉ là đặt hai dòng ALTERNATIVE cạnh nhau; cần xử lý cả trường hợp chưa cấu hình phương thức nào.
+An organization may permit OTP or WebAuthn. The problem is not merely putting two ALTERNATIVE lines side by side; you must also handle cases where neither method is configured.
 
-Thiết kế khái niệm:
+Conceptual design:
 
 ```text
-Nếu có phương thức bổ sung đủ điều kiện:
-    Cho chọn một trong các phương thức được chính sách chấp nhận
-    Phải xác minh thành công một phương thức
-Nếu chưa có:
-    Bắt buộc enrollment theo quy trình được phép
-    hoặc dừng và hướng dẫn quy trình enrollment riêng
-Nếu có phương thức nhưng xác minh thất bại:
-    Không hoàn tất đăng nhập theo nhánh yêu cầu bước bổ sung
+If an eligible additional method exists:
+    Let user pick one of the policy-accepted methods
+    Must successfully verify one method
+If none exists:
+    Enforce enrollment per allowed workflow
+    or stop and guide to a separate enrollment workflow
+If method exists but verification fails:
+    Do not complete login via the protected branch
 ```
 
-Một cây có thể dùng conditional subflow và các execution thay thế, kèm nhánh riêng để thiết lập hoặc từ chối khi nhánh xác minh chưa được thực hiện. Cấu hình cụ thể phải đối chiếu khả năng của phiên bản và phương thức được dùng.
+A tree may use conditional subflows and alternative executions alongside a dedicated branch to enroll or deny when verification cannot execute. Specific configuration must match version and method capabilities.
 
-Đặc biệt tránh hai lỗi:
+Specifically avoid two mistakes:
 
-- **Bỏ qua khi chưa cấu hình:** điều kiện kiểm tra user configured trả false, toàn nhánh 2FA bị bỏ qua và không có nhánh enrollment/deny phía sau.
-- **Có đường thay thế quá rộng:** một execution khác thành công khiến bước bổ sung không cần chạy.
+- **Skipping when unconfigured:** the user-configured condition returns false, the entire 2FA branch is skipped, and no enrollment/deny branch follows.
+- **Overly broad alternative path:** another execution succeeds, making the additional step unnecessary.
 
-Requirement được diễn giải trong ngữ cảnh cây cha–con. Một execution REQUIRED bên trong một nhánh chưa bao giờ được chạy không tạo điều kiện bắt buộc cho toàn bộ flow.
+Requirements are interpreted within the parent–child tree. A REQUIRED execution inside a branch that never runs does not enforce a mandatory condition for the entire flow.
 
-## 7. Tận dụng MFA upstream một cách có kiểm chứng
+## 7. Leveraging Upstream MFA Verifiably
 
-Không phải mọi provider đều cần thêm cùng một phương thức tại Keycloak. Nếu IdP ngoài đã đáp ứng chính sách, tổ chức có thể muốn sử dụng bằng chứng đó. Điều này đòi hỏi hợp đồng rõ ràng:
+Not every provider needs the same method added in Keycloak. If an external IdP already satisfies policy, the organization may wish to rely on that evidence. This requires an explicit contract:
 
-- Tín hiệu nào mô tả phương thức hoặc mức xác thực?
-- Tín hiệu có được ký và kiểm tra trong đúng ngữ cảnh không?
-- IdP nào, tenant nào được phép khẳng định tín hiệu đó?
-- Mức đó có đủ cho tài khoản và thao tác đang xét không?
-- Bằng chứng còn mới đến mức nào?
+- Which signal describes the authentication method or assurance level?
+- Is the signal signed and validated in the right context?
+- Which IdP and which tenant are permitted to assert that signal?
+- Is that level sufficient for the account and operation in question?
+- How recent is the evidence?
 
-Trong OIDC, `acr` mô tả authentication context class, `amr` mô tả các phương thức xác thực khi được cung cấp. Với SAML, có các thông tin authentication context tương ứng. Giá trị cụ thể phải được hai bên thống nhất; chuỗi có tên giống nhau không tự có ý nghĩa bảo đảm giống nhau.
+In OIDC, `acr` describes authentication context class and `amr` describes authentication methods when provided. SAML has corresponding authentication context fields. Specific values must be agreed upon by both sides; identical strings do not automatically share the same assurance meaning.
 
-Không dùng email domain, username, một thuộc tính người dùng tự sửa hoặc tên provider làm bằng chứng thay thế cho MFA. Cũng không đánh dấu mức bảo đảm cao chỉ vì token chứa một claim do mapper chèn cố định.
+Never use email domains, usernames, user-editable attributes, or provider names as substitute MFA evidence. Nor mark high assurance just because a token carries a claim injected statically by a mapper.
 
-Nếu dùng điều kiện bỏ bước bổ sung khi upstream đủ mạnh, phải có nhánh xử lý thiếu claim, giá trị không biết, tín hiệu hết độ mới và lỗi xác minh. Không coi trường hợp không hiểu tín hiệu là đủ điều kiện để bỏ kiểm tra.
+If using a condition to skip local extra steps when upstream is strong enough, include branches handling missing claims, unknown values, stale signals, and validation failures. Never treat failing to understand a signal as passing the check.
 
-## 8. Post Login Flow và step-up giải quyết hai thời điểm khác nhau
+## 8. Post Login Flow and Step-Up Address Different Moments
 
-Ví dụ:
+Example:
 
 ```text
-09:00  Người dùng đăng nhập qua IdP và hoàn tất bước bổ sung.
-12:00  Phiên ứng dụng còn hợp lệ.
-12:05  Người dùng muốn thay thông tin thanh toán.
+09:00  User logs in via IdP and completes additional step.
+12:00  Application session remains valid.
+12:05  User wants to change billing details.
 ```
 
-Post Login Flow đã kiểm soát lần đăng nhập lúc 09:00. Nhưng thao tác lúc 12:05 có thể yêu cầu bằng chứng mới hoặc mạnh hơn. Đó là yêu cầu về độ mới và mức xác thực tại thời điểm thao tác.
+Post Login Flow governed the login at 09:00. Yet the action at 12:05 may require fresher or stronger evidence. That is a recency and authentication-level requirement at action time.
 
-Trong OIDC, các tham số như `max_age`, `prompt` và yêu cầu authentication context có vai trò khác nhau. `max_age` giới hạn độ tuổi xác thực theo hợp đồng giao thức; `prompt=none` không cho hiển thị giao diện tương tác và có thể dẫn tới lỗi cần tương tác nếu điều kiện chưa đạt. Xem [OpenID Connect Core: Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+In OIDC, parameters like `max_age`, `prompt`, and authentication context requests serve different roles. `max_age` limits authentication age per protocol contract; `prompt=none` disallows interactive UI and can produce an interaction-required error if conditions are unmet. See [OpenID Connect Core: Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Không suy rằng gửi `prompt=login` luôn có nghĩa bắt buộc một yếu tố thứ hai. Tái xác thực và MFA là hai yêu cầu khác nhau. Trong hệ thống broker còn cần kiểm chứng tham số được xử lý ở phía Keycloak hay chuyển tiếp upstream thế nào.
+Do not infer that sending `prompt=login` always mandates a second factor. Re-authentication and MFA are two distinct requirements. In a brokered setup, also verify how parameters are handled by Keycloak versus forwarded upstream.
 
-### Yêu cầu và kết quả phải khớp nhau
+### Requests and Outcomes Must Align
 
-Keycloak có cơ chế cấu hình level of authentication và ánh xạ ACR để hỗ trợ step-up. Tham khảo [Authentication flows: Step-up authentication](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/flows.adoc).
+Keycloak supports configuring levels of authentication and ACR mapping to assist step-up. See [Authentication flows: Step-up authentication](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/flows.adoc).
 
-Một bước OTP xuất hiện không tự chứng minh token sẽ có `acr=2`, và một claim có giá trị `2` không tự chứng minh OTP đã được yêu cầu đúng đường. Cần kết nối các phần: chính sách mức xác thực, điều kiện flow, thời hạn tái sử dụng mức đó, mapper và cách client kiểm tra kết quả.
+An OTP screen appearing does not prove tokens will carry `acr=2`, nor does a claim valued `2` prove OTP was requested along the right path. Connect the pieces: authentication level policy, flow conditions, reuse duration for that level, mappers, and how clients inspect results.
 
-Ứng dụng phải xác minh kết quả phù hợp với yêu cầu của nó. API sử dụng loại access token dành cho mình cùng dữ liệu bảo đảm đã được thiết kế; không lấy ID token làm access token gọi API. Việc trình duyệt đã nhìn thấy màn hình OTP không phải bằng chứng API có thể tin cậy.
+Applications must verify results matching their requirements. APIs use access tokens intended for them with designed assurance claims; never use an ID token as an access token to call APIs. A browser having seen an OTP screen is not evidence an API can trust.
 
-## 9. Phiên và trải nghiệm người dùng
+## 9. Sessions and User Experience
 
-### Tránh hỏi lặp không có mục đích
+### Avoid Pointless Duplicate Prompts
 
-Nếu cả upstream và Keycloak đều yêu cầu cùng loại thao tác ở mọi lần chuyển hướng, người dùng có thể gặp nhiều màn hình mà không hiểu phần nào thuộc hệ thống nào. Cần làm rõ tổ chức đang bổ sung bảo đảm gì, chấp nhận tín hiệu upstream nào và khi nào cần kiểm tra lại.
+If both upstream and Keycloak require the same kind of action on every redirect, users face multiple screens without understanding which system owns which step. Clarify what assurance the organization adds, which upstream signals are accepted, and when re-verification is needed.
 
-Không giảm số màn hình bằng cách bỏ bước bắt buộc. Hãy điều chỉnh chính sách phiên và tái sử dụng bằng chứng theo yêu cầu đã được thống nhất, đồng thời đo kết quả.
+Do not reduce screen count by dropping mandatory steps. Tune session policies and evidence reuse per agreed requirements, and measure the results.
 
-### Thông báo khi hủy, sai hoặc hết hạn
+### Messaging on Cancellation, Errors, or Expiration
 
-Người dùng cần biết họ đang xác minh ở Keycloak, phương thức nào được chấp nhận và phải làm gì khi không thể tiếp tục. Tránh thông báo chung rằng mật khẩu IdP sai khi lỗi thực tế là bước OTP cục bộ.
+Users need to know they are verifying at Keycloak, which methods are accepted, and what to do if they cannot proceed. Avoid generic messages claiming the IdP password is wrong when the actual failure is the local OTP step.
 
-Khi phiên xác thực hết hạn, hướng dẫn bắt đầu lại luồng. Không phục hồi bằng cách mở thẳng biểu mẫu cũ hoặc bỏ kiểm tra trạng thái. Không tự động thử lại liên tục khi người dùng đã hủy, vì có thể tạo vòng lặp chuyển hướng.
+When an authentication session expires, guide users to restart the flow. Do not recover by reopening old forms directly or skipping state checks. Do not auto-retry endlessly after a user cancels, as that can create redirect loops.
 
-### Đăng xuất có nhiều lớp
+### Logout Has Multiple Layers
 
-Ứng dụng, Keycloak và IdP ngoài có thể có các phiên riêng. Đăng xuất khỏi một lớp chưa chắc kết thúc tất cả. Khi kiểm thử “đăng nhập mới”, cần xác định những phiên nào còn sống để biết vì sao upstream không hỏi lại hoặc Post Login Flow không được đi qua như dự kiến.
+Applications, Keycloak, and external IdPs can maintain separate sessions. Logging out of one layer does not guarantee ending all layers. When testing a "fresh login," determine which sessions remain alive to understand why upstream did not prompt again or why Post Login Flow did not execute as expected.
 
-Phiên trình duyệt sạch hữu ích trong phòng thử nghiệm, nhưng kiểm thử production còn cần các tình huống SSO tồn tại, nhiều tab và chuyển giữa client. Chỉ thử chế độ riêng tư sẽ bỏ sót nhiều đường tái sử dụng phiên thực tế.
+Clean browser sessions help in the lab, yet production testing also requires active SSO, multi-tab, and cross-client switching scenarios. Testing only in incognito mode misses many real session-reuse paths.
 
-## 10. Bảo vệ và vận hành bước bổ sung
+## 10. Protecting and Operating Additional Steps
 
-Các yếu tố vận hành ảnh hưởng trực tiếp khả năng hoàn tất flow:
+Operational factors directly affect flow completion:
 
-| Thành phần | Điều cần quan sát |
+| Component | What to Observe |
 |---|---|
-| OTP policy và đồng hồ | Thuật toán, cửa sổ chấp nhận và thời gian máy chủ phù hợp |
-| Credential của tài khoản | Có cấu hình, bị gỡ, thay đổi hoặc khôi phục không? |
-| Theme và thiết bị | Biểu mẫu, thông báo lỗi và phương thức hỗ trợ có hoạt động không? |
-| Cụm Keycloak | Trạng thái xác thực được xử lý đúng khi request đi qua nhiều node |
-| Provider upstream | Lỗi xác thực ngoài được phân biệt với lỗi bước cục bộ |
-| Chính sách giới hạn | Có bảo vệ đoán mã và không vô tình khóa nhầm hàng loạt không? |
-| Quyền quản trị | Ai được đổi flow, gỡ credential hoặc đặt ngoại lệ? |
+| OTP policy and clocks | Algorithms, acceptance windows, and synchronized server time |
+| Account credentials | Configured, removed, altered, or recovered? |
+| Themes and devices | Do forms, error messages, and supported methods work? |
+| Keycloak cluster | Authentication state handled consistently across nodes |
+| Upstream provider | External auth errors distinguished from local step errors |
+| Rate-limiting policies | Protects against code guessing without accidentally locking out masses? |
+| Administrative permissions | Who can edit flows, remove credentials, or grant exceptions? |
 
-Không ghi secret OTP, mã người dùng vừa nhập, recovery code, token hoặc assertion đầy đủ vào log. Sự kiện vận hành chỉ cần đủ dữ liệu được phép để xác định realm, provider, client, flow, bước xử lý và loại kết quả.
+Never log OTP secrets, user-entered codes, recovery codes, tokens, or full assertions. Operational events only need permitted data to identify realm, provider, client, flow, stage, and outcome type.
 
-Ví dụ schema quan sát do tổ chức thiết kế:
+Example organization-designed observability schema:
 
 ```text
 realm: partners
@@ -273,53 +273,53 @@ result: challenge-failed
 correlation_id: broker-login-example-001
 ```
 
-Đây không phải tên sự kiện mặc định của Keycloak. Khi tích hợp giám sát, phải đối chiếu event và log thực tế của phiên bản triển khai.
+These are not default Keycloak event names. When integrating monitoring, match actual events and logs of your deployed version.
 
-### Chỉ số giúp đánh giá chính sách
+### Metrics That Help Evaluate Policy
 
-Nên xem số lần bắt đầu, hoàn tất, nhập sai, hủy và hết hạn của bước bổ sung; tỉ lệ người cần enrollment; thời gian hoàn tất; số lần liên hệ hỗ trợ và mức chặn nhầm.
+Track starts, completions, wrong entries, cancellations, and expirations of the extra step; percentage needing enrollment; completion latency; support contacts; and false lockouts.
 
-Nếu tỉ lệ enrollment đột ngột tăng ở nhóm người dùng cũ, cần điều tra thay đổi liên kết, credential, flow hoặc nguồn user. Không tự tắt bước bảo vệ chỉ vì nó trở thành một điểm gây lỗi có thể quan sát được.
+If enrollment spikes suddenly among existing users, investigate link, credential, flow, or user-source changes. Never disable a protective step solely because it became an observable failure point.
 
-## 11. Ma trận kiểm thử bắt buộc về hành vi
+## 11. Mandatory Behavioral Test Matrix
 
-Dùng realm, provider và tài khoản thử nghiệm do nhóm kiểm soát. Thử cả kết quả tại giao diện lẫn điều kiện ứng dụng nhận được.
+Use a realm, provider, and test accounts controlled by your team. Verify both UI results and conditions received by the application.
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 |---|---|
-| User đã liên kết, đã có OTP | Bước bổ sung được yêu cầu khi đi qua provider và chính sách cần |
-| User mới, chưa có OTP | Enrollment hoặc từ chối đúng chính sách, không âm thầm bỏ qua |
-| User có nhiều phương thức | Chỉ phương thức được chấp nhận mới có thể hoàn tất |
-| Nhập sai OTP | Không nhận kết quả đăng nhập thành công qua nhánh cần bảo vệ |
-| Hủy bước bổ sung | Không hoàn tất vì upstream đã xác thực trước đó |
-| Phiên hết hạn giữa chừng | Có đường bắt đầu lại an toàn |
-| Thử nhiều mã | Giới hạn và giám sát có hiệu lực theo thiết kế |
-| Có SSO Keycloak rồi mở client khác | Hành vi tái sử dụng phiên đúng chính sách; không suy Post Flow luôn chạy |
-| Chỉ có SSO upstream | Quay về Keycloak vẫn áp dụng bước bổ sung theo chính sách provider |
-| Đăng nhập bằng provider khác hoặc credential cục bộ | Không xuất hiện đường vòng trái yêu cầu chung |
-| Yêu cầu `prompt=none` nhưng cần tương tác | Client xử lý lỗi và chuyển sang luồng phù hợp, không lặp vô hạn |
-| Claim MFA upstream thiếu hoặc không hợp lệ | Không tự bỏ bước cục bộ ngoài chính sách |
-| Tài khoản bị gỡ phương thức | Đường enrollment/khôi phục vẫn đáp ứng yêu cầu |
-| Thay đổi flow khi phiên cũ còn hiệu lực | Hiểu rõ phạm vi áp dụng đối với phiên/token đang tồn tại |
-| Request đi qua nhiều node | Kết quả nhất quán, không mất hoặc bỏ bước xác thực |
-| Thao tác nhạy cảm sau nhiều giờ | Step-up/độ mới được xử lý đúng nếu có yêu cầu |
+| Linked user with existing OTP | Extra step required when entering via provider and policy demands |
+| New user without OTP | Enrollment or rejection per policy, never silently skipped |
+| User with multiple methods | Only accepted methods can complete login |
+| Wrong OTP entered | No successful login issued through protected branch |
+| Extra step cancelled | Does not complete simply because upstream authenticated earlier |
+| Session expires mid-flow | Safe restart path exists |
+| Multiple code attempts | Rate limits and monitoring take effect per design |
+| Keycloak SSO active, opens another client | Session reuse behaves per policy; do not assume Post Flow always runs |
+| Upstream SSO only | Returning to Keycloak still enforces extra step per provider policy |
+| Login via other provider or local credential | No bypass contrary to overall requirement |
+| `prompt=none` requested when interaction needed | Client handles error and switches to proper flow without infinite loop |
+| Upstream MFA claim missing or invalid | Does not auto-skip local step outside policy |
+| Method removed from account | Enrollment/recovery path still meets requirements |
+| Flow changed while old sessions valid | Clear understanding of impact on active sessions/tokens |
+| Requests span multiple nodes | Consistent outcome without losing or skipping verification steps |
+| Sensitive action hours later | Step-up/recency handled properly when required |
 
-Đối với người đã có liên kết, không chỉ thử tài khoản mới. Một flow enrollment đặt ở First Login có thể làm bài thử người mới thành công nhưng người dùng cũ chưa có phương thức lại không đi qua bước đó.
+For already-linked users, do not test only new accounts. An enrollment flow placed only in First Login might pass new-user tests while existing unconfigured users bypass that step.
 
-Đối với nhiều phương thức, cần thử tài khoản không có bất kỳ phương thức nào. Đó là cách quan trọng để phát hiện nhánh conditional bị bỏ qua.
+For multi-method setups, test accounts having no methods at all. That is a crucial way to catch skipped conditional branches.
 
-## 12. Ví dụ thiết kế theo yêu cầu thực tế
+## 12. Design Example from Real-World Requirements
 
-Một cổng đào tạo nhận người dùng từ IdP đối tác. Hợp đồng ban đầu chỉ xác nhận danh tính ngoài, chưa đủ để tổ chức cho phép quản trị khóa học.
+A training portal receives users from a partner IdP. The initial contract only verifies external identity, insufficient for the organization to allow course administration.
 
-Nhóm thiết kế quyết định:
+The design team decides:
 
-- Người dùng thông thường được truy cập các nội dung theo role đã cấp.
-- Lần đăng nhập qua provider cần một phương thức bổ sung theo chính sách của tổ chức.
-- Người chưa có phương thức phải đi qua enrollment được kiểm chứng; không được bỏ qua vì chưa cấu hình.
-- Thao tác thay đổi quyền quản trị cần bằng chứng có độ mới và mức bảo đảm riêng.
-- Role quản trị được cấp bởi quy trình nội bộ, không được tự suy từ việc đã hoàn tất OTP.
+- Regular users access content per assigned roles.
+- Logging in via the provider requires an additional factor per organizational policy.
+- Users lacking a factor must undergo verified enrollment; never skipped because unconfigured.
+- Actions changing admin rights require separate recency and assurance evidence.
+- Admin roles are granted by an internal workflow, never inferred from completing OTP.
 
-Post Login Flow giải quyết điểm kiểm soát sau provider. Chính sách enrollment giải quyết việc gắn phương thức. Step-up giải quyết thời điểm thực hiện thao tác nhạy cảm. Phân quyền ứng dụng quyết định hành động nào được phép. Những phần này phải phối hợp, mỗi phần có tiêu chí kiểm thử riêng.
+Post Login Flow handles the post-provider checkpoint. Enrollment policy governs attaching factors. Step-up governs the moment sensitive actions run. Application authorization decides allowed actions. These parts work together, each with its own test criteria.
 
-Người học có thể tự đánh giá thiết kế bằng bốn câu hỏi: flow chạy ở đường đăng nhập nào, ai chưa có credential sẽ đi đâu, đường thành công nào có thể bỏ bước bổ sung, và ứng dụng dựa vào bằng chứng nào để chấp nhận mức xác thực. Trả lời được bằng hành vi đã kiểm thử mới chứng minh chính sách có hiệu lực.
+Learners can evaluate their design with four questions: which login paths run the flow, where do users without credentials go, which success path might bypass the extra step, and what evidence does the application rely on to accept the authentication level? Answering with tested behavior proves the policy actually holds.

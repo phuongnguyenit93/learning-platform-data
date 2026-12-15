@@ -1,38 +1,38 @@
-# Body không khớp: ngữ nghĩa lỗi khi xác thực HTTP request bằng HMAC
+# Body Mismatch: Error Semantics in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client ký HTTP request bằng HMAC với **shared secret** và một **canonical request** được hai bên thống nhất. Hợp đồng có thể đưa phương thức HTTP, URI, một số header và/hoặc nội dung body vào dữ liệu được ký. Server xác minh chữ ký, chặn replay bằng timestamp/nonce, xử lý key rotation và chỉ sau đó mới quyết định phân quyền.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, the client signs an HTTP request using HMAC with a **shared secret** and an agreed **canonical request**. The contract may include the HTTP method, URI, selected headers, and/or body content inside the signed data. The server verifies the signature, blocks replay with timestamps/nonces, handles key rotation, and only afterward makes authorization decisions.
 
-Ở chương **Error semantics**, bài **Body không khớp** giải thích tình huống: *client đã ký một body nhưng server xác minh trên một chuỗi byte khác*. Hệ quả là chữ ký HMAC không khớp; request phải bị chặn trước khi thực hiện nghiệp vụ, kể cả khi JSON nhìn bằng mắt có vẻ giống nhau.
+Within the **Error semantics** chapter, the **Body mismatch** lesson explains the scenario where *the client signed one body, yet the server verifies against a different byte sequence*. Consequently, the HMAC signature fails to match; the request must be blocked before business execution, even if the JSON looks identical to the human eye.
 
-Một tình huống thường gặp:
+A common scenario:
 
 ~~~text
-Client tạo body A → hash(A) → ký canonical request → gửi request
+Client builds body A → hash(A) → signs canonical request → sends request
                                          |
                                          v
                                 Gateway / proxy
-                                  thay đổi body
+                                  alters body
                                          |
                                          v
-Service nhận body B → hash(B) → tái tạo canonical → HMAC khác
+Service receives body B → hash(B) → rebuilds canonical → different HMAC
                                          |
                                          v
-                         Từ chối xác thực; không chạy nghiệp vụ
+                    Reject authentication; do not execute business logic
 ~~~
 
-Sau bài này, người học sẽ biết cách:
+After this lesson, learners will know how to:
 
-1. Phân biệt **khác biệt byte body**, **sai canonical request** và **body hợp lệ về cú pháp nhưng sai nghiệp vụ**.
-2. Xác định tại sao JSON, charset, line ending, nén/giải nén hoặc middleware đọc/ghi lại body gây HMAC mismatch.
-3. Chọn HTTP status và response không tiết lộ thông tin nhạy cảm.
-4. Thiết kế Java verifier dùng đúng body bytes, kiểm soát kích thước, so sánh chữ ký và giữ body cho handler phía sau.
-5. Kiểm thử lỗi qua client, gateway/proxy và service mà không vô tình bỏ qua bước xác thực.
+1. Distinguish **body byte differences**, **canonical request errors**, and **syntactically valid bodies violating business rules**.
+2. Identify why JSON, charset, line endings, compression/decompression, or middleware re-reading/rewriting the body cause HMAC mismatches.
+3. Choose HTTP status codes and responses that do not disclose sensitive information.
+4. Design a Java verifier using the exact body bytes, enforcing size limits, comparing signatures, and preserving the body for downstream handlers.
+5. Test failures across client, gateway/proxy, and service without accidentally bypassing verification.
 
-## 2. “Body không khớp” chính xác là gì?
+## 2. What Exactly Is “Body Mismatch”?
 
-Giả sử một hợp đồng HMAC-V1 quy định canonical request gồm:
+Suppose an `HMAC-V1` contract defines a canonical request consisting of:
 
 ~~~text
 HMAC-V1
@@ -45,7 +45,7 @@ HMAC-V1
 <HEX_LOWERCASE_SHA256(BODY_BYTES)>
 ~~~
 
-Sau đó client tính:
+The client then computes:
 
 ~~~text
 bodyDigest = lowercaseHex(SHA256(originalBodyBytes))
@@ -53,26 +53,26 @@ canonical  = joinWithLF(definedFieldsAndBodyDigest)
 signature  = Base64(HMAC-SHA256(sharedSecret, UTF8(canonical)))
 ~~~
 
-Server cũng phải tái tạo các trường theo **đúng hợp đồng** rồi tính HMAC. Nếu byte body đã thay đổi, `SHA256(originalBodyBytes) != SHA256(serverBodyBytes)` với xác suất cực cao; canonical string sẽ khác và chữ ký không còn hợp lệ.
+The server must reconstruct the fields per **exact contract** and compute the HMAC. If the body bytes changed, `SHA256(originalBodyBytes) != SHA256(serverBodyBytes)` with overwhelming probability; the canonical string differs and the signature becomes invalid.
 
-Điều cần phân biệt:
+Distinctions to maintain:
 
-| Hiện tượng | Điều đã sai | Xử lý điển hình |
+| Symptom | What Went Wrong | Typical Handling |
 |---|---|---|
-| Client ký body A, gửi body B | Tính toàn vẹn của phần body được ký | HMAC không hợp lệ → 401 theo chính sách API |
-| Body nguyên vẹn nhưng gateway rewrite URI được ký | Canonical request không thống nhất | HMAC không hợp lệ → 401; sửa hợp đồng/route |
-| Body/URI nguyên vẹn, secret hoặc key ID sai | Khóa dùng để xác minh không đúng | Không xác thực được → 401 |
-| Chữ ký đúng, JSON không parse được | Lỗi cú pháp payload sau xác thực | 400 Bad Request (theo API) |
-| Chữ ký đúng, JSON hợp lệ nhưng thiếu trường nghiệp vụ | Validation của payload | 400 hoặc 422 theo hợp đồng |
-| Chữ ký đúng, principal không có quyền thao tác | Authorization | 403 Forbidden |
-| Body quá lớn trước khi đọc/hash | Giới hạn tài nguyên | 413 Content Too Large |
-| Không truy cập được key store/nonce store | Không thể xác minh an toàn | 503 hoặc lỗi server phù hợp; fail closed |
+| Client signed body A, sent body B | Integrity of signed body | Invalid HMAC → 401 per API policy |
+| Body intact, but gateway rewrote signed URI | Canonical request misaligned | Invalid HMAC → 401; fix contract/routing |
+| Body/URI intact, wrong secret or key ID | Wrong key used for verification | Unauthenticated → 401 |
+| Valid signature, JSON unparseable | Payload syntax error after auth | 400 Bad Request (per API) |
+| Valid signature, valid JSON missing business fields | Payload validation | 400 or 422 per contract |
+| Valid signature, principal lacks permission | Authorization | 403 Forbidden |
+| Body too large before reading/hashing | Resource limit | 413 Content Too Large |
+| Key store/nonce store unreachable | Unable to verify safely | 503 or appropriate server error; fail closed |
 
-**Body mismatch là lỗi về tính toàn vẹn của dữ liệu xác thực**, không tự động là lỗi “JSON không hợp lệ”. Server có thể parse body B thành một đối tượng hợp lệ, nhưng điều đó không chứng minh body B là thứ client đã ký.
+**A body mismatch is an authentication data integrity failure**, not automatically an “invalid JSON” error. The server might parse body B into a valid object, yet that proves nothing about whether body B was what the client signed.
 
-### 2.1. Body dạng byte khác body dạng đối tượng
+### 2.1. Byte Body vs. Object Body
 
-Hai payload sau có thể có ý nghĩa JSON tương đương:
+The following two payloads have equivalent JSON meaning:
 
 ~~~json
 {"amount":125000,"currency":"VND"}
@@ -82,83 +82,83 @@ Hai payload sau có thể có ý nghĩa JSON tương đương:
 { "currency": "VND", "amount": 125000 }
 ~~~
 
-Nhưng các byte chứa dấu cách và thứ tự field khác nhau; SHA-256 trên byte gốc cũng khác. Nếu contract ký **raw body**, không được lấy body đã parse thành `Map` rồi serialize lại để tính HMAC: thứ tự trường, whitespace, escape Unicode, cách ghi số và ký tự xuống dòng đều có thể thay đổi.
+However, the bytes containing spaces and field ordering differ; SHA-256 over the raw bytes differs as well. If the contract signs the **raw body**, never parse the body into a `Map` and re-serialize it to compute the HMAC: field order, whitespace, Unicode escapes, number formatting, and line endings can all change.
 
-Muốn hai JSON tương đương tạo cùng chữ ký, hệ thống phải **quy định một chuẩn canonical JSON cụ thể** và dùng thống nhất ở mọi phía. Không được tự phát thêm “chuẩn hóa JSON” chỉ tại verifier; điều đó thay đổi chính đối tượng được xác thực và có thể tạo nhập nhằng khi parser của nghiệp vụ diễn giải khác canonicalizer.
+For two semantically equivalent JSON payloads to yield the same signature, the system must **specify an explicit canonical JSON standard** and apply it uniformly on all sides. Never invent ad-hoc “JSON normalization” solely in the verifier; doing so changes the object being authenticated and introduces ambiguity if business parsers interpret differently from the canonicalizer.
 
-### 2.2. Body rỗng, không có body và body có whitespace
+### 2.2. Empty Body, Absent Body, and Whitespace Body
 
-Nếu hợp đồng ký byte body, một request không gửi body thường được xử lý theo quy ước **mảng byte rỗng**. Hash SHA-256 của 0 byte là:
+If the contract signs body bytes, a request without a body is typically treated by convention as an **empty byte array**. The SHA-256 hash of 0 bytes is:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Đó **không phải** hash của chuỗi literal `null`, `"{}"`, `"[]"`, chuỗi `" "` hay dấu xuống dòng. Nếu API phân biệt “không có body” với “body độ dài bằng 0”, phải đưa dấu phân biệt đó vào hợp đồng ký một cách tường minh; đừng để một phía dùng `null` còn phía kia dùng `byte[0]` một cách ngầm định.
+That is **not** the hash of the literal string `null`, `"{}"`, `"[]"`, `" "`, or a newline. If an API distinguishes “no body” from “0-length body”, encode that distinction explicitly in the signing contract; never let one side implicitly use `null` while the other uses `byte[0]`.
 
-## 3. Những nguyên nhân thường làm body không khớp
+## 3. Common Causes of Body Mismatches
 
-| Nguồn thay đổi | Ví dụ | Cách phát hiện |
+| Source of Change | Example | How to Detect |
 |---|---|---|
-| Serializer của client | Ký JSON compact, HTTP client gửi JSON pretty-print | So sánh digest ngay trước ký và tại lớp gửi thực tế |
-| Charset/encoding | Ký UTF-8, gửi byte UTF-16 hoặc thêm BOM | Kiểm tra byte array và `Content-Type`/charset |
-| Line endings | `\n` thành `\r\n` hoặc thêm newline cuối file | So sánh độ dài, SHA-256 và hex trong fixture không nhạy cảm |
-| JSON escaping | `"\u00e9"` thay bằng ký tự `é` ở UTF-8 | Cả hai có thể parse giống nhau nhưng byte khác |
-| Gateway/WAF | Parse rồi serialize lại JSON, chuẩn hóa whitespace, thêm trường | So sánh digest client, sau proxy và trước verifier |
-| Compression | Client ký gzip bytes nhưng proxy giải nén trước verify | Chốt rõ ký bytes trước hay sau content decoding |
-| Middleware ở service | Filter đọc/transform body trước HMAC filter | Kiểm tra filter order và wrapper/decorator |
-| Multipart/form | Proxy chuyển boundary, đổi encoding/field order | Test đúng byte representation theo hợp đồng, không ký một form đã parse tùy ý |
-| SDK retry | Body bị dựng lại nhưng tái sử dụng timestamp/nonce/signature cũ | Tính lại chữ ký trên chính payload của mỗi lần gửi |
-| Streaming / upload | Một phần body bị bỏ, buffer bị đọc trước, body bị cắt theo giới hạn | Test EOF, kích thước, backpressure, giới hạn và đọc lại |
+| Client serializer | Signed compact JSON, HTTP client sends pretty-printed JSON | Compare digest right before signing and at actual wire layer |
+| Charset/encoding | Signed UTF-8, sent UTF-16 bytes or added BOM | Inspect byte array and `Content-Type`/charset |
+| Line endings | `\n` turned into `\r\n` or trailing newline added | Compare length, SHA-256, and hex in non-sensitive fixtures |
+| JSON escaping | `"\u00e9"` replaced by UTF-8 `é` | Both parse identically yet bytes differ |
+| Gateway/WAF | Parses and re-serializes JSON, normalizes whitespace, injects fields | Compare digests at client, post-proxy, and pre-verifier |
+| Compression | Client signs gzip bytes, proxy decompresses before verify | Lock down whether signing occurs before or after content decoding |
+| Service middleware | Filter reads/transforms body ahead of HMAC filter | Check filter order and wrapper/decorator |
+| Multipart/form | Proxy alters boundary, encoding, or field order | Test exact byte representation per contract; never sign arbitrarily parsed form data |
+| SDK retry | Body rebuilt while reusing stale timestamp/nonce/signature | Recompute signature over the exact payload of each attempt |
+| Streaming / upload | Partial body dropped, buffer pre-read, body truncated by limits | Test EOF, size bounds, backpressure, limits, and replay |
 
-Không phải mọi thay đổi ở tầng mạng đều đổi **representation body**. Ví dụ, HTTP/1.1 chunked transfer có thể được proxy tập hợp thành một luồng bytes có cùng nội dung; nếu hợp đồng ký **entity content bytes**, cách chia chunk trên wire không cần là phần chữ ký. Ngược lại, `Content-Encoding: gzip` là một lớp biểu diễn nội dung: nếu proxy giải nén, các byte mà tầng ứng dụng nhận có thể khác. Contract phải nói chính xác byte nào được ký, tại điểm nào so với content decoding.
+Not every network-layer difference changes the **body representation**. For example, HTTP/1.1 chunked transfer may be reassembled by a proxy into a single byte stream with identical content; if the contract signs **entity content bytes**, wire chunk boundaries need not be signed. Conversely, `Content-Encoding: gzip` defines a content representation layer: if a proxy decompresses it, the bytes received by the application layer change. The contract must state precisely which bytes are signed and at which stage relative to content decoding.
 
-### 3.1. Body bị sửa dù cùng một đối tượng JSON
+### 3.1. Body Altered Even for the Same JSON Object
 
-Một dòng code tưởng như vô hại:
+A seemingly harmless snippet:
 
 ~~~java
-// Cách làm dễ gây mismatch nếu hợp đồng ký raw body:
+// Pattern likely to cause mismatches when signing raw body:
 Map<String, Object> parsed = objectMapper.readValue(
         requestBytes, new TypeReference<>() {});
 byte[] rebuilt = objectMapper.writeValueAsBytes(parsed);
 String bodyHash = sha256Hex(rebuilt);
 ~~~
 
-Nó hash `rebuilt` thay vì `requestBytes`. Hãy hash **đúng byte đã được client ký theo hợp đồng** và dùng byte đó cho bước verify. Việc deserialize để validate nghiệp vụ nên diễn ra **sau khi đã xác thực**.
+This hashes `rebuilt` instead of `requestBytes`. Hash the **exact bytes signed by the client per contract** and pass those bytes into verification. Deserialization for business validation should run **after authentication succeeds**.
 
-### 3.2. Proxy thay đổi body giữa các hop
+### 3.2. Proxies Modifying the Body Between Hops
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    A[Client: JSON A] --> B[HMAC ký SHA-256 của A]
+    A[Client: JSON A] --> B[HMAC signs SHA-256 of A]
     B --> C[API gateway]
-    C --> D{Proxy có transform body?}
-    D -- Không --> E[Service nhận A]
-    D -- Có: reserialize / decompress --> F[Service nhận B]
-    E --> G[Hash A; chữ ký khớp]
-    F --> H[Hash B; chữ ký sai]
-    G --> I[Xử lý authn và authz tiếp]
-    H --> J[401; không chạy nghiệp vụ]
+    C --> D{Does proxy transform body?}
+    D -- No --> E[Service receives A]
+    D -- Yes: reserialize / decompress --> F[Service receives B]
+    E --> G[Hash A; signature matches]
+    F --> H[Hash B; signature fails]
+    G --> I[Continue authn and authz]
+    H --> J[401; business logic does not run]
 ~~~
 
-Giải pháp ưu tiên là xác định **một biểu diễn canonical có thể bảo toàn qua tất cả hop**. Có thể tắt transform trên những route ký raw bytes, hoặc thống nhất một quy tắc canonicalization có phiên bản giữa client và server. Nếu gateway cố ý sửa body thì cần xem xét thay đổi thiết kế ranh giới xác thực (ví dụ gateway xác minh chữ ký gốc rồi phát hành một assertion được bảo vệ); không “bỏ body khỏi chữ ký” một cách âm thầm.
+The preferred solution is defining **a canonical representation preserved across all hops**. Disable transformations on raw-byte-signed routes, or agree on a versioned canonicalization rule between client and server. If the gateway intentionally transforms the body, redesign the authentication boundary (for instance, gateway verifies the original signature and issues a protected assertion); never silently “drop the body from the signature”.
 
-### 3.3. Lỗi khi đọc body tại service
+### 3.3. Bugs Reading the Body Inside the Service
 
-Trong **Spring MVC**, servlet request body thường được đọc từ input stream. Nếu một custom filter đọc stream để tính hash rồi gọi `chain.doFilter` mà không cung cấp lại body cho controller, controller có thể nhận body rỗng. `ContentCachingRequestWrapper` hỗ trợ cache dữ liệu đã đọc nhưng **không mặc nhiên giúp phát lại input stream đã bị tiêu thụ**. Khi cần cả filter và handler đọc cùng payload, phải có wrapper replay thực sự, có giới hạn dung lượng.
+In **Spring MVC**, servlet request bodies are normally read from an input stream. If a custom filter reads the stream to compute the hash and calls `chain.doFilter` without re-providing the body to the controller, the controller may receive an empty body. `ContentCachingRequestWrapper` caches bytes already read, yet **does not automatically replay an already consumed input stream**. When both filter and handler must read the payload, a true size-bounded replaying wrapper is needed.
 
-Trong **Spring WebFlux**, `request.getBody()` là `Flux<DataBuffer>`. Sau khi một filter tiêu thụ publisher, request chuyển tiếp phải có `ServerHttpRequestDecorator` cung cấp lại dữ liệu phù hợp. Khi dùng `DataBufferUtils.join(...)` cần đặt giới hạn kích thước, release buffer đúng hợp đồng và tránh `block()` trên event-loop.
+In **Spring WebFlux**, `request.getBody()` is a `Flux<DataBuffer>`. Once a filter consumes the publisher, the forwarded request must wrap it in a `ServerHttpRequestDecorator` providing the bytes again. When using `DataBufferUtils.join(...)`, enforce size bounds, release buffers per contract, and avoid `block()` on the event loop.
 
-Nếu body bị đọc mất trước khi tính hash, server có thể vô tình kiểm tra hash của **byte[0]** thay vì request thật; đó là lỗi pipeline, không phải bằng chứng client gửi payload rỗng.
+If the body is consumed before hashing, the server may inadvertently hash **`byte[0]`** instead of the real request; that is a pipeline bug, not proof the client sent an empty payload.
 
-## 4. Chọn HTTP status và nội dung lỗi
+## 4. Choosing HTTP Status and Error Content
 
-Một request thuộc endpoint **bắt buộc HMAC** nhưng chữ ký không khớp vì body bị đổi phải được xử lý như **không xác thực được request**. Với API của bài học, lựa chọn nhất quán là **401 Unauthorized**, kèm `WWW-Authenticate` theo hợp đồng. Không trả về chi tiết giúp kẻ tấn công phân biệt “client ID tồn tại”, “hash body thực tế”, “expected signature” hay “secret nào đang được dùng”.
+A request hitting an **HMAC-mandatory** endpoint whose signature mismatches due to an altered body must be handled as an **unauthenticated request**. In this lesson's API, the consistent choice is **401 Unauthorized**, with `WWW-Authenticate` per contract. Do not return details helping an attacker distinguish “client ID exists”, “actual body hash”, “expected signature”, or “which secret is active”.
 
-Ví dụ response:
+Response example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -169,54 +169,54 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ~~~
 
-`HMAC` trong header challenge là **scheme tự thỏa thuận của API ví dụ**, không phải quy ước chung được mọi HTTP client hiểu. Server trả 401 nên gửi challenge đúng hợp đồng HTTP, còn client cần tài liệu cụ thể về cách tạo và truyền chữ ký.
+`HMAC` in the challenge header is the **illustrative API's custom scheme**, not a universal convention understood by every HTTP client. A server returning 401 should send a challenge per HTTP contract, while clients need explicit documentation on constructing and transmitting signatures.
 
-Đừng trả:
+Do not return:
 
 ~~~json
 {
-  "expectedBodySha256": "hash-tinh-duoc-tren-server",
-  "expectedSignature": "chu-ky-server-tinh-duoc",
-  "secretId": "chi-tiet-noi-bo"
+  "expectedBodySha256": "server-computed-hash",
+  "expectedSignature": "server-computed-signature",
+  "secretId": "internal-detail"
 }
 ~~~
 
-Một response như vậy làm lộ thông tin chẩn đoán nhạy cảm và có thể trở thành oracle giúp đối thủ khám phá cơ chế ký. Dùng thông báo lỗi ngắn, ổn định; ghi mã lỗi riêng trong log an toàn phía server, ví dụ `AUTH_SIGNATURE_MISMATCH`, nhưng không gắn nhãn `BODY_MISMATCH` nếu **chưa có bằng chứng** rằng chính body khác (signature sai cũng có thể do method, URI, key, timestamp hay nonce).
+Such a response leaks sensitive diagnostic data and acts as an oracle helping adversaries probe the signing mechanism. Keep error messages short and stable; log specific codes in secure server-side logs, such as `AUTH_SIGNATURE_MISMATCH`, yet avoid labeling it `BODY_MISMATCH` without **proof** that specifically the body differed (a wrong signature can also stem from method, URI, key, timestamp, or nonce).
 
-### 4.1. Không nhầm với lỗi parse hoặc business validation
+### 4.1. Do Not Confuse with Parsing or Business Validation Errors
 
-Đường xử lý nên là:
+Processing pipeline should be:
 
 ~~~text
 HTTP request
-  → giới hạn kích thước và kiểm tra cấu trúc HTTP cơ bản
-  → xác định representation body theo hợp đồng
-  → xác minh HMAC, timestamp, nonce và key
-  → authentication thành công
-  → authorization (quyền / tenant / resource)
-  → parse và validate payload nghiệp vụ
-  → controller thực thi
+  → size limits and basic HTTP structure checks
+  → determine body representation per contract
+  → verify HMAC, timestamp, nonce, and key
+  → authentication succeeds
+  → authorization (permissions / tenant / resource)
+  → parse and validate business payload
+  → controller executes
 ~~~
 
-Thứ tự parse có thể thay đổi vì nhu cầu framework hoặc validation, nhưng **không được phát sinh side effect hay coi payload là đáng tin trước khi xác thực**. Nếu body sai cú pháp HTTP, lỗi có thể được phát hiện trước bước HMAC. Nếu body là JSON không hợp lệ nhưng bytes vẫn được ký đúng, đó là vấn đề parse/validation; status thường là 400 chứ không phải 401.
+Parsing order can vary for framework or validation needs, provided **no side effects occur and the payload is never trusted prior to authentication**. If the body violates HTTP syntax, the error may be caught before HMAC. If the body is invalid JSON yet its bytes were properly signed, that is a parsing/validation issue; the status is typically 400 rather than 401.
 
-| Điều kiện | Status minh họa | Ý nghĩa |
+| Condition | Illustrative Status | Meaning |
 |---|---|---|
-| Signature HMAC sai dù body parse được | **401** | Chưa xác thực hợp lệ |
-| Thiếu key ID/signature bắt buộc | **401** | Chưa có chứng thực hợp lệ |
-| Timestamp ngoài window hoặc nonce đã được dùng | **401** | Yêu cầu không vượt qua xác thực |
-| Header HTTP malformed theo hợp đồng | **400** (hoặc 401 theo policy authn đã thống nhất) | Lỗi cú pháp đầu vào |
-| Content type không được API hỗ trợ | **415** | Unsupported Media Type |
-| Body vượt giới hạn ứng dụng | **413** | Content Too Large |
-| Signature đúng nhưng thiếu authority | **403** | Forbidden sau xác thực |
-| Signature đúng, nội dung JSON sai schema | **400/422** theo hợp đồng | Validation nội dung |
-| Kho key/nonce lỗi | **503** (ví dụ) | Không thể xác minh, fail closed |
+| Invalid HMAC signature even if body parses | **401** | Not validly authenticated |
+| Missing required key ID/signature | **401** | Missing valid proof |
+| Timestamp outside window or reused nonce | **401** | Request failed authentication |
+| Malformed HTTP header per contract | **400** (or 401 per agreed authn policy) | Input syntax error |
+| Unsupported API content type | **415** | Unsupported Media Type |
+| Body exceeds application limit | **413** | Content Too Large |
+| Valid signature, lacking authority | **403** | Forbidden after authentication |
+| Valid signature, JSON violates schema | **400/422** per contract | Content validation |
+| Key/nonce store failure | **503** (example) | Cannot verify, fail closed |
 
-Với một request đã được xác thực nhưng thiếu quyền, trả **403** từ authorization layer. HMAC không tự thay thế quyền truy cập. Không trả 403 chỉ vì body được ký không khớp.
+For an authenticated request lacking permissions, return **403** from the authorization layer. HMAC does not replace access control. Never return 403 simply because a signed body mismatched.
 
-## 5. Ví dụ Java 17+: xác minh chữ ký ràng buộc body bytes
+## 5. Java 17+ Example: Signature Verification Bound to Body Bytes
 
-Ví dụ tách riêng phần **tính HMAC trên byte body** để thấy rõ nơi dễ phát sinh mismatch. Adapter HTTP chịu trách nhiệm thu body trong giới hạn, kiểm tra cú pháp header, lấy đúng **public request target** nếu có proxy và tra secret đã được cấp cho key ID. Ví dụ **không** tự thay thế đầy đủ nonce store, key rotation, authorization hoặc security filter.
+This example isolates **HMAC computation over body bytes** to highlight where mismatches arise. The HTTP adapter remains responsible for bounding and buffering the body, checking header syntax, resolving the trusted **public request target** behind proxies, and fetching the secret assigned to the key ID. This example does **not** replace a complete nonce store, key rotation, authorization, or security filter.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -240,8 +240,8 @@ public final class HmacBodyVerifier {
         }
     }
 
-    // Tất cả thành phần đã qua kiểm tra format, uniqueness và source trust.
-    // rawQuery = "" khi URI không có query.
+    // All components have passed format, uniqueness, and source trust checks.
+    // rawQuery = "" when the URI has no query string.
     public static String canonical(
             String method, String publicRawPath, String rawQuery,
             String keyId, String timestamp, String nonce, byte[] originalBody) {
@@ -258,7 +258,7 @@ public final class HmacBodyVerifier {
 
     public static boolean signatureMatches(
             byte[] sharedSecret, String canonical, String signatureBase64) {
-        // HTTP adapter phải giới hạn chiều dài signature/header trước khi gọi.
+        // HTTP adapter must bound signature/header length before calling.
         if (signatureBase64 == null || signatureBase64.length() > 256) {
             return false;
         }
@@ -269,7 +269,7 @@ public final class HmacBodyVerifier {
             return false;
         }
         if (received.length != 32) {
-            return false; // HMAC-SHA256 tạo 32 byte.
+            return false; // HMAC-SHA256 outputs 32 bytes.
         }
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -278,54 +278,54 @@ public final class HmacBodyVerifier {
                     canonical.getBytes(StandardCharsets.UTF_8));
             return MessageDigest.isEqual(expected, received);
         } catch (GeneralSecurityException e) {
-            // Lỗi crypto provider là lỗi vận hành, không phải bad credentials.
+            // Crypto provider errors are operational failures, not bad credentials.
             throw new IllegalStateException("Cannot verify HMAC", e);
         }
     }
 }
 ~~~
 
-Trong mã này:
+In this code:
 
-- Hash tính trực tiếp trên `originalBody`; không chuyển byte array thành `String`, không trim hoặc serialize JSON lại.
-- `canonical` có dấu xuống dòng LF cố định và đúng thứ tự các trường trong hợp đồng. **Input chứa newline hoặc control character phải bị từ chối trước**, tránh nhập nhằng ranh giới giữa các trường.
-- Chữ ký Base64 được decode nghiêm ngặt, giới hạn chiều dài và so sánh dạng byte với `MessageDigest.isEqual`; không dùng `String.equals` để so sánh MAC.
-- Mỗi lần xác minh tạo một `Mac` riêng vì `Mac` có trạng thái mutable và không dùng chung giữa request đồng thời.
-- Không log `sharedSecret`, `canonical` chứa dữ liệu nhạy cảm, expected HMAC hay signature của client.
+- The hash is computed directly on `originalBody`; never convert the byte array to a `String`, trim, or re-serialize JSON.
+- `canonical` uses fixed LF delimiters and exact field ordering per contract. **Inputs containing newlines or control characters must be rejected beforehand** to avoid ambiguity across field boundaries.
+- Base64 signatures are strictly decoded, length-bounded, and compared byte-wise with `MessageDigest.isEqual`; never use `String.equals` to compare MACs.
+- Each verification instantiates a dedicated `Mac` because `Mac` is stateful/mutable and not thread-safe across concurrent requests.
+- Never log `sharedSecret`, sensitive `canonical` data, expected HMAC, or client signatures.
 
-### 5.1. Luồng adapter HTTP cần triển khai
+### 5.1. HTTP Adapter Flow to Implement
 
 ~~~text
-HMAC filter trên route bắt buộc ký:
-    giới hạn kích thước body trước khi buffer/hash
-    bảo toàn raw bytes theo hợp đồng cho cả verifier và handler
-    đọc đúng một giá trị cho mỗi header HMAC bắt buộc
-    kiểm tra version, thuật toán, encoding và cú pháp
-    xác định public method/URI đáng tin qua proxy
-    lấy key active theo key ID từ server-side key store
-    kiểm tra timestamp theo clock/cửa sổ đã cấu hình
+HMAC filter on signing-required routes:
+    enforce body size limit before buffering/hashing
+    preserve raw bytes per contract for both verifier and handler
+    read exact single value for each mandatory HMAC header
+    validate version, algorithm, encoding, and syntax
+    resolve trusted public method/URI across proxies
+    fetch active key by key ID from server-side key store
+    check timestamp against configured clock/window
 
     canonical = HmacBodyVerifier.canonical(..., bodyBytes)
     if !HmacBodyVerifier.signatureMatches(secret, canonical, signature):
-        trả 401 và dừng filter chain
+        return 401 and halt filter chain
 
-    claim nonce atomically trong shared nonce store
-    nếu nonce đã dùng: trả 401 và dừng
-    nếu kho nonce/key lỗi: trả 503 và dừng
+    claim nonce atomically in shared nonce store
+    if nonce already used: return 401 and halt
+    if nonce/key store error: return 503 and halt
 
-    tạo Authentication từ client/tenant/authority phía server
-    chuyển sang authorization
-    nếu thiếu quyền: trả 403, không chạy nghiệp vụ
-    nếu đủ quyền: chuyển body nguyên vẹn cho handler
+    construct Authentication from server-side client/tenant/authorities
+    proceed to authorization
+    if lacking permission: return 403, do not run business logic
+    if permitted: forward intact body to handler
 ~~~
 
-Không chuyển sang “body hash chỉ mang tính tham khảo” sau khi thấy chữ ký sai. Nếu contract tuyên bố body được ký, việc bỏ `bodyDigest` khỏi canonical sẽ vô hiệu hóa bảo đảm tính toàn vẹn.
+Never downgrade to “body hash is advisory only” upon seeing signature mismatches. If the contract declares the body is signed, dropping `bodyDigest` from the canonical string voids request integrity guarantees.
 
-### 5.2. Đừng lấy header body digest làm nguồn sự thật
+### 5.2. Do Not Treat a Body-Digest Header as Source of Truth
 
-Một số giao thức đưa `X-Content-SHA256` hoặc `Digest`/`Content-Digest` vào request. Nếu có, server vẫn phải **tự tính digest từ body nhận được**, so sánh với giá trị khai báo và bảo đảm digest được ràng buộc bởi HMAC theo hợp đồng. Chỉ tin một header do client gửi rồi ký/so sánh header mà không kiểm tra body có thể cho phép gửi nội dung khác với digest đã khai báo.
+Some protocols carry `X-Content-SHA256` or `Digest`/`Content-Digest` on the request. Even then, the server must still **compute the digest itself from the received body**, compare it against the declared value, and ensure the digest is bound into the HMAC per contract. Trusting a client-sent header by signing/checking only the header without inspecting the body allows sending payload bytes that differ from the declared digest.
 
-Ví dụ, nếu canonical chỉ chứa `X-Content-SHA256`, service phải kiểm tra:
+For example, if the canonical string only includes `X-Content-SHA256`, the service must verify:
 
 ~~~text
 digestHeader == SHA256(actualBodyBytes)
@@ -333,11 +333,11 @@ AND
 signature == HMAC(secret, canonicalIncludingDigestHeader)
 ~~~
 
-Nếu một trong hai điều kiện sai, request không được thực hiện nghiệp vụ. Khi lỗi, chỉ cần phản hồi xác thực chung theo policy, tránh tạo nhiều oracle cho attacker.
+If either condition fails, the request must not execute business logic. On error, return a single generic authentication response per policy to avoid giving attackers extra oracles.
 
-## 6. Test đơn vị cho body mismatch
+## 6. Unit Testing Body Mismatches
 
-Một bài test dễ đọc: tạo chữ ký cho body A, sau đó dùng **cùng chữ ký** để xác minh body B có khác biệt nhỏ. Mẫu JUnit 5 dưới đây giả sử các import liên quan đã có trong test source:
+A clear test: generate a signature for body A, then verify **the same signature** against a slightly altered body B. The JUnit 5 snippet below assumes the relevant imports are present in test sources:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -379,104 +379,104 @@ class HmacBodyVerifierTest {
 }
 ~~~
 
-Test này kiểm tra trực tiếp việc HMAC bảo vệ byte body, **chưa chứng minh cả giao thức HTTP được bảo vệ**. Với production, cần vector chữ ký được tính độc lập với verifier (và một số test vector cố định) để tránh cùng một lỗi canonicalization trong cả signer và verifier làm test vẫn xanh.
+This test directly validates that HMAC protects body bytes, **not that the entire HTTP protocol is protected**. In production, add signature vectors computed independently of the verifier (along with fixed test vectors) to ensure the same canonicalization bug does not leave both signer and verifier green.
 
-### 6.1. Test matrix không thể thiếu
+### 6.1. Essential Test Matrix
 
-| Ca kiểm thử | Điều kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Body A đã ký, gửi nguyên byte A | HMAC hợp lệ nếu method/URI/key/timestamp/nonce cũng hợp lệ |
-| Body A đã ký, gửi body B chỉ khác một dấu cách | 401; handler không được gọi |
-| JSON đổi thứ tự field nhưng cùng semantic | 401 nếu ký raw body |
-| Thêm hoặc xóa newline cuối body | 401 |
-| Thay đổi UTF-8 BOM, ký tự Unicode/escape hoặc charset | 401 nếu byte được ký khác |
-| Không có body vs body rỗng | Theo quy ước contract; hash đúng `byte[0]` nếu hai trường hợp được xem tương đương |
-| Header khai báo digest khác digest tự tính | Từ chối xác thực, không tin header |
-| Header signature sai Base64/quá dài hoặc trùng nhiều giá trị | Từ chối; không dò giá trị khác để tìm chữ ký khớp |
-| Request đúng chữ ký, JSON không hợp lệ | 400/422 theo validation contract sau xác thực |
-| Body vượt giới hạn gateway/service | 413, không buffer không giới hạn |
-| Gateway giải nén/rewrite body không theo contract | Từ chối, không tự bỏ kiểm tra body |
-| HMAC đúng nhưng thiếu authority | 403, không có side effect |
-| Key ID bị revoke hoặc ngoài hiệu lực rotation | 401 |
-| Nonce dùng lại đến hai replica | Tối đa một request được claim nonce |
-| Key/nonce store không sẵn sàng | Fail closed, 503 hoặc lỗi hệ thống phù hợp |
+| Signed body A, exact bytes A sent | Valid HMAC if method/URI/key/timestamp/nonce also pass |
+| Signed body A, body B differs by one space | 401; handler never called |
+| JSON field order changed with identical semantics | 401 when signing raw body |
+| Trailing newline added or removed in body | 401 |
+| UTF-8 BOM, Unicode escapes, or charset altered | 401 if signed bytes change |
+| Absent body vs. empty body | Per contract convention; exact hash of `byte[0]` if treated identically |
+| Declared digest header differs from computed digest | Authentication rejected; header never trusted |
+| Malformed Base64/oversized/duplicate signature headers | Rejected; never searches multiple values for a match |
+| Valid signature, malformed JSON | 400/422 per validation contract after auth |
+| Body exceeds gateway/service limit | 413, no unbounded buffering |
+| Gateway decompresses/rewrites body outside contract | Rejected; never silently drop body checks |
+| Valid HMAC, missing authority | 403, no side effects |
+| Revoked or out-of-window Key ID | 401 |
+| Reused nonce sent to two replicas | At most one request claims the nonce |
+| Key/nonce store unavailable | Fail closed, 503 or appropriate system error |
 
-Với mỗi test từ chối, cần assert cả **status** lẫn **không có side effect** (không ghi thanh toán, không phát event, không gọi dịch vụ khác). Nếu chỉ kiểm tra status nhưng filter vẫn chuyển tiếp chain, test sẽ bỏ sót lỗi nghiêm trọng.
+For every rejection test, assert both the **status** and **zero side effects** (no payment saved, no event emitted, no downstream service invoked). Checking status alone while the filter continues the chain misses severe bugs.
 
-## 7. Kiểm thử xuyên gateway và proxy
+## 7. Testing Across Gateways and Proxies
 
-Giả sử client ký:
+Suppose the client signs:
 
 ~~~text
 POST https://api.example.test/public/v1/payments?source=partner
 body = {"amount":125000,"currency":"VND"}
 ~~~
 
-Gateway có thể rewrite `/public/v1/payments` thành `/payments`. Nếu canonical gồm **public path**, service cần lấy public target từ nguồn đã được xác thực và bảo vệ, đồng thời ràng buộc nó với endpoint nội bộ thực sự. Nếu canonical body có ký byte gốc, proxy phải bảo toàn byte body đến service hoặc thực hiện chuyển giao có hợp đồng rõ ràng.
+The gateway may rewrite `/public/v1/payments` to `/payments`. If the canonical request includes the **public path**, the service must obtain the public target from a verified, protected source and bind it to the actual internal endpoint. If the canonical body signs raw bytes, proxies must preserve those body bytes to the service or perform a clearly contracted handoff.
 
-Các phép thử end-to-end nên đi qua proxy thực sự:
+End-to-end tests should traverse the real proxy:
 
-1. **Happy path:** gửi body ký hợp lệ qua proxy, gateway chỉ rewrite route đã cho phép; service trả thành công theo API và handler chạy đúng một lần.
-2. **Body bị transform:** cấu hình test proxy thay JSON A thành JSON B; giữ signature A. Service phải trả 401 và không tạo giao dịch.
-3. **Path/query bị transform:** body không đổi nhưng sửa public target đã ký; service từ chối, trừ các phép chuẩn hóa được hợp đồng quy định rõ.
-4. **Compression:** gửi `Content-Encoding: gzip`, kiểm tra client ký compressed bytes hay decompressed bytes theo đúng policy; thay kiểu transform ngoài hợp đồng phải bị từ chối.
-5. **Giả mạo metadata:** client gửi `X-Original-URI`/`X-Forwarded-*`/`X-Internal-Public-Target` giả. Ingress phải strip/overwrite header nội bộ, service chỉ tin hop đã xác thực và route mapping hợp lệ.
-6. **Hai replica:** gửi lại cùng signed request tới các replica khác nhau để xác minh nonce store **atomic và dùng chung**.
-7. **Key rotation:** ký bằng key mới/cũ trong thời gian overlap; sau revoke phải từ chối key cũ ở mọi replica.
+1. **Happy path:** send a validly signed body through the proxy; gateway applies only allowed route rewrites; service succeeds per API and the handler runs exactly once.
+2. **Altered body:** configure test proxy to turn JSON A into JSON B while keeping signature A. Service must return 401 and create no transaction.
+3. **Altered path/query:** body unchanged, yet signed public target modified; service rejects unless normalized per explicit contract.
+4. **Compression:** send `Content-Encoding: gzip`, verifying whether the client signs compressed or decompressed bytes per policy; out-of-contract transforms must be rejected.
+5. **Metadata spoofing:** client sends forged `X-Original-URI`/`X-Forwarded-*`/`X-Internal-Public-Target`. Ingress must strip/overwrite internal headers; service trusts only authenticated hops and valid route mappings.
+6. **Two replicas:** resend the same signed request across different replicas to confirm the nonce store is **atomic and shared**.
+7. **Key rotation:** sign with new/old keys during overlap; after revocation, reject the old key across all replicas.
 
-Thu thập **digest, độ dài và correlation ID** tại các điểm kiểm thử được phép ghi, nhưng không log payload nhạy cảm hoặc secret. Nếu hash tại client và service khác nhau, kiểm tra xem hai phía có thực sự hash **cùng tầng representation** hay không trước khi kết luận proxy đã làm hỏng dữ liệu.
+Collect **digests, lengths, and correlation IDs** at permitted inspection points, never logging sensitive payloads or secrets. If client and server hashes diverge, verify both sides are hashing **the same representation layer** before blaming the proxy for data corruption.
 
-### 7.1. Chẩn đoán khi “body không khớp”
+### 7.1. Diagnosing “Body Mismatch”
 
-Để tìm nguyên nhân không cần log toàn bộ nội dung request:
+To find root causes without logging full request contents:
 
-1. Cố định body fixture, biết rõ byte array gửi lên, tính digest trước bước tạo chữ ký.
-2. Dùng client HTTP có khả năng gửi **chính xác những bytes đã ký** (không gửi đối tượng rồi để thư viện tự serialize lần hai).
-3. Trên môi trường test có kiểm soát, đo độ dài/digest byte body ở gateway trước và sau transform, rồi tại service **trước verifier**.
-4. Nếu digest khác, kiểm tra middleware serialize JSON, charset, newline, gzip, multipart và body buffering.
-5. Nếu digest bằng nhưng HMAC sai, kiểm tra method, public URI/query, các header được ký, encoding signature, key ID và canonical separator.
-6. Nếu chữ ký khớp nhưng request vẫn bị từ chối, kiểm tra timestamp, nonce, key status, authorization hoặc payload validation theo đúng status thực tế.
+1. Fix a body fixture with a known outgoing byte array and compute its digest prior to signing.
+2. Use an HTTP client capable of sending **the exact signed bytes** (without letting a library re-serialize an object a second time).
+3. In a controlled test environment, measure body byte length/digest at the gateway before and after transforms, and at the service **right before the verifier**.
+4. If digests differ, inspect JSON serialization middleware, charset, newlines, gzip, multipart handling, and body buffering.
+5. If digests match yet HMAC fails, inspect method, public URI/query, signed headers, signature encoding, key ID, and canonical separators.
+6. If the signature matches yet the request still fails, inspect timestamp, nonce, key status, authorization, or payload validation per the actual status returned.
 
-**Không suy ra “body khác” chỉ từ HTTP 401.** Một 401 trả chung là chủ ý để giảm lộ thông tin xác thực; kết luận chi tiết thuộc về test fixture và log nội bộ đã giới hạn truy cập.
+**Never infer “body differed” from HTTP 401 alone.** A generic 401 is intentional to minimize auth information leaks; detailed diagnosis belongs to test fixtures and restricted internal logs.
 
-## 8. Chống replay và key rotation liên quan thế nào đến body?
+## 8. How Anti-Replay and Key Rotation Interact with Body Integrity
 
-Nếu attacker giữ nguyên body và chữ ký rồi phát lại request, HMAC vẫn khớp. Đó không phải lỗi body mismatch mà là **replay**, cần kiểm tra timestamp/nonce. Nonce phải được claim nguyên tử trong shared store (ví dụ thao tác tương đương Redis `SET NX PX`) sau khi signature hợp lệ và trước side effect. TTL phải bao phủ cửa sổ mà request đã chấp nhận vẫn có thể bị gửi lại; không dùng hai thao tác “kiểm tra rồi insert” tách rời.
+If an attacker replays the exact body and signature, the HMAC still matches. That is not a body mismatch—it is a **replay**, requiring timestamp/nonce checks. Nonces must be claimed atomically in a shared store (such as Redis `SET NX PX` or equivalent) after valid signature and before side effects. TTL must cover the window during which an accepted request could still be replayed; never use two separate “check then insert” operations.
 
-Ngược lại, client muốn retry cùng giao dịch nhưng **sửa body** thì phải tạo lại body digest, canonical string, HMAC và thông thường dùng timestamp/nonce mới. Để tránh tạo nhiều thanh toán khi mạng mất response, hãy dùng **idempotency key** riêng; nonce HMAC và idempotency phục vụ hai mục đích khác nhau.
+Conversely, if a client retries the same transaction while **modifying the body**, it must recompute the body digest, canonical string, and HMAC, typically with a fresh timestamp/nonce. To prevent duplicate payments on lost network responses, use a dedicated **idempotency key**; HMAC nonces and idempotency serve separate purposes.
 
-Khi rotate secret, một key ID phải ánh xạ đến đúng key còn hiệu lực cho client/tenant. Signature mismatch với key mới có thể do client tiếp tục ký bằng secret cũ nhưng gửi key ID mới; đó là lỗi credential/canonical, không phải bằng chứng body đã đổi. Server không được thử hết mọi secret hoặc nới bỏ xác minh body để làm request thành công.
+During secret rotation, a key ID must map to the exact active key for that client/tenant. Signature mismatches with a new key can occur when a client keeps signing with the old secret while sending the new key ID; that is a credential/canonical error, not evidence the body changed. Servers must never scan all secrets or relax body verification to make requests pass.
 
-## 9. Sai lầm dễ gặp và cách phòng tránh
+## 9. Common Pitfalls and How to Avoid Them
 
-**“JSON nhìn giống nhau nên hash phải giống.”** Sai nếu ký byte raw. Phải đối chiếu byte, không đối chiếu đối tượng đã parse.
+**“The JSON looks the same, so the hash must match.”** False when signing raw bytes. Compare bytes, not parsed objects.
 
-**“Cứ serialize JSON lại trước khi verify để chuẩn hóa.”** Chỉ đúng nếu hợp đồng có canonical JSON được định nghĩa chính xác và client cũng áp dụng; nếu không sẽ tạo sai lệch hoặc lỗ hổng diễn giải khác nhau giữa các parser.
+**“Just re-serialize JSON before verifying to normalize it.”** Valid only if the contract defines an exact canonical JSON spec and the client applies it too; otherwise it causes drift or parser-differential vulnerabilities.
 
-**“Body hash lấy từ header là đủ.”** Sai nếu không tự hash actual body và không ràng buộc header digest với HMAC.
+**“Reading the body hash from a header is enough.”** False unless you hash the actual body yourself and bind the digest header via HMAC.
 
-**“Proxy đã đổi body, tạm thời bỏ body khỏi canonical.”** Điều này làm mất bảo vệ nội dung request. Cần sửa data path hoặc thay đổi hợp đồng ký có phiên bản và kiểm thử an toàn.
+**“The proxy alters the body, so temporarily drop the body from canonical signing.”** That removes request content protection. Fix the data path or version the signing contract and test safely.
 
-**“Signature sai thì trả 403.”** Sai ngữ nghĩa: chữ ký sai thuộc authentication → 401 theo chính sách của ví dụ; 403 dành cho principal đã xác thực nhưng thiếu quyền.
+**“Return 403 on wrong signature.”** Semantically wrong: invalid signatures belong to authentication → 401 per example policy; 403 is for authenticated principals lacking permissions.
 
-**“Test ký và gửi hai lần serialize cùng object là đủ.”** Chưa đủ: trong test cần kiểm soát chính xác byte array trên wire, kể cả trường hợp proxy thay đổi nội dung.
+**“Signing and sending after serializing the same object twice in tests is enough.”** Insufficient: tests must verify exact wire byte arrays, including proxy-transformation scenarios.
 
-**“Khi nonce store lỗi thì cho qua để tránh downtime.”** Sai: request phải fail closed; nếu không, attacker có thể replay chữ ký hợp lệ.
+**“Skip nonce checks when the nonce store errors to avoid downtime.”** Wrong: requests must fail closed; otherwise attackers can replay valid signatures.
 
-**“Body lớn thì cứ buffer hết rồi hash.”** Dễ gây cạn bộ nhớ. Cần giới hạn kích thước; với streaming/upload lớn, thiết kế hợp đồng ký stream/spooling phù hợp thay vì lưu vô hạn.
+**“Buffer arbitrarily large bodies in memory to hash them.”** Risk of memory exhaustion. Enforce size limits; for large streams/uploads, design suitable streaming/spooling signing contracts instead of unbounded buffering.
 
-## 10. Checklist thực hành
+## 10. Practical Checklist
 
-- [ ] Hợp đồng HMAC mô tả chính xác byte representation body được ký, charset, content encoding, trường header/path/query, version và thuật toán.
-- [ ] HTTP client ký **cùng byte array** thực sự được gửi; không để bước serialize thứ hai thay đổi payload.
-- [ ] Service hash đúng byte theo hợp đồng, không parse/serialize lại body trước khi tính chữ ký.
-- [ ] Có giới hạn body và giải pháp replay/caching an toàn cho Servlet/WebFlux; không làm mất body của handler.
-- [ ] Gateway/proxy bảo toàn nội dung đã ký hoặc có thiết kế chuyển giao được bảo vệ; public route được ánh xạ đúng với internal route.
-- [ ] Digest do client khai báo được kiểm tra lại từ body thật và được ràng buộc bởi chữ ký.
-- [ ] Signature so sánh theo byte với hàm phù hợp; header HMAC sai/thiếu/trùng được từ chối.
-- [ ] 401 cho signature không hợp lệ, 403 cho thiếu quyền, 413 cho quá lớn; lỗi hạ tầng không được biến thành cho qua xác thực.
-- [ ] Timestamp/nonce chống replay và key rotation/revoke được kiểm tra độc lập với body digest.
-- [ ] Test JSON thay whitespace/order, newline, Unicode, gzip, body rỗng, proxy transform và nhiều replica.
-- [ ] Mọi request bị từ chối không có side effect; log chẩn đoán không chứa secret, raw signature hoặc body nhạy cảm.
+- [ ] HMAC contract specifies the exact signed body byte representation, charset, content encoding, header/path/query fields, version, and algorithm.
+- [ ] HTTP client signs **the exact byte array** transmitted on the wire; no second serialization step alters the payload.
+- [ ] Service hashes exact bytes per contract without parsing/re-serializing the body before signature computation.
+- [ ] Body size limits and safe replay/caching are implemented for Servlet/WebFlux without losing the body for handlers.
+- [ ] Gateways/proxies preserve signed content or use a protected handoff design; public routes map accurately to internal routes.
+- [ ] Client-declared digests are recomputed from the actual body and bound by the signature.
+- [ ] Signatures are compared byte-wise with an appropriate function; missing/malformed/duplicate HMAC headers are rejected.
+- [ ] 401 for invalid signatures, 403 for missing permissions, 413 for oversized payloads; infrastructure outages never bypass authentication.
+- [ ] Timestamp/nonce anti-replay and key rotation/revocation are validated independently of the body digest.
+- [ ] Tests cover JSON whitespace/ordering changes, newlines, Unicode, gzip, empty bodies, proxy transforms, and multi-replica runs.
+- [ ] Rejected requests cause zero side effects; diagnostic logs omit secrets, raw signatures, and sensitive bodies.
 
-**Điểm cốt lõi:** khi chữ ký HMAC bảo vệ body, *body không khớp* nghĩa là dữ liệu được xác minh không còn đúng với nội dung đã được ký theo hợp đồng. Cách sửa là tìm và xử lý chỗ bytes/canonical request bị thay đổi, đồng thời giữ nguyên ranh giới xác thực, chống replay và phân quyền. Một response 401 nhất quán cho client và bằng chứng kiểm thử có kiểm soát ở nội bộ giúp vừa bảo vệ hệ thống vừa chẩn đoán được sự cố.
+**Core point:** when an HMAC signature protects the body, a *body mismatch* means the data being verified no longer matches what was signed under the contract. The fix is to locate and resolve where bytes or canonical requests diverge, while maintaining authentication, anti-replay, and authorization boundaries. A consistent 401 response for clients paired with controlled internal verification evidence protects the system and enables root-cause diagnosis.

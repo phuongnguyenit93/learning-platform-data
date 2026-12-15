@@ -1,117 +1,117 @@
-# Provisioning nhiều hệ thống trong vòng đời danh tính IAM
+# Multi-System Provisioning in the IAM Identity Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **provisioning nhiều hệ thống** là gì và tại sao cấp tài khoản ở **Identity Provider (IdP)** chưa đủ để người dùng có đúng quyền tại mọi ứng dụng.
-- Phân biệt **danh tính**, **tài khoản**, **group/role**, **entitlement**, **thông tin xác thực**, **phiên** và **trạng thái truy cập thực tế** tại từng hệ thống đích.
-- Thiết kế luồng cấp phát từ nguồn có thẩm quyền thông qua điều phối IAM/IGA đến **directory, IdP, ứng dụng SaaS, cloud IAM, VPN và hệ thống nội bộ**.
-- Lựa chọn cơ chế tích hợp như **SCIM, API đặc thù, directory/group synchronization, Just-in-Time provisioning và quy trình thủ công có kiểm soát**, hiểu giới hạn của từng cơ chế.
-- Xử lý **Joiner–Mover–Leaver (JML)** khi một phần hệ thống thành công, một phần thất bại; kiểm soát sự kiện đến trễ/lặp, cấp quyền nhầm, quyền tích lũy và phiên tồn dư.
-- Thiết kế **desired state, observed state, reconciliation, audit trail, giám sát và chỉ số** để chứng minh các quyền đã được thực thi đúng.
+- Explain what **multi-system provisioning** is and why provisioning an account at the **Identity Provider (IdP)** is insufficient for a user to have the right permissions across every application.
+- Distinguish **identity**, **account**, **group/role**, **entitlement**, **authentication credentials**, **sessions**, and **actual access state** at each target system.
+- Design a provisioning flow from authoritative sources through IAM/IGA orchestration to **directories, IdP, SaaS applications, cloud IAM, VPNs, and internal systems**.
+- Select integration mechanisms such as **SCIM, custom APIs, directory/group synchronization, Just-in-Time provisioning, and controlled manual processes**, understanding each mechanism's limits.
+- Handle **Joiner–Mover–Leaver (JML)** when some systems succeed and others fail; control late/duplicate events, mis-granted access, privilege accumulation, and residual sessions.
+- Design **desired state, observed state, reconciliation, audit trails, monitoring, and metrics** to prove permissions were enforced accurately.
 
-## 1. Provisioning nhiều hệ thống là gì?
+## 1. What Is Multi-System Provisioning?
 
-**Account provisioning** là quá trình tạo, kích hoạt, cấu hình, cập nhật hoặc vô hiệu hóa tài khoản tại một hay nhiều hệ thống để phục vụ nhu cầu truy cập hợp lệ. **Provisioning nhiều hệ thống** (multi-system provisioning) mở rộng quá trình này tới một hệ sinh thái gồm nhiều ứng dụng, nền tảng và mô hình quyền, thường có **giao thức, API, danh mục tài khoản, thời gian xử lý và giới hạn kỹ thuật khác nhau**.
+**Account provisioning** is the process of creating, activating, configuring, updating, or disabling accounts across one or more systems to serve valid access needs. **Multi-system provisioning** extends this process to an ecosystem comprising multiple applications, platforms, and permission models, often with **different protocols, APIs, account catalogs, processing latencies, and technical limits**.
 
-Ví dụ, nhân viên mới bắt đầu làm ở bộ phận tài chính có thể cần:
+For example, a new employee starting in the finance department may need:
 
-1. Danh tính doanh nghiệp đã được xác minh và một account tại IdP.
-2. Email, lịch làm việc và công cụ cộng tác.
-3. Tài khoản ERP và quyền xem hóa đơn của đơn vị đang phụ trách.
-4. Quyền VPN phù hợp với thiết bị và điều kiện an toàn.
-5. Quyền xem báo cáo trên nền tảng phân tích.
-6. Một số quyền riêng theo dự án có phê duyệt và ngày hết hạn.
+1. A verified enterprise identity and an account at the IdP.
+2. Email, calendar, and collaboration tools.
+3. An ERP account and permission to view invoices for the assigned unit.
+4. VPN access matching device and security conditions.
+5. Permission to view reports on the analytics platform.
+6. Certain project-specific permissions with approvals and expiration dates.
 
-Việc tạo tài khoản ở IdP chỉ mới hoàn thành **một phần**. Nếu ERP không nhận được sự kiện tạo user, nhân viên vẫn không dùng được ERP. Nếu ERP tạo account nhưng nhầm role quản trị, việc đăng nhập thành công lại dẫn tới **truy cập quá mức**.
+Creating the account at the IdP completes only **one part**. If the ERP never receives the user creation event, the employee still cannot use the ERP. If the ERP creates the account yet assigns the wrong administrative role, successful sign-in leads to **excessive access**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, provisioning nhiều hệ thống phải liên kết **nguồn dữ liệu nhân sự, xác minh danh tính, quy tắc cấp quyền, đồng bộ IdP/SSO/SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán**. Điều quan trọng nhất là quản lý cùng một danh tính qua các lần **Joiner, Mover, Leaver** và hạn chế **quyền truy cập tồn dư**.
+Within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, multi-system provisioning must connect **HR data sources, identity verification, access rules, IdP/SSO/SCIM synchronization, RBAC/ABAC, service accounts, and auditing**. Crucially, it governs the same identity through **Joiner, Mover, and Leaver** transitions and curbs **residual access**.
 
-### 1.1. Những đối tượng cần phân biệt
+### 1.1. Objects That Must Be Distinguished
 
-| Đối tượng | Câu hỏi | Ví dụ |
+| Object | Question | Example |
 | --- | --- | --- |
-| **Identity** | Chủ thể là ai trong tổ chức? | Identity ID nội bộ của nhân viên |
-| **Account** | Chủ thể có bản ghi tài khoản ở hệ thống nào? | IdP user, ERP user, VPN principal |
-| **Authenticator/credential** | Chủ thể chứng minh quyền đăng nhập bằng cách nào? | Passkey, MFA, chứng chỉ, secret của workload |
-| **Group/role** | Chủ thể được gán vào nhóm hoặc vai trò nào? | FinanceReader, ProjectContributor |
-| **Entitlement** | Quyền cụ thể có thể thực thi là gì? | Đọc hóa đơn, truy cập repository, tạo báo cáo |
-| **Session/token** | Phiên và chứng cứ truy cập đang tồn tại? | Phiên SaaS, OAuth access token |
-| **Policy** | Vì sao được cấp/giữ/từ chối quyền? | RBAC, ABAC, SoD, approval |
-| **Provisioning task** | Hành động cần thực thi ở đâu? | Create, update, assign, revoke, disable |
-| **Observed state** | Hệ thống đích thực tế đang có gì? | User vẫn active, role cũ chưa bị gỡ |
+| **Identity** | Who is the subject within the organization? | Internal identity ID of the employee |
+| **Account** | Which systems hold an account record for the subject? | IdP user, ERP user, VPN principal |
+| **Authenticator/credential** | How does the subject prove login authority? | Passkey, MFA, certificate, workload secret |
+| **Group/role** | Which groups or roles is the subject assigned to? | FinanceReader, ProjectContributor |
+| **Entitlement** | What specific executable permissions exist? | Read invoices, access repository, generate reports |
+| **Session/token** | Which sessions and access tokens are currently active? | SaaS session, OAuth access token |
+| **Policy** | Why is access granted/retained/denied? | RBAC, ABAC, SoD, approval |
+| **Provisioning task** | What action must execute where? | Create, update, assign, revoke, disable |
+| **Observed state** | What does the target system actually have? | User still active, old role not yet removed |
 
-Một **identity** có thể liên kết với nhiều account; mỗi account có nhiều entitlement. Account hợp lệ cũng có thể có quyền sai. Vì vậy, trạng thái “tài khoản đã được tạo” không đủ để kết luận provisioning hoàn tất.
+One **identity** can link to multiple accounts; each account holds multiple entitlements. A valid account can also hold wrong permissions. Hence, an "account created" status is insufficient to conclude provisioning is complete.
 
-### 1.2. Tại sao không thể giả định mọi hệ thống giống nhau?
+### 1.2. Why Can We Not Assume All Systems Are Alike?
 
-Một ứng dụng có thể sử dụng group từ IdP để quyết định quyền. Ứng dụng khác có user và role độc lập. Một hệ thống hỗ trợ **SCIM** để tạo user nhưng yêu cầu API riêng để cấp license hoặc role. Có ứng dụng tạo account khi SSO đăng nhập lần đầu; có nền tảng cần chuẩn bị account trước đó. Một số hệ thống legacy chỉ hỗ trợ thao tác thủ công.
+One application may use groups from the IdP to decide permissions. Another has independent users and roles. One system supports **SCIM** to create users yet requires a custom API to assign licenses or roles. Some applications create accounts on first SSO login; some platforms require pre-provisioning accounts beforehand. Some legacy systems support only manual operations.
 
-Điều phối provisioning phải biết **năng lực và giới hạn cụ thể của từng hệ thống đích** thay vì dùng một thao tác chung cho tất cả.
+Provisioning orchestration must know the **specific capabilities and limits of each target system** rather than applying one uniform operation to all.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
 ~~~mermaid
 flowchart TD
-    A["HRIS / nguồn nhà thầu / service registry"] -->|"Sự kiện và thuộc tính JML"| B["Identity registry / IGA"]
-    B --> C["Xác minh identity, policy, approval"]
-    C --> D["Tính desired access và lập kế hoạch"]
+    A["HRIS / contractor source / service registry"] -->|"JML events and attributes"| B["Identity registry / IGA"]
+    B --> C["Verify identity, policy, approval"]
+    C --> D["Compute desired access and plan"]
     D --> E["Provisioning orchestrator"]
     E --> F["IdP / directory / groups"]
-    E --> G["SaaS qua SCIM"]
-    E --> H["Ứng dụng qua API riêng"]
-    E --> I["Cloud / VPN / hạ tầng"]
-    E --> J["Legacy: tác vụ có kiểm soát"]
-    F --> K["Đọc observed state"]
+    E --> G["SaaS via SCIM"]
+    E --> H["Apps via custom API"]
+    E --> I["Cloud / VPN / infrastructure"]
+    E --> J["Legacy: controlled tasks"]
+    F --> K["Read observed state"]
     G --> K
     H --> K
     I --> K
     J --> K
     K --> L{"Desired = Observed?"}
-    L -->|"Không"| M["Retry, exception, remediation"]
+    L -->|"No"| M["Retry, exception, remediation"]
     M --> E
-    L -->|"Có"| N["Xác minh, audit, đóng workflow"]
+    L -->|"Yes"| N["Verify, audit, close workflow"]
     C --> O["Audit / SIEM"]
     E --> O
     K --> O
 ~~~
 
-Các thành phần có trách nhiệm khác nhau:
+Components carry distinct responsibilities:
 
-- **Nguồn có thẩm quyền:** HRIS hoặc nguồn quản lý hợp đồng cung cấp trạng thái, quan hệ việc làm, bộ phận, chức vụ, người quản lý và thời gian hiệu lực; service registry có thể là nguồn vòng đời workload.
-- **Identity registry / Identity Governance and Administration (IGA):** liên kết chủ thể với account, theo dõi thay đổi JML, phê duyệt, tính toán và chứng nhận quyền.
-- **IdP / directory:** quản lý định danh/tài khoản trong phạm vi của nó và xác thực; có thể là nguồn nhóm/claim cho một số ứng dụng.
-- **Provisioning orchestrator:** phân rã mục tiêu thành thao tác theo từng hệ thống, theo dõi trạng thái, retry, phụ thuộc và ngoại lệ.
-- **Connector/adapter:** chuyển ý định thành SCIM, API ứng dụng, lệnh quản trị cloud/directory hoặc nhiệm vụ thủ công.
-- **Hệ thống đích:** lưu account, role, ACL, session và quyền hiệu lực của chính nó.
-- **Reconciliation:** đọc lại trạng thái đích và so sánh với mục tiêu; không chỉ dựa trên phản hồi “đã nhận yêu cầu”.
+- **Authoritative source:** HRIS or contract management source provides status, employment relationship, department, title, manager, and effective time; a service registry can be the workload lifecycle source.
+- **Identity registry / Identity Governance and Administration (IGA):** links subjects to accounts, tracks JML changes, handles approvals, computes, and certifies permissions.
+- **IdP / directory:** manages identities/accounts within its scope and performs authentication; can act as a group/claim source for some applications.
+- **Provisioning orchestrator:** decomposes goals into per-system operations, tracking state, retries, dependencies, and exceptions.
+- **Connector/adapter:** translates intent into SCIM, application APIs, cloud/directory admin commands, or manual tasks.
+- **Target system:** stores its own accounts, roles, ACLs, sessions, and effective permissions.
+- **Reconciliation:** reads back target state and compares it to the goal; does not rely merely on a "request received" response.
 
-**SSO không đồng nghĩa provisioning.** SSO (ví dụ qua OIDC/SAML) cho phép ứng dụng dựa vào kết quả xác thực từ IdP. Việc user có account và role phù hợp tại ứng dụng cần được giải quyết bằng cơ chế provisioning hoặc chính sách của ứng dụng.
+**SSO does not equal provisioning.** SSO (e.g., via OIDC/SAML) allows an application to rely on authentication results from the IdP. Ensuring the user has an appropriate account and roles in the application must be solved by provisioning mechanisms or application policies.
 
-## 3. Nguồn dữ liệu, định danh và liên kết tài khoản
+## 3. Data Sources, Identifiers, and Account Linking
 
-### 3.1. Dữ liệu đầu vào tối thiểu
+### 3.1. Minimum Input Data
 
-Trước khi cấp tài khoản tại nhiều hệ thống, cần biết **chủ thể nào**, **mối quan hệ với tổ chức**, **vai trò hiện tại**, **thời gian có hiệu lực** và **quyền nào được phê duyệt**.
+Before provisioning accounts across multiple systems, we must know **which subject**, **relationship to the organization**, **current role**, **effective duration**, and **which permissions are approved**.
 
-| Trường | Mục đích | Rủi ro khi thiếu |
+| Field | Purpose | Risk When Missing |
 | --- | --- | --- |
-| identityId | Định danh bền vững của chủ thể trong IAM | Nhầm người, account mồ côi |
-| sourceSystem, sourceRecordId | Liên kết tới nguồn có thẩm quyền | Không biết ai chịu trách nhiệm |
-| employmentRelationshipId | Phân biệt các quan hệ làm việc/pháp nhân | Gỡ nhầm hoặc giữ nhầm quyền |
-| workerType | Phân biệt nhân viên, nhà thầu, khách mời | Cấp quyền mẫu quá rộng |
-| lifecycleStatus | Biết Joiner, Mover, Leaver hoặc trạng thái hạn chế | Kích hoạt quyền khi không còn hợp lệ |
-| effectiveAt | Thời điểm trạng thái/quyền phải có hiệu lực | Cấp quá sớm hoặc thu hồi muộn |
-| department, jobFunction, project | Đầu vào RBAC/ABAC | Gán sai role hoặc quyền dữ liệu |
-| managerId / sponsorId | Người chịu trách nhiệm xác nhận nhu cầu | Quyền không có owner/phê duyệt |
-| sourceVersion / eventId | Bảo vệ khỏi sự kiện cũ, trùng | Cấp lại quyền đã thu hồi |
+| identityId | Durable subject identifier in IAM | Person mismatch, orphaned accounts |
+| sourceSystem, sourceRecordId | Links to the authoritative source | Unclear who is accountable |
+| employmentRelationshipId | Distinguishes employment/legal entity relationships | Wrongly removing or retaining permissions |
+| workerType | Distinguishes employee, contractor, guest | Over-broad template permissions |
+| lifecycleStatus | Indicates Joiner, Mover, Leaver, or restricted states | Activating access when no longer valid |
+| effectiveAt | Timestamp when state/access must take effect | Granting too early or revoking late |
+| department, jobFunction, project | Inputs for RBAC/ABAC | Assigning wrong roles or data rights |
+| managerId / sponsorId | Person accountable for confirming need | Access without owner/approval |
+| sourceVersion / eventId | Protects against stale, duplicate events | Re-granting revoked access |
 
-**Không nên dùng email hoặc display name làm khóa liên kết duy nhất**: chúng có thể đổi hoặc tái sử dụng. Mỗi hệ thống đích thường có accountId riêng; IAM cần bảng liên kết identityId → targetSystem + targetAccountId, kèm trạng thái và nguồn bằng chứng.
+**Do not use email or display name as the sole linking key**: they can change or be recycled. Each target system usually has its own accountId; IAM needs a linkage table `identityId → targetSystem + targetAccountId`, with state and evidence source.
 
-### 3.2. Bản đồ account
+### 3.2. Account Map
 
-Ví dụ một danh tính đã được đối chiếu:
+Example of a resolved identity:
 
 ~~~yaml
 identityId: "person-2048"
@@ -132,30 +132,30 @@ accountLinks:
     targetAccountId: "analytics-user-772"
 ~~~
 
-Đây là **schema minh họa**. Nếu chưa có targetAccountId khi tạo mới, hệ thống cần tạo account có kiểm soát, lấy ID thực tế và lưu liên kết. Khi phát hiện account đã tồn tại, không tự liên kết chỉ vì trùng email: cần bằng chứng và quy tắc xác minh chủ thể để tránh **account takeover**.
+This is an **illustrative schema**. If no `targetAccountId` exists yet on new creation, the system must create the account under control, capture the actual ID, and persist the link. Upon encountering an existing account, do not auto-link merely on matching email: evidence and subject verification rules are required to prevent **account takeover**.
 
-## 4. Phân tách provisioning tài khoản và cấp quyền
+## 4. Separating Account Provisioning and Permission Granting
 
-Một task provisioning nên mô tả rõ **đối tượng và loại hành động**, ví dụ:
+A provisioning task should clearly describe **target object and action type**, for example:
 
-| Task | Tác động | Điều kiện cần |
+| Task | Effect | Prerequisites |
 | --- | --- | --- |
-| CREATE_ACCOUNT | Tạo user ở hệ thống đích | Identity hợp lệ, chưa có account liên kết chính xác |
-| ACTIVATE_ACCOUNT | Mở account khi được phép | Đến effectiveAt, đủ proofing/approval |
-| UPDATE_PROFILE | Đồng bộ thuộc tính, manager, department | Dữ liệu nguồn mới nhất, mapping hợp lệ |
-| ADD_GROUP | Gán nhóm | Nhóm được phê duyệt và thuộc đúng tenant |
-| GRANT_ENTITLEMENT | Cấp role/permission cụ thể | Policy, SoD, owner, hạn sử dụng |
-| REVOKE_ENTITLEMENT | Gỡ quyền không còn hợp lệ | Căn cứ từ desired state mới nhất |
-| SUSPEND_ACCOUNT | Chặn/giới hạn account theo chính sách | Tình huống nghiệp vụ/bảo mật có thẩm quyền |
-| DEACTIVATE_ACCOUNT | Vô hiệu hóa account khi Leaver | Phạm vi hệ thống, thời điểm, phiên/token |
-| DELETE_ACCOUNT | Xóa tài khoản nếu chính sách cho phép | Lưu giữ dữ liệu, phụ thuộc, bằng chứng |
-| REVOKE_SESSION_TOKEN | Hủy phương thức truy cập còn hiệu lực | Cơ chế được hệ thống đích hỗ trợ |
+| CREATE_ACCOUNT | Create user at target system | Valid identity, no accurately linked account yet |
+| ACTIVATE_ACCOUNT | Enable account when permitted | Reached effectiveAt, sufficient proofing/approval |
+| UPDATE_PROFILE | Sync attributes, manager, department | Latest source data, valid mapping |
+| ADD_GROUP | Assign group | Group approved and in right tenant |
+| GRANT_ENTITLEMENT | Grant specific role/permission | Policy, SoD, owner, expiration |
+| REVOKE_ENTITLEMENT | Remove no-longer-valid access | Basis from latest desired state |
+| SUSPEND_ACCOUNT | Block/restrict account per policy | Authorized business/security event |
+| DEACTIVATE_ACCOUNT | Disable account on Leaver | System scope, timing, sessions/tokens |
+| DELETE_ACCOUNT | Delete account if policy allows | Data retention, dependencies, evidence |
+| REVOKE_SESSION_TOKEN | Invalidate active access factors | Mechanism supported by target system |
 
-**Cấp account ≠ cấp entitlement; vô hiệu hóa account ≠ tự động xóa mọi token/phiên.** Việc này cần được thể hiện trong nhiệm vụ và kiểm chứng riêng ở hệ thống hỗ trợ.
+**Provisioning an account ≠ granting entitlements; disabling an account ≠ automatically deleting all tokens/sessions.** This must be reflected in tasks and verified separately where supported.
 
-### 4.1. Quyền mong muốn
+### 4.1. Desired Access
 
-Một mô hình **desired state** có thể được tính dựa trên vai trò và thuộc tính:
+A **desired state** model can be calculated from roles and attributes:
 
 ~~~text
 identity: person-2048
@@ -175,19 +175,19 @@ approvedDesiredAccess:
     entitlements: []
 ~~~
 
-Ví dụ trên không cấp quyền production cloud chỉ vì người đó thuộc Finance. Tập quyền là kết quả của **least privilege, RBAC/ABAC, phê duyệt và điều kiện môi trường**.
+The example above does not grant production cloud access simply because the person belongs to Finance. The permission set is the product of **least privilege, RBAC/ABAC, approvals, and environmental conditions**.
 
-### 4.2. Quyền thực tế
+### 4.2. Observed Access
 
-**Observed state** là dữ liệu đọc được tại từng đích. Nếu ERP vẫn có role InvoiceAdmin, dù desired là InvoiceRead, IAM phải phát hiện **EXTRA_ACCESS** và xử lý theo quy trình. Nếu tài khoản Analytics chưa được tạo, đó là **MISSING_ACCESS**. Hai loại sai lệch có mức độ rủi ro khác nhau và cần ưu tiên khác nhau.
+**Observed state** is the data read from each target. If ERP still holds the `InvoiceAdmin` role even though desired is `InvoiceRead`, IAM must detect **EXTRA_ACCESS** and remediate per workflow. If the Analytics account has not been created yet, that is **MISSING_ACCESS**. The two discrepancy types carry different risk levels and require different priorities.
 
-## 5. Các cơ chế tích hợp provisioning
+## 5. Provisioning Integration Mechanisms
 
 ### 5.1. SCIM
 
-**SCIM (System for Cross-domain Identity Management)** là tập tiêu chuẩn hỗ trợ quản lý tài nguyên như **Users** và **Groups** thông qua giao diện định nghĩa trước. Trong các triển khai tương thích, client có thể tạo user, đọc trạng thái, cập nhật thuộc tính, quản lý nhóm hoặc vô hiệu hóa bằng thao tác phù hợp.
+**SCIM (System for Cross-domain Identity Management)** is a standard suite supporting management of resources like **Users** and **Groups** through a predefined interface. In compliant implementations, clients can create users, read state, update attributes, manage groups, or disable accounts via appropriate operations.
 
-Ví dụ tài nguyên User rút gọn **minh họa**:
+Simplified **illustrative** User resource example:
 
 ~~~json
 {
@@ -201,251 +201,251 @@ Ví dụ tài nguyên User rút gọn **minh họa**:
 }
 ~~~
 
-Không mặc định mọi ứng dụng hỗ trợ toàn bộ schema, Group, PATCH hay cơ chế xóa; cần xác minh **khả năng thực tế của SCIM provider**. Trường **active** trong tài nguyên SCIM nói về user/account tại hệ thống SCIM, không tự biểu thị mọi trạng thái HRIS. Việc cập nhật active hoặc Group **không bảo đảm** thu hồi role ngoài SCIM, phiên hoặc OAuth token đã phát hành.
+Do not assume every application supports the full schema, Groups, PATCH, or deletion; verify the **actual capabilities of the SCIM provider**. The **active** field in a SCIM resource reflects user/account state in the SCIM system, not automatically every HRIS status. Updating `active` or Groups **does not guarantee** revoking non-SCIM roles, sessions, or previously issued OAuth tokens.
 
-### 5.2. API riêng của ứng dụng
+### 5.2. Application-Specific APIs
 
-Một số SaaS cung cấp REST/GraphQL/API quản trị hoặc endpoint đặc thù để cấp license, role, project membership. Connector phải:
+Some SaaS platforms provide REST/GraphQL/admin APIs or specialized endpoints to assign licenses, roles, or project memberships. Connectors must:
 
-- Ánh xạ chuẩn giữa đối tượng IAM và tài khoản/permission thực tế.
-- Xác thực API bằng danh tính dịch vụ được bảo vệ, quyền tối thiểu.
-- Xử lý phân trang, lỗi nghiệp vụ, giới hạn tốc độ và timeout.
-- Kiểm tra kết quả ghi, tránh giả định HTTP 200/202 nghĩa là quyền đã có hoặc đã mất.
-- Ghi request ID, trạng thái thao tác và mã lỗi an toàn.
+- Map accurately between IAM objects and actual accounts/permissions.
+- Authenticate APIs using protected, least-privilege service identities.
+- Handle pagination, business errors, rate limits, and timeouts.
+- Verify write results, avoiding assuming HTTP 200/202 means access is granted or revoked.
+- Log request IDs, operation status, and safe error codes.
 
-Nếu một thao tác bất đồng bộ trả về mã tác vụ, orchestrator cần theo dõi tác vụ tới khi hoàn tất hoặc có lỗi rõ ràng, rồi đối soát.
+If an asynchronous operation returns a task ID, the orchestrator must track the task until completion or clear failure, then reconcile.
 
-### 5.3. Đồng bộ directory, group hoặc role
+### 5.3. Directory, Group, or Role Synchronization
 
-Một số ứng dụng lấy group từ directory/IdP và ánh xạ group sang role ứng dụng. Cần quản trị **group mapping**, nhóm lồng nhau, tenant, độ trễ đồng bộ và phân biệt thay đổi group với thay đổi quyền cuối.
+Some applications pull groups from a directory/IdP and map groups to application roles. **Group mappings**, nested groups, tenants, sync latency, and the distinction between group changes and final permission changes must be governed.
 
-Ví dụ nhóm **FinanceReportsReaders** ở IdP có thể được ánh xạ thành role ReportReader tại ứng dụng A nhưng thành quyền rộng hơn nếu cấu hình ứng dụng B sai. Đối soát phải xem **effective permission** theo từng ứng dụng.
+For example, group **FinanceReportsReaders** in the IdP might map to role `ReportReader` in app A yet map to broader rights if app B is misconfigured. Reconciliation must inspect **effective permissions** per application.
 
-### 5.4. Just-in-Time (JIT) provisioning qua đăng nhập
+### 5.4. Just-In-Time (JIT) Provisioning via Sign-In
 
-Một số ứng dụng tạo account ở lần đăng nhập SSO đầu tiên dựa trên các claim nhận được. JIT có thể giảm thao tác tạo account sớm, nhưng có điểm cần kiểm soát:
+Some applications create accounts on the first SSO login using received claims. JIT can reduce premature account creation, yet requires controls:
 
-- Chỉ tài khoản có điều kiện nghiệp vụ và chính sách hợp lệ được phép tạo.
-- Liên kết chủ thể cần dựa trên identifier tin cậy trong phạm vi issuer, tránh chỉ dùng email.
-- Quyền mặc định phải tối thiểu; JIT không phải phê duyệt đặc quyền.
-- Các account JIT vẫn phải được kiểm kê và đưa vào **Mover/Leaver**.
-- Nếu người chưa từng đăng nhập, account có thể chưa tồn tại; đây có thể là trạng thái hợp lệ, tùy mô hình.
+- Only accounts meeting valid business and policy conditions may be created.
+- Subject linking should rely on a trusted identifier within the issuer scope, avoiding relying solely on email.
+- Default permissions must be minimal; JIT is not privileged approval.
+- JIT accounts must still be inventoried and enrolled into **Mover/Leaver**.
+- If a user has never signed in, the account might not exist yet; this can be a valid state depending on the model.
 
-**JIT và SCIM là các cách tổ chức provisioning khác nhau**; có thể cùng tồn tại với phạm vi rõ ràng. Cần tránh hai luồng đồng thời tự tạo hai account cho một người.
+**JIT and SCIM are different ways to organize provisioning**; they can coexist with clear scopes. Prevent two concurrent flows from creating two accounts for one person.
 
-### 5.5. Hệ thống legacy và thao tác thủ công
+### 5.5. Legacy Systems and Manual Operations
 
-Nếu không có API, hệ thống có thể dùng ticket/manual task với người được ủy quyền. Quy trình vẫn phải có **SLA, owner, approval, bằng chứng hoàn tất và đối soát**.
+If no API exists, the system can use tickets/manual tasks with authorized operators. The process must still enforce **SLAs, owners, approvals, completion evidence, and reconciliation**.
 
-Một ticket ghi “đã xử lý” không đủ nếu không xác minh account/role thực tế. Đối với quyền nhạy cảm, nên có kiểm tra độc lập hoặc kiểm soát bù trừ khi thao tác thủ công.
+A ticket marked "done" is insufficient without verifying the actual account/roles. For sensitive permissions, independent checks or compensating controls should be applied when operating manually.
 
-## 6. Điều phối nhiều hệ thống: từ sự kiện tới kết quả
+## 6. Multi-System Orchestration: From Event to Outcome
 
 ~~~mermaid
 flowchart TD
-    A["Nhận sự kiện JML"] --> B{"Nguồn và identity hợp lệ?"}
-    B -->|"Không"| X["Ngoại lệ: xác minh nguồn / chủ thể"]
-    B -->|"Có"| C["Đọc trạng thái có thẩm quyền hiện hành"]
-    C --> D["Tính desired access theo policy"]
-    D --> E["So sánh observed access"]
-    E --> F["Lập danh sách task và phụ thuộc"]
-    F --> G["Thực thi connector theo hệ thống"]
-    G --> H["Ghi request/result từng task"]
-    H --> I["Đọc lại observed state"]
-    I --> J{"Khớp desired state?"}
-    J -->|"Chưa"| K["Retry, remediation, exception owner"]
+    A["Receive JML event"] --> B{"Source and identity valid?"}
+    B -->|"No"| X["Exception: verify source / subject"]
+    B -->|"Yes"| C["Read current authoritative state"]
+    C --> D["Compute desired access per policy"]
+    D --> E["Compare with observed access"]
+    E --> F["Plan tasks and dependencies"]
+    F --> G["Execute per-system connectors"]
+    G --> H["Record each task request/result"]
+    H --> I["Read back observed state"]
+    I --> J{"Matches desired state?"}
+    J -->|"Not yet"| K["Retry, remediation, exception owner"]
     K --> I
-    J -->|"Đúng"| L["Audit verifiedAt và đóng workflow"]
+    J -->|"Matches"| L["Audit verifiedAt and close workflow"]
 ~~~
 
-### 6.1. Bước 1 – Xác định hiện trạng và điều kiện
+### 6.1. Step 1 – Determine Current State and Eligibility
 
-Nhận sự kiện từ HRIS, nguồn hợp đồng hoặc service registry. Xác minh nguồn, phiên bản, thời gian hiệu lực và mapping chủ thể. Nếu cùng một người có nhiều quan hệ việc làm, cần biết quyền nào thuộc quan hệ nào.
+Intake events from HRIS, contract source, or service registry. Verify source, version, effective time, and subject mapping. If the same person holds multiple employment relationships, know which permissions belong to which relationship.
 
-Khi event thiếu dữ liệu hoặc có dấu hiệu nhầm danh tính, không tự cấp quyền nhạy cảm. Chuyển cho owner dữ liệu hoặc người có trách nhiệm quyết định.
+When an event lacks data or shows signs of identity confusion, do not auto-grant sensitive access. Route to the data owner or accountable person to decide.
 
-### 6.2. Bước 2 – Tính desired access
+### 6.2. Step 2 – Compute Desired Access
 
-Chính sách quyền nên xem:
+Access policies should evaluate:
 
-- Employment status và ngày có hiệu lực.
-- Vai trò, bộ phận, đơn vị, dự án, người quản lý, loại lao động.
-- Kết quả identity proofing, MFA và điều kiện đăng nhập khi liên quan.
-- Phê duyệt được phép cho quyền đặc biệt.
-- Quy tắc **Segregation of Duties (SoD)** để tránh tổ hợp quyền xung đột.
-- Quyền có ngày hết hạn và **Just-in-Time (JIT)** nếu phù hợp.
-- Các chặn bảo mật đang có hiệu lực; HRIS ACTIVE không được tự xóa một lệnh chặn bảo mật độc lập.
+- Employment status and effective date.
+- Role, department, unit, project, manager, worker type.
+- Identity proofing results, MFA, and login conditions where relevant.
+- Validated approvals for special rights.
+- **Segregation of Duties (SoD)** rules to avoid conflicting permission combinations.
+- Time-bound permissions and **Just-in-Time (JIT)** access if applicable.
+- Active security blocks; an HRIS `ACTIVE` status must not automatically clear an independent security block.
 
-Kết quả là **trạng thái muốn có ở từng đích**, có thể gồm cả các quyền cần thu hồi.
+The output is the **desired state at each target**, which may include permissions requiring revocation.
 
-### 6.3. Bước 3 – Lập kế hoạch theo phụ thuộc
+### 6.3. Step 3 – Plan According to Dependencies
 
-Ví dụ phải tạo account trước khi thêm group; nhưng account IdP và mailbox có thể được chuẩn bị song song nếu hệ thống hỗ trợ. Với việc thu hồi, thứ tự có thể cần ưu tiên chặn truy cập nhanh trước khi dọn cấu hình phụ.
+For example, an account must be created before adding groups; however, an IdP account and mailbox may be prepared in parallel if supported. For revocation, ordering may prioritize fast access blocking before cleaning up secondary settings.
 
-**Không ép mọi hệ thống dùng một trình tự duy nhất.** Cần biểu diễn dependencies và tiêu chí hoàn tất bằng dữ liệu hoặc cấu hình theo đích.
+**Do not force every system into a single sequence.** Represent dependencies and completion criteria via per-target data or configuration.
 
-### 6.4. Bước 4 – Thực thi và theo dõi từng task
+### 6.4. Step 4 – Execute and Track Each Task
 
-Mỗi task có ID, hệ thống, account/role mục tiêu, trạng thái, số lần thử, thời điểm và lỗi. Một workflow có thể chứa hàng chục task. Nếu 9/10 task thành công nhưng ứng dụng nhạy cảm còn lỗi, toàn bộ workflow **không thể được đánh dấu VERIFIED chỉ vì đa số hoàn tất**.
+Each task has an ID, system, target account/role, status, attempt count, timestamps, and errors. A workflow can contain dozens of tasks. If 9/10 tasks succeed while a sensitive app fails, the entire workflow **cannot be marked VERIFIED merely because a majority completed**.
 
-### 6.5. Bước 5 – Đối soát trạng thái cuối
+### 6.5. Step 5 – Reconcile Final State
 
-Sau ghi dữ liệu, đọc lại từ ứng dụng hoặc nguồn quan sát được chấp nhận. So sánh với desired state. Sai lệch được đưa vào **queue có owner**, có mức ưu tiên theo quyền thiếu hay quyền thừa, và có quy trình retry/manual remediation.
+After writing data, read back from the application or an accepted observation source. Compare against desired state. Discrepancies enter an **owned queue**, prioritized by missing vs. excess access, with a retry/manual remediation workflow.
 
-### 6.6. Bước 6 – Lưu audit và kết thúc
+### 6.6. Step 6 – Persist Audit and Conclude
 
-Đóng workflow khi các mục tiêu bắt buộc được xác minh hoặc ngoại lệ đã được giải quyết theo tiêu chí tổ chức. Lưu lý do, chính sách, approval, kết quả từng đích và thời điểm xác minh. Với thao tác còn pending, workflow cần thể hiện **PARTIAL/BLOCKED**, thay vì ghi thành công giả.
+Close the workflow when mandatory targets are verified or exceptions are resolved per organizational criteria. Record justification, policies, approvals, per-target results, and verification time. While operations remain pending, the workflow must reflect **PARTIAL/BLOCKED**, rather than recording false success.
 
-## 7. Mô hình trạng thái cho workflow và task
+## 7. State Models for Workflows and Tasks
 
-Sử dụng một cờ success duy nhất thường không đủ. Mô hình minh họa:
+Using a single `success` boolean is rarely sufficient. Illustrative model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> VALIDATING
-    VALIDATING --> PLANNED: Nguồn và identity hợp lệ
-    VALIDATING --> BLOCKED: Thiếu dữ liệu / phê duyệt
-    PLANNED --> EXECUTING: Đến thời điểm hiệu lực
-    EXECUTING --> VERIFYING: Task đã gửi hoặc chạy
-    VERIFYING --> COMPLETED: Đích bắt buộc đúng
-    VERIFYING --> PARTIAL: Một hoặc nhiều đích chưa đúng
-    PARTIAL --> EXECUTING: Retry / xử lý ngoại lệ
-    BLOCKED --> VALIDATING: Đã bổ sung điều kiện
+    VALIDATING --> PLANNED: Source and identity valid
+    VALIDATING --> BLOCKED: Missing data / approval
+    PLANNED --> EXECUTING: Effective time reached
+    EXECUTING --> VERIFYING: Tasks dispatched or running
+    VERIFYING --> COMPLETED: Mandatory targets match
+    VERIFYING --> PARTIAL: One or more targets mismatch
+    PARTIAL --> EXECUTING: Retry / exception handling
+    BLOCKED --> VALIDATING: Prerequisites supplied
     COMPLETED --> [*]
 ~~~
 
-Một **task** có thể dùng trạng thái chi tiết hơn: PENDING, RUNNING, ACCEPTED, APPLIED, VERIFIED, RETRYABLE_ERROR, PERMANENT_ERROR, CANCELLED. **ACCEPTED** nghĩa là đích đã nhận yêu cầu; không đồng nhất với VERIFIED.
+A **task** can use finer-grained states: `PENDING`, `RUNNING`, `ACCEPTED`, `APPLIED`, `VERIFIED`, `RETRYABLE_ERROR`, `PERMANENT_ERROR`, `CANCELLED`. **ACCEPTED** means the target received the request; it does not equate to `VERIFIED`.
 
-Lưu trạng thái theo **từng hệ thống đích** là yêu cầu quan trọng, nhất là khi một ứng dụng xử lý bất đồng bộ hoặc tạm ngừng hoạt động.
+Persisting state **per target system** is a critical requirement, especially when one application processes asynchronously or experiences temporary downtime.
 
-## 8. Joiner: tạo và cấp quyền ở nhiều hệ thống
+## 8. Joiner: Creating and Granting Access Across Multiple Systems
 
-Một Joiner tiêu biểu bắt đầu khi HRIS hoặc nguồn hợp đồng xác nhận ngày bắt đầu và quan hệ làm việc hợp lệ.
+A typical Joiner begins when HRIS or the contract source confirms a start date and valid employment relationship.
 
-1. **Xác minh danh tính:** phân giải danh tính, kiểm tra không trùng/nhầm, proofing theo yêu cầu, xác định identityId.
-2. **Tính thời điểm:** tài khoản nào được chuẩn bị trước, quyền nào chỉ mở tại effectiveAt.
-3. **Tạo account IdP:** thiết lập điều kiện xác thực, MFA/passkey, không chia sẻ credential qua kênh không an toàn.
-4. **Tạo hoặc đồng bộ user ở ứng dụng:** dùng SCIM/API/JIT theo capability từng hệ thống.
-5. **Cấp quyền:** role/group/entitlement từ bộ quyền được phê duyệt, giới hạn theo RBAC/ABAC.
-6. **Kiểm tra hệ thống đích:** tài khoản tồn tại đúng người, không dư đặc quyền, chính sách truy cập hoạt động.
-7. **Lưu kết quả:** hoàn tất hoặc lập exception với owner và hạn xử lý.
+1. **Verify identity:** resolve identity, check for duplicates/mismatches, perform required proofing, determine `identityId`.
+2. **Determine timing:** which accounts are pre-prepared, which permissions open only at `effectiveAt`.
+3. **Create IdP account:** configure authentication conditions, MFA/passkey, never share credentials over insecure channels.
+4. **Create or sync users in applications:** use SCIM/API/JIT per each system's capabilities.
+5. **Grant permissions:** roles/groups/entitlements from approved access sets, scoped via RBAC/ABAC.
+6. **Verify target systems:** account exists for right person, no excess privileges, access policies active.
+7. **Persist outcomes:** complete or open exceptions with owners and SLAs.
 
-**Ví dụ:** nhân viên mới cần email, ERP và Analytics. Email có thể provision thành công; ERP chờ phê duyệt dữ liệu nhạy cảm; Analytics nhận SCIM nhưng chưa cấp license. Hệ thống không nên đánh dấu Joiner hoàn tất toàn phần, cũng không nên cấp tạm ERP Admin chỉ để bỏ qua lỗi role mapping.
+**Example:** a new employee needs email, ERP, and Analytics. Email may provision successfully; ERP awaits sensitive data approval; Analytics receives SCIM user creation yet lacks a license. The system must not mark Joiner fully complete, nor temporarily grant ERP Admin just to bypass a role-mapping error.
 
-### 8.1. Preboarding và hủy nhận việc
+### 8.1. Preboarding and Rescinded Hires
 
-Có thể tạo account hạn chế trước ngày bắt đầu theo chính sách. Khi ngày nhận việc bị lùi hoặc Joiner bị hủy, phải cập nhật lịch kích hoạt, thu hồi quyền/account đã tạo sớm và kiểm tra các hệ thống đích.
+Restricted accounts may be created before the start date per policy. When the start date slips or the Joiner is cancelled, update activation schedules, revoke early-created accounts/rights, and verify target systems.
 
-Nếu chỉ hủy workflow trong IGA nhưng không thu hồi account preboarding đã được tạo, tổ chức có thể để lại **tài khoản mồ côi** trước khi người đó từng chính thức bắt đầu làm việc.
+Cancelling the workflow only in IGA without revoking pre-created preboarding accounts leaves behind **orphaned accounts** before the person ever officially started work.
 
-## 9. Mover: tính lại quyền, thu hồi quyền cũ ở mọi đích
+## 9. Mover: Recalculating Permissions and Revoking Old Access Across Targets
 
-Mover là thay đổi vai trò, phòng ban, vị trí, nhóm dự án, pháp nhân hoặc điều kiện truy cập. Employment status vẫn có thể ACTIVE nhưng quyền phải thay đổi.
+Mover is a change in role, department, location, project group, legal entity, or access conditions. Employment status may remain `ACTIVE` while permissions must change.
 
-Ví dụ người dùng chuyển từ Support sang Finance:
+Example of a user transferring from Support to Finance:
 
-| Hệ thống | Quyền trước | Desired sau Mover | Thao tác |
+| System | Prior Access | Desired Post-Mover | Operation |
 | --- | --- | --- | --- |
-| IdP | Nhóm Support | Nhóm Finance | Gỡ Support, thêm Finance |
-| CRM | SupportCustomerRead | Không còn | Thu hồi quyền và xem xét phiên |
-| ERP | Không có | InvoiceRead | Cấp theo approval |
-| VPN | BasicVPN | BasicVPN | Không cần đổi, vẫn đối soát |
-| Analytics | SupportDashboard | FinanceDashboard | Gỡ dashboard cũ, cấp dashboard mới |
+| IdP | Support group | Finance group | Remove Support, add Finance |
+| CRM | SupportCustomerRead | None | Revoke access and inspect sessions |
+| ERP | None | InvoiceRead | Grant per approval |
+| VPN | BasicVPN | BasicVPN | Unchanged, still reconciled |
+| Analytics | SupportDashboard | FinanceDashboard | Remove old dashboard, grant new dashboard |
 
-**Cách xử lý “chỉ thêm quyền mới” dễ gây privilege creep.** Bộ điều phối phải lấy **bộ quyền mong muốn hiện tại**, so với quyền đang có và **gỡ phần không còn hợp lệ**.
+**"Only adding new permissions" easily causes privilege creep.** The orchestrator must take the **current desired permission set**, compare against existing permissions, and **remove parts no longer justified**.
 
-### 9.1. Vấn đề về thứ tự thu hồi và cấp mới
+### 9.1. Ordering of Revocation and New Grants
 
-Với quyền nhạy cảm, chính sách có thể ưu tiên thu hồi quyền cũ trước khi cấp quyền mới để tránh tổ hợp SoD nguy hiểm. Với quy trình phục vụ kinh doanh, có thể cần một khoảng chuyển tiếp có phê duyệt. Quyết định phải dựa trên mức rủi ro, không mặc định cho phép mọi role cũ và mới cùng tồn tại.
+For sensitive rights, policy may prioritize revoking old permissions before granting new ones to avoid dangerous SoD combinations. For business-continuity workflows, an approved transition window may be needed. Decisions must be risk-based, never allowing all old and new roles to coexist by default.
 
-### 9.2. Token/phiên khi thay đổi role
+### 9.2. Tokens/Sessions Upon Role Changes
 
-IdP đổi nhóm có thể ảnh hưởng những lần đăng nhập tương lai. Ứng dụng có thể vẫn giữ phiên hoặc token chứa claim cũ, hoặc cache quyền lâu hơn. Nếu chuyển vai trò cần gỡ truy cập tức thời, workflow phải có **task riêng cho session/token** và xác minh bằng khả năng đích hỗ trợ.
+Changing groups in the IdP affects future logins. Applications may still hold sessions or tokens carrying old claims, or cache permissions longer. If role changes require immediate access removal, the workflow must include **dedicated session/token tasks** and verify using target-supported capabilities.
 
-## 10. Leaver: vô hiệu hóa và thu hồi trên nhiều lớp
+## 10. Leaver: Disabling and Revoking Across Multiple Layers
 
-Leaver bắt đầu từ việc quan hệ làm việc chấm dứt hoặc hợp đồng hết hiệu lực, theo thời điểm và chính sách áp dụng. Mục tiêu là **không còn đường truy cập trái phép** của chủ thể đã rời tổ chức.
+Leaver begins when an employment relationship ends or a contract expires, per applicable timing and policy. The goal is **no unauthorized access paths remaining** for the departed subject.
 
-Các lớp cần rà soát:
+Layers to inspect:
 
-| Lớp | Việc cần làm | Điểm thường bị bỏ sót |
+| Layer | Work Required | Commonly Missed Items |
 | --- | --- | --- |
-| IdP | Chặn đăng nhập mới, điều chỉnh nhóm/credential theo policy | Phiên ứng dụng độc lập |
-| SaaS SCIM | Deactivate hoặc thao tác tương đương | Ứng dụng không thu hồi token hoặc role cục bộ |
-| Ứng dụng API riêng | Disable user, thu hồi entitlement, ownership theo quy trình | Tài khoản tạo thủ công |
-| Cloud/VPN | Gỡ role, access policy, khóa/cert có liên quan | Quyền lâu hạn cấp trực tiếp |
-| Session/token | Revoke/terminate theo khả năng nền tảng | Refresh token còn hiệu lực |
-| Quyền chia sẻ/ủy quyền | Thu hồi delegation, group và ACL | Quyền dự án không xuất hiện trong IdP |
-| Service ownership | Bàn giao quyền quản lý workload của người nghỉ | Service principal vẫn do người cũ sở hữu |
+| IdP | Block new sign-ins, adjust groups/credentials per policy | Independent application sessions |
+| SaaS SCIM | Deactivate or equivalent operation | App does not revoke tokens or local roles |
+| Custom-API apps | Disable user, revoke entitlements, transfer ownership per process | Manually created accounts |
+| Cloud/VPN | Remove roles, access policies, relevant keys/certs | Long-lived directly granted access |
+| Sessions/tokens | Revoke/terminate per platform capabilities | Active refresh tokens |
+| Shared/delegated access | Revoke delegations, groups, and ACLs | Project rights absent from IdP |
+| Service ownership | Hand over management of departed person's workloads | Service principals still owned by former staff |
 
-**Khóa tài khoản ở IdP không tự động bảo đảm offboarding ở mọi hệ thống.** SCIM deactivation cũng không mặc nhiên xử lý mọi session, API key, SSH key hoặc role nội bộ. Cần đối soát từng đích và giữ workflow chưa hoàn tất khi còn quyền tồn dư cần xử lý.
+**Locking the IdP account does not automatically guarantee offboarding across all systems.** SCIM deactivation does not implicitly handle all sessions, API keys, SSH keys, or internal roles. Reconcile each target and keep the workflow incomplete while residual access remains to be handled.
 
-Đối với dữ liệu cần bàn giao, phải phân biệt **giữ dữ liệu nghiệp vụ** với **duy trì quyền đăng nhập của người đã rời đi**.
+For data needing handover, distinguish **retaining business data** from **maintaining login access of the departed user**.
 
-## 11. Điều phối trong môi trường không có giao dịch chung
+## 11. Orchestrating Without a Shared Distributed Transaction
 
-Nhiều SaaS và nền tảng hạ tầng **không chia sẻ một giao dịch nguyên tử**. Không thể giả định “tất cả cùng commit hoặc rollback” như trong một cơ sở dữ liệu.
+Multiple SaaS apps and infrastructure platforms **do not share an atomic transaction**. We cannot assume "all commit or all roll back together" as in a single database.
 
-Một số task có thể thành công trước khi task khác thất bại. Do đó orchestrator cần:
+Some tasks may succeed before another task fails. Thus the orchestrator needs:
 
-- **Lưu trạng thái riêng từng đích**, kèm request ID và kết quả.
-- **Retry an toàn** khi lỗi tạm thời.
-- **Compensating action** có chủ đích khi thao tác trước đó gây trạng thái không phù hợp.
-- **Reconciliation** để biết có cần tiếp tục hay không.
-- **Escalation** khi đích không thể tự xử lý.
-- **Không tự khôi phục quyền cũ** nếu trạng thái nhân sự/chính sách mới nhất không còn cho phép.
+- **Per-target state persistence**, with request IDs and outcomes.
+- **Safe retries** on transient failures.
+- **Intentional compensating actions** when prior steps leave an invalid state.
+- **Reconciliation** to know whether further work is needed.
+- **Escalation** when a target cannot be handled automatically.
+- **No auto-restoration of old permissions** if latest HR state/policy no longer allows them.
 
-Ví dụ, khi Mover cấp ERP InvoiceRead thành công nhưng gỡ CRM SupportRead thất bại, điều phối phải ưu tiên xử lý **EXTRA_ACCESS**. Rollback bằng cách gỡ InvoiceRead chưa giải quyết quyền CRM còn tồn dư và có thể làm nhân viên không thể làm việc.
+For example, when Mover grants ERP `InvoiceRead` successfully yet fails to remove CRM `SupportRead`, orchestration must prioritize resolving **EXTRA_ACCESS**. Rolling back by removing `InvoiceRead` neither resolves the residual CRM access nor lets the employee do their job.
 
-### 11.1. Chiến lược xử lý lỗi theo nhóm
+### 11.1. Error-Handling Strategies by Category
 
-| Lỗi | Ví dụ | Phản ứng điển hình |
+| Error | Example | Typical Response |
 | --- | --- | --- |
-| Lỗi tạm thời | Timeout, 429 rate limit, 5xx | Backoff, retry có giới hạn, quan sát lại |
-| Lỗi dữ liệu | Thiếu manager, mapping department sai | Dừng task liên quan, gửi owner dữ liệu xử lý |
-| Lỗi phê duyệt | Role nhạy cảm chưa có approval | Không cấp role, giữ trạng thái chờ |
-| Lỗi quyền connector | Service principal thiếu quyền API | Cảnh báo đội quản trị, sửa scope với kiểm soát |
-| Xung đột tài khoản | Username đã tồn tại nhưng không rõ chủ thể | Không tự nối account, kiểm tra identity |
-| Hệ thống chưa hỗ trợ | Không thể revoke session qua API | Kiểm soát bù trừ/biện pháp thủ công có owner |
-| Quyền bị sửa ngoài luồng | Admin ứng dụng cấp role trực tiếp | Phát hiện drift và xử lý theo policy |
+| Transient error | Timeout, 429 rate limit, 5xx | Backoff, bounded retry, re-observe |
+| Data error | Missing manager, wrong department mapping | Halt affected task, route to data owner |
+| Approval error | Sensitive role lacks approval | Do not grant role, keep pending state |
+| Connector permission error | Service principal lacks API scope | Alert admin team, fix scope under control |
+| Account conflict | Username exists with unclear subject | Do not auto-link account, verify identity |
+| Unsupported system capability | Cannot revoke sessions via API | Compensating controls / owned manual action |
+| Out-of-band permission change | App admin assigned role directly | Detect drift and resolve per policy |
 
-Không retry vô hạn một lỗi 4xx có tính nghiệp vụ như “permission denied” hoặc “invalid mapping”. Phải phân loại để tránh gây tải, giấu lỗi thật hoặc tạo dữ liệu trùng.
+Do not infinitely retry a business 4xx error like "permission denied" or "invalid mapping". Classify errors to avoid load spikes, masking real bugs, or creating duplicate data.
 
-## 12. Idempotency, sự kiện trễ và tính nhất quán
+## 12. Idempotency, Late Events, and Consistency
 
 ### 12.1. Idempotency
 
-**Idempotency** là tính chất việc thực hiện lại cùng ý định không khiến trạng thái cuối bị sai. Khi cùng một sự kiện Joiner được gửi ba lần do mạng lỗi, không được tạo ba account hoặc nhân ba quyền.
+**Idempotency** is the property where executing the same intent repeatedly does not corrupt final state. When the same Joiner event arrives three times due to network errors, three accounts or triple permissions must not be created.
 
-Một task nên có **khóa nghiệp vụ ổn định**, chẳng hạn tổ hợp identityId + targetSystem + operation + entitlement + desiredVersion. Tùy API, có thể dùng idempotency key do đích hỗ trợ hoặc thực hiện **đọc trước/đọc sau, upsert có kiểm soát**.
+A task should carry a **stable business key**, such as `identityId + targetSystem + operation + entitlement + desiredVersion`. Depending on the API, use target-supported idempotency keys or perform **pre-read/post-read and controlled upserts**.
 
-### 12.2. Thứ tự sự kiện
+### 12.2. Event Ordering
 
-Giả sử luồng nhận lần lượt:
+Suppose the stream receives sequentially:
 
 ~~~text
 Event 21: Joiner -> ACTIVE
 Event 22: Mover  -> Finance
 Event 23: Leaver -> TERMINATED
 
-Thứ tự giao đến thực tế:
-  22, 23, 21 (Event 21 đến muộn)
+Actual delivery order:
+  22, 23, 21 (Event 21 arrives late)
 
-Yêu cầu:
-  - Event 21 không được tạo lại account sau Leaver.
-  - Quyết định provisioning phải dựa trên trạng thái nguồn hiện hành.
-  - Lưu event cũ để truy vết, đánh dấu IGNORED_STALE.
+Requirements:
+  - Event 21 must not re-create the account after Leaver.
+  - Provisioning decisions must rely on current source state.
+  - Retain old event for traceability, marked IGNORED_STALE.
 ~~~
 
-Cần lưu eventId, sourceVersion, effectiveAt và phiên bản desired state. **Không coi sự kiện đến sau là trạng thái nghiệp vụ mới nhất**.
+Persist `eventId`, `sourceVersion`, `effectiveAt`, and desired state version. **Never treat a later-arriving event as the latest business state**.
 
-### 12.3. Eventual consistency
+### 12.3. Eventual Consistency
 
-Một số đích mất thời gian từ khi API chấp nhận lệnh tới khi quyền thực tế thay đổi. Đối soát ngay lập tức có thể thấy trạng thái cũ mà không hẳn là lỗi vĩnh viễn.
+Some targets take time between accepting an API command and reflecting the actual permission change. Immediate reconciliation may observe stale state without it necessarily being a permanent error.
 
-Thiết kế nên có **cửa sổ chờ hợp lý, kiểm tra lặp với giới hạn, deadline theo mức rủi ro** và ngoại lệ nếu quá hạn. Với thu hồi quyền đặc quyền, thời gian chờ và biện pháp chặn bổ sung phải chặt hơn truy cập thông thường.
+Design for **reasonable wait windows, bounded re-checks, risk-based deadlines**, and exceptions if overdue. For revoking privileged access, wait windows and supplemental blocking measures must be stricter than normal access.
 
-### 12.4. Mã giả điều phối
+### 12.4. Orchestration Pseudocode
 
 ~~~text
 onLifecycleEvent(event):
@@ -478,13 +478,13 @@ onLifecycleEvent(event):
     return COMPLETED
 ~~~
 
-Đây là **mã giả giải thích ý tưởng**, không phải API SCIM chuẩn hoặc đoạn mã triển khai sẵn. Trong thực tế cần xử lý cạnh tranh workflow, dữ liệu thay đổi khi đang chạy, quản lý credentials của connector và cơ chế hủy/đổi kế hoạch.
+This is **conceptual pseudocode**, not a standard SCIM API or production-ready code. Real systems must handle concurrent workflows, data changing mid-run, connector credential management, and plan cancellation/updates.
 
-## 13. Thiết kế task, dữ liệu và audit
+## 13. Task Design, Data Models, and Auditing
 
-Một tác vụ cần cho phép đội vận hành biết **đích nào, thao tác gì, vì sao, trạng thái thế nào, ai chịu trách nhiệm**.
+A task must let operations teams know **which target, what action, why, what status, and who is accountable**.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ~~~json
 {
@@ -509,56 +509,56 @@ Ví dụ JSON minh họa:
 }
 ~~~
 
-**Lưu ý:** đây là mô hình dữ liệu ví dụ, không phải schema chuẩn hóa. Một task có thể không có targetAccountId cho tới khi account được tạo. Giá trị status tại thời điểm quan sát phải biểu thị chính xác điều đã biết.
+**Note:** this is an example data model, not a standardized schema. A task may lack `targetAccountId` until the account is created. The `status` value at observation time must accurately represent what is known.
 
-### 13.1. Phân biệt các mốc thời gian
+### 13.1. Distinguishing Timestamps
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| eventOccurredAt / publishedAt | Sự kiện gốc được tạo hoặc phát |
-| effectiveAt | Trạng thái nghiệp vụ cần có hiệu lực |
-| receivedAt | Orchestrator nhận dữ liệu |
-| requestedAt | Lệnh được gửi đến đích |
-| acceptedAt | Đích xác nhận nhận yêu cầu, nếu có |
-| appliedAt | Đích xác nhận đã áp dụng, nếu có |
-| verifiedAt | Đọc lại cho thấy quyền/tài khoản đúng mục tiêu |
+| eventOccurredAt / publishedAt | Origin event created or emitted |
+| effectiveAt | Business state required to take effect |
+| receivedAt | Orchestrator received data |
+| requestedAt | Command dispatched to target |
+| acceptedAt | Target acknowledged request, if available |
+| appliedAt | Target confirmed application, if available |
+| verifiedAt | Readback showed permissions/account match goal |
 
-Không tự đặt appliedAt = requestedAt chỉ vì API trả 202 Accepted. Nếu hệ thống không cung cấp thời điểm thực thi chính xác, cần ghi rõ đó là **thời điểm quan sát/xác minh**, tránh diễn giải quá mức.
+Do not set `appliedAt = requestedAt` solely because the API returned `202 Accepted`. If the system lacks exact execution timestamps, explicitly record it as **observation/verification time** to avoid over-interpretation.
 
-### 13.2. Audit trail
+### 13.2. Audit Trail
 
-Một luồng nhiều hệ thống nên liên kết:
+A multi-system flow should link:
 
-- Nguồn nhân sự/hợp đồng, mã sự kiện, phiên bản và ngày hiệu lực.
-- Kết quả nhận diện danh tính/proofing và các account liên kết.
-- Policy, thuộc tính dùng quyết định RBAC/ABAC, approval và SoD.
-- Plan cấp/gỡ quyền, thứ tự task và điều kiện dependency.
-- Từng lần gọi connector, mã lỗi, retry và người thực thi/khắc phục.
-- Trạng thái quan sát tại đích, ngoại lệ, kết quả cuối và thời gian hoàn tất.
+- HR/contract source, event ID, version, and effective date.
+- Identity resolution/proofing results and linked accounts.
+- Policy, attributes used in RBAC/ABAC decisions, approvals, and SoD.
+- Grant/revoke plan, task ordering, and dependency conditions.
+- Each connector invocation, error code, retry, and executor/remediator.
+- Target observed state, exceptions, final outcome, and completion time.
 
-Bảo vệ log khỏi sửa trái phép, áp dụng phân quyền, retention phù hợp. **Không ghi access token, password, private key, recovery code hoặc dữ liệu HR không cần thiết vào audit log.**
+Protect logs from tampering and apply appropriate access controls and retention. **Do not log access tokens, passwords, private keys, recovery codes, or unnecessary HR data in audit logs.**
 
-## 14. Reconciliation: phát hiện và sửa lệch trên toàn hệ thống
+## 14. Reconciliation: Detecting and Fixing Drift Across All Systems
 
-**Reconciliation** là quá trình so sánh **desired state** do IAM phê duyệt với **observed state** tại các hệ thống đích, rồi xác định thiếu quyền, thừa quyền hoặc sai liên kết tài khoản.
+**Reconciliation** is the process of comparing IAM-approved **desired state** against **observed state** at target systems to detect missing access, excess access, or wrong account links.
 
-### 14.1. Hai loại chênh lệch cơ bản
+### 14.1. Two Basic Discrepancy Types
 
-- **MISSING_ACCESS:** quyền hợp lệ chưa được cấp. Ảnh hưởng năng suất và quy trình kinh doanh.
-- **EXTRA_ACCESS:** quyền không còn hợp lệ vẫn tồn tại. Đây thường là rủi ro bảo mật cần ưu tiên, đặc biệt sau Mover/Leaver.
+- **MISSING_ACCESS:** valid access not yet granted. Impacts productivity and business workflows.
+- **EXTRA_ACCESS:** no-longer-valid access still exists. This is usually a priority security risk, especially after Mover/Leaver.
 
-Ngoài ra có thể có **UNLINKED_ACCOUNT** (account không ánh xạ được owner), **ATTRIBUTE_DRIFT** (thuộc tính khác HRIS), **STALE_SESSION** (phiên mang quyền cũ) và **UNKNOWN_ENTITLEMENT** (quyền ứng dụng chưa nằm trong mô hình governance).
+Additionally, there may be **UNLINKED_ACCOUNT** (account unmapped to an owner), **ATTRIBUTE_DRIFT** (attributes differing from HRIS), **STALE_SESSION** (session carrying old rights), and **UNKNOWN_ENTITLEMENT** (app rights outside the governance model).
 
-### 14.2. Chu kỳ đối soát
+### 14.2. Reconciliation Cadences
 
-- **Ngay sau task:** kiểm tra kết quả nhằm đóng workflow.
-- **Theo sự kiện:** khi HRIS thay đổi, đích báo sự cố, role bị thay thủ công.
-- **Định kỳ:** phát hiện drift tích tụ ở hệ thống có nhiều thao tác ngoài luồng.
-- **Khi yêu cầu kiểm toán hoặc sự cố:** kiểm tra toàn bộ quyền của chủ thể/tài nguyên liên quan.
+- **Immediately post-task:** verify results to close the workflow.
+- **Event-driven:** when HRIS changes, a target reports an incident, or a role changes manually.
+- **Periodic:** detect accumulated drift in systems with frequent out-of-band actions.
+- **Upon audit or incident:** inspect all permissions of relevant subjects/resources.
 
-Không thể thay thế offboarding theo thời điểm bằng một cuộc rà soát hằng quý. Review định kỳ bổ sung kiểm soát nhưng **không xử lý kịp quyền của Leaver nếu chỉ chờ kỳ kiểm tra**.
+Point-in-time offboarding cannot be replaced by quarterly reviews. Periodic reviews supplement controls but **fail to handle Leaver access promptly if left until the review cycle**.
 
-### 14.3. Truy vấn minh họa tìm quyền thừa
+### 14.3. Illustrative Query to Find Excess Permissions
 
 ~~~sql
 SELECT
@@ -574,49 +574,49 @@ WHERE o.active = TRUE
   AND d.entitlement_id IS NULL;
 ~~~
 
-Đây là SQL trên **cấu trúc bảng giả định**, chỉ minh họa nguyên lý tìm quyền có trong observed nhưng không có trong desired. Trong hệ thống thật phải xét **ngữ cảnh tenant, relationship, quyền kế thừa, role có thời hạn, thời điểm hiệu lực, dữ liệu stale, ngoại lệ được phê duyệt và các kiểu quyền ngoài bảng entitlement** để tránh báo sai.
+This SQL runs on a **hypothetical table structure**, purely illustrating the principle of finding permissions in `observed` absent from `desired`. Real systems must account for **tenant context, relationships, inherited rights, time-bound roles, effective timestamps, stale data, approved exceptions, and non-entitlement-table rights** to avoid false positives.
 
-## 15. Bảo mật connector và danh tính phi con người
+## 15. Connector Security and Non-Human Identities
 
-Connector provisioning thường cần quyền quản trị user/group tại đích nên có thể trở thành mục tiêu tấn công.
+Provisioning connectors typically require user/group admin privileges at targets and can become attack targets.
 
-Kiểm soát cần thiết:
+Necessary controls:
 
-1. **Danh tính dịch vụ riêng** cho connector/workload, có owner và mục đích rõ ràng.
-2. **Least privilege** cho API scope; tránh quyền wildcard/tenant-wide nếu không cần.
-3. **Quản lý secret** bằng cơ chế an toàn, ưu tiên credential ngắn hạn hoặc workload federation khi khả thi.
-4. **Rotation và revoke** khi khóa lộ, hệ thống thay đổi hoặc owner nghỉ việc.
-5. **Giới hạn egress/nguồn gọi**, kiểm soát cấu hình và theo dõi các thao tác quản trị nhạy cảm khi phù hợp.
-6. **Audit theo connector và workflow**, để phân biệt thao tác tự động đúng chính sách với hành vi bất thường.
-7. **Quy trình break-glass** có thẩm quyền, bảo vệ credential, lưu lý do và kiểm tra lại sau sự cố.
+1. **Dedicated service identity** for the connector/workload, with clear owner and purpose.
+2. **Least privilege** on API scopes; avoid wildcard/tenant-wide rights unless necessary.
+3. **Secret management** via secure mechanisms, preferring short-lived credentials or workload federation where feasible.
+4. **Rotation and revocation** on key compromise, system changes, or owner departure.
+5. **Egress/caller restrictions**, configuration control, and monitoring of sensitive admin actions where appropriate.
+6. **Per-connector and per-workflow auditing**, distinguishing policy-compliant automation from anomalous behavior.
+7. **Authorized break-glass process**, credential protection, recorded justification, and post-incident review.
 
-**Service account không có employment status như nhân viên**. Khi người phụ trách connector chuyển việc hoặc nghỉ việc, cần chuyển owner và rà soát quyền, secret, nhưng không xóa tùy tiện một workload vẫn cần cho sản xuất.
+**Service accounts lack human employment status.** When a connector owner transfers or leaves, transfer ownership and review permissions and secrets, rather than arbitrarily deleting a workload still needed for production.
 
-### 15.1. Ngăn thay đổi ngoài luồng
+### 15.1. Preventing Out-of-Band Changes
 
-Admin tại một SaaS có thể cấp role trực tiếp mà IAM không biết. Hệ thống nên phát hiện thay đổi bằng log của đích, readback và reconciliation; xác định khi nào hành động thủ công hợp lệ, khi nào phải tự động thu hồi hoặc xin phê duyệt bổ sung.
+A SaaS admin might assign roles directly without IAM knowing. Systems should detect changes via target logs, readbacks, and reconciliation; determine when manual action is legitimate versus when to auto-revoke or require supplemental approval.
 
-## 16. Trường hợp thực tế: Joiner một phần thành công, Mover và Leaver
+## 16. Real-World Case: Partially Successful Joiner, Mover, and Leaver
 
-Giả sử nhân viên **Lan** gia nhập Finance với ngày bắt đầu **23/11/2026 lúc 08:00**, cần IdP, email, ERP và hệ thống báo cáo. Quyền mục tiêu: **FinanceReader**, không có quyền quản trị.
+Suppose employee **Lan** joins Finance starting **23/11/2026 at 08:00**, needing IdP, email, ERP, and reporting. Target role: **FinanceReader**, with no administrative rights.
 
 ### 16.1. Joiner
 
-| Thời điểm | Hệ thống | Thao tác | Kết quả |
+| Time | System | Action | Result |
 | --- | --- | --- | --- |
-| 08:00 | IAM | Xác minh HRIS ACTIVE, identity, approval | PASS |
-| 08:01 | IdP | Kích hoạt account và chính sách MFA | VERIFIED |
-| 08:02 | Email | Tạo mailbox | VERIFIED |
-| 08:03 | ERP | Tạo user và cấp InvoiceRead | VERIFIED |
-| 08:03 | Analytics | Tạo user qua SCIM | ACCEPTED, chưa thấy user |
-| 08:05 | Analytics | Đọc lại user/role | MISSING_ACCESS |
-| 08:09 | Analytics | Retry và xác minh | VERIFIED |
+| 08:00 | IAM | Verify HRIS ACTIVE, identity, approval | PASS |
+| 08:01 | IdP | Activate account and MFA policy | VERIFIED |
+| 08:02 | Email | Create mailbox | VERIFIED |
+| 08:03 | ERP | Create user and grant InvoiceRead | VERIFIED |
+| 08:03 | Analytics | Create user via SCIM | ACCEPTED, user not yet visible |
+| 08:05 | Analytics | Read back user/roles | MISSING_ACCESS |
+| 08:09 | Analytics | Retry and verify | VERIFIED |
 
-Tại 08:05, workflow là **PARTIAL**. Tại 08:09 mới có thể hoàn tất nếu các điều kiện khác trong scope đều đáp ứng. Audit phải giữ nguyên lịch sử lỗi và thời điểm thực tế.
+At 08:05, the workflow is **PARTIAL**. Only at 08:09 can it complete if all other scoped conditions are met. Audits must retain the error history and actual timestamps.
 
 ### 16.2. Mover
 
-Ba tháng sau, Lan chuyển sang Operations. HRIS cập nhật department nhưng vẫn ACTIVE. IAM tính desired mới:
+Three months later, Lan transfers to Operations. HRIS updates department while keeping `ACTIVE`. IAM computes new desired state:
 
 ~~~text
 Before:
@@ -634,82 +634,82 @@ Required actions:
   verify active sessions / tokens as required
 ~~~
 
-Nếu Analytics cấp quyền mới thành công nhưng ERP không gỡ được quyền cũ, hệ thống cần ghi **EXTRA_ACCESS** và tiếp tục remediation, không kết luận Mover hoàn tất.
+If Analytics grants the new permission yet ERP fails to remove the old one, the system must record **EXTRA_ACCESS** and continue remediation, not conclude Mover is complete.
 
 ### 16.3. Leaver
 
-Khi Lan nghỉ việc, IdP bị vô hiệu hóa đúng hạn. Tuy nhiên Analytics còn một phiên đã đăng nhập. Quá trình Leaver phải kiểm tra khả năng thu hồi phiên/token của Analytics, account/role cục bộ và quyền VPN/cloud nếu có. Nếu chưa xác minh được, phải giữ ngoại lệ còn mở.
+When Lan leaves, the IdP is disabled on time. However, Analytics still holds a signed-in session. The Leaver process must inspect Analytics' session/token revocation capabilities, local accounts/roles, and VPN/cloud rights if any. If unverified, keep an open exception.
 
-**Bài học:** một danh tính có thể đi qua nhiều trạng thái và nhiều hệ thống trong cả vòng đời. Điều phối theo **desired/observed state** và kiểm tra từng đích mới giúp biết quyền có thực sự đúng sau mỗi thay đổi.
+**Lesson:** one identity can traverse many states and systems across its lifecycle. Orchestrating by **desired/observed state** and verifying each target reveals whether permissions are truly accurate after each change.
 
-## 17. Các chỉ số vận hành
+## 17. Operational Metrics
 
-| Chỉ số | Cách hiểu | Mục đích |
+| Metric | Interpretation | Purpose |
 | --- | --- | --- |
-| **Provisioning completion rate** | Workflow đủ các đích bắt buộc được xác minh / tổng workflow thuộc phạm vi | Đo khả năng hoàn tất |
-| **Time to access** | Từ thời điểm đủ điều kiện đến verifiedAt của quyền cần cấp | Đánh giá trải nghiệm Joiner |
-| **Deprovision latency** | Từ effectiveAt của Mover/Leaver đến verifiedAt quyền bị thu hồi | Đo rủi ro quyền tồn dư |
-| **Partial workflow rate** | Tỷ lệ workflow còn task thất bại/chưa xác minh | Phát hiện vấn đề tích hợp |
-| **Extra access count** | Quyền ở đích không thuộc desired access hợp lệ | Đo privilege creep và drift |
-| **Unlinked/orphan account count** | Account không đối chiếu được với identity/owner hợp lệ | Phát hiện tài khoản ngoài quản lý |
-| **Connector error and retry rate** | Lỗi theo đích, loại lỗi, số lần thử | Cải thiện độ tin cậy connector |
-| **Unknown permission count** | Quyền thực tế chưa có mapping quản trị | Mở rộng phạm vi governance |
-| **Stale event rejection rate** | Event cũ/lặp được phát hiện và ngăn tác động | Kiểm tra event ordering |
-| **Service identity ownership coverage** | Tỷ lệ connector/workload có owner hợp lệ | Giảm rủi ro danh tính phi con người |
+| **Provisioning completion rate** | Workflows with all mandatory targets verified / total in-scope workflows | Measures completion capability |
+| **Time to access** | From eligibility milestone to `verifiedAt` of required permissions | Evaluates Joiner experience |
+| **Deprovision latency** | From Mover/Leaver `effectiveAt` to `verifiedAt` of revoked access | Measures residual access risk |
+| **Partial workflow rate** | Share of workflows with failed/unverified tasks | Surfaces integration issues |
+| **Extra access count** | Target permissions outside valid desired access | Measures privilege creep and drift |
+| **Unlinked/orphan account count** | Accounts unmapped to a valid identity/owner | Detects unmanaged accounts |
+| **Connector error and retry rate** | Errors by target, error type, attempt count | Improves connector reliability |
+| **Unknown permission count** | Actual rights lacking governed mappings | Expands governance coverage |
+| **Stale event rejection rate** | Stale/duplicate events detected and prevented from acting | Verifies event ordering |
+| **Service identity ownership coverage** | Share of connectors/workloads with valid owners | Reduces non-human identity risk |
 
-Khi báo cáo, cần xác định rõ **phạm vi các hệ thống đích**, mức rủi ro, loại chủ thể và cách tính timestamp. Không đánh đồng yêu cầu đã được gửi với quyền đã được thực thi.
+When reporting, clearly define **scope of target systems**, risk levels, subject types, and timestamp calculations. Do not equate dispatched requests with enforced access.
 
-## 18. Bảng kiểm tra triển khai provisioning nhiều hệ thống
+## 18. Multi-System Provisioning Deployment Checklist
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| Verification Question | Expected Evidence |
 | --- | --- |
-| Có nguồn nhân sự/hợp đồng hợp lệ cho từng chủ thể không? | Mã nguồn, trạng thái, effectiveAt và owner |
-| Account ở từng hệ thống đã liên kết đúng identity chưa? | Bảng account linking, quy tắc chống trùng |
-| Có tách account với entitlement không? | Task tạo user, gán/gỡ role tách biệt |
-| Có mô hình desired access theo từng đích không? | Policy RBAC/ABAC, approval, SoD |
-| Có phân biệt SSO với provisioning không? | Tài liệu kiến trúc và trách nhiệm từng connector |
-| Mỗi hệ thống có mô tả capability thật không? | Hỗ trợ SCIM/API/JIT/manual, session revoke, limitation |
-| Tác vụ có idempotency và version guard không? | Event ID, desired version, retry logic |
-| Có xử lý ngày hiệu lực/hủy Joiner không? | Lịch kích hoạt, kiểm tra nguồn hiện hành, cleanup |
-| Mover có gỡ quyền cũ tại mọi đích liên quan không? | Revoke tasks, trạng thái observed và SoD |
-| Leaver có thu hồi phiên/token khi cần không? | Task độc lập và evidence của hệ thống |
-| Workflow có trạng thái partial/failed không? | Kết quả theo từng task, owner và deadline |
-| Có đối soát quyền được cấp thủ công không? | Phát hiện drift, xử lý ngoại lệ |
-| Credential connector có được bảo vệ không? | Least privilege, secret manager, rotation |
-| Có đo được thời gian và chất lượng thu hồi không? | effectiveAt, verifiedAt và báo cáo KPI |
-| Có log đủ phục vụ kiểm toán mà không lộ bí mật không? | Correlation ID, chính sách, approval, execution và verification |
-| Có kế hoạch khi SaaS không hỗ trợ API thu hồi không? | Tác vụ thủ công, kiểm soát bù trừ, SLA |
+| Is there a valid HR/contract source per subject? | Source ID, status, `effectiveAt`, and owner |
+| Are accounts at each system linked to the right identity? | Account linking table, anti-duplication rules |
+| Are accounts separated from entitlements? | Separate tasks for creating users vs. assigning/removing roles |
+| Is there a per-target desired-access model? | RBAC/ABAC policies, approvals, SoD |
+| Are SSO and provisioning distinguished? | Architecture docs and per-connector responsibilities |
+| Does each system document true capabilities? | SCIM/API/JIT/manual support, session revocation, limitations |
+| Do tasks have idempotency and version guards? | Event IDs, desired versions, retry logic |
+| Are effective dates and Joiner cancellations handled? | Activation schedules, current-source checks, cleanup |
+| Does Mover remove old rights at all relevant targets? | Revoke tasks, observed state, and SoD |
+| Does Leaver revoke sessions/tokens when needed? | Independent tasks and system evidence |
+| Do workflows have partial/failed states? | Per-task outcomes, owners, and deadlines |
+| Are manually granted permissions reconciled? | Drift detection, exception handling |
+| Are connector credentials protected? | Least privilege, secret manager, rotation |
+| Are revocation timing and quality measurable? | `effectiveAt`, `verifiedAt`, and KPI reports |
+| Are logs sufficient for audit without leaking secrets? | Correlation IDs, policies, approvals, execution, verification |
+| Is there a plan when SaaS lacks revocation APIs? | Manual tasks, compensating controls, SLAs |
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-1. **“Tạo user ở IdP là đã tạo user ở mọi ứng dụng.”** Nhiều ứng dụng có account, role và điều kiện riêng.
-2. **“SSO đăng nhập được thì quyền đã đúng.”** SSO xác thực; authorization và entitlement vẫn cần kiểm tra ở đích.
-3. **“SCIM thành công là mọi phiên/token đã thu hồi.”** Phạm vi SCIM tùy ứng dụng; session/credential thường cần cơ chế riêng.
-4. **“Chỉ cần cấp quyền mới khi nhân viên chuyển bộ phận.”** Mover phải gỡ quyền cũ không còn phù hợp.
-5. **“Chỉ cần một trạng thái success cho cả workflow.”** Nhiều hệ thống có thể thành công một phần; phải lưu kết quả theo đích.
-6. **“Retry bao nhiêu lần cũng không sao.”** Không có idempotency có thể tạo account hoặc quyền trùng.
-7. **“Nhận event sau thì đó là trạng thái mới nhất.”** Event có thể đến trễ; phải kiểm tra source version và trạng thái có thẩm quyền.
-8. **“Chỉ cần review quyền định kỳ là đủ để xử lý Leaver.”** Thu hồi theo sự kiện có hiệu lực vẫn là yêu cầu thiết yếu.
-9. **“Chuyển đổi role trong IdP luôn thay đổi role ở ứng dụng tức thì.”** Mapping, caching, token và đồng bộ có thể gây độ trễ.
-10. **“Service account có thể quản lý hoàn toàn bằng HRIS.”** Workload cần owner và vòng đời kỹ thuật riêng.
+1. **"Creating a user in the IdP creates the user in every application."** Many apps have separate accounts, roles, and conditions.
+2. **"If SSO sign-in works, permissions are right."** SSO authenticates; authorization and entitlements still require target-side verification.
+3. **"SCIM success means all sessions/tokens are revoked."** SCIM scope varies by app; sessions/credentials often require separate mechanisms.
+4. **"Only new permissions need to be granted when transferring departments."** Mover must remove old permissions that are no longer appropriate.
+5. **"One `success` status for the whole workflow is enough."** Multiple systems can partially succeed; persist per-target results.
+6. **"Retrying as many times as needed is harmless."** Without idempotency, retries can create duplicate accounts or permissions.
+7. **"The event received last represents the latest state."** Events can arrive late; check source version and authoritative state.
+8. **"Periodic access reviews alone handle Leavers."** Timely event-driven revocation remains essential.
+9. **"Changing roles in the IdP always updates app roles instantaneously."** Mappings, caching, tokens, and sync introduce delays.
+10. **"Service accounts can be governed completely via HRIS."** Workloads require dedicated owners and technical lifecycles.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Một nhân viên có account IdP và đăng nhập SSO thành công nhưng chưa có account ERP. Vấn đề nằm ở lớp nào?
-2. Vì sao cần bảng liên kết identityId với accountId riêng của từng ứng dụng?
-3. Một ứng dụng hỗ trợ SCIM Users nhưng không hỗ trợ role provisioning. Điều phối nên xử lý thế nào?
-4. Workflow gồm năm ứng dụng, bốn thành công còn một ứng dụng giữ quyền cũ. Có được đánh dấu hoàn tất không?
-5. Khác nhau giữa desired entitlement và observed entitlement là gì? Chênh lệch nào nguy hiểm hơn sau Leaver?
-6. Vì sao sự kiện Joiner đến trễ sau Leaver có thể tạo lỗ hổng? Cần những cơ chế nào để chặn?
-7. Khi HTTP 202 Accepted được trả về, những bước nào cần thực hiện trước khi kết luận provisioning đã hoàn tất?
-8. Nếu cấp role trong cloud thành công nhưng gỡ role cũ ở CRM thất bại trong Mover, vì sao rollback role cloud chưa giải quyết gốc vấn đề?
-9. Kết quả SCIM active = false có đủ chứng minh session SaaS đã hết hiệu lực không?
-10. Một service account dùng để gọi API provisioning mất owner do người phụ trách nghỉ việc. Cần xử lý những thành phần nào mà không làm gián đoạn dịch vụ?
-11. Khi nào nên dùng provisioning trước ngày nhận việc và cách ngăn quyền bị mở sớm?
-12. Nêu những trường và bằng chứng tối thiểu giúp kiểm toán kết luận Leaver đã thu hồi quyền tại từng đích.
+1. An employee has an IdP account and signs in via SSO successfully yet has no ERP account. Which layer has the issue?
+2. Why is a table linking `identityId` to each application's own `accountId` needed?
+3. An application supports SCIM Users yet does not support role provisioning. How should orchestration handle it?
+4. A workflow spans five apps: four succeed while one retains old rights. Can it be marked complete?
+5. What is the difference between desired entitlements and observed entitlements? Which discrepancy is riskier after Leaver?
+6. Why can a Joiner event arriving late after a Leaver create a vulnerability? Which mechanisms prevent it?
+7. When `HTTP 202 Accepted` is returned, what steps are needed before concluding provisioning is complete?
+8. If granting a cloud role succeeds yet removing an old CRM role fails during Mover, why does rolling back the cloud role fail to solve the root problem?
+9. Does SCIM `active = false` suffice to prove SaaS sessions have expired?
+10. A service account calling provisioning APIs loses its owner due to departure. Which components must be handled without disrupting service?
+11. When should pre-start-date provisioning be used, and how do you prevent early access activation?
+12. List the minimum fields and evidence enabling auditors to conclude Leaver revoked access at each target.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Provisioning nhiều hệ thống** là bài toán điều phối một danh tính qua nhiều tài khoản, role và cơ chế tích hợp. Quy trình đáng tin phải xác định **nguồn có thẩm quyền, định danh ổn định, quyền mong muốn theo chính sách, thao tác cấp/thu hồi theo từng hệ thống, trạng thái thực tế và bằng chứng hoàn tất**.
+**Multi-system provisioning** is the problem of orchestrating one identity across diverse accounts, roles, and integration mechanisms. A reliable process establishes **authoritative sources, stable identifiers, policy-driven desired access, per-system grant/revoke operations, actual state, and completion evidence**.
 
-Trong vòng đời **Joiner–Mover–Leaver**, IdP và SSO hỗ trợ xác thực, SCIM/API và các connector xử lý cấp phát, còn RBAC/ABAC cùng approval quyết định quyền nào hợp lệ. **Idempotency, version guard, reconciliation, ngoại lệ có owner, kiểm toán và quản trị service identities** giúp xử lý sự cố khi một phần hệ thống thất bại. Chỉ khi đã xác minh quyền đúng người, đúng vai trò, đúng thời điểm ở các đích cần thiết, IAM mới có cơ sở kết luận provisioning hoàn tất và giảm được nguy cơ **quyền truy cập tồn dư**.
+In the **Joiner–Mover–Leaver** lifecycle, IdP and SSO handle authentication, SCIM/APIs and connectors handle provisioning, while RBAC/ABAC and approvals decide valid permissions. **Idempotency, version guards, reconciliation, owned exceptions, auditing, and service identity governance** handle partial system failures. Only once access is verified for the right person, right role, and right time across required targets can IAM conclude provisioning is complete and reduce **residual access**.

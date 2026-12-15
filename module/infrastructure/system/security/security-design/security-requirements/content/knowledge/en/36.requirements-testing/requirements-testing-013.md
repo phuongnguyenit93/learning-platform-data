@@ -1,468 +1,468 @@
-# Privacy test: kiểm chứng yêu cầu bảo vệ quyền riêng tư
+# Privacy testing: verifying privacy protection requirements
 
-## 1. Privacy test cần trả lời điều gì?
+## 1. What must privacy testing answer?
 
-Privacy test là kiểm thử nhằm đánh giá hệ thống có xử lý dữ liệu về cá nhân theo đúng yêu cầu quyền riêng tư đã được xác định hay không.
+Privacy testing is testing aimed at evaluating whether a system processes personal data in accordance with defined privacy requirements.
 
-Một hệ thống có thể xác thực và phân quyền đúng nhưng vẫn thu thập quá nhiều thông tin, gửi nội dung hỗ trợ sang công cụ phân tích không cần thiết hoặc giữ dữ liệu lâu hơn chính sách đã chốt. Vì vậy, kiểm thử quyền riêng tư cần đi xa hơn câu hỏi “người lạ có đọc được dữ liệu không?”.
+A system may authenticate and authorize properly yet still collect excessive information, send support content to unnecessary analytics tools, or retain data longer than finalized policy permits. Therefore, privacy testing must go beyond the question "can strangers read the data?".
 
-Các câu hỏi chính gồm:
+Key questions include:
 
-- Hệ thống thu thập dữ liệu nào, cho mục đích nào?
-- Có dữ liệu không cần thiết bị thu hoặc suy ra không?
-- Danh tính, thành phần hoặc bên nhận nào được phép xử lý từng trường?
-- Lựa chọn của người dùng có được thực thi ở các đường xử lý liên quan không?
-- Dữ liệu được lưu ở đâu, trong bao lâu và bị xóa theo cách nào?
-- Cache, chỉ mục, log, công việc nền, bản xuất và backup có làm dữ liệu xuất hiện lại không?
-- Phản hồi và bằng chứng có hỗ trợ đúng phạm vi kết luận hay đang hứa nhiều hơn điều đã kiểm chứng?
+- Which data does the system collect, and for what purposes?
+- Is unnecessary data being collected or inferred?
+- Which identities, components, or recipients are permitted to process each field?
+- Are user choices enforced across relevant processing paths?
+- Where is data stored, for how long, and how is it deleted?
+- Do caches, indexes, logs, background jobs, exports, and backups make data reappear?
+- Do responses and evidence support the exact scope concluded, or promise more than was verified?
 
-Đầu vào của privacy test là yêu cầu sản phẩm, luồng dữ liệu, phân loại dữ liệu, chính sách áp dụng và tiêu chí kiểm chứng. Các nghĩa vụ áp dụng phải được người có trách nhiệm xác định; bộ thử không tự suy ra nghĩa vụ hoặc thời hạn bắt buộc từ một tên tính năng.
+Inputs for privacy testing are product requirements, data flows, data classification, applicable policies, and verification criteria. Applicable obligations must be determined by responsible owners; the test suite must not infer mandatory obligations or deadlines merely from a feature name.
 
-Bài học sử dụng các mốc và chính sách giả định để minh họa cách kiểm chứng. Chúng không phải các mốc mặc định áp dụng cho mọi tổ chức.
+This lesson uses hypothetical milestones and policies to illustrate how to verify. They are not default thresholds applicable to every organization.
 
-## 2. Phân biệt quyền riêng tư với bảo mật dữ liệu
+## 2. Distinguishing privacy from data security
 
-Bảo mật dữ liệu và quyền riêng tư có nhiều phần giao nhau nhưng không đồng nhất.
+Data security and privacy overlap significantly yet are not identical.
 
-| Góc nhìn | Ví dụ câu hỏi kiểm chứng |
+| Perspective | Example verification question |
 | --- | --- |
-| Bí mật dữ liệu | Người không có quyền có đọc được nội dung phiếu hỗ trợ không? |
-| Toàn vẹn | Dữ liệu và lựa chọn quyền riêng tư có bị sửa trái phép không? |
-| Khả dụng và phục hồi | Dữ liệu cần thiết có khôi phục được theo yêu cầu không? |
-| Mục đích xử lý | Dữ liệu liên hệ có bị sử dụng cho hoạt động ngoài mục đích đã cho phép không? |
-| Tối thiểu hóa | Dashboard thống kê có thực sự cần email và nội dung phiếu không? |
-| Vòng đời | Dữ liệu hết thời hạn có còn trong chỉ mục, bản xuất hoặc luồng nền không? |
-| Tính minh bạch và thực thi lựa chọn | Giao diện nói đã tắt phân tích nhưng hệ thống còn gửi sự kiện không? |
+| Data confidentiality | Can unauthorized people read support ticket contents? |
+| Integrity | Can privacy data and choices be modified without authorization? |
+| Availability and recovery | Can required data be restored per requirements? |
+| Processing purpose | Is contact data used for activities outside permitted purposes? |
+| Minimization | Does the statistics dashboard actually need emails and ticket contents? |
+| Lifecycle | Does expired data still exist in indexes, exports, or background flows? |
+| Transparency and choice enforcement | UI says analytics is disabled, yet does the system still emit events? |
 
-Một tài khoản phân tích được cấp quyền kỹ thuật vẫn có thể nhận những trường không cần thiết cho mục đích của nó. Đây là khoảng trống quyền riêng tư dù cơ chế đăng nhập hoạt động đúng.
+An analytics account granted technical permissions can still receive fields unnecessary for its purpose. That is a privacy gap even when login mechanisms work properly.
 
-Ngược lại, tài liệu mô tả mục đích đúng chưa chứng minh API, SDK và công việc nền thực sự tuân theo mô tả đó.
+Conversely, documentation describing proper purposes does not prove APIs, SDKs, and background jobs actually obey that description.
 
-### 2.1. Nhận diện dữ liệu liên quan đến cá nhân
+### 2.1. Identifying personal-related data
 
-Cần xem xét cả dữ liệu trực tiếp lẫn dữ liệu có thể liên kết:
+Consider both direct data and linkable data:
 
-- Tên, email, số điện thoại và địa chỉ.
-- Định danh tài khoản, thiết bị hoặc phiên.
-- Nội dung tự do trong phiếu hỗ trợ.
-- Metadata như thời điểm, lịch sử thao tác và thông tin liên kết.
-- Kết quả suy luận hoặc phân nhóm gắn được với một người.
-- Mã thay thế vẫn có thể nối lại với danh tính.
+- Names, emails, phone numbers, and addresses.
+- Account, device, or session identifiers.
+- Free-form content in support tickets.
+- Metadata such as timestamps, action histories, and correlation info.
+- Inferences or segmentations attachable to a person.
+- Surrogate IDs still joinable back to identities.
 
-Băm, mã hóa, che bớt ký tự hoặc thay tên bằng mã không tự làm dữ liệu trở thành vô danh. Nếu vẫn có khả năng liên kết hoặc nhận diện lại trong bối cảnh sử dụng, cần đánh giá và bảo vệ tương ứng.
+Hashing, encrypting, masking characters, or replacing names with codes does not automatically make data anonymous. If linkability or re-identification remains possible within usage context, evaluate and protect accordingly.
 
-Không được đánh dấu một trường “không nhạy cảm” chỉ vì không nhìn thấy tên thật ngay trong giá trị.
+Do not mark a field "non-sensitive" merely because a real name is not immediately visible in the value.
 
-## 3. Bắt đầu bằng bản đồ dữ liệu và yêu cầu đo được
+## 3. Starting with a data map and measurable requirements
 
-### 3.1. Theo dữ liệu qua toàn bộ luồng
+### 3.1. Following data across the full flow
 
-Một sơ đồ tối thiểu nên mô tả:
+A minimal diagram should describe:
 
-**Nguồn thu thập → API → kho nghiệp vụ → cache/chỉ mục → xử lý nền → bên nhận → bản xuất → log/backup → xóa hoặc hết hạn.**
+**Collection source → API → business store → cache/index → background processing → recipients → exports → logs/backups → deletion or expiration.**
 
-Một trường không được lưu ở cơ sở dữ liệu chính vẫn có thể đi vào log request, hàng đợi lỗi hoặc công cụ theo dõi phía trình duyệt.
+A field not stored in the primary database can still enter request logs, dead-letter queues, or browser-side trackers.
 
-Với mỗi luồng quan trọng, ghi:
+For each critical flow, record:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 | --- | --- |
-| Loại dữ liệu | Những trường, định danh hoặc nội dung nào được xử lý? |
-| Chủ thể và phạm vi | Dữ liệu liên quan đến ai, tài khoản hoặc tenant nào? |
-| Mục đích | Chức năng nào cần dữ liệu này? |
-| Nguồn và bên nhận | Ai tạo, thành phần nào nhận, có bên ngoài nào không? |
-| Quyền và lựa chọn | Ai được dùng; lựa chọn người dùng nào chi phối việc xử lý? |
-| Nơi lưu và bản sao | Có cache, chỉ mục, queue, tệp, log hoặc backup nào? |
-| Vòng đời | Khi nào bắt đầu lưu, khi nào hết hạn, có ngoại lệ nào? |
-| Xóa và phục hồi | Xóa qua cơ chế nào, khi khôi phục dữ liệu cũ phải làm gì? |
-| Kiểm chứng | Quan sát ở đâu, bằng cách nào và với giới hạn gì? |
+| Data category | Which fields, identifiers, or contents are processed? |
+| Subject and scope | Who, which account, or which tenant does the data relate to? |
+| Purpose | Which feature needs this data? |
+| Source and recipients | Who generates it, which components receive it, any external parties? |
+| Permissions and choices | Who may use it; which user choices govern processing? |
+| Storage and copies | Which caches, indexes, queues, files, logs, or backups exist? |
+| Lifecycle | When storage begins, when it expires, any exceptions? |
+| Deletion and recovery | Through which mechanism is it deleted; when restoring old data what must be done? |
+| Verification | Where to observe, how, and with what limitations? |
 
-Danh sách này cần phản ánh kiến trúc thực tế. Không coi việc không biết một bản sao tồn tại là bằng chứng bản sao đó không tồn tại.
+This inventory must reflect the real architecture. Do not treat ignorance of a copy's existence as proof that the copy does not exist.
 
-### 3.2. Chuyển mục tiêu thành yêu cầu
+### 3.2. Turning objectives into requirements
 
-Mục tiêu:
+Objective:
 
-> Tôn trọng quyền riêng tư và chỉ dùng dữ liệu khi cần.
+> Respect privacy and use data only when necessary.
 
-Yêu cầu có thể kiểm chứng hơn:
+More testable requirement:
 
-> Sự kiện phân tích tùy chọn chỉ chứa các trường trong danh sách đã phê duyệt; không chứa email, số điện thoại hoặc nội dung phiếu hỗ trợ. Việc gửi sự kiện chỉ được thực hiện khi lựa chọn cho mục đích này đang bật.
+> Optional analytics events contain only fields on the approved list; they contain no emails, phone numbers, or support ticket contents. Event emission occurs only when the choice for this purpose is enabled.
 
-Yêu cầu cần nói rõ:
+Requirements should state clearly:
 
-- Mục đích và các trường thuộc phạm vi.
-- Nguồn quyết định có thẩm quyền.
-- Điều kiện bật, tắt hoặc thay đổi.
-- Các điểm phải thực thi.
-- Ngưỡng thời gian nếu có xử lý trễ.
-- Hành vi lỗi và tiêu chí kết luận.
+- Purpose and in-scope fields.
+- Authoritative decision source.
+- Conditions for enabling, disabling, or changing.
+- Mandatory enforcement points.
+- Timing thresholds if delayed processing exists.
+- Failure behavior and conclusion criteria.
 
-Không dùng một câu “đã ẩn dữ liệu” nếu chưa xác định ẩn ở giao diện, phản hồi API, dữ liệu lưu hay mọi bản sao liên quan.
+Do not use a phrase like "data is hidden" without specifying whether hidden in the UI, API responses, stored data, or all related copies.
 
-## 4. Ví dụ xuyên suốt: cổng hỗ trợ khách hàng nhiều tenant
+## 4. Running example: multi-tenant customer support portal
 
-### 4.1. Bối cảnh sản phẩm
+### 4.1. Product context
 
-Một cổng hỗ trợ có các chức năng:
+A support portal has features:
 
-1. Người dùng tạo hồ sơ liên hệ và gửi phiếu hỗ trợ.
-2. Nhân viên xử lý phiếu trong phạm vi được cấp.
-3. Quản lý xem dashboard thống kê.
-4. Sản phẩm có phân tích hành vi tùy chọn.
-5. Người dùng có thể yêu cầu xuất dữ liệu hoặc xóa dữ liệu theo phạm vi chính sách đã công bố.
-6. Hệ thống có cache, chỉ mục tìm kiếm, worker, log và backup.
+1. Users create contact profiles and submit support tickets.
+2. Staff process tickets within granted scope.
+3. Managers view statistics dashboards.
+4. The product has optional behavioral analytics.
+5. Users can request data export or deletion within published policy scope.
+6. The system has caches, search indexes, workers, logs, and backups.
 
-Chính sách ví dụ chọn phân tích hành vi là chức năng mặc định tắt, chỉ bật khi người dùng chọn cho mục đích đó. Đây là lựa chọn của sản phẩm minh họa; không suy ra rằng mọi hoạt động xử lý dữ liệu đều phải dùng cùng một cơ chế.
+The example policy selects behavioral analytics as default-off, enabled only when users opt in for that purpose. This is the illustrative product's choice; do not infer every data-processing activity must use the same mechanism.
 
-Phần xử lý phiếu cần thiết cho dịch vụ và phần phân tích tùy chọn được phân biệt trong yêu cầu. Tắt phân tích không được tự làm người dùng mất khả năng gửi phiếu.
+Ticket handling necessary for the service and optional analytics are separated in requirements. Disabling analytics must not cause users to lose the ability to submit tickets.
 
-### 4.2. Danh mục dữ liệu minh họa
+### 4.2. Illustrative data catalog
 
-| Nhóm | Dữ liệu | Mục đích và giới hạn |
+| Group | Data | Purpose and limits |
 | --- | --- | --- |
-| Hồ sơ liên hệ | Tên, email, số điện thoại nếu người dùng cung cấp | Liên hệ phục vụ hỗ trợ; không tự chuyển sang phân tích tùy chọn |
-| Phiếu hỗ trợ | Nội dung, tệp đính kèm, trạng thái, người tham gia | Giải quyết phiếu trong phạm vi được cấp; có thể chứa dữ liệu của nhiều người |
-| Thống kê | Số phiếu, nhóm vấn đề, thời gian xử lý | Dashboard không cần danh sách email hoặc toàn bộ nội dung phiếu |
-| Phân tích tùy chọn | Mã sự kiện, thời điểm, mã phân tích nếu cần | Theo lựa chọn cho mục đích đã xác định; có danh sách trường cho phép |
-| Audit và log | Hành động, kết quả, đối tượng cần thiết, correlation ID | Truy vết và vận hành; cấm bí mật và nội dung thừa theo quy tắc |
-| Bản xuất | Tập dữ liệu đã chuẩn bị cho một yêu cầu | Kiểm tra chủ sở hữu, người liên quan, thời hạn và quyền tải |
-| Backup | Bản sao phục hồi có thể chứa dữ liệu cũ | Truy cập hạn chế, thời hạn riêng, có bước xử lý yêu cầu xóa trước khi mở lại |
+| Contact profile | Name, email, phone if provided by user | Support contact; do not route automatically into optional analytics |
+| Support ticket | Content, attachments, status, participants | Resolving tickets within granted scope; may hold multi-person data |
+| Statistics | Ticket counts, issue categories, handling times | Dashboard does not need email lists or full ticket content |
+| Optional analytics | Event code, timestamp, analytics ID if needed | Per choice for defined purpose; has allowed field list |
+| Audit and logs | Action, outcome, needed object, correlation ID | Traceability and operations; secrets and excess content prohibited per rules |
+| Exports | Dataset prepared for a request | Check owner, related persons, lifetime, and download rights |
+| Backups | Recovery copies potentially holding old data | Restricted access, separate lifetime, includes deletion-application step before reopening |
 
-Nội dung phiếu và tệp đính kèm cần được đưa vào phạm vi. Chỉ xóa trường email trong bảng hồ sơ chưa chứng minh không còn dữ liệu liên quan trong văn bản tự do.
+Ticket contents and attachments must be included in scope. Deleting only the email column in the profile table does not prove no related data remains in free text.
 
-### 4.3. Các yêu cầu nguồn
+### 4.3. Source requirements
 
-| ID | Yêu cầu minh họa | Hướng kiểm chứng |
+| ID | Illustrative requirement | Verification direction |
 | --- | --- | --- |
-| PRV-COL-01 | Biểu mẫu và API chỉ thu các trường hồ sơ đã xác định; không tự thu thêm thông tin ngoài danh mục | Gửi dữ liệu tổng hợp và kiểm tra request, nơi lưu, các luồng chuyển tiếp |
-| PRV-PUR-01 | Dữ liệu liên hệ và nội dung phiếu không được gửi vào luồng phân tích tùy chọn | Đối chiếu schema sự kiện, queue và bên nhận mô phỏng |
-| PRV-CHO-01 | Phân tích tùy chọn mặc định tắt; thay đổi sang tắt phải ngăn sự kiện mới trong tối đa 60 giây từ khi lựa chọn được commit | Kiểm tra trước chọn, sau bật, sau tắt và công việc đang chờ |
-| PRV-ACC-01 | Nhân viên chỉ truy cập phiếu và các trường trong phạm vi được cấp; dashboard chỉ trả dữ liệu thống kê đã xác định | Kiểm tra vai trò, tenant, trường API và đường xuất |
-| PRV-LOG-01 | Các nguồn log trong phạm vi không chứa token, số điện thoại đầy đủ hoặc nội dung phiếu bị cấm | Tạo sự kiện và lỗi bằng marker tổng hợp, đối chiếu nguồn |
-| PRV-EXP-01 | Bản xuất chỉ cho người yêu cầu hợp lệ tải trong đúng phạm vi dữ liệu; xử lý dữ liệu người khác theo quy tắc đã duyệt | Kiểm tra danh tính, tenant, nội dung và thời hạn tải |
-| PRV-DEL-01 | Trong 24 giờ từ khi yêu cầu xóa được xác minh và tiếp nhận, dữ liệu thuộc phạm vi xóa trực tuyến phải được xử lý tại các kho đã liệt kê | Kiểm tra từng kho, bản sao và job liên quan |
-| PRV-REC-01 | Backup hết hạn theo chu kỳ tối đa 30 ngày từ lúc tạo; dữ liệu khôi phục không được mở lại cho nghiệp vụ trước khi áp dụng các yêu cầu xóa liên quan | Kiểm tra chính sách hết hạn và diễn tập phục hồi có cổng đối soát |
+| PRV-COL-01 | Forms and APIs collect only defined profile fields; do not collect extra info outside the catalog | Send synthetic data and check requests, stores, and forwarding flows |
+| PRV-PUR-01 | Contact data and ticket content must not be sent into optional analytics flows | Inspect event schemas, queues, and simulated recipients |
+| PRV-CHO-01 | Optional analytics is default-off; switching to off must stop new events within at most 60 seconds from when choice is committed | Test before choosing, after enabling, after disabling, and pending jobs |
+| PRV-ACC-01 | Staff access only tickets and fields within granted scope; dashboards return only defined statistical data | Test roles, tenants, API fields, and export paths |
+| PRV-LOG-01 | In-scope log sources contain no tokens, full phone numbers, or prohibited ticket content | Trigger events and errors with synthetic markers, inspect sources |
+| PRV-EXP-01 | Exports may be downloaded only by valid requesters within right data scope; handle others' data per approved rules | Check identity, tenant, contents, and download deadlines |
+| PRV-DEL-01 | Within 24 hours from when a deletion request is verified and accepted, online-deletion-scoped data must be processed at listed stores | Inspect each store, replica, and related job |
+| PRV-REC-01 | Backups expire on a cycle of at most 30 days from creation; restored data must not reopen for business before applying relevant deletion requests | Check expiration policies and recovery drills with reconciliation gates |
 
-Các ngưỡng 60 giây, 24 giờ và 30 ngày là giả định phục vụ ví dụ. Yêu cầu thực tế cần căn cứ phù hợp và cách đo rõ ràng.
+The thresholds 60 seconds, 24 hours, and 30 days are hypothetical for the example. Real requirements need appropriate grounding and explicit measurement methods.
 
-Phạm vi PRV-DEL-01 không tự bao gồm việc xóa ngay mọi backup. Nếu có dữ liệu phải giữ theo chính sách hoặc nghĩa vụ đã xác nhận, cần mô tả loại dữ liệu, mục đích, quyền truy cập, thời hạn và ngoại lệ cụ thể.
+PRV-DEL-01's scope does not automatically include immediately deleting every backup. If data must be retained per confirmed policy or obligations, describe exact data types, purposes, access permissions, lifetimes, and exceptions.
 
-Không được trả lời “mọi dữ liệu đã bị xóa hoàn toàn” khi mới hoàn tất phần xóa trực tuyến nhưng backup hoặc nhóm dữ liệu giữ lại vẫn tồn tại.
+Do not report "all data was completely deleted" when only online deletion finished while backups or retained groups still exist.
 
-## 5. Tạo dữ liệu thử và cách quan sát
+## 5. Creating test data and observation methods
 
-### 5.1. Dùng dữ liệu tổng hợp có khả năng truy vết
+### 5.1. Using traceable synthetic data
 
-Tạo hai tenant, nhiều người dùng và các dấu nhận diện riêng cho mỗi lần chạy:
+Create two tenants, multiple users, and unique markers per run:
 
-| Đối tượng | Dữ liệu thử |
+| Object | Test data |
 | --- | --- |
-| USER-A | Thuộc tenant A, hồ sơ có marker liên hệ riêng |
-| USER-A2 | Cùng tenant A, có dữ liệu trong một phiếu chung |
-| USER-B | Thuộc tenant B, không có quyền trên phiếu tenant A |
-| AGENT-A | Nhân viên được cấp một phần phiếu tenant A |
-| MANAGER-A | Xem dashboard theo tập trường thống kê |
-| Analytics sink | Bên nhận mô phỏng cho luồng phân tích tùy chọn |
+| USER-A | Belongs to tenant A, profile has distinct contact markers |
+| USER-A2 | Same tenant A, has data in a shared ticket |
+| USER-B | Belongs to tenant B, has no permission on tenant A tickets |
+| AGENT-A | Staff granted a subset of tenant A tickets |
+| MANAGER-A | Views dashboard per statistical field set |
+| Analytics sink | Simulated recipient for optional analytics flow |
 
-Có thể dùng địa chỉ thử như `privacy-user-a@example.invalid` và marker `SYNTHETIC-PRIVACY-<run-id>`. Không gửi thông báo ra người thật hoặc dùng dữ liệu khách hàng để làm fixture.
+Test addresses like `privacy-user-a@example.invalid` and markers like `SYNTHETIC-PRIVACY-<run-id>` can be used. Never send notifications to real people or use customer data as fixtures.
 
-Gắn marker vào các nơi cần kiểm tra, chẳng hạn trường hồ sơ, nội dung phiếu và tệp thử. Mỗi nhóm nên có marker khác nhau để biết loại dữ liệu nào đã đi sai luồng.
+Attach markers to inspected places, such as profile fields, ticket contents, and test files. Each group should have distinct markers to identify which data category took the wrong path.
 
-Không chỉ tìm một chuỗi tên chung dễ trùng với dữ liệu khác.
+Do not search solely for a generic name string likely to collide with other data.
 
-### 5.2. Không coi tìm marker là phương pháp duy nhất
+### 5.2. Do not treat marker search as the only method
 
-Dữ liệu có thể bị mã hóa biểu diễn, nén, băm hoặc chuyển thành một định danh khác. Không tìm thấy chuỗi gốc chưa chứng minh không có dữ liệu cá nhân đi qua.
+Data can be encoded, compressed, hashed, or transformed into another identifier. Not finding raw strings does not prove no personal data passed through.
 
-Kết hợp:
+Combine:
 
-- Kiểm tra schema và danh sách trường thực tế.
-- Theo dõi ánh xạ định danh và quan hệ liên kết được phép.
-- Kiểm tra dữ liệu sau các phép biến đổi đã biết.
-- Quan sát request, sự kiện, bên nhận và dữ liệu lưu.
-- Xác nhận nguồn và khoảng thời gian quan sát đầy đủ cho test.
+- Inspecting schemas and actual field lists.
+- Tracking identifier mappings and permitted link relationships.
+- Inspecting data after known transformations.
+- Observing requests, events, recipients, and stored data.
+- Confirming sufficient observation sources and time windows for tests.
 
-Nếu sự kiện chỉ chứa mã phân tích, vẫn cần biết mã đó có thể gắn lại với tài khoản hay không. Không tự đặt nhãn “vô danh” cho mọi mã ngẫu nhiên.
+If an event holds only an analytics ID, you still need to know whether that ID can be joined back to an account. Do not label every random ID "anonymous."
 
-### 5.3. Chính bộ thử cũng phải bảo vệ dữ liệu
+### 5.3. The test suite itself must protect data
 
-Giữ fixture tổng hợp và quyền quan sát tối thiểu cần thiết. Báo cáo không nên sao chép token, nội dung riêng tư thật hoặc thông tin xác thực để người khác tái hiện.
+Keep synthetic fixtures and least-privilege observation rights. Reports should not copy tokens, real private content, or credentials so others can reproduce.
 
-Khi lưu mẫu request hay tệp xuất, dùng dữ liệu tổng hợp và ghi rõ nguồn. Nếu cần che một bằng chứng, phải giữ đủ quan hệ để người rà soát hiểu kết luận.
+When saving sample requests or export files, use synthetic data and record sources. If redacting evidence, preserve sufficient relationships for reviewers to understand conclusions.
 
-## 6. Kiểm thử thu thập, tối thiểu hóa và mục đích
+## 6. Testing collection, minimization, and purpose
 
-### 6.1. Thu thập đúng danh mục
+### 6.1. Collecting exact catalog fields
 
-Kiểm tra cả giao diện và API:
+Test both UI and APIs:
 
-1. Xem các trường giao diện yêu cầu.
-2. Gửi request trực tiếp với trường ngoài danh mục.
-3. Đối chiếu phản hồi và dữ liệu thực sự được lưu.
-4. Quan sát sự kiện, log và luồng chuyển tiếp.
-5. Xác nhận không có trường được tự bổ sung mà yêu cầu chưa cho phép.
+1. Check fields requested by the UI.
+2. Send direct requests with out-of-catalog fields.
+3. Compare responses and data actually stored.
+4. Observe events, logs, and forwarding flows.
+5. Confirm no field is added automatically without requirement permission.
 
-Nếu chính sách là từ chối trường ngoài danh mục, test phải kiểm tra việc từ chối. Nếu chính sách là bỏ qua, phải chứng minh không lưu hoặc chuyển trường đó. Cơ chế ánh xạ dữ liệu không được tự quyết định điều này.
+If policy is rejecting out-of-catalog fields, tests must check rejection. If policy is ignoring them, prove those fields are neither stored nor forwarded. Data-binding mechanisms must not decide this implicitly.
 
-### 6.2. Dashboard không trả dữ liệu thừa
+### 6.2. Dashboards return no excess data
 
-Dùng MANAGER-A xem dashboard. Kiểm tra:
+Use MANAGER-A to view the dashboard. Check:
 
-- API chỉ có các trường thống kê đã duyệt.
-- Không trả sẵn email hoặc nội dung phiếu rồi chỉ ẩn bằng giao diện.
-- Tệp tải xuống, tooltip, dữ liệu HTML và trạng thái phía client không chứa trường bị cấm.
-- Tham số phân trang, lọc hoặc đường xuất khác không mở thêm dữ liệu ngoài mục đích.
-- Dữ liệu tenant B không xuất hiện.
+- API returns only approved statistical fields.
+- Does not return emails or ticket contents and merely hide them in the UI.
+- Downloaded files, tooltips, HTML data, and client-side state contain no forbidden fields.
+- Pagination, filter parameters, or alternate export paths do not expose data beyond purpose.
+- Tenant B data does not appear.
 
-Nếu dashboard có nhóm rất nhỏ, cần xem yêu cầu về khả năng suy ra danh tính. Việc chỉ trả số đếm hoặc bỏ tên chưa tự chứng minh dữ liệu đã vô danh. Nếu có cơ chế hạn chế nhóm nhỏ, cần kiểm chứng cả giới hạn và các đường có thể suy luận qua nhiều truy vấn theo phạm vi rủi ro đã xác định.
+If the dashboard has very small groups, examine requirements on identity inference risks. Returning only counts or stripping names does not automatically prove data is anonymous. If small-group suppression exists, verify both thresholds and multi-query inference paths within defined risk scope.
 
-### 6.3. Kiểm tra ranh giới mục đích
+### 6.3. Testing purpose boundaries
 
-Tạo một phiếu có marker riêng trong nội dung, sau đó thực hiện các hành động bình thường. Quan sát analytics sink và các queue liên quan.
+Create a ticket with a dedicated marker in its content, then perform normal actions. Observe the analytics sink and related queues.
 
-Theo PRV-PUR-01, nội dung phiếu, email và số điện thoại không được xuất hiện trong luồng phân tích tùy chọn, kể cả khi người dùng đã bật chức năng đó.
+Per PRV-PUR-01, ticket contents, emails, and phone numbers must not appear in optional analytics flows, even when the user enabled that feature.
 
-Lựa chọn bật phân tích không tự mở rộng danh sách trường cho phép. Cần kiểm tra cả điều kiện được gửi lẫn nội dung được gửi.
+Opting into analytics does not automatically widen the allowed field list. Verify both the sending condition and the sent content.
 
-## 7. Kiểm thử lựa chọn của người dùng và xử lý nền
+## 7. Testing user choices and background processing
 
-### 7.1. Trước khi bật và sau khi bật
+### 7.1. Before enabling and after enabling
 
-Với người dùng mới, kiểm tra mặc định tắt ở các điểm liên quan:
+For new users, test default-off across relevant points:
 
-- Trạng thái hiển thị trên giao diện.
-- Giá trị có thẩm quyền ở phía máy chủ.
-- Lưu trữ phía client và thành phần phân tích.
-- Sự kiện được tạo, xếp hàng và chuyển tới bên nhận.
+- Displayed UI state.
+- Authoritative server-side value.
+- Client-side storage and analytics components.
+- Events generated, queued, and sent to recipients.
 
-Thực hiện các thao tác có thể phát sinh phân tích. Không được có sự kiện tùy chọn chỉ vì một SDK tự khởi động trước khi người dùng lựa chọn.
+Perform actions capable of generating analytics. No optional events may occur simply because an SDK auto-initializes before the user chooses.
 
-Sau khi bật, tạo một sự kiện hợp lệ để xác nhận luồng quan sát thực sự hoạt động. Nếu sink không nhận được sự kiện ngay cả lúc được phép, việc không thấy sự kiện lúc tắt chưa chứng minh kiểm soát lựa chọn đúng.
+After enabling, trigger a valid event to confirm the observation flow actually works. If the sink receives no events even when permitted, seeing zero events while off does not prove choice enforcement works.
 
-Trong cả hai trường hợp, các chức năng hỗ trợ cần thiết phải hoạt động theo yêu cầu. Không assert “không có bất kỳ log hay request nào”, vì hệ thống vẫn có thể cần ghi sự kiện bảo vệ hoặc thực hiện chức năng khác đã được xác định.
+In both cases, essential support features must operate per requirements. Do not assert "zero logs or requests whatsoever," as the system may still need to record security events or perform other defined features.
 
-### 7.2. Tắt trong khi có sự kiện đang chờ
+### 7.2. Disabling while events are pending
 
-Để cụ thể hóa PRV-CHO-01, ví dụ chọn quy tắc: sau thời hạn 60 giây, hệ thống không được tạo hoặc gửi sự kiện phân tích tùy chọn chưa chuyển đến bên nhận, kể cả sự kiện đang chờ trong queue.
+To concretize PRV-CHO-01, the example chooses the rule: after the 60-second deadline, the system must not generate or send optional analytics events not yet delivered to recipients, including events pending in queues.
 
-Quy tắc xử lý dữ liệu đã được bên nhận tiếp nhận trước đó thuộc yêu cầu vòng đời riêng. Không mặc định tắt chức năng đồng nghĩa mọi dữ liệu cũ lập tức bị xóa.
+Rules for handling data already ingested by recipients beforehand belong to separate lifecycle requirements. Do not assume disabling a feature means all historical data is instantly erased.
 
-Kịch bản:
+Scenario:
 
-1. Bật phân tích và xác nhận một sự kiện được gửi đúng.
-2. Giữ một sự kiện khác ở điểm chờ trước khi worker gửi.
-3. Tắt phân tích và lấy mốc t0 là lúc thay đổi được commit tại nguồn quyết định.
-4. Chờ đến sau ngưỡng với phép đo kiểm soát được sai số.
-5. Tạo một sự kiện mới và cho worker xử lý sự kiện đang chờ.
-6. Xác nhận cả hai không được gửi theo quy tắc đã chọn.
-7. Kiểm tra chức năng hỗ trợ vẫn hoạt động.
+1. Enable analytics and confirm one event sends properly.
+2. Hold another event at a wait point before the worker sends.
+3. Disable analytics and take `t0` as when the change committed at the decision source.
+4. Wait past the threshold with controlled error-margin measurement.
+5. Trigger a new event and let the worker process the pending event.
+6. Confirm neither is sent under the chosen rule.
+7. Confirm support features still work.
 
-Dùng điểm đồng bộ của bộ thử để giữ worker, không dựa vào việc “đợi một chút” rồi hy vọng sự kiện còn trong hàng đợi.
+Use test-suite synchronization points to hold the worker, rather than relying on "waiting a bit" and hoping the event stays in the queue.
 
-Nếu nguồn lựa chọn không sẵn sàng, ví dụ này chọn không gửi phân tích tùy chọn cho đến khi xác định được trạng thái cho phép. Cần có test cho hành vi đó. Không suy rộng thành chính sách lỗi mặc định của mọi chức năng.
+If the choice source is unavailable, this example chooses not sending optional analytics until permitted state is determined. Have a test for that behavior. Do not generalize it into a default failure policy for all features.
 
-### 7.3. Nhiều phiên và nhiều điểm thực thi
+### 7.3. Multiple sessions and multiple enforcement points
 
-Nếu lựa chọn gắn với tài khoản, thử việc thay đổi ở một phiên rồi phát sinh sự kiện ở phiên khác hoặc công việc nền.
+If choices tie to an account, test changing in one session then triggering events in another session or background job.
 
-Nếu sản phẩm có trạng thái trước đăng nhập và sau đăng nhập, cần quy tắc về việc liên kết hoặc chuyển lựa chọn. Không tự biến một trạng thái chưa chọn thành đã bật khi người dùng đăng nhập.
+If the product has pre-login and post-login states, rules are needed on linking or migrating choices. Do not automatically turn an unchosen state into enabled when the user logs in.
 
-Một cờ phía trình duyệt không đủ để chứng minh worker và đường gửi phía máy chủ đã áp dụng cùng quyết định.
+A browser-side flag is insufficient to prove workers and server-side sending paths apply the same decision.
 
-## 8. Kiểm thử truy cập, che dữ liệu và bản xuất
+## 8. Testing access, masking, and exports
 
-### 8.1. Phân quyền theo dữ liệu cần thiết
+### 8.1. Least-privilege access by needed data
 
-Tạo ma trận danh tính, tenant, phiếu và trường:
+Build a matrix of identities, tenants, tickets, and fields:
 
-- USER-A đọc dữ liệu thuộc phạm vi của mình.
-- USER-B không nhận dữ liệu tenant A dù biết ID.
-- AGENT-A chỉ đọc các phiếu được phân công và các trường cần cho công việc.
-- MANAGER-A nhận dữ liệu thống kê theo hợp đồng.
-- Một danh tính kỹ thuật không nhận toàn bộ hồ sơ chỉ vì đang ở mạng nội bộ.
+- USER-A reads data within own scope.
+- USER-B receives no tenant A data even if knowing IDs.
+- AGENT-A reads only assigned tickets and fields needed for work.
+- MANAGER-A receives statistical data per contract.
+- A technical identity does not receive full records merely for being on the internal network.
 
-Kiểm tra API, tệp tải, tìm kiếm, preview và đường truy cập thay thế nếu có. Đừng chỉ xác nhận giao diện không hiển thị một trường.
+Test APIs, file downloads, search, previews, and alternate access paths if any. Do not confirm merely that the UI hides a field.
 
-Quyền truy cập là một cơ chế hỗ trợ giới hạn mục đích. Test kỹ thuật không thể tự chứng minh mọi ý định sử dụng dữ liệu của con người; các kết luận phải bám vào hành vi, quyền và điểm thực thi có thể quan sát.
+Access permissions support purpose limitation. Technical tests cannot by themselves prove every human intent for data use; conclusions must stay grounded in observable behaviors, permissions, and enforcement points.
 
-### 8.2. Che dữ liệu phải phù hợp phạm vi
+### 8.2. Masking must fit scope
 
-Nếu một vai trò chỉ được nhìn số điện thoại đã che:
+If a role may see only masked phone numbers:
 
-- Kiểm tra giá trị hiển thị.
-- Kiểm tra body API, dữ liệu HTML và trạng thái phía client.
-- Kiểm tra tệp xuất và lỗi.
-- Kiểm tra chức năng sao chép hoặc tải dữ liệu.
-- Xác nhận giá trị đầy đủ không được gửi đến client rồi chỉ che bằng giao diện.
+- Check displayed values.
+- Check API bodies, HTML data, and client-side state.
+- Check export files and errors.
+- Check copy or data-download features.
+- Confirm full values are not sent to the client and merely masked by the UI.
 
-Che dữ liệu không tự biến thông tin thành vô danh. Các phần còn lại có thể vẫn liên kết được với người dùng, nhất là khi kết hợp với các trường khác.
+Masking data does not automatically make information anonymous. Remaining parts can still link to users, especially when combined with other fields.
 
-### 8.3. Bản xuất có thể chứa dữ liệu của nhiều người
+### 8.3. Exports can contain multiple people's data
 
-Một phiếu chung có USER-A và USER-A2. Khi USER-A yêu cầu xuất, kiểm tra quy tắc đã duyệt về nội dung liên quan đến người khác.
+A shared ticket involves USER-A and USER-A2. When USER-A requests an export, check approved rules for content relating to other people.
 
-Không mặc định mọi trường trong mọi phiếu liên quan đều được đưa nguyên vẹn vào bản xuất. Cần đặc tả trường được giữ, loại bỏ, che hoặc xử lý theo cách khác.
+Do not assume every field in all related tickets is exported intact. Specify fields retained, stripped, masked, or handled otherwise.
 
-Các assertion quan trọng:
+Key assertions:
 
-- Người yêu cầu được xác minh và có quyền với phạm vi xuất.
-- Người khác không tải được bản xuất bằng cách đổi mã.
-- Tenant B không xuất hiện trong tệp.
-- Nội dung đúng với các quy tắc dữ liệu nhiều chủ thể.
-- Tệp tạm và bản xuất hết hạn theo chính sách.
-- Retry không làm lẫn tệp giữa các yêu cầu.
-- Cache không phục vụ tệp riêng cho phiên khác.
+- Requester is verified and authorized for export scope.
+- Others cannot download the export by swapping IDs.
+- Tenant B does not appear in the file.
+- Contents match multi-subject data rules.
+- Temporary files and exports expire per policy.
+- Retries do not mix files across requests.
+- Caches do not serve private files to other sessions.
 
-Trong ví dụ, đường tải yêu cầu phiên hợp lệ, đúng người yêu cầu và còn thời hạn. Nếu sản phẩm chọn liên kết mang quyền tải độc lập, phải có mô hình và test riêng cho cơ chế đó.
+In this example, download paths require a valid session, the exact requester, and unexpired validity. If the product chooses standalone bearer download links, separate models and tests are needed for that mechanism.
 
-Một header chống lưu cache là tín hiệu cấu hình cần kiểm tra, nhưng chưa đủ chứng minh mọi tầng cache thực thi đúng. Với đường có proxy hoặc cache liên quan, dùng các phiên tổng hợp khác nhau để kiểm tra hành vi thực tế.
+An anti-caching header is a configuration signal to check, yet insufficient to prove every cache layer obeys properly. For paths involving proxies or caches, use distinct synthetic sessions to test real behavior.
 
-## 9. Kiểm thử xóa dữ liệu theo phạm vi
+## 9. Testing scoped data deletion
 
-### 9.1. Xác định thế nào là hoàn tất
+### 9.1. Defining what completion means
 
-Một yêu cầu xóa cần nêu:
+A deletion request should state:
 
-- Chủ thể, tenant và danh tính được xác minh.
-- Các loại dữ liệu và kho thuộc phạm vi.
-- Mốc bắt đầu tính thời hạn.
-- Cơ chế xử lý dữ liệu của người khác trong bản ghi chung.
-- Nhóm được giữ lại và cơ sở đã được phê duyệt, nếu có.
-- Vòng đời của bản xuất và bản sao.
-- Cách ngăn dữ liệu cũ được tạo lại.
-- Tình trạng backup và bước xử lý khi phục hồi.
+- Verified subject, tenant, and identity.
+- In-scope data categories and stores.
+- Clock-start milestone for deadlines.
+- Mechanism handling other people's data in shared records.
+- Retained groups and approved bases, if any.
+- Lifecycle of exports and copies.
+- How old data is prevented from being recreated.
+- Backup status and handling steps on recovery.
 
-PRV-DEL-01 dùng mốc yêu cầu đã được xác minh và tiếp nhận, không phải thời điểm người dùng vừa mở trang yêu cầu. Bộ thử cần đối chiếu đúng mốc.
+PRV-DEL-01 uses the milestone when the deletion request is verified and accepted, not when the user merely opened the request page. The test suite must compare against the right milestone.
 
-Không gọi thao tác “xóa hoàn toàn” khi chỉ vô hiệu hóa đăng nhập hoặc ẩn tài khoản trên giao diện.
+Do not call an action "complete deletion" when it merely disables login or hides accounts in the UI.
 
-### 9.2. Theo dõi từng nơi lưu
+### 9.2. Tracking every storage location
 
-Tạo dữ liệu có marker ở các nguồn thuộc phạm vi, sau đó gửi yêu cầu xóa và đối chiếu:
+Create data with markers across in-scope sources, then submit a deletion request and check:
 
-| Nơi có thể có dữ liệu | Kiểm tra |
+| Potential data location | Check |
 | --- | --- |
-| Kho hồ sơ chính | Trường và bản ghi được xử lý theo chính sách, không chỉ bị ẩn khỏi một API |
-| Cache | Không trả giá trị cũ sau thời hạn |
-| Chỉ mục tìm kiếm | Không tìm lại được dữ liệu phải xóa hoặc hiển thị preview cũ |
-| Tệp và đính kèm | Quyền truy cập và vòng đời đúng phạm vi |
-| Bản xuất | Bản đã chuẩn bị hoặc đang chờ được xử lý theo quy tắc |
-| Queue và hàng đợi lỗi | Không chứa dữ liệu tồn tại ngoài vòng đời hoặc phát lại làm tái tạo hồ sơ |
-| Bên nhận trong phạm vi | Có hành động hoặc xác nhận phù hợp với hợp đồng xử lý |
-| Log và audit | Tuân theo danh mục trường, thời hạn và ngoại lệ riêng |
-| Backup | Theo dõi hết hạn và ngăn tái xuất hiện khi phục hồi |
+| Primary record store | Fields and records processed per policy, not merely hidden from one API |
+| Caches | Do not return old values past deadline |
+| Search indexes | Cannot find deleted data or show old previews |
+| Files and attachments | Access rights and lifecycle match scope |
+| Exports | Prepared or pending exports handled per rules |
+| Queues and dead-letter queues | Hold no data surviving past lifecycle or replaying to recreate records |
+| In-scope recipients | Appropriate actions or confirmations per processing contract |
+| Logs and audit | Comply with separate field catalogs, lifetimes, and exceptions |
+| Backups | Track expiration and prevent reappearance on restore |
 
-Tìm marker trong một kho chỉ là một phần kiểm tra. Cần biết tác vụ đã chạy, bản ghi có trạng thái gì và phép biến đổi nào có thể làm mất chuỗi marker nhưng vẫn giữ dữ liệu liên quan.
+Searching markers in one store is only part of checking. Know whether jobs ran, what status records hold, and which transformations might erase marker strings while keeping related data.
 
-Nếu một bên nhận chưa có xác nhận hoặc chưa đủ khả năng kiểm tra, không tự đánh dấu phần đó hoàn tất.
+If a recipient lacks confirmation or sufficient inspection capability, do not mark that part complete yourself.
 
-### 9.3. Kiểm tra retry, cạnh tranh và dữ liệu đến trễ
+### 9.3. Testing retries, contention, and late-arriving data
 
-Các tình huống quan trọng:
+Key scenarios:
 
-- Gửi lại cùng yêu cầu xóa sau timeout.
-- Worker cập nhật hồ sơ đang chạy khi yêu cầu xóa được tiếp nhận.
-- Một message cũ được phát lại sau khi xóa.
-- Đồng bộ từ kho khác đưa dữ liệu cũ trở về.
-- Một bản xuất tạo trước khi xóa hoàn tất sau đó.
-- Yêu cầu xóa của USER-A tác động nhầm USER-A2 hoặc tenant B.
+- Resubmitting the same deletion request after timeout.
+- A worker updating records running when the deletion request is accepted.
+- An old message replayed after deletion.
+- Synchronization from another store bringing old data back.
+- An export created pre-deletion completing afterward.
+- USER-A's deletion request accidentally affecting USER-A2 or tenant B.
 
-Hệ thống có thể cần trạng thái ngăn tái tạo từ luồng cũ hoặc một sổ theo dõi yêu cầu xóa. Cách triển khai phải phù hợp kiến trúc.
+The system may need suppression state preventing recreation from old flows or a deletion-request ledger. Implementation must fit the architecture.
 
-Thông tin giữ để ngăn tái tạo cũng cần được tối thiểu hóa, kiểm soát quyền và thời hạn. Không tự coi một mã băm của định danh trong sổ theo dõi là dữ liệu vô danh.
+Information kept to prevent recreation also needs minimization, access control, and lifetimes. Do not automatically treat hashed identifiers in a ledger as anonymous data.
 
-Một người chủ động đăng ký lại hợp lệ sau đó là tình huống nghiệp vụ khác. Test phải phân biệt việc tạo mới được phép với việc dữ liệu cũ tự quay lại do xử lý trễ.
+A user actively re-registering validly later is a different business scenario. Tests must distinguish permitted fresh creation from old data returning due to delayed processing.
 
-### 9.4. Dữ liệu được giữ lại phải rõ và bị giới hạn
+### 9.4. Retained data must be explicit and bounded
 
-Nếu chính sách đã xác nhận cho phép hoặc yêu cầu giữ một nhóm dữ liệu:
+If confirmed policy permits or requires retaining a data group:
 
-- Ghi đúng nhóm, trường, mục đích và thời hạn.
-- Hạn chế truy cập và sử dụng ngoài mục đích giữ lại.
-- Không giữ toàn bộ nội dung chỉ vì một phần nhỏ cần tồn tại.
-- Theo dõi thời điểm ngoại lệ kết thúc.
-- Phản ánh trung thực trong kết quả xử lý yêu cầu.
+- Record the exact group, fields, purpose, and lifetime.
+- Restrict access and use outside retention purposes.
+- Do not keep entire contents just because a small portion must survive.
+- Track when exceptions expire.
+- Reflect honestly in request-processing outcomes.
 
-Không dùng một nhãn “audit” hoặc “hỗ trợ vận hành” để mặc định mọi dữ liệu đều được giữ không thời hạn.
+Do not use a label like "audit" or "operational support" to retain all data indefinitely by default.
 
-Bộ thử kiểm chứng việc thực hiện quy tắc đã chốt. Việc quy tắc có phù hợp nghĩa vụ áp dụng cần được xác nhận qua trách nhiệm tương ứng, không được suy ra từ kết quả test xanh.
+The test suite verifies execution of finalized rules. Whether rules satisfy applicable obligations must be confirmed through corresponding ownership, not inferred from green test results.
 
-## 10. Kiểm thử lưu giữ và phục hồi
+## 10. Testing retention and recovery
 
-### 10.1. Giá trị biên của thời hạn
+### 10.1. Lifetime boundary values
 
-Với mỗi chính sách, làm rõ:
+For each policy, clarify:
 
-- Mốc tính từ lúc tạo, đóng phiếu, hết hợp đồng hay sự kiện nào.
-- Tính theo thời gian tuyệt đối hoặc ngày lịch.
-- Chu kỳ tác vụ dọn và độ trễ tối đa đã cho phép.
-- Hành vi khi dữ liệu được cập nhật.
-- Ngoại lệ giữ lại và điều kiện kết thúc.
-- Cách xử lý khi tác vụ dọn thất bại.
+- Milestone measured from creation, ticket closure, contract end, or which event.
+- Calculated by absolute duration or calendar days.
+- Cleanup job schedule and maximum permitted latency.
+- Behavior when data is updated.
+- Retention holds and end conditions.
+- Handling when cleanup jobs fail.
 
-Thử trước, đúng và sau thời hạn bằng cơ chế kiểm soát đồng hồ hoặc dữ liệu thời gian của môi trường thử. Không cần chờ hàng tuần trong một test nếu hệ thống có cách mô phỏng thời gian đáng tin cậy.
+Test before, at, and after deadlines using controllable clocks or time data in the test environment. You do not need to wait weeks in a test if the system has reliable time-simulation methods.
 
-Nếu yêu cầu có hạn chót cứng, không tự thêm “thời gian chờ dọn” trong assertion. Nếu có độ trễ được phép, phải đưa nó vào hợp đồng và cách đo.
+If requirements have a hard deadline, do not add "cleanup grace time" in assertions yourself. If latency is allowed, put it into the contract and measurement method.
 
-### 10.2. Dữ liệu đã xóa không được tự trở lại từ backup
+### 10.2. Deleted data must not automatically return from backups
 
-PRV-REC-01 giả định hệ thống có nguồn theo dõi yêu cầu xóa đủ tin cậy, được bảo toàn độc lập với tập dữ liệu đang phục hồi.
+PRV-REC-01 assumes the system has a sufficiently reliable deletion-request tracking source, preserved independently of the dataset being restored.
 
-Kịch bản:
+Scenario:
 
-1. Tạo hồ sơ và dữ liệu tổng hợp của USER-A.
-2. Tạo backup B0 có các marker.
-3. Tiếp nhận yêu cầu xóa, hoàn tất phần xử lý trực tuyến và xác nhận các kho liên quan.
-4. Khôi phục B0 trong môi trường phục hồi được kiểm soát.
-5. Giữ các đường nghiệp vụ, worker và luồng gửi ra ngoài ở trạng thái chưa mở.
-6. Áp dụng yêu cầu xóa từ nguồn theo dõi có thẩm quyền.
-7. Kiểm tra dữ liệu, cache và chỉ mục sau đối soát.
-8. Chỉ mở lại chức năng khi đạt điều kiện đã chốt.
-9. Xác nhận không có marker bị phục hồi rồi gửi ra ngoài trước khi đối soát.
+1. Create USER-A's profile and synthetic data.
+2. Create backup B0 containing markers.
+3. Accept deletion request, complete online processing, and confirm related stores.
+4. Restore B0 in a controlled recovery environment.
+5. Keep business paths, workers, and outbound flows closed.
+6. Apply deletion requests from the authoritative tracking source.
+7. Check data, caches, and indexes post-reconciliation.
+8. Reopen features only when finalized conditions are met.
+9. Confirm no restored marker was sent externally before reconciliation.
 
-Nếu khôi phục cả dữ liệu chính lẫn sổ theo dõi về cùng một thời điểm cũ, hệ thống có thể mất thông tin rằng yêu cầu xóa đã xảy ra. Khi đó cần giải quyết thiết kế nguồn có thẩm quyền, không chỉ thêm một test tìm marker sau restore.
+If restoring both primary data and the ledger to the same old point in time, the system can lose knowledge that the deletion request occurred. In that case, fix the authoritative-source design rather than merely adding a post-restore marker search test.
 
-### 10.3. Hết hạn backup và giới hạn kết luận
+### 10.3. Backup expiration and conclusion boundaries
 
-Theo ví dụ, backup có thời hạn tối đa 30 ngày từ lúc tạo. Test cần kiểm tra cả bản sao được quản lý, chính sách giữ lại và kết quả dọn theo phạm vi.
+Per the example, backups have a maximum lifetime of 30 days from creation. Tests must check managed copies, retention policies, and cleanup outcomes within scope.
 
-Việc bản backup không còn trong danh sách hiển thị chưa tự chứng minh mọi bản sao đã hết vòng đời. Cần đối chiếu cơ chế lưu và cách xác nhận phù hợp.
+A backup disappearing from a displayed list does not automatically prove all copies ended their lifecycle. Verify storage mechanisms and appropriate confirmation methods.
 
-Nếu chọn một cơ chế xóa bằng hủy khóa, phải có yêu cầu rõ về phạm vi khóa, bản sao khóa và dữ liệu liên quan. Không khẳng định dữ liệu không thể khôi phục chỉ vì đã xóa một tham chiếu khóa, trong khi vẫn còn khóa khác hoặc khóa được dùng chung với dữ liệu phải giữ.
+If choosing cryptographic erasure via key destruction, clear requirements are needed on key scope, key copies, and related data. Do not claim data is unrecoverable merely because one key reference was deleted while other keys remain or the key is shared with data that must be retained.
 
-Kết luận cần phân biệt phần dữ liệu đang sử dụng đã xử lý, phần backup còn chờ hết hạn và các nhóm được giữ lại theo chính sách. Giao diện trả kết quả phải diễn đạt đúng điều đã hoàn tất, bằng ngôn ngữ người dùng hiểu được.
+Conclusions must distinguish processed active data, backups awaiting expiration, and policy-retained groups. User-facing status interfaces must state accurately what completed in language users understand.
 
-## 11. Mẫu test case và mã giả
+## 11. Test case templates and pseudocode
 
-### 11.1. Đặc tả test tắt phân tích
+### 11.1. Specification for disabling analytics test
 
 ```yaml
 testId: PRIV-CHOICE-WITHDRAW-01
 requirementIds:
   - PRV-CHO-01
   - PRV-PUR-01
-subject: "Người dùng tổng hợp USER-A"
-purpose: "Phân tích hành vi tùy chọn"
+subject: "Synthetic user USER-A"
+purpose: "Optional behavioral analytics"
 preconditions:
-  - "Lựa chọn đang bật và sự kiện hợp lệ gửi được"
-  - "Có một sự kiện được giữ trước điểm gửi của worker"
+  - "Choice is enabled and valid events can be sent"
+  - "One event is held before the worker's send point"
 action:
-  - "Tắt lựa chọn và lưu mốc commit t0"
-  - "Sau t0 cộng 60 giây, tạo sự kiện mới và cho job cũ chạy"
+  - "Disable choice and record commit timestamp t0"
+  - "After t0 plus 60 seconds, trigger a new event and let old job run"
 expected:
-  - "Không gửi hai sự kiện thuộc phạm vi đến analytics sink"
-  - "Không gửi email, số điện thoại hoặc nội dung phiếu"
-  - "Chức năng hỗ trợ cần thiết vẫn hoạt động"
+  - "Neither in-scope event is sent to analytics sink"
+  - "No email, phone number, or ticket content sent"
+  - "Essential support features continue working"
 observations:
-  - "Nguồn lựa chọn có thẩm quyền"
-  - "Bộ tạo sự kiện, queue và worker"
-  - "Bên nhận mô phỏng và log liên quan"
+  - "Authoritative choice source"
+  - "Event producer, queue, and worker"
+  - "Simulated recipient and related logs"
 ```
 
-Khi thực thi, phải kiểm soát sai số thời gian và bảo đảm job đã đi qua điểm quyết định gửi. Job chưa chạy không phải bằng chứng lựa chọn đã được thực thi.
+When executing, control time-measurement error and ensure the job passed the send-decision point. An unrun job is not evidence the choice was enforced.
 
-### 11.2. Mã giả kiểm tra xóa theo danh mục
+### 11.2. Pseudocode checking catalog-based deletion
 
 ```text
 fixture = createSyntheticPrivacyFixture(runId)
@@ -474,7 +474,7 @@ scope = loadApprovedDeletionScope(request.policyVersion)
 
 result = waitForDeletionProcessing(request.id)
 if result.didNotReachRequiredObservationPoint:
-    recordInconclusive("Chưa đủ quan sát kết quả xóa")
+    recordInconclusive("Insufficient observation of deletion outcome")
     stopTest()
 
 for store in scope.onlineStores:
@@ -490,80 +490,80 @@ assert userFacingResultMatchesActualCompletedScope(request.id)
 recordEvidenceWithoutRealPersonalData()
 ```
 
-Đây là mã giả, không phải API của một thư viện. Danh mục `scope` phải đến từ yêu cầu và bản đồ dữ liệu đã được xác nhận; không để một danh sách thiếu kho tự tạo ra kết quả PASS sai.
+This is pseudocode, not a library API. The `scope` catalog must come from confirmed requirements and data maps; do not let an incomplete store list produce a false PASS.
 
-Với dữ liệu giữ lại, assertion phải kiểm tra trường, mục đích và giới hạn cụ thể. Không chỉ kiểm tra có một cờ `exception = true`.
+For retained data, assertions must check specific fields, purposes, and limits. Do not check only for an `exception = true` flag.
 
-## 12. Đánh giá kết quả và bằng chứng
+## 12. Evaluating results and evidence
 
-Một kết quả privacy test nên gắn với:
+A privacy test result should tie to:
 
-- ID yêu cầu và test.
-- Phiên bản chính sách, mục đích và phạm vi dữ liệu.
-- Build, cấu hình và môi trường.
-- Fixture tổng hợp, tenant và danh tính cần thiết.
-- Nguồn quan sát, khoảng thời gian và sai số.
-- Schema, sự kiện, trạng thái job hoặc kết quả đối chiếu liên quan.
-- Kỳ vọng, kết quả thực tế và assertion từng phần.
-- Nhóm đã hoàn tất, nhóm còn chờ và ngoại lệ được quản lý.
-- Giới hạn với bên ngoài hoặc nguồn chưa quan sát được.
+- Requirement ID and test ID.
+- Policy version, purpose, and data scope.
+- Build, configuration, and environment.
+- Synthetic fixtures, tenants, and required identities.
+- Observation sources, time window, and error bounds.
+- Relevant schemas, events, job statuses, or reconciliation results.
+- Expectations, actual outcomes, and per-part assertions.
+- Completed groups, pending groups, and managed exceptions.
+- Limitations with external parties or unobservable sources.
 
-Cần phân biệt:
+Distinguish:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| PASS | Các assertion trong phạm vi đã được quan sát và đạt |
-| FAIL | Có bằng chứng trái yêu cầu, như vẫn gửi nội dung phiếu vào analytics |
-| ERROR | Bộ thử hoặc hạ tầng không thực hiện đúng phép thử |
-| INCONCLUSIVE | Có hoạt động nhưng chưa đủ quan sát để kết luận |
-| SKIPPED | Test không chạy và có lý do được ghi nhận |
+| PASS | In-scope assertions were observed and passed |
+| FAIL | Evidence contradicts requirements, e.g. still sending ticket contents to analytics |
+| ERROR | Test suite or infrastructure did not execute properly |
+| INCONCLUSIVE | Activity occurred yet lacks sufficient observation to conclude |
+| SKIPPED | Test did not run with a recorded reason |
 
-Ví dụ, không thấy dữ liệu ở bên nhận vì bộ mô phỏng bị tắt là thiếu cơ sở, không phải PASS. Không tìm thấy hồ sơ qua API nhưng còn dữ liệu trong chỉ mục thuộc phạm vi xóa là chưa đáp ứng yêu cầu tương ứng.
+For example, seeing no data at the recipient because the simulator was turned off lacks basis, not PASS. Not finding profiles via API while data remains in deletion-scoped indexes fails to meet the corresponding requirement.
 
-Báo cáo “đáp ứng mọi yêu cầu quyền riêng tư” vượt quá một bộ test có phạm vi hạn chế. Kết luận nên nói rõ phiên bản, luồng, mục đích, nhóm dữ liệu và các điều kiện đã được kiểm chứng.
+Reporting "meets all privacy requirements" overreaches a bounded test suite. Conclusions must state versions, flows, purposes, data groups, and verified conditions.
 
-## 13. Tích hợp vào vòng đời phát triển
+## 13. Integrating into the development lifecycle
 
-Privacy test nên được thiết kế khi đặc tả luồng dữ liệu, không chờ đến cuối để tìm thông tin nhạy cảm trong log.
+Privacy tests should be designed when specifying data flows, not left until the end to grep logs for sensitive info.
 
-Có thể phân lớp:
+Can be layered as:
 
-| Lớp | Nội dung phù hợp |
+| Layer | Suitable content |
 | --- | --- |
-| Logic | Tập trường cho phép, quy tắc mục đích, lựa chọn và thời hạn |
-| Tích hợp | API, quyền, queue, cache, chỉ mục và luồng gửi ra ngoài |
-| Phía client | Biểu mẫu, lưu trữ, SDK, request và phản hồi thực tế |
-| Toàn luồng | Xuất dữ liệu, thay đổi lựa chọn và xóa qua nhiều kho |
-| Diễn tập phục hồi | Đối soát yêu cầu xóa trước khi mở lại dữ liệu cũ |
+| Logic | Allowed field sets, purpose rules, choices, and lifetimes |
+| Integration | APIs, permissions, queues, caches, indexes, and outbound flows |
+| Client-side | Forms, storage, SDKs, real requests, and responses |
+| End-to-end | Exports, choice changes, and deletion across multiple stores |
+| Recovery drills | Reconciling deletion requests before reopening old data |
 
-Rà soát lại khi thêm một trường, SDK, bên nhận, báo cáo, bản sao hoặc mục đích xử lý. Một thay đổi nhỏ trong tracking hoặc log có thể tạo luồng dữ liệu mới.
+Review again whenever adding a field, SDK, recipient, report, replica, or processing purpose. A small change in tracking or logging can create a new data flow.
 
-Khi phát hiện lỗi, liên kết với yêu cầu nguồn, giữ kết quả cũ, khắc phục và chạy lại phần bị ảnh hưởng. Test bị bỏ qua hoặc công cụ quan sát lỗi phải được theo dõi như khoảng trống bằng chứng.
+When bugs are discovered, link to source requirements, preserve old results, remediate, and rerun impacted areas. Skipped tests or broken observation tooling must be tracked as evidence gaps.
 
-## 14. Những lỗi thường gặp và checklist
+## 14. Common pitfalls and checklist
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ test phân quyền | Bỏ qua thu thập thừa, mục đích và vòng đời | Đi theo dữ liệu và mục đích |
-| Chỉ che giao diện | API hoặc dữ liệu client vẫn có thông tin đầy đủ | Kiểm tra phản hồi và các đường xuất |
-| Không thấy marker rồi kết luận sạch | Bỏ qua mã thay thế và phép biến đổi | Kết hợp schema, ánh xạ và trace |
-| Tắt lựa chọn nhưng chỉ đổi cờ UI | Worker hoặc SDK vẫn gửi | Kiểm tra nguồn có thẩm quyền và từng điểm thực thi |
-| Xóa hồ sơ chính nhưng bỏ chỉ mục, queue | Dữ liệu còn truy cập được hoặc quay lại | Dùng danh mục kho và kiểm tra xử lý trễ |
-| Coi băm hoặc che là vô danh | Đánh giá thấp khả năng liên kết | Phân tích bối cảnh nhận diện lại |
-| Báo xóa hết khi backup còn theo chính sách | Thông báo không đúng phạm vi | Tách phần hoàn tất, chờ và giữ lại |
-| Khôi phục backup trước rồi mới nghĩ đến yêu cầu xóa | Dữ liệu cũ có thể bị dùng lại | Có cổng đối soát trước khi mở nghiệp vụ |
-| Giữ mọi dữ liệu dưới nhãn audit | Lưu quá phạm vi và mục đích | Đặc tả từng nhóm, trường và thời hạn |
-| Dùng dữ liệu thật để dễ phát hiện rò rỉ | Tăng rủi ro từ chính bộ thử | Dùng fixture tổng hợp có marker |
+| Testing only authorization | Misses over-collection, purpose, and lifecycle | Follow data and purpose |
+| Masking only in the UI | APIs or client data still hold full info | Check responses and export paths |
+| Not finding markers and concluding clean | Misses surrogate IDs and transformations | Combine schemas, mappings, and traces |
+| Disabling choice yet changing only UI flags | Workers or SDKs still send | Check authoritative sources and every enforcement point |
+| Deleting primary profile yet skipping indexes, queues | Data remains reachable or returns | Use store inventory and test delayed processing |
+| Treating hashing or masking as anonymous | Underestimates linkability | Analyze re-identification context |
+| Reporting full deletion while backups remain per policy | Misstates scope | Separate completed, pending, and retained parts |
+| Restoring backups first then thinking about deletions | Old data may be reused | Put a reconciliation gate before opening business features |
+| Keeping all data under an audit label | Retains beyond scope and purpose | Specify each group, field, and lifetime |
+| Using real data to spot leaks easily | Increases risk from the test suite itself | Use marker-tagged synthetic fixtures |
 
-Trước khi công nhận kết quả:
+Before accepting results:
 
-- [ ] Có yêu cầu nguồn, mục đích và chính sách được xác nhận.
-- [ ] Bản đồ dữ liệu gồm các bản sao và bên nhận liên quan.
-- [ ] Fixture tổng hợp cho nhiều chủ thể và tenant.
-- [ ] Kiểm tra cả trường dữ liệu được phép và trường bị cấm.
-- [ ] Lựa chọn được thực thi ở client, máy chủ và xử lý nền theo phạm vi.
-- [ ] API, tìm kiếm, bản xuất và log không bỏ sót đường truy cập.
-- [ ] Xóa và lưu giữ có mốc tính, thời hạn, ngoại lệ và bằng chứng từng kho.
-- [ ] Replay, cạnh tranh và restore không làm dữ liệu cũ quay lại trái yêu cầu.
-- [ ] Kết quả thể hiện đúng phần hoàn tất và giới hạn.
-- [ ] Thiếu quan sát hoặc test chưa chạy không được tính là PASS.
+- [ ] Confirmed source requirements, purposes, and policies exist.
+- [ ] Data map includes relevant copies and recipients.
+- [ ] Synthetic fixtures exist for multiple subjects and tenants.
+- [ ] Both allowed and prohibited data fields are tested.
+- [ ] Choices are enforced on clients, servers, and background jobs per scope.
+- [ ] APIs, search, exports, and logs omit no access paths.
+- [ ] Deletion and retention have start milestones, deadlines, exceptions, and per-store evidence.
+- [ ] Replays, contention, and restores do not bring old data back against requirements.
+- [ ] Results accurately reflect completed parts and limitations.
+- [ ] Missing observations or unrun tests are not counted as PASS.

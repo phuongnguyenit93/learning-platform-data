@@ -1,235 +1,235 @@
-# Thông tin cá nhân trong mật khẩu: tác động đến entropy và khả năng chống dò đoán
+# Personal Information in Passwords: Impact on Entropy and Guessing Resistance
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why Does This Topic Matter?
 
-Một mật khẩu có thể trông dài, chứa chữ hoa, chữ thường, số và ký tự đặc biệt nhưng vẫn dễ đoán nếu được tạo từ **thông tin cá nhân**: tên, ngày sinh, số điện thoại, biệt danh, tên người thân, thú cưng, trường học, nơi làm việc hoặc những sự kiện có ý nghĩa với chủ tài khoản. Những dữ kiện ấy có thể xuất hiện trong hồ sơ công khai, bài đăng mạng xã hội, email, dữ liệu khách hàng hoặc một vụ rò rỉ trước đó.
+A password may look long and contain uppercase letters, lowercase letters, digits, and special characters, yet still be easy to guess if built from **personal information**: names, birth dates, phone numbers, nicknames, relatives' names, pets, schools, workplaces, or meaningful events for the account owner. Such facts can appear in public profiles, social media posts, emails, customer records, or prior breaches.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa có thể giải mã, lựa chọn Argon2id/bcrypt/scrypt/PBKDF2, sử dụng salt, điều chỉnh chi phí và nâng cấp hash. Nhưng một KDF mạnh chỉ làm **mỗi lần thử** tốn tài nguyên hơn; nó không biến một mật khẩu có thể đoán ngay ở những lượt thử đầu tiên thành bí mật khó đoán.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is to store and verify passwords securely against offline guessing, distinguish password hashing from decryptable encryption, choose among Argon2id/bcrypt/scrypt/PBKDF2, use salts, tune cost, and upgrade hashes. Yet a strong KDF only makes **each guess** consume more resources; it does not transform a password guessable within the first few tries into an unpredictable secret.
 
-Bài thuộc chương **Entropy**, tập trung vào mối quan hệ giữa thông tin cá nhân, độ bất định của mật khẩu và mô hình đe dọa khi đối thủ có thể biết một phần bối cảnh của người dùng.
+This lesson belongs to the **Entropy** chapter, focusing on the relationship between personal information, password uncertainty, and threat models when an adversary may know part of the user's context.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện loại thông tin cá nhân thường khiến mật khẩu bị dự đoán trước.
-- Phân biệt entropy lý thuyết với độ khó đoán thực tế khi đối thủ đã có dữ liệu về chủ tài khoản.
-- Phân tích rủi ro từ dữ liệu công khai, tái sử dụng mật khẩu, quy tắc biến thể và rò rỉ cơ sở dữ liệu.
-- Đề xuất cách chọn mật khẩu khó đoán và cách hệ thống kiểm tra mật khẩu mà không thu thập thêm dữ liệu cá nhân không cần thiết.
+- Identify types of personal information that commonly make passwords predictable early.
+- Distinguish theoretical entropy from real-world unpredictability when an adversary already has data about the account owner.
+- Analyze risks from public data, password reuse, modification rules, and database leaks.
+- Recommend ways to choose unpredictable passwords and how systems can check passwords without collecting unnecessary personal data.
 
-## 2. Entropy không đồng nghĩa với độ dài hay số nhóm ký tự
+## 2. Entropy Is Not Synonymous with Length or Character-Class Count
 
-Trong lý thuyết thông tin, entropy mô tả mức độ bất định của một biến ngẫu nhiên. Nếu mật khẩu được chọn **độc lập, ngẫu nhiên và đồng đều** từ một tập có `N` khả năng, entropy của việc chọn mật khẩu là:
+In information theory, entropy describes the uncertainty of a random variable. If a password is chosen **independently, randomly, and uniformly** from a set of `N` possibilities, the entropy of choosing the password is:
 
 \[
-H = \log_2 N \quad \text{(bit)}
+H = \log_2 N \quad \text{(bits)}
 \]
 
-Ví dụ, một mã gồm bốn chữ số được tạo đồng đều có `10^4` khả năng, tương đương khoảng `13,3` bit theo mô hình trên. Nếu năm từ được lấy độc lập và đồng đều từ danh sách 7.776 từ, tập khả năng có `7776^5` phần tử, tương đương khoảng `64,6` bit. **Các kết quả này chỉ đúng với giả định sinh ngẫu nhiên**; một cụm từ do con người tự chọn từ những từ quen thuộc không đương nhiên có entropy đó.
+For example, a four-digit code generated uniformly has `10^4` possibilities, corresponding to about `13.3` bits under the model above. If five words are drawn independently and uniformly from a 7,776-word list, the possibility set has `7776^5` elements, corresponding to about `64.6` bits. **These results hold only under the random generation assumption**; a phrase chosen by a human from familiar words does not inherently possess that entropy.
 
-Với mật khẩu con người tự đặt, phân bố không đồng đều: một số từ, tên, năm và mẫu ký tự xuất hiện thường xuyên hơn nhiều so với các chuỗi khác. Đối thủ sẽ thử các ứng viên có xác suất cao trước. Vì vậy không thể tính đáng tin cậy entropy của mật khẩu tự chọn chỉ bằng công thức “độ dài nhân số loại ký tự” hoặc bằng cách đếm xem có bao nhiêu dấu `@`, `!`, chữ hoa.
+For human-chosen passwords, the distribution is non-uniform: certain words, names, years, and character patterns appear far more frequently than other strings. Adversaries will try high-probability candidates first. Thus, you cannot reliably calculate the entropy of a self-chosen password merely by "length times character-type count" or by counting `@`, `!`, and uppercase letters.
 
-### Entropy có điều kiện khi đối thủ biết thông tin cá nhân
+### Conditional Entropy When the Adversary Knows Personal Information
 
-Gọi `P` là mật khẩu và `A` là thông tin phụ trợ mà đối thủ biết, như tên, ngày sinh hoặc mật khẩu cũ trong một vụ rò rỉ. Có thể diễn đạt ý tưởng như sau:
+Let `P` be the password and `A` be auxiliary information known to the adversary, such as a name, birth date, or old password from a breach. The idea can be expressed as:
 
 \[
 H(P\mid A) \leq H(P)
 \]
 
-Nghĩa là, **biết thêm thông tin không làm tăng entropy có điều kiện trung bình** của mật khẩu. Nếu mật khẩu được cấu tạo từ thông tin đó, tập ứng viên mà đối thủ cần ưu tiên có thể thu hẹp đáng kể. Tuy nhiên, entropy Shannon không trực tiếp cho biết số phép thử tối ưu để tìm ra một mật khẩu cụ thể; khi đánh giá tấn công bằng cách đoán, cần xem thêm **thứ tự thử, xác suất mật khẩu nằm trong những lượt đầu và ngân sách của đối thủ**.
+That is, **knowing additional information does not increase the average conditional entropy** of the password. If the password is built from that information, the candidate set an adversary needs to prioritize can shrink substantially. Still, Shannon entropy does not directly state the optimal number of guesses to find a specific password; when evaluating guessing attacks, you must also examine **trial order, probability of the password falling in early guesses, and the adversary's budget**.
 
-Ví dụ minh họa với dữ kiện giả định:
+Illustrative examples with hypothetical facts:
 
-| Mẫu tạo mật khẩu | Vì sao tưởng là mạnh? | Vì sao rủi ro? |
+| Password Creation Pattern | Why It Looks Strong? | Why Is It Risky? |
 | --- | --- | --- |
-| `Linh2001!` | Có chữ hoa, chữ thường, số và ký tự đặc biệt. | Nếu `Linh` là tên và `2001` là năm sinh, các thành phần không phải ngẫu nhiên đối với người biết chủ tài khoản. |
-| `CunNho2026@` | Có nhiều ký tự và ký hiệu. | Nếu `CunNho` là tên thú cưng công khai, phần bí mật còn lại thường chỉ là một biến thể có quy luật. |
-| `CongTyX#2026` | Dài hơn mật khẩu đơn giản. | Tên đơn vị và năm hiện tại có thể dễ suy ra từ hồ sơ công việc. |
-| `Linh2001!!` | Thêm một dấu `!` so với ví dụ đầu. | Thêm dấu theo mẫu quen thuộc không bổ sung lượng bất định tương đương một ký tự được chọn ngẫu nhiên thực sự. |
-| Chuỗi do trình quản lý mật khẩu tạo ngẫu nhiên | Có thể khó nhớ hoặc ít “ý nghĩa”. | Không gắn với dữ kiện về chủ tài khoản; độ khó đoán dựa trên bộ sinh ngẫu nhiên và kích thước không gian chọn. |
+| `Linh2001!` | Has uppercase, lowercase, digits, and special character. | If `Linh` is the first name and `2001` is the birth year, the components are not random to someone who knows the account owner. |
+| `CunNho2026@` | Has many characters and a symbol. | If `CunNho` is a public pet name, the remaining secret is usually just a patterned variant. |
+| `CongTyX#2026` | Longer than simple passwords. | Organization name and current year can be easily inferred from work profiles. |
+| `Linh2001!!` | Adds another `!` compared to the first example. | Adding punctuation by a familiar pattern does not add uncertainty equivalent to a genuinely randomly chosen character. |
+| String generated randomly by a password manager | May be hard to remember or less "meaningful." | Not tied to facts about the account owner; unpredictability relies on the random generator and choice space size. |
 
-Những chuỗi trong bảng chỉ là **ví dụ giả định**, không nên dùng làm mật khẩu thật.
+The strings in the table are purely **hypothetical examples** and should never be used as real passwords.
 
-## 3. Những loại thông tin cá nhân dễ bị tận dụng
+## 3. Types of Personal Information Easily Exploited
 
-| Nhóm dữ kiện | Ví dụ nguồn mà đối thủ có thể biết | Rủi ro khi dùng trong mật khẩu |
+| Data Category | Examples of Sources an Adversary May Know | Risk When Used in Passwords |
 | --- | --- | --- |
-| **Định danh** | Tên, họ, biệt danh, email, tên người dùng. | Có sẵn trong biểu mẫu đăng nhập hoặc hồ sơ công khai; dễ ghép với số và ký hiệu. |
-| **Mốc thời gian** | Ngày sinh, năm sinh, ngày cưới, ngày tốt nghiệp, năm thành lập. | Có ít mẫu biểu diễn quen thuộc; nếu mốc sự kiện bị lộ, yếu tố này không còn bất định. |
-| **Quan hệ** | Tên người thân, người yêu, con cái, bạn bè, thú cưng. | Có thể xuất hiện trên ảnh, thẻ tên hoặc bài đăng; người quen có lợi thế đặc biệt. |
-| **Nơi chốn và tổ chức** | Trường học, công ty, đội thể thao, địa phương. | Có thể suy ra từ email doanh nghiệp, CV, hồ sơ việc làm và lịch sử hoạt động. |
-| **Thông tin liên hệ** | Số điện thoại, địa chỉ, biển số hoặc một phần mã định danh. | Có thể bị lộ qua danh bạ, giấy tờ, giao dịch hoặc các bộ dữ liệu từng rò rỉ. |
-| **Sở thích và sự kiện** | Ca sĩ yêu thích, nhân vật, đội bóng, chuyến du lịch. | Đối thủ có thể dựa trên các dấu vết mà chủ tài khoản thường chia sẻ. |
-| **Mật khẩu cũ và quy tắc sửa đổi** | Đổi tên dịch vụ, thay năm, tăng số đuôi, thêm `!`. | Một mật khẩu bị lộ trước đó có thể giúp suy ra các mật khẩu sau. |
+| **Identifiers** | First name, last name, nickname, email, username. | Available in login forms or public profiles; easily combined with digits and symbols. |
+| **Time milestones** | Birth date, birth year, wedding date, graduation date, founding year. | Few familiar representation formats; if the event date leaks, this factor loses uncertainty. |
+| **Relationships** | Names of relatives, partner, children, friends, pets. | May appear in photos, name tags, or posts; acquaintances hold a special advantage. |
+| **Places and organizations** | School, company, sports team, hometown. | Inferable from corporate emails, resumes, job profiles, and activity history. |
+| **Contact info** | Phone number, address, license plate, or part of an ID number. | May leak via directories, documents, transactions, or previously breached datasets. |
+| **Interests and events** | Favorite singer, character, football club, travel trip. | Adversaries can draw from trails the account owner regularly shares. |
+| **Old passwords and edit rules** | Swapping service name, updating year, incrementing trailing digits, adding `!`. | A previously leaked password can help infer subsequent passwords. |
 
-Điểm quan trọng là **bối cảnh của người dùng có thể trở thành đầu vào cho mô hình đoán mật khẩu**. Một thông tin tự nó không phải bí mật (ví dụ tên công ty) vẫn có thể làm giảm độ khó đoán khi được sử dụng làm thành phần chính của mật khẩu.
+The key point is that **user context can become input to a password-guessing model**. Information that is not itself secret (such as a company name) can still reduce unpredictability when used as a primary component of a password.
 
-Đối với người dùng tiếng Việt, việc bỏ dấu, viết hoa chữ cái đầu, đổi tên theo biệt danh, thêm năm âm lịch/dương lịch hoặc dùng dạng viết tắt vẫn là những quy tắc có thể đoán nếu xuất phát từ thông tin đã biết. Các phép biến đổi như `a` → `@`, `o` → `0`, thêm `123` hay thêm dấu `!` ở cuối là thói quen thường gặp, không nên coi chúng là nguồn ngẫu nhiên đáng tin cậy.
+For Vietnamese users, stripping diacritics, capitalizing the first letter, substituting nicknames, adding lunar/solar years, or using abbreviations remain predictable rules if derived from known information. Transformations like `a` → `@`, `o` → `0`, appending `123`, or appending `!` at the end are common habits and should not be treated as reliable sources of randomness.
 
-## 4. Mô hình đe dọa: cùng một mật khẩu, đối thủ khác nhau
+## 4. Threat Model: Same Password, Different Adversaries
 
-Khi đánh giá mật khẩu, phải xác định **đối thủ biết gì**. Không phải ai cũng có cùng tập thông tin.
+When evaluating a password, you must identify **what the adversary knows**. Not everyone holds the same information set.
 
-| Đối thủ | Dữ liệu sẵn có có thể có | Hệ quả trong việc đánh giá |
+| Adversary | Potentially Available Data | Impact on Evaluation |
 | --- | --- | --- |
-| Người lạ, không biết tài khoản | Danh sách mật khẩu phổ biến, xu hướng đặt mật khẩu. | Ưu tiên các mẫu phổ biến nhất. |
-| Người biết định danh đăng nhập | Tên tài khoản, email, tên tổ chức, thông tin hồ sơ. | Các mật khẩu chứa định danh hoặc tổ chức trở nên dễ ưu tiên hơn. |
-| Người đã xem hồ sơ công khai | Ngày kỷ niệm, thú cưng, nơi làm việc, quan hệ và sở thích. | Một số biến thể “cá nhân hóa” có thể xuất hiện sớm trong thứ tự thử. |
-| Người quen hoặc kẻ đã có dữ liệu bị lộ | Thông tin riêng hơn, mật khẩu cũ, cách viết quen dùng. | Khả năng suy ra quy tắc biến thể tăng lên; việc chỉ thay vài ký tự có thể không đủ. |
-| Kẻ đã lấy được bảng password hash | Hash, salt, thuật toán, tham số chi phí và có thể cả email/tên. | Có thể thử ngoại tuyến mà không cần gửi yêu cầu đăng nhập; các dữ kiện đi kèm giúp ưu tiên ứng viên. |
+| Stranger without account knowledge | Common password lists, password-creation trends. | Prioritizes the most common patterns. |
+| Someone knowing login identifiers | Username, email, organization name, profile info. | Passwords containing identifiers or organization details become easier to prioritize. |
+| Someone who viewed public profiles | Anniversaries, pets, workplace, relationships, and hobbies. | "Personalized" variants may appear early in the guessing order. |
+| Acquaintance or attacker with leaked data | More private details, old passwords, habitual phrasing. | Ability to infer modification rules increases; changing just a few characters may not suffice. |
+| Attacker who obtained the password hash table | Hashes, salts, algorithms, cost parameters, and possibly emails/names. | Can test offline without sending login requests; accompanying metadata helps prioritize candidates. |
 
-Trong **dò đoán trực tuyến**, đối thủ bị giới hạn bởi endpoint, rate limit, khả năng phát hiện và MFA. Trong **dò đoán ngoại tuyến**, sau khi có hash, đối thủ có thể thử trên phần cứng riêng mà không tạo log đăng nhập thất bại ở hệ thống nạn nhân. Một mật khẩu dựa trên ngày sinh hay tên thú cưng vẫn có nguy cơ bị tìm ra sớm dù hash được bảo vệ bằng thuật toán tốt.
+In **online guessing**, the adversary is constrained by endpoints, rate limits, detection capabilities, and MFA. In **offline guessing**, after obtaining hashes, the adversary can test on private hardware without generating failed-login logs on the victim system. A password based on a birth date or pet name remains at risk of early discovery even when the hash is protected by a good algorithm.
 
 ```mermaid
 flowchart TD
-    A["Thông tin công khai, dữ liệu bị lộ, hiểu biết cá nhân"] --> B["Dự đoán các mẫu mật khẩu có khả năng cao"]
-    C["Bản hash và salt bị lộ từ cơ sở dữ liệu"] --> D["Kiểm tra ứng viên trên phần cứng của đối thủ"]
+    A["Public info, leaked data, personal knowledge"] --> B["Predict high-probability password templates"]
+    C["Hashes and salts leaked from database"] --> D["Check candidates on adversary hardware"]
     B --> D
-    D --> E{"Một ứng viên khớp?"}
-    E -- "Chưa" --> B
-    E -- "Có" --> F["Mật khẩu có thể đã bị tìm ra"]
-    F --> G["Rủi ro chiếm tài khoản hoặc thử ở dịch vụ khác"]
+    D --> E{"Does a candidate match?"}
+    E -- "Not yet" --> B
+    E -- "Yes" --> F["Password may have been discovered"]
+    F --> G["Risk of account takeover or trying at other services"]
 ```
 
-Sơ đồ mô tả bản chất của rủi ro, không phải quy trình cần thực hành trên tài khoản thật. Salt khiến các bản hash khác nhau không thể được thử lại bằng cùng một kết quả tính sẵn, nhưng **không che giấu thông tin cá nhân** đã được dùng để tạo mật khẩu. Khi người dùng đặt mật khẩu dễ đoán, việc tăng chi phí của một phép thử chỉ tăng giá của từng lần thử, không loại bỏ xác suất đoán đúng sớm.
+The diagram illustrates the nature of the risk, not a procedure to practice on real accounts. Salts prevent different hashes from being tested together with a single precomputed result, yet **do not conceal personal information** used to build the password. When a user picks a predictable password, raising the cost per attempt only raises the price of each trial without eliminating early-guess likelihood.
 
-### Ví dụ: hai tài khoản cùng dùng Argon2id
+### Example: Two Accounts Both Using Argon2id
 
-Giả sử cả A và B đều được lưu bằng Argon2id với salt ngẫu nhiên riêng và tham số được cấu hình hợp lý:
+Suppose both A and B are stored using Argon2id with unique random salts and properly configured parameters:
 
-- **A** đặt mật khẩu bằng tên mình, năm sinh và dấu `!`. Một người có đủ thông tin về A có thể nghĩ ngay đến loại mẫu này.
-- **B** dùng một mật khẩu dài, duy nhất do trình quản lý mật khẩu sinh bằng bộ sinh ngẫu nhiên mật mã. Mật khẩu không gắn với các thông tin về B.
+- **A** sets a password using their name, birth year, and `!`. Someone with sufficient information about A can immediately think of this pattern type.
+- **B** uses a long, unique password generated by a password manager with a cryptographic random generator. The password is unrelated to facts about B.
 
-Argon2id buộc đối thủ phải trả chi phí cho từng ứng viên ở **cả hai** trường hợp. Nhưng với A, một số ứng viên có xác suất được thử sớm; với B, biết tên, năm sinh hay email không trực tiếp giúp dự đoán chuỗi ngẫu nhiên. Đây là lý do lựa chọn mật khẩu và cách lưu password hash cần được kết hợp, thay vì được xem như hai lựa chọn thay thế.
+Argon2id forces the adversary to pay the cost for every candidate in **both** cases. Yet for A, certain candidates are likely to be tested early; for B, knowing their name, birth year, or email does not directly help predict the random string. This is why password choice and password hash storage must be combined, rather than treated as alternatives.
 
-## 5. Đánh giá mức độ khó đoán mà không tự tạo cảm giác an toàn
+## 5. Evaluating Unpredictability Without Creating a False Sense of Security
 
-Một bộ đánh giá mật khẩu tốt cần xét các **mẫu dự đoán được**, không chỉ kiểm tra có đủ chữ hoa/số/ký tự đặc biệt. Ví dụ, một mật khẩu gồm hai từ phổ biến, tên người dùng và năm sinh có thể qua bộ lọc ký tự đơn giản mà vẫn thuộc nhóm dễ đoán.
+A good password evaluator must inspect **predictable patterns**, not merely check for uppercase/digits/special characters. For example, a password combining two common words, a username, and a birth year can pass a simple character filter while remaining easily guessable.
 
-Trong hệ thống đăng ký/đổi mật khẩu, có thể phối hợp:
+In registration/password-change systems, you can combine:
 
-1. **Chặn mật khẩu phổ biến hoặc đã xuất hiện trong dữ liệu rò rỉ** bằng danh sách cấm được cập nhật phù hợp và cơ chế truy vấn bảo vệ quyền riêng tư nếu sử dụng dịch vụ bên ngoài.
-2. **Phát hiện sự trùng lặp hiển nhiên với định danh tài khoản đã có** (ví dụ username hoặc phần email được dùng cho đăng nhập), đồng thời tránh từ chối nhầm dựa trên các đoạn ký tự quá ngắn.
-3. **Dùng bộ ước lượng độ khó đoán dựa trên mẫu** như một tín hiệu hỗ trợ, không coi điểm số hoặc số bit ước tính là bảo đảm chống mọi mô hình đối thủ.
-4. **Khuyến khích mật khẩu dài, duy nhất**, cho phép người dùng dán từ trình quản lý mật khẩu, và cung cấp MFA để giảm hậu quả nếu mật khẩu đã bị lộ.
-5. **Không thu thập thêm ngày sinh, tên người thân, số điện thoại hay dữ liệu riêng tư** chỉ để kiểm tra xem chúng có xuất hiện trong mật khẩu hay không. Có thể thực hiện kiểm tra có giới hạn dựa trên dữ liệu tối thiểu mà dịch vụ đã có quyền sử dụng.
+1. **Block common passwords or ones present in breach data** using properly updated blocklists and privacy-preserving lookup mechanisms if using external services.
+2. **Detect obvious overlap with existing account identifiers** (e.g., username or the local part of an email used for login), while avoiding false rejections based on overly short substrings.
+3. **Use a pattern-based guessability estimator** as a supporting signal, without treating scores or estimated bits as a guarantee against every adversary model.
+4. **Encourage long, unique passwords**, allow pasting from password managers, and provide MFA to limit damage if a password leaks.
+5. **Do not collect extra birth dates, relatives' names, phone numbers, or private data** solely to check whether they appear in passwords. Bounded checks can use minimal data the service is already authorized to handle.
 
-Một kiểm tra dựa trên chuỗi con cũng có giới hạn: mật khẩu có thể chứa thông tin cá nhân đã được viết tắt, bỏ dấu, mã hóa bằng biệt danh hay biến thể mà bộ kiểm tra không nhận ra. Ngược lại, một chuỗi ngẫu nhiên có thể vô tình chứa vài ký tự trùng với tên người dùng. Vì thế, không nên xây dựng một hệ thống ép buộc hoặc chấm điểm dựa trên quá nhiều giả định về đời tư của người dùng.
+Substring checks also have limits: passwords may contain abbreviated, unaccented, nickname-encoded, or mutated personal info that checkers miss. Conversely, a random string might accidentally share a few characters with a username. Hence, do not build enforcement or scoring systems making excessive assumptions about users' private lives.
 
-### Tại sao không nên chỉ tăng yêu cầu “độ phức tạp”?
+### Why Not Simply Increase "Complexity" Requirements?
 
-Hãy so sánh hai cách tạo mật khẩu:
+Compare two ways of creating passwords:
 
-- Người dùng nghĩ ra tên thú cưng, thêm năm và dấu đặc biệt để thỏa chính sách.
-- Trình quản lý mật khẩu chọn ngẫu nhiên một chuỗi đủ dài, riêng cho dịch vụ.
+- A user thinks of a pet's name, adds a year and a special symbol to satisfy policy.
+- A password manager randomly picks a sufficiently long string, unique to the service.
 
-Cách thứ nhất có thể thỏa điều kiện có chữ/số/ký hiệu nhưng vẫn phụ thuộc thông tin công khai. Cách thứ hai làm cho việc biết chủ tài khoản là ai **ít giúp dự đoán chuỗi**. Chính sách hợp lý cần coi trọng tính khó đoán, độ dài, tính duy nhất và trải nghiệm nhập mật khẩu hơn là những quy tắc biến đổi dễ bắt chước.
+The first may satisfy letter/digit/symbol conditions yet still depends on public info. The second makes knowing who the account owner is **far less helpful in predicting the string**. Sound policies should value unpredictability, length, uniqueness, and entry experience over easily imitated transformation rules.
 
-## 6. Chọn mật khẩu không phụ thuộc thông tin cá nhân
+## 6. Choosing Passwords Independent of Personal Information
 
-### Mật khẩu ngẫu nhiên bằng trình quản lý mật khẩu
+### Random Passwords via a Password Manager
 
-Với tài khoản thông thường, trình quản lý mật khẩu có thể tạo và lưu một mật khẩu **ngẫu nhiên, dài, khác nhau cho mỗi dịch vụ**. Người dùng không cần tự gắn một dữ kiện dễ nhớ vào mật khẩu.
+For ordinary accounts, a password manager can create and store a **random, long, distinct password for each service**. Users do not need to embed a memorable personal fact into the password.
 
-Ví dụ Python chỉ để minh họa cách sinh chuỗi ngẫu nhiên bằng thư viện chuẩn:
+Python example solely to illustrate generating a random string with the standard library:
 
 ```python
 import secrets
 
-# Sinh 24 byte từ CSPRNG và mã hóa thành chuỗi URL-safe.
-# Độ bất định của nguồn ngẫu nhiên là 24 * 8 = 192 bit
-# nếu CSPRNG hoạt động đúng.
+# Generate 24 bytes from CSPRNG and encode as URL-safe string.
+# Uncertainty of the random source is 24 * 8 = 192 bits
+# if the CSPRNG operates properly.
 generated_password = secrets.token_urlsafe(24)
 
-# Lưu trong trình quản lý mật khẩu qua cơ chế an toàn.
-# Không đưa generated_password vào log, analytics hoặc URL.
+# Store in a password manager through a secure mechanism.
+# Never put generated_password in logs, analytics, or URLs.
 ```
 
-Độ khó đoán trong ví dụ dựa trên **24 byte ngẫu nhiên** chứ không dựa trên việc chuỗi cuối cùng có bao nhiêu dấu hoặc chữ hoa. Chương trình thực tế cũng cần kiểm tra giới hạn độ dài của hệ thống đích và xử lý bí mật an toàn trong bộ nhớ, giao diện và kênh truyền.
+Unpredictability in the example stems from **24 random bytes**, not from how many symbols or uppercase letters the final string happens to have. Real-world programs must also check target system length limits and handle secrets securely in memory, UI, and transit.
 
-### Passphrase với các từ được chọn ngẫu nhiên
+### Passphrases with Randomly Chosen Words
 
-Nếu người dùng cần **ghi nhớ** mật khẩu chính của trình quản lý, có thể cân nhắc một passphrase gồm nhiều từ được **chọn ngẫu nhiên và độc lập** từ danh sách đủ lớn. Tự chọn tên người thân, tên nơi chốn và một câu thơ yêu thích rồi nối lại không tương đương việc bốc ngẫu nhiên từ danh sách.
+If a user needs to **memorize** a password manager's master password, consider a passphrase of multiple words **chosen randomly and independently** from a sufficiently large list. Picking relatives' names, place names, and a favorite poem line yourself and joining them is not equivalent to random draws from a list.
 
-Ví dụ minh họa: chọn đều năm từ từ danh sách 7.776 từ tạo `7776^5` khả năng, khoảng `64,6` bit theo mô hình lựa chọn ngẫu nhiên. Con số sẽ khác nếu số từ, danh sách hoặc phương pháp chọn thay đổi; nó không áp dụng cho cụm từ tự nghĩ ra. Với passphrase, ưu tiên độ dài và cách sinh khó đoán; sử dụng một phương pháp tạo được kiểm chứng và tránh lấy câu nổi tiếng, lời bài hát hoặc cụm liên quan tới hồ sơ cá nhân.
+Illustrative example: uniformly choosing five words from a 7,776-word list creates `7776^5` possibilities, about `64.6` bits under the random selection model. The number changes if word count, list, or selection method changes; it does not apply to self-invented phrases. With passphrases, prioritize length and unpredictable generation; use a vetted generation method and avoid famous sentences, song lyrics, or phrases tied to personal profiles.
 
-### Những thói quen không nên dùng
+### Habits to Avoid
 
-- Dùng ngày sinh, tên người thân, tên công ty hoặc số điện thoại làm thành phần chính.
-- Dùng cùng một mật khẩu cho nhiều dịch vụ hoặc chỉ thay đuôi theo tên dịch vụ/năm.
-- Dùng chuỗi liên tiếp trên bàn phím, mẫu lặp, thay thế ký tự dễ đoán để “đủ phức tạp”.
-- Dùng câu trả lời cho câu hỏi bảo mật dựa trên thông tin cá nhân như một lớp xác thực đáng tin cậy.
-- Dán hoặc gửi mật khẩu để nhờ người khác, chatbot hay công cụ trực tuyến chấm entropy.
+- Using birth dates, relatives' names, company names, or phone numbers as core components.
+- Using the same password across services or only changing the suffix by service name/year.
+- Using adjacent keyboard runs, repeated patterns, or predictable character substitutions to "meet complexity."
+- Relying on answers to security questions based on personal info as a trustworthy authentication layer.
+- Pasting or sending passwords to ask others, chatbots, or online tools to score entropy.
 
-Nếu một mật khẩu dựa trên thông tin cá nhân đã được dùng ở nhiều nơi, việc sửa một vài ký tự thường không đủ. Nên tạo **mật khẩu mới, ngẫu nhiên, duy nhất** cho từng dịch vụ và thay đổi những mật khẩu đã lộ hoặc có căn cứ nghi ngờ bị lộ.
+If a password based on personal info has been used in multiple places, changing a few characters is usually insufficient. Create a **new, random, unique password** for each service and change passwords known or reasonably suspected to have leaked.
 
-## 7. Liên hệ với salt, KDF và vòng đời mật khẩu
+## 7. Connection to Salt, KDFs, and Password Lifecycle
 
-Các lớp bảo vệ giải quyết các vấn đề khác nhau:
+Defense layers solve different problems:
 
-| Kiểm soát | Nguy cơ chính được giảm | Giới hạn |
-| --- | --- | --- |
-| Mật khẩu ngẫu nhiên, duy nhất | Khó suy ra từ dữ kiện cá nhân; hạn chế tái sử dụng khi dịch vụ khác bị lộ. | Cần cách lưu và khôi phục an toàn, thường qua trình quản lý mật khẩu. |
-| Salt ngẫu nhiên riêng cho mỗi hash | Ngăn các hash giống nhau cho cùng mật khẩu và cản việc dùng chung bảng kết quả tính sẵn. | Không ngăn đoán mật khẩu dễ đoán của một tài khoản cụ thể. |
-| Argon2id, scrypt, bcrypt, PBKDF2 với tham số thích hợp | Tăng chi phí của **mỗi** phép thử ngoại tuyến. | Không bảo đảm mật khẩu dễ đoán không bị tìm ra; tăng chi phí cũng tiêu tốn tài nguyên máy chủ. |
-| Pepper được giữ ngoài cơ sở dữ liệu | Có thể thêm rào cản nếu bản hash bị lộ nhưng pepper vẫn được bảo vệ. | Quản lý khóa và xoay vòng phức tạp; không thay thế KDF hay salt. |
-| Rate limit, phát hiện bất thường | Hạn chế dò đoán trực tuyến qua endpoint đăng nhập. | Không áp dụng trực tiếp cho các phép thử ngoại tuyến trên bản hash bị đánh cắp. |
-| MFA và phiên an toàn | Giảm khả năng chiếm tài khoản chỉ bằng mật khẩu bị lộ. | Không ngăn bản thân mật khẩu bị đoán; còn phụ thuộc phương thức MFA và quy trình khôi phục. |
+| Control | Primary Risk Reduced | Limitations |
+|---|---|---|
+| Random, unique passwords | Hard to infer from personal facts; limits reuse when another service leaks. | Requires secure storage and recovery, usually via a password manager. |
+| Unique random salt per hash | Prevents identical hashes for the same password and impedes shared precomputed tables. | Does not stop guessing an easily guessable password on a specific account. |
+| Argon2id, scrypt, bcrypt, PBKDF2 with suitable parameters | Raises the cost of **each** offline attempt. | Does not guarantee a predictable password won't be found; raising cost also consumes server resources. |
+| Pepper kept outside the database | Can add a barrier if hashes leak while pepper stays protected. | Key management and rotation complexity; does not replace KDFs or salts. |
+| Rate limits, anomaly detection | Restricts online guessing through login endpoints. | Does not apply directly to offline trials against stolen hashes. |
+| MFA and secure sessions | Reduces account takeover solely from a compromised password. | Does not prevent the password itself from being guessed; depends on MFA method and recovery flow. |
 
-Đối với hệ thống lưu password hash, một quy trình phù hợp là:
+For a password hash storage system, an appropriate workflow is:
 
 ```mermaid
 flowchart TD
-    A["Đăng ký / đổi mật khẩu"] --> B["Kiểm tra mật khẩu yếu, đã lộ và mẫu quá dễ đoán"]
-    B --> C["Password KDF có salt ngẫu nhiên, chi phí được hiệu chỉnh"]
-    C --> D["Lưu định dạng hash gồm thuật toán, tham số, salt"]
-    D --> E["Đăng nhập: verify với mật khẩu người dùng nhập"]
-    E --> F{"Verify đúng và chính sách cho phép?"}
-    F -- "Không" --> G["Lỗi chung, ghi nhận bảo mật, giới hạn thử"]
-    F -- "Có" --> H["Kiểm tra cần nâng cấp hash"]
-    H --> I["Cập nhật hash có điều kiện nếu cần"]
-    I --> J["MFA / kiểm tra rủi ro trước khi cấp phiên"]
+    A["Registration / password change"] --> B["Check weak, leaked, and overly predictable patterns"]
+    B --> C["Password KDF with unique random salt, calibrated cost"]
+    C --> D["Store hash format with algorithm, parameters, salt"]
+    D --> E["Login: verify against user-entered password"]
+    E --> F{"Verify valid and policy allows?"}
+    F -- "No" --> G["Generic error, security logging, attempt throttling"]
+    F -- "Yes" --> H["Check if hash upgrade needed"]
+    H --> I["Conditionally update hash if needed"]
+    I --> J["MFA / risk check before issuing session"]
 ```
 
-Khi cấu hình KDF thay đổi, hệ thống có thể xác minh hash cũ rồi **rehash sau khi người dùng nhập đúng mật khẩu**; không thể lấy trực tiếp mật khẩu gốc từ hash cũ để chuyển đổi. Nếu nghi ngờ mật khẩu của tài khoản đã bị lộ, chỉ tăng cost hoặc thay salt cho cùng mật khẩu không loại bỏ việc mật khẩu ấy có thể bị kẻ tấn công biết: cần quy trình đặt lại mật khẩu và đánh giá phiên hoạt động.
+When KDF configuration changes, the system can verify the old hash and **rehash after the user enters the correct password**; you cannot extract the original password directly from an old hash to convert it. If an account's password is suspected compromised, merely raising cost or rotating salt for the same password does not remove the chance an attacker already knows it: a password reset flow and active session review are needed.
 
-Để tránh lộ thông tin cá nhân không cần thiết, chính sách mật khẩu chỉ nên xử lý những dữ liệu tối thiểu, dùng thông báo hướng dẫn mang tính tổng quát và **không ghi mật khẩu/giá trị kiểm tra mật khẩu vào log**. Không đưa mật khẩu rõ tới dịch vụ bên ngoài nếu không có thiết kế bảo vệ quyền riêng tư được đánh giá.
+To avoid leaking unnecessary personal info, password policies should process only minimal data, use general guidance messages, and **never write passwords or password-check values to logs**. Never send plaintext passwords to external services without an evaluated privacy-preserving design.
 
-## 8. Thực hành đánh giá tình huống
+## 8. Practical Case Evaluation
 
-**Tình huống 1 — Mật khẩu đạt “đủ loại ký tự”.** Người dùng giả định tên Linh, sinh năm 2001 và đặt `Linh2001!@#`. Bộ kiểm tra chỉ đếm nhóm ký tự cho điểm rất cao.
+**Case 1 — Password meets "all character types."** A hypothetical user named Linh, born in 2001, sets `Linh2001!@#`. A checker that only counts character classes gives a very high score.
 
-**Phân tích:** nhiều thành phần có thể suy từ thông tin cá nhân và dấu kết thúc theo mẫu quen thuộc. Cần ưu tiên mật khẩu ngẫu nhiên hoặc passphrase được sinh ngẫu nhiên, đồng thời xem lại bộ đánh giá dựa trên mẫu.
+**Analysis:** multiple components are inferable from personal info plus a trailing punctuation template. Prioritize random passwords or randomly generated passphrases, and review pattern-based evaluators.
 
-**Tình huống 2 — Công ty bị lộ cơ sở dữ liệu.** Các hash dùng Argon2id và salt riêng, nhưng nhiều người dùng đặt mật khẩu gồm tên công ty và năm hiện tại.
+**Case 2 — Company suffers a database leak.** Hashes use Argon2id and unique salts, yet many users set passwords combining the company name and current year.
 
-**Phân tích:** hệ thống đã tăng chi phí thử đoán nhờ KDF, nhưng các mẫu dễ dự đoán vẫn có thể nằm sớm trong tập ứng viên. Cần ứng phó rò rỉ theo mức độ rủi ro, yêu cầu đặt lại mật khẩu khi cần, kiểm soát đăng nhập bất thường và hỗ trợ MFA. Việc “băm lại cùng mật khẩu” không đủ khi mật khẩu có thể đã bị đoán.
+**Analysis:** the system raised guessing cost via the KDF, yet predictable patterns can still sit early in candidate sets. Respond to the leak according to risk severity, require password resets where needed, monitor anomalous logins, and support MFA. Simply "rehashing the same password" is insufficient when passwords may already have been guessed.
 
-**Tình huống 3 — Kiểm tra thông tin cá nhân quá mức.** Ứng dụng yêu cầu người dùng cung cấp ngày sinh, tên người thân và tên thú cưng chỉ để từ chối mật khẩu chứa các dữ kiện ấy.
+**Case 3 — Excessive personal-info checking.** An application asks users to submit birth date, relatives' names, and pet names solely to reject passwords containing those items.
 
-**Phân tích:** cơ chế này làm phát sinh dữ liệu cá nhân mới và tăng rủi ro bảo mật/quyền riêng tư. Nên dùng danh sách mật khẩu yếu/đã lộ, bộ đánh giá mẫu phù hợp và dữ liệu định danh tối thiểu vốn đã có, thay vì thu thập thêm dữ liệu riêng tư.
+**Analysis:** this mechanism creates new personal data and increases security/privacy risk. Use weak/breached password lists, appropriate pattern evaluators, and minimal identifier data already held, rather than collecting extra private details.
 
-**Tình huống 4 — Chỉ thay số đuôi mỗi năm.** Một mật khẩu bị lộ từ dịch vụ cũ, còn mật khẩu hiện tại chỉ đổi tên ứng dụng và số năm.
+**Case 4 — Changing only trailing digits each year.** A password leaked from an older service, while the current password only changed the app name and year.
 
-**Phân tích:** đối thủ có thể biết quy tắc cá nhân từ mật khẩu cũ. Phương án an toàn là đặt một mật khẩu mới, ngẫu nhiên và riêng cho dịch vụ; đổi những nơi đã tái sử dụng, kiểm tra khả năng chiếm phiên và bật MFA nếu có.
+**Analysis:** an adversary can learn the personal rule from the old password. The safe action is setting a new, random password unique to the service; changing passwords wherever reused, checking for session hijack, and enabling MFA if available.
 
-### Checklist thiết kế và hướng dẫn người dùng
+### Design and User-Guidance Checklist
 
-- [ ] Không đánh đồng độ dài/số loại ký tự với entropy thực tế của mật khẩu tự chọn.
-- [ ] Giải thích vì sao tên, ngày sinh, thú cưng, trường học và dữ liệu công khai làm tăng khả năng bị dự đoán.
-- [ ] Khuyến khích trình quản lý mật khẩu, mật khẩu dài, ngẫu nhiên và riêng cho từng tài khoản.
-- [ ] Kiểm tra mật khẩu yếu hoặc đã lộ; không dùng dữ liệu cá nhân nhạy cảm mới thu thập chỉ để chấm mật khẩu.
-- [ ] Dùng KDF chuyên dụng với salt riêng và chi phí hợp lý; có kế hoạch nâng cấp hash.
-- [ ] Bảo vệ đăng nhập trực tuyến bằng rate limit, MFA, giám sát và quản lý phiên.
-- [ ] Không lưu, gửi, phân tích hoặc log mật khẩu rõ ngoài phạm vi xác thực cần thiết.
-- [ ] Chuẩn bị quy trình thay mật khẩu và thu hồi phiên nếu xảy ra lộ dữ liệu xác thực.
+- [ ] Do not equate length/character-type count with real entropy of self-chosen passwords.
+- [ ] Explain why names, birth dates, pets, schools, and public data increase predictability.
+- [ ] Encourage password managers and long, random, per-account unique passwords.
+- [ ] Check for weak or leaked passwords; do not collect new sensitive personal data just to score passwords.
+- [ ] Use a dedicated KDF with unique salts and reasonable cost; maintain a hash upgrade plan.
+- [ ] Protect online login with rate limits, MFA, monitoring, and session management.
+- [ ] Never store, send, analyze, or log plaintext passwords beyond necessary authentication scope.
+- [ ] Prepare password-change and session-revocation workflows if credential data leaks.
 
-## 9. Tổng kết
+## 9. Summary
 
-Thông tin cá nhân làm cho mật khẩu **dễ được ưu tiên trong các lượt thử đoán** khi đối thủ đã biết chủ tài khoản là ai. Entropy lý thuyết của một chuỗi chọn ngẫu nhiên khác với khả năng chống đoán của một chuỗi do con người tạo theo thói quen; việc thay ký tự, thêm năm hay dấu đặc biệt không tự động bổ sung mức bất định tương ứng. Cách phòng vệ tốt là sinh mật khẩu ngẫu nhiên, dài và duy nhất, kết hợp lưu bằng KDF dành cho mật khẩu có salt và tham số phù hợp, đồng thời bảo vệ luồng đăng nhập và quyền riêng tư của người dùng.
+Personal information makes passwords **easy to prioritize in guessing trials** once an adversary knows who owns the account. Theoretical entropy of a randomly selected string differs from the guess resistance of a string created by human habit; substituting characters, adding a year, or adding special punctuation does not automatically supply equivalent uncertainty. Sound defense generates random, long, unique passwords, pairs them with storage via a password KDF with proper salts and parameters, and protects both the login flow and user privacy.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — hướng dẫn về chính sách mật khẩu, kiểm tra mật khẩu yếu và an toàn đăng nhập.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salt, pepper, password KDF và nâng cấp hash.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — lựa chọn và bảo vệ bí mật xác thực.
-- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing](https://www.rfc-editor.org/rfc/rfc9106) — cơ sở kỹ thuật của Argon2.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — guidance on password policies, weak password checks, and login security.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salts, peppers, password KDFs, and hash upgrades.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — selection and protection of authentication secrets.
+- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing](https://www.rfc-editor.org/rfc/rfc9106) — technical basis of Argon2.

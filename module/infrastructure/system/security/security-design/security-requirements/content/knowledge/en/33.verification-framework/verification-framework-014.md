@@ -1,144 +1,144 @@
-# Yêu cầu configuration
+# Configuration Requirements
 
-## 1. Cấu hình là một phần của hợp đồng bảo mật
+## 1. Configuration Is Part of the Security Contract
 
-Một hệ thống có thể dùng thư viện xác thực đúng cách nhưng vẫn cho phép đăng nhập thiếu bước xác minh vì một cờ cấu hình bị tắt. Cơ chế phân quyền có thể được thiết kế cẩn thận nhưng bị vô hiệu hóa bởi chế độ phát triển được bật trong môi trường sản xuất. Khi đó, lỗi nằm ở trạng thái triển khai thực tế, dù mã nguồn đã vượt qua nhiều bài kiểm thử.
+A system can use an authentication library correctly yet still allow logins missing a verification step because a configuration flag was turned off. An authorization mechanism can be carefully designed yet disabled by development mode left enabled in production. In that case, the flaw resides in the actual deployment state, even if source code passed many tests.
 
-Trong chương **Verification framework**, yêu cầu configuration là yêu cầu bảo mật đối với cách hệ thống định nghĩa, cung cấp, kiểm tra, thay đổi và vận hành cấu hình. Mục tiêu là biến các mục tiêu an toàn thông tin và kết quả mô hình đe dọa thành điều kiện cụ thể, đo được và có bằng chứng kiểm chứng.
+In the **Verification framework** chapter, configuration requirements are security requirements governing how a system defines, supplies, validates, modifies, and operates configuration. The goal is to turn information security objectives and threat model outcomes into concrete, measurable conditions backed by verification evidence.
 
-Một yêu cầu tốt phải trả lời được:
+A good requirement must answer:
 
-- Giá trị hoặc ràng buộc nào bắt buộc tại từng môi trường?
-- Ai được thay đổi, qua kênh nào và với quyền gì?
-- Hệ thống xử lý thế nào khi giá trị thiếu, sai, hết hạn hoặc không đáng tin?
-- Làm sao xác định cấu hình thực sự đang có hiệu lực?
-- Kiểm thử nào chứng minh yêu cầu được đáp ứng, trên phiên bản nào?
+- Which values or constraints are mandatory in each environment?
+- Who may modify them, through which channels, and under what permissions?
+- How does the system handle missing, invalid, expired, or untrusted values?
+- How is the actually effective configuration determined?
+- Which tests prove the requirement is met, and on which version?
 
-Bài học sử dụng ví dụ một dịch vụ quản lý hồ sơ đa khách hàng, có API, cổng quản trị, kho secret, dịch vụ phân quyền và pipeline triển khai. Các mã yêu cầu, ngưỡng thời gian và quy trình dưới đây là **đặc tả minh họa cho hệ thống giả định**, cần được điều chỉnh theo rủi ro và mục tiêu vận hành của sản phẩm thực tế. Chúng không phải các mức bắt buộc chung cho mọi hệ thống.
+This lesson uses an example multi-tenant profile management service with an API, admin portal, secret store, authorization service, and deployment pipeline. Requirement IDs, time thresholds, and processes below are **illustrative specifications for a hypothetical system**, needing adjustment to the risks and operational goals of real products. They are not universal mandatory levels for every system.
 
-## 2. Xác định phạm vi và các loại cấu hình
+## 2. Defining Scope and Configuration Types
 
-Configuration bao gồm nhiều thứ hơn một tệp YAML. Cấu hình có thể được tạo từ manifest triển khai, biến môi trường, tham số khởi động, cờ tính năng, chính sách của nền tảng và dữ liệu quản trị được nạp khi chạy.
+Configuration encompasses more than a YAML file. Configuration can be assembled from deployment manifests, environment variables, startup flags, feature flags, platform policies, and admin data loaded at runtime.
 
-| Nhóm cấu hình | Ví dụ | Rủi ro cần chuyển thành yêu cầu |
+| Configuration Group | Examples | Risks to Turn into Requirements |
 | --- | --- | --- |
-| Xác thực và phiên | Bước xác minh bổ sung, thời hạn phiên, danh sách bên phát hành token | Giảm mức xác thực, chấp nhận phiên ngoài chính sách |
-| Phân quyền | Chế độ kiểm tra quyền, chính sách tenant, quyền quản trị | Bỏ qua kiểm tra quyền, truy cập chéo tenant |
-| Bảo vệ dữ liệu | Bật mã hóa, tham chiếu khóa, thời hạn lưu dữ liệu | Dữ liệu không được bảo vệ hoặc lưu quá thời hạn đã duyệt |
-| Kết nối | Đích kết nối, kiểm tra chứng thư, danh sách nguồn truy cập | Kết nối đến đích giả, lộ dữ liệu qua kênh không được phép |
-| Logging và giám sát | Loại sự kiện, che dữ liệu, đích nhận log | Mất dấu thay đổi hoặc ghi lộ secret |
-| Chế độ vận hành | Debug, endpoint chẩn đoán, cờ thử nghiệm | Lộ thông tin nội bộ, xuất hiện đường truy cập ngoài dự kiến |
-| Khả dụng và phục hồi | Timeout, retry, giới hạn tài nguyên, nguồn cấu hình dự phòng | Cạn tài nguyên, phục hồi bằng cấu hình không còn an toàn |
+| Authentication and sessions | Additional verification steps, session lifetimes, token issuer lists | Lowering auth level, accepting out-of-policy sessions |
+| Authorization | Permission enforcement mode, tenant policies, admin rights | Bypassing permission checks, cross-tenant access |
+| Data protection | Enabling encryption, key references, data retention periods | Unprotected data or retention exceeding approved limits |
+| Connections | Target endpoints, certificate checks, allowed source lists | Connecting to spoofed targets, leaks over prohibited channels |
+| Logging and monitoring | Event types, data masking, log destinations | Losing audit trails or logging secrets |
+| Operational modes | Debug flags, diagnostic endpoints, test flags | Leaking internal info, unexpected access paths appearing |
+| Availability and recovery | Timeouts, retries, resource limits, fallback config sources | Resource exhaustion, recovering into insecure configs |
 
-Cần phân biệt:
+Distinguish:
 
-**Cấu hình mong muốn** là trạng thái đã được phê duyệt trong nguồn chuẩn.
+**Desired configuration** is the approved state in the authoritative source.
 
-**Cấu hình có hiệu lực** là kết quả sau khi áp dụng giá trị mặc định, thứ tự ưu tiên nguồn, nội suy và chuyển đổi kiểu, tại một tiến trình cụ thể.
+**Effective configuration** is the result after applying defaults, source precedence, interpolation, and type conversion within a specific process.
 
-**Baseline bảo mật** là tập ràng buộc mà cấu hình có hiệu lực phải tuân thủ. Baseline có thể quy định một giá trị chính xác hoặc quan hệ giữa nhiều giá trị, chẳng hạn thời hạn chờ không vượt quá thời hạn phiên.
+**Security baseline** is the set of constraints effective configuration must obey. A baseline may specify an exact value or cross-field relationships, such as idle timeout not exceeding session lifetime.
 
-**Drift** là sai lệch giữa trạng thái mong muốn và trạng thái thực tế, hoặc giữa trạng thái thực tế và baseline. Một cấu hình đúng với tệp triển khai vẫn có thể vi phạm baseline nếu chính tệp đó chứa giá trị không an toàn.
+**Drift** is divergence between desired state and actual state, or between actual state and baseline. A configuration matching its deployment manifest can still violate the baseline if the manifest itself holds unsafe values.
 
-Verification phải kiểm tra cả bốn khía cạnh. Chỉ so sánh tệp trong repository không chứng minh được trạng thái đang chạy.
+Verification must inspect all four aspects. Comparing files in a repository alone does not prove running state.
 
-## 3. Đi từ mô hình đe dọa đến yêu cầu cấu hình
+## 3. From Threat Model to Configuration Requirements
 
-### 3.1. Xác định tài sản và ranh giới tin cậy
+### 3.1. Identifying Assets and Trust Boundaries
 
-Trong ví dụ này, các tài sản cần bảo vệ gồm hồ sơ khách hàng, khóa truy cập dịch vụ, phiên quản trị, chính sách phân quyền và lịch sử thay đổi.
+In this example, assets needing protection include customer profiles, service access keys, admin sessions, authorization policies, and change histories.
 
-Những ranh giới cần xét gồm:
+Boundaries to examine include:
 
-1. Người sửa cấu hình với người phê duyệt và phát hành cấu hình.
-2. Pipeline triển khai với hệ thống cấu hình của môi trường sản xuất.
-3. Kho secret với tiến trình sử dụng secret.
-4. Cổng quản trị với API quản lý cấu hình.
-5. Cấu hình toàn hệ thống với cấu hình dành riêng cho từng tenant.
+1. Configuration editors vs. configuration approvers and releasers.
+2. Deployment pipelines vs. production configuration systems.
+3. Secret stores vs. processes consuming secrets.
+4. Admin portals vs. configuration management APIs.
+5. System-wide configuration vs. tenant-specific configuration.
 
-Mỗi ranh giới phải có cách xác thực chủ thể, giới hạn quyền và ghi nhận hoạt động phù hợp. Không mặc định rằng người có quyền sửa một biến môi trường cũng được phép tắt kiểm tra phân quyền.
+Every boundary needs appropriate principal authentication, permission bounds, and activity recording. Never assume someone permitted to edit an environment variable is also permitted to disable authorization checks.
 
-### 3.2. Lập chuỗi truy vết
+### 3.2. Building Traceability Chains
 
-Một chuỗi truy vết có thể bắt đầu như sau:
+A traceability chain can begin as follows:
 
-> Mục tiêu: bảo vệ hồ sơ giữa các tenant → rủi ro: người vận hành tắt kiểm tra tenant bằng cờ cấu hình → yêu cầu: cấu hình sản xuất không có khả năng bỏ qua kiểm tra tenant → kiểm thử: mọi cách đưa cờ bỏ qua vào cấu hình đều bị từ chối trước kích hoạt.
+> Objective: protect profiles across tenants → risk: an operator disables tenant checks via a config flag → requirement: production configs cannot disable tenant checking → test: every attempt to introduce the bypass flag into config is rejected prior to activation.
 
-| Rủi ro | Kịch bản lạm dụng | Yêu cầu liên quan | Bằng chứng cần có |
+| Risk | Abuse Scenario | Related Requirements | Required Evidence |
 | --- | --- | --- | --- |
-| R-01: giảm mức bảo vệ | Thay cấu hình sản xuất để bật debug hoặc tắt kiểm tra quyền | CFG-02, CFG-03, CFG-04 | Kết quả kiểm tra baseline và thử kích hoạt cấu hình sai |
-| R-02: thay đổi trái phép | Người chỉ có quyền xem gọi API cập nhật cấu hình | CFG-01, CFG-06 | Kiểm thử phân quyền và sự kiện từ chối |
-| R-03: lộ secret | Giá trị bí mật xuất hiện trong biến cấu hình, log hoặc bằng chứng kiểm thử | CFG-05, CFG-09 | Kết quả kiểm tra luồng secret và bản log đã che dữ liệu |
-| R-04: trạng thái không nhất quán | Một số instance giữ chính sách cũ sau khi thay đổi | CFG-07, CFG-08 | Bằng chứng hội tụ, kiểm tra readiness và drift |
-| R-05: phục hồi làm tái xuất hiện lỗ hổng | Rollback đưa về cấu hình đã bị thu hồi | CFG-10 | Kết quả diễn tập rollback và kiểm tra phiên bản được phép |
-| R-06: vượt ranh giới tenant | Quản trị viên tenant sửa tham số bảo mật toàn hệ thống | CFG-01, CFG-04 | Kiểm thử chéo tenant và kiểm tra schema theo phạm vi |
+| R-01: reduced protection | Edit production config to enable debug or turn off permission checks | CFG-02, CFG-03, CFG-04 | Baseline check results and tests attempting bad config activation |
+| R-02: unauthorized edits | Read-only user calls config update API | CFG-01, CFG-06 | Authorization tests and denial events |
+| R-03: secret exposure | Secret values appear in config variables, logs, or test evidence | CFG-05, CFG-09 | Secret-flow checks and redacted logs |
+| R-04: inconsistent state | Some instances keep old policies after changes | CFG-07, CFG-08 | Convergence evidence, readiness, and drift checks |
+| R-05: recovery reintroduces flaws | Rollback reverts to a revoked configuration | CFG-10 | Rollback drill outcomes and allowed-version checks |
+| R-06: crossing tenant bounds | Tenant admin edits system-wide security parameters | CFG-01, CFG-04 | Cross-tenant tests and scoped schema checks |
 
-Đường truy vết phải đi được cả hai chiều: từ một yêu cầu tìm ra rủi ro mà nó xử lý, và từ rủi ro tìm ra các yêu cầu cùng bằng chứng kiểm chứng. Một rủi ro có thể cần nhiều yêu cầu; một yêu cầu cũng có thể giảm nhiều rủi ro.
+Traceability must work both ways: from a requirement find the risks it mitigates, and from a risk find requirements and verification evidence. One risk may require multiple requirements; one requirement may reduce multiple risks.
 
-## 4. Cấu trúc của một yêu cầu có thể kiểm chứng
+## 4. Structure of a Verifiable Requirement
 
-Không nên viết: “Hệ thống phải hỗ trợ cấu hình an toàn”. Người triển khai và người kiểm thử không có cơ sở thống nhất để quyết định đạt hay không đạt.
+Do not write: "The system must support secure configuration." Implementers and testers lack an agreed basis to decide pass or fail.
 
-Một yêu cầu configuration nên có các thành phần sau:
+A configuration requirement should include these elements:
 
-| Thành phần | Nội dung cần đặc tả |
+| Element | What to Specify |
 | --- | --- |
-| Định danh và mục tiêu | Mã duy nhất, tài sản được bảo vệ, rủi ro liên quan |
-| Phạm vi | Môi trường, dịch vụ, tenant, instance và loại cấu hình áp dụng |
-| Chủ thể | Người hoặc thành phần được phép thực hiện hành động |
-| Điều kiện kích hoạt | Khởi động, triển khai, reload, thay đổi secret hoặc phục hồi |
-| Quy tắc | Giá trị, miền giá trị, quan hệ giữa các trường và nguồn được phép |
-| Hành vi lỗi | Từ chối, tiếp tục dùng bản đã xác minh, rút instance khỏi lưu lượng hoặc hành động cụ thể khác |
-| Chỉ số | Mốc bắt đầu, mốc kết thúc, giới hạn và cách quan sát |
-| Kiểm chứng | Ca dương, ca âm, thử lỗi phụ thuộc và bằng chứng cần lưu |
-| Trách nhiệm | Người sở hữu yêu cầu, người triển khai và người xác nhận |
+| Identifier and goal | Unique ID, protected assets, related risks |
+| Scope | Environments, services, tenants, instances, and applicable config types |
+| Principals | People or components permitted to execute the action |
+| Triggers | Startup, deployment, reload, secret rotation, or recovery |
+| Rules | Values, domains, cross-field constraints, and permitted sources |
+| Failure behavior | Reject, keep verified version, drain instance from traffic, or other concrete action |
+| Metrics | Start anchor, end anchor, limits, and how observed |
+| Verification | Positive cases, negative cases, dependency fault tests, and evidence to store |
+| Accountability | Requirement owner, implementer, and verifier |
 
-Ví dụ cụ thể:
+Concrete example:
 
-> **CFG-03:** Trong môi trường sản xuất, trước khi một instance nhận lưu lượng hoặc kích hoạt cấu hình mới, hệ thống phải xác minh rằng chế độ debug bị tắt, endpoint quản trị không được công khai và kiểm tra quyền luôn được thực hiện. Nếu bất kỳ điều kiện nào không đạt, cấu hình mới không được kích hoạt. Instance chưa có cấu hình hợp lệ không được báo sẵn sàng phục vụ. Kết quả kiểm tra phải ghi mã yêu cầu, phiên bản baseline và phiên bản cấu hình, không ghi giá trị secret.
+> **CFG-03:** In production, before an instance accepts traffic or activates a new configuration, the system must verify that debug mode is off, admin endpoints are not publicly exposed, and authorization checks remain enforced. If any condition fails, the new configuration must not activate. Instances lacking valid configuration must never report ready for service. Verification outputs must record requirement ID, baseline version, and config version without logging secret values.
 
-Câu này xác định rõ thời điểm kiểm tra, điều kiện đạt, hành vi khi lỗi và bằng chứng. Chi tiết về cơ chế kiểm tra nằm trong thiết kế triển khai nhưng phải đủ để thực hiện đúng hợp đồng đó.
+This statement specifies check timing, pass conditions, failure behavior, and evidence. Implementation mechanisms belong in design specs yet must fulfill this contract.
 
-Không gộp tất cả yêu cầu vào một câu dài như ví dụ trên khi quản lý trong công cụ thực tế. Có thể chia thành các tiêu chí chấp nhận để từng điều kiện có kết quả riêng.
+Do not cram all requirements into one long sentence like the example when tracking in real tooling. Split into acceptance criteria so each condition produces an independent outcome.
 
-## 5. Baseline và hợp đồng nguồn cấu hình
+## 5. Baselines and Configuration Source Contracts
 
-### 5.1. Định nghĩa baseline theo môi trường
+### 5.1. Defining Baselines per Environment
 
-Môi trường phát triển, kiểm thử và sản xuất có thể cần các giá trị khác nhau. Điều đó không có nghĩa môi trường kiểm thử được phép dùng secret thật của sản xuất hoặc được phép tùy ý bỏ qua phân quyền.
+Development, testing, and production environments may need differing values. That never means test environments can use real production secrets or arbitrarily skip authorization.
 
-| Thuộc tính | Phát triển cục bộ | Kiểm thử tích hợp | Sản xuất |
+| Attribute | Local Development | Integration Testing | Production |
 | --- | --- | --- | --- |
-| Danh tính truy cập dịch vụ | Danh tính riêng cho môi trường | Danh tính kiểm thử được giới hạn | Danh tính vận hành được phê duyệt |
-| Dữ liệu | Dữ liệu giả | Dữ liệu tổng hợp hoặc đã xử lý theo chính sách | Dữ liệu trong phạm vi được cấp quyền |
-| Debug | Có thể bật trong phạm vi cục bộ được quy định | Chỉ bật theo profile kiểm thử đã duyệt | Tắt |
-| Secret | Không dùng secret sản xuất | Không dùng secret sản xuất | Lấy từ nguồn secret được cho phép |
-| Kiểm tra phân quyền | Luôn thực hiện trong luồng cần kiểm chứng | Luôn thực hiện | Luôn thực hiện |
-| Ngoại lệ | Có giới hạn và không được phát hành sang môi trường khác | Có giới hạn và có thời hạn | Theo cơ chế ngoại lệ được phê duyệt |
+| Service access identities | Environment-specific identities | Restricted test identities | Approved operational identities |
+| Data | Dummy data | Synthetic or policy-sanitized data | Authorized-scope data |
+| Debug | Can enable within defined local scope | Enabled only under approved test profiles | Disabled |
+| Secrets | Never use production secrets | Never use production secrets | Fetched from approved secret sources |
+| Authorization checks | Enforced across flows needing verification | Always enforced | Always enforced |
+| Exceptions | Bounded and never promoted to other environments | Bounded and time-limited | Per approved exception process |
 
-Nếu cần mô phỏng cơ chế xác thực trong kiểm thử, phải coi đó là một profile riêng, dùng danh tính và hạ tầng riêng. Cần có kiểm tra ngăn profile này đi vào sản xuất.
+If simulating authentication mechanisms in testing, treat that as a dedicated profile using dedicated identities and infrastructure. Enforce checks preventing that profile from reaching production.
 
-Baseline cũng cần được quản lý phiên bản. Khi baseline thay đổi, kết quả “PASS” của phiên bản cũ không tự chứng minh bản phát hành mới đã đáp ứng baseline mới.
+Baselines also need version management. When a baseline changes, older "PASS" results do not prove new releases satisfy the updated baseline.
 
-### 5.2. Đặc tả thứ tự ưu tiên nguồn
+### 5.2. Specifying Source Precedence
 
-Cùng một khóa có thể xuất hiện trong tệp, biến môi trường và cổng quản trị. Nếu không quy định thứ tự ưu tiên, người vận hành có thể tưởng rằng đã tắt debug trong manifest nhưng tiến trình vẫn nhận giá trị bật từ nguồn khác.
+The same key may appear in files, environment variables, and admin portals. Without explicit precedence rules, operators may believe debug was disabled in manifests while processes receive enabled values from another source.
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-- Giá trị mặc định trong mã chỉ là đầu vào ban đầu; mọi trường bắt buộc vẫn phải được kiểm tra.
-- Các trường bảo mật lấy từ bundle cấu hình đã được phê duyệt và xác minh nguồn gốc.
-- Biến môi trường chỉ được cung cấp các trường có trong danh sách cho phép, chẳng hạn tham chiếu tới bundle hoặc secret.
-- Cổng quản trị chỉ được sửa các trường vận hành đã được phân quyền; không được tạo đường ghi trực tiếp vượt baseline.
-- Giá trị có hiệu lực sau hợp nhất phải tiếp tục vượt qua kiểm tra schema và chính sách.
+- Code defaults serve only as initial inputs; all mandatory fields still require checking.
+- Security fields originate from approved, origin-verified configuration bundles.
+- Environment variables may supply only allowlisted fields, such as bundle or secret references.
+- Admin portals may edit only permissioned operational fields; never open direct write paths bypassing baselines.
+- Effective post-merge values must still pass schema and policy validation.
 
-Không nhất thiết mọi hệ thống phải chọn thứ tự như trên. Yêu cầu cốt lõi là có một thứ tự rõ ràng, có thể kiểm thử và không để nguồn ưu tiên cao hơn âm thầm làm yếu kiểm soát.
+Not every system must pick this exact order. The core requirement is having a clear, testable precedence order where higher-priority sources never silently weaken controls.
 
-Với nguồn cấu hình từ xa, hợp đồng còn phải nêu cách xác thực nguồn, bảo vệ tính toàn vẹn, kiểm tra phiên bản và xử lý replay. Một bản cấu hình có chữ ký hợp lệ vẫn có thể đã hết hạn hoặc bị thu hồi. Kiểm tra chữ ký không thay thế kiểm tra trạng thái được phép sử dụng.
+For remote config sources, contracts must also cover source authentication, integrity protection, version checks, and replay handling. A validly signed config may still be expired or revoked. Signature checks do not replace active-status checks.
 
-### 5.3. Schema hợp lệ chưa đủ
+### 5.3. Valid Schemas Alone Are Insufficient
 
-Ví dụ cấu hình dưới đây dùng tham chiếu thay cho giá trị secret:
+The config example below uses references instead of secret values:
 
 ~~~yaml
 environment: production
@@ -168,287 +168,287 @@ logging:
   redactSensitiveFields: true
 ~~~
 
-Đây là cấu hình ứng dụng minh họa, không phải định dạng bắt buộc hoặc tệp metadata bài học. Tham chiếu secret là ký hiệu giả; không chứa thông tin đăng nhập thật.
+This is an illustrative application config, not a mandatory format or lesson metadata file. Secret references are dummy placeholders containing no real credentials.
 
-Schema có thể xác nhận `debug` là boolean và thời hạn phiên là số nguyên dương. Chính sách ngữ nghĩa phải kiểm tra thêm:
+Schemas can verify `debug` is boolean and timeouts are positive integers. Semantic policies must additionally verify:
 
-- Với `environment: production`, `debug` bắt buộc bằng `false`.
-- Thời hạn chờ không được lớn hơn thời hạn phiên tuyệt đối.
-- `authorizationMode` và `tenantIsolation` phải thuộc chế độ được phép.
-- Tham chiếu secret phải thuộc môi trường và phạm vi dịch vụ được cấp quyền.
-- Các trường không được hỗ trợ không được âm thầm bị bỏ qua.
-- Không chấp nhận các khóa trùng tên trong định dạng cấu hình nếu chúng có thể gây cách diễn giải khác nhau giữa các thành phần.
+- When `environment: production`, `debug` must equal `false`.
+- Idle timeout must not exceed absolute session lifetime.
+- `authorizationMode` and `tenantIsolation` must match permitted modes.
+- Secret references must match authorized environments and service scopes.
+- Unsupported fields must never be silently ignored.
+- Duplicate key names in config formats must be rejected whenever they risk differing interpretations across components.
 
-Các con số trong ví dụ chỉ minh họa quan hệ giữa các trường. Khi viết yêu cầu thực tế, phải xác định lý do chọn ngưỡng, tác động đến người dùng và cách kiểm thử thời hạn.
+Numbers in the example illustrate cross-field relationships. When writing real requirements, state threshold rationale, user impact, and how timeouts are tested.
 
-## 6. Bộ yêu cầu minh họa và tiêu chí chấp nhận
+## 6. Illustrative Requirement Set and Acceptance Criteria
 
-### CFG-01 — Phân quyền truy cập và quản lý cấu hình
+### CFG-01 — Access and Management Permissions for Configuration
 
-**Yêu cầu:** Hệ thống phải phân biệt quyền xem cấu hình đã che dữ liệu, đề xuất thay đổi, phê duyệt và kích hoạt. Mỗi hành động phải được kiểm tra quyền ở phía xử lý yêu cầu, trong đúng phạm vi môi trường và tenant.
+**Requirement:** The system must distinguish rights to view masked configs, propose changes, approve, and activate. Every action must be authorized server-side within exact environment and tenant scope.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Người chỉ có quyền xem không thể cập nhật qua giao diện, API hoặc lời gọi trực tiếp tới kênh quản lý cấu hình.
-- Quản trị viên của tenant A không thể đọc hoặc thay đổi cấu hình riêng của tenant B, kể cả khi biết định danh tài nguyên.
-- Vai trò quản trị tenant không có quyền sửa chính sách bảo mật toàn hệ thống.
-- Kênh máy với máy dùng danh tính riêng và quyền tối thiểu; không dùng chung thông tin xác thực của người vận hành.
-- Thao tác được chấp nhận hoặc bị từ chối đều có bằng chứng đủ để quy về chủ thể và hành động, theo chính sách logging.
+- Read-only users cannot update via UI, API, or direct calls to config management channels.
+- Tenant A admins cannot read or modify tenant B's configs even if knowing resource IDs.
+- Tenant admin roles lack permission to alter system-wide security policies.
+- Machine-to-machine channels use dedicated identities with least privilege; never share operator credentials.
+- Accepted or denied operations leave evidence sufficient to attribute subject and action per logging policy.
 
-**Kiểm chứng:** Kiểm thử ma trận vai trò × hành động × tài nguyên, bao gồm yêu cầu sửa định danh tenant và lời gọi bỏ qua giao diện.
+**Verification:** Role × action × resource matrix tests, including requests altering tenant IDs and calls bypassing the UI.
 
-### CFG-02 — Kiểm tra kiểu, miền giá trị và ngữ nghĩa
+### CFG-02 — Type, Range, and Semantic Validation
 
-**Yêu cầu:** Mọi cấu hình phải được kiểm tra trước kích hoạt theo schema cùng phiên bản và các quy tắc liên trường. Cấu hình sai không được áp dụng một phần.
+**Requirement:** All configuration must be validated prior to activation against versioned schemas and cross-field rules. Invalid configurations must never apply partially.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Từ chối trường bắt buộc bị thiếu, sai kiểu, ngoài miền giá trị, khóa trùng và khóa không được hỗ trợ.
-- Từ chối quan hệ không hợp lệ, chẳng hạn thời hạn chờ lớn hơn thời hạn phiên tuyệt đối.
-- Trường bắt buộc không được nhận chuỗi rỗng rồi tự chuyển thành giá trị làm yếu bảo vệ.
-- Thông báo lỗi chỉ rõ đường dẫn trường và mã quy tắc, không trả về secret.
-- Các bộ phân tích cấu hình ở pipeline và runtime diễn giải thống nhất các giá trị có ý nghĩa bảo mật.
+- Reject missing mandatory fields, wrong types, out-of-range values, duplicate keys, and unsupported keys.
+- Reject invalid relationships, such as idle timeout exceeding absolute session lifetime.
+- Mandatory fields never accept empty strings and convert into protection-weakening defaults.
+- Error messages specify field path and rule code without returning secrets.
+- Pipeline and runtime config parsers interpret security-relevant values consistently.
 
-**Kiểm chứng:** Các bộ dữ liệu hợp lệ, không hợp lệ và sát biên; ca kiểm thử khác biệt cách diễn giải giữa kiểm tra trước triển khai và runtime.
+**Verification:** Valid, invalid, and boundary datasets; tests probing interpretation mismatches between pre-deploy checks and runtime.
 
-### CFG-03 — Baseline sản xuất và chế độ khởi động
+### CFG-03 — Production Baselines and Startup Modes
 
-**Yêu cầu:** Mỗi instance chỉ được nhận lưu lượng sau khi cấu hình có hiệu lực đáp ứng baseline sản xuất. Quy tắc này áp dụng cả lúc khởi động và reload.
+**Requirement:** Each instance accepts traffic only after its effective configuration meets the production baseline. This rule applies at both startup and reload.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Từ chối debug, profile mô phỏng xác thực và chế độ bỏ qua kiểm tra quyền trong sản xuất.
-- Không công khai endpoint quản trị trái với chính sách tiếp cận đã định.
-- Không cho phép tắt kiểm tra danh tính máy chủ đối với kết nối thuộc phạm vi phải xác thực bên nhận.
-- Instance chưa có cấu hình hợp lệ không báo sẵn sàng phục vụ lưu lượng nghiệp vụ.
-- Bản cập nhật không hợp lệ không làm mất cấu hình hợp lệ đang hoạt động. Việc tiếp tục dùng bản cũ còn phụ thuộc vào điều kiện hiệu lực của CFG-04.
+- Reject debug flags, simulated-auth profiles, and permission-bypass modes in production.
+- Never expose admin endpoints against defined accessibility policies.
+- Disallow disabling server identity checks on connections requiring peer verification.
+- Instances lacking valid configuration never report ready for business traffic.
+- Invalid updates never destroy active valid configs. Continuing with the old version remains subject to `CFG-04` validity rules.
 
-**Kiểm chứng:** Khởi động với cấu hình sai; reload cấu hình sai khi có lưu lượng; kiểm tra trạng thái readiness và hành vi truy cập thực tế.
+**Verification:** Boot with invalid configs; reload invalid configs under traffic; inspect readiness and real access behavior.
 
-### CFG-04 — Nguồn đáng tin, hiệu lực và chống hạ mức bảo vệ
+### CFG-04 — Trusted Sources, Validity, and Anti-Downgrade
 
-**Yêu cầu:** Chỉ được kích hoạt cấu hình đến từ nguồn đã xác thực, bảo đảm toàn vẹn và còn được phép sử dụng. Không nguồn ghi đè nào được vượt các ràng buộc tối thiểu của baseline.
+**Requirement:** Activate only configurations from authenticated, integrity-protected, currently permitted sources. No override source may breach baseline floor constraints.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Từ chối bundle bị sửa, có dấu xác minh không hợp lệ, không đúng môi trường, đã hết hạn hoặc nằm trong danh sách bị thu hồi.
-- Không chọn một bản cũ chỉ vì bản đó từng được ký hoặc từng chạy thành công.
-- Thứ tự ưu tiên nguồn được mô tả và kiểm thử cho từng nhóm tham số bảo mật.
-- Khi không lấy được cấu hình mới, bản đang chạy chỉ được tiếp tục sử dụng trong giới hạn đã đặc tả cho từng nhóm tham số.
-- Nếu không còn bản được phép sử dụng, hệ thống chuyển sang trạng thái đã quy định, chẳng hạn ngừng nhận yêu cầu cần chính sách đó; không tự tạo cấu hình dễ dãi.
+- Reject tampered bundles, invalid verification signatures, wrong environments, expired bundles, or revoked versions.
+- Never pick an old version merely because it was once signed or ran successfully.
+- Source precedence is documented and tested for each security parameter group.
+- When new configs cannot be fetched, running versions continue only within specified per-group bounds.
+- When no permitted version remains, the system enters its specified safe state, such as halting requests needing that policy; never synthesize permissive configs.
 
-**Kiểm chứng:** Giả lập nguồn không truy cập được, bundle bị thay đổi, replay bản bị thu hồi và biến môi trường cố ghi đè trường bị cấm.
+**Verification:** Simulate unreachable sources, tampered bundles, replayed revoked versions, and env vars trying to override prohibited fields.
 
-Cần nêu rõ giới hạn của việc tiếp tục sử dụng bản đã xác minh. Ví dụ, chính sách phân quyền có thể cần cập nhật nhanh hơn cấu hình giao diện. Không dùng một thời hạn cache chung nếu các nhóm có rủi ro khác nhau.
+State bounds explicitly for continuing verified versions. For example, authorization policies may need fresher updates than UI configs. Never share one global cache limit when parameter groups carry differing risks.
 
-### CFG-05 — Tách secret khỏi cấu hình thông thường
+### CFG-05 — Separating Secrets from Routine Configuration
 
-**Yêu cầu:** Tệp cấu hình, bản xem trước thay đổi và bằng chứng kiểm chứng chỉ được chứa tham chiếu secret hoặc dữ liệu đã được che theo chính sách. Giá trị secret chỉ được cấp cho danh tính runtime được phép.
+**Requirement:** Config files, change previews, and verification evidence may hold only secret references or policy-redacted data. Raw secret values are supplied solely to authorized runtime identities.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Không đưa secret dưới dạng rõ vào repository, artifact triển khai hoặc đầu ra pipeline.
-- Hệ thống không ghi giá trị secret vào thông báo lỗi, log khởi động, endpoint chẩn đoán và báo cáo cấu hình có hiệu lực.
-- Quyền đọc secret được giới hạn theo dịch vụ và môi trường; biết tham chiếu không đồng nghĩa có quyền lấy giá trị.
-- Quá trình xoay secret có bước xác nhận dịch vụ sử dụng được bản mới, sau đó thu hồi bản cũ theo kế hoạch.
-- Khi không lấy được secret, hành vi được đặc tả rõ. Không thay secret thiếu bằng chuỗi rỗng, giá trị mẫu hoặc tài khoản dùng chung.
+- Zero plaintext secrets in repositories, deployment artifacts, or pipeline outputs.
+- System logs no secrets in error messages, startup logs, diagnostic endpoints, or effective-config reports.
+- Secret read rights are scoped by service and environment; knowing a reference grants no right to fetch values.
+- Secret rotation verifies services consume the new version before retiring the old version per plan.
+- Behavior when secrets cannot be fetched is clearly specified. Never replace missing secrets with empty strings, sample values, or shared accounts.
 
-**Kiểm chứng:** Dùng secret giả có dấu nhận diện trong môi trường kiểm thử, gây lỗi tại các bước nạp và kết nối, rồi kiểm tra các đầu ra trong phạm vi thử nghiệm. Kết quả này cần kết hợp rà soát các đường xuất dữ liệu; một lần tìm không thấy dấu nhận diện chưa chứng minh mọi đường lỗi đều an toàn.
+**Verification:** Inject identifiable dummy secrets in test environments, trigger fetch/connection faults, and inspect in-scope outputs. Combine with data-emission path reviews; one missed-canary scan does not prove all error paths are safe.
 
-Việc che dữ liệu phải dựa trên phân loại trường và cấu trúc dữ liệu. Chỉ tìm tên có chữ “password” hoặc “token” dễ bỏ sót khóa API, chuỗi kết nối và dữ liệu nhạy cảm mang tên khác.
+Masking must rest on field classifications and data structures. Searching only for names containing "password" or "token" easily misses API keys, connection strings, and differently named sensitive values.
 
-### CFG-06 — Phê duyệt và ghi nhận thay đổi nhạy cảm
+### CFG-06 — Approving and Recording Sensitive Changes
 
-**Yêu cầu:** Các thay đổi thuộc danh sách nhạy cảm, như giảm yêu cầu xác thực, sửa quyền, thay đích truyền dữ liệu hoặc thay chính sách logging bảo mật, phải có phê duyệt độc lập trước kích hoạt.
+**Requirement:** Sensitive changes—such as lowering auth requirements, editing permissions, altering data targets, or changing security logging policies—require independent approval before activation.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Trong quy trình thông thường của ví dụ này, người đề xuất không được tự phê duyệt thay đổi nhạy cảm của mình.
-- Quy tắc phê duyệt được cưỡng chế tại kênh kích hoạt; bỏ qua giao diện không bỏ qua được quy tắc.
-- Sự kiện thay đổi chứa chủ thể, lý do, môi trường, định danh yêu cầu thay đổi, phiên bản trước/sau và kết quả.
-- Bản so sánh trước/sau không lộ secret hoặc dữ liệu nhạy cảm.
-- Đường xử lý khẩn cấp có quyền tạm thời, phạm vi hẹp, thời hạn kết thúc, logging và trách nhiệm rà soát được xác định trước.
+- In this example's normal workflow, proposers cannot self-approve their own sensitive changes.
+- Approval rules enforce at the activation channel; bypassing UI never bypasses rules.
+- Change events contain principal, reason, environment, change-request ID, before/after versions, and outcome.
+- Before/after diffs leak zero secrets or sensitive data.
+- Break-glass paths define temporary rights, narrow scope, expiration, logging, and post-change review duties upfront.
 
-**Kiểm chứng:** Thử tự phê duyệt, dùng phê duyệt của phiên bản khác, gọi trực tiếp API kích hoạt và dùng quyền khẩn cấp đã hết hạn.
+**Verification:** Attempt self-approval, reuse approvals from other versions, call activation APIs directly, and use expired emergency rights.
 
-Phê duyệt phải gắn với nội dung hoặc định danh bất biến của thay đổi. Nếu nội dung được sửa sau phê duyệt, trạng thái phê duyệt cũ không còn đủ để kích hoạt bản mới.
+Approvals must bind to immutable change content or digests. If content is edited post-approval, stale approval status cannot activate the modified version.
 
-### CFG-07 — Kích hoạt nhất quán và hội tụ các instance
+### CFG-07 — Consistent Activation and Instance Convergence
 
-**Yêu cầu:** Một instance chỉ được chuyển sang thế hệ cấu hình mới sau khi toàn bộ cấu hình cần thiết đã được kiểm tra và chuẩn bị thành công. Các instance phục vụ lưu lượng phải hội tụ trong thời gian đã đặc tả.
+**Requirement:** Instances switch to new configuration generations only after all needed configs validate and prepare cleanly. Traffic-serving instances converge within the specified window.
 
-**Tiêu chí chấp nhận trong ví dụ:**
+**Acceptance Criteria in the Example:**
 
-- Không có trạng thái mà một yêu cầu nghiệp vụ dùng một phần chính sách cũ và một phần chính sách mới ngoài thiết kế chuyển tiếp đã được chấp nhận.
-- Mỗi instance công bố được định danh thế hệ cấu hình có hiệu lực qua kênh giám sát được phân quyền.
-- Trong vòng 5 phút kể từ khi bộ điều phối chấp nhận kích hoạt, mọi instance còn được phép phục vụ lưu lượng phải dùng bản mục tiêu hoặc bản tương thích được chỉ rõ trong kế hoạch chuyển tiếp.
-- Instance không đạt điều kiện hội tụ phải bị rút khỏi lưu lượng theo chính sách và sinh cảnh báo.
-- Quy tắc xử lý yêu cầu đang chạy, session và cache được xác định khi thay đổi có ảnh hưởng đến chúng.
+- Zero states where one business request mixes parts of old and new policies outside approved transition designs.
+- Each instance publishes its effective configuration generation ID via permissioned monitoring channels.
+- Within 5 minutes of orchestrator activation acceptance, all instances permitted to serve traffic run either the target version or a transition-plan-approved compatible version.
+- Instances failing convergence drain from traffic per policy and emit alerts.
+- Rules for in-flight requests, sessions, and caches are defined when changes affect them.
 
-**Kiểm chứng:** Cập nhật khi có lưu lượng, làm chậm một instance, làm lỗi bước chuẩn bị và kiểm tra kết quả theo từng instance.
+**Verification:** Update under traffic, slow one instance, fail preparation steps, and inspect per-instance outcomes.
 
-Tính nguyên tử trong một tiến trình không đồng nghĩa toàn cụm đổi cấu hình đồng thời. Nếu hai thế hệ được phép cùng tồn tại trong quá trình chuyển tiếp, phải chứng minh chúng tương thích tại ranh giới giữa các dịch vụ. Đối với thay đổi thu hồi quyền, không được dùng cửa sổ chuyển tiếp như lý do để vượt thời hạn thu hồi đã cam kết.
+Single-process atomicity does not mean cluster-wide simultaneous switching. If two generations coexist during rollouts, prove cross-service boundary compatibility. For permission revocations, never use rollout windows as an excuse to breach committed revocation deadlines.
 
-### CFG-08 — Phát hiện và xử lý configuration drift
+### CFG-08 — Detecting and Handling Configuration Drift
 
-**Yêu cầu:** Hệ thống phải phát hiện sai lệch tại runtime đối với các trường bảo mật trong phạm vi, đối chiếu cả cấu hình mong muốn lẫn baseline.
+**Requirement:** The system must detect runtime drift on in-scope security fields, comparing against both desired config and baseline.
 
-**Tiêu chí chấp nhận trong ví dụ:**
+**Acceptance Criteria in the Example:**
 
-- Với các trường bảo mật trọng yếu đã liệt kê, cảnh báo phải được hệ thống giám sát ghi nhận không muộn hơn 5 phút kể từ lúc sai lệch có hiệu lực.
-- Cảnh báo nêu instance, môi trường, mã trường hoặc mã quy tắc, phiên bản mong muốn và phiên bản quan sát được; không chứa secret.
-- Không được có trạng thái chung “đúng cấu hình” nếu một phần instance chưa được quan sát.
-- Trạng thái không thu thập được dữ liệu phải được biểu diễn là chưa xác định và có cách xử lý, không tự tính là đạt.
-- Phản ứng với drift có trong chính sách: chặn lần phát hành tiếp theo, rút instance, đưa về bản được duyệt hoặc chuyển xử lý sự cố tùy mức độ.
+- For listed critical security fields, monitoring records an alert no later than 5 minutes after drift takes effect.
+- Alerts identify instance, environment, field or rule ID, desired version, and observed version; zero secrets included.
+- Never report overall "config compliant" if some instances remain unobserved.
+- Uncollected states must appear as undetermined with remediation handling, never counted as passing.
+- Policy-defined drift responses exist: block next release, drain instance, revert to approved version, or escalate to incident response by severity.
 
-**Kiểm chứng:** Tạo drift có chủ đích, đo thời gian từ lúc thay đổi có hiệu lực đến khi cảnh báo được ghi nhận, đồng thời kiểm tra thông tin cảnh báo và phản ứng đã định.
+**Verification:** Inject intentional drift, measure latency from effective change to alert recording, and verify alert fields and configured responses.
 
-Tự động hoàn nguyên mọi drift có thể gây vòng lặp hoặc gián đoạn khi nguyên nhân chưa được xử lý. Yêu cầu phải chỉ rõ khi nào tự động khắc phục được phép và khi nào cần người chịu trách nhiệm quyết định.
+Auto-reverting every drift can trigger loops or outages while root causes remain unresolved. Requirements must clarify when auto-remediation is permitted versus when accountable humans decide.
 
-### CFG-09 — Bằng chứng và nhật ký bảo vệ được
+### CFG-09 — Protectable Evidence and Audit Logs
 
-**Yêu cầu:** Mỗi lần kiểm tra và thay đổi cấu hình phải tạo được bằng chứng gắn với bản phát hành, baseline và đối tượng thực tế đã kiểm tra.
+**Requirement:** Every configuration check and change must generate evidence bound to the release, baseline, and actual inspected target.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Bằng chứng chứa mã yêu cầu, mã kiểm thử, thời điểm, môi trường, bản ứng dụng, phiên bản cấu hình và baseline, kết quả cùng phạm vi quan sát.
-- Nhật ký phân biệt đề xuất, phê duyệt, từ chối, kích hoạt thành công, kích hoạt thất bại và rollback.
-- Người có quyền thay đổi cấu hình không mặc nhiên có quyền xóa hoặc sửa lịch sử bằng chứng.
-- Lỗi gửi log hoặc ghi bằng chứng không được âm thầm bị bỏ qua; có chỉ báo và hành vi theo chính sách.
-- Quyền truy cập và thời hạn lưu bằng chứng được xác định theo nhu cầu điều tra, quyền riêng tư và yêu cầu áp dụng cho hệ thống.
+- Evidence includes requirement ID, test ID, timestamp, environment, app build, config and baseline versions, outcome, and observed scope.
+- Logs distinguish proposals, approvals, denials, successful activations, failed activations, and rollbacks.
+- Principals authorized to change configs do not inherently gain rights to delete or edit evidence history.
+- Log-shipping or evidence-recording failures are never silently dropped; indicators and policy behaviors trigger.
+- Evidence read access and retention align with investigative, privacy, and system obligations.
 
-**Kiểm chứng:** Đối chiếu một thay đổi từ yêu cầu đến sự kiện runtime; thử sửa/xóa lịch sử bằng danh tính không có quyền; mô phỏng gián đoạn đường gửi log.
+**Verification:** Trace a change from proposal to runtime events; attempt history edits/deletes using unauthorized identities; simulate log-path outages.
 
-Không nên cam kết “mọi lỗi logging đều dừng toàn bộ hệ thống” nếu chưa phân tích tác động khả dụng. Với một thao tác quản trị nhạy cảm, có thể yêu cầu ghi được sự kiện bền vững trước khi thực hiện. Với luồng nghiệp vụ khác, có thể dùng bộ đệm bền vững có giới hạn và cảnh báo. Đặc tả phải nêu rõ dung lượng, điều kiện đầy bộ đệm, hành vi khi mất dữ liệu và phạm vi thao tác bị chặn.
+Never promise "every logging failure halts the whole system" without analyzing availability impact. Sensitive admin actions may require durable event persistence prior to execution. Other business flows may use bounded durable buffers and alerts. Specifications must state capacity, buffer-full handling, data-loss behavior, and blocked-operation scope.
 
-### CFG-10 — Rollback và phục hồi giữ nguyên ràng buộc an toàn
+### CFG-10 — Rollbacks and Recovery Preserve Security Constraints
 
-**Yêu cầu:** Cơ chế phục hồi chỉ được kích hoạt một phiên bản cấu hình vẫn còn được phép sử dụng và đáp ứng các ràng buộc bảo mật bắt buộc tại thời điểm phục hồi.
+**Requirement:** Recovery mechanisms may activate only configuration versions still permitted for use and satisfying mandatory security constraints at recovery time.
 
-**Tiêu chí chấp nhận trong ví dụ:**
+**Acceptance Criteria in the Example:**
 
-- Mỗi bản phát hành có ít nhất một phương án phục hồi đã xác minh hoặc một phương án sửa tiến được chấp nhận nếu không thể rollback an toàn.
-- Từ chối phục hồi về phiên bản chứa khóa đã thu hồi, chế độ bị cấm hoặc chính sách không còn đáp ứng mức bảo vệ bắt buộc.
-- Việc rollback vẫn phải kiểm tra tương thích schema, secret và các phụ thuộc có liên quan.
-- Mục tiêu phục hồi là khôi phục lưu lượng nghiệp vụ đạt kiểm tra sức khỏe và kiểm tra bảo mật tối thiểu trong 10 phút từ quyết định bắt đầu rollback, ở điều kiện diễn tập đã công bố.
-- Bằng chứng ghi rõ thời điểm quyết định, bắt đầu kích hoạt, hội tụ và xác nhận dịch vụ phục hồi.
+- Every release has at least one verified recovery option or an approved roll-forward plan when safe rollback is impossible.
+- Reject restoring versions referencing revoked keys, banned modes, or policies failing mandatory protection levels.
+- Rollbacks still validate schema, secret, and dependency compatibility.
+- Recovery target is restoring business traffic passing health and minimum security checks within 10 minutes of rollback decision start, under published drill conditions.
+- Evidence records decision, activation start, convergence, and recovered-service confirmation timestamps.
 
-**Kiểm chứng:** Diễn tập với bản hiện tại lỗi, bản cũ hợp lệ, bản cũ đã thu hồi và nguồn cấu hình không truy cập được.
+**Verification:** Drill with broken current version, valid old version, revoked old version, and unreachable config source.
 
-“Có bản sao cấu hình” chưa đủ để chứng minh phục hồi. Phải kiểm tra cả khả năng truy cập bản sao khi sự cố xảy ra, quyền kích hoạt, khả năng lấy secret và tính tương thích với trạng thái hệ thống hiện tại.
+"Having a config backup" does not prove recoverability. Verify backup reachability during incidents, activation permissions, secret retrieval, and compatibility with current system state.
 
-## 7. Tổ chức verification qua vòng đời phát triển
+## 7. Organizing Verification Across the Development Lifecycle
 
-### 7.1. Đặt điểm kiểm chứng đúng nơi
+### 7.1. Placing Checkpoints at the Right Stages
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu và mô hình đe dọa"] --> B["Yêu cầu CFG và tiêu chí chấp nhận"]
-    B --> C["Baseline, schema, hợp đồng nguồn"]
-    C --> D["Kiểm tra trước khi hợp nhất"]
-    D --> E["Kiểm tra artifact và kế hoạch triển khai"]
-    E --> F["Kiểm tra cấu hình có hiệu lực trước nhận lưu lượng"]
-    F --> G["Giám sát drift và thay đổi khi chạy"]
-    G --> H["Diễn tập phục hồi và cập nhật bằng chứng"]
+    A["Objectives and threat model"] --> B["CFG requirements and acceptance criteria"]
+    B --> C["Baseline, schema, source contracts"]
+    C --> D["Pre-merge checks"]
+    D --> E["Artifact and deployment-plan checks"]
+    E --> F["Effective-config checks before serving traffic"]
+    F --> G["Runtime drift and change monitoring"]
+    G --> H["Recovery drills and evidence updates"]
     H --> B
 ~~~
 
-Các điểm kiểm tra bổ sung cho nhau:
+Checkpoints complement one another:
 
-| Thời điểm | Đối tượng kiểm tra | Điều kiện chặn hoặc hành động | Giới hạn bằng chứng |
+| Stage | Target Checked | Blocking Condition or Action | Evidence Limits |
 | --- | --- | --- | --- |
-| Khi thiết kế | Rủi ro, nguồn cấu hình, quyền và hành vi lỗi | Chưa chấp nhận thiết kế nếu rủi ro trọng yếu chưa có yêu cầu | Chưa chứng minh triển khai thực tế |
-| Khi hợp nhất thay đổi | Schema, baseline, cấu hình mẫu và logic hợp nhất | Chặn thay đổi sai quy tắc | Chưa chứng minh giá trị được cung cấp lúc triển khai |
-| Khi tạo artifact | Profile, tham chiếu cấu hình, đường nạp secret | Chặn artifact sai môi trường hoặc chứa dữ liệu bị cấm | Chưa chứng minh trạng thái runtime |
-| Trước nhận lưu lượng | Cấu hình có hiệu lực, phiên bản, readiness | Không đưa instance không đạt vào phục vụ | Cần tiếp tục theo dõi sau khởi động |
-| Khi vận hành | Drift, quyền quản trị, thời hạn và đường gửi log | Cảnh báo, rút lưu lượng hoặc xử lý sự cố theo chính sách | Chỉ bao phủ những instance và thuộc tính được quan sát |
-| Khi phục hồi | Bản được phép dùng, tương thích và thời gian khôi phục | Từ chối bản không an toàn | Kết quả phụ thuộc điều kiện diễn tập |
+| Design | Risks, config sources, permissions, failure behaviors | Reject design if major risks lack requirements | Does not prove real deployment |
+| Merge | Schemas, baselines, sample configs, merge logic | Block rule-violating changes | Does not prove deploy-time values |
+| Artifact build | Profiles, config refs, secret-fetch paths | Block wrong-environment or prohibited-data artifacts | Does not prove runtime state |
+| Pre-traffic | Effective config, versions, readiness | Keep non-compliant instances out of traffic | Requires ongoing post-boot monitoring |
+| Operations | Drift, admin rights, expirations, log paths | Alert, drain traffic, or handle incident per policy | Covers only observed instances and attributes |
+| Recovery | Permitted versions, compatibility, recovery time | Reject unsafe versions | Results depend on drill conditions |
 
-Không sao chép một bộ kiểm tra nguyên xi rồi coi mọi giai đoạn đã được bao phủ. Ví dụ, kiểm tra schema trong pipeline và runtime có thể dùng chung quy tắc, nhưng runtime vẫn phải kiểm tra giá trị sau khi hợp nhất mọi nguồn.
+Never copy one check verbatim and assume every stage is covered. For instance, pipeline and runtime schema checks can share rules, yet runtime still must validate values after merging all sources.
 
-### 7.2. Ma trận kiểm thử tối thiểu theo hành vi
+### 7.2. Minimum Behavior-Based Test Matrix
 
-| Mã kiểm thử | Thiết lập hoặc hành động | Kết quả mong đợi | Liên kết |
+| Test ID | Setup or Action | Expected Outcome | Link |
 | --- | --- | --- | --- |
-| T-CFG-01 | Người chỉ có quyền xem gọi API sửa cấu hình | Từ chối, không thay đổi trạng thái, có sự kiện phù hợp | CFG-01 |
-| T-CFG-02 | Cung cấp chuỗi thay boolean; khóa trùng; quan hệ thời hạn sai | Từ chối từng trường hợp, không áp dụng một phần | CFG-02 |
-| T-CFG-03 | Bật debug bằng nguồn có mức ưu tiên cao nhất | Không kích hoạt trong sản xuất, chỉ rõ quy tắc vi phạm | CFG-03, CFG-04 |
-| T-CFG-04 | Nạp bundle bị sửa hoặc bản từng hợp lệ nhưng đã thu hồi | Từ chối cả hai; không chỉ dựa vào lịch sử sử dụng | CFG-04 |
-| T-CFG-05 | Nguồn cấu hình mất kết nối; bản đang dùng vượt thời hạn cho phép | Chuyển đúng trạng thái đã đặc tả; không tự giảm bảo vệ | CFG-04 |
-| T-CFG-06 | Nạp secret giả rồi gây lỗi kết nối phụ thuộc | Các đầu ra trong phạm vi thử nghiệm không lộ giá trị; hành vi lỗi đúng yêu cầu | CFG-05 |
-| T-CFG-07 | Sửa nội dung sau khi đã có phê duyệt | Phê duyệt cũ không kích hoạt được nội dung mới | CFG-06 |
-| T-CFG-08 | Làm một instance không nhận cấu hình mới | Phát hiện và loại khỏi phạm vi phục vụ nếu vượt ngưỡng | CFG-07, CFG-08 |
-| T-CFG-09 | Thay trực tiếp giá trị có hiệu lực, giữ nguyên tệp nguồn | Phát hiện drift và ghi nhận cảnh báo trong thời hạn | CFG-08 |
-| T-CFG-10 | Gián đoạn đường gửi log khi thay đổi nhạy cảm | Áp dụng hành vi đã quy định; không mất dấu âm thầm | CFG-09 |
-| T-CFG-11 | Rollback về bản có tham chiếu khóa bị thu hồi | Từ chối bản đó và thực hiện phương án phục hồi hợp lệ | CFG-10 |
-| T-CFG-12 | Đăng nhập bằng quản trị tenant A rồi sửa cấu hình tenant B | Không đọc hoặc ghi được tài nguyên của B | CFG-01 |
+| T-CFG-01 | Read-only user calls config-update API | Rejected, state unchanged, matching event recorded | CFG-01 |
+| T-CFG-02 | Pass string for boolean; duplicate keys; invalid timeout relation | Each rejected cleanly without partial apply | CFG-02 |
+| T-CFG-03 | Enable debug via highest-precedence source | Blocked in production with exact violated rule reported | CFG-03, CFG-04 |
+| T-CFG-04 | Load tampered bundle or previously valid revoked version | Both rejected; never rely solely on past run history | CFG-04 |
+| T-CFG-05 | Config source disconnects; active version exceeds allowed lifetime | Transitions to specified state; never auto-weakens protections | CFG-04 |
+| T-CFG-06 | Load dummy secret then fault dependency connection | In-scope outputs leak zero values; error behavior matches requirement | CFG-05 |
+| T-CFG-07 | Edit content after approval obtained | Stale approval cannot activate modified content | CFG-06 |
+| T-CFG-08 | Prevent one instance from receiving new config | Detected and removed from serving scope past threshold | CFG-07, CFG-08 |
+| T-CFG-09 | Mutate effective value directly while leaving source file intact | Drift detected and alert logged within deadline | CFG-08 |
+| T-CFG-10 | Disrupt log path during sensitive change | Enforces specified behavior; no silent trail loss | CFG-09 |
+| T-CFG-11 | Roll back to version referencing revoked key | Version rejected; valid recovery path executes | CFG-10 |
+| T-CFG-12 | Log in as tenant A admin and attempt editing tenant B config | Cannot read or write B's resources | CFG-01 |
 
-Mỗi dòng là một nhóm hành vi cần tách thành các ca kiểm thử độc lập khi triển khai. Kết quả phải phân biệt **PASS**, **FAIL**, **NOT_RUN** và **INCONCLUSIVE**. Thiếu môi trường, thiếu quan sát hoặc phụ thuộc hỏng không tự trở thành PASS.
+Each row represents a behavior group needing independent test cases in implementation. Results must distinguish **PASS**, **FAIL**, **NOT_RUN**, and **INCONCLUSIVE**. Missing environments, missing observability, or broken dependencies never become PASS.
 
-### 7.3. Đo chỉ số theo cùng một hợp đồng
+### 7.3. Measuring Metrics Under One Contract
 
-Ví dụ đo giới hạn phát hiện drift:
+Example of measuring drift-detection limits:
 
-1. Tạo một thay đổi được phép trong môi trường thử nghiệm và ghi `t0` tại thời điểm thay đổi có hiệu lực.
-2. Ghi `t1` khi hệ thống giám sát thực sự ghi nhận cảnh báo tương ứng.
-3. Tính `driftAlertLatency = t1 - t0`.
-4. Kiểm tra giá trị không vượt 5 phút, với bằng chứng đối chiếu cùng instance và cùng sai lệch.
-5. Xác nhận các nguồn thời gian có thể so sánh được hoặc dùng một nguồn đo chung. Nếu độ lệch thời gian chưa được kiểm soát, kết quả đo không đủ tin cậy.
+1. Introduce an authorized test-environment change and record `t0` when the change takes effect.
+2. Record `t1` when the monitoring system actually logs the corresponding alert.
+3. Compute `driftAlertLatency = t1 - t0`.
+4. Verify the value does not exceed 5 minutes, with evidence matching the exact instance and exact drift.
+5. Confirm time sources are comparable or use a single clock. If clock skew is uncontrolled, measurements lack reliability.
 
-Không đo từ lúc job quét bắt đầu vì cách đó bỏ qua thời gian chờ trước lần quét. Cũng không chỉ đo thời gian đẩy sự kiện từ bộ phát hiện sang hệ thống giám sát, vì như vậy chưa bao phủ độ trễ phát hiện.
+Do not measure from scan-job start because that skips wait time prior to the scan. Nor measure only event-push time from detector to monitoring, as that misses detection delay.
 
-Khi đặc tả chỉ số, phải nói rõ dùng giới hạn tối đa hay phân vị. Yêu cầu “không quá 5 phút cho mọi đối tượng trong phạm vi” không thể được chứng minh chỉ bằng số trung bình hoặc p95 đạt ngưỡng. Báo cáo cần nêu điều kiện thử, số lần thử, các instance được quan sát và giới hạn của kết luận.
+When specifying metrics, state whether using maximum caps or percentiles. Requirements saying "at most 5 minutes for all in-scope targets" cannot be proven solely via mean or p95 values meeting the threshold. Reports must state test conditions, trial counts, observed instances, and conclusion limits.
 
-## 8. Hai tình huống xuyên suốt
+## 8. Two End-to-End Scenarios
 
-### 8.1. Tệp nguồn đúng nhưng cấu hình có hiệu lực sai
+### 8.1. Source File Correct Yet Effective Config Wrong
 
-Giả sử manifest sản xuất có `debug: false`. Tuy nhiên, nền tảng cho phép một biến môi trường cũ ghi đè thành `true`.
+Suppose the production manifest sets `debug: false`. However, the platform lets a legacy environment variable override it to `true`.
 
-Nếu chỉ kiểm tra repository, pipeline có thể báo đạt. Nếu chỉ kiểm tra sau sự cố, hệ thống đã có một khoảng thời gian chạy sai baseline.
+If checking only the repository, pipelines report passing. If inspecting only post-incident, the system ran out of baseline for some window.
 
-Quy trình kiểm chứng cần bao phủ:
+Verification workflows must cover:
 
-1. **Liệt kê đường nạp:** tệp mặc định, bundle, biến môi trường, tham số khởi động và thay đổi khi chạy.
-2. **Xác định ưu tiên:** ghi rõ nguồn nào có thể ghi đè trường nào.
-3. **Tạo cấu hình có hiệu lực:** dùng cùng quy tắc hợp nhất và chuyển kiểu với ứng dụng.
-4. **Kiểm tra bất biến:** sản xuất luôn có `debug = false` bất kể nguồn đầu vào.
-5. **Kiểm tra hành vi:** cấu hình sai bị từ chối trước nhận lưu lượng; thông tin chẩn đoán bị hạn chế đúng yêu cầu.
-6. **Quan sát sau kích hoạt:** phát hiện nếu đường quản trị khác làm thay đổi trạng thái runtime.
+1. **List load paths:** default files, bundles, env vars, startup flags, and runtime mutations.
+2. **Define precedence:** record which source may override which field.
+3. **Render effective config:** use exact app merge and type-conversion rules.
+4. **Check invariants:** production always enforces `debug = false` regardless of input source.
+5. **Check behavior:** bad configs fail before serving traffic; diagnostic info stays restricted per requirement.
+6. **Monitor post-activation:** detect when alternate admin paths alter runtime state.
 
-Từ tình huống này có thể suy ra một nguyên tắc thiết kế: ràng buộc bảo mật phải được kiểm tra sau bước hợp nhất cuối cùng và tại các đường thay đổi có thể ảnh hưởng trạng thái có hiệu lực.
+This scenario yields a design principle: security constraints must be evaluated after the final merge step and on all change paths affecting effective state.
 
-Nếu báo cáo cấu hình runtime chỉ che giá trị debug hoặc không cho biết trường đó có được quan sát hay không, bằng chứng không đủ để kết luận. Che dữ liệu cần bảo vệ secret nhưng vẫn phải cho phép đánh giá những bất biến không nhạy cảm.
+If runtime config reports mask the `debug` value or omit whether that field was observed, evidence is insufficient to conclude. Masking must protect secrets while still permitting evaluation of non-sensitive invariants.
 
-### 8.2. Xoay secret và rollback ứng dụng
+### 8.2. Secret Rotation and Application Rollback
 
-Giả sử cấu hình `cfg-prod-1042` dùng tham chiếu secret đang trỏ đến phiên bản `s17`. Đội vận hành xoay sang `s18`, xác nhận các instance kết nối thành công rồi thu hồi `s17`.
+Suppose config `cfg-prod-1042` uses a secret reference pointing to version `s17`. Operations rotates to `s18`, confirms instances connect cleanly, and revokes `s17`.
 
-Sau đó, một lỗi ứng dụng khiến đội vận hành cần rollback. Bản ứng dụng cũ không chắc sẽ phục hồi được chỉ bằng cách khôi phục nguyên trạng cấu hình cũ.
+Later, an application bug forces a rollback. The old app build may fail to recover merely by restoring the exact old config.
 
-Cần kiểm tra:
+Check:
 
-- Bản ứng dụng cũ có hiểu schema cấu hình hiện tại không?
-- Tham chiếu là bí danh có thể trỏ sang phiên bản mới hay định danh phiên bản bất biến?
-- Có instance nào vẫn cache `s17` không, và thời điểm cache hết hiệu lực là khi nào?
-- Bản cấu hình dự kiến rollback có đang trỏ tới secret bị thu hồi không?
-- Nếu không rollback được, phương án sửa tiến hoặc phát hành cấu hình tương thích là gì?
+- Does the old app build understand the current config schema?
+- Is the reference an alias capable of pointing to the new version, or an immutable version ID?
+- Do any instances still cache `s17`, and when does cache expire?
+- Does the intended rollback config point to a revoked secret?
+- If rollback is blocked, what is the roll-forward or compatible-config release plan?
 
-Verification có thể thực hiện trong môi trường thử nghiệm như sau:
+Verification in a test environment can proceed as:
 
-1. Chạy bản ứng dụng A với secret giả phiên bản 17.
-2. Kích hoạt phiên bản 18 theo quy trình xoay; xác nhận các instance chuyển sang bản mới.
-3. Thu hồi phiên bản 17.
-4. Kích hoạt bản ứng dụng B rồi gây lỗi theo kịch bản diễn tập.
-5. Thực hiện phương án phục hồi đã định mà không khôi phục quyền sử dụng secret 17.
-6. Xác nhận kết nối, chức năng cần secret, trạng thái cấu hình và thời gian phục hồi.
-7. Kiểm tra rằng log và bằng chứng không chứa giá trị secret giả.
+1. Run app version A with dummy secret version 17.
+2. Activate version 18 per rotation workflow; confirm instances switch over.
+3. Revoke version 17.
+4. Deploy app version B and inject a failure per drill scenario.
+5. Execute the planned recovery without restoring access to secret 17.
+6. Confirm connectivity, secret-dependent features, config state, and recovery duration.
+7. Verify logs and evidence contain zero dummy secret values.
 
-Kết quả cần chứng minh hai điều riêng biệt: dịch vụ đã phục hồi và việc phục hồi vẫn giữ ràng buộc bảo mật. Một trong hai đạt không thay thế cho điều còn lại.
+Results must prove two separate things: service recovered and recovery upheld security constraints. One passing does not substitute for the other.
 
-## 9. Thiết kế bằng chứng đủ để quyết định
+## 9. Designing Evidence Sufficient for Decisions
 
-### 9.1. Một bản ghi kết quả minh họa
+### 9.1. Illustrative Result Record
 
 ~~~yaml
 requirementId: CFG-08
@@ -475,91 +475,91 @@ evidenceRefs:
   - evidence://verification-run-42/alert-event
 ~~~
 
-Định danh và mốc thời gian ở đây là dữ liệu giả. URI bằng chứng chỉ minh họa cách tham chiếu artifact, không đại diện cho tài nguyên thật.
+Identifiers and timestamps here are dummy data. Evidence URIs illustrate artifact referencing, not real resources.
 
-Bản ghi này chứng minh một ca thử trên một instance trong điều kiện đã ghi nhận. Nó chưa đủ để kết luận mọi instance sản xuất luôn phát hiện drift trong 5 phút. Muốn có kết luận rộng hơn, phải có kế hoạch bao phủ và dữ liệu quan sát tương ứng.
+This record proves one test case on one instance under recorded conditions. It is insufficient to claim all production instances always detect drift within 5 minutes. Broader claims need matching coverage plans and observation data.
 
-### 9.2. Bằng chứng cần bảo vệ những gì?
+### 9.2. What Must Evidence Protect?
 
-Một gói bằng chứng hữu ích thường gồm:
+A useful evidence package typically includes:
 
-- Đặc tả yêu cầu và baseline đúng phiên bản.
-- Dữ liệu đầu vào đã xử lý để không chứa secret.
-- Định danh bản ứng dụng, cấu hình và môi trường.
-- Kịch bản kiểm thử, kết quả mong đợi, kết quả thực tế và lỗi nếu có.
-- Tham chiếu tới sự kiện kích hoạt, runtime và cảnh báo tương ứng.
-- Người hoặc hệ thống thực hiện, thời điểm thực hiện và phạm vi kiểm tra.
-- Trạng thái ngoại lệ hoặc giới hạn khiến kết luận chưa đầy đủ.
+- Versioned requirement specifications and baselines.
+- Sanitized inputs containing zero secrets.
+- App, config, and environment identifiers.
+- Test scenarios, expected outcomes, actual outcomes, and errors if any.
+- References to matching change events, runtime states, and alerts.
+- Executing person or system, execution time, and check scope.
+- Exceptions or limits leaving conclusions incomplete.
 
-Cần kiểm soát quyền đọc, quyền ghi và việc lưu giữ bằng chứng. Bằng chứng chứa thông tin hạ tầng hoặc định danh cá nhân cũng cần được phân loại và bảo vệ.
+Control read rights, write rights, and retention of evidence. Evidence holding infrastructure details or personal identifiers also needs classification and protection.
 
-Có thể dùng digest để đối chiếu tính toàn vẹn của cấu hình công khai hoặc phần cấu hình đã chuẩn hóa. Không đưa giá trị secret vào digest công khai: giá trị có không gian dự đoán nhỏ có thể bị suy đoán bằng cách thử các đầu vào rồi so sánh digest.
+Digests can verify integrity of public or normalized non-secret configs. Never include secret values in public digests: low-entropy values can be guessed via brute-force digest comparisons.
 
-Nếu che secret trước khi tính digest, kết quả chỉ chứng minh tính toàn vẹn của phần dữ liệu đã che theo quy tắc đó. Nó không chứng minh giá trị secret thực tế không thay đổi. Với secret, nên lưu định danh phiên bản không nhạy cảm theo quyền được phép thay vì cố công bố dấu vết của nội dung.
+Masking secrets prior to hashing proves integrity only of the masked portion under that rule. It does not prove actual secret values remained unchanged. For secrets, store non-sensitive version IDs per permitted access rather than exposing content fingerprints.
 
-Digest cũng không tự chứng minh nguồn gốc hoặc sự phê duyệt. Cần gắn nó với kênh tin cậy, danh tính và sự kiện phê duyệt phù hợp.
+Digests also do not prove provenance or approval. Bind them to trusted channels, identities, and appropriate approval events.
 
-### 9.3. Quy tắc ra quyết định
+### 9.3. Decision Rules
 
-Một bản phát hành chỉ nên được coi là đạt nhóm yêu cầu configuration khi:
+A release should be deemed compliant with configuration requirements only when:
 
-1. Mọi yêu cầu áp dụng có kết quả kiểm chứng đáp ứng tiêu chí chấp nhận.
-2. Kết quả gắn đúng bản phát hành, baseline, cấu hình và môi trường trong phạm vi quyết định.
-3. Các ca chưa chạy hoặc chưa kết luận được được nhận diện rõ và xử lý theo quy tắc phát hành.
-4. Ngoại lệ còn hiệu lực được phê duyệt đúng thẩm quyền, với rủi ro còn lại được ghi nhận.
-5. Không có điều kiện bắt buộc bị vi phạm mà quy trình cho phép bỏ qua bằng một ô đánh dấu chung.
+1. All applicable requirements have verification results meeting acceptance criteria.
+2. Results tie to exact release, baseline, config, and environment in decision scope.
+3. Unrun or inconclusive cases are identified clearly and handled per release rules.
+4. Active exceptions are approved with proper authority, with residual risk documented.
+5. No mandatory conditions are violated and waived via a generic checkbox.
 
-“Đạt có ngoại lệ” phải được biểu diễn khác với “đáp ứng đầy đủ”. Phê duyệt chấp nhận rủi ro không biến một kiểm thử thất bại thành kiểm thử thành công.
+"Pass with exceptions" must be represented differently from "full compliance." Risk-acceptance approvals never convert failed tests into passing tests.
 
-## 10. Quản lý ngoại lệ và thay đổi baseline
+## 10. Managing Exceptions and Baseline Changes
 
-Có những tình huống chưa thể đáp ứng ngay yêu cầu, chẳng hạn một hệ thống phụ thuộc chưa hỗ trợ cơ chế xác thực mới. Khi đó cần quản lý ngoại lệ như một đối tượng có vòng đời.
+Situations arise where requirements cannot be met immediately, such as a dependent system lacking support for a new auth mechanism. Manage exceptions as lifecycle-governed objects.
 
-Một ngoại lệ cần có:
+An exception needs:
 
-| Nội dung | Câu hỏi phải trả lời |
+| Item | Question It Must Answer |
 | --- | --- |
-| Yêu cầu bị ảnh hưởng | Chính xác tiêu chí nào chưa đáp ứng? |
-| Phạm vi | Dịch vụ, môi trường, tenant và phiên bản nào được áp dụng? |
-| Rủi ro còn lại | Tài sản nào có thể bị ảnh hưởng và qua kịch bản nào? |
-| Kiểm soát bù | Giảm rủi ro bằng biện pháp nào, kiểm chứng ra sao? |
-| Người chịu trách nhiệm | Ai sở hữu rủi ro và ai có quyền chấp nhận? |
-| Hiệu lực | Khi nào bắt đầu, khi nào hết hạn và điều kiện chấm dứt sớm? |
-| Khắc phục | Công việc, người thực hiện và mốc hoàn thành? |
-| Bằng chứng | Liên kết tới quyết định và kết quả kiểm tra kiểm soát bù? |
+| Affected requirement | Which exact criterion is unmet? |
+| Scope | Which services, environments, tenants, and versions apply? |
+| Residual risk | Which assets are exposed and through which scenarios? |
+| Compensating controls | How is risk reduced, and how is it verified? |
+| Accountable owners | Who owns the risk and who holds approval authority? |
+| Validity | Start time, expiration, and early-termination triggers? |
+| Remediation | Tasks, assignees, and completion milestones? |
+| Evidence | Links to decisions and compensating-control checks? |
 
-Không lưu ngoại lệ dưới dạng một cờ `skipSecurityChecks: true` áp dụng cho toàn hệ thống. Cơ chế thực thi phải giới hạn đúng mã yêu cầu, đúng phạm vi và đúng thời hạn. Các kiểm tra khác vẫn phải hoạt động.
+Never store exceptions as a system-wide `skipSecurityChecks: true` flag. Enforcement must restrict by exact requirement ID, scope, and expiration. Other checks must stay active.
 
-Thay đổi baseline cũng cần đánh giá tác động. Nếu một giá trị trước đây được chấp nhận nay bị cấm, phải xác định cấu hình nào bị ảnh hưởng, cách chuyển tiếp, thời hạn hoàn thành và điều kiện thu hồi bản cũ. Không tự động chấp nhận mọi cấu hình hiện hữu chỉ vì chúng đang chạy.
+Baseline updates also need impact assessment. If a previously allowed value becomes banned, identify affected configs, transition paths, completion deadlines, and retirement conditions for old versions. Never grandfather all existing configs merely because they are currently running.
 
-Quyền khẩn cấp cần được tách khỏi ngoại lệ dài hạn. Hết phiên khẩn cấp không có nghĩa cấu hình đã tự trở về an toàn; phải kiểm tra trạng thái có hiệu lực, thu hồi quyền tạm thời và hoàn tất việc xử lý sau thay đổi.
+Break-glass rights must stay separate from long-term exceptions. Ending an emergency session does not mean configs returned to safe states; inspect effective state, revoke temporary privileges, and complete post-change follow-up.
 
-## 11. Các lỗi đặc tả thường gặp
+## 11. Common Specification Mistakes
 
-| Cách viết hoặc cách làm | Vấn đề khi kiểm chứng | Cách làm rõ |
+| Practice or Phrasing | Verification Problem | How to Clarify |
 | --- | --- | --- |
-| “Cấu hình phải an toàn” | Không có điều kiện đạt | Nêu trường, ràng buộc, phạm vi, thời điểm và hành vi lỗi |
-| “Hỗ trợ logging thay đổi” | Có thể bị tắt hoặc không áp dụng cho API | Nêu sự kiện bắt buộc và mọi kênh thay đổi cần bao phủ |
-| “Mọi cấu hình đều phải giống nhau” | Bỏ qua khác biệt hợp lệ giữa môi trường và instance | Phân biệt phần bất biến, phần được phép khác và điều kiện chuyển tiếp |
-| “Luôn dùng mặc định khi lỗi” | Mặc định có thể làm yếu bảo vệ hoặc dùng sai môi trường | Đặc tả giá trị mặc định và hành vi lỗi cho từng nhóm tham số |
-| “Đã dùng kho secret nên đạt” | Chưa xét quyền đọc, cache, log và xoay secret | Kiểm tra toàn bộ vòng đời secret và các đường xuất dữ liệu |
-| “Pipeline đã PASS” | Chưa chứng minh trạng thái có hiệu lực | Kiểm tra trước nhận lưu lượng và tiếp tục quan sát runtime |
-| “Rollback về bản trước” | Bản trước có thể đã bị thu hồi hoặc không tương thích | Kiểm tra điều kiện được phép sử dụng tại thời điểm phục hồi |
-| “Không thấy cảnh báo nghĩa là không có drift” | Có thể mất dữ liệu giám sát | Phân biệt trạng thái đạt, sai lệch và chưa quan sát được |
-| “Tự phê duyệt bằng một tài khoản khác” | Tách tài khoản chưa chắc tách trách nhiệm | Xác định chủ thể thực và quy tắc phê duyệt độc lập |
-| “PASS theo ngưỡng trung bình” | Không chứng minh giới hạn tối đa đã cam kết | Chọn phép đo và tiêu chí đúng với nội dung yêu cầu |
+| "Configuration must be secure" | No pass criteria | State fields, constraints, scope, timing, and failure behavior |
+| "Support change logging" | Could be disabled or skip APIs | State mandatory events and all change channels to cover |
+| "All configs must be identical" | Ignores valid env/instance differences | Separate invariants, allowed differences, and transition rules |
+| "Always use defaults on error" | Defaults may weaken protection or mix environments | Specify defaults and failure behaviors per parameter group |
+| "Using secret store so passed" | Ignores read rights, caches, logs, and rotation | Check full secret lifecycle and emission paths |
+| "Pipeline PASSED" | Fails to prove effective runtime state | Check before serving traffic and monitor runtime |
+| "Roll back to previous version" | Previous version may be revoked or incompatible | Check usability conditions at recovery time |
+| "No alerts means no drift" | Monitoring data may be lost | Separate compliant, drifted, and unobserved states |
+| "Self-approve using another account" | Separating accounts may not separate duties | Identify real principals and independent approval rules |
+| "PASS based on average" | Fails to prove committed max caps | Pick metrics and criteria matching exact requirement intent |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Giả sử dịch vụ có ba instance, một cổng quản trị và một nguồn cấu hình từ xa. Cấu hình có cờ bật kiểm tra tenant, tham chiếu secret và đích gửi security audit log.
+Suppose a service has three instances, an admin portal, and a remote configuration source. Config contains a tenant-check toggle, secret references, and security audit log targets.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Chọn ba kịch bản đe dọa: thay đổi trái phép, cấu hình không đồng nhất và phục hồi về bản không còn an toàn.
-2. Với mỗi kịch bản, viết một yêu cầu có mã định danh, phạm vi, điều kiện kích hoạt, ràng buộc, hành vi lỗi và chủ thể chịu trách nhiệm.
-3. Mỗi yêu cầu phải có ít nhất một ca đạt, một ca từ chối và một ca lỗi phụ thuộc phù hợp.
-4. Thiết kế phép đo giới hạn phát hiện drift 5 phút và phục hồi 10 phút, nêu rõ hai mốc thời gian của từng chỉ số.
-5. Xác định bằng chứng cần lưu nhưng không đưa secret vào đầu vào công khai, log hoặc báo cáo.
-6. Mô tả cách xử lý một instance không thể quan sát và một bản cấu hình rollback đã bị thu hồi.
+1. Pick three threat scenarios: unauthorized changes, inconsistent config convergence, and recovery to an unsafe version.
+2. For each scenario, write a requirement with ID, scope, trigger, constraints, failure behavior, and accountable principal.
+3. Each requirement needs at least one positive case, one rejection case, and one suitable dependency-fault case.
+4. Design measurements for a 5-minute drift detection cap and 10-minute recovery cap, stating both timestamps for each metric.
+5. Specify evidence to store without placing secrets in public inputs, logs, or reports.
+6. Describe handling for an unobservable instance and a revoked rollback config version.
 
-Một câu trả lời đạt cần cho phép người khác thực hiện kiểm chứng và đi đến cùng kết luận từ cùng bằng chứng. Nếu còn phải đoán “an toàn là thế nào”, “áp dụng ở đâu” hoặc “lỗi thì làm gì”, yêu cầu vẫn cần được cụ thể hóa.
+A satisfactory answer enables someone else to run verification and reach identical conclusions from the same evidence. If readers must guess "what does secure mean," "where does it apply," or "what happens on error," the requirement still needs sharpening.

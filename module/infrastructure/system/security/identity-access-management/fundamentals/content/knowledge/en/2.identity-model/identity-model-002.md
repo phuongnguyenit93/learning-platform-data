@@ -1,71 +1,71 @@
 # Claimed identity
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Khi người dùng nhập `lan@example.test` vào màn hình đăng nhập, hệ thống mới nhận được lời khai rằng người đang thao tác muốn đăng nhập bằng danh tính đó. Chỉ riêng địa chỉ được nhập chưa chứng minh người thao tác kiểm soát tài khoản của Lan.
+When a user enters `lan@example.test` on a sign-in screen, the system has only received a declaration that the person interacting wants to sign in with that identity. The entered address alone does not prove that the person controls Lan's account.
 
-Trong mô hình định danh của IAM, **claimed identity** là danh tính mà một bên khai báo hoặc đưa ra để được nhận diện trong một giao dịch. Hiểu mức tin cậy của lời khai này giúp hệ thống không nhầm dữ liệu đầu vào với danh tính đã được xác thực, cũng không nhầm danh tính đã xác thực với quyền truy cập.
+In the IAM identity model, a **claimed identity** is the identity that a party declares or presents in order to be identified in a transaction. Understanding the trust level of this declaration helps a system avoid confusing input data with an authenticated identity, and avoid confusing an authenticated identity with access permissions.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện claimed identity trong biểu mẫu, API, phiên liên kết và lời gọi workload.
-- Phân biệt định danh được khai báo, tài khoản được tìm thấy, danh tính được xác thực và danh tính được thẩm tra ngoài đời thực.
-- Giải thích cách ràng buộc bằng chứng xác thực với đúng chủ thể và đúng phạm vi định danh.
-- Thiết kế luồng xử lý không cấp quyền dựa trên lời khai chưa được kiểm chứng.
+- Recognize claimed identities in forms, APIs, federated sessions, and workload calls.
+- Distinguish a declared identifier, a resolved account, an authenticated identity, and a real-world verified identity.
+- Explain how to bind authentication evidence to the right subject and the right identifier scope.
+- Design processing flows that do not grant permissions based on unverified claims.
 
-## 1. Claimed identity là gì?
+## 1. What is a claimed identity?
 
-Trong một giao dịch, chủ thể có thể khai báo danh tính bằng tên đăng nhập, email, mã nhân viên, mã tài khoản hoặc một định danh dịch vụ. Những giá trị này giúp hệ thống biết tài khoản hoặc chủ thể nào đang được đề cập.
+In a transaction, a subject may declare an identity using a username, email, employee ID, account ID, or a service identifier. These values help the system know which account or subject is being referenced.
 
-Ví dụ:
+For example:
 
 ```text
-Người dùng nhập:
+User enters:
   username = "lan@example.test"
 
-Ý nghĩa ở thời điểm nhận đầu vào:
-  "Tôi muốn được xác thực với tài khoản mang định danh này."
+Meaning at the moment input is received:
+  "I want to be authenticated against the account with this identifier."
 
-Điều chưa được chứng minh:
-  "Tôi đã chứng minh mình kiểm soát tài khoản đó."
+What has not been proven:
+  "I have proven that I control that account."
 ```
 
-Lời khai có thể đúng, sai, gõ nhầm hoặc cố ý giả mạo. Bản thân claimed identity không phải bằng chứng xác thực. Nó có thể chỉ là dữ liệu giúp lựa chọn tài khoản, miền đăng nhập hoặc phương thức xác thực tiếp theo.
+A claim may be accurate, incorrect, mistyped, or deliberately spoofed. A claimed identity by itself is not authentication evidence. It may simply be data that helps select an account, sign-in domain, or subsequent authentication method.
 
-Từ “claimed” không nhất thiết hàm ý người khai đang nói dối. Nó mô tả trạng thái và nguồn của thông tin: một danh tính đã được đưa ra, nhưng mức độ được chấp nhận còn phụ thuộc bằng chứng và quy trình kiểm tra của bên nhận.
+The word "claimed" does not necessarily imply that the claimant is lying. It describes the state and source of the information: an identity has been put forward, but its degree of acceptance depends on the evidence and verification process of the receiving party.
 
-### Đừng chỉ nhìn hình thức của dữ liệu
+### Do not look only at the format of the data
 
-Một UUID, địa chỉ email đúng định dạng hoặc mã nhân viên hợp lệ vẫn có thể là lời khai chưa xác thực. Định danh khó đoán không trở thành bí mật chứng minh danh tính. Một header có tên `X-Authenticated-User` cũng không tự có thẩm quyền nếu client được tự gửi nó.
+A UUID, a well-formed email address, or a valid employee ID can still be an unauthenticated claim. An unpredictable identifier does not become a secret proving identity. Nor does a header named `X-Authenticated-User` carry authority by itself if the client is allowed to send it directly.
 
-Ngược lại, một danh tính do hệ thống xác thực đáng tin cung cấp có thể được chấp nhận sau khi bên nhận kiểm tra đúng giao thức và quan hệ tin cậy. Cần xét nguồn gốc và bằng chứng, không chỉ tên trường dữ liệu.
+Conversely, an identity provided by a trusted authentication system can be accepted after the receiving party properly verifies the protocol and trust relationship. You must examine the origin and evidence, not just the field name.
 
-## 2. Các khái niệm cần tách biệt
+## 2. Concepts to keep distinct
 
-| Khái niệm | Câu hỏi được giải quyết | Ví dụ | Điều chưa tự được suy ra |
+| Concept | Question addressed | Example | What is not automatically inferred |
 |---|---|---|---|
-| Identifier — định danh | Đang nói đến bản ghi hoặc chủ thể nào trong một phạm vi? | Email đăng nhập, subject ID | Người gửi có kiểm soát tài khoản không |
-| Claimed identity — danh tính được khai báo | Bên gửi muốn được nhận diện là ai? | Nhập tài khoản Lan vào form | Lời khai đã được chứng minh chưa |
-| Resolved account — tài khoản được tra cứu | Hệ thống tìm thấy bản ghi nào tương ứng với lời khai? | Tìm thấy account-801 | Người gửi là chủ tài khoản |
-| Authenticated identity — danh tính đã xác thực | Bằng chứng hợp lệ đã được ràng buộc với chủ thể nào? | Phiên được thiết lập cho account-801 sau xác thực | Chủ thể được truy cập mọi tài nguyên |
-| Identity proofing — thẩm tra danh tính | Danh tính khai báo có được đối chiếu với người hoặc tổ chức ngoài đời theo quy trình yêu cầu không? | Đối chiếu hồ sơ khi mở tài khoản theo nghiệp vụ | Mọi lần đăng nhập sau đều hợp lệ |
-| Authorization — đánh giá quyền | Chủ thể được làm gì với tài nguyên nào trong ngữ cảnh hiện tại? | Cho phép đọc hóa đơn của tenant A | Có thể bỏ qua kiểm tra ở các đường truy cập khác |
+| Identifier | Which record or subject is being referred to within a scope? | Login email, subject ID | Whether the sender controls the account |
+| Claimed identity | Who does the sender want to be identified as? | Entering Lan's account into a form | Whether the claim has been proven |
+| Resolved account | Which record did the system find matching the claim? | Found account-801 | That the sender is the account owner |
+| Authenticated identity | Which subject has valid evidence been bound to? | Session established for account-801 after authentication | That the subject can access all resources |
+| Identity proofing | Has the declared identity been verified against a real-world person or organization under the required process? | Verifying records upon account opening per business rules | That every future sign-in is valid |
+| Authorization | What is the subject allowed to do with which resource in the current context? | Allowing reading invoices in tenant A | That checks on other access paths can be skipped |
 
-Xác thực một tài khoản thường chứng minh người gọi nắm giữ hoặc sử dụng được bằng chứng được chấp nhận cho tài khoản đó. Điều này không tự chứng minh tên pháp lý hoặc danh tính ngoài đời thực của người đang thao tác. Một dịch vụ cho phép đăng ký bằng email có thể xác thực tài khoản mà không thực hiện thẩm tra danh tính ngoài đời.
+Authenticating an account usually proves that the caller possesses or can use accepted evidence for that account. This does not by itself prove the legal name or real-world identity of the person operating it. A service that allows email registration can authenticate an account without performing real-world identity proofing.
 
-MFA tăng mức bảo đảm của quá trình xác thực theo các yếu tố được sử dụng. Nó không tự biến một tên tự khai trong hồ sơ thành tên đã được thẩm tra, cũng không tự cấp vai trò quản trị.
+MFA increases the assurance level of authentication according to the factors used. It does not turn a self-declared name in a profile into a verified name, nor does it grant an administrative role.
 
-## 3. Claimed identity xuất hiện ở đâu?
+## 3. Where does claimed identity appear?
 
-### 3.1. Biểu mẫu đăng nhập
+### 3.1. Sign-in forms
 
-Tên đăng nhập hoặc email thường đóng vai trò lựa chọn tài khoản. Mật khẩu, khóa bảo mật hoặc phương thức xác thực khác mới cung cấp bằng chứng để hệ thống kiểm tra quan hệ với tài khoản đó.
+A username or email usually serves to select the account. A password, security key, or another authentication method supplies the evidence for the system to verify the relationship with that account.
 
-Hai bước có thể nằm trên cùng một màn hình hoặc nhiều màn hình. Việc hệ thống chuyển từ bước nhập email sang bước nhập mật khẩu không có nghĩa người dùng đã được xác thực.
+These two steps can appear on the same screen or across multiple screens. Transitioning from entering an email to entering a password does not mean the user has been authenticated.
 
-### 3.2. Header, body và đường dẫn API
+### 3.2. API headers, bodies, and paths
 
-Các trường như `userId`, `email`, `tenantId` hoặc `actingUser` do client gửi thường là đầu vào cần kiểm tra. Chúng không được phép tự ghi đè danh tính mà máy chủ đã xác thực.
+Fields such as `userId`, `email`, `tenantId`, or `actingUser` sent by the client are typically inputs that must be validated. They must not overwrite the identity that the server has authenticated.
 
 ```http
 POST /invoices/INV-42/approve
@@ -78,27 +78,27 @@ Content-Type: application/json
 }
 ```
 
-Trong ví dụ này, máy chủ phải xác định người gọi từ credential được kiểm tra đúng. Nếu credential thuộc account-916, trường `userId=account-801` không làm người gọi trở thành account-801.
+In this example, the server must determine the caller from the properly verified credential. If the credential belongs to account-916, the field `userId=account-801` does not make the caller account-801.
 
-Nếu API có chức năng quản trị thao tác thay người khác, đó phải là nghiệp vụ được thiết kế riêng, có quyền đại diện và lưu vết. Không biến một trường tùy chọn trong request thành cơ chế mạo danh.
+If an API has an administrative function to act on behalf of someone else, that must be a specifically designed business operation with delegation permissions and an audit trail. Do not turn an optional field in a request into an impersonation mechanism.
 
-### 3.3. Gợi ý đăng nhập và lựa chọn tổ chức
+### 3.3. Login hints and organization selection
 
-Email được điền sẵn, `login_hint`, tên tổ chức hoặc miền email có thể giúp định tuyến đến nhà cung cấp danh tính phù hợp. Chúng là gợi ý cho luồng xử lý, không phải kết quả xác thực.
+A pre-filled email, `login_hint`, organization name, or email domain can help route to the right identity provider. These are hints for the flow, not authentication results.
 
-Tương tự, một người chọn tenant A trên giao diện chưa chứng minh họ là thành viên tenant A. Máy chủ phải kiểm tra quan hệ thành viên và quyền trong tenant đó.
+Similarly, a person selecting tenant A in the UI does not prove they are a member of tenant A. The server must check membership and permissions within that tenant.
 
-### 3.4. Workload và ứng dụng khách
+### 3.4. Workloads and client applications
 
-Một dịch vụ có thể gửi tên dịch vụ, `client_id` hoặc tên môi trường. Các giá trị này giúp chỉ ra danh tính đang được đề cập, nhưng không phải tất cả đều là bí mật hoặc bằng chứng kiểm soát danh tính.
+A service can send a service name, `client_id`, or environment name. These values help indicate which identity is being referenced, yet not all of them are secrets or proof of identity control.
 
-Ví dụ, biết `client_id` của một ứng dụng không chứng minh người gọi là ứng dụng đó. Bằng chứng còn tùy loại client và cơ chế được dùng, chẳng hạn xác thực client bằng khóa, chứng chỉ hoặc một quan hệ workload federation đã cấu hình.
+For example, knowing an application's `client_id` does not prove the caller is that application. Evidence depends on the client type and mechanism used, such as client authentication with keys, certificates, or a configured workload federation relationship.
 
-## 4. Một lời khai chỉ có nghĩa trong đúng phạm vi
+## 4. A claim only has meaning in the right scope
 
-Tên đăng nhập `lan` có thể tồn tại trong nhiều tổ chức. Mã người dùng `u-123` của nhà cung cấp danh tính A có thể khác hoàn toàn `u-123` của nhà cung cấp B. Vì vậy, không nên xem một chuỗi định danh là duy nhất trên mọi hệ thống.
+The username `lan` can exist in multiple organizations. User ID `u-123` from identity provider A can be completely different from `u-123` from identity provider B. Therefore, an identifier string should not be treated as unique across all systems.
 
-Phạm vi có thể được xác lập bằng tổ chức, nguồn phát hành, miền đăng nhập hoặc mô hình định danh của ứng dụng. Với OIDC, cặp nguồn phát hành và subject đã được xác minh là cơ sở để nhận diện chủ thể theo giao thức:
+Scope can be established by organization, issuer, login domain, or the application's identity model. With OIDC, the verified issuer and subject pair is the basis for identifying a subject under the protocol:
 
 ```text
 (verified_issuer, verified_sub) -> local_principal
@@ -107,45 +107,45 @@ Phạm vi có thể được xác lập bằng tổ chức, nguồn phát hành,
 (Issuer B, u-123) -> principal-916
 ```
 
-Ứng dụng chỉ sử dụng các giá trị này như đầu vào đáng tin sau khi đã kiểm tra token hoặc phản hồi theo đúng giao thức và cấu hình chấp nhận. Đọc `iss` và `sub` từ token chưa xác minh không tạo ra danh tính đã xác thực.
+The application only uses these values as trusted input after validating the token or response according to the protocol and acceptance configuration. Reading `iss` and `sub` from an unverified token does not create an authenticated identity.
 
-### Email là bí danh có vòng đời
+### Email is an alias with a lifecycle
 
-Email có thể thay đổi hoặc được tái cấp. Một tài khoản còn có thể có nhiều bí danh đăng nhập. Ứng dụng nên dùng định danh nội bộ ổn định cho quan hệ sở hữu, cấp quyền và kiểm toán thay vì lấy email hiển thị làm khóa danh tính lâu dài.
+Emails can change or be reassigned. An account can also have multiple login aliases. Applications should use a stable internal identifier for ownership, authorization, and auditing rather than using a display email as a long-term identity key.
 
-Việc chuẩn hóa đầu vào phải theo quy tắc của hệ thống định danh. Tùy tiện xóa dấu chấm, bỏ ký tự hoặc chuyển mọi loại định danh về chữ thường có thể hợp nhất hai tài khoản khác nhau. Cần định nghĩa rõ cách so sánh, kiểm tra tính duy nhất và quản lý bí danh.
+Input normalization must follow the rules of the identity system. Arbitrarily stripping dots, dropping characters, or lowercasing all identifier types can merge two distinct accounts. Comparison rules, uniqueness checks, and alias management must be clearly defined.
 
-Không tự liên kết hai tài khoản chỉ vì có cùng email. Liên kết tài khoản phải xác minh quan hệ kiểm soát theo chính sách, xử lý xung đột và bảo đảm không chuyển quyền sang nhầm chủ thể.
+Do not automatically link two accounts merely because they share the same email. Account linking must verify control according to policy, handle conflicts, and ensure permissions are not transferred to the wrong subject.
 
-## 5. Từ claimed identity đến authenticated identity
+## 5. From claimed identity to authenticated identity
 
-Một luồng đăng nhập bằng tên tài khoản có thể được mô tả ở mức khái niệm như sau:
+A username-based sign-in flow can be described conceptually as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận định danh được khai báo] --> B[Kiểm tra đầu vào và xác định phạm vi]
-    B --> C[Tra cứu tài khoản hoặc tuyến xác thực]
-    C --> D[Thực hiện và kiểm tra bằng chứng xác thực]
-    D --> E{Bằng chứng hợp lệ và ràng buộc đúng chủ thể?}
-    E -->|Không| F[Từ chối xác thực]
-    E -->|Có| G[Kiểm tra trạng thái và điều kiện đăng nhập]
-    G --> H[Thiết lập principal và phiên phía máy chủ]
-    H --> I[Đánh giá quyền trên từng yêu cầu được bảo vệ]
+    A[Receive declared identifier] --> B[Validate input and determine scope]
+    B --> C[Look up account or authentication route]
+    C --> D[Perform and verify authentication evidence]
+    D --> E{Evidence valid and bound to right subject?}
+    E -->|No| F[Deny authentication]
+    E -->|Yes| G[Check account status and sign-in conditions]
+    G --> H[Establish server-side principal and session]
+    H --> I[Evaluate permissions on each protected request]
 ```
 
-Đây không phải một giao thức cụ thể. Cách triển khai thực tế còn phụ thuộc mật khẩu, WebAuthn, OIDC, chứng chỉ hay phương thức khác.
+This is not a specific protocol. The actual implementation depends on passwords, WebAuthn, OIDC, certificates, or other mechanisms.
 
-Điểm quan trọng là **bằng chứng phải được ràng buộc với đúng tài khoản và đúng giao dịch**. Xác thực được tài khoản Minh rồi thiết lập phiên cho Lan chỉ vì trường username còn lưu giá trị của Lan là một lỗi nghiêm trọng về ràng buộc danh tính.
+The critical point is that **evidence must be bound to the right account and the right transaction**. Authenticating Minh's account and then establishing a session for Lan simply because a username field still held Lan's value is a severe identity-binding flaw.
 
-Nếu một flow cho phép người dùng đổi tài khoản tại IdP, ứng dụng cần xử lý kết quả theo chính sách rõ ràng. Với flow yêu cầu xác nhận đúng tài khoản đang thực hiện một thao tác nhạy cảm, việc xác thực thành công một tài khoản khác không được xem là đã xác nhận tài khoản ban đầu.
+If a flow allows the user to switch accounts at the IdP, the application needs to handle the result according to a clear policy. For a flow requiring re-confirmation of the exact account performing a sensitive operation, successfully authenticating a different account must not count as confirming the original account.
 
-### Không phải flow nào cũng yêu cầu khai tên trước
+### Not every flow requires declaring a name first
 
-Một số cơ chế, chẳng hạn đăng nhập bằng credential có thể khám phá của WebAuthn, có thể xác định tài khoản dựa trên credential mà người dùng chọn thay vì bắt nhập username trước.
+Some mechanisms, such as signing in with a WebAuthn discoverable credential, can identify the account based on the credential the user selects instead of requiring a username upfront.
 
-Vì vậy, không nên coi “nhập claimed identity bằng văn bản” là bước bắt buộc của mọi phương thức xác thực. Dù danh tính được đưa ra theo cách nào, hệ thống vẫn phải xác minh bằng chứng và ánh xạ đúng chủ thể.
+Therefore, "entering a claimed identity as text" should not be treated as a mandatory step for every authentication method. Regardless of how the identity is presented, the system must still verify evidence and map the correct subject.
 
-### Giả mã ràng buộc tài khoản và bằng chứng
+### Pseudocode for account and evidence binding
 
 ```text
 function login(request):
@@ -177,111 +177,111 @@ function login(request):
     return session
 ```
 
-Giả mã này minh họa flow yêu cầu xác thực đúng tài khoản đã khai báo. Cơ chế xác thực bên trong phải xử lý cả tài khoản không tồn tại, giao dịch không hợp lệ và các yêu cầu chống lạm dụng phù hợp. Không được triển khai tra cứu thất bại bằng cách tiết lộ ngay rằng tài khoản không tồn tại hoặc bỏ qua kiểm tra giao dịch.
+This pseudocode illustrates a flow requiring authentication of the exact claimed account. The underlying authentication mechanism must handle non-existent accounts, invalid transactions, and appropriate anti-abuse requirements. A failed lookup must not be implemented in a way that immediately reveals the account does not exist or bypasses transaction checks.
 
-Phiên được tạo từ kết quả xác thực và dữ liệu tài khoản có thẩm quyền, không từ `userId` hoặc vai trò do request tự khai. Khi nâng phiên chưa xác thực thành phiên đã xác thực, hệ thống cần quản lý và thay mới định danh phiên phù hợp để chống session fixation.
+The session is created from the authentication result and authoritative account data, not from a `userId` or role self-declared in the request. When upgrading an unauthenticated session to an authenticated session, the system must properly manage and rotate the session identifier to prevent session fixation.
 
-## 6. “Claim” trong token có giống claimed identity không?
+## 6. Is a "claim" in a token the same as a claimed identity?
 
-Từ **claim** trong JWT hoặc OIDC chỉ một phát biểu được biểu diễn trong token, chẳng hạn `iss`, `sub`, `aud` hoặc thuộc tính người dùng. Claimed identity là khái niệm mô tả danh tính được đưa ra trong một giao dịch. Hai cách dùng có liên quan nhưng không đồng nhất.
+The word **claim** in JWT or OIDC refers to a statement represented inside a token, such as `iss`, `sub`, `aud`, or a user attribute. Claimed identity is a concept describing the identity put forward in a transaction. The two uses are related, not identical.
 
-Một token có thể chứa nhiều claim. Một số phục vụ xác minh token; một số mô tả chủ thể; một số có thể được dùng làm đầu vào cho chính sách quyền. Độ tin cậy của từng claim phụ thuộc nguồn phát hành, cách kiểm tra và thẩm quyền của nguồn đó đối với thông tin đang xét.
-
-```text
-Giải mã token:
-  biết token đang chứa những giá trị nào.
-
-Xác minh token đúng ngữ cảnh:
-  kiểm tra bằng chứng, nguồn phát hành, bên nhận,
-  hiệu lực và các ràng buộc theo giao thức.
-
-Đánh giá quyền:
-  quyết định chủ thể được thao tác gì trên tài nguyên cụ thể.
-```
-
-Ba công việc này không thay thế cho nhau. Một payload có `sub=account-801` chưa đủ để thiết lập phiên cho account-801. Với token ký số, chữ ký hợp lệ cũng chưa đủ nếu token hết hạn, đến từ nguồn không được chấp nhận hoặc dành cho bên nhận khác.
-
-Ngay cả token đã được chấp nhận cũng không làm mọi thuộc tính trở thành sự thật đã thẩm tra. Ví dụ, một tên hiển thị có thể là dữ liệu người dùng tự khai mà IdP chỉ chuyển tiếp. Ứng dụng cần biết nguồn gốc và mức xác minh của thuộc tính trước khi dùng nó cho quyết định nhạy cảm.
-
-Trong OIDC, ID token giúp ứng dụng khách xử lý kết quả xác thực theo giao thức. Nó không mặc nhiên thay thế access token dành cho API. Access token được API chấp nhận vẫn cần đi kèm kiểm tra quyền tài nguyên theo chính sách.
-
-## 7. Ví dụ xuyên suốt: người gọi khai mình là người duyệt hóa đơn
-
-Giả sử Lan có quyền duyệt hóa đơn của bộ phận Kinh doanh trong tenant A. Minh chỉ có quyền tạo hóa đơn trong cùng tenant.
-
-Minh gửi một request có các giá trị:
+A token can contain many claims. Some serve token validation; some describe the subject; some can be used as input to authorization policies. The trustworthiness of each claim depends on the issuer, the validation method, and the issuer's authority over the information in question.
 
 ```text
-Credential hợp lệ: thuộc tài khoản Minh
-userId trong body: Lan
-role trong body: invoice-approver
-tenantId trong body: tenant-A
-Tài nguyên yêu cầu: hóa đơn INV-42
-Hành động: duyệt
+Decoding a token:
+  learns what values the token contains.
+
+Verifying a token in context:
+  checks evidence, issuer, audience,
+  validity, and protocol constraints.
+
+Evaluating authorization:
+  decides what operations the subject may perform on a specific resource.
 ```
 
-Hệ thống xử lý đúng sẽ đi theo chuỗi sau:
+These three tasks do not substitute for one another. A payload with `sub=account-801` is not sufficient to establish a session for account-801. Even for a signed token, a valid signature is not sufficient if the token is expired, comes from an unaccepted issuer, or is intended for another audience.
 
-1. Xác minh credential và xác định principal của Minh.
-2. Không dùng `userId=Lan` để thay principal của người gọi.
-3. Không lấy `role=invoice-approver` từ request làm quyền có thẩm quyền.
-4. Kiểm tra Minh có thuộc tenant A và có được thực hiện hành động duyệt trên INV-42 hay không.
-5. Từ chối thao tác vì Minh không có quyền duyệt, đồng thời ghi vết theo chính sách.
+Even an accepted token does not turn every attribute into a verified fact. For example, a display name may be self-declared user data that the IdP merely forwards. The application must know the origin and verification level of an attribute before using it for sensitive decisions.
 
-Nếu Minh chỉ biết email của Lan nhưng chưa có bằng chứng xác thực hợp lệ cho tài khoản Lan, hệ thống còn chưa được xác thực Minh thành Lan. Nếu credential của Minh hợp lệ, việc Minh đã đăng nhập cũng không giúp lời khai về vai trò trở thành quyền thật.
+In OIDC, an ID token helps the client application process the authentication result according to the protocol. It does not automatically replace an access token intended for APIs. An access token accepted by an API still requires resource permission checks according to policy.
 
-Các quyết định quyền có thể dùng RBAC để kiểm tra vai trò, ABAC để kiểm tra tenant, bộ phận, hạn mức hoặc quan hệ với hóa đơn. Dữ kiện cho cả hai mô hình đều phải đến từ nguồn được chấp nhận, có phạm vi và độ mới phù hợp.
+## 7. End-to-end example: caller claims to be an invoice approver
 
-## 8. Claimed identity đối với workload
+Suppose Lan has permission to approve invoices for the Sales department in tenant A. Minh only has permission to create invoices in the same tenant.
 
-Workload là dịch vụ, pipeline hoặc tác vụ tự động. Nó cũng có thể khai “tôi là dịch vụ xuất báo cáo production”, nhưng một chuỗi tên dịch vụ hoặc biến môi trường không đủ chứng minh lời khai đó.
+Minh sends a request with the following values:
 
-Một nền tảng có thể xác minh workload bằng chứng chỉ, khóa hoặc assertion từ nguồn phát hành được tin cậy. Khi dùng federation cho CI/CD, bên cấp quyền có thể cần kiểm tra các ràng buộc như repository, môi trường và ngữ cảnh chạy theo chính sách. Chỉ kiểm tra nguồn phát hành mà chấp nhận mọi workload từ nguồn đó có thể cấp quyền quá rộng.
+```text
+Valid credential: belongs to Minh's account
+userId in body: Lan
+role in body: invoice-approver
+tenantId in body: tenant-A
+Requested resource: invoice INV-42
+Action: approve
+```
 
-| Đầu vào | Cách hiểu ban đầu | Điều cần có trước khi chấp nhận |
+A properly processing system follows this sequence:
+
+1. Verify the credential and establish Minh's principal.
+2. Do not use `userId=Lan` to replace the caller's principal.
+3. Do not treat `role=invoice-approver` from the request as an authoritative permission.
+4. Check whether Minh belongs to tenant A and is allowed to perform the approve action on INV-42.
+5. Deny the operation because Minh does not have approval permission, and log the event according to policy.
+
+If Minh only knows Lan's email without valid authentication evidence for Lan's account, the system must not authenticate Minh as Lan. If Minh's credential is valid, Minh being signed in still does not turn a self-asserted role claim into a real permission.
+
+Authorization decisions may use RBAC to check roles and ABAC to check tenant, department, limits, or relationship to the invoice. Inputs for both models must come from accepted sources with appropriate scope and freshness.
+
+## 8. Claimed identity for workloads
+
+A workload is a service, pipeline, or automated task. It too can declare "I am the production report-export service," yet a service name string or environment variable is not enough to prove that claim.
+
+A platform can verify a workload using certificates, keys, or assertions from a trusted issuer. When using federation for CI/CD, the authorizing party may need to check constraints such as repository, environment, and execution context according to policy. Checking only the issuer and accepting every workload from that issuer can grant overly broad permissions.
+
+| Input | Initial interpretation | What is required before acceptance |
 |---|---|---|
-| `serviceName=report-exporter` trong body | Tên dịch vụ được tự khai | Bằng chứng được ràng buộc với danh tính workload |
-| `client_id` | Định danh ứng dụng khách | Cơ chế xác thực hoặc flow phù hợp với loại client |
-| Chứng chỉ được trình bày | Credential được đưa ra | Kiểm tra chuỗi tin cậy, hiệu lực, mục đích và bằng chứng sở hữu khóa theo giao thức |
-| Assertion từ nền tảng CI/CD | Phát biểu về workload từ một nguồn | Xác minh assertion và các điều kiện nhận diện workload được chấp thuận |
+| `serviceName=report-exporter` in body | Self-declared service name | Evidence bound to the workload identity |
+| `client_id` | Client application identifier | Authentication mechanism or flow appropriate for the client type |
+| Presented certificate | Presented credential | Verification of trust chain, validity, purpose, and proof of key possession per protocol |
+| Assertion from CI/CD platform | Statement about the workload from a source | Verification of assertion and approved workload-identification conditions |
 
-Sau khi xác thực, workload chỉ được cấp quyền cần thiết. Danh tính dịch vụ hợp lệ không tự cho phép truy cập mọi tenant hoặc đại diện cho bất kỳ người dùng nào. Nếu có quyền đại diện, hệ thống cần biểu diễn và kiểm tra quan hệ đó riêng.
+After authentication, the workload is granted only the permissions it needs. A valid service identity does not automatically permit accessing every tenant or acting on behalf of any user. If delegation rights exist, the system must represent and check that relationship separately.
 
-## 9. Vòng đời, dữ liệu tự khai và kiểm toán
+## 9. Lifecycle, self-asserted data, and auditing
 
-Claimed identity phải được xử lý trong bối cảnh vòng đời danh tính. Email có thể đổi; tài khoản có thể bị vô hiệu hóa; tài khoản đối tác có thể hết hạn; credential workload có thể bị thu hồi. Một lần ánh xạ thành công trước đây không bảo đảm mọi lần truy cập sau đều hợp lệ.
+Claimed identity must be handled within the context of the identity lifecycle. Emails can change; accounts can be deactivated; partner accounts can expire; workload credentials can be revoked. A previously successful mapping does not guarantee every future access is valid.
 
-Hệ thống cần duy trì định danh nội bộ ổn định, quản lý bí danh và xác định cách trạng thái hiện tại ảnh hưởng đến phiên, token và cache. Thời gian thu hồi hiệu lực phụ thuộc thiết kế; thay đổi một trường trong kho tài khoản không tự làm mọi phiên hoặc token mất hiệu lực tức thời.
+The system must maintain stable internal identifiers, manage aliases, and determine how current status affects sessions, tokens, and caches. Effective revocation latency depends on design; changing a field in an account store does not automatically invalidate all sessions or tokens instantaneously.
 
-### Giữ rõ nguồn gốc của thuộc tính
+### Keep attribute provenance clear
 
-Với dữ liệu hồ sơ, có thể cần phân biệt:
+For profile data, it may be necessary to distinguish:
 
-- Giá trị do người dùng tự khai.
-- Giá trị do quản trị viên hoặc hệ thống nghiệp vụ có thẩm quyền cung cấp.
-- Giá trị đã được xác minh bằng một quy trình cụ thể.
-- Thời điểm và phạm vi mà việc xác minh còn phù hợp.
+- Values self-asserted by the user.
+- Values provided by an administrator or authoritative business system.
+- Values verified by a specific process.
+- The time and scope for which the verification remains appropriate.
 
-Ví dụ, người dùng tự sửa “chức danh” trong hồ sơ không được làm hệ thống tự cấp quyền của trưởng bộ phận. Một địa chỉ email được xác nhận qua luồng kiểm tra hộp thư không tự chứng minh quan hệ lao động hay quyền đại diện tổ chức.
+For example, a user editing their own "job title" in their profile must not cause the system to automatically grant department-head permissions. An email address confirmed via a mailbox verification flow does not automatically prove an employment relationship or authority to represent an organization.
 
-### Ghi vết nhưng không làm lộ dữ liệu
+### Audit without leaking data
 
-Trong điều tra, cần phân biệt định danh mà người gọi đã khai với principal mà hệ thống thực sự xác thực. Nếu hệ thống quyết định ghi nhận lời khai, phải xử lý nó như đầu vào không tin cậy: giới hạn độ dài, ngăn làm giả cấu trúc log và chỉ lưu lượng dữ liệu cần thiết.
+During investigations, it is necessary to distinguish the identifier the caller claimed from the principal the system actually authenticated. If the system chooses to log the claim, it must treat it as untrusted input: limit length, prevent log injection/forging, and store only the necessary amount of data.
 
-Không ghi mật khẩu, OTP, access token, refresh token hoặc cookie phiên vào log. Email, định danh ngoài và lời khai đăng nhập cũng có thể là dữ liệu nhạy cảm; cần áp dụng chính sách giảm thiểu, bảo vệ truy cập và thời hạn lưu. Có thể dùng mã tham chiếu hoặc cách biểu diễn đã giảm thông tin khi đáp ứng được mục đích điều tra.
+Do not log passwords, OTPs, access tokens, refresh tokens, or session cookies. Emails, external identifiers, and login claims can also be sensitive data; minimization, access protection, and retention policies must be applied. Reference codes or reduced representations can be used when they satisfy investigative needs.
 
-## 10. Những lỗi thiết kế cần nhận diện
+## 10. Design flaws to recognize
 
-| Lỗi | Vì sao sai | Cách xử lý phù hợp |
+| Flaw | Why it is wrong | Appropriate handling |
 |---|---|---|
-| Tìm thấy username rồi đánh dấu đã đăng nhập | Tra cứu bản ghi chưa chứng minh quyền kiểm soát tài khoản | Hoàn tất và kiểm tra bằng chứng xác thực |
-| Tin `userId` từ request hơn principal đã xác thực | Cho phép người gọi tự thay danh tính | Lấy principal từ kết quả xác thực phía máy chủ |
-| Giải mã JWT rồi dùng ngay `sub` | Đọc được dữ liệu chưa xác minh được nguồn và hiệu lực | Xác minh token theo giao thức trước khi ánh xạ chủ thể |
-| Ghép tài khoản bằng email trùng nhau | Email có thể thay đổi, tái cấp hoặc khác nguồn thẩm quyền | Dùng định danh có phạm vi và quy trình liên kết được kiểm chứng |
-| Cho người dùng tự cập nhật nhóm rồi dùng nhóm đó cấp quyền | Thuộc tính tự khai trở thành đầu vào có thẩm quyền ngoài dự kiến | Tách dữ liệu hồ sơ khỏi dữ kiện cấp quyền |
-| Tin tên workload hoặc môi trường do request gửi | Một chuỗi tự khai không chứng minh nguồn thực thi | Kiểm tra credential và ràng buộc workload |
-| Trả thông báo khác nhau để tiết lộ tài khoản tồn tại | Hỗ trợ dò tìm tài khoản | Thiết kế phản hồi, thời gian xử lý và giới hạn thử phù hợp |
+| Finding a username and marking as signed in | Looking up a record does not prove control of the account | Complete and verify authentication evidence |
+| Trusting `userId` from request over authenticated principal | Allows callers to substitute their identity | Take principal from server-side authentication result |
+| Decoding JWT and immediately using `sub` | Reads data whose issuer and validity have not been verified | Verify token per protocol before mapping subject |
+| Merging accounts by matching email | Emails can change, be reassigned, or differ in authority | Use scoped identifiers and a verified linking process |
+| Letting users self-update groups and using them for permissions | Self-asserted attributes unexpectedly become authoritative inputs | Separate profile data from authorization facts |
+| Trusting workload name or environment sent in request | A self-declared string does not prove execution origin | Verify credentials and workload bindings |
+| Returning different messages to reveal whether an account exists | Assists account enumeration | Design consistent responses, timing, and attempt limits |
 
-Phản hồi chung giúp giảm tiết lộ, nhưng không thay thế toàn bộ biện pháp chống dò tài khoản và thử credential. Hệ thống còn cần giới hạn tốc độ, theo dõi bất thường và quy trình khôi phục tài khoản không tạo ra đường bỏ qua xác thực.
+Generic responses help reduce disclosure, though they do not replace all protections against account enumeration and credential stuffing. The system also needs rate limiting, anomaly monitoring, and an account recovery process that does not create an authentication bypass.
 
-Khi gặp một định danh trong luồng IAM, hãy lần theo ba điểm: ai đã đưa ra giá trị đó, bằng chứng nào ràng buộc nó với chủ thể, và bên nhận đã xác minh được điều gì. Chỉ sau khi xác định đúng principal và ngữ cảnh, hệ thống mới đánh giá quyền truy cập theo nguyên tắc ít quyền nhất.
+Whenever you encounter an identifier in an IAM flow, trace three points: who supplied that value, what evidence binds it to the subject, and what the receiving party has verified. Only after establishing the right principal and context should the system evaluate access permissions under the principle of least privilege.

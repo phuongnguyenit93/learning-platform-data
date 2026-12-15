@@ -1,127 +1,127 @@
-# Đối soát sau di trú IAM: xác minh danh tính, quyền và vòng đời sau cutover
+# Post-Migration Reconciliation in IAM: Verifying Identities, Access, and Lifecycle After Cutover
 
-Trong một dự án **IAM migration** (di trú hệ thống quản lý định danh và truy cập), việc chuyển dữ liệu và đổi điểm đăng nhập sang nền tảng mới chỉ là một phần công việc. Sau khi cutover, tổ chức phải chứng minh rằng **đúng chủ thể được liên kết đúng tài khoản, đúng quyền còn hiệu lực trên đúng tài nguyên, và các quyền phải thu hồi đã thực sự không còn sử dụng được**. Hoạt động này được gọi là **đối soát sau di trú** (*post-migration reconciliation*).
+In an **IAM migration** project (migrating an identity and access management system), migrating data and switching the sign-in endpoint to the new platform is only part of the job. After cutover, the organization must prove that **the exact right subject is linked to the right account, holds only valid permissions on the right resources, and that revoked permissions truly no longer work**. This activity is called **post-migration reconciliation**.
 
-Ví dụ: tổ chức chuyển từ IdP cũ sang IdP mới, đồng bộ người dùng vào các ứng dụng SaaS qua SCIM. Một báo cáo có thể cho thấy “10.000/10.000 người dùng đã import thành công”, nhưng điều đó **không chứng minh** rằng tài khoản đã nghỉ việc bị khóa, role quản trị không bị mở rộng, người dùng thuộc đúng tenant hoặc API key cũ đã bị xử lý. Khi migration làm thay đổi nhóm, account ID, thuộc tính hoặc ánh xạ role, quyền hiệu lực có thể **khác** dù số lượng bản ghi bằng nhau.
+For example, an organization migrates from an old IdP to a new IdP, provisioning users into SaaS apps via SCIM. A report might claim "10,000/10,000 users imported successfully," yet that **does not prove** departed accounts are locked, admin roles were not widened, users are in the right tenant, or old API keys were handled. When migration alters groups, account IDs, attributes, or role mappings, effective permissions can **differ** even when record counts match.
 
-Bài học này đặt **đối soát sau di trú** trong phạm vi **Identity Lifecycle Management** theo **Joiner–Mover–Leaver (JML)**; liên kết nguồn nhân sự, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ, kiểm toán và mục tiêu giảm **quyền truy cập tồn dư**.
+This lesson situates **post-migration reconciliation** within **Identity Lifecycle Management** under **Joiner–Mover–Leaver (JML)**—connecting HR sources, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, auditing, and the goal of reducing **residual access**.
 
-> **Thông điệp chính:** Migration chỉ có thể được xem là đã kiểm soát khi **trạng thái mong muốn, trạng thái thực tế ở hệ thống mới và các đường truy cập còn hoạt động ở hệ thống cũ** được đối chiếu, giải thích sai lệch và xử lý theo mức rủi ro. “Import thành công” không đồng nghĩa “truy cập đúng và an toàn”.
+> **Key message:** A migration can be considered under control only when **desired state, actual state in the new system, and any remaining active access paths in the old system** are reconciled, discrepancies are explained, and issues are resolved by risk tier. "Import succeeded" is not synonymous with "access is accurate and secure."
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **migration**, **validation**, **reconciliation**, **access certification** và **post-cutover monitoring** trong IAM.
-2. Xác định dữ liệu có thẩm quyền để đối soát danh tính, tài khoản, quan hệ nhân sự, role, entitlement, ACL, phiên và credential.
-3. Thiết kế **mapping source → canonical identity → target account** không nhầm người, tenant hoặc danh tính dịch vụ.
-4. Kiểm tra **effective access** chứ không chỉ so tên role và tổng số bản ghi.
-5. Đối soát các sự kiện JML phát sinh trong thời gian migration, kể cả sự kiện đến trễ hoặc sai thứ tự.
-6. Phát hiện **orphan account, duplicate account, missing grant, excess grant, stale session, residual credential** và quyền truy cập ngoài luồng.
-7. Phân loại sai lệch theo mức rủi ro, giao owner, thiết kế remediation và điều kiện readback.
-8. Tổ chức đối soát theo nhiều đợt migration, xử lý rollback, đồng bộ hai chiều và thời gian chờ nhất quán.
-9. Xây dựng bằng chứng kiểm toán, chỉ số chất lượng, ngưỡng chấp nhận và tiêu chí đóng một đợt di trú.
-10. Vận dụng các ví dụ dữ liệu, thuật toán và tình huống kiểm thử để thiết kế quy trình có thể triển khai.
+1. Distinguish **migration**, **validation**, **reconciliation**, **access certification**, and **post-cutover monitoring** in IAM.
+2. Identify authoritative data for reconciling identities, accounts, HR relationships, roles, entitlements, ACLs, sessions, and credentials.
+3. Design a **`source → canonical identity → target account`** mapping that never confuses people, tenants, or service identities.
+4. Verify **effective access** rather than merely comparing role names and total record counts.
+5. Reconcile JML events occurring during migration, including late or out-of-order events.
+6. Detect **orphan accounts, duplicate accounts, missing grants, excess grants, stale sessions, residual credentials**, and out-of-band access.
+7. Classify discrepancies by risk tier, assign owners, and design remediation and readback verification criteria.
+8. Organize reconciliation across multiple migration waves, handling rollbacks, bidirectional syncs, and eventual-consistency windows.
+9. Build audit evidence, quality metrics, acceptance thresholds, and exit criteria for closing a migration wave.
+10. Apply data examples, algorithms, and test scenarios to design an actionable process.
 
-## 2. Đối soát sau di trú thực chất là gì?
+## 2. What is post-migration reconciliation really?
 
-**Reconciliation** là quá trình so sánh **trạng thái kỳ vọng** với **trạng thái quan sát được** tại từng hệ thống, sau đó phân tích và giải quyết các sai lệch.
+**Reconciliation** is the process of comparing **expected state** against **observed state** at each system, then analyzing and resolving discrepancies.
 
-Đối với IAM, câu hỏi không chỉ là “bản ghi đã được copy chưa?” mà là:
+For IAM, the question is not just "were records copied?" but:
 
-- Người được chuyển sang IdP mới có đúng **định danh nguồn** và quan hệ đang hiệu lực không?
-- Những tài khoản phải **ACTIVE, PENDING, SUSPENDED, DISABLED, TERMINATED** đang ở trạng thái nào?
-- Role, nhóm, entitlement, quyền trực tiếp, ACL và quyền kế thừa có tạo ra **đúng effective permissions** không?
-- Chính sách **RBAC/ABAC, tenant isolation, SoD** còn giữ ý nghĩa như trước hay đã thay đổi?
-- Quyền tạm/JIT và hạn hợp đồng có bị kéo dài ngoài dự kiến không?
-- App dùng SSO mới có còn giữ **local session, refresh token, PAT, API key hoặc tài khoản cũ** không?
-- Sự kiện Joiner, Mover, Leaver xảy ra sát cutover đã được xử lý đúng thứ tự và đủ hệ thống chưa?
-- Mỗi sai lệch có **căn cứ, mức rủi ro, người chịu trách nhiệm, deadline và bằng chứng khắc phục** chưa?
+- Do users migrated to the new IdP have the right **source identity** and active relationship?
+- What state are accounts that should be **ACTIVE, PENDING, SUSPENDED, DISABLED, or TERMINATED** actually in?
+- Do roles, groups, entitlements, direct grants, ACLs, and inherited rights yield the **right effective permissions**?
+- Do **RBAC/ABAC, tenant isolation, and SoD** policies retain their intended meaning or did they change?
+- Were temporary/JIT grants or contract expiries unintentionally extended?
+- Do apps using the new SSO still retain **local sessions, refresh tokens, PATs, API keys, or old accounts**?
+- Were Joiner, Mover, and Leaver events near cutover processed in the right order across all systems?
+- Does every discrepancy have **evidence, a risk tier, an accountable owner, a deadline, and remediation proof**?
 
-Có thể hình dung ba tập dữ liệu:
+Picture three datasets:
 
 ```text
-DESIRED = trạng thái IAM phải đạt theo nguồn có thẩm quyền
-          + chính sách hiện hành + phê duyệt hợp lệ
+DESIRED = IAM state that should exist per authoritative source
+          + current policy + valid approvals
 
-TARGET_OBSERVED = trạng thái tài khoản, quyền và phiên thực tế
-                  tại IdP mới, ứng dụng đích, cloud, database
+TARGET_OBSERVED = actual account, permission, and session state
+                  in the new IdP, target apps, cloud, databases
 
-LEGACY_RESIDUAL = đường truy cập ở IdP cũ / ứng dụng cũ /
-                  credential cũ vẫn có thể hoạt động
+LEGACY_RESIDUAL = access paths in old IdP / old apps /
+                  old credentials that can still operate
 
-Kết quả đối soát:
-  TARGET_OBSERVED phải phù hợp DESIRED
-  LEGACY_RESIDUAL phải được đóng theo kế hoạch được phê duyệt
+Reconciliation result:
+  TARGET_OBSERVED must match DESIRED
+  LEGACY_RESIDUAL must be closed per approved plan
 ```
 
-Không nên lấy **snapshot của hệ thống cũ** làm nguồn sự thật duy nhất. Hệ thống cũ có thể đã chứa quyền dư thừa, tài khoản mồ côi hoặc dữ liệu stale. Migration là cơ hội làm sạch, nhưng mọi thay đổi quyền ngoài mapping kỹ thuật cần có **phê duyệt/chính sách mới**.
+Do not use a **snapshot of the old system** as the sole source of truth. The old system may already hold excess permissions, orphan accounts, or stale data. Migration is an opportunity to clean up, yet any access change outside technical mapping requires **new approval/policy**.
 
-## 3. Phân biệt các bước thường bị đánh đồng
+## 3. Distinguishing steps that are often conflated
 
-| Hoạt động | Mục đích | Bằng chứng chính |
+| Activity | Purpose | Primary evidence |
 | --- | --- | --- |
-| **Data migration** | Chuyển bản ghi danh tính, nhóm hoặc cấu hình. | Số bản ghi import, mapping và lỗi kỹ thuật. |
-| **Configuration validation** | Kiểm tra SSO/SCIM, certificate, attribute mapping, role mapping. | Kết quả cấu hình, integration test. |
-| **Identity reconciliation** | Xác nhận một chủ thể ↔ đúng account, trạng thái và quan hệ. | So canonical ID, account mapping và status readback. |
-| **Entitlement reconciliation** | Kiểm tra quyền hiệu lực và scope so với chính sách mong muốn. | Permission/role/ACL ở đích, đường cấp và sai lệch. |
-| **Lifecycle reconciliation** | Bảo đảm Joiner/Mover/Leaver trong và sau cutover không bị bỏ sót. | Event/version, trạng thái đích, mốc thời gian xác nhận. |
-| **Legacy-access cleanup** | Đóng quyền, session, credential còn dùng được từ hệ cũ. | Revocation readback và kiểm thử đường truy cập. |
-| **Access certification** | Owner có thẩm quyền xác nhận nhu cầu của những quyền cần rà soát. | Quyết định review, lý do, hành động và kết quả. |
-| **Post-cutover monitoring** | Quan sát lỗi, drift, quyền tồn dư và trải nghiệm theo thời gian. | KPI, alert, báo cáo và finding lifecycle. |
+| **Data migration** | Transfer identity records, groups, or configurations. | Imported record counts, mappings, and technical errors. |
+| **Configuration validation** | Verify SSO/SCIM, certificates, attribute mappings, role mappings. | Configuration checks, integration tests. |
+| **Identity reconciliation** | Confirm one subject ↔ right account, status, and relationships. | Canonical ID comparison, account mappings, status readback. |
+| **Entitlement reconciliation** | Verify effective permissions and scopes against desired policy. | Target permissions/roles/ACLs, grant paths, discrepancies. |
+| **Lifecycle reconciliation** | Ensure Joiners/Movers/Leavers during and after cutover are not missed. | Events/versions, target states, verification timestamps. |
+| **Legacy-access cleanup** | Close still-usable permissions, sessions, and credentials from old system. | Revocation readback and access-path testing. |
+| **Access certification** | Authoritative owners confirm business need for permissions requiring review. | Review decisions, justifications, actions, outcomes. |
+| **Post-cutover monitoring** | Track errors, drift, residual access, and user experience over time. | KPIs, alerts, reports, and finding lifecycle. |
 
-Một quyền vừa được import có thể hợp lệ về **cấu trúc** nhưng không hợp lệ về **nghiệp vụ**. Ví dụ role `ERP_ADMIN` tồn tại ở cả hai nền tảng, nhưng role mới thêm quyền export toàn bộ khách hàng; so sánh tên role sẽ không phát hiện sự mở rộng đặc quyền.
+A freshly imported entitlement may be **structurally** valid yet **business-wise** invalid. For example, role `ERP_ADMIN` exists on both platforms, yet the new role adds full customer data export; comparing role names misses the privilege expansion.
 
-## 4. Xác định phạm vi và ranh giới của đợt đối soát
+## 4. Defining scope and boundaries of a reconciliation run
 
-Đối soát cần danh mục rõ **cái gì thuộc đợt migration và cái gì nằm ngoài phạm vi**. Mỗi hạng mục nên có owner, cách lấy observed state và mức rủi ro.
+Reconciliation needs a clear catalog of **what belongs to the migration wave and what is out of scope**. Every item needs an owner, observed-state collection method, and risk tier.
 
-| Hạng mục | Ví dụ | Kiểm tra bắt buộc |
+| Category | Examples | Mandatory checks |
 | --- | --- | --- |
-| **Human identities** | Nhân viên, nhà thầu, đối tác | Mapping, status, ngày hiệu lực, tenant, account. |
-| **Non-human identities** | Service account, workload, bot, CI/CD | Owner, ứng dụng dùng, credential, role, môi trường. |
-| **IdP & SSO** | OIDC/SAML app, nhóm, liên kết federation | Issuer, subject, login, claim, app assignment, phiên. |
-| **SCIM / provisioning** | Tạo/khóa User, Group, thành viên | Attribute mapping, trạng thái `active`, target account ID. |
-| **RBAC/ABAC** | Role catalog, policy, thuộc tính | Permission hiệu lực, scope, SoD, owner, policy version. |
-| **Ứng dụng SaaS** | ERP, CRM, ticket, HR portal | Account local, role, ACL, chia sẻ, phiên. |
-| **Hạ tầng** | Cloud IAM, SSH/VPN, database | Role binding, API key, credential, account đặc quyền. |
-| **Tài nguyên** | Tenant, project, bucket, repository | Ownership, resource policy, group inheritance. |
-| **Luồng JML** | Event trong cutover và sau cutover | Không bỏ Joiner/Mover/Leaver; xử lý đúng mốc hiệu lực. |
+| **Human identities** | Employees, contractors, partners | Mapping, status, effective dates, tenant, account. |
+| **Non-human identities** | Service accounts, workloads, bots, CI/CD | Owner, consuming apps, credentials, roles, environment. |
+| **IdP & SSO** | OIDC/SAML apps, groups, federation links | Issuer, subject, sign-in, claims, app assignments, sessions. |
+| **SCIM / provisioning** | Create/lock Users, Groups, memberships | Attribute mapping, `active` status, target account IDs. |
+| **RBAC/ABAC** | Role catalogs, policies, attributes | Effective permissions, scope, SoD, owners, policy versions. |
+| **SaaS applications** | ERP, CRM, ticketing, HR portal | Local accounts, roles, ACLs, shares, sessions. |
+| **Infrastructure** | Cloud IAM, SSH/VPN, databases | Role bindings, API keys, credentials, privileged accounts. |
+| **Resources** | Tenants, projects, buckets, repositories | Ownership, resource policies, group inheritance. |
+| **JML flows** | Events during and after cutover | Zero dropped Joiners/Movers/Leavers; exact effective times. |
 
-### 4.1. Phân nhóm theo mức độ quan trọng
+### 4.1. Grouping by criticality
 
-Các hệ thống có dữ liệu nhạy cảm, quyền đặc quyền, môi trường production hoặc rủi ro tác động lớn thường cần xác nhận kỹ hơn. Có thể phân:
+Systems with sensitive data, privileged access, production environments, or high blast radius need stricter verification. For instance:
 
-- **Tier 0 / critical:** IdP, PAM, hệ thống quản trị quyền, secrets, production cloud, dữ liệu mật.
-- **Tier 1 / high:** ERP, dữ liệu khách hàng/nhân sự, hệ thống tài chính.
-- **Tier 2 / standard:** ứng dụng nội bộ ít nhạy cảm.
-- **Out of scope được công bố:** những hệ thống chưa di trú, có lý do và kiểm soát riêng.
+- **Tier 0 / critical:** IdP, PAM, entitlement management systems, secrets, production cloud, confidential data.
+- **Tier 1 / high:** ERP, customer/HR data, financial systems.
+- **Tier 2 / standard:** lower-sensitivity internal applications.
+- **Declared out of scope:** systems not yet migrated, with documented rationale and compensating controls.
 
-Các tier là **mô hình minh họa**, không phải chuẩn phân loại chung. Điều quan trọng là ngưỡng chấp nhận và phương pháp kiểm tra **phù hợp rủi ro**, không chỉ một tỷ lệ đếm chung.
+These tiers are an **illustrative model**, not a universal classification standard. What matters is matching acceptance thresholds and verification methods **to risk**, rather than applying one uniform percentage count.
 
-## 5. Nguồn sự thật: không dùng dữ liệu cũ làm chính sách mới
+## 5. Source of truth: do not turn old data into new policy
 
-Đối soát chỉ đáng tin khi xác định **nguồn có thẩm quyền** của mỗi thuộc tính.
+Reconciliation is trustworthy only when the **authoritative source** of each attribute is defined.
 
-| Thuộc tính | Nguồn ưu tiên theo thiết kế | Lưu ý |
+| Attribute | Design-preferred source | Notes |
 | --- | --- | --- |
-| Quan hệ lao động, hợp đồng và ngày hiệu lực | HRIS / hệ thống quản lý đối tác | Có thể có sự kiện tương lai và tạm đình chỉ. |
-| Định danh chủ thể | Kho canonical identity / IAM | Không tái sử dụng ID, bảo vệ liên kết. |
-| Account tại IdP mới | Target IdP | Dùng đúng issuer/tenant/account ID. |
-| Quyền công việc nền | Role/entitlement catalog được phê duyệt | Bản quyền hiện hành, không copy nguyên quyền dư từ legacy. |
-| Quyền ngoại lệ và hạn sử dụng | IGA/PAM/approval system | Chỉ giữ ngoại lệ còn hiệu lực và đúng scope. |
-| Owner/resource/tenant | Ứng dụng nghiệp vụ / resource registry | Không tin tenant do client tự khai. |
-| Effective permissions | API đọc quyền của target app/cloud/DB | Tính đủ kế thừa, ACL, deny và role cục bộ. |
-| Phiên/credential đang hoạt động | IdP, ứng dụng, token/secret systems | Token ký offline có giới hạn quan sát/thu hồi riêng. |
-| Kết quả JML | Orchestrator + readback target | Lệnh gửi thành công không thay thế xác nhận. |
+| Employment/contract relationship and effective dates | HRIS / partner management system | May carry future events and temporary suspensions. |
+| Subject identifier | Canonical identity store / IAM | Never reuse IDs; protect linkages. |
+| Account at new IdP | Target IdP | Use exact issuer/tenant/account ID. |
+| Baseline job permissions | Approved role/entitlement catalog | Current baseline, do not copy excess legacy grants verbatim. |
+| Exception permissions and expirations | IGA/PAM/approval system | Retain only unexpired, properly scoped exceptions. |
+| Owner/resource/tenant | Business application / resource registry | Never trust client-asserted tenants. |
+| Effective permissions | Target app/cloud/DB permission-read APIs | Account for inheritance, ACLs, denies, and local roles. |
+| Active sessions/credentials | IdP, applications, token/secret systems | Offline-signed tokens have specific observation/revocation limits. |
+| JML outcomes | Orchestrator + target readback | A sent command does not substitute for confirmation. |
 
-**Ví dụ:** HRIS cho biết một nhà thầu hết hạn hợp đồng từ hôm qua, legacy IdP vẫn đang `ACTIVE` do lỗi đồng bộ. Nếu copy trạng thái `ACTIVE` sang IdP mới và gọi đó là “đồng bộ chính xác”, migration có thể bảo toàn một lỗi bảo mật. Desired state phải dựa trên **quan hệ và chính sách có hiệu lực**, không dựa vào giá trị cũ sai.
+**Example:** HRIS shows a contractor's agreement expired yesterday, yet the legacy IdP still reads `ACTIVE` due to a sync failure. Copying `ACTIVE` to the new IdP and calling it "accurate migration" preserves a security flaw. Desired state must come from **active relationships and current policies**, not flawed legacy values.
 
-## 6. Khóa liên kết danh tính khi đổi IdP
+## 6. Identity linkage keys when changing IdPs
 
-Một khó khăn lớn là **account identifier thay đổi**, nhưng tổ chức phải giữ liên kết với cùng chủ thể.
+A major challenge is **account identifiers changing** while the organization must keep them tied to the same subject.
 
-Ví dụ:
+Example:
 
 ```text
 HRIS personId: P-1842
@@ -140,120 +140,120 @@ Target ERP:
     accountId: erp-u-5521
 ```
 
-Đối soát cần dựa vào **mapping được xác minh** từ nguồn có thẩm quyền tới từng account, không dùng mỗi email, tên hoặc giá trị `sub` đơn lẻ.
+Reconciliation must rely on **verified mappings** from the authoritative source to each account, never solely on email, name, or standalone `sub` values.
 
-### 6.1. Vì sao email là khóa đối soát nguy hiểm?
+### 6.1. Why is email a dangerous reconciliation key?
 
-Email có thể đổi do đổi tên, chuyển domain, đổi bộ phận hoặc được tái sử dụng. Hai tài khoản service cũng có thể chia sẻ email liên hệ. Nếu nối hoàn toàn theo email, công cụ có thể:
+Emails change due to name changes, domain changes, department transfers, or reassignment. Two service accounts may also share a contact email. Matching purely by email can cause tools to:
 
-- Gộp hai người thành một danh tính.
-- Tạo duplicate account cho cùng một người.
-- Gán quyền của người cũ cho người mới dùng email cũ.
-- Bỏ sót account khi người dùng đổi alias trong cutover.
+- Merge two distinct people into one identity.
+- Create duplicate accounts for one person.
+- Assign a predecessor's permissions to a new hire reusing an old email.
+- Miss accounts when users change aliases mid-cutover.
 
-Ưu tiên khóa ổn định như `personId`/`canonicalSubjectId` hoặc định danh nguồn đã xác minh. Với federation/OIDC, luôn xem **issuer + subject**, không coi `sub` là duy nhất giữa mọi IdP.
+Prefer stable keys like `personId`/`canonicalSubjectId` or verified source IDs. For federation/OIDC, always evaluate **`issuer + subject`**, never treating `sub` as globally unique across IdPs.
 
-### 6.2. Bảng mapping cần quản lý như dữ liệu bảo mật
+### 6.2. Mapping tables must be managed as security data
 
-Một bảng minh họa:
+Illustrative table:
 
-| Canonical subject | Legacy IdP subject | New IdP subject | Target account | Trạng thái |
+| Canonical subject | Legacy IdP subject | New IdP subject | Target account | Status |
 | --- | --- | --- | --- | --- |
 | `P-1842` | `legacy-88421` | `new-194032` | `erp-u-5521` | MATCHED |
-| `P-1843` | `legacy-99290` | Không thấy | `erp-u-5522` | MISSING_TARGET |
-| `P-1844` | `legacy-30011` | Hai account mới | Không xác định | DUPLICATE_CANDIDATE |
+| `P-1843` | `legacy-99290` | Missing | `erp-u-5522` | MISSING_TARGET |
+| `P-1844` | `legacy-30011` | Two new accounts | Undetermined | DUPLICATE_CANDIDATE |
 
-Trường hợp `DUPLICATE_CANDIDATE` cần xử lý có chứng cứ, **không tự chọn account có email gần giống nhất**. Có thể cần kiểm tra nguồn nhân sự, trạng thái liên kết và dấu vết tạo tài khoản.
+`DUPLICATE_CANDIDATE` cases require evidence-based resolution—**never auto-pick the closest email**. You may need to inspect HR records, linkage status, and account creation audit trails.
 
-### 6.3. Nhận diện sai lệch mức danh tính
+### 6.3. Identifying identity-level discrepancies
 
-- **Missing target:** có chủ thể phải có account nhưng không tìm thấy đích.
-- **Unexpected target:** account đích không thuộc tập chủ thể/loại account được phê duyệt.
-- **Duplicate identity:** một chủ thể liên kết nhiều account không có căn cứ.
-- **Wrong-person linkage:** account được gắn nhầm chủ thể khác; rủi ro rất cao.
-- **Wrong tenant:** account đúng người nhưng thuộc tenant/org sai.
-- **Status mismatch:** quan hệ `TERMINATED` nhưng account mới `ACTIVE`.
-- **Attribute drift:** tên phòng ban, manager, sponsor hoặc thuộc tính policy không đúng.
+- **Missing target:** an entitled subject lacks an account at the target.
+- **Unexpected target:** a target account does not belong to any approved subject/account type.
+- **Duplicate identity:** one subject links to multiple accounts without justification.
+- **Wrong-person linkage:** an account is tied to the wrong subject; very high risk.
+- **Wrong tenant:** right person's account sits in the wrong tenant/org.
+- **Status mismatch:** relationship is `TERMINATED`, yet new account is `ACTIVE`.
+- **Attribute drift:** wrong department, manager, sponsor, or policy attributes.
 
-Không phải mọi trường hợp “nhiều account” đều là lỗi: một người có thể có account quản trị riêng có chủ đích. Nhưng từng account phải có **mục đích, owner và liên kết rõ**, không bị gộp thành một account quyền rộng một cách ngẫu nhiên.
+Not every "multiple accounts" case is an error: a person may intentionally have a separate admin account. Still, every account must have an explicit **purpose, owner, and linkage**, rather than being arbitrarily merged into one overly broad account.
 
-## 7. Chụp baseline và xác định cửa sổ di trú
+## 7. Capturing baselines and defining migration windows
 
-Đối soát sau cutover cần biết **so với mốc nào**. Nếu dữ liệu nguồn thay đổi liên tục, snapshot trước di trú và observed state sau di trú có thể khác nhau vì các thay đổi **hợp lệ**.
+Post-cutover reconciliation needs to know **what point in time it compares against**. If source data changes continuously, pre-migration snapshots and post-cutover observed states can differ due to **valid** changes.
 
-Một kế hoạch có thể gồm:
+A plan might look like:
 
 ```text
-T0: Chụp baseline legacy accounts / grants / app mappings.
-T1: Ghi nhận watermark của luồng sự kiện JML.
-T2: Chuyển dữ liệu + cấu hình SSO/SCIM sang đích.
-T3: Cutover xác thực / provisioning theo kế hoạch.
-T4: Áp dụng các delta JML phát sinh trong (T1, T3].
-T5: Đọc trạng thái thực tế IdP mới và ứng dụng đích.
-T6: Đối soát desired vs observed + kiểm tra legacy residual.
-T7: Khắc phục, kiểm tra lại, quyết định đóng/hypercare.
+T0: Capture baseline of legacy accounts / grants / app mappings.
+T1: Record watermark of the JML event stream.
+T2: Migrate data + SSO/SCIM configs to target.
+T3: Execute planned auth / provisioning cutover.
+T4: Apply JML deltas occurring within (T1, T3].
+T5: Read actual state from new IdP and target apps.
+T6: Reconcile desired vs observed + inspect legacy residual.
+T7: Remediate, re-verify, decide wave closure/hypercare.
 ```
 
-Các thời điểm chỉ là mô hình. Với migration theo wave, mỗi wave có thể có baseline và watermark riêng.
+These timestamps are conceptual. For wave-based migrations, each wave may maintain its own baseline and watermark.
 
-### 7.1. Watermark không có nghĩa ngừng xử lý JML
+### 7.1. Watermarks do not mean halting JML processing
 
-Trong thực tế, người mới vào làm, nhân sự chuyển bộ phận và người nghỉ việc vẫn diễn ra trong lúc migration. Kế hoạch phải nói rõ:
+In practice, hires, department transfers, and departures keep happening during migration. The plan must state:
 
-- Nguồn nào đang **authoritative** trong từng giai đoạn?
-- Các thay đổi nào được **freeze có kiểm soát**, những thay đổi nào phải xử lý ngay?
-- Event ID, source version hoặc offset nào đánh dấu phần đã đồng bộ?
-- Event nào được replay sau cutover?
-- Chống cấp trùng hoặc áp dụng sự kiện cũ bằng cách nào?
-- Ai có quyền xử lý thay đổi khẩn cấp khi đường provisioning mới chưa sẵn sàng?
+- Which source is **authoritative** in each phase?
+- Which changes undergo a **controlled freeze**, and which must be processed immediately?
+- Which event ID, source version, or offset marks the synced boundary?
+- Which events replay after cutover?
+- How are duplicate grants or stale events prevented?
+- Who is authorized to handle emergency changes while the new provisioning path is stabilizing?
 
-**Không nên đóng băng yêu cầu Leaver khẩn cấp** chỉ để đơn giản hóa migration. Cần một đường thực thi thu hồi ưu tiên và được kiểm chứng trên cả hệ thống đang còn cho phép truy cập.
+**Never freeze urgent Leaver requests** merely to simplify migration. Maintain a prioritized, tested revocation path across all systems still permitting access.
 
-### 7.2. Biến động hợp lệ và biến động bất thường
+### 7.2. Legitimate changes vs. anomalous changes
 
-Nếu một Mover xảy ra sau baseline và trước readback, khác biệt role có thể **hợp lệ**. Vì vậy, so sánh cần tái dựng desired state **tại thời điểm đánh giá**, bao gồm những sự kiện đã có hiệu lực, thay vì yêu cầu mọi thuộc tính bằng hệt snapshot cũ.
+If a Mover occurred after baseline and before readback, a role difference can be **valid**. Therefore, comparisons must reconstruct desired state **as of the evaluation time**, incorporating effective events, rather than demanding exact equality with the old snapshot.
 
-## 8. So sánh danh tính, account và trạng thái
+## 8. Comparing identities, accounts, and statuses
 
-Một bảng kiểm thử minh họa:
+Illustrative verification table:
 
-| Kiểm tra | Desired state | Target observed state | Kết luận |
+| Check | Desired state | Target observed state | Conclusion |
 | --- | --- | --- | --- |
-| Chủ thể có hiệu lực | Có 1 account nghiệp vụ phù hợp | Có 1 account đúng mapping | PASS |
-| Nhân sự chưa bắt đầu | Chưa được quyền truy cập sản xuất | Account `ACTIVE` có app role | EXCESS_ACCESS |
-| Nhà thầu hết hạn | Account/access bị vô hiệu hóa | Account `ACTIVE` | CRITICAL |
-| User chuyển tenant | Tenant mới theo nguồn | Vẫn tenant cũ | WRONG_SCOPE |
-| Người có admin account tách biệt | Account thường + admin theo chính sách | Hai account có liên kết đúng | PASS |
-| Người dùng không có quan hệ hợp lệ | Không có đường truy cập | Một SaaS local account tồn tại | ORPHAN_CANDIDATE |
-| User đổi email | Một canonical subject | Hai account vì alias cũ/mới | DUPLICATE_CANDIDATE |
+| Active subject | 1 appropriate business account | 1 rightly mapped account | PASS |
+| Pre-start hire | No production access yet | `ACTIVE` account with app roles | EXCESS_ACCESS |
+| Expired contractor | Account/access disabled | `ACTIVE` account | CRITICAL |
+| User switched tenants | New tenant per source | Still in old tenant | WRONG_SCOPE |
+| User with separate admin account | Regular + admin account per policy | Both accounts rightly linked | PASS |
+| Person with no valid relationship | Zero access paths | Local SaaS account exists | ORPHAN_CANDIDATE |
+| User changed email | One canonical subject | Two accounts due to old/new aliases | DUPLICATE_CANDIDATE |
 
-### 8.1. Trạng thái không nên đối soát bằng một Boolean duy nhất
+### 8.1. Statuses should not be reconciled with a single Boolean
 
-Một nguồn có thể phân biệt `PENDING, ACTIVE, SUSPENDED, TERMINATED`, còn target IdP chỉ hỗ trợ `enabled/disabled`. Cần **bảng ánh xạ trạng thái được phê duyệt**, ví dụ:
+A source may distinguish `PENDING, ACTIVE, SUSPENDED, TERMINATED`, while a target IdP supports only `enabled/disabled`. Maintain an **approved status mapping table**, for example:
 
-| Source lifecycle | Trạng thái đích mong muốn | Hạn chế sử dụng |
+| Source lifecycle | Desired target status | Usage restrictions |
 | --- | --- | --- |
-| PENDING, chưa đến ngày bắt đầu | Account có thể pre-provision nhưng chưa mở quyền sản xuất | Theo chính sách onboarding. |
-| ACTIVE | Enabled và có baseline tương ứng | Vẫn phải kiểm tra entitlement/scope. |
-| SUSPENDED | Chặn truy cập theo quy định | Không để job cũ mở lại quyền. |
-| TERMINATED | Disabled/deprovisioned theo chính sách | Thu hồi session/credential độc lập. |
+| PENDING, pre-start date | Account may be pre-provisioned without opening production access | Per onboarding policy. |
+| ACTIVE | Enabled with corresponding baseline | Must still check entitlements/scope. |
+| SUSPENDED | Access blocked per policy | Do not let old jobs reopen permissions. |
+| TERMINATED | Disabled/deprovisioned per policy | Revoke sessions/credentials independently. |
 
-Cần nhớ **disabled account tại IdP không tự đồng nghĩa mọi access token và session của app đã bị vô hiệu hóa**.
+Remember that **disabling an account in the IdP does not automatically invalidate all app access tokens and sessions**.
 
-## 9. Đối soát role, nhóm và effective permissions
+## 9. Reconciling roles, groups, and effective permissions
 
-Số lượng role hoặc tên nhóm không đủ để kết luận quyền tương đương. Cần so sánh ở các lớp:
+Role counts or group names are insufficient to conclude permission equivalence. Compare across layers:
 
-1. **Role catalog:** role mới đại diện cho cùng trách nhiệm nghiệp vụ hay không?
-2. **Permission set:** các action thực tế có bị mở rộng/thu hẹp?
+1. **Role catalog:** does the new role represent the same business responsibilities?
+2. **Permission set:** were actual actions expanded or narrowed?
 3. **Scope:** tenant, project, namespace, data classification, resource owner.
-4. **Inheritance:** nhóm lồng nhau, role kế thừa, policy tài nguyên, ACL trực tiếp.
-5. **Conditions:** ABAC, SoD, hạn mức, mốc hiệu lực, MFA/context khi áp dụng.
-6. **Direct grants:** quyền cấp thủ công ngoài nhóm/SCIM.
-7. **Deny semantics:** quy tắc explicit deny và cách hợp nhất nhiều policy tại nền tảng đích.
-8. **Session/token:** token cũ có claim hoặc quyền đã lỗi thời không?
+4. **Inheritance:** nested groups, inherited roles, resource policies, direct ACLs.
+5. **Conditions:** ABAC, SoD, limits, effective windows, MFA/context where applicable.
+6. **Direct grants:** manually assigned permissions outside groups/SCIM.
+7. **Deny semantics:** explicit deny rules and policy-combining behavior at the target platform.
+8. **Sessions/tokens:** do old tokens carry stale claims or permissions?
 
-### 9.1. Tình huống role tương đương về tên nhưng khác quyền
+### 9.1. Scenario: identical role names with different permissions
 
 Legacy:
 
@@ -278,11 +278,11 @@ scope:
   tenant: "*"
 ```
 
-**Kết luận:** tên role trùng nhưng quyền hiệu lực **đã mở rộng rất lớn**. Nếu chỉ đếm người thuộc nhóm `SUPPORT_AGENT`, hệ thống có thể báo PASS sai.
+**Conclusion:** the role names match, yet effective permissions **expanded dramatically**. Counting users in `SUPPORT_AGENT` would falsely report PASS.
 
-### 9.2. So sánh theo chuẩn hóa permission
+### 9.2. Comparing via normalized permissions
 
-Có thể tạo một **canonical access representation** cho quyền, thay vì so các chuỗi role riêng của nhà cung cấp:
+You can build a **canonical access representation** for permissions instead of comparing vendor-specific role strings:
 
 ```json
 {
@@ -301,111 +301,111 @@ Có thể tạo một **canonical access representation** cho quyền, thay vì 
 }
 ```
 
-Đây là biểu diễn **khái niệm**, không phải cấu hình dùng trực tiếp ở tất cả nền tảng. Để so sánh có giá trị, bộ chuẩn hóa phải bảo toàn khác biệt về wildcard, điều kiện, deny, inheritance và hiệu lực thời gian.
+This is a **conceptual** representation, not direct configuration for all platforms. To be valid, normalization must preserve differences in wildcards, conditions, denies, inheritance, and time validity.
 
-### 9.3. Chênh lệch cần phân loại rõ
+### 9.3. Discrepancies must be clearly categorized
 
-Có thể dùng:
+Use categories such as:
 
 ```text
-MISSING_REQUIRED_ACCESS = desired permission không có ở target
-EXCESS_ACCESS          = target có quyền ngoài desired
-SCOPE_EXPANSION        = action giống nhưng phạm vi rộng hơn
-SCOPE_REDUCTION        = action giống nhưng phạm vi hẹp hơn
-CONDITION_DRIFT        = mất hoặc thay đổi điều kiện ABAC/SoD
-STALE_LEGACY_ACCESS    = hệ cũ vẫn cho phép sau cutover
-UNKNOWN_EFFECTIVE      = không lấy đủ dữ liệu để kết luận
+MISSING_REQUIRED_ACCESS = desired permission absent at target
+EXCESS_ACCESS          = target holds permissions beyond desired
+SCOPE_EXPANSION        = same action, broader scope
+SCOPE_REDUCTION        = same action, narrower scope
+CONDITION_DRIFT        = lost or altered ABAC/SoD conditions
+STALE_LEGACY_ACCESS    = old system still allows access post-cutover
+UNKNOWN_EFFECTIVE      = insufficient data to conclude
 ```
 
-**EXCESS_ACCESS, SCOPE_EXPANSION và CONDITION_DRIFT** trên tài nguyên nhạy cảm có thể nghiêm trọng hơn một role bị thiếu. Nhưng **MISSING_REQUIRED_ACCESS** ở hệ thống sống còn cũng có thể gây gián đoạn nghiêm trọng; xử lý theo rủi ro, không chỉ thứ tự cố định.
+**EXCESS_ACCESS, SCOPE_EXPANSION, and CONDITION_DRIFT** on sensitive resources can be worse than a missing role. Yet **MISSING_REQUIRED_ACCESS** on mission-critical systems can also cause severe disruption; prioritize by risk rather than a rigid fixed order.
 
-## 10. Đối soát thuộc tính ABAC và ranh giới tenant
+## 10. Reconciling ABAC attributes and tenant boundaries
 
-Một migration có thể thay tên trường, quy ước giá trị hoặc định dạng thuộc tính. Ví dụ:
+A migration may alter field names, value conventions, or attribute formats. Examples:
 
-| Legacy attribute | Target attribute | Lỗi tiềm ẩn |
+| Legacy attribute | Target attribute | Potential defect |
 | --- | --- | --- |
-| `department=FINANCE` | `orgUnit=Finance` | Mapping sai chữ hoa/thường hoặc phân cấp tổ chức. |
-| `tenant=ACME-A` | `tenantId=101` | Nhầm tenant khi ID số bị tái sử dụng ở môi trường khác. |
-| `employeeType=CONTRACTOR` | `workerCategory=EXTERNAL` | Quyền của đối tác bị nâng thành quyền nhân viên. |
-| `location=VN` | `region=APAC` | Phạm vi truy cập được mở rộng ngoài ý định. |
-| `clearanceLevel=2` | `classification=INTERNAL` | Thứ tự phân loại không tương đương. |
-| `managerId` | `approverId` | Nhầm người quản lý với người có thẩm quyền phê duyệt dữ liệu. |
+| `department=FINANCE` | `orgUnit=Finance` | Case mismatch or organizational hierarchy error. |
+| `tenant=ACME-A` | `tenantId=101` | Tenant mix-up if numeric IDs are reused across environments. |
+| `employeeType=CONTRACTOR` | `workerCategory=EXTERNAL` | Partner permissions elevated to employee permissions. |
+| `location=VN` | `region=APAC` | Access scope unintentionally widened. |
+| `clearanceLevel=2` | `classification=INTERNAL` | Non-equivalent classification ordering. |
+| `managerId` | `approverId` | Confusing reporting manager with data approval authority. |
 
-Các phép biến đổi cần có **mapping spec**, owner và test case. Không nên tự giả định các giá trị tương đương chỉ vì tên gần giống.
+Transformations need a **mapping spec**, owner, and test cases. Never assume equivalence simply because names look alike.
 
-### 10.1. Kiểm tra chính sách trên tài nguyên thật
+### 10.1. Testing policies on real resources
 
-Giả sử một người có role `DOCUMENT_READER`. Bài kiểm thử phải kiểm tra:
+Suppose a user holds role `DOCUMENT_READER`. Tests must verify:
 
-- Đọc tài liệu được giao trong tenant A → **ALLOW** theo chính sách.
-- Đọc tài liệu tenant B → **DENY**.
-- Đọc tài liệu trong project chưa tham gia → **DENY**.
-- Export hàng loạt dữ liệu nhạy cảm khi thiếu entitlement riêng → **DENY**.
-- Sau khi Mover đổi dự án → quyền cũ bị thu hồi đúng hạn.
+- Read assigned document in tenant A → **ALLOW** per policy.
+- Read document in tenant B → **DENY**.
+- Read document in unjoined project → **DENY**.
+- Bulk export sensitive data without dedicated entitlement → **DENY**.
+- After Mover changes projects → old permissions are revoked on time.
 
-Kiểm tra ở **API/backend và hệ thống dữ liệu**, không chỉ dựa trên giao diện ẩn nút hoặc danh sách menu.
+Test at the **API/backend and data layer**, not merely by checking hidden UI buttons or menus.
 
-### 10.2. Access policy cần được version hóa
+### 10.2. Access policies must be versioned
 
-Bản ghi kiểm thử nên lưu `policyVersion`, trạng thái tài nguyên/thuộc tính đã sử dụng và thời điểm quyết định. Nếu chính sách đổi trong migration, phải phân biệt **thay đổi được phê duyệt** với **sai lệch ngoài kế hoạch**.
+Test records should store `policyVersion`, resource/attribute states used, and decision timestamps. If a policy changed during migration, distinguish **approved changes** from **unplanned drift**.
 
-## 11. Đối soát Joiner, Mover, Leaver trong và sau cutover
+## 11. Reconciling Joiners, Movers, and Leavers during and after cutover
 
-Hệ thống IAM mới có thể hoạt động tốt ở thời điểm import nhưng bỏ mất một sự kiện nhân sự khi đổi luồng đồng bộ. Vì vậy, cần đối soát theo **sự kiện vòng đời**, không chỉ snapshot.
+A new IAM system may look fine at import time yet drop an HR event when sync streams switch. Therefore, reconcile by **lifecycle events**, not just snapshots.
 
 ### 11.1. Joiner
 
-Đối với mỗi Joiner trong cửa sổ di trú:
+For each Joiner in the migration window:
 
-1. Xác định canonical subject từ nguồn nhân sự/đối tác.
-2. Kiểm tra `effectiveStartAt` và trạng thái quan hệ.
-3. Xác nhận account ở IdP mới đã tạo đúng mapping.
-4. Kiểm tra role nền trong chính sách hiện hành.
-5. Xác nhận SCIM/API đã cấp account và entitlement ở ứng dụng cần dùng.
-6. Xác nhận không kích hoạt quyền production trước ngày hiệu lực.
-7. Đánh dấu lỗi nếu target account thiếu, dư hoặc không thuộc đúng tenant.
+1. Identify canonical subject from HR/partner source.
+2. Check `effectiveStartAt` and relationship status.
+3. Confirm account creation and proper mapping in the new IdP.
+4. Verify baseline roles under current policy.
+5. Confirm SCIM/APIs provisioned accounts and entitlements in needed apps.
+6. Confirm production permissions were not activated before effective date.
+7. Flag errors if target account is missing, duplicated, or in the wrong tenant.
 
 ### 11.2. Mover
 
-Đối với mỗi Mover:
+For each Mover:
 
-- Xác định bộ quyền **trước và sau** theo nguồn và chính sách.
-- Xác định quyền cần thêm/gỡ, đặc biệt quyền đặc quyền và ACL cục bộ.
-- Kiểm tra sự kiện mới nhất được xử lý đúng **sourceVersion**.
-- Kiểm tra quyền mới ở target và quyền cũ ở cả target lẫn legacy.
-- Ngoại lệ bàn giao phải có scope, owner, approval và `validUntil`.
-- Với role xung đột, đánh giá **Separation of Duties (SoD)**.
+- Determine **before and after** permission sets from source and policy.
+- Identify permissions to add/remove, especially privileges and local ACLs.
+- Verify the latest event was processed by exact **`sourceVersion`**.
+- Verify new permissions at target and old permissions removed at both target and legacy.
+- Handover exceptions need scope, owner, approval, and `validUntil`.
+- Evaluate **Separation of Duties (SoD)** for conflicting roles.
 
-**Tình huống:** Mover xảy ra lúc 09:00, migration replay nhầm event cũ lúc 09:05 và thêm lại nhóm hỗ trợ đã thu hồi. Phải bảo đảm luồng sự kiện **idempotent**, có thứ tự đáng tin, không được phục hồi trạng thái cũ chỉ vì nó đến sau.
+**Scenario:** A Mover occurs at 09:00; migration accidentally replays an old event at 09:05 and re-adds the revoked support group. Ensure event streams are **idempotent** and reliably ordered so stale state is never restored just because it arrived later.
 
 ### 11.3. Leaver
 
-Đối với mỗi Leaver:
+For each Leaver:
 
-- Kiểm tra mốc cần khóa theo nguồn có thẩm quyền.
-- Xác minh IdP cũ và mới đã chặn quyền trong phạm vi yêu cầu.
-- Kiểm tra SCIM/API deprovision tại tất cả đích.
-- Rà soát phiên, refresh token, PAT, SSH key, API key và local account.
-- Xác nhận tài nguyên/ownership cần bàn giao được xử lý.
-- Đo thời gian **từ mốc hiệu lực đến mốc chặn quyền thực tế**.
+- Verify the lock timestamp per authoritative source.
+- Verify old and new IdPs blocked access within required scope.
+- Verify SCIM/API deprovisioning across all targets.
+- Inspect sessions, refresh tokens, PATs, SSH keys, API keys, and local accounts.
+- Confirm resource/ownership handovers were handled.
+- Measure elapsed time **from effective time to actual access termination**.
 
-Không được báo Leaver hoàn tất nếu account ERP đã disabled nhưng token Git hoặc VPN vẫn hoạt động không có lý do ngoại lệ hợp lệ.
+Never report a Leaver complete if ERP is disabled while a Git token or VPN still works without a valid approved exception.
 
-## 12. Dữ liệu SCIM sau di trú: đồng bộ trạng thái hay chỉ copy cấu trúc?
+## 12. SCIM data post-migration: state sync or merely structure copy?
 
-SCIM thường hỗ trợ đồng bộ User/Group và một số thuộc tính giữa identity provider và service provider. Trong migration, cấu hình connector có thể bị thay đổi:
+SCIM typically syncs Users/Groups and attributes between identity providers and service providers. During migration, connector configs may change:
 
-- ID tài khoản đích có được giữ nguyên hay tạo mới?
-- `externalId` hoặc khóa liên kết được thiết lập đúng không?
-- `active=false` có được đồng bộ đúng khi Leaver?
-- Group membership có bị gán trùng hoặc bỏ sót?
-- Ứng dụng có ánh xạ nhóm sang role theo cấu hình cũ hay mới?
-- SCIM có quản lý tất cả quyền hay chỉ một phần role?
-- Retry có tạo account thứ hai không?
-- Lệnh được nhận đồng bộ hay ứng dụng xử lý bất đồng bộ?
+- Were target account IDs preserved or regenerated?
+- Are `externalId` or linkage keys set properly?
+- Does `active=false` sync accurately on Leavers?
+- Were group memberships duplicated or dropped?
+- Does the app map groups to roles under old or new rules?
+- Does SCIM manage all permissions or only a subset of roles?
+- Do retries spawn a second account?
+- Are commands applied synchronously or processed asynchronously by the app?
 
-### 12.1. Quy trình readback ở đích
+### 12.1. Target readback flow
 
 ```mermaid
 sequenceDiagram
@@ -423,126 +423,126 @@ sequenceDiagram
     R-->>J: PASS / DRIFT / UNKNOWN
 ```
 
-Phản hồi HTTP thành công không thay thế **xác minh quyền hiệu lực**, đặc biệt ở ứng dụng có role local hoặc session riêng.
+An HTTP success response does not replace **effective permission verification**, especially in apps with local roles or separate sessions.
 
-### 12.2. Phát hiện connector vẫn ghi vào legacy
+### 12.2. Detecting connectors still writing to legacy
 
-Một lỗi cutover phổ biến là hệ thống nguồn vẫn gửi provisioning đến connector cũ, trong khi một connector khác ghi sang đích mới. Điều này có thể tạo **split-brain identity management**: account tại hai IdP được cập nhật khác nhau.
+A common cutover failure is the source system continuing to send provisioning to an old connector while another connector writes to the new target. This can cause **split-brain identity management**: accounts in the two IdPs diverge.
 
-Cần xác định:
+Determine:
 
-1. Connector nào là **writer có thẩm quyền** trong từng giai đoạn.
-2. Có đường ghi hai chiều hoặc đồng bộ đảo ngược không?
-3. Sự kiện được chuyển tiếp/đồng bộ có thể tạo vòng lặp không?
-4. Đã khóa những đường ghi cũ không còn được sử dụng chưa?
-5. Nếu vẫn cần chạy song song, có chính sách phân xử xung đột và thời điểm kết thúc không?
+1. Which connector is the **authoritative writer** in each phase.
+2. Are there bidirectional writes or reverse syncs?
+3. Can forwarded/synced events create loops?
+4. Have unused old write paths been locked?
+5. If parallel execution is still required, are conflict rules and an end date defined?
 
-## 13. Đối soát SSO, phiên và token tồn dư
+## 13. Reconciling SSO, sessions, and residual tokens
 
-Chuyển sang IdP mới không chỉ thay form đăng nhập. Ứng dụng có thể cần cập nhật issuer, metadata, certificate, audience, subject mapping và logic cấp phiên.
+Moving to a new IdP is more than swapping a login screen. Applications may need updates to issuers, metadata, certificates, audiences, subject mappings, and session-issuing logic.
 
-### 13.1. Các tình huống cần kiểm tra
+### 13.1. Scenarios to check
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| User active, đúng role | Có thể đăng nhập qua IdP mới và chỉ sử dụng tài nguyên đúng scope. |
-| User không có role ứng dụng | Xác thực có thể thành công nhưng truy cập app bị từ chối rõ ràng. |
-| User đã Leaver | Không tạo được phiên mới, phiên cũ được xử lý theo chính sách. |
-| Token do issuer cũ phát | Chỉ được chấp nhận nếu chính sách chuyển tiếp còn cho phép và trong phạm vi đã duyệt. |
-| Token do issuer mới phát | App xác minh đúng issuer, audience, chữ ký, hạn và claim cần thiết. |
-| Logout/khóa tài khoản | Kiểm tra cả phiên IdP và session local ở các app quan trọng. |
-| Account mapping đổi | Không nối nhầm user cũ với account của người khác. |
-| Break-glass | Vẫn có đường khẩn cấp được quản trị khi IdP mới gặp sự cố. |
+| Active user, right role | Signs in via new IdP and accesses only rightly scoped resources. |
+| User without app role | Authentication may succeed, yet app access is explicitly denied. |
+| Departed Leaver | Cannot create new sessions; old sessions handled per policy. |
+| Token issued by old issuer | Accepted only if transition policy still allows within approved scope. |
+| Token issued by new issuer | App validates issuer, audience, signature, expiry, and required claims. |
+| Logout/account lock | Check both IdP sessions and local sessions in critical apps. |
+| Account mapping changed | Never connects old user to another person's account. |
+| Break-glass | Governed emergency path remains available if new IdP fails. |
 
-### 13.2. Token đã cấp trước cutover
+### 13.2. Tokens issued before cutover
 
-Ví dụ, app đang chấp nhận JWT của issuer cũ trong một khoảng chuyển tiếp. Sau cutover, có thể tồn tại **hai nguồn phát token** với mức bảo đảm khác nhau. Cần quyết định có chủ đích:
+For example, an app accepts JWTs from the old issuer during a transition period. Post-cutover, **two token issuers** with differing assurance levels may exist. Decide deliberately:
 
-- Có còn cho phép issuer cũ không, với **audience và thời hạn** nào?
-- Có endpoint nào chỉ kiểm tra chữ ký mà không kiểm tra issuer/audience?
-- Làm sao rút lại trust với issuer cũ mà không gây outage không cần thiết?
-- Với access token ký tự xác minh offline, cửa sổ còn dùng được tới `exp` là bao lâu nếu không có kiểm tra trạng thái?
-- Refresh token và phiên local được xử lý bằng cơ chế nào?
+- Is the old issuer still permitted, for which **audiences and duration**?
+- Do any endpoints verify signatures without checking issuer/audience?
+- How do you revoke trust in the old issuer without causing unnecessary outages?
+- For offline-validated access tokens, how long is the remaining validity window until `exp` without live state checks?
+- Which mechanisms handle refresh tokens and local sessions?
 
-Không được tuyên bố “đã khóa tài khoản cũ” đồng nghĩa **mọi token và phiên cũ đã bị thu hồi tức thì** nếu hệ thống đích không hỗ trợ điều đó.
+Never claim "old account locked" means **all old tokens and sessions were revoked instantaneously** if the target system lacks that capability.
 
-## 14. Workload identity, service account và đường truy cập phi con người
+## 14. Workload identities, service accounts, and non-human access paths
 
-Migration dễ bỏ qua danh tính phi con người vì không xuất hiện trong danh sách nhân sự. Tuy nhiên, service account, robot, pipeline CI/CD và API key có thể giữ quyền production rất rộng.
+Migrations easily overlook non-human identities because they do not appear on employee rosters. Yet service accounts, bots, CI/CD pipelines, and API keys often hold broad production privileges.
 
-Đối soát cần biết:
+Reconciliation must know:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Workload ID | Dịch vụ/job nào sử dụng? Có danh tính riêng theo môi trường? |
-| Owner | Đội/người chịu trách nhiệm đang hoạt động? |
-| Credential | API key, secret, certificate, federated identity còn hợp lệ? |
-| Scope | Quyền trong cloud, database, bucket, queue và secret store? |
-| Environment | Dev/staging/prod có bị dùng chung credential không? |
-| Trust | Issuer/audience, workload federation, mTLS identity có đổi không? |
-| Lifetime | Credential dài hạn cần rotation hay quyền tạm/JIT cần hết hạn? |
-| Legacy | Secret hoặc service principal cũ còn có thể truy cập không? |
-| Evidence | Dịch vụ có chạy thành công mà không phải giữ quyền admin dư thừa không? |
+| Workload ID | Which service/job uses it? Does it have per-environment identities? |
+| Owner | Is the accountable team/person still active? |
+| Credential | Are API keys, secrets, certificates, or federated identities still valid? |
+| Scope | Permissions in cloud, databases, buckets, queues, and secret stores? |
+| Environment | Are dev/staging/prod sharing credentials? |
+| Trust | Did issuer/audience, workload federation, or mTLS identity change? |
+| Lifetime | Do long-lived credentials need rotation, or do temporary/JIT rights need expiry? |
+| Legacy | Can old secrets or service principals still access targets? |
+| Evidence | Does the service run successfully without retaining excess admin rights? |
 
-### 14.1. Một ví dụ migration an toàn
+### 14.1. Example of a safe migration
 
-Job `billing-reporter-prod` trước đây dùng API key chung để đọc database và ghi báo cáo. Sau migration, dự kiến chuyển sang workload identity federation với quyền đọc bảng báo cáo và ghi đúng bucket.
+Job `billing-reporter-prod` previously used a shared API key to read the database and write reports. Post-migration, it moves to workload identity federation with read access on the reporting table and write access to the designated bucket.
 
-Kết quả đối soát không chỉ là “job chạy thành công”; cần chứng minh:
+Reconciliation proves not just "the job succeeded," but that:
 
-1. Job mới chạy bằng **workload identity đúng nguồn và môi trường**.
-2. Permission chỉ trên tài nguyên và action được duyệt.
-3. Có log actor/run/owner phục vụ kiểm toán.
-4. Legacy API key đã bị thu hồi hoặc còn trong cửa sổ chuyển tiếp được phê duyệt.
-5. Job test/staging không thể dùng identity production.
-6. Khi chủ sở hữu nhân sự rời đội, service account được chuyển owner hoặc xử lý theo lifecycle.
+1. The new job runs under the **right workload identity, source, and environment**.
+2. Permissions cover only approved resources and actions.
+3. Actor/run/owner logs exist for auditing.
+4. The legacy API key is revoked or within an approved transition window.
+5. Test/staging jobs cannot impersonate the production identity.
+6. When human owners leave the team, service account ownership transfers or follows lifecycle policy.
 
-### 14.2. Không phá dịch vụ khi dọn credential
+### 14.2. Do not break services when cleaning up credentials
 
-Không nên thu hồi một secret production không rõ mục đích bằng thao tác thiếu kiểm chứng rồi để hệ thống ngừng hoạt động. Cần điều tra dependency, owner, đường dùng thực tế, kế hoạch rotation và kiểm thử rollback. Với credential nghi bị lộ hoặc có rủi ro khẩn cấp, ưu tiên biện pháp chặn theo quy trình ứng phó sự cố.
+Never revoke an unclear production secret without verification and trigger an outage. Investigate dependencies, owners, real usage paths, rotation plans, and rollback tests. For suspected compromised secrets or emergencies, prioritize containment per incident response procedures.
 
-## 15. Đối soát quyền đặc quyền, JIT, PAM và break-glass
+## 15. Reconciling privileged access, JIT, PAM, and break-glass
 
-Quyền admin là nhóm phải kiểm tra kỹ trong và sau migration:
+Admin privileges demand rigorous checks during and after migration:
 
-- Admin của IdP cũ có tự động thành admin IdP mới không?
-- Group mapping có vô tình tạo quyền global admin?
-- Tài khoản PAM có còn gắn danh tính người thực, approval và session?
-- Quyền JIT có được cấp theo scope và hết hạn tự động?
-- Credential break-glass còn hoạt động ở hệ thống mới và không phải đường admin thường ngày?
-- Các role cũ, local admin, SSH/sudo, database superuser đã được rà soát chưa?
-- Có người nào giữ quyền admin ở **cả hai nền tảng** ngoài cửa sổ chuyển tiếp?
+- Did old IdP admins automatically become new IdP admins?
+- Did group mappings accidentally create global admin rights?
+- Do PAM accounts still tie to real human identities, approvals, and sessions?
+- Are JIT rights scoped and auto-expiring?
+- Do break-glass credentials work on the new system without becoming daily admin paths?
+- Were legacy roles, local admins, SSH/sudo, and database superusers reviewed?
+- Does anyone hold admin rights on **both platforms** beyond the transition window?
 
-Ví dụ:
+Example:
 
 ```text
-Legacy: role CLOUD_OPS_READER -> chỉ xem trạng thái cluster
-Target: role CLOUD_OPERATOR   -> xem, deploy, xóa workload
+Legacy: role CLOUD_OPS_READER -> view cluster status only
+Target: role CLOUD_OPERATOR   -> view, deploy, delete workloads
 
-Kết quả: ROLE_MAPPING_NOT_EQUIVALENT
-Không tự nhận đây là permission tương đương.
+Result: ROLE_MAPPING_NOT_EQUIVALENT
+Do not self-declare these permissions equivalent.
 ```
 
-Với quyền đặc quyền, nên thử cả **negative authorization tests**: người chỉ đọc không thể deploy/xóa, user tenant A không thao tác tài nguyên tenant B, JIT hết hạn không còn được restart service.
+For privileged access, run **negative authorization tests**: read-only users cannot deploy/delete, tenant A users cannot touch tenant B resources, and expired JIT cannot restart services.
 
-## 16. Phân loại và ưu tiên các sai lệch
+## 16. Classifying and prioritizing discrepancies
 
-Một đợt migration lớn có thể sinh hàng nghìn khác biệt; không thể xử lý theo thứ tự ngẫu nhiên. Nên phân loại theo **khả năng truy cập sai, dữ liệu bị tác động, quy mô, mức tin cậy và hiệu quả biện pháp giảm rủi ro**.
+A large migration can surface thousands of differences; they cannot be tackled randomly. Classify by **misuse exposure, impacted data, scale, confidence level, and mitigation effectiveness**.
 
-| Loại sai lệch | Ví dụ | Hướng ưu tiên |
+| Discrepancy type | Example | Priority direction |
 | --- | --- | --- |
-| **Wrong identity / wrong tenant** | Account A liên kết chủ thể B; user tenant A đọc được tenant B. | Chặn sớm, điều tra khẩn cấp. |
-| **Privilege escalation** | Role viewer thành admin hoặc mất điều kiện SoD. | Ưu tiên rất cao, cô lập quyền mở rộng. |
-| **Leaver residual access** | Nhân viên nghỉ vẫn dùng PAT/token/app local. | Ưu tiên cao, xử lý thu hồi và điều tra. |
-| **Missing critical access** | On-call không thể truy cập khả năng khôi phục production. | Ưu tiên cao theo tác động vận hành, đường cứu hộ có kiểm soát. |
-| **Duplicate active account** | Một người có hai account nhận quyền khác nhau. | Xác minh mapping, ngăn gán nhầm/đường bypass. |
-| **Role/attribute mismatch** | Sai department dẫn đến scope không đúng. | Phân loại theo tài nguyên chịu ảnh hưởng. |
-| **Missing low-risk entitlement** | User không đọc được ứng dụng không quan trọng. | Theo SLA phù hợp. |
-| **Unknown evidence** | Chưa thể đọc effective permissions ở một SaaS. | Không báo PASS; giao owner và thời hạn điều tra. |
+| **Wrong identity / wrong tenant** | Account A linked to subject B; tenant A user reads tenant B. | Block immediately, emergency investigation. |
+| **Privilege escalation** | Viewer role becomes admin or SoD constraints dropped. | Very high priority, isolate expanded access. |
+| **Leaver residual access** | Departed employee still uses PAT/token/local app. | High priority, revoke and investigate. |
+| **Missing critical access** | On-call cannot access production recovery capabilities. | High operational priority, controlled rescue path. |
+| **Duplicate active accounts** | One person holds two accounts with diverging rights. | Verify mapping, block misassignment/bypass paths. |
+| **Role/attribute mismatch** | Wrong department leads to wrong scope. | Triage by impacted resources. |
+| **Missing low-risk entitlement** | User cannot view a non-critical app. | Handle per appropriate SLA. |
+| **Unknown evidence** | Unable to read effective permissions from a SaaS app. | Do not mark PASS; assign owner and investigation deadline. |
 
-### 16.1. Trạng thái finding nên rõ ràng
+### 16.1. Finding statuses should be explicit
 
-Có thể dùng:
+Use states such as:
 
 ```text
 OPEN -> TRIAGED -> REMEDIATION_IN_PROGRESS
@@ -554,26 +554,26 @@ OPEN -> FALSE_POSITIVE (evidence-backed)
 OPEN -> NOT_OBSERVABLE (tracked gap, not PASS)
 ```
 
-Một finding chỉ được **RESOLVED_VERIFIED** khi có bằng chứng đủ mạnh rằng target đạt desired state. Việc chạy một script sửa dữ liệu mà không đọc lại đích là **REMediation attempted**, chưa phải xác nhận hoàn tất.
+A finding reaches **RESOLVED_VERIFIED** only with solid evidence that the target reached desired state. Running a remediation script without target readback is merely **remediation attempted**, not verified closure.
 
-### 16.2. Không tự động sửa tất cả sai lệch
+### 16.2. Do not auto-remediate all discrepancies
 
-Một sai lệch có thể là thay đổi nghiệp vụ hợp lệ đến muộn. Xóa quyền theo snapshot cũ dễ làm gián đoạn công việc hoặc thu hồi nhầm quyền cần thiết. Đối với quyền nhạy cảm không có căn cứ, chính sách có thể yêu cầu tạm chặn trước; với quyền ít rủi ro, có thể kiểm tra owner trước khi sửa. Tự động hóa phải đi kèm **nguồn sự thật, version, idempotency, phân loại rủi ro và readback**.
+A discrepancy may reflect a legitimate business change arriving late. Wiping permissions against an old snapshot can disrupt work or remove needed rights. For unjustified sensitive access, policy may require immediate temporary blocking; for lower-risk access, verify with owners before altering. Automation must incorporate **sources of truth, versions, idempotency, risk tiers, and readback**.
 
-## 17. Thuật toán đối soát có thể triển khai
+## 17. Actionable reconciliation algorithm
 
-Một quy trình hợp lý gồm các bước:
+A sound workflow consists of:
 
-1. **Collect:** lấy snapshots từ HRIS, IdP cũ, IdP mới, connector, app, cloud, database và hệ thống token theo phạm vi.
-2. **Validate:** kiểm tra dữ liệu thiếu, namespace, timestamp, schema, coverage và mapping.
-3. **Normalize:** chuyển về canonical subject/account/entitlement/resource representation có bảo toàn semantics.
-4. **Compute desired state:** dùng nguồn có thẩm quyền, role catalog, ngoại lệ có hiệu lực và JML delta.
-5. **Compute observed state:** đọc effective access từ target; đo legacy residual riêng.
-6. **Diff:** phân loại missing, excess, wrong scope/status, orphan, duplicate, unknown.
-7. **Prioritize:** theo rủi ro và tác động nghiệp vụ.
-8. **Remediate:** tác vụ có owner, version, hành động và rollback nếu cần.
-9. **Readback:** xác nhận từ hệ thống đích, kiểm thử hành vi quan trọng.
-10. **Report:** lưu evidence, KPI, ngoại lệ và quyết định hoàn tất wave.
+1. **Collect:** pull snapshots from HRIS, old IdP, new IdP, connectors, apps, cloud, databases, and in-scope token systems.
+2. **Validate:** check missing data, namespaces, timestamps, schemas, coverage, and mappings.
+3. **Normalize:** translate into canonical subject/account/entitlement/resource representations preserving semantics.
+4. **Compute desired state:** using authoritative sources, role catalogs, valid exceptions, and JML deltas.
+5. **Compute observed state:** read effective access from targets; measure legacy residual separately.
+6. **Diff:** classify missing, excess, wrong scope/status, orphan, duplicate, unknown.
+7. **Prioritize:** by risk and business impact.
+8. **Remediate:** tasks with owner, version, action, and rollback if needed.
+9. **Readback:** confirm from target system and run key behavioral tests.
+10. **Report:** archive evidence, KPIs, exceptions, and wave sign-off decision.
 
 ```mermaid
 flowchart TD
@@ -591,7 +591,7 @@ flowchart TD
     G --> K[Wave acceptance report]
 ```
 
-### 17.1. Pseudocode minh họa
+### 17.1. Illustrative pseudocode
 
 ```text
 reconcile(subjectId, asOf):
@@ -622,37 +622,37 @@ reconcile(subjectId, asOf):
     return summaryFor(subjectId)
 ```
 
-Đây là **pseudocode** về tư duy, không phải thuật toán production hoàn chỉnh. Triển khai thực tế phải giải quyết timezone, snapshot consistency, dữ liệu bí mật, pagination, API rate limits, retry, version/cas, kết quả bất đồng bộ, giao dịch đa hệ thống và quyền hạn của bộ đối soát.
+This is conceptual **pseudocode**, not a complete production algorithm. Real implementations must solve timezones, snapshot consistency, secrets, pagination, API rate limits, retries, CAS/versioning, asynchronous outcomes, cross-system transactions, and least privilege for the reconciler itself.
 
-### 17.2. “Semantic diff” tốt hơn “string diff”
+### 17.2. "Semantic diff" beats "string diff"
 
-Hai policy có thể khác cú pháp nhưng **tương đương hành vi**, hoặc giống tên nhưng **khác quyền thực tế**. Semantic diff cần biết:
+Two policies may differ in syntax yet be **behaviorally equivalent**, or share a name yet **grant different real access**. Semantic diff must understand:
 
-- wildcard và inheritance.
+- wildcards and inheritance.
 - allow/deny precedence.
-- role vs permission granularity.
-- điều kiện ABAC và resource relationship.
-- hiệu lực thời gian.
-- namespace/tenant/project.
-- các đường truy cập độc lập với role.
+- role vs. permission granularity.
+- ABAC conditions and resource relationships.
+- temporal validity.
+- namespaces/tenants/projects.
+- role-independent access paths.
 
-Không nên rút toàn bộ quyền về danh sách chuỗi permission không có scope rồi gọi là đối soát đầy đủ.
+Never flatten all permissions into scopeless permission string lists and call it complete reconciliation.
 
-## 18. Ví dụ tập dữ liệu và phát hiện sai lệch
+## 18. Dataset example and discrepancy detection
 
-Giả sử migration một nhóm năm danh tính:
+Suppose a migration wave covers five identities:
 
 | Subject | Desired | Target observed | Legacy residual | Finding |
 | --- | --- | --- | --- | --- |
-| `P-1001` | ACTIVE, `ticket:read` tenant A | Đúng | Không | PASS |
-| `P-1002` | TERMINATED, không quyền | ACTIVE, `ticket:read` | Session cũ active | LEAVER_RESIDUAL |
-| `P-1003` | ACTIVE, `invoice:read` tenant A | `invoice:read` tenant A+B | Không | SCOPE_EXPANSION |
-| `P-1004` | ACTIVE, `cloud:read` project X | Không thấy account target | Không rõ | MISSING_TARGET |
-| `service:reporter` | Read dataset X, write bucket Y | Role cloud admin | API key cũ active | PRIVILEGE_ESCALATION + LEGACY_CREDENTIAL |
+| `P-1001` | ACTIVE, `ticket:read` tenant A | Accurate | None | PASS |
+| `P-1002` | TERMINATED, no access | ACTIVE, `ticket:read` | Old session active | LEAVER_RESIDUAL |
+| `P-1003` | ACTIVE, `invoice:read` tenant A | `invoice:read` tenant A+B | None | SCOPE_EXPANSION |
+| `P-1004` | ACTIVE, `cloud:read` project X | Missing target account | Unknown | MISSING_TARGET |
+| `service:reporter` | Read dataset X, write bucket Y | Cloud admin role | Old API key active | PRIVILEGE_ESCALATION + LEGACY_CREDENTIAL |
 
-Điều cần rút ra: nếu chỉ so **5 source records với 5 target records**, nhóm này có thể được báo đủ số lượng, nhưng bốn loại sai lệch quan trọng vẫn tồn tại. Chỉ số **record count** là bước kiểm tra cấu trúc, không đại diện cho an toàn truy cập.
+Takeaway: comparing **5 source records against 5 target records** would pass on headcount, yet four serious discrepancies exist. **Record count** is a structural check, not a security indicator.
 
-### 18.1. Một record finding hữu ích
+### 18.1. A useful finding record
 
 ```json
 {
@@ -677,20 +677,20 @@ Giả sử migration một nhóm năm danh tính:
 }
 ```
 
-Bản ghi này phải được liên kết với **nguồn desired**, bằng chứng observed, policy/mapping version và lịch sử remediation. Không cần sao chép tài liệu/hồ sơ cá nhân nhạy cảm vào ticket.
+This record must link to the **desired source**, observed evidence, policy/mapping version, and remediation history. Do not copy sensitive personal dossiers into tickets.
 
-## 19. Ví dụ SQL để tìm account lệch trạng thái
+## 19. SQL examples to detect state-drifted accounts
 
-Giả sử dữ liệu đã được chuẩn hóa và đưa vào bảng phục vụ đối soát. Các trường chỉ là **schema giả định**:
+Suppose data has been normalized into reconciliation tables. Fields are a **hypothetical schema**:
 
 - `desired_identity(subject_id, expected_status, expected_tenant)`.
 - `target_account(target_system, subject_id, target_account_id, observed_status, observed_tenant)`.
 - `approved_account_exception(subject_id, target_system, expires_at)`.
 
-Tìm account thiếu hoặc trạng thái/tenant sai:
+Find missing accounts or wrong status/tenant:
 
 ```sql
--- SQL minh họa. Kiểu dữ liệu và cú pháp có thể cần điều chỉnh theo DBMS.
+-- Illustrative SQL. Data types and syntax may require adjustment per DBMS.
 SELECT
     d.subject_id,
     t.target_account_id,
@@ -713,9 +713,9 @@ WHERE t.target_account_id IS NULL
    OR d.expected_tenant <> t.observed_tenant;
 ```
 
-**Giới hạn:** ví dụ giả định một target account cho mỗi subject tại ERP. Nếu một người có nhiều account hợp lệ hoặc target không cung cấp `subject_id` trực tiếp, cần join qua **bảng mapping đã xác minh** và quy tắc uniqueness theo hệ thống/tenant. SQL trên cũng không tính role, group, ACL, token hoặc trạng thái entitlement thực tế.
+**Limitation:** the example assumes one target account per subject in ERP. If one person holds multiple valid accounts or the target lacks `subject_id` directly, join via a **verified mapping table** with system/tenant uniqueness rules. This SQL also does not inspect roles, groups, ACLs, tokens, or actual entitlement state.
 
-### 19.1. Tìm account đích không có chủ thể phù hợp
+### 19.1. Finding target accounts without a matching subject
 
 ```sql
 SELECT
@@ -729,106 +729,106 @@ LEFT JOIN desired_identity AS d
 WHERE d.subject_id IS NULL;
 ```
 
-Kết quả là **orphan candidates** cần phân loại, không tự động là lỗi chắc chắn. Một service account hoặc tài khoản khẩn cấp hợp lệ có thể không xuất hiện trong bảng nhân sự; nó phải có **nguồn danh tính và owner khác** trong tập desired state.
+These results are **orphan candidates** to classify, not automatically confirmed bugs. A valid service account or emergency account might be absent from the employee table; it must still have a **separate identity source and owner** in the desired state dataset.
 
-### 19.2. Xác định grant dư và grant thiếu
+### 19.2. Identifying excess and missing grants
 
-Nếu có hai bảng canonical grants cùng cấu trúc, có thể so bằng anti-join hoặc toán tử tập hợp tương thích DBMS:
+If two canonical grants tables share the same structure, compare via anti-join or DBMS-compatible set operators:
 
 ```text
 EXCESS = observed_effective_grants - desired_effective_grants
 MISSING = desired_effective_grants - observed_effective_grants
 
-Một grant chuẩn hóa phải có tối thiểu:
+A normalized grant must include at minimum:
   subject, targetSystem, action, resourceScope, conditions, validity
 ```
 
-Việc so cần có quy tắc semantic equivalence được phê duyệt; không dùng phép trừ chuỗi đơn giản nếu wildcard, deny hoặc inheritance làm thay đổi ý nghĩa.
+Comparison requires approved semantic equivalence rules; never use simple string subtraction when wildcards, denies, or inheritance alter meaning.
 
-## 20. Lập lịch chạy đối soát: one-off hay liên tục?
+## 20. Scheduling reconciliation: one-off or continuous?
 
-Một cuộc kiểm tra ngay sau cutover chưa đủ vì:
+A single check right after cutover is insufficient because:
 
-- Provisioning có thể chạy bất đồng bộ hoặc chậm.
-- Sự kiện JML đến trễ hoặc retry nhiều lần.
-- Người dùng còn giữ session/token từ hệ cũ.
-- Mapping role/attribute được chỉnh trong giai đoạn hypercare.
-- Một số ứng dụng có cache hoặc chu kỳ đồng bộ riêng.
-- Quyền cục bộ có thể được cấp thủ công để giải quyết sự cố trong cutover.
+- Provisioning may run asynchronously or slowly.
+- JML events arrive late or retry repeatedly.
+- Users still hold sessions/tokens from the old system.
+- Role/attribute mappings get tuned during hypercare.
+- Some apps have independent caches or sync schedules.
+- Local access may be granted manually during cutover firefighting.
 
-Một nhịp tham khảo, phải điều chỉnh theo rủi ro:
+A reference cadence, to be tuned by risk:
 
-| Giai đoạn | Mục tiêu | Loại bằng chứng |
+| Phase | Goal | Evidence type |
 | --- | --- | --- |
-| Ngay sau cutover | Chặn sai lệch định danh và quyền nguy hiểm rõ ràng. | High-risk diff, smoke test SSO/ABAC/SoD. |
-| Hypercare sớm | Xử lý provisioning lag, mapping và quyền thiếu/dư. | Reconciliation runs, error queue, owner actions. |
-| Hypercare kéo dài | Phát hiện event trễ, token legacy và quyền cấp thủ công. | Access residual scans, event replay evidence. |
-| Vận hành thường xuyên | Giữ trạng thái IAM không drift trở lại. | Periodic access review, event-driven reconciliation. |
+| Immediately post-cutover | Block blatant identity mismatches and dangerous permissions. | High-risk diffs, SSO/ABAC/SoD smoke tests. |
+| Early hypercare | Resolve provisioning lag, mappings, and missing/excess access. | Reconciliation runs, error queues, owner actions. |
+| Extended hypercare | Catch late events, legacy tokens, and manual grants. | Residual access scans, event replay evidence. |
+| Steady-state operations | Prevent IAM state from drifting back. | Periodic access reviews, event-driven reconciliation. |
 
-Không nên áp một **chu kỳ cố định cho mọi hệ thống**. Privileged systems và Leaver có thể yêu cầu kiểm tra/thu hồi gần thời gian thực; ứng dụng ít rủi ro có thể có lịch ít dày hơn theo SLA.
+Avoid enforcing one **fixed cadence across all systems**. Privileged systems and Leavers may require near-real-time checks/revocation; lower-risk apps can follow a lighter SLA schedule.
 
-## 21. Rollback, chạy song song và tránh phục hồi quyền cũ
+## 21. Rollback, parallel execution, and preventing restoration of old access
 
-Nếu xảy ra lỗi migration nghiêm trọng, tổ chức có thể kích hoạt **rollback** hoặc quay tạm về IdP cũ. Đây là thời điểm dễ phục hồi quyền đã bị thu hồi.
+If critical migration defects occur, an organization may trigger **rollback** or fail back temporarily to the old IdP. This is when previously revoked access easily resurfaces.
 
-### 21.1. Rollback không đồng nghĩa trả mọi trạng thái về snapshot cũ
+### 21.1. Rollback does not mean reverting all state to an old snapshot
 
-Giả sử sau snapshot legacy, một nhân viên đã Leaver. Nếu rollback bằng cách khôi phục nguyên snapshot trước đó, account của người nghỉ việc có thể trở lại `ACTIVE`.
+Suppose after the legacy snapshot, an employee became a Leaver. Rolling back by restoring the prior snapshot verbatim could flip the departed person's account back to `ACTIVE`.
 
-Quy tắc quan trọng:
+Critical rules:
 
-1. Giữ **nguồn nhân sự và các sự kiện JML mới** làm dữ liệu có thẩm quyền.
-2. Khi rollback, tái áp dụng hoặc bảo toàn các sự kiện chặn quyền mới.
-3. Xác minh không có hai writer đồng thời cấp quyền trái nhau.
-4. Thu hồi phiên/credential không còn hợp lệ theo chính sách.
-5. Lưu sự kiện rollback, thời điểm, người duyệt và phạm vi ảnh hưởng.
-6. Đối soát lại quyền sau rollback, không coi rollback thành công kỹ thuật là hoàn tất kiểm soát.
+1. Keep **HR sources and recent JML events** as authoritative data.
+2. During rollback, re-apply or preserve newer access-blocking events.
+3. Verify two writers are not concurrently granting conflicting access.
+4. Revoke sessions/credentials no longer valid under policy.
+5. Log the rollback event, timestamp, approver, and blast radius.
+6. Re-reconcile access after rollback; never treat technical rollback success as control completion.
 
-### 21.2. Chạy song song tạo quyền trùng
+### 21.2. Parallel operation creates duplicate access paths
 
-Trong giai đoạn parallel run, nếu cả hai IdP đều phát role/claim được ứng dụng chấp nhận, người dùng có thể sở hữu **hai đường truy cập**. Cần biết:
+During a parallel run, if both IdPs issue roles/claims accepted by apps, users may hold **two entry paths**. Determine:
 
-- Token từ issuer nào đang được ứng dụng tin?
-- Group/role có được cấp ở cả hai hệ thống không?
-- Khi rút quyền ở hệ mới, legacy còn có thể cấp lại không?
-- Cửa sổ chấp nhận song song kết thúc vào ngày nào?
-- Có bằng chứng đã tắt trust/connector cũ và vô hiệu hóa credential cũ chưa?
+- Which issuers' tokens are applications trusting?
+- Are groups/roles provisioned in both systems?
+- When removing access in the new system, can legacy re-grant it?
+- On what date does the parallel acceptance window end?
+- Is there evidence that old trusts/connectors are off and old credentials disabled?
 
-Một kế hoạch rollback an toàn cần tập trung vào **khả năng duy trì chặn truy cập theo chính sách**, không chỉ phục hồi tính sẵn có.
+A safe rollback plan focuses on **maintaining policy-compliant access blocks**, not merely restoring availability.
 
-## 22. Bộ tiêu chí chấp nhận sau migration
+## 22. Post-migration acceptance criteria
 
-Tiêu chí phải được định nghĩa **trước khi tuyên bố wave hoàn tất**. Một ví dụ checklist:
+Criteria must be defined **before declaring a wave complete**. Example checklist:
 
-- [ ] 100% danh tính đặc quyền trong phạm vi có mapping xác minh được và owner hợp lệ.
-- [ ] Không có wrong-person mapping hoặc cross-tenant access chưa khắc phục.
-- [ ] Không có Leaver residual access nghiêm trọng chưa được xử lý/đóng theo quy định.
-- [ ] Mọi quyền **EXCESS** nguy hiểm đã bị chặn hoặc có ngoại lệ được phê duyệt, giới hạn và hết hạn.
-- [ ] Tất cả ứng dụng bắt buộc có readback entitlement hoặc cơ chế kiểm chứng thay thế được tài liệu hóa.
-- [ ] Các sự kiện JML trong cutover window được đối soát, không bị mất và không khôi phục quyền cũ.
-- [ ] Role/ABAC/SoD mappings vượt qua các negative authorization tests quan trọng.
-- [ ] Tài khoản dịch vụ và workload có owner, scope, credential và legacy cleanup plan.
-- [ ] Cơ chế khẩn cấp/break-glass được kiểm thử và giám sát.
-- [ ] Các finding chưa đóng có owner, mức rủi ro, deadline và phê duyệt chấp nhận rủi ro khi cần.
-- [ ] Dashboard/biên bản ghi phạm vi, snapshot time, source version, evidence refs và các giới hạn.
-- [ ] Kế hoạch hypercare, giám sát drift, rollback và trách nhiệm vận hành đã được bàn giao.
+- [ ] 100% of in-scope privileged identities have verifiable mappings and valid owners.
+- [ ] Zero unresolved wrong-person mappings or cross-tenant exposures.
+- [ ] Zero unresolved critical Leaver residual access per policy.
+- [ ] All dangerous **EXCESS** permissions blocked or covered by approved, scoped, time-bound exceptions.
+- [ ] All mandatory apps have entitlement readback or documented alternative verification.
+- [ ] JML events within the cutover window reconciled, zero dropped, and zero old permissions restored.
+- [ ] Role/ABAC/SoD mappings pass critical negative authorization tests.
+- [ ] Service accounts and workloads have owners, scopes, credentials, and legacy cleanup plans.
+- [ ] Emergency/break-glass mechanisms tested and monitored.
+- [ ] Open findings have owners, risk tiers, deadlines, and risk acceptance approvals where needed.
+- [ ] Dashboards/reports record scope, snapshot time, source version, evidence refs, and limitations.
+- [ ] Hypercare plans, drift monitoring, rollback, and operational responsibilities handed over.
 
-**Lưu ý:** những tỷ lệ hoặc ngưỡng cụ thể như “100% critical identities” là **tiêu chí mục tiêu tham khảo**, không phải ngưỡng bắt buộc cho mọi doanh nghiệp. Mức chấp nhận thực tế phải được phê duyệt theo rủi ro, yêu cầu tuân thủ và phạm vi migration.
+**Note:** concrete figures or thresholds such as "100% critical identities" are **illustrative target criteria**, not mandatory defaults for every enterprise. Actual acceptance levels must be approved based on risk, compliance obligations, and migration scope.
 
-### 22.1. “PASS”, “EXCEPTION” và “UNKNOWN” không được gộp chung
+### 22.1. Never conflate "PASS", "EXCEPTION", and "UNKNOWN"
 
-- **PASS:** có bằng chứng đạt trạng thái mục tiêu.
-- **ACCEPTED_EXCEPTION:** sai lệch đã được người có thẩm quyền chấp thuận tạm thời, có scope, thời hạn và biện pháp giảm rủi ro.
-- **UNKNOWN:** thiếu dữ liệu hoặc khả năng kiểm chứng; **không phải PASS**.
-- **FAIL:** có sai lệch ngoài ngưỡng cho phép hoặc vi phạm điều kiện bắt buộc.
+- **PASS:** evidence proves the target state was achieved.
+- **ACCEPTED_EXCEPTION:** discrepancy temporarily approved by an authorized person, with scope, expiry, and compensating controls.
+- **UNKNOWN:** lacking data or verification capability; **never PASS**.
+- **FAIL:** discrepancy exceeds allowable thresholds or violates mandatory conditions.
 
-Nếu app không cung cấp API truy vấn quyền, có thể cần quy trình kiểm tra thủ công hoặc bằng chứng truy cập ở mức đủ tin theo chính sách. Nhưng báo cáo phải ghi rõ **độ bao phủ và giới hạn**, không tự điền PASS.
+If an app lacks an API to query effective permissions, use manual verification or policy-approved access evidence. Reports must transparently state **coverage and limits**, never auto-filling PASS.
 
-## 23. Bằng chứng kiểm toán và traceability sau di trú
+## 23. Audit evidence and post-migration traceability
 
-Mỗi reconciliation run nên có **định danh, thời điểm, phạm vi và phiên bản dữ liệu**.
+Each reconciliation run should carry an **identifier, timestamp, scope, and data versions**.
 
-Một metadata record minh họa:
+Illustrative metadata record:
 
 ```yaml
 reconciliationRunId: REC-W03-20261203-01
@@ -847,169 +847,169 @@ legacySystems:
 status: COMPLETED_WITH_FINDINGS
 ```
 
-Bằng chứng cần nối được:
+Evidence must connect:
 
-- **Input:** nguồn desired, observed snapshot, account mapping, watermark.
-- **Transformation:** phiên bản mapping, policy/normalizer và quy tắc loại trừ.
-- **Finding:** subject/entitlement/resource, loại sai lệch, severity, evidence ref.
-- **Decision:** remediation, owner, phê duyệt ngoại lệ hoặc chấp nhận rủi ro.
-- **Execution:** API/tác vụ đã chạy, kết quả và retry.
-- **Verification:** readback và kiểm thử thực tế, timestamp.
-- **Closure:** ai đóng finding, lý do, trạng thái cuối và sự kiện liên quan.
+- **Input:** desired source, observed snapshots, account mappings, watermark.
+- **Transformation:** mapping, policy/normalizer versions, and exclusion rules.
+- **Finding:** subject/entitlement/resource, discrepancy type, severity, evidence ref.
+- **Decision:** remediation, owner, exception approval, or risk acceptance.
+- **Execution:** API/tasks executed, outcomes, and retries.
+- **Verification:** readback and actual behavioral tests, timestamp.
+- **Closure:** who closed the finding, justification, final state, and related events.
 
-Không nên đưa password, access token, secret, private key hoặc bản sao dữ liệu nhạy cảm vào evidence store. Cần kiểm soát quyền xem theo nhiệm vụ, thời gian lưu và bảo vệ toàn vẹn, đồng thời ghi lại hoạt động truy cập/xuất bằng chứng quan trọng.
+Never put passwords, access tokens, secrets, private keys, or copies of sensitive data inside evidence stores. Enforce role-based viewing, retention periods, integrity protection, and access/export logging on critical evidence.
 
-## 24. Chỉ số đo chất lượng đối soát
+## 24. Reconciliation quality metrics
 
-| Chỉ số | Cách hiểu | Lỗi có thể bị che giấu |
+| Metric | Interpretation | Blind spots if misread |
 | --- | --- | --- |
-| **Identity match coverage** | Số chủ thể thuộc phạm vi có mapping đích xác minh / tổng chủ thể cần di trú. | Duplicate và wrong-person nếu chỉ so số lượng. |
-| **Account status match rate** | Account có trạng thái đúng chính sách / account đã kiểm tra. | Trạng thái app local hoặc session riêng. |
-| **Effective access match rate** | Bộ quyền/scope/condition được xác minh phù hợp / tổng bộ cần kiểm tra. | Role name giống nhưng quyền khác. |
-| **Critical excess privilege count** | Sai lệch quyền dư mức cao chưa khắc phục. | Quyền admin qua nhóm kế thừa. |
-| **Leaver residual access count** | Đường truy cập còn hoạt động sau mốc phải thu hồi. | Token, PAT, local account ngoài SCIM. |
-| **JML event replay/coverage** | Event trong cửa sổ cutover đã xử lý và xác nhận / tổng event nguồn. | Event đến trễ hoặc sai thứ tự. |
-| **SCIM provisioning confirmation rate** | Hệ thống đích có readback đạt desired / tổng tác vụ provisioning cần xác nhận. | API `200` nhưng trạng thái đích khác. |
-| **Reconciliation observability coverage** | Hệ thống có dữ liệu đủ để đánh giá / tổng hệ thống thuộc phạm vi. | Unknown bị báo thành PASS. |
-| **Mean/percentile time-to-remediate** | Khoảng phát hiện tới xác nhận sửa xong theo mức rủi ro. | Script chạy xong nhưng chưa readback. |
-| **Legacy decommission readiness** | Đường truy cập cũ đã được đóng/xác nhận / tổng đường cần đóng. | IdP cũ vẫn là issuer được tin cậy. |
-| **Service identity ownership coverage** | Workload/service account có owner xác minh / tổng danh tính phi con người. | Key mồ côi và pipeline đặc quyền. |
-| **Access review exception age** | Thời gian các quyền chưa thể kết luận tồn tại. | Quyền ngoại lệ kéo dài vô hạn. |
+| **Identity match coverage** | In-scope subjects with verified target mappings / total to migrate. | Masks duplicates and wrong-person if counting rows only. |
+| **Account status match rate** | Accounts matching policy status / accounts checked. | Misses app-local status or standalone sessions. |
+| **Effective access match rate** | Verified matching permission/scope/condition sets / total checked. | Identical role names with diverging permissions. |
+| **Critical excess privilege count** | Unresolved high-risk excess privilege discrepancies. | Admin rights via inherited groups. |
+| **Leaver residual access count** | Access paths still active past revocation cutoff. | Tokens, PATs, local accounts outside SCIM. |
+| **JML event replay/coverage** | Cutover-window events processed & confirmed / total source events. | Late or out-of-order events. |
+| **SCIM provisioning confirmation rate** | Targets with readback matching desired / provisioning tasks needing confirmation. | API `200` while target state differs. |
+| **Reconciliation observability coverage** | Systems with sufficient data to evaluate / total in-scope systems. | Reporting Unknown as PASS. |
+| **Mean/percentile time-to-remediate** | Detection to verified fix completion by risk tier. | Script finished without readback. |
+| **Legacy decommission readiness** | Old access paths closed & verified / total needing closure. | Old IdP still a trusted issuer. |
+| **Service identity ownership coverage** | Workloads/service accounts with verified owner / total non-human identities. | Orphan keys and privileged pipelines. |
+| **Access review exception age** | Duration unresolved permissions remain open. | Exceptions lingering indefinitely. |
 
-Khi báo cáo cần ghi **mẫu số, wave, thời điểm chốt, loại danh tính, tầng hệ thống** và trạng thái UNKNOWN. Một chỉ số trung bình toàn doanh nghiệp có thể che vấn đề nghiêm trọng ở một hệ thống Tier 0.
+Always report **denominators, wave, cutoff timestamp, identity type, system tier**, and UNKNOWN states. An enterprise-wide average can mask a severe defect on a Tier 0 system.
 
-## 25. Runbook xử lý một finding sau migration
+## 25. Runbook for resolving a post-migration finding
 
-**Finding:** nhân viên `P-1003` có quyền xem hóa đơn tenant B, trong khi chính sách chỉ cho tenant A.
+**Finding:** employee `P-1003` can view tenant B invoices, whereas policy permits only tenant A.
 
-**Bước 1 – Xác định phạm vi và rủi ro:** tìm account đích, tài nguyên tenant B, permission thực tế và khả năng sử dụng. Nếu có cross-tenant exposure đang hoạt động, áp dụng biện pháp giảm rủi ro khẩn cấp theo quy trình.
+**Step 1 – Scope and risk:** locate target account, tenant B resources, actual permissions, and exploitability. If active cross-tenant exposure exists, apply emergency mitigation per procedure.
 
-**Bước 2 – Xác minh danh tính:** đối chiếu canonical subject, issuer, account mapping, không gộp nhầm tài khoản.
+**Step 2 – Verify identity:** cross-check canonical subject, issuer, and account mapping; do not mis-merge accounts.
 
-**Bước 3 – Tính desired state:** từ HRIS role hiện tại, entitlement catalog, ngoại lệ còn hiệu lực và chính sách tenant isolation.
+**Step 3 – Compute desired state:** from current HRIS role, entitlement catalog, active exceptions, and tenant isolation policy.
 
-**Bước 4 – Tìm đường cấp quyền:** nhóm IdP, SCIM mapping, role trực tiếp, ACL, resource policy, token cũ. Tìm xem scope tenant B đến từ đâu.
+**Step 4 – Trace grant path:** IdP groups, SCIM mappings, direct roles, ACLs, resource policies, old tokens. Find where tenant B scope originated.
 
-**Bước 5 – Xác định nguyên nhân:** giả sử nhóm `finance-apac` được ánh xạ nhầm sang `ALL_TENANTS_READER` ở ERP mới.
+**Step 5 – Identify root cause:** suppose group `finance-apac` was mis-mapped to `ALL_TENANTS_READER` in the new ERP.
 
-**Bước 6 – Khắc phục đúng nguồn:** sửa role mapping với owner, thu hẹp quyền; xử lý các grant/phiên đang còn hiệu lực theo chính sách. Không chỉ gỡ thủ công ở một account rồi để connector cấp lại.
+**Step 6 – Remediate at source:** fix role mapping with owner, narrow scope; address active grants/sessions per policy. Never manually remove from one account only to let the connector re-grant it.
 
-**Bước 7 – Readback:** truy xuất role và permission thực ở ERP, dùng test truy cập hóa đơn tenant A (**ALLOW**) và tenant B (**DENY**).
+**Step 7 – Readback:** retrieve actual roles and permissions in ERP; test invoice access on tenant A (**ALLOW**) and tenant B (**DENY**).
 
-**Bước 8 – Mở rộng kiểm tra:** tìm mọi subject khác dùng mapping sai, không đóng finding ở một người rồi bỏ phần ảnh hưởng chung.
+**Step 8 – Expand sweep:** find all other subjects using the flawed mapping; never close a finding on one person while leaving systemic exposure intact.
 
-**Bước 9 – Ghi bằng chứng:** lưu mapping version trước/sau, approver, remediation action, thời điểm chặn và kết quả test.
+**Step 9 – Record evidence:** save before/after mapping version, approver, remediation action, block timestamp, and test results.
 
-**Bước 10 – Đóng và giám sát:** finding ở trạng thái `RESOLVED_VERIFIED`, lập alert hoặc kiểm thử hồi quy để phát hiện mapping bị tái tạo sai.
+**Step 10 – Close and monitor:** transition finding to `RESOLVED_VERIFIED`; set up alerts or regression tests to catch recurring bad mappings.
 
-## 26. Tình huống thực hành
+## 26. Practical scenarios
 
-### Tình huống A – Số bản ghi bằng nhau nhưng sai người
+### Scenario A – Record counts match yet wrong people
 
-Legacy IdP có 5.000 account; IdP mới cũng có 5.000 account. Một nhân viên đổi email trong lúc di trú và có hai target account, còn một nhà thầu khác không được tạo account.
+Legacy IdP had 5,000 accounts; new IdP also has 5,000 accounts. One employee changed email mid-migration and got two target accounts, while one contractor got none.
 
-**Câu hỏi:** Vì sao đối soát theo số lượng báo PASS sai? Cách phát hiện?
+**Question:** Why did headcount reconciliation falsely report PASS? How do you catch it?
 
-**Gợi ý:** Số lượng không chứng minh quan hệ một-một. Dùng canonical ID, nguồn HRIS, issuer+subject, kiểm tra duplicate/missing/orphan và mapping theo từng tenant.
+**Hint:** Counts do not prove 1-to-1 identity parity. Use canonical IDs, HRIS sources, `issuer + subject`, and check duplicates/missing/orphans plus per-tenant mappings.
 
-### Tình huống B – Role cùng tên nhưng scope rộng
+### Scenario B – Same role name yet broader scope
 
-Role `REPORT_VIEWER` cũ chỉ đọc báo cáo Project Alpha; role mới cùng tên đọc tất cả project trong tenant. Bộ kiểm tra so tên role nên báo PASS.
+Old `REPORT_VIEWER` role read only Project Alpha reports; new same-named role reads all projects in the tenant. A role-name checker reports PASS.
 
-**Câu hỏi:** Thiếu loại so sánh gì?
+**Question:** Which comparison is missing?
 
-**Gợi ý:** So effective permissions, resource scope và ABAC, thử request ngoài Project Alpha để xác nhận DENY. So sánh tên role không thay thế semantic diff.
+**Hint:** Compare effective permissions, resource scopes, and ABAC; test requests outside Project Alpha to verify DENY. Role-name checks never replace semantic diffs.
 
-### Tình huống C – Leaver xảy ra giữa cutover
+### Scenario C – Leaver occurs mid-cutover
 
-Nhân viên nghỉ lúc 18:00, sự kiện Leaver được ghi ở HRIS nhưng queue bị delay tới 18:10. Snapshot import vào IdP mới lúc 18:05 vẫn thể hiện `ACTIVE`.
+An employee leaves at 18:00; HRIS records the Leaver event, yet the queue delays until 18:10. A snapshot imported to the new IdP at 18:05 still shows `ACTIVE`.
 
-**Câu hỏi:** Cần làm gì để không tạo cửa sổ truy cập tồn dư?
+**Question:** What must be done to prevent a residual access window?
 
-**Gợi ý:** Desired state theo mốc hiệu lực và nguồn có thẩm quyền; replay delta JML, kiểm tra source version, khóa khẩn cấp, đối soát cả legacy/target, đo từ 18:00 tới xác nhận chặn thật.
+**Hint:** Desired state by effective timestamp and authoritative source; replay JML deltas, check source versions, emergency lock, reconcile both legacy/target, measure from 18:00 until confirmed block.
 
-### Tình huống D – SCIM đồng bộ nhưng app vẫn có quyền
+### Scenario D – SCIM synced yet app retains permissions
 
-Sau khi Mover gỡ nhóm, SCIM trả thành công; SaaS vẫn còn một role `EXPORT_ADMIN` cấp thủ công trong ứng dụng.
+After a Mover removes a group, SCIM returns success; the SaaS app still holds a manually granted `EXPORT_ADMIN` role inside the app.
 
-**Câu hỏi:** Đối soát trạng thái nào?
+**Question:** Which state must be reconciled?
 
-**Gợi ý:** Đọc effective access ở ứng dụng, tìm role/ACL trực tiếp, đưa quyền ngoài luồng vào danh mục và remediation. API provisioning không quản lý toàn bộ đường cấp.
+**Hint:** Read effective access inside the app, detect direct roles/ACLs, bring out-of-band grants into inventory and remediation. Provisioning APIs do not govern all grant paths.
 
-### Tình huống E – Rollback khôi phục tài khoản nghỉ việc
+### Scenario E – Rollback restores a departed account
 
-Sau cutover có lỗi SSO, đội kỹ thuật restore snapshot legacy trước migration. Một tài khoản vừa bị TERMINATED lại được bật.
+After an SSO outage post-cutover, engineers restore a pre-migration legacy snapshot. A newly `TERMINATED` account is re-enabled.
 
-**Câu hỏi:** Biện pháp phòng ngừa?
+**Question:** Preventive measure?
 
-**Gợi ý:** Giữ nguồn HRIS/JML mới có thẩm quyền, áp lại sự kiện chặn quyền khi rollback, kiểm tra account/phiên/token ở cả hai IdP, không khôi phục mù snapshot cũ.
+**Hint:** Keep fresh HRIS/JML authoritative, reapply access-blocking events during rollback, inspect accounts/sessions/tokens on both IdPs, never restore old snapshots blindly.
 
-### Tình huống F – Service account không rõ owner
+### Scenario F – Ownerless service account
 
-Một CI pipeline vẫn dùng API key cũ có quyền cloud admin sau migration. Job production chạy được, nhưng không ai biết key được tạo khi nào.
+A CI pipeline still uses an old API key with cloud admin rights post-migration. The production job works, yet nobody knows when the key was created.
 
-**Câu hỏi:** Đã di trú thành công chưa?
+**Question:** Is migration complete and safe?
 
-**Gợi ý:** Chưa thể kết luận an toàn. Cần tìm workload/owner, kiểm tra scope và môi trường, chuyển credential theo phương án thích hợp, thu hồi key cũ có kiểm chứng, không gây outage ngoài kế hoạch.
+**Hint:** Not yet verifiable as safe. Locate the workload/owner, inspect scope and environment, transition credentials cleanly, and revoke old keys with verification without causing unplanned outages.
 
-### Tình huống G – Không lấy được quyền từ target SaaS
+### Scenario G – Unable to pull permissions from target SaaS
 
-Ứng dụng SaaS không có API đọc quyền hiệu lực; báo cáo đối soát ghi PASS vì không có lỗi provisioning.
+A SaaS app lacks an API to read effective permissions; reconciliation reports PASS because provisioning threw zero errors.
 
-**Câu hỏi:** Phải báo cáo thế nào?
+**Question:** How should this be reported?
 
-**Gợi ý:** Ghi UNKNOWN/NOT_OBSERVABLE, owner, mức rủi ro, hạn xử lý và kiểm chứng thay thế như kiểm tra có kiểm soát hoặc báo cáo xuất từ ứng dụng. Không đồng nhất thiếu bằng chứng với trạng thái an toàn.
+**Hint:** Mark `UNKNOWN`/`NOT_OBSERVABLE` with owner, risk tier, resolution deadline, and alternative verification such as controlled access checks or app-exported reports. Never equate missing evidence with safety.
 
-## 27. Anti-pattern trong đối soát sau di trú
+## 27. Post-migration reconciliation anti-patterns
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Đếm số account import thành công rồi đóng migration | Bỏ qua wrong-person, duplicate, quyền sai. | Đối soát canonical identity và effective access. |
-| Sao chép quyền legacy thành desired state | Bảo toàn quyền dư và tài khoản đã nghỉ. | Dùng HRIS, policy và entitlement được duyệt hiện hành. |
-| Ghép user theo email | Nhầm người khi đổi alias/tái sử dụng email. | Khóa định danh ổn định và mapping xác minh. |
-| So role name, bỏ permission/scope | Role mới mở quyền ngoài mong muốn. | Semantic diff + negative authorization tests. |
-| Bỏ qua quyền cục bộ/ACL | Mover/Leaver vẫn có đường truy cập. | Inventory toàn bộ effective grants. |
-| Coi SCIM HTTP success là quyền đã đúng | Quyền chưa áp dụng hoặc session còn sống. | Target readback và test hành vi khi cần. |
-| Freeze tất cả thay đổi JML | Leaver/Mover quan trọng bị trễ. | Watermark, delta replay, đường xử lý khẩn cấp. |
-| Chạy hai writer không kiểm soát | Split-brain, quyền bị cấp lại qua hệ cũ. | Quy tắc authoritative writer và cutover rõ. |
-| Rollback chỉ restore snapshot cũ | Hồi sinh quyền của người đã nghỉ. | Reapply lifecycle deltas, reconcile sau rollback. |
-| Tự xóa mọi quyền khác snapshot | Cắt quyền mới hợp lệ, gây outage. | Tính desired theo trạng thái hiện hành và phê duyệt. |
-| Quên service account/PAT | Credential cũ tồn dư ở production. | Owner, inventory, migration và revocation evidence. |
-| Ghi UNKNOWN thành PASS | Báo cáo sai mức kiểm soát. | Tách đủ dữ liệu, ngoại lệ, chưa thể quan sát. |
-| Chỉ chạy đối soát một lần ngay cutover | Bỏ event trễ, cache, token cũ. | Hypercare và giám sát drift liên tục. |
-| Đóng finding khi script báo OK | Không biết hệ thống đích đã áp dụng. | Readback + kiểm thử đường truy cập. |
+| Counting successful imports and closing migration | Misses wrong-person, duplicates, wrong permissions. | Reconcile canonical identities and effective access. |
+| Copying legacy permissions as desired state | Preserves excess access and departed accounts. | Use current HRIS, policies, and approved entitlements. |
+| Matching users by email | Wrong person when aliases change or emails are reused. | Stable IDs and verified mappings. |
+| Comparing role names, ignoring permissions/scope | New roles expose unintended access. | Semantic diff + negative authorization tests. |
+| Ignoring local permissions/ACLs | Movers/Leavers keep backdoor paths. | Inventory all effective grants. |
+| Treating SCIM HTTP success as right access | Permissions unapplied or sessions alive. | Target readback and behavioral tests where needed. |
+| Freezing all JML changes | Critical Leavers/Movers get delayed. | Watermarks, delta replay, emergency paths. |
+| Running two uncoordinated writers | Split-brain, access re-granted via old system. | Clear authoritative writer rules and cutover. |
+| Rollback only restores old snapshot | Resurrects departed users' access. | Reapply lifecycle deltas, reconcile post-rollback. |
+| Auto-deleting all permissions differing from snapshot | Cuts valid new access, causes outages. | Compute desired from current state and approvals. |
+| Forgetting service accounts/PATs | Old credentials linger in production. | Owners, inventory, migration, and revocation evidence. |
+| Reporting UNKNOWN as PASS | Misrepresents control posture. | Separate complete data, exceptions, and unobservable gaps. |
+| Running reconciliation once at cutover | Misses late events, caches, old tokens. | Hypercare and continuous drift monitoring. |
+| Closing findings when script exits OK | Unknown whether target applied it. | Readback + access-path testing. |
 
-## 28. Checklist tổng kết cho đội triển khai
+## 28. Summary checklist for implementation teams
 
-Trước khi trình phê duyệt hoàn tất một wave migration:
+Before submitting a migration wave for sign-off:
 
-- [ ] Có danh mục đầy đủ human, external và non-human identities trong phạm vi.
-- [ ] Có nguồn có thẩm quyền, canonical key và mapping tới IdP/ứng dụng đích.
-- [ ] Đã xác định thời điểm snapshot, watermark, delta JML và mốc cutover.
-- [ ] Chạy kiểm tra missing, duplicate, wrong-person, wrong-tenant và orphan account.
-- [ ] Kiểm tra trạng thái PENDING/ACTIVE/SUSPENDED/TERMINATED theo chính sách hiện hành.
-- [ ] So role catalog và effective permissions, gồm scope, inheritance, ACL, ABAC và SoD.
-- [ ] Kiểm tra ứng dụng SSO thực tế, issuer/audience, quyền qua token cũ và session local.
-- [ ] SCIM/connector được readback, không có writer cũ vô tình cấp lại quyền.
-- [ ] Mọi Joiner/Mover/Leaver trong cutover window được đối soát có bằng chứng.
-- [ ] Quyền JIT/PAM, break-glass và đặc quyền đứng được xác minh.
-- [ ] Service account/workload có owner, scope, credential và đường cleanup legacy.
-- [ ] Hệ thống cũ còn trust/credential nào đang hoạt động đều được ghi và xử lý.
-- [ ] Các sai lệch được phân loại, owner nhận trách nhiệm, có remediation/exception có thời hạn.
-- [ ] Tất cả finding critical/high theo tiêu chí phê duyệt có quyết định rõ và biện pháp giảm rủi ro.
-- [ ] Các finding RESOLVED có readback và negative/positive tests phù hợp.
-- [ ] Tỷ lệ đối soát và độ phủ bằng chứng nêu đầy đủ mẫu số, UNKNOWN và out-of-scope.
-- [ ] Có phương án rollback không khôi phục quyền JML đã thu hồi.
-- [ ] Có kế hoạch hypercare và chu kỳ đối soát sau bàn giao.
-- [ ] Audit trail, metadata run, policy/mapping version và dữ liệu evidence được bảo vệ.
-- [ ] Những điều còn chưa xác minh được được công bố trung thực trước quyết định đóng wave.
+- [ ] Complete catalog of in-scope human, external, and non-human identities.
+- [ ] Authoritative sources, canonical keys, and mappings to target IdP/applications.
+- [ ] Snapshot timestamps, watermarks, JML deltas, and cutover markers defined.
+- [ ] Checks executed for missing, duplicate, wrong-person, wrong-tenant, and orphan accounts.
+- [ ] `PENDING/ACTIVE/SUSPENDED/TERMINATED` statuses verified against current policy.
+- [ ] Role catalogs and effective permissions compared, including scopes, inheritance, ACLs, ABAC, and SoD.
+- [ ] Live SSO, issuer/audience, old-token access, and local sessions tested.
+- [ ] SCIM/connectors read back; zero old writers re-granting access accidentally.
+- [ ] All Joiners/Movers/Leavers in the cutover window reconciled with evidence.
+- [ ] JIT/PAM, break-glass, and standing privileges verified.
+- [ ] Service accounts/workloads have owners, scopes, credentials, and legacy cleanup paths.
+- [ ] Any remaining active trusts/credentials in the old system documented and handled.
+- [ ] Discrepancies classified, owners assigned, time-bound remediation/exceptions in place.
+- [ ] All critical/high findings per approval criteria have clear decisions and risk mitigations.
+- [ ] `RESOLVED` findings have readback and appropriate positive/negative tests.
+- [ ] Reconciliation rates and evidence coverage explicitly state denominators, UNKNOWNs, and out-of-scope items.
+- [ ] Rollback plan preserves revoked JML access.
+- [ ] Hypercare plan and post-handover reconciliation schedule established.
+- [ ] Audit trails, run metadata, policy/mapping versions, and evidence protected.
+- [ ] Unverified gaps disclosed honestly prior to wave-closure decisions.
 
-## 29. Ghi nhớ
+## 29. Key takeaways
 
-**Đối soát sau di trú** là bước chứng minh **trạng thái IAM sau cutover đúng với quyền và quan hệ có hiệu lực hiện tại**, không phải chỉ xác nhận dữ liệu import đủ số lượng. Cần kiểm tra **identity mapping, account status, effective permissions, resource scope, JML events, SSO/SCIM, session/token, quyền cục bộ và credential legacy**.
+**Post-migration reconciliation** proves **IAM state after cutover matches currently effective relationships and permissions**, rather than merely confirming imported record counts. You must check **identity mappings, account statuses, effective permissions, resource scopes, JML events, SSO/SCIM, sessions/tokens, local permissions, and legacy credentials**.
 
-Đối với **Joiner**, phải chứng minh người mới nhận đúng quyền và không được mở sớm. Đối với **Mover**, phải chứng minh quyền mới đã cấp và quyền cũ đã được gỡ. Đối với **Leaver**, phải chứng minh các đường truy cập, kể cả token/PAT và account local, đã bị xử lý theo mốc hiệu lực. Với **service account**, cần owner, scope và bằng chứng thu hồi credential cũ.
+For **Joiners**, prove new hires get the right permissions without early activation. For **Movers**, prove new permissions were granted and old permissions removed. For **Leavers**, prove access paths—including tokens/PATs and local accounts—were handled by the effective time. For **service accounts**, ensure owners, scopes, and old-credential revocation evidence.
 
-Các quyết định an toàn dựa trên **nguồn sự thật, so sánh theo ngữ nghĩa, bằng chứng readback, phân loại sai lệch, kiểm thử thực tế và kiểm toán**, không dựa vào dấu check xanh của công cụ migration.
+Safe decisions rest on **sources of truth, semantic comparisons, readback evidence, discrepancy classification, live testing, and auditing**, not on green checkmarks from a migration tool.
 
-Câu hỏi quan trọng nhất khi kết thúc một wave là: **“Nếu hôm nay một chủ thể có thể hoặc không thể thực hiện một thao tác, chúng ta có thể giải thích bằng chính sách hiện hành và chứng minh trên hệ thống đích rằng đó đúng là kết quả mong muốn — đồng thời không còn đường truy cập bất hợp lệ từ hệ cũ — hay chưa?”**
+The most important question when closing a wave is: **"If a principal can or cannot perform an action today, can we explain it under current policy and prove at the target system that it is the exact intended outcome—with zero unlawful access paths remaining from the old system?"**

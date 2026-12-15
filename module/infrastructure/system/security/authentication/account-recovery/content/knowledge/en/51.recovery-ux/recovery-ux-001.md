@@ -1,105 +1,105 @@
-# Recovery form simplicity — Thiết kế biểu mẫu khôi phục đơn giản
+# Recovery form simplicity — Designing a simple recovery form
 
-Khi mất mật khẩu, điện thoại chứa MFA hoặc thiết bị có passkey, người dùng thường vừa lo lắng vừa thiếu thông tin. Một biểu mẫu yêu cầu quá nhiều dữ liệu khiến họ khó biết nên bắt đầu ở đâu, dữ liệu nào thật sự cần thiết và liệu mình có đang cung cấp thông tin cho đúng nơi hay không.
+When losing a password, a phone containing MFA, or a device with a passkey, users are often both anxious and lacking information. A form that requests too much data makes it hard for them to know where to start, which data is truly necessary, and whether they are providing information to the right place.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, **biểu mẫu đơn giản** là biểu mẫu hỏi đủ thông tin cho quyết định hiện tại, giải thích hành động tiếp theo và giữ nguyên điều kiện xác minh danh tính. Số trường ít là một phương tiện; khả năng hoàn thành khôi phục an toàn mới là mục tiêu.
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, a **simple form** is a form that asks for just enough information for the current decision, explains the next action, and preserves identity verification conditions. Having fewer fields is a means; the ability to complete recovery safely is the goal.
 
-Các màn hình, endpoint và thông điệp trong bài là phương án thiết kế minh họa, cần được kết hợp với chính sách khôi phục của sản phẩm.
+The screens, endpoints, and messages in this article are illustrative design options and need to be combined with the product's recovery policy.
 
-## 1. Đơn giản hóa điều gì?
+## 1. What should be simplified?
 
-Có thể nhìn sự phức tạp qua bốn nguồn:
+Complexity can be viewed through four sources:
 
-| Nguồn phức tạp | Ví dụ | Hướng xử lý |
+| Source of complexity | Example | Handling direction |
 | --- | --- | --- |
-| Dữ liệu nhập | Hỏi email, số điện thoại, họ tên và ngày sinh ngay từ đầu | Chỉ yêu cầu định danh mà hệ thống thật sự hỗ trợ ở bước đó |
-| Quyết định | Hiện mọi phương thức và tùy chọn nâng cao cùng lúc | Cho lựa chọn phù hợp với trạng thái và mức thông tin được phép công khai |
-| Nội dung | Đoạn hướng dẫn dài, nhiều thuật ngữ nội bộ | Nêu mục đích, dữ liệu cần nhập và hành động tiếp theo |
-| Trạng thái | Nút không phản hồi, không biết yêu cầu đã gửi chưa | Hiển thị rõ đang xử lý, đã tiếp nhận hoặc cần sửa gì |
+| Input data | Asking for email, phone number, full name, and date of birth right from the start | Only require the identifier that the system actually supports at that step |
+| Decisions | Showing every method and advanced option at the same time | Present choices matching the state and the level of information allowed to be disclosed |
+| Content | Long instructions with many internal terms | State the purpose, required input data, and next action |
+| State | Unresponsive button, unclear whether the request has been submitted | Clearly display processing, accepted, or what needs to be fixed |
 
-Một biểu mẫu ba trường vẫn có thể khó dùng nếu nhãn mơ hồ. Một luồng nhiều bước vẫn có thể dễ theo dõi nếu mỗi bước có mục đích rõ và không bắt người dùng làm lại vô cớ.
+A three-field form can still be hard to use if the labels are ambiguous. A multi-step flow can still be easy to follow if each step has a clear purpose and does not force the user to redo work unnecessarily.
 
-Điều cần giảm là công việc không giúp hoàn thành quyết định. Những kiểm soát như xác minh bằng chứng, giới hạn số lần thử hoặc đánh giá rủi ro vẫn cần được hệ thống thực hiện.
+What needs to be reduced is work that does not help complete the decision. Controls such as evidence verification, attempt limits, or risk evaluation still need to be enforced by the system.
 
-### Ví dụ: biểu mẫu ban đầu quá tải
+### Example: an overloaded initial form
 
-Giả sử trang “Khôi phục tài khoản” yêu cầu:
+Suppose the “Account recovery” page requires:
 
-- Email tài khoản.
-- Số điện thoại.
-- Họ tên.
-- Ngày sinh.
-- Mật khẩu cũ.
-- Mật khẩu mới.
-- Ảnh giấy tờ.
-- Email mới muốn sử dụng.
+- Account email.
+- Phone number.
+- Full name.
+- Date of birth.
+- Old password.
+- New password.
+- Photo of an identity document.
+- New email to use.
 
-Người dùng chưa biết mình có cần đổi email hay không, và mất mật khẩu chính là lý do họ mở trang. Việc thu thập tất cả cùng lúc cũng làm tăng lượng dữ liệu nhạy cảm mà hệ thống phải xử lý.
+The user does not yet know whether they need to change their email, and losing their password is the very reason they opened the page. Collecting everything at once also increases the amount of sensitive data the system must handle.
 
-Có thể phân tích từng trường bằng câu hỏi: **Hệ thống cần dữ liệu này để đưa ra quyết định nào ngay bây giờ?**
+Each field can be analyzed with the question: **Which decision does the system need this data to make right now?**
 
-| Trường | Vấn đề nếu hỏi ngay bước đầu | Cách bố trí đề xuất |
+| Field | Problem if asked at the first step | Recommended placement |
 | --- | --- | --- |
-| Email tài khoản | Hữu ích nếu đây là định danh được hỗ trợ | Giữ ở bước tiếp nhận |
-| Số điện thoại | Có thể không được đăng ký hoặc không còn dùng được | Chỉ hỏi trong nhánh thực sự cần |
-| Mật khẩu cũ | Người dùng có thể đã quên | Không biến thành điều kiện bắt đầu khôi phục mật khẩu |
-| Mật khẩu mới | Chưa có quyền đặt lại | Hỏi sau khi đủ điều kiện |
-| Ảnh giấy tờ | Thu thập dữ liệu nhạy cảm trước khi rõ nhu cầu | Chỉ dùng trong quy trình xác minh đã được phép |
-| Email mới | Chưa chứng minh quyền kiểm soát tài khoản hoặc kênh mới | Tách thành thay đổi có xác minh |
-| Ngày sinh, họ tên | Không tự chứng minh quyền sở hữu | Không dùng làm lối tắt cấp quyền |
+| Account email | Useful if this is a supported identifier | Keep at the intake step |
+| Phone number | May not be registered or may no longer be usable | Ask only in the branch where it is actually needed |
+| Old password | The user may have forgotten it | Do not turn it into a prerequisite for starting password recovery |
+| New password | No authorization to reset yet | Ask after eligibility is met |
+| Photo of identity document | Collects sensitive data before the need is clear | Use only in an authorized verification workflow |
+| New email | Has not proven control over the account or the new channel | Separate into a verified change |
+| Date of birth, full name | Does not by itself prove ownership | Do not use as a shortcut for granting access |
 
-## 2. Chia hành trình theo quyết định
+## 2. Splitting the journey by decision
 
-Một cách tổ chức là:
+One way to organize it is:
 
 ```mermaid
 flowchart TD
-    A["Tiếp nhận định danh"] --> B["Thông báo chung và hướng dẫn tiếp"]
-    B --> C["Trình bày bằng chứng khôi phục"]
-    C --> D{"Máy chủ đánh giá"}
-    D -->|Chưa đủ hoặc không hợp lệ| E["Giải thích và cho hành động tiếp"]
+    A["Receive identifier"] --> B["Generic notice and next guidance"]
+    B --> C["Present recovery evidence"]
+    C --> D{"Server evaluates"}
+    D -->|Insufficient or invalid| E["Explain and offer next action"]
     E --> C
-    D -->|Đủ điều kiện cho thay đổi| F["Thiết lập lại thông tin được phép"]
-    F --> G["Thông báo kết quả và bước đăng nhập"]
-    B --> H["Không còn kênh phù hợp"]
-    H --> I["Quy trình hỗ trợ xác minh"]
+    D -->|Eligible for change| F["Reset permitted credential/info"]
+    F --> G["Result notice and sign-in step"]
+    B --> H["No suitable channel left"]
+    H --> I["Verification support flow"]
     I --> D
 ```
 
-Mỗi bước có một nhiệm vụ chính:
+Each step has one primary responsibility:
 
-1. **Tiếp nhận:** xác định thông tin người dùng muốn dùng để bắt đầu yêu cầu.
-2. **Xác minh:** thu thập bằng chứng phù hợp và chờ máy chủ đánh giá.
-3. **Thay đổi:** chỉ thực hiện thao tác nằm trong quyền đã được cấp.
-4. **Kết thúc:** cho biết thay đổi nào thành công và người dùng cần làm gì tiếp.
+1. **Intake:** identify the information the user wants to use to start the request.
+2. **Verification:** collect appropriate evidence and wait for the server to evaluate.
+3. **Change:** perform only operations within the granted authorization.
+4. **Completion:** indicate which change succeeded and what the user needs to do next.
 
-Sơ đồ không bắt buộc mọi người đi cùng một nhánh. Người mất mật khẩu nhưng còn email khác với người mất cả thiết bị MFA và kênh khôi phục.
+The diagram does not force everyone onto the same branch. Someone who lost their password but still has their email differs from someone who lost both their MFA device and their recovery channel.
 
-Không ghi “Chỉ còn một bước” nếu hệ thống có thể yêu cầu xác minh thêm. Khi không biết trước số màn hình, có thể dùng tên giai đoạn như “Xác minh quyền truy cập” thay vì một bộ đếm bước gây hiểu nhầm.
+Do not write “Only one step left” if the system might require additional verification. When the number of screens is not known in advance, you can use a stage name like “Verify access” instead of a misleading step counter.
 
-Phân chia giao diện cũng không tạo quyền. Người dùng mở trực tiếp URL của màn hình đặt mật khẩu vẫn phải đáp ứng điều kiện ở backend.
+Splitting the UI also does not create authorization. A user opening the password reset screen URL directly must still meet the conditions on the backend.
 
-## 3. Bước đầu chỉ hỏi dữ liệu để bắt đầu
+## 3. The first step only asks for data to start
 
-Trong ví dụ này, sản phẩm cho phép bắt đầu bằng email tài khoản. Màn hình đầu gồm:
+In this example, the product allows starting with the account email. The first screen includes:
 
-- Tiêu đề “Khôi phục tài khoản”.
-- Một câu giải thích ngắn.
-- Một trường email có nhãn rõ.
-- Một nút gửi yêu cầu.
-- Liên kết trợ giúp và quay lại đăng nhập.
+- Heading “Account recovery”.
+- One short explanatory sentence.
+- One clearly labeled email field.
+- One request submission button.
+- Help and back-to-sign-in links.
 
-Không ghi “Email hoặc số điện thoại” nếu backend chỉ chấp nhận email. Nếu sản phẩm hỗ trợ nhiều định danh, nhãn và hướng dẫn phải phản ánh đúng tập đầu vào đó.
+Do not write “Email or phone number” if the backend only accepts email. If the product supports multiple identifiers, the label and instructions must accurately reflect that input set.
 
-### Ví dụ HTML
+### HTML example
 
 ```html
 <main>
-  <h1>Khôi phục tài khoản</h1>
+  <h1>Account recovery</h1>
 
   <p id="request-help">
-    Nhập email tài khoản để bắt đầu. Nếu thông tin phù hợp,
-    bạn sẽ nhận hướng dẫn qua kênh đã đăng ký.
+    Enter your account email to get started. If the information matches,
+    you will receive instructions via your registered channel.
   </p>
 
   <form action="/account-recovery/request"
@@ -110,7 +110,7 @@ Không ghi “Email hoặc số điện thoại” nếu backend chỉ chấp nh
            value="{{CSRF_TOKEN}}">
 
     <label for="account-email">
-      Email tài khoản (bắt buộc)
+      Account email (required)
     </label>
     <input id="account-email"
            name="email"
@@ -120,75 +120,75 @@ Không ghi “Email hoặc số điện thoại” nếu backend chỉ chấp nh
            spellcheck="false"
            required>
 
-    <button type="submit">Nhận hướng dẫn khôi phục</button>
+    <button type="submit">Get recovery instructions</button>
   </form>
 
   <p>
     <a href="/account-recovery/help">
-      Tôi không còn dùng được phương thức đăng nhập
+      I can no longer use my sign-in method
     </a>
   </p>
-  <p><a href="/login">Quay lại đăng nhập</a></p>
+  <p><a href="/login">Back to sign in</a></p>
 </main>
 ```
 
-`{{CSRF_TOKEN}}` là placeholder cho template máy chủ, phải được thay bằng giá trị hợp lệ và escape đúng ngữ cảnh. Mẫu này không triển khai backend, gửi email hoặc xác minh token.
+`{{CSRF_TOKEN}}` is a server-template placeholder and must be replaced with a valid value and escaped appropriately for its context. This sample does not implement the backend, send emails, or verify tokens.
 
-Một form native giúp giữ hành vi gửi biểu mẫu bằng bàn phím mà không cần tạo nút giả. Nếu dùng JavaScript để cải thiện phản hồi, vẫn cần xác định hành vi khi script hoặc kết nối gặp lỗi.
+A native form preserves keyboard submission behavior without needing to build a fake button. If JavaScript is used to enhance feedback, behavior when scripts or connectivity fail still needs to be defined.
 
-`type="email"` hỗ trợ kiểm tra hình thức ở trình duyệt; nó không chứng minh email có tài khoản hoặc thuộc về người nhập. Kiểm tra phía máy chủ vẫn bắt buộc, và tập định dạng được hỗ trợ cần nhất quán giữa các tầng.
+`type="email"` assists with format checking in the browser; it does not prove that the email has an account or belongs to the person entering it. Server-side validation remains mandatory, and the set of supported formats needs to be consistent across layers.
 
-### Nhãn và hướng dẫn
+### Labels and instructions
 
-Nhãn cần tồn tại trong lúc người dùng nhập. Placeholder như “Nhập email…” biến mất sau khi có giá trị nên không thích hợp để thay toàn bộ nhãn.
+Labels must remain visible while the user is typing. Placeholders such as “Enter email…” disappear once a value is entered, so they are unsuitable as a replacement for the entire label.
 
-WCAG 3.3.2 yêu cầu cung cấp nhãn hoặc hướng dẫn khi cần người dùng nhập dữ liệu. Thông tin nên đủ để hiểu cần nhập gì, tránh làm trang trở nên khó đọc vì giải thích thừa. [W3C: Labels or Instructions](https://www.w3.org/WAI/WCAG22/Understanding/labels-or-instructions.html)
+WCAG 3.3.2 requires providing labels or instructions when user input is needed. The information should be sufficient to understand what to enter while avoiding making the page hard to read with unnecessary explanations. [W3C: Labels or Instructions](https://www.w3.org/WAI/WCAG22/Understanding/labels-or-instructions.html)
 
-Trong thiết kế của bài, chỉ thêm ví dụ định dạng nếu người dùng thật sự cần. Những giải thích dài hơn có thể đặt ở trang trợ giúp, nhưng thông tin thiết yếu cho bước hiện tại phải dễ tìm ngay tại form.
+In the design of this article, only add format examples if users truly need them. Longer explanations can be placed on a help page, but essential information for the current step must be easy to find right at the form.
 
-## 4. Một hành động chính và các đường thoát rõ ràng
+## 4. One primary action and clear exit paths
 
-Nút chính nên mô tả kết quả gần nhất mà người dùng đang yêu cầu:
+The primary button should describe the immediate outcome the user is requesting:
 
-| Bước | Nhãn có ích | Nhãn dễ gây hiểu nhầm |
+| Step | Helpful label | Misleading label |
 | --- | --- | --- |
-| Bắt đầu yêu cầu | Nhận hướng dẫn khôi phục | Hoàn tất |
-| Gửi mã để kiểm tra | Xác minh mã | Đăng nhập ngay |
-| Đổi mật khẩu đã được phép | Lưu mật khẩu mới | Tiếp tục không rõ mục đích |
-| Xin gửi lại | Gửi lại hướng dẫn | Tạo tài khoản |
-| Kết thúc | Đi đến đăng nhập | Đóng mà không rõ sẽ đi đâu |
+| Start request | Get recovery instructions | Complete |
+| Submit code to check | Verify code | Sign in now |
+| Change password when authorized | Save new password | Continue without clear purpose |
+| Request resend | Resend instructions | Create account |
+| Finish | Go to sign in | Close without clarity on destination |
 
-Không đặt hai nút có độ nổi bật ngang nhau nhưng tác dụng khác nhau, chẳng hạn “Gửi mã” và “Xác minh mã” khi người dùng chưa nhận mã. Thứ tự và trạng thái cần giúp nhận ra hành động hiện tại.
+Do not place two buttons of equal prominence with different effects, such as “Send code” and “Verify code”, when the user has not yet received a code. Ordering and state should help identify the current action.
 
-Đường thoát cũng cần rõ:
+Exit paths also need to be clear:
 
-- Quay lại bước chọn phương thức nếu có thể.
-- Quay về đăng nhập.
-- Mở trợ giúp khi mất thiết bị hoặc kênh liên lạc.
-- Hủy yêu cầu nếu quy trình có hỗ trợ.
+- Go back to the method selection step if possible.
+- Return to sign in.
+- Open help when a device or contact channel is lost.
+- Cancel the request if the workflow supports it.
 
-“Quay lại” không được âm thầm gửi một yêu cầu mới. “Hủy” trên giao diện cũng không tự có nghĩa token đã bị thu hồi; nếu cần thu hồi, backend phải xử lý theo hợp đồng tương ứng.
+“Back” must not silently send a new request. “Cancel” in the UI also does not automatically mean the token has been revoked; if revocation is needed, the backend must handle it according to the corresponding contract.
 
-Tránh thêm lựa chọn không liên quan như đăng ký nhận tin, khảo sát hoặc cập nhật hồ sơ vào thời điểm người dùng đang cố giành lại quyền truy cập.
+Avoid adding unrelated options such as newsletter sign-ups, surveys, or profile updates at the moment the user is trying to regain access.
 
-## 5. Thông báo đã tiếp nhận phải đúng sự thật
+## 5. Acceptance messages must be truthful
 
-Một lỗi thường gặp là dùng câu “Email đã được gửi đến tài khoản của bạn” ngay khi người dùng bấm nút, dù máy chủ chưa xác nhận được điều đó.
+A common mistake is using the phrase “An email has been sent to your account” right when the user clicks the button, even though the server has not confirmed that.
 
-Mẫu thông điệp chung:
+Generic message sample:
 
 ```text
-Yêu cầu đã được tiếp nhận.
+Request received.
 
-Nếu thông tin phù hợp, bạn sẽ nhận hướng dẫn qua kênh đã đăng ký.
-Bạn có thể kiểm tra thư rác hoặc xem các phương án trợ giúp khôi phục.
+If the information matches, you will receive instructions via your registered channel.
+You can check your spam folder or view recovery help options.
 ```
 
-Thông báo này phân biệt **tiếp nhận yêu cầu** với **xác nhận tài khoản tồn tại** và **email đã được giao thành công**.
+This notice distinguishes **request acceptance** from **confirming account existence** and **email delivery success**.
 
-OWASP khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại, đồng thời xử lý nguy cơ suy đoán qua thời gian phản hồi và yêu cầu quá mức. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends consistent responses for existing and non-existent accounts, while also addressing enumeration risks through response timing and excessive requests. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Phương án API minh họa cho yêu cầu hợp lệ về hình thức:
+Illustrative API option for a syntactically valid request:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -206,44 +206,44 @@ Content-Type: application/json
 }
 ```
 
-`202` trong ví dụ chỉ mô tả yêu cầu được tiếp nhận để xử lý. Nó không chứng minh đã gửi thư, đã xác minh hoặc đã cấp quyền khôi phục.
+`202` in the example only describes that the request was accepted for processing. It does not prove that a message was sent, verification succeeded, or recovery permission was granted.
 
-Tính nhất quán cần bao gồm nhiều tín hiệu của giao diện:
+Consistency needs to cover multiple UI signals:
 
-- Tiêu đề và nội dung thông báo.
-- Các bước được mở hoặc ẩn.
-- Trường bị đánh dấu lỗi.
-- Vị trí focus sau submit.
-- Hành động tiếp theo được cung cấp.
-- Metadata hoặc mã trạng thái công khai có thể bị quan sát.
+- Heading and message content.
+- Steps shown or hidden.
+- Fields marked with errors.
+- Focus position after submission.
+- Next actions offered.
+- Publicly observable metadata or status codes.
 
-Ví dụ, câu thông báo giống nhau nhưng tài khoản tồn tại được hiện số điện thoại đã che một phần vẫn có thể lộ thông tin. Trước khi có bằng chứng thích hợp, chỉ đưa ra những lựa chọn chung được phép công khai.
+For example, having the same message text while an existing account displays a partially masked phone number can still leak information. Before appropriate evidence is provided, only offer generic options that are allowed to be public.
 
-Thông báo chung không có nghĩa xóa hết trợ giúp. Người dùng vẫn cần biết mình nên đợi, kiểm tra kênh liên lạc hay chọn một đường hỗ trợ khác.
+A generic notice does not mean removing all help. Users still need to know whether they should wait, check their contact channel, or choose another support path.
 
-## 6. Giảm lỗi bằng hướng dẫn đúng lúc
+## 6. Reduce errors with timely guidance
 
-Một biểu mẫu đơn giản phải xử lý cả lúc người dùng nhập sai.
+A simple form must also handle cases where the user enters invalid input.
 
-| Tình huống | Thông báo đề xuất | Thao tác tiếp |
+| Situation | Recommended message | Next action |
 | --- | --- | --- |
-| Email bị bỏ trống | Nhập email tài khoản | Focus vào trường cần điền |
-| Hình thức email không được hỗ trợ | Nhập email theo định dạng phù hợp | Giữ giá trị để sửa |
-| Mất kết nối | Chưa nhận được phản hồi. Kiểm tra kết nối trước khi thử lại | Cho thử lại theo trạng thái thực tế |
-| Yêu cầu bị giới hạn | Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau | Hiện thông tin chờ nếu có và trợ giúp phù hợp |
-| Mã chưa được chấp nhận | Mã không hợp lệ hoặc không còn dùng được | Thử lại hoặc chọn phương thức khác |
-| Giao dịch không còn dùng được | Yêu cầu này không còn hiệu lực | Bắt đầu yêu cầu mới theo chính sách |
+| Email left blank | Enter your account email | Focus the required field |
+| Email format not supported | Enter an email in a valid format | Keep the value for editing |
+| Connection lost | No response received yet. Check your connection before trying again | Allow retry based on actual state |
+| Request rate-limited | You are sending too many requests. Please try again later | Show wait info if available and appropriate help |
+| Code not accepted | The code is invalid or no longer usable | Try again or choose another method |
+| Transaction no longer usable | This request is no longer valid | Start a new request per policy |
 
-Lỗi định dạng có thể nêu cụ thể vì không cần truy vấn sự tồn tại của tài khoản. Tránh biến “không tìm thấy tài khoản” thành lỗi của trường email ở bước công khai.
+Format errors can be stated specifically because they do not require querying whether an account exists. Avoid turning “account not found” into an email field error at a public step.
 
-WCAG 3.3.1 yêu cầu lỗi tự phát hiện được nhận diện và mô tả bằng văn bản. Chỉ đổi viền sang màu đỏ hoặc tải lại form mà không giải thích chưa giúp người dùng hiểu lỗi. [W3C: Error Identification](https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html)
+WCAG 3.3.1 requires automatically detected input errors to be identified and described in text. Simply turning a border red or reloading the form without explanation does not help the user understand the error. [W3C: Error Identification](https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html)
 
-### Ví dụ trạng thái trường bị lỗi
+### Example of a field in an error state
 
-Đoạn sau minh họa trạng thái được render khi email sai hình thức; không phải trạng thái mặc định của form:
+The following snippet illustrates the rendered state when the email format is invalid; it is not the default state of the form:
 
 ```html
-<label for="account-email">Email tài khoản (bắt buộc)</label>
+<label for="account-email">Account email (required)</label>
 
 <input id="account-email"
        name="email"
@@ -254,177 +254,177 @@ WCAG 3.3.1 yêu cầu lỗi tự phát hiện được nhận diện và mô t�
        aria-describedby="email-help email-error"
        required>
 
-<p id="email-help">Dùng email bạn đã đăng ký với dịch vụ.</p>
+<p id="email-help">Use the email you registered with the service.</p>
 <p id="email-error">
-  Kiểm tra định dạng email, ví dụ ten@example.com.
+  Check the email format, for example ten@example.com.
 </p>
 ```
 
-Giá trị được giữ lại phải được escape theo ngữ cảnh thuộc tính HTML. Khi lỗi đã được giải quyết, xóa trạng thái `aria-invalid` và thông điệp cũ theo kết quả mới.
+The retained value must be escaped for the HTML attribute context. Once the error is resolved, remove the `aria-invalid` state and the old message according to the new result.
 
-Nếu có nhiều lỗi, một vùng tổng hợp có liên kết đến từng trường có thể giúp định hướng. Với một trường duy nhất, tránh tạo nhiều lớp hộp thoại hoặc thông báo lặp lại cùng một nội dung.
+If there are multiple errors, a summary area with links to each field can help with orientation. For a single field, avoid creating multiple layers of dialogs or messages repeating the same content.
 
-Hướng dẫn chung và hướng dẫn theo trường nên được bố trí để người dùng nhận được khi thao tác. `aria-describedby` có thể kết nối phần giải thích phù hợp với control. [W3C WAI: Form Instructions](https://www.w3.org/WAI/tutorials/forms/instructions/)
+General instructions and field-level instructions should be arranged so users receive them while interacting. `aria-describedby` can associate the appropriate explanation with the control. [W3C WAI: Form Instructions](https://www.w3.org/WAI/tutorials/forms/instructions/)
 
-## 7. Giữ thông tin cần sửa, không giữ bí mật vô cớ
+## 7. Retain information that needs fixing, do not retain secrets unnecessarily
 
-Bắt người dùng nhập lại email sau mỗi lỗi mạng làm tăng công việc mà không tăng bằng chứng xác minh.
+Forcing users to re-enter their email after every network error increases effort without increasing verification evidence.
 
-Trong cùng một giao dịch, có thể giữ định danh đã nhập để người dùng sửa hoặc xác nhận. Tuy nhiên, không đồng nghĩa mọi dữ liệu đều cần lưu bền vững.
+Within the same transaction, the entered identifier can be retained so the user can edit or confirm it. However, that does not mean all data needs to be stored persistently.
 
-| Dữ liệu | Cách xử lý trong thiết kế minh họa |
+| Data | Handling in the illustrative design |
 | --- | --- |
-| Email vừa nhập | Có thể giữ trong phạm vi form hiện tại, tránh đưa lên URL |
-| Phương thức đang chọn | Giữ nếu trạng thái giao dịch vẫn cho phép |
-| Mã một lần đã gửi | Không lưu vào bộ nhớ lâu dài để tự điền ở lần sau |
-| Mật khẩu mới | Không ghi log, analytics hoặc lưu làm bản nháp |
-| Ảnh giấy tờ | Chỉ xử lý trong nhánh có nhu cầu và chính sách riêng |
-| Token khôi phục | Không đưa vào công cụ đo hành vi hoặc bản ghi hỗ trợ tùy tiện |
+| Newly entered email | Can be kept within the current form scope, avoid placing it in the URL |
+| Currently selected method | Keep if the transaction state still allows it |
+| Sent one-time code | Do not store in persistent storage to auto-fill next time |
+| New password | Do not log, send to analytics, or save as a draft |
+| Photo of identity document | Handle only in branches with a separate need and policy |
+| Recovery token | Do not send to behavioral analytics tools or arbitrary support logs |
 
-WCAG 3.3.7 xử lý việc yêu cầu nhập lại thông tin trong cùng một quy trình, đồng thời có các ngoại lệ như yêu cầu bảo mật hoặc dữ liệu không còn hợp lệ. Không nên viện tiêu chí này để tự động sao chép mọi bí mật. [W3C: Redundant Entry](https://www.w3.org/WAI/WCAG22/Understanding/redundant-entry.html)
+WCAG 3.3.7 addresses requiring re-entry of information in the same process, while providing exceptions such as security requirements or data that is no longer valid. This criterion should not be cited to automatically copy all secrets. [W3C: Redundant Entry](https://www.w3.org/WAI/WCAG22/Understanding/redundant-entry.html)
 
-Ví dụ, yêu cầu xác nhận mật khẩu mới cần được đánh giá theo thiết kế và chính sách của sản phẩm. Không kết luận rằng mọi bước xác nhận đều thừa chỉ vì nó tăng số ô nhập.
+For example, requiring confirmation of a new password needs to be evaluated based on the product's design and policy. Do not conclude that every confirmation step is redundant just because it increases the number of input boxes.
 
-Khi người dùng chuyển sang khôi phục tài khoản khác, những thông tin riêng của giao dịch trước phải được tách rõ. Không tự gắn mã hoặc bằng chứng đang có sang định danh mới.
+When a user switches to recovering a different account, information specific to the previous transaction must be clearly separated. Do not automatically attach an existing code or evidence to a new identifier.
 
-## 8. Chỉ hiện lựa chọn phù hợp với mức thông tin được phép
+## 8. Only show options matching the permitted level of information
 
-Progressive disclosure là việc cung cấp chi tiết theo lúc người dùng cần đến chúng. Với recovery, cách làm này phải gắn với ranh giới tiết lộ thông tin.
+Progressive disclosure is providing details at the moment the user needs them. For recovery, this approach must be tied to information disclosure boundaries.
 
-Có thể chia ba nhóm:
+It can be divided into three groups:
 
-| Ngữ cảnh | Thông tin nên trình bày |
+| Context | Information to present |
 | --- | --- |
-| Chưa có bằng chứng phù hợp | Các hướng khôi phục chung và dữ liệu tối thiểu để tiếp nhận |
-| Có ngữ cảnh giao dịch đã được máy chủ cho phép | Những lựa chọn được phép cho chính giao dịch đó |
-| Đã đủ điều kiện cho thay đổi cụ thể | Form thực hiện thay đổi đó và các hệ quả liên quan |
+| No suitable evidence yet | General recovery paths and minimum data for intake |
+| Server-authorized transaction context present | Options permitted for that specific transaction |
+| Eligible for a specific change | Form to perform that change and related consequences |
 
-Ví dụ ở bước công khai, liên kết “Tôi mất thiết bị xác thực” có thể mở hướng dẫn chung. Nó không nên tự truy vấn và công bố toàn bộ authenticator đã đăng ký với email vừa nhập.
+For example, at a public step, a link “I lost my authenticator device” can open general guidance. It should not automatically query and disclose all authenticators registered to the just-entered email.
 
-Ở bước đã được phép, các lựa chọn cần có tên dễ hiểu:
+At an authorized step, options need understandable names:
 
-- Dùng mã dự phòng.
-- Dùng một phương thức khác còn truy cập được.
-- Tiếp tục quy trình hỗ trợ xác minh.
+- Use a backup code.
+- Use another accessible method.
+- Continue the verification support flow.
 
-Không dùng thuật ngữ nội bộ như “fallback assurance channel” làm nhãn duy nhất. Nếu cần giải thích “mã dự phòng”, dùng một câu mô tả nơi người dùng có thể đã lưu mã, không yêu cầu gửi mã cho nhân viên hỗ trợ trong đoạn chat thông thường.
+Do not use internal jargon such as “fallback assurance channel” as the sole label. If “backup code” needs explanation, use one sentence describing where the user might have saved the code, and do not ask them to send the code to support staff in an ordinary chat.
 
-Một lựa chọn được hiển thị cũng không bảo đảm người dùng sẽ được chấp nhận. Máy chủ còn phải đánh giá bằng chứng, rủi ro và trạng thái.
+A displayed option also does not guarantee the user will be accepted. The server still has to evaluate evidence, risk, and state.
 
-## 9. Form xác minh cũng cần gọn và dễ sửa
+## 9. Verification forms also need to be concise and easy to correct
 
-Sau bước tiếp nhận, người dùng có thể phải nhập mã một lần hoặc mã dự phòng. Mục tiêu là cho họ đưa đúng bằng chứng vào đúng nơi.
+After the intake step, the user may have to enter a one-time code or a backup code. The goal is to let them put the right evidence in the right place.
 
-Các quyết định hữu ích:
+Helpful decisions:
 
-- Nhãn phải phân biệt mã gửi qua kênh liên lạc với mã dự phòng đã lưu.
-- Nêu hình thức cần thiết khi nó ảnh hưởng khả năng nhập.
-- Cho phép dán cả mã và dùng cơ chế tự điền thích hợp.
-- Không tự biến việc nhập đủ ký tự thành hành động gửi nếu người dùng chưa chủ động.
-- Không ghi nội dung mã vào sự kiện đo lường.
-- Có đường chọn phương thức khác khi phương thức hiện tại không còn dùng được.
+- Labels must distinguish a code sent via a contact channel from a saved backup code.
+- State the required format when it affects input capability.
+- Allow pasting the entire code and using appropriate autofill mechanisms.
+- Do not automatically turn entering enough characters into a submit action if the user has not initiated it.
+- Do not record code contents in telemetry events.
+- Provide a path to choose another method when the current method is no longer usable.
 
-Một ô mã duy nhất thường dễ dán và sửa hơn nhiều ô tự chuyển focus. Nếu dùng nhiều ô vì yêu cầu thiết kế, cần xử lý đầy đủ dán, xóa, sửa giữa chuỗi, nhãn và công nghệ hỗ trợ.
+A single code input box is usually easier to paste into and edit than multiple auto-advancing boxes. If multiple boxes are used due to design requirements, pasting, deleting, editing in the middle of the string, labeling, and assistive technology must all be handled completely.
 
-Không dùng ô số cho mọi loại mã. Mã dự phòng có thể chứa chữ, dấu phân cách hoặc số 0 ở đầu theo hợp đồng của sản phẩm. Chỉ chuẩn hóa những gì định dạng cho phép; không tự đổi nội dung bí mật theo quy tắc áp dụng cho email.
+Do not use a numeric-only input for all code types. Backup codes may contain letters, separators, or leading zeros depending on the product's contract. Only normalize what the format permits; do not automatically alter secret contents using rules meant for emails.
 
-Tránh để form yêu cầu đồng thời “Mã SMS”, “Mã authenticator” và “Mã dự phòng” khi chính sách chỉ cần một nhánh đang chọn. Nếu thực sự cần nhiều bằng chứng độc lập, giải thích từng bước thay vì gom mọi loại mã vào một màn hình không phân biệt.
+Avoid having a form simultaneously ask for “SMS code”, “Authenticator code”, and “Backup code” when policy only needs one selected branch. If multiple independent pieces of evidence are truly required, explain each step instead of bundling every code type onto one undifferentiated screen.
 
-## 10. Đang xử lý, gửi lại và hết hạn
+## 10. Processing, resending, and expiration
 
-Một nút không phản hồi dễ khiến người dùng bấm nhiều lần. Trang cần cho biết đang xử lý mà vẫn giữ định hướng.
+An unresponsive button easily causes users to click multiple times. The page needs to show that it is processing while maintaining orientation.
 
-| Trạng thái | Điều người dùng nên biết | Hành vi giao diện |
+| State | What the user should know | UI behavior |
 | --- | --- | --- |
-| Sẵn sàng | Có thể nhập và gửi | Hiện hành động chính rõ |
-| Đang xử lý | Yêu cầu đang được gửi hoặc chờ phản hồi | Thông báo trạng thái, tránh gửi lặp trong client |
-| Đã tiếp nhận | Hành động tiếp theo là gì | Hiện hướng dẫn chung phù hợp |
-| Có thể gửi lại | Có hành động xin hướng dẫn mới | Nút có nhãn rõ, không tự gửi |
-| Đang phải chờ | Vì sao chưa thể thử tiếp | Hiện thông tin chờ được phép công bố |
-| Hết hiệu lực | Cần bắt đầu lại hoặc chọn nhánh khác | Giữ giải thích và đường tiếp tục |
+| Ready | Can enter input and submit | Show primary action clearly |
+| Processing | Request is being sent or awaiting response | Announce state, prevent duplicate submissions in the client |
+| Accepted | What the next action is | Show appropriate generic instructions |
+| Resend available | An action to request new instructions exists | Clearly labeled button, do not auto-send |
+| Waiting required | Why they cannot try further yet | Show wait info allowed to be disclosed |
+| Expired | Need to start over or choose another branch | Keep explanation and continuation path |
 
-Nếu dùng `disabled` khi chờ, cần xem tác động đến focus. Nếu dùng `aria-disabled`, phải nhớ thuộc tính đó không tự chặn click hoặc submit; chương trình vẫn cần xử lý.
+If `disabled` is used while waiting, consider its impact on focus. If `aria-disabled` is used, remember that this attribute does not automatically block clicks or submits; the program still needs to handle them.
 
-Việc ngăn submit lặp ở client là tiện ích giao diện. Nó không thay thế rate limiting, kiểm soát giao dịch hoặc chống lạm dụng ở máy chủ.
+Preventing duplicate submits on the client is a UI convenience. It does not replace rate limiting, transaction controls, or abuse prevention on the server.
 
-Khi request bị lỗi mạng, không vội khẳng định yêu cầu chưa từng được xử lý. Máy chủ có thể đã tiếp nhận nhưng phản hồi không đến trình duyệt. Câu “Chưa nhận được phản hồi” mô tả đúng điều trang biết.
+When a request encounters a network error, do not rush to assert that the request was never processed. The server might have accepted it while the response failed to reach the browser. The phrase “No response received yet” accurately describes what the page knows.
 
-Không làm người dùng nhập lại toàn bộ thông tin chỉ vì yêu cầu gửi lại chưa được phép. Đồng thời, không tự động tạo mã mới theo vòng lặp khi đồng hồ chờ kết thúc.
+Do not make the user re-enter all information just because a resend request is not yet allowed. At the same time, do not automatically generate new codes in a loop when the cooldown timer ends.
 
-## 11. Thiết lập lại và kết thúc đúng phạm vi
+## 11. Resetting and completing within proper scope
 
-Sau khi đủ điều kiện, form chỉ nên thu thập thông tin cho thay đổi được phép.
+Once eligible, the form should only collect information for the permitted change.
 
-| Mục đích | Nội dung form có thể cần |
+| Purpose | Form content that may be needed |
 | --- | --- |
-| Đặt lại mật khẩu | Mật khẩu mới và cơ chế xác nhận phù hợp |
-| Đăng ký lại phương thức MFA | Hướng dẫn phương thức mới và bước chứng minh việc đăng ký |
-| Khôi phục khi mất passkey | Nhánh xác minh đã được phép, sau đó thiết lập phương thức phù hợp |
-| Thay đổi kênh liên lạc | Xác minh quyền thay đổi và kiểm tra kênh mới theo chính sách |
+| Password reset | New password and appropriate confirmation mechanism |
+| Re-enroll MFA method | New method instructions and registration proof step |
+| Recover when passkey is lost | Permitted verification branch, then set up an appropriate method |
+| Change contact channel | Verify authorization to change and validate the new channel per policy |
 
-Không gộp đổi mật khẩu, đổi email, tắt MFA và thu hồi tất cả thiết bị thành một nút “Hoàn tất” mà không nói rõ hệ quả.
+Do not bundle changing the password, changing the email, disabling MFA, and revoking all devices into a single “Complete” button without clearly stating the consequences.
 
-Ở form mật khẩu mới:
+In the new password form:
 
-- Cho biết chính sách cần thiết trước hoặc tại thời điểm nhập.
-- Hỗ trợ trình quản lý mật khẩu và dán.
-- Dùng ngữ nghĩa autocomplete phù hợp với mật khẩu mới.
-- Nếu có nút hiện mật khẩu, nút phải thao tác được bằng bàn phím và không vô tình submit.
-- Không thêm câu hỏi tiếp thị hoặc cập nhật hồ sơ.
+- Communicate required policy before or at the time of entry.
+- Support password managers and pasting.
+- Use autocomplete semantics appropriate for a new password.
+- If there is a show-password button, it must be keyboard-operable and must not accidentally submit.
+- Do not add marketing questions or profile updates.
 
-Màn hình kết quả cần nói đúng việc đã hoàn thành. Ví dụ:
+The result screen needs to state accurately what was completed. For example:
 
 ```text
-Mật khẩu đã được cập nhật.
+Password updated.
 
-Bạn có thể đăng nhập bằng mật khẩu mới.
-Nếu bạn không thực hiện thay đổi này, hãy mở hướng dẫn bảo vệ tài khoản.
+You can sign in with your new password.
+If you did not make this change, open the account protection guide.
 ```
 
-Nếu hệ thống đã xử lý session hoặc authenticator bị xâm phạm, giải thích kết quả liên quan theo chính sách thực tế. Không tuyên bố “Tất cả thiết bị đã đăng xuất” nếu backend chưa xác nhận điều đó.
+If the system has handled compromised sessions or authenticators, explain the relevant outcome according to actual policy. Do not claim “All devices have been signed out” if the backend has not confirmed that.
 
-Đường đi đến đăng nhập giúp người dùng hiểu bước kế tiếp. Trạng thái hoàn thành của form không tự tạo một phiên đăng nhập có đầy đủ quyền.
+A path to sign in helps the user understand the next step. Completion state of the form does not by itself create a fully privileged sign-in session.
 
-## 12. Có đường hỗ trợ khi không thể đi tiếp
+## 12. Provide a support path when unable to proceed
 
-Một form ít trường nhưng chỉ hoạt động khi còn điện thoại cũ vẫn không giúp người đã mất điện thoại.
+A form with few fields that only works if the old phone is still available still does not help someone who lost their phone.
 
-Liên kết trợ giúp nên mô tả đúng tình huống, chẳng hạn:
+Help links should describe the situation accurately, such as:
 
-- Tôi không còn truy cập được email đã đăng ký.
-- Tôi mất thiết bị xác thực.
-- Tôi không tìm thấy mã dự phòng.
-- Tôi không nhận được hướng dẫn.
+- I can no longer access my registered email.
+- I lost my authenticator device.
+- I cannot find my backup codes.
+- I did not receive instructions.
 
-Các đường này có thể dẫn đến tài liệu hoặc quy trình hỗ trợ phù hợp. Không có nghĩa mọi tình huống đều dẫn đến cấp quyền tức thì.
+These paths can lead to appropriate documentation or support workflows. That does not mean every situation leads to immediate access granting.
 
-Nếu cần xác minh thủ công, trang cần giải thích:
+If manual verification is needed, the page needs to explain:
 
-1. Dữ liệu nào sẽ được yêu cầu và vì sao.
-2. Cách cung cấp dữ liệu qua kênh phù hợp.
-3. Yêu cầu đang ở trạng thái nào.
-4. Người dùng nên làm gì trong lúc chờ.
-5. Cách nhận thông báo kết quả.
+1. Which data will be requested and why.
+2. How to provide the data through an appropriate channel.
+3. Which state the request is in.
+4. What the user should do while waiting.
+5. How the outcome notification will be received.
 
-Không hứa thời gian hoàn tất nếu hệ thống chưa có cơ sở. Không đưa ra một trường “email mới” rồi dùng giá trị đó làm kênh sở hữu đã được xác minh.
+Do not promise a completion time if the system has no basis for it. Do not offer a “new email” field and then treat that value as a verified ownership channel.
 
-Nhân viên hỗ trợ cũng cần quy trình có kiểm soát. Một câu chuyện khẩn cấp hoặc việc form khó thao tác không tự làm giảm điều kiện xác minh.
+Support staff also need a controlled process. An urgent story or a hard-to-use form does not automatically lower verification requirements.
 
-## 13. Đo sự đơn giản qua khả năng hoàn thành
+## 13. Measuring simplicity through completion capability
 
-Số trường là một chỉ báo về thiết kế, không đủ để kết luận chất lượng. Có thể xem xét các loại dữ liệu tổng hợp sau khi sản phẩm được triển khai:
+Field count is a design indicator, not sufficient to conclude quality. Aggregate data types like the following can be examined after the product is deployed:
 
-| Chỉ số | Câu hỏi giúp trả lời | Điểm cần diễn giải |
+| Metric | Question it helps answer | Interpretation note |
 | --- | --- | --- |
-| Tỷ lệ lỗi theo trường | Trường nào khó hiểu hoặc khó nhập? | Không ghi lại giá trị nhập để đo lỗi |
-| Số lần gửi lại | Người dùng có đang thiếu phản hồi hoặc khó nhận hướng dẫn? | Cũng có thể xuất phát từ lạm dụng |
-| Tỷ lệ chuyển sang trợ giúp | Nhánh hiện tại có phù hợp tình huống mất phương thức? | Chuyển sang trợ giúp không luôn là thất bại |
-| Tỷ lệ hoàn thành theo nhánh | Nhánh nào đang gây trở ngại? | Không tối ưu bằng cách bỏ điều kiện bảo mật |
-| Thời gian đến bước tiếp theo | Người dùng đang chờ mạng, kênh liên lạc hay thao tác? | Không dùng một ngưỡng chung cho mọi trường hợp |
-| Tỷ lệ nhập lại cùng trường | Form có đang làm mất dữ liệu cần sửa? | Chỉ đo sự kiện cần thiết, tránh lưu nội dung |
+| Error rate by field | Which field is confusing or hard to enter? | Do not log entered values to measure errors |
+| Resend count | Are users lacking feedback or having trouble receiving instructions? | May also stem from abuse |
+| Rate of switching to help | Does the current branch fit lost-method situations? | Switching to help is not always a failure |
+| Completion rate by branch | Which branch is causing friction? | Do not optimize by removing security conditions |
+| Time to next step | Are users waiting on network, contact channel, or interaction? | Do not use a single threshold for all cases |
+| Re-entry rate for the same field | Is the form losing data that needed correction? | Only measure necessary events, avoid storing content |
 
-Không ghi mã OTP, mật khẩu, token, ảnh giấy tờ hoặc toàn bộ liên kết khôi phục vào analytics. Kết nối số liệu trải nghiệm với tín hiệu lạm dụng theo thiết kế quyền riêng tư của sản phẩm; chỉ nhìn tỷ lệ hoàn thành có thể dẫn đến kết luận sai.
+Do not log OTP codes, passwords, tokens, identity document images, or full recovery links into analytics. Connect experience metrics with abuse signals according to the product's privacy design; looking only at completion rate can lead to wrong conclusions.
 
-Các tình huống giúp làm rõ yêu cầu biểu mẫu gồm: người chỉ nhớ email, người mất thiết bị MFA, người dán mã có số 0 đầu, người gặp lỗi mạng sau khi gửi và người cần chuyển sang hỗ trợ xác minh. Với mỗi tình huống, form cần cho thấy **đang yêu cầu gì, vì sao cần và có thể làm gì tiếp theo**.
+Scenarios that help clarify form requirements include: a user who only remembers their email, a user who lost their MFA device, a user pasting a code with leading zeros, a user hitting a network error after submitting, and a user needing to switch to verification support. For each scenario, the form needs to show **what is being requested, why it is needed, and what can be done next**.
 
-Một biểu mẫu khôi phục đơn giản tạo ra ít thao tác vô ích, thông tin vừa đủ và những chuyển bước có thể hiểu được. Quyền thay đổi tài khoản vẫn phải đến từ bằng chứng và chính sách của hệ thống.
+A simple recovery form produces little wasted effort, just enough information, and understandable step transitions. Authorization to modify the account must still come from evidence and system policy.

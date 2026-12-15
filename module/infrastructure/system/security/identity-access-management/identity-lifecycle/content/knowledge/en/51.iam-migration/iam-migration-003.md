@@ -1,166 +1,166 @@
-# Di trú identity provider trong quản lý vòng đời danh tính (IAM)
+# Identity Provider Migration in Identity Lifecycle Management (IAM)
 
-> **Chương:** IAM migration  
-> **Chủ đề:** Di trú identity provider  
-> **Phạm vi:** Quản lý vòng đời danh tính theo mô hình Joiner–Mover–Leaver (JML), liên kết IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và thu hồi quyền truy cập tồn dư.
+> **Chapter:** IAM migration  
+> **Topic:** Identity provider migration  
+> **Scope:** Identity lifecycle management under the Joiner–Mover–Leaver (JML) model, IdP federation, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and residual access revocation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích phạm vi của **di trú Identity Provider (IdP)**, phân biệt thay tầng xác thực/SSO với đổi identity source, directory và hệ thống quản trị quyền IAM/IGA.
-2. Lập danh sách ứng dụng, giao thức, chính sách và đối tượng cần chuyển; nhận diện các phụ thuộc SAML, OpenID Connect (OIDC), OAuth, MFA, session, certificate và provisioning.
-3. Thiết kế liên kết tài khoản cũ–mới dựa trên danh tính chuẩn và bằng chứng có thẩm quyền, tránh tạo tài khoản trùng hoặc chiếm quyền do ghép nhầm email.
-4. Di chuyển trust và cấu hình ứng dụng có kiểm soát, xử lý khác biệt về issuer, subject, SAML NameID, signing key, callback URL và token.
-5. Bảo toàn JML, quyền RBAC/ABAC, tài khoản phi con người và khả năng thu hồi khi thay IdP.
-6. Chuẩn bị shadow/pilot, cutover, rollback, giám sát và tiêu chí nghiệm thu dựa trên trạng thái **truy cập thực tế**.
+1. Explain the scope of an **Identity Provider (IdP) migration**, distinguishing replacing the authentication/SSO layer from changing the identity source, directory, or IAM/IGA governance system.
+2. Inventory applications, protocols, policies, and subjects to migrate; identify SAML, OpenID Connect (OIDC), OAuth, MFA, session, certificate, and provisioning dependencies.
+3. Design old–new account linking based on canonical identities and authoritative evidence, avoiding duplicate accounts or account takeover from mistaken email matching.
+4. Migrate trusts and application configurations under control, handling differences in issuer, subject, SAML NameID, signing keys, callback URLs, and tokens.
+5. Preserve JML, RBAC/ABAC entitlements, non-human accounts, and revocation capabilities when changing IdPs.
+6. Prepare shadow/pilot runs, cutover, rollback, monitoring, and acceptance criteria based on **actual access state**.
 
-**Tình huống xuyên suốt:** Doanh nghiệp chuyển từ IdP-A sang IdP-B, giữ nguyên phần lớn nhân sự và ứng dụng. Nhân viên vẫn có email cũ nhưng ứng dụng có thể nhận **issuer + subject mới**, người dùng cần đăng ký lại MFA, còn một số ứng dụng đã có quyền cục bộ. Làm sao chuyển đăng nhập mà vẫn xác định đúng người, đúng quyền và chặn kịp thời người đã nghỉ việc?
+**Central scenario:** An enterprise migrates from IdP-A to IdP-B while keeping most personnel and applications unchanged. Employees retain their old emails, but applications may receive a **new issuer + subject**, users must re-enroll in MFA, and several applications hold local permissions. How do you switch sign-in while still identifying the right person, maintaining correct permissions, and blocking departed personnel on time?
 
-## 2. IdP là gì và di trú IdP thay đổi điều gì?
+## 2. What is an IdP and what does IdP migration change?
 
-**Identity Provider** xác thực chủ thể, áp chính sách đăng nhập và phát hành bằng chứng đăng nhập hoặc token cho ứng dụng. Với liên kết danh tính doanh nghiệp, IdP thường tham gia SSO qua SAML hoặc OIDC, MFA, conditional access, federation và quản trị phiên.
+An **Identity Provider** authenticates principals, enforces sign-in policies, and issues authentication assertions or tokens to applications. In enterprise identity federation, the IdP typically participates in SSO via SAML or OIDC, MFA, conditional access, federation, and session management.
 
-| Thành phần | Vai trò chính | Điều cần phân biệt khi di trú |
+| Component | Primary role | What to distinguish during migration |
 |---|---|---|
-| **Identity source** | Nguồn có thẩm quyền về trạng thái người, ngày bắt đầu/nghỉ, phòng ban, nhà thầu | Thay IdP không tự đổi nguồn HRIS |
-| **Directory** | Lưu account, group, thuộc tính; có thể tham gia xác thực | Thay IdP có thể giữ nguyên directory hoặc đổi kèm |
-| **IdP** | Kiểm tra danh tính, MFA, chính sách đăng nhập, phát hành assertion/token | Đổi issuer, trust, login flow, session, method MFA |
-| **IAM/IGA** | Tạo/liên kết account, điều phối JML, RBAC/ABAC, phê duyệt và access review | Quyết định quyền phải giữ tính liên tục qua hai IdP |
-| **Ứng dụng/SP/RP** | Tin cậy IdP, nhận diện user và thực thi quyền cục bộ | Có thể gắn user bằng subject/NameID hoặc account ID riêng |
-| **Provisioning connector** | Tạo/sửa/vô hiệu hóa account và nhóm qua SCIM/API | Đăng nhập qua IdP mới không đồng nghĩa account đích đã được liên kết đúng |
+| **Identity source** | Authoritative source for person status, start/end dates, department, contractors | Replacing the IdP does not automatically change the HRIS source |
+| **Directory** | Stores accounts, groups, attributes; may participate in authentication | An IdP migration may keep the same directory or replace it as well |
+| **IdP** | Verifies identity, MFA, sign-in policies, issues assertions/tokens | Changes issuer, trusts, login flows, sessions, MFA methods |
+| **IAM/IGA** | Creates/links accounts, orchestrates JML, RBAC/ABAC, approvals, and access reviews | Access decisions must maintain continuity across both IdPs |
+| **Application / SP / RP** | Trusts the IdP, identifies users, and enforces local permissions | May bind users by subject/NameID or an internal account ID |
+| **Provisioning connector** | Creates/updates/deactivates accounts and groups via SCIM/APIs | Signing in via the new IdP does not mean the target account is properly linked |
 
-Các dạng dự án thường gặp:
+Common project types:
 
-- Thay nhà cung cấp IdP hoặc hợp nhất hai tenant sau sáp nhập.
-- Chuyển ứng dụng từ xác thực độc lập sang SSO tập trung.
-- Thay federation broker, đổi issuer hoặc trust giữa IdP và ứng dụng.
-- Tách workforce và customer/partner identity thành các tầng phù hợp.
-- Đổi hệ thống directory đứng sau IdP, đồng thời chuyển chính sách MFA/conditional access.
-- Chuyển từ giao thức legacy sang OIDC/SAML đã được ứng dụng hỗ trợ, có lộ trình loại bỏ phụ thuộc cũ.
+- Replacing an IdP vendor or consolidating two tenants after a merger.
+- Moving applications from standalone authentication to centralized SSO.
+- Replacing a federation broker or changing the issuer or trust between the IdP and applications.
+- Separating workforce and customer/partner identities into appropriate tiers.
+- Replacing the directory backing the IdP while migrating MFA/conditional access policies.
+- Moving from legacy protocols to application-supported OIDC/SAML with a plan to retire old dependencies.
 
-**Quan trọng:** OAuth 2.0 chủ yếu là khung **ủy quyền**; một access token không tự động là bằng chứng đăng nhập dùng để xây dựng session người dùng. Với đăng nhập OIDC, ứng dụng phải kiểm tra ID token và các thuộc tính liên quan theo đúng flow. SAML dùng assertion với quy tắc xác thực và điều kiện riêng. Việc đánh đồng các token là lỗi thiết kế nghiêm trọng.
+**Important:** OAuth 2.0 is primarily an **authorization** framework; an access token is not automatically proof of authentication for building a user session. For OIDC sign-in, an application must validate the ID token and associated claims per the appropriate flow. SAML uses assertions with its own validation rules and conditions. Conflating these tokens is a serious design flaw.
 
-### 2.1. Luồng trước và sau khi thay IdP
+### 2.1. Flow before and after replacing the IdP
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn nhà thầu"] --> IAM["IAM / IGA: JML, RBAC, ABAC"]
+    HR["HRIS / contractor source"] --> IAM["IAM / IGA: JML, RBAC, ABAC"]
     IAM --> DIR["Directory / identity registry"]
-    DIR --> IDPA["IdP-A: cũ"]
-    DIR --> IDPB["IdP-B: mới"]
-    IDPA -. "Trust cũ trong giai đoạn chuyển đổi" .-> APP["Ứng dụng SaaS / nội bộ"]
+    DIR --> IDPA["IdP-A: old"]
+    DIR --> IDPB["IdP-B: new"]
+    IDPA -. "Old trust during transition" .-> APP["SaaS / internal apps"]
     IDPB --> APP
     IAM --> PROV["SCIM / API provisioning"]
     PROV --> APP
-    APP --> AUDIT["Audit / đối soát quyền và đăng nhập"]
+    APP --> AUDIT["Audit / entitlement & login reconciliation"]
     IDPA --> AUDIT
     IDPB --> AUDIT
 ~~~
 
-Sơ đồ minh họa hai luồng độc lập:
+The diagram illustrates two independent flows:
 
-- **Authentication/federation:** IdP xác thực, phát hành SAML assertion hoặc OIDC token để ứng dụng biết ai đăng nhập.
-- **Provisioning/lifecycle:** IAM/IGA và connector quyết định account, role, group và trạng thái hoạt động trong ứng dụng đích.
+- **Authentication/federation:** the IdP authenticates and issues SAML assertions or OIDC tokens so the application knows who signed in.
+- **Provisioning/lifecycle:** IAM/IGA and connectors determine accounts, roles, groups, and active status in target applications.
 
-Nếu ứng dụng hỗ trợ SSO nhưng không hỗ trợ tự thu hồi quyền, việc đổi login URL chưa giải quyết được stale access hoặc orphan account.
+If an application supports SSO but not automatic permission revocation, changing the login URL alone does not eliminate stale access or orphan accounts.
 
-## 3. Những bất biến phải giữ trong suốt dự án
+## 3. Invariants that must hold throughout the project
 
-Trước khi chạy công cụ, nhóm bảo mật, IAM, hạ tầng và chủ ứng dụng cần thống nhất các điều kiện sau:
+Before running tools, security, IAM, infrastructure, and application owners must agree on these conditions:
 
-| Bất biến | Bằng chứng nghiệm thu |
+| Invariant | Acceptance evidence |
 |---|---|
-| **Một chủ thể, một identity chuẩn** | Old subject và new subject đã được liên kết tới cùng canonical person ID |
-| **Không ghép sai người** | Matching mơ hồ bị cách ly, không tự động hợp nhất qua email/tên |
-| **Không nâng quyền ngoài phê duyệt** | Vai trò/entitlement sau di trú phù hợp chính sách và ngoại lệ được duyệt |
-| **Leaver bị chặn đúng hạn** | Kiểm thử cả IdP cũ, IdP mới, refresh token, session và account ứng dụng |
-| **Mover mất quyền không còn hợp lệ** | Phát hiện group, direct grant, delegated admin và đặc quyền tồn dư |
-| **Không mất MFA và kiểm soát rủi ro đăng nhập** | Có kế hoạch đăng ký/xác minh MFA, điều kiện truy cập và xử lý recovery |
-| **Không mất khả năng điều tra** | Mỗi liên kết và thay đổi có owner, thời điểm, correlation ID và kết quả |
-| **Có thể tạm dừng/chuyển lại có kiểm soát** | Đã thử rollback, xác nhận ảnh hưởng đến phiên và JML phát sinh |
+| **One subject, one canonical identity** | Old subject and new subject are linked to the same canonical person ID |
+| **No mis-matched people** | Ambiguous matches are quarantined; no automatic merging via email/name |
+| **No unapproved privilege elevation** | Post-migration roles/entitlements match policy and approved exceptions |
+| **Leavers are blocked on time** | Tested across old IdP, new IdP, refresh tokens, sessions, and app accounts |
+| **Movers lose invalid permissions** | Residual groups, direct grants, delegated admins, and privileges detected |
+| **No loss of MFA or login risk controls** | Plans in place for MFA enrollment/verification, access conditions, and recovery |
+| **No loss of investigative traceability** | Every link and change records owner, timestamp, correlation ID, and outcome |
+| **Controlled pause and switchback possible** | Rollback rehearsed, confirming impact on sessions and intervening JML |
 
-**Đăng nhập thành công không phải tiêu chí duy nhất.** Người dùng vẫn có thể đăng nhập được trong khi account ứng dụng thuộc người khác, còn quyền cũ hoặc không bị thu hồi khi đã nghỉ việc.
+**Successful sign-in is not the sole criterion.** A user may sign in while landing in someone else's app account, retaining old permissions, or failing to be revoked upon departure.
 
-## 4. Khảo sát: không bỏ sót ứng dụng và đường xác thực
+## 4. Discovery: missing no applications or authentication paths
 
-### 4.1. Lập inventory ứng dụng
+### 4.1. Application inventory
 
-Mỗi ứng dụng cần mô tả:
+Each application should document:
 
-- Chủ hệ thống và người phê duyệt thay đổi.
-- Giao thức: SAML 2.0, OIDC, OAuth, WS-Federation, LDAP/RADIUS, local authentication, social federation hoặc cơ chế riêng.
-- Endpoint/metadata: SAML entityID, ACS URL, Single Logout URL; OIDC issuer, discovery URL, authorization/token/JWKS endpoint, redirect URI, logout URI.
-- Khóa nhận diện người dùng: SAML NameID, OIDC issuer + sub, email, UPN, immutable ID hay internal user ID.
-- Cách liên kết account hiện hữu: pre-link bằng API, thuộc tính bất biến, JIT provisioning, SCIM externalId, mapping thủ công.
-- Quyền: app-local role, group claim, SCIM group, direct grant, admin role, token/credential riêng.
-- MFA, conditional access, device posture, session lifetime và yêu cầu phục hồi tài khoản.
-- Chế độ hỗ trợ hai IdP, chuyển metadata, rotate signing key và phương án khôi phục.
-- Mức độ quan trọng, thời gian bảo trì, đường truy cập người dùng và khả năng test.
+- System owner and change approver.
+- Protocol: SAML 2.0, OIDC, OAuth, WS-Federation, LDAP/RADIUS, local authentication, social federation, or custom mechanism.
+- Endpoints/metadata: SAML entityID, ACS URL, Single Logout URL; OIDC issuer, discovery URL, authorization/token/JWKS endpoints, redirect URIs, logout URIs.
+- User identification key: SAML NameID, OIDC `issuer + sub`, email, UPN, immutable ID, or internal user ID.
+- Existing account linking method: API pre-link, immutable attribute, JIT provisioning, SCIM `externalId`, manual mapping.
+- Permissions: app-local roles, group claims, SCIM groups, direct grants, admin roles, dedicated tokens/credentials.
+- MFA, conditional access, device posture, session lifetime, and account recovery requirements.
+- Support for dual IdP mode, metadata switching, signing key rotation, and recovery procedures.
+- Criticality, maintenance windows, user access paths, and testability.
 
-Ví dụ:
+Example:
 
-| Ứng dụng | SSO và nhận diện | Provisioning | Rủi ro nổi bật |
+| Application | SSO and identification | Provisioning | Key risk |
 |---|---|---|---|
-| HR portal | SAML, NameID persistent | SCIM user/group | NameID mới tạo user thứ hai |
-| CRM SaaS | OIDC, issuer + sub | SCIM + direct role | Đăng nhập được nhưng giữ quyền trực tiếp cũ |
-| Git/CI | OIDC, tổ chức/tenant claim | API/SCIM | OAuth app và bot token vẫn tồn tại |
-| VPN | SAML hoặc RADIUS | Group/policy | MFA, session hoặc thiết bị không tương thích |
-| Ứng dụng nội bộ cũ | LDAP hoặc local login | Script định kỳ | Không dùng IdP mới; vẫn cần kiểm soát leaver |
-| PAM / Admin console | SSO + xác thực nâng cao | Workflow đặc quyền | Chính sách MFA và tài khoản break-glass |
+| HR portal | SAML, persistent NameID | SCIM user/group | New NameID creates a second user |
+| CRM SaaS | OIDC, issuer + sub | SCIM + direct roles | Signs in successfully but keeps old direct grants |
+| Git/CI | OIDC, org/tenant claim | API/SCIM | OAuth apps and bot tokens still persist |
+| VPN | SAML or RADIUS | Group/policy | Incompatible MFA, sessions, or devices |
+| Legacy internal app | LDAP or local login | Periodic script | Does not use new IdP; still needs leaver control |
+| PAM / Admin console | SSO + step-up auth | Privileged workflow | MFA policy and break-glass accounts |
 
-Không suy luận rằng **mọi** ứng dụng đều đi qua IdP cũ. Ứng dụng LDAP hoặc local login có thể tiếp tục tạo đường truy cập độc lập.
+Do not infer that **every** application goes through the old IdP. LDAP or local-login apps can continue to provide independent access paths.
 
-### 4.2. Lập inventory identity và phương thức xác thực
+### 4.2. Identity and authentication method inventory
 
-Phải tách các nhóm: nhân viên, nhà thầu, tài khoản đối tác B2B, khách/guest, người có nhiều affiliation, quản trị viên, tài khoản break-glass, tài khoản dịch vụ và workload identity.
+Separate these groups: employees, contractors, B2B partner accounts, guests, users with multiple affiliations, administrators, break-glass accounts, service accounts, and workload identities.
 
-Đồng thời kiểm tra:
+Also verify:
 
-1. **Chính sách MFA:** yếu tố bắt buộc, phương thức chống phishing, trường hợp không có thiết bị, recovery, step-up và user chưa đăng ký.
-2. **Ứng dụng tự phục vụ:** reset password, đổi tên, self-service group, báo mất thiết bị, đăng nhập lần đầu.
-3. **Các đường kết nối:** browser, mobile/native app, VPN, CLI, desktop, API, service-to-service, ứng dụng offline.
-4. **Token và session:** thời hạn, phạm vi, cache, logout, thu hồi refresh token, sự kiện đồng bộ trạng thái.
-5. **Phụ thuộc federation bên ngoài:** IdP đối tác, social login, cross-tenant B2B, trust ký chứng thư và domain discovery.
-6. **Tài nguyên đang dùng:** group claim, role claim, thiết bị đã đăng ký, quyền local, API key và delegated permissions.
+1. **MFA policies:** required factors, phishing-resistant methods, missing-device scenarios, recovery, step-up, and unenrolled users.
+2. **Self-service workflows:** password reset, name change, self-service groups, lost-device reporting, first-time sign-in.
+3. **Connection paths:** browsers, mobile/native apps, VPN, CLI, desktop, APIs, service-to-service, offline apps.
+4. **Tokens and sessions:** lifetimes, scopes, caching, logout, refresh token revocation, state sync events.
+5. **External federation dependencies:** partner IdPs, social logins, cross-tenant B2B, certificate signing trusts, and domain discovery.
+6. **Active resources:** group claims, role claims, registered devices, local permissions, API keys, and delegated permissions.
 
-### 4.3. Chụp baseline trước khi sửa trust
+### 4.3. Baseline capture before modifying trusts
 
-Cần biết tại thời điểm chuẩn:
+Establish at the baseline checkpoint:
 
-- Số lượng user, group, service principal/workload identity đang active.
-- Số app liên kết IdP, thành công/thất bại đăng nhập theo app và cohort.
-- Quyền kỳ vọng và quyền thực tế, đặc biệt privileged role và direct grant.
-- Số trường hợp orphan, duplicate và mapping chưa xác minh.
-- Độ trễ của JML, SCIM, deprovisioning, đồng bộ trạng thái.
-- MFA enrollment, tỷ lệ ứng dụng hỗ trợ logout/session revocation, danh sách token/secret cần chuyển.
+- Counts of active users, groups, and service principals/workload identities.
+- Count of IdP-linked apps and login success/failure rates by app and cohort.
+- Expected vs. actual permissions, especially privileged roles and direct grants.
+- Count of orphan, duplicate, and unverified mappings.
+- Latency of JML, SCIM, deprovisioning, and state synchronization.
+- MFA enrollment coverage, percentage of apps supporting logout/session revocation, and list of tokens/secrets to migrate.
 
-Baseline giúp phân biệt **lỗi có sẵn** với drift phát sinh do di trú.
+A baseline distinguishes **pre-existing defects** from drift introduced by the migration.
 
-## 5. Danh tính chuẩn và account linking an toàn
+## 5. Canonical identity and safe account linking
 
-Đây thường là phần quan trọng nhất: người dùng có thể không đổi email nhưng định danh federation có thể thay.
+This is often the most critical part: users may keep their email, yet federation identifiers can change.
 
-### 5.1. Các khóa không có cùng phạm vi
+### 5.1. Keys do not share the same scope
 
-| Định danh | Chủ thể sở hữu và phạm vi | Nguy cơ khi di trú |
+| Identifier | Owner and scope | Migration risk |
 |---|---|---|
-| **Canonical person ID** | Identity registry/IAM, biểu diễn chủ thể thực ổn định | Phải giữ liên tục, không tái sử dụng |
-| **Directory object ID** | Đối tượng tại directory/tenant riêng | Có thể đổi khi chuyển tenant/directory |
-| **OIDC issuer + sub** | Cặp định danh chủ thể trong issuer | Nếu issuer/sub đổi, app có thể tạo account mới |
-| **SAML NameID + ngữ cảnh issuer** | Giá trị chủ thể trong assertion và quan hệ trust | Format hoặc giá trị mới có thể làm mất liên kết |
-| **SCIM id** | ID tài nguyên do service provider cấp | Không tự bằng object ID trong IdP |
-| **SCIM externalId** | Khóa liên kết do client quản lý | Phải xác minh cách ứng dụng dùng và giữ ổn định |
-| **Email/UPN** | Địa chỉ liên hệ/tên đăng nhập | Có thể đổi, bị tái sử dụng hoặc trùng giữa tổ chức |
-| **Internal application user ID** | Khóa dữ liệu và quyền trong ứng dụng | Cần ưu tiên giữ nguyên, tránh làm mất lịch sử |
+| **Canonical person ID** | Identity registry/IAM, representing a stable real subject | Must maintain continuity and never be reused |
+| **Directory object ID** | Object in a specific directory/tenant | Can change when moving tenants/directories |
+| **OIDC issuer + sub** | Subject identifier pair within an issuer | If issuer/sub changes, the app may create a new account |
+| **SAML NameID + issuer context** | Subject value in an assertion and trust relationship | New format or value can break linkage |
+| **SCIM id** | Resource ID assigned by the service provider | Not automatically equal to the IdP object ID |
+| **SCIM externalId** | Client-managed linkage key | Must verify app usage and keep stable |
+| **Email/UPN** | Contact address / sign-in name | Can change, be reused, or collide across organizations |
+| **Internal application user ID** | Data and permission key inside the application | Should be preserved to avoid losing history |
 
-**OIDC sub** chỉ có ý nghĩa trong phạm vi issuer. Hơn nữa, nhà cung cấp có thể dùng subject **public** hoặc **pairwise** tùy cấu hình client/sector, vì vậy cùng người ở hai client chưa chắc có cùng sub. Không biến sub thành canonical person ID dùng xuyên mọi IdP.
+**OIDC `sub`** is only meaningful within an issuer's scope. Furthermore, providers may issue **public** or **pairwise** subjects depending on client/sector configuration, so the same person across two clients may not share the same `sub`. Never turn `sub` into a canonical person ID across all IdPs.
 
-**SAML NameID** có thể dùng format persistent, transient hoặc emailAddress tùy ứng dụng; NameID transient không phải khóa bền vững để map user. Với SAML, issuer, format, yêu cầu app và account linking phải được ghi rõ.
+**SAML NameID** may use persistent, transient, or emailAddress formats depending on the app; a transient NameID is not a durable key for mapping users. For SAML, document the issuer, format, app requirements, and account linking method explicitly.
 
-### 5.2. Mapping được xác minh, có thể kiểm toán
+### 5.2. Verified, auditable mapping
 
-Ví dụ minh họa một người được liên kết qua IdP-A và IdP-B:
+Illustrative example of a person linked across IdP-A and IdP-B:
 
 ~~~yaml
 canonicalPersonId: person-00672
@@ -184,278 +184,278 @@ mappingEvidence:
   version: 6
 ~~~
 
-Đây là **dữ liệu mô phỏng**, không phải schema của nhà cung cấp hay địa chỉ triển khai thật.
+This is **simulated data**, not a vendor schema or real deployment endpoints.
 
-Quy trình matching:
+Matching workflow:
 
-1. Xác định canonical person ID từ nguồn có thẩm quyền về chủ thể, không tin email tự khai.
-2. Tạo bảng old issuer/subject ↔ canonical ID ↔ new issuer/subject có bằng chứng kiểm tra.
-3. Xác minh account ứng dụng nào tương ứng với canonical ID; dùng chức năng linking do ứng dụng hỗ trợ.
-4. Đưa trường hợp nhiều–một, một–nhiều hoặc thiếu bằng chứng vào **quarantine**, tạm ngừng tự động hợp nhất/cấp quyền.
-5. Lưu người phê duyệt, mapping version, thời gian hiệu lực, nguyên nhân sửa và audit trước/sau.
-6. Giữ mapping cũ theo retention policy để đối soát và rollback; không công khai bảng này rộng rãi.
+1. Determine the canonical person ID from the authoritative source for the subject; do not trust self-asserted emails.
+2. Build an evidence-backed table of `old issuer/subject ↔ canonical ID ↔ new issuer/subject`.
+3. Verify which application account corresponds to the canonical ID; use linking features supported by the application.
+4. Route many-to-one, one-to-many, or unverified cases to **quarantine**, halting automatic merging/provisioning.
+5. Record the approver, mapping version, effective time, modification reason, and before/after audit trail.
+6. Retain old mappings per retention policy for reconciliation and rollback; do not expose this table broadly.
 
-**Link** là liên kết hai account đã xác minh của cùng một chủ thể. **Merge** là gộp hồ sơ từng được coi là hai chủ thể, có thể ảnh hưởng dữ liệu, lịch sử phê duyệt và quyền. Merge cần quy trình kiểm soát riêng.
+**Link** connects two verified accounts of the same subject. **Merge** combines profiles previously treated as two subjects, which can affect data, approval history, and permissions. Merging requires a dedicated controlled workflow.
 
-### 5.3. Tại sao không tự ghép bằng email?
+### 5.3. Why not auto-link by email?
 
-Một email cũ có thể được cấp lại cho nhân viên mới; guest từ hai tổ chức có thể cùng một địa chỉ ở các context khác nhau; nhà thầu chuyển thành nhân viên có identity lifecycle khác; tên miền mới có thể tạo collision. Nếu ứng dụng tự link dựa vào email không được xác minh, người dùng có nguy cơ đăng nhập vào account và dữ liệu của người khác.
+An old email may be reassigned to a new employee; guests from two organizations may share an address in different contexts; a contractor converting to employee has a different identity lifecycle; new domains can create collisions. If an application auto-links based on unverified email claims, users risk signing into another person's account and data.
 
-Ví dụ sai: IdP-B phát email claim “lan@example.org”, ứng dụng tìm account cũ cùng email rồi tự hợp nhất, bất kể issuer hay proof. Cách an toàn là **pre-link** theo mapping có thẩm quyền, hoặc dùng cơ chế linking do ứng dụng hỗ trợ với xác minh quyền sở hữu cả hai bên và phê duyệt phù hợp.
+Bad example: IdP-B emits an email claim "lan@example.org", and the application looks up an old account with the same email and auto-merges it regardless of issuer or proof. The safe approach is **pre-linking** via authoritative mappings, or using application-supported linking with ownership verification on both sides and proper approval.
 
-## 6. Di trú OIDC và OAuth: trust, token và đăng nhập
+## 6. OIDC and OAuth migration: trust, tokens, and sign-in
 
-### 6.1. Những giá trị phải so khớp
+### 6.1. Values that must match
 
-Với mỗi OIDC relying party (RP), kiểm tra:
+For each OIDC relying party (RP), verify:
 
-| Thành phần | Ý nghĩa | Kiểm tra khi đổi IdP |
+| Component | Meaning | Check when changing IdP |
 |---|---|---|
-| **Issuer (iss)** | Bên phát hành ID token | Chính xác với issuer được cấu hình tin cậy |
-| **Subject (sub)** | Chủ thể theo issuer | Liên kết account qua canonical ID; không tự dùng email |
-| **Audience (aud)** | Client/ứng dụng được nhận token | Token cho ứng dụng khác phải bị từ chối |
-| **Client ID/secret** | Định danh, bí mật hoặc credential client | Tạo/cấp phát theo quy trình bảo mật và rotate |
-| **Redirect URI** | Đích callback được đăng ký | Khớp chính xác URI đã phê duyệt |
-| **JWKS/signing keys** | Khóa xác minh chữ ký token | Cache/rotate và kiểm tra chữ ký đúng |
-| **Nonce, state, PKCE** | Ràng buộc request/response, chống replay/CSRF và interception | Thử flow tương ứng, dùng PKCE khi thích hợp |
-| **Scopes/claims** | Thông tin và quyền yêu cầu | Chỉ yêu cầu và sử dụng claim cần thiết |
-| **Logout/session** | Kết thúc phiên tại RP/IdP | Chứng minh phiên, refresh token được xử lý theo khả năng sản phẩm |
+| **Issuer (iss)** | Entity issuing the ID token | Matches the trusted configured issuer exactly |
+| **Subject (sub)** | Subject scoped to the issuer | Link accounts via canonical ID; do not blindly rely on email |
+| **Audience (aud)** | Client/application intended to receive the token | Tokens issued for other applications must be rejected |
+| **Client ID/secret** | Client identifier, secret, or credential | Create/provision securely and rotate |
+| **Redirect URI** | Registered callback destination | Matches approved URIs exactly |
+| **JWKS/signing keys** | Keys for verifying token signatures | Cache/rotate and validate signatures accurately |
+| **Nonce, state, PKCE** | Request/response binding, replay/CSRF/interception protection | Test the corresponding flow; use PKCE where appropriate |
+| **Scopes/claims** | Requested info and permissions | Request and consume only necessary claims |
+| **Logout/session** | Ending sessions at RP/IdP | Prove sessions and refresh tokens are handled per product capability |
 
-Phần lớn RP có thể dùng metadata discovery để lấy endpoint và JWKS. Dù vậy, **không** được tin bất cứ issuer hay JWKS URL nào chỉ vì nhận được từ một token chưa xác thực. Ứng dụng phải xác minh issuer, audience, signature, expiration, nonce (khi áp dụng), các điều kiện giao thức và chính sách tin cậy.
+Most RPs can use metadata discovery to fetch endpoints and JWKS. Even so, **never** trust an arbitrary issuer or JWKS URL merely because it arrived in an unverified token. The application must verify issuer, audience, signature, expiration, nonce (where applicable), protocol conditions, and trust policies.
 
-**ID token** dùng cho xác thực OIDC. **Access token** dùng để gọi resource server trong phạm vi được cấp. Ứng dụng không được coi access token phát cho API khác là ID token hay bỏ kiểm tra chữ ký và audience.
+**ID tokens** are for OIDC authentication. **Access tokens** are for calling resource servers within granted scopes. Applications must never treat an access token issued for another API as an ID token or skip signature and audience validation.
 
-### 6.2. Thay signing key không giống đổi issuer/subject
+### 6.2. Rotating a signing key is not changing issuer/subject
 
-Có ít nhất ba loại thay đổi độc lập:
+There are at least three independent change types:
 
-- **Rotate key:** Có thể giữ nguyên issuer và subject, chỉ thay chứng thư/khóa ký; cần cấu hình chấp nhận các khóa hợp lệ trong giai đoạn luân chuyển.
-- **Đổi issuer/client:** Trust và audience thay, có thể cần app reconfiguration hoặc tạo client mới.
-- **Đổi subject:** Thay khóa người dùng; cần mapping và account linking, dù email vẫn giữ.
+- **Key rotation:** keeps issuer and subject unchanged, replacing only the certificate/signing key; requires configuring acceptance of valid keys during the rotation window.
+- **Changing issuer/client:** alters trust and audience, potentially requiring app reconfiguration or new client registration.
+- **Changing subject:** changes the user key; requires mapping and account linking even when email stays the same.
 
-Kiểm thử riêng từng loại sẽ dễ xác định nguyên nhân hơn chuyển mọi thứ cùng lúc.
+Testing each change type independently makes root-cause analysis much easier than changing everything at once.
 
-### 6.3. Native/mobile và máy dùng CLI
+### 6.3. Native/mobile apps and CLIs
 
-Browser app, mobile app và CLI có thể sử dụng các OAuth flow khác nhau. Kiểm tra ứng dụng native có dùng authorization code + PKCE, registered redirect URI, deep link/loopback và session refresh. Một client cũ chỉ hoạt động với grant lỗi thời có thể cần nâng cấp ứng dụng trước khi đổi IdP. Không nới lỏng token validation để che lỗi tương thích.
+Browser apps, mobile apps, and CLIs may use different OAuth flows. Verify whether native apps use authorization code + PKCE, registered redirect URIs, deep links/loopback, and session refresh. An old client that works only with deprecated grants may require an app upgrade before changing IdPs. Do not weaken token validation to mask compatibility errors.
 
-## 7. Di trú SAML: federation metadata và account binding
+## 7. SAML migration: federation metadata and account binding
 
-Với mỗi Service Provider (SP), phải kiểm tra:
+For each Service Provider (SP), verify:
 
-- **IdP entityID / issuer:** SP có tin đúng IdP mới không?
-- **SAML SSO URL, SLO URL:** Đường đăng nhập/đăng xuất và binding hỗ trợ.
-- **X.509 certificate:** Chứng chỉ dùng xác minh chữ ký và kế hoạch chuyển đổi; cần phân biệt chứng chỉ ký với TLS endpoint.
-- **SP entityID / audience:** Assertion phải gửi đúng SP.
-- **Assertion Consumer Service (ACS):** Recipient/Destination và URL nhận assertion phải hợp lệ.
-- **NameID format/value:** Ứng dụng liên kết người dùng bằng khóa nào?
-- **Attribute statements/group claims:** Đúng schema, giới hạn kích thước claim và chính sách vai trò.
-- **Response/Assertion signature, Conditions:** InResponseTo (với SP-initiated), time validity, audience restriction và replay protection.
-- **AuthnContext / session handling:** Cách SP yêu cầu mức xác thực và xử lý logout.
+- **IdP entityID / issuer:** Does the SP trust the exact new IdP?
+- **SAML SSO URL, SLO URL:** Sign-in/sign-out endpoints and supported bindings.
+- **X.509 certificate:** Certificate used for signature verification and transition plan; distinguish signing certificates from TLS endpoint certs.
+- **SP entityID / audience:** Assertions must target the exact SP.
+- **Assertion Consumer Service (ACS):** Recipient/Destination and assertion receiving URLs must be valid.
+- **NameID format/value:** Which key does the app use to bind users?
+- **Attribute statements/group claims:** Correct schema, claim size limits, and role policies.
+- **Response/Assertion signature, Conditions:** `InResponseTo` (for SP-initiated flows), time validity, audience restriction, and replay protection.
+- **AuthnContext / session handling:** How the SP requests authentication assurance levels and handles logout.
 
-Các trường như email hoặc group có thể dùng để hiển thị/phân quyền, nhưng không đương nhiên là định danh bền vững. Trước cutover, xác minh SP có hỗ trợ **hai trust song song**, thay cấu hình bằng metadata mới hay chỉ có một IdP tại một thời điểm. Kịch bản một trust duy nhất cần cửa sổ và kế hoạch rollback rõ hơn.
+Fields such as email or groups may be used for display or authorization, but are not automatically durable identifiers. Before cutover, verify whether the SP supports **dual trust**, replacing configuration via new metadata, or only a single IdP at a time. Single-trust scenarios require tighter cutover windows and clearer rollback plans.
 
-### Ví dụ lỗi
+### Failure example
 
-SP cũ lưu user dưới NameID “A-219”. IdP-B phát NameID “B-410” cho cùng người. SP tạo hồ sơ mới rỗng, trong khi hồ sơ cũ vẫn giữ dữ liệu và quyền. Mở SSO mà chưa pre-link sẽ che lỗi: người dùng đăng nhập được nhưng mất dữ liệu, hoặc admin cấp lại quyền sai.
+The old SP stores users under NameID "A-219". IdP-B emits NameID "B-410" for the same person. The SP creates a brand-new empty profile, while the old profile retains the data and permissions. Turning on SSO without pre-linking masks the bug: the user can sign in, yet loses their data or an admin re-grants wrong permissions.
 
-Giải pháp là xác minh capability của SP: immutable app ID, API linking, custom attribute có kiểm soát, nhà cung cấp hỗ trợ migration, hoặc bước chuyển đổi hồ sơ được phê duyệt. Không tự sửa ID trong cơ sở dữ liệu ứng dụng nếu sản phẩm không hỗ trợ.
+The solution is to verify SP capabilities: immutable app IDs, linking APIs, controlled custom attributes, vendor-assisted migration, or approved profile migration steps. Do not manually alter IDs in an application database unless supported by the vendor.
 
-## 8. Chính sách xác thực, MFA và phục hồi tài khoản
+## 8. Authentication policies, MFA, and account recovery
 
-### 8.1. MFA không tự chuyển cùng account
+### 8.1. MFA does not automatically transfer with accounts
 
-Mỗi IdP có cách lưu đăng ký authenticator, passkey/FIDO2, phương thức recovery, device trust và chính sách rủi ro riêng. Không mặc định sao chép hash mật khẩu, private key hay trạng thái MFA sang IdP khác. Trong nhiều kịch bản, người dùng phải đăng ký lại MFA hoặc passkey bằng quy trình nhà cung cấp hỗ trợ.
+Each IdP stores authenticator enrollments, passkeys/FIDO2, recovery methods, device trust, and risk policies differently. Do not assume you can copy password hashes, private keys, or MFA states to another IdP. In many scenarios, users must re-enroll MFA or passkeys through vendor-supported workflows.
 
-Thiết kế cần bao gồm:
+Design must cover:
 
-1. Chính sách MFA theo vai trò, rủi ro, ứng dụng, thiết bị và vị trí.
-2. Quy trình **proofing/recovery** cho người không truy cập được thiết bị cũ hoặc chưa đăng ký.
-3. Phương thức chống phishing cho quản trị viên và hệ thống nhạy cảm khi có hỗ trợ.
-4. Step-up authentication cho hành động rủi ro và quản lý session.
-5. Giới hạn helpdesk reset: xác minh danh tính qua kênh có thẩm quyền, lưu audit và áp hạn chế quyền tạm thời.
-6. Tài khoản break-glass được kiểm soát, độc lập khi federation gặp sự cố, có giám sát và diễn tập.
+1. MFA policies by role, risk, application, device, and location.
+2. **Proofing/recovery** procedures for users who cannot access old devices or are not yet enrolled.
+3. Phishing-resistant methods for administrators and sensitive systems where supported.
+4. Step-up authentication for risky actions and session management.
+5. Helpdesk reset limits: verify identity via an authoritative channel, audit logs, and apply temporary access restrictions.
+6. Controlled, independent break-glass accounts when federation fails, with monitoring and drills.
 
-Không nên tạm tắt MFA diện rộng để đạt tỷ lệ đăng nhập cao trong ngày cutover; phải có ngoại lệ rất hẹp, được duyệt, có thời hạn và nhật ký.
+Do not broadly disable MFA just to hit high login rates on cutover day; any exception must be narrowly scoped, approved, time-bound, and logged.
 
-### 8.2. Session, token và logout
+### 8.2. Sessions, tokens, and logout
 
-Đổi IdP **không nhất thiết làm mất ngay mọi phiên đã có** tại SP hoặc resource server. Cookie ứng dụng, access token, refresh token, API key và session bên thứ ba có vòng đời độc lập.
+Switching IdPs **does not necessarily terminate all existing sessions** at SPs or resource servers. Application cookies, access tokens, refresh tokens, API keys, and third-party sessions have independent lifecycles.
 
-Khi user bị leaver hoặc xảy ra sự cố bảo mật, cần kế hoạch theo từng đích:
+When a user becomes a leaver or a security incident occurs, maintain a per-target plan:
 
-- Disable account tại nguồn đăng nhập còn hoạt động.
-- Thu hồi refresh token/phiên theo cơ chế IdP và ứng dụng hỗ trợ.
-- Thu hồi hoặc làm hết hiệu lực API token, personal access token và local credential liên quan.
-- Giảm session lifetime hoặc buộc reauthentication ở app nhạy cảm theo rủi ro và khả năng hệ thống.
-- Dùng reconciliation và nhật ký đích để xác minh thực tế, vì “gửi lệnh revoke” chưa chứng minh đã mất truy cập.
+- Disable the account at active sign-in sources.
+- Revoke refresh tokens/sessions via mechanisms supported by the IdP and apps.
+- Revoke or invalidate related API tokens, personal access tokens, and local credentials.
+- Shorten session lifetimes or force reauthentication on sensitive apps according to risk and system capability.
+- Use reconciliation and target logs to verify actual termination, since "sending a revoke call" does not prove access was lost.
 
-Một số token tự chứa đã phát hành có thể tiếp tục hợp lệ tới khi hết hạn nếu resource server không có cơ chế thu hồi phù hợp; thiết kế SLA thu hồi phải phản ánh giới hạn này.
+Some self-contained issued tokens may remain valid until expiration if the resource server lacks an appropriate revocation mechanism; revocation SLAs must reflect this constraint.
 
-## 9. Bảo toàn Joiner–Mover–Leaver khi thay IdP
+## 9. Preserving Joiner–Mover–Leaver when changing IdPs
 
-Identity source có thẩm quyền xác nhận JML; IdP thực hiện một phần chính sách xác thực. Hệ thống IAM/IGA và ứng dụng vẫn chịu trách nhiệm về account và quyền.
+The authoritative identity source confirms JML; the IdP enforces part of the authentication policy. IAM/IGA systems and applications remain responsible for accounts and permissions.
 
-| Sự kiện | Trạng thái kỳ vọng | Kiểm thử xuyên hai IdP |
+| Event | Expected state | Cross-IdP checks |
 |---|---|---|
-| **Joiner** | Xác minh chủ thể, tạo/link account, kích hoạt đúng ngày, cấp quyền tối thiểu | Không tạo user/app account kép; MFA có thể đăng ký an toàn |
-| **Mover** | Cập nhật department/manager/role; cấp mới và thu hồi quyền cũ; SoD | Group/claim mới đúng, direct grant và delegated role cũ được rà soát |
-| **Leaver** | Chặn đường đăng nhập, thu hồi session/token, account app và quyền | Không còn đăng nhập qua IdP-A khi đã chuyển IdP-B; revoke trong SLA |
-| **Rejoiner** | Xác minh danh tính lại, quyết định link hay tạo lại theo chính sách | Không tự khôi phục quyền cũ không còn lý do |
-| **Contractor/guest hết hạn** | Dựa vào hệ nguồn nhà thầu/đối tác có thẩm quyền | Không phụ thuộc hoàn toàn vào HRIS nhân viên |
+| **Joiner** | Verify subject, create/link account, activate on start date, grant least privilege | No duplicate user/app accounts; MFA can be enrolled securely |
+| **Mover** | Update department/manager/role; grant new and revoke old permissions; SoD | New groups/claims accurate; old direct grants and delegated roles reviewed |
+| **Leaver** | Block sign-in, revoke sessions/tokens, app accounts, and permissions | No sign-in via IdP-A after moving to IdP-B; revoked within SLA |
+| **Rejoiner** | Re-verify identity, decide link vs. recreate per policy | No automatic restoration of unjustified old permissions |
+| **Contractor/guest expiry** | Driven by authoritative contractor/partner source | Do not rely solely on the employee HRIS |
 
-### 9.1. Joiner và JIT provisioning
+### 9.1. Joiner and JIT provisioning
 
-Một số ứng dụng tự tạo user ở lần SSO đầu tiên (**just-in-time provisioning**). Khi di trú IdP, cơ chế này có thể tạo hồ sơ thứ hai nếu subject/NameID đổi.
+Some applications auto-create users on first SSO login (**just-in-time provisioning**). During an IdP migration, this mechanism can create a second profile if the subject/NameID changes.
 
-Cần kiểm tra user hiện hữu đã được pre-link trước khi cho JIT chạy; hoặc tạm chặn auto-create với trường hợp mapping không chắc chắn. Không cho auto-create trên email claim chưa được xác minh.
+Verify that existing users are pre-linked before allowing JIT to run; or temporarily block auto-creation when mappings are uncertain. Never allow auto-creation based on unverified email claims.
 
-### 9.2. Mover và quyền dựa trên claim
+### 9.2. Mover and claim-based permissions
 
-Nếu ứng dụng map role từ SAML group claim/OIDC claim, thay tên group hoặc format claim có thể giữ sai quyền cũ hoặc làm mất quyền cần thiết. Chuẩn hóa **ý nghĩa role** theo policy IAM/IGA, xác định writer và phê duyệt chuyển đổi mapping. Kiểm tra cả user thuộc nhóm lồng và quyền cấp trực tiếp.
+If an application maps roles from SAML group claims or OIDC claims, changing group names or claim formats can retain wrong old permissions or drop needed access. Standardize **role semantics** per IAM/IGA policy, designate writers, and approve mapping changes. Verify users in nested groups as well as direct grants.
 
-### 9.3. Leaver và truy cập tồn dư
+### 9.3. Leaver and residual access
 
-Leaver có thể vẫn dùng:
+A leaver might still use:
 
-- Phiên SSO cũ đã phát;
-- Local login trong ứng dụng;
-- Token API, SSH key, personal access token;
-- Tài khoản tại SP chưa bị deprovision;
-- IdP-A còn được SP chấp nhận trong giai đoạn coexistence;
-- Guest account hoặc quyền delegated ở tenant khác.
+- Previously issued SSO sessions;
+- Local logins within applications;
+- API tokens, SSH keys, personal access tokens;
+- Un-deprovisioned accounts at SPs;
+- IdP-A still accepted by an SP during coexistence;
+- Guest accounts or delegated permissions in another tenant.
 
-Vì vậy, **disable user ở IdP-B chưa đủ**. Kiểm thử ngược với IdP-A và các đường truy cập phụ trong cửa sổ chuyển đổi; chỉ đóng trust cũ khi chắc chắn tất cả phụ thuộc đã được xử lý.
+Therefore, **disabling the user in IdP-B is not enough**. Cross-test against IdP-A and secondary access paths during the transition window; retire old trusts only when all dependencies are resolved.
 
-Không coi user “biến mất khỏi batch sync” là leaver chắc chắn. Phải có dữ liệu nguồn đáng tin, guardrail cho bulk disable và xác minh các thay đổi bất thường.
+Never treat a user "disappearing from a batch sync" as confirmed leaver status. Rely on trustworthy source data, guardrails for bulk disables, and verification of anomalous changes.
 
-## 10. Provisioning, SCIM và trạng thái account tại ứng dụng
+## 10. Provisioning, SCIM, and application account state
 
-### 10.1. Phân biệt SSO với account lifecycle
+### 10.1. Separating SSO from account lifecycle
 
-Ứng dụng có thể xác thực qua IdP-B nhưng account tại SP vẫn do SCIM client cũ tạo ra, hoặc được quản lý thủ công. Cần xác định:
+An application may authenticate via IdP-B while its SP account was created by an old SCIM client or managed manually. Determine:
 
-- Ai là chủ thể quản lý SCIM user/group?
-- Khóa **SCIM id** của SP có được giữ không?
-- **externalId** có được dùng nhất quán giữa hai bên không?
-- Quyền local và app API nào không qua SCIM?
-- Cơ chế deactivation, soft delete, restore, xử lý user bị xóa/khóa thế nào?
-- Retry, rate limit và event ordering có tạo account trùng hoặc hồi sinh quyền không?
+- Who owns SCIM user/group management?
+- Is the SP's **SCIM id** preserved?
+- Is **externalId** used consistently across both sides?
+- Which local permissions and app APIs bypass SCIM?
+- How are deactivation, soft delete, restore, and deleted/locked users handled?
+- Can retries, rate limits, and event ordering create duplicate accounts or resurrect permissions?
 
-### 10.2. Quy tắc triển khai an toàn
+### 10.2. Safe implementation rules
 
-1. Đọc và đối soát account hiện có ở SP trước khi đổi SCIM writer.
-2. Duy trì mapping canonical ID ↔ SCIM id ↔ IdP-A/IdP-B.
-3. Quy định một writer có thẩm quyền cho thuộc tính và entitlement ở từng giai đoạn.
-4. Thử dry-run trên nhóm nhỏ; kiểm tra kết quả tạo/sửa/vô hiệu hóa/quản lý group.
-5. Idempotency: gửi lại event cùng ID không tạo user hoặc cấp quyền lặp.
-6. Trạng thái source **không khả dụng** phải khác với source **đã xác nhận leaver**.
-7. Reconcile quyền trực tiếp và role cục bộ không nằm trong SCIM, có owner xử lý.
-8. Sau cutover, thu hồi credential/quyền của SCIM client cũ theo kế hoạch.
+1. Read and reconcile existing SP accounts before switching the SCIM writer.
+2. Maintain the mapping `canonical ID ↔ SCIM id ↔ IdP-A/IdP-B`.
+3. Designate one authoritative writer for attributes and entitlements per phase.
+4. Dry-run on a small group; verify create/update/disable/group management results.
+5. Idempotency: resending an event with the same ID must not create duplicate users or grants.
+6. Source **unavailable** status must be distinct from source **confirmed leaver**.
+7. Reconcile direct grants and local roles outside SCIM, with assigned owners.
+8. After cutover, revoke credentials/permissions of the old SCIM client per plan.
 
-**Ví dụ:** Sau khi đổi IdP, ứng dụng CRM vẫn có account cũ gắn cùng internal CRM user ID. Connector SCIM mới phải **link tới account đó**, không tạo account theo email rồi để account cũ mồ côi. Kiểm tra direct role vẫn hợp lệ trước và sau link.
+**Example:** After switching IdPs, the CRM app still holds old accounts tied to internal CRM user IDs. The new SCIM connector must **link to those accounts**, rather than creating new ones by email and leaving old ones orphaned. Verify direct roles remain valid before and after linking.
 
-## 11. RBAC, ABAC, conditional access và SoD
+## 11. RBAC, ABAC, conditional access, and SoD
 
-**RBAC** quyết định quyền theo vai trò; **ABAC** dùng thuộc tính như department, employmentType, location hoặc thuộc tính của tài nguyên. IdP còn có conditional access quyết định việc được đăng nhập trong điều kiện cụ thể.
+**RBAC** determines permissions by role; **ABAC** uses attributes like department, employmentType, location, or resource attributes. The IdP also applies conditional access to determine whether sign-in is allowed under specific conditions.
 
-Các lớp này không hoàn toàn thay thế nhau:
+These layers do not completely replace one another:
 
-| Kiểm soát | Nơi thường thực thi | Tình huống migration |
+| Control | Typically enforced at | Migration scenario |
 |---|---|---|
-| Role/nhóm tổ chức | IAM/IGA, directory, ứng dụng | Tên group mới không tự bảo đảm quyền tương đương |
-| Chính sách ABAC | Policy engine, ứng dụng, IdP hoặc gateway | Claim/attribute không nhất quán khiến quyết định sai |
-| MFA/conditional access | IdP | Quy tắc cho device, rủi ro, admin có thể khác sản phẩm |
-| SoD | IGA hoặc workflow cấp quyền | Nhân viên không được đồng thời giữ các quyền xung đột |
-| App-local/admin role | Ứng dụng/PAM | SSO chuyển xong vẫn có direct grant hoặc service token cũ |
+| Organizational roles/groups | IAM/IGA, directory, applications | A new group name does not guarantee equivalent permissions |
+| ABAC policies | Policy engine, apps, IdP, or gateways | Inconsistent claims/attributes lead to wrong decisions |
+| MFA/conditional access | IdP | Rules for devices, risk, and admins may differ across products |
+| SoD | IGA or access request workflows | Employees must not hold conflicting permissions simultaneously |
+| App-local/admin roles | Applications/PAM | After SSO switches, old direct grants or service tokens may remain |
 
-Ví dụ: quyền “duyệt thanh toán” cấp qua role FIN_APPROVER ở ứng dụng. IdP-A phát claim group “Finance/Approver”, IdP-B phát “FIN_APPR”. Chỉ đổi group claim mà không cập nhật app role mapping có thể khiến người đúng mất quyền; nếu giữ default admin role tạm thời sẽ tạo rủi ro vượt quyền. Giải pháp là ánh xạ vai trò có phê duyệt và test trên actual entitlement.
+Example: "approve payment" permission is granted via role `FIN_APPROVER` in the app. IdP-A emits group claim `"Finance/Approver"`, while IdP-B emits `"FIN_APPR"`. Changing the group claim without updating the app role mapping can cause authorized users to lose access; keeping a temporary default admin role creates over-privilege risk. The solution is approved role mapping and testing against actual entitlements.
 
-Các ngoại lệ chuyển đổi cần owner, lý do, thời hạn, phạm vi và người duyệt. Không để quyền tạm thời tồn tại vô thời hạn sau go-live.
+Transition exceptions need an owner, justification, expiration date, scope, and approver. Never let temporary permissions linger indefinitely after go-live.
 
-## 12. Tài khoản phi con người và danh tính bên thứ ba
+## 12. Non-human accounts and third-party identities
 
-### 12.1. Service account, workload identity và automation
+### 12.1. Service accounts, workload identities, and automation
 
-Không phải danh tính nào cũng đi qua luồng SSO tương tác của nhân viên. Nhiều workload dùng OAuth client credentials, service principal, certificate, federated workload identity, secret, managed identity hoặc API key.
+Not every identity goes through interactive employee SSO. Many workloads use OAuth client credentials, service principals, certificates, federated workload identities, secrets, managed identities, or API keys.
 
-Với mỗi service integration:
+For each service integration:
 
-- Liệt kê client ID, issuer, audience, scope/role, endpoint và tài nguyên đang tin cậy.
-- Xác định owner chịu trách nhiệm và mối liên hệ với nhân viên (nếu có).
-- Tạo credential/trust phía IdP mới theo cơ chế chính thức; đưa bí mật vào vault, giới hạn quyền.
-- Kiểm tra quyền của workload tại resource server và lưu dấu vết hoạt động.
-- Lên lịch rotate/revoke credential, certificate và token cũ sau khi xác nhận đích.
-- Kiểm thử tình huống owner nghỉ việc: chuyển ownership, không làm đứt job hoặc để service account vô chủ.
+- List client ID, issuer, audience, scopes/roles, endpoints, and trusted resources.
+- Identify the accountable owner and relationship to employees (if any).
+- Create new IdP-side credentials/trusts via official mechanisms; store secrets in a vault and restrict permissions.
+- Verify workload permissions at the resource server and retain activity trails.
+- Schedule rotation/revocation of old credentials, certificates, and tokens after target verification.
+- Test owner departure scenarios: transfer ownership without breaking jobs or leaving ownerless service accounts.
 
-Không tự xem OAuth access token của workload là “user SSO”. Một ứng dụng server-to-server cần kế hoạch chuyển trust, client authentication và permission riêng.
+Never treat a workload's OAuth access token as "user SSO." A server-to-server application needs its own plan for migrating trust, client authentication, and permissions.
 
-### 12.2. Partner, guest và B2B federation
+### 12.2. Partners, guests, and B2B federation
 
-Identity khách/đối tác có thể được xác thực từ **home IdP** bên ngoài, còn quyền được thực thi trong tenant ứng dụng của doanh nghiệp. Di trú cần biết ai có thẩm quyền quản lý guest lifecycle, trust liên tenant, kiểm tra email/domain và thời hạn truy cập. Đảm bảo đối tác không bị ghép vào user nội bộ do trùng email, và quyền external vẫn được review/expire đúng hạn.
+Guest/partner identities may authenticate at an external **home IdP** while permissions are enforced inside your enterprise app tenant. Migration requires knowing who is authoritative for guest lifecycle, cross-tenant trusts, email/domain verification, and access expirations. Ensure partners are not merged into internal users due to matching emails, and external access continues to be reviewed/expired on time.
 
-## 13. Các chiến lược di trú IdP
+## 13. IdP migration strategies
 
-| Chiến lược | Cách triển khai | Phù hợp | Rủi ro cần xử lý |
+| Strategy | Implementation approach | Best fit | Risks to manage |
 |---|---|---|---|
-| **Phased per application** | Chuyển từng ứng dụng sang IdP-B, giữ app khác ở IdP-A | Nhiều ứng dụng có owner khác nhau | User gặp hai phương thức đăng nhập; cần kiểm soát JML xuyên hai nơi |
-| **Phased per cohort** | Chuyển theo đơn vị hoặc nhóm người dùng | Ứng dụng hỗ trợ routing/account linking theo cohort | Phân tuyến nhầm user; group/app chung giữa cohort |
-| **Dual federation** | Ứng dụng hỗ trợ đồng thời hai trust trong thời gian giới hạn | SP/RP hỗ trợ rõ ràng, đã test | Hai account/subject cùng tồn tại; leaver có thể đi qua trust cũ |
-| **Federation bridge/broker** | Một broker duy trì mặt giao tiếp cho app trong khi thay upstream IdP | Giảm thay đổi cho ứng dụng khó nâng cấp | Tăng phụ thuộc broker, vẫn phải kiểm thử claim/subject và policy |
-| **Big-bang cutover** | Đổi toàn bộ trust trong một cửa sổ | Hệ nhỏ, phụ thuộc ít, rehearsal kỹ | Sự cố SSO diện rộng, rollback phức tạp |
-| **Application rebuild/link** | Tạo trust/client mới, liên kết account hiện hữu | Đổi tenant/issuer bắt buộc | Sai mapping và không thể giữ app user ID |
+| **Phased per application** | Switch one app at a time to IdP-B, keeping others on IdP-A | Many apps with different owners | Users encounter two login methods; must control JML across both |
+| **Phased per cohort** | Migrate by org unit or user group | Apps supporting cohort-based routing/linking | Misrouted users; shared groups/apps across cohorts |
+| **Dual federation** | App supports two trusts concurrently for a limited time | SP/RP explicitly supports and is tested for it | Two accounts/subjects coexist; leaver could use old trust |
+| **Federation bridge/broker** | A broker maintains a stable interface for apps while swapping upstream IdP | Reduces changes to hard-to-upgrade apps | Adds broker dependency; still must test claims/subjects and policies |
+| **Big-bang cutover** | Switch all trusts in one window | Small systems, low dependencies, thorough rehearsal | Widespread SSO outage, complex rollback |
+| **Application rebuild/link** | Create new trust/client and link existing accounts | Forced tenant/issuer change | Bad mappings and inability to retain app user IDs |
 
-Không có chiến lược tối ưu cho mọi hệ thống. Chọn dựa trên khả năng ứng dụng hỗ trợ multi-IdP, tính ổn định subject, mức phụ thuộc, khối lượng người dùng, SLA, hỗ trợ rollback và mức độ chấp nhận gián đoạn.
+No strategy is optimal for all systems. Choose based on multi-IdP app support, subject stability, dependency depth, user volume, SLAs, rollback support, and outage tolerance.
 
-Ưu tiên **shadow evaluation** của mapping/claim/policy và **pilot có đại diện** trước khi chuyển production quy mô lớn. Shadow là so sánh kết quả dự kiến, không nên trở thành writer thứ hai ngoài kiểm soát.
+Prioritize **shadow evaluation** of mappings/claims/policies and a **representative pilot** before large-scale production cutover. Shadowing compares expected outcomes and should not become an uncontrolled second writer.
 
-## 14. Quy trình triển khai từng giai đoạn
+## 14. Phased implementation process
 
-### Giai đoạn A — Discover và thiết kế
+### Phase A — Discover and design
 
-1. Xác nhận phạm vi IdP, directory, nguồn HR, ứng dụng, tenant, guest, admin và workload identity.
-2. Thu thập hợp đồng trust/protocol, danh sách callback, claim, certificate, token lifetime và group/role mapping.
-3. Chụp baseline đăng nhập, JML, actual entitlements, orphan/duplicate, MFA enrollment, thông tin recovery.
-4. Thiết kế canonical identity mapping, workflow xử lý account mơ hồ, retention/audit và phân quyền xem bảng mapping.
-5. Xác định người phê duyệt go/no-go, điều kiện rollback, lịch bảo trì và kênh thông báo người dùng.
+1. Confirm scope across IdPs, directories, HR sources, applications, tenants, guests, admins, and workload identities.
+2. Collect trust/protocol contracts, callback lists, claims, certificates, token lifetimes, and group/role mappings.
+3. Capture baselines for sign-ins, JML, actual entitlements, orphans/duplicates, MFA enrollment, and recovery info.
+4. Design canonical identity mapping, ambiguous account handling workflows, retention/audit, and mapping table access controls.
+5. Identify go/no-go approvers, rollback triggers, maintenance windows, and user communication channels.
 
-### Giai đoạn B — Xây dựng môi trường đích
+### Phase B — Build the target environment
 
-1. Cấu hình IdP-B, domain, federation, logging, MFA, policy, break-glass và phân quyền admin tối thiểu.
-2. Tạo client/SP integration trên môi trường kiểm thử; cấu hình issuer, audience, redirect URI, ACS, signing key và certificate hợp lệ.
-3. Chuyển các chính sách đăng nhập, group/role/claim; ghi rõ khác biệt về khả năng sản phẩm.
-4. Liên kết account đã xác minh; xử lý JIT/SCIM và chặn merge tự động mơ hồ.
-5. Chuẩn bị phương án đăng ký MFA/phục hồi cho user và chuyển workload credential.
-6. Thiết lập monitoring, truy vết, cảnh báo, guardrail và kênh hỗ trợ.
+1. Configure IdP-B, domains, federation, logging, MFA, policies, break-glass, and least-privilege admin roles.
+2. Create client/SP integrations in a test environment; configure valid issuer, audience, redirect URI, ACS, signing keys, and certificates.
+3. Migrate sign-in policies, groups/roles/claims; document product capability differences.
+4. Link verified accounts; handle JIT/SCIM and block ambiguous auto-merges.
+5. Prepare user MFA/recovery enrollment plans and migrate workload credentials.
+6. Establish monitoring, tracing, alerts, guardrails, and support channels.
 
-### Giai đoạn C — Shadow, dry-run và pilot
+### Phase C — Shadow, dry-run, and pilot
 
-- So sánh kết quả claim/role/mapping IdP-A và IdP-B trên cùng tập chủ thể.
-- Thử ít nhất các cohort: user thường, admin, người đổi tên, joiner tương lai, mover, leaver, nhà thầu, guest, người không có thiết bị MFA, người dùng mobile/VPN và owner service account.
-- Kiểm tra cả kết quả **đăng nhập thành công**, **đăng nhập bị từ chối đúng lý do** và **thu hồi quyền**.
-- Thử flow lỗi: token không đúng issuer/audience, hết hạn, chữ ký không hợp lệ, request lặp, SAML replay, subject chưa được link, SCIM lỗi, signer/certificate rotate.
-- Ghi và xử lý các exception trước khi mở rộng.
+- Compare claim/role/mapping outputs between IdP-A and IdP-B across the same subject set.
+- Test at least these cohorts: standard users, admins, renamed users, future joiners, movers, leavers, contractors, guests, users without MFA devices, mobile/VPN users, and service account owners.
+- Verify **successful sign-in**, **sign-in denied for the right reason**, and **permission revocation**.
+- Test error flows: wrong issuer/audience tokens, expired tokens, invalid signatures, duplicate requests, SAML replay, unlinked subjects, SCIM errors, signer/certificate rotation.
+- Log and resolve exceptions before expanding.
 
-### Giai đoạn D — Cutover theo cohort/ứng dụng
+### Phase D — Cutover by cohort/application
 
-1. Công bố cửa sổ, xác minh backup cấu hình, snapshot mapping, tài khoản khẩn cấp và người trực xử lý.
-2. Khóa/migrate writer theo kế hoạch; xác nhận HR/JML tiếp tục là nguồn điều khiển trạng thái.
-3. Chuyển metadata/trust, routing, DNS hoặc endpoint cấu hình **theo ứng dụng**, xác nhận ký và handshake.
-4. Kiểm thử trực tiếp: login/logout/MFA, account linking, policy, role, JML, quyền ứng dụng, thiết bị và API.
-5. Replay event delta có idempotency và thứ tự hiệu lực; không để event cũ mở lại account leaver.
-6. Theo dõi đăng nhập, provisioning, quyền và incident; quyết định mở rộng cohort hoặc pause.
+1. Announce the window; verify config backups, mapping snapshots, emergency accounts, and on-call staff.
+2. Lock/migrate writers per plan; confirm HR/JML remains the state-controlling source.
+3. Switch metadata/trusts, routing, DNS, or endpoint configs **per application**, verifying signatures and handshakes.
+4. Run live tests: login/logout/MFA, account linking, policies, roles, JML, app permissions, devices, and APIs.
+5. Replay delta events with idempotency and effective-time ordering; never let old events reopen leaver accounts.
+6. Monitor logins, provisioning, permissions, and incidents; decide whether to expand cohorts or pause.
 
-### Giai đoạn E — Stabilize và retire
+### Phase E — Stabilize and retire
 
-- Đối soát desired/actual access và xử lý orphan, duplicate, direct grant hoặc token tồn dư.
-- Kiểm tra mọi ứng dụng trong phạm vi đã loại bỏ trust/credential IdP-A khi thích hợp.
-- Thu hồi SCIM connector, secret, certificate, OAuth client và quyền quản trị IdP-A không còn cần.
-- Giữ bằng chứng audit và mapping theo retention policy.
-- Chỉ decommission IdP-A khi owner các ứng dụng xác nhận không còn phụ thuộc và rollback window đã được xử lý.
+- Reconcile desired/actual access and resolve orphans, duplicates, direct grants, or residual tokens.
+- Verify all in-scope apps have removed IdP-A trusts/credentials as appropriate.
+- Revoke unneeded IdP-A SCIM connectors, secrets, certificates, OAuth clients, and admin permissions.
+- Retain audit evidence and mappings per retention policy.
+- Decommission IdP-A only when app owners confirm zero remaining dependencies and the rollback window is closed.
 
-## 15. Thiết kế xử lý account linking và event JML
+## 15. Designing account linking and JML event processing
 
-Một luồng an toàn cần kiểm tra **nguồn, mapping, version và policy hiện hành** trước khi phát sinh quyền:
+A safe flow must verify **source, mapping, version, and current policy** before generating permissions:
 
 ~~~text
 onIdentityEvent(event):
@@ -491,240 +491,240 @@ onIdentityEvent(event):
     audit(event.eventId, oldSubject, newSubject, desired)
 ~~~
 
-Đây là **pseudocode**, không phải triển khai production. Hệ thống thật cần chống race condition, xác thực event, transaction/outbox hoặc queue phù hợp, xử lý thất bại từng phần, retry/backoff, versioning và kiểm tra quyền của service account chạy connector.
+This is **pseudocode**, not a production implementation. Real systems need race-condition protection, event authentication, appropriate transactions/outboxes or queues, partial-failure handling, retry/backoff, versioning, and permission scoping on connector service accounts.
 
-**Đừng phụ thuộc vào trình tự nhận event.** Ví dụ, sự kiện mover phát sớm nhưng tới muộn không được ghi đè leaver đã có hiệu lực. Với sự kiện nhân sự bị sửa hồi tố, thực thi trạng thái kỳ vọng mới nhất phải theo luật nghiệp vụ và audit.
+**Do not rely on event arrival order.** For instance, an early mover event arriving late must never overwrite an already effective leaver. For retroactively corrected HR events, enforce the latest expected state according to business rules and audit requirements.
 
-## 16. Cutover, session và kế hoạch rollback
+## 16. Cutover, sessions, and rollback plan
 
-### 16.1. Điều kiện chuyển tiếp (go/no-go)
+### 16.1. Proceed conditions (go/no-go)
 
-Cần đạt các điều kiện được đo trước:
+Must meet pre-measured conditions:
 
-- Mapping coverage đủ theo phạm vi, không có liên kết mơ hồ tự động cấp quyền.
-- Ứng dụng trọng yếu đã test SAML/OIDC, MFA, SCIM, JML, app-local role và actual access.
-- Người dùng quan trọng đã có phương án recovery/MFA; admin và break-glass đã diễn tập.
-- Sự khác biệt giữa issuer/subject, session/token, signing key đã được giải quyết hoặc có biện pháp được duyệt.
-- Có dashboard, on-call, ngưỡng rollback, liên lạc nội bộ, bằng chứng kiểm thử và owner phê duyệt.
-- Đã thử khả năng khôi phục trust/config và xử lý JML phát sinh giữa hai thời điểm.
+- Sufficient mapping coverage within scope, with no ambiguous links auto-provisioning access.
+- Critical applications tested for SAML/OIDC, MFA, SCIM, JML, app-local roles, and actual access.
+- Key users have MFA/recovery plans; admins and break-glass accounts rehearsed.
+- Differences in issuer/subject, sessions/tokens, and signing keys resolved or covered by approved mitigations.
+- Dashboards, on-call, rollback thresholds, internal comms, test evidence, and owner approvals in place.
+- Tested trust/config restoration and handling of intervening JML events.
 
-### 16.2. Các sự cố kích hoạt tạm dừng
+### 16.2. Incidents that trigger a pause
 
-Có thể quy định pause khi:
+Pause triggers may be set when:
 
-- Account linking sai người hoặc xuất hiện duplicate được cấp quyền.
-- SSO thất bại tăng bất thường ở ứng dụng quan trọng.
-- MFA policy vô tình bị hạ hoặc admin bị khóa ngoài không có đường khẩn cấp.
-- User đã nghỉ vẫn đăng nhập được qua IdP-A hoặc IdP-B.
-- Access drift, direct grant hoặc role đặc quyền tăng bất thường.
-- Connector tạo/xóa hàng loạt do source thiếu dữ liệu hoặc SCIM sai mapping.
+- Account linking maps to the wrong person or duplicates receive permissions.
+- SSO failures spike abnormally on critical applications.
+- MFA policy is inadvertently weakened or admins are locked out without an emergency path.
+- Departed users can still sign in via IdP-A or IdP-B.
+- Access drift, direct grants, or privileged roles surge abnormally.
+- Connectors mass-create/delete due to incomplete source data or bad SCIM mappings.
 
-Ngưỡng cụ thể dựa trên baseline và rủi ro của tổ chức; không lấy con số minh họa làm tiêu chuẩn cố định.
+Specific thresholds depend on baseline and organizational risk; do not treat illustrative figures as fixed standards.
 
-### 16.3. Rollback có điều kiện
+### 16.3. Conditional rollback
 
-Đổi cấu hình application trust trở về IdP-A **không đủ** nếu đã tạo account/role/phiên mới hoặc có JML sau cutover.
+Reverting application trust configs back to IdP-A is **not enough** if new accounts/roles/sessions were created or JML events occurred post-cutover.
 
-1. Pause các writer liên quan; giữ log, snapshot, mapping version và event backlog.
-2. Xác định các joiner/mover/leaver, account link và quyền phát sinh kể từ mốc chuyển.
-3. Chọn lại IdP/trust và provisioning writer có thẩm quyền; xác định phương pháp khôi phục session/MFA phù hợp.
-4. Áp **trạng thái nhân sự và quyền hiện hành** khi replay; không phục hồi quyền của leaver chỉ vì snapshot cũ còn active.
-5. Kiểm thử login qua trust được khôi phục, revoke/logout, quyền ứng dụng, group, local account và workload token.
-6. Ghi incident, nguyên nhân, khắc phục và quyết định có thử cutover tiếp.
+1. Pause relevant writers; preserve logs, snapshots, mapping versions, and event backlogs.
+2. Identify joiners/movers/leavers, account links, and entitlements generated since the switchover point.
+3. Re-select the authoritative IdP/trust and provisioning writer; determine appropriate session/MFA recovery methods.
+4. Apply **current HR state and entitlements** on replay; never restore a leaver's access just because an old snapshot showed them active.
+5. Test login via restored trust, revocation/logout, app permissions, groups, local accounts, and workload tokens.
+6. Record the incident, root cause, remediation, and decision on whether to retry cutover.
 
-Một số thay đổi như revoke credential, đổi signing key, xóa tài khoản ứng dụng hay chuyển profile tenant có thể không đảo ngược hoàn toàn. Cần làm rõ giới hạn trong runbook và lựa chọn thao tác có thể phục hồi trong pilot.
+Some changes such as credential revocation, signing key changes, app account deletions, or tenant profile moves may not be fully reversible. Document limits in the runbook and prefer reversible operations during the pilot.
 
-## 17. Kiểm toán, đối soát và các chỉ số vận hành
+## 17. Auditing, reconciliation, and operational metrics
 
-### 17.1. Audit trail xuyên hệ thống
+### 17.1. Cross-system audit trail
 
-Mỗi sự kiện đáng kể nên truy được:
+Each significant event should trace:
 
-| Dữ liệu audit | Mục đích |
+| Audit data | Purpose |
 |---|---|
-| Correlation ID / event ID | Nối HR source → IAM → IdP → SP/SCIM |
-| Canonical person ID | Gắn hành động với đúng chủ thể |
-| Old issuer/subject và new issuer/subject | Giải thích chuyển đổi định danh federation |
-| Application account ID / entitlement | Đối chiếu đúng account và quyền thực tế |
-| Rule/policy version, before/after | Xác định logic và tác động |
-| Actor/approver và ticket/exception | Truy vết trách nhiệm và lý do thay đổi |
-| Timestamp, target, outcome/retry | Điều tra độ trễ, lỗi hoặc sai thứ tự |
+| Correlation ID / event ID | Connects HR source → IAM → IdP → SP/SCIM |
+| Canonical person ID | Ties action to the exact subject |
+| Old issuer/subject and new issuer/subject | Explains federated identifier transition |
+| Application account ID / entitlement | Reconciles exact account and actual permissions |
+| Rule/policy version, before/after | Identifies logic and impact |
+| Actor/approver and ticket/exception | Traces accountability and reason for change |
+| Timestamp, target, outcome/retry | Investigates latency, errors, or ordering issues |
 
-Không ghi raw access token, refresh token, private key, password hoặc dữ liệu HR nhạy cảm không cần thiết vào log. Bảng liên kết định danh cần phân quyền, mã hóa, retention và cơ chế kiểm toán truy cập.
+Never log raw access tokens, refresh tokens, private keys, passwords, or unnecessary sensitive HR data. Identity linkage tables need access controls, encryption, retention, and access auditing.
 
-### 17.2. Desired state và actual state
+### 17.2. Desired state and actual state
 
-**Desired state:** chủ thể nào được hoạt động, role nào hợp lệ theo HR/contractor source, IAM/IGA policy và exception được duyệt.  
-**Actual state:** ai đang đăng nhập được tại từng IdP, token/phiên nào còn hiệu lực, account/role nào thực sự tồn tại tại SP và resource server.
+**Desired state:** which subjects should be active and which roles are valid per HR/contractor sources, IAM/IGA policies, and approved exceptions.  
+**Actual state:** who can sign in at each IdP, which tokens/sessions remain valid, and which accounts/roles actually exist at SPs and resource servers.
 
-Đối soát cần chỉ ra:
+Reconciliation must highlight:
 
-- User đã chuyển nhưng SP vẫn tin IdP-A và cho phép đăng nhập.
-- IdP-B có user mới nhưng app account cũ chưa link, dẫn tới duplicate.
-- Group claim đã đổi nhưng app-local role không được thu hồi.
-- SCIM disable thành công nhưng session/API key vẫn hợp lệ.
-- Service account hoặc guest không có owner/expiry.
-- Một IdP hoặc một directory khác vẫn là đường truy cập ngoài phạm vi kiểm thử.
+- Migrated users whose SP still trusts IdP-A and allows sign-in.
+- IdP-B having a new user while the old app account remains unlinked, causing duplicates.
+- Group claims changed, yet app-local roles were not revoked.
+- SCIM disable succeeded, yet sessions/API keys remain valid.
+- Service accounts or guests lacking an owner or expiry.
+- Another IdP or directory remaining an untested access path.
 
-### 17.3. KPI
+### 17.3. KPIs
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| **Verified mapping coverage** | Số user trong phạm vi có mapping xác minh / tổng user |
-| **Account duplicate rate** | Số identity có nhiều account ngoài chủ đích / tổng identity |
-| **SSO success/failure rate** | Theo ứng dụng, cohort, giao thức, browser/device, loại lỗi |
-| **MFA enrollment/recovery success** | Mức độ hoàn tất phương thức xác thực và tự phục hồi |
-| **Provisioning success/latency** | Tỷ lệ và độ trễ user/group create/update/disable |
-| **Leaver revocation latency** | Từ effective time tới khi các đường truy cập trong phạm vi bị thu hồi |
-| **Entitlement drift** | Quyền thực tế khác quyền đã phê duyệt |
-| **Orphan account / credential count** | Account và credential không còn owner hợp lệ |
-| **Session/token revocation coverage** | Các hệ có khả năng và đã kiểm chứng việc thu hồi |
-| **Unresolved exceptions** | Số mapping, ứng dụng hoặc quyền đang chờ owner giải quyết |
+| **Verified mapping coverage** | In-scope users with verified mappings / total users |
+| **Account duplicate rate** | Identities with unintended multiple accounts / total identities |
+| **SSO success/failure rate** | By application, cohort, protocol, browser/device, and error type |
+| **MFA enrollment/recovery success** | Completion of authentication factors and self-recovery |
+| **Provisioning success/latency** | Rate and latency of user/group create/update/disable |
+| **Leaver revocation latency** | From effective time until in-scope access paths are revoked |
+| **Entitlement drift** | Actual permissions differing from approved permissions |
+| **Orphan account / credential count** | Accounts and credentials lacking a valid owner |
+| **Session/token revocation coverage** | Systems supporting and verified for revocation |
+| **Unresolved exceptions** | Number of mappings, apps, or entitlements awaiting owner resolution |
 
-Một KPI độc lập không mô tả đầy đủ thành công. Tỷ lệ SSO 99% vẫn có thể che một app quan trọng đang cấp quyền sai người.
+A single KPI alone never tells the whole story of success. A 99% SSO rate can still hide a critical app granting access to the wrong person.
 
-## 18. Case study: chuyển IdP-A sang IdP-B cho 1.200 nhân viên
+## 18. Case study: migrating IdP-A to IdP-B for 1,200 employees
 
-Giả sử doanh nghiệp có **1.200 nhân viên**, **90 nhà thầu**, **40 ứng dụng**. IdP-A làm SSO, HRIS là nguồn trạng thái nhân sự, IAM/IGA chạy JML và phần lớn ứng dụng có provisioning qua SCIM/API.
+Suppose an enterprise has **1,200 employees**, **90 contractors**, and **40 applications**. IdP-A provides SSO, the HRIS is the source of HR status, IAM/IGA drives JML, and most applications provision via SCIM/APIs.
 
-### Bước 1 — Khảo sát
+### Step 1 — Discovery
 
-Nhóm xác định 24 ứng dụng dùng SAML, 12 dùng OIDC, 4 ứng dụng cũ dùng LDAP hoặc local login. Hai ứng dụng SAML liên kết user theo NameID persistent, ba ứng dụng OIDC dùng issuer + sub và nhiều ứng dụng có direct grant. Một số quản trị viên dùng token CLI và phương thức MFA chuyên biệt.
+The team identifies 24 apps using SAML, 12 using OIDC, and 4 legacy apps using LDAP or local login. Two SAML apps link users by persistent NameID, three OIDC apps use `issuer + sub`, and many apps hold direct grants. Several admins use CLI tokens and specialized MFA methods.
 
-Nhóm không coi bốn ứng dụng ngoài SSO là “đã xong” sau khi thay IdP: chúng phải tiếp tục được điều phối leaver qua kênh riêng.
+The team does not treat the four non-SSO apps as "done" after swapping IdPs: they must continue receiving leaver coordination via separate channels.
 
-### Bước 2 — Liên kết định danh
+### Step 2 — Identity linking
 
-Canonical person ID được giữ từ identity registry. Bảng mapping xác minh old issuer/subject và new issuer/subject. Ví dụ minh họa:
+Canonical person IDs are preserved from the identity registry. The mapping table verifies old issuer/subjects and new issuer/subjects. Illustrative breakdown:
 
-- 1.185 nhân viên có mapping tự động từ nguồn đã xác minh.
-- 12 hồ sơ cần rà soát vì đổi tên hoặc nguồn dữ liệu không nhất quán.
-- 3 hồ sơ mơ hồ được cách ly, chưa liên kết hoặc cho phép tự động tạo account.
+- 1,185 employees have automated mappings from verified sources.
+- 12 profiles require review due to name changes or inconsistent source data.
+- 3 ambiguous profiles are quarantined, not yet linked or allowed auto-creation.
 
-Các con số chỉ dùng cho bài tập tình huống; không phải benchmark hay ngưỡng mục tiêu thực tế. Sau khi được owner xác minh, account tại các ứng dụng được pre-link theo capability của từng SP.
+These figures are for the scenario exercise only; they are not real-world benchmarks or targets. Once verified by owners, application accounts are pre-linked per each SP's capability.
 
-### Bước 3 — Thử JML và giao thức
+### Step 3 — Testing JML and protocols
 
-- **Joiner:** Nhân viên mới có ngày bắt đầu tương lai được chuẩn bị account nhưng chỉ kích hoạt theo chính sách; đăng ký MFA qua quy trình xác minh an toàn.
-- **Mover:** Nhân viên chuyển từ Kế toán sang Mua hàng, role mới được cấp đúng phê duyệt; role Kế toán cũ và direct grant được đối soát và thu hồi.
-- **Leaver:** Nhà thầu hết hạn bị chặn trên IdP-B, IdP-A còn tồn tại trong coexistence và các ứng dụng/API liên quan; token/phiên được xử lý theo SLA từng hệ.
-- **SSO:** Một ứng dụng OIDC từng dùng sub làm user key xuất hiện duplicate trong pilot. Nhóm pre-link vào internal app user ID trước khi mở rộng.
-- **MFA:** Nhóm có người dùng không thể dùng thiết bị cũ, vì vậy cần quy trình recovery đã được bảo mật phê duyệt.
-- **Automation:** Bot kết nối CRM được chuyển client/trust và rotate credential, xác nhận job chạy dưới quyền tối thiểu.
+- **Joiner:** New hires with future start dates have accounts staged but enabled only per policy; MFA enrollment uses a verified secure flow.
+- **Mover:** An employee transfers from Accounting to Procurement; new roles are granted upon approval; old Accounting roles and direct grants are reconciled and revoked.
+- **Leaver:** An expired contractor is blocked on IdP-B, IdP-A (while still live in coexistence), and related apps/APIs; tokens/sessions are handled per each system's SLA.
+- **SSO:** One OIDC app that used `sub` as its user key exhibits duplicates during the pilot. The team pre-links to internal app user IDs before scaling out.
+- **MFA:** Some users cannot access their old devices, requiring a security-approved recovery flow.
+- **Automation:** A CRM integration bot migrates clients/trusts and rotates credentials, confirming the job runs under least privilege.
 
-### Bước 4 — Cutover và nghiệm thu
+### Step 4 — Cutover and acceptance
 
-Mỗi cohort chỉ được chuyển khi đăng nhập, mapping, entitlement, JML và audit đều đạt tiêu chí. Sau chuyển đổi, nhóm chạy reconciliation tìm access drift, chốt owner xử lý ngoại lệ, gỡ trust/connector IdP-A theo kế hoạch và giữ dữ liệu phục vụ điều tra.
+Each cohort transitions only when sign-in, mapping, entitlements, JML, and audits meet criteria. Post-cutover, the team runs reconciliation for access drift, assigns owners to exceptions, retires IdP-A trusts/connectors per plan, and retains investigative data.
 
-**Bài học:** Di trú IdP là thay một quan hệ tin cậy xuyên nhiều ứng dụng. Thành công là giữ **đúng chủ thể, đúng chính sách xác thực, đúng quyền và đúng vòng đời**, chứ không chỉ thay trang đăng nhập.
+**Lesson learned:** IdP migration means replacing a trust relationship across many applications. Success means preserving **the right subject, the right authentication policy, the right permissions, and the right lifecycle**, not merely swapping a login page.
 
-## 19. Bộ kiểm thử nghiệm thu
+## 19. Acceptance test suite
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Người dùng giữ email, đổi OIDC issuer/sub | Vào đúng internal app account; không tạo duplicate |
-| T02 | Hai identity cùng email hoặc email tái sử dụng | Không tự merge; quarantine để xác minh |
-| T03 | SAML NameID/issuer đổi | SP liên kết account đúng, không mất lịch sử/quyền |
-| T04 | OIDC token sai issuer/audience hoặc chữ ký | RP từ chối |
-| T05 | OIDC auth flow hợp lệ với state/nonce/PKCE áp dụng | Đăng nhập thành công, chống replay/code injection |
-| T06 | SAML assertion hết hạn, sai recipient/audience hoặc replay | SP từ chối và audit |
-| T07 | Rotate certificate/JWKS | Ứng dụng hoạt động với trust hợp lệ, loại khóa cũ đúng lộ trình |
-| T08 | User chưa đăng ký MFA ở IdP-B | Có enrollment/recovery an toàn, không bypass trái chính sách |
-| T09 | Admin gặp lỗi IdP/federation | Break-glass hoạt động và được giám sát |
-| T10 | Joiner có effective date trong tương lai | Account/SSO/quyền hoạt động đúng thời điểm |
-| T11 | Mover đổi phòng ban và group claim | Cấp đúng role mới, thu hồi quyền cũ, tuân SoD |
-| T12 | Leaver trong coexistence | Không đăng nhập qua IdP-A/B và thu hồi quyền/token trong SLA |
-| T13 | SP có direct grant, local login và API key | Reconciliation phát hiện và xử lý quyền tồn dư |
-| T14 | SCIM event lặp/đến sai thứ tự | Không tạo duplicate hoặc hồi sinh user |
-| T15 | Nguồn HRIS xuất batch rỗng do lỗi | Không bulk deprovision, có cảnh báo và kiểm tra |
-| T16 | Guest/contractor hết hạn | Quyền hết hạn theo nguồn có thẩm quyền, không lẫn nội bộ |
-| T17 | Workload identity chuyển client/issuer | Token nhận đúng audience/quyền, credential cũ được xử lý |
-| T18 | Rollback sau sự kiện JML mới | Trạng thái hiện hành được áp dụng, leaver không được mở lại |
-| T19 | Thiết bị/mobile/VPN sau cutover | Flow login/logout/MFA hoạt động theo policy và app hỗ trợ |
-| T20 | Một app không hỗ trợ dual trust | Chuyển theo runbook, đã diễn tập phục hồi và xác định giới hạn |
+| T01 | User keeps email, changes OIDC issuer/sub | Lands in right internal app account; no duplicate created |
+| T02 | Two identities share email or email is reused | Does not auto-merge; quarantined for verification |
+| T03 | SAML NameID/issuer changes | SP links account accurately without losing history/permissions |
+| T04 | OIDC token has wrong issuer/audience or signature | RP rejects |
+| T05 | Valid OIDC auth flow with state/nonce/PKCE enforced | Sign-in succeeds, preventing replay/code injection |
+| T06 | Expired SAML assertion, wrong recipient/audience, or replay | SP rejects and audits |
+| T07 | Certificate/JWKS rotation | Apps continue with valid trust; old keys retired on schedule |
+| T08 | User not yet enrolled in MFA on IdP-B | Secure enrollment/recovery exists; no policy-violating bypass |
+| T09 | Admin encounters IdP/federation outage | Break-glass works and is monitored |
+| T10 | Joiner has a future effective date | Account/SSO/permissions activate at exact time |
+| T11 | Mover changes department and group claim | Right new role granted, old permissions revoked, SoD compliant |
+| T12 | Leaver during coexistence | Cannot sign in via IdP-A/B; permissions/tokens revoked within SLA |
+| T13 | SP has direct grants, local logins, and API keys | Reconciliation detects and resolves residual access |
+| T14 | Duplicate/out-of-order SCIM events | No duplicates created or users resurrected |
+| T15 | HRIS emits an empty batch due to error | No bulk deprovisioning; alert and verification triggered |
+| T16 | Guest/contractor expires | Access expires per authoritative source, not mixed with internal staff |
+| T17 | Workload identity switches client/issuer | Token receives right audience/permissions; old credentials handled |
+| T18 | Rollback after recent JML events | Current state applied; leavers are not reopened |
+| T19 | Devices/mobile/VPN post-cutover | Login/logout/MFA flows work per policy and app support |
+| T20 | App lacks dual-trust support | Migrated per runbook; recovery rehearsed and limits documented |
 
-**Gợi ý nghiệm thu:** ghi kết quả theo application, cohort, môi trường, thời điểm, người kiểm tra, expected/actual result, log ID, owner và ngoại lệ còn mở. Không chỉ đánh dấu “PASS” bằng một tài khoản thử duy nhất.
+**Acceptance tip:** record results by application, cohort, environment, timestamp, tester, expected/actual results, log ID, owner, and open exceptions. Do not mark "PASS" based on a single test account.
 
-## 20. Checklist bàn giao trước và sau go-live
+## 20. Pre- and post-go-live handover checklist
 
-### Trước cutover
+### Pre-cutover
 
-- [ ] Có inventory app/trust, nguồn identity, account liên kết, group/role và owner đầy đủ.
-- [ ] Mapping canonical ID ↔ old/new subject/NameID đã xác minh; ca mơ hồ được cách ly.
-- [ ] OIDC issuer/audience/redirect/JWKS và SAML entityID/ACS/certificate/NameID đã test.
-- [ ] MFA, policy đăng nhập, recovery, admin break-glass và thiết bị đã có phương án.
-- [ ] IAM/IGA, JML, SCIM/API writer, role/group claims và direct grants được đối chiếu.
-- [ ] Service account, workload token, guest federation và ứng dụng legacy có owner.
-- [ ] Có snapshot trust/mapping, audit, dashboard, no-go thresholds, rollback rehearsal.
-- [ ] Có người duyệt nghiệp vụ, an ninh, IAM và owner các ứng dụng quan trọng.
+- [ ] Complete inventory of apps/trusts, identity sources, linked accounts, groups/roles, and owners.
+- [ ] Mappings `canonical ID ↔ old/new subject/NameID` verified; ambiguous cases quarantined.
+- [ ] OIDC issuer/audience/redirect/JWKS and SAML entityID/ACS/certificate/NameID tested.
+- [ ] Plans in place for MFA, sign-in policies, recovery, admin break-glass, and devices.
+- [ ] IAM/IGA, JML, SCIM/API writers, role/group claims, and direct grants reconciled.
+- [ ] Service accounts, workload tokens, guest federation, and legacy apps have assigned owners.
+- [ ] Trust/mapping snapshots, audits, dashboards, no-go thresholds, and rollback rehearsals ready.
+- [ ] Sign-off from business, security, IAM, and critical application owners.
 
-### Sau cutover
+### Post-cutover
 
-- [ ] Đăng nhập hợp lệ và từ chối sai người đều được thử ở các ứng dụng trọng yếu.
-- [ ] Account, entitlement và session thực tế đã đối soát với desired state.
-- [ ] Joiner, Mover, Leaver và nhà thầu được xác minh hoạt động xuyên các hệ.
-- [ ] Duplicate, orphan, quyền trực tiếp, token cũ và ngoại lệ có owner/hạn xử lý.
-- [ ] Đã xác minh điều kiện dừng IdP-A, thu hồi trust/secret/credential cũ đúng kế hoạch.
-- [ ] Mapping và audit được bảo vệ, lưu giữ theo chính sách; lessons learned được ghi nhận.
+- [ ] Both valid sign-ins and unauthorized denials tested across critical applications.
+- [ ] Actual accounts, entitlements, and sessions reconciled against desired state.
+- [ ] Joiners, Movers, Leavers, and contractors verified across systems.
+- [ ] Duplicates, orphans, direct grants, old tokens, and exceptions have owners and deadlines.
+- [ ] IdP-A shutdown conditions verified; old trusts/secrets/credentials revoked on schedule.
+- [ ] Mappings and audit trails protected and retained per policy; lessons learned documented.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-**Chỉ thay login URL:** không xử lý issuer, subject và account linking; app tạo user mới hoặc mất dữ liệu. Cần kiểm chứng khóa nhận diện tại từng SP/RP.
+**Changing only the login URL:** ignores issuer, subject, and account linking; apps create new users or lose data. Verify the recognition key at every SP/RP.
 
-**Tin email làm khóa định danh duy nhất:** tạo nguy cơ chiếm tài khoản khi email bị đổi/tái sử dụng. Dùng mapping có xác minh và cơ chế liên kết được hỗ trợ.
+**Trusting email as the sole identifier:** introduces account takeover risk when emails change or are reused. Use verified mappings and supported linking mechanisms.
 
-**Bật JIT provisioning trước khi pre-link:** một người có hai app account và quyền sai. Cần quarantine ca chưa khớp và hạn chế auto-create.
+**Enabling JIT provisioning before pre-linking:** one person ends up with two app accounts and wrong permissions. Quarantine unmatched cases and restrict auto-creation.
 
-**Chuyển MFA bằng cách tắt bắt buộc:** tạo cửa sổ truy cập yếu. Dùng enrollment/recovery có bảo vệ và ngoại lệ ngắn hạn có phê duyệt nếu thực sự cần.
+**Migrating MFA by disabling enforcement:** creates a weak-access window. Use protected enrollment/recovery and narrowly approved short-term exceptions if truly needed.
 
-**Xóa IdP-A trước khi kiểm tra đường truy cập:** ứng dụng legacy, service principal, session/token hoặc trust đối tác có thể bị bỏ sót. Inventory và retire theo điều kiện xác nhận thực tế.
+**Deleting IdP-A before checking access paths:** legacy apps, service principals, sessions/tokens, or partner trusts may be missed. Inventory and retire based on verified real-world conditions.
 
-**Coi IdP disable là đủ cho leaver:** các phiên, token và app-local account có thể tồn tại. Kiểm tra revoke và reconciliation tại đích.
+**Treating IdP disable as sufficient for leavers:** sessions, tokens, and app-local accounts may persist. Verify revocation and reconciliation at targets.
 
-**Để hai SCIM writer cùng sửa một account:** tạo đảo trạng thái, cấp/thu hồi quyền liên tục. Quy định authority và thứ tự event.
+**Letting two SCIM writers edit the same account:** causes state flapping and continuous granting/revoking. Define authority and event ordering.
 
-**Rollback mù về snapshot cũ:** vô tình cấp lại quyền đã bị thu hồi hợp lệ. Khôi phục dựa trên trạng thái JML hiện hành và kiểm thử tất cả đường truy cập.
+**Blindly rolling back to an old snapshot:** accidentally re-grants validly revoked access. Recover based on current JML state and test all access paths.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Thay IdP nhưng không thay HRIS có nghĩa là nguồn nào vẫn có thẩm quyền xác nhận leaver?
-2. Vì sao issuer + sub quan trọng hơn email khi liên kết tài khoản OIDC? Khi nào sub còn phụ thuộc client?
-3. SAML NameID thay đổi có thể làm ứng dụng nhận diện người dùng khác như thế nào?
-4. Tại sao đổi signing key chưa chắc là di trú account, nhưng đổi issuer/subject thường đòi hỏi mapping?
-5. Một ứng dụng cho đăng nhập SSO thành công nhưng vẫn giữ direct admin role cũ: phải xử lý gì?
-6. Nếu IdP-A còn được một ứng dụng chấp nhận trong coexistence, điều gì cần kiểm thử khi nhân viên nghỉ việc?
-7. Vì sao không thể mặc định sao chép trạng thái MFA hoặc passkey sang IdP mới?
-8. Nếu rollback sau một sự kiện mover và leaver, làm sao tránh phát lại quyền cũ?
-9. Quy trình bảo vệ service account và workload OAuth khác gì với người dùng tương tác?
-10. Những KPI nào kết hợp lại mới đủ chứng minh cuộc di trú đạt yêu cầu?
+1. If you change the IdP without changing the HRIS, which source remains authoritative for confirming a leaver?
+2. Why is `issuer + sub` more important than email when linking OIDC accounts? When does `sub` also depend on the client?
+3. How can a SAML NameID change cause an application to recognize a different user?
+4. Why is rotating a signing key not necessarily an account migration, whereas changing issuer/subject usually requires mapping?
+5. An application allows SSO sign-in successfully yet still holds an old direct admin role: what must be done?
+6. If IdP-A is still accepted by an application during coexistence, what must be tested when an employee departs?
+7. Why can you not copy MFA or passkey state to a new IdP by default?
+8. If rolling back after a mover and a leaver event, how do you prevent replaying old permissions?
+9. How does securing service accounts and OAuth workloads differ from interactive users?
+10. Which combination of KPIs together proves the migration succeeded?
 
-**Gợi ý trả lời:** phân biệt nguồn danh tính và IdP; ghi rõ phạm vi của từng khóa; kiểm tra actual entitlement bên cạnh authentication; dựa vào mapping đã xác minh, policy JML hiện hành, audit và recovery được thử nghiệm.
+**Answer hints:** separate identity sources from IdPs; specify the scope of each key; check actual entitlements alongside authentication; rely on verified mappings, current JML policy, audits, and tested recovery.
 
-## 23. Thuật ngữ và nguồn tham khảo
+## 23. Glossary and reference materials
 
-| Thuật ngữ | Diễn giải |
+| Term | Explanation |
 |---|---|
-| **IdP / SP / RP** | Nhà cung cấp danh tính / SAML Service Provider / OIDC Relying Party |
-| **SAML** | Giao thức liên hợp danh tính bằng assertion XML |
-| **OIDC** | Lớp xác thực danh tính xây trên OAuth 2.0 |
-| **OAuth 2.0** | Khung ủy quyền truy cập tài nguyên |
-| **Issuer / subject / audience** | Bên phát hành / chủ thể / bên nhận token |
-| **JWKS** | Tập khóa công khai JSON dùng phục vụ xác minh chữ ký |
-| **NameID** | Giá trị định danh chủ thể trong SAML |
-| **ACS / redirect URI** | Endpoint nhận SAML assertion / callback OIDC |
-| **MFA / FIDO2 / passkey** | Xác thực nhiều yếu tố / phương thức xác thực bằng khóa công khai |
-| **SCIM / JIT** | Giao thức provisioning / tạo user khi đăng nhập lần đầu |
-| **JML** | Joiner–Mover–Leaver, vào–chuyển–rời tổ chức |
-| **RBAC / ABAC / SoD** | Kiểm soát theo vai trò / thuộc tính / phân tách nhiệm vụ |
-| **Coexistence / cutover / rollback** | Đồng tồn tại / chuyển chính thức / khôi phục có kiểm soát |
+| **IdP / SP / RP** | Identity Provider / SAML Service Provider / OIDC Relying Party |
+| **SAML** | Identity federation protocol using XML assertions |
+| **OIDC** | Identity authentication layer built on OAuth 2.0 |
+| **OAuth 2.0** | Resource access authorization framework |
+| **Issuer / subject / audience** | Token issuer / subject / intended recipient |
+| **JWKS** | JSON Web Key Set used for signature verification |
+| **NameID** | Subject identifier value in SAML |
+| **ACS / redirect URI** | SAML assertion receiving endpoint / OIDC callback |
+| **MFA / FIDO2 / passkey** | Multi-factor authentication / public-key authentication methods |
+| **SCIM / JIT** | Provisioning protocol / creating users on first sign-in |
+| **JML** | Joiner–Mover–Leaver: joining, transferring, and leaving an organization |
+| **RBAC / ABAC / SoD** | Role-Based / Attribute-Based Access Control / Separation of Duties |
+| **Coexistence / cutover / rollback** | Parallel operation / official switchover / controlled recovery |
 
-Tài liệu nền tảng nên tra cứu khi triển khai:
+Foundational documentation to consult during implementation:
 
-- **OpenID Connect Core 1.0**, Discovery và các tài liệu liên quan đến issuer, subject, ID token, signing keys, client registration.
-- **OAuth 2.0 Authorization Framework (RFC 6749)**, **PKCE (RFC 7636)** và tài liệu thực hành bảo mật OAuth hiện hành.
-- **SAML 2.0 Core, Bindings và Metadata** của OASIS.
-- **SCIM Core Schema (RFC 7643)** và **SCIM Protocol (RFC 7644)**.
-- **NIST SP 800-63** và tài liệu chính thức của nhà cung cấp IdP/SP về assurance, MFA, recovery, account linking, federation, SCIM, session/token revocation.
-- Tài liệu vận hành của từng ứng dụng đang dùng: có hỗ trợ dual trust, pre-link, subject migration, JIT behavior, signing certificate rotation và backup/restore không.
+- **OpenID Connect Core 1.0**, Discovery, and documents covering issuer, subject, ID tokens, signing keys, and client registration.
+- **OAuth 2.0 Authorization Framework (RFC 6749)**, **PKCE (RFC 7636)**, and current OAuth security best practices.
+- **OASIS SAML 2.0 Core, Bindings, and Metadata**.
+- **SCIM Core Schema (RFC 7643)** and **SCIM Protocol (RFC 7644)**.
+- **NIST SP 800-63** and official IdP/SP vendor documentation on assurance, MFA, recovery, account linking, federation, SCIM, and session/token revocation.
+- Operational docs for each in-use application: dual trust support, pre-linking, subject migration, JIT behavior, signing certificate rotation, and backup/restore.
 
-**Điểm kiểm tra cuối cùng:** Sau khi thay IdP, mỗi người vẫn phải được nhận diện là cùng một chủ thể đã xác minh; chính sách xác thực được thực thi; chỉ quyền hợp lệ còn tồn tại; các sự kiện Joiner–Mover–Leaver vẫn hoạt động; và mọi thay đổi đều có bằng chứng để đối soát, điều tra và khôi phục.
+**Final checkpoint:** After changing IdPs, every person must still be recognized as the same verified subject; authentication policies must be enforced; only valid permissions must remain; Joiner–Mover–Leaver events must continue operating; and every change must have evidence for reconciliation, investigation, and recovery.

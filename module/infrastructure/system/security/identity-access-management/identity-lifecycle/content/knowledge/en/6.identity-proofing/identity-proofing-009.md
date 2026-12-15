@@ -1,345 +1,345 @@
-# Xử lý thất bại proofing trong quản lý vòng đời danh tính IAM
+# Handling Proofing Failures in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **identity proofing** có thể thất bại và phân biệt kết quả không xác minh được với kết luận có gian lận.
-2. Phân loại nguyên nhân theo **dữ liệu, bằng chứng, đối chiếu, rủi ro, kỹ thuật và quy trình** để chọn hướng xử lý phù hợp.
-3. Thiết kế trạng thái proofing, chính sách thử lại, xác minh bổ sung, kiểm tra thủ công và cơ chế khiếu nại có kiểm soát.
-4. Bảo đảm **không cấp quyền truy cập vượt mức tin cậy đã xác minh** trong luồng Joiner–Mover–Leaver (JML).
-5. Kết nối kết quả proofing với hệ thống nguồn, IAM/IGA, IdP, provisioning, SSO, SCIM và RBAC/ABAC.
-6. Ghi nhận bằng chứng, giám sát chỉ số chất lượng và xử lý an toàn dữ liệu cá nhân trong quá trình điều tra thất bại.
+1. Explain why **identity proofing** can fail and distinguish unverifiable outcomes from confirmed fraud.
+2. Categorize root causes by **data, evidence, matching, risk, technical, and workflow** to choose appropriate responses.
+3. Design proofing states, retry policies, supplemental verification, manual review, and controlled appeal mechanisms.
+4. Ensure **no access is granted beyond the verified trust level** in Joiner–Mover–Leaver (JML) flows.
+5. Connect proofing outcomes to source systems, IAM/IGA, IdP, provisioning, SSO, SCIM, and RBAC/ABAC.
+6. Record audit evidence, monitor quality metrics, and handle personal data safely during failure investigations.
 
-## 1. Identity proofing là gì và “thất bại” nghĩa là gì?
+## 1. What Is Identity Proofing and What Does "Failure" Mean?
 
-**Identity proofing** là quá trình thu thập và đánh giá bằng chứng để xác lập mức tin cậy rằng một thực thể đang được đăng ký thực sự có danh tính được khai báo. Trong quản lý vòng đời danh tính của doanh nghiệp, proofing có thể diễn ra khi tiếp nhận nhân viên mới, đăng ký nhà thầu, cấp lại quyền sau thời gian gián đoạn, xử lý hồ sơ trùng hoặc thực hiện một thay đổi nhạy cảm.
+**Identity proofing** is the process of collecting and evaluating evidence to establish confidence that an entity being registered genuinely holds the claimed identity. In enterprise identity lifecycle management, proofing may occur when onboarding new hires, registering contractors, restoring access after hiatuses, resolving duplicate profiles, or performing sensitive changes.
 
-Ví dụ: một người được HR ghi nhận là nhân viên mới. IAM cần kiểm tra hồ sơ nhân sự có nguồn gốc hợp lệ, thông tin người nhận tài khoản có khớp với người được tuyển và các điều kiện kiểm chứng theo chính sách đã được đáp ứng hay chưa. Chỉ khi đủ bằng chứng, hệ thống mới được phép tiến hành những bước cấp tài khoản và quyền tương ứng.
+Example: HR records a person as a new employee. IAM must check whether the HR record has a valid provenance, whether the account recipient matches the hired person, and whether policy-defined checks pass. Only with sufficient evidence may the system proceed to account creation and corresponding access grants.
 
-**Proofing thất bại không mặc nhiên có nghĩa người yêu cầu là kẻ gian.** Có thể do:
+**A proofing failure does not automatically mean the requester is an attacker.** It may result from:
 
-- Ảnh giấy tờ mờ, thiết bị không hoạt động hoặc kết nối bị gián đoạn.
-- Hồ sơ nguồn có lỗi chính tả, tên không dấu hoặc chưa cập nhật thay đổi hợp lệ.
-- Bằng chứng đã hết hạn, thiếu thuộc tính hoặc không được chấp nhận ở mức bảo đảm yêu cầu.
-- Kết quả đối chiếu chưa đủ tin cậy và cần người có thẩm quyền xem xét.
-- Hệ thống phát hiện dấu hiệu giả mạo, sử dụng danh tính không đúng chủ thể hoặc hành vi bất thường.
-- Người dùng không thể hoàn thành một phương thức kiểm chứng vì trở ngại tiếp cận hoặc tình huống đặc biệt.
+- Blurry ID photos, malfunctioning devices, or dropped network connections.
+- Source records having typos, unaccented names, or unrecorded legal updates.
+- Expired evidence, missing attributes, or evidence unacceptable at the required assurance level.
+- Inconclusive matching requiring authorized human review.
+- Detected signs of document forgery, wrong-subject identity use, or anomalous behavior.
+- User inability to complete a verification method due to accessibility barriers or special circumstances.
 
-Phân biệt nguyên nhân giúp hệ thống **giữ an toàn mà không từ chối nhầm người hợp lệ**.
+Distinguishing causes helps systems **stay secure without falsely rejecting legitimate users**.
 
-### 1.1. Phân biệt ba quá trình thường bị gộp làm một
+### 1.1. Distinguishing Three Often-Conflated Processes
 
-| Quá trình | Câu hỏi cần trả lời | Ví dụ | Hệ quả khi không thành công |
+| Process | Question to Answer | Example | Consequence on Failure |
 |---|---|---|---|
-| **Identity proofing** | Người/thực thể khai báo có đủ bằng chứng gắn với danh tính này không? | Đối chiếu thông tin nhân sự và bằng chứng danh tính khi đăng ký | Chưa đủ căn cứ kích hoạt identity ở mức tin cậy mục tiêu |
-| **Authentication** | Bên đang truy cập có kiểm soát credential của tài khoản hay không? | Sử dụng passkey, MFA, chứng chỉ hoặc token | Từ chối lần xác thực, hoặc yêu cầu phương thức khác |
-| **Authorization** | Principal đã xác thực được làm hành động nào trên tài nguyên nào? | RBAC/ABAC kiểm tra quyền mở hồ sơ kế toán | Từ chối hành động không được phép |
+| **Identity proofing** | Does the claiming person/entity have sufficient evidence tied to this identity? | Cross-checking HR details and ID evidence at signup | Insufficient basis to activate identity at target trust level |
+| **Authentication** | Does the accessing party control the account's credentials? | Using passkey, MFA, certificate, or token | Deny that authentication attempt, or require another method |
+| **Authorization** | Which actions on which resources may the authenticated principal perform? | RBAC/ABAC checks permission to open accounting records | Deny the unauthorized action |
 
-Một người có thể vượt qua proofing ban đầu nhưng nhập sai mật khẩu khi đăng nhập; đây là **authentication failure**, không phải proofing failure. Ngược lại, một tài khoản đăng nhập được không chứng minh việc **gán account đó với đúng người** đã được kiểm chứng đầy đủ.
+Someone can pass initial proofing yet enter a wrong password at login; that is an **authentication failure**, not a proofing failure. Conversely, an account being able to log in does not prove **assigning that account to the right person** was thoroughly checked.
 
-Proofing cũng khác **account correlation**: hai hồ sơ có tên giống nhau không đủ chứng minh chúng là cùng một người. Nếu liên kết sai, quyền và dữ liệu của người khác có thể bị tiết lộ.
+Proofing also differs from **account correlation**: two records sharing a name do not prove they belong to one person. Mislinking can expose another person's access and data.
 
-## 2. Mục tiêu của quy trình xử lý thất bại
+## 2. Objectives of a Failure-Handling Workflow
 
-Quy trình tốt cần cân bằng bốn mục tiêu đồng thời:
+A sound workflow balances four simultaneous objectives:
 
-1. **An toàn:** không kích hoạt tài khoản/quyền nhạy cảm khi bằng chứng không đạt yêu cầu; không tạo đường vòng làm giảm mức kiểm chứng.
-2. **Khôi phục được:** cho phép người hợp lệ sửa dữ liệu, cung cấp bằng chứng khác hoặc được hỗ trợ kiểm tra thủ công.
-3. **Truy vết được:** biết bước nào thất bại, vì sao, ai quyết định, quyền nào đã bị chặn và cách trường hợp được giải quyết.
-4. **Tôn trọng quyền riêng tư và khả năng tiếp cận:** chỉ thu dữ liệu cần thiết, hạn chế lưu trữ, tránh tiết lộ lý do phát hiện gian lận và không buộc mọi người phải dùng duy nhất một kênh khó tiếp cận.
+1. **Security:** do not activate sensitive accounts/rights when evidence falls short; do not build workarounds lowering verification rigor.
+2. **Recoverability:** let legitimate users fix data, supply alternative evidence, or receive manual review assistance.
+3. **Traceability:** know which step failed, why, who decided, which permissions stayed blocked, and how the case resolved.
+4. **Privacy and accessibility:** collect only needed data, restrict storage, avoid exposing fraud-detection logic, and never force everyone onto one inaccessible channel.
 
-Nếu hệ thống chỉ hiển thị “Verification failed” mà không có đường tiếp tục hoặc hỗ trợ, người hợp lệ có thể không bắt đầu công việc đúng hạn. Nếu hệ thống bỏ qua mọi lỗi để hoàn tất onboarding, một account bị gán nhầm danh tính có thể nhận quyền hệ thống.
+If a system merely displays "Verification failed" without next steps or support, valid workers may fail to start on time. If it ignores errors to push onboarding through, a mislinked account could gain system access.
 
-## 3. Phân loại nguyên nhân proofing thất bại
+## 3. Classifying Proofing Failure Causes
 
-Nên phân nhóm nguyên nhân từ **tín hiệu quan sát được** và kết quả kiểm tra; không dùng một nhãn “fraud” cho mọi tình huống.
+Group causes based on **observed signals** and check results; never slap a single "fraud" label on every situation.
 
-| Nhóm lỗi | Tình huống minh họa | Bản chất | Hướng xử lý phù hợp |
+| Error Category | Illustrative Scenario | Nature | Appropriate Handling |
 |---|---|---|---|
-| **Thiếu bằng chứng** | Chưa cung cấp một loại giấy tờ/phương thức bắt buộc | Chưa hoàn tất | Hướng dẫn bổ sung, hẹn hạn và cho tiếp tục theo phiên |
-| **Chất lượng bằng chứng kém** | Ảnh mờ, bị che góc, không đọc được | Có thể khắc phục | Cho chụp/gửi lại với giới hạn hợp lý |
-| **Bằng chứng không hợp lệ** | Hết hạn, loại giấy tờ không được chấp nhận | Không đạt quy tắc | Giải thích loại bằng chứng hợp lệ; đề nghị phương án khác |
-| **Thông tin không khớp** | Tên, ngày sinh hoặc mã nhân sự khác với nguồn HR | Chưa xác lập tương quan | Xác minh nguồn, sửa theo quyền sở hữu dữ liệu, manual review |
-| **Kết quả đối chiếu chưa chắc chắn** | Kiểm tra ảnh/khuôn mặt hoặc đối chiếu thuộc tính không đủ tin cậy | Chưa kết luận được | Kiểm chứng bổ sung hoặc kênh hỗ trợ khác |
-| **Rủi ro cao** | Dấu hiệu giả mạo tài liệu, luồng không nhất quán, nghi chiếm đoạt danh tính | Cần điều tra | Giữ trạng thái chờ, chuyển reviewer có thẩm quyền, hạn chế tiết lộ tín hiệu |
-| **Lỗi tích hợp** | HR API, nhà cung cấp xác minh hoặc kho chứng cứ không phản hồi | Lỗi kỹ thuật | Retry an toàn, circuit breaker, ghi nhận mã lỗi và đường dự phòng |
-| **Lỗi vận hành/quy trình** | Reviewer chưa xử lý, SLA quá hạn, hồ sơ bị mất mapping | Sai lệch tác nghiệp | Escalate, khôi phục hồ sơ và đối soát |
-| **Không thể tiếp cận** | Thiết bị không có camera, hạn chế thao tác, không thể đến điểm kiểm chứng | Không phù hợp kênh | Phương thức hỗ trợ tương đương, bảo đảm cùng mức kiểm chứng |
-| **Yêu cầu bị hủy/hết hạn** | Người dùng không tiếp tục trước hạn | Kết thúc phiên, không có kết luận xác minh | Cho khởi tạo lại theo chính sách, bảo toàn audit cần thiết |
+| **Missing evidence** | Mandatory document/method not yet provided | Incomplete | Guide supplementation, set deadline, allow session continuation |
+| **Poor evidence quality** | Blurry photo, covered corners, unreadable | Recoverable | Allow recapture/resubmission within reasonable limits |
+| **Invalid evidence** | Expired, unacceptable document type | Fails rules | Explain valid evidence types; offer alternative options |
+| **Information mismatch** | Name, birth date, or worker ID differs from HR | Uncorrelated | Verify source, fix per data ownership, manual review |
+| **Inconclusive matching** | Photo/face or attribute match lacks confidence | Inconclusive | Supplemental verification or alternative support channel |
+| **High risk** | Forged document signals, inconsistent flow, suspected takeover | Needs investigation | Hold pending, route to authorized reviewer, limit signal disclosure |
+| **Integration failure** | HR API, verification vendor, or vault unresponsive | Technical error | Safe retry, circuit breaker, log error codes and fallback path |
+| **Operational / process error** | Unhandled review queue, breached SLA, lost mapping | Operational drift | Escalate, restore record, and reconcile |
+| **Accessibility barrier** | Device lacks camera, physical constraints, unable to visit site | Channel mismatch | Equivalent support method maintaining verification rigor |
+| **Cancelled / expired request** | User did not finish before deadline | Session ended without verdict | Allow re-initiation per policy, preserve required audit |
 
-Hai trường hợp “không thấy dữ liệu” và “dữ liệu khẳng định sai” **khác nhau**. Ví dụ nguồn HR chưa phản hồi thì không thể kết luận người yêu cầu không phải nhân viên. Khi nghi ngờ gian lận, phần giải thích gửi người dùng không nên công khai tín hiệu phòng chống gian lận có thể bị lạm dụng.
+"Data not found" and "data explicitly false" **differ**. For example, if the HR source times out, we cannot conclude the requester is not an employee. When fraud is suspected, user-facing explanations must not reveal exploitable anti-fraud signals.
 
-### 3.1. Bằng chứng không đạt so với rủi ro thật sự
+### 3.1. Failing Evidence Criteria vs. Genuine Risk
 
-Một bản chụp giấy tờ có chất lượng kém chỉ chứng minh hệ thống **chưa đọc được**, chưa chứng minh giấy tờ giả. Dữ liệu họ tên khác cách viết có thể do nhập liệu hoặc phiên âm. Một kết quả kiểm tra sinh trắc học không đủ độ tin cậy cũng không tự chứng minh giả mạo; nó có thể bị ảnh hưởng bởi ánh sáng, camera, khả năng tiếp cận và độ chính xác của phương pháp.
+A low-quality document scan proves only that the system **could not read it**, not that the document is fake. Name spelling differences can stem from typos or transliteration. An inconclusive biometric check also does not prove spoofing; lighting, cameras, accessibility, and algorithmic accuracy all influence it.
 
-Vì vậy, nên ghi **reason code cụ thể** và có cơ chế review/appeal phù hợp. Không được biến một điểm số rủi ro đơn lẻ thành kết luận tuyệt đối về một con người.
+Therefore, record **specific reason codes** and maintain appropriate review/appeal mechanisms. Never turn a single risk score into an absolute verdict on a human being.
 
-## 4. Mô hình trạng thái: phân biệt chờ, lỗi có thể sửa và từ chối
+## 4. State Model: Separating Pending, Recoverable Errors, and Rejections
 
-Để workflow dễ giám sát, mô hình trạng thái nên tách **phiên xử lý proofing** khỏi **identity/account**. Một phiên proofing thất bại không tự có nghĩa toàn bộ identity đã bị xóa hoặc người đó mất mọi quyền hợp lệ trước đây.
+To keep workflows observable, state models should separate the **proofing session** from the **identity/account**. A failed proofing attempt does not automatically mean the entire identity is deleted or the person loses all prior valid access.
 
-Ví dụ các trạng thái nội bộ:
+Example internal states:
 
-| Trạng thái | Ý nghĩa | Kết quả truy cập |
+| State | Meaning | Access Impact |
 |---|---|---|
-| `NOT_STARTED` | Có yêu cầu nhưng chưa bắt đầu xác minh | Chưa dùng yêu cầu này để cấp quyền |
-| `IN_PROGRESS` | Đang thu thập hoặc kiểm tra bằng chứng | Chưa xác nhận mức tin cậy mục tiêu |
-| `ACTION_REQUIRED` | Người yêu cầu cần bổ sung hoặc chỉnh dữ liệu | Tiếp tục chờ, cung cấp hướng dẫn cụ thể |
-| `RETRYABLE_ERROR` | Lỗi kỹ thuật tạm thời hoặc dữ liệu đầu vào có thể khắc phục | Chờ thử lại theo chính sách |
-| `MANUAL_REVIEW` | Cần reviewer phân xử bằng chứng hoặc ngoại lệ | Không tự động kết luận thành công |
-| `VERIFIED` | Đã đáp ứng tiêu chí proofing hiện hành | Có thể tiếp tục các bước IAM được chính sách cho phép |
-| `REJECTED` | Bằng chứng không đáp ứng yêu cầu sau đánh giá hợp lệ | Không cấp quyền dựa trên lần proofing này; hỗ trợ review/appeal theo chính sách |
-| `EXPIRED` | Phiên quá hạn, cần khởi tạo lại hoặc rà soát | Không tái sử dụng kết quả chưa hoàn tất |
-| `CANCELLED` | Yêu cầu được hủy | Dừng workflow, giữ bằng chứng audit cần thiết |
+| `NOT_STARTED` | Request exists but verification not started | Cannot use this request to grant access |
+| `IN_PROGRESS` | Collecting or inspecting evidence | Target trust level not yet confirmed |
+| `ACTION_REQUIRED` | Requester must supplement or fix data | Keep waiting, provide specific guidance |
+| `RETRYABLE_ERROR` | Temporary technical issue or recoverable input error | Await retry per policy |
+| `MANUAL_REVIEW` | Reviewer needed to adjudicate evidence or exceptions | Do not auto-conclude success |
+| `VERIFIED` | Meets active proofing criteria | May proceed to policy-permitted IAM steps |
+| `REJECTED` | Evidence fails requirements after valid evaluation | Do not grant access from this proofing; support policy-based review/appeal |
+| `EXPIRED` | Session timed out; needs restart or review | Do not reuse incomplete outcomes |
+| `CANCELLED` | Request cancelled | Stop workflow, retain required audit trail |
 
-Các tên trạng thái trên là **thiết kế tham khảo**, không phải tập giá trị bắt buộc trong SCIM, IdP hay chuẩn xác minh danh tính.
+These state names are **reference design**, not mandatory values across SCIM, IdP, or identity verification standards.
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_STARTED
-    NOT_STARTED --> IN_PROGRESS: Bắt đầu proofing
-    IN_PROGRESS --> VERIFIED: Đạt chính sách
-    IN_PROGRESS --> ACTION_REQUIRED: Thiếu/chất lượng bằng chứng
-    IN_PROGRESS --> RETRYABLE_ERROR: Lỗi tạm thời
-    IN_PROGRESS --> MANUAL_REVIEW: Trường hợp cần đánh giá
-    ACTION_REQUIRED --> IN_PROGRESS: Bổ sung đúng yêu cầu
-    RETRYABLE_ERROR --> IN_PROGRESS: Retry an toàn
-    MANUAL_REVIEW --> VERIFIED: Reviewer chấp thuận có căn cứ
-    MANUAL_REVIEW --> REJECTED: Không đủ điều kiện
-    IN_PROGRESS --> REJECTED: Quyết định hợp lệ theo chính sách
-    ACTION_REQUIRED --> EXPIRED: Quá hạn
-    RETRYABLE_ERROR --> EXPIRED: Hết giới hạn
-    IN_PROGRESS --> CANCELLED: Hủy
-    REJECTED --> MANUAL_REVIEW: Appeal được tiếp nhận
+    NOT_STARTED --> IN_PROGRESS: Start proofing
+    IN_PROGRESS --> VERIFIED: Passes policy
+    IN_PROGRESS --> ACTION_REQUIRED: Missing/poor evidence
+    IN_PROGRESS --> RETRYABLE_ERROR: Temporary error
+    IN_PROGRESS --> MANUAL_REVIEW: Needs evaluation
+    ACTION_REQUIRED --> IN_PROGRESS: Valid supplement
+    RETRYABLE_ERROR --> IN_PROGRESS: Safe retry
+    MANUAL_REVIEW --> VERIFIED: Justified reviewer approval
+    MANUAL_REVIEW --> REJECTED: Insufficient basis
+    IN_PROGRESS --> REJECTED: Valid policy decision
+    ACTION_REQUIRED --> EXPIRED: Timed out
+    RETRYABLE_ERROR --> EXPIRED: Limit reached
+    IN_PROGRESS --> CANCELLED: Cancelled
+    REJECTED --> MANUAL_REVIEW: Appeal accepted
     VERIFIED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-Trong mô hình thực tế, nếu một yêu cầu `REJECTED` được kháng nghị, có thể **mở phiên appeal mới** liên kết phiên cũ thay vì sửa trạng thái terminal đã lưu. Điều quan trọng là giữ nguyên lịch sử và người quyết định để có thể giải trình.
+In real models, if a `REJECTED` request is appealed, a **new appeal session** linked to the old one can be opened rather than mutating stored terminal states. Preserving history and decision-makers is key for accountability.
 
-### 4.1. Không gom mọi failure thành “deny vĩnh viễn”
+### 4.1. Never Lump Every Failure Into "Permanent Deny"
 
-Cần phân biệt:
+Distinguish:
 
-- **Attempt failure:** một lần chụp ảnh hoặc gọi API không thành công.
-- **Session failure:** phiên proofing hết hạn, vượt số lần retry hoặc không thể hoàn tất.
-- **Decision failure/rejection:** sau khi đánh giá, mức tin cậy yêu cầu vẫn không được đáp ứng.
-- **System incident:** nhà cung cấp/connector bị lỗi khiến chưa thể đưa ra quyết định.
+- **Attempt failure:** a single photo capture or API call fails.
+- **Session failure:** proofing session expires, exhausts retries, or cannot finish.
+- **Decision failure/rejection:** after evaluation, required trust level remains unmet.
+- **System incident:** vendor/connector outage blocks reaching a decision.
 
-Sự phân biệt này quan trọng với vận hành: retry có thể phù hợp cho lỗi mạng, nhưng không nên tự động lặp vô hạn một quyết định đã bị từ chối hoặc rủi ro cao.
+This distinction matters operationally: retries suit network glitches, whereas rejected or high-risk decisions must never loop endlessly automatically.
 
-## 5. Cổng quyết định: fail closed nhưng vẫn có đường hỗ trợ
+## 5. Decision Gates: Fail Closed Yet Keep Support Paths
 
-**Fail closed** trong bài toán proofing nghĩa là khi chưa đủ bằng chứng, hệ thống **không phát hành kết quả “đã xác minh” hoặc cấp quyền phụ thuộc vào kết quả đó**. Điều này không có nghĩa phải khóa mọi hệ thống hoặc xóa identity hiện có ngay lập tức.
+**Fail closed** in proofing means when evidence falls short, the system **does not emit a "verified" outcome or grant access relying on it**. It does not require locking every system or deleting existing identities immediately.
 
-Ví dụ joiner:
+Joiner example:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu từ HR/nguồn có thẩm quyền"]
-    B["Thu thập bằng chứng và proofing"]
-    C{"Đã đạt mức proofing mục tiêu?"}
-    D["Ghi VERIFIED + bằng chứng tối thiểu"]
-    E["Tiếp tục tạo account / cấp quyền theo policy"]
-    F{"Lỗi có thể khắc phục?"}
-    G["ACTION_REQUIRED / retry có giới hạn"]
-    H["Manual review / phương án thay thế"]
-    I["REJECTED hoặc EXPIRED"]
-    J["Giữ chặn quyền phụ thuộc proofing"]
+    A["Request from HR / authoritative source"]
+    B["Collect evidence and proof"]
+    C{"Reached target proofing level?"}
+    D["Record VERIFIED + minimal evidence"]
+    E["Proceed to account creation / policy access"]
+    F{"Recoverable error?"}
+    G["ACTION_REQUIRED / bounded retry"]
+    H["Manual review / alternative method"]
+    I["REJECTED or EXPIRED"]
+    J["Keep proofing-dependent access blocked"]
     A --> B
     B --> C
-    C -->|"Đạt"| D
+    C -->|"Met"| D
     D --> E
-    C -->|"Chưa"| F
-    F -->|"Có"| G
+    C -->|"Not met"| F
+    F -->|"Yes"| G
     G --> B
-    F -->|"Không rõ / rủi ro"| H
-    H -->|"Đủ căn cứ"| D
-    H -->|"Không đủ"| I
+    F -->|"Unclear / risk"| H
+    H -->|"Sufficient basis"| D
+    H -->|"Insufficient"| I
     I --> J
 ```
 
-Đối với nhân viên đang hoạt động cần **re-proofing** vì thay đổi nhạy cảm, hệ thống phải định nghĩa trước **quyền hiện hữu có tiếp tục được dùng không**. Một lần proofing bổ sung thất bại không nên tự động làm mất mọi quyền đang hợp lệ, trừ khi đánh giá rủi ro hoặc chính sách yêu cầu đình chỉ. Có thể giới hạn riêng thao tác đang chờ xác minh, yêu cầu step-up hoặc tạm giữ thay đổi quyền.
+For active employees needing **re-proofing** due to sensitive changes, systems must predefine **whether existing rights remain usable**. A failed supplemental proofing should not strip all valid ongoing permissions unless risk assessment or policy demands suspension. Restrict only the pending operation, require step-up, or hold the permission change.
 
-### 5.1. Cách xử lý khi nguồn HR và bằng chứng không khớp
+### 5.1. Handling HR Source vs. Evidence Mismatches
 
-Giả sử HR ghi `personId=P-8401`, họ tên “Nguyễn Văn Bình”, còn giấy tờ cung cấp thể hiện tên đã thay đổi hợp pháp. IAM không nên tự đổi person ID hoặc cho phép người nhận tài khoản tự sửa dữ liệu có thẩm quyền trên IdP để “khớp cho qua”.
+Suppose HR lists `personId=P-8401`, name "Nguyễn Văn Bình", while submitted documents show a legally changed name. IAM must not change the person ID itself or let the recipient edit authoritative IdP fields to "force a match".
 
-Quy trình nên:
+Recommended flow:
 
-1. Dừng cấp quyền phụ thuộc kết quả xác minh.
-2. Ghi nhận **loại thuộc tính** không khớp và nguồn dữ liệu, tránh phát tán ảnh/chứng cứ.
-3. Gửi yêu cầu đến owner dữ liệu HR hoặc reviewer được ủy quyền.
-4. Kiểm tra chứng cứ thay đổi hợp pháp, đối chiếu bản ghi HR và mối liên kết person–identity.
-5. Chỉ cập nhật nguồn dữ liệu đúng quyền sở hữu; đồng bộ lại và đánh giá proofing theo chính sách.
-6. Xác minh không tạo account thứ hai hoặc gắn nhầm account cũ của người khác.
+1. Halt provisioning of permissions dependent on verification.
+2. Log the **mismatching attribute category** and sources, avoiding spreading photos/evidence.
+3. Route a request to the HR data owner or authorized reviewer.
+4. Check legal-change evidence, reconcile the HR record, and verify the person–identity link.
+5. Update only the proper authoritative data owner; resync and re-evaluate proofing per policy.
+6. Confirm no second account was created or someone else's old account misbound.
 
-**Không dùng email, họ tên hoặc số điện thoại trùng nhau làm căn cứ tự gộp identity.**
+**Never auto-merge identities based on matching email, full name, or phone number.**
 
-## 6. Chính sách thử lại (retry) theo loại lỗi
+## 6. Retry Policies by Error Category
 
-Retry có ích khi lỗi có thể khắc phục, nhưng phải tránh làm yếu kiểm soát chống gian lận hoặc làm lộ thông tin nhạy cảm.
+Retries help with recoverable failures yet must avoid weakening anti-fraud controls or leaking sensitive data.
 
-| Trường hợp | Có nên tự retry? | Kiểm soát |
+| Scenario | Auto-Retry Appropriate? | Controls |
 |---|---|---|
-| API provider tạm thời timeout | Có thể, theo chính sách | Exponential backoff, giới hạn lượt, idempotency key, circuit breaker |
-| Thiết bị gửi ảnh thất bại vì mất mạng | Cho người dùng gửi lại | Kiểm tra phiên và nguồn upload, giới hạn kích thước/thời gian |
-| Ảnh bị mờ, bị che | Có thể cho chụp lại | Hướng dẫn chất lượng, giới hạn số lượt, hỗ trợ phương thức khác |
-| Giấy tờ đã hết hạn | Không retry cùng bằng chứng | Yêu cầu bằng chứng hợp lệ khác |
-| Thông tin HR không khớp | Không tự đổi dữ liệu rồi retry | Xác minh nguồn, reviewer hoặc quy trình sửa hồ sơ |
-| Dấu hiệu giả mạo/rủi ro nghiêm trọng | Không thử lại tự động vô hạn | Chuyển kiểm tra rủi ro có quyền, hạn chế thông tin công khai |
-| Reviewer yêu cầu bổ sung | Cho bổ sung đúng nội dung | Lưu mã yêu cầu, version bằng chứng, hạn phản hồi |
-| Nhà cung cấp chứng minh đã không đạt tiêu chí | Tùy nguyên nhân và chính sách | Xem quyền appeal, phương thức thay thế tương đương |
+| Vendor API temporary timeout | Yes, per policy | Exponential backoff, attempt cap, idempotency key, circuit breaker |
+| Device upload failed due to network drop | Let user resubmit | Validate session and upload origin, limit size/duration |
+| Blurry or obscured photo | Allow recapture | Quality guidance, attempt cap, offer alternative method |
+| Expired document | Do not retry same evidence | Request another valid evidence type |
+| HR data mismatch | Do not mutate data and retry | Verify source, reviewer, or record-correction flow |
+| Forgery signals / severe risk | Do not auto-retry indefinitely | Escalate to authorized risk checks, restrict public details |
+| Reviewer requests supplements | Allow targeted submission | Track request ID, evidence version, response deadline |
+| Vendor proved criteria unmet | Depends on cause and policy | Consider appeal rights, equivalent alternative method |
 
-### 6.1. Retry phải idempotent
+### 6.1. Retries Must Be Idempotent
 
-Nếu hệ thống timeout ở bước gọi provider, không nên mặc định rằng provider **chưa xử lý**. Tạo yêu cầu mới liên tục có thể sinh nhiều proofing session, tính phí trùng, và cho kết quả mâu thuẫn.
+If a vendor call times out, never assume the vendor **did not process it**. Spawning fresh requests repeatedly creates duplicate proofing sessions, double billing, and conflicting results.
 
-Nên gắn các khóa:
+Attach keys such as:
 
-- `proofingCaseId`: hồ sơ logic của yêu cầu.
-- `attemptId`: lượt kiểm tra cụ thể.
-- `providerRequestId`: ID từ nhà cung cấp nếu có.
-- `idempotencyKey`: khóa bảo đảm thao tác lặp không sinh hệ quả không mong muốn khi provider hỗ trợ.
-- `sourceEventId`: liên kết sự kiện HR/IAM gốc.
+- `proofingCaseId`: logical case record.
+- `attemptId`: specific verification attempt.
+- `providerRequestId`: vendor-supplied ID if available.
+- `idempotencyKey`: key ensuring repeated calls avoid unintended side effects when vendor supports it.
+- `sourceEventId`: link to originating HR/IAM event.
 
-Trước khi retry, có thể truy vấn trạng thái yêu cầu cũ bằng ID tương quan. Quy trình phải chịu được callback đến trễ và không cho một **kết quả cũ** ghi đè kết quả đã được phê duyệt hoặc từ chối ở phiên mới.
+Before retrying, query the status of the prior request via correlation IDs. Workflows must tolerate delayed callbacks and never let an **old outcome** overwrite a newer session's approval or rejection.
 
-### 6.2. Giới hạn thử lại và giảm rủi ro lạm dụng
+### 6.2. Retry Limits and Abuse Mitigation
 
-Cần giới hạn theo phiên, account hoặc tổ hợp tín hiệu hợp pháp; cảnh báo về lưu lượng bất thường; xác thực lại quyền bắt đầu proofing khi cần. Không công khai chi tiết ngưỡng nhận diện gian lận cho người dùng cuối.
+Cap attempts per session, account, or legitimate signal mix; alert on anomalous volumes; re-authenticate permission to initiate proofing if needed. Never expose fraud-detection thresholds to end users.
 
-Tuy nhiên, giới hạn quá cứng sẽ khóa nhầm người có camera kém hoặc đường truyền yếu. Vì vậy nên cung cấp **kênh xác minh thay thế tương đương về độ tin cậy**, có thể là hỗ trợ từ nhân viên được đào tạo, điểm tiếp nhận hoặc phương thức bằng chứng khác được chính sách chấp nhận.
+However, overly rigid caps lock out users with poor cameras or weak connections. Provide **alternative verification channels of equivalent trustworthiness**, such as trained staff assistance, intake counters, or other policy-accepted evidence methods.
 
-## 7. Manual review: quy trình xác minh thủ công có kiểm soát
+## 7. Manual Review: Controlled Human Verification
 
-Không phải mọi tình huống đều giải quyết được bằng thuật toán. **Manual review** cho phép reviewer đánh giá bằng chứng bổ sung và hoàn cảnh chính đáng, nhưng không có nghĩa là nút “bỏ qua proofing”.
+Algorithms cannot solve everything. **Manual review** lets reviewers assess supplemental evidence and legitimate contexts, yet is never a "skip proofing" button.
 
-### 7.1. Điều kiện chuyển review
+### 7.1. Escalation Criteria
 
-Có thể chuyển khi:
+Route to review when:
 
-- Dữ liệu từ nguồn HR mâu thuẫn hoặc cần sửa hồ sơ có thẩm quyền.
-- Khác biệt tên, giấy tờ, ngày sinh có thể có lý do hợp pháp.
-- Kết quả tự động không kết luận được dù đã thử đúng quy định.
-- Cần hỗ trợ người dùng có yêu cầu tiếp cận đặc thù.
-- Có dấu hiệu rủi ro cần chuyên viên có quyền xác minh sâu hơn.
-- Người dùng kháng nghị quyết định bị từ chối.
+- Authoritative HR data conflicts or requires correction.
+- Name, document, or birth-date differences have plausible legal explanations.
+- Automated results remain inconclusive after compliant attempts.
+- Users require accessibility accommodations.
+- Risk signals require deeper inspection by authorized specialists.
+- A user appeals a rejection decision.
 
-### 7.2. Vai trò và phân quyền của reviewer
+### 7.2. Reviewer Roles and Separation of Privileges
 
-Một reviewer không nên có quyền tự ý sửa danh tính, tự phê duyệt bằng chứng và tự cấp mọi quyền ứng dụng. Tùy mức rủi ro, có thể yêu cầu **người kiểm tra và người phê duyệt độc lập** hoặc quy trình hai người đối với quyết định nhạy cảm.
+One reviewer must not freely edit identities, approve evidence, and grant all app permissions. Depending on risk, require **independent checkers and approvers** or dual-control for sensitive decisions.
 
-| Vai trò | Quyền nên có | Giới hạn |
+| Role | Permitted Capabilities | Boundaries |
 |---|---|---|
-| Nhân viên hỗ trợ | Tiếp nhận yêu cầu, hướng dẫn bổ sung, tạo ticket | Không tự tuyên bố VERIFIED hoặc xem mọi dữ liệu nhạy cảm |
-| Proofing reviewer | Xem bằng chứng cần thiết, đánh giá theo checklist | Không tự tạo tài khoản đặc quyền hoặc vượt policy |
-| Risk/security specialist | Điều tra rủi ro, xem tín hiệu nâng cao có thẩm quyền | Hạn chế phát tán dữ liệu và cách phát hiện gian lận |
-| HR data owner | Sửa bản ghi nhân sự thuộc phạm vi nguồn HR | Không thay kết luận proofing khi chưa có bằng chứng |
-| Approver | Chấp thuận quyết định theo hạn mức | Quyết định phải có lý do và dấu vết |
-| IAM automation | Thực thi khi có quyết định hợp lệ | Phải kiểm tra trạng thái hiện tại trước khi cấp quyền |
+| Support agent | Intake requests, guide supplements, open tickets | Cannot mark VERIFIED or view all sensitive payloads |
+| Proofing reviewer | Inspect needed evidence, evaluate per checklist | Cannot create privileged accounts or override policy |
+| Risk/security specialist | Investigate risk, view authorized advanced signals | Restrict leaking data and fraud rules |
+| HR data owner | Edit HR records within HR scope | Cannot alter proofing verdicts without evidence |
+| Approver | Approve decisions within authority limits | Decisions require rationale and audit trails |
+| IAM automation | Execute upon valid decisions | Must verify current state before provisioning |
 
-### 7.3. Checklist reviewer
+### 7.3. Reviewer Checklist
 
-Một quyết định thủ công có chất lượng nên ghi nhận:
+A quality manual decision should document:
 
-1. Hồ sơ này có thực sự được bắt đầu từ yêu cầu/sự kiện có thẩm quyền không?
-2. Các bằng chứng đã cung cấp thuộc loại nào; đã hết hạn hoặc bị sửa đổi chưa?
-3. Sai lệch nằm ở thuộc tính nào; có lý do hợp pháp được kiểm chứng không?
-4. Có nghi ngờ trùng identity/account hoặc chiếm dụng hồ sơ của người khác không?
-5. Đã áp dụng phương thức thay thế được policy cho phép chưa?
-6. Mức tin cậy sau review có đáp ứng **mức yêu cầu của tác vụ đích** không?
-7. Ai ra quyết định, dựa trên bộ quy tắc/policy phiên bản nào?
-8. Kết quả là VERIFIED, cần thêm thông tin, bị từ chối hay cần escalation?
+1. Did this case genuinely originate from an authoritative request/event?
+2. Which evidence types were submitted; are any expired or altered?
+3. Which attributes mismatched; is there a verified legal reason?
+4. Is there suspected duplicate identity/account or impersonation of someone else's record?
+5. Were policy-permitted alternative methods applied?
+6. Does post-review confidence satisfy the **required level of the target task**?
+7. Who made the decision, and under which rule/policy version?
+8. Is the verdict VERIFIED, more info needed, rejected, or escalated?
 
-**Reviewer không được thay đổi trực tiếp một biến `proofingStatus = VERIFIED` chỉ để ứng dụng “chạy tiếp”** nếu chưa có căn cứ và thao tác phê duyệt thích hợp.
+**Reviewers must never flip a `proofingStatus = VERIFIED` variable just to "unblock" an app** without proper evidence and approval steps.
 
-## 8. Cơ chế kháng nghị, hỗ trợ và khả năng tiếp cận
+## 8. Appeals, Support, and Accessibility Mechanisms
 
-Việc từ chối proofing có thể ảnh hưởng đến khả năng nhận việc, truy cập thông tin hoặc hoàn thành nghĩa vụ. Quy trình cần có cách để người yêu cầu hiểu **bước tiếp theo** mà vẫn bảo vệ cơ chế chống gian lận.
+Rejecting proofing can block onboarding, data access, or fulfilling obligations. Workflows need ways for requesters to understand **next steps** while protecting anti-fraud mechanisms.
 
-Một kênh kháng nghị có thể bao gồm:
+An appeal channel can include:
 
-- Mã hồ sơ và trạng thái hiện tại.
-- Lý do giải thích phù hợp, như “thông tin chưa khớp hồ sơ nhân sự” hoặc “bằng chứng chưa đáp ứng yêu cầu”.
-- Danh sách phương thức bổ sung/nhà hỗ trợ hợp lệ.
-- Thời hạn phản hồi và cách yêu cầu xem xét lại.
-- Chính sách quản lý dữ liệu, quyền riêng tư và kênh khiếu nại.
-- Trường hợp nghi gian lận: thông báo ở mức an toàn, không công khai chỉ dấu/rule hoặc thông tin của người khác.
+- Case ID and current status.
+- Appropriate explanatory reason, e.g., "info does not match HR record" or "evidence does not meet requirements".
+- List of valid supplemental options or support channels.
+- Response SLA and how to request re-evaluation.
+- Data management, privacy, and complaint policies.
+- For suspected fraud: safe-level notice without leaking detection indicators/rules or someone else's details.
 
-Không nên bắt buộc người dùng thử liên tục một phương pháp sinh trắc học nếu phương pháp đó không khả thi. Có thể cung cấp kênh kiểm tra trực tiếp hoặc bằng chứng thay thế phù hợp, duy trì mức tin cậy yêu cầu.
+Never force users to retry a biometric method repeatedly when infeasible. Provide in-person checks or suitable alternative evidence while maintaining required trust levels.
 
-### 8.1. Phân biệt quyền phản hồi với quyền truy cập
+### 8.1. Distinguishing Appeal Rights From Access Rights
 
-Có kênh appeal **không đồng nghĩa cho phép truy cập ngay**. Trong lúc chờ, IAM duy trì giới hạn quyền phụ thuộc proofing. Nếu người dùng đã có tài khoản hợp lệ và đang re-proofing cho một giao dịch nhạy cảm, có thể chặn riêng giao dịch đó thay vì vô hiệu hóa toàn bộ account, nếu chính sách và đánh giá rủi ro cho phép.
+Having an appeal channel **does not mean granting immediate access**. While pending, IAM maintains restrictions on proofing-dependent rights. If an active user is re-proofing for a sensitive transaction, block only that transaction rather than disabling the entire account, if policy and risk permit.
 
-### 8.2. Tránh thiên lệch và từ chối nhầm
+### 8.2. Avoiding Bias and False Rejections
 
-Các kỹ thuật tự động có thể có tỷ lệ lỗi khác nhau giữa điều kiện ảnh, thiết bị, giấy tờ và nhóm người sử dụng. Tổ chức nên đo tỷ lệ **false rejection**, theo dõi tính khả thi của các phương thức thay thế và kiểm tra chất lượng quyết định thủ công. Không đưa ra kết luận về động cơ gian lận chỉ từ việc một mô hình tự động không đủ tự tin.
+Automated techniques may exhibit varying error rates across lighting, devices, documents, and user populations. Measure **false rejection** rates, track feasibility of alternatives, and audit manual decision quality. Never infer fraudulent intent merely from low automated confidence.
 
-## 9. Tích hợp proofing failure vào vòng đời Joiner–Mover–Leaver
+## 9. Integrating Proofing Failures Into the Joiner–Mover–Leaver Lifecycle
 
-### 9.1. Joiner: chưa xác minh thì chưa cấp quyền nhạy cảm
+### 9.1. Joiner: Unverified Means No Sensitive Access
 
-Một quy trình Joiner có thể nhận dữ liệu nhân sự đã được HR duyệt nhưng chưa đủ chứng minh người nhận account chính là người được tuyển. Cần quản lý riêng:
+A Joiner flow may receive HR-approved data before proving the account recipient is the hired person. Manage separately:
 
-- **HR record:** trạng thái quan hệ lao động và ngày bắt đầu.
-- **Identity record:** đối tượng được quản trị, correlation và mức tin cậy.
-- **Proofing case:** kết quả/điều kiện kiểm chứng danh tính.
-- **Account provisioning:** đã tạo, chưa kích hoạt, hoặc đang chờ xác minh.
-- **Access entitlements:** quyền cơ sở và quyền nhạy cảm theo policy.
+- **HR record:** employment relationship status and start date.
+- **Identity record:** managed subject, correlation, and trust level.
+- **Proofing case:** verification outcome/conditions.
+- **Account provisioning:** created, unactivated, or pending verification.
+- **Access entitlements:** baseline and sensitive permissions per policy.
 
-Có hệ thống cho phép **pre-provisioning** tài khoản trước ngày bắt đầu nhằm chuẩn bị hạ tầng. Nếu proofing chưa đạt, cần bảo đảm account chưa thể dùng để truy cập vượt quyền. Việc “tạo đối tượng account” và “kích hoạt đăng nhập/cấp quyền” phải được kiểm soát riêng.
+Some systems permit **pre-provisioning** accounts before start dates for infrastructure readiness. While proofing remains unmet, ensure the account cannot access excess rights. Separate "creating the account object" from "enabling login/granting access".
 
-### 9.2. Mover: đổi vai trò không nhất thiết proofing lại toàn bộ
+### 9.2. Mover: Role Changes Do Not Always Require Full Re-Proofing
 
-Chuyển phòng ban thông thường có thể chỉ cần cập nhật nguồn HR và quyền RBAC/ABAC. Tuy nhiên, nếu Mover kéo theo cấp quyền đặc biệt nhạy cảm hoặc phát hiện nghi ngờ về correlation, chính sách có thể yêu cầu xác minh bổ sung.
+Routine transfers may only update HR sources and RBAC/ABAC permissions. Yet if Mover brings exceptionally sensitive rights or raises correlation doubts, policy may require supplemental checks.
 
-Nếu re-proofing thất bại:
+If re-proofing fails:
 
-1. Không tự cấp quyền mới đòi mức tin cậy cao.
-2. Giữ hoặc điều chỉnh quyền cũ theo chính sách Mover và thời điểm hiệu lực, không cộng dồn vô thời hạn.
-3. Tạo `ACTION_REQUIRED` hoặc `MANUAL_REVIEW`, ghi rõ tác vụ đang bị chặn.
-4. Rà soát trường hợp có dấu hiệu account takeover để cân nhắc đình chỉ riêng theo chính sách an ninh.
-5. Sau khi kết luận, áp dụng đúng tập quyền mục tiêu và đọc lại trạng thái thực tế ở ứng dụng.
+1. Do not grant new access demanding higher trust.
+2. Retain or adjust old permissions per Mover policy and effective timestamps; never accumulate indefinitely.
+3. Raise `ACTION_REQUIRED` or `MANUAL_REVIEW`, clearly logging blocked actions.
+4. Review cases showing account-takeover signs for dedicated suspension under security policy.
+5. Once resolved, apply exact target entitlements and read back actual app state.
 
-### 9.3. Leaver: không để proofing failure cản trở thu hồi
+### 9.3. Leaver: Never Let Proofing Failures Delay Revocation
 
-**Leaver được kích hoạt bởi trạng thái kết thúc có thẩm quyền và chính sách thu hồi, không phụ thuộc người đó có hoàn tất proofing hay không.** Nếu HR đã xác nhận nghỉ việc, IAM phải xử lý thu hồi account/quyền, token và session liên quan theo thời điểm quy định.
+**Leaver is triggered by authoritative termination status and revocation policy, regardless of whether proofing finished.** Once HR confirms departure, IAM must revoke accounts/rights, tokens, and related sessions on schedule.
 
-Ví dụ một identity chưa xác minh hoàn tất nhưng đã có account pre-provisioned: khi Leaver đến, cần vô hiệu hóa/xóa đối tượng account theo chính sách, không để workflow proofing treo khiến account trở thành orphan account.
+For example, an identity with incomplete proofing that holds a pre-provisioned account: on Leaver, disable/delete the account per policy rather than letting a stuck proofing case turn it into an orphan account.
 
-Tương tự, nếu người dùng mất quyền liên hệ sau khi nghỉ việc, không dùng “không liên hệ được để proofing” làm lý do trì hoãn deprovisioning.
+Similarly, if a departed user becomes unreachable, never cite "unable to contact for proofing" to delay deprovisioning.
 
-### 9.4. Nhà thầu và tài khoản dịch vụ
+### 9.4. Contractors and Service Accounts
 
-Nhà thầu có thể có nguồn kiểm chứng hoặc sponsor khác HR chính thức, vì vậy phải định nghĩa người có quyền xác minh, hợp đồng, thời hạn và mức bảo đảm tương ứng. Không nên yêu cầu cùng bộ giấy tờ và kênh theo cách gây cản trở không cần thiết nếu chính sách cho phép bằng chứng tương đương.
+Contractors may use verification sources or sponsors distinct from regular HR; define authorized verifiers, contracts, durations, and corresponding assurance levels. Avoid demanding rigid document/channel paths unnecessarily if policy permits equivalent evidence.
 
-**Workload identity/service account** có cách chứng thực khác người: owner, tài nguyên chạy, chứng chỉ, federation, workload attestation. Việc xác minh một người quản lý service account thất bại **không đồng nghĩa service account đã bị giả mạo**, nhưng có thể yêu cầu kiểm tra quyền quản trị và chuyển giao owner. Không dùng giấy tờ cá nhân làm phương pháp proofing runtime của workload.
+**Workload identities/service accounts** attest differently from humans: owner, runtime resources, certificates, federation, workload attestation. A failed proofing check on a service account's human manager **does not mean the service account was spoofed**, though it may prompt reviewing admin access and transferring ownership. Never use personal ID documents for runtime workload proofing.
 
-## 10. Vai trò của IdP, SSO, SCIM, RBAC và ABAC khi proofing thất bại
+## 10. Roles of IdP, SSO, SCIM, RBAC, and ABAC When Proofing Fails
 
-| Thành phần | Vai trò | Hành vi cần kiểm soát khi proofing chưa đạt |
+| Component | Role | Behavior to Enforce When Proofing Unmet |
 |---|---|---|
-| **HRIS / nguồn danh tính** | Cung cấp hồ sơ và sự kiện nhân sự có thẩm quyền | Sửa dữ liệu đúng owner, không cho client tự ghi đè |
-| **IAM / Identity registry** | Quản lý identity, proofing state, evidence và policy | Không tự chuyển sang VERIFIED nếu thiếu quyết định hợp lệ |
-| **IGA / Access governance** | Yêu cầu/phê duyệt quyền và rà soát | Giữ yêu cầu quyền nhạy cảm chờ xác minh; xử lý approval có dấu vết |
-| **IdP** | Đăng nhập và phát token/claim | Chỉ phát credential/token theo trạng thái và policy cho phép |
-| **SSO** | Đăng nhập liên thông | Không coi SSO login thành công là bằng chứng proofing ban đầu thành công |
-| **SCIM / provisioning connector** | Tạo/cập nhật/vô hiệu hóa account hoặc nhóm ở đích | Bảo đảm luồng kích hoạt/quyền nhận đúng trạng thái; kiểm tra readback |
-| **RBAC** | Quyết định theo role | Không tự thêm role bị chặn khi hồ sơ chưa đạt yêu cầu |
-| **ABAC** | Quyết định theo thuộc tính và ngữ cảnh | Chỉ tin claim/thuộc tính về mức proofing nếu nguồn và thời điểm đáng tin |
-| **Audit / Security monitoring** | Theo dõi thay đổi, điều tra và đối soát | Ghi nguyên nhân và quyết định nhưng không tiết lộ bằng chứng nhạy cảm |
+| **HRIS / identity source** | Supplies authoritative records and HR events | Fix data via proper owner; block client self-overwrites |
+| **IAM / Identity registry** | Manages identity, proofing state, evidence, and policies | Never flip to VERIFIED without a valid decision |
+| **IGA / Access governance** | Requests/approves access and runs reviews | Hold sensitive access requests awaiting proofing; audit approvals |
+| **IdP** | Login and issuing tokens/claims | Issue credentials/tokens only as permitted by state and policy |
+| **SSO** | Federated login | Never treat successful SSO login as proof of successful initial proofing |
+| **SCIM / provisioning connector** | Creates/updates/disables target accounts or groups | Ensure activation/access reflects state; verify readback |
+| **RBAC** | Role-based decisions | Do not assign gated roles while profile fails requirements |
+| **ABAC** | Attribute- and context-based decisions | Trust proofing claims/attributes only from reliable sources and timestamps |
+| **Audit / Security monitoring** | Tracks changes, investigates, and reconciles | Log causes and verdicts without exposing sensitive evidence |
 
-**SSO và SCIM không thực hiện identity proofing thay cho IAM theo mặc định.** SCIM chỉ là cơ chế quản lý tài nguyên danh tính ở hệ thống đích; nó không chứng minh một người có đúng danh tính họ khai báo.
+**SSO and SCIM do not perform identity proofing for IAM by default.** SCIM merely manages identity resources in target systems; it does not prove someone holds the identity they claim.
 
-### 10.1. Tách mức tin cậy proofing khỏi quyền account
+### 10.1. Separating Proofing Trust From Account Permissions
 
-Ví dụ cấu trúc nội bộ minh họa:
+Illustrative internal JSON structure:
 
 ```json
 {
@@ -367,11 +367,11 @@ Ví dụ cấu trúc nội bộ minh họa:
 }
 ```
 
-Đây là **schema và giá trị mức bảo đảm do ví dụ tự định nghĩa**, không phải mapping mặc định tới IAL của một tiêu chuẩn bên ngoài. Cần phân biệt `requiredAssurance` và `achievedAssurance`, tránh mô tả việc có số lượng giấy tờ bằng mức bảo đảm đã đạt.
+This schema and assurance values are **example-defined**, not a default mapping to an external standard's IAL. Distinguish `requiredAssurance` from `achievedAssurance`, avoiding equating document counts to achieved assurance.
 
-### 10.2. Kiểm tra policy tại thời điểm cấp và sử dụng quyền
+### 10.2. Policy Checks at Grant and Access Time
 
-Một engine có thể áp dụng chính sách tương tự:
+An engine can enforce policies along these lines:
 
 ```text
 function mayGrantAccess(identity, requestedRole):
@@ -393,50 +393,50 @@ function mayGrantAccess(identity, requestedRole):
     return ELIGIBLE_FOR_PROVISIONING
 ```
 
-Pseudocode này không thay thế authorization tại ứng dụng đích. Trong ứng dụng sử dụng token hoặc cache claim lâu, cần cơ chế bảo đảm **thay đổi trạng thái proofing/rủi ro được phản ánh kịp thời**, chẳng hạn giảm tuổi token, thu hồi phiên khi được hỗ trợ hoặc kiểm tra policy tại request đối với thao tác có rủi ro cao.
+This pseudocode does not replace authorization at target apps. In apps with long-lived tokens or cached claims, ensure **proofing/risk status updates propagate promptly**, e.g., shorter token lifetimes, session revocation where supported, or per-request policy checks for high-risk actions.
 
-## 11. Thiết kế kiến trúc xử lý thất bại
+## 11. Architecture Design for Failure Handling
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người yêu cầu
+    actor U as Requester
     participant IAM as IAM / Proofing Orchestrator
     participant V as Proofing Provider
-    participant H as HR / Nguồn dữ liệu
+    participant H as HR / Data Source
     participant R as Reviewer / Risk
     participant P as IdP / Provisioning
     participant A as Audit / Monitoring
 
-    U->>IAM: Bắt đầu phiên có caseId
-    IAM->>H: Đối soát personId và thông tin có thẩm quyền
-    H-->>IAM: Thông tin + nguồn + phiên bản
-    IAM->>V: Tạo attempt có correlation/idempotency
-    V-->>IAM: Kết quả lỗi / chưa đủ / tín hiệu rủi ro
-    IAM->>IAM: Phân loại nguyên nhân, chính sách retry/review
-    alt Lỗi có thể khắc phục
-        IAM-->>U: Hướng dẫn bổ sung an toàn
-        U->>IAM: Cung cấp lại theo chính sách
-    else Cần đánh giá
-        IAM->>R: Chuyển hồ sơ và bằng chứng giới hạn quyền
-        R-->>IAM: Quyết định, lý do, người duyệt
+    U->>IAM: Start session with caseId
+    IAM->>H: Cross-check personId and authoritative info
+    H-->>IAM: Info + source + version
+    IAM->>V: Create attempt with correlation/idempotency
+    V-->>IAM: Error / insufficient / risk signal result
+    IAM->>IAM: Classify cause, retry/review policy
+    alt Recoverable error
+        IAM-->>U: Safe supplement guidance
+        U->>IAM: Resubmit per policy
+    else Needs evaluation
+        IAM->>R: Route case and access-restricted evidence
+        R-->>IAM: Decision, reason, approver
     end
-    IAM->>A: Log sự kiện, quyết định và trạng thái
-    alt VERIFIED theo chính sách
-        IAM->>P: Cho phép tiến hành cấp account/quyền thích hợp
-        P-->>IAM: Trạng thái thực thi
-    else Chưa VERIFIED
-        IAM->>P: Giữ chặn bước kích hoạt/quyền phụ thuộc proofing
+    IAM->>A: Log events, decision, and state
+    alt VERIFIED per policy
+        IAM->>P: Allow proceeding with appropriate account/access
+        P-->>IAM: Execution status
+    else Not VERIFIED
+        IAM->>P: Hold proofing-dependent activation/access
     end
-    IAM->>A: Readback / reconciliation kết quả
+    IAM->>A: Readback / reconciliation of outcome
 ```
 
-Hệ thống có thể triển khai một số nhánh song song, nhưng kết quả tổng phải gắn với **case và policy version** rõ ràng. Kết quả provider phản hồi sau khi phiên đã bị hủy hoặc đóng cần được lưu làm thông tin điều tra, không tự mở lại quyền.
+Systems may run some branches in parallel, yet aggregate outcomes must tie to clear **case and policy versions**. Vendor callbacks arriving after a session was cancelled or closed must be logged for investigation without reopening access.
 
-### 11.1. Dữ liệu tối thiểu cho một proofing case
+### 11.1. Minimal Data for a Proofing Case
 
-Ví dụ JSON phục vụ minh họa:
+Illustrative JSON example:
 
 ```json
 {
@@ -458,9 +458,9 @@ Ví dụ JSON phục vụ minh họa:
 }
 ```
 
-Không đưa ảnh giấy tờ, số định danh, khuôn mặt, mật khẩu hoặc access token vào JSON audit thông thường. `evidenceReference` nên trỏ tới nơi lưu riêng có kiểm soát truy cập, mã hóa và retention policy, chứ không phải URL công khai.
+Never place ID images, ID numbers, facial scans, passwords, or access tokens inside standard audit JSON. `evidenceReference` should point to separate storage with access controls, encryption, and retention policies, never a public URL.
 
-### 11.2. Luồng xử lý có tính idempotent
+### 11.2. Idempotent Processing Flow
 
 ```text
 onProofingResult(event):
@@ -494,131 +494,131 @@ onProofingResult(event):
     auditStateTransition(case)
 ```
 
-Đây là pseudocode khái niệm: trong ứng dụng thực cần transaction, so sánh version/optimistic locking, xác thực callback và quyền của event producer. Đặc biệt, **không tin sự kiện VERIFIED chỉ vì payload có chữ “verified”**; phải xác minh nguồn gửi và mối liên kết với phiên đang có hiệu lực.
+This is conceptual pseudocode: real applications need transactions, version comparisons/optimistic locking, callback authentication, and event producer authorization. Crucially, **never trust a VERIFIED event merely because its payload says "verified"**; authenticate the sender and verify linkage to an active session.
 
-## 12. An toàn thông tin và quyền riêng tư trong xử lý thất bại
+## 12. Information Security and Privacy in Failure Handling
 
-Proofing có thể xử lý giấy tờ tùy thân, ảnh, dữ liệu sinh trắc học, địa chỉ hoặc thông tin hồ sơ nhân sự. Rủi ro không chỉ ở việc cấp sai tài khoản mà còn ở việc **lộ dữ liệu nhạy cảm** trong log, ticket và email hỗ trợ.
+Proofing may handle ID documents, photos, biometrics, addresses, or HR details. Risk lies not only in misprovisioning accounts but also in **exposing sensitive data** in logs, tickets, and support emails.
 
-Các nguyên tắc:
+Principles:
 
-- **Data minimization:** chỉ yêu cầu thông tin thực sự cần cho mức tin cậy và mục đích cụ thể.
-- **Purpose limitation:** không sử dụng hồ sơ proofing cho mục đích khác ngoài phạm vi được phép.
-- **Access control:** chỉ reviewer/nhân viên có trách nhiệm mới được xem bằng chứng; có phân quyền theo case.
-- **Encryption & secrets hygiene:** mã hóa khi truyền và lưu, quản lý khóa, không gửi dữ liệu thô vào log.
-- **Retention & deletion:** định nghĩa thời gian lưu/tiêu hủy theo chính sách và yêu cầu pháp lý áp dụng; kết quả audit có thể lưu ở mức tóm tắt sau khi bằng chứng thô đã hết hạn.
-- **Audit reviewer access:** ghi lại ai mở bằng chứng, đọc lúc nào, quyết định gì và có xuất dữ liệu không.
-- **Notification:** thông báo rõ trạng thái và bước tiếp theo, nhưng không phát tán số giấy tờ đầy đủ hoặc quy tắc phát hiện gian lận.
-- **Incident response:** khi phát hiện lộ bằng chứng hoặc chiếm đoạt danh tính, xử lý theo quy trình an ninh và quyền riêng tư của tổ chức.
+- **Data minimization:** request only information genuinely required for the specific trust level and purpose.
+- **Purpose limitation:** do not use proofing records for unrelated purposes outside permitted scope.
+- **Access control:** only accountable reviewers/staff may view evidence; enforce per-case permissions.
+- **Encryption & secrets hygiene:** encrypt in transit and at rest, manage keys, keep raw data out of logs.
+- **Retention & deletion:** set retention/destruction periods per policy and applicable laws; summary audit outcomes may remain after raw evidence expires.
+- **Audit reviewer access:** log who opened evidence, when, what verdict they reached, and whether data was exported.
+- **Notification:** state status and next steps clearly without leaking full ID numbers or fraud rules.
+- **Incident response:** upon evidence exposure or identity takeover, execute organizational security and privacy response workflows.
 
-### 12.1. Mã lỗi trả ra ngoài và mã lý do nội bộ
+### 12.1. External Error Codes vs. Internal Reason Codes
 
-Nên tách:
+Separate:
 
-| Loại | Ví dụ | Mục đích |
+| Category | Example | Purpose |
 |---|---|---|
-| `publicMessage` | “Không thể hoàn tất xác minh. Vui lòng cung cấp bằng chứng khác hoặc liên hệ hỗ trợ.” | Hướng dẫn người yêu cầu |
-| `publicReasonCategory` | `DOCUMENT_UNREADABLE` | Giải thích đủ để sửa lỗi không nhạy cảm |
-| `internalReasonCode` | `PROVIDER_FACE_COMPARISON_INCONCLUSIVE` | Điều phối workflow và điều tra |
-| `riskSignalReference` | Tham chiếu tín hiệu được kiểm soát | Hạn chế tiết lộ phương pháp chống gian lận |
-| `correlationId` | `PF-2026-0182` | Hỗ trợ truy tìm case không đưa thông tin riêng tư |
+| `publicMessage` | "Unable to complete verification. Please supply different evidence or contact support." | Guide requester |
+| `publicReasonCategory` | `DOCUMENT_UNREADABLE` | Explain enough to fix non-sensitive issues |
+| `internalReasonCode` | `PROVIDER_FACE_COMPARISON_INCONCLUSIVE` | Orchestrate workflow and investigate |
+| `riskSignalReference` | Controlled signal reference | Prevent disclosing fraud-detection methods |
+| `correlationId` | `PF-2026-0182` | Help trace cases without personal info |
 
-Không nên để người dùng thao tác nhiều lần rồi đoán chi tiết rule phòng chống gian lận thông qua thông báo lỗi khác nhau. Nhưng cũng không nên dùng thông báo “thất bại” chung cho mọi lỗi chất lượng bằng chứng, vì người dùng cần biết cách khắc phục.
+Do not let users probe fraud rules across repeated tries via shifting error messages. Yet also avoid generic "failed" messages for every evidence-quality issue, as users need actionable remediation steps.
 
-## 13. Quan sát vận hành và chỉ số chất lượng
+## 13. Operational Observability and Quality Metrics
 
-Một hệ thống proofing có thể xử lý đúng về mặt kỹ thuật nhưng gây tỷ lệ từ chối nhầm cao hoặc backlog review kéo dài. Nên quan sát cả **độ an toàn, khả năng hoàn tất và trải nghiệm người dùng**.
+A proofing system may operate cleanly technically yet produce high false-rejection rates or prolonged review backlogs. Monitor **security, completion capability, and user experience** together.
 
-| Chỉ số | Ý nghĩa và cách hiểu |
+| Metric | Meaning and Interpretation |
 |---|---|
-| **Completion rate** | Tỷ lệ hồ sơ đạt kết quả xác minh trong phạm vi và thời gian xác định |
-| **First-attempt pass rate** | Tỷ lệ đạt ngay ở lượt đầu; không đồng nghĩa chất lượng tổng thể nếu người dùng bị loại khỏi luồng |
-| **Retry rate** | Tần suất phải thử lại theo loại lý do |
-| **Inconclusive/technical error rate** | Tỷ lệ lỗi không kết luận được và lỗi hệ thống |
-| **Manual review volume** | Khối lượng và nguyên nhân hồ sơ cần reviewer |
-| **Review latency/SLA** | Thời gian chờ review so với mục tiêu vận hành |
-| **False rejection indicators** | Tỷ lệ trường hợp ban đầu không đạt nhưng được xác minh hợp lệ qua kênh tiếp theo |
-| **Appeal overturn rate** | Tỷ lệ quyết định được thay đổi sau kháng nghị có bằng chứng |
-| **Orphan/pending case age** | Hồ sơ không có owner hoặc quá hạn xử lý |
-| **Unauthorized activation count** | Số account/quyền được kích hoạt không phù hợp trạng thái/mức proofing |
-| **Evidence retention exceptions** | Hồ sơ còn lưu bằng chứng quá hạn hoặc truy cập vượt quyền |
+| **Completion rate** | Rate of profiles reaching verified outcomes within defined scope and timeframe |
+| **First-attempt pass rate** | Pass rate on initial attempt; does not equal overall quality if users drop off |
+| **Retry rate** | Frequency of retries broken down by reason category |
+| **Inconclusive/technical error rate** | Rate of inconclusive outcomes and system failures |
+| **Manual review volume** | Volume and causes of cases requiring human review |
+| **Review latency/SLA** | Wait time for review compared to operational targets |
+| **False rejection indicators** | Rate of initially failing cases later validly verified through subsequent channels |
+| **Appeal overturn rate** | Rate of decisions reversed after evidence-backed appeals |
+| **Orphan/pending case age** | Ownerless or overdue processing cases |
+| **Unauthorized activation count** | Accounts/permissions activated out of alignment with proofing status/level |
+| **Evidence retention exceptions** | Records holding evidence past retention or accessed beyond privilege |
 
-Mỗi chỉ số cần định nghĩa **mẫu số, phạm vi người dùng, kênh proofing, thời gian và loại yêu cầu**. Ví dụ tỷ lệ hoàn tất thấp của kênh camera có thể do thiết bị hoặc khả năng tiếp cận, không tự chứng minh người dùng có hành vi gian lận.
+Define each metric's **denominator, user scope, proofing channel, timeframe, and request type**. Low completion on camera channels may indicate device or accessibility issues, not user fraud.
 
-### 13.1. Alert và reconciliation
+### 13.1. Alerts and Reconciliation
 
-Nên cảnh báo khi:
+Alert when:
 
-- Tỷ lệ timeout từ proofing provider tăng bất thường.
-- Hồ sơ `MANUAL_REVIEW` tồn đọng quá SLA.
-- Callback đến sau khi case đã đóng nhưng lại làm thay đổi quyết định.
-- IdP account có `loginEnabled=true` dù proofing bắt buộc chưa VERIFIED.
-- Quyền nhạy cảm được cấp mà không tìm thấy quyết định proofing hợp lệ.
-- Reviewer tự phê duyệt các trường hợp có xung đột quyền.
-- Nguồn HR thay đổi trạng thái JML nhưng proofing workflow không nhận hoặc không xử lý.
-- Bằng chứng nhạy cảm bị truy cập vượt vai trò hoặc giữ quá hạn.
+- Proofing provider timeout rates spike abnormally.
+- `MANUAL_REVIEW` cases exceed SLA.
+- Callbacks arrive after case closure and alter decisions.
+- IdP accounts show `loginEnabled=true` while mandatory proofing is not VERIFIED.
+- Sensitive rights are granted without finding a valid proofing decision.
+- Reviewers self-approve cases with conflicting privileges.
+- HR sources change JML statuses while proofing workflows fail to ingest or act.
+- Sensitive evidence is accessed beyond role bounds or retained past expiration.
 
-Đối soát cần kiểm tra **desired state** và **actual state** ở IdP, ứng dụng và connector, không chỉ nhìn trạng thái workflow.
+Reconciliation must compare **desired state** against **actual state** in the IdP, applications, and connectors—not merely inspect workflow status.
 
-## 14. Tình huống thực hành: nhân viên mới bị proofing thất bại
+## 14. Practical Scenario: New Employee Fails Proofing
 
-**Bối cảnh:** Nhân viên Lan được HR tiếp nhận vào phòng Tài chính, ngày bắt đầu làm việc là thứ Hai. Hệ thống tự tạo một identity và account IdP ở trạng thái chờ. Khi Lan làm proofing từ xa, ảnh giấy tờ bị mờ hai lần. Sau đó nhà cung cấp xác minh gặp timeout. Bộ phận hỗ trợ định bật ngay account và thêm nhóm `finance-reviewer` để Lan kịp làm việc.
+**Context:** Employee Lan is hired by HR into Finance, starting Monday. The system auto-creates a pending identity and IdP account. During remote proofing, Lan's document photo is blurry twice. Then the verification provider times out. Support considers immediately enabling the account and adding the `finance-reviewer` group so Lan can start work on time.
 
-**Câu hỏi phân tích:**
+**Analysis Questions:**
 
-1. Ba kết quả “ảnh mờ”, “timeout” và “chưa thể bắt đầu làm việc” có tương đương với một quyết định từ chối identity không?
-2. Có nên cấp quyền `finance-reviewer` trước khi xác minh xong chỉ vì HR đã tạo hồ sơ không?
-3. Cần retry, manual review và hỗ trợ Lan như thế nào?
-4. Nếu provider gửi kết quả cũ sau khi case bị đóng, hệ thống phải làm gì?
-5. IAM cần kiểm tra gì trước khi báo đã hoàn tất onboarding?
+1. Are the three outcomes "blurry photo", "timeout", and "cannot start work yet" equivalent to an identity rejection?
+2. Should `finance-reviewer` be granted before verification finishes simply because HR created the record?
+3. How should retry, manual review, and support for Lan be handled?
+4. If the vendor delivers an old result after the case closes, what must the system do?
+5. What must IAM verify before reporting onboarding complete?
 
-**Hướng giải:**
+**Solution Approach:**
 
-**Bước 1 – Phân loại nguyên nhân.** Ảnh mờ là lỗi chất lượng bằng chứng có thể khắc phục; timeout là lỗi kỹ thuật chưa có kết luận. Không gắn nhãn Lan gian lận.
+**Step 1 – Classify causes.** Blurry photo is a recoverable evidence-quality error; timeout is an inconclusive technical error. Do not label Lan fraudulent.
 
-**Bước 2 – Giữ cổng quyền.** Identity/IdP account có thể ở trạng thái chuẩn bị nếu chính sách cho phép, nhưng không kích hoạt quyền phụ thuộc proofing. Đặc biệt, `finance-reviewer` có thể là quyền nhạy cảm cần chứng thực vai trò và phê duyệt riêng.
+**Step 2 – Hold access gates.** The identity/IdP account may remain staged if policy permits, yet do not activate proofing-dependent access. In particular, `finance-reviewer` may be a sensitive permission needing role attestation and separate approval.
 
-**Bước 3 – Cung cấp đường tiếp tục.** Cho Lan gửi lại ảnh có hướng dẫn cụ thể trong giới hạn hợp lý, thử lại provider bằng idempotency/correlation, hoặc sử dụng kênh hỗ trợ được chính sách chấp nhận.
+**Step 3 – Provide continuation paths.** Let Lan resubmit photos with clear guidance within reasonable limits, retry the provider using idempotency/correlation, or use a policy-accepted support channel.
 
-**Bước 4 – Kiểm tra dữ liệu có thẩm quyền.** Đối chiếu `personId`, ngày bắt đầu và thông tin HR, tránh tự sửa dữ liệu nhằm vượt qua bước proofing.
+**Step 4 – Verify authoritative data.** Cross-check `personId`, start date, and HR details without altering data to force proofing through.
 
-**Bước 5 – Xử lý callback trễ.** Dựa vào `caseId`, `attemptId` và phiên bản quyết định. Một callback thuộc attempt cũ phải được ghi audit nhưng không tự đổi trạng thái terminal hoặc cấp quyền.
+**Step 5 – Handle late callbacks.** Check `caseId`, `attemptId`, and decision version. A callback from an old attempt must be audited yet never flip terminal states or grant permissions.
 
-**Bước 6 – Xác minh kết quả.** Khi proofing đạt, chạy quy trình phê duyệt quyền, áp dụng role và đọc lại trạng thái account/entitlement ở hệ thống đích. Nếu một bước chưa đạt, trường hợp vẫn cần xử lý và cảnh báo.
+**Step 6 – Verify outcomes.** Once proofing passes, run access approvals, apply roles, and read back account/entitlement state in target systems. If any step lags, keep tracking and alerting.
 
-### 14.1. Tình huống khác: re-proofing khi Mover
+### 14.1. Another Scenario: Re-Proofing on Mover
 
-Nhân viên Minh chuyển từ bộ phận vận hành sang nhóm quản trị tài chính. Chính sách yêu cầu bằng chứng bổ sung để cấp quyền `payment-admin`. Minh đã có account bình thường và các quyền đọc hợp lệ; quá trình re-proofing gặp lỗi vì giấy tờ vừa đổi tên.
+Employee Minh transfers from operations to financial administration. Policy requires supplemental evidence to grant `payment-admin`. Minh already holds a normal account and valid read permissions; re-proofing fails because an ID card reflects a recent name change.
 
-Cách xử lý phù hợp là giữ yêu cầu `payment-admin` ở trạng thái chờ, chuyển xác minh thay đổi tên qua owner HR/reviewer, xử lý quyền cũ theo kế hoạch Mover và kiểm tra SoD. Không tự cấp `payment-admin`, cũng không tự xóa toàn bộ account hiện hữu nếu chưa có chính sách rủi ro yêu cầu.
+The proper handling is keeping the `payment-admin` request pending, routing name-change verification through the HR owner/reviewer, handling legacy permissions per Mover plan, and checking SoD. Never auto-grant `payment-admin`, nor wipe Minh's existing account unless risk policy requires it.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Hãy xác định **đúng/sai** và giải thích ngắn:
+Determine **True/False** and briefly explain:
 
-1. “Một lần chụp giấy tờ mờ chứng minh người yêu cầu đang giả mạo.”
-2. “Timeout của provider là chưa có kết luận; hệ thống cần xử lý retry/correlation an toàn.”
-3. “Đã tạo account trong IdP thì mặc nhiên identity proofing thành công.”
-4. “Manual reviewer có thể bỏ qua mọi bằng chứng miễn là có ticket từ người quản lý.”
-5. “Proofing failure khi Joiner có thể chặn kích hoạt quyền nhưng vẫn giữ account chuẩn bị theo chính sách.”
-6. “Khi Leaver được nguồn có thẩm quyền xác nhận, workflow proofing đang treo không được phép làm chậm thu hồi quyền.”
-7. “Trong lúc appeal, mọi quyền phụ thuộc proofing phải được cấp tạm để bảo đảm trải nghiệm.”
-8. “Một proofing provider trả VERIFIED ở attempt cũ có thể thay thế ngay kết quả case mới hơn.”
-9. “Nếu bằng chứng tự động không kết luận được, có thể dùng kênh kiểm chứng thay thế đạt mức bảo đảm tương đương.”
-10. “Hệ thống cần đối soát account và quyền thực tế tại IdP/ứng dụng sau quyết định proofing.”
+1. "A single blurry document scan proves the requester is forging identity."
+2. "A vendor timeout is inconclusive; the system needs safe retry/correlation handling."
+3. "Once an account is created in the IdP, identity proofing succeeded by default."
+4. "A manual reviewer can bypass all evidence as long as there is a ticket from a manager."
+5. "A proofing failure at Joiner can block access activation while keeping the staged account per policy."
+6. "When Leaver is confirmed by an authoritative source, a stuck proofing workflow must not slow down access revocation."
+7. "During an appeal, all proofing-dependent permissions must be temporarily granted for user experience."
+8. "A proofing provider returning VERIFIED on an older attempt can immediately override a newer case verdict."
+9. "If automated evidence is inconclusive, an alternative verification channel of equivalent assurance may be used."
+10. "Systems must reconcile actual accounts and permissions in IdP/apps after a proofing decision."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Sai; 5 Đúng; 6 Đúng; 7 Sai; 8 Sai; 9 Đúng; 10 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 False; 5 True; 6 True; 7 False; 8 False; 9 True; 10 True.
 
-Giải thích quan trọng: **proofing chỉ là đầu vào về mức tin cậy**, còn quyết định kích hoạt account và cấp quyền cần kiểm tra thêm trạng thái vòng đời, policy, phê duyệt, SoD và kết quả thực thi tại đích.
+Key explanation: **proofing is only an input regarding trust level**, whereas account activation and access provisioning must additionally verify lifecycle state, policy, approvals, SoD, and target-system execution outcomes.
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-- **Không đồng nhất thất bại kỹ thuật, thiếu bằng chứng và gian lận.** Phân loại đúng giúp xử lý công bằng và an toàn.
-- **Fail closed đối với quyền phụ thuộc proofing:** chưa VERIFIED theo mức yêu cầu thì chưa kích hoạt các quyền ấy.
-- **Retry có giới hạn và idempotent; manual review có phân quyền và bằng chứng.** Không dùng nút “bỏ qua xác minh” để xử lý ngoại lệ.
-- **Cho người dùng hợp lệ đường khắc phục và kháng nghị**, bao gồm lựa chọn phù hợp khi phương thức số không thể thực hiện.
-- **Giữ nguyên tính nhất quán JML:** Joiner chờ xác minh, Mover không cấp quyền mới quá sớm, Leaver vẫn thu hồi đúng thời hạn.
-- **IdP, SSO, SCIM và RBAC/ABAC là những mắt xích khác nhau.** Tạo tài khoản hoặc SSO thành công không tự xác nhận danh tính đã được proofing đầy đủ.
-- **Bảo vệ bằng chứng và ghi audit có chủ đích**, kiểm tra chênh lệch giữa trạng thái workflow với account/quyền thực tế, nhất là khi có lỗi hoặc callback đến trễ.
+- **Never conflate technical errors, missing evidence, and fraud.** Accurate classification keeps workflows fair and safe.
+- **Fail closed for proofing-dependent access:** until VERIFIED at the required level, keep those permissions disabled.
+- **Bounded, idempotent retries; authorized, evidenced manual reviews.** Never use a "skip verification" button for exceptions.
+- **Give legitimate users remediation and appeal paths**, including options when digital methods are infeasible.
+- **Preserve JML consistency:** Joiner awaits verification, Mover withholds new access prematurely, Leaver revokes promptly on schedule.
+- **IdP, SSO, SCIM, and RBAC/ABAC are distinct links.** Account creation or SSO success does not confirm identity was fully proofed.
+- **Protect evidence and audit deliberately**, reconciling drift between workflow state and actual accounts/permissions, especially after errors or delayed callbacks.
 
-Xử lý thất bại identity proofing là một phần của quản trị vòng đời danh tính đáng tin cậy. Một thiết kế tốt vừa ngăn cấp sai quyền cho danh tính chưa đủ căn cứ, vừa có cơ chế phục hồi, giải trình và đối soát để giảm account mồ côi và quyền truy cập tồn dư trong IAM.
+Handling identity proofing failures is part of trustworthy identity lifecycle governance. Good design prevents granting wrong permissions to unsubstantiated identities while offering recovery, accountability, and reconciliation to curb orphan accounts and residual access in IAM.

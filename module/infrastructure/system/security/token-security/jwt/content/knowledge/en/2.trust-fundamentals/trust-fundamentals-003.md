@@ -1,186 +1,186 @@
-# Ranh giới tin cậy giữa trình duyệt, ứng dụng và dịch vụ
+# Trust Boundaries Between Browsers, Applications, and Services
 
-Một hệ thống dùng JSON Web Token (JWT) thường có nhiều thành phần: trình duyệt của người dùng, ứng dụng giao diện, máy chủ ứng dụng, nhà cung cấp danh tính, API gateway và các dịch vụ phía sau. Các thành phần này không có cùng mức độ tin cậy và không nên chia sẻ cùng một giả định bảo mật. **Ranh giới tin cậy (trust boundary)** là nơi dữ liệu, danh tính, quyền hoặc lệnh đi từ một miền kiểm soát sang miền khác; tại đó hệ thống phải xác minh lại những điều kiện cần thiết trước khi tin và sử dụng dữ liệu.
+A system using JSON Web Tokens (JWT) typically involves multiple components: the user's browser, a frontend application, an application server, an identity provider, an API gateway, and backend services. These components do not share the same level of trust and should not share the same security assumptions. A **trust boundary** is where data, identity, permissions, or commands cross from one control domain into another; at that boundary, the system must re-verify necessary conditions before trusting and using the data.
 
-Bài học thuộc chương **Nền tảng tin cậy** của module **Security – JSON Web Token (JWT)**. Nội dung áp dụng cho ứng dụng web, ứng dụng di động, API và hệ thống phân tán nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Trust Fundamentals** chapter of the **Security – JSON Web Token (JWT)** module. The content applies to web applications, mobile applications, APIs, and distributed systems in general, independent of programming language or framework.
 
-## 1. Ranh giới tin cậy là gì?
+## 1. What Is a Trust Boundary?
 
-Một ranh giới tin cậy xuất hiện khi một thành phần nhận đầu vào từ thành phần khác mà nó không trực tiếp kiểm soát. Đầu vào có thể là:
+A trust boundary appears whenever a component receives input from another component that it does not directly control. Inputs can include:
 
-- Danh tính được khai báo, thông tin xác thực hoặc token.
-- Dữ liệu người dùng, tham số URL, header HTTP và nội dung request.
-- Quyền, vai trò, tenant, trạng thái phiên hoặc quyết định từ một hệ thống khác.
-- Thông điệp giữa các dịch vụ, webhook, sự kiện hàng đợi hoặc kết quả từ nhà cung cấp bên ngoài.
+- Declared identities, credentials, or tokens.
+- User data, URL parameters, HTTP headers, and request bodies.
+- Permissions, roles, tenants, session states, or decisions from another system.
+- Inter-service messages, webhooks, queue events, or results from external providers.
 
-**Tin cậy không đồng nghĩa với kết nối được mã hóa hoặc nằm trong mạng nội bộ.** HTTPS/TLS bảo vệ dữ liệu trên đường truyền và xác thực endpoint theo cấu hình chứng chỉ; nó không tự chứng minh rằng người dùng có quyền xem một hóa đơn, rằng một service được phép gọi service khác, hoặc rằng dữ liệu đầu vào hợp lệ về nghiệp vụ.
+**Trust is not synonymous with an encrypted connection or residing inside an internal network.** HTTPS/TLS protects data in transit and authenticates endpoints according to certificate configuration; it does not by itself prove that a user is allowed to view an invoice, that one service is permitted to call another service, or that input data is valid from a business perspective.
 
-### 1.1. Ba câu hỏi phải đặt ở mỗi ranh giới
+### 1.1. Three Questions to Ask at Every Boundary
 
-| Câu hỏi | Ví dụ khi nhận JWT |
+| Question | Example When Receiving a JWT |
 | --- | --- |
-| **Ai gửi hoặc phát hành?** | Token có đến từ issuer được tin cậy và khóa xác minh có thực sự thuộc issuer đó không? |
-| **Dữ liệu có hợp lệ trong ngữ cảnh này không?** | Token dành cho API nào, loại token nào, còn hạn không, claims có đáp ứng hợp đồng không? |
-| **Bên gửi được làm gì?** | Chủ thể có scope phù hợp và có quyền truy cập tài nguyên cụ thể không? |
+| **Who sent or issued it?** | Did the token come from a trusted issuer, and does the verification key genuinely belong to that issuer? |
+| **Is the data valid in this context?** | Which API is the token for, what token type is it, is it unexpired, and do the claims satisfy the contract? |
+| **What is the sender allowed to do?** | Does the principal have the appropriate scope and permission to access the specific resource? |
 
-Ba câu hỏi này cần được giải quyết riêng. Một chữ ký JWT hợp lệ chỉ cung cấp bằng chứng mật mã trong phạm vi dữ liệu được ký và khóa được tin cậy; nó không tự cấp quyền truy cập cho mọi thành phần.
+These three questions must be resolved separately. A valid JWT signature provides cryptographic evidence only within the scope of the signed data and trusted key; it does not automatically grant access across all components.
 
-## 2. Nhìn hệ thống theo các miền tin cậy
+## 2. Viewing the System by Trust Domains
 
-Một kiến trúc web điển hình có thể được đơn giản hóa như sau:
+A typical web architecture can be simplified as follows:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng và thiết bị"] --> B["Trình duyệt / frontend"]
-    B <-->|"Đăng nhập, redirect"| I["Identity Provider"]
-    B -->|"HTTPS, session hoặc access token"| A["Ứng dụng / BFF"]
-    A -->|"Token dành cho API"| G["API Gateway"]
-    G --> S1["Service hóa đơn"]
-    G --> S2["Service thanh toán"]
-    S1 <-->|"Danh tính service / token riêng"| S2
+    U["User and device"] --> B["Browser / frontend"]
+    B <-->|"Login, redirect"| I["Identity Provider"]
+    B -->|"HTTPS, session or access token"| A["Application / BFF"]
+    A -->|"Token for API"| G["API Gateway"]
+    G --> S1["Invoice service"]
+    G --> S2["Payment service"]
+    S1 <-->|"Service identity / separate token"| S2
 ~~~
 
-Các miền trong sơ đồ có mục đích và rủi ro khác nhau:
+The domains in the diagram serve different purposes and carry different risks:
 
-| Thành phần | Vai trò | Giả định tin cậy cần tránh |
+| Component | Role | Trust Assumptions to Avoid |
 | --- | --- | --- |
-| Thiết bị và trình duyệt | Hiển thị giao diện, nhận thao tác, giữ một phần trạng thái phiên | Không thể giả định thiết bị sạch, JavaScript không bị can thiệp hoặc dữ liệu phía client là đúng |
-| Frontend chạy trong trình duyệt | Gửi request tới ứng dụng/API | Mã frontend, biến cấu hình và mọi bí mật nhúng trong bundle đều có thể bị người dùng xem |
-| Identity Provider (IdP) / Authorization Server | Xác thực người dùng, cấp token theo giao thức và chính sách | Chỉ tin issuer, endpoint, khóa và luồng cấp token đã được cấu hình |
-| Backend / Backend-for-Frontend (BFF) | Quản lý phiên, xử lý nghiệp vụ, gọi API phía sau | Phải xác thực đầu vào từ browser và chỉ sử dụng credential/token đúng mục đích |
-| API Gateway | Điểm vào chung, định tuyến, giới hạn lưu lượng và có thể kiểm tra token | Request đi qua gateway chưa có nghĩa mọi service phía sau đều được phép tin payload hoặc bỏ kiểm tra quyền |
-| Resource Server / service | Cung cấp tài nguyên hoặc thực thi hành động | Phải xác minh token và quyền dành cho chính tài nguyên/hành động của nó |
-| Dịch vụ bên thứ ba | Cung cấp API, webhook hoặc tích hợp | Không chia sẻ token nội bộ hoặc tin dữ liệu chỉ vì kết nối tới đối tác thành công |
+| Device and browser | Render UI, accept interactions, hold partial session state | Cannot assume the device is clean, JavaScript is untampered, or client-side data is accurate |
+| Frontend running in browser | Send requests to application/API | Frontend code, configuration variables, and any secrets embedded in the bundle can be viewed by the user |
+| Identity Provider (IdP) / Authorization Server | Authenticate users, issue tokens per protocol and policy | Trust only configured issuers, endpoints, keys, and issuance flows |
+| Backend / Backend-for-Frontend (BFF) | Manage sessions, process business logic, call downstream APIs | Must validate inputs from the browser and use credentials/tokens only for their intended purpose |
+| API Gateway | Common entry point, routing, rate limiting, and optional token inspection | A request passing through the gateway does not mean every downstream service may trust payloads or skip permission checks |
+| Resource Server / service | Serve resources or execute actions | Must verify tokens and permissions specific to its own resources/actions |
+| Third-party services | Provide APIs, webhooks, or integrations | Do not share internal tokens or trust data merely because connecting to a partner succeeded |
 
-Một hệ thống nhỏ có thể gộp nhiều vai trò vào cùng một tiến trình. Dù triển khai vật lý chung, các vai trò bảo mật vẫn cần được phân biệt: browser là client, backend có thể là confidential client, còn API là resource server. Một thành phần có thể đảm nhiệm nhiều vai trò nhưng phải biết token nào được dùng cho vai trò nào.
+A small system might combine multiple roles into a single process. Even when physically co-located, security roles must still be distinguished: the browser is a client, the backend may be a confidential client, and the API is a resource server. A single component can assume multiple roles, yet must know which token is used for which role.
 
-## 3. Trình duyệt là một miền không thể giữ bí mật lâu dài
+## 3. The Browser Is a Domain That Cannot Keep Long-Term Secrets
 
-Trình duyệt chạy trên thiết bị do người dùng kiểm soát. Người dùng có thể xem mã JavaScript, sửa request, thay đổi dữ liệu gửi lên, cài extension, dùng công cụ phát triển hoặc chạy phần mềm độc hại trên thiết bị. HTTPS bảo vệ kết nối nhưng không biến browser thành một môi trường thực thi đáng tin tuyệt đối.
+Browsers run on devices controlled by users. Users can inspect JavaScript code, modify requests, alter submitted data, install extensions, use developer tools, or run malware on the device. HTTPS protects the connection, yet does not turn the browser into an unconditionally trusted execution environment.
 
-### 3.1. Frontend không phải nơi giữ client secret
+### 3.1. The Frontend Is Not a Place for Client Secrets
 
-Một ứng dụng SPA tải JavaScript và chạy trực tiếp trong trình duyệt là **public client** trong mô hình OAuth: nó không thể giữ một bí mật dùng chung theo cách mà máy chủ có thể giữ. Mọi giá trị nhúng vào bundle, kể cả biến môi trường được thay thế khi build, đều có thể bị người dùng đọc.
+A Single Page Application (SPA) downloading JavaScript and running directly in the browser is a **public client** in the OAuth model: it cannot keep a shared secret the way a server can. Any value embedded into the bundle, including environment variables substituted at build time, can be read by the user.
 
-Không đặt các dữ liệu sau trong mã frontend với kỳ vọng chúng được giữ kín:
+Do not place the following data in frontend code expecting it to remain secret:
 
-- OAuth `client_secret` hoặc khóa ký JWT.
-- Khóa HMAC dùng chung với backend.
-- Credential truy cập cơ sở dữ liệu, dịch vụ nội bộ hoặc cloud.
-- Refresh token dài hạn hay thông tin xác thực có phạm vi quyền rộng nếu kiến trúc có thể tránh việc đưa chúng xuống browser.
+- OAuth `client_secret` or JWT signing keys.
+- HMAC keys shared with the backend.
+- Credentials for accessing databases, internal services, or cloud resources.
+- Long-lived refresh tokens or broad-privilege credentials if the architecture can avoid delivering them to the browser.
 
-Một public client vẫn có thể có `client_id`; giá trị này dùng để nhận diện ứng dụng, không phải mật khẩu. Với luồng đăng nhập OAuth/OIDC cho public client, sử dụng **Authorization Code Flow với PKCE**. PKCE ràng buộc việc đổi authorization code với một verifier do client tạo; nó không biến browser thành confidential client và không bảo vệ token khỏi mọi dạng XSS.
+A public client can still have a `client_id`; this value identifies the application, not a password. For OAuth/OIDC login flows in public clients, use **Authorization Code Flow with PKCE**. PKCE binds the authorization code exchange to a client-generated verifier; it does not turn the browser into a confidential client and does not protect tokens from all forms of XSS.
 
-### 3.2. Luồng đăng nhập của ứng dụng trình duyệt
+### 3.2. Login Flow of a Browser Application
 
-Luồng khái quát:
+Overview of the flow:
 
-1. Frontend tạo yêu cầu đăng nhập và chuyển người dùng tới authorization server đáng tin.
-2. Yêu cầu mang `state` để liên kết phản hồi với phiên bắt đầu đăng nhập; nếu dùng OpenID Connect, `nonce` giúp ràng buộc ID token với yêu cầu xác thực.
-3. Public client tạo PKCE `code_verifier`, gửi `code_challenge` trong yêu cầu cấp quyền.
-4. Sau khi người dùng xác thực và cấp quyền, authorization server chuyển authorization code về redirect URI đã đăng ký.
-5. Client gửi code cùng `code_verifier` để đổi lấy token; authorization server kiểm tra PKCE.
-6. Ứng dụng sử dụng access token đúng audience để gọi resource server. ID token, nếu có, phục vụ client xác nhận sự kiện đăng nhập theo OpenID Connect.
+1. The frontend constructs a login request and redirects the user to a trusted authorization server.
+2. The request carries `state` to bind the response to the login-initiation session; if using OpenID Connect, `nonce` helps bind the ID token to the authentication request.
+3. The public client generates a PKCE `code_verifier` and sends the `code_challenge` in the authorization request.
+4. After the user authenticates and grants consent, the authorization server returns an authorization code to the registered redirect URI.
+5. The client sends the code along with `code_verifier` to exchange for tokens; the authorization server validates PKCE.
+6. The application uses the access token with the proper audience to call the resource server. The ID token, if present, serves the client to confirm the authentication event per OpenID Connect.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / public client
     participant I as Authorization Server
     participant R as Resource Server
-    U->>B: Bắt đầu đăng nhập
-    B->>B: Tạo state, PKCE verifier và challenge
+    U->>B: Initiate login
+    B->>B: Generate state, PKCE verifier and challenge
     B->>I: Authorization request + challenge
-    I->>U: Xác thực và xin cấp quyền
-    U->>I: Hoàn tất xác thực / consent
-    I->>B: Redirect về URI với authorization code + state
-    B->>B: Kiểm tra state
-    B->>I: Đổi code + PKCE verifier
-    I->>B: Access token (và ID token nếu OIDC)
-    B->>R: Request với access token
-    R->>R: Xác minh token và quyền
-    R->>B: Kết quả API
+    I->>U: Authenticate and request consent
+    U->>I: Complete authentication / consent
+    I->>B: Redirect to URI with authorization code + state
+    B->>B: Verify state
+    B->>I: Exchange code + PKCE verifier
+    I->>B: Access token (and ID token if OIDC)
+    B->>R: Request with access token
+    R->>R: Verify token and permissions
+    R->>B: API response
 ~~~
 
-`state`, PKCE và `nonce` có mục đích khác nhau:
+`state`, PKCE, and `nonce` serve distinct purposes:
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 | --- | --- |
-| `state` | Liên kết callback với yêu cầu đăng nhập ban đầu, giúp chống request forgery và nhầm lẫn phiên |
-| PKCE `code_verifier` / `code_challenge` | Ngăn bên chặn được authorization code đổi code nếu không có verifier |
-| OIDC `nonce` | Ràng buộc ID token với yêu cầu xác thực và giúp phát hiện token bị phát lại trong ngữ cảnh đó |
+| `state` | Binds the callback to the initial login request, helping prevent request forgery and session mix-ups |
+| PKCE `code_verifier` / `code_challenge` | Prevents an interceptor of the authorization code from exchanging it without the verifier |
+| OIDC `nonce` | Binds the ID token to the authentication request and helps detect replayed tokens in that context |
 
-Redirect URI phải được đăng ký và so khớp chặt chẽ. Không chuyển authorization code hoặc token tới URL tùy ý từ tham số do người dùng điều khiển.
+Redirect URIs must be registered and strictly matched. Do not forward authorization codes or tokens to arbitrary URLs taken from user-controlled parameters.
 
-### 3.3. Token trong browser: nơi lưu và rủi ro
+### 3.3. Tokens in the Browser: Storage Locations and Risks
 
-Access token dạng bearer là thông tin xác thực: ai có token hợp lệ có thể sử dụng token theo quyền được cấp, trừ khi có thêm cơ chế ràng buộc người gửi. Vì vậy, vị trí lưu token ảnh hưởng trực tiếp đến tác động của XSS, malware và việc chiếm quyền thiết bị.
+A bearer access token is a credential: whoever possesses a valid token can use it within its granted permissions, unless additional sender-constraining mechanisms are present. Consequently, where tokens are stored directly affects the impact of XSS, malware, and device compromise.
 
-| Cách lưu | Ưu điểm | Rủi ro / giới hạn |
+| Storage Method | Advantages | Risks / Limitations |
 | --- | --- | --- |
-| Biến trong bộ nhớ ứng dụng | Không tồn tại lâu qua lần tải lại trang hoặc đóng tab theo cách lưu bền vững | JavaScript đang chạy, bao gồm mã XSS, vẫn có thể đọc hoặc sử dụng token |
-| `localStorage` | Dễ sử dụng và tồn tại sau khi tải lại trang | JavaScript cùng origin có thể đọc; token có thể tồn tại lâu và bị lấy khi XSS xảy ra |
-| `sessionStorage` | Thường giới hạn theo tab và phiên tab | JavaScript cùng origin vẫn có thể đọc; không ngăn XSS |
-| Cookie `HttpOnly` | JavaScript không thể đọc trực tiếp giá trị cookie | Browser tự gửi cookie theo quy tắc cookie; cần thiết kế chống CSRF, phạm vi domain/path và thời hạn |
-| BFF giữ token phía server | Browser không cần giữ access/refresh token OAuth | BFF trở thành thành phần nhạy cảm; cần bảo vệ session, cookie, CSRF và backend |
+| In-memory application variable | Does not persist across page reloads or tab closures like persistent storage | Running JavaScript, including XSS payloads, can still read or use the token |
+| `localStorage` | Easy to use and persists across page reloads | Same-origin JavaScript can read it; tokens can persist long-term and be exfiltrated if XSS occurs |
+| `sessionStorage` | Generally scoped to the tab and tab session | Same-origin JavaScript can still read it; does not prevent XSS |
+| `HttpOnly` cookie | JavaScript cannot directly read the cookie value | Browser sends cookies automatically per cookie rules; requires CSRF defenses, domain/path scoping, and expiration design |
+| BFF holding tokens server-side | Browser does not need to hold OAuth access/refresh tokens | BFF becomes a sensitive component; session, cookie, CSRF, and backend must be protected |
 
-Không có nơi lưu nào biến browser thành môi trường đáng tin. Nếu dùng token trong browser, hãy giảm quyền và thời gian sống, tránh lưu bền vững nếu không cần, không ghi token vào URL/log, và giảm nguy cơ XSS bằng output encoding, xử lý DOM an toàn, Content Security Policy phù hợp và quản lý dependency.
+No storage mechanism turns the browser into a trusted environment. If using tokens in the browser, reduce permissions and lifetimes, avoid persistent storage when unnecessary, never write tokens into URLs/logs, and mitigate XSS via output encoding, safe DOM handling, appropriate Content Security Policy, and dependency management.
 
-### 3.4. BFF: đặt token ở phía máy chủ
+### 3.4. BFF: Keeping Tokens on the Server Side
 
-Với mô hình **Backend-for-Frontend (BFF)**, browser tương tác với backend qua session cookie; BFF giữ access token và refresh token ở phía server, rồi gọi API thay browser.
+With the **Backend-for-Frontend (BFF)** pattern, the browser interacts with the backend via a session cookie; the BFF holds access tokens and refresh tokens server-side and calls APIs on behalf of the browser.
 
 ~~~mermaid
 flowchart LR
-    B["Browser"] -->|"Cookie phiên"| F["BFF"]
+    B["Browser"] -->|"Session cookie"| F["BFF"]
     F -->|"Access token"| R["Resource Server"]
     R --> F
-    F -->|"Dữ liệu đã xử lý"| B
+    F -->|"Processed data"| B
     I["Authorization Server"] <-->|"Code / token"| F
 ~~~
 
-Cookie phiên nên được cấu hình phù hợp, thường gồm:
+Session cookies should be properly configured, typically including:
 
-- `Secure`: chỉ gửi qua kết nối an toàn.
-- `HttpOnly`: JavaScript không đọc trực tiếp được cookie.
-- `SameSite`: hạn chế cookie được gửi trong một số ngữ cảnh cross-site; chọn `Lax`, `Strict` hoặc `None` theo luồng nghiệp vụ.
-- `Path`, `Domain`, thời hạn và tên cookie được giới hạn đúng nhu cầu; tránh phạm vi chia sẻ rộng không cần thiết.
+- `Secure`: transmitted only over secure connections.
+- `HttpOnly`: JavaScript cannot read the cookie directly.
+- `SameSite`: restricts sending cookies in certain cross-site contexts; choose `Lax`, `Strict`, or `None` based on business flows.
+- `Path`, `Domain`, lifetime, and cookie name scoped strictly to what is needed; avoid unnecessarily broad sharing scopes.
 
-Cookie tự động được browser đính kèm theo quy tắc gửi cookie, vì vậy BFF phải xử lý **CSRF** cho thao tác làm thay đổi trạng thái: anti-CSRF token hoặc cơ chế tương đương, kiểm tra `Origin`/`Referer` khi phù hợp và cấu hình SameSite. `HttpOnly` giúp giảm khả năng đọc trộm cookie qua JavaScript nhưng **không ngăn XSS thực hiện hành động thay người dùng** khi trang đang bị chiếm quyền.
+Cookies are attached automatically by browsers according to cookie-sending rules, so the BFF must address **CSRF** for state-changing operations: anti-CSRF tokens or equivalent mechanisms, checking `Origin`/`Referer` where appropriate, and SameSite configuration. `HttpOnly` reduces the ability to steal cookies via JavaScript, yet **does not prevent XSS from executing actions on behalf of the user** while a page is compromised.
 
-Sau khi đăng nhập hoặc thay đổi mức quyền, cần quản lý vòng đời session an toàn, đổi session identifier khi thích hợp, hết hạn và thu hồi phiên khi đăng xuất hoặc có sự cố. BFF cũng phải kiểm tra quyền ở server; không được xem việc browser gọi được endpoint BFF là bằng chứng người dùng được phép thao tác với mọi dữ liệu.
+After login or privilege changes, manage the session lifecycle securely, rotate session identifiers appropriately, and expire/revoke sessions upon logout or incident. The BFF must also enforce server-side authorization; never treat the browser's ability to call a BFF endpoint as proof that the user is allowed to operate on any data.
 
-### 3.5. Ứng dụng di động cũng thường là public client
+### 3.5. Mobile Applications Are Also Typically Public Clients
 
-Ứng dụng cài trên điện thoại có thể được phân phối qua cửa hàng ứng dụng, nhưng người dùng vẫn kiểm soát thiết bị và có thể phân tích gói cài đặt. Vì vậy không nhúng `client_secret` hoặc khóa phát hành token vào ứng dụng di động với kỳ vọng giữ bí mật. Với OAuth, ứng dụng native thường dùng Authorization Code Flow với PKCE qua **trình duyệt hệ thống hoặc external user-agent**, thay vì tự dựng một vùng đăng nhập nhúng để thu thập mật khẩu.
+Applications installed on phones may be distributed through app stores, yet users still control the device and can analyze installation packages. Therefore, do not embed `client_secret` or token-issuing keys in mobile apps expecting them to stay secret. For OAuth, native apps typically use Authorization Code Flow with PKCE via the **system browser or an external user-agent**, rather than building an embedded login view to collect passwords.
 
-Sau khi xác thực, redirect về ứng dụng cần được ràng buộc với ứng dụng đã đăng ký, ví dụ qua claimed HTTPS link hoặc custom URI scheme được cấu hình chặt chẽ. Token và khóa cục bộ nên dùng vùng lưu trữ bảo vệ do hệ điều hành cung cấp khi phù hợp; không ghi refresh token vào file cấu hình hoặc vùng lưu trữ văn bản thuần. Thiết bị bị root/jailbreak hoặc có malware vẫn có thể làm suy yếu các bảo vệ này, nên cần giới hạn quyền, thời hạn token và cơ chế thu hồi.
+After authentication, the redirect back to the app must be bound to the registered app, for instance via claimed HTTPS links or strictly configured custom URI schemes. Local tokens and keys should use OS-provided protected storage where appropriate; do not write refresh tokens into configuration files or plaintext storage. Rooted/jailbroken devices or malware can still undermine these protections, requiring scoped permissions, limited token lifetimes, and revocation mechanisms.
 
-## 4. Ứng dụng máy chủ là một miền tin cậy riêng
+## 4. Application Servers Form a Separate Trust Domain
 
-Ứng dụng chạy ở backend có thể giữ credential bí mật tốt hơn browser, nhưng chỉ khi credential được quản lý đúng cách. Máy chủ có thể hoạt động như:
+Applications running on a backend can protect secret credentials better than browsers, but only when credentials are properly managed. A server may act as:
 
-- **Confidential OAuth client:** giữ credential và trao đổi authorization code hoặc xin token theo luồng được cho phép.
-- **BFF:** duy trì phiên browser và gọi các API thay mặt người dùng.
-- **Resource server:** nhận access token, xác minh và bảo vệ tài nguyên.
-- **Workload/service client:** gọi dịch vụ khác bằng danh tính của chính workload hoặc bằng quyền được ủy quyền.
+- **Confidential OAuth client:** holds credentials and exchanges authorization codes or requests tokens via permitted flows.
+- **BFF:** maintains browser sessions and calls APIs on behalf of users.
+- **Resource server:** receives access tokens, verifies them, and protects resources.
+- **Workload/service client:** calls other services using its own workload identity or delegated permissions.
 
-Một tiến trình có thể có nhiều vai trò, nhưng không nên dùng chung một credential hoặc token rộng quyền cho tất cả các vai trò.
+A single process may hold multiple roles, yet should not reuse one broad-privilege credential or token across all roles.
 
-### 4.1. Phân biệt danh tính người dùng và danh tính ứng dụng
+### 4.1. Distinguishing User Identity and Application Identity
 
-Khi backend gọi service thanh toán, service đích cần biết request đại diện cho ai:
+When a backend calls a payment service, the target service needs to know whom the request represents:
 
-- **Ứng dụng đang tự gọi:** backend sử dụng danh tính workload/client của chính nó. OAuth Client Credentials là một ví dụ luồng cấp quyền cho ứng dụng, không có người dùng cuối làm chủ thể trực tiếp.
-- **Ứng dụng gọi thay người dùng:** backend sử dụng cơ chế ủy quyền/delegation được hệ thống hỗ trợ để chuyển tiếp quyền người dùng trong phạm vi phù hợp. Token có thể chứa chủ thể người dùng cùng thông tin client/actor tùy hồ sơ token.
+- **Application calling as itself:** the backend uses its own workload/client identity. OAuth Client Credentials is an example authorization flow for an application, with no end user as the direct principal.
+- **Application calling on behalf of a user:** the backend uses a system-supported delegation mechanism to propagate user permissions within an appropriate scope. The token may contain the user subject alongside client/actor information depending on the token profile.
 
-Không tự suy ra danh tính người dùng từ một header như `X-User-Id` do browser gửi. Nếu một gateway hoặc proxy được phép thiết lập header danh tính, phải có ranh giới mạng và xác thực rõ ràng: loại bỏ header do client tự gửi, chỉ chấp nhận giá trị do thành phần tin cậy tạo và bảo vệ đường truyền giữa các thành phần.
+Do not infer user identity from a header like `X-User-Id` sent by the browser. If a gateway or proxy is permitted to set identity headers, clear network boundaries and authentication must exist: strip client-supplied headers, accept only values generated by the trusted component, and protect transit between components.
 
-### 4.2. Access token dành cho ai?
+### 4.2. Who Is the Access Token Intended For?
 
-Access token phải được cấp cho resource server dự kiến. Claim `aud` xác định audience, còn `iss` xác định issuer. Mỗi API phải kiểm tra token dành cho chính nó theo hợp đồng và chính sách đã cấu hình.
+An access token must be issued for the intended resource server. The `aud` claim identifies the audience, while `iss` identifies the issuer. Each API must verify that the token is intended for itself according to the configured contract and policy.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -192,183 +192,183 @@ Ví dụ:
 }
 ~~~
 
-Token ví dụ chỉ minh họa claims, không phải token có chữ ký thực. Nếu billing API nhận token có audience dành cho payment API, nó phải từ chối dù chữ ký có thể hợp lệ. Nếu một token có nhiều audience theo hợp đồng, từng resource server phải xác minh rằng chính nó nằm trong tập audience được phép và token đó thực sự được phát hành cho mục đích tương ứng.
+This sample token only illustrates claims, not a real signed token. If the billing API receives a token whose audience is the payment API, it must reject it even if the signature is valid. If a token carries multiple audiences per contract, each resource server must verify that it itself is in the permitted audience set and that the token was genuinely issued for the corresponding purpose.
 
-**Không dùng ID token thay access token.** ID token của OpenID Connect được phát hành cho client để cung cấp thông tin về lần xác thực; audience của nó thường là client. Access token dành cho resource server để truy cập API. Đọc được `sub` hoặc thấy chữ ký hợp lệ không làm hai loại token trở thành tương đương.
+**Do not use an ID token instead of an access token.** An OpenID Connect ID token is issued to the client to provide information about the authentication event; its audience is typically the client. Access tokens are for resource servers to access APIs. Seeing `sub` or a valid signature does not make the two token types equivalent.
 
-### 4.3. Xác minh token tại mỗi service
+### 4.3. Token Verification at Every Service
 
-Một resource server nên kiểm tra tối thiểu các nội dung theo hồ sơ token mà nó chấp nhận:
+A resource server should verify at a minimum the following items according to the token profile it accepts:
 
-1. Chữ ký/MAC được xác minh bằng khóa thuộc issuer đã cấu hình tin cậy và thuật toán nằm trong allowlist.
-2. `iss` đúng issuer được chấp nhận.
-3. `aud` bao gồm resource server hiện tại và đúng mục đích.
-4. `exp`, `nbf` và các giới hạn thời gian khác được kiểm tra theo chính sách.
-5. Loại token và cấu trúc claims đúng hợp đồng; không nhận ID token như access token.
-6. Scope/permission đáp ứng hành động được yêu cầu.
-7. Quyền trên đối tượng cụ thể, tenant, trạng thái và ngữ cảnh được kiểm tra ở nơi thực thi.
+1. Signature/MAC verified using a key belonging to a configured trusted issuer and an allowlisted algorithm.
+2. `iss` matches an accepted issuer.
+3. `aud` includes the current resource server and matches the intended purpose.
+4. `exp`, `nbf`, and other time limits checked per policy.
+5. Token type and claims structure match the contract; do not accept an ID token as an access token.
+6. Scope/permission satisfies the requested action.
+7. Object-level permissions, tenant, state, and context checked at the execution point.
 
-JWT có chữ ký hợp lệ không nhất thiết phản ánh quyền hiện tại: role có thể đã bị thu hồi, tài khoản có thể bị khóa hoặc tenant có thể đã thay đổi. Với quyết định nhạy cảm, cần tra cứu trạng thái/chính sách hiện hành hoặc dùng TTL và cơ chế thu hồi phù hợp.
+A validly signed JWT does not necessarily reflect current permissions: a role may have been revoked, an account locked, or a tenant changed. For sensitive decisions, look up current state/policy or use appropriate TTLs and revocation mechanisms.
 
-## 5. Ranh giới giữa API Gateway và các service phía sau
+## 5. Boundary Between API Gateway and Downstream Services
 
-API gateway thường đảm nhiệm định tuyến, xác thực ban đầu, giới hạn lưu lượng, quan sát và một số chính sách dùng chung. Nó giúp giảm bề mặt tiếp xúc trực tiếp của service, nhưng không nên trở thành lý do để mọi service tin tuyệt đối request nội bộ.
+An API gateway often handles routing, initial authentication, rate limiting, observability, and shared policies. It reduces direct exposure of services, yet must not become an excuse for downstream services to blindly trust internal requests.
 
-### 5.1. Vì sao không nên chỉ xác minh ở gateway?
+### 5.1. Why Should Verification Not Happen Only at the Gateway?
 
-- Một service có thể bị truy cập qua đường nội bộ khác, job nền, message consumer hoặc endpoint quản trị.
-- Lỗi cấu hình mạng có thể làm lộ service ra ngoài dự kiến.
-- Token có thể được gửi nhầm audience hoặc chứa scope không phù hợp với service đích.
-- Gateway có thể chuyển tiếp header do client giả mạo nếu không loại bỏ và tạo lại header đáng tin.
-- Quyền trên một tài nguyên cụ thể thường chỉ service sở hữu dữ liệu mới có đủ thông tin để quyết định chính xác.
+- A service may be reachable via another internal path, background job, message consumer, or administrative endpoint.
+- Network misconfigurations can unexpectedly expose a service externally.
+- A token may be sent to the wrong audience or contain scopes inappropriate for the target service.
+- A gateway might forward client-spoofed headers if it fails to strip and regenerate trusted headers.
+- Permissions on a specific resource can often be accurately decided only by the service that owns the data.
 
-Vì vậy, gateway có thể xác minh sớm để chặn request sai, còn resource server vẫn cần xác minh danh tính/token và thực thi chính sách thuộc trách nhiệm của nó. Có thể dùng xác thực workload giữa các service, mTLS, network policy và token có audience/scope riêng để giảm khả năng một service bị xâm nhập lan sang toàn hệ thống.
+Therefore, the gateway can perform early verification to block invalid requests, while the resource server must still verify identity/tokens and enforce policies under its own responsibility. Workload authentication between services, mTLS, network policies, and tokens with dedicated audience/scope can be used to limit lateral movement if one service is compromised.
 
-### 5.2. Không dùng một token rộng quyền cho mọi service
+### 5.2. Do Not Use One Broad-Privilege Token for Every Service
 
-Giả sử backend có một access token `aud=all-internal-services` với quyền đọc hóa đơn, sửa thông tin khách hàng và tạo thanh toán. Nếu token bị lộ ở một service, tác động có thể lan sang mọi API chấp nhận nó.
+Suppose a backend holds an access token with `aud=all-internal-services` granting permissions to read invoices, edit customer records, and create payments. If the token leaks at one service, the impact can spread to every API that accepts it.
 
-Thiết kế an toàn hơn là:
+A safer design is to:
 
-- Cấp token với audience dành cho service cần gọi.
-- Chỉ cấp scope/permission tối thiểu cho tác vụ.
-- Giới hạn thời hạn token và quyền của workload.
-- Tách credential giữa môi trường và giữa các workload.
-- Không ghi token vào log, trace, URL hoặc message không cần thiết.
+- Issue tokens with an audience dedicated to the service being called.
+- Grant only the minimal scope/permission required for the task.
+- Limit token lifetimes and workload privileges.
+- Separate credentials across environments and across workloads.
+- Avoid writing tokens to logs, traces, URLs, or unnecessary messages.
 
-### 5.3. Token forwarding và ủy quyền qua nhiều service
+### 5.3. Token Forwarding and Delegation Across Multiple Services
 
-Một API nhận access token của người dùng rồi chuyển nguyên token đó tới nhiều service phía sau có thể vô tình mở rộng phạm vi sử dụng token. Service nhận tiếp theo có thể không phải audience dự kiến, hoặc có thể sử dụng quyền rộng hơn tác vụ hiện tại.
+An API that receives a user's access token and forwards the exact same token to multiple downstream services may inadvertently expand the token's usage scope. Downstream services might not be the intended audience, or might exercise broader privileges than the current task warrants.
 
-Khi service A cần gọi service B:
+When service A needs to call service B:
 
-1. Xác định request là hành động của chính A hay là hành động được ủy quyền thay người dùng.
-2. Dùng credential của A cho trường hợp workload tự gọi.
-3. Với delegation, dùng cơ chế được authorization server hỗ trợ, chẳng hạn OAuth Token Exchange khi hệ thống triển khai hồ sơ phù hợp, để nhận token dành cho B và giới hạn quyền theo tác vụ.
-4. B xác minh issuer, audience, thời hạn, loại token, client/actor và quyền cần thiết.
+1. Determine whether the request is A's own action or a delegated action on behalf of the user.
+2. Use A's credentials when the workload calls as itself.
+3. For delegation, use a mechanism supported by the authorization server, such as OAuth Token Exchange when the system implements an appropriate profile, to obtain a token intended for B and scoped to the task.
+4. B verifies issuer, audience, expiration, token type, client/actor, and required permissions.
 
-Không biến header hoặc claim do service trước tự khai báo thành bằng chứng độc lập. Nếu service A được phép khẳng định người dùng là Alice, service B phải biết vì sao A có quyền đưa ra khẳng định đó và đường truyền giữa hai service được bảo vệ như thế nào.
+Do not turn self-asserted headers or claims from an upstream service into independent proof. If service A is allowed to assert that the user is Alice, service B must know why A is authorized to make that assertion and how the channel between the two services is protected.
 
-## 6. Các giao thức và cơ chế hỗ trợ ranh giới tin cậy
+## 6. Protocols and Mechanisms Supporting Trust Boundaries
 
-| Cơ chế | Ranh giới được hỗ trợ | Vai trò và giới hạn |
+| Mechanism | Boundary Supported | Role and Limitations |
 | --- | --- | --- |
-| TLS | Browser–server, server–server | Bảo vệ kênh truyền và xác thực endpoint theo chứng chỉ; không thay thế xác thực người dùng hoặc phân quyền |
-| OAuth 2.0 Authorization Code + PKCE | Public client–authorization server | Bảo vệ việc đổi authorization code; không làm public client giữ được client secret |
-| OpenID Connect | Client–identity provider | Chuẩn hóa thông tin xác thực người dùng; ID token dành cho client, không phải access token cho API |
-| JWT/JWS | Issuer–resource server | Mang claims và cung cấp kiểm tra toàn vẹn/xác thực nguồn theo khóa; không che giấu payload |
-| JWE | Issuer–người nhận được phép giải mã | Bảo vệ bí mật nội dung; cần kiểm tra lớp xác thực nguồn riêng khi yêu cầu xác định issuer |
-| OAuth Client Credentials | Workload/client–authorization server | Cấp quyền cho ứng dụng tự gọi API; không đại diện cho người dùng cuối |
-| mTLS | Workload–workload hoặc client–server | Xác thực bằng chứng chỉ hai chiều và bảo vệ kênh; quản lý vòng đời chứng chỉ vẫn là điều kiện bắt buộc |
-| DPoP / token ràng buộc người gửi | Client–resource server | Giảm khả năng dùng token bị đánh cắp ở nơi khác; không bảo vệ khỏi mã độc có thể sử dụng khóa trên chính client |
-| OAuth Token Exchange | Service–authorization server–service đích | Hỗ trợ đổi token/ủy quyền cho audience và phạm vi mới theo chính sách; không tự động làm mọi delegation an toàn |
+| TLS | Browser–server, server–server | Protects the transport channel and authenticates endpoints via certificates; does not replace user authentication or authorization |
+| OAuth 2.0 Authorization Code + PKCE | Public client–authorization server | Protects authorization code exchange; does not enable a public client to hold a client secret |
+| OpenID Connect | Client–identity provider | Standardizes user authentication information; ID token is for the client, not an API access token |
+| JWT/JWS | Issuer–resource server | Carries claims and provides key-based integrity/origin checks; does not conceal payload |
+| JWE | Issuer–authorized decrypting recipient | Protects content confidentiality; requires separate origin verification when issuer identification is required |
+| OAuth Client Credentials | Workload/client–authorization server | Authorizes an application calling an API as itself; does not represent an end user |
+| mTLS | Workload–workload or client–server | Mutual certificate authentication and channel protection; certificate lifecycle management remains mandatory |
+| DPoP / sender-constrained tokens | Client–resource server | Reduces usability of stolen tokens elsewhere; does not protect against malware able to use keys on the client itself |
+| OAuth Token Exchange | Service–authorization server–target service | Supports exchanging/delegating tokens for a new audience and scope per policy; does not automatically make all delegation safe |
 
-Các cơ chế trên có thể kết hợp. Ví dụ, service dùng mTLS để xác thực workload ở tầng kết nối và access token JWT để mô tả quyền ở tầng ứng dụng. Hai lớp này trả lời các câu hỏi khác nhau.
+These mechanisms can be combined. For example, services use mTLS for workload authentication at the transport layer and JWT access tokens to describe permissions at the application layer. These two layers answer different questions.
 
-## 7. Những khái niệm trình duyệt thường bị nhầm với bảo mật API
+## 7. Browser Concepts Commonly Confused With API Security
 
-### 7.1. CORS không phải xác thực và không phải phân quyền
+### 7.1. CORS Is Neither Authentication Nor Authorization
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế browser dùng để quyết định JavaScript từ một origin có được phép đọc phản hồi cross-origin hay không, dựa trên các response header của server và quy tắc trình duyệt.
+**Cross-Origin Resource Sharing (CORS)** is a browser mechanism deciding whether JavaScript from one origin is allowed to read a cross-origin response, based on server response headers and browser rules.
 
-CORS không chứng minh người gọi là ai, không xác minh JWT và không thay thế kiểm tra quyền tại API. Client ngoài browser như script, ứng dụng di động hoặc công cụ dòng lệnh không bị ràng buộc bởi cùng chính sách CORS của browser.
+CORS does not prove who the caller is, does not verify JWTs, and does not replace permission checks at the API. Non-browser clients such as scripts, mobile apps, or CLI tools are not bound by the browser's CORS policy.
 
-Khi dùng credential/cookie cross-origin, cấu hình origin và credential phải chặt chẽ; không phản chiếu tùy tiện mọi origin được gửi lên. CORS cấu hình quá rộng có thể làm lộ phản hồi cho website không mong muốn, nhưng cấu hình CORS đúng vẫn không thay thế xác thực và phân quyền.
+When using cross-origin credentials/cookies, origin and credential configurations must be strict; do not arbitrarily reflect any sent origin. Overly permissive CORS can leak responses to unwanted websites, yet properly configured CORS still does not replace authentication and authorization.
 
-### 7.2. CSRF và XSS là hai rủi ro khác nhau
+### 7.2. CSRF and XSS Are Two Different Risks
 
-| Rủi ro | Cách tấn công | Biện pháp trọng tâm |
+| Risk | Attack Vector | Core Mitigations |
 | --- | --- | --- |
-| **CSRF** | Website khác khiến browser gửi request mang cookie phiên tự động tới ứng dụng | SameSite phù hợp, anti-CSRF token, kiểm tra Origin/Referer, xác nhận thao tác nhạy cảm |
-| **XSS** | Mã độc chạy trong origin hợp lệ và thao tác với trang/phiên của người dùng | Output encoding, API/DOM an toàn, CSP, kiểm soát dependency và giảm quyền JavaScript |
+| **CSRF** | Another website causes the browser to automatically send requests carrying session cookies to the application | Appropriate SameSite, anti-CSRF tokens, Origin/Referer validation, sensitive-action confirmation |
+| **XSS** | Malicious script runs within a legitimate origin and interacts with the user's page/session | Output encoding, safe DOM/APIs, CSP, dependency control, minimizing JavaScript privileges |
 
-`HttpOnly` giúp JavaScript không đọc trực tiếp cookie nhưng không ngăn mã XSS gửi request từ trang đang bị chiếm quyền. Ngược lại, access token chỉ được JavaScript chủ động thêm vào header thường ít chịu kiểu CSRF dựa trên cookie tự động, nhưng nếu token có thể bị XSS đọc thì kẻ tấn công có thể đánh cắp và sử dụng nó.
+`HttpOnly` prevents JavaScript from reading cookies directly, yet does not stop XSS code from sending requests from the compromised page. Conversely, access tokens explicitly attached to headers by JavaScript are generally less susceptible to automatic-cookie-based CSRF, yet if the token can be read by XSS, an attacker can steal and use it.
 
-## 8. Các tình huống sai ranh giới tin cậy
+## 8. Broken Trust Boundary Scenarios
 
-### Tình huống A — Tin dữ liệu phân quyền từ frontend
+### Scenario A — Trusting Authorization Data From the Frontend
 
-Frontend gửi `{ "userId": "alice", "role": "admin" }` cùng request cập nhật hồ sơ. Nếu backend tin trực tiếp các trường này, người dùng có thể sửa request để tự nhận vai trò quản trị. Backend phải lấy danh tính từ ngữ cảnh xác thực đã kiểm tra và lấy quyền từ nguồn/chính sách đáng tin; dữ liệu client gửi chỉ là dữ liệu yêu cầu, không phải bằng chứng quyền.
+The frontend sends `{ "userId": "alice", "role": "admin" }` with a profile update request. If the backend trusts these fields directly, a user can modify the request to claim an admin role. The backend must derive identity from the verified authentication context and obtain permissions from trusted sources/policies; client-submitted data is request data, not proof of privilege.
 
-### Tình huống B — Đặt client secret trong JavaScript
+### Scenario B — Putting a Client Secret in JavaScript
 
-Một SPA gửi `client_secret` khi đổi authorization code vì nghĩ mã nguồn đã được minify. Người dùng có thể tải bundle và đọc secret. Đây là lỗi đặt bí mật qua ranh giới server–browser. Dùng public client với PKCE hoặc chuyển phần giữ credential và đổi code sang BFF/confidential client.
+An SPA sends `client_secret` when exchanging an authorization code assuming the source code was minified. Users can download the bundle and read the secret. This is placing a secret across the server–browser boundary. Use a public client with PKCE or move credential storage and code exchange to a BFF/confidential client.
 
-### Tình huống C — API tin token chỉ vì gateway đã xác thực
+### Scenario C — API Trusts a Token Simply Because the Gateway Verified It
 
-Gateway xác minh chữ ký nhưng chuyển tiếp token có audience dành cho API khác tới service hóa đơn. Service hóa đơn không kiểm tra `aud` và xử lý request. Đây là lỗi token substitution/confused deputy. Resource server cần kiểm tra audience và quyền theo chính sách của chính nó.
+The gateway verifies the signature, yet forwards a token whose audience is for another API to the invoice service. The invoice service skips checking `aud` and processes the request. This is a token substitution / confused deputy bug. Each resource server must verify audience and permissions under its own policy.
 
-### Tình huống D — Dùng ID token gọi API
+### Scenario D — Using an ID Token to Call an API
 
-Frontend nhận ID token có chữ ký hợp lệ từ IdP và gửi tới payment API. Payment API chấp nhận vì thấy `sub`. Nhưng ID token được phát hành cho client, không nhất thiết dành cho payment API. API phải yêu cầu access token đúng audience và hồ sơ token được hỗ trợ.
+The frontend receives a validly signed ID token from the IdP and sends it to the payment API. The payment API accepts it upon seeing `sub`. However, the ID token was issued to the client, not necessarily intended for the payment API. The API must require an access token with the proper audience and supported token profile.
 
-### Tình huống E — Service tin header danh tính từ request nội bộ
+### Scenario E — Service Trusts an Identity Header From an Internal Request
 
-Một service nhận `X-User-Id: admin` và tin đây là header do gateway thêm. Nếu gateway không xóa header client tự gửi, kẻ tấn công có thể tự chọn danh tính. Phải thiết lập ranh giới rõ: gateway loại bỏ header không đáng tin, tạo lại giá trị từ danh tính đã xác thực, bảo vệ kênh tới backend và giới hạn backend chỉ nhận request từ gateway/workload được phép.
+A service receives `X-User-Id: admin` and assumes it was added by the gateway. If the gateway does not strip client-supplied headers, an attacker can choose their own identity. A clear boundary must be established: the gateway strips untrusted headers, regenerates values from the verified identity, protects the channel to the backend, and restricts the backend to accept requests only from permitted gateways/workloads.
 
-### Tình huống F — Chuyển tiếp token người dùng tới mọi service
+### Scenario F — Forwarding a User Token to Every Service
 
-Backend nhận access token dành cho API A, rồi chuyển nguyên token tới service B và C. Các service này cùng chấp nhận một audience rộng và scope lớn. Khi một service bị xâm nhập, token có thể bị dùng ở nhiều nơi. Cần token audience riêng, scope tối thiểu và delegation/token exchange khi cần đại diện người dùng ở service tiếp theo.
+A backend receives an access token intended for API A, then forwards the exact token to services B and C. Those services all accept a broad audience and large scope. If one service is compromised, the token can be used in many places. Use dedicated token audiences, minimal scopes, and delegation/token exchange when representing the user to downstream services.
 
-### Tình huống G — Tin mạng nội bộ
+### Scenario G — Trusting the Internal Network
 
-Service B bỏ qua xác thực vì chỉ nhận request từ subnet nội bộ. Một workload bị xâm nhập hoặc cấu hình mạng sai có thể gọi trực tiếp B. Ranh giới mạng là một lớp kiểm soát hữu ích, nhưng không thay thế danh tính workload, xác minh token và phân quyền.
+Service B skips authentication because it only receives requests from an internal subnet. A compromised workload or network misconfiguration allows direct calls to B. Network boundaries are a useful control layer, yet do not replace workload identity, token verification, and authorization.
 
-### Tình huống H — Token còn chữ ký hợp lệ sau khi người dùng bị khóa
+### Scenario H — Token Retains a Valid Signature After User Lockout
 
-Người dùng bị khóa tài khoản nhưng JWT đã phát hành vẫn còn hạn. Chữ ký vẫn đúng vì nội dung token chưa thay đổi. Resource server cần chính sách về TTL, trạng thái tài khoản, thu hồi, introspection hoặc danh sách từ chối cho trường hợp cần vô hiệu hóa nhanh.
+A user's account is locked, yet an already-issued JWT has not expired. The signature remains valid because the token content has not changed. The resource server needs policies covering TTL, account status, revocation, introspection, or denylists for rapid invalidation needs.
 
-## 9. Quy trình thiết kế và rà soát ranh giới tin cậy
+## 9. Process for Designing and Reviewing Trust Boundaries
 
-Với mỗi luồng dữ liệu, hãy xác định thành phần gửi, thành phần nhận, dữ liệu đi qua, danh tính được khẳng định và hành động cuối cùng. Sau đó trả lời các câu hỏi sau:
+For each data flow, identify the sender, recipient, data in transit, asserted identity, and final action. Then answer these questions:
 
-1. **Nguồn gốc:** issuer hoặc workload nào được phép gửi? Khóa, chứng chỉ hoặc credential nào chứng minh danh tính đó?
-2. **Đối tượng nhận:** token có đúng `aud` và loại token cho thành phần đang xử lý không?
-3. **Toàn vẹn:** chữ ký/MAC hoặc cơ chế bảo vệ thông điệp có bao phủ phần dữ liệu cần tin không?
-4. **Bí mật:** dữ liệu nào được phép xuất hiện ở browser, log, URL, trace và message queue? Có cần JWE hoặc mã hóa ở tầng lưu trữ không?
-5. **Quyền:** scope, tenant, quyền sở hữu và trạng thái hiện tại có cho phép hành động này không?
-6. **Ủy quyền:** request đại diện cho ứng dụng hay người dùng? Có đang chuyển tiếp quyền vượt mục đích ban đầu không?
-7. **Chống lạm dụng:** token có thể bị đánh cắp, phát lại hoặc dùng ở service khác không? TTL, sender constraint và thu hồi được thiết kế ra sao?
-8. **Bảo vệ client:** browser có giữ bí mật không cần thiết? Cookie có CSRF protection? Ứng dụng có giảm thiểu XSS và token exposure?
-9. **Kiểm soát nội bộ:** service có xác minh độc lập? Gateway có loại bỏ header giả mạo? Network policy và workload identity có phù hợp?
-10. **Quan sát:** log có ghi lý do từ chối mà không ghi token, secret hoặc dữ liệu nhạy cảm không?
+1. **Origin:** which issuer or workload is permitted to send? Which key, certificate, or credential proves that identity?
+2. **Recipient:** does the token have the correct `aud` and token type for the processing component?
+3. **Integrity:** does the signature/MAC or message protection mechanism cover the data that needs to be trusted?
+4. **Confidentiality:** what data is allowed to appear in browsers, logs, URLs, traces, and message queues? Is JWE or storage encryption needed?
+5. **Permissions:** do scope, tenant, ownership, and current state permit this action?
+6. **Delegation:** does the request represent an application or a user? Is authority being forwarded beyond its original purpose?
+7. **Abuse resistance:** can the token be stolen, replayed, or used at another service? How are TTL, sender constraints, and revocation designed?
+8. **Client protection:** does the browser hold unnecessary secrets? Do cookies have CSRF protection? Does the app mitigate XSS and token exposure?
+9. **Internal controls:** do services verify independently? Does the gateway strip spoofed headers? Are network policies and workload identities appropriate?
+10. **Observability:** do logs record rejection reasons without logging tokens, secrets, or sensitive data?
 
-### Bảng kiểm theo từng ranh giới
+### Per-Boundary Checklist
 
-| Luồng | Bằng chứng cần xác minh | Quyết định cần thực hiện |
+| Flow | Evidence to Verify | Decision to Enforce |
 | --- | --- | --- |
-| Browser → BFF | Session cookie hợp lệ, CSRF/origin theo chính sách, dữ liệu đầu vào | Người dùng có được thực hiện hành động qua BFF không? |
-| Browser → API | Access token đúng issuer, audience, thời hạn, loại token và quyền | API này có chấp nhận token và cho phép hành động không? |
-| BFF → API | Danh tính BFF, access token dành cho API, delegation nếu đại diện user | BFF được phép gọi API này với quyền nào? |
-| Gateway → Service | Danh tính gateway/workload, token đúng audience, header đã chuẩn hóa | Service có chấp nhận request và có quyền truy cập tài nguyên không? |
-| Service A → Service B | Danh tính A, token/ủy quyền dành cho B, phạm vi tối thiểu | B có thực thi đúng tác vụ A được phép yêu cầu không? |
-| Service → đối tác | Credential/khóa của tích hợp, audience và hợp đồng webhook/API | Đối tác có đúng danh tính và chỉ nhận dữ liệu được phép không? |
+| Browser → BFF | Valid session cookie, CSRF/origin per policy, input data | Is the user permitted to perform the action via the BFF? |
+| Browser → API | Access token with right issuer, audience, expiration, token type, and permissions | Does this API accept the token and allow the action? |
+| BFF → API | BFF identity, access token intended for the API, delegation if acting for a user | Is the BFF permitted to call this API with these privileges? |
+| Gateway → Service | Gateway/workload identity, right-audience token, sanitized headers | Does the service accept the request and authorize access to the resource? |
+| Service A → Service B | A's identity, token/delegation intended for B, minimal scope | Should B execute the exact task A is permitted to request? |
+| Service → partner | Integration credentials/keys, audience, and webhook/API contract | Does the partner have the right identity and receive only permitted data? |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Có thể giữ OAuth client secret an toàn trong JavaScript frontend bằng cách minify không? | **Không.** Mã và cấu hình gửi tới browser có thể bị xem; frontend là public client. |
-| PKCE có thay thế việc xác minh access token tại API không? | **Không.** PKCE bảo vệ việc đổi authorization code, API vẫn phải xác minh access token. |
-| CORS có ngăn một script ngoài browser hoặc người dùng tự gửi request tới API không? | **Không.** CORS là cơ chế browser kiểm soát việc đọc phản hồi cross-origin. |
-| JWT có audience dành cho service A có mặc nhiên hợp lệ tại service B không? | **Không.** B phải kiểm tra audience và hồ sơ token của chính B. |
-| API gateway đã xác minh token thì service phía sau có thể bỏ qua mọi kiểm tra không? | **Không.** Service cần bảo vệ tài nguyên và thực thi quyền thuộc phạm vi của nó. |
-| Cookie HttpOnly có ngăn CSRF không? | **Không.** HttpOnly ngăn JavaScript đọc cookie; CSRF cần biện pháp riêng. |
-| mTLS có tự quyết định người dùng được đọc hóa đơn nào không? | **Không.** mTLS xác thực workload/endpoint; quyền trên tài nguyên vẫn cần được đánh giá. |
-| Access token bị đánh cắp nhưng còn hạn có thể bị sử dụng lại không? | **Có**, nếu token là bearer và không có cơ chế ràng buộc/thu hồi phù hợp. |
-| Service A có nên chuyển nguyên token của người dùng tới mọi service không? | **Không mặc định.** Cần kiểm tra audience, quyền và dùng delegation/token exchange khi phù hợp. |
+| Can an OAuth client secret be kept safe in frontend JavaScript by minifying it? | **No.** Code and config sent to the browser can be inspected; the frontend is a public client. |
+| Does PKCE replace access token verification at the API? | **No.** PKCE protects authorization code exchange; the API must still verify the access token. |
+| Does CORS prevent a non-browser script or user from sending requests directly to an API? | **No.** CORS is a browser mechanism controlling cross-origin response reading. |
+| Is a JWT with an audience for service A implicitly valid at service B? | **No.** B must verify its own audience and token profile. |
+| If an API gateway already verified a token, can downstream services skip all checks? | **No.** Services must protect their resources and enforce permissions within their scope. |
+| Does an HttpOnly cookie prevent CSRF? | **No.** HttpOnly prevents JavaScript from reading the cookie; CSRF requires separate mitigations. |
+| Does mTLS by itself decide which invoices a user can read? | **No.** mTLS authenticates workloads/endpoints; resource permissions still must be evaluated. |
+| Can a stolen but unexpired access token be reused? | **Yes**, if it is a bearer token without appropriate binding/revocation mechanisms. |
+| Should service A forward a user's raw token to every service? | **Not by default.** Audience and permissions must be checked, using delegation/token exchange when appropriate. |
 
-## 11. Những nguyên tắc cần ghi nhớ
+## 11. Principles to Remember
 
-- Browser là miền do người dùng kiểm soát; không nhúng bí mật và không tin dữ liệu phân quyền do frontend tự khai báo.
-- Dùng Authorization Code Flow với PKCE cho public client; dùng BFF khi muốn giữ access/refresh token ở server và quản lý session qua cookie an toàn.
-- ID token phục vụ client xác nhận đăng nhập; access token dành cho resource server. Luôn kiểm tra issuer, audience, thời hạn, loại token và quyền.
-- Mỗi API/service phải thực thi chính sách tại ranh giới tài nguyên của mình. Gateway và mạng nội bộ là lớp kiểm soát bổ sung.
-- Phân biệt danh tính người dùng với danh tính workload; phân biệt ứng dụng tự gọi với ứng dụng gọi thay người dùng.
-- Dùng audience và scope hẹp, token ngắn hạn, quản lý khóa/credential riêng cho từng workload và cơ chế delegation rõ ràng.
-- CORS, TLS, chữ ký JWT, mTLS, CSRF protection và phân quyền giải quyết các vấn đề khác nhau; không cơ chế đơn lẻ nào thay thế toàn bộ các lớp còn lại.
+- The browser is a user-controlled domain; do not embed secrets and do not trust self-asserted authorization data from the frontend.
+- Use Authorization Code Flow with PKCE for public clients; use a BFF when keeping access/refresh tokens server-side and managing sessions via secure cookies.
+- ID tokens serve clients to confirm login; access tokens are for resource servers. Always validate issuer, audience, expiration, token type, and permissions.
+- Every API/service must enforce policies at its own resource boundary. Gateways and internal networks are supplementary control layers.
+- Distinguish user identity from workload identity; distinguish an application calling as itself from an application calling on behalf of a user.
+- Use narrow audiences and scopes, short-lived tokens, per-workload credentials/keys, and explicit delegation mechanisms.
+- CORS, TLS, JWT signatures, mTLS, CSRF protection, and authorization solve different problems; no single mechanism replaces all the others.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 7636 – Proof Key for Code Exchange by OAuth Public Clients (PKCE)](https://www.rfc-editor.org/rfc/rfc7636)

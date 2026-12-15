@@ -1,36 +1,36 @@
 # Wireless client isolation
 
-> **Chương:** Wireless security  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Phạm vi:** Cô lập các thiết bị người dùng trong mạng Wi-Fi, kết hợp bảo vệ lớp 2, VLAN/subnet, firewall, xác thực 802.1X, VPN/ZTNA, DNS/DHCP, IDS/IPS và giám sát hạ tầng cloud. Bài viết tập trung vào thiết kế, kiểm chứng và vận hành an toàn thay vì chỉ bật một tùy chọn trên access point.
+> **Chapter:** Wireless security  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Scope:** Isolating user devices on Wi-Fi networks, combining Layer-2 protections, VLANs/subnets, firewalls, 802.1X authentication, VPN/ZTNA, DNS/DHCP, IDS/IPS, and cloud infrastructure monitoring. This article focuses on secure design, verification, and operations rather than merely toggling an option on an access point.
 
-## 1. Wireless client isolation là gì?
+## 1. What is wireless client isolation?
 
-**Wireless client isolation** (còn gọi **AP isolation**, **station isolation**, **peer-to-peer blocking** hoặc **client-to-client isolation**, tùy sản phẩm) là cơ chế hạn chế lưu lượng **trực tiếp giữa những client không dây** được kết nối vào một mạng Wi-Fi. Mục đích là giảm khả năng một thiết bị người dùng tiếp cận hoặc ảnh hưởng tới thiết bị người dùng khác trong cùng môi trường vô tuyến, đặc biệt ở mạng **Guest**, mạng dùng chung hoặc mạng có thiết bị không đáng tin.
+**Wireless client isolation** (also called **AP isolation**, **station isolation**, **peer-to-peer blocking**, or **client-to-client isolation**, depending on the product) is a mechanism that restricts **direct traffic between wireless clients** connected to a Wi-Fi network. Its goal is to reduce the ability of one user device to reach or affect another user device within the same wireless environment, especially on **Guest** networks, shared networks, or networks hosting untrusted devices.
 
-Ví dụ: khách A và khách B đều kết nối vào SSID **Guest-WiFi**. Theo thiết kế, mỗi khách cần truy cập Internet, DNS và dịch vụ đăng nhập mạng, nhưng **không cần truy cập máy tính hoặc điện thoại của khách còn lại**. Client isolation giúp hạn chế đường kết nối A → B ngay khi lưu lượng đi qua AP/controller được cấu hình bảo vệ.
+For example: Guest A and Guest B both connect to the SSID **Guest-WiFi**. By design, each guest needs access to the Internet, DNS, and network onboarding services, yet **has no need to reach the other guest's laptop or phone**. Client isolation restricts the A → B path whenever traffic traverses the protected AP/controller.
 
-**Điều quan trọng:** tên gọi này **không có một phạm vi thực thi thống nhất giữa các hãng**. Có sản phẩm chỉ chặn hai thiết bị gắn trên **cùng một BSS/AP**, có sản phẩm bảo vệ xuyên AP/controller, có sản phẩm chặn cả lưu lượng tới client có dây trong cùng VLAN, và có sản phẩm có ngoại lệ riêng cho multicast hoặc các dịch vụ khám phá thiết bị. Do đó không được kết luận "đã cô lập toàn bộ Guest" chỉ vì giao diện quản trị hiển thị công tắc **Client Isolation = On**.
+**Crucial point:** this feature name **does not have a uniform enforcement scope across vendors**. Some products block only two devices attached to the **same BSS/AP**, some enforce across APs/controllers, some also block traffic toward wired clients on the same VLAN, and some carve out exceptions for multicast or service discovery. Therefore, never conclude “all Guests are completely isolated” just because the admin UI shows **Client Isolation = On**.
 
-Wireless client isolation là **một lớp giảm rủi ro**: không thay thế xác thực Wi-Fi, mã hóa WPA2/WPA3, 802.1X, phân đoạn VLAN, firewall, kiểm tra quyền ở ứng dụng hoặc bảo vệ endpoint.
+Wireless client isolation is **one risk-reduction layer**: it does not replace Wi-Fi authentication, WPA2/WPA3 encryption, 802.1X, VLAN segmentation, firewalls, application authorization, or endpoint protection.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích luồng trao đổi giữa các station, AP, switch, gateway và controller.
-2. Phân biệt **intra-BSS isolation, inter-BSS/inter-AP isolation**, tách VLAN/subnet và firewall policy.
-3. Đánh giá rủi ro còn lại với **IPv4, IPv6, ARP, NDP, DHCP, DNS, mDNS, multicast** và thiết bị có dây.
-4. Thiết kế SSID Guest/Corporate/IoT với chính sách cô lập phù hợp nghiệp vụ.
-5. Phân biệt client isolation với **WPA3, PMF, 802.1X, NAC, microsegmentation và ZTNA**.
-6. Kiểm thử kết quả trên nhiều AP, nhiều loại client và nhiều đường định tuyến thay vì chỉ đọc trạng thái cấu hình.
-7. Chẩn đoán false positive, cấu hình thiếu, truy cập ngang trái phép và lỗi sau roaming/firmware update.
+1. Explain traffic flows across stations, APs, switches, gateways, and controllers.
+2. Distinguish **intra-BSS isolation, inter-BSS/inter-AP isolation**, VLAN/subnet separation, and firewall policies.
+3. Evaluate residual risks involving **IPv4, IPv6, ARP, NDP, DHCP, DNS, mDNS, multicast**, and wired devices.
+4. Design Guest/Corporate/IoT SSIDs with business-aligned isolation policies.
+5. Distinguish client isolation from **WPA3, PMF, 802.1X, NAC, microsegmentation, and ZTNA**.
+6. Test outcomes across multiple APs, client types, and routing paths instead of only reading config status.
+7. Diagnose false positives, missing configs, unauthorized lateral access, and failures after roaming or firmware updates.
 
-## 2. Nền tảng Wi-Fi: station, BSS, AP, SSID và phân đoạn mạng
+## 2. Wi-Fi fundamentals: station, BSS, AP, SSID, and segmentation
 
-**Station (STA)** là một thiết bị tham gia mạng IEEE 802.11, ví dụ laptop, điện thoại, máy quét mã hoặc cảm biến IoT. **Access Point (AP)** cung cấp kết nối không dây tới hệ thống phân phối (distribution system), thường nối với switch hoặc controller. **SSID** là tên mạng hiển thị cho người dùng; **BSS** là một tập kết nối vô tuyến do một AP/radio cung cấp, thường gắn với một **BSSID** cụ thể.
+A **Station (STA)** is a device participating in an IEEE 802.11 network, such as a laptop, phone, barcode scanner, or IoT sensor. An **Access Point (AP)** provides wireless connectivity to the distribution system, typically connected to a switch or controller. An **SSID** is the network name displayed to users; a **BSS** is a wireless association cell served by an AP/radio, usually tied to a specific **BSSID**.
 
-Nhiều AP có thể phát **cùng SSID** để mở rộng vùng phủ. Khi đó hai client cùng SSID **không nhất thiết cùng AP hoặc cùng BSSID**; chính sự khác biệt này ảnh hưởng đáng kể tới phạm vi cô lập.
+Multiple APs can broadcast the **same SSID** to extend coverage. In that case, two clients on the same SSID are **not necessarily on the same AP or same BSSID**; that distinction strongly affects isolation scope.
 
 ~~~mermaid
 flowchart TB
@@ -44,98 +44,98 @@ flowchart TB
     GW --> INET[Internet]
 ~~~
 
-**Ba loại đường đi** cần phân biệt:
+**Three path types** must be distinguished:
 
-- **A → B:** hai client trên cùng AP/BSS. AP có thể kiểm soát forwarding nội bộ giữa các station nếu hỗ trợ và cấu hình đúng.
-- **A → C:** hai client cùng SSID nhưng khác AP. Lưu lượng có thể đi qua distribution switch, controller hoặc tunnel; nếu AP chỉ kiểm soát nội bộ, đường liên AP có thể vẫn hoạt động.
-- **A → thiết bị có dây:** ví dụ máy in nối switch trong cùng VLAN. Nhiều tính năng "wireless isolation" không chặn đường này nếu traffic rời AP rồi được switch chuyển tới thiết bị có dây.
+- **A → B:** two clients on the same AP/BSS. The AP can control internal forwarding between stations if supported and configured properly.
+- **A → C:** two clients on the same SSID but different APs. Traffic may traverse a distribution switch, controller, or tunnel; if APs filter only locally, the inter-AP path can remain open.
+- **A → wired device:** for example, a switch-connected printer in the same VLAN. Many “wireless isolation” features do not block this path once traffic leaves the AP and switches to a wired device.
 
-### 2.1. Các thuật ngữ cần nhớ
+### 2.1. Terms to remember
 
-| Thuật ngữ | Ý nghĩa | Liên quan tới client isolation |
+| Term | Meaning | Relation to client isolation |
 |---|---|---|
-| **STA/Client** | Thiết bị đầu cuối dùng Wi-Fi | Đối tượng thường cần hạn chế tiếp cận client khác |
-| **AP** | Thiết bị kết nối station tới distribution network | Có thể thực thi chính sách intra-BSS |
-| **BSSID/BSS** | Định danh và miền liên kết vô tuyến cụ thể | Phạm vi của nhiều tính năng AP isolation |
-| **SSID** | Tên mạng logic do một hay nhiều AP phát | Cùng SSID không bảo đảm cùng enforcement point |
-| **VLAN** | Miền L2 logic trên mạng có dây hoặc khi ánh xạ từ SSID | Tách broadcast domain nếu cấu hình đúng |
-| **Subnet/VRF** | Miền địa chỉ và/hoặc bảng định tuyến độc lập | Tách định tuyến, thường cần firewall ở điểm kết nối |
-| **WLC/Controller** | Hệ quản lý hoặc điểm chuyển tiếp Wi-Fi tùy kiến trúc | Có thể thực thi isolation giữa nhiều AP |
-| **Local bridging** | AP đưa frame tới VLAN tại switch gần nhất | Traffic liên AP có thể qua switching L2 thông thường |
-| **Central tunneling** | AP đóng gói traffic về controller/gateway | Policy thường phụ thuộc điểm chấm dứt tunnel và thực thi |
-| **Peer-to-peer blocking** | Nhãn tính năng theo sản phẩm | Phải đọc rõ có chặn intra/inter AP, wired, multicast hay không |
+| **STA/Client** | End-user Wi-Fi device | Subject typically restricted from reaching other clients |
+| **AP** | Device connecting stations to the distribution network | Can enforce intra-BSS policies |
+| **BSSID/BSS** | Identifier and domain of a specific radio link | Enforcement scope of many AP isolation features |
+| **SSID** | Logical network name broadcast by one or more APs | Same SSID does not guarantee the same enforcement point |
+| **VLAN** | Logical L2 domain on wired networks or mapped from SSID | Separates broadcast domains if properly configured |
+| **Subnet/VRF** | Independent address space and/or routing table | Separates routing; typically needs firewalls at interconnection points |
+| **WLC/Controller** | Wi-Fi manager or forwarding point depending on architecture | Can enforce isolation across multiple APs |
+| **Local bridging** | AP drops frames onto the VLAN at the nearest switch | Inter-AP traffic can traverse standard L2 switching |
+| **Central tunneling** | AP encapsulates traffic back to a controller/gateway | Policy generally depends on tunnel termination and enforcement |
+| **Peer-to-peer blocking** | Vendor-specific feature label | Check docs on whether it blocks intra/inter AP, wired, and multicast |
 
-## 3. Cơ chế cô lập client ở lớp 2
+## 3. Layer-2 client isolation mechanics
 
-Khi station A muốn gửi một frame tới station B, AP hoặc hệ thống phân phối có thể biết **nguồn và đích** là các station thuộc phạm vi cần cô lập. Tùy kiến trúc, nó có thể **không chuyển tiếp lưu lượng unicast** giữa hai client dù mỗi bên vẫn có quyền truy cập gateway, DNS hoặc Internet.
+When station A wants to send a frame to station B, the AP or distribution system can recognize both **source and destination** as stations within the isolated scope. Depending on architecture, it can **stop forwarding unicast traffic** between the two clients while still letting each reach the gateway, DNS, or Internet.
 
-### 3.1. Mô hình logic
+### 3.1. Logical model
 
 ~~~mermaid
 flowchart LR
-    A[Wi-Fi Client A] -->|Lưu lượng tới B| P[AP / Enforcement point]
+    A[Wi-Fi Client A] -->|Traffic to B| P[AP / Enforcement point]
     P --x B[Wi-Fi Client B]
-    A -->|Lưu lượng tới gateway| P
+    A -->|Traffic to gateway| P
     P --> G[Gateway / DHCP / DNS / Internet]
 ~~~
 
-Sơ đồ thể hiện mục tiêu cô lập, **không mô tả một cách xử lý frame duy nhất của mọi hãng**. Một số thiết bị lọc traffic ngay khi nhận từ STA, một số dùng policy ở bridge/controller; một số chỉ hạn chế peer unicast trong khi vẫn cho phép một số dạng broadcast/multicast phục vụ mạng.
+This diagram illustrates the isolation goal, **not a single uniform frame-handling method across all vendors**. Some devices filter right on STA ingress, some enforce at a bridge/controller policy; some restrict only peer unicast while allowing certain broadcasts/multicasts needed by the network.
 
-### 3.2. Cùng SSID không có nghĩa cùng phạm vi thực thi
+### 3.2. Same SSID does not mean same enforcement scope
 
-| Tình huống | Có được cô lập chỉ bằng tùy chọn AP isolation? | Việc cần kiểm chứng |
+| Situation | Isolated solely by AP isolation toggle? | What must be verified |
 |---|---|---|
-| Hai client cùng BSS trên một AP | Thường là mục tiêu chính, nhưng tùy sản phẩm | Thử unicast IPv4/IPv6 và kiểm tra log/behavior |
-| Hai client cùng SSID, khác AP | **Không thể giả định** | Kiểm tra policy controller, VLAN, switching và roaming |
-| Hai client khác SSID nhưng cùng VLAN | **Không thể giả định** | Policy theo SSID/BSS hay theo port/VLAN? |
-| Client Wi-Fi → máy có dây cùng VLAN | **Không thể giả định** | Firewall nội VLAN, PVLAN hoặc L2 ACL có áp không? |
-| Client Wi-Fi → client ở subnet khác | Thường đi qua router nếu khác subnet | L3 firewall/ACL và route có thực thi deny không? |
-| Client Wi-Fi → Internet | Thường là lưu lượng cần cho phép | NAT, DNS, captive portal và policy egress |
-| Hai client kết nối trực tiếp không qua AP | Thường ngoài phạm vi AP isolation | Wi-Fi Direct, Bluetooth hoặc kênh peer khác |
+| Two clients in same BSS on one AP | Usually the primary target, though vendor-dependent | Test IPv4/IPv6 unicast and inspect logs/behavior |
+| Two clients on same SSID, different APs | **Cannot be assumed** | Check controller policies, VLANs, switching, and roaming |
+| Two clients on different SSIDs yet same VLAN | **Cannot be assumed** | Is policy per-SSID/BSS or per-port/VLAN? |
+| Wi-Fi client → wired machine in same VLAN | **Cannot be assumed** | Are intra-VLAN firewall, PVLAN, or L2 ACLs applied? |
+| Wi-Fi client → client in another subnet | Usually traverses router across subnets | Do L3 firewalls/ACLs and routes enforce deny? |
+| Wi-Fi client → Internet | Typically permitted traffic | NAT, DNS, captive portal, and egress policy |
+| Two clients communicating directly without AP | Typically outside AP isolation scope | Wi-Fi Direct, Bluetooth, or other peer channels |
 
-**Nguyên tắc kiểm chứng:** một tùy chọn trên AP chỉ có giá trị trong **phạm vi data path mà nó kiểm soát được**. Những đường đi vòng qua điểm đó phải được giải quyết bằng phân đoạn, policy controller, switch ACL, firewall và NAC.
+**Verification principle:** an AP toggle is only effective within the **data path it actually controls**. Paths bypassing that point must be addressed via segmentation, controller policies, switch ACLs, firewalls, and NAC.
 
-## 4. Phân biệt client isolation với các cơ chế bảo mật khác
+## 4. Distinguishing client isolation from other security mechanisms
 
-| Biện pháp | Chủ yếu giải quyết | Không được suy ra |
+| Control | Primarily addresses | Do not infer |
 |---|---|---|
-| **Wireless client isolation** | Giảm lưu lượng peer-to-peer qua Wi-Fi infrastructure | Không mã hóa traffic, không thay xác thực người dùng |
-| **WPA2/WPA3-Personal** | Bảo vệ truy cập và bảo mật trên liên kết Wi-Fi theo chế độ hỗ trợ | Không mặc nhiên chặn client cùng SSID truy cập nhau |
-| **WPA2/WPA3-Enterprise + 802.1X** | Xác thực danh tính/device qua EAP/RADIUS và thiết lập quyền truy cập | Thiết bị đã xác thực vẫn có thể cần cô lập ngang |
-| **Protected Management Frames (PMF)** | Bảo vệ các management frame phù hợp với phạm vi chuẩn | Không áp firewall policy giữa hai client |
-| **VLAN/subnet segmentation** | Tách miền L2/L3 theo zone hoặc nhóm thiết bị | Hai client cùng VLAN vẫn có thể giao tiếp nếu không có L2 policy |
-| **Firewall / ACL** | Cho phép hoặc từ chối lưu lượng qua điểm thực thi | Firewall giữa subnet có thể không thấy traffic cùng VLAN |
-| **Private VLAN / port isolation** | Hạn chế kết nối L2 giữa những switch port được định nghĩa | Phải xem cách AP uplink đưa nhiều STA qua một port |
-| **Microsegmentation / identity policy** | Kiểm soát traffic theo workload/identity và ngữ cảnh | Cần enforcement tại data path thật, không chỉ gắn nhãn |
-| **VPN/ZTNA** | Kiểm soát truy cập tới dịch vụ riêng qua kênh được quản lý | Không mặc nhiên ngăn Wi-Fi client trao đổi ở mạng cục bộ |
-| **Endpoint firewall** | Chặn kết nối đến/từ từng thiết bị | Không thay cô lập hạ tầng khi endpoint không được quản lý |
+| **Wireless client isolation** | Reduces peer-to-peer traffic across Wi-Fi infrastructure | Does not encrypt traffic or replace user auth |
+| **WPA2/WPA3-Personal** | Protects access and Wi-Fi link security per supported mode | Does not inherently block clients on the same SSID from reaching each other |
+| **WPA2/WPA3-Enterprise + 802.1X** | Authenticates user/device identity via EAP/RADIUS and sets access rights | Authenticated devices may still require lateral isolation |
+| **Protected Management Frames (PMF)** | Protects applicable management frames per standard scope | Does not enforce a firewall policy between two clients |
+| **VLAN/subnet segmentation** | Separates L2/L3 domains by zone or device group | Two clients in the same VLAN can still talk without L2 policy |
+| **Firewall / ACL** | Permits or denies traffic at enforcement points | An inter-subnet firewall may never see intra-VLAN traffic |
+| **Private VLAN / port isolation** | Limits L2 connectivity between defined switchports | Inspect how an AP uplink multiplexes many STAs onto one port |
+| **Microsegmentation / identity policy** | Controls traffic by workload/identity and context | Needs enforcement on the real data path, not just labels |
+| **VPN/ZTNA** | Controls access to private services over managed tunnels | Does not inherently prevent local Wi-Fi peer exchanges |
+| **Endpoint firewall** | Blocks inbound/outbound connections on individual hosts | Does not replace infrastructure isolation for unmanaged endpoints |
 
-**WPA3 không phải Client Isolation.** Mã hóa và xác thực liên kết bảo vệ một nhóm rủi ro khác với **phân quyền giao tiếp giữa các station**. Trên mạng corporate, 802.1X có thể xác thực tốt từng user/device nhưng vẫn cần chính sách east–west phù hợp.
+**WPA3 is not Client Isolation.** Link encryption and authentication address a different risk class from **station-to-station communication control**. On corporate networks, 802.1X cleanly authenticates users/devices, yet east–west policies are still necessary.
 
-## 5. Threat modeling: cô lập nhằm giảm rủi ro nào?
+## 5. Threat modeling: which risks does isolation reduce?
 
-Giả sử một SSID Guest phục vụ nhiều người không có quan hệ tin cậy. Mỗi thiết bị có thể bị nhiễm mã độc, cấu hình kém an toàn hoặc tự chạy dịch vụ chia sẻ file. Nếu các client tự nhìn thấy nhau trong cùng LAN, các nguy cơ gồm:
+Suppose a Guest SSID serves strangers with no mutual trust. Any device could be infected with malware, insecurely configured, or running file-sharing services. If clients can see each other on the same LAN, risks include:
 
-| Tài sản / luồng | Rủi ro khi không cô lập | Biện pháp liên quan |
+| Asset / flow | Risk without isolation | Related controls |
 |---|---|---|
-| **Laptop/điện thoại khách** | Máy khác có thể thử truy cập dịch vụ mạng phơi ra | Client isolation, host firewall, cập nhật thiết bị |
-| **Thiết bị IoT/camera** | Một thiết bị ít được vá có thể tiếp cận thiết bị cùng mạng | IoT VLAN, isolation và firewall per-device/service |
-| **Thông tin ARP/ND** | Giả mạo ánh xạ L2 hoặc traffic chuyển sai hướng trong môi trường thiếu bảo vệ | Client isolation đúng phạm vi, DAI/ND inspection, NAC |
-| **Máy in / cast receiver** | Người dùng lạ có thể tìm và gửi yêu cầu tới dịch vụ | Service-specific gateway/ACL, xác thực ứng dụng |
-| **DNS/DHCP/gateway** | Client lạ có thể giả mạo dịch vụ cấu hình mạng trong một số thiết kế | DHCP snooping, RA Guard, DNS policy, kiểm soát L2 |
-| **Mạng quản trị** | Guest truy cập được IP quản trị AP/switch/controller | VLAN/VRF tách, L3 firewall, IAM, MFA |
-| **Ứng dụng nội bộ** | Khách dùng Wi-Fi có tuyến tới API/DB/SSO nội bộ | Default deny từ Guest; truy cập cần qua cơ chế danh tính |
-| **Tính sẵn sàng** | Một client phát traffic bất thường gây ảnh hưởng nhiều thiết bị | Rate limit/QoS, WIDS/WIPS khi phù hợp, giám sát AP |
+| **Guest laptops/phones** | Neighboring machines probe exposed network services | Client isolation, host firewalls, device updates |
+| **IoT devices/cameras** | Unpatched device reaches peers on the same network | IoT VLAN, isolation, and per-device/service firewalls |
+| **ARP/ND info** | L2 mapping spoofing or misrouted traffic in unprotected settings | Scoped client isolation, DAI/ND inspection, NAC |
+| **Printers / cast receivers** | Strangers discover and send requests to devices | Service-specific gateways/ACLs, app authentication |
+| **DNS/DHCP/gateway** | Rogue client spoofs network config services in some designs | DHCP snooping, RA Guard, DNS policy, L2 controls |
+| **Management network** | Guests reach AP/switch/controller management IPs | Separate VLAN/VRF, L3 firewall, IAM, MFA |
+| **Internal apps** | Wi-Fi guests gain paths to internal APIs/DBs/SSO | Default deny from Guest; access must go through identity controls |
+| **Availability** | One client floods traffic disrupting peers | Rate limits/QoS, WIDS/WIPS where appropriate, AP monitoring |
 
-**Client isolation không chặn mọi tấn công vô tuyến** như gây nhiễu RF, rogue AP, tấn công vật lý hoặc những giao thức peer-to-peer không đi qua AP. Nó cũng không thay **phân quyền nghiệp vụ** ở website/API hoặc bảo vệ truy cập quản trị.
+**Client isolation does not stop all wireless attacks**, such as RF jamming, rogue APs, physical tampering, or peer protocols bypassing the AP. Nor does it replace **business authorization** in websites/APIs or admin access protection.
 
-### 5.1. Giả định tin cậy
+### 5.1. Trust assumptions
 
-Thiết kế phải trả lời: **Ai là client không tin cậy? Có được truy cập client khác không? Có ngoại lệ phục vụ máy in/IoT không? Network nào là vùng quản trị?** Đừng đưa tất cả thiết bị nhân viên vào cùng một nhóm cô lập nếu ứng dụng cộng tác nội bộ phụ thuộc giao tiếp LAN trực tiếp mà chưa được khảo sát.
+Designs must answer: **Who is untrusted? May they reach other clients? Are printer/IoT exceptions needed? Which network is management?** Do not lump all employee devices into strict isolation if internal collaboration tools rely on direct LAN reachability that has not been surveyed.
 
-## 6. Kiến trúc tham chiếu: Corporate, Guest, IoT và Management
+## 6. Reference architecture: Corporate, Guest, IoT, and Management
 
-Một doanh nghiệp giả định có văn phòng, Wi-Fi nhiều AP, hệ thống VPN cho nhân viên, cloud application và DNS/DHCP nội bộ. Kiến trúc logic:
+A hypothetical enterprise has an office, multi-AP Wi-Fi, employee VPN, cloud apps, and internal DNS/DHCP. Logical architecture:
 
 ~~~mermaid
 flowchart TB
@@ -158,41 +158,41 @@ flowchart TB
     VG -. Client-to-client DENY .-> VG
 ~~~
 
-Các VLAN/subnet được chọn chỉ để minh họa. **Một sơ đồ có nhiều VLAN không chứng minh client isolation hoạt động**: traffic giữa các thiết bị trong **cùng VLAN** có thể được chuyển bằng switch mà không qua firewall L3. Cần kết hợp chức năng chặn tại AP/controller, L2 switch policy hoặc kiến trúc per-client/identity segmentation.
+VLANs/subnets shown are purely illustrative. **A diagram with multiple VLANs does not prove client isolation works**: traffic between devices in the **same VLAN** can switch directly without crossing the L3 firewall. Combine AP/controller blocking, L2 switch policy, or per-client/identity segmentation.
 
-### 6.1. Ma trận zone gợi ý
+### 6.1. Suggested zone matrix
 
-| Luồng | Hành động mặc định | Điều kiện/giải thích |
+| Flow | Default action | Condition/explanation |
 |---|---|---|
-| Guest client → Guest client cùng AP | **Deny** | Không cần peer-to-peer cho dịch vụ Internet công cộng |
-| Guest client → Guest client ở AP khác | **Deny** | Cần inter-AP/controller/L2 policy thực sự |
-| Guest client → Internet | **Allow có kiểm soát** | DNS, NAT/egress và các chính sách chấp nhận sử dụng |
-| Guest client → DNS/DHCP/captive portal | **Allow cần thiết** | Chỉ tới dịch vụ tin cậy, đúng protocol |
-| Guest client → Corporate/Management | **Deny** | Bắt buộc kiểm soát L3/VRF/firewall, kể cả IPv6 |
-| Guest client → thiết bị có dây trong Guest VLAN | **Deny theo mục tiêu** | Chỉ AP isolation có thể không đủ |
-| Corporate client → dịch vụ nội bộ | **Allow theo identity/service** | 802.1X/NAC và L3 firewall/ZTNA |
-| Corporate client → Corporate client | **Không mặc định allow-all** | Đánh giá nhu cầu cộng tác, host firewall, role |
-| IoT client → IoT client | **Deny trừ ngoại lệ** | Nhiều IoT không cần giao tiếp trực tiếp |
-| Corporate → máy in/cast | **Allow chọn lọc** | Dịch vụ khám phá và kênh điều khiển được xác minh |
-| User/Guest → AP/controller management | **Deny** | Quản trị chỉ qua management network được xác thực |
+| Guest client → Guest client on same AP | **Deny** | No peer-to-peer need for public Internet access |
+| Guest client → Guest client on different AP | **Deny** | Requires real inter-AP/controller/L2 policy |
+| Guest client → Internet | **Controlled Allow** | DNS, NAT/egress, and acceptable-use policies |
+| Guest client → DNS/DHCP/captive portal | **Required Allow** | Only to trusted services, right protocols |
+| Guest client → Corporate/Management | **Deny** | Mandatory L3/VRF/firewall enforcement, including IPv6 |
+| Guest client → wired device in Guest VLAN | **Deny per goal** | AP isolation alone may be insufficient |
+| Corporate client → internal services | **Allow by identity/service** | 802.1X/NAC and L3 firewall/ZTNA |
+| Corporate client → Corporate client | **Not allow-all by default** | Assess collaboration needs, host firewalls, roles |
+| IoT client → IoT client | **Deny unless excepted** | Many IoT devices need no direct peer traffic |
+| Corporate → printers/casting | **Selective Allow** | Verified discovery and control channels |
+| User/Guest → AP/controller management | **Deny** | Admin only from authenticated management network |
 
-Phải thực thi **cả chiều kết nối mới và chiều phản hồi phù hợp**. Một network policy có stateful firewall thường cho response của kết nối được phép; nhưng nếu thiết bị nằm cùng VLAN và bypass firewall thì stateful policy tại gateway không bảo vệ được luồng ngang.
+Enforce **both new connection initiation and valid return directions**. A stateful gateway firewall permits replies for allowed sessions; yet if same-VLAN devices bypass the firewall, gateway stateful policy cannot stop lateral flows.
 
-## 7. Intra-BSS, inter-BSS, inter-AP và giới hạn data path
+## 7. Intra-BSS, inter-BSS, inter-AP, and data-path limits
 
-### 7.1. Intra-BSS: cùng AP và BSSID
+### 7.1. Intra-BSS: same AP and BSSID
 
-Kịch bản đơn giản nhất là hai station dùng cùng SSID và cùng BSSID trên một AP. AP nhận frame từ station A và có thể thấy station B là đích liên quan đến kết nối không dây của nó. Tùy firmware, chính sách client isolation có thể chặn forwarding nội bộ.
+The simplest case is two stations sharing an SSID and BSSID on one AP. The AP receives a frame from station A and recognizes station B as a wireless peer on the same association set. Depending on firmware, client isolation can block internal forwarding.
 
-Khi kiểm thử, phải **xác định BSSID thật sự** thay vì nhìn mỗi tên SSID. Laptop có thể chuyển AP trong lúc đo do roaming; lúc đó kết quả không còn phản ánh cùng BSS.
+During testing, **verify the actual BSSID** rather than looking only at the SSID name. A laptop may roam between APs mid-test, invalidating same-BSS assumptions.
 
-### 7.2. Inter-BSS trên cùng AP
+### 7.2. Inter-BSS on the same AP
 
-Một AP phát nhiều BSS, ví dụ hai radio hoặc hai SSID ánh xạ vào một VLAN. Một số tính năng chỉ chặn hai station trong **cùng BSS**; một số áp chính sách theo SSID, AP hoặc VLAN. Nếu hai client ở **BSSID khác nhau nhưng cùng VLAN**, cần test riêng.
+An AP can broadcast multiple BSSs—for instance, two radios or two SSIDs mapped to one VLAN. Some features block only two stations within the **same BSS**; others enforce by SSID, AP, or VLAN. If two clients sit on **different BSSIDs yet share a VLAN**, test separately.
 
-### 7.3. Inter-AP cùng SSID/VLAN
+### 7.3. Inter-AP on the same SSID/VLAN
 
-Khi client A nối AP-1 và client B nối AP-2, traffic có thể được bridge tới switch hoặc controller:
+When client A joins AP-1 and client B joins AP-2, traffic can be bridged onto a switch or controller:
 
 ~~~mermaid
 flowchart LR
@@ -200,124 +200,124 @@ flowchart LR
     AP1 --> SW[LAN Switch / Tunnel endpoint]
     SW --> AP2[AP-2]
     AP2 --> B[Client B]
-    AP1 -. Local isolation chỉ tại AP-1 .-> AP1
+    AP1 -. Local isolation at AP-1 only .-> AP1
 ~~~
 
-**Nếu chỉ có intra-BSS filtering**, đường A → Switch → AP-2 → B có thể không bị một điểm thực thi có đủ ngữ cảnh chặn. Cần kiểm tra khả năng **cross-AP client isolation** của controller, distributed forwarding, L2 ACL hoặc giải pháp segmentation khác.
+**With intra-BSS filtering alone**, the A → Switch → AP-2 → B path may avoid any context-aware blocking point. Verify **cross-AP client isolation** on the controller, distributed forwarding, L2 ACLs, or alternative segmentation.
 
-### 7.4. Client Wi-Fi tới thiết bị có dây
+### 7.4. Wi-Fi clients to wired devices
 
-Một laptop Guest có thể bị chặn truy cập các laptop Guest khác nhưng vẫn truy cập được **máy in có dây cùng VLAN**. Một số giải pháp "isolate wireless from LAN" hoặc "guest LAN access blocking" làm nhiều hơn client isolation cơ bản, nhưng có thể chặn cả DHCP/DNS/captive portal nếu exception sai. Kiểm thử bằng **thiết bị có dây được phép** là bắt buộc.
+A Guest laptop may be blocked from reaching other Guest laptops while still reaching a **wired printer in the same VLAN**. Some “isolate wireless from LAN” or “guest LAN access blocking” options go further than basic client isolation, yet can break DHCP/DNS/captive portals if exceptions are misconfigured. Testing with an **authorized wired device** is mandatory.
 
-## 8. Kiến trúc chuyển tiếp: local bridge, controller tunnel và mesh
+## 8. Forwarding architectures: local bridge, controller tunnel, and mesh
 
 ### 8.1. Local bridge / distributed forwarding
 
-AP đưa traffic vào VLAN ở switch gần nhất. Hai AP cùng SSID/VLAN có thể chuyển frame ngang qua switching fabric mà không đi qua controller. Policy ở controller dành cho **control plane** không đương nhiên đồng nghĩa controller cũng thấy **data plane**.
+The AP drops traffic onto the VLAN at the nearest switch. Two APs sharing an SSID/VLAN can switch frames laterally across the switching fabric without touching the controller. A controller policy in the **control plane** does not guarantee the controller sees the **data plane**.
 
 ### 8.2. Central tunneling
 
-AP chuyển lưu lượng client trong tunnel về controller hoặc gateway để áp chính sách. Khi tất cả traffic liên quan thực sự đi qua điểm đó, việc chặn inter-AP có thể đơn giản hơn. Nhưng vẫn phải xác minh **local breakout, failover, tunnel fallback, multicast handling và traffic bypass**.
+The AP tunnels client traffic back to a controller or gateway for policy enforcement. When all relevant traffic genuinely traverses that hub, inter-AP blocking can be simpler. Even so, verify **local breakout, failover, tunnel fallback, multicast handling, and bypass paths**.
 
-### 8.3. Mesh và extender
+### 8.3. Mesh and extenders
 
-Wi-Fi mesh hoặc extender có thể dùng backhaul không dây hoặc có dây, và cách chuyển tiếp frame khác AP độc lập. Một extender không được quản lý có thể **không áp cùng isolation policy**, hoặc bridge một nhóm thiết bị sang mạng có dây không mong muốn. Cần đưa **mesh node, repeater và AP dự phòng** vào inventory và test.
+Wi-Fi mesh nodes or extenders can use wireless or wired backhaul and forward frames differently from standalone APs. An unmanaged extender may **omit isolation policies** or bridge a device group onto an unintended wired network. Include **mesh nodes, repeaters, and standby APs** in inventory and testing.
 
-### 8.4. Roaming và thay đổi trạng thái
+### 8.4. Roaming and state transitions
 
-Khi client di chuyển giữa AP, các cơ chế 802.11k/v/r (nếu triển khai và được hỗ trợ) có thể giúp roaming nhưng **không tự bảo đảm isolation**. Phải kiểm tra enforcement liên tục khi:
+As clients move between APs, mechanisms like 802.11k/v/r (if deployed and supported) assist roaming, yet **do not guarantee isolation**. Verify continuous enforcement when:
 
-- Station đổi BSSID nhưng giữ SSID.
-- Thiết bị chuyển giữa 2.4 GHz, 5 GHz hoặc 6 GHz theo khả năng.
-- AP mất tunnel/controller rồi chuyển sang chế độ dự phòng.
-- RADIUS/NAC gán lại role/VLAN hoặc chính sách động.
-- AP chạy firmware mới hoặc được factory reset/provision lại.
+- Stations change BSSID while keeping the SSID.
+- Devices switch across 2.4 GHz, 5 GHz, or 6 GHz as capable.
+- An AP loses its tunnel/controller and enters fallback mode.
+- RADIUS/NAC reassigns roles/VLANs or dynamic policies.
+- An AP upgrades firmware or factory-resets/re-provisions.
 
-**Mục tiêu:** sau roaming, client vẫn có quyền truy cập dịch vụ cần thiết nhưng không mở đường ngang trái với chính sách.
+**Objective:** after roaming, clients retain needed services without opening unauthorized lateral paths.
 
-## 9. IPv4: DHCP, ARP và broadcast khi cô lập client
+## 9. IPv4: DHCP, ARP, and broadcasts under client isolation
 
-Client cần nhận cấu hình mạng dù bị cô lập. Trong môi trường DHCPv4, client có thể phát **DHCPDISCOVER/DHCPREQUEST** dưới dạng broadcast trước khi có IP. Một số ARP message cũng cần cho việc tìm gateway và phát hiện địa chỉ trùng.
+Isolated clients still need network configuration. In DHCPv4, clients broadcast **DHCPDISCOVER/DHCPREQUEST** before obtaining an IP. ARP messages are also required to resolve the gateway and detect duplicate addresses.
 
-### 9.1. Kiểm soát phù hợp từng loại traffic
+### 9.1. Controlling each traffic type appropriately
 
-| Loại traffic | Có thể cần cho | Lưu ý khi isolation |
+| Traffic type | Potentially needed for | Isolation considerations |
 |---|---|---|
-| **DHCPv4 UDP 67/68** | Xin/renew địa chỉ, gateway, DNS | Không chặn nhầm luồng đến DHCP server/relay hợp lệ |
-| **ARP** | Tìm MAC của next hop, IPv4 Address Conflict Detection | Phải cho phép tìm gateway theo thiết kế nhưng giảm peer reachability khi hỗ trợ |
-| **DNS UDP/TCP 53** | Phân giải tên miền | Cho resolver tin cậy, không mặc định chặn vì isolation |
-| **HTTP/HTTPS captive portal** | Truy cập trang đăng nhập/chấp nhận điều khoản | Cần exception cho portal, AAA và endpoint được phép |
-| **Unicast ngang** | Truy cập dịch vụ trực tiếp trên client khác | Thường cần chặn trên Guest |
-| **Broadcast/multicast** | Khám phá dịch vụ, một số chức năng ứng dụng | Không mặc định mọi broadcast được chặn hoặc chuyển tiếp |
+| **DHCPv4 UDP 67/68** | Obtaining/renewing IP, gateway, DNS | Do not accidentally block flows to valid DHCP servers/relays |
+| **ARP** | Resolving next-hop MAC, IPv4 Address Conflict Detection | Allow gateway resolution as designed while curbing peer reachability where supported |
+| **DNS UDP/TCP 53** | Resolving domain names | Permit to trusted resolvers; do not block by default due to isolation |
+| **HTTP/HTTPS captive portal** | Loading login/terms acceptance pages | Needs exceptions for portal, AAA, and approved endpoints |
+| **Lateral unicast** | Directly accessing services on peer clients | Typically denied on Guest |
+| **Broadcast/multicast** | Service discovery, some app functions | Never assume all broadcasts are blocked or all forwarded |
 
-Một số sản phẩm có tùy chọn riêng **broadcast/multicast filtering**. Chặn tất cả broadcast không có nghĩa bảo mật tốt hơn: nếu cắt DHCP/ARP hoặc cơ chế gateway, người dùng mất mạng và khó phân biệt lỗi cấu hình với chức năng bảo vệ.
+Some products offer separate **broadcast/multicast filtering**. Blocking every broadcast does not equal better security: cutting DHCP/ARP or gateway resolution breaks connectivity and blurs misconfiguration with security controls.
 
-### 9.2. ARP spoofing và giới hạn của isolation
+### 9.2. ARP spoofing and isolation limits
 
-Khi các client không thể trao đổi frame trực tiếp qua AP, một số kiểu tiếp cận ngang trên cùng WLAN có thể bị giảm rủi ro. Tuy nhiên **không mặc định chặn được mọi ARP-based attack**: behavior phụ thuộc broadcast forwarding, thiết bị có dây cùng VLAN, AP firmware và cách network xử lý các thông điệp. Có thể cần **DHCP snooping, Dynamic ARP Inspection (DAI), IP Source Guard** hoặc kiểm soát tương ứng, với binding cho host tĩnh.
+When clients cannot exchange direct frames through the AP, certain lateral attacks on the same WLAN see reduced exposure. However, this **does not guarantee blocking all ARP-based attacks**: behavior depends on broadcast forwarding, wired hosts on the same VLAN, AP firmware, and network message handling. **DHCP snooping, Dynamic ARP Inspection (DAI), IP Source Guard**, or equivalent controls—with bindings for static hosts—may be required.
 
-**Không coi IP hoặc MAC là định danh người dùng tuyệt đối**. DHCP lease đổi, MAC randomization và NAT có thể làm mapping thay đổi; khi phân quyền cần danh tính/thiết bị đã xác thực và log có thời gian.
+**Do not treat IP or MAC as absolute user identity.** DHCP leases change, MAC randomization occurs, and NAT alters visibility; authorization requires authenticated user/device identities and time-aligned logs.
 
-## 10. IPv6: Neighbor Discovery, Router Advertisement và đường vòng
+## 10. IPv6: Neighbor Discovery, Router Advertisements, and bypasses
 
-IPv6 dùng **ICMPv6 Neighbor Discovery (NDP)**, không dùng ARP. Client có thể nhận prefix/default router qua **Router Advertisement (RA)** và tạo địa chỉ bằng SLAAC; DHCPv6 có thể được dùng cho các thuộc tính hoặc địa chỉ tùy thiết kế. Client cũng dùng **Duplicate Address Detection (DAD)** để kiểm tra địa chỉ trùng trên link.
+IPv6 uses **ICMPv6 Neighbor Discovery (NDP)** instead of ARP. Clients can receive prefixes/default routers via **Router Advertisements (RA)** and generate addresses via SLAAC; DHCPv6 may supply options or addresses depending on design. Clients also run **Duplicate Address Detection (DAD)** to check link address uniqueness.
 
-| Cơ chế IPv6 | Mục đích | Điều cần kiểm chứng |
+| IPv6 mechanism | Purpose | What to verify |
 |---|---|---|
-| **NS/NA** | Tìm neighbor, DAD | Isolation có ngăn peer unicast đúng phạm vi mà vẫn giữ NDP cần thiết? |
-| **RA** | Thông báo router/prefix và một số tham số | AP/switch có **RA Guard** hoặc chức năng tương đương nếu cần? |
-| **DHCPv6** | Cấu hình theo mô hình DHCPv6 | Luồng tới server/relay được phép và xác minh nguồn? |
-| **IPv6 link-local** | Kết nối trong phạm vi link | Hai client cùng L2 có thể thử giao tiếp mà không cần IPv4 gateway |
-| **Global/ULA IPv6** | Địa chỉ IPv6 cho dịch vụ | Có L3 firewall/egress policy tương đương IPv4 không? |
-| **Multicast IPv6** | ND và các giao thức cần multicast | Không chặn mọi ICMPv6/multicast mà phá mạng |
+| **NS/NA** | Neighbor resolution, DAD | Does isolation block peer unicast within scope while keeping required NDP? |
+| **RA** | Announces router/prefix and parameters | Does AP/switch enforce **RA Guard** or equivalent if needed? |
+| **DHCPv6** | Configuration per DHCPv6 design | Are server/relay flows permitted and source-verified? |
+| **IPv6 link-local** | Link-scoped communication | Two same-L2 clients can attempt direct contact without an IPv4 gateway |
+| **Global/ULA IPv6** | IPv6 addresses for services | Is there L3 firewall/egress policy parity with IPv4? |
+| **IPv6 multicast** | ND and multicast-dependent protocols | Avoid dropping all ICMPv6/multicast and breaking networking |
 
-### 10.1. Vì sao dual-stack là một phép thử bắt buộc?
+### 10.1. Why dual-stack testing is mandatory
 
-Một hệ thống có thể chặn tốt **IPv4 peer-to-peer** nhưng không chặn **IPv6 peer-to-peer** vì tính năng chỉ lọc IPv4, ACL áp theo IP version chưa đủ hoặc IPv6 routing đi đường khác. Nếu chỉ ping IPv4 và tuyên bố cô lập thành công, người vận hành có thể bỏ sót đường ngang IPv6.
+A system might tightly block **IPv4 peer-to-peer** yet leave **IPv6 peer-to-peer** wide open because a feature filters only IPv4, ACLs lack IPv6 parity, or IPv6 routes differently. Pinging over IPv4 alone can miss an entire IPv6 lateral vector.
 
-**Không tắt toàn bộ IPv6 hoặc ICMPv6 như giải pháp mặc định**. Hãy thiết kế chính sách IPv6 ngang với IPv4 và xác minh NDP/RA/DAD vẫn hoạt động cho lưu lượng hợp lệ.
+**Never disable all IPv6 or ICMPv6 as a default workaround.** Design IPv6 policies alongside IPv4 and confirm NDP/RA/DAD continue working for legitimate traffic.
 
-### 10.2. Rogue Router Advertisement
+### 10.2. Rogue Router Advertisements
 
-Một client không đáng tin có thể gây rủi ro khi mạng chấp nhận RA từ nguồn không được phép. Isolation của AP không luôn giải quyết đầy đủ vấn đề này, đặc biệt nếu frame từ mạng có dây hoặc AP khác đi vào VLAN. Cần **RA Guard/ND inspection, kiểm soát switch port và quản lý thiết bị**, đồng thời lưu ý các giới hạn thực thi của sản phẩm.
+An untrusted client creates risk if the network accepts RAs from unauthorized sources. AP isolation alone does not always fully contain this, especially if frames enter from wired ports or other APs on the VLAN. **RA Guard/ND inspection, switchport controls, and device management** are needed, accounting for product enforcement limits.
 
-## 11. Multicast, mDNS, DNS-SD và việc khám phá thiết bị
+## 11. Multicast, mDNS, DNS-SD, and service discovery
 
-Nhiều tính năng in, chiếu màn hình và thiết bị gia đình dùng **multicast hoặc local service discovery**. **mDNS** thường hoạt động trong phạm vi local link, còn **DNS-Based Service Discovery (DNS-SD)** giúp ứng dụng khám phá loại dịch vụ cần dùng.
+Printing, screen casting, and consumer devices heavily use **multicast or local service discovery**. **mDNS** operates within link-local scope, while **DNS-Based Service Discovery (DNS-SD)** helps apps locate services.
 
-Ví dụ một điện thoại muốn tìm thiết bị phát nội dung trên LAN:
+For instance, a phone searching for a casting receiver on the LAN:
 
-1. Điện thoại phát request khám phá dịch vụ.
-2. Thiết bị đáp lại bằng metadata/địa chỉ/port phù hợp.
-3. Ứng dụng thiết lập các kết nối điều khiển hoặc media riêng.
+1. The phone sends a service-discovery request.
+2. The device responds with service metadata, address, and port.
+3. The app opens separate control or media connections.
 
-Nếu chặn peer-to-peer đúng cách, bước khám phá hoặc kết nối dịch vụ có thể thất bại. Một số hệ thống cho phép **mDNS gateway/reflector** hoặc **service-aware policy**; nhưng việc truyền/mở rộng thông tin khám phá không tự đồng nghĩa kết nối dịch vụ được phép.
+When peer-to-peer is properly blocked, discovery or service connection can fail. Some systems support an **mDNS gateway/reflector** or **service-aware policy**; however, relaying discovery announcements does not itself authorize service connections.
 
-### 11.1. Tại sao "cho multicast" chưa đủ?
+### 11.1. Why “allowing multicast” is not enough
 
-| Vấn đề | Cách hiểu đúng |
+| Issue | Accurate interpretation |
 |---|---|
-| Discovery thấy thiết bị nhưng không kết nối được | Kênh dữ liệu/điều khiển unicast có thể vẫn bị chặn |
-| Không thấy thiết bị dù cùng VLAN | Isolation, multicast filtering, IGMP/MLD handling hoặc mDNS có thể ảnh hưởng |
-| mDNS được relay giữa VLAN | Phải kiểm soát **dịch vụ nào** được công bố cho **ai**; không mở toàn bộ mDNS |
-| Máy in dùng IP trực tiếp | Có thể không cần multicast nhưng vẫn cần ACL truy cập IP/port |
-| Cast receiver ở IoT zone | Cần rule từ user tới receiver, phản hồi, discovery và xác thực ứng dụng |
-| Một thiết bị hỗ trợ Wi-Fi Direct | Có thể trao đổi trực tiếp ngoài đường AP/controller thông thường |
+| Discovery shows device yet connection fails | Unicast control/data channels may still be blocked |
+| Device missing even on same VLAN | Isolation, multicast filtering, IGMP/MLD handling, or mDNS scope may affect it |
+| mDNS relayed across VLANs | Must control **which services** advertise to **whom**; never mirror all mDNS |
+| Printer uses direct IP | May not need multicast, yet still needs IP/port access ACLs |
+| Cast receiver sits in IoT zone | Needs rules from user to receiver, replies, discovery, and app authentication |
+| Device supports Wi-Fi Direct | Can exchange directly outside normal AP/controller paths |
 
-**mDNS gateway không thay firewall**. Có thể cho phép khám phá thiết bị đã được duyệt nhưng chỉ mở những kết nối unicast cần thiết, từ đúng role/tenant/user, theo chính sách và khả năng ứng dụng.
+**An mDNS gateway does not replace a firewall.** Allow discovery of approved devices while opening only required unicast connections from authorized roles/tenants/users per policy and app capabilities.
 
-### 11.2. Tránh hai cực đoan
+### 11.2. Avoiding two extremes
 
-- **Cực đoan 1:** tắt isolation toàn SSID để một máy in hoạt động. Điều này mở quyền peer-to-peer cho tất cả thiết bị trong cùng phạm vi.
-- **Cực đoan 2:** chặn mọi multicast, ARP, DHCP, NDP và captive portal để "cô lập tối đa". Điều này có thể làm khách hoàn toàn mất kết nối.
+- **Extreme 1:** turn off isolation for the entire SSID just to make one printer work. This exposes peer-to-peer access across all devices in scope.
+- **Extreme 2:** block every multicast, ARP, DHCP, NDP, and captive portal for “maximum isolation.” Guests lose network connectivity completely.
 
-Giải pháp phù hợp là **xác định đúng dependency**, tách printer/IoT sang zone riêng và cấp ngoại lệ nhỏ nhất có thể kiểm thử.
+The sound approach is **mapping true dependencies**, isolating printers/IoT into a dedicated zone, and granting the smallest testable exception.
 
-## 12. Thiết kế SSID Guest an toàn
+## 12. Designing a secure Guest SSID
 
-Guest Wi-Fi thường là nơi **client isolation được kỳ vọng mạnh nhất**. Người dùng khách chỉ cần kết nối Internet và một số dịch vụ phục vụ truy cập mạng.
+Guest Wi-Fi is typically where **client isolation is expected most strictly**. Visitors need Internet access and basic onboarding services only.
 
-### 12.1. Kiến trúc tham chiếu
+### 12.1. Reference architecture
 
 ~~~mermaid
 flowchart LR
@@ -330,107 +330,107 @@ flowchart LR
     G --x C[Corporate / Management / Private APIs]
 ~~~
 
-**Lưu ý ký hiệu:** sơ đồ mô tả mục tiêu **deny**, không phải cách mọi thiết bị thực thi rule. Nếu client cùng VLAN có đường L2 qua switch, cần thêm L2 policy phù hợp; firewall Guest–Corporate phải được đặt đúng đường định tuyến.
+**Notation note:** the diagram expresses the **deny** intent, not how every product enforces rules. If same-VLAN clients have an L2 path through switches, add L2 policies; place the Guest–Corporate firewall along the real routing path.
 
-### 12.2. Các biện pháp đi kèm
+### 12.2. Accompanying controls
 
-1. Ánh xạ **SSID Guest → VLAN/VRF Guest**, không dùng chung subnet quản trị.
-2. Kích hoạt **client isolation** ở phạm vi AP/controller cần thiết.
-3. Thiết kế **inter-AP isolation** và thử trên ít nhất hai AP thật.
-4. Chặn **Guest → private/corporate/management networks** ở L3 cho cả IPv4 và IPv6.
-5. Chỉ cho truy cập **DHCP, DNS, captive portal và Internet** theo policy.
-6. Quản lý **WPA2/WPA3 hoặc phương thức truy cập phù hợp**, không coi isolation là mã hóa.
-7. Có **QoS/bandwidth policy** để một client không làm cạn airtime hoặc uplink.
-8. Bảo vệ AP/controller, switch và credentials quản trị bằng IAM/MFA, logging và mạng quản trị riêng.
+1. Map **Guest SSID → Guest VLAN/VRF**, never sharing management subnets.
+2. Enable **client isolation** across the required AP/controller scope.
+3. Design **inter-AP isolation** and test across at least two real APs.
+4. Block **Guest → private/corporate/management networks** at L3 for both IPv4 and IPv6.
+5. Permit only **DHCP, DNS, captive portal, and Internet** per policy.
+6. Manage **WPA2/WPA3 or appropriate access modes**; never mistake isolation for encryption.
+7. Apply **QoS/bandwidth policies** so one client cannot starve airtime or uplinks.
+8. Protect AP/controller, switch, and admin credentials using IAM/MFA, logging, and a separate management network.
 
-**SSID ẩn (hidden SSID) hoặc lọc MAC đơn thuần không thay các biện pháp trên.** SSID chỉ là tên dịch vụ; tính năng isolation và quyền truy cập phải được cưỡng chế tại data path.
+**Hidden SSIDs or MAC filtering alone never substitute for these controls.** An SSID is just a service label; isolation and permissions must be enforced on the data path.
 
-## 13. Corporate SSID, 802.1X và cô lập theo danh tính
+## 13. Corporate SSID, 802.1X, and identity-based isolation
 
-Trên mạng nhân viên, nhu cầu thường phức tạp hơn Guest. Nhân viên có thể cần truy cập máy in, công cụ cộng tác, hệ thống file, IDE debugger hoặc service discovery. Nếu bật cô lập chặt mà không khảo sát, một số chức năng hợp lệ có thể hỏng.
+On employee networks, requirements are more nuanced than Guest. Staff may need printers, collaboration tools, file shares, IDE debuggers, or service discovery. Enabling blind isolation without surveying dependencies can break legitimate workflows.
 
-### 13.1. 802.1X/EAP/RADIUS giải quyết gì?
+### 13.1. What does 802.1X/EAP/RADIUS solve?
 
-Trong mô hình Enterprise, **802.1X** và EAP có thể xác thực user/device qua RADIUS; với **EAP-TLS** có thể dùng chứng chỉ khi được triển khai đúng. NAC hoặc RADIUS có thể trả role/VLAN/chính sách khác nhau theo danh tính và tư thế thiết bị. Tuy nhiên **xác thực thành công** không đồng nghĩa client được phép kết nối trực tiếp tới mọi máy cùng SSID.
+In Enterprise models, **802.1X** and EAP authenticate users/devices via RADIUS; **EAP-TLS** uses certificates when properly deployed. NAC or RADIUS can assign roles/VLANs/policies based on identity and device posture. However, **successful authentication** does not imply clients should connect directly to every machine on the same SSID.
 
-### 13.2. Policy theo vai trò
+### 13.2. Role-based policies
 
-| Role | Đường được phép | Peer-to-peer mặc định |
+| Role | Permitted paths | Default peer-to-peer |
 |---|---|---|
-| **Managed employee** | SaaS, private API, dịch vụ nội bộ được cấp quyền | Hạn chế theo app/role, không mặc định full access |
-| **Contractor** | Một số ứng dụng hợp đồng qua gateway/ZTNA | Deny trực tiếp tới user khác |
-| **Guest** | Internet, portal, DNS/DHCP | Deny |
-| **IoT camera/sensor** | Management/broker/collector được phép | Deny trừ phụ thuộc rõ ràng |
-| **Printer/cast receiver** | Nhận kết nối từ vai trò được duyệt | Chỉ dịch vụ cần thiết và có xác thực |
-| **Administrator device** | Quản trị qua VPN/ZTNA và MFA | Không cho tự động truy cập mọi client |
+| **Managed employee** | SaaS, private APIs, authorized internal services | Restricted by app/role; not full access by default |
+| **Contractor** | Specific contract apps via gateway/ZTNA | Direct access to other users denied |
+| **Guest** | Internet, portal, DNS/DHCP | Denied |
+| **IoT camera/sensor** | Authorized management/broker/collector | Denied unless explicit dependency |
+| **Printer/cast receiver** | Accepts connections from approved roles | Needed service only, with auth |
+| **Administrator device** | Admin via VPN/ZTNA and MFA | Never granted unrestricted peer access to all clients |
 
-**Danh tính phải được xác minh ở điểm đủ tin cậy**. Không cho phép bypass peer isolation chỉ vì client tự gửi header, MAC hoặc một nhãn do nó tự khai. Trên Wi-Fi có thể có **MPSK/PPSK** hoặc dynamic VLAN/role tùy nhà cung cấp; hãy đánh giá rủi ro chia sẻ khóa và vòng đời thông tin xác thực.
+**Identity must be verified at a trustworthy point.** Never bypass peer isolation based on client-supplied headers, MACs, or self-declared labels. Wi-Fi may use **MPSK/PPSK** or dynamic VLANs/roles depending on vendor; evaluate shared-key risks and credential lifecycles.
 
-## 14. IoT, camera, máy in và thiết bị cần giao tiếp nội bộ
+## 14. IoT, cameras, printers, and devices needing internal communication
 
-Thiết bị IoT thường có **khả năng cập nhật và hardening hạn chế**, nhưng đôi khi lại cần kết nối tới gateway hoặc dịch vụ khác trên LAN. Chiến lược nên ưu tiên **tách IoT zone** và cấp các luồng thật sự cần thiết.
+IoT hardware often has **limited patching and hardening capabilities**, yet sometimes must talk to gateways or internal services. Prioritize **separating an IoT zone** and allowing only genuinely required flows.
 
-### 14.1. Ma trận luồng minh họa
+### 14.1. Illustrative flow matrix
 
-| Nguồn | Đích | Policy đề xuất | Lý do |
+| Source | Destination | Recommended policy | Rationale |
 |---|---|---|---|
-| Camera → camera | Deny | Thường không cần traffic ngang |
-| Camera → recorder/NVR | Allow đúng service | Gửi stream theo thiết kế |
-| Camera → DNS/NTP | Allow tới nguồn tin cậy | Phân giải và đồng bộ thời gian |
-| Printer → Internet không cần thiết | Deny hoặc giới hạn | Giảm bề mặt egress |
-| Employee → printer | Allow theo vai trò và protocol | In ấn đã được phê duyệt |
-| Guest → printer corporate | Deny | Không cho khách tiếp cận tài sản công ty |
-| Admin → thiết bị IoT | Allow qua management gateway | Quản trị có xác thực, logging |
+| Camera → camera | Deny | Lateral camera-to-camera traffic rarely needed |
+| Camera → recorder/NVR | Allow exact service | Stream delivery per design |
+| Camera → DNS/NTP | Allow to trusted servers | Name resolution and time sync |
+| Printer → unnecessary Internet | Deny or restrict | Shrink egress attack surface |
+| Employee → printer | Allow by role and protocol | Authorized printing |
+| Guest → corporate printer | Deny | Keep visitors off corporate assets |
+| Admin → IoT device | Allow via management gateway | Authenticated, logged administration |
 
-**Không nên cố dùng cùng một rule cho mọi thiết bị IoT**. Máy in, camera, TV, cảm biến và thiết bị công nghiệp có giao thức khác nhau. Nên inventory từng nhóm, xác định owner, phiên bản firmware, DNS/NTP, kênh cập nhật và các luồng bắt buộc.
+**Do not try to apply one rule to every IoT device.** Printers, cameras, TVs, sensors, and industrial gear use different protocols. Inventory each group, document owner, firmware version, DNS/NTP, update channels, and mandatory flows.
 
-### 14.2. Lưu ý giao thức khám phá
+### 14.2. Discovery protocol notes
 
-Một thiết bị có thể cần mDNS/DNS-SD hoặc SSDP/UPnP để được tìm thấy, nhưng **không nên mở multicast hoặc inbound service rộng** chỉ vì ứng dụng báo "không tìm thấy thiết bị". Khi có thể, dùng **service registry/gateway hoặc cấu hình IP/hostname cụ thể**, rồi kiểm soát kết nối tới đúng port/service.
+A device may rely on mDNS/DNS-SD or SSDP/UPnP to appear, yet **never open broad multicast or inbound services** merely because an app says “device not found.” Where feasible, use a **service registry/gateway or explicit IP/hostname**, then restrict connections to exact ports/services.
 
-### 14.3. Peer-to-peer ngoài AP
+### 14.3. Peer-to-peer outside the AP
 
-Một số chức năng như **Wi-Fi Direct**, Bluetooth hoặc cơ chế peer vô tuyến riêng có thể tạo kết nối **không đi qua infrastructure AP**. Client isolation chỉ chặn lưu lượng trên đường nó thực thi; chính sách doanh nghiệp có thể cần **MDM/endpoint policy**, hạn chế chế độ chia sẻ và hướng dẫn người dùng.
+Features like **Wi-Fi Direct**, Bluetooth, or proprietary peer radios can form links **bypassing the infrastructure AP**. Client isolation blocks only traffic crossing its enforcement path; enterprise policy may need **MDM/endpoint controls**, disabling sharing modes, and user training.
 
-## 15. WPA2/WPA3, PMF và rogue AP: không đánh đồng các lớp phòng vệ
+## 15. WPA2/WPA3, PMF, and rogue APs: do not conflate defense layers
 
-### 15.1. Mã hóa không dây
+### 15.1. Wireless encryption
 
-WPA2/WPA3 bảo vệ những thành phần của liên kết Wi-Fi theo chế độ xác thực và mã hóa triển khai. Trong môi trường Enterprise, 802.1X/EAP cho phép phân biệt người dùng/thiết bị; trong mạng Personal, cách quản lý mật khẩu và chế độ bảo mật ảnh hưởng mức tin cậy giữa những client có cùng thông tin truy cập.
+WPA2/WPA3 secure parts of the Wi-Fi link per deployed auth and cipher modes. In Enterprise, 802.1X/EAP differentiates users/devices; in Personal, password governance and security mode determine trust among clients sharing credentials.
 
-**Dù một SSID dùng WPA3, hai thiết bị trong cùng mạng vẫn có thể kết nối tới nhau nếu mạng cho phép.** Ngược lại, một mạng đã bật isolation nhưng không bảo vệ xác thực/mã hóa không thể được xem là an toàn chỉ vì peer traffic bị hạn chế.
+**Even on a WPA3 SSID, two devices can still reach each other if network policy permits.** Conversely, an isolated network lacking link authentication/encryption cannot be deemed secure simply because peer traffic is blocked.
 
 ### 15.2. PMF
 
-**Protected Management Frames (PMF)** bảo vệ một số management frame theo chuẩn và chế độ Wi-Fi được hỗ trợ. PMF không giải quyết tất cả tấn công vô tuyến và **không phải firewall lớp 2 giữa client**.
+**Protected Management Frames (PMF)** shields certain management frames per supported Wi-Fi modes and standards. PMF does not prevent all wireless attacks and **is not a Layer-2 firewall between clients**.
 
-### 15.3. Rogue AP / Evil Twin
+### 15.3. Rogue APs / Evil Twins
 
-AP trái phép có thể phát SSID giống SSID doanh nghiệp, hoặc thiết bị phát hotspot bridge khách vào mạng nội bộ sai policy. Một client kết nối nhầm AP không tin cậy có thể **không đi qua enforcement** của hệ Wi-Fi chính thức. Cần quản lý AP inventory, mạng switch access, chứng chỉ 802.1X, cấu hình endpoint và WIDS/WIPS khi phù hợp.
+An unauthorized AP can mimic a corporate SSID, or a hotspot can bridge guests improperly onto internal networks. A client attaching to an untrusted AP may **completely bypass official Wi-Fi enforcement**. Maintain AP inventory, wired switchport controls, 802.1X certificates, endpoint profiles, and WIDS/WIPS where appropriate.
 
-**Client isolation không bảo vệ người dùng đã kết nối sang một mạng giả mạo hoặc AP ngoài quản lý**. Đây là lý do phải kết hợp xác thực hạ tầng và giám sát vô tuyến.
+**Client isolation does not protect users who connected to a spoofed network or unmanaged AP.** Infrastructure authentication and radio monitoring must work alongside it.
 
-## 16. Cấu hình chính sách: nguyên tắc trước khi dùng nút bật/tắt
+## 16. Policy configuration: principles before flipping the switch
 
-Tên trường có thể là **Client Isolation, Layer 2 Isolation, Peer-to-Peer Blocking, Intra-BSS Traffic Blocking, Guest Isolation** hoặc tên riêng. Trước khi áp dụng vào production, đọc tài liệu nhà cung cấp theo **model, firmware, mode/controller và đường chuyển tiếp**.
+Vendors label this **Client Isolation, Layer 2 Isolation, Peer-to-Peer Blocking, Intra-BSS Traffic Blocking, Guest Isolation**, or proprietary names. Before deploying to production, check vendor documentation for your **model, firmware, controller mode, and forwarding path**.
 
-### 16.1. Những câu hỏi cấu hình cần trả lời
+### 16.1. Configuration questions to answer
 
-1. Rule áp theo **SSID, BSSID, AP group, WLAN profile, VLAN, role hay tunnel**?
-2. Có chặn **cùng AP và giữa AP khác nhau** không?
-3. Có chặn **wired endpoint cùng VLAN** không? Nếu không, lớp nào xử lý?
-4. Áp cho **IPv4 lẫn IPv6**? L2 frames hay chỉ một số protocol?
-5. Những loại **unicast, broadcast và multicast** nào được chặn hoặc cho phép?
-6. Khi có **controller outage, local breakout, failover, mesh/repeater**, policy còn hiệu lực không?
-7. Có ngoại lệ **mDNS, printer, cast, gateway, captive portal** không? Ngoại lệ hoạt động ở đâu?
-8. Log/telemetry có chỉ ra **mỗi lần block hay policy state** không?
-9. Policy thay đổi thế nào sau **802.1X reauth, RADIUS role update hoặc roaming**?
-10. Có khả năng tự động kiểm tra policy drift và rollback không?
+1. Does the rule scope by **SSID, BSSID, AP group, WLAN profile, VLAN, role, or tunnel**?
+2. Does it block **same-AP and cross-AP** traffic?
+3. Does it block **wired endpoints in the same VLAN**? If not, which layer handles them?
+4. Does it apply to **both IPv4 and IPv6**? All L2 frames or only specific protocols?
+5. Which **unicast, broadcast, and multicast** types are blocked or permitted?
+6. During **controller outage, local breakout, failover, or mesh/repeater hops**, does policy remain active?
+7. Are there built-in exceptions for **mDNS, printers, casting, gateways, or captive portals**? Where do they execute?
+8. Do logs/telemetry report **individual blocks or policy states**?
+9. How does policy behave after **802.1X reauth, RADIUS role updates, or roaming**?
+10. Can policy drift and rollback be verified automatically?
 
-### 16.2. Mô hình chính sách dạng giả mã
+### 16.2. Pseudocode policy model
 
 ~~~yaml
-# Pseudocode: diễn tả mục tiêu, KHÔNG chạy trực tiếp trên AP/WLC cụ thể.
+# Pseudocode: expresses intent; NOT directly runnable on specific AP/WLC gear.
 wireless_profile:
   name: "Guest-WiFi"
   owner: "Network Security"
@@ -470,359 +470,359 @@ wireless_profile:
     record_policy_version: true
 ~~~
 
-**Giả mã không tương ứng với cách engine xử lý traffic**. Một số yêu cầu phải được thực thi ở **firewall, L2 switch, NAC hoặc cloud gateway**, không phải AP. Nếu sản phẩm không hỗ trợ cross-AP isolation, kiến trúc cần có **enforcement bổ sung** hoặc phải chấp nhận rủi ro còn lại theo quy trình.
+**Pseudocode does not mirror exact hardware packet-processing engines.** Several rules must live on the **firewall, L2 switch, NAC, or cloud gateway**, not the AP. If hardware lacks cross-AP isolation, add **downstream enforcement** or document residual risk through formal risk acceptance.
 
-## 17. Ma trận kiểm thử isolation theo data path
+## 17. Data-path isolation testing matrix
 
-**Không kiểm tra bằng cách truy cập thiết bị của khách hoặc scan cả WLAN.** Chọn các **thiết bị kiểm thử do tổ chức quản lý**, cấu hình đích nhận kết nối và ghi bằng chứng ở cả client/gateway/AP theo quyền được cấp.
+**Never test by probing real visitor devices or scanning the entire WLAN.** Use **organization-managed test devices**, run controlled listeners on targets, and capture evidence across client/gateway/AP within authorized bounds.
 
-Giả sử có:
+Assume:
 
-- **STA-A** và **STA-B**: hai client test trong cùng SSID Guest.
-- **STA-C**: client test tại AP khác, vẫn cùng SSID/zone.
-- **WIRED-T**: máy thử nghiệm có dây cùng VLAN Guest, nếu kiến trúc cho phép.
-- **GATEWAY**: thiết bị định tuyến Guest.
-- **DNS/DHCP/PORTAL**: dịch vụ mạng được cấp phép.
+- **STA-A** and **STA-B**: two test clients on the same Guest SSID.
+- **STA-C**: test client on a different AP, same SSID/zone.
+- **WIRED-T**: wired test machine in the same Guest VLAN, if architecture permits.
+- **GATEWAY**: Guest routing device.
+- **DNS/DHCP/PORTAL**: authorized network services.
 
-| ID | Nguồn → đích | Phạm vi | Kết quả mong đợi |
+| ID | Source → destination | Scope | Expected result |
 |---|---|---|---|
-| T-01 | STA-A → STA-B, cùng BSSID, IPv4 | Intra-BSS | **Deny peer traffic** |
-| T-02 | STA-A → STA-B, cùng BSSID, IPv6 | Intra-BSS IPv6 | **Deny peer traffic** |
-| T-03 | STA-A → STA-C, hai AP, IPv4 | Inter-AP | **Deny** theo mục tiêu Guest |
-| T-04 | STA-A → STA-C, hai AP, IPv6 | Inter-AP IPv6 | **Deny** |
-| T-05 | STA-A → WIRED-T trong Guest VLAN | Wired–wireless | **Deny** khi thiết kế yêu cầu |
-| T-06 | STA-A → GATEWAY | Hạ tầng cần thiết | Kết nối/định tuyến hợp lệ |
-| T-07 | STA-A → DHCP server/relay | Cấp địa chỉ | Nhận lease/gateway/DNS đúng |
-| T-08 | STA-A → DNS resolver | Phân giải | Resolve được tên theo chính sách |
-| T-09 | STA-A → Captive portal, nếu có | Onboarding | Hoàn tất luồng login/accept |
-| T-10 | STA-A → HTTPS Internet đã cho phép | Egress | Kết nối hợp lệ |
-| T-11 | STA-A → Corporate/Management IPv4 và IPv6 | Zone boundary | **Deny** tại L3 policy |
-| T-12 | STA-A di chuyển AP khi đang kết nối | Roaming | Isolation giữ hiệu lực, dịch vụ cần thiết còn dùng được |
-| T-13 | AP/controller failover theo kế hoạch | Resilience | Policy không mở quyền peer ngoài dự kiến |
-| T-14 | Corporate → approved printer/cast | Ngoại lệ | Discovery và kết nối đúng service, không mở mọi peer |
-| T-15 | Guest → Corporate printer | Phân quyền | **Deny** |
-| T-16 | Client đổi IPv4 sang IPv6 hoặc ngược lại | Dual stack | Không có đường ngang do một stack bị bỏ sót |
-| T-17 | Rogue/misconfigured AP trong lab được phép | Policy coverage | Phát hiện AP không tuân thủ, không gắn nhầm vào production |
-| T-18 | Sau cập nhật firmware/WLAN profile | Regression | Các luồng allow/deny vẫn như baseline |
+| T-01 | STA-A → STA-B, same BSSID, IPv4 | Intra-BSS | **Deny peer traffic** |
+| T-02 | STA-A → STA-B, same BSSID, IPv6 | Intra-BSS IPv6 | **Deny peer traffic** |
+| T-03 | STA-A → STA-C, two APs, IPv4 | Inter-AP | **Deny** per Guest target |
+| T-04 | STA-A → STA-C, two APs, IPv6 | Inter-AP IPv6 | **Deny** |
+| T-05 | STA-A → WIRED-T in Guest VLAN | Wired–wireless | **Deny** when design mandates |
+| T-06 | STA-A → GATEWAY | Core infra | Valid connectivity/routing |
+| T-07 | STA-A → DHCP server/relay | Addressing | Receives right lease/gateway/DNS |
+| T-08 | STA-A → DNS resolver | Resolution | Resolves names per policy |
+| T-09 | STA-A → Captive portal, if any | Onboarding | Completes login/terms flow |
+| T-10 | STA-A → Approved Internet HTTPS | Egress | Valid connection |
+| T-11 | STA-A → Corporate/Management IPv4 and IPv6 | Zone boundary | **Deny** at L3 policy |
+| T-12 | STA-A roams between APs while connected | Roaming | Isolation holds; needed services keep working |
+| T-13 | Planned AP/controller failover | Resilience | Policy does not unexpectedly open peer access |
+| T-14 | Corporate → approved printer/cast | Exception | Discovery and exact service work; no broad peer access |
+| T-15 | Guest → Corporate printer | Authorization | **Deny** |
+| T-16 | Client switches IPv4 to IPv6 or vice versa | Dual stack | No lateral path from an overlooked stack |
+| T-17 | Rogue/misconfigured AP in authorized lab | Policy coverage | Non-compliant AP detected; not attached to production |
+| T-18 | Post firmware/WLAN profile update | Regression | Allow/deny flows match baseline |
 
-### 17.1. Đo cả "cho phép" và "từ chối"
+### 17.1. Measure both “allow” and “deny”
 
-Nếu chỉ kiểm tra peer access bị chặn, có thể vô tình cấu hình làm **mất toàn bộ Wi-Fi**. Vì vậy với mỗi phép thử deny cần đo đồng thời **DHCP, DNS, gateway và ứng dụng hợp lệ**. Ngược lại, chỉ thấy Internet hoạt động **không chứng minh** client-to-client đã bị chặn.
+Testing only that peer access fails can hide a broken config that **kills all Wi-Fi**. Pair every deny test with checks for **DHCP, DNS, gateway, and permitted apps**. Conversely, working Internet **does not prove** client-to-client is blocked.
 
-### 17.2. Không chỉ dựa vào ping
+### 17.2. Do not rely solely on ping
 
-ICMP Echo có thể bị chặn bởi **host firewall** dù AP không cô lập. Để xác nhận chặn tại infrastructure:
+ICMP Echo may be dropped by a **host firewall** even when the AP does not isolate. To verify infrastructure-level blocking:
 
-1. Dùng thiết bị đích được kiểm soát và **một dịch vụ TCP/UDP thử nghiệm hợp lệ** có chủ ý lắng nghe.
-2. Kiểm tra từ cùng máy nguồn tới **dịch vụ hợp lệ** ở gateway để xác minh đường mạng thông.
-3. Đối chiếu **AP/controller policy counters/log** hoặc packet capture ở điểm được phép.
-4. Xác minh **đúng BSSID/VLAN và IPv4/IPv6** trong thời điểm test.
-5. Nếu không thấy kết nối, phân biệt **host firewall, route, DNS và isolation** trước khi kết luận.
+1. Use a controlled target running **an intentional legitimate TCP/UDP test listener**.
+2. Test from the same source to a **legitimate service** on the gateway to confirm network health.
+3. Cross-check **AP/controller policy counters/logs** or authorized packet captures.
+4. Confirm **exact BSSID/VLAN and IPv4/IPv6** during the test.
+5. If connections fail, distinguish **host firewall, route, DNS, and isolation** before concluding.
 
-## 18. Chẩn đoán an toàn trên Linux
+## 18. Safe diagnostics on Linux
 
-Các lệnh sau dùng để **đọc cấu hình và kiểm tra có giới hạn** trên thiết bị/đích kiểm thử được cấp phép. Tên interface thay đổi theo hệ điều hành/driver.
+These commands run **read-only inspection and bounded checks** on authorized test devices/targets. Interface names vary by OS/driver.
 
 ~~~bash
-# Xem địa chỉ IPv4/IPv6 và interface
+# View IPv4/IPv6 addresses and interfaces
 ip -br address
 
-# Kiểm tra route tới một IP test đã được cấp phép
+# Check route to an authorized test IP
 ip route get 10.40.40.20
 ip -6 route
 
-# Xem neighbor cache, hỗ trợ đối chiếu L2 nếu hệ thống cho phép
+# Inspect neighbor cache to assist L2 verification if permitted
 ip neigh show
 
-# Nếu Linux có iw và card hỗ trợ, xem BSSID hiện được kết nối
+# If Linux has iw and hardware supports it, view currently connected BSSID
 iw dev wlan0 link
 
-# Xem route, tên kết nối và thông tin qua NetworkManager nếu có
+# View routes, connection profile, and info via NetworkManager if available
 nmcli -f GENERAL,IP4,IP6 device show wlan0
 
-# Kiểm tra HTTPS tới endpoint thử nghiệm hợp lệ
+# Check HTTPS against a valid test endpoint
 curl -sS -I --max-time 5 https://example.com/
 ~~~
 
-**Không nhầm thông tin:** cùng SSID không bảo đảm cùng BSSID. Lệnh **ip neigh** chỉ xem cache tại máy, không tự chứng minh gói có bị chặn trong AP hay không. Đối với Wi-Fi, một số driver/OS có khả năng quan sát khác nhau; không cần cố bật chế độ monitor hoặc thu traffic của người dùng để kiểm chứng isolation.
+**Do not misread output:** same SSID does not guarantee same BSSID. **`ip neigh`** checks only the local machine's cache and does not prove whether packets are blocked inside the AP. Observability varies across Wi-Fi drivers/OSs; there is no need to enter monitor mode or capture users' traffic to verify isolation.
 
-### 18.1. Kiểm thử kết nối tới máy test có chủ sở hữu
+### 18.1. Testing connectivity to an owned test host
 
 ~~~bash
-# Ví dụ chỉ kiểm tra một TCP service được đội vận hành chuẩn bị sẵn.
-# Thay IP/port bằng điểm kiểm thử có phép, không chạy trên thiết bị khách.
+# Example testing only a TCP service prepared by operations.
+# Replace IP/port with an authorized test endpoint; never run against guest devices.
 nc -vz -w 3 10.40.40.20 8443
 
-# Kiểm tra IPv6 khi hệ thống và công cụ được cấu hình hỗ trợ
+# Check IPv6 when systems and tools are configured to support it
 nc -6 -vz -w 3 2001:db8:40::20 8443
 ~~~
 
-Nếu trả timeout, chưa thể quy kết do AP isolation. Phải xác minh **dịch vụ đích đang lắng nghe, firewall của host, route, BSSID/VLAN và log chặn**. Địa chỉ **2001:db8::/32** là không gian tài liệu; không kỳ vọng kết nối thành công nếu mạng test chưa cấu hình prefix đó.
+A timeout does not automatically prove AP isolation. Verify **the target service is listening, host firewall, routing, BSSID/VLAN, and block logs**. The **`2001:db8::/32`** space is reserved for documentation; do not expect a connection to succeed unless the test network uses that prefix.
 
-## 19. Chẩn đoán an toàn trên Windows và thiết bị di động
+## 19. Safe diagnostics on Windows and mobile devices
 
 ### 19.1. Windows
 
 ~~~powershell
-# Wi-Fi interface, SSID/BSSID và trạng thái nếu adapter/driver hỗ trợ
+# Wi-Fi interface, SSID/BSSID, and status if adapter/driver supports it
 netsh wlan show interfaces
 
-# Xem IP, gateway, DNS và DHCP
+# View IP, gateway, DNS, and DHCP
 ipconfig /all
 
-# Xem ARP/NDP neighbor table
+# View ARP/NDP neighbor table
 Get-NetNeighbor
 
-# Kiểm tra bảng route
+# Inspect routing table
 Get-NetRoute
 
-# Kiểm tra đúng một TCP endpoint kiểm thử do tổ chức quản lý
+# Test one specific organization-managed TCP test endpoint
 Test-NetConnection -ComputerName 10.40.40.20 -Port 8443
 ~~~
 
-PowerShell hoặc Windows có thể dùng những công cụ/định dạng khác nhau giữa phiên bản. Để phân biệt **AP isolation** và **Windows Defender Firewall**, cần thiết bị đích kiểm thử cho phép kết nối tương ứng, cùng log/counters infrastructure.
+PowerShell and Windows outputs vary across OS versions. To tell **AP isolation** apart from **Windows Defender Firewall**, use a test target permitted to accept the connection plus infrastructure logs/counters.
 
-### 19.2. Điện thoại và thiết bị không quản lý
+### 19.2. Phones and unmanaged devices
 
-Ở Android/iOS, mức chi tiết xem BSSID, IPv6, gateway hoặc đường Wi-Fi Direct phụ thuộc phiên bản OS và quyền ứng dụng. Không yêu cầu người dùng cài công cụ quét mạng không rõ nguồn gốc. Với mạng Guest công cộng, nên dùng **thiết bị test có quản lý** và hệ thống đo lường của AP/controller thay cho việc kiểm tra trên thiết bị của khách thật.
+On Android/iOS, visibility into BSSID, IPv6, gateway, or Wi-Fi Direct depends on OS version and app permissions. Never ask visitors to install unfamiliar network-scanning apps. For public Guest networks, use **managed test devices** and AP/controller telemetry rather than testing on real guests' hardware.
 
-**MAC randomization** có thể tạo MAC khác cho mỗi SSID hoặc sau thay đổi cấu hình. Đây không tự là hành vi nguy hiểm; cần tránh dùng MAC ngẫu nhiên làm bằng chứng danh tính duy nhất trong log.
+**MAC randomization** can generate a different MAC per SSID or after config changes. This is normal privacy behavior, not malicious; avoid relying on randomized MACs as unique identities in logs.
 
-## 20. Logging và giám sát khả năng cô lập
+## 20. Logging and monitoring isolation effectiveness
 
-### 20.1. Nguồn dữ liệu cần liên kết
+### 20.1. Data sources to correlate
 
-| Nguồn | Dữ liệu cần xem | Hạn chế |
+| Source | Data to inspect | Limitations |
 |---|---|---|
-| **AP/WLC** | Association, BSSID, SSID, role, policy version, isolation state, client-to-client deny counters nếu có | Không phải hãng nào cũng log mọi frame bị chặn |
-| **RADIUS/NAC** | User/device đã xác thực, VLAN/role/dynamic ACL và reauth | Không thay số liệu data path |
-| **Switch** | VLAN, port, MAC table, ACL, DHCP snooping, DAI | Một MAC trên uplink AP có thể không đại diện cho một station duy nhất |
-| **DHCP/DNS** | Lease, resolver dùng, tên được phân giải | Không chứng minh peer traffic được chặn |
-| **Firewall/VRF** | Guest → Corporate/Management policy, flow logs | Không nhìn thấy mọi traffic cùng VLAN |
-| **WIDS/WIPS** | Rogue AP, anomalous wireless behavior | Có giới hạn coverage, false positive và quyền quan sát |
-| **Endpoint** | IP/IPv6, BSSID, host firewall, connection error | Có thể thấy lỗi mà chưa xác định enforcement point |
-| **SOC/SIEM** | Kết hợp trạng thái policy, bất thường và thay đổi | Cần chuẩn hóa thời gian/identity và xử lý dữ liệu nhạy cảm |
+| **AP/WLC** | Association, BSSID, SSID, role, policy version, isolation state, client-to-client deny counters if available | Not all vendors log every dropped frame |
+| **RADIUS/NAC** | Authenticated user/device, VLAN/role/dynamic ACLs, and reauth | Does not substitute for data-path metrics |
+| **Switch** | VLAN, port, MAC table, ACLs, DHCP snooping, DAI | One MAC on an AP uplink may represent multiple STAs |
+| **DHCP/DNS** | Leases, resolver used, resolved names | Does not prove peer traffic is blocked |
+| **Firewall/VRF** | Guest → Corporate/Management policies, flow logs | Blind to intra-VLAN traffic |
+| **WIDS/WIPS** | Rogue APs, anomalous wireless behavior | Coverage limits, false positives, and visibility bounds |
+| **Endpoint** | IP/IPv6, BSSID, host firewall, connection errors | May show a failure without naming the enforcement point |
+| **SOC/SIEM** | Combined policy states, anomalies, and changes | Requires time/identity normalization and sensitive-data handling |
 
-### 20.2. Chỉ số vận hành
+### 20.2. Operational metrics
 
-- Tỷ lệ **SSID/AP/BSSID có isolation policy hợp lệ**, đối chiếu config version.
-- Tỷ lệ **ca kiểm thử peer-to-peer bị deny đúng**, tách same-AP, cross-AP, wired, IPv4 và IPv6.
-- Tỷ lệ **DHCP/DNS/captive portal/Internet success** sau thay đổi.
-- Số trường hợp **policy drift, local breakout không được xét, firmware không đồng nhất**.
-- Số exception máy in/cast/IoT còn hiệu lực và đã có owner.
-- Sự cố Guest → Management/Corporate bị chặn hoặc có dấu hiệu bypass.
-- Client roaming, WLAN reauth, RADIUS/NAC failure và AP/controller failover liên quan policy.
+- Percentage of **SSIDs/APs/BSSIDs carrying valid isolation policies**, checked against config versions.
+- Pass rate of **peer-to-peer deny tests**, split across same-AP, cross-AP, wired, IPv4, and IPv6.
+- Post-change **DHCP/DNS/captive portal/Internet success rate**.
+- Count of **policy drift, unreviewed local breakout, and inconsistent firmware**.
+- Count of active printer/cast/IoT exceptions with assigned owners.
+- Blocked Guest → Management/Corporate attempts or bypass signs.
+- Policy-impacting client roaming, WLAN reauth, RADIUS/NAC failures, and AP/controller failovers.
 
-**Đừng dùng mỗi số deny event làm thước đo bảo vệ tốt.** Nhiều event có thể do thiết bị tự động khám phá peer hợp lệ hoặc do một lỗi cấu hình; ít deny event có thể là vì **AP không xuất log** hoặc vì traffic đã đi vòng qua enforcement.
+**Do not use deny-event counts alone as a measure of good security.** High counts might stem from legitimate device peer discovery or misconfiguration; low counts might mean **the AP isn't logging** or traffic bypassed enforcement.
 
-### 20.3. Dữ liệu riêng tư
+### 20.3. Data privacy
 
-Wireless logs có thể lưu **MAC, tên thiết bị, user ID, vị trí AP, lịch sử di chuyển, IP, thời gian kết nối**. Phải đặt retention, phân quyền và mức hiển thị phù hợp, tránh thu payload người dùng chỉ để chứng minh client isolation.
+Wireless logs can store **MACs, device names, user IDs, AP locations, movement history, IPs, and timestamps**. Apply retention limits, access control, and appropriate visibility; never capture user payloads merely to prove client isolation.
 
-## 21. Quy trình triển khai và thay đổi chính sách
+## 21. Deployment and policy-change workflow
 
-### Bước 1 — Kiểm kê hạ tầng và thiết bị
+### Step 1 — Inventory infrastructure and devices
 
-Liệt kê SSID, BSSID/AP, firmware, controller, mesh/extender, uplink switch, VLAN/VRF, captive portal, DNS/DHCP, client types, các dịch vụ cần peer discovery, IoT và các đường chuyển tiếp local/central. Đặt owner cho từng SSID và profile.
+List SSIDs, BSSIDs/APs, firmware, controllers, mesh/extenders, uplink switches, VLANs/VRFs, captive portals, DNS/DHCP, client types, services needing peer discovery, IoT, and local/central forwarding paths. Assign owners to each SSID and profile.
 
-### Bước 2 — Xác định threat model và hành vi mong muốn
+### Step 2 — Define threat model and expected behavior
 
-Chọn nhóm nào **không được giao tiếp ngang**, nhóm nào cần ngoại lệ (printer, cast, collaboration) và nhóm nào cần quyền tới dịch vụ nội bộ. Tách yêu cầu **peer isolation** khỏi **Guest–Corporate firewall** và **quản trị hạ tầng**.
+Choose which groups **must not talk laterally**, which need exceptions (printers, casting, collaboration), and which need access to internal services. Separate **peer isolation** from **Guest–Corporate firewalls** and **infrastructure management**.
 
-### Bước 3 — Kiểm tra tính năng của sản phẩm
+### Step 3 — Verify product capabilities
 
-Xác minh bằng tài liệu theo model/version: phạm vi same-AP, cross-AP, wired, IPv6, multicast, CAPWAP/tunnel, controller outage và cách log. Nếu thiếu một khả năng, bổ sung kiến trúc bảo vệ ở nơi có data path phù hợp.
+Check vendor documentation by exact model/version: same-AP, cross-AP, wired, IPv6, multicast, CAPWAP/tunnel, controller outage, and logging behavior. Where a capability is missing, place compensating controls along the real data path.
 
-### Bước 4 — Thiết kế allow/deny matrix
+### Step 4 — Design allow/deny matrix
 
-Tài liệu hóa **đúng nguồn, đích, zone, identity, port/protocol, action, enforcement point và owner**. Bật policy từ chối ngang trên Guest, nhưng để DHCP/DNS/gateway/captive portal hoạt động; kiểm tra phản hồi theo stateful policy khi cần.
+Document **source, destination, zone, identity, port/protocol, action, enforcement point, and owner**. Enable lateral deny on Guest while keeping DHCP/DNS/gateway/captive portal functional; check stateful replies where needed.
 
-### Bước 5 — Pilot nhỏ
+### Step 5 — Small pilot
 
-Áp dụng trên SSID/AP group thử nghiệm hoặc một khu vực được phép. Dùng **thiết bị test có quản lý** chạy toàn bộ ma trận ở mục 17, bao gồm cross-AP và IPv6. Thu baseline và lưu cấu hình cũ.
+Apply on a test SSID/AP group or authorized area. Use **managed test devices** to run the full Section 17 matrix, including cross-AP and IPv6. Capture baseline and back up prior config.
 
-### Bước 6 — Triển khai có giám sát
+### Step 6 — Monitored rollout
 
-Đẩy WLAN profile có kiểm soát tới AP/controller theo change window; theo dõi DHCP success, portal, xác thực 802.1X, roaming, ứng dụng hợp lệ và các kết quả peer deny. Có kế hoạch rollback và kênh quản trị riêng.
+Push WLAN profiles via controlled change windows; track DHCP success, portal, 802.1X auth, roaming, legitimate apps, and peer-deny outcomes. Keep a rollback plan and dedicated management channel.
 
-### Bước 7 — Regression và bảo trì
+### Step 7 — Regression and maintenance
 
-Kiểm thử lại khi thay **firmware, AP, SSID mapping, VLAN, RADIUS role, controller mode, uplink, mesh hoặc kiến trúc cloud management**. Review exception định kỳ và xóa những quyền không còn cần thiết.
+Retest after changing **firmware, APs, SSID mappings, VLANs, RADIUS roles, controller modes, uplinks, mesh, or cloud management architectures**. Periodically review exceptions and remove unneeded permissions.
 
 ~~~mermaid
 flowchart TD
-    A[Inventory SSID/AP/VLAN/clients] --> B[Threat model và traffic matrix]
-    B --> C[Kiểm chứng tính năng theo data path]
+    A[Inventory SSID/AP/VLAN/clients] --> B[Threat model and traffic matrix]
+    B --> C[Verify features along data path]
     C --> D[Configure + versioned change]
-    D --> E[Pilot với test clients]
-    E --> F{Same/cross AP, wired, IPv4/IPv6 đều đúng?}
-    F -- Không --> G[Debug phạm vi, ACL, multicast, client role]
+    D --> E[Pilot with test clients]
+    E --> F{Same/cross AP, wired, IPv4/IPv6 all right?}
+    F -- No --> G[Debug scope, ACLs, multicast, client role]
     G --> C
-    F -- Có --> H[Rollout có giám sát]
+    F -- Yes --> H[Monitored rollout]
     H --> I[Regression, exception review, audit]
     I --> B
 ~~~
 
-## 22. Tình huống điều tra thực tế
+## 22. Practical troubleshooting scenarios
 
-### Tình huống A — Cùng AP bị chặn, khác AP vẫn truy cập được
+### Scenario A — Same AP blocked, different AP still reachable
 
-**Triệu chứng:** STA-A không truy cập STA-B khi cả hai gắn AP-1, nhưng truy cập được STA-C trên AP-2 dù cùng SSID Guest.
+**Symptom:** STA-A cannot reach STA-B when both are on AP-1, yet reaches STA-C on AP-2 on the same Guest SSID.
 
-**Giả thuyết:** tính năng AP isolation chỉ kiểm soát **intra-BSS**, trong khi traffic cross-AP đi qua switch/VLAN hoặc local bridging không có L2 peer policy.
+**Hypothesis:** AP isolation filters only **intra-BSS**, while cross-AP traffic crosses switches/VLANs or local bridging lacking L2 peer policy.
 
-**Xử lý:** xác minh BSSID, VLAN, đường chuyển tiếp, policy ở controller và switch; bổ sung **cross-AP client isolation** hoặc segmentation/L2 ACL đúng data path. Thử lại trên hai AP và IPv6.
+**Resolution:** verify BSSID, VLAN, forwarding path, controller and switch policies; add **cross-AP client isolation** or segmentation/L2 ACLs along the real data path. Retest across two APs and IPv6.
 
-### Tình huống B — Bật isolation khiến máy in không tìm thấy
+### Scenario B — Enabling isolation breaks printer discovery
 
-**Triệu chứng:** Corporate clients mất chức năng in/cast sau khi bật peer blocking.
+**Symptom:** Corporate clients lose printing/casting after turning on peer blocking.
 
-**Giả thuyết:** discovery qua mDNS/multicast bị hạn chế hoặc kết nối unicast tới thiết bị nằm cùng Wi-Fi bị chặn. Cũng có thể thiết bị đang bị đưa nhầm vào Guest/IoT zone.
+**Hypothesis:** mDNS/multicast discovery was restricted or unicast connections to same-Wi-Fi devices were blocked. Devices might also have landed in the Guest/IoT zone by mistake.
 
-**Xử lý:** inventory service, xác định discovery cần mDNS/DNS-SD hay IP trực tiếp, tách printer sang zone được quản lý và cho phép **role → đúng thiết bị/port**. Nếu cần mDNS gateway, giới hạn các dịch vụ được relay; không tắt isolation cho toàn SSID.
+**Resolution:** inventory the service, determine whether discovery needs mDNS/DNS-SD or direct IP, move printers to a managed zone, and allow **role → exact device/port**. If an mDNS gateway is needed, restrict relayed services rather than turning off isolation for the whole SSID.
 
-### Tình huống C — IPv4 peer bị chặn nhưng IPv6 peer vẫn truy cập
+### Scenario C — IPv4 peers blocked yet IPv6 peers still communicate
 
-**Triệu chứng:** ping/test IPv4 thất bại, nhưng thử kết nối đến IPv6 test endpoint trên cùng WLAN lại thành công.
+**Symptom:** IPv4 ping/tests fail, yet connections to an IPv6 test endpoint on the same WLAN succeed.
 
-**Giả thuyết:** AP policy/ACL chỉ áp IPv4 hoặc đường IPv6 L2/L3 bypass. Cũng có thể đo thử ở khác AP/SSID mà không nhận ra.
+**Hypothesis:** AP policy/ACLs cover only IPv4, or L2/L3 IPv6 paths bypass enforcement. Test devices might also have been on different APs/SSIDs unknowingly.
 
-**Xử lý:** xác minh từng IP family, BSSID và enforcement policy. Sửa IPv6 policy, kiểm thử NDP/RA/DAD và dịch vụ hợp lệ; không mặc định tắt IPv6.
+**Resolution:** verify each IP family, BSSID, and enforcement policy. Fix IPv6 policy, test NDP/RA/DAD and valid services; do not blindly turn off IPv6.
 
-### Tình huống D — Guest vẫn truy cập NAS có dây trong Guest VLAN
+### Scenario D — Guests still reach a wired NAS in the Guest VLAN
 
-**Triệu chứng:** các laptop Guest không kết nối nhau nhưng có thể truy cập NAS nối switch trong cùng VLAN.
+**Symptom:** Guest laptops cannot reach each other, yet can reach a switch-connected NAS in the same VLAN.
 
-**Giả thuyết:** isolation chỉ chặn **wireless-to-wireless**; wired client không được coi là station cần cô lập.
+**Hypothesis:** isolation blocks only **wireless-to-wireless**; wired clients are not treated as isolated stations.
 
-**Xử lý:** đưa NAS vào VLAN/zone thích hợp hoặc bổ sung policy **wireless-to-wired** tại controller/switch/firewall theo đường traffic thực tế. Không để tài sản nội bộ chung VLAN Guest nếu mục tiêu không cho khách truy cập.
+**Resolution:** move the NAS to an appropriate VLAN/zone or add **wireless-to-wired** policy at the controller/switch/firewall along the real traffic path. Never keep internal assets in the Guest VLAN if guests shouldn't access them.
 
-### Tình huống E — Sau roaming, client được gán sai policy
+### Scenario E — Client gets wrong policy after roaming
 
-**Triệu chứng:** laptop chuyển AP thì một thời gian ngắn có thể truy cập peer hoặc mất DNS; sau reauth lại bình thường.
+**Symptom:** laptop roams APs and briefly reaches peers or loses DNS; recovers after reauth.
 
-**Giả thuyết:** role/VLAN cache, controller roaming state, policy sync hoặc tunnel local breakout không nhất quán.
+**Hypothesis:** inconsistent role/VLAN caching, controller roaming state, policy sync, or tunnel local breakout.
 
-**Xử lý:** xem log theo thời điểm/BSSID/RADIUS policy version, kiểm tra enforcement trước/sau roaming, nâng cấp/sửa cấu hình theo hướng dẫn nhà cung cấp và thực hiện regression qua nhiều AP.
+**Resolution:** inspect time-aligned logs/BSSID/RADIUS policy versions, verify pre/post-roam enforcement, patch/reconfigure per vendor guidance, and run multi-AP regression tests.
 
-### Tình huống F — Mạng Guest lỗi hoàn toàn sau bật isolation
+### Scenario F — Guest network breaks completely after enabling isolation
 
-**Triệu chứng:** khách không nhận IP hoặc captive portal không mở.
+**Symptom:** guests get no IP or captive portal fails to open.
 
-**Giả thuyết:** policy đã chặn **DHCP/ARP/DNS/portal** hoặc VLAN mapping đổi sai, không hẳn do tính năng client isolation thuần túy.
+**Hypothesis:** policy blocked **DHCP/ARP/DNS/portal** or altered VLAN mapping, rather than pure peer isolation.
 
-**Xử lý:** dùng test client xác định DHCP offer/ack, gateway, DNS, portal và tuyến Internet ở từng hop. Khôi phục exception cần thiết hoặc rollback cấu hình sai; không xóa mọi bảo vệ chỉ để mở lại truy cập.
+**Resolution:** use a test client to trace DHCP offer/ack, gateway, DNS, portal, and Internet path hop by hop. Restore needed exceptions or roll back the broken config; never strip all protections just to restore access.
 
-## 23. Phân tích false positive, false negative và giới hạn bảo vệ
+## 23. Analyzing false positives, false negatives, and limits
 
-**False positive** trong ngữ cảnh này là **lưu lượng ngang hợp lệ bị chặn** do chính sách quá rộng, ví dụ nhóm nhân viên được phép dùng công cụ LAN collaboration hoặc thiết bị cast nhưng bị xem như khách không tin cậy.
+**False positives** here mean **legitimate lateral traffic is blocked** by an overly broad policy—for instance, employees authorized for LAN collaboration tools or casting treated like untrusted guests.
 
-**False negative** là **luồng peer không được phép vẫn qua được**, ví dụ cross-AP bridging, wired client cùng VLAN, IPv6 hoặc một profile chưa được cập nhật.
+**False negatives** mean **unauthorized peer flows still pass**—such as cross-AP bridging, same-VLAN wired clients, IPv6, or an un-updated profile.
 
-| Rủi ro | Đánh giá | Hướng giảm thiểu |
+| Risk | Assessment | Mitigation |
 |---|---|---|
-| Rule quá rộng | Nhiều dịch vụ LAN hợp lệ hỏng | Exception hẹp theo role, dịch vụ và destination |
-| Phạm vi AP isolation quá hẹp | Cross-AP traffic vẫn đi qua | Test và bổ sung controller/switch enforcement |
-| IPv6 chưa được xét | Tồn tại đường ngang dual-stack | Policy IPv6 và test riêng |
-| Khám phá dịch vụ không hoạt động | mDNS/multicast hoặc unicast bị block | Service-aware gateway, ACL tối thiểu |
-| Wired-to-wireless vẫn thông | Switch bridge bypass AP policy | VLAN/ACL/segmentation tại đúng đường đi |
-| Rogue AP/mesh node | Thiết bị không áp cấu hình thống nhất | Inventory, WIDS, NAC và quản lý provisioning |
-| Không có log deny | Khó chứng minh điểm chặn | Dùng thiết bị test và kết hợp controller/switch/host telemetry |
-| Client tự dùng kênh peer khác | Không đi qua AP | MDM/endpoint policy và training phù hợp |
+| Overly broad rule | Breaks legitimate LAN services | Narrow exceptions by role, service, and destination |
+| Narrow AP isolation scope | Cross-AP traffic slips through | Test and add controller/switch enforcement |
+| IPv6 omitted | Dual-stack lateral paths persist | Dedicated IPv6 policy and testing |
+| Broken service discovery | mDNS/multicast or unicast blocked | Service-aware gateway, minimal ACLs |
+| Wired-to-wireless still open | Switch bridge bypasses AP policy | VLAN/ACL/segmentation along real path |
+| Rogue AP/mesh node | Device lacks uniform config | Inventory, WIDS, NAC, and provisioning governance |
+| Missing deny logs | Hard to prove where traffic drops | Test hardware and combine controller/switch/host telemetry |
+| Client uses external peer channel | Bypasses the AP completely | MDM/endpoint policy and user training |
 
-**Không có "cô lập tuyệt đối" chỉ từ một cài đặt.** Mục tiêu là giảm khả năng kết nối ngang theo một ma trận đã phê duyệt và chứng minh được **các đường liên quan** thực sự bị hạn chế.
+**No single checkbox delivers “absolute isolation.”** The goal is reducing lateral reachability against an approved matrix and proving **relevant paths** are genuinely constrained.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| "Bật AP isolation là mọi máy cùng SSID không nhìn thấy nhau." | Có thể chỉ chặn trong một BSS; phải test khác AP, wired, IPv6. |
-| "Guest đã tách VLAN nên các Guest client trong VLAN không giao tiếp được." | Tách VLAN khỏi Corporate không tự chặn hai client **trong Guest VLAN**. |
-| "Firewall giữa VLAN sẽ chặn traffic hai laptop cùng VLAN." | Lưu lượng cùng VLAN có thể không đi qua firewall L3. |
-| "WPA3 đã mã hóa thì client cùng SSID không thể kết nối ngang." | Mã hóa liên kết không thay kiểm soát quyền peer-to-peer. |
-| "Ping không thành công chứng minh isolation." | Có thể do host firewall, IP/route hoặc dịch vụ không phản hồi. |
-| "Wi-Fi isolation tự chặn mọi ARP spoofing." | Phụ thuộc broadcast, L2 data path, wired clients và chức năng hạ tầng. |
-| "Có thể chặn mọi multicast và ICMPv6 cho an toàn." | DHCP/ARP/NDP/mDNS và dịch vụ hợp lệ có thể hỏng. |
-| "mDNS reflector giúp tất cả máy in hoạt động an toàn." | Discovery cần đi với rule unicast và phân quyền đúng dịch vụ. |
-| "Cùng SSID tức là cùng AP." | Nhiều AP/BSSID có thể phát cùng SSID; roaming đổi đường thực thi. |
-| "Controller quản lý AP nghĩa là mọi data đều đi qua controller." | Local bridging có thể đưa traffic thẳng vào switch. |
-| "Mạng Wi-Fi cô lập thì VPN/ZTNA không cần." | Truy cập private services vẫn cần xác thực và chính sách danh tính. |
-| "Chỉ IPv4 cần kiểm thử." | IPv6 có NDP/link-local và có thể được chuyển tiếp theo đường khác. |
-| "Không thấy log peer traffic nghĩa là không có traffic." | Có thể không log, traffic bypass hoặc sensor không nhìn thấy. |
-| "Một máy in lỗi thì nên tắt isolation cả SSID." | Nên sửa discovery, zone và exception đúng thiết bị/role. |
+| “Turning on AP isolation hides every machine on the SSID from each other.” | May block only within one BSS; test cross-AP, wired, and IPv6. |
+| “Guest has its own VLAN so Guest clients inside it can't talk.” | Separating Guest from Corporate does not stop two clients **within the Guest VLAN**. |
+| “An inter-VLAN firewall blocks two laptops in the same VLAN.” | Intra-VLAN traffic may never hit the L3 firewall. |
+| “WPA3 encrypts traffic so same-SSID clients can't reach each other.” | Link encryption does not replace peer-to-peer access control. |
+| “Failed ping proves isolation.” | Could be host firewall, wrong IP/route, or non-responding service. |
+| “Wi-Fi isolation automatically blocks all ARP spoofing.” | Depends on broadcast handling, L2 data path, wired clients, and infra features. |
+| “Blocking all multicast and ICMPv6 is safer.” | Breaks DHCP/ARP/NDP/mDNS and legitimate services. |
+| “An mDNS reflector makes all printers work securely.” | Discovery must be paired with unicast rules and per-service authZ. |
+| “Same SSID means same AP.” | Many APs/BSSIDs share an SSID; roaming alters enforcement paths. |
+| “Controller manages APs so all data traverses the controller.” | Local bridging can send traffic directly onto switches. |
+| “On an isolated Wi-Fi network, VPN/ZTNA isn't needed.” | Private service access still requires authentication and identity policy. |
+| “Only IPv4 needs testing.” | IPv6 has NDP/link-local and can follow different paths. |
+| “No peer-traffic logs means no peer traffic.” | Logging may be off, traffic bypassed, or sensors missed it. |
+| “If one printer breaks, disable isolation for the whole SSID.” | Fix discovery, zones, and exceptions for that specific device/role. |
 
-## 25. Checklist triển khai Wireless client isolation
+## 25. Wireless client isolation deployment checklist
 
-- [ ] Có inventory SSID, BSSID, AP, mesh/extender, controller, uplink switch, firmware và owner.
-- [ ] Định nghĩa rõ nhóm Guest, Corporate, IoT, Management, VPN và mạng có dây liên quan.
-- [ ] Xác định mục tiêu **deny peer-to-peer** cho từng nhóm và các nhu cầu hợp lệ.
-- [ ] Kiểm tra cùng BSS, khác BSS, khác AP nhưng cùng SSID và khác SSID/cùng VLAN.
-- [ ] Kiểm tra **wired-to-wireless** cùng VLAN và các đường bypass qua switch.
-- [ ] Kiểm chứng **IPv4 và IPv6**, bao gồm các client có IPv6 link-local/ULA/global.
-- [ ] Biết policy có ảnh hưởng ARP, NDP, DHCPv4/DHCPv6, RA, DNS, mDNS/SSDP và captive portal không.
-- [ ] Bảo đảm Guest không có route/policy cho phép vào Corporate/Management và dữ liệu riêng.
-- [ ] Bảo vệ AP/controller management bằng subnet riêng, RBAC/MFA, cập nhật và logging.
-- [ ] Tách printer/cast/IoT và cấp ngoại lệ đúng dịch vụ/role, có owner và hạn review.
-- [ ] Kết hợp WPA2/WPA3, 802.1X/EAP, PMF và NAC theo nhu cầu mạng.
-- [ ] Có biện pháp giảm rogue AP, DHCP/RA trái phép và nguồn bridge ngoài quản lý.
-- [ ] Kiểm tra local bridge, central tunnel, mesh, fallback và controller failover.
-- [ ] Thử roaming, 802.1X reauth, VLAN change, MAC randomization và firmware update.
-- [ ] Khi cần, dùng L2 ACL/private VLAN/microsegmentation thay vì chỉ dựa vào AP isolation.
-- [ ] Có log từ AP/controller, RADIUS/NAC, switch, DHCP/DNS, firewall và endpoint test.
-- [ ] Đánh giá false positive/negative, không kết luận dựa vào ping hoặc trạng thái GUI.
-- [ ] Ghi rõ version policy, test case, rollback và kênh quản trị khi rollout.
-- [ ] Giám sát coverage và định kỳ kiểm tra sự thay đổi môi trường Wi-Fi/cloud/on-prem.
-- [ ] Không quét thiết bị khách hoặc tác động traffic thật khi chưa có quyền kiểm thử.
+- [ ] Inventoried SSIDs, BSSIDs, APs, mesh/extenders, controllers, uplink switches, firmware, and owners.
+- [ ] Clearly defined Guest, Corporate, IoT, Management, VPN, and related wired networks.
+- [ ] Specified **deny peer-to-peer** goals per group alongside legitimate needs.
+- [ ] Tested same BSS, different BSS, different AP on same SSID, and different SSID on same VLAN.
+- [ ] Tested **wired-to-wireless** on same VLAN and switch bypass paths.
+- [ ] Verified **both IPv4 and IPv6**, including IPv6 link-local/ULA/global clients.
+- [ ] Verified policy effects on ARP, NDP, DHCPv4/DHCPv6, RA, DNS, mDNS/SSDP, and captive portals.
+- [ ] Confirmed Guest has no route/policy permitting entry to Corporate/Management or private data.
+- [ ] Protected AP/controller management via separate subnet, RBAC/MFA, patching, and logging.
+- [ ] Isolated printers/casting/IoT and granted per-service/role exceptions with owners and review dates.
+- [ ] Combined WPA2/WPA3, 802.1X/EAP, PMF, and NAC per network requirements.
+- [ ] Mitigated rogue APs, unauthorized DHCP/RA, and unmanaged bridge sources.
+- [ ] Tested local bridge, central tunnel, mesh, fallback, and controller failover.
+- [ ] Tested roaming, 802.1X reauth, VLAN shifts, MAC randomization, and firmware updates.
+- [ ] Used L2 ACLs/private VLANs/microsegmentation where needed instead of relying solely on AP isolation.
+- [ ] Collected logs from APs/controllers, RADIUS/NAC, switches, DHCP/DNS, firewalls, and test endpoints.
+- [ ] Checked false positives/negatives rather than relying on ping or GUI checkboxes.
+- [ ] Documented policy version, test cases, rollback, and admin channel during rollout.
+- [ ] Monitored coverage and periodically audited Wi-Fi/cloud/on-prem changes.
+- [ ] Never scanned visitor devices or disrupted production traffic without testing authorization.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**1. Wireless client isolation nhằm hạn chế luồng nào?**  
-Chủ yếu là kết nối trực tiếp giữa các client không dây qua data path của AP/controller; phạm vi thực tế tùy sản phẩm và cấu hình.
+**1. What traffic does wireless client isolation restrict?**  
+Primarily direct traffic between wireless clients across the AP/controller data path; exact scope depends on product and configuration.
 
-**2. Vì sao cần test hai client ở hai AP khác nhau?**  
-Vì một số cơ chế chỉ chặn intra-BSS, còn traffic giữa AP có thể được bridge qua switch hoặc tunnel khác.
+**2. Why test two clients on two different APs?**  
+Because some implementations block only intra-BSS, while inter-AP traffic may bridge across switches or different tunnels.
 
-**3. Tách Guest vào VLAN riêng đã đủ để chặn hai khách trong VLAN chưa?**  
-Chưa. VLAN tách Guest khỏi các zone khác, nhưng hai client cùng VLAN có thể trao đổi qua L2 nếu không có isolation/L2 policy.
+**3. Is putting Guests into a dedicated VLAN enough to block two guests in that VLAN?**  
+No. A VLAN separates Guests from other zones, yet two clients in the same VLAN can exchange L2 traffic without isolation/L2 policies.
 
-**4. WPA3 và 802.1X có thay thế client isolation không?**  
-Không. Chúng bảo vệ truy cập và xác thực/mã hóa Wi-Fi; quyền peer-to-peer cần policy riêng.
+**4. Do WPA3 and 802.1X replace client isolation?**  
+No. They secure Wi-Fi access and authentication/encryption; peer-to-peer control requires separate policy.
 
-**5. Vì sao chỉ ping thất bại không chứng minh một AP đã cô lập client?**  
-Thiết bị đích có thể chặn ICMP, không mở dịch vụ hoặc sai route; phải đối chiếu test endpoint được quản lý và dữ liệu enforcement.
+**5. Why does a failed ping not prove an AP isolates clients?**  
+The target host may drop ICMP, have no open service, or lack routes; cross-check managed target tests and enforcement telemetry.
 
-**6. Vì sao mạng dual-stack cần test IPv6 riêng?**  
-IPv6 dùng NDP/link-local, có thể có rule và data path khác IPv4; thiếu policy IPv6 tạo đường truy cập ngang.
+**6. Why do dual-stack networks need dedicated IPv6 tests?**  
+IPv6 uses NDP/link-local and can follow distinct rules and data paths from IPv4; missing IPv6 policy leaves lateral paths open.
 
-**7. Khi bật isolation làm máy in mất kết nối, nên xử lý ra sao?**  
-Xác định luồng discovery và unicast cần thiết, đặt printer ở zone thích hợp, dùng exception tối thiểu theo role/service; tránh tắt isolation toàn SSID.
+**7. When enabling isolation breaks a printer, how should you respond?**  
+Identify needed discovery and unicast flows, place the printer in an appropriate zone, and create a minimal role/service exception rather than turning off isolation SSID-wide.
 
-**8. Client isolation có ngăn kết nối qua Wi-Fi Direct không?**  
-Thông thường không, vì Wi-Fi Direct có thể giao tiếp ngoài data path infrastructure AP đang thực thi isolation.
+**8. Does client isolation block connections over Wi-Fi Direct?**  
+Usually no, since Wi-Fi Direct can communicate outside the infrastructure AP data path enforcing isolation.
 
-**9. Một mạng Guest có thể truy cập DNS/DHCP/gateway khi các client bị cô lập không?**  
-Có; đó là mục tiêu thiết kế bình thường. Phải cho phép các dịch vụ hạ tầng cần thiết trong khi chặn peer-to-peer không được phép.
+**9. Can an isolated Guest network still reach DNS/DHCP/gateway?**  
+Yes; that is the normal design target. Essential infrastructure services must be allowed while blocking unauthorized peer-to-peer traffic.
 
-**10. Vì sao cần giám sát cả controller và switch?**  
-Controller có thể chỉ quản lý policy còn AP local-bridge traffic qua switch; quan sát cả hai giúp xác minh phạm vi thực thi và đường bypass.
+**10. Why monitor both controller and switch?**  
+The controller might manage only policies while APs locally bridge traffic through switches; observing both verifies enforcement scope and bypass paths.
 
-**11. Cùng SSID nhưng khác BSSID có nghĩa gì?**  
-Client có thể đang ở AP/radio/BSS khác; cần xác định data path trước khi đánh giá isolation.
+**11. What does same SSID but different BSSID indicate?**  
+Clients are likely on different APs/radios/BSSs; check the data path before assuming isolation behavior.
 
-**12. Client isolation có bảo vệ mạng Corporate khi Guest truy cập qua router không?**  
-Không thay firewall/ACL. Việc ngăn Guest → Corporate/Management cần thực thi tại ranh giới L3/VRF hoặc một điểm kiểm soát tương đương.
+**12. Does client isolation protect the Corporate network if Guests route through a router?**  
+It does not replace firewalls/ACLs. Blocking Guest → Corporate/Management must happen at L3/VRF boundaries or equivalent control points.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-- [NIST SP 800-153 — Guidelines for Securing Wireless Local Area Networks (WLANs)](https://csrc.nist.gov/pubs/sp/800/153/final): tổng quan bảo vệ WLAN, AP, client, cấu hình và quản trị an toàn.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế policy firewall và phân vùng mạng.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): xác thực, phân quyền theo danh tính và kiến trúc giảm implicit trust.
-- [Wi-Fi Alliance — Security](https://www.wi-fi.org/discover-wi-fi/security): bối cảnh các cơ chế bảo mật Wi-Fi, WPA2/WPA3 và PMF.
-- [RFC 6762 — Multicast DNS](https://www.rfc-editor.org/rfc/rfc6762): mDNS trong khám phá dịch vụ trên link.
-- [RFC 6763 — DNS-Based Service Discovery](https://www.rfc-editor.org/rfc/rfc6763): mô hình DNS-SD và khám phá dịch vụ.
-- [RFC 4861 — Neighbor Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc4861): cơ chế NDP, NS/NA và Router Advertisement.
-- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC và Duplicate Address Detection.
-- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): DHCPv4, phục vụ thiết kế ngoại lệ mạng Guest.
-- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): DHCPv6 và các yêu cầu cơ bản của mạng dual-stack.
+- [NIST SP 800-153 — Guidelines for Securing Wireless Local Area Networks (WLANs)](https://csrc.nist.gov/pubs/sp/800/153/final): overview of WLAN, AP, client protection, configuration, and secure operations.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy and network zoning design.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): authentication, identity-based authorization, and architectures reducing implicit trust.
+- [Wi-Fi Alliance — Security](https://www.wi-fi.org/discover-wi-fi/security): background on Wi-Fi security mechanisms, WPA2/WPA3, and PMF.
+- [RFC 6762 — Multicast DNS](https://www.rfc-editor.org/rfc/rfc6762): mDNS in link-local service discovery.
+- [RFC 6763 — DNS-Based Service Discovery](https://www.rfc-editor.org/rfc/rfc6763): DNS-SD model and service discovery.
+- [RFC 4861 — Neighbor Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc4861): NDP, NS/NA, and Router Advertisement mechanics.
+- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC and Duplicate Address Detection.
+- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): DHCPv4, supporting Guest network exception design.
+- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): DHCPv6 and fundamental dual-stack requirements.
 
-**Ghi nhớ:** Wireless client isolation là kiểm soát **lưu lượng ngang giữa các station**, hữu ích nhất trong môi trường Guest/IoT không tin cậy. Muốn bảo vệ thật sự cần xác định **điểm thực thi và data path**: same-AP, cross-AP, wired, local bridge, IPv4/IPv6, multicast và các trường hợp roaming. Kết hợp **WPA2/WPA3/802.1X, VLAN/VRF, firewall, NAC và giám sát**; chỉ công bố thành công khi đã **kiểm thử cả luồng cần chặn lẫn dịch vụ hợp lệ cần duy trì**.
+**Remember:** Wireless client isolation controls **lateral traffic between stations**, most valuable in untrusted Guest/IoT environments. True protection requires identifying **the enforcement point and data path**: same-AP, cross-AP, wired, local bridge, IPv4/IPv6, multicast, and roaming scenarios. Combine **WPA2/WPA3/802.1X, VLAN/VRF, firewalls, NAC, and monitoring**; declare success only after **testing both flows that must be blocked and legitimate services that must keep working**.

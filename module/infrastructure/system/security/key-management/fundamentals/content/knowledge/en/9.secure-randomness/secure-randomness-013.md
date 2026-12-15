@@ -1,184 +1,184 @@
-# Nguồn random của nền tảng
+# Platform Random Sources
 
-## 1. Vì sao cần hiểu nguồn random của nền tảng?
+## 1. Why Understanding Platform Random Sources Matters
 
-**Nguồn random của nền tảng** là những cơ chế mà **hệ điều hành, runtime, phần cứng hoặc dịch vụ mật mã** cung cấp để tạo số/byte ngẫu nhiên. Với hệ thống bảo mật, điều quan trọng không chỉ là API có tên Random mà là **đường đi từ entropy đáng tin đến bộ sinh số ngẫu nhiên phục vụ mật mã (CSPRNG/DRBG)**.
+**Platform random sources** are the mechanisms provided by an **operating system, runtime, hardware, or cryptographic service** to generate random numbers/bytes. For security systems, what matters is not merely an API named `Random`, but **the path from trusted entropy to a cryptographic random number generator (CSPRNG/DRBG)**.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, nguồn random của nền tảng là nền móng của vòng đời khóa:
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, platform random sources form the bedrock of the key lifecycle:
 
-- Khi **tạo khóa**, nó cung cấp tính khó đoán cho AES DEK/KEK, HMAC key và private key.
-- Khi **cấp phát**, hệ thống phải tránh rò vật liệu khóa và phân biệt nơi tạo khóa với nơi dùng khóa.
-- Khi **sử dụng**, các thuật toán như AES-GCM và ECDSA có những yêu cầu khác nhau về nonce và bí mật tạm thời.
-- Khi **xoay vòng**, phải tạo vật liệu khóa mới thực sự độc lập, không chỉ đổi alias.
-- Khi **thu hồi/hủy**, nếu nguồn random từng lỗi, cần xác định những khóa và token có thể bị ảnh hưởng.
-- Khi dùng **KMS/HSM, envelope encryption, IAM và kiểm toán**, phải hiểu ranh giới trách nhiệm giữa OS, JVM, ứng dụng và dịch vụ quản lý khóa.
+- During **key generation**, they supply unpredictability for AES DEKs/KEKs, HMAC keys, and private keys.
+- During **provisioning**, systems must prevent key material leakage and distinguish where keys are created from where they are used.
+- During **usage**, algorithms like AES-GCM and ECDSA impose distinct requirements on nonces and ephemeral secrets.
+- During **rotation**, genuinely independent fresh key material must be created, not merely renaming an alias.
+- During **revocation/destruction**, if a random source ever malfunctioned, affected keys and tokens must be identified.
+- When using **KMS/HSM, envelope encryption, IAM, and auditing**, responsibility boundaries between OS, JVM, application, and key management service must be clear.
 
-**Tình huống:** Hai instance Java vô tình được khởi tạo bằng một PRNG tự chế với cùng seed. Chúng có thể sinh cùng DEK hoặc bearer token dù mọi phần còn lại của ứng dụng dùng AES-256 và HTTPS đúng. **Mật mã mạnh không thể sửa được secret dễ đoán hoặc bị trùng.**
+**Scenario:** Two Java instances are accidentally initialized with a custom PRNG using the same seed. They can generate identical DEKs or bearer tokens even while everything else uses AES-256 and HTTPS properly. **Strong cryptography cannot fix predictable or duplicated secrets.**
 
 ~~~text
-Nguồn entropy từ nền tảng
+Platform entropy sources
           |
           v
-Thu thập / kiểm tra / conditioning
+Collection / checks / conditioning
           |
           v
-OS CSPRNG, runtime DRBG hoặc RNG trong HSM
+OS CSPRNG, runtime DRBG, or HSM RNG
           |
           v
-API an toàn: SecureRandom / KeyGenerator / KMS / HSM
+Secure APIs: SecureRandom / KeyGenerator / KMS / HSM
           |
           v
-Key, token, nonce tùy yêu cầu của từng thuật toán
+Keys, tokens, nonces per each algorithm's rules
           |
           v
-Key lifecycle + IAM + audit + ứng phó sự cố
+Key lifecycle + IAM + audit + incident response
 ~~~
 
-## 2. Phân biệt entropy source, TRNG, CSPRNG và API
+## 2. Distinguishing Entropy Source, TRNG, CSPRNG, and APIs
 
-Các tầng dưới đây không đồng nghĩa:
+These layers are not synonymous:
 
-| Thành phần | Bản chất | Trách nhiệm | Ví dụ |
+| Component | Nature | Responsibility | Examples |
 |---|---|---|---|
-| **Entropy source** | Nguồn bất định từ môi trường/phần cứng | Cung cấp entropy để khởi tạo hoặc làm mới trạng thái | Nhiễu phần cứng và các nguồn OS được đánh giá |
-| **TRNG / hardware RNG** | Cơ chế lấy tín hiệu ngẫu nhiên từ hiện tượng vật lý | Tạo entropy hoặc bit ngẫu nhiên theo khả năng thiết bị | RNG tích hợp HSM/TPM hoặc thiết bị phần cứng |
-| **Conditioning mechanism** | Thành phần xử lý nguyên liệu entropy thô | Giảm thiên lệch, kết hợp và chuẩn hóa dữ liệu theo thiết kế | Bộ xử lý entropy do OS/thiết bị quản lý |
-| **CSPRNG / DRBG** | Bộ sinh bit giả ngẫu nhiên phục vụ mật mã | Mở rộng trạng thái bí mật đã được seed đúng thành các byte khó dự đoán | Kernel RNG, DRBG của provider |
-| **System crypto API** | Giao diện để ứng dụng lấy byte phù hợp | Che giấu chi tiết hệ thống, xử lý trạng thái và lỗi | getrandom, BCryptGenRandom, SecRandomCopyBytes |
-| **Runtime API** | Giao diện của ngôn ngữ hoặc thư viện | Chọn provider và sử dụng nguồn bên dưới | java.security.SecureRandom |
-| **KMS/HSM API** | Giao diện quản lý/sử dụng khóa tập trung | Sinh/giữ vật liệu khóa, quản lý quyền và kiểm toán | GenerateKey, GenerateDataKey, HSM GenerateRandom |
+| **Entropy source** | Environmental/hardware uncertainty source | Supplies entropy to initialize or refresh state | Hardware noise and OS-evaluated sources |
+| **TRNG / hardware RNG** | Mechanism extracting random signals from physical phenomena | Produces entropy or random bits per device capabilities | RNG integrated in HSM/TPM or hardware device |
+| **Conditioning mechanism** | Component processing raw entropy material | Reduces bias, mixes, and normalizes data by design | OS/device-managed entropy processor |
+| **CSPRNG / DRBG** | Cryptographic pseudorandom bit generator | Expands properly seeded secret state into unpredictable bytes | Kernel RNG, provider DRBG |
+| **System crypto API** | Interface for apps to obtain suitable bytes | Abstracts system internals, manages state and errors | `getrandom`, `BCryptGenRandom`, `SecRandomCopyBytes` |
+| **Runtime API** | Language or library interface | Selects provider and delegates to underlying source | `java.security.SecureRandom` |
+| **KMS/HSM API** | Centralized key generation/usage interface | Generates/holds key material, enforces permissions and audits | `GenerateKey`, `GenerateDataKey`, HSM `GenerateRandom` |
 
-Một bộ sinh **xác định** không nhất thiết không an toàn: DRBG được thiết kế để tạo đầu ra khó dự đoán từ **trạng thái bí mật đã được seed an toàn**. Điều đáng lo là seed có entropy thấp, thuật toán không dành cho mật mã, lộ trạng thái hoặc lỗi triển khai.
+A **deterministic** generator is not inherently insecure: a DRBG is designed to yield unpredictable outputs from **a securely seeded secret state**. What is concerning is a low-entropy seed, non-cryptographic algorithm, state exposure, or implementation bug.
 
-Ngược lại, dữ liệu **trông ngẫu nhiên** không chứng minh độ an toàn. Bộ đếm hoặc PRNG có seed công khai vẫn có thể tạo chuỗi byte qua được nhiều kiểm tra phân bố nhưng bị đối thủ dự đoán.
+Conversely, **random-looking** data does not prove security. A counter or a PRNG with a public seed can still emit byte sequences that pass many distribution checks while remaining predictable to an adversary.
 
-## 3. Entropy đến từ đâu?
+## 3. Where Does Entropy Come From?
 
-**Entropy** đo mức độ bất định của nguồn, không phải số bit được in ra. Một đầu ra 256 bit tạo từ timestamp chỉ có độ khó đoán tương ứng với **khoảng thời gian thực sự chưa biết**, không tự có 256 bit entropy.
+**Entropy** measures the uncertainty of a source, not the number of printed bits. A 256-bit output built from a timestamp has only the unpredictability of **the actually unknown time window**, not automatically 256 bits of entropy.
 
-Các hệ điều hành và thiết bị mật mã có thể thu thập entropy từ nhiều tín hiệu:
+Operating systems and cryptographic devices can gather entropy from multiple signals:
 
-- Nhiễu phần cứng hoặc hiện tượng vật lý được bộ sinh ngẫu nhiên hỗ trợ.
-- Nguồn do kernel nhận biết và quản lý theo nền tảng.
-- Tín hiệu từ phần cứng bảo mật hoặc thiết bị chuyên dụng khi được tích hợp đúng.
-- Những nguồn bổ sung được thu thập và trộn theo cơ chế đã được thiết kế, kiểm tra và đánh giá.
+- Hardware noise or physical phenomena supported by random generators.
+- Kernel-recognized and platform-managed sources.
+- Signals from security hardware or dedicated devices when properly integrated.
+- Additional sources collected and mixed by designed, tested, and evaluated mechanisms.
 
-Không nên giả định mọi hệ điều hành đều dùng đúng một danh sách nguồn hay thuật toán. **Cấu hình kernel, thiết bị và phiên bản nền tảng có thể thay đổi**, trong khi hợp đồng API dành cho ứng dụng mới là điểm cần dựa vào.
+Do not assume every OS uses the exact same source list or algorithm. **Kernel configurations, hardware, and platform versions can change**, while the application-facing API contract is what software must rely on.
 
-### 3.1. Hai thuộc tính quan trọng của entropy
+### 3.1. Two Important Properties of Entropy
 
-- **Shannon entropy** mô tả bất định trung bình của phân bố.
-- **Min-entropy** phụ thuộc vào xác suất của kết quả dễ đoán nhất và thường hữu ích khi đánh giá nguồn bí mật theo hướng bảo thủ.
+- **Shannon entropy** describes average uncertainty of a distribution.
+- **Min-entropy** depends on the probability of the single most predictable outcome and is typically helpful for conservative evaluation of secret sources.
 
-Với một không gian gồm 1.000.000 seed **đều xác suất**, độ bất định lý tưởng chỉ gần:
+With a space of 1,000,000 **equiprobable** seeds, ideal uncertainty is only roughly:
 
 \[
-\log_2(1.000.000) \approx 19{,}93\ \text{bit}.
+\log_2(1,000,000) \approx 19.93\ \text{bits}.
 \]
 
-Dù gọi SHA-256 trên mỗi seed để tạo ra 256 bit, đối thủ vẫn có thể thử toàn bộ khoảng một triệu ứng viên. **Hàm hash không bổ sung entropy độc lập.**
+Even calling SHA-256 on each seed to produce 256 bits lets an adversary test all roughly one million candidates. **A hash function adds no independent entropy.**
 
-### 3.2. Nguồn entropy cần được kiểm tra, không tự đánh giá bằng mắt
+### 3.2. Entropy Sources Need Verification, Not Visual Inspection
 
-Một nguồn TRNG có thể bị thiên lệch, lỗi phần cứng, thay đổi theo nhiệt độ hoặc môi trường. Các thiết bị và hệ thống cần **health test**, xử lý lỗi và kiểm chứng thiết kế theo tiêu chuẩn phù hợp.
+A TRNG source can suffer bias, hardware failure, or drift with temperature or environment. Devices and systems require **health tests**, error handling, and design validation per appropriate standards.
 
-**Kiểm tra thống kê đơn lẻ không chứng nhận một bộ sinh phù hợp cho mật mã**: một PRNG xác định biết trước seed vẫn có thể vượt qua nhiều phép kiểm tra tần suất bit. Đánh giá đúng phải kết hợp tính chất nguồn entropy, thuật toán DRBG, trạng thái seed/reseed, triển khai và threat model.
+**Statistical tests alone do not certify a generator for cryptography**: a deterministic PRNG with a known seed can pass many bit-frequency checks. Proper evaluation combines entropy source properties, DRBG algorithms, seed/reseed state, implementation, and threat model.
 
-## 4. Nguồn random ở các hệ điều hành
+## 4. Platform Random Sources Across Operating Systems
 
-### 4.1. Linux: kernel RNG, getrandom và thiết bị ngẫu nhiên
+### 4.1. Linux: Kernel RNG, `getrandom`, and Random Devices
 
-Trong Linux, các ứng dụng thường sử dụng **kernel cryptographic RNG** thông qua API hệ điều hành hoặc runtime.
+On Linux, applications typically use the **kernel cryptographic RNG** via OS or runtime APIs.
 
-| Giao diện | Mục đích/đặc điểm | Hướng sử dụng |
+| Interface | Purpose / characteristics | Usage guidance |
 |---|---|---|
-| **getrandom(2)** | API lấy byte từ bộ sinh của kernel; hành vi chờ và cờ phụ thuộc trạng thái khởi tạo/loại yêu cầu | Thường phù hợp làm nền cho thư viện mật mã hiện đại |
-| **/dev/urandom** | Thiết bị cấp byte từ cơ chế RNG của kernel; dùng rộng rãi cho ứng dụng mật mã sau khi kernel RNG khởi tạo đúng | Thường thích hợp qua API/thư viện hệ thống |
-| **/dev/random** | Giao diện lịch sử có ngữ nghĩa về blocking/entropy khác theo phiên bản kernel | Không mặc định an toàn hơn /dev/urandom cho ứng dụng thông thường |
-| **getentropy(3)** nếu có | API thư viện trả một lượng byte ngẫu nhiên mỗi lần gọi theo hợp đồng của nền tảng | Dùng qua thư viện chuẩn được hỗ trợ thay vì tự đọc tùy tiện |
+| **`getrandom(2)`** | API drawing bytes from kernel generator; blocking and flags depend on init state/request type | Usually fits as foundation for modern crypto libraries |
+| **`/dev/urandom`** | Device supplying bytes from kernel RNG; widely used for crypto apps after proper kernel RNG initialization | Generally suitable via system APIs/libraries |
+| **`/dev/random`** | Historical interface with blocking/entropy semantics varying across kernel versions | Not automatically safer than `/dev/urandom` for ordinary applications |
+| **`getentropy(3)`** if available | Library API returning bounded random bytes per call under platform contract | Use via supported standard libraries rather than arbitrary manual reads |
 
-**Điểm mấu chốt:** đối với ứng dụng, **trạng thái khởi tạo an toàn của kernel RNG** quan trọng hơn suy nghĩ rằng một tên thiết bị ngẫu nhiên luôn tốt hơn tên khác. Trên những Linux hiện đại, lấy ngẫu nhiên mật mã qua giao diện chuẩn của OS là lựa chọn phù hợp; không cần xây một "entropy collector" riêng từ PID, thời gian hoặc lịch sử I/O.
+**Key point:** for applications, **safe initialization state of the kernel RNG** matters far more than believing one random device name is always stronger than another. On modern Linux, obtaining cryptographic randomness through standard OS interfaces is appropriate; never build a custom "entropy collector" out of PIDs, timestamps, or I/O timings.
 
-Về **early boot**, nhiều cơ chế có cách chờ đến khi RNG kernel được khởi tạo phù hợp. Không được bỏ qua lỗi hoặc sử dụng timestamp làm fallback nếu API báo chưa sẵn sàng.
+Regarding **early boot**, many mechanisms wait until the kernel RNG is properly initialized. Never ignore errors or fall back to timestamps if an API reports unready.
 
-### 4.2. Windows: hệ mật mã CNG
+### 4.2. Windows: CNG Cryptography
 
-Trên Windows hiện đại, ứng dụng native có thể yêu cầu byte ngẫu nhiên phục vụ mật mã qua **Cryptography Next Generation (CNG)**, chẳng hạn API **BCryptGenRandom** trong cấu hình thích hợp. Hệ thống và thư viện mật mã quản lý cơ chế sinh bit bên dưới.
+On modern Windows, native applications request cryptographic random bytes through **Cryptography Next Generation (CNG)**, such as **`BCryptGenRandom`** in appropriate configurations. The system and crypto libraries manage underlying bit generation.
 
-Ứng dụng Java thường nên sử dụng **SecureRandom của provider được cấu hình** thay vì tự gọi CNG bằng native code. Không mặc định rằng một tên thuật toán SecureRandom nhất định luôn ánh xạ chính xác đến một API Windows trên mọi bản JDK.
+Java applications should normally use **`SecureRandom` from a configured provider** rather than calling CNG via native code directly. Never assume a specific `SecureRandom` algorithm name maps identically to one Windows API across all JDK releases.
 
-### 4.3. macOS và hệ sinh thái Apple
+### 4.3. macOS and the Apple Ecosystem
 
-Các nền tảng Apple cung cấp các giao diện random được hỗ trợ, ví dụ **SecRandomCopyBytes** trong Security framework. Một số API hệ thống khác có thể được cung cấp tùy phiên bản và môi trường.
+Apple platforms provide supported random interfaces, such as **`SecRandomCopyBytes`** in the Security framework. Other system APIs may exist depending on version and environment.
 
-Tương tự Linux và Windows, ứng dụng nên sử dụng **API mật mã được hỗ trợ** hoặc thư viện/runtime dựa vào chúng. Không lấy số mili giây hệ thống, PID hoặc đầu ra PRNG thống kê để thay thế nguồn bí mật.
+Like Linux and Windows, applications should use **supported cryptographic APIs** or libraries/runtimes built on them. Never use system milliseconds, PIDs, or statistical PRNG outputs as secret substitutes.
 
-### 4.4. Android và môi trường di động
+### 4.4. Android and Mobile Environments
 
-Android có **SecureRandom** qua runtime Java/Android và các provider phù hợp; nền tảng dựa vào cơ chế an toàn của hệ điều hành và thư viện mật mã ở phiên bản được hỗ trợ.
+Android offers **`SecureRandom`** via the Java/Android runtime and suitable providers; the platform builds on OS security mechanisms and cryptographic libraries in supported versions.
 
-Lưu ý:
+Notes:
 
-- Không dùng **java.util.Random** tạo khóa, token hoặc secret.
-- Tránh tự seed một PRNG bằng thông tin thiết bị hoặc timestamp.
-- Khi yêu cầu private key **khó xuất khỏi thiết bị**, cân nhắc API quản lý khóa của nền tảng (ví dụ Android Keystore) với khả năng bảo vệ tùy thiết bị.
-- Không mặc định mọi thiết bị Android có mức bảo vệ hardware-backed giống nhau; xem khả năng và thuộc tính thực tế.
+- Never use **`java.util.Random`** for keys, tokens, or secrets.
+- Avoid seeding PRNGs manually from device metadata or timestamps.
+- When private keys must be **hard to export from devices**, consider platform key-management APIs (e.g., Android Keystore) with device-dependent protections.
+- Do not assume all Android devices share identical hardware-backed protection; check actual capabilities and attributes.
 
-Các API Apple cho keychain/secure enclave và Android Keystore có vai trò **bảo vệ và sử dụng khóa**; điều này bổ sung cho nguồn random, không đồng nghĩa mọi khóa đều được lưu trong phần cứng.
+Apple keychain/secure enclave APIs and Android Keystore focus on **protecting and using keys**; this complements random sources and does not automatically mean every key lives in hardware.
 
-### 4.5. Bảng đối chiếu nền tảng
+### 4.5. Cross-Platform Comparison Table
 
-| Nền tảng | Ví dụ giao diện crypto-random native | Lời khuyên cho ứng dụng Java |
+| Platform | Native crypto-random interface examples | Advice for Java applications |
 |---|---|---|
-| **Linux** | getrandom, /dev/urandom sau khởi tạo thích hợp | Dùng SecureRandom/provider hỗ trợ OS |
-| **Windows** | BCryptGenRandom / CNG | Dùng SecureRandom/provider được phê duyệt |
-| **macOS/iOS** | SecRandomCopyBytes và API hệ thống được hỗ trợ | Dùng provider/runtime đã được đánh giá cho nền tảng |
-| **Android** | SecureRandom và cơ chế mật mã của Android | Dùng SecureRandom, Android Keystore nếu cần bảo vệ khóa |
-| **HSM chuyên dụng** | API RNG/key generation theo PKCS#11 hoặc nhà cung cấp | Chỉ định provider/connector và chính sách được chứng nhận nếu cần |
+| **Linux** | `getrandom`, `/dev/urandom` after proper init | Use OS-supported `SecureRandom`/providers |
+| **Windows** | `BCryptGenRandom` / CNG | Use approved `SecureRandom`/providers |
+| **macOS/iOS** | `SecRandomCopyBytes` and supported system APIs | Use providers/runtimes evaluated for the platform |
+| **Android** | `SecureRandom` and Android crypto mechanisms | Use `SecureRandom`, plus Android Keystore for key protection if needed |
+| **Dedicated HSM** | PKCS#11 or vendor-specific RNG/key-gen APIs | Specify certified providers/connectors and policies when required |
 
-Bảng trên **không phải cam kết nội bộ** của mọi phiên bản JVM hoặc hệ điều hành. Đường đi từ Java tới nguồn random bên dưới phụ thuộc **JDK, provider, cấu hình bảo mật và môi trường triển khai**.
+The table above **is not an internal guarantee** across every JVM or OS version. The path from Java to underlying random sources depends on **JDK, provider, security configuration, and deployment environment**.
 
-## 5. SecureRandom trong Java: API, provider và nguồn bên dưới
+## 5. SecureRandom in Java: API, Providers, and Underlying Sources
 
-**java.security.SecureRandom** là giao diện lấy byte ngẫu nhiên phục vụ mật mã trong **Java Cryptography Architecture (JCA)**.
+**`java.security.SecureRandom`** is the interface for cryptographic random bytes in the **Java Cryptography Architecture (JCA)**.
 
 ~~~java
 import java.security.SecureRandom;
 
 SecureRandom rng = new SecureRandom();
-byte[] secret = new byte[32];      // 256 bit độ dài
+byte[] secret = new byte[32];      // 256 bits in length
 rng.nextBytes(secret);
 ~~~
 
-Điều Java bảo đảm ở mức API là ứng dụng làm việc với một đối tượng SecureRandom do một **security provider** cung cấp. Những chi tiết như **thuật toán, seed, reseed, nguồn entropy, tính chặn và yêu cầu chứng nhận** phụ thuộc provider.
+What Java guarantees at the API level is that the application interacts with a `SecureRandom` object supplied by a **security provider**. Specifics like **algorithm, seeding, reseeding, entropy source, blocking, and certification requirements** depend on the provider.
 
-### 5.1. Các cách khởi tạo phổ biến
+### 5.1. Common Instantiation Patterns
 
-| Cách gọi | Ý nghĩa | Cảnh báo |
+| Call | Meaning | Caution |
 |---|---|---|
-| **new SecureRandom()** | Chọn một triển khai SecureRandom từ provider được đăng ký/cấu hình | Không mặc định provider và thuật toán giống nhau trên mọi host |
-| **SecureRandom.getInstance("DRBG")** | Yêu cầu dịch vụ SecureRandom mang tên DRBG nếu provider hỗ trợ | Có thể không khả dụng hoặc có khác biệt cấu hình giữa JDK |
-| **SecureRandom.getInstanceStrong()** | Chọn thuật toán theo cấu hình strong của Java security properties | Có thể có đặc tính block/độ trễ khác; không bắt buộc cho mọi request |
-| **rng.nextBytes(bytes)** | Sinh byte ngẫu nhiên theo provider | Cần cân nhắc độ dài, số lần gọi và vòng đời secret |
-| **rng.generateSeed(n)** | Yêu cầu seed bytes theo cơ chế được provider hỗ trợ | Không phải thao tác cần gọi trước mỗi lần nextBytes; có thể chậm/chặn tùy provider |
-| **rng.setSeed(seed)** | Cung cấp seed bổ sung theo ngữ nghĩa của provider | Không dùng timestamp/chuỗi cố định làm chiến lược khởi tạo entropy |
+| **`new SecureRandom()`** | Picks a `SecureRandom` implementation from registered/configured providers | Never assume identical provider and algorithm across all hosts |
+| **`SecureRandom.getInstance("DRBG")`** | Requests `SecureRandom` service named `DRBG` if supported | May be unavailable or configured differently across JDKs |
+| **`SecureRandom.getInstanceStrong()`** | Picks algorithm per Java security properties strong list | Can differ in blocking/latency; not required for every request |
+| **`rng.nextBytes(bytes)`** | Generates random bytes via provider | Consider length, call frequency, and secret lifecycle |
+| **`rng.generateSeed(n)`** | Requests seed bytes per provider mechanism | Not needed before every `nextBytes`; may be slow/blocking per provider |
+| **`rng.setSeed(seed)`** | Supplies supplemental seed per provider semantics | Never use timestamps/fixed strings as an entropy init strategy |
 
-**Không tự cho rằng cần gọi setSeed(System.currentTimeMillis()) để SecureRandom tốt hơn.** Cách xử lý seed do provider quyết định; một giá trị dễ đoán không tạo entropy hữu ích. Để provider/OS quản lý seed theo cơ chế được hỗ trợ, trừ khi chính sách có hướng dẫn cụ thể và được đánh giá.
+**Never assume you must call `setSeed(System.currentTimeMillis())` to make `SecureRandom` better.** Seed handling belongs to the provider; predictable values add no useful entropy. Let the provider/OS manage seeding via supported mechanisms unless a policy specifies an evaluated alternative.
 
-### 5.2. Đừng "khóa cứng" provider khi không cần thiết
+### 5.2. Do Not "Hard-Lock" a Provider Unnecessarily
 
-Có thể gặp các thuật toán/provider như **NativePRNG, DRBG, Windows-PRNG** hoặc những tên khác tùy môi trường. Việc chỉ định cứng một tên không phổ biến có thể khiến ứng dụng không chạy khi chuyển nền tảng.
+You may see algorithms/providers like **`NativePRNG`, `DRBG`, `Windows-PRNG`** or others depending on the environment. Hardcoding an uncommon name can break applications when moving across platforms.
 
-Có hai nhu cầu khác nhau:
+Distinguish two needs:
 
-- **Ứng dụng đa nền tảng thông thường:** dùng API SecureRandom được hỗ trợ, kiểm tra môi trường và lựa chọn provider khi triển khai.
-- **Ứng dụng tuân thủ yêu cầu cụ thể** như nhà cung cấp đã được thẩm định, thuật toán DRBG hoặc HSM: cấu hình provider và policy rõ ràng; kiểm tra khi start-up để fail-closed nếu provider không phù hợp.
+- **General cross-platform applications:** use supported `SecureRandom` APIs, inspect environments, and choose providers at deployment.
+- **Compliance-bound applications** requiring vetted vendors, specific DRBG algorithms, or HSMs: configure explicit providers and policies; check at startup to fail closed if unsuitable.
 
-Không nên chỉ in tên thuật toán rồi tuyên bố hệ thống đã có **256 bit entropy**. Metadata provider giúp vận hành, nhưng không thay kết quả đánh giá thiết kế nguồn random.
+Never print an algorithm name and claim the system holds **256 bits of entropy**. Provider metadata aids operations yet does not substitute for random-source design review.
 
-## 6. Ví dụ Java đầy đủ: lấy random từ nền tảng và sinh khóa AES
+## 6. Complete Java Example: Drawing Platform Randomness and Generating AES Keys
 
-Đoạn mã dưới đây mô tả **một chương trình Java 17+** sử dụng SecureRandom và KeyGenerator. Chương trình chỉ báo metadata về provider, **không in khóa hay token**.
+The code below shows a **Java 17+ program** using `SecureRandom` and `KeyGenerator`. It reports only provider metadata, **never printing keys or tokens**.
 
 ~~~java
 import java.security.KeyPair;
@@ -193,29 +193,29 @@ public final class PlatformRandomnessExample {
     private static final SecureRandom RNG = new SecureRandom();
 
     public static void main(String[] args) throws Exception {
-        // 1. Quan sát provider để hỗ trợ kiểm tra môi trường.
-        //    Provider metadata không chứng minh mức entropy cụ thể.
+        // 1. Observe provider to aid environment verification.
+        //    Provider metadata does not prove a specific entropy level.
         System.out.println("RNG algorithm: " + RNG.getAlgorithm());
         System.out.println("RNG provider: " + RNG.getProvider().getName());
 
-        // 2. Sinh 32 byte ngẫu nhiên cho token/secret.
+        // 2. Generate 32 random bytes for token/secret.
         byte[] tokenSecret = new byte[32];
         RNG.nextBytes(tokenSecret);
 
-        // 3. Sinh AES-256 key; provider thực hiện key generation.
+        // 3. Generate AES-256 key; provider executes key generation.
         KeyGenerator aesGenerator = KeyGenerator.getInstance("AES");
         aesGenerator.init(256, RNG);
         SecretKey dataEncryptionKey = aesGenerator.generateKey();
 
-        // 4. Sinh một EC key pair P-256 cho chữ ký ECDSA.
+        // 4. Generate a P-256 EC key pair for ECDSA signatures.
         KeyPairGenerator ecGenerator = KeyPairGenerator.getInstance("EC");
         ecGenerator.initialize(
             new ECGenParameterSpec("secp256r1"), RNG
         );
         KeyPair signingKeys = ecGenerator.generateKeyPair();
 
-        // 5. Sinh nonce 96 bit cho một lần AES-GCM encryption.
-        //    Không dùng nonce này lại với cùng AES key ở lần encrypt khác.
+        // 5. Generate 96-bit nonce for one AES-GCM encryption.
+        //    Never reuse this nonce with the same AES key on another encryption.
         byte[] gcmNonce = new byte[12];
         RNG.nextBytes(gcmNonce);
 
@@ -226,126 +226,126 @@ public final class PlatformRandomnessExample {
 
         System.out.println("Generated secrets without printing them");
 
-        // Chỉ giảm phơi lộ một mảng có thể kiểm soát.
+        // Minimize exposure of one controllable array.
         Arrays.fill(tokenSecret, (byte) 0);
     }
 }
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. **RNG.getAlgorithm()** và **getProvider()** cho biết runtime đã chọn provider gì. Chúng không phải phép kiểm định entropy, nhưng giúp phát hiện sai cấu hình deployment.
-2. **KeyGenerator("AES")** giúp tạo AES key đúng kích thước bằng cơ chế nhà cung cấp; không biến một password yếu thành AES key.
-3. **KeyPairGenerator("EC")** chọn generator cho cặp khóa elliptic; **secp256r1** chọn curve P-256. Private key không nên được xuất hoặc log trong sản xuất.
-4. **Token secret 32 byte** có độ dài 256 bit; mức khó đoán thực tế phụ thuộc SecureRandom/provider được seed đúng, và còn phải giữ bí mật token.
-5. **GCM nonce 12 byte** là giá trị cho một lần mã hóa; sinh ngẫu nhiên không chứng minh không thể va chạm. Trong hệ thống nhiều request phải xét giới hạn tổng lượt mã hóa dưới cùng DEK và chiến lược uniqueness.
-6. **Arrays.fill** không xóa được mọi bản sao của secret trong JVM hoặc provider. Với key material cần bảo vệ dài hạn, ưu tiên KMS/HSM hoặc kho khóa thích hợp.
+1. **`RNG.getAlgorithm()`** and **`getProvider()`** reveal which provider the runtime picked. They are not entropy certifications, yet catch deployment misconfigurations.
+2. **`KeyGenerator("AES")`** creates right-sized AES keys via vendor mechanisms; never turn weak passwords into AES keys.
+3. **`KeyPairGenerator("EC")`** selects an elliptic-curve generator; **`secp256r1`** chooses P-256. Private keys must not be exported or logged in production.
+4. **32-byte token secret** is 256 bits long; actual unpredictability relies on properly seeded `SecureRandom`/provider and keeping the token secret.
+5. **12-byte GCM nonce** is for a single encryption; random generation does not prove zero collisions. High-request systems must bound total encryptions under the same DEK and enforce uniqueness strategies.
+6. **`Arrays.fill`** does not wipe every secret copy in the JVM or providers. For long-lived key material, prefer KMS/HSM or proper keystores.
 
-### 6.1. Vì sao không dùng java.util.Random?
+### 6.1. Why Not Use `java.util.Random`?
 
-Đoạn sau chỉ để chỉ ra một lỗi thiết kế:
+The snippet below merely demonstrates a design defect:
 
 ~~~java
-// KHÔNG AN TOÀN để sinh key, session token hoặc HMAC secret.
+// INSECURE for generating keys, session tokens, or HMAC secrets.
 java.util.Random random =
     new java.util.Random(System.currentTimeMillis());
 byte[] key = new byte[32];
 random.nextBytes(key);
 ~~~
 
-Giá trị thời gian dễ đoán và PRNG này không được thiết kế cho bảo mật. Một attacker biết thời gian tạo khóa gần đúng có thể tìm kiếm seed hoặc dự đoán chuỗi đầu ra. **Hash mảng key sau đó cũng không khắc phục thiếu entropy.**
+Timestamps are predictable, and this PRNG is not designed for security. An attacker knowing approximate key-generation time can search seeds or predict the output sequence. **Hashing the key array afterward does not fix missing entropy.**
 
-### 6.2. Tránh phát tán secret ở tầng ứng dụng
+### 6.2. Avoid Spreading Secrets at the Application Layer
 
-Cũng cần tránh:
+Also avoid:
 
-- In byte khóa, DRBG state, seed hoặc token ra log để debug.
-- Trả private key trong exception, telemetry hoặc endpoint chẩn đoán.
-- Lưu khóa cố định trong source code, image hoặc cấu hình không được bảo vệ.
-- Giữ key material dạng rõ trong RAM lâu hơn yêu cầu.
-- Dùng cùng bí mật cho nhiều mục đích mà không tách khóa theo chính sách.
+- Printing key bytes, DRBG state, seeds, or tokens to logs for debugging.
+- Returning private keys in exceptions, telemetry, or diagnostic endpoints.
+- Hardcoding keys in source code, images, or unprotected config files.
+- Retaining plaintext key material in RAM longer than needed.
+- Using one secret across multiple purposes without separating keys per policy.
 
-## 7. Hardware RNG: CPU, TPM và HSM
+## 7. Hardware RNGs: CPU, TPM, and HSM
 
-**Hardware RNG** có thể cung cấp entropy hoặc byte ngẫu nhiên dựa trên cơ chế phần cứng. Tuy nhiên, tồn tại nhiều loại và không thể đánh đồng chúng.
+**Hardware RNGs** can supply entropy or random bytes via hardware mechanisms. However, multiple types exist and cannot be equated.
 
-| Nguồn/thiết bị | Vai trò | Lưu ý |
+| Source / device | Role | Notes |
 |---|---|---|
-| **CPU RNG instructions** | Cung cấp random/seed data theo cơ chế của CPU | Chất lượng, trạng thái lỗi và cách OS trộn/tiếp nhận tùy nền tảng |
-| **TPM (Trusted Platform Module)** | Có thể hỗ trợ RNG và bảo vệ một số khóa/các phép đo trạng thái nền tảng | Không thay cho thiết kế KMS/HSM hoặc quản trị IAM |
-| **HSM** | Có thể sinh khóa và random trong miền thiết bị bảo mật | Cần đánh giá entropy, thiết bị, chứng nhận, key policy và audit |
-| **Hardware TRNG chuyên dụng** | Tạo entropy từ hiện tượng vật lý | Cần health tests, conditioning và xử lý lỗi |
-| **OS RNG** | Tập hợp và cung cấp CSPRNG chuẩn cho tiến trình | Thường là lựa chọn mặc định tốt cho ứng dụng |
+| **CPU RNG instructions** | Supplies random/seed data via CPU mechanisms | Quality, error states, and OS mixing/consumption depend on platform |
+| **TPM (Trusted Platform Module)** | Can support RNG and protect certain keys/platform state measurements | Does not replace KMS/HSM design or IAM governance |
+| **HSM** | Can generate keys and randomness inside a secure hardware boundary | Needs assessment of entropy, device, certifications, key policies, and audits |
+| **Dedicated hardware TRNG** | Extracts entropy from physical phenomena | Requires health tests, conditioning, and error handling |
+| **OS RNG** | Aggregates and serves standard CSPRNG to processes | Typically the solid default for applications |
 
-Ví dụ, những CPU hỗ trợ các lệnh như **RDRAND/RDSEED** có thể đóng góp vào hệ thống nguồn ngẫu nhiên, nhưng ứng dụng **không nên tự phụ thuộc hoàn toàn vào một lời gọi lệnh CPU** mà bỏ qua hợp đồng của OS/provider và xử lý lỗi. Không phải mọi CPU cung cấp cùng tính chất hay khả năng.
+For example, CPUs supporting **`RDRAND`/`RDSEED`** instructions can contribute to random source pipelines, yet applications **should never depend solely on one CPU instruction call** while ignoring OS/provider contracts and error handling. Not all CPUs offer identical guarantees or capabilities.
 
-Trong thiết kế nhiều lớp, OS có thể kết hợp nhiều nguồn theo quy trình của kernel; HSM lại có cơ chế seed và kiểm tra riêng. **Số lượng nguồn không tự chứng minh tổng entropy** nếu các nguồn tương quan, bị lỗi hoặc cùng phụ thuộc một thành phần.
+In layered designs, the OS combines multiple sources per kernel procedures; HSMs maintain their own seeding and verification mechanisms. **Counting multiple sources does not prove aggregate entropy** if sources correlate, malfunction, or share a single failure point.
 
-## 8. KMS và dịch vụ cloud: ai chịu trách nhiệm sinh khóa?
+## 8. KMS and Cloud Services: Who Is Responsible for Key Generation?
 
-Một nền tảng cloud có thể cung cấp **KMS**, **HSM chuyên dụng**, **API tạo random bytes**, **API tạo khóa** hoặc **API tạo data key**. Các tên API cụ thể khác nhau theo nhà cung cấp.
+A cloud platform may offer **KMS**, **dedicated HSMs**, **random-byte APIs**, **key-generation APIs**, or **data-key APIs**. Exact API names vary by vendor.
 
-| Hoạt động | Ý nghĩa | Câu hỏi cần hỏi |
+| Operation | Meaning | Questions to ask |
 |---|---|---|
-| **GenerateKey** | Tạo một key được dịch vụ quản lý | Thuật toán, key usage, key origin, export policy và quyền |
-| **GenerateDataKey** | Tạo DEK và thường trả dạng bảo vệ cùng tùy chọn plaintext cho ứng dụng, tùy API | Plaintext DEK có bị log/cache và được xóa giảm thiểu không? |
-| **GenerateRandom** | Yêu cầu dịch vụ trả random bytes theo API hỗ trợ | Nguồn, giới hạn kích thước, kiểm soát quyền và độ sẵn sàng? |
-| **Sign / Verify** | Thực hiện chữ ký số bằng khóa phù hợp | Private key có non-exportable? Ai được Sign và audit như thế nào? |
-| **Wrap / Unwrap** | Bảo vệ/giải bọc DEK bằng KEK | Thuật toán wrap, key ID/version, AAD/context và quyền? |
+| **`GenerateKey`** | Creates a service-managed key | Algorithm, key usage, key origin, export policy, permissions |
+| **`GenerateDataKey`** | Creates a DEK and typically returns protected form plus optional plaintext for app, per API | Is plaintext DEK kept out of logs/caches and minimized? |
+| **`GenerateRandom`** | Requests random bytes via supported API | Source, size limits, access controls, availability? |
+| **`Sign` / `Verify`** | Performs digital signatures using appropriate key | Is private key non-exportable? Who can Sign and how is it audited? |
+| **`Wrap` / `Unwrap`** | Protects/unwraps DEKs using KEK | Wrapping algorithm, key ID/version, AAD/context, permissions? |
 
-**KMS không tự làm mạnh một khóa yếu được ứng dụng import.** Nếu ứng dụng tạo DEK từ password dễ đoán rồi import vào HSM, vật liệu khóa ấy vẫn dễ đoán. Chính sách cần phân biệt **key generated inside trusted boundary** với **key imported by caller**.
+**KMS does not automatically strengthen a weak key imported by an application.** If an app creates a DEK from a guessable password and imports it into an HSM, that key material remains guessable. Policies must distinguish **keys generated inside the trusted boundary** from **keys imported by callers**.
 
-### 8.1. Đường đi của DEK trong envelope encryption
+### 8.1. Path of a DEK in Envelope Encryption
 
 ~~~mermaid
 flowchart TD
-    R["OS CSPRNG hoặc KMS/HSM RNG"] --> D["DEK bí mật"]
-    D --> A["AES-GCM encrypt dữ liệu"]
+    R["OS CSPRNG or KMS/HSM RNG"] --> D["Secret DEK"]
+    D --> A["AES-GCM encrypt data"]
     P["Plaintext"] --> A
     A --> C["Ciphertext + nonce + tag"]
-    K["KMS giữ KEK"] --> W["Wrap DEK"]
+    K["KMS holds KEK"] --> W["Wrap DEK"]
     D --> W
     W --> E["Encrypted DEK"]
-    C --> S["Lưu ciphertext & metadata"]
+    C --> S["Store ciphertext & metadata"]
     E --> S
     M["Key ID/version + AAD/context"] --> S
 ~~~
 
-Nếu KMS tạo cả DEK và encrypted DEK, ứng dụng cần hiểu chính xác **KMS có xuất DEK dạng rõ cho ứng dụng hay không** và trách nhiệm giảm thời gian tồn tại của bản rõ. Nếu ứng dụng tự dùng DEK trong AES-GCM, nó vẫn phải đảm bảo **nonce uniqueness** theo DEK.
+When KMS creates both DEK and encrypted DEK, the application must clarify **whether KMS exports plaintext DEKs to the app** and its obligation to minimize plaintext lifetimes. When the app uses the DEK locally with AES-GCM, it remains responsible for **per-DEK nonce uniqueness**.
 
-Chuyển KEK sang phiên bản mới và **rewrap** DEK thường không đòi hỏi mã hóa lại toàn bộ dữ liệu khi KEK chưa bị lộ; nhưng **nếu DEK bị lộ hoặc AES-GCM nonce reuse**, cần đánh giá việc sinh DEK mới và mã hóa lại dữ liệu liên quan.
+Rotating a KEK to a new version and **rewrapping** DEKs normally avoids re-encrypting all data if the KEK was not compromised; however, **if a DEK leaks or AES-GCM nonces collide**, evaluate generating a new DEK and re-encrypting affected data.
 
-### 8.2. Tính sẵn sàng và fail-safe
+### 8.2. Availability and Fail-Safe Behavior
 
-Gọi KMS/HSM tạo khóa có thể gặp lỗi mạng, quota, quyền, thiết bị hoặc timeout. **Không tạo một khóa bằng java.util.Random chỉ để không làm gián đoạn dịch vụ.**
+Calling KMS/HSM for key creation can hit network faults, quotas, permissions, hardware errors, or timeouts. **Never create keys with `java.util.Random` merely to avoid service interruption.**
 
-Tùy threat model, ứng dụng có thể:
-- Từ chối thao tác cần secret nếu không có nguồn random hợp lệ.
-- Dùng một CSPRNG cục bộ đã được phê duyệt làm đường dự phòng **chỉ nếu kiến trúc cho phép** và vòng đời khóa được kiểm soát.
-- Xếp hàng hoặc thử lại theo chính sách mà không lặp nonce, key material hoặc ghi log bí mật.
+Depending on the threat model, applications can:
+- Reject secret-dependent operations when no valid random source exists.
+- Use an approved local CSPRNG fallback **only if the architecture allows it** and the key lifecycle stays governed.
+- Queue or retry per policy without repeating nonces, key material, or logging secrets.
 
-Fail-safe là quyết định kiến trúc cần thử nghiệm trước, không phải đoạn catch lỗi sinh khóa tùy tiện.
+Fail-safe is an architectural decision requiring pre-testing, not an ad-hoc catch block during key creation errors.
 
-## 9. Nguồn random trong container, VM và Kubernetes
+## 9. Random Sources in Containers, VMs, and Kubernetes
 
-**Container không đồng nghĩa có một entropy source riêng**. Nhiều container thường chia sẻ cơ chế RNG của kernel host hoặc cơ chế được nền tảng ảo hóa cung cấp. Nhưng ứng dụng Java trong container vẫn có thể mắc lỗi nếu **tự quản lý seed hoặc snapshot trạng thái bộ sinh**.
+**Being a container does not mean having a separate entropy source.** Containers typically share the host kernel's RNG mechanism or virtualized platform feeds. Yet containerized Java apps can still fail if **manually managing seeds or snapshotting generator state**.
 
-Các tình huống cần phân tích:
+Scenarios to analyze:
 
-| Sự kiện | Nguy cơ |
+| Event | Risk |
 |---|---|
-| **Clone image** | Secret bị hard-code trong image sẽ giống nhau ở mọi bản sao |
-| **Fork/preload process** | Trạng thái PRNG tự chế có thể bị sao chép nếu không có cơ chế an toàn |
-| **VM snapshot/restore** | DRBG hoặc counter có thể quay về trạng thái cũ tùy nền tảng |
-| **Autoscaling nhiều pod** | Nếu mỗi pod tự khởi tạo từ cùng seed cố định, secret/nonce có thể lặp |
-| **Cold start/early boot** | OS RNG có thể chưa sẵn sàng tùy môi trường |
-| **Failover/restore DB** | Bộ đếm nonce AES-GCM có thể bị khôi phục về giá trị đã dùng |
-| **Đổi node/provider** | Thuật toán SecureRandom hoặc chính sách FIPS có thể thay đổi |
+| **Image cloning** | Secrets hardcoded in images stay identical across every replica |
+| **Fork / preloaded process** | Custom PRNG state can be duplicated lacking safe reinit |
+| **VM snapshot / restore** | DRBGs or counters can revert to earlier state depending on platform |
+| **Pod autoscaling** | If each pod manually initializes from a shared fixed seed, secrets/nonces repeat |
+| **Cold start / early boot** | OS RNG may be unready depending on environment |
+| **DB failover / restore** | AES-GCM nonce counters can revert to spent high-water marks |
+| **Node / provider change** | `SecureRandom` algorithms or FIPS policies may shift |
 
-### 9.1. Ví dụ nguy hiểm với snapshot
+### 9.1. Dangerous Snapshot Example
 
 ~~~text
-VM A được snapshot khi PRNG tự chế ở trạng thái S
+VM A is snapshotted while a custom PRNG holds state S
              |
           Restore
            /    \
@@ -353,153 +353,153 @@ VM A được snapshot khi PRNG tự chế ở trạng thái S
       VM A1      VM A2
       state S    state S
           |      |
-    token T1    token T1 (trùng nếu không có bảo vệ)
+    token T1    token T1 (duplicates without defenses)
 ~~~
 
-Không khẳng định **mọi bản clone VM sẽ trùng token**. OS CSPRNG hiện đại có thể có biện pháp reseed/fork safety; cần kiểm tra hành vi cụ thể của hypervisor, kernel, JDK và provider.
+Do not assert **every VM clone repeats tokens**. Modern OS CSPRNGs may include reseed/fork defenses; inspect exact hypervisor, kernel, JDK, and provider behavior.
 
-Đối với **nonce counter**, dù CSPRNG đã an toàn, restore một cơ sở dữ liệu lưu high-water mark cũ vẫn có thể làm cấp lại nonce dưới cùng AES key. Đó là lỗi **quản lý trạng thái nonce**, phải xử lý độc lập với RNG.
+For **nonce counters**, even with a secure CSPRNG, restoring a database holding an older high-water mark can still reissue spent nonces under the same AES key. That is a **nonce-state management** bug independent of the RNG.
 
-### 9.2. Thiết kế phòng ngừa
+### 9.2. Preventive Design
 
-- Dựa vào OS CSPRNG/provider được phê duyệt, không tự seed từ pod name, hostname hoặc PID.
-- Không bake **key, token, seed** vào image hoặc snapshot có thể nhân bản.
-- Với DRBG tùy biến được phép, sử dụng cơ chế **fork/restore/reseed** đã được tài liệu hóa; không tự chế.
-- Nếu phát hiện restore khiến trạng thái nonce không còn tin cậy, **ngừng encrypt bằng DEK liên quan và chuyển khóa** theo kế hoạch.
-- Giám sát nguồn RNG và quản lý version/provider khi migrate node, JDK hoặc cấu hình HSM.
+- Rely on approved OS CSPRNGs/providers; never seed manually from pod names, hostnames, or PIDs.
+- Never bake **keys, tokens, or seeds** into cloneable images or snapshots.
+- For permitted custom DRBGs, follow documented **fork/restore/reseed** hooks; never invent your own.
+- When a restore invalidates nonce state trust, **stop encrypting with the affected DEK and rotate keys** per plan.
+- Monitor RNG sources and govern versions/providers across node, JDK, or HSM migrations.
 
-## 10. Nonce, salt, token và key: yêu cầu random khác nhau
+## 10. Nonces, Salts, Tokens, and Keys: Different Randomness Needs
 
-Một lỗi thiết kế phổ biến là gọi chung mọi đầu vào là "random" mà không quan tâm mục đích:
+A common design mistake is labeling every input "random" without checking its purpose:
 
-| Đối tượng | Cần khó đoán? | Cần duy nhất? | Cần bí mật? |
+| Object | Needs unpredictability? | Needs uniqueness? | Needs secrecy? |
 |---|---|---|---|
-| **AES DEK / KEK** | **Có** | Khóa độc lập theo yêu cầu thiết kế | **Có** |
-| **Private signing key** | **Có** | Phù hợp quy trình tạo và phạm vi khóa | **Có** |
-| **HMAC secret** | **Có** | Phân tách theo mục đích/ngữ cảnh | **Có** |
-| **Bearer token** | **Có** | Tránh trùng/đụng định danh token theo thiết kế | **Có** |
-| **Password salt** | Không nhất thiết khó đoán sau khi công bố | Nên ngẫu nhiên, thường riêng từng bản ghi | **Không** |
-| **AES-GCM nonce** | Không nhất thiết | **Bắt buộc không trùng với cùng key** | Không |
-| **ECDSA per-signature k** | Phải bí mật/khó khai thác, hoặc dẫn xuất xác định an toàn | Không tái sử dụng sai giữa các chữ ký | **Có** |
-| **Request ID chống replay** | Tùy giao thức và mô hình đe dọa | Cần không trùng trong miền áp dụng | Không nhất thiết |
-| **HKDF salt/info** | Tùy thiết kế chuẩn | Tùy giao thức; không thay input entropy | Không nhất thiết |
+| **AES DEK / KEK** | **Yes** | Independent keys per design | **Yes** |
+| **Private signing key** | **Yes** | Per generation workflow and key scope | **Yes** |
+| **HMAC secret** | **Yes** | Separated by purpose/context | **Yes** |
+| **Bearer token** | **Yes** | Avoid ID/token collisions per design | **Yes** |
+| **Password salt** | Not necessarily unpredictable once published | Should be random, normally per-record | **No** |
+| **AES-GCM nonce** | Not necessarily | **Must never repeat under same key** | No |
+| **ECDSA per-signature `k`** | Must be secret/unexploitable, or secure deterministic derivation | Never improperly reused across signatures | **Yes** |
+| **Anti-replay request ID** | Depends on protocol and threat model | Must not repeat within domain | Not necessarily |
+| **HKDF salt / info** | Depends on standard design | Per protocol; never substitutes for input entropy | Not necessarily |
 
-**Quan trọng:** AES-GCM nonce được sinh từ CSPRNG chỉ đạt **tính duy nhất theo xác suất**. Nếu hệ thống có lượng encrypt lớn với cùng DEK, cần tính giới hạn theo thuật toán hoặc dùng chiến lược cấp phát nonce xác định đã được chứng minh không trùng.
+**Important:** AES-GCM nonces generated from a CSPRNG achieve only **probabilistic uniqueness**. If a system encrypts huge volumes under one DEK, enforce algorithmic limits or use a provably non-colliding deterministic nonce allocator.
 
-Nếu cùng một nonce được dùng dưới **hai DEK độc lập thực sự**, điều đó không tự vi phạm GCM; phạm vi uniqueness theo key material. Nhưng hai key alias trỏ **cùng vật liệu khóa** không tạo hai phạm vi độc lập.
+Using the exact same nonce under **two genuinely independent DEKs** does not inherently violate GCM; uniqueness is scoped to key material. However, two key aliases pointing to **the same key material** do not create two separate scopes.
 
-## 11. Quy trình chọn nguồn random khi thiết kế hệ thống Java
+## 11. Decision Workflow for Choosing Random Sources in Java Systems
 
-Có thể dùng bảng quyết định sau:
+Use the following decision matrix:
 
-| Nhu cầu | Lựa chọn phù hợp thường gặp | Kiểm soát bổ sung |
+| Need | Common suitable choice | Additional controls |
 |---|---|---|
-| **Token API/session** | SecureRandom từ provider được phê duyệt | Độ dài, scope, TTL, không log/token leakage |
-| **AES DEK tạo trong ứng dụng** | KeyGenerator với SecureRandom hoặc API được hỗ trợ | KMS wrapping, key version, hạn chế plaintext |
-| **AES KEK dùng chung** | Key generation và lưu trong KMS/HSM | IAM, rotation, audit, non-exportable nếu phù hợp |
-| **ECDSA/Ed25519 signing key** | KeyPairGenerator/provider hoặc HSM | Tham số thuật toán, key usage, kiểm soát Sign |
-| **HMAC secret** | CSPRNG/KMS được phê duyệt | Phân tách purpose, key rotation, chính sách Verify |
-| **Password verifier** | Salt từ CSPRNG; Argon2id/scrypt hoặc KDF phù hợp | Work factor, chống DoS, MFA, rate limiting |
-| **Nonce AES-GCM** | CSPRNG 96 bit trong giới hạn hoặc counter duy nhất | Không trùng theo DEK, xử lý restart/multiwriter |
-| **Khóa trong môi trường tuân thủ** | Provider/HSM/KMS được phép theo policy | Đánh giá cấu hình, thuật toán, chứng nhận, audit |
+| **API / session tokens** | `SecureRandom` from approved provider | Length, scope, TTL, no log/token leakage |
+| **App-generated AES DEK** | `KeyGenerator` with `SecureRandom` or supported API | KMS wrapping, key versioning, minimize plaintext |
+| **Shared AES KEK** | Generated and stored in KMS/HSM | IAM, rotation, auditing, non-exportable if fit |
+| **ECDSA/Ed25519 signing keys** | `KeyPairGenerator`/provider or HSM | Algorithm parameters, key usage, `Sign` access controls |
+| **HMAC secrets** | Approved CSPRNG/KMS | Purpose separation, rotation, verification policies |
+| **Password verifiers** | CSPRNG salt; Argon2id/scrypt or proper KDF | Work factor, anti-DoS, MFA, rate limiting |
+| **AES-GCM nonces** | Bounded 96-bit CSPRNG or unique counter | Non-repeating per DEK, handle restarts/multi-writers |
+| **Compliance keys** | Policy-approved provider/HSM/KMS | Audit configuration, algorithms, certifications |
 
-### 11.1. Câu hỏi cần chốt trước khi phát hành
+### 11.1. Questions to Finalize Before Release
 
-1. **Ứng dụng tạo key ở đâu?** OS/JVM hay KMS/HSM?
-2. **Runtime dùng provider nào?** Có bị thay sau nâng cấp JDK/node không?
-3. **Entropy được đảm bảo theo cam kết nào?** OS/provider/thiết bị có tài liệu đánh giá không?
-4. **Lỗi nguồn random được xử lý ra sao?** Có fallback không an toàn không?
-5. **Secret bị xuất ở những nơi nào?** RAM, log, backup, image, secret store và API?
-6. **Khi rotate, vật liệu khóa có thực sự đổi?** Alias/version có khớp key material không?
-7. **Nonce và token có quy tắc riêng?** Duy nhất, khó đoán và thời gian tồn tại được áp dụng đúng chưa?
-8. **Có kịch bản clone/restore/restart không?** Trạng thái RNG, nonce counter và phiên cũ được xử lý thế nào?
+1. **Where are keys generated?** OS/JVM or KMS/HSM?
+2. **Which provider does the runtime use?** Does it shift across JDK/node upgrades?
+3. **What guarantees back entropy?** Do OS/provider/hardware have evaluation docs?
+4. **How are random-source failures handled?** Are insecure fallbacks blocked?
+5. **Where do secrets appear?** RAM, logs, backups, images, secret stores, APIs?
+6. **When rotating, does key material truly change?** Do aliases/versions match real material?
+7. **Do nonces and tokens have tailored rules?** Uniqueness, unpredictability, and lifetimes enforced?
+8. **Are clone/restore/restart scenarios covered?** How are RNG state, nonce counters, and older sessions handled?
 
-## 12. Quản lý vòng đời khóa gắn với nguồn random
+## 12. Key Lifecycle Management Tied to Random Sources
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn entropy / CSPRNG được phê duyệt"] --> B["Generate key material"]
-    B --> C["Cấp phát / lưu trong KMS-HSM"]
-    C --> D["Dùng key theo IAM + key usage"]
-    D --> E["Giám sát và audit"]
-    E --> F["Rotate: tạo vật liệu mới"]
+    A["Approved entropy source / CSPRNG"] --> B["Generate key material"]
+    B --> C["Provision / store in KMS-HSM"]
+    C --> D["Use key per IAM + key usage"]
+    D --> E["Monitor and audit"]
+    E --> F["Rotate: generate fresh material"]
     F --> D
-    D --> G["Revoke / disable khi rủi ro"]
-    G --> H["Migrate dữ liệu/niềm tin"]
-    H --> I["Hủy sau khi xử lý phụ thuộc"]
+    D --> G["Revoke / disable on risk"]
+    G --> H["Migrate data/trust"]
+    H --> I["Destroy after handling dependencies"]
 ~~~
 
-| Giai đoạn | Kiểm tra liên quan nguồn random |
+| Stage | Random-source checks |
 |---|---|
-| **Generation** | Có dùng CSPRNG/KMS/HSM phù hợp, entropy và tham số thuật toán đủ mạnh? |
-| **Provisioning** | Secret truyền qua kênh xác thực, không lộ vào CI/log/image? |
-| **Storage** | Private key/DEK/KEK và bản sao lưu được bảo vệ; seed/state không bị phơi lộ? |
-| **Usage** | Token/nonce/k của thuật toán được tạo hoặc dẫn xuất đúng cách? |
-| **Rotation** | Sinh key mới thực sự, không chỉ đổi tên/version; kiểm tra RNG đang khỏe? |
-| **Revocation** | Nếu RNG từng lỗi, xác định các key và hiện vật bị ảnh hưởng? |
-| **Destruction** | Hủy key và bản sao theo chính sách mà không làm mất dữ liệu hợp lệ ngoài ý muốn? |
+| **Generation** | Approved CSPRNG/KMS/HSM used with sufficient entropy and algorithm parameters? |
+| **Provisioning** | Secrets delivered over authenticated channels without leaking into CI/logs/images? |
+| **Storage** | Private keys/DEKs/KEKs and backups protected; seeds/state kept unexposed? |
+| **Usage** | Tokens/nonces/algorithm `k` properly generated or derived? |
+| **Rotation** | Fresh keys genuinely generated rather than renaming aliases/versions; RNG health verified? |
+| **Revocation** | If RNG ever failed, affected keys and artifacts scoped? |
+| **Destruction** | Keys and copies destroyed per policy without unintended loss of valid data? |
 
-**Reseed khác rotation.** Reseed cập nhật trạng thái bộ sinh, không biến những khóa yếu đã phát hành thành khóa mạnh. Nếu phát hiện một thời kỳ RNG không đáng tin, phải xem xét thay key và xử lý dữ liệu/chữ ký/token đã sử dụng các key đó.
+**Reseeding differs from rotation.** Reseeding refreshes generator state; it does not turn already-issued weak keys into strong keys. If an untrusted RNG window is found, evaluate replacing keys and remediating data/signatures/tokens that relied on them.
 
-## 13. Kiểm toán, giám sát và kiểm thử nguồn random
+## 13. Auditing, Monitoring, and Testing Random Sources
 
-### 13.1. Nên quan sát những gì?
+### 13.1. What Should Be Observed?
 
-- Provider/algorithm và phiên bản runtime được cấu hình (metadata vận hành).
-- Những thay đổi policy, key origin, tạo khóa mới, import khóa và rotation.
-- Sự kiện lỗi của OS RNG, HSM hoặc API KMS khi có dữ liệu quan sát đáng tin.
-- Đường thực thi phải từ chối tạo secret nếu không có nguồn được phê duyệt.
-- Sự kiện clone/restore/rollback và các ảnh hưởng đến counter/secret.
-- Lưu lượng GenerateKey/GenerateDataKey, danh tính caller, key ID/version và kết quả.
-- Bất thường trong cấp phát token, sự kiện đăng nhập, sign hoặc decrypt.
+- Configured provider/algorithm and runtime versions (operational metadata).
+- Policy changes, key origin, new key creations, key imports, and rotations.
+- OS RNG, HSM, or KMS API error events where reliable telemetry exists.
+- Execution paths denying secret creation without an approved source.
+- Clone/restore/rollback events impacting counters/secrets.
+- `GenerateKey`/`GenerateDataKey` traffic, caller identity, key ID/version, and outcomes.
+- Anomalies in token issuance, logins, signing, or decryption.
 
-**Không log raw entropy, seed, CSPRNG/DRBG state, private key, DEK plaintext, token hay secret HMAC.** Việc đưa những dữ liệu đó vào telemetry có thể làm mất chính tính bí mật mà nguồn random đang bảo vệ.
+**Never log raw entropy, seeds, CSPRNG/DRBG state, private keys, plaintext DEKs, tokens, or HMAC secrets.** Sending those into telemetry undermines the very secrecy the random source exists to protect.
 
-### 13.2. Ma trận kiểm thử gợi ý
+### 13.2. Recommended Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| Tạo DEK trong ứng dụng | Dùng CSPRNG/provider được phê duyệt, không dùng Random |
-| Sinh token | Token dài đúng chính sách, không lộ trong log hoặc response sai chỗ |
-| Provider không đáp ứng policy | Ứng dụng fail-closed, không dùng PRNG yếu |
-| Chuyển node/JDK | Kiểm tra provider và thuộc tính RNG thực tế |
-| Early boot OS RNG chưa sẵn sàng | Không phát hành secret từ fallback dễ đoán |
-| Cấp quyền KMS không hợp lệ | GenerateKey/GenerateDataKey bị từ chối, có audit |
-| Restore/clone | Kiểm tra thiết kế không lặp token/nonce do state bị khôi phục |
-| Nhiều worker dùng một DEK | Kiểm tra nonce uniqueness trên tổng lưu lượng |
-| KMS timeout | Không tự dùng java.util.Random hoặc hash(timestamp) làm key |
-| RNG báo lỗi vận hành | Dừng cấp secret mới theo fail-safe policy |
-| Rotation sau sự cố RNG | Sinh key mới từ nguồn an toàn, chuyển đúng dữ liệu/niềm tin |
-| Audit | Truy vết key ID và caller, không có key material hay DRBG state |
+| App-generated DEK | Approved CSPRNG/provider used, never `Random` |
+| Token generation | Policy-compliant length, never leaked in logs or wrong responses |
+| Provider violates policy | Application fails closed, never uses weak PRNG |
+| Node/JDK upgrade | Verify actual runtime RNG provider and attributes |
+| Early boot with unready OS RNG | Never issues secrets from predictable fallback |
+| Unauthorized KMS call | `GenerateKey`/`GenerateDataKey` denied and audited |
+| Restore/clone | Verify design does not repeat tokens/nonces from restored state |
+| Multiple workers sharing one DEK | Verify nonce uniqueness across aggregate traffic |
+| KMS timeout | Never silently fall back to `java.util.Random` or `hash(timestamp)` |
+| Operational RNG fault | Halt new secret generation per fail-safe policy |
+| Post-RNG-incident rotation | Generate fresh keys from secure source, migrate data/trust |
+| Auditing | Trace key IDs and callers without key material or DRBG state |
 
-**Đừng kết luận RNG đủ mạnh chỉ vì một triệu byte trông đều hoặc một nghìn khóa không trùng.** Các kiểm tra thống kê có thể phát hiện lỗi triển khai, nhưng sự an toàn mật mã cần bằng chứng về entropy source, DRBG, cấu hình, cập nhật và threat model.
+**Do not declare an RNG strong merely because a million bytes look uniform or a thousand keys differ.** Statistical checks can catch implementation bugs, yet cryptographic security requires evidence of entropy sources, DRBGs, configuration, updates, and threat models.
 
-## 14. Các sai lầm phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng java.util.Random cho secret | Đầu ra có thể bị dự đoán | Dùng SecureRandom hoặc KMS/HSM |
-| Tự seed SecureRandom bằng timestamp và coi là tăng bảo mật | Nhầm lẫn về entropy, cấu hình không được kiểm chứng | Để provider/OS quản lý seed hoặc theo policy đã đánh giá |
-| Chỉ chọn /dev/random vì nghĩ luôn "mạnh hơn" | Có thể tăng độ trễ/không giải quyết đúng vấn đề | Hiểu hợp đồng RNG của OS và chọn API phù hợp |
-| Coi source RNG 256 byte = 2048 bit entropy | Đánh giá quá cao độ khó đoán | Dựa vào đánh giá nguồn, không đếm byte |
-| Hash(password) làm DEK rồi gọi nó là AES-256 | Key có thể bị đoán qua mật khẩu | Dùng CSPRNG cho DEK; password KDF nếu buộc dựa mật khẩu |
-| Lưu seed trong Docker image và nhân bản | Mọi bản triển khai có thể lặp chuỗi | Không gắn seed/secret vào image hoặc snapshot |
-| Bỏ qua VM snapshot/fork | DRBG tự chế hoặc counter bị lặp | Dùng RNG được hỗ trợ và xử lý restore an toàn |
-| Nhầm entropy với uniqueness | Nonce AES-GCM bị trùng dù nguồn random mạnh | Thiết kế uniqueness theo key, giới hạn lưu lượng |
-| Cho rằng HSM làm mạnh key import yếu | Giữ nguyên vật liệu khóa dễ đoán trong miền an toàn | Sinh key trong miền đáng tin hoặc đánh giá nguồn import |
-| Chỉ kiểm tra tên provider rồi kết luận đạt chứng nhận | Không phản ánh cấu hình hoặc phạm vi chứng nhận | Xác minh tài liệu/đánh giá và chế độ hoạt động |
-| Log seed để hỗ trợ debug | Lộ trạng thái và secret | Chỉ log metadata an toàn, sử dụng test seed giả trong test |
-| Reseed sau sự cố rồi giữ khóa yếu cũ | Dữ liệu/chữ ký vẫn có nguy cơ | Rotate/revoke các key bị ảnh hưởng và đánh giá lại hiện vật |
-| Fail-open khi KMS/RNG lỗi | Tạo secret không an toàn | Thiết kế fail-safe và đường dự phòng được phê duyệt |
+| Using `java.util.Random` for secrets | Outputs can be predicted | Use `SecureRandom` or KMS/HSM |
+| Seeding `SecureRandom` with timestamps thinking it boosts security | Misunderstands entropy; unverified config | Let provider/OS manage seeds per evaluated policy |
+| Picking `/dev/random` thinking it is always "stronger" | Can add latency without solving the right issue | Understand OS RNG contract and pick proper API |
+| Treating 256 RNG source bytes as 2048 bits of entropy | Overestimates unpredictability | Rely on source evaluation, not byte counts |
+| Using `hash(password)` as an AES-256 DEK | Key guessable via password | CSPRNG for DEKs; password KDF if password-based is required |
+| Baking seeds into Docker images and scaling | Replicas may repeat output streams | Never embed seeds/secrets in images or snapshots |
+| Ignoring VM snapshots/forks | Custom DRBGs or counters repeat | Use supported RNGs and safe restore handling |
+| Confusing entropy with uniqueness | AES-GCM nonces collide despite strong random source | Design per-key uniqueness and traffic caps |
+| Thinking HSM strengthens weak imported keys | Predictable material stays predictable inside secure boundary | Generate inside trusted boundary or vet import source |
+| Checking provider name alone to claim certification | Ignores config or certification scope | Verify evaluation docs and operating modes |
+| Logging seeds for debugging | Exposes state and secrets | Log safe metadata only; use fake seeds in tests |
+| Reseeding post-incident while keeping old weak keys | Data/signatures remain at risk | Rotate/revoke impacted keys and re-evaluate artifacts |
+| Failing open on KMS/RNG errors | Issues insecure secrets | Fail-safe design and approved fallback paths |
 
-## 15. Tình huống thực hành: Java service trên Kubernetes tạo DEK
+## 15. Practical Scenario: Java Service on Kubernetes Generating DEKs
 
-Một dịch vụ **Document Service** lưu hồ sơ của nhiều khách hàng. Mỗi bản ghi được mã hóa bằng **AES-GCM**, DEK được wrap dưới KEK của KMS.
+A **Document Service** stores customer records. Each record is encrypted with **AES-GCM**, and DEKs are wrapped under a KMS KEK.
 
-### Thiết kế sai
+### Flawed Design
 
 ~~~java
-// Không sử dụng trong hệ thống bảo mật.
+// Never use in security systems.
 java.util.Random rng = new java.util.Random(
     System.currentTimeMillis()
 );
@@ -507,118 +507,118 @@ byte[] dek = new byte[32];
 rng.nextBytes(dek);
 ~~~
 
-Hệ thống chạy nhiều pod; thời gian khởi động gần nhau và trạng thái PRNG có thể dự đoán được. Dù có **KMS wrap DEK**, attacker đoán được DEK vẫn có thể giải mã bản mã đã thu thập. KMS chỉ bảo vệ **một vật liệu khóa vốn không mạnh**.
+Multiple pods start near the same time and PRNG state is predictable. Even though **KMS wraps the DEK**, an attacker guessing the DEK can still decrypt captured ciphertexts. KMS only protects **already-weak key material**.
 
-### Thiết kế cải tiến
+### Improved Design
 
-1. **Sinh DEK ngẫu nhiên qua KMS** có key generation phù hợp hoặc dùng **KeyGenerator + SecureRandom** đã được kiểm chứng và được policy cho phép.
-2. Tách DEK theo đối tượng/tenant hoặc phạm vi phù hợp; gắn **key ID/version** với ciphertext.
-3. Với AES-GCM, thiết kế nonce 96 bit theo chiến lược **không trùng dưới cùng DEK**, bao gồm pod restart, failover và restore.
-4. Hạn chế DEK plaintext trong RAM; không log; dùng KMS wrap/unwrap cùng IAM theo tenant và audit.
-5. Giám sát sự kiện GenerateDataKey và mọi thay đổi key policy; không coi việc wrap thành công là bằng chứng DEK có entropy tốt nếu DEK được import tự tạo.
-6. Khi phát hiện lỗi RNG, khoanh vùng **những DEK sinh từ code lỗi**, ngừng dùng chúng cho encrypt mới, tạo DEK an toàn và đánh giá re-encrypt dữ liệu.
-7. Kiểm thử rollback snapshot, cold start và thay node/JDK; không dùng PRNG yếu làm fallback nếu KMS không khả dụng.
+1. **Generate random DEKs via KMS** with proper key generation, or use a vetted, policy-approved **`KeyGenerator` + `SecureRandom`**.
+2. Partition DEKs per object/tenant or appropriate scope; store **key ID/version** with ciphertext.
+3. For AES-GCM, manage 96-bit nonces under a **zero-reuse per DEK** strategy across pod restarts, failovers, and restores.
+4. Minimize plaintext DEKs in RAM; never log; use KMS wrap/unwrap with tenant-scoped IAM and auditing.
+5. Monitor `GenerateDataKey` events and all key policy changes; never treat wrap success as proof of DEK entropy if DEKs are app-imported.
+6. Upon finding an RNG defect, inventory **DEKs generated by faulty code**, block them for new encryptions, create secure DEKs, and assess re-encrypting data.
+7. Test snapshot rollbacks, cold starts, and node/JDK swaps; never fall back to weak PRNGs if KMS is unreachable.
 
-### Sơ đồ trách nhiệm
+### Responsibility Diagram
 
 ~~~text
 Java / Kubernetes:
-  xác thực workload + chọn đúng DEK, tenant, nonce
+  authenticate workload + select right DEK, tenant, nonce
                   |
                   +--> KMS: generate / wrap / unwrap
                   |
-                  +--> AES-GCM ở ứng dụng (nếu DEK dạng rõ trong RAM)
+                  +--> App-level AES-GCM (if plaintext DEK in RAM)
                   |
                   +--> Audit: caller, key version, result
 
 KMS/HSM:
-  bảo vệ KEK và key-generation theo hợp đồng dịch vụ
+  protect KEKs and key generation per service contract
 
 OS/JVM:
-  cung cấp SecureRandom nếu ứng dụng tự tạo secret
+  supply SecureRandom if app generates secrets locally
 
-Verifier / dịch vụ khác:
-  kiểm tra quyền, metadata và tính xác thực dữ liệu
+Verifier / other services:
+  check authorization, metadata, and data authenticity
 ~~~
 
-**Bài học:** nguồn random an toàn là một **phần** của kiến trúc. Các lớp còn lại gồm **chính sách KMS/HSM, bảo vệ key material, nonce uniqueness, IAM, kiểm toán và phương án ứng phó sự cố**.
+**Lesson:** a secure random source is only one **part** of the architecture. Remaining layers include **KMS/HSM policies, key material protection, nonce uniqueness, IAM, auditing, and incident response plans**.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1. Vì sao không nên dùng java.util.Random để tạo AES key?**
+**Q1. Why should `java.util.Random` not be used for AES keys?**
 
-**Trả lời:** Nó không được thiết kế như CSPRNG; trạng thái và seed có thể bị dự đoán. Dùng SecureRandom, KeyGenerator với provider phù hợp hoặc KMS/HSM.
+**Answer:** It is not designed as a CSPRNG; state and seeds can be predicted. Use `SecureRandom`, `KeyGenerator` with an approved provider, or KMS/HSM.
 
-**Câu 2. CSPRNG khác entropy source thế nào?**
+**Q2. How does a CSPRNG differ from an entropy source?**
 
-**Trả lời:** Entropy source cung cấp bất định; CSPRNG/DRBG dùng trạng thái bí mật đã được seed an toàn để sinh nhiều byte khó dự đoán theo thuật toán.
+**Answer:** An entropy source supplies uncertainty; a CSPRNG/DRBG uses a securely seeded secret state to produce many unpredictable bytes algorithmically.
 
-**Câu 3. SHA-256(timestamp) có tạo khóa 256 bit entropy không?**
+**Q3. Does `SHA-256(timestamp)` produce a 256-bit-entropy key?**
 
-**Trả lời:** Không. Đầu ra dài 256 bit nhưng entropy không vượt quá bất định thực sự của timestamp.
+**Answer:** No. Output length is 256 bits, yet entropy never exceeds the timestamp's true uncertainty.
 
-**Câu 4. Linux /dev/random có luôn an toàn hơn /dev/urandom không?**
+**Q4. Is Linux `/dev/random` always safer than `/dev/urandom`?**
 
-**Trả lời:** Không nên kết luận như vậy. Cần hiểu kernel RNG, trạng thái khởi tạo và hành vi API theo phiên bản Linux; với ứng dụng thông thường, giao diện CSPRNG chuẩn của OS thường thích hợp.
+**Answer:** Do not draw that conclusion. Understand kernel RNG initialization and API behavior per Linux version; for normal applications, standard OS CSPRNG interfaces are appropriate.
 
-**Câu 5. Java SecureRandom luôn dùng cùng thuật toán trên mọi OS/JDK chứ?**
+**Q5. Does Java `SecureRandom` always use the same algorithm across every OS/JDK?**
 
-**Trả lời:** Không. Provider, cấu hình và runtime quyết định thuật toán, nguồn seed và hành vi cụ thể.
+**Answer:** No. Providers, configuration, and runtime determine the exact algorithm, seed source, and behavior.
 
-**Câu 6. getInstanceStrong có bắt buộc dùng cho mọi token không?**
+**Q6. Must `getInstanceStrong` be used for every token?**
 
-**Trả lời:** Không. Nó chọn thuật toán theo strong configuration và có thể ảnh hưởng latency; lựa chọn phải dựa trên policy/provider và yêu cầu ứng dụng.
+**Answer:** No. It picks algorithms from the strong configuration and can impact latency; choose based on policy/provider and app needs.
 
-**Câu 7. Nonce AES-GCM có bắt buộc bí mật và không đoán trước được không?**
+**Q7. Must an AES-GCM nonce be secret and unpredictable?**
 
-**Trả lời:** Không nhất thiết. Điều cốt yếu là **không dùng lại nonce với cùng khóa**; có thể dùng counter được cấp phát đúng.
+**Answer:** Not necessarily. What is crucial is **never reusing a nonce with the same key**; properly allocated counters can suffice.
 
-**Câu 8. Private signing key trong HSM có còn rủi ro không?**
+**Q8. Do private signing keys inside an HSM still carry risks?**
 
-**Trả lời:** Có. IAM quá rộng cho phép lạm dụng Sign; hoặc key import ban đầu có entropy kém. HSM không thay việc quản lý quyền và nguồn khóa.
+**Answer:** Yes. Overly broad IAM permits `Sign` abuse, or imported keys may initially have poor entropy. HSMs do not replace permission and key-origin governance.
 
-**Câu 9. Nếu KMS lỗi, có được fallback sang java.util.Random để giữ dịch vụ chạy không?**
+**Q9. If KMS fails, is falling back to `java.util.Random` allowed to keep services up?**
 
-**Trả lời:** Không. Cần từ chối an toàn hoặc một đường dự phòng đã được đánh giá và phê duyệt.
+**Answer:** No. Fail closed or use an evaluated, approved fallback path.
 
-**Câu 10. Clone VM có luôn khiến hệ thống RNG lặp output không?**
+**Q10. Do VM clones always cause RNG output collisions?**
 
-**Trả lời:** Không. Điều này phụ thuộc thiết kế OS/DRBG/hypervisor, nhưng phải đánh giá khi snapshot/restore hoặc dùng PRNG tự chế.
+**Answer:** No. This depends on OS/DRBG/hypervisor design, yet must be evaluated for snapshot/restore or custom PRNGs.
 
-**Câu 11. Reseed hôm nay có chữa được một DEK yếu tạo hôm qua không?**
+**Q11. Does reseeding today cure a weak DEK created yesterday?**
 
-**Trả lời:** Không. DEK cũ vẫn có thể đoán được; cần xác định phạm vi, rotate/revoke và xử lý dữ liệu bị ảnh hưởng.
+**Answer:** No. Old DEKs remain guessable; scope impact, rotate/revoke, and remediate affected data.
 
-**Câu 12. Vì sao KeyGenerator tốt hơn tự hash một chuỗi làm AES key?**
+**Q12. Why is `KeyGenerator` better than hashing a string as an AES key?**
 
-**Trả lời:** KeyGenerator dùng cơ chế tạo khóa của provider với yêu cầu thuật toán và SecureRandom phù hợp; hash một chuỗi dễ đoán không tạo entropy bí mật.
+**Answer:** `KeyGenerator` uses provider key generation matching algorithm requirements and `SecureRandom`; hashing a guessable string adds no secret entropy.
 
-**Câu 13. Salt password có cần bí mật như HMAC key không?**
+**Q13. Do password salts require secrecy like HMAC keys?**
 
-**Trả lời:** Không. Salt thường công khai và dùng để phân tách phép password hashing; HMAC key là bí mật phải được bảo vệ.
+**Answer:** No. Salts are typically public and separate password hashing outputs; HMAC keys are secrets requiring protection.
 
-**Câu 14. Nếu token tạo ra đều khác nhau, đã chắc nguồn random an toàn chưa?**
+**Q14. If generated tokens are all distinct, is the random source proven secure?**
 
-**Trả lời:** Chưa. Một bộ đếm cũng tạo các giá trị khác nhau nhưng dễ dự đoán; token cần khó đoán và được giữ bí mật.
+**Answer:** Not yet. A counter also emits distinct values while remaining predictable; tokens must be unpredictable and kept secret.
 
-**Câu 15. Vì sao khi đổi key alias vẫn cần kiểm tra vật liệu khóa thực sự?**
+**Q15. Why must real key material still be checked when rotating a key alias?**
 
-**Trả lời:** Đổi alias không nhất thiết tạo key mới. Nếu khóa cũ yếu hoặc lộ, alias mới không khắc phục nguy cơ.
+**Answer:** Changing an alias does not necessarily generate a new key. If the underlying key was weak or leaked, a new alias fixes nothing.
 
-## 17. Checklist vận hành và ghi nhớ
+## 17. Operational Checklist and Takeaways
 
-Trước khi triển khai dịch vụ tạo secret, cần xác định:
+Before deploying a secret-generating service, verify:
 
-- **Nền tảng:** đang chạy Linux/Windows/macOS/Android, JDK và provider phiên bản nào?
-- **Nguồn:** Java SecureRandom dựa vào cơ chế nào theo tài liệu/cấu hình đã được phê duyệt?
-- **Khởi tạo:** có đảm bảo OS RNG sẵn sàng trước khi sinh private key/token không?
-- **Tính độc lập:** các bản clone, pod, VM restore hoặc quy trình fork có thể lặp trạng thái bộ sinh hay nonce không?
-- **API:** có đang dùng Random, timestamp, UUID, PID hay password hash ở vị trí cần CSPRNG không?
-- **Khóa:** DEK/KEK/private key được sinh bằng provider/KMS/HSM thích hợp, đúng algorithm, key usage, version và cryptoperiod chưa?
-- **Nonce/salt:** có phân biệt uniqueness, unpredictability và confidentiality đúng theo từng cơ chế mật mã không?
-- **IAM:** ai được GenerateKey, GenerateDataKey, Sign, Decrypt, Wrap/Unwrap hoặc thay policy?
-- **Audit:** có log provider metadata, key ID/version, caller, kết quả mà không tiết lộ seed/secret không?
-- **Sự cố:** nếu RNG/KMS/provider lỗi, hệ thống fail-safe và có kế hoạch xác định, rotate/revoke các key bị ảnh hưởng không?
-- **Vận hành:** có đánh giá lại khi nâng JDK/OS, thay provider, thay phần cứng hoặc chuyển cloud không?
+- **Platform:** Which Linux/Windows/macOS/Android, JDK, and provider versions are running?
+- **Source:** Which mechanism backs Java `SecureRandom` per approved documentation/config?
+- **Initialization:** Is the OS RNG confirmed ready before generating private keys/tokens?
+- **Independence:** Can clones, pods, VM restores, or forks duplicate generator state or nonces?
+- **APIs:** Is `Random`, timestamps, UUIDs, PIDs, or password hashes mistakenly placed where a CSPRNG belongs?
+- **Keys:** Are DEKs/KEKs/private keys generated via suitable providers/KMS/HSM with right algorithms, key usage, versions, and cryptoperiods?
+- **Nonces/salts:** Are uniqueness, unpredictability, and confidentiality properly distinguished per cryptographic mechanism?
+- **IAM:** Who can call `GenerateKey`, `GenerateDataKey`, `Sign`, `Decrypt`, `Wrap`/`Unwrap`, or alter policies?
+- **Auditing:** Are provider metadata, key ID/version, caller, and outcomes logged without exposing seeds/secrets?
+- **Incidents:** On RNG/KMS/provider faults, does the system fail safely with plans to scope and rotate/revoke impacted keys?
+- **Operations:** Are evaluations revisited when upgrading JDK/OS, changing providers, swapping hardware, or migrating clouds?
 
-**Ghi nhớ:** **Nguồn random của nền tảng** là chuỗi tin cậy từ **entropy source → OS/runtime CSPRNG hoặc DRBG → API tạo khóa/secret**. Ứng dụng Java nên dùng **SecureRandom/KeyGenerator** hoặc dịch vụ **KMS/HSM** được đánh giá và tuân thủ hợp đồng API của nền tảng; không tự tạo "random bảo mật" từ timestamp, PRNG thông thường hoặc một vòng hash mật khẩu. Kiểm soát nguồn random phải luôn đi cùng **quản lý DEK/KEK, AES-GCM nonce, chữ ký số, IAM, kiểm toán, rotation, revocation và hủy khóa**.
+**Takeaway:** **Platform random sources** form a chain of trust from **entropy source → OS/runtime CSPRNG or DRBG → key/secret generation APIs**. Java applications should use **`SecureRandom`/`KeyGenerator`** or evaluated **KMS/HSM** services while respecting platform API contracts; never manufacture "secure randomness" from timestamps, ordinary PRNGs, or single-round password hashes. Random-source governance must always pair with **DEK/KEK management, AES-GCM nonces, digital signatures, IAM, auditing, rotation, revocation, and key destruction**.

@@ -1,261 +1,261 @@
-# Ranh giới tin cậy và ngăn truy cập trực tiếp để bỏ qua MFA
+# Trust Boundaries and Preventing Direct Access That Bypasses MFA
 
-Một tổ chức đặt **MFA tại cổng đăng nhập tập trung**. Nhân viên truy cập địa chỉ chính thức, được chuyển đến hệ thống định danh (Identity Provider – IdP), hoàn thành MFA rồi mới vào ứng dụng nội bộ. Nhìn từ giao diện, mọi thứ đều được bảo vệ. Tuy nhiên, nếu ứng dụng còn một địa chỉ IP công khai, tên miền cũ hoặc API có thể gọi thẳng mà **không đi qua cổng xác thực**, kẻ tấn công có thể thử tiếp cận tài nguyên mà không gặp bước MFA đó.
+An organization places **MFA at its centralized login portal**. Employees visit the official hostname, are redirected to the Identity Provider (IdP), complete MFA, and then enter the internal application. From the UI, everything looks protected. However, if the application still exposes a public IP address, an old domain name, or an API callable directly **without passing through the authentication gateway**, an attacker can attempt to reach resources while bypassing that MFA step.
 
-Đây là vấn đề **ranh giới tin cậy và đường vòng thực thi chính sách** (*trust boundaries and MFA bypass paths*), không chỉ là vấn đề người dùng có đăng ký yếu tố thứ hai hay chưa. **Một luồng đăng nhập có MFA không đồng nghĩa toàn bộ đường truy cập vào hệ thống đều bắt buộc có MFA.**
+This is a **trust boundaries and MFA bypass paths** problem, not merely a question of whether users enrolled a second factor. **A login flow with MFA does not mean every access path into the system enforces MFA.**
 
-Bài thuộc chương **Tích hợp hệ thống định danh** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là **bảo mật tổng quát**, không gắn với ngôn ngữ lập trình, framework, hãng cloud hay một nền tảng IdP cụ thể.
+This lesson belongs to the **Identity System Integration** chapter of module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, aiming to **understand the fundamentals of multi-factor authentication and related factors**. The content covers **general security**, independent of any programming language, framework, cloud vendor, or specific IdP platform.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ ranh giới tin cậy giữa **người dùng, IdP, reverse proxy/identity-aware proxy, ứng dụng, API và dữ liệu**.
-2. Giải thích cách **truy cập trực tiếp vào origin/backend**, API hoặc giao diện quản trị có thể bỏ qua điểm áp MFA.
-3. Phân biệt **kiểm soát ở mạng**, **xác thực danh tính**, **kiểm chứng phiên/token** và **phân quyền tại tài nguyên**.
-4. Thiết kế đường truy cập không thể tự ý bỏ qua cơ chế xác thực đã chọn, kể cả qua host cũ hoặc endpoint phụ.
-5. Kiểm tra sự an toàn của **header danh tính, phiên SSO, OIDC/SAML, dịch vụ nội bộ và đường khôi phục/khẩn cấp**.
-6. Xây ma trận kiểm thử chứng minh rằng **mọi đường vào nhạy cảm đều thực thi cùng yêu cầu bảo đảm**.
+1. Map trust boundaries across **users, IdPs, reverse proxies/identity-aware proxies, applications, APIs, and data stores**.
+2. Explain how **direct access to origin/backend**, APIs, or administrative interfaces can bypass the MFA enforcement point.
+3. Distinguish **network controls**, **identity authentication**, **session/token verification**, and **resource-level authorization**.
+4. Design access paths that cannot arbitrarily skip the chosen authentication mechanism, including via legacy hosts or secondary endpoints.
+5. Audit the security of **identity headers, SSO sessions, OIDC/SAML, internal services, and recovery/emergency paths**.
+6. Build a test matrix proving that **every sensitive entry path enforces the same assurance requirements**.
 
-## 1. Cốt lõi của bài toán: MFA được cưỡng chế ở đâu?
+## 1. Core of the Problem: Where Is MFA Enforced?
 
-MFA là cách kết hợp nhiều bằng chứng xác thực thuộc các nhóm phù hợp, ví dụ kiến thức, sở hữu và sinh trắc học. Nhưng để MFA thực sự có tác dụng, hệ thống phải **buộc người truy cập chứng minh đủ mức xác thực trước khi sử dụng tài nguyên**.
+MFA combines multiple pieces of authentication evidence from appropriate categories—such as knowledge, possession, and biometrics. Yet for MFA to actually work, the system must **require callers to prove sufficient authentication before using resources**.
 
-Giả sử có ba thành phần:
+Suppose there are three components:
 
-- **IdP:** xác thực người dùng, có thể yêu cầu MFA.
-- **Gateway/proxy:** chặn truy cập và chuyển người dùng tới IdP khi cần.
-- **Ứng dụng/backend:** cung cấp dữ liệu và thực hiện hành động nghiệp vụ.
+- **IdP:** authenticates users and can require MFA.
+- **Gateway/proxy:** intercepts access and redirects users to the IdP when needed.
+- **Application/backend:** serves data and executes business actions.
 
-Nếu gateway là nơi **duy nhất** kiểm tra MFA, nhưng backend chấp nhận request từ bên ngoài **không qua gateway**, đường trực tiếp đó có thể không chịu chính sách MFA.
+If the gateway is the **only** component checking MFA, yet the backend accepts external requests **without traversing the gateway**, that direct path can evade MFA policy.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] -->|Luồng chính thức| G[Gateway kiểm MFA]
-    G --> A[Ứng dụng / backend]
+    U[User] -->|Official flow| G[MFA-enforcing gateway]
+    G --> A[Application / backend]
     G --> I[IdP / MFA]
-    T[Kẻ tấn công] -.->|Đường trực tiếp chưa chặn| A
-    A --> D[(Dữ liệu nhạy cảm)]
+    T[Attacker] -.->|Unblocked direct path| A
+    A --> D[(Sensitive data)]
 ~~~
 
-**Tuyên bố bảo mật cần chứng minh:** không có đường truy cập nào được phép tới tài nguyên nhạy cảm mà **không trải qua một cơ chế thực thi chính sách tương đương**, theo đúng loại danh tính và mức bảo đảm yêu cầu.
+**Security claim to prove:** no access path may reach sensitive resources **without passing through an equivalent policy enforcement mechanism**, tailored to the right identity type and required assurance level.
 
-Điều này **không nhất thiết có nghĩa mọi packet đều phải đi qua cùng một proxy**. Một kiến trúc có thể đặt xác thực và phân quyền ngay tại ứng dụng hoặc API, miễn không tồn tại đường cho phép tiếp cận trái chính sách.
+This **does not necessarily mean every packet must traverse the exact same proxy**. An architecture may place authentication and authorization directly inside the application or API, provided no path allows unpolicied access.
 
-### MFA không thay thế các lớp khác
+### MFA does not replace other layers
 
-| Lớp kiểm soát | Câu hỏi |
+| Control Layer | Question |
 | --- | --- |
-| **Network reachability** | Client nào có thể mở kết nối tới dịch vụ? |
-| **Authentication** | Chủ thể gửi yêu cầu là ai, được chứng minh bằng cách nào? |
-| **MFA/assurance policy** | Danh tính đó đã xác thực đủ mạnh và đủ mới chưa? |
-| **Authorization** | Danh tính được phép đọc/sửa **tài nguyên cụ thể** nào? |
-| **Session/token controls** | Bằng chứng đang dùng có còn hiệu lực, đúng audience/phạm vi và chưa bị thu hồi không? |
-| **Audit/monitoring** | Có thể chứng minh đường truy cập thực sự đã qua kiểm soát không? |
+| **Network reachability** | Which clients can open a connection to the service? |
+| **Authentication** | Who is sending the request, and how was that proven? |
+| **MFA/assurance policy** | Has that identity authenticated strongly and recently enough? |
+| **Authorization** | Which **specific resources** may that identity read or modify? |
+| **Session/token controls** | Is the presented evidence still valid, properly scoped/audienced, and unrevoked? |
+| **Audit/monitoring** | Can you prove the access path genuinely went through controls? |
 
-Một địa chỉ IP nằm trong mạng riêng chỉ trả lời một phần về **đường kết nối**, không tự chứng minh người gọi đã hoàn thành MFA.
+An IP address inside a private network only answers part of the **network connectivity** question; it does not prove the caller completed MFA.
 
-## 2. Xác định ranh giới tin cậy bằng sơ đồ luồng thật
+## 2. Identifying Trust Boundaries Using Real Flow Diagrams
 
-**Ranh giới tin cậy** là chỗ dữ liệu hoặc danh tính đi từ vùng ít tin cậy hơn sang vùng được phép thực hiện hành động quan trọng. Mỗi lần vượt ranh giới cần có **bằng chứng và kiểm tra rõ ràng**, thay vì giả định “đã nằm phía trong mạng thì an toàn”.
+A **trust boundary** is where data or identity crosses from a less-trusted zone into a zone permitted to execute critical actions. Each boundary crossing requires **explicit evidence and verification**, rather than assuming “already inside the network means safe”.
 
 ~~~mermaid
 flowchart TD
-    C[Trình duyệt / thiết bị người dùng] --> E[Điểm vào công khai: WAF / LB / proxy]
+    C[Browser / user device] --> E[Public entry: WAF / LB / proxy]
     E --> P[Policy enforcement / identity-aware proxy]
-    P <-->|Chuyển hướng và xác minh| I[IdP]
-    P --> R[Ứng dụng RP]
-    R --> API[API nội bộ]
-    API --> DB[(Kho dữ liệu)]
+    P <-->|Redirect and verification| I[IdP]
+    P --> R[RP application]
+    R --> API[Internal API]
+    API --> DB[(Data store)]
     SA[Workload/service identity] --> API
-    ADM[Đường quản trị] --> R
+    ADM[Admin path] --> R
 ~~~
 
-Trong thực tế có thể có nhiều lớp proxy, ingress, API gateway, cân bằng tải, mạng riêng, dịch vụ định danh và kho dữ liệu. **Vẽ tất cả các đường vào thật**, không chỉ tên miền mà người dùng nhìn thấy.
+In practice, there may be multiple layers of proxies, ingresses, API gateways, load balancers, private networks, identity services, and data stores. **Map every real entry path**, not just the primary domain name users see.
 
-### Sáu câu hỏi cho mỗi mũi tên
+### Six questions for every arrow
 
-1. **Ai được tạo request?** Trình duyệt, ứng dụng khác, service account hay quản trị viên?
-2. **Request đến từ đâu?** Internet, VPN, mạng nội bộ, workload khác, cụm quản trị?
-3. **Danh tính được xác minh ở đâu?** IdP, gateway, API hay tại chính ứng dụng?
-4. **Bằng chứng gì đi qua ranh giới?** Cookie, access token, mTLS identity, assertion hay header?
-5. **Bên nhận kiểm tra điều gì?** Chữ ký, issuer, audience, expiry, quyền, assurance, trạng thái phiên?
-6. **Có đường thay thế nào?** IP trực tiếp, DNS cũ, cổng phụ, API, job, kênh hỗ trợ, tài khoản local?
+1. **Who is allowed to make the request?** Browser, another app, service account, or administrator?
+2. **Where does the request originate?** Internet, VPN, internal network, another workload, management cluster?
+3. **Where is identity verified?** IdP, gateway, API, or inside the application itself?
+4. **What evidence crosses the boundary?** Cookie, access token, mTLS identity, assertion, or header?
+5. **What does the receiver verify?** Signature, issuer, audience, expiry, permissions, assurance, session state?
+6. **Are there alternate paths?** Direct IP, legacy DNS, secondary ports, APIs, jobs, support channels, local accounts?
 
-Nếu không thể trả lời, chưa đủ cơ sở để khẳng định ứng dụng được MFA bảo vệ toàn diện.
+If you cannot answer these, you lack sufficient basis to claim the application is comprehensively protected by MFA.
 
-## 3. Những đường vòng dễ bị bỏ sót
+## 3. Easily Overlooked Bypass Paths
 
-| Đường vào | Cơ chế có thể xảy ra | Hậu quả |
+| Entry Path | How It Can Happen | Consequence |
 | --- | --- | --- |
-| **IP công khai của origin** | Truy cập backend không qua gateway | Bỏ qua kiểm tra MFA ở gateway |
-| **Tên miền cũ / subdomain phụ** | Bản deploy cũ trỏ tới cùng ứng dụng | Đi qua ingress thiếu chính sách |
-| **Cổng trực tiếp khác** | Dịch vụ có port quản trị hoặc API riêng | Truy cập chức năng chưa được bảo vệ |
-| **API/GraphQL/gRPC** | Giao diện web qua SSO nhưng API chỉ kiểm mật khẩu/token yếu | Thao tác dữ liệu không cần MFA |
-| **WebSocket / kết nối lâu dài** | Kiểm tra lúc mở kết nối không đầy đủ hoặc quyền thay đổi | Tiếp tục thao tác sau khi trạng thái xác thực đổi |
-| **Tải/xuất tệp** | Link download, object storage URL hoặc endpoint phụ không theo policy | Đọc dữ liệu dù màn hình chính bị chặn |
-| **Hệ thống cũ (legacy)** | Form đăng nhập local vẫn hoạt động | Có đường thay thế yếu hơn SSO/MFA |
-| **Giao diện quản trị/bảo trì** | Dashboard, SSH, RDP, console cloud, kênh rescue | Vượt đường truy cập người dùng thông thường |
-| **Tài khoản dự phòng/khôi phục** | Quy trình hỗ trợ tắt MFA hoặc đổi yếu tố không kiểm chứng | Chiếm quyền bằng đường recovery |
-| **Đường nội bộ hoặc bên thứ ba** | Dịch vụ khác được phép gọi backend nhưng thiếu authorization | Lateral movement hoặc deputy confused |
+| **Public origin IP** | Reaching backend directly without traversing the gateway | Skips MFA checks at the gateway |
+| **Old domains / secondary subdomains** | Legacy deployment pointing to the same application | Enters through an ingress lacking policy |
+| **Alternate direct ports** | Service exposes separate admin or API ports | Reaches unprotected functionality |
+| **API/GraphQL/gRPC** | Web UI uses SSO while API checks only passwords or weak tokens | Manipulates data without MFA |
+| **WebSockets / long-lived connections** | Insufficient checks at handshake or when permissions change | Continues acting after auth state changes |
+| **File downloads/exports** | Download links, object storage URLs, or secondary endpoints outside policy | Reads data even when the main screen is blocked |
+| **Legacy systems** | Local login form remains active | Provides a weaker alternative to SSO/MFA |
+| **Admin/maintenance interfaces** | Dashboards, SSH, RDP, cloud consoles, rescue channels | Bypasses standard user access paths |
+| **Backup/recovery accounts** | Support processes disable MFA or swap factors unverified | Takeover via recovery channel |
+| **Internal or third-party paths** | Peer services allowed to call backend without authorization | Lateral movement or confused deputy |
 
-Các mục trên là **kịch bản đánh giá**; không có nghĩa mọi hệ thống đều mắc lỗi đó. Mục tiêu là **kiểm tra và loại bỏ đường bypass bằng bằng chứng**, không chỉ dựa trên sơ đồ kiến trúc mong muốn.
+These items are **assessment scenarios**; not every system suffers from all of them. The goal is to **verify and eliminate bypass paths with evidence**, not merely rely on an intended architecture diagram.
 
-### Hỏi đúng một câu
+### Ask the right single question
 
-Thay vì chỉ hỏi **“Người dùng có thấy trang yêu cầu MFA không?”**, hãy hỏi **“Nếu ai đó không bao giờ đi qua trang ấy thì còn đường nào chạm tới tài nguyên không?”**
+Instead of asking only **“Do users see an MFA prompt?”**, ask **“If someone never visits that page, is there any other way to touch the resource?”**
 
-## 4. Origin bypass: gateway an toàn nhưng backend vẫn mở
+## 4. Origin Bypass: Secure Gateway, Open Backend
 
-Một triển khai thường gặp:
+A common deployment pattern:
 
 ~~~text
-Trình duyệt
+Browser
     |
     v
 https://app.example.test
     |
     v
-Identity-aware proxy (kiểm SSO/MFA)
+Identity-aware proxy (checks SSO/MFA)
     |
     v
 http://backend.internal:8080
 ~~~
 
-Luồng này chỉ an toàn nếu backend **không thể bị gọi trái chính sách** từ đường khác hoặc backend có lớp xác minh độc lập tương đương.
+This flow is only safe if the backend **cannot be called out-of-policy** from another path, or if the backend enforces an equivalent independent verification layer.
 
-### Một rủi ro cụ thể
+### A concrete risk
 
-Trong quá trình triển khai, backend còn IP công khai hoặc một ingress phụ. Tên miền chính thức đã có SSO, nhưng đường trực tiếp vẫn truy cập trang quản trị hoặc endpoint dữ liệu.
+During rollout, the backend keeps a public IP or a secondary ingress. The official domain enforces SSO, yet the direct path still exposes admin pages or data endpoints.
 
-**Biện pháp ưu tiên:**
+**Priority mitigations:**
 
-1. **Giảm bề mặt kết nối:** đặt backend trong mạng riêng, không có public listener ngoài nhu cầu được phê duyệt.
-2. **Chỉ cho nguồn gọi cần thiết:** firewall, security group, network policy và ACL tới backend.
-3. **Xác minh bên gọi ở lớp ứng dụng/giao thức:** mTLS, xác thực origin-to-proxy hoặc token dịch vụ đúng mục đích khi phù hợp.
-4. **Không dựa duy nhất vào Host header hoặc DNS:** việc chỉ đổi tên miền không chặn truy cập trực tiếp tới IP.
-5. **Không đặt trust vào một header tự khai** như username do client gửi.
-6. **Kiểm thử liên tục** những đường host/IP/port phụ sau thay đổi hạ tầng.
+1. **Reduce connection exposure:** place the backend in a private network with no public listeners beyond approved requirements.
+2. **Allow only required callers:** firewalls, security groups, network policies, and ACLs guarding the backend.
+3. **Authenticate callers at the app/protocol layer:** mTLS, proxy-to-origin authentication, or purpose-bound service tokens as appropriate.
+4. **Do not rely solely on Host headers or DNS:** changing DNS names does not block direct connections to an IP.
+5. **Never trust self-asserted headers** such as a client-supplied username.
+6. **Continuously test** secondary hosts/IPs/ports after infrastructure changes.
 
-### Chặn bằng firewall đã đủ chưa?
+### Is blocking with a firewall enough?
 
-Firewall giúp **giảm đường tiếp cận**, nhưng chưa tự chứng minh MFA. Nếu attacker chiếm một workload có quyền tới backend hoặc một đường nội bộ không được kiểm soát, backend vẫn cần **xác thực và phân quyền dựa trên danh tính dịch vụ/người dùng** theo yêu cầu.
+Firewalls **reduce reachability**, but do not themselves prove MFA. If an attacker compromises a workload permitted to reach the backend or an unpolicied internal route, the backend still needs **identity-based authentication and authorization for services and users** as required.
 
-**Nguyên tắc:** kiểm soát mạng hạn chế **ai có thể gọi tới**, còn kiểm soát xác thực/phân quyền xác định **request có được thực hiện hành động hay không**.
+**Principle:** network controls limit **who can connect**, whereas authentication/authorization controls determine **whether the request may perform the action**.
 
-## 5. Ba kiểu kiến trúc cưỡng chế MFA
+## 5. Three Architectures for Enforcing MFA
 
-Không tồn tại một kiến trúc duy nhất phù hợp mọi hệ thống. Cần xác định **điểm thực thi chính sách (Policy Enforcement Point – PEP)** và **bên ra quyết định (Policy Decision Point – PDP)**.
+No single architecture fits every system. You must define the **Policy Enforcement Point (PEP)** and **Policy Decision Point (PDP)**.
 
-| Kiến trúc | Điểm cưỡng chế chính | Điểm mạnh | Điều kiện an toàn cần chứng minh |
+| Architecture | Primary Enforcement Point | Strengths | Security Conditions to Prove |
 | --- | --- | --- | --- |
-| **Ứng dụng tự tích hợp SSO/MFA** | Chính ứng dụng/RP | Kiểm được từng endpoint và hành động | Không có local auth/fallback yếu; token/session đúng mức bảo đảm |
-| **Identity-aware proxy trước ứng dụng** | Gateway/proxy | Bao bọc ứng dụng cũ, tập trung chính sách truy cập | Backend chỉ nhận request từ proxy tin cậy; danh tính truyền xuống không thể giả |
-| **API gateway + xác thực tại service** | Gateway và từng API | Phù hợp hệ thống nhiều dịch vụ | Mọi API kiểm identity/audience/scope/assurance; đường nội bộ không bỏ authorization |
+| **App natively integrates SSO/MFA** | The application/RP itself | Inspects every endpoint and action | No weak local auth/fallbacks; tokens/sessions meet assurance |
+| **Identity-aware proxy in front of app** | Gateway/proxy | Wraps legacy apps; centralizes access policy | Backend accepts traffic only from trusted proxy; forwarded identity cannot be forged |
+| **API gateway + per-service verification** | Gateway and each API | Scales for multi-service architectures | Every API validates identity/audience/scope/assurance; internal paths still enforce authorization |
 
-**Không lẫn PEP với IdP.** IdP xác thực và có thể cung cấp kết quả MFA, nhưng **chính nơi có quyền cho phép hoặc từ chối request tới tài nguyên** phải thực thi chính sách dựa trên bằng chứng đáng tin.
+**Do not confuse the PEP with the IdP.** The IdP authenticates and can supply MFA results, while **the component empowered to allow or deny requests to the resource** must enforce policy using trustworthy evidence.
 
 ### Defense in depth
 
-Một thiết kế tốt có thể dùng:
+A solid design may combine:
 
-- Gateway để chặn request không có xác thực phù hợp.
-- Ứng dụng để kiểm phiên, trạng thái MFA hoặc claims do IdP xác nhận.
-- API để kiểm access token và quyền tài nguyên.
-- Mạng riêng/mTLS để xác minh dịch vụ gọi vào backend.
-- Giám sát để phát hiện request đi ngoài đường chính thức.
+- Gateway to block unauthenticated or non-compliant traffic.
+- Application to verify sessions, MFA state, or IdP-confirmed claims.
+- API to verify access tokens and resource permissions.
+- Private networking/mTLS to authenticate services calling the backend.
+- Monitoring to detect requests arriving outside official paths.
 
-Các lớp bổ sung nhau. **Không nên giả định vì gateway đã kiểm MFA thì mọi backend có thể tin mọi yêu cầu nội bộ.**
+These layers reinforce each other. **Never assume that because the gateway checked MFA, every backend can blindly trust all internal requests.**
 
-## 6. Header danh tính: không để client tự xưng đã đăng nhập
+## 6. Identity Headers: Never Let Clients Claim They Logged In
 
-Một số hệ thống proxy chuyển danh tính xuống backend qua HTTP header như:
+Some proxy setups pass identity downstream via HTTP headers such as:
 
 ~~~http
 X-Authenticated-User: user@example.test
 X-Authenticated-Groups: operators
 ~~~
 
-Đây chỉ là ví dụ tên header, **không phải chuẩn chứng minh danh tính**. Nếu backend tin hai header này từ **bất kỳ request nào**, client có thể tự khai danh tính/nhóm mà không qua IdP.
+These are illustrative header names only, **not a standard proof of identity**. If the backend trusts those headers from **any arbitrary request**, clients can self-assert identities and groups without touching the IdP.
 
-### Mẫu sai
+### Anti-pattern
 
 ~~~text
 Backend:
-  nếu header X-Authenticated-User tồn tại
-      coi là người dùng đã được SSO xác thực
+  if header X-Authenticated-User exists:
+      treat user as SSO-authenticated
 ~~~
 
-Mẫu này không có bằng chứng rằng **proxy đã xác thực người dùng và đặt header**.
+This pattern lacks proof that **the proxy authenticated the user and set the header**.
 
-### Cần những bảo vệ nào?
+### What protections are required?
 
-- Backend **chỉ chấp nhận kết nối** từ proxy/gateway đã được xác thực hoặc ranh giới mạng đã kiểm soát.
-- Proxy **xóa/ghi đè toàn bộ header danh tính** do client gửi trước khi thêm giá trị tin cậy.
-- Nếu có nhiều proxy hop, xác định rõ **hop cuối cùng được tin** và nơi header được tạo.
-- Xác thực kênh proxy → backend, ví dụ **mTLS** hoặc cơ chế bảo đảm tương đương phù hợp.
-- Cân nhắc **signed identity assertion/token** với audience, issuer, expiry và cơ chế xác minh tại backend khi kiến trúc yêu cầu.
-- Không tin các header như **X-Forwarded-For, X-Forwarded-User, X-Original-URL** làm bằng chứng MFA chỉ vì chúng có tên quen thuộc.
-- Phân quyền tại backend dựa trên **thông tin đã được xác minh**, không phải một chuỗi nhóm do client tự đặt.
+- Backend **only accepts connections** from authenticated proxies/gateways or tightly controlled network boundaries.
+- Proxy **strips/overwrites all client-supplied identity headers** before inserting trusted values.
+- Across multiple proxy hops, explicitly define the **last trusted hop** and where headers originate.
+- Authenticate the proxy → backend channel, such as via **mTLS** or an equivalent assurance mechanism.
+- Consider **signed identity assertions/tokens** with audience, issuer, expiry, and backend validation where warranted by architecture.
+- Never trust headers like **X-Forwarded-For, X-Forwarded-User, or X-Original-URL** as MFA proof merely because their names look familiar.
+- Enforce backend authorization from **verified information**, not client-supplied group strings.
 
-**mTLS xác minh bên gọi là proxy/dịch vụ**; nó không tự chứng minh người dùng cuối đã hoàn tất MFA. Backend còn phải có **bằng chứng danh tính người dùng và mức xác thực** được truyền qua một kênh tin cậy.
+**mTLS authenticates the calling proxy/service**; it does not prove the human end user completed MFA. The backend still requires **verified user identity and assurance evidence** delivered over a trusted channel.
 
-### Tránh confused deputy
+### Preventing confused deputy
 
-Một service có đặc quyền có thể gọi backend thay người dùng. Nếu backend chỉ thấy **service identity** rồi cấp mọi quyền, service có thể vô tình trở thành bên thực thi yêu cầu trái phép.
+A privileged service may call a backend on behalf of a user. If the backend only inspects **service identity** and grants full access, that service can inadvertently execute unauthorized user actions.
 
-Cần xác định **service được phép làm gì**, có đang **đại diện cho người dùng nào**, quyền ủy quyền nào được kiểm tra và có cần step-up/MFA ở bước hành động không.
+Define **what the service may do**, **which user it acts on behalf of**, what delegated permissions are checked, and whether step-up/MFA is required at the action layer.
 
-## 7. Xác minh kết quả từ IdP trước khi cấp phiên ứng dụng
+## 7. Verifying IdP Outcomes Before Issuing an Application Session
 
-Khi người dùng đăng nhập qua IdP, ứng dụng **không thể chỉ tin rằng trình duyệt đã quay lại từ trang SSO**. RP/SP phải kiểm chứng thông điệp hoặc token theo giao thức.
+When a user signs in via an IdP, the application **cannot merely trust that the browser returned from the SSO page**. The RP/SP must validate messages or tokens per protocol.
 
-### Với OpenID Connect (OIDC)
+### For OpenID Connect (OIDC)
 
-Những kiểm tra tiêu biểu gồm:
+Typical checks include:
 
-- **issuer** có đúng IdP được tin không?
-- **audience/client ID** có dành cho ứng dụng này không?
-- Chữ ký và **thuật toán** có hợp lệ theo cấu hình không?
-- **exp, nbf, iat** và thời hạn có phù hợp không?
-- **nonce, state, PKCE và authorization code binding** được xử lý đúng theo luồng tương ứng không?
-- Chủ thể **sub** có được liên kết đúng với tài khoản ứng dụng không?
-- Nếu chính sách yêu cầu MFA/step-up, bằng chứng **acr/amr/auth_time** có đáp ứng hợp đồng bảo đảm và độ mới không?
+- Does **issuer** match the trusted IdP?
+- Does **audience/client ID** target this application?
+- Are the signature and **algorithm** valid per configuration?
+- Are **exp, nbf, iat**, and validity windows appropriate?
+- Are **nonce, state, PKCE, and authorization code binding** handled properly for the flow?
+- Is the **sub** subject properly linked to the application account?
+- If policy requires MFA/step-up, do **acr/amr/auth_time** satisfy the assurance contract and freshness?
 
-**OIDC ID token không phải access token tùy ý dùng để gọi API.** API cần xác minh loại token, audience, scope và các điều kiện riêng.
+**An OIDC ID token is not an arbitrary access token for calling APIs.** APIs must validate token type, audience, scope, and dedicated conditions.
 
-### Với SAML
+### For SAML
 
-SP cần kiểm chữ ký, issuer, audience, recipient/destination, thời gian, điều kiện assertion, correlation như **InResponseTo** khi áp dụng, và **AuthnContext** nếu dùng để đánh giá mức bảo đảm.
+The SP must check signature, issuer, audience, recipient/destination, timestamps, assertion conditions, correlation such as **InResponseTo** when applicable, and **AuthnContext** if used for assurance evaluation.
 
-**Một assertion đã ký không tự đủ** nếu nó được cấp cho ứng dụng khác, hết hạn, sai yêu cầu hoặc không có mức xác thực ứng dụng cần.
+**A signed assertion alone is insufficient** if it was issued for another app, expired, mismatched the request, or lacks the required authentication level.
 
-### Sau khi xác thực IdP thành công
+### After IdP authentication succeeds
 
-Ứng dụng phải **tự tạo/luân chuyển phiên của mình** và gắn danh tính, mức bảo đảm, thời điểm xác thực, quyền và thời hạn theo chính sách. Phiên IdP và phiên RP là **hai ranh giới riêng**; việc IdP đã dùng MFA không tự cập nhật mọi cookie hoặc token của ứng dụng.
+The application must **issue/rotate its own session** and bind identity, assurance level, authentication time, permissions, and lifetime per policy. IdP sessions and RP sessions are **two separate boundaries**; MFA at the IdP does not automatically update every application cookie or token.
 
-## 8. Không suy luận “đã MFA” từ claim mơ hồ
+## 8. Never Infer “MFA Completed” from Vague Claims
 
-Không phải IdP nào cũng dùng cùng một chuỗi biểu diễn MFA. Các khái niệm cần nắm:
+Not all IdPs use identical strings to represent MFA. Key concepts to master:
 
-| Claim/thông tin | Ý nghĩa thường gặp | Sai lầm cần tránh |
+| Claim / Data | Common Meaning | Mistake to Avoid |
 | --- | --- | --- |
-| **acr** | Ngữ cảnh hoặc mức xác thực do IdP công bố | Tự coi mọi giá trị acr là mức bảo đảm cao |
-| **amr** | Các phương thức xác thực được dùng, khi IdP cung cấp | Coi một chuỗi **mfa** bất kỳ là chứng nhận phishing-resistant |
-| **auth_time** | Thời điểm người dùng được xác thực theo IdP | Chỉ kiểm token mới phát, không kiểm độ mới xác thực |
-| **exp** | Hạn token | Đồng nhất hạn token với thời gian MFA còn đủ mới |
-| **aud** | Bên nhận token được phép | Nhận token của ứng dụng khác |
-| **scope/roles** | Phạm vi/đặc quyền theo giao thức và chính sách | Coi có quyền là có MFA hoặc ngược lại |
+| **acr** | Authentication context or level declared by IdP | Treating every `acr` value as high assurance |
+| **amr** | Authentication methods used, if supplied by IdP | Treating any `"mfa"` string as phishing-resistant certification |
+| **auth_time** | When the user authenticated per IdP | Checking only newly issued token time, ignoring auth freshness |
+| **exp** | Token expiration | Equating token expiry with MFA freshness |
+| **aud** | Permitted token recipient | Accepting tokens meant for other apps |
+| **scope/roles** | Scopes/privileges per protocol and policy | Assuming having a role implies MFA, or vice versa |
 
-Một ứng dụng cần có **hợp đồng rõ với IdP** về giá trị nào biểu thị đúng chính sách, chẳng hạn xác thực đa yếu tố phù hợp hoặc **phishing-resistant MFA**. Nếu không hiểu phương thức thật và thời điểm, một token hợp lệ có thể **không đạt yêu cầu bảo mật của tài nguyên**.
+An application needs an **explicit contract with the IdP** defining which values denote compliant policies—such as suitable MFA or **phishing-resistant MFA**. Without knowing the real method and timestamp, a valid token might **fail resource security requirements**.
 
-### Step-up đối với API nhạy cảm
+### Step-up for sensitive APIs
 
-Một phiên đăng nhập có thể đủ cho việc xem hồ sơ nhưng không đủ cho **đổi MFA, thêm khóa, cấp quyền quản trị hoặc xuất dữ liệu lớn**. Khi đó RP/API phải yêu cầu một mức bảo đảm **mạnh hơn hoặc mới hơn** và **kiểm kết quả phía server**.
+A login session may suffice to view a profile yet fail for **changing MFA, adding keys, granting admin roles, or exporting bulk data**. The RP/API must demand a **stronger or fresher** assurance level and **verify the result server-side**.
 
-Không được coi việc user interface có nút “Xác minh thêm” là bảo đảm API đã cưỡng chế step-up.
+Having a UI “Verify again” button does not guarantee the API enforces step-up.
 
-## 9. API trực tiếp: giao diện có MFA không bảo đảm API có MFA
+## 9. Direct APIs: UI MFA Does Not Guarantee API MFA
 
-Một ứng dụng web có thể gọi các API:
+A web application might call APIs such as:
 
 ~~~text
 GET  /api/profile
@@ -264,406 +264,406 @@ POST /api/create-admin-token
 POST /api/export-data
 ~~~
 
-Nếu giao diện chỉ hiển thị nút sau khi MFA, nhưng API tin rằng **ai gọi được endpoint thì đã qua giao diện**, người gửi request trực tiếp có thể bypass lớp kiểm soát phía client.
+If the UI hides buttons until MFA finishes, yet the API assumes **anyone calling the endpoint already went through the UI**, direct callers can bypass client-side controls.
 
-**Nguyên tắc:** endpoint thực hiện hành động phải kiểm **authentication + authorization + mức bảo đảm cần thiết**, không chỉ dựa vào trạng thái màn hình.
+**Principle:** action endpoints must enforce **authentication + authorization + required assurance**, never relying on UI state.
 
-### Với những giao thức/API khác
+### Across other protocols and APIs
 
-- **REST/GraphQL:** mọi resolver/action nhạy cảm cần chính sách bảo vệ; GraphQL có thể gom nhiều thao tác trong một request.
-- **gRPC:** xác minh metadata/credentials và authorization cho đúng method; không tin mạng nội bộ tự động.
-- **WebSocket:** kiểm tại handshake và bảo vệ **mỗi loại message/action** theo phiên, quyền và thời hạn; trạng thái thu hồi phải có hiệu lực.
-- **Object storage/download:** signed URL hoặc temporary credential cần scope, TTL và điều kiện phát hành thích hợp; không cho API web yêu cầu MFA nhưng đường object lại công khai.
-- **Background jobs/webhooks:** dùng **workload identity** và authorization phù hợp; không áp dụng MFA người dùng một cách máy móc cho machine-to-machine.
-- **Mobile/desktop clients:** không giả định chúng đi qua đúng trang SSO web; bảo vệ các token, redirect và luồng OAuth/OIDC tương ứng.
+- **REST/GraphQL:** every sensitive resolver/action needs protection policy; GraphQL can batch multiple operations in one request.
+- **gRPC:** verify metadata/credentials and authorization per method; do not automatically trust internal networks.
+- **WebSocket:** check at handshake and protect **every message/action type** by session, permissions, and lifetime; revocations must take effect.
+- **Object storage/downloads:** signed URLs or temporary credentials need proper scope, TTL, and issuance conditions; never gate the web API with MFA while leaving object URLs public.
+- **Background jobs/webhooks:** use **workload identity** and proper authorization; do not mechanically force human MFA onto machine-to-machine calls.
+- **Mobile/desktop clients:** never assume they traverse the web SSO page; protect tokens, redirects, and OAuth/OIDC flows accordingly.
 
-### Ví dụ lỗi thường gặp
+### Common bug example
 
-Ứng dụng buộc người dùng MFA trước khi bấm **“Tạo API token quản trị”**, nhưng endpoint phát token chỉ kiểm session login bình thường.
+An application forces MFA before showing **“Generate admin API token”**, yet the token-issuing endpoint only checks a standard login session.
 
-Hậu quả là attacker có session cũ/ít bảo đảm có thể gọi endpoint trực tiếp. Biện pháp là **server kiểm step-up evidence và quyền quản trị tại chính endpoint phát token**, đồng thời giới hạn scope/lifetime của token mới.
+Consequently, an attacker with an older or low-assurance session can invoke the endpoint directly. The fix is **server-side verification of step-up evidence and admin permissions right at the token-minting endpoint**, while scoping and bounding the new token's lifetime.
 
-## 10. Tài khoản local và phương thức đăng nhập phụ
+## 10. Local Accounts and Secondary Login Methods
 
-Nhiều tổ chức tích hợp SSO nhưng vẫn giữ **đăng nhập local** vì lịch sử, tích hợp cũ hoặc hỗ trợ khẩn cấp.
+Many organizations integrate SSO while keeping **local logins** for legacy reasons, old integrations, or emergency support.
 
-Cần kiểm kê:
+Inventory:
 
-- Form đăng nhập bằng mật khẩu nội bộ.
-- Basic authentication hoặc API key cũ.
-- Tài khoản admin mặc định.
-- Đường hỗ trợ bỏ qua SSO.
-- Cơ chế mời/đăng ký tài khoản tự phục vụ.
-- Kênh khôi phục mật khẩu hoặc MFA.
-- Phiên đăng nhập từ thiết bị cũ và token lâu hạn.
-- Hệ thống đối tác có thể đăng nhập trực tiếp.
+- Internal password login forms.
+- Basic authentication or legacy API keys.
+- Default admin accounts.
+- Support paths bypassing SSO.
+- Self-service invite/registration mechanisms.
+- Password or MFA recovery channels.
+- Legacy device sessions and long-lived tokens.
+- Partner systems capable of direct login.
 
-**Nếu một phương thức yếu có quyền truy cập tương đương, kẻ tấn công thường sẽ nhắm vào phương thức đó.** Chỉ yêu cầu MFA trên trang SSO không có tác dụng nếu local login vẫn cấp được quyền cao với mật khẩu đơn.
+**If a weak method grants equivalent access, attackers will typically target that method.** Enforcing MFA on the SSO page achieves little if local login still grants high privileges with a single password.
 
-### Các lựa chọn bảo vệ
+### Protection options
 
-1. **Tắt các đường đăng nhập không cần thiết**, sau khi xác minh không làm gián đoạn nghiệp vụ.
-2. **Áp cùng mức bảo đảm** cho phương thức phụ nếu phải giữ.
-3. Phân quyền và thu hẹp phạm vi tài khoản local; không mặc định mọi tài khoản là admin.
-4. Có chính sách rõ cho **break-glass**: kích hoạt, bảo vệ bí mật, giám sát, thời hạn và rà soát sau sử dụng.
-5. Đảm bảo recovery/enrollment **không yếu hơn đáng kể** so với chính sách truy cập thông thường.
-6. Kiểm thử độc lập đường local/fallback thay vì chỉ xem cấu hình IdP.
+1. **Disable unnecessary login paths** after verifying no business workflows break.
+2. **Enforce equivalent assurance** on secondary methods that must remain.
+3. Restrict scope and privileges of local accounts; never make every local account an admin by default.
+4. Establish clear **break-glass** policies: activation, secret protection, monitoring, expiration, and post-use review.
+5. Ensure recovery/enrollment is **never substantially weaker** than normal access policy.
+6. Test local/fallback paths independently rather than inspecting only IdP settings.
 
-## 11. Đường quản trị, máy chủ và thiết bị mạng
+## 11. Admin Paths, Servers, and Network Appliances
 
-MFA bảo vệ website chính **không tự bảo vệ** những đường vận hành khác như:
+MFA on the main website **does not automatically protect** operational channels such as:
 
-- SSH, RDP, console hypervisor hoặc giao diện quản trị cloud.
-- VPN, bastion/jump host và công cụ quản trị từ xa.
-- Dashboard quản trị database, message broker, CI/CD.
-- Cổng quản lý thiết bị mạng và hệ thống lưu trữ.
-- Kênh khôi phục ngoài băng (out-of-band management).
-- Tài khoản dịch vụ có quyền cấu hình hệ thống.
+- SSH, RDP, hypervisor consoles, or cloud management UIs.
+- VPNs, bastion/jump hosts, and remote admin tools.
+- Database, message broker, and CI/CD admin dashboards.
+- Network appliance and storage management portals.
+- Out-of-band management recovery channels.
+- Service accounts holding system configuration privileges.
 
-### Xây chính sách theo loại chủ thể
+### Build policy by subject type
 
-**Người dùng quản trị tương tác:** ưu tiên xác thực chống phishing hoặc MFA theo mức bảo đảm chính sách, qua một đường quản trị có kiểm soát và kiểm tra đặc quyền. Có thể cần **PAM/JIT access** và ghi nhận phiên.
+**Interactive human administrators:** prefer phishing-resistant authentication or policy-level MFA through a controlled admin path with privilege checks. Consider **PAM/JIT access** and session recording.
 
-**Workload/service account:** thường không có người để nhập OTP mỗi lần gọi API. Dùng **workload identity, certificate/mTLS, token ngắn hạn, quyền tối thiểu và luân chuyển bí mật**, không tìm cách “bắt robot bấm MFA”. Nguy cơ cần giảm là token/chứng thư bị đánh cắp hoặc quyền quá rộng.
+**Workload/service accounts:** lack humans to type OTPs on every API call. Use **workload identity, certificates/mTLS, short-lived tokens, least privilege, and secret rotation** rather than trying to “make bots click MFA”. The risks to mitigate are stolen tokens/certificates and overly broad permissions.
 
-**Tài khoản khẩn cấp:** có thể cần vận hành khi IdP không sẵn sàng, nhưng phải được **tách biệt, bảo vệ mạnh, giới hạn số lượng, cảnh báo ngay khi sử dụng và kiểm toán**. Không để chúng trở thành lối vào thông thường không qua MFA.
+**Emergency accounts:** may be needed when the IdP is down, but must be **isolated, strongly protected, strictly limited in count, alerted immediately on use, and audited**. Never let them become routine no-MFA backdoors.
 
-**Không kết luận “VPN đã MFA” nên mọi service phía sau VPN được phép bỏ xác thực/phân quyền.** VPN chỉ thiết lập một ranh giới truy cập mạng; người dùng/thiết bị vẫn có thể bị chiếm hoặc không có quyền với tài nguyên cụ thể.
+**Never conclude “VPN uses MFA, so backend services can skip authentication/authorization.”** VPN establishes one network access boundary; users or devices can still be compromised or lack permissions for specific resources.
 
-## 12. Đường recovery/enrollment là một phần ranh giới tin cậy
+## 12. Recovery and Enrollment Paths Are Part of the Trust Boundary
 
-Kẻ tấn công không nhất thiết phải vượt MFA bằng kỹ thuật trên giao diện đăng nhập. Họ có thể thử **thay yếu tố, đổi email/số khôi phục hoặc lạm dụng hỗ trợ** rồi đăng nhập bằng phương thức của mình.
+Attackers do not always break MFA technically on the login page. They may try **swapping factors, changing recovery emails/numbers, or abusing support** and then logging in with their own factor.
 
-Các hành động đặc biệt nhạy cảm:
+Especially sensitive actions:
 
-- Đăng ký thêm passkey/khóa bảo mật hoặc seed TOTP.
-- Xóa/đặt lại phương thức MFA cũ.
-- Đổi số điện thoại/email có quyền khôi phục.
-- Phát lại recovery codes.
-- Tắt chính sách bảo vệ tài khoản.
-- Chuyển tài khoản sang một IdP hoặc danh tính liên kết khác.
+- Registering an additional passkey/security key or TOTP seed.
+- Removing or resetting existing MFA methods.
+- Changing recovery phone numbers or emails.
+- Regenerating recovery codes.
+- Disabling account protection policies.
+- Linking the account to a different IdP or federated identity.
 
-Nếu những endpoint này có đường trực tiếp không qua chính sách, hệ thống có thể bị chiếm **ngay cả khi login thông thường được bảo vệ tốt**.
+If these endpoints have a direct unpolicied path, the system can be taken over **even when regular login is well protected**.
 
-**Cần bảo vệ quyền thay đổi yếu tố**, không chỉ bảo vệ bước sử dụng yếu tố. Việc chứng minh **quyền kiểm soát authenticator mới** không chứng minh người đó có quyền **thêm authenticator mới vào tài khoản nạn nhân**.
+**Protect the right to modify factors**, not merely the act of using a factor. Proving **control of a new authenticator** does not prove the caller has authority to **attach a new authenticator to a victim's account**.
 
-Khi người dùng mất authenticator, phải có quy trình recovery được kiểm chứng, có giới hạn và kiểm toán, thay vì mặc định cho nhân viên hỗ trợ **tắt MFA qua cuộc gọi không có xác minh đủ mạnh**.
+When users lose an authenticator, use a verified, bounded, audited recovery process rather than letting support staff **disable MFA over a phone call without strong identity verification**.
 
-## 13. Chọn biện pháp mạng và định danh phù hợp
+## 13. Combining Network and Identity Controls Appropriately
 
-Một số lớp được dùng cùng nhau:
+Multiple layers work together:
 
-| Lớp | Có thể giúp gì? | Không tự giải quyết gì? |
+| Layer | What Does It Help With? | What Does It Not Solve Alone? |
 | --- | --- | --- |
-| **Private networking** | Backend không lộ trực tiếp trên Internet | Lateral movement trong mạng |
-| **Firewall/security group/ACL** | Chỉ cho nguồn kết nối được duyệt | Không chứng minh danh tính người dùng cuối |
-| **Network policy / segmentation** | Giới hạn workload có thể gọi service | Không thay per-user authorization |
-| **mTLS giữa gateway và backend** | Xác thực và mã hóa kênh giữa các service | Không tự chứng minh người dùng đã MFA |
-| **Identity-aware proxy** | Kiểm soát truy cập người dùng tại cửa vào | Có thể bị bypass nếu origin mở và tin header |
-| **OIDC/SAML ở ứng dụng** | Ứng dụng kiểm kết quả xác thực của IdP | Cần bảo vệ mọi endpoint, phiên và fallback |
-| **API token validation** | Kiểm audience/scope/expiry/issuer | Không tự đảm bảo token được cấp sau MFA đúng mức |
-| **Authorization tại tài nguyên** | Chặn hành động sai quyền | Cần danh tính và assurance đã xác minh |
+| **Private networking** | Keeps backend off the public Internet | Lateral movement inside the network |
+| **Firewall/security group/ACL** | Restricts allowed connection sources | Does not prove end-user identity |
+| **Network policy / segmentation** | Limits which workloads can call a service | Does not replace per-user authorization |
+| **mTLS between gateway and backend** | Authenticates and encrypts service-to-service channels | Does not prove the human user passed MFA |
+| **Identity-aware proxy** | Controls user access at the entry point | Can be bypassed if origin stays open and trusts headers |
+| **OIDC/SAML in the app** | App verifies IdP authentication outcomes | Must protect every endpoint, session, and fallback |
+| **API token validation** | Checks audience/scope/expiry/issuer | Does not ensure token came from required MFA tier |
+| **Resource-level authorization** | Blocks unauthorized actions | Requires verified identity and assurance |
 
-### Quy tắc zero trust
+### Zero-trust principle
 
-**Không trao niềm tin chỉ vì request đến từ “mạng nội bộ”**. Mỗi truy cập cần được đánh giá theo danh tính, quyền, trạng thái và ngữ cảnh cần thiết.
+**Never grant trust solely because a request comes from the “internal network”.** Every access must be evaluated on identity, permissions, state, and required context.
 
-Tuy nhiên, zero trust **không có nghĩa mọi request phải kích hoạt MFA tương tác**. Một session hợp lệ hoặc workload credential được kiểm chứng có thể được dùng trong phạm vi/thời hạn chính sách. MFA được yêu cầu **ở đúng điểm xác thực người dùng và khi cần step-up**.
+However, zero trust **does not mean every request triggers interactive MFA**. Valid sessions or verified workload credentials may operate within policy scopes and lifetimes. MFA is required **at user authentication points and whenever step-up is needed**.
 
-## 14. Chống bypass bằng host, đường dẫn và cấu hình proxy
+## 14. Preventing Bypasses via Hosts, Paths, and Proxy Configuration
 
-Các biến thể cấu hình rất dễ gây sai:
+Configuration variants frequently introduce flaws:
 
-- Một hostname chính đi qua SSO, hostname cũ đi trực tiếp tới origin.
-- Một ingress áp MFA cho **/** nhưng bỏ sót **/admin**, **/api**, **/export** hoặc đường dẫn được rewrite.
-- HTTP và HTTPS lắng nghe các cấu hình khác nhau.
-- Cổng admin khác có chính sách xác thực cũ.
-- Cấu hình gateway chỉ kiểm GET, nhưng POST/PUT/DELETE tới backend còn mở.
-- Reverse proxy chuyển request đến backend theo Host header do client kiểm soát.
-- Endpoint health/debug vô tình cung cấp thao tác thay đổi trạng thái.
-- DNS/CDN/proxy được bảo vệ nhưng dịch vụ cloud origin có địa chỉ công khai độc lập.
+- Primary hostname routes through SSO; an old hostname routes directly to origin.
+- An ingress enforces MFA on **/** while missing **/admin**, **/api**, **/export**, or rewritten paths.
+- HTTP and HTTPS listeners use differing configurations.
+- A secondary admin port uses legacy authentication settings.
+- Gateway checks only GET, leaving POST/PUT/DELETE open to the backend.
+- Reverse proxy routes to backend using a client-controlled `Host` header.
+- Health/debug endpoints inadvertently expose state-changing actions.
+- DNS/CDN/proxy is protected while the cloud origin still has an independent public address.
 
-### Rà soát theo tài sản, không chỉ theo URL chính
+### Audit by asset, not just primary URL
 
-Với mỗi ứng dụng, liệt kê **tất cả listener, host, cổng, ingress, API routes, giao thức và endpoint đặc quyền**. Cập nhật khi deploy, migrate hoặc mở rộng hệ thống.
+For each application, inventory **all listeners, hosts, ports, ingresses, API routes, protocols, and privileged endpoints**. Update this inventory during deployments, migrations, or scaling.
 
-Trong hệ thống định tuyến nhiều tầng, cần hiểu rõ **URL normalization và path rewriting**. Một endpoint có thể bị coi là public ở gateway nhưng được backend diễn giải là route nhạy cảm sau rewrite. Vì vậy, **kiểm soát trên backend** là lớp bảo vệ quan trọng khi chính sách ở proxy không bao phủ chính xác mọi đường.
+In multi-tier routing, understand **URL normalization and path rewriting**. An endpoint deemed public at the gateway might be interpreted as a sensitive route by the backend after rewriting. Consequently, **backend enforcement** is an essential safeguard when proxy policies fail to cover every path cleanly.
 
-Không dùng danh sách hostname “theo trí nhớ” làm bằng chứng. Cần dữ liệu cấu hình và **kiểm thử đường truy cập thực tế**.
+Never rely on a “remembered” hostname list as evidence. Use configuration data and **actual path testing**.
 
-## 15. Khi IdP hoặc gateway gặp sự cố: fail-safe chứ không bỏ MFA
+## 15. When the IdP or Gateway Fails: Fail-Safe Instead of Skipping MFA
 
-Một sai lầm vận hành là đặt cơ chế:
-
-~~~text
-Nếu IdP lỗi / gateway không kiểm được token:
-    bỏ kiểm MFA để ứng dụng vẫn hoạt động
-~~~
-
-Với tài nguyên yêu cầu MFA bắt buộc, đây là **fail-open** không an toàn: attacker có thể khai thác sự cố hoặc trạng thái lỗi để vào đường ít bảo vệ hơn.
-
-### Phương án an toàn
-
-- Nếu không thể kiểm tính hợp lệ của bằng chứng, **từ chối thao tác nhạy cảm** hoặc chỉ cho chức năng thực sự được chính sách cho phép khi không xác thực.
-- Phân biệt lỗi IdP với **phiên còn hợp lệ** đã được kiểm chứng trước đó; quy định rõ phạm vi và thời hạn có thể dùng.
-- Không tự tạo tài khoản admin local không MFA chỉ để vượt sự cố.
-- Dùng cache khóa/chính sách hoặc cơ chế chịu lỗi **được thiết kế và kiểm thử**, không tự bỏ signature/audience/expiry check.
-- Có **break-glass** độc lập, kiểm soát mạnh và giám sát để xử lý tình huống khẩn cấp.
-- Ghi rõ sự kiện giảm cấp, thất bại xác minh, lý do và người phê duyệt thay đổi.
-
-**An toàn không đồng nghĩa phải ngừng mọi hệ thống ngay khi IdP mất kết nối**; nhưng bất kỳ chế độ tiếp tục nào cũng phải được **thiết kế trước với ranh giới quyền rõ**, không tùy tiện nâng quyền cho request chưa được xác thực.
-
-## 16. Kiểm kê và chuyển đổi hệ thống cũ mà không tạo đường vòng
-
-Khi bổ sung SSO/MFA cho một ứng dụng đang chạy, dễ có hai hệ thống xác thực **cùng tồn tại**.
-
-### Quy trình chuyển đổi thực tế
-
-1. **Liệt kê đường vào cũ:** hostname, IP, port, API, local auth, mobile clients, người quản trị và các tích hợp tự động.
-2. **Ghi chính sách từng loại chủ thể:** nhân viên, đối tác, quản trị viên, workload và khách hàng.
-3. **Chọn nơi thực thi:** gateway, RP, API hoặc kết hợp; đặt owner rõ cho từng kiểm soát.
-4. **Bảo vệ origin trước khi tuyên bố MFA bắt buộc:** kiểm firewall, ingress, mTLS/nguồn gọi và authorization tại backend.
-5. **Tắt hoặc giới hạn đường yếu:** local login, API key cũ, tài khoản mặc định, cổng phụ.
-6. **Chuyển tiếp danh tính đáng tin:** không để client giả header hay server chấp nhận token sai audience.
-7. **Kiểm thử mọi đường vào**, kể cả phương thức HTTP khác, app mobile và recovery.
-8. **Giám sát vận hành:** phát hiện request trực tiếp hoặc từ đường chưa qua policy.
-9. **Thu hồi quyền cũ:** session/token còn sống, secret cũ và tài khoản legacy không dùng.
-10. **Tái kiểm tra sau thay đổi hạ tầng:** cân bằng tải, CDN, cloud exposure, route mới hoặc migration.
-
-Một hệ thống chỉ hoàn thành chuyển đổi khi **mọi đường truy cập tới tài nguyên quan trọng đã có chính sách được chứng minh**, không phải khi trang chủ đã hiển thị nút “Đăng nhập SSO”.
-
-## 17. Ranh giới cho dịch vụ gọi dịch vụ và quyền người dùng ủy quyền
-
-Trong microservices, một dịch vụ A có thể nhận yêu cầu người dùng sau MFA rồi gọi dịch vụ B. B cần biết **ai đang gọi** và **đang làm thay cho ai**.
-
-Ba mẫu cần phân biệt:
-
-1. **Service identity thuần túy:** service A được phép thực hiện chức năng máy–máy theo quyền được cấp. Không gắn giả tạo trạng thái MFA của một con người.
-2. **Delegated user access:** service A được phép thực hiện thay người dùng với token có audience, scope, subject và thời hạn phù hợp; B kiểm thêm authorization.
-3. **Elevated user action:** B cần mức bảo đảm hoặc step-up mới cho một thao tác nhạy cảm; A không được tự khai người dùng đã MFA đủ mạnh.
-
-### Ví dụ ranh giới
+An operational mistake is configuring:
 
 ~~~text
-Client đã MFA
-   |
-   v
-Service A (nhận identity đã kiểm chứng)
-   |
-   | token ủy quyền có phạm vi, audience và thời hạn
-   v
-Service B (kiểm token, role và assurance cần thiết)
-   |
-   v
-Dữ liệu hoặc hành động nhạy cảm
+If IdP fails / gateway cannot validate token:
+    skip MFA check to keep the app running
 ~~~
 
-Không nên gửi nguyên cookie phiên trình duyệt qua nhiều service không cần thiết, cũng không nên cho mọi microservice tin một header **user_is_admin=true**. Cần **token exchange, service identity hoặc cơ chế delegation** được đánh giá phù hợp kiến trúc.
+For resources requiring mandatory MFA, this is an insecure **fail-open** behavior: attackers can trigger or exploit outages and error states to enter through a less protected path.
 
-**MFA thuộc luồng xác thực người dùng, nhưng authorization phải được cưỡng chế ở điểm thực hiện hành động.**
+### Safe approaches
 
-## 18. Ghi nhận bằng chứng và phát hiện truy cập ngoài cổng
+- If evidence validity cannot be verified, **deny sensitive operations** or permit only functions explicitly allowed without authentication.
+- Distinguish IdP outages from **previously verified valid sessions**; clearly define allowed scope and lifetimes.
+- Never spin up non-MFA local admin accounts just to ride out an outage.
+- Use **designed and tested** key/policy caching or fault-tolerance mechanisms—never drop signature/audience/expiry checks.
+- Maintain isolated, tightly controlled, monitored **break-glass** access for true emergencies.
+- Log degradation events, verification failures, reasons, and change approvers.
 
-Cần biết request đã đi qua đường nào và được xác minh ra sao.
+**Safety does not mean halting every system the instant an IdP disconnects**; rather, any continuity mode must be **pre-designed with clear permission boundaries**, never arbitrarily elevating unauthenticated requests.
 
-| Dữ liệu sự kiện | Mục đích |
+## 16. Inventorying and Migrating Legacy Systems Without Creating Bypasses
+
+When adding SSO/MFA to a running application, two authentication systems easily **coexist**.
+
+### Practical migration workflow
+
+1. **List legacy entry paths:** hostnames, IPs, ports, APIs, local auth, mobile clients, admins, and automated integrations.
+2. **Document policy per subject type:** employees, partners, admins, workloads, and customers.
+3. **Choose enforcement points:** gateway, RP, API, or a mix; assign clear owners per control.
+4. **Lock down the origin before declaring MFA mandatory:** check firewalls, ingresses, mTLS/caller auth, and backend authorization.
+5. **Disable or restrict weak paths:** local logins, legacy API keys, default accounts, secondary ports.
+6. **Propagate identity securely:** prevent client header spoofing or backends accepting wrong-audience tokens.
+7. **Test every entry path**, including alternate HTTP methods, mobile apps, and recovery.
+8. **Monitor operations:** detect direct origin hits or traffic bypassing policy.
+9. **Revoke legacy access:** lingering sessions/tokens, old secrets, and unused legacy accounts.
+10. **Retest after infra changes:** load balancers, CDNs, cloud exposure, new routes, or migrations.
+
+Migration is complete only when **every path to critical resources has verified policy enforcement**, not when the homepage displays an “SSO Login” button.
+
+## 17. Boundaries for Service-to-Service Calls and Delegated User Access
+
+In microservices, Service A may receive a post-MFA user request and then call Service B. B needs to know **who is calling** and **on whose behalf**.
+
+Distinguish three patterns:
+
+1. **Pure service identity:** Service A is authorized to perform a machine-to-machine task under its own permissions. Never fabricate human MFA status for it.
+2. **Delegated user access:** Service A acts for a user using a token with proper audience, scope, subject, and lifetime; B also checks authorization.
+3. **Elevated user action:** B requires stronger assurance or fresh step-up for a sensitive operation; A must not unilaterally claim the user met strong MFA.
+
+### Boundary example
+
+~~~text
+MFA-authenticated client
+   |
+   v
+Service A (receives verified identity)
+   |
+   | scoped delegation token with audience and expiry
+   v
+Service B (validates token, role, and required assurance)
+   |
+   v
+Sensitive data or action
+~~~
+
+Avoid blindly forwarding browser session cookies across multiple services, and never let microservices trust an unverified `user_is_admin=true` header. Use **token exchange, service identities, or delegation mechanisms** suited to the architecture.
+
+**MFA belongs to user authentication, while authorization must be enforced at the point of execution.**
+
+## 18. Logging Evidence and Detecting Out-of-Portal Access
+
+You must know which path a request traversed and how it was verified.
+
+| Event Field | Purpose |
 | --- | --- |
-| **correlation/request ID** | Ghép các hop mà không ghi bí mật |
-| **Tên tài nguyên và endpoint** | Biết tài nguyên nào đang được truy cập |
-| **Trusted entry point** | Phân biệt gateway chính thức, proxy nội bộ và đường khác |
-| **Identity được kiểm chứng** | Tài khoản hoặc service principal |
-| **Phương thức, assurance, auth_time** | Biết yêu cầu MFA/step-up có được đáp ứng |
-| **Policy decision** | Allow/deny và reason code |
-| **Audience/scope được đánh giá** | Phân biệt token sai mục đích/quyền |
-| **Nguồn kết nối** | Phát hiện ingress ngoài dự kiến; không coi IP là danh tính |
-| **Hành động nhạy cảm và trạng thái** | Điều tra quyền bị lạm dụng |
-| **Thay đổi cấu hình** | Nắm khi origin/route mới xuất hiện |
+| **correlation/request ID** | Trace across hops without logging secrets |
+| **Resource and endpoint name** | Identify which asset is being accessed |
+| **Trusted entry point** | Distinguish official gateway, internal proxy, and other paths |
+| **Verified identity** | User account or service principal |
+| **Method, assurance, auth_time** | Confirm MFA/step-up requirements were met |
+| **Policy decision** | Allow/deny and reason code |
+| **Evaluated audience/scope** | Spot misused or wrong-privilege tokens |
+| **Connection source** | Detect unexpected ingresses; never treat IP as identity |
+| **Sensitive action and status** | Investigate privilege misuse |
+| **Configuration changes** | Catch new origins/routes appearing |
 
-### Tín hiệu đáng cảnh báo
+### Warning signals
 
-- Backend nhận request từ **nguồn không thuộc danh sách gateway/service được phép**.
-- Có request chứa **header danh tính** nhưng không qua kênh proxy đáng tin.
-- API nhận token **sai issuer, audience, scope hoặc assurance**.
-- Một hostname/IP mới có thể truy cập cùng origin nhưng không có sự kiện xác thực tương ứng.
-- Có đăng nhập local cho tài khoản vốn bắt buộc SSO.
-- Endpoint thêm/yếu tố MFA hoặc cấp quyền chạy mà không có step-up hợp lệ.
-- Chính sách proxy chuyển từ chặn sang **allow** khi IdP lỗi.
-- Đường quản trị khẩn cấp được sử dụng ngoài tình huống đã được phê duyệt.
-- Nhiều request từ tài khoản hoặc token vừa bị thu hồi.
+- Backend receives requests from **sources outside the approved gateway/service list**.
+- Requests carry **identity headers** without traversing a trusted proxy channel.
+- APIs receive tokens with **wrong issuer, audience, scope, or assurance**.
+- A new hostname/IP reaches the same origin without corresponding auth events.
+- Local logins occur for accounts mandated to use SSO.
+- Endpoints add/modify MFA factors or grant privileges without valid step-up.
+- Proxy policy flips from deny to **allow** during IdP errors.
+- Emergency admin paths are used outside approved incidents.
+- High request volume from recently revoked accounts or tokens.
 
-**Không log mật khẩu, OTP, seed MFA, cookie phiên, refresh/access token hay assertion SSO nguyên bản.** Log nên ghi **metadata và kết quả kiểm tra**, có quyền truy cập/retention phù hợp.
+**Never log passwords, OTPs, MFA seeds, session cookies, refresh/access tokens, or raw SSO assertions.** Logs should capture **metadata and verification outcomes** under proper access controls and retention.
 
-## 19. Ma trận kiểm thử không còn đường bypass
+## 19. Test Matrix for Eliminating Bypass Paths
 
-Các phép thử dưới đây dùng **môi trường, tài khoản và địa chỉ được ủy quyền**. Mục tiêu là kiểm chứng chính sách, không hướng dẫn truy cập trái phép vào hệ thống khác.
+The checks below use **authorized environments, accounts, and addresses**. Their aim is validating policy, not instructing unauthorized access to external systems.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Truy cập hostname chính chưa đăng nhập | Chuyển tới xác thực hoặc từ chối theo chính sách |
-| Đăng nhập chỉ bằng mật khẩu khi tài nguyên yêu cầu MFA | Không cấp quyền truy cập |
-| Truy cập trực tiếp origin bằng IP/host phụ | Không tới được backend hoặc bị kiểm xác thực tương đương |
-| Hostname cũ trỏ cùng ứng dụng | Không mở đường yếu hơn |
-| Cổng backend hoặc admin phụ | Bị giới hạn mạng và xác thực/authorization đúng |
-| API trực tiếp không có token/session | Từ chối |
-| API dùng ID token thay access token | Không chấp nhận sai loại/mục đích |
-| API dùng token sai **audience** | Từ chối |
-| API dùng token hết hạn/sai issuer | Từ chối |
-| API dùng token hợp lệ nhưng **không đủ MFA assurance** | Từ chối hoặc yêu cầu step-up |
-| API dùng session đã MFA nhưng không có quyền tài nguyên | Từ chối |
-| Client tự gửi **X-Authenticated-User** | Không được coi là danh tính đã xác minh |
-| Gateway nhận header danh tính do client cung cấp | Xóa/ghi đè trước khi gửi backend |
-| Backend nhận request không phải từ proxy/service tin cậy | Từ chối |
-| Header được gửi từ kết nối nội bộ nhưng thiếu bằng chứng user delegation | Không cấp quyền người dùng |
-| GraphQL/gRPC method nhạy cảm không đi qua giao diện | Vẫn bị kiểm chính sách |
-| WebSocket mở trước khi token hết hạn, sau đó token/phiên bị thu hồi | Quyền được kiểm lại hoặc kết nối bị xử lý theo policy |
-| URL tải tệp hoặc object storage | Không công khai dữ liệu và không phát URL quyền rộng |
-| Local login cũ với mật khẩu đơn | Không vượt chính sách MFA bắt buộc |
-| Thêm/xóa MFA qua API trực tiếp | Cần đúng quyền và step-up |
-| Recovery qua kênh hỗ trợ | Không bỏ qua kiểm chứng danh tính phù hợp |
-| IdP không sẵn sàng | Không mở quyền nhạy cảm cho request chưa được xác minh |
-| OIDC acr/amr/auth_time không đạt hợp đồng | RP không nâng assurance |
-| SAML assertion sai audience/recipient | SP từ chối |
-| Workload token không đủ scope hoặc service identity không được phép | Từ chối |
-| Thay đổi ingress/route sau deploy | Bộ test phát hiện đường mới chưa được bảo vệ |
+| Access primary hostname unauthenticated | Redirects to auth or denies per policy |
+| Log in with password only when resource requires MFA | Access denied |
+| Hit origin directly by IP/secondary host | Cannot reach backend or faces equivalent auth checks |
+| Legacy hostname pointing to same app | Does not open a weaker path |
+| Secondary backend or admin port | Network-restricted and properly authenticated/authorized |
+| Direct API call without token/session | Denied |
+| API called with ID token instead of access token | Rejected for wrong token type/purpose |
+| API called with wrong-**audience** token | Denied |
+| API called with expired/wrong-issuer token | Denied |
+| API called with valid token lacking **MFA assurance** | Denied or requires step-up |
+| API called with MFA session lacking resource permission | Denied |
+| Client sends **X-Authenticated-User** directly | Never treated as verified identity |
+| Gateway receives client-supplied identity headers | Stripped/overwritten before forwarding to backend |
+| Backend receives request not from trusted proxy/service | Denied |
+| Header sent over internal link without user delegation proof | Does not grant user privileges |
+| Sensitive GraphQL/gRPC method called bypassing UI | Still enforces policy |
+| WebSocket opened before expiry, then token/session revoked | Permissions re-checked or connection handled per policy |
+| File download URLs or object storage | Data not public; no overly broad URLs issued |
+| Legacy local login with password only | Cannot bypass mandatory MFA policy |
+| Add/remove MFA via direct API call | Requires proper permissions and step-up |
+| Support-channel recovery | Cannot skip appropriate identity verification |
+| IdP unavailable | Does not unlock sensitive access for unverified requests |
+| OIDC acr/amr/auth_time fails contract | RP does not elevate assurance |
+| SAML assertion has wrong audience/recipient | SP denies |
+| Workload token lacks scope or unauthorized service identity | Denied |
+| Ingress/route changed after deploy | Test suite catches newly exposed unprotected paths |
 
-**Kiểm thử cả từ đường công khai lẫn các vùng mạng có quyền thấp**, bởi một backend không lộ Internet vẫn có thể bị gọi sai chính sách từ dịch vụ nội bộ bị chiếm.
+**Test from both public paths and low-privilege network zones**, since a backend hidden from the Internet can still be called out-of-policy from a compromised internal service.
 
-### Tiêu chí nghiệm thu rõ ràng
+### Clear acceptance criteria
 
-Không chỉ xác nhận trang chính **hiện form MFA**. Cần có bằng chứng rằng:
+Do not stop at confirming the main page **displays an MFA form**. Require evidence that:
 
-1. Tất cả đường vào đã được **kiểm kê**.
-2. Request từ đường ngoài PEP **không thể hưởng quyền**.
-3. Danh tính và mức xác thực **được kiểm ở bên nhận**.
-4. Tài khoản/token đúng danh tính nhưng **thiếu quyền** vẫn bị từ chối.
-5. Cơ chế recovery, local auth và quản trị **không tạo đường vòng yếu hơn**.
-6. Chính sách vẫn có hiệu lực khi xảy ra lỗi và thay đổi hạ tầng.
+1. All entry paths have been **inventoried**.
+2. Requests bypassing the PEP **cannot gain privileges**.
+3. Identity and authentication level **are verified at the receiving side**.
+4. Validly identified accounts/tokens **lacking permissions** are still denied.
+5. Recovery, local auth, and admin mechanisms **do not create weaker bypasses**.
+6. Policies hold under failures and infrastructure changes.
 
-## 20. Bảy tình huống phân tích
+## 20. Seven Analysis Scenarios
 
-### Tình huống A — Ứng dụng cũ còn IP công khai
+### Scenario A — Legacy app still has a public IP
 
-Tên miền chính có SSO, nhưng người triển khai phát hiện IP origin nhận request trực tiếp.
+The main domain uses SSO, yet engineers discover the origin IP accepts direct requests.
 
-**Phân tích:** điểm kiểm soát ở gateway có thể bị bỏ qua. Trước tiên giảm exposure của origin, giới hạn nguồn gọi, kiểm bằng chứng proxy/backend và xác minh các endpoint nhạy cảm vẫn từ chối request không được xác thực.
+**Analysis:** gateway controls can be bypassed. First reduce origin exposure, restrict allowed callers, check proxy/backend authentication evidence, and verify sensitive endpoints reject unauthenticated requests.
 
-### Tình huống B — API tin header username
+### Scenario B — API trusts username header
 
-Proxy thêm header định danh sau MFA. API cho rằng hễ có header là người dùng đã đăng nhập.
+The proxy adds an identity header after MFA. The API treats any request bearing that header as logged in.
 
-**Phân tích:** header tự nó không phải chứng cứ. Cần xóa giá trị client tự gửi, chỉ tin hop đã xác thực và kiểm authorization theo danh tính đã được kiểm chứng.
+**Analysis:** a header by itself is not proof. Strip client-supplied values, trust only authenticated hops, and enforce authorization against verified identity.
 
-### Tình huống C — Website yêu cầu MFA, mobile API thì không
+### Scenario C — Website requires MFA, mobile API does not
 
-Ứng dụng web dùng OIDC MFA; ứng dụng mobile có endpoint đăng nhập cũ cấp token sau mật khẩu đơn.
+The web app uses OIDC MFA; the mobile app calls an old login endpoint minting tokens from passwords alone.
 
-**Phân tích:** có đường xác thực yếu cấp cùng quyền. Cần thống nhất mức bảo đảm theo tài nguyên, bảo vệ token và chuyển đổi/thu hồi luồng legacy.
+**Analysis:** a weak auth path grants identical access. Unify resource-level assurance requirements, protect tokens, and migrate/retire the legacy flow.
 
-### Tình huống D — IdP MFA hợp lệ, API vẫn bị lạm dụng
+### Scenario D — Valid IdP MFA, yet API is abused
 
-Người dùng xác thực bằng khóa FIDO và có access token hợp lệ, nhưng API cho phép họ truy cập dữ liệu của người khác.
+A user authenticates with a FIDO key and holds a valid access token, yet the API lets them access another user's records.
 
-**Phân tích:** vấn đề là **authorization**, không phải thiếu MFA. API phải kiểm quyền đối với tài nguyên cụ thể; MFA mạnh không cấp quyền tùy ý.
+**Analysis:** this is an **authorization** bug, not missing MFA. The API must check permissions for the specific resource; strong MFA never grants unrestricted access.
 
-### Tình huống E — MFA thành công nhưng không có bước xác minh khi thêm yếu tố
+### Scenario E — MFA succeeds, yet factor addition lacks verification
 
-Sau khi đăng nhập một lần, endpoint quản lý MFA cho phép thêm authenticator mới chỉ với cookie phiên cũ.
+After signing in once, the MFA management endpoint allows enrolling a new authenticator using only an existing session cookie.
 
-**Phân tích:** rủi ro **chiếm quyền lâu dài**. Hành động enrollment cần step-up/reauth phù hợp, thông báo và audit, kể cả nếu endpoint chỉ truy cập được từ nội bộ.
+**Analysis:** risk of **persistent account takeover**. Factor enrollment requires appropriate step-up/reauthentication, notifications, and auditing, even if the endpoint is internal-only.
 
-### Tình huống F — Sự cố IdP khiến proxy bỏ xác thực
+### Scenario F — IdP outage causes proxy to skip auth
 
-Đội vận hành bật cờ cho phép mọi request trong lúc IdP không sẵn sàng.
+Operations toggles a flag allowing all requests while the IdP is unreachable.
 
-**Phân tích:** tạo bypass khi lỗi. Phải có chính sách fail-safe và đường break-glass được kiểm soát từ trước; không chấp nhận “allow all” cho hệ thống có MFA bắt buộc.
+**Analysis:** creates a failure-mode bypass. You need fail-safe policies and pre-approved break-glass controls; never use “allow all” on MFA-mandatory systems.
 
-### Tình huống G — Đăng nhập SSO nhưng ứng dụng giữ local admin
+### Scenario G — SSO enabled, yet app retains local admin
 
-Ứng dụng đã chuyển cho nhân viên đăng nhập OIDC, nhưng tài khoản local admin mặc định vẫn hoạt động.
+Employees moved to OIDC, but the default local admin account still works.
 
-**Phân tích:** tài khoản và phương thức đăng nhập này nằm ngoài luồng SSO. Cần tắt nếu không cần, hoặc quản lý như ngoại lệ đặc quyền có bảo vệ, giám sát và đánh giá riêng.
+**Analysis:** that account and login path sit outside SSO. Disable it if unneeded, or govern it as a hardened, monitored, independently reviewed privileged exception.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-**Bài 1.** Giải thích vì sao một hệ thống có màn hình MFA tại gateway vẫn có thể có API không được bảo vệ.
+**Exercise 1.** Explain why a system with an MFA screen at the gateway can still have an unprotected API.
 
-**Bài 2.** Vẽ ranh giới tin cậy giữa người dùng, IdP, proxy, ứng dụng, API và cơ sở dữ liệu. Đánh dấu điểm nào cần kiểm danh tính, assurance và authorization.
+**Exercise 2.** Draw trust boundaries across user, IdP, proxy, application, API, and database. Mark where identity, assurance, and authorization checks belong.
 
-**Bài 3.** Backend chỉ chấp nhận request từ IP của gateway. Điều đó đã chứng minh người dùng cuối hoàn thành MFA chưa? Vì sao?
+**Exercise 3.** A backend accepts requests only from the gateway's IP. Does that prove the end user completed MFA? Why or why not?
 
-**Bài 4.** Một proxy gửi header **X-Authenticated-User**. Hãy nêu các điều kiện khiến backend có thể tin thông tin đó và những gì vẫn phải kiểm.
+**Exercise 4.** A proxy sends an **X-Authenticated-User** header. State the conditions required for the backend to trust it and what else must still be checked.
 
-**Bài 5.** Có hai hostname cùng trỏ tới một ứng dụng; một hostname qua SSO, hostname kia không. Đề xuất quy trình kiểm kê và xử lý.
+**Exercise 5.** Two hostnames point to one application; one goes through SSO and the other does not. Propose an inventory and remediation process.
 
-**Bài 6.** API nhận một OIDC ID token hợp lệ nhưng token có audience là web client, không phải API. API nên làm gì?
+**Exercise 6.** An API receives a valid OIDC ID token whose audience is the web client, not the API. What should the API do?
 
-**Bài 7.** RP có claim **acr** nhưng không biết IdP định nghĩa nó thế nào. Có thể dùng nó để cấp quyền quản trị với phishing-resistant MFA không?
+**Exercise 7.** An RP sees an **acr** claim without knowing how the IdP defines it. Can it use that to grant admin privileges requiring phishing-resistant MFA?
 
-**Bài 8.** Dịch vụ A gọi B bằng service credential. B có thể coi đó là “người dùng đã MFA” không? Khi nào cần bằng chứng ủy quyền theo người dùng?
+**Exercise 8.** Service A calls Service B using service credentials. Can B treat that as “user passed MFA”? When is delegated user evidence required?
 
-**Bài 9.** Người dùng đăng nhập SSO bằng MFA nhưng endpoint đổi số khôi phục chỉ kiểm session. Nên thêm kiểm soát nào?
+**Exercise 9.** A user signs in via SSO with MFA, yet the endpoint to change recovery phone numbers checks only the session. What controls should be added?
 
-**Bài 10.** Khi IdP không hoạt động, dịch vụ có thể duy trì những hoạt động nào theo chính sách và hành động nào phải chặn? Giải thích nguyên tắc fail-safe.
+**Exercise 10.** During an IdP outage, which operations may a service keep running per policy and which must be blocked? Explain the fail-safe principle.
 
-**Bài 11.** Liệt kê ít nhất sáu đường vào ít được chú ý ngoài trang web chính: API, cổng quản trị, local auth, recovery, v.v.
+**Exercise 11.** List at least six often-overlooked entry paths beyond the main web portal: APIs, admin ports, local auth, recovery, etc.
 
-**Bài 12.** Soạn ma trận test cho **origin IP trực tiếp, host phụ, token sai audience, header giả, local admin, API bước MFA, logout và nhánh IdP lỗi**.
+**Exercise 12.** Draft a test matrix covering **direct origin IP, secondary host, wrong-audience token, spoofed headers, local admin, MFA-step API, logout, and IdP failure branch**.
 
-### Gợi ý kết luận
+### Conclusion takeaways
 
-- **Một PEP được cấu hình đúng** không giúp gì nếu request có thể đi đến tài nguyên qua đường không qua PEP **và không có kiểm soát tương đương**.
-- **IP và network location** là điều kiện kết nối/rủi ro, không phải bằng chứng MFA của người dùng.
-- **Header danh tính** chỉ đáng tin khi nguồn tạo và kênh truyền được bảo vệ, cùng với kiểm tra quyền tại backend.
-- **Token hợp lệ** phải đúng **issuer, audience, thời hạn, scope và mức assurance** theo chính sách của từng tài nguyên.
-- **Đăng nhập SSO thành công** không tự bảo vệ local auth, API legacy, kênh quản trị hoặc recovery.
-- **Không bỏ qua MFA khi IdP lỗi** chỉ để duy trì tính sẵn sàng.
+- **A well-configured PEP** helps nothing if requests can reach resources outside the PEP **without equivalent controls**.
+- **IPs and network locations** are connectivity/risk signals, not proof of user MFA.
+- **Identity headers** are trustworthy only when their origin and transport channel are protected, paired with backend permission checks.
+- **Valid tokens** must match **issuer, audience, expiration, scope, and assurance level** required by each resource.
+- **Successful SSO login** does not automatically protect local auth, legacy APIs, admin channels, or recovery.
+- **Never skip MFA when the IdP fails** just to keep availability up.
 
-## 22. Checklist kiểm tra ranh giới tin cậy
+## 22. Trust Boundary Audit Checklist
 
-- [ ] Đã kiểm kê **tất cả đường vào**: hostname, IP, port, LB, ingress, API, WebSocket, admin và đường legacy.
-- [ ] Xác định rõ PEP/PDP và **tài nguyên** mà mỗi chính sách bảo vệ.
-- [ ] Không có origin/backend công khai nào cho quyền tương đương mà không qua MFA hoặc kiểm soát tương đương.
-- [ ] Backend chỉ nhận kết nối từ nguồn được phép và có xác thực bên gọi phù hợp.
-- [ ] Gateway xóa/ghi đè **header danh tính do client cung cấp**.
-- [ ] Backend không tin username/groups/assurance tự khai; có cơ chế xác minh ranh giới.
-- [ ] RP/SP kiểm kết quả OIDC/SAML đúng issuer, audience, signature, thời hạn và correlation theo giao thức.
-- [ ] Giá trị **acr/amr/auth_time** được diễn giải theo hợp đồng IdP, không suy đoán mức MFA.
-- [ ] Ứng dụng quản lý phiên riêng, session rotation và trạng thái assurance đúng khi cần.
-- [ ] Mọi API/resolver/method nhạy cảm kiểm authentication, authorization và step-up phía server.
-- [ ] ID token không bị sử dụng nhầm làm API access token.
-- [ ] Access token có audience/scope/expiry đúng và có chính sách thu hồi phù hợp.
-- [ ] Workload/service identity không được coi là bằng chứng người dùng đã MFA.
-- [ ] Local login, default admin, legacy token, app mobile và tài khoản bên thứ ba được đánh giá.
-- [ ] Thêm/xóa MFA, đổi kênh khôi phục và cấp quyền không thể bỏ qua bằng request trực tiếp.
-- [ ] Đường quản trị (SSH/RDP/VPN/bastion/console) có chính sách bảo vệ riêng.
-- [ ] Tài khoản break-glass được giới hạn, giám sát, kiểm toán và không dùng làm lối vào thường xuyên.
-- [ ] Sự cố IdP/gateway không tự chuyển tài nguyên nhạy cảm sang **allow all**.
-- [ ] Có phân tách mạng, mTLS hoặc bảo vệ kênh giữa các service khi phù hợp.
-- [ ] Log đủ chứng minh yêu cầu đã qua chính sách nhưng không ghi token, mật khẩu, OTP hay session cookie.
-- [ ] Có cảnh báo khi origin nhận request trực tiếp, xuất hiện endpoint phụ hoặc token không đủ bảo đảm.
-- [ ] Sau deploy/migration, kiểm thử từ các vùng mạng khác nhau và xác minh không còn đường bypass.
+- [ ] Inventoried **all entry paths**: hostnames, IPs, ports, LBs, ingresses, APIs, WebSockets, admin, and legacy paths.
+- [ ] Clearly defined PEPs/PDPs and the **resources** each policy protects.
+- [ ] No public origin/backend grants equivalent access without MFA or equivalent controls.
+- [ ] Backend accepts connections only from authorized sources with proper caller authentication.
+- [ ] Gateway strips/overwrites **client-supplied identity headers**.
+- [ ] Backend rejects self-asserted usernames/groups/assurance; enforces boundary verification.
+- [ ] RP/SP verifies OIDC/SAML issuer, audience, signature, expiration, and protocol correlation.
+- [ ] **acr/amr/auth_time** values are interpreted per IdP contract rather than guessed.
+- [ ] Application manages its own sessions, session rotation, and assurance state where needed.
+- [ ] Every sensitive API/resolver/method enforces server-side authentication, authorization, and step-up.
+- [ ] ID tokens are never misused as API access tokens.
+- [ ] Access tokens have valid audience/scope/expiry and appropriate revocation policies.
+- [ ] Workload/service identities are never treated as proof of human MFA.
+- [ ] Local logins, default admins, legacy tokens, mobile apps, and third-party accounts are audited.
+- [ ] Adding/removing MFA, changing recovery channels, and granting privileges cannot be bypassed via direct requests.
+- [ ] Administrative paths (SSH/RDP/VPN/bastion/console) have dedicated protection policies.
+- [ ] Break-glass accounts are restricted, monitored, audited, and not used for routine logins.
+- [ ] IdP/gateway failures never flip sensitive resources to **allow all**.
+- [ ] Network segmentation, mTLS, or channel protection exists between services where appropriate.
+- [ ] Logs prove requests passed policy without recording tokens, passwords, OTPs, or session cookies.
+- [ ] Alerts trigger on direct origin hits, unexpected secondary endpoints, or insufficient-assurance tokens.
+- [ ] Post-deploy/migration tests run from different network zones confirming no bypasses remain.
 
-## 23. Tổng kết
+## 23. Summary
 
-**MFA chỉ bảo vệ được những đường truy cập thực sự bắt buộc thực thi MFA.** Một tổ chức có thể triển khai SSO rất tốt nhưng vẫn để lộ dữ liệu nếu ứng dụng, API, origin IP, cổng quản trị hoặc cơ chế khôi phục còn một đường vào không chịu chính sách tương đương.
+**MFA only protects the access paths that genuinely enforce MFA.** An organization may deploy SSO cleanly yet still leak data if an app, API, origin IP, admin port, or recovery flow leaves an unpolicied route open.
 
-Để không có đường vòng, cần kết hợp:
+Eliminating bypasses requires combining:
 
-1. **Kiểm kê toàn bộ điểm vào và ranh giới tin cậy**, thay vì chỉ nhìn tên miền chính.
-2. **Chặn truy cập trực tiếp tới origin** khi chính sách dựa vào gateway, đồng thời xác thực bên gọi và danh tính được chuyển tiếp.
-3. **Kiểm chứng kết quả IdP ở RP/API**, gồm token, phiên và mức bảo đảm, không chỉ tin giao diện SSO.
-4. **Cưỡng chế authorization tại nơi thực hiện hành động**, với step-up cho thao tác nhạy cảm.
-5. **Bảo vệ đường phụ**: local auth, quản trị, service-to-service, enrollment/recovery và break-glass.
-6. **Kiểm thử bằng chứng thực tế** rằng request đi ngoài đường được phép không thể hưởng quyền.
+1. **Full inventory of entry points and trust boundaries**, rather than looking only at the main domain.
+2. **Blocking direct access to origin** when policy relies on a gateway, while authenticating callers and forwarded identities.
+3. **Verifying IdP outcomes at the RP/API**, including tokens, sessions, and assurance levels, not merely trusting the SSO UI.
+4. **Enforcing authorization where actions execute**, with step-up for sensitive tasks.
+5. **Securing secondary paths**: local auth, admin, service-to-service, enrollment/recovery, and break-glass.
+6. **Testing with real evidence** that requests outside approved paths cannot gain privileges.
 
-**Thông điệp cốt lõi:** *Có MFA ở cửa trước không đủ nếu còn cửa sau mở. Ranh giới tin cậy chỉ có ý nghĩa khi mọi đường tới tài nguyên đều được kiểm soát, danh tính được xác minh và quyền được cưỡng chế đúng nơi sử dụng.*
+**Core message:** *Having MFA at the front door is not enough if a back door stands open. Trust boundaries hold only when every route to resources is controlled, identities are verified, and permissions are enforced where data is used.*
 
-### Tài liệu định hướng
+### Guiding references
 
-- **NIST SP 800-207 — Zero Trust Architecture:** tư duy ranh giới tin cậy, policy decision và policy enforcement.
-- **NIST Digital Identity Guidelines (SP 800-63):** authenticator, mức bảo đảm, phiên và liên kết định danh.
-- **OWASP Authentication Cheat Sheet và Multifactor Authentication Cheat Sheet:** MFA, bypass, reauthentication và recovery.
-- **OWASP API Security Top 10:** kiểm soát authentication, authorization và bề mặt API.
-- **OpenID Connect Core, OAuth 2.0 và OASIS SAML 2.0:** xác thực liên kết, token, audience, scopes và assertion.
+- **NIST SP 800-207 — Zero Trust Architecture:** trust-boundary thinking, policy decisions, and policy enforcement.
+- **NIST Digital Identity Guidelines (SP 800-63):** authenticators, assurance levels, sessions, and identity federation.
+- **OWASP Authentication Cheat Sheet & Multifactor Authentication Cheat Sheet:** MFA, bypasses, reauthentication, and recovery.
+- **OWASP API Security Top 10:** authentication, authorization, and API surface controls.
+- **OpenID Connect Core, OAuth 2.0, and OASIS SAML 2.0:** federated authentication, tokens, audiences, scopes, and assertions.
 
-Khi áp dụng thực tế, cần đối chiếu **phiên bản tiêu chuẩn hiện hành**, tài liệu nền tảng IdP/gateway và mô hình đe dọa của tổ chức. Các sơ đồ và ví dụ là kiến thức học tập, không phải cấu hình có thể áp dụng nguyên vẹn cho mọi hệ thống.
+In production, always consult the **current standard versions**, IdP/gateway platform docs, and your organization's threat model. Diagrams and examples here are educational concepts, not copy-paste configurations for every environment.

@@ -1,80 +1,80 @@
-# Service account và quyền dữ liệu
+# Service accounts and data permissions
 
-> **Chương:** Truy cập và ủy quyền  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong suốt vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập đến thông báo minh bạch và quyền của chủ thể; áp dụng Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Backend/Platform Engineer, IAM/Cloud Security, Data Engineer, SRE, AppSec, DevOps, Privacy/Legal, Data Owner và QA.  
-> **Đầu ra:** Một mô hình quyền có thể kiểm thử cho service account: **ai hoặc workload nào → được phép làm thao tác gì → trên dữ liệu nào → cho tenant/chủ thể/mục đích nào → trong điều kiện và thời hạn nào → có bằng chứng gì**.
+> **Chapter:** Access and Authorization  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy throughout the personal data lifecycle, from purpose definition and collection minimization to transparency notices and data subject rights; applying Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessment.  
+> **Audience:** Backend/Platform Engineers, IAM/Cloud Security, Data Engineers, SRE, AppSec, DevOps, Privacy/Legal, Data Owners, and QA.  
+> **Outcome:** A testable permission model for service accounts: **which account or workload → allowed to perform which operation → on which data → for which tenant/subject/purpose → under which conditions and duration → with what evidence**.
 
-> **Phạm vi:** Bài học mô tả thực hành kỹ thuật và quản trị. Quyết định căn cứ/điều kiện xử lý, ngoại lệ quyền chủ thể, thời hạn lưu và nghĩa vụ cụ thể phải được xác minh bởi các vai trò có thẩm quyền theo pháp luật áp dụng. Credential và định danh trong các ví dụ đều giả lập; mẫu cấu hình hoặc giả mã không được đưa trực tiếp vào production nếu chưa hoàn thiện kiểm soát.
+> **Scope:** This lesson describes technical and governance practices. Determinations of processing bases/conditions, subject rights exceptions, retention periods, and specific obligations must be verified by authorized roles under applicable law. Credentials and identifiers in examples are synthetic; sample configurations or pseudocode must not be pushed straight to production without completing controls.
 
-## 1. Vì sao service account có thể là điểm rủi ro quyền riêng tư?
+## 1. Why can service accounts be a privacy risk point?
 
-Một hệ thống học trực tuyến có service account `learning-recommender` để tạo gợi ý bài học. Đội phát triển cấp cho nó quyền `SELECT` trên toàn bộ database học viên để tránh lỗi thiếu quyền khi ra mắt. Sau đó một job phân tích mới dùng lại tài khoản này để đọc lịch sử học, email, ghi chú hỗ trợ và xuất kết quả sang một dịch vụ bên ngoài.
+An online learning platform has a `learning-recommender` service account to generate lesson recommendations. The dev team grants it `SELECT` across the entire learner database to avoid permission errors at launch. Later, a new analytics job reuses that account to read learning history, emails, support notes, and export results to an external service.
 
-Không có mật khẩu nào bị lộ. Hệ thống có mã hóa đường truyền. Job chạy với một danh tính đã xác thực. Tuy nhiên, tổ chức vẫn có nguy cơ **xử lý dữ liệu quá phạm vi, vượt mục đích, truy cập dữ liệu của người không liên quan hoặc chia sẻ dữ liệu cho bên nhận chưa được đánh giá**.
+No password was leaked. Transport encryption is active. The job runs under an authenticated identity. Still, the organization faces risks of **processing data beyond scope, exceeding purpose, accessing unrelated individuals' data, or sharing data with unassessed recipients**.
 
-Lý do cốt lõi: **xác thực danh tính dịch vụ không đồng nghĩa dịch vụ có quyền làm mọi việc với mọi dữ liệu**.
+The core reason: **authenticating a service identity does not mean the service has permission to do anything with any data**.
 
-### Câu hỏi cần trả lời trước khi cấp quyền
+### Questions to answer before granting permissions
 
-1. Tài khoản thuộc ứng dụng/workload nào, ai chịu trách nhiệm và dùng trong môi trường nào?
-2. Nó cần thao tác cụ thể nào: `READ`, `WRITE`, `DELETE`, `EXPORT`, `DECRYPT`, `ADMIN`?
-3. Dataset, bảng, hàng, trường và nhóm chủ thể nào thật sự cần?
-4. Có ràng buộc tenant, người dùng, đơn hàng hoặc mục đích xử lý không?
-5. Quyền chỉ cần trong một job hoặc một giai đoạn triển khai hay cần liên tục?
-6. Khi có rút đồng ý, yêu cầu quyền, thay đổi mục đích hoặc dữ liệu hết hạn, quyền và logic xử lý thay đổi thế nào?
-7. Có thể kiểm chứng các quyền **không được phép** bằng negative tests và audit không?
+1. Which application/workload owns the account, who is accountable, and in which environment?
+2. Which specific operations does it need: `READ`, `WRITE`, `DELETE`, `EXPORT`, `DECRYPT`, `ADMIN`?
+3. Which datasets, tables, rows, fields, and subject groups are genuinely needed?
+4. Are there tenant, user, order, or processing-purpose boundaries?
+5. Are permissions needed only for one job/deployment phase or continuously?
+6. When consent is withdrawn, rights are exercised, purposes change, or data expires, how do permissions and processing logic adapt?
+7. Can **disallowed** permissions be verified via negative tests and audits?
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt service account, workload identity, API key, token và danh tính người dùng.
-- Thiết kế ma trận quyền dữ liệu theo least privilege, purpose limitation và tenant isolation.
-- Áp dụng kiểm soát ở nhiều tầng: IAM, API, database, queue, storage, KMS và vendor.
-- Quản lý cấp phát, luân chuyển, hết hạn và thu hồi danh tính dịch vụ.
-- Chặn những trường hợp confused deputy, token replay, dùng chung identity và vượt mục đích.
-- Viết policy minh họa, quy trình cấp quyền, monitoring, kịch bản kiểm thử và ứng phó sự cố.
+- Distinguish service accounts, workload identities, API keys, tokens, and human identities.
+- Design data permission matrices following least privilege, purpose limitation, and tenant isolation.
+- Enforce multi-layer controls across IAM, APIs, databases, queues, storage, KMS, and vendors.
+- Manage provisioning, rotation, expiration, and revocation of service identities.
+- Prevent confused deputy, token replay, identity sharing, and purpose overreach.
+- Author illustrative policies, provisioning workflows, monitoring, test scenarios, and incident responses.
 
-## 2. Thuật ngữ: nhận diện đúng thực thể được cấp quyền
+## 2. Terminology: identifying the exact entity granted access
 
-| Khái niệm | Vai trò | Ví dụ | Lưu ý |
+| Concept | Role | Example | Note |
 | --- | --- | --- | --- |
-| **Human identity** | Đại diện con người đăng nhập | `engineer@company.example` | Quyền theo công việc, MFA và vòng đời nhân sự |
-| **Service account** | Danh tính kỹ thuật cho ứng dụng, tác vụ hoặc tự động hóa | `svc-course-progress` | Không được thành tài khoản chia sẻ vô chủ |
-| **Workload identity** | Danh tính được cấp/xác thực cho workload đang chạy | Kubernetes workload, cloud task, VM | Có thể dùng token ngắn hạn, không cần mật khẩu cố định |
-| **Service principal** | Đối tượng danh tính/ứng dụng trong một hệ IAM | App registration hoặc principal của dịch vụ | Cách gọi tùy nền tảng |
-| **Managed identity** | Danh tính workload do nền tảng quản lý | Cloud managed identity | Giảm việc giữ secret dài hạn nhưng vẫn phải giới hạn quyền |
-| **API key** | Bí mật dùng để xác thực hoặc nhận diện ứng dụng | Key gọi SMS/AI vendor | Không tự bao hàm quyền dữ liệu; có thể bị dùng lại/lộ |
-| **Access token** | Bằng chứng ủy quyền có scope và thời hạn | OAuth token với audience/scopes | Phải kiểm tra issuer, audience, expiry và ràng buộc khác |
-| **Credential** | Phương tiện chứng minh danh tính | Private key, certificate, token, secret | Là vật mang quyền; không đưa vào log/code/repository |
-| **Role/policy binding** | Quy định quyền của danh tính | Service được read một dataset | Phải xét cả resource, action và điều kiện |
-| **Data owner** | Người chịu trách nhiệm nghiệp vụ về dữ liệu và phạm vi dùng | Chủ dữ liệu tiến độ học | Không mặc nhiên là người vận hành IAM |
+| **Human identity** | Represents a logged-in human | `engineer@company.example` | Permissions tied to job, MFA, and HR lifecycle |
+| **Service account** | Technical identity for apps, tasks, or automation | `svc-course-progress` | Must never become an ownerless shared account |
+| **Workload identity** | Identity issued/verified for running workloads | Kubernetes workload, cloud task, VM | Can use short-lived tokens, eliminating static passwords |
+| **Service principal** | Identity/application object in an IAM system | App registration or service principal | Naming varies by platform |
+| **Managed identity** | Platform-managed workload identity | Cloud managed identity | Reduces long-lived secrets yet still requires permission limits |
+| **API key** | Secret used to authenticate or identify an app | Key calling SMS/AI vendor | Does not inherently define data scope; can be reused/leaked |
+| **Access token** | Scoped, time-bound authorization proof | OAuth token with audience/scopes | Must check issuer, audience, expiry, and other bindings |
+| **Credential** | Artifact proving identity | Private key, certificate, token, secret | Carries authority; never put in logs/code/repos |
+| **Role/policy binding** | Defines permissions of an identity | Service reads one dataset | Must check resource, action, and conditions |
+| **Data owner** | Business owner accountable for data and usage scope | Owner of learning progress data | Not automatically the IAM operator |
 
-**Phân biệt account và credential:** Một service account có thể có nhiều phiên, certificate hoặc access token. Xóa một token không đồng nghĩa tất cả session còn hiệu lực đã bị vô hiệu hóa; xóa một service account không tự xóa những bản sao dữ liệu mà nó từng tạo.
+**Distinguishing accounts and credentials:** One service account can hold multiple sessions, certificates, or access tokens. Deleting one token does not automatically invalidate all active sessions; deleting a service account does not delete data copies it already created.
 
-### Danh tính dịch vụ không đại diện cho người dùng cuối
+### Service identities do not represent end users
 
-Một backend dùng service account để đọc dữ liệu phục vụ request của học viên. Nó cần phân biệt:
+A backend uses a service account to read data for a learner's request. It must distinguish:
 
-- **Danh tính workload:** service nào gọi API hoặc database?
-- **Danh tính chủ thể/actor:** người dùng nào được xác minh đã khởi tạo request?
-- **Quyền đại diện:** service được phép xử lý thay người đó ở phạm vi nào?
-- **Mục đích và điều kiện xử lý:** hoạt động có được phép cho dữ liệu cụ thể không?
+- **Workload identity:** which service calls the API or database?
+- **Subject/actor identity:** which verified user initiated the request?
+- **Delegated scope:** within what boundary may the service act on that person's behalf?
+- **Purpose and processing conditions:** is the activity permitted for that specific data?
 
-Nếu chỉ kiểm tra `service-is-trusted=true`, ứng dụng dễ trở thành **confused deputy** — một dịch vụ có quyền lớn bị bên khác lợi dụng để truy cập dữ liệu ngoài thẩm quyền.
+Checking only `service-is-trusted=true` turns an app into a **confused deputy**—a privileged service tricked by another party into accessing data beyond authority.
 
-## 3. Authentication, authorization và purpose control
+## 3. Authentication, authorization, and purpose control
 
-Ba bước này liên quan nhưng trả lời các câu hỏi khác nhau.
+These three layers connect yet answer distinct questions.
 
-| Lớp | Câu hỏi | Ví dụ đạt | Ví dụ lỗi |
+| Layer | Question | Passing example | Failing example |
 | --- | --- | --- | --- |
-| **Authentication** | Workload nào đang gọi? | Token hợp lệ xác định `svc-recommendation` | API key bị lộ hoặc issuer không đáng tin |
-| **Authorization** | Workload có quyền làm thao tác trên tài nguyên này không? | Chỉ đọc `progress_summary` của tenant phù hợp | `SELECT *` trên mọi dữ liệu học viên |
-| **Purpose/processing policy** | Việc sử dụng dữ liệu trong hoạt động này có thuộc phạm vi và điều kiện được phê duyệt không? | Tạo gợi ý theo purpose và điều kiện đã xác minh | Dùng quyền read để huấn luyện quảng cáo ngoài mục đích |
+| **Authentication** | Which workload is calling? | Valid token identifies `svc-recommendation` | Leaked API key or untrusted issuer |
+| **Authorization** | Can the workload perform this action on this resource? | Reads only `progress_summary` for matching tenant | `SELECT *` across all learner data |
+| **Purpose/processing policy** | Does this activity's data use fall within approved scope and conditions? | Generates recommendations under verified purpose and conditions | Uses read access to train ads out of purpose |
 
-**Một yêu cầu xử lý chỉ được thực hiện khi tất cả điều kiện liên quan đều đạt**. Có thể mô hình hóa:
+**A processing request executes only when all applicable conditions hold.** This can be modeled as:
 
 \[
 \text{Allow} =
@@ -84,44 +84,44 @@ Ba bước này liên quan nhưng trả lời các câu hỏi khác nhau.
 \text{ValidContext}
 \]
 
-Đây là **mô hình tư duy**, không phải biểu thức pháp lý đầy đủ. Với một số hoạt động như thực hiện quyền của chủ thể, điều kiện và chính sách riêng có thể khác hoạt động marketing; không dùng một cổng consent toàn cục để chặn mọi nghĩa vụ hợp lệ.
+This is a **mental model**, not a complete legal expression. For activities like fulfilling data subject rights, distinct conditions and policies may differ from marketing; never use one global consent gate to block mandatory obligations.
 
-### Hai lỗi thiết kế thường gặp
+### Two common design flaws
 
-**Lỗi 1 — Xác thực mạnh nhưng phân quyền rộng:** Service có managed identity và token ngắn hạn, nhưng role vẫn cho đọc toàn bộ kho PII.
+**Flaw 1 — Strong authentication, broad authorization:** A service uses managed identity and short-lived tokens, yet its role still reads the entire PII warehouse.
 
-**Lỗi 2 — Phân quyền dữ liệu nhưng không xét mục đích:** Service có quyền đọc tiến độ học cho chức năng gợi ý, sau đó dùng lại cùng đường truy cập cho quảng cáo. IAM có thể vẫn trả `ALLOW` trong khi phạm vi xử lý chưa được đánh giá.
+**Flaw 2 — Data authorization ignoring purpose:** A service is permitted to read learning progress for recommendations, then reuses the same path for advertising. IAM may still return `ALLOW` while processing scope went unassessed.
 
-## 4. Service account khác tài khoản người dùng ở điểm nào?
+## 4. How do service accounts differ from human accounts?
 
-### 4.1. Tài khoản con người
+### 4.1. Human accounts
 
-Một nhân viên có thể chuyển nhóm, nghỉ việc, đổi nhiệm vụ; quyền gắn với tổ chức và vai trò. Cần quản lý SSO/MFA, onboarding/offboarding, phê duyệt, tách nhiệm vụ và rà soát định kỳ.
+Employees transfer teams, leave, and change tasks; permissions tie to org structure and roles. Requires SSO/MFA, onboarding/offboarding, approvals, separation of duties, and periodic reviews.
 
-### 4.2. Danh tính workload
+### 4.2. Workload identities
 
-Một service account có thể chạy 24/7, được khởi tạo tự động hàng nghìn lần và dùng một tập quyền rất cụ thể. Khó quản trị nếu coi nó là “nhân viên ảo” có password chung hoặc gắn quyền không thời hạn.
+A service account can run 24/7, spawn thousands of instances automatically, and exercise a very specific permission set. Treating it like a "virtual employee" with a shared password and non-expiring permissions breaks governance.
 
-### 4.3. Các mô hình danh tính nên ưu tiên theo bối cảnh
+### 4.3. Identity models to prefer by context
 
-| Mô hình | Khi phù hợp | Nguy cơ cần quản lý |
+| Model | When fitting | Risks to manage |
 | --- | --- | --- |
-| Managed/workload identity | Workload chạy trên nền tảng hỗ trợ tin cậy | Binding service–namespace–environment, role quá rộng |
-| Short-lived federated credential | CI/CD, workload liên nền tảng, workload ngoài cụm theo quan hệ được xác minh | Audience/issuer/subject claim sai, token replay |
-| Certificate-based identity/mTLS | Service-to-service với cơ chế quản lý certificate | Rotation, trust domain, cấp phát nhầm cert |
-| Short-lived OAuth access token | API giao tiếp với scope rõ | Scope không đủ tinh, audience, expiry và refresh token |
-| Long-lived API key/secret | Trường hợp vendor/legacy không hỗ trợ cách tốt hơn | Lộ, dùng chung, thiếu expiry, khó xác định caller |
-| Shared human account cho automation | **Không nên dùng mặc định** | Không rõ owner, không tách người và tác vụ, audit yếu |
+| Managed/workload identity | Workloads on platforms with trusted attestation | Service–namespace–environment binding, overbroad roles |
+| Short-lived federated credential | CI/CD, cross-platform workloads, external workloads via verified trust | Wrong audience/issuer/subject claims, token replay |
+| Certificate-based identity/mTLS | Service-to-service with cert lifecycle management | Rotation, trust domains, mis-issued certs |
+| Short-lived OAuth access token | API communication with clear scopes | Coarse scopes, audience, expiry, refresh tokens |
+| Long-lived API key/secret | Legacy/vendor cases lacking better options | Leaks, sharing, missing expiry, hard to attribute caller |
+| Shared human account for automation | **Should never be default** | Unclear owner, blurs human vs task, weak audit |
 
-Không tồn tại một kỹ thuật phù hợp tuyệt đối cho mọi hệ thống. Ưu tiên **danh tính gắn đúng workload, credential ngắn hạn, không nhúng bí mật vào ứng dụng và quyền hẹp** khi khả thi.
+No single technique fits every system. Prefer **identities bound to exact workloads, short-lived credentials, zero hardcoded secrets, and narrow permissions** whenever feasible.
 
-## 5. Bản đồ trust boundary: service account đi qua những đâu?
+## 5. Trust boundary map: where do service accounts travel?
 
-Một service account có thể xuất hiện tại nhiều tầng:
+A service account can touch multiple layers:
 
 ~~~mermaid
 flowchart LR
-    U["Học viên / nhân viên"] --> FE["Web / Mobile"]
+    U["Learner / staff"] --> FE["Web / Mobile"]
     FE --> API["Learning API"]
     API --> P["Policy check:<br/>tenant + purpose"]
     P --> DB[("Progress DB")]
@@ -135,533 +135,533 @@ flowchart LR
     I -.-> W
 ~~~
 
-### Điểm cần gắn kiểm soát
+### Points requiring controls
 
-1. **Client–API:** xác minh actor người dùng và quyền trên hồ sơ.
-2. **API–IAM:** xác minh workload đang chạy và quyền của chính service.
-3. **API–database:** query chỉ được dùng bảng/trường/row cần thiết, không dựa toàn bộ vào quyền admin DB.
-4. **API–queue:** event có purpose/tenant/scope cần cho consumer; payload tối thiểu.
-5. **Worker–feature store:** không dùng mọi feature của mọi mục đích để tạo hồ sơ.
-6. **Worker–vendor:** giới hạn recipient, field, credential, destination và điều kiện xử lý.
-7. **Logs/audit:** không biến log thành bản sao hồ sơ, nhưng vẫn lưu metadata cần cho điều tra.
+1. **Client–API:** verify human actor and profile permissions.
+2. **API–IAM:** verify running workload and service permissions.
+3. **API–database:** queries touch only needed tables/fields/rows, never relying blindly on DB admin rights.
+4. **API–queue:** events carry needed purpose/tenant/scope for consumers; minimal payloads.
+5. **Worker–feature store:** never blend features across all purposes to build profiles.
+6. **Worker–vendor:** restrict recipient, fields, credentials, destination, and processing conditions.
+7. **Logs/audits:** never turn logs into profile copies, while retaining metadata needed for investigations.
 
-**Ranh giới quan trọng:** Identity của API không tự chứng minh user có quyền, và identity của worker không tự chứng minh message trong queue còn phù hợp sau khi lựa chọn của chủ thể đã thay đổi.
+**Critical boundary:** API identity does not prove the user has permission, and worker identity does not prove a queued message stays eligible after a subject's choice changes.
 
-## 6. Xác định phạm vi quyền theo sáu chiều
+## 6. Scoping permissions across six dimensions
 
-Quyền `read` hoặc `write` là quá chung nếu không biết dữ liệu nào và vì sao.
+`read` or `write` is too vague without knowing which data and why.
 
-| Chiều | Câu hỏi | Ví dụ giới hạn |
+| Dimension | Question | Example boundary |
 | --- | --- | --- |
-| **Principal** | Service/workload nào? | `svc-progress-api` |
-| **Action** | Thao tác cụ thể nào? | `READ_PROGRESS`, không có `EXPORT_ALL` |
-| **Resource** | Bảng, API, object, dataset, field nào? | `progress_summary`, không có `support_notes` |
-| **Scope** | Tenant, chủ thể, project, khu vực, thời gian nào? | Tenant từ trusted actor context |
-| **Purpose** | Dùng cho hoạt động/mục đích nào? | `P-LEARN-CONTINUE` |
-| **Conditions** | Policy, quyền và trạng thái nào phải còn hiệu lực? | Subject authorization, vendor allowlist, consent nếu applicable |
+| **Principal** | Which service/workload? | `svc-progress-api` |
+| **Action** | Which exact operation? | `READ_PROGRESS`, without `EXPORT_ALL` |
+| **Resource** | Which table, API, object, dataset, fields? | `progress_summary`, without `support_notes` |
+| **Scope** | Which tenant, subject, project, region, timeframe? | Tenant from trusted actor context |
+| **Purpose** | For which activity/purpose? | `P-LEARN-CONTINUE` |
+| **Conditions** | Which policies, rights, and states must remain valid? | Subject authorization, vendor allowlist, consent if applicable |
 
-Một số hệ thống còn cần thuộc tính **bên nhận, độ nhạy cảm dữ liệu, thiết bị, mức xác thực, môi trường, phiên bản chính sách hoặc hạn mức**.
+Some systems also require **recipient, data sensitivity, device, auth strength, environment, policy version, or quotas**.
 
-### Ma trận quyền theo service
+### Per-service permission matrix
 
-| Service account | Operation | Dữ liệu cho phép | Scope | Điều không được phép |
+| Service account | Operation | Permitted data | Scope | Disallowed |
 | --- | --- | --- | --- | --- |
-| `svc-progress-api` | Đọc/ghi tiến độ | Progress của người học đang thao tác | Đúng user + tenant | Đọc notes/support, xuất toàn DB |
-| `svc-recommender` | Đọc đặc trưng đã duyệt | Selected interests + progress features | Purpose gợi ý được xác minh | Thu email, mục đích quảng cáo chưa duyệt |
-| `svc-notification` | Gửi thông báo | Contact + template ref cần thiết | Purpose notification và recipient phù hợp | Đồng bộ lịch sử học đầy đủ |
-| `svc-retention` | Xóa theo policy | Dataset đến hạn có phê duyệt | Điều kiện lưu/ngoại lệ đã xác minh | Xóa ngẫu nhiên mọi dữ liệu |
-| `svc-dsar-export` | Trích dữ liệu cho case | Phần thuộc phạm vi case đã phê duyệt | Subject + request ID có thẩm quyền | Xuất dữ liệu người thứ ba trái phạm vi |
-| `svc-audit-collector` | Ghi metadata audit | Security/privacy events tối thiểu | Append-only theo chính sách | Đọc mọi payload nghiệp vụ |
-| `svc-analytics-loader` | Nạp event thống kê | Trường event/aggregate đã duyệt | Dataset/purpose cụ thể | Dùng raw PII cho model ngoài phạm vi |
+| `svc-progress-api` | Read/write progress | Active learner's progress | Exact user + tenant | Reading support notes, full-DB export |
+| `svc-recommender` | Read approved features | Selected interests + progress features | Verified recommendation purpose | Collecting emails, unapproved ad purposes |
+| `svc-notification` | Send notifications | Contact + needed template ref | Notification purpose and fitting recipient | Syncing full academic history |
+| `svc-retention` | Policy-driven deletion | Approved due datasets | Verified retention/exception conditions | Randomly deleting any data |
+| `svc-dsar-export` | Extract case data | Subset in approved case scope | Authorized subject + request ID | Exporting out-of-scope third-party data |
+| `svc-audit-collector` | Write audit metadata | Minimal security/privacy events | Append-only per policy | Reading business payloads |
+| `svc-analytics-loader` | Load stats events | Approved event/aggregate fields | Specific dataset/purpose | Feeding raw PII to out-of-scope models |
 
-**Mọi giá trị trong bảng là minh họa.** Quyền thực tế cần được thiết kế theo luồng, dữ liệu, điều kiện và người phê duyệt; không có danh sách role mẫu nào tự thay đánh giá nghiệp vụ/pháp lý.
+**All values in this table are illustrative.** Real permissions must be designed around flows, data, conditions, and approvers; no sample role list replaces business/legal evaluation.
 
-## 7. Nguyên tắc least privilege cho quyền dữ liệu
+## 7. Least privilege principles for data permissions
 
-**Least privilege** nghĩa là chỉ cấp những quyền cần thiết để hoàn thành chức năng, ở mức hẹp nhất khả thi và trong thời gian phù hợp. Có thể thực hiện ở nhiều tầng; một quyền rộng ở tầng dưới có thể làm mất tác dụng của kiểm tra ở tầng trên nếu có đường truy cập khác.
+**Least privilege** means granting only permissions required to perform the function, at the narrowest feasible level and for appropriate durations. Enforce across layers; broad rights at a lower layer undermine upper-layer checks if alternate paths exist.
 
-### 7.1. Hẹp theo hành động
+### 7.1. Narrow by action
 
-Service chỉ cần đọc không có quyền `UPDATE` hoặc `DELETE`. Worker gửi email không cần quyền `DROP TABLE`. Account xem dữ liệu phục vụ debug không tự được cấp quyền export hàng loạt.
+Read-only services get no `UPDATE` or `DELETE`. Email workers need no `DROP TABLE`. Debug-viewing accounts do not receive bulk export rights.
 
-### 7.2. Hẹp theo tài nguyên
+### 7.2. Narrow by resource
 
-Chỉ bảng/view/object prefix cần dùng. Nếu chỉ cần một subset, tạo view/API có schema tối thiểu thay vì cho service `SELECT *` trên bảng thô.
+Only needed tables/views/object prefixes. When only a subset is needed, expose a minimal-schema view/API instead of `SELECT *` on raw tables.
 
-### 7.3. Hẹp theo scope
+### 7.3. Narrow by scope
 
-Ràng buộc tenant, subject, tổ chức, project, data classification và recipient. Cùng một service dùng cho nhiều tenant không được đọc chéo chỉ vì sử dụng chung cơ sở dữ liệu.
+Bind tenant, subject, organization, project, data classification, and recipient. A shared service serving multiple tenants must not read across tenants simply because they share one database.
 
-### 7.4. Hẹp theo thời gian
+### 7.4. Narrow by time
 
-Job migration/DR/điều tra không cần quyền vĩnh viễn. Dùng identity có hạn, JIT hoặc quyền tạm được phê duyệt, tự thu hồi và audit.
+Migration/DR/investigation jobs need no permanent permissions. Use time-bound identities, JIT, or approved temporary grants with auto-revocation and audits.
 
-### 7.5. Hẹp theo mục đích
+### 7.5. Narrow by purpose
 
-Đọc tiến độ để hiển thị cho học viên khác với đọc tiến độ để quảng cáo hoặc huấn luyện AI. Trường hợp điều kiện và quyền khác nhau cần policy/gate khác nhau.
+Reading progress to display to a learner differs from reading progress for ads or AI training. Distinct conditions and rights require distinct policies/gates.
 
-### 7.6. Hẹp theo môi trường
+### 7.6. Narrow by environment
 
-Credential của staging không đọc production; runner test không có role deploy production; vendor sandbox không dùng production token.
+Staging credentials never read production; test runners hold no production deploy roles; vendor sandboxes never use production tokens.
 
-**Nguyên tắc kiểm thử:** Một mô tả “service chỉ có quyền cần thiết” phải đi kèm bằng chứng **được phép gì và bị từ chối gì** — tức positive tests và negative tests.
+**Testing rule:** A claim that a "service has only needed permissions" must carry evidence of **what is allowed and what is denied**—both positive and negative tests.
 
-## 8. RBAC, ABAC, ReBAC và policy theo dữ liệu
+## 8. RBAC, ABAC, ReBAC, and data policies
 
 ### 8.1. RBAC — Role-Based Access Control
 
-Gán quyền qua role, ví dụ `progress_reader`. Hữu ích khi nhóm quyền ổn định; rủi ro là role được mở rộng dần thành quyền lớn không có chủ sở hữu.
+Assigns permissions via roles like `progress_reader`. Useful for stable permission sets; risk is roles silently growing overbroad without owners.
 
 ### 8.2. ABAC — Attribute-Based Access Control
 
-Quyết định dựa trên thuộc tính đáng tin: workload identity, tenant, dataset sensitivity, purpose, time window, environment, approval version. Phù hợp khi nhiều điều kiện thay đổi theo ngữ cảnh.
+Decides using trusted attributes: workload identity, tenant, dataset sensitivity, purpose, time window, environment, approval version. Fits contexts where many conditions vary dynamically.
 
 ### 8.3. ReBAC — Relationship-Based Access Control
 
-Quyền phụ thuộc quan hệ: người được giao ticket hỗ trợ với hồ sơ, giáo viên phụ trách lớp với học viên, worker quản lý job thuộc tenant. Mối quan hệ phải được kiểm tra từ nguồn có thẩm quyền.
+Access depends on relationships: support agent assigned to ticket and profile, instructor teaching learner's class, worker managing tenant jobs. Relationships must be verified from authoritative sources.
 
-### 8.4. Không chọn một mô hình rồi bỏ các tầng còn lại
+### 8.4. Never pick one model and drop the other layers
 
-| Nhu cầu | Mô hình có thể kết hợp |
+| Need | Models to combine |
 | --- | --- |
-| Service đọc một dataset | RBAC trên resource |
-| Service đọc dữ liệu của đúng tenant | ABAC với tenant claim và resource tenant |
-| Support phục vụ một ticket | ReBAC cho assignment |
-| Job được chạy trong khoảng thời gian đã duyệt | ABAC + time-bound grant |
-| Export cho vendor đúng mục đích | Policy điều kiện xử lý + recipient/field allowlist |
-| DSAR xóa dữ liệu có ngoại lệ | Workflow phê duyệt + quyết định theo dataset |
+| Service reads one dataset | RBAC on resource |
+| Service reads exact tenant's data | ABAC with tenant claim and resource tenant |
+| Support handles one ticket | ReBAC for assignment |
+| Job runs in approved time window | ABAC + time-bound grant |
+| Export to vendor for right purpose | Processing-condition policy + recipient/field allowlist |
+| DSAR deletion with exceptions | Approval workflow + per-dataset decisions |
 
-**Cảnh giác:** Claim `tenant_id` hoặc `purpose_id` do client tự khai không phải attribute đáng tin. Hệ thống phải xác minh nguồn, tính toàn vẹn, thời hạn và quan hệ thực tế giữa actor, dữ liệu và hoạt động.
+**Watch out:** Client-declared `tenant_id` or `purpose_id` claims are untrustworthy attributes. Systems must verify source, integrity, expiry, and actual relationships between actor, data, and activity.
 
-## 9. Phân quyền trong database, warehouse và object storage
+## 9. Permissions in databases, warehouses, and object storage
 
-### 9.1. Tầng database
+### 9.1. Database layer
 
-Nguyên tắc: service đọc qua role/view có phạm vi, ưu tiên truy vấn tham số hóa, khóa schema/DDL ngoài nhu cầu. Với dữ liệu nhiều tenant có thể dùng **row-level security (RLS)**, views, stored procedures hoặc database/schema riêng tùy kiến trúc.
+Principle: services read via scoped roles/views, use parameterized queries, and lock down schemas/DDL outside need. Multi-tenant data can use **row-level security (RLS)**, views, stored procedures, or separate DBs/schemas depending on architecture.
 
-Một chính sách RLS phải xem xét quyền bypass, vai trò owner, connection pool, session context, maintenance jobs và administrative accounts. Nếu tenant context được đặt từ input không xác minh, RLS cũng có thể bị vô hiệu hóa về thực chất.
+RLS policies must account for bypass rights, owner roles, connection pools, session context, maintenance jobs, and admin accounts. If tenant context can be set from unverified inputs, RLS can be effectively neutralized.
 
-### 9.2. Tầng field/column
+### 9.2. Field/column layer
 
-Một API cần email để gửi thông báo không có lý do tự động đọc ngày sinh, vị trí hoặc ghi chú support. Column-level access hoặc view chỉ trả dữ liệu tối thiểu giúp giảm phạm vi nếu ứng dụng lỗi.
+An API needing email to send notifications has no reason to automatically read date of birth, location, or support notes. Column-level access or minimal views reduce blast radius if the app has bugs.
 
-### 9.3. Tầng object storage
+### 9.3. Object storage layer
 
-Giới hạn prefix/bucket, loại hành động, environment và điều kiện mã hóa; không cấp `ListAllBuckets` hoặc quyền đọc toàn bộ object khi chỉ cần ghi một vùng export có TTL.
+Restrict prefixes/buckets, actions, environments, and encryption conditions; never grant `ListAllBuckets` or full-object reads when a service only writes TTL-bounded exports to one prefix.
 
-### 9.4. Tầng data warehouse
+### 9.4. Data warehouse layer
 
-Quyền truy cập tập raw PII khác với quyền xem bảng aggregate; kiểm soát kết hợp dataset, phân nhóm chủ thể, mục đích, hàng/cột và output export. Không gọi mọi analyst là admin vì “dữ liệu đã nằm nội bộ”.
+Access to raw PII differs from viewing aggregate tables; control combinations of datasets, subject groups, purposes, rows/columns, and export outputs. Never call every analyst an admin because "the data is internal".
 
-### 9.5. Tầng KMS/cryptographic key
+### 9.5. KMS / cryptographic key layer
 
-Quyền đọc ciphertext và quyền giải mã phải được xem riêng. Service không cần `Decrypt` cho mọi khóa; cấp quyền khóa theo dataset/workload khi phù hợp. Mã hóa không thay thế điều kiện xử lý hoặc authorization.
+Ciphertext read access and decryption rights must be evaluated separately. Services do not need `Decrypt` on every key; scope key permissions by dataset/workload where fitting. Encryption does not replace processing conditions or authorization.
 
-### 9.6. Database admin không phải mặc định của ứng dụng
+### 9.6. Database admin is not the app's default
 
-Tài khoản migration và tài khoản runtime phục vụ người dùng có nhiệm vụ khác nhau. Không cho runtime service sở hữu database schema nếu chỉ cần CRUD hạn chế; tạo đường migration có review, thời hạn và audit riêng.
+Migration accounts and user-serving runtime accounts have different jobs. Never give runtime services schema ownership when they only need restricted CRUD; keep migration paths separately reviewed, time-bound, and audited.
 
-## 10. Tenant isolation và phòng ngừa truy cập nhầm người
+## 10. Tenant isolation and preventing wrong-person access
 
-Trong SaaS nhiều tenant, service account thường có quyền kỹ thuật tới các partition. Nếu code chỉ kiểm tra `record_id`, caller thuộc tenant A có thể truy cập record của tenant B có cùng ID hoặc đoán được.
+In multi-tenant SaaS, service accounts often hold technical access across partitions. If code checks only `record_id`, a Tenant A caller can reach a Tenant B record sharing or guessing the ID.
 
-### Ba bất biến phải bảo vệ
+### Three invariants to protect
 
-1. **Actor–tenant:** người dùng hoặc job phải được ràng buộc với tenant bằng nguồn đã xác thực.
-2. **Resource–tenant:** bản ghi/object thuộc tenant nào phải được kiểm tra phía server.
-3. **Operation–subject:** một tenant hợp lệ chưa đủ nếu actor không có quyền đọc dữ liệu chủ thể cụ thể.
+1. **Actor–tenant:** users or jobs must bind to tenants via authenticated sources.
+2. **Resource–tenant:** which tenant owns a record/object must be verified server-side.
+3. **Operation–subject:** valid tenant membership is insufficient if the actor lacks permission for that specific subject's data.
 
-### Ví dụ thiếu an toàn
+### Unsafe example
 
 ~~~text
 GET /api/progress?studentId=1007&tenantId=B
-Authorization: <token của người dùng tenant A>
+Authorization: <token of user in tenant A>
 ~~~
 
-Nếu backend tin `tenantId=B` và service account có quyền DB toàn cục, dữ liệu tenant B có thể bị tiết lộ.
+If the backend trusts `tenantId=B` and the service account holds global DB access, Tenant B's data leaks.
 
-### Luồng kiểm soát phù hợp
+### Proper control flow
 
 ~~~mermaid
 flowchart TD
-    A["User hoặc workload request"] --> B["Xác thực identity/token"]
-    B --> C["Xác định trusted tenant<br/>và subject context"]
-    C --> D["Authorization theo resource<br/>và quan hệ thực"]
-    D --> E["Kiểm tra operation/purpose<br/>và điều kiện liên quan"]
-    E --> F{"Tất cả đều đạt?"}
-    F -->|"Không / chưa xác minh"| X["Không đọc/xuất dữ liệu<br/>audit tối thiểu"]
-    F -->|"Có"| G["Query/execute theo scope<br/>có ràng buộc và version"]
+    A["User or workload request"] --> B["Verify identity/token"]
+    B --> C["Resolve trusted tenant<br/>and subject context"]
+    C --> D["Authorization by resource<br/>and real relationship"]
+    D --> E["Check operation/purpose<br/>and relevant conditions"]
+    E --> F{"All checks pass?"}
+    F -->|"No / unverified"| X["No data read/exported<br/>minimal audit"]
+    F -->|"Yes"| G["Query/execute within scope<br/>with bindings and version"]
 ~~~
 
-### Positive và negative tests
+### Positive and negative tests
 
-- User A đọc dữ liệu của chính mình: cho phép nếu đủ điều kiện.
-- User A sửa ID sang user B cùng tenant nhưng không có quyền: từ chối.
-- User A đổi tenant query sang tenant B: từ chối.
-- Worker không có purpose/tenant context đã xác minh: không tự dùng default tenant.
-- Service token của staging gọi endpoint production: bị từ chối.
-- Query trực tiếp bỏ qua API nhưng dùng service credential giới hạn: không thể đọc ngoài resource đã cấp.
+- User A reads own data: allowed if conditions pass.
+- User A swaps ID to user B in same tenant without permission: denied.
+- User A changes query tenant to tenant B: denied.
+- Worker missing verified purpose/tenant context: never falls back to a default tenant.
+- Staging service token calls production endpoint: rejected.
+- Direct query bypassing API using restricted service credential: cannot read outside granted resources.
 
-**Không tiết lộ thêm trong lỗi:** Response cho thao tác trái quyền cần tránh xác nhận sự tồn tại của hồ sơ của người khác nếu điều đó không được phép. Không ghi toàn bộ dữ liệu mục tiêu vào error log.
+**Never leak extra info in errors:** Unauthorized responses should avoid confirming another person's record exists where disallowed. Never write full target data into error logs.
 
-## 11. Purpose limitation và dữ liệu cá nhân trong service-to-service
+## 11. Purpose limitation and personal data in service-to-service calls
 
-Một API `GetLearnerProfile` trả về tất cả trường có vẻ tiện lợi cho nhiều consumer. Nhưng nếu mọi service đều dùng cùng API và cùng token, việc giới hạn mục đích có thể bị bỏ qua.
+A `GetLearnerProfile` API returning all fields looks convenient for consumers. Yet if every service shares that API and token, purpose limitation breaks down.
 
-### 11.1. API theo nhiệm vụ
+### 11.1. Task-scoped APIs
 
-Thay một endpoint toàn năng bằng các operation có schema rõ:
+Replace one catch-all endpoint with clear-schema operations:
 
-| Operation | Mục đích minh họa | Dữ liệu tối thiểu |
+| Operation | Illustrative purpose | Minimal data |
 | --- | --- | --- |
-| `ReadCourseProgress` | Hiển thị tiến độ cho học viên | Course reference, trạng thái, mốc hoàn thành |
-| `SendLessonReminder` | Gửi nhắc lịch đã được xem xét | Contact và mã thông báo/template |
-| `BuildRecommendationFeatures` | Tạo feature gợi ý khi đủ điều kiện | Selected interests, progress summary |
-| `ExportDSARData` | Thực hiện yêu cầu quyền đã được duyệt | Phần dữ liệu thuộc scope case |
-| `ApplyRetentionRule` | Xử lý bản ghi đến hạn | Dataset ref, subject/scope ref, rule version |
+| `ReadCourseProgress` | Show progress to learner | Course reference, status, completion milestones |
+| `SendLessonReminder` | Send reviewed schedule reminders | Contact and notice/template ID |
+| `BuildRecommendationFeatures` | Generate recommendations when eligible | Selected interests, progress summary |
+| `ExportDSARData` | Fulfill approved rights request | Data subset in case scope |
+| `ApplyRetentionRule` | Process due records | Dataset ref, subject/scope ref, rule version |
 
-### 11.2. Gắn quyền với purpose nhưng không tin purpose tự khai
+### 11.2. Bind permissions to purpose without trusting self-declared purposes
 
-Nếu service muốn truy cập `P-RECOMMEND`, hệ thống phải kiểm tra workload có được giao purpose đó, dataset/operation thuộc phạm vi được duyệt và các điều kiện hiện tại đã thỏa mãn. Một trường `purpose_id` trong HTTP body không đủ để cấp quyền.
+If a service wants access for `P-RECOMMEND`, verify the workload is assigned that purpose, the dataset/operation is in approved scope, and current conditions hold. A `purpose_id` field in an HTTP body cannot grant permission.
 
-### 11.3. Không dùng quyền “read” để hợp thức hóa secondary use
+### 11.3. Never use "read" permissions to justify secondary use
 
-Một event được tạo cho P-LEARN không tự được phép trở thành dữ liệu huấn luyện model mới. Security/Engineering có trách nhiệm thực thi gate; Product/Privacy xác định nhu cầu, căn cứ và điều kiện. Nếu chưa rõ, **chặn luồng mới có nguy cơ và chuyển review**, không tự đổi tên sang “cải thiện dịch vụ”.
+An event created for P-LEARN is not automatically eligible to train a new model. Security/Engineering enforce the gate; Product/Privacy determine need, basis, and conditions. If unclear, **block risky new flows and escalate for review**, rather than renaming them "service improvement".
 
-## 12. Thiết kế vòng đời service account: từ tạo đến thu hồi
+## 12. Service account lifecycle design: creation to revocation
 
-Một tài khoản kỹ thuật không có owner hoặc không biết vì sao được tạo sẽ dễ trở thành quyền vĩnh viễn. Chính sách cấp quyền phải xét cả **account lifecycle** và **data processing lifecycle**.
+Technical accounts lacking owners or clear creation reasons easily become permanent privileges. Provisioning policies must address both **account lifecycle** and **data processing lifecycle**.
 
-### 12.1. Quy trình cấp phát
+### 12.1. Provisioning workflow
 
-1. **Đăng ký workload:** định danh service, môi trường, repository/deployment, owner chính và owner thay thế.
-2. **Mô tả nhu cầu:** operation, dataset, tenant, purpose, recipient, tần suất và thời gian cần.
-3. **Phân loại dữ liệu:** nhóm chủ thể, độ nhạy cảm và ảnh hưởng nếu bị lộ/sử dụng sai.
-4. **Xác minh điều kiện:** Privacy/Legal và Data Owner đánh giá phần xử lý liên quan theo thẩm quyền.
-5. **Thiết kế chính sách quyền:** IAM role, API scopes, field/row filters, network và keys.
-6. **Review/phê duyệt:** tách yêu cầu với phê duyệt khi rủi ro cao, ghi lý do và người chịu trách nhiệm.
-7. **Provision bằng cơ chế được quản lý:** ưu tiên identity ngắn hạn, credential không được chép thủ công.
-8. **Kiểm thử:** test thao tác được phép và các thao tác phải bị từ chối.
-9. **Ghi inventory:** owner, policy version, môi trường, expiry và trigger review.
-10. **Vận hành/thu hồi:** giám sát hành vi, xoay vòng/chấm dứt credential và xử lý dữ liệu do workload tạo.
+1. **Register workload:** identify service, environment, repo/deployment, primary owner, and backup owner.
+2. **Describe need:** operations, datasets, tenants, purposes, recipients, frequency, and duration.
+3. **Classify data:** subject groups, sensitivity, and impact if leaked/misused.
+4. **Verify conditions:** Privacy/Legal and Data Owners assess processing scope per authority.
+5. **Design permission policy:** IAM roles, API scopes, field/row filters, network, and keys.
+6. **Review/approve:** separate requester from approver for high risk; record justification and owners.
+7. **Managed provisioning:** prefer short-lived identities; avoid manual secret copying.
+8. **Test:** verify permitted operations and operations that must fail.
+9. **Record in inventory:** owner, policy version, environment, expiry, and review triggers.
+10. **Operate/revoke:** monitor behavior, rotate/expire credentials, and handle workload-created data.
 
-### 12.2. Trạng thái account
+### 12.2. Account states
 
-| Trạng thái | Ý nghĩa | Kiểm soát |
+| State | Meaning | Controls |
 | --- | --- | --- |
-| REQUESTED | Đang đề nghị tạo quyền | Chưa có credential dùng được |
-| UNDER_REVIEW | Data Owner, Security, Privacy đang xét phạm vi | Không tự nâng thành approved |
-| PROVISIONED | Identity đã được tạo đúng scope | Chưa nhất thiết được phép xử lý mọi dữ liệu |
-| ACTIVE | Có workload và activity đã được duyệt | Monitoring, expiry/review |
-| SUSPENDED | Bị tạm chặn do rủi ro, sự cố hoặc thiếu điều kiện | Không phát hành token mới; xử lý token còn sống tùy thiết kế |
-| ROTATING | Đang thay khóa/token/cert theo quy trình | Không để bí mật cũ tồn tại ngoài thời hạn cần |
-| DECOMMISSIONING | Đang bỏ workload và quyền liên quan | Dừng job, thu hồi và điều phối dữ liệu |
-| REVOKED | Quyền/identity đã bị thu hồi theo scope | Kiểm tra token/session còn hiệu lực và đường bypass |
+| REQUESTED | Access creation proposed | No usable credentials yet |
+| UNDER_REVIEW | Data Owner, Security, Privacy reviewing scope | Cannot self-promote to approved |
+| PROVISIONED | Identity created with exact scope | Not yet guaranteed eligible to process all data |
+| ACTIVE | Approved workload and activity running | Monitoring, expiry/reviews |
+| SUSPENDED | Temporarily blocked due to risk, incident, or missing conditions | Stop issuing new tokens; handle live tokens per design |
+| ROTATING | Replacing keys/tokens/certs per procedure | Prevent old secrets from lingering beyond window |
+| DECOMMISSIONING | Retiring workload and related rights | Halt jobs, revoke, and coordinate data |
+| REVOKED | Permissions/identity revoked within scope | Check live tokens/sessions and bypass paths |
 
-### 12.3. Owner phải là trách nhiệm thật
+### 12.3. Ownership must mean real accountability
 
-Owner chịu trách nhiệm xác nhận workload còn hoạt động, purpose còn cần thiết, quyền còn đúng, sự cố được xử lý và tài khoản được thu hồi khi dịch vụ ngừng. Một mailbox chung không có người chịu trách nhiệm không đủ để chứng minh quản trị.
+Owners verify the workload is still active, purpose still needed, permissions still accurate, incidents handled, and account revoked on retirement. An unmonitored shared mailbox does not prove governance.
 
-### 12.4. Khi tổ chức thay đổi
+### 12.4. When staff or teams change
 
-Developer chuyển nhóm hoặc nhà thầu kết thúc không được làm service account “mồ côi”. Tài khoản kỹ thuật cần gắn với **đơn vị sở hữu hệ thống**, quy trình thay người phụ trách và rà soát khi ứng dụng/vai trò nghiệp vụ thay đổi.
+Developer transfers or contractor exits must not leave "orphaned" service accounts. Technical accounts must bind to **system-owning units**, owner-handoff procedures, and reviews when apps or business roles shift.
 
-## 13. Credential ngắn hạn và workload identity federation
+## 13. Short-lived credentials and workload identity federation
 
-### 13.1. Vì sao không nên nhúng secret lâu dài?
+### 13.1. Why avoid embedding long-lived secrets?
 
-Một API key đặt trong file cấu hình hoặc environment có thể xuất hiện trong CI log, container image, backup, crash report, terminal history hoặc repository. Nếu khóa không hết hạn, nó có thể bị dùng từ nơi không còn thuộc môi trường được tin cậy.
+An API key stored in config files or environment variables can leak into CI logs, container images, backups, crash reports, shell history, or repositories. Without expiration, it can be abused outside trusted environments.
 
-**Ưu tiên khi nền tảng hỗ trợ:** workload được chứng thực bằng danh tính chạy thực tế; hệ thống IAM cấp token giới hạn audience, scope và thời gian. Token có vòng đời ngắn giúp giảm thời gian credential có ích sau khi bị lộ nhưng **không thay thế kiểm soát quyền**.
+**Prefer where supported:** workloads attested via live runtime identity; IAM issues tokens bounded by audience, scope, and time. Short lifetimes reduce exposure windows after leaks, yet **do not replace authorization controls**.
 
-### 13.2. Kiểm tra các claim quan trọng
+### 13.2. Key claims to validate
 
-| Claim/ràng buộc | Vai trò |
+| Claim/constraint | Role |
 | --- | --- |
-| Issuer | Token xuất phát từ nhà cấp tin cậy |
-| Audience | Token chỉ dùng cho API/tài nguyên dự kiến |
-| Subject/workload identity | Là đúng workload/repository/namespace hoặc service |
-| Scope/permission | Chỉ operation được cấp |
-| Expiration/not-before | Token còn hiệu lực trong khoảng thời gian cho phép |
-| Environment binding | Token của dev không dùng được ở prod |
-| Tenant/resource restriction | Quyền không vượt tenant/dataset được duyệt |
-| Proof of possession nếu áp dụng | Giảm khả năng token bị dùng lại bởi bên khác |
+| Issuer | Token originates from trusted issuer |
+| Audience | Token valid only for intended API/resource |
+| Subject/workload identity | Exact workload/repo/namespace or service |
+| Scope/permission | Only granted operations |
+| Expiration/not-before | Token valid within permitted time window |
+| Environment binding | Dev tokens rejected in prod |
+| Tenant/resource restriction | Permissions never exceed approved tenant/dataset |
+| Proof of possession if applicable | Reduces token replay by other parties |
 
-### 13.3. Các rủi ro federation
+### 13.3. Federation risks
 
-- Tin issuer nhưng không kiểm tra audience.
-- Cho mọi nhánh trong repository quyền deploy production.
-- Gán một namespace wildcard cho toàn bộ workload trong cluster.
-- Bỏ kiểm tra `sub`/repository/environment claim dẫn tới impersonation.
-- Lưu token ngắn hạn vào log rồi cấp quyền quá rộng trong thời gian nó còn sống.
-- Dùng cùng identity cho cả job thử và job xử lý PII production.
+- Trusting issuer without checking audience.
+- Granting every repo branch production deploy rights.
+- Assigning a wildcard namespace to all workloads in a cluster.
+- Skipping `sub`/repository/environment checks leading to impersonation.
+- Logging short-lived tokens while granting them broad scope during their lifetime.
+- Sharing one identity between test jobs and production PII jobs.
 
-### 13.4. Vòng đời certificate và mTLS
+### 13.4. Certificate and mTLS lifecycles
 
-mTLS có thể giúp xác thực hai đầu service, nhưng certificate không tự cho biết **quyền dữ liệu**. Cần PKI/trust domain, rotation, thời hạn, chính sách nhận diện service và authorization riêng. Một service có chứng chỉ hợp lệ vẫn phải bị từ chối khi yêu cầu dữ liệu ngoài scope.
+mTLS helps mutually authenticate services, yet certificates do not describe **data permissions**. Require PKI/trust domains, rotation, expiry, service identification policies, and separate authorization. A service with a valid cert must still be denied when requesting out-of-scope data.
 
-## 14. Quản lý secret khi hệ thống chưa hỗ trợ managed identity
+## 14. Managing secrets when systems lack managed identity
 
-Không phải hệ thống legacy hoặc vendor nào cũng cung cấp federation. Khi buộc dùng API key, password hoặc key pair:
+Not all legacy systems or vendors support federation. When forced to use API keys, passwords, or key pairs:
 
-- Lưu trong secret manager hoặc nơi quản lý được bảo vệ; không hardcode trong code, ảnh container, tài liệu hay file cấu hình chia sẻ.
-- Có owner, scope, ngày review và vòng đời rotation/revocation được ghi nhận.
-- Cấp theo **ứng dụng, môi trường và hoạt động**, tránh dùng chung giữa nhiều team.
-- Hạn chế quyền đọc secret, ghi audit truy cập và phát hiện secret xuất hiện trong log/repository.
-- Không truyền secret qua email/chat thường; bảo vệ đường cấp phát.
-- Nếu có thể, ràng buộc IP/network hoặc recipient bổ sung, nhưng không coi IP allowlist là xác thực thay thế.
-- Có playbook thu hồi khi lộ và kiểm tra token/session cũ còn hoạt động hay không.
-- Kiểm soát backup của secret manager và người có quyền khôi phục.
+- Store in a protected secret manager; never hardcode in source, container images, docs, or shared config files.
+- Track owner, scope, review date, and rotation/revocation lifecycle.
+- Issue per **application, environment, and activity**, avoiding cross-team sharing.
+- Restrict secret read permissions, audit secret access, and scan logs/repos for leaks.
+- Never send secrets via plain email/chat; protect provisioning channels.
+- Where possible, bind IP/network or extra recipient checks, without treating IP allowlists as authentication.
+- Maintain leak-revocation playbooks and verify whether old tokens/sessions stay active.
+- Control secret manager backups and who can restore them.
 
-### Tình huống: một key gửi email dùng chung năm hệ thống
+### Scenario: one email-sending key shared across five systems
 
-Khi key bị lộ, tổ chức không biết workload nào đã sử dụng, khó khoanh vùng sự cố và không thể thu hồi riêng một hệ thống mà không ảnh hưởng tất cả. Một phương án tốt hơn là **credential theo service/tenant/scope** (khi vendor hỗ trợ) và audit per-application. Nếu vendor không hỗ trợ, ghi hạn chế này vào vendor risk register và áp dụng biện pháp bù trừ phù hợp.
+When leaked, the organization cannot tell which workload used it, struggles to contain the blast radius, and cannot revoke one system without breaking all five. A better design uses **per-service/tenant/scope credentials** (where vendor supports) and per-application auditing. If the vendor lacks support, log the limitation in the vendor risk register and apply compensating controls.
 
-## 15. Runtime authorization và nguy cơ TOCTOU
+## 15. Runtime authorization and TOCTOU risks
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi hệ thống kiểm tra quyền ở một thời điểm, nhưng thao tác xử lý thực sự diễn ra sau đó khi điều kiện đã thay đổi.
+**TOCTOU (time-of-check to time-of-use)** happens when a system checks access at one moment, then executes later after conditions have changed.
 
-### 15.1. Ví dụ với consent
+### 15.1. Consent example
 
-09:00 — Học viên đã đồng ý nhận gợi ý cá nhân hóa trong tình huống giả định. Job được enqueue.
+09:00 — Learner consents to personalized recommendations in a hypothetical scenario. Job is enqueued.
 
-10:00 — Học viên rút đồng ý.
+10:00 — Learner withdraws consent.
 
-23:00 — Worker chạy job cũ, dùng snapshot `GRANTED` từ 09:00 và xuất dữ liệu sang vendor.
+23:00 — Worker runs the stale job using the 09:00 `GRANTED` snapshot and exports data to a vendor.
 
-**Lỗi:** Quyền của service account còn nguyên, nhưng **điều kiện cho hoạt động** đã không còn. IAM token hợp lệ không giải quyết điều đó.
+**Flaw:** Service account permissions stayed intact, yet **processing conditions** no longer held. A valid IAM token does not solve this.
 
-### 15.2. Nguyên tắc xử lý
+### 15.2. Handling principles
 
-1. Có nguồn sự thật cho chính sách và trạng thái liên quan, với version đáng tin.
-2. Consumer kiểm tra điều kiện hiện hành ngay trước side effect quan trọng.
-3. State mới không bị event cũ đảo ngược một cách tùy tiện.
-4. Retry/replay phải đánh giá lại quyền, purpose, tenant và recipient.
-5. Nếu không thể xác minh, không fail-open cho hoạt động có điều kiện chưa đủ.
-6. Không tạo backlog dữ liệu chưa được phép rồi “gửi bù” sau khi dependency khôi phục.
-7. Đối với tác vụ có nghĩa vụ riêng như thực hiện quyền chủ thể, dùng policy/operation thích hợp, không dùng consent marketing làm điều kiện toàn cục.
+1. Maintain a source of truth for policies and relevant states with trusted versioning.
+2. Consumers check current conditions right before critical side effects.
+3. Newer state must never be arbitrarily overwritten by older events.
+4. Retries/replays must re-evaluate permissions, purpose, tenant, and recipient.
+5. If unverifiable, never fail open on activities lacking confirmed conditions.
+6. Do not queue up unpermitted backlogs to "catch up later" once dependencies recover.
+7. For tasks with separate obligations like subject rights execution, use matching policies/operations instead of global marketing consent flags.
 
-### 15.3. Cần tính toán consistency thực tế
+### 15.3. Account for real-world consistency
 
-Phiên bản, transaction, policy engine, lock, idempotency và khả năng kiểm tra lại có thể kết hợp theo hệ thống. Một `if (isAllowed)` ở đầu hàm không bảo đảm không có race trước khi ghi dữ liệu hoặc gọi vendor.
+Versioning, transactions, policy engines, locks, idempotency, and re-checks can combine per system. A single `if (isAllowed)` at the top of a function does not prevent races before writing data or calling vendors.
 
-## 16. Job, queue và batch: quyền không tự mang theo mãi mãi
+## 16. Jobs, queues, and batches: permissions do not travel forever
 
-Workload đọc event từ queue có thể không biết người tạo event, mục đích ban đầu hoặc việc chủ thể đã đổi lựa chọn. **Không nên cấp worker quyền xử lý tất cả vì nó chạy trong hệ thống nội bộ**.
+Workloads pulling queue events may not know who created the event, the original purpose, or whether the subject changed choices. **Never grant workers unrestricted access just because they run internally.**
 
-### 16.1. Metadata cần được thiết kế
+### 16.1. Metadata to design
 
-| Trường minh họa | Dùng để làm gì? | Cảnh báo |
+| Illustrative field | Purpose | Warning |
 | --- | --- | --- |
-| event_id | Idempotency và truy vết | Không tự chứng minh thẩm quyền |
-| tenant_ref | Ràng buộc tenant | Không tin giá trị do client tự khai |
-| subject_ref | Scope chủ thể | Có thể vẫn là dữ liệu cá nhân cần bảo vệ |
-| purpose_id | Xác định mục đích xử lý | Phải đối chiếu policy được duyệt |
-| operation_id | Phân biệt read, export, delete | Không đổi operation âm thầm |
-| policy_version | So với quyết định hiện hành | Version cũ có thể hết hiệu lực |
-| created_at/expiry | Hạn của message | Timestamp không thay điều kiện pháp lý |
-| recipient_ref | Đích được phê duyệt | Không được tự chọn endpoint mới |
-| schema_version | Giới hạn field và consumer | Tránh đưa trường mới ra ngoài |
+| event_id | Idempotency and tracing | Does not prove authority |
+| tenant_ref | Tenant binding | Never trust client-declared values |
+| subject_ref | Subject scope | May still be protected personal data |
+| purpose_id | Identifies processing purpose | Must match approved policy |
+| operation_id | Distinguishes read, export, delete | Never silently swap operations |
+| policy_version | Compare against current decision | Old versions may be invalid |
+| created_at/expiry | Message lifetime | Timestamps do not replace legal conditions |
+| recipient_ref | Approved destination | Cannot pick arbitrary new endpoints |
+| schema_version | Constrains fields and consumers | Prevents new fields leaking out |
 
-### 16.2. Ba nguyên tắc xử lý queue
+### 16.2. Three queue handling principles
 
-**Producer chỉ phát nội dung được phép:** Không clone toàn bộ hồ sơ để sau này consumer tự lọc. Payload nên chỉ chứa những trường thật cần hoặc tham chiếu bảo vệ.
+**Producers emit only permitted content:** Never clone entire profiles hoping consumers will filter later. Payloads should hold only genuinely needed fields or protected references.
 
-**Consumer có trách nhiệm độc lập:** Xác thực producer, tenant, mục đích, quyền xử lý hiện tại và trạng thái liên quan trước khi đọc/xuất thêm.
+**Consumers hold independent accountability:** Verify producer, tenant, purpose, current processing permissions, and relevant state before reading/exporting further.
 
-**Dead-letter queue cũng là nơi lưu dữ liệu:** Cần quyền truy cập, retention, xử lý replay, logging và xóa/giới hạn theo trường hợp. Không đặt DLQ thành kho chứa PII vĩnh viễn vì “cần debug”.
+**Dead-letter queues also store data:** Require access control, retention, replay checks, logging, and deletion/restriction per case. Never turn DLQs into permanent PII vaults "for debugging".
 
-### 16.3. Idempotency chưa đủ
+### 16.3. Idempotency is not enough
 
-Idempotency giúp cùng instruction không bị thực hiện trùng ngoài ý định, nhưng không tự chứng minh instruction có quyền. Một message cũ có idempotency key chưa dùng vẫn có thể trái purpose mới; **phải xác minh scope trước side effect**.
+Idempotency prevents duplicate execution of an instruction, yet does not prove the instruction stays authorized. An old message with an unused idempotency key can still violate a newer purpose; **verify scope before side effects**.
 
-### 16.4. Transactional outbox cũng chưa đủ
+### 16.4. Transactional outbox is also not enough
 
-Outbox giúp phối hợp ghi dữ liệu và phát event đáng tin hơn, nhưng **không tự bảo đảm event được phép gửi cho vendor**, không tự xử lý withdrawal hoặc xóa mọi bản sao. Policy enforcement và đối chiếu kết quả vẫn cần thiết.
+Outbox improves reliability between DB writes and event publishing, yet **does not ensure events are eligible for vendors**, handle withdrawals, or clean downstream copies. Policy enforcement and reconciliation remain necessary.
 
-## 17. CI/CD, Dev/Test và service account production
+## 17. CI/CD, Dev/Test, and production service accounts
 
-Một CI runner có thể đọc source code, chạy dependency chưa tin cậy và tạo artifact. Nếu runner dev có quyền đọc production data hoặc key, người có quyền sửa test có thể kích hoạt thao tác production trái mục đích.
+A CI runner reads source code, executes untrusted dependencies, and builds artifacts. If dev runners hold production data read rights or keys, anyone able to edit tests can trigger out-of-purpose production actions.
 
-### Nguyên tắc phân tách
+### Separation principles
 
-| Nhu cầu | Phương án |
+| Need | Approach |
 | --- | --- |
-| Pull request/test | Identity không có quyền prod; dữ liệu synthetic |
-| Build artifact | Quyền tối thiểu cho registry/artifact, không gắn database credentials |
-| Deploy staging | Identity/secret và tenant sandbox riêng |
-| Deploy production | Quyền chuyên biệt, branch/review/approval gate theo rủi ro |
-| Migration production | Identity tạm với permission chuyên biệt, backup/rollback/test |
-| DR exercise | Scope và môi trường được đánh giá, không dùng prod dump làm fixture |
-| Vendor sandbox | Key/recipient test riêng, không có side effect thật |
+| Pull request/test | Identity with zero prod access; synthetic data |
+| Build artifacts | Minimal registry/artifact permissions; no database credentials |
+| Deploy staging | Separate sandbox identities/secrets and tenants |
+| Deploy production | Dedicated permissions, risk-gated branches/reviews/approvals |
+| Production migrations | Temporary identity with specialized rights, backup/rollback/tests |
+| DR drills | Evaluated scope/environment; never use prod dumps as fixtures |
+| Vendor sandbox | Separate test keys/recipients; zero real side effects |
 
-### Negative tests nên có
+### Negative tests to include
 
-- Runner trên nhánh feature thử lấy secret prod: bị từ chối.
-- Service token staging gọi API prod: bị từ chối.
-- Identity deploy không có quyền đọc bảng PII production ngoài nhu cầu.
-- Test không gọi được SMS/email production chỉ vì config fallback.
-- Code build cố dump environment variables: không có production secrets được cung cấp.
-- Tài khoản migration hết hạn/thu hồi không tiếp tục thao tác sau cửa sổ.
+- Feature-branch runner tries reading prod secrets: denied.
+- Staging service token calls prod API: rejected.
+- Deploy identity lacks read access to production PII tables beyond need.
+- Tests cannot trigger production SMS/email via config fallbacks.
+- Build script tries dumping env vars: zero production secrets present.
+- Expired/revoked migration account cannot act past window.
 
-### Cẩn trọng với log và artifact
+### Watch logs and artifacts
 
-Credential hoặc bản ghi cá nhân có thể lọt vào terminal, artifact, container layer, snapshot và cache. Kiểm tra secret scanning, lifecycle và phạm vi người đọc. Xóa một file trong commit mới không tự xóa những bản sao đã được phân phối.
+Credentials or personal records can leak into terminals, artifacts, container layers, snapshots, and caches. Enforce secret scanning, lifecycles, and reader scope. Removing a file in a new commit does not erase already-distributed copies.
 
-## 18. Các service dùng chung một credential: vì sao cần tránh?
+## 18. Services sharing one credential: why avoid it?
 
-### Tình huống
+### Scenario
 
-Ba microservice `web-api`, `analytics-worker` và `email-export` dùng chung `svc-platform-admin`, có quyền đọc/write tất cả dataset.
+Three microservices `web-api`, `analytics-worker`, and `email-export` share `svc-platform-admin`, holding read/write across all datasets.
 
-| Vấn đề | Hậu quả |
+| Issue | Consequence |
 | --- | --- |
-| Không phân biệt caller | Audit không thể xác định service nào thực hiện thao tác |
-| Quyền lớn nhất được chia cho mọi service | Một lỗ hổng ở worker mở quyền toàn hệ thống |
-| Không thu hồi riêng | Tắt key ảnh hưởng nhiều dịch vụ cùng lúc |
-| Dùng chung giữa môi trường | Test có thể truy cập dữ liệu thật |
-| Mục đích bị gộp | Job mới sử dụng dữ liệu dễ vượt purpose |
-| Khó phân tầng rủi ro | Incident response không biết phạm vi thông tin bị ảnh hưởng |
+| Indistinguishable callers | Audits cannot tell which service acted |
+| Highest privilege shared by all | One bug in a worker exposes the whole system |
+| Cannot revoke individually | Disabling a key breaks multiple services at once |
+| Shared across environments | Tests can reach real data |
+| Merged purposes | New jobs easily exceed purpose using existing rights |
+| Hard to tier risk | Incident response cannot scope affected data |
 
-### Thiết kế cải tiến
+### Improved design
 
-Tạo danh tính riêng `svc-web-api-prod`, `svc-analytics-prod`, `svc-email-prod` với quyền theo operation, resource, tenant, recipient và điều kiện. Ghi owner và đường cấp phép. Chỉ cho workload thực tế dùng identity của nó bằng federation/namespace/binding tin cậy.
+Create distinct identities `svc-web-api-prod`, `svc-analytics-prod`, `svc-email-prod` scoped by operation, resource, tenant, recipient, and conditions. Document owners and approval paths. Restrict workloads to their exact identities via trusted federation/namespaces/bindings.
 
-### Ngoại lệ legacy
+### Legacy exceptions
 
-Nếu không thể tách ngay, ưu tiên giảm quyền account chung, phân tách đường mạng, giám sát endpoint/resource, áp dụng service-level authorization và kế hoạch migration có thời hạn. **Không coi rủi ro đã được xử lý chỉ vì đổi tên tài khoản chung.**
+If immediate splitting is impossible, prioritize reducing the shared account's permissions, isolating network paths, monitoring endpoints/resources, enforcing service-level authorization, and setting a time-bound migration plan. **Never consider a risk resolved merely by renaming the shared account.**
 
-## 19. Privileged service account, break-glass và separation of duties
+## 19. Privileged service accounts, break-glass, and separation of duties
 
-Một số tác vụ cần quyền nhạy cảm: schema migration, khôi phục backup, điều tra, xóa có phạm vi lớn, quản lý khóa. Không nên trộn vào quyền runtime thường trực.
+Certain tasks require sensitive privileges: schema migrations, backup restores, investigations, large-scope deletions, key management. Never mix them into standing runtime permissions.
 
-### 19.1. Quản trị quyền đặc biệt
+### 19.1. Managing privileged access
 
-- Ghi rõ thao tác, dataset và thời gian cần.
-- Người đề xuất và người phê duyệt tách nhau theo rủi ro.
-- Dùng JIT/time-bound grant hoặc điều kiện truy cập ngắn hạn.
-- Có kế hoạch rollback hoặc xử lý khi tác vụ thất bại một phần.
-- Ghi metadata audit, người/workload, lý do, kết quả và kết nối tới case.
-- Tự thu hồi khi công việc kết thúc; review quyền thực tế còn lại.
+- Specify exact operations, datasets, and durations needed.
+- Separate requester and approver commensurate with risk.
+- Use JIT/time-bound grants or short-lived access conditions.
+- Plan rollbacks or partial-failure handling.
+- Log audit metadata, person/workload, reason, outcome, and case link.
+- Auto-revoke upon completion; review remaining effective rights.
 
-### 19.2. Break-glass không là đường vòng mặc định
+### 19.2. Break-glass is not a default shortcut
 
-Một cơ chế khẩn cấp cần được thiết kế **trước sự cố**, có xác thực, giới hạn, alert, owner và review sau sử dụng. Không dùng shared root password hoặc key backup để đáp ứng yêu cầu “cho debug nhanh” hằng ngày.
+Emergency mechanisms must be designed **before incidents**, with auth, limits, alerts, owners, and post-use reviews. Never use shared root passwords or backup keys to satisfy daily "quick debug" requests.
 
-### 19.3. Tách nhiệm vụ trong DSAR
+### 19.3. Separating duties in DSARs
 
-Người có quyền tạo request xóa không nên tự ý dùng service account xóa mọi hồ sơ. Quy trình cần **xác minh chủ thể, đánh giá phạm vi/quyền/ngoại lệ, thực thi theo dữ liệu, kiểm chứng và phản hồi** với trách nhiệm phân định.
+Someone permitted to create erasure requests should not arbitrarily use a service account to wipe any profile. Workflows need **subject verification, scope/rights/exception review, data-scoped execution, verification, and response** with clear separation.
 
-## 20. Service account trong luồng DSAR
+## 20. Service accounts in DSAR flows
 
-Khi một người yêu cầu truy cập, sửa hoặc xóa dữ liệu, service account có thể điều phối nhiều kho. Đây là những quyền có tác động lớn, cần **scope theo case thay vì quyền toàn năng không điều kiện**.
+When someone requests access, correction, or deletion, service accounts may coordinate across multiple stores. These are high-impact rights needing **case-bound scope instead of unconditional omnipotence**.
 
-### 20.1. Chức năng khác nhau cần danh tính/quyền khác nhau
+### 20.1. Different functions need different identities/permissions
 
-| Service/operation | Quyền hợp lý | Rủi ro cần phòng |
+| Service/operation | Reasonable permissions | Risks to prevent |
 | --- | --- | --- |
-| DSAR intake | Tạo case, ghi thời điểm và metadata cần thiết | Làm mất yêu cầu hoặc thu quá nhiều giấy tờ |
-| Identity verification | Đánh giá yếu tố xác minh qua kênh phù hợp | Giả mạo requester, lộ dữ liệu người khác |
-| Case policy review | Đọc quyền/ngoại lệ/retention đã được phê duyệt | Phê duyệt tự động ngoài điều kiện |
-| DSAR export worker | Đọc đúng dataset và subject scope | Xuất nhầm tenant, ghi PII vào logs |
-| Correction worker | Sửa phần được duyệt | Ghi đè bản ghi người khác |
-| Deletion worker | Xóa/hạn chế theo dataset và retention | Xóa sai, bỏ sót downstream |
-| Vendor orchestrator | Gửi instruction đến recipient được duyệt | Gửi tràn payload hoặc sai vendor |
-| Verification worker | Đối chiếu bằng chứng sau thao tác | Gắn COMPLETED khi chỉ nhận ACK |
+| DSAR intake | Create case, log timestamps and needed metadata | Dropping requests or over-collecting IDs |
+| Identity verification | Assess verification factors via fitting channel | Requester impersonation, leaking others' data |
+| Case policy review | Read approved rights/exceptions/retention | Auto-approving out-of-condition requests |
+| DSAR export worker | Read exact approved dataset and subject | Including third parties or wrong tenants |
+| Correction worker | Modify approved portions | Overwriting others' records |
+| Deletion worker | Delete/restrict by dataset and retention | Deleting wrong items, missing downstream |
+| Vendor orchestrator | Send instructions to approved recipients | Sending overbroad payloads or wrong vendor |
+| Verification worker | Reconcile post-action evidence | Marking COMPLETED on mere ACK |
 
-### 20.2. Identity của case không thay thế quyền của chủ thể
+### 20.2. Case identity does not replace subject rights
 
-Một case có `subject_ref` nhưng có thể chứa dữ liệu người khác, ví dụ đơn hàng của người mua và người nhận. Cần kiểm tra quyền theo loại yêu cầu, từng dữ liệu, trường và bên nhận. Không trả toàn bộ hồ sơ chỉ vì requester sở hữu một ID.
+A case has a `subject_ref` yet can involve others' data, such as orders involving a buyer and a recipient. Check permissions per request type, data item, field, and recipient. Never return full records merely because the requester holds an ID.
 
-### 20.3. Phân biệt trạng thái xử lý
+### 20.3. Distinguishing processing statuses
 
-| Trạng thái | Chứng minh | Không tự suy ra |
+| Status | Proves | Must not infer |
 | --- | --- | --- |
-| RECEIVED | Yêu cầu đã được ghi nhận | Quyền đã được xác minh |
-| APPROVED_FOR_ACTION | Scope đã được phê duyệt | Mọi hệ thống đã xóa/trả |
-| EXECUTED | Operation đã chạy tại nơi được kiểm tra | Các bản sao/vendor đã hoàn tất |
-| PARTIAL/UNVERIFIED | Có nơi chưa xác minh hoặc lỗi | Được phép đóng case hoàn toàn |
-| VERIFIED | Đã đối chiếu kết quả theo scope | Không còn bất kỳ bản sao không quan sát nào trên đời |
+| RECEIVED | Request recorded | Authority verified |
+| APPROVED_FOR_ACTION | Scope approved | All systems erased/returned |
+| EXECUTED | Operation ran at checked target | Copies/vendors finished |
+| PARTIAL/UNVERIFIED | Unverified or failed targets remain | Safe to close entire case |
+| VERIFIED | Reconciled outputs within scope | Zero unobserved copies exist anywhere |
 
-### 20.4. Khi dependency lỗi
+### 20.4. When dependencies fail
 
-Lỗi identity verification không cho phép tự xuất dữ liệu. Nhưng DSAR intake cần có cơ chế ghi nhận hoặc kênh dự phòng an toàn khi phù hợp, không khiến yêu cầu biến mất. Quy trình phải theo dõi deadline pháp lý thực tế và chuyển owner khi có nguy cơ trễ.
+An identity verification outage does not permit auto-exporting data. Still, DSAR intake needs safe capture or fallback channels where fitting so requests are never lost. Workflows must track real statutory deadlines and escalate to owners if delay risks arise.
 
-## 21. Quyền dữ liệu khi lưu, xóa và khôi phục backup
+## 21. Data permissions across retention, deletion, and backup restores
 
-### 21.1. Retention service cần quyền hẹp hơn admin
+### 21.1. Retention services need narrower rights than admins
 
-Một retention worker thường cần:
+A retention worker typically needs to:
 
-- Đọc rule được phê duyệt và phiên bản rule.
-- Xác định bản ghi đến hạn, scope, ngoại lệ hợp lệ.
-- Thao tác xóa/hạn chế đúng dataset và tenant.
-- Ghi kết quả tối thiểu, retry và báo lỗi.
+- Read approved rules and rule versions.
+- Identify due records, scopes, and valid exceptions.
+- Execute deletion/restriction on exact datasets and tenants.
+- Log minimal results, retry, and report errors.
 
-Nó **không tự có quyền xóa toàn bộ dữ liệu production** hoặc bỏ qua legal hold. Quyền kỹ thuật phải phối hợp với quyết định retention do Product/Data Owner và Privacy/Legal xác minh.
+It **does not get blanket rights to delete all production data** or ignore legal holds. Technical rights must coordinate with retention decisions verified by Product/Data Owners and Privacy/Legal.
 
-### 21.2. Xóa ở database chính chưa đủ
+### 21.2. Primary DB deletion is not enough
 
-Một lệnh `DELETE` có thể không tác động tới search index, cache, data warehouse, event replay, feature store, export, logs, vendor và backup. Các tài khoản xử lý từng nơi cần nhiệm vụ, phạm vi và bằng chứng riêng.
+A `DELETE` statement may leave search indexes, caches, data warehouses, event replays, feature stores, exports, logs, vendors, and backups untouched. Service accounts handling each store need dedicated tasks, scopes, and evidence.
 
-### 21.3. Khôi phục backup có thể khôi phục cả quyền cũ
+### 21.3. Backup restores can resurrect old permissions
 
-Restore snapshot IAM/policy hoặc DB cũ có thể làm dữ liệu đã bị xóa/hạn chế xuất hiện lại, hoặc hồi sinh service account đã thu hồi. DR runbook nên có bước:
+Restoring old IAM/policy or DB snapshots can revive erased/restricted data or reactivate revoked service accounts. DR runbooks should include:
 
-1. Đánh giá snapshot và phạm vi hoạt động được phép.
-2. Khôi phục trong boundary và quyền phù hợp.
-3. Áp dụng lại những quyết định quyền, consent/withdrawal, retention/xóa cần thiết.
-4. Kiểm tra service principals, secrets, key và các grant đã thu hồi.
-5. Test không có job cũ phát sinh xử lý mới ngoài scope.
-6. Chỉ mở dịch vụ sau khi kiểm chứng các bất biến cần thiết.
+1. Assessing snapshots and permitted operational scope.
+2. Restoring within appropriate boundaries and rights.
+3. Reapplying necessary rights, consent/withdrawal, and retention/deletion decisions.
+4. Checking service principals, secrets, keys, and revoked grants.
+5. Testing that stale jobs do not trigger out-of-scope processing.
+6. Opening services only after verifying required invariants.
 
-### 21.4. Backup account có quyền nhạy cảm
+### 21.4. Backup accounts hold sensitive permissions
 
-Service backup thường cần đọc nhiều dữ liệu, do đó phải hạn chế nơi ghi, mã hóa, loại thao tác, khả năng restore, người có quyền, thời hạn và audit. Không dùng account backup để phục vụ API nghiệp vụ hoặc debug.
+Backup services often need broad read access; therefore restrict write targets, encryption, operation types, restore capabilities, authorized operators, expiry, and audits. Never use backup accounts to serve business APIs or debugging.
 
-## 22. Quyền truy cập của vendor và service account bên thứ ba
+## 22. Vendor access and third-party service accounts
 
-### 22.1. Vendor không nên nhận credential chung của tổ chức
+### 22.1. Vendors must not receive organization-wide credentials
 
-Khi vendor cần gọi API, hãy cấp identity/credential riêng cho **vendor, môi trường, tenant và operation** theo khả năng nền tảng, không chia sẻ key của backend chính hoặc tài khoản admin nội bộ.
+When vendors call APIs, issue dedicated identities/credentials scoped by **vendor, environment, tenant, and operation** as platform capabilities allow—never share main backend keys or internal admin accounts.
 
-### 22.2. Bốn kiểm soát bắt buộc phải xem xét
+### 22.2. Four mandatory controls to evaluate
 
-| Kiểm soát | Vì sao |
+| Control | Why |
 | --- | --- |
-| Xác thực và ràng buộc recipient | Ngăn vendor khác/tenant khác dùng credential |
-| Scope theo dữ liệu, hành động và mục đích | Không xuất hay sửa dữ liệu ngoài hợp đồng |
-| Rotation/revocation và expiry | Có thể dừng truy cập khi sự cố hoặc kết thúc hợp đồng |
-| Audit/reconciliation | Biết request đã gửi, thực thi và bên nhận thực tế |
+| Authentication and recipient binding | Prevents other vendors/tenants reusing credentials |
+| Scope by data, action, and purpose | Blocks exporting or editing data beyond contract |
+| Rotation/revocation and expiry | Halts access on incidents or contract termination |
+| Audit/reconciliation | Tracks sent requests, executions, and actual recipients |
 
-### 22.3. Nếu vendor có subprocessor
+### 22.3. If vendors use subprocessors
 
-Đánh giá data flow, role, mục đích, access, vị trí lưu, hỗ trợ quyền và retention theo quy định áp dụng. Không mặc nhiên chuyển cùng credential sang subprocessor không được xét. Dữ liệu mà vendor tiếp tục chia sẻ cần được quản trị và kiểm chứng theo chuỗi trách nhiệm.
+Evaluate data flows, roles, purposes, access, storage locations, rights support, and retention under applicable rules. Never automatically transfer credentials to unassessed subprocessors. Data further shared by vendors must be governed and verified down the accountability chain.
 
-### 22.4. Khi hợp đồng kết thúc
+### 22.4. When contracts end
 
-Thu hồi token, ngắt route/webhook, dừng job export, xóa secret trong secret manager theo quy trình, kiểm tra các bản sao và instruction trả/xóa dữ liệu phù hợp. **Thu hồi service account không tự chứng minh vendor đã xóa dữ liệu nhận trước đó.**
+Revoke tokens, cut routes/webhooks, stop export jobs, delete secrets in secret managers per procedure, and check copies plus appropriate data return/deletion instructions. **Revoking a service account does not prove the vendor deleted previously received data.**
 
-## 23. Logging, monitoring và audit cho non-human identities
+## 23. Logging, monitoring, and auditing for non-human identities
 
-Tài khoản dịch vụ chạy tự động, có thể tạo hàng triệu request; log toàn bộ body vừa tốn tài nguyên vừa tạo rủi ro PII mới.
+Service accounts run automatically and can generate millions of requests; logging full bodies wastes resources and creates new PII risks.
 
-### 23.1. Log metadata gì?
+### 23.1. What metadata to log?
 
-| Trường gợi ý | Công dụng | Giới hạn |
+| Suggested field | Usefulness | Limitations |
 | --- | --- | --- |
-| occurred_at | Dòng thời gian | Thời điểm cũng có thể giúp liên kết người |
-| workload_ref | Workload gọi | Không ghi credential |
-| environment/tenant_ref | Cô lập vùng và phạm vi | Phân quyền audit theo tenant |
-| operation_id | Phân biệt đọc, xuất, xóa | Không ghi payload |
-| dataset_ref/purpose_id | Hiểu hoạt động dữ liệu | Không khẳng định legal basis chỉ từ nhãn |
-| policy_version | Truy vết quyết định | Cần giữ source và lịch sử policy |
-| decision/reason_code | Cho phép, từ chối, review | Không trả dữ liệu nhạy cảm trong reason |
-| recipient_ref | Theo dõi bên nhận | Không nhúng URL có token |
-| correlation_ref | Nối request–job–vendor | Identifier này có thể còn là dữ liệu liên kết |
-| side_effect_status | Đã thực thi đến đâu | Không tự coi ACK là VERIFIED |
+| occurred_at | Timeline | Timestamps can still help link individuals |
+| workload_ref | Calling workload | Never log credentials |
+| environment/tenant_ref | Zone and scope isolation | Authorize audit access by tenant |
+| operation_id | Distinguish read, export, delete | Never log payloads |
+| dataset_ref/purpose_id | Understand data activity | Label alone never proves legal basis |
+| policy_version | Trace decision | Keep policy source and history |
+| decision/reason_code | Allow, deny, review | Never leak sensitive data in reasons |
+| recipient_ref | Track recipients | Never embed tokenized URLs |
+| correlation_ref | Link request–job–vendor | Identifier itself may be linkable data |
+| side_effect_status | Execution progress | Never treat ACK as VERIFIED |
 
-### 23.2. Ví dụ audit tối thiểu
+### 23.2. Minimal audit example
 
 ~~~json
 {
@@ -682,65 +682,65 @@ Tài khoản dịch vụ chạy tự động, có thể tạo hàng triệu requ
 }
 ~~~
 
-Đây là bản ghi giả lập. Các `*_ref`, timestamp và trace có thể liên kết tới cá nhân; phải có mục đích, quyền đọc, bảo vệ và retention phù hợp. Không ghi `Authorization` header, access token, raw request/response, địa chỉ email hoặc tiến độ học chi tiết vào log audit chung.
+This is a synthetic record. `*_ref` values, timestamps, and traces can link to individuals; protect with appropriate purpose, read access, safeguards, and retention. Never write `Authorization` headers, access tokens, raw requests/responses, emails, or detailed learning progress to general audit logs.
 
-### 23.3. Tín hiệu giám sát quan trọng
+### 23.3. Key monitoring signals
 
-- Service account truy cập dataset chưa từng dùng.
-- Identity staging sử dụng tại production.
-- Token từ workload/vùng không phù hợp.
-- Role/grant được mở rộng sau deploy mà không có approval.
-- Số lần `EXPORT` hoặc `DECRYPT` tăng bất thường.
-- Quyền truy cập ngoài tenant hoặc purpose bị chặn.
-- Service account lâu không dùng nhưng vẫn có privilege cao.
-- Dữ liệu được chuyển tới recipient/endpoint chưa nằm trong data map.
-- Credential lộ trong repository, CI log hoặc crash dump.
-- Job xóa/DSAR thực thi một phần hoặc replay dữ liệu cũ.
+- Service account accessing a previously unused dataset.
+- Staging identity used in production.
+- Token originating from unexpected workload/region.
+- Role/grant expanded post-deploy without approval.
+- Abnormal spikes in `EXPORT` or `DECRYPT`.
+- Blocked cross-tenant or out-of-purpose access attempts.
+- Long-dormant service account holding high privileges.
+- Data transmitted to a recipient/endpoint absent from the data map.
+- Credentials leaked in repositories, CI logs, or crash dumps.
+- Partial erasure/DSAR executions or stale data replays.
 
-### 23.4. Thiếu log không đồng nghĩa không có xử lý
+### 23.4. Missing logs do not mean zero processing
 
-Khi điều tra, phải biết audit có bao phủ **database, API, queue, client-side SDK, KMS, vendor và đường export** hay không. Một event `DENY` ở API không chứng minh một SDK browser chưa gửi dữ liệu tới bên thứ ba.
+During investigations, check whether audits cover **databases, APIs, queues, client-side SDKs, KMS, vendors, and export paths**. A `DENY` event at the API does not prove a browser SDK didn't transmit data to a third party.
 
-## 24. Confused deputy, impersonation và token misuse
+## 24. Confused deputy, impersonation, and token misuse
 
 ### 24.1. Confused deputy
 
-Một service có quyền đọc mọi đơn hàng nhận tham số `customerId` từ client. Người dùng chỉ được xem đơn của mình nhưng sửa tham số sang người khác. Service account dùng quyền rộng để lấy dữ liệu và trả về.
+A service permitted to read all orders accepts a `customerId` parameter from a client. The user should only see their own orders yet swaps the parameter to someone else's. The service account uses its broad access to fetch and return the data.
 
-**Điểm yếu:** Workload đã xác thực nhưng không đối chiếu **thẩm quyền của actor gốc và quan hệ với tài nguyên**. Không nên cho dịch vụ bỏ qua authorization chỉ vì nó nằm trong mạng nội bộ.
+**Weakness:** The workload authenticated properly yet failed to verify the **originating actor's authority and resource relationship**. Never let services skip authorization simply because they sit on the internal network.
 
 ### 24.2. Service impersonation
 
-Một attacker tạo workload đặt cùng tên với service tin cậy, hoặc dùng token bị đánh cắp. Nếu IAM binding chỉ dựa vào chuỗi `service_name` dễ giả, quyền có thể cấp sai.
+An attacker spins up a workload sharing a trusted service's name, or steals a token. If IAM bindings rely solely on forgeable `service_name` strings, permissions can be mis-granted.
 
-**Cần kiểm tra:** issuer, subject, audience, environment, identity binding, thời hạn token và policy resource. Display name không phải bằng chứng danh tính.
+**Must verify:** issuer, subject, audience, environment, identity binding, token expiry, and resource policies. Display names are not identity proof.
 
 ### 24.3. Token replay
 
-Một access token bị chép qua log hoặc cache; bên khác dùng lại trước khi token hết hạn. Giảm rủi ro bằng token ngắn hạn, audience đúng, kiểm soát scope, mạng/thiết bị hoặc proof-of-possession khi phù hợp, bảo vệ log và khả năng thu hồi. Không dùng token ngắn hạn làm lý do bỏ cảnh báo credential leakage.
+An access token leaks into logs or caches; another party replays it before expiry. Mitigate via short lifetimes, exact audiences, scope limits, network/device or proof-of-possession checks where appropriate, log protection, and revocation. Never use short token lifetimes to skip alerting on credential leaks.
 
-### 24.4. Deputy chain giữa service
+### 24.4. Deputy chain across services
 
 ~~~mermaid
 flowchart LR
-    U["Actor người dùng"] --> A["API gateway"]
+    U["Human actor"] --> A["API gateway"]
     A --> B["Service A<br/>identity A"]
     B --> C["Service B<br/>identity B"]
     C --> DB[("Dataset")]
-    A -.-> X["Actor context được xác thực"]
+    A -.-> X["Authenticated actor context"]
     X -.-> B
     X -.-> C
 ~~~
 
-Service B cần biết **đây là request được ủy quyền cho actor/scope nào**, thay vì chỉ tin Service A thuộc allowlist. Tùy kiến trúc có thể truyền delegated token, authorization context được ký hoặc tham chiếu tới policy server; không mù quáng chuyển token người dùng hoặc cho service A tự tạo bất kỳ claim nào.
+Service B needs to know **which actor/scope authorized the request**, rather than blindly trusting Service A on an allowlist. Depending on architecture, pass delegated tokens, signed authorization contexts, or query a policy server; never blindly forward raw user tokens or let Service A mint arbitrary claims.
 
-### 24.5. Khi nào không cần actor người dùng?
+### 24.5. When is no human actor needed?
 
-Retention job, metrics aggregate hoặc backup có thể là **system-initiated operations**. Chúng vẫn cần một owner, purpose/condition và scope kỹ thuật riêng, không tự trở thành “user vô hình có toàn quyền”. Không giả mạo một userId để qua middleware authorization.
+Retention jobs, aggregate metrics, or backups can be **system-initiated operations**. They still need an owner, purpose/conditions, and dedicated technical scope—never becoming "invisible omnipotent users". Never spoof a fake `userId` just to pass authorization middleware.
 
-## 25. Policy-as-code minh họa: service account và data access contract
+## 25. Policy-as-code illustration: service account and data access contract
 
-Mẫu dưới đây không gắn với công cụ IAM cụ thể. Nó biểu diễn **ý định kiểm soát** và những điều kiện phải kiểm thử, không tự tạo quyền pháp lý.
+The template below is not tied to a specific IAM tool. It expresses **control intent** and testable conditions, granting no legal rights on its own.
 
 ~~~yaml
 principal_id: "svc-learning-recommender-prod"
@@ -808,20 +808,20 @@ approval:
   deployment_gate: "NOT_APPROVED_FOR_PERSONAL_DATA"
 ~~~
 
-### Cách đọc mẫu
+### How to read the template
 
-- **Principal và workload binding:** Ai thật sự chạy với danh tính này?
-- **Permissions:** Thao tác nào, dataset/field và tenant/chủ thể nào?
-- **Purpose:** Hoạt động xử lý nào đang được thực hiện; quyền/điều kiện đã được xác minh chưa?
-- **Credential controls:** Credential có bị dùng lại ở môi trường khác không?
-- **Tests:** Có bằng chứng chặn những đường trái phạm vi không?
-- **Approval:** `PENDING` nghĩa là chưa cho phép xử lý dữ liệu cá nhân thật trong phạm vi được đề xuất.
+- **Principal and workload binding:** Who actually runs under this identity?
+- **Permissions:** Which operations, datasets/fields, and tenants/subjects?
+- **Purpose:** Which processing activity runs; have rights/conditions been verified?
+- **Credential controls:** Can credentials be reused in other environments?
+- **Tests:** Is there evidence blocking out-of-scope paths?
+- **Approval:** `PENDING` means zero permission to process real personal data within the proposed scope yet.
 
-Một file policy dù viết đầy đủ **không có tác dụng nếu không được gắn với enforcement points**. Product/Data Owner/Privacy cần định nghĩa và phê duyệt các điều kiện liên quan; Security/Engineering triển khai và chứng minh.
+Even a thorough policy file **does nothing unless wired to enforcement points**. Product/Data Owners/Privacy define and approve relevant conditions; Security/Engineering implement and prove them.
 
-## 26. Giả mã TypeScript: chặn xử lý theo danh tính, dữ liệu và mục đích
+## 26. TypeScript pseudocode: blocking processing by identity, data, and purpose
 
-Mẫu sau thể hiện một cổng kiểm tra trừu tượng, nơi workload đã được xác thực nhưng chưa được mặc nhiên đọc dữ liệu. Nó **không** thay thế một implementation đã được threat-model và kiểm thử.
+This pattern illustrates an abstract gate where an authenticated workload is not granted data reads by default. It **does not** replace a threat-modeled, tested implementation.
 
 ~~~typescript
 type Principal = {
@@ -903,506 +903,506 @@ async function perform(
     return { status: "NOT_EXECUTED" };
   }
 
-  // Thực tế phải xử lý race/TOCTOU ở điểm side effect.
-  // Recheck hoặc transaction/version binding được yêu cầu.
+  // Real systems must handle race/TOCTOU at side-effect execution.
+  // Recheck or transaction/version binding is required.
   return executeScopedWithVersionCheck(
     principal, intent, decision.policyVersion
   );
 }
 ~~~
 
-### Điểm cần review trước production
+### Points to review before production
 
-| Kiểm soát | Vấn đề nếu bỏ qua |
+| Control | Issue if omitted |
 | --- | --- |
-| Token signature/issuer/audience | Bên khác có thể mạo danh workload |
-| Server-side tenant/subject binding | Đọc hoặc xóa nhầm người |
-| Resource/field allowlist | Dữ liệu được đọc/truyền quá mức |
-| Purpose/condition check | Xử lý sai mục đích dù có quyền kỹ thuật |
-| Policy và choice version | Job cũ vượt trạng thái mới |
-| Transaction/recheck gần side effect | Quyền bị thay đổi giữa check và use |
-| Recipient authorization | Export tới vendor sai |
-| Idempotency/replay control | Job trùng hoặc sự kiện cũ gây tác động |
-| Safe error handling | Error làm lộ dữ liệu hoặc fail-open |
-| Test/audit | Không có bằng chứng về kiểm soát hiệu quả |
+| Token signature/issuer/audience | Others can impersonate workload |
+| Server-side tenant/subject binding | Reading or deleting wrong person |
+| Resource/field allowlists | Over-reading or over-transmitting data |
+| Purpose/condition check | Out-of-purpose processing despite technical rights |
+| Policy and choice versions | Stale jobs override newer states |
+| Transaction/recheck near side effect | Permissions change between check and use |
+| Recipient authorization | Exporting to wrong vendor |
+| Idempotency/replay control | Duplicate jobs or old events trigger side effects |
+| Safe error handling | Errors leak data or fail open |
+| Tests/audits | No proof controls actually work |
 
-**Giới hạn của ví dụ:** Chưa có schema validation, cryptographic verification, trust bootstrap, rate limiting, row/column policy implementation, transaction thật, kiểm tra người đại diện, retention/exception logic hay chi tiết luật. Không copy-paste sử dụng như một hệ cấp phép hoàn chỉnh.
+**Example limits:** Lacks schema validation, cryptographic verification, trust bootstrapping, rate limiting, row/column implementation, real transactions, representative checks, retention/exception logic, and legal specifics. Never copy-paste as a complete authorization system.
 
-## 27. Incident response khi service account bị lộ hoặc lạm dụng
+## 27. Incident response when a service account is compromised or misused
 
-### 27.1. Dấu hiệu
+### 27.1. Signals
 
-- Service identity gọi API từ vị trí/network khác thường.
-- Một workload nhỏ đột nhiên xuất nhiều dataset hoặc hàng loạt object.
-- Token/API key xuất hiện trong repository hoặc log.
-- Có `Decrypt` trên khóa không gắn với activity thông thường.
-- Service account truy cập dữ liệu nhạy cảm không có task tương ứng.
-- Một credential cũ tiếp tục được dùng sau khi workload đã retire.
-- Vendor token được gọi từ endpoint hoặc tenant không được phê duyệt.
+- Service identity calls APIs from unusual locations/networks.
+- A small workload suddenly exports numerous datasets or bulk objects.
+- Tokens/API keys appear in repositories or logs.
+- `Decrypt` calls occur on keys unrelated to normal activity.
+- Service account accesses sensitive data without corresponding tasks.
+- Old credentials continue working after workload retirement.
+- Vendor tokens called from unapproved endpoints or tenants.
 
-### 27.2. Quy trình xử lý
+### 27.2. Response process
 
-1. **Triage:** Xác minh nguồn cảnh báo, loại account, scope, mức quyền và dữ liệu có thể bị ảnh hưởng.
-2. **Containment:** Hạn chế/thu hồi credential hoặc grant theo phương án rủi ro; không mở quyền tạm không kiểm soát.
-3. **Thu thập bằng chứng tối thiểu:** Timeline, identity, resource, action, recipient, policy version, kết quả và điểm mù.
-4. **Đánh giá blast radius:** IAM roles, service account dùng chung, secrets copy, active sessions, downstream vendors.
-5. **Kiểm tra dữ liệu cá nhân:** Nhóm chủ thể, loại dữ liệu, khả năng truy cập hoặc tiết lộ, điều gì đã được xác minh.
-6. **Phối hợp Privacy/Legal:** Xem tác động và nghĩa vụ pháp lý, thời hạn báo cáo/thông báo theo trường hợp áp dụng.
-7. **Khắc phục nguyên nhân:** Sửa permission, identity binding, code, secret handling, egress và monitoring.
-8. **Khôi phục có kiểm soát:** Cấp credential mới đúng phạm vi, kiểm tra job/message cũ và test chống tái diễn.
-9. **Đóng và theo dõi:** Bằng chứng điều đã xử lý, điểm chưa rõ, owner và lịch review.
+1. **Triage:** Verify alert source, account type, scope, permission tier, and potentially affected data.
+2. **Containment:** Restrict/revoke credentials or grants per risk plan; avoid granting uncontrolled temporary access.
+3. **Collect minimal evidence:** Timeline, identity, resources, actions, recipients, policy version, outcomes, and blind spots.
+4. **Assess blast radius:** IAM roles, shared service accounts, copied secrets, active sessions, downstream vendors.
+5. **Inspect personal data impact:** Subject groups, data categories, accessibility vs confirmed disclosure, verified facts.
+6. **Coordinate Privacy/Legal:** Evaluate impacts, statutory reporting/notification obligations, and applicable deadlines.
+7. **Remediate root cause:** Fix permissions, identity bindings, code, secret handling, egress, and monitoring.
+8. **Controlled recovery:** Issue properly scoped new credentials, inspect stale jobs/messages, and add regression tests.
+9. **Close and monitor:** Document resolved items, unknowns, owners, and review dates.
 
-### 27.3. Không xóa bằng chứng điều tra tùy tiện
+### 27.3. Never arbitrarily delete investigation evidence
 
-Việc thu hồi khóa hay xóa secret có thể cần thực hiện nhanh, nhưng log và bằng chứng phục vụ điều tra phải được giữ theo quy trình có thẩm quyền, trong phạm vi tối thiểu và được phân quyền. Không sao chép toàn bộ hồ sơ cá nhân vào công cụ chat để “chứng minh dữ liệu đã bị đọc”.
+Revoking keys or deleting secrets may need speed, yet investigation logs and evidence must be retained via authorized procedures, minimally scoped and access-controlled. Never paste entire personal profiles into chat channels "to prove data was read".
 
-### 27.4. Rotation không giải quyết mọi tác động đã có
+### 27.4. Rotation does not undo prior impact
 
-Thay khóa không làm dữ liệu đã xuất ra ngoài quay lại. Đánh giá request trước thời điểm rotation, bên nhận, các bản sao downstream và khả năng người khác đã giữ dữ liệu. Khi cần, phối hợp vendor và quy trình quyền/sự cố tương ứng.
+Rotating keys does not pull back already-exported data. Assess requests prior to rotation, recipients, downstream copies, and whether external parties hold the data. Coordinate with vendors and incident/rights workflows where needed.
 
-## 28. Case study A — Service account phân tích vượt mục đích
+## 28. Case study A — Analytics service account exceeds purpose
 
-### Bối cảnh
+### Context
 
-Một nền tảng EdTech có `svc-learning-analytics` để tính tỷ lệ hoàn thành khóa học. Nó dùng một token có quyền đọc `users`, `course_progress`, `support_tickets` và `payments` vì ban đầu đội phát triển muốn “tránh lỗi permission”. Sau đó một analyst dùng cùng service account để xuất dữ liệu sang công cụ AI bên ngoài nhằm dự đoán nguy cơ bỏ học.
+An EdTech platform uses `svc-learning-analytics` to compute course completion rates. It holds a token reading `users`, `course_progress`, `support_tickets`, and `payments` because developers initially wanted to "avoid permission errors". Later, an analyst uses the same service account to export data to an external AI tool to predict dropout risk.
 
-### 28.1. Rủi ro
+### 28.1. Risks
 
-| Điểm yếu | Hậu quả tiềm năng |
+| Weakness | Potential consequence |
 | --- | --- |
-| Quyền `SELECT` toàn bộ schema | Lấy thêm dữ liệu không cần cho analytics |
-| Shared identity | Không phân biệt pipeline nào tạo export |
-| Không có purpose gate | Hoạt động dự đoán/AI được thực hiện không qua review |
-| Không có recipient allowlist | Dữ liệu đi tới dịch vụ ngoài chưa đánh giá |
-| Audit chỉ ghi `svc-learning-analytics` | Khó biết actor và job thực tế |
-| Có dữ liệu ticket hỗ trợ | Dữ liệu nhạy cảm/người thứ ba có thể bị đưa vào model |
+| Schema-wide `SELECT` | Pulls unneeded data for analytics |
+| Shared identity | Cannot distinguish which pipeline created export |
+| Missing purpose gate | Predictive/AI activity runs without review |
+| Missing recipient allowlist | Data leaves to unassessed external service |
+| Audits log only `svc-learning-analytics` | Hard to identify real actor and job |
+| Support ticket data included | Sensitive/third-party data enters model |
 
-### 28.2. Thiết kế cải tiến
+### 28.2. Improved design
 
-1. Data Owner xác nhận output phân tích thật sự cần: tỷ lệ hoàn thành theo khóa và thời gian.
-2. Privacy/Legal đánh giá hoạt động đào tạo/prediction/AI riêng nếu được đề xuất.
-3. Engineering tạo view/aggregate có field tối thiểu cho `svc-course-metrics`.
-4. Identity `svc-model-experiment` (nếu có) không được dùng dữ liệu thật trước review và điều kiện tương ứng.
-5. Egress allowlist và credential vendor được kiểm soát theo operation.
-6. Log được ghi với workload/job ref, purpose, dataset và recipient, không raw PII.
-7. Kiểm tra/khắc phục những bản xuất đã xảy ra theo quy trình thích hợp.
+1. Data Owner confirms truly needed analytics output: completion rates by course and time.
+2. Privacy/Legal assess proposed prediction/AI training separately if pursued.
+3. Engineering creates minimal-field views/aggregates for `svc-course-metrics`.
+4. Identity `svc-model-experiment` (if pursued) cannot touch real data before review and matching conditions.
+5. Egress allowlists and vendor credentials are controlled per operation.
+6. Logs capture workload/job refs, purpose, dataset, and recipient without raw PII.
+7. Audit/remediate prior exports per appropriate procedures.
 
-### 28.3. Test
+### 28.3. Tests
 
-- `svc-course-metrics` không `SELECT` bảng ticket hoặc payments.
-- Không thể đổi tham số `purpose_id` để truy cập dữ liệu khác.
-- Không có token của analytics được phép gọi export vendor AI.
-- Dữ liệu aggregate không cho truy vấn nhóm quá nhỏ nếu rủi ro nhận diện chưa được xử lý.
-- Audit xác định job nào thử đọc dữ liệu cấm, không chứa hồ sơ học viên.
+- `svc-course-metrics` cannot `SELECT` ticket or payment tables.
+- Changing `purpose_id` cannot unlock other data.
+- No analytics token can call the AI vendor export.
+- Aggregate data blocks small-group queries if re-identification risks remain unaddressed.
+- Audits identify which job attempted forbidden reads without storing learner profiles.
 
-### Bài học
+### Lesson
 
-**Quyền xử lý nghiệp vụ phải hẹp hơn quyền kết nối database.** Một service kỹ thuật có thể chạy đúng token nhưng sai mục đích.
+**Business processing rights must be narrower than database connectivity.** A technical service can run with a valid token yet the wrong purpose.
 
-## 29. Case study B — SaaS nhiều tenant bị lỗi confused deputy
+## 29. Case study B — Multi-tenant SaaS confused deputy bug
 
-### Bối cảnh
+### Context
 
-Một API xuất báo cáo phục vụ trường học A và B. `svc-report-export` có quyền đọc toàn bộ database. Frontend truyền `tenantId` và `studentId` trong request. Backend tin `tenantId` từ client, chỉ kiểm tra người gọi đã đăng nhập.
+A reporting export API serves Schools A and B. `svc-report-export` can read the entire database. The frontend passes `tenantId` and `studentId` in requests. The backend trusts client `tenantId`, checking only that the caller logged in.
 
-Một người thuộc tenant A gửi request với `tenantId=B` và một `studentId` có thể đoán. API dùng service account để lấy bản ghi của B rồi đóng gói báo cáo.
+A Tenant A user sends a request with `tenantId=B` and a guessable `studentId`. The API uses its service account to pull B's record and package the report.
 
-### Phân tích
+### Analysis
 
-| Lớp | Điều đã có | Điều bị thiếu |
+| Layer | Present | Missing |
 | --- | --- | --- |
-| Authentication | User đăng nhập và service có token hợp lệ | Không đủ chứng minh quan hệ user–tenant B |
-| Authorization | Service có `SELECT` | Không có subject/tenant binding |
-| Data scope | Có studentId | Không ràng buộc resource với người được phép |
-| Export | Có chức năng tạo file | Không giới hạn dữ liệu và bên nhận đúng scope |
-| Logging | Có request success | Có thể không phát hiện nhầm tenant |
+| Authentication | User logged in and service holds valid token | Does not prove user–Tenant B relationship |
+| Authorization | Service has `SELECT` | No subject/tenant binding |
+| Data scope | `studentId` provided | Does not bind resource to authorized person |
+| Export | File generation exists | Does not restrict data or recipient scope |
+| Logging | Logs request success | May miss cross-tenant mix-up |
 
-### Phương án sửa
+### Remediation plan
 
-1. Xác minh actor với tenant từ context có thẩm quyền, không lấy tenant tự do từ request.
-2. Kiểm tra quan hệ actor–student hoặc vai trò giáo viên trong tenant có quyền.
-3. Database/API enforce tenant/row/field policy, không chỉ dựa service account toàn quyền.
-4. Tài khoản export không được cấp quyền schema/admin dư.
-5. File export có TTL, bảo vệ đường tải và chỉ chứa dữ liệu đã duyệt.
-6. Negative tests gồm wrong tenant, same ID across tenant, direct API và forged role.
-7. Điều tra các bản export đã phát sinh nếu phát hiện rò rỉ thực tế.
+1. Resolve actor's tenant from authoritative context, never taking arbitrary tenants from requests.
+2. Check actor–student relationship or instructor role within the authorized tenant.
+3. Database/API enforce tenant/row/field policies instead of relying on an omnipotent service account.
+4. Export account lacks excess schema/admin rights.
+5. Export files have TTL, protected download paths, and only approved data.
+6. Negative tests cover wrong tenant, matching ID across tenants, direct APIs, and forged roles.
+7. Investigate any generated exports if live leaks occurred.
 
-### Test trọng tâm
+### Key test
 
-Tạo `student-demo-1007` trong cả tenant A và B. User A được phép xuất dữ liệu thuộc A, nhưng mọi request trỏ sang B phải **không đọc/trả dữ liệu B**. Dùng dữ liệu giả để tránh rủi ro trong kiểm thử.
+Create `student-demo-1007` in both Tenants A and B. User A can export A's data, yet every request targeting B must **never read/return B's data**. Use synthetic data to avoid risk during testing.
 
-## 30. Case study C — CI token bị dùng để đọc production
+## 30. Case study C — CI token abused to read production
 
-### Bối cảnh
+### Context
 
-Một CI runner dùng chung cho build và deploy. Để thuận tiện, token có quyền đọc production database được gắn vào mọi job. Một pull request từ nhánh thử có đoạn script in environment variables và thực hiện request tới bảng `customers`.
+A shared CI runner handles both builds and deploys. For convenience, a token reading the production database is attached to every job. A pull request from a test branch contains a script printing environment variables and querying the `customers` table.
 
-### Mối nguy
+### Hazard
 
-Người có thể thay đổi script test đã gián tiếp có khả năng dùng quyền production. Token có thể lộ qua artifact, cache hoặc log; dữ liệu cá nhân có thể bị đọc dù repository là private.
+Anyone able to modify test scripts indirectly gains production permissions. Tokens can leak through artifacts, caches, or logs; personal data can be read even inside a private repository.
 
-### Kiểm soát
+### Controls
 
-| Khu vực | Biện pháp |
+| Area | Safeguard |
 | --- | --- |
-| PR runner | Không cấp production credential, chạy trên identity riêng |
-| Deployment | Chỉ nhánh/approval được phê duyệt nhận identity deploy có scope |
-| Database | Runtime/deploy không dùng cùng quyền; không cho CI `SELECT *` PII |
-| Build logs/artifacts | Không chứa secrets, scan và retention |
-| Token | Audience, TTL, workload identity binding, revocation |
-| Monitoring | Cảnh báo request dữ liệu từ CI hoặc vị trí không phù hợp |
-| Incident | Thu hồi, kiểm tra scope và những dữ liệu có thể đã bị truy cập |
+| PR runner | Zero production credentials; runs under separate identity |
+| Deployment | Only approved branches/approvals receive scoped deploy identity |
+| Database | Runtime/deploy use distinct rights; no CI `SELECT *` on PII |
+| Build logs/artifacts | Zero secrets; scanning and retention |
+| Tokens | Audience, TTL, workload identity binding, revocation |
+| Monitoring | Alert on data requests from CI or unexpected locations |
+| Incident | Revoke, inspect scope and potentially accessed data |
 
-### Kết quả mong đợi
+### Expected outcome
 
-Một PR không được phép đọc production secrets ngay cả khi cố tình viết mã để lấy; một job deploy được phê duyệt không mặc nhiên đọc hồ sơ khách; bằng chứng truy cập và quyền được quản lý theo từng workload.
+A PR cannot read production secrets even if code explicitly tries to dump them; an approved deploy job cannot automatically read customer profiles; access evidence and rights are managed per workload.
 
-## 31. Case study D — DSAR deletion worker bị lỗi phạm vi
+## 31. Case study D — DSAR deletion worker scope failure
 
-### Bối cảnh
+### Context
 
-Một hệ thống xử lý yêu cầu xóa dữ liệu dùng `svc-deletion` có quyền xóa mọi tenant. Khi một case yêu cầu xóa hồ sơ marketing của một cá nhân, worker đọc một `subject_id` thiếu tenant và gọi xóa cho tất cả nguồn chứa ID đó. Hai tenant khác nhau có cùng ID nội bộ.
+A deletion request system uses `svc-deletion` with delete rights across all tenants. When a case requests erasing one individual's marketing profile, the worker reads a tenant-less `subject_id` and issues deletions across all sources containing that ID. Two different tenants share the same internal ID.
 
-### Những gì có thể xảy ra
+### What can go wrong
 
-- Xóa nhầm bản ghi của người không gửi yêu cầu.
-- Xóa cả chứng từ hoặc dữ liệu thuộc nghĩa vụ giữ hợp lệ.
-- Xóa dataset bên ngoài mục đích marketing.
-- Kết quả vendor ACK bị coi là VERIFIED.
-- Worker retry có thể nhân rộng sai phạm vi.
+- Wrongfully deleting records belonging to someone who never asked.
+- Deleting financial/legal records subject to valid retention obligations.
+- Deleting datasets outside the marketing purpose.
+- Treating vendor ACK as VERIFIED.
+- Worker retries amplify scope errors.
 
-### Cải tiến
+### Improvements
 
-1. Case có danh tính/đại diện được xác minh và scope được phê duyệt.
-2. Dùng subject reference với tenant và data lineage có thẩm quyền.
-3. Worker có quyền theo dataset/operation thích hợp, không dùng database root.
-4. Ràng buộc request ID, policy version, exception và idempotency.
-5. Có dry-run/preview metadata và guardrail cho thao tác không thể đảo ngược khi phù hợp.
-6. Phân biệt xóa dữ liệu, hạn chế xử lý và giữ hợp lệ theo từng record.
-7. Theo dõi kết quả từng downstream và vendor, không tự đóng case.
-8. Kiểm thử wrong-subject, wrong-tenant, duplicate, partial failure và restore.
+1. Cases require verified identity/representative and approved scope.
+2. Use subject references bound to tenants and authoritative data lineage.
+3. Worker rights cover exact datasets/operations, never database root.
+4. Bind request ID, policy version, exceptions, and idempotency.
+5. Add dry-run/preview metadata and guardrails for irreversible actions where fitting.
+6. Distinguish data deletion, processing restriction, and valid retention per record.
+7. Track per-downstream and vendor outcomes; never auto-close cases.
+8. Test wrong-subject, wrong-tenant, duplicate, partial failure, and restores.
 
-### Bài học
+### Lesson
 
-**Quyền xóa có thể gây hậu quả lớn không kém quyền đọc.** Service account thực hiện quyền chủ thể phải được phân quyền chính xác theo case, không được mặc định thao tác rộng chỉ vì mục đích của workflow là bảo vệ quyền.
+**Deletion permissions can be just as consequential as read permissions.** Service accounts executing subject rights must be scoped precisely by case, never granted sweeping rights merely because the workflow's goal is protecting rights.
 
-## 32. Ma trận kiểm thử service account và quyền dữ liệu
+## 32. Test matrix for service accounts and data permissions
 
-Một bộ kiểm thử tốt cần chứng minh không chỉ rằng service hoạt động khi đủ quyền, mà còn rằng **nó không thể xử lý dữ liệu ngoài quyền khi lỗi, bị giả mạo hoặc cấu hình sai**.
+A solid test suite proves not only that a service works when authorized, but also that **it cannot process out-of-scope data during errors, spoofing, or misconfigurations**.
 
-| Mã | Tình huống thử | Kết quả mong đợi |
+| Code | Test scenario | Expected result |
 | --- | --- | --- |
-| SA-01 | Workload có identity đúng và operation hợp lệ | Chỉ thao tác trên dataset/field/tenant đã duyệt |
-| SA-02 | Không có token hoặc token giả | Từ chối, không lộ dữ liệu |
-| SA-03 | Token hết hạn | Từ chối; không tự gia hạn bằng secret không được duyệt |
-| SA-04 | Token từ issuer khác | Từ chối |
-| SA-05 | Token có audience sai | Từ chối dù signature hợp lệ |
-| SA-06 | Token staging gọi API prod | Từ chối |
-| SA-07 | Service đổi environment claim không có thẩm quyền | Không vượt được binding |
-| SA-08 | Service không có quyền một dataset | Không đọc được, kể cả qua API khác |
-| SA-09 | Service chỉ có READ thử UPDATE/DELETE | Từ chối |
-| SA-10 | Service đọc cột ngoài allowlist | Không được trả hoặc đưa vào log |
-| SA-11 | Service có quyền một tenant thử tenant khác | Từ chối |
-| SA-12 | User A dùng service API để đọc hồ sơ B | Từ chối theo actor–subject authorization |
-| SA-13 | Caller tự đặt purpose_id khác | Không tự cấp quyền mới |
-| SA-14 | Purpose chưa được duyệt | BLOCK/REVIEW, không thực thi side effect |
-| SA-15 | Consent UNKNOWN cho hoạt động cần consent | Không xử lý hoạt động đó |
-| SA-16 | Consent WITHDRAWN sau khi enqueue | Consumer recheck và không thực thi trái phạm vi |
-| SA-17 | Event GRANTED cũ đến muộn | Không đảo ngược trạng thái mới |
-| SA-18 | Queue replay message hết TTL | Không tạo side effect trái policy |
-| SA-19 | Worker có policy service timeout | Không fail-open với dữ liệu chưa xác minh |
-| SA-20 | API gọi recipient/vendor chưa duyệt | Không xuất dữ liệu |
-| SA-21 | Webhook vendor giả mạo | Không cập nhật trạng thái hay thực thi lệnh |
-| SA-22 | Service account gọi KMS key khác | Decrypt bị từ chối |
-| SA-23 | Runner CI pull request đọc prod secret | Không có quyền |
-| SA-24 | Key bị revoke nhưng session còn sống | Kiểm tra đường thu hồi/giảm tác động theo thiết kế |
-| SA-25 | Role grant được mở rộng không có approval | Phát hiện drift và chặn theo quy trình |
-| SA-26 | Job migration dùng runtime identity | Không có DDL/admin ngoài phạm vi |
-| SA-27 | Retention worker thử xóa legal-hold record | Không xóa trái quyết định được xác minh |
-| SA-28 | DSAR worker dùng subject ID thiếu tenant | Không thao tác nhầm người |
-| SA-29 | Vendor trả ACK cho delete | Không đánh dấu VERIFIED |
-| SA-30 | Xóa chính xong nhưng search index lỗi | Ghi PARTIAL và xử lý tiếp theo scope |
-| SA-31 | Restore snapshot có role/token cũ | Không hồi sinh quyền đã thu hồi ngoài điều kiện |
-| SA-32 | Service cũ ngừng sử dụng vẫn còn credential | Discovery/review/disable theo lifecycle |
-| SA-33 | Error handler in request/token | Secret/PII không xuất hiện trong log |
-| SA-34 | Một service bị xâm nhập cố dùng identity service khác | Identity binding và quyền scope ngăn leo thang |
-| SA-35 | Resource ID trùng giữa hai tenant | Không đọc/xóa nhầm dữ liệu khác tenant |
-| SA-36 | Vendor credential offboard đã thu hồi | Không còn thao tác API/bản xuất mới |
+| SA-01 | Valid workload identity and permitted operation | Operates only on approved dataset/fields/tenant |
+| SA-02 | Missing or forged token | Denied without leaking data |
+| SA-03 | Expired token | Denied; never auto-renewed with unapproved secrets |
+| SA-04 | Token from different issuer | Denied |
+| SA-05 | Token with wrong audience | Denied despite valid signature |
+| SA-06 | Staging token calls prod API | Denied |
+| SA-07 | Service alters environment claim without authority | Cannot bypass binding |
+| SA-08 | Service lacks permission for a dataset | Cannot read it, even via alternate API |
+| SA-09 | Read-only service attempts UPDATE/DELETE | Denied |
+| SA-10 | Service reads columns outside allowlist | Never returned or logged |
+| SA-11 | Service authorized for one tenant tries another | Denied |
+| SA-12 | User A uses service API to read B's profile | Denied by actor–subject authorization |
+| SA-13 | Caller injects different `purpose_id` | Grants no new permissions |
+| SA-14 | Unapproved purpose | BLOCK/REVIEW; no side effect executed |
+| SA-15 | Consent UNKNOWN for consent-required activity | Activity not processed |
+| SA-16 | Consent WITHDRAWN post-enqueue | Consumer re-checks and halts out-of-scope execution |
+| SA-17 | Late stale GRANTED event arrives | Never reverses newer state |
+| SA-18 | Queue replays expired-TTL message | Causes no policy-violating side effect |
+| SA-19 | Worker encounters policy service timeout | Never fails open on unverified data |
+| SA-20 | API calls unapproved recipient/vendor | No data exported |
+| SA-21 | Forged vendor webhook | Updates no state and executes no commands |
+| SA-22 | Service account calls different KMS key | Decrypt denied |
+| SA-23 | Pull request CI runner reads prod secret | Zero access |
+| SA-24 | Key revoked while session active | Revocation/mitigation path verified per design |
+| SA-25 | Role grant expanded without approval | Drift detected and blocked per workflow |
+| SA-26 | Migration job uses runtime identity | Lacks DDL/admin outside scope |
+| SA-27 | Retention worker tries deleting legal-hold record | Does not delete against verified hold |
+| SA-28 | DSAR worker uses tenant-less subject ID | Never acts on wrong person |
+| SA-29 | Vendor returns ACK for deletion | Not marked VERIFIED |
+| SA-30 | Primary delete finishes while search index errors | Logged PARTIAL and retried within scope |
+| SA-31 | Restored snapshot holds old roles/tokens | Does not revive revoked permissions out of condition |
+| SA-32 | Decommissioned service retains credentials | Discovered/reviewed/disabled per lifecycle |
+| SA-33 | Error handler prints request/token | Secrets/PII absent from logs |
+| SA-34 | Compromised service tries assuming another service's identity | Identity binding and scoped rights block escalation |
+| SA-35 | Identical resource IDs across two tenants | Never reads/deletes wrong tenant's data |
+| SA-36 | Offboarded vendor credential revoked | Zero ongoing API/export actions |
 
-### Cách quan sát hiệu quả
+### Effective observability
 
-| Điểm kiểm soát | Bằng chứng cần tìm |
+| Control point | Evidence to look for |
 | --- | --- |
-| IAM/identity provider | Grant, issuance, issuer/audience/subject, expiry |
-| API gateway | Caller và scope đã xác minh, quyết định allow/deny |
-| Database | Resource/row/column được truy cập trong phạm vi test |
-| Queue/worker | Event version, retry, side effect được thực thi hay chặn |
-| KMS/secrets | Key được cấp/đọc/decrypt bởi danh tính đúng |
-| Vendor | Recipient, payload/operation, ACK và outcome |
-| Audit/logging | Có decision/outcome metadata mà không lưu raw PII |
-| DR/restore | Grant và dữ liệu bị xóa/hạn chế không bị tái sinh trái phạm vi |
+| IAM/identity provider | Grants, issuance, issuer/audience/subject, expiry |
+| API gateway | Verified caller and scope, allow/deny decisions |
+| Database | Resources/rows/columns accessed during tests |
+| Queue/worker | Event versions, retries, side effects executed or blocked |
+| KMS/secrets | Keys granted/read/decrypted by exact identity |
+| Vendor | Recipient, payload/operation, ACK, and outcome |
+| Audit/logging | Decision/outcome metadata without raw PII |
+| DR/restore | Grants and deleted/restricted data not wrongfully revived |
 
-Không kết luận “không có truy cập” chỉ vì một log ứng dụng không ghi event. Cần đánh giá độ bao phủ của audit và nơi có thể xảy ra side effect. Các test phải dùng **dữ liệu giả lập, tenant mẫu và identity thử** khi có thể, không tự tạo rủi ro cho người dùng thật.
+Never conclude "no access occurred" just because one app log recorded no event. Assess audit coverage and all places where side effects can happen. Tests should use **synthetic data, mock tenants, and test identities** whenever possible without putting real users at risk.
 
-## 33. Quản trị drift, quyền mồ côi và định kỳ review
+## 33. Governing drift, orphaned rights, and periodic reviews
 
-Quyền ban đầu phù hợp có thể trở nên quá rộng sau khi chức năng, chủ sở hữu và data flow thay đổi.
+Permissions right initially can become overbroad as features, owners, and data flows evolve.
 
-### 33.1. Trigger review
+### 33.1. Review triggers
 
-- Service thêm API, data field, dataset, tenant hoặc mục đích.
-- Workload được chuyển sang môi trường mới hoặc tích hợp vendor.
-- Tổ chức thêm subprocessor hoặc vùng lưu/truy cập.
-- Nhân sự chủ trì/owner thay đổi, service được tách/gộp.
-- Policy, điều kiện xử lý hoặc quyền của chủ thể thay đổi.
-- Chức năng bắt đầu huấn luyện AI, profiling hoặc phân tích mới.
-- Có incident, token leak, privilege escalation hoặc anomalous export.
-- Service ngừng hoạt động, hợp đồng vendor hết hạn hoặc thay database.
+- Service adds APIs, data fields, datasets, tenants, or purposes.
+- Workload migrates to a new environment or integrates a vendor.
+- Organization adds a subprocessor or storage/access region.
+- Owners change, or services split/merge.
+- Policies, processing conditions, or subject rights change.
+- Feature starts AI training, profiling, or new analytics.
+- Incidents, token leaks, privilege escalations, or anomalous exports occur.
+- Service retires, vendor contract ends, or databases change.
 
-### 33.2. Quyền mồ côi
+### 33.2. Orphaned permissions
 
-Một service account không có owner, không có hoạt động được ghi nhận nhưng vẫn giữ permission `SELECT` hoặc `DECRYPT` là rủi ro. Cần quy trình discovery và validation trước khi thu hồi để tránh phá dịch vụ thiết yếu; nhưng **không vì khó truy nguồn mà để quyền vô thời hạn**.
+A service account with no owner and no recorded activity still holding `SELECT` or `DECRYPT` is a hazard. Maintain discovery and validation before revocation to avoid breaking critical services, yet **never leave permissions indefinitely simply because tracing owners is hard**.
 
-### 33.3. Phân biệt ba câu hỏi review
+### 33.3. Three review questions to separate
 
-1. **Có thực sự còn được dùng?** Kiểm tra deployment, job, logs và owner.
-2. **Dùng có đúng hoạt động được duyệt không?** So data map, purpose, dataset, recipient và actual access.
-3. **Quyền có thể giảm không?** Chia role, rút DDL/admin, giới hạn row/field, thời gian, vùng hoặc identity.
+1. **Is it truly still used?** Check deployments, jobs, logs, and owners.
+2. **Does use match approved activities?** Compare data map, purpose, datasets, recipients, and actual access.
+3. **Can permissions be tightened?** Split roles, remove DDL/admin, restrict rows/fields, time, regions, or identities.
 
-### 33.4. Chính sách hết hạn review
+### 33.4. Review expiration policy
 
-Không tự áp một chu kỳ chung cho mọi tài khoản nếu tổ chức chưa xác định. Dùng phân tầng rủi ro và trigger theo sự kiện; tài khoản có quyền export PII quy mô lớn hoặc decrypt cần kiểm tra sâu hơn tài khoản chỉ đọc metadata không nhạy cảm.
+Do not force one fixed cadence onto every account without organizational basis. Tier by risk and event triggers; accounts holding mass-PII export or decrypt rights need deeper scrutiny than accounts reading non-sensitive metadata.
 
-## 34. RACI: ai chịu trách nhiệm cho service account?
+## 34. RACI: who is accountable for service accounts?
 
-**R = thực hiện; A = chịu trách nhiệm cuối; C = tham vấn; I = được thông tin.** Bảng là minh họa, cần tách những quyết định khác nhau để mỗi decision có A rõ theo cơ cấu tổ chức.
+**R = Responsible; A = Accountable; C = Consulted; I = Informed.** Illustrative table; split distinct decisions so each has one clear A matching organizational structure.
 
-| Hoạt động | Product/Data Owner | Privacy/Legal | Security/IAM | Engineering/Data | SRE/Platform | QA/Ops |
+| Activity | Product/Data Owner | Privacy/Legal | Security/IAM | Engineering/Data | SRE/Platform | QA/Ops |
 | --- | --- | --- | --- | --- | --- | --- |
-| Mục đích và dữ liệu cần xử lý | A/R | C | C | C | I | I |
-| Đánh giá căn cứ/điều kiện pháp lý | C | A/R | C | C | I | I |
-| Định nghĩa ma trận quyền dữ liệu | A về nhu cầu | C | C/Reviewer | R | C | I |
-| Thiết kế IAM/identity standard | C | C | A/R | R tích hợp | R hạ tầng | I |
-| Tạo workload identity và role binding | I | I | C/Reviewer | R phần service | A/R phần provisioning | I |
-| Triển khai API/row/field/tenant authorization | C | C | C/Reviewer | A/R | C | R kiểm thử |
-| Thiết kế policy gate theo purpose/choice | A về nhu cầu | C/A về điều kiện | C | R | C | R kiểm thử |
-| Kiểm soát keys/secrets và CI/CD | I | I | A về yêu cầu bảo mật | R dùng secret | R thực thi nền tảng | C |
-| Quản trị DSAR case/ngoại lệ | C | A về phạm vi quyết định | C | R triển khai | R hạ tầng | R vận hành |
-| Phát hiện/triage credential incident | I | C | A/R kỹ thuật | R hỗ trợ | R hỗ trợ | C |
-| Quyết định nghĩa vụ thông báo | C | A/R | C cung cấp bằng chứng | I | I | I |
-| Thu hồi service retired | A xác nhận không còn nhu cầu | C nếu có tác động quyền | C/Reviewer | R sửa phụ thuộc | A/R thu hồi | R xác minh |
+| Purpose and needed data | A/R | C | C | C | I | I |
+| Statutory basis/condition review | C | A/R | C | C | I | I |
+| Define data permission matrix | A on need | C | C/Reviewer | R | C | I |
+| Design IAM/identity standards | C | C | A/R | R integration | R infra | I |
+| Create workload identity and role binding | I | I | C/Reviewer | R service side | A/R provisioning | I |
+| Implement API/row/field/tenant authz | C | C | C/Reviewer | A/R | C | R testing |
+| Design purpose/choice policy gates | A on need | C/A on conditions | C | R | C | R testing |
+| Control keys/secrets and CI/CD | I | I | A on security reqs | R using secrets | R platform enforcement | C |
+| Govern DSAR cases/exceptions | C | A on scope decision | C | R implementation | R infra | R operations |
+| Detect/triage credential incidents | I | C | A/R technical | R support | R support | C |
+| Decide notification obligations | C | A/R | C supply evidence | I | I | I |
+| Revoke retired service | A confirm no longer needed | C if rights impacted | C/Reviewer | R fix dependencies | A/R revoke | R verify |
 
-### Tránh nhầm vai trò
+### Avoiding role confusion
 
-- **Data Owner/Product** xác định chức năng, dataset và ai cần quyền phục vụ nghiệp vụ.
-- **Privacy/Legal** đánh giá căn cứ, mục đích, minh bạch, quyền và ngoại lệ.
-- **Security/IAM** định nghĩa tiêu chuẩn least privilege, identity và đánh giá kiểm soát.
-- **Engineering/Data** triển khai authorization và kiểm tra ở điểm dữ liệu thật được xử lý.
-- **SRE/Platform** vận hành credentials, policy binding, network, secrets và monitoring.
-- **QA/Ops** test và theo dõi kết quả/điểm chưa xác minh.
+- **Data Owner/Product** defines features, datasets, and business access needs.
+- **Privacy/Legal** assesses bases, purposes, transparency, rights, and exceptions.
+- **Security/IAM** sets least-privilege standards, identity rules, and evaluates controls.
+- **Engineering/Data** implements authorization and checks where data is actually processed.
+- **SRE/Platform** operates credentials, policy bindings, networks, secrets, and monitoring.
+- **QA/Ops** tests and tracks results/unverified gaps.
 
-Một tổ chức nhỏ có thể gộp người thực hiện, nhưng cần minh bạch **ai đề xuất, ai phê duyệt và ai kiểm chứng**, nhất là với quyền export, admin hoặc decrypt.
+Small organizations may combine executors, yet must keep clear **who proposes, who approves, and who verifies**, especially for export, admin, or decrypt permissions.
 
-## 35. Những sai lầm thường gặp và cách khắc phục
+## 35. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng chung tài khoản admin cho mọi microservice | Một lỗi mở quyền toàn hệ thống | Identity riêng theo workload/purpose/environment |
-| Cấp service `SELECT *` để đỡ lỗi | Đọc dữ liệu thừa, tăng blast radius | View, column/row policy, resource scopes |
-| Có MFA/managed identity nên cho rằng privacy đã đạt | Quên mục đích và dữ liệu tối thiểu | Policy processing + business authorization |
-| Tin tenantId do client gửi | IDOR/BOLA và cross-tenant leak | Trusted tenant/subject context phía server |
-| Chỉ chặn ở frontend | Worker/API vẫn xử lý sai | Enforcement tại điểm đọc/xuất/ghi/xóa |
-| Một purpose_id khai báo bất kỳ | Secondary use vượt điều kiện | Purpose policy được duyệt, binding theo service |
-| Token không có audience hoặc expiry phù hợp | Token bị dùng lại ở API khác | Issuer/audience/TTL/scopes và binding |
-| Dùng secret prod trong CI dev | Code test đọc dữ liệu thật | Identity/secret tách, PR không quyền prod |
-| Hardcode key trong image/repo | Khó thu hồi, dễ phát tán | Secret manager/federation và scanner |
-| Chỉ rotate secret khi phát hiện lộ | Cửa sổ rủi ro dài | Vòng đời rotation/revocation theo rủi ro |
-| Cache consent cũ khi worker chạy | Xử lý sau withdrawal trái scope | Recheck tại side effect và version monotonic |
-| Cho phép replay mọi DLQ event | Tái tạo hồ sơ đã bị xóa/hạn chế | Kiểm tra purpose/tenant/TTL/version khi replay |
-| Coi database root là account runtime | Có quyền DDL, đọc/xóa tất cả | Tách runtime/migration/backup identities |
-| Chỉ audit ở API, không audit đường direct DB | Thiếu bằng chứng truy cập | Coverage theo các điểm dữ liệu thực |
-| Ghi token/request body khi lỗi | Lộ secret và PII qua logs | Structured metadata, redaction và canary tests |
-| Vendor dùng credential của backend | Không tách trách nhiệm và thu hồi | Vendor-specific limited scopes |
-| Thu hồi key rồi kết luận chưa có lộ dữ liệu | Dữ liệu đã xuất vẫn ở bên nhận | Đánh giá blast radius và downstream |
-| Xóa record theo subject_id không có tenant | Xóa nhầm người | Scoped case authorization và tenant binding |
-| RLS dựa session context có thể tự giả | Bypass row restriction | Trusted session binding, test pool và admin roles |
-| Restore backup phục hồi quyền cũ | Account đã thu hồi hoạt động lại | Restore guard cho IAM/policy/secret |
-| Role review chỉ dựa owner ký duyệt | Không đối chiếu actual access | Audit, negative tests và data map |
-| Service hết dùng nhưng vẫn có permission | Quyền mồ côi tích lũy | Discovery, owner, decommission và revocation |
+| Sharing one admin account across microservices | One flaw exposes the whole system | Separate identities per workload/purpose/env |
+| Granting `SELECT *` to avoid errors | Reads excess data, widens blast radius | Views, column/row policies, resource scopes |
+| Assuming MFA/managed identity achieves privacy | Neglects purpose and data minimization | Processing policies + business authorization |
+| Trusting client-sent `tenantId` | IDOR/BOLA and cross-tenant leaks | Server-side trusted tenant/subject context |
+| Blocking only in frontend | Workers/APIs still act improperly | Enforce at read/export/write/delete points |
+| Accepting arbitrary client `purpose_id` | Secondary use out of condition | Approved purpose policies, bound per service |
+| Tokens lacking audience or proper expiry | Tokens replayed against other APIs | Issuer/audience/TTL/scopes and binding |
+| Using prod secrets in dev CI | Test code reads real data | Separate identities/secrets; zero prod rights in PRs |
+| Hardcoding keys in images/repos | Hard to revoke, leaks widely | Secret managers/federation and scanners |
+| Rotating secrets only after confirmed leak | Long exposure window | Risk-based rotation/revocation lifecycles |
+| Worker relies on stale consent cache | Out-of-scope processing post-withdrawal | Recheck at side effects and monotonic versions |
+| Allowing unconditional DLQ replay | Resurrects erased/restricted profiles | Check purpose/tenant/TTL/version on replay |
+| Running app as database root | Holds DDL and full read/delete | Separate runtime/migration/backup identities |
+| Auditing APIs while skipping direct DB paths | Missing access evidence | Audit coverage across real data paths |
+| Logging tokens/request bodies on errors | Secret and PII leaks in logs | Structured metadata, redaction, canary tests |
+| Vendor uses backend's credentials | Lacks accountability split and revocation | Vendor-specific limited scopes |
+| Rotating key and assuming zero exposure | Exported data stays at recipients | Assess blast radius and downstream |
+| Deleting by `subject_id` without tenant | Deletes wrong person | Scoped case authorization and tenant binding |
+| RLS relying on forgeable session context | Row restriction bypassed | Trusted session binding, pool and admin tests |
+| Backup restore revives old permissions | Revoked accounts become active again | Restore guards for IAM/policies/secrets |
+| Role reviews rely solely on owner sign-off | Unchecked against actual access | Audits, negative tests, and data maps |
+| Retired service retains permissions | Orphaned privilege accumulation | Discovery, owners, decommissioning, revocation |
 
-## 36. Bài tập thực hành
+## 36. Practical exercises
 
-### Bài tập A — Thiết kế quyền cho dịch vụ nhắc lịch học
+### Exercise A — Designing permissions for a study reminder service
 
-Nền tảng học muốn gửi nhắc lịch đã đăng ký. Worker cần contact phù hợp và mã lịch, không cần điểm bài kiểm tra, ngày sinh hay ghi chú hỗ trợ. Nhà cung cấp email có sandbox/production riêng.
+A learning platform wants to send reminders for enrolled schedules. The worker needs an appropriate contact and schedule ID—not exam scores, date of birth, or support notes. The email vendor separates sandbox and production.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập service account, owner, workload binding, credential và environment.
-2. Liệt kê actions, fields, dataset, subject/tenant và recipient được phép.
-3. Phân biệt thông báo dịch vụ với marketing; ghi phần điều kiện cần Privacy/Legal xác minh.
-4. Viết negative tests cho export field dư, sai tenant và token staging.
-5. Thiết kế logging tối thiểu và offboarding credential/vendor.
+1. Define service account, owner, workload binding, credentials, and environment.
+2. List permitted actions, fields, datasets, subjects/tenants, and recipients.
+3. Distinguish service notices from marketing; note conditions needing Privacy/Legal verification.
+4. Write negative tests for excess field export, wrong tenant, and staging tokens.
+5. Design minimal logging and credential/vendor offboarding.
 
-**Gợi ý:** Một service được phép gửi reminder không tự được phép tạo marketing profile hoặc đọc toàn bộ thông tin học tập.
+*Hint:* A service permitted to send reminders does not need `SELECT *` on learner profiles.
 
-### Bài tập B — Một worker phân tích dùng role quá rộng
+### Exercise B — Analytics worker uses an overbroad role
 
-`svc-analytics` có quyền đọc toàn bộ kho CRM và data warehouse, trong đó có dữ liệu sức khỏe và ticket hỗ trợ. Công việc thật chỉ cần số lượng học viên hoàn thành một khóa.
+`svc-analytics` can read the entire CRM and data warehouse, including health data and support tickets. Its real job only needs course completion headcounts.
 
-**Yêu cầu:** Đề xuất view/aggregate, role mới, field/tenant policy, quyền đọc của analyst và kế hoạch giảm quyền không làm gián đoạn báo cáo. Nêu rủi ro khi nhóm Data muốn dùng thêm dataset cho model.
+**Requirements:** Propose aggregate views, a new role, field/tenant policies, analyst read rights, and a plan to tighten permissions without breaking reports. Note risks if Data wants to feed additional datasets into a model.
 
-**Gợi ý:** Giảm chi tiết dữ liệu và tách purpose; role ít quyền giúp giảm rủi ro khi query hoặc ứng dụng sai.
+*Hint:* Reduce data granularity and separate purposes; least-privilege roles limit damage when queries or apps err.
 
-### Bài tập C — Phân quyền API nhiều tenant
+### Exercise C — Multi-tenant API authorization
 
-User A thuộc tenant A; một API service có quyền đọc toàn bộ record. Người dùng sửa `tenantId` và `recordId` để trỏ vào tenant B.
+User A belongs to Tenant A; an API service can read all records. The user modifies `tenantId` and `recordId` to point to Tenant B.
 
-**Yêu cầu:** Vẽ luồng authentication/delegated context, xác định nguồn tenant có thẩm quyền, thiết kế row/field policy và viết sáu negative tests. Giải thích vì sao service token hợp lệ vẫn không đủ.
+**Requirements:** Diagram the authentication/delegated context flow, identify authoritative tenant sources, design row/field policies, and write six negative tests. Explain why a valid service token is insufficient.
 
-**Gợi ý:** Test cùng record ID ở hai tenant bằng dữ liệu giả; phải kiểm tra được quan hệ actor–resource phía server.
+*Hint:* Test identical record IDs across two tenants using synthetic data; verify actor–resource relationships server-side.
 
-### Bài tập D — Xử lý consent sau khi job đã được enqueue
+### Exercise D — Handling consent after job enqueue
 
-Một job quảng cáo vào queue lúc 09:00 khi có GRANTED version 8; học viên rút consent lúc 10:00 thành WITHDRAWN version 9; worker chạy lúc 23:00.
+An advertising job enters the queue at 09:00 under GRANTED version 8; the learner withdraws consent at 10:00 (WITHDRAWN version 9); the worker runs at 23:00.
 
-**Yêu cầu:** Thiết kế source of truth, logic version, consumer recheck, idempotency, hành vi khi policy service timeout và audit outcome. Giải thích vì sao quyền service account không tự quyết việc gửi event.
+**Requirements:** Design source of truth, version logic, consumer re-checks, idempotency, policy-service timeout behavior, and audit outcomes. Explain why service account permissions do not decide event dispatch alone.
 
-**Gợi ý:** Không replay theo snapshot cũ nếu điều kiện xử lý hiện tại không còn; đồng thời không chặn các chức năng độc lập có căn cứ riêng.
+*Hint:* Never replay stale snapshots when current processing conditions cease; avoid blocking independent validly based functions.
 
-### Bài tập E — Credential production xuất hiện trong CI log
+### Exercise E — Production credential appears in CI logs
 
-Một access token production của `svc-payment` xuất hiện trong log từ runner PR. Chưa biết token đã bị dùng chưa, scope có quyền đọc một số dữ liệu đơn hàng.
+A production access token for `svc-payment` appears in PR runner logs. It is unknown whether the token was used; its scope reads certain order details.
 
-**Yêu cầu:** Viết kế hoạch containment, rotation/revocation, kiểm tra sessions, log và downstream, đánh giá dữ liệu có thể bị ảnh hưởng, phối hợp Security/Privacy/Legal và kiểm soát chống tái diễn.
+**Requirements:** Write a containment plan, rotation/revocation steps, session/log/downstream checks, assessment of potentially affected data, Security/Privacy/Legal coordination, and recurrence prevention.
 
-**Gợi ý:** Không khẳng định chưa bị lộ chỉ vì không có log truy cập đầy đủ. Không gửi token thật vào báo cáo sự cố.
+*Hint:* Never claim zero exposure merely due to incomplete access logs. Never paste real tokens into incident reports.
 
-### Bài tập F — DSAR worker xóa nhầm hồ sơ
+### Exercise F — DSAR worker deletes wrong profile
 
-Hai tenant có cùng subject_id nội bộ. Worker nhận case xóa hồ sơ quảng cáo ở tenant A nhưng không ràng buộc tenant, còn role của nó cho `DELETE` mọi dataset.
+Two tenants share the same internal `subject_id`. The worker receives an ad-profile deletion case in Tenant A without binding tenant, while its role allows `DELETE` on any dataset.
 
-**Yêu cầu:** Thiết kế scope theo case, loại operation và dataset, kiểm soát ngoại lệ giữ hợp lệ, bước verify và xử lý khi vendor/index lỗi. Viết test wrong tenant, duplicate, stale policy và restore.
+**Requirements:** Design case-scoped bounds, operation and dataset limits, valid-retention exceptions, verification steps, and vendor/index error handling. Write tests for wrong tenant, duplicates, stale policy, and restores.
 
-**Gợi ý:** Xóa là quyền đặc biệt cần chính xác; không đóng case khi một bên mới ACK.
+*Hint:* Deletion is a high-stakes right needing precision; never close cases on a single vendor ACK.
 
-### Bài tập G — Vendor hết hợp đồng nhưng service token vẫn sống
+### Exercise G — Vendor contract ended while service token remains live
 
-Nhà cung cấp BI không còn được dùng. Một API token do họ sử dụng vẫn có quyền đọc dữ liệu export, webhook chưa ngắt, warehouse còn các bản sao.
+A BI vendor is no longer used. Their API token can still read export data, webhooks remain active, and copies remain in their warehouse.
 
-**Yêu cầu:** Lập checklist thu hồi identity, khóa, route, quyền, data return/deletion và bằng chứng; phân định cái gì là việc Security/IAM, cái gì thuộc Vendor Management/Privacy.
+**Requirements:** Build a checklist to revoke identities, keys, routes, rights, and handle data return/deletion and evidence; separate Security/IAM duties from Vendor Management/Privacy duties.
 
-**Gợi ý:** Token thu hồi không làm dữ liệu đã xuất ở vendor biến mất; cần offboarding theo data lifecycle.
+*Hint:* Revoking tokens does not erase data already exported to the vendor; run lifecycle-based offboarding.
 
-### Thang tự đánh giá
+### Self-assessment rubric
 
-Chấm mỗi tiêu chí **0 = chưa có; 1 = mô tả được; 2 = có điều kiện, owner và bằng chứng kiểm chứng**.
+Score each criterion **0 = absent; 1 = describable; 2 = conditions, owners, and verifiable evidence present**.
 
-| Tiêu chí | Minh chứng đạt mức 2 |
+| Criterion | Evidence for level 2 |
 | --- | --- |
-| Workload identity | Xác định đúng caller, issuer/audience/environment và lifecycle |
-| Quyền dữ liệu | Action/resource/field/tenant/subject tối thiểu |
-| Purpose và điều kiện | Không đánh đồng IAM với quyền xử lý, có review đúng vai trò |
-| An toàn vận hành | CI/secrets/queue/vendor/backup không mở đường bypass |
-| Test và bằng chứng | Có negative tests tại điểm side effect và audit tối thiểu |
-| Quyền và sự cố | DSAR, retention, thu hồi/điều tra có owner và kết quả thực |
+| Workload identity | Verifies caller, issuer/audience/environment, and lifecycle |
+| Data permissions | Minimal action/resource/field/tenant/subject |
+| Purpose and conditions | Does not equate IAM with processing rights; proper role reviews |
+| Operational safety | CI/secrets/queues/vendors/backups leave no bypass paths |
+| Tests and evidence | Negative tests at side-effect points and minimal audits |
+| Rights and incidents | DSAR, retention, revocation/investigations have owners and real outcomes |
 
-Mục tiêu tự học gợi ý **10/12 điểm**, không phải chứng nhận tuân thủ hay kiểm toán bảo mật hoàn tất.
+Suggested self-study target: **10/12 points**; not a compliance certification or complete security audit.
 
-## 37. Checklist trước khi cấp quyền service account
+## 37. Pre-grant checklist for service accounts
 
-### Danh tính và phê duyệt
+### Identity and approval
 
-- [ ] Service/workload có owner chính, owner thay thế, môi trường và mục đích rõ.
-- [ ] Có data inventory, dataset, nhóm chủ thể và phạm vi truy cập liên quan.
-- [ ] Data Owner xác nhận nhu cầu; Privacy/Legal xem điều kiện xử lý khi cần.
-- [ ] IAM/role/policy được review bởi người có thẩm quyền.
-- [ ] Không dùng shared admin/human identity thay thế workload identity khi tránh được.
-- [ ] Credential có scope, audience, TTL và trust binding phù hợp.
-- [ ] Prod và dev/test sử dụng identities/secrets khác nhau.
+- [ ] Service/workload has primary owner, backup owner, environment, and clear purpose.
+- [ ] Data inventory, datasets, subject groups, and access scopes documented.
+- [ ] Data Owner confirms need; Privacy/Legal review processing conditions when needed.
+- [ ] IAM/roles/policies reviewed by authorized approvers.
+- [ ] Avoid using shared admin/human identities instead of workload identities whenever possible.
+- [ ] Credentials carry appropriate scope, audience, TTL, and trust bindings.
+- [ ] Prod and dev/test use separate identities/secrets.
 
-### Quyền và data plane
+### Permissions and data plane
 
-- [ ] Action chỉ gồm READ/WRITE/EXPORT/DELETE/DECRYPT thật sự cần.
-- [ ] Resource, schema, object prefix và fields được giới hạn.
-- [ ] Tenant, subject, quan hệ và recipient được xác minh từ nguồn đáng tin.
-- [ ] Không tin purpose_id, tenantId, userId hoặc role client tự khai.
-- [ ] Đã kiểm tra authorization tại API/database/queue/storage phù hợp.
-- [ ] Service không có quyền admin/DDL ngoài nhiệm vụ.
-- [ ] Điều kiện xử lý được kiểm tra độc lập với quyền kỹ thuật.
-- [ ] Có chính sách khi consent/purpose đổi, message cũ và policy service lỗi.
+- [ ] Actions include only genuinely needed READ/WRITE/EXPORT/DELETE/DECRYPT.
+- [ ] Resources, schemas, object prefixes, and fields are constrained.
+- [ ] Tenants, subjects, relationships, and recipients verified from trusted sources.
+- [ ] Never trust client-declared `purpose_id`, `tenantId`, `userId`, or roles.
+- [ ] Authorization enforced at API/database/queue/storage layers as appropriate.
+- [ ] Services hold no unneeded admin/DDL privileges.
+- [ ] Processing conditions evaluated independently from technical permissions.
+- [ ] Policies exist for consent/purpose changes, stale messages, and policy-service outages.
 
-### Vòng đời và bảo vệ
+### Lifecycle and protection
 
-- [ ] Token/secret không có trong source, log, image, artifact hoặc chat.
-- [ ] Có rotation, expiry, revoke và playbook lộ credential.
-- [ ] Không có quyền mồ côi sau retire, thay người phụ trách hoặc thay vendor.
-- [ ] Queue, DLQ, logs, warehouse, feature store và backup được xem trong data map.
-- [ ] DSAR, retention và xóa dùng case/dataset scope và theo dõi per-system.
-- [ ] Restore không làm sống lại grants/credential đã bị thu hồi trái thiết kế.
-- [ ] Khi vendor offboard, credential và dữ liệu còn lại đều có kế hoạch.
+- [ ] Tokens/secrets absent from source, logs, images, artifacts, or chats.
+- [ ] Rotation, expiry, revocation, and leak playbooks exist.
+- [ ] No orphaned permissions after retirement, owner transfer, or vendor switch.
+- [ ] Queues, DLQs, logs, warehouses, feature stores, and backups included in data maps.
+- [ ] DSAR, retention, and deletion use case/dataset scopes and per-system tracking.
+- [ ] Restores do not wrongfully revive revoked grants/credentials.
+- [ ] Plans cover both credentials and residual data when vendors offboard.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Positive tests cho chức năng được phép và negative tests cho sai tenant/field/operation.
-- [ ] Có thử token sai issuer/audience, hết hạn và sai môi trường.
-- [ ] Đã thử IAM/policy dependency failure và hành vi deny/review đúng scope.
-- [ ] Audit có identity, operation, resource, reason, outcome nhưng không raw PII.
-- [ ] Có cảnh báo grant drift, bất thường export/decrypt và credential leak.
-- [ ] Có người chịu trách nhiệm residual risk và ngày review.
-- [ ] Thay đổi data field, purpose, vendor, workload hoặc policy kích hoạt đánh giá lại.
+- [ ] Positive tests for allowed functions and negative tests for wrong tenant/field/operation.
+- [ ] Tested wrong-issuer/audience, expired, and cross-environment tokens.
+- [ ] Tested IAM/policy dependency failures and scoped deny/review behavior.
+- [ ] Audits log identity, operation, resource, reason, outcome without raw PII.
+- [ ] Alerts detect grant drift, abnormal exports/decrypts, and credential leaks.
+- [ ] Owners and review dates assigned for residual risks.
+- [ ] Changes in fields, purposes, vendors, workloads, or policies trigger re-evaluation.
 
-### Chuỗi truy vết bắt buộc
+### Mandatory traceability chain
 
-Một reviewer độc lập có thể chọn bất kỳ `svc-*` và lần theo:
+An independent reviewer should be able to pick any `svc-*` and trace:
 
-**Workload/owner → trusted identity → grant → action/resource/field → tenant/subject → purpose/condition → điểm thực thi → logs/tests → dữ liệu downstream → revocation/expiry → người chịu trách nhiệm**.
+**Workload/owner → trusted identity → grant → action/resource/field → tenant/subject → purpose/condition → enforcement point → logs/tests → downstream data → revocation/expiry → accountable owner**.
 
-Nếu không tìm ra một mắt xích, trạng thái tương ứng phải là **chưa xác minh hoặc cần khắc phục**, không tự đánh dấu PASS vì tên account có chữ `secure`.
+If any link is missing, status must be **unverified or requiring remediation**, never marked PASS just because the account name contains `secure`.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-check questions
 
-1. Vì sao service account đã xác thực không có nghĩa được phép đọc mọi dữ liệu?
-2. Workload identity, service account, API key và access token khác nhau như thế nào?
-3. Sáu chiều của một grant dữ liệu đầy đủ gồm những gì?
-4. Khi nào RBAC là đủ, và khi nào cần thêm ABAC/ReBAC hoặc policy theo mục đích?
-5. Một API service có quyền đọc DB toàn cục dễ gây confused deputy ra sao?
-6. Vì sao `tenantId` từ client không tự chứng minh thẩm quyền?
-7. Row-level security có thể bị bypass ở những điều kiện nào?
-8. Managed identity có thay thế nguyên tắc least privilege không?
-9. Token issuer, audience, subject và TTL quan trọng ra sao?
-10. Vì sao role runtime và role migration cần tách?
-11. Một quyền `DECRYPT` cho mọi khóa làm tăng rủi ro gì?
-12. Job queue phải kiểm tra lại điều kiện xử lý vào lúc nào?
-13. Có thể dùng snapshot GRANTED cũ sau withdrawal không?
-14. Idempotency và transactional outbox giải quyết điều gì, chưa giải quyết điều gì?
-15. Vì sao CI PR không nên có quyền đọc production secrets?
-16. Shared service account làm việc điều tra lộ dữ liệu khó hơn thế nào?
-17. Điều gì phân biệt quyền của DSAR intake worker và deletion worker?
-18. Khi API vendor trả 202, kết luận nào là phù hợp?
-19. Tại sao việc restore backup có thể làm sống lại cả dữ liệu và grant cũ?
-20. Khi một secret bị lộ, vì sao rotation không đủ để kết luận không có tác động?
-21. Audit log cần tránh ghi dữ liệu nào, và vì sao metadata vẫn có thể liên kết người?
-22. Những trường hợp nào phải kích hoạt review service account?
-23. Tại sao service account chưa dùng trong ba tháng không tự chứng minh an toàn?
-24. Phân định vai trò Product/Data Owner, Privacy/Legal, Security/IAM và Engineering như thế nào?
+1. Why does an authenticated service account not automatically get permission to read all data?
+2. How do workload identities, service accounts, API keys, and access tokens differ?
+3. What are the six dimensions of a complete data grant?
+4. When is RBAC enough, and when are ABAC/ReBAC or purpose policies needed?
+5. How does an API service with global DB read access risk becoming a confused deputy?
+6. Why doesn't a client-sent `tenantId` prove authorization?
+7. Under what conditions can row-level security be bypassed?
+8. Does managed identity replace the least privilege principle?
+9. Why do token issuer, audience, subject, and TTL matter?
+10. Why should runtime roles and migration roles be separated?
+11. How does granting `DECRYPT` across all keys increase risk?
+12. When must a job queue re-check processing conditions?
+13. Can a stale GRANTED snapshot be reused after withdrawal?
+14. What do idempotency and transactional outbox solve, and what do they leave unsolved?
+15. Why shouldn't CI pull requests hold production secret read access?
+16. How do shared service accounts make data leak investigations harder?
+17. What distinguishes DSAR intake worker permissions from deletion worker permissions?
+18. When a vendor API returns 202, what conclusion is appropriate?
+19. Why can restoring a backup revive both stale data and revoked grants?
+20. When a secret leaks, why isn't rotation alone enough to conclude zero impact?
+21. Which data must audit logs avoid writing, and why can metadata still link to people?
+22. Which events must trigger a service account review?
+23. Why doesn't a service account sitting unused for three months prove safety?
+24. How are Product/Data Owner, Privacy/Legal, Security/IAM, and Engineering roles divided?
 
-**Hướng dẫn trả lời:** Quyền service account là quyền của workload trên thao tác/tài nguyên cụ thể, không thay business authorization hoặc điều kiện xử lý. Identity phải được xác minh, quyền hẹp theo dữ liệu và tenant, policy đúng mục đích, recheck trước side effect khi điều kiện có thể đổi. Credential ngắn hạn và rotation giảm rủi ro nhưng không bù quyền admin dư. DSAR/delete/retention cần scope theo quyết định hợp lệ và kiểm chứng downstream. Có thể điều tra từ audit metadata tối thiểu, nhưng không khẳng định điều nằm ngoài khả năng quan sát.
+**Answer guide:** Service account permissions govern a workload's actions on specific operations/resources, not replacing business authorization or processing conditions. Identities must be verified, permissions narrowed by data and tenant, policies aligned to purpose, and re-checks run before side effects when conditions can shift. Short-lived credentials and rotation reduce exposure yet never compensate for excess admin privileges. DSAR/delete/retention require scopes bound to valid decisions and downstream verification. Minimal audit metadata supports investigations, yet never confirms claims beyond what was actually observed.
 
-## 39. Tài liệu tham khảo và định hướng đọc thêm
+## 39. References and further reading
 
-1. **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** tham khảo các nhóm kiểm soát Access Control, Identification and Authentication, Audit and Accountability và quản lý hệ thống: [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
-2. **NIST SP 800-63 — Digital Identity Guidelines:** nguồn để tìm hiểu các nguyên tắc xác thực và quản lý danh tính, áp dụng đúng phần phù hợp với workload/user identity: [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/).
-3. **OAuth 2.0 và các RFC liên quan:** những khái niệm access token, scope, audience, authorization và các rủi ro token; cần tham khảo chuẩn/triển khai thực tế, tránh tự thiết kế giao thức token: [OAuth 2.0 RFC 6749](https://www.rfc-editor.org/rfc/rfc6749) và [Bearer Token RFC 6750](https://www.rfc-editor.org/rfc/rfc6750).
-4. **OWASP Cheat Sheet Series:** hướng dẫn kiểm soát truy cập, authentication, secrets management, logging, API security và xử lý lỗi: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/).
-5. **NIST Privacy Framework:** khung quản trị rủi ro quyền riêng tư theo vòng đời xử lý, hữu ích khi thiết kế purpose và trách nhiệm giải trình: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
-6. **Regulation (EU) 2016/679 (GDPR):** tham khảo Điều 5 về nguyên tắc xử lý, Điều 25 về bảo vệ dữ liệu theo thiết kế và mặc định, Điều 32 về bảo mật xử lý, cùng quy định về quyền, bên xử lý và chuyển dữ liệu khi liên quan: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-7. **Pháp luật bảo vệ dữ liệu cá nhân của Việt Nam và văn bản hướng dẫn có hiệu lực:** khi dùng service account xử lý dữ liệu người thật, phải kiểm tra quy định hiện hành theo hoạt động, vai trò, mục đích, quyền và phạm vi xử lý; tham khảo nguồn chính thức tại [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/) và [Công báo Chính phủ](https://congbao.chinhphu.vn/).
+1. **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** reference Access Control, Identification and Authentication, Audit and Accountability, and system governance families: [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
+2. **NIST SP 800-63 — Digital Identity Guidelines:** source for authentication and identity management principles, applying relevant portions to workload/user identities: [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/).
+3. **OAuth 2.0 and related RFCs:** concepts of access tokens, scopes, audiences, authorization, and token risks; rely on standard/vetted implementations instead of rolling custom token protocols: [OAuth 2.0 RFC 6749](https://www.rfc-editor.org/rfc/rfc6749) and [Bearer Token RFC 6750](https://www.rfc-editor.org/rfc/rfc6750).
+4. **OWASP Cheat Sheet Series:** guidance on access control, authentication, secrets management, logging, API security, and error handling: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/).
+5. **NIST Privacy Framework:** privacy risk governance across processing lifecycles, useful for designing purpose and accountability: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
+6. **Regulation (EU) 2016/679 (GDPR):** reference Article 5 on processing principles, Article 25 on data protection by design and default, Article 32 on security of processing, plus provisions on rights, processors, and transfers where relevant: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+7. **Vietnam's Personal Data Protection Law and effective implementing regulations:** whenever service accounts process real people's data, verify current rules by activity, role, purpose, rights, and processing scope; consult official portals at [Government Legal Portal](https://vanban.chinhphu.vn/) and [Official Gazette](https://congbao.chinhphu.vn/).
 
-**Cách áp dụng:** Chuẩn kỹ thuật giúp xây IAM/API/database policy, nhưng không tự quyết mục đích, quyền hoặc căn cứ xử lý. Kiểm tra phiên bản tài liệu, cấu hình hệ thống và luật áp dụng tại thời điểm triển khai; ví dụ trong bài là đào tạo và cần được review trước sử dụng thực tế.
+**How to apply:** Technical standards guide building IAM/API/database policies, yet do not decide purposes, rights, or processing bases on their own. Verify document versions, system configurations, and applicable laws at deployment time; examples here are educational and require review before production use.
 
-## 40. Ghi nhớ và thực hành tiếp theo
+## 40. Takeaways and next steps
 
-**Service account là một danh tính của workload, không phải giấy phép đọc, ghi, xuất hoặc xóa mọi dữ liệu trong hệ thống.** Quyền dữ liệu an toàn phải gắn đúng principal, hành động, tài nguyên, tenant/chủ thể, mục đích, điều kiện và thời gian; được kiểm tra tại nơi thao tác thực sự diễn ra, có log tối thiểu và khả năng thu hồi.
+**A service account is a workload's identity, not a blanket license to read, write, export, or delete everything in the system.** Safe data permissions bind to the right principal, action, resource, tenant/subject, purpose, conditions, and timeframe; enforced where operations truly execute, with minimal logs and revocation capability.
 
-Trong dự án tiếp theo, chọn **một service account đang đọc dữ liệu cá nhân**, lập ma trận sáu chiều, vẽ ranh giới từ workload đến database/queue/vendor, giảm ít nhất **ba quyền thừa**, viết **năm negative tests**, mô phỏng **một token bị thu hồi và một job chạy sau khi điều kiện xử lý thay đổi**. Khi chứng minh được service không vượt phạm vi ngay cả lúc hệ thống lỗi, credential bị dùng sai hay job bị replay, bạn đã biến *Privacy by Design* thành **kiểm soát quyền dữ liệu có thể kiểm chứng cho service account**.
+On your next project, pick **one service account currently reading personal data**, map its six-dimensional matrix, trace boundaries from workload to DB/queue/vendor, strip at least **three excess permissions**, write **five negative tests**, and simulate **one revoked token plus one job running after processing conditions change**. When you prove the service cannot exceed scope even during failures, misused credentials, or replayed jobs, you turn *Privacy by Design* into **verifiable data access controls for service accounts**.

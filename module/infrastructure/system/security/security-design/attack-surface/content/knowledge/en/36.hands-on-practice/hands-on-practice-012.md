@@ -1,100 +1,100 @@
-# Viết runbook xử lý exposure
+# Writing an Exposure Handling Runbook
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thực hành tổng hợp**. Bài học hướng dẫn cách xây dựng và vận hành runbook để xử lý một tài sản hoặc giao diện bị phơi bày ngoài phạm vi dự kiến. Runbook giúp đội ứng phó xác minh tín hiệu, xác định phạm vi, chọn biện pháp containment, bảo toàn bằng chứng, phối hợp owner và xác nhận exposure đã được loại bỏ hoặc kiểm soát.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Hands-on Practice** chapter. It teaches how to build and operate a runbook for handling an asset or interface exposed beyond intended scope. A runbook guides responders in verifying signals, scoping impact, selecting containment measures, preserving evidence, coordinating with owners, and confirming the exposure is eliminated or controlled.
 
-## 1. Runbook xử lý exposure là gì?
+## 1. What Is an Exposure Handling Runbook?
 
-**Runbook xử lý exposure** là tài liệu vận hành mô tả các bước cần thực hiện khi một dịch vụ, endpoint, dữ liệu, danh tính hoặc tài nguyên hạ tầng có khả năng bị truy cập vượt quá chính sách. Runbook phải đủ cụ thể để người trực có thể hành động trong điều kiện áp lực, đồng thời nêu rõ quyền hạn, điều kiện dừng, kênh liên lạc và bằng chứng cần lưu.
+An **exposure handling runbook** is an operational document detailing step-by-step actions when a service, endpoint, dataset, identity, or infrastructure resource may be accessible beyond policy. A runbook must be specific enough for on-call responders to execute under pressure while specifying authorities, stop conditions, communication channels, and required evidence.
 
-Exposure có thể bao gồm:
+Exposures may include:
 
-- API, admin portal, debug endpoint hoặc listener bị mở công khai ngoài dự kiến.
-- Bucket, database, dashboard, snapshot hoặc object storage cho phép truy cập rộng.
-- Security group, firewall, route, ingress hoặc load balancer tạo đường vào không được duyệt.
-- DNS record hoặc hostname trỏ đến tài nguyên không còn được kiểm soát.
-- Credential, token, certificate hoặc service account bị lộ hoặc cấp quyền quá rộng.
-- Webhook, queue, integration hoặc callback nhận dữ liệu từ nguồn không đáng tin.
-- Workload, control plane hoặc giao diện quản trị có thể truy cập từ vùng mạng không phù hợp.
+- APIs, admin portals, debug endpoints, or listeners unexpectedly opened to the public.
+- Buckets, databases, dashboards, snapshots, or object storage allowing broad access.
+- Security groups, firewalls, routes, ingresses, or load balancers creating unapproved entry paths.
+- DNS records or hostnames pointing to unmanaged resources.
+- Credentials, tokens, certificates, or service accounts exposed or overprivileged.
+- Webhooks, queues, integrations, or callbacks accepting inputs from untrusted sources.
+- Workloads, control planes, or management interfaces reachable from inappropriate network zones.
 
-Exposure chưa chắc đã bị khai thác. Runbook cần phân biệt phát hiện cấu hình sai, dấu hiệu truy cập trái phép và bằng chứng compromise để chọn mức phản ứng phù hợp.
+An exposure does not necessarily mean exploitation has occurred. The runbook must distinguish misconfiguration findings, unauthorized access indicators, and confirmed compromise evidence to select the proportionate response.
 
-## 2. Mục tiêu và nguyên tắc vận hành
+## 2. Objectives and Operating Principles
 
-Mục tiêu chính là giảm khả năng tiếp cận tài sản, giới hạn tác động và tạo điều kiện điều tra. Mỗi bước phải phục vụ một mục tiêu rõ ràng:
+The primary objectives are reducing asset reachability, limiting impact, and enabling investigation. Every step must serve a clear goal:
 
-1. Xác minh cảnh báo và định danh chính xác tài sản.
-2. Xác định exposure thực tế, phạm vi và dữ liệu có thể bị ảnh hưởng.
-3. Đánh giá mức độ khẩn cấp và quyết định containment.
-4. Bảo toàn bằng chứng cần thiết trước hoặc trong khi thay đổi.
-5. Phối hợp service owner, security, SRE, cloud/platform và bên liên quan.
-6. Sửa nguyên nhân gốc và xác minh cấu hình hiệu lực.
-7. Khôi phục dịch vụ có kiểm soát, theo dõi và đóng incident.
+1. Verify the alert and accurately identify the asset.
+2. Determine actual exposure, scope, and potentially affected data.
+3. Assess urgency and decide on containment.
+4. Preserve essential evidence before or during changes.
+5. Coordinate service owners, security, SRE, cloud/platform, and stakeholders.
+6. Remediate the root cause and verify effective configuration.
+7. Perform controlled recovery, monitor, and close the incident.
 
-Các nguyên tắc cần tuân thủ:
+Operating principles to uphold:
 
-- Xử lý theo runbook và quyền ứng phó đã được tổ chức phê duyệt.
-- Xác minh asset ID, account, region, environment và owner trước khi thay đổi.
-- Ưu tiên containment có phạm vi nhỏ, có thể xác minh và có phương án rollback.
-- Không trì hoãn containment khẩn cấp khi nguy cơ đang diễn ra; thu thập bằng chứng tối thiểu khả thi song song.
-- Không xóa log, snapshot hoặc tài nguyên nghi compromise để “dọn sạch” trước điều tra.
-- Không công bố hoặc đưa secret, token và dữ liệu cá nhân vào ticket hoặc kênh chat thông thường.
-- Ghi lại thời điểm, người thực hiện, phê duyệt, cấu hình trước/sau và kết quả.
+- Operate strictly under organization-approved runbooks and response authorities.
+- Verify asset ID, account, region, environment, and owner before applying changes.
+- Prefer containment with minimal blast radius, verifiable impact, and rollback capability.
+- Never delay urgent containment during active threats; capture minimum viable evidence in parallel.
+- Never delete logs, snapshots, or suspected compromised resources to "clean up" before investigation.
+- Never publish or paste secrets, tokens, or personal data into tickets or standard chat channels.
+- Record timestamps, operators, approvals, before/after configurations, and outcomes.
 
-## 3. Phạm vi và điều kiện kích hoạt runbook
+## 3. Scope and Runbook Triggers
 
-Runbook có thể được kích hoạt từ SIEM alert, CSPM/CNAPP finding, WAF, vulnerability scanner, cloud audit event, bug report, threat intelligence hoặc báo cáo của người dùng.
+Runbooks can be triggered by SIEM alerts, CSPM/CNAPP findings, WAFs, vulnerability scanners, cloud audit events, bug reports, threat intelligence, or user reports.
 
-Các trigger điển hình:
+Typical triggers:
 
-- Public access được bật trên tài nguyên vốn phải private.
-- Listener quản trị hoặc API nội bộ xuất hiện trên Internet.
-- DNS, certificate hoặc endpoint mới không có change record.
-- Credential bị công khai trong repository, log, ticket hoặc artifact.
-- Quyền IAM hoặc trust policy tăng bất thường.
-- Lưu lượng truy cập dữ liệu hoặc egress bất thường từ tài sản nhạy cảm.
-- Endpoint có dấu hiệu bị khai thác hoặc bị dò quét có chủ đích.
-- Telemetry cho thấy một control quan trọng bị tắt hoặc không còn hiệu lực.
+- Public access enabled on a resource intended to be private.
+- Management listener or internal API appearing on the Internet.
+- New DNS record, certificate, or endpoint lacking a change record.
+- Credentials exposed in repositories, logs, tickets, or artifacts.
+- Unexpected expansion of IAM permissions or trust policies.
+- Anomalous data access or egress traffic from sensitive assets.
+- Signs of active exploitation or targeted probing on an endpoint.
+- Telemetry indicating a critical control was disabled or bypassed.
 
-Trước khi kích hoạt hành động, ghi nhận:
+Before executing actions, record:
 
-- Incident ID, thời điểm phát hiện và nguồn cảnh báo.
-- Asset ID, service, hostname, IP, port, resource ID, account/project và region.
-- Environment, owner, criticality và data classification.
-- Exposure type, nguồn truy cập, principal và policy liên quan.
-- Change record hoặc exception có thể giải thích thay đổi.
-- Bằng chứng ban đầu, confidence và các thông tin chưa xác định.
+- Incident ID, detection timestamp, and alert source.
+- Asset ID, service, hostname, IP, port, resource ID, account/project, and region.
+- Environment, owner, criticality, and data classification.
+- Exposure type, access source, principals, and relevant policies.
+- Any change record or exception that might explain the configuration.
+- Initial evidence, confidence, and unresolved unknowns.
 
-Nếu tài sản chưa rõ owner hoặc có thể thuộc khách hàng/nhà cung cấp, giới hạn hoạt động ở mức xác minh thụ động và chuyển cấp để xác nhận ownership, quyền xử lý và phạm vi hợp đồng.
+If the asset lacks a clear owner or may belong to a customer or vendor, restrict activities to passive verification and escalate to confirm ownership, handling authority, and contractual scope.
 
-## 4. Vai trò và trách nhiệm
+## 4. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm trong incident |
+| Role | Incident Responsibilities |
 |---|---|
-| Incident commander | Điều phối, xác định ưu tiên, quyết định escalation và ghi nhận quyết định |
-| Security/on-call | Triage cảnh báo, phân tích threat, đề xuất containment và bảo toàn evidence |
-| Service owner | Xác nhận chức năng, dependency, tác động người dùng và phương án khôi phục |
-| Cloud/platform/network | Thực hiện thay đổi policy, route, listener, resource hoặc workload theo quyền được cấp |
-| IAM owner | Xử lý principal, role, token, key, certificate và trust relationship |
-| SRE/operations | Theo dõi availability, telemetry, rollout, rollback và on-call |
-| Data owner/privacy | Đánh giá dữ liệu bị phơi bày, nghĩa vụ thông báo và retention |
-| Legal/compliance/vendor contact | Tư vấn nghĩa vụ hợp đồng, pháp lý và phối hợp nhà cung cấp khi cần |
+| Incident commander | Coordinate, set priorities, decide escalation, and log decisions |
+| Security/on-call | Triage alerts, analyze threats, recommend containment, preserve evidence |
+| Service owner | Confirm functionality, dependencies, user impact, and recovery plans |
+| Cloud/platform/network | Execute policy, route, listener, resource, or workload changes per authority |
+| IAM owner | Handle principals, roles, tokens, keys, certificates, and trust relationships |
+| SRE/operations | Monitor availability, telemetry, rollout, rollback, and on-call support |
+| Data owner/privacy | Assess exposed data, notification obligations, and retention |
+| Legal/compliance/vendor contact | Advise on contractual/legal duties and coordinate with vendors as needed |
 
-Với incident nhỏ, một người có thể đảm nhiệm nhiều vai trò nếu chính sách cho phép. Các hành động có tác động lớn hoặc không thể đảo ngược cần đúng người phê duyệt theo ma trận thẩm quyền.
+For minor incidents, one person may hold multiple roles if policy permits. High-impact or irreversible actions require authorized approvers per the delegation of authority matrix.
 
-## 5. Phân loại mức độ nghiêm trọng
+## 5. Severity Classification
 
-Phân loại severity dựa trên exposure, khả năng truy cập, dữ liệu, bằng chứng khai thác và blast radius. Bảng sau là khung tham khảo; tổ chức cần điều chỉnh theo chính sách nội bộ.
+Classify severity based on exposure, reachability, data, exploitation evidence, and blast radius. The table below is a reference framework; organizations should adapt it to internal policies.
 
-| Mức | Dấu hiệu | Phản ứng gợi ý |
+| Level | Indicators | Recommended Response |
 |---|---|---|
-| Critical | Đang bị khai thác; dữ liệu nhạy cảm hoặc control plane bị truy cập; credential đặc quyền bị compromise | Kích hoạt incident response ngay, chỉ định incident commander, containment khẩn cấp và escalation lãnh đạo |
-| High | Public exposure của tài sản quan trọng; quyền rộng hoặc dữ liệu có thể bị truy cập trái phép; chưa xác định hết phạm vi | Ưu tiên xử lý ngay, xác minh access log, containment trong cửa sổ khẩn cấp |
-| Medium | Exposure giới hạn, có kiểm soát bù và chưa thấy truy cập trái phép | Giao owner, đặt deadline ngắn, theo dõi và xác minh remediation |
-| Low | Exposure không nhạy cảm, phạm vi nhỏ, không có đường truy cập thực tế hoặc đã được kiểm soát | Ghi finding, xử lý theo change/vulnerability process và review theo lịch |
+| Critical | Active exploitation; sensitive data or control plane accessed; privileged credentials compromised | Trigger incident response immediately, appoint incident commander, emergency containment, executive escalation |
+| High | Public exposure of critical asset; broad privileges or sensitive data potentially accessed; scope incomplete | Prioritize immediate handling, inspect access logs, contain within emergency window |
+| Medium | Limited exposure with compensating controls and no unauthorized access observed | Assign owner, set short deadline, track and verify remediation |
+| Low | Non-sensitive exposure, narrow scope, no actual reachability, or already controlled | Log finding, resolve via change/vulnerability process, review on schedule |
 
-Nếu thiếu bằng chứng nhưng tài sản có độ nhạy cảm cao, không mặc định severity thấp. Ghi rõ uncertainty và chọn mức phản ứng thận trọng cho đến khi có dữ liệu tốt hơn.
+When evidence is lacking on a high-sensitivity asset, never default to low severity. Document uncertainty and adopt a cautious response tier until better data arrives.
 
-## 6. Quy trình xử lý tổng thể
+## 6. Overall Handling Workflow
 
 ```mermaid
 flowchart TD
@@ -112,182 +112,182 @@ flowchart TD
     K --> L[Monitor, document and close]
 ```
 
-Quy trình chi tiết:
+Detailed steps:
 
-1. Tiếp nhận alert và mở incident record.
-2. Xác minh asset, owner, environment và exposure.
-3. Xác định phạm vi, dữ liệu, principal và dependency có liên quan.
-4. Phân loại severity, chỉ định incident commander và người thực hiện.
-5. Thu thập bằng chứng ban đầu nếu việc đó không làm chậm containment cấp bách.
-6. Chọn biện pháp containment và ghi nhận phê duyệt.
-7. Áp dụng thay đổi, kiểm tra hiệu lực từ các vùng truy cập liên quan.
-8. Điều tra truy cập trái phép, persistence hoặc data exposure nếu có dấu hiệu.
-9. Sửa nguyên nhân gốc, cập nhật cấu hình nguồn và kiểm thử lại.
-10. Khôi phục có kiểm soát, theo dõi và đóng incident khi đủ điều kiện.
+1. Receive alert and open incident record.
+2. Verify asset, owner, environment, and exposure.
+3. Determine affected scope, data, principals, and dependencies.
+4. Classify severity; appoint incident commander and responders.
+5. Capture initial evidence provided it does not delay urgent containment.
+6. Select containment measures and record approvals.
+7. Apply changes and verify enforcement from relevant access zones.
+8. Investigate unauthorized access, persistence, or data exposure if indicators exist.
+9. Fix root cause, update source configurations, and retest.
+10. Perform controlled recovery, monitor, and close incident once criteria are met.
 
-## 7. Bước 1 — Triage và xác minh exposure
+## 7. Step 1 — Triage and Exposure Verification
 
-Triage nhằm xác định alert có phản ánh exposure thật hay không và tài sản nào đang bị ảnh hưởng. Kiểm tra:
+Triage establishes whether the alert reflects real exposure and which asset is impacted. Check:
 
-- Resource ID và trạng thái runtime trong đúng account, project, subscription và region.
-- DNS record, hostname, public/private IP, listener, route, gateway và policy hiệu lực.
-- Principal hoặc nguồn có thể truy cập: anonymous, user, partner, workload hay admin.
-- Loại dữ liệu hoặc chức năng phía sau entry point.
-- Change record, deployment, exception và người thực hiện thay đổi gần nhất.
-- Access log, audit event, WAF event, flow log và telemetry liên quan.
-- Thời gian exposure bắt đầu, thời gian được phát hiện và trạng thái hiện tại.
+- Resource ID and runtime state in the exact account, project, subscription, and region.
+- DNS records, hostnames, public/private IPs, listeners, routes, gateways, and effective policies.
+- Reachable principals or sources: anonymous, user, partner, workload, or admin.
+- Data types or functionality behind the entry point.
+- Recent change records, deployments, exceptions, and actors.
+- Access logs, audit events, WAF events, flow logs, and relevant telemetry.
+- Exposure start time, discovery time, and current state.
 
-Đối chiếu desired state với effective state. Một IaC file có thể khai báo private nhưng runtime policy lại cho phép public; một scanner có thể báo false positive do CDN hoặc proxy. Nếu chưa đủ dữ liệu, giữ trạng thái “under investigation” và chỉ thực hiện hành động an toàn trong quyền được cấp.
+Compare desired state against effective state. An IaC file may declare `private` while runtime policy permits `public`; a scanner may report a false positive due to a CDN or proxy. If data is insufficient, keep status as "under investigation" and execute only safe actions within granted authority.
 
-## 8. Bước 2 — Xác định phạm vi và blast radius
+## 8. Step 2 — Determining Scope and Blast Radius
 
-Lập danh sách tài sản, luồng và principal có thể bị ảnh hưởng:
+List potentially impacted assets, flows, and principals:
 
-- Endpoint, IP, hostname, port, route, API version và region.
-- Account, tenant, database, bucket, object, queue và backup.
-- Service account, IAM role, OAuth client, token, certificate và secret.
-- Workload, cluster, node, container, serverless function và deployment pipeline.
-- Partner, vendor, customer hoặc hệ thống dùng chung.
-- Các service phụ thuộc, batch job, webhook, event consumer và tác vụ định kỳ.
+- Endpoints, IPs, hostnames, ports, routes, API versions, and regions.
+- Accounts, tenants, databases, buckets, objects, queues, and backups.
+- Service accounts, IAM roles, OAuth clients, tokens, certificates, and secrets.
+- Workloads, clusters, nodes, containers, serverless functions, and deployment pipelines.
+- Partners, vendors, customers, or shared systems.
+- Dependent services, batch jobs, webhooks, event consumers, and scheduled tasks.
 
-Đánh giá dữ liệu có thể bị truy cập, thay đổi hoặc xuất ra ngoài. Kiểm tra log theo khoảng thời gian exposure có thể tồn tại; ghi rõ giới hạn retention và khoảng trống telemetry. Không kết luận “không có truy cập” nếu log thiếu hoặc không bao phủ toàn bộ đường vào.
+Assess data potentially read, altered, or exfiltrated. Inspect logs spanning the exposure window; explicitly note retention limits and telemetry gaps. Never conclude "no access occurred" if logs are missing or omit parts of the entry path.
 
-## 9. Bước 3 — Bảo toàn bằng chứng
+## 9. Step 3 — Preserving Evidence
 
-Trước khi thay đổi cấu hình, lưu bằng chứng cần thiết nếu tình huống cho phép:
+Prior to altering configurations, save necessary evidence if circumstances allow:
 
-- Incident ID, timestamp có múi giờ và nguồn phát hiện.
-- Resource ID, account, region, hostname, IP, port và cấu hình exposure.
-- Policy trước/sau, security group, firewall rule, route, DNS và gateway mapping.
-- Audit log, access log, WAF event, flow log, identity event và request/trace ID.
-- Principal, session, role, thời điểm cấp quyền và metadata credential; không ghi giá trị secret.
-- Snapshot hoặc bản sao forensic theo quy trình được phê duyệt, kèm hash và chain of custody khi cần.
-- Người thực hiện, lệnh/change ID, phê duyệt và thời điểm containment.
+- Incident ID, timezone-aware timestamps, and detection source.
+- Resource ID, account, region, hostname, IP, port, and exposure configuration.
+- Before/after policies, security groups, firewall rules, routes, DNS, and gateway mappings.
+- Audit logs, access logs, WAF events, flow logs, identity events, and request/trace IDs.
+- Principals, sessions, roles, grant timestamps, and credential metadata; never record secret values.
+- Forensic snapshots or copies per approved procedures, with hashes and chain of custody as needed.
+- Operator, commands/change IDs, approvals, and containment timestamps.
 
-Không xóa instance, bucket, image, log hoặc snapshot nghi compromise trước khi đánh giá nhu cầu điều tra. Nếu cần cô lập ngay, ưu tiên thay đổi network hoặc quyền truy cập có thể kiểm soát trong khi bảo toàn dữ liệu điều tra. Bảo vệ bằng chứng khỏi sửa/xóa và giới hạn người được truy cập.
+Never delete suspected compromised instances, buckets, images, logs, or snapshots before assessing forensic needs. When immediate isolation is necessary, prefer controlled network or access-policy changes while preserving investigative artifacts. Protect evidence from alteration/deletion and restrict access.
 
-## 10. Bước 4 — Chọn biện pháp containment
+## 10. Step 4 — Selecting Containment Measures
 
-Chọn hành động theo loại exposure, mức độ khẩn cấp và dependency. Ưu tiên biện pháp có phạm vi nhỏ nhất đủ để chặn đường truy cập.
+Select actions matching the exposure type, urgency, and dependencies. Prefer the narrowest measure sufficient to block the exposure path.
 
-| Loại exposure | Containment có thể cân nhắc | Kiểm tra sau hành động |
+| Exposure Type | Containment Options to Consider | Post-Action Checks |
 |---|---|---|
-| API/route public không cần thiết | Disable route, giới hạn method hoặc áp dụng policy tại gateway/WAF | Origin trực tiếp, route/version khác, IPv4/IPv6 và cache |
-| Admin/debug endpoint bị mở | Gỡ khỏi public listener, giới hạn vào management path đã duyệt | DNS, proxy, direct origin, session và MFA |
-| Public storage/database | Tắt public access, thu hẹp ACL/policy hoặc giới hạn principal | Policy kế thừa, signed URL, replica, snapshot và log truy cập |
-| Firewall/security group sai | Thu hẹp source, destination, port và protocol | Rule host, NAT, load balancer, route và policy trên mọi instance |
-| Credential/secret bị lộ | Revoke/rotate key, token, certificate và session liên quan | Consumer hợp lệ, refresh token, trust và lần sử dụng tiếp theo |
-| Workload có dấu hiệu compromise | Cô lập network, hạn chế egress hoặc chuyển sang quarantine | Shared node, service identity, metadata access và persistence |
-| Webhook/integration bị lạm dụng | Tạm dừng subscription, xác minh chữ ký hoặc chặn nguồn sai | Retry, replay, queue backlog và side effect đã phát sinh |
-| DNS dangling/endpoint cũ | Gỡ hoặc cập nhật record theo thứ tự an toàn | Authoritative DNS, resolver cache và khả năng claim tài nguyên |
+| Unnecessary public API/route | Disable route, restrict methods, or enforce gateway/WAF policy | Direct origin, other routes/versions, IPv4/IPv6, and cache |
+| Open admin/debug endpoint | Remove from public listener, restrict to approved management paths | DNS, proxy, direct origin, sessions, and MFA |
+| Public storage/database | Disable public access, tighten ACL/policy, or restrict principals | Inherited policies, signed URLs, replicas, snapshots, access logs |
+| Misconfigured firewall/security group | Narrow sources, destinations, ports, and protocols | Host rules, NAT, load balancers, routes, and policies across all instances |
+| Exposed credential/secret | Revoke/rotate keys, tokens, certificates, and related sessions | Legitimate consumers, refresh tokens, trusts, and subsequent usage |
+| Suspected compromised workload | Network isolate, restrict egress, or quarantine | Shared nodes, service identities, metadata access, persistence |
+| Abused webhook/integration | Pause subscription, verify signatures, or block bad sources | Retries, replays, queue backlogs, and generated side effects |
+| Dangling DNS/legacy endpoint | Remove or update records in safe order | Authoritative DNS, resolver caches, and resource claimability |
 
-Không tắt toàn bộ dịch vụ nếu một route hoặc một rule cụ thể đủ để containment. Ngược lại, nếu có nhiều đường bypass hoặc compromise lan rộng, cô lập rộng hơn theo quyết định incident commander và owner. Với tài sản dùng chung, xác định ảnh hưởng trước khi xóa hoặc thay policy.
+Do not shut down an entire service if disabling a single route or rule suffices for containment. Conversely, if multiple bypass paths exist or compromise is spreading, isolate more broadly per incident commander and owner decisions. For shared assets, assess impacts prior to deleting or altering policies.
 
-## 11. Bước 5 — Thực hiện containment và ghi nhận thay đổi
+## 11. Step 5 — Executing Containment and Recording Changes
 
-Trước khi áp dụng, xác nhận:
+Before applying, confirm:
 
-- Đúng tài sản, môi trường và phạm vi cần xử lý.
-- Người thực hiện có quyền và người phê duyệt đúng thẩm quyền.
-- Dependency và tác động nghiệp vụ đã được xem xét.
-- Bằng chứng cần thiết đã được bảo toàn ở mức khả thi.
-- Có phương án rollback hoặc điều kiện khôi phục.
+- Exact asset, environment, and target scope.
+- Operator authority and proper approver sign-off.
+- Reviewed dependencies and business impacts.
+- Essential evidence preserved to the extent feasible.
+- Rollback plan or restoration criteria prepared.
 
-Thực hiện qua control plane hoặc quy trình change được tổ chức cho phép. Ghi lại cấu hình trước/sau, người thực hiện, thời gian, change ID, lệnh hoặc thao tác, kết quả và lỗi. Nếu hành động thất bại hoặc làm phát sinh tác động ngoài dự kiến, dừng bước tiếp theo và escalation.
+Execute via the control plane or organization-approved change workflow. Record before/after configs, operator, timestamps, change IDs, commands or actions, results, and errors. If an action fails or causes unintended impact, halt subsequent steps and escalate.
 
-Đối với credential, xác định tất cả consumer trước khi revoke nếu điều kiện cho phép. Nếu credential đang bị lạm dụng, ưu tiên thu hồi theo playbook khẩn cấp rồi xử lý consumer hợp lệ bằng credential mới. Không đưa secret mới vào incident record.
+For credentials, identify all consumers prior to revocation if conditions allow. If a credential is actively abused, prioritize revocation per emergency playbooks and transition legitimate consumers to new credentials. Never record new secrets inside incident tickets.
 
-## 12. Bước 6 — Xác minh containment
+## 12. Step 6 — Verifying Containment
 
-Không coi containment thành công chỉ vì thao tác cấu hình trả về thành công. Kiểm tra hiệu lực từ góc nhìn của nguồn truy cập:
+Never consider containment successful merely because a configuration call returned success. Verify effectiveness from the access source's perspective:
 
-1. Thử truy cập từ Internet hoặc vùng không được phép; xác nhận endpoint bị chặn.
-2. Kiểm tra hostname phụ, direct origin, IPv4, IPv6, proxy, CDN và route khác.
-3. Đọc lại effective policy ở cloud, gateway, host hoặc platform.
-4. Xác minh public access, listener, firewall và route đã thay đổi trên mọi instance/region liên quan.
-5. Thử credential/token đã thu hồi trong môi trường kiểm tra phù hợp; xác nhận bị từ chối.
-6. Xác nhận workload bị cô lập không còn kết nối đến tài sản ngoài phạm vi cho phép.
-7. Kiểm tra logging, alert và telemetry vẫn hoạt động sau containment.
-8. Theo dõi request mới, retry, DNS query và hành vi chuyển sang endpoint thay thế.
-9. Xác nhận chức năng hợp lệ còn lại hoạt động hoặc ghi nhận tác động chấp nhận được.
+1. Probe from the Internet or unauthorized zone; confirm endpoint is blocked.
+2. Check secondary hostnames, direct origins, IPv4, IPv6, proxies, CDNs, and alternate routes.
+3. Re-read effective policies across cloud, gateway, host, or platform.
+4. Confirm public access, listeners, firewalls, and routes updated across all relevant instances/regions.
+5. Test revoked credentials/tokens in an appropriate test setting; verify rejection.
+6. Confirm isolated workloads cannot connect outside permitted boundaries.
+7. Verify logging, alerting, and telemetry remain operational post-containment.
+8. Monitor new requests, retries, DNS queries, and failover traffic.
+9. Confirm remaining legitimate functions operate or document acceptable impact.
 
-Ghi kết quả từng kiểm tra, nguồn kiểm tra, timestamp, request ID và bằng chứng đã che dữ liệu. Nếu còn đường truy cập, tiếp tục containment và cập nhật scope.
+Record each check's outcome, test source, timestamp, request ID, and redacted evidence. If any path remains reachable, continue containment and update scope.
 
-## 13. Bước 7 — Điều tra truy cập và dữ liệu bị ảnh hưởng
+## 13. Step 7 — Investigating Access and Impacted Data
 
-Nếu có dấu hiệu truy cập trái phép, mở rộng điều tra theo incident response:
+If unauthorized access is indicated, expand into full incident response investigation:
 
-- Xác định thời điểm exposure bắt đầu và kết thúc.
-- Tìm request, session, principal, source IP, user agent, object ID và hành động liên quan.
-- Xác định dữ liệu nào có thể đã được xem, tải, sửa hoặc xóa.
-- Kiểm tra dấu hiệu privilege escalation, lateral movement, persistence và credential reuse.
-- Đối chiếu log ở gateway, application, identity, database, storage và network.
-- Bảo toàn bằng chứng và xác định confidence của kết luận.
-- Đánh giá nghĩa vụ thông báo với khách hàng, đối tác, regulator hoặc cơ quan chức năng theo quy trình pháp lý của tổ chức.
+- Establish exposure start and end timestamps.
+- Identify requests, sessions, principals, source IPs, user agents, object IDs, and actions.
+- Determine which data may have been viewed, downloaded, modified, or deleted.
+- Inspect for privilege escalation, lateral movement, persistence, and credential reuse.
+- Correlate logs across gateway, application, identity, database, storage, and network.
+- Preserve evidence and assign confidence levels to conclusions.
+- Evaluate notification obligations to customers, partners, regulators, or authorities per legal procedures.
 
-Không khẳng định dữ liệu đã bị lấy cắp chỉ từ một lần truy cập bất thường. Phân biệt “có thể truy cập”, “đã có truy cập”, “đã có thao tác đọc/xuất” và “đã xác nhận dữ liệu bị exfiltrate”. Ghi rõ phần chưa thể xác minh do log thiếu hoặc retention không đủ.
+Never assert data was stolen solely from a single anomalous hit. Distinguish "potentially reachable," "accessed," "read/exported," and "confirmed exfiltrated." Explicitly state gaps unverifiable due to missing logs or insufficient retention.
 
-## 14. Bước 8 — Khắc phục nguyên nhân gốc
+## 14. Step 8 — Remediating Root Cause
 
-Containment giảm rủi ro tức thời; remediation xử lý lý do exposure xuất hiện. Các nguyên nhân thường gặp:
+Containment reduces immediate risk; remediation fixes why the exposure arose. Common root causes:
 
-- IaC hoặc template mặc định mở public access.
-- Change review không phát hiện route, listener hoặc quyền mới.
-- IAM role quá rộng hoặc trust policy không giới hạn principal.
-- Gateway không chặn direct origin hoặc API version cũ.
-- DNS record không được dọn khi decommission.
-- Secret bị đưa vào repository, image, log hoặc ticket.
-- Deployment pipeline có thể tái tạo cấu hình sai.
-- Inventory thiếu owner hoặc không cập nhật theo lifecycle.
-- Monitoring không bao phủ thay đổi hoặc mất telemetry.
+- IaC or templates defaulting to public access.
+- Change reviews failing to catch new routes, listeners, or permissions.
+- Overly broad IAM roles or trust policies lacking principal restrictions.
+- Gateways failing to block direct origins or legacy API versions.
+- DNS records left behind after decommissioning.
+- Secrets committed to repositories, images, logs, or tickets.
+- Deployment pipelines reapplying flawed configurations.
+- Inventories lacking owners or lifecycle updates.
+- Monitoring missing change coverage or suffering telemetry drops.
 
-Biện pháp khắc phục có thể gồm sửa IaC, thu hẹp quyền, cập nhật API authorization, rotate secret, thêm policy guardrail, cải thiện review và thêm detection. Gắn owner, deadline, acceptance criteria và test case cho từng hành động. Kiểm tra các môi trường và tài sản có cùng template hoặc dependency để tránh lỗi lặp lại.
+Fixes may include patching IaC, narrowing privileges, updating API authorization, rotating secrets, adding policy guardrails, improving reviews, and adding detections. Attach owners, deadlines, acceptance criteria, and test cases to every action. Audit sibling environments and assets sharing the same templates or dependencies to prevent repeat issues.
 
-## 15. Bước 9 — Khôi phục có kiểm soát
+## 15. Step 9 — Controlled Recovery
 
-Chỉ khôi phục chức năng khi:
+Restore functionality only when:
 
-- Nguyên nhân gốc đã được xử lý hoặc có kiểm soát bù được phê duyệt.
-- Retest xác nhận exposure không còn và đường bypass đã được kiểm tra.
-- Credential, role, certificate và session liên quan ở trạng thái an toàn.
-- Dữ liệu, backup và hệ thống phụ thuộc đã được xác minh.
-- Monitoring, alert, on-call và runbook sẵn sàng.
-- Service owner, security và người phê duyệt đồng ý theo policy.
+- Root cause is fixed or approved compensating controls are active.
+- Retesting confirms exposure is eliminated and bypass paths checked.
+- Associated credentials, roles, certificates, and sessions are secure.
+- Data, backups, and dependent systems are verified.
+- Monitoring, alerts, on-call, and runbooks are ready.
+- Service owner, security, and approvers consent per policy.
 
-Khôi phục theo từng giai đoạn, giới hạn nguồn truy cập, theo dõi health và có thể rollback. Không mở lại endpoint chỉ vì áp lực vận hành khi nguyên nhân hoặc rủi ro còn chưa rõ. Nếu phải duy trì exposure tạm thời, ghi exception, residual risk, owner, biện pháp bù và ngày hết hạn.
+Roll out recovery in stages, restrict access sources, monitor health, and keep rollback ready. Never re-open endpoints purely due to operational pressure while causes or risks remain unclear. If temporary exposure must persist, log an exception with residual risk, owner, compensating controls, and expiration date.
 
-## 16. Truyền thông và quản lý incident record
+## 16. Communication and Incident Record Management
 
-Incident commander điều phối cập nhật cho các bên liên quan theo mức độ và chính sách. Một thông báo vận hành nên nêu:
+The incident commander coordinates stakeholder updates per severity and policy. An operational update should state:
 
-- Incident ID, thời điểm và tài sản bị ảnh hưởng.
-- Exposure đã xác minh và phần còn chưa rõ.
-- Containment đã thực hiện, trạng thái hiện tại và tác động dịch vụ.
-- Hành động đang diễn ra, owner và mốc cập nhật tiếp theo.
-- Hướng dẫn cho người dùng hoặc nhóm vận hành bị ảnh hưởng.
-- Điều kiện escalation và kênh liên lạc.
+- Incident ID, timestamps, and affected assets.
+- Verified exposure and remaining unknowns.
+- Applied containment, current status, and service impact.
+- Ongoing actions, owners, and next update milestone.
+- Guidance for affected users or operations teams.
+- Escalation triggers and communication channels.
 
-Tránh chia sẻ hostname nhạy cảm, dữ liệu cá nhân, token hoặc chi tiết khai thác vượt nhu cầu. Thông báo khách hàng hoặc bên ngoài phải do người có thẩm quyền thực hiện theo quy trình pháp lý/truyền thông. Ghi lại quyết định, thời điểm và người phê duyệt trong incident record.
+Avoid sharing sensitive hostnames, personal data, tokens, or exploitation details beyond need-to-know. External or customer notifications must be issued by authorized roles per legal/communications procedures. Record decisions, timestamps, and approvers in the incident record.
 
-## 17. Ví dụ runbook: storage bị mở public
+## 17. Example Runbook: Publicly Exposed Storage
 
-Một cảnh báo cloud phát hiện bucket production có policy cho phép anonymous read. Bucket có thể chứa tài liệu khách hàng và export định kỳ.
+A cloud alert flags a production bucket whose policy allows anonymous read. The bucket may hold customer documents and scheduled exports.
 
-**Triage:** xác nhận account, region, bucket ID, owner, policy hiệu lực và thời điểm thay đổi. Tìm change record, actor và nguồn cảnh báo. Kiểm tra storage access log, audit event, inventory và data classification.
+**Triage:** confirm account, region, bucket ID, owner, effective policy, and modification timestamp. Locate change record, actor, and alert source. Inspect storage access logs, audit events, inventory, and data classification.
 
-**Severity:** xếp High hoặc Critical tùy loại dữ liệu, khả năng truy cập và bằng chứng truy cập thực tế. Chỉ định incident commander và data owner.
+**Severity:** classify High or Critical depending on data type, reachability, and actual access evidence. Appoint incident commander and data owner.
 
-**Evidence:** lưu policy hiện tại, audit event, access log, object metadata và timestamp. Không tải hàng loạt dữ liệu để “kiểm tra”; dùng metadata và mẫu đã được phép.
+**Evidence:** preserve current policy, audit events, access logs, object metadata, and timestamps. Do not bulk-download data to "check"; rely on metadata and approved samples.
 
-**Containment:** tắt anonymous/public access hoặc áp dụng policy chỉ cho principal được duyệt. Xác minh policy kế thừa, ACL, signed URL, replica và endpoint tương đương.
+**Containment:** disable anonymous/public access or apply policy restricted to approved principals. Verify inherited policies, ACLs, signed URLs, replicas, and equivalent endpoints.
 
-**Verification:** thử truy cập anonymous bằng đối tượng thử phù hợp; kiểm tra policy hiệu lực và log mới. Xác nhận ứng dụng hợp lệ vẫn truy cập bằng workload identity.
+**Verification:** test anonymous access against an appropriate test object; inspect effective policy and fresh logs. Confirm legitimate apps retain access via workload identities.
 
-**Remediation:** sửa IaC/template, thêm guardrail ngăn public bucket, review các bucket cùng mẫu và tạo alert khi public access thay đổi.
+**Remediation:** fix IaC/templates, add guardrails blocking public buckets, audit sibling buckets, and alert on public access changes.
 
-**Closure:** data owner và security xác nhận phạm vi, bằng chứng, nghĩa vụ thông báo, retest và action còn mở. Theo dõi lại để bảo đảm policy không bị tái tạo.
+**Closure:** data owner and security confirm scope, evidence, notification duties, retests, and open action items. Monitor subsequently to ensure policy is not reverted.
 
-Ví dụ checklist thao tác:
+Example operational checklist:
 
 ```text
 incident_id: IR-EXPOSURE-2026-014
@@ -327,57 +327,57 @@ closure:
   - incident_review: pending
 ```
 
-Đây là ví dụ cấu trúc. Trạng thái phải phản ánh kết quả thực tế; không đánh dấu complete trước khi có bằng chứng.
+This illustrates structure. Statuses must reflect actual outcomes; never mark `complete` without evidence.
 
-## 18. Điều kiện đóng incident và post-incident review
+## 18. Incident Closure Criteria and Post-Incident Review
 
-Incident chỉ nên đóng khi:
+Close an incident only when:
 
-- Exposure đã được loại bỏ hoặc giới hạn theo quyết định có thẩm quyền.
-- Các đường truy cập tương đương và bypass đã được kiểm tra.
-- Phạm vi tài sản và dữ liệu bị ảnh hưởng đã được đánh giá, kèm giới hạn điều tra.
-- Bằng chứng, timeline, quyết định và thay đổi đã được lưu.
-- Remediation và retest có kết quả; action còn mở có owner và deadline.
-- Risk acceptance/exception (nếu có) có approver, phạm vi, expiry và review trigger.
-- Monitoring và alert đã được kiểm thử sau khôi phục.
-- Các bên liên quan đã nhận thông tin theo quy trình.
+- Exposure has been eliminated or bounded per authorized decision.
+- Equivalent access paths and bypasses have been checked.
+- Affected asset and data scope assessed, noting investigation limits.
+- Evidence, timeline, decisions, and changes preserved.
+- Remediation and retests have results; open actions have owners and deadlines.
+- Any risk acceptance/exception holds approver, scope, expiry, and review triggers.
+- Monitoring and alerts tested post-recovery.
+- Stakeholders notified per procedure.
 
-Post-incident review cần trả lời: exposure xuất hiện vì sao, vì sao không được phát hiện sớm hơn, kiểm soát nào thất bại, containment có hiệu quả không, dữ liệu nào còn thiếu và thay đổi nào giúp ngăn tái diễn. Tập trung vào cải tiến quy trình, thiết kế và kiểm soát; không bỏ qua trách nhiệm owner và thời hạn hành động.
+Post-incident reviews must answer: why the exposure arose, why it was not caught earlier, which controls failed, whether containment worked, which data was missing, and which changes prevent recurrence. Focus on process, design, and control improvements without dropping owner accountability and action deadlines.
 
-## 19. Kiểm thử runbook
+## 19. Testing the Runbook
 
-Runbook cần được kiểm thử định kỳ bằng tabletop hoặc mô phỏng trong môi trường an toàn:
+Runbooks should be tested periodically via tabletop or safe simulation exercises:
 
-1. Tạo finding public endpoint mới trong lab và kiểm tra việc mở incident.
-2. Mô phỏng public storage policy sai và xác nhận đúng owner nhận alert.
-3. Giả lập credential bị lộ; kiểm tra revoke, rotation và session invalidation.
-4. Mô phỏng một asset dùng chung để kiểm tra đánh giá dependency trước containment.
-5. Giả lập log source bị mất để kiểm tra xử lý uncertainty và evidence gap.
-6. Kiểm tra người có quyền phê duyệt và người có quyền thực hiện hành động khẩn cấp.
-7. Xác minh communication tree, on-call escalation và incident record.
-8. Thực hiện retest sau containment và kiểm tra đường bypass.
-9. Diễn tập khôi phục từng giai đoạn và rollback.
-10. Ghi thời gian phát hiện, triage, containment, verification và bài học cải tiến.
+1. Create a mock new public endpoint finding in a lab and verify incident creation.
+2. Simulate a misconfigured public storage policy and confirm the right owner receives alerts.
+3. Simulate an exposed credential; test revocation, rotation, and session invalidation.
+4. Simulate a shared asset to practice dependency assessment prior to containment.
+5. Simulate a missing log source to practice handling uncertainty and evidence gaps.
+6. Verify who holds approval authority versus emergency execution authority.
+7. Verify communication trees, on-call escalation, and incident records.
+8. Execute post-containment retests and check bypass paths.
+9. Rehearse phased recovery and rollback.
+10. Measure time to detect, triage, contain, verify, and capture lessons learned.
 
-Không thực hiện diễn tập có tác động production nếu chưa có scope, phê duyệt, thông báo và điều kiện dừng riêng.
+Never conduct production-impacting drills without separate scope, approvals, notices, and stop conditions.
 
-## 20. Checklist runbook xử lý exposure
+## 20. Exposure Handling Runbook Checklist
 
-- [ ] Trigger, scope và điều kiện kích hoạt được xác định.
-- [ ] Asset ID, owner, environment, account và region được xác minh.
-- [ ] Severity dựa trên exposure, dữ liệu, exploit evidence và blast radius.
-- [ ] Incident commander, technical owner và emergency contact được chỉ định.
-- [ ] Dependency, tài sản dùng chung và bên thứ ba được xem xét.
-- [ ] Bằng chứng ban đầu được bảo toàn và có timestamp.
-- [ ] Containment phù hợp loại exposure, có approval và rollback condition.
-- [ ] Effective state được kiểm tra sau containment.
-- [ ] DNS, IPv4/IPv6, origin, route phụ và credential liên quan được xem xét.
-- [ ] Truy cập trái phép, dữ liệu bị ảnh hưởng và telemetry gap được điều tra.
-- [ ] Nguyên nhân gốc có remediation owner, deadline và retest criteria.
-- [ ] Khôi phục được phê duyệt, triển khai theo giai đoạn và giám sát.
-- [ ] Incident record, communication, sign-off và post-incident review hoàn tất.
-- [ ] Runbook được cập nhật sau diễn tập hoặc incident thực tế.
+- [ ] Triggers, scope, and activation conditions defined.
+- [ ] Asset ID, owner, environment, account, and region verified.
+- [ ] Severity grounded in exposure, data, exploit evidence, and blast radius.
+- [ ] Incident commander, technical owner, and emergency contacts designated.
+- [ ] Dependencies, shared assets, and third parties evaluated.
+- [ ] Initial evidence preserved with timestamps.
+- [ ] Containment matches exposure type with approval and rollback conditions.
+- [ ] Effective state verified post-containment.
+- [ ] DNS, IPv4/IPv6, origin, secondary routes, and related credentials checked.
+- [ ] Unauthorized access, affected data, and telemetry gaps investigated.
+- [ ] Root cause assigned remediation owner, deadline, and retest criteria.
+- [ ] Recovery approved, staged, and monitored.
+- [ ] Incident record, communications, sign-off, and post-incident review completed.
+- [ ] Runbook updated following drills or real incidents.
 
-## Kết luận
+## Conclusion
 
-Runbook xử lý exposure biến một cảnh báo về điểm phơi bày thành quy trình ứng phó có thể thực hiện và kiểm chứng. Quy trình cần xác minh đúng tài sản, đánh giá phạm vi và severity, bảo toàn bằng chứng, containment theo loại exposure, điều tra dữ liệu bị ảnh hưởng, sửa nguyên nhân gốc và khôi phục có kiểm soát. Ghi nhận owner, phê duyệt, kết quả retest và bài học sau incident giúp giảm thời gian phơi bày và ngăn lỗi tái diễn trên toàn bộ attack surface.
+An exposure handling runbook converts an exposure alert into an actionable, verifiable response workflow. The workflow must verify the right asset, assess scope and severity, preserve evidence, apply exposure-specific containment, investigate impacted data, fix root causes, and execute controlled recovery. Recording owners, approvals, retest outcomes, and post-incident lessons shrinks exposure windows and prevents recurring errors across the entire attack surface.

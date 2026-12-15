@@ -1,10 +1,10 @@
-# Egress logging và điều tra bất thường: từ nhật ký lưu lượng đến bằng chứng sự cố
+# Egress Logging and Anomaly Investigation: From Flow Logs to Incident Evidence
 
-## 1. Egress logging giải quyết câu hỏi nào?
+## 1. What Questions Does Egress Logging Answer?
 
-Một máy chủ trong private subnet có thể không mở bất kỳ cổng inbound công khai nào nhưng vẫn **chủ động khởi tạo kết nối** tới Internet, API đối tác, dịch vụ cloud hoặc máy khác trong mạng nội bộ. Khi outbound traffic thay đổi, đội an ninh cần phân biệt **nghiệp vụ hợp lệ, lỗi triển khai, hành vi bị lạm dụng và sự cố bảo mật**.
+A server inside a private subnet may expose zero public inbound ports yet still **actively initiate connections** to the Internet, partner APIs, cloud services, or other internal machines. When outbound traffic changes, security teams must distinguish **legitimate business workflows, deployment mistakes, abuse, and security incidents**.
 
-Ví dụ một SOC nhận thông báo:
+Suppose a SOC receives an alert:
 
 ```text
 2026-11-28 08:45:12 UTC
@@ -15,34 +15,34 @@ action      = ACCEPT
 bytes       = 18673412
 ```
 
-Đây chỉ là **bản ghi minh họa** với IP đích thuộc dải tài liệu `198.51.100.0/24`, không phải bằng chứng về một sự kiện thực. Bản ghi chưa đủ để kết luận **ai gửi, ứng dụng nào, dữ liệu gì, request có hoàn tất không hoặc có vi phạm chính sách không**. Cần trả lời thêm:
+This is purely an **illustrative record** using a documentation IP from `198.51.100.0/24`, not evidence of a real event. The record alone cannot tell **who sent it, which app ran, what data moved, whether the request succeeded, or whether any policy broke**. You must still answer:
 
-1. `10.42.17.8` ở thời điểm đó thuộc **VM, Pod, container, NAT client hay proxy** nào?
-2. Ai là **workload owner** và ứng dụng có được phép gọi đích này không?
-3. Địa chỉ `198.51.100.24` tương ứng tên miền, SaaS tenant, cloud resource hoặc gateway nào tại thời điểm kết nối?
-4. Log `ACCEPT` đến từ **thiết bị/chính sách nào**? Nó chứng minh firewall cho traffic qua, chứ có chứng minh upload thành công?
-5. Số bytes là **gửi, nhận hay tổng**? Có sampling/aggregation không?
-6. Đây là backup, build artifact, CDN change, lỗi retry hay một hành vi liên quan **data exfiltration/command-and-control**?
-7. Có thể liên hệ **DNS, proxy, process, cloud API, DLP và identity logs** để kiểm chứng giả thuyết không?
+1. Which **VM, Pod, container, NAT client, or proxy** owned `10.42.17.8` at that exact time?
+2. Who is the **workload owner**, and is the application allowed to call that destination?
+3. Which domain, SaaS tenant, cloud resource, or gateway did `198.51.100.24` represent at connection time?
+4. Which **device/policy** logged `ACCEPT`? It proves the firewall permitted packets, not whether any upload succeeded.
+5. Are bytes **sent, received, or combined**? Was sampling or aggregation active?
+6. Is this a backup, build artifact, CDN rotation, retry bug, or behavior tied to **data exfiltration / command-and-control**?
+7. Can we correlate **DNS, proxy, process, cloud API, DLP, and identity logs** to test hypotheses?
 
-**Egress logging** là thu thập và duy trì bằng chứng về lưu lượng được hệ thống **khởi tạo đi ra** khỏi một ranh giới. **Điều tra bất thường** là đánh giá có căn cứ khi traffic lệch baseline/chính sách. Không phải tất cả egress bất thường đều độc hại; ngược lại, một sự cố có thể ẩn trong luồng đã được cho phép.
+**Egress logging** means collecting and preserving evidence of traffic **initiated outward** across a boundary. **Anomaly investigation** means evidence-backed triage when traffic deviates from baselines or policy. Not every egress anomaly is malicious; conversely, incidents often hide inside allowed traffic.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, kỹ năng này kết nối **firewall/segmentation, VPN, IDS/IPS/NDR, DNS, TLS/QUIC, cloud networking, Kubernetes, Zero Trust và Data Loss Prevention (DLP)**.
+Within **SECURITY_NETWORK_SECURITY**, this skill bridges **firewalls/segmentation, VPNs, IDS/IPS/NDR, DNS, TLS/QUIC, cloud networking, Kubernetes, Zero Trust, and Data Loss Prevention (DLP)**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định **điểm quan sát**, phạm vi và giới hạn của từng loại egress log.
-- Chuẩn hóa bản ghi theo **time, source identity, destination, protocol, direction, verdict, bytes, connection và policy**.
-- Tương quan **NAT, load balancer, proxy, DNS, Pod/VM lifecycle, cloud IAM/SaaS audit** để định danh đúng nguồn và đích.
-- Xây **baseline có bối cảnh**, phát hiện anomalies và kiểm soát false positives.
-- Thực hiện quy trình triage/phân tích bằng chứng trước khi kết luận **C2, data exfiltration hoặc misconfiguration**.
-- Thiết kế **log pipeline, privacy, retention, kiểm thử khả năng quan sát** và playbook ứng phó sự cố.
+- Identify **vantage points**, scopes, and limits of each egress log type.
+- Normalize records across **time, source identity, destination, protocol, direction, verdict, bytes, connection, and policy**.
+- Correlate **NAT, load balancers, proxies, DNS, Pod/VM lifecycles, and cloud IAM/SaaS audits** to attribute exact sources and destinations.
+- Build **context-aware baselines**, detect anomalies, and curb false positives.
+- Follow an evidence-based triage workflow before declaring **C2, data exfiltration, or misconfiguration**.
+- Design **log pipelines, privacy, retention, observability testing**, and incident response playbooks.
 
-## 2. Phạm vi egress: phải nói rõ ranh giới của sự kiện
+## 2. Egress Scope: Always State the Event Boundary
 
-Một network flow có thể là outbound đối với đối tượng này và inbound với đối tượng khác:
+One network flow can be outbound relative to one entity and inbound relative to another:
 
 ```mermaid
 flowchart LR
@@ -50,62 +50,62 @@ flowchart LR
     DB[("Orders DB")]
     PROXY["Egress proxy"]
     SAAS["Approved SaaS"]
-    API -->|"Outbound của API<br/>inbound của DB"| DB
-    API -->|"Outbound của API"| PROXY
-    PROXY -->|"Outbound của proxy<br/>tới SaaS"| SAAS
+    API -->|"Outbound of API<br/>inbound of DB"| DB
+    API -->|"Outbound of API"| PROXY
+    PROXY -->|"Outbound of proxy<br/>to SaaS"| SAAS
 ```
 
-Các chiều cần phân biệt:
+Dimensions to distinguish:
 
-| Ranh giới | Ví dụ outbound | Nguồn log phù hợp |
+| Boundary | Outbound Example | Appropriate Log Source |
 |---|---|---|
-| Process | Java mở kết nối TCP tới DB | host/runtime process+socket events |
-| Pod/namespace | Pod gọi API khác hoặc Internet | CNI/eBPF/NetworkPolicy flow telemetry |
-| VM/NIC | EC2/VM kết nối resolver hoặc SaaS | VPC/VNet flow logs, host firewall |
-| VPC/VNet | traffic ra peering, transit, VPN, Internet | route/firewall logs, flow records |
-| Proxy/gateway | proxy thiết lập upstream session | proxy access/connect decision logs |
-| Cloud API/resource | job upload object hoặc gọi IAM action | data-plane audit/resource logs |
-| SaaS tenant | user share/export dữ liệu ra ngoài tenant | SaaS audit/DLP/CASB logs |
+| Process | Java opens TCP connection to DB | Host/runtime process+socket events |
+| Pod/namespace | Pod calls another API or Internet | CNI/eBPF/NetworkPolicy flow telemetry |
+| VM/NIC | EC2/VM calls resolver or SaaS | VPC/VNet flow logs, host firewall |
+| VPC/VNet | Traffic exits to peering, transit, VPN, Internet | Route/firewall logs, flow records |
+| Proxy/gateway | Proxy opens upstream session | Proxy access/connect verdict logs |
+| Cloud API/resource | Job uploads object or invokes IAM action | Data-plane audit/resource logs |
+| SaaS tenant | User shares/exports data outside tenant | SaaS audit/DLP/CASB logs |
 
-**North-south** là traffic qua biên nội bộ–bên ngoài; **east-west** là kết nối giữa workloads/vùng. Egress cần được quan sát **ở cả hai**, vì attacker có thể di chuyển sang shared proxy hoặc một server có quyền outbound rộng trước khi truyền dữ liệu ra ngoài.
+**North-south** traffic crosses internal–external boundaries; **east-west** connects internal workloads/zones. Observe egress **in both**, since attackers pivot to shared proxies or servers holding broad outbound rights before pushing data outward.
 
-### 2.1. Data plane và control plane
+### 2.1. Data Plane vs. Control Plane
 
-- **Data-plane logs:** flows, DNS, proxy requests, HTTP uploads, application interactions.
-- **Control-plane logs:** ai sửa SG/NSG/firewall, routes, NetworkPolicy, DNS config, IAM, service accounts, proxy allowlists.
+- **Data-plane logs:** flows, DNS, proxy requests, HTTP uploads, app interactions.
+- **Control-plane logs:** who edited SGs/NSGs/firewalls, routes, NetworkPolicies, DNS configs, IAM, service accounts, or proxy allowlists.
 
-Một traffic anomaly có thể do **policy vừa thay** chứ không phải malware. Ngược lại, kẻ có quyền control plane có thể nới route để tạo đường bypass. Điều tra nghiêm túc phải ghép **cả traffic lẫn lịch sử thay đổi chính sách**.
+A traffic anomaly may simply reflect a **recent policy edit**, not malware. Conversely, someone holding control-plane privileges can widen routes to open a bypass. Serious investigations correlate **both traffic and policy change history**.
 
-## 3. Bốn loại sự thật khác nhau trong log
+## 3. Four Distinct Truths Inside Logs
 
-Một sai lầm nguy hiểm là coi tất cả log là bằng chứng về cùng một điều.
+Treating all log events as proving the same thing is a dangerous mistake.
 
-| Log ghi nhận | Có thể khẳng định | **Không thể tự khẳng định** |
+| Logged Event | Valid Statement | **Cannot Conclude Alone** |
 |---|---|---|
-| Firewall `ACCEPT` | traffic khớp quy tắc cho phép tại điểm thực thi đó | remote application đã nhận hoặc xử lý dữ liệu |
-| Firewall `REJECT/DENY` | policy/sensor báo không cho traffic theo ngữ nghĩa của nó | tất cả đường thay thế đều bị chặn |
-| DNS `NOERROR` với A/AAAA | resolver trả một địa chỉ theo dữ liệu thời điểm đó | client thật sự kết nối tới IP hoặc đích được ủy quyền |
-| DNS `NXDOMAIN` | resolver báo tên không tồn tại theo ngữ cảnh query | attacker exfil hoặc toàn bộ DNS hỏng |
-| TCP `ESTABLISHED` | handshake kết nối hình thành ở điểm quan sát phù hợp | business request thành công hoặc dữ liệu nhạy cảm đã truyền |
-| Proxy `200` | upstream/proxy request thành công theo lớp nó log | user có quyền dữ liệu business |
-| Proxy `CONNECT 200` | proxy đồng ý lập tunnel | HTTP body bên trong tunnel có thể được đọc |
-| Cloud API `PutObject` success | service API ghi object theo audit semantics | dữ liệu có nhạy cảm hay mục đích có được duyệt |
-| DLP alert | classifier/policy phát hiện một dấu hiệu | chắc chắn đã có exfil hoặc dữ liệu bị lộ trọn vẹn |
-| Process `connect()` event | process đã yêu cầu một kết nối | routing/TLS/application action đã hoàn tất |
+| Firewall `ACCEPT` | Traffic matched an allow rule at that enforcement point | Remote app received or processed payload |
+| Firewall `REJECT/DENY` | Policy/sensor dropped traffic per its semantics | Every alternate exit path is closed |
+| DNS `NOERROR` with A/AAAA | Resolver returned an IP per state at that moment | Client connected to that IP or destination was approved |
+| DNS `NXDOMAIN` | Resolver reported non-existent domain in query context | Attacker exfiltration or total DNS outage |
+| TCP `ESTABLISHED` | Handshake completed at that observation point | Business request succeeded or sensitive data moved |
+| Proxy `200` | Upstream/proxy request succeeded at logged layer | User held business authorization for that data |
+| Proxy `CONNECT 200` | Proxy agreed to open a tunnel | HTTP body inside tunnel was readable |
+| Cloud API `PutObject` success | Storage API wrote an object per audit semantics | Data was sensitive or purpose approved |
+| DLP alert | Classifier/policy flagged a pattern match | Confirmed exfil or total exposure |
+| Process `connect()` event | Process requested a socket connection | Routing, TLS, or app transaction succeeded |
 
-**Khái niệm quan trọng:** *Observation ≠ attribution ≠ causation ≠ confirmed impact*. Muốn kết luận dữ liệu bị chuyển đi cần biết **nguồn dữ liệu, luồng truyền, kết quả tại đích và ngữ cảnh cho phép**, trong phạm vi bằng chứng có thể thu thập hợp pháp.
+**Key concept:** *Observation != attribution != causation != confirmed impact*. Proving data transfer requires tracing **data source, transmission path, target outcome, and authorization context** within lawfully collected evidence.
 
-### 3.1. “Denied” có thể chỉ là một phần của bức tranh
+### 3.1. "Denied" Can Be Only Half the Picture
 
-Một gói bị chặn bởi policy A không có nghĩa source bị ngăn mọi đường outbound: có thể còn **proxy, IPv6, peering, private endpoint, cloud managed service hoặc hostNetwork**. Ngược lại, cùng kết nối có thể bị log nhiều lần ở các points khác nhau, không được đếm mỗi dòng là một connection độc lập.
+A packet dropped by policy A never guarantees the source lacks other outbound exits: **proxies, IPv6, peering, private endpoints, cloud managed services, or `hostNetwork`** may stay open. Equally, one connection gets logged across multiple hops—never count every line as an independent session.
 
-### 3.2. “Bytes” phụ thuộc schema
+### 3.2. "Bytes" Depends on Schema
 
-Một số flow logs dùng tổng bytes **trong một record/aggregation interval**, một số phân hướng gửi/nhận, một số ghi dữ liệu chỉ sau TCP termination, và có **sampling**. Không được cộng số bytes từ các tầng NAT→firewall→proxy thành “tổng dữ liệu exfil” vì một payload có thể bị quan sát **nhiều lần**.
+Some flow logs report total combined bytes **over an aggregation interval**, others split sent/received directions, others flush only on TCP teardown, and many apply **sampling**. Never add bytes across NAT → firewall → proxy into "total bytes exfiltrated", because the **same payload is counted repeatedly**.
 
-## 4. Xây bản đồ điểm quan sát trước khi dựng cảnh báo
+## 4. Map Observation Points Before Building Alerts
 
-Một tuyến thực có thể chứa nhiều điểm quan sát:
+A real path may cross multiple sensors:
 
 ```mermaid
 flowchart TD
@@ -123,162 +123,162 @@ flowchart TD
     DATA["SaaS/cloud data-plane audit"] -. "Action evidence" .-> DST
 ```
 
-**Sơ đồ khái niệm, không phải đường packet bắt buộc.** Có topology không có proxy, có dịch vụ dùng private endpoint bỏ NAT, có flow same-node không đi VPC firewall và có managed serverless traffic theo đường riêng.
+**Conceptual map, not a mandatory packet path.** Topologies vary: some omit proxies, private endpoints bypass NAT, same-node traffic skips VPC firewalls, and serverless runtimes use separate managed paths.
 
-### 4.1. Bảng vantage point
+### 4.1. Vantage Point Table
 
-| Nơi quan sát | Điểm mạnh | Blind spots thường gặp |
+| Observation Point | Strengths | Common Blind Spots |
 |---|---|---|
-| Application instrumentation | biết request/action/tenant/business outcome | code thiếu logs, client library khác |
-| Process/socket eBPF/audit | ghép process/container/socket | privileges, dropped events, process exit nhanh |
-| CNI policy engine | Pod identity, L3/L4 verdict | DNS/Service NAT, hostNetwork, policy implementation |
-| VPC/VNet flow | NIC/5-tuple/volume, network scope | không có HTTP body/user ID, sampling/aggregation |
-| Central firewall | policy/rule/verdict/route visibility | bypass paths, encryption, asymmetric routing |
-| NAT | pre/post translation mapping nếu có log | nhiều clients một IP, port reuse, retention |
-| Proxy/SWG | domain, CONNECT/HTTP action, user context nếu tích hợp | direct/UDP, tunnels, privacy constraints |
-| DNS resolver | requested name/RCODE/answers | cached queries, DoH/direct IP, NodeLocal |
-| IAM/cloud API logs | API principal/resource/action | không bao hết generic TCP transfers |
-| SaaS/DLP | sharing, upload, tenant/data classification | coverage/delay, encrypted/unmanaged channels |
+| Application instrumentation | Knows requests, actions, tenants, business outcomes | Uninstrumented code, varied HTTP libraries |
+| Process/socket eBPF/audit | Links processes, containers, sockets | Privileges, dropped events, short-lived processes |
+| CNI policy engine | Pod identity, L3/L4 verdicts | DNS/Service NAT, `hostNetwork`, enforcement bugs |
+| VPC/VNet flows | NIC/5-tuple/volumes, network-wide view | No HTTP bodies/user IDs, sampling/aggregation |
+| Central firewall | Policy/rule/verdict/routing view | Bypass paths, encryption, asymmetric routes |
+| NAT | Pre/post translation mappings when logged | Shared public IPs, port reuse, short retention |
+| Proxy/SWG | Domains, CONNECT/HTTP actions, user identity if wired | Direct paths, UDP, opaque tunnels, privacy limits |
+| DNS resolver | Queried names/RCODEs/answers | Cached queries, DoH/direct IPs, NodeLocal caches |
+| IAM/cloud API logs | API principals, resources, actions | Misses generic TCP transfers |
+| SaaS/DLP | Sharing, uploads, tenant/data classification | Coverage/lag, encrypted/unmanaged channels |
 
-### 4.2. Câu hỏi cho mỗi sensor
+### 4.2. Seven Questions for Every Sensor
 
-1. **Traffic nào thực sự đi qua hoặc chịu giám sát?**
-2. **Nguồn/đích được ghi trước hay sau NAT?**
-3. Có **IPv6, UDP, QUIC, TCP, direct/proxy, private endpoints** không?
-4. Log là **flow aggregate, per-packet, process event hay application request**?
-5. Có **sampling, delayed delivery, dropped events, retention giới hạn** không?
-6. Có thể ánh xạ tới **workload identity và đúng thời điểm** không?
-7. “ACCEPT/REJECT” được định nghĩa tại **chính điểm nào**?
+1. **Which exact traffic traverses or sits under monitoring?**
+2. **Are sources/destinations recorded pre- or post-NAT?**
+3. **Are IPv6, UDP, QUIC, TCP, direct/proxy, and private endpoints covered?**
+4. **Are records aggregated flows, per-packet, process events, or HTTP requests?**
+5. **Do sampling, delayed export, dropped events, or short retention apply?**
+6. **Can records map back to exact workload identity at event time?**
+7. **At which exact point are `ACCEPT`/`REJECT` defined?**
 
-Không nắm các thuộc tính này thì dashboard rất dễ tạo **kết luận chính xác giả**.
+Without these answers, dashboards breed **false precision**.
 
-## 5. Taxonomy các nguồn log trong kiến trúc egress
+## 5. Log Source Taxonomy in Egress Architectures
 
-### 5.1. Network flow logs
+### 5.1. Network Flow Logs
 
-Thường quan sát **source/destination IP, ports, IP protocol, direction, timestamps, bytes/packets và action/verdict khi được cung cấp**. Đây là đầu vào tốt để thấy destination mới, volume spike, flows bị chặn và các đường mạng bất thường.
+Typically record **source/destination IP, ports, IP protocol, direction, timestamps, bytes/packets, and verdict where supported**. Useful for spotting new destinations, volume spikes, denied flows, and odd paths.
 
-### 5.2. Host/runtime telemetry
+### 5.2. Host/Runtime Telemetry
 
-Quan sát **PID/process executable, parent process, container ID, exec/exit, socket bind/connect**. Nó có giá trị khi nhiều processes trên một VM hoặc nhiều Pods dùng cùng địa chỉ node/NAT.
+Captures **PID/executable path, parent PID, container ID, exec/exit, and socket bind/connect**. Crucial when multiple processes share one VM or multiple Pods share one node/NAT IP.
 
-### 5.3. DNS logs
+### 5.3. DNS Logs
 
-Cho biết **QNAME, QTYPE, response/RCODE, resolver, cache/forwarding behavior theo sensor**. Dùng để ngữ cảnh hóa IP, domain novelty và sự cố DNS. Không được coi DNS query như một kết nối HTTPS đã xảy ra.
+Report **QNAME, QTYPE, response/RCODE, resolver, and cache/forwarding behavior per sensor**. Essential for turning raw IPs into names, spotting domain novelty, and debugging DNS faults. Never equate DNS lookups with completed HTTPS transfers.
 
-### 5.4. Proxy/application gateway logs
+### 5.4. Proxy/Application Gateway Logs
 
-Có thể thấy **request method, URL/host, CONNECT destination, user session, rule ID, response code và transfer sizes** tùy protocol và TLS inspection mode. Những trường này phải được bảo vệ vì có thể chứa dữ liệu nhạy cảm.
+Capture **method, URL/host, CONNECT target, user session, rule ID, response status, and transfer sizes** per protocol and TLS inspection mode. Guard strictly since headers/URLs may contain sensitive data.
 
-### 5.5. Cloud API/SaaS/DLP audit
+### 5.5. Cloud API/SaaS/DLP Audits
 
-Cho biết ai **đọc/xuất/ghi/chia sẻ** dữ liệu tới object, SaaS tenant hoặc third-party integration. Rất quan trọng khi domain **đã được cho phép** nhưng tài nguyên/tenant đích sai.
+Reveal who **read, exported, wrote, or shared** data to objects, SaaS tenants, or integrations. Vital whenever **domains are approved** yet destination resources or tenants are unauthorized.
 
-### 5.6. Policy/control-plane audit
+### 5.6. Policy/Control-Plane Audits
 
-Các thay đổi **route, firewall, egress proxy config, IAM role, Kubernetes NetworkPolicy, DNS settings, SaaS OAuth grants** giúp xác định liệu sự cố phát sinh sau một thay đổi hoặc attacker nới policy.
+Changes to **routes, firewalls, egress proxies, IAM roles, Kubernetes NetworkPolicies, DNS settings, and SaaS OAuth grants** distinguish routine config rollouts from attacker boundary tampering.
 
-## 6. Cloud flow logs: đọc đúng phạm vi thay vì mặc định mọi packet đều được ghi
+## 6. Cloud Flow Logs: Understand Scope Instead of Assuming Full Capture
 
 ### 6.1. AWS
 
-**Amazon VPC Flow Logs** có thể được cấu hình ở phạm vi VPC/subnet/network interface theo tính năng, chọn loại traffic và định dạng fields, xuất tới đích hỗ trợ. VPC flow logs mô tả **network flow metadata**, không ghi HTTP body, tên user AWS IAM hoặc toàn bộ nội dung packet.
+**Amazon VPC Flow Logs** can be enabled at VPC, subnet, or network interface scopes per supported traffic filters and custom record formats, exporting to supported destinations. They capture **network flow metadata**, not HTTP bodies, AWS IAM usernames, or full packet bytes.
 
-Những điểm cần lưu ý:
+Key nuances:
 
-- Các fields và action semantics phải đối chiếu **record format/log version** được cấu hình.
-- Flow logs có **aggregation windows**; timestamps không nhất thiết chính xác bằng timestamp ứng dụng.
-- Có thể xuất hiện **`SKIPDATA`** hoặc chỉ báo bỏ qua records theo điều kiện service/capacity; xem tài liệu của version thực.
-- Action `ACCEPT` không bảo đảm HTTPS/API call hoàn tất; SG/NACL và security services khác có thể tác động.
-- Nếu traffic qua NAT Gateway, kết quả nhìn tại **ENI của workload và tại thành phần NAT** có thể khác; cần mapping.
-- Traffic qua **VPC endpoints/private paths** có đặc tính theo dịch vụ và interface; không mặc định đi cùng Internet egress point.
-- **CloudTrail data events** cho các tài nguyên có hỗ trợ và được bật có thể giúp xác nhận operations, khác VPC Flow Logs.
+- Interpret fields and actions against the exact configured **record format/log version**.
+- Flow logs aggregate over **capture intervals**; timestamps won't match application millisecond precision.
+- **`SKIPDATA`** or skip indicators can appear under service/capacity load; verify version documentation.
+- `ACCEPT` never proves an HTTPS/API request succeeded; SGs, NACLs, and downstream services still apply.
+- Through NAT Gateways, **workload ENIs vs. NAT interfaces** record different addresses; maintain mapping.
+- **VPC endpoints/private paths** follow service-specific logging semantics distinct from Internet egress points.
+- **CloudTrail data events** (where supported and enabled) confirm object operations—separate from VPC Flow Logs.
 
 ### 6.2. Google Cloud
 
-**VPC Flow Logs** của Google Cloud cung cấp network metadata trong những phạm vi workload/network được hỗ trợ với **sampling/aggregation**, tùy cấu hình version và loại nguồn. Không được coi mọi dòng missing là không có traffic.
+**Google Cloud VPC Flow Logs** record network metadata within supported scopes subject to **sampling and aggregation intervals**, depending on version and resource type. Never equate missing lines with zero traffic.
 
-- Xem **flow sampling, aggregation interval, metadata annotations, labels và export destination**.
-- **Cloud NAT logs** có phạm vi và logging mode riêng; cần đối chiếu pre/post NAT.
-- **Firewall Rules Logging/Cloud NGFW logging** (nếu cấu hình) phản ánh quyết định tại firewall, không phải thay cho VPC flow log.
-- **Cloud Audit Logs** phục vụ identity/API/resource actions; các log loại Data Access có thể cần cấu hình và giới hạn dữ liệu.
-- **Private Service Connect, serverless/VPC integration** và các đường Google-managed APIs không nên bị suy là cùng một path trong mọi sản phẩm.
+- Account for **flow sampling, aggregation interval, metadata annotations, labels, and export targets**.
+- **Cloud NAT logs** carry separate scoping and modes; reconcile pre- vs. post-NAT.
+- **Firewall Rules Logging / Cloud NGFW logs** reflect firewall decisions, not substitutes for VPC flow logs.
+- **Cloud Audit Logs** cover identity/API/resource calls; Data Access logs require explicit enablement and care.
+- **Private Service Connect, serverless VPC connectors, and Google-managed API paths** differ across products rather than sharing one fixed path.
 
 ### 6.3. Microsoft Azure
 
-Trong Azure, **Virtual Network Flow Logs** và các network/firewall diagnostic logs tương ứng (phạm vi/tính năng theo deployment) hỗ trợ quan sát flows ở VNet/resources. Những triển khai cũ có thể sử dụng **NSG Flow Logs**; cần theo dõi tài liệu lifecycle/migration của nền tảng thay vì thiết kế mới chỉ dựa vào một loại log legacy.
+In Azure, **Virtual Network Flow Logs** and network/firewall diagnostic logs (scoped by deployment/SKU) observe flows across VNets and resources. Legacy environments may still run **NSG Flow Logs**; track platform lifecycle/migration guidance rather than basing new architectures purely on legacy log modes.
 
-- Đối chiếu **VNet/NSG/NIC/route association và logger scope**.
-- **Azure Firewall logs** có network/application/rule decisions và khả năng quan sát theo SKU/config.
-- **NAT Gateway metrics/telemetry** không mặc nhiên cung cấp per-user/process audit.
-- **Azure Activity Logs** ghi control-plane events; resource-specific diagnostic logs/Entra sign-ins/service audit cung cấp context khác.
-- Với **Private Link/Private Endpoint**, cần xem cả data-plane resource audit và đường private/public thay thế.
+- Reconcile **VNet/NSG/NIC/route associations and logger scope**.
+- **Azure Firewall logs** expose network/application/rule verdicts per SKU/configuration.
+- **NAT Gateway metrics/telemetry** do not automatically provide per-user or per-process attribution.
+- **Azure Activity Logs** record control-plane edits; resource diagnostic logs, Entra sign-ins, and service audits fill in data/identity context.
+- For **Private Link / Private Endpoints**, verify both data-plane audits and parallel public/private paths.
 
-### 6.4. Không dùng một câu truy vấn giống nhau cho mọi cloud
+### 6.4. Never Run Identical Queries Across Clouds Without Checking Semantics
 
-Tên trường, sampling, kích thước aggregation windows, NAT identity và meaning của `ACCEPT` thay đổi giữa providers và record schema. Nên tạo **normalized schema** nhưng vẫn giữ **raw original record + schema/version** để điều tra hoặc xác minh lại khi cần.
+Field names, sampling rates, aggregation windows, NAT representation, and `ACCEPT` meanings shift across providers and schemas. Build a **normalized schema** while retaining **raw original records + schema versions** for verification.
 
-## 7. Host và runtime network logging: ai thực sự gọi `connect()`?
+## 7. Host and Runtime Network Logging: Who Actually Called `connect()`?
 
-Flow log từ VPC thấy một VM/ENI. Nếu VM chạy nhiều processes/containers, cần thêm **host-level context**:
+VPC flow logs see a VM/ENI. When hosts run multiple processes or containers, add **host-level telemetry**:
 
-- Process name/executable hash, PID, parent PID và process start time.
-- Container ID, image digest, orchestrator workload owner.
-- Socket tuple, protocol và timestamps.
-- User/UID/service account, permissions, namespace nếu phù hợp.
-- Child process được spawn từ Java/Node/Python/shell/script không như baseline.
-- DNS lookup/process origin theo khả năng sensor.
+- Process name/executable hash, PID, parent PID, and process start time.
+- Container ID, image digest, orchestrator owner.
+- Socket tuple, protocol, timestamps.
+- User/UID/service account, privileges, namespaces where relevant.
+- Unusual child processes spawned from Java/Node/Python/shells/scripts.
+- DNS lookup/process origin where sensor capabilities support it.
 
-### 7.1. PID không đủ bền vững
+### 7.1. PIDs Are Too Ephemeral
 
-**PID được tái sử dụng** và chỉ có ý nghĩa trong **PID namespace + host + time**. Một log có PID 101 hôm nay không thể ghép bừa với PID 101 sau vài phút hoặc từ node khác. Tốt hơn là dùng **process start timestamp/execution ID + container/host identity**.
+**PIDs get recycled** and hold meaning only within a **PID namespace + host + time slice**. Joining PID 101 across minutes or nodes breaks attribution. Key on **process start timestamps / execution IDs + container/host identities**.
 
-### 7.2. Process events khác flow completion
+### 7.2. Process Events Differ from Flow Completion
 
-Event `connect()` có thể xuất hiện dù kết nối thất bại. Muốn biết network policy có cho qua không và ứng dụng có gửi dữ liệu không, cần ghép với **kernel socket state, flow/proxy logs và application outcome**.
+A `connect()` syscall fires even when connections fail immediately. To know whether policy permitted traffic and data flowed, join with **kernel socket states, flow/proxy logs, and application outcomes**.
 
-### 7.3. eBPF, audit và hạn chế
+### 7.3. eBPF, Auditing, and Limits
 
-eBPF/runtime sensors có thể quan sát network behavior không cần cài `ss` vào mọi application image, nhưng cần xem **kernel support, privileges, sampling/dropped events, container identity mapping, restart/loss of telemetry**. Một agent có quyền host cao cũng là tài sản nhạy cảm cần kiểm soát.
+eBPF/runtime sensors capture network calls without bundling `ss` into app containers, yet require tracking **kernel compatibility, privileges, sampling/drops, container ID mapping, and agent restarts**. High-privilege host agents are themselves sensitive assets to protect.
 
-### 7.4. Không đọc process command line vô điều kiện
+### 7.4. Never Dump Full Process Command Lines Unconditionally
 
-Command-line/env có thể chứa **password, API token, signed URLs**. Telemetry nên hash/redact arguments hoặc chỉ lưu những fields thật sự cần, áp RBAC/retention thay vì đẩy toàn `/proc` ra SIEM.
+Command lines/env vars leak **passwords, API tokens, and signed URLs**. Hash/redact arguments or log strictly required metadata under tight RBAC/retention rather than dumping `/proc` wholesale into SIEM.
 
-## 8. Kubernetes egress logs: CNI identity không đồng nghĩa Kubernetes API state
+## 8. Kubernetes Egress Logs: CNI Identity vs. Kubernetes API State
 
-Một Pod có thể được chọn bởi NetworkPolicy nhưng không nhất thiết bị chặn theo kỳ vọng nếu **CNI không hỗ trợ/enforce hoặc có đường bypass**.
+A Pod may match a NetworkPolicy manifest yet still bypass expected blocks if the **CNI doesn't enforce it or alternate paths stay open**.
 
-Để điều tra cần ít nhất:
+Minimum evidence set:
 
-| Bằng chứng | Mục tiêu |
+| Evidence | Purpose |
 |---|---|
-| Pod UID/namespace/name | định danh Pod chính xác, tránh nhầm tên được tái dùng |
-| Container IDs/images | biết binary/runtime version |
-| ServiceAccount/workload identity | principal dùng cloud/service APIs |
-| Pod IP/node/time interval | map IP→Pod tại thời điểm flow |
-| NetworkPolicy objects và labels | intended authorization |
-| CNI dataplane verdicts | effective allow/deny từ plugin thực |
-| DNS/NodeLocal path | biết resolver thật sự được gọi |
-| Service/EndpointSlice/NAT | phân biệt VIP với backend/endpoint |
-| hostNetwork/hostPort/sidecars | nhận diện đường khác network namespace thông thường |
-| IPv4/IPv6 and protocol | không bỏ sót dual-stack/UDP/QUIC |
+| Pod UID/namespace/name | Pinpoint exact Pod instance, avoiding name reuse confusion |
+| Container IDs/images | Identify exact binary/runtime builds |
+| ServiceAccount/workload identity | Principal calling cloud/service APIs |
+| Pod IP/node/time interval | Map IP → Pod accurately at event time |
+| NetworkPolicy objects and labels | Declared policy intent |
+| CNI dataplane verdicts | Live allow/deny from the actual plugin |
+| DNS/NodeLocal paths | Identify exact resolver reached |
+| Service/EndpointSlice/NAT | Separate Service VIPs from backend endpoints |
+| `hostNetwork`/hostPort/sidecars | Spot flows outside Pod network namespaces |
+| IPv4/IPv6 and protocols | Avoid dual-stack/UDP/QUIC blind spots |
 
-### 8.1. NetworkPolicy cộng dồn
+### 8.1. Additive NetworkPolicy Semantics
 
-Standard Kubernetes NetworkPolicies mô tả **allow rules**; nhiều policies chọn cùng Pod thường **cộng dồn**, không có một deny rule chuẩn phủ định mọi allow khác. Nếu default-deny đã được áp nhưng Pod vẫn gọi đích, kiểm tra **policy khác, CNI implementation, node-local traffic và identity mapping** trước khi kết luận attacker bypass.
+Standard Kubernetes NetworkPolicy defines **allow rules**; multiple policies matching a Pod **combine additively**, with no standard deny rule overriding other allows. If a Pod still reaches an endpoint despite a default-deny manifest, check **overlapping policies, CNI behavior, node-local traffic, and identity mappings** before assuming an attacker exploit.
 
-### 8.2. Service IP và NAT
+### 8.2. Service IPs and NAT
 
-Một flow từ Pod đến Service ClusterIP có thể được dataplane chuyển tới backend Pod IP. **Địa chỉ thấy ở từng logger** có thể khác tùy thời điểm DNAT/SNAT và CNI. Phải lưu cả original/destination-translated tuples khi có, thay vì coi chúng là hai kết nối hoàn toàn độc lập.
+Pod traffic hitting a Service ClusterIP gets translated by dataplane NAT to backend Pod IPs. **Addresses logged by different sensors** vary around DNAT/SNAT and CNI hooks. Record both original and translated tuples wherever visible rather than counting one flow as two independent connections.
 
-### 8.3. Shared namespace và sidecar
+### 8.3. Shared Pod Namespaces and Sidecars
 
-Trong Pod Kubernetes bình thường, containers chia sẻ **network namespace**, nhưng không nhất thiết chia sẻ PID namespace. A container có thể kết nối tới sidecar listener qua loopback; host/runtime sensor phải định danh **Pod UID + container process owner** để tránh gán một egress flow do proxy sidecar thực hiện cho ứng dụng mà không kiểm tra.
+Inside normal Kubernetes Pods, containers share a **network namespace** without necessarily sharing PID namespaces. An app container connects to a sidecar listener over loopback; runtime sensors need **Pod UID + originating container process** to avoid misattributing sidecar proxy flows to app code blindly.
 
-## 9. DNS logs: tên đã được hỏi, không phải bằng chứng đã gửi dữ liệu
+## 9. DNS Logs: A Name Was Queried, Not Proven Transferred
 
-DNS có giá trị lớn khi egress log chỉ chứa IP. Nhưng một query bản thân không chứng minh connection:
+DNS enriches IP-only flow logs dramatically, yet queries never prove data left:
 
 ```text
 Pod orders-api
@@ -289,34 +289,34 @@ Pod orders-api
   API audit: successful operation
 ```
 
-Các IP trên thuộc dải tài liệu; chuỗi sự kiện minh họa một phương pháp **tương quan nhiều tầng**, không phải quan hệ nhân quả chắc chắn nếu chưa xác minh times/IDs.
+Using documentation IPs, this illustrates **multi-layer correlation**, not guaranteed causality until timestamps and IDs align.
 
-### 9.1. Những gì DNS logs có thể thiếu
+### 9.1. What DNS Logs Miss
 
-- Application/OS/CoreDNS/**NodeLocal DNSCache** có thể trả từ cache mà không forward query tới logger trung tâm.
-- Client có thể dùng **IP trực tiếp**, custom resolver hoặc **DoH/DoT**.
-- Một hostname có thể trả nhiều A/AAAA records, CDN IPs có thể thay.
-- DNS answer có TTL và có thể bị client cache vượt kỳ vọng theo runtime.
-- DNS logs có thể đến từ NAT resolver chung, không thấy origin Pod/user.
-- Search paths và `ndots` có thể tạo queries đến nhiều biến thể tên.
+- App/OS/CoreDNS/**NodeLocal DNSCache** caches answer queries locally without hitting central DNS logs.
+- Clients bypass DNS via **direct IPs**, custom resolvers, or **DoH/DoT**.
+- Hostnames return multiple A/AAAA records, and CDN IPs rotate continuously.
+- Clients may cache DNS answers past TTLs depending on runtimes.
+- NATted resolvers aggregate multiple Pods/users, hiding origin identity.
+- Search paths and `ndots` emit variant lookups automatically.
 
-### 9.2. Điều tra DNS phải giữ thứ tự thời gian
+### 9.2. Keep DNS Correlation Time-Bound
 
-Không nên dùng **DNS answer hiện tại** để gán ngược một outbound flow từ tuần trước. Cần DNS response và resolver/cache view **tại thời điểm flow**, hoặc đánh dấu suy luận về hostname là *uncertain* nếu không có bằng chứng lịch sử.
+Never use **today's DNS resolution** to label last week's outbound flow. Match against **event-time DNS answers and cache/resolver context**, or mark hostname attribution explicitly *uncertain*.
 
-### 9.3. DNS tunneling detection
+### 9.3. DNS Tunneling Detection
 
-Các dấu hiệu như **high QPS, QNAME dài, subdomain unique ratio cao, entropy cao, NXDOMAIN nhiều hoặc domain mới** có thể hỗ trợ nhận diện rủi ro. Nhưng các hệ thống telemetry, CDN, verification và service discovery cũng có patterns tương tự. Cần kết hợp **source process, domain ownership, baseline, policy verdict và dữ liệu truyền thực tế**.
+Indicators like **high QPS, long QNAMEs, high unique-subdomain ratios, elevated entropy, NXDOMAIN spikes, or new domains** help spot risk—yet telemetry SDKs, CDNs, domain verification, and service discovery look similar. Combine **process identity, domain ownership, baselines, policy verdicts, and actual transfers**.
 
-### 9.4. Giới hạn quyền riêng tư
+### 9.4. Privacy Boundaries
 
-DNS queries có thể tiết lộ tên dịch vụ, sản phẩm hoặc hành vi của user. Full query logging cần **mục đích điều tra rõ, retention giới hạn, phân quyền, redaction và audit người truy cập**.
+Raw DNS logs reveal service usage and user browsing. Full query logging demands **scoped investigative justification, tight retention, RBAC, redaction, and access audits**.
 
-## 10. Proxy, SWG và HTTPS tunnel logs
+## 10. Proxy, SWG, and HTTPS Tunnel Logs
 
-Một HTTP(S) proxy thường có thông tin **client identity, authority/destination, method, response code, policy rule, bytes và latency** theo cấu hình.
+HTTP(S) proxies typically record **client identity, authority/target, method, status code, matched rule, byte counts, and latency** per config.
 
-### 10.1. `CONNECT` không phải upload HTTP thành công
+### 10.1. `CONNECT` Is Not a Completed HTTP Upload
 
 ```text
 Client -> Proxy: CONNECT api.partner.example.com:443
@@ -324,56 +324,56 @@ Proxy  -> Client: 200 Connection Established
 Client <-> Server: TLS tunnel
 ```
 
-**`CONNECT 200` chỉ chứng minh proxy đã chấp nhận lập tunnel** theo semantics của proxy. Nếu proxy chỉ chuyển bytes, nó không đọc được HTTPS body và không tự biết user đã upload file hay API nào đã được gọi.
+**`CONNECT 200` proves only that the proxy opened a tunnel** per proxy semantics. Without TLS decryption, the proxy cannot see HTTPS bodies, file uploads, or API paths inside.
 
-### 10.2. Nếu proxy terminate TLS
+### 10.2. When Proxies Terminate TLS
 
-Một giải pháp TLS inspection có thể ghi **HTTP method, URL, content classification, upload attributes hoặc DLP verdict** khi sản phẩm hỗ trợ và theo policy. Tuy nhiên interception phải xử lý **CA trust, mTLS/certificate pinning, ECH/QUIC, quyền riêng tư, credentials, availability, logging và jurisdiction**. Không áp giải mã tùy tiện lên mọi traffic chỉ để làm phong phú log.
+TLS-inspecting proxies log **HTTP methods, URLs, content classifications, upload attributes, or DLP verdicts** where supported and authorized. However, interception requires managing **CA trust, mTLS/pinning, ECH/QUIC, privacy, secrets in proxies, availability, logging, and legal jurisdiction**. Never decrypt all traffic blindly just to pad logs.
 
-### 10.3. Direct bypass và `NO_PROXY`
+### 10.3. Direct Bypasses and `NO_PROXY`
 
-Một workload có thể cấu hình `NO_PROXY`, bỏ proxy hoặc dùng UDP/443/private endpoint. Nếu proxy log không có traffic, **đừng kết luận workload không outbound**. Kiểm tra **routes, firewall policy, host/CNI telemetry và destination-side evidence**.
+Workloads configured with `NO_PROXY`, direct routes, UDP/443, or private endpoints skip proxies entirely. Empty proxy logs **never prove zero outbound traffic**. Cross-check **routes, firewalls, host/CNI telemetry, and destination audits**.
 
-### 10.4. Header identity và source attribution
+### 10.4. Header Identity and Source Attribution
 
-Proxy có thể truyền identity headers/assertions. Phải bảo đảm **header provenance**: loại client-supplied identity headers, xác thực session và không gắn user từ `X-Forwarded-For` nếu trusted proxy chain chưa được kiểm chứng.
+Proxies inject identity headers/assertions. Enforce **header provenance**: strip client-supplied identity headers, verify sessions, and distrust `X-Forwarded-For` unless every upstream proxy hop is verified.
 
-## 11. TLS, QUIC, ECH: metadata nhìn được và giới hạn
+## 11. TLS, QUIC, ECH: Observable Metadata vs. Blind Spots
 
-Egress traffic ngày nay phần lớn đi qua TLS/HTTPS/QUIC. Cần hiểu **điểm nào thấy gì**:
+Modern egress runs mostly over TLS/HTTPS/QUIC. Know **what each vantage point sees**:
 
-| Chỉ dấu | Có thể quan sát ở đâu | Giới hạn |
+| Signal | Where Observable | Limits |
 |---|---|---|
-| Source/dest IP, ports, packets | host, CNI, firewall/flow logs | NAT, proxy và shared destinations |
-| DNS QNAME/response | resolver có telemetry | cache, direct IP, DoH/DoT |
-| TLS ClientHello/SNI | một số passive sensors trong một số phiên | ECH có thể che tên đích thật; không phải tất cả metadata rõ |
-| TLS cert/peer identity | client/proxy terminating TLS, logs tại endpoint | passive view thay đổi với TLS 1.3/QUIC |
-| HTTP method/path/body | application hoặc proxy giải mã có quyền | thường không hiển thị ở L3/L4 passive sensor |
-| HTTP/3 transaction | endpoint/QUIC-aware proxy/application | QUIC dùng UDP và mã hóa |
-| Upload bytes | proxy/app/destination logs theo định nghĩa | overhead, retries, chunks và compression |
+| Source/dest IPs, ports, packets | Host, CNI, firewall/flow logs | NAT, proxies, shared IPs |
+| DNS QNAME/answers | Instrumented resolvers | Caches, direct IPs, DoH/DoT |
+| TLS ClientHello/SNI | Passive sensors on clear handshakes | ECH hides true origin; opaque on some flows |
+| TLS cert/peer identity | Terminating client/proxy logs | Passive visibility narrows in TLS 1.3/QUIC |
+| HTTP method/path/body | Apps or authorized decrypting proxies | Invisible to passive L3/L4 sensors |
+| HTTP/3 transactions | Endpoints, QUIC-aware proxies, apps | Encrypted UDP transport |
+| Upload bytes | Proxy/app/destination logs per definitions | Overhead, retries, chunks, compression |
 
-### 11.1. Không đo “bytes truyền ra” bằng một view duy nhất
+### 11.1. Never Measure "Bytes Exfiltrated" from One View
 
-- TCP retries làm **network bytes > payload application**.
-- Encryption và protocol framing thêm overhead.
-- Compression khiến size file trước upload khác bytes on wire.
-- Streaming/chunked uploads có nhiều requests.
-- Network flow logs có sampling/aggregation.
-- Multi-path/proxy có thể ghi lại cùng transaction nhiều lần.
+- TCP retransmits inflate **network bytes > app payload**.
+- TLS/protocol framing adds overhead.
+- Compression alters wire bytes vs. raw data size.
+- Chunked/streaming transfers span multiple flows.
+- Network flow logs apply sampling/aggregation.
+- Multi-hop proxies count transactions twice.
 
-Với nghi exfiltration, chỉ đưa ra **range/estimate với giả định** nếu thiếu application/destination audit, thay vì một con số chính xác giả.
+For suspected leaks lacking destination/app audits, report **ranges/estimates with stated assumptions** instead of false exactness.
 
-### 11.2. SNI, HTTP Host và account ownership
+### 11.2. SNI, HTTP Host, and Account Ownership
 
-Hostname/SNI có thể chứng minh client đã yêu cầu **một virtual host** khi nhìn được, nhưng không chứng minh **đúng tenant/bucket/resource** thuộc tổ chức. Cloud/SaaS API audit, headers/URLs ở điểm được phép giải mã và destination resource policies thường cần thiết để xác định đích nghiệp vụ.
+Visible hostnames/SNIs show which **virtual host** was requested, never confirming the **organization's tenant/bucket/resource**. Cloud/SaaS API audits, decrypted headers/URLs where authorized, and resource policies remain essential to identify true business targets.
 
-### 11.3. QUIC không phải lỗi logging
+### 11.3. QUIC Is Not a Logging Error
 
-Nếu sensor chỉ hỗ trợ TCP/443, một sự tăng UDP/443 có thể là HTTP/3 rollout hợp lệ. Nhưng nếu chính sách đòi mọi web traffic qua authenticated egress proxy, cần kiểm tra **QUIC support, enforcement và fallback paths**, không chỉ tắt alert.
+If sensors watch only TCP/443, rising UDP/443 can simply reflect HTTP/3 rollouts. Still, if policy mandates authenticated web proxies, verify **QUIC proxy support, enforcement, and fallback controls** rather than muting alerts.
 
-## 12. Cloud API và SaaS logs: khi destination được phép nhưng action sai
+## 12. Cloud API and SaaS Logs: Valid Destination, Wrong Action
 
-Nhiều sự cố xảy ra **không phải tới domain lạ**, mà tới một cloud provider/SaaS **được tổ chức sử dụng**:
+Many incidents target **sanctioned cloud/SaaS providers**, not exotic domains:
 
 ```text
 Workload -> approved cloud API endpoint
@@ -382,54 +382,54 @@ Workload -> approved cloud API endpoint
   or performs unexpected data export/share action
 ```
 
-Do vậy egress investigation cần:
+Egress investigations therefore need:
 
-- **Cloud IAM/API audit:** principal, action, resource, result, timestamp, request ID nếu có.
-- **Object storage data-plane logs:** object/key/bucket/container operations theo capability và logging configuration.
-- **SaaS tenant audit:** sharing, export, link permission, account identity, integration app.
-- **DLP/CASB:** data classification hits, policy decisions, matched channels.
+- **Cloud IAM/API audits:** principal, action, resource, status, timestamp, request ID.
+- **Object storage data-plane logs:** object/key/bucket/container ops where enabled.
+- **SaaS tenant audits:** sharing, exports, public links, account identities, OAuth apps.
+- **DLP/CASB:** data classification matches, policy verdicts, channels.
 - **Application logs:** source dataset, business owner, expected export job/recipient.
 
-### 12.1. Private endpoints vẫn cần resource identity
+### 12.1. Private Endpoints Still Need Resource Identity
 
-Một private endpoint có thể chuyển traffic tới **cloud API hợp lệ**, nhưng không tự chứng minh object nằm trong **organization-approved bucket/tenant**. Xem **IAM/resource/endpoint/org restrictions và effective service policy**; một `ACCEPT` ở VPC không thay được data-plane audit.
+Private endpoints keep packets off the public Internet while still reaching **multi-tenant cloud APIs**—never proving objects stay in **org-approved buckets/tenants**. Inspect **IAM/resource/endpoint/org restrictions and effective service policies**; VPC `ACCEPT` never replaces data-plane audits.
 
-### 12.2. Audit coverage phải được xác nhận
+### 12.2. Confirm Audit Coverage Explicitly
 
-Cloud API logs có thể chia **management/control-plane vs data-plane**, một số nhóm events cần bật riêng hoặc chịu chi phí/retention. Không mặc định `PutObject`, export hoặc SaaS sharing đều xuất hiện trong dashboard chung chỉ vì cloud logging đã bật.
+Cloud audits often split **management/control-plane vs. data-plane**, with data-plane logging disabled by default or incurring extra cost. Never assume `PutObject`, exports, or SaaS shares appear automatically just because "cloud logging is turned on".
 
-### 12.3. Approved SaaS destination chưa đủ
+### 12.3. Sanctioned SaaS Domain Is Not Enough
 
-Policy cho `storage-provider.example` không chứng minh upload được phép nếu người dùng gửi tới **personal tenant** thay vì corporate tenant. Điều tra phải xác minh **resource owner, authenticated SaaS account, operation và data classification**.
+Allowing `storage-provider.example` fails if users upload corporate files into a **personal tenant**. Investigations must check **resource owner, authenticated SaaS account, operation, and data classification**.
 
-## 13. Chuẩn hóa log: các trường tối thiểu nên giữ
+## 13. Log Normalization: Minimum Fields to Retain
 
-Một pipeline nhận log từ nhiều công cụ thường chuẩn hóa vào schema chung nhưng **giữ raw event** để kiểm lại. Ví dụ schema:
+Multi-tool pipelines normalize events into a common schema while **preserving raw events** for re-verification. Sample schema:
 
-| Field chuẩn | Ý nghĩa | Lưu ý |
+| Canonical Field | Meaning | Notes |
 |---|---|---|
-| `event_time_utc` | thời điểm sự kiện tại nguồn | có thể khác ingest time |
-| `ingest_time_utc` | thời điểm pipeline nhận | đo delay, không thay source event time |
-| `source_system` / `schema_version` | logger và phiên bản | đảm bảo đọc đúng semantics |
-| `event_kind` | flow, DNS, proxy, exec, IAM, DLP... | không hợp nhất sai các loại |
-| `observation_point` | ENI, gateway, CNI, DNS, app | điểm trước/sau NAT |
-| `src_ip` / `src_port` | tuple nguồn theo sensor | có thể là địa chỉ đã NAT |
-| `dst_ip` / `dst_port` | tuple đích theo sensor | có thể là Service VIP hoặc backend |
-| `protocol` / `ip_family` | TCP/UDP/ICMP, IPv4/IPv6 | không suy chỉ từ port |
-| `direction` | inbound/outbound theo logger | phải định nghĩa ranh giới |
-| `decision` / `rule_id` | allow/deny/other, policy | chỉ có ở sensor hỗ trợ |
-| `bytes_out` / `bytes_in` | bytes theo semantics sensor | không invent nếu chỉ có bytes tổng |
-| `packets_out` / `packets_in` | tương tự packets | có thể null |
-| `flow_start/end` | cửa sổ aggregation | không đồng nghĩa app transaction |
-| `src_workload_id` | VM/Pod UID/container/process identity | kèm time mapping/confidence |
-| `user_or_service_principal` | identity đã được xác minh | không dùng client-declared text |
-| `dst_hostname` / `dns_qname` | hostname theo provenance | có thể không quan sát |
-| `dst_resource_id` / `tenant_id` | cloud/SaaS resource | thường cần audit join |
-| `request_id` / `trace_id` | nối với app/API action | provenance, không tin request ID tự khai |
-| `attribution_confidence` | mức độ chắc chắn | tránh biến suy luận thành fact |
-| `raw_event_ref` | pointer/hash tới bản gốc | hỗ trợ kiểm chứng |
+| `event_time_utc` | Event timestamp at source | May differ from ingest time |
+| `ingest_time_utc` | Pipeline ingestion timestamp | Tracks lag; never replaces event time |
+| `source_system` / `schema_version` | Logger and schema version | Preserves exact semantics |
+| `event_kind` | `flow`, `dns`, `proxy`, `exec`, `iam`, `dlp`, etc. | Never conflate event kinds |
+| `observation_point` | ENI, gateway, CNI, DNS, app | Indicates pre- vs. post-NAT |
+| `src_ip` / `src_port` | Sensor-observed source tuple | May reflect translated NAT IP |
+| `dst_ip` / `dst_port` | Sensor-observed target tuple | May be Service VIP or backend |
+| `protocol` / `ip_family` | TCP/UDP/ICMP, IPv4/IPv6 | Never infer purely from port |
+| `direction` | Inbound/outbound per sensor | Always define the boundary |
+| `decision` / `rule_id` | Allow/deny/other, policy rule | Only where sensors enforce policy |
+| `bytes_out` / `bytes_in` | Directional bytes per sensor | Keep null if only combined bytes exist |
+| `packets_out` / `packets_in` | Directional packet counts | May be null |
+| `flow_start` / `flow_end` | Aggregation interval | Not equivalent to app transaction |
+| `src_workload_id` | VM/Pod UID/container/process ID | Store alongside time mapping/confidence |
+| `user_or_service_principal` | Verified identity | Never use client-declared strings |
+| `dst_hostname` / `dns_qname` | Hostname with provenance | Often unobservable |
+| `dst_resource_id` / `tenant_id` | Cloud/SaaS resource | Usually needs API audit join |
+| `request_id` / `trace_id` | Links to app/API actions | With provenance; distrust raw client IDs |
+| `attribution_confidence` | Certainty level | Prevents presenting inference as fact |
+| `raw_event_ref` | Pointer/hash to original record | Supports forensic audit |
 
-### 13.1. JSON record minh họa
+### 13.1. Illustrative JSON Record
 
 ```json
 {
@@ -460,19 +460,19 @@ Một pipeline nhận log từ nhiều công cụ thường chuẩn hóa vào sc
 }
 ```
 
-Đây là **schema do bài học định nghĩa**, không phải event có sẵn trong AWS/GCP/Azure. `null` có chủ đích: **không tự suy bytes_out hay tenant** nếu logger không cung cấp.
+This is a **lesson-defined illustrative schema**, not a native AWS/GCP/Azure record. Intentional `null`s mean **never invent `bytes_out` or `tenant`** when the logger omitted them.
 
-### 13.2. Normalization không được làm mất sự thật nguồn
+### 13.2. Normalization Must Preserve Source Truth
 
-- Giữ giá trị **raw action**, ví dụ `ACCEPT`, và ánh xạ vào `decision` có nguồn.
-- Giữ **field missing/null** thay vì điền mặc định `ALLOW` hoặc 0.
-- Giữ **sampling rate/aggregation window**, nếu có.
-- Tách **observed** vs **enriched** vs **analyst-inferred** fields.
-- Nếu threat intelligence mới gắn một IP là rủi ro, ghi **enrichment source/time**, không viết đè địa chỉ/hostname gốc.
+- Preserve **raw actions** (e.g., `ACCEPT`) alongside sourced `decision` mappings.
+- Keep **missing fields `null`** rather than defaulting to `ALLOW` or `0`.
+- Retain **sampling rates and aggregation intervals**.
+- Separate **observed**, **enriched**, and **analyst-inferred** attributes.
+- When new threat intel flags an IP, record **enrichment source/time** without overwriting raw addresses/hostnames.
 
-## 14. Tương quan NAT/SNAT: tìm nguồn thật khi nhiều workload dùng một IP
+## 14. NAT/SNAT Correlation: Finding True Sources Behind Shared IPs
 
-Khi đi qua NAT, một flow có thể chuyển từ:
+Across NAT, flows shift from:
 
 ```text
 Before SNAT:
@@ -482,46 +482,46 @@ After SNAT:
   203.0.113.10:61204 -> 198.51.100.24:443
 ```
 
-Các IP công cộng trong ví dụ thuộc dải tài liệu. Một proxy có thể mở **kết nối upstream mới**, chứ không chỉ dịch địa chỉ/cổng.
+Documentation IPs shown; note proxies initiate **new upstream connections** rather than merely rewriting addresses/ports.
 
-### 14.1. Correlation key thực tế
+### 14.1. Practical Correlation Keys
 
-Đối chiếu **protocol + địa chỉ/port trước/sau NAT + destination tuple + time interval + thiết bị/NAT gateway ID**, có thể thêm session/flow ID do sản phẩm phát. Không nên chỉ join theo `src_ip` hoặc `dst_ip`:
+Match **protocol + pre/post NAT IP:port + destination tuple + time interval + NAT gateway ID**, plus product-issued flow/session IDs if present. Never join on `src_ip` or `dst_ip` alone because:
 
-- Nhiều clients có chung public IP.
-- **NAT source port** có thể được tái sử dụng qua thời gian.
-- Các kết nối song song tới cùng đích vẫn phân biệt nhờ ports/session mappings.
-- Clock skew và aggregation windows làm timestamp không khớp tuyệt đối.
-- Proxy có thể multiplex/connection-pool nên không có mapping 1:1 giữa client connection và upstream connection.
+- Many clients share one public NAT IP.
+- **NAT source ports** recycle rapidly over time.
+- Concurrent sessions to one destination still rely on port/session keys.
+- Clock skew and aggregation intervals fuzz exact timestamps.
+- Proxies multiplex/pool connections, breaking 1:1 client-to-upstream mapping.
 
-### 14.2. Nếu thiếu NAT translation logs
+### 14.2. When NAT Translation Logs Are Missing
 
-Chỉ có public egress IP ở remote log thì **không thể khẳng định một Pod/user cụ thể**. Có thể dùng bằng chứng bổ sung từ internal flow logs, proxy auth, request IDs, app logs và workload lifecycle, nhưng phải ghi rõ **confidence/alternatives**.
+A lone public egress IP in remote logs **cannot pinpoint one Pod or user**. Correlate internal flow logs, proxy auth logs, request IDs, app logs, and workload lifecycles—always stating **confidence and ambiguity**.
 
-### 14.3. IPv6 và không NAT
+### 14.3. IPv6 Without NAT
 
-Trong IPv6 có thể không có NAT theo kiến trúc, nhưng **privacy addresses, prefix changes, workload moves và firewall/proxy** vẫn khiến “một IP = một người” là suy luận sai. Cần giữ IPv6 nguyên dạng trong schema và kiểm effective routes.
+IPv6 often eliminates NAT, yet **privacy addresses, prefix renumbering, workload migrations, and proxies** still defeat "1 IP = 1 user" assumptions. Store canonical full IPv6 addresses and verify live routes.
 
-## 15. Xây “danh tính kết nối” chính xác hơn 5-tuple
+## 15. Building "Connection Identity" Beyond the 5-Tuple
 
-**5-tuple** thường là:
+A classic **5-tuple** is:
 
 ```text
 (source IP, source port, destination IP, destination port, transport protocol)
 ```
 
-Nó có ích để phân biệt các flows trên một điểm quan sát, nhưng **chưa đủ cho toàn bộ vòng đời một request**:
+Useful at a single sensor, yet **insufficient across a request's full lifecycle**:
 
-- Các kết nối mới có thể **tái sử dụng cùng 5-tuple** sau khi phiên cũ kết thúc.
-- Proxy/NAT làm **thay các trường**.
-- HTTP/2/HTTP/3 có thể **multiplex nhiều requests** qua một kết nối.
-- HTTP keepalive có thể dùng **một kết nối cho nhiều business actions**.
-- QUIC có cơ chế connection ID và connection migration; 5-tuple có thể thay mà logical connection vẫn tiếp tục.
-- Một DNS query có thể trả nhiều địa chỉ hoặc nhiều requests cùng sử dụng một tên.
+- New sessions **reuse 5-tuples** once older sockets close.
+- Proxies/NAT **rewrite fields**.
+- HTTP/2 and HTTP/3 **multiplex many requests** over one socket.
+- HTTP keepalive sends **multiple business operations over one connection**.
+- QUIC connection IDs and connection migration let logical connections persist across 5-tuple changes.
+- One DNS lookup returns multiple IPs or serves unrelated requests.
 
-### 15.1. Thêm context để tránh join sai
+### 15.1. Adding Context to Prevent Bad Joins
 
-Một khóa tương quan tốt tùy nguồn có thể gồm:
+Depending on sources, strong correlation keys combine:
 
 ```text
 sensor_id / observation_point
@@ -533,50 +533,50 @@ sensor_id / observation_point
   + request/trace ID for application actions
 ```
 
-**Không có một khóa dùng được cho mọi provider.** Cần mô hình data lineage từ event nguồn qua enrichment để người phân tích biết **độ tin cậy**.
+**No single correlation key fits every platform.** Preserve data lineage from raw ingestion through enrichment so analysts see **confidence** clearly.
 
-### 15.2. Event duplication
+### 15.2. Event Duplication
 
-Một luồng có thể xuất hiện ở host sensor, CNI, VPC flow logger, firewall, proxy và destination. Nếu gom tất cả rồi `SUM(bytes)`, kết quả có thể **đếm nhiều lần**. Giữ riêng metrics theo vantage point, chỉ tổng hợp ở một lớp nhất quán hoặc có mô hình loại trùng được kiểm chứng.
+One flow touches host sensors, CNIs, VPC loggers, firewalls, proxies, and destinations. Blindly running `SUM(bytes)` across all tables **multiplies counts**. Separate metrics by vantage point, aggregating strictly at one consistent tier or using verified deduplication.
 
-### 15.3. Chú ý ICMP và transport khác TCP/UDP
+### 15.3. Watch ICMP and Non-TCP/UDP Transports
 
-Một số traffic egress có protocol không có cổng TCP/UDP, ví dụ ICMP hoặc các giao thức IP khác. Schema nên cho phép `src_port/dst_port = null`; không gán cổng 0 giả rồi biến thành một TCP connection.
+Protocols like ICMP or raw IP protocols carry no TCP/UDP ports. Schemas must allow **`src_port`/`dst_port = null`** instead of inventing port `0` or mislabeling protocols as TCP.
 
-## 16. Thời gian trong forensic: event time, ingest time và thứ tự nhân quả
+## 16. Forensic Timestamps: Event Time, Ingest Time, and Causal Order
 
-Một cuộc điều tra thường ghép DNS, flow, IAM, proxy và API logs từ **nhiều đồng hồ**. Thời gian ghi log có thể lệch vì:
+Investigations stitch together DNS, flows, IAM, proxies, and APIs across **independent clocks**. Timestamps drift due to:
 
-- Clock skew giữa host/VM/container/proxy và cloud services.
-- Flow logs có **aggregation windows** chứ không phải timestamp chính xác của request.
-- Batch export hoặc SIEM queue gây **ingestion delay**.
-- Network buffer/agent retry và sensor drop events.
-- Time zone/format parsing sai, daylight saving ở một số khu vực.
-- Application log ghi thời điểm kết thúc request, network log ghi lúc bắt đầu flow.
+- Clock skew across hosts, containers, proxies, and cloud regions.
+- Flow **aggregation windows** smoothing packet times.
+- Batch exports or SIEM queues introducing **ingestion lag**.
+- Agent buffering, retries, and dropped bursts.
+- Timezone/DST parsing mismatches.
+- App logs timestamping request completion while flow logs timestamp flow start.
 
-### 16.1. Ba thời điểm nên phân biệt
+### 16.1. Distinguish Three Timestamps
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_time` | thời điểm nguồn cho rằng sự kiện xảy ra |
-| `first_observed_time` / `flow_start` | bắt đầu quan sát một flow theo sensor |
-| `ingest_time` | SIEM/data lake nhận và lưu record |
+| `event_time` | When the source reports the event occurred |
+| `first_observed_time` / `flow_start` | When the sensor first observed the flow |
+| `ingest_time` | When SIEM/data lake stored the record |
 
-Khi **sắp xếp timeline**, ưu tiên event time với độ lệch được biết, đồng thời hiển thị **confidence interval/aggregation period**. Không suy “proxy request xảy ra trước IAM grant” chỉ từ hai timestamps lệch vài giây khi các nguồn chưa được đồng bộ.
+When **ordering timelines**, prioritize `event_time` with documented skew tolerances and display **confidence intervals / aggregation windows**. Never claim "proxy call preceded IAM grant" from two unsynchronized timestamps a few seconds apart.
 
-### 16.2. Clock correlation cần được kiểm soát
+### 16.2. Controlling Clock Correlation
 
-- Dùng UTC và ISO 8601 rõ offset trong canonical records.
-- Theo dõi NTP/time sync health ở những thành phần có kiểm soát.
-- Lưu **timezone và raw timestamp** nếu parser có thể lỗi.
-- Theo dõi **late-arriving events** và reprocessing window.
-- Dùng request IDs/trace IDs khi có để củng cố timeline.
+- Standardize canonical timestamps to UTC ISO 8601 with explicit offsets.
+- Monitor NTP/time-sync health across controlled infrastructure.
+- Preserve **raw timestamps and original timezone strings** in case parsers break.
+- Track **late-arriving events** and pipeline reprocessing windows.
+- Use request/trace IDs to anchor causality whenever available.
 
-### 16.3. Retrospective enrichment
+### 16.3. Retrospective Enrichment
 
-Khi một domain/IP bị threat intelligence gán rủi ro hôm nay, có thể tìm lại các flows cũ. Nhưng **đánh dấu thời điểm enrichment** và không nói “IP này đã là C2 tại thời điểm cũ” nếu nguồn tình báo không có lịch sử chứng minh.
+When threat feeds flag a domain/IP today, retroactive searches can surface older flows. **Timestamp enrichment** carefully and never assert "this IP was active C2 three months ago" unless historical feed provenance proves it.
 
-## 17. Thiết kế egress logging pipeline: thu thập, chuẩn hóa, giữ bằng chứng
+## 17. Designing Egress Logging Pipelines: Collect, Normalize, Preserve Evidence
 
 ```mermaid
 flowchart TD
@@ -599,91 +599,91 @@ flowchart TD
     RAW -. "Evidence reference" .-> CASE
 ```
 
-Một pipeline đáng tin cần:
+Reliable pipelines require:
 
-1. **Inventory sources và enable logging đúng scope**; không giả định mọi thứ có log mặc định.
-2. **Authentication/encryption** cho log transports, least privilege cho collectors.
-3. **Schema validation**, parse errors monitoring và dead-letter handling.
-4. **Deduplication khi có basis đáng tin**, không xóa records cần forensic.
-5. **Immutable/protected raw retention** để kiểm bản gốc và provenance.
-6. **Canonical normalization + source-specific fields** với version rõ.
-7. **Time-aware enrichment** cho Pod/VM/NAT/identity/destination inventory.
-8. **Detections và case metadata** có thể truy ngược raw event.
-9. **Data governance** vì logs có thể chứa thông tin nội bộ và cá nhân.
-10. **Capacity, cost và failure plans** để telemetry không âm thầm mất khi traffic tăng.
+1. **Source inventory and explicit logging enablement** rather than assuming defaults log everything.
+2. **Authenticated/encrypted** log transport and least-privilege collectors.
+3. **Schema validation**, parse-error alerts, and dead-letter queues.
+4. **Evidence-safe deduplication** that never deletes forensic rows blindly.
+5. **Immutable/protected raw retention** preserving provenance.
+6. **Canonical normalization plus versioned source fields**.
+7. **Time-aware enrichment** for Pod/VM/NAT/identity/destination mappings.
+8. **Detections and cases linking back** to raw event references.
+9. **Data governance** protecting internal secrets and personal data in logs.
+10. **Capacity, cost, and backpressure planning** so logs don't silently vanish during traffic spikes.
 
-### 17.1. Log transport và backpressure
+### 17.1. Log Transport and Backpressure
 
-Một pipeline có thể chạy ở chế độ near-real-time hoặc batch. Nếu collector/backpressure quá tải:
+Pipelines run near-real-time or batched. Under overload:
 
-- Nguồn có thể **drop events**, buffer hoặc retry theo sản phẩm.
-- SIEM có thể nhận events **trễ hoặc out-of-order**.
-- Số records hiện ra ít hơn **không có nghĩa traffic giảm**.
+- Sources may **drop, buffer, or retry** per product design.
+- SIEMs ingest **delayed or out-of-order** records.
+- Fewer visible rows **never guarantees less live traffic**.
 
-Nên theo dõi **collector health, export latency, queue depth, rejection, parse error, dropped event counters và source heartbeat**. Một dashboard phát hiện mạng không đáng tin nếu chính đường logging thường xuyên bị mất.
+Alert on **collector health, export lag, queue depth, rejections, parse errors, dropped counters, and heartbeats**. Network detection fails if its own logging pipeline silently drops bursts.
 
-### 17.2. Raw vs curated stores
+### 17.2. Raw vs. Curated Stores
 
-- **Raw:** giữ payload gốc, parser version và source metadata; hạn chế truy cập, retention theo policy.
-- **Curated:** schema chuẩn để tìm kiếm, alert, dashboard.
-- **Enriched:** thêm entity labels, threat intel, business ownership, data sensitivity **với nguồn và time validity**.
+- **Raw:** preserves original bytes/JSON, parser version, and source metadata under tight ACLs and retention.
+- **Curated:** normalized schema powering searches, detections, and dashboards.
+- **Enriched:** adds entity labels, threat intel, owners, and classifications with **provenance and validity windows**.
 
-Không ghi đè raw `src_ip` bằng NAT-resolved Pod name mà không giữ chuỗi ánh xạ; về sau có thể phát hiện mapping sai.
+Never overwrite raw `src_ip` with a NAT-resolved Pod name without preserving the lookup chain; faulty mappings surface later.
 
-### 17.3. Chống log tampering
+### 17.3. Protecting Logs Against Tampering
 
-Nếu attacker có quyền sửa log pipeline hoặc xóa records, khả năng forensic giảm. Dùng **access separation, immutable/retention locks khi phù hợp, integrity controls, audit reader/admin actions và backup metadata**; nhưng cũng phải tuân thủ chính sách xóa dữ liệu cá nhân khi pháp luật yêu cầu.
+Attackers modifying pipelines or purging records blind investigations. Enforce **separation of duties, append-only/immutable storage locks where appropriate, integrity checks, admin access audits, and metadata backups**, balanced against lawful data-deletion duties.
 
-## 18. Log retention, quyền riêng tư và dữ liệu điều tra
+## 18. Log Retention, Privacy, and Investigation Data
 
-Network/security logs có thể ghi:
+Network/security logs routinely collect:
 
 - User IDs, device IDs, IP addresses.
-- Domain names thể hiện dịch vụ/sức khỏe/quy trình kinh doanh.
-- URLs, query parameters hoặc upload metadata.
-- Tên bucket, object keys, project names và customer identifiers.
-- Command-line arguments đôi khi chứa tokens/secrets.
+- Domain names exposing internal services, health, or workflows.
+- URLs, query parameters, and upload metadata.
+- Bucket names, object keys, project IDs, and customer identifiers.
+- CLI arguments occasionally holding tokens/secrets.
 
-### 18.1. Thiết kế retention theo mục đích
+### 18.1. Purpose-Driven Retention
 
-Không có **một số ngày lưu log** phù hợp mọi tổ chức. Xác định theo:
+No **universal day count** suits every organization. Size retention around:
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 |---|---|
-| Threat detection window | có cần điều tra hồi tố nhiều tuần/tháng? |
-| Data sensitivity và privacy | log có PII/secret hay chỉ aggregate flow metadata? |
-| Quy định/hợp đồng | nghĩa vụ bảo quản/xóa, jurisdiction |
-| Investigation value | DNS query raw so với aggregate metrics |
-| Storage/query cost | khả năng mở rộng lâu dài |
-| Legal hold | bảo toàn bằng chứng khi có sự cố theo quy trình |
-| Access model | SOC analyst, platform admin, DLP/privacy officer |
+| Threat detection horizon | Need to hunt backward weeks or months? |
+| Sensitivity and privacy | Logs contain PII/secrets vs. aggregated flow metadata? |
+| Regulatory/contractual rules | Statutory retention/deletion and residency duties |
+| Investigative value | Raw DNS queries vs. summary counters |
+| Storage/query economics | Long-term scalability |
+| Legal hold | Incident evidence preservation processes |
+| Access model | SOC analysts, platform admins, DLP/privacy officers |
 
-### 18.2. Phân tầng dữ liệu
+### 18.2. Tiered Storage
 
-- **Hot tier:** dữ liệu gần thời gian thực cho alert và triage.
-- **Warm/cold tier:** dữ liệu lịch sử được phân quyền/đánh chỉ mục phù hợp.
-- **Aggregated metrics:** QPS, volumes, distinct destinations theo service, giảm rủi ro privacy.
-- **Case evidence:** subset cần thiết có integrity/chain-of-custody để điều tra.
+- **Hot tier:** near-real-time alerting and rapid triage.
+- **Warm/cold tier:** indexed historical access under role controls.
+- **Aggregated metrics:** QPS, volumes, distinct targets per service—cutting privacy risk.
+- **Case evidence:** targeted slices with integrity/chain-of-custody protection.
 
-### 18.3. Không log bí mật chỉ để cải thiện detection
+### 18.3. Never Log Secrets Just to Boost Detection
 
-Không khuyến nghị ghi **Authorization headers, cookies, passwords, private keys, full payload** vào egress telemetry một cách mặc định. Nếu cần content inspection trong phạm vi hợp pháp, xử lý theo **DLP workflow bảo mật**, masking và hạn chế reviewers.
+Avoid logging **Authorization headers, cookies, passwords, private keys, or full payloads** into general egress telemetry. Where lawful content inspection runs, isolate it inside **secured DLP workflows** with masking and restricted reviewers.
 
-### 18.4. Bảo vệ log người dùng cuối
+### 18.4. Protecting End-User Privacy
 
-Không suy diễn hành vi cá nhân từ shared IP/metadata thiếu tin cậy. Khi điều tra user, cần **mức bằng chứng phù hợp, nguyên tắc tối thiểu hóa dữ liệu và quy trình phân quyền**.
+Never attribute individual behavior from ambiguous shared IPs/metadata. Investigations touching end users require **proportional evidence, data minimization, and formal authorization**.
 
-## 19. Baseline: “bình thường” phải gắn đúng workload và lịch nghiệp vụ
+## 19. Baselines: "Normal" Must Reflect Workload Role and Business Schedule
 
-Một rule “mọi outbound >100 MB là bất thường” thường gây nhiễu:
+Static rules like "all outbound > 100 MB is anomalous" misfire constantly:
 
-- Backup cuối tháng có thể truyền vài GB hợp lệ.
-- Một web server có thể gửi nhiều response bytes tới người dùng.
-- Một worker chỉ cần gửi metrics vài KB có thể bất thường với upload 20 MB.
-- Build runner hoặc patch service có lịch download lớn.
-- CDN endpoints và cloud API IPs có thể đổi thường xuyên.
+- Month-end backups ship gigabytes validly.
+- Web servers return large response payloads to users.
+- Tiny metrics workers exporting 20 MB are anomalous even below 100 MB.
+- Build runners and patch agents pull large downloads on schedule.
+- CDN edges and cloud APIs rotate IPs continuously.
 
-### 19.1. Baseline theo cohort
+### 19.1. Cohort-Based Baselines
 
 ```text
 cohort =
@@ -696,42 +696,42 @@ cohort =
   + protocol and direction
 ```
 
-Metrics có thể gồm:
+Track metrics per cohort:
 
-- Egress bytes (theo chiều và vantage point rõ).
-- Number of flows, duration, connection rate.
-- Distinct destination domains/IPs/**accounts/tenants**.
-- First-seen destinations theo service.
-- DNS query count/RCODE, unique subdomain ratio.
-- Outbound process count và new exec ancestry.
-- Cloud API upload/export actions, DLP policy verdict.
-- Frequency of deny events và proxy bypass attempts.
+- Egress bytes (explicit direction and vantage point).
+- Flow counts, durations, connection rates.
+- Distinct destination domains, IPs, **accounts, and tenants**.
+- First-seen destinations per service.
+- DNS query counts/RCODEs and unique-subdomain ratios.
+- Outbound process counts and novel execution lineage.
+- Cloud API upload/export actions and DLP verdicts.
+- Denied event frequency and proxy bypass attempts.
 
-### 19.2. Khung giờ và mùa vụ
+### 19.2. Windows and Seasonality
 
-Một workflow có thể chạy **mỗi đêm, tuần, tháng, quý hoặc dịp DR**. Baseline tốt phân biệt:
+Jobs execute **nightly, weekly, monthly, quarterly, or during DR tests**. Baselines separate:
 
 - Batch/reporting windows.
-- Business hours và timezone.
-- Release/rollout/certificate rotation.
-- Recovery/failover và autoscaling.
+- Business hours and time zones.
+- Releases, rollouts, and certificate rotations.
+- Failovers and autoscaling bursts.
 - Planned data migrations.
 
-Không lấy **một ngày quan sát** rồi áp làm giới hạn cứng cho toàn bộ hoạt động.
+Never snapshot **one observation day** as a permanent hard ceiling.
 
-### 19.3. Robust statistics và rủi ro drift
+### 19.3. Robust Statistics and Drift
 
-Có thể dùng **median, median absolute deviation (MAD), percentiles và rolling windows** thay mean/stddev nếu traffic lệch mạnh. Nhưng:
+Use **medians, median absolute deviation (MAD), percentiles, and rolling windows** instead of brittle means/standard deviations on skewed traffic. Watch out:
 
-- Baseline có thể bị **poisoned** nếu training data đã chứa hành vi độc hại.
-- Dịch vụ thay đổi tính năng hợp lệ cần cập nhật dependency map và baseline.
-- Không đủ samples cho low-volume service thì một anomaly score có thể kém tin cậy.
-- Threshold numeric nên đi cùng **policy context** (đúng tenant, đúng process, đúng action).
+- Training baselines can be **poisoned** if malware already ran inside the window.
+- Legitimate feature shifts require refreshing dependency maps and baselines.
+- Sparse low-volume services render statistical anomaly scores noisy.
+- Numeric thresholds must pair with **policy context** (valid tenant, valid process, valid action).
 
-### 19.4. Một baseline record mẫu
+### 19.4. Sample Baseline Metadata Record
 
 ```yaml
-# Baseline metadata minh họa; không phải policy chạy được.
+# Illustrative baseline metadata; not live policy.
 service: orders-api
 environment: production
 deployment_version: v2
@@ -753,32 +753,32 @@ exclusions:
 revision_review_required: true
 ```
 
-## 20. Các nhóm detection dùng cho outbound
+## 20. Outbound Detection Categories
 
-| Nhóm | Dấu hiệu | Bằng chứng nâng độ tin cậy |
+| Category | Indicator | Corroborating Evidence Raising Confidence |
 |---|---|---|
-| **New destination** | workload kết nối tới IP/domain/account chưa được phê duyệt | dependency inventory, owner và deploy change |
-| **Volume anomaly** | outbound bytes hoặc export count tăng mạnh | process, schedule, app/destination audit |
-| **Beacon-like pattern** | nhiều kết nối nhỏ theo chu kỳ tới một peer | process lineage, DNS/HTTP metadata, threat context |
-| **Protocol drift** | DB/job tạo UDP/443 hoặc new TCP port | application version, QUIC rollout, policy |
-| **DNS anomaly** | nhiều QNAME hiếm/dài, NXDOMAIN spike | resolver path, source identity, domain owner |
-| **Proxy bypass** | flow Internet không qua required PEP | route/NAT/proxy logs + firewall rule |
-| **Cross-account transfer** | storage write/export tới account khác | IAM/resource audit, business approval |
-| **Suspicious process egress** | unapproved executable tạo outbound | container digest, binary hash, host EDR |
-| **Lateral movement** | web tier gọi admin/DB services ngoài dependency | destination auth/firewall logs |
-| **Policy drift** | egress allow-all xuất hiện mới | control-plane audit, IaC diff |
-| **Credential misuse** | service token xuất hiện từ nguồn bất thường | API identity events, token audience, session |
-| **DLP signal** | restricted data export/share | classifier confidence, content owner, actual outcome |
+| **New destination** | Workload reaches unapproved IP/domain/account | Dependency inventory, owner, deploy changes |
+| **Volume anomaly** | Outbound bytes or export counts spike | Process, schedule, app/destination audits |
+| **Beacon-like pattern** | Periodic small callbacks to a peer | Process lineage, DNS/HTTP metadata, threat context |
+| **Protocol drift** | DB/job emits UDP/443 or new TCP port | App version, QUIC rollout, policy |
+| **DNS anomaly** | Rare/long QNAME bursts, NXDOMAIN spikes | Resolver path, source identity, domain owner |
+| **Proxy bypass** | Internet flow skips required PEP | Route/NAT/proxy logs + firewall rule |
+| **Cross-account transfer** | Storage write/export to another account | IAM/resource audits, business approvals |
+| **Suspicious process egress** | Unapproved binary opens outbound socket | Container digest, binary hash, host EDR |
+| **Lateral movement** | Web tier hits admin/DB ports outside deps | Target auth/firewall logs |
+| **Policy drift** | New allow-all egress rule appears | Control-plane audits, IaC diffs |
+| **Credential misuse** | Service token used from unexpected source | API identity events, token audience, sessions |
+| **DLP signal** | Restricted data export/share | Classifier confidence, content owner, transfer outcome |
 
-### 20.1. Kết hợp policy-based và anomaly-based
+### 20.1. Combining Policy-Based and Anomaly-Based Rules
 
-**Policy violation** thường có điều kiện rõ: `source=orders-api` nhưng `destination=nonapproved-storage-account`. **Anomaly** như volume tăng gấp 10 chỉ nói “khác bình thường”; không đủ để gắn intent.
+**Policy violations** test crisp rules: `source=orders-api` reaching `destination=nonapproved-storage-account`. **Anomalies** like a 10x byte spike merely signal deviation without proving intent.
 
-Tốt nhất là ưu tiên điều tra khi có **đa tín hiệu độc lập**: destination mới + process lạ + cloud API operation không hợp lệ + DLP match, thay vì chỉ một số bytes.
+Prioritize triage when **independent signals align**: new destination + unfamiliar process + unauthorized cloud API call + DLP match—not byte counts in isolation.
 
-### 20.2. Dùng severity dựa trên impact và độ tin cậy
+### 20.2. Scoring Severity by Impact and Confidence
 
-Một alert:
+Conceptual alert model:
 
 ```text
 severity = asset sensitivity
@@ -788,36 +788,36 @@ severity = asset sensitivity
          × ability to contain
 ```
 
-Biểu thức này là **mô hình tư duy**, không phải công thức toán học bắt buộc. Tổ chức có thể xây scoring cụ thể nhưng phải tránh kết quả thiếu minh bạch.
+Use this as a **mental model**, not a literal rigid formula; any real scoring engine must remain transparent and explainable.
 
-### 20.3. Alert không được tự áp block hàng loạt
+### 20.3. Alerts Must Not Blindly Trigger Broad Auto-Blocks
 
-Một rule mới có false positives có thể vô hiệu hóa backup, SSO hoặc payment services. **Automatic response** nên phân tầng theo confidence/criticality, có approval/rollback và scoped action; không tự chặn cả VPC khi chỉ một DNS anomaly cần phân tích.
+Noisy new rules can knock out backups, SSO, or payment APIs. Tier **automated responses** by confidence and criticality with approvals, narrow scope, and fast rollback—never isolating a whole VPC over one unverified DNS anomaly.
 
-## 21. Beaconing và liên lạc định kỳ: nhận diện mà không khẳng định quá mức
+## 21. Beaconing and Periodic Callbacks: Detecting Without Overclaiming
 
-Một số C2 channels dùng kết nối nhỏ, lặp theo thời gian. Detection có thể phân tích:
+Some C2 channels send compact periodic check-ins. Analytics inspect:
 
-- **Khoảng cách giữa các kết nối** tới cùng destination/role.
-- Periodicity với **jitter tolerance**, tránh đòi interval tuyệt đối.
-- Đồng nhất của **request sizes, duration, protocol và response patterns**.
-- Domain/endpoint mới hoặc ít gặp trong service baseline.
-- Mối quan hệ **process ancestry, startup time, deployment changes**.
-- Network allow/deny behavior và retries sau timeout.
+- **Inter-arrival intervals** toward a specific peer/role.
+- Periodicity with **jitter tolerance** rather than demanding exact seconds.
+- Consistency of **request sizes, durations, protocols, and response shapes**.
+- Domain/endpoint novelty relative to service baselines.
+- Ties to **process ancestry, startup timestamps, and deployments**.
+- Allow/deny outcomes and timeout retry cadences.
 
-### 21.1. Các trường hợp hợp lệ dễ gây nhầm
+### 21.1. Legitimate Lookalikes
 
 - Application health checks.
-- Telemetry/metrics exporters.
-- SaaS polling/long-polling.
+- Telemetry/metric exporters.
+- SaaS polling and long-polling.
 - Certificate renewal probes.
-- Message queue consumers và WebSocket keepalives.
-- Service mesh control-plane connectivity.
-- Cloud instance agent/endpoint protection heartbeat.
+- Message queue consumers and WebSocket keepalives.
+- Service mesh control-plane heartbeats.
+- Cloud instance / EDR / MDM agent heartbeats.
 
-**Phải so với business dependency**, không gắn nhãn C2 chỉ vì traffic lặp 60 giây.
+**Verify against documented business dependencies** instead of labeling every 60-second loop as C2.
 
-### 21.2. Tạo biểu đồ inter-arrival
+### 21.2. Inter-Arrival Sketch
 
 ```text
 Source: reporting-worker
@@ -837,36 +837,36 @@ Required validation:
   proxy/app outcome and data volume
 ```
 
-Ví dụ này chỉ minh họa **nhóm nghi vấn cần điều tra**, không phải chữ ký C2 đặc trưng. Không xây detection chỉ dựa vào bốn timestamp.
+This illustrates a **triage lead**, not a definitive C2 signature. Never fire automated blocks from four timestamps alone.
 
-### 21.3. Low-and-slow
+### 21.3. Low-and-Slow Transfers
 
-Một lượng nhỏ dữ liệu lặp nhiều ngày có thể ít nổi bật trên threshold theo giờ. Cần có **rolling windows dài**, số destination distinct, cumulative sensitive exports và chính sách retention đủ cho retrospective analysis; đồng thời tránh xâm phạm privacy không cần thiết.
+Steady tiny exports spread across days vanish under hourly byte thresholds. Track **multi-day rolling windows**, distinct target counts, and cumulative sensitive exports with privacy-aware retention.
 
-## 22. Large upload và data exfiltration: phân biệt volume với nội dung
+## 22. Large Uploads and Data Exfiltration: Volume vs. Content
 
-Phát hiện upload bất thường thường bắt đầu từ:
+Upload alerts typically start from:
 
-- Nhiều **outbound bytes** tới destination mới.
-- Một cloud `PutObject`/upload/export action không nằm trong lịch.
-- SaaS file share ra external recipient.
-- DLP nhận diện restricted content trong channel có inspection.
-- Tăng đọc dữ liệu ở database **đồng thời** tăng outbound transfer.
-- Process mới có outbound activity sau khi đọc secrets/files.
+- Elevated **outbound bytes** toward an unfamiliar destination.
+- Unscheduled cloud `PutObject`/export actions.
+- SaaS file sharing to external recipients.
+- DLP spotting restricted patterns on inspected channels.
+- Database read spikes **paired with** rising outbound traffic.
+- New processes opening outbound connections right after reading secrets/files.
 
-### 22.1. Tại sao flow logs chưa đủ?
+### 22.1. Why Flow Logs Alone Fail
 
-Một TCP connection có thể truyền:
+One TCP flow showing high bytes may reflect:
 
-- TLS negotiation rồi thất bại.
-- Stream upload bị cắt giữa chừng.
-- Response download lớn khiến total bytes cao.
-- Retries/chunked uploads qua nhiều flows.
-- Traffic của nhiều requests hợp lệ do HTTP/2 multiplexing.
+- Repeated failed TLS handshakes.
+- Interrupted partial streams.
+- Heavy downstream responses inflating combined `bytes_total`.
+- Multipart chunks/retries split across sockets.
+- Valid HTTP/2 multiplexed API responses.
 
-**Nếu logger không tách `bytes_out`/`bytes_in`, không được coi `bytes_total` là bytes exfil.** Nếu tách được cũng chưa biết **payload có nhạy cảm** hoặc server đã xử lý thành công.
+**Never call combined `bytes_total` "exfiltrated bytes" when direction isn't split.** Even outbound-only counts reveal neither **sensitivity** nor **server-side commit**.
 
-### 22.2. Các lớp cần đối chiếu
+### 22.2. Layers to Reconcile
 
 ```mermaid
 flowchart TD
@@ -883,48 +883,48 @@ flowchart TD
     DEST --> CASE
 ```
 
-Một kết luận “confirmed unauthorized data transfer” nên có **ít nhất một đường bằng chứng đủ mạnh** về operation/destination và policy/data context, không chỉ một IP reputation hit.
+Declaring "confirmed unauthorized data transfer" requires **solid evidence on operation/destination plus policy/data context**—not a lone IP reputation match.
 
-### 22.3. Hợp lệ nhưng ngoài baseline
+### 22.3. Legitimate High-Volume Traffic
 
-Backup, data migration, DR restoration, analytics export, CI artifact upload, CDN caching hoặc customer bulk download đều có thể tạo volume cao. **Owner approval, change ticket, destination ownership, IAM policy và data classification** giúp phân biệt.
+Backups, migrations, DR syncs, analytics exports, CI artifact pushes, CDN priming, and bulk customer downloads move massive volumes validly. Separate them via **owner approvals, change tickets, verified recipient ownership, IAM rules, and data classifications**.
 
-### 22.4. Exfil qua allowed SaaS
+### 22.4. Exfiltration Through Approved SaaS
 
-Khi traffic tới domain được cho phép, thông tin quan trọng có thể là **tenant/account/object/recipient**. Egress firewall theo domain không thể tự xác minh user upload vào **corporate tenant** hay **personal tenant**; cần SaaS/DLP/API audit và restriction tương ứng.
+When domains are allowlisted, **tenant, account, object, and recipient** decide legitimacy. Domain firewalls cannot tell a **corporate tenant** from a **personal tenant**; enforce SaaS/DLP/API audits and tenant controls.
 
-## 23. DNS anomaly: phân tích tần suất, tên miền và lỗi resolver
+## 23. DNS Anomalies: Frequency, Domain Patterns, and Resolver Errors
 
-Các detection hữu ích:
+Useful detectors:
 
-| Chỉ số | Có thể báo gì? | Giải thích hợp lệ cần kiểm |
+| Indicator | Potential Meaning | Legitimate Explanations to Check |
 |---|---|---|
-| Unique subdomains/domain cao | beacon/exfil-like naming | cache busting/CDN/validation |
-| QNAME length tăng | dữ liệu trong labels hoặc naming scheme mới | TXT verification, hashed resources |
-| NXDOMAIN tăng | generated names không tồn tại | search path/`ndots`/typos, code regression |
-| High query rate | resolver stress, unusual discovery | application retries, outage |
-| First-seen registered domain | new dependency/C2 risk | vendor/provider rotation |
+| High unique subdomains/domain | Beaconing/encoded labels | Cache busting, CDN sharding, domain verification |
+| Longer QNAME lengths | Data packed in labels or new scheme | TXT verification, hashed asset keys |
+| Rising NXDOMAIN | Algorithmic/unregistered domains | Search path / `ndots` / typos, client bugs |
+| High query cadence | Resolver strain, odd discovery | Retry loops, upstream outage |
+| First-seen registered domain | New dependency or C2 risk | Vendor/CDN rotation |
 | New resolver IP | DNS policy bypass | NodeLocal migration, failover |
-| DoH/DoT usage new | endpoint thay đổi | browser/app legitimate privacy feature |
-| Query-to-connect mismatch | DNS curiosity/no follow-up | prefetching, cache, blocked traffic |
+| Novel DoH/DoT usage | Resolver path shift | Browser/app built-in privacy DNS |
+| Query-without-connect mismatch | Lookups with zero sessions | Prefetching, caches, blocked egress |
 
-### 23.1. Đơn vị đo đúng
+### 23.1. Attribute at the Right Unit
 
-Phân tích từ **source workload/process** thay vì chỉ public NAT IP hay CoreDNS Pod IP. Nếu NodeLocal cache tập trung queries của nhiều workloads, cần thêm client attribution từ CNI/host để tránh alert sai.
+Group DNS queries by **source workload/process** rather than public NAT or CoreDNS Pod IPs. When NodeLocal caches mask client Pods, enrich with CNI/host telemetry before alerting.
 
-### 23.2. Tên miền có thể tiết lộ dữ liệu
+### 23.2. Domain Queries Can Leak Data Too
 
-DNS logs chứa QNAME raw có thể vô tình lưu **sensitive labels**. Dùng hashing/anonymization/controlled access khi phù hợp; alert chỉ lưu metadata tổng hợp nếu không cần full QNAME cho forensic.
+Raw QNAMEs in DNS logs occasionally capture **sensitive substrings**. Hash/anonymize or protect access tightly, retaining aggregated metadata in broad dashboards unless forensics require raw names.
 
-### 23.3. Truy vấn public ngoài cluster
+### 23.3. Private Cluster Queries Escaping Externally
 
-Không forward private Kubernetes service names ra public resolver để “khắc phục NXDOMAIN” không qua review: có thể rò internal topology. Khi điều tra, xem **CoreDNS/NodeLocal forwarding, search domains, resolver policy và client libraries**.
+Never forward internal Kubernetes service names out to public resolvers to "quiet NXDOMAINs" without review—doing so leaks internal topology. Inspect **CoreDNS/NodeLocal forwarders, `ndots`/search domains, and resolver configs**.
 
-## 24. Allowed service nhưng sai tài khoản: egress anomaly ở cấp resource
+## 24. Approved Service, Wrong Account: Resource-Level Egress Anomalies
 
-Một workload chỉ được backup tới **organization backup account** có thể vẫn kết nối cùng cloud storage API endpoint nếu job config bị đổi sang tài khoản khác.
+A backup worker restricted to the **corporate backup account** still hits the exact same cloud storage API FQDN if misconfigured to write to another account.
 
-### 24.1. Dữ liệu phải có trong case
+### 24.1. Required Case Fields
 
 ```text
 workload identity
@@ -936,60 +936,60 @@ workload identity
   + network path evidence
 ```
 
-### 24.2. VPC endpoint không chứng minh resource ownership
+### 24.2. VPC Endpoints Do Not Establish Resource Ownership
 
-Private Link/Private Endpoint/Private Service Connect hoặc API service perimeter theo khả năng sản phẩm giúp kiểm **đường đi hoặc ranh giới dịch vụ**; nhưng quyền thao tác phải được chứng minh bằng **IAM/resource/endpoint/org policy và data-plane logs**. Không được suy network private = data không rời tổ chức.
+Private Link / Private Endpoints / Private Service Connect govern **network paths or service perimeters** per platform features, yet operations must still be authorized via **IAM/resource/endpoint/org policies and data-plane logs**. Never assume private network traversal guarantees data stayed in-org.
 
-### 24.3. Tenant-aware alerts
+### 24.3. Tenant-Aware Alerts
 
-Gắn allowlist **organization IDs, storage accounts, project IDs, recipient domains, sanctioned SaaS tenants** với owner/expiry. Với cloud provider có shared endpoints, **domain alone** là chỉ số quá thô.
+Maintain owner/expiry-governed allowlists mapping **organization IDs, storage accounts, project IDs, recipient domains, and sanctioned SaaS tenants**. Across multi-tenant cloud providers, **domain names alone are too coarse**.
 
-### 24.4. OAuth applications và SaaS integrations
+### 24.4. OAuth Apps and SaaS Integrations
 
-Một OAuth integration có scope rộng có thể đọc/xuất dữ liệu hợp lệ về mặt token nhưng ngoài ý định business. Kết hợp **IdP/OAuth grant audit, API operation logs, DLP/SaaS controls** và review app permissions.
+An overly broad OAuth token can export data cleanly while breaching business intent. Correlate **IdP/OAuth grant audits, API logs, and DLP/SaaS controls** during periodic permission reviews.
 
-## 25. Lateral movement, SSRF và proxy bypass: phân loại động cơ
+## 25. Lateral Movement, SSRF, and Proxy Bypass: Classifying Intent
 
-Không phải mọi anomaly outbound là data exfil.
+Not every outbound anomaly is external exfiltration:
 
-**Lateral movement:** web tier tạo kết nối đến admin service/DB không thuộc dependency. Kiểm **source role, destination role, port, auth attempts, east-west policy verdicts**.
+**Lateral movement:** web tier contacting admin services or DBs outside its dependency map. Inspect **source role, target role, ports, auth failures, and east-west verdicts**.
 
-**SSRF:** server có thể bị client điều khiển URL để gọi private metadata endpoint hoặc tài nguyên khác. Kiểm **incoming request ID, URL-validation logs, outgoing connect events, redirects và cloud metadata protections**.
+**SSRF:** clients tricking servers into querying internal metadata endpoints or private targets. Check **incoming request IDs, URL validators, outbound connect events, redirects, and IMDS defenses**.
 
-**Proxy bypass:** workload có Internet route trực tiếp dù policy bắt buộc qua secure web gateway. Kiểm **proxy access logs so với host/CNI/VPC flows**, direct route, `NO_PROXY` và UDP/443.
+**Proxy bypass:** workloads hitting the Internet directly despite mandatory proxy rules. Compare **proxy access logs against host/CNI/VPC flows**, direct routes, `NO_PROXY`, and UDP/443.
 
-**Policy drift:** một allow-all SG/NSG/NetworkPolicy được thêm; kiểm **control-plane audit và resource identity** thay vì chỉ alert destination novelty.
+**Policy drift:** new allow-all SGs/NSGs/NetworkPolicies appearing silently; monitor **control-plane audits and resource diffs** instead of relying solely on new-destination alerts.
 
-### 25.1. Tìm nguyên nhân, không chỉ mẫu lưu lượng
+### 25.1. Hunt Root Causes, Not Only Traffic Shapes
 
-Một bất thường có thể xuất hiện vì:
+Spikes often stem from:
 
-- Nâng cấp SDK/proxy hoặc bật HTTP/3.
-- DR/failover đổi nguồn/destination path.
-- Triển khai một sidecar.
-- User có tài khoản mới hoặc thay tenant.
-- DNS/service registry đổi IP.
-- Malware/process injection.
-- Bị lạm dụng OAuth credential.
-- Lỗi application retry storm.
+- SDK/proxy upgrades or HTTP/3 enablement.
+- DR/failover shifting active paths.
+- New sidecar rollouts.
+- Tenant migrations or new service accounts.
+- DNS/service-registry IP updates.
+- Malware or process injection.
+- Compromised OAuth credentials.
+- Client retry storms.
 
-Cần so **thời điểm bắt đầu** với **deployment, configuration, IAM, DNS, network và vendor changes**.
+Align **anomaly onset times** against **deployments, configs, IAM, DNS, network, and vendor change logs**.
 
-## 26. Threat intelligence: nguồn làm giàu, không phải kết luận sự cố
+## 26. Threat Intelligence: Enrichment Context, Not Instant Verdicts
 
-IP/domain reputation, ASN, domain age, known malware infrastructure hoặc MITRE ATT&CK mappings có thể giúp ưu tiên. Nhưng:
+IP/domain reputation, ASN data, domain age, known C2 lists, and MITRE ATT&CK mappings aid prioritization, yet carry sharp limits:
 
-- Cloud/CDN IPs được chia sẻ giữa nhiều tenants.
-- IP từng độc hại có thể được gán lại.
-- Danh sách có thể có false positives, stale entries hoặc thiếu coverage.
-- Threat actor có thể dùng **dịch vụ phổ biến được phép**, không phải “IP xấu”.
-- Domain registration/WHOIS data có privacy protections.
-- Không có hit reputation **không chứng minh an toàn**.
+- Cloud/CDN IPs host unrelated tenants simultaneously.
+- Formerly malicious IPs get reassigned cleanly.
+- Feeds suffer false positives, staleness, and blind spots.
+- Attackers increasingly abuse **sanctioned popular services** rather than dirty IPs.
+- Privacy redaction obscures domain WHOIS/RDAP ownership.
+- Clean reputation **never proves safety**.
 
-### 26.1. Lưu metadata enrichment
+### 26.1. Preserve Enrichment Provenance
 
 ```yaml
-# Enrichment record minh họa.
+# Illustrative enrichment record.
 indicator: "example-domain.invalid"
 indicator_type: domain
 source: internal-ti-feed
@@ -1000,83 +1000,83 @@ confidence: medium
 expiration_policy: refresh-or-remove
 ```
 
-`example-domain.invalid` là tên dành cho tài liệu. Không nên gắn threat intel “malicious” cố định vào raw network event nếu nguồn không có history/time validity.
+`example-domain.invalid` is reserved documentation syntax. Never stamp permanent "malicious" verdicts onto historical network records lacking valid time-bounded provenance.
 
-### 26.2. ATT&CK mapping
+### 26.2. ATT&CK Mapping
 
-Các alerts outbound có thể liên quan **Command and Control, Exfiltration, Discovery hoặc Lateral Movement**, nhưng một event không tự chứng minh tactic/technique. Chỉ gắn mapping khi có **quan hệ hành vi và điều kiện** theo tài liệu MITRE ATT&CK hiện hành, không dùng technique IDs như nhãn trang trí.
+Outbound alerts may intersect **Command and Control, Exfiltration, Discovery, or Lateral Movement**, yet one raw flow proves no technique. Apply ATT&CK IDs strictly when **behavioral conditions match current documentation**, never as decorative tags.
 
-## 27. Quy trình điều tra egress anomaly có thể lặp lại
+## 27. Repeatable Investigation Workflow for Egress Anomalies
 
-### Bước 1 — Bảo vệ bản ghi ban đầu
+### Step 1 — Preserve Initial Records
 
-Ghi **alert ID, time window, nguồn detector, rule/query version, evidence refs, normalized record và raw source pointers**. Nếu có nghi compromise, tuân thủ quy trình lưu giữ chứng cứ trước khi chỉnh sửa hệ thống.
+Capture **alert ID, time window, detector name, rule/query revision, evidence pointers, normalized records, and raw source refs**. If compromise looks plausible, secure forensic evidence before modifying live systems.
 
-### Bước 2 — Xác minh tín hiệu
+### Step 2 — Validate Signal Integrity
 
-- Có **traffic thật** hay chỉ parser/clock issue?
-- Là `ACCEPT`/`REJECT` ở **điểm nào**?
-- Có sampling hoặc records bị mất không?
-- Connection/operation đã **hoàn tất** hay chỉ là attempt?
-- Source và destination có đổi qua NAT/proxy không?
+- Real network traffic vs. parser/clock bug?
+- `ACCEPT` vs. `REJECT` at **which exact enforcement point**?
+- Any sampling or dropped log windows?
+- Completed request/operation vs. blocked attempt?
+- Did NAT or proxies translate source/destination tuples?
 
-### Bước 3 — Xác định danh tính nguồn
+### Step 3 — Pinpoint Source Identity
 
-Tương quan **Pod UID/VM instance/NIC, IP allocation timeline, NAT mapping, process/container ID, service account, user session và workload owner**. Ghi các mapping là **observed vs inferred** với confidence.
+Correlate **Pod UID/VM instance/NIC, IP lease history, NAT mappings, process/container IDs, service accounts, user sessions, and owners**. Label mappings **observed vs. inferred** alongside confidence.
 
-### Bước 4 — Xác định đích
+### Step 4 — Pinpoint Destination Identity
 
-Kiểm **DNS response tại thời điểm flow, TLS/proxy host, IP owner, cloud resource/SaaS tenant ID, service account/recipient** và destination policy. Đừng chỉ dựa vào reverse DNS hoặc reputation hiện tại.
+Inspect **event-time DNS resolutions, TLS/proxy hosts, IP ownership, cloud resource/SaaS tenant IDs, target accounts**, and destination policies rather than leaning solely on reverse DNS or current reputation.
 
-### Bước 5 — So với dependency/policy
+### Step 5 — Check Dependencies and Policy
 
-Người/ứng dụng có **lý do được phê duyệt** để gửi tới đích và thực hiện hành động đó không? Có ticket/deploy/backup/DR window phù hợp không?
+Did the app/user hold **approved business justification** for that destination and operation? Does timing match approved deploys, change tickets, backups, or DR tests?
 
-### Bước 6 — Đánh giá tác động
+### Step 6 — Assess Impact
 
-Có dữ liệu **được đọc/xuất/ghi/chia sẻ**? Gắn với application/API/DLP/SaaS/cloud audit và data owner. Nếu chỉ có flow bytes, nói rõ **không thể xác nhận nội dung**.
+Was any data **read, exported, written, or shared**? Correlate app/API/DLP/SaaS/cloud audits with data owners. With flow bytes alone, explicitly state **contents remain unverified**.
 
-### Bước 7 — Phân loại và quyết định
+### Step 7 — Classify Verdict
 
-- **Approved expected behavior**.
-- **Approved but anomalous** (đổi volume/đích cần cập nhật baseline).
-- **Configuration drift/outage/retry storm**.
-- **Policy violation/unauthorized transfer**.
-- **Suspected compromise**.
-- **Confirmed incident** với bằng chứng đủ mạnh.
-- **Insufficient evidence** cần thu thêm log đúng quyền.
+- **Approved expected behavior.**
+- **Approved but anomalous** (legitimate volume/target shift requiring baseline update).
+- **Configuration drift / outage / retry storm.**
+- **Policy violation / unauthorized transfer.**
+- **Suspected compromise.**
+- **Confirmed incident** backed by solid evidence.
+- **Insufficient evidence** requiring authorized log collection.
 
-### Bước 8 — Containment và đóng case
+### Step 8 — Contain and Close
 
-Nếu có căn cứ, chặn **đúng flow/destination/principal**, thu hồi credential, tạm dừng job hoặc cô lập workload theo incident authority. Sau khắc phục, thêm detection/test và bảo vệ logs. Ghi **lý do kết luận, bằng chứng phản chứng, giới hạn và next actions**.
+Under incident authority, restrict the exact **flow, destination, or principal**, revoke keys, pause jobs, or isolate hosts proportionally. Post-remediation, add regression tests/detections and secure logs, documenting **rationale, disproven hypotheses, limits, and follow-up actions**.
 
-## 28. Xây giả thuyết và phản chứng: điều tra khác tìm dấu hiệu để xác nhận suy đoán
+## 28. Forming Hypotheses and Falsifying: Investigation vs. Confirmation Bias
 
-Một điều tra viên nên viết **nhiều giả thuyết có thể kiểm tra**, thay vì quyết định ngay traffic “trông như C2” rồi chỉ tìm bằng chứng ủng hộ.
+Analysts should test **competing falsifiable hypotheses** rather than jumping to "looks like C2" and cherry-picking matching logs.
 
-| Giả thuyết | Bằng chứng ủng hộ | Bằng chứng phản bác/giảm mức độ |
+| Hypothesis | Supporting Evidence | Refuting / Downgrading Evidence |
 |---|---|---|
-| Bản upload thuộc backup hợp lệ | trùng lịch backup, job identity, approved bucket, successful backup log | đích ngoài allowlist, job owner không xác nhận |
-| Thay đổi endpoint của vendor | vendor notice, approved change, cert/hostname hợp lệ | destination không thuộc vendor, process lạ |
-| Retry storm do upstream outage | nhiều timeouts/errors, service incident, không có successful API operation | các requests thành công với dữ liệu bất thường |
-| DNS exfiltration | QNAME patterns lạ + process không thuộc baseline + domain ngoài chính sách | hệ thống content verification được owner xác nhận |
-| C2-like callback | periodic flow + suspicious process lineage + unrelated destination | metrics/health agent đã ký, đúng approved telemetry |
-| Cross-tenant data transfer | cloud API logs xác nhận bucket/tenant ngoài organization | đích thuộc đối tác đã ký hợp đồng và có approval |
-| Proxy bypass | direct TCP/UDP flow khi policy bắt buộc proxy | đích nằm trong approved direct exception |
-| Parser/NAT attribution error | mapping chỉ theo shared IP, clock skew, duplicate flows | Pod/process/session IDs và NAT logs khớp chặt |
+| Legitimate scheduled backup | Matches backup schedule, job identity, approved bucket, success logs | Out-of-allowlist bucket, job owner denies knowledge |
+| Vendor endpoint change | Vendor advisory, approved change, valid cert/hostname | Target unrelated to vendor, unfamiliar process |
+| Retry storm during upstream outage | Timeouts/errors, active outage, zero completed ops | Completed calls carrying odd payloads |
+| DNS exfiltration | Weird QNAMEs + unbaselined process + unapproved domain | Owner-verified domain verification traffic |
+| C2-like beaconing | Periodic callbacks + suspect process tree + unknown target | Signed telemetry/health agent hitting approved collector |
+| Cross-tenant transfer | Cloud API logs confirm external account/tenant | Approved contracted partner account with ticket |
+| Proxy bypass | Direct TCP/UDP flows violating proxy mandate | Target covered by explicit approved direct exception |
+| Parser/NAT misattribution | Loose shared-IP join, clock skew, duplicate flows | Tight Pod/process/session IDs match NAT records |
 
-### 28.1. Evidence grading
+### 28.1. Evidence Grading
 
-Một phân loại thực dụng:
+Practical grading scale:
 
-1. **Direct observation:** raw API audit ghi operation và resource, hoặc process event có ID hợp lệ.
-2. **Corroborated observation:** flow + NAT mapping + app request IDs + destination audit nhất quán.
-3. **Inference:** IP/domain enrichment có confidence chưa đủ, không có request-level corroboration.
-4. **Unverified lead:** threat intel hit, anomaly score hoặc log đơn lẻ thiếu provenance.
+1. **Direct observation:** raw API audit showing exact op/resource, or process record with verified ID.
+2. **Corroborated observation:** flows + NAT mappings + app request IDs + destination audit all align.
+3. **Inference:** IP/domain enrichment lacking request-level corroboration.
+4. **Unverified lead:** standalone intel hit, anomaly score, or unattributed log line.
 
-Không phải mọi sự kiện đều có thể xác nhận đến mức 1; ghi **uncertainty** rõ là một kết quả điều tra có chất lượng.
+Not every investigation reaches tier 1; stating **uncertainty clearly** defines high-quality analysis.
 
-### 28.2. Kết luận mẫu
+### 28.2. Sample Conclusion
 
 ```text
 Observed:
@@ -1094,17 +1094,17 @@ Disposition:
   Approved behavior, update destination inventory after owner review.
 ```
 
-**Không thay phần “Not established” bằng khẳng định dựa trên trực giác.**
+**Never replace the "Not established" section with gut guesses.**
 
-## 29. Truy vấn SQL mẫu: từ log chuẩn hóa đến danh sách cần triage
+## 29. Sample SQL Queries: From Normalized Logs to Triage Queues
 
-Các truy vấn dưới đây dùng **schema học thuật** của mục 13 trong một bảng `egress_events`. **Chỉ là ví dụ SQL đọc dữ liệu**; cột, kiểu timestamp, hàm JSON, identifier và engine có thể khác giữa BigQuery, Athena, PostgreSQL, ClickHouse, Splunk hoặc SIEM.
+These examples query the **illustrative academic schema** from Section 13 inside an `egress_events` table. **Read-only examples only**—dialects, timestamp syntax, JSON helpers, and identifiers vary across BigQuery, Athena, PostgreSQL, ClickHouse, Splunk, and SIEM platforms.
 
-### 29.1. Top destinations theo workload
+### 29.1. Top Destinations by Workload
 
 ```sql
--- SQL gần chuẩn; CHỈ SELECT trên bảng đã được cấp quyền.
--- bytes_total có thể gồm inbound+outbound theo logger.
+-- Standard-style SQL; SELECT-only on authorized tables.
+-- bytes_total may combine inbound+outbound depending on logger.
 SELECT
     source_workload_id,
     dst_ip,
@@ -1120,9 +1120,9 @@ GROUP BY source_workload_id, dst_ip, dst_port, protocol
 ORDER BY observed_total_bytes DESC;
 ```
 
-**Cảnh báo:** `observed_total_bytes` là tổng bytes theo **record semantics**. Nếu records từ nhiều sensors, sampling hoặc overlapping windows, phải **lọc cùng observation_point/source** trước khi xem đó là traffic volume. Không dùng tổng này để khẳng định lượng dữ liệu nhạy cảm đã rời tổ chức.
+**Warning:** `observed_total_bytes` reflects **record-level semantics**. Filter to a **single `observation_point`/source** if combining multiple sensors, sampling, or overlapping intervals—never cite this sum as proof of leaked sensitive bytes.
 
-### 29.2. Đếm denied flows, gắn đúng nơi thực thi
+### 29.2. Counting Denied Flows by Enforcement Point
 
 ```sql
 SELECT
@@ -1142,13 +1142,13 @@ GROUP BY observation_point, rule_id, source_workload_id,
 ORDER BY denied_records DESC;
 ```
 
-Một denied record có thể lặp do **retry storm** hoặc bị chặn ở một point nhưng vẫn có đường khác. Mục tiêu truy vấn là chọn case, không phải chứng minh chắc mọi egress tới đích đã bị chặn.
+Denied counts inflate during **retry storms** or can coexist with alternate open bypasses. Use this to prioritize triage, not to prove all exits are blocked.
 
-### 29.3. “First-seen destination” cần inventory lịch sử
+### 29.3. "First-Seen Destinations" Requiring Historical Baselines
 
 ```sql
--- Phân tích địa chỉ đích mới theo source role trong hai cửa sổ.
--- Ví dụ sử dụng NOT EXISTS; cần kiểm kỳ quan sát và null mapping.
+-- Compare new destinations per source role across two windows.
+-- Illustrates NOT EXISTS; account for retention and null workload IDs.
 SELECT DISTINCT
     recent.source_workload_id,
     recent.dst_ip,
@@ -1171,11 +1171,11 @@ WHERE recent.event_kind = 'network_flow'
   );
 ```
 
-**Giới hạn:** “IP chưa từng thấy” không đồng nghĩa “domain mới” vì CDN/cloud IP rotation. Đồng thời nếu source_workload_id null hoặc workload mới triển khai, kết quả có thể nhiễu. Nên đối chiếu **DNS hostname, approved vendor/service inventory và time-aware workload attribution**.
+**Limits:** "unseen IP" does not mean "new domain" due to CDN/cloud rotation. Also, `null` `source_workload_id` values or freshly deployed apps create noise. Pair with **DNS hostnames, approved inventories, and time-aware attribution**.
 
-### 29.4. Phát hiện destination ngoài danh sách đã duyệt
+### 29.4. Detecting Unapproved Destinations
 
-Hãy lưu `approved_destinations` với **source role, destination resource identity, protocol, effective_from/to và approval owner**. Chỉ join theo IP khi policy thực sự dựa IP. Ví dụ SQL chỉ minh họa **ý tưởng phân tích**:
+Maintain `approved_destinations` keyed by **source role, target resource identity, protocol, effective start/end times, and owner**. Match by IP solely when policy truly uses IPs. Illustrative query idea:
 
 ```sql
 SELECT
@@ -1196,15 +1196,15 @@ WHERE f.event_kind = 'network_flow'
 GROUP BY f.source_workload_id, f.dst_resource_id;
 ```
 
-Nếu `dst_resource_id` chỉ được suy từ IP reputation, không đủ để gắn cảnh báo **confirmed policy violation**. Việc nâng từ IP→cloud resource/tenant cần nguồn audit phù hợp; kết quả thiếu attribution phải được hiển thị riêng.
+If `dst_resource_id` comes merely from loose IP reputation, never emit a **confirmed policy violation**. Mapping IP → cloud resource/tenant requires solid audit joins; surface unattributed flows separately.
 
-### 29.5. Query không thay chứng cứ gốc
+### 29.5. Queries Do Not Replace Raw Evidence
 
-Khi mở case cần lưu **query text/version, time window, data source, sampling/filter assumptions, result hash hoặc export reference**. Nếu có late-arriving events, chạy lại và ghi rõ khác biệt.
+When filing cases, archive **exact query text/version, time window, source tables, sampling/filter caveats, result hashes, or export refs**. Re-run if late-arriving logs land and document deltas.
 
-## 30. Correlation query: tránh JOIN làm tạo ra chứng cứ giả
+## 30. Correlation Queries: Avoiding Joins That Manufacture False Proof
 
-Giả sử có ba bảng:
+Given three tables:
 
 ```text
 flow_events:
@@ -1217,7 +1217,7 @@ process_connections:
   original_tuple, host_id, process_execution_id, time interval
 ```
 
-Sai lầm thường gặp:
+Common bugs:
 
 ```text
 JOIN flow_events.dst_ip = dns_answers.ip
@@ -1230,51 +1230,51 @@ JOIN flow_events.translated_src_ip = user_session.public_ip
   when many users share NAT
 ```
 
-### 30.1. Nguyên tắc join
+### 30.1. Join Principles
 
-1. Join bằng **flow/translation ID** nếu sản phẩm cung cấp.
-2. Nếu không, dùng **5-tuple + gateway/host + overlap time window** và kiểm uniqueness.
-3. Kiểm tra **many-to-one/many-to-many**, không tự chọn bản ghi “gần nhất” mà không ghi confidence.
-4. Với Pod IP, dùng **interval mapping** từ kubelet/CNI/orchestrator events, không dùng inventory hiện tại.
-5. Với DNS, dùng **historic DNS records và TTL/resolver context** khi có.
-6. Với application action, dùng **authenticated request/trace IDs** và endpoint-side logs.
-7. Giữ **unmatched** để điều tra logging gaps; không tự bỏ hàng không join được rồi nói đã phân tích đủ.
+1. Join on native **flow/translation IDs** whenever emitted.
+2. Otherwise match **5-tuple + gateway/host + overlapping time window**, checking uniqueness.
+3. Flag **many-to-one / many-to-many** collisions rather than silently picking "nearest row" without reporting confidence.
+4. For Pod IPs, use **time-interval leases** from kubelet/CNI/orchestrator events, never current Pod snapshots.
+5. For DNS, match **event-time DNS logs + TTL/resolver context** where available.
+6. For app operations, anchor on **authenticated request/trace IDs** and endpoint audits.
+7. Retain **unmatched rows** to spotlight logging blind spots rather than silently inner-joining them away.
 
-### 30.2. Hai mức báo cáo
+### 30.2. Two Reporting Tiers
 
-- **Certain:** xác minh được workload/process hoặc API principal và destination resource qua bằng chứng trực tiếp.
-- **Probable/uncertain:** chỉ có khớp IP/time hoặc domain enrichment; trình bày phạm vi sai số, có thể là nhiều sources.
+- **Certain:** exact workload/process or API principal and destination resource verified via direct evidence.
+- **Probable/uncertain:** IP/time overlap or domain enrichment only; disclose error bounds and possible multi-tenant sources.
 
-Không dùng một câu khẳng định “Pod X đã gửi file Y” nếu dữ liệu mới chứng minh “Pod X có network flow tới một IP mà SaaS Y từng dùng”.
+Never write "Pod X uploaded file Y" when logs prove only "Pod X had a network flow to an IP previously used by SaaS Y".
 
-## 31. Dashboard và alert: thiết kế câu hỏi vận hành
+## 31. Dashboards and Alerts: Designing Operational Questions
 
-Dashboard nên trả lời **điều gì mới, ở đâu, ai có thể bị ảnh hưởng và có cần hành động không**.
+Dashboards should answer **what changed, where, who could be impacted, and whether action is needed**.
 
-### 31.1. Các panel hữu ích
+### 31.1. High-Value Panels
 
-| Panel | Đọc theo chiều nào | Cảnh báo |
+| Panel | Breakdown | Caution |
 |---|---|---|
-| Top egress bytes | source workload/environment, destination category | không cộng multiple vantage points |
-| First-seen destinations | service × hostname/account, release version | CDN/rolling deploy noise |
-| Denied connections | policy ID × source × destination | retries/DoS tự tạo |
-| Outbound protocols | TCP/UDP/other, port, IPv4/IPv6 | HTTP/3/QUIC migration |
-| DNS query anomalies | source/namespace × QNAME patterns/RCODE | privacy, search-path noise |
-| Proxy bypass | flows without required proxy, route evidence | private exceptions |
-| SaaS export actions | principal × tenant/account × data class | audit coverage và eventual consistency |
-| Cloud resource operations | IAM identity × resource × action | management/data logs khác nhau |
-| Process-level new egress | process hash/parent × new destination | authorized diagnostics |
-| Sensor health | coverage, sampling, export lag, dropped events | blind spot không được che |
-| Investigation lifecycle | mean time to triage, confirmed cases, open blockers | số alerts không đồng nghĩa chất lượng |
+| Top egress bytes | Source workload/env × destination category | Never sum across multiple vantage points |
+| First-seen destinations | Service × hostname/account × release version | Expect CDN/rolling deploy noise |
+| Denied connections | Policy ID × source × destination | Watch retry storms / self-DoS |
+| Outbound protocols | TCP/UDP/other, ports, IPv4/IPv6 | Account for HTTP/3/QUIC rollouts |
+| DNS query anomalies | Source/namespace × QNAME shapes/RCODEs | Privacy limits, search-path noise |
+| Proxy bypasses | Flows missing required proxy + route evidence | Document approved direct exceptions |
+| SaaS export actions | Principal × tenant/account × data class | Factor audit scope and async lag |
+| Cloud resource ops | IAM identity × resource × action | Separate control-plane vs. data-plane logs |
+| Process-level new egress | Process hash/parent × novel target | Filter authorized diagnostics |
+| Sensor health | Coverage, sampling, export lag, dropped counts | Never mask blind spots |
+| Investigation lifecycle | Mean time to triage, confirmed rate, open cases | Alert volume != security quality |
 
-### 31.2. Ngưỡng nên gắn workload
+### 31.2. Thresholds Must Track Workload Roles
 
-Một rule `egress_bytes > 1 GB` có thể bỏ qua việc một pod gửi 20 MB **trái policy** trong khi lại alert backup 200 GB **đúng lịch**. Kết hợp **sensitivity, source role, destination owner, action type, baseline, anomaly score và policy violation**.
+One global `egress_bytes > 1 GB` rule misses a pod sneaking out 20 MB **against policy** while paging on a **scheduled 200 GB** backup. Combine **sensitivity, source role, target owner, action type, baseline, anomaly score, and policy conflicts**.
 
-### 31.3. Alert payload
+### 31.3. Alert Payload
 
 ```yaml
-# Alert schema minh họa.
+# Illustrative alert schema.
 alert_id: EGRESS-ANOMALY-012
 time_window_utc: "2026-11-28T08:00:00Z/2026-11-28T09:00:00Z"
 source:
@@ -1294,202 +1294,202 @@ enrichment:
 next_action: validate_deployment_and_destination_owner
 ```
 
-**Không điền `status: compromised` chỉ từ anomaly detection.** Alert cần dẫn tới investigation, không phải áp một kết luận đạo đức hay kỹ thuật lên workload.
+**Never stamp `status: compromised` purely from anomaly detection.** Alerts trigger structured triage, not premature conclusions.
 
-## 32. Case study 1: lưu lượng lớn từ NAT IP chung
+## 32. Case Study 1: Heavy Traffic from a Shared NAT IP
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Security gateway ghi `203.0.113.10` gửi hàng trăm MB tới một service HTTPS chưa có trong allowlist danh nghĩa. IP này là egress NAT của một nhóm **Kubernetes worker nodes**.
+A security gateway flags `203.0.113.10` transferring hundreds of MB to an HTTPS service missing from nominal allowlists. That IP is the shared egress NAT for a pool of **Kubernetes worker nodes**.
 
-### 32.2. Kết luận sai thường gặp
+### 32.2. Common Mistaken Conclusion
 
-“Pod `payments-api` bị compromise vì nó chạy trên node dùng IP NAT đó.” Một node có thể chạy nhiều Pods; nhiều nodes hoặc workloads có thể chia sẻ gateway.
+"`payments-api` is compromised because it runs on a node behind that NAT IP." One node hosts many Pods, and multiple workloads/nodes share one gateway.
 
-### 32.3. Quy trình đúng
+### 32.3. Proper Workflow
 
-1. Lấy **flow 5-tuple, protocol, start/end interval, NAT mapping/gateway ID**.
-2. Ghép internal source IP/port từ trước SNAT, nếu records tồn tại.
-3. Ánh xạ source IP theo thời gian sang **Pod UID, node, container ID**, tránh lấy Pod hiện tại.
-4. Đối chiếu process connect event/sidecar proxy logs.
-5. Kiểm tra DNS/proxy hostname, SaaS/resource tenant và request outcome.
-6. Ghi **confidence** nếu translation logs thiếu/không unique.
-7. So sánh với job schedule, releases và allowed dependency.
+1. Pull **flow 5-tuple, protocol, start/end interval, and NAT mapping/gateway ID**.
+2. Join pre-SNAT internal source IP:port where records exist.
+3. Map internal source IP at event time to **Pod UID, node, and container ID**—avoiding current Pod lists.
+4. Correlate process `connect` events and sidecar proxy logs.
+5. Inspect DNS/proxy hostnames, SaaS/resource tenants, and request statuses.
+6. Flag explicit **confidence** if NAT translation logs are incomplete/non-unique.
+7. Cross-check job schedules, releases, and dependencies.
 
-### 32.4. Kết quả giả định
+### 32.4. Hypothetical Outcome
 
-Trace cho thấy flow thuộc **monthly reporting export job đã phê duyệt**, đúng account và API action; đích là CDN endpoint mới. Cập nhật inventory/detection exception có review và expiry thay vì gắn nhãn malicious.
+Traces link the flow to an **approved monthly reporting export job** using its valid account and API call; only the CDN hostname rotated. Update inventories/time-bound exceptions post-owner review instead of flagging malware.
 
-### 32.5. Bài học
+### 32.5. Lesson
 
-**Public NAT IP không phải principal.** Muốn tránh false attribution cần pre/post translation, workload lifecycle và application/resource audit.
+**A public NAT IP is not a workload principal.** Accurate attribution demands pre/post-NAT mapping, workload lifecycle history, and app/resource audits.
 
-## 33. Case study 2: upload tới dịch vụ cloud được phép nhưng sai tenant
+## 33. Case Study 2: Upload to an Approved Cloud Service, Wrong Tenant
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Một backup worker chỉ được ghi vào bucket tổ chức. Firewall cho outbound HTTPS tới cloud storage provider, có private endpoint. Anomaly xuất hiện sau deployment: object uploads tăng, nhưng source/destination domain vẫn thuộc provider được duyệt.
+A backup worker should write solely to the company's backup bucket. Firewalls allow outbound HTTPS to the cloud storage provider over a private endpoint. Post-deployment, object upload volume spikes while source and destination domains still match the approved provider.
 
-### 33.2. Vì sao proxy/FQDN log không đủ?
+### 33.2. Why Proxy/FQDN Logs Fall Short
 
-`storage-provider.example` có thể phục vụ **nhiều accounts/tenants**. Private endpoint mô tả đường đi, chưa chứng minh target object thuộc organization. Cần:
+`storage-provider.example` hosts **thousands of accounts/tenants**. Private endpoints verify network routing without proving corporate bucket ownership. Collect:
 
-- Data-plane cloud audit hoặc storage access logs nếu được bật/hỗ trợ.
-- Workload principal/service account và role policy.
-- Object/bucket/container/account ID thực.
-- Job configuration/manifest và change history.
-- Data classification và authorization từ business owner.
-- Outcome của upload, không chỉ network ACCEPT.
+- Data-plane cloud audits or storage access logs where enabled.
+- Workload principal/service account and IAM policies.
+- Exact target object/bucket/container/account IDs.
+- Job configs/manifests and change history.
+- Data classification and owner approvals.
+- Upload completion status—not merely firewall `ACCEPT`.
 
-### 33.3. Kết quả giả định
+### 33.3. Hypothetical Outcome
 
-Audit cho biết job thực hiện write tới account không thuộc approved list. Đây có thể là **misconfiguration hoặc unauthorized transfer**, cần đánh giá **ai sửa config và dữ liệu nào đã chuyển** trước khi xác định compromise.
+Audits reveal writes landing in an unapproved external account. This indicates **misconfiguration or unauthorized transfer**, requiring checks on **who changed the config and what data moved** before declaring compromise.
 
-### 33.4. Khắc phục
+### 33.4. Remediation
 
-- Tạm ngừng transfer ngoài chính sách theo incident authority.
-- Giới hạn identity/resource/endpoint policy, khóa destination account.
-- Bảo toàn logs và xác định object-level impact.
-- Thêm test “approved provider nhưng unapproved account” vào CI/staging.
-- Theo dõi cả private/public alternate paths.
+- Halt out-of-policy transfers under incident authority.
+- Tighten identity/resource/endpoint policies to lock down allowed destination accounts.
+- Preserve logs and assess object-level impact.
+- Add "approved provider, unapproved account" negative tests to CI/staging.
+- Audit both private and public alternate egress paths.
 
-### 33.5. Bài học
+### 33.5. Lesson
 
-**Egress anomaly có thể nằm ở tầng tài nguyên, không phải IP/domain.** Chỉ số bytes hoặc firewall verdict không đủ thay SaaS/IAM/API audit.
+**Egress anomalies often live at the resource layer, not IPs/domains.** Byte counts and firewall verdicts cannot replace SaaS/IAM/API audits.
 
-## 34. Case study 3: DNS query spike và hiểu nhầm exfiltration
+## 34. Case Study 3: DNS Query Spike Mistaken for Exfiltration
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-SOC thấy một workload Java gửi hàng nghìn queries DNS đến các tên dài, nhiều `NXDOMAIN`. Cùng lúc dịch vụ báo latency tăng và có nhiều retries.
+SOC spots a Java workload firing thousands of long DNS queries with heavy `NXDOMAIN` responses alongside rising latency and client retries.
 
-### 34.2. Hai giả thuyết
+### 34.2. Competing Hypotheses
 
-**H1: DNS-based exfiltration.** Source process cố gửi dữ liệu qua QNAME tới domain lạ.
+**H1: DNS exfiltration.** Compromised process encoding data in QNAMEs to an external domain.
 
-**H2: Resolver misconfiguration.** `ndots`, search domains và retries khiến client gọi external names rồi gửi nhiều biến thể vào CoreDNS; upstream timeout gây retry storm.
+**H2: Resolver misconfiguration.** `ndots`, search domains, and retries multiplying variants sent to CoreDNS as upstream timeouts spark retry storms.
 
-### 34.3. Phân biệt bằng bằng chứng
+### 34.3. Distinguishing with Evidence
 
-- Truy vấn QNAME và registered domains; có chứa cấu trúc lạ hoặc khớp search suffixes?
-- Source là application process nào, có deployment/config change không?
-- Queries đi qua **CoreDNS/NodeLocal** hay custom resolver?
-- Có outbound direct DNS/DoH, process lạ hoặc cloud API data reads không?
-- Có tăng latency/upstream SERVFAIL, Pod restarts và client timeout không?
-- Dữ liệu nhạy cảm có xuất hiện ở destination audit hoặc content-inspection channel (trong phạm vi được phép) không?
+- Inspect queried QNAMEs and registered domains: unnatural payloads vs. repeated search-suffix appending?
+- Identify originating app process and recent deploy/config changes.
+- Check whether queries hit **CoreDNS/NodeLocal** or a rogue custom resolver.
+- Check for direct DNS/DoH, unfamiliar child processes, or cloud API data reads.
+- Check upstream `SERVFAIL` spikes, latency, Pod restarts, and client timeouts.
+- Check whether sensitive records hit destination audits or authorized inspection channels.
 
-### 34.4. Kết quả giả định
+### 34.4. Hypothetical Outcome
 
-Kết quả xác nhận **SDK retry bug + search-path amplification**, không có evidence data transfer trái phép. Nhóm sửa resolver usage/retry backoff, giảm log noise và giữ anomaly alert với ngưỡng theo workload.
+Evidence confirms an **SDK retry bug + search-path amplification**, with zero unauthorized transfers. Engineering fixes resolver config and retry backoff, quiets log noise, and keeps cohort-tuned anomaly alerts active.
 
-### 34.5. Bài học
+### 34.5. Lesson
 
-**Nhiều query lạ chưa phải kết luận DNS exfil**. Phân tích kỹ thuật protocol, client config và application changes giúp tránh containment sai.
+**Weird query spikes don't automatically confirm DNS exfil.** Checking protocol mechanics, resolver configs, and deploy timelines prevents misdirected containment.
 
-## 35. Case study 4: periodic callback sau triển khai sidecar
+## 35. Case Study 4: Periodic Callbacks After a Sidecar Rollout
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Sau rollout một sidecar observability mới, IDS phát hiện nhiều outbound connections ngắn, gần đều mỗi phút tới một host chưa xuất hiện trong workload baseline. Một rule beaconing tạo alert high severity.
+After rolling out a new observability sidecar, an IDS spots short periodic outbound calls every minute to an unbaselined host, triggering a high-severity beaconing alert.
 
 ### 35.2. Triage
 
-1. Ghép process socket events với Pod UID/container owner.
-2. Xem image digest/signature/version của sidecar.
-3. Kiểm tra deployment mutation/admission audit và owner approval.
-4. Xác nhận hostname thuộc **approved telemetry collector** và TLS identity phù hợp.
-5. Kiểm chứng network policy, dữ liệu xuất đi có được redact không và collector access control.
+1. Match process socket events to exact Pod UID and container owner.
+2. Verify sidecar image digest, signature, and version.
+3. Inspect deployment/admission webhook audits and owner sign-off.
+4. Confirm the hostname belongs to an **approved telemetry collector** with valid TLS identity.
+5. Verify NetworkPolicy, outbound field redaction, and collector access controls.
 
-### 35.3. Kết quả giả định
+### 35.3. Hypothetical Outcome
 
-Đây là **agent heartbeat hợp lệ** nhưng change process chưa cập nhật egress inventory. Alert không phải C2; cần cập nhật documentation, policy owner và kiểm tra data minimization của telemetry.
+The traffic is a **valid agent heartbeat** missed during egress inventory updates—not C2. Update inventories, document the policy owner, and verify telemetry data minimization.
 
-**Không nên tắt mọi beacon detector**; điều chỉnh theo process/workload identity, destination ownership và release change, giữ khả năng phát hiện sidecar giả mạo.
+**Never disable all beaconing alerts**; enrich them with process/workload identity, target ownership, and deploy records so fake sidecars still get caught.
 
-## 36. STRIDE threat modeling cho hệ thống egress logging
+## 36. STRIDE Threat Modeling for the Egress Logging Pipeline Itself
 
-Logging pipeline cũng là **tài sản bảo mật** có thể bị giả mạo, tấn công, gây gián đoạn hoặc làm rò dữ liệu.
+Logging pipelines are **security-critical assets** exposed to spoofing, tampering, outages, and data leaks.
 
-| STRIDE | Kịch bản | Ảnh hưởng | Phòng vệ |
+| STRIDE | Scenario | Impact | Mitigations |
 |---|---|---|---|
-| **Spoofing** | attacker gửi log giả mạo source workload | gán nhầm trách nhiệm | authenticated collectors, provenance, immutable raw |
-| **Spoofing** | cùng NAT IP bị gán là cùng user | false attribution | time-aware session/NAT correlation |
-| **Tampering** | sửa/xóa firewall/proxy records | mất evidence | append-only/protected storage, audit admin access |
-| **Tampering** | enrichment ghi đè raw event | kết luận sai về đích | raw+normalized lineage, versioned enrichment |
-| **Repudiation** | thiếu IAM/API audit của transfer | không chứng minh ai thao tác | enable appropriate data-plane logs, request IDs |
-| **Information disclosure** | SIEM chứa URLs/tokens/PII | log thành nguồn leak | redaction, least privilege, encryption, retention |
-| **Information disclosure** | full DNS query logs tiết lộ hệ thống nội bộ | topology/privacy exposure | access controls, aggregate where possible |
-| **Denial of Service** | retry storm làm collector đầy queue | mất log đúng lúc sự cố | capacity, monitoring, bounded queues, fail-mode plan |
-| **Denial of Service** | misconfigured detection tự block IdP/DNS | outage | staged automation, approval, canary |
-| **Elevation of privilege** | CI operator chỉnh network/logging policy | mở đường exfil/che log | IAM separation, approvals, drift detection |
-| **Elevation of privilege** | sensor privileged bị compromise | host exposure | hardened agents, least privileges, updates |
+| **Spoofing** | Attacker injects logs claiming another source workload | Misattribution | Authenticated collectors, provenance, immutable raw logs |
+| **Spoofing** | Shared NAT IP attributed to one user | False blame | Time-aware session/NAT correlation |
+| **Tampering** | Editing/deleting firewall or proxy logs | Lost forensic evidence | Append-only/locked stores, admin access audits |
+| **Tampering** | Enrichment overwrites raw fields | Distorted target history | Separate raw vs. normalized lineage, versioned enrichment |
+| **Repudiation** | Missing IAM/API transfer audits | Unclear actor accountability | Enable data-plane logs, trace request IDs |
+| **Information disclosure** | SIEM stores raw URLs, tokens, or PII | Telemetry becomes leak vector | Source redaction, least privilege, encryption, retention |
+| **Information disclosure** | Full DNS logs expose internal systems | Topology/privacy exposure | Access locks, aggregation where viable |
+| **Denial of Service** | Retry storm overflows collector queues | Blindness during incidents | Capacity headroom, monitoring, bounded queues, fail plans |
+| **Denial of Service** | Faulty auto-block cuts IdP/DNS | Self-inflicted outage | Staged automation, approvals, canaries |
+| **Elevation of privilege** | CI role alters network/logging rules | Opens leaks and blinds logs | IAM separation, change reviews, drift detection |
+| **Elevation of privilege** | Privileged host sensor compromised | Host takeover | Hardened agents, least privilege, timely patching |
 
-### 36.1. Khả năng không đủ bằng chứng cũng là rủi ro
+### 36.1. Missing Evidence Is Itself a Risk
 
-Nếu hệ thống chỉ có firewall flows mà không có **API/data logs**, investigator có thể biết kết nối xảy ra nhưng **không xác định được data impact**. Thiết kế forensic readiness cần được làm **trước sự cố**, với chi phí, privacy và availability được review.
+Having firewall flows without **API/data logs** reveals connections without confirming data impact. Build **forensic readiness before incidents hit**, balancing cost, privacy, and uptime.
 
-## 37. Playbook ứng phó khi phát hiện outbound bất thường
+## 37. Response Playbook for Outbound Anomalies
 
-### Giai đoạn A — Tiếp nhận và xác định tính đáng tin của alert
+### Phase A — Intake and Signal Verification
 
-1. Ghi **alert ID, detector version, time window, nguồn log, observation point, raw event refs**.
-2. Đánh giá sensor health, sampling, clock skew, duplicate flows và parse errors.
-3. Đặt **scope theo workload/environment** và xác định owner.
-4. Kiểm tra mức **business criticality/data sensitivity** trước khi chọn response.
-5. Tách sự kiện **denied attempt, allowed connection, successful API operation và confirmed data transfer**.
+1. Record **alert ID, detector version, window, log sources, observation point, and raw event refs**.
+2. Check sensor health, sampling, clock skew, duplicates, and parse errors.
+3. Scope **affected workload/environment** and identify owners.
+4. Check **business criticality and data sensitivity** prior to response.
+5. Separate **denied attempts, allowed flows, completed API calls, and confirmed data transfers**.
 
-### Giai đoạn B — Xây timeline
+### Phase B — Timeline Reconstruction
 
-- Source identity: host/Pod UID/process/service account/user session theo thời điểm.
-- NAT/proxy translation hoặc nhiều kết nối hop.
-- DNS resolution lịch sử, TLS/proxy authority, cloud tenant.
-- Related deployment/config/IAM/route changes.
-- DLP/SaaS/cloud data-plane operations.
-- Data source access, exports và destination-side logs trong phạm vi được phép.
+- Source identity: host/Pod UID/process/service account/user session at event time.
+- NAT/proxy translations and multi-hop connections.
+- Event-time DNS resolutions, TLS/proxy authorities, cloud tenants.
+- Related deploy/config/IAM/route changes.
+- DLP/SaaS/cloud data-plane activity.
+- Data reads, exports, and authorized destination audits.
 
-Đánh dấu **observed / inferred / unavailable**, không biến thiếu thông tin thành xác nhận.
+Tag every link **observed / inferred / unavailable**—never turn missing data into confirmation.
 
-### Giai đoạn C — Quyết định containment
+### Phase C — Containment Decisions
 
-Theo incident commander/owner có thẩm quyền, cân nhắc:
+Under authorized incident command/owners, weigh:
 
-| Phương án | Khi phù hợp | Rủi ro vận hành |
+| Option | Appropriate When | Operational Risk |
 |---|---|---|
-| Chặn một destination/account cụ thể | đã xác minh đích trái policy | ảnh hưởng app khác dùng shared IP/CDN |
-| Thu hồi workload/user token | nghi compromise hoặc token misuse | long-lived sessions/async jobs cần kiểm tra |
-| Hạn chế egress một workload/namespace | có evidence nguồn cụ thể | có thể chặn DNS/IdP/backup |
-| Tạm dừng job/export/share link | unauthorized data movement | gián đoạn nghiệp vụ, cần approval |
-| Cô lập endpoint/Pod/VM | dấu hiệu compromise nghiêm trọng | mất volatile evidence, availability |
-| Rollback route/proxy policy | policy drift tạo bypass | phụ thuộc failover/DR |
-| Tăng telemetry có thời hạn | evidence chưa đủ | privacy, CPU, cost, log volume |
+| Block specific destination/account | Confirmed out-of-policy target | Collateral outages if IP/CDN is shared |
+| Revoke workload/user token | Suspected compromise or token misuse | Check long-lived sessions/async jobs |
+| Tighten egress for one workload/namespace | Clear source evidence | Risk breaking DNS/IdP/backups |
+| Pause job/export/share link | Unauthorized data movement | Business disruption; requires owner sign-off |
+| Isolate endpoint/Pod/VM | Severe compromise indicators | Volatile state loss, service impact |
+| Roll back route/proxy drift | Policy drift opened bypass | DR/failover side effects |
+| Increase telemetry temporarily | Missing evidence | Privacy, CPU, cost, log volume spikes |
 
-**Không chặn một cloud/CDN IP dùng chung** khi chưa xét tác động tới các workload hợp lệ. Không “disable all egress” trên toàn cluster chỉ để xử lý một alert chưa đủ bằng chứng.
+**Never block a shared cloud/CDN IP** without checking impact on valid workloads. Never "disable all cluster egress" over one inconclusive alert.
 
-### Giai đoạn D — Khắc phục
+### Phase D — Remediation
 
-1. Khôi phục policy đúng với **source/destination/identity** và data authorization.
-2. Sửa application/CI config, DNS, proxy, IAM, NetworkPolicy hoặc cloud resource policy nếu bị drift.
-3. Rotate compromised credentials, audit downstream effects nếu có.
-4. Rebuild/redeploy workloads khi có supply-chain/process compromise.
-5. Kiểm tra direct bypass/IPv6/QUIC/private paths.
-6. Test **allowed flows** và **denied flows** bằng dữ liệu giả ở staging/canary.
+1. Restore policies aligning **source, destination, identity, and data authorization**.
+2. Fix drifted app/CI configs, DNS, proxies, IAM, NetworkPolicies, or cloud resource rules.
+3. Rotate compromised credentials and check downstream effects.
+4. Rebuild/redeploy cleanly after supply-chain or runtime compromises.
+5. Verify direct bypasses, IPv6, QUIC, and private paths.
+6. Test both **allowed flows** and **denied flows** in staging/canary with synthetic data.
 
-### Giai đoạn E — Đóng case
+### Phase E — Case Closure
 
-- Ghi kết luận, mức confidence, evidence references và **các giả thuyết đã bác bỏ**.
-- Nêu data impact đã **xác nhận** và những gì **không xác nhận được**.
-- Ghi owner, policy/version, detector adjustments và follow-up deadline.
-- Kiểm tra telemetry sau remediation có còn hoạt động.
-- Làm post-incident review và cập nhật runbook.
+- Document conclusion, confidence tier, evidence pointers, and **refuted hypotheses**.
+- Separate **confirmed** data impact from **unverifiable** unknowns.
+- Assign owners, policy versions, detector tuning, and follow-up dates.
+- Confirm telemetry remains healthy post-remediation.
+- Conduct post-incident review and update runbooks.
 
-## 38. Evidence preservation và chain of custody
+## 38. Evidence Preservation and Chain of Custody
 
-Trong sự cố nghi data exfiltration, nhóm bảo mật có thể cần phối hợp **SOC, IR, pháp lý, data protection và business owners**. Không phải mọi alert đều là vụ án pháp lý; quy trình chứng cứ phải **tương xứng mức độ** và tuân thủ pháp luật/chính sách tổ chức.
+Suspected exfiltration incidents unite **SOC, IR, legal, privacy, and business owners**. Match evidence rigor to **incident severity** and organizational/legal standards rather than treating every minor alert like litigation.
 
-### 38.1. Ghi provenance
+### 38.1. Recording Provenance
 
 ```yaml
-# Evidence manifest minh họa.
+# Illustrative evidence manifest.
 case_id: IR-EGRESS-DEMO-001
 evidence_id: FLOW-LOG-SET-001
 source_system: approved-flow-log-store
@@ -1505,83 +1505,83 @@ storage_location: approved-restricted-evidence-vault
 access_classification: restricted-investigation
 ```
 
-Đây là **manifest ví dụ**, `<hash-calculated-from-exported-evidence>` là placeholder, không phải hash thật. Một hash chứng minh **tính nhất quán của nội dung so với bản đã hash**, không tự xác minh log gốc chưa từng bị sửa trước khi thu thập.
+`<hash-calculated-from-exported-evidence>` is a placeholder. Hashing proves **integrity from export onward**, not that upstream logs weren't altered prior to collection.
 
-### 38.2. Những nguyên tắc quan trọng
+### 38.2. Core Principles
 
-- Lưu **raw logs**, phiên bản schema/parser, query và thời điểm trích xuất.
-- Ghi **ai truy cập hoặc chuyển giao evidence**, lúc nào, mục đích gì.
-- Nếu cần hash, dùng thuật toán phù hợp và lưu hash bên ngoài artifact khi policy yêu cầu.
-- Bảo vệ timestamps, time zone, aggregation windows, sensor versions.
-- Không sửa nguyên bản log để mask PII rồi gọi đó là raw original; tạo **bản dẫn xuất/redacted** riêng, giữ liên kết provenance.
-- Tránh làm thay đổi system state chỉ để xem process trên production; dùng approved forensic workflow.
-- Giữ retention/legal hold nếu có, đồng thời tôn trọng privacy và data minimization.
+- Retain **raw logs**, schema/parser versions, queries, and export timestamps.
+- Audit **every access or custody transfer**, including who, when, and why.
+- Store integrity hashes separately from artifacts when policy requires.
+- Protect timestamps, timezones, aggregation windows, and sensor versions.
+- Never alter original logs to mask PII and label the result "raw"; create separate **redacted derivatives** linked to provenance.
+- Avoid mutating production system state solely to inspect processes; use approved forensic tooling.
+- Honor legal holds alongside privacy and data minimization.
 
-### 38.3. Không nhận diện đích chỉ từ WHOIS hoặc reverse DNS
+### 38.3. Never Identify Destinations Purely via WHOIS or Reverse DNS
 
-WHOIS/RDAP hoặc reverse DNS có thể hữu ích để gợi ý owner, nhưng không đủ chứng minh API account/tenant. Cloud/CDN IP chia sẻ tài nguyên; cần **TLS/app/API audit** và domain→IP mapping tại thời điểm sự kiện.
+WHOIS/RDAP and PTR records suggest ownership hints yet fail to prove API accounts/tenants on shared cloud/CDN IPs. Rely on **TLS/app/API audits** and event-time domain-to-IP records.
 
-## 39. Kiểm thử khả năng quan sát: chứng minh các log thật sự có đủ dữ liệu
+## 39. Observability Testing: Proving Logs Capture What Matters
 
-Một logging architecture có thể được “cấu hình bật” nhưng **không ghi được** những luồng cần kiểm. Vì vậy phải test bằng các workload và destination **thuộc phạm vi được phép**.
+Logging marked "enabled" often misses critical paths. Test explicitly using **authorized workloads and test targets**.
 
-### 39.1. Ma trận nghiệm thu
+### 39.1. Acceptance Matrix
 
-| Test case | Kỳ vọng | Bằng chứng |
+| Test Case | Expected Outcome | Evidence |
 |---|---|---|
-| Flow TCP approved | có record với tuple/time đúng sensor | raw flow + app outcome |
-| Flow TCP denied | có policy verdict tương ứng | rule ID + CNI/firewall |
-| UDP egress | có quan sát hoặc ghi rõ coverage gap | UDP record + route |
-| DNS UDP/53 | có resolver query khi không cache | DNS logging |
-| DNS TCP/53 | không bị bỏ qua trong logging | TCP query + resolver |
-| NodeLocal DNSCache hit | xác định trung tâm có thể không thấy query | node metrics/query test |
-| Application direct IP | flow được thấy dù không có DNS event | host/CNI/flow |
-| HTTP CONNECT | tách tunnel established và HTTP action | proxy logs |
-| HTTPS traffic không TLS inspection | không giả có body/URL | schema null/visibility label |
-| HTTP/3 UDP/443 | coverage đúng hoặc gap được ghi | QUIC-capable sensor/flow |
-| IPv6 outbound | có capture theo family và correct route | IPv6 flow and firewall |
-| NAT shared IP | xác định đúng client qua mapping | pre/post NAT/time |
-| NAT port reuse khác thời gian | không join nhầm source | time-window correlation |
-| Proxy mở upstream connection mới | không gộp cứng 5-tuple | authenticated request/session IDs |
-| Pod restart và IP tái sử dụng | map đúng Pod UID lịch sử | orchestrator events |
-| Sidecar tạo outbound | gắn đúng container/process owner | runtime evidence |
-| hostNetwork Pod | có node-level coverage/exception | host policy and logs |
-| Service ClusterIP→Pod IP | giữ mapping đúng NAT point | CNI/service translation logs |
-| VPC endpoint traffic | có data-plane API audit khi cần | resource request logs |
-| SaaS approved domain, wrong tenant | phát hiện account policy violation | SaaS/tenant audit |
-| Cloud upload with synthetic data | ghi object/action/identity nếu service hỗ trợ | test API audit |
-| Cloud API denied by IAM | phân biệt network allow và API deny | IAM/resource result |
-| New destination alert | phát đúng source/environment | detection + inventory |
-| Scheduled backup large upload | không tự kết luận exfil | change ticket + business audit |
-| Retry storm | nhận diện lỗi và deduplicate | error logs and rate |
-| DNS search-path amplification | phân biệt với DNS exfil hypothesis | resolver configuration + queries |
-| Process connect() but no TCP handshake | không coi transfer thành công | host event + network result |
-| Flow ACCEPT but app TLS fails | tách network policy và TLS | application/proxy logs |
-| One flow observed at 3 sensors | tránh cộng bytes ba lần | source-specific aggregation |
-| Missing log source heartbeat | cảnh báo telemetry outage | sensor health |
-| Collector queue overflow | cảnh báo drops/backpressure | pipeline metrics |
-| Late-arriving events | timeline reprocessing đúng | event vs ingest timestamps |
-| Parser schema version change | validation/error alert | schema registry/test |
-| Policy changed outside IaC | detect control-plane drift | audit and policy diff |
-| Threat intel label expiration | enrichment có source/time | enrichment metadata |
-| Source workstation behind VPN NAT | không gán chỉ theo shared IP | session mapping |
-| DLP synthetic marker | classifier verdict có privacy-safe evidence | approved DLP lab |
-| Containment scoped to one workload | policy được thực thi, app khác không ảnh hưởng | negative/positive tests |
-| Log evidence export | raw hash/provenance/access audit | evidence manifest |
-| Long-lived flow after token revoke | thấy behavior và policy effect | session/API/network timeline |
+| Approved TCP flow | Record matches exact tuple/time/sensor | Raw flow + app outcome |
+| Denied TCP flow | Matching policy verdict captured | Rule ID + CNI/firewall log |
+| UDP egress | Observed or explicitly logged as coverage gap | UDP record + route |
+| DNS UDP/53 | Resolver logs uncached query | DNS telemetry |
+| DNS TCP/53 | Logged cleanly without dropping | TCP query + resolver log |
+| NodeLocal DNSCache hit | Confirms central resolver misses cached hits | Node metrics/query check |
+| App direct IP call | Flow captured despite zero DNS lookup | Host/CNI/flow log |
+| HTTP CONNECT | Separates tunnel open from HTTP actions | Proxy logs |
+| HTTPS without TLS inspection | Body/URL stay null/marked uninspected | Schema visibility label |
+| HTTP/3 UDP/443 | Captured or explicit blind spot noted | QUIC-capable sensor/flow |
+| IPv6 outbound | Captured by IPv6 family with matching firewall | IPv6 flow and rule log |
+| NAT shared IP | Correct client traced via translation logs | Pre/post NAT + time map |
+| NAT port reuse across time | Earlier/later sessions not misjoined | Time-window correlation |
+| Proxy opens fresh upstream socket | Not conflated via naive 5-tuple | Auth request/session IDs |
+| Pod restart & IP reuse | Historical flow maps to old Pod UID | Orchestrator lease events |
+| Sidecar initiates outbound | Container/process owner attributed accurately | Runtime sensor evidence |
+| `hostNetwork` Pod | Node-level logging/exceptions captured | Host rules and logs |
+| Service ClusterIP → Pod IP | Translation mapping preserved | CNI/service NAT telemetry |
+| VPC endpoint traffic | Data-plane API audits captured where needed | Resource request logs |
+| Valid SaaS domain, wrong tenant | Tenant policy violation detected | SaaS/tenant audit |
+| Synthetic cloud upload | Object/action/identity recorded per service support | Test API audit |
+| Cloud API denied by IAM | Network allow separated from IAM deny | IAM/resource outcome |
+| New destination alert | Exact source/env attributed | Detection + inventory |
+| Scheduled large backup | Distinguished from exfiltration | Change ticket + job audit |
+| Retry storm | Errors grouped and deduplicated | Error logs and cadence |
+| DNS search-path amplification | Distinguished from DNS tunneling | Resolver config + QNAMEs |
+| `connect()` without TCP handshake | Not counted as data transfer | Host event + flow result |
+| Flow `ACCEPT`, app TLS fail | Network allow separated from TLS error | App/proxy logs |
+| Single flow seen at 3 sensors | Not triple-counted in byte totals | Per-vantage aggregation |
+| Missing collector heartbeat | Telemetry outage alert fires | Sensor health alert |
+| Collector queue overflow | Drops/backpressure alerted | Pipeline metrics |
+| Late-arriving events | Timeline reprocesses accurately | Event vs. ingest times |
+| Parser schema update | Validation/error alerts trigger | Schema registry/test |
+| Out-of-band policy change | Control-plane drift detected | Audit and policy diff |
+| Threat intel TTL expiration | Freshness/expiry metadata respected | Enrichment records |
+| User behind VPN NAT | Attribution uses session, not shared IP | Session mapping |
+| DLP synthetic marker | Privacy-safe verdict recorded | Approved DLP lab |
+| Single-workload containment | Exact workload isolated without breaking peers | Positive/negative tests |
+| Log evidence export | Hash, provenance, access audit intact | Evidence manifest |
+| Long-lived flow post-token revoke | Session continuation vs. policy tracked | Session/API/flow timeline |
 
-### 39.2. Vì sao positive và negative tests đều cần?
+### 39.2. Why Positive, Negative, and Coverage Tests Are All Required
 
-**Positive test:** luồng hợp lệ hoạt động và được ghi với attribution đúng.  
-**Negative test:** luồng trái policy bị chặn/ghi đúng verdict, không có alternate path.  
-**Coverage test:** một logger bị tắt/sampling/NodeLocal cache có bị phát hiện thiếu telemetry không?
+**Positive tests** verify valid traffic works and attributes accurately.  
+**Negative tests** verify forbidden traffic fails at the PEP with zero bypasses.  
+**Coverage tests** verify downed loggers, sampling, or NodeLocal caches don't blind detections silently.
 
-Mọi test cần **expected/actual, scope, owner, evidence refs, policy version và môi trường được cấp quyền**. Không sử dụng dữ liệu khách hàng/secret thật để tạo hành vi nghi exfiltration.
+Every test records **expected/actual, scope, owner, evidence refs, policy revision, and authorized environment**. Never feed live customer records or real secrets to simulate exfiltration.
 
-### 39.3. Một bản ghi test
+### 39.3. Sample Test Record
 
 ```yaml
-# Mô tả test theo mục đích đào tạo, không phải firewall rule.
+# Educational test spec, not a firewall rule.
 test_id: EGRESS-LOG-012-NAT-ATTRIBUTION
 environment: authorized-staging
 source:
@@ -1605,187 +1605,187 @@ evidence:
 result: PENDING
 ```
 
-## 40. Triển khai detection và logging theo giai đoạn
+## 40. Phased Rollout of Outbound Logging and Detection
 
-### Giai đoạn 1 — Inventory và xác định yêu cầu
+### Phase 1 — Inventory and Requirements
 
-- Liệt kê **critical workloads, network paths, data classifications, owners**.
-- Liệt kê existing sources: firewall, flow, DNS, proxy, endpoint, IAM/SaaS/DLP.
-- Xác định các **bài toán cần trả lời**: C2, exfil, lateral movement, proxy bypass, wrong tenant.
-- Kiểm tra logging licensing, privacy, data access, retention và chi phí.
+- Catalog **critical workloads, egress paths, data tiers, and owners**.
+- Inventory existing logs: firewalls, flows, DNS, proxies, endpoints, IAM/SaaS/DLP.
+- Define **use cases**: C2, exfil, lateral movement, proxy bypass, wrong tenant.
+- Assess licensing, privacy, RBAC, retention, and cost.
 
-### Giai đoạn 2 — Xây pipeline và telemetry health
+### Phase 2 — Pipeline and Telemetry Health
 
-- Enable ở **scope đại diện**, xác minh sources và schema versions.
-- Lưu raw logs có provenance.
-- Chuẩn hóa time/tuple/protocol/decision/bytes semantics.
-- Thiết lập alerts cho **sensor down, parse failure, ingestion delay, dropped events**.
-- Xây mapping inventory lịch sử (Pod/VM/NAT/identity).
+- Enable logging across **representative scopes**, verifying schemas/versions.
+- Store raw logs with provenance.
+- Normalize timestamps, tuples, protocols, verdicts, and byte semantics.
+- Alert on **sensor outages, parse errors, ingestion lag, and dropped logs**.
+- Build historical lease inventories (Pod/VM/NAT/identity).
 
-### Giai đoạn 3 — Baseline bằng môi trường thực nhưng giới hạn
+### Phase 3 — Scoped Production Baselines
 
-- Thu traffic theo **nhiều chu kỳ nghiệp vụ**, không một ngày.
-- Ghi approved destinations, accounts, export workflows và releases.
-- Tách cohort Production, staging, dev và batch.
-- So sánh false positives với owners trước khi chặn.
-- Định nghĩa các bài test để đánh giá **attribution quality**.
+- Observe **multiple business cycles**, not a single day.
+- Catalog approved destinations, accounts, export jobs, and release schedules.
+- Separate Production, staging, dev, and batch cohorts.
+- Review false positives with service owners before turning on blocks.
+- Run tests measuring **attribution quality**.
 
-### Giai đoạn 4 — Alert, triage và containment có kiểm soát
+### Phase 4 — Controlled Alerting, Triage, and Containment
 
-- Dùng rule **policy violation có owner** trước các anomaly scores khó giải thích.
-- Dùng multi-signal correlation để nâng confidence.
-- Ghi playbook và responder roles.
-- Chỉ tự động block những tình huống **confidence cao, impact đã hiểu và rollback nhanh**, theo chính sách tổ chức.
-- Test IdP/DNS/backup/DR paths và availability.
+- Prioritize clear **owner-backed policy violations** over opaque anomaly scores.
+- Correlate multiple independent signals to boost confidence.
+- Document playbooks and responder duties.
+- Automate blocking strictly for **high-confidence, bounded-impact cases with fast rollback** per policy.
+- Protect IdP, DNS, backup, and DR path availability.
 
-### Giai đoạn 5 — Vận hành liên tục
+### Phase 5 — Continuous Operations
 
-- Review detections khi đổi image/CNI/cloud service/proxy/TLS/QUIC.
-- Cập nhật source coverage và expired policy exceptions.
-- Diễn tập điều tra NAT/NodeLocal/private endpoint/SaaS tenant.
-- Theo dõi cả detection effectiveness và **log pipeline reliability**.
-- Thực hiện post-incident tuning có version, test regression và review privacy.
+- Re-test detections whenever images, CNIs, cloud services, proxies, TLS, or QUIC change.
+- Refresh coverage and clean up expired exceptions.
+- Drill investigations across NAT, NodeLocal, private endpoints, and SaaS tenants.
+- Track detection accuracy alongside **pipeline reliability**.
+- Version post-incident tuning with regression tests and privacy audits.
 
-## 41. KPI đo hiệu quả giám sát outbound
+## 41. KPIs Measuring Outbound Monitoring Effectiveness
 
-| KPI | Diễn giải | Tránh đo sai |
+| KPI | Meaning | Pitfall to Avoid |
 |---|---|---|
-| **Egress sensor coverage** | tỷ lệ workload/paths có sensor phù hợp | đếm tool đã mua thay vì path thực |
-| **Attribution coverage** | tỷ lệ events gắn source workload identity đủ tin cậy | gán NAT IP cho một user |
-| **Destination ownership coverage** | phần trăm flows biết approved destination/tenant | chỉ nhìn generic IP/CDN |
-| **Critical API data-audit coverage** | tài nguyên quan trọng có logs action/identity | nhầm control-plane logs với data-plane |
-| **Ingestion delay percentiles** | khoảng thời gian source→SIEM | chỉ dùng timestamp của SIEM |
-| **Dropped/invalid event rate** | telemetry reliability | coi missing logs là no traffic |
-| **Raw evidence retention compliance** | khả năng kiểm lại sự kiện với privacy constraints | giữ vô hạn mọi query PII |
-| **Time-aware NAT mapping completeness** | khả năng truy ngược sau SNAT | join theo IP mà thiếu port/time |
-| **Detection precision** | tỷ lệ alert được xác minh đúng theo nhãn | “closed” không đồng nghĩa true positive |
-| **Confirmed incident recall estimates** | khả năng tìm lại sự cố đã biết qua tests/retrospective | giả định đã tìm tất cả sự cố thực |
-| **Time to triage** | từ alert đến phân loại đầu tiên | không phản ánh chất lượng bằng chứng |
-| **Time to contain** | từ xác nhận đến giảm reachability/impact | rule đổi nhưng long-lived flow vẫn chạy |
-| **False containment rate** | số phản ứng làm gián đoạn workload hợp lệ | tự động block được xem là luôn tốt |
-| **Policy drift detection latency** | thời gian nhận ra rule/network path thay ngoài quy trình | kiểm IaC mà bỏ effective state |
-| **Case evidence completeness** | event có source/target/policy/outcome references | chỉ có một flow record |
-| **Analyst feedback incorporation** | false positives/confirmed cases được dùng tuning | tắt toàn rule vì một false positive |
+| **Egress sensor coverage** | Share of paths/workloads monitored cleanly | Counting licenses instead of live paths |
+| **Attribution coverage** | Share of events tied reliably to workload identity | Attributing shared NAT IPs to one user |
+| **Destination ownership coverage** | Share mapped to approved destination/tenant | Looking only at raw IPs/CDNs |
+| **Critical API data-audit coverage** | Sensitive stores logging data ops/identities | Confusing control-plane with data-plane logs |
+| **Ingestion delay percentiles** | Source-to-SIEM latency | Relying solely on SIEM ingest timestamps |
+| **Dropped/invalid event rate** | Telemetry reliability | Equating missing logs with zero traffic |
+| **Raw evidence retention compliance** | Re-verifiability within privacy rules | Retaining unbounded PII queries forever |
+| **Time-aware NAT mapping completeness** | Ability to resolve pre-SNAT sources | Joining IPs without ports/timestamps |
+| **Detection precision** | True-positive rate among triaged alerts | Counting "closed" tickets as true positives |
+| **Confirmed incident recall estimates** | Catch rate in exercises/retrospectives | Assuming 100% of real incidents were caught |
+| **Time to triage** | Alert to initial classification | Ignoring evidence quality |
+| **Time to contain** | Confirmation to curb of reachability/impact | Updating rules while old sockets persist |
+| **False containment rate** | Disruptions inflicted on valid workloads | Assuming auto-block is always better |
+| **Policy drift detection latency** | Time to catch unapproved rule/route edits | Checking IaC while ignoring live state |
+| **Case evidence completeness** | Events carrying source/target/policy/outcome refs | Stopping at one raw flow row |
+| **Analyst feedback incorporation** | False positives/confirmed cases feeding tuning | Disabling rules over single false positives |
 
-### 41.1. Không nhầm alert count với security maturity
+### 41.1. Never Confuse Alert Volume with Security Maturity
 
-Nhiều alerts có thể do pipeline noisy; ít alerts có thể do thiếu telemetry. Trưởng thành thể hiện qua **đúng phạm vi quan sát, attribution đáng tin, khả năng kết luận có bằng chứng, response phù hợp và privacy/compliance**.
+Floods of alerts mean noisy rules; silence can mean broken telemetry. Maturity shows in **clear visibility scope, accurate attribution, evidence-backed conclusions, surgical containment, and strong privacy compliance**.
 
-## 42. Những hiểu lầm phổ biến
+## 42. Common Misconceptions
 
-1. **“Flow ACCEPT nghĩa file đã upload thành công.”** Chỉ là verdict tại điểm quan sát.
-2. **“Flow REJECT chứng minh mọi đường outbound đều bị chặn.”** Có thể có proxy/route/IPv6 bypass.
-3. **“Bytes trong VPC Flow Logs là số bytes dữ liệu nhạy cảm bị đánh cắp.”** Không biết payload hoặc direction nếu schema không hỗ trợ.
-4. **“Cộng bytes từ host, CNI và proxy là tổng lưu lượng.”** Có thể đếm trùng cùng flow.
-5. **“Một public NAT IP là một người dùng.”** NAT có nhiều clients/port mappings.
-6. **“Pod IP hiện tại xác định Pod đã dùng IP đó tuần trước.”** Pod IP có thể tái sử dụng.
-7. **“PID bằng nhau nghĩa cùng process.”** Phải có namespace/host/start time.
-8. **“DNS query chứng minh TCP connection xảy ra.”** DNS lookup và network connect là sự kiện khác.
-9. **“Không thấy DNS query nghĩa workload không dùng hostname.”** Cache/DoH/NodeLocal có thể che.
-10. **“Reverse DNS hiện tại chứng minh hostname của flow cũ.”** Cần historical mapping/provenance.
-11. **“CONNECT 200 nghĩa proxy biết URL upload và body.”** Tunnel có thể end-to-end encrypted.
-12. **“SNI luôn nhìn rõ trong TLS 1.3/QUIC.”** ECH và protocol context làm hạn chế visibility.
-13. **“UDP/443 luôn là traffic đáng ngờ.”** HTTP/3/QUIC có thể hợp lệ.
-14. **“Mọi cloud flow log đều full fidelity, không sampling.”** Cấu hình và provider semantics khác.
-15. **“Azure NSG flow logging loại cũ là lựa chọn bất biến.”** Xem product lifecycle và supported flow logging hiện hành.
-16. **“Private endpoint đồng nghĩa data không thể tới account ngoài.”** IAM/resource/tenant vẫn cần kiểm.
-17. **“Traffic tới SaaS domain được duyệt thì mọi upload đúng chính sách.”** Tenant/recipient/object có thể sai.
-18. **“Một alert DLP luôn xác nhận exfil.”** Classifier có false positives và outcome khác nhau.
-19. **“IP reputation hit là bằng chứng malware/C2.”** IP chia sẻ/tái cấp và intel có stale entries.
-20. **“Periodic traffic nghĩa C2.”** Metrics, heartbeat, polling và renewals cũng định kỳ.
-21. **“DNS QNAME dài nghĩa DNS tunneling.”** Một số dịch vụ hợp lệ dùng tên dài.
-22. **“Traffic tăng sau deploy chắc chắn do mã độc.”** Bản cập nhật/backup/retry cũng thay volume.
-23. **“Không có cảnh báo nghĩa không có exfil.”** Detections có coverage và false negatives.
-24. **“Không có log nghĩa không có traffic.”** Sampling, dropped events, proxy bypass, ingestion gap.
-25. **“Một dòng log đủ biết người dùng và dữ liệu.”** Cần cross-layer correlation.
-26. **“Thời điểm ingest là thời điểm kết nối.”** Có aggregation và queue delay.
-27. **“Join theo source IP là chính xác.”** Cần tuple/time/NAT/identity.
-28. **“Mọi 5-tuple ánh xạ duy nhất một HTTP request.”** Keepalive/multiplexing/QUIC.
-29. **“Cùng destination IP đồng nghĩa cùng SaaS tenant.”** CDN và cloud API endpoints dùng chung.
-30. **“NetworkPolicy có trong API nghĩa CNI đã enforce.”** Phải kiểm dataplane/negative tests.
-31. **“Một sensor đặt ở firewall thấy mọi east-west traffic.”** Same-node/private paths có thể bypass.
-32. **“Có logging là đủ, không cần bảo vệ quyền sửa policy.”** Control-plane compromise tạo/che đường egress.
-33. **“Thêm toàn bộ payload vào SIEM là tốt nhất.”** Privacy, secrets và performance rủi ro.
-34. **“Lưu log càng lâu càng an toàn.”** Cần retention theo mục đích và quy định.
-35. **“Chỉ cần chặn một IP để đóng incident.”** Cần root cause, credential/data impact và alternate paths.
-36. **“Alert auto-block luôn tốt hơn analyst triage.”** False positives có thể cắt dịch vụ trọng yếu.
-37. **“Chỉ test denied flow là đủ nghiệm thu.”** Phải test valid flows và coverage.
-38. **“Một record YAML normalized là raw evidence.”** Phải giữ original bytes/schema/provenance.
-39. **“Gắn ATT&CK label nghĩa đã xác nhận technique.”** Mapping cần bằng chứng hành vi.
-40. **“Case đóng vì chưa đủ log là ‘không có sự cố’.”** Đúng phải ghi **insufficient evidence**.
+1. **"Flow `ACCEPT` means the file uploaded."** Only proves allowance at that single sensor.
+2. **"Flow `REJECT` proves all egress is blocked."** Proxy, routing, or IPv6 bypasses may remain.
+3. **"Bytes in VPC Flow Logs equal stolen sensitive data."** Lacks payload context and often directionality.
+4. **"Sum bytes from host, CNI, and proxy for total volume."** Double- and triple-counts the same traffic.
+5. **"One public NAT IP equals one user."** Shared NAT multiplexes many clients/ports.
+6. **"Current Pod IP identifies who used it last week."** Pod IPs recycle rapidly.
+7. **"Same PID means same process."** Requires PID namespace, host, and start timestamp.
+8. **"DNS queries prove TCP connections happened."** Name resolution and TCP connect are separate steps.
+9. **"No DNS query means no hostname was used."** Caches, DoH, or NodeLocal hide central lookups.
+10. **"Current reverse DNS proves past flow hostnames."** Requires event-time mappings/provenance.
+11. **"`CONNECT 200` gives proxies upload URLs and bodies."** Tunnels remain encrypted end-to-end without interception.
+12. **"SNI is always plaintext in TLS 1.3/QUIC."** ECH and protocol shifts limit passive visibility.
+13. **"`UDP/443` is always suspicious."** Often valid HTTP/3/QUIC traffic.
+14. **"All cloud flow logs capture every packet cleanly."** Sampling and provider semantics vary widely.
+15. **"Legacy Azure NSG flow logging lasts forever."** Check platform lifecycle and current VNet flow logging docs.
+16. **"Private endpoints keep data inside corporate accounts."** Multi-tenant cloud APIs still require IAM/tenant checks.
+17. **"Traffic to an approved SaaS host obeys policy."** Tenants, recipients, and objects can still be unauthorized.
+18. **"A DLP alert proves data exfiltration."** False positives and delivery failures occur.
+19. **"Threat intel IP hits prove C2/malware."** Shared/reassigned IPs and stale feeds mislead.
+20. **"Periodic traffic equals C2."** Heartbeats, metrics, polling, and cert renewals beacon too.
+21. **"Long DNS QNAMEs mean DNS tunneling."** Verification tokens and CDN hashes use long names validly.
+22. **"Post-deploy traffic spikes mean compromise."** Updates, backups, and retries spike volume too.
+23. **"Zero alerts mean zero exfiltration."** Blind spots and false negatives exist.
+24. **"Zero logs mean zero traffic."** Sampling, drops, proxy bypasses, and lag hide flows.
+25. **"One log line reveals user and data."** Truth requires cross-layer correlation.
+26. **"Ingest time equals event time."** Aggregation and queue delays shift timestamps.
+27. **"Joining solely on source IP works reliably."** Requires tuples, intervals, NAT maps, and identity.
+28. **"Every 5-tuple maps to one HTTP request."** Keepalive, multiplexing, and QUIC pack multiple calls.
+29. **"Same destination IP means same SaaS tenant."** CDNs and cloud endpoints share IPs across tenants.
+30. **"NetworkPolicy in Git means CNI enforces it."** Verify dataplane behavior and negative tests.
+31. **"A perimeter firewall sees all east-west flows."** Same-node and private links bypass perimeters.
+32. **"Turning on logging is enough without locking policy edits."** Control-plane compromises open leaks and blind logs.
+33. **"Put full payloads into SIEM for maximum context."** Creates privacy, secret-exposure, and cost liabilities.
+34. **"Keep logs forever for maximum safety."** Tailor retention to lawful purpose and rules.
+35. **"Blocking one IP closes the incident."** Fix root causes, compromised creds, data impact, and alternate exits.
+36. **"Auto-blocking beats analyst triage every time."** False positives knock out critical services.
+37. **"Testing denied flows alone passes acceptance."** Positive flows and coverage checks are equally essential.
+38. **"A normalized YAML record counts as raw evidence."** Retain original raw bytes/schemas/provenance.
+39. **"Adding an ATT&CK tag proves the technique occurred."** Requires behavioral evidence.
+40. **"Closing an under-logged case means 'no incident'."** Label it accurately as **`insufficient evidence`**.
 
-## 43. Câu hỏi tự kiểm tra và bài tập thực hành
+## 43. Self-Check Questions and Hands-On Exercises
 
-**Câu 1.** Tại sao flow log `ACCEPT` không thể tự chứng minh một upload thành công? Hãy nêu ba sources cần thêm.
+**Q1.** Why can't a flow log `ACCEPT` prove an upload succeeded? Name three additional sources required.
 
-**Câu 2.** Phân biệt outbound của Pod, VM, VPC và SaaS tenant. Một flow có thể là east-west egress trong ranh giới nào?
+**Q2.** Contrast outbound traffic across Pod, VM, VPC, and SaaS tenant scopes. Across which boundary is a flow east-west egress?
 
-**Câu 3.** Khi không có `bytes_out` mà chỉ có `bytes_total`, những kết luận nào về exfiltration là không hợp lệ?
+**Q3.** When only `bytes_total` exists without `bytes_out`, which exfiltration claims become invalid?
 
-**Câu 4.** Lập bảng điểm quan sát gồm host, CNI, VPC, NAT, proxy, DNS, cloud API và DLP; mỗi điểm thấy gì, không thấy gì?
+**Q4.** Build a vantage-point table covering host, CNI, VPC, NAT, proxy, DNS, cloud API, and DLP—what does each see vs. miss?
 
-**Câu 5.** Vì sao hai users sau cùng NAT IP không thể được phân biệt chỉ bằng flow log ở Internet edge?
+**Q5.** Why can't Internet-edge flow logs alone tell two users behind one NAT IP apart?
 
-**Câu 6.** Một source Pod IP nay thuộc Pod khác. Bạn cần dữ liệu lịch sử gì để gắn egress event đúng Pod UID?
+**Q6.** A Pod IP now belongs to a new Pod. Which historical records tie an older egress flow back to the exact Pod UID?
 
-**Câu 7.** Tại sao join DNS query với flow IP phải xét time/TTL/resolver context?
+**Q7.** Why must DNS-to-flow joins enforce time windows, TTLs, and resolver context?
 
-**Câu 8.** Mô tả giới hạn của HTTP `CONNECT`, TLS 1.3, ECH và QUIC đối với passive network logging.
+**Q8.** Describe limits of HTTP `CONNECT`, TLS 1.3, ECH, and QUIC for passive network logging.
 
-**Câu 9.** Vì sao VPC flow logs, proxy logs và cloud data-plane audit không thể thay thế hoàn toàn lẫn nhau?
+**Q9.** Why can't VPC flow logs, proxy logs, and cloud data-plane audits substitute completely for one another?
 
-**Câu 10.** Phân biệt policy violation (ngoài allowlist) với anomaly (lệch baseline). Khi nào chúng trùng nhau?
+**Q10.** Distinguish policy violations (out-of-allowlist) from anomalies (baseline deviations). When do they overlap?
 
-**Câu 11.** Một worker tạo periodic connections mỗi phút. Hãy nêu ít nhất năm explanations hợp lệ trước khi nghi C2.
+**Q11.** A worker initiates connections every 60 seconds. List five legitimate explanations before suspecting C2.
 
-**Câu 12.** DNS NXDOMAIN tăng sau release. Bạn phân biệt search-path amplification với DNS tunneling ra sao?
+**Q12.** `NXDOMAIN` spikes after a release. How do you separate DNS search-path amplification from DNS tunneling?
 
-**Câu 13.** Một backup job gửi tới cloud API đã duyệt. Làm sao biết object được ghi vào account/bucket được phép?
+**Q13.** A backup job hits an approved cloud API domain. How do you confirm objects stayed inside the authorized account/bucket?
 
-**Câu 14.** Vì sao một private endpoint không tự cung cấp đầy đủ DLP/tenant restrictions?
+**Q14.** Why don't private endpoints guarantee DLP or tenant isolation automatically?
 
-**Câu 15.** Giải thích ba loại timestamp cần trong pipeline và hậu quả nếu dùng ingest time làm event time.
+**Q15.** Explain three timestamps needed in pipelines and the risks of substituting ingest time for event time.
 
-**Câu 16.** Vì sao không thể cộng bytes ở ba sensors để xác nhận lượng data exfil?
+**Q16.** Why can't you sum byte counts from three sensors to report exfiltration size?
 
-**Câu 17.** Đưa ra quy trình xử lý alert khi source workload ID null, NAT logs thiếu và chỉ còn public destination.
+**Q17.** Outline a triage workflow when `source_workload_id` is null, NAT logs are missing, and only a public target IP remains.
 
-**Câu 18.** Một sensor ngừng gửi log đúng lúc xảy ra an ninh. Làm sao phát hiện telemetry gap?
+**Q18.** A sensor drops offline right during an incident. How do pipelines detect telemetry gaps?
 
-**Câu 19.** Những logs nào có nguy cơ chứa PII, tokens, object names và nội dung dữ liệu? Cần cách bảo vệ nào?
+**Q19.** Which logs risk storing PII, tokens, object keys, and payloads, and how should you protect them?
 
-**Câu 20.** Khi nào có thể phân loại case `insufficient evidence` thay vì `false positive` hoặc `confirmed incident`?
+**Q20.** When should a case close as `insufficient evidence` rather than `false positive` or `confirmed incident`?
 
-**Bài tập A — Vantage point:** vẽ ít nhất ba đường egress (VM→NAT→Internet; Pod→proxy→SaaS; worker→private storage API). Đánh dấu pre/post NAT, identity và dữ liệu thu được ở mỗi sensor.
+**Exercise A — Vantage points:** Diagram three egress paths (`VM→NAT→Internet`; `Pod→proxy→SaaS`; `worker→private storage API`), marking pre/post-NAT, identities, and sensor visibility.
 
-**Bài tập B — Normalization:** tạo 20 synthetic events với schema của mục 13: flow accepted, denied, DNS, proxy CONNECT, cloud object write và DLP alert. Ghi `null` khi thiếu fields.
+**Exercise B — Normalization:** Author 20 synthetic events in Section 13's schema spanning accepted flows, denied flows, DNS, proxy CONNECT, cloud object writes, and DLP alerts—keeping missing fields `null`.
 
-**Bài tập C — NAT correlation:** giả lập ba Pods dùng một NAT IP, source port translation và một Pod IP tái sử dụng. Thiết kế time-aware joins, thể hiện records không thể phân giải nguồn.
+**Exercise C — NAT correlation:** Simulate three Pods behind one NAT IP, port translation, and one recycled Pod IP. Design time-aware joins and show unresolvable rows explicitly.
 
-**Bài tập D — SQL:** chạy các truy vấn **SELECT** trên dữ liệu giả để tìm top destinations, denied flows và first-seen IPs. Giải thích ba cách kết quả có thể gây false positives.
+**Exercise D — SQL:** Run **SELECT** queries over synthetic rows for top targets, denied flows, and first-seen IPs; explain three ways false positives appear.
 
-**Bài tập E — Beaconing:** dùng synthetic timestamps cho health agent và một flow ngoài contract; so sánh intervals, process identity, domain owner và release changes. Không gọi kết quả chỉ từ periodicity.
+**Exercise E — Beaconing:** Model synthetic timestamps for a valid health agent vs. an out-of-contract flow; compare intervals, process identity, domain owner, and releases instead of periodicity alone.
 
-**Bài tập F — SaaS tenant:** mô hình hai storage accounts dùng chung cloud API hostname. Viết detection phát hiện write ra account không được duyệt bằng **cloud data-plane audit**, không chỉ domain match.
+**Exercise F — SaaS tenant:** Model two storage accounts sharing one cloud API hostname. Write a detection catching unapproved account writes using **cloud data-plane audits**, not domain matching.
 
-**Bài tập G — Kubernetes:** trên **cluster staging được cấp phép**, kiểm tra Pod UID, NetworkPolicy, CNI enforcement, DNS/NodeLocal và sidecar path. Tạo negative test tới synthetic disallowed endpoint.
+**Exercise G — Kubernetes:** In an **authorized staging cluster**, inspect Pod UIDs, NetworkPolicies, CNI enforcement, DNS/NodeLocal, and sidecar paths; execute a negative test toward a synthetic blocked target.
 
-**Bài tập H — Evidence:** viết một case report phân biệt observed, corroborated, inferred, unknown; kèm query version, raw evidence refs và timeline với clock skew.
+**Exercise H — Evidence:** Author a case report separating observed, corroborated, inferred, and unknown facts with query revisions, raw refs, and clock-skewed timelines.
 
-**Bài tập I — Pipeline resilience:** giả lập queue delay/schema change/sensor outage trong lab, đo parser errors, missing heartbeat, late events và ảnh hưởng detection.
+**Exercise I — Pipeline resilience:** Simulate queue lag, schema shifts, and sensor outages in a lab, measuring parse errors, missing heartbeats, late arrivals, and detection impact.
 
-**Bài tập J — Incident playbook:** với 4 case studies ở bài, chọn containment phạm vi nhỏ nhất, positive/negative tests sau recovery và điều kiện đóng case.
+**Exercise J — Incident playbook:** Across the four case studies here, select minimal-blast-radius containment, post-fix positive/negative tests, and closure criteria.
 
-**Bài tập K — STRIDE:** mô hình hệ thống có firewall, NAT, proxy, SIEM, cloud API logs và DLP. Phân tích attacker đã chiếm IAM admin hoặc log collector có thể che hành vi ra sao; đưa ra kiểm soát, không thực hiện tấn công.
+**Exercise K — STRIDE:** Model an architecture with firewalls, NAT, proxies, SIEM, cloud API logs, and DLP. Analyze how compromising IAM admin or collectors could hide abuse and prescribe defenses (no offensive actions).
 
-**Bài tập L — Privacy:** soạn logging policy cho user browsing/SaaS data: fields được phép lưu, redaction, access roles, retention, audit analyst và tiêu chí legal hold.
+**Exercise L — Privacy:** Draft a logging policy for user browsing/SaaS telemetry covering allowed fields, redaction, RBAC, retention, analyst access audits, and legal holds.
 
-## 44. Tổng kết
+## 44. Summary
 
-**Egress logging và điều tra bất thường** không chỉ là bật flow logs rồi lọc IP lạ. Một điều tra có chất lượng phải phân biệt **network-policy verdict, connection state, API operation, dữ liệu thực sự được truyền và quyền của chủ thể**. Nhiều sự cố xảy ra qua **destination đã được duyệt** nhưng sai SaaS tenant/cloud account; ngược lại, nhiều outbound anomalies đến từ **retry, CDN rotation, backup, sidecar hoặc migration hợp lệ**.
+**Egress logging and anomaly investigation** goes far beyond enabling flow logs and filtering unfamiliar IPs. Sound investigations separate **network verdicts, socket state, API actions, transmitted payloads, and principal authorization**. Many real breaches hit **approved domains** under the wrong SaaS tenant or cloud account; equally, many sharp outbound spikes come from **retries, CDN shifts, backups, sidecars, or migrations**.
 
-Hệ thống cần **bản đồ điểm quan sát** từ host/process, CNI, VPC/VNet, NAT, firewall, DNS, proxy, IAM/SaaS/DLP đến application logs; **schema chuẩn vẫn giữ raw evidence**; correlation theo **time-aware 5-tuple + NAT + Pod/VM/workload identity + resource ID**; baseline theo **service/environment/schedule**, detection kết hợp policy violations và anomalies. Phải quản lý **sampling, ingest delay, duplicate flows, blind spots, IPv6/UDP/QUIC, privacy, retention và log tampering** như những yếu tố ảnh hưởng trực tiếp độ tin cậy.
+Architectures need an **observation map** spanning host/process, CNI, VPC/VNet, NAT, firewalls, DNS, proxies, IAM/SaaS/DLP, and apps; **normalized schemas retaining raw evidence**; **time-aware correlation across 5-tuples, NAT, workload identity, and resource IDs**; **role/env/schedule baselines**; and detections blending policy violations with anomalies. Govern **sampling, lag, duplicates, blind spots, IPv6/UDP/QUIC, privacy, retention, and log integrity** as first-class reliability factors.
 
-Mục tiêu cuối cùng là trả lời có bằng chứng: **ai hoặc workload nào tạo kết nối, tới tài nguyên nào, vì sao hành vi khác dự kiến, có quyền gửi loại dữ liệu đó không, dữ liệu có thực sự rời ranh giới không, và hành động khắc phục có chặn đúng đường sai mà giữ hệ thống hoạt động không?** Khi chưa có bằng chứng, cần ghi **độ bất định**, không thay bằng một kết luận chắc chắn giả.
+Ultimately, answer with hard evidence: **which user or workload opened the connection, to which resource, why it deviated from expected behavior, whether sending that data class was authorized, whether sensitive payloads actually exited the boundary, and whether containment blocks the leak cleanly while keeping valid systems running.** Wherever proof stops short, state **uncertainty honestly** instead of faking certainty.
 
-**Tài liệu tham khảo để đọc sâu:** NIST SP 800-92 (*Guide to Computer Security Log Management*); NIST SP 800-61 (*Computer Security Incident Handling/Incident Response guidance*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-41 (*Guidelines on Firewalls and Firewall Policy*); MITRE ATT&CK (*Command and Control*, *Exfiltration*, *Lateral Movement*, *Defense Evasion*); OWASP *Logging Cheat Sheet*, *SSRF Prevention Cheat Sheet* và *API Security Top 10*; tài liệu chính thức AWS *VPC Flow Logs*, *VPC Reachability Analyzer*, *CloudTrail* (management/data events), *Network Firewall* và *VPC Endpoints*; Google Cloud *VPC Flow Logs*, *Cloud NAT Logs*, *Cloud Firewall Rules Logging*, *Cloud Audit Logs* và *Private Service Connect*; Microsoft Azure *Virtual Network Flow Logs*, *Azure Firewall Logs*, *Azure Activity Logs*, *Private Link* và tài liệu lifecycle NSG Flow Logs; Kubernetes *NetworkPolicy*, *Service/EndpointSlice*, *Pod* và *Audit* documentation; CoreDNS/NodeLocal DNSCache documentation; CNCF CNI/eBPF observability guidance; TLS/QUIC RFCs và tài liệu logging/DLP/SaaS của sản phẩm mà tổ chức thật sự triển khai.
+**Further reading:** NIST SP 800-92 (*Guide to Computer Security Log Management*); NIST SP 800-61 (*Computer Security Incident Handling/Incident Response guidance*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-41 (*Guidelines on Firewalls and Firewall Policy*); MITRE ATT&CK (*Command and Control*, *Exfiltration*, *Lateral Movement*, *Defense Evasion*); OWASP *Logging Cheat Sheet*, *SSRF Prevention Cheat Sheet*, and *API Security Top 10*; official AWS docs (*VPC Flow Logs*, *VPC Reachability Analyzer*, *CloudTrail* management/data events, *Network Firewall*, *VPC Endpoints*); Google Cloud docs (*VPC Flow Logs*, *Cloud NAT Logs*, *Cloud Firewall Rules Logging*, *Cloud Audit Logs*, *Private Service Connect*); Microsoft Azure docs (*Virtual Network Flow Logs*, *Azure Firewall Logs*, *Azure Activity Logs*, *Private Link*, and NSG Flow Logs lifecycle); Kubernetes *NetworkPolicy*, *Service/EndpointSlice*, *Pod*, and *Audit* docs; CoreDNS/NodeLocal DNSCache docs; CNCF CNI/eBPF observability guides; TLS/QUIC RFCs; and your deployed logging/DLP/SaaS product manuals.

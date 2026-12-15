@@ -1,77 +1,77 @@
 # Login failure
 
-## 1. Đăng nhập thất bại là tín hiệu, chưa phải kết luận tấn công
+## 1. A failed login is a signal, not a conclusion of an attack
 
-**Login failure** là kết quả một lần thử đăng nhập không hoàn tất thành công theo luồng xác thực của hệ thống. Nguyên nhân có thể là credential bị từ chối, MFA chưa đáp ứng, tài khoản không được sử dụng, luồng SSO không hợp lệ hoặc một phụ thuộc kỹ thuật không sẵn sàng.
+**Login failure** is the outcome of a login attempt that does not complete successfully according to the system's authentication flow. Causes can include rejected credentials, unsatisfied MFA, an unusable account, an invalid SSO flow, or an unavailable technical dependency.
 
-Một lần nhập sai mật khẩu thường chỉ là lỗi của người dùng. Nhiều lần thất bại theo một mẫu có thể cho thấy hoạt động đoán credential, tài khoản bị nhắm tới hoặc ứng dụng đang cấu hình sai. Một đợt thất bại trên hàng nghìn tài khoản cùng lúc cũng có thể bắt nguồn từ IdP ngừng hoạt động.
+A single mistyped password is usually just a user mistake. Multiple failures following a pattern may indicate credential guessing, a targeted account, or a misconfigured application. A spike in failures across thousands of accounts simultaneously can also stem from an IdP outage.
 
-Trong logging và audit IAM, mục tiêu là ghi đủ bằng chứng để phân biệt những tình huống này, hỗ trợ phản ứng phù hợp và không làm lộ bí mật xác thực. Ghi mọi lỗi thành `BAD_PASSWORD` sẽ làm sai cả điều tra lẫn số liệu vận hành.
+In IAM logging and auditing, the goal is to capture enough evidence to distinguish these situations, support appropriate responses, and avoid leaking authentication secrets. Logging every error as `BAD_PASSWORD` will distort both investigations and operational metrics.
 
-Một luồng đăng nhập có thể gồm nhiều bước. Cần định nghĩa sự kiện đang mô tả một lần kiểm tra yếu tố, một bước challenge hay kết quả cuối của cả luồng; nếu không, cùng một hành vi có thể bị đếm thành nhiều lần thất bại không có thật.
+A login flow can involve multiple steps. It must be defined whether an event describes a factor check, a challenge step, or the final outcome of the entire flow; otherwise, a single action may be counted as multiple nonexistent failures.
 
-## 2. Xác định lỗi xảy ra tại giai đoạn nào
+## 2. Identifying which stage the failure occurred at
 
-Ví dụ một luồng đơn giản:
+Example of a simple flow:
 
 ```mermaid
 flowchart LR
-    A[Nhận yêu cầu đăng nhập] --> B[Kiểm tra đầu vào và giới hạn thử]
-    B --> C[Xác minh credential hoặc phản hồi IdP]
-    C --> D[Kiểm tra MFA và điều kiện truy cập]
-    D --> E[Tạo phiên ứng dụng]
-    E --> F[Đăng nhập hoàn tất]
+    A[Receive login request] --> B[Validate input and attempt limits]
+    B --> C[Verify credential or IdP response]
+    C --> D[Check MFA and access conditions]
+    D --> E[Create application session]
+    E --> F[Login complete]
 ```
 
-Mỗi bước có loại thất bại khác nhau:
+Each step has different failure modes:
 
-| Giai đoạn | Ví dụ thất bại | Điều không nên suy diễn |
+| Stage | Failure examples | What must not be inferred |
 |---|---|---|
-| Tiếp nhận đầu vào | Payload sai định dạng, thiếu thông tin bắt buộc | Không tự kết luận mật khẩu sai |
-| Kiểm soát số lần thử | Request bị throttle trước khi kiểm tra credential | Chưa có bằng chứng credential đã được kiểm tra |
-| Kiểm tra yếu tố đầu | Credential bị từ chối | Chưa chứng minh người nhập là chủ tài khoản |
-| SSO hoặc federation | Sai cấu hình client, callback không qua kiểm chứng | Không gộp thành lỗi người dùng nhập mật khẩu |
-| MFA | Mã không hợp lệ, challenge hết hạn, yêu cầu bị từ chối | Chưa hoàn thành toàn bộ xác thực |
-| Điều kiện truy cập | Tài khoản bị hạn chế hoặc không đạt chính sách | Có thể đã xác minh một số yếu tố nhưng chưa được mở phiên |
-| Tạo phiên | Kho phiên lỗi hoặc thao tác phát hành phiên thất bại | Không được báo đăng nhập thành công ở ứng dụng |
+| Input intake | Malformed payload, missing required fields | Do not automatically conclude wrong password |
+| Attempt rate control | Request throttled before checking credentials | No proof that credentials were checked |
+| First factor check | Credential rejected | Does not prove the submitter is the account owner |
+| SSO or federation | Client misconfiguration, callback fails verification | Do not lump into user mistyped password |
+| MFA | Invalid code, expired challenge, request denied | Full authentication was not completed |
+| Access conditions | Account restricted or policy not met | Some factors may have been verified, but no session was opened |
+| Session creation | Session store error or session issuance failure | Must not report successful login at the application |
 
-Nếu người dùng xác thực tại IdP thành công nhưng ứng dụng từ chối callback, đó là hai sự kiện thuộc hai thành phần khác nhau. Chúng cần được liên kết, không sửa sự kiện IdP thành thất bại để làm cho hai báo cáo giống nhau.
+If a user authenticates successfully at the IdP but the application rejects the callback, those are two events belonging to two different components. They need to be correlated, not by altering the IdP event to failure just to make two reports match.
 
-Một API từ chối access token hết hạn không nhất thiết là một lần đăng nhập sai. Refresh token bị thu hồi, authorization bị từ chối và phiên hết hạn cũng nên có loại sự kiện riêng để không làm nhiễu bộ đếm lỗi xác thực tương tác.
+An API rejecting an expired access token is not necessarily a wrong login attempt. Revoked refresh tokens, denied authorizations, and expired sessions should also have distinct event types so they do not pollute interactive authentication failure counters.
 
-## 3. Chuẩn hóa kết quả và nguyên nhân nội bộ
+## 3. Standardizing outcomes and internal reasons
 
-Nên có các nhóm nguyên nhân ổn định, thay vì dùng toàn bộ exception message làm dữ liệu phân loại. Bảng sau là ví dụ của ứng dụng, không phải bộ enum chuẩn dùng chung:
+Maintain stable reason categories instead of using raw exception messages as classification data. The table below is an application example, not a universal standard enum set:
 
-| `reasonCode` | Ngữ nghĩa nội bộ | `outcome` minh họa |
+| `reasonCode` | Internal semantics | Illustrative `outcome` |
 |---|---|---|
-| `INPUT_REJECTED` | Yêu cầu không đáp ứng hợp đồng đầu vào | `REJECTED` |
-| `CREDENTIAL_REJECTED` | Không chấp nhận bằng chứng credential | `REJECTED` |
-| `ACCOUNT_RESTRICTED` | Trạng thái tài khoản không cho tiếp tục | `REJECTED` |
-| `MFA_REJECTED` | Bằng chứng MFA bị từ chối | `REJECTED` |
-| `MFA_EXPIRED` | Challenge hết hiệu lực trước khi hoàn tất | `EXPIRED` |
-| `FLOW_VALIDATION_FAILED` | Không xác minh được luồng hoặc phản hồi xác thực | `REJECTED` |
-| `RATE_LIMITED` | Bị giới hạn trước hoặc trong quá trình thử | `THROTTLED` |
-| `AUTH_DEPENDENCY_UNAVAILABLE` | Dịch vụ cần thiết không sẵn sàng | `ERROR` |
-| `SESSION_CREATION_FAILED` | Không tạo được phiên sau các bước trước | `ERROR` |
+| `INPUT_REJECTED` | Request does not meet input contract | `REJECTED` |
+| `CREDENTIAL_REJECTED` | Credential evidence not accepted | `REJECTED` |
+| `ACCOUNT_RESTRICTED` | Account state prevents proceeding | `REJECTED` |
+| `MFA_REJECTED` | MFA evidence rejected | `REJECTED` |
+| `MFA_EXPIRED` | Challenge expired before completion | `EXPIRED` |
+| `FLOW_VALIDATION_FAILED` | Could not verify flow or authentication response | `REJECTED` |
+| `RATE_LIMITED` | Throttled before or during the attempt | `THROTTLED` |
+| `AUTH_DEPENDENCY_UNAVAILABLE` | Required service unavailable | `ERROR` |
+| `SESSION_CREATION_FAILED` | Failed to create session after prior steps | `ERROR` |
 
-Hệ thống phải định nghĩa rõ khi nào một lần thử kết thúc. Việc người dùng chưa trả lời push MFA chưa phải ngay lập tức là `MFA_REJECTED`; có thể vẫn đang chờ, hết hạn hoặc client đã bỏ luồng. Không tự gán ý định người dùng nếu không có bằng chứng.
+The system must clearly define when an attempt ends. A user not yet responding to an MFA push is not immediately `MFA_REJECTED`; it may still be pending, expired, or abandoned by the client. Do not assign user intent without evidence.
 
-Nguyên nhân nội bộ có thể chi tiết hơn phản hồi công khai. Nếu cần lưu rằng tài khoản không tồn tại hoặc đang bị đình chỉ để hỗ trợ điều tra, giới hạn quyền đọc dữ liệu đó; không đưa cùng thông tin ra endpoint đăng nhập.
+Internal reasons can be more detailed than public responses. If it is necessary to store that an account does not exist or is suspended to support investigation, restrict read access to that data; do not expose the same information on the login endpoint.
 
-Lỗi credential và lỗi hạ tầng cần tách biệt khi tính thống kê. Nếu IdP timeout mà tăng bộ đếm sai mật khẩu, người dùng có thể bị khóa do sự cố hệ thống thay vì hành vi của họ.
+Credential errors and infrastructure errors must be separated when calculating statistics. If an IdP timeout increments the wrong-password counter, users could be locked out due to a system outage rather than their own behavior.
 
-## 4. Danh tính tự khai không phải actor đã được xác thực
+## 4. A self-declared identity is not an authenticated actor
 
-Trước khi đăng nhập thành công, username hoặc email được nhập chỉ là **claimed identity**: tài khoản mà người gọi đang tự nhận hoặc muốn xác thực. Kẻ tấn công cũng có thể nhập username của một quản trị viên.
+Before a login succeeds, the entered username or email is merely a **claimed identity**: the account the caller claims or wants to authenticate against. An attacker can also enter an administrator's username.
 
-Không ghi `actor=admin-17` theo nghĩa “quản trị viên đã thực hiện thao tác” chỉ vì request chứa email của người đó. Có thể ghi actor chưa xác thực và lưu một tham chiếu tới claimed identity hoặc target account theo cơ chế được bảo vệ.
+Do not record `actor=admin-17` meaning "the administrator performed the action" just because the request contained that person's email. Record an unauthenticated actor and store a reference to the claimed identity or target account via a protected mechanism.
 
-Một số luồng đã hoàn thành yếu tố đầu và đang kiểm tra MFA. Khi đó, có thể biết tài khoản mà challenge được ràng buộc, nhưng vẫn cần đánh dấu mức xác thực chưa hoàn tất. Không đánh đồng nó với một phiên ứng dụng đã được xác thực đầy đủ.
+Some flows have completed the first factor and are checking MFA. At that point, the account to which the challenge is bound may be known, yet the authentication level must still be marked incomplete. Do not equate it with a fully authenticated application session.
 
-Đối với hệ thống nhiều tenant, cần biết username đang được giải nghĩa trong namespace nào. Hai tổ chức có thể sử dụng cùng một tên đăng nhập. Tenant context từ request phải được phân giải và kiểm chứng theo thiết kế; không để người gọi tự gắn một tenant bất kỳ vào dữ liệu audit đã được coi là đáng tin.
+For multi-tenant systems, it is necessary to know which namespace the username is resolved in. Two organizations may use the same login name. The tenant context from the request must be resolved and verified by design; do not let the caller attach an arbitrary tenant to audit data treated as trustworthy.
 
-Nếu không cần lưu định danh thô, có thể dùng một tham chiếu giả danh hóa để tương quan. Ví dụ về ý tưởng:
+If storing raw identifiers is not needed, a pseudonymized reference can be used for correlation. Conceptual example:
 
 ```text
 claimedIdentityRef = HMAC(
@@ -80,26 +80,26 @@ claimedIdentityRef = HMAC(
 )
 ```
 
-Đây không phải cơ chế chứng minh tài khoản tồn tại hoặc người gọi sở hữu tài khoản. Cần bảo vệ khóa, quản lý phiên bản khóa và hiểu tác động của việc thay khóa tới khả năng tương quan. Không log chính khóa hoặc đầu vào chứa credential.
+This is not a mechanism to prove an account exists or that the caller owns the account. The key must be protected, key versions managed, and the impact of key rotation on correlation understood. Do not log the key itself or input containing credentials.
 
-Chuẩn hóa định danh phải theo quy tắc của hệ thống danh tính. Không tùy ý xóa dấu, bỏ ký tự hoặc đổi mọi phần của email sang chữ thường nếu nhà cung cấp không định nghĩa như vậy. Chuẩn hóa sai có thể gộp hai định danh khác nhau.
+Identifier normalization must follow the identity system's rules. Do not arbitrarily strip accents, drop characters, or lowercase all parts of an email if the provider does not define it that way. Incorrect normalization can merge two distinct identities.
 
-## 5. Schema sự kiện đăng nhập thất bại
+## 5. Login failure event schema
 
-Một sự kiện hữu ích thường cần các nhóm trường sau:
+A useful event typically needs the following field groups:
 
-| Nhóm thông tin | Ví dụ | Mục đích |
+| Information group | Examples | Purpose |
 |---|---|---|
-| Định danh và schema | `eventId`, `schemaVersion`, `eventType` | Phân loại, gửi lại và kiểm soát tiến hóa schema |
-| Thời gian | `eventTime`, thời điểm collector tiếp nhận | Dựng timeline và nhận biết độ trễ |
-| Luồng và lần thử | `interactionId`, `attemptId`, `requestId` | Tách một lần thử khỏi nhiều event kỹ thuật |
-| Ngữ cảnh danh tính | Claimed identity reference, tenant, mức xác thực đã biết | Tương quan mà không khẳng định nhầm actor |
-| Giai đoạn và kết quả | `stage`, `outcome`, `reasonCode` | Phân biệt credential, chính sách và lỗi hệ thống |
-| Nguồn thực hiện | Dịch vụ phát event, loại client, IdP liên quan | Xác định thành phần quan sát sự kiện |
-| Mạng đã xác minh | IP nguồn theo hợp đồng proxy, thông tin mạng cần thiết | Phân tích mẫu hoạt động với giới hạn rõ ràng |
-| Phản ứng | Throttle đã áp dụng, challenge hoặc bước hỗ trợ tiếp theo | Xác nhận kiểm soát thực sự hoạt động |
+| Identification and schema | `eventId`, `schemaVersion`, `eventType` | Classify, resend, and control schema evolution |
+| Timestamps | `eventTime`, collector ingestion time | Reconstruct timelines and detect latency |
+| Flow and attempt | `interactionId`, `attemptId`, `requestId` | Separate one attempt from multiple technical events |
+| Identity context | Claimed identity reference, tenant, known auth level | Correlate without misasserting the actor |
+| Stage and outcome | `stage`, `outcome`, `reasonCode` | Distinguish credentials, policy, and system errors |
+| Execution source | Event-emitting service, client type, involved IdP | Identify the component observing the event |
+| Verified network | Source IP per proxy contract, needed network info | Analyze activity patterns with clear limits |
+| Response | Throttling applied, challenge, or next support step | Verify controls actually operated |
 
-Ví dụ JSON dưới đây dùng các trường tùy chỉnh của ứng dụng:
+The JSON example below uses application-custom fields:
 
 ```json
 {
@@ -131,62 +131,62 @@ Ví dụ JSON dưới đây dùng các trường tùy chỉnh của ứng dụng
 }
 ```
 
-Địa chỉ IP trong ví dụ dành cho tài liệu. Giá trị `VALIDATED_PROXY_CONTEXT` chỉ được ghi khi hệ thống thực sự thực hiện kiểm tra tương ứng, không phải nhãn tự động thêm để làm dữ liệu trông đáng tin.
+The IP address in the example is for documentation purposes. The value `VALIDATED_PROXY_CONTEXT` must only be recorded when the system actually performs the corresponding check, not as a label automatically added to make data look trustworthy.
 
-`attemptId` và `interactionId` là định danh tương quan không có khả năng đăng nhập. Không dùng session cookie, authorization code, OTP hoặc giá trị bí mật của challenge để làm correlation ID trong log.
+`attemptId` and `interactionId` are correlation identifiers without login capability. Do not use session cookies, authorization codes, OTPs, or challenge secrets as correlation IDs in logs.
 
-## 6. Phản hồi công khai cần tránh lộ tài khoản
+## 6. Public responses must avoid account enumeration
 
-Đối với luồng đăng nhập chưa xác thực, phản hồi không nên cho phép người gọi dễ phân biệt “tài khoản không tồn tại”, “mật khẩu sai” và “tài khoản đang bị khóa”. OWASP khuyến nghị phản hồi lỗi xác thực chung, đồng thời lưu ý rằng khác biệt ở mã HTTP hoặc thời gian xử lý cũng có thể làm lộ thông tin. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+For unauthenticated login flows, the response should not allow callers to easily distinguish "account does not exist", "wrong password", and "account is locked". OWASP recommends generic authentication error messages, while noting that differences in HTTP codes or processing times can also leak information. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Một thông điệp minh họa:
+An illustrative message:
 
 ```text
-Không thể đăng nhập bằng thông tin đã cung cấp.
-Vui lòng kiểm tra lại hoặc sử dụng quy trình khôi phục được hỗ trợ.
-Mã hỗ trợ: request-614
+Unable to sign in with the provided information.
+Please check again or use a supported recovery process.
+Support code: request-614
 ```
 
-Mã hỗ trợ giúp nhân viên được phân quyền tra cứu nguyên nhân nội bộ. Endpoint tra cứu mã không được trở thành cách công khai lấy trạng thái tài khoản hoặc thông tin nhạy cảm của người khác.
+The support code helps authorized staff look up the internal reason. The lookup endpoint must not become a public way to obtain account statuses or sensitive information about others.
 
-Cần kiểm tra toàn bộ phản hồi: nội dung, mã trạng thái, redirect, header, kích thước khác biệt có ý nghĩa và đường recovery. Chỉ đổi chữ trên giao diện trong khi API trả `USER_NOT_FOUND` vẫn làm lộ thông tin.
+The entire response must be checked: body, status codes, redirects, headers, meaningful size differences, and recovery paths. Changing UI text alone while the API returns `USER_NOT_FOUND` still leaks information.
 
-Thiết kế đường xử lý không nên tạo chênh lệch thời gian rõ ràng giữa các trường hợp liên quan tới sự tồn tại tài khoản. Biện pháp cụ thể phụ thuộc cơ chế xác thực; một phép delay cố định đơn giản không tự bảo đảm mọi khác biệt quan sát được đã biến mất.
+The processing path should be designed not to create noticeable timing differences between cases related to account existence. Specific mitigations depend on the authentication mechanism; a simple fixed delay does not by itself guarantee all observable differences have disappeared.
 
-Phản hồi lỗi hạ tầng có thể cần hướng dẫn người dùng thử lại hoặc kiểm tra trạng thái dịch vụ. Có thể phân biệt sự cố dịch vụ với credential bị từ chối mà vẫn tránh tiết lộ một username cụ thể có tồn tại hay không. Trong OAuth/OIDC hoặc giao thức khác, phải giữ đúng hợp đồng lỗi của giao thức và giới hạn dữ liệu nhạy cảm.
+Infrastructure error responses may need to guide users to retry or check service status. Service outages can be distinguished from rejected credentials while still avoiding disclosing whether a specific username exists. In OAuth/OIDC or other protocols, adhere to the protocol's error contract and limit sensitive data.
 
-Một người đã có phiên được xác minh có thể nhận một số thông tin hỗ trợ chi tiết hơn, nhưng đó là ngữ cảnh khác với endpoint công khai. Quyền xem nguyên nhân vẫn phải được xác định rõ.
+Someone who already has a verified session may receive somewhat more detailed support information, but that is a different context from a public endpoint. Permission to view reasons must still be clearly defined.
 
-## 7. Tương quan và đếm đúng số lần thử
+## 7. Correlating and accurately counting attempts
 
-Một lần người dùng nhấn đăng nhập có thể tạo event ở gateway, ứng dụng và IdP. Nếu cộng tất cả thành ba lần thất bại, dashboard sẽ phóng đại hành vi và có thể kích hoạt khóa nhầm.
+A single user click to log in may generate events at the gateway, application, and IdP. Adding them all up into three failures would exaggerate behavior on dashboards and could trigger false lockouts.
 
-Nên phân biệt:
+Distinguish:
 
-- `requestId`: một request được xử lý tại thành phần cụ thể.
-- `attemptId`: một lần thử xác thực theo hợp đồng của hệ thống.
-- `interactionId`: toàn bộ tương tác có thể chứa nhiều lần thử hoặc challenge.
-- `eventId`: một event cụ thể, giữ nguyên khi retry phát event đó.
+- `requestId`: a single request handled at a specific component.
+- `attemptId`: a single authentication attempt per the system's contract.
+- `interactionId`: the entire interaction, which may contain multiple attempts or challenges.
+- `eventId`: a specific event, kept constant when retrying emission of that event.
 
-Những định danh này không nhất thiết chia sẻ được tự động giữa mọi sản phẩm. Khi tích hợp IdP ngoài, có thể cần mapping với transaction reference của nhà cung cấp; không suy ra cùng người chỉ từ việc hai event gần nhau hoặc cùng IP.
+These identifiers are not necessarily shared automatically across all products. When integrating with an external IdP, mapping with the provider's transaction reference may be needed; do not infer the same person solely from two events being close in time or from the same IP.
 
-Retry chuyển event qua pipeline phải giữ event ID để deduplicate. Một lần thử credential mới cần được nhận diện là lần thử mới theo quy tắc server, không cho client tái sử dụng tùy ý ID cũ để che hoạt động.
+Pipeline retries delivering events must preserve the event ID to deduplicate. A new credential attempt must be identified as a new attempt according to server rules, without letting clients arbitrarily reuse old IDs to mask activity.
 
-Đồng hồ giữa các thành phần cần được quản lý phù hợp. Giữ cả thời điểm sự kiện và thời điểm tiếp nhận giúp nhận biết event đến trễ. Không lấy timestamp từ client làm thời điểm đáng tin duy nhất cho việc áp dụng cửa sổ phát hiện.
+Clocks across components must be managed appropriately. Keeping both event time and ingestion time helps detect late-arriving events. Do not take a timestamp from the client as the sole trusted time for applying detection windows.
 
-## 8. Nhận diện mẫu bất thường mà không kết luận vội
+## 8. Recognizing anomalous patterns without jumping to conclusions
 
-| Mẫu quan sát | Khả năng cần xem xét | Thông tin bổ sung |
+| Observed pattern | Possibilities to consider | Additional context |
 |---|---|---|
-| Nhiều lần credential bị từ chối trên một định danh | Người dùng quên mật khẩu, ứng dụng dùng credential cũ hoặc hoạt động đoán | Client, thời gian, thay đổi mật khẩu, đăng nhập thành công sau đó |
-| Nhiều định danh bị nhắm trong một khoảng thời gian | Password spraying, credential stuffing hoặc lỗi tích hợp diện rộng | Nguồn request, reason class, loại ứng dụng, mức phân tán |
-| Nhiều MFA bị từ chối hoặc hết hạn | Người dùng không sẵn sàng, cấu hình sai hoặc yêu cầu không mong muốn | Có tương tác người dùng thật không, nguồn khởi tạo, lịch sử challenge |
-| Nhiều tenant cùng có lỗi phụ thuộc | IdP, DNS, mạng hoặc cấu hình dùng chung gặp sự cố | Health check, thay đổi triển khai, mã lỗi kỹ thuật |
-| Thất bại rồi thành công và dùng đặc quyền bất thường | Người dùng tự sửa lỗi hoặc tài khoản có thể đã bị chiếm | Thiết bị, phiên, phương thức xác thực và hoạt động sau đăng nhập |
+| Multiple rejected credentials on one identity | User forgot password, app using stale credential, or guessing activity | Client, timing, password changes, subsequent successful login |
+| Multiple identities targeted within a time window | Password spraying, credential stuffing, or widespread integration error | Request source, reason class, app type, distribution level |
+| Multiple MFA rejections or expirations | User unavailable, misconfiguration, or unsolicited requests | Real user interaction present, initiation source, challenge history |
+| Multiple tenants experiencing dependency errors simultaneously | Shared IdP, DNS, network, or configuration outage | Health checks, deployment changes, technical error codes |
+| Failures followed by success and unusual privilege use | User resolved their own error or account may be compromised | Device, session, authentication method, post-login activity |
 
-Một IP có nhiều thất bại có thể là proxy doanh nghiệp hoặc NAT phục vụ nhiều người. Một tài khoản nhận request từ nhiều IP cũng có thể đang bị nhắm từ nguồn phân tán. Vì vậy, cần quan sát theo cả định danh, nguồn, tenant, ứng dụng, giai đoạn và nguyên nhân.
+One IP with many failures could be an enterprise proxy or NAT serving many people. One account receiving requests from many IPs could also be targeted from distributed sources. Thus, observe across identity, source, tenant, application, stage, and reason.
 
-Truy vấn SQL minh họa sau chỉ đếm các lần thử thuộc nhóm credential, sau khi dữ liệu đã được chuẩn hóa:
+The illustrative SQL query below counts only credential-group attempts after data has been normalized:
 
 ```sql
 SELECT tenant_id,
@@ -203,73 +203,73 @@ GROUP BY tenant_id, claimed_identity_ref
 HAVING COUNT(DISTINCT attempt_id) >= :review_threshold;
 ```
 
-Đây là ví dụ phân tích, không phải rule phát hiện hoàn chỉnh. Ngưỡng và cửa sổ phải được hiệu chỉnh theo dữ liệu, loại tài khoản và khả năng phản ứng. Cần xử lý tham chiếu định danh bị thiếu, thay phiên bản khóa giả danh hóa và độ trễ dữ liệu trước khi sử dụng kết quả vận hành.
+This is an analytical example, not a complete detection rule. Thresholds and windows must be tuned to data, account types, and response capability. Missing identity references, pseudonymization key version rotations, and data latency must be handled before using results operationally.
 
-Không đưa lỗi timeout IdP vào bộ đếm đoán mật khẩu chỉ vì mọi event đều có từ `failed`. Cũng không bỏ qua mọi lỗi sau một lần đăng nhập thành công: thành công có thể hợp lệ hoặc chính là điểm cần điều tra tiếp.
+Do not include IdP timeout errors in password-guessing counters simply because every event contains the word `failed`. Nor ignore all failures after a successful login: the success might be legitimate or the exact point requiring further investigation.
 
-## 9. Phản ứng phù hợp với nguyên nhân
+## 9. Responding appropriately to the root cause
 
-**Credential bị thử quá nhiều.** Áp dụng cơ chế giới hạn số lần thử và theo dõi account/authenticator theo thiết kế. Kết hợp tín hiệu nguồn, tenant và tải toàn hệ thống khi cần; chỉ giới hạn theo IP thường không phản ánh đầy đủ tài khoản bị nhắm tới.
+**Excessive credential attempts.** Apply rate limiting and track accounts/authenticators per design. Combine source, tenant, and system-wide load signals when needed; limiting by IP alone often does not adequately reflect the targeted account.
 
-NIST SP 800-63B-4 trình bày rate limiting để hạn chế thử xác thực thất bại và có các yêu cầu gắn với loại authenticator. Không lấy một con số ngưỡng rời khỏi ngữ cảnh để dùng chung cho mọi phương thức đăng nhập. [NIST SP 800-63B-4: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST SP 800-63B-4 covers rate limiting to restrict failed authentication attempts and has requirements tied to authenticator types. Do not lift a threshold number out of context to apply uniformly to every login method. [NIST SP 800-63B-4: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-**Khóa tài khoản.** Cần cân bằng với nguy cơ người ngoài cố ý gây khóa người dùng hợp lệ. Chính sách phải xác định cửa sổ quan sát, thời hạn hạn chế, cách phục hồi và sự khác biệt giữa credential bị vô hiệu hóa với toàn bộ tài khoản bị đình chỉ.
+**Account lockout.** Balance against the risk of outsiders intentionally causing lockouts for legitimate users. Policy must define the observation window, restriction duration, recovery path, and the difference between a disabled credential and a fully suspended account.
 
-**MFA không mong muốn.** Không khuyến khích người dùng liên tục phê duyệt push để “thử cho xong”. Cần hướng dẫn từ chối yêu cầu họ không khởi tạo và xử lý theo quy trình phù hợp khi có dấu hiệu credential hoặc phiên bị lộ.
+**Unsolicited MFA.** Do not encourage users to repeatedly approve pushes just to "get it over with". Guide them to deny requests they did not initiate and follow appropriate procedures when there are signs of exposed credentials or sessions.
 
-**Lỗi SSO hoặc phụ thuộc.** Điều tra cấu hình, chứng thư, metadata, client và tình trạng dịch vụ. Không bật một đường local login không được kiểm soát hoặc bỏ kiểm tra callback để giải quyết nhanh một lỗi tích hợp.
+**SSO or dependency errors.** Investigate configuration, certificates, metadata, clients, and service health. Do not enable an uncontrolled local login path or bypass callback validation as a quick fix for an integration failure.
 
-**Credential cũ trong ứng dụng nền.** Xác định workload và chủ sở hữu, xử lý credential đúng quy trình. Không mặc định lỗi của một tác vụ định kỳ là người dùng đang tự đăng nhập sai liên tục.
+**Stale credentials in background apps.** Identify the workload and owner, and handle credentials properly. Do not assume errors from a scheduled job mean a human user is repeatedly mistyping their password.
 
-**Nghi ngờ xâm phạm.** Đối chiếu hoạt động sau đăng nhập, phiên và các thay đổi bảo mật. Thông báo hoặc phản ứng tự động phải có căn cứ đủ tin cậy, tránh gửi thông tin tài khoản cho người khởi tạo request chưa xác thực.
+**Suspected compromise.** Cross-reference post-login activity, sessions, and security changes. Notifications or automated responses must have sufficiently reliable grounds, avoiding sending account details to unauthenticated request initiators.
 
-## 10. Ghi log an toàn và giữ khả năng quan sát
+## 10. Safe logging and maintaining observability
 
-Tuyệt đối không ghi mật khẩu người dùng thử, OTP, recovery code, raw token hoặc toàn bộ request body đăng nhập. Credential bị nhập sai vẫn là thông tin nhạy cảm; nó có thể là mật khẩu thật của người dùng trên một hệ thống khác.
+Never log user-entered passwords, OTPs, recovery codes, raw tokens, or entire login request bodies. A mistyped credential is still sensitive information; it might be the user's real password on another system.
 
-Exception của thư viện cũng có thể chứa URL, header hoặc nội dung phản hồi nhạy cảm. Dùng reason code kiểm soát và thông tin kỹ thuật đã được xử lý thay vì đẩy nguyên exception tới kho audit có nhiều người đọc.
+Library exceptions can also contain sensitive URLs, headers, or response bodies. Use controlled reason codes and sanitized technical details instead of forwarding raw exceptions to an audit store readable by many people.
 
-Username, user agent hoặc message do client gửi có thể chứa xuống dòng và ký tự điều khiển. Structured logging, serialization đúng và giới hạn kích thước giúp tránh tạo dòng log giả hoặc làm cạn tài nguyên. Trình xem log phải xử lý đầu ra an toàn.
+Usernames, user agents, or client-supplied messages may contain newlines and control characters. Structured logging, proper serialization, and size limits help prevent forged log lines or resource exhaustion. Log viewers must render output safely.
 
-IP nguồn phải được xác định theo hợp đồng proxy đáng tin. Không chọn tùy ý phần tử đầu trong một header có thể bị client giả mạo. Nếu không xác định chắc được nguồn, giữ provenance phù hợp thay vì thêm một nhãn chắc chắn sai.
+Source IP must be determined according to a trusted proxy contract. Do not arbitrarily pick the first element in a header that can be spoofed by clients. If the source cannot be determined reliably, preserve appropriate provenance rather than adding a label that is definitely wrong.
 
-Khi xảy ra lượng lỗi lớn, pipeline cần cơ chế buffer, retry, backpressure và giám sát mất dữ liệu. Nếu giảm chi tiết hoặc tổng hợp một số event theo chính sách, phải biết báo cáo còn đo được điều gì; không dùng số liệu đã sampling như tổng số lần thử chính xác.
+During high volumes of failures, the pipeline needs buffering, retries, backpressure, and data-loss monitoring. If reducing detail or aggregating some events per policy, know what reports can still measure; do not treat sampled metrics as exact total attempt counts.
 
-Không có event đăng nhập thất bại có thể là do không có hoạt động, nhưng cũng có thể do logging bị tắt hoặc collector mất kết nối. Theo dõi sức khỏe nguồn và độ trễ là điều kiện để diễn giải sự im lặng.
+Having no failed login events could mean there is no activity, or it could mean logging was turned off or the collector lost connectivity. Monitoring source health and latency is required to interpret silence.
 
-## 11. Số liệu và quy trình điều tra
+## 11. Metrics and investigation workflow
 
-Dashboard nên tách lỗi người dùng, từ chối do chính sách, throttling và lỗi hệ thống. Một tỷ lệ thất bại tổng có thể che mất việc toàn bộ lỗi đang đến từ một phiên bản client hoặc một IdP cụ thể.
+Dashboards should separate user errors, policy rejections, throttling, and system errors. An overall failure rate can hide that all errors are coming from one specific client version or one specific IdP.
 
-Khi tính tỷ lệ, cần định nghĩa mẫu số. Ví dụ, số lần credential bị từ chối chia cho số lần credential thực sự được kiểm tra khác với số tương tác không hoàn tất chia cho số tương tác đã kết thúc. Các luồng còn chờ và event đến trễ cần cách xử lý riêng.
+When calculating rates, define the denominator. For example, rejected credentials divided by credentials actually checked differs from incomplete interactions divided by finished interactions. Pending flows and late-arriving events require separate handling.
 
-Một quy trình điều tra có thể gồm:
+An investigation workflow might include:
 
-1. Kiểm tra nguồn dữ liệu, thời gian và độ đầy đủ của event.
-2. Xác định giai đoạn thất bại và reason class đang tăng.
-3. So sánh theo tenant, ứng dụng, nguồn và claimed identity trong phạm vi được phép.
-4. Đối chiếu thay đổi triển khai, cấu hình SSO, sự cố dịch vụ và phản hồi người dùng.
-5. Liên kết các lần thành công và hoạt động nhạy cảm sau đó khi có căn cứ tương quan.
-6. Chọn hỗ trợ người dùng, sửa hệ thống hoặc ứng phó bảo mật theo bằng chứng.
+1. Check data sources, timestamps, and event completeness.
+2. Identify the failing stage and rising reason class.
+3. Compare by tenant, application, source, and claimed identity within authorized scope.
+4. Cross-reference deployment changes, SSO configurations, service incidents, and user feedback.
+5. Link subsequent successes and sensitive activities when correlation grounds exist.
+6. Choose user support, system fixes, or security response based on evidence.
 
-Người vận hành không cần biết mật khẩu đã thử để làm những bước trên. Quyền đọc log chi tiết, truy vấn nhiều tenant hoặc xem target account phải được giới hạn theo trách nhiệm công việc.
+Operators do not need to know the attempted passwords to perform these steps. Permissions to read detailed logs, query across tenants, or view target accounts must be restricted by job responsibility.
 
-Kết luận điều tra nên lưu lý do và căn cứ, chẳng hạn tích hợp cũ dùng credential đã thay hoặc nguồn request đang bị lạm dụng. Đóng cảnh báo không có nghĩa xóa lịch sử gốc hoặc bỏ mọi kiểm soát với tài khoản đó.
+Investigation conclusions should record the rationale and evidence, such as an old integration using rotated credentials or an abused request source. Closing an alert does not mean deleting original history or removing all controls on that account.
 
-## 12. Những tình huống cần kiểm chứng
+## 12. Scenarios to verify
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Sai credential của tài khoản có thật và định danh không tồn tại | Phản hồi công khai không tạo cách phân biệt dễ khai thác |
-| Username nhập là của quản trị viên | Event không khẳng định quản trị viên đã xác thực thực hiện hành động |
-| MFA hết hạn sau khi yếu tố đầu hợp lệ | Ghi đúng stage và trạng thái, không báo đăng nhập hoàn tất |
-| IdP timeout | Lỗi hệ thống được tách khỏi sai credential và không gây khóa nhầm |
-| Gateway, ứng dụng và IdP cùng ghi một luồng | Tương quan và bộ đếm không nhân sai số lần thử |
-| Retry gửi event | Không tạo thêm lần thử giả |
-| Client giả header IP hoặc tenant | Không được nâng thành ngữ cảnh đã xác minh |
-| Payload chứa password, OTP hoặc ký tự xuống dòng | Không lộ bí mật, không tạo event giả |
-| Có nhiều lỗi từ một proxy phục vụ nhiều người | Phân tích không đồng nhất IP với một danh tính |
-| Thất bại rồi thành công và có thay đổi quyền | Có thể liên kết đúng để hỗ trợ điều tra |
-| Logging bị gián đoạn | Có chỉ báo sức khỏe và giới hạn diễn giải số liệu |
+| Wrong credential for a real account and nonexistent identifier | Public response does not create an easily exploitable distinction |
+| Entered username belongs to an administrator | Event does not assert the authenticated administrator performed the action |
+| MFA expires after valid first factor | Logs correct stage and state, does not report completed login |
+| IdP timeout | System error separated from wrong credential and does not cause false lockout |
+| Gateway, application, and IdP log the same flow | Correlation and counters do not multiply attempt counts |
+| Event delivery retry | Does not create extra fake attempts |
+| Client spoofs IP or tenant header | Not elevated into a verified context |
+| Payload contains password, OTP, or newline characters | No secrets leaked, no forged events created |
+| Many failures from a multi-user proxy | Analysis does not equate IP with a single identity |
+| Failures followed by success and permission changes | Can be linked accurately to support investigation |
+| Logging disrupted | Health indicators and metric interpretation limits exist |
 
-Login failure có giá trị khi nó mô tả chính xác lần thử nào thất bại, ở bước nào, vì nhóm nguyên nhân gì và nguồn nào quan sát được. Kết hợp dữ liệu đó với phản hồi công khai an toàn, kiểm soát số lần thử và quy trình điều tra giúp IAM vừa hỗ trợ người dùng hợp lệ, vừa phát hiện những đường lạm dụng xác thực.
+Login failure has value when it accurately describes which attempt failed, at which step, for what reason category, and which source observed it. Combining that data with safe public responses, attempt controls, and investigative workflows enables IAM to both support legitimate users and detect authentication abuse vectors.

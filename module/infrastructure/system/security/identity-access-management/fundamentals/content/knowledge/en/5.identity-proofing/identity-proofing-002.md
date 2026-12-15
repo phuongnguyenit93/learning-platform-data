@@ -1,174 +1,174 @@
-# Applicant và subscriber
+# Applicant and Subscriber
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong quản lý danh tính và quyền truy cập (IAM), một người đang đăng ký tài khoản chưa chắc đã là chủ thể được hệ thống công nhận để sử dụng dịch vụ. Phân biệt **applicant** và **subscriber** giúp thiết kế đúng quá trình xác minh danh tính, ghi danh, gắn phương tiện xác thực và quản lý tài khoản về sau.
+In Identity and Access Management (IAM), a person registering an account is not yet necessarily a subject recognized by the system to use the service. Distinguishing between **applicant** and **subscriber** helps properly design identity verification, enrollment, authenticator binding, and subsequent account management.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích applicant và subscriber trong ngữ cảnh identity proofing.
-- Phân biệt hồ sơ đăng ký, hồ sơ danh tính, phương tiện xác thực và quyền truy cập.
-- Mô tả các điều kiện chuyển từ người đăng ký sang người đã được ghi danh.
-- Xử lý hồ sơ chờ duyệt, đăng ký lại, nâng mức bảo đảm và khôi phục tài khoản.
-- Nhận diện lỗi cấp quyền quá sớm hoặc gắn nhầm phương tiện xác thực trong quá trình onboarding.
+- Explain applicant and subscriber in the context of identity proofing.
+- Distinguish registration applications, identity records, authenticators, and entitlements.
+- Describe the conditions for transitioning from an applicant to an enrolled subscriber.
+- Handle pending applications, re-registration, assurance level elevation, and account recovery.
+- Identify premature access grants or misbound authenticators during onboarding.
 
-## 1. Hai vai trò gắn với quan hệ giữa một người và một dịch vụ
+## 1. Two Roles Bound to the Relationship Between a Person and a Service
 
-### 1.1. Applicant là người đang xin được ghi danh
+### 1.1. Applicant Is the Person Requesting Enrollment
 
-**Applicant** là người đang tham gia quá trình đăng ký và, khi dịch vụ yêu cầu, xác minh danh tính để được ghi danh tại nhà cung cấp dịch vụ danh tính. Có thể gọi ngắn gọn là **người đăng ký** hoặc **người xin ghi danh**.
+An **applicant** is a person undergoing the registration process and, where required by the service, identity proofing in order to be enrolled with an identity service provider. They can be referred to simply as the **registrant** or **enrollment applicant**.
 
-Applicant có thể đã nhập tên, xác nhận địa chỉ email, tạo mật khẩu hoặc tải lên bằng chứng. Những hành động này thể hiện tiến độ của hồ sơ; chúng chưa tự chứng minh rằng quá trình ghi danh đã hoàn tất.
+An applicant may have entered a name, confirmed an email address, created a password, or uploaded evidence. These actions represent the progress of the application; they do not by themselves prove that enrollment is complete.
 
-Ví dụ, Lan đăng ký cổng thông tin nhân viên của công ty. Lan đã mở liên kết trong email và gửi thông tin theo yêu cầu. Bộ phận tiếp nhận vẫn đang kiểm tra Lan có khớp với hồ sơ nhân sự hay không. Trong quá trình đó, Lan là applicant đối với lần đăng ký này.
+For example, Lan registers for the company's employee portal. Lan opened the link in the email and submitted the requested information. The onboarding team is still checking whether Lan matches the HR record. During that process, Lan is an applicant for this registration attempt.
 
-Hệ thống có thể cho Lan truy cập một khu vực giới hạn để bổ sung hồ sơ. Quyền thao tác trong khu vực đăng ký không có nghĩa Lan đã được truy cập tài liệu nội bộ của nhân viên.
+The system may allow Lan access to a restricted area to supplement her application. Being able to operate in the registration area does not mean Lan already has access to internal employee documents.
 
-### 1.2. Subscriber là người đã được ghi danh
+### 1.2. Subscriber Is the Person Who Has Been Enrolled
 
-**Subscriber** là người đã thiết lập quan hệ ghi danh với nhà cung cấp dịch vụ danh tính, thường được gọi là **Credential Service Provider (CSP)**. Có thể hiểu là **người đã được ghi danh**, có hồ sơ tài khoản mà nhà cung cấp duy trì cùng những liên kết tới phương tiện xác thực của người đó.
+A **subscriber** is a person who has established an enrollment relationship with an identity service provider, commonly called a **Credential Service Provider (CSP)**. It can be understood as an **enrolled user**, having an account record maintained by the provider along with bindings to that person's authenticators.
 
-Từ subscriber ở đây không có nghĩa là người trả tiền thuê bao. Một tài khoản nhân viên được công ty cấp miễn phí vẫn có thể thuộc về một subscriber.
+The term subscriber here does not mean a paying subscription customer. An employee account provided free of charge by a company can still belong to a subscriber.
 
-Trong luồng có yêu cầu identity proofing, việc trở thành subscriber thường gắn với việc hoàn thành các bước xác minh theo chính sách, thiết lập hồ sơ và đăng ký hoặc gắn phương tiện xác thực. Chính sách cũng cần xác định khi nào tài khoản được kích hoạt để sử dụng bình thường.
+In flows requiring identity proofing, becoming a subscriber is usually tied to completing verification steps per policy, establishing the record, and registering or binding authenticators. Policy must also define when the account is activated for normal use.
 
-Không nên suy ra rằng mọi subscriber đều đã được xác minh danh tính ngoài đời ở mức cao. Một dịch vụ có thể cho phép ghi danh dựa trên thông tin tự khai và kiểm soát phương tiện liên lạc. Khi đó, người dùng vẫn có quan hệ tài khoản với dịch vụ, nhưng mức bảo đảm về danh tính thực tế còn hạn chế.
+One should not infer that every subscriber has undergone high-assurance real-world identity proofing. A service may allow enrollment based on self-asserted information and control of a contact channel. In that case, the user still has an account relationship with the service, but assurance about their real-world identity remains limited.
 
-**Kết luận cần nhớ:** subscriber mô tả quan hệ ghi danh; mức độ tin cậy vào danh tính phải được thể hiện bằng thông tin và chính sách riêng.
+**Key conclusion to remember:** subscriber describes an enrollment relationship; the level of trust in the identity must be expressed through separate information and policies.
 
-### 1.3. Đây không phải nhãn cố định của một con người
+### 1.3. These Are Not Fixed Labels on a Human Being
 
-Vai trò cần được đọc trong phạm vi một dịch vụ hoặc một quy trình cụ thể:
+Roles must be read within the scope of a specific service or process:
 
-- Lan đã là subscriber của dịch vụ email cá nhân nhưng vẫn là applicant của cổng nhân viên.
-- Lan có thể đang sử dụng tài khoản thông thường, đồng thời có một hồ sơ bổ sung để đáp ứng yêu cầu xác minh cao hơn cho tính năng nhạy cảm.
-- Một người có thể bị từ chối ở một lần đăng ký nhưng được phép nộp lại hồ sơ theo quy trình xử lý phù hợp.
+- Lan is already a subscriber of her personal email service while still an applicant for the employee portal.
+- Lan may be using a standard account while also having a supplemental application to meet higher verification requirements for a sensitive feature.
+- A person may be rejected in one registration attempt yet allowed to reapply through an appropriate handling process.
 
-Khi mô hình hóa dữ liệu, cần gắn trạng thái với hồ sơ đăng ký hoặc quan hệ tài khoản tương ứng. Đừng tạo một cờ toàn cục kiểu `person.isSubscriber` rồi dùng nó cho mọi ứng dụng, mọi tổ chức và mọi mức quyền.
+When modeling data, bind the status to the corresponding application or account relationship. Do not create a global flag like `person.isSubscriber` and use it across all applications, organizations, and privilege levels.
 
-## 2. Bốn khái niệm thường bị trộn lẫn
+## 2. Four Commonly Confused Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ | Điều chưa thể kết luận |
+| Concept | Question to Answer | Example | What Cannot Yet Be Concluded |
 |---|---|---|---|
-| Hồ sơ đăng ký, application | Người này đang yêu cầu được ghi danh như thế nào? | Hồ sơ còn thiếu bằng chứng hoặc đang chờ duyệt | Đã có tài khoản sử dụng đầy đủ |
-| Hồ sơ danh tính/tài khoản subscriber | Dịch vụ đang duy trì quan hệ tài khoản với chủ thể nào? | Tài khoản có mã chủ thể ổn định | Mọi thông tin tự khai đều đã được xác minh |
-| Phương tiện xác thực, authenticator | Người quay lại chứng minh quyền kiểm soát tài khoản bằng gì? | Passkey, khóa bảo mật, mật khẩu kết hợp yếu tố khác | Người đó đương nhiên có quyền xem mọi dữ liệu |
-| Quyền truy cập, entitlement | Chủ thể được làm gì với tài nguyên nào? | Đọc bảng lương của chính mình | Chủ thể được xem bảng lương của cả công ty |
+| Registration application | How is this person requesting enrollment? | Application still missing evidence or pending review | That a fully usable account already exists |
+| Subscriber identity/account record | Which subject is the service maintaining an account relationship with? | Account with a stable subject ID | That all self-declared information has been verified |
+| Authenticator | How does a returning person prove control over the account? | Passkey, security key, password combined with another factor | That the person is automatically entitled to view all data |
+| Entitlement | What is the subject allowed to do with which resources? | Reading one's own payroll slip | That the subject may view payroll slips for the entire company |
 
-Một địa chỉ email có thể vừa là thông tin liên hệ vừa là tên đăng nhập. Tuy nhiên, xác nhận email chủ yếu cho thấy người thực hiện đang kiểm soát hộp thư tại thời điểm kiểm tra. Nó không tự chứng minh tên thật, quan hệ lao động hay thẩm quyền đại diện cho tổ chức.
+An email address can serve as both contact information and a sign-in username. However, email confirmation primarily demonstrates that the actor controlled the mailbox at the time of the check. It does not automatically prove real name, employment relationship, or authority to represent an organization.
 
-Tương tự, một passkey được đăng ký thành công cho thấy hệ thống đã thiết lập một cơ chế xác thực. Nếu passkey đó bị gắn vào sai hồ sơ, cơ chế xác thực có thể hoạt động đúng về kỹ thuật nhưng vẫn đưa kẻ khác vào tài khoản của nạn nhân.
+Similarly, a successfully registered passkey shows that the system established an authentication mechanism. If that passkey was bound to the wrong record, the authentication mechanism may work technically while still letting someone else into the victim's account.
 
-## 3. Identity proofing làm rõ điều gì?
+## 3. What Does Identity Proofing Clarify?
 
-Identity proofing là quá trình thu thập và đánh giá thông tin để thiết lập mức tin cậy rằng applicant đúng là người mà họ khai nhận trong phạm vi dịch vụ yêu cầu.
+Identity proofing is the process of collecting and evaluating information to establish confidence that the applicant is indeed the person they claim to be within the scope required by the service.
 
-Có thể phân tích quá trình này thành ba câu hỏi:
+This process can be broken down into three questions:
 
-1. **Phân giải danh tính:** Có đủ thông tin để phân biệt chủ thể cần ghi danh trong quần thể liên quan không?
-2. **Kiểm tra bằng chứng và thuộc tính:** Thông tin hoặc bằng chứng có tính hợp lệ, xác thực và đáng tin cậy đến đâu?
-3. **Xác minh mối liên hệ với người đăng ký:** Applicant có phải là người mà bằng chứng đang nói đến không?
+1. **Identity resolution:** Is there enough information to distinguish the subject to be enrolled within the relevant population?
+2. **Evidence and attribute checking:** To what extent are the information or evidence valid, authentic, and trustworthy?
+3. **Verifying the link to the registrant:** Is the applicant the person to whom the evidence refers?
 
-Ví dụ, một bộ thông tin trùng khớp với hồ sơ nhân sự giúp tìm đúng hồ sơ, nhưng chưa đủ chứng minh người đang thao tác là nhân viên đó. Ngược lại, việc kiểm soát một số điện thoại cũng không bảo đảm số đó thuộc về đúng người có tên trong hồ sơ nhân sự.
+For example, a set of information matching an HR record helps locate the right record, but is not enough to prove the person operating the session is that employee. Conversely, controlling a phone number does not guarantee that number belongs to the person named in the HR record.
 
-Không phải dịch vụ nào cũng cần thu thập giấy tờ tùy thân. Một diễn đàn và một cổng nhân sự có thể có yêu cầu rất khác nhau. Mục tiêu là thu thập và kiểm tra đủ cho mục đích sử dụng, đồng thời hạn chế dữ liệu nhạy cảm không cần thiết.
+Not every service needs to collect government IDs. A forum and an HR portal can have very different requirements. The goal is to collect and check sufficiently for the intended purpose while limiting unnecessary sensitive data.
 
-### Ba lớp quyết định độc lập
+### Three Independent Decision Layers
 
-| Lớp quyết định | Câu hỏi | Ví dụ |
+| Decision Layer | Question | Example |
 |---|---|---|
-| Identity proofing | Có cơ sở tin chủ thể là người họ khai nhận không? | Đã kiểm tra danh tính theo quy trình phù hợp |
-| Authentication | Người đang truy cập có chứng minh quyền kiểm soát phương tiện xác thực đã gắn với tài khoản không? | Đăng nhập bằng passkey đã đăng ký |
-| Authorization | Với chủ thể, tài nguyên và ngữ cảnh hiện tại, hành động có được phép không? | Được xem hồ sơ cá nhân nhưng không được xuất toàn bộ dữ liệu nhân sự |
+| Identity proofing | Is there basis to trust the subject is who they claim to be? | Identity verified according to the appropriate process |
+| Authentication | Does the accessing party prove control over the authenticator bound to the account? | Signing in with a registered passkey |
+| Authorization | Given the subject, resource, and current context, is the action allowed? | Allowed to view personal profile but not export all HR data |
 
-Ba lớp này hỗ trợ nhau nhưng không thay thế nhau. Một applicant có thể xác thực vào phiên onboarding giới hạn. Một subscriber có thể đăng nhập thành công nhưng không có quyền vào chức năng quản trị. Việc bật MFA cũng không tự nâng độ tin cậy vào tên thật hoặc thông tin ngoài đời của người dùng.
+These three layers support one another without replacing one another. An applicant may authenticate into a limited onboarding session. A subscriber may sign in successfully yet have no permission to enter administrative functions. Enabling MFA also does not automatically raise confidence in a user's real name or real-world details.
 
-## 4. Từ applicant đến subscriber: một luồng mẫu
+## 4. From Applicant to Subscriber: A Sample Flow
 
-Sơ đồ dưới đây minh họa một dịch vụ yêu cầu xác minh trước khi cho phép sử dụng tài khoản bình thường. Tên trạng thái chỉ là ví dụ thiết kế, không phải bộ trạng thái bắt buộc cho mọi hệ thống.
+The diagram below illustrates a service requiring verification before permitting normal account usage. State names are design examples, not mandatory state sets for every system.
 
 ```mermaid
 flowchart TD
-    A[Applicant bắt đầu đăng ký] --> B[Tạo hồ sơ và phiên onboarding giới hạn]
-    B --> C[Thu thập thông tin cần thiết]
-    C --> D[Kiểm tra bằng chứng và mối liên hệ với applicant]
-    D --> E{Kết quả đánh giá}
-    E -->|Cần bổ sung| C
-    E -->|Cần xử lý thủ công| F[Hàng đợi xem xét]
+    A[Applicant starts registration] --> B[Create application and limited onboarding session]
+    B --> C[Collect required information]
+    C --> D[Check evidence and link to applicant]
+    D --> E{Evaluation outcome}
+    E -->|Needs supplement| C
+    E -->|Needs manual handling| F[Review queue]
     F --> E
-    E -->|Không đáp ứng| G[Đóng hoặc từ chối hồ sơ]
-    E -->|Đáp ứng yêu cầu| H[Hoàn tất ghi danh và gắn authenticator đúng chủ thể]
-    H --> I[Subscriber có tài khoản theo chính sách kích hoạt]
-    I --> J[Đánh giá quyền khi truy cập tài nguyên]
+    E -->|Does not meet requirements| G[Close or reject application]
+    E -->|Meets requirements| H[Complete enrollment and bind authenticator to right subject]
+    H --> I[Subscriber has account per activation policy]
+    I --> J[Evaluate permissions upon resource access]
 ```
 
-### Bước 1: Tạo hồ sơ đăng ký và giới hạn phiên ban đầu
+### Step 1: Create the Registration Application and Limit the Initial Session
 
-Hệ thống cấp một mã hồ sơ ngẫu nhiên, ghi nhận tiến độ và thiết lập cách applicant quay lại bổ sung thông tin. Phiên onboarding chỉ được thực hiện các hành động cần thiết như xem tiến độ hoặc bổ sung dữ liệu của chính hồ sơ đó.
+The system issues a random application ID, records progress, and establishes how the applicant returns to supplement information. The onboarding session is permitted only necessary actions such as viewing progress or supplementing data for that exact application.
 
-Nếu hệ thống đã tạo trước một bản ghi tài khoản, bản ghi đó vẫn có thể ở trạng thái chờ kích hoạt. **Sự tồn tại của một dòng trong bảng `users` không đủ để xác định quá trình ghi danh đã hoàn tất.**
+If the system pre-created an account record, that record may remain in a pending-activation state. **The existence of a row in the `users` table is not enough to determine that enrollment is complete.**
 
-Không nên cho phiên này thừa hưởng sẵn nhóm `employee`, quyền tải dữ liệu hoặc quyền gọi các API nghiệp vụ chỉ vì tài khoản đã có mã định danh.
+Do not let this session inherit an `employee` group, data download rights, or business API access simply because the account already has an identifier.
 
-### Bước 2: Thu thập và đánh giá thông tin
+### Step 2: Collect and Evaluate Information
 
-Applicant được thông báo rõ cần cung cấp thông tin gì và dùng để làm gì. Hệ thống xử lý các trường hợp thiếu thông tin, sai định dạng, bằng chứng không đạt yêu cầu hoặc cần hỗ trợ tiếp cận.
+The applicant is clearly informed what information must be provided and for what purpose. The system handles missing information, invalid formats, evidence failing requirements, or accessibility support needs.
 
-Một lần kiểm tra thất bại có thể do lỗi nhập liệu, chất lượng bằng chứng hoặc quy trình chưa phù hợp. Không nên tự động diễn giải mọi thất bại thành gian lận. Việc chấp nhận, yêu cầu bổ sung, chuyển duyệt thủ công hay từ chối phải có lý do được ghi nhận.
+A failed check may result from input errors, evidence quality, or an unsuitable process. Do not automatically interpret every failure as fraud. Acceptance, requests for supplementation, manual review routing, or rejection must have recorded reasons.
 
-### Bước 3: Gắn đúng applicant với hồ sơ sẽ được ghi danh
+### Step 3: Bind the Right Applicant to the Record to Be Enrolled
 
-Kết quả xác minh phải gắn với đúng mã hồ sơ, đúng chủ thể và đúng phạm vi tổ chức. Nếu có dịch vụ xác minh bên ngoài, phía máy chủ cần kiểm tra nguồn kết quả, liên hệ với yêu cầu đã khởi tạo, tính toàn vẹn, thời hạn và việc kết quả đã được sử dụng hay chưa.
+The verification result must be bound to the right application ID, the right subject, and the right organizational scope. If an external verification service is used, the server side must verify the source of the result, correlation with the initiated request, integrity, expiration, and whether the result has already been consumed.
 
-Không được tin một tham số từ trình duyệt như `verified=true`. Cũng không được ghép kết quả xác minh vào tài khoản chỉ vì địa chỉ email do trình duyệt gửi lên trùng với một bản ghi có sẵn.
+Do not trust a browser-supplied parameter like `verified=true`. Also do not attach a verification result to an account merely because the email address submitted by the browser matches an existing record.
 
-### Bước 4: Hoàn tất ghi danh và liên kết authenticator
+### Step 4: Complete Enrollment and Bind the Authenticator
 
-Trình tự cụ thể có thể khác nhau giữa các dịch vụ: có nơi đăng ký phương tiện xác thực sớm nhưng chỉ kích hoạt sau khi hồ sơ đạt yêu cầu; có nơi chờ kết quả xác minh rồi mới cho đăng ký. Dù theo trình tự nào, hệ thống phải bảo đảm:
+The exact sequence may differ across services: some register an authentication method early and activate it only after the application passes; others wait for the verification result before allowing registration. Regardless of sequence, the system must ensure:
 
-- Authenticator thuộc đúng quy trình ghi danh và được liên kết với đúng chủ thể.
-- Kết quả xác minh được chấp nhận chỉ khi đáp ứng chính sách của lần đăng ký đó.
-- Các bước quan trọng không bị bỏ qua vì trình duyệt gửi yêu cầu sai thứ tự.
-- Việc hoàn tất được xử lý nhất quán khi người dùng bấm lại hoặc yêu cầu bị gửi trùng.
+- The authenticator belongs to the right enrollment process and is bound to the right subject.
+- The verification result is accepted only when it satisfies the policy of that registration attempt.
+- Critical steps cannot be skipped by the browser sending requests out of order.
+- Completion is handled consistently when the user clicks again or requests are retried.
 
-Ở cuối luồng, cần có một định danh chủ thể nội bộ ổn định. Email, số điện thoại và tên hiển thị có thể thay đổi; chúng không nên là căn cứ duy nhất để nối mọi bằng chứng, authenticator và quyền với một con người.
+At the end of the flow, a stable internal subject identifier is required. Email addresses, phone numbers, and display names can change; they should not be the sole basis for linking all evidence, authenticators, and entitlements to a person.
 
-### Bước 5: Áp dụng chính sách kích hoạt và cấp quyền
+### Step 5: Apply Activation and Access-Granting Policies
 
-Subscriber mới không nhất thiết có đầy đủ quyền ngay lập tức. Cổng nhân viên có thể còn cần xác nhận quan hệ lao động đang hiệu lực; hệ thống quản trị có thể cần người có thẩm quyền phê duyệt quyền đặc biệt.
+A new subscriber does not necessarily receive full permissions immediately. An employee portal may still need to confirm an active employment relationship; an administrative system may require an authorized approver for privileged access.
 
-Sau khi hoàn tất ghi danh, nên kết thúc hoặc chuyển đổi phiên onboarding một cách có kiểm soát. Phiên sử dụng tài khoản phải phản ánh đúng trạng thái mới, các yêu cầu xác thực và phạm vi quyền. Không nên chỉ đổi một cờ trong trình duyệt rồi giữ nguyên mọi đặc quyền của phiên trước đó.
+After completing enrollment, the onboarding session should be terminated or transitioned in a controlled manner. The account usage session must accurately reflect the new state, authentication requirements, and permission scope. Do not merely flip a flag in the browser and preserve all privileges of the previous session.
 
-## 5. Thiết kế trạng thái mà không gộp mọi thứ vào `verified`
+## 5. Designing States Without Collapsing Everything into `verified`
 
-Một cờ `verified` rất dễ trở nên mơ hồ. Nó có thể bị dùng để chỉ email đã xác nhận, bằng chứng đã kiểm tra, tài khoản đã ghi danh hoặc người dùng đã bật MFA. Các ý nghĩa này khác nhau.
+A single `verified` flag easily becomes ambiguous. It might be used to mean email confirmed, evidence checked, account enrolled, or MFA enabled. These meanings differ.
 
-Một thiết kế dễ kiểm soát hơn là phân biệt ba nhóm trạng thái:
+A more controllable design separates three state groups:
 
-| Nhóm | Ví dụ trạng thái | Ý nghĩa |
+| Group | Example States | Meaning |
 |---|---|---|
-| Hồ sơ đăng ký | `DRAFT`, `EVIDENCE_PENDING`, `UNDER_REVIEW`, `ACCEPTED`, `REJECTED`, `CANCELLED` | Tiến độ và kết quả của lần đăng ký |
-| Tài khoản | `PENDING_ACTIVATION`, `ACTIVE`, `SUSPENDED`, `CLOSED` | Tình trạng sử dụng quan hệ tài khoản |
-| Authenticator | `PENDING_BINDING`, `ACTIVE`, `REVOKED` | Tình trạng liên kết và sử dụng phương tiện xác thực |
+| Registration application | `DRAFT`, `EVIDENCE_PENDING`, `UNDER_REVIEW`, `ACCEPTED`, `REJECTED`, `CANCELLED` | Progress and outcome of the registration attempt |
+| Account | `PENDING_ACTIVATION`, `ACTIVE`, `SUSPENDED`, `CLOSED` | Operational status of the account relationship |
+| Authenticator | `PENDING_BINDING`, `ACTIVE`, `REVOKED` | Binding and usage status of the authentication factor |
 
-Kết quả proofing nên lưu riêng phạm vi chính sách, thời điểm quyết định và mã tham chiếu của quyết định. `ACCEPTED` trong một quy trình có yêu cầu thấp không mặc nhiên đáp ứng quy trình có yêu cầu cao hơn.
+The proofing result should store policy scope, decision timestamp, and decision reference separately. `ACCEPTED` in a low-requirement workflow does not automatically satisfy a higher-requirement workflow.
 
-Với luồng yêu cầu proofing trước khi kích hoạt, có thể diễn đạt điều kiện nghiệp vụ như sau:
+For a flow requiring proofing prior to activation, the business condition can be expressed as:
 
 ```text
-Có thể kích hoạt tài khoản khi:
-  hồ sơ đăng ký đã được chấp nhận theo chính sách đang áp dụng
-  VÀ kết quả đó thuộc đúng hồ sơ, chủ thể và phạm vi tổ chức
-  VÀ các bước ghi danh bắt buộc đã hoàn tất
-  VÀ đã gắn authenticator phù hợp với chính sách
-  VÀ không có quyết định đình chỉ hoặc chặn kích hoạt
+Account can be activated when:
+  the registration application has been accepted under the applicable policy
+  AND that result belongs to the right application, subject, and organizational scope
+  AND mandatory enrollment steps are complete
+  AND an authenticator compliant with policy has been bound
+  AND there is no suspension or activation block decision
 ```
 
-Đây là điều kiện cho một luồng cụ thể, không phải quy tắc bắt mọi dịch vụ phải xác minh danh tính ngoài đời. Với dịch vụ cho phép thông tin tự khai, chính sách ghi danh và thông tin về mức bảo đảm phải phản ánh đúng giới hạn đó.
+This is a condition for a specific flow, not a rule forcing every service to verify real-world identity. For services allowing self-asserted information, enrollment policies and assurance information must accurately reflect that limitation.
 
-### Ví dụ dữ liệu tối thiểu
+### Minimal Data Example
 
-Ví dụ sau dùng dữ liệu giả để minh họa quan hệ giữa các bản ghi. Đây không phải định dạng token hay mô hình dữ liệu bắt buộc.
+The following example uses dummy data to illustrate relationships between records. This is not a mandatory token format or data model.
 
 ```json
 {
@@ -192,130 +192,130 @@ Ví dụ sau dùng dữ liệu giả để minh họa quan hệ giữa các bả
 }
 ```
 
-Không cần nhúng ảnh giấy tờ, bí mật xác thực hoặc toàn bộ thông tin cá nhân vào một bản ghi tổng hợp như trên. Mã tham chiếu cho phép liên kết tới nguồn dữ liệu được bảo vệ và kiểm soát riêng. Ngay cả các mã tham chiếu cũng cần được bảo vệ khi có thể dùng để nối hoặc tra cứu dữ liệu cá nhân.
+There is no need to embed document photos, authentication secrets, or all personal details in a summary record like the above. Reference IDs allow linking to separately protected and access-controlled data sources. Even reference IDs must be protected when they can be used to join or look up personal data.
 
-Quyền nghiệp vụ được quản lý theo mô hình cấp quyền thích hợp. Việc `accountStatus` bằng `ACTIVE` chỉ là một đầu vào của quyết định truy cập; nó không thay thế kiểm tra vai trò, thuộc tính, phạm vi tài nguyên hay ngữ cảnh.
+Business permissions are managed under the appropriate authorization model. Having `accountStatus` equal to `ACTIVE` is only one input to an access decision; it does not replace checks on roles, attributes, resource scope, or context.
 
-## 6. Ví dụ xuyên suốt: ghi danh nhân viên mới
+## 6. End-to-End Example: New Employee Enrollment
 
-Giả sử công ty có cổng thông tin để nhân viên đọc chính sách và xem hồ sơ cá nhân.
+Suppose a company has an internal portal for employees to read policies and view personal profiles.
 
-### Tình huống ban đầu
+### Initial Situation
 
-Bộ phận nhân sự có hồ sơ tuyển dụng của Lan. Hệ thống gửi lời mời ghi danh tới địa chỉ liên hệ đã đăng ký. Lời mời có phạm vi và thời hạn sử dụng theo chính sách.
+HR has Lan's hiring record. The system sends an enrollment invitation to the registered contact address. The invitation has a scope and expiration period per policy.
 
-Lan mở lời mời và xác nhận thông tin. Ở thời điểm này:
+Lan opens the invitation and confirms her information. At this point:
 
-- Hồ sơ đăng ký tồn tại.
-- Lan đang thực hiện các bước với vai trò applicant.
-- Hệ thống chưa nên kết luận rằng người mở lời mời chắc chắn là đúng nhân viên chỉ dựa vào việc họ có liên kết.
+- The registration application exists.
+- Lan is executing steps in the role of applicant.
+- The system should not conclude that whoever opened the invitation is definitely the right employee based solely on having the link.
 
-### Khi đáp ứng yêu cầu xác minh
+### When Verification Requirements Are Met
 
-Quy trình kiểm tra làm rõ người đăng ký có liên hệ đúng với hồ sơ nhân sự cần cấp tài khoản. Hệ thống chấp nhận kết quả, hoàn tất ghi danh và gắn phương tiện xác thực với tài khoản của Lan.
+The checking process clarifies that the registrant links properly to the HR record needing an account. The system accepts the result, completes enrollment, and binds an authenticator to Lan's account.
 
-Lan trở thành subscriber của dịch vụ danh tính nội bộ. Tài khoản của Lan có định danh nội bộ riêng, và quyền ban đầu được tính dựa trên chính sách dành cho nhân viên cùng quan hệ lao động đang hiệu lực.
+Lan becomes a subscriber of the internal identity service. Lan's account has its own internal identifier, and initial permissions are computed based on employee policies and an active employment relationship.
 
-Khi Lan xem hồ sơ cá nhân, hệ thống còn phải kiểm tra hồ sơ đích thuộc về Lan. Việc Lan đã hoàn tất proofing không cho phép Lan đọc hồ sơ của đồng nghiệp.
+When Lan views a personal profile, the system must still check that the target profile belongs to Lan. Lan completing proofing does not permit Lan to read colleagues' profiles.
 
-### Khi cần thêm quyền quản trị
+### When Administrative Privileges Are Needed
 
-Ba tháng sau, Lan được giao nhiệm vụ vận hành một ứng dụng. Việc thêm quyền quản trị là một quy trình quản lý đặc quyền riêng: xác nhận nhu cầu công việc, phê duyệt, thời hạn nếu áp dụng và yêu cầu xác thực cho thao tác nhạy cảm.
+Three months later, Lan is assigned to operate an application. Adding administrative privileges is a separate privilege management process: verifying business need, approval, time bounds if applicable, and authentication requirements for sensitive actions.
 
-Không cần mặc định biến Lan thành applicant mới cho toàn bộ hệ thống. Nếu quyền mới yêu cầu mức bảo đảm danh tính cao hơn, hệ thống có thể mở quy trình xác minh bổ sung có phạm vi rõ ràng. Kết quả nâng mức bảo đảm và quyết định cấp quyền vẫn phải được quản lý riêng.
+There is no need to automatically turn Lan into a new applicant for the entire system. If the new privilege requires a higher identity assurance level, the system can open a clearly scoped supplemental verification workflow. The elevation result and privilege-granting decision must still be managed separately.
 
-### Khi Lan nghỉ việc
+### When Lan Leaves the Company
 
-Danh tính đã được xác minh trong quá khứ không làm quyền nhân viên tồn tại mãi. Quyền, phiên, token và liên kết tài khoản phải được xử lý theo quy trình kết thúc quan hệ lao động và phạm vi của từng hệ thống.
+An identity verified in the past does not keep employee permissions alive forever. Permissions, sessions, tokens, and account links must be handled according to employment termination workflows and each system's scope.
 
-Điểm cốt lõi là: **tính đúng đắn của danh tính, khả năng đăng nhập và quyền hiện tại có vòng đời khác nhau**.
+The core takeaway is: **identity correctness, ability to sign in, and current permissions have different lifecycles**.
 
-## 7. Các trường hợp dễ gây nhầm lẫn
+## 7. Cases That Commonly Cause Confusion
 
-### 7.1. Đăng ký lại hoặc có nhiều hồ sơ
+### 7.1. Re-Registering or Having Multiple Applications
 
-Một applicant có thể tạo lại hồ sơ do bỏ dở, đổi thiết bị hoặc quên thông tin. Hệ thống cần nhận diện khả năng trùng lặp, nhưng không nên tự gộp chỉ vì hai người có cùng tên hoặc hai hồ sơ dùng chung thông tin liên hệ.
+An applicant may recreate an application due to abandonment, switching devices, or forgetting details. The system needs to detect potential duplicates, but should not automatically merge them just because two people share a name or two applications share contact info.
 
-Việc liên kết hoặc hợp nhất cần đủ cơ sở cho cả danh tính và quyền kiểm soát tài khoản. Đồng thời, giao diện tra cứu hoặc phản hồi lỗi cần hạn chế tiết lộ một người khác có đang đăng ký hay đã có tài khoản hay không.
+Linking or merging requires sufficient basis for both identity and account control. At the same time, lookup interfaces or error responses must avoid revealing whether another person is currently registering or already has an account.
 
-### 7.2. Hồ sơ chưa hoàn tất nhưng đã có tài khoản kỹ thuật
+### 7.2. Incomplete Application with a Pre-Existing Technical Account
 
-Nhiều sản phẩm tạo bản ghi `user` ngay từ màn hình đầu. Đây là lựa chọn triển khai có thể chấp nhận nếu máy chủ vẫn giới hạn đúng trạng thái và quyền.
+Many products create a `user` record on the very first screen. This is an acceptable implementation choice if the server still properly restricts state and permissions.
 
-Lỗi xuất hiện khi API nghiệp vụ chỉ kiểm tra “có user ID trong phiên” rồi cho phép truy cập. API cần đánh giá loại phiên, trạng thái tài khoản và chính sách của tài nguyên, thay vì suy ra quyền từ việc bản ghi đã tồn tại.
+Bugs emerge when business APIs only check "is there a user ID in the session" and then allow access. APIs must evaluate session type, account status, and resource policy rather than inferring permissions from record existence.
 
-### 7.3. Subscriber bị mất phương tiện xác thực
+### 7.3. Subscriber Loses Their Authenticator
 
-Mất điện thoại hoặc khóa bảo mật không tự khiến một subscriber trở lại thành applicant của lần đăng ký ban đầu. Đây trước hết là một yêu cầu khôi phục quyền kiểm soát tài khoản.
+Losing a phone or security key does not automatically turn a subscriber back into an applicant for initial registration. This is first and foremost an account control recovery request.
 
-Quy trình khôi phục có thể yêu cầu xác minh lại hoặc bổ sung bằng chứng, tùy mức rủi ro và cơ chế đã chuẩn bị. Khôi phục cần bảo vệ ít nhất tương xứng với tài khoản: nếu kẻ tấn công chỉ cần biết tên và email để gắn khóa mới, mọi kiểm tra lúc ghi danh trước đó có thể bị vô hiệu hóa trên thực tế.
+Recovery flows may require re-verification or supplemental evidence, depending on risk level and prepared mechanisms. Recovery needs protection at least commensurate with the account: if an attacker only needs a name and email to bind a new key, all prior checks at enrollment can be effectively nullified.
 
-Sau khôi phục, hệ thống cần xử lý authenticator cũ và các phiên hoặc token liên quan theo chính sách, đồng thời thông báo qua kênh phù hợp. Không nên gắn authenticator mới chỉ dựa vào việc người yêu cầu cung cấp đúng thông tin công khai.
+After recovery, the system must handle old authenticators and related sessions or tokens per policy, and notify via an appropriate channel. Do not bind a new authenticator based solely on the requester providing publicly known information.
 
-### 7.4. Đăng nhập qua SSO hoặc liên kết danh tính
+### 7.4. Signing In via SSO or Identity Federation
 
-Một người đã là subscriber của nhà cung cấp danh tính bên ngoài không mặc nhiên có tài khoản và quyền trong mọi ứng dụng sử dụng SSO.
+A person who is already a subscriber of an external identity provider does not automatically hold an account and permissions in every application using SSO.
 
-Ứng dụng nhận kết quả đăng nhập cần biết nhà cung cấp là ai, mã chủ thể nào được xác nhận, mức tin cậy nào có thể sử dụng và chính sách ghi danh cục bộ là gì. Việc tạo tài khoản tự động khi đăng nhập lần đầu vẫn là một quyết định ghi danh của ứng dụng.
+An application receiving sign-in results must know who the provider is, which subject ID was confirmed, what trust level is usable, and what the local enrollment policy is. Automatic account creation on first sign-in is still an enrollment decision by the application.
 
-Trong một triển khai OIDC, cặp định danh nhà phát hành và mã chủ thể, thường biểu diễn bằng `iss` và `sub`, là cơ sở liên kết danh tính quan trọng trong phạm vi tin cậy đã cấu hình. Email không nên là căn cứ duy nhất để tự động gắn một danh tính bên ngoài vào tài khoản có đặc quyền đang tồn tại. Các trường trong token chỉ có ý nghĩa sau khi token đã được kiểm tra theo giao thức và cấu hình của ứng dụng.
+In an OIDC deployment, the pair of issuer identifier and subject identifier—typically represented as `iss` and `sub`—is an important identity linking basis within the configured trust scope. Email should not be the sole basis for automatically binding an external identity to an existing privileged account. Fields in a token are meaningful only after the token has been validated per the protocol and application configuration.
 
-### 7.5. Danh tính workload
+### 7.5. Workload Identities
 
-Trong bài này, applicant và subscriber được dùng chủ yếu cho quá trình ghi danh con người. Dịch vụ, máy ảo hoặc tác vụ tự động cũng cần danh tính và vòng đời quyền, nhưng thường đi qua quy trình cấp phát danh tính workload với chủ sở hữu, môi trường chạy và cơ chế phát hành thông tin xác thực phù hợp.
+In this lesson, applicant and subscriber are used primarily for human enrollment workflows. Services, virtual machines, or automated jobs also require identities and permission lifecycles, but usually go through a workload identity provisioning flow with owners, runtime environments, and appropriate credential issuance mechanisms.
 
-Không nên sao chép nguyên quy trình yêu cầu con người xuất trình bằng chứng sang workload. Nguyên tắc chung vẫn có ích: xác định đúng chủ thể trước khi gắn phương tiện xác thực và chỉ cấp quyền đủ cho nhiệm vụ.
+Do not copy verbatim a workflow requiring humans to present evidence onto workloads. The general principle still helps: identify the right subject before binding credentials and grant only permissions sufficient for the task.
 
-## 8. Ranh giới tin cậy và các lỗi triển khai điển hình
+## 8. Trust Boundaries and Typical Implementation Bugs
 
-### 8.1. Tin kết quả do trình duyệt tự khai
+### 8.1. Trusting Browser-Declared Results
 
-**Lỗi:** giao diện gửi `applicationStatus=ACCEPTED`, máy chủ cập nhật tài khoản thành `ACTIVE`.
+**Bug:** the UI sends `applicationStatus=ACCEPTED`, and the server updates the account to `ACTIVE`.
 
-**Hậu quả:** applicant có thể bỏ qua quy trình xác minh bằng cách sửa yêu cầu mạng.
+**Consequence:** an applicant can bypass the verification process by modifying the network request.
 
-**Thiết kế phù hợp:** máy chủ quyết định chuyển trạng thái từ dữ liệu đã kiểm tra và nguồn kết quả đáng tin cậy. Trình duyệt chỉ yêu cầu thực hiện bước tiếp theo, không tự quyết định kết quả của bước đó.
+**Proper design:** the server decides state transitions from verified data and trusted result sources. The browser only requests execution of the next step; it does not decide that step's outcome.
 
-### 8.2. Chấp nhận kết quả của nhầm hồ sơ hoặc nhầm tổ chức
+### 8.2. Accepting Results from the Wrong Application or Organization
 
-**Lỗi:** một kết quả xác minh hợp lệ của hồ sơ A được áp dụng cho hồ sơ B, hoặc kết quả của một tổ chức được dùng để kích hoạt tài khoản ở tổ chức khác.
+**Bug:** a valid verification result from application A is applied to application B, or a result from one organization is used to activate an account in another organization.
 
-**Hậu quả:** hệ thống xác minh đúng một người nhưng cấp tài khoản hoặc quyền cho chủ thể khác.
+**Consequence:** the system verifies the right person yet provisions an account or permissions for a different subject.
 
-**Thiết kế phù hợp:** ràng buộc kết quả với yêu cầu ban đầu, mã hồ sơ, định danh chủ thể và phạm vi tổ chức. Khi cần xử lý thủ công, nhân viên hỗ trợ cũng phải đi qua kiểm soát quyền và ghi vết.
+**Proper design:** bind the result to the initial request, application ID, subject identifier, and organizational scope. When manual handling is required, support staff must also go through access controls and audit logging.
 
-### 8.3. Xử lý lặp làm tạo nhiều tài khoản hoặc nhiều quyền
+### 8.3. Duplicate Processing Creating Multiple Accounts or Duplicate Permissions
 
-**Lỗi:** callback được gửi lại hoặc hai yêu cầu hoàn tất chạy đồng thời, dẫn tới tạo nhiều subscriber cho cùng hồ sơ hoặc gắn quyền lặp.
+**Bug:** a callback is resent or two completion requests run concurrently, leading to multiple subscribers created for the same application or duplicated entitlement assignments.
 
-**Thiết kế phù hợp:** bước hoàn tất cần có tính lũy đẳng trong phạm vi hồ sơ; các ràng buộc dữ liệu và cơ chế kiểm soát đồng thời phải ngăn việc ghi danh bị nhân đôi. Chỉ kiểm tra trạng thái rồi cập nhật bằng hai thao tác rời rạc có thể chưa đủ khi có nhiều yêu cầu đồng thời.
+**Consequence:** (and fix) — **Proper design:** the completion step must be idempotent within the application scope; data constraints and concurrency controls must prevent duplicate enrollment. Simply checking status and updating in two separate operations may be insufficient under concurrent requests.
 
-### 8.4. Dùng kết quả cũ để đáp ứng yêu cầu mới
+### 8.4. Using Old Results to Satisfy New Requirements
 
-**Lỗi:** một lần chấp nhận trước đây luôn được xem là đủ cho mọi giao dịch và mọi thay đổi sau này.
+**Bug:** a previous acceptance is always treated as sufficient for every subsequent transaction and change.
 
-**Thiết kế phù hợp:** lưu thông tin về chính sách, phạm vi và thời điểm quyết định. Việc cần xác minh lại hay bổ sung phải dựa trên yêu cầu hiện tại và sự kiện rủi ro, không chỉ dựa vào cờ `verified=true` tồn tại từ lâu.
+**Proper design:** store policy, scope, and decision timestamp information. Whether re-verification or supplementation is needed must be based on current requirements and risk events, not just a long-standing `verified=true` flag.
 
-### 8.5. Thu thập và lưu dữ liệu vượt nhu cầu
+### 8.5. Collecting and Storing Data Beyond Necessity
 
-**Lỗi:** mọi ứng dụng đều giữ bản sao bằng chứng và ghi cả dữ liệu nhạy cảm vào log để tiện xử lý sự cố.
+**Bug:** every application retains copies of evidence and writes sensitive data to logs for troubleshooting convenience.
 
-**Hậu quả:** tăng bề mặt lộ lọt và số người có thể truy cập dữ liệu danh tính.
+**Consequence:** expands the exposure surface and number of people able to access identity data.
 
-**Thiết kế phù hợp:** giới hạn dữ liệu thu thập theo mục đích; tách kho bằng chứng khỏi kho tài khoản; kiểm soát truy cập, thời gian lưu và xử lý xóa theo chính sách áp dụng. Các ứng dụng nghiệp vụ thường chỉ cần kết quả hoặc thuộc tính đủ dùng thay vì toàn bộ bằng chứng gốc.
+**Proper design:** limit collected data by purpose; separate the evidence store from the account store; control access, retention periods, and deletion per applicable policy. Business applications usually only need sufficient results or attributes instead of raw evidence.
 
-## 9. Kiểm toán quá trình chuyển vai trò
+## 9. Auditing Role Transitions
 
-Một chuỗi sự kiện kiểm toán cần đủ để trả lời các câu hỏi:
+An audit event sequence must be sufficient to answer:
 
-- Hồ sơ nào được mở, được chấp nhận hoặc bị từ chối?
-- Ai hoặc dịch vụ nào thực hiện quyết định đó, theo chính sách nào?
-- Kết quả áp dụng cho chủ thể và tổ chức nào?
-- Authenticator nào được gắn hoặc thu hồi, vào thời điểm nào?
-- Khi nào tài khoản được kích hoạt, đình chỉ hoặc đóng?
-- Có quyết định thủ công hay ngoại lệ nào cần truy vết không?
+- Which application was opened, accepted, or rejected?
+- Which person or service made that decision, and under which policy?
+- Which subject and organization did the result apply to?
+- Which authenticator was bound or revoked, and at what time?
+- When was the account activated, suspended, or closed?
+- Were there any manual decisions or exceptions requiring tracing?
 
-Ví dụ một sự kiện kiểm toán có thể lưu:
+Example of an audit event that can be stored:
 
 ```json
 {
@@ -332,54 +332,54 @@ Ví dụ một sự kiện kiểm toán có thể lưu:
 }
 ```
 
-Sự kiện này không cần chứa mật khẩu, mã OTP, khóa bí mật, ảnh bằng chứng hoặc thông tin nhận dạng thô. Bản thân log cũng phải có kiểm soát đọc, bảo vệ tính toàn vẹn và thời gian lưu phù hợp. Chỉ ghi log không ngăn được việc cấp sai quyền; log giúp phát hiện và điều tra khi đi kèm kiểm soát thực thi đúng.
+This event does not need to contain passwords, OTP codes, secret keys, evidence photos, or raw identifying information. Logs themselves must also have read controls, integrity protection, and appropriate retention periods. Logging alone does not prevent mis-provisioning; logs help detect and investigate when paired with proper enforcement controls.
 
-## 10. Áp dụng nguyên tắc ít quyền nhất
+## 10. Applying the Principle of Least Privilege
 
-Nguyên tắc ít quyền nhất áp dụng cho cả applicant, subscriber và các bên vận hành quy trình:
+The principle of least privilege applies to applicants, subscribers, and process operators alike:
 
-| Chủ thể | Phạm vi quyền hợp lý | Quyền cần tránh cấp mặc định |
+| Subject | Reasonable Permission Scope | Permissions to Avoid Granting by Default |
 |---|---|---|
-| Applicant | Xem tiến độ và bổ sung dữ liệu trong đúng hồ sơ của mình | API nghiệp vụ của người đã kích hoạt tài khoản |
-| Subscriber mới | Chức năng cơ bản được chính sách cho phép | Quản trị, xuất dữ liệu hàng loạt hoặc quyền của tổ chức khác |
-| Nhân viên xem xét hồ sơ | Những hồ sơ và dữ liệu cần cho nhiệm vụ được giao | Sửa quyền nghiệp vụ hoặc giả mạo phiên người dùng tùy ý |
-| Dịch vụ ghi danh | Chuyển trạng thái và gắn liên kết theo luồng được phép | Quyền sửa mọi dữ liệu tài khoản và mọi vai trò trong hệ thống |
+| Applicant | View progress and supplement data in their own exact application | Business APIs belonging to activated accounts |
+| New subscriber | Basic functions permitted by policy | Administration, bulk data export, or permissions of other organizations |
+| Application reviewer | Applications and data needed for assigned tasks | Modifying business entitlements or impersonating user sessions arbitrarily |
+| Enrollment service | Transition states and bind links per allowed workflows | Permission to modify all account data and all roles in the system |
 
-RBAC có thể biểu diễn quyền theo vai trò, chẳng hạn nhân viên hay người duyệt hồ sơ. ABAC có thể bổ sung điều kiện theo thuộc tính như tổ chức, trạng thái quan hệ lao động, yêu cầu về mức bảo đảm và ngữ cảnh truy cập. Dù dùng mô hình nào, trạng thái subscriber không nên trở thành “vé thông hành” cho mọi tài nguyên.
+RBAC can express permissions by roles, such as employee or application approver. ABAC can add conditions by attributes such as organization, employment status, assurance level requirements, and access context. Regardless of the model used, subscriber status should not become an "all-access pass" to every resource.
 
-Một nguyên tắc thiết kế dễ áp dụng là: **kết quả ghi danh tạo cơ sở nhận diện chủ thể; chính sách truy cập quyết định hành động nào được phép ở thời điểm hiện tại**.
+An easy-to-apply design principle is: **enrollment results establish the basis for subject identification; access policies decide which actions are allowed at the current time**.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-Check
 
-### Tình huống 1: Đã xác nhận email
+### Scenario 1: Email Confirmed
 
-Một người tạo mật khẩu và bấm liên kết xác nhận email. Dịch vụ cần kiểm tra thêm mối liên hệ với hồ sơ nhân viên trước khi kích hoạt. Người đó đang ở vai trò nào?
+A person creates a password and clicks an email confirmation link. The service still needs to verify the link to an employee record before activation. What role is that person in?
 
-**Gợi ý trả lời:** đối với quy trình này, người đó vẫn là applicant. Việc kiểm soát email không tự hoàn tất yêu cầu xác minh và ghi danh của cổng nhân viên.
+**Suggested answer:** for this workflow, that person is still an applicant. Email control does not by itself complete the verification and enrollment requirements of the employee portal.
 
-### Tình huống 2: Đã ghi danh nhưng chưa có quyền quản trị
+### Scenario 2: Enrolled Without Administrative Permissions
 
-Một subscriber đăng nhập bằng MFA thành công nhưng bị từ chối khi mở trang quản trị. Có mâu thuẫn không?
+A subscriber signs in successfully with MFA but is denied when opening the administration page. Is there a contradiction?
 
-**Gợi ý trả lời:** không. Ghi danh và xác thực không tự cấp vai trò quản trị. Quyền truy cập cần được đánh giá độc lập theo chính sách.
+**Suggested answer:** no. Enrollment and authentication do not automatically grant administrative roles. Access permissions must be evaluated independently according to policy.
 
-### Tình huống 3: Có kết quả xác minh thành công
+### Scenario 3: Verification Result Succeeded
 
-Dịch vụ xác minh trả về thành công, nhưng kết quả liên quan đến hồ sơ khác với hồ sơ đang yêu cầu kích hoạt. Có nên tiếp tục không?
+The verification service returns success, but the result relates to a different application than the one requesting activation. Should it proceed?
 
-**Gợi ý trả lời:** không. Kết quả phải được ràng buộc với đúng yêu cầu và đúng chủ thể. “Thành công” ở một hồ sơ khác không đáp ứng điều kiện của hồ sơ hiện tại.
+**Suggested answer:** no. The result must be bound to the right request and the right subject. "Success" on another application does not satisfy the conditions of the current application.
 
-### Tình huống 4: Subscriber mất khóa bảo mật
+### Scenario 4: Subscriber Loses Security Key
 
-Người dùng đã sử dụng tài khoản nhiều tháng và nay mất khóa. Chỉ cần tạo một đăng ký mới rồi tự gộp theo email có phù hợp không?
+A user has used their account for several months and now loses their key. Is simply creating a new registration and auto-merging by email appropriate?
 
-**Gợi ý trả lời:** không. Cần đi qua quy trình khôi phục có kiểm soát để chứng minh quyền tiếp tục quản lý tài khoản và gắn phương tiện xác thực mới. Việc tự gộp theo email có thể tạo đường chiếm đoạt tài khoản.
+**Suggested answer:** no. They must go through a controlled recovery workflow to prove authority to continue managing the account and bind a new authenticator. Auto-merging by email can create an account takeover path.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- Applicant là người đang trong quy trình xin ghi danh; subscriber là người đã có quan hệ ghi danh với nhà cung cấp dịch vụ danh tính.
-- Quan hệ subscriber không tự cho biết danh tính ngoài đời đã được xác minh đến mức nào.
-- Hồ sơ đăng ký, trạng thái tài khoản, authenticator và quyền truy cập cần có ý nghĩa riêng.
-- Kết quả proofing phải gắn với đúng hồ sơ và chủ thể; máy chủ chịu trách nhiệm kiểm soát chuyển trạng thái.
-- Hoàn tất ghi danh không đồng nghĩa được cấp mọi quyền. Quyền tiếp tục thay đổi theo vòng đời và nhu cầu sử dụng.
-- Khôi phục tài khoản, liên kết danh tính và nâng yêu cầu bảo đảm đều phải bảo vệ tính liên tục giữa đúng người, đúng tài khoản và đúng phương tiện xác thực.
+- An applicant is a person in the process of applying for enrollment; a subscriber is a person who has an enrollment relationship with an identity service provider.
+- A subscriber relationship does not by itself indicate to what level real-world identity was verified.
+- Registration applications, account statuses, authenticators, and entitlements must maintain distinct meanings.
+- Proofing results must be bound to the right application and subject; the server is responsible for controlling state transitions.
+- Completing enrollment does not mean receiving all permissions. Permissions continue to change across the lifecycle and usage needs.
+- Account recovery, identity federation, and assurance elevation must all protect continuity between the right person, the right account, and the right authenticator.

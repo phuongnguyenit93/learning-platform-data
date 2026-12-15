@@ -1,267 +1,267 @@
-# MFA recovery
+# MFA Recovery
 
-## 1. Khôi phục MFA là khôi phục khả năng chứng minh danh tính
+## 1. Recovering MFA Means Recovering the Ability to Prove Identity
 
-MFA recovery là quy trình giúp chủ thể lấy lại khả năng xác thực khi không còn sử dụng được các authenticator cần thiết. Trong PAM, đây là một đường nhạy cảm: người được khôi phục có thể tiếp cận vault, mở phiên quản trị hoặc kích hoạt quyền tạm trên hạ tầng quan trọng.
+MFA recovery is the workflow enabling a subject to regain authentication capability when required authenticators can no longer be used. In PAM, this is a sensitive path: a recovered user can access vaults, open administrative sessions, or activate temporary privileges on critical infrastructure.
 
-NIST phân biệt account recovery với đăng nhập thông thường. Sau khi hoàn tất recovery theo yêu cầu áp dụng, chủ thể có thể liên kết authenticator mới; sự kiện recovery phải có thông báo tương ứng. Nếu vẫn xác thực được bằng những authenticator phù hợp còn lại, một số thao tác thay thế thuộc quy trình liên kết authenticator thay vì account recovery toàn phần. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST distinguishes account recovery from normal sign-in. After completing recovery per applicable requirements, the subject may bind a new authenticator; the recovery event must generate corresponding notification. If authentication is still possible using remaining qualifying authenticators, some replacement operations belong to authenticator binding workflows rather than full account recovery. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Cần tách ba kết quả:
+Three outcomes must be separated:
 
-| Kết quả | Câu hỏi được giải quyết | Điều chưa được suy ra |
+| Outcome | Question Addressed | What Is Not Yet Inferred |
 |---|---|---|
-| Xác minh người yêu cầu | Có đủ căn cứ rằng đây là chủ thể của tài khoản không? | Đã có phương thức MFA mới hoạt động |
-| Đăng ký lại MFA | Authenticator mới đã được liên kết và kiểm tra chưa? | Mọi phiên cũ đã kết thúc |
-| Khôi phục sử dụng PAM | Chủ thể đã đáp ứng chính sách hiện hành để dùng quyền chưa? | Mọi quyền trước đây đều phải được cấp lại |
+| Verifying requester | Are there sufficient grounds that this is the account subject? | A working new MFA method already exists |
+| Re-enrolling MFA | Has the new authenticator been bound and tested? | All old sessions have terminated |
+| Restoring PAM usage | Does the subject satisfy current policy to use privileges? | All previous permissions must be re-granted |
 
-Một thao tác “reset MFA” trên giao diện có thể che giấu nhiều bước khác nhau. Nếu nó chỉ xóa phương thức cũ rồi cho đăng nhập bằng mật khẩu, đường recovery đã trở thành một đường hạ mức bảo vệ.
+An "MFA reset" button on a UI can conceal several distinct steps. If it merely removes the old method and allows signing in with a password, the recovery path has become a protection downgrade path.
 
-Bài học thuộc chương MFA, tập trung vào người quản trị và người có khả năng sử dụng quyền đặc biệt. Các luồng, trạng thái và thời hạn bên dưới là mô hình thiết kế tham khảo để kết hợp recovery với least privilege, JIT/JEA, vault, giám sát phiên và bằng chứng kiểm toán; không phải cấu hình của một sản phẩm cụ thể.
+This lesson belongs to the MFA chapter and focuses on administrators and users capable of exercising special privileges. The flows, states, and lifetimes below are reference design models for combining recovery with least privilege, JIT/JEA, vaulting, session monitoring, and audit evidence; they are not configuration for a specific product.
 
-## 2. Phân loại tình huống trước khi chọn cách xử lý
+## 2. Classify Scenarios Before Choosing Handling
 
-Không phải mọi sự cố “không vào được MFA” đều có cùng nguyên nhân hoặc cùng phạm vi ảnh hưởng.
+Not every "cannot pass MFA" incident shares the same root cause or blast radius.
 
-| Tình huống | Điều cần xác định | Hướng xử lý |
+| Scenario | What to Determine | Handling Direction |
 |---|---|---|
-| Authenticator chính hỏng, còn phương thức dự phòng phù hợp | Phương thức còn lại có đạt yêu cầu của thao tác thay thế không? | Xác thực và liên kết lại theo chính sách |
-| Mất điện thoại hoặc khóa bảo mật | Những credential và phiên nào nằm trên thiết bị? | Tiếp nhận mất thiết bị, đánh giá thu hồi, xác minh recovery |
-| Mất mọi phương thức | Có bằng chứng recovery hoặc quy trình tái xác minh nào đã được thiết lập? | Dùng tổ hợp phương pháp được chính sách chấp nhận |
-| Nghi tài khoản đã bị chiếm | Kẻ khác còn phiên, authenticator hay thông tin recovery nào? | Kết hợp recovery với ứng phó sự cố |
-| IdP hoặc dịch vụ MFA ngừng hoạt động | Là lỗi hạ tầng hay mất phương thức của một người? | Xử lý tính sẵn sàng và đường khẩn cấp riêng |
-| Đổi thiết bị có kế hoạch | Có thể liên kết thiết bị mới trước khi bỏ thiết bị cũ không? | Quy trình thay thế chủ động |
+| Primary authenticator broken, suitable backup exists | Does the remaining method meet replacement operation requirements? | Authenticate and re-bind per policy |
+| Phone or security key lost | Which credentials and sessions reside on the device? | Intaking device loss, evaluate revocation, verify recovery |
+| All methods lost | What recovery evidence or re-verification workflow is established? | Use policy-accepted combination of methods |
+| Suspected account compromise | Does another actor hold sessions, authenticators, or recovery info? | Combine recovery with incident response |
+| IdP or MFA service outage | Is it infrastructure failure or one user losing a method? | Handle availability and emergency paths separately |
+| Planned device swap | Can the new device be bound before retiring the old one? | Proactive replacement workflow |
 
-Cần ghi nhận thiết bị mất là một nguồn rủi ro, không chỉ một bất tiện đăng nhập. Tuy vậy, việc một người gửi yêu cầu recovery không đủ để hệ thống lập tức thay mọi yếu tố hoặc khóa mọi phiên của tài khoản được họ nêu.
+A lost device must be treated as a source of risk, not just a login inconvenience. Even so, a single user submitting a recovery request is not enough for the system to immediately swap every factor or lock every session of the named account.
 
-Có thể tách **tiếp nhận báo cáo** khỏi **quyết định hạn chế hoặc thu hồi**. Những hành động có tác động tới tài khoản phải dựa trên tín hiệu, thẩm quyền và chính sách đã xác định. Cách tách này giúp tránh để một bên chưa xác minh gây từ chối dịch vụ chỉ bằng cách gửi nhiều báo cáo giả.
+**Report intake** can be separated from **restriction or revocation decisions**. Actions impacting accounts must rely on signals, authority, and defined policies. This separation prevents an unverified party from causing denial of service merely by submitting repeated false reports.
 
-Với người dùng có cả tài khoản làm việc và tài khoản quản trị riêng, cần xác định đúng subject và quan hệ giữa chúng. Khôi phục tài khoản thông thường không tự khôi phục tài khoản đặc quyền hoặc mọi vai trò được liên kết.
+For users holding both regular work accounts and separate admin accounts, identify the exact subject and relationship between them. Recovering a regular account does not automatically recover privileged accounts or all linked roles.
 
-## 3. Chuẩn bị trước khi có sự cố
+## 3. Preparing Before an Incident Occurs
 
-### 3.1. Phương thức dự phòng cần được đăng ký và bảo quản
+### 3.1. Backup Methods Must Be Enrolled and Stored
 
-Đăng ký thêm một authenticator WebAuthn phù hợp có thể giúp người dùng duy trì khả năng xác thực khi mất thiết bị chính. Yubico nhấn mạnh rằng một đường cấp lại yếu có thể làm giảm giá trị của credential chống phishing; phương thức dự phòng cần được xét trong toàn bộ thiết kế. [Yubico — Account Recovery](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Account_Recovery.html)
+Registering an additional qualifying WebAuthn authenticator helps users maintain authentication capability when losing a primary device. Yubico emphasizes that a weak re-issuance path can undermine phishing-resistant credentials; backup methods must be considered within the full design. [Yubico — Account Recovery](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Account_Recovery.html)
 
-Trong PAM, cần kiểm kê phương thức dự phòng gắn với ai, loại nào được phép, có còn sử dụng được không và được thu hồi ra sao. Không dùng một khóa chung cho cả đội để thay danh tính cá nhân.
+In PAM, inventory who backup methods are attached to, which types are allowed, whether they remain usable, and how they are revoked. Do not use one shared key across a team in place of individual identity.
 
-Tách vị trí bảo quản giúp tránh mất đồng thời. Một recovery code được lưu cùng điện thoại chứa authenticator chính có thể mất theo cùng một sự cố. Việc tách cần phù hợp với mô hình lưu trữ và quy trình thực tế, không chỉ là lời nhắc trên màn hình.
+Separating storage locations prevents simultaneous loss. A recovery code stored on the same phone holding the primary authenticator can be lost in the same incident. Separation must fit storage models and real workflows, not just on-screen reminders.
 
-### 3.2. Thông tin liên hệ phải có vòng đời
+### 3.2. Contact Details Must Have a Lifecycle
 
-Địa chỉ thông báo, địa chỉ recovery và người liên hệ tin cậy có vai trò khác nhau. Một email nhận thông báo không tự là một phương thức đủ mạnh để lấy lại tài khoản quản trị.
+Notification addresses, recovery addresses, and trusted contacts serve different roles. A notification email is not automatically strong enough to take back an admin account.
 
-Cần xác minh việc thiết lập hoặc thay đổi các kênh theo chính sách, ghi lịch sử thay đổi cần thiết và cho chủ thể kiểm tra thông tin còn đúng. Không dùng ngay một số điện thoại vừa được người yêu cầu khai trong cuộc gọi làm bằng chứng rằng họ là chủ tài khoản.
+Verify setup or modification of channels per policy, log necessary change history, and let subjects check that details remain accurate. Do not immediately treat a phone number just stated by a caller as proof they own the account.
 
-Cũng không tự khôi phục một địa chỉ cũ chỉ vì nó từng tồn tại: địa chỉ đó có thể đã bị thay do không còn kiểm soát được. Dữ liệu lịch sử là đầu vào điều tra, không mặc nhiên là nơi an toàn để gửi bí mật mới.
+Nor should an old address automatically be restored simply because it existed before: that address may have been changed because control was lost. Historical data is an investigative input, not automatically a safe destination to send new secrets.
 
-### 3.3. Chuẩn bị quy trình cho người có quyền mạnh
+### 3.3. Preparing Workflows for High-Privilege Users
 
-Một quản trị viên IdP, người quản trị vault và người chỉ được mở một phiên hỗ trợ có thể cần quy trình khác nhau. Chính sách nên định nghĩa trước nhóm tài khoản, phương pháp recovery chấp nhận, bên có thẩm quyền và giới hạn sau recovery.
+An IdP administrator, vault administrator, and user permitted only one support session may need different workflows. Policy should pre-define account tiers, accepted recovery methods, authorized parties, and post-recovery restrictions.
 
-Nếu người duy nhất quản trị IdP mất toàn bộ phương thức, một quy trình phụ thuộc hoàn toàn vào chính người đó sẽ bế tắc. Cần chuẩn bị thẩm quyền dự phòng và đường vận hành khẩn cấp có kiểm soát, thay vì nghĩ tới khi sự cố đã xảy ra.
+If the sole IdP administrator loses all methods, a workflow depending entirely on that person will deadlock. Prepare backup authority and controlled emergency operational routes rather than figuring it out after an outage hits.
 
-## 4. Chọn bằng chứng phù hợp, tránh đếm nhiều tín hiệu cùng một nguồn
+## 4. Choosing Appropriate Evidence, Avoiding Counting Multiple Signals from One Source
 
-OWASP lưu ý rằng recovery cần giúp người dùng hợp lệ lấy lại quyền truy cập mà không tạo đường vượt MFA. Không có một phương án phù hợp cho mọi ứng dụng; cách xử lý phải xét mô hình rủi ro và khả năng kiểm soát người dùng. [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+OWASP notes that recovery must help legitimate users regain access without creating an MFA bypass. No single approach suits every application; handling must consider risk models and user controls. [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-### 4.1. Những nguồn có thể tham gia quy trình
+### 4.1. Sources That Can Participate in the Workflow
 
-Tùy chính sách và mức bảo đảm cần đạt, quy trình có thể sử dụng authenticator còn lại, mã recovery đã cấp trước, người liên hệ đã thiết lập hoặc tái thực hiện phần xác minh danh tính phù hợp.
+Depending on policy and target assurance level, the workflow may use a remaining authenticator, pre-issued recovery codes, established contacts, or re-performing appropriate identity verification.
 
-Không nên đọc danh sách này như một tập các lựa chọn mà mỗi mục luôn đủ khi đứng một mình. Số lượng, tổ hợp và điều kiện phải theo yêu cầu thực tế của tài khoản. Một mã recovery được chấp nhận cho ứng dụng thông thường chưa chắc đủ cho việc cấp lại phương thức của quản trị viên hạ tầng.
+Do not read this list as options where each item always suffices alone. Quantity, combinations, and conditions must match actual account requirements. A recovery code acceptable for an ordinary app may not suffice to re-issue an infrastructure admin's method.
 
-### 4.2. Nhiều tín hiệu không đồng nghĩa nhiều nguồn độc lập
+### 4.2. Multiple Signals Do Not Mean Multiple Independent Sources
 
-Ví dụ, email công ty, tin nhắn chat nội bộ và cuộc gọi từ một ứng dụng đều có thể nằm trên cùng chiếc điện thoại đang nghi bị chiếm. Thu thập cả ba không tự tạo ba bằng chứng độc lập.
+For example, corporate email, internal chat messages, and calls from an app may all sit on the exact phone suspected of compromise. Collecting all three does not create three independent pieces of evidence.
 
-Tương tự, các thông tin như tên quản lý, mã nhân viên hoặc dự án đang làm có thể giúp định tuyến hỗ trợ nhưng có thể đã được biết hoặc lộ từ trước. Không coi một tập câu trả lời dễ tìm là bằng chứng đủ để cấp lại MFA đặc quyền.
+Similarly, details like manager name, employee ID, or current project can help route support yet may already be known or leaked. Do not treat a set of easily discovered answers as sufficient proof to re-issue privileged MFA.
 
-Một cuộc gọi video cũng cần được đặt trong quy trình xác minh có quản lý. Nhận diện cảm tính hoặc người duyệt nói “tôi biết người này” không tự thay thế mọi yêu cầu bằng chứng.
+A video call also belongs inside a governed verification workflow. Subjective recognition or an approver saying "I know this person" does not replace all evidence requirements.
 
-### 4.3. Phê duyệt recovery khác với chứng minh danh tính
+### 4.3. Recovery Approval Differs from Identity Proofing
 
-Người quản lý có thể xác nhận nhân viên vẫn đang làm việc và cần khôi phục để tiếp tục nhiệm vụ. Chủ sở hữu dịch vụ có thể xác nhận tác động vận hành. Đây là thông tin về quan hệ và nhu cầu, chưa chắc chứng minh người đang gửi yêu cầu chính là nhân viên đó.
+A manager can confirm an employee still works there and needs recovery to continue duties. A service owner can confirm operational impact. That is information about relationship and need, not proof the requester is actually that employee.
 
-Nếu quy trình đòi hỏi hai người phê duyệt, phải có hai người đủ thẩm quyền và không tự duyệt theo quy tắc. Tuy nhiên, hai người cùng xác nhận một bộ bằng chứng không đáng tin vẫn không làm bộ bằng chứng đó trở nên chắc chắn.
+If a workflow requires two approvers, there must be two authorized people without self-approval per rules. Still, two people approving an untrustworthy evidence set does not make that evidence reliable.
 
-Trong mô hình PAM, cần lưu riêng **kết quả xác minh danh tính** và **quyết định cho phép recovery** để tránh nhầm hai việc.
+In the PAM model, store **identity verification results** separately from **decisions authorizing recovery** to avoid conflating the two.
 
-## 5. Mã recovery và token tạm thời
+## 5. Recovery Codes and Temporary Tokens
 
-### 5.1. Phân biệt các loại bí mật
+### 5.1. Distinguishing Secret Types
 
-| Loại | Chức năng | Cách xử lý đáng chú ý |
+| Type | Function | Notable Handling |
 |---|---|---|
-| Recovery code cấp trước | Bằng chứng dùng khi không còn phương thức thông thường | Giới hạn sử dụng, xác minh an toàn, quản lý cấp lại |
-| Recovery token cấp theo một case | Cho tiếp tục một bước cụ thể trong thời hạn hẹp | Gắn với case, subject, mục đích và trạng thái |
-| TOTP seed | Bí mật dùng để tính và kiểm tra OTP | Không thể quản lý như một mã recovery chỉ cần đối chiếu một lần |
-| QR đăng ký authenticator | Có thể chứa dữ liệu liên kết hoặc bí mật đăng ký | Không đưa vào ticket, recording hoặc log không phù hợp |
-| Credential của tài khoản đích | Cho truy cập máy, cơ sở dữ liệu hoặc dịch vụ | Thuộc vòng đời vault/PAM, không phải bí mật recovery của người dùng |
+| Pre-issued recovery code | Evidence used when normal methods are gone | Usage limits, secure verification, re-issuance management |
+| Case-scoped recovery token | Allows continuing one specific step within a narrow window | Bound to case, subject, purpose, and state |
+| TOTP seed | Secret used to compute and verify OTPs | Cannot be managed like a recovery code checked once |
+| Authenticator enrollment QR | May contain linking data or registration secrets | Do not place in tickets, recordings, or inappropriate logs |
+| Target account credential | Grants access to hosts, databases, or services | Belongs to vault/PAM lifecycle, not user recovery secrets |
 
-NIST yêu cầu saved recovery code được lưu dưới dạng băm phù hợp, chịu giới hạn thử và bị vô hiệu hóa sau sử dụng. Không áp dụng cách lưu này một cách máy móc cho những bí mật mà hệ thống cần sử dụng để tính toán, như TOTP seed. [NIST SP 800-63B-4 — Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes)
+NIST requires saved recovery codes to be stored appropriately hashed, rate-limited, and invalidated after use. Do not mechanically apply this storage approach to secrets the system needs for computation, such as TOTP seeds. [NIST SP 800-63B-4 — Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes)
 
-### 5.2. Token khôi phục cần có mục đích hẹp
+### 5.2. Recovery Tokens Need Narrow Purpose
 
-OWASP mô tả các thuộc tính như sinh ngẫu nhiên an toàn, độ dài phù hợp, lưu trữ an toàn, dùng một lần và hết hạn cho token/code của luồng reset. Đây là các nguyên tắc kỹ thuật hữu ích khi thiết kế token tạm, nhưng luồng reset mật khẩu không tự thay thế yêu cầu xác minh của MFA recovery. [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP describes properties such as secure random generation, adequate length, safe storage, single-use, and expiration for reset flow tokens/codes. These are useful technical principles when designing temporary tokens, yet password-reset flows do not replace MFA recovery verification requirements. [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Trong mô hình recovery của bài, token tạm chỉ cho phép hoàn tất một bước như liên kết authenticator mới. Nó không phải bearer credential để mở toàn bộ portal PAM.
+In this lesson's recovery model, a temporary token permits completing only one step such as binding a new authenticator. It is not a bearer credential to open the entire PAM portal.
 
-Máy chủ cần kiểm tra tối thiểu:
+At a minimum, the server must verify:
 
-- Đúng subject, tenant và recovery case còn hiệu lực.
-- Đúng mục đích và bước trong quy trình.
-- Đúng thời hạn, số lần sử dụng và phiên tương tác được ràng buộc theo thiết kế.
-- Case chưa bị hủy, thay thế hoặc thu hồi.
-- Các điều kiện xác minh và phê duyệt bắt buộc vẫn hợp lệ.
-- Không có thay đổi danh tính hoặc trạng thái rủi ro buộc đánh giá lại.
+- Right subject, tenant, and active recovery case.
+- Right purpose and step in the workflow.
+- Expiration, usage count, and bound interactive session per design.
+- Case has not been canceled, superseded, or revoked.
+- Mandatory verification and approval conditions remain valid.
+- No identity or risk state changes forcing re-evaluation.
 
-Không gửi token hoặc mã recovery trong lời bình ticket, log ứng dụng, tham số theo dõi hay notification cho nhiều người. Kênh hỗ trợ có thể lưu tham chiếu case và kết quả, thay vì giữ bí mật có thể sử dụng.
+Do not send tokens or recovery codes in ticket comments, application logs, tracking parameters, or multi-recipient notifications. Support channels can record case references and outcomes rather than holding usable secrets.
 
-### 5.3. Dùng một lần phải được thực thi ở máy chủ
+### 5.3. Single-Use Must Be Enforced Server-Side
 
-Hai request đồng thời có thể cùng trình một token. Việc kiểm tra “chưa dùng” rồi đánh dấu sau đó bằng hai thao tác không được bảo vệ có thể cho cả hai đi tiếp.
+Two concurrent requests may present the same token. Checking "unused" and marking it afterward in two unprotected operations can let both proceed.
 
-Hệ thống cần một cách tiêu thụ có điều kiện để chỉ một hành động hợp lệ giành được quyền sử dụng. Những bước phía sau cũng phải chống ghi trùng, tránh liên kết nhiều authenticator ngoài ý định khi client gửi lại do timeout.
+The system needs conditional consumption so only one valid action wins usage rights. Downstream steps must also prevent duplicate writes, avoiding binding extra authenticators unintentionally when clients retry after timeouts.
 
-Nếu đã tiêu thụ token nhưng việc liên kết thất bại, quy trình phải có trạng thái và cách tiếp tục an toàn. Không tự phục hồi token cũ thành chưa dùng mà bỏ qua khả năng nó đã bị sao chép hoặc sử dụng ở một nhánh khác.
+If a token was consumed yet binding failed, the workflow needs safe state tracking and continuation. Do not automatically revert the old token to unused while ignoring that it may have been copied or used in another branch.
 
-## 6. Luồng recovery cho tài khoản đặc quyền
+## 6. Recovery Flow for Privileged Accounts
 
-Một mô hình có thể tách các giai đoạn sau:
+A model can separate the following stages:
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận recovery case] --> B[Phân loại mất phương thức hoặc nghi xâm nhập]
-    B --> C[Đánh giá hạn chế và thu hồi cần thiết]
-    B --> D[Xác minh danh tính theo chính sách]
-    C --> E[Theo dõi kết quả từng lớp]
-    D --> F[Quyết định recovery đúng subject và phạm vi]
-    F -->|Chưa đủ điều kiện| G[Chờ, từ chối hoặc chuyển xử lý phù hợp]
-    F -->|Đủ điều kiện| H[Cấp phiên hoặc token chỉ cho đăng ký lại]
-    H --> I[Liên kết và kiểm tra authenticator mới]
-    I --> J[Xác thực mới theo chính sách quản trị]
-    J --> K[Kiểm tra điều kiện thu hồi và quyền hiện hành]
+    A[Intake recovery case] --> B[Classify lost method or suspected compromise]
+    B --> C[Evaluate necessary restrictions and revocations]
+    B --> D[Verify identity per policy]
+    C --> E[Track results across each layer]
+    D --> F[Recovery decision for exact subject and scope]
+    F -->|Ineligible| G[Hold, deny, or escalate appropriately]
+    F -->|Eligible| H[Issue session or token for re-enrollment only]
+    H --> I[Bind and verify new authenticator]
+    I --> J[Fresh authentication per admin policy]
+    J --> K[Check revocation conditions and current permissions]
     E --> K
-    K -->|Đủ điều kiện| L[Cho phép sử dụng PAM theo quyền còn hiệu lực]
-    K -->|Còn phần bắt buộc chưa xác nhận| M[Giữ hạn chế và tiếp tục đối soát]
+    K -->|Eligible| L[Allow PAM usage per valid permissions]
+    K -->|Mandatory items unconfirmed| M[Maintain restrictions and continue reconciliation]
 ```
 
-### 6.1. Tiếp nhận mà không lộ thông tin không cần thiết
+### 6.1. Intake Without Unnecessary Information Disclosure
 
-Một endpoint recovery công khai không nên giúp người lạ suy ra tài khoản nào tồn tại hoặc tài khoản nào là quản trị viên. Phản hồi, giới hạn gửi và cách hỗ trợ cần cân bằng giữa khả năng dùng thật và chống lạm dụng.
+A public recovery endpoint should not let strangers infer which accounts exist or which are administrators. Responses, rate limits, and support paths must balance legitimate usability with anti-abuse.
 
-Không khóa tài khoản ngay chỉ vì có một request chưa xác minh. Có thể đánh giá tín hiệu và áp dụng chính sách chống lạm dụng mà vẫn giữ đường báo mất cho chủ thể hợp lệ.
+Do not immediately lock an account merely on one unverified request. Evaluate signals and apply anti-abuse policies while preserving loss reporting for legitimate subjects.
 
-### 6.2. Cố định đối tượng và nội dung case
+### 6.2. Pinning Case Target and Contents
 
-Case cần có subject reference ổn định, tenant, lý do, loại phương thức bị ảnh hưởng, căn cứ xác minh và revision nếu nội dung có thể thay đổi.
+A case needs a stable subject reference, tenant, reason, affected method type, verification basis, and revision if contents can change.
 
-Nếu người yêu cầu đổi sang một tài khoản khác sau khi được xác minh, quyết định cũ không được áp dụng cho tài khoản mới. Thay người thụ hưởng, phạm vi hoặc căn cứ đáng kể cần được xử lý lại.
+If the requester switches to another account after verification, the old decision must not apply to the new account. Changing beneficiary, scope, or significant justification requires reprocessing.
 
-### 6.3. Phiên đăng ký lại có quyền tối thiểu
+### 6.3. Re-Enrollment Sessions Have Minimal Privileges
 
-Một phiên chỉ dùng để đăng ký lại có thể cho:
+A session strictly for re-enrollment may allow:
 
-- Xem phần thông tin tối thiểu cần để nhận biết tài khoản.
-- Liên kết một phương thức thuộc loại cho phép.
-- Xác nhận phương thức mới hoạt động.
-- Kết thúc quy trình hoặc báo vấn đề.
+- Viewing minimal details needed to recognize the account.
+- Binding one method of a permitted type.
+- Confirming the new method works.
+- Finishing the workflow or reporting an issue.
 
-Phiên đó không nên đồng thời cho đọc secret, đổi role, sửa địa chỉ recovery tùy ý, bỏ qua approval hoặc kích hoạt grant production.
+That session must not simultaneously allow reading secrets, changing roles, arbitrarily editing recovery addresses, bypassing approvals, or activating production grants.
 
-Giới hạn phải được kiểm tra ở API và các dịch vụ phía sau, không chỉ ẩn nút trên giao diện. Nếu một endpoint đọc vault chỉ kiểm tra “đã có session”, phiên recovery có thể trở thành đường lấy secret.
+Restrictions must be enforced in APIs and backend services, not only by hiding buttons in the UI. If a vault read endpoint only checks "has session", a recovery session can become a secret-extraction path.
 
-### 6.4. Hoàn tất cần xác thực lại và đánh giá quyền
+### 6.4. Completion Requires Reauthentication and Permission Evaluation
 
-Sau khi authenticator mới được liên kết, mô hình trong bài yêu cầu một lần xác thực mới theo chính sách quản trị. Phiên recovery được kết thúc hoặc mất hiệu lực theo thiết kế.
+After the new authenticator is bound, the lesson's model requires a fresh authentication per administrative policy. The recovery session is terminated or invalidated per design.
 
-Tiếp đó, PAM kiểm tra quyền hiện hành, trạng thái tài khoản, grant, điều kiện thiết bị và các giới hạn rủi ro. Recovery không khôi phục membership đã bị thu hồi, không kéo dài grant hết hạn và không xóa yêu cầu JIT/JEA.
+Next, PAM checks current permissions, account status, grants, device posture, and risk limits. Recovery does not restore revoked memberships, extend expired grants, or remove JIT/JEA requirements.
 
-## 7. Mất phương thức và nghi chiếm tài khoản cần hai cách nhìn khác nhau
+## 7. Lost Method vs. Suspected Account Compromise Require Two Different Perspectives
 
-Khi nghi tài khoản bị chiếm, đổi mật khẩu hoặc thêm một authenticator mới có thể chưa đủ: tác nhân khác có thể còn phiên hoạt động hoặc đã sửa thông tin recovery. OWASP khuyến nghị xét bằng chứng đã thiết lập độc lập, rà soát thay đổi trái phép và xử lý các phiên cùng đường recovery còn tồn tại. [OWASP — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
+When account compromise is suspected, changing a password or adding a new authenticator may be insufficient: another actor may still hold active sessions or have modified recovery details. OWASP recommends examining independently established evidence, reviewing unauthorized changes, and handling remaining sessions and recovery paths. [OWASP — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
 
-Với PAM, cần kiểm tra theo từng lớp:
+For PAM, inspect layer by layer:
 
-| Lớp | Ví dụ đối tượng cần xem xét |
+| Layer | Examples of Objects to Inspect |
 |---|---|
-| Danh tính | Authenticator, phương thức dự phòng, thông tin recovery, quyền hỗ trợ |
-| IdP | Phiên SSO, trạng thái tài khoản, kết quả xác thực có thể còn dùng |
-| Ứng dụng PAM | Phiên portal, token và các giao dịch chờ |
-| Grant | Quyền đang chờ kích hoạt, quyền đã cấp và hạn sử dụng |
-| Broker | Phiên quản trị đang chạy và khả năng reconnect |
-| Đích | Tài khoản, quyền tạm, token hoặc credential đã được tiết lộ |
-| Bằng chứng | Sự kiện thay đổi, phiên và hành động cần bảo toàn |
+| Identity | Authenticators, backup methods, recovery details, support permissions |
+| IdP | SSO sessions, account status, potentially reusable authentication results |
+| PAM application | Portal sessions, tokens, and pending transactions |
+| Grant | Pending activation permissions, granted privileges, and expiration |
+| Broker | Running administrative sessions and reconnect capability |
+| Target | Accounts, temporary rights, tokens, or disclosed credentials |
+| Evidence | Change events, sessions, and actions needing preservation |
 
-Phạm vi thu hồi phải dựa trên đối tượng chịu ảnh hưởng. Không đóng phiên của người khác chỉ vì họ dùng chung một IP NAT hoặc cùng một tài khoản đích được broker điều phối.
+Revocation scope must follow affected objects. Do not close another user's session solely because they share a NAT IP or a broker-managed target account.
 
-Nếu người dùng đã đọc một secret từ vault trong khoảng thời gian nghi vấn, cần đánh giá khả năng secret đó đã bị lấy và tiếp tục sử dụng ngoài PAM. Khi cần rotation hoặc thu hồi credential đích, phải xét consumer và tác động vận hành. Không mặc định reset MFA tự đổi credential trên mọi hệ thống.
+If the user read a secret from the vault during the suspect window, evaluate whether that secret was taken and continues to be used outside PAM. When target credential rotation or revocation is needed, assess consumers and operational impact. Do not assume an MFA reset automatically rotates credentials across every system.
 
-Việc bảo toàn bằng chứng cũng cần phù hợp với mức độ khẩn cấp. Không xóa lịch sử authenticator hoặc phiên chỉ để làm cho trang tài khoản trông “sạch”.
+Evidence preservation must also match urgency. Do not delete authenticator or session history merely to make the account page look "clean".
 
-## 8. Thu hồi phải có kết quả, không chỉ một lệnh đã gửi
+## 8. Revocation Must Produce Results, Not Just a Sent Command
 
-### 8.1. Phân biệt các mốc
+### 8.1. Distinguishing Milestones
 
-Một hệ thống có thể đã:
+A system may have:
 
-1. Ghi quyết định vô hiệu hóa authenticator.
-2. Gửi yêu cầu tới IdP.
-3. Được IdP xác nhận.
-4. Ngăn lần xác thực mới.
-5. Xử lý phiên đang tồn tại theo chính sách.
-6. Đối soát grant và phiên quản trị chịu ảnh hưởng.
+1. Recorded the decision to disable an authenticator.
+2. Sent the request to the IdP.
+3. Received IdP confirmation.
+4. Blocked new authentications.
+5. Handled existing sessions per policy.
+6. Reconciled affected grants and administrative sessions.
 
-Những mốc này không đồng nghĩa. Xóa credential record có thể chặn xác thực mới nhưng chưa kết thúc một cookie phiên đã phát hành. Đóng phiên portal cũng không tự chứng minh mọi phiên broker đã đóng.
+These milestones are not synonymous. Deleting a credential record may block new authentications without ending an already-issued session cookie. Closing a portal session also does not prove every broker session closed.
 
-Trạng thái nên phản ánh từng lớp: chờ xử lý, đã xác nhận, thất bại hoặc chưa biết. Không gom tất cả thành một cờ `mfa_reset=true`.
+Status should reflect each layer: pending, confirmed, failed, or unknown. Do not collapse everything into one `mfa_reset=true` flag.
 
-### 8.2. Tránh khôi phục lại quyền bởi sự kiện muộn
+### 8.2. Preventing Late Events from Restoring Access
 
-Recovery case có thể bị hủy hoặc thay thế trong khi một sự kiện “identity verified” vẫn đang được chuyển tới hệ thống khác. Thành phần nhận phải kiểm tra case revision, trạng thái và thời hạn hiện hành trước khi cấp token hoặc cho liên kết lại.
+A recovery case may be canceled or superseded while an "identity verified" event is still in flight to another system. The receiving component must verify current case revision, state, and expiration before issuing tokens or permitting re-binding.
 
-Một case mới có thể làm token của case cũ hết hiệu lực theo chính sách. Cần xác định quy tắc này rõ và đảm bảo những thành phần thực thi cùng hiểu nó.
+A new case may invalidate old case tokens per policy. Define this rule clearly and ensure enforcing components share the same interpretation.
 
-Thông báo được gửi lại không được tạo thêm một phiên đăng ký hoặc đặt lại số lần sử dụng. Một event ID giúp chống trùng, nhưng không thay thế kiểm tra trạng thái đối tượng.
+Retried notifications must not create extra enrollment sessions or reset usage counts. An event ID prevents duplicates, yet does not replace checking object state.
 
-### 8.3. Không tự gỡ hạn chế khi chưa đủ điều kiện
+### 8.3. Do Not Lift Restrictions Until Conditions Are Met
 
-Có thể cho người dùng đăng ký phương thức mới trong lúc một bước thu hồi đang chờ, nhưng việc trở lại thao tác quản trị cần theo điều kiện đã định nghĩa. Nếu policy yêu cầu xác nhận chấm dứt một lớp phiên nghi bị lạm dụng, bước đó chưa xong thì không báo recovery toàn bộ đã hoàn tất.
+A user may be permitted to enroll a new method while a revocation step is pending, yet returning to administrative operations must follow defined conditions. If policy requires confirming termination of a class of potentially abused sessions, do not report full recovery complete until that step finishes.
 
-Ngược lại, không nên buộc thu hồi những phần không liên quan chỉ để đạt một nhãn trạng thái chung. Cần ràng buộc phạm vi với case và đối tượng ảnh hưởng thực tế.
+Conversely, do not force revoking unrelated items just to reach a generic status label. Bind scope to the case and actually affected objects.
 
-## 9. Phân quyền cho helpdesk và người vận hành
+## 9. Permissions for Helpdesk and Operators
 
-Người có quyền recovery có khả năng tác động tới phương thức đăng nhập của người khác. Đây là một quyền đặc biệt cần được kiểm kê và kiểm soát trong chính nền tảng PAM/IdP.
+Personnel holding recovery permissions can affect other people's login methods. This is a special privilege that must be inventoried and controlled within the PAM/IdP platform itself.
 
-Một mô hình phân tách trách nhiệm có thể gồm:
+A separation-of-duties model can include:
 
-| Vai trò | Phạm vi |
+| Role | Scope |
 |---|---|
-| Nhân viên tiếp nhận | Tạo case, hướng dẫn, thu thập thông tin tối thiểu |
-| Người xác minh | Thực hiện phương pháp xác minh được ủy quyền |
-| Người quyết định | Cho phép bước recovery theo chính sách |
-| Dịch vụ thực thi | Cấp quyền đăng ký hẹp và xử lý trạng thái |
-| Người giám sát | Xem bằng chứng, đối soát và điều tra ngoại lệ |
+| Intake staff | Create case, guide user, collect minimal details |
+| Verifier | Execute authorized verification methods |
+| Decision maker | Authorize recovery steps per policy |
+| Execution service | Issue narrow enrollment permissions and manage state |
+| Reviewer/Monitor | View evidence, reconcile, and investigate exceptions |
 
-Không phải tổ chức nào cũng cần năm người khác nhau. Điều quan trọng là xác định những trách nhiệm nào không được tập trung, nhất là đối với tài khoản quản trị mạnh, và thực thi quy tắc thay vì chỉ ghi trong tài liệu.
+Not every organization needs five distinct people. What matters is identifying which responsibilities must not be concentrated, especially for powerful admin accounts, and enforcing rules rather than only documenting them.
 
-Các kiểm soát có thể gồm quyền hỗ trợ theo tenant và nhóm tài khoản, cấm tự recovery tài khoản của mình, xác thực mạnh của người hỗ trợ, JIT cho quyền reset và quyết định nhiều người đối với lớp tài khoản nhạy cảm.
+Controls can include scoping support permissions by tenant and account group, prohibiting self-recovery, strong authentication for support staff, JIT for reset privileges, and multi-party decisions for sensitive account tiers.
 
-Người hỗ trợ không nên biết hoặc nhập hộ mã recovery của người dùng khi giao thức có thể cho chủ thể trình trực tiếp tới hệ thống xác minh. Ticket và recording cuộc hỗ trợ cần tránh thu thập bí mật không cần thiết.
+Support staff should not know or enter recovery codes on a user's behalf when protocols allow the subject to present them directly to the verification system. Tickets and support call recordings must avoid capturing unnecessary secrets.
 
-Cũng cần quản trị quyền sửa quy trình recovery, thay danh sách người duyệt, thay thông tin liên hệ và bỏ qua bước xác minh. Nếu một người có thể tự sửa policy để reset tài khoản mạnh rồi sửa lại, việc bảo vệ riêng nút reset chưa đủ.
+Also govern permissions to edit recovery workflows, change approver lists, modify contact details, and skip verification steps. If someone can alter policy to reset a powerful account and change it back, protecting only the reset button is insufficient.
 
-## 10. Ví dụ hoàn chỉnh: kỹ sư trực ca mất khóa chính
+## 10. Complete Example: On-Call Engineer Loses Primary Key
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Kỹ sư vận hành báo mất khóa chính, không sử dụng được phương thức dự phòng và cần quay lại công việc quản trị hệ thống thanh toán. Tài khoản có thể kích hoạt grant production nhưng không có quyền thường trực trên mọi máy.
+An operations engineer reports losing their primary key, cannot use a backup method, and needs to return to payment system administration. The account can activate production grants yet has no standing privileges on any machine.
 
-Tổ chức có một policy recovery riêng cho nhóm này, gồm phương pháp xác minh được chấp nhận, quyết định của hai trách nhiệm độc lập, phiên đăng ký hẹp và kiểm tra thu hồi trước khi khôi phục dùng PAM. Ví dụ không tuyên bố quy trình đó tự đạt một mức bảo đảm tiêu chuẩn cụ thể.
+The organization has a dedicated recovery policy for this group, covering accepted verification methods, decisions by two independent authorities, a narrow enrollment session, and revocation checks before restoring PAM usage. The example does not claim that workflow automatically achieves a specific standard assurance level.
 
-### 10.2. Trạng thái case minh họa
+### 10.2. Illustrative Case State
 
 ```yaml
 recovery_case_ref: rc-oncall-518
@@ -291,118 +291,118 @@ containment:
   affected_pam_sessions: reconciliation_pending
 ```
 
-Đây là dữ liệu giả mô tả trạng thái máy chủ. Không có recovery code, token hoặc bí mật authenticator trong ví dụ. Những kết quả xác minh và quyết định phải do bên có thẩm quyền tạo, không nhận trực tiếp như bằng chứng từ payload client.
+This is mock data describing server state. No recovery codes, tokens, or authenticator secrets appear in the example. Verification and decision outcomes must be produced by authorized parties, never accepted directly as evidence from client payloads.
 
-### 10.3. Diễn biến
+### 10.3. Timeline
 
-1. Lúc 14:00 ngày 26-11-2026, UTC+07:00, hệ thống tiếp nhận báo mất và tạo case.
-2. Bộ phận có thẩm quyền đánh giá tín hiệu, xác định authenticator và phiên chịu ảnh hưởng.
-3. Lúc 14:03, việc vô hiệu hóa authenticator cũ được xác nhận; các lớp phiên tiếp tục được đối soát riêng.
-4. Lúc 14:12, phương pháp xác minh theo policy hoàn tất và được ghi bằng tham chiếu bằng chứng.
-5. Lúc 14:15, các quyết định bắt buộc cho phép đăng ký lại được ghi cho đúng revision.
-6. Lúc 14:16, cấp phiên đăng ký hẹp có hạn tới 14:26.
-7. Lúc 14:18, kỹ sư đăng ký và xác nhận authenticator mới trong giới hạn được phép.
-8. Lúc 14:20, kỹ sư thực hiện xác thực mới đáp ứng chính sách quản trị.
-9. PAM vẫn chặn kích hoạt grant khi phần đối soát phiên bắt buộc chưa hoàn tất.
-10. Lúc 14:22, kết quả cần thiết được xác nhận; PAM kiểm tra quyền hiện hành trước khi cho trở lại luồng thông thường.
+1. At 14:00 on 2026-11-26, UTC+07:00, the system intakes the loss report and creates a case.
+2. Authorized personnel evaluate signals, identifying affected authenticators and sessions.
+3. At 14:03, invalidation of the old authenticator is confirmed; session layers continue reconciling separately.
+4. At 14:12, policy verification methods complete and are recorded via evidence references.
+5. At 14:15, mandatory re-enrollment authorization decisions are recorded for the exact revision.
+6. At 14:16, a narrow enrollment session expiring at 14:26 is issued.
+7. At 14:18, the engineer enrolls and confirms a new authenticator within permitted limits.
+8. At 14:20, the engineer performs fresh authentication meeting administrative policy.
+9. PAM continues blocking grant activation while mandatory session reconciliation remains incomplete.
+10. At 14:22, required outcomes are confirmed; PAM checks current permissions before returning to normal workflows.
 
-Kỹ sư không được dùng phiên đăng ký hẹp để đọc secret trong khoảng 14:16–14:20. Cũng không tự có một grant mới chỉ vì recovery đã hoàn tất. Công việc production vẫn đi qua yêu cầu, phê duyệt, cửa sổ JIT và giới hạn JEA tương ứng.
+The engineer could not use the narrow enrollment session to read secrets between 14:16 and 14:20. Nor did a new grant appear automatically simply because recovery finished. Production work still traverses requests, approvals, JIT windows, and corresponding JEA restrictions.
 
-### 10.4. Các nhánh thất bại
+### 10.4. Failure Branches
 
-- Nếu bằng chứng chưa đủ: case chưa được cấp quyền đăng ký, dù công việc đang gấp.
-- Nếu phiên hết hạn trước khi hoàn tất: không tự kéo dài; xử lý lại theo trạng thái và điều kiện của case.
-- Nếu request gửi lại sau thành công: không tạo thêm authenticator ngoài giới hạn.
-- Nếu phát hiện dấu hiệu chiếm tài khoản: chuyển sang phạm vi ứng phó phù hợp, rà soát những thay đổi liên quan.
-- Nếu authenticator mới không thuộc loại cho phép: không coi là đã phục hồi mức xác thực yêu cầu.
-- Nếu thu hồi ở một lớp chưa xác nhận: trạng thái phản ánh phần còn chờ và giữ hạn chế bắt buộc.
+- If evidence is insufficient: case is not authorized for enrollment, even if work is urgent.
+- If session expires before completion: not automatically extended; reprocessed per case state and conditions.
+- If request retries after success: does not create extra authenticators beyond the limit.
+- If compromise indicators appear: transition to appropriate incident response scope, reviewing related changes.
+- If new authenticator is not of a permitted type: not treated as having restored required authentication levels.
+- If revocation at one layer remains unconfirmed: state reflects the pending portion and maintains mandatory restrictions.
 
-## 11. Recovery khi có sự cố hạ tầng và đường break-glass
+## 11. Recovery During Infrastructure Outages and Break-Glass Paths
 
-IdP mất dịch vụ không có nghĩa authenticator của tất cả người dùng cần được reset. Reset hàng loạt có thể không khôi phục tính sẵn sàng và còn làm thay đổi danh tính ngoài nhu cầu.
+An IdP service outage does not mean all users' authenticators need resetting. Mass resets may fail to restore availability while unnecessarily altering identities.
 
-Một kế hoạch khẩn cấp cần xác định:
+An emergency plan must define:
 
-- Hệ thống nào còn hoạt động khi IdP hoặc MFA gặp sự cố.
-- Danh tính khẩn cấp nào được dùng và ai được ủy quyền.
-- Credential dự phòng được bảo quản, kiểm soát tiếp cận và sử dụng ra sao.
-- Phạm vi quyền, thời hạn, bằng chứng và thông báo.
-- Cách đóng quyền, xử lý credential và hậu kiểm khi dịch vụ trở lại.
+- Which systems remain operational when the IdP or MFA suffers an outage.
+- Which emergency identities are used and who is authorized.
+- How backup credentials are stored, access-controlled, and used.
+- Privilege scope, time limits, evidence, and notifications.
+- How privileges are closed, credentials handled, and post-audit conducted when service returns.
 
-Đường break-glass cần được chuẩn bị để không phụ thuộc hoàn toàn vào thành phần đang lỗi. Tuy nhiên, tính độc lập đó không có nghĩa được bỏ mọi kiểm soát hoặc dùng tài khoản chung không thể truy vết.
+Break-glass routes must be prepared so they do not depend entirely on the failing component. However, that independence does not permit dropping all controls or using untraceable shared accounts.
 
-Một lần sử dụng quyền khẩn cấp cũng không tự làm mọi người dùng được bỏ MFA sau sự cố. Việc quay về chế độ thông thường cần xác nhận trạng thái, dọn quyền tạm và xử lý credential liên quan.
+Using emergency privileges once also does not allow all users to skip MFA after the outage. Returning to normal mode requires confirming state, cleaning temporary rights, and handling related credentials.
 
-Đối với workload, không dùng recovery của một nhân viên để cấp lại secret dịch vụ. Danh tính máy, credential ứng dụng và consumer cần quy trình vòng đời riêng, dù một người có thể được giao quyền thực hiện tác vụ đó qua PAM.
+For workloads, do not use employee recovery to re-issue service secrets. Machine identities, application credentials, and consumers need separate lifecycle workflows, even though a human may be authorized to perform that task through PAM.
 
-## 12. Bằng chứng, thông báo và quyền riêng tư
+## 12. Evidence, Notifications, and Privacy
 
-### 12.1. Audit cần nối được toàn bộ chuỗi
+### 12.1. Audits Must Connect the Entire Chain
 
 ```text
-Báo cáo hoặc yêu cầu recovery
-    -> Subject, tenant và phân loại sự cố
-    -> Phương pháp và kết quả xác minh
-    -> Quyết định cho phép đúng revision
-    -> Phiên đăng ký hẹp và lần sử dụng
-    -> Authenticator mới được liên kết
-    -> Xác thực mới theo chính sách
-    -> Thu hồi và đối soát các lớp chịu ảnh hưởng
-    -> Kết quả khôi phục sử dụng PAM
+Recovery report or request
+    -> Subject, tenant, and incident classification
+    -> Verification method and outcome
+    -> Authorization decision on exact revision
+    -> Narrow enrollment session and usage
+    -> Newly bound authenticator
+    -> Fresh authentication per policy
+    -> Revocation and reconciliation of affected layers
+    -> PAM usage restoration outcome
 ```
 
-Nên giữ actor thực tế, người được hỗ trợ, timestamp máy chủ, policy reference, case revision, đối tượng thay đổi và kết quả. Nếu người hỗ trợ hành động thay, audit phải thể hiện cả hai danh tính.
+Retain actual actor, assisted user, server timestamps, policy reference, case revision, modified objects, and outcome. When support staff act on someone's behalf, audits must reflect both identities.
 
-Không ghi mã recovery, QR có secret, PIN, private key hoặc token còn dùng được. Bằng chứng định danh cũng có thể chứa dữ liệu cá nhân; nên lưu theo phạm vi cần thiết và dùng tham chiếu kiểm soát truy cập thay vì sao chép vào mọi ticket.
+Do not log recovery codes, QR codes with secrets, PINs, private keys, or still-usable tokens. Identity evidence can also contain personal data; store within necessary scope using access-controlled references rather than copying into every ticket.
 
-### 12.2. Notification là khả năng phát hiện, không phải phép xác minh
+### 12.2. Notifications Are Detection Capability, Not Verification
 
-Thông báo có thể cho chủ thể biết case được tạo, phương thức thay đổi hoặc recovery đã hoàn tất, kèm cách báo cáo sự kiện không nhận ra. Nội dung không cần tiết lộ secret hoặc toàn bộ bằng chứng định danh.
+Notifications can inform subjects that a case was created, a method changed, or recovery completed, along with how to report unrecognized events. Contents need not expose secrets or full identity evidence.
 
-Việc thông báo đã được gửi không chứng minh chủ thể đã nhận hoặc chấp thuận. Nếu một bước yêu cầu phản hồi xác minh, phải thiết kế rõ giao thức và kênh tương ứng.
+Sending a notification does not prove the subject received or approved it. If a step requires verification feedback, explicitly design the corresponding protocol and channel.
 
-Một kênh nghi bị chiếm cũng không phải nơi an toàn để gửi credential mới. Có thể cần nhiều địa chỉ hoặc kênh theo chính sách, nhưng phải tránh phát tán dữ liệu nhạy cảm cho người không có trách nhiệm.
+A channel suspected of compromise is also unsafe for sending new credentials. Multiple addresses or channels may be needed per policy, while avoiding broadcasting sensitive data to uninvolved parties.
 
-### 12.3. Đo kết quả thay vì chỉ đo tốc độ reset
+### 12.3. Measure Outcomes Rather Than Only Reset Speed
 
-Các số liệu hữu ích có thể gồm tỷ lệ case hoàn tất đúng policy, thời gian xác minh, thời gian thu hồi được xác nhận, số case còn phần chưa đối soát, số lần thử dùng lại token và những recovery không được chủ thể nhận ra.
+Useful metrics include percentage of cases completed per policy, verification duration, time until revocation confirmation, number of cases with unreconciled items, token replay attempts, and recoveries unrecognized by subjects.
 
-Thời gian xử lý nhanh có ý nghĩa vận hành, nhưng nếu dùng nó làm mục tiêu duy nhất, người hỗ trợ có thể bị thúc đẩy bỏ kiểm tra. Cần xem cả khả năng phục hồi công việc và khả năng giữ đúng ranh giới quyền.
+Fast turnaround matters operationally, yet if used as the sole target, support staff may feel pressured to skip checks. Consider both work restoration capability and adherence to privilege boundaries.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Reset MFA rồi cho dùng mật khẩu vào production | Recovery trở thành đường hạ mức | Chỉ cấp bước đăng ký hẹp, yêu cầu xác thực mới phù hợp |
-| Tin số điện thoại mới do người gọi khai | Gửi quyền khôi phục cho đối tượng chưa xác minh | Dùng quy trình và nguồn đã được kiểm tra |
-| Người quản lý duyệt là đủ mọi bằng chứng | Nhầm nhu cầu nghiệp vụ với danh tính | Tách xác minh và quyết định |
-| Một token dùng được nhiều lần | Có thể đăng ký thêm ngoài ý định | Tiêu thụ có điều kiện và chống ghi trùng |
-| Xóa authenticator được coi là sign-out toàn bộ | Phiên hoặc grant cũ vẫn hoạt động | Theo dõi và đối soát từng lớp |
-| Đổi mật khẩu đích sau mọi recovery | Có thể gây gián đoạn không cần thiết | Xét phạm vi nghi bị lộ và consumer trước khi rotation |
-| Khôi phục mọi quyền cũ | Làm sống lại quyền đã hết hoặc bị thu hồi | Kiểm tra quyền hiện hành sau recovery |
-| Lưu mã trong ticket để dễ hỗ trợ | Secret lan sang người xem và export | Chỉ lưu tham chiếu và kết quả |
-| Cứ tạo case là khóa ngay tài khoản | Cho phép gây gián đoạn từ báo cáo giả | Tách tiếp nhận, đánh giá và hành động có thẩm quyền |
-| Giữ bản sao phương thức cũ để “hoàn tác” tùy ý | Có thể đưa bí mật nghi bị lộ trở lại | Thiết kế tiến trình phục hồi an toàn và giữ lịch sử thay đổi |
+| Reset MFA then allow password login into production | Recovery becomes a downgrade path | Issue only a narrow enrollment step; require fresh compliant authentication |
+| Trust new phone number given by caller | Sends recovery rights to an unverified party | Use verified workflows and sources |
+| Manager approval treated as all evidence | Conflates business need with identity | Separate verification from decision |
+| Single token usable multiple times | Enables unintended extra enrollments | Conditional consumption and duplicate-write prevention |
+| Removing authenticator treated as full sign-out | Old sessions or grants remain active | Track and reconcile layer by layer |
+| Rotate target passwords after every recovery | Can cause unnecessary disruption | Assess exposure scope and consumers before rotation |
+| Restore all old permissions | Resurrects expired or revoked rights | Check current permissions after recovery |
+| Store codes in tickets for easy support | Secrets leak to viewers and exports | Store only references and outcomes |
+| Lock account immediately on every case creation | Allows DoS via fake reports | Separate intake, evaluation, and authorized action |
+| Keep copies of old methods for arbitrary "undo" | Can reintroduce suspected compromised secrets | Design safe forward recovery and keep change history |
 
-## 14. Thực hành thiết kế một recovery case trong lab
+## 14. Practice Designing a Recovery Case in Lab
 
-Chọn một tài khoản lab có thể mở phiên quản trị thử nghiệm, không có quyền production. Mô tả tình huống mất authenticator chính và lập một recovery case chỉ bằng dữ liệu giả.
+Select a lab account capable of opening a test administrative session without production privileges. Describe a scenario of losing the primary authenticator and build a recovery case using mock data only.
 
-Đầu ra thực hành gồm danh tính được khôi phục, phương pháp xác minh chấp nhận, người có thẩm quyền, quyền của phiên đăng ký, thời hạn và các điều kiện cho phép trở lại PAM. Xác định riêng authenticator, phiên, grant và credential đích có thể chịu ảnh hưởng.
+Practice outputs include the recovered identity, accepted verification methods, authorized parties, enrollment session permissions, expiration, and conditions permitting return to PAM. Identify separately which authenticators, sessions, grants, and target credentials might be affected.
 
-Sau đó, kiểm tra các tình huống:
+Then test these scenarios:
 
-| Tình huống | Hành vi cần xác nhận |
+| Scenario | Behavior to Verify |
 |---|---|
-| Chỉ còn authenticator dự phòng đủ điều kiện | Đi theo quy trình thay thế phù hợp, không tự hạ mức |
-| Chưa đủ bằng chứng identity | Không cấp quyền đăng ký mới |
-| Hai request dùng cùng token | Chỉ một hành động hợp lệ được tiếp tục |
-| Case đổi subject hoặc revision | Quyết định cũ không áp dụng nhầm |
-| Phiên đăng ký gọi API vault | Bị từ chối |
-| Authenticator mới đăng ký xong nhưng chưa xác thực mới | Chưa tự có quyền quản trị |
-| Sự kiện case cũ đến sau khi hủy | Không phục hồi quyền |
-| Thu hồi phiên broker chưa xác nhận | Giữ trạng thái và hạn chế theo policy |
-| Recovery hoàn tất nhưng grant đã hết hạn | Không kéo dài hoặc cấp lại grant |
-| Có dấu hiệu tài khoản bị chiếm | Rà soát phạm vi và xử lý theo luồng ứng phó |
+| Qualifying backup authenticator remains | Follows appropriate replacement workflow without downgrading |
+| Insufficient identity evidence | New enrollment permission not granted |
+| Two requests use same token | Only one valid action proceeds |
+| Case changes subject or revision | Old decision not misapplied |
+| Enrollment session calls vault API | Denied |
+| New authenticator enrolled without fresh authentication | Does not yet hold administrative privileges |
+| Old case event arrives after cancellation | Does not restore access |
+| Broker session revocation unconfirmed | Maintains state and restrictions per policy |
+| Recovery finishes while grant expired | Does not extend or re-issue grant |
+| Account compromise signs present | Scope reviewed and handled per response flow |
 
-Kết quả cần chứng minh người dùng lấy lại được khả năng xác thực mà không tạo một quyền quản trị vượt phạm vi. Một case chỉ được xem là hoàn tất theo mô hình khi phương thức mới hoạt động, các điều kiện bắt buộc đã được xác nhận và PAM tiếp tục kiểm tra quyền hiện hành ở lần sử dụng tiếp theo.
+Results must prove the user regains authentication capability without creating out-of-scope administrative privileges. A case is considered complete under the model only when the new method works, mandatory conditions are confirmed, and PAM continues checking current permissions on subsequent use.

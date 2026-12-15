@@ -1,301 +1,301 @@
-# DHCP snooping
+# DHCP Snooping
 
-**DHCP snooping** là một tính năng bảo mật thường được triển khai trên switch lớp 2 hoặc thiết bị chuyển mạch có hỗ trợ, nhằm **kiểm tra và kiểm soát các thông điệp DHCP đi qua những cổng được chỉ định**. Mục đích quan trọng nhất là ngăn một thiết bị ở cổng người dùng đóng vai **DHCP server trái phép** (*rogue DHCP server*) và cấp phát thông tin cấu hình mạng sai cho những máy khác.
+**DHCP snooping** is a security feature commonly deployed on Layer-2 switches or supporting network switches to **inspect and control DHCP messages traversing designated ports**. Its primary objective is to prevent a device on a user-facing port from acting as an **unauthorized DHCP server** (*rogue DHCP server*) and distributing bogus network configuration to other hosts.
 
-Ngoài việc lọc thông điệp DHCP, nhiều triển khai DHCP snooping còn xây dựng **bảng ánh xạ IP–MAC–VLAN–cổng–thời hạn thuê địa chỉ** (*DHCP snooping binding table*). Bảng này có thể phục vụ các kiểm soát khác như **Dynamic ARP Inspection (DAI)** và **IP Source Guard**, giúp hạn chế một số hành vi giả mạo địa chỉ và di chuyển ngang trong mạng nội bộ.
+Beyond filtering DHCP messages, many DHCP snooping implementations also build an **IP–MAC–VLAN–port–lease binding table** (*DHCP snooping binding table*). This table can feed other controls such as **Dynamic ARP Inspection (DAI)** and **IP Source Guard**, helping curb certain address-spoofing and lateral-movement behaviors inside the internal network.
 
-Trong module **SECURITY_NETWORK_SECURITY**, DHCP snooping đóng vai trò bảo vệ **ranh giới truy cập của thiết bị đầu cuối**. Nó bổ sung cho phân đoạn VLAN, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi và chính sách cloud. Tuy nhiên, **DHCP snooping không mã hóa DHCP, không xác thực mật mã máy chủ DHCP và không thay thế việc bảo vệ chính hạ tầng cấp phát địa chỉ**.
+Within the **SECURITY_NETWORK_SECURITY** module, DHCP snooping protects the **endpoint access boundary**. It complements VLAN segmentation, firewalls, VPNs, IDS/IPS, network access authentication, DNS protection, Wi-Fi controls, and cloud policies. However, **DHCP snooping does not encrypt DHCP, does not cryptographically authenticate DHCP servers, and does not replace protecting the address-allocation infrastructure itself**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích DHCPv4 cấp phát địa chỉ qua quá trình **Discover–Offer–Request–ACK (DORA)**.
-2. Mô tả vì sao rogue DHCP có thể làm mất kết nối hoặc điều hướng lưu lượng qua gateway/DNS ngoài ý muốn.
-3. Phân biệt **trusted port** và **untrusted port** trong DHCP snooping, tránh nhầm chúng với VLAN hoặc trạng thái xác thực người dùng.
-4. Giải thích cách switch kiểm tra thông điệp DHCP và tạo, cập nhật, xóa binding.
-5. Hiểu liên hệ giữa DHCP snooping, **DHCP relay**, **Option 82**, **DAI** và **IP Source Guard**.
-6. Thiết kế sơ đồ cổng/VLAN cho mạng nhân viên, khách và thiết bị IoT, xác định đúng đường tới DHCP server.
-7. Xây dựng chính sách, log, phép kiểm thử và kế hoạch rollback không làm gián đoạn việc cấp phát IP.
-8. Nhận biết giới hạn với **IP tĩnh, DHCPv6, IPv6 Router Advertisement, mạng ảo, Wi-Fi và cloud**.
+1. Explain how DHCPv4 allocates addresses via **Discover–Offer–Request–ACK (DORA)**.
+2. Describe why rogue DHCP can cause outages or divert traffic through unintended gateways/DNS.
+3. Distinguish **trusted ports** and **untrusted ports** in DHCP snooping without confusing them with VLANs or user authentication states.
+4. Explain how switches inspect DHCP messages and create, update, and purge bindings.
+5. Understand the relationships among DHCP snooping, **DHCP relay**, **Option 82**, **DAI**, and **IP Source Guard**.
+6. Design port/VLAN layouts for employee, guest, and IoT networks, accurately mapping paths to DHCP servers.
+7. Build policies, logging, test cases, and rollback plans that avoid disrupting IP allocation.
+8. Recognize limitations regarding **static IPs, DHCPv6, IPv6 Router Advertisements, virtual networks, Wi-Fi, and cloud**.
 
-## 2. Ôn lại DHCPv4 trước khi nói về bảo mật
+## 2. Reviewing DHCPv4 Before Discussing Security
 
-**Dynamic Host Configuration Protocol (DHCP)** là giao thức hỗ trợ tự động cấp thông số mạng cho client. Với DHCPv4, dữ liệu thường gồm địa chỉ IPv4, subnet mask, default gateway, DNS resolver, thời gian thuê địa chỉ (*lease*) và các tùy chọn khác.
+**Dynamic Host Configuration Protocol (DHCP)** automates distributing network parameters to clients. For DHCPv4, this typically includes an IPv4 address, subnet mask, default gateway, DNS resolvers, lease duration, and other options.
 
-Trong trường hợp client chưa có địa chỉ IPv4 và server có thể phục vụ yêu cầu, quy trình thường được mô tả bằng **DORA**:
+When a client lacks an IPv4 address and a server can serve its request, the process is normally described as **DORA**:
 
-| Bước | Thông điệp | Ý nghĩa |
+| Step | Message | Meaning |
 | --- | --- | --- |
-| 1 | **DHCPDISCOVER** | Client tìm DHCP server sẵn có |
-| 2 | **DHCPOFFER** | Server đề nghị địa chỉ và thông số cấu hình |
-| 3 | **DHCPREQUEST** | Client yêu cầu địa chỉ/đề nghị đã chọn |
-| 4 | **DHCPACK** | Server xác nhận cấp phát và thời hạn lease |
+| 1 | **DHCPDISCOVER** | Client locates available DHCP servers |
+| 2 | **DHCPOFFER** | Server proposes an address and configuration parameters |
+| 3 | **DHCPREQUEST** | Client requests the chosen address/offer |
+| 4 | **DHCPACK** | Server confirms allocation and lease duration |
 
 ~~~mermaid
 sequenceDiagram
     participant C as DHCP client
-    participant S as DHCP server hợp lệ
+    participant S as Authorized DHCP server
     C->>S: DHCPDISCOVER
     S-->>C: DHCPOFFER
     C->>S: DHCPREQUEST
     S-->>C: DHCPACK
-    Note over C: Cấu hình IPv4, gateway, DNS và lease
+    Note over C: Configure IPv4, gateway, DNS, and lease
 ~~~
 
-DHCPv4 chủ yếu sử dụng **UDP 67 phía server** và **UDP 68 phía client**. Giai đoạn đầu có thể sử dụng broadcast; trong quá trình gia hạn lease, client và server có thể trao đổi unicast. Nếu có **DHCP relay**, luồng server–relay có thể sử dụng UDP 67 ở hai đầu. Do đó không nên mô tả mọi DHCP packet đều bắt buộc là broadcast hoặc có cùng một cặp cổng nguồn/đích.
+DHCPv4 primarily uses **UDP 67 on the server** and **UDP 68 on the client**. Initial exchanges may use broadcast; during lease renewal, client and server may communicate via unicast. With a **DHCP relay**, server–relay traffic can use UDP 67 on both ends. Thus, never describe every DHCP packet as necessarily broadcast or using identical source/destination port pairs.
 
-Ngoài DORA còn có các thông điệp và tình huống khác:
+Beyond DORA, other messages and cases exist:
 
-- **DHCPNAK:** server từ chối yêu cầu hoặc cho biết cấu hình không hợp lệ.
-- **DHCPRELEASE:** client thông báo không còn sử dụng lease; điều này có thể ảnh hưởng việc cập nhật binding tùy thiết bị.
-- **DHCPDECLINE:** client báo địa chỉ được đề nghị có vấn đề.
-- **DHCPINFORM:** client đã có địa chỉ nhưng cần nhận thêm thông tin cấu hình.
-- **Gia hạn lease (renew/rebind):** không nhất thiết lặp lại đầy đủ Discover–Offer–Request–ACK.
+- **DHCPNAK:** server rejects a request or signals invalid configuration.
+- **DHCPRELEASE:** client notifies that it is relinquishing its lease; depending on the switch, this may trigger binding updates.
+- **DHCPDECLINE:** client reports an issue with an offered address.
+- **DHCPINFORM:** client already holding an address requests additional configuration parameters.
+- **Lease renewal (renew/rebind):** does not necessarily repeat full Discover–Offer–Request–ACK.
 
-**Điểm cần nhớ:** một máy có được địa chỉ IP không đủ để chứng minh nó nhận thông số từ DHCP server được phép. DHCP snooping được thiết kế để áp đặt kiểm soát tại đường truy cập trước khi những thông số không đáng tin cậy đến client.
+**Key takeaway:** obtaining an IP address does not prove a host received parameters from an authorized DHCP server. DHCP snooping is designed to enforce access-path controls before untrusted parameters reach clients.
 
-## 3. Rogue DHCP server là gì và nguy hiểm ra sao?
+## 3. What Is a Rogue DHCP Server and Why Is It Dangerous?
 
-**Rogue DHCP server** là một thiết bị hoặc phần mềm cấp thông số DHCP cho các client trong mạng mà **không được chủ mạng cho phép thực hiện vai trò đó**. Nó có thể xuất hiện do cấu hình nhầm, chẳng hạn người dùng cắm router gia đình có bật DHCP vào mạng văn phòng, hoặc do hành vi cố ý làm sai lệch cấu hình của máy khác.
+A **rogue DHCP server** is any device or software issuing DHCP parameters to clients **without authorization from the network owner**. It can arise from misconfiguration—such as an employee plugging a home router with DHCP enabled into an office drop—or from deliberate attempts to corrupt other hosts' network configuration.
 
-Một DHCP server trái phép có thể phát:
+An unauthorized DHCP server can distribute:
 
-- Địa chỉ thuộc subnet không phù hợp, khiến client không liên lạc đúng với dịch vụ.
-- **Default gateway** không mong muốn, có khả năng làm thay đổi đường đi của traffic.
-- **DNS resolver** ngoài chính sách, khiến quá trình phân giải tên bị ảnh hưởng hoặc bị theo dõi trong một số tình huống.
-- Các DHCP option khác không phù hợp với yêu cầu quản trị mạng.
+- Addresses from an unsuitable subnet, breaking legitimate service reachability.
+- An unintended **default gateway**, potentially altering traffic paths.
+- An unapproved **DNS resolver**, corrupting name resolution or enabling query monitoring in certain scenarios.
+- Other DHCP options inconsistent with network administration policies.
 
-Nếu một client chấp nhận cấu hình sai, hệ quả có thể là **mất mạng**, truy cập nhầm dịch vụ hoặc lưu lượng đi qua thành phần không được phê duyệt. Tuy nhiên, một bản ghi DNS/gateway bất thường **không tự chứng minh có tấn công**: cấu hình sai từ thiết bị được phép cũng có thể tạo triệu chứng tương tự.
+If a client accepts bogus configuration, outcomes include **loss of connectivity**, reaching wrong services, or traffic traversing an unapproved component. However, an anomalous DNS/gateway record **does not by itself prove an attack**: misconfiguration on an authorized device can produce identical symptoms.
 
-### 3.1. Vì sao client có thể nhận đề nghị không mong muốn?
+### 3.1. Why Can Clients Accept Unwanted Offers?
 
-Ở giai đoạn khám phá DHCPv4, client thường chưa có thông tin xác thực máy chủ ở cấp ứng dụng. Trong mạng lớp 2 không có kiểm soát bổ sung, các server có thể cùng nghe được Discover và phát Offer. Client có thể xử lý một trong các đề nghị tùy implementation và trạng thái phiên.
+During DHCPv4 discovery, clients generally lack application-layer server authentication. On an uncontrolled Layer-2 network, multiple servers can hear Discover and emit Offers. Clients select among offers depending on implementation and session state.
 
-DHCP snooping không nhằm “bảo server nào trả lời nhanh nhất”; nó **lọc các thông điệp DHCP theo vị trí nguồn đi vào switch** để các cổng người dùng không được tự đóng vai đường cung cấp DHCP server.
+DHCP snooping does not try to "make the real server answer faster"; it **filters DHCP messages by ingress switch port** so user-facing ports cannot act as paths supplying DHCP server replies.
 
-### 3.2. Những mối đe dọa liên quan
+### 3.2. Related Threats
 
-| Tình huống | Mục tiêu hoặc hậu quả | DHCP snooping giúp gì? |
+| Scenario | Objective or Consequence | How DHCP Snooping Helps |
 | --- | --- | --- |
-| Router gia đình phát DHCP vào VLAN nhân viên | Cấp gateway/DNS sai, gián đoạn kết nối | Chặn server-origin DHCP từ cổng không tin cậy |
-| Thiết bị cố ý phát Offer/ACK trái phép | Thay cấu hình của client | Giảm khả năng thông điệp server giả đến máy khác |
-| Client phát nhiều yêu cầu DHCP không hợp lệ hoặc bất thường | Tăng tải server/switch, có thể làm cạn pool | **Rate limit / kiểm tra** có thể hỗ trợ, nhưng không bảo đảm chặn mọi dạng cạn pool |
-| Máy tự đặt IP tĩnh trùng hoặc giả danh host khác | Xung đột, giả mạo IP | DHCP snooping **không tự chặn**; cần IP Source Guard/DAI, NAC hoặc kiểm soát bổ sung |
-| Thiết bị gửi quảng bá IPv6 Router Advertisement trái phép | Client IPv6 dùng gateway/prefix không mong muốn | DHCP snooping cho DHCPv4 **không giải quyết**; cần RA Guard và các biện pháp IPv6 tương ứng |
+| Home router serves DHCP onto employee VLAN | Supplies wrong gateway/DNS, breaks connectivity | Drops server-origin DHCP from untrusted ports |
+| Device intentionally emits spoofed Offer/ACK | Alters client configuration | Reduces chance of rogue server replies reaching other hosts |
+| Client floods invalid or abnormal DHCP requests | Loads server/switch, potentially exhausting pools | **Rate limits / inspection** help, though they cannot block all pool exhaustion |
+| Host statically assigns duplicate or spoofed IP | Conflicts, IP spoofing | DHCP snooping **does not block this alone**; requires IP Source Guard/DAI, NAC, or extra controls |
+| Device sends unauthorized IPv6 Router Advertisements | IPv6 clients adopt unintended gateway/prefix | DHCPv4 snooping **does not address this**; requires RA Guard and IPv6 controls |
 
-**DHCP snooping là cơ chế giảm rủi ro tại mạng truy cập, không phải hệ thống phát hiện và xử lý mọi hành vi độc hại ở L2/L3.**
+**DHCP snooping is an access-network risk-reduction control, not a catch-all detector/mitigator for all malicious L2/L3 activity.**
 
-## 4. Trusted port và untrusted port
+## 4. Trusted Ports vs. Untrusted Ports
 
-Điểm then chốt của DHCP snooping là phân loại các **cổng ingress** trên switch.
+The core concept of DHCP snooping is classifying **ingress ports** on a switch.
 
-### 4.1. Untrusted port
+### 4.1. Untrusted Port
 
-**Untrusted port** thường là cổng nối tới thiết bị đầu cuối như laptop, máy in, thiết bị IoT hoặc thiết bị khách. Cổng này có thể gửi thông điệp DHCP ở vai trò client theo chính sách, nhưng **không được phép đưa các thông điệp xuất phát từ DHCP server hợp lệ vào mạng** qua cổng đó.
+An **untrusted port** is typically a port connecting end-user devices such as laptops, printers, IoT devices, or guest gear. This port may send client-role DHCP messages per policy, but is **not permitted to inject authoritative DHCP server messages** into the network.
 
-Ví dụ: một DHCPOFFER hoặc DHCPACK đi **vào switch từ cổng access người dùng** có thể bị DHCP snooping loại bỏ. Danh sách thông điệp bị kiểm tra hoặc loại bỏ còn phụ thuộc sản phẩm và cấu hình.
+For example, a DHCPOFFER or DHCPACK **entering the switch from a user access port** can be dropped by DHCP snooping. The exact list of inspected or dropped messages depends on vendor and configuration.
 
-### 4.2. Trusted port
+### 4.2. Trusted Port
 
-**Trusted port** là cổng được cấu hình cho phép nhận **thông điệp DHCP phía server hoặc đường relay hợp lệ**. Đây có thể là:
+A **trusted port** is configured to permit **server-side DHCP messages or valid relay paths**. Examples include:
 
-- Cổng nối trực tiếp tới DHCP server đã được phê duyệt.
-- Uplink tới thiết bị phân phối/router chứa DHCP relay.
-- Uplink nhận lưu lượng DHCP server từ mạng hạ tầng theo topology được xác minh.
+- A port directly connected to an approved DHCP server.
+- An uplink toward a distribution switch/router hosting a DHCP relay.
+- An uplink receiving DHCP server traffic from infrastructure per verified topology.
 
-**Trusted không đồng nghĩa an toàn tuyệt đối.** Nếu một nguồn DHCP giả lọt vào từ chính đường đang được tin cậy, DHCP snooping tại switch đó có thể không ngăn được. Vì vậy chỉ đánh dấu trusted sau khi xác minh đường đi và bảo vệ chính đường uplink.
+**Trusted does not mean unconditionally safe.** If a rogue DHCP source enters along an already-trusted path, snooping on that switch cannot stop it. Only mark ports trusted after verifying the path and securing the uplinks themselves.
 
-### 4.3. Tình huống cần cân nhắc kỹ
+### 4.3. Edge Cases Requiring Careful Assessment
 
-Một cổng trunk không mặc nhiên phải trusted; cổng access cũng không mặc nhiên untrusted trong mọi hệ thống. Quyết định phải dựa trên **vai trò của thiết bị ở đầu kia, VLAN, hướng thông điệp DHCP và điểm đang thực thi snooping**.
+A trunk port does not automatically have to be trusted; an access port is not universally untrusted in every system. Classification must depend on **the peer device's role, VLANs, DHCP message direction, and where snooping is enforced**.
 
-Ví dụ, một trunk nối tới access point có nhiều SSID/VLAN thường mang traffic của client và không nên được cấp quyền DHCP server chỉ vì đó là trunk. Ngược lại, uplink access switch lên tầng phân phối có DHCP relay có thể cần trusted để nhận phản hồi từ server theo thiết kế.
+For example, a trunk connecting a multi-SSID/VLAN access point carries client traffic and should not receive DHCP-server trust merely because it is a trunk. Conversely, an access switch's uplink to a distribution switch running DHCP relay may need trust to receive server replies per design.
 
-## 5. DHCP snooping hoạt động trên switch như thế nào?
+## 5. How Does DHCP Snooping Operate on a Switch?
 
-Một mô hình xử lý điển hình:
+Typical processing model:
 
-1. Quản trị viên bật DHCP snooping trên switch và **chỉ định những VLAN cần được bảo vệ**.
-2. Phân loại từng cổng liên quan là trusted hoặc untrusted theo đường đi DHCP thực tế.
-3. Khi một thông điệp DHCP đi vào switch, thiết bị xét **VLAN, cổng ingress, loại thông điệp và các trường có hỗ trợ kiểm tra**.
-4. Thông điệp từ server đi vào **untrusted port** có thể bị loại bỏ và ghi counter/log.
-5. Các trao đổi hợp lệ có thể đi tiếp đến DHCP server/relay và quay về client.
-6. Switch học thông tin cấp phát hợp lệ, cập nhật bảng **binding**, xử lý thời hạn lease và những thay đổi trạng thái liên quan.
+1. Administrators enable DHCP snooping globally/on the switch and **specify protected VLANs**.
+2. Classify each relevant port as trusted or untrusted matching actual DHCP paths.
+3. When a DHCP message enters the switch, the device evaluates **VLAN, ingress port, message type, and supported validation fields**.
+4. Server-origin messages arriving on **untrusted ports** can be dropped and recorded in counters/logs.
+5. Valid exchanges proceed to the DHCP server/relay and back to the client.
+6. The switch learns valid allocation metadata, updates the **binding table**, and manages lease expiry and state transitions.
 
 ~~~mermaid
 flowchart TD
-    A["DHCP packet đi vào switch"] --> B{"DHCP snooping bật cho VLAN này?"}
-    B -->|Không| N["Theo chính sách chuyển mạch thông thường"]
-    B -->|Có| C["Xét ingress port, loại DHCP message và các kiểm tra"]
-    C --> D{"Server-origin message trên cổng untrusted?"}
-    D -->|Có| X["Drop / counter / log theo hỗ trợ"]
-    D -->|Không| E{"Message hợp lệ theo chính sách?"}
-    E -->|Không| Y["Drop hoặc xử lý theo cơ chế sản phẩm"]
-    E -->|Có| F["Forward theo topology DHCP/relay"]
-    F --> G{"Có dữ liệu cấp phát để cập nhật binding?"}
-    G -->|Có| H["Tạo/cập nhật IP–MAC–VLAN–Port–Lease"]
-    G -->|Không| I["Giữ trạng thái hiện tại hoặc chờ bước khác"]
+    A["DHCP packet enters switch"] --> B{"DHCP snooping enabled on this VLAN?"}
+    B -->|No| N["Normal switching policy"]
+    B -->|Yes| C["Inspect ingress port, DHCP message type, and checks"]
+    C --> D{"Server-origin message on untrusted port?"}
+    D -->|Yes| X["Drop / counter / log per support"]
+    D -->|No| E{"Message valid per policy?"}
+    E -->|No| Y["Drop or handle per vendor mechanism"]
+    E -->|Yes| F["Forward per DHCP/relay topology"]
+    F --> G{"Allocation data to update binding?"}
+    G -->|Yes| H["Create/update IP–MAC–VLAN–Port–Lease"]
+    G -->|No| I["Keep current state or await next step"]
 ~~~
 
-Sơ đồ chỉ mô tả **logic khái niệm**. Các loại DHCP message được phân loại ra sao, cách học binding, kiểm tra MAC/chaddr, xử lý Option 82, timeout và nhật ký khác nhau theo dòng thiết bị. Không sử dụng sơ đồ này để suy rằng mọi switch đều có cùng mặc định hoặc thứ tự kiểm tra.
+This diagram shows **conceptual logic only**. How message types are categorized, how bindings are learned, MAC/`chaddr` checks, Option 82 handling, timeouts, and logging vary across hardware platforms. Do not use this diagram to assume every switch shares identical defaults or evaluation order.
 
-### 5.1. Những gói thường được bảo vệ
+### 5.1. Commonly Protected Packet Types
 
-DHCP snooping đặc biệt quan tâm thông điệp phía server như **OFFER, ACK và NAK** đi vào từ cổng không được phép. Một số sản phẩm còn kiểm tra **RELEASE, DECLINE, REQUEST**, tính nhất quán giữa MAC ở header Ethernet và thông tin client DHCP, giới hạn tốc độ và sự phù hợp của binding.
+DHCP snooping focuses especially on server-side messages such as **OFFER, ACK, and NAK** arriving on unauthorized ports. Some implementations also inspect **RELEASE, DECLINE, REQUEST**, consistency between Ethernet source MAC and DHCP client hardware fields, rate limits, and binding validity.
 
-**Không được giả định rằng mọi DHCP message từ untrusted port đều bị chặn.** Cổng client phải được phép gửi những yêu cầu DHCP hợp lệ để có thể nhận IP.
+**Do not assume all DHCP messages on untrusted ports are dropped.** Client ports must be allowed to send valid client DHCP requests so hosts can obtain IPs.
 
-### 5.2. DHCP snooping có phụ thuộc VLAN không?
+### 5.2. Does DHCP Snooping Depend on VLANs?
 
-Nhiều switch áp dụng snooping theo **VLAN cụ thể**, kết hợp với trạng thái trust trên interface. Nếu chỉ bật tính năng toàn cục nhưng quên VLAN liên quan, tính năng có thể không bảo vệ lưu lượng thực tế. Ngược lại, bật trên VLAN chưa hiểu đường đi DHCP có thể làm mất khả năng cấp phát địa chỉ.
+Many switches enforce snooping **per specific VLAN** combined with per-interface trust state. Enabling the feature globally while forgetting target VLANs leaves actual traffic unprotected. Conversely, enabling it on a VLAN without mapping the DHCP path can break address allocation.
 
-Khi thiết kế phải kiểm tra **cả bảng VLAN–interface–trust–đường relay/server**, không chỉ xem một dòng cấu hình bật tính năng.
+Always audit the full **VLAN–interface–trust–relay/server path** matrix rather than checking a single global enable line.
 
-## 6. Ví dụ kiến trúc phòng vệ tại access switch
+## 6. Example Access-Switch Defense Architecture
 
-Giả sử một văn phòng có **VLAN 10** dành cho nhân viên, **VLAN 20** dành cho guest Wi-Fi và **VLAN 30** dành cho IoT. Một DHCP server được phê duyệt nằm ở vùng hạ tầng; DHCP relay ở switch/router tầng phân phối phục vụ những VLAN cần thiết.
+Suppose an office has **VLAN 10** for employees, **VLAN 20** for guest Wi-Fi, and **VLAN 30** for IoT. An approved DHCP server sits in the infrastructure zone; a DHCP relay on the distribution switch/router serves the required VLANs.
 
 ~~~mermaid
 flowchart TD
-    DHCP["DHCP server hợp lệ"] <--> R["Distribution / DHCP relay"]
-    R <--> |"Uplink nhận phản hồi DHCP hợp lệ"| SW["Access switch: DHCP snooping VLAN 10/20/30"]
-    SW --> |"Untrusted access port"| PC["Máy nhân viên / VLAN 10"]
-    SW --> |"Untrusted trunk theo policy"| AP["Wi-Fi AP: SSID Guest / VLAN 20"]
+    DHCP["Authorized DHCP server"] <--> R["Distribution / DHCP relay"]
+    R <--> |"Uplink receiving valid DHCP replies"| SW["Access switch: DHCP snooping VLAN 10/20/30"]
+    SW --> |"Untrusted access port"| PC["Employee PC / VLAN 10"]
+    SW --> |"Untrusted trunk per policy"| AP["Wi-Fi AP: Guest SSID / VLAN 20"]
     SW --> |"Untrusted access port"| IOT["IoT / VLAN 30"]
-    SW --> |"Untrusted access port"| RG["Router không được phép phát DHCP"]
-    RG -. "DHCPOFFER trái phép bị chặn" .-> SW
+    SW --> |"Untrusted access port"| RG["Unauthorized router sending DHCP"]
+    RG -. "Rogue DHCPOFFER blocked" .-> SW
 ~~~
 
-Ở switch truy cập này:
+On this access switch:
 
-| Kết nối | VLAN liên quan | Vai trò | Trust dự kiến |
+| Connection | Relevant VLANs | Role | Expected Trust |
 | --- | --- | --- | --- |
-| Uplink về distribution có relay | 10, 20, 30 | Đường nhận thông điệp DHCP server hợp lệ | **Trusted** theo topology được xác nhận |
-| Cổng máy nhân viên | 10 | DHCP client | **Untrusted** |
-| Cổng AP phục vụ guest | 20 | Chuyển tiếp traffic của client Wi-Fi | **Untrusted** nếu không có chức năng server/relay cần trust |
-| Cổng thiết bị IoT | 30 | DHCP client | **Untrusted** |
-| Cổng có router gia đình cắm nhầm | 10 | Có thể phát DHCP server trái phép | **Untrusted**; cần ghi nhận và xử lý thiết bị |
+| Uplink to distribution with relay | 10, 20, 30 | Path receiving valid DHCP server messages | **Trusted** per verified topology |
+| Employee workstation port | 10 | DHCP client | **Untrusted** |
+| Guest AP port | 20 | Forwards Wi-Fi client traffic | **Untrusted** unless hosting needed server/relay function |
+| IoT device port | 30 | DHCP client | **Untrusted** |
+| Port with mistakenly plugged home router | 10 | Could emit rogue DHCP server traffic | **Untrusted**; log and remediate device |
 
-Giả sử router ở cổng không đáng tin cậy gửi DHCPOFFER. Switch có thể loại bỏ thông điệp này theo DHCP snooping trước khi những client khác nhận Offer. Trong khi đó, DHCPOFFER từ DHCP server thật đi theo uplink đã khai báo được phép đi đến client.
+Suppose the router on the untrusted port emits a DHCPOFFER. The switch drops it under DHCP snooping before other clients receive the Offer. Meanwhile, DHCPOFFERs from the real DHCP server arriving over the designated trusted uplink reach the client.
 
-**Không tự đưa toàn bộ uplink/trunk vào trusted:** nếu uplink dẫn tới một switch truy cập khác có cổng người dùng chưa được bảo vệ, nguy cơ DHCP server trái phép vẫn có thể đi tới từ hướng đó. Cần thiết kế chuỗi trust xuyên suốt từ access đến distribution.
+**Never blindly trust all uplinks/trunks:** if an uplink leads to another access switch with unprotected user ports, a rogue DHCP server could still enter from that direction. Maintain an end-to-end trust chain from access to distribution.
 
-## 7. DHCP snooping binding table
+## 7. DHCP Snooping Binding Table
 
-Ngoài việc chặn server trái phép, DHCP snooping có thể ghi nhận ánh xạ giữa địa chỉ IP, MAC và nơi thiết bị kết nối.
+Beyond blocking rogue servers, DHCP snooping records mappings among IP addresses, MACs, and attachment ports.
 
-Ví dụ một bảng binding **giả lập**:
+Example **simulated** binding table:
 
-| VLAN | IPv4 được cấp | Client MAC giả lập | Cổng ingress | Lease còn hiệu lực |
+| VLAN | Assigned IPv4 | Simulated Client MAC | Ingress Port | Remaining Lease |
 | ---: | --- | --- | --- | --- |
-| 10 | 192.0.2.21 | 02:00:00:00:10:21 | Gi1/0/4 | 3.200 giây |
-| 10 | 192.0.2.22 | 02:00:00:00:10:22 | Gi1/0/5 | 3.500 giây |
-| 20 | 198.51.100.31 | 02:00:00:00:20:31 | Gi1/0/10 | 1.200 giây |
-| 30 | 203.0.113.41 | 02:00:00:00:30:41 | Gi1/0/16 | 5.000 giây |
+| 10 | 192.0.2.21 | 02:00:00:00:10:21 | Gi1/0/4 | 3,200 seconds |
+| 10 | 192.0.2.22 | 02:00:00:00:10:22 | Gi1/0/5 | 3,500 seconds |
+| 20 | 198.51.100.31 | 02:00:00:00:20:31 | Gi1/0/10 | 1,200 seconds |
+| 30 | 203.0.113.41 | 02:00:00:00:30:41 | Gi1/0/16 | 5,000 seconds |
 
-Ba dải **192.0.2.0/24**, **198.51.100.0/24** và **203.0.113.0/24** được dành cho tài liệu minh họa, **không phải dải private IPv4 để áp dụng nguyên xi trong mạng nội bộ**. Khi triển khai thực, sử dụng địa chỉ riêng phù hợp (ví dụ RFC 1918) và chính sách IPAM đã phê duyệt.
+The three ranges **192.0.2.0/24**, **198.51.100.0/24**, and **203.0.113.0/24** are reserved for documentation, **not private IPv4 ranges to deploy verbatim internally**. In real deployments, use appropriate private ranges (e.g., RFC 1918) and approved IPAM policies.
 
-### 7.1. Khi nào binding được tạo?
+### 7.1. When Is a Binding Created?
 
-Nhiều thiết bị học binding sau khi quan sát quy trình cấp phát DHCPv4 hợp lệ, đặc biệt từ thông điệp **DHCPACK** qua đường được phép. Chi tiết thời điểm, thông tin client identity, xử lý relay và các trường có trong binding phụ thuộc implementation.
+Many devices learn bindings after observing valid DHCPv4 allocation exchanges, particularly **DHCPACK** arriving on permitted paths. Exact timing, client identity fields, relay handling, and stored columns vary by implementation.
 
-Một binding thường gắn với:
+A binding typically records:
 
-- VLAN hoặc miền L2 nơi client truy cập.
-- Cổng/interface nơi client được quan sát.
-- IPv4 của client.
-- MAC address hoặc thông tin định danh liên quan.
-- Thời hạn thuê và loại binding (động hay cấu hình tĩnh, nếu thiết bị hỗ trợ).
+- VLAN or L2 domain where the client connects.
+- Port/interface where the client was observed.
+- Client IPv4 address.
+- MAC address or related identifier.
+- Lease duration and binding type (dynamic vs. statically configured, if supported).
 
-### 7.2. Khi binding thay đổi hoặc hết hạn
+### 7.2. When Bindings Change or Expire
 
-Khi client gia hạn lease, chuyển cổng, thay VLAN hoặc lease hết hiệu lực, bảng binding cần được cập nhật theo cơ chế sản phẩm. Một số switch cho phép **lưu binding database ra bộ nhớ bền vững** để giảm mất trạng thái sau reboot.
+When clients renew leases, move ports, change VLANs, or let leases expire, the binding table updates per vendor mechanics. Some switches allow **persisting the binding database to non-volatile storage** to reduce state loss across reboots.
 
-Nếu binding bị mất nhưng client vẫn giữ IP đã được cấp từ trước, **DAI hoặc IP Source Guard phụ thuộc vào binding** có thể chặn nhầm lưu lượng hợp lệ. Vì vậy cần xây dựng phương án khôi phục binding, thời gian học lại, đồng bộ với DHCP lease và xử lý client đang hoạt động khi switch khởi động lại.
+If bindings are lost while clients retain previously leased IPs, **DAI or IP Source Guard relying on bindings** may drop legitimate traffic. Plan binding persistence, re-learning windows, DHCP lease synchronization, and handling of active hosts after switch restarts.
 
-### 7.3. Thiết bị dùng IP tĩnh
+### 7.3. Devices Using Static IPs
 
-Thiết bị đặt IP tĩnh **không có lease DHCP** để switch học theo cách thông thường. Nếu áp dụng DAI/IP Source Guard dựa hoàn toàn trên DHCP snooping binding, các máy in, camera, server hoặc gateway dùng IP tĩnh có thể bị mất kết nối.
+Devices configured with static IPs **have no DHCP lease** for the switch to learn dynamically. If DAI/IP Source Guard relies exclusively on dynamic DHCP snooping bindings, printers, cameras, servers, or gateways using static IPs can lose connectivity.
 
-Có thể cần **binding tĩnh, ARP ACL, chính sách ngoại lệ hoặc phương pháp kiểm soát riêng** tùy thiết bị và vai trò cổng. Mọi ngoại lệ phải giới hạn theo tài sản, được ghi trong IPAM và có người chịu trách nhiệm.
+Depending on hardware and port roles, you may need **static bindings, ARP ACLs, exception policies, or separate controls**. Keep every exception asset-scoped, recorded in IPAM, and assigned to an owner.
 
-## 8. Liên hệ với Dynamic ARP Inspection và IP Source Guard
+## 8. Relationship to Dynamic ARP Inspection and IP Source Guard
 
-DHCP snooping thường được nhắc cùng hai tính năng bảo vệ khác, nhưng **không phải cùng một cơ chế**.
+DHCP snooping is frequently paired with two other protections, though they are **not the same mechanism**.
 
 ### 8.1. Dynamic ARP Inspection (DAI)
 
-**DAI** kiểm tra một số thông tin trong ARP để hạn chế hành vi giả mạo ánh xạ IP–MAC (*ARP spoofing / ARP poisoning*) trên các VLAN được bảo vệ. Nó có thể đối chiếu thông tin với **DHCP snooping binding table** và, tùy thiết bị, ARP ACL hoặc danh sách tĩnh.
+**DAI** inspects ARP packets to curb IP–MAC spoofing (*ARP spoofing / ARP poisoning*) on protected VLANs. It validates ARP against the **DHCP snooping binding table** and, depending on device, ARP ACLs or static lists.
 
-Nếu một client gửi thông điệp ARP khẳng định một địa chỉ IP không phù hợp binding được tin cậy, DAI có thể từ chối và ghi nhận. Nhưng DAI **không tự bảo vệ IPv6 Neighbor Discovery**, vì IPv6 sử dụng giao thức và thông điệp khác.
+If a client emits an ARP claiming an IP inconsistent with trusted bindings, DAI can drop and log it. However, DAI **does not protect IPv6 Neighbor Discovery**, since IPv6 uses a different protocol and message set.
 
 ### 8.2. IP Source Guard
 
-**IP Source Guard** là cơ chế giới hạn lưu lượng nguồn trên một cổng truy cập, thường dựa vào địa chỉ IPv4 và có thể kết hợp MAC/VLAN/binding. Mục tiêu là ngăn máy trên cổng sử dụng địa chỉ nguồn không phù hợp với quyền được ghi nhận.
+**IP Source Guard** restricts source traffic on an access port, typically filtering by source IPv4 address and optionally MAC/VLAN/binding. Its goal is to prevent hosts on a port from transmitting with source addresses inconsistent with recorded assignments.
 
-Đây là bước kiểm soát **sau khi client đã có IP**, khác với việc DHCP snooping chặn Offer từ server giả. Các điều kiện kiểm tra thực tế và khả năng bảo vệ IPv4/IPv6 phụ thuộc nền tảng.
+This enforces control **after the client obtains an IP**, unlike DHCP snooping blocking rogue server Offers. Exact inspection criteria and IPv4/IPv6 coverage depend on platform.
 
-### 8.3. So sánh vai trò
+### 8.3. Role Comparison
 
-| Cơ chế | Mục tiêu chính | Nguồn thông tin | Lưu ý |
+| Control | Primary Objective | Data Source | Notes |
 | --- | --- | --- | --- |
-| **DHCP snooping** | Chặn DHCP server trái phép và học binding | DHCP message, ingress port, VLAN | Chủ yếu được dùng với DHCPv4 trong mô hình cơ bản |
-| **DAI** | Kiểm tra ARP IP–MAC | DHCP bindings hoặc ARP ACL | Cần xử lý địa chỉ tĩnh; không áp dụng trực tiếp cho NDP của IPv6 |
-| **IP Source Guard** | Giới hạn IP/MAC nguồn tại cổng | Binding hoặc cấu hình tĩnh | Mất binding có thể làm gián đoạn kết nối |
-| **802.1X / NAC** | Kiểm soát danh tính/quyền vào mạng | Danh tính, trạng thái thiết bị, chính sách | Không tự phát hiện mọi DHCP server giả |
-| **Firewall/segmentation** | Kiểm soát đường liên VLAN và giữa trust zone | Nguồn, đích, dịch vụ, chính sách | Không tự thay thế lọc DHCP trên mạng lớp 2 |
+| **DHCP snooping** | Block rogue DHCP servers and learn bindings | DHCP messages, ingress port, VLAN | Mainly used for DHCPv4 in baseline deployments |
+| **DAI** | Validate ARP IP–MAC mappings | DHCP bindings or ARP ACLs | Must accommodate static IPs; does not cover IPv6 NDP directly |
+| **IP Source Guard** | Constrain source IP/MAC on port | Bindings or static config | Losing bindings can disrupt connectivity |
+| **802.1X / NAC** | Control network identity/admission | Identity, device posture, policy | Does not automatically detect all rogue DHCP servers |
+| **Firewalls/segmentation** | Control inter-VLAN and inter-zone flows | Source, destination, service, policy | Does not replace L2 DHCP filtering |
 
-**Một bộ kiểm soát nhiều lớp** có thể gồm 802.1X/NAC cấp quyền vào VLAN, DHCP snooping bảo vệ cấu hình DHCP, DAI/IP Source Guard hạn chế giả mạo tại cổng và firewall giới hạn luồng đi giữa các vùng.
+A **layered defense** can combine 802.1X/NAC for VLAN admission, DHCP snooping for DHCP integrity, DAI/IP Source Guard for port-level anti-spoofing, and firewalls to restrict inter-zone traffic.
 
-## 9. DHCP relay, Option 82 và những điểm phải kiểm tra
+## 9. DHCP Relay, Option 82, and Items to Verify
 
-### 9.1. DHCP relay
+### 9.1. DHCP Relay
 
-DHCP broadcast từ client thường không tự đi qua router đến subnet khác. **DHCP relay** là thành phần nhận yêu cầu tại mạng client rồi chuyển tiếp đến DHCP server ở mạng khác, mang thông tin giúp server nhận diện mạng cần cấp địa chỉ.
+Client DHCP broadcasts normally do not cross routers to other subnets. A **DHCP relay** receives requests on the client network and forwards them to an off-subnet DHCP server, carrying metadata so the server identifies which network needs an IP.
 
-Trong DHCPv4, trường **giaddr** có thể được relay dùng để chỉ thông tin mạng/địa chỉ liên quan tới việc chuyển tiếp. Phản hồi của server trở về qua đường relay, rồi được relay chuyển tới client theo cơ chế phù hợp.
+In DHCPv4, the **`giaddr`** field indicates the relay's network/gateway address. Server replies return via the relay path and are forwarded to the client accordingly.
 
-**DHCP snooping tại access switch** cần nhận biết uplink nào dẫn tới relay/server hợp lệ. Một gói Offer từ đường relay trên cổng bị đánh dấu untrusted có thể bị chặn, khiến toàn bộ client trong VLAN không nhận IP dù server vẫn hoạt động.
+**DHCP snooping on access switches** must recognize which uplinks lead to valid relays/servers. An Offer arriving from a relay on an interface left untrusted will be dropped, preventing all clients on that VLAN from obtaining IPs even though the server is healthy.
 
 ### 9.2. DHCP Option 82
 
-**Option 82 (Relay Agent Information Option)** có thể cung cấp thông tin về vị trí truy cập, ví dụ **circuit ID** hoặc **remote ID**, để server/relay hỗ trợ áp dụng chính sách cấp phát theo cổng hoặc mạng.
+**Option 82 (Relay Agent Information Option)** can supply access-location metadata—such as **circuit ID** or **remote ID**—so servers/relays enforce port- or circuit-based allocation policies.
 
-Một số switch snooping có thể **chèn Option 82 vào yêu cầu DHCP từ client** rồi đưa đến relay/server. Những thiết bị trung gian có thể kiểm tra, giữ, thay hoặc loại bỏ Option 82 theo chính sách.
+Some snooping switches **insert Option 82 into client DHCP requests** before forwarding to relays/servers. Intermediate devices may inspect, preserve, replace, or strip Option 82 depending on policy.
 
-Những rủi ro vận hành cần xem:
+Operational pitfalls to check:
 
-- Server không chấp nhận hoặc xử lý sai Option 82 làm client không nhận Offer/ACK.
-- Switch từ chối request chứa Option 82 trên untrusted port theo hành vi mặc định của một số sản phẩm.
-- Nhiều tầng relay/snooping chèn hoặc xử lý Option 82 không nhất quán.
-- Ánh xạ Option 82 về circuit/port sai khi thay đổi topology hoặc cấu hình trunk.
+- Server rejects or mishandles Option 82, causing clients to receive no Offer/ACK.
+- Switch drops requests already carrying Option 82 on untrusted ports under default vendor behavior.
+- Multiple relay/snooping tiers insert or rewrite Option 82 inconsistently.
+- Option 82 circuit/port mappings break when topology or trunking changes.
 
-**Không mặc định cần bật Option 82 trên mọi switch.** Phải kiểm tra đúng đường relay, chính sách server, thiết bị hỗ trợ và các trường hợp DHCP failover. Một số hệ thống có thể yêu cầu cấu hình riêng cho Option 82 và trạng thái trusted; hãy dùng tài liệu của nền tảng thực tế.
+**Do not assume Option 82 must be enabled on every switch.** Verify the exact relay path, server policy, device support, and DHCP failover behavior. Some platforms require explicit Option 82 and trust-state configuration; consult actual vendor documentation.
 
-## 10. Giới hạn tốc độ DHCP và bảo vệ trước cạn tài nguyên
+## 10. DHCP Rate Limiting and Resource-Exhaustion Protection
 
-Nhiều switch hỗ trợ **DHCP snooping rate limiting** cho các cổng nhất định. Khi số DHCP packet vượt ngưỡng hoặc vi phạm điều kiện, thiết bị có thể loại bỏ lưu lượng, ghi sự kiện hoặc đưa cổng vào trạng thái hạn chế/error-disabled, tùy sản phẩm.
+Many switches support **DHCP snooping rate limiting** on designated ports. When DHCP packet rates exceed thresholds or violate policy, the switch may drop packets, log events, or place the port into a restricted/error-disabled state depending on product.
 
-**Mục đích:** giảm tác động của luồng DHCP bất thường từ máy khách và bảo vệ cả switch hoặc DHCP server khỏi một số trường hợp quá tải.
+**Goal:** curb abnormal client DHCP floods and protect both switches and DHCP servers from certain overload scenarios.
 
-**Không được hiểu rate limiting là bảo đảm chống mọi DHCP starvation.** Kẻ tấn công có thể có nhiều nguồn, nhiều cổng hoặc lưu lượng dưới ngưỡng. Một số thông điệp hợp lệ cũng có thể tăng mạnh khi mất điện và nhiều máy khởi động cùng lúc.
+**Do not treat rate limiting as a guarantee against all DHCP starvation.** Attackers can span multiple sources, multiple ports, or stay below thresholds. Legitimate traffic can also surge simultaneously after power outages when hundreds of hosts boot together.
 
-### 10.1. Vì sao ngưỡng không thể đặt tùy ý?
+### 10.1. Why Thresholds Cannot Be Picked Arbitrarily
 
-| Cổng hoặc thiết bị | Mẫu lưu lượng | Điểm cần cân nhắc |
+| Port or Device | Traffic Pattern | Design Consideration |
 | --- | --- | --- |
-| Cổng máy đơn lẻ | Ít yêu cầu DHCP trong hoạt động bình thường | Có thể dùng ngưỡng phù hợp theo baseline |
-| Cổng IP phone nối tiếp PC | Có thể có nhiều DHCP client hợp lệ | Không coi một port luôn tương đương một máy |
-| Cổng access point | Nhiều client Wi-Fi chia sẻ uplink | Ngưỡng thấp có thể làm khách không lấy được IP |
-| Trunk giữa switch | Tổng hợp nhiều VLAN/nguồn | Không dùng ngưỡng của cổng máy đơn lẻ |
-| Thời điểm khởi động lại cả khu vực | Nhiều client renew/discover cùng lúc | Cần dự phòng đột biến hợp lệ |
+| Single workstation port | Minimal DHCP requests normally | Baseline-derived threshold works well |
+| IP phone daisy-chained to PC | Multiple legitimate DHCP clients | Do not assume one port equals one machine |
+| Access point port | Many Wi-Fi clients share uplink | Overly low limit can starve wireless guests of IPs |
+| Inter-switch trunk | Aggregates multiple VLANs/sources | Never apply single-PC port thresholds |
+| Site-wide reboot events | Simultaneous renewals/discoveries | Leave headroom for legitimate bursts |
 
-Nếu thiết bị có hành vi **err-disable port** khi vượt rate limit, phải có runbook khôi phục và giám sát rõ ràng. Một chính sách quá nhạy có thể làm mất mạng của cả access point hoặc nhiều thiết bị nằm phía sau một cổng.
+If hardware **err-disables ports** on rate-limit violations, maintain clear recovery runbooks and monitoring. An overly sensitive threshold can blackhole an entire AP or multi-host uplink.
 
-## 11. Chính sách triển khai trung lập với nhà cung cấp
+## 11. Vendor-Neutral Deployment Policy
 
-Đoạn YAML sau mô tả tư duy thiết kế; **không phải lệnh có thể đưa trực tiếp lên Cisco, Juniper, Aruba, Huawei hay bất kỳ switch nào**:
+The YAML below expresses design intent; **it is not directly applicable CLI syntax for Cisco, Juniper, Aruba, Huawei, or any specific switch**:
 
 ~~~yaml
 dhcpSnoopingPolicy:
@@ -338,64 +338,64 @@ dhcpSnoopingPolicy:
     testAllProtectedVlans: true
 ~~~
 
-Khi chuyển thành cấu hình thiết bị, cần đọc chính xác **mặc định trusted/untrusted**, cách bật theo VLAN, cách phân loại DHCP message, mức giới hạn packet, lưu binding database, chính sách Option 82 và hành vi khi vi phạm. Những đặc tính này **không thống nhất giữa các nhà cung cấp và dòng switch**.
+When translating into device configuration, verify exact **default trusted/untrusted states**, per-VLAN activation, DHCP message classification, packet rate thresholds, binding persistence, Option 82 behavior, and violation actions. These behaviors **are not uniform across vendors and switch models**.
 
-### 11.1. Không làm giảm an toàn để “chữa” lỗi DHCP
+### 11.1. Never Weaken Security to "Fix" DHCP Failures
 
-Khi người dùng mất IP sau khi bật snooping, **không nên lập tức đánh dấu mọi cổng là trusted**. Việc đó có thể khôi phục lưu lượng nhưng cũng loại bỏ ý nghĩa bảo vệ.
+When users lose IP allocation after enabling snooping, **do not immediately mark every port trusted**. Doing so restores traffic while nullifying protection.
 
-Thay vào đó, kiểm tra đường đi của Offer/ACK hợp lệ, trạng thái trust uplink, VLAN đã bật snooping, giaddr/Option 82 và log drop; chỉ tạo ngoại lệ đúng cổng hoặc đường đi cần thiết.
+Instead, trace valid Offer/ACK paths, verify uplink trust, confirm snooping VLANs, inspect `giaddr`/Option 82 and drop logs, and grant trust strictly to the required ports or paths.
 
-## 12. Quy trình thiết kế và triển khai DHCP snooping
+## 12. DHCP Snooping Design and Rollout Workflow
 
-### Bước 1 – Kiểm kê mạng và trách nhiệm
+### Step 1 – Inventory Network and Ownership
 
-Liệt kê VLAN, switch access/distribution, DHCP server, DHCP relay, router, AP, DHCP failover, các subnet được cấp phát động và những tài sản dùng IP tĩnh. Ghi chủ sở hữu thay đổi và người liên hệ khi mất dịch vụ.
+List VLANs, access/distribution switches, DHCP servers, DHCP relays, routers, APs, DHCP failover pairs, dynamic subnets, and static-IP assets. Record change owners and outage contacts.
 
-### Bước 2 – Vẽ đường DHCP thực tế
+### Step 2 – Map Actual DHCP Paths
 
-Với mỗi VLAN, tìm nơi client gửi Discover, cổng nào nhận Offer/ACK, relay nằm ở đâu, DHCP server thuộc zone nào và có đường dự phòng nào. Không suy rằng mọi DHCP server nối trực tiếp với access switch.
+For each VLAN, trace where clients send Discover, which port receives Offer/ACK, where relays reside, which zone hosts the DHCP server, and any redundant paths. Never assume every DHCP server connects directly to the access switch.
 
-### Bước 3 – Xác định trusted và untrusted theo cổng
+### Step 3 – Assign Trusted and Untrusted Per Port
 
-Trust **chỉ những ingress cần tiếp nhận thông điệp DHCP phía server hợp lệ**. Cổng người dùng, AP chở client, thiết bị IoT và phòng họp thường là untrusted nếu không có nhu cầu server/relay được phê duyệt.
+Trust **only ingress ports expected to receive legitimate server-side DHCP messages**. User ports, client-serving AP ports, IoT ports, and conference rooms are normally untrusted unless hosting an approved server/relay.
 
-### Bước 4 – Xác định VLAN và phụ thuộc
+### Step 4 – Identify VLANs and Dependencies
 
-Chọn VLAN cần bật, kiểm tra trunk, VLAN tagging, link aggregation, private VLAN hoặc những tính năng L2 liên quan. Xác minh DHCP server/relay và chính sách Option 82 có tương thích với cấu hình dự định.
+Select target VLANs, inspect trunks, VLAN tagging, link aggregation, private VLANs, or related L2 features. Verify DHCP servers/relays and Option 82 policies are compatible with the planned configuration.
 
-### Bước 5 – Chuẩn bị giám sát và đường khôi phục
+### Step 5 – Prepare Monitoring and Recovery Paths
 
-Lưu cấu hình, trạng thái trust và bảng binding hiện tại theo phương thức được phép; kiểm tra quyền truy cập out-of-band hoặc kế hoạch rollback nếu một thay đổi làm thiết bị mất IP quản trị.
+Back up current configs, trust states, and binding tables via approved methods; verify out-of-band management access or rollback procedures in case a change cuts management IP connectivity.
 
-### Bước 6 – Triển khai thử nghiệm theo phạm vi nhỏ
+### Step 6 – Pilot in a Narrow Scope
 
-Bắt đầu ở VLAN và một nhóm cổng được kiểm soát, theo dõi cấp phát mới, gia hạn lease và trạng thái thiết bị có IP tĩnh. Không áp dụng đồng thời các chính sách rate limiting, DAI và IP Source Guard rộng khi chưa xác định nguồn lỗi.
+Start on a controlled VLAN and small port group, monitoring new allocations, renewals, and static-IP hosts. Avoid enabling broad rate limiting, DAI, and IP Source Guard simultaneously before isolating fault sources.
 
-### Bước 7 – Xác minh bằng phép thử tích cực và âm tính
+### Step 7 – Validate with Positive and Negative Tests
 
-Phải kiểm tra cả **DHCP hợp lệ vẫn hoạt động** và **server trái phép bị chặn** trong một lab tách biệt. Cần có kế hoạch rõ về nguồn log và bằng chứng, tránh làm gián đoạn mạng dùng chung.
+Verify both that **legitimate DHCP succeeds** and **unauthorized servers are blocked** inside an isolated lab. Establish clear logging and evidence plans without disrupting shared production networks.
 
-### Bước 8 – Mở rộng, ghi nhận ngoại lệ và rà soát
+### Step 8 – Expand, Document Exceptions, and Review
 
-Mở rộng theo access switch/VLAN khi các phép thử đạt. Rà soát trusted interfaces khi thay đổi dây, thay switch, di chuyển relay hoặc thêm AP; giám sát cổng err-disabled, binding quá hạn và dấu hiệu mất khả năng cấp IP.
+Roll out across access switches/VLANs as tests pass. Audit trusted interfaces whenever patching cables, swapping switches, moving relays, or adding APs; monitor err-disabled ports, stale bindings, and IP acquisition failures.
 
-## 13. Quan sát, log và chỉ số vận hành
+## 13. Observability, Logs, and Operational Metrics
 
-DHCP snooping cần được **kiểm chứng bằng trạng thái thực tế**, không chỉ bằng thông báo “feature enabled”.
+DHCP snooping must be **verified via live runtime state**, not merely a "feature enabled" flag.
 
-| Nguồn dữ liệu | Thông tin cần theo dõi | Ý nghĩa |
+| Data Source | Information to Track | Significance |
 | --- | --- | --- |
-| Switch DHCP snooping counters | Số DHCP message bị drop theo lý do/cổng/VLAN | Nhận diện rogue server hoặc cấu hình chưa phù hợp |
-| Trust configuration | Danh sách trusted/untrusted ports, VLAN áp dụng | Phát hiện cổng bị cấp trust ngoài ý muốn |
-| Binding table | IP, MAC, port, VLAN, lease, loại binding | Kiểm tra học cấp phát và phụ thuộc của DAI/IPSG |
-| DHCP server logs | Discover, Offer, Request, Ack, Nak, lỗi pool | Phân biệt server không nhận request và phản hồi bị switch chặn |
-| Relay logs/config | giaddr, Option 82, địa chỉ server chuyển tiếp | Khoanh vùng lỗi nhiều subnet |
-| DHCP success metrics | Thời gian lấy IP, tỷ lệ thất bại, lease renewal success | Đánh giá tác động thực tế tới client |
-| NAC/Wi-Fi/switch logs | Port migration, AP client count, err-disable | Phân tích thay đổi đầu cuối và false positive |
-| ARP/DAI/IPSG violations | IP–MAC không khớp binding | Đánh giá chính sách phụ thuộc có gây lỗi không |
+| Switch DHCP snooping counters | Dropped DHCP messages by reason/port/VLAN | Identifies rogue servers or misconfiguration |
+| Trust configuration | List of trusted/untrusted ports and enabled VLANs | Detects unintended port trust |
+| Binding table | IP, MAC, port, VLAN, lease, binding type | Verifies lease learning and DAI/IPSG dependencies |
+| DHCP server logs | Discover, Offer, Request, Ack, Nak, pool errors | Separates server non-receipt from switch-dropped replies |
+| Relay logs/config | `giaddr`, Option 82, target server addresses | Isolates multi-subnet relay faults |
+| DHCP success metrics | IP acquisition latency, failure rate, lease renewal rate | Measures real client impact |
+| NAC/Wi-Fi/switch logs | Port migration, AP client count, err-disable events | Diagnoses endpoint changes and false positives |
+| ARP/DAI/IPSG violations | IP–MAC binding mismatches | Assesses whether dependent controls cause drops |
 
-### 13.1. Log giả lập
+### 13.1. Simulated Log Event
 
 ~~~json
 {
@@ -413,212 +413,212 @@ DHCP snooping cần được **kiểm chứng bằng trạng thái thực tế**
 }
 ~~~
 
-Sự kiện này cho biết switch **đã chặn một DHCPOFFER ở cổng untrusted**. Nó chưa đủ kết luận ai cố ý tấn công: đó có thể là router cắm nhầm hoặc một thiết bị nằm sai cổng. Khi xử lý cần đối chiếu vị trí cổng, asset inventory, MAC/LLDP nếu có và người phụ trách.
+This event shows the switch **dropped a DHCPOFFER on an untrusted port**. It does not prove malicious intent: it could be an accidentally connected router or a device on the wrong port. Investigate port location, asset inventory, MAC/LLDP if available, and responsible owner.
 
-### 13.2. Mẫu điều tra khi máy không nhận IP
+### 13.2. Investigation Checklist When Clients Fail to Get an IP
 
-1. Client có link/VLAN đúng và gửi DHCPDISCOVER hay không?
-2. DHCP relay hoặc server có nhận yêu cầu không?
-3. Server có gửi DHCPOFFER/DHCPACK tới đúng VLAN/relay không?
-4. Những phản hồi này đi vào switch qua **cổng trusted** hay bị drop?
-5. Option 82 hoặc các kiểm tra MAC/giaddr có gây từ chối không?
-6. Có rate limit, err-disable hoặc ACL/firewall chặn UDP 67/68 hoặc liên lạc server–relay không?
-7. Binding có được ghi đúng khi ACK hợp lệ không?
-8. Client có nhận lease nhưng bị DAI/IP Source Guard hoặc firewall chặn lưu lượng sau đó không?
+1. Does the client have valid link/VLAN and send DHCPDISCOVER?
+2. Did the DHCP relay or server receive the request?
+3. Did the server send DHCPOFFER/DHCPACK toward the right VLAN/relay?
+4. Did those replies enter the switch via a **trusted port** or get dropped?
+5. Did Option 82 or MAC/`giaddr` checks trigger rejection?
+6. Are rate limits, err-disable, or ACLs/firewalls blocking UDP 67/68 or server–relay communication?
+7. Was the binding recorded properly upon valid ACK?
+8. Did the client get a lease but subsequently get blocked by DAI/IP Source Guard or a firewall?
 
-**Phân biệt hai giai đoạn lỗi:** “client không nhận được cấu hình DHCP” và “client có IP nhưng không truy cập được mạng”. Chúng thường cần dữ liệu ở những lớp khác nhau.
+**Separate two failure stages:** "client failed to receive DHCP config" versus "client has an IP but cannot reach the network." They typically require telemetry from different layers.
 
-## 14. Kiểm thử DHCP snooping trong lab an toàn
+## 14. Testing DHCP Snooping in a Safe Lab
 
-Chỉ kiểm thử với switch/VLAN, DHCP server và máy client **thuộc quyền quản lý và được cấp phép**, tránh đưa DHCP server thực nghiệm vào mạng sản xuất dùng chung.
+Test only on switches/VLANs, DHCP servers, and clients **you own and are authorized to manage**, keeping experimental DHCP servers off shared production networks.
 
-### 14.1. Sơ đồ lab tối thiểu
+### 14.1. Minimal Lab Topology
 
-- Một switch hỗ trợ DHCP snooping, VLAN thử nghiệm.
-- Một DHCP server giả lập **được phép** đi qua cổng trusted.
-- Một máy client nhận địa chỉ qua untrusted port.
-- Một thiết bị lab thứ hai có khả năng phát DHCP server để kiểm tra kịch bản untrusted trong **mạng cô lập**, không nối tới mạng người dùng thật.
-- Một nơi ghi cấu hình, counter và binding table.
+- A switch supporting DHCP snooping with a test VLAN.
+- An **authorized** simulated DHCP server behind a trusted port.
+- A client host requesting an address on an untrusted port.
+- A second lab host capable of acting as a DHCP server to test untrusted scenarios inside an **isolated network**, never connected to real user networks.
+- Telemetry collection for configs, counters, and binding tables.
 
-Không cần tạo số lượng lớn DHCP request để đánh giá cơ chế chặn rogue server. Chỉ một số giao dịch thử nghiệm được kiểm soát là đủ để xác minh đường đi và policy.
+There is no need to generate high-volume DHCP floods to validate rogue-server blocking. A few controlled test exchanges suffice to verify paths and policy.
 
-### 14.2. Ma trận test
+### 14.2. Test Matrix
 
-| Mã | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T-01 | Client ở VLAN đã bật snooping xin lease từ server hợp lệ | Nhận IP, gateway và DNS đúng chính sách |
-| T-02 | Client gia hạn lease qua relay/uplink được duyệt | Lease renewal thành công, binding cập nhật phù hợp |
-| T-03 | Thiết bị lab phát Offer từ untrusted port trong VLAN cô lập | Offer trái phép bị drop, có counter hoặc log |
-| T-04 | Server hợp lệ ở trusted port trả Offer/ACK | Không bị lọc nhầm bởi snooping |
-| T-05 | Thiết bị IP tĩnh dùng kết nối có DAI/IPSG | Hoạt động theo binding tĩnh hoặc policy đã được duyệt |
-| T-06 | AP thử nghiệm có nhiều client DHCP hợp lệ | Không bị rate limit nhầm làm mất IP |
-| T-07 | Lab dùng Option 82 qua DHCP relay | Server chấp nhận, client nhận lease và ghi nhận đúng nguồn |
-| T-08 | Switch reboot trong lab có binding persistence | Dữ liệu/khả năng học lại phù hợp kế hoạch; không làm mất mạng kéo dài |
-| T-09 | VLAN không nằm trong phạm vi snooping | Hiểu rõ tính năng không bảo vệ VLAN đó; không gọi đây là PASS bảo mật |
+| T-01 | Client on snooping-enabled VLAN requests lease from authorized server | Receives policy-compliant IP, gateway, and DNS |
+| T-02 | Client renews lease across approved relay/uplink | Lease renewal succeeds; binding updates appropriately |
+| T-03 | Lab host sends Offer from untrusted port in isolated VLAN | Unauthorized Offer dropped; counter or log increments |
+| T-04 | Authorized server on trusted port sends Offer/ACK | Not falsely filtered by snooping |
+| T-05 | Static-IP device communicates under DAI/IPSG | Operates via static binding or approved policy |
+| T-06 | Test AP serves multiple legitimate DHCP clients | Not falsely rate-limited into losing IPs |
+| T-07 | Lab uses Option 82 through DHCP relay | Server accepts; client receives lease and accurate source tracking |
+| T-08 | Switch reboots in lab with binding persistence | Binding recovery/re-learning matches plan without prolonged outage |
+| T-09 | VLAN outside snooping scope | Recognized as unprotected; never reported as security PASS |
 
-Với mỗi ca ghi rõ **thiết bị, port, VLAN, thời điểm, policy version, kết quả cấp IP, counter và ảnh hưởng ngoài mong muốn**.
+Record **device, port, VLAN, timestamp, policy version, IP acquisition result, counters, and unintended side effects** for each test.
 
-### 14.3. Cách kết luận
+### 14.3. Forming Conclusions
 
-**“Đã bật DHCP snooping”** chỉ là trạng thái cấu hình. **“Phòng vệ hoạt động”** phải có bằng chứng rằng Offer/ACK từ untrusted port bị chặn **và** Offer/ACK từ server được cấp phép vẫn tới client trên các VLAN/cổng được thiết kế. Nếu cần DAI/IPSG, phải xác minh thêm binding và kết nối hợp lệ không bị chặn.
+**"DHCP snooping enabled"** is merely a configuration state. **"Defense active"** requires evidence that Offers/ACKs from untrusted ports are blocked **and** Offers/ACKs from authorized servers still reach clients across designated VLANs/ports. If DAI/IPSG are used, also verify bindings and uninterrupted valid traffic.
 
-## 15. DHCP snooping, IPv6 và những cơ chế không tương đương
+## 15. DHCP Snooping, IPv6, and Non-Equivalent Mechanisms
 
-### 15.1. DHCPv4 không đồng nghĩa DHCPv6
+### 15.1. DHCPv4 Is Not DHCPv6
 
-DHCPv4 và DHCPv6 khác nhau về thông điệp, cổng UDP, chế độ phát hiện server/relay và cách client sử dụng cấu hình. DHCPv6 thường dùng **UDP 546 (client)** và **UDP 547 (server/relay)**. Một tính năng ghi tên **DHCP snooping** trên switch có thể chỉ hỗ trợ DHCPv4 hoặc có năng lực DHCPv6 riêng.
+DHCPv4 and DHCPv6 differ in message types, UDP ports, server/relay discovery, and how clients apply settings. DHCPv6 typically uses **UDP 546 (client)** and **UDP 547 (server/relay)**. A switch feature labeled **DHCP snooping** may support DHCPv4 only or require separate DHCPv6 Guard/Snooping features.
 
-**Không giả định bật DHCPv4 snooping thì DHCPv6 cũng được bảo vệ.** Cần kiểm tra danh sách tính năng DHCPv6 Guard/Snooping trên sản phẩm và các cổng hợp lệ.
+**Never assume enabling DHCPv4 snooping protects DHCPv6.** Verify DHCPv6 Guard/Snooping support and trusted ports in product documentation.
 
-### 15.2. Router Advertisement trong IPv6
+### 15.2. Router Advertisements in IPv6
 
-Với IPv6, client thường nhận thông tin prefix/default router qua **Router Advertisement (RA)** thuộc ICMPv6, trong nhiều môi trường qua **SLAAC**. Một thiết bị phát RA trái phép có thể gây rủi ro khác với rogue DHCPv4.
+In IPv6, clients commonly receive prefix and default-router details via **Router Advertisements (RA)** over ICMPv6, often using **SLAAC**. A device emitting unauthorized RAs introduces a threat distinct from rogue DHCPv4.
 
-Các biện pháp phù hợp có thể gồm **RA Guard**, DHCPv6 Guard, kiểm soát NDP hoặc xác thực thiết bị mạng theo năng lực nền tảng. **DHCPv4 snooping không tự chặn RA giả**.
+Appropriate mitigations include **RA Guard**, DHCPv6 Guard, NDP controls, or network-device authentication per platform capabilities. **DHCPv4 snooping does not block spoofed RAs.**
 
-### 15.3. Địa chỉ IPv6 privacy và địa chỉ tĩnh
+### 15.3. IPv6 Privacy and Static Addresses
 
-IPv6 có thể dùng SLAAC, DHCPv6 hoặc địa chỉ cấu hình tĩnh tùy chính sách. Do đó không thể dùng bảng DHCPv4 binding làm nguồn chân lý cho mọi ánh xạ IPv6 của máy.
+IPv6 hosts can use SLAAC, DHCPv6, or static addresses depending on policy. Therefore, a DHCPv4 binding table cannot serve as the source of truth for a host's IPv6 mappings.
 
-## 16. DHCP snooping trong Wi-Fi, VPN, cloud và mạng lai
+## 16. DHCP Snooping in Wi-Fi, VPN, Cloud, and Hybrid Networks
 
-### 16.1. Wi-Fi và access point
+### 16.1. Wi-Fi and Access Points
 
-Nhiều client Wi-Fi có thể đi vào switch qua **một uplink AP**. Khi đó một cổng vật lý có thể đại diện hàng chục thiết bị, sử dụng cùng hoặc nhiều VLAN. Cần:
+Many wireless clients can enter a switch through **a single AP uplink**. One physical port may represent dozens of hosts across one or multiple VLANs. You must:
 
-- Xác định nơi DHCP broadcast/relay thực sự đi qua (AP bridge, controller hay tunnel).
-- Đặt trust theo **vai trò port và đường server**, không mặc nhiên tin toàn bộ AP.
-- Đo rate limit với số lượng client thực tế và những thời điểm đồng loạt renew.
-- Kiểm tra client isolation, VLAN mapping, 802.1X/NAC và hệ thống log Wi-Fi.
+- Determine where DHCP broadcasts/relays actually traverse (AP local bridge, controller, or tunnel).
+- Set trust based on **port role and server path**, never trusting all APs blindly.
+- Size rate limits for actual client counts and simultaneous renewal spikes.
+- Verify client isolation, VLAN mapping, 802.1X/NAC, and Wi-Fi controller logs.
 
-Nếu AP tunnel traffic về wireless controller, DHCP snooping tại access switch nối AP có thể **không quan sát được DHCP của client ở dạng đã giải mã**. Cần đặt kiểm soát ở điểm traffic đi ra từ tunnel hoặc dùng tính năng tương ứng trên controller.
+If an AP tunnels client traffic to a wireless controller, DHCP snooping on the AP's access switch **may not observe unencrypted client DHCP frames**. Enforce controls where traffic exits the tunnel or via equivalent controller features.
 
 ### 16.2. VPN
 
-Nhiều VPN cấp cấu hình địa chỉ bằng cơ chế riêng, không phải một chuỗi DHCPv4 broadcast đi qua access switch. Vì vậy DHCP snooping tại mạng LAN **không tự bảo vệ toàn bộ việc cấp IP cho người dùng VPN**. Phải xem VPN gateway, pool địa chỉ, phân quyền truy cập, DNS được cấp và log phiên.
+Many VPNs assign tunnel addresses via proprietary/protocol-specific mechanisms rather than DHCPv4 broadcasts traversing an access switch. Thus LAN DHCP snooping **does not protect VPN client IP assignment**. Inspect VPN gateways, address pools, access permissions, pushed DNS, and session logs.
 
 ### 16.3. Cloud VPC/VNet
 
-Trong cloud, DHCP hoặc chức năng cấp địa chỉ có thể do hạ tầng của nhà cung cấp quản lý; người dùng không nhất thiết có quyền cấu hình trust port như trên switch vật lý. Không nên suy rằng cloud security group, network ACL hoặc subnet tương đương với DHCP snooping trên mạng truy cập.
+In cloud environments, DHCP or address assignment is typically handled by the provider's infrastructure; customers cannot necessarily configure physical-switch trust ports. Never equate cloud security groups, network ACLs, or subnets with access-layer DHCP snooping.
 
-Biện pháp bảo vệ cần tùy vào mô hình cloud: DHCP options, route table, network policy, IAM, log cấp phát địa chỉ, các chức năng kiểm soát source/destination được nhà cung cấp hỗ trợ.
+Protection depends on the cloud model: DHCP option sets, route tables, network policies, IAM, IP allocation logs, and provider-supported source/destination checks.
 
 ### 16.4. IP Address Management (IPAM)
 
-**IPAM** quản lý dải địa chỉ, subnet, reservation, lịch sử phân bổ và chủ sở hữu tài sản. DHCP snooping **quan sát và kiểm soát thông điệp DHCP trên đường mạng**, không thay thế cơ sở dữ liệu IPAM.
+**IPAM** manages address blocks, subnets, reservations, allocation history, and asset ownership. DHCP snooping **inspects and filters live DHCP traffic on the wire**—it does not replace an IPAM database.
 
-Khi điều tra một binding, nên đối chiếu địa chỉ IP với DHCP lease, thông tin switch port, VLAN và IPAM để tránh nhận nhầm tài sản. Bản ghi IPAM có thể chưa cập nhật kịp hoặc chỉ thể hiện quyền sử dụng dự kiến; không nên xem một nguồn duy nhất là bằng chứng tuyệt đối về danh tính thiết bị.
+When investigating a binding, correlate IP addresses with DHCP leases, switch port info, VLANs, and IPAM to avoid misidentifying assets. IPAM entries can lag or represent intended assignments; never rely on a single source as absolute proof of device identity.
 
-## 17. Tình huống phân tích: sau khi bật snooping, máy không nhận được IP
+## 17. Analysis Scenario: Hosts Receive No IPs After Enabling Snooping
 
-Một doanh nghiệp bật DHCP snooping cho **VLAN 10** trên access switch. Sau thay đổi, nhiều máy nhân viên báo không lấy được địa chỉ. Quản trị viên thấy DHCP server vẫn nhận yêu cầu từ relay và gửi Offer.
+An enterprise enables DHCP snooping on **VLAN 10** on access switches. Afterward, multiple employee workstations fail to obtain addresses. Administrators observe the DHCP server still receives relayed requests and sends Offers.
 
-### 17.1. Những giả thuyết hợp lý
+### 17.1. Plausible Hypotheses
 
-- Uplink từ switch truy cập tới distribution/relay đang bị đặt **untrusted**, nên Offer/ACK hợp lệ bị drop.
-- Snooping chưa bật đúng VLAN hoặc trust áp dụng ở sai interface/trunk.
-- Switch chèn Option 82 nhưng DHCP server/relay không chấp nhận định dạng hoặc chính sách mới.
-- Rate limiting được áp dụng nhầm cho uplink hoặc AP, khiến packet hợp lệ bị loại bỏ.
-- Firewall/ACL hoặc cấu hình relay/giaddr đã thay đổi cùng thời điểm, không phải nguyên nhân từ snooping.
+- The access switch uplink toward distribution/relay is left **untrusted**, dropping valid Offers/ACKs.
+- Snooping is enabled on the wrong VLAN or trust was applied to the wrong interface/trunk.
+- The switch inserts Option 82, which the DHCP server/relay rejects due to format or policy mismatch.
+- Rate limiting was mistakenly set too low on the uplink or AP port, dropping valid packets.
+- Firewall/ACL rules or relay/`giaddr` settings changed concurrently, unrelated to snooping itself.
 
-### 17.2. Cách điều tra có cấu trúc
+### 17.2. Structured Investigation Steps
 
-1. Xác định client bị ảnh hưởng có cùng VLAN và access switch không.
-2. So sánh thời điểm bật snooping với thời điểm lỗi bắt đầu.
-3. Kiểm tra counter drop, lý do, cổng ingress và loại DHCP message.
-4. Đối chiếu **sơ đồ đường đi thực** từ server/relay tới access switch và client.
-5. Kiểm tra Option 82, giới hạn tốc độ và trạng thái port.
-6. Thử lại một client lab qua chính đường đã sửa; xem Offer/ACK và binding.
-7. Kiểm tra kết nối sau cấp IP, đặc biệt nếu DAI/IP Source Guard cũng đang được bật.
+1. Confirm whether affected clients share the same VLAN and access switch.
+2. Compare the snooping-enablement timestamp with outage onset.
+3. Inspect drop counters, drop reasons, ingress ports, and DHCP message types.
+4. Trace the **actual network path** from server/relay to access switch and client.
+5. Check Option 82, rate limits, and port state.
+6. Test one lab client along the corrected path; observe Offer/ACK and bindings.
+7. Verify post-IP connectivity, especially if DAI/IP Source Guard are also active.
 
-### 17.3. Kết luận có căn cứ
+### 17.3. Evidence-Based Conclusion
 
-Nếu log cho thấy DHCPACK từ relay đi vào uplink bị từ chối do untrusted port, đó là bằng chứng cụ thể của **lỗi phân loại trust trên đường server hợp lệ**. Giải pháp là điều chỉnh **đúng cổng uplink được phê duyệt**, không mở toàn bộ cổng người dùng thành trusted.
+If logs show relayed DHCPACKs entering the uplink are dropped as untrusted-port server messages, that is concrete evidence of a **trust classification error on the authorized server path**. Fix by trusting **only the approved uplink**, never setting all user ports to trusted.
 
-Sau thay đổi phải xác minh cả hai vế: **client hợp lệ nhận IP** và **DHCPOFFER từ cổng client không được phép vẫn bị chặn**. Một thay đổi làm DHCP hoạt động nhưng cho phép rogue server đi qua không đạt mục tiêu bảo mật.
+After the fix, verify both criteria: **authorized clients obtain IPs** and **DHCPOFFERs from unauthorized client ports remain blocked**. A fix that restores DHCP while letting rogue servers through fails the security requirement.
 
-## 18. Sai lầm thường gặp và cách phòng tránh
+## 18. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Chỉ bật tính năng toàn cục, quên VLAN | VLAN mục tiêu không được bảo vệ | Kiểm tra phạm vi VLAN thực thi |
-| Đánh dấu tất cả trunk là trusted | Có đường DHCP server trái phép được tin cậy | Dựa trên topology DHCP, không dựa riêng loại cổng |
-| Giữ uplink server/relay là untrusted | Client không nhận Offer/ACK | Xác định ingress server hợp lệ và trust đúng cổng |
-| Không kiểm tra Option 82 | DHCP bị drop hoặc cấp sai chính sách | Phối hợp switch, relay, server trước triển khai |
-| Rate limit như cổng PC trên uplink AP | Nhiều client Wi-Fi bị mất IP | Đo baseline theo vai trò và số client |
-| Chỉ chặn rogue DHCP rồi cho rằng đã ngăn IP spoofing | Máy vẫn có thể dùng địa chỉ giả tĩnh | Xem xét DAI, IP Source Guard, NAC và policy khác |
-| Bật DAI/IPSG không xử lý IP tĩnh | Máy in, camera, server không còn kết nối | Thiết lập binding/exception tĩnh có kiểm soát |
-| Không lưu/khôi phục binding | Reboot switch gây chặn nhầm traffic hợp lệ | Thiết kế persistence và quy trình học lại |
-| Nhầm DHCPv4 snooping với bảo vệ IPv6 | Rogue RA/DHCPv6 không được kiểm soát | Dùng RA Guard/DHCPv6 protection tương ứng |
-| Chỉ kiểm tra client nhận IP | Không biết rogue Offer có bị chặn không | Bổ sung negative test trong VLAN lab cô lập |
-| Gắn nhãn cố ý tấn công từ một DHCP drop | Điều tra sai người/tài sản | Đối chiếu port, asset, log và bối cảnh |
-| Không rà soát sau đổi topology | Cổng trusted không còn đúng vai trò | Quản lý thay đổi và kiểm tra trust định kỳ |
+| Enabling feature globally, forgetting VLANs | Target VLANs left unprotected | Verify enforced VLAN list |
+| Marking all trunks trusted | Exposes trusted paths to rogue DHCP servers | Base trust on DHCP topology, not port type |
+| Leaving server/relay uplink untrusted | Clients get no Offers/ACKs | Identify legitimate server ingress and trust exact port |
+| Ignoring Option 82 behavior | DHCP dropped or wrong policy applied | Coordinate switch, relay, and server pre-rollout |
+| Using PC-port rate limits on AP uplinks | Multiple Wi-Fi clients lose IP connectivity | Baseline limits by port role and client density |
+| Assuming blocking rogue DHCP stops IP spoofing | Hosts can still configure spoofed static IPs | Combine with DAI, IP Source Guard, NAC, and other policies |
+| Enabling DAI/IPSG without handling static IPs | Printers, cameras, servers lose connectivity | Configure controlled static bindings/exceptions |
+| Not persisting/recovering bindings | Switch reboot drops legitimate traffic | Design persistence and re-learning workflows |
+| Confusing DHCPv4 snooping with IPv6 security | Rogue RA/DHCPv6 left unchecked | Deploy RA Guard / DHCPv6 protections accordingly |
+| Testing only that clients get IPs | Unverified whether rogue Offers are dropped | Add negative tests in isolated lab VLAN |
+| Declaring malicious attack from a single drop | Misdirected investigation of users/assets | Correlate port, asset, logs, and context |
+| Not reviewing after topology changes | Trusted ports no longer match server path | Enforce change management and periodic trust audits |
 
-## 19. Câu hỏi và bài tập tự kiểm tra
+## 19. Self-Check Questions and Exercises
 
-### Câu hỏi 1
+### Question 1
 
-Vì sao DHCPOFFER từ một access port của người dùng thường nên bị chặn, trong khi DHCPDISCOVER từ cùng port cần được cho phép?
+Why should DHCPOFFERs from a user access port generally be blocked, while DHCPDISCOVERs from that same port must be allowed?
 
-**Gợi ý:** Discover là yêu cầu của client; Offer là phản hồi ở vai trò server. Client cần xin IP, nhưng không được tự cấp cấu hình cho máy khác.
+**Hint:** Discover is a client request; Offer is a server-role reply. Clients need to request IPs, not distribute network settings to other machines.
 
-### Câu hỏi 2
+### Question 2
 
-Trusted port có phải cổng “đã xác thực 802.1X” hoặc “được phép đi tới mọi VLAN” không?
+Does a trusted port mean "802.1X authenticated" or "allowed into all VLANs"?
 
-**Gợi ý:** Không. Trust ở đây mô tả vai trò cổng với **thông điệp DHCP**; quyền vào mạng và định tuyến giữa zone là kiểm soát khác.
+**Hint:** No. Trust here describes the port's role for **DHCP messages**; network admission and inter-zone routing are separate controls.
 
-### Câu hỏi 3
+### Question 3
 
-Một máy có IP tĩnh nhưng không có DHCP snooping binding. Vì sao nó có thể bị DAI hoặc IP Source Guard chặn?
+A host uses a static IP and has no DHCP snooping binding. Why could DAI or IP Source Guard block it?
 
-**Gợi ý:** chính sách phụ thuộc binding có thể không có ánh xạ phù hợp; cần cách khai báo tài sản tĩnh theo khả năng nền tảng.
+**Hint:** binding-dependent policies may lack a matching entry; configure static asset declarations per platform capabilities.
 
-### Câu hỏi 4
+### Question 4
 
-Sau khi chuyển DHCP relay sang switch tầng phân phối mới, nhiều client không nhận IP. Bạn sẽ kiểm tra gì trước khi tắt DHCP snooping?
+After migrating a DHCP relay to a new distribution switch, many clients stop receiving IPs. What should you check before disabling DHCP snooping?
 
-**Gợi ý:** tuyến Offer/ACK, trust uplink, VLAN, Option 82, giaddr, rate limit và counter drop.
+**Hint:** Offer/ACK path, uplink trust, VLANs, Option 82, `giaddr`, rate limits, and drop counters.
 
-### Câu hỏi 5
+### Question 5
 
-Vì sao một cổng AP có thể cần ngưỡng rate limit khác cổng PC?
+Why might an AP port require a different rate limit than a PC port?
 
-**Gợi ý:** nhiều client Wi-Fi chia sẻ một cổng và có thể đồng thời nhận/gia hạn lease.
+**Hint:** many wireless clients share one port and may request/renew leases concurrently.
 
-### Câu hỏi 6
+### Question 6
 
-DHCP snooping cho DHCPv4 có giúp ngăn một thiết bị phát IPv6 Router Advertisement trái phép không?
+Does DHCPv4 snooping stop a device from emitting unauthorized IPv6 Router Advertisements?
 
-**Gợi ý:** Không. RA là ICMPv6; cần RA Guard hoặc các cơ chế IPv6 phù hợp.
+**Hint:** No. RAs use ICMPv6; RA Guard or appropriate IPv6 controls are required.
 
-### Câu hỏi 7
+### Question 7
 
-DHCP snooping có thay thế IPAM, firewall và NAC không?
+Does DHCP snooping replace IPAM, firewalls, and NAC?
 
-**Gợi ý:** Không. Snooping kiểm soát luồng DHCP, IPAM quản trị tài nguyên địa chỉ, firewall giới hạn luồng giữa zone và NAC kiểm soát quyền vào mạng.
+**Hint:** No. Snooping controls DHCP flows, IPAM administers address resources, firewalls constrain inter-zone traffic, and NAC enforces network access control.
 
-### Bài tập thiết kế trên giấy
+### Paper Design Exercise
 
-Một văn phòng có ba VLAN **10 (Employees), 20 (Guest Wi-Fi), 30 (IoT)**, một DHCP relay ở distribution, một DHCP server thuộc vùng hạ tầng và hai access switch. Hãy:
+An office has three VLANs—**10 (Employees), 20 (Guest Wi-Fi), 30 (IoT)**—one DHCP relay at distribution, one DHCP server in the infrastructure zone, and two access switches. Tasks:
 
-1. Vẽ DORA từ một client ở VLAN 10 tới relay/server và trở lại.
-2. Đánh dấu trusted/untrusted cho uplink, cổng PC, cổng AP và cổng IoT kèm giải thích.
-3. Liệt kê các VLAN được bật DHCP snooping trên mỗi switch.
-4. Thiết kế ít nhất **bốn phép thử**: client hợp lệ, renew, rogue Offer ở lab và một kiểm tra với IP tĩnh/DAI.
-5. Mô tả bảng binding tối thiểu cần ghi và cách đồng bộ với IPAM.
-6. Xác định cách xử lý Option 82, rate limit, đường dự phòng và khôi phục sau reboot.
-7. Giải thích vì sao RA Guard/DHCPv6 protection vẫn cần nếu doanh nghiệp dùng IPv6.
+1. Diagram DORA from a VLAN 10 client to relay/server and back.
+2. Label trusted/untrusted on uplinks, PC ports, AP ports, and IoT ports with explanations.
+3. List which VLANs have DHCP snooping enabled on each switch.
+4. Design at least **four tests**: valid client, renewal, rogue Offer in lab, and a static-IP/DAI check.
+5. Describe the minimum binding table fields to record and how to reconcile with IPAM.
+6. Specify handling for Option 82, rate limits, redundant links, and post-reboot recovery.
+7. Explain why RA Guard/DHCPv6 protections remain necessary if IPv6 is enabled.
 
-**Tiêu chí đạt:** client được phép nhận địa chỉ và cấu hình chính xác; thông điệp DHCP server từ cổng không được phép bị chặn; mọi ngoại lệ và đường DHCP hợp lệ được ghi nhận, kiểm thử và quản lý.
+**Pass criteria:** authorized clients receive accurate addresses and settings; DHCP server messages from unauthorized ports are blocked; all exceptions and valid DHCP paths are documented, tested, and governed.
 
-## 20. Những điều cần ghi nhớ
+## 20. Key Takeaways
 
-- **DHCP snooping bảo vệ quá trình cấp phát DHCP trên mạng truy cập**, đặc biệt bằng cách chặn thông điệp DHCP server trái phép đi vào từ untrusted port.
-- **Trusted/untrusted là vai trò cổng trong chính sách DHCP**, không phải giấy phép cho mọi traffic hoặc bằng chứng danh tính thiết bị.
-- **Phải bật tính năng đúng VLAN, đúng đường server/relay**, đồng thời kiểm tra trunk, Option 82, giaddr và những uplink dự phòng.
-- **DHCP snooping binding table ghi ánh xạ IP–MAC–VLAN–port–lease** và có thể làm nền cho DAI/IP Source Guard; cần xử lý IP tĩnh và tình trạng mất binding.
-- **Rate limit phải dựa vào loại cổng và lượng client hợp lệ**, đặc biệt tại AP/trunk, để tránh tự gây gián đoạn.
-- **DHCPv4 snooping không tự bảo vệ DHCPv6, Router Advertisement hoặc tất cả hình thức giả mạo IP**; kết hợp kiểm soát IPv6, NAC, firewall và phân đoạn mạng.
-- **Kiểm thử cả luồng hợp lệ lẫn luồng rogue trong lab cô lập**, theo dõi log drop, tỷ lệ lấy IP, bảng binding và hiệu ứng tới người dùng.
-- **An toàn và tính sẵn sàng phải đi cùng nhau:** đừng giải quyết lỗi cấp phát bằng cách đặt tất cả cổng thành trusted.
+- **DHCP snooping protects DHCP allocation on the access network**, primarily by dropping unauthorized DHCP server messages entering untrusted ports.
+- **Trusted/untrusted describes a port's role in DHCP policy**, not a blanket permit for all traffic or proof of device identity.
+- **Enable the feature on the exact VLANs and server/relay paths**, while verifying trunks, Option 82, `giaddr`, and redundant uplinks.
+- **The DHCP snooping binding table tracks IP–MAC–VLAN–port–lease mappings** and underpins DAI/IP Source Guard; plan for static IPs and binding loss.
+- **Rate limits must match port role and legitimate client volume**, especially on APs/trunks, to avoid self-inflicted outages.
+- **DHCPv4 snooping does not cover DHCPv6, Router Advertisements, or all IP spoofing**; pair it with IPv6 controls, NAC, firewalls, and segmentation.
+- **Test both legitimate and rogue flows in an isolated lab**, monitoring drop logs, IP success rates, binding tables, and user impact.
+- **Security and availability must go together:** never resolve allocation failures by blindly setting all ports to trusted.

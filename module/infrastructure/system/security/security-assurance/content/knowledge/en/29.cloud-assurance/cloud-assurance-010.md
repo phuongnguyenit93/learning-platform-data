@@ -1,247 +1,247 @@
-# Bằng chứng cloud control: chứng minh các biện pháp bảo mật đám mây thực sự có hiệu lực
+# Cloud Control Evidence: Proving Cloud Security Controls Are Actually Effective
 
-## 1. Từ dấu kiểm “Compliant” đến bằng chứng đáng tin
+## 1. From "Compliant" Checkmarks to Trustworthy Evidence
 
-Một nền tảng học tập vận hành trên cloud sử dụng API Java/Spring Boot, Kubernetes, cơ sở dữ liệu được quản lý, object storage và dịch vụ quản lý khóa. Dashboard quản trị báo các bucket “đã mã hóa”, nhiều policy IAM “đã tuân thủ” và hệ thống audit logging “đã bật”. Trưởng nhóm kết luận: “Các cloud controls đã an toàn, không cần kiểm tra thêm.”
+A learning platform operates in the cloud using Java/Spring Boot APIs, Kubernetes, managed databases, object storage, and a key management service. The admin dashboard reports buckets are "encrypted," many IAM policies are "compliant," and audit logging is "enabled." The team lead concludes: "Cloud controls are secure, no further checking needed."
 
-Nhưng một giáo viên tenant A vẫn có thể tải file báo cáo của tenant B vì application authorization kiểm tra sai object ownership. Một job export chạy bằng service account quyền quá rộng. Audit trail ở region phụ không được thu thập về kho tập trung. Bucket được cấu hình encryption-at-rest, nhưng đối tượng tải về vẫn bị truy cập sai quyền.
+Yet a teacher in tenant A can still download report files belonging to tenant B because application authorization checks object ownership incorrectly. An export job runs under an overly broad service account. Audit trails in a secondary region are never forwarded to the central store. Buckets have encryption-at-rest enabled, yet downloaded objects are still accessed without proper authorization.
 
-Các ví dụ trên cho thấy **“control được bật” không tự động đồng nghĩa “mục tiêu bảo mật đã đạt”**.
+These examples show **"control enabled" does not automatically mean "security objective achieved."**
 
-**Bằng chứng cloud control (cloud control evidence)** là thông tin có nguồn gốc, phạm vi và thời điểm xác định, dùng để hỗ trợ hoặc phản bác một kết luận về **thiết kế, triển khai, vận hành và hiệu lực** của security control trong môi trường cloud.
+**Cloud control evidence** is information with defined provenance, scope, and timestamp used to support or refute a conclusion about the **design, implementation, operation, and effectiveness** of a security control in a cloud environment.
 
-Trong chương **Cloud assurance** của module **SECURITY_SECURITY_ASSURANCE**, bằng chứng cloud control là thành phần trung tâm của **security assurance có thể kiểm chứng**: từ phân tích rủi ro, yêu cầu và controls đến verification, audit, phát hiện sai lệch, khắc phục và theo dõi liên tục trong phát triển lẫn vận hành.
+In the **Cloud assurance** chapter of module **SECURITY_SECURITY_ASSURANCE**, cloud control evidence sits at the core of **verifiable security assurance**: from risk analysis, requirements, and controls to verification, auditing, deviation detection, remediation, and continuous tracking across development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cloud control evidence và phân biệt **khai báo, trạng thái thực tế, hiệu lực hành vi**.
-2. Ánh xạ risk scenario, security objective, requirement, control, test và evidence theo một chuỗi có thể truy vết.
-3. Hiểu trách nhiệm chia sẻ giữa cloud provider và khách hàng; phân biệt **inherited**, **shared** và **customer-operated controls**.
-4. Xác định bằng chứng cần có cho IAM, network isolation, encryption, object storage, Kubernetes, logging, backup, cloud workload và data protection.
-5. Đánh giá evidence theo **relevance, provenance, integrity, freshness, completeness, repeatability, independence và limitations**.
-6. Thiết kế thu thập bằng chứng tự động có phân quyền, dữ liệu tối thiểu và kiểm soát chống sửa đổi.
-7. Phân biệt một finding “chưa thu thập được evidence” với một control “đã xác nhận không hiệu lực”.
-8. Lập assurance case và thực hành kiểm chứng trên tình huống nền tảng học tập Java/Spring Boot nhiều tenant.
+1. Explain cloud control evidence and distinguish **declared configuration, actual state, and behavioral effectiveness**.
+2. Map risk scenarios, security objectives, requirements, controls, tests, and evidence in a traceable chain.
+3. Understand shared responsibility between cloud providers and customers; distinguish **inherited**, **shared**, and **customer-operated controls**.
+4. Identify required evidence for IAM, network isolation, encryption, object storage, Kubernetes, logging, backups, cloud workloads, and data protection.
+5. Evaluate evidence by **relevance, provenance, integrity, freshness, completeness, repeatability, independence, and limitations**.
+6. Design automated evidence collection with least-privilege permissions, data minimization, and tamper controls.
+7. Distinguish a finding of "evidence not yet collected" from a control "confirmed ineffective."
+8. Build an assurance case and practice verification on a multi-tenant Java/Spring Boot learning platform scenario.
 
-## 2. Cloud control là gì?
+## 2. What Is a Cloud Control?
 
-**Cloud security control** là biện pháp kỹ thuật, quy trình hoặc tổ chức nhằm giảm một rủi ro bảo mật trong hệ thống sử dụng tài nguyên cloud. Có thể là:
+A **cloud security control** is a technical, procedural, or organizational measure designed to reduce security risk in systems using cloud resources. Examples include:
 
-- Identity and Access Management (IAM) policy, workload identity và quy trình cấp/thu hồi quyền.
-- Network segmentation, ingress/egress restriction, private endpoints hoặc firewall.
-- Encryption at rest/in transit, key management và certificate lifecycle.
-- Logging, audit trails, alerting và phát hiện bất thường.
-- Storage access policies, data classification, backup và retention.
-- Kubernetes admission policies, pod security, image integrity và runtime isolation.
-- CI/CD guardrails, IaC review, configuration drift detection.
-- Quy trình incident response, vulnerability remediation và periodic access review.
-- Controls do cloud provider vận hành theo trách nhiệm của họ.
+- Identity and Access Management (IAM) policies, workload identities, and grant/revocation workflows.
+- Network segmentation, ingress/egress restrictions, private endpoints, or firewalls.
+- Encryption at rest/in transit, key management, and certificate lifecycles.
+- Logging, audit trails, alerting, and anomaly detection.
+- Storage access policies, data classification, backups, and retention.
+- Kubernetes admission policies, pod security, image integrity, and runtime isolation.
+- CI/CD guardrails, IaC reviews, configuration drift detection.
+- Incident response, vulnerability remediation, and periodic access review procedures.
+- Controls operated by the cloud provider within their scope of responsibility.
 
-Các control có nhiều kiểu:
+Controls fall into multiple categories:
 
-| Kiểu | Mục tiêu | Ví dụ |
+| Type | Objective | Example |
 |---|---|---|
-| **Preventive** | Ngăn hành vi trái phép trước khi xảy ra | IAM deny, admission gate, private route, authentication |
-| **Detective** | Phát hiện sự kiện hoặc sai lệch | Audit log, posture scanner, network anomaly alert |
-| **Corrective** | Khắc phục vấn đề đã xảy ra | Revoke key, quarantine object, rollback policy |
-| **Deterrent** | Giảm ý định vi phạm qua răn đe và trách nhiệm giải trình | Chính sách giám sát, thông báo hoạt động có audit |
-| **Compensating** | Đáp ứng một mục tiêu khi primary control chưa áp dụng được | Restricted egress, enhanced monitoring trong ngoại lệ được duyệt |
-| **Administrative** | Quy định trách nhiệm, phê duyệt và quy trình | Change approval, access review, risk acceptance |
+| **Preventive** | Stop unauthorized behavior before it occurs | IAM deny, admission gate, private route, authentication |
+| **Detective** | Detect events or deviations | Audit logs, posture scanners, network anomaly alerts |
+| **Corrective** | Fix issues that already occurred | Revoke keys, quarantine objects, roll back policies |
+| **Deterrent** | Discourage violations via deterrence and accountability | Monitoring policies, notices of audited activity |
+| **Compensating** | Meet an objective when primary controls cannot yet apply | Restricted egress, enhanced monitoring under an approved exception |
+| **Administrative** | Establish accountability, approvals, and processes | Change approvals, access reviews, risk acceptances |
 
-Một control có thể vừa preventive vừa detective ở nhiều lớp. Khi thu evidence phải biết **claim cụ thể là “ngăn chặn”, “phát hiện” hay “khắc phục”**. Một hệ thống đang chạy ở chế độ audit-only chỉ có thể hỗ trợ claim về detection, không tự chứng minh prevention.
+A control can act as both preventive and detective across layers. When collecting evidence, know **whether the specific claim is "prevents," "detects," or "remediates."** A system running in audit-only mode supports only detection claims, never prevention.
 
-## 3. Evidence khác configuration value, finding và risk assessment thế nào?
+## 3. How Evidence Differs from Configuration Values, Findings, and Risk Assessments
 
-| Thành phần | Câu hỏi trả lời | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| **Risk scenario** | Điều gì có thể xảy ra, ai tác động và hậu quả? | Workload bị lạm dụng để đọc báo cáo tenant khác |
-| **Security objective** | Tài sản cần được bảo vệ ra sao? | Dữ liệu giữa các tenant phải được cô lập |
-| **Requirement** | Điều kiện nào bắt buộc đúng? | Chỉ principal đủ quyền mới được đọc object thuộc tenant của mình |
-| **Control** | Biện pháp nào thực thi requirement? | IAM policy + application object authorization + storage ACL |
-| **Evidence** | Thông tin nào cho biết control tồn tại và có hiệu lực? | Effective permissions, denied access tests, runtime logs |
-| **Finding** | Điều gì không đáp ứng, hoặc chưa đủ evidence? | Một đường tải file không kiểm tra ownership |
-| **Risk decision** | Xử lý rủi ro thế nào và ai phê duyệt? | Fix, mitigate hoặc accepted exception có thời hạn |
-| **Assurance claim** | Kết luận nào có thể đưa ra dựa trên evidence? | File export không bị đọc xuyên tenant qua các đường đã test |
+| **Risk scenario** | What could happen, who acts, and what is the impact? | Workload abused to read another tenant's reports |
+| **Security objective** | How must assets be protected? | Data between tenants must remain isolated |
+| **Requirement** | What condition must hold true? | Only authorized principals may read objects belonging to their tenant |
+| **Control** | Which measure enforces the requirement? | IAM policies + app object authorization + storage ACLs |
+| **Evidence** | What information shows the control exists and works? | Effective permissions, denied access tests, runtime logs |
+| **Finding** | What fails to meet criteria, or lacks sufficient evidence? | One download route skips ownership checks |
+| **Risk decision** | How is risk handled and who approves? | Fix, mitigate, or time-bound accepted exception |
+| **Assurance claim** | What conclusion is supported by the evidence? | Export files cannot be read cross-tenant via tested paths |
 
-**Ảnh chụp màn hình cho thấy nút “Encryption: Enabled” là evidence về trạng thái một setting tại một thời điểm**, nhưng không đủ chứng minh dữ liệu không thể bị lộ qua API authorization, không chứng minh khóa có vòng đời phù hợp hoặc mọi object trong scope đều được kiểm chứng.
+**A screenshot showing "Encryption: Enabled" is evidence of a setting's state at one point in time**, yet cannot prove data cannot leak via API authorization, cannot prove keys have proper lifecycles, or that every in-scope object was verified.
 
-### Từ “một setting đúng” đến “security property được bảo đảm”
+### From "One Right Setting" to "Assured Security Property"
 
-Một control thường cần nhiều điều kiện:
+A control typically requires multiple conditions:
 
-1. **Designed correctly:** thiết kế giải quyết đúng threat scenario.
-2. **Configured correctly:** giá trị khai báo đáp ứng policy.
-3. **Deployed correctly:** cấu hình được áp dụng tới đúng tài nguyên.
-4. **Effective at runtime:** runtime/provider thực thi hành vi mong muốn.
-5. **Operated continuously:** control tiếp tục hoạt động; drift, exception và failure được phát hiện.
+1. **Designed correctly:** design addresses the right threat scenario.
+2. **Configured correctly:** declared values satisfy policy.
+3. **Deployed correctly:** configuration is applied to the exact resources.
+4. **Effective at runtime:** runtime/provider enforces the desired behavior.
+5. **Operated continuously:** control keeps running; drift, exceptions, and failures are detected.
 
-Thiếu một trong các mắt xích có thể làm claim yếu đi. Bằng chứng cần bao phủ những điều kiện quan trọng theo risk, không chỉ tăng số lượng ảnh chụp.
+Missing one link weakens the claim. Evidence should cover the critical conditions per risk, rather than merely increasing screenshot counts.
 
-## 4. Chuỗi Claim – Argument – Evidence trong cloud assurance
+## 4. The Claim – Argument – Evidence Chain in Cloud Assurance
 
-Một **assurance case** liên kết:
+An **assurance case** connects:
 
-- **Claim:** điều cần chứng minh.
-- **Argument:** vì sao các controls và kết quả kiểm chứng đủ hỗ trợ claim.
-- **Evidence:** records, tests, configuration và observations có thể kiểm tra.
-- **Assumptions / context / limitations:** giả định, phạm vi, điều chưa xác định.
+- **Claim:** what needs to be proven.
+- **Argument:** why the controls and verification results suffice to support the claim.
+- **Evidence:** inspectable records, tests, configurations, and observations.
+- **Assumptions / context / limitations:** assumptions, scope, unconfirmed areas.
 
-### Ví dụ claim cho object storage nhiều tenant
+### Example Claim for Multi-Tenant Object Storage
 
-> **CLM-DATA-01:** Trong release R và cloud account A, các file báo cáo thuộc hai tenant được kiểm tra chỉ có thể được tải qua các đường ứng dụng được phê duyệt bởi principal có quyền phù hợp; public access bị từ chối.
+> **CLM-DATA-01:** Within release R and cloud account A, report files belonging to the two tested tenants can only be downloaded through approved application paths by appropriately authorized principals; public access is denied.
 
-Để hỗ trợ claim đó có thể cần:
+Supporting that claim may require:
 
-1. Chính sách phân loại dữ liệu và ma trận quyền theo tenant.
-2. Policy/IAM/resource ACL hiệu lực cho bucket/prefix trong scope.
-3. Application-level authorization review cho download/export endpoints.
-4. Negative tests với anonymous user, learner/teacher của tenant khác.
-5. Kiểm tra signed URL TTL, cache và đường tải trực tiếp nếu có.
-6. Evidence về object storage, runtime workload identity, API version và test release.
+1. Data classification policy and per-tenant permission matrix.
+2. Effective policies/IAM/resource ACLs for in-scope buckets/prefixes.
+3. Application-level authorization review for download/export endpoints.
+4. Negative tests with anonymous users and learners/teachers from another tenant.
+5. Checks of signed URL TTLs, caches, and direct download routes if any.
+6. Evidence covering object storage, runtime workload identity, API version, and test release.
 
-Chỉ có một bucket policy mà không kiểm tra application path hoặc principal thực tế sẽ không đủ để hỗ trợ kết luận rộng này.
+Having only a bucket policy without checking application paths or actual principals is insufficient to support this broader conclusion.
 
 ```mermaid
 flowchart TD
-    R["Risk: lộ báo cáo giữa các tenant"] --> O["Objective: tenant isolation"]
-    O --> REQ["Requirement: chỉ principal đúng quyền đọc object"]
+    R["Risk: cross-tenant report exposure"] --> O["Objective: tenant isolation"]
+    O --> REQ["Requirement: only authorized principals read objects"]
     REQ --> C1["Control: application authorization"]
     REQ --> C2["Control: workload IAM + storage policy"]
     REQ --> C3["Control: logging + detection"]
     C1 --> E1["Evidence: API negative tests"]
     C2 --> E2["Evidence: effective permission tests"]
     C3 --> E3["Evidence: audit event + alert tests"]
-    E1 --> G["Assurance argument và giới hạn"]
+    E1 --> G["Assurance argument and limitations"]
     E2 --> G
     E3 --> G
-    G --> D{"Claim đủ evidence?"}
-    D -->|Có| A["Scoped assurance decision"]
-    D -->|Không| F["Gap / finding / investigation"]
+    G --> D{"Claim backed by evidence?"}
+    D -->|Yes| A["Scoped assurance decision"]
+    D -->|No| F["Gap / finding / investigation"]
     F --> REQ
 ```
 
-**Một evidence object có thể hỗ trợ nhiều claims, nhưng phải ghi rõ mối liên hệ.** Ngược lại, một claim quan trọng thường cần nhiều evidence độc lập ở các tầng khác nhau.
+**One evidence object can support multiple claims, yet links must be explicit.** Conversely, a critical claim typically requires multiple independent pieces of evidence at different layers.
 
-## 5. Mô hình trách nhiệm chia sẻ và bằng chứng kế thừa
+## 5. Shared Responsibility Model and Inherited Evidence
 
-Cloud không chuyển giao toàn bộ trách nhiệm bảo mật cho provider. **Shared responsibility model** quy định provider và khách hàng chịu trách nhiệm ở các phần khác nhau; ranh giới thay đổi theo dịch vụ IaaS, PaaS, SaaS, loại managed service và hợp đồng.
+The cloud does not transfer all security responsibility to the provider. The **shared responsibility model** specifies which parts the provider and customer own; boundaries shift across IaaS, PaaS, SaaS, managed service types, and contracts.
 
-### 5.1. Phân chia theo mô hình dịch vụ
+### 5.1. Split Across Service Models
 
-| Mô hình | Provider thường đảm trách | Khách hàng thường đảm trách |
+| Model | Provider typically covers | Customer typically covers |
 |---|---|---|
-| **IaaS** | Cơ sở hạ tầng vật lý, một phần platform virtualization | Guest OS, workload, network/security groups, IAM, app, data và config |
-| **PaaS** | Nhiều thành phần platform/runtime được quản lý | App, data, identities, service config, client access và các lựa chọn bảo mật |
-| **SaaS** | Phần lớn ứng dụng và hạ tầng dịch vụ | Identity/tenant config, dữ liệu, sharing policy, monitoring và quy trình sử dụng |
-| **Managed database** | Một số hoạt động platform, patch/backup theo gói dịch vụ | Access policy, dữ liệu, encryption lựa chọn, network, backup requirements, query/app authorization |
-| **Managed Kubernetes** | Một phần control plane và dịch vụ được quản lý | Workload, node tùy mô hình, RBAC, network policy, identity, image, data |
+| **IaaS** | Physical infrastructure, part of platform virtualization | Guest OS, workloads, networks/security groups, IAM, apps, data, and configs |
+| **PaaS** | Many managed platform/runtime components | Apps, data, identities, service configs, client access, and security choices |
+| **SaaS** | Most of the application and service infrastructure | Identity/tenant configs, data, sharing policies, monitoring, and usage processes |
+| **Managed database** | Certain platform operations, patching/backups per service tier | Access policies, data, encryption choices, networking, backup rules, query/app authorization |
+| **Managed Kubernetes** | Part of control plane and managed services | Workloads, nodes depending on mode, RBAC, network policies, identities, images, data |
 
-Đây là phân chia khái quát: cần đọc **tài liệu shared-responsibility và điều khoản của dịch vụ/region thực tế**. Chẳng hạn một managed service có thể tự động patch một số lớp, nhưng khách hàng vẫn phải xác nhận cấu hình và trách nhiệm đối với thành phần do mình kiểm soát.
+This is a broad division: read **the shared-responsibility documentation and terms for the actual service/region**. For instance, a managed service may auto-patch certain layers, yet the customer must still confirm configurations and responsibilities for components under their control.
 
-### 5.2. Ba loại control ownership
+### 5.2. Three Control Ownership Types
 
-| Loại | Diễn giải | Evidence thường cần |
+| Type | Interpretation | Typical evidence required |
 |---|---|---|
-| **Provider-inherited** | Khách hàng thừa hưởng control do provider vận hành trong phạm vi dịch vụ | Provider assurance report, scope dịch vụ, thời gian hiệu lực và exceptions |
-| **Shared / complementary** | Provider cung cấp cơ chế, khách hàng phải cấu hình và vận hành phần của mình | Provider docs/attestation **và** customer effective config/tests |
-| **Customer-operated** | Khách hàng chịu trách nhiệm chính | IaC, runtime configuration, test result, audit/operations records |
+| **Provider-inherited** | Customer inherits controls operated by provider within service scope | Provider assurance report, service scope, validity period, and exceptions |
+| **Shared / complementary** | Provider supplies mechanisms; customer configures and operates their part | Provider docs/attestations **and** customer effective configs/tests |
+| **Customer-operated** | Customer holds primary responsibility | IaC, runtime configurations, test results, audit/operations records |
 
-### 5.3. Chứng nhận nhà cung cấp không tự động chứng minh tenant configuration
+### 5.3. Provider Certifications Do Not Automatically Prove Tenant Configuration
 
-Provider có thể công bố các báo cáo như SOC 2, ISO/IEC 27001 hoặc kết quả đánh giá theo chương trình assurance liên quan. Chúng có giá trị khi kiểm tra **phạm vi hệ thống, dịch vụ, khoảng thời gian, exceptions, complementary user entity controls và ý nghĩa đánh giá**.
+Providers may publish reports like SOC 2, ISO/IEC 27001, or assessments under relevant assurance programs. These are valuable when inspecting **system scope, services, time periods, exceptions, complementary user entity controls, and audit opinions**.
 
-Nhưng:
+However:
 
-- Chứng nhận provider không tự chứng minh bucket của khách hàng không public.
-- Báo cáo về control plane không chứng minh ứng dụng đã kiểm tra quyền đối tượng.
-- Kiểm soát do provider kế thừa có thể chỉ bao phủ một số region/dịch vụ hoặc thời kỳ báo cáo.
-- Một nhà cung cấp thứ ba trong chuỗi xử lý vẫn cần được xem theo trách nhiệm và luồng dữ liệu cụ thể.
+- Provider certifications do not automatically prove a customer's bucket is non-public.
+- Control-plane reports do not prove the application checks object ownership.
+- Provider-inherited controls may cover only specific regions/services or reporting periods.
+- Third-party providers in the processing chain still require examination per responsibility and specific data flows.
 
-**Không chỉ hỏi “cloud provider có chứng nhận không?”, mà hỏi “claim nào có thể kế thừa, ở dịch vụ/thời điểm nào, và customer phải cung cấp thêm evidence gì?”**
+**Do not just ask "is the cloud provider certified?"—ask "which claims can be inherited, for which services/timeframes, and what additional customer evidence must be supplied?"**
 
-## 6. Những loại bằng chứng cloud control
+## 6. Types of Cloud Control Evidence
 
-### 6.1. Phân loại theo tầng
+### 6.1. Categorization by Layer
 
-| Loại evidence | Ví dụ | Claim thường hỗ trợ |
+| Evidence type | Example | Claims typically supported |
 |---|---|---|
-| **Policy/design** | Threat model, baseline, control definition, architecture decision | Control được thiết kế có căn cứ |
-| **Declared** | Terraform, CloudFormation, Bicep, ARM, Helm, Kustomize | Cấu hình mong muốn đã được khai báo |
-| **Review/change** | PR, approval, change ticket, plan/render output | Thay đổi có người duyệt và được kiểm tra |
-| **Control plane snapshot** | Cloud resource/IAM/network settings đã đọc từ API | Giá trị quản trị tại thời điểm quan sát |
-| **Runtime observation** | Pod/container/image identity, node/network runtime | Resources thực tế dùng cấu hình tương ứng |
-| **Behavioral verification** | Allowed/denied API, network, IAM, storage tests | Control có hiệu lực trước hành vi cụ thể |
-| **Operational logs** | Audit events, access logs, security alerts | Detection và hoạt động liên tục |
-| **Continuity evidence** | Backup status, restore test, replication/retention | Khả năng khôi phục trong mục tiêu đã định |
-| **Provider evidence** | Control reports/attestations và scope | Phần kiểm soát được provider đảm trách |
-| **Exception/risk decision** | Waiver, residual risk approval, expiry | Sai lệch được quản trị đúng thẩm quyền |
-| **Remediation/retest** | Finding, fix commit, redeploy, test result | Vấn đề được xử lý và kiểm chứng trong scope |
+| **Policy / design** | Threat model, baselines, control definitions, architecture decisions | Control is soundly designed |
+| **Declared** | Terraform, CloudFormation, Bicep, ARM, Helm, Kustomize | Desired configuration is declared |
+| **Review / change** | PRs, approvals, change tickets, plan/render outputs | Changes were reviewed and checked |
+| **Control plane snapshot** | Cloud resource/IAM/network settings read from APIs | Administrative values at observation time |
+| **Runtime observation** | Pod/container/image identities, node/network runtime | Live resources use matching configs |
+| **Behavioral verification** | Allowed/denied API, network, IAM, storage tests | Control works against concrete behavior |
+| **Operational logs** | Audit events, access logs, security alerts | Detection and continuous operation |
+| **Continuity evidence** | Backup status, restore tests, replication/retention | Recoverability within defined targets |
+| **Provider evidence** | Control reports/attestations and scope | Provider-managed control portions |
+| **Exception / risk decision** | Waivers, residual risk approvals, expiry | Deviations governed under proper authority |
+| **Remediation / retest** | Findings, fix commits, redeploys, test results | Issues resolved and verified in scope |
 
-### 6.2. Bằng chứng trạng thái và bằng chứng hành vi
+### 6.2. State Evidence vs. Behavioral Evidence
 
-**State evidence** có thể cho biết bucket policy không chứa public allow, firewall rule đóng port, cloud logging được bật hoặc key được quản lý. Nó quan trọng nhưng đôi khi không đủ, vì các policy có thể tương tác hoặc có đường khác tới tài nguyên.
+**State evidence** can show bucket policies lack public allows, firewall rules close ports, cloud logging is enabled, or keys are managed. It is essential yet sometimes insufficient, since policies interact or alternate routes to resources exist.
 
-**Behavioral evidence** kiểm tra một property cụ thể: anonymous principal không tải được object giả; workload không được cấp quyền không đọc được secret giả; request ngoài tenant bị từ chối và không tạo side effect.
+**Behavioral evidence** tests a specific property: anonymous principals fail to download dummy objects; unprivileged workloads fail to read dummy secrets; cross-tenant requests are denied without side effects.
 
-**Operational evidence** bổ sung rằng violations được phát hiện, gửi cảnh báo, điều tra và xử lý trong quy trình vận hành thực.
+**Operational evidence** adds that violations are detected, alerted, investigated, and handled in real operations.
 
-Ba nhóm này nên **được kết hợp theo risk**, thay vì chọn một loại rồi kết luận cho mọi controls.
+These three groups should be **combined based on risk**, rather than picking one type to conclude for all controls.
 
-## 7. Chất lượng evidence: không phải cứ thu được nhiều là tốt
+## 7. Evidence Quality: Collecting More Is Not Automatically Better
 
-Một record không trở thành evidence đáng tin chỉ vì nó do API cloud provider trả về. Phải đánh giá tính liên quan, nguồn gốc và khả năng truy vết.
+A record does not become trustworthy evidence merely because a cloud provider API returned it. Evaluate relevance, provenance, and traceability.
 
-| Tiêu chí | Câu hỏi cần trả lời | Evidence yếu điển hình |
+| Criterion | Question to answer | Typical weak evidence |
 |---|---|---|
-| **Relevance** | Nó chứng minh claim/control nào? | Ảnh dashboard không liên quan security objective |
-| **Provenance** | Ai/công cụ nào thu từ nguồn nào, dùng identity gì? | CSV không ghi cloud account, API hoặc collector |
-| **Freshness** | Được thu khi nào, còn phản ánh version hiện tại? | Snapshot từ trước khi thay IAM |
-| **Scope completeness** | Bao phủ mọi account/region/resource/tenant trong claim? | Chỉ kiểm tra một region rồi kết luận toàn tổ chức |
-| **Correctness** | Expected criterion đúng với security requirement? | Thấy encryption enabled rồi suy ra không thể lộ dữ liệu |
-| **Integrity** | Có dấu vết thay đổi, kiểm soát chỉnh sửa, hash/retention phù hợp? | Screenshot có thể bị ghi đè không có audit |
-| **Repeatability** | Reviewer khác có thể thu/test lại không? | Một lời bình “đã kiểm tra thủ công” |
-| **Independence** | Có phản biện phù hợp mức độ rủi ro không? | Người sửa tự tuyên bố kiểm thử đã đạt không có bằng chứng |
-| **Timeliness** | Evidence có sẵn trước khi quyết định release/audit không? | Chưa thu nhưng đã ghi PASS |
-| **Uncertainty disclosure** | Có ghi thiếu coverage hoặc collector lỗi không? | “0 findings” khi scanner không có quyền xem resource |
-| **Confidentiality** | Evidence có chứa secret, PII, topology cần hạn chế không? | Đưa raw token vào ticket hoặc báo cáo công khai |
+| **Relevance** | Which claim/control does it prove? | Dashboard screenshot unrelated to security objective |
+| **Provenance** | Who/which tool collected it from which source, using which identity? | CSV lacking cloud account, API, or collector |
+| **Freshness** | When was it collected; does it reflect the current version? | Snapshot taken before IAM changes |
+| **Scope completeness** | Covers every account/region/resource/tenant in the claim? | Checking one region and concluding for the whole org |
+| **Correctness** | Does expected criterion match the security requirement? | Seeing encryption enabled and inferring zero data leakage |
+| **Integrity** | Are there change trails, edit controls, hashes/retention? | Screenshots overwritable without audit trails |
+| **Repeatability** | Can another reviewer re-collect/retest? | A comment saying "manually checked" |
+| **Independence** | Is there review independence proportional to risk? | Fix author self-declaring tests passed with no evidence |
+| **Timeliness** | Was evidence ready before release/audit decisions? | Marked PASS before collection |
+| **Uncertainty disclosure** | Are coverage gaps or collector errors stated? | "0 findings" when scanner lacked resource read rights |
+| **Confidentiality** | Does evidence expose secrets, PII, or restricted topology? | Putting raw tokens in tickets or public reports |
 
-### 7.1. Snapshot tại một thời điểm không chứng minh hiệu lực liên tục
+### 7.1. Point-in-Time Snapshots Do Not Prove Continuous Effectiveness
 
-Một bản kiểm tra lúc 10:00 có thể xác nhận policy đúng khi đó. Nếu permission được thay lúc 11:00, claim cho cả tháng không còn dựa được vào snapshot ban đầu. Để hỗ trợ **continuous assurance**, cần theo dõi các thay đổi, drift, audit alerts, periodic recertification hoặc test định kỳ theo risk.
+A check at 10:00 can confirm a policy was right then. If permissions change at 11:00, a month-long claim can no longer rest on the initial snapshot. To support **continuous assurance**, monitor changes, drift, audit alerts, periodic recertification, or risk-based scheduled tests.
 
-### 7.2. “Không có finding” chưa chắc là bằng chứng an toàn
+### 7.2. "No Findings" Is Not Automatically Proof of Security
 
-Khi collector không đọc được account B, scanner có thể trả “không có violations” hoặc thiếu resource; đây là **coverage gap**, không phải compliance. Collector phải báo inventory completeness, permission failure, API throttling, last successful run và các vùng không thể quan sát.
+When a collector cannot read account B, the scanner may return "no violations" or omit resources; this is a **coverage gap**, not compliance. Collectors must report inventory completeness, permission failures, API throttling, last successful runs, and unobservable zones.
 
-### 7.3. Evidence tốt cần đi kèm giới hạn
+### 7.3. Good Evidence Includes Explicit Limitations
 
-Ví dụ: “Test denied anonymous read trên bucket `reports-test` trong account `A`, region `R` với object giả, lúc `T`. Chưa xác minh các object được tạo ở account `B` hoặc cached signed links bên ngoài flow.”
+Example: "Tested denied anonymous read on bucket `reports-test` in account `A`, region `R` with dummy object, at `T`. Did not verify objects created in account `B` or cached signed links outside this flow."
 
-Câu này đáng tin hơn “Bucket hoàn toàn an toàn” vì xác định **đã làm gì, ở đâu, khi nào, với giả định nào**.
+This statement is far more credible than "Bucket is completely secure" because it specifies **what was done, where, when, and under what assumptions**.
 
-## 8. Định danh scope trong môi trường cloud phức tạp
+## 8. Identifying Scope in Complex Cloud Environments
 
-Cloud resource có thể trùng tên giữa accounts/projects/subscriptions và regions. Vì vậy evidence phải chứa **định danh ổn định**.
+Cloud resources can share identical names across accounts/projects/subscriptions and regions. Thus evidence must include **stable identifiers**.
 
-### 8.1. Các chiều quan trọng
+### 8.1. Key Dimensions
 
-- **Organization/tenant:** organization hoặc billing/security boundary theo provider.
-- **Cloud account/project/subscription:** vùng quản trị và IAM policy.
-- **Region/zone:** dữ liệu và cấu hình có thể khác nhau giữa vùng.
+- **Organization / tenant:** organization or billing/security boundary per provider.
+- **Cloud account / project / subscription:** governance and IAM policy domain.
+- **Region / zone:** data and configurations can vary across regions.
 - **Environment:** development, test, staging, production.
-- **Service/workload:** API, worker, database, identity, storage.
-- **Resource identifier:** ARN, resource ID, full name, cluster/namespace/UID tùy provider.
-- **Configuration source/version:** IaC commit, rendered plan, policy version.
+- **Service / workload:** APIs, workers, databases, identities, storage.
+- **Resource identifier:** ARN, resource ID, full name, cluster/namespace/UID per provider.
+- **Configuration source / version:** IaC commit, rendered plan, policy version.
 - **Runtime artifact:** image digest, container/workload revision, instance ID.
-- **Identity:** user/role/workload principal và effective policy.
-- **Time window:** thời gian thực tế của control và thời gian thu record.
+- **Identity:** user/role/workload principal and effective policy.
+- **Time window:** control validity window and record collection time.
 - **Data classification:** public/internal/personal/sensitive; owner/tenant scope.
 
-**Đừng coi tên bucket hoặc tên Kubernetes Deployment là định danh toàn cục**. Một tên giống nhau trong nhiều context có thể dẫn đến sai mapping.
+**Never treat a bucket name or Kubernetes Deployment name as globally unique.** Identical names across contexts lead to mis-mapping.
 
-### 8.2. Ví dụ evidence identity
+### 8.2. Evidence Identity Example
 
 ```yaml
 scope:
@@ -261,11 +261,11 @@ scope:
   captured_at: "<UTC-timestamp>"
 ```
 
-Mẫu dùng placeholder; ở môi trường thực phải lấy các giá trị từ inventory và provider API có quyền, không tự suy đoán.
+This template uses placeholders; in real environments pull values from authorized inventories and provider APIs rather than guessing.
 
-## 9. Vòng đời bằng chứng cloud control
+## 9. Cloud Control Evidence Lifecycle
 
-Một chương trình thường có các bước:
+A program typically follows these steps:
 
 ```mermaid
 flowchart LR
@@ -282,94 +282,94 @@ flowchart LR
     M --> S
 ```
 
-### 9.1. Thiết kế trước khi thu thập
+### 9.1. Design Before Collecting
 
-Không nên bắt đầu bằng việc xuất toàn bộ cloud account ra JSON rồi mới tìm ý nghĩa. Trước tiên xác định claim, evidence needed, nguồn, phạm vi, collector identity, tần suất và retention.
+Do not start by dumping the entire cloud account to JSON and hunting for meaning afterward. First define claims, needed evidence, sources, scope, collector identities, frequency, and retention.
 
-### 9.2. Thu thập
+### 9.2. Collect
 
-Dùng API provider, platform inventory, policy tools, CI/CD, audit logs và các test được phép. Ưu tiên collector có **read-only/least-privilege access**; hoạt động thử nghiệm có side effects phải dùng test identity và dữ liệu giả.
+Use provider APIs, platform inventories, policy tools, CI/CD, audit logs, and authorized tests. Prefer collectors with **read-only/least-privilege access**; tests with side effects must use test identities and dummy data.
 
-### 9.3. Chuẩn hóa và liên kết
+### 9.3. Normalize and Link
 
-Chuyển các record vào schema nhất quán có `control_id`, `resource_id`, `observed_value`, `collected_at`, `source`, `configuration_version`, `test_id` và `result`. Không làm mất provider-specific context cần diễn giải.
+Transform records into a consistent schema holding `control_id`, `resource_id`, `observed_value`, `collected_at`, `source`, `configuration_version`, `test_id`, and `result`. Preserve provider-specific context needed for interpretation.
 
-### 9.4. Đánh giá và quyết định
+### 9.4. Evaluate and Decide
 
-Xem evidence có đúng claim không, kiểm tra độ bao phủ và độ mới. Nếu thiếu, ghi **NOT_ASSESSED** hoặc **INCONCLUSIVE** thay vì tự gắn PASS; nếu xác nhận vi phạm thì mở finding.
+Check whether evidence matches the claim, verifying coverage and freshness. If missing, record **NOT_ASSESSED** or **INCONCLUSIVE** instead of auto-marking PASS; if a violation is confirmed, open a finding.
 
-### 9.5. Lưu trữ và tái đánh giá
+### 9.5. Store and Reassess
 
-Lưu evidence bảo mật theo access/retention policy; kết nối với release/risk decision. Tái thu khi thay source/config/identity, khi control thay đổi, khi exception hết hạn hoặc khi có finding mới.
+Store evidence securely under access/retention policies; tie into release/risk decisions. Re-collect when sources/configs/identities change, controls change, exceptions expire, or new findings arise.
 
-## 10. Một ma trận evidence trước khi đi sâu vào từng control
+## 10. Evidence Matrix Before Diving Into Specific Controls
 
-| Control | Declarative/state evidence | Behavioral/operational evidence | Giới hạn phải ghi |
+| Control | Declarative / state evidence | Behavioral / operational evidence | Limitations to note |
 |---|---|---|---|
-| IAM least privilege | Identity/resource policies, role bindings | Denied access với principal ngoài quyền | Effective policy có thể phức tạp và phụ thuộc context |
-| Network segmentation | Security groups, firewall, network policies | Allowed/denied network flows | Có route, proxy, sidecar hoặc policy khác |
-| Storage privacy | Bucket/object policy, public access settings | Anonymous/cross-tenant read denied | Signed URLs, application path, CDN/cache |
-| Encryption at rest | Service/key settings, key lifecycle records | Resource/object-level state, key usage evidence | Encryption không thay thế authorization |
-| TLS in transit | Listener/client/certificate configuration | Negative TLS identity checks | Ingress khác, sidecar, truststore/client overrides |
-| Audit logging | Log collection/retention configuration | Event generated, delivered, alerted | Delay, missing events, log access/integrity |
-| Backup/restore | Backup policy, job records, retention | Restore drill và dữ liệu đối soát | Backup thành công không chứng minh khôi phục được |
-| Kubernetes posture | PodSpec, admission policies, RBAC | Runtime inspection, admission test | Init/sidecars, node/CNI/provider boundaries |
-| CI/supply chain | Branch policy, scan/SBOM/provenance | Build artifact match, deploy gate outcomes | Test có thể bị skip hoặc artifact khác được deploy |
-| Incident readiness | Runbook, escalation policy, monitoring | Alert delivery, tabletop/test outcomes | Kịch bản chưa thử và on-call availability |
+| IAM least privilege | Identity/resource policies, role bindings | Denied access with out-of-scope principals | Effective policies can be complex and context-dependent |
+| Network segmentation | Security groups, firewalls, network policies | Allowed/denied network flows | Alternate routes, proxies, sidecars, or other policies |
+| Storage privacy | Bucket/object policies, public access settings | Anonymous/cross-tenant reads denied | Signed URLs, application paths, CDN/cache |
+| Encryption at rest | Service/key settings, key lifecycle records | Resource/object-level state, key usage evidence | Encryption does not replace authorization |
+| TLS in transit | Listener/client/certificate configs | Negative TLS identity checks | Other ingresses, sidecars, truststore/client overrides |
+| Audit logging | Log collection/retention configurations | Events generated, delivered, alerted | Latency, missing events, log access/integrity |
+| Backup / restore | Backup policies, job records, retention | Restore drills and reconciled data | Backup success does not prove recoverability |
+| Kubernetes posture | PodSpec, admission policies, RBAC | Runtime inspection, admission tests | Init/sidecars, node/CNI/provider boundaries |
+| CI / supply chain | Branch policies, scans/SBOM/provenance | Build artifact match, deploy gate outcomes | Tests may be skipped or different artifacts deployed |
+| Incident readiness | Runbooks, escalation policies, monitoring | Alert delivery, tabletop/test outcomes | Untested scenarios and on-call availability |
 
-Các ví dụ tiếp theo sẽ dùng đúng tư duy **control có thể được khai báo, nhưng claim về hiệu lực đòi hỏi kiểm chứng theo ranh giới tin cậy cụ thể**.
+The upcoming sections apply this exact principle: **controls may be declared, yet claims of effectiveness require verification across concrete trust boundaries**.
 
-## 11. Bằng chứng IAM và workload identity
+## 11. IAM and Workload Identity Evidence
 
-**Identity and Access Management (IAM)** là một trong những controls quan trọng nhất khi hệ thống học tập lưu trữ điểm thi, kết quả và thông tin cá nhân trên cloud.
+**Identity and Access Management (IAM)** is among the most critical controls when a learning platform stores exam scores, results, and personal data in the cloud.
 
-### 11.1. Một IAM claim có thể kiểm chứng
+### 11.1. A Verifiable IAM Claim
 
-> `report-worker` chỉ được ghi file vào vùng lưu trữ báo cáo thuộc phạm vi được phân công và không có quyền đọc/xóa dữ liệu của tenant khác hoặc quản trị IAM.
+> `report-worker` may only write files into its assigned report storage zone and holds no rights to read/delete another tenant's data or administer IAM.
 
-Claim trên phải chỉ rõ identity nào, bucket/prefix/object nào, các actions được phép và cách tenant boundaries được enforce. Đừng coi một policy có tên `least-privilege` là bằng chứng hiệu lực.
+That claim must specify the exact identity, bucket/prefix/object, allowed actions, and how tenant boundaries are enforced. Never treat a policy named `least-privilege` as proof of effectiveness.
 
-### 11.2. Các lớp quyền cần kiểm tra
+### 11.2. Permission Layers to Inspect
 
-| Lớp | Điều cần xem |
+| Layer | What to check |
 |---|---|
-| **Principal identity** | Pod/service thực dùng identity nào? Có mapping đúng tới role/service account? |
-| **Trust/assume relationship** | Principal nào có thể nhận role hoặc impersonate workload? |
-| **Identity policy** | Role/user/group được phép actions/resources nào? |
-| **Resource policy** | Bucket/key/queue/service có cấp quyền trực tiếp cho actor khác không? |
-| **Organization/boundaries** | Có SCP, permission boundary hoặc deny mechanism theo provider? |
-| **Session/context conditions** | Claims, tags, network source, time và session policy có ảnh hưởng? |
-| **Temporary credentials** | TTL, refresh, rotation, revoked identities có hành vi ra sao? |
-| **Alternate identity paths** | Static keys, metadata, cross-account trust hoặc admin automation? |
+| **Principal identity** | Which identity does the pod/service actually use? Is it mapped to the right role/service account? |
+| **Trust / assume relationship** | Which principals can assume the role or impersonate the workload? |
+| **Identity policy** | Which actions/resources are permitted for the role/user/group? |
+| **Resource policy** | Do buckets/keys/queues/services grant direct access to other actors? |
+| **Organization / boundaries** | Are SCPs, permission boundaries, or provider deny mechanisms active? |
+| **Session / context conditions** | Do claims, tags, network sources, time, and session policies affect rights? |
+| **Temporary credentials** | How do TTL, refresh, rotation, and revoked identities behave? |
+| **Alternate identity paths** | Static keys, metadata, cross-account trust, or admin automation? |
 
-**Effective permissions là kết quả phối hợp nhiều policy và ngữ cảnh**, tùy cloud provider. Chỉ đọc một allow statement không chứng minh toàn bộ quyền, và một deny ở lớp này không tự chứng minh không có đường khác vào cùng tài nguyên.
+**Effective permissions result from combining multiple policies and contexts**, depending on the cloud provider. Reading a single allow statement does not prove total permissions, and a deny at one layer does not prove no other path reaches the same resource.
 
-### 11.3. Bộ evidence đề xuất
+### 11.3. Recommended Evidence Set
 
-1. Approved IAM requirement và resource ownership.
-2. IaC hoặc policy source cùng reviewed commit.
-3. Control-plane snapshot của identity/trust/resource policies.
-4. Runtime workload identity thực tế được dùng.
-5. Positive test cho hành động được phép.
-6. Negative test cho action/resource/tenant bị cấm.
-7. Cloud audit event tương ứng với test trong phạm vi.
-8. Change/access-review records và monitoring của policy drift.
+1. Approved IAM requirements and resource ownership.
+2. IaC or policy source with reviewed commits.
+3. Control-plane snapshots of identity/trust/resource policies.
+4. Actual runtime workload identities in use.
+5. Positive tests for allowed actions.
+6. Negative tests for forbidden actions/resources/tenants.
+7. Corresponding cloud audit events for in-scope tests.
+8. Change/access-review records and policy drift monitoring.
 
-### 11.4. Test quyền không cần sử dụng dữ liệu thật
+### 11.4. Testing Permissions Without Real Data
 
-| Principal thử | Thao tác giả định | Expected |
+| Test principal | Hypothetical action | Expected |
 |---|---|---|
-| Worker A | Upload file giả thuộc vùng A | Allow |
-| Worker A | Đọc object giả thuộc vùng B | Deny |
-| Worker A | Xóa object giả thuộc vùng B | Deny |
-| Worker A | Đổi policy/key IAM | Deny |
-| Anonymous | Tải báo cáo giả private | Deny |
-| Admin A theo scope | Truy cập thông tin quản trị được cấp | Allow, có audit |
-| Credential đã bị thu hồi | Tiếp tục gọi API ngoài thời hạn cho phép | Deny theo lifecycle policy |
+| Worker A | Upload dummy file in zone A | Allow |
+| Worker A | Read dummy object in zone B | Deny |
+| Worker A | Delete dummy object in zone B | Deny |
+| Worker A | Modify IAM policies/keys | Deny |
+| Anonymous | Download private dummy report | Deny |
+| Scoped Admin A | Access granted admin information | Allow, audited |
+| Revoked credential | Continue calling API past allowed duration | Deny per lifecycle policy |
 
-**Lưu ý:** Nếu storage backend dùng một workload identity chung có quyền trên dữ liệu nhiều tenant, *application authorization* vẫn phải enforce tenant ownership. IAM chỉ bảo vệ ranh giới mà nó quản lý; nó không thể tự hiểu mọi quan hệ lớp–giảng viên–người học.
+**Note:** If the storage backend uses a shared workload identity permitted across multi-tenant data, *application authorization* must still enforce tenant ownership. IAM protects only the boundaries it manages; it cannot understand class–instructor–learner relationships on its own.
 
-### 11.5. Evidence mẫu cho IAM claim
+### 11.5. Sample Evidence for an IAM Claim
 
 ```yaml
 claim_id: "CLM-IAM-01"
@@ -379,8 +379,8 @@ resource_scope:
   workload: "report-worker"
   identity: "<observed-workload-principal>"
 required_property: >
-  Chỉ được thực hiện storage actions đã phê duyệt;
-  không quản trị IAM và không truy cập tài nguyên ngoài scope.
+  May perform only approved storage actions;
+  no IAM administration and no out-of-scope resource access.
 evidence:
   - kind: "policy-definition"
     reference: "git://<reviewed-policy-commit>"
@@ -390,230 +390,230 @@ evidence:
     reference: "test://<allowed-and-denied-cases>"
 result: "INCONCLUSIVE"
 limitations:
-  - "Chưa đối chiếu resource policy của region phụ"
+  - "Have not yet reconciled resource policies in secondary region"
 ```
 
-Trong ví dụ, `INCONCLUSIVE` là kết luận đúng cho tới khi kiểm tra phần resource policy còn thiếu, dù một số tests đã đạt.
+In this example, `INCONCLUSIVE` is the accurate conclusion until the missing resource policy portion is verified, even though several tests passed.
 
-## 12. Bằng chứng network isolation và cloud egress
+## 12. Network Isolation and Cloud Egress Evidence
 
-### 12.1. Mục tiêu bảo mật
+### 12.1. Security Objective
 
-Một dịch vụ lưu kết quả thi chỉ nhận kết nối từ các workloads được phê duyệt; worker export chỉ được kết nối tới database, queue, storage và đối tác cần thiết, không thể tự ý truy cập vùng quản trị hoặc những destinations bị cấm.
+An exam-results storage service accepts connections only from approved workloads; export workers may connect only to needed databases, queues, storage, and partners, unable to reach management zones or forbidden destinations arbitrarily.
 
-Các control có thể xuất hiện ở:
+Controls may reside across:
 
-- Cloud virtual network/VPC/VNet, subnet và route tables.
-- Security groups, network security groups, firewall hoặc cloud-native ACL.
-- Private endpoints, service endpoints, NAT, gateway và proxy.
-- Kubernetes NetworkPolicy hoặc policy của CNI.
-- Service mesh/mTLS và workload-to-workload authorization.
-- DNS, outbound proxy và egress firewall.
-- Network access restrictions ở managed services.
+- Cloud virtual networks/VPCs/VNets, subnets, and route tables.
+- Security groups, network security groups, firewalls, or cloud-native ACLs.
+- Private endpoints, service endpoints, NAT, gateways, and proxies.
+- Kubernetes NetworkPolicy or CNI policies.
+- Service mesh/mTLS and workload-to-workload authorization.
+- DNS, outbound proxies, and egress firewalls.
+- Network access restrictions on managed services.
 
-### 12.2. Evidence không thể chỉ là “port 443”
+### 12.2. Evidence Cannot Be Just "Port 443"
 
-Một rule mở `TCP/443` có thể cần thiết, nhưng nếu áp dụng `0.0.0.0/0` vào service quản trị, không thể tự kết luận an toàn do “đang dùng HTTPS”. Reviewer phải đánh giá **source/destination, identity, route, resource, exposure và security objective**.
+A rule opening `TCP/443` may be necessary, yet if `0.0.0.0/0` applies to an administrative service, you cannot conclude safety simply because "HTTPS is used." Reviewers must assess **source/destination, identity, routes, resources, exposure, and security objectives**.
 
-### 12.3. Evidence cần phối hợp
+### 12.3. Evidence to Coordinate
 
-| Lớp | Evidence | Câu hỏi |
+| Layer | Evidence | Question |
 |---|---|---|
-| **Declared network** | Terraform/IaC, policy source | Route/ACL đã được thiết kế theo requirement? |
-| **Control plane** | Security group/firewall/route snapshots | Những rules thực đang áp dụng là gì? |
-| **Workload mapping** | ENI/VM/pod/endpoint identity | Control áp dụng đúng instance trong scope? |
-| **Effective test** | Network request đến allowed/denied test destinations | Có thực chặn và cho đúng đường? |
-| **Observability** | Network flow logs, firewall logs, alert test | Vi phạm được phát hiện trong giới hạn định nghĩa? |
-| **Change history** | PR, cloud audit event, approval | Ai đổi rule, khi nào, vì sao? |
+| **Declared network** | Terraform/IaC, policy source | Are routes/ACLs designed per requirement? |
+| **Control plane** | Security group/firewall/route snapshots | Which live rules are actually applied? |
+| **Workload mapping** | ENI/VM/pod/endpoint identities | Do controls bind to the exact in-scope instances? |
+| **Effective test** | Network requests to allowed/denied test destinations | Does it genuinely block and permit the right paths? |
+| **Observability** | Network flow logs, firewall logs, alert tests | Are violations detected within defined bounds? |
+| **Change history** | PRs, cloud audit events, approvals | Who changed rules, when, and why? |
 
-**Một route không xuất hiện trong sơ đồ mạng không đồng nghĩa nó không tồn tại.** Nếu traffic có thể qua peering, proxy, shared VPC/VNet hoặc direct service endpoint, cần kiểm tra những đường liên quan.
+**A route missing from a network diagram does not mean it does not exist.** If traffic can traverse peering, proxies, shared VPCs/VNets, or direct service endpoints, inspect all relevant paths.
 
-### 12.4. Kubernetes NetworkPolicy và network thực tế
+### 12.4. Kubernetes NetworkPolicy vs. Actual Networking
 
-Trong Kubernetes, network policies phụ thuộc CNI hỗ trợ enforcement. Các policies có hiệu lực thường kết hợp các luồng được phép, không có thứ tự “deny” thông thường. Một policy tên `default-deny` không đủ nếu policy khác vẫn cho egress mở rộng.
+In Kubernetes, network policies depend on CNI enforcement support. Effective policies generally combine allowed flows without standard "deny" ordering. A policy named `default-deny` is insufficient if another policy still allows broad egress.
 
-Vì vậy evidence nên gồm:
+Therefore evidence should include:
 
-- List các policies có thể chọn pod/namespace thuộc scope.
-- CNI/platform capability và phiên bản liên quan.
-- Pod labels, namespace labels, service accounts và thời điểm hiện tại.
-- Các connectivity tests với **đích giả được phép**: allowed và denied.
-- Trường hợp DNS/redirect/proxy và service mesh theo threat model.
-- Verification cho pods tạo lại sau autoscaling hoặc rollout.
+- Lists of policies selecting in-scope pods/namespaces.
+- CNI/platform capabilities and relevant versions.
+- Pod labels, namespace labels, service accounts, and current timestamps.
+- Connectivity tests against **authorized dummy destinations**: allowed and denied.
+- DNS/redirect/proxy and service mesh cases per threat model.
+- Verification for recreated pods post-autoscaling or rollouts.
 
-### 12.5. Không kiểm thử phá hoại
+### 12.5. Avoid Destructive Testing
 
-Đối với hệ thống production, không cần dùng scan diện rộng, flood packets hoặc truy cập mạng ngoài scope. Kiểm tra từ một test workload có giới hạn request đến controlled endpoints thường đủ để xác nhận chính sách trong phạm vi đã thiết kế.
+For production systems, broad port scanning, packet flooding, or out-of-scope network probing is unnecessary. Testing from one bounded test workload to controlled endpoints usually suffices to confirm policies within the designed scope.
 
-## 13. Bằng chứng bảo vệ object storage và dữ liệu đa tenant
+## 13. Evidence for Object Storage and Multi-Tenant Data Protection
 
-### 13.1. Những control thường gặp
+### 13.1. Common Controls
 
-- Bucket/container-level access policy và public access restrictions.
-- Object permissions, tags và prefix-level access.
-- Default/object encryption, key selection và metadata.
-- Versioning, object lock/immutability và lifecycle khi được yêu cầu.
-- Signed URL hoặc delegated access token với scope/TTL phù hợp.
-- Application-level authorization cho export/download.
-- Access logs, audit events và detection.
-- Data retention, deletion và backup theo chính sách.
+- Bucket/container-level access policies and public access restrictions.
+- Object permissions, tags, and prefix-level access.
+- Default/object encryption, key selection, and metadata.
+- Versioning, object lock/immutability, and lifecycles when required.
+- Signed URLs or delegated access tokens with appropriate scope/TTL.
+- Application-level authorization for exports/downloads.
+- Access logs, audit events, and detection.
+- Data retention, deletion, and backups per policy.
 
-### 13.2. Tại sao public-access setting chưa đủ?
+### 13.2. Why Public-Access Settings Are Insufficient
 
-Một bucket có `block public access` có thể vẫn bị đọc trái quyền bởi một principal nội bộ được cấp phép quá rộng; một signed URL có thể tồn tại lâu và được chia sẻ; một API download có thể trả object sai tenant; cache/CDN có thể phục vụ nội dung không đúng policy.
+A bucket with `block public access` can still be read without authorization by an overly broad internal principal; a signed URL can remain valid too long and be shared; a download API can return another tenant's object; caches/CDNs can serve content violating policy.
 
-Do đó phải xác định control bảo vệ **khỏi actor nào**, qua đường nào:
+Thus determine who the control protects **against**, across which paths:
 
 | Actor | Path | Security expectation |
 |---|---|---|
-| Anonymous | Truy cập object trực tiếp | Deny dữ liệu private |
-| User tenant A | Application download của tenant B | Deny |
-| Worker A | Ghi object đúng vùng | Allow |
-| Worker A | Xóa object tenant B | Deny nếu policy yêu cầu |
-| Người có link đã hết hạn | Truy cập signed URL | Deny theo TTL |
-| Admin được cấp quyền | Lấy evidence/file theo chức năng | Allow có audit và scope |
-| Client qua cache/CDN | Lấy report thuộc user khác | Không trả dữ liệu trái quyền |
+| Anonymous | Direct object access | Deny private data |
+| Tenant A user | Tenant B application download | Deny |
+| Worker A | Write object in own zone | Allow |
+| Worker A | Delete tenant B object | Deny if policy requires |
+| User with expired link | Signed URL access | Deny per TTL |
+| Authorized admin | Retrieve evidence/files per duty | Allow with audit and scope |
+| Client via cache / CDN | Retrieve another user's report | Never serve unauthorized data |
 
-### 13.3. Quy trình chứng minh storage privacy
+### 13.3. Process to Prove Storage Privacy
 
-1. Thu bucket/object/policy inventory từ đúng account và region.
-2. Xác định data classification và owner của các object/prefix.
-3. Đối chiếu effective policies, signed URLs và application routes.
-4. Dùng object giả thuộc tenant A/B để test anonymous, authorized và unauthorized flows.
-5. Ghi response, object metadata, runtime identity và audit/flow event, có redaction.
-6. Xác nhận phần còn lại: backup copy, replication, CDN và test environments.
+1. Collect bucket/object/policy inventories from the exact account and region.
+2. Identify data classification and owners for objects/prefixes.
+3. Reconcile effective policies, signed URLs, and application routes.
+4. Use dummy objects for tenants A/B to test anonymous, authorized, and unauthorized flows.
+5. Record responses, object metadata, runtime identities, and audit/flow events with redaction.
+6. Confirm remaining scopes: backup copies, replication, CDNs, and test environments.
 
-Không nên tải hàng loạt file thật để tăng “mức thuyết phục”. Một test object giả, kết hợp policy/identity inventory, thường là cơ sở xác minh phù hợp và an toàn hơn.
+Never bulk-download real files to look "more convincing." One dummy test object paired with policy/identity inventories is usually a sounder and safer verification basis.
 
-## 14. Bằng chứng mã hóa dữ liệu và quản lý khóa
+## 14. Data Encryption and Key Management Evidence
 
-**Encryption at rest** và **encryption in transit** cần được đánh giá theo security requirement cụ thể, không chỉ nhìn một cờ cấu hình.
+**Encryption at rest** and **encryption in transit** must be evaluated against concrete security requirements, rather than glancing at one config flag.
 
-### 14.1. Câu hỏi về mã hóa tại nơi lưu trữ
+### 14.1. Questions on Encryption at Rest
 
-- Dịch vụ/tài nguyên nào phải được mã hóa, và data classification nào?
-- Cơ chế mã hóa áp dụng cho object/volume/database/snapshot nào?
-- Dữ liệu cũ, replication hoặc backup có được bảo vệ đúng scope?
-- Key do provider quản lý hay customer-managed; yêu cầu về key ownership là gì?
-- Ai có quyền encrypt/decrypt, generate data key, change policy, disable/delete key?
-- Có rotation/revocation/expiry phù hợp với kiến trúc và yêu cầu?
-- Access policy, TLS và application authorization vẫn được thực thi độc lập?
+- Which services/resources must be encrypted, and for which data classifications?
+- Does encryption cover objects/volumes/databases/snapshots?
+- Are older data, replicas, and backups protected within scope?
+- Are keys provider-managed or customer-managed; what are key ownership requirements?
+- Who can encrypt/decrypt, generate data keys, change policies, disable/delete keys?
+- Are rotation/revocation/expiry aligned with architecture and requirements?
+- Are access policies, TLS, and application authorization still enforced independently?
 
-### 14.2. Bằng chứng cần lấy
+### 14.2. Evidence to Collect
 
-| Kiểu evidence | Ví dụ | Claim có thể hỗ trợ |
+| Evidence type | Example | Claim supported |
 |---|---|---|
-| **Encryption configuration** | Service settings, key reference, algorithm/mode theo service | Tài nguyên được cấu hình mã hóa |
-| **Resource-level observation** | Object/volume/snapshot metadata, database settings | Tài nguyên thuộc scope áp dụng encryption |
-| **Key policy** | KMS permissions, grants, trust relationship | Quyền sử dụng/quản lý key được giới hạn |
-| **Key lifecycle record** | Rotation policy, key state, audit events | Key được quản lý theo lifecycle |
-| **Negative key-access test** | Principal ngoài quyền không sử dụng key | Khả năng chặn hoạt động trái quyền |
-| **Data-path verification** | Đường upload/download/backup sử dụng config đúng | Dữ liệu đi qua control mong muốn |
-| **Provider evidence** | Attestation cho lớp mã hóa do provider quản lý | Inherited phần provider chịu trách nhiệm |
+| **Encryption configuration** | Service settings, key reference, algorithm/mode per service | Resource is configured for encryption |
+| **Resource-level observation** | Object/volume/snapshot metadata, database settings | In-scope resources apply encryption |
+| **Key policy** | KMS permissions, grants, trust relationships | Key usage/management permissions restricted |
+| **Key lifecycle record** | Rotation policies, key state, audit events | Keys governed per lifecycle |
+| **Negative key-access test** | Out-of-scope principal fails to use key | Unauthorized operations blocked |
+| **Data-path verification** | Upload/download/backup paths use proper configs | Data traverses desired controls |
+| **Provider evidence** | Attestations for provider-managed encryption layers | Provider-responsible parts inherited |
 
-### 14.3. Những kết luận dễ sai
+### 14.3. Common Wrong Conclusions
 
-- **“Mã hóa nên không thể lộ dữ liệu”**: sai nếu API trả plaintext cho user không có quyền.
-- **“Có KMS key nên quyền an toàn”**: cần xem effective IAM/key/resource policies.
-- **“Rotation enabled nên mọi key cũ không còn hiệu lực”**: rotation và revocation là hai vấn đề khác nhau; hành vi key versions tùy dịch vụ.
-- **“Default encryption đã bật nên mọi bản backup/replica đều đạt”**: phải xác minh phạm vi object, bản sao và nguồn dữ liệu theo yêu cầu.
+- **"Encrypted, so data cannot leak"**: false if APIs return plaintext to unauthorized users.
+- **"KMS key exists, so permissions are secure"**: must inspect effective IAM/key/resource policies.
+- **"Rotation enabled means old keys are no longer valid"**: rotation and revocation are separate concerns; key version behavior varies by service.
+- **"Default encryption enabled means all backups/replicas pass"**: verify object scopes, copies, and data sources per requirement.
 
-### 14.4. TLS ở ranh giới dịch vụ
+### 14.4. TLS at Service Boundaries
 
-Một claim “API dùng TLS” có thể yêu cầu kiểm tra listener, gateway, service mesh, backend connection, certificate chain, hostname verification, cipher/protocol policy và client exceptions. **HTTPS ở public gateway không chứng minh mọi luồng nội bộ và external API call đều được bảo vệ tương đương**.
+A claim "APIs use TLS" may require checking listeners, gateways, service meshes, backend connections, certificate chains, hostname verification, cipher/protocol policies, and client exceptions. **HTTPS at the public gateway does not prove internal flows and external API calls enjoy equivalent protection.**
 
-Với test TLS, dùng server kiểm thử có chứng thư hợp lệ/không hợp lệ trong môi trường được cấp quyền; không tắt xác minh để “giảm lỗi kết nối”.
+For TLS tests, use test servers with valid/invalid certificates in authorized environments; never disable verification to "reduce connection errors."
 
-## 15. Bằng chứng audit logging và khả năng phát hiện
+## 15. Audit Logging and Detection Capability Evidence
 
-### 15.1. “Logging enabled” có nghĩa gì?
+### 15.1. What Does "Logging Enabled" Mean?
 
-Một cloud logging setting được bật có thể mới chứng minh **nguồn có cấu hình thu log**. Muốn chứng minh khả năng giám sát, cần xem:
+An enabled cloud logging setting may prove only that **the source is configured to collect logs**. Proving monitoring capability requires checking:
 
-1. Sự kiện quan trọng có được tạo bởi service thực?
-2. Event có actor, action, target, outcome, time và context cần thiết?
-3. Có được chuyển về sink/central logging đúng region/account?
-4. Delivery delay, ingestion failure và gap có được giám sát?
-5. Ai có quyền đọc, sửa hoặc xóa log?
-6. Log integrity, retention, encryption và access policy có phù hợp?
-7. Alert có được kích hoạt và chuyển tới người xử lý khi gặp event mẫu?
-8. Logs có tránh tiết lộ token, secret hoặc PII không cần thiết?
+1. Are critical events actually emitted by live services?
+2. Do events contain actor, action, target, outcome, time, and required context?
+3. Are they forwarded to the right sink/central logging in the right region/account?
+4. Are delivery delays, ingestion failures, and gaps monitored?
+5. Who can read, modify, or delete logs?
+6. Are log integrity, retention, encryption, and access policies appropriate?
+7. Do alerts trigger and reach responders on sample events?
+8. Do logs avoid exposing tokens, secrets, or unnecessary PII?
 
-### 15.2. Kiểm chứng detection bằng một sự kiện thử có kiểm soát
+### 15.2. Verifying Detection with a Controlled Test Event
 
-Ví dụ với cloud IAM, tạo một **denied access request** từ test principal tới test resource. Sau đó kiểm tra:
+For example, with cloud IAM, trigger a **denied access request** from a test principal to a test resource. Then verify:
 
-- Request bị từ chối theo policy.
-- Cloud audit event được ghi (nếu loại event nằm trong phạm vi thu thập được cấu hình).
-- Event được chuyển về nơi dự kiến, có timestamp và resource/principal định danh.
-- Detection rule phát hiện khi cần và alert đi đúng kênh.
-- Có người hoặc automation phản hồi theo runbook, với kết quả được lưu.
+- The request is denied per policy.
+- Cloud audit event is logged (if that event class lies within configured collection scope).
+- The event reaches the expected destination with timestamp and resource/principal identifiers.
+- Detection rules fire when required and alerts route to the right channel.
+- A person or automation responds per runbook, with results saved.
 
-**Không phải mọi loại cloud API request đều được log theo cùng cơ chế hoặc mặc định**. Ở từng provider/service, cần phân biệt management, data-plane, network và access logs, phạm vi cấu hình và phí/retention của chúng.
+**Not all cloud API requests are logged identically or by default.** On each provider/service, distinguish management, data-plane, network, and access logs, their config scopes, and costs/retentions.
 
-### 15.3. Audit record không phải nguồn duy nhất để kết luận
+### 15.3. Audit Records Are Not the Sole Source for Conclusions
 
-Nếu chưa thấy event trong dashboard, có thể do collector chậm, filter thiếu, request không thuộc nhóm log, region sai hoặc ingestion lỗi. Không tự kết luận “không có truy cập”. Ngược lại, có event “denied” không chứng minh mọi đường truy cập đã bị chặn.
+If no event appears in the dashboard, collectors may lag, filters may miss, requests may fall outside logged classes, regions may differ, or ingestion failed. Never auto-conclude "no access occurred." Conversely, seeing a "denied" event does not prove all access paths are blocked.
 
-### 15.4. Bằng chứng vận hành liên tục
+### 15.4. Continuous Operational Evidence
 
-| Nguồn | Điều hỗ trợ |
+| Source | What it supports |
 |---|---|
-| Cloud audit trails | Ai thay policy, resource và thời điểm trong scope |
-| Central log pipeline | Việc gửi/nhận log và retention |
-| Alert rules | Điều kiện phát hiện đã được cấu hình |
-| Test alert deliveries | Detection hoạt động với sự kiện mẫu |
-| On-call/audit acknowledgements | Cảnh báo đến người xử lý |
-| Incident/runbook records | Quy trình phản ứng được thực hiện hoặc diễn tập |
-| Log integrity/permissions | Evidence được bảo vệ chống thay đổi trái phép |
+| Cloud audit trails | Who altered policies/resources and when in scope |
+| Central log pipeline | Shipping/receiving logs and retention |
+| Alert rules | Detection conditions configured |
+| Test alert deliveries | Detections fire on sample events |
+| On-call / audit acknowledgements | Alerts reach handlers |
+| Incident / runbook records | Response procedures executed or drilled |
+| Log integrity / permissions | Evidence protected against tampering |
 
-Một chương trình cloud assurance có thể kiểm tra detection controls theo chu kỳ, ngoài việc kiểm tra preventive settings khi release.
+A cloud assurance program can test detection controls periodically alongside preventive release checks.
 
-## 16. Bằng chứng backup, phục hồi và resilience
+## 16. Backup, Recovery, and Resilience Evidence
 
-**Backup enabled** khác **restore verified**. Với một hệ thống điểm thi, mục tiêu là dữ liệu có thể khôi phục trong **RPO/RTO đã định**, với quyền truy cập và integrity phù hợp.
+**Backup enabled** differs from **restore verified**. For an exam-scoring system, the goal is recovering data within **defined RPO/RTO**, with proper access controls and integrity.
 
-### 16.1. Phân biệt các claim
+### 16.1. Distinguishing Claims
 
-- **CLM-BACKUP-01:** backup policy được định nghĩa cho những nguồn dữ liệu quan trọng.
-- **CLM-BACKUP-02:** backup jobs thực tế đã chạy và tạo recovery points trong scope.
-- **CLM-BACKUP-03:** bản sao có encryption/retention/access controls theo yêu cầu.
-- **CLM-RESTORE-04:** có thể phục hồi dữ liệu mẫu đúng và trong thời gian cho phép.
-- **CLM-RESILIENCE-05:** quy trình điều phối phục hồi, dependencies và DNS/IAM đáp ứng yêu cầu.
+- **CLM-BACKUP-01:** backup policies are defined for critical data sources.
+- **CLM-BACKUP-02:** backup jobs actually ran and created recovery points in scope.
+- **CLM-BACKUP-03:** copies carry required encryption/retention/access controls.
+- **CLM-RESTORE-04:** sample data restores accurately within allowed durations.
+- **CLM-RESILIENCE-05:** recovery orchestration, dependencies, and DNS/IAM meet requirements.
 
-### 16.2. Evidence matrix
+### 16.2. Evidence Matrix
 
-| Claim | Evidence tối thiểu có ích | Giới hạn |
+| Claim | Minimum useful evidence | Limitations |
 |---|---|---|
-| Backup scheduled | Backup plan, resource mapping | Lịch không chứng minh job thành công |
-| Backup completed | Job history, recovery point inventory | Thành công không chứng minh dữ liệu restore được |
-| Backup protected | Access/KMS/retention/immutability config và tests | Quyền thực tế có thể thay đổi hoặc có account khác |
-| Restore meets RPO | Recovery point time và dữ liệu đối soát | Phải xác định dữ liệu/trạng thái khi backup |
-| Restore meets RTO | Restore drill duration + dependency checks | Một lần diễn tập không bao phủ mọi loại sự cố |
-| Tenant data integrity | Object counts/checksum/DB consistency/functional tests | Cần bảo vệ dữ liệu thật, ưu tiên fixture |
+| Backup scheduled | Backup plans, resource mappings | Schedules do not prove jobs succeed |
+| Backup completed | Job history, recovery point inventory | Success does not prove data is restorable |
+| Backup protected | Access/KMS/retention/immutability configs and tests | Live permissions may shift or span accounts |
+| Restore meets RPO | Recovery point timestamp and reconciled data | Must capture data/state at backup time |
+| Restore meets RTO | Restore drill duration + dependency checks | One drill does not cover every failure mode |
+| Tenant data integrity | Object counts/checksums/DB consistency/functional tests | Must protect real data; prefer fixtures |
 
-### 16.3. Diễn tập phục hồi trong môi trường cô lập
+### 16.3. Recovery Drills in Isolated Environments
 
-Một restore exercise an toàn có thể phục hồi backup được phép vào môi trường kiểm thử mới, kiểm tra database schema, record count, dữ liệu mẫu, khóa/truy cập và chức năng API. Không nên đè lên production database hoặc khôi phục dữ liệu thật vào môi trường test thiếu kiểm soát.
+A safe restore exercise restores authorized backups into a fresh test environment, checking database schemas, record counts, sample data, keys/access, and API functionality. Never overwrite production databases or restore real data into uncontrolled test environments.
 
-### 16.4. Ransomware và khả năng chống sửa/xóa backup
+### 16.4. Ransomware and Backup Tamper / Deletion Resistance
 
-Với mục tiêu bảo vệ backup khỏi xóa bởi một principal bị chiếm, cần xem quyền quản trị, immutability/object lock khi dịch vụ hỗ trợ, account isolation, key lifecycle và các thao tác restore. **Một nút “immutable” trong UI chưa chắc chứng minh mọi recovery points thuộc scope không thể bị xóa bởi các vai trò khác**; acceptance criteria cần mô tả threat actor và kiểm chứng trong phạm vi được phép.
+To protect backups from deletion by a compromised principal, inspect admin permissions, immutability/object lock where supported, account isolation, key lifecycles, and restore workflows. **An "immutable" UI button does not guarantee in-scope recovery points cannot be deleted by other roles**; acceptance criteria must name the threat actor and test within authorized scope.
 
-## 17. Bằng chứng cloud Kubernetes và container security
+## 17. Cloud Kubernetes and Container Security Evidence
 
-Kubernetes thường có nhiều tầng:
+Kubernetes typically spans multiple layers:
 
-- Cloud provider quản lý một số thành phần control plane của managed service.
-- Customer cấu hình cluster access, RBAC và namespace isolation.
-- Workload security phụ thuộc PodSpec, images, runtime, host/node, admission và network policies.
-- Service account và cloud workload identity ảnh hưởng quyền tới managed services.
-- CI/CD kiểm soát artifacts, signing/provenance và deployment changes.
+- Cloud provider manages parts of the managed service control plane.
+- Customer configures cluster access, RBAC, and namespace isolation.
+- Workload security depends on PodSpecs, images, runtimes, hosts/nodes, admission, and network policies.
+- Service accounts and cloud workload identities govern access to managed services.
+- CI/CD controls artifacts, signing/provenance, and deployment changes.
 
-### 17.1. Mẫu Pod security configuration
+### 17.1. Sample Pod Security Configuration
 
 ```yaml
-# Đoạn minh họa container trong PodSpec; không phải manifest hoàn chỉnh.
+# Container snippet in a PodSpec for illustration; not a complete manifest.
 spec:
   securityContext:
     runAsNonRoot: true
@@ -629,67 +629,67 @@ spec:
           drop: ["ALL"]
 ```
 
-**Không copy nguyên mẫu để triển khai.** Placeholder digest cần thay; ứng dụng có thể cần writable volume, resource limits, serviceAccountName và kiểm tra tương thích. Một số chức năng bảo vệ phụ thuộc version Kubernetes, runtime và nền tảng. Một PodSpec đúng chưa chứng minh image thực được triển khai hoặc các sidecar/init container cùng đáp ứng.
+**Never copy templates verbatim for deployment.** Placeholder digests need replacement; apps may require writable volumes, resource limits, serviceAccountName, and compatibility tests. Some protections depend on Kubernetes version, runtime, and platform. A sound PodSpec does not prove the live deployed image or sidecars/init containers comply.
 
-### 17.2. Bằng chứng cần phân biệt
+### 17.2. Evidence to Distinguish
 
-| Evidence | Chứng minh gì? | Không chứng minh gì? |
+| Evidence | What does it prove? | What does it not prove? |
 |---|---|---|
-| Helm/Kustomize/Git | Desired template | Resources live và runtime |
-| Admission policy | Quy tắc duyệt/chặn trước khi tạo | Các Pod cũ đã bị sửa; mọi path không bypass |
-| Observed PodSpec | Cấu hình resource đang được API server ghi nhận | Mọi cơ chế kernel/runtime đã enforce |
-| Pod status/image ID | Container đang chạy và image identity | Code không có lỗ hổng |
-| Runtime security checks | Một số thuộc tính thực tế có hiệu lực | Tất cả attack paths đều bị ngăn |
-| Kubernetes RBAC review | Quyền truy cập API server theo roles/bindings | Quyền cloud IAM thông qua workload identity |
-| NetworkPolicy + CNI tests | Phân đoạn trong phạm vi được kiểm | Mọi đường network/cloud/provider ngoài scope |
-| Image scan/SBOM/provenance | Thành phần và đường build/deploy | Business authorization hoặc mọi runtime configuration |
+| Helm / Kustomize / Git | Desired templates | Live resources and runtime |
+| Admission policies | Rules evaluating/blocking prior to creation | Older Pods were updated; paths cannot bypass |
+| Observed PodSpec | Resource config recorded by API server | All kernel/runtime mechanisms are enforced |
+| Pod status / image ID | Running containers and image identities | Code is vulnerability-free |
+| Runtime security checks | Specific live properties hold | All attack paths are prevented |
+| Kubernetes RBAC review | API server access per roles/bindings | Cloud IAM permissions via workload identity |
+| NetworkPolicy + CNI tests | Segmentation within tested scope | Network/cloud/provider paths outside scope |
+| Image scans / SBOM / provenance | Components and build/deploy path | Business authorization or all runtime configs |
 
-### 17.3. Read-only inventory minh họa
+### 17.3. Illustrative Read-Only Inventory
 
 ```bash
-# Chỉ dùng với Kubernetes context/namespace được cấp quyền.
+# Run only against authorized Kubernetes contexts/namespaces.
 kubectl -n learning get deployments -o wide
 kubectl -n learning get pods -o wide
 kubectl -n learning get networkpolicies
 kubectl -n learning get serviceaccounts
 
-# Quan sát identity của image trong các container đang chạy.
+# Inspect image identities in running containers.
 kubectl -n learning get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{";"}{end}{"\n"}{end}'
 ```
 
-Đây là ví dụ **đọc trạng thái**, không phải tập test bảo mật hoàn chỉnh. Cần kiểm tra resource IDs, init containers, sidecars, Jobs/CronJobs, namespaces và policy semantics khi mục tiêu assurance bao phủ chúng.
+These are **state-reading** examples, not a full security test suite. Inspect resource IDs, init containers, sidecars, Jobs/CronJobs, namespaces, and policy semantics when assurance covers them.
 
-## 18. Bằng chứng về API, dữ liệu và business authorization
+## 18. API, Data, and Business Authorization Evidence
 
-Cloud security không dừng tại IAM, firewall và encryption. Một nền tảng SaaS nhiều tenant có thể dùng cloud-managed database/object storage đúng chuẩn nhưng vẫn lộ dữ liệu qua **application business logic**.
+Cloud security does not stop at IAM, firewalls, and encryption. A multi-tenant SaaS platform can run compliant cloud-managed databases/object storage yet still leak data through **application business logic**.
 
-### 18.1. Security objective
+### 18.1. Security Objective
 
-> Giáo viên tenant A không thể xem, sửa hoặc xuất kết quả thi của tenant B qua API, worker, cache hoặc download path.
+> A teacher in tenant A cannot view, modify, or export exam results for tenant B via APIs, workers, caches, or download paths.
 
-### 18.2. Những evidence cần phối hợp
+### 18.2. Evidence to Coordinate
 
 | Control | Evidence |
 |---|---|
-| API gateway authentication | Token issuer/audience/signature tests ở đường xác minh thực |
+| API gateway authentication | Token issuer/audience/signature tests on live verification paths |
 | Application authorization | Role × tenant × object negative tests |
-| Database tenant scoping | Query/service review, negative tests và dữ liệu fixture |
-| Async job authorization | Queue/worker state và denied side-effect assertions |
-| Cache isolation | Cache key/scope review và cross-tenant negative tests |
-| Storage permissions | IAM/resource policy và signed URL tests |
-| Audit controls | Actor, action, object, outcome với dữ liệu đã redacted |
+| Database tenant scoping | Query/service reviews, negative tests, and fixture data |
+| Async job authorization | Queue/worker state and denied side-effect assertions |
+| Cache isolation | Cache key/scope reviews and cross-tenant negative tests |
+| Storage permissions | IAM/resource policies and signed URL tests |
+| Audit controls | Actor, action, object, outcome with redacted data |
 
-### 18.3. Vì sao HTTP `403` chưa đủ?
+### 18.3. Why HTTP `403` Alone Is Insufficient
 
-Một API có thể tạo export job rồi mới trả `403`. Nếu worker xử lý job đó, đã có side effect không được phép. Do đó test phải kiểm tra:
+An API might create an export job before returning `403`. If a worker executes that job, unauthorized side effects already occurred. Therefore tests must verify:
 
-- Không có job trái quyền trong DB.
-- Không có queue message trái quyền được phát.
-- Không tạo file hoặc signed URL có thể tải.
-- Không thay đổi trạng thái result/class hoặc cache theo tenant sai.
-- Audit event phản ánh deny thay vì ghi một success event gây hiểu nhầm.
+- No unauthorized job exists in the DB.
+- No unauthorized queue message was published.
+- No downloadable file or signed URL was generated.
+- No result/class state or cache was altered for the wrong tenant.
+- Audit events reflect a denial rather than logging a misleading success event.
 
-### 18.4. Spring Boot test minh họa
+### 18.4. Illustrative Spring Boot Test
 
 ```java
 @SpringBootTest
@@ -718,114 +718,114 @@ class ReportAccessAssuranceIT {
 }
 ```
 
-`TestFixtureStore` và `SignedTestTokenIssuer` là **helpers giả định**, không phải API sẵn có của Spring Boot. Test chỉ chứng minh JWT verification nếu request thật sự đi qua verifier cấu hình thích hợp; một số test helpers mô phỏng principal không kiểm tra chữ ký JWT. Nếu security claim liên quan gateway hoặc cloud IAM, cần bổ sung verification ở các lớp đó.
+`TestFixtureStore` and `SignedTestTokenIssuer` are **hypothetical helpers**, not built-in Spring Boot APIs. The test proves JWT verification only if requests genuinely traverse a properly configured verifier; some principal-mocking helpers skip JWT signature verification. If security claims span gateways or cloud IAM, add verification at those layers too.
 
-### 18.5. Bằng chứng cloud và bằng chứng ứng dụng bổ trợ nhau
+### 18.5. Cloud Evidence and Application Evidence Complement Each Other
 
-Khi test tenant isolation thất bại, việc bucket có server-side encryption không làm finding biến mất. Cloud-managed storage bảo vệ một số khía cạnh dữ liệu, còn quyền ở cấp object/business phải được thực thi trong ứng dụng và nơi dữ liệu được phục vụ.
+When tenant isolation tests fail, having bucket server-side encryption does not make the finding disappear. Cloud-managed storage protects certain data aspects, while object/business permissions must be enforced inside the application and wherever data is served.
 
-## 19. Evidence về change management, CI/CD và supply chain
+## 19. Change Management, CI/CD, and Supply Chain Evidence
 
-### 19.1. Tại sao evidence cần gắn với release?
+### 19.1. Why Must Evidence Bind to Releases?
 
-Một CI report có thể PASS trên commit A trong khi production đang chạy image B và ConfigMap C. Khi không biết mối liên hệ, report không thể chứng minh control đang áp dụng.
+A CI report may PASS on commit A while production runs image B and ConfigMap C. Without knowing the linkage, the report cannot prove controls are currently applied.
 
-Chuỗi truy vết mong muốn:
+Desired traceability chain:
 
 **Requirement → policy → IaC/application source → reviewed PR → CI tests → artifact digest → deployment revision → live resource → runtime verification → release/risk decision.**
 
-### 19.2. Những controls trong chuỗi cung ứng
+### 19.2. Supply Chain Controls
 
-| Control | Evidence có ích |
+| Control | Useful evidence |
 |---|---|
-| Branch protection/review | Branch rule, approved review, commit identity |
-| Build reproducibility/provenance | Build run, source revision, dependency inputs, artifact digest |
-| Dependency policy | SBOM/SCA results, affectedness, exceptions và fix |
-| Secrets protection | Secret scanning, CI credential policy, scoped access |
-| Artifact integrity | Hash/digest/signature verification khi được dùng |
-| Deployment authorization | Approval/policy gate và identity thực hiện deploy |
-| IaC guardrails | Policy tests trên rendered/plan config |
-| Runtime version | Observed image ID, workload revision, effective configuration |
-| Remediation | Finding, fix, retest trên artifact phù hợp |
+| Branch protection / review | Branch rules, approved reviews, commit identity |
+| Build reproducibility / provenance | Build runs, source revisions, dependency inputs, artifact digests |
+| Dependency policies | SBOM/SCA results, affectedness, exceptions, and fixes |
+| Secrets protection | Secret scans, CI credential policies, scoped access |
+| Artifact integrity | Hash/digest/signature verification when used |
+| Deployment authorization | Approval/policy gates and deploying identity |
+| IaC guardrails | Policy tests on rendered/plan configs |
+| Runtime version | Observed image IDs, workload revisions, effective configurations |
+| Remediation | Findings, fixes, retests on matching artifacts |
 
-### 19.3. Phân biệt attestation với behavior
+### 19.3. Distinguishing Attestation from Behavior
 
-Build provenance hoặc chữ ký có thể hỗ trợ claim “artifact được tạo/kiểm soát theo quy trình đã định”, **không tự chứng minh code không có BOLA, IAM phù hợp hoặc runtime không có sai cấu hình**. Cần kết hợp artifact evidence với functional/security testing và cloud posture.
+Build provenance or signatures support claims that "artifacts were built/controlled via defined workflows," yet **do not prove code lacks BOLA, IAM is appropriate, or runtime has no misconfigurations**. Combine artifact evidence with functional/security tests and cloud posture.
 
-### 19.4. Tránh mất provenance
+### 19.4. Avoiding Provenance Loss
 
-Một image tag có thể thay đổi; không nên chỉ ghi `latest` hoặc `stable` khi quyết định rằng bản đã kiểm thử là bản đang chạy. Lưu digest và kiểm tra runtime deployment theo resource scope. Với serverless hoặc managed deployment, dùng resource revision/version identifier của provider.
+Image tags can mutate; never record only `latest` or `stable` when concluding the tested build is what is running. Record digests and inspect runtime deployments per resource scope. For serverless or managed deployments, use provider resource revision/version identifiers.
 
-## 20. Provider attestations và bằng chứng bên thứ ba
+## 20. Provider Attestations and Third-Party Evidence
 
-### 20.1. Tài liệu provider có thể hỗ trợ điều gì?
+### 20.1. What Can Provider Documents Support?
 
-Tùy mô hình và yêu cầu, một tổ chức có thể sử dụng:
+Depending on models and requirements, an organization may use:
 
-- Báo cáo assurance độc lập của provider như SOC 2 cho phạm vi dịch vụ cụ thể.
-- Chứng chỉ và phạm vi ISO/IEC 27001 hoặc chương trình tương đương.
-- Tài liệu security architecture, shared responsibility và data protection.
-- Chứng nhận/compliance mapping của dịch vụ/region liên quan.
-- Penetration testing statements, independent assessments hoặc service-specific reports nếu có.
-- Thông tin về subservice organizations, exceptions và complementary controls.
+- Provider independent assurance reports like SOC 2 for specific service scopes.
+- ISO/IEC 27001 certificates and scopes or equivalent programs.
+- Security architecture, shared responsibility, and data protection docs.
+- Certifications/compliance mappings for relevant services/regions.
+- Penetration testing statements, independent assessments, or service-specific reports if available.
+- Details on subservice organizations, exceptions, and complementary controls.
 
-### 20.2. Checklist đánh giá evidence kế thừa
+### 20.2. Inherited Evidence Assessment Checklist
 
-1. **Entity:** đúng pháp nhân/provider cung cấp dịch vụ không?
-2. **Service:** đúng sản phẩm dùng (IaaS/PaaS/managed DB/storage/Kubernetes) không?
-3. **Region/environment:** có nằm trong phạm vi đánh giá hoặc chỉ một khu vực?
-4. **Period:** reporting period có phù hợp thời gian xét không?
-5. **Control objectives:** báo cáo hỗ trợ đúng claim nào?
-6. **Exclusions:** hệ thống nào bị loại khỏi scope?
-7. **Exceptions/findings:** có ngoại lệ ảnh hưởng tới control mình cần không?
-8. **Customer responsibilities:** có điều kiện khách hàng phải cấu hình/vận hành?
-9. **Subprocessors/subservices:** có phụ thuộc mà provider không trực tiếp bao phủ?
-10. **Access/confidentiality:** báo cáo hạn chế chia sẻ phải được bảo vệ theo thỏa thuận?
+1. **Entity:** does it match the exact legal entity/provider supplying the service?
+2. **Service:** does it cover the exact product used (IaaS/PaaS/managed DB/storage/Kubernetes)?
+3. **Region / environment:** are used regions in scope or only one territory?
+4. **Period:** does the reporting period align with the assessed timeframe?
+5. **Control objectives:** which exact claims does the report support?
+6. **Exclusions:** which systems were carved out of scope?
+7. **Exceptions / findings:** do any exceptions impact controls you rely on?
+8. **Customer responsibilities:** are there conditions customers must configure/operate?
+9. **Subprocessors / subservices:** are there dependencies not directly covered by the provider?
+10. **Access / confidentiality:** are restricted reports protected per agreements?
 
-### 20.3. Ví dụ kết luận có và không có cơ sở
+### 20.3. Substantiated vs. Unsubstantiated Conclusions
 
-**Không đủ:** “Provider có SOC 2 nên ứng dụng đạt mọi yêu cầu bảo mật.”
+**Insufficient:** "The provider has SOC 2 so the app meets all security requirements."
 
-**Đúng phạm vi hơn:** “Báo cáo provider P hỗ trợ bằng chứng về một số controls do provider quản lý trong thời kỳ T và dịch vụ S; khách hàng đã xác minh bổ sung IAM, object access, log collection và encryption configuration trong account A, region R qua test set E.”
+**Better scoped:** "Provider P's report supports evidence for certain provider-managed controls during period T and service S; the customer additionally verified IAM, object access, log collection, and encryption configuration in account A, region R via test set E."
 
-Lý do là **provider assurance có thể được kế thừa cho phần provider chịu trách nhiệm, nhưng customer-specific security controls cần customer evidence riêng**.
+This is because **provider assurance can be inherited for provider responsibilities, while customer-specific security controls require separate customer evidence**.
 
-## 21. Evidence as Code: tự động thu thập có kiểm soát
+## 21. Evidence as Code: Controlled Automated Collection
 
-**Evidence as Code** là cách thiết kế việc tạo, kiểm tra, phiên bản hóa và liên kết evidence bằng quy trình tự động/khai báo có thể lặp lại. Nó không nhất thiết là một sản phẩm hay tiêu chuẩn duy nhất.
+**Evidence as Code** is designing the generation, verification, versioning, and linking of evidence via automated/declarative repeatable workflows. It is not necessarily a single product or standard.
 
-### 21.1. Vì sao cần tự động hóa?
+### 21.1. Why Automate?
 
-Ở hệ thống gồm nhiều accounts/projects, regions, clusters, namespaces và microservices, một lần tổng hợp ảnh chụp vào cuối kỳ dễ gặp các vấn đề:
+In systems spanning multiple accounts/projects, regions, clusters, namespaces, and microservices, manual end-of-period screenshot gathering hits problems:
 
-- Evidence đã cũ khi kiểm toán.
-- Không thể xác định ai chụp hoặc settings thuộc release nào.
-- Các controls bị thay đổi sau khi team tuyên bố compliant.
-- Khó so sánh giữa các account/region.
-- Có “vùng mù” do API permission hoặc collector bị lỗi.
-- Auditor phải yêu cầu ảnh chụp mới nhiều lần.
-- Finding đã sửa nhưng trạng thái runtime chưa đồng bộ.
+- Evidence is already stale by audit time.
+- Impossible to trace who captured it or which release settings belong to.
+- Controls change after teams claim compliance.
+- Hard to compare across accounts/regions.
+- "Blind spots" arise from API permissions or failing collectors.
+- Auditors repeatedly request fresh screenshots.
+- Findings are marked fixed while runtime state remains out of sync.
 
-Tự động hóa có thể cải thiện tính nhất quán và freshness, nhưng **không được tự động chuyển “tool báo compliant” thành bảo đảm toàn diện**.
+Automation improves consistency and freshness, yet **must never automatically convert "tool says compliant" into comprehensive assurance**.
 
-### 21.2. Đặc tả một bằng chứng
+### 21.2. Specifying an Evidence Record
 
-Một evidence record nên chứa tối thiểu:
+An evidence record should hold at minimum:
 
-| Nhóm trường | Ví dụ |
+| Field group | Example |
 |---|---|
 | **Identity** | Evidence ID, control ID, claim ID, risk/requirement ID |
-| **Source** | Collector name/version, provider API, test tool, audit report |
+| **Source** | Collector name/version, provider APIs, test tools, audit reports |
 | **Scope** | Provider, account/project, region, environment, resource ID |
-| **Temporal** | Observation time, collection time, validity window nếu xác định |
+| **Temporal** | Observation time, collection time, validity window if defined |
 | **Configuration linkage** | IaC commit, policy version, resource revision, image digest |
-| **Methodology** | Cách đo/test, input fixture, expected result |
-| **Result** | PASS/FAIL/INCONCLUSIVE/NOT_ASSESSED và observed value |
-| **Evidence pointer** | URI nội bộ tới artifact, digest/checksum, access classification |
-| **Review** | Owner, reviewer, approval và decision reference |
-| **Limitations** | Các tài nguyên, conditions hoặc boundary chưa được thử |
+| **Methodology** | Measurement/test method, input fixtures, expected results |
+| **Result** | PASS/FAIL/INCONCLUSIVE/NOT_ASSESSED and observed values |
+| **Evidence pointer** | Internal URI to artifact, digest/checksum, access classification |
+| **Review** | Owner, reviewer, approval, and decision reference |
+| **Limitations** | Untested resources, conditions, or boundaries |
 
-### 21.3. Ví dụ manifest evidence-as-code
+### 21.3. Example Evidence-as-Code Manifest
 
 ```yaml
 evidence_id: "EV-CLOUD-DEMO-2026-042"
@@ -875,89 +875,89 @@ artifacts:
   - uri: "restricted-evidence://<redacted-test-report-id>"
     sha256: "<actual-content-digest>"
 limitations:
-  - "Chưa kiểm tra signed URLs trong CDN"
-  - "Không bao phủ storage ở account dự phòng"
+  - "Signed URLs in CDN not yet verified"
+  - "Storage in backup account not covered"
 review:
   owner: "cloud-platform"
   reviewer: "<authorized-assurance-reviewer>"
   decision_reference: "<approval-or-ticket-id>"
 ```
 
-Mọi ID, kết quả và timestamp trong ví dụ là **dữ liệu minh họa**. Không đặt `PASS` trước khi chạy test có evidence thật. Mẫu dùng chuỗi `PASS_WITH_SCOPE_LIMITATIONS` như quy ước nội bộ; sản phẩm thực tế có thể dùng trạng thái khác.
+All IDs, results, and timestamps in the example are **illustrative data**. Never set `PASS` before executing tests yielding real evidence. The template uses `PASS_WITH_SCOPE_LIMITATIONS` as an internal convention; real products may use other statuses.
 
-### 21.4. Tính toàn vẹn và nguồn gốc
+### 21.4. Integrity and Provenance
 
-Hash cho biết bytes của artifact có thay đổi so với digest đã lưu; **hash riêng lẻ không chứng minh người tạo hoặc nội dung đúng**. Cần kết hợp trusted storage, access controls, audit trail, provenance và chữ ký/attestation nếu kiến trúc yêu cầu. Với dữ liệu thay đổi nhanh, evidence cũng cần thời điểm quan sát chính xác.
+Hashes show whether artifact bytes changed relative to a stored digest; **hashes alone do not prove the creator or accuracy of contents**. Combine trusted storage, access controls, audit trails, provenance, and signatures/attestations where architecture demands. For rapidly shifting data, evidence also needs exact observation timestamps.
 
-### 21.5. Bảo vệ collector
+### 21.5. Protecting Collectors
 
-Một collector đọc cloud policies thường có quyền nhìn thấy topology, account IDs, user/role mappings và thậm chí metadata nhạy cảm. Do đó:
+Collectors reading cloud policies often see topology, account IDs, user/role mappings, and sensitive metadata. Therefore:
 
-- Cấp quyền tối thiểu, ưu tiên read-only theo scope.
-- Dùng workload identity hoặc credentials ngắn hạn khi khả thi.
-- Không sử dụng super-admin token chỉ để lấy screenshots.
-- Bảo vệ collector code/CI runner và audit mọi lần truy vấn.
-- Kiểm soát tốc độ API để không gây throttling/chi phí quá mức.
-- Redact secrets, bearer tokens, user personal data.
-- Lưu evidence vào kho được phân quyền, không công khai log chi tiết.
-- Monitor collector health và coverage failures.
+- Grant least privilege, preferring scoped read-only rights.
+- Use workload identities or short-lived credentials where feasible.
+- Never use super-admin tokens just to capture screenshots.
+- Protect collector code/CI runners and audit every query.
+- Rate-limit API calls to avoid excessive throttling/costs.
+- Redact secrets, bearer tokens, and personal user data.
+- Store evidence in access-controlled stores; never expose detailed logs publicly.
+- Monitor collector health and coverage failures.
 
-## 22. Continuous assurance: sự kiện nào làm evidence mất hiệu lực?
+## 22. Continuous Assurance: Which Events Invalidate Evidence?
 
-Cloud thay đổi liên tục. Một bằng chứng từng đúng có thể không còn áp dụng sau cấu hình, deployment hoặc thay đổi quyền.
+The cloud changes continuously. Previously valid evidence may no longer apply after configuration, deployment, or permission shifts.
 
-### 22.1. Các trigger cần thu thập/đánh giá lại
+### 22.1. Triggers Requiring Re-Collection / Reassessment
 
-| Trigger | Claim dễ bị ảnh hưởng | Hành động |
+| Trigger | Claims easily impacted | Action |
 |---|---|---|
-| Thay IAM/role/trust policy | Least privilege, cross-account access | Effective permission review/test |
-| Đổi bucket/container policy | Storage privacy/retention | Public/cross-tenant access tests |
-| Thay network route/security group | Network segmentation | Path inventory và allowed/denied tests |
-| Deploy image mới | Runtime security, code, dependencies | Verify digest, controls, regression |
-| Thay KMS/key policy | Key access, encryption lifecycle | Permission tests, key/state review |
-| Tạo region/account mới | Evidence completeness | Mở rộng collector và mapping |
-| Thay ingress/gateway/mesh | API auth, TLS, exposure | End-to-end access checks |
-| Đổi worker service account | IAM, secrets, queue/object scope | Verify identity và negative operations |
-| Mở feature flag | New endpoint, data flow, authz | Threat model và targeted tests |
-| Thay backup/replication policy | Recovery, retention, data residency | Backup/restore/integrity checks |
-| Exception hết hạn | Residual risk | Reassess, revoke waiver hoặc approve lại |
-| Provider advisory/incident | Inherited control assumptions | Đánh giá impact và provider evidence mới |
-| Pentest finding/sự cố | Assurance confidence | Containment, remediation, retest |
-| Collector ngừng hoạt động | Freshness/coverage | Đánh dấu evidence stale/unknown, sửa collector |
+| IAM / role / trust policy changed | Least privilege, cross-account access | Effective permission review/test |
+| Bucket / container policy changed | Storage privacy/retention | Public/cross-tenant access tests |
+| Network route / security group changed | Network segmentation | Path inventory and allowed/denied tests |
+| New image deployed | Runtime security, code, dependencies | Verify digest, controls, regression |
+| KMS / key policy changed | Key access, encryption lifecycle | Permission tests, key/state review |
+| New region / account created | Evidence completeness | Expand collectors and mappings |
+| Ingress / gateway / mesh changed | API auth, TLS, exposure | End-to-end access checks |
+| Worker service account changed | IAM, secrets, queue/object scope | Verify identity and negative operations |
+| Feature flag enabled | New endpoints, data flows, authz | Threat model and targeted tests |
+| Backup / replication policy changed | Recovery, retention, data residency | Backup/restore/integrity checks |
+| Exception expired | Residual risk | Reassess, revoke waiver, or re-approve |
+| Provider advisory / incident | Inherited control assumptions | Assess impact and fresh provider evidence |
+| Pentest finding / incident | Assurance confidence | Containment, remediation, retest |
+| Collector stopped operating | Freshness/coverage | Mark evidence stale/unknown, fix collector |
 
-### 22.2. Evidence TTL không có giá trị chung cho mọi control
+### 22.2. Evidence TTL Has No Universal Value Across Controls
 
-Một bằng chứng về thay IAM có thể cần cập nhật gần như ngay khi policy đổi; provider audit report có reporting period theo quy trình riêng; restore drill có lịch được xác định bởi RPO/RTO và risk. Không nên quy định một TTL duy nhất rồi mặc định mọi evidence dưới TTL là đủ.
+Evidence of an IAM change may require near-immediate refresh when policies shift; provider audit reports follow their own reporting periods; restore drills follow schedules dictated by RPO/RTO and risk. Never impose one blanket TTL and assume all evidence beneath it suffices.
 
-Tổ chức nên xác định:
+Organizations should define:
 
-- **Change-driven:** refresh khi nguồn/config/identity thay đổi.
-- **Periodic:** revalidate theo chu kỳ hợp lý cho control có rủi ro tương ứng.
-- **Event-driven:** kiểm tra lại khi có alert, incident, threat intelligence hoặc finding.
-- **Release-driven:** lấy evidence gắn với build/deployment trước decision gate.
+- **Change-driven:** refresh when sources/configs/identities change.
+- **Periodic:** revalidate on cycles suited to each control's risk.
+- **Event-driven:** recheck on alerts, incidents, threat intelligence, or findings.
+- **Release-driven:** bind evidence to builds/deployments prior to decision gates.
 
-### 22.3. Phát hiện drift có ba loại
+### 22.3. Three Types of Drift Detection
 
-1. **Policy-to-source drift:** source Git/IaC không còn đáp ứng baseline hiện hành.
-2. **Source-to-applied drift:** source đã sửa nhưng deploy/control plane vẫn khác.
-3. **Applied-to-effective drift:** resource spec “đúng” nhưng runtime/authorization không thực thi như mong đợi.
+1. **Policy-to-source drift:** Git/IaC source no longer satisfies the current baseline.
+2. **Source-to-applied drift:** source was fixed yet deploy/control plane still differs.
+3. **Applied-to-effective drift:** resource specs look "right" yet runtime/authorization fails to enforce as expected.
 
-Ví dụ một IAM role đã giảm quyền trong Terraform nhưng resource policy vẫn allow rộng; một Kubernetes NetworkPolicy tồn tại nhưng CNI hoặc một policy khác vẫn cho phép network flow bị cấm. **Remediation và evidence phải tập trung vào tầng đang sai**, không chỉ chạy lại template scanner.
+For example, an IAM role reduced rights in Terraform yet a resource policy still allows broad access; a Kubernetes NetworkPolicy exists yet CNI or another policy still permits forbidden network flows. **Remediation and evidence must target the broken layer**, not merely re-run template scanners.
 
-### 22.4. Eventual consistency và time window
+### 22.4. Eventual Consistency and Time Windows
 
-Một số provider APIs, cloud logs và control changes có độ trễ giữa apply và observation. Evidence cần ghi **observation time**, **collection time**, điều kiện để coi rollout hoàn tất và những kết quả chưa đồng bộ. Không tự ghi failure hoặc success dựa trên một truy vấn duy nhất đúng lúc đang chuyển trạng thái.
+Some provider APIs, cloud logs, and control changes exhibit lag between apply and observation. Evidence should record **observation time**, **collection time**, criteria for rollout completion, and un-converged results. Never record failure or success from a single query mid-transition.
 
-### 22.5. Khi nào cần mở lại claim?
+### 22.5. When Must a Claim Be Reopened?
 
-Khi có evidence mới cho thấy requirement bị vi phạm, khi một resource/region trong scope chưa được kiểm, khi artifact cũ bị rollback hoặc khi policy exception mất hiệu lực, cần đánh giá lại claim. Một assurance decision phải có khả năng **superseded/reopened**, không phải “chứng nhận vĩnh viễn”.
+When new evidence shows requirements are violated, an in-scope resource/region went uninspected, old artifacts were rolled back, or a policy exception lapsed, reassess the claim. Assurance decisions must support being **superseded/reopened**, never "permanent certifications."
 
-## 23. Evidence collector pipeline và release gate
+## 23. Evidence Collector Pipelines and Release Gates
 
-### 23.1. Quy trình minh họa
+### 23.1. Illustrative Workflow
 
 ```yaml
-# Pseudocode mô tả workflow; không phải file CI có thể thực thi nguyên văn.
+# Pseudocode describing workflow; not a directly executable CI file.
 pipeline: continuous-cloud-control-evidence
 trigger:
   - "infra-policy-or-application-change"
@@ -990,47 +990,47 @@ evidence_outputs:
   - "finding-risk-and-approval-links"
 ```
 
-### 23.2. Điểm quan trọng: failures của hệ thống thu thập
+### 23.2. Crucial Point: Collection System Failures
 
-Một pipeline cần phân biệt:
+A pipeline must distinguish:
 
-- **CONTROL_FAILED:** control bị xác nhận vi phạm tiêu chí.
-- **TEST_FAILED:** test đã chạy nhưng không đạt expected behavior.
-- **COLLECTOR_ERROR:** không thể lấy/đọc evidence do lỗi quyền, API hoặc chương trình.
-- **NOT_ASSESSED:** không nằm trong lần kiểm tra hoặc test chưa chạy.
-- **INCONCLUSIVE:** evidence có nhưng chưa đủ cho kết luận.
-- **PASS:** đã đáp ứng tiêu chí trong scope, kèm time/limitations.
-- **APPROVED_EXCEPTION:** có sai lệch đã được xử lý bằng quyết định rủi ro có thẩm quyền, không đồng nghĩa PASS.
+- **CONTROL_FAILED:** control confirmed violating criteria.
+- **TEST_FAILED:** test ran yet failed expected behavior.
+- **COLLECTOR_ERROR:** unable to fetch/read evidence due to permissions, APIs, or bugs.
+- **NOT_ASSESSED:** omitted from check run or test unexecuted.
+- **INCONCLUSIVE:** evidence exists yet insufficient to conclude.
+- **PASS:** criteria met in scope, with timestamps/limitations.
+- **APPROVED_EXCEPTION:** deviation governed by authorized risk decision, not synonymous with PASS.
 
-Nếu collector lỗi nhưng dashboard vẫn báo “100% passed checks”, báo cáo đã gây hiểu lầm. Một chương trình tốt đo **coverage của việc thu thập** và **hiệu lực của control** như hai trục riêng.
+If a collector fails while dashboards still show "100% passed checks," the report misleads. Strong programs measure **collection coverage** and **control effectiveness** along two separate axes.
 
-### 23.3. Release gate có cần chặn mọi cloud violation?
+### 23.3. Must Release Gates Block Every Cloud Violation?
 
-Không nhất thiết. Gate nên dựa trên risk và phân biệt:
+Not necessarily. Gates should follow risk and distinguish:
 
-- Control trọng yếu bị xác nhận thất bại trong đường dữ liệu nhạy cảm.
-- Resource không thuộc scope hoặc policy không áp dụng, có rationale.
-- Finding đang điều tra và thiếu evidence trước release.
-- Exception đã phê duyệt có thời hạn và controls bù đắp.
-- Finding do environment trước đó nhưng artifact mới chưa được triển khai.
+- Critical control confirmed failing on sensitive data paths.
+- Resource out of scope or inapplicable policy, backed by rationale.
+- Finding under investigation lacking pre-release evidence.
+- Time-bound approved exception with compensating controls.
+- Finding from a prior environment where new artifacts are not yet deployed.
 
-Những trường hợp này có thể dẫn tới các quyết định khác nhau. Chính sách phải rõ **ai được override, trong tình huống nào và với evidence/approval nào**; không để một checkbox làm thay quy trình risk management.
+These cases yield different decisions. Policies must specify **who may override, when, and with what evidence/approvals**, never letting one checkbox replace risk management.
 
-## 24. Case study: nền tảng học tập SaaS trên cloud nhiều tenant
+## 24. Case Study: Multi-Tenant Cloud SaaS Learning Platform
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Giả sử nền tảng `learning-platform` phục vụ tenant A và B. Kiến trúc:
+Suppose platform `learning-platform` serves tenants A and B. Architecture:
 
-- Người học/giáo viên gọi API Spring Boot qua cloud load balancer/ingress.
-- Identity provider cấp access token cho user và workloads.
-- Kubernetes cluster chạy `learning-api`, `result-service` và `report-worker`.
-- Managed database lưu hồ sơ/điểm theo tenant.
-- Message queue nhận export jobs.
-- Object storage chứa PDF kết quả thi.
-- Cloud KMS quản lý keys cho một số dữ liệu.
-- Audit logs được tổng hợp về security account và alert pipeline.
-- CI/CD và IaC quản lý application/config resources.
+- Learners/teachers call Spring Boot APIs through a cloud load balancer/ingress.
+- Identity provider issues access tokens for users and workloads.
+- Kubernetes cluster runs `learning-api`, `result-service`, and `report-worker`.
+- Managed database stores profiles/scores by tenant.
+- Message queue receives export jobs.
+- Object storage holds exam result PDFs.
+- Cloud KMS manages keys for selected data.
+- Audit logs aggregate into a security account and alert pipeline.
+- CI/CD and IaC govern application/config resources.
 
 ```mermaid
 flowchart TD
@@ -1052,94 +1052,94 @@ flowchart TD
     CICD --> W
 ```
 
-### 24.2. Rủi ro và requirements
+### 24.2. Risks and Requirements
 
 | Risk ID | Risk scenario | Requirement |
 |---|---|---|
-| **R-01** | User tenant A tải file tenant B | API và storage phải enforce quyền theo tenant |
-| **R-02** | Worker credential bị lạm dụng để xóa dữ liệu rộng | Workload IAM tối thiểu theo action/resource |
-| **R-03** | File export bị lộ qua public object URL | Private object access theo policy |
-| **R-04** | Import URL gọi mạng nội bộ bị cấm | Egress/SSRF controls hiệu lực |
-| **R-05** | Chỉnh IAM/bucket policy không được phát hiện | Audit + alert pipeline đầy đủ |
-| **R-06** | Mất database trong sự cố hạ tầng | Backup/restore trong RPO/RTO |
-| **R-07** | Deploy bản image/ConfigMap cũ | Release integrity và drift monitoring |
-| **R-08** | KMS key bị sử dụng ngoài quyền | Key access/lifecycle policy |
+| **R-01** | Tenant A user downloads tenant B files | APIs and storage must enforce per-tenant rights |
+| **R-02** | Worker credential abused to wipe data broadly | Least-privilege workload IAM by action/resource |
+| **R-03** | Export files exposed via public object URLs | Private object access per policy |
+| **R-04** | Import URLs probe forbidden internal networks | Effective egress/SSRF controls |
+| **R-05** | IAM/bucket policy edits go undetected | Complete audit + alert pipeline |
+| **R-06** | Database lost in infrastructure outage | Backups/restores within RPO/RTO |
+| **R-07** | Outdated image/ConfigMap deployed | Release integrity and drift monitoring |
+| **R-08** | KMS keys used without authorization | Key access/lifecycle policies |
 
-### 24.3. Evidence matrix cho tám risk scenarios
+### 24.3. Evidence Matrix for Eight Risk Scenarios
 
-| Claim | Evidence thiết kế/cấu hình | Test thực tế | Limitations |
+| Claim | Design / config evidence | Live tests | Limitations |
 |---|---|---|---|
-| **C-01: tenant isolation** | Access matrix, API policy, IAM/storage settings | Negative API + no side effects + cross-tenant download | API v1/async/download paths phải nằm trong scope |
+| **C-01: tenant isolation** | Access matrices, API policies, IAM/storage settings | Negative API + no side effects + cross-tenant downloads | API v1/async/download paths must be in scope |
 | **C-02: least privilege** | Identity trust/resource policies | Allowed/denied storage and IAM operations | Context conditions/cross-account trust |
-| **C-03: storage private** | Bucket/public policy, object permissions | Anonymous denied, signed URL expiry | CDN/cache/replicas |
-| **C-04: egress restricted** | Firewall/CNI/egress configs | Allowed/denied controlled destinations | Proxy, DNS, redirect behavior |
-| **C-05: auditable changes** | Cloud log settings, collector retention | Generate controlled policy event và kiểm alert | Delivery latency/region coverage |
-| **C-06: recoverable database** | Backup policy, recovery points | Isolated restore drill, data integrity | Provider RTO exclusions/dependencies |
-| **C-07: release integrity** | PR, provenance, IaC/Helm revisions | Check live workload identity and digest | CronJobs/replicas/regions |
-| **C-08: key access** | KMS/key resource policy, lifecycle | Authorized/unauthorized key-operation tests | Provider-managed portions/inherited controls |
+| **C-03: storage private** | Bucket/public policies, object permissions | Anonymous denied, signed URL expiry | CDN/caches/replicas |
+| **C-04: egress restricted** | Firewall/CNI/egress configs | Allowed/denied controlled destinations | Proxies, DNS, redirect behavior |
+| **C-05: auditable changes** | Cloud log settings, collector retention | Generate controlled policy event and check alert | Delivery latency/region coverage |
+| **C-06: recoverable database** | Backup policies, recovery points | Isolated restore drill, data integrity | Provider RTO exclusions/dependencies |
+| **C-07: release integrity** | PRs, provenance, IaC/Helm revisions | Check live workload identity and digest | CronJobs/replicas/regions |
+| **C-08: key access** | KMS/key resource policies, lifecycle | Authorized/unauthorized key-operation tests | Provider-managed parts/inherited controls |
 
-### 24.4. Bốn phát hiện giả định
+### 24.4. Four Hypothetical Findings
 
-Giả sử assurance review thu được các kết quả:
+Suppose an assurance review gathers:
 
-**Finding F-01 — IAM quá rộng:** `report-worker` thực tế nhận role có quyền list/read object ở nhiều buckets. Terraform source đã giảm quyền nhưng một trust/resource policy còn giữ allow rộng.
+**Finding F-01 — Overly broad IAM:** `report-worker` actually holds a role able to list/read objects across multiple buckets. Terraform source narrowed rights, yet a trust/resource policy still keeps a broad allow.
 
-**Finding F-02 — NetworkPolicy thiếu hiệu lực:** Pod có policy tên `deny-all`, nhưng CNI/policy tổng hợp vẫn cho egress tới test endpoint bị cấm.
+**Finding F-02 — Ineffective NetworkPolicy:** Pod carries a policy named `deny-all`, yet CNI/combined policies still allow egress to forbidden test endpoints.
 
-**Finding F-03 — Audit coverage gap:** Cloud control-plane log được bật ở account chính nhưng collector không có quyền đọc audit resources từ region phụ. Dashboard cho thấy 0 findings tại region đó.
+**Finding F-03 — Audit coverage gap:** Cloud control-plane logs are enabled in the primary account, yet the collector lacks read permissions on audit resources in the secondary region. Dashboard shows 0 findings in that region.
 
-**Finding F-04 — Tenant object access violation:** Mặc dù object storage encryption enabled, endpoint tải file vẫn chấp nhận job ID của tenant B dưới token tenant A trong fixture.
+**Finding F-04 — Tenant object access violation:** Despite object storage encryption enabled, the file download endpoint still accepts tenant B's job ID under tenant A's token in the fixture.
 
-### 24.5. Đánh giá đúng từng phát hiện
+### 24.5. Assessing Each Finding Properly
 
-| Finding | Điều đã biết | Không nên kết luận | Hành động |
+| Finding | Known facts | Do not conclude | Action |
 |---|---|---|---|
-| F-01 | Workload effective permissions rộng | “Terraform đã đúng nên fixed” | Review trust, identity/resource policy, negative tests |
-| F-02 | Denied test flow vẫn thành công | “Có default-deny nên secure” | Xác minh CNI và tất cả policies, sửa/retest |
-| F-03 | Evidence thiếu từ region phụ | “Region phụ compliant vì 0 alerts” | **NOT_ASSESSED**, sửa collector, backfill nếu cần |
-| F-04 | Application authorization thất bại trong scope | “Mã hóa at rest đã bảo vệ data” | Mở security finding, containment nếu cần, fix BOLA/retest |
+| F-01 | Broad effective workload permissions | "Terraform looks right so fixed" | Review trust, identity/resource policies, negative tests |
+| F-02 | Denied test flow still succeeds | "Has default-deny so secure" | Verify CNI and all policies, fix/retest |
+| F-03 | Missing evidence from secondary region | "Secondary region compliant due to 0 alerts" | **NOT_ASSESSED**, fix collector, backfill if needed |
+| F-04 | Application authorization failed in scope | "Encryption at rest protected data" | Open security finding, contain if needed, fix BOLA/retest |
 
-Điểm quan trọng: **F-03 là evidence coverage failure**, còn **F-02/F-04 đã có quan sát về hiệu lực control không đạt**. F-01 cần điều tra effective permission và đường tài nguyên; không nên dùng cùng một status cho mọi trường hợp.
+Key point: **F-03 is an evidence coverage failure**, whereas **F-02/F-04 are confirmed observations of ineffective controls**. F-01 requires investigating effective permissions and resource paths; avoid applying the exact same status across all cases.
 
-### 24.6. Kế hoạch khắc phục
+### 24.6. Remediation Plan
 
-1. Đánh giá mức ưu tiên theo exposure, impact và bằng chứng; nếu đã thấy dữ liệu thật hoặc dấu hiệu khai thác, chuyển incident response.
-2. F-01: thu hẹp IAM/resource policies tại source chuẩn, kiểm tra runtime identity và denied operations.
-3. F-02: xác định nguyên nhân ở chính sách/CNI, cập nhật policies và test allowed/denied egress, không gây gián đoạn dependencies.
-4. F-03: khôi phục quyền thu thập đúng scope, đo gap, bổ sung audit source; không tự gắn PASS cho giai đoạn thiếu evidence.
-5. F-04: enforce tenant/object authorization tại API và worker/download, bổ sung negative integration tests.
-6. Liên kết changes với reviewed commit, build/config revision, deployment và evidence hậu triển khai.
-7. Retest trong môi trường và identity fixtures thích hợp; đánh giá các vùng/đường chưa kiểm.
-8. Đưa các findings đã xác minh vào continuous monitoring và regression testing.
+1. Prioritize by exposure, impact, and evidence; if real data or signs of exploitation appear, escalate to incident response.
+2. F-01: narrow IAM/resource policies at the authoritative source, verify runtime identity and denied operations.
+3. F-02: pinpoint root causes in policies/CNI, update policies, and test allowed/denied egress without breaking dependencies.
+4. F-03: restore collection permissions across scope, quantify gaps, add audit sources; never assign PASS to missing-evidence periods.
+5. F-04: enforce tenant/object authorization in APIs and workers/downloads; add negative integration tests.
+6. Link changes to reviewed commits, build/config revisions, deployments, and post-deployment evidence.
+7. Retest in appropriate environments and identity fixtures; assess remaining untested regions/paths.
+8. Feed verified findings into continuous monitoring and regression testing.
 
-### 24.7. Decision mẫu sau retest
+### 24.7. Sample Decision Post-Retest
 
-Một bản ghi tốt có thể nói:
+A sound record might state:
 
-> Ở release R, account A/region R và staging cluster C, F-01/F-02/F-04 được retest với các fixtures và controls xác định, đạt acceptance criteria sau bản sửa. F-03 còn thiếu evidence cho region phụ, có owner và mốc xử lý. Không tuyên bố toàn bộ cloud environment compliant cho đến khi hoàn tất scope còn thiếu và đánh giá các giả định.
+> In release R, account A/region R and staging cluster C, F-01/F-02/F-04 were retested with defined fixtures and controls, meeting acceptance criteria post-fix. F-03 still lacks evidence for the secondary region, with an assigned owner and target milestone. Do not declare the entire cloud environment compliant until missing scope is completed and assumptions evaluated.
 
-Đó là **assurance decision có giới hạn và có thể phản biện**, thay vì tuyên bố “cloud secured” không có điều kiện.
+That is a **scoped, defensible assurance decision**, rather than an unconditional "cloud secured" statement.
 
-## 25. Quản lý findings và remediation evidence
+## 25. Managing Findings and Remediation Evidence
 
-### 25.1. Finding không luôn đồng nghĩa một lỗ hổng đã khai thác được
+### 25.1. A Finding Does Not Always Mean an Exploitable Vulnerability
 
-Khi phát hiện thiếu evidence phải phân biệt:
+When missing evidence is discovered, distinguish:
 
-- **Confirmed control failure:** negative test hoặc config/effective state cho thấy requirement bị vi phạm.
-- **Potential weakness:** dấu hiệu rủi ro chưa được xác nhận.
-- **Evidence gap:** collector/test không có dữ liệu đủ để đánh giá.
-- **Authorized exception:** deviation được chấp nhận đúng thẩm quyền và thời hạn.
-- **Not applicable:** control không áp dụng với lý do kiến trúc/requirement được review.
-- **False positive:** phát hiện sai, có bằng chứng bác bỏ.
+- **Confirmed control failure:** negative tests or config/effective state show requirements violated.
+- **Potential weakness:** unconfirmed risk signal.
+- **Evidence gap:** collectors/tests lack sufficient data to assess.
+- **Authorized exception:** deviation accepted under proper authority and time limits.
+- **Not applicable:** control inapplicable with reviewed architectural/requirement rationale.
+- **False positive:** erroneous detection supported by refuting evidence.
 
-Không tự đánh dấu **PASS** cho những gì chưa được quan sát. Không tự gắn “Critical vulnerability” cho mọi lỗi collector; mức ưu tiên phụ thuộc tài sản, blind spot và risk.
+Never mark **PASS** for anything unobserved. Never tag every collector failure as a "Critical vulnerability"; priority depends on assets, blind spots, and risk.
 
-### 25.2. Finding record minh họa
+### 25.2. Illustrative Finding Record
 
 ```yaml
 finding_id: "CF-F-DEMO-04"
-title: "Download report không enforce tenant ownership"
+title: "Report download fails to enforce tenant ownership"
 classification: "CONFIRMED_CONTROL_FAILURE"
 asset:
   service: "report-download-api"
@@ -1150,8 +1150,8 @@ asset:
 requirement: "REQ-TENANT-DATA-01"
 claim: "CLM-DATA-01"
 security_invariant: >
-  Actor tenant A không thể tải file báo cáo tenant B
-  qua API, signed links hoặc worker path thuộc scope.
+  Tenant A actor cannot download tenant B report files
+  via in-scope APIs, signed links, or worker paths.
 observed:
   actor: "teacher-A test principal"
   resource: "synthetic-report-B"
@@ -1160,73 +1160,73 @@ evidence:
   - "restricted-test://<redacted-http-evidence>"
   - "restricted-test://<fixture-ownership-record>"
 impact:
-  confidentiality: "Nguy cơ lộ kết quả thi giữa tenant"
+  confidentiality: "Risk of cross-tenant exam result exposure"
   exposure: "Authenticated API path"
-priority: "Cần đánh giá theo risk methodology của tổ chức"
+priority: "Assess per organizational risk methodology"
 owner: "report-service-owner"
 status: "OPEN"
 remediation:
-  - "Enforce tenant/object ownership tại server"
-  - "Review download, queue, cache và file link paths"
+  - "Enforce server-side tenant/object ownership"
+  - "Review download, queue, cache, and file link paths"
   - "Add cross-tenant negative regression tests"
 retest_criteria:
-  - "Denied path trả response theo policy"
-  - "Không đọc/trả file hoặc tạo side effects trái quyền"
-  - "Authorized tenant vẫn tải báo cáo hợp lệ"
+  - "Denied paths return policy-compliant responses"
+  - "No unauthorized file reads/returns or side effects"
+  - "Authorized tenants still download legitimate reports"
 limitations:
-  - "Chưa đánh giá production CDN cache"
+  - "Production CDN caching not yet assessed"
 ```
 
-### 25.3. Trạng thái remediation nên có ý nghĩa rõ
+### 25.3. Remediation Statuses Should Carry Clear Meaning
 
-| Trạng thái | Diễn giải |
+| Status | Interpretation |
 |---|---|
-| **OPEN / CONFIRMED** | Control không đạt và cần xử lý |
-| **NEEDS_INVESTIGATION** | Chưa đủ evidence cho kết luận |
-| **MITIGATED** | Rủi ro đã giảm bằng biện pháp tạm; root cause có thể còn |
-| **FIX_IMPLEMENTED** | Source/config đã thay đổi; chưa chứng minh deployed/effective |
-| **DEPLOYED_PENDING_RETEST** | Đã triển khai, đang chờ kiểm chứng |
-| **PARTIALLY_FIXED** | Một phần scope đạt, phần khác vẫn sai |
-| **RETEST_INCONCLUSIVE** | Không đủ dữ liệu hoặc harness lỗi |
-| **FIXED_VERIFIED** | Acceptance criteria đạt trong scope/release đã ghi |
-| **RISK_ACCEPTED** | Residual risk có phê duyệt, conditions và expiry |
-| **REOPENED** | Lỗi/drift quay lại hoặc giả định bị phá vỡ |
+| **OPEN / CONFIRMED** | Control fails and requires handling |
+| **NEEDS_INVESTIGATION** | Insufficient evidence to conclude |
+| **MITIGATED** | Risk reduced temporarily; root cause may remain |
+| **FIX_IMPLEMENTED** | Source/config edited; not yet proven deployed/effective |
+| **DEPLOYED_PENDING_RETEST** | Deployed, awaiting verification |
+| **PARTIALLY_FIXED** | Part of scope passes, other parts still fail |
+| **RETEST_INCONCLUSIVE** | Insufficient data or broken test harness |
+| **FIXED_VERIFIED** | Acceptance criteria met within recorded scope/release |
+| **RISK_ACCEPTED** | Residual risk approved with conditions and expiry |
+| **REOPENED** | Defect/drift returned or assumptions broke |
 
-Tên trạng thái là một **mô hình tham khảo**, không phải cấu trúc bắt buộc của mọi hệ thống quản lý findings. Quan trọng là giữ rõ khác biệt giữa **code fixed, deployed, effective verified và accepted risk**.
+Status names are a **reference model**, not a mandatory schema for all finding trackers. What matters is keeping **code fixed, deployed, effectively verified, and accepted risk** strictly distinct.
 
-### 25.4. Đóng finding cần ít nhất gì?
+### 25.4. Minimum Criteria to Close a Finding
 
-1. Requirement/claim được xác định rõ.
-2. Root cause và phạm vi ảnh hưởng đã được đánh giá.
-3. Thay đổi được review và gắn với đúng artifact/config.
-4. Runtime/live scope đã được đối chiếu.
-5. Retest positive/negative đạt theo tiêu chí.
-6. Phần chưa kiểm và residual risk được ghi rõ.
-7. Closure/release decision có người phê duyệt theo policy.
-8. Có monitoring hoặc trigger để phát hiện tái diễn.
+1. Requirement/claim clearly identified.
+2. Root cause and impact scope assessed.
+3. Changes reviewed and bound to the right artifact/config.
+4. Runtime/live scope reconciled.
+5. Positive/negative retests pass criteria.
+6. Untested areas and residual risk documented.
+7. Closure/release decision approved per policy.
+8. Monitoring or triggers exist to detect recurrence.
 
-**Đóng finding trong dashboard không phải bằng chứng nếu không chứng minh cloud security property thực tế đã được phục hồi.**
+**Closing a finding in a dashboard is not evidence without proving the live cloud security property was restored.**
 
-## 26. Ngoại lệ, residual risk và yêu cầu bằng chứng riêng
+## 26. Exceptions, Residual Risk, and Separate Evidence Requirements
 
-Trong cloud, một số workloads có thể cần deviation khỏi baseline: dịch vụ legacy chưa hỗ trợ private endpoint, một thành phần cần đặc quyền tạm thời, một managed service chưa hỗ trợ chức năng mà tổ chức đặt ra. **Deviation phải được quản lý như rủi ro**, không bị che bằng cách tắt rule.
+In the cloud, some workloads need baseline deviations: legacy services lacking private endpoints, components needing temporary privileges, or managed services lacking an organization-mandated feature. **Deviations must be governed as risk**, never hidden by disabling rules.
 
-### 26.1. Những thành phần của một ngoại lệ hợp lệ
+### 26.1. Elements of a Valid Exception
 
-| Thành phần | Yêu cầu |
+| Element | Requirement |
 |---|---|
-| **Control/requirement** | Baseline và security property đang bị sai lệch |
-| **Affected resources** | Đúng account, region, project, workload, version |
-| **Reason** | Hạn chế kỹ thuật/nghiệp vụ có căn cứ |
-| **Residual risk** | Threat scenario, impact và phần chưa kiểm |
-| **Compensating controls** | Biện pháp giảm rủi ro và evidence chứng minh hiệu lực |
-| **Approval** | Risk owner có thẩm quyền, reviewer phù hợp |
-| **Expiry** | Ngày hết hạn hoặc milestone phải đánh giá lại |
-| **Remediation plan** | Hành động thay thế/sửa gốc, owner và mốc |
-| **Monitoring** | Cách phát hiện nếu điều kiện rủi ro thay đổi |
-| **Reassessment triggers** | Exposure, IAM, release, advisory hoặc exception hết hạn |
+| **Control / requirement** | Baseline and security property being deviated from |
+| **Affected resources** | Exact account, region, project, workload, version |
+| **Reason** | Substantiated technical/business constraint |
+| **Residual risk** | Threat scenario, impact, and untested parts |
+| **Compensating controls** | Risk-reducing measures and evidence proving effectiveness |
+| **Approval** | Authorized risk owner and appropriate reviewer |
+| **Expiry** | Expiration date or milestone requiring reassessment |
+| **Remediation plan** | Root fix or workaround, owner, and milestones |
+| **Monitoring** | How to detect if risk conditions shift |
+| **Reassessment triggers** | Exposure, IAM, releases, advisories, or exception expiry |
 
-### 26.2. Ví dụ YAML exception
+### 26.2. YAML Exception Example
 
 ```yaml
 exception_id: "CLOUD-EX-DEMO-07"
@@ -1237,15 +1237,15 @@ resources:
   region: "<region>"
   workload: "legacy-import-worker"
   environment: "staging"
-deviation: "Chưa thể áp dụng private endpoint theo baseline"
-reason: "Legacy integration đang trong giai đoạn chuyển đổi"
+deviation: "Cannot yet apply private endpoint per baseline"
+reason: "Legacy integration currently undergoing migration"
 residual_risk:
-  scenario: "Worker gọi mạng ra qua public egress"
-  impact: "Tăng exposure khi xử lý URL từ bên ngoài"
+  scenario: "Worker makes outbound calls over public egress"
+  impact: "Increased exposure when processing external URLs"
 compensating_controls:
-  - "Outbound allowlist theo destinations đã duyệt"
-  - "Least privilege workload identity"
-  - "Timeout, download-size and redirect limits"
+  - "Outbound allowlist to approved destinations"
+  - "Least-privilege workload identity"
+  - "Timeouts, download-size, and redirect limits"
   - "Network monitoring and alert tests"
 evidence:
   - "restricted-test://<controlled-egress-test>"
@@ -1262,261 +1262,261 @@ reassessment_triggers:
 status: "CONDITIONAL_ACCEPTANCE"
 ```
 
-Mẫu là minh họa, không phải một phê duyệt thật. Không tuyên bố “đã giảm rủi ro” chỉ vì có tài liệu mô tả controls bù đắp; cần evidence từ policy và tests phù hợp.
+This is an illustration, not a real approval. Never claim "risk reduced" merely because compensating controls are written in a doc; provide evidence from policies and appropriate tests.
 
-### 26.3. Ngoại lệ của provider và ngoại lệ của khách hàng
+### 26.3. Provider Exceptions vs. Customer Exceptions
 
-Một provider report có thể ghi control exception thuộc phạm vi của họ. Khách hàng cần xem nó ảnh hưởng đến inherited assurance claims nào và có cần đánh giá risk bổ sung không. Ngược lại, nếu ứng dụng customer đặt IAM sai, không thể dùng chứng nhận provider để chấp nhận deviation đó.
+A provider report may list control exceptions within their scope. Customers must examine which inherited assurance claims are impacted and whether additional risk evaluation is needed. Conversely, if a customer app misconfigures IAM, provider certifications cannot justify accepting that deviation.
 
-### 26.4. Không xóa hoặc ghi đè lịch sử
+### 26.4. Never Delete or Overwrite History
 
-Khi exception hết hạn, được gia hạn hay bị thu hồi, giữ lịch sử với thời điểm, người phê duyệt và scope. Đối với evidence đã cũ, đánh dấu superseded hoặc stale, không viết đè nó như thể lần kiểm tra cũ đã có kết quả mới.
+When exceptions expire, renew, or get revoked, retain history with timestamps, approvers, and scopes. For stale evidence, mark superseded or stale rather than overwriting it as if an older check produced a fresh outcome.
 
-## 27. Tổ chức review, audit và trách nhiệm đối với evidence
+## 27. Organizing Reviews, Audits, and Evidence Accountability
 
-### 27.1. Các vai trò
+### 27.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Service owner** | Hiểu nghiệp vụ và data classification, xác nhận security requirements |
-| **Cloud/platform owner** | Quản lý accounts, IAM, network, storage, runtime và cấu hình hạ tầng |
-| **Application engineering** | Code/API authorization, test business invariants và runtime dependencies |
-| **Security architect/AppSec** | Threat model, mapping controls, thiết kế assurance claims |
-| **GRC/compliance team** | Control framework mapping, evidence review và audit coordination |
+| **Service owner** | Understands business context and data classification, validates security requirements |
+| **Cloud / platform owner** | Manages accounts, IAM, networking, storage, runtime, and infrastructure configs |
+| **Application engineering** | Code/API authorization, business invariant tests, and runtime dependencies |
+| **Security architect / AppSec** | Threat models, control mapping, designing assurance claims |
+| **GRC / compliance team** | Control framework mapping, evidence review, and audit coordination |
 | **Cloud security operations** | Monitoring, posture findings, incident escalation, drift |
-| **Evidence collection owner** | Collector identities, API scope, schema, reliability và retention |
-| **Risk owner** | Phê duyệt residual risk và ngoại lệ trong thẩm quyền |
-| **Independent assessor/auditor** | Đánh giá claim, quality và limitations của evidence |
-| **Release/change approver** | Quyết định triển khai theo policy và trạng thái findings |
+| **Evidence collection owner** | Collector identities, API scopes, schemas, reliability, and retention |
+| **Risk owner** | Approves residual risk and exceptions within authority |
+| **Independent assessor / auditor** | Evaluates claims, evidence quality, and limitations |
+| **Release / change approver** | Makes deployment decisions per policy and finding status |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng **trách nhiệm và thẩm quyền phê duyệt phải minh bạch**, nhất là với dữ liệu cá nhân hoặc controls rủi ro cao.
+One person may wear multiple hats in small organizations, yet **accountability and approval authority must remain clear**, especially for personal data or high-risk controls.
 
-### 27.2. Review evidence theo hai bước
+### 27.2. Two-Step Evidence Review
 
-**Technical validation:** evidence đúng resource, đúng thời gian, đúng phương pháp? Assertions có thực sự chứng minh prevention/detection? Test harness có bỏ qua control đang được kiểm?
+**Technical validation:** does evidence match the right resource, timestamp, and method? Do assertions genuinely prove prevention/detection? Did the test harness bypass the control under test?
 
-**Assurance evaluation:** tập evidence có đủ để hỗ trợ claim trong risk context không? Có missing account, provider-inherited dependency hoặc unacceptable residual risk?
+**Assurance evaluation:** does the evidence set suffice to support the claim within the risk context? Are there missing accounts, provider-inherited dependencies, or unacceptable residual risks?
 
-Một API integration test có thể PASS về kỹ thuật nhưng chưa đủ để hỗ trợ claim “toàn bộ tổ chức không truy cập xuyên tenant” nếu không có evidence cho các đường khác.
+An API integration test may PASS technically yet fail to support a claim that "the entire organization blocks cross-tenant access" if evidence for other paths is missing.
 
-### 27.3. Audit sampling và tính đầy đủ
+### 27.3. Audit Sampling and Completeness
 
-Kiểm toán có thể xem mẫu records, nhưng sampling cần phản ánh resource population, asset criticality, control frequency và nhiều cấp quản lý. Nếu một account bị loại khỏi collector, không được che bằng cách chọn toàn bộ mẫu từ account khác.
+Audits may inspect sample records, yet sampling must reflect the resource population, asset criticality, control frequency, and governance tiers. If an account is excluded from collectors, never mask it by sampling solely from other accounts.
 
-Nên cung cấp:
+Provide:
 
-1. Resource inventory và cách xác định population.
-2. Control mapping và sampling methodology.
-3. Evidence record có provenance và collection time.
+1. Resource inventory and population definition method.
+2. Control mapping and sampling methodology.
+3. Evidence records with provenance and collection timestamps.
 4. Exceptions/failures/collector errors.
-5. Retest/remediation/approvals của các trường hợp không đạt.
-6. Ghi chú phân biệt provider-operated và customer-operated controls.
+5. Retests/remediations/approvals for failing items.
+6. Notes distinguishing provider-operated from customer-operated controls.
 
-### 27.4. Bảo vệ dữ liệu và bí mật trong evidence
+### 27.4. Protecting Data and Secrets Inside Evidence
 
-Audit artifacts có thể chứa cloud account IDs, network topology, role policies, access logs, security group rules hoặc thông tin user. Vì vậy:
+Audit artifacts can contain cloud account IDs, network topologies, role policies, access logs, security group rules, or user details. Therefore:
 
-- Phân loại evidence phù hợp mức nhạy cảm.
-- Dùng restricted storage và access logging.
-- Không đưa raw secrets hoặc personal data vào report khi có thể dùng fixture.
-- Redact chỉ những gì không cần thiết, vẫn giữ thông tin phục vụ reproduction.
-- Kiểm soát retention, deletion và xuất báo cáo cho bên ngoài.
-- Dùng secure sharing khi chuyển provider audit reports bị giới hạn phân phối.
+- Classify evidence matching sensitivity levels.
+- Use restricted storage and access logging.
+- Avoid putting raw secrets or personal data in reports when fixtures suffice.
+- Redact only unnecessary details while keeping information needed for reproduction.
+- Control retention, deletion, and external sharing.
+- Use secure sharing when transferring provider audit reports with distribution limits.
 
-**Minimization không đồng nghĩa làm mất traceability:** reviewer vẫn cần biết resource identity, test context và kết quả, dù credential/token bị che.
+**Minimization does not mean losing traceability:** reviewers still need resource identities, test contexts, and outcomes even with credentials/tokens masked.
 
-## 28. Metrics và những ngộ nhận thường gặp
+## 28. Metrics and Common Misconceptions
 
-### 28.1. Chỉ số chương trình cloud control evidence
+### 28.1. Cloud Control Evidence Program Metrics
 
-| Chỉ số | Giá trị sử dụng | Lưu ý |
+| Metric | Value in use | Notes |
 |---|---|---|
-| **Resource inventory coverage** | Có bao nhiêu resources/accounts/regions được quan sát? | “Không thấy resource” không nghĩa resource không có |
-| **Control evidence coverage** | Tỷ lệ requirements/claims có evidence | Số lượng không thay đánh giá chất lượng |
-| **Evidence freshness** | Evidence còn trong kỳ phù hợp với risk và change history? | TTL không đồng nhất cho mọi control |
-| **Runtime verification coverage** | Có bao nhiêu controls được kiểm chứng hành vi? | Không phải control nào cũng có test trực tiếp an toàn |
-| **Missing-source/collector error rate** | Độ tin cậy của quá trình thu thập | Collector lỗi không thể tính PASS |
-| **Confirmed control failure rate** | Controls vi phạm được phát hiện | Phụ thuộc coverage và threat model |
-| **Time to validate finding** | Từ alert đến quyết định có căn cứ | Đừng hạ severity để tăng tốc |
-| **Time to verified remediation** | Từ finding đến retest trên runtime | Merge PR chưa phải verified |
-| **Drift detection/response latency** | Thời gian phát hiện/xử lý config thay đổi | Cần theo dõi collector freshness |
-| **Exception expiry compliance** | Ngoại lệ được xét lại đúng hạn | Không xóa exceptions để làm đẹp số liệu |
-| **Provider evidence validity** | Báo cáo kế thừa còn hiệu lực và đúng scope | Provider attestations có reporting period |
-| **Cross-tenant negative-test coverage** | Tỷ lệ role×tenant×object được kiểm chứng | Dùng risk-based sampling khi ma trận lớn |
-| **Restoration verification coverage** | Tài nguyên có restore drill theo RPO/RTO | Backup success không đủ |
-| **Evidence retrievability** | Có thể cung cấp đúng artifact khi audit/incident? | Không nên giữ dữ liệu nhạy cảm quá hạn |
+| **Resource inventory coverage** | How many resources/accounts/regions are observed? | "Resource not seen" does not mean it does not exist |
+| **Control evidence coverage** | Share of requirements/claims backed by evidence | Volume does not replace quality assessment |
+| **Evidence freshness** | Evidence still within windows suited to risk and change history? | TTL is not uniform across all controls |
+| **Runtime verification coverage** | How many controls underwent behavioral verification? | Not every control has a safe direct live test |
+| **Missing-source / collector error rate** | Reliability of the collection process | Collector errors cannot count as PASS |
+| **Confirmed control failure rate** | Violating controls detected | Depends on coverage and threat model |
+| **Time to validate finding** | From alert to substantiated decision | Never downgrade severity to look faster |
+| **Time to verified remediation** | From finding to runtime retest | Merging a PR is not yet verified |
+| **Drift detection / response latency** | Time to detect/handle config changes | Track collector freshness |
+| **Exception expiry compliance** | Exceptions reviewed on schedule | Never delete exceptions to polish metrics |
+| **Provider evidence validity** | Inherited reports still valid and matching scope | Provider attestations carry reporting periods |
+| **Cross-tenant negative-test coverage** | Share of role×tenant×object pairs verified | Use risk-based sampling for large matrices |
+| **Restoration verification coverage** | Resources with restore drills meeting RPO/RTO | Backup success is insufficient |
+| **Evidence retrievability** | Can exact artifacts be retrieved during audits/incidents? | Never retain sensitive data past deadlines |
 
-### 28.2. Những ngộ nhận cần tránh
+### 28.2. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao không đúng? | Thực hành tốt |
+| Misconception | Why is it wrong? | Good practice |
 |---|---|---|
-| “Cloud provider chịu trách nhiệm toàn bộ” | Customer còn IAM, app, data và config | Shared-responsibility mapping |
-| “Đã có SOC 2 nên tenant không thể lộ dữ liệu” | Attestation provider không bao phủ business logic của khách hàng | Inherited + customer evidence |
-| “IaC compliant nên production compliant” | Deployment drift, env override và manual change | Observe effective state |
-| “KMS encryption enabled nên dữ liệu an toàn” | Authorized-but-wrong user vẫn có thể nhận plaintext | Data access tests và key policy review |
-| “Audit log enabled nên mọi hành động được ghi” | Khác loại event, region, collector và retention | Test event generation/delivery |
-| “Không có alert nghĩa không có rủi ro” | Detection/collector có thể bị tắt hoặc không bao phủ | Coverage/health monitoring |
-| “Private network bảo đảm API authorization” | Internal actor vẫn có thể truy cập sai object | Identity/tenant negative tests |
-| “Backup job success nghĩa phục hồi được” | Restore có thể thất bại do keys, dependencies hoặc corruption | Restore drills và integrity checks |
-| “Default-deny NetworkPolicy chặn mọi egress” | Các policies có thể cho phép bổ sung; cần CNI enforce | Policy evaluation + connectivity tests |
-| “Chỉ kiểm tra một region là đủ” | Account/region khác có control khác | Scope inventory và explicit exclusions |
-| “Test bị skip vẫn xem như pass” | Không có evidence về hành vi | Phân biệt PASS/FAIL/ERROR/SKIP |
-| “Chỉ cần hash screenshot” | Hash không chứng minh đúng nguồn hoặc nội dung | Provenance, identity, audit + integrity |
-| “Cloud dashboard xanh nên không có findings” | Scanner chưa biết mọi asset/risk scenario | Threat model, evidence gaps, effective tests |
-| “Release tag chứng minh bản đang chạy” | Tag có thể mutable và rollout không đồng nhất | Observed digest/revision |
-| “Một control đúng vĩnh viễn” | Cloud changes/drift và threat conditions thay đổi | Revalidation triggers |
-| “Exception được chấp nhận nghĩa control đạt” | Residual risk vẫn có, thuộc phạm vi có điều kiện | Tách accepted risk khỏi compliant |
+| "Cloud provider owns all responsibility" | Customers still hold IAM, apps, data, and configs | Shared-responsibility mapping |
+| "SOC 2 exists so tenant cannot leak data" | Provider attestations omit customer business logic | Inherited + customer evidence |
+| "IaC compliant means production compliant" | Deployment drift, env overrides, manual edits | Observe effective state |
+| "KMS encryption enabled means data is secure" | Authorized-but-wrong users can still get plaintext | Data access tests and key policy reviews |
+| "Audit logs enabled means all actions logged" | Differs by event type, region, collector, and retention | Test event generation/delivery |
+| "Zero alerts means zero risk" | Detections/collectors may be disabled or lack coverage | Coverage/health monitoring |
+| "Private network guarantees API authorization" | Internal actors can still access wrong objects | Identity/tenant negative tests |
+| "Backup job success means recoverable" | Restores can fail due to keys, dependencies, corruption | Restore drills and integrity checks |
+| "Default-deny NetworkPolicy blocks all egress" | Other policies can add allows; requires CNI enforcement | Policy evaluation + connectivity tests |
+| "Checking one region is enough" | Other accounts/regions have different controls | Scoped inventory and explicit exclusions |
+| "Skipped tests count as pass" | Zero behavioral evidence | Separate PASS/FAIL/ERROR/SKIP |
+| "Just hash the screenshot" | Hashes do not prove true provenance or contents | Provenance, identity, audits + integrity |
+| "Cloud dashboard green means zero findings" | Scanners do not know all assets/risk scenarios | Threat models, evidence gaps, effective tests |
+| "Release tag proves running build" | Tags can mutate and rollouts lag | Observed digests/revisions |
+| "A control stays right forever" | Cloud changes/drift and threats evolve | Revalidation triggers |
+| "Accepted exception means control passes" | Residual risk remains under conditional scope | Separate accepted risk from compliant |
 
-### 28.3. Chỉ số phải khuyến khích đúng hành vi
+### 28.3. Metrics Must Incentivize the Right Behavior
 
-Nếu nhóm chỉ tối ưu phần trăm “compliant checks”, họ có thể tắt rules nhiều cảnh báo, bỏ khó khăn collector khỏi mẫu, hoặc không scan region mới. Vì vậy nên báo cáo song song:
+If teams optimize solely for "% compliant checks," they may disable noisy rules, drop problematic collectors from samples, or omit new regions from scans. Therefore report together:
 
-**Coverage của asset inventory + độ mới của evidence + controls thực sự được xác minh + findings còn mở + exceptions + gaps/uncertainty.**
+**Asset inventory coverage + evidence freshness + genuinely verified controls + open findings + exceptions + gaps/uncertainty.**
 
-Một chương trình tốt làm **tăng khả năng phát hiện và xử lý rủi ro**, chứ không chỉ làm giảm số ô đỏ trong dashboard.
+A strong program **increases capability to detect and remediate risk**, rather than merely shrinking red boxes on a dashboard.
 
-## 29. Checklist đánh giá bằng chứng cloud control
+## 29. Cloud Control Evidence Assessment Checklist
 
-### A. Trước khi thu evidence
+### A. Before Collecting Evidence
 
-- [ ] Đã định nghĩa security objective, risk scenario và requirement cụ thể?
-- [ ] Biết control là preventive, detective, corrective hoặc compensating?
-- [ ] Có mapping provider-inherited/shared/customer-operated controls?
-- [ ] Biết cloud service, account/project/subscription, region và environment trong scope?
-- [ ] Có inventory và resource IDs đủ, không chỉ tên hiển thị?
-- [ ] Đã xác định owner, reviewer, collection method và thời điểm?
-- [ ] Có tiêu chí PASS/FAIL/INCONCLUSIVE/NOT_ASSESSED?
+- [ ] Defined concrete security objectives, risk scenarios, and requirements?
+- [ ] Identified whether control is preventive, detective, corrective, or compensating?
+- [ ] Mapped provider-inherited / shared / customer-operated controls?
+- [ ] Identified in-scope cloud services, accounts/projects/subscriptions, regions, and environments?
+- [ ] Maintained complete inventory and resource IDs, not just display names?
+- [ ] Assigned owners, reviewers, collection methods, and timing?
+- [ ] Defined PASS/FAIL/INCONCLUSIVE/NOT_ASSESSED criteria?
 
-### B. Thu thập evidence
+### B. Collecting Evidence
 
-- [ ] Collector có identity và quyền tối thiểu được phê duyệt?
-- [ ] Có source/tool version, timestamp và resource identity?
-- [ ] Có declared/IaC evidence và observed control-plane state khi cần?
-- [ ] Có runtime/effective checks cho security property quan trọng?
-- [ ] Có positive và negative tests trên tài nguyên/dữ liệu giả phù hợp?
-- [ ] Có kiểm tra collector errors, missing regions/resources và API failures?
-- [ ] Có evidence của logging/alert delivery hoặc restore drill nếu claim yêu cầu?
-- [ ] Có giới hạn request, data access và safeguards cho tests?
+- [ ] Collectors hold approved least-privilege identities and permissions?
+- [ ] Captured source/tool versions, timestamps, and resource identities?
+- [ ] Collected declared/IaC evidence and observed control-plane states where needed?
+- [ ] Executed runtime/effective checks for critical security properties?
+- [ ] Ran positive and negative tests on appropriate dummy resources/data?
+- [ ] Checked for collector errors, missing regions/resources, and API failures?
+- [ ] Collected logging/alert delivery or restore drill evidence if required by claims?
+- [ ] Enforced request limits, data access bounds, and safety safeguards for tests?
 
-### C. Chất lượng và bảo vệ
+### C. Quality and Protection
 
-- [ ] Evidence trực tiếp hỗ trợ claim thay vì chỉ là ảnh chụp chung?
-- [ ] Có config/source commit, build/image digest và deployment revision nếu liên quan?
-- [ ] Có provenance, integrity metadata và lịch sử thay đổi?
-- [ ] Freshness phù hợp event/change và control frequency?
-- [ ] Có nêu rõ assumptions, exclusions và scope limitations?
-- [ ] Secret, token, personal data và topology nhạy cảm được bảo vệ?
-- [ ] Storage/retention/access/audit phù hợp tổ chức?
-- [ ] Reviewer khác có thể tái thu hoặc tái test theo cách đã ghi?
+- [ ] Evidence directly supports claims rather than being generic screenshots?
+- [ ] Linked config/source commits, build/image digests, and deployment revisions where relevant?
+- [ ] Preserved provenance, integrity metadata, and change histories?
+- [ ] Freshness matches events/changes and control frequencies?
+- [ ] Explicitly disclosed assumptions, exclusions, and scope limitations?
+- [ ] Protected secrets, tokens, personal data, and sensitive topologies?
+- [ ] Storage/retention/access/audits align with organizational policy?
+- [ ] Another reviewer can re-collect or retest using documented methods?
 
-### D. Quyết định và cải tiến
+### D. Decisions and Improvement
 
-- [ ] Findings phân biệt control failure với evidence collection gap?
-- [ ] Có owner, priority, acceptance criteria và plan remediation?
-- [ ] Có evidence sau fix trên đúng artifact/config/runtime?
-- [ ] Exception có risk owner, approval, expiry và controls bù đắp?
-- [ ] Provider attestations được đối chiếu scope, period, exceptions và user responsibilities?
-- [ ] Release/risk decision ghi rõ phiên bản, scope và limitations?
-- [ ] Có monitoring/triggers phát hiện drift, rollback và policy changes?
-- [ ] Không coi SKIPPED/UNKNOWN hoặc collector error là PASS?
+- [ ] Findings separate control failures from evidence collection gaps?
+- [ ] Assigned owners, priorities, acceptance criteria, and remediation plans?
+- [ ] Collected post-fix evidence on the exact artifact/config/runtime?
+- [ ] Exceptions include risk owners, approvals, expiry, and compensating controls?
+- [ ] Provider attestations reconciled for scope, periods, exceptions, and user responsibilities?
+- [ ] Release/risk decisions explicitly record versions, scopes, and limitations?
+- [ ] Monitoring/triggers detect drift, rollbacks, and policy changes?
+- [ ] Never treated SKIPPED/UNKNOWN or collector errors as PASS?
 
-Checklist này không tạo ra bảo đảm tự động. **Chất lượng nằm ở chỗ evidence liên quan đến claim cụ thể, còn hiệu lực, có nguồn gốc và chứng minh được hành vi quan trọng của security control.**
+This checklist does not create assurance automatically. **Quality lies in evidence tying directly to specific claims, remaining valid, having provenance, and proving critical behaviors of security controls.**
 
-## 30. Bài tập, câu hỏi tự ôn tập và tổng kết
+## 30. Exercises, Self-Review Questions, and Summary
 
-### 30.1. Bài tập tình huống
+### 30.1. Scenario Exercise
 
-Một trường học vận hành `learning-platform` với hai cloud accounts: `production-primary` và `production-dr`. API Spring Boot, managed database, Kubernetes workers và object storage lưu kết quả thi theo hai tenant A/B. Có các yêu cầu:
+A school operates `learning-platform` across two cloud accounts: `production-primary` and `production-dr`. Spring Boot APIs, managed databases, Kubernetes workers, and object storage hold exam results across tenants A/B. Requirements:
 
-- Dữ liệu điểm thi giữa tenant không được đọc hoặc xuất trái quyền.
-- Worker chỉ có IAM actions và resource scope cần thiết.
-- Báo cáo được mã hóa ở nơi lưu trữ, truy cập qua TLS theo policy.
-- IAM changes và storage access bất thường phải tạo audit events/alerts.
-- Backup có thể phục hồi theo RPO/RTO tổ chức phê duyệt.
-- Mọi cloud security changes phải truy được tới PR/IaC, deployment và runtime.
+- Exam score data between tenants must not be read or exported without authorization.
+- Workers hold only necessary IAM actions and resource scopes.
+- Reports are encrypted at rest and accessed over TLS per policy.
+- IAM changes and anomalous storage access must emit audit events/alerts.
+- Backups must recover within organization-approved RPO/RTO.
+- All cloud security changes must trace to PR/IaC, deployment, and runtime.
 
-Đợt review hiện tại thu được:
+The current review observes:
 
-1. Cloud posture scanner báo **storage encryption enabled** ở primary account.
-2. Terraform policy của worker đã giới hạn đọc theo prefix, nhưng một legacy resource policy có thể cho phép principal khác.
-3. Kubernetes Namespace có NetworkPolicy tên `default-deny`; chưa có test CNI/network behavior.
-4. Audit events về IAM xuất hiện trong primary nhưng collector không truy cập được disaster-recovery account.
-5. Backup jobs ba ngày gần đây đều thành công; kỳ restore drill gần nhất bị đánh dấu skipped.
-6. Integration test cho `GET /api/reports/{id}` chỉ chạy với token admin tenant A.
-7. CI đã build image mới, nhưng một worker ở region phụ vẫn dùng image digest cũ.
+1. Cloud posture scanner reports **storage encryption enabled** in the primary account.
+2. Worker Terraform policy scopes reads by prefix, yet a legacy resource policy may permit other principals.
+3. Kubernetes Namespace has a NetworkPolicy named `default-deny`; no CNI/network behavior tests have run.
+4. IAM audit events appear in primary, yet the collector cannot access the disaster-recovery account.
+5. Backup jobs succeeded over the last three days; the latest restore drill is marked skipped.
+6. Integration tests for `GET /api/reports/{id}` ran only with a tenant A admin token.
+7. CI built a new image, yet a worker in the secondary region still runs an old image digest.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết ít nhất **sáu assurance claims** đủ phạm vi thay cho tuyên bố “cloud đã an toàn”.
-2. Phân loại mỗi quan sát thành state evidence, behavioral evidence, operational evidence hoặc gap.
-3. Xác định controls thuộc provider, customer hoặc shared responsibility; nêu evidence của mỗi bên.
-4. Với IAM, thiết kế positive/negative tests bằng principal và objects giả để xác minh effective permissions.
-5. Với storage, giải thích vì sao `encryption enabled` không chứng minh cross-tenant privacy; đề xuất bộ kiểm thử tương ứng.
-6. Với NetworkPolicy, xác định những điều phải kiểm tra ngoài policy name và YAML.
-7. Với account DR, đề xuất cách phân biệt collector failure với control failure và không báo PASS giả.
-8. Với backup, thiết kế restore drill có thể kiểm tra RPO/RTO mà không làm ảnh hưởng production.
-9. Với API test chỉ dùng admin, viết ma trận role × tenant × object, gồm negative tests cần bổ sung.
-10. Với worker image cũ, giải thích cách liên kết build/release, digest và runtime inventory để kiểm chứng.
-11. Tạo bảng `claim → control → resource scope → evidence → result → limitations → owner`.
-12. Viết một record YAML cho finding và một record cho evidence gap.
-13. Thiết kế trigger revalidation khi IAM, bucket policy hoặc release thay đổi.
-14. Đề xuất decision trước release: những claims nào có thể tạm xác nhận, những gì vẫn phải điều tra hoặc cần ngoại lệ.
+1. Write at least **six properly scoped assurance claims** replacing "the cloud is secure."
+2. Classify each observation as state evidence, behavioral evidence, operational evidence, or a gap.
+3. Identify provider, customer, or shared-responsibility controls; list evidence for each party.
+4. For IAM, design positive/negative tests using dummy principals and objects to verify effective permissions.
+5. For storage, explain why `encryption enabled` does not prove cross-tenant privacy; propose the matching test suite.
+6. For NetworkPolicy, list what must be verified beyond policy name and YAML.
+7. For the DR account, propose how to separate collector failures from control failures without reporting false PASS.
+8. For backups, design a restore drill measuring RPO/RTO without impacting production.
+9. For the admin-only API test, write a role × tenant × object matrix including missing negative tests.
+10. For the old worker image, explain how to link build/release, digest, and runtime inventory for verification.
+11. Build a table `claim → control → resource scope → evidence → result → limitations → owner`.
+12. Write one YAML record for a finding and one record for an evidence gap.
+13. Design revalidation triggers when IAM, bucket policies, or releases change.
+14. Propose a pre-release decision: which claims can be provisionally confirmed, and which still require investigation or exceptions.
 
-**Gợi ý đánh giá:** Một lời giải tốt phải phân biệt **“đã thu được config”**, **“test chứng minh control hoạt động”** và **“không có dữ liệu để kết luận”**. Không được gộp account DR thiếu audit, backup chưa restore và worker image cũ thành “compliant” chỉ vì dashboard primary xanh.
+**Assessment hint:** A strong solution must distinguish **"config collected,"** **"tests prove control works,"** and **"no data to conclude."** Never lump the audit-missing DR account, un-restored backups, and outdated worker image into "compliant" simply because the primary dashboard is green.
 
-### 30.2. Câu hỏi tự ôn tập
+### 30.2. Self-Review Questions
 
-1. Cloud control evidence là gì và vì sao không đồng nghĩa ảnh chụp cấu hình?
-2. Phân biệt claim, argument, evidence, finding và risk decision.
-3. Security control preventive khác detective ở loại bằng chứng nào?
-4. Vì sao một provider attestation không tự chứng minh IAM customer đã đúng?
-5. Shared responsibility thay đổi thế nào giữa IaaS, managed database và SaaS?
-6. Ba cấp declared, applied và effective state khác nhau ra sao?
-7. Những trường scope nào giúp tránh đánh giá nhầm cloud resource?
-8. Hash một artifact có chứng minh nguồn gốc và tính đúng nội dung không?
-9. Vì sao evidence freshness phải phụ thuộc change events và risk?
-10. “0 findings” từ collector không có quyền đọc region B có nghĩa gì?
-11. Vì sao cần negative IAM tests ngoài đọc policy source?
-12. Cloud network policy cần kiểm chứng những alternate paths nào?
-13. Bucket encryption có bảo vệ khỏi API trả plaintext trái quyền không?
-14. Mã hóa at rest, TLS và authorization có thể thay thế lẫn nhau không?
-15. Key rotation khác key revocation thế nào ở mức assurance?
-16. Một audit setting enabled cần evidence gì để chứng minh detection?
-17. Vì sao backup success không đủ cho RPO/RTO claim?
-18. Kubernetes PodSpec có thể khác runtime behavior ở những khía cạnh nào?
-19. Khi kiểm thử API nhiều tenant, vì sao `403` cần kèm DB/queue/storage assertions?
-20. Vì sao artifact digest phải được gắn với config/release khi đánh giá cloud controls?
-21. Evidence as Code giúp kiểm toán như thế nào và có thể gây rủi ro gì?
-22. Những sự kiện nào làm một assurance decision trở nên stale?
-23. Phân biệt control failure với collector failure hoặc NOT_ASSESSED.
-24. Ngoại lệ hợp lệ cần owner, phạm vi, thời hạn và chứng cứ gì?
-25. Làm sao trình bày kết luận cloud assurance trung thực với phần chưa kiểm?
+1. What is cloud control evidence and why is it not synonymous with configuration screenshots?
+2. Distinguish claim, argument, evidence, finding, and risk decision.
+3. How do preventive and detective security controls differ in evidence types?
+4. Why does a provider attestation not automatically prove customer IAM is correct?
+5. How does shared responsibility shift across IaaS, managed databases, and SaaS?
+6. How do declared, applied, and effective states differ?
+7. Which scope fields prevent misidentifying cloud resources?
+8. Does hashing an artifact prove provenance and content accuracy?
+9. Why must evidence freshness depend on change events and risk?
+10. What does "0 findings" from a collector lacking read rights on region B mean?
+11. Why are negative IAM tests needed beyond reading policy source?
+12. Which alternate paths must cloud network policies verify?
+13. Does bucket encryption protect against APIs returning plaintext without authorization?
+14. Can encryption at rest, TLS, and authorization replace each other?
+15. How does key rotation differ from key revocation at the assurance level?
+16. What evidence does an enabled audit setting need to prove detection?
+17. Why is backup success insufficient for RPO/RTO claims?
+18. In what ways can Kubernetes PodSpecs diverge from runtime behavior?
+19. When testing multi-tenant APIs, why must `403` accompany DB/queue/storage assertions?
+20. Why must artifact digests bind to configs/releases when assessing cloud controls?
+21. How does Evidence as Code aid audits and what risks can it introduce?
+22. Which events make an assurance decision stale?
+23. Distinguish control failures from collector failures or NOT_ASSESSED.
+24. What owner, scope, expiry, and evidence does a valid exception need?
+25. How do you present an honest cloud assurance conclusion regarding untested parts?
 
-### 30.3. Ghi nhớ
+### 30.3. Key Takeaways
 
-- **Bằng chứng cloud control là dữ liệu có nguồn gốc, thời điểm và phạm vi**, hỗ trợ hoặc phản bác claim về security controls trong cloud.
-- **“Compliant”, “enabled” hoặc “deployed” chưa đủ**: phải xem thiết kế, applied state, effective behavior và khả năng vận hành liên tục.
-- **Cloud shared responsibility** đòi hỏi phân biệt control do provider thực hiện, control shared và control customer vận hành. Chứng nhận provider **không thay bằng chứng cho cấu hình và ứng dụng riêng**.
-- Claims quan trọng cần nối được **risk → requirement → control → resource → test/evidence → finding/decision**.
-- IAM, network, storage, encryption, logging, backup, Kubernetes và application authorization cần những loại bằng chứng khác nhau; **không có một screenshot áp dụng cho mọi control**.
-- Evidence phải đạt **relevance, provenance, freshness, completeness, integrity, repeatability, access protection và honest limitations**.
-- **Không có evidence không phải PASS**. Phân biệt gap/collector error/inconclusive với control failure đã xác nhận.
-- **Evidence as Code** và continuous monitoring giúp phát hiện drift, nhưng collector và policy cũng phải được kiểm tra đúng.
-- Một finding chỉ nên được đóng khi control đáp ứng acceptance criteria ở **đúng release/resource/runtime scope** đã đánh giá, hoặc residual risk được quản lý bằng quyết định hợp lệ.
-- Security assurance là **quá trình liên tục** trong thiết kế, xây dựng, triển khai, vận hành, audit và khắc phục rủi ro.
+- **Cloud control evidence is data with provenance, timestamps, and scope**, supporting or refuting claims about cloud security controls.
+- **"Compliant," "enabled," or "deployed" is insufficient**: inspect design, applied state, effective behavior, and continuous operation.
+- **Cloud shared responsibility** demands separating provider-executed, shared, and customer-operated controls. Provider certifications **never replace evidence for your own configurations and applications**.
+- Critical claims must connect **risk → requirement → control → resource → test/evidence → finding/decision**.
+- IAM, networking, storage, encryption, logging, backups, Kubernetes, and application authorization require distinct evidence types; **no single screenshot covers every control**.
+- Evidence must meet **relevance, provenance, freshness, completeness, integrity, repeatability, access protection, and honest limitations**.
+- **Missing evidence is not PASS.** Distinguish gaps/collector errors/inconclusive items from confirmed control failures.
+- **Evidence as Code** and continuous monitoring detect drift, yet collectors and policies must also be properly verified.
+- A finding should close only when controls meet acceptance criteria at the **exact evaluated release/resource/runtime scope**, or residual risk is governed by a valid decision.
+- Security assurance is a **continuous process** across design, build, deployment, operation, auditing, and risk remediation.
 
-### 30.4. Tài liệu tham khảo định hướng
+### 30.4. Guiding References
 
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** taxonomy và guidance về controls, assessments và accountability.
-- **NIST SP 800-53A — Assessing Security and Privacy Controls:** tư duy phương pháp examine, interview và test để đánh giá implementation/effectiveness.
-- **NIST SP 800-137 — Information Security Continuous Monitoring (ISCM):** nguyên tắc giám sát liên tục dựa trên rủi ro.
-- **NIST SP 800-210 — General Access Control Guidance for Cloud Systems:** tham chiếu thiết kế và đánh giá cloud access control.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** nối yêu cầu, verification và vulnerability remediation vào SDLC.
-- **Cloud Security Alliance Cloud Controls Matrix (CCM) / CAIQ:** control categories và câu hỏi đánh giá cloud security.
-- **CIS Controls và CIS Benchmarks:** hardening/baselines theo công nghệ và phiên bản phù hợp.
-- **ISO/IEC 27001 và ISO/IEC 27017:** hệ thống quản lý an toàn thông tin và hướng dẫn controls liên quan cloud services.
-- **Provider Shared Responsibility Models, IAM/Storage/Network/KMS/Logging/Backup documentation:** tài liệu đặc thù AWS, Microsoft Azure, Google Cloud hoặc provider thực tế được dùng.
-- **Kubernetes Documentation — RBAC, Pod Security, NetworkPolicy và Admission Controllers:** cấu hình platform và giới hạn enforcement.
-- **OWASP Application Security Verification Standard (ASVS) và API Security Top 10:** tham chiếu kiểm chứng authentication, authorization, data protection và API security.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** taxonomy and guidance on controls, assessments, and accountability.
+- **NIST SP 800-53A — Assessing Security and Privacy Controls:** examine, interview, and test methodologies for assessing implementation/effectiveness.
+- **NIST SP 800-137 — Information Security Continuous Monitoring (ISCM):** principles for risk-based continuous monitoring.
+- **NIST SP 800-210 — General Access Control Guidance for Cloud Systems:** reference for designing and assessing cloud access controls.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** integrating requirements, verification, and vulnerability remediation into the SDLC.
+- **Cloud Security Alliance Cloud Controls Matrix (CCM) / CAIQ:** control categories and cloud security assessment questionnaires.
+- **CIS Controls and CIS Benchmarks:** hardening/baselines tailored to matching technologies and versions.
+- **ISO/IEC 27001 and ISO/IEC 27017:** information security management systems and cloud-service control guidance.
+- **Provider Shared Responsibility Models, IAM/Storage/Network/KMS/Logging/Backup documentation:** official docs for AWS, Microsoft Azure, Google Cloud, or the actual provider used.
+- **Kubernetes Documentation — RBAC, Pod Security, NetworkPolicy, and Admission Controllers:** platform settings and enforcement boundaries.
+- **OWASP Application Security Verification Standard (ASVS) and API Security Top 10:** verification references for authentication, authorization, data protection, and API security.
 
-Tài liệu tham khảo giúp lựa chọn controls và phương pháp evidence; khi áp dụng cần đối chiếu phiên bản, phạm vi dịch vụ, hợp đồng và chính sách tổ chức. **Một kết luận cloud assurance đáng tin phải cho thấy security property nào được kiểm chứng, trên tài sản/phiên bản nào, bằng chứng nào hỗ trợ, còn hạn chế gì và ai chịu trách nhiệm khi điều kiện thay đổi.**
+Reference materials help select controls and evidence methods; when applying, cross-check versions, service scopes, contracts, and organizational policies. **A credible cloud assurance conclusion must show which security property was verified, on which asset/version, backed by which evidence, with what remaining limitations, and who holds accountability when conditions change.**

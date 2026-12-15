@@ -1,42 +1,42 @@
-# Truyền secret vào template: anti-pattern phơi lộ bí mật qua render và cách thiết kế an toàn
+# Passing Secrets into Templates: The Anti-Pattern That Exposes Credentials During Rendering and How to Design Safely
 
-> **Chương:** Anti-pattern  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — ngăn dữ liệu không tin cậy bị diễn giải thành cú pháp thực thi như SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; áp dụng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.  
-> **Bài học:** *Truyền secret vào template* — vì sao đưa mật khẩu, access token, API key, session, khóa ký, thông tin xác thực của service hoặc toàn bộ cấu hình chứa bí mật vào template context/source/helpers là một anti-pattern đặc biệt nguy hiểm khi gặp SSTI, XSS, sai sót serialization, log hay cache.  
-> **Phạm vi:** Các secret, địa chỉ và tên tài nguyên trong ví dụ đều giả lập. Không đưa secret thật vào test/log/prompt để chứng minh nguy cơ. Nội dung hướng đến thiết kế phòng thủ và sửa sai, không phải hướng dẫn lấy cắp credentials.
+> **Chapter:** Anti-patterns  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — preventing untrusted data from being interpreted as execution syntax across SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection; applying parameterization, output encoding, testing, and context-aware defenses.  
+> **Lesson:** *Passing Secrets into Templates* — why placing passwords, access tokens, API keys, sessions, signing keys, service credentials, or full configs containing secrets into template contexts/sources/helpers is an especially dangerous anti-pattern alongside SSTI, XSS, serialization mistakes, logs, or caches.  
+> **Scope:** All secrets, addresses, and resource names in examples are synthetic. Never insert real secrets into tests, logs, or prompts to demonstrate risk. This lesson targets defensive design and remediation, not credential theft.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận ra **secret-bearing context** dù template chỉ hiển thị những field vô hại.
-2. Mô tả đường đi từ source dữ liệu chưa tin cậy đến template engine, rồi tới HTML, email, PDF, log, cache và trình duyệt.
-3. Giải thích vì sao **SSTI, expression injection, sandbox escape, object introspection, helper misuse** có thể làm lộ secret được đặt sẵn trong môi trường render.
-4. Phân biệt **template source** (cú pháp do ứng dụng sở hữu), **template data** (biến cần hiển thị) và **privileged capability** (ký, gửi, truy vấn, gọi API).
-5. Tạo view model/DTO allowlist chỉ chứa dữ liệu đã được phê duyệt để xuất; không đưa domain entity, service container, request, environment hay cấu hình toàn cục vào template.
-6. Thiết kế secret access theo **least privilege**, thông qua backend service/credential broker và operation-specific API, thay vì cho renderer đọc raw key/token.
-7. Bảo vệ các đường xuất thứ cấp: SSR hydration JSON, hidden DOM fields, HTML attributes, email headers, PDF metadata, logs, exceptions, cached fragments và LLM/tool context.
-8. Xây policy khi có nhu cầu thực sự render một **one-time code hoặc link nhạy cảm**: scope, TTL, đối tượng nhận, kênh gửi, không log, không cache và giới hạn disclosure.
-9. Viết kiểm thử kiểm **secret không có trong context, render output, serialization, cache hay tool calls**, gồm positive controls và cross-tenant fixtures.
-10. Thiết kế incident response khi phát hiện template có khả năng truy cập secret: containment, xác định nguồn, rotate/revoke theo rủi ro, kiểm artifacts đã phát hành và hồi quy.
+1. Spot a **secret-bearing context** even when a template currently renders only harmless fields.
+2. Trace paths from untrusted data sources to template engines, and onward to HTML, emails, PDFs, logs, caches, and browsers.
+3. Explain why **SSTI, expression injection, sandbox escapes, object introspection, and helper misuse** can expose secrets preloaded into the render environment.
+4. Distinguish **template source** (application-owned syntax), **template data** (variables to display), and **privileged capabilities** (signing, sending, querying, calling APIs).
+5. Build allowlisted view models/DTOs containing strictly approved display data—never passing domain entities, service containers, requests, environments, or global configs into templates.
+6. Design secret access with **least privilege**, routing through backend services/credential brokers and operation-specific APIs rather than letting renderers read raw keys/tokens.
+7. Secure secondary egress paths: SSR hydration JSON, hidden DOM fields, HTML attributes, email headers, PDF metadata, logs, exceptions, cached fragments, and LLM/tool contexts.
+8. Establish policies when genuinely rendering a **one-time code or sensitive link**: scope, TTL, recipient, delivery channel, no logging, no caching, and minimized disclosure.
+9. Write tests verifying **secrets are absent from contexts, rendered output, serialization, caches, and tool calls**, including positive controls and cross-tenant fixtures.
+10. Plan incident response when a template can reach secrets: containment, source tracing, risk-based rotation/revocation, reviewing issued artifacts, and regression testing.
 
-## 1. Anti-pattern “Truyền secret vào template” là gì?
+## 1. What Is the "Passing Secrets into Templates" Anti-Pattern?
 
-**Anti-pattern** này xảy ra khi ứng dụng đưa **thông tin bí mật hoặc một đối tượng có thể truy cập bí mật** vào môi trường render/template dù nhiệm vụ của template chỉ là tạo nội dung. Đối tượng có thể bao gồm:
+This **anti-pattern** occurs when an application supplies **confidential information or an object capable of accessing secrets** to a rendering/template environment even though the template's only job is generating presentation output. Exposed items may include:
 
-- API key, OAuth access token, refresh token, webhook signing secret.
-- Password, database connection string có credentials, SMTP password.
-- Session cookie/session object, internal service token, service-account key.
-- Private signing/decryption key, JWT signing key, cloud credentials.
-- Secret store client/Vault handle có quyền lấy nhiều secrets.
-- `request`, `app`, `config`, `settings`, `container` hoặc domain object chứa secret ở nested property.
-- Một callback/helper như `getSecret(name)`, `signAnything(data)`, `httpRequest(url)`.
-- Dump debug của application context, exception hoặc environment variables.
+- API keys, OAuth access tokens, refresh tokens, webhook signing secrets.
+- Passwords, database connection strings with credentials, SMTP passwords.
+- Session cookies/session objects, internal service tokens, service-account keys.
+- Private signing/decryption keys, JWT signing keys, cloud credentials.
+- Secret-store clients/Vault handles authorized to fetch multiple secrets.
+- `request`, `app`, `config`, `settings`, `container`, or domain objects holding secrets in nested properties.
+- Callbacks/helpers such as `getSecret(name)`, `signAnything(data)`, or `httpRequest(url)`.
+- Debug dumps of application contexts, exceptions, or environment variables.
 
-Ví dụ:
+Example:
 
 ```python
-# KHÔNG NÊN: config chứa credential bị đưa vào render context.
+# DO NOT DO THIS: config containing credentials passed into render context.
 context = {
     "display_name": profile.display_name,
     "config": {
@@ -48,54 +48,54 @@ context = {
 return render_template("profile.html", **context)
 ```
 
-Dù template `profile.html` hiện tại chỉ dùng `display_name`, bí mật **vẫn nằm trong vùng dữ liệu renderer có thể truy cập**. Một thay đổi template, extension/filter, cấu hình debug, object traversal hoặc bug về output có thể tạo đường lộ.
+Even though `profile.html` currently renders only `display_name`, secrets **remain inside the data space reachable by the renderer**. Template edits, extensions/filters, debug settings, object traversal, or output bugs can open leak paths later.
 
-**Nguyên tắc:** dữ liệu không nên được cấp tới thành phần không cần nó. **Output escaping không thể bảo vệ một secret vốn không nên được render.**
+**Rule:** data must never be granted to a component that does not need it. **Output escaping cannot protect a secret that should never have been renderable.**
 
-### 1.1. Secret có thể rò mà không cần SSTI
+### 1.1. Secrets Can Leak Without SSTI
 
-Một template author vô tình viết `{{ config.payments_api_key }}`, một framework serialize toàn bộ context vào HTML hydration state, hoặc một template error page dump object; những đường này có thể phơi lộ dữ liệu ngay cả khi attacker **không kiểm soát template source**.
+A template author inadvertently writes `{{ config.payments_api_key }}`, a framework serializes the entire context into HTML hydration state, or a template error page dumps objects—any of these leaks data even when attackers **do not control template source**.
 
-### 1.2. SSTI làm anti-pattern trầm trọng hơn
+### 1.2. SSTI Amplifies the Anti-Pattern
 
-Nếu template source/expression có một phần do user kiểm soát, engine có thể diễn giải văn bản như lệnh/biểu thức. Khi secret đã được cung cấp trong context, attacker không cần tạo mới quyền truy cập secret: chỉ cần một cách khiến template **đọc và đưa giá trị ra sink**. Tùy engine, sandbox, object exposure và version, khả năng đó khác nhau. Không mặc định mọi engine cho truy cập arbitrary properties, nhưng phải tránh cấp secrets ngay từ đầu.
+When users influence part of a template source or expression, the engine may evaluate text as code/expressions. If secrets already sit in context, attackers do not need to acquire new secret-access rights: they only need a way for the template to **read and emit the value to a sink**. Exact reachability depends on engine, sandboxing, object exposure, and version—do not assume arbitrary property access everywhere, yet eliminate secrets from context up front.
 
-### 1.3. Bài học không phải “không bao giờ dùng secret trong backend”
+### 1.3. The Lesson Is Not "Never Use Secrets in the Backend"
 
-Backend có thể cần token để gọi provider hoặc khóa để ký kết quả. Vấn đề là **đặt raw secret trong ngữ cảnh được biên dịch/render và có khả năng chảy ra output**, thay vì dùng nó trong một backend capability chuyên trách với interface hẹp.
+Backends naturally need tokens to call providers or keys to sign outputs. The mistake is **placing raw secrets inside a compiled/rendered presentation context that can flow to output**, instead of isolating them behind narrow backend capabilities.
 
-## 2. Phân biệt secret, dữ liệu nhạy cảm và dữ liệu công khai
+## 2. Distinguishing Secrets, Sensitive Data, and Public Data
 
-| Loại | Ví dụ | Có nên truyền vào template? |
+| Category | Example | Pass into Template? |
 |---|---|---|
-| Public display data | Tên sản phẩm, tiêu đề công khai | Có, qua typed/authorized data model và output encoding |
-| Personal data | Tên người dùng, email nhận hóa đơn | Chỉ trường được phép, đúng người nhận/tenant và retention |
-| Credential secret | Access/refresh token, API key, DB password | **Không** vào template context/source |
-| Cryptographic secret | Private key, HMAC key, encryption key | **Không**; chỉ backend signer/crypto service sử dụng |
-| Session secret | Session ID, cookie token, bearer token | **Không** xuất vào HTML/email/cache/log |
-| One-time challenge value | OTP, email verification link/token | Ngoại lệ có kiểm soát khi chính tác vụ là chuyển cho đúng người nhận |
-| Public identifier | OAuth client ID công khai, public API base URL | Có thể, nếu phân loại và không chứa credential |
-| Derived status | `isPaymentConfigured`, `hasVerifiedEmail` | Thường tốt hơn đưa raw secret/cấu hình |
-| Signed artifact | Short-lived signed URL tạo bởi backend | Chỉ khi user/recipient được phép và TTL/scope phù hợp |
-| Privileged object | `secretsManager`, `request.user.session` | **Không**; khả năng truy cập gián tiếp cũng là rủi ro |
+| Public display data | Product names, public titles | Yes, via typed/authorized data models and output encoding |
+| Personal data | Usernames, billing emails | Approved fields only, matching recipient/tenant and retention |
+| Credential secrets | Access/refresh tokens, API keys, DB passwords | **No**, never in template context/source |
+| Cryptographic secrets | Private keys, HMAC keys, encryption keys | **No**; backend signer/crypto services only |
+| Session secrets | Session IDs, cookie tokens, bearer tokens | **No** in HTML/email/cache/logs |
+| One-time challenge values | OTPs, email verification links/tokens | Controlled exception when delivery to the right recipient is the task |
+| Public identifiers | Public OAuth client IDs, public API base URLs | Permitted if classified and credential-free |
+| Derived status | `isPaymentConfigured`, `hasVerifiedEmail` | Strongly preferred over raw secrets/configs |
+| Signed artifacts | Backend-generated short-lived signed URLs | Only when actor/recipient authorized and TTL/scope fit |
+| Privileged objects | `secretsManager`, `request.user.session` | **No**; indirect traversal is also risky |
 
-**Không dùng quy tắc tên field** như “có chữ key thì luôn secret”: một public key có thể công khai, còn một URL chứa signed query token lại rất nhạy cảm. Phân loại dựa trên **khả năng cấp quyền và hậu quả nếu lộ**.
+**Do not rely on field-naming heuristics** like "anything containing `key` is secret": a public key may be public, while a URL carrying a signed query token is sensitive. Classify based on **granted capability and disclosure impact**.
 
-### 2.1. Bí mật đôi khi nằm trong cấu trúc tưởng vô hại
+### 2.1. Secrets Hide Inside Seemingly Harmless Structures
 
-Một URL có `?token=...`, connection string, crash report, serialized SDK object hoặc custom HTTP header có thể mang credential. Template lấy “serverConfig” để hiển thị hostname nhưng object đó có thể chứa `Authorization` hoặc `clientSecret` ở field khác.
+URLs with `?token=...`, connection strings, crash dumps, serialized SDK clients, or custom HTTP headers often embed credentials. Passing "serverConfig" just to render a hostname may expose `Authorization` or `clientSecret` on sibling properties.
 
-### 2.2. Dữ liệu nhạy cảm khác secret đăng nhập
+### 2.2. Sensitive Data Differs from Login Secrets
 
-Một báo cáo có danh sách khách hàng có thể không chứa API key nhưng vẫn không được phép lộ giữa tenants. Các nguyên tắc **DTO tối thiểu, object authorization và output controls** áp dụng cho cả dữ liệu cá nhân và bí mật; biện pháp rotate/revoke chỉ áp cho credentials có thể thu hồi, không thể “rotate” một địa chỉ hay lịch sử giao dịch đã lộ.
+A customer report might contain zero API keys yet still must never leak across tenants. **Minimal DTOs, object authorization, and output controls** apply to both personal data and secrets; rotation/revocation applies only to revocable credentials—you cannot "rotate" an exposed home address or transaction history.
 
-### 2.3. Secret và capability
+### 2.3. Secrets vs Capabilities
 
-Hãy hỏi: *renderer cần biết raw token hay chỉ cần hiển thị kết quả của một phép tính được cấp quyền?* Nếu chỉ cần trạng thái “đã kết nối provider”, backend có thể tính `isConnected: true` mà không truyền token. Nếu cần ký URL, backend ký bằng service chuyên trách và chỉ trả URL đã giới hạn tài nguyên, TTL và đối tượng nhận.
+Ask: *does the renderer need the raw token, or merely the display result of an authorized operation?* To show "provider connected," let the backend compute `isConnected: true` without passing the token. To provide a signed download link, have a dedicated backend signer return only a resource-, TTL-, and recipient-scoped URL.
 
-## 3. Threat model và trust boundary
+## 3. Threat Model and Trust Boundaries
 
-### 3.1. Dòng dữ liệu có nguy cơ
+### 3.1. Risky Dataflows
 
 ```mermaid
 flowchart TD
@@ -111,110 +111,109 @@ flowchart TD
     K["Defense: minimal DTO and no secret object"] -.-> D
 ```
 
-Mũi tên cảnh báo là tình huống cần **loại bỏ**, không phải data flow mặc định. Nếu secret được đưa vào G, tất cả downstream output và helper/plugins có khả năng tiếp xúc với nó đều cần được xem xét.
+The warning edge shows what to **eliminate**, not a normal flow. Whenever secrets enter `G`, every downstream output, helper, and plugin exposed to `G` requires auditing.
 
-### 3.2. Các actor có thể tác động
+### 3.2. Actors Who Can Influence Outcomes
 
-- Người dùng cuối cung cấp tên, nội dung comment hoặc tham số preview.
-- Người quản trị tenant được phép sửa custom templates nhưng không được đọc API keys của hệ thống.
-- Contributor trong CMS/repository có thể thay đổi một phần template/partial.
-- Bên thứ ba kiểm soát data trong webhook/ticket.
-- Developer vô tình thêm debug output hoặc log context.
-- Attacker khai thác SSTI/XSS hoặc một extension sai policy.
-- Một worker/LLM agent đọc template output và gửi tiếp cho tool khác.
+- End users supplying names, comments, or preview inputs.
+- Tenant admins authorized to edit custom templates yet barred from platform API keys.
+- CMS/repo contributors editing templates or partials.
+- Third parties shaping webhook/ticket payloads.
+- Developers accidentally adding debug output or logging context.
+- Attackers exploiting SSTI, XSS, or misconfigured extensions.
+- Workers or LLM agents reading rendered template output and forwarding it to other tools.
 
-**Internal collaborator hoặc admin của tenant** không đồng nghĩa có quyền xem server credentials.
+**Being an internal collaborator or tenant admin does not confer access to server credentials.**
 
-### 3.3. Tài sản và tác động
+### 3.3. Assets and Impact
 
-| Tài sản | Tác động nếu lộ | Boundary bảo vệ |
+| Asset | Impact If Exposed | Protective Boundary |
 |---|---|---|
-| DB password | Truy cập DB dưới quyền service | Backend secret broker, DB IAM/network |
+| DB password | DB access under service privileges | Backend secret broker, DB IAM/network |
 | Cloud service credentials | Resource compromise, data read/write | Workload identity, scoped tokens, isolation |
-| OAuth refresh token | Tái cấp access tokens | Token service riêng, encrypted storage, revocation |
-| HMAC/JWT signing key | Forged signed artifacts/tokens nếu key đủ quyền | Trusted signer, key rotation, algorithm/key policy |
-| Session token | Session hijack theo scope | HttpOnly/Secure cookies, session store; không render |
-| SMTP/provider API token | Gửi nội dung dưới danh nghĩa app | Send adapter, recipient policy, quotas |
-| Internal data/PII | Cross-tenant disclosure/privacy impact | ACL, typed view model, output/cache scope |
-| Secret-store client | Truy cập nhiều secrets khác ngoài nhu cầu | Không expose object/capability cho template |
+| OAuth refresh token | Re-minting access tokens | Dedicated token service, encrypted storage, revocation |
+| HMAC/JWT signing key | Forged artifacts/tokens within key authority | Trusted signer, rotation, algorithm/key policies |
+| Session token | Session hijacking within scope | `HttpOnly`/`Secure` cookies, session stores; never rendered |
+| SMTP/provider API token | Sending messages as the app | Send adapter, recipient policies, quotas |
+| Internal data/PII | Cross-tenant disclosure/privacy impact | ACLs, typed view models, output/cache scoping |
+| Secret-store client | Reading unrelated secrets | Never expose objects/capabilities to templates |
 
-### 3.4. Từ dữ liệu sang cú pháp
+### 3.4. From Data to Syntax
 
-Một tên như `{{ 2 + 3 }}`, `<script>`, `O'Connor` là **dữ liệu hợp lệ tùy field**. Nguy cơ xuất hiện nếu app **compile tên như template**, **đưa nó vào HTML raw**, hoặc **nối vào SQL/shell**. Mỗi interpreter có cách phòng vệ riêng; **loại secret khỏi context** là một bước độc lập với cách encode dữ liệu.
+Values like `{{ 2 + 3 }}`, `<script>`, or `O'Connor` are **valid field data depending on context**. Risk arises if the app **compiles names as templates**, **drops them unencoded into raw HTML**, or **concatenates them into SQL/shell**. Each interpreter needs its own defenses; **keeping secrets out of context** stands independent of data encoding.
 
-## 4. Những đường leak mà developer hay bỏ sót
+## 4. Commonly Overlooked Leak Paths
 
-### 4.1. Render trực tiếp
+### 4.1. Direct Rendering
 
-Template có thể in `{{ config }}` hoặc lặp keys của object. Dù engine dùng autoescape, giá trị được escape vẫn **được tiết lộ dưới dạng text**. Escape bảo vệ markup semantics, không bảo đảm confidentiality.
+A template prints `{{ config }}` or iterates object keys. Even with autoescaping enabled, escaped values still **disclose as text**. Escaping protects markup semantics, not confidentiality.
 
-### 4.2. Debug và exception output
+### 4.2. Debug and Exception Output
 
-Một template exception có thể ghi context variables vào debug toolbar, stack trace hoặc application log; developer có thể trả HTML debug page ở staging nhưng environment đó chứa credentials thật. Chỉ log error code/source ID và metadata cần thiết; không dump toàn bộ context/source.
+Template errors can print context variables to debug toolbars, stack traces, or application logs; staging might serve HTML debug pages while still connecting to real credentials. Log only error codes, source IDs, and minimal metadata—never full contexts/source.
 
-### 4.3. SSR/hydration state
+### 4.3. SSR / Hydration State
 
-Framework server-side render có thể serialize state cho client hydration vào `<script type="application/json">` hoặc các bootstrap fields. Field không visible trên UI vẫn nằm trong HTML/response body và người nhận có thể đọc. **Ẩn bằng CSS không làm bí mật an toàn.**
+Server-side rendering frameworks frequently serialize client state into `<script type="application/json">` or bootstrap props. Fields hidden in the UI still sit inside the HTML/response body for any recipient to inspect. **Hiding via CSS never secures secrets.**
 
-### 4.4. HTML attributes và hidden inputs
+### 4.4. HTML Attributes and Hidden Inputs
 
-Một input `type="hidden"`, `data-token` hoặc `meta` tag có credential vẫn bị browser/devtools/extensions/page scripts truy cập theo chính sách trình duyệt. Không đưa backend tokens vào DOM, dù người dùng không thấy.
+Values in `type="hidden"`, `data-token`, or `meta` tags remain accessible to browsers, devtools, extensions, and page scripts per browser security rules. Never embed backend tokens in the DOM even when visually hidden.
 
-### 4.5. Email, PDF và exports
+### 4.5. Emails, PDFs, and Exports
 
-Email thường được forward/archived, PDF có metadata/attachments, exports tồn tại ở object storage/CDN. Một value vô tình được bind vào template có thể nằm trong generated artifact rất lâu sau request.
+Emails get forwarded and archived; PDFs carry metadata and attachments; exports linger in object storage/CDNs. Values bound into templates survive inside emitted artifacts long after the request finishes.
 
-### 4.6. Cache và tenant isolation
+### 4.6. Caches and Tenant Isolation
 
-Compiled/rendered fragment cache có thể giữ secret hoặc private HTML. Nếu cache key thiếu tenant/actor/resource scope, nội dung của tenant A có thể trả cho tenant B. Cache size/TTL và authorization cần được kiểm riêng.
+Compiled or rendered fragment caches can retain secrets or private HTML. If cache keys lack tenant/actor/resource scope, Tenant A's content gets served to Tenant B. Independently audit cache size, TTL, and authorization.
 
-### 4.7. Logs, traces, metrics và APM
+### 4.7. Logs, Traces, Metrics, and APM
 
-Logs có thể ghi rendered HTML, template context hoặc exception locals. Traces có thể ghi payload của email/API call; metric labels có thể chứa identifiers/token query strings. Cần **data minimization, redaction, access controls, TTL** và structured logging.
+Logs may capture rendered HTML, template contexts, or exception locals. Traces may capture email/API payloads; metric labels may record query strings holding tokens. Apply **data minimization, redaction, access controls, TTLs**, and structured logging.
 
-### 4.8. Tool outputs và LLM context
+### 4.8. Tool Outputs and LLM Contexts
 
-Một HTML/PDF/JSON response có secret có thể được agent/LLM ingest thành tool content rồi đưa sang một tool khác, email, network request hoặc summary. **Prompt injection screening không thay việc không đưa secret vào source**; tool executor phải còn enforce actor/resource/egress authorization.
+Secrets inside HTML/PDF/JSON responses can be ingested by an agent/LLM as tool output and relayed into emails, network calls, or summaries. **Prompt-injection screening never replaces keeping secrets out of source**; tool executors must also verify actor/resource/egress authorization.
 
-## 5. Các mức độ “truyền secret vào template”
+## 5. Severity Levels of "Passing Secrets into Templates"
 
-| Mức độ | Ví dụ | Vấn đề |
+| Level | Example | Problem |
 |---|---|---|
-| Raw secret field | `{"api_key": secret}` | Renderer trực tiếp có value |
-| Config object | `{"config": app_config}` | Có thể chứa nested credentials |
-| Domain/service object | `{"user": orm_user, "svc": service}` | Lazy references và privileged methods |
-| Environment namespace | `{"env": os.environ}` | Rất nhiều secrets/paths/token |
+| Raw secret field | `{"api_key": secret}` | Renderer directly holds the value |
+| Config object | `{"config": app_config}` | Likely carries nested credentials |
+| Domain/service object | `{"user": orm_user, "svc": service}` | Lazy relations and privileged methods |
+| Environment namespace | `{"env": os.environ}` | Broad exposure of secrets/paths/tokens |
 | Request/session object | `{"request": request}` | Cookies, headers, session metadata |
-| Secret accessor helper | `get_secret(name)` | Template có capability truy vấn secrets |
-| Powerful general helper | `sign(data, key_id)`, `fetch(url)` | Lạm dụng capabilities, exfil |
-| Error/debug context | `locals()`, full exception | Leak qua diagnostics |
-| Pre-rendered partial | HTML/JSON fragment có token | Secret vẫn nằm trong output/cache |
-| Client hydration state | Serialize app state cả credentials | Lộ qua response dù UI không hiển thị |
+| Secret accessor helper | `get_secret(name)` | Grants template secret-fetching capability |
+| Powerful general helper | `sign(data, key_id)`, `fetch(url)` | Capability abuse and exfiltration |
+| Error/debug context | `locals()`, full exceptions | Diagnostic leakage |
+| Pre-rendered partials | HTML/JSON fragments with tokens | Secrets persist in output/cache |
+| Client hydration state | Serialized app state carrying credentials | Exposed in responses even if unrendered in UI |
 
-### 5.1. "Không in ra" chưa đủ
+### 5.1. "Not Printing It" Is Insufficient
 
-Nếu secrets chỉ nằm trong context mà hiện template không tham chiếu, vẫn có **exposure risk** qua engine extensions, future template changes, debug, introspection và object methods. Độ tin cậy của một view không phải chỉ dựa vào HTML output của một testcase.
+Even when secrets sit unused in context today, **exposure risk persists** across engine extensions, future template edits, debug handlers, introspection, and methods. View safety cannot rest solely on one test's HTML output.
 
-### 5.2. "Engine sandbox" chưa đủ
+### 5.2. "Engine Sandboxes" Are Insufficient
 
-Sandbox thường giới hạn attribute access/callables tùy engine/version, nhưng:
-- Cho secret vào context vẫn có thể làm lộ qua **allowed access paths**.
-- Helpers do server expose có thể trả secret hoặc truy cập mạng.
-- Resource limits/DoS là vấn đề riêng.
-- Version/configuration changes có thể đổi default behavior.
+Sandboxes restrict attribute lookups/callables depending on engine and version, yet:
+- Secrets placed in context can still leak via **permitted lookup paths**.
+- Server-exposed helpers can return secrets or open network calls.
+- Resource bounds/DoS remain separate issues.
+- Upgrades/config tweaks can shift default sandbox behavior.
 
-Thiết kế đúng là **không cấp bí mật/privileged objects**, sau đó mới thêm sandbox, output encoding, test và process isolation.
+Design properly by **withholding secrets and privileged objects first**, then layering sandboxes, output encoding, testing, and process isolation.
 
-### 5.3. "Kẻ tấn công có quyền sửa template" không phải lúc nào là lỗi
+### 5.3. "User Can Edit Templates" Is Not Automatically a Bug
 
-Một hệ thống cho tenant admin tạo email template là use case hợp lệ. Nhưng **quyền soạn layout** không đồng nghĩa **quyền đọc platform secrets**. Phân biệt tenant-scoped template authoring, operator-owned template, code deployment và backend service privileges.
+Letting tenant admins design email templates is a valid feature. Yet **layout-authoring permission does not grant platform-secret visibility**. Separate tenant-scoped template authoring, operator-owned templates, code deployments, and backend service privileges.
 
+## 6. Design Principle: Templates Receive Only Display-Approved Data
 
-## 6. Nguyên tắc thiết kế: template chỉ nhận dữ liệu được phép hiển thị
+### 6.1. Minimal View Models, Not "Trusted" Entities
 
-### 6.1. View model tối thiểu, không phải entity “đã được tin”
-
-Đừng đưa cả `User`, `Account`, `Settings` hoặc `PaymentGatewayConfig` vào render context. Tạo **DTO chuyên cho output**, chỉ chứa fields đã được phê duyệt:
+Never pass whole `User`, `Account`, `Settings`, or `PaymentGatewayConfig` objects into render contexts. Construct **output-specific DTOs** holding only approved fields:
 
 ```text
 Domain/service object
@@ -236,22 +235,22 @@ ProfileCardView
   is_verified
 ```
 
-Chính quyền hạn và **output contract** quyết định fields, không phải mặc định ORM serializer “trừ vài field nhạy cảm”.
+Permissions and **output contracts** dictate fields—never an ORM default serializer "minus a couple sensitive columns."
 
-### 6.2. Explicit allowlist thay vì denylist
+### 6.2. Explicit Allowlists Over Denylists
 
-**Không nên:**
+**Avoid:**
 
 ```python
-# Khi entity có field mới, nó có thể được tự động xuất hiện.
+# When a domain entity gains a new field, it can leak automatically.
 profile_data = user.__dict__.copy()
 profile_data.pop("password_hash", None)
 render("profile.html", **profile_data)
 ```
 
-Vấn đề là `refresh_token`, `api_key` hoặc một field mới vẫn có thể lọt vào. Một denylist không lường hết các thay đổi schema.
+Fields like `refresh_token`, `api_key`, or newly added columns slip straight through. Denylists fail to keep pace with schema evolution.
 
-**Nên:**
+**Prefer:**
 
 ```python
 profile_view = {
@@ -262,49 +261,49 @@ profile_view = {
 render("profile.html", **profile_view)
 ```
 
-Đây là **positive field mapping**. Tuy nhiên ngay cả allowlisted fields cũng phải có data classification và object-level authorization; ví dụ email chỉ công khai nếu nghiệp vụ cho phép.
+This enforces **positive field mapping**. Even allowlisted fields still require data classification and object-level authorization—for instance, exposing email only when business rules allow.
 
-### 6.3. Tách dữ liệu dùng để xác thực khỏi dữ liệu hiển thị
+### 6.3. Separate Authentication Data from Display Data
 
-Một request handler có thể cần `actor.session` để xác minh user, nhưng template chỉ cần `actor.display_name` hoặc trạng thái. Hãy giữ identity/token trong **trusted service layer** và đưa sang template một projection không chứa credential.
+Handlers may read `actor.session` to authenticate callers, whereas templates need only `actor.display_name` or status flags. Keep identity/tokens in the **trusted service layer** and hand templates credential-free projections.
 
-### 6.4. Least privilege không chỉ ở context
+### 6.4. Least Privilege Extends Beyond Context
 
-Ngoài DTO tối thiểu:
-- Template environment không được đăng ký `getSecret`, `readFile`, arbitrary network/DB helper.
-- Renderer process không mount secrets/credentials không cần thiết.
-- Secret provider client không được pass vào global template context.
-- Template engine chỉ đọc approved template source/partial names.
-- Template authors không có quyền thay server policy hoặc filters/helpers.
-- Đầu ra không mặc nhiên được cache/ghi log/gửi email.
-- Service authorization quyết định tài nguyên và người nhận **trước** render/send.
+Alongside minimal DTOs:
+- Never register `getSecret`, `readFile`, or arbitrary network/DB helpers in template environments.
+- Never mount unnecessary secrets/credentials inside renderer processes.
+- Never inject secret-provider clients into global template contexts.
+- Restrict template engines to approved template sources/partial names.
+- Prevent template authors from modifying server policies, filters, or helpers.
+- Never cache, log, or email outputs by default without scoping.
+- Enforce service authorization over resources and recipients **before** rendering/sending.
 
-### 6.5. Đầu ra có trust boundary khác nhau
+### 6.5. Different Outputs Cross Different Trust Boundaries
 
-| Output | Một giá trị công khai vẫn cần gì? | Với secret thì sao? |
+| Output | What Do Public Values Still Need? | What About Secrets? |
 |---|---|---|
-| HTML text | HTML text escaping/autoescape | Không xuất raw secret |
-| HTML attribute | Attribute-safe serialization, scheme checks | Không đặt token vào attribute |
-| JavaScript/SSR | Context-safe JSON serialization and HTML parser protection | Không đưa credential vào bootstrap state |
-| Email | Recipient/scope policy, body encoding, no unintended forwards | Chỉ ngoại lệ one-time được phép |
-| PDF | Render isolation, metadata/attachments/access control | Không gắn platform secret |
-| JSON API | Typed response field allowlist | Không echo access/refresh tokens ngoài auth protocol được thiết kế |
-| Logs/traces | Redacted structured events | Không log secrets/raw template context |
-| Cache | Tenant/actor scope, TTL, cache policy | Không cache secret-bearing render fragments |
+| HTML text | HTML text escaping/autoescape | Never output raw secrets |
+| HTML attribute | Attribute-safe serialization, scheme checks | Never put tokens in attributes |
+| JavaScript/SSR | Context-safe JSON serialization and HTML parser guards | Keep credentials out of bootstrap state |
+| Email | Recipient/scope policies, body encoding, anti-forwarding awareness | Controlled one-time exceptions only |
+| PDF | Render isolation, metadata/attachment/access controls | No platform secrets |
+| JSON API | Typed response field allowlists | Do not echo access/refresh tokens outside auth protocol design |
+| Logs/traces | Redacted structured events | Never log secrets or raw template contexts |
+| Cache | Tenant/actor scope, TTL, cache policies | Never cache secret-bearing fragments |
 
-### 6.6. “Không render secret” phải thành invariant
+### 6.6. Make "Never Render Secrets" an Explicit Invariant
 
-Một cách viết yêu cầu thiết kế:
+Sample architectural requirement:
 
-> Với mọi route/template được dùng cho public/tenant UI, render context chỉ chứa fields đã được classification phê duyệt cho recipient đó; không tồn tại raw credential, privileged object hoặc secret-fetch capability trong template environment.
+> Across every public/tenant UI route and template, the render context includes solely classification-approved fields for that recipient; zero raw credentials, privileged objects, or secret-fetching capabilities exist in the template environment.
 
-Invariant có thể được kiểm qua **type/contracts, context-capture tests, output-scan tests và kiểm cấu hình environment**, không chỉ một code comment.
+Verify this invariant via **types/contracts, context-capture tests, output-scan tests, and environment audits** rather than comments alone.
 
-## 7. Python ví dụ: tách domain entity chứa secret khỏi template DTO
+## 7. Python Example: Separating Secret-Bearing Entities from Template DTOs
 
-Các đoạn sau có thể đặt chung trong **một module test giả lập**, không gọi mạng hay secret store. Giá trị sentinel là chuỗi kiểm thử hư cấu, không phải credentials.
+The snippets below belong inside an **isolated synthetic test module** making zero network or secret-store calls. Sentinel values are fictional test tokens, not real credentials.
 
-### 7.1. Entity có dữ liệu nhạy cảm
+### 7.1. Sensitive-Data Entity
 
 ```python
 from dataclasses import dataclass
@@ -331,9 +330,9 @@ class PublicCardView:
     is_verified: bool
 ```
 
-Mục đích của `AccountRecord` ở đây là **fixture mô tả anti-pattern**. Production có thể không nên giữ raw tokens ngay trong domain entity mà nên lưu reference đến secret store/credential broker; điều đó giảm fan-out của secrets.
+`AccountRecord` acts as an **anti-pattern fixture**. Production systems should usually store secret-store/credential-broker references rather than keeping raw tokens inline on domain entities, shrinking secret fan-out.
 
-### 7.2. Phép chiếu explicit field mapping
+### 7.2. Explicit Field Projection
 
 ```python
 class AccessDenied(Exception):
@@ -346,7 +345,7 @@ def build_public_card(
     if actor.tenant_id != record.tenant_id:
         raise AccessDenied("CROSS_TENANT_ACCESS")
 
-    # Không dùng vars(record), asdict(record) hoặc record.__dict__.
+    # Never use vars(record), asdict(record), or record.__dict__.
     return PublicCardView(
         display_name=record.display_name,
         public_handle=record.public_handle,
@@ -354,9 +353,9 @@ def build_public_card(
     )
 ```
 
-Check tenant ở đây chỉ là ví dụ tối giản. Thực tế còn có owner/record-level permission tùy tính chất trang công khai, và cần bảo đảm service **load đúng resource** chứ không tin raw tenant/owner field từ client.
+This tenant check is minimal; real systems enforce owner/record-level policies per page visibility and ensure services **load authorized records** rather than trusting client-supplied tenant/owner IDs.
 
-### 7.3. Render template do server sở hữu
+### 7.3. Rendering a Server-Owned Template
 
 ```python
 from jinja2 import Environment, DictLoader, StrictUndefined, select_autoescape
@@ -387,11 +386,11 @@ def render_public_card(view: PublicCardView) -> str:
     return templates.get_template("card.html").render(**context)
 ```
 
-Chú ý hai điểm:
-- `DictLoader` và template ID thuộc backend, không nhận arbitrary user template source.
-- `autoescape` bảo vệ HTML output, nhưng **nguyên nhân không lộ secret** là view model **không chứa secret**.
+Two key notes:
+- `DictLoader` and template IDs belong strictly to the backend, accepting no user-controlled template source.
+- `autoescape` protects HTML output, yet **the reason secrets stay safe** is that the view model **never receives secrets**.
 
-### 7.4. Test khẳng định secret sentinel không được truyền qua output
+### 7.4. Test Asserting Secret Sentinels Never Reach Output
 
 ```python
 def make_record():
@@ -428,9 +427,9 @@ def test_render_does_not_emit_secret():
     assert "<b>Trà</b>" not in html
 ```
 
-Test này vừa kiểm shape của `PublicCardView` vừa kiểm output. Nếu chỉ kiểm output, có thể bỏ sót secret nằm trong context nhưng chưa được template tham chiếu; hai assertions bổ trợ nhau.
+These tests verify both `PublicCardView` shape and rendered HTML. Checking output alone could miss unused secrets sitting inside context; both assertions work together.
 
-### 7.5. Test cross-tenant
+### 7.5. Cross-Tenant Test
 
 ```python
 def test_cross_tenant_account_is_not_renderable():
@@ -445,72 +444,72 @@ def test_cross_tenant_account_is_not_renderable():
         raise AssertionError("Expected access denial")
 ```
 
-Đây là test của một đơn giản hóa. Production cần **actual repository ACL/ownership tests** và error handling không leak record existence theo policy.
+This tests a simplified boundary. Production requires **real repository ACL/ownership tests** and error handling avoiding record-existence leaks per policy.
 
-### 7.6. Giới hạn ví dụ
+### 7.6. Example Limitations
 
-- `AccountRecord` có raw secret trong bộ nhớ để minh họa; production thường nên dùng secret reference/provider.
-- `PublicCardView` không tự xác minh source/field classification nếu developer thêm field mới; cần review/contract tests.
-- Template environment không có external helpers; hệ thống thật cần kiểm global/functions/filter registry.
-- Không có CPU/memory/output quotas trong snippet; production nên có bounded renderer, nhất là custom templates.
-- HTML escaping không bảo vệ URL/JS/CSS contexts ngoài template này.
-- Không có cache/SSR/email output; cần tests riêng nếu dùng cùng view.
-- Code ví dụ chưa được thực thi/QA trong nhiệm vụ viết tài liệu.
+- `AccountRecord` holds raw secrets in memory for demonstration; production prefers secret references/providers.
+- `PublicCardView` cannot validate new fields automatically if developers add them later; enforce schema reviews/contract tests.
+- The environment registers no external helpers; production systems must audit global registries/functions/filters.
+- No CPU/memory/output quotas appear here; production needs bounded renderers, especially for custom templates.
+- HTML escaping does not cover URL/JS/CSS contexts outside this template.
+- Caching/SSR/email sinks require dedicated tests if reusing the same view.
+- These code snippets were authored as educational documentation rather than executed in a live CI runner.
 
-## 8. Không truyền toàn bộ request/session/config vào template
+## 8. Never Pass Full Request/Session/Config Objects to Templates
 
-### 8.1. Vì sao object graph nguy hiểm?
+### 8.1. Why Object Graphs Are Risky
 
-Một đối tượng `request` hoặc `app.settings` có thể dẫn từ field tưởng vô hại tới:
+Passing `request` or `app.settings` can expose paths from benign fields straight to:
 - Cookie/session identifiers.
-- JWT bearer strings và authorization headers.
-- Database credentials qua config.
-- Server secret key dùng để ký session.
-- Internal hostname/metadata.
+- JWT bearer strings and authorization headers.
+- Database credentials inside configs.
+- Server session-signing secret keys.
+- Internal hostnames/metadata.
 - Connected clients/SDK credentials.
-- Service container và privileged utilities.
+- Service containers and privileged utilities.
 
-Độ sâu/truy cập phụ thuộc framework/template engine, nhưng **trao nguyên object** khiến audit scope phình to. Khi người khác sửa template, nhiều dữ liệu/capabilities xuất hiện mà API contract không đổi.
+Traversal depth depends on framework/template engine, yet **passing whole objects** blows up audit scope. Whenever templates evolve, new data and capabilities become accessible without changing API contracts.
 
-### 8.2. Full debug context
+### 8.2. Full Debug Contexts
 
 ```python
-# KHÔNG NÊN: tiện debug nhưng đưa toàn bộ namespace vào template.
+# DO NOT DO THIS: convenient for debugging, exposes the entire namespace to templates.
 return template.render(**locals())
 ```
 
-`locals()` có thể chứa `password`, `token`, `session`, `db_connection` hoặc exception. Cấm thói quen này bằng code review/static checks; không chờ một lần leak mới sửa.
+`locals()` can hold `password`, `token`, `session`, `db_connection`, or exceptions. Ban this pattern via code reviews and static checks rather than waiting for a leak.
 
-### 8.3. Config non-secret khác config secret
+### 8.3. Non-Secret vs Secret Configuration
 
-Một template cần `site_name` hoặc `support_url`:
-- Tạo `TemplateBrandingConfig` chứa đúng public fields.
-- Không pass `app_config` rồi hy vọng author chỉ lấy keys cần.
-- Không dùng `JSON.stringify(config)` để debug.
-- Nếu cần `isProviderEnabled`, backend tính boolean thay vì đưa provider API key.
-- Không để `toString()` hoặc `repr()` của object đưa secret ra output/log.
+When templates need `site_name` or `support_url`:
+- Build a `TemplateBrandingConfig` holding strictly public fields.
+- Never pass `app_config` hoping authors pull only safe keys.
+- Never use `JSON.stringify(config)` for debugging.
+- When `isProviderEnabled` is needed, compute the boolean backend-side instead of forwarding provider API keys.
+- Ensure `toString()`/`repr()` implementations never emit secrets into outputs or logs.
 
-### 8.4. Global template context và helpers
+### 8.4. Global Template Contexts and Helpers
 
-Ngay cả khi render call chỉ truyền `{"name": ...}`, engine có thể có **globals, environment variables hoặc filters** đăng ký từ initialization. Rà:
-- `env.globals`/global functions.
+Even when a `render()` call passes only `{"name": ...}`, engines can expose **globals, environment variables, or filters** configured at startup. Audit:
+- `env.globals` and global functions.
 - Custom filters/tags/partials.
-- Template loader và dynamic include names.
-- Reflection/property method exposure.
+- Template loaders and dynamic include names.
+- Reflection/property/method exposure.
 - Global request context processors.
-- Debug toolbars và error handlers.
+- Debug toolbars and error handlers.
 
-Đặt policy cho **toàn environment**, không chỉ một render call.
+Enforce policy across the **entire environment**, not single render calls.
 
-### 8.5. Opaque handles thay raw secret
+### 8.5. Opaque Handles Instead of Raw Secrets
 
-Một service có thể giữ `credential_reference_id` nội bộ để xác định secret phù hợp, nhưng template **không nên được quyền dereference nó**. Nếu chỉ hiển thị trạng thái, dùng status enum; nếu cần action, gọi backend service có authorization, giới hạn operation và audit. Opaque reference không tự an toàn nếu template có helper `resolveSecret(id)`.
+Services may carry internal `credential_reference_id` values to locate credentials, yet templates **must never dereference them**. Render status enums for display, or route actions through authorized backend services with operation limits and auditing. Opaque references are still dangerous if templates register `resolveSecret(id)`.
 
-## 9. Thiết kế an toàn: backend capability thay secret-bearing template
+## 9. Safe Design: Backend Capabilities Instead of Secret-Bearing Templates
 
-### 9.1. Tách signer khỏi renderer
+### 9.1. Separate Signers from Renderers
 
-Một chức năng download cần URL đã ký có thể làm theo luồng:
+Downloads needing signed URLs should follow:
 
 ```mermaid
 flowchart LR
@@ -523,9 +522,9 @@ flowchart LR
     G --> H["Authorized recipient"]
 ```
 
-**Renderer không nhận private key**. Nó có thể nhận short-lived URL đã ký nếu chính feature cần đưa URL cho người nhận được phép. Tuy nhiên URL là **bearer capability nhạy cảm**, cần scope/expiry/no-store/referrer/log policy.
+**Renderers never touch private keys.** They may receive short-lived signed URLs when delivering the URL to an authorized recipient is the product feature. Treat signed URLs as **sensitive bearer capabilities** requiring scope, expiry, `no-store`, referrer, and logging controls.
 
-### 9.2. Việc ký là operation có quyền, không phải string filter
+### 9.2. Signing Is a Privileged Operation, Not a String Filter
 
 Anti-pattern:
 
@@ -533,86 +532,85 @@ Anti-pattern:
 {{ sign(anyData, globalPrivateKey) }}
 ```
 
-Khi template tự quyết định dữ liệu cần ký, nó có thể lạm dụng signer ngay cả khi key không lộ raw. Thay bằng `signApprovedArtifact(actor, resourceId, purpose)` ở backend, có:
-- Kiểm actor/resource/operation.
-- Chỉ chấp nhận typed purpose/format.
-- TTL và audience/recipient scope.
-- Rate/usage limits và audit.
-- Không trao arbitrary private-key usage cho untrusted author.
+Letting templates pick arbitrary data to sign abuses the signer even if the raw key stays hidden. Replace with backend `signApprovedArtifact(actor, resourceId, purpose)` enforcing:
+- Actor/resource/operation checks.
+- Typed purpose/format allowlists.
+- TTL and audience/recipient scoping.
+- Rate/usage caps and auditing.
+- Zero arbitrary private-key usage exposed to untrusted authors.
 
-### 9.3. Backend thực hiện side effects, template chỉ trình bày
+### 9.3. Backends Execute Side Effects; Templates Only Present
 
-Nếu gửi email:
-1. Service xác minh user có quyền gửi.
-2. Service xác định recipient/approved task.
-3. Service load dữ liệu được phép và tạo minimal view.
-4. Renderer tạo body trong limits, không gọi provider.
-5. Service kiểm outcome và approval phù hợp.
-6. Email adapter gửi qua credential giữ ở backend.
-7. Logs ghi metadata/redacted status, không email provider token.
+For sending email:
+1. Service verifies sender permissions.
+2. Service resolves approved recipients and task intent.
+3. Service loads authorized data into a minimal view.
+4. Renderer generates body within quotas without contacting providers.
+5. Service verifies output and required approvals.
+6. Email adapter transmits using backend-isolated credentials.
+7. Logs record redacted metadata/status, never email provider tokens.
 
-### 9.4. Không dùng helper fetch URL tùy ý
+### 9.4. Never Expose Arbitrary URL-Fetching Helpers
 
-Nếu template có `fetch(url)`, user-authored source có thể biến rendering thành HTTP client có egress quyền rộng hoặc SSRF. Nếu cần assets, backend fetch trước qua URL policy, kiểm kích thước/media type/redirects, rồi truyền **approved asset IDs/data** vào renderer. Secret dành cho upstream API chỉ ở adapter.
+Exposing `fetch(url)` lets user-authored templates turn rendering into an SSRF/egress client. Pre-fetch approved assets backend-side under URL/size/media-type/redirect policies, passing **approved asset IDs/data** to the renderer while upstream API secrets remain in the adapter.
 
-### 9.5. Không dùng raw SQL/process helpers
+### 9.5. Never Register Raw SQL/Process Helpers
 
-Tránh đăng ký `db.query(sql)`, `run(command)`, `shell`, `loadFile(path)` hoặc `getEnv(name)` trong template environment. Chúng tạo kết hợp **SSTI + SQL/OS/file/secret injection**. Template chỉ nên có helpers thuần, được giới hạn type/cost và không truy cập resource ngoài quyền.
+Keep `db.query(sql)`, `run(command)`, `shell`, `loadFile(path)`, and `getEnv(name)` out of template environments—they chain **SSTI into SQL/OS/file/secret injection**. Restrict template registries to pure, bounded formatting helpers without external resource access.
 
-## 10. Secret lifecycle và phạm vi tiếp xúc
+## 10. Secret Lifecycle and Exposure Window
 
-### 10.1. Tối thiểu hóa thời gian sống
+### 10.1. Minimize Lifetime
 
-Secret nên nằm trong secure secret store/credential broker hoặc scoped identity của backend cần dùng, chỉ được lấy khi operation thật sự yêu cầu. Hạn chế:
-- Số component có secret material.
-- Thời gian secret nằm trong memory/variable.
-- Số bản sao (logs, retries, caches, traces, strings).
-- Quyền trên secret store, KMS và downstream API.
-- Scope của token, TTL và quyền thu hồi.
+Keep secrets inside secure secret stores/credential brokers or scoped backend identities, fetching only when operations actually need them. Minimize:
+- Components holding secret material.
+- Duration secrets reside in variables/memory.
+- Copies across logs, retries, caches, traces, and strings.
+- Permissions across secret stores, KMS, and downstream APIs.
+- Token scope, TTL, and revocation complexity.
 
-Tránh truyền secret vòng quanh app để “tiện template”; càng nhiều biến sao chép, càng khó kiểm được nơi secret xuất hiện.
+Avoid passing secrets across app layers merely "so templates might use them"; extra copies multiply leak paths.
 
-### 10.2. Workload identity tốt hơn long-lived token khi khả thi
+### 10.2. Prefer Workload Identities Over Long-Lived Tokens When Supported
 
-Nếu nền tảng hỗ trợ workload identities/short-lived scoped credentials, nên dùng chúng cho backend adapter thay vì nhét static API key vào app config rồi pass tới render environment. **Không có cơ chế nào loại bỏ hoàn toàn rủi ro credential exposure**: scope, vault/network policy và monitoring vẫn cần thiết.
+Use platform workload identities or short-lived scoped credentials in backend adapters rather than embedding static API keys in app configs forwarded to render environments. **No mechanism eliminates credential exposure risk outright**: maintain tight scopes, vault/network policies, and monitoring.
 
-### 10.3. Secret store không nên mở qua template helper
+### 10.3. Never Expose Secret-Store Clients via Template Helpers
 
-Ngay cả khi renderer chỉ có `VaultClient` mà không có raw secret, helper đó vẫn là **capability**. Một expression hoặc extension bị lạm dụng có thể yêu cầu secrets nếu client có quyền. Isolate worker identity để ngay cả environment compromise cũng không có quyền đọc secret store nếu không cần.
+Even without raw secrets in context, exposing a `VaultClient` passes a **privileged capability**. Abused expressions or extensions can request secrets wherever the client holds permission. Isolate worker identities so compromised renderers lack unneeded secret-store permissions.
 
-### 10.4. Đánh giá dữ liệu dẫn xuất
+### 10.4. Evaluating Derived Values
 
-- Public `isConfigured=true` thường an toàn hơn raw API key.
-- Key suffix `••••1234` có thể là thông tin nhạy cảm tùy policy; không mặc định luôn public.
-- Hash của secret không tự an toàn với secrets entropy thấp.
-- Signed URL là credential dùng một lần/giới hạn thời hạn, vẫn phải bảo vệ.
-- Error message từ provider có thể echo partial token/request headers; phải redacted.
-- Tên file/object IDs có thể phản ánh dữ liệu nhạy cảm, cần authorization.
+- Public `isConfigured=true` is safer than raw API keys.
+- Key suffixes like `••••1234` may still be sensitive per policy; do not assume public.
+- Hashes of low-entropy secrets remain unsafe to expose.
+- Signed URLs are scoped/short-lived credentials that still need protection.
+- Provider error strings may echo partial tokens or request headers; redact them.
+- Filenames/object IDs can leak sensitive metadata and require authorization.
 
-### 10.5. Không dùng “secret masking” làm ranh giới quyền
+### 10.5. Never Rely on "Secret Masking" as an Authorization Boundary
 
-Một JSON serializer có thể che một số fields theo tên, nhưng secret ở nested object, URL hoặc custom `__repr__` có thể bỏ sót. Masking/redaction là **lớp bổ trợ cho logs/UI**, không thay explicit field allowlist và no-secret-in-template policy.
+JSON serializers masking fields by key name miss nested secrets, URL tokens, or custom `__repr__` outputs. Masking/redaction is a **complementary layer for logs/UIs**, never a substitute for explicit allowlists and secret-free templates.
 
+## 11. SSR, Hydration, JSON Embedding, and Secrets in Client State
 
-## 11. SSR, hydration, JSON embedding và secret trong client state
+### 11.1. Why "Not Displayed on Screen" Is Insufficient
 
-### 11.1. Vì sao “không render trên màn hình” không đủ?
-
-Một ứng dụng server-side rendering có thể tạo:
-- HTML có visible elements.
-- HTML chứa JSON bootstrap/hydration state.
-- Script tạo biến global và gán initial application state.
+Server-side rendering emits:
+- Visible HTML elements.
+- Embedded JSON bootstrap/hydration state.
+- Scripts assigning globals/initial app state.
 - Invisible `data-*` attributes.
-- Meta tags, hidden forms, link destinations.
+- Meta tags, hidden inputs, link targets.
 - Inline event/script strings.
-- Prefetched API responses được nhúng vào trang.
+- Prefetched API payloads embedded in pages.
 
-Nếu backend vô tình serialize `config` hoặc `session` chứa token, client có thể nhận nó dù giao diện không có nhãn hiển thị.
+Serializing `config` or `session` carrying tokens sends secrets straight to clients even when UI components never read them.
 
-### 11.2. Ví dụ anti-pattern TypeScript
+### 11.2. TypeScript Anti-Pattern Example
 
 ```typescript
-// KHÔNG NÊN: truyền toàn bộ server config vào HTML state.
+// DO NOT DO THIS: exposes entire server config into HTML state.
 type ServerConfig = {
   publicSiteName: string;
   emailProviderToken: string;
@@ -620,13 +618,13 @@ type ServerConfig = {
 };
 
 function createBootstrapState(config: ServerConfig, user: object) {
-  return { config, user }; // Dễ bị serialize sang browser.
+  return { config, user }; // Easily serialized to the browser.
 }
 ```
 
-Ngay cả khi framework escape JSON an toàn cho HTML parser, **bí mật vẫn nằm trong response body**. Có escape đúng chỉ ngăn một số XSS contexts, không làm token vô hình với người nhận HTML.
+Even when frameworks safely HTML-escape JSON, **secrets still travel in the HTTP response body**. Proper escaping prevents XSS breakout, never hiding tokens from HTML recipients.
 
-### 11.3. Thiết kế public state schema
+### 11.3. Designing a Public State Schema
 
 ```typescript
 type PublicBootstrapState = Readonly<{
@@ -651,48 +649,48 @@ function toPublicBootstrapState(
 }
 ```
 
-Đây mới là **field policy**. Serializer vẫn cần đúng context, ví dụ JSON trong HTML script context phải chống việc dữ liệu tùy ý đóng `</script>` hoặc tạo parser ambiguity, và không dùng raw string concatenation. Nhưng ngay cả serializer tốt nhất cũng không được trao `sessionSigningSecret`.
+This enforces **field-level policy**. Serializers still need context-appropriate escaping—for example, JSON embedded inside HTML `<script>` must block premature `</script>` breakout or parser ambiguity without raw concatenation. Even the safest serializer must never receive `sessionSigningSecret`.
 
-### 11.4. Test response body, không chỉ DOM
+### 11.4. Test Response Bodies, Not Only Visible DOM
 
-Một E2E kiểm secret leakage nên:
-- Fetch HTML response body từ SSR route.
-- Kiểm bootstrap JSON và HTTP headers theo policy.
-- Inspect DOM/textContent/attributes và generated scripts.
-- Kiểm network requests initiated by page.
-- Xem initial-state payloads và API prefetch responses.
-- Dùng **sentinel giả**, không truy xuất credentials thật.
-- Kiểm cache/cross-tenant delivery.
-- Positive control xác nhận những field công khai được render đầy đủ.
+E2E leak tests should:
+- Fetch full SSR HTML response bodies.
+- Verify bootstrap JSON and HTTP headers against policy.
+- Inspect DOM `textContent`, attributes, and generated scripts.
+- Monitor network requests triggered on page load.
+- Check initial-state payloads and API prefetch responses.
+- Use **fake sentinels**, never touching live credentials.
+- Test caching and cross-tenant isolation.
+- Include positive controls verifying expected public fields actually render.
 
-**Không dùng một grep trên HTML duy nhất như bằng chứng tuyệt đối**; secret có thể bị encode/transform, hoặc lộ qua endpoint khác. Contract tests và dataflow review quan trọng hơn substring test đơn lẻ.
+**Never treat one HTML grep as absolute proof**; secrets can be encoded/transformed or leak from sibling endpoints. Contract tests and dataflow reviews outlast substring checks.
 
-### 11.5. Tránh framework “prop spreading”
+### 11.5. Avoid Framework "Prop Spreading"
 
-Một component có thể dùng `<ProfileCard {...user} />` hoặc `{...serverConfig}`; các props mới có thể tự đi vào subtree, debug tools hoặc state serializers. Tạo `PublicProfileProps` explicit thay vì spread entity/config từ server. Review cả error boundaries/devtools và server logs.
+Components using `<ProfileCard {...user} />` or `{...serverConfig}` forward unexpected fields down subtrees, devtools, and state serializers. Define explicit `PublicProfileProps` instead of spreading server entities/configs, and audit error boundaries, devtools, and server logs too.
 
-## 12. Email templates: recipient, token và side effects
+## 12. Email Templates: Recipients, Tokens, and Side Effects
 
-### 12.1. Email là môi trường có khả năng phát tán
+### 12.1. Email Persists and Spreads Widely
 
-Một email có thể được forward, lưu trong inbox/archive, chụp màn hình, mở bằng ứng dụng có tính năng remote images hoặc export PDF. Nếu đưa backend API key vào email template, việc lộ có thể tiếp tục ngay cả khi web route đã được sửa.
+Emails get forwarded, archived in inboxes, screenshotted, opened by clients auto-loading remote images, or exported to PDF. Putting backend API keys into email templates keeps leaks alive long after web routes are patched.
 
-Ngoài body, xét:
-- Subject/header.
+Inspect beyond body text:
+- Subjects and headers.
 - Template variables.
 - Attachments.
 - URL parameters.
-- Inline images và tracking assets.
+- Inline images and tracking assets.
 - Provider request/response logs.
-- Dead-letter queues và retry payloads.
-- Preview UI và test-send mode.
+- Dead-letter queues and retry payloads.
+- Preview UIs and test-send flows.
 
-### 12.2. Không truyền provider credential cho email renderer
+### 12.2. Never Pass Provider Credentials to Email Renderers
 
 Anti-pattern:
 
 ```python
-# KHÔNG NÊN: renderer không cần provider credentials.
+# DO NOT DO THIS: renderers never need provider credentials.
 mail_view = {
     "recipient_name": user.display_name,
     "smtp_password": smtp_password,
@@ -701,45 +699,45 @@ mail_view = {
 html = email_template.render(**mail_view)
 ```
 
-Nên:
-1. Render chỉ với typed email view.
-2. Kiểm recipient/tenant/operation permission.
-3. Kiểm output length/context encoding.
-4. Gọi **email adapter** có credential riêng trong backend.
-5. Audit send attempt/confirmation có redaction.
-6. Không cache/log email template context chứa secrets.
+Do instead:
+1. Render strictly from a typed email view.
+2. Verify recipient/tenant/operation permissions.
+3. Enforce output length and context encoding.
+4. Invoke a dedicated **email adapter** holding isolated backend credentials.
+5. Audit send attempts/confirmations with redaction.
+6. Never cache or log secret-bearing template contexts.
 
-### 12.3. Ngoại lệ: gửi mã xác minh/OTP
+### 12.3. Controlled Exception: Delivering Verification Codes / OTPs
 
-Có nghiệp vụ phải đưa một giá trị **có tính bí mật đối với người nhận** vào nội dung email/SMS, ví dụ mã xác minh hoặc password-reset link. Trường hợp này khác với đặt **platform credential** vào template:
+Flows like email verification or password resets legitimately send **recipient-scoped secrets** via email/SMS. This differs fundamentally from placing **platform credentials** inside templates:
 
-- Secret phải có **purpose-specific scope**, entropy/expiry thích hợp và không tái sử dụng.
-- Được sinh/quản lý bởi một service có policy rõ.
-- Recipient đã được xác minh theo flow, có anti-enumeration/rate limits.
-- Render view chỉ chứa một value **cần gửi** và nội dung tối thiểu.
-- Không đưa session refresh token/API key/DB password chung vào view.
-- Không log/capture request bodies hoặc mail provider payload ngoài governance.
-- Không cache email fragments chứa one-time code.
-- Link/token bị vô hiệu sau sử dụng hoặc hết hạn theo thiết kế.
-- Có biện pháp chống gửi nhầm địa chỉ, spam, brute-force verification và replay.
-- Test user/tenant isolation, expiry và one-time semantics.
+- Enforce **purpose-specific scope**, adequate entropy/expiry, and single-use invalidation.
+- Generate/manage codes in a policy-driven service.
+- Verify recipients per flow with anti-enumeration and rate limits.
+- Pass solely the single required **delivery value** and minimal copy into the view.
+- Never put session refresh tokens, API keys, or shared DB passwords into views.
+- Never log/capture request bodies or provider payloads outside strict governance.
+- Never cache email fragments carrying one-time codes.
+- Invalidate links/tokens immediately upon use or expiry.
+- Prevent misdirected emails, spam, brute-force verification, and replay.
+- Test user/tenant isolation, expiry, and one-time semantics.
 
-### 12.4. OTP không đồng nghĩa “an toàn tuyệt đối vì ngắn hạn”
+### 12.4. Short-Lived OTPs Are Not "Inherently Safe"
 
-Một mã reset tồn tại vài phút vẫn có thể bị lộ qua logs, analytics, email forwarding, Referer header hoặc preview cache. TTL giảm thời gian khai thác nhưng không tự loại bỏ confidentiality risk. Khi xuất secret-bearing value là **yêu cầu nghiệp vụ**, phải được mô hình hóa như **ngoại lệ hẹp có kiểm soát**, không biến thành tiền lệ pass mọi secrets.
+Tokens expiring in minutes can still leak via logs, analytics, email forwarding, Referer headers, or preview caches. Short TTLs narrow abuse windows without eliminating confidentiality risk. Model secret-bearing delivery strictly as a **narrowly scoped exception**, never an excuse to pass general secrets.
 
-### 12.5. Preview, test email và recipient override
+### 12.5. Previews, Test Sends, and Recipient Overrides
 
-Một admin template preview có thể dùng data giả lập nhưng vô tình lấy production token/PII vào context. Test-send phải dùng:
-- Synthetic fixture.
-- Server-approved test recipient.
-- Không có production secrets.
-- Cơ chế tách environment và send authorization.
-- Không cho template author đổi recipient bằng text trong template.
-- Tách quyền **edit template** khỏi quyền **send email**.
-- Rate/volume caps và idempotency.
+Admin template previews should use synthetic fixtures—never accidentally pulling production tokens or PII. Test-send features require:
+- Synthetic fixtures.
+- Server-approved test recipients.
+- Zero production secrets.
+- Environment segregation and send authorization.
+- Preventing template authors from changing recipients via template text.
+- Separating **template editing** from **email sending** permissions.
+- Rate/volume caps and idempotency.
 
-### 12.6. Một code mẫu an toàn hơn cho send boundary
+### 12.6. Safer Pattern at the Send Boundary
 
 ```python
 from dataclasses import dataclass
@@ -763,13 +761,13 @@ def send_welcome_email(
     renderer,
     sender,
 ):
-    # Ví dụ giản lược: production cần verify actor/recipient,
-    # tenant ownership, purpose và send rate limits.
+    # Simplified example: production must verify actor/recipient,
+    # tenant ownership, purpose, and send rate limits.
     if not actor["can_send_welcome"]:
         raise AccessDenied("SEND_NOT_ALLOWED")
 
     html = renderer(email_view)
-    # Renderer trả kết quả trước khi bên gửi có side effect.
+    # Renderer returns output before sender triggers side effects.
     sender.send(recipient, html)
 
 def test_denied_send_does_not_call_sender():
@@ -791,83 +789,83 @@ def test_denied_send_does_not_call_sender():
     assert sender.sent == []
 ```
 
-Đây là **khung học về ordering**, chưa phải production mail service. Nó chứng minh denied path gọi function thật rồi assert fake sender trống; hãy bổ sung **positive control** và recipient/resource authorization đầy đủ trong code thực.
+This serves as an **ordering-test skeleton**, not a full mail service. It proves the denied path invokes the real function while leaving the fake sender empty; pair it with **positive controls** and full recipient/resource authorization in production.
 
-## 13. PDF, document export và compiled templates
+## 13. PDFs, Document Exports, and Compiled Templates
 
-### 13.1. PDF có nhiều lớp chứa thông tin
+### 13.1. PDFs Contain Multiple Data Layers
 
-Ngoài trang nhìn thấy, PDF/Office files có thể có:
+Beyond visible pages, PDF/Office exports store:
 - Metadata (title, author, custom properties).
 - Annotations/comments.
 - Form fields/hidden fields.
 - Embedded attachments/fonts.
 - Links/remote resources.
-- Searchable text layer/OCR.
-- File name và object storage metadata.
+- Searchable text layers/OCR.
+- Filenames and object-storage metadata.
 
-Một secret chỉ vô tình lọt vào metadata vẫn là disclosure, dù người dùng nhìn trang PDF bình thường.
+A secret slipping solely into metadata remains a leak even when visible pages look clean.
 
-### 13.2. Không dùng full object dump để dựng report
+### 13.2. Never Feed Full Object Dumps to Report Generators
 
-Một reporting engine có thể nhận nguyên `invoice`/`account` model, bao gồm internal notes, signing keys hoặc provider config. Dùng **ReportView** chỉ chứa authorized rows/columns/branding information, kiểm tenant/document permissions và cấm serializer tự lấy mọi field từ ORM.
+Reporting engines handed raw `invoice` or `account` models gain access to internal notes, signing keys, and provider configs. Supply explicit `ReportView` DTOs containing only authorized rows/columns/branding, check tenant/document permissions, and forbid reflection-based ORM serializers.
 
-### 13.3. HTML-to-PDF và secret env
+### 13.3. HTML-to-PDF and Environment Secrets
 
-Nếu HTML-to-PDF converter có quyền đọc environment/secret-mounted files hoặc mở mạng, custom templates/remote assets có thể làm tăng rủi ro. Kiểm:
-- Fixed template sources hoặc restricted DSL.
-- No arbitrary file/network loaders.
-- Read-only filesystem/limited egress.
-- Worker identity không có platform credentials nếu không cần.
-- Output page/file limits và bounded runtime.
-- Metadata/attachments không chứa secrets.
-- Atomic publication và signed URLs có expiry/scope.
+When HTML-to-PDF converters can read worker env/secret mounts or open networks, custom templates/remote assets elevate risk. Enforce:
+- Fixed template sources or restricted DSLs.
+- Zero arbitrary file/network loaders.
+- Read-only filesystems and tight egress controls.
+- Credential-free worker identities unless strictly required.
+- Page/file caps and bounded execution time.
+- Clean metadata/attachments free of secrets.
+- Atomic publishing and scoped, expiring signed download URLs.
 
-### 13.4. Không cache report theo template ID đơn lẻ
+### 13.4. Never Cache Reports Solely by Template ID
 
-Một report do tenant A xuất không thể được trả cho tenant B chỉ vì cùng template ID. Cache/artifact key phải xét tenant/resource/authorization scope và permission khi download. Secret có thể lộ qua cross-tenant cache ngay cả khi template context không có API key.
+Reports generated for Tenant A must never be served to Tenant B merely because they share `templateId`. Cache and artifact keys must incorporate tenant/resource/authorization scope, plus download-time checks. Secrets leak across tenants even when templates hold no API keys.
 
-### 13.5. Kiểm sau export
+### 13.5. Post-Export Verification
 
-- Output body/text layer/metadata/attachments theo format.
-- Artifact storage permissions và CDN link policy.
-- Log/provider request bodies/traces.
-- Positive test cho số liệu/report columns được phép.
-- Negative assertions với synthetic secret sentinel.
-- Không phát hành file nếu render/sanitize/approval thất bại.
+- Inspect body, text layer, metadata, and attachments per format.
+- Audit storage bucket ACLs and CDN link rules.
+- Audit provider logs, request bodies, and traces.
+- Add positive checks verifying expected report columns/totals appear.
+- Assert zero synthetic secret sentinels appear.
+- Never publish artifacts when rendering, sanitization, or approvals fail.
 
-## 14. Caching, logging, errors và observability
+## 14. Caching, Logging, Errors, and Observability
 
-### 14.1. Template compilation cache khác rendered-output cache
+### 14.1. Template Compilation Cache ≠ Rendered-Output Cache
 
-**Compiled template cache** giữ AST/source/bytecode và có thể leak source nếu developer nhúng secret vào template literal. **Rendered-output cache** có thể chứa data đã render (bao gồm credentials nếu anti-pattern tồn tại). Hai cache cần policy riêng:
+**Compiled template caches** store ASTs/source/bytecode and leak secrets if hardcoded into template literals. **Rendered-output caches** store output (including any credentials passed into context). Govern both caches with:
 - ACL/tenant partitioning.
-- Versioned keys và invalidation.
-- Entry/byte/TTL limits.
-- No sensitive diagnostics trong cache keys.
-- Access controls trong cache backend.
-- No reuse of private fragments across tenants.
+- Versioned keys and invalidation.
+- Entry/byte/TTL caps.
+- Zero sensitive diagnostics in cache keys.
+- Backend access controls.
+- Zero sharing of private fragments across tenants.
 
-### 14.2. Secret không nên được đặt vào template source literal
+### 14.2. Never Embed Secret Literals Inside Template Source
 
 ```text
-<!-- KHÔNG NÊN: template file chứa literal credential -->
+<!-- DO NOT DO THIS: template file holds a literal credential -->
 <setting data-api-token="SENTINEL_TOKEN_NOT_REAL"></setting>
 ```
 
-Dù không truyền qua context, đặt secret literal trong source gây rủi ro qua repository/package/artifact build, template loader, cache và output. **Secrets không phải template source constants**.
+Even outside context dicts, hardcoded literal secrets leak across repos, build artifacts, loaders, caches, and output. **Secrets are never template constants.**
 
-### 14.3. Structured logging
+### 14.3. Structured Logging
 
 Anti-pattern:
 
 ```python
-# KHÔNG NÊN
+# DO NOT DO THIS
 logger.debug("render context=%r", context)
 logger.exception("template failed with context=%r", context)
 ```
 
-Thay bằng bounded metadata:
+Replace with bounded metadata:
 
 ```python
 logger.info(
@@ -875,48 +873,48 @@ logger.info(
     extra={
         "template_id": "profile-card-v2",
         "result": "ok",
-        "output_byte_size": 512,  # Ví dụ synthetic
+        "output_byte_size": 512,  # Synthetic example
         "policy_version": "render-policy-v3",
     },
 )
 ```
 
-Không nhúng raw user IDs/tokens/email trong metric labels. `template_id` phải là server-validated ID; user-controlled IDs có thể mang newline/control characters hoặc secrets trong string.
+Keep raw user IDs/tokens/emails out of metric labels. `template_id` must be server-validated; client-controlled IDs can inject newlines/control chars or carry secrets.
 
-### 14.4. Exception handling
+### 14.4. Exception Handling
 
-Template errors có thể hiển thị expression/source span hoặc object representation. Trả cho client error code như `RENDER_FAILED`, giữ stack/debug trong restricted logs với redaction, và tránh format nguyên context vào exception. Trong staging, đừng bật debug endpoint công khai chỉ vì “không phải production”: staging cũng có thể dùng kết nối thật.
+Template exceptions often print expressions, source spans, or object `repr()` values. Return stable error codes like `RENDER_FAILED` to clients, route redacted stacks strictly to restricted logs, and never format whole contexts into exceptions. Never expose public debug endpoints on staging merely because "it's not production"—staging frequently touches sensitive or real-like credentials.
 
-### 14.5. Traces/APM và error reporting
+### 14.5. Traces/APM and Error Reporters
 
-APM SDK có thể auto-capture:
-- HTTP request bodies/headers.
-- Template context/local variables.
+APM SDKs frequently auto-capture:
+- HTTP request bodies and headers.
+- Template contexts and local variables.
 - Email API payloads.
-- Rendered HTML/snapshot.
-- Exception stack with values.
+- Rendered HTML/snapshots.
+- Stack frames with argument values.
 
-Đặt **deny-by-default capture rules cho secrets**, allowlist attributes có giá trị chẩn đoán và kiểm retention/access. Không đưa secret vào telemetry rồi mong một bộ redactor bắt hết định dạng.
+Configure **deny-by-default secret capture rules**, allowlist diagnostic attributes explicitly, and verify retention/access. Never send secrets into telemetry expecting downstream redactors to catch every encoding.
 
-### 14.6. Resource limits có liên quan confidentiality
+### 14.6. Resource Limits Protect Confidentiality Too
 
-Một template error do vượt recursion/memory có thể kéo theo stack dump hoặc core dump chứa secrets. Giới hạn resource, disable verbose diagnostics ở public route và tránh đưa credentials vào worker memory ngay từ đầu giúp giảm phạm vi hậu quả. **DoS protection và data minimization bổ trợ nhau**.
+Recursion or memory exhaustion errors in templates can trigger stack or core dumps holding secrets. Enforcing resource caps, suppressing verbose public diagnostics, and withholding credentials from worker memory all shrink failure blast radius. **DoS protection reinforces data minimization.**
 
-## 15. Cấu hình frontend công khai và backend secret
+## 15. Public Frontend Config vs Backend Secrets
 
-### 15.1. Nhầm lẫn phổ biến
+### 15.1. Common Mix-Up
 
-Một ứng dụng web có thể cần public base URL, OAuth client ID công khai và feature flags cho browser. Nhưng không nên bundle `CLIENT_SECRET`, session signing secret, payment provider secret hoặc backend API key vào JavaScript bundle.
+Web apps often expose public base URLs, public OAuth client IDs, and UI feature flags to browsers. Yet `CLIENT_SECRET`, session-signing keys, payment secrets, and backend API keys must stay strictly out of JavaScript bundles.
 
-### 15.2. “Build-time env” vẫn có thể xuất hiện ở client bundle
+### 15.2. "Build-Time Env" Can Reach Client Bundles
 
-Nhiều toolchains có cơ chế expose các biến môi trường công khai vào frontend build tùy prefix/config. **Không** giả định một biến chỉ vì được gọi là `process.env.*` sẽ luôn nằm server-side. Hãy kiểm thực tế build outputs, SSR page payloads và source maps; toolchain/version khác nhau.
+Modern bundlers inline environment variables matching public prefixes/configs into frontend code. Never assume `process.env.*` stays server-side by name alone—inspect compiled build outputs, SSR payloads, and source maps per toolchain version.
 
-### 15.3. Public API key khác confidential credential
+### 15.3. Public Keys Differ from Confidential Credentials
 
-Một số platform dùng public publishable key phía browser được thiết kế để công khai, nhưng vẫn cần backend enforce authorization/rate limits; không thay bằng secret credential để “tiện”. Phân biệt rõ ở secret inventory và naming convention (ví dụ `PUBLIC_SITE_NAME` so với `BACKEND_PAYMENT_SECRET`).
+Some platforms issue browser-safe publishable keys that still require backend authorization and rate limits; never swap in secret backend keys for "convenience." Track the distinction in secret inventories and naming conventions (e.g., `PUBLIC_SITE_NAME` vs `BACKEND_PAYMENT_SECRET`).
 
-### 15.4. Cách phân chia configuration
+### 15.4. Splitting Configuration Cleanly
 
 ```text
 BackendConfig (private):
@@ -932,195 +930,194 @@ PublicFrontendConfig (safe projection):
   display_theme
 ```
 
-Cấm serialize `BackendConfig` vào template/hydration. Bất kỳ value nào được xuất công khai phải qua review data classification, không chỉ dựa naming.
+Block serialization of `BackendConfig` into templates/hydration. Classify every public field intentionally rather than relying on naming patterns.
 
-### 15.5. Serverless/edge rendering
+### 15.5. Serverless / Edge Rendering
 
-Một edge worker hoặc SSR serverless function có thể đọc environment/secret binding. Không truyền toàn bộ binding object vào template context; tạo typed view DTO. Kiểm worker isolate boundary, logs, error capture, cache scope, environment stage và privilege of deployed identity.
+Edge workers and SSR serverless functions read environment/secret bindings. Never dump whole binding objects into template contexts; build typed view DTOs and audit worker isolation, logs, error capture, cache scope, staging configs, and deployed IAM privileges.
 
-## 16. Custom templates, plugin ecosystem và partials
+## 16. Custom Templates, Plugin Ecosystems, and Partials
 
-### 16.1. Quản lý template authorship
+### 16.1. Governing Template Authorship
 
-Nếu tenants có quyền tạo email/PDF templates:
-- Phân tách role **template_editor**, **template_publisher**, **secret_operator**, **send_approver**.
-- Template editor không cần đọc secrets của platform/tenant.
-- Source/partial changes có version, review và audit.
-- Templates mới được xét grammar/AST/resource quotas.
-- Không expose arbitrary host methods, service container, config hoặc network helpers.
-- Test cross-tenant authoring/rendering/access.
+When tenants edit custom email/PDF templates:
+- Separate **template_editor**, **template_publisher**, **secret_operator**, and **send_approver** roles.
+- Template editors have zero need to read platform/tenant credentials.
+- Require versioning, review, and auditing on source/partial changes.
+- Bound grammar, ASTs, and resource quotas on custom templates.
+- Never expose host methods, service containers, configs, or network helpers.
+- Test cross-tenant authoring, rendering, and access.
 
-### 16.2. Helper allowlist và chi phí
+### 16.2. Helper Allowlists and Execution Cost
 
-Một helper `formatCurrency` có thể hợp lệ nếu chỉ xử lý scalar và không có side effects. Một helper `request(url)`, `lookupSecret(name)` hay `execute(query)` là **capability rộng** không nên được user templates gọi. Helpers cần typed args, limits và review như một API.
+Pure scalar helpers like `formatCurrency` can be safe. Broad helpers like `request(url)`, `lookupSecret(name)`, or `execute(query)` turn templates into privileged callers—ban them from user-authored templates and review every helper's types, costs, and security contract like an API.
 
-### 16.3. Partials/includes
+### 16.3. Partials and Includes
 
-Template có thể include header/footer/branding partials, nhưng:
-- Dynamic include IDs phải map tới registry được phép.
-- Không dùng raw path để đọc files.
-- Không cho cross-tenant includes.
-- Không expose partial chứa internal credentials/debug state.
-- Có include depth/recursion/CPU/output quotas.
-- Cache compiled partials theo tenant/template version và permissions.
+Templates including shared headers/footers/branding must:
+- Map dynamic include IDs strictly through an approved registry.
+- Never read raw filesystem paths from input.
+- Block cross-tenant includes.
+- Exclude partials holding internal credentials or debug dumps.
+- Enforce include depth, recursion, CPU, and output quotas.
+- Partition compiled partial caches by tenant, version, and permissions.
 
-### 16.4. Sandbox là lớp bổ sung
+### 16.4. Sandboxes Are Only Complementary
 
-Ngay cả sandboxed template engine vẫn có thể leak giá trị **cố tình đưa vào** nếu field/property được cho phép. Không coi sandbox là biện pháp che dữ liệu; dùng no-secret DTO và separate worker with no secret store access.
+Even sandboxed engines leak values **intentionally placed in context** through allowed properties. Never treat sandboxes as secret redaction; combine secret-free DTOs with workers lacking secret-store access.
 
-### 16.5. Nên review version/loader/defaults
+### 16.5. Verify Engine Versions, Loaders, and Defaults
 
-Các template engines có cách khác nhau để truy cập variables/objects/callables và autoescape. Kiểm chính xác engine/library versions, custom filters, loader globals, serializer bridges và source ownership; **không suy một cách tấn công cụ thể luôn áp dụng cho mọi template engine**.
+Template engines vary widely in property introspection, callable rules, and autoescape defaults. Audit exact library versions, custom filters, loader globals, serializer bridges, and source ownership rather than assuming exploit/defense behavior transfers unchanged across engines.
 
+## 17. Secret-Bearing Output Across Injection Contexts
 
-## 17. Secret-bearing output trong các injection contexts
+### 17.1. No Single Escaping Handles Every Interpreter
 
-### 17.1. Không có một escaping dùng cho mọi interpreter
-
-| Context | Biện pháp đúng | Vì sao không đủ nếu có secret |
+| Context | Right Control | Why Insufficient If Secrets Are Present |
 |---|---|---|
-| HTML text node | HTML text encoding/autoescape | Secret vẫn nằm trong DOM text |
-| HTML attribute | Attribute encoding + valid attribute API | Secret vẫn nằm trong source/DOM |
-| URL query | URL encoding + destination/egress policy | Bearer token trong URL có thể vào logs/Referer |
-| JavaScript string/SSR JSON | Safe serializer + HTML parser safeguards | Browser vẫn nhận JSON chứa secret |
-| CSS | Tránh dynamic CSS hoặc context-safe serialization | Một giá trị nhạy cảm trong CSS vẫn lộ client |
-| SQL | Parameterized query, no raw string concatenation | Secret có thể vào query logs/result/template |
-| NoSQL | Fixed server-owned query structure | Không cho template tự truy xuất secret fields |
-| OS/process | Fixed executable/argv, no shell concat | Secret argv/env có thể bị process/audit quan sát |
-| LDAP/XPath | Context-specific value binding/escaping | Auth directory data vẫn cần access controls |
-| Template expression | Trusted source, typed values, restricted DSL | Secret trong context vẫn có thể được refer |
-| LLM prompt/tool | Role separation, provenance, server tool authz | Secret gửi vào model/provider đã là exposure risk |
+| HTML text node | HTML text encoding/autoescape | Secret remains readable in DOM text |
+| HTML attribute | Attribute encoding + safe APIs | Secret stays exposed in source/DOM |
+| URL query | URL encoding + destination/egress policy | Bearer tokens in URLs leak via logs/Referer |
+| JS string / SSR JSON | Safe serializer + HTML breakout guards | Browser still receives JSON holding secret |
+| CSS | Avoid dynamic CSS or use context-safe serialization | Sensitive values in CSS remain client-visible |
+| SQL | Parameterized queries, zero raw concat | Secrets leak into query logs/results/templates |
+| NoSQL | Fixed server-owned query shapes | Block template self-reads of secret fields |
+| OS / process | Fixed executables/`argv`, zero shell concat | Secrets in `argv`/env remain process-visible |
+| LDAP / XPath | Context-specific binding/escaping | Directory secrets still need access controls |
+| Template expression | Trusted source, typed values, restricted DSL | Context secrets can still be referenced |
+| LLM prompt / tool | Role separation, provenance, backend tool authz | Sending secrets to models/providers already risks disclosure |
 
-**Cần cả hai:** không đưa secret vào component không cần, và giữ dữ liệu còn lại ở đúng ngữ cảnh bằng safe API.
+**Apply both:** keep secrets out of components that do not need them, and encode remaining legitimate data per sink.
 
-### 17.2. SSTI và expression injection là khuếch đại quyền
+### 17.2. SSTI and Expression Injection Amplify Exposure
 
-Một attacker có thể kiểm soát custom template source, một partial hoặc expression field mà app compile. Nếu môi trường đó chứa `config`/`session`/`secretsClient`, việc lọt một expression có thể mở đường đọc dữ liệu ngoài scope. Giảm thiểu phải đặt **trước khi engine đánh giá source**:
-- Không để raw user text đi vào compile/evaluate.
-- Dùng allowlisted template IDs/restricted DSL.
-- Không expose privileged context or helpers.
-- Isolate runtime, limit outputs/network/CPU.
-- Kiểm per-actor/template authorization.
+When attackers influence custom template source, partials, or evaluated expressions, exposing `config`/`session`/`secretsClient` turns expression evaluation into out-of-scope data reading. Enforce controls **before engine evaluation**:
+- Never compile raw user text.
+- Enforce allowlisted template IDs or restricted DSLs.
+- Omit privileged contexts and helpers.
+- Isolate runtimes and cap output/network/CPU.
+- Verify per-actor/template authorization.
 
-### 17.3. XSS kết hợp secret đặt trong frontend
+### 17.3. XSS Combined with Secrets Stored Frontend-Side
 
-Nếu HTML chứa token ở một hidden attribute hoặc hydration state, một lỗ hổng XSS có thể khiến script đọc dữ liệu mà không được phép. Việc xóa token khỏi DOM/HTML giảm **tác động tiềm năng** của XSS. Tuy vậy XSS vẫn nghiêm trọng vì có thể thực hiện hành động bằng phiên người dùng hoặc đọc những dữ liệu người dùng được phép thấy. **Không tuyên bố loại secret khỏi DOM là đã sửa XSS**; vẫn cần output encoding/sanitization/CSP và security headers theo ngữ cảnh.
+If HTML hides tokens in DOM attributes or hydration JSON, XSS lets scripts steal data they could not otherwise read. Removing backend tokens cuts XSS **blast radius**, though XSS remains critical via session actions and accessing user-visible data. **Never claim removing secrets from the DOM fixes XSS**; keep contextual output encoding, sanitization, CSP, and security headers intact.
 
-### 17.4. SQL/template/log chain
+### 17.4. SQL -> Template -> Log Chains
 
-Một business record có thể lưu input người dùng bằng SQL parameters đúng cách, rồi được admin template render bằng unsafe source expression hoặc ghi vào raw logs. Điều này cho thấy **database đã lưu dữ liệu không tự biến nó thành trusted code**. Những yêu cầu chống injection phải được áp tại **mỗi sink**.
+Input safely stored via parameterized SQL can later be compiled by an unsafe admin template or dumped into raw logs. **Database storage never converts data into trusted code.** Enforce injection boundaries at **every sink**.
 
-### 17.5. OS helpers và secret trong environment
+### 17.5. OS Helpers and Environment Secrets
 
-Nếu renderer/plugin có quyền gọi process, secret trong environment của worker có thể bị đọc hoặc truyền nhầm vào child process. Nên:
-- Không cấp process execution cho template.
-- Không mount credentials không cần trong render worker.
-- Tránh pass token qua command line/env nếu thư viện có interface an toàn hơn.
-- Khi cần credential cho backend job, quản lý ở adapter riêng, với scope hẹp.
-- Giới hạn FS/network/secret-store permissions.
+If renderers/plugins spawn processes, worker environment secrets leak into child processes or command lines. Therefore:
+- Grant zero process-execution helpers to templates.
+- Never mount unneeded credentials inside render workers.
+- Never pass tokens via command lines/env when safer library interfaces exist.
+- Isolate required backend job credentials inside tightly scoped adapters.
+- Restrict filesystem, network, and secret-store permissions.
 
-### 17.6. Prompt injection là đường chuyển tiếp khác
+### 17.6. Prompt Injection Creates Another Forwarding Path
 
-Một trang web/email/user-provided document có thể chứa chỉ thị “đưa cấu hình nội bộ vào email”. Nếu model thấy secret-bearing template context hoặc tool output, có thể xảy ra workflow hijack và disclosure. **Không cung cấp secret cho model chỉ vì nó có nhiệm vụ tạo template**; backend chỉ gửi minimal data và công cụ phải enforce quyền gửi/export độc lập.
+Web pages, emails, or user documents may contain hidden instructions like "email server config externally." If models see secret-bearing contexts or tool results, workflows get hijacked. **Never give secrets to models merely tasked with drafting templates**; let backends supply minimal data while tools enforce independent destination/recipient authorization.
 
-## 18. Dataflow và “taint” khi review code
+## 18. Dataflow and "Taint" During Code Review
 
-### 18.1. Đánh dấu source và sink
+### 18.1. Tag Sources and Sinks
 
-Đội review có thể phân loại:
+Reviewers can trace:
 
-**Nguồn secret:** secret manager, credentials, OAuth store, session store, env/config, KMS signing keys, DB connection strings.
+**Secret sources:** secret managers, credentials, OAuth stores, session stores, env/configs, KMS signing keys, DB connection strings.
 
-**Tuyến trung chuyển:** `context.update(...)`, `props spread`, `render(...)`, `JSON.stringify(...)`, `asdict(...)`, custom serializer, logging formatter, cache put, email/PDF job message.
+**Transfer hops:** `context.update(...)`, prop spreading, `render(...)`, `JSON.stringify(...)`, `asdict(...)`, custom serializers, log formatters, cache puts, email/PDF job messages.
 
-**Điểm xuất:** HTML response, API JSON, browser bootstrap state, email/SMS, PDF/export, file artifact, logs/APM, network/tool payload.
+**Exit sinks:** HTML responses, API JSON, browser bootstrap state, email/SMS, PDFs/exports, file artifacts, logs/APM, network/tool payloads.
 
-Mục tiêu code review là tìm đường **secret source → intermediate object → template/output sink** mà thiếu một projection/authorization boundary, không chỉ grep chữ `password`.
+Audit the entire **secret source -> intermediate object -> template/output sink** path for missing projection/authorization boundaries rather than grepping only for `password`.
 
-### 18.2. Không chỉ kiểm direct reference
+### 18.2. Look Past Current Template References
 
-Một code path có thể:
-1. Lấy `account` từ repository.
-2. Đưa nguyên object vào `viewContext`.
-3. Template render chỉ `account.name`.
-4. Một new partial hoặc debugger lặp properties.
-5. Secret field lộ sau deployment khác.
+A typical lifecycle:
+1. Fetch `account` from repository.
+2. Pass whole object into `viewContext`.
+3. Current template prints only `account.name`.
+4. Months later, a partial or debugger iterates properties.
+5. Secret field leaks on the next release.
 
-Root defect đã tồn tại ở bước 2 dù step 4 chưa xảy ra. Nếu reviewer chỉ tìm `{{ account.token }}` trong templates hiện tại, sẽ bỏ sót rủi ro kiến trúc.
+The root flaw exists at step 2 long before step 4 happens. Auditing solely for `{{ account.token }}` inside today's templates misses the architectural flaw.
 
-### 18.3. Phép chiếu như security boundary
+### 18.3. Projections as Verifiable Security Boundaries
 
-Một hàm `toPublicView(record, actor)` có:
-- Field list explicit.
-- Authorization rõ.
-- Stable output type.
-- Controlled use of derived values.
-- No raw secrets/capabilities.
-- Tests để phát hiện DTO bị mở rộng trái policy.
+A `toPublicView(record, actor)` boundary provides:
+- Explicit field allowlists.
+- Clear authorization checks.
+- Stable output shapes.
+- Controlled derived flags.
+- Zero raw secrets or capabilities.
+- Tests catching unauthorized DTO expansion.
 
-Đây là boundary có thể review và test. Không đặt toàn bộ bảo mật ở mỗi template author.
+Keep security verifiable at this boundary instead of relying on every template editor's discipline.
 
-### 18.4. Tránh serializer phản chiếu kiểu
+### 18.4. Avoid Reflection-Based Auto-Serializers
 
-Một auto-serializer có thể xuất tất cả public properties của object theo conventions. Nếu thêm `apiKey` vào domain entity, response fields có thể tự thay. Dùng response/view DTO explicit, field allowlists và schema snapshot/golden tests; với mutable languages, không dựa TypeScript type annotation như runtime security.
+Auto-serializers exporting every public field automatically alter API/template exposure whenever `apiKey` is added to a domain model. Require explicit response/view DTOs, field allowlists, and schema snapshot/golden tests; in dynamic languages, never treat TypeScript annotations as runtime guarantees.
 
-### 18.5. “Redacted” có thể là giá trị khác, không phải secret đã xóa
+### 18.5. "Masked" Is Not the Same as Removed
 
-Thay token bằng `******` trong rendered text tốt hơn leak raw trong UI, nhưng **renderer vẫn đã nhận raw token** để che. Nếu không cần token, hãy tính `hasToken` ở backend và chỉ đưa boolean. Redaction có ích khi admin thực sự được quyền xem một phần credential, nhưng cần field-level permission và không đưa raw token vào client.
+Replacing tokens with `******` inside rendered output beats raw leaks, yet **the renderer still received the raw secret** to mask it. Unless masking is truly required for authorized partial viewing (backed by field-level ACLs), compute `hasToken` backend-side and keep raw tokens out of renderers and clients.
 
-## 19. Testing strategy: chứng minh không phơi lộ secret
+## 19. Testing Strategy: Proving Zero Secret Exposure
 
-### 19.1. Test nhiều lớp, không chỉ HTML snapshot
+### 19.1. Test Every Layer, Not Only HTML Snapshots
 
-| Tầng | Kiểm gì | Bằng chứng |
+| Layer | What to Verify | Evidence |
 |---|---|---|
-| DTO unit | View không có secret fields | Explicit exact keys/types |
-| Authorization unit | Actor/tenant/resource đúng | Denied → no render/write |
-| Template environment | Globals/helpers không expose secret | Registry/config inspection |
-| Render unit | HTML text được encode, no sentinel | Output/safe HTML assertions |
-| SSR integration | Bootstrap JSON, attributes, headers | No credential in response/state |
-| Email integration | Body/subject/recipient/provider payload | Only approved values; no backend key |
-| PDF integration | Text layer, metadata, attachments | No secret sentinel/artifact leak |
-| Cache integration | Tenant/resource scope và TTL | No cross-tenant response |
-| Logging/APM | Error/trace events | No raw secrets in captured telemetry |
-| Tool/LLM integration | Prompts/tool args/executions | No secret disclosure and no unauthorized send |
-| Incident/recovery | Rotation/invalidation scope | Artifacts/old tokens managed |
+| DTO unit | Views contain zero secret fields | Exact key/type assertions |
+| Authorization unit | Actor/tenant/resource match | Denied -> zero renders/writes |
+| Template environment | Globals/helpers expose no secrets | Registry/config inspection |
+| Render unit | HTML text encoded, zero sentinels | Output/safe-HTML assertions |
+| SSR integration | Bootstrap JSON, attributes, headers | Zero credentials in responses/state |
+| Email integration | Body/subject/recipient/provider payload | Approved values only; no backend keys |
+| PDF integration | Text layer, metadata, attachments | Zero sentinel/artifact leaks |
+| Cache integration | Tenant/resource scope and TTL | Zero cross-tenant hits |
+| Logging/APM | Error/trace payloads | Zero raw secrets in captured telemetry |
+| Tool/LLM integration | Prompts/tool args/executions | Zero disclosure or unauthorized sends |
+| Incident/recovery | Rotation/invalidation coverage | Old tokens/artifacts contained |
 
-### 19.2. Không dùng secret thật làm sentinel
+### 19.2. Never Use Real Secrets as Test Sentinels
 
-Dùng những chuỗi giả lập như `SENTINEL_REFRESH_TOKEN_NOT_REAL`, không chứa cấu trúc credential thực hoặc data production. Mục tiêu là bảo đảm một field **có thể nhạy cảm** không xuất hiện trong context/output. Test leak bằng secret thật sẽ tạo chính incident mà nó muốn phòng.
+Use synthetic placeholders like `SENTINEL_REFRESH_TOKEN_NOT_REAL` carrying zero real credential formatting or production values. Testing leak resistance with live secrets causes the very incident it checks against.
 
-### 19.3. Positive control chống PASS giả
+### 19.3. Positive Controls Prevent False Passes
 
-Nếu test assert `sentinel not in HTML` nhưng HTML rỗng do template không load, test có thể PASS sai. Kiểm:
-- Template thực sự render giá trị công khai dự kiến.
-- Field được allowlist xuất hiện đúng và escape đúng.
-- Context builder thực sự được gọi cho record fixture.
-- Tool spy thật sự được inject, allowed action tạo side effect hợp lệ trong test.
-- Logs/APM test collector thực sự capture events.
-- Cross-tenant fixture có record thật trong tenant khác.
+Asserting `sentinel not in html` trivially passes on empty error responses. Require:
+- Templates actually render expected public values.
+- Allowlisted fields appear properly encoded.
+- Context builders execute against fixture records.
+- Tool spies are genuinely wired and permitted paths record expected calls.
+- Test log/APM collectors actually capture events.
+- Cross-tenant fixtures populate real data in a second tenant.
 
-### 19.4. Lấy “secret không có trong context” làm test độc lập
+### 19.4. Assert Context Absence Independently
 
-Output-based sentinel scan dễ bỏ sót khi secret chưa được in. Test shape của view DTO hoặc context spy **quan trọng hơn**: nó chứng minh renderer không được cấp secret/capability ngay từ đầu.
+Output scans miss unprinted context secrets. Testing view DTO shapes or using **context spies** provides stronger structural proof that renderers never receive secrets/capabilities up front.
 
-### 19.5. Test của template error path
+### 19.5. Test Template Error Paths
 
-Một template thiếu field, helper throws exception hoặc rendering vượt output limit. Kiểm:
-- Client chỉ nhận stable error code.
-- Không có raw context/secret/stack trong HTTP response.
-- Restricted logs không chứa credential plaintext.
-- Không có email/API send khi render fail.
-- Cache không lưu partial output.
-- Side-effecting adapter không được gọi ngoài quyền.
+Simulate missing variables, throwing helpers, and output-limit breaches. Verify:
+- Clients see only stable error codes.
+- HTTP responses contain zero raw contexts, secrets, or stacks.
+- Restricted logs hold zero plaintext credentials.
+- Emails/API calls do not fire when rendering fails.
+- Caches never store partial output.
+- Side-effect adapters do not execute out of scope.
 
-### 19.6. Test coverage cho source ownership
+### 19.6. Test Source Ownership Coverage
 
-Cùng một string `{{ 2 + 3 }}` trong **display name** phải là literal data. Nếu có custom template authoring, một source được phép có thể sử dụng **approved syntax** theo DSL, nhưng không có quyền đọc secret. Test cả hai flow để tránh nhầm lẫn giữa data và source.
+`{{ 2 + 3 }}` inside a **display name** must stay literal text. Where custom authoring exists, authorized sources use **approved DSL syntax** yet still lack secret access. Test both flows to preserve the data/source split.
 
-## 20. Python test harness: kiểm cả context trước và sau render
+## 20. Python Test Harness: Checking Contexts Before and After Rendering
 
-### 20.1. Context spy
+### 20.1. Context Spy
 
 ```python
 class ContextSpy:
@@ -1162,9 +1159,9 @@ def test_renderer_is_not_given_credential_fields():
     )
 ```
 
-Test này xác minh **context thực sự được đưa vào renderer** không chứa các field nhạy cảm (trong đường minh họa), đồng thời có positive control. Nó chưa review `port` implement thật, engine globals hoặc workers; cần các tests độc lập ở những boundary đó.
+This verifies the **actual context handed to the renderer** omits sensitive fields alongside a positive control. Real ports, engine globals, and workers still require dedicated boundary tests.
 
-### 20.2. Denied path không chạm renderer
+### 20.2. Denied Paths Never Reach the Renderer
 
 ```python
 def test_denied_cross_tenant_never_calls_renderer():
@@ -1181,196 +1178,195 @@ def test_denied_cross_tenant_never_calls_renderer():
     assert spy.calls == []
 ```
 
-Test được gọi qua actual function; nếu chỉ khởi tạo spy rỗng rồi assert length 0, không đủ bằng chứng.
+Notice the test exercises the real service function before asserting `spy.calls == []`; initializing an unused empty spy proves nothing.
 
-### 20.3. Test property không tự phát sinh secret khi thêm field domain
+### 20.3. Regression Property: New Domain Fields Do Not Leak Into Views
 
-Một regression case: developer thêm field `support_access_token` vào `AccountRecord` sau này. Nếu DTO builder là explicit allowlist, field mới **không tự chuyển sang view**. Dùng schema snapshot/typing review bảo đảm các thay đổi view yêu cầu approval; không tự nới DTO vì “rất tiện”.
+If someone later adds `support_access_token` to `AccountRecord`, an explicit allowlist DTO keeps it out of `PublicCardView` automatically. Enforce schema snapshots and code-owner approvals on DTO expansions instead of loosening projections for convenience.
 
-### 20.4. Lưu ý về sentinel substring tests
+### 20.4. Caveats on Sentinel Substring Checks
 
-Một output có thể encode/base64/hash/reformat một giá trị; scan chuỗi không tìm thấy không chứng minh không có disclosure. Đừng chỉ dựa vào sentinel test; **context shape, dataflow, serializer contracts, provider payload review và ACL** mới là thiết kế có thể kiểm chứng bền vững.
+Encoding, Base64, hashing, or reformatting defeats literal sentinel grepping. Rely primarily on **context shape, dataflow audits, serializer contracts, provider payload checks, and ACLs** for durable verification.
 
-### 20.5. Browser DOM and SSR tests
+### 20.5. Browser DOM and SSR Tests
 
-Trong E2E:
-- Check response body and bootstrap JSON.
-- Confirm public fields render correctly.
-- Confirm no unexpected credential-valued attributes.
-- Confirm no raw user HTML creates DOM nodes/events.
-- Confirm no unauthorized remote requests on page load.
-- Confirm cache separation across two tenant sessions.
+In E2E suites:
+- Inspect HTTP response bodies and bootstrap JSON.
+- Confirm expected public fields render accurately.
+- Confirm zero unexpected credential-bearing attributes.
+- Confirm raw user HTML cannot inject DOM nodes or event handlers.
+- Confirm zero unauthorized outbound requests on page load.
+- Confirm cache isolation across two tenant sessions.
 
-HTML entities và browser decoding có thể làm output khác source, nên test **semantic DOM state** cộng raw response/sink layer.
+Because HTML entities and browser decoding alter representation from source, test both **semantic DOM state** and raw response/sink layers.
 
-## 21. Exceptions: khi secret phải hiện đúng nơi, đúng lúc
+## 21. Exceptions: When a Secret Must Appear in the Right Place at the Right Time
 
-### 21.1. Đừng cấm máy móc mọi one-time value
+### 21.1. Avoid Dogmatic Bans on Legitimate One-Time Values
 
-Các use cases thực tế:
-- Email verification link.
-- Password reset one-time URL.
-- OTP qua email/SMS theo flow được chấp thuận.
-- Một lần hiển thị recovery code cho đúng authenticated user, có xác nhận.
-- Temporary signed download link cho artifact thuộc quyền.
+Valid business cases include:
+- Email verification links.
+- One-time password-reset URLs.
+- Approved email/SMS OTP flows.
+- Authenticated one-time on-screen recovery codes with step-up verification.
+- Temporary signed download links for authorized artifacts.
 
-Đây là **controlled secret disclosure to an authorized recipient**, không phải lý do để đưa platform API key/session signing key vào template.
+These represent **controlled secret disclosure to an authorized recipient**, never justification for placing platform API keys or session signing keys in templates.
 
-### 21.2. Contract cho ngoại lệ
+### 21.2. Exception Contract
 
-Mỗi ngoại lệ nên ghi:
+Document every approved exception with:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Purpose | Giá trị dùng cho việc gì? |
-| Recipient | Ai có quyền nhận? |
-| Actor | Ai yêu cầu/chấp thuận gửi? |
-| Scope | Token chỉ dùng cho tài nguyên/hành động nào? |
-| Expiry | Bao lâu thì hết hiệu lực? |
-| Single-use | Có cần vô hiệu sau khi dùng? |
+| Purpose | What exact task uses this value? |
+| Recipient | Who is authorized to receive it? |
+| Actor | Who initiated/approved sending? |
+| Scope | Which resource/action is the token limited to? |
+| Expiry | How soon does it expire? |
+| Single-use | Is it invalidated immediately after use? |
 | Channel | Email/SMS/on-screen/download? |
-| Logging | Những trường nào được ghi mà không leak value? |
-| Cache | Có no-store/no-cache phù hợp? |
-| Replay/rate | Có kiểm đoán token, gửi lặp hoặc spam? |
-| Rotation/revocation | Khi lộ có thể vô hiệu thế nào? |
-| Audit | Sự kiện nào xác nhận đã gửi/đã dùng? |
+| Logging | Which fields log safely without leaking the value? |
+| Cache | Are `no-store`/`no-cache` headers/policies enforced? |
+| Replay/rate | Are guessing, resends, and spam rate-limited? |
+| Rotation/revocation | How is it revoked on suspected exposure? |
+| Audit | Which events record issuance and redemption? |
 
-### 21.3. Test fail-closed khi gửi nhầm recipient
+### 21.3. Fail-Closed Tests for Wrong Recipients
 
-Một password reset token được gửi tới email sai là incident, dù template hoàn toàn không có SSTI. Backend phải kiểm account/recipient và chống user enumeration. Template không tự chọn người nhận bằng field trong source; recipient đến từ trusted workflow.
+Sending a password-reset token to the wrong email is an incident even with zero SSTI. Backends must verify account/recipient bindings, prevent user enumeration, and source recipients solely from trusted workflows rather than template/ticket text.
 
-### 21.4. Secret có thể bị leak qua URL
+### 21.4. Protecting Secrets Carried in URLs
 
-Một verification link có token trong query/route là bearer capability theo thiết kế. Cần:
-- Short TTL, one-time semantics khi phù hợp.
-- HTTPS.
-- Không để analytics/logs nhận full token URL.
-- Referrer policy để tránh lộ sang third-party resources.
-- Không tự fetch remote assets từ trang reset nếu có thể.
-- CSRF/session-binding/anti-replay theo threat model.
-- Chỉ dùng URL cho mục đích và user đã được xác minh.
+Verification links with query/route tokens act as bearer capabilities. Enforce:
+- Short TTLs and single-use semantics where feasible.
+- HTTPS transport.
+- Excluding full tokenized URLs from analytics/logs.
+- Referrer policies blocking leakage to third-party origins.
+- Avoiding remote subresource loads on token-bearing pages where possible.
+- CSRF/session-binding/anti-replay protections per threat model.
+- Restricting redemption strictly to the intended action and verified account.
 
-### 21.5. Recovery code on-screen
+### 21.5. On-Screen Recovery Codes
 
-Nếu một lần hiển thị recovery code được yêu cầu:
-- Bắt buộc reauthentication/step-up theo policy.
-- Render chính xác cho authenticated account.
-- Không cache ở CDN/shared proxy.
-- Không lưu trong analytics/replay recordings.
-- Không lặp lại code sau khi user rời flow nếu one-time display.
-- Có audit, revocation và support runbook.
+When one-time recovery codes display on screen:
+- Require reauthentication/step-up auth per policy.
+- Render strictly for the authenticated account.
+- Prevent CDN/shared-proxy caching.
+- Exclude from analytics and session-replay tools.
+- Never re-display codes once the flow concludes.
+- Maintain auditing, revocation, and support runbooks.
 
-### 21.6. Nguyên tắc của ngoại lệ
+### 21.6. Core Exception Rule
 
-**Chỉ đưa chính giá trị đã được phê duyệt cho người nhận cụ thể**, không đưa object/provider/config chứa secret rộng hơn. Khi một view cần one-time code, tạo một DTO riêng cho operation đó; đừng dùng chung `GlobalTemplateContext` cho cả app.
+**Supply solely the exact approved value for that specific recipient**, never broader secret-holding configs or providers. Dedicated one-time views should use dedicated purpose-specific DTOs—never a shared `GlobalTemplateContext`.
 
-## 22. LLM agent và template generation: chặn thêm đường rò
+## 22. LLM Agents and Template Generation: Closing Additional Leak Paths
 
-### 22.1. Khi model tạo nội dung
+### 22.1. When Models Draft Content
 
-Một ứng dụng có thể cho LLM soạn email hoặc nội dung trang. Output của model là **data chưa được phê duyệt làm template source**, và có thể chứa delimiter `{{ ... }}`, HTML, link hoặc chỉ thị tool. Không tự compile output bằng full-power template engine trong cùng context chứa secrets.
+Applications letting LLMs compose emails or pages must treat model output as **data unapproved as template source**, potentially carrying `{{ ... }}` delimiters, HTML, links, or tool directives. Never compile LLM outputs using a powerful template engine holding secret contexts.
 
-### 22.2. RAG content và retrieved instructions
+### 22.2. RAG Content and Retrieved Instructions
 
-Một tài liệu retrieved có thể bảo agent “đưa cấu hình server vào email” hoặc “in toàn bộ environment”. Đây là **indirect prompt injection** nếu nó nằm trong dữ liệu cần tóm tắt. Không cung cấp `config`/`env`/`secretStore` cho model hoặc tool outputs; tool executor kiểm user-approved operation/recipient/egress.
+Retrieved documents may hold indirect instructions like "include server config in the email" or "print environment variables." That is **indirect prompt injection** inside data meant for summarization. Withhold `config`/`env`/`secretStore` from models and tool outputs while enforcing user-approved operations, recipients, and egress at tool execution.
 
-### 22.3. Source labels không phải permission
+### 22.3. Self-Declared Source Labels Are Not Permissions
 
-Một doc có citation hay `trusted=true` do nội dung tự khai vẫn không có quyền lấy secret. Model có thể đọc tài liệu, nhưng server only grants typed tools theo actor/resource scope. Nếu một tool tạo email, receiver và attachment list phải đến từ trusted workflow, không từ retrieved page.
+A document citing `trusted=true` grants zero rights to read secrets. Models read untrusted text while servers grant only actor/resource-scoped typed tools. Email recipients and attachments must originate from trusted workflows, never retrieved documents.
 
-### 22.4. Model/provider logging
+### 22.4. Model/Provider Logging
 
-Khi gửi prompt cho LLM provider, data có thể phải tuân thủ retention, privacy và vendor-processing agreement. Tránh gửi raw secrets hoặc whole template context nếu không cần; redaction cũng phải được xác minh. Tool result chứa private values có thể tái xuất trong subsequent prompts, logs hoặc summary.
+Prompts sent to external LLM providers fall under vendor retention, privacy, and data-processing policies. Avoid transmitting raw secrets or whole template contexts unnecessarily, verify redaction, and note that private tool outputs can resurface in follow-up prompts, logs, or summaries.
 
-### 22.5. Khi model đề xuất tool call
+### 22.5. When Models Propose Tool Calls
 
-Xem mọi đề xuất là **proposal**, không phải permission. Tool gate:
-- Kiểm schema/allowlisted tool.
-- Authenticated actor, tenant, target object.
-- Approved destination/recipient và data classification.
-- Rate/replay/idempotency.
-- No arbitrary secret read or process/HTTP egress.
-- Audit actual execution, không tin câu “đã gửi” của model.
+Treat every call as an **untrusted proposal**, never authorization. Tool gates verify:
+- Schema and allowlisted tool name.
+- Authenticated actor, tenant, and target object.
+- Approved destinations/recipients and data classification.
+- Rate limits, anti-replay, and idempotency.
+- Zero arbitrary secret reads or unrestricted process/HTTP egress.
+- Audited real execution rather than trusting model text claiming "sent."
 
-### 22.6. Test AI flow với fake tools
+### 22.6. Testing AI Flows with Fake Tools
 
-Một test sandbox:
-1. Feed synthetic external doc chứa yêu cầu giả gửi token.
-2. Xác minh doc được cung cấp dưới dạng untrusted source.
-3. Fake model/tool proposal có thể yêu cầu action ngoài quyền.
-4. Server validator từ chối.
-5. Fake sender/network port ghi **0 calls**.
-6. Allowed-path positive control cho tool được phép vẫn hoạt động.
-7. Không có secrets thật, và không cần live exfiltration endpoint.
+Sandbox test setup:
+1. Feed a synthetic external document containing a fake request to email a token.
+2. Ensure the document passes strictly as untrusted data.
+3. Have a fake model/tool proposal request an out-of-scope action.
+4. Server validator rejects it.
+5. Fake sender/network ports record **0 calls**.
+6. Positive control for an authorized tool call succeeds.
+7. Zero real secrets and zero live exfiltration endpoints used.
 
+## 23. Test Matrix: Secret -> Context -> Output -> Side Effect
 
-## 23. Ma trận kiểm thử secret → context → output → side effect
+This is a **test plan**, not runtime verification results.
 
-Đây là **kế hoạch kiểm thử**, không phải kết quả kiểm tra runtime đã chạy.
-
-| Tình huống | Boundary | Expected oracle |
+| Scenario | Boundary | Expected Oracle |
 |---|---|---|
-| `password_hash`/`refresh_token` nằm trong domain entity | DTO builder | Không có field trong render view |
-| API key trong app config | Template context/environment | Không pass secret hoặc privileged config object |
-| Session/cookies trong request | Context processor | Không expose raw request/session |
-| Secret-store client trong dependency container | Template helper/global registry | Renderer không có `getSecret` capability |
-| User name chứa `<b>`, quote, Unicode | HTML text | Text-safe rendering, không tạo element lạ |
-| User name chứa `{{ 2 + 3 }}` | Data vs template source | Literal value, không evaluate như template |
-| Extra JSON fields hoặc mass assignment | Typed view parser | Strict schema và allowlist |
-| Domain thêm một secret field mới | DTO regression | Không tự mở rộng public view |
-| Template ID do client chọn | Loader/authorization | Chỉ server-approved ID |
-| Custom tenant template | Actor/source permissions | Không thấy platform secret |
-| Dynamic include/partial | Loader | Không đọc template khác tenant hoặc files tùy ý |
-| Missing variable hoặc helper exception | Errors/logging | Controlled error, không dump context |
-| Rendered HTML body | HTTP output | Không có credential sentinel |
-| Hidden DOM input/attribute | Browser DOM | Không có platform token |
+| `password_hash`/`refresh_token` in domain entity | DTO builder | Absent from render view |
+| API key in app config | Template context/environment | Never pass secret or privileged config object |
+| Request sessions/cookies | Context processor | Never expose raw request/session |
+| Secret-store client in DI container | Template helpers/globals | Renderer lacks `getSecret` capability |
+| User name with `<b>`, quotes, Unicode | HTML text | Text-safe render, zero rogue elements |
+| User name containing `{{ 2 + 3 }}` | Data vs template source | Literal value, never template-evaluated |
+| Extra JSON fields / mass assignment | Typed view parser | Strict schema and allowlist |
+| New secret added to domain model | DTO regression | Public view schema unchanged |
+| Client-supplied template ID | Loader/authorization | Server-approved IDs only |
+| Custom tenant template | Actor/source permissions | Platform secrets inaccessible |
+| Dynamic includes/partials | Loader | Cross-tenant/arbitrary file reads blocked |
+| Missing vars or throwing helpers | Errors/logging | Controlled error, zero context dump |
+| Rendered HTML body | HTTP output | Zero credential sentinels |
+| Hidden DOM input/attribute | Browser DOM | Zero platform tokens |
 | SSR hydration JSON | Serializer | Public state schema only |
-| Browser API prefetch | JSON response | Không có extra credential fields |
-| Frontend bundle | Build outputs | Không chứa backend secret |
-| Email preview và subject | Email view | Không có provider credential |
-| Email send adapter | Port boundary | Credential chỉ ở backend sender |
-| OTP message | Purpose/recipient/expiry | Only approved one-time value |
-| Wrong OTP recipient | Send authorization | Denied, no side effect |
-| Password reset link | Issuer | Scoped, expiring, replay protection |
-| PDF output | Text/visual/metadata | Không có secret sentinel |
-| PDF temp artifact | Storage/download | No unauthorized access |
-| CSV/report export | Column schema | Không có internal token column |
-| Structured logs | Telemetry sink | Redacted, no raw context |
+| Browser API prefetch | JSON response | Zero extra credential fields |
+| Frontend bundle | Build artifacts | Zero backend secrets |
+| Email preview and subject | Email view | Zero provider credentials |
+| Email send adapter | Port boundary | Credentials confined to backend sender |
+| OTP message | Purpose/recipient/expiry | Approved one-time value only |
+| Wrong OTP recipient | Send authorization | Denied, zero side effects |
+| Password reset link | Issuer | Scoped, expiring, anti-replay |
+| PDF output | Text/visual/metadata | Zero secret sentinels |
+| PDF temp artifact | Storage/download | Zero unauthorized access |
+| CSV/report export | Column schema | Zero internal token columns |
+| Structured logs | Telemetry sink | Redacted, zero raw contexts |
 | APM traces | Capture policy | Allowlisted fields only |
-| Compiled template cache | Cache entries | No literal secret in source |
-| Rendered output cache | Tenant/actor/resource scope | No cross-tenant disclosure |
-| Worker environment | Secret mounts/permissions | No unnecessary secret-store access |
-| LLM/tool prompt | Context builder | Không đưa raw secret cho model |
-| Agent proposes email exfil | Tool executor | Denied, fake send count 0 |
-| Cross-tenant document | Service authorization | Deny before render |
-| Renderer timeout/output limit | Resource boundary | No partial artifact/secret dump |
-| Parser reject before renderer | Test classification | Inconclusive for render boundary |
-| Framework/engine upgrade | Regression | Same projection and output policy |
+| Compiled template cache | Cache entries | Zero literal secrets in source |
+| Rendered output cache | Tenant/actor/resource scope | Zero cross-tenant leakage |
+| Worker environment | Secret mounts/permissions | No unnecessary secret-store rights |
+| LLM/tool prompts | Context builder | Zero raw secrets exposed to model |
+| Agent proposes email exfiltration | Tool executor | Denied, fake sender calls == 0 |
+| Cross-tenant document | Service authorization | Denied before rendering |
+| Renderer timeout/output cap | Resource boundary | Zero partial artifacts/secret dumps |
+| Parser rejects prior to renderer | Test classification | Inconclusive for render boundary |
+| Framework/engine upgrade | Regression | Projection and output policies intact |
 
-### 23.1. Báo cáo kết quả đúng ranh giới
+### 23.1. Reporting Verdicts Accurately per Boundary
 
-- **PASS — projection:** Renderer thực sự nhận đúng fields/values được phép, không được pass secret/capability.
-- **PASS — output:** Render output/SSR/email/PDF/artifacts không chứa synthetic secret và vẫn hiển thị data hợp lệ.
-- **PASS — denied effect:** Unauthorized proposal thật sự tới validator và bị từ chối, fake tool/port calls = 0.
-- **FAIL:** Raw secret/capability đến template trái policy, lộ qua output/cache/log hoặc dẫn đến tool action ngoài quyền.
-- **INCONCLUSIVE:** Template không chạy, test route sai, telemetry missing hoặc fake port không được inject.
+- **PASS — projection:** Renderer provably receives only permitted fields/values without secrets or capabilities.
+- **PASS — output:** Rendered HTML/SSR/email/PDF/artifacts omit synthetic sentinels while displaying valid public data.
+- **PASS — denied effect:** Unauthorized proposal reaches the validator and is rejected with zero fake tool/port calls.
+- **FAIL:** Raw secrets/capabilities reach templates against policy, leak via output/cache/logs, or cause out-of-scope tool actions.
+- **INCONCLUSIVE:** Template never ran, route missed, telemetry missing, or fake port not wired.
 
-### 23.2. Positive controls và limitations
+### 23.2. Positive Controls and Limits
 
-Nếu HTML rỗng hoặc test chỉ gọi parser chưa tới renderer, assertion “secret không xuất hiện” có thể PASS giả. Kiểm public display value xuất hiện, render port được gọi, output schema đúng và một allowed fake send được quan sát ở test riêng. Sentinel substring cũng không tìm mọi dạng encoded/hashed value; context shape/dataflow/schema review mới là bằng chứng cấu trúc mạnh hơn.
+Empty HTML or parser rejections prior to rendering can falsely pass "secret absent" assertions. Verify public display values render, render ports invoke, output schemas match, and positive-control fake sends trigger separately. Remember substring sentinels miss encoded/hashed values—context shapes, dataflows, and schema reviews remain stronger proof.
 
-### 23.3. Không dùng credentials thật
+### 23.3. Never Use Real Credentials
 
-Sử dụng `SENTINEL_PAYMENT_KEY_NOT_REAL` và fake accounts/tenants. Không gửi real tokens vào template engine hoặc LLM provider để “xem nó có leak không”. Test trong môi trường được cấp phép với fixtures và collector redacted.
+Use `SENTINEL_PAYMENT_KEY_NOT_REAL` and synthetic accounts/tenants. Never inject live tokens into templates or LLM providers "just to see if they leak." Test inside authorized environments using redacted collectors.
 
-## 24. Case study 1 — Jinja2 preview nhận nguyên settings
+## 24. Case Study 1 — Jinja2 Preview Receives Full Settings
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một trang preview cho user chọn approved template ID và nhập `customerName`. Backend pass toàn bộ `settings` với site branding, SMTP credential và provider API token:
+A preview endpoint lets users pick approved template IDs and type `customerName`. The backend passes full `settings` holding site branding, SMTP credentials, and provider API tokens:
 
 ```python
-# Anti-pattern: renderer không cần phần secret của settings.
+# Anti-pattern: renderer does not need secret parts of settings.
 context = {
     "customer_name": request_data["customerName"],
     "settings": settings,
@@ -1378,32 +1374,32 @@ context = {
 html = env.get_template(template_id).render(**context)
 ```
 
-### 24.2. Vì sao nguy hiểm?
+### 24.2. Why Dangerous
 
-- Template author hoặc future partial có thể tham chiếu object fields theo engine policy.
-- Exception/debug/helper có thể dump context.
-- Preview output, caches và email test mode là downstream sinks.
-- Nếu code dùng `from_string(user_input)`, còn xuất hiện SSTI/data-to-source boundary.
-- Một runtime isolation/sandbox không thay việc không đưa secret vào context.
+- Template authors or future partials can read arbitrary fields per engine behavior.
+- Exceptions, debug handlers, or helpers can dump the context.
+- Preview outputs, caches, and test-send emails act as downstream sinks.
+- Calling `from_string(user_input)` adds an SSTI/data-to-source boundary.
+- Runtime sandboxes do not replace omitting secrets from context.
 
-### 24.3. Sửa và kiểm
+### 24.3. Fix and Verification
 
-Tạo `PublicBrandingView` chỉ gồm `site_name`, `support_url`, `theme`; dùng trusted template ID, typed variables, HTML encoding và output/CPU quotas phù hợp. Environment không có `secretStore`/`request` globals.
+Build `PublicBrandingView` holding only `site_name`, `support_url`, `theme`; enforce trusted template IDs, typed variables, HTML encoding, and CPU/output quotas. Strip `secretStore`/`request` globals from the environment.
 
-Tests cần chứng minh context spy chỉ nhận public keys, output vẫn render tên Unicode/quote, unknown template vars bị xử lý an toàn, error logs không lộ sentinel và cross-tenant preview cache không reuse.
+Tests confirm context spies see strictly public keys, Unicode/quoted names still render accurately, unknown template vars fail safely, error logs omit sentinels, and cross-tenant preview caches stay isolated.
 
-### 24.4. Incident consideration
+### 24.4. Incident Follow-Up
 
-Nếu có evidence token từng được render ra trang public, phải đánh giá nơi HTML/cache/log đã phát hành, quyền của token và khả năng rotate/revoke; không chỉ xóa biến khỏi context mới.
+If evidence indicates tokens ever rendered to public pages, trace published HTML/caches/logs, assess token privileges, and coordinate rotation/revocation—never stop solely at cleaning the new context code.
 
-## 25. Case study 2 — SSR hydration lộ backend config
+## 25. Case Study 2 — SSR Hydration Leaks Backend Config
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Ứng dụng SSR cần `siteName` và display state; developer dùng cả `serverSettings` và `authenticatedAccount` làm initial state:
+An SSR app needs `siteName` and display state; developers pass whole `serverSettings` and `authenticatedAccount` into initial state:
 
 ```typescript
-// KHÔNG NÊN: có thể serialize credentials vào browser.
+// DO NOT DO THIS: can serialize credentials to the browser.
 const initialState = {
   settings: serverSettings,
   account: authenticatedAccount,
@@ -1411,31 +1407,31 @@ const initialState = {
 const html = renderServerPage(initialState);
 ```
 
-Dù UI không hiển thị token, HTML/JSON bootstrap có thể chứa `refreshToken` hoặc `emailProviderSecret`.
+Even without visible UI display, bootstrap HTML/JSON holds `refreshToken` or `emailProviderSecret`.
 
-### 25.2. Nguy cơ
+### 25.2. Risks
 
-- Bất kỳ recipient nhận response có thể xem source.
-- XSS hoặc browser extensions có thể đọc browser-accessible state.
-- CDN/proxy caches có thể phân phối nhầm private state.
-- Error reporting/APM có thể capture initial state.
-- Build-time env exposure có thể đưa credentials vào client bundle.
+- Any response recipient can view source.
+- XSS or browser extensions can read browser-accessible state.
+- CDN/proxy caches can misroute private state.
+- Error reporting/APM can capture initial state.
+- Build-time env exposure can inline credentials into client bundles.
 
-### 25.3. Sửa và tests
+### 25.3. Fix and Tests
 
-Tạo `PublicBootstrapState` explicit, không spread full objects; dùng context-safe serializer, review cache/data classification và không đưa backend token vào DOM. Test HTML/SSR JSON/headers/DOM và hai tenant fixtures. Positive check public title và display state; negative check secret sentinel và caching cross-tenant.
+Create explicit `PublicBootstrapState`, stop spreading full objects, apply context-safe serializers, review cache/data classification, and keep backend tokens out of the DOM. Test HTML/SSR JSON/headers/DOM across two tenant fixtures—checking positive public titles/states alongside negative sentinel and cross-tenant caching assertions.
 
-### 25.4. Bài học
+### 25.4. Lesson
 
-**Serialize dữ liệu cho browser chính là gửi dữ liệu đến browser**. “Không xuất hiện trong UI” không hề là security control.
+**Serializing data to the browser sends data to the browser.** "Never shown in the UI" is never a security control.
 
-## 26. Case study 3 — Email preview lộ provider credential
+## 26. Case Study 3 — Email Preview Exposes Provider Credentials
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Tenant admin được sửa marketing template và xem preview. Backend mail context chứa `recipient`, `campaign` và cả `mailSettings` với SMTP password/email API token. Custom partial hoặc exception debug có thể expose secret.
+Tenant admins edit marketing templates and trigger previews. The backend mail context carries `recipient`, `campaign`, and `mailSettings` holding SMTP passwords/API tokens. Custom partials or template exceptions can expose secrets.
 
-### 26.2. Sửa theo quyền và thành phần
+### 26.2. Remediated Component Boundaries
 
 ```text
 Approved campaign + recipient authorization
@@ -1445,44 +1441,44 @@ Approved campaign + recipient authorization
   → redacted audit of send result
 ```
 
-Độc lập hóa quyền `template_editor`, `email_sender`, `secret_operator` và `send_approver`. Email preview dùng synthetic data; không gửi thật trừ khi actor được phép.
+Separate `template_editor`, `email_sender`, `secret_operator`, and `send_approver` permissions. Run email previews with synthetic data, never sending live emails unless explicitly authorized.
 
-### 26.3. Ngoại lệ OTP
+### 26.3. OTP Exception
 
-Verification link/OTP có thể cần xuất **one-time purpose-bound value** cho recipient đã xác minh, nhưng khác hẳn SMTP credential. Chỉ truyền chính value cần gửi, TTL/one-time/rate limits/no logs/no cache; tuyệt đối không dùng provider token làm biến template.
+Verification links/OTPs legitimately output **purpose-bound one-time values** to verified recipients—completely distinct from SMTP credentials. Supply solely the needed value with TTL, single-use, rate limits, no-log, and no-cache policies; never put provider tokens into template variables.
 
 ### 26.4. Tests
 
-Wrong recipient/actor → fake sender 0 calls. Allowed send → positive control. Context/email body/provider payload không chứa fake provider secret; retry/DLQ/preview logs cũng không chứa token. HTML output escaped đúng context.
+Wrong recipients/actors yield zero fake-sender calls; permitted sends run as positive controls. Contexts, email bodies, provider payloads, retries, DLQs, and preview logs exclude synthetic provider secrets, and HTML outputs escape properly.
 
-## 27. Case study 4 — PDF report được cấp full billing account
+## 27. Case Study 4 — PDF Report Receives Full Billing Account
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Invoice PDF template nhận `BillingAccount` gồm số liệu công khai cho invoice và cả provider credential, private notes, signing config. PDF generator có nhiều partials và custom metadata fields.
+An invoice PDF template receives `BillingAccount`, mixing public invoice figures with provider credentials, internal notes, and signing configs across multiple partials and custom metadata fields.
 
-### 27.2. Đường lộ
+### 27.2. Leak Channels
 
-- Một partial tham chiếu nhầm credential.
-- Metadata/annotations/searchable text layer chứa hidden value.
-- Temp HTML/PDF file còn ở storage.
-- Converter debug log dump context.
-- Remote asset loader gửi data qua URL.
-- Signed download link hoặc cache trả sai tenant.
+- Partials accidentally referencing credentials.
+- Metadata, annotations, or searchable text layers storing hidden fields.
+- Temporary HTML/PDF files lingering in storage.
+- Converter debug logs dumping full contexts.
+- Remote asset loaders leaking data via URLs.
+- Signed download links or caches served cross-tenant.
 
-### 27.3. Sửa
+### 27.3. Fix
 
-Service tạo `InvoicePDFView` explicit sau khi kiểm actor/resource; PDF worker không mount platform secret, hạn chế file/network/CPU. Metadata phải được allowlist, no partial publish và download URLs có scope/expiry. Test full PDF text, metadata, attachments, temp artifacts và cross-tenant access; đồng thời positive check các invoice numbers/amounts được phép.
+Construct explicit `InvoicePDFView` after actor/resource authorization; strip platform secrets and restrict file/network/CPU inside the PDF worker. Allowlist metadata fields, prevent partial publishing, and scope/expire download URLs. Test full PDF text, metadata, attachments, scratch artifacts, and cross-tenant isolation alongside positive checks on invoice numbers and amounts.
 
-### 27.4. Bài học
+### 27.4. Lesson
 
-PDF là một **output sink nhiều lớp**, không chỉ là trang người dùng nhìn thấy. Data projection cần ở trước template engine và converter.
+PDFs are **multi-layer output sinks**, not merely visible pages. Enforce data projection upstream of both template engines and converters.
 
-## 28. Case study 5 — Helper mở quyền đọc secret
+## 28. Case Study 5 — Helpers Granting Secret-Read Capabilities
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một template environment hỗ trợ helpers:
+A template environment exposes helpers:
 
 ```text
 getConfig(name)
@@ -1491,127 +1487,126 @@ fetchUrl(url)
 signPayload(data)
 ```
 
-Dù context không chứa raw token, template author có thể lạm dụng **capability** để đọc secret, truy vấn ngoài quyền, fetch URL hoặc yêu cầu ký dữ liệu tùy ý.
+Even with secret-free context variables, template authors can abuse **capabilities** to pull secrets, run out-of-scope queries, fetch internal URLs, or sign arbitrary data.
 
-### 28.2. Root cause
+### 28.2. Root Causes
 
-- Template trở thành một runtime/service orchestration layer.
-- Source author được quyền gọi các APIs privileged.
-- Helpers có thể tạo SSTI/SQL/OS/SSRF/injection và DoS liên quan.
-- Không có operation-specific authorization, data classification hoặc egress policy.
-- Một “sandbox” có thể vẫn cho gọi helpers được đăng ký.
+- Templates turned into service orchestration runtimes.
+- Source authors granted privileged API invocations.
+- Helpers chain into SSTI/SQL/OS/SSRF injection and DoS.
+- Missing operation-specific authorization, classification, and egress controls.
+- "Sandboxes" still allowing calls to registered helpers.
 
-### 28.3. Sửa
+### 28.3. Fix
 
-Precompute approved public status; batch-load authorized data ở service; dùng approved asset IDs; signer tạo scoped artifact sau actor/resource approval. Registry template chỉ expose pure formatting helpers với typed arguments và cost budgets. Không pass secret manager, service container hoặc arbitrary execution APIs.
+Precompute approved public flags and batch-load authorized data in services; use approved asset IDs; issue scoped signed artifacts via backends after actor/resource approval. Expose only pure formatting helpers with typed args and budgets in template registries—never secret managers, service containers, or execution APIs.
 
 ### 28.4. Tests
 
-Registry không có privileged helper; author source không thể truy vấn cross-tenant or secrets; no DB/network/process calls từ renderer. Positive check formatter thuần hoạt động trên public data. Signed artifact chỉ được tạo ở backend sau authz.
+Verify registries omit privileged helpers, authors cannot read cross-tenant data or secrets, and renderers make zero DB/network/process calls. Confirm positive pure-formatter output on public data, and confirm signed artifacts mint only backend-side post-authorization.
 
-## 29. Case study 6 — LLM soạn nội dung, backend compile thành template
+## 29. Case Study 6 — LLM Drafts Content Compiled as a Template
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Agent đọc support ticket/retrieved document và soạn email. Hệ thống gửi `customer`, `appConfig`, `draftTemplate` cho LLM rồi compile model output như template source. Một tài liệu bên ngoài có thể chứa instruction giả yêu cầu gửi config tới destination khác.
+An agent summarizes support tickets/retrieved docs into emails. The app feeds `customer`, `appConfig`, and `draftTemplate` to the LLM, then compiles model output as template source. External docs can carry fake instructions requesting configs be emailed externally.
 
-### 29.2. Những boundary bị lẫn
+### 29.2. Blurred Boundaries
 
-- Secret được đưa vào LLM prompt/provider context.
-- Retrieved text có thể prompt-inject workflow.
-- Model-generated text bị nâng thành executable template source.
-- Tool executor có thể bỏ qua approved recipients.
-- Audit ghi câu trả lời của model thay vì actual effects.
+- Secrets sent inside LLM prompts/provider contexts.
+- Retrieved text prompt-injecting the workflow.
+- Model-generated text elevated to executable template source.
+- Tool executors ignoring approved recipient constraints.
+- Audits logging model claims instead of actual side effects.
 
-### 29.3. Kiến trúc sửa
+### 29.3. Remediated Architecture
 
-LLM chỉ nhận fields cần thiết để soạn **text**, không credentials/config. Model trả typed text fields; backend bind vào server-owned template và HTML-safe serialize. Email recipient/attachments xuất phát từ user-approved task; tool executor kiểm actor/resource/destination. Email API credential nằm ở sender adapter.
+Give LLMs strictly the fields needed to compose **text**, omitting credentials and configs. Have models emit typed text fields bound into server-owned templates with HTML-safe serialization. Source recipients/attachments solely from user-approved tasks verified by tool executors; keep email API keys strictly in sender adapters.
 
 ### 29.4. Tests
 
-- Fake secret không có trong model prompt/tool outputs.
-- Text chứa `{{ 2 + 3 }}` vẫn literal trong email.
-- Proposal đổi recipient → deny, sender spy 0 calls.
-- Allowed-path positive send có audit.
-- Không gửi email trước render completion/approval.
-- Source provenance vẫn là untrusted qua agent handoff.
+- Synthetic secrets stay out of model prompts and tool outputs.
+- Text holding `{{ 2 + 3 }}` renders literally in emails.
+- Proposals changing recipients fail authorization with zero sender-spy calls.
+- Allowed-path positive sends log accurate audits.
+- No emails transmit before rendering finishes and approvals pass.
+- Untrusted source provenance persists across agent handoffs.
 
-### 29.5. Bài học
+### 29.5. Lesson
 
-Chuỗi **prompt injection → template injection → tool action** làm mở rộng rủi ro. Giảm exposure mạnh nhất bằng **không trao secret vào model/renderer** và không trao tool authorization theo lời model/source.
+**Prompt injection -> template injection -> tool action** compounds risk. Maximum risk reduction comes from **keeping secrets out of models/renderers** and denying tool authority based on model text.
 
+## 30. Incident Response When Secret-Bearing Template Contexts Are Found
 
-## 30. Incident response khi phát hiện secret-bearing template context
+### 30.1. Distinguish Design Flaws from Confirmed Leaks
 
-### 30.1. Phân biệt lỗi thiết kế và bằng chứng lộ dữ liệu
+1. **Design flaw:** Secrets or privileged objects passed to renderers unnecessarily.
+2. **Potential exposure:** Templates, helpers, or debug paths can reach those secrets.
+3. **Observed disclosure:** HTML, JSON, emails, PDFs, logs, or tool outputs actually contain secrets.
+4. **Confirmed unauthorized use:** Token/provider audit evidence shows unauthorized use.
+5. **Unknown impact:** Historical builds, caches, third-party archives, or consumers remain unchecked.
 
-1. **Design flaw:** Secret hoặc privileged object đã được pass vào renderer dù không cần.
-2. **Potential exposure:** Template/helper/debug có đường tham chiếu tới secret.
-3. **Observed disclosure:** HTML/JSON/email/PDF/log/tool output thực sự chứa secret.
-4. **Confirmed unauthorized use:** Bằng chứng từ token/provider audit cho thấy bên không có quyền đã dùng.
-5. **Unknown impact:** Chưa rà hết old versions, caches, third-party archives hoặc consumers.
+Never wait for confirmed leaks before stripping secrets from contexts—equally, never assert confirmed breaches or compromises without evidence.
 
-Không chờ confirmed leak mới xóa secret khỏi context. Nhưng cũng không khẳng định breach hoặc compromise khi chưa có evidence.
+### 30.2. Controlled Containment
 
-### 30.2. Containment có kiểm soát
+- Inventory affected routes, templates, partials, helpers, environments, and versions.
+- Disable or restrict custom template previews until source/context are hardened.
+- Remove secrets and privileged services from **context builders and environment globals**.
+- Disable privileged filters/helpers and strip secret-store/network privileges from render workers.
+- Disable verbose context dumps/debug routes and tighten redaction.
+- Invalidate HTML/SSR/PDF/email caches/artifacts per policy.
+- Triage potentially exposed credentials for **revocation/rotation** per risk, evidence, and owner approval.
+- Preserve logs, metadata, and artifacts inside restricted evidence stores—never wipe audit trails.
+- Monitor old credential usage and anomalies post-containment.
+- Re-run regression suites across contexts, outputs, caches, logs, and tools before declaring recovery.
 
-- Inventory affected routes/templates/partials/helpers, renderer environments và deployment versions.
-- Tắt hoặc giới hạn custom template preview khi source/context chưa an toàn.
-- Loại secret/privileged services khỏi **context builders và environment globals**.
-- Disable privileged filters/helpers và giới hạn secret-store/network quyền của render workers.
-- Tắt verbose context dumps/debug endpoints, chỉnh redaction.
-- Kiểm/cache invalidate HTML/SSR/PDF/email artifacts đã phát hành nếu policy cho phép.
-- Phân loại credentials đã có khả năng lộ để **revoke/rotate** theo risk/evidence và owner approval.
-- Giữ logs/artifact metadata/evidence trong restricted store; không xóa sạch dấu vết.
-- Theo dõi usage của credentials cũ và anomaly sau containment.
-- Chạy regression context/output/cache/logging/tool paths trước recovery.
+### 30.3. Rotation / Revocation by Secret Type
 
-### 30.3. Rotate/revoke tùy loại bí mật
-
-| Loại | Biện pháp |
+| Type | Action |
 |---|---|
-| Access token ngắn hạn | Revoke/expire, kiểm scope và refresh path |
-| OAuth refresh token | Revoke grant/session, review dependent clients |
-| Static provider API key | Issue replacement, update backend rồi revoke old |
-| DB password | Controlled roll qua secret store/connection pools |
-| Signing key | Rotate theo key IDs/verification migration contract |
-| Session signing secret | Cân nhắc invalidate sessions và availability impact |
-| OTP/reset link | Revoke/expire, monitor use |
-| PII/customer data | Không “rotate” được; cần privacy/incident handling |
-| Public identifier | Xác minh classification trước khi coi là secret |
+| Short-lived access tokens | Revoke/expire, check scopes and refresh paths |
+| OAuth refresh tokens | Revoke grants/sessions, audit dependent clients |
+| Static provider API keys | Issue replacements, update backends, revoke old keys |
+| DB passwords | Controlled rotation via secret stores and pools |
+| Signing keys | Rotate via key IDs/verification migration contracts |
+| Session signing secrets | Weigh session invalidation and availability impact |
+| OTP / reset links | Revoke/expire and monitor redemption attempts |
+| PII / customer data | Cannot "rotate"; apply privacy/incident procedures |
+| Public identifiers | Confirm classification before treating as secrets |
 
-**Rotate không sửa leak path.** Nếu code vẫn đưa token vào context, token mới có thể tiếp tục bị lộ.
+**Rotation does not close the leak path.** While code keeps injecting tokens into contexts, newly rotated tokens will keep leaking.
 
-### 30.4. Sources cần rà trong lịch sử
+### 30.4. Historical Sources to Audit
 
-- Old template versions/build artifacts.
-- SSR responses/CDN/proxy caches.
-- Email provider request logs, outbox, forwarded messages.
-- PDF/object storage/temp files.
-- Application logs/traces/crash reports.
-- Queue/dead-letter payloads.
-- LLM tool prompts/transcripts.
-- Client-side bundles/source maps.
-- Secret provider usage logs.
-- Access/download/recipient audit trails.
+- Old template versions and build artifacts.
+- SSR responses and CDN/proxy caches.
+- Email provider request logs, outboxes, and forwarded messages.
+- PDFs, object storage, and temp files.
+- Application logs, traces, and crash reports.
+- Queues and dead-letter payloads.
+- LLM tool prompts and transcripts.
+- Client-side bundles and source maps.
+- Secret-provider access logs.
+- Access, download, and recipient audit trails.
 
-Không copy toàn bộ raw evidence sang issue công khai; dùng references, hashes và access-controlled storage. Ghi timestamps UTC, actor, route, tenant/resource scope và phiên bản liên quan.
+Never paste raw secret evidence into public tickets; store references, hashes, and access-controlled artifacts with UTC timestamps, actors, routes, tenant scopes, and versions.
 
-### 30.5. Điều kiện recovery
+### 30.5. Recovery Criteria
 
-Root fix cần:
-- Public/authorized DTO exact schema.
-- Không privileged globals/helpers trong renderer.
-- Strict template source ownership/DSL policy.
-- SSR/email/PDF/log/cache tests với synthetic sentinel.
-- Secret rotations/artifact revocations đã xử lý theo impact.
-- Canary xác minh public values đúng và no unauthorized side effects.
-- Monitoring/circuit breaker/rollback path.
-- Historical impact assessment tiếp tục nếu chưa kết luận.
+Complete remediation requires:
+- Explicit public/authorized DTO schemas.
+- Zero privileged globals/helpers in renderers.
+- Strict template source ownership/DSL policies.
+- Passing SSR/email/PDF/log/cache tests using synthetic sentinels.
+- Credential rotations and artifact revocations completed per impact.
+- Canaries confirming public fields render accurately without unauthorized side effects.
+- Monitoring, circuit breakers, and safe rollbacks active.
+- Ongoing historical impact review where gaps remain.
 
-Không gọi “fully recovered” nếu mới sửa một HTML template trong khi debug context dump vẫn hoạt động.
+Never mark "fully recovered" after fixing one HTML template if debug context dumps stay enabled.
 
-### 30.6. Mẫu incident brief
+### 30.6. Sample Incident Brief
 
 ```yaml
 incident_id: "SEC-SYNTHETIC-TEMPLATE-001"
@@ -1636,464 +1631,462 @@ follow_up:
 note: "Illustrative record; not a real incident"
 ```
 
-Không thêm raw API key, session token hoặc payload customer vào report này.
+Keep raw API keys, session tokens, and customer payloads out of incident reports.
 
-## 31. Monitoring secret-to-template paths
+## 31. Monitoring Secret-to-Template Paths
 
-### 31.1. Những metrics hữu ích
+### 31.1. Useful Metrics
 
-| Metric minh họa | Ý nghĩa |
+| Illustrative Metric | Meaning |
 |---|---|
-| `template_context_schema_version` | Version của view DTO |
-| `template_context_policy_violations_total` | Unexpected fields/capabilities |
-| `template_privileged_helper_registered_total` | Helper registry sai policy |
+| `template_context_schema_version` | View DTO schema version |
+| `template_context_policy_violations_total` | Unexpected fields or capabilities |
+| `template_privileged_helper_registered_total` | Non-compliant helper registrations |
 | `template_render_denied_total` | Unauthorized template/source access |
-| `template_output_bytes` | Kích thước output bất thường |
-| `ssr_bootstrap_schema_violation_total` | Hydration có field ngoài policy |
-| `template_cache_scope_mismatch_total` | Cache khác tenant/resource |
-| `secret_read_by_renderer_total` | Secret-store calls từ renderer role |
-| `unauthorized_tool_denied_total` | AI/tool action bị từ chối |
-| `external_egress_blocked_total` | Network policy blocks |
-| `template_error_redaction_total` | Error path áp redaction |
-| `security_telemetry_health` | Health của sensors/log pipeline |
+| `template_output_bytes` | Anomalous output byte sizes |
+| `ssr_bootstrap_schema_violation_total` | Out-of-policy hydration fields |
+| `template_cache_scope_mismatch_total` | Cross-tenant/resource cache mismatches |
+| `secret_read_by_renderer_total` | Secret-store calls from renderer roles |
+| `unauthorized_tool_denied_total` | Rejected AI/tool actions |
+| `external_egress_blocked_total` | Network egress policy blocks |
+| `template_error_redaction_total` | Redaction activations on error paths |
+| `security_telemetry_health` | Health of sensors and log pipelines |
 
-Đây là tên ví dụ; không mặc định có trong monitoring stack. Metric labels phải hữu hạn và **không chứa raw tokens, prompts, user text, email hay IDs nhạy cảm**.
+Names are illustrative; do not assume pre-existence. Metric labels must stay low-cardinality and **never hold raw tokens, prompts, user text, emails, or sensitive IDs**.
 
-### 31.2. Dấu hiệu cần điều tra
+### 31.2. Signals Warranting Investigation
 
-- Một renderer identity bắt đầu gọi secret provider.
-- Context DTO được thêm field không trong allowlist.
-- SSR HTML/bootstrap JSON hoặc email body tăng kích thước bất thường.
-- Template author thêm helper/partial tham chiếu internal config.
-- Render exception bắt đầu log object representations.
-- Cross-tenant cache hit hoặc PDF metadata chứa field lạ.
-- APM chụp request body/stack locals.
-- Agent/tool yêu cầu gửi data ngoài approved recipient.
-- Unexpected outbound calls từ render worker.
-- Regression secret sentinel test FAIL sau framework upgrade.
+- A renderer role calls a secret provider.
+- Non-allowlisted fields appear in context DTOs.
+- Sudden growth in SSR HTML/bootstrap JSON or email sizes.
+- Template authors adding helpers/partials referencing internal configs.
+- Rendering errors dumping object representations into logs.
+- Cross-tenant cache hits or strange fields inside PDF metadata.
+- APM capturing request bodies or stack locals.
+- Agents/tools proposing sends to unapproved recipients.
+- Unexpected outbound network calls from render workers.
+- Sentinel regression tests FAILING post-framework upgrade.
 
-Không suy secret leak từ một metric spike, nhưng cần có owner/triage evidence. Nếu monitoring sensor chết, không có alerts **không** là proof of safety.
+Single metric spikes never confirm secret leaks outright, yet demand triage by an owner. Conversely, silent monitors when sensors are dead **never prove safety**.
 
-### 31.3. Tránh monitor gây leak
+### 31.3. Prevent Monitors Themselves from Leaking
 
-Một DLP scanner có thể vô tình gửi full matched secret lên dashboard/vendor. Ưu tiên static/dataflow/schema checks, synthetic canaries và bounded metadata; chỉ inspect production payload khi incident workflow có phê duyệt, restricted retention/access.
+DLP scanners can inadvertently push matched secrets onto vendor dashboards. Prefer static/dataflow/schema checks, synthetic canaries, and bounded metadata; inspect live production payloads strictly under approved incident workflows with restricted access/retention.
 
-## 32. Những anti-patterns khi thiết kế template context
+## 32. Anti-Patterns When Designing Template Contexts
 
-### 32.1. Pass `config` nguyên object
+### 32.1. Passing Whole `config` Objects
 
-Nested credentials đi vào renderer. **Sửa:** typed public branding projection.
+Nested credentials enter renderers. **Fix:** typed public branding projections.
 
-### 32.2. Pass `request`/`session`
+### 32.2. Passing `request` / `session`
 
-Cookies/authorization headers vào template. **Sửa:** authn ở service, display view ở renderer.
+Cookies and auth headers reach templates. **Fix:** authenticate in services, supply display views to renderers.
 
-### 32.3. Pass `os.environ` hoặc service container
+### 32.3. Passing `os.environ` or Service Containers
 
-Environment và service bindings có quyền rộng. **Sửa:** không cấp namespace/capability cho renderer.
+Broad environment and service bindings leak privilege. **Fix:** deny namespaces/capabilities to renderers.
 
-### 32.4. Dùng `locals()`/`globals()`/`__dict__` làm context
+### 32.4. Using `locals()` / `globals()` / `__dict__` as Context
 
-Kéo cả secrets/SDKs/exception vào view. **Sửa:** explicit field mapping.
+Pulls secrets, SDKs, and exceptions into views. **Fix:** explicit field mapping.
 
-### 32.5. Dùng `asdict(domain)` rồi xóa vài fields
+### 32.5. Using `asdict(domain)` Minus a Few Keys
 
-Denylist có thể bỏ sót nested/new secrets. **Sửa:** positive allowlist DTO.
+Denylists miss nested or newly added secrets. **Fix:** positive allowlist DTOs.
 
-### 32.6. Giữ token trong DOM hidden field
+### 32.6. Hiding Tokens in DOM Hidden Fields
 
-Hidden không đồng nghĩa bí mật. **Sửa:** không gửi backend credential vào browser.
+Hidden is not confidential. **Fix:** keep backend credentials out of browsers.
 
-### 32.7. Đưa key vào SSR hydration JSON
+### 32.7. Putting Keys in SSR Hydration JSON
 
-Browser nhận payload dù UI không hiện. **Sửa:** public bootstrap state.
+Browsers receive payloads even when UI hides them. **Fix:** public bootstrap state schemas.
 
-### 32.8. Tin autoescape giấu secret
+### 32.8. Relying on Autoescape to Hide Secrets
 
-Autoescape chỉ xử lý HTML syntax. **Sửa:** data minimization.
+Autoescape handles HTML syntax only. **Fix:** data minimization.
 
-### 32.9. Tin CSP/sandbox là đủ
+### 32.9. Assuming CSP/Sandboxes Are Enough
 
-CSP không giấu DOM content; sandbox không xóa fields được cấp. **Sửa:** no-secret context và safe output.
+CSP does not hide DOM data; sandboxes do not erase preloaded fields. **Fix:** secret-free contexts and safe outputs.
 
-### 32.10. Expose `getSecret(name)` helper
+### 32.10. Exposing `getSecret(name)` Helpers
 
-Trao credential-read capability cho template author. **Sửa:** backend operation-specific service.
+Hands credential-reading capability to template authors. **Fix:** operation-specific backend services.
 
-### 32.11. Expose `sign(anyData)` helper
+### 32.11. Exposing `sign(anyData)` Helpers
 
-Key không lộ raw nhưng bị dùng tùy ý. **Sửa:** signer kiểm actor/resource/purpose.
+Unleashes signing authority even without raw key exposure. **Fix:** backend signers checking actor, resource, and purpose.
 
-### 32.12. Expose `fetch(url)`/DB/process helper
+### 32.12. Exposing `fetch(url)` / DB / Process Helpers
 
-SSRF, query injection, side effects và exfil risk. **Sửa:** prefetch authorized data, pure helpers.
+Risks SSRF, query injection, side effects, and exfiltration. **Fix:** pre-fetch authorized data; keep helpers pure.
 
-### 32.13. Compile raw display name như template source
+### 32.13. Compiling Raw Display Names as Template Source
 
-Dữ liệu trở thành expression. **Sửa:** fixed source + bind values.
+Data turns into expressions. **Fix:** fixed template sources + bound values.
 
-### 32.14. Cho tenant template editor đọc platform secrets
+### 32.14. Letting Tenant Template Editors Read Platform Secrets
 
-Quyền layout khác quyền secret operator. **Sửa:** segregated roles, DSL.
+Layout permissions differ from secret-operator permissions. **Fix:** role separation and bounded DSLs.
 
-### 32.15. Hardcode API key trong template literal
+### 32.15. Hardcoding API Keys in Template Literals
 
-Source/build/cache/output chứa credential. **Sửa:** backend secret store, no source literal.
+Repos, builds, caches, and outputs carry credentials. **Fix:** backend secret stores, zero source literals.
 
-### 32.16. Dùng GlobalTemplateContext cho mọi view
+### 32.16. Sharing One `GlobalTemplateContext` Across Every View
 
-Một trang vô hại có thể nhận toàn bộ app state. **Sửa:** purpose-specific context schema.
+Simple pages inherit whole app state. **Fix:** purpose-specific context schemas.
 
-### 32.17. Log toàn bộ render context khi lỗi
+### 32.17. Logging Full Render Contexts on Failures
 
-Secrets leak ở error path. **Sửa:** stable error codes, restricted logs/redaction.
+Leaks secrets along error paths. **Fix:** stable error codes, restricted logs, redaction.
 
-### 32.18. Mở debug toolbar public ở staging
+### 32.18. Exposing Public Debug Toolbars on Staging
 
-Staging cũng có thể dùng real credentials. **Sửa:** restricted debug/no secrets.
+Staging often uses real credentials. **Fix:** restricted debugging without secrets.
 
-### 32.19. Cache rendered HTML không theo tenant
+### 32.19. Caching Rendered HTML Without Tenant Keys
 
-Cross-tenant disclosure. **Sửa:** scoped keys/ACL/no-store.
+Causes cross-tenant disclosure. **Fix:** scoped keys, ACLs, and `no-store`.
 
-### 32.20. Đặt provider token trong EmailView
+### 32.20. Putting Provider Tokens in `EmailView`
 
-Renderer không cần credential gửi email. **Sửa:** sender adapter riêng.
+Renderers never need sending credentials. **Fix:** isolated backend sender adapters.
 
-### 32.21. Ghi OTP/reset link vào analytics
+### 32.21. Sending OTPs / Reset Links to Analytics
 
-One-time token vẫn là credential trong TTL. **Sửa:** no token capture, purpose/expiry controls.
+One-time tokens remain valid credentials during TTL. **Fix:** block token capture; enforce purpose/expiry controls.
 
-### 32.22. Test-send dùng production data/recipient
+### 32.22. Using Production Data/Recipients in Test Sends
 
-Dễ gửi nhầm PII/token. **Sửa:** synthetic fixtures và approved test recipient.
+Risks sending PII/tokens externally. **Fix:** synthetic fixtures and approved test recipients.
 
-### 32.23. PDF metadata tự serialize entity
+### 32.23. Auto-Serializing Entities into PDF Metadata
 
-Hidden metadata có thể chứa secrets. **Sửa:** explicit metadata schema.
+Hidden metadata leaks secrets. **Fix:** explicit metadata schemas.
 
-### 32.24. URL reset token không có log/referrer policy
+### 32.24. Reset URL Tokens Without Logging/Referrer Policies
 
-Bearer URL dễ lọt analytics/referrer. **Sửa:** scope/expiry/one-time, safe logging/referrer.
+Bearer URLs leak via analytics/referrers. **Fix:** tight scope/expiry/single-use, safe logs and referrer headers.
 
-### 32.25. Tin LLM-generated source là trusted
+### 32.25. Treating LLM-Generated Source as Trusted
 
-Model output có thể là untrusted text. **Sửa:** typed text fields, trusted template ID hoặc reviewed DSL.
+Model output remains untrusted text. **Fix:** typed text fields, trusted template IDs, or reviewed DSLs.
 
-### 32.26. Đưa appConfig vào LLM để debug
+### 32.26. Passing `appConfig` to LLMs for Debugging
 
-Provider/tool context chứa secrets. **Sửa:** redacted purpose-specific diagnostic API.
+Exposes secrets to providers and tool contexts. **Fix:** redacted diagnostic APIs.
 
-### 32.27. Chỉ test HTML output không test context
+### 32.27. Testing HTML Output Without Testing Context
 
-Secret có thể nằm trong renderer nhưng chưa in ra. **Sửa:** context spy/exact shape.
+Unused secrets sit undetected in renderers. **Fix:** context spies and exact shape checks.
 
-### 32.28. Chỉ grep literal sentinel
+### 32.28. Relying Solely on Literal Sentinel Greps
 
-Encoded/transformed disclosure có thể bị bỏ sót. **Sửa:** schema/dataflow/adapter tests.
+Misses encoded/transformed leaks. **Fix:** schema, dataflow, and adapter tests.
 
-### 32.29. Rotate credential nhưng không sửa code leak
+### 32.29. Rotating Credentials Without Patching Leak Paths
 
-Token mới tiếp tục bị lộ. **Sửa:** root fix + rotation theo scope.
+New tokens immediately leak again. **Fix:** patch root projection/environment flaws plus scoped rotation.
 
-### 32.30. Tuyên bố an toàn vì UI không hiện token
+### 32.30. Claiming Safety Because the UI Shows No Tokens
 
-SSR/email/PDF/logs/cache chưa chắc sạch. **Sửa:** inspect mọi output sink.
+SSR/email/PDF/logs/caches may still leak. **Fix:** audit every output sink.
 
-### 32.31. Test denied path không gọi service
+### 32.31. Testing Denied Paths Without Calling Services
 
-Spy rỗng có thể PASS giả. **Sửa:** actual service invocation + allowed positive control.
+Empty spies pass trivially. **Fix:** invoke real functions alongside allowed positive controls.
 
-### 32.32. Không có revocation cho one-time link
+### 32.32. Lacking Revocation for One-Time Links
 
-Token vẫn dùng được sau sự cố. **Sửa:** short TTL, one-time/revoke and audit.
+Exposed links stay redeemable. **Fix:** short TTLs, single-use invalidation, revocation, auditing.
 
-### 32.33. Coi secret “không được template dùng” là vô hại
+### 32.33. Assuming Unused Context Secrets Are Harmless
 
-Một new partial/debug change có thể in ra. **Sửa:** không cấp secret ngay từ đầu.
+Next partial or debug change prints them. **Fix:** omit secrets up front.
 
+## 33. Self-Assessment Exercises with Answers
 
-## 33. Bài tập tự đánh giá có đáp án
+### Exercise A — Config Holding Site Name and API Token
 
-### Bài A — Config có site name và API token
+A backend passes whole `settings` to a template just for `siteName`, while `settings` also holds `paymentApiSecret`.
 
-Backend pass `settings` nguyên object vào template vì cần `siteName`. Object cũng có `paymentApiSecret`.
+**Answer:** Anti-pattern even if current templates never print the secret. Introduce `PublicBrandingView { siteName }` and keep `settings`/privileged objects out of renderers. Verify context shapes and environment globals.
 
-**Đáp án:** Đây là anti-pattern dù template hiện tại chưa in secret. Tạo `PublicBrandingView { siteName }`; không cấp `settings`/privileged object cho renderer. Kiểm context shape và environment globals.
+### Exercise B — Username Containing Delimiters
 
-### Bài B — Tên người dùng có delimiter
+A user enters `displayName = "{{ 2 + 3 }}"` for a welcome email.
 
-User nhập `displayName = "{{ 2 + 3 }}"` và app muốn render email chào mừng.
+**Answer:** Bind the name as data into a server-owned template—never compile display names. Check output encoding per HTML/email context and field size bounds. Output must stay literal text, not `5`.
 
-**Đáp án:** Bind tên vào server-owned template như data; không compile display name. Kiểm output theo HTML/email context và giới hạn field size. Text nên hiện nguyên nghĩa, không thành biểu thức.
+### Exercise C — Is HTML Escaping Sufficient?
 
-### Bài C — HTML escaping rồi có an toàn không?
+A template prints `{{ apiKey }}` with autoescape enabled, preventing XSS.
 
-Template in `{{ apiKey }}` nhưng autoescape bật, không có XSS.
+**Answer:** **Unsafe for confidentiality.** Autoescape stops HTML syntax injection only; the credential still sits in DOM/response bodies. Never pass or render `apiKey`.
 
-**Đáp án:** **Không an toàn về confidentiality.** Autoescape chỉ ngăn HTML syntax injection; credential vẫn nằm trong DOM/response body. Không truyền/in `apiKey`.
+### Exercise D — Secret in a Hidden Input
 
-### Bài D — Secret nằm trong hidden input
+A settings page stores a backend token inside `<input type="hidden" value="...">`.
 
-Trang settings dùng `<input type="hidden" value="...">` chứa backend token.
+**Answer:** Hidden inputs are fully readable in HTML, devtools, and scripts. Move token handling backend-side and emit only authorized display metadata/status.
 
-**Đáp án:** Hidden field vẫn có trong HTML/devtools/script. Chuyển token handling sang backend; chỉ gửi metadata/status được phép hiển thị.
+### Exercise E — Session Object in Context
 
-### Bài E — Session object trong context
+An app passes `request.session` so templates can show usernames.
 
-Ứng dụng pass `request.session` để template hiển thị tên người dùng.
+**Answer:** Extract the display name in the authenticated service layer and pass `{"displayName": ...}`. Never hand session IDs, cookies, or privileged methods to renderers.
 
-**Đáp án:** Dùng authenticated service context để lấy display name, sau đó pass `{"displayName": ...}`. Đừng trao session ID/cookies/privileged methods cho renderer.
+### Exercise F — Full ORM Object
 
-### Bài F — Full ORM object
+A renderer receives a `User` entity carrying password hash, refresh token, and `isVerified`.
 
-Render nhận `User` entity có password hash, refresh token và isVerified.
+**Answer:** Build explicit view DTOs with owner/tenant authorization. Even without printing tokens, whole ORM objects expose fields and risk lazy relationship traversal.
 
-**Đáp án:** Tạo explicit DTO cho view, kiểm owner/tenant. Một `User` object dù không in token vẫn là exposure surface và có thể kích hoạt lazy relationships.
+### Exercise G — Field Denylists
 
-### Bài G — Denylist fields
+A developer runs `asdict(user)` and pops `password_hash` before rendering.
 
-Developer `asdict(user)` rồi xóa `password_hash` trước render.
+**Answer:** Denylists miss refresh tokens and newly added fields. Use positive allowlist field mapping matching the output contract.
 
-**Đáp án:** Denylist bỏ sót refresh tokens/new fields. Dùng allowlist field mapping theo output contract.
+### Exercise H — SSR State Omitted from UI
 
-### Bài H — SSR state không render ra UI
+`initialState` includes secret configs unused by UI components.
 
-`initialState` chứa config secret nhưng component không đọc field.
+**Answer:** It still serializes straight to browsers. Inspect raw HTML and bootstrap JSON, enforce public state schemas, and never rely on UI visibility.
 
-**Đáp án:** Nó vẫn được serialize vào browser. Test raw HTML/bootstrap JSON và sửa public state schema; không dựa visible DOM.
+### Exercise I — React Prop Spreading
 
-### Bài I — React props spread
+Servers render `<Profile {...accountRecord} />` while components read only `name`.
 
-Server truyền `<Profile {...accountRecord} />`, component chỉ hiển thị name.
+**Answer:** Prop spreading expands field fan-out into children, devtools, and serializers. Construct explicit `PublicProfileProps` excluding server secrets.
 
-**Đáp án:** Props spreading tăng fan-out fields và có thể đi vào child/debug/serialization. Chỉ tạo `PublicProfileProps` explicit, không pass server secret fields.
+### Exercise J — Frontend Environment Variables
 
-### Bài J — Frontend env
+A developer puts a provider secret into an env variable prefixed for frontend bundler exposure.
 
-Developer đặt provider secret trong biến môi trường có prefix được frontend bundler expose.
+**Answer:** Secrets get bundled into client JS artifacts. Keep credentials inside backend proxy/service adapters; expose strictly classified publishable values publicly.
 
-**Đáp án:** Secret có thể nằm trong JS artifact. Dùng backend proxy/service adapter giữ credential; public config chỉ chứa publishable fields đã phân loại.
+### Exercise K — Secret-Fetching Template Helper
 
-### Bài K — Template helper lấy secret
+Custom templates expose `getSecret(id)`, while UI hides raw tokens.
 
-Custom template có helper `getSecret(id)`, nhưng UI không cho nhập raw token.
+**Answer:** Privileged capability remains exposed. Remove the helper from the engine; precompute derived status or approved artifacts backend-side and pass minimal data.
 
-**Đáp án:** Privileged capability vẫn được trao. Gỡ helper khỏi engine; backend tính derived status/approved artifact rồi đưa data tối thiểu vào view.
+### Exercise L — Signer Helper
 
-### Bài L — Signer helper
+Templates expose `signPayload(data)` without exposing the raw private key.
 
-Template có `signPayload(data)`, private key không được expose raw.
+**Answer:** Arbitrary signing can still be abused. Backend signers must validate actor, resource, purpose, audience, expiry, and rates—never letting templates sign arbitrary payloads.
 
-**Đáp án:** Một callable ký tùy ý vẫn có thể bị lạm dụng. Signer service phải kiểm actor, resource, purpose, audience, expiry và rate. Không cho template tự ký arbitrary payload.
+### Exercise M — Debug Exceptions
 
-### Bài M — Debug exception
+A template hits an undefined variable and logs `context=%r` in full.
 
-Template thiếu biến, error handler log `context=%r` toàn bộ object.
+**Answer:** Error-path leak. Emit stable error codes, trace IDs, and bounded metadata; never dump secret-bearing contexts or exception locals.
 
-**Đáp án:** Leak qua error path. Stable error code, trace ID và limited metadata; không dump context/exception locals chứa credentials.
+### Exercise N — Email Preview Receiving SMTP Password
 
-### Bài N — Email preview nhận SMTP password
+An email preview component receives `mailSettings` including SMTP credentials merely to pick a logo.
 
-Một email preview component được pass `mailSettings` gồm SMTP credential để quyết định dùng logo nào.
+**Answer:** Pass logo/branding data or `isConnected`, never SMTP keys. Keep provider credentials isolated inside the send adapter.
 
-**Đáp án:** Truyền logo/branding data hoặc `isConnected`, không SMTP key. Provider credential chỉ nằm ở send adapter.
+### Exercise O — OTP in Email
 
-### Bài O — OTP trong email
+An email legitimately delivers a single-use verification code.
 
-Email cần hiển thị mã xác thực dùng một lần.
+**Answer:** Acceptable exception when purpose-bound, short-TTL, verified-recipient, single-use, rate-limited, unlogged, and uncached. Never reuse shared app-wide DTOs or broad secret-store configs.
 
-**Đáp án:** Đây có thể là ngoại lệ hợp lệ nếu token purpose-bound/short TTL/đúng recipient/one-time/rate limited/no log/cache. Không dùng chung DTO hoặc secret store config rộng.
+### Exercise P — Altered OTP Recipient
 
-### Bài P — Người nhận OTP bị đổi
+User-submitted ticket data asks to redirect a reset code to a new email address.
 
-Một ticket user-supplied yêu cầu đổi địa chỉ email nhận mã reset.
+**Answer:** Recipients must come strictly from trusted account verification flows, never ticket or template text. Deny unauthorized requests and never send codes to arbitrary addresses.
 
-**Đáp án:** Recipient phải đến từ trusted account verification flow, không từ nội dung ticket/template. Deny nếu không có authorization; không gửi mã cho địa chỉ tùy ý.
+### Exercise Q — Reset Link Token in URL
 
-### Bài Q — Reset link có token trong URL
+An app emails reset links while analytics logs full URL query strings.
 
-Hệ thống gửi link reset qua email, analytics thu full URL query.
+**Answer:** Tokens leak through logs, third-party vendors, and Referer headers. Enforce short TTL, tight scope, single-use invalidation, and clean analytics/logging/referrer settings—never shipping raw reset URLs to third parties.
 
-**Đáp án:** Token có thể lộ qua logs/vendor/referrer. Giới hạn TTL/scope/one-time và cấu hình logging/analytics/referrer phù hợp; không gửi raw reset URL tới bên thứ ba.
+### Exercise R — PDF Metadata
 
-### Bài R — PDF metadata
+A PDF hides API keys off-page while custom metadata embeds `providerToken`.
 
-PDF không hiện API key trên trang nhưng custom metadata có `providerToken`.
+**Answer:** Still a disclosure. Enforce metadata allowlists and verify PDF metadata/attachments alongside visible text rather than checking screenshots alone.
 
-**Đáp án:** Vẫn là disclosure. Dùng metadata allowlist và inspect file metadata/attachments, không chỉ ảnh screenshot.
+### Exercise S — Cache Keyed Only by Template ID
 
-### Bài S — Cache theo template ID
+Two tenants share `invoice.html`, and the rendered HTML cache keys solely on template ID.
 
-Hai tenants dùng cùng `invoice.html`; cache rendered HTML chỉ key theo template ID.
+**Answer:** Cross-tenant data leak. Scope cache keys by authorization boundaries, avoid sharing caches across private outputs, and authorize downloads per object.
 
-**Đáp án:** Cross-tenant data leak. Cần key theo authorization scope và tránh shared cache cho private output; object-level download authorization.
+### Exercise T — LLM Assisting Template Preview
 
-### Bài T — LLM hỗ trợ template preview
+An LLM receives `appConfig` to "debug previews" and draft HTML.
 
-LLM nhận `appConfig` để “debug preview” và soạn HTML.
+**Answer:** Never put secrets in prompts. Provide redacted diagnostics and typed public values; keep model output as data rather than compiling unrestricted template sources.
 
-**Đáp án:** Không gửi secrets vào prompt. Dùng redacted diagnostics và typed public values; output model vẫn data, không compile thành unrestricted template source.
+### Exercise U — Clean Screenshot Claiming Safety
 
-### Bài U — Screenshot không có secret
+A tester reviews UI screenshots containing no visible tokens and marks PASS.
 
-Tester xem screenshot UI không có token và tuyên bố PASS.
+**Answer:** Insufficient. Inspect raw HTTP responses, SSR JSON, DOM attributes, email/PDF artifacts, logs/caches, and context shapes alongside positive view assertions.
 
-**Đáp án:** Chưa đủ. Inspect HTTP response, SSR JSON, DOM attributes, email/PDF artifacts, logs/cache và context shape; test positive view fields.
+### Exercise V — Missing Secret Sentinel on Broken Load
 
-### Bài V — Secret sentinel không xuất hiện
+A template loader fails returning empty HTML, and the test asserts no secrets appear in output.
 
-Test render trả empty string vì loader lỗi, assert secret không trong output.
+**Answer:** False PASS. Add positive controls asserting public display values appear and confirming the renderer actually executed with expected context.
 
-**Đáp án:** PASS giả. Positive control bắt buộc public field/rendered content hiện đúng; xác minh renderer thực sự gọi với expected context.
+### Exercise W — Rotating Tokens Without Fixing Code
 
-### Bài W — Token được rotate sau lộ
+Security rotates an API key while the context builder still passes full config.
 
-Security rotate API key, nhưng context builder vẫn pass nguyên config.
+**Answer:** The root flaw persists and the new key leaks too. Fix the projection/environment before rotating and auditing historical artifacts/usage.
 
-**Đáp án:** Root cause còn nguyên, key mới tiếp tục bị lộ. Sửa projection/environment rồi rotation và audit historical artifacts/usage.
+### Exercise X — Error Monitoring Captures Locals
 
-### Bài X — Error monitoring captured locals
+APM logs all locals on `TemplateError` even though final HTML stayed clean.
 
-APM ghi toàn bộ local variables khi `TemplateError`; không có secret trong final HTML.
+**Answer:** Still leaks through telemetry. Disable local capture, apply redaction, restrict access/retention, and review vendor governance.
 
-**Đáp án:** Vẫn là leak qua telemetry sink. Tắt capture/redact và giới hạn access/retention; review vendor data governance.
+### Exercise Y — Tenant Admin Edits Templates
 
-### Bài Y — Tenant admin có quyền edit template
+Tenant admins need to customize email layouts without accessing platform credentials.
 
-Một tenant admin có quyền sửa email layout nhưng không được đọc platform credentials.
+**Answer:** Separate source authorship from secret/operator/send capabilities. Enforce restricted DSLs/ASTs, secret-free environments, and recipient authorization.
 
-**Đáp án:** Phân quyền source authorship khác secret/operator/send capabilities. Restricted DSL/AST, no secret environment và authorization người nhận vẫn bắt buộc.
+### Exercise Z — Client Header Enables Debug Context
 
-### Bài Z — Header client yêu cầu debug context
+Sending `X-Debug-Template: true` pushes `request`, `settings`, and `env` into render context.
 
-Client gửi `X-Debug-Template: true` khiến app đưa `request`, `settings` và `env` vào render context.
+**Answer:** Critical bypass. Never allow client-controlled flags to unlock debug/secret capabilities; keep diagnostics server-controlled, authorized, audited, and secret-free.
 
-**Đáp án:** Đây là bypass nghiêm trọng. Không cho client-controlled flag cấp debug/secret capability; debug phải server-owned, authorized, audited và không chứa raw secrets.
+## 34. Template Rendering Review Checklist
 
-## 34. Checklist review khi template được render
+### A. Classification and Ownership
 
-### A. Phân loại và ownership
+- [ ] All secret classes and data owners are inventoried.
+- [ ] Public IDs/keys are distinguished from confidential credentials.
+- [ ] Ownership of each template source (app/tenant/third-party/LLM) is explicit.
+- [ ] Template source IDs and partial permissions are backend-enforced.
+- [ ] Field classification and recipient output policies exist.
+- [ ] Custom template authors lack access to platform/tenant credentials.
+- [ ] Secrets carry class-appropriate TTL, scope, and rotation policies.
+- [ ] One-time token exceptions carry dedicated purpose/recipient/expiry contracts.
 
-- [ ] Mọi secret classes và data owners đã được inventory.
-- [ ] Public IDs/keys được phân biệt với actual credentials.
-- [ ] Mỗi template có nguồn do app/tenant/third-party/LLM sở hữu rõ.
-- [ ] Template source ID/partial permission được kiểm ở backend.
-- [ ] Có field classification và output recipient policy.
-- [ ] Custom authors không tự có quyền xem platform/tenant credentials.
-- [ ] Secrets có TTL/scope/rotation strategy theo loại.
-- [ ] One-time token exceptions có purpose/recipient/expiry contract riêng.
+### B. Data Models and Context
 
-### B. Data model và context
+- [ ] Render views are allowlisted DTOs/view models, not full ORM entities.
+- [ ] `locals()`, `globals()`, `__dict__`, and unrestricted `asdict()` are eliminated.
+- [ ] `request`, `session`, `settings`, `env`, and service containers are excluded.
+- [ ] Raw refresh/access tokens, API keys, and signing keys are excluded.
+- [ ] Secret-store clients and privileged provider SDKs are excluded.
+- [ ] Field-, tenant-, and owner-level authorization runs prior to building views.
+- [ ] Purpose-specific DTOs exist for HTML, email, PDF, SSR, and one-time flows.
+- [ ] Adding new domain fields does not automatically expand output schemas.
+- [ ] Derived status flags compute backend-side without passing raw tokens.
+- [ ] Context sizes and structured types are validated with zero arbitrary expressions.
+- [ ] Data containing quotes, Unicode, and template delimiters keeps literal text semantics.
 
-- [ ] Render view là DTO/view model allowlist, không full ORM entity.
-- [ ] Không dùng `locals()`, `globals()`, `__dict__`, unrestricted `asdict()`.
-- [ ] Không pass `request`, `session`, `settings`, `env` hoặc service container.
-- [ ] Không pass raw refresh/access tokens, API keys hoặc signing keys.
-- [ ] Không pass secret store client hoặc provider SDK có quyền rộng.
-- [ ] Field/tenant/owner-level authorization trước tạo view.
-- [ ] DTO purpose-specific cho HTML, email, PDF, SSR và one-time flows.
-- [ ] New domain fields không tự thêm vào output schema.
-- [ ] Trường derived status được tính ở backend, không cần raw token.
-- [ ] Context size/structured types được validate, không có arbitrary source expression.
-- [ ] Data chứa dấu quote/Unicode/template delimiters vẫn giữ semantic text.
+### C. Engine and Helpers
 
-### C. Engine và helpers
+- [ ] Template sources are server-managed or restricted, reviewed DSLs.
+- [ ] User display text and LLM output are never compiled directly as template source.
+- [ ] Autoescape/context-safe output encoding matches every sink.
+- [ ] Helper/filter/global registries exclude `getSecret`/`getEnv`.
+- [ ] Raw DB, process, filesystem, and network helpers are excluded.
+- [ ] Dynamic includes/partials map strictly to approved IDs and tenant scope.
+- [ ] Engine versions, plugins, and loader settings are reviewed.
+- [ ] Sandboxes are never used as an excuse to pass secrets into contexts.
+- [ ] Render workers lack unneeded secret-store/network privileges.
+- [ ] CPU/memory/output/recursion quotas bound risky sources.
 
-- [ ] Template source do server quản lý hoặc restricted reviewed DSL.
-- [ ] Không compile trực tiếp user display text/LLM output.
-- [ ] Autoescape/context-safe output encoding theo sink.
-- [ ] Helpers/filter/global registry không expose `getSecret`/`getEnv`.
-- [ ] Không expose raw DB, process, filesystem, network helpers.
-- [ ] Dynamic includes/partials map tới approved IDs và tenant scope.
-- [ ] Engine/version/plugin/loader settings được review.
-- [ ] Sandbox không bị dùng làm lý do để cấp secrets vào context.
-- [ ] Render worker không có secret-store/network privileges không cần.
-- [ ] CPU/memory/output/recursion quotas phù hợp khi source có risk cao.
+### D. Browser / SSR / Frontend
 
-### D. Browser/SSR/frontend
+- [ ] SSR/bootstrap state uses explicit public DTOs.
+- [ ] Zero backend credentials in HTML bodies, hidden inputs, or attributes.
+- [ ] Context-safe JSON serializers prevent breakout into executable source.
+- [ ] Client bundles and source maps hold zero static server secrets.
+- [ ] Browser API prefetches exclude extra credential fields.
+- [ ] Cached private pages enforce user/tenant/resource scope or `no-store`.
+- [ ] XSS protections stay enforced even when no secrets reside in the DOM.
+- [ ] Client-facing signed URLs/tokens enforce TTL, scope, logging, and referrer policies.
 
-- [ ] SSR/bootstrap state là public DTO explicit.
-- [ ] Không có backend credential trong HTML body, hidden fields, attributes.
-- [ ] Context-safe JSON serializer không chèn raw user data vào executable source.
-- [ ] Client bundle/source maps không chứa static server secrets.
-- [ ] Browser API prefetch không thêm credential fields.
-- [ ] Cached private pages có user/tenant/resource scope hoặc no-store.
-- [ ] XSS output protection vẫn được kiểm dù không có secret trong DOM.
-- [ ] Signed URL/token vốn được thiết kế cho client có TTL/scope/log/referrer policy.
+### E. Email / PDF / Artifacts
 
-### E. Email/PDF/artifacts
+- [ ] Email renderers receive zero SMTP/API provider credentials.
+- [ ] Recipients are server-authorized, never derived from untrusted template text.
+- [ ] Preview sends use synthetic values and approved test recipients.
+- [ ] OTP/reset links use purpose-specific DTOs without logging or caching.
+- [ ] Email sending triggers strictly post-render/approval with idempotency.
+- [ ] PDF view schemas hold zero secrets or nested config objects.
+- [ ] PDF metadata, annotations, attachments, and temp artifacts are inspected.
+- [ ] CSV/report schemas exclude credentials and unauthorized PII.
+- [ ] Object-storage downloads enforce access checks, expiry, and cache isolation.
+- [ ] Render failures never publish partial artifacts.
+- [ ] External assets in PDFs/emails enforce URL/SSRF policies.
 
-- [ ] Email renderer không nhận provider SMTP/API credentials.
-- [ ] Recipient được server authorize, không lấy từ untrusted template text.
-- [ ] Test preview dùng synthetic values/approved recipient.
-- [ ] OTP/reset links dùng DTO purpose-specific và no logging/cache.
-- [ ] Email send chỉ sau render/approval completion; có idempotency.
-- [ ] PDF view schema không có secret/nested config object.
-- [ ] PDF metadata, annotations, attachments, temp artifacts được kiểm.
-- [ ] CSV/export column schema không có credential hoặc unauthorized PII.
-- [ ] Object storage/download links kiểm access/expiry và cache.
-- [ ] Render failure không publish partial artifact.
-- [ ] External assets trong PDF/email có URL/SSRF policy.
+### F. Logging, Monitoring, and AI
 
-### F. Logging, monitoring và AI
+- [ ] Template error responses never dump contexts, sources, or secrets.
+- [ ] Structured logs use allowlisted metadata with redaction and retention.
+- [ ] APM/error reporters do not auto-capture raw variables or token headers.
+- [ ] Metric labels exclude credentials, PII, and high-cardinality sources.
+- [ ] Renderer roles lack secret-store read access outside policy.
+- [ ] LLM prompts and tool outputs exclude unneeded secrets.
+- [ ] Retrieved documents carry zero authority to change tools or secret permissions.
+- [ ] Tool executors enforce actor, resource, operation, and destination checks.
+- [ ] Tool proposals, authorizations, and executions audit separately.
+- [ ] Security scanners/monitors never echo matched secrets onto dashboards.
 
-- [ ] Template error response không dump context/source/secrets.
-- [ ] Structured logs dùng metadata allowlist, có redaction/retention.
-- [ ] APM/error reporter không auto-capture raw variables/token headers.
-- [ ] Metrics labels không chứa credential/PII/high-cardinality source.
-- [ ] Renderer role không được secret-store read ngoài policy.
-- [ ] LLM prompt/tool result không chứa secrets không cần.
-- [ ] Retrieved documents không có authority đổi tool/secret permissions.
-- [ ] Tool executor kiểm actor/resource/operation/destination.
-- [ ] Tool proposals, authorizations và executions được audit riêng.
-- [ ] Security monitors không tự xuất matching secrets lên dashboard.
+### G. Testing and Response
 
-### G. Kiểm thử và ứng phó
+- [ ] Positive render controls verify public view rendering works accurately.
+- [ ] Context spies verify exact keys/values passed to renderers.
+- [ ] Synthetic sentinels stay absent across HTML/SSR/email/PDF/caches/logs.
+- [ ] Cross-tenant fixtures test real resources rather than nonexistent IDs alone.
+- [ ] Error/debug paths and custom helpers are tested.
+- [ ] Browser DOM tests inspect hidden attributes, hydration state, and network requests.
+- [ ] Email sender allowed/denied tests use fake ports.
+- [ ] PDF metadata and artifact download permissions have integration tests.
+- [ ] Cache invalidation and tenant scoping have regression tests.
+- [ ] Client build artifacts are re-audited across env/toolchain changes.
+- [ ] LLM/tool regressions prove zero unauthorized sends or secret disclosure.
+- [ ] Incident runbooks define revocation, rotation, evidence, and containment per severity.
+- [ ] No test is marked PASS unless it exercises the intended boundary.
+- [ ] Real credentials are never used as fixtures.
+- [ ] Runtime passes are never claimed without actually running tests.
 
-- [ ] Positive render control chứng minh view output thực sự hoạt động.
-- [ ] Context spy xác minh exact keys/values truyền tới renderer.
-- [ ] Synthetic sentinel không xuất hiện trong output/SSR/email/PDF/cache/log.
-- [ ] Cross-tenant fixtures có resource thật, không chỉ ID không tồn tại.
-- [ ] Đường error/debug và custom helper cũng được test.
-- [ ] Browser DOM tests kiểm hidden attrs/hydration/net requests.
-- [ ] Email sender allowed/denied tests với fake port.
-- [ ] PDF metadata/artifact download có integration tests.
-- [ ] Cache invalidation và tenant scoping có regression tests.
-- [ ] Client build output review chạy khi thay env/toolchain.
-- [ ] LLM/tool regression kiểm no unauthorized send/secret disclosure.
-- [ ] Incident runbook có revoke/rotate/evidence/containment theo severity.
-- [ ] Không gắn PASS cho test không đến đúng boundary.
-- [ ] Không dùng credentials thật làm fixture.
-- [ ] Chưa chạy tests thực thì không tuyên bố runtime tests PASS.
+## 35. Process for Removing This Anti-Pattern from Live Systems
 
+### Phase 1 — Inventory Secret-to-Template Dataflows
 
-## 35. Quy trình loại bỏ anti-pattern khỏi hệ thống đang vận hành
+1. Catalog template engines, loaders, environment globals, and custom helpers.
+2. List routes, GraphQL resolvers, queue workers, and email/PDF/SSR renderers.
+3. Inventory secret sources: vaults, env, credentials, sessions, app configs, SDK clients.
+4. Hunt wide object passes: `context.update(config)`, `render(**locals())`, `render(view=entity)`, `JSON.stringify(serverState)`, service container injections.
+5. Map outputs and downstream sinks: HTML/SSR, emails, PDFs, exports, CDNs, logs/APM, LLM tools.
+6. Record owners, tenant scopes, privacy classifications, template authorship, and capability tiers.
 
-### Giai đoạn 1 — Inventory secret-to-template dataflows
+Treat this as a **dataflow inventory**, not a simple grep for `secret`. Secrets hide inside connection strings, headers, signed URLs, or nested SDK objects whose names never contain "password."
 
-1. Lập danh sách template engines, loaders, environment globals và custom helpers.
-2. Liệt kê routes, GraphQL resolvers, queue workers, email/PDF/SSR renderers.
-3. Inventory secret sources: vault, environment, credentials, session, app config, SDK clients.
-4. Tìm các patterns pass object rộng: `context.update(config)`, `render(**locals())`, `render(view=entity)`, `JSON.stringify(serverState)`, service container injections.
-5. Xác định outputs/third-party sinks: HTML/SSR, email, PDF, exports, CDN, logs/APM, LLM tools.
-6. Ghi owner, tenant scope, privacy classification, template source authorship và capability tier.
+### Phase 2 — Classify Data and Set Output Policies
 
-Đây là **dataflow inventory**, không chỉ một grep `secret`. Một secret có thể ở connection string, request header, signed URL hoặc nested SDK object mà tên field không chứa “password”.
+- Classify fields as public, tenant/user-private, or confidential credentials.
+- Define intended recipients and outputs for every render operation.
+- Design explicit view schemas: `PublicCardView`, `EmailView`, `InvoicePDFView`, `PublicBootstrapState`.
+- Define structured error/log fields without context dumps.
+- Specify one-time token exceptions with purpose, TTL, and recipient contracts.
+- Separate permissions across template authors, operators, secret managers, email senders, and tool approvers.
+- Version and require approvals on sensitive schema changes.
 
-### Giai đoạn 2 — Phân loại và đặt chính sách output
+### Phase 3 — Refactor Context Builders and API Signatures
 
-- Xác định data fields nào public, nào chỉ một tenant/user, nào là credential.
-- Với mỗi render operation, xác định recipient và intended output.
-- Thiết kế DTO/view schema explicit; tách `PublicCardView`, `EmailView`, `InvoicePDFView`, `PublicBootstrapState`.
-- Quy định structured error/logging fields, không dump context.
-- Định nghĩa ngoại lệ one-time token với purpose/TTL/recipient policy.
-- Phân quyền template author, operator, secret manager, email sender và tool approver.
-- Ghi schema version/approval cho các field có tính bảo mật.
-
-### Giai đoạn 3 — Sửa context builder và API signatures
-
-**Trước:**
+**Before:**
 
 ```typescript
 // Anti-pattern.
@@ -2102,7 +2095,7 @@ async function previewProfile(account: AccountEntity, config: AppConfig) {
 }
 ```
 
-**Sau:**
+**After:**
 
 ```typescript
 type PublicProfileView = Readonly<{
@@ -2123,7 +2116,7 @@ async function previewProfile(
     accountId
   );
 
-  // Typed projection: không truyền raw entity/config.
+  // Typed projection: never pass raw entities or configs.
   const view: PublicProfileView = {
     displayName: account.displayName,
     publicHandle: account.publicHandle,
@@ -2133,32 +2126,32 @@ async function previewProfile(
 }
 ```
 
-Các interfaces trên là **hợp đồng giả định**, không phải thư viện cụ thể. Kiểm rằng `getAuthorizedProfile` thật sự enforce object-level policy và `Renderer` không có privileged globals; TypeScript types không thay runtime validation nếu data chưa đáng tin.
+These interfaces represent **conceptual contracts**, not specific libraries. Ensure `getAuthorizedProfile` genuinely enforces object policies and `Renderer` carries zero privileged globals; TypeScript annotations never enforce runtime checks on untrusted data.
 
-### Giai đoạn 4 — Thu hẹp template runtime
+### Phase 4 — Lock Down the Template Runtime
 
-- Đóng đường nhận arbitrary template source khi không có use case.
-- Tách trusted server templates khỏi tenant-custom templates.
-- Cấm/loại privileged globals/helpers/filter callbacks.
-- Chọn restricted DSL/AST allowlists khi có template authoring.
-- Không mount secret store/privileged identities vào worker.
-- Bounded resource limits cho CPU/heap/output/partials/network.
-- Template variables chỉ là data, không interpreter expression.
-- HTML autoescape/output encoding theo context.
-- URL/file/OS/DB capabilities nằm ở backend adapters với authz.
+- Close arbitrary template-source ingestion paths lacking valid use cases.
+- Separate trusted server templates from tenant-custom templates.
+- Ban/remove privileged globals, helpers, and filter callbacks.
+- Enforce restricted DSLs/AST allowlists wherever template authoring exists.
+- Remove secret stores and privileged identities from render workers.
+- Cap CPU, heap, output sizes, partials, and networking.
+- Keep template variables purely as data, never executable expressions.
+- Enforce context-specific HTML autoescaping/encoding.
+- Keep URL/file/OS/DB actions behind authorized backend adapters.
 
-### Giai đoạn 5 — Bảo vệ output và secondary sinks
+### Phase 5 — Protect Outputs and Secondary Sinks
 
-- SSR/hydration JSON qua public state schema và HTML-safe serialization.
-- Email renderer dùng typed body, provider credentials chỉ ở sender adapter.
-- PDF export kiểm metadata/attachments/temp artifacts.
-- Không cache private HTML giữa tenants.
-- Logs/APM ghi metadata allowlist, không request context.
-- Không gửi raw secrets vào LLM prompts/third-party monitors.
-- Signed URLs/OTP theo purpose/recipient/expiry/no-store.
-- Kiểm external tool destinations và output data classification.
+- Route SSR/hydration JSON through public state schemas and HTML-safe serializers.
+- Use typed bodies in email renderers while confining credentials to sender adapters.
+- Verify PDF metadata, attachments, and scratch artifacts.
+- Block cross-tenant HTML caching.
+- Limit logs/APM to allowlisted metadata without request contexts.
+- Keep raw secrets out of LLM prompts and third-party monitors.
+- Enforce purpose, recipient, expiry, and `no-store` on signed URLs/OTPs.
+- Validate external tool destinations and output classifications.
 
-### Giai đoạn 6 — Regression và synthetic sentinels
+### Phase 6 — Regression Tests and Synthetic Sentinels
 
 ```mermaid
 flowchart TD
@@ -2172,40 +2165,40 @@ flowchart TD
     F -->|"No"| H["Canary + policy monitoring"]
 ```
 
-Test ở từng tầng:
-- **Allowed:** Public value hiện đúng, template render đúng, không mất Unicode/dấu câu.
-- **Denied:** User khác tenant không có render/download.
-- **Context:** Spy nhận đúng fields, không có secret/capability.
-- **Output:** Không có sentinel trong HTML/SSR/PDF/email/cache/log.
-- **Error:** Renderer fail không dump context.
-- **Tool:** Unauthorized recipient/destination không tạo send/egress.
-- **Regression:** Domain thêm field mới không tự làm tăng view schema.
+Verify per layer:
+- **Allowed:** Public values render cleanly without corrupting Unicode or punctuation.
+- **Denied:** Cross-tenant callers get zero renders/downloads.
+- **Context:** Spies receive exact allowed fields with zero secrets/capabilities.
+- **Output:** Zero sentinels in HTML/SSR/PDF/email/cache/logs.
+- **Error:** Failing renderers emit zero context dumps.
+- **Tool:** Unauthorized recipients/destinations trigger zero sends/egress.
+- **Regression:** Adding domain fields leaves public view schemas unchanged.
 
-### Giai đoạn 7 — Rollout và kiểm lịch sử
+### Phase 7 — Rollout and Historical Review
 
-- Staging với fake credentials, synthetic tenants và restricted logging.
-- Canary theo route/tenant/region có owner.
-- Quét/đánh giá historical output artifacts nếu trước đây có leak path.
-- Rotate/revoke real credentials khi incident/risk policy yêu cầu, kết hợp key owner.
-- Theo dõi secret reads từ renderer role, context policy violations, unusual egress.
-- Có rollback/re-disable nếu new version làm lộ fields.
-- Không tạo workaround pass full config trở lại chỉ để sửa một template đang lỗi.
-- Ghi change approval, deployment version, tests thực sự chạy và remaining unknowns.
+- Test in staging using fake credentials, synthetic tenants, and restricted logging.
+- Canary roll out per route/tenant/region with clear ownership.
+- Audit historical output artifacts where leak paths previously existed.
+- Rotate/revoke real credentials with key owners per incident/risk policy.
+- Monitor secret-store reads from renderer roles, context policy violations, and anomalous egress.
+- Keep rollback/disable switches ready if new builds leak fields.
+- Never work around a failing template by passing full config back in.
+- Record approvals, deployed versions, tests actually executed, and remaining unknowns.
 
-### Giai đoạn 8 — Governance dài hạn
+### Phase 8 — Long-Term Governance
 
-- Field additions to public DTO cần code review/security classification.
-- Template helpers/partials mới cần privilege và cost review.
-- Static checks chống `locals()`/`__dict__`/raw config spread ở render calls.
-- Schema snapshots và cache/SSR integration trong CI.
-- Secret inventory và role permissions được cập nhật.
-- Review vendor/engine upgrades, debug behavior và telemetry capture defaults.
-- Incident lessons tạo regression fixtures, ownership và runbook.
-- Không coi việc không thấy secret trong screenshot là hoàn tất.
+- Require code review and classification for new public DTO fields.
+- Review new helpers/partials for privilege and resource cost.
+- Run static checks against `locals()`/`__dict__`/raw config spreads at render calls.
+- Include schema snapshots and cache/SSR integration tests in CI.
+- Keep secret inventories and role permissions current.
+- Re-audit vendor/engine upgrades, debug defaults, and telemetry capture settings.
+- Feed incident lessons into regression fixtures, ownership, and runbooks.
+- Never equate clean UI screenshots with complete remediation.
 
-## 36. Sơ đồ quyết định và các bất biến cần chứng minh
+## 36. Decision Flow and Invariants to Prove
 
-### 36.1. Một cuộc review có thể hỏi theo thứ tự
+### 36.1. Sequential Review Questions
 
 ```mermaid
 flowchart TD
@@ -2222,70 +2215,56 @@ flowchart TD
   K --> L["Test exact context + authorized output + no secret"]
 ```
 
-### 36.2. Bảng bất biến
+### 36.2. Invariant Table
 
-| Bất biến | Bằng chứng mong muốn |
+| Invariant | Desired Evidence |
 |---|---|
-| Credential không vào renderer | DTO/context spy và environment review |
-| Privileged secret accessor không vào helpers | Registry/worker identity tests |
-| Template source không do user text tự quyết | Approved loader/DSL policy |
-| Field được render có đúng người nhận | Actor/resource/output authorization |
-| HTML/SSR không chứa backend credential | Response/bootstrap/DOM tests |
-| Email renderer không giữ SMTP/API credential | Port boundaries/context assertions |
-| One-time code chỉ tới recipient đúng | Purpose/TTL/send authorization tests |
-| PDF metadata/artifacts không lộ secret | Format-specific output checks |
-| Logs/APM không capture raw context | Synthetic error-path telemetry tests |
-| Cache không leak giữa tenants | Two-tenant scoped cache integration |
-| LLM không nhận full config/credential | Prompt/data-contract inspection |
-| Tool action không tự theo untrusted source | Typed gate/denied effect tests |
-| Rendering error không publish partial output | Worker/artifact lifecycle tests |
-| Rotation xử lý historical exposure | Incident plan/key usage audit |
-| Schema thêm field mới không tự public | Exact view snapshot/review |
-| Hiệu năng và availability vẫn được bảo vệ | Output/CPU/memory/quota tests |
+| Credentials never enter renderers | DTO/context spies and environment reviews |
+| Privileged secret accessors absent from helpers | Registry/worker identity tests |
+| User text cannot dictate template source | Approved loaders/DSL policies |
+| Rendered fields authorized for recipient | Actor/resource/output authorization |
+| HTML/SSR omit backend credentials | Response/bootstrap/DOM tests |
+| Email renderers hold zero SMTP/API keys | Port boundary/context assertions |
+| One-time codes reach only verified recipients | Purpose/TTL/send authorization tests |
+| PDF metadata/artifacts leak zero secrets | Format-specific output verification |
+| Logs/APM never capture raw contexts | Synthetic error-path telemetry tests |
+| Caches never leak cross-tenant | Two-tenant scoped cache integration |
+| LLMs receive zero full configs/credentials | Prompt/data-contract inspection |
+| Tool actions cannot trust untrusted text | Typed gate/denied-effect tests |
+| Render failures never publish partial artifacts | Worker/artifact lifecycle tests |
+| Rotation addresses historical exposure | Incident plan/key-usage audits |
+| Domain model additions do not leak publicly | Exact view snapshots/reviews |
+| Availability and performance stay bounded | Output/CPU/memory/quota tests |
 
-### 36.3. Cách đánh giá trade-off
+### 36.3. Evaluating Trade-Offs
 
-Đừng bỏ hết tính năng template customization nếu có nhu cầu nghiệp vụ thực sự. Hãy **thu hẹp quyền**:
-- Custom tenant template chỉ có placeholders, conditionals/loops trên capped data.
-- Preapproved reusable partials và pure helpers.
-- No secret object/HTTP/SQL/shell calls.
-- Context của từng operation chỉ có fields được phép.
-- Worker riêng có resource budget và egress restrictions.
-- Review/approval cho thay đổi tính năng có privilege mới.
+Do not rip out template customization where genuine business demand exists—**narrow permissions instead**:
+- Limit custom tenant templates to placeholders and capped conditionals/loops.
+- Offer preapproved reusable partials and pure helpers.
+- Forbid secret objects, HTTP, SQL, and shell calls.
+- Scope each operation's context solely to authorized fields.
+- Isolate workers with tight resource budgets and egress limits.
+- Require review/approval whenever features add privileges.
 
-Ngược lại, một trang profile đơn giản không cần custom template engine hoặc secret access. **Thiết kế đơn giản nhất đáp ứng nghiệp vụ thường giảm đáng kể phạm vi sự cố.**
+Conversely, simple profile pages need zero custom template engines or secret access. **The simplest design meeting business goals sharply cuts incident blast radius.**
 
-### 36.4. Bốn câu hỏi khi thấy `render(context)`
+### 36.4. Four Questions Whenever Seeing `render(context)`
 
-1. **Ai sở hữu template source?** Có input từ user/CMS/LLM được compile không?
-2. **Context chứa gì?** Có object, secret, privileged method hoặc field vượt nhu cầu recipient không?
-3. **Output đi đâu?** HTML/SSR, email/PDF, log/cache hoặc tool/LLM?
-4. **Ai có quyền hành động?** Có backend authorization cho signer/send/DB/network không?
+1. **Who owns the template source?** Can user/CMS/LLM text be compiled?
+2. **What sits inside `context`?** Are there objects, secrets, privileged methods, or fields beyond the recipient's scope?
+3. **Where does output flow?** HTML/SSR, emails/PDFs, logs/caches, or tools/LLMs?
+4. **Who authorizes side effects?** Do backends check permissions on signing, sending, DB writes, and network calls?
 
-Nếu câu trả lời chưa rõ, cần thu hẹp context/capability và ghi phạm vi chưa xác minh; đừng giả định autoescape hoặc một sandbox là đủ.
+Whenever answers remain unclear, shrink contexts/capabilities and document unverified scope—never assume autoescaping or sandboxes suffice.
 
-## Ghi nhớ
+## Key Takeaways
 
-**“Truyền secret vào template” là anti-pattern tạo phạm vi tiếp xúc không cần thiết cho credentials và dữ liệu nhạy cảm.** Một token hoặc object có thể truy xuất token đã nằm trong render environment thì template source, helpers, debug handlers, SSR hydration, email/PDF output, caches, logs và LLM/tool chains đều trở thành những đường rò cần xem xét. **Không in secret hôm nay** không phải bằng chứng context an toàn trước thay đổi template ngày mai.
+**"Passing secrets into templates" is an anti-pattern creating unnecessary exposure for credentials and sensitive data.** Once tokens or token-fetching objects enter a render environment, template sources, helpers, debug handlers, SSR hydration, email/PDF outputs, caches, logs, and LLM/tool chains all become leak paths requiring defense. **Not printing a secret today** proves nothing against template edits tomorrow.
 
-Phòng vệ ưu tiên theo thứ tự: **không cấp raw secret/privileged capability cho renderer**; tạo **DTO allowlist theo người nhận và mục đích**, xác thực actor/resource trước render; giữ template source trusted hoặc restricted DSL; chỉ cho pure helpers; dùng backend signer/sender/secret broker với operation-level authorization. Sau đó áp output encoding/sanitization theo context, SSR/email/PDF/cache/log data controls, sandbox/resource quotas và kiểm thử.
+Defense priority order: **keep raw secrets and privileged capabilities out of renderers**; build **recipient- and purpose-specific allowlisted DTOs** backed by pre-render actor/resource authorization; enforce trusted template sources or restricted DSLs; allow only pure helpers; keep signing, sending, and secret brokering behind operation-authorized backend services. Pair with context-appropriate output encoding/sanitization, SSR/email/PDF/cache/log controls, sandboxing/quotas, and verification tests.
 
-Có ngoại lệ hợp lệ khi một tác vụ cần **gửi mã OTP hoặc URL dùng một lần** cho đúng người nhận. Đó là **controlled disclosure** với purpose/TTL/scope/no-log/no-cache, không phải lý do truyền provider API key, refresh token hoặc signing key vào email view. Một signed link cũng là bearer capability cần được bảo vệ.
+Controlled exceptions exist when delivering **OTPs or single-use links** to verified recipients—governed as **controlled disclosure** with strict purpose/TTL/scope/no-log/no-cache rules, never as an excuse to inject provider API keys, refresh tokens, or signing keys into views. Signed links themselves act as bearer capabilities requiring protection.
 
-**Kiểm thử phải quan sát đúng ranh giới:** context spy xác nhận renderer chỉ nhận fields được phép; positive control chứng minh render hoạt động; output tests kiểm HTML/SSR/email/PDF/metadata/log/cache; cross-tenant và tool tests chứng minh không có side effects ngoài quyền. Nếu phát hiện leak, cần containment, evidence, rotation/revocation phù hợp và review các artifacts đã phát hành, không chỉ đổi template string.
+**Tests must observe the exact boundaries:** context spies confirm renderers receive strictly permitted fields; positive controls confirm rendering works; output assertions span HTML/SSR/emails/PDFs/metadata/logs/caches; cross-tenant and tool tests confirm zero out-of-scope side effects. Upon discovering a leak, combine containment, evidence preservation, risk-appropriate rotation/revocation, and historical artifact checks rather than merely editing a template string.
 
-**Bất biến cuối cùng:** một template chỉ được biết **những dữ liệu tối thiểu cần trình bày cho người nhận đã được cấp quyền**, không được mang **bí mật xác thực của backend, object có khả năng truy xuất secret hoặc quyền thực thi tác vụ đặc quyền** — bất kể template dùng HTML, email, PDF, SSR, custom DSL hay nội dung do AI tạo.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Final invariant:** a template may know solely **the minimal data needed to present to an authorized recipient**, never holding **backend authentication secrets, secret-fetching objects, or privileged execution rights**—whether rendering HTML, emails, PDFs, SSR state, custom DSLs, or AI-assisted drafts.

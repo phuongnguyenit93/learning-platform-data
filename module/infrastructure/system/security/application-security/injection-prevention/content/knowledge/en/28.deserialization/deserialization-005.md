@@ -1,24 +1,24 @@
-# Gadget chain: chuỗi hành vi nguy hiểm khi deserialize dữ liệu không tin cậy
+# Gadget Chains: Dangerous Behavior Chains When Deserializing Untrusted Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **gadget**, **gadget chain**, **deserialization sink**, **object graph** và **trigger**; mô tả vì sao dữ liệu tuần tự hóa có thể làm chương trình thực thi hành vi ngoài ý định.
-2. Phân biệt **unsafe deserialization** với việc parse JSON thành cấu trúc dữ liệu đơn giản, và với các kiểu injection khác như SQL, OS command, template hoặc prompt injection.
-3. Phân tích các điểm kích hoạt trong vòng đời đối tượng như `readObject`/`readResolve`, callback trong collections, Python `pickle` hooks và PHP magic methods mà **không cần chế tạo payload khai thác**.
-4. Hiểu vai trò của **classpath, dependencies, polymorphic type metadata, plugin/autoload và quyền process** trong việc hình thành hoặc khuếch đại chuỗi gadget.
-5. Thiết kế giải pháp **loại bỏ native object deserialization từ nguồn chưa tin cậy** bằng dữ liệu có schema, DTO/record rõ kiểu và validation/authorization.
-6. Dùng các biện pháp bổ sung như **Java ObjectInputFilter**, hạn chế class, hạn mức độ sâu/kích thước/tham chiếu, sandbox và network/file restrictions — hiểu vì sao chúng **không thay thế** thiết kế an toàn.
-7. Phân biệt kiểm tra chữ ký/HMAC, dữ liệu đã được xác thực, quyền người dùng và tính an toàn của một object graph khi deserialize.
-8. Viết ma trận kiểm thử cho callback không mong muốn, class/type ngoài policy, input quá lớn, dữ liệu chéo tenant, phụ thuộc thư viện và các sink xử lý tiếp.
-9. Review luồng dữ liệu từ HTTP, cookie, queue, session, cache, file hoặc database đến deserializer và hệ quả trên hệ thống.
+1. Explain **gadget**, **gadget chain**, **deserialization sink**, **object graph**, and **trigger**; describe why serialized data can cause a program to execute unintended behavior.
+2. Distinguish **unsafe deserialization** from parsing JSON into simple data structures, and from other injection types such as SQL, OS command, template, or prompt injection.
+3. Analyze trigger points in object lifecycles such as `readObject`/`readResolve`, collection callbacks, Python `pickle` hooks, and PHP magic methods **without crafting exploit payloads**.
+4. Understand the roles of **classpath, dependencies, polymorphic type metadata, plugins/autoloading, and process privileges** in forming or amplifying gadget chains.
+5. Design solutions that **eliminate native object deserialization from untrusted sources** using schema-driven data, strongly typed DTOs/records, and validation/authorization.
+6. Apply supplemental controls such as **Java ObjectInputFilter**, class restrictions, depth/size/reference limits, sandboxing, and network/file restrictions — and understand why they **do not replace** safe design.
+7. Distinguish signature/HMAC verification, authenticated data, user permissions, and the safety of an object graph during deserialization.
+8. Write a test matrix covering unexpected callbacks, out-of-policy classes/types, oversized inputs, cross-tenant data, library dependencies, and downstream sinks.
+9. Review data flows from HTTP, cookies, queues, sessions, caches, files, or databases to deserializers and their system impacts.
 
-## 1. Khái niệm: “gadget chain” không phải một lệnh có sẵn trong payload
+## 1. Concept: A "Gadget Chain" Is Not a Built-In Command Inside the Payload
 
-**Serialization** là chuyển dữ liệu/đối tượng sang biểu diễn có thể lưu trữ hoặc truyền đi. **Deserialization** là quá trình tái tạo cấu trúc/đối tượng từ biểu diễn đó.
+**Serialization** converts data/objects into a storable or transmittable representation. **Deserialization** reconstructs structures/objects from that representation.
 
-Trong hệ thống lý tưởng, khi nhận một cấu hình dạng:
+In an ideal system, when receiving configuration like:
 
 ```json
 {
@@ -27,92 +27,92 @@ Trong hệ thống lý tưởng, khi nhận một cấu hình dạng:
 }
 ```
 
-ứng dụng chỉ muốn lấy hai **giá trị**: tên theme và cờ thông báo.
+the application only wants two **values**: the theme name and the notification flag.
 
-Nhưng một số cơ chế **native object deserialization** không chỉ đọc giá trị. Chúng có thể:
+However, some **native object deserialization** mechanisms do more than read values. They can:
 
-- Tạo instance thuộc một **class** mà stream chỉ định hoặc tác động đến việc chọn class.
-- Tái tạo **object graph** với nhiều phần tử tham chiếu nhau.
-- Gọi **lifecycle hooks/callbacks** do class hoặc serializer định nghĩa.
-- Kích hoạt hành vi gián tiếp thông qua `hashCode`, `equals`, comparator, property accessor, lazy evaluation hoặc thư viện hỗ trợ — tùy runtime/đường xử lý.
-- Sử dụng class hoặc dependency đã hiện diện trong process, thậm chí không cần nạp mã mới từ mạng.
+- Instantiate an instance of a **class** specified or influenced by the stream.
+- Reconstruct an **object graph** with interconnected elements referencing each other.
+- Invoke **lifecycle hooks/callbacks** defined by classes or the serializer.
+- Indirectly trigger behavior via `hashCode`, `equals`, comparators, property accessors, lazy evaluation, or supporting libraries — depending on the runtime/execution path.
+- Leverage classes or dependencies already present in the process, even without loading new code over the network.
 
-**Gadget** là một đoạn hành vi có sẵn trong codebase hoặc dependency có thể bị lợi dụng trong một ngữ cảnh ngoài ý định. **Gadget chain** là **một chuỗi các lời gọi/tác động** nối những gadget lại để dẫn từ điểm khởi phát sang một tác dụng nhạy cảm.
+A **gadget** is an existing piece of behavior in the codebase or a dependency that can be misused in an unintended context. A **gadget chain** is **a sequence of calls/interactions** linking those gadgets together to lead from an entry point to a sensitive side effect.
 
-Vấn đề không nằm ở việc stream nhất thiết chứa nguyên mã chương trình; nó có thể chỉ chứa **loại đối tượng và dữ liệu điều khiển**, khiến code đang tồn tại chạy theo một đường nguy hiểm.
+The issue is not that the stream necessarily contains raw program code; it may contain only **object types and control data**, causing existing code to run along a dangerous path.
 
-**Định nghĩa dùng trong bài:** Một gadget chain là đường thực thi có thể được kích hoạt khi dữ liệu không tin cậy bị diễn giải thành **cấu trúc đối tượng/hành vi**, liên kết các gadget và đi tới **sink nhạy cảm**. Nó phụ thuộc engine, thư viện, phiên bản, quyền runtime và cấu hình thực tế; không có một chain tự động chạy trên mọi ứng dụng.
+**Definition used in this lesson:** A gadget chain is an execution path that can be triggered when untrusted data is interpreted as **object structures/behavior**, chaining gadgets to reach a **sensitive sink**. It depends on the engine, libraries, versions, runtime privileges, and actual configuration; no single chain runs automatically on every application.
 
-## 2. Ranh giới tin cậy: bytes → object graph → hành vi
+## 2. Trust Boundary: Bytes -> Object Graph -> Behavior
 
 ```mermaid
 flowchart TD
     A["HTTP / cookie / queue / cache / file / DB"] --> B["Bytes/serialized value"]
-    B --> C{"Deserializer là gì?"}
+    B --> C{"What is the deserializer?"}
     C -- "Native object deserialization" --> D["Class resolution + object graph"]
     D --> E["Lifecycle hook / callback / method dispatch"]
-    E --> F["Gadget 1 → gadget 2 → ..."]
+    E --> F["Gadget 1 -> gadget 2 -> ..."]
     F --> G["File / process / network / secret / business action"]
     C -- "Data-only schema parser" --> H["Primitive data / typed DTO"]
     H --> I["Schema validation + authz + resource limits"]
-    I --> J["Business logic có kiểm soát"]
+    I --> J["Controlled business logic"]
 ```
 
-Ba câu hỏi phải kiểm tra độc lập:
+Three questions must be verified independently:
 
-1. **Ai kiểm soát serialized input?** Client, đối tác, tenant admin, cache writer, job queue hay chỉ producer được tin tưởng?
-2. **Deserializer có năng lực gì?** Chỉ parse string/number/array/map, hay còn resolve class, tạo instance và gọi code?
-3. **Kết quả có quyền gì?** Classpath, file, network, credentials, cloud metadata, tài nguyên tenant và các API nội bộ nào nằm trong phạm vi process?
+1. **Who controls the serialized input?** Client, partner, tenant admin, cache writer, job queue, or only a trusted producer?
+2. **What capabilities does the deserializer have?** Does it merely parse strings/numbers/arrays/maps, or can it resolve classes, instantiate objects, and invoke code?
+3. **What privileges does the result hold?** Which classpaths, files, networks, credentials, cloud metadata, tenant resources, and internal APIs are within the process's reach?
 
-Nếu một service có đủ quyền file/network/secret, tác động của gadget chain có thể lớn hơn nhiều so với một worker bị cô lập. Ngược lại, việc không có một dependency cụ thể có thể khiến **một chain đã biết** không hoạt động, nhưng không chứng minh mọi graph đều an toàn.
+If a service holds file/network/secret privileges, a gadget chain's impact can be far greater than in an isolated worker. Conversely, lacking a specific dependency may keep **one known chain** from working, yet does not prove all graphs are safe.
 
-## 3. Từ entry point tới sink: năm mắt xích
+## 3. From Entry Point to Sink: Five Links
 
-Một cách phân tích đơn giản:
+A straightforward way to analyze it:
 
 ```text
 Untrusted serialized bytes
   -> deserialization entry point
-  -> trigger trong quá trình tái tạo đối tượng
-  -> gadget(s) có sẵn trong classpath/dependencies
+  -> trigger during object reconstruction
+  -> gadget(s) available in classpath/dependencies
   -> privileged/side-effect sink
 ```
 
-| Thành phần | Mô tả | Ví dụ khái niệm |
+| Component | Description | Conceptual Example |
 | --- | --- | --- |
-| **Entry point** | API thực sự đọc serialized bytes | Java `ObjectInputStream.readObject`, Python `pickle.loads` |
-| **Control surface** | Phần dữ liệu attacker có thể chi phối | Object type, properties, nested graph, references |
-| **Trigger** | Sự kiện/lifecycle dẫn đến lời gọi code | `readObject`, callback trong reconstruction, magic method |
-| **Gadget** | Hành vi có sẵn với dữ liệu/call path có thể bị lạm dụng | Comparator/transformer/adapter trong một thư viện |
-| **Sink** | Tác dụng ngoài ý định hoặc nhạy cảm | Lệnh OS, HTTP request, file write, secret access, state mutation |
+| **Entry point** | API that actually reads serialized bytes | Java `ObjectInputStream.readObject`, Python `pickle.loads` |
+| **Control surface** | Portion of data controllable by an attacker | Object types, properties, nested graphs, references |
+| **Trigger** | Event/lifecycle leading to code invocation | `readObject`, reconstruction callbacks, magic methods |
+| **Gadget** | Existing behavior with abusable data/call paths | Comparator/transformer/adapter inside a library |
+| **Sink** | Unintended or sensitive side effect | OS command, HTTP request, file write, secret access, state mutation |
 
-Không phải stream nào cũng đi qua đủ năm mắt xích để khai thác. Vấn đề là **một lớp dữ liệu được cho phép chọn/định hình việc gọi code** mà người gửi chưa được quyền điều khiển.
+Not every stream traverses all five links to be exploitable. The core problem is **allowing a layer of data to select/shape code invocations** that the sender should not control.
 
-### Gadgets thường không cần được viết bởi attacker
+### Gadgets Usually Do Not Need to Be Written by the Attacker
 
-Một ứng dụng có thể chỉ gồm các class “bình thường”; tuy nhiên một thư viện dùng reflection, comparator hoặc expression evaluation có thể trở thành gadget nếu một graph không tin cậy tạo ra đường gọi phù hợp.
+An application may contain only "ordinary" classes; nevertheless, a library using reflection, comparators, or expression evaluation can become a gadget if an untrusted graph constructs a suitable call path.
 
-Điều này giải thích tại sao **thêm hoặc nâng cấp một dependency** có thể thay đổi bề mặt gadget mà không sửa đoạn code deserialization chính.
+This explains why **adding or upgrading a dependency** can change the gadget surface without modifying the main deserialization code.
 
-## 4. Trigger trong vòng đời đối tượng
+## 4. Triggers in the Object Lifecycle
 
-Trong nhiều hệ sinh thái, deserialization có khả năng gọi logic do class hoặc runtime định nghĩa.
+Across many ecosystems, deserialization can invoke class- or runtime-defined logic.
 
-| Hệ sinh thái | Hook/đường gọi cần review | Lưu ý |
+| Ecosystem | Hooks/Call Paths to Review | Notes |
 | --- | --- | --- |
-| Java native serialization | `readObject`, `readResolve`, `readExternal`, validation callbacks, class resolution | Tùy class/format; không phải mọi class đều có hooks |
-| Java collections | `hashCode`, `equals`, comparator hoặc collection reconstruction | Tùy cấu trúc, version và implementation |
-| Python `pickle` | Object reconstruction, `__reduce__`/`__reduce_ex__`, `__setstate__` và callable được chọn | Pickle là định dạng dành cho môi trường tin cậy, không phải untrusted exchange |
-| PHP `unserialize` | Magic methods như `__wakeup`/`__unserialize`, `__destruct` và code dùng object tiếp theo | Không phải mọi invocation xảy ra cùng thời điểm |
-| .NET serializers nguy hiểm | Type resolution, special constructors/callbacks, object graphs | Tùy serializer, framework và thư viện hiện diện |
-| Ruby Marshal/YAML unsafe loading | Class/object restoration và hooks tương ứng | Safe loaders và class policy phụ thuộc runtime |
-| JavaScript libraries | Custom reviver, type hydrator, prototype assignment hoặc plugin lifecycle | `JSON.parse` mặc định khác hẳn việc instantiate arbitrary classes |
+| Java native serialization | `readObject`, `readResolve`, `readExternal`, validation callbacks, class resolution | Varies by class/format; not all classes have hooks |
+| Java collections | `hashCode`, `equals`, comparators, or collection reconstruction | Depends on structure, version, and implementation |
+| Python `pickle` | Object reconstruction, `__reduce__`/`__reduce_ex__`, `__setstate__`, and selected callables | Pickle is for trusted environments, not untrusted interchange |
+| PHP `unserialize` | Magic methods like `__wakeup`/`__unserialize`, `__destruct`, and subsequent object usage code | Not all invocations happen at the same moment |
+| Dangerous .NET serializers | Type resolution, special constructors/callbacks, object graphs | Depends on serializer, framework, and loaded libraries |
+| Ruby Marshal/YAML unsafe loading | Class/object restoration and corresponding hooks | Safe loaders and class policies depend on runtime |
+| JavaScript libraries | Custom revivers, type hydrators, prototype assignment, or plugin lifecycles | Default `JSON.parse` differs completely from instantiating arbitrary classes |
 
-**Quan trọng:** Một đoạn code bị gọi khi deserialize **không tự động là lỗ hổng**. Nguy cơ phát sinh khi **người không có quyền** có thể chọn dữ liệu/cấu trúc làm hành vi nhạy cảm xảy ra mà hệ thống không dự kiến.
+**Important:** A piece of code invoked during deserialization **is not automatically a vulnerability**. Danger arises when **an unauthorized party** can pick data/structures that trigger sensitive behavior unexpectedly.
 
-## 5. Object graph là gì và vì sao chain có thể đi qua nhiều class?
+## 5. What Is an Object Graph and Why Can a Chain Cross Multiple Classes?
 
-Một object graph gồm các đối tượng liên kết bằng references:
+An object graph consists of objects linked by references:
 
 ```text
 RootObject
@@ -124,89 +124,89 @@ RootObject
            └── callable
 ```
 
-Ở tầng dữ liệu, mục đích có thể chỉ là lưu một cấu hình. Nhưng khi cơ chế deserialization tạo lại từng node, **một lớp ở sâu trong graph** có thể chạy callback hoặc được một lớp khác gọi.
+At the data level, the goal might simply be storing a configuration. Yet when the deserialization mechanism recreates each node, **a class deep inside the graph** may run a callback or be invoked by another class.
 
-Ví dụ khái niệm, **không phải payload khai thác**:
+Conceptual example, **not an exploit payload**:
 
 ```text
 Object graph restoration
-  -> class A thực hiện callback khôi phục trạng thái
-  -> class A gọi class B để sắp xếp/tính toán lại
-  -> B gọi một method trên object C
-  -> C có side effect ngoài ý định
+  -> class A executes state restoration callback
+  -> class A calls class B to sort/recompute
+  -> B invokes a method on object C
+  -> C causes an unintended side effect
 ```
 
-Một chain cần cả **đường gọi** và **dữ liệu đầu vào phù hợp**. Vì thế việc phát hiện một gadget nguy hiểm trong thư viện không đủ để kết luận nó khai thác được qua bất kỳ endpoint nào; cần xác minh dữ liệu có thể tới đúng class, trigger, version và sink hay không.
+A chain requires both **a call path** and **matching input data**. Finding a dangerous gadget in a library therefore does not suffice to conclude it is exploitable via any given endpoint; you must verify whether data can reach the right class, trigger, version, and sink.
 
-Ngược lại, việc payload thử nghiệm không làm gì **không phải bằng chứng** native deserialization an toàn với mọi serialized graph.
+Conversely, a test payload doing nothing **is not proof** that native deserialization is safe for every serialized graph.
 
-## 6. Gadget chain khác OS command injection ở điểm nào?
+## 6. How Does a Gadget Chain Differ from OS Command Injection?
 
-Cả hai đều có thể dẫn đến hành vi như chạy lệnh, nhưng **điểm chuyển dữ liệu thành quyền thực thi** khác nhau.
+Both can result in behavior such as executing commands, yet **the point where data becomes execution authority** differs.
 
-| Vấn đề | Entry point điển hình | Sai ranh giới | Phòng vệ chính |
+| Issue | Typical Entry Point | Boundary Violated | Primary Defense |
 | --- | --- | --- | --- |
-| **OS command injection** | Shell command string | Input bị diễn giải thành shell syntax | Không shell interpolation; argv/allowlist |
-| **SQL injection** | Query string | Input thay cú pháp SQL | Parameterized SQL |
-| **Template injection** | Template source | Input thành template expression | Tách template/source và data, sandbox phù hợp |
-| **Code injection** | Eval/compiler | Input thành code | Không eval input; typed dispatch |
-| **Gadget chain deserialization** | Object deserializer | Input định hình loại/graph/callback dẫn tới code đã tồn tại | Không deserialize object không tin cậy; data-only schema |
-| **Prototype pollution** | Object merge/assignment | Input sửa prototype/properties được dùng về sau | Key/schema allowlist, safe merge, null-prototype maps |
+| **OS command injection** | Shell command string | Input interpreted as shell syntax | No shell interpolation; argv/allowlist |
+| **SQL injection** | Query string | Input alters SQL syntax | Parameterized SQL |
+| **Template injection** | Template source | Input becomes template expression | Separate template/source and data, proper sandboxing |
+| **Code injection** | Eval/compiler | Input becomes code | Never eval input; typed dispatch |
+| **Gadget chain deserialization** | Object deserializer | Input shapes types/graphs/callbacks reaching existing code | Never deserialize untrusted objects; data-only schema |
+| **Prototype pollution** | Object merge/assignment | Input alters prototypes/properties used later | Key/schema allowlist, safe merge, null-prototype maps |
 
-Gadget chain có thể **đi tới OS command sink**, nhưng lỗi ban đầu không nhất thiết có shell text do attacker viết. Nó bắt đầu từ việc **một deserializer gọi code/khôi phục object graph có năng lực quá lớn**.
+A gadget chain can **reach an OS command sink**, yet the initial flaw does not necessarily contain attacker-written shell text. It starts when **a deserializer invokes code or restores an overly capable object graph**.
 
-Vì vậy, escape các ký tự `;`, `|` hoặc dấu nháy **không giải quyết được** bản chất unsafe deserialization. Phòng vệ cần thực hiện **trước khi graph có thể kích hoạt gadget**.
+Therefore, escaping characters like `;`, `|`, or quotes **cannot fix** the root cause of unsafe deserialization. Defenses must occur **before the graph can trigger gadgets**.
 
-## 7. Java native serialization: ObjectInputStream là một ranh giới nhạy cảm
+## 7. Java Native Serialization: ObjectInputStream Is a Sensitive Boundary
 
-Một anti-pattern của Java:
+A Java anti-pattern:
 
 ```java
-// KHÔNG AN TOÀN nếu bytes đến từ client, cookie, queue hoặc storage chưa tin cậy.
+// UNSAFE if bytes come from clients, cookies, queues, or untrusted storage.
 try (ObjectInputStream input = new ObjectInputStream(
         new ByteArrayInputStream(untrustedBytes))) {
     Object restored = input.readObject();
-    // Có thể đã xảy ra callback/hành vi trước khi code này kiểm tra kiểu.
+    // Callbacks/behaviors may have already executed before this type check.
     if (!(restored instanceof ExpectedMessage)) {
-        throw new IllegalArgumentException("Sai kiểu");
+        throw new IllegalArgumentException("Wrong type");
     }
 }
 ```
 
-Điểm đáng chú ý: **kiểm tra `instanceof` xảy ra sau `readObject()`**. Nếu khi đọc stream đã phát sinh class resolution, tạo graph hoặc callback thì việc kiểm tra kiểu của root object **quá muộn** để ngăn các side effects đó.
+Key point: **the `instanceof` check happens after `readObject()`**. If reading the stream already triggered class resolution, graph construction, or callbacks, checking the root object's type comes **too late** to stop those side effects.
 
-Không đủ để nói “ứng dụng chỉ cast sang `ExpectedMessage`”. Một input có thể khiến quá trình khôi phục graph thực thi công việc trước khi trả về object cuối cùng, tùy deserializer và các class được phép.
+Saying "the application casts to `ExpectedMessage` anyway" is insufficient. Input can make graph restoration execute work before returning the final object, depending on the deserializer and permitted classes.
 
-### Những hook đáng chú ý trong Java
+### Notable Hooks in Java
 
 - `private void readObject(ObjectInputStream stream)`: custom restoration logic.
-- `readResolve`: logic thay thế đối tượng sau khôi phục.
-- `readExternal` khi triển khai `Externalizable`: custom deserialization logic.
-- Các callback/validation hooks theo Java serialization.
-- Code của các thành phần phụ thuộc khi graph được tái xây dựng.
+- `readResolve`: logic replacing the object after restoration.
+- `readExternal` when implementing `Externalizable`: custom deserialization logic.
+- Validation callbacks/hooks per Java serialization.
+- Code in dependent components as the graph is reconstructed.
 
-Bài này chỉ trình bày cơ chế nhận diện ranh giới. **Không cần dựng chain chạy lệnh để chứng minh rủi ro**; trong môi trường được cấp phép, có thể dùng một class giả chỉ ghi một sự kiện vào bộ nhớ để xác minh callback được gọi trong giai đoạn deserialize.
+This lesson covers boundary identification only. **You do not need to build a command-executing chain to prove risk**; in authorized environments, a dummy class that only records an in-memory event can verify whether callbacks are invoked during deserialization.
 
-## 8. Vì sao classpath và dependencies quyết định bề mặt gadget?
+## 8. Why Do the Classpath and Dependencies Determine the Gadget Surface?
 
-Native object deserialization thường tương tác với những class đã có trong ứng dụng. Trong một Java service, tập class có thể đến từ:
+Native object deserialization commonly interacts with classes already loaded in the application. In a Java service, those classes may come from:
 
-- JDK/runtime và các API hiện diện.
-- Dependencies trực tiếp của ứng dụng.
-- **Transitive dependencies** được kéo vào từ framework.
-- Plugin hoặc module nạp động.
-- Thư viện cũ còn tồn tại dù feature tương ứng ít khi được gọi.
-- Các class do ứng dụng tự định nghĩa.
+- The JDK/runtime and available APIs.
+- Direct application dependencies.
+- **Transitive dependencies** pulled in by frameworks.
+- Plugins or dynamically loaded modules.
+- Legacy libraries still present even when the corresponding feature is rarely called.
+- Application-defined classes.
 
-Một số class có method thực hiện reflection, conversion, sorting, lifecycle hoặc gọi dịch vụ nội bộ. Nếu deserializer có thể tạo và kết hợp chúng theo dữ liệu không tin cậy, đường đi tới một **sink nhạy cảm** có thể xuất hiện.
+Some classes have methods performing reflection, conversion, sorting, lifecycle tasks, or internal service calls. If the deserializer can instantiate and combine them from untrusted data, a path to a **sensitive sink** may emerge.
 
-**Tính khả khai thác phụ thuộc version và reachability**, không chỉ dựa vào chuỗi tên thư viện. Khi cập nhật dependency, gadget có thể biến mất, thay đổi hoặc một đường mới có thể xuất hiện.
+**Exploitability depends on versions and reachability**, not merely library name strings. When updating dependencies, a gadget may disappear, change, or a new path may appear.
 
-Tuy nhiên, chỉ **nâng cấp dependency** không phải chiến lược đủ: nếu tiếp tục nhận native serialized graphs từ client và cho tạo class rộng, bạn vẫn giữ một ranh giới thiết kế rủi ro cao.
+However, **dependency upgrades alone** are not a sufficient strategy: continuing to accept native serialized graphs from clients and allowing broad class instantiation retains a high-risk design boundary.
 
-## 9. Python pickle: dữ liệu khôi phục có thể yêu cầu gọi callable
+## 9. Python Pickle: Restored Data Can Request Callable Invocation
 
-Trong Python, `pickle` được thiết kế để serialize/deserialize các đối tượng Python trong những môi trường tin cậy. Định dạng này **không an toàn khi load từ nguồn không tin cậy**.
+In Python, `pickle` is designed to serialize/deserialize Python objects in trusted environments. This format **is unsafe to load from untrusted sources**.
 
 Anti-pattern:
 
@@ -214,42 +214,42 @@ Anti-pattern:
 import pickle
 
 def load_preferences(request_bytes: bytes):
-    # KHÔNG AN TOÀN: không deserialize pickle từ HTTP request/cookie.
+    # UNSAFE: do not deserialize pickle from HTTP requests/cookies.
     return pickle.loads(request_bytes)
 ```
 
-`pickle` không chỉ đọc dictionary/string/number. Nó có thể khôi phục đối tượng dựa trên những tham chiếu/cơ chế do giao thức hỗ trợ, liên quan đến `__reduce__`, `__reduce_ex__` và các hooks khác.
+`pickle` does not just read dictionaries/strings/numbers. It can reconstruct objects via protocol-supported references/mechanisms involving `__reduce__`, `__reduce_ex__`, and other hooks.
 
-Một hiểu nhầm là “sau khi `pickle.loads` chạy xong, tôi sẽ kiểm tra kết quả có phải `dict` không”. Việc đó **không bảo vệ được hành vi xảy ra trong lúc load**.
+A common misconception is "after `pickle.loads` finishes, I'll check whether the result is a `dict`." That **does not protect against behavior executed during loading**.
 
-### Có nên tự viết Unpickler chỉ cho một vài class?
+### Should You Write a Custom Unpickler Allowing Only a Few Classes?
 
-Python cung cấp khả năng tùy biến class resolution trong `Unpickler`. Tuy vậy, tự viết allowlist không đơn giản thành việc kiểm tra root object: cần hiểu toàn bộ graph, builtins, nested types, constructor/restore behavior và mọi callable có thể được gọi.
+Python lets you customize class resolution in `Unpickler`. However, writing a safe allowlist is not as simple as checking the root object: you must understand the entire graph, builtins, nested types, constructor/restore behavior, and every callable that could be invoked.
 
-Đối với dữ liệu đi từ client/partner vào API, giải pháp ưu tiên vẫn là **không dùng pickle**. Dùng JSON/CBOR/Protobuf với schema, explicit types và resource limits, đồng thời tránh các polymorphic loaders tùy tiện.
+For data moving from clients/partners into APIs, the preferred solution remains **not using pickle**. Use JSON/CBOR/Protobuf with schemas, explicit types, and resource limits while avoiding arbitrary polymorphic loaders.
 
-Đối với mô hình ML/job cache cần pickle nội bộ, phải coi file như **mã có đặc quyền**, kiểm soát nguồn/ACL/integrity và chạy trong môi trường phù hợp, không coi “có extension `.pkl`” là bằng chứng đáng tin.
+For ML models/job caches requiring internal pickle, treat files as **privileged code**, enforce source/ACL/integrity controls and appropriate isolated execution environments, and never treat a `.pkl` extension as proof of trust.
 
-## 10. PHP unserialize: magic methods và thời điểm phát sinh side effects
+## 10. PHP Unserialize: Magic Methods and When Side Effects Occur
 
-Trong PHP, `unserialize` có thể tạo lại object và liên quan đến các hooks như `__wakeup`, `__unserialize` và `__destruct`, tùy PHP version/class/lifecycle.
+In PHP, `unserialize` can recreate objects and involve hooks such as `__wakeup`, `__unserialize`, and `__destruct`, depending on PHP version/class/lifecycle.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```php
 <?php
-// KHÔNG AN TOÀN nếu payload đến từ cookie hoặc HTTP body.
+// UNSAFE if payload comes from a cookie or HTTP body.
 $state = unserialize($requestBody);
 ?>
 ```
 
-Rủi ro không phải lúc nào cũng nằm ở lệnh ngay sau `unserialize`. Một số hành vi có thể xảy ra **trong quá trình khôi phục**; một số hành vi khác phát sinh **sau đó khi code sử dụng hoặc hủy đối tượng**.
+Risk does not always lie in the line immediately following `unserialize`. Some behaviors occur **during restoration**; others arise **later when code uses or destroys the object**.
 
-Một biện pháp phòng vệ phụ:
+A secondary defensive measure:
 
 ```php
 <?php
-// Chỉ là giới hạn bổ sung, không phải giải pháp deserialization an toàn tổng quát.
+// Supplemental restriction only, not a general-purpose safe deserialization solution.
 $data = unserialize($trustedLegacyBlob, [
     'allowed_classes' => false,
     'max_depth' => 32,
@@ -257,43 +257,43 @@ $data = unserialize($trustedLegacyBlob, [
 ?>
 ```
 
-**Cảnh báo:**
+**Warnings:**
 
-- Chỉ dùng ví dụ này cho tình huống legacy có **nguồn dữ liệu đã xác thực/được kiểm soát** và đã đánh giá format.
-- `allowed_classes => false` không tạo ra một “safe unserialize” chung. Vẫn có các rủi ro về cấu trúc, kiểu, logic, memory, version và những code paths khác.
-- Giới hạn depth là lớp resource protection, không thay quyền và tính toàn vẹn.
-- Nếu business chỉ cần mảng/cấu hình, **thay format** bằng `json_decode`, schema và kiểm tra từng trường sẽ dễ review hơn.
+- Use this example only for legacy scenarios with **authenticated/controlled data sources** and evaluated formats.
+- `allowed_classes => false` does not create a universal "safe unserialize." Structural, type, logic, memory, version, and other code-path risks remain.
+- Depth limits provide resource protection, not authorization or integrity.
+- If the business only needs arrays/configs, **switch formats** to `json_decode`, schemas, and per-field validation for easier auditing.
 
-Không cho user chỉnh serialized PHP objects trong cookie chỉ vì dữ liệu được base64-encode. Base64 là **encoding**, không phải integrity hoặc authorization.
+Do not let users tamper with serialized PHP objects in cookies just because the data is base64-encoded. Base64 is **encoding**, not integrity or authorization.
 
-## 11. .NET: legacy serializers và type resolution
+## 11. .NET: Legacy Serializers and Type Resolution
 
-Trong .NET, các serializer cho phép khôi phục **đối tượng phong phú và type metadata** có lịch sử rủi ro cao. Đặc biệt **BinaryFormatter** không được coi là một lựa chọn an toàn cho input không tin cậy; các phiên bản .NET mới đã hạn chế hoặc loại bỏ khả năng sử dụng thông thường của nó.
+In .NET, serializers that restore **rich objects and type metadata** have a high-risk history. In particular, **BinaryFormatter** is not considered safe for untrusted input; newer .NET versions have restricted or removed its regular use.
 
-Không nên xây API mới kiểu:
+Do not build new APIs like:
 
 ```csharp
-// KHÔNG AN TOÀN và chỉ minh họa legacy pattern.
+// UNSAFE and illustrates legacy patterns only.
 var formatter = new BinaryFormatter();
 object result = formatter.Deserialize(untrustedStream);
 ```
 
-Đoạn ví dụ trên **không phải khuyến nghị API hiện còn chạy được trên mọi .NET runtime**. Nó dùng để giúp nhận diện code cũ trong quá trình audit. Không giải quyết bằng cách “thêm vài class binder” rồi mặc định mọi graph an toàn.
+The snippet above **is not a recommended API that still works across all .NET runtimes**. It is shown to help spot legacy code during audits. Do not fix it by "adding a small class binder" and assuming every graph is safe.
 
-Các lựa chọn tốt hơn tùy use case:
+Better options depending on use case:
 
-- `System.Text.Json` vào DTO có schema rõ.
-- Protobuf hoặc các format có schema/contract mạnh.
-- Explicit discriminators/registry khi cần nhiều biến thể thông điệp.
-- Validation, size quotas và quyền trước khi gọi business logic.
+- `System.Text.Json` into DTOs with explicit schemas.
+- Protobuf or formats with strong schemas/contracts.
+- Explicit discriminators/registries when multiple message variants are needed.
+- Validation, size quotas, and permissions before invoking business logic.
 
-Với thư viện JSON cho phép polymorphic type metadata, vẫn phải review cấu hình: **đổi từ BinaryFormatter sang JSON nhưng để client chọn arbitrary .NET type không phải là loại bỏ mọi rủi ro**.
+Even with JSON libraries supporting polymorphic type metadata, still review configurations: **switching from BinaryFormatter to JSON while letting the client pick arbitrary .NET types does not eliminate all risk**.
 
-## 12. YAML và JSON: tên định dạng không bảo đảm “data-only”
+## 12. YAML and JSON: Format Name Does Not Guarantee "Data-Only"
 
-**JSON thông thường** có kiểu cơ bản: object, array, string, number, boolean, null. Tuy nhiên, một ứng dụng có thể thêm **polymorphic deserialization**, custom converters hoặc “type hints” để tự instantiate class theo metadata.
+**Plain JSON** has basic types: object, array, string, number, boolean, null. However, an application may add **polymorphic deserialization**, custom converters, or "type hints" to instantiate classes from metadata.
 
-Ví dụ JSON có field kiểu:
+Example JSON with a type field:
 
 ```json
 {
@@ -302,26 +302,26 @@ Ví dụ JSON có field kiểu:
 }
 ```
 
-Nếu một thư viện dùng `type` như chỉ dẫn nạp arbitrary class, ranh giới class instantiation có thể quay lại, **dù wire format là JSON**.
+If a library treats `type` as an instruction to load an arbitrary class, the class instantiation boundary can return **even though the wire format is JSON**.
 
-**YAML** cũng có khác biệt đáng kể giữa **safe loader** và unsafe object constructors:
+**YAML** also has a major distinction between **safe loaders** and unsafe object constructors:
 
 ```python
 import yaml
 
-# Chỉ đọc kiểu dữ liệu YAML thông thường, không bật custom object constructors tùy ý.
+# Reads only ordinary YAML data types, without enabling arbitrary custom object constructors.
 config = yaml.safe_load(user_yaml)
 ```
 
-`yaml.safe_load` là lựa chọn phù hợp hơn `yaml.load` với unsafe loader cho cấu hình không tin cậy, nhưng vẫn cần **schema validation, size/depth limits, alias/anchor/resource policy và quyền**. Không mặc định mọi phiên bản/thư viện đều áp cùng hạn mức.
+`yaml.safe_load` is preferable to `yaml.load` with an unsafe loader for untrusted configs, yet still requires **schema validation, size/depth limits, alias/anchor/resource policies, and authorization**. Do not assume all versions/libraries enforce the same limits.
 
-Tương tự, `json.loads` vào dictionary không tự chạy arbitrary class constructor, nhưng **custom object_hook**, type registry, ORM hydration hoặc business dispatch dựa trên key client gửi vẫn có thể tạo tác dụng ngoài hợp đồng.
+Similarly, `json.loads` into dictionaries does not invoke arbitrary class constructors on its own, yet **custom `object_hook`s**, type registries, ORM hydration, or business dispatch driven by client-sent keys can still cause out-of-contract side effects.
 
-**Thông điệp:** Format là một lớp; **cấu hình deserializer và cách ứng dụng dùng kết quả** mới quyết định liệu dữ liệu có trở thành quyền tạo object/thi hành code hay không.
+**Message:** Format is one layer; **deserializer configuration and how the application uses the result** determine whether data turns into authority to instantiate objects or run code.
 
-## 13. Polymorphic deserialization: quyền chọn type không nên trao tự do cho client
+## 13. Polymorphic Deserialization: Type Selection Must Not Be Freely Granted to Clients
 
-Một số API nhận nhiều loại sự kiện:
+Some APIs accept multiple event types:
 
 ```json
 {
@@ -330,34 +330,34 @@ Một số API nhận nhiều loại sự kiện:
 }
 ```
 
-Nhu cầu đó là chính đáng, nhưng không nên suy ra rằng client phải được gửi **tên class đầy đủ** để framework tự tạo instance.
+That requirement is legitimate, yet it does not imply clients should send **full class names** for the framework to instantiate automatically.
 
-Thiết kế phù hợp:
+Suitable design:
 
 ```text
 eventType = "order.created"
-   -> server registry tra event type đã được phép
-   -> parser có schema cố định cho OrderCreatedDto
+   -> server registry looks up permitted event type
+   -> parser with fixed schema for OrderCreatedDto
    -> validate / authorize
-   -> dispatch vào handler đã review
+   -> dispatch to reviewed handler
 ```
 
-Tránh:
+Avoid:
 
 ```text
-eventType / @type / className từ request
-   -> reflection: load class bất kỳ
-   -> instantiate đối tượng với graph không kiểm soát
-   -> callback / lifecycle methods ngoài ý định
+eventType / @type / className from request
+   -> reflection: load arbitrary class
+   -> instantiate object with uncontrolled graph
+   -> unintended callbacks / lifecycle methods
 ```
 
-Với **Jackson** trong Java, những cấu hình polymorphic default typing rộng trên dữ liệu không tin cậy từng là nguồn rủi ro đáng chú ý. Không bật chế độ kiểu **arbitrary class name từ JSON** để tiết kiệm viết dispatch code. Nếu business thật sự cần polymorphism, dùng **tập subtype cố định, discriminator enum, schema riêng và permission checks**.
+With **Jackson** in Java, broad polymorphic default typing configurations on untrusted data have historically been notable risk sources. Do not enable modes allowing **arbitrary class names from JSON** just to save writing dispatch code. If the business genuinely needs polymorphism, use **a fixed set of subtypes, a discriminator enum, separate schemas, and permission checks**.
 
-Không phải mọi JSON polymorphism đều là gadget chain. Cần xem **các class được phép, constructor/callbacks, custom deserializer, type resolver, version và nơi đối tượng được sử dụng tiếp**.
+Not every JSON polymorphism usage is a gadget chain. Inspect **permitted classes, constructors/callbacks, custom deserializers, type resolvers, versions, and downstream usage**.
 
-## 14. Vì sao kiểm tra root object sau khi load chưa đủ?
+## 14. Why Is Checking the Root Object After Loading Insufficient?
 
-Anti-pattern ở nhiều ngôn ngữ:
+A cross-language anti-pattern:
 
 ```text
 obj = dangerousDeserialize(untrustedBytes)
@@ -366,77 +366,77 @@ if type(obj) != ExpectedType:
     reject
 ```
 
-Việc kiểm tra ở dòng thứ hai có thể hợp lý để validate result, nhưng không thể thu hồi các side effects đã xảy ra **ở dòng đầu**.
+The check on line two can validate the result, yet cannot undo side effects that occurred **on line one**.
 
-Cũng tương tự với các cách “bảo vệ” chưa đủ:
+The same applies to insufficient "protections":
 
-- Chỉ kiểm tra byte prefix/magic number cho đúng format.
-- Chỉ xác nhận object root tên `Preferences` hoặc `Session`.
-- Chỉ thử bắt exception rồi coi lỗi là an toàn.
-- Chỉ quét stream để loại một số class names bằng substring.
-- Chỉ đổi extension file hoặc base64 encode dữ liệu.
-- Chỉ kiểm tra một gadget chain đã biết không hoạt động.
+- Checking only byte prefixes/magic numbers for format matching.
+- Confirming only that the root object is named `Preferences` or `Session`.
+- Catching exceptions and treating failures as safe.
+- Scanning streams to filter out a few class names by substring.
+- Changing file extensions or base64-encoding data.
+- Checking only that one known gadget chain fails to run.
 
-**Phòng vệ phải nằm trước hoặc ngay trong deserialization boundary**, và tốt nhất là **loại bỏ khả năng deserialize arbitrary object graph từ đầu**.
+**Defenses must sit before or directly inside the deserialization boundary**, and best of all is **eliminating the ability to deserialize arbitrary object graphs upfront**.
 
-## 15. Gadget chain và dependency upgrades: thay classpath có thể đổi rủi ro
+## 15. Gadget Chains and Dependency Upgrades: Changing the Classpath Changes Risk
 
-Một bản cập nhật thư viện có thể:
+A library update can:
 
-1. Loại bỏ một gadget đã biết hoặc thay đổi lifecycle callback.
-2. Đổi visibility/serialization support của một class.
-3. Thêm dependency transitively chứa các class mới.
-4. Thay cách deserialize type metadata.
-5. Thay collection/readResolve behavior giữa runtime versions.
-6. Bổ sung các cờ/filter mới, nhưng code ứng dụng chưa bật.
-7. Làm một test gadget cũ không còn tái hiện, trong khi sink native deserialize vẫn hiện diện.
+1. Remove a known gadget or alter a lifecycle callback.
+2. Change visibility/serialization support of a class.
+3. Transitively pull in dependencies containing new classes.
+4. Change how type metadata is deserialized.
+5. Alter collection/`readResolve` behavior across runtime versions.
+6. Add new flags/filters that application code has not enabled yet.
+7. Make an old test gadget stop reproducing while the native deserialization sink remains exposed.
 
-Vì vậy, **SCA/CVE scanning và dependency upgrades là cần thiết nhưng chưa đủ**. Chúng hỗ trợ xử lý các chain đã biết, không chứng minh ứng dụng an toàn với mọi serialized graph.
+Therefore, **SCA/CVE scanning and dependency upgrades are necessary but insufficient**. They address known chains, without proving the application is safe against all serialized graphs.
 
-Kiểm soát ưu tiên:
+Priority controls:
 
-- **Inventory** mọi native deserialization sink.
-- Kiểm tra **reachability** của dữ liệu không tin cậy tới sink.
-- Thay bằng data-only schema khi có thể.
-- Nếu legacy bắt buộc giữ, hạn chế class graph, resource, process capabilities và migration deadline.
-- Chạy regression sau update với các **benign callback probes**, dữ liệu không hợp lệ và resource-limits tests.
+- **Inventory** every native deserialization sink.
+- Check **reachability** of untrusted data to sinks.
+- Replace with data-only schemas whenever possible.
+- If legacy must remain, constrain class graphs, resources, process capabilities, and migration deadlines.
+- Run regressions after updates using **benign callback probes**, invalid data, and resource-limit tests.
 
-## 16. Các hậu quả có thể xuất hiện ở cuối chain
+## 16. Potential Consequences at the End of a Chain
 
-Một gadget chain có thể dẫn đến nhiều nhóm tác động, tùy code hiện diện:
+A gadget chain can lead to multiple impact categories depending on existing code:
 
-| Sink/hậu quả | Ví dụ mức khái niệm | Phòng vệ liên quan |
+| Sink/Consequence | Conceptual Example | Related Defense |
 | --- | --- | --- |
-| **Code execution** | Một callback cuối có thể gọi API thực thi code/process | Loại unsafe deserialization, least privilege |
-| **File access** | Đọc/ghi đường dẫn bằng quyền service | Filesystem sandbox, mount read-only |
-| **Network/SSRF** | Tạo request HTTP tới địa chỉ ngoài policy | Egress restrictions, URL policy, network isolation |
-| **Secrets access** | Đọc credentials mà process nhìn thấy | Secret minimization, environment isolation |
-| **Data mutation** | Gọi service/ORM operation sai quy trình | Authorization, transactional policy |
-| **Denial of service** | Tạo graph rất sâu, nhiều references, callback tốn CPU | Byte/depth/reference/time quotas |
-| **Authentication bypass** | Khôi phục session/user object mà không xác thực tính hợp lệ | Server-side session/claims validation |
-| **Logging/telemetry** | Dữ liệu làm sai log, xuất CSV nguy hiểm | Structured logs, spreadsheet-aware output |
+| **Code execution** | A final callback invokes code/process execution APIs | Eliminate unsafe deserialization, least privilege |
+| **File access** | Reads/writes paths under service permissions | Filesystem sandbox, read-only mounts |
+| **Network/SSRF** | Issues HTTP requests to out-of-policy addresses | Egress restrictions, URL policy, network isolation |
+| **Secrets access** | Reads credentials visible to the process | Secret minimization, environment isolation |
+| **Data mutation** | Triggers out-of-workflow service/ORM operations | Authorization, transactional policies |
+| **Denial of service** | Constructs deep graphs, many references, CPU-heavy callbacks | Byte/depth/reference/time quotas |
+| **Authentication bypass** | Restores session/user objects without verifying validity | Server-side sessions/schema-validated claims |
+| **Logging/telemetry** | Corrupts logs, exports dangerous CSVs | Structured logs, spreadsheet-aware output |
 
-Không nên chỉ đặt tiêu chí “có chạy shell command hay không”. Một endpoint deserialize cookie rồi ghi sai tenant state, gửi HTTP tới internal service hoặc làm cạn RAM **cũng có thể là lỗi nghiêm trọng**.
+Do not make "does it run a shell command?" the sole criterion. An endpoint deserializing a cookie to corrupt tenant state, hit internal services, or exhaust RAM **can also be a severe vulnerability**.
 
-## 17. Những nguồn serialized input thường bị xem nhầm là tin cậy
+## 17. Serialized Input Sources Commonly Mistaken for Trusted
 
-| Nguồn | Vì sao có thể không tin cậy? | Kiểm soát |
+| Source | Why Might It Be Untrusted? | Control |
 | --- | --- | --- |
-| HTTP body/query | Client chủ động điều khiển | Data-only format, schema |
-| Cookie/session token | Browser có thể sửa nếu không có integrity; kể cả ký đúng vẫn cần đánh giá | Server-side session, signed claims có schema |
-| File upload | Người gửi kiểm soát bytes | MIME/type inspection, không native deserialize |
-| Message queue | Producer khác/tenant/job có thể ghi hoặc replay | Producer auth, schema, message ACL |
-| Database | Trường được user hoặc plugin ghi trước đó | Trace provenance, validate tại điểm dùng |
-| Cache/Redis | Cache key hoặc payload có thể bị poisoning/misconfiguration | ACL, scoped keys, typed payload |
-| Third-party integration | Đối tác có thể lỗi, bị xâm nhập hoặc không cùng trust level | Contract, verification, validation |
-| CI artifact/ML model | Artifact có thể chứa serialized object/code | Provenance, signing, isolated builds/runs |
-| RPC/session replication | Một node hoặc network hop có thể không đáng tin tuyệt đối | mTLS, authorization, versioned schema |
+| HTTP body/query | Actively controlled by client | Data-only format, schema |
+| Cookie/session token | Browser can modify without integrity; even when signed, evaluate carefully | Server-side session, schema-validated signed claims |
+| File upload | Sender controls bytes | MIME/type inspection, no native deserialization |
+| Message queue | Other producers/tenants/jobs may write or replay | Producer auth, schema, message ACL |
+| Database | Field previously written by user or plugin | Trace provenance, validate at point of use |
+| Cache/Redis | Cache keys or payloads can suffer poisoning/misconfiguration | ACL, scoped keys, typed payloads |
+| Third-party integration | Partner may have bugs, be compromised, or differ in trust level | Contract, verification, validation |
+| CI artifact/ML model | Artifact can carry serialized objects/code | Provenance, signing, isolated builds/runs |
+| RPC/session replication | A node or network hop may not be fully trustworthy | mTLS, authorization, versioned schemas |
 
-**Dữ liệu đã được lưu vào DB không tự trở nên an toàn.** Một tác nhân có thể điều chỉnh giá trị ở thời điểm A, rồi background job có nhiều quyền hơn deserialize ở thời điểm B — đây là đường **second-order deserialization**.
+**Data stored in a DB does not automatically become safe.** One actor may adjust a value at time A, and a higher-privilege background job deserializes it at time B — a **second-order deserialization** path.
 
-## 18. Chữ ký, HMAC và mã hóa: kiểm tra tính toàn vẹn không thay deserializer an toàn
+## 18. Signatures, HMACs, and Encryption: Integrity Checks Do Not Replace Safe Deserializers
 
-Một hệ thống có thể muốn ký serialized bytes bằng HMAC trước khi dùng lại:
+A system may sign serialized bytes with HMAC before reusing them:
 
 ```text
 serialized data
@@ -446,20 +446,20 @@ serialized data
   -> deserialize
 ```
 
-**Verify chữ ký/MAC trước khi xử lý** là kiểm soát quan trọng đối với tính toàn vẹn và nguồn gửi, nhưng chưa phải chứng minh object graph an toàn:
+**Verifying signatures/MACs before processing** is a critical integrity and origin control, yet does not prove the object graph is safe:
 
-1. Key bị lộ hoặc producer được cấp quyền quá rộng có thể tạo payload hợp lệ về chữ ký.
-2. Một producer **được xác thực** vẫn có thể không có quyền quyết định class graph hoặc gọi hành vi của consumer.
-3. Dữ liệu ký trước đây có thể trở nên nguy hiểm khi dependency/runtime thay đổi.
-4. Replay hoặc token cũ có thể còn chữ ký hợp lệ nhưng đã hết quyền/ngữ nghĩa.
-5. Mã hóa giữ bí mật bytes, không chứng minh dữ liệu có schema đúng.
-6. Một chữ ký không thay phân quyền tenant/field/action khi consumer sử dụng kết quả.
+1. Leaked keys or overly privileged producers can yield validly signed payloads.
+2. An **authenticated** producer still may not be authorized to choose class graphs or trigger consumer behavior.
+3. Previously signed data can become dangerous after dependency/runtime changes.
+4. Replays or old tokens may retain valid signatures after permissions/semantics expire.
+5. Encryption protects byte confidentiality, without proving the data matches a valid schema.
+6. A signature does not replace tenant/field/action authorization when the consumer uses the result.
 
-Nếu buộc nhận một artifact thực sự được xây bởi producer đáng tin, cần hợp đồng về **producer identity, object types, version, expiry, replay, capability của consumer và resource limits**. Phần lớn luồng client-facing vẫn nên sử dụng **data-only format** chứ không chọn native object serialization.
+If an artifact built by a trusted producer must be accepted, define contracts for **producer identity, object types, versions, expiry, replay, consumer capabilities, and resource limits**. Most client-facing flows should still use **data-only formats** rather than native object serialization.
 
-## 19. Thiết kế thay thế: dữ liệu có schema, không phải object graph tùy ý
+## 19. Alternative Design: Schema-Validated Data Instead of Arbitrary Object Graphs
 
-Với một API cần nhận **cài đặt hiển thị**, lựa chọn an toàn hơn là:
+For an API receiving **display preferences**, a safer option is:
 
 ```json
 {
@@ -469,37 +469,37 @@ Với một API cần nhận **cài đặt hiển thị**, lựa chọn an toàn
 }
 ```
 
-Luồng mong muốn:
+Desired flow:
 
 ```text
 Request bytes
   -> size/encoding/content-type limit
   -> data-only JSON parser
   -> validate keys, types, enum, length
-  -> authenticate/authorize action và resource
-  -> tạo immutable DTO/domain value
-  -> business logic theo flow đã review
+  -> authenticate/authorize action and resource
+  -> construct immutable DTO/domain value
+  -> business logic per reviewed flow
 ```
 
-Một DTO không phải “gadget-free” chỉ vì nó đến từ JSON; điều quan trọng là **đường parse không tự instantiate arbitrary class và không kích hoạt callbacks tùy ý từ metadata do client điều khiển**.
+A DTO is not "gadget-free" merely because it originates from JSON; what matters is that **the parse path does not instantiate arbitrary classes or trigger arbitrary callbacks from client-controlled metadata**.
 
-Nếu có nhiều loại sự kiện, dùng discriminator **enum/registry do code sở hữu**:
+When multiple event types exist, use a **code-owned enum/registry discriminator**:
 
-| Event ID | DTO cố định | Quyền cần có |
+| Event ID | Fixed DTO | Required Permission |
 | --- | --- | --- |
-| `profile.theme.changed` | `ThemeChangedDto` | Quyền sửa profile |
-| `order.note.added` | `OrderNoteDto` | Quyền trên order |
-| `notification.read` | `ReadNotificationDto` | Chủ sở hữu notification |
+| `profile.theme.changed` | `ThemeChangedDto` | Permission to edit profile |
+| `order.note.added` | `OrderNoteDto` | Permission on order |
+| `notification.read` | `ReadNotificationDto` | Notification owner |
 
-Không cần cho client gửi một chuỗi như `"class":"com.vendor.AnyObject"` để framework tự tạo type tương ứng.
+Do not let clients send strings like `"class":"com.vendor.AnyObject"` for the framework to instantiate automatically.
 
-### Validation khác authorization
+### Validation Differs from Authorization
 
-Một `theme` có giá trị `dark` đúng schema nhưng user A không được cập nhật profile của user B. Phải kiểm tra **ai có quyền tác động đến object**. Parsing thành công không chứng minh quyền.
+A `theme` value of `dark` is schema-valid, yet user A must not update user B's profile. Check **who has permission to affect the object**. Successful parsing does not prove authorization.
 
-## 20. Python: JSON và dataclass thay pickle từ request
+## 20. Python: JSON and Dataclasses Instead of Request Pickle
 
-Ví dụ parser chỉ nhận ba trường:
+Example parser accepting only three fields:
 
 ```python
 import json
@@ -517,16 +517,16 @@ def reject_duplicate_pairs(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("JSON có key lặp")
+            raise ValueError("Duplicate JSON key")
         result[key] = value
     return result
 
 def reject_nonfinite(value):
-    raise ValueError("JSON number không hợp lệ")
+    raise ValueError("Invalid JSON number")
 
 def parse_preferences(raw: bytes) -> Preferences:
     if type(raw) is not bytes or len(raw) > MAX_BYTES:
-        raise ValueError("Payload sai kiểu hoặc quá lớn")
+        raise ValueError("Payload wrong type or too large")
 
     obj = json.loads(
         raw,
@@ -537,36 +537,36 @@ def parse_preferences(raw: bytes) -> Preferences:
     if type(obj) is not dict or set(obj) != {
         "schemaVersion", "theme", "notifications"
     }:
-        raise ValueError("Schema không hợp lệ")
+        raise ValueError("Invalid schema")
 
-    # bool là subclass của int trong Python, nên dùng type(...) is int.
+    # bool is a subclass of int in Python, so use type(...) is int.
     if type(obj["schemaVersion"]) is not int or obj["schemaVersion"] != 1:
-        raise ValueError("Schema version không hỗ trợ")
+        raise ValueError("Unsupported schema version")
 
     theme = obj["theme"]
     notifications = obj["notifications"]
     if type(theme) is not str or theme not in {"light", "dark"}:
-        raise ValueError("Theme không hợp lệ")
+        raise ValueError("Invalid theme")
     if type(notifications) is not bool:
-        raise ValueError("notifications phải là boolean")
+        raise ValueError("notifications must be boolean")
 
     return Preferences(1, theme, notifications)
 ```
 
-Tính chất bảo vệ:
+Protective properties:
 
-1. Input chỉ là **JSON data**, không dùng `pickle.loads`.
-2. Giới hạn bytes trước khi parse.
-3. Duplicate keys bị từ chối, tránh hai hệ thống diễn giải object khác nhau.
-4. Fields, types và enum được kiểm tra tường minh.
-5. `dataclass(frozen=True)` mô tả contract; không phải cơ chế authorization.
-6. Không có field chọn class hoặc callable từ client.
+1. Input is **JSON data** only; `pickle.loads` is not used.
+2. Bytes are bounded before parsing.
+3. Duplicate keys are rejected, preventing two systems from interpreting objects differently.
+4. Fields, types, and enums are explicitly checked.
+5. `dataclass(frozen=True)` describes the contract; it is not an authorization mechanism.
+6. No field lets clients choose classes or callables.
 
-**Giới hạn:** Payload nhỏ và có byte cap làm giảm nguy cơ tài nguyên, nhưng JSON parser vẫn cần resource budgets phù hợp nếu áp dụng cho tài liệu phức tạp hơn. Service phải xác minh **principal và quyền trên profile** riêng.
+**Limitations:** Small payloads and byte caps reduce resource risks, yet JSON parsers still need appropriate resource budgets if applied to complex documents. The service must verify **principal and profile permissions** separately.
 
-## 21. Java: typed DTO/record và Jackson không bật arbitrary typing
+## 21. Java: Typed DTOs/Records and Jackson Without Arbitrary Typing
 
-Một mô hình Java nhận JSON thành DTO cụ thể:
+A Java model accepting JSON into a concrete DTO:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -581,32 +581,32 @@ public final class PreferenceInput {
     public record Preferences(String theme, Boolean notifications) {
         public Preferences {
             if (!Set.of("light", "dark").contains(theme)) {
-                throw new IllegalArgumentException("Theme không hợp lệ");
+                throw new IllegalArgumentException("Invalid theme");
             }
             if (notifications == null) {
-                throw new IllegalArgumentException("Thiếu notifications");
+                throw new IllegalArgumentException("Missing notifications");
             }
         }
     }
 
     public static Preferences read(byte[] raw) throws Exception {
         if (raw == null || raw.length > 4096) {
-            throw new IllegalArgumentException("JSON quá lớn");
+            throw new IllegalArgumentException("JSON too large");
         }
         return MAPPER.readValue(raw, Preferences.class);
     }
 }
 ```
 
-Ở đây `Preferences.class` được server cố định. Không bật broad polymorphic default typing để client chọn class bất kỳ. Unknown fields bị từ chối; record constructor validate các giá trị.
+Here `Preferences.class` is fixed by the server. Broad polymorphic default typing letting clients pick arbitrary classes is not enabled. Unknown fields are rejected; the record constructor validates values.
 
-**Điều cần bổ sung khi triển khai:** version/schema, duplicate keys, required fields, JSON nesting depth, charsets và authorization theo use case; cách cấu hình các giới hạn phụ thuộc phiên bản thư viện. Một DTO có constructor hoặc custom deserializer làm I/O vẫn có thể mang side effect, vì vậy **DTO nhận dữ liệu ngoài nên đơn giản và không thực hiện I/O khi parse**.
+**Additions needed in deployment:** versioning/schema, duplicate keys, required fields, JSON nesting depth, charsets, and per-use-case authorization; how limits are configured depends on library version. A DTO whose constructor or custom deserializer performs I/O can still carry side effects, so **external-input DTOs should remain simple and perform zero I/O while parsing**.
 
-## 22. Java ObjectInputFilter: chỉ là phòng vệ phụ cho legacy
+## 22. Java ObjectInputFilter: Only a Secondary Defense for Legacy
 
-Nếu một hệ thống cũ bắt buộc còn dùng Java native serialization, `ObjectInputFilter` có thể hạn chế class và độ phức tạp stream **trong khi deserialize**, thay vì chỉ kiểm tra root object sau đó.
+If a legacy system must still use Java native serialization, `ObjectInputFilter` can restrict classes and stream complexity **during deserialization**, instead of only checking the root object afterward.
 
-Ví dụ skeleton cho nguồn **nội bộ đã kiểm soát**, với class minh họa `ApprovedEnvelope`:
+Skeleton example for a **controlled internal source**, with an illustrative `ApprovedEnvelope` class:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -618,7 +618,7 @@ public final class LegacyReader {
 
     public static ApprovedEnvelope read(byte[] bytes) throws Exception {
         if (bytes == null || bytes.length > MAX_BYTES) {
-            throw new IllegalArgumentException("Stream quá lớn");
+            throw new IllegalArgumentException("Stream too large");
         }
 
         ObjectInputFilter filter = info -> {
@@ -644,7 +644,7 @@ public final class LegacyReader {
             in.setObjectInputFilter(filter);
             Object result = in.readObject();
             if (!(result instanceof ApprovedEnvelope envelope)) {
-                throw new IllegalArgumentException("Sai kiểu");
+                throw new IllegalArgumentException("Wrong type");
             }
             return envelope;
         }
@@ -652,44 +652,44 @@ public final class LegacyReader {
 }
 ```
 
-**Chỉ minh họa khái niệm:** `ApprovedEnvelope` phải được định nghĩa và review. Bộ lọc trên có thể từ chối dữ liệu hợp lệ nếu graph chứa class/array ngoài danh sách. Kiểm thử trên **JDK và object graph thực tế**, không sao chép như một lớp bảo đảm phổ quát.
+**Conceptual illustration only:** `ApprovedEnvelope` must be defined and reviewed. The filter above may reject valid data if the graph contains classes/arrays outside the list. Test against the **actual JDK and object graph**, rather than copying it as a universal guarantee.
 
-Giới hạn:
+Limitations:
 
-1. Filter không bảo đảm mọi loại data/class đều được báo qua cùng cách.
-2. `serialClass() == null` và `UNDECIDED` không có nghĩa được chứng minh an toàn.
-3. Một class allowlisted vẫn có thể chứa `readObject` hoặc callback nguy hiểm.
-4. Phải áp filter **trước `readObject`**, và tất cả entry points phải có policy tương thích.
-5. `maxdepth`/references/bytes/array limits không thay CPU, RAM hoặc side effect budgets.
-6. Không mở wildcard lớn như toàn bộ Java runtime/dependencies để giải quyết false rejects mà chưa review graph.
-7. Không dùng filter như lý do để nhận arbitrary serialized bytes **từ Internet**; ưu tiên chuyển sang DTO có schema.
+1. Filters do not guarantee all data/class types are reported identically.
+2. `serialClass() == null` and `UNDECIDED` do not imply proven safety.
+3. An allowlisted class can still contain dangerous `readObject` or callback logic.
+4. Apply the filter **before `readObject`**, and ensure all entry points have compatible policies.
+5. `maxdepth`/references/bytes/array limits do not replace CPU, RAM, or side-effect budgets.
+6. Never open large wildcards like the entire Java runtime/dependencies to silence false rejects without reviewing the graph.
+7. Never use a filter as an excuse to accept arbitrary serialized bytes **from the Internet**; prefer migrating to schema-validated DTOs.
 
-## 23. PHP: thay unserialize bằng JSON và validation
+## 23. PHP: Replace Unserialize with JSON and Validation
 
-Với cấu hình giao diện, tránh nhận PHP serialized objects:
+For UI configurations, avoid accepting PHP serialized objects:
 
 ```php
 <?php
 function parsePreferences(string $json): array {
     if (strlen($json) > 4096) {
-        throw new InvalidArgumentException("Input quá lớn");
+        throw new InvalidArgumentException("Input too large");
     }
 
-    // Decode thành object để phân biệt JSON object với JSON array.
+    // Decode as object to distinguish JSON objects from JSON arrays.
     $obj = json_decode($json, false, 16, JSON_THROW_ON_ERROR);
     if (!is_object($obj)) {
-        throw new InvalidArgumentException("Root phải là JSON object");
+        throw new InvalidArgumentException("Root must be a JSON object");
     }
 
     $keys = array_keys(get_object_vars($obj));
     sort($keys);
     if ($keys !== ['notifications', 'theme']) {
-        throw new InvalidArgumentException("Trường không hợp lệ");
+        throw new InvalidArgumentException("Invalid fields");
     }
 
     if (!in_array($obj->theme, ['light', 'dark'], true) ||
         !is_bool($obj->notifications)) {
-        throw new InvalidArgumentException("Sai kiểu hoặc giá trị");
+        throw new InvalidArgumentException("Wrong type or value");
     }
 
     return [
@@ -700,77 +700,77 @@ function parsePreferences(string $json): array {
 ?>
 ```
 
-Đây là ví dụ **data-only**, có giới hạn độ sâu JSON và schema. Khi triển khai production, vẫn phải xử lý duplicate keys, UTF-8, schema version, resource limits và authorization. Việc đổi sang JSON chỉ hữu ích khi không tự thêm class loader/custom constructor từ metadata.
+This is a **data-only** example with JSON depth and schema bounds. In production, still handle duplicate keys, UTF-8, schema versioning, resource limits, and authorization. Switching to JSON only helps when you do not add class loaders or custom constructors driven by metadata.
 
-## 24. Các định dạng không có cùng năng lực
+## 24. Formats Do Not Share the Same Capabilities
 
-| Định dạng/cơ chế | Tính chất cơ bản | Cần rà soát |
+| Format/Mechanism | Core Characteristics | Must Review |
 | --- | --- | --- |
-| JSON data-only | Map/array/string/number/bool/null | Polymorphism, reviver, input size và quyền |
-| Protobuf/Avro | Typed fields và schema | Dynamic type registry, decode limits |
+| Data-only JSON | Map/array/string/number/bool/null | Polymorphism, revivers, input size, and permissions |
+| Protobuf/Avro | Typed fields and schemas | Dynamic type registries, decode limits |
 | CBOR/MessagePack | Binary data structures | Extensions/custom object types, quotas |
 | XML | Document tree | XXE/DTD, XSLT/XInclude, object binding |
-| YAML | Config, tags, aliases | Unsafe constructors và alias/resource explosion |
-| Python pickle | Python object reconstruction | Không load untrusted data |
-| Java native serialization | Object graph và lifecycle hooks | Không `readObject` từ client |
-| PHP unserialize | PHP object + magic methods | Không `unserialize` trên untrusted data |
-| Legacy .NET BinaryFormatter | Object graph/type resolution | Không dùng cho untrusted data, migrate |
-| Cache snapshot/model artifact | Runtime objects/state | Provenance, trusted producer, sandbox |
+| YAML | Config, tags, aliases | Unsafe constructors and alias/resource explosion |
+| Python pickle | Python object reconstruction | Do not load untrusted data |
+| Java native serialization | Object graphs and lifecycle hooks | Never `readObject` from clients |
+| PHP unserialize | PHP objects + magic methods | Never `unserialize` on untrusted data |
+| Legacy .NET BinaryFormatter | Object graph/type resolution | Do not use for untrusted data; migrate |
+| Cache snapshot/model artifact | Runtime objects/state | Provenance, trusted producers, sandboxing |
 
-JSON hoặc Protobuf không tự bảo đảm an toàn nếu ứng dụng cho client định nghĩa **class metadata, polymorphic dispatch hoặc behavior của downstream processor**. Điều quyết định là **contract có kiểu và cấu hình parser**.
+JSON or Protobuf does not automatically guarantee safety if the application lets clients define **class metadata, polymorphic dispatch, or downstream processor behavior**. What decides safety is **a typed contract and parser configuration**.
 
-## 25. Vì sao class allowlist chưa đủ?
+## 25. Why Is a Class Allowlist Not Enough?
 
-Một class allowlist là biện pháp hữu ích để hạn chế reachable types, nhưng không trả lời:
+A class allowlist is a useful measure to restrict reachable types, yet it does not answer:
 
-- Class trong allowlist có `readObject`, `readResolve` hoặc custom callbacks không?
-- Collections được phép có dùng comparator/`hashCode`/`equals` khi restore không?
-- Constructor hoặc setter của DTO có gọi file/network/DB không?
-- Field như URL/path/command có được một code path khác dùng sau đó không?
-- Có subtype/wildcard làm mở rộng tập class không?
-- Type metadata có thể ảnh hưởng dispatch ngoài phạm vi business không?
-- Dependency version mới đã được review lại chưa?
+- Does the allowlisted class have `readObject`, `readResolve`, or custom callbacks?
+- Do permitted collections use comparators/`hashCode`/`equals` during restoration?
+- Do DTO constructors or setters call files/networks/DBs?
+- Are fields like URLs/paths/commands used by another code path afterward?
+- Are there subtypes/wildcards expanding the class set?
+- Can type metadata affect dispatch outside business scope?
+- Have new dependency versions been re-reviewed?
 
-Một **class được phép không đồng nghĩa hành vi của nó vô hại**. Loại bỏ side effects trong restoration, dùng schema, giới hạn quyền runtime và migration away from native formats vẫn là hướng bền vững.
+An **allowed class does not mean its behavior is harmless**. Removing restoration side effects, using schemas, limiting runtime privileges, and migrating away from native formats remain the sustainable path.
 
-## 26. Resource limits, process isolation và quyền tối thiểu
+## 26. Resource Limits, Process Isolation, and Least Privilege
 
-Unsafe deserialization còn có thể gây DoS do object graph quá sâu, nhiều references, arrays lớn, recursive callbacks hoặc nhiều jobs đồng thời.
+Unsafe deserialization can also cause DoS via overly deep object graphs, excessive references, large arrays, recursive callbacks, or concurrent jobs.
 
-| Tầng | Cơ chế |
+| Layer | Mechanism |
 | --- | --- |
-| HTTP/queue/file | Byte limit, content type, provenance, rate limits |
-| Deserializer | Graph depth, ref count, array/string size, class filter |
-| Worker | CPU/RAM/time/concurrency quotas, khả năng kill |
-| Filesystem | Read-only, mount giới hạn, không ghi source/config |
-| Network | Egress deny-by-default hoặc allowlist tối thiểu |
-| Secrets | Không cấp credentials không cần thiết |
+| HTTP/queue/file | Byte limits, content types, provenance, rate limits |
+| Deserializer | Graph depth, ref count, array/string sizes, class filters |
+| Worker | CPU/RAM/time/concurrency quotas, terminability |
+| Filesystem | Read-only, restricted mounts, no writing source/configs |
+| Network | Deny-by-default egress or minimal allowlist |
+| Secrets | Omit unnecessary credentials |
 | Business | Object/tenant/action authorization |
-| Output | Max DTO, file/network effects và result size |
-| Retry | Bounded attempts, idempotency và dead-letter queue |
-| Logging | Không in raw serialized bytes/secret |
+| Output | Max DTOs, file/network effects, and result size |
+| Retry | Bounded attempts, idempotency, and dead-letter queues |
+| Logging | Do not print raw serialized bytes/secrets |
 
-Nếu một luồng legacy chưa bỏ được, hãy đưa nó vào **worker process/container** quyền thấp; kết quả gửi ra bằng **data-only DTO**. Đây là phòng vệ chiều sâu, không làm native deserialization trở thành thiết kế phù hợp cho input từ Internet.
+If a legacy flow cannot yet be removed, place it in a **low-privilege worker process/container**; emit results as **data-only DTOs**. This is defense in depth, not making native deserialization a sound design for Internet input.
 
-**Không fail open** bằng cách thử deserializer khác ít hạn chế hơn khi strict parser báo lỗi. Với dữ liệu cũ, migration cần là quy trình riêng, có provenance và isolation.
+**Never fail open** by trying another less-restricted deserializer when a strict parser errors. For old data, migration must be a dedicated process with provenance and isolation.
 
-## 27. Kiểm thử gadget chain an toàn bằng callback vô hại
+## 27. Testing Gadget Chains Safely Using Harmless Callbacks
 
-Không cần dựng payload thực thi lệnh để chứng minh một trust boundary sai. Có thể dùng:
+You do not need a command-executing payload to prove a broken trust boundary. Use:
 
-- Test class chỉ tăng **counter trong bộ nhớ** khi hook restore được gọi.
-- Fake network/file service ghi nhận **số lần invocation**, không thực hiện I/O bên ngoài.
-- Serialized graph giả vượt depth/reference limits.
-- Type/class name ngoài registry.
-- Dữ liệu của tenant A/B bằng fixture, không dùng secret thật.
-- Malformed input và retry/fallback behavior.
-- Dependency update làm thay đổi class graph.
+- Test classes that only increment **an in-memory counter** when a restore hook is invoked.
+- Fake network/file services recording **invocation counts** without performing external I/O.
+- Synthetic serialized graphs exceeding depth/reference limits.
+- Out-of-registry type/class names.
+- Tenant A/B fixture data without real secrets.
+- Malformed inputs and retry/fallback behavior.
+- Dependency updates that alter class graphs.
 
-Một unit test chỉ thấy `deserialize` ném exception là chưa đủ: side effects có thể xảy ra **trước exception**. Cần quan sát rằng **không có callback/DB mutation/HTTP request/job** ngoài ý định trong toàn bộ lần xử lý.
+A unit test merely observing `deserialize` throwing an exception is not enough: side effects may happen **before the exception**. Observe that **zero unintended callbacks/DB mutations/HTTP requests/jobs** occur across the entire handling path.
 
-## 28. Test parser data-only trong Python
+## 28. Testing a Data-Only Parser in Python
 
-Dùng `parse_preferences` ở mục 20:
+Using `parse_preferences` from section 20:
 
 ```python
 import pytest
@@ -794,72 +794,72 @@ def test_reject_invalid_data(raw):
         parse_preferences(raw)
 ```
 
-Test chứng minh một **schema contract nhỏ**, không phải mọi deserialization sink trong service đã an toàn. Cần thêm integration tests ở API, cookies, session, queue, cache và jobs; kiểm tra không có native deserializer được gọi khi input không hợp lệ.
+These tests prove a **small schema contract**, not that every deserialization sink in the service is safe. Add integration tests across APIs, cookies, sessions, queues, caches, and jobs; verify no native deserializer is invoked on invalid inputs.
 
-## 29. Ma trận kiểm thử cho gadget chains và dữ liệu có kiểu
+## 29. Testing Matrix for Gadget Chains and Typed Data
 
-| Ca | Input/điều kiện | Kỳ vọng |
+| Case | Input/Condition | Expected Outcome |
 | --- | --- | --- |
-| Typed JSON hợp lệ | Đúng schema | Parse DTO |
-| Unknown metadata | Có `@type`/`class`/`handler` | Không instantiate arbitrary object |
-| Callback probe | Test class in-memory marker | Không được gọi qua data-only API |
-| Native object bytes | Input từ client | Endpoint không hỗ trợ/từ chối |
-| Root type khác | Graph chứa type lạ | Không có side effect trước reject |
-| Nested graph | Vượt depth cap | Bị giới hạn |
-| Nhiều references | Vượt ref count | Bị giới hạn |
-| Array lớn | Vượt size quota | Từ chối |
-| JSON duplicate keys | Một field hai giá trị | Từ chối hoặc canonical policy rõ |
-| Filter class | Class ngoài allowlist | Bị từ chối trong Java legacy |
-| Deep nested class | Root hợp lệ, node sâu ngoài policy | Không chỉ check root |
-| Allowed class có callback | Test-only callback | Đánh giá side effects, không coi allowlist là đủ |
-| Python pickle | Bytes từ API | Không đi vào `pickle.loads` |
-| PHP object blob | Dữ liệu không tin cậy | Không đi vào `unserialize` |
-| YAML object tag | Tag constructor ngoài policy | Safe loader từ chối |
-| .NET legacy serializer | Arbitrary type | Không dùng BinaryFormatter |
-| HMAC sai | Blob bị sửa | Bị chặn trước deserialize |
-| HMAC hợp lệ sai tenant | Token signed scope khác | Authorization từ chối |
-| Cookie hết hạn | Token cũ/đã thu hồi | Không dùng |
-| Queue producer lạ | Message không đúng ACL | Consumer từ chối |
-| Cross-tenant cache | Trùng key cục bộ A/B | Không lẫn dữ liệu |
-| Dependency upgrade | Classpath thay version | Regression pass |
-| File/network side effect | Mock client | Không có invocation ngoài policy |
-| Resource exhaustion | Input sâu/lớn/nhiều jobs | Quotas hiệu lực |
-| Error fallback | Strict decode lỗi | Không gọi unsafe deserialize |
-| HTML/SQL downstream | DTO chứa text đặc biệt | Contextual encoding/parameter binding |
-| Logs | Payload chứa fake secret | Không in raw secret |
+| Valid typed JSON | Schema-compliant | Parses DTO |
+| Unknown metadata | Contains `@type`/`class`/`handler` | Does not instantiate arbitrary objects |
+| Callback probe | In-memory marker test class | Never called via data-only API |
+| Native object bytes | Client-supplied input | Endpoint unsupported/rejected |
+| Different root type | Graph containing unfamiliar type | Zero side effects before rejection |
+| Nested graph | Exceeds depth cap | Bounded |
+| Many references | Exceeds ref count | Bounded |
+| Large array | Exceeds size quota | Rejected |
+| JSON duplicate keys | Two values for one field | Rejected or explicit canonical policy |
+| Class filter | Out-of-allowlist class | Rejected in Java legacy path |
+| Deep nested class | Valid root, deep node out of policy | Do not check root only |
+| Allowed class with callback | Test-only callback | Evaluate side effects; allowlist alone is insufficient |
+| Python pickle | Bytes from API | Never reaches `pickle.loads` |
+| PHP object blob | Untrusted data | Never reaches `unserialize` |
+| YAML object tag | Out-of-policy tag constructor | Rejected by safe loader |
+| .NET legacy serializer | Arbitrary type | BinaryFormatter not used |
+| Bad HMAC | Tampered blob | Blocked before deserialization |
+| Valid HMAC, wrong tenant | Token signed for different scope | Rejected by authorization |
+| Expired cookie | Stale/revoked token | Not accepted |
+| Unfamiliar queue producer | Message failing ACL | Rejected by consumer |
+| Cross-tenant cache | Colliding local A/B keys | No data cross-contamination |
+| Dependency upgrade | Classpath versions change | Regression passes |
+| File/network side effect | Mock client | Zero out-of-policy invocations |
+| Resource exhaustion | Deep/large/concurrent jobs | Quotas hold |
+| Error fallback | Strict decode fails | Never falls back to unsafe deserialization |
+| Downstream HTML/SQL | DTO holding special text | Contextual encoding/parameter binding |
+| Logs | Payload containing fake secret | Never prints raw secret |
 
-### Kỹ thuật quan sát side effects
+### Side-Effect Observation Techniques
 
-1. Hook test chỉ ghi counter trong bộ nhớ.
-2. Mock/fake filesystem và network clients.
-3. Assert không có mutation hoặc job được enqueue khi parse fail.
-4. Kiểm tra thời gian và giới hạn CPU/RAM của worker.
-5. Assert DTO không chứa class/type/field ngoài schema.
-6. Chạy test trên đúng runtime và thư viện deserializer triển khai.
+1. Test hooks that only record an in-memory counter.
+2. Mock/fake filesystem and network clients.
+3. Assert zero mutations or enqueued jobs when parsing fails.
+4. Check worker runtime and CPU/RAM limits.
+5. Assert DTOs hold no out-of-schema classes/types/fields.
+6. Run tests on the exact deployed runtime and deserializer library.
 
-Không thử gadget RCE trên service thật khi không được cấp phép; một benign callback probe đủ để chứng minh **deserializer có thể gọi code mà business không chủ ý**.
+Never test RCE gadgets on live services without authorization; a benign callback probe suffices to prove **the deserializer can invoke unintended code**.
 
-## 30. Quy trình ứng phó khi phát hiện unsafe deserialization
+## 30. Response Process When Unsafe Deserialization Is Discovered
 
-Nếu audit phát hiện một endpoint đọc serialized objects từ nguồn chưa tin cậy:
+If an audit uncovers an endpoint reading serialized objects from untrusted sources:
 
-1. Xác định entry point, format và provenance của bytes.
-2. Đánh giá endpoint public/internal, quyền của consumer process và producer.
-3. Inventory dependency/classpath và những class có callbacks hoặc capabilities.
-4. Khi cần, tạm thời chặn input format hoặc tắt feature rủi ro cao.
-5. Không chỉ thêm blacklist vài class names rồi đóng incident.
-6. Thiết kế contract typed DTO/data-only và lộ trình migration.
-7. Với legacy chưa bỏ ngay, dùng filters, quotas, least privilege, sandbox, monitoring.
-8. Kiểm tra telemetry về parse failures, unexpected file/network/process activity, nhưng không kết luận compromise nếu chưa có evidence.
-9. Review secrets và dependencies theo quy trình incident nếu có dấu hiệu truy cập trái phép.
-10. Chạy lại test malformed/deep graph/authorization và xác nhận không fallback.
-11. Lưu owner và deadline loại bỏ native object deserialization.
+1. Identify the entry point, format, and provenance of the bytes.
+2. Assess public/internal exposure and privileges of consumer processes and producers.
+3. Inventory dependencies/classpaths and classes containing callbacks or capabilities.
+4. When needed, temporarily block the input format or disable the high-risk feature.
+5. Never merely add a blacklist of a few class names and close the incident.
+6. Design a typed DTO/data-only contract and migration roadmap.
+7. For legacy paths that cannot be removed immediately, apply filters, quotas, least privilege, sandboxing, and monitoring.
+8. Inspect telemetry for parse failures and unexpected file/network/process activity, without concluding compromise lacking evidence.
+9. Review secrets and dependencies per incident procedures if unauthorized access indicators appear.
+10. Re-run malformed/deep-graph/authorization tests and confirm zero fallback.
+11. Record an owner and deadline to eliminate native object deserialization.
 
-Không replay payload lạ vào production để “xem có chạy không”; điều tra trong lab tách biệt, có quyền.
+Do not replay unfamiliar payloads into production to "see if it runs"; investigate in an isolated, authorized lab.
 
-## 31. Case study: cookie trạng thái chứa object graph
+## 31. Case Study: State Cookie Containing an Object Graph
 
-Một web app cũ lưu `UserContext` thành native serialized object, rồi base64-encode vào cookie:
+A legacy web app serializes `UserContext` as a native object, then base64-encodes it into a cookie:
 
 ```text
 Browser cookie:
@@ -869,32 +869,32 @@ Backend:
   decode cookie
   -> native object deserialization
   -> cast UserContext
-  -> đọc role/theme/tenant
+  -> read role/theme/tenant
   -> render dashboard
 ```
 
-Process còn có nhiều thư viện trong classpath và có quyền gọi service nội bộ. User tenant A có thể chỉnh cookie của mình.
+The process also has many libraries on its classpath and permissions to call internal services. A tenant A user can edit their own cookie.
 
-### 31.1. Lỗi độc lập
+### 31.1. Independent Flaws
 
-1. Base64 là encoding, **không phải integrity**.
-2. Deserializer có thể gọi hooks trước khi cast `UserContext`.
-3. Gadget reachability thay đổi theo dependencies và version.
-4. `role`/`tenant` trong cookie tự khai không chứng minh authorization.
-5. Cookie cũ có thể replay sau khi quyền thay đổi.
-6. Graph sâu/lớn có thể gây resource exhaustion.
-7. Process có credentials/network nên hệ quả side effects có thể nghiêm trọng.
-8. Cookie hoặc serialized state lưu lại trong DB/queue vẫn có thể là nguồn second-order.
-9. Log raw cookie có thể làm lộ session data.
-10. Chuyển sang JSON nhưng cho arbitrary `@class` vẫn giữ type-resolution risk.
+1. Base64 is encoding, **not integrity**.
+2. The deserializer can invoke hooks before casting `UserContext`.
+3. Gadget reachability changes with dependencies and versions.
+4. Self-declared `role`/`tenant` in a cookie does not prove authorization.
+5. Stale cookies can be replayed after permissions change.
+6. Deep/large graphs can cause resource exhaustion.
+7. The process holds credentials/network access, increasing side-effect severity.
+8. Cookies or serialized state persisted in DB/queues remain second-order sources.
+9. Logging raw cookies can leak session data.
+10. Switching to JSON while permitting arbitrary `@class` retains type-resolution risk.
 
-### 31.2. Thiết kế mới
+### 31.2. New Design
 
-Dùng một session identifier ngẫu nhiên và **server-side session state**:
+Use a random session identifier and **server-side session state**:
 
 ```text
 Browser:
-  Session ID cookie, Secure/HttpOnly/SameSite theo flow
+  Session ID cookie, Secure/HttpOnly/SameSite per flow
 
 Server:
   session lookup
@@ -904,9 +904,9 @@ Server:
   -> render dashboard
 ```
 
-Nếu cần stateless signed token, dùng **claims tối thiểu có schema**, verify signature/algorithm/issuer/audience/expiry, có revocation/rotation theo yêu cầu và không nhúng arbitrary object graph. Chữ ký hợp lệ vẫn không thay scope/authorization.
+If stateless signed tokens are required, use **minimal schema-validated claims**, verify signature/algorithm/issuer/audience/expiry, support revocation/rotation as needed, and never embed arbitrary object graphs. Even a valid signature does not replace scope/authorization checks.
 
-Với preferences, JSON typed DTO:
+For preferences, a typed JSON DTO:
 
 ```json
 {
@@ -916,91 +916,88 @@ Với preferences, JSON typed DTO:
 }
 ```
 
-Không lấy `role`/`isAdmin`/`tenantOwner` từ preferences của client để cấp quyền.
+Never take `role`/`isAdmin`/`tenantOwner` from client preferences to grant privileges.
 
-### 31.3. Migrate mà không fallback sang unsafe parser
+### 31.3. Migrate Without Falling Back to an Unsafe Parser
 
-Tránh:
+Avoid:
 
 ```text
 try parse new JSON token
 catch -> deserialize old native cookie
 ```
 
-Vì cách đó giữ entry point nguy hiểm. Có thể buộc user login lại và phát cookie mới, hoặc chuyển đổi **artifact trusted** qua một migration job riêng với sandbox/provenance/expiry, không nhận raw graph từ client.
+Because that keeps the dangerous entry point alive. Force users to log in again to issue new cookies, or convert **trusted artifacts** through a dedicated migration job with sandboxing/provenance/expiry, never accepting raw graphs from clients.
 
-### 31.4. Tiêu chí hoàn thành
+### 31.4. Completion Criteria
 
-- Public endpoints không native deserialize cookie/body.
-- Client chỉ giữ random session ID hoặc primitive claims có schema.
-- Không có arbitrary class name/type metadata trong user data.
-- Role/tenant từ trusted identity/authorization service.
-- Input sâu/lớn/sai schema bị từ chối.
-- Cookie legacy không được deserialize qua fallback.
-- Test callback probe không được kích hoạt.
-- Không có unexpected file/network/process operations.
-- Logs không chứa raw cookie/secret.
-- Dependency upgrade không mở lại entry point.
-- Session expiry/revocation và object authorization được kiểm tra.
+- Public endpoints do not natively deserialize cookies/bodies.
+- Clients hold only random session IDs or schema-validated primitive claims.
+- No arbitrary class names/type metadata appear in user data.
+- Roles/tenants come from a trusted identity/authorization service.
+- Deep/large/schema-invalid inputs are rejected.
+- Legacy cookies are not deserialized via fallback.
+- Callback probe tests do not trigger.
+- Zero unexpected file/network/process operations.
+- Logs contain no raw cookies/secrets.
+- Dependency upgrades do not reopen the entry point.
+- Session expiry/revocation and object authorization are verified.
 
-## 32. Những ngộ nhận cần tránh
+## 32. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao sai? |
+| Misconception | Why Is It Wrong? |
 | --- | --- |
-| “Deserializer chỉ đọc data nên không thể gọi code” | Native object restoration có thể kích hoạt hooks/callbacks |
-| “Kiểm tra `instanceof` sau load đủ an toàn” | Side effects có thể xảy ra **trước** kiểm tra |
-| “Payload không chứa command thì không thể RCE” | Chain tận dụng code đã có trong process |
-| “Chỉ cần xóa một vài class name” | Blacklist bỏ sót graph/version/gadget |
-| “Không có gadget X thì an toàn” | Custom code và các graph khác vẫn có thể nguy hiểm |
-| “Update dependency chữa mọi deserialization bug” | Native deserializer còn mở trust boundary |
-| “Java ObjectInputFilter cho phép class là bảo đảm an toàn” | Class được phép vẫn có side effects |
-| “Blob có HMAC thì object graph vô hại” | Key, producer, replay, quyền và graph semantics vẫn cần review |
-| “Mã hóa serialized blob chữa injection” | Confidentiality khác integrity/execution safety |
-| “Base64 cookie không sửa được” | Base64 chỉ là encoding |
-| “JSON tự động an toàn” | Arbitrary polymorphic type/custom converters có thể mở lại type resolution |
-| “JSON schema kiểm tra quyền tenant” | Schema validity khác object authorization |
-| “Pickle cache nội bộ luôn trusted” | Cache/producer/file có thể bị chi phối |
-| “PHP allowed_classes=false là tuyệt đối an toàn” | Chỉ là lớp phụ, còn resource/format/logic risks |
-| “Firewall chặn gadget chain” | Process vẫn có file, secret, internal network capabilities |
-| “Một test gadget thất bại là hết lỗ hổng” | Reachability phụ thuộc environment/version và chain |
+| "Deserializer only reads data so it cannot call code" | Native object restoration can trigger hooks/callbacks |
+| "Checking `instanceof` after load is safe enough" | Side effects can happen **before** the check |
+| "Payload has no commands so RCE is impossible" | Chains leverage code already present in the process |
+| "Just strip a few class names" | Blacklists miss graphs/versions/gadgets |
+| "No gadget X means it's safe" | Custom code and other graphs can still be dangerous |
+| "Updating dependencies fixes all deserialization bugs" | Native deserializers still keep the trust boundary open |
+| "Java ObjectInputFilter allowing a class guarantees safety" | Permitted classes can still have side effects |
+| "HMAC-protected blobs have harmless object graphs" | Keys, producers, replays, permissions, and graph semantics still need review |
+| "Encrypting serialized blobs fixes injection" | Confidentiality differs from integrity/execution safety |
+| "Base64 cookies cannot be modified" | Base64 is merely encoding |
+| "JSON is automatically safe" | Arbitrary polymorphic types/custom converters can reopen type resolution |
+| "JSON schema enforces tenant permissions" | Schema validity differs from object authorization |
+| "Internal pickle caches are always trusted" | Caches/producers/files can be manipulated |
+| "PHP allowed_classes=false is completely safe" | Only a secondary layer; resource/format/logic risks remain |
+| "Firewalls stop gadget chains" | Processes still hold file, secret, and internal network capabilities |
+| "One failed gadget test means no vulnerability" | Reachability depends on environment/version and specific chains |
 
-## 33. Checklist code review gadget chains
+## 33. Gadget Chain Code Review Checklist
 
-1. Serialized bytes đến từ đâu; ai được ghi/chỉnh chúng?
-2. Có client/cookie/queue/import điều khiển object type/class graph không?
-3. Có `ObjectInputStream.readObject`, `pickle.loads`, `unserialize`, `BinaryFormatter` hoặc unsafe YAML loader không?
-4. Có custom `readObject`, `readResolve`, magic methods, constructors hoặc callbacks khi restore không?
-5. Classpath/dependencies có comparator, transformer, reflection hoặc adapter với side effects không?
-6. Kiểm tra type đang xảy ra **trước hay sau** các callback có thể thực thi?
-7. Có thể thay native format bằng JSON/Protobuf/CBOR **data-only schema** không?
-8. DTO có ít field, immutable và không thực hiện I/O khi parse không?
-9. Type discriminator có là enum/registry hằng không?
-10. Schema có kiểm tra version, unknown/duplicate keys, enum, length và types không?
-11. Có size/depth/reference/array/CPU/RAM/time/concurrency limits không?
-12. Nếu legacy, Java filter/class policy có được áp **trước readObject** không?
-13. Filter có được áp trên mọi deserialization path/framework integration không?
-14. Class được cho phép có callbacks cần review lại không?
-15. Process có network/filesystem isolation và quyền tối thiểu không?
-16. Có secret không cần thiết mà worker vẫn nhìn thấy không?
-17. Có verify producer/integrity, expiry, replay khi cần không?
-18. Có nhầm chữ ký hợp lệ thành quyền user/tenant không?
-19. Có authentication và object/action/tenant authorization riêng không?
-20. Có nguồn second-order từ DB/cache/queue/session/legacy artifacts không?
-21. Có fallback sang unsafe loader sau khi typed parser lỗi không?
-22. Test có callback probes, unknown types, deep graphs, malformed data và resource quotas không?
-23. Test có cross-tenant/data leakage và downstream HTML/SQL/CLI/URL/log sinks không?
-24. Dependency update có thay class graph, filter behavior hoặc serializer configuration không?
-25. Có migration owner/deadline thay vì giữ denylist vĩnh viễn không?
+1. Where do serialized bytes originate; who can write or modify them?
+2. Can clients/cookies/queues/imports control object types/class graphs?
+3. Are `ObjectInputStream.readObject`, `pickle.loads`, `unserialize`, `BinaryFormatter`, or unsafe YAML loaders used?
+4. Are there custom `readObject`, `readResolve`, magic methods, constructors, or callbacks during restoration?
+5. Do the classpath/dependencies contain comparators, transformers, reflection, or adapters with side effects?
+6. Do type checks occur **before or after** executable callbacks?
+7. Can the native format be replaced with JSON/Protobuf/CBOR **data-only schemas**?
+8. Are DTOs minimal, immutable, and free of I/O during parsing?
+9. Are type discriminators constant enums/registries?
+10. Does the schema check versions, unknown/duplicate keys, enums, lengths, and types?
+11. Are size/depth/reference/array/CPU/RAM/time/concurrency limits enforced?
+12. If legacy, are Java filters/class policies applied **before `readObject`**?
+13. Are filters enforced across all deserialization paths/framework integrations?
+14. Do permitted classes have callbacks requiring re-review?
+15. Do processes have network/filesystem isolation and least privilege?
+16. Are unnecessary secrets visible to workers?
+17. Are producer/integrity, expiry, and replay verified when needed?
+18. Is a valid signature mistakenly treated as user/tenant authorization?
+19. Are authentication and object/action/tenant authorization enforced separately?
+20. Are there second-order sources from DB/cache/queue/session/legacy artifacts?
+21. Is there any fallback to an unsafe loader when a typed parser fails?
+22. Do tests include callback probes, unknown types, deep graphs, malformed data, and resource quotas?
+23. Do tests cover cross-tenant/data leakage and downstream HTML/SQL/CLI/URL/log sinks?
+24. Can dependency updates alter class graphs, filter behavior, or serializer settings?
+25. Is there a migration owner/deadline rather than keeping a denylist forever?
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-**Gadget chain** là chuỗi hành vi tận dụng **code đã tồn tại** trong runtime hoặc dependencies. Nó có thể bắt đầu khi dữ liệu chưa tin cậy được dùng để khôi phục **object graph**, kích hoạt lifecycle hooks/callbacks rồi đi tới file, network, process, secret hoặc business action. Không cần mã lệnh xuất hiện nguyên văn trong serialized bytes.
+A **gadget chain** is a sequence of behaviors exploiting **existing code** in the runtime or dependencies. It can start when untrusted data is used to restore an **object graph**, triggering lifecycle hooks/callbacks and reaching files, networks, processes, secrets, or business actions. Command syntax never needs to appear verbatim in serialized bytes.
 
-Phòng vệ chính là **không deserialize arbitrary native object graphs từ HTTP, cookie, queue hay file chưa tin cậy**. Thay bằng **data-only format + schema + DTO đơn giản + type registry rõ**, rồi validation, authentication, object/tenant authorization và quotas. Với hệ thống legacy không thể bỏ ngay, dùng class/resource filtering, worker isolation, network/file restrictions và benign callback tests — chỉ là **lớp bổ sung có thời hạn**.
+The primary defense is **never deserializing arbitrary native object graphs from untrusted HTTP, cookies, queues, or files**. Replace with **data-only formats + schemas + simple DTOs + explicit type registries**, followed by validation, authentication, object/tenant authorization, and quotas. For legacy systems that cannot drop it immediately, apply class/resource filtering, worker isolation, network/file restrictions, and benign callback tests — strictly as a **time-boxed supplemental layer**.
 
-Base64, encryption, HMAC, root-type check sau load, blacklist class names hoặc update một dependency **không tự làm untrusted object deserialization an toàn**. Và ngay cả khi đã parse thành DTO đúng schema, những giá trị đi tới HTML, SQL, shell, URL hay log vẫn cần bảo vệ theo từng sink.
+Base64, encryption, HMACs, post-load root-type checks, class-name blacklists, or upgrading a single dependency **do not make untrusted object deserialization safe**. Even after parsing into a schema-valid DTO, values flowing into HTML, SQL, shells, URLs, or logs still require per-sink protection.
 
-Giữ ranh giới rõ ràng: **bytes chưa tin cậy → parser chỉ đọc data → DTO có kiểu → authorization → nghiệp vụ có quyền**, thay vì để bytes quyết định **class graph → callback → gadget chain → side effects ngoài ý định**.
-
-
-
+Maintain a clear boundary: **untrusted bytes -> data-only parser -> typed DTO -> authorization -> authorized business logic**, rather than letting bytes decide **class graphs -> callbacks -> gadget chains -> unintended side effects**.

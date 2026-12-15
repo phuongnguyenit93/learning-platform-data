@@ -1,268 +1,268 @@
-# Privacy trong identity proofing: kiểm chứng đủ, xử lý dữ liệu đúng mục đích
+# Privacy in Identity Proofing: Proof Enough, Process Data for Its Purpose
 
-## 1. Vì sao kiểm chứng danh tính cần một thiết kế quyền riêng tư?
+## 1. Why Does Identity Proofing Need a Privacy Design?
 
-Identity proofing thiết lập mối liên hệ giữa người đang đăng ký và danh tính được khai báo với một mức tin cậy xác định. Để làm được điều đó, hệ thống có thể phải xử lý giấy tờ, thông tin cá nhân, ảnh khuôn mặt, video, địa chỉ liên lạc và tín hiệu chống gian lận. Đây cũng là tập dữ liệu có thể gây hậu quả lớn nếu bị sử dụng sai.
+Identity proofing establishes the link between a registrant and a claimed identity with a defined level of confidence. To accomplish that, systems may have to process documents, personal information, facial photos, video, contact addresses, and anti-fraud signals. This is also a dataset capable of causing severe harm if misused.
 
-**Privacy trong identity proofing** là việc xác định dữ liệu nào cần được xử lý, cho mục đích gì, bởi ai, trong thời gian nào và với khả năng kiểm soát nào dành cho người có dữ liệu. Nó cần hiện diện trong quá trình thiết kế luồng kiểm chứng, lựa chọn nhà cung cấp, vận hành và kết thúc vòng đời hồ sơ.
+**Privacy in identity proofing** is determining which data needs processing, for what purpose, by whom, for how long, and with what controls for the person whose data it is. It must be present throughout designing verification flows, selecting providers, operating, and closing out record lifecycles.
 
-Ví dụ, một cổng nhà thầu chỉ cần biết người đăng ký đã được kiểm chứng theo chính sách và được liên kết với đúng tài khoản. Nếu cổng này nhận luôn ảnh giấy tờ, ảnh selfie và toàn bộ kết quả tra cứu, dữ liệu bị phát tán rộng hơn mà chưa chắc cải thiện quyết định truy cập. Một thiết kế phù hợp giữ bằng chứng ở nơi có trách nhiệm kiểm chứng và chỉ chuyển những kết quả, thuộc tính cần thiết đến ứng dụng.
+For example, a contractor portal only needs to know that the registrant was verified per policy and linked to the right account. If this portal also receives document photos, selfies, and full lookup responses, data spreads further without necessarily improving access decisions. An appropriate design keeps evidence where proofing accountability sits and transfers only necessary results and attributes to apps.
 
-Quyền riêng tư cũng không chỉ là chống rò rỉ. Một hệ thống được mã hóa tốt vẫn có thể gây hại nếu hợp nhất hồ sơ từ nhiều dịch vụ, dùng ảnh kiểm chứng để huấn luyện mô hình mà người dùng không dự kiến, hoặc giữ video vô thời hạn mà không có mục đích phù hợp. [Nguồn: NIST SP 800-63A-4, mục 3.3 và 7](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
+Privacy is also not solely preventing leaks. A well-encrypted system can still cause harm if it merges profiles across services, uses proofing photos to train models users never expected, or retains videos indefinitely without an appropriate purpose. [Source: NIST SP 800-63A-4, Sections 3.3 and 7](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), thiết kế này phải đi cùng xác thực, MFA, cấp phát tài khoản, khôi phục, SSO, phân quyền và kiểm toán. **Ít quyền nhất** giới hạn quyền của người và dịch vụ; **tối thiểu hóa dữ liệu** giới hạn lượng thông tin mà chúng có thể thu thập, sử dụng và giữ lại.
+In an Identity and Access Management (IAM) platform, this design must accompany authentication, MFA, account provisioning, recovery, SSO, authorization, and auditing. **Least privilege** limits permissions of people and services; **data minimization** limits how much info they can collect, use, and retain.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt quyền riêng tư với bảo mật và mức bảo đảm danh tính.
-- Lập bản đồ dữ liệu từ lúc thu nhận bằng chứng đến lúc xóa hoặc kết thúc tài khoản.
-- Áp dụng tối thiểu hóa dữ liệu, giới hạn mục đích và tiết lộ có chọn lọc.
-- Phân biệt thông báo, sự đồng ý và các điều kiện xử lý dữ liệu áp dụng.
-- Thiết kế lưu giữ, phân quyền, nhật ký và xử lý yêu cầu của người dùng mà không làm sai kết quả kiểm chứng.
+- Distinguish privacy from security and identity assurance levels.
+- Map data flows from evidence capture through deletion or account termination.
+- Apply data minimization, purpose limitation, and selective disclosure.
+- Distinguish notice, consent, and applicable data-processing conditions.
+- Design retention, authorization, logging, and handling of user requests without distorting verification results.
 
-## 2. Phạm vi: yêu cầu NIST và lựa chọn triển khai
+## 2. Scope: NIST Requirements and Implementation Choices
 
-Bài dùng **NIST SP 800-63A-4** làm cơ sở kỹ thuật cho identity proofing và enrollment; những điểm về chia sẻ qua federation được nối với SP 800-63C-4. Khi một nội dung được trình bày là yêu cầu NIST, cần hiểu trong phạm vi áp dụng của tài liệu và mức bảo đảm tương ứng. Các ví dụ kiến trúc, tên field hoặc trạng thái trong bài là lựa chọn minh họa.
+This lesson uses **NIST SP 800-63A-4** as its technical foundation for identity proofing and enrollment; points on sharing via federation connect to SP 800-63C-4. When content is presented as a NIST requirement, understand it within the document's applicability scope and corresponding assurance level. Architectural examples, field names, or statuses in this lesson are illustrative choices.
 
-NIST SP 800-63A-4 phân biệt phần yêu cầu ở mục 3.3 với phần hướng dẫn bổ sung về privacy ở mục 7. Tài liệu cũng có yêu cầu riêng cho cơ quan liên bang Hoa Kỳ. Không nên biến một yêu cầu riêng cho nhóm tổ chức đó thành quy tắc pháp luật chung cho mọi doanh nghiệp hoặc mọi quốc gia.
+NIST SP 800-63A-4 distinguishes requirements in Section 3.3 from supplemental privacy guidance in Section 7. The document also contains provisions specific to U.S. federal agencies. Do not turn a requirement specific to that group of organizations into universal law for every enterprise or every country.
 
-Thời hạn lưu, điều kiện sử dụng dữ liệu, phạm vi quyền của cá nhân và nghĩa vụ thông báo còn phụ thuộc lĩnh vực, khu vực và chính sách áp dụng. Hồ sơ thiết kế cần ghi nhận những điều kiện thực sự áp dụng cho dịch vụ, thay vì gán một thời hạn hoặc một mẫu đồng ý cho tất cả trường hợp. [Nguồn: NIST SP 800-63A-4, mục 3.3 và 3.7](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+Retention periods, data usage conditions, scope of individual rights, and notice obligations also depend on sector, jurisdiction, and applicable policies. Design records must capture conditions actually applying to the service rather than assigning one retention period or one consent template to all cases. [Source: NIST SP 800-63A-4, Sections 3.3 and 3.7](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-### 2.1. Ba câu hỏi phải tách biệt
+### 2.1. Three Questions That Must Stay Separate
 
-| Khía cạnh | Câu hỏi chính | Ví dụ |
+| Aspect | Primary Question | Example |
 | --- | --- | --- |
-| Bảo đảm danh tính | Có đủ căn cứ liên kết người đăng ký với danh tính khai báo không? | Bằng chứng được validation và quyền sở hữu được verification theo IAL mục tiêu |
-| Bảo mật | Ai có thể truy cập, sửa hoặc đánh cắp dữ liệu và kết quả? | Mã hóa, xác thực dịch vụ, RBAC/ABAC, kiểm soát đặc quyền |
-| Quyền riêng tư | Việc xử lý dữ liệu có cần thiết, đúng mục đích và phù hợp kỳ vọng được giải thích không? | Không chuyển video cho ứng dụng chỉ cần kết quả kiểm chứng |
+| Identity assurance | Is there sufficient basis to link the registrant to the claimed identity? | Evidence validated and ownership verified per target IAL |
+| Security | Who can access, alter, or steal data and results? | Encryption, service auth, RBAC/ABAC, privilege controls |
+| Privacy | Is data processing necessary, purpose-bound, and aligned with explained expectations? | Not sending video to an app needing only the proofing outcome |
 
-**IAL — Identity Assurance Level** không phải số lượng giấy tờ được lưu. Thu thập nhiều dữ liệu hơn không tự nâng IAL; xóa dữ liệu quá sớm đến mức phá yêu cầu của quy trình cũng không tạo ra một thiết kế phù hợp. Cần vừa đáp ứng mức bảo đảm được chọn, vừa giảm phần xử lý vượt nhu cầu.
+**IAL — Identity Assurance Level** is not the number of stored documents. Collecting more data does not automatically raise IAL; deleting data too early to the point of breaking workflow requirements also fails to make an appropriate design. Designs must satisfy the chosen assurance level while trimming processing beyond need.
 
-## 3. Nhận diện dữ liệu và trách nhiệm trước khi chọn công cụ
+## 3. Identifying Data and Responsibilities Before Choosing Tools
 
-### 3.1. Những thành phần thường tham gia
+### 3.1. Typical Participating Parties
 
-- **Applicant:** người đang yêu cầu kiểm chứng.
-- **CSP — Credential Service Provider:** bên chịu trách nhiệm cung cấp dịch vụ kiểm chứng và đăng ký danh tính.
-- **Proofing agent hoặc trusted referee:** người tham gia kiểm tra trực tiếp hoặc xử lý ngoại lệ theo thẩm quyền.
-- **Nguồn validation:** bên phát hành hoặc nguồn được chấp nhận để xác nhận thuộc tính, bằng chứng.
-- **Nhà cung cấp công nghệ:** dịch vụ đọc giấy tờ, kiểm tra sinh trắc, video hoặc chống gian lận.
-- **IdP và RP:** bên cung cấp danh tính liên kết và ứng dụng sử dụng kết quả, khi triển khai federation.
+- **Applicant:** person requesting verification.
+- **CSP — Credential Service Provider:** party responsible for providing proofing and identity registration services.
+- **Proofing agent or trusted referee:** person participating in live inspection or handling exceptions within authority.
+- **Validation source:** issuing party or accepted source confirming attributes and evidence.
+- **Technology provider:** service reading documents, checking biometrics, video, or anti-fraud.
+- **IdP and RP:** federated identity provider and relying application consuming results, in federated deployments.
 
-Một tổ chức có thể đảm nhiệm nhiều vai trò. Cần mô tả trách nhiệm theo chức năng và luồng dữ liệu thực tế; nhãn sản phẩm “dịch vụ xác minh” không đủ để biết bên nào đang nhận, lưu hay tái sử dụng dữ liệu.
+One organization may hold multiple roles. Responsibilities must be described by function and actual data flows; a product label like "verification service" does not reveal which party receives, stores, or reuses data.
 
-### 3.2. Lập danh mục dữ liệu theo mục đích
+### 3.2. Inventorying Data by Purpose
 
-| Nhóm dữ liệu | Mục đích có thể có | Rủi ro cần xem xét |
+| Data Group | Possible Purpose | Risks to Consider |
 | --- | --- | --- |
-| Thuộc tính định danh | Phân giải và đối chiếu danh tính | Đánh cắp danh tính, nối hồ sơ ngoài dự kiến |
-| Ảnh hoặc dữ liệu giấy tờ | Kiểm tra tính xác thực và thuộc tính | Lộ thêm dữ liệu không cần thiết, sao chép sang ticket hoặc log |
-| Ảnh khuôn mặt, video, mẫu sinh trắc | Liên kết người với bằng chứng hoặc hỗ trợ quy trình được chọn | Nhận diện lại, theo dõi, sai khớp, tái sử dụng |
-| Địa chỉ liên lạc | Xác nhận, thông báo và hỗ trợ | Lộ thông tin liên hệ, gửi nhầm người |
-| Tín hiệu thiết bị và mạng | Phát hiện dấu hiệu tấn công | Theo dõi quá mức, suy luận ngoài mục đích chống gian lận |
-| Kết quả, lý do và lịch sử xử lý | Quyết định, kiểm toán, giải quyết tranh chấp | Gắn nhãn sai, lộ chi tiết nguồn hoặc quyết định nhạy cảm |
-| Hồ sơ thông báo và đồng ý | Chứng minh nội dung đã được trình bày và lựa chọn của người dùng | Lưu quá nhiều dấu vết hoặc dùng sự đồng ý sai phạm vi |
+| Identifying attributes | Resolve and cross-check identity | Identity theft, unintended record linking |
+| Document photos or data | Check authenticity and attributes | Exposing unneeded details, copying into tickets or logs |
+| Facial photos, video, biometric templates | Link person to evidence or support chosen flow | Re-identification, tracking, mismatch, reuse |
+| Contact addresses | Confirmation, notification, and support | Exposing contact info, sending to wrong person |
+| Device and network signals | Detect attack indicators | Over-tracking, inference beyond anti-fraud purpose |
+| Results, reasons, and history | Decisions, auditing, dispute resolution | Mislabeling, leaking sensitive source or decision details |
+| Notice and consent records | Prove presented content and user choices | Over-logging traces or using consent out of scope |
 
-Danh mục nên ghi thêm nguồn, bên nhận, nơi lưu, quyền đọc, điều kiện chia sẻ và điều kiện xóa. Theo NIST, privacy risk assessment phải bao gồm ảnh, video, sinh trắc, bản sao bằng chứng, dữ liệu do bên thứ ba xử lý và dữ liệu có thể nhận diện người sau khi được kết hợp hoặc phân tích. [Nguồn: NIST SP 800-63A-4, mục 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#privacy-risk-assessment).
+Inventories should also record source, recipients, storage location, read permissions, sharing conditions, and deletion conditions. According to NIST, privacy risk assessments must cover photos, videos, biometrics, evidence copies, data processed by third parties, and data capable of identifying individuals once combined or analyzed. [Source: NIST SP 800-63A-4, Section 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#privacy-risk-assessment).
 
-## 4. Tối thiểu hóa dữ liệu ở từng bước
+## 4. Data Minimization at Every Step
 
-Tối thiểu hóa không chỉ là bỏ vài field khỏi biểu mẫu. Cần giới hạn ở bốn điểm: **thu nhận, xử lý, lưu giữ và chia sẻ**.
+Minimization is not merely dropping a few form fields. Limits are needed at four points: **collection, processing, retention, and sharing**.
 
-### 4.1. Chọn nhu cầu kiểm chứng trước khi thu bằng chứng
+### 4.1. Decide Verification Needs Before Collecting Evidence
 
-Trước khi yêu cầu giấy tờ, dịch vụ cần xác định vì sao phải liên kết tài khoản với một con người ngoài đời và mức IAL nào phù hợp. Một chức năng chỉ cần tài khoản có thể đăng nhập không tự nhiên cần cùng lượng bằng chứng với một quy trình đòi hỏi danh tính đã được kiểm chứng.
+Before requesting documents, a service must identify why an account must bind to a real-world human and which IAL fits. A feature needing only a sign-in account does not naturally need the same evidence volume as a workflow requiring a verified identity.
 
-Nếu quy trình đã chọn yêu cầu các thuộc tính cốt lõi hoặc tổ hợp bằng chứng nhất định, phải đáp ứng chúng. Chẳng hạn, SP 800-63A-4 yêu cầu bộ core attributes có government identifier trong quy trình IAL tương ứng. Điều này không có nghĩa mọi màn hình ứng dụng, mọi RP hay mọi log đều được nhận số định danh đó. [Nguồn: NIST SP 800-63A-4, mục 2.2](https://pages.nist.gov/800-63-4/sp800-63a.html#core-attributes).
+If the chosen process mandates specific core attributes or evidence combinations, satisfy them. For instance, SP 800-63A-4 requires core attributes including a government identifier in corresponding IAL workflows. That does not mean every app screen, every RP, or every log gets to receive that ID number. [Source: NIST SP 800-63A-4, Section 2.2](https://pages.nist.gov/800-63-4/sp800-63a.html#core-attributes).
 
-### 4.2. Tách nhu cầu xử lý tạm thời khỏi nhu cầu lưu lâu dài
+### 4.2. Separate Ephemeral Processing Needs from Long-Term Storage Needs
 
-Một trường thông tin có thể cần để gửi truy vấn validation nhưng không cần tồn tại trong cơ sở dữ liệu ứng dụng sau đó. Một ảnh có thể cần để thực hiện so sánh, trong khi hồ sơ kiểm toán chỉ cần tham chiếu bằng chứng, phương thức, phiên bản chính sách và kết quả.
+A field may be needed to issue a validation query yet not need to remain in the application database afterward. A photo may be needed to perform comparison, while the audit record needs only evidence reference, method, policy version, and result.
 
-Tuy nhiên, không tự xóa trước khi hoàn thành những nghĩa vụ của quy trình được chọn. Cần phân biệt dữ liệu phục vụ thực hiện kiểm chứng, dữ liệu phục vụ tài khoản subscriber, hồ sơ xử lý tranh chấp và dữ liệu phải giữ theo điều kiện áp dụng. Mỗi nhóm có mục đích và vòng đời riêng.
+However, do not delete early before fulfilling obligations of the chosen workflow. Distinguish data serving proofing execution, data serving the subscriber account, dispute-handling records, and data required by applicable retention rules. Each group has its own purpose and lifecycle.
 
-### 4.3. Giảm dữ liệu gửi đến từng bên
+### 4.3. Reduce Data Sent to Each Party
 
-Nhà cung cấp kiểm tra tài liệu chỉ nên nhận phần đầu vào cần cho chức năng được giao. Ứng dụng sử dụng kết quả không mặc nhiên cần dữ liệu đầu vào của nhà cung cấp đó. Một công cụ hỗ trợ khách hàng cũng không nên nhận ảnh giấy tờ chỉ vì nhân viên muốn dễ tìm hồ sơ.
+A document-checking provider should receive only inputs needed for its assigned task. An application consuming outcomes does not inherently need that provider's raw inputs. A customer support tool should also not receive document photos merely so staff can locate applications more easily.
 
-Che hoặc cắt dữ liệu có thể hữu ích ở bản hiển thị và bản chia sẻ, nhưng không được làm mất dấu hiệu mà quá trình validation cần kiểm tra. Nếu cần xử lý bản đầy đủ ở một bước, có thể giới hạn nơi xử lý, thời gian giữ và người được xem, rồi tạo bản đã giảm dữ liệu cho tác vụ khác.
+Masking or cropping data can help in display and shared copies, yet must not strip features that validation needs to inspect. Where full copies must be processed in one step, restrict processing location, retention duration, and viewers, then generate reduced representations for other tasks.
 
-NIST yêu cầu giới hạn xử lý ở lượng thông tin tối thiểu cần cho kiểm chứng, chống gian lận và cung cấp thuộc tính phục vụ quyết định của RP. “Có thể dùng trong tương lai” không phải một mục đích đủ cụ thể để thiết kế lưu mọi dữ liệu. [Nguồn: NIST SP 800-63A-4, mục 3.3.2 và 7.1](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#collection-and-data-minimization).
+NIST requires limiting processing to the minimum info needed for proofing, fraud prevention, and supplying attributes for RP decisions. "Might be useful in the future" is not a concrete enough purpose to design around keeping everything. [Source: NIST SP 800-63A-4, Sections 3.3.2 and 7.1](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#collection-and-data-minimization).
 
-## 5. Bản đồ dữ liệu và kiến trúc tham khảo
+## 5. Data Mapping and Reference Architecture
 
 ```mermaid
 flowchart LR
-    A[Người đăng ký] -->|Bằng chứng theo quy trình| P[Cổng thu nhận CSP]
-    P -->|Đầu vào cần thiết| V[Dịch vụ validation và verification]
-    V -->|Truy vấn tối thiểu| S[Nguồn được chấp nhận]
-    S -->|Kết quả đối chiếu| V
-    V -->|Kết quả và tham chiếu| R[Hồ sơ kết quả]
-    P -->|Dữ liệu cần lưu có thời hạn| E[Kho bằng chứng được bảo vệ]
-    E -->|Xem theo nhiệm vụ| H[Nhân viên có thẩm quyền]
-    H -->|Quyết định và căn cứ| R
-    R -->|Liên kết tài khoản và thuộc tính cần thiết| I[Hệ thống IAM hoặc IdP]
-    I -->|Assertion và thuộc tính được phép| RP[Ứng dụng RP]
-    R -->|Sự kiện tối thiểu| L[Nhật ký kiểm toán]
-    E -->|Hết mục đích lưu giữ| D[Quy trình xóa và xác nhận]
+    A[Registrant] -->|Evidence per workflow| P[CSP Intake Portal]
+    P -->|Required inputs| V[Validation and Verification Service]
+    V -->|Minimal query| S[Accepted Sources]
+    S -->|Cross-check result| V
+    V -->|Result and references| R[Result Record]
+    P -->|Time-bounded data to retain| E[Protected Evidence Store]
+    E -->|Duty-based viewing| H[Authorized Personnel]
+    H -->|Decision and rationale| R
+    R -->|Account link and needed attributes| I[IAM or IdP System]
+    I -->|Assertion and permitted attributes| RP[RP Application]
+    R -->|Minimal events| L[Audit Logs]
+    E -->|Retention purpose ended| D[Deletion and Confirmation Flow]
 ```
 
-Đây là một kiến trúc minh họa. Nó làm rõ rằng kho bằng chứng, hồ sơ kết quả, kho tài khoản và log có thể cần các quyền và thời hạn khác nhau. Không phải mọi hệ thống đều phải có đúng số thành phần trên sơ đồ.
+This is an illustrative architecture. It highlights that evidence stores, result records, account stores, and logs may require different permissions and lifetimes. Not every system needs the exact number of components shown in the diagram.
 
-Các câu hỏi quan trọng khi đọc luồng:
+Key questions when reading flows:
 
-1. Dữ liệu nào rời thiết bị người dùng và đi tới miền của ai?
-2. SDK thu nhận có gửi thêm dữ liệu đo lường hoặc định danh thiết bị không?
-3. Phản hồi của nhà cung cấp có chứa dữ liệu thừa mà hệ thống vô tình ghi lại không?
-4. Ảnh hoặc token có xuất hiện trong URL, trace, công cụ phân tích phiên hay báo lỗi không?
-5. Khi xóa hồ sơ, những bản sao ở kho tạm, hàng đợi, log và nhà cung cấp được xử lý thế nào?
+1. Which data leaves the user's device and enters whose domain?
+2. Does the capture SDK send additional telemetry or device identifiers?
+3. Do provider responses contain excess data that the system accidentally logs?
+4. Do photos or tokens appear in URLs, traces, session-replay tools, or bug reports?
+5. Upon deleting an application, how are copies in temp stores, queues, logs, and providers handled?
 
-Một màn hình chỉ có hai trường vẫn có thể tạo nhiều luồng dữ liệu ngầm. Vì vậy, cần kiểm kê cả tích hợp phía trình duyệt, backend và vận hành hỗ trợ.
+A screen with just two fields can still generate multiple hidden data flows. Therefore, inventory browser integrations, backend integrations, and support operations alike.
 
-## 6. Thông báo và sự đồng ý phải có nghĩa cụ thể
+## 6. Notice and Consent Must Carry Concrete Meaning
 
-### 6.1. Thông báo tại lúc thu thập
+### 6.1. Notice at Time of Collection
 
-NIST yêu cầu CSP thông báo rõ ở thời điểm thu thập: mục đích của dữ liệu, thông tin nào bắt buộc hoặc tự nguyện, hậu quả nếu không cung cấp, dữ liệu nào sẽ lưu trong tài khoản và thông tin lưu giữ hoặc cơ chế yêu cầu hỗ trợ liên quan.
+NIST requires CSPs to clearly notify at collection time: data purpose, which info is mandatory or voluntary, consequences of non-provision, which data is saved in the account, and retention info or related support request mechanisms.
 
-Chỉ đặt một liên kết đến điều khoản dài không bảo đảm người đăng ký hiểu luồng. Giao diện nên trình bày phần cốt lõi bằng ngôn ngữ dễ hiểu tại nơi người dùng đưa ra hành động, rồi cho phép đọc chi tiết. [Nguồn: NIST SP 800-63A-4, mục 3.3.2 và 7.2](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#notice-and-consent).
+Merely placing a link to lengthy terms does not ensure registrants understand the flow. UIs should present core points in plain language right where users act, then allow reading full details. [Source: NIST SP 800-63A-4, Sections 3.3.2 and 7.2](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#notice-and-consent).
 
-Ví dụ nội dung thông báo cần có, được điền bằng thông tin thật của dịch vụ:
+Example of notice content needed, populated with the service's real info:
 
 ```text
-Mục đích: đối chiếu bằng chứng danh tính và xác nhận bạn là chủ thể của bằng chứng.
-Dữ liệu cần thiết: những thuộc tính và bằng chứng đã liệt kê cho quy trình này.
-Bên xử lý: tổ chức cung cấp dịch vụ và các đối tác thực hiện tác vụ được nêu.
-Lưu giữ: loại dữ liệu, điều kiện bắt đầu tính thời hạn và cách xử lý khi hết hạn.
-Lựa chọn: phương án kiểm chứng khác hoặc kênh hỗ trợ, nếu được cung cấp.
-Liên hệ: cách yêu cầu sửa dữ liệu, xem xét lại hoặc xử lý vấn đề riêng tư.
+Purpose: cross-check identity evidence and confirm you are the subject of the evidence.
+Required data: attributes and evidence listed for this workflow.
+Processors: service-providing organization and stated task-executing partners.
+Retention: data categories, start trigger for retention countdown, and handling upon expiration.
+Choices: alternative verification methods or support channels, if offered.
+Contact: how to request data corrections, reviews, or privacy issue handling.
 ```
 
-Đây là khung nội dung để soạn giao diện, không phải mẫu chính sách đã sẵn sàng áp dụng. Sản phẩm phải nêu thông tin cụ thể thay cho các mô tả còn chung.
+This is a content framework for drafting UI, not a ready-to-apply policy template. Products must state specific details instead of generic descriptions.
 
-### 6.2. Đồng ý cho một mục đích không phải đồng ý cho mọi mục đích
+### 6.2. Consent for One Purpose Is Not Consent for Every Purpose
 
-Theo SP 800-63A-4, CSP phải có sự đồng ý rõ ràng, có hiểu biết trước khi thu thập và sử dụng sinh trắc theo yêu cầu áp dụng. Nếu ghi hình phiên proofing, CSP phải thông báo và lấy sự đồng ý trước khi bắt đầu ghi, cùng yêu cầu công bố lịch lưu và quy trình xóa bản ghi.
+Under SP 800-63A-4, the CSP must obtain explicit, informed consent before collecting and using biometrics per applicable requirements. If recording proofing sessions, the CSP must notify and obtain consent prior to recording, alongside publishing retention schedules and deletion procedures.
 
-Các lựa chọn sau không nên được gộp làm một:
+The following choices should not be bundled together:
 
-- Thực hiện bước so sánh khuôn mặt để kiểm chứng danh tính.
-- Ghi và giữ toàn bộ phiên video.
-- Dùng dữ liệu để huấn luyện hoặc cải tiến mô hình.
-- Dùng thuộc tính để tiếp thị hoặc cung cấp dịch vụ khác.
+- Performing facial comparison to verify identity.
+- Recording and retaining the entire video session.
+- Using data to train or improve models.
+- Using attributes for marketing or offering other services.
 
-Nội dung đồng ý phải gắn với mục đích, dữ liệu và phiên bản thông báo thực tế. Một checkbox có tên “Tôi đồng ý” không giải quyết được việc không xác định bên nhận hoặc không giới hạn mục đích. Sự đồng ý cũng không thay thế việc đánh giá rủi ro và các điều kiện xử lý khác áp dụng cho tổ chức. [Nguồn: NIST SP 800-63A-4, mục 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics), [mục 4 về ghi hình](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+Consent language must tie to actual purposes, data, and notice versions. An "I agree" checkbox does not solve failing to name recipients or failing to limit purposes. Consent also does not replace risk assessments and other processing conditions applicable to the organization. [Source: NIST SP 800-63A-4, Section 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics), [Section 4 on recording](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-### 6.3. Dữ liệu tùy chọn cần có lựa chọn thực chất
+### 6.3. Optional Data Needs Meaningful Choice
 
-Đối với mục đích bổ sung ngoài dịch vụ danh tính, cần đánh giá lại rủi ro, thông báo và biện pháp kiểm soát phù hợp. Khi dùng cơ chế đồng ý cho những mục đích bổ sung đó, không được biến chấp nhận mục đích bổ sung thành điều kiện để dùng dịch vụ danh tính theo hướng dẫn NIST.
+For supplemental purposes outside the identity service, re-evaluate risks, notices, and suitable controls. When using consent for those supplemental purposes, do not make accepting supplemental purposes a condition for using the identity service under NIST guidance.
 
-Nếu người dùng không muốn một phương án thu thập, hệ thống nên chỉ rõ phương án khác hoặc cách yêu cầu hỗ trợ nếu có. Không hứa rằng mọi dịch vụ đều cung cấp mọi lựa chọn; cũng không được gắn nhãn “tùy chọn” cho một trường mà bỏ trống sẽ bị chặn không giải thích. [Nguồn: NIST SP 800-63A-4, mục 7.3](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#use-limitation).
+If a user declines a collection option, the system should clarify alternative methods or how to request support if available. Do not promise every service offers every choice; also do not label a field "optional" when leaving it blank blocks progression without explanation. [Source: NIST SP 800-63A-4, Section 7.3](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#use-limitation).
 
-## 7. Sinh trắc, video và dữ liệu chống gian lận
+## 7. Biometrics, Video, and Anti-Fraud Data
 
-### 7.1. Phân biệt mẫu, template và kết quả
+### 7.1. Distinguishing Samples, Templates, and Outcomes
 
-Ảnh selfie, mẫu video, biểu diễn đặc trưng hoặc template và kết quả khớp có vai trò khác nhau. Không nên coi template mặc nhiên vô hại chỉ vì con người không xem được như một ảnh. Khả năng liên kết, nhận diện lại hoặc sử dụng sai còn phụ thuộc cách xây dựng hệ thống và dữ liệu bổ sung.
+Selfies, video samples, feature representations or templates, and match outcomes play different roles. Templates should not be treated as harmless simply because humans cannot view them like photos. Linkability, re-identification, or misuse still depend on how systems are built and supplemental data.
 
-Một kết quả “khớp/không khớp” cũng có thể gây tác động lớn nếu được liên kết với tên người và dùng để từ chối dịch vụ. Vì vậy, tối thiểu hóa dữ liệu không chỉ là thay ảnh bằng một điểm số rồi bỏ qua phần còn lại của quy trình.
+A "match/no-match" outcome can also cause major impact when linked to a person's name and used to deny service. Therefore, data minimization is not merely replacing photos with a score while neglecting the rest of the workflow.
 
-### 7.2. So sánh 1:1 và tìm kiếm 1:N có phạm vi khác nhau
+### 7.2. 1:1 Comparison and 1:N Search Have Different Scopes
 
-| Cách sử dụng | Câu hỏi | Hệ quả quyền riêng tư |
+| Usage | Question | Privacy Consequence |
 | --- | --- | --- |
-| So sánh 1:1 | Mẫu người đăng ký có khớp với mẫu tham chiếu của danh tính khai báo không? | Cần bảo vệ mẫu và kiểm soát sai khớp trong trường hợp đó |
-| Tìm kiếm 1:N | Mẫu có xuất hiện trong một tập hồ sơ khác không? | Mở rộng phạm vi đối chiếu, có khả năng liên kết nhiều hồ sơ và tạo kết quả dương tính giả |
+| 1:1 comparison | Does registrant sample match reference sample of claimed identity? | Requires protecting samples and controlling false mismatches in that case |
+| 1:N search | Does sample appear in another set of records? | Expands comparison scope, enabling cross-record linkage and false positives |
 
-Không tự chuyển từ 1:1 sang 1:N chỉ vì nhà cung cấp có sẵn tính năng chống trùng. Theo NIST, sử dụng 1:N cho resolution, deduplication hoặc phát hiện gian lận phải dựa trên privacy risk assessment và đáp ứng yêu cầu tương ứng. Không được từ chối đăng ký chỉ dựa vào kết quả tìm kiếm 1:N mà thiếu rà soát thủ công để xác nhận kết quả không phải dương tính giả. [Nguồn: NIST SP 800-63A-4, mục 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics).
+Do not switch from 1:1 to 1:N merely because a vendor includes deduplication features. Under NIST, using 1:N for resolution, deduplication, or fraud detection must rest on a privacy risk assessment and satisfy corresponding requirements. Never deny registration based solely on 1:N search results without manual review confirming the match is not a false positive. [Source: NIST SP 800-63A-4, Section 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics).
 
-### 7.3. Không phải mọi quy trình đều bắt buộc cùng một sinh trắc
+### 7.3. Not Every Process Mandates the Same Biometrics
 
-IAL2 có những pathway không dùng so sánh sinh trắc tự động. Trong thuật ngữ NIST, Non-Biometric Pathway vẫn có thể bao gồm nhân viên đối chiếu ảnh khuôn mặt thủ công; tên pathway không có nghĩa không xử lý dữ liệu khuôn mặt.
+IAL2 includes pathways not using automated biometric matching. In NIST terminology, Non-Biometric Pathway may still include an agent manually comparing facial photos; the pathway name does not mean zero facial data processing.
 
-Ở IAL3, bản 4 có yêu cầu thu và giữ mẫu sinh trắc cho các mục đích nêu trong tiêu chuẩn. Vì vậy, không thể khẳng định một quy tắc chung “mọi mẫu phải bị xóa ngay sau so sánh” cho tất cả mức IAL. Cần chọn quy trình đáp ứng nhu cầu bảo đảm, rồi xác định phần xử lý và lưu giữ thực sự cần. [Nguồn: NIST SP 800-63A-4, mục 4.2.6 và 4.3.3](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+At IAL3, Revision 4 requires collecting and retaining biometric samples for purposes stated in the standard. Thus, one cannot assert a universal rule "all samples must be deleted immediately after comparison" across all IAL levels. Choose a workflow meeting assurance needs, then identify processing and retention genuinely required. [Source: NIST SP 800-63A-4, Sections 4.2.6 and 4.3.3](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-### 7.4. Chống gian lận vẫn cần giới hạn mục đích
+### 7.4. Anti-Fraud Still Needs Purpose Limitation
 
-Device fingerprint, địa chỉ IP, lịch sử lỗi và tín hiệu mạng có thể giúp phát hiện tấn công, nhưng khi gom lại cũng có thể tạo hồ sơ hành vi. Cần ghi rõ tín hiệu nào cần cho loại gian lận nào, ai được dùng và giữ trong bao lâu.
+Device fingerprints, IP addresses, error histories, and network signals can help spot attacks, yet when aggregated can also build behavioral profiles. Specify which signals are needed for which fraud types, who may use them, and how long they are retained.
 
-Kết quả “cần điều tra” không đồng nghĩa “đã xác nhận gian lận”. Nếu dữ liệu được chia sẻ giữa các hệ thống, nhãn sai có thể ảnh hưởng lâu dài đến người hợp lệ. Cần có cơ chế cập nhật, sửa hoặc rút lại kết luận sau khi xử lý khiếu nại. NIST yêu cầu đánh giá rủi ro quyền riêng tư của công nghệ kiểm tra gian lận trước khi triển khai. [Nguồn: NIST SP 800-63A-4, mục 3.2](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#fraud-management).
+A "needs investigation" outcome does not equal "confirmed fraud". If data is shared across systems, false labels can cause lasting harm to legitimate people. Mechanisms are needed to update, correct, or retract conclusions after handling appeals. NIST mandates privacy risk assessments of fraud-check technologies prior to deployment. [Source: NIST SP 800-63A-4, Section 3.2](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#fraud-management).
 
-## 8. Lưu giữ và xóa theo loại dữ liệu
+## 8. Retention and Deletion per Data Type
 
-### 8.1. Retention policy cần nhiều hơn một con số
+### 8.1. Retention Policy Needs More Than a Number
 
-Một chính sách lưu giữ có thể cần nêu:
+A retention policy may need to state:
 
-1. Loại dữ liệu và nơi lưu, kể cả bản sao ở nhà cung cấp.
-2. Mục đích lưu sau khi kiểm chứng kết thúc.
-3. Sự kiện bắt đầu tính thời gian: tải lên, quyết định, kết thúc tranh chấp hoặc đóng tài khoản.
-4. Thời hạn hoặc điều kiện xóa cụ thể.
-5. Ngoại lệ được phép, ai phê duyệt và khi nào rà soát lại.
-6. Cách kiểm tra dữ liệu đã được xóa hoặc không còn được sử dụng cho mục đích thông thường.
+1. Data type and storage location, including copies at providers.
+2. Retention purpose after proofing finishes.
+3. Clock-start trigger: upload, decision, dispute closure, or account closure.
+4. Specific duration or deletion condition.
+5. Permitted exceptions, approver, and review schedule.
+6. How to verify data was deleted or removed from ordinary use.
 
-Không có một thời hạn duy nhất trong bài này dành cho tất cả ảnh giấy tờ, video, mẫu sinh trắc và log. NIST yêu cầu chính sách về lưu giữ, bảo vệ và xóa được tài liệu hóa; với sinh trắc còn có yêu cầu công bố thời hạn mặc định và quy trình xóa phù hợp điều kiện áp dụng. [Nguồn: NIST SP 800-63A-4, mục 3.1 và 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+No single duration in this lesson applies to all document photos, videos, biometric templates, and logs. NIST mandates documented policies for retention, protection, and deletion; for biometrics, there are also requirements to publish default retention durations and deletion workflows aligned with applicable conditions. [Source: NIST SP 800-63A-4, Sections 3.1 and 3.11](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-| Nhóm hồ sơ | Căn cứ thiết kế vòng đời |
+| Record Group | Lifecycle Design Basis |
 | --- | --- |
-| Hồ sơ dở dang | Nhu cầu tiếp tục quy trình và xử lý lỗi; không tự động giữ vô hạn |
-| Bằng chứng thô của hồ sơ đã xử lý | Nhu cầu kiểm chứng, giải quyết tranh chấp hoặc điều kiện lưu giữ áp dụng |
-| Kết quả proofing trong tài khoản | Nhu cầu chứng minh mức đã đạt và quản lý vòng đời danh tính |
-| Dữ liệu chống gian lận | Mục đích điều tra, chất lượng dữ liệu và điều kiện cập nhật kết luận |
-| Nhật ký kiểm toán | Truy vết quyết định và truy cập; giảm thông tin trực tiếp không cần thiết |
-| Hồ sơ thông báo và đồng ý | Khả năng xác định mục đích, lựa chọn và phiên bản đã áp dụng |
+| Incomplete applications | Need to resume workflow and handle errors; do not keep indefinitely by default |
+| Raw evidence of processed applications | Proofing needs, dispute resolution, or applicable retention conditions |
+| Proofing results in account | Need to prove achieved level and manage identity lifecycle |
+| Anti-fraud data | Investigation purpose, data quality, and conclusion update conditions |
+| Audit logs | Decision and access tracing; trim unnecessary direct details |
+| Notice and consent records | Ability to verify purpose, selections, and applied versions |
 
-### 8.2. Xóa cần theo luồng dữ liệu thực tế
+### 8.2. Deletion Must Follow Actual Data Flows
 
-Xóa một hàng trong cơ sở dữ liệu chính có thể vẫn để lại ảnh ở object storage, thumbnail, file tạm, cache, bản export, hàng đợi lỗi, log hoặc kho của nhà cung cấp. Quy trình cần theo dõi các bản sao được tạo ra trong kiến trúc thực tế.
+Deleting a row in the main database may still leave images in object storage, thumbnails, temp files, caches, exports, dead-letter queues, logs, or vendor stores. Workflows must track copies created across the real architecture.
 
-Một luồng triển khai minh họa:
+An illustrative implementation flow:
 
 ```text
-Nhận yêu cầu hoặc sự kiện hết hạn lưu giữ
-    -> Xác định hồ sơ và phạm vi dữ liệu liên quan
-    -> Kiểm tra điều kiện cho phép xóa và ngoại lệ đang có hiệu lực
-    -> Ngừng chia sẻ hoặc truy cập không còn phù hợp
-    -> Xóa dữ liệu ở các kho vận hành và gửi yêu cầu đến bên xử lý
-    -> Xử lý bản sao lưu theo chính sách và khả năng khôi phục
-    -> Xác nhận kết quả, ghi dấu tối thiểu về việc thực hiện
-    -> Thông báo kết quả và phần chưa thể xóa nếu có
+Receive request or retention-expiration event
+    -> Identify application and scope of related data
+    -> Check deletion eligibility and active legal/policy holds
+    -> Stop sharing or no-longer-appropriate access
+    -> Delete data across operational stores and notify processors
+    -> Handle backups per policy and restore capability
+    -> Confirm completion; write minimal execution record
+    -> Notify result and any portion unable to be deleted if applicable
 ```
 
-Không nên ghi “đã xóa hoàn toàn” khi mới tạo một yêu cầu chờ xử lý. Nếu có nghĩa vụ giữ một phần dữ liệu, cần giới hạn mục đích sử dụng và giải thích phần được giữ theo quy trình áp dụng.
+Never record "fully deleted" merely upon creating a pending deletion request. Where obligations require retaining part of the data, restrict usage purpose and explain the retained portion per applicable procedures.
 
-### 8.3. Bản sao lưu và khôi phục là một phần của thiết kế
+### 8.3. Backups and Recovery Are Part of the Design
 
-Chính sách phải xác định bản sao lưu được giữ bao lâu, ai có thể khôi phục và cách ngăn dữ liệu đã xóa quay lại kho sử dụng thông thường sau một lần restore. Có thể cần tái áp dụng những yêu cầu xóa phát sinh sau thời điểm tạo bản sao lưu.
+Policy must define how long backups stay, who may restore, and how to stop deleted data from re-entering operational stores after a restore. Deletion requests occurring after backup timestamps may need re-application.
 
-Mã hóa hỗ trợ bảo vệ bản sao, nhưng việc xóa khóa chỉ có tác dụng như mong muốn khi thiết kế bao phủ đúng khóa, bản sao và phạm vi dữ liệu liên quan. Không nên coi bật mã hóa là đã thực hiện xóa dữ liệu.
+Encryption helps protect backups, yet key deletion achieves the intended effect only when design covers the exact keys, copies, and related data scope. Never treat enabling encryption as equivalent to performing data deletion.
 
-## 9. Phân quyền cho người và workload xử lý proofing
+## 9. Authorizing Humans and Workloads Handling Proofing
 
-### 9.1. RBAC xác định vai trò, ABAC giới hạn ngữ cảnh
+### 9.1. RBAC Defines Roles, ABAC Limits Context
 
-| Chủ thể | Quyền có thể cần | Phần nên giới hạn |
+| Subject | Permissions Potentially Needed | What Should Be Restricted |
 | --- | --- | --- |
-| Proofing agent | Xem hồ sơ được phân công và ghi nhận kiểm tra | Không tự tải toàn bộ kho bằng chứng hoặc truy cập mọi tenant |
-| Trusted referee | Xem dữ kiện cần cho hồ sơ ngoại lệ | Không mặc nhiên sửa chính sách hoặc xóa dấu kiểm toán |
-| Nhân viên hỗ trợ | Xem trạng thái và hướng dẫn xử lý | Không nhận ảnh, template hoặc thông tin nguồn nếu không cần |
-| Dịch vụ validation | Đọc đầu vào và ghi kết quả cho tác vụ được giao | Không liệt kê toàn bộ bằng chứng hoặc dùng dữ liệu cho mục đích khác |
-| Dịch vụ enrollment | Nhận kết quả và liên kết tài khoản đúng | Không mặc nhiên cần ảnh giấy tờ hay video |
-| Người xử lý yêu cầu privacy | Thực hiện yêu cầu theo thẩm quyền | Không được tự duyệt mọi ngoại lệ hoặc xuất dữ liệu không truy vết |
+| Proofing agent | View assigned applications and record checks | Cannot bulk-download evidence store or access all tenants |
+| Trusted referee | View facts needed for exception applications | Cannot arbitrarily alter policies or erase audit trails |
+| Support staff | View status and guide resolution | Does not receive photos, templates, or source info unless needed |
+| Validation service | Read inputs and write results for assigned tasks | Cannot list all evidence or use data for other purposes |
+| Enrollment service | Receive results and link right accounts | Does not inherently need document photos or video |
+| Privacy request handler | Execute requests within authority | Cannot arbitrarily approve exceptions or export data untraceably |
 
-RBAC có thể cấp nhóm quyền theo công việc. ABAC có thể bổ sung tenant, hồ sơ được giao, mục đích truy cập, trạng thái quy trình hoặc thời gian cấp quyền. Những điều kiện này cần kiểm tra phía máy chủ, kể cả khi giao diện đã ẩn nút.
+RBAC can grant permission groups by job function. ABAC can add tenant, assigned application, access purpose, workflow status, or grant-duration conditions. These conditions must be checked server-side, even when UIs hide buttons.
 
-### 9.2. Đặc quyền và danh tính dịch vụ cũng cần vòng đời
+### 9.2. Privileges and Service Identities Need Lifecycles Too
 
-Tài khoản workload dùng để đọc bằng chứng phải có danh tính riêng, quyền tối thiểu và khả năng thu hồi. Không dùng một khóa API chung cho môi trường thử nghiệm, sản xuất và mọi nhà cung cấp. Quyền của nhân viên phải được thu hồi khi rời nhiệm vụ hoặc hết nhu cầu xử lý hồ sơ.
+Workload accounts reading evidence must have dedicated identities, least privilege, and revocability. Never share one API key across test, production, and all vendors. Staff permissions must be revoked when leaving duties or finishing application-handling needs.
 
-Truy cập khẩn cấp có thể cần trong một số tổ chức, nhưng nên có lý do, phạm vi, thời gian và rà soát theo chính sách. Việc là quản trị viên hạ tầng không có nghĩa tự động có nhu cầu xem mọi ảnh giấy tờ.
+Emergency access may be needed in some organizations, yet should have rationale, scope, duration, and review per policy. Being an infrastructure admin does not automatically create a need to view every document photo.
 
-### 9.3. Log cần hỗ trợ điều tra mà không sao chép bằng chứng
+### 9.3. Logs Must Support Investigation Without Copying Evidence
 
-Nhật ký có thể ghi mã hồ sơ nội bộ, actor, tác vụ, thời gian, phiên bản chính sách và kết quả. Tránh ghi toàn bộ request/response của nhà cung cấp, vì chúng có thể chứa số định danh, ảnh hoặc token.
+Logs can record internal application ID, actor, action, timestamp, policy version, and result. Avoid logging full vendor requests/responses, as they can contain ID numbers, photos, or tokens.
 
-Ví dụ một sự kiện nội bộ đã giảm dữ liệu; đây không phải schema do NIST quy định:
+Example of a data-minimized internal event; this is not a NIST-mandated schema:
 
 ```json
 {
@@ -276,125 +276,125 @@ Ví dụ một sự kiện nội bộ đã giảm dữ liệu; đây không ph�
 }
 ```
 
-Mã tham chiếu vẫn có thể là dữ liệu liên quan đến cá nhân khi tra ngược được vào hồ sơ. Log đã giảm dữ liệu vẫn cần phân quyền và thời hạn lưu phù hợp.
+Reference IDs can still relate to individuals when traced back to applications. Data-minimized logs still require authorization and appropriate retention periods.
 
-## 10. Nhà cung cấp bên ngoài và mục đích sử dụng bổ sung
+## 10. External Providers and Secondary Uses
 
-Khi tích hợp dịch vụ OCR, sinh trắc hoặc video, cần kiểm tra thực tế dữ liệu được nhận ở đâu, dùng cho chức năng nào, có được gửi tiếp không và có cơ chế xóa nào. Một phản hồi API chỉ chứa kết quả không chứng minh nhà cung cấp không lưu đầu vào.
+When integrating OCR, biometric, or video services, verify in practice where data arrives, what functions use it, whether it is forwarded, and what deletion mechanisms exist. An API returning only outcomes does not prove the provider does not store inputs.
 
-Những nội dung cần làm rõ trong thiết kế và thỏa thuận gồm:
+Items to clarify in designs and agreements include:
 
-- Vai trò và trách nhiệm của các bên đối với từng tác vụ.
-- Dữ liệu đầu vào, đầu ra và dữ liệu đo lường được thu nhận thêm.
-- Mục đích xử lý, khả năng sử dụng để huấn luyện hoặc đánh giá mô hình.
-- Bên xử lý tiếp theo, nơi xử lý và phạm vi hỗ trợ vận hành.
-- Chính sách lưu, xóa, bản sao lưu và cách xác nhận thực hiện.
-- Cơ chế thông báo sự cố, hỗ trợ khiếu nại và chấm dứt tích hợp.
+- Roles and responsibilities of parties for each task.
+- Inputs, outputs, and extra telemetry collected.
+- Processing purposes, potential use for model training or evaluation.
+- Subprocessors, processing locations, and operational support scope.
+- Retention, deletion, backup policies, and execution confirmation mechanisms.
+- Incident notification, appeal support, and integration termination mechanisms.
 
-Nếu muốn dùng ảnh thực để thử nghiệm hoặc cải tiến, cần xem đó là hoạt động xử lý phải được đánh giá riêng. Việc người dùng đã cung cấp ảnh cho proofing không tự bao gồm mọi hoạt động nghiên cứu. NIST có yêu cầu về tính tự nguyện và thông báo, đồng ý trong các tình huống thử nghiệm công nghệ sử dụng dữ liệu người dùng tương ứng. [Nguồn: NIST SP 800-63A-4, mục 3.3, 3.5, 3.11 và 3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+If wanting to use real photos for testing or improvements, treat that as a separate processing activity needing its own evaluation. Users providing photos for proofing does not automatically cover every research activity. NIST sets voluntariness, notice, and consent requirements in technology testing scenarios using corresponding user data. [Source: NIST SP 800-63A-4, Sections 3.3, 3.5, 3.11, and 3.13](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Môi trường phát triển nên dùng dữ liệu tổng hợp hoặc bộ dữ liệu có phạm vi sử dụng phù hợp. Việc xóa tên khỏi ảnh giấy tờ thật không đủ để coi ảnh đã ẩn danh, vì khuôn mặt, số tài liệu hoặc chi tiết khác vẫn có thể nhận diện người.
+Development environments should use synthetic data or datasets with appropriate usage scopes. Redacting names from real document photos is not enough to consider photos anonymized, since faces, document numbers, or other details can still identify individuals.
 
-## 11. Chia sẻ kết quả qua IAM và federation
+## 11. Sharing Results Across IAM and Federation
 
-### 11.1. RP thường cần kết quả và thuộc tính có giới hạn
+### 11.1. RPs Usually Need Bounded Results and Attributes
 
-Một RP có thể cần định danh tài khoản trong phạm vi của nó, mức IAL được xác lập, thời điểm hoặc ngữ cảnh kiểm chứng phù hợp và những thuộc tính cần cho chức năng. Điều đó không mặc nhiên cho RP quyền nhận toàn bộ hồ sơ evidence.
+An RP may need an account identifier within its scope, established IAL level, relevant verification timestamp or context, and attributes required for functionality. That does not inherently grant the RP access to the entire evidence dossier.
 
-Trong một ví dụ khác, nếu chức năng chỉ cần biết người dùng đạt ngưỡng tuổi, giá trị dẫn xuất như `age_over_threshold` có thể giảm lượng dữ liệu so với ngày sinh đầy đủ. Tuy nhiên, nguồn phải thực sự đủ tin cậy để xác lập thuộc tính, và kết quả cần được ràng buộc với đúng người hoặc tài khoản; một boolean tự khai không có cùng giá trị.
+In another example, if a feature only needs to know a user meets an age threshold, a derived value like `age_over_threshold` reduces data compared to full date of birth. However, the source must be genuinely trustworthy to establish the attribute, and the result must bind to the exact person or account; a self-asserted boolean carries different value.
 
-NIST SP 800-63C-4 khuyến khích dùng thuộc tính dẫn xuất khi đáp ứng nhu cầu và giảm việc RP thu nhận dữ liệu không cần thiết. Chỉ thay tên field cũng không bảo vệ được dữ liệu nếu token khác vẫn mang ngày sinh hoặc giấy tờ đầy đủ. [Nguồn: NIST SP 800-63C-4, mục 7.3](https://pages.nist.gov/800-63-4/sp800-63c/privacy/#data-minimization).
+NIST SP 800-63C-4 encourages derived attributes when meeting needs and reducing unnecessary RP data collection. Merely renaming fields does not protect data if another token still carries full birth dates or documents. [Source: NIST SP 800-63C-4, Section 7.3](https://pages.nist.gov/800-63-4/sp800-63c/privacy/#data-minimization).
 
-### 11.2. Định danh theo từng RP giúp giảm liên kết ngoài nhu cầu
+### 11.2. Per-RP Identifiers Reduce Unneeded Correlation
 
-Một định danh chung dùng cho tất cả ứng dụng làm việc nối hoạt động của người dùng giữa các bên dễ hơn. Pairwise pseudonymous identifier có thể giúp giảm một số khả năng liên kết bằng cách dùng định danh theo quan hệ với RP.
+A shared identifier used across all apps makes correlating user activity across parties easier. Pairwise pseudonymous identifiers can reduce certain correlation capabilities by using RP-scoped identifiers.
 
-Pseudonymization không đồng nghĩa ẩn danh hoàn toàn. Nếu mọi RP vẫn nhận cùng email, số giấy tờ hoặc chứng thư nhận diện được, chúng có thể liên kết qua những thuộc tính đó. IdP cũng có thể quan sát hoạt động đăng nhập trong một mô hình federation dùng IdP trung tâm. [Nguồn: NIST SP 800-63C-4, mục 7.1](https://pages.nist.gov/800-63-4/sp800-63c/privacy/#minimizing-tracking-and-profiling).
+Pseudonymization does not mean complete anonymity. If all RPs still receive the same email, document number, or identifying certificate, they can correlate via those attributes. Central IdPs can also observe sign-in activity in hub-and-spoke federation models. [Source: NIST SP 800-63C-4, Section 7.1](https://pages.nist.gov/800-63-4/sp800-63c/privacy/#minimizing-tracking-and-profiling).
 
-### 11.3. Token và biểu diễn mã hóa vẫn cần chính sách chia sẻ
+### 11.3. Tokens and Encrypted Representations Still Need Sharing Policies
 
-JWT được ký không làm nội dung tự trở nên bí mật. Mã hóa token có thể bảo vệ người không có khóa đọc nội dung, nhưng bên nhận hợp lệ vẫn đọc được dữ liệu đã gửi. Vì vậy, cần quyết định dữ liệu được phép chia sẻ trước khi chọn cách đóng gói và bảo vệ thông điệp.
+Signed JWTs do not make content secret. Token encryption protects against parties lacking decryption keys, yet legitimate recipients still read sent payloads. Thus, decide permitted data sharing before picking message packaging and protection mechanisms.
 
-Tương tự, thay số định danh bằng một giá trị băm không tự bảo đảm ẩn danh. Nếu giá trị dễ đoán hoặc được dùng nhất quán ở nhiều nơi, vẫn có rủi ro suy đoán và liên kết. Cần đánh giá biểu diễn, quyền truy cập và nhu cầu liên kết thay vì chỉ kiểm tra dữ liệu có còn ở dạng rõ hay không.
+Similarly, replacing ID numbers with hash values does not automatically guarantee anonymity. If values are guessable or reused consistently across places, guessing and correlation risks remain. Evaluate representations, access permissions, and correlation needs instead of merely checking whether data is no longer plaintext.
 
-## 12. Yêu cầu xem, sửa, xóa và giải quyết sai sót
+## 12. Access, Correction, Deletion Requests, and Resolving Errors
 
-Người dùng cần một kênh dễ tìm để báo dữ liệu sai, bị giả mạo, bị từ chối nhầm hoặc muốn biết cách xử lý hồ sơ của mình. NIST yêu cầu cơ chế redress cho những vấn đề của identity proofing, đồng thời yêu cầu đánh giá tính hiệu quả của cơ chế đó. [Nguồn: NIST SP 800-63A-4, mục 3.6 và 7.4](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#redress).
+Users need an easy-to-find channel to report inaccurate data, impersonation, false rejection, or learn how their applications are handled. NIST mandates redress mechanisms for identity proofing issues and requires evaluating their effectiveness. [Source: NIST SP 800-63A-4, Sections 3.6 and 7.4](https://pages.nist.gov/800-63-4/sp800-63a/privacy/#redress).
 
-Một luồng xử lý yêu cầu nên cân bằng hai nhu cầu:
+A request-handling flow should balance two needs:
 
-- Xác nhận đủ rằng người yêu cầu có thẩm quyền đối với hồ sơ, tránh gửi bằng chứng cho kẻ mạo danh.
-- Không buộc người dùng cung cấp thêm dữ liệu quá mức hoặc lặp lại toàn bộ quy trình nặng hơn nhu cầu xử lý.
+- Confirming sufficiently that the requester has authority over the record, avoiding sending evidence to impersonators.
+- Avoiding forcing users to supply excessive extra data or repeat workflows heavier than needed to handle the issue.
 
-Sửa một địa chỉ liên lạc không đồng nghĩa tự sửa bằng chứng gốc. Nếu thay đổi tác động đến danh tính đã được kiểm chứng, hệ thống có thể cần validation hoặc verification bổ sung theo chính sách. Cần giữ lịch sử quyết định đủ để giải thích thay đổi mà không tiếp tục dùng dữ liệu sai như dữ liệu hiện tại.
+Correcting a contact address does not mean rewriting original evidence. If changes affect verified identity, systems may require supplemental validation or verification per policy. Preserve enough decision history to explain changes without keeping wrong data active as current truth.
 
-Thông báo lỗi cũng cần hạn chế việc tiết lộ thông tin. Có thể hướng dẫn người dùng bổ sung hoặc yêu cầu rà soát mà không xác nhận chính xác từng giá trị trong nguồn nội bộ. Nếu trả lời một hồ sơ vô danh rằng “số giấy tờ đúng, chỉ sai ngày sinh”, hệ thống có thể trở thành công cụ giúp suy đoán dữ liệu cá nhân.
+Error messages must also limit data disclosure. Guide users to supplement or request review without confirming exact internal source values. Answering an anonymous inquiry with "document number is right, only birth date was wrong" can turn the system into an oracle helping guess personal data.
 
-Với yêu cầu xóa, cần giải thích phạm vi đã thực hiện, dữ liệu phải giữ lại nếu có và cách khiếu nại hoặc theo dõi kết quả. Không đồng nhất việc rút đồng ý cho một mục đích tùy chọn với việc mọi hồ sơ liên quan phải lập tức biến mất, bất kể điều kiện lưu giữ đang áp dụng.
+For deletion requests, explain executed scope, data that must be kept if any, and how to appeal or track outcomes. Do not equate withdrawing consent for an optional purpose with every related record immediately vanishing regardless of applicable retention conditions.
 
-## 13. Đánh giá rủi ro quyền riêng tư theo tác động đến người
+## 13. Privacy Risk Assessment by Impact on Individuals
 
-NIST yêu cầu CSP thực hiện và tài liệu hóa privacy risk assessment, rà soát định kỳ và cập nhật khi thay đổi dịch vụ làm thay đổi cách xử lý thông tin cá nhân. Bản tóm tắt cần được cung cấp cho các RP sử dụng dịch vụ để họ đánh giá được phần rủi ro liên quan. [Nguồn: NIST SP 800-63A-4, mục 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#privacy-risk-assessment).
+NIST requires CSPs to conduct and document privacy risk assessments, review periodically, and update when service changes alter personal data processing. Summaries must be provided to RPs using the service so they can assess related risk portions. [Source: NIST SP 800-63A-4, Section 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#privacy-risk-assessment).
 
-Đánh giá có thể lần lượt xem hoạt động xử lý, vấn đề có thể xảy ra, tác động đến cá nhân và biện pháp giảm thiểu:
+Assessments can step through processing activities, potential issues, impacts on individuals, and mitigations:
 
-| Hoạt động | Vấn đề có thể xảy ra | Tác động | Hướng giảm thiểu minh họa |
+| Activity | Potential Issue | Impact | Illustrative Mitigation |
 | --- | --- | --- | --- |
-| Giữ ảnh giấy tờ sau khi hoàn tất | Dữ liệu tồn tại vượt nhu cầu | Tăng hậu quả của lạm dụng hoặc sự cố | Phân loại retention, giới hạn truy cập, xóa phần hết mục đích |
-| Chia sẻ kết quả chống gian lận | Nhãn sai truyền sang nhiều dịch vụ | Bị từ chối hoặc bị nghi ngờ không đúng | Phân biệt mức độ kết luận, có quy trình sửa và cập nhật |
-| Theo dõi thiết bị rộng | Nối hành vi ngoài proofing | Mất kiểm soát hoặc bị theo dõi ngoài kỳ vọng | Giới hạn tín hiệu, mục đích và thời hạn |
-| Dùng dữ liệu thật cho thử nghiệm | Tái sử dụng ngoài mục đích ban đầu | Lộ hoặc nhận diện lại người dùng | Ưu tiên dữ liệu tổng hợp, đánh giá và kiểm soát hoạt động riêng |
-| Từ chối tự động do sai khớp | Công cụ hoạt động không phù hợp với nhóm người dùng | Mất khả năng tiếp cận dịch vụ | Kiểm tra hiệu năng, xem xét thủ công và pathway phù hợp |
+| Keeping document photos after completion | Data persists beyond need | Increases harm from misuse or breaches | Classify retention, restrict access, delete when purpose ends |
+| Sharing anti-fraud outcomes | Wrong labels propagate across services | Unfairly denied or suspected | Distinguish conclusion levels; maintain correction/update workflows |
+| Broad device tracking | Cross-context tracking outside proofing | Loss of control or unexpected surveillance | Limit signals, purposes, and lifetimes |
+| Using real data for testing | Reuse outside original purpose | Exposing or re-identifying users | Prefer synthetic data; evaluate and control separate activities |
+| Automated rejections from mismatches | Tools perform poorly for user groups | Loss of service access | Test performance, provide manual review and suitable pathways |
 
-Ba mục tiêu hữu ích để đọc thiết kế là:
+Three helpful objectives when reviewing designs are:
 
-- **Predictability:** người dùng và bên vận hành có thể hiểu, dự đoán hợp lý dữ liệu sẽ được xử lý thế nào.
-- **Manageability:** có khả năng quản trị dữ liệu ở mức chi tiết, chẳng hạn sửa, xóa và tiết lộ có chọn lọc.
-- **Disassociability:** có thể xử lý dữ liệu hoặc sự kiện mà không gắn với cá nhân hoặc thiết bị vượt nhu cầu vận hành.
+- **Predictability:** users and operators can reasonably understand and anticipate how data will be handled.
+- **Manageability:** ability to govern data granularly, such as editing, deleting, and selective disclosure.
+- **Disassociability:** ability to process data or events without binding to individuals or devices beyond operational needs.
 
-Chúng bổ sung cho confidentiality, integrity và availability. Một kho dữ liệu được mã hóa nhưng dùng cho mục đích bất ngờ có thể bảo vệ bí mật trước bên ngoài mà vẫn thiếu predictability. [Nguồn: NIST SP 800-63A-4, mục 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/), [SP 800-63C-4, mục 7.1](https://pages.nist.gov/800-63-4/sp800-63c/privacy/).
+These complement confidentiality, integrity, and availability. An encrypted store used for unexpected purposes may protect secrets from outsiders yet still lack predictability. [Source: NIST SP 800-63A-4, Section 3.3.1](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/), [SP 800-63C-4, Section 7.1](https://pages.nist.gov/800-63-4/sp800-63c/privacy/).
 
-Những thay đổi như thêm SDK, bật 1:N, đổi nhà cung cấp, chia sẻ thêm thuộc tính hoặc tăng thời gian giữ video đều có thể làm thay đổi rủi ro. Privacy risk assessment cần bám vào thay đổi đó, không chỉ là tài liệu được ký một lần lúc khởi động dự án.
+Changes like adding SDKs, enabling 1:N, switching vendors, sharing extra attributes, or extending video retention all alter risk. Privacy risk assessments must track those changes rather than sitting as a document signed once at project kickoff.
 
-## 14. Ví dụ: giảm dữ liệu cho cổng nhà thầu
+## 14. Example: Reducing Data for a Contractor Portal
 
-Một doanh nghiệp dùng CSP để kiểm chứng nhà thầu trước khi mở tài khoản. Thiết kế ban đầu gửi toàn bộ gói kết quả của CSP cho cổng truy cập, lưu ảnh giấy tờ trong ticket hỗ trợ và cho nhóm quản lý dự án xem hồ sơ để “tiện đối chiếu”.
+An enterprise uses a CSP to verify contractors before opening accounts. The initial design sent the CSP's entire result package to the access portal, attached document photos to support tickets, and let project management view records "for convenient checking".
 
-Phân tích nhu cầu cho thấy nhóm quản lý chỉ cần xác nhận tài khoản thuộc đúng người và quan hệ nhà thầu còn hiệu lực. Họ không cần ảnh giấy tờ để quyết định người đó được tham gia dự án nào.
+Needs analysis revealed managers only need confirmation that the account belongs to the right person and the contract remains active. They do not need document photos to decide which project someone joins.
 
-Thiết kế được điều chỉnh như sau:
+The design was revised as follows:
 
-1. CSP xử lý bằng chứng theo quy trình và IAL được doanh nghiệp lựa chọn. Hệ thống ghi nhận mục đích, thông báo và các lựa chọn đồng ý cần thiết.
-2. Kho bằng chứng chỉ cho những vai trò xử lý proofing hoặc hồ sơ liên quan được truy cập theo nhiệm vụ.
-3. IAM nhận kết quả, định danh cần cho liên kết tài khoản và thuộc tính phục vụ chức năng; không sao chép ảnh vào tài khoản thông thường.
-4. Cổng dự án dùng trạng thái hợp đồng và phê duyệt để cấp quyền RBAC/ABAC. Kết quả proofing không tự cấp quyền quản trị.
-5. Ticket hỗ trợ dùng mã hồ sơ và trạng thái. Nếu cần xem bằng chứng, người có thẩm quyền đi qua kho được kiểm soát thay vì đính kèm bản sao.
-6. Chính sách retention phân biệt bằng chứng, kết quả và log. Quy trình xóa theo dõi cả CSP và các kho nội bộ.
-7. Khi có khiếu nại về sai danh tính, bộ phận được phân công có đủ tham chiếu để điều tra mà không cần mở quyền kho bằng chứng cho toàn bộ nhóm dự án.
+1. The CSP processes evidence under the enterprise's chosen workflow and IAL. The system records purpose, notice, and required consent choices.
+2. The evidence store allows duty-based access strictly for roles handling proofing or related records.
+3. IAM receives results, identifiers needed for account binding, and functional attributes; photos are not copied onto standard accounts.
+4. The project portal uses contract status and approvals to grant RBAC/ABAC permissions. Proofing results do not auto-grant admin rights.
+5. Support tickets use application IDs and status. If evidence review is needed, authorized personnel go through controlled storage rather than attaching copies.
+6. Retention policies separate evidence, results, and logs. Deletion workflows cover both the CSP and internal stores.
+7. When an identity error appeal arrives, designated staff hold sufficient references to investigate without opening the evidence store to entire project teams.
 
-Điểm thay đổi là giảm dữ liệu đến từng bên và làm rõ trách nhiệm. Quy trình vẫn phải kiểm chứng đủ theo mức đã chọn; quyền riêng tư không được dùng làm lý do đánh dấu đạt khi chưa hoàn tất điều kiện cần thiết.
+What changed was trimming data per party and clarifying responsibilities. The workflow still verifies sufficiently per chosen levels; privacy must never serve as an excuse to mark passed before completing required conditions.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Correct Understanding |
 | --- | --- |
-| “Đã mã hóa thì đã giải quyết privacy.” | Mã hóa bảo vệ một phần truy cập; vẫn cần giới hạn mục đích, lượng dữ liệu và thời gian lưu. |
-| “Người dùng đã đồng ý mọi điều khoản.” | Cần biết họ được thông báo và đồng ý cho mục đích nào; đồng ý không thay mọi kiểm soát khác. |
-| “Thu càng nhiều giấy tờ thì IAL càng cao.” | Mức bảo đảm phụ thuộc toàn bộ yêu cầu và phương thức kiểm chứng. |
-| “Proofing dùng ảnh nên phải giữ ảnh suốt đời tài khoản.” | Nhu cầu xử lý và nhu cầu lưu giữ cần được xác định riêng theo quy trình. |
-| “Mọi dữ liệu phải xóa ngay khi so sánh xong.” | Một số mức và mục đích có yêu cầu lưu; phải lập chính sách theo dữ liệu và điều kiện áp dụng. |
-| “Template hoặc hash là dữ liệu ẩn danh.” | Khả năng liên kết và nhận diện lại phải được đánh giá trong ngữ cảnh thực tế. |
-| “RP dùng kết quả nên cần toàn bộ bằng chứng.” | RP cần dữ liệu phù hợp chức năng và thỏa thuận, không mặc nhiên cần bản sao hồ sơ. |
-| “Dữ liệu chống gian lận được giữ vô hạn.” | Hoạt động chống gian lận cũng cần đánh giá quyền riêng tư, chất lượng và vòng đời dữ liệu. |
-| “Xóa khỏi database là đã xóa hết.” | Còn có bản sao vận hành, log, export, backup và nhà cung cấp. |
-| “Nhân viên quản trị luôn được xem mọi bằng chứng.” | Đặc quyền phải gắn với nhiệm vụ, phạm vi và truy vết phù hợp. |
+| "Encrypted means privacy is solved." | Encryption protects part of access; purpose limits, data volume, and retention remain needed. |
+| "Users agreed to all terms." | Must know what they were notified of and consented to; consent does not replace all other controls. |
+| "Collecting more documents raises IAL." | Assurance depends on overall requirements and verification methods. |
+| "Proofing used photos, so photos must stay for account lifetime." | Processing needs and retention needs must be determined separately per workflow. |
+| "All data must be deleted right after comparison." | Some levels and purposes carry retention requirements; build policies per data and applicable rules. |
+| "Templates or hashes are anonymous data." | Linkability and re-identification must be assessed in real contexts. |
+| "RPs consume results, so they need all evidence." | RPs need data fitting functions and agreements, not copies of dossiers by default. |
+| "Anti-fraud data stays forever." | Anti-fraud activities also need privacy assessments, quality checks, and data lifecycles. |
+| "Deleted from database means completely gone." | Operational copies, logs, exports, backups, and vendors remain. |
+| "Admins always get to view all evidence." | Privileges must attach to duty, scope, and proper audit trails. |
 
-Thiết kế privacy tốt giúp hệ thống kiểm chứng đủ danh tính trong khi giảm lượng dữ liệu và khả năng sử dụng ngoài nhu cầu. Kết quả cần được duy trì qua cả vòng đời: từ biểu mẫu thu nhận, công cụ kiểm chứng và người vận hành đến tài khoản IAM, ứng dụng nhận thuộc tính và quy trình kết thúc lưu giữ.
+Good privacy design helps systems verify identity sufficiently while minimizing data volume and out-of-scope uses. Outcomes must hold across the whole lifecycle: from intake forms, verification tools, and operators through IAM accounts, attribute-consuming apps, and retention-end workflows.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-63A-4 — Identity Proofing Requirements: privacy risk assessment, thông báo, bảo vệ dữ liệu, sinh trắc và redress](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
-- [NIST SP 800-63A-4 — Privacy Considerations: tối thiểu hóa dữ liệu, đồng ý và giới hạn sử dụng](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
-- [NIST SP 800-63A-4 — Identity Assurance Level Requirements: pathway và yêu cầu theo từng IAL](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
-- [NIST SP 800-63A-4 — Toàn văn: khái niệm, core attributes và vòng đời danh tính](https://pages.nist.gov/800-63-4/sp800-63a.html).
-- [NIST SP 800-63C-4 — Privacy Considerations: giảm theo dõi, định danh theo RP và thuộc tính dẫn xuất](https://pages.nist.gov/800-63-4/sp800-63c/privacy/).
+- [NIST SP 800-63A-4 — Identity Proofing Requirements: privacy risk assessment, notice, data protection, biometrics, and redress](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+- [NIST SP 800-63A-4 — Privacy Considerations: data minimization, consent, and use limitation](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
+- [NIST SP 800-63A-4 — Identity Assurance Level Requirements: pathways and requirements per IAL](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+- [NIST SP 800-63A-4 — Full text: concepts, core attributes, and identity lifecycle](https://pages.nist.gov/800-63-4/sp800-63a.html).
+- [NIST SP 800-63C-4 — Privacy Considerations: minimizing tracking, per-RP identifiers, and derived attributes](https://pages.nist.gov/800-63-4/sp800-63c/privacy/).

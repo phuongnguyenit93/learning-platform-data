@@ -1,77 +1,77 @@
 # Role attribute
 
-## 1. Role là một thuộc tính danh tính mang ý nghĩa gì?
+## 1. What does role as an identity attribute mean?
 
-Role attribute là thuộc tính biểu diễn các vai trò mà một danh tính được gán hoặc đang được phép sử dụng trong một phạm vi xác định. Giá trị có thể là `BILLING_READER`, `BILLING_APPROVER` hoặc `COURSE_INSTRUCTOR`, tùy từ vựng của hệ thống.
+A role attribute is an attribute representing the roles assigned to an identity or currently permitted for use within a defined scope. Values can be `BILLING_READER`, `BILLING_APPROVER`, or `COURSE_INSTRUCTOR`, depending on the system's vocabulary.
 
-Một thuộc tính role có thể xuất hiện trong hồ sơ người dùng, kho cấp quyền, dữ liệu provisioning, kết quả truy vấn authorization hoặc một claim của token. Vị trí lưu không tự làm cho giá trị đó đáng tin hay còn hiệu lực. Hệ thống phải biết ai được phép khẳng định role, role áp dụng ở đâu và thời điểm nào được dùng để ra quyết định.
+A role attribute can appear in a user profile, entitlement store, provisioning data, authorization query result, or a token claim. Storage location does not automatically make that value trustworthy or still valid. The system must know who is allowed to assert the role, where the role applies, and when it may be used to make decisions.
 
-Ví dụ, Lan có vai trò `BILLING_APPROVER` tại doanh nghiệp A. Khi Lan chuyển sang thao tác với doanh nghiệp B, chỉ kiểm tra chuỗi `BILLING_APPROVER` trong hồ sơ tổng hợp là chưa đủ. Role tại A không tự tạo quyền duyệt hóa đơn tại B.
+For example, Lan has the `BILLING_APPROVER` role at enterprise A. When Lan switches to operating on enterprise B, simply checking the string `BILLING_APPROVER` in an aggregated profile is not enough. A role at A does not automatically create invoice-approval permissions at B.
 
-Trong bài học này, ứng dụng hóa đơn là tình huống giả định để làm rõ cách quản lý role attribute trong IAM. Các tên role, schema, thời hạn và chính sách minh họa đều là lựa chọn của ví dụ, không phải chuẩn chung bắt buộc.
+In this lesson, a billing application serves as a hypothetical scenario to clarify how to manage role attributes in IAM. The role names, schemas, durations, and illustrative policies are choices of the example, not mandatory universal standards.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt role với permission, group, chức danh và OAuth scope.
-- Biểu diễn tập role cùng phạm vi application, tenant và thời gian hiệu lực.
-- Xác định nguồn có thẩm quyền, quyền chỉnh sửa và quy tắc ánh xạ role.
-- Phân biệt role được gán, role được kích hoạt và quyền thực tế của một hành động.
-- Xử lý dữ liệu thiếu, role không nhận diện được, cache cũ và thay đổi quyền.
-- Đọc một ví dụ Java để hiểu cách tạo tập role có hiệu lực từ dữ kiện được quản lý.
+- Distinguish roles from permissions, groups, job titles, and OAuth scopes.
+- Represent role sets together with application scope, tenant scope, and validity period.
+- Identify authoritative sources, edit permissions, and role mapping rules.
+- Distinguish assigned roles, activated roles, and effective permissions of an action.
+- Handle missing data, unrecognized roles, stale caches, and permission changes.
+- Read a Java example to understand how to derive an effective role set from managed facts.
 
-## 2. Role attribute và mô hình RBAC liên hệ như thế nào?
+## 2. How do role attributes and the RBAC model relate?
 
-Trong RBAC, người dùng được gán role và role được liên kết với các quyền. Thuộc tính role là một cách biểu diễn phía người dùng của quan hệ đó; nó chưa phải toàn bộ mô hình. Vẫn cần định nghĩa mỗi role cho phép thao tác gì và các giới hạn nào áp dụng. Cách phân biệt người dùng, role và quyền phù hợp với mô tả nền tảng của NIST về RBAC. [Nguồn: NIST Role Based Access Control](https://csrc.nist.gov/projects/role-based-access-control).
+In RBAC, users are assigned roles and roles are associated with permissions. A role attribute is a user-side representation of that relationship; it is not the entire model yet. You still need to define what operations each role allows and what constraints apply. This distinction among users, roles, and permissions aligns with NIST's foundational description of RBAC. [Source: NIST Role Based Access Control](https://csrc.nist.gov/projects/role-based-access-control).
 
-Một ví dụ đơn giản:
+A simple example:
 
 ```text
-Danh tính Lan
-    được gán BILLING_READER tại tenant A
+Identity Lan
+    is assigned BILLING_READER at tenant A
 
-BILLING_READER của ứng dụng billing
-    ánh xạ tới invoice.read
+BILLING_READER of the billing application
+    maps to invoice.read
 
-Một request cụ thể
-    cần invoice.read
-    và hóa đơn phải thuộc phạm vi tài nguyên được phép
+A specific request
+    requires invoice.read
+    and the invoice must belong to an authorized resource scope
 ```
 
-Ba lớp dữ liệu cần được phân biệt:
+Three data layers must be distinguished:
 
-| Lớp | Ví dụ | Câu hỏi nó trả lời |
+| Layer | Example | Question it answers |
 | --- | --- | --- |
-| Role definition | `BILLING_READER` gồm permission `invoice.read` | Role được định nghĩa như thế nào? |
-| Role assignment | Lan nhận `BILLING_READER` tại tenant A đến một thời điểm nhất định | Ai được gán role, trong phạm vi nào? |
-| Effective role attribute | Tập role hợp lệ của Lan cho billing/tenant A tại thời điểm xét | Policy hiện có thể sử dụng những role nào? |
+| Role definition | `BILLING_READER` comprises permission `invoice.read` | How is the role defined? |
+| Role assignment | Lan receives `BILLING_READER` at tenant A until a given time | Who is assigned the role, and in what scope? |
+| Effective role attribute | Valid role set for Lan in billing/tenant A at evaluation time | Which roles can policies currently use? |
 
-Nếu đưa `roles: ["BILLING_READER"]` vào context nhưng đánh mất tenant và thời hạn của assignment, một thông tin có phạm vi đã bị biến thành thông tin tưởng như toàn cục.
+If `roles: ["BILLING_READER"]` is placed into a context while losing the assignment's tenant and expiration, scoped information has been turned into seemingly global information.
 
-Role cũng có thể là một đầu vào của ABAC. Ví dụ policy cho phép duyệt khi người dùng có role phù hợp, hóa đơn cùng tenant, số tiền nằm trong hạn mức và người duyệt không phải người tạo. Việc dùng role attribute không bắt buộc mọi quyết định chỉ được dựa vào role.
+Roles can also be an input to ABAC. For instance, a policy may permit approval when the user holds the right role, the invoice belongs to the same tenant, the amount is within the limit, and the approver is not the creator. Using role attributes does not force every decision to rely solely on roles.
 
-## 3. Những khái niệm gần nhau nhưng không được tráo đổi
+## 3. Related concepts that must not be swapped
 
-| Khái niệm | Ý nghĩa trong ví dụ | Sai lầm nếu coi tương đương role |
+| Concept | Meaning in the example | Mistake if treated as equivalent to role |
 | --- | --- | --- |
-| Permission | `invoice.approve` là hành động được cho phép theo chính sách | Coi tên role là toàn bộ điều kiện cho phép một hóa đơn cụ thể |
-| Group | `finance-team-a` là nhóm người được quản lý chung | Tự cho mọi nhóm có chữ finance quyền duyệt |
-| Job title | `Finance Manager` là chức danh trong hồ sơ nhân sự | Ai sửa được chức danh thì tự nhận quyền quản trị |
-| Department | `FINANCE` là đơn vị tổ chức | Bỏ qua việc một số nhân viên chỉ được đọc |
-| OAuth scope | `invoice:read` là chuỗi scope trong contract truy cập API | Bỏ mọi kiểm tra người dùng và tài nguyên khi scope tồn tại |
-| Entitlement | Một quyền lợi hoặc khả năng truy cập được hệ thống định nghĩa | Cho rằng mọi entitlement đều có cấu trúc và ý nghĩa như role |
-| Ownership | Lan là người phụ trách hóa đơn H1 | Coi Lan được sửa mọi hóa đơn vì có role nhân viên |
+| Permission | `invoice.approve` is a policy-permitted action | Treating a role name as the entire condition permitting a specific invoice |
+| Group | `finance-team-a` is a jointly managed group of people | Automatically giving approval rights to every group containing "finance" |
+| Job title | `Finance Manager` is a title in an HR profile | Anyone who can edit job titles automatically gains admin rights |
+| Department | `FINANCE` is an organizational unit | Ignoring that some employees only have read access |
+| OAuth scope | `invoice:read` is a scope string in an API access contract | Skipping all user and resource checks when the scope is present |
+| Entitlement | A system-defined access right or capability | Assuming all entitlements share the structure and semantics of roles |
+| Ownership | Lan is the handler of invoice H1 | Assuming Lan can edit all invoices because of an employee role |
 
-Một nhóm có thể được ánh xạ thành role, nhưng ánh xạ đó là chính sách cần được quản lý. Ví dụ, chỉ group có ID ổn định `group-finance-approvers-a` từ directory được chỉ định mới ánh xạ tới `BILLING_APPROVER` tại tenant A. Không quyết định bằng tên hiển thị dễ đổi hoặc bằng một phép tìm chuỗi như `contains("admin")`.
+A group can be mapped to a role, but that mapping is a policy that must be managed. For instance, only a group with stable ID `group-finance-approvers-a` from a designated directory maps to `BILLING_APPROVER` in tenant A. Do not decide by mutable display names or a string search like `contains("admin")`.
 
-Chức danh và bộ phận có thể là dữ kiện để cấp role theo quy tắc đã phê duyệt. Ví dụ, nhân viên tài chính đang hoạt động có thể được cấp quyền đọc cơ bản. Việc biến chức danh thành quyền duyệt hoặc quyền quản trị cần quyết định riêng về trách nhiệm, hạn mức và kiểm soát xung đột.
+Job titles and departments can be facts used to grant roles under approved rules. For example, active finance staff might receive basic read permissions. Turning a job title into approval or admin rights requires separate decisions on accountability, limits, and conflict controls.
 
-## 4. Mô hình dữ liệu: đừng chỉ lưu một chuỗi `role`
+## 4. Data model: do not just store a single `role` string
 
-### 4.1. Một danh tính có thể có nhiều role
+### 4.1. One identity can hold multiple roles
 
-Một người có thể vừa đọc hóa đơn, vừa xuất báo cáo. Nếu dùng một trường duy nhất và ghi đè mỗi khi cấp quyền mới, hệ thống dễ làm mất role cũ hoặc tạo cách ưu tiên không được định nghĩa.
+One person can both read invoices and export reports. Using a single field and overwriting it whenever a new right is granted easily loses old roles or creates undefined precedence.
 
-Biểu diễn tập role đơn giản trong một context đã có phạm vi rõ ràng:
+Representing a simple role set within an already-scoped context:
 
 ```json
 {
@@ -84,11 +84,11 @@ Biểu diễn tập role đơn giản trong một context đã có phạm vi rõ
 }
 ```
 
-`effectiveRoles` là trường riêng của ví dụ. Mảng không có ý nghĩa rằng role đứng đầu mạnh nhất. Policy sử dụng tập giá trị theo contract; không chọn role đầu tiên để ra quyết định.
+`effectiveRoles` is a custom field for the example. The array does not imply the first role is the strongest. Policies consume the set of values per contract; do not pick the first role to make decisions.
 
-### 4.2. Assignment phải giữ lại ngữ cảnh cấp quyền
+### 4.2. Assignments must retain granting context
 
-Khi quản lý vòng đời, một bản ghi assignment cần nhiều thông tin hơn tên role:
+When managing lifecycles, an assignment record needs more information than the role name:
 
 ```json
 {
@@ -104,125 +104,125 @@ Khi quản lý vòng đời, một bản ghi assignment cần nhiều thông tin
   "validFrom": "2026-11-26T02:00:00Z",
   "validUntil": "2026-11-26T10:00:00Z",
   "authority": "billing-access-control",
-  "grantReason": "Thay ca duyệt hóa đơn đã được phê duyệt",
+  "grantReason": "Approved invoice-approval shift coverage",
   "version": 12
 }
 ```
 
-Đây là schema nội bộ giả định, không phải một bản ghi SCIM chuẩn. Các mốc thời gian dùng UTC để biểu diễn nhất quán. Tên authority trong JSON chỉ là định danh nguồn; nó không phải bằng chứng mật mã rằng nguồn đó đã thực sự cấp role.
+This is a hypothetical internal schema, not a standard SCIM record. Timestamps use UTC for consistent representation. The authority name in JSON is only a source identifier; it is not cryptographic proof that the source actually granted the role.
 
-Các trường giải quyết những câu hỏi khác nhau:
+The fields answer different questions:
 
-- `assignmentId`: phân biệt hai lần cấp cùng một role để phục vụ thu hồi và kiểm toán.
-- `subject`: định danh đúng người trong namespace của issuer.
-- `application` và `tenantId`: xác định phạm vi role.
-- `roleCode`: khóa nghiệp vụ ổn định của role definition.
-- `state`: assignment đã được kích hoạt, bị đình chỉ hay bị thu hồi.
-- `validFrom`, `validUntil`: cửa sổ hiệu lực của lần cấp quyền.
-- `authority`: nguồn có thẩm quyền mà hệ thống đã kiểm chứng khi tiếp nhận dữ liệu.
-- `version`: hỗ trợ phát hiện thay đổi và đồng bộ nếu có cơ chế cập nhật tương ứng.
+- `assignmentId`: distinguishes two grants of the same role for revocation and auditing.
+- `subject`: identifies the exact person within the issuer's namespace.
+- `application` and `tenantId`: define role scope.
+- `roleCode`: stable business key of the role definition.
+- `state`: whether the assignment is active, suspended, or revoked.
+- `validFrom`, `validUntil`: validity window of this grant.
+- `authority`: authoritative source verified by the system when ingesting the data.
+- `version`: supports change detection and synchronization if an update mechanism exists.
 
-Một người có thể nhận cùng một role qua hai nguồn hoặc hai assignment khác nhau. Thu hồi một assignment không nhất thiết làm role biến mất nếu còn một assignment hợp lệ khác. Kho cấp quyền phải giữ được quan hệ nguồn gốc để giải thích vì sao role vẫn có hiệu lực.
+One person may receive the same role through two different sources or assignments. Revoking one assignment does not necessarily remove the role if another valid assignment remains. The entitlement store must preserve provenance to explain why a role stays effective.
 
-### 4.3. Tách mã role và nhãn hiển thị
+### 4.3. Separating role code and display label
 
 ```text
 roleCode: BILLING_APPROVER
-displayName: Người duyệt hóa đơn
+displayName: Invoice Approver
 ```
 
-Mã role dùng trong policy cần ổn định. Nhãn hiển thị có thể đổi theo ngôn ngữ hoặc cách gọi trong tổ chức. Đổi nhãn từ “Người duyệt hóa đơn” sang “Chuyên viên phê duyệt” không nên vô tình đổi quyền.
+Role codes used in policies must be stable. Display labels can change with language or organizational terminology. Changing a label from "Invoice Approver" to "Approval Specialist" should not accidentally alter permissions.
 
-Không dùng tiền tố, dấu cách hoặc thứ tự chữ để suy ra thứ bậc. `SUPER_READER` không tự kế thừa `READER`; `ADMIN` không tự lớn hơn mọi role khác. Nếu có role hierarchy, quan hệ kế thừa phải được định nghĩa và kiểm chứng phía hệ thống.
+Do not use prefixes, spaces, or alphabetical order to infer hierarchy. `SUPER_READER` does not automatically inherit `READER`; `ADMIN` is not automatically greater than every other role. If a role hierarchy exists, inheritance relationships must be defined and enforced by the system.
 
-## 5. Phạm vi là một phần của ý nghĩa role
+## 5. Scope is part of a role's meaning
 
-### 5.1. Role cùng tên có thể thuộc các namespace khác nhau
+### 5.1. Roles with the same name can belong to different namespaces
 
-Trong ứng dụng học tập, `INSTRUCTOR` có thể được tạo bài giảng. Trong một hệ thống điều phối nội bộ, tên tương tự có thể mang quyền khác. Chỉ giữ một chuỗi role toàn cục sẽ khiến các hệ thống diễn giải lẫn nhau.
+In a learning application, `INSTRUCTOR` may create lectures. In an internal orchestration system, a similar name may carry different rights. Keeping only a single global role string causes systems to misinterpret one another.
 
-Một khóa định nghĩa role có thể gồm:
+A role definition key can include:
 
 ```text
-namespace hoặc application + roleCode
+namespace or application + roleCode
 ```
 
-Một assignment cụ thể còn cần subject và phạm vi dữ liệu:
+A specific assignment also needs subject and data scope:
 
 ```text
 subject + application + tenant/resource scope + roleCode + validity
 ```
 
-Tùy hệ thống, phạm vi có thể là tổ chức, dự án, khóa học hoặc một tài nguyên riêng. Không bắt buộc nhét mọi loại phạm vi vào một chuỗi tên role. Lưu phạm vi có cấu trúc thường dễ kiểm tra hơn việc phân tích `ADMIN_PROJECT_A_TENANT_B` ở nhiều nơi.
+Depending on the system, scope may be an organization, project, course, or individual resource. You do not have to cram every scope type into one role name string. Storing structured scope is usually easier to check than parsing `ADMIN_PROJECT_A_TENANT_B` in multiple places.
 
-### 5.2. Ví dụ một người có quyền khác nhau ở hai tenant
+### 5.2. Example of one person having different rights in two tenants
 
-| Subject | Application | Tenant | Role | Hiệu lực |
+| Subject | Application | Tenant | Role | Validity |
 | --- | --- | --- | --- | --- |
-| Lan | billing | A | `BILLING_APPROVER` | Đang có hiệu lực |
-| Lan | billing | B | `BILLING_READER` | Đang có hiệu lực |
-| Lan | learning | A | `COURSE_INSTRUCTOR` | Đang có hiệu lực |
+| Lan | billing | A | `BILLING_APPROVER` | Currently effective |
+| Lan | billing | B | `BILLING_READER` | Currently effective |
+| Lan | learning | A | `COURSE_INSTRUCTOR` | Currently effective |
 
-Khi Lan duyệt hóa đơn tại B, hệ thống phải sử dụng role trong context `billing/B`. Role duyệt tại A và role giảng viên của ứng dụng learning không đáp ứng yêu cầu đó.
+When Lan approves an invoice at B, the system must use roles in the `billing/B` context. The approver role at A and the instructor role of the learning application do not satisfy that requirement.
 
-Chọn tenant trên giao diện chỉ là yêu cầu chuyển context. Phía server phải xác nhận membership, role và tài nguyên tương ứng. Không cho phép client gửi `activeTenant=A` nhưng truy vấn hóa đơn B rồi chỉ kiểm tra role A.
+Selecting a tenant in the UI is only a request to switch context. The server must confirm corresponding membership, roles, and resources. Do not let a client send `activeTenant=A` while querying invoice B and checking only role A.
 
-### 5.3. Quyền quản trị tenant và quản trị nền tảng
+### 5.3. Tenant administration vs. platform administration
 
-Một tenant admin có thể quản lý thành viên của doanh nghiệp mình. Platform admin có thể thực hiện một số thao tác vận hành toàn nền tảng. Đây là hai phạm vi quyền khác nhau, dù cả hai đều có chữ admin trong tên hiển thị.
+A tenant admin can manage members of their own enterprise. A platform admin can perform certain platform-wide operational actions. These are two different permission scopes, even though both have "admin" in their display names.
 
-Policy cấp role phải xác định tenant admin được cấp những role nào, cho ai và trong tenant nào. Không mặc định người có quyền quản lý người dùng được phép cấp mọi role mà hệ thống từng định nghĩa.
+Role-granting policies must specify which roles a tenant admin may grant, to whom, and within which tenant. Do not assume anyone permitted to manage users is allowed to grant every role the system has ever defined.
 
-Các truy cập đặc biệt xuyên tenant, nếu nghiệp vụ cần, phải có loại quyền và đường phê duyệt rõ ràng. Không coi thiếu `tenantId` là dấu hiệu ngầm rằng role có phạm vi toàn cầu.
+Special cross-tenant access, if required by business needs, must have an explicit permission type and approval path. Do not treat a missing `tenantId` as an implicit signal that a role has global scope.
 
-## 6. Role được gán, role được kích hoạt và role có hiệu lực
+## 6. Assigned roles, activated roles, and effective roles
 
-Một role có thể đã xuất hiện trong kho cấp quyền nhưng chưa được dùng cho request hiện tại.
+A role may already exist in the entitlement store yet not be usable for the current request.
 
 ```mermaid
 flowchart TD
-    A[Assignment đã được cấp] --> B[Lọc đúng subject, application và phạm vi]
-    B --> C[Lọc trạng thái và thời gian hiệu lực]
-    C --> D[Áp dụng nguồn tin cậy và quan hệ kế thừa đã định nghĩa]
-    D --> E[Áp dụng điều kiện kích hoạt nếu hệ thống có]
-    E --> F[Tập role có hiệu lực cho context hiện tại]
-    F --> G[Policy hành động, tài nguyên và ràng buộc bổ sung]
+    A[Granted assignments] --> B[Filter matching subject, application, and scope]
+    B --> C[Filter state and validity interval]
+    C --> D[Apply trusted sources and defined inheritance]
+    D --> E[Apply activation conditions if system has them]
+    E --> F[Effective role set for current context]
+    F --> G[Action, resource, and additional constraint policy]
 ```
 
-Trong thiết kế giả định:
+In the hypothetical design:
 
-- **Assigned roles:** role được ghi nhận qua các assignment.
-- **Eligible roles:** role mà người dùng đủ điều kiện kích hoạt theo quy trình đặc quyền, nếu có.
-- **Activated roles:** role đã được kích hoạt cho phiên hoặc cửa sổ thời gian cụ thể.
-- **Effective roles:** tập role được policy chấp nhận cho context đang xét sau các bước lọc cần thiết.
+- **Assigned roles:** roles recorded via assignments.
+- **Eligible roles:** roles a user is eligible to activate via a privileged workflow, if any.
+- **Activated roles:** roles activated for a specific session or time window.
+- **Effective roles:** the set of roles accepted by policy for the evaluated context after necessary filtering steps.
 
-Các tên trạng thái có thể khác giữa sản phẩm. Không phải hệ thống nào cũng có đầy đủ bước eligible và activated. Điều quan trọng là không dùng sự tồn tại của một assignment thay cho mọi điều kiện còn lại.
+State names can vary across products. Not every system has full eligible and activated steps. What matters is not using the existence of an assignment as a substitute for all remaining conditions.
 
-Ví dụ, Lan được phép yêu cầu kích hoạt `BILLING_APPROVER` trong ca trực, nhưng còn cần phê duyệt và xác thực bổ sung. Đưa role này vào token như thể đã hoạt động ngay khi mới đủ điều kiện có thể làm bỏ qua quy trình kích hoạt.
+For example, Lan is allowed to request activation of `BILLING_APPROVER` during a shift, but still needs approval and additional authentication. Putting that role into a token as already active simply upon eligibility can bypass the activation workflow.
 
-Nếu dùng role hierarchy, role có hiệu lực có thể bao gồm role kế thừa. Ví dụ `BILLING_APPROVER` kế thừa quyền đọc nếu chính sách quy định như vậy. Đây là quan hệ được quản lý; không tự suy ra từ tên. Việc kích hoạt cũng chỉ được chọn trong tập role được hệ thống cho phép sử dụng, không chấp nhận bất kỳ role nào client gửi.
+If using role hierarchy, effective roles may include inherited roles. For instance, `BILLING_APPROVER` inherits read rights if policy specifies so. This is a managed relationship; do not infer it from names. Activation may also select only from roles the system allows to be used, never accepting arbitrary roles sent by a client.
 
-## 7. Nguồn có thẩm quyền và quyền chỉnh sửa thuộc tính
+## 7. Authoritative sources and attribute edit permissions
 
-### 7.1. Đăng nhập tin cậy không đồng nghĩa mọi role đều được tin
+### 7.1. Trusted login does not mean every role is trusted
 
-Một IdP bên ngoài có thể được chấp nhận để xác thực người dùng của tenant A, nhưng chưa chắc có thẩm quyền cấp role quản trị nền tảng. Phạm vi tin cậy phải được định nghĩa theo loại thuộc tính và đối tượng mà nguồn đó được quản lý.
+An external IdP may be accepted to authenticate users of tenant A, yet lack authority to grant platform administration roles. Trust scope must be defined by attribute type and the objects that source is authorized to manage.
 
-Một ví dụ phân công nguồn:
+An example source allocation:
 
-| Nguồn | Dữ kiện được quản lý | Giới hạn |
+| Source | Facts managed | Limit |
 | --- | --- | --- |
-| Hệ thống nhân sự | Trạng thái nhân viên, bộ phận, chức danh | Không tự cấp platform admin |
-| Directory doanh nghiệp | Membership nhóm được tổ chức quản lý | Chỉ những group ID có mapping mới ảnh hưởng role ứng dụng |
-| Bộ phận cấp quyền billing | Assignment role billing theo tenant | Không tạo role của ứng dụng khác |
-| Tenant admin | Một tập role được phép cấp trong tenant của mình | Không mở rộng sang tenant khác hoặc role nền tảng |
-| Người dùng tự sửa hồ sơ | Tên hiển thị, tùy chọn giao diện theo thiết kế | Không sửa role attribute dùng cho authorization |
+| HR system | Employee status, department, job title | Does not grant platform admin |
+| Enterprise directory | Organization-managed group memberships | Only mapped group IDs affect app roles |
+| Billing entitlement unit | Billing role assignments per tenant | Does not create roles for other apps |
+| Tenant admin | A permitted subset of roles within their tenant | Cannot extend to other tenants or platform roles |
+| User self-service profile | Display name, UI preferences per design | Cannot edit role attributes used for authorization |
 
-Một giá trị tự khai có thể được lưu để phục vụ đăng ký, nhưng không nên chuyển thành quyền đang hoạt động nếu chưa qua quy trình xác minh và cấp quyền phù hợp.
+A self-declared value can be stored to support registration, but it should not become an active permission without passing appropriate verification and granting workflows.
 
-### 7.2. API cập nhật hồ sơ là điểm dễ phát sinh leo thang quyền
+### 7.2. Profile update APIs are a common privilege-escalation point
 
-Request hợp lệ để sửa hồ sơ có thể chỉ cần:
+A valid request to edit a profile might only need:
 
 ```json
 {
@@ -231,7 +231,7 @@ Request hợp lệ để sửa hồ sơ có thể chỉ cần:
 }
 ```
 
-Nếu server bind trực tiếp JSON vào entity người dùng chứa cả `roles`, một client có thể bổ sung:
+If the server binds JSON directly onto a user entity that also contains `roles`, a client can append:
 
 ```json
 {
@@ -240,39 +240,39 @@ Nếu server bind trực tiếp JSON vào entity người dùng chứa cả `rol
 }
 ```
 
-Biện pháp thiết kế là dùng DTO có danh sách trường được phép cập nhật và tách luồng quản lý role khỏi luồng tự sửa hồ sơ. Quyền gọi API cấp role phải được kiểm tra độc lập với quyền cập nhật thông tin cá nhân.
+The design countermeasure is using DTOs with an allowlist of updatable fields and separating role-management flows from profile self-editing flows. Permission to call a role-granting API must be checked independently of permission to update personal details.
 
-Ngay cả người được gọi API cấp role cũng cần bị ràng buộc bởi quyền ủy nhiệm: role được phép cấp, tenant đích, danh tính nhận, thời hạn tối đa và yêu cầu phê duyệt. Cần xem cả khả năng tự cấp role hoặc tự nâng quyền qua nhiều bước.
+Even someone permitted to call a role-granting API must be constrained by delegated authority: grantable roles, target tenant, target identity, maximum duration, and approval requirements. Also inspect possibilities for self-granting roles or escalating privileges across multiple steps.
 
-### 7.3. Role suy ra từ thuộc tính khác
+### 7.3. Roles derived from other attributes
 
-Một quy tắc giả định:
+A hypothetical rule:
 
 ```text
-Nếu nhân viên đang hoạt động
-AND bộ phận FINANCE do HR xác nhận
-AND membership tenant A còn hiệu lực
-thì có thể cấp BILLING_READER tại tenant A.
+If employee is active
+AND department is FINANCE confirmed by HR
+AND tenant A membership is active
+then BILLING_READER may be granted in tenant A.
 ```
 
-Quy tắc này cần chủ sở hữu, phiên bản và cơ chế gỡ quyền khi đầu vào thay đổi. Nếu thay bộ phận mà role suy ra vẫn còn mãi, hệ thống đang tích lũy quyền cũ.
+This rule needs an owner, version, and a mechanism to remove permissions when inputs change. If a department changes while the derived role stays forever, the system accumulates stale permissions.
 
-Không dùng domain email hoặc một chuỗi tự khai như `department=FINANCE` làm điều kiện duy nhất để cấp quyền nhạy cảm. Phải đánh giá nguồn và khả năng người yêu cầu sửa được dữ kiện đó.
+Do not use an email domain or a self-declared string like `department=FINANCE` as the sole condition for granting sensitive rights. Evaluate the source and whether the requester can edit that fact.
 
-## 8. Trao đổi role qua SCIM và token
+## 8. Exchanging roles via SCIM and tokens
 
-### 8.1. Role trong SCIM
+### 8.1. Roles in SCIM
 
-RFC 7643 mô tả `roles` là thuộc tính đa trị của User. Schema của nó dùng các giá trị phức hợp với những trường như `value`, `display`, `type`, `primary`; chuẩn không quy định từ vựng role chung. Vì vậy bên gửi và bên nhận vẫn cần thống nhất ý nghĩa của giá trị. [Nguồn: RFC 7643, mục 4.1.2 và schema User](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.2).
+RFC 7643 describes `roles` as a multi-valued User attribute. Its schema uses complex values with fields such as `value`, `display`, `type`, `primary`; the standard does not prescribe a universal role vocabulary. Senders and receivers therefore still need to agree on value semantics. [Source: RFC 7643, Section 4.1.2 and User schema](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1.2).
 
-Một phần dữ liệu minh họa theo cách biểu diễn đó:
+An illustrative data snippet using that representation:
 
 ```json
 {
   "roles": [
     {
       "value": "billing-reader",
-      "display": "Người đọc hóa đơn",
+      "display": "Invoice Reader",
       "type": "application",
       "primary": true
     }
@@ -280,15 +280,15 @@ Một phần dữ liệu minh họa theo cách biểu diễn đó:
 }
 ```
 
-Đoạn trên chỉ là phần thuộc tính, không phải toàn bộ SCIM User resource. Từ `application` và giá trị `billing-reader` là quy ước của ví dụ. `primary` biểu diễn giá trị chính hoặc ưu tiên trong thuộc tính đa trị; không tự có nghĩa là quyền mạnh nhất hay quyền quản trị. Tenant, thời hạn và quy tắc cấp quyền vẫn cần contract thích hợp, không được suy ra từ nhãn hiển thị.
+The snippet above is only an attribute fragment, not a complete SCIM User resource. The word `application` and value `billing-reader` are conventions of the example. `primary` indicates the primary or preferred value in a multi-valued attribute; it does not automatically mean the highest privilege or administrative rights. Tenant, expiration, and granting rules still require proper contracts and must not be inferred from display labels.
 
-SCIM phục vụ trao đổi và quản lý dữ liệu danh tính. Hệ thống nhận provisioning phải xác thực nguồn, kiểm tra quyền cập nhật và áp dụng mapping được phê duyệt. Một payload đúng schema không tự trở thành một quyết định cho phép truy cập.
+SCIM serves identity data exchange and management. Provisioning receivers must authenticate the source, verify update authority, and apply approved mappings. A schema-valid payload does not automatically become an access-granting decision.
 
-### 8.2. Role trong JWT access token
+### 8.2. Roles in JWT access tokens
 
-RFC 9068 đề cập các claim `roles`, `groups`, `entitlements` để mang thuộc tính authorization và hướng dẫn tham chiếu SCIM; không định nghĩa bộ tên role phổ quát. Resource server vẫn kết hợp dữ kiện nhận được với context để quyết định quyền. [Nguồn: RFC 9068, mục 2.2.3.1 và mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1).
+RFC 9068 mentions `roles`, `groups`, and `entitlements` claims for carrying authorization attributes and points to SCIM representation; it does not define a universal set of role names. Resource servers still combine received facts with context to decide permissions. [Source: RFC 9068, Sections 2.2.3.1 and 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1).
 
-Một triển khai riêng có thể thống nhất một claim tùy chỉnh như sau:
+A custom deployment may agree on custom claims like:
 
 ```json
 {
@@ -300,52 +300,52 @@ Một triển khai riêng có thể thống nhất một claim tùy chỉnh như
 }
 ```
 
-Đây chỉ là một phần claims theo contract riêng để minh họa; không phải access token hoàn chỉnh hay schema claim `roles` bắt buộc của RFC 9068. `app_tenant` và `app_roles` là tên tự định nghĩa, dùng trong một hệ thống riêng đã thống nhất ý nghĩa.
+This is only an illustrative claim snippet under a custom contract; it is not a complete access token or a mandatory RFC 9068 `roles` claim schema. `app_tenant` and `app_roles` are custom names used within a private system with agreed semantics.
 
-Luồng xử lý cần phân biệt:
+The processing flow must distinguish:
 
-1. Xác thực token theo profile áp dụng: chữ ký, nguồn phát hành, audience, thời hạn, loại token và các điều kiện bắt buộc.
-2. Kiểm tra issuer đó có thẩm quyền khẳng định role cho application và tenant này không.
-3. Kiểm tra cấu trúc claim và ánh xạ tên bên ngoài sang mã role nội bộ.
-4. Xác định dữ kiện token có đủ mới cho hành động hay cần tra cứu thêm.
-5. Áp dụng policy trên action và resource.
+1. Validate the token per applicable profile: signature, issuer, audience, expiration, token type, and mandatory conditions.
+2. Check whether that issuer has authority to assert roles for this application and tenant.
+3. Validate claim structure and map external names to internal role codes.
+4. Determine whether token facts are fresh enough for the action or require extra lookup.
+5. Apply policy on action and resource.
 
-Các kiểm tra profile cho JWT access token được mô tả trong [RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Không dùng một ID token chỉ vì nó chứa trường có tên role để thay cho access token mà API yêu cầu.
+Profile checks for JWT access tokens are described in [RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Do not use an ID token simply because it contains a role-named field in place of the access token an API requires.
 
-Chữ ký bảo vệ payload khỏi bị sửa sau khi phát hành. Nó không chứng minh role chưa bị thu hồi kể từ lúc phát hành, cũng không cho một issuer thẩm quyền ngoài phạm vi mà resource server đã cấu hình.
+Signatures protect payloads from tampering after issuance. They do not prove a role has not been revoked since issuance, nor do they give an issuer authority outside the scope configured by the resource server.
 
-### 8.3. Mapping phải gắn với nguồn và phạm vi
+### 8.3. Mappings must bind source and scope
 
-Ví dụ contract ánh xạ:
+Example mapping contract:
 
-| Nguồn và phạm vi được chấp nhận | Giá trị bên ngoài | Role nội bộ |
+| Accepted source and scope | External value | Internal role |
 | --- | --- | --- |
-| IdP doanh nghiệp A, billing, tenant A | `billing-reader` | `BILLING_READER` tại A |
-| IdP doanh nghiệp A, billing, tenant A | `billing-approver` | `BILLING_APPROVER` tại A |
-| IdP doanh nghiệp A, billing, tenant B | `billing-approver` | Không được cấp qua nguồn này |
-| IdP doanh nghiệp A, nền tảng | `platform-admin` | Không được cấp qua nguồn này |
+| Enterprise A IdP, billing, tenant A | `billing-reader` | `BILLING_READER` at A |
+| Enterprise A IdP, billing, tenant A | `billing-approver` | `BILLING_APPROVER` at A |
+| Enterprise A IdP, billing, tenant B | `billing-approver` | Not granted via this source |
+| Enterprise A IdP, platform | `platform-admin` | Not granted via this source |
 
-Đối với claim tùy chỉnh `app_roles`, ví dụ chọn contract là mảng chuỗi thuộc danh sách đóng. Nếu nhận chuỗi thay cho mảng, phần tử khác kiểu hoặc giá trị không được nhận diện, adapter phải báo lỗi theo contract và không tạo quyền từ dữ liệu đó. Đây là lựa chọn của ví dụ; một integration khác có thể bỏ qua role không biết nếu chính sách tương thích cho phép, nhưng không được tự biến nó thành role mặc định có quyền.
+For the custom claim `app_roles`, the example chooses a contract of a closed-list string array. If receiving a string instead of an array, elements of another type, or unrecognized values, the adapter must error per contract and create no permissions from that data. This is a choice of the example; another integration might ignore unknown roles if compatibility policy permits, but must never turn them into a default privileged role.
 
-Không tự chuyển mọi giá trị sang chữ hoa, xóa dấu cách rồi chấp nhận bất kỳ tên nào trùng với enum nội bộ. Quy tắc chuẩn hóa phải theo contract của từng nguồn và không tạo ra va chạm. Giữ mã ổn định, mapping tường minh và phiên bản mapping giúp điều tra khi quyền thay đổi.
+Do not automatically uppercase all values, strip spaces, and accept any name matching an internal enum. Normalization rules must follow each source's contract and avoid collisions. Keeping stable codes, explicit mappings, and mapping versions helps investigate permission changes.
 
-## 9. Ví dụ Java: tạo tập role có hiệu lực đúng phạm vi
+## 9. Java example: deriving a properly scoped effective role set
 
-### 9.1. Contract của ví dụ
+### 9.1. Example contract
 
-Đoạn mã Java 17 trở lên dưới đây xử lý snapshot cấp quyền nội bộ sau khi tầng tích hợp đã xác thực nguồn và ánh xạ dữ liệu. Nó không xác thực JWT, không xử lý SCIM và không cho phép bind request body thành dữ kiện tin cậy.
+The Java 17+ snippet below processes an internal entitlement snapshot after the integration layer has authenticated the source and mapped the data. It does not validate JWTs, handle SCIM, or allow binding a request body as trusted facts.
 
-Ví dụ chọn các quy tắc:
+The example chooses these rules:
 
-- Snapshot chỉ mô tả một subject và một tenant.
-- Role được lọc theo ứng dụng billing.
-- Mỗi mã role có tập authority được chấp nhận riêng.
-- Tài khoản và membership phải đang hoạt động.
-- Assignment phải được bật và nằm trong khoảng hiệu lực `[validFrom, validUntil)`.
-- Snapshot phải mới hơn giới hạn 30 giây; giá trị này chỉ phục vụ minh họa.
-- Không triển khai role hierarchy hoặc quy trình kích hoạt đặc quyền trong đoạn mã này.
+- The snapshot describes only one subject and one tenant.
+- Roles are filtered by the billing application.
+- Each role code has its own set of accepted authorities.
+- Account and membership must be active.
+- The assignment must be enabled and within the validity window `[validFrom, validUntil)`.
+- The snapshot must be fresher than 30 seconds; this value is illustrative only.
+- Role hierarchy and privileged activation workflows are not implemented in this snippet.
 
-### 9.2. Các kiểu dữ liệu
+### 9.2. Data types
 
 ```java
 import java.time.Duration;
@@ -411,11 +411,11 @@ record RoleSnapshot(
 }
 ```
 
-`validUntil = null` trong schema nội bộ này có nghĩa là chưa đặt thời điểm hết hạn, không có nghĩa assignment không bao giờ được thu hồi. `version` là giá trị phục vụ theo dõi thay đổi; tự khai báo version trong một payload không làm payload đáng tin.
+`validUntil = null` in this internal schema means no expiration timestamp is set, not that the assignment can never be revoked. `version` is for change tracking; self-declaring a version inside a payload does not make the payload trustworthy.
 
-`SubjectKey` giữ cả issuer và subject ID để tránh trộn hai người ở hai nguồn khác nhau chỉ vì chuỗi subject giống nhau. Chuỗi issuer phải được tầng xác thực đối chiếu đúng contract, không lấy tùy ý từ request rồi coi là tin cậy.
+`SubjectKey` holds both issuer and subject ID to avoid mixing two people from different sources just because their subject strings match. The issuer string must be matched against the contract by the authentication layer, not taken arbitrarily from a request and treated as trusted.
 
-### 9.3. Resolver không nâng quyền khi dữ liệu thiếu hoặc cũ
+### 9.3. Resolver that does not escalate privileges when data is missing or stale
 
 ```java
 final class RoleResolver {
@@ -481,143 +481,143 @@ final class RoleResolver {
 }
 ```
 
-Các chuỗi authority trong mã là khóa cấu hình nội bộ. Resolver chỉ có ý nghĩa khi dữ liệu đến từ kho hoặc adapter đã xác minh; cho client tự gửi `authority="billing-access-control"` sẽ phá vỡ giả định đầu vào.
+The authority strings in code are internal configuration keys. The resolver is only meaningful when data arrives from a verified store or adapter; letting clients send `authority="billing-access-control"` breaks input assumptions.
 
-Trong ví dụ, nguồn `hr-role-bridge` được cấp quyền tạo role đọc nhưng không được tạo role duyệt. Đây là lý do không chỉ duy trì một danh sách nguồn được tin cho tất cả role.
+In the example, source `hr-role-bridge` is authorized to create reader roles but not approver roles. This is why you should not maintain a single trusted-source list for all roles.
 
-Thời điểm `observedAt` phải phản ánh mốc xác nhận dữ kiện có ý nghĩa theo contract. Đọc lại một bản cache cũ rồi thay `observedAt` bằng giờ hiện tại không làm quyền mới hơn. Một snapshot có độ mới 30 giây cũng chỉ cung cấp bảo đảm tương ứng, không phải thu hồi tức thời.
+`observedAt` must reflect a meaningful fact-confirmation timestamp per contract. Reading a stale cache entry and replacing `observedAt` with current time does not make permissions fresher. A 30-second freshness snapshot also provides only that corresponding guarantee, not instant revocation.
 
-Nếu snapshot có assignment không hợp lệ hoặc nguồn vượt thẩm quyền, ví dụ chọn báo lỗi toàn bộ phép giải. Có thể thiết kế cơ chế cách ly dữ liệu khác, nhưng không được trả tập role có quyền dựa trên một snapshot mà hệ thống chưa xác định được tính tin cậy. Tầng API cần ánh xạ lỗi thành phản hồi và audit phù hợp, không đưa thông tin nội bộ trực tiếp ra ngoài.
+If a snapshot has an invalid assignment or an over-scoped source, the example chooses to fail the entire resolution. Another data-isolation mechanism can be designed, but a privileged role set must never be returned based on a snapshot whose trustworthiness the system has not established. The API layer must map errors into appropriate responses and audits without exposing internal details directly externally.
 
-### 9.4. Tập role chưa phải kết quả cuối cùng cho tài nguyên
+### 9.4. Role set is not yet the final outcome for a resource
 
-Sau khi resolver trả `BILLING_APPROVER`, policy duyệt hóa đơn vẫn cần kiểm tra các điều kiện nghiệp vụ:
-
-```text
-Cho phép invoice.approve khi:
-    effectiveRoles chứa BILLING_APPROVER
-    AND tài nguyên thuộc đúng application và tenant đang xét
-    AND hóa đơn đang chờ duyệt
-    AND người duyệt không phải người tạo
-    AND số tiền nằm trong hạn mức của người duyệt
-    AND các điều kiện xác thực bổ sung được đáp ứng nếu có
-```
-
-Policy cũng phải sử dụng dữ kiện đủ mới cho loại hành động và xử lý thay đổi giữa lúc kiểm tra với lúc cập nhật. Resolver trong bài chỉ minh họa thuộc tính role; nó không thay thế kiểm soát truy cập đối tượng, tính nhất quán giao dịch hay kiểm tra quyền tại điểm thực thi.
-
-## 10. Vòng đời role attribute
-
-### 10.1. Cấp, điều chỉnh và thu hồi
-
-Một vòng đời có thể bao gồm:
-
-1. **Đề nghị:** xác định danh tính, role, phạm vi, lý do và thời hạn cần thiết.
-2. **Phê duyệt:** kiểm tra người cấp có thẩm quyền và assignment không vi phạm ràng buộc.
-3. **Ghi nhận:** tạo assignment có ID và dấu vết nguồn gốc.
-4. **Phân phối:** cập nhật directory, cache, token hoặc kho authorization theo kiến trúc.
-5. **Sử dụng:** tạo tập role có hiệu lực cho context của từng hành động.
-6. **Rà soát:** xác nhận quyền vẫn cần thiết khi tổ chức hoặc nhiệm vụ thay đổi.
-7. **Thu hồi/hết hạn:** vô hiệu hóa assignment và xử lý các bản sao dữ kiện liên quan.
-
-Việc thay role của một người và việc thay permission của một role là hai loại thay đổi khác nhau. Nếu thêm `invoice.export` vào `BILLING_READER`, mọi người đang nhận role đó có thể được tăng quyền mà không có assignment mới nào. Vì vậy role definition và mapping cũng cần phiên bản, người phê duyệt và đánh giá tác động.
-
-### 10.2. Quyền có thể tồn tại ở nhiều bản sao
-
-Khi thu hồi role, các nơi cần xem xét có thể gồm:
-
-- Bản ghi assignment gốc.
-- Membership nhóm tạo ra assignment suy dẫn.
-- Cache effective roles tại dịch vụ.
-- Token chứa role đã phát hành.
-- Phiên có role đã kích hoạt.
-- Job đã xếp hàng hoặc grant cấp cho tác vụ dài.
-
-Xóa role khỏi directory không tự sửa nội dung token đã phát hành. Thiết kế phải định nghĩa cách sử dụng dữ kiện phía server, giới hạn thời hạn hoặc cơ chế vô hiệu hóa thích hợp. Không tuyên bố thu hồi hoàn tất trước khi các đường truy cập còn trong phạm vi yêu cầu đã đáp ứng thời hạn thu hồi.
-
-### 10.3. Ví dụ tiến trình thu hồi
+After the resolver returns `BILLING_APPROVER`, the invoice-approval policy must still check business conditions:
 
 ```text
-09:00: Lan nhận BILLING_APPROVER tại tenant A trong ca trực.
-09:30: Một token được phát hành, có dữ kiện role tại thời điểm phát hành.
-09:35: Assignment bị thu hồi trong kho cấp quyền.
-09:36: Lan gửi yêu cầu duyệt bằng token vẫn còn hạn.
+Allow invoice.approve when:
+    effectiveRoles contains BILLING_APPROVER
+    AND resource belongs to the evaluated application and tenant
+    AND invoice is pending approval
+    AND approver is not the creator
+    AND amount is within the approver's limit
+    AND additional authentication conditions are met if any
 ```
 
-Nếu API chỉ kiểm tra role trong token, nó có thể vẫn cho phép ở 09:36. Nếu contract yêu cầu thu hồi trong vòng 30 giây, cần cơ chế kiểm tra hoặc làm mới dữ kiện đáp ứng giới hạn đó. Chỉ giảm thời gian cache mà token vẫn được dùng như nguồn role độc lập có thể không đạt mục tiêu.
+Policies must also use facts fresh enough for the action type and handle changes between check and update. The resolver in this lesson only illustrates role attributes; it does not replace object access control, transaction consistency, or enforcement-point permission checks.
 
-Khi đo thời gian thu hồi, cần tính cả việc phát hiện thay đổi nguồn, truyền sự kiện, cập nhật cache, tác vụ đang chạy và những giai đoạn mất kết nối. Một giá trị TTL đơn lẻ không mô tả toàn bộ độ trễ của hệ thống.
+## 10. Lifecycle of a role attribute
 
-## 11. Nhiều role, xung đột và phân tách nhiệm vụ
+### 10.1. Granting, adjusting, and revoking
 
-### 11.1. Không có thứ tự mạnh yếu mặc định
+A lifecycle can include:
 
-Một người có thể nhận cả `BILLING_READER` và `REPORT_EXPORTER`. Chính sách có thể hợp các permission cho phép của hai role, nhưng hành động cụ thể vẫn chịu các ràng buộc bổ sung. Không chọn role “cao nhất” bằng tên, số thứ tự hoặc vị trí trong mảng.
+1. **Request:** specify identity, role, scope, justification, and needed duration.
+2. **Approval:** verify granter authority and that assignment violates no constraints.
+3. **Recording:** create assignment with ID and provenance trail.
+4. **Distribution:** update directory, cache, tokens, or authorization store per architecture.
+5. **Usage:** compute effective role set for each action's context.
+6. **Review:** confirm permissions remain needed when organization or duties change.
+7. **Revocation/expiration:** disable assignment and handle related fact copies.
 
-Nếu có explicit deny, policy engine phải định nghĩa cách kết hợp allow và deny. Role attribute bản thân nó không quyết định deny có ưu tiên hay không. Việc đó thuộc ngữ nghĩa chính sách.
+Changing a person's role and changing a role's permissions are two different types of change. Adding `invoice.export` to `BILLING_READER` can escalate permissions for everyone holding that role without any new assignment. Therefore role definitions and mappings also need versioning, approvers, and impact analysis.
 
-### 11.2. Static và dynamic separation of duties
+### 10.2. Permissions can exist in multiple copies
 
-Trong một thiết kế, hai role có thể bị cấm gán đồng thời để tránh xung đột trách nhiệm. Ví dụ, tài khoản quản trị cấp quyền không đồng thời nhận một role kiểm toán độc lập theo quy tắc của tổ chức. Đây là ràng buộc tại thời điểm cấp quyền.
+When revoking a role, places to check can include:
 
-Một thiết kế khác có thể cho một người vừa tạo vừa duyệt hóa đơn, nhưng không được tự duyệt hóa đơn do mình tạo. Đây là ràng buộc theo giao dịch, cần biết resource và người tạo, không thể chỉ kiểm tra tập role tổng quát.
+- Original assignment record.
+- Group memberships generating derived assignments.
+- Effective-roles caches at services.
+- Tokens carrying already-issued roles.
+- Sessions with activated roles.
+- Queued jobs or grants issued for long-running tasks.
 
-| Ràng buộc | Dữ kiện cần biết | Nơi xử lý chính trong ví dụ |
+Deleting a role from a directory does not automatically modify already-issued tokens. Designs must define server-side fact usage, lifetime bounds, or appropriate invalidation mechanisms. Do not declare revocation complete before all access paths within scope meet the revocation latency target.
+
+### 10.3. Example revocation timeline
+
+```text
+09:00: Lan receives BILLING_APPROVER at tenant A for a shift.
+09:30: A token is issued, carrying role facts at issuance time.
+09:35: The assignment is revoked in the entitlement store.
+09:36: Lan sends an approval request with the still-unexpired token.
+```
+
+If the API only inspects roles inside the token, it may still permit at 09:36. If the contract requires revocation within 30 seconds, a check or fact-refresh mechanism meeting that bound is needed. Simply reducing cache time while still treating tokens as a standalone role source may miss the goal.
+
+When measuring revocation time, account for source-change detection, event delivery, cache updates, in-flight tasks, and disconnected periods. A single TTL number does not describe total system lag.
+
+## 11. Multiple roles, conflicts, and separation of duties
+
+### 11.1. No default strength ordering
+
+One person may receive both `BILLING_READER` and `REPORT_EXPORTER`. Policy may union the allowed permissions of both roles, yet specific actions remain subject to extra constraints. Never pick the "highest" role by name, ordinal number, or array position.
+
+If explicit deny exists, the policy engine must define how allow and deny combine. Role attributes themselves do not decide whether deny takes precedence; that belongs to policy semantics.
+
+### 11.2. Static and dynamic separation of duties
+
+In one design, two roles may be forbidden from simultaneous assignment to avoid conflicting responsibilities. For instance, an admin role granting permissions cannot simultaneously hold an independent audit role per organizational rules. This is an assignment-time constraint.
+
+Another design may allow one person to both create and approve invoices, but forbid self-approving an invoice they created. This is a per-transaction constraint requiring knowledge of the resource and creator, not checkable from a general role set alone.
+
+| Constraint | Facts needed | Primary enforcement point in example |
 | --- | --- | --- |
-| Không gán đồng thời hai role xung đột | Tập assignment và quan hệ xung đột | Luồng cấp quyền |
-| Không kích hoạt hai role cùng phiên | Role đủ điều kiện và session activation | Luồng kích hoạt |
-| Không duyệt hóa đơn do mình tạo | Danh tính người duyệt và `createdBy` của hóa đơn | Policy thực thi nghiệp vụ |
-| Không vượt hạn mức duyệt | Role, hạn mức và số tiền | Policy hành động cụ thể |
+| Cannot hold two conflicting roles simultaneously | Assignment set and conflict rules | Granting workflow |
+| Cannot activate two roles in the same session | Eligible roles and session activation | Activation workflow |
+| Cannot approve an invoice created by oneself | Approver identity and invoice `createdBy` | Business execution policy |
+| Cannot exceed approval limit | Role, limit, and monetary amount | Specific action policy |
 
-Chỉ từ chối ở giao diện cấp quyền không đủ nếu API, provisioning hoặc tác vụ import vẫn có thể tạo assignment vi phạm. Ràng buộc cần được đặt ở nơi kiểm soát được tất cả đường ghi liên quan, với xử lý cạnh tranh phù hợp.
+Rejecting only in the granting UI is insufficient if APIs, provisioning, or import jobs can still create violating assignments. Constraints must be placed where all relevant write paths are controlled, with proper concurrency handling.
 
-## 12. Dữ liệu thiếu, sai hoặc không còn đủ mới
+## 12. Missing, malformed, or stale data
 
-| Tình huống | Cách hiểu cần giữ | Hành vi có thể chọn theo contract |
+| Situation | Interpretation to uphold | Contract-chosen behavior |
 | --- | --- | --- |
-| Không có role nào được cấp | Người dùng không có role cho phạm vi đang xét | Trả tập rỗng và từ chối hành động cần role |
-| Claim role không được phát hành | Chưa chắc chứng minh được trạng thái cấp quyền | Tra nguồn được chỉ định hoặc từ chối điều kiện cần role |
-| Claim sai kiểu | Dữ liệu vi phạm contract | Báo lỗi dữ kiện, không tự ép sang role có quyền |
-| Role lạ | Chưa có mapping được phê duyệt | Báo lỗi hoặc bỏ qua theo integration contract |
-| Nguồn không được cấp quyền quản lý role đó | Thiếu thẩm quyền khẳng định | Không tạo quyền từ giá trị này |
-| Snapshot cũ | Chưa đáp ứng yêu cầu về độ mới | Làm mới hoặc chặn thao tác cần dữ kiện mới |
-| Tenant thiếu hoặc mâu thuẫn | Không xác định được phạm vi role | Từ chối hoặc yêu cầu context hợp lệ theo API |
-| Directory lỗi | Không lấy được dữ kiện, khác với tập role thật sự rỗng | Không dùng role quyền cao làm dự phòng |
+| No roles granted | User has no roles in evaluated scope | Return empty set and deny role-requiring action |
+| Role claim not issued | Cannot confirm grant state | Query designated source or deny role-requiring condition |
+| Claim has wrong type | Data violates contract | Report fact error; do not coerce into a privileged role |
+| Unknown role | No approved mapping exists | Error or ignore per integration contract |
+| Source not authorized to manage that role | Lacks assertion authority | Create no permissions from this value |
+| Stale snapshot | Does not meet freshness requirement | Refresh or block operation requiring fresh facts |
+| Missing or conflicting tenant | Cannot determine role scope | Reject or require valid context per API |
+| Directory error | Failed to read facts, distinct from truly empty role set | Never fall back to a high-privilege role |
 
-Phải phân biệt “không có role” với “không đọc được role”. Hai tình huống có thể cùng dẫn tới không thực hiện hành động, nhưng cần reason code và cách khắc phục khác nhau. Nếu trộn chúng trong log, đội vận hành khó biết người dùng thực sự thiếu quyền hay hệ thống cấp quyền đang gián đoạn.
+"Having no roles" must be distinguished from "unable to read roles." Both situations may lead to blocking the operation, yet require different reason codes and remediation. Mixing them in logs makes it hard for operations to tell whether the user truly lacks permissions or the entitlement system is disrupted.
 
-Một quyền công khai hoặc quyền cơ bản sau đăng ký phải được mô tả rõ. Không dùng `roles` vắng mặt làm điều kiện tự động gán `ADMIN`, cũng không mặc định người đã xác thực luôn có quyền nghiệp vụ tối thiểu ngoài contract.
+Public access or baseline post-signup rights must be documented explicitly. Never use an absent `roles` field to automatically grant `ADMIN`, nor assume authenticated users always hold baseline business rights outside the contract.
 
-## 13. Kiểm chứng role attribute
+## 13. Verifying role attributes
 
-Các kiểm chứng sau đánh giá cách biểu diễn và sử dụng thuộc tính; không chỉ nhìn nút hiển thị trên giao diện.
+The following checks verify attribute representation and usage, rather than just looking at visible UI buttons.
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Test case | Outcome to observe |
 | --- | --- |
-| Lan có role duyệt tại A, đọc tại B | Không duyệt được hóa đơn B bằng role A |
-| Hai issuer phát cùng subject ID | Không trộn assignment của hai danh tính |
-| Người dùng sửa hồ sơ và thêm `roles` | Không thay đổi kho cấp quyền |
-| HR bridge gửi role duyệt mà chỉ được cấp role đọc | Adapter hoặc resolver không chấp nhận quyền vượt thẩm quyền |
-| Role có `validFrom` trong tương lai | Chưa xuất hiện trong tập effective |
-| Thời điểm xét bằng `validUntil` | Role đã hết hiệu lực theo khoảng thời gian của ví dụ |
-| Assignment bị vô hiệu hóa | Không tạo role từ assignment đó |
-| Thu hồi một trong hai assignment cùng role | Chỉ mất role nếu không còn đường cấp hợp lệ khác |
-| Snapshot quá tuổi cho phép | Không tiếp tục sử dụng như dữ kiện mới |
-| Đổi `displayName` của role | Permission không đổi nếu role definition không đổi |
-| Nhận role bên ngoài không có mapping | Không xuất hiện role đặc quyền mặc định |
-| Người dùng tạo và duyệt cùng hóa đơn | Policy giao dịch áp dụng ràng buộc phân tách nhiệm vụ |
-| Thêm permission vào role definition | Đánh giá được những subject bị tăng quyền |
+| Lan has approver role at A, reader at B | Cannot approve invoice B using role A |
+| Two issuers emit the same subject ID | Assignments for the two identities are not mixed |
+| User edits profile and adds `roles` | Does not alter the entitlement store |
+| HR bridge sends approver role while only allowed reader | Adapter or resolver rejects over-scoped authority |
+| Role has `validFrom` in the future | Does not appear in effective set yet |
+| Evaluation timestamp equals `validUntil` | Role is expired per the example's half-open interval |
+| Assignment is disabled | No role produced from that assignment |
+| One of two assignments for the same role is revoked | Role is lost only if no other valid grant path remains |
+| Snapshot exceeds allowed age | Not continued as fresh facts |
+| Role `displayName` changed | Permissions unchanged if role definition unchanged |
+| Unmapped external role received | No default privileged role appears |
+| User creates and tries to approve same invoice | Transaction policy enforces separation-of-duties constraint |
+| Permission added to role definition | Subjects receiving escalated privileges can be assessed |
 
-Với cache, nên kiểm tra khóa có đủ subject, issuer, application và tenant, cùng dữ kiện phiên bản hoặc hiệu lực mà thiết kế sử dụng. Cache keyed chỉ theo `userId` có thể tái sử dụng role tenant A khi người đó chuyển sang B.
+For caches, verify keys cover subject, issuer, application, and tenant, along with version or validity facts used by the design. A cache keyed only by `userId` can reuse tenant A roles when the person switches to B.
 
-Với provisioning, cần kiểm tra cả đường xóa và cập nhật. Một đường đồng bộ chỉ thêm role mà không gỡ role cũ khi người dùng đổi nhóm sẽ tạo tình trạng tích lũy quyền.
+For provisioning, test both removal and update paths. A sync path that only adds roles without removing old ones when a user changes groups causes permission accumulation.
 
-Với cập nhật đồng thời, cần kiểm tra khả năng hai yêu cầu cấp role riêng lẻ đều hợp lệ nhưng khi ghi cùng lúc tạo tổ hợp bị cấm. Chỉ đọc danh sách hiện tại rồi ghi không có cơ chế nhất quán có thể không bảo đảm được ràng buộc đó.
+For concurrent updates, test whether two individually valid role-grant requests can create a forbidden combination when written together. Simply reading the current list and writing without a consistency mechanism may fail to uphold that constraint.
 
-## 14. Audit và giải thích quyền
+## 14. Auditing and explaining permissions
 
-Khi người dùng hỏi “Tại sao tôi có role này?”, hệ thống nên truy được đường cấp quyền thay vì chỉ trả một mảng chuỗi.
+When a user asks "Why do I have this role?", the system should trace the grant path rather than only returning an array of strings.
 
-Một sự kiện cấp role minh họa có thể ghi:
+An illustrative role-grant event may record:
 
 ```json
 {
@@ -634,64 +634,64 @@ Một sự kiện cấp role minh họa có thể ghi:
 }
 ```
 
-Các giá trị là dữ liệu giả. Khi triển khai, thông tin định danh, lý do cấp và lịch sử quyền cần được giới hạn truy cập theo mục đích kiểm toán. Không ghi token hoặc bí mật xác thực để chứng minh role.
+Values are mock data. In production, identifier details, grant reasons, and permission histories must restrict read access for audit purposes. Do not log tokens or authentication secrets to prove roles.
 
-Một lời giải thích quyền đầy đủ có thể là:
+A complete permission explanation might be:
 
 ```text
-Lan có BILLING_READER tại tenant A
-vì đang thuộc group ID X do directory A quản lý;
-mapping phiên bản M ánh xạ group X sang role đó;
-assignment Y còn hiệu lực tại thời điểm T.
+Lan has BILLING_READER in tenant A
+because Lan belongs to group ID X managed by directory A;
+mapping version M maps group X to that role;
+assignment Y is active at time T.
 ```
 
-Giải thích cũng cần cho việc từ chối: role đúng nhưng khác tenant, assignment hết hạn, nguồn không có thẩm quyền, role chưa kích hoạt hoặc điều kiện resource không đạt. Chi tiết nội bộ này không nhất thiết được đưa nguyên vẹn ra response công khai.
+Explanations are also needed for denials: right role but wrong tenant, expired assignment, unauthorized source, unactivated role, or unmet resource conditions. These internal details need not be exposed verbatim in public responses.
 
-Việc rà soát nên bao gồm assignment, role definition và mapping. Một đợt rà soát chỉ xác nhận danh sách người có role sẽ bỏ sót việc nội dung quyền của chính role đã mở rộng.
+Access reviews should cover assignments, role definitions, and mappings. A review that only checks the list of people holding a role misses whether the permissions inside that role itself expanded.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercises
 
-### Tình huống 1: Một trường `role = ADMIN`
+### Scenario 1: Single `role = ADMIN` field
 
-Ứng dụng cho phép người dùng tham gia nhiều doanh nghiệp nhưng chỉ có một trường role trên bảng user. Quản trị viên của A mời Lan làm admin A; sau đó Lan cũng thấy trang quản trị B. Cần sửa mô hình ở điểm nào?
+An application lets users join multiple enterprises but has only one role field on the user table. A's admin invites Lan as admin of A; afterward Lan also sees B's admin page. Where must the model be fixed?
 
-**Gợi ý:** role assignment cần gắn với membership hoặc phạm vi tenant, và điểm thực thi phải dùng context đúng. Chỉ đổi tên `ADMIN` thành `TENANT_ADMIN` nhưng vẫn lưu toàn cục không giải quyết được vấn đề.
+**Hint:** role assignments need to be attached to membership or tenant scope, and enforcement points must use the right context. Merely renaming `ADMIN` to `TENANT_ADMIN` while still storing it globally does not solve the issue.
 
-### Tình huống 2: Có chữ ký nên tin mọi role
+### Scenario 2: Signed therefore trust all roles
 
-IdP của một khách hàng phát claim chứa `platform-admin`. Resource server đã xác thực chữ ký. Có nên chấp nhận role đó không?
+A customer's IdP issues a claim containing `platform-admin`. The resource server verified the signature. Should that role be accepted?
 
-**Gợi ý:** xác thực bên phát không thay thế việc giới hạn thẩm quyền của bên phát. Xem mapping theo issuer, application, tenant và loại role được phép cấp. Khách hàng có thể quản lý thành viên tenant của họ mà không quản lý quyền nền tảng.
+**Hint:** authenticating the issuer does not replace restricting the issuer's authority. Check mappings by issuer, application, tenant, and grantable role types. Customers can manage their own tenant members without managing platform rights.
 
-### Tình huống 3: Thu hồi xong trong database nhưng người dùng vẫn thao tác
+### Scenario 3: Revoked in database yet user keeps operating
 
-Kho assignment đã vô hiệu hóa role duyệt, nhưng access token cũ còn hạn hai giờ. API chỉ đọc role trong token. Hãy chỉ ra khoảng trống trong lời hứa thu hồi quyền.
+The entitlement store disabled the approver role, yet an old access token has two hours left. The API only reads roles from the token. Point out the gap in the revocation promise.
 
-**Gợi ý:** xác định tất cả nơi quyết định dựa vào bản sao role và cơ chế làm mới. Muốn cam kết thời gian thu hồi phải có thiết kế đáp ứng trên đường thực thi, không chỉ có cập nhật tại nguồn.
+**Hint:** identify every place decisions rely on role copies and refresh mechanisms. To commit to a revocation window, the execution path needs an enforcing design, not just source updates.
 
-### Tình huống 4: `primary = true` trong dữ liệu role
+### Scenario 4: `primary = true` in role data
 
-Một adapter coi role có `primary = true` là role quản trị và bỏ qua những role còn lại. Lỗi nằm ở đâu?
+An adapter treats the role with `primary = true` as an admin role and ignores remaining roles. Where is the bug?
 
-**Gợi ý:** nhãn ưu tiên trong thuộc tính đa trị không định nghĩa tập permission hay cấp đặc quyền. Role phải được giải nghĩa theo mã và mapping, không theo cờ hiển thị hoặc thứ tự.
+**Hint:** a priority flag in a multi-valued attribute does not define permission sets or grant privileges. Roles must be interpreted by code and mapping, never by display flags or ordering.
 
-### Tình huống 5: Role biến mất rồi xuất hiện lại
+### Scenario 5: Role disappears then reappears
 
-Quản trị viên thu hồi một assignment `BILLING_READER`, nhưng lần đồng bộ sau từ group directory lại tạo quyền đọc. Điều gì cần được phân tích?
+An admin revokes a `BILLING_READER` assignment, yet the next sync from the group directory recreates read permission. What must be analyzed?
 
-**Gợi ý:** xem role có những đường cấp nào và nguồn nào là chủ sở hữu. Nếu group membership vẫn là đầu vào cấp quyền, phải xử lý đường cấp đó hoặc định nghĩa ngoại lệ có kiểm soát. Không xóa từng bản sao rồi coi nguồn sinh quyền vẫn còn là lỗi ngẫu nhiên.
+**Hint:** check which grant paths exist for the role and which source is the owner. If group membership remains a granting input, address that path or define a controlled exception. Do not delete copies individually and treat the still-present source rule as a random bug.
 
-## 16. Những câu hỏi cần trả lời trước khi dùng role trong policy
+## 16. Questions to answer before using roles in policy
 
-Một role attribute đủ rõ để phục vụ IAM cần trả lời được:
+A role attribute clear enough for IAM must answer:
 
-1. Giá trị này là mã ổn định hay nhãn hiển thị?
-2. Nó thuộc namespace, application và tenant nào?
-3. Ai được phép cấp, sửa, xác nhận và thu hồi nó?
-4. Nó là role được gán, đủ điều kiện kích hoạt hay đã có hiệu lực?
-5. Thời hạn và trạng thái nào làm assignment được sử dụng?
-6. Mapping từ nguồn bên ngoài được quản lý và kiểm chứng thế nào?
-7. Khi quyền thay đổi, token, cache, phiên và tác vụ đang chạy phản ánh thay đổi sau bao lâu?
-8. Policy còn phải kiểm tra resource, hạn mức và phân tách nhiệm vụ nào?
+1. Is this value a stable code or a display label?
+2. Which namespace, application, and tenant does it belong to?
+3. Who is allowed to grant, edit, confirm, and revoke it?
+4. Is it an assigned role, eligible for activation, or already effective?
+5. Which validity window and state make the assignment usable?
+6. How are mappings from external sources managed and verified?
+7. When permissions change, how soon do tokens, caches, sessions, and running tasks reflect the change?
+8. What resource, limit, and separation-of-duties conditions must policy still check?
 
-Một chuỗi role chỉ có giá trị bảo vệ khi hệ thống giữ được ý nghĩa, phạm vi và nguồn gốc của nó đến điểm ra quyết định. Quản lý thuộc tính đó tốt giúp việc cấp quyền, kiểm toán và thu hồi trở nên giải thích được, đồng thời hạn chế việc một role hợp lệ ở nơi này bị sử dụng thành quyền không phù hợp ở nơi khác.
+A role string only provides protection when the system preserves its meaning, scope, and provenance all the way to the decision point. Managing that attribute well makes granting, auditing, and revocation explainable while preventing a role valid in one place from turning into improper permissions in another.

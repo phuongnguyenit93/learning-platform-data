@@ -1,82 +1,82 @@
-# Đúng ngữ cảnh trong IAM: quyết định truy cập dựa trên điều kiện thực tế
+# Right Context in IAM: Making Access Decisions Based on Real-Time Conditions
 
-Trong quản lý định danh và truy cập (**Identity and Access Management – IAM**), mục tiêu **“đúng ngữ cảnh”** là bảo đảm quyết định cho phép hoặc từ chối một yêu cầu phụ thuộc vào **điều kiện thực tế, đủ tin cậy và đang còn hiệu lực** tại thời điểm truy cập. Cùng một nhân viên, cùng quyền và cùng tài nguyên có thể được phép thao tác trong một tình huống nhưng phải xác thực tăng cường hoặc bị từ chối ở tình huống khác.
+In Identity and Access Management (**IAM**), the **"right context"** goal ensures that allowing or denying a request depends on **real, sufficiently trustworthy, and currently valid conditions** at access time. The same employee, holding the same permission and targeting the same resource, may be allowed to proceed in one situation yet face step-up authentication or denial in another.
 
-Ví dụ, nhân viên tài chính có role xem báo cáo lương được phép mở báo cáo từ thiết bị do tổ chức quản lý, khi phiên đăng nhập đáp ứng mức xác thực yêu cầu. Nếu tài khoản đó đột ngột đăng nhập qua trình duyệt mới trên thiết bị chưa được xác nhận, quyết định hợp lý có thể là **yêu cầu xác thực tăng cường**, **giới hạn chức năng** hoặc **từ chối**, tùy độ nhạy cảm và chính sách. Quyền trên giấy tờ không thay đổi, nhưng **ngữ cảnh của yêu cầu** đã thay đổi.
+For example, a finance employee with a role to view payroll reports may open the report from a managed device when their session meets the required assurance level. If that account suddenly signs in from a new browser on an unverified device, an appropriate decision could be **requiring step-up authentication**, **limiting functionality**, or **denying access**, depending on sensitivity and policy. Paper permissions did not change, yet the **request context** did.
 
-Trong mô hình quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, ngữ cảnh giúp liên kết trạng thái nhân sự, IdP, SSO, SCIM, RBAC/ABAC, tình trạng thiết bị, mức rủi ro, tài khoản dịch vụ và kiểm toán. Mục tiêu là giảm truy cập không phù hợp và **quyền truy cập tồn dư**, đồng thời duy trì khả năng làm việc hợp lệ.
+Within the **Joiner–Mover–Leaver (JML)** identity lifecycle model, context connects HR status, IdP, SSO, SCIM, RBAC/ABAC, device posture, risk levels, service accounts, and auditing. The objective is reducing inappropriate access and **residual access** while keeping legitimate work moving smoothly.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **đúng ngữ cảnh** và phân biệt với **đúng người**, **đúng quyền**, **đúng tài nguyên**, **đúng thời điểm**.
-2. Phân loại tín hiệu ngữ cảnh: **danh tính**, **phiên xác thực**, **thiết bị**, **mạng**, **vị trí**, **rủi ro**, **dữ liệu**, **nghiệp vụ** và **thời gian**.
-3. Phân biệt tín hiệu **đáng tin**, **tín hiệu suy đoán** và **dữ liệu do client tự khai**.
-4. Thiết kế chính sách **Conditional Access**, **Adaptive Authentication**, **Step-up Authentication** bằng RBAC và ABAC.
-5. Tổ chức kiểm tra ngữ cảnh trước đăng nhập, khi gọi API và khi trạng thái thay đổi trong phiên.
-6. Nhận diện giới hạn của IP, định vị, User-Agent, thiết bị quản lý, MFA và đánh giá rủi ro.
-7. Vận dụng ngữ cảnh trong JML, quyền JIT, truy cập đặc quyền và danh tính workload.
-8. Xây dựng kịch bản kiểm thử, thông tin kiểm toán và chỉ số theo dõi chất lượng quyết định.
+1. Explain **right context** and distinguish it from **right person**, **right access**, **right resource**, and **right time**.
+2. Categorize context signals: **identity**, **authentication/session**, **device**, **network**, **location**, **risk**, **data**, **business**, and **time**.
+3. Distinguish **trusted signals**, **heuristic/inferred signals**, and **client-asserted data**.
+4. Design **Conditional Access**, **Adaptive Authentication**, and **Step-up Authentication** policies using RBAC and ABAC.
+5. Structure context checks prior to login, on API calls, and when state changes mid-session.
+6. Recognize limitations of IP addresses, geolocation, User-Agent strings, managed devices, MFA, and risk scoring.
+7. Apply context across JML, JIT privileges, privileged access, and workload identities.
+8. Build test cases, audit records, and metrics to track decision quality.
 
-## 2. “Đúng ngữ cảnh” nằm ở đâu trong quyết định IAM?
+## 2. Where Does "Right Context" Fit in an IAM Decision?
 
-Giả sử Minh là nhân viên thuộc tenant A và có quyền `invoice:approve` với hạn mức 50 triệu đồng. Minh gửi yêu cầu duyệt hóa đơn 35 triệu thuộc tenant A. Hệ thống còn cần trả lời:
+Suppose Minh is a tenant A employee holding `invoice:approve` with a 50M VND limit. Minh submits a request to approve a 35M invoice in tenant A. The system must also answer:
 
-- Minh đã đăng nhập bằng phương thức xác thực đáp ứng mức bảo đảm của thao tác duyệt chưa?
-- Thiết bị hiện tại có đáp ứng yêu cầu bảo mật không, và bằng chứng đó có còn mới?
-- Trạng thái nhân sự và quyền đang được lấy từ dữ liệu đủ mới không?
-- Đây là hành động bình thường của ca làm hay một yêu cầu bất thường cần xác minh thêm?
-- Hóa đơn có thuộc trường hợp cần phân tách nhiệm vụ (người tạo không được tự duyệt) không?
-- Ứng dụng có rơi vào trạng thái không thể lấy thông tin rủi ro, và chính sách yêu cầu làm gì trong trường hợp đó?
+- Did Minh sign in using an authentication method meeting the assurance level required for approval?
+- Does the current device meet security requirements, and is that posture evidence still fresh?
+- Are HR status and permissions fetched from sufficiently up-to-date data?
+- Is this a normal shift action or an anomalous request requiring further verification?
+- Does the invoice trigger separation of duties (creators cannot self-approve)?
+- What happens if the application cannot reach the risk signal provider, and what does policy require in that case?
 
-Đó là các yếu tố ảnh hưởng đến quyết định **ngay cả khi định danh và role không đổi**.
+These factors shape the decision **even when identity and role remain unchanged**.
 
-| Mục tiêu IAM | Câu hỏi chính | Ví dụ kiểm soát |
+| IAM Goal | Core Question | Control Example |
 | --- | --- | --- |
-| **Đúng người** | Chủ thể đang yêu cầu có danh tính hợp lệ? | Xác minh danh tính, xác thực token và trạng thái nhân sự. |
-| **Đúng quyền** | Chủ thể có thể làm thao tác gì? | Permission, role, entitlement, giới hạn nghiệp vụ. |
-| **Đúng tài nguyên** | Thao tác được phép trên đối tượng cụ thể nào? | Tenant, owner, project, classification, quan hệ. |
-| **Đúng thời điểm** | Quyền và quan hệ còn hiệu lực khi yêu cầu xảy ra? | Ngày bắt đầu/kết thúc, JIT, thời hạn phiên và entitlement. |
-| **Đúng ngữ cảnh** | Điều kiện hiện tại có đủ đáng tin, phù hợp rủi ro của thao tác? | Mức MFA, tình trạng thiết bị, tín hiệu rủi ro, giới hạn nghiệp vụ. |
+| **Right person** | Does the requesting subject have a valid identity? | Identity proofing, token validation, HR status. |
+| **Right access** | What actions may the subject perform? | Permissions, roles, entitlements, business limits. |
+| **Right resource** | On which specific objects is the action allowed? | Tenant, owner, project, classification, relationships. |
+| **Right time** | Are permissions and relationships valid when requested? | Start/end dates, JIT, session and entitlement lifetimes. |
+| **Right context** | Are current conditions trustworthy and aligned with action risk? | MFA level, device posture, risk signals, business constraints. |
 
-Các tiêu chí có phần giao nhau. Ví dụ **thời gian** vừa là mục tiêu riêng vừa có thể là một thuộc tính trong ngữ cảnh ABAC. Điều cần giữ rõ là mọi quyết định được áp dụng **đúng thời điểm, với dữ liệu ngữ cảnh đáng tin**, không dựa vào suy luận từ một dấu hiệu đơn lẻ.
+These criteria overlap somewhat. For example, **time** is both a standalone goal and an attribute within ABAC context. What must stay clear is that every decision is evaluated **at the right time with trustworthy context data**, not inferred from a single weak indicator.
 
-## 3. Ngữ cảnh gồm những gì?
+## 3. What Makes Up Context?
 
-Ngữ cảnh không chỉ là vị trí IP. Có nhiều lớp thông tin cùng tham gia, với độ tin cậy và khả năng thay đổi khác nhau.
+Context is more than IP location. Multiple signal layers participate, each with different trustworthiness and volatility.
 
-| Nhóm tín hiệu | Ví dụ | Cần xác minh điều gì? |
+| Signal Group | Examples | What Must Be Verified? |
 | --- | --- | --- |
-| **Danh tính và quan hệ** | `subjectId`, `employmentStatus`, loại hợp đồng, người quản lý, tenant | Nguồn có thẩm quyền, thời điểm cập nhật và quan hệ còn hợp lệ. |
-| **Quyền và vai trò** | Role, nhóm, scope, phê duyệt JIT, hạn mức | Nguồn role/entitlement, hiệu lực và bản quyền hiện tại. |
-| **Xác thực / phiên** | Loại MFA, thời điểm xác thực gần nhất, độ mạnh phương thức, phiên có bị thu hồi không | Bằng chứng từ IdP hoặc hệ thống xác thực đáng tin. |
-| **Thiết bị** | Thiết bị được quản lý, mã hóa ổ đĩa, trạng thái tuân thủ, bằng chứng endpoint | Khả năng ràng buộc thiết bị với phiên và độ mới của tín hiệu. |
-| **Mạng** | IP nguồn, proxy đáng tin, mạng công ty, VPN/ZTNA | IP thật được quan sát ở điểm vào, giới hạn tin cậy của mạng. |
-| **Vị trí** | Vùng địa lý suy ra từ IP, địa điểm làm việc được khai báo | Sai số địa lý, VPN, NAT, roaming, dữ liệu thiếu. |
-| **Rủi ro** | Tín hiệu đăng nhập bất thường, thiết bị mới, thông báo credential bị lộ | Nguồn phát hiện, độ tin cậy, thời gian hết hiệu lực, khả năng phản hồi. |
-| **Tài nguyên** | Độ mật, trạng thái dự án, tenant, loại dữ liệu | Thuộc tính từ nguồn tài nguyên đáng tin, không tin request body. |
-| **Nghiệp vụ** | Ca trực, ticket sự cố, workflow phê duyệt, giới hạn thanh toán | Có căn cứ nghiệp vụ hợp lệ và chưa bị thay đổi. |
-| **Thời gian** | Thời điểm hiện tại, thời gian phiên, hạn quyền | Đồng hồ đáng tin, timezone, ranh giới hiệu lực. |
+| **Identity and relationship** | `subjectId`, `employmentStatus`, contract type, manager, tenant | Authoritative source, update timestamp, active relationship. |
+| **Permissions and roles** | Roles, groups, scopes, JIT approvals, limits | Role/entitlement source, validity, current authorization. |
+| **Authentication / session** | MFA type, last auth timestamp, method strength, session revocation status | Evidence from IdP or trusted auth system. |
+| **Device** | Managed device, disk encryption, compliance status, endpoint evidence | Ability to bind device to session and signal freshness. |
+| **Network** | Source IP, trusted proxy, corporate network, VPN/ZTNA | True observed IP at ingress, network trust boundaries. |
+| **Location** | Geographic region inferred from IP, declared work location | Geolocation inaccuracy, VPN, NAT, roaming, missing data. |
+| **Risk** | Anomalous login signal, new device, leaked-credential alert | Detection source, confidence, signal TTL, response path. |
+| **Resource** | Classification, project status, tenant, data type | Attributes from trusted resource store, never request body. |
+| **Business** | On-call shift, incident ticket, approval workflow, payment limits | Valid business basis and immutability during action. |
+| **Time** | Current timestamp, session age, entitlement expiry | Trusted clock, timezone, validity boundaries. |
 
-Một chính sách tốt xem xét **tín hiệu nào thật sự cần** cho hành động cụ thể. Ví dụ, đọc tài liệu công khai không nhất thiết cần thiết bị được quản lý; xuất hàng loạt dữ liệu khách hàng hoặc đổi thông tin thanh toán có thể cần kiểm tra ngữ cảnh nghiêm ngặt hơn.
+Sound policy considers **which signals are truly necessary** for a given action. Reading public docs rarely requires a managed device; bulk-exporting customer data or altering payout details warrants stricter context verification.
 
-### 3.1. Context có tính động
+### 3.1. Context Is Dynamic
 
-Cùng một phiên đăng nhập có thể đi qua nhiều trạng thái:
+A single login session can pass through multiple states:
 
-1. Người dùng đăng nhập từ laptop được quản lý: **ngữ cảnh ban đầu đạt yêu cầu**.
-2. Bộ phận an ninh phát hiện thiết bị mất tuân thủ: **ngữ cảnh thay đổi**.
-3. Người dùng vẫn đang giữ access token cũ: **ngữ cảnh trong token có thể lỗi thời**.
-4. API nhận yêu cầu nhạy cảm: cần kiểm tra trạng thái ngữ cảnh theo chính sách hiện hành và độ mới phù hợp.
+1. User logs in from a managed laptop: **initial context passes**.
+2. Security marks the device non-compliant: **context changes**.
+3. User still holds an older access token: **context inside the token may be stale**.
+4. API receives a sensitive request: must evaluate current context against active policy and required freshness.
 
-Vì vậy, việc xét ngữ cảnh **một lần duy nhất lúc đăng nhập** không luôn đủ cho những tài nguyên và thao tác có rủi ro cao.
+Thus, checking context **only once at login** is often insufficient for high-risk resources and actions.
 
-## 4. Phân biệt dữ liệu đáng tin và dữ liệu do client tự khai
+## 4. Distinguishing Trusted Data from Client-Asserted Data
 
-Một trong những lỗi nghiêm trọng nhất là cho phép ứng dụng dựa vào tín hiệu ngữ cảnh mà người gọi có thể tự sửa.
+One of the severest flaws is letting an application rely on context signals that the caller can alter.
 
-Ví dụ HTTP:
+HTTP example:
 
 ```http
 POST /api/finance/approve
@@ -92,44 +92,44 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị `deviceTrusted`, `riskLevel`, `role` và `tenantId` trong body **không được coi là bằng chứng** vì client có thể thay đổi chúng. Backend phải suy ra từ hệ thống đáng tin:
+The values `deviceTrusted`, `riskLevel`, `role`, and `tenantId` in the body **cannot be treated as evidence** because the client controls them. The backend must derive them from trusted sources:
 
-| Trường cần dùng | Nguồn nên xem xét |
+| Needed Field | Source to Consult |
 | --- | --- |
-| Subject ID, issuer, thời điểm xác thực | Token được xác minh đúng và hệ thống quản lý phiên. |
-| Quyền, vai trò, tenant membership | Directory/IdP hoặc kho quyền theo nguồn có thẩm quyền. |
-| Tenant của hóa đơn | Database nghiệp vụ đáng tin được tải theo invoice ID. |
-| Tình trạng thiết bị | Hệ thống quản lý thiết bị/endpoint và cơ chế xác nhận tính gắn kết với phiên. |
-| Mức rủi ro | Hệ thống đánh giá rủi ro được ủy quyền, kèm thời điểm, mức tin cậy. |
-| Thời điểm quyết định | Đồng hồ hệ thống phía server với chính sách đồng bộ giờ. |
+| Subject ID, issuer, auth time | Properly verified token and session store. |
+| Permissions, roles, tenant membership | Directory/IdP or authoritative entitlement store. |
+| Invoice tenant | Trusted business database queried by invoice ID. |
+| Device posture | Device/endpoint management system and session-binding proof. |
+| Risk level | Authorized risk engine, with timestamp and confidence. |
+| Decision timestamp | Server system clock under synchronized time policy. |
 
-**Lưu ý:** trường có tên “trusted” không tự động làm dữ liệu đáng tin. Cần kiểm tra **ai tạo dữ liệu, dữ liệu tới bằng kênh nào, có bị giả mạo không, còn mới không và liên kết với đúng subject/session/device không**.
+**Note:** naming a field "trusted" does not make it trustworthy. Verify **who generated the data, how it arrived, whether it could be forged, whether it is fresh, and whether it binds to the right subject/session/device**.
 
-### 4.1. Ranh giới tin cậy của proxy và API gateway
+### 4.1. Proxy and API Gateway Trust Boundaries
 
-Thông tin IP nguồn có thể được chuyển tiếp qua header như `X-Forwarded-For`. Nếu backend nhận trực tiếp header này từ client mà không xác định proxy tin cậy, người gọi có thể giả IP.
+Source IP may be forwarded via headers like `X-Forwarded-For`. If the backend trusts this header from arbitrary clients without validating trusted proxies, callers can spoof their IP.
 
-Hướng tiếp cận:
+Approach:
 
-- Chỉ tin thông tin mạng được đặt hoặc chuẩn hóa bởi **proxy/load balancer tin cậy** theo cấu hình đúng.
-- Quy định danh sách proxy tin cậy và cách trích IP nguồn khi có nhiều hop.
-- Ngăn truy cập trực tiếp tới backend nếu nó có thể bỏ qua lớp xác minh của gateway.
-- Đối chiếu và kiểm thử cấu hình nhiều tầng proxy/NAT/CDN.
+- Trust network headers only when set or normalized by a properly configured **trusted proxy/load balancer**.
+- Define the trusted proxy list and extraction rules across multiple hops.
+- Block direct backend traffic that bypasses the gateway verification layer.
+- Test multi-tier proxy/NAT/CDN configurations.
 
-Tương tự, một cờ thiết bị “compliant” chỉ có ý nghĩa nếu có **chứng cứ tin cậy và còn hiệu lực** từ cơ chế quản lý thiết bị, không chỉ một chuỗi trong HTTP header.
+Similarly, a "compliant" device flag is meaningful only with **valid, fresh evidence** from device management—not an arbitrary HTTP header string.
 
-## 5. Luồng đánh giá ngữ cảnh trong kiến trúc IAM
+## 5. Context Evaluation Flow in an IAM Architecture
 
-Trong hệ thống doanh nghiệp, tín hiệu đến từ nhiều nguồn:
+In enterprise architectures, signals originate from multiple sources:
 
-- **HRIS/hệ thống quản lý nhà thầu**: trạng thái và quan hệ làm việc.
-- **IdP**: định danh, xác thực, chính sách đăng nhập và một số thông tin phiên.
-- **SSO**: đưa người dùng vào ứng dụng thông qua luồng xác thực liên kết.
-- **SCIM hoặc API provisioning**: đồng bộ tài khoản, nhóm và thuộc tính; không tự đánh giá mọi ngữ cảnh cho từng request.
-- **Device management / endpoint security**: tình trạng quản lý và tuân thủ thiết bị.
-- **Risk engine / SIEM**: các tín hiệu có thể dẫn tới đánh giá rủi ro.
-- **Hệ thống nghiệp vụ**: chủ tài nguyên, tenant, hạn mức, phiên bản tài liệu, ticket sự cố.
-- **Ứng dụng/API**: điểm thực thi quyết định và ghi nhận kết quả.
+- **HRIS / contractor management:** employment status and work relationships.
+- **IdP:** identity, authentication, sign-in policies, and session metadata.
+- **SSO:** brings users into apps via federated authentication flows.
+- **SCIM or provisioning APIs:** sync accounts, groups, and attributes; do not evaluate per-request context.
+- **Device management / endpoint security:** management and compliance posture.
+- **Risk engine / SIEM:** signals contributing to risk assessments.
+- **Business systems:** resource owner, tenant, limits, document version, incident tickets.
+- **Application / API:** enforces decisions and records outcomes.
 
 ```mermaid
 flowchart LR
@@ -148,68 +148,68 @@ flowchart LR
     CONTEXT --> AUDIT
 ```
 
-**PEP** (*Policy Enforcement Point*) là nơi ngăn hoặc cho phép thao tác; **PDP** (*Policy Decision Point*) là nơi đánh giá chính sách; nguồn dữ liệu thuộc tính đôi khi được gọi là **PIP** (*Policy Information Point*).
+The **PEP** (*Policy Enforcement Point*) blocks or permits execution; the **PDP** (*Policy Decision Point*) evaluates policies; attribute providers are sometimes called **PIP** (*Policy Information Point*).
 
-Sơ đồ thể hiện **mô hình logic**. Trong một hệ thống đơn giản, nhiều thành phần có thể nằm chung trong backend. Không bắt buộc triển khai thêm một dịch vụ cho mỗi hộp. Quan trọng là có ranh giới tin cậy rõ ràng và không có đường truy cập bỏ qua PEP.
+This diagram shows a **logical model**. In simpler systems, several components live together inside the backend—no need to deploy a separate microservice per box. What matters is clear trust boundaries and no paths bypassing the PEP.
 
-## 6. Conditional Access và Adaptive Authentication
+## 6. Conditional Access and Adaptive Authentication
 
-### 6.1. Conditional Access – truy cập có điều kiện
+### 6.1. Conditional Access
 
-**Conditional Access** áp dụng chính sách dựa trên tình trạng hiện tại. Ví dụ:
+**Conditional Access** applies policies based on current conditions. Examples:
 
-- Chỉ cho phép truy cập cổng nội bộ khi danh tính đang hoạt động.
-- Yêu cầu MFA đạt mức phù hợp khi truy cập hệ thống nhân sự.
-- Giới hạn xuất dữ liệu nhạy cảm với thiết bị đã được quản lý.
-- Từ chối yêu cầu đặc quyền nếu trạng thái rủi ro không thể chấp nhận.
-- Cho phép một số thao tác đọc cơ bản nhưng từ chối thao tác ghi trên thiết bị không đáp ứng yêu cầu.
+- Allow internal portal access only while identity status is active.
+- Require appropriate MFA assurance when accessing HR systems.
+- Restrict sensitive data exports to managed devices.
+- Deny privileged requests under unacceptable risk states.
+- Allow basic reads yet deny writes on non-compliant devices.
 
-Điều kiện có thể được đánh giá **khi đăng nhập** hoặc **khi thực hiện thao tác** tùy kiến trúc. Không nên mặc nhiên cho rằng chính sách IdP đã bảo vệ mọi API và đường tải dữ liệu bên trong ứng dụng.
+Conditions may be evaluated **at sign-in** or **at operation time** depending on architecture. Never assume IdP sign-in policies alone protect all internal APIs and data download channels.
 
-### 6.2. Adaptive Authentication – xác thực thích ứng
+### 6.2. Adaptive Authentication
 
-Thay vì áp cùng một mức xác thực cho mọi tình huống, hệ thống điều chỉnh yêu cầu dựa trên ngữ cảnh.
+Instead of applying identical authentication friction everywhere, systems adapt requirements to context.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Phản ứng có thể phù hợp |
+| Situation | Appropriate Response |
 | --- | --- |
-| Mở trang thông tin công khai | Không yêu cầu xác thực. |
-| Xem thông tin cá nhân thông thường | Cần phiên xác thực hợp lệ. |
-| Thay đổi tài khoản nhận lương | Yêu cầu xác thực mạnh gần thời điểm thao tác và kiểm tra điều kiện nghiệp vụ. |
-| Đăng nhập từ thiết bị lạ với tín hiệu rủi ro tăng | Yêu cầu bước xác minh bổ sung hoặc hạn chế truy cập. |
-| Truy cập production với quyền JIT đang hiệu lực | Yêu cầu xác thực tăng cường, phê duyệt và kiểm tra phạm vi. |
-| Tín hiệu cho thấy tài khoản có nguy cơ bị chiếm đoạt nghiêm trọng | Từ chối/đình chỉ theo chính sách, điều tra và khôi phục an toàn. |
+| Opening public info page | No authentication required. |
+| Viewing standard personal info | Valid authenticated session required. |
+| Changing payroll bank account | Fresh strong authentication and business validation. |
+| Sign-in from unfamiliar device with elevated risk | Additional verification step or restricted access. |
+| Production access under active JIT grant | Step-up authentication, approval, and scope check. |
+| High-confidence account compromise signal | Deny/suspend per policy, investigate, secure recovery. |
 
-**Step-up Authentication** là yêu cầu người dùng thực hiện bước xác thực có mức bảo đảm cao hơn khi cần thiết. Một phiên đăng nhập ban đầu có thể đủ để đọc trang cơ bản nhưng chưa đủ để chuyển tiền hoặc đổi chính sách IAM.
+**Step-up Authentication** prompts the user for a higher-assurance factor when needed. An initial login session may suffice to read standard pages yet fall short for transferring funds or modifying IAM policies.
 
-### 6.3. Chọn phản ứng theo độ rủi ro
+### 6.3. Selecting Risk-Appropriate Outcomes
 
-Không phải mọi tín hiệu bất thường đều dẫn tới khóa tài khoản. Có thể phân biệt các quyết định:
+Not every anomaly requires locking an account. Possible outcomes include:
 
-- **ALLOW:** điều kiện hiện tại đủ để hoàn thành thao tác.
-- **STEP_UP / CHALLENGE:** cần xác minh mạnh hơn hoặc một bước phê duyệt hợp lệ.
-- **LIMITED_ACCESS:** chỉ cho phép tập chức năng ít nhạy cảm.
-- **DENY:** điều kiện không đạt hoặc có tín hiệu chặn rõ ràng.
-- **MANUAL_REVIEW:** tạm giữ yêu cầu nhạy cảm để người có thẩm quyền xem xét.
+- **ALLOW:** current conditions satisfy the operation.
+- **STEP_UP / CHALLENGE:** stronger verification or valid approval required.
+- **LIMITED_ACCESS:** allow only low-sensitivity features.
+- **DENY:** conditions unmet or explicit blocking signal present.
+- **MANUAL_REVIEW:** hold sensitive request for authorized human review.
 
-Đây là tập kết quả khái niệm, **không phải enum mặc định** của mọi sản phẩm IAM. Chính sách thực tế cần xác định hành động nào hỗ trợ thử lại sau step-up, hành động nào bị từ chối hoàn toàn, và cách bảo vệ người dùng trước việc lạm dụng bước xác minh.
+These are conceptual outcomes, **not a standard enum** across all IAM products. Real policies must specify which actions support retrying after step-up, which deny outright, and how to prevent abuse of verification prompts.
 
-## 7. Kết hợp RBAC, ABAC và ngữ cảnh trong ủy quyền
+## 7. Combining RBAC, ABAC, and Context in Authorization
 
-**RBAC** trả lời người dùng giữ role nào. **ABAC** cho phép xét thêm thuộc tính chủ thể, tài nguyên, hành động và môi trường. “Đúng ngữ cảnh” thường được triển khai như các điều kiện ABAC bên cạnh quyền dựa trên role.
+**RBAC** answers which role a user holds. **ABAC** evaluates subject, resource, action, and environment attributes. "Right context" is typically implemented as ABAC conditions alongside role-based permissions.
 
-Ví dụ: người dùng có role `FINANCE_APPROVER` nhưng chỉ được duyệt hóa đơn khi:
+Example: a user holds `FINANCE_APPROVER` yet may approve an invoice only when:
 
-1. Tài khoản và quan hệ làm việc còn `ACTIVE`.
-2. Tenant của người dùng khớp tenant của hóa đơn.
-3. Người dùng có entitlement `invoice:approve` còn hiệu lực.
-4. Hạn mức cho phép đủ lớn và hóa đơn đang chờ duyệt.
-5. Người duyệt không phải người tạo hóa đơn.
-6. Phiên có mức xác thực phù hợp và chưa quá thời hạn cho thao tác nhạy cảm.
-7. Thiết bị/ngữ cảnh rủi ro đáp ứng chính sách hiện hành.
+1. Account and work relationship are `ACTIVE`.
+2. User's tenant matches invoice's tenant.
+3. User holds an active `invoice:approve` entitlement.
+4. Approval limit covers invoice amount and invoice is pending approval.
+5. Approver is not the invoice creator.
+6. Session has sufficient authentication assurance and freshness for sensitive actions.
+7. Device/risk context satisfies current policy.
 
-Một chính sách **mô tả**, không phải cấu hình của nhà cung cấp cụ thể:
+A **descriptive policy**, not vendor-specific configuration:
 
 ```text
 PERMIT invoice.approve IF
@@ -232,176 +232,176 @@ OTHERWISE:
     DENY
 ```
 
-Trong triển khai thực tế, cần xác định thứ tự kiểm tra và điều kiện **nào có thể khắc phục bằng step-up**. Chẳng hạn, xác thực tăng cường không thể sửa việc sai tenant hoặc thiếu permission. Người dùng cũng không được tự thay đổi `device.status` hoặc `risk.assessment` để qua điều kiện.
+In practice, define evaluation order and **which conditions are remediable via step-up**. For instance, step-up authentication cannot fix a tenant mismatch or missing permission. Nor can users self-modify `device.status` or `risk.assessment` to satisfy conditions.
 
-### 7.1. Đừng dùng rủi ro để bỏ qua quyền cứng
+### 7.1. Never Use Low Risk to Bypass Hard Permissions
 
-Một chính sách không nên biến `risk=LOW` thành lý do bỏ qua kiểm tra permission hoặc tenant. **Ngữ cảnh thuận lợi chỉ có thể bổ sung điều kiện cho quyền đã hợp lệ**, trừ khi quy trình nghiệp vụ chính thức cấp một quyền mới có căn cứ, thời hạn và kiểm toán.
+Policy must never treat `risk=LOW` as a reason to skip permission or tenant checks. **Favorable context only constrains already-valid access**, unless a formal workflow grants new justified, time-bounded, audited access.
 
-Ngược lại, quyền mạnh không tự tạo ngữ cảnh đủ tin cậy: quản trị viên IAM vẫn có thể cần xác thực tăng cường, thiết bị phù hợp và quy trình phê duyệt cho các thao tác nhạy cảm.
+Conversely, high privilege does not create trusted context: IAM administrators may still require step-up authentication, compliant devices, and approvals for sensitive tasks.
 
-## 8. Ngữ cảnh trong các giai đoạn Joiner–Mover–Leaver
+## 8. Context Across Joiner–Mover–Leaver
 
-### 8.1. Joiner – thiết lập ngữ cảnh đáng tin ban đầu
+### 8.1. Joiner – Establishing Initial Trusted Context
 
-Khi người mới gia nhập, trạng thái và thuộc tính từ nguồn có thẩm quyền là đầu vào cho việc cấp danh tính và role. Đồng thời, tổ chức phải thiết lập **các tín hiệu bảo đảm truy cập**:
+When newcomers join, authoritative status and attributes drive identity and role provisioning. Simultaneously, the organization establishes **access assurance signals**:
 
-1. HRIS/nguồn nhà thầu xác nhận quan hệ, ngày bắt đầu và người quản lý.
-2. IAM tạo và liên kết định danh ổn định tại IdP.
-3. Người dùng đăng ký MFA/passkey qua quy trình được xác minh.
-4. Thiết bị hoặc cơ chế truy cập phù hợp được ghi nhận nếu công việc yêu cầu.
-5. Các ứng dụng nhận tài khoản/nhóm qua SCIM hoặc API.
-6. Chính sách RBAC/ABAC định nghĩa mức bảo đảm xác thực, tài nguyên và ngữ cảnh cần thiết.
-7. Thực hiện thử truy cập với ca hợp lệ và ca thiếu ngữ cảnh để bảo đảm PEP đang hoạt động.
+1. HRIS/contractor source confirms relationship, start date, and manager.
+2. IAM creates and binds a stable identity in the IdP.
+3. User enrolls MFA/passkey via a verified workflow.
+4. Approved devices or access mechanisms are registered where required by duties.
+5. Applications receive accounts/groups via SCIM or APIs.
+6. RBAC/ABAC policies define required authentication assurance, resources, and context.
+7. Test access for both valid and context-deficient cases to confirm PEP enforcement.
 
-**Ví dụ:** một nhân viên tài chính mới được cấp role theo công việc nhưng chưa hoàn tất đăng ký phương thức MFA phù hợp. Tài khoản có thể tồn tại, song ứng dụng nhạy cảm cần từ chối hoặc yêu cầu hoàn tất bước đăng ký trước khi truy cập.
+**Example:** a new finance hire receives their job role yet has not finished enrolling the required MFA factor. The account may exist, but sensitive apps must deny or require enrollment completion before access.
 
-### 8.2. Mover – cập nhật điều kiện theo vai trò và nhiệm vụ mới
+### 8.2. Mover – Updating Conditions for New Roles and Duties
 
-Khi chuyển phòng ban hoặc vai trò, người dùng có thể chuyển từ thao tác thông thường sang quản trị sản xuất. Bên cạnh việc **gỡ quyền cũ, cấp quyền mới**, hệ thống phải đánh giá lại ngữ cảnh:
+When changing departments or roles, a user may shift from routine support to production administration. Beyond **removing old access and granting new access**, the system must re-evaluate context:
 
-- Role mới đòi hỏi mức xác thực nào?
-- Thiết bị cũ có được phép truy cập dữ liệu của bộ phận mới không?
-- Có yêu cầu quản lý endpoint, chứng nhận hoặc đào tạo mới không?
-- Có quyền truy cập theo ca, theo project hoặc phê duyệt JIT không?
-- Token, phiên và cache chính sách cũ còn mang ngữ cảnh không phù hợp không?
-- Đã thu hồi ACL, nhóm và credential liên quan tới công việc cũ chưa?
+- What authentication assurance does the new role require?
+- Is the old device permitted to access the new department's data?
+- Are endpoint management, certifications, or new training required?
+- Are shift, project, or JIT approval constraints needed?
+- Do existing tokens, sessions, and policy caches carry outdated context?
+- Have legacy ACLs, groups, and credentials been revoked?
 
-**Tình huống:** Hòa chuyển từ hỗ trợ khách hàng sang quản trị hạ tầng. Nếu hệ thống chỉ thêm role `PROD_OPERATOR` mà bỏ qua điều kiện thiết bị, MFA và phê duyệt, quyền mới có thể sử dụng ngay từ phiên cũ vốn chỉ phù hợp cho tác vụ hỗ trợ ít nhạy cảm.
+**Scenario:** Hoa transfers from customer support to infrastructure operations. Simply adding `PROD_OPERATOR` while skipping device, MFA, and approval conditions allows the new role to be exercised from an old session meant only for low-sensitivity support tasks.
 
-### 8.3. Leaver – ngữ cảnh hợp lệ kết thúc theo quan hệ
+### 8.3. Leaver – Valid Context Ends with the Relationship
 
-Khi nhân viên nghỉ việc, hợp đồng hết hạn hoặc quan hệ bị đình chỉ, tín hiệu trạng thái từ nguồn có thẩm quyền trở thành **điều kiện chặn quan trọng**. Các hệ thống cần ngừng cho phép truy cập theo chính sách, kể cả khi:
+When an employee leaves, a contract expires, or a relationship is suspended, status from the authoritative source becomes a **hard blocking condition**. Systems must cease permitting access per policy even if:
 
-- Token còn `exp` chưa hết hạn.
-- Phiên tại ứng dụng đã được tạo trước đó.
-- Thiết bị vẫn được đánh dấu compliant.
-- Role trong token hoặc cache còn tồn tại.
-- SCIM đã gửi yêu cầu vô hiệu hóa nhưng ứng dụng chưa xác nhận.
-- Có API key/PAT độc lập với IdP.
+- Tokens have unexpired `exp` claims.
+- Application sessions were established earlier.
+- The device is still marked compliant.
+- Roles remain in tokens or caches.
+- SCIM sent a deactivation call not yet confirmed by the app.
+- Independent API keys/PATs exist outside the IdP.
 
-Đây là lý do các tín hiệu trạng thái JML cần được **đồng bộ và đối soát** với các đường truy cập thực tế. Thiết bị “an toàn” hoặc một vị trí “đáng tin” không thể làm hợp lệ lại danh tính đã chấm dứt quan hệ.
+This is why JML status signals must be **synced and reconciled** across real access paths. A "secure" device or "trusted" location cannot rehabilitate a terminated identity.
 
-### 8.4. Nhà thầu và người dùng bên ngoài
+### 8.4. Contractors and External Users
 
-Người dùng ngoài tổ chức có thể truy cập qua danh tính từ IdP đối tác. Khi đó, nguồn xác minh trạng thái, mức bảo đảm MFA, thiết bị và phạm vi hợp đồng có thể khác nhân viên nội bộ.
+External users may access via federated identities from partner IdPs. Status sources, MFA assurance, devices, and contract scope can differ from internal employees.
 
-Trước khi chấp nhận claim từ IdP bên ngoài, cần xác định:
+Before accepting claims from external IdPs, define:
 
-- Quan hệ liên kết/federation nào được tổ chức tin cậy?
-- Những claim nào được phép sử dụng để cấp quyền?
-- Mức xác thực có đủ theo chính sách nội bộ không?
-- Ai là sponsor/owner và khi nào quyền hết hạn?
-- Có thể thu hồi truy cập cục bộ ngay cả khi phiên ở IdP đối tác còn sống không?
+- Which federation relationships does the organization trust?
+- Which claims are permitted for authorization?
+- Does authentication assurance meet internal policy?
+- Who is the sponsor/owner and when does access expire?
+- Can local access be revoked even while the partner IdP session remains active?
 
-Không nên giả định hai IdP dùng cùng tên claim hoặc cùng cách diễn giải một mức xác thực.
+Never assume two IdPs share identical claim names or assurance level definitions.
 
-## 9. Ngữ cảnh mạng và vị trí: tín hiệu hữu ích nhưng có giới hạn
+## 9. Network and Location Context: Useful Signals with Limits
 
-### 9.1. IP và vị trí không chứng minh danh tính
+### 9.1. IP and Location Do Not Prove Identity
 
-Địa chỉ IP có thể thay đổi qua VPN, NAT, mạng di động, proxy, CGNAT hoặc điểm truy cập công cộng. Định vị IP có sai số và không nhất thiết phản ánh địa điểm vật lý của người dùng. Vì vậy:
+IP addresses change across VPNs, NAT, mobile carriers, proxies, CGNAT, and public hotspots. IP geolocation has inaccuracies and need not match physical location. Therefore:
 
-- IP thuộc mạng công ty **không tự chứng minh** yêu cầu được gửi bởi người được phép.
-- IP ở vị trí lạ **không tự chứng minh** người dùng đang bị chiếm tài khoản.
-- Vị trí IP chỉ nên là một yếu tố trong tập tín hiệu khi chính sách cần.
-- Với trường hợp bất thường, nên đánh giá thêm xác thực, thiết bị, trạng thái nhân sự, tài nguyên và lịch sử phiên.
+- A corporate-network IP **does not by itself prove** an authorized user sent the request.
+- An unfamiliar IP **does not by itself prove** account takeover.
+- IP location should be one input among multiple signals where policy warrants it.
+- For anomalies, also assess authentication, device, HR status, resource, and session history.
 
-Ví dụ, kỹ sư đi công tác có thể dùng một nhà mạng có điểm thoát IP ở vùng khác. Tự khóa tài khoản mỗi lần IP đổi có thể gây gián đoạn mà không giúp giảm rủi ro tương xứng.
+For instance, a traveling engineer may use a cellular carrier exiting in another region. Automatically locking accounts on every IP change causes disruption without proportional risk reduction.
 
-### 9.2. “Mạng nội bộ” không mặc định đáng tin
+### 9.2. "Internal Network" Is Not Implicitly Trusted
 
-Trong mô hình Zero Trust, vị trí mạng đơn thuần không đủ để quyết định ủy quyền. Một máy bên trong VPN có thể đã bị xâm nhập, hoặc người dùng có thể dùng tài khoản hợp lệ trên thiết bị không đáp ứng yêu cầu.
+Under Zero Trust, network location alone cannot authorize access. A host inside a VPN may be compromised, or a valid account may run on an unapproved device.
 
-Bảo vệ nên xét nhiều lớp: danh tính, thiết bị, chính sách tài nguyên, xác thực, quan hệ và ngữ cảnh thực tế. Nên giới hạn quyền của VPN hoặc đường kết nối, đồng thời tiếp tục kiểm tra backend/API.
+Defense should layer identity, device, resource policy, authentication, relationships, and current context. Constrain VPN/network access while continuing backend/API enforcement.
 
-### 9.3. Vị trí bất thường và “impossible travel”
+### 9.3. Unusual Locations and "Impossible Travel"
 
-Hai lần đăng nhập từ hai vùng địa lý xa nhau trong một khoảng quá ngắn có thể là tín hiệu rủi ro. Tuy nhiên, VPN doanh nghiệp, proxy, mạng di động và đồng bộ tự động có thể tạo dương tính giả. Kết quả đánh giá cần bao gồm **mức độ tin cậy**, bằng chứng thời gian và khả năng xử lý ngoại lệ, thay vì xem đây là bản án tự động.
+Two logins from distant regions within an implausibly short window can indicate risk. Yet corporate VPNs, proxies, mobile networks, and background sync can generate false positives. Risk evaluations should include **confidence levels**, timing evidence, and exception handling rather than treating alerts as automatic convictions.
 
-## 10. Ngữ cảnh thiết bị: sức khỏe, nguồn gốc và độ mới
+## 10. Device Context: Health, Provenance, and Freshness
 
-Một thiết bị được đánh dấu quản lý tại thời điểm `T0` không đảm bảo còn đáp ứng chính sách tại `T1`. Cần chú ý:
+A device marked managed at `T0` is not guaranteed compliant at `T1`. Consider:
 
-- Thiết bị thuộc danh mục quản lý nào?
-- Có bằng chứng ràng buộc phiên/token với thiết bị đó không?
-- Trạng thái tuân thủ do hệ thống nào cấp?
-- Mốc cập nhật cuối là khi nào, và TTL tối đa là bao lâu?
-- Nếu thiết bị mất tuân thủ, bao lâu quyết định API bị cập nhật?
-- Điều gì xảy ra nếu nguồn posture không khả dụng?
+- Which management inventory covers the device?
+- Is there proof binding the session/token to that device?
+- Which system attests compliance state?
+- When was posture last updated, and what is the maximum acceptable TTL?
+- If a device becomes non-compliant, how quickly do API decisions reflect it?
+- What happens if the posture source is unavailable?
 
-### 10.1. Thiết bị được quản lý không có nghĩa luôn an toàn
+### 10.1. Managed Does Not Mean Compromised-Proof
 
-Thiết bị được quản lý có thể có cấu hình đúng nhưng vẫn bị xâm nhập. Vì vậy, yếu tố quản lý thiết bị nên là **điều kiện giúp giảm rủi ro**, không thay thế xác thực người dùng, kiểm tra permission hoặc phát hiện hoạt động bất thường.
+A managed device may be properly configured yet still compromised. Device management should therefore act as a **risk-reducing condition**, not a substitute for user authentication, permission checks, or anomaly detection.
 
-Một số thao tác rất nhạy cảm có thể đòi hỏi kết hợp thiết bị được quản lý, xác thực chống phishing, phiên mới và quyền JIT. Các thao tác thông thường có thể dùng điều kiện nhẹ hơn theo chính sách.
+Highly sensitive actions may combine managed devices, phishing-resistant auth, fresh sessions, and JIT privileges. Routine actions may apply lighter conditions per policy.
 
-### 10.2. BYOD và truy cập giới hạn
+### 10.2. BYOD and Restricted Access
 
-Với thiết bị cá nhân (*Bring Your Own Device – BYOD*), tổ chức có thể cho phép sử dụng một tập chức năng hạn chế, ví dụ xem thông báo công việc nhưng không tải xuống tệp chứa dữ liệu nhạy cảm. Chính sách phải được kiểm tra **ở ứng dụng và kênh dữ liệu thực tế**, không chỉ ẩn nút tải xuống trên giao diện.
+For personal devices (*Bring Your Own Device – BYOD*), an organization may permit limited functionality—e.g., viewing announcements without downloading sensitive attachments. Policy must be enforced **at the application and real data channels**, not merely by hiding download buttons in the UI.
 
-### 10.3. Dữ liệu ngữ cảnh thiếu hoặc lỗi thời
+### 10.3. Missing or Stale Context Data
 
-Nếu backend không nhận được trạng thái thiết bị hiện tại, **không tự gán `COMPLIANT`**. Phản ứng phụ thuộc chính sách, chẳng hạn:
+If the backend lacks current device posture, **never default to `COMPLIANT`**. Responses depend on policy, such as:
 
-- Từ chối thao tác đặc quyền hoặc export dữ liệu mật.
-- Cho phép các chức năng ít rủi ro khi có giới hạn rõ.
-- Yêu cầu xác minh lại hoặc chuyển sang thiết bị đủ điều kiện.
-- Ghi cảnh báo và lý do để vận hành xử lý.
+- Denying privileged actions or confidential exports.
+- Allowing clearly bounded low-risk features.
+- Requiring re-verification or switching to an eligible device.
+- Logging alerts and reasons for operations follow-up.
 
-Cần phân biệt “dữ liệu chưa có” với “đã xác định thiết bị không tuân thủ”; cả hai có thể dẫn tới từ chối, nhưng thông điệp hỗ trợ người dùng và cách khắc phục khác nhau.
+Distinguish "data unavailable" from "confirmed non-compliant"; both may deny access, yet user guidance and remediation steps differ.
 
-## 11. Thời gian phiên, xác thực tăng cường và thay đổi ngữ cảnh giữa phiên
+## 11. Session Age, Step-Up Auth, and Mid-Session Context Shifts
 
-### 11.1. Một lần SSO không bảo đảm mọi hành động suốt cả ngày
+### 11.1. One Morning SSO Does Not Cover All Actions All Day
 
-SSO giúp người dùng đăng nhập và nhận phiên ban đầu. Tuy nhiên, một phiên được tạo từ buổi sáng có thể không đủ điều kiện cho thao tác nhạy cảm vào cuối ngày, nhất là khi:
+SSO establishes an initial sign-in session. Yet a morning session may be inadequate for a sensitive evening action, particularly when:
 
-- Người dùng vừa chuyển role hoặc bị thu hồi quyền.
-- Thiết bị mất trạng thái compliant.
-- Mức rủi ro tăng.
-- Thao tác đòi hỏi xác thực gần đây (*fresh authentication*).
-- Session/token bị thu hồi hoặc hết hạn.
+- The user just changed roles or had permissions revoked.
+- The device lost compliance posture.
+- Risk levels rose.
+- The operation demands *fresh authentication*.
+- The session/token was revoked or expired.
 
-Hệ thống cần định nghĩa **khi nào phải đánh giá lại** và cơ chế phối hợp IdP–ứng dụng để yêu cầu step-up.
+Systems must define **when to re-evaluate** and how IdP and applications coordinate step-up prompts.
 
-### 11.2. Token mang claim không phải trạng thái “sống”
+### 11.2. Claims in Tokens Are Not "Live" State
 
-Một access token có thể mang role, tenant, thời điểm xác thực hoặc claim liên quan mức bảo đảm. Các claim này phản ánh **trạng thái tại thời điểm phát hành** và cấu hình của issuer. Nếu role hoặc thiết bị thay đổi sau đó, claim trong token cũ có thể chưa được cập nhật.
+An access token may carry roles, tenant, auth timestamp, or assurance claims. These reflect **state at issuance time** and issuer configuration. If roles or device posture change afterward, old token claims may be stale.
 
-Cách xử lý tùy mức rủi ro:
+Risk-proportionate mitigations:
 
-1. Giới hạn thời hạn token phù hợp.
-2. Với hành động nhạy cảm, kiểm tra trạng thái quyền/ngữ cảnh hiện hành ở backend hoặc dịch vụ chính sách.
-3. Có cơ chế thu hồi phiên hoặc token phù hợp với hệ thống.
-4. Thiết kế invalidation cache khi xuất hiện sự kiện JML, revoke, device non-compliance.
-5. Theo dõi độ trễ từ khi sự kiện thay đổi đến lúc điểm thực thi từ chối yêu cầu.
+1. Bound token lifetimes appropriately.
+2. For sensitive actions, verify current permissions/context on the backend or policy service.
+3. Implement session/token revocation aligned with system capabilities.
+4. Trigger cache invalidation on JML, revocation, and device non-compliance events.
+5. Track latency from change event until enforcement points deny requests.
 
-**Không nên giả định:** khóa account tại IdP ngay lập tức làm mất hiệu lực mọi access token đã được ứng dụng khác kiểm tra offline.
+**Do not assume:** locking an IdP account immediately invalidates every access token validated offline by other applications.
 
-### 11.3. Step-up phải ràng buộc với hành động
+### 11.3. Bind Step-Up to the Specific Action
 
-Khi thao tác yêu cầu xác thực mạnh hơn, hệ thống nên ràng buộc kết quả step-up với **chủ thể, phiên và mục đích hợp lệ**, cùng thời hạn phù hợp. Không nên để kết quả xác minh một hành động ít nhạy cảm trở thành giấy phép mở mọi chức năng quản trị.
+When stronger authentication is required, bind the step-up result to the **subject, session, and valid purpose**, with an appropriate expiration. Never let step-up for a minor action unlock all administrative functions.
 
-Ví dụ, xác thực tăng cường để đổi tài khoản ngân hàng nhận lương không tự động cho phép thay đổi chính sách IAM hay duyệt giao dịch ngoài phạm vi. **Quyền và điều kiện nghiệp vụ vẫn phải kiểm tra riêng**.
+For example, stepping up to update payroll banking details does not authorize changing IAM policies or approving out-of-scope transactions. **Permissions and business rules must still be checked independently.**
 
-### 11.4. Tác vụ dài, WebSocket và job chạy nền
+### 11.4. Long-Running Tasks, WebSockets, and Background Jobs
 
-Một tác vụ được chấp thuận lúc tạo có thể thực thi sau khi ngữ cảnh thay đổi. Cần xác định:
+A task accepted at creation time may run after context shifts. Define:
 
-- Khi nào phải kiểm tra lại quyền và điều kiện thiết bị?
-- Nếu subject bị đình chỉ trong lúc job chờ, có hủy job không?
-- Nếu job đã được phê duyệt như một ủy quyền nghiệp vụ độc lập, snapshot đó có scope và thời hạn gì?
-- Với WebSocket hoặc streaming, có cơ chế đóng kênh hoặc từ chối thao tác tiếp theo khi điều kiện thay đổi không?
-- Worker nền có sử dụng identity của người yêu cầu với scope rõ ràng hay đang chạy bằng quyền dịch vụ quá rộng?
+- When must permissions and device conditions be re-checked?
+- If the subject is suspended while queued, should the job cancel?
+- If a job represents an independent business authorization, what scope and TTL govern that snapshot?
+- For WebSockets or streams, can the channel close or reject further operations when conditions change?
+- Does the background worker act with scoped caller identity or overly broad service privileges?
 
-Đây là bài toán **time-of-check/time-of-use (TOCTOU)**. Không có một quy tắc phù hợp mọi nghiệp vụ; cần nêu chính sách rõ ràng và áp dụng nhất quán ở thời điểm có hiệu lực.
+This is the **time-of-check/time-of-use (TOCTOU)** challenge. No single rule suits every workflow; state clear policies and enforce them consistently at effective boundaries.
 
-## 12. Ví dụ thiết kế chính sách ngữ cảnh ở backend
+## 12. Backend Context Policy Design Example
 
-Xét một hệ thống quản lý dữ liệu khách hàng. Người dùng có role `CUSTOMER_ANALYST` và xin xuất báo cáo chứa dữ liệu nhạy cảm. Backend cần xác minh **danh tính, quyền, tài nguyên và ngữ cảnh** trước khi tạo job xuất dữ liệu.
+Consider a customer data platform. A user holds `CUSTOMER_ANALYST` and requests an export containing sensitive data. The backend must verify **identity, permissions, resource, and context** before queuing the export job.
 
-Ví dụ **pseudocode**, không gắn với một framework cụ thể:
+**Pseudocode** example, framework-agnostic:
 
 ```text
 function requestSensitiveExport(accessToken, datasetId):
@@ -450,19 +450,19 @@ function requestSensitiveExport(accessToken, datasetId):
     queueExport(authorization)
 ```
 
-Các điểm quan trọng:
+Key takeaways:
 
-- Dữ liệu client **không quyết định trực tiếp** role, rủi ro, tenant hay posture thiết bị.
-- `verifyToken` cần kiểm tra issuer, audience, chữ ký, hạn token và các ràng buộc cần thiết.
-- API tải tài nguyên thực và áp dụng **ủy quyền ở cấp đối tượng**.
-- Khi cần step-up, không thực hiện export trước khi kết quả xác thực tăng cường được xác minh.
-- Job xuất dùng một **ủy quyền có phạm vi hẹp**, không mặc nhiên dùng quyền admin của worker.
-- Chính sách phải nêu rõ điều kiện tái kiểm tra khi job thực thi hoặc bị hủy.
-- Hệ thống phải ghi cả quyết định bị từ chối và các lỗi truy vấn tín hiệu quan trọng mà không lộ dữ liệu nhạy cảm.
+- Client inputs **never directly determine** role, risk, tenant, or device posture.
+- `verifyToken` checks issuer, audience, signature, expiry, and required bindings.
+- The API loads the real resource and enforces **object-level authorization**.
+- When step-up is needed, do not execute the export before verified step-up completion.
+- The export job carries a **narrowly scoped authorization**, not default worker admin rights.
+- Policy must specify re-check or cancellation conditions when the job executes.
+- Systems must log denied decisions and critical signal-retrieval failures without leaking sensitive data.
 
-### 12.1. Kết quả chính sách không nhất thiết chỉ là Boolean
+### 12.1. Policy Outputs Need Not Be Strictly Boolean
 
-Một kiểu kết quả mở rộng có thể gồm:
+An extended decision structure might look like:
 
 ```json
 {
@@ -479,22 +479,22 @@ Một kiểu kết quả mở rộng có thể gồm:
 }
 ```
 
-Đây là cấu trúc **minh họa**. Hệ thống thực tế phải kiểm tra và thực thi nghĩa của `STEP_UP`, không nhận giá trị `decision` do client gửi. Kết quả cũng nên có phiên bản policy và mã lý do đủ để kiểm toán, tránh lộ chi tiết nhạy cảm về quy tắc phát hiện cho người không có quyền.
+This structure is **illustrative**. Production systems must enforce `STEP_UP` semantics server-side and never accept client-submitted `decision` values. Results should include policy version and reason codes for auditing while avoiding disclosing sensitive detection internals to unauthorized users.
 
-## 13. Ngữ cảnh của service account và workload identity
+## 13. Context for Service Accounts and Workload Identities
 
-“Đúng ngữ cảnh” không chỉ dành cho con người. Với workload, những tín hiệu thường có ý nghĩa hơn IP hoặc vị trí địa lý là:
+"Right context" is not just for humans. For workloads, more meaningful signals than IP or geolocation include:
 
-- Workload được triển khai trong **namespace, cluster, project hoặc môi trường nào**?
-- Danh tính dịch vụ có được cấp từ cơ chế đáng tin (ví dụ workload identity federation, mTLS identity) không?
-- Artifact/instance có thuộc pipeline triển khai được chấp thuận không?
-- Quyền truy cập có ràng buộc **mục đích, tài nguyên và thời hạn** không?
-- Credential là ngắn hạn hay bí mật dùng chung lâu dài?
-- Owner và ứng dụng của workload có còn tồn tại không?
+- In which **namespace, cluster, project, or environment** is the workload running?
+- Was the service identity issued by a trusted mechanism (e.g., workload identity federation, mTLS identity)?
+- Does the artifact/instance belong to an approved deployment pipeline?
+- Is access bound to **purpose, resource, and duration**?
+- Are credentials short-lived or long-lived shared secrets?
+- Do the workload's owner and owning application still exist?
 
-Ví dụ, `billing-exporter-prod` được quyền ghi vào bucket báo cáo production. Một process trong môi trường test tự khai `serviceName=billing-exporter-prod` không được thừa hưởng quyền này. Hệ thống phải sử dụng danh tính workload được cấp qua cơ chế tin cậy và kiểm tra audience, namespace, environment hoặc thuộc tính ràng buộc tương đương.
+For example, `billing-exporter-prod` may write to the production reporting bucket. A process in test claiming `serviceName=billing-exporter-prod` must never inherit that access. Use workload identities issued by trusted mechanisms and verify audience, namespace, environment, or equivalent bindings.
 
-### 13.1. Chính sách workload theo môi trường
+### 13.1. Environment-Aware Workload Policy
 
 ```text
 PERMIT secret.read IF
@@ -508,117 +508,117 @@ PERMIT secret.read IF
 OTHERWISE DENY
 ```
 
-Điều kiện trên mang tính minh họa. Cần định nghĩa rõ cách xác minh `serviceOwner.isActive` và không để sự thay đổi owner hợp lệ làm gián đoạn ngoài ý muốn. Mục tiêu vẫn là **có người chịu trách nhiệm, đúng workload, đúng tài nguyên và đúng hoàn cảnh**.
+These conditions are illustrative. Clearly define how `serviceOwner.isActive` is verified so legitimate owner changes do not cause unintended outages. The aim remains **accountable ownership, right workload, right resource, and right context**.
 
-### 13.2. Leaver của owner và ngữ cảnh phi con người
+### 13.2. Owner Leaver Events and Non-Human Context
 
-Khi người sở hữu service account rời tổ chức, không nhất thiết phải tắt ngay workload đang phục vụ hệ thống sống. Nhưng phải kích hoạt quy trình **chuyển owner hoặc đánh giá lại**:
+When a service account's owner leaves the organization, live workloads do not necessarily shut down immediately. Instead, trigger an **ownership transfer or re-evaluation workflow**:
 
-1. Xác định dịch vụ còn cần thiết không.
-2. Chuyển giao ownership hợp lệ.
-3. Kiểm tra credential, secret, permission và environment binding.
-4. Thu hồi tài khoản/secret không còn sử dụng.
-5. Ghi bằng chứng, mốc hoàn thành và người chịu trách nhiệm mới.
+1. Confirm whether the service is still needed.
+2. Transfer valid ownership.
+3. Review credentials, secrets, permissions, and environment bindings.
+4. Revoke unused accounts/secrets.
+5. Record evidence, completion timestamps, and the new accountable owner.
 
-Đây là cách áp dụng nguyên tắc JML vào danh tính phi con người mà không gắn trực tiếp vòng đời service account với một nhân viên duy nhất.
+This applies JML discipline to non-human identities without tying a service account's availability directly to a single employee.
 
-## 14. Rủi ro, thang điểm và phản ứng hợp lý
+## 14. Risk Signals, Scoring, and Proportionate Responses
 
-Một số hệ thống kết hợp nhiều tín hiệu để đánh giá mức rủi ro. Tuy nhiên, **risk score không phải sự thật tuyệt đối** và cần được hiệu chỉnh theo bối cảnh hệ thống.
+Some systems combine signals into a risk score. However, **a risk score is not absolute truth** and must be calibrated to system context.
 
-Ví dụ một yêu cầu có các dấu hiệu:
+Example request signals:
 
-| Tín hiệu | Cách diễn giải thận trọng |
+| Signal | Cautious Interpretation |
 | --- | --- |
-| Thiết bị chưa từng thấy | Cần xác minh thêm; có thể là thay máy hợp lệ. |
-| IP khác vị trí thường dùng | Có thể là du lịch, VPN hoặc mạng di động. |
-| MFA chống phishing thành công | Làm tăng độ tin cậy cho việc xác thực, không chứng minh thiết bị không nhiễm mã độc. |
-| Trạng thái nhân sự `TERMINATED` | Điều kiện chặn rõ ràng dù tín hiệu mạng bình thường. |
-| Thiết bị có báo cáo endpoint bị xâm nhập | Tín hiệu nguy cơ quan trọng, nên phản ứng theo chính sách bảo mật. |
-| Quyền JIT đã hết hạn | Quyền không còn hợp lệ, cần từ chối thao tác đặc quyền. |
+| Never-before-seen device | Needs further verification; could be a legitimate replacement device. |
+| IP in unusual location | Could be travel, VPN, or mobile carrier. |
+| Phishing-resistant MFA succeeded | Raises authentication confidence; does not prove the device is malware-free. |
+| HR status `TERMINATED` | Hard blocking condition regardless of normal network signals. |
+| Endpoint compromise alert | Critical risk indicator; respond per security policy. |
+| JIT entitlement expired | Permission no longer valid; deny privileged operation. |
 
-Chính sách nên **tách những điều kiện chặn cứng** (ví dụ không có quyền, sai tenant, quan hệ chấm dứt) khỏi **tín hiệu rủi ro có độ bất định** (IP lạ, thiết bị mới). Các điều kiện chặn cứng không thể được “bù điểm” bằng việc đăng nhập từ một mạng quen thuộc.
+Policies should **separate hard blocking conditions** (e.g., missing permission, wrong tenant, terminated relationship) from **probabilistic risk signals** (unfamiliar IP, new device). Hard blocks can never be "scored away" by signing in from a familiar network.
 
-Nếu dùng thang điểm, phải có chủ sở hữu mô hình, kiểm thử dương tính giả/âm tính giả, giới hạn phạm vi, giải thích quyết định và phương án xử lý sự cố. Không nên tự áp một ngưỡng số cố định cho mọi ứng dụng khi chưa có dữ liệu và chính sách thực tế.
+If scoring is used, establish model ownership, false-positive/false-negative testing, scope limits, explainability, and incident procedures. Never apply arbitrary numeric thresholds universally without real data and policy backing.
 
-## 15. Thao tác ngoại lệ và khả năng duy trì hoạt động
+## 15. Exceptions and Operational Resilience
 
-Một chính sách ngữ cảnh quá cứng có thể chặn công việc hợp lệ, đặc biệt khi người dùng đổi thiết bị hoặc nguồn đánh giá rủi ro tạm thời lỗi. Cần chuẩn bị quy trình ngoại lệ có kiểm soát:
+Overly rigid context policies can block legitimate work, especially when users replace devices or risk providers experience outages. Prepare controlled exception workflows:
 
-- **Hỗ trợ thay thiết bị/MFA:** xác minh lại chủ thể qua kênh độc lập trước khi cấp lại phương thức.
-- **Truy cập khẩn cấp (break-glass):** có owner, lý do, giới hạn thời gian, cảnh báo và hậu kiểm.
-- **Thiết bị mất kết nối nguồn posture:** xác định rõ chức năng nào được dùng ở chế độ suy giảm.
-- **Sự cố hệ thống rủi ro hoặc IdP:** phân biệt tác vụ nhạy cảm phải từ chối với tác vụ ít rủi ro có thể hoạt động theo cơ chế dự phòng đã phê duyệt.
-- **Đối tác liên kết SSO bị lỗi:** có phương án liên hệ hoặc phục hồi, không chuyển sang tin claim tự khai từ ứng dụng.
+- **Device/MFA replacement support:** re-verify subject via an independent channel before re-issuing factors.
+- **Break-glass emergency access:** accountable owner, justification, time limit, alerts, and post-audit.
+- **Device disconnected from posture source:** explicitly define which functions run in degraded mode.
+- **Risk or IdP outages:** distinguish sensitive operations that must fail closed from low-risk operations allowed under approved fallback controls.
+- **Partner SSO federation outage:** maintain contact/recovery paths without falling back to unverified app-asserted claims.
 
-Không nên coi ngoại lệ là cách bỏ hẳn kiểm soát. Mỗi ngoại lệ cần **căn cứ, phạm vi, thời hạn, người phê duyệt và dấu vết sử dụng**.
+Never treat exceptions as permanent bypasses. Every exception needs **justification, scope, expiration, approver, and usage logs**.
 
-### 15.1. Thất bại khi lấy ngữ cảnh
+### 15.1. Failures When Fetching Context
 
-Một rủi ro quan trọng là **fail open**: khi không tải được trạng thái thiết bị, dịch vụ trả giá trị mặc định `COMPLIANT` để không ảnh hưởng trải nghiệm. Điều này mở đường truy cập không đáp ứng chính sách.
+A major risk is **failing open**: when device posture fails to load, defaulting to `COMPLIANT` to avoid user friction. This opens a path for policy-violating access.
 
-Với tác vụ nhạy cảm, hướng an toàn thường là từ chối hoặc giữ yêu cầu tới khi có tín hiệu đủ tin. Với các chức năng ít rủi ro, có thể thiết kế chế độ giới hạn nếu đã được phân tích và phê duyệt. Cần ghi lý do **nguồn dữ liệu không khả dụng**, tránh báo sai rằng người dùng thực sự vi phạm chính sách.
+For sensitive actions, the safe path is denying or holding requests until trusted signals return. For lower-risk functions, pre-approved limited modes may apply. Log **signal source unavailability** accurately rather than falsely claiming the user violated policy.
 
-## 16. Quyền riêng tư, minh bạch và giảm dữ liệu ngữ cảnh
+## 16. Privacy, Transparency, and Context Data Minimization
 
-Ngữ cảnh có thể liên quan đến IP, thông tin thiết bị, vị trí, lịch sử đăng nhập và dấu hiệu hành vi. Thu thập quá mức làm tăng rủi ro quyền riêng tư và chi phí quản trị.
+Context may involve IPs, device identifiers, location, sign-in history, and behavioral signals. Over-collection increases privacy risk and governance overhead.
 
-Một thiết kế có trách nhiệm cần:
+Responsible design requires:
 
-1. **Chỉ thu thập tín hiệu cần cho mục đích bảo mật xác định.** Ví dụ, không cần tọa độ GPS chính xác để kiểm tra quyền đọc một trang thông tin ít nhạy cảm.
-2. **Giới hạn nơi sử dụng dữ liệu.** Tín hiệu ngữ cảnh phục vụ kiểm soát truy cập không nên mặc nhiên tái sử dụng cho mục đích giám sát năng suất.
-3. **Giới hạn lưu giữ và truy cập.** Log chứa IP hoặc device ID có kiểm soát và thời hạn lưu theo chính sách.
-4. **Hạn chế nội dung log.** Không ghi token, mật khẩu, bí mật, toàn bộ nội dung tài liệu hoặc dữ liệu nhạy cảm không cần thiết.
-5. **Có cách giải thích kết quả cho người dùng.** Ví dụ “thiết bị chưa đáp ứng yêu cầu” thay vì tiết lộ toàn bộ thuật toán phát hiện gian lận.
-6. **Đo tác động sai số.** Tín hiệu vị trí/mạng có thể sai, gây cản trở hợp lệ; cần kênh hỗ trợ và kiểm tra chất lượng.
+1. **Collect only signals required for defined security purposes.** For example, precise GPS coordinates are unnecessary to authorize reading low-sensitivity pages.
+2. **Restrict secondary data reuse.** Access-control context signals should not automatically be repurposed for employee productivity surveillance.
+3. **Bound retention and access.** Logs holding IPs or device IDs need access controls and policy-driven retention.
+4. **Minimize log payloads.** Never log tokens, passwords, secrets, full documents, or unnecessary sensitive data.
+5. **Provide actionable user explanations.** E.g., "device does not meet requirements" without exposing internal fraud-detection algorithms.
+6. **Measure inaccuracy impact.** Location/network signals can misclassify and block valid work; maintain support channels and quality checks.
 
-Mức dữ liệu và điều kiện pháp lý cụ thể phụ thuộc khu vực và tổ chức. Về mặt kỹ thuật, chính sách IAM cần được thiết kế theo nguyên tắc **tối thiểu hóa dữ liệu và kiểm soát mục đích**.
+Specific legal requirements vary by jurisdiction and organization. Technically, IAM policies should follow **data minimization and purpose limitation**.
 
-## 17. Kiểm thử “đúng ngữ cảnh” bằng ma trận tình huống
+## 17. Testing "Right Context" with a Scenario Matrix
 
-Kiểm thử chỉ với tài khoản role hợp lệ sẽ bỏ sót nhiều rủi ro. Một ma trận nên thay đổi từng tín hiệu độc lập và kiểm tra quyết định tổng thể.
+Testing only with valid-role accounts misses critical risks. Vary individual signals independently and check the resulting decision.
 
-| Trường hợp | Người/quyền/tài nguyên | Ngữ cảnh | Kết quả kỳ vọng theo chính sách ví dụ |
+| Case | Subject / Access / Resource | Context | Expected Outcome (Example Policy) |
 | --- | --- | --- | --- |
-| Nhân viên xem tài liệu thường | Hợp lệ | Phiên còn hiệu lực | **ALLOW**. |
-| Nhân viên export dữ liệu nhạy cảm | Hợp lệ | Chưa có xác thực mạnh gần đây | **STEP_UP** trước export. |
-| Role quản trị production | Hợp lệ | Quyền JIT đã hết hạn | **DENY** dù MFA thành công. |
-| Người dùng tenant A | Có `invoice:read` | Yêu cầu hóa đơn tenant B | **DENY** dù thiết bị compliant. |
-| Nhân viên `TERMINATED` | Token cũ chưa hết hạn | Mạng và thiết bị quen thuộc | **DENY** theo trạng thái quan hệ. |
-| Đăng nhập từ IP mới | Hợp lệ | Thiết bị đã xác minh, MFA mạnh | Đánh giá bổ sung; không mặc nhiên khóa chỉ vì IP. |
-| Export dữ liệu mật | Hợp lệ | Nguồn device posture tạm lỗi | **DENY/giữ yêu cầu** theo chính sách nhạy cảm. |
-| Workload production | Danh tính hợp lệ | Credential xuất hiện ở môi trường test | **DENY** nếu ràng buộc environment không khớp. |
-| Mover chuyển bộ phận | Token chứa role cũ | Ngữ cảnh danh tính/role đã đổi | Kiểm tra lại và gỡ quyền tồn dư. |
-| Đổi thiết bị/MFA | Người dùng hợp lệ | Mất thiết bị cũ | Quy trình khôi phục được xác minh, không cấp lại chỉ qua thông tin tự khai. |
+| Employee viewing standard doc | Valid | Valid session | **ALLOW**. |
+| Employee exporting sensitive data | Valid | Lacks recent strong auth | **STEP_UP** before export. |
+| Production admin role | Valid | JIT grant expired | **DENY** despite successful MFA. |
+| Tenant A user | Holds `invoice:read` | Requests tenant B invoice | **DENY** even on compliant device. |
+| `TERMINATED` employee | Unexpired old token | Familiar network and device | **DENY** per relationship status. |
+| Login from new IP | Valid | Verified device, strong MFA | Additional check; do not auto-lock on IP alone. |
+| Confidential export | Valid | Device posture source temporarily down | **DENY/hold** per sensitivity policy. |
+| Production workload | Valid identity | Credential used in test environment | **DENY** on environment binding mismatch. |
+| Department Mover | Token holds old role | Identity/role context changed | Re-verify and remove residual access. |
+| Device/MFA change | Valid user | Lost old device | Verified recovery workflow; never re-issue on self-asserted info alone. |
 
-Các kỳ vọng ALLOW/STEP_UP/DENY trong bảng là **chính sách minh họa**, cần điều chỉnh theo hệ thống thật.
+ALLOW/STEP_UP/DENY expectations here illustrate **sample policy** and must be tailored to each real system.
 
-### 17.1. Các bài kiểm thử kỹ thuật cần chú ý
+### 17.1. Key Technical Tests
 
-- **Giả mạo client context:** sửa `riskLevel`, `deviceTrusted`, `tenantId` trong request body và header.
-- **Giả mạo IP chuyển tiếp:** thêm hoặc thay `X-Forwarded-For` ngoài proxy tin cậy.
-- **Token từ issuer khác:** thử token có cùng `sub` nhưng issuer/audience khác.
-- **Role/claim cũ:** gỡ role ở IdP khi token cũ còn hiệu lực; xác nhận API nhạy cảm xử lý theo chính sách.
-- **Thiết bị mất tuân thủ:** thay posture sau khi đã tạo phiên.
-- **JIT hết hạn:** thử yêu cầu sát mốc `validUntil` và sau mốc đó.
-- **Ngữ cảnh thiếu:** ngắt kết nối nguồn risk/device; xác minh ứng dụng không tự cho ALLOW.
-- **Mạng đổi giữa phiên:** chuyển IP hoặc đường truy cập hợp lệ, đánh giá tác động và khả năng giải thích.
-- **Job nền:** thay trạng thái subject sau khi tạo job trước khi thực thi.
-- **Chia sẻ tài nguyên:** thay owner, tenant hoặc classification, xác minh không dựa vào cache cũ.
-- **Tài khoản dịch vụ:** cố dùng cùng credential ở namespace/môi trường không được phép.
-- **Khôi phục MFA:** kiểm thử kẻ tấn công có thông tin công khai không thể chiếm phương thức xác thực.
+- **Client context spoofing:** tamper with `riskLevel`, `deviceTrusted`, `tenantId` in request bodies and headers.
+- **Forwarded IP spoofing:** inject or alter `X-Forwarded-For` outside trusted proxies.
+- **Cross-issuer tokens:** test tokens with matching `sub` but different issuer/audience.
+- **Stale roles/claims:** remove a role in the IdP while an old token stays unexpired; verify sensitive APIs respond per policy.
+- **Mid-session compliance loss:** change device posture after session creation.
+- **JIT expiration:** send requests right at `validUntil` and afterward.
+- **Missing context:** disconnect risk/device feeds; verify the app does not default to ALLOW.
+- **Mid-session network change:** switch IPs or valid network paths; assess impact and explainability.
+- **Background jobs:** alter subject status between job submission and execution.
+- **Resource changes:** alter owner, tenant, or classification; ensure stale caches are not honored.
+- **Service accounts:** attempt to use credentials in unauthorized namespaces/environments.
+- **MFA recovery:** verify an attacker possessing public facts cannot hijack authentication factors.
 
-### 17.2. Kiểm thử bằng đồng hồ và trạng thái giả lập
+### 17.2. Testing with Simulated Clocks and States
 
-Đối với mốc thời gian hoặc quyền tạm, nên dùng **đồng hồ có thể điều khiển trong test** thay vì ngủ/chờ đồng hồ thật. Có thể mô phỏng trạng thái `ACTIVE → SUSPENDED → TERMINATED`, `COMPLIANT → NON_COMPLIANT` hoặc `LOW_RISK → HIGH_RISK` rồi kiểm tra PEP phản ứng theo từng phiên bản dữ liệu và thời điểm.
+For timing thresholds or temporary grants, use a **controllable test clock** instead of sleeping for real time. Simulate transitions such as `ACTIVE → SUSPENDED → TERMINATED`, `COMPLIANT → NON_COMPLIANT`, or `LOW_RISK → HIGH_RISK` and assert PEP behavior across data versions and timestamps.
 
-Đối với hệ thống phân tán, cần kiểm tra **sự kiện đến trễ, đến trùng, thứ tự đảo và cache không nhất quán** để thấy cửa sổ mà chính sách thực tế chưa được áp dụng.
+In distributed environments, also test **late events, duplicate events, out-of-order arrivals, and cache inconsistency** to surface windows where policy is not yet enforced.
 
-## 18. Kiểm toán và đo lường chất lượng ngữ cảnh
+## 18. Auditing and Measuring Context Quality
 
-### 18.1. Bằng chứng một quyết định truy cập
+### 18.1. Evidence for an Access Decision
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```json
 {
@@ -639,114 +639,114 @@ Một bản ghi minh họa:
 }
 ```
 
-Đây không phải schema bắt buộc. Nhật ký không nên chứa access token, secret, dữ liệu định vị quá mức hoặc nội dung tài liệu. Trường `sessionRef` nên là tham chiếu an toàn, không phải giá trị cookie/secret có thể tái sử dụng. Tùy độ nhạy cảm, chỉ lưu **reason code** và thông tin ngữ cảnh đã được giảm chi tiết.
+This is not a mandatory schema. Logs must omit access tokens, secrets, excessive location data, or document contents. `sessionRef` should be a safe reference, not a reusable cookie/secret. Depending on sensitivity, store **reason codes** and minimized context metadata.
 
-### 18.2. Chỉ số hữu ích
+### 18.2. Useful Metrics
 
-| Chỉ số | Cách hiểu | Vấn đề phát hiện |
+| Metric | Meaning | Issue Surfaced |
 | --- | --- | --- |
-| **Tỷ lệ quyết định có đủ tín hiệu bắt buộc** | Số yêu cầu lấy được dữ liệu ngữ cảnh cần thiết / tổng yêu cầu trong phạm vi. | Thiếu nguồn context hoặc lỗi tích hợp. |
-| **Độ trễ cập nhật trạng thái** | Từ lúc JML/device event có hiệu lực đến lúc PEP áp dụng quyết định mới. | Cache cũ và cửa sổ rủi ro. |
-| **Tỷ lệ step-up thành công** | Yêu cầu step-up hoàn tất đúng quy trình / tổng yêu cầu step-up. | Ma sát người dùng, vấn đề phương thức xác thực. |
-| **Tỷ lệ từ chối do tín hiệu thiếu** | Quyết định không cho phép vì nguồn ngữ cảnh không có/đã cũ. | Tính sẵn sàng và xử lý fallback. |
-| **Số truy cập sai ngữ cảnh được kiểm thử phát hiện** | Kịch bản lỗi vượt qua chính sách trong test. | Lỗ hổng ở API, gateway, cache hoặc đồng bộ. |
-| **Tỷ lệ ngoại lệ quá hạn** | Ngoại lệ đã hết thời hạn nhưng vẫn còn hiệu lực. | Quyền ngoại lệ tồn dư. |
-| **Tỷ lệ dương tính giả được xác minh** | Các ca ban đầu bị đánh giá rủi ro cao nhưng điều tra xác nhận hợp lệ. | Chất lượng tín hiệu và mức ảnh hưởng người dùng. |
-| **Tỷ lệ thu hồi sau Leaver được xác nhận** | Ứng dụng đích xác nhận chặn quyền theo thời hạn / tổng đích cần chặn. | Khoảng trống giữa chính sách và trạng thái thật. |
+| **Decisions with all required signals rate** | Requests obtaining needed context / total in-scope requests. | Missing context feeds or integration errors. |
+| **State propagation latency** | Elapsed time from effective JML/device event to PEP enforcement. | Stale caches and exposure windows. |
+| **Step-up completion rate** | Step-up prompts completed validly / total step-up challenges. | User friction, authenticator issues. |
+| **Missing-signal denial rate** | Requests denied due to absent/stale context feeds. | Availability and fallback behavior. |
+| **Out-of-context test bypasses found** | Invalid-context scenarios succeeding in tests. | API, gateway, cache, or sync flaws. |
+| **Overdue exception rate** | Expired exceptions still active. | Residual exceptional access. |
+| **Verified false-positive rate** | High-risk flags later confirmed legitimate. | Signal quality and user disruption. |
+| **Confirmed post-Leaver revocation rate** | Target apps confirming block within SLA / total targets. | Gap between policy and real state. |
 
-Khi báo cáo chỉ số cần định nghĩa rõ mẫu số, thời điểm đo, độ mới dữ liệu, loại hành động và các trạng thái chưa có kết luận. “Đã gửi lệnh SCIM” hoặc “đã thu hồi trên IdP” không được đánh đồng với **đã xác nhận toàn bộ đường truy cập không còn hiệu lực**.
+When reporting metrics, state denominators, measurement timestamps, data freshness, action categories, and inconclusive states. "SCIM command sent" or "revoked in IdP" must never be equated with **all access paths confirmed blocked**.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Anti-pattern | Hậu quả | Cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Coi IP công ty là điều kiện đủ để ALLOW | Bỏ qua danh tính, thiết bị và tài nguyên thực. | Yêu cầu xác thực/ủy quyền đầy đủ ở backend. |
-| Tin `deviceTrusted=true` do client gửi | Client có thể tự nâng trạng thái thiết bị. | Kiểm tra bằng chứng từ nguồn device management tin cậy. |
-| Chỉ đánh giá ngữ cảnh tại SSO | Phiên và token vẫn dùng được sau Mover/Leaver hoặc thay posture. | Xác định điểm kiểm tra lại và cơ chế thu hồi/cache invalidation. |
-| Dùng vị trí IP như bằng chứng chắc chắn | Người dùng hợp lệ bị khóa, hoặc tác nhân xấu dùng VPN vượt qua. | Kết hợp nhiều tín hiệu với mức tin cậy rõ ràng. |
-| Role admin bỏ qua chính sách ngữ cảnh | Đặc quyền cao bị dùng trên thiết bị/phiên không phù hợp. | Step-up, JIT, kiểm tra tình trạng thiết bị và audit. |
-| Dùng risk score thấp để bỏ qua quyền tenant | Đọc được dữ liệu ngoài phạm vi. | Tách điều kiện chặn cứng khỏi đánh giá rủi ro. |
-| Fail open khi nguồn context lỗi | Mất nguồn đánh giá lại làm lộ dữ liệu nhạy cảm. | Chế độ suy giảm an toàn theo mức rủi ro. |
-| Lưu claim hoặc cache quá lâu | Quyền và ngữ cảnh lỗi thời. | TTL phù hợp, event invalidation, kiểm tra trạng thái khi cần. |
-| Không kiểm tra job nền | Tác vụ tiếp tục sau khi user bị đình chỉ. | Ràng buộc ủy quyền job và kiểm tra lại tại mốc nghiệp vụ. |
-| Thu thập quá nhiều dữ liệu vị trí/hành vi | Tăng rủi ro quyền riêng tư và chi phí vận hành. | Giảm dữ liệu, mục đích rõ, thời hạn lưu và phân quyền log. |
-| Service account dùng credential chung mọi môi trường | Phá ranh giới ngữ cảnh prod/staging/dev. | Workload identity riêng, scope và environment binding. |
-| Ngoại lệ xác thực không có thời hạn | Biến cơ chế cứu hộ thành đường truy cập thường xuyên. | Phê duyệt, owner, expiry, cảnh báo và hậu kiểm. |
+| Treating corporate IP as sufficient for ALLOW | Ignores identity, device, and real resources. | Enforce full authentication/authorization server-side. |
+| Trusting client-sent `deviceTrusted=true` | Clients self-elevate device posture. | Verify evidence from trusted device management. |
+| Evaluating context only at SSO | Sessions/tokens stay usable after Mover/Leaver or posture loss. | Define re-check points and revocation/cache invalidation. |
+| Using IP location as hard proof | Valid users locked out, or attackers bypass via VPN. | Combine multiple signals with explicit confidence. |
+| Exempting admin roles from context policy | High privileges used on unfit devices/sessions. | Step-up, JIT, posture checks, and auditing. |
+| Using low risk score to bypass tenant checks | Cross-tenant data exposure. | Separate hard blocking rules from risk scoring. |
+| Failing open when context feeds error | Outage exposes sensitive data. | Risk-based safe degradation modes. |
+| Caching claims or decisions too long | Stale permissions and context. | Appropriate TTLs, event invalidation, freshness checks. |
+| Ignoring background jobs | Tasks continue after user suspension. | Scope job grants and re-check at business milestones. |
+| Over-collecting location/behavior data | Privacy risks and operational cost. | Minimize data, state purpose, limit retention and log access. |
+| Sharing one service credential across environments | Breaks prod/staging/dev context isolation. | Per-workload identity, scope, and environment binding. |
+| Unbounded authentication exceptions | Turns emergency bypasses into standing access. | Approval, owner, expiry, alerting, and post-audit. |
 
-## 20. Tình huống thực hành
+## 20. Practical Scenarios
 
-### Tình huống A – Nhân viên hợp lệ nhưng thiết bị lạ
+### Scenario A – Valid Employee on an Unfamiliar Device
 
-Một nhân viên nhân sự đã có `employee:read` và được phân công xem hồ sơ tại tenant A. Người đó đăng nhập từ laptop cá nhân mới, có MFA nhưng chưa có bằng chứng thiết bị đáp ứng chính sách công ty. Họ muốn tải toàn bộ hồ sơ nhân sự.
+An HR employee holds `employee:read` and is assigned to review records in tenant A. They sign in from a new personal laptop with MFA, yet lack proof the device meets company policy. They attempt to bulk-download all HR records.
 
-**Câu hỏi:** Có đủ cơ sở để ALLOW không? Nên kiểm tra thêm điều gì?
+**Question:** Is there sufficient basis to ALLOW? What else should be checked?
 
-**Gợi ý:** Xác thực MFA và role hợp lệ chưa đủ cho export nhạy cảm. Cần xem chính sách yêu cầu trạng thái thiết bị nào, độ mới của tín hiệu, quyền export riêng, tenant và mức nhạy cảm; có thể từ chối export hoặc yêu cầu dùng thiết bị phù hợp, trong khi vẫn cho chức năng ít rủi ro nếu được quy định.
+**Hint:** MFA and a valid role do not suffice for sensitive bulk exports. Check required device posture, signal freshness, dedicated export permission, tenant, and sensitivity; deny export or require an eligible device, while permitting lower-risk functions if policy allows.
 
-### Tình huống B – Đăng nhập từ vùng địa lý khác
+### Scenario B – Signing In from Another Geographic Region
 
-Một nhân viên chuyển sang mạng di động khi đang công tác. IP nguồn được định vị sang quốc gia lân cận, nhưng người dùng đã dùng passkey và thiết bị đáp ứng yêu cầu. Hệ thống đang định khóa mọi phiên có vị trí IP bất thường.
+An employee switches to mobile tethering while traveling. Source IP geolocates to a neighboring country, yet the user authenticated with a passkey on a compliant device. The system plans to lock every session with an unusual IP location.
 
-**Câu hỏi:** Vì sao chính sách này có thể gây lỗi? Cách cải thiện?
+**Question:** Why is this policy flawed, and how should it improve?
 
-**Gợi ý:** IP geolocation có thể sai do VPN, NAT và đường đi mạng. Nên kết hợp tín hiệu xác thực, posture, trạng thái nhân sự và rủi ro; lựa chọn step-up hoặc kiểm tra phù hợp thay vì dùng IP làm bằng chứng tuyệt đối.
+**Hint:** IP geolocation can err due to VPNs, NAT, and carrier routing. Combine authentication strength, posture, HR status, and risk signals; choose step-up or proportionate verification rather than treating IP as absolute proof.
 
-### Tình huống C – API tin ngữ cảnh do client tự khai
+### Scenario C – API Trusts Client-Asserted Context
 
-Ứng dụng yêu cầu gửi `{"deviceTrusted":true,"risk":"low"}` trong body để duyệt chuyển khoản. Mọi yêu cầu khai đủ hai trường đều được chấp nhận nếu có role duyệt.
+An application requires sending `{"deviceTrusted":true,"risk":"low"}` in the body to approve wire transfers. Any request with both fields succeeds if the caller holds the approval role.
 
-**Câu hỏi:** Lỗ hổng nằm ở đâu?
+**Question:** Where is the vulnerability?
 
-**Gợi ý:** Client kiểm soát dữ liệu ngữ cảnh, không có nguồn bằng chứng đáng tin. Backend phải xác minh thiết bị và rủi ro qua nguồn tin cậy, kiểm tra đồng thời subject, action, resource, SoD và ngữ cảnh; không lấy các cờ tự khai làm cơ sở quyết định.
+**Hint:** The client controls context inputs without trustworthy evidence. The backend must verify device and risk via trusted sources and enforce subject, action, resource, SoD, and context together—never trusting self-asserted flags.
 
-### Tình huống D – Tài khoản đã Leaver nhưng thiết bị compliant
+### Scenario D – Leaver Account Yet Compliant Device
 
-Tài khoản của Linh được HRIS đánh dấu `TERMINATED` lúc 18:00. Device management vẫn báo laptop của Linh đạt chuẩn, còn access token mới phát lúc 17:55. Một API chỉ kiểm tra chữ ký token và compliance nên cho phép thao tác lúc 18:03.
+Linh's account is marked `TERMINATED` in HRIS at 18:00. Device management still reports Linh's laptop compliant, and an access token was issued at 17:55. An API checks only token signature and device compliance, allowing an operation at 18:03.
 
-**Câu hỏi:** Thiếu kiểm soát gì?
+**Question:** What control is missing?
 
-**Gợi ý:** Cần xét trạng thái danh tính/quyền hiện hành, độ mới của token và cơ chế revoke/session. Context thiết bị tốt không thể bù cho một quan hệ đã kết thúc; cần kiểm tra đường truy cập ở ứng dụng đích sau khi thu hồi.
+**Hint:** Check current identity/permission status, token freshness, and session/revocation mechanisms. Healthy device context cannot override a terminated relationship; verify access paths in target apps post-revocation.
 
-### Tình huống E – Workload khác môi trường
+### Scenario E – Cross-Environment Workload
 
-Job tự động chạy trong namespace test nhưng dùng credential của một service account production để đọc secret production. Quyền trong cloud IAM cho phép thao tác đó.
+An automated job running in the test namespace uses a production service account credential to read production secrets. Cloud IAM permits the call.
 
-**Câu hỏi:** Làm sao nâng cấp từ “đúng quyền” sang “đúng ngữ cảnh”?
+**Question:** How do we upgrade from "right access" to "right context"?
 
-**Gợi ý:** Cấp danh tính workload tách theo môi trường, xác minh nguồn identity và namespace/project, giới hạn audience/resource, ưu tiên credential ngắn hạn; chính sách phải từ chối khi context workload không khớp environment.
+**Hint:** Issue distinct workload identities per environment, verify identity source and namespace/project, restrict audience/resources, prefer short-lived credentials, and deny whenever workload context fails environment binding.
 
-### Tình huống F – Ngữ cảnh thay đổi khi job đang chờ
+### Scenario F – Context Changes While a Job Is Queued
 
-Một yêu cầu export báo cáo được phê duyệt lúc 10:00. Đến 10:05 thiết bị mất compliant; job thực thi lúc 10:20. Hệ thống vẫn xuất vì đã kiểm tra lúc 10:00.
+A report export request is approved at 10:00. At 10:05 the device loses compliance; the job runs at 10:20. The system still exports because checks passed at 10:00.
 
-**Câu hỏi:** Có bắt buộc hủy job không?
+**Question:** Must the job be canceled?
 
-**Gợi ý:** Phụ thuộc chính sách nghiệp vụ. Nếu quyền và ngữ cảnh phải còn hợp lệ khi thực thi, cần kiểm tra lại trước xuất. Nếu job đã nhận một ủy quyền tác vụ độc lập, phải giới hạn tài nguyên, thời hạn và lưu bằng chứng; không dùng quyền admin mặc định để bỏ qua điều kiện.
+**Hint:** Depends on business policy. If permissions and context must remain valid at execution time, re-check before exporting. If the job received an independent task authorization, bound resources, duration, and evidence—never use default admin rights to bypass conditions.
 
-## 21. Checklist áp dụng trong thiết kế hệ thống
+## 21. System Design Implementation Checklist
 
-Trước khi đưa một chính sách dựa trên ngữ cảnh vào sử dụng, nhóm thiết kế nên xác minh:
+Before deploying a context-based policy, the design team should verify:
 
-- [ ] Đã xác định rõ thao tác/tài nguyên nào cần tín hiệu ngữ cảnh bổ sung.
-- [ ] Tín hiệu dùng trong quyết định có **nguồn có thẩm quyền** và mức tin cậy rõ ràng.
-- [ ] Các claim từ token được xác minh issuer, audience, hạn, chữ ký và ràng buộc phù hợp.
-- [ ] Server không tin role, tenant, posture hoặc risk do client tự khai.
-- [ ] Các tín hiệu mạng qua proxy được xử lý ở ranh giới tin cậy.
-- [ ] RBAC/ABAC, scope tài nguyên và trạng thái JML luôn được kiểm tra đúng.
-- [ ] Step-up chỉ giải quyết thiếu mức xác thực, không bỏ qua permission hoặc deny cứng.
-- [ ] Có chính sách khi context thiếu, stale hoặc nguồn dữ liệu không khả dụng.
-- [ ] Có cơ chế cập nhật khi Mover/Leaver, thiết bị mất compliant hoặc quyền JIT hết hạn.
-- [ ] Tác vụ nền, download, WebSocket và API nội bộ có thực thi chính sách.
-- [ ] Service account được ràng buộc với workload/môi trường/tài nguyên đúng.
-- [ ] Có quy trình ngoại lệ được phê duyệt, phạm vi hẹp, thời hạn và hậu kiểm.
-- [ ] Log chứa đủ dữ liệu giải thích quyết định mà không lộ secret và dữ liệu nhạy cảm.
-- [ ] Có kịch bản test cho token cũ, proxy giả, trạng thái thiếu, lỗi cache và đổi ngữ cảnh giữa phiên.
-- [ ] Có chỉ số theo dõi độ trễ cập nhật, dương tính giả, thiếu tín hiệu và truy cập tồn dư.
+- [ ] Actions and resources requiring extra context signals are explicitly identified.
+- [ ] Signals used in decisions come from **authoritative sources** with clear trust levels.
+- [ ] Token claims are validated for issuer, audience, expiry, signature, and proper bindings.
+- [ ] Servers do not trust client-asserted roles, tenants, posture, or risk values.
+- [ ] Proxied network signals are processed strictly at trusted boundaries.
+- [ ] RBAC/ABAC, resource scope, and JML status are consistently enforced.
+- [ ] Step-up addresses only authentication assurance gaps, never bypassing missing permissions or hard denies.
+- [ ] Policies define behavior when context is missing, stale, or unavailable.
+- [ ] Mechanisms update decisions upon Mover/Leaver, compliance loss, or JIT expiration.
+- [ ] Background tasks, downloads, WebSockets, and internal APIs enforce policies.
+- [ ] Service accounts bind strictly to the right workload, environment, and resources.
+- [ ] Exception workflows require approval, narrow scope, expiration, and post-audit.
+- [ ] Logs capture enough detail to explain decisions without leaking secrets or sensitive data.
+- [ ] Test suites cover stale tokens, spoofed proxies, missing state, cache errors, and mid-session context shifts.
+- [ ] Metrics track propagation latency, false positives, missing signals, and residual access.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Đúng ngữ cảnh** là bảo đảm **điều kiện thực tế tại thời điểm truy cập** phù hợp với mức rủi ro của hành động và tài nguyên. Ngữ cảnh bao gồm danh tính, quyền, trạng thái quan hệ, phiên, phương thức xác thực, thiết bị, mạng, nguồn rủi ro, tài nguyên và nghiệp vụ. Mỗi tín hiệu chỉ có giá trị khi được lấy từ **nguồn tin cậy, đủ mới và liên kết đúng chủ thể**.
+**Right context** ensures **actual conditions at access time** match the risk of the action and resource. Context encompasses identity, permissions, relationship status, session, authentication method, device, network, risk feeds, resource attributes, and business rules. Each signal is valuable only when obtained from a **trusted, sufficiently fresh source bound to the right subject**.
 
-Trong JML, Joiner thiết lập các điều kiện ban đầu; Mover yêu cầu đánh giá lại vai trò, thiết bị và mức bảo đảm; Leaver kết thúc quyền truy cập bất kể token hoặc thiết bị còn trạng thái thuận lợi. **IdP/SSO** hỗ trợ xác thực và phiên, **SCIM** hỗ trợ đồng bộ tài khoản, **RBAC/ABAC** diễn đạt quyền và điều kiện, còn **API/backend** phải thực thi chính sách trên thao tác thật. Kiểm toán và đối soát cho biết liệu ngữ cảnh mới có thực sự làm thay đổi quyền truy cập hay chưa.
+In JML, Joiner establishes initial conditions; Mover triggers re-evaluation of roles, devices, and assurance; Leaver terminates access regardless of favorable token or device state. **IdP/SSO** handle authentication and sessions, **SCIM** syncs accounts, **RBAC/ABAC** express permissions and conditions, and **APIs/backends** must enforce policy on real actions. Auditing and reconciliation reveal whether new context truly changed effective access.
 
-Khi phân tích bất kỳ yêu cầu nào, hãy hỏi: **“Người này hoặc workload này có quyền với tài nguyên đó không, trong điều kiện hiện tại có đủ đáng tin để cho phép thao tác không, và điều gì sẽ xảy ra nếu ngữ cảnh thay đổi ngay sau quyết định?”**
+When analyzing any request, ask: **Does this person or workload have permission for this resource, are current conditions trustworthy enough to permit the operation, and what happens if context changes right after the decision?**

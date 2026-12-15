@@ -1,115 +1,115 @@
-# Xác định action trong vòng đời xử lý request
+# Action Identification in the Request Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi một request đến server, hệ thống không chỉ cần biết **ai** đang gửi yêu cầu và **đối tượng nào** bị tác động, mà còn phải biết chính xác **người đó muốn làm gì**. Bước **xác định action** (action identification) biến một yêu cầu kỹ thuật như `PATCH /courses/42`, GraphQL mutation hoặc message của worker thành **hành động nghiệp vụ có tên và ý nghĩa rõ ràng** để đưa vào quyết định authorization.
+When a request arrives at the server, the system needs to know not only **who** is sending the request and **which object** is affected, but also precisely **what that caller wants to do**. The **action identification** step translates a technical request such as `PATCH /courses/42`, a GraphQL mutation, or a worker message into a **named business operation with clear semantics** to pass into the authorization decision.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, action là một thành phần của mô hình:
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, the action is one component of the model:
 
 ```text
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-Ví dụ: người dùng An có quyền `course:update_content` trên khóa học `course-42` nhưng **không có** quyền `course:publish`. Nếu cùng một endpoint cho phép An thay đổi cả `title` và `status` mà luôn đánh giá `course:update_content`, hệ thống đã xác định sai action và có thể cho phép xuất bản trái quyền.
+For example: user An has `course:update_content` permission on course `course-42`, but does **not** have `course:publish` permission. If a single endpoint allows An to modify both `title` and `status` while always evaluating `course:update_content`, the system has identified the wrong action and could allow unauthorized publishing.
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **action nghiệp vụ** với HTTP method, route, permission, role và sự kiện.
-2. Xác định canonical action từ **ý nghĩa thao tác và tác động thật**, bằng ánh xạ đáng tin cậy ở server.
-3. Thiết kế action đủ chi tiết cho các hoạt động đọc, tạo, cập nhật, xuất bản, chia sẻ, xuất dữ liệu và quản trị.
-4. Xử lý các trường hợp có nhiều hành động trong một request, nested resource, virtual resource, batch, GraphQL, WebSocket và job nền.
-5. Đưa action cùng subject, resource và context tới PDP, rồi thực thi quyết định tại PEP với ranh giới object/tenant.
-6. Ghi audit và kiểm thử để bảo đảm không thể thay tên action hoặc payload nhằm vượt quyền.
+1. Distinguish a **business action** from HTTP methods, routes, permissions, roles, and events.
+2. Identify a canonical action from the **operation's meaning and real effects**, using trusted server-side mapping.
+3. Design sufficiently granular actions for reading, creating, updating, publishing, sharing, exporting data, and administration.
+4. Handle cases with multiple actions in one request, nested resources, virtual resources, batches, GraphQL, WebSockets, and background jobs.
+5. Pass the action along with subject, resource, and context to the PDP, then enforce the decision at the PEP with object/tenant boundaries.
+6. Write audits and tests to ensure action names or payloads cannot be swapped to bypass permissions.
 
-## 1. Xác định action nằm ở đâu trong request lifecycle?
+## 1. Where Does Action Identification Sit in the Request Lifecycle?
 
-Một vòng đời request authorization thường có các bước logic:
+An authorization request lifecycle typically has these logical steps:
 
 ```mermaid
 flowchart TD
-    A[Client gửi HTTP, RPC, message] --> B[Định tuyến và chuẩn hóa request]
-    B --> C[Xác thực subject hoặc tạo anonymous subject]
-    C --> D[Xác định action nghiệp vụ ở server]
-    D --> E[Xác định resource và tenant tin cậy]
-    E --> F[Thu thập context và thuộc tính từ PIP]
-    F --> G[PDP đánh giá subject-action-resource-context]
-    G -->|Permit hợp lệ| H[PEP thực thi đúng action và phạm vi]
-    G -->|Deny hoặc không xác định| I[PEP từ chối, không side effect]
-    H --> J[Ghi nhận kết quả thực thi]
+    A[Client sends HTTP, RPC, message] --> B[Route and normalize request]
+    B --> C[Authenticate subject or create anonymous subject]
+    C --> D[Identify business action on server]
+    D --> E[Resolve trusted resource and tenant]
+    E --> F[Collect context and attributes from PIP]
+    F --> G[PDP evaluates subject-action-resource-context]
+    G -->|Valid Permit| H[PEP executes exact action and scope]
+    G -->|Deny or indeterminate| I[PEP blocks, no side effects]
+    H --> J[Record execution outcome]
     I --> J
 ```
 
-Sơ đồ là thứ tự **khái niệm**. Một triển khai có thể xác định action ngay sau khi match route, trước khi kiểm tra session; cũng có thể cần xác thực và tải resource trước khi xác định một biến thể action. Điều quan trọng là **action phải rõ và được đánh giá trước khi thực hiện thao tác được bảo vệ**.
+The diagram shows a **conceptual** order. An implementation may identify the action right after route matching, before session verification; or it may need to authenticate and load the resource before determining an action variant. What matters is that **the action is unambiguous and evaluated before executing the protected operation**.
 
-Các thành phần có trách nhiệm khác nhau:
+Different components hold distinct responsibilities:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| Authentication | Ai đang gọi? | An với session hợp lệ trong tenant A |
-| Action identification | Hành động nghiệp vụ chính xác là gì? | `course:publish` |
-| Resource resolution | Thực hiện trên tài nguyên nào? | Khóa học `course-42` của tenant A |
-| Context collection | Có thuộc tính, điều kiện gì? | Khóa học đã duyệt, MFA, tenant đang thao tác |
-| PDP — Policy Decision Point | Có được phép không? | `Permit` hoặc `Deny` |
-| PEP — Policy Enforcement Point | Có thực sự chặn hoặc thực hiện đúng quyết định không? | Không publish khi `Deny` |
+| Authentication | Who is calling? | An with a valid session in tenant A |
+| Action identification | What is the exact business operation? | `course:publish` |
+| Resource resolution | On which resource is it performed? | Course `course-42` of tenant A |
+| Context collection | What attributes and conditions apply? | Course approved, MFA, active tenant |
+| PDP — Policy Decision Point | Is it allowed? | `Permit` or `Deny` |
+| PEP — Policy Enforcement Point | Does it actually block or execute the decision properly? | Do not publish on `Deny` |
 
-**Xác định đúng action không tự tạo ra quyền.** Nó chỉ cung cấp thông tin chính xác để hệ thống quyết định và thực thi quyền.
+**Identifying the right action does not itself create permission.** It only supplies accurate information so the system can decide and enforce permissions.
 
-## 2. Action là hành động nghiệp vụ, không phải HTTP method
+## 2. Action Is a Business Operation, Not an HTTP Method
 
-HTTP method mô tả hình thức tương tác với tài nguyên theo giao thức; **action** diễn đạt ý nghĩa thao tác trong chính sách phân quyền.
+An HTTP method describes the protocol-level interaction with a resource; an **action** expresses the operation's semantics in authorization policies.
 
-| HTTP request | Action nghiệp vụ có thể phù hợp | Điểm cần chú ý |
+| HTTP request | Potentially suitable business action | Key point to watch |
 | --- | --- | --- |
-| `GET /courses/42` | `course:read` | Kiểm tra public/owner/tenant trên course cụ thể |
-| `GET /courses` | `course:list` | Quyền list không đồng nghĩa quyền đọc mọi hàng trong collection |
-| `POST /courses` | `course:create` | Đánh giá trên collection/parent khi course chưa tồn tại |
-| `PATCH /courses/42` | `course:update_content` | Chỉ sửa các trường nội dung được phép |
-| `POST /courses/42/publish` | `course:publish` | Quyền xuất bản phải độc lập với quyền sửa nội dung |
-| `POST /courses/42/share` | `course:share` | Chia sẻ làm thay đổi khả năng truy cập của chủ thể khác |
-| `POST /reports/exports` | `report:export` | Tạo job và truy vấn dữ liệu nhạy cảm, không chỉ “create” |
-| `GET /reports/exports/77/download` | `report:download` | Đối tượng là file xuất, không phải báo cáo nguồn |
-| `PATCH /members/23/role` | `membership:assign_role` | Đây là admin action; kiểm tra role mới, target và tenant |
+| `GET /courses/42` | `course:read` | Check public/owner/tenant on specific course |
+| `GET /courses` | `course:list` | Listing permission does not imply reading every row in the collection |
+| `POST /courses` | `course:create` | Evaluated on collection/parent while course does not exist yet |
+| `PATCH /courses/42` | `course:update_content` | Modify only allowed content fields |
+| `POST /courses/42/publish` | `course:publish` | Publishing permission must be independent from content editing |
+| `POST /courses/42/share` | `course:share` | Sharing alters access capabilities of other subjects |
+| `POST /reports/exports` | `report:export` | Creates job and queries sensitive data, not merely "create" |
+| `GET /reports/exports/77/download` | `report:download` | Target is the exported file, not the source report |
+| `PATCH /members/23/role` | `membership:assign_role` | Admin action; check new role, target, and tenant |
 
-Nếu chỉ dùng quy tắc `GET → read`, `POST → create`, `PATCH → update` sẽ mất các khác biệt quan trọng. Cùng một HTTP `POST` có thể là `course:create`, `course:publish`, `membership:invite`, `report:export` hoặc `policy:approve`; mức rủi ro và người được phép khác nhau.
+Relying solely on `GET → read`, `POST → create`, `PATCH → update` loses critical distinctions. The same HTTP `POST` can be `course:create`, `course:publish`, `membership:invite`, `report:export`, or `policy:approve`, with vastly different risk levels and eligible actors.
 
-Ngược lại, một hành động nghiệp vụ có thể xuất hiện qua nhiều giao thức: REST `POST /courses/42/publish`, GraphQL `publishCourse` hoặc một command nội bộ đều có thể cần cùng action canonical `course:publish`.
+Conversely, a single business operation may arrive across multiple protocols: REST `POST /courses/42/publish`, GraphQL `publishCourse`, or an internal command may all require the same canonical action `course:publish`.
 
-### Không dùng URL làm permission mặc định
+### Do Not Use URLs as Default Permissions
 
-URL và tên controller có thể thay đổi khi refactor API mà ý nghĩa nghiệp vụ vẫn giữ nguyên. Nếu chính sách gắn cứng với chuỗi URL, có thể xảy ra:
+URLs and controller names may change during API refactoring while business semantics stay the same. Hardcoding policies to URL strings can cause:
 
-- API mới có route khác nhưng quên kiểm tra quyền tương đương.
-- Một route `/admin` được bảo vệ bằng role admin chung, dù trong đó có các thao tác với phạm vi khác nhau.
-- Tài nguyên được đổi alias hoặc version API, làm quy tắc regex vô tình bỏ sót.
+- A new API with a different route forgetting the equivalent permission check.
+- An `/admin` route protected by a generic admin role despite containing operations with different scopes.
+- A resource getting an alias or API version that regex rules accidentally miss.
 
-Có thể sử dụng route metadata để **ánh xạ có kiểm soát** từ route sang action, nhưng policy nên được định nghĩa trên action nghiệp vụ ổn định, không suy từ cách đặt tên URL.
+Route metadata can be used to perform a **controlled mapping** from route to action, but policies should be defined on stable business actions rather than inferred from URL naming conventions.
 
-## 3. Phân biệt action, permission, role, resource và event
+## 3. Distinguishing Action, Permission, Role, Resource, and Event
 
-Hãy xét yêu cầu xuất bản một khóa học:
+Consider a request to publish a course:
 
 ```text
-subject    = An, publisher của tenant A
+subject    = An, publisher of tenant A
 action     = course:publish
 resource   = course-42 (tenant=A, status=approved)
 context    = { approvalValid: true }
-permission = chính sách cho phép publisher publish course approved cùng tenant
-event      = CoursePublished (sau khi thao tác thành công)
+permission = policy allowing publisher to publish approved courses in the same tenant
+event      = CoursePublished (after the operation succeeds)
 ```
 
-- **Action:** hành động đang được yêu cầu, ví dụ `course:publish`.
-- **Permission/policy:** quy tắc mô tả ai có thể thực hiện action trên resource trong điều kiện nào.
-- **Role:** tập trách nhiệm và permission được gán theo phạm vi, ví dụ `publisher@tenant-A`.
-- **Resource:** đối tượng chịu tác động, có thể là course cụ thể hoặc collection logic.
-- **Event:** thông báo chuyện **đã xảy ra**, ví dụ `CoursePublished`; event không phải chứng cứ cho phép.
+- **Action:** the operation being requested, e.g., `course:publish`.
+- **Permission/policy:** the rule describing who can perform an action on a resource under what conditions.
+- **Role:** a set of responsibilities and permissions assigned within a scope, e.g., `publisher@tenant-A`.
+- **Resource:** the target object acted upon, which may be a specific course or a logical collection.
+- **Event:** a notification of something that **has already happened**, e.g., `CoursePublished`; an event is not proof of authorization.
 
-Không nên đặt tên action theo role, chẳng hạn `admin` hoặc `editor`, vì không thể biết admin được làm cụ thể việc gì. Tên như `membership:assign_role`, `course:publish` và `audit:read` mô tả tốt hơn quyền cần kiểm tra.
+Do not name actions after roles, such as `admin` or `editor`, because you cannot tell specifically what the admin is allowed to do. Names like `membership:assign_role`, `course:publish`, and `audit:read` describe the permission to check much more clearly.
 
-Tương tự, đừng coi một `CoursePublished` event trong message queue là bằng chứng rằng caller đã được phép publish. Cần xác thực/kiểm tra ở nơi tạo sự kiện và bảo vệ các consumer có khả năng gây tác dụng phụ tiếp theo.
+Similarly, never treat a `CoursePublished` event in a message queue as proof that the caller was authorized to publish. Authenticate/authorize where the event is produced and protect consumers capable of triggering downstream side effects.
 
-## 4. Thiết kế danh mục canonical action
+## 4. Designing a Canonical Action Catalog
 
-Một danh mục (action catalog) giúp nhiều thành phần dùng cùng khái niệm nghiệp vụ. Một quy ước dễ đọc là `resource:verb` hoặc `domain:operation`:
+An action catalog helps multiple components share the same business vocabulary. A readable convention is `resource:verb` or `domain:operation`:
 
 ```text
 course:list
@@ -140,34 +140,34 @@ policy:approve
 policy:publish
 ```
 
-### Bao nhiêu độ chi tiết là đủ?
+### How Granular Is Enough?
 
-Nên tách action khi có **khác biệt có ý nghĩa về thẩm quyền hoặc hậu quả**, ví dụ:
+Split actions whenever there is a **meaningful difference in authority or impact**, for example:
 
-| Nếu gộp thành một quyền | Nguy cơ | Nên phân biệt |
+| If merged into one permission | Risk | Should distinguish |
 | --- | --- | --- |
-| `course:update` cho mọi field | Người sửa tiêu đề có thể đổi owner hoặc xuất bản | `course:update_content`, `course:change_owner`, `course:publish` |
-| `report:read` gồm xem và xuất CSV | Người chỉ được xem dashboard xuất toàn bộ dữ liệu cá nhân | `report:preview`, `report:export` |
-| `membership:manage` cho mọi thao tác | Người được mời thành viên có thể cấp global admin | `membership:invite`, `membership:assign_role` |
-| `submission:update` | Trợ giảng sửa nhận xét có thể sửa điểm cuối cùng | `submission:comment`, `submission:grade`, `submission:finalize_grade` |
+| `course:update` for all fields | Someone editing a title could change owner or publish | `course:update_content`, `course:change_owner`, `course:publish` |
+| `report:read` covering view and CSV export | Someone allowed only to view dashboards exports all personal data | `report:preview`, `report:export` |
+| `membership:manage` for all operations | Someone inviting members could grant global admin | `membership:invite`, `membership:assign_role` |
+| `submission:update` | A teaching assistant editing comments could change final grades | `submission:comment`, `submission:grade`, `submission:finalize_grade` |
 
-Không nhất thiết tạo action cho từng nút bấm hoặc từng trường nếu mọi trường đều có cùng thẩm quyền và tác động. Mục tiêu là **một action tương ứng với một khả năng nghiệp vụ nhất quán, có thể kiểm thử và quản lý**.
+You do not necessarily need an action per button or per field if all fields share the same authority and impact. The goal is **one action corresponding to a cohesive, testable, and manageable business capability**.
 
-### Quy tắc đặt tên cần nhất quán
+### Consistent Naming Rules
 
-- Dùng động từ có nghĩa rõ: `read`, `list`, `create`, `publish`, `approve`, `export`, `assign_role`.
-- Tránh từ quá rộng như `manage` hoặc `admin` trừ khi đó là permission tổng hợp được định nghĩa và kiểm soát rất rõ.
-- Phân biệt thao tác có **tác dụng phụ** khác biệt, nhất là cấp quyền, thay trạng thái, xuất dữ liệu và xóa.
-- Duy trì tương thích khi đổi API/route; action canonical không nên đổi chỉ vì chuyển REST sang GraphQL.
-- Quản lý action mới như một thay đổi chính sách: tài liệu hóa, thêm test, cập nhật role mapping, **mặc định từ chối nếu chưa được cấp**.
+- Use clear, meaningful verbs: `read`, `list`, `create`, `publish`, `approve`, `export`, `assign_role`.
+- Avoid overly broad words like `manage` or `admin` unless it is a well-defined, tightly controlled composite permission.
+- Distinguish operations with different **side effects**, especially granting permissions, changing state, exporting data, and deleting.
+- Maintain compatibility when changing APIs/routes; canonical actions should not change just because you move from REST to GraphQL.
+- Treat new actions as policy changes: document them, add tests, update role mappings, and **default-deny if not yet granted**.
 
-Một action có tên đúng vẫn có thể bị thực thi sai nếu code chọn sai action cho thao tác thực tế. Vì vậy, phải kết hợp **định nghĩa danh mục** và **kiểm thử ánh xạ từ request đến action**.
+Even a well-named action can be enforced improperly if code selects the wrong action for the actual operation. Therefore, combine **catalog definition** with **testing the request-to-action mapping**.
 
-## 5. Ai là người xác định action?
+## 5. Who Determines the Action?
 
-**Server hoặc thành phần được tin cậy ở biên thực thi** phải quyết định action cần kiểm tra. Client có thể nêu ý định ở dạng lệnh nghiệp vụ, nhưng không được tự chọn một action khác để giảm yêu cầu quyền.
+The **server or a trusted component at the execution boundary** must determine the action to check. Clients can express intent via business commands, but must never pick an alternative action to lower permission requirements.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```http
 PATCH /api/courses/course-42
@@ -179,9 +179,9 @@ Content-Type: application/json
 }
 ```
 
-Nếu handler đọc `req.body.action` và gọi `authorize(user, body.action, course)`, người gửi có thể yêu cầu kiểm tra quyền đọc trong khi thực tế sửa trạng thái khóa học.
+If the handler reads `req.body.action` and calls `authorize(user, body.action, course)`, the sender can ask for a read check while actually altering the course's status.
 
-**Mẫu sai:**
+**Wrong pattern:**
 
 ```ts
 const action = req.body.action ?? "course:read";
@@ -190,49 +190,49 @@ if (await isAllowed(req.user, action, course)) {
 }
 ```
 
-Mẫu này vi phạm hai ranh giới:
+This pattern breaks two boundaries:
 
-1. **Action** bị chọn từ dữ liệu không đáng tin cậy.
-2. **Payload** được ghi nguyên khối, có thể chứa field đặc quyền không thuộc action đã kiểm tra (*mass assignment*).
+1. **Action** is chosen from untrusted input.
+2. **Payload** is persisted wholesale, potentially containing privileged fields outside the checked action (*mass assignment*).
 
-**Mẫu đúng:** route/command handler xác định action từ **thao tác nghiệp vụ mà server thực sự sẽ thực hiện**, và schema đầu vào giới hạn các field được phép thay đổi bởi action ấy.
+**Right pattern:** the route/command handler determines the action from the **business operation the server will actually execute**, and the input schema restricts which fields that action is allowed to modify.
 
-### Nguyên tắc ánh xạ đáng tin cậy
+### Principle of Trusted Mapping
 
 ```text
-Request bên ngoài
-  -> Router/handler được tin cậy
-  -> Command đã chuẩn hóa
+External request
+  -> Trusted router/handler
+  -> Normalized command
   -> Canonical action
   -> Resource + context
   -> PDP
   -> PEP
-  -> Chỉ thực hiện command đã được kiểm tra
+  -> Execute only the verified command
 ```
 
-Một request có nhiều ý định thực sự có thể cần **nhiều action**; đừng chọn action có yêu cầu quyền thấp nhất để “đại diện” cho tất cả.
+A request with multiple real intents may require **multiple actions**; never pick the least-privileged action to "stand in" for all of them.
 
-## 6. Ánh xạ action ở cấp route và command
+## 6. Mapping Actions at the Route and Command Layer
 
-Có thể định nghĩa ánh xạ tập trung:
+A centralized mapping can be defined:
 
-| Route/command được server hỗ trợ | Action canonical | Resource mục tiêu |
+| Server-supported route/command | Canonical action | Target resource |
 | --- | --- | --- |
-| `GET /courses/:id` | `course:read` | Course đã tồn tại |
-| `GET /courses` | `course:list` | Collection tenant, kèm row filtering |
-| `POST /courses` | `course:create` | Collection/parent ở tenant |
-| `PATCH /courses/:id/content` | `course:update_content` | Course cụ thể |
-| `POST /courses/:id/publish` | `course:publish` | Course cụ thể và trạng thái phê duyệt |
-| `POST /courses/:id/change-owner` | `course:change_owner` | Course và owner mới |
-| `POST /reports/exports` | `report:export` | Dataset logic/virtual resource |
-| `GET /reports/exports/:id/download` | `report:download` | File export đã tồn tại |
-| `PATCH /tenants/:id/members/:userId/role` | `membership:assign_role` | Membership cụ thể |
+| `GET /courses/:id` | `course:read` | Existing course |
+| `GET /courses` | `course:list` | Tenant collection, with row filtering |
+| `POST /courses` | `course:create` | Collection/parent in tenant |
+| `PATCH /courses/:id/content` | `course:update_content` | Specific course |
+| `POST /courses/:id/publish` | `course:publish` | Specific course and approval state |
+| `POST /courses/:id/change-owner` | `course:change_owner` | Course and new owner |
+| `POST /reports/exports` | `report:export` | Logical dataset/virtual resource |
+| `GET /reports/exports/:id/download` | `report:download` | Existing export file |
+| `PATCH /tenants/:id/members/:userId/role` | `membership:assign_role` | Specific membership |
 
-Các đường dẫn và tên action là **ví dụ thiết kế**, không phải một tiêu chuẩn bắt buộc. Hệ thống có thể dùng một endpoint đa năng cho một số thao tác, nhưng cần **phân giải intent đã được validate** và áp chính sách cho từng action thực sự.
+These paths and action names are **design examples**, not a mandatory standard. A system may use a multi-purpose endpoint for several operations, provided it **parses the validated intent** and enforces policies for every actual action.
 
-### Mô hình command có kiểu rõ ràng
+### Strongly Typed Command Model
 
-Một cách giảm nhầm lẫn là tạo command nội bộ từ route và payload đã được kiểm tra:
+One way to reduce confusion is to build internal commands from validated routes and payloads:
 
 ```ts
 type CourseCommand =
@@ -257,7 +257,7 @@ type CourseAction =
   | "course:publish"
   | "course:change_owner";
 
-// Mapping nằm trong code tin cậy, không nhận từ client.
+// Mapping lives in trusted code, never accepted from client.
 function actionForCommand(command: CourseCommand): CourseAction {
   switch (command.kind) {
     case "ReadCourse": return "course:read";
@@ -269,64 +269,64 @@ function actionForCommand(command: CourseCommand): CourseAction {
 }
 ```
 
-Ở biên request, server phải validate dữ liệu trong runtime và **tự tạo** `CourseCommand`. Nếu route nhận lệnh publish thì tạo `{kind:"PublishCourse"}`, không nhận `kind` từ body mà tin ngay.
+At the request boundary, the server must validate data at runtime and **construct** the `CourseCommand` itself. If the route receives a publish command, construct `{kind:"PublishCourse"}` rather than blindly accepting `kind` from the body.
 
-Khi danh mục command/action tăng, nên dùng kiểu exhaustive checking hoặc test mapping để phát hiện khi có command mới nhưng thiếu action. **Không có mapping hợp lệ phải dẫn đến từ chối/lỗi thiết kế**, không fallback thành `course:read` hoặc một quyền tổng quát.
+As the command/action catalog grows, use exhaustive type checking or mapping tests to catch new commands missing an action. **Missing a valid mapping must fail closed / be treated as a design error**, never falling back to `course:read` or a broad permission.
 
-## 7. Một request có thể chứa nhiều hành động nghiệp vụ
+## 7. One Request May Contain Multiple Business Actions
 
-Giả sử `PATCH /courses/42` nhận:
+Suppose `PATCH /courses/42` receives:
 
 ```json
 {
-  "title": "Khóa học mới",
+  "title": "New Course",
   "status": "published",
   "ownerId": "user-99"
 }
 ```
 
-Đây có thể là **ba khả năng nghiệp vụ**:
+This can represent **three distinct business capabilities**:
 
-- Sửa tiêu đề: `course:update_content`.
-- Xuất bản: `course:publish`.
-- Chuyển chủ sở hữu: `course:change_owner`.
+- Updating the title: `course:update_content`.
+- Publishing: `course:publish`.
+- Transferring ownership: `course:change_owner`.
 
-Nếu server chỉ đánh giá `course:update_content` rồi lưu toàn bộ body, quyền sửa tiêu đề đã bị biến thành quyền xuất bản và chuyển sở hữu.
+If the server evaluates only `course:update_content` and then saves the entire body, title-editing permission has been escalated into publishing and ownership transfer.
 
-Có hai chiến lược được dùng phổ biến:
+Two strategies are commonly used:
 
-1. **Tách endpoint/command theo action:** cho route sửa nội dung chỉ nhận `title` và `description`; publish và chuyển owner dùng route khác, policy khác. Đây thường là lựa chọn rõ ràng hơn cho các hành động nhạy cảm.
-2. **Endpoint đa năng có phân rã thao tác:** validate payload, xác định tập action thực sự cần thiết, đánh giá quyền cho **tất cả action cần thiết**, và đảm bảo giao dịch chỉ cập nhật những field/thay đổi đã được phê duyệt.
+1. **Split endpoints/commands per action:** make the content-update route accept only `title` and `description`; publishing and ownership transfer use separate routes and policies. This is usually the clearer choice for sensitive operations.
+2. **Multi-purpose endpoint with operation decomposition:** validate payload, determine the full set of required actions, evaluate permissions for **all required actions**, and ensure the transaction applies only the approved fields/changes.
 
-Nếu một thao tác gồm nhiều action có quan hệ phụ thuộc và yêu cầu tính nguyên tử, cần quyết định: hoặc **tất cả** điều kiện authorization và nghiệp vụ cùng đạt rồi mới commit, hoặc tách thành các thao tác có thứ tự và cơ chế xử lý phần thành công rõ ràng. Không nên âm thầm áp dụng một phần đặc quyền cao sau khi chỉ một action thấp hơn được cho phép.
+If an operation comprises multiple interdependent actions requiring atomicity, decide: either **all** authorization and business conditions pass before committing, or split them into sequential operations with clear partial-success handling. Never silently apply a high-privilege portion after only a lower-privilege action was allowed.
 
-### Chuyển trạng thái là action riêng khi tác động khác biệt
+### State Transitions Are Separate Actions When Impact Differs
 
-Thay `status: "draft"` thành `"published"` không đơn thuần là thay một field; nó làm tài nguyên có thể trở nên công khai và ảnh hưởng quyền người xem. Vì thế, `publish` thường là action riêng với các điều kiện phê duyệt, role và trạng thái.
+Changing `status: "draft"` to `"published"` is not just modifying a field; it can make the resource public and change who can view it. Thus, `publish` is usually a dedicated action with distinct approval, role, and state requirements.
 
-Tương tự, chuyển `ownerId` có thể làm thay đổi **ai có quyền trong tương lai**, nên thường cần action quản trị hoặc quy tắc ủy quyền riêng.
+Similarly, changing `ownerId` alters **who holds permissions in the future**, so it typically needs an administrative action or dedicated delegation rules.
 
-### Hành động chính và tác dụng phụ nội bộ
+### Primary Action vs. Internal Side Effects
 
-Một `course:publish` hợp lệ có thể phát `CoursePublished` event và cập nhật chỉ mục tìm kiếm. Không cần cấp riêng `search-index:update` cho người dùng cuối nếu đó là tác vụ nội bộ được thiết kế như **hệ quả được ủy quyền của publish**, với scope và service permission phù hợp.
+A valid `course:publish` may emit a `CoursePublished` event and update a search index. You do not need to grant `search-index:update` directly to the end user if it is an internal task designed as an **authorized consequence of publishing**, with appropriate scope and service permissions.
 
-Tuy nhiên, nếu “publish” còn tự động gửi email marketing, cấp quyền cho đối tác hoặc xuất dữ liệu học viên, cần xem đó có phải **hành động bổ sung nhạy cảm** đòi consent/authorization hoặc điều kiện riêng hay không. Việc gọi là “side effect” không được dùng để che thao tác vượt phạm vi.
+However, if "publish" also automatically sends marketing emails, grants partner access, or exports student data, examine whether those are **sensitive additional actions** requiring separate consent/authorization or conditions. Calling something a "side effect" must not mask an out-of-scope operation.
 
-## 8. Ví dụ TypeScript: xác định và thực thi đúng action
+## 8. TypeScript Example: Identifying and Enforcing the Right Action
 
-Giả sử hệ thống có policy:
+Suppose the system has this policy:
 
-- `editor` được sửa **nội dung bản nháp do mình sở hữu** trong tenant của mình.
-- `publisher` được xuất bản khóa học **đã được phê duyệt** trong tenant của mình.
-- Không ai được dùng `course:update_content` để sửa `status`, `ownerId` hoặc `tenantId`.
+- `editor` may edit **draft content they own** within their tenant.
+- `publisher` may publish **approved** courses within their tenant.
+- Nobody may use `course:update_content` to modify `status`, `ownerId`, or `tenantId`.
 
-### 8.1. PDP: một action có ý nghĩa riêng
+### 8.1. PDP: Each Action Has Its Own Semantics
 
 ```ts
 type Subject = {
   kind: "authenticated";
   userId: string;
-  tenantId: string; // Membership đã được backend xác minh.
+  tenantId: string; // Membership verified by backend.
   roles: ReadonlySet<"viewer" | "editor" | "publisher">;
 };
 
@@ -342,7 +342,7 @@ type Course = {
 type Action = "course:update_content" | "course:publish";
 type Decision = { effect: "Permit" } | { effect: "Deny" };
 
-// Policy Decision Point minh họa.
+// Illustrative Policy Decision Point.
 function decide(
   subject: Subject,
   action: Action,
@@ -377,13 +377,13 @@ function decide(
 }
 ```
 
-Role chỉ là một phần quyết định. Trong policy trên, một editor tenant A không được sửa khóa học tenant B hoặc khóa học A đã xuất bản. Tương tự, publisher không được xuất bản khi approval hết hiệu lực.
+Role is only part of the decision. Under this policy, an editor in tenant A cannot edit a course in tenant B or an already published course in A. Likewise, a publisher cannot publish when approval has expired.
 
-### 8.2. PEP tại route sửa nội dung
+### 8.2. PEP on the Content-Update Route
 
 ```ts
-// RequestContext, ResponseContext, repository và audit là
-// giao diện minh họa; phải hiện thực trong ứng dụng thực.
+// RequestContext, ResponseContext, repository, and audit are
+// illustrative interfaces; must be implemented in the real application.
 async function patchCourseContent(
   req: RequestContext,
   res: ResponseContext,
@@ -391,7 +391,7 @@ async function patchCourseContent(
   const subject: Subject = req.authenticatedSubject;
   const tenantId = req.trustedTenantContext.tenantId;
 
-  // Hàm này phải từ chối field ngoài title/description.
+  // This function must reject fields other than title/description.
   const patch = parseContentOnlyPatch(req.body);
   if (!patch.ok) return res.sendStatus(400);
 
@@ -401,21 +401,21 @@ async function patchCourseContent(
   );
   if (!course) return res.sendStatus(404);
 
-  // Server chọn action từ route, không dùng req.body.action.
+  // Server selects action from route, never req.body.action.
   const action: Action = "course:update_content";
   if (decide(subject, action, course).effect !== "Permit") {
     await auditDenied(subject, action, course);
     return res.sendStatus(403);
   }
 
-  // Service/repository PHẢI tái kiểm tra membership, tenant,
-  // owner, status và version tại thời điểm ghi.
+  // Service/repository MUST re-verify membership, tenant,
+  // owner, status, and version at write time.
   const outcome = await courses.updateContentWithGuards({
     actorId: subject.userId,
     tenantId,
     courseId: course.id,
     expectedVersion: course.version,
-    patch: patch.value, // Chỉ title/description.
+    patch: patch.value, // Only title/description.
   });
 
   if (outcome === "forbidden") return res.sendStatus(403);
@@ -426,11 +426,11 @@ async function patchCourseContent(
 }
 ```
 
-**Yêu cầu quan trọng:** `parseContentOnlyPatch` không được trả nguyên `req.body`. Nó cần validate đúng kiểu/giới hạn của `title`, `description` và **từ chối** các trường `status`, `ownerId`, `tenantId`, `role` hoặc action do client tự khai. Kiểu TypeScript không thể thay validation runtime tại biên HTTP.
+**Critical requirement:** `parseContentOnlyPatch` must never return raw `req.body`. It must validate the types/bounds of `title` and `description` and **reject** `status`, `ownerId`, `tenantId`, `role`, or self-asserted action fields. TypeScript types cannot replace runtime validation at the HTTP boundary.
 
-`updateContentWithGuards` cần thực sự xác minh lại điều kiện quyền và trạng thái trong transaction hoặc thao tác ghi có guard tin cậy. Chỉ có tên hàm “WithGuards” không chứng minh đã chống được race condition.
+`updateContentWithGuards` must actually re-verify permission and state conditions inside a transaction or guarded write operation. Simply naming a function "WithGuards" does not prove it prevents race conditions.
 
-### 8.3. PEP tại route xuất bản
+### 8.3. PEP on the Publish Route
 
 ```ts
 async function publishCourse(
@@ -445,14 +445,14 @@ async function publishCourse(
   );
   if (!course) return res.sendStatus(404);
 
-  // Route này có action khác dù cũng là HTTP POST/PATCH.
+  // This route has a distinct action even though both may be HTTP POST/PATCH.
   const action: Action = "course:publish";
   if (decide(subject, action, course).effect !== "Permit") {
     await auditDenied(subject, action, course);
     return res.sendStatus(403);
   }
 
-  // Lần ghi phải kiểm tra status=approved, approval và role.
+  // Write must check status=approved, approval, and role.
   const outcome = await courses.publishWithGuards({
     actorId: subject.userId,
     tenantId,
@@ -468,80 +468,80 @@ async function publishCourse(
 }
 ```
 
-Hai route có thể nằm trong cùng ứng dụng, cùng truy cập repository khóa học, nhưng **không được dùng lẫn hai action**. Khi thêm thao tác mới như `course:unpublish`, cần định nghĩa action và policy tương ứng trước khi mở API.
+Both routes may live in the same application and access the same course repository, but **must never mix the two actions**. When adding a new operation like `course:unpublish`, define the action and policy before exposing the API.
 
-## 9. Xác định resource và tenant phải đi cùng action
+## 9. Resource and Tenant Resolution Must Accompany Action Identification
 
-Bước xác định action không thể đứng một mình. Một action có thể được cấp trong tenant A nhưng bị từ chối khi resource thuộc tenant B.
+Action identification cannot stand alone. An action may be permitted in tenant A yet denied when the resource belongs to tenant B.
 
-Ví dụ:
+For example:
 
 ```text
-An: role editor trong tenant A, viewer trong tenant B
+An: editor role in tenant A, viewer in tenant B
 
 authorize(An, course:update_content, course-42@tenant-A, ctx-A)
-  -> có thể Permit nếu An là owner và course còn draft
+  -> may Permit if An is owner and course is still draft
 
 authorize(An, course:update_content, course-99@tenant-B, ctx-B)
-  -> Deny nếu An chỉ có role viewer ở B
+  -> Deny if An only holds viewer role in B
 ```
 
-Không nên lấy role `editor` của tenant A rồi dùng nó cho mọi course vì account có thuộc tính `isEditor=true`. Membership phải được đánh giá **tại tenant của đối tượng**.
+Do not grab the `editor` role from tenant A and apply it to every course because the account has an attribute `isEditor=true`. Membership must be evaluated **in the object's tenant**.
 
-### Định danh tài nguyên trước khi quyết định
+### Identifying the Resource Before Deciding
 
-Nếu route chứa `/tenants/A/courses/42`, server vẫn cần xác minh:
+If a route contains `/tenants/A/courses/42`, the server still must verify:
 
-- `course-42` có thật sự thuộc tenant A hay không;
-- người yêu cầu có membership hoặc quyền được ủy nhiệm ở A hay không;
-- action có áp dụng cho loại/tình trạng resource hiện tại không;
-- route và repository dùng cùng **tenant context đã xác minh** hay không.
+- Whether `course-42` actually belongs to tenant A;
+- Whether the requester has membership or delegated permissions in A;
+- Whether the action applies to the current resource type/state;
+- Whether the route and repository share the same **verified tenant context**.
 
-**ID khó đoán không thay thế authorization.** Nếu một editor được phép `course:read` trên course của mình, việc đoán ID course khác không được cho quyền truy cập. Đây là một dạng lỗi **Broken Object Level Authorization (BOLA/IDOR)** khi thiếu kiểm tra resource.
+**Unpredictable IDs do not replace authorization.** If an editor has `course:read` on their own course, guessing another course's ID must not grant access. Lacking resource checks leads to **Broken Object Level Authorization (BOLA/IDOR)**.
 
-### Action trên virtual resource hoặc collection
+### Actions on Virtual Resources or Collections
 
-Ở request tạo khóa học, bản ghi mới chưa có ID. Ta có thể đánh giá:
+For a course-creation request, the new record has no ID yet. We can evaluate:
 
 ```text
-subject  = An, giảng viên thuộc tenant A
+subject  = An, instructor in tenant A
 action   = course:create
 resource = course_collection(tenant=A, department=dept-3)
 context  = requestedVisibility="private"
 ```
 
-Server phải xác minh `dept-3` thuộc tenant A và An được tạo tại đây. Sau khi tạo, `ownerId` và `tenantId` không được tùy ý lấy từ body để mở rộng quyền.
+The server must verify that `dept-3` belongs to tenant A and An is allowed to create there. After creation, `ownerId` and `tenantId` must not be arbitrarily taken from the body to expand permissions.
 
-Ở endpoint danh sách, `course:list` chỉ cho biết được gọi chức năng liệt kê. **Từng hàng** trả về phải thỏa điều kiện tenant, trạng thái và quan hệ của người dùng. Nếu danh sách chứa dữ liệu private, cần lọc theo quyền `course:read` hoặc một policy row-scope tương đương.
+On list endpoints, `course:list` only indicates permission to invoke the listing function. **Every returned row** must satisfy tenant, state, and user-relationship conditions. If the list contains private data, filter by `course:read` or an equivalent row-scope policy.
 
-## 10. Không bỏ qua action trong GraphQL, WebSocket, RPC và job nền
+## 10. Never Skip Action Checks in GraphQL, WebSockets, RPC, and Background Jobs
 
-Action là nghiệp vụ, nên **giao thức truyền tải không quyết định quyền**.
+An action is business semantics, so the **transport protocol does not determine permissions**.
 
-| Đường vào | Ví dụ | Action canonical và lưu ý |
+| Entry path | Example | Canonical action and notes |
 | --- | --- | --- |
-| GraphQL query | `course(id: "42")` | `course:read`, kiểm tra đúng course/tenant tại resolver/service |
-| GraphQL mutation | `publishCourse(id: "42")` | `course:publish`, không dùng quyền `course:update_content` |
-| GraphQL query nhiều field | Vừa đọc course vừa đọc grade cá nhân | Có thể cần **nhiều action** trên những resource khác nhau |
-| WebSocket message | `{type:"SUBMISSION_GRADE", ...}` | Ánh xạ message type đã validate sang `submission:grade` |
-| RPC nội bộ | `PublishCourseCommand` | Bảo vệ cùng action `course:publish`, có xác thực service/actor |
-| Worker job | `ExportEnrollmentReport` | `report:export` trên dataset đúng tenant và scope |
-| Scheduled task | Tự động đóng khóa học đã kết thúc | Principal của job và action riêng theo policy vận hành |
-| Download file | `GET /exports/77/download` | `report:download` trên **file kết quả** đã tồn tại |
+| GraphQL query | `course(id: "42")` | `course:read`, check exact course/tenant in resolver/service |
+| GraphQL mutation | `publishCourse(id: "42")` | `course:publish`, never use `course:update_content` |
+| Multi-field GraphQL query | Reading course and personal grades together | May require **multiple actions** across distinct resources |
+| WebSocket message | `{type:"SUBMISSION_GRADE", ...}` | Map validated message type to `submission:grade` |
+| Internal RPC | `PublishCourseCommand` | Protect same `course:publish` action with service/actor auth |
+| Worker job | `ExportEnrollmentReport` | `report:export` on dataset in exact tenant and scope |
+| Scheduled task | Auto-close ended courses | Job principal and dedicated action per operational policy |
+| File download | `GET /exports/77/download` | `report:download` on existing **output file** |
 
-### GraphQL không chỉ kiểm tra operation-level
+### GraphQL Must Not Check Only at Operation Level
 
-Một GraphQL operation có thể yêu cầu nhiều field, mỗi field chạm dữ liệu với độ nhạy khác nhau. Nếu middleware chỉ cho phép operation tên `CourseQuery` rồi tất cả resolver trả dữ liệu, có thể làm lộ điểm số hoặc thông tin người học.
+A single GraphQL operation can request many fields, each touching data of varying sensitivity. If middleware authorizes only the operation named `CourseQuery` and lets all resolvers return data, it can leak student grades or personal info.
 
-Nên ánh xạ action tại **resolver/domain service** tương ứng, nhất là ở nested field nhạy cảm, đồng thời áp lọc object/tenant ở tầng dữ liệu. Operation name do client cung cấp không phải chứng cứ cấp quyền.
+Map actions at the corresponding **resolver/domain service**, especially on sensitive nested fields, while enforcing object/tenant filtering at the data layer. A client-supplied operation name is not proof of authorization.
 
-### WebSocket cần kiểm tra theo từng message
+### WebSockets Require Per-Message Checks
 
-Xác thực lúc mở kết nối không đồng nghĩa mọi message sau đó đều được phép. Client có thể giữ kết nối trong khi role bị thu hồi. Với message yêu cầu ghi dữ liệu hoặc thay quyền, cần xác định action theo **loại message đã validate**, resource cụ thể, membership hiện tại và chính sách hiệu lực.
+Authenticating on connection open does not mean every subsequent message is allowed. A client can keep a connection open after a role is revoked. For messages requesting writes or permission changes, identify the action from the **validated message type**, specific resource, current membership, and active policy.
 
-### Worker không được tin một cờ `isAuthorized`
+### Workers Must Never Trust an `isAuthorized` Flag
 
-Một message queue có thể chứa:
+A queue message might contain:
 
 ```json
 {
@@ -552,17 +552,17 @@ Một message queue có thể chứa:
 }
 ```
 
-Cờ trong payload **không tự chứng minh** người dùng còn quyền, job đến từ nguồn tin cậy hoặc dữ liệu không bị thay đổi. Worker có thể cần đánh giá lại action `report:export` lúc chạy hoặc kiểm tra một ủy nhiệm phạm vi hẹp còn hiệu lực; dữ liệu truy vấn luôn phải giới hạn tenant, dataset và cột được cho phép.
+A flag in the payload **does not prove** the user still has permission, the job came from a trusted source, or the data was not tampered with. The worker may need to re-evaluate `report:export` at run time or verify a valid narrow delegation; queried data must always be restricted to allowed tenant, dataset, and columns.
 
-Nếu job tạo file, việc tải file thường cần action riêng `report:download`. Quyền export lúc khởi tạo job không tự cho người biết ID file quyền tải về.
+If the job produces a file, downloading that file usually requires a separate action `report:download`. Export permission at job creation does not automatically grant anyone knowing the file ID permission to download it.
 
-### Phân tách service action và quyền hạ tầng
+### Separating Service Actions from Infrastructure Privileges
 
-Một service nội bộ có thể cần quyền ghi vào hệ thống tìm kiếm sau khi course xuất bản; đó là **workload permission** của service, không có nghĩa người dùng cuối được tùy ý gọi mọi API quản trị của service đó. Bảo vệ cả nguồn ủy nhiệm và phạm vi tác vụ để tránh *confused deputy*.
+An internal service may need permission to write to the search index after a course is published; that is the service's **workload permission**, which does not mean an end user may invoke arbitrary admin APIs on that service. Protect both delegation provenance and task scope to prevent *confused deputy* attacks.
 
-## 11. Batch, bulk và nhiều tài nguyên trong một request
+## 11. Batch, Bulk, and Multiple Resources in One Request
 
-Một yêu cầu có thể sửa hoặc xóa **nhiều đối tượng**:
+A single request may update or delete **multiple objects**:
 
 ```http
 POST /api/courses/bulk-publish
@@ -571,60 +571,60 @@ Content-Type: application/json
 {"courseIds": ["course-42", "course-43", "course-99"]}
 ```
 
-Action có thể là `course:publish` cho **từng course**. Nếu hai course thuộc tenant A và một course thuộc tenant B, không được đánh giá quyền cho course đầu tiên rồi mặc nhiên áp cho cả danh sách.
+The action may be `course:publish` for **each course**. If two courses belong to tenant A and one belongs to tenant B, do not evaluate permission on the first course and implicitly apply it to the entire list.
 
-Các thiết kế thường gặp:
+Common designs:
 
-- **All-or-nothing:** đánh giá quyền cho mọi item; nếu có item bị từ chối thì không áp thay đổi nào.
-- **Per-item outcomes:** đánh giá và thực thi riêng từng item; phản hồi chỉ thông báo kết quả trong phạm vi an toàn, bảo đảm không lộ sự tồn tại resource ngoài quyền.
-- **Job bất đồng bộ:** enqueue batch đã được kiểm soát, worker kiểm tra scope và điều kiện quyền theo hợp đồng.
+- **All-or-nothing:** evaluate permission for every item; if any item is denied, apply no changes.
+- **Per-item outcomes:** evaluate and execute per item individually; return outcomes strictly within a safe scope, ensuring unauthorized resource existence is not leaked.
+- **Asynchronous job:** enqueue a controlled batch, and the worker checks scope and permission conditions per contract.
 
-Lựa chọn phải được định nghĩa rõ vì tính nguyên tử, lỗi một phần và audit có thể khác nhau. Bất kể cách nào, **mỗi đối tượng được thay đổi phải có căn cứ cho phép** tại thời điểm thực thi.
+The choice must be explicitly specified because atomicity, partial errors, and auditing differ. Either way, **every modified object must have valid authorization** at execution time.
 
-### Tên action cho bulk có cần riêng?
+### Does Bulk Need Its Own Action Name?
 
-Có thể định nghĩa `course:bulk_publish` nếu hành động hàng loạt thực sự có rủi ro hoặc quy trình phê duyệt riêng, **đồng thời** vẫn kiểm tra quyền trên từng course hoặc tập tài nguyên. Không dùng một `bulk_*` permission để bỏ qua tất cả ranh giới object/tenant.
+You can define `course:bulk_publish` if the bulk operation carries distinct risk or approval workflows, **while still** checking permissions on each individual course or resource set. Never use a `bulk_*` permission to bypass all object/tenant boundaries.
 
-## 12. Kết quả đánh giá và điểm thực thi
+## 12. Evaluation Outcomes and Enforcement Points
 
-Sau khi xác định action, server gửi yêu cầu đầy đủ đến **PDP**. Kết quả có thể là:
+After identifying the action, the server sends the complete request to the **PDP**. Possible outcomes:
 
-| Kết quả | Ý nghĩa | PEP phải làm gì? |
+| Outcome | Meaning | What must the PEP do? |
 | --- | --- | --- |
-| `Permit` | Policy cho phép hành động trên resource/context này | Tiếp tục **chỉ khi** có thể áp đúng điều kiện và nghĩa vụ |
-| `Deny` | Policy từ chối | Không thực hiện thao tác |
-| `NotApplicable` | Không có policy phù hợp | Không tự mở quyền; áp quy tắc mặc định/tổ hợp an toàn |
-| `Indeterminate` | Không thể đánh giá chắc chắn | Không cho thực hiện khi chưa có căn cứ Permit |
-| Timeout/lỗi PDP | Không có quyết định đáng tin | Fail closed, trả lỗi dịch vụ phù hợp |
+| `Permit` | Policy allows the action on this resource/context | Proceed **only if** conditions and obligations can be satisfied |
+| `Deny` | Policy denies | Do not execute the operation |
+| `NotApplicable` | No matching policy | Do not auto-allow; apply safe default/combining rule |
+| `Indeterminate` | Cannot evaluate reliably | Do not execute without a valid Permit basis |
+| PDP timeout/error | No trustworthy decision | Fail closed, return appropriate service error |
 
-**Không bao giờ** viết kiểu kiểm tra `if (decision !== "Deny") allow`. Khi policy chưa hỗ trợ action mới, kết quả `NotApplicable` không được trở thành quyền miễn phí.
+**Never** write checks like `if (decision !== "Deny") allow`. When policies do not yet cover a new action, `NotApplicable` must never turn into a free pass.
 
-Một kết quả `Permit` có thể có **giới hạn dữ liệu hoặc nghĩa vụ** như chỉ trả một số cột, lọc tenant, ghi audit hoặc yêu cầu phê duyệt. PEP phải thi hành được các ràng buộc bắt buộc trước khi trả dữ liệu hoặc ghi thay đổi.
+A `Permit` decision may carry **data limits or obligations** such as returning only specific columns, filtering by tenant, recording an audit, or requiring approval. The PEP must enforce mandatory constraints before returning data or committing changes.
 
-### Fail closed khi không xác định được action
+### Fail Closed When Action Cannot Be Identified
 
-Nếu một command không nằm trong danh mục đã hỗ trợ, server nên trả lỗi/không thực hiện, thay vì giả định action mặc định là `read`. Tương tự, nếu route được triển khai nhưng metadata action bị thiếu hoặc policy engine không trả quyết định hợp lệ, không được tự cho phép.
+If a command is outside the supported catalog, the server should return an error/refuse execution rather than assuming a default action of `read`. Similarly, if a route is deployed without action metadata or the policy engine returns no valid decision, never auto-allow.
 
-Mã HTTP phụ thuộc nguyên nhân: thiếu xác thực có thể là `401`, thiếu quyền `403`, tài nguyên cần che giấu `404`, policy service không khả dụng `503`. **Bảo mật ở đây là không gây truy cập trái phép**, không phải tất cả lỗi cùng một status code.
+HTTP status codes depend on the cause: missing authentication may be `401`, missing permission `403`, resources requiring concealment `404`, and unavailable policy service `503`. **Security here means preventing unauthorized access**, not returning the exact same status code for every error.
 
-## 13. Đừng xác định action chỉ một lần rồi bỏ qua thay đổi trạng thái
+## 13. Do Not Identify Action Once and Ignore State Changes
 
-Action được chọn dựa trên **ý nghĩa command** nhưng quyền thực thi còn phụ thuộc **trạng thái resource ngay khi thao tác xảy ra**.
+The action is chosen based on **command intent**, yet execution permission also depends on **resource state at the exact moment the operation occurs**.
 
-Ví dụ:
+For example:
 
 ```text
-t0: An có role publisher, course-42 đã approved.
-t1: PEP đánh giá action course:publish -> PDP Permit.
-t2: Người khác hủy approval hoặc thu hồi role publisher của An.
-t3: Request đầu tiên tiếp tục ghi status=published.
+t0: An holds publisher role, course-42 is approved.
+t1: PEP evaluates course:publish -> PDP Permit.
+t2: Someone else revokes approval or revokes An's publisher role.
+t3: First request proceeds to write status=published.
 ```
 
-Nếu chỉ dựa vào quyết định ở `t1`, một thay đổi ở `t2` có thể khiến thao tác tại `t3` vượt chính sách (*time-of-check/time-of-use* — TOCTOU).
+Relying solely on the decision at `t1` allows a change at `t2` to make the operation at `t3` violate policy (*time-of-check/time-of-use* — TOCTOU).
 
-Ở tầng ghi, cần guard theo tenant, status, approval và version; đồng thời cơ chế kiểm tra membership/role hiện hành theo quy tắc nhất quán của hệ thống.
+At the write layer, guard tenant, status, approval, and version, alongside active membership/role checks consistent with the system's consistency rules.
 
-Ví dụ SQL **chỉ minh họa một phần guard tài nguyên**:
+SQL example **illustrating only part of the resource guard**:
 
 ```sql
 UPDATE courses
@@ -636,13 +636,13 @@ WHERE id = :course_id
   AND version = :expected_version;
 ```
 
-Câu SQL chưa tự kiểm tra role, membership hoặc approval; phải bổ sung ở transaction/service đáng tin cậy. Nếu kết quả không cập nhật được hàng nào, cần trả lỗi xung đột/từ chối theo nguyên nhân, không báo xuất bản thành công. Event `CoursePublished` chỉ nên phát sau khi đã ghi hợp lệ, ví dụ qua transactional outbox.
+This SQL does not itself verify role, membership, or approval; those must be handled by a trusted transaction/service. If zero rows are updated, return a conflict/denial error according to cause rather than reporting publishing success. Emit `CoursePublished` only after a valid commit, such as via a transactional outbox.
 
-## 14. Audit action và quản trị danh mục chính sách
+## 14. Action Auditing and Policy Catalog Governance
 
-Audit có ích khi ghi được **action canonical** thay vì chỉ ghi URL thô.
+Auditing is useful when it records the **canonical action** rather than just raw URLs.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -660,91 +660,91 @@ Ví dụ:
 }
 ```
 
-Bản ghi mẫu cho thấy: PDP cho `Permit` lúc đánh giá, nhưng thao tác không được thực hiện do approval thay đổi trước khi ghi. Phải phân biệt **quyết định authorization** với **kết quả thực thi**.
+The sample record shows: the PDP granted `Permit` at evaluation time, yet the operation did not execute because approval changed before commit. Distinguish the **authorization decision** from the **execution outcome**.
 
-Một action catalog nên được quản lý cùng policy:
+An action catalog should be governed alongside policies:
 
-| Thông tin | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Canonical action | `course:publish` | Thống nhất tên trong server, PDP và audit |
-| Ý nghĩa | Đưa khóa học từ approved sang published | Không nhầm với sửa nội dung |
-| Resource kind | `course` | Biết phải tải loại tài nguyên nào |
-| Scope | Course trong tenant của subject | Tránh vượt tenant |
-| Điều kiện | Role publisher, approval hợp lệ | Thể hiện RBAC/ABAC |
-| Điểm thực thi | REST, GraphQL, domain service, job | Không bỏ đường truy cập |
-| Rủi ro | Thay trạng thái có thể công khai dữ liệu | Xác định cần review/MFA/audit nào |
-| Policy version | `v12` | Có thể giải thích quyết định theo phiên bản |
+| Canonical action | `course:publish` | Consistent naming across server, PDP, and audit |
+| Meaning | Transition course from approved to published | Avoid confusing with content edits |
+| Resource kind | `course` | Know which resource type to load |
+| Scope | Course in subject's tenant | Prevent cross-tenant access |
+| Conditions | Publisher role, valid approval | Express RBAC/ABAC |
+| Enforcement points | REST, GraphQL, domain service, job | Leave no uncovered access paths |
+| Risk | State transition may make data public | Determine review/MFA/audit needs |
+| Policy version | `v12` | Explain decisions by version |
 
-Khi thêm action mới hoặc đổi ý nghĩa một action, cần cập nhật mapping, policy, tests, tài liệu, cảnh báo và quyền role tương ứng. Một role wildcard như `course:*` có thể tự nhận action mới ngoài ý muốn, nên cần quy trình kiểm soát wildcard và thay đổi đặc quyền.
+When adding a new action or changing an action's semantics, update mappings, policies, tests, documentation, alerts, and corresponding role permissions. A wildcard role like `course:*` might unintentionally inherit new actions, so establish review controls around wildcards and privilege changes.
 
-Log nên tránh chứa access token, password, secret hoặc payload cá nhân không cần thiết. Với hành động nhạy cảm, audit phải được ghi đáng tin cậy theo yêu cầu hệ thống; bản ghi `Permit` không thể thay thế việc chứng minh thao tác thực sự thành công.
+Logs should avoid raw access tokens, passwords, secrets, or unnecessary personal payloads. For sensitive actions, audits must be recorded reliably per system requirements; a `Permit` record cannot substitute for proving the operation actually succeeded.
 
-## 15. Các lỗi thường gặp khi xác định action
+## 15. Common Pitfalls in Action Identification
 
-### 15.1. Tin action do client cung cấp
+### 15.1. Trusting Client-Supplied Actions
 
-Client gửi `action=course:read` nhưng body chứa `status=published`. Server kiểm tra quyền đọc rồi vẫn sửa course. **Khắc phục:** xác định action từ handler/command tin cậy và giới hạn field.
+The client sends `action=course:read` while the body contains `status=published`. The server checks read permission and still updates the course. **Fix:** determine the action from a trusted handler/command and restrict fields.
 
-### 15.2. Chỉ ánh xạ theo HTTP method
+### 15.2. Mapping Solely by HTTP Method
 
-Mọi `POST` bị gắn `create`, trong khi `POST /publish` làm thay trạng thái và có rủi ro khác. **Khắc phục:** mapping canonical theo nghiệp vụ, không chỉ theo GET/POST/PATCH.
+Every `POST` gets tagged `create`, while `POST /publish` performs a state change with different risk. **Fix:** canonical business mapping, not just GET/POST/PATCH.
 
-### 15.3. Gộp các action có hậu quả khác nhau
+### 15.3. Lumping Actions with Different Consequences Together
 
-`course:update` cho sửa tiêu đề, đổi owner, công bố và xóa. **Khắc phục:** tách action hoặc phân rã thao tác và kiểm tra mọi quyền cần thiết; không dùng mass assignment.
+`course:update` allows editing titles, changing owners, publishing, and deleting. **Fix:** split actions or decompose operations and verify every required permission; avoid mass assignment.
 
-### 15.4. Chỉ kiểm tra route, quên resource
+### 15.4. Checking Only the Route and Forgetting the Resource
 
-Người dùng có `course:publish` ở tenant A nhưng thay ID course của tenant B để xuất bản. **Khắc phục:** PDP/PEP nhận đúng course, tenant và trạng thái; guard phải giữ phạm vi khi ghi.
+A user with `course:publish` in tenant A swaps in a course ID from tenant B to publish it. **Fix:** PDP/PEP receive exact course, tenant, and state; write guards maintain scope.
 
-### 15.5. Bỏ qua nested field hoặc GraphQL resolver
+### 15.5. Skipping Nested Fields or GraphQL Resolvers
 
-Cho phép truy vấn `course` rồi lộ `students.email` hoặc `grades` vì nested resolver không có kiểm tra. **Khắc phục:** action phù hợp cho dữ liệu nhạy cảm và giới hạn ở tầng resolver/service.
+Allowing a `course` query leaks `students.email` or `grades` because nested resolvers have no checks. **Fix:** assign appropriate actions for sensitive data and enforce at the resolver/service layer.
 
-### 15.6. Chỉ kiểm tra action đầu tiên trong batch
+### 15.6. Checking Only the First Action in a Batch
 
-Một request publish 100 course chỉ kiểm tra quyền trên course đầu tiên. **Khắc phục:** đánh giá/giới hạn từng phần tử và bảo đảm transaction giữ đúng các quyết định.
+A request to publish 100 courses checks permissions only on the first course. **Fix:** evaluate/bound each item and ensure the transaction honors all decisions.
 
-### 15.7. API được bảo vệ nhưng worker bỏ qua action
+### 15.7. API Protected Yet Worker Skips Action Check
 
-API kiểm tra `report:export`, nhưng worker chấp nhận job có `isAuthorized=true` rồi truy vấn mọi tenant. **Khắc phục:** ràng buộc ủy nhiệm, dataset và tenant tại worker.
+The API checks `report:export`, yet the worker accepts a job with `isAuthorized=true` and queries every tenant. **Fix:** enforce delegation, dataset, and tenant bindings in the worker.
 
-### 15.8. Action mới mặc định hưởng quyền cũ
+### 15.8. New Action Inherits Old Permissions by Default
 
-Thêm `course:delete_all` và role có `course:*` tự được xóa hàng loạt. **Khắc phục:** quy trình review action catalog, policy version, default deny và test quyền sau khi thêm action.
+Adding `course:delete_all` automatically lets roles with `course:*` bulk-delete. **Fix:** action catalog review process, policy versioning, default deny, and permission tests upon adding actions.
 
-### 15.9. Dùng tên sự kiện thay cho yêu cầu hành động
+### 15.9. Using an Event Name Instead of an Action Request
 
-Một consumer tin rằng message `CoursePublished` là lệnh hợp lệ để mở tài nguyên chia sẻ, trong khi nguồn message không được xác minh. **Khắc phục:** xác minh nguồn sự kiện, ngữ nghĩa command/event, actor ủy nhiệm và phạm vi tác động của consumer.
+A consumer trusts a `CoursePublished` message as a valid command to open shared access when the message source is unverified. **Fix:** verify event provenance, command/event semantics, delegating actor, and consumer impact scope.
 
-## 16. Kiểm thử ánh xạ action và enforcement
+## 16. Testing Action Mapping and Enforcement
 
-Kiểm thử phải chứng minh hai điều **độc lập nhưng liên quan**:
+Tests must prove two **independent yet linked** facts:
 
-1. Request được ánh xạ sang **đúng action canonical**.
-2. PEP thực sự **chặn hoặc áp** thao tác theo quyết định authorization trên resource/context tương ứng.
+1. The request maps to the **exact canonical action**.
+2. The PEP actually **blocks or applies** the operation per the authorization decision on the corresponding resource/context.
 
-### 16.1. Ma trận kiểm thử quyết định
+### 16.1. Decision Test Matrix
 
-| Subject | Request thực tế | Action cần kiểm tra | Resource/context | Kỳ vọng |
+| Subject | Actual request | Action to check | Resource/context | Expectation |
 | --- | --- | --- | --- | --- |
-| Editor tenant A, owner | PATCH nội dung | `course:update_content` | Course A, `draft` | `Permit` |
-| Editor tenant A, owner | POST publish | `course:publish` | Course A, `approved` | `Deny` nếu không có publisher |
+| Editor tenant A, owner | PATCH content | `course:update_content` | Course A, `draft` | `Permit` |
+| Editor tenant A, owner | POST publish | `course:publish` | Course A, `approved` | `Deny` without publisher role |
 | Publisher tenant A | POST publish | `course:publish` | Course A, `approved` | `Permit` |
 | Publisher tenant A | POST publish | `course:publish` | Course A, `draft` | `Deny` |
 | Publisher tenant A | POST publish | `course:publish` | Course tenant B | `Deny` |
-| Editor tenant A | PATCH nội dung kèm `status` | `course:update_content`, body ngoài schema | Course A | Từ chối payload, không publish |
-| Viewer tenant A | POST đổi owner | `course:change_owner` | Course A | `Deny` |
-| Anonymous | POST publish | `course:publish` | Bất kỳ | Không cho thực thi |
-| Analyst tenant A | POST export | `report:export` | Dataset tenant A | Có thể `Permit` theo policy |
-| Analyst tenant A | GET file của tenant B | `report:download` | File tenant B | `Deny` |
-| Admin tenant A | PATCH role thành viên B | `membership:assign_role` | Membership tenant B | `Deny` |
+| Editor tenant A | PATCH content with `status` | `course:update_content`, out-of-schema body | Course A | Reject payload, no publish |
+| Viewer tenant A | POST change owner | `course:change_owner` | Course A | `Deny` |
+| Anonymous | POST publish | `course:publish` | Any | Block execution |
+| Analyst tenant A | POST export | `report:export` | Dataset tenant A | May `Permit` per policy |
+| Analyst tenant A | GET tenant B file | `report:download` | File tenant B | `Deny` |
+| Admin tenant A | PATCH tenant B member role | `membership:assign_role` | Membership tenant B | `Deny` |
 
-Các kết quả phụ thuộc chính sách minh họa, không phải quy định bắt buộc của mọi nền tảng. Điểm cần kiểm tra là **đúng action, đúng dữ liệu và đúng phạm vi**.
+Outcomes depend on the illustrative policy, not a universal mandate across platforms. What matters is checking **the right action, right data, and right scope**.
 
-### 16.2. Test mapping ở tầng route/command
+### 16.2. Mapping Tests at the Route/Command Layer
 
-Có thể dùng unit test:
+Unit tests can be written:
 
 ```ts
 expect(actionForCommand({
@@ -755,7 +755,7 @@ expect(actionForCommand({
 expect(actionForCommand({
   kind: "UpdateCourseContent",
   courseId: "course-42",
-  patch: { title: "Mới" },
+  patch: { title: "New" },
 })).toBe("course:update_content");
 
 expect(actionForCommand({
@@ -765,76 +765,76 @@ expect(actionForCommand({
 })).toBe("course:change_owner");
 ```
 
-Những test này bắt lỗi mapping, nhưng vẫn cần integration test để biết route thực sự dựng command mong muốn và không đi đường bypass.
+These tests catch mapping bugs, yet integration tests are still needed to confirm routes build the intended commands and have no bypass paths.
 
-### 16.3. Integration test ở server
+### 16.3. Server-Side Integration Tests
 
-Ví dụ đặc tả:
+Illustrative specification:
 
 ```text
-Given: An là editor tenant A, sở hữu course-42 ở draft
-When:  An PATCH /courses/course-42/content với title hợp lệ
-Then:  API kiểm tra course:update_content
-And:   chỉ title/description được cập nhật
+Given: An is an editor in tenant A, owns course-42 in draft
+When:  An PATCHes /courses/course-42/content with a valid title
+Then:  API checks course:update_content
+And:   only title/description are updated
 
-Given: An không có quyền course:publish
-When:  An PATCH /courses/course-42/content với status=published
-Then:  API từ chối body ngoài schema
-And:   status vẫn draft
-And:   không có event CoursePublished
+Given: An lacks course:publish permission
+When:  An PATCHes /courses/course-42/content with status=published
+Then:  API rejects the out-of-schema body
+And:   status remains draft
+And:   no CoursePublished event is emitted
 
-Given: An là publisher tenant A, course-99 thuộc tenant B
-When:  An POST /courses/course-99/publish
-Then:  API từ chối hoặc che giấu resource
-And:   course-99 không thay đổi
+Given: An is a publisher in tenant A, course-99 belongs to tenant B
+When:  An POSTs /courses/course-99/publish
+Then:  API denies or conceals the resource
+And:   course-99 is unchanged
 
-Given: một request bulk publish chứa course-42 ở A và course-99 ở B
-When:  admin A gọi bulk API
-Then:  không có course ngoài phạm vi được publish
-And:   kết quả xử lý phần thành công tuân theo contract
+Given: a bulk publish request containing course-42 in A and course-99 in B
+When:  admin of A calls the bulk API
+Then:  no out-of-scope course is published
+And:   partial-success behavior follows the contract
 
-Given: GraphQL query có field grades của người học khác
-When:  viewer gửi query có nested field grades
-Then:  resolver/service kiểm tra action quyền xem dữ liệu điểm
-And:   không trả field trái quyền
+Given: a GraphQL query requesting another learner's grades field
+When:  a viewer sends the query with nested field grades
+Then:  resolver/service checks grade-viewing action
+And:   no unauthorized field is returned
 
-Given: worker nhận job report:export với tenantId B nhưng actor chỉ thuộc A
-When:  worker bắt đầu xử lý
-Then:  không truy vấn hoặc tạo file dữ liệu tenant B
+Given: a worker receives a report:export job for tenant B while actor belongs only to A
+When:  the worker starts processing
+Then:  it neither queries nor creates a data file for tenant B
 ```
 
-Ngoài mã trả về, phải kiểm tra **database, event, job, email, file và audit**. Một API trả `403` nhưng đã ghi status hoặc enqueue job trước đó vẫn là lỗi enforcement.
+Beyond status codes, verify **the database, events, jobs, emails, files, and audits**. An API returning `403` after already writing status or enqueuing a job is still an enforcement bug.
 
-### 16.4. Kiểm thử thay đổi policy và hành động mới
+### 16.4. Testing Policy Changes and New Actions
 
-Khi thêm action `course:archive`, kiểm tra:
+When adding action `course:archive`, verify:
 
-- Mapping mới chỉ dùng action `course:archive`, không mượn `course:update_content`.
-- Role hiện hành không tự được cấp quyền nếu chưa phê duyệt.
-- PDP trả `NotApplicable` hoặc không `Permit` thì PEP từ chối.
-- Event, worker, cache và API version cũ không có đường thực thi bỏ qua authorization.
-- Audit ghi đúng action mới và policy version đã có hiệu lực.
+- The new mapping uses `course:archive` exclusively, without borrowing `course:update_content`.
+- Existing roles do not automatically receive the permission unless approved.
+- If the PDP returns `NotApplicable` or anything other than `Permit`, the PEP denies.
+- Events, workers, caches, and legacy API versions have no path bypassing authorization.
+- Audits record the exact new action and effective policy version.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Một nền tảng quản lý khóa học nhiều tenant muốn hỗ trợ bốn chức năng mới:
+A multi-tenant course platform wants to support four new features:
 
-- Giảng viên sửa tiêu đề và mô tả của bản nháp do mình sở hữu.
-- Người xuất bản công bố khóa học đã được duyệt.
-- Nhân viên học vụ tải báo cáo danh sách học viên của khóa học được giao.
-- Tenant admin mời người mới và có thể gán role thấp hơn trong tenant của mình.
+- Instructors edit titles and descriptions of drafts they own.
+- Publishers publish approved courses.
+- Academic staff download student-roster reports for assigned courses.
+- Tenant admins invite new people and may assign lower roles within their tenant.
 
-Hãy làm các bước:
+Perform these steps:
 
-1. **Định danh action:** đề xuất action canonical cho sửa nội dung, xuất bản, yêu cầu export, tải file, mời thành viên và gán role. Giải thích vì sao `course:update` hoặc `membership:manage` chung có thể quá rộng.
-2. **Ánh xạ request:** tạo bảng route REST và GraphQL mutation, gắn action theo nghiệp vụ, không dùng tên action từ payload client.
-3. **Chính sách:** cho mỗi action, liệt kê subject, resource, tenant, status, owner, role đích hoặc điều kiện tương ứng.
-4. **Điểm thực thi:** xác định PEP ở handler, domain service, worker, tầng truy vấn và download gateway; kiểm tra trường nào trong payload bị cấm.
-5. **Kiểm thử đối kháng:** thử thay `courseId`, sửa `status` qua PATCH nội dung, gửi `action=course:read` để lách publish, tải file tenant khác, cấp role `platform_admin`, chạy job khi role bị thu hồi.
-6. **Audit:** thiết kế bản ghi có canonical action, resource ID, tenant, quyết định quyền, policy version và kết quả thực tế.
+1. **Action identification:** propose canonical actions for content editing, publishing, requesting an export, downloading the file, inviting members, and assigning roles. Explain why generic `course:update` or `membership:manage` can be overly broad.
+2. **Request mapping:** create a table of REST routes and GraphQL mutations, attaching actions by business meaning without taking action names from client payloads.
+3. **Policy:** for each action, list subject, resource, tenant, status, owner, target role, or corresponding conditions.
+4. **Enforcement points:** identify PEPs at handlers, domain services, workers, query layers, and download gateways; check which payload fields are forbidden.
+5. **Adversarial testing:** try swapping `courseId`, changing `status` via content PATCH, sending `action=course:read` to bypass publish, downloading another tenant's file, granting `platform_admin`, and running jobs after role revocation.
+6. **Audit:** design records containing canonical action, resource ID, tenant, authorization decision, policy version, and actual outcome.
 
-**Tự đánh giá:** User có quyền `course:update_content` nhưng gửi `PATCH /courses/42` với `{"status":"published"}`. Nếu server chỉ xác minh quyền cập nhật nội dung rồi lưu toàn body, lỗi nằm ở **xác định action không tương ứng với tác động thực tế**, đồng thời thiếu giới hạn field và PEP đúng chỗ. Cần tách thao tác xuất bản hoặc đánh giá đủ action trước khi commit.
+**Self-check:** A user has `course:update_content` yet sends `PATCH /courses/42` with `{"status":"published"}`. If the server only checks content-update permission and saves the whole body, the bug lies in **identifying an action that does not match the actual impact**, compounded by missing field restrictions and misplaced PEP enforcement. Either separate publishing or evaluate all required actions before committing.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Xác định action** là bước biến request kỹ thuật thành **hành động nghiệp vụ canonical đáng tin cậy** trước khi đánh giá và thực thi phân quyền. HTTP method, tên URL, role, action do client khai báo hoặc event sau xử lý **không thay thế** bước này. Server phải chọn action theo **tác động thực tế**, kiểm tra cùng subject, resource và context, đặc biệt là tenant/owner/trạng thái. Những thao tác nhạy cảm như publish, export, cấp role, đổi owner hoặc batch thường cần action riêng hoặc kiểm tra nhiều action. PDP đưa ra quyết định; PEP phải chặn các yêu cầu không có `Permit` hợp lệ, giữ giới hạn ở điểm ghi/đọc và kiểm thử mọi đường truy cập để ngăn sai quyền trên đối tượng và tenant.
+**Action identification** is the step of turning a technical request into a **trusted canonical business operation** before authorization evaluation and enforcement. HTTP methods, URL names, roles, client-asserted actions, or post-processing events **do not replace** this step. The server must select the action based on **real impact**, checking it together with subject, resource, and context—especially tenant, owner, and state. Sensitive operations such as publishing, exporting, role assignment, ownership transfer, or batching usually require dedicated actions or multi-action checks. The PDP issues the decision; the PEP must block requests lacking a valid `Permit`, maintain boundaries at read/write points, and test every access path to prevent unauthorized object and tenant access.

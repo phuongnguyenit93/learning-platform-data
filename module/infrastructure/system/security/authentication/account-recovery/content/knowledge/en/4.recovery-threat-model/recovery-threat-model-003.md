@@ -1,343 +1,343 @@
-# SIM swap attacker: đối thủ chiếm quyền số điện thoại trong luồng khôi phục
+# SIM swap attacker: An adversary who hijacks a phone number in the recovery flow
 
-Một tài khoản có mật khẩu mạnh và passkey vẫn có thể bị chiếm đoạt nếu đường khôi phục cho phép người nhận SMS thay thế mọi phương tiện xác thực. Trong tình huống đó, đối thủ không cần lấy khóa passkey; họ nhắm vào quan hệ tin cậy giữa tài khoản, số điện thoại và quy trình recovery.
+An account with a strong password and a passkey can still be taken over if the recovery path allows anyone receiving SMS to replace all authentication methods. In that scenario, the adversary does not need to extract the passkey; they target the trust relationship between the account, the phone number, and the recovery process.
 
-Bài học này xây dựng mô hình đe dọa cho **SIM swap attacker**: đối thủ chiếm quyền nhận liên lạc qua số điện thoại của nạn nhân rồi khai thác quyền đó để lấy lại tài khoản dưới danh nghĩa người dùng hợp pháp. Trọng tâm là nhận diện khả năng của đối thủ, đường chuyển từ SMS sang quyền tài khoản và các kiểm soát cần thiết khi khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+This lesson builds a threat model for the **SIM swap attacker**: an adversary who takes over delivery of communications to the victim's phone number and exploits that capability to recover the account on behalf of the legitimate user. The focus is on identifying the adversary's capabilities, the path from SMS to account authority, and the controls needed when recovering passwords, MFA, passkeys, or authentication devices.
 
-## 1. SIM swap là gì trong mô hình đe dọa?
+## 1. What is a SIM swap in a threat model?
 
-Trong phạm vi bài này, **SIM swap trái phép** là tình huống quyền phục vụ số điện thoại bị chuyển sang SIM hoặc eSIM do đối thủ kiểm soát thông qua một quy trình cấp lại hoặc thay đổi ở phía nhà cung cấp dịch vụ viễn thông.
+Within the scope of this lesson, an **unauthorized SIM swap** is a situation where service for a phone number is transferred to a SIM or eSIM controlled by the adversary through a re-issuance or change process at the telecommunications provider.
 
-Một tình huống gần với nó là **chuyển số trái phép sang nhà cung cấp khác**. Cơ chế vận hành có thể khác, nhưng đối với dịch vụ tài khoản, mối đe dọa chung là: thông điệp gửi đến số đã đăng ký có thể đến người không phải chủ tài khoản hợp pháp.
+A closely related scenario is **unauthorized number porting to another carrier**. The operational mechanism differs, but for the account service the common threat is the same: messages sent to the registered number may reach someone who is not the legitimate account owner.
 
-Không cần giả định đối thủ cầm điện thoại cũ. Trong khoảng thời gian kiểm soát việc nhận liên lạc, họ có thể nhận các SMS hoặc cuộc gọi được định tuyến đến số đó, tùy trạng thái dịch vụ. Hệ thống recovery có thể không trực tiếp quan sát được sự thay đổi này.
+The adversary does not need to hold the old phone. During the window they control message delivery, they can receive SMS messages or calls routed to that number, depending on service state. The recovery system may not directly observe this change.
 
-| Tình huống | Quan hệ với SIM swap | Ý nghĩa đối với recovery |
+| Scenario | Relationship to SIM swap | Implication for recovery |
 | --- | --- | --- |
-| Cấp lại SIM trái phép cho cùng số | Trường hợp chính của bài | Đối thủ có thể nhận mã gửi về số đã đăng ký |
-| Chuyển số trái phép sang nhà cung cấp khác | Cơ chế liên quan, không hoàn toàn đồng nhất | Cũng có thể làm đổi người nhận thông điệp đến số |
-| Người dùng tự thay SIM hoặc chuyển eSIM hợp lệ | Thay đổi hợp pháp | Có thể tạo tín hiệu tương tự; không được mặc định là gian lận |
-| Điện thoại bị đánh cắp | Một mối đe dọa khác, có thể cùng xảy ra | Có thể lộ thêm phiên, ứng dụng hoặc dữ liệu trên thiết bị |
-| Số cũ được cấp cho người mới | Không nhất thiết có hành vi SIM swap | Số còn lưu trong tài khoản có thể không còn thuộc người dùng |
-| Kẻ tấn công biết số điện thoại | Chưa có quyền nhận SMS | Biết định danh không đồng nghĩa kiểm soát kênh |
+| Unauthorized SIM re-issuance for the same number | Primary case of this lesson | Adversary can receive codes sent to the registered number |
+| Unauthorized porting to another carrier | Related mechanism, not strictly identical | Can also change the recipient of messages to the number |
+| Legitimate SIM replacement or eSIM transfer by user | Legitimate change | Can produce similar signals; must not be assumed fraudulent by default |
+| Stolen phone | Different threat, may occur together | May also expose sessions, apps, or data on the device |
+| Old number reassigned to a new subscriber | Not necessarily a SIM swap | Number still stored on the account may no longer belong to the user |
+| Attacker knows the phone number | No SMS reception capability yet | Knowing an identifier does not mean controlling the channel |
 
-eSIM không tự loại bỏ mối đe dọa này. Điểm đang xét là quyết định chuyển quyền phục vụ số và việc hệ thống tài khoản tin vào số đó, chứ không chỉ hình dạng của thẻ SIM.
+An eSIM does not eliminate this threat on its own. What is at issue is the decision to transfer service for the number and the account system's trust in that number, rather than merely the physical form factor of a SIM card.
 
-### 1.1. Các biện pháp có tên gần nhau không bảo vệ cùng một thứ
+### 1.1. Similarly named controls do not protect the same thing
 
-Mã PIN bảo vệ việc sử dụng một SIM vật lý trên thiết bị và kiểm soát chống cấp lại hoặc chuyển số ở nhà cung cấp là những lớp khác nhau. Không nên kết luận “đã bật SIM PIN nên không thể bị SIM swap”.
+A PIN protecting the use of a physical SIM on a device and controls against unauthorized SIM re-issuance or number porting at the carrier are different layers. One must not conclude "SIM PIN is enabled, so SIM swap is impossible."
 
-Các kiểm soát tài khoản viễn thông có thể giảm khả năng bị chuyển quyền trái phép, nhưng dịch vụ tài khoản vẫn cần tự bảo vệ đường recovery. Nó không nên phụ thuộc hoàn toàn vào giả định rằng nhà cung cấp viễn thông luôn nhận diện đúng chủ số.
+Telecom account controls can reduce the likelihood of unauthorized transfer, but the account service must still protect its own recovery path. It should not rely entirely on the assumption that telecom providers always accurately identify the number's owner.
 
-## 2. Đối thủ thực sự có và chưa có những gì?
+## 2. What does the adversary actually have and not have?
 
-Một mô hình hữu ích phải nêu rõ năng lực thay vì dùng nhãn “đã chiếm điện thoại” cho mọi tình huống.
+A useful model states capabilities explicitly instead of applying a blanket "took over the phone" label to every scenario.
 
-### 2.1. Năng lực được giả định
+### 2.1. Assumed capabilities
 
-Trong kịch bản chính, đối thủ:
+In the primary scenario, the adversary:
 
-- Biết hoặc tìm được định danh của tài khoản đích và số điện thoại liên quan.
-- Kiểm soát việc nhận liên lạc đến số đó trong một khoảng thời gian.
-- Có thể gửi yêu cầu recovery như một người dùng ngoài hệ thống.
-- Có thể đọc mã hoặc mở liên kết được gửi đến số qua kênh họ kiểm soát.
-- Có thể phối hợp với dữ liệu đã lộ trước đó, chẳng hạn mật khẩu bị đánh cắp hoặc thông tin cá nhân dễ biết.
+- Knows or discovers the identifier of the target account and its associated phone number.
+- Controls delivery of communications to that number for a period of time.
+- Can submit recovery requests like any external user.
+- Can read codes or open links sent to the number over the channel they control.
+- May combine this with previously exposed data, such as a stolen password or easily obtained personal details.
 
-Quyền kiểm soát số có thể đến từ việc một quy trình tại nhà cung cấp chấp nhận sai yêu cầu thay đổi. Bài học không cần giả định đối thủ đã xâm nhập máy chủ của dịch vụ tài khoản.
+Control over the number may stem from a carrier process wrongly accepting a change request. The lesson does not need to assume the adversary compromised the account service's servers.
 
-### 2.2. Những khả năng không tự phát sinh
+### 2.2. Capabilities that do not arise automatically
 
-| Tài sản hoặc khả năng | Có tự có được chỉ từ SIM swap không? |
+| Asset or capability | Obtained automatically from SIM swap alone? |
 | --- | --- |
-| Mật khẩu tài khoản ứng dụng | Không; có thể bị lấy qua một đường khác hoặc được đặt lại nếu recovery cho phép |
-| Khóa riêng của passkey | Không; quyền nhận SMS không tự xuất được khóa |
-| Bí mật của ứng dụng TOTP | Không; TOTP không được tạo từ quyền sở hữu số điện thoại |
-| Lịch sử SMS trên điện thoại cũ | Không tự được sao chép sang SIM mới |
-| Cookie phiên trên máy tính của nạn nhân | Không tự có; có thể xuất hiện trong một sự cố kết hợp |
-| Mã khôi phục lưu ở nơi độc lập | Không tự có |
-| Quyền đọc email | Không tự có; có thể giành được nếu chính email được khôi phục bằng số điện thoại |
-| Quyền mở khóa mọi dữ liệu trên thiết bị cũ | Không tự có |
+| Application account password | No; may be obtained via another path or reset if recovery permits |
+| Passkey private key | No; receiving SMS does not export the key |
+| TOTP app secret | No; TOTP is not derived from phone number ownership |
+| SMS history on the old phone | Not automatically copied to the new SIM |
+| Session cookies on the victim's computer | Not automatically obtained; may appear in a combined incident |
+| Backup codes stored independently | Not automatically obtained |
+| Email read access | Not automatically obtained; can be gained if the email itself is recovered via phone number |
+| Access to unlock all data on the old device | Not automatically obtained |
 
-Phân biệt này giúp chọn đúng biện pháp. Nếu đối thủ lấy được tài khoản email vì email có fallback SMS, rồi dùng email để khôi phục ứng dụng, đó là **chuỗi phụ thuộc giữa nhiều hệ thống**, không phải SIM mới trực tiếp chứa mọi dữ liệu của người dùng.
+This distinction guides choosing the right controls. If an adversary compromises an email account because email has an SMS fallback, and then uses email to recover the app, that is a **cross-system dependency chain**, not the new SIM directly containing all user data.
 
-## 3. Tài sản và ranh giới tin cậy cần vẽ ra
+## 3. Assets and trust boundaries to map out
 
-Tài sản cần bảo vệ không chỉ là mã OTP. Đích cuối của đối thủ thường là một hoặc nhiều quyền sau:
+Assets to protect go beyond the OTP code. The adversary's ultimate objective is usually one or more of the following privileges:
 
-- Đặt mật khẩu do đối thủ chọn.
-- Gỡ hoặc thay yếu tố MFA đang cản đăng nhập.
-- Đăng ký passkey hoặc yếu tố mới do đối thủ kiểm soát.
-- Đổi email, số điện thoại hoặc mã dự phòng để duy trì quyền truy cập.
-- Nhận phiên đăng nhập và thực hiện các hành động nhạy cảm.
-- Ngăn người dùng hợp pháp tiếp tục khôi phục tài khoản.
+- Setting a password of the adversary's choice.
+- Removing or replacing MFA factors blocking login.
+- Enrolling a new passkey or factor controlled by the adversary.
+- Changing email, phone number, or backup codes to retain access.
+- Obtaining a login session and performing sensitive actions.
+- Preventing the legitimate user from continuing account recovery.
 
-Một hệ thống cần tách các ranh giới sau:
+A system needs to separate the following boundaries:
 
 ```mermaid
 flowchart TD
-    A["Người yêu cầu recovery"] --> B["Dịch vụ tài khoản"]
-    B --> C["Dịch vụ gửi SMS hoặc cuộc gọi"]
-    C --> D["Hạ tầng viễn thông và số đã đăng ký"]
-    D --> E["Người đang nhận được thông điệp"]
-    E --> F["Trình mã hoặc token"]
-    F --> G["Kiểm tra bằng chứng và chính sách recovery"]
-    G --> H["Quyền thay thông tin xác thực hoặc mở phiên"]
-    X["Đối thủ kiểm soát số sau SIM swap"] -.-> E
+    A["Recovery requester"] --> B["Account service"]
+    B --> C["SMS or call delivery service"]
+    C --> D["Telecom infrastructure and registered number"]
+    D --> E["Current recipient of messages"]
+    E --> F["Presents code or token"]
+    F --> G["Evidence check and recovery policy"]
+    G --> H["Authority to change credentials or open session"]
+    X["Adversary controls number after SIM swap"] -.-> E
 ```
 
-Ranh giới nguy hiểm nằm ở bước từ “người này có mã đã gửi qua số điện thoại” sang “người này được thay thế toàn bộ căn cứ xác thực của tài khoản”. Đó là một quyết định của dịch vụ tài khoản, không phải kết luận tự động của mạng viễn thông.
+The dangerous boundary lies in jumping from "this person has the code sent to the phone number" to "this person may replace all authentication credentials of the account." That is a decision of the account service, not an automatic conclusion of the telecom network.
 
-### 3.1. Một số điện thoại có thể giữ nhiều vai trò
+### 3.1. One phone number may hold multiple roles
 
-| Vai trò | Điều cần hiểu |
+| Role | What to understand |
 | --- | --- |
-| Định danh đăng nhập | Nhập số giúp chọn tài khoản, chưa chứng minh quyền sở hữu |
-| Yếu tố MFA qua SMS | Quyền nhận mã là một phần bằng chứng của đường đăng nhập đó |
-| Kênh recovery | Quyền nhận mã có thể được dùng để cấp một quyền khôi phục theo chính sách |
-| Kênh thông báo | Nhận cảnh báo không nhất thiết là một bước xác minh |
-| Kênh hỗ trợ liên hệ | Gọi từ số đó không tự chứng minh đủ quyền đổi yếu tố |
+| Login identifier | Entering the number selects the account; it does not prove ownership |
+| SMS MFA factor | Receiving a code is part of the evidence on that login path |
+| Recovery channel | Receiving a code may be used to grant a recovery permission per policy |
+| Notification channel | Receiving alerts is not necessarily a verification step |
+| Support contact channel | Calling from that number does not by itself prove sufficient authority to change factors |
 
-Nếu một số giữ tất cả vai trò, cùng một sự cố có thể làm yếu nhiều lớp cùng lúc. Không nên đếm SMS xác minh và cuộc gọi đến cùng số là hai bằng chứng độc lập.
+If a single number holds all these roles, a single incident weakens multiple layers simultaneously. Verification SMS and a phone call to the same number must not be counted as two independent pieces of evidence.
 
-## 4. Đường tấn công điển hình qua recovery
+## 4. Typical attack path through recovery
 
-Một chuỗi đe dọa ở mức khái niệm có thể diễn ra như sau:
+A conceptual threat chain can unfold as follows:
 
-1. Đối thủ đã kiểm soát quyền nhận liên lạc đến số điện thoại của nạn nhân.
-2. Họ yêu cầu đặt lại mật khẩu hoặc báo mất MFA, passkey hay thiết bị.
-3. Hệ thống gửi thử thách đến số đang lưu trên tài khoản.
-4. Đối thủ cung cấp mã hợp lệ hoặc token hợp lệ nhận qua số đó.
-5. Backend cấp quyền rộng hơn mức mà bằng chứng thực sự bảo đảm, chẳng hạn gỡ MFA rồi mở phiên đầy đủ.
-6. Đối thủ thêm phương tiện của mình, đổi kênh recovery hoặc duy trì phiên để giữ quyền truy cập.
+1. The adversary has taken control of communication delivery to the victim's phone number.
+2. They request a password reset or report lost MFA, passkey, or device.
+3. The system sends a challenge to the number stored on the account.
+4. The adversary provides the valid code or valid token received via that number.
+5. The backend grants broader authority than the evidence warrants, such as removing MFA and opening a full session.
+6. The adversary adds their own factors, changes recovery channels, or keeps the session to maintain access.
 
-Điểm thất bại ở bước 5 là trọng tâm của mô hình: hệ thống chấp nhận quyền kiểm soát kênh viễn thông như căn cứ đủ để thay thế các yếu tố mà đối thủ chưa có.
+The failure at step 5 is the core of this model: the system accepts telecom channel control as sufficient grounds to replace factors the adversary does not have.
 
-### 4.1. Token đúng vẫn có thể dẫn đến chiếm đoạt
+### 4.1. Valid tokens can still lead to takeover
 
-Giả sử token SMS được sinh ngẫu nhiên an toàn, có thời hạn ngắn, gắn đúng tài khoản và chỉ sử dụng một lần. Các thuộc tính này rất cần thiết, nhưng đối thủ trong mô hình đang nhận token qua đúng kênh mà hệ thống sử dụng.
+Suppose the SMS token is cryptographically random, short-lived, bound to the right account, and single-use. These properties are essential, yet the adversary in this model receives the token over the exact channel the system uses.
 
-Vì vậy:
+Therefore:
 
-- Tăng độ dài token giúp chống đoán, không phân biệt chủ tài khoản với người đã chiếm kênh nhận.
-- Rút ngắn thời hạn giảm cửa sổ sử dụng, không loại bỏ người nhận trái phép đang hoạt động trong cửa sổ đó.
-- Dùng một lần chống phát lại, không bảo đảm người dùng đầu tiên là chủ tài khoản hợp pháp.
-- Mã hóa đường truyền giữa các thành phần không sửa được việc thông điệp được giao đến bên đang kiểm soát số.
+- Increasing token length defends against guessing, not against distinguishing the owner from someone who hijacked the receiving channel.
+- Shortening lifetime narrows the usage window, without excluding an unauthorized recipient active during that window.
+- Single-use prevents replay, without guaranteeing the first user is the legitimate owner.
+- Transport encryption between components does not fix the fact that the message is delivered to the party controlling the number.
 
-Cần bảo vệ cả tính an toàn của token và tính phù hợp của kênh nhận. Hai bài toán không thay thế nhau.
+Both token security and receiving-channel suitability must be protected. The two problems do not replace each other.
 
-### 4.2. Một mã SMS có thể không đủ để tấn công mọi tài khoản
+### 4.2. One SMS code may not suffice to attack every account
 
-Nếu sau đặt lại mật khẩu hệ thống vẫn yêu cầu một yếu tố độc lập mà đối thủ không có, chuỗi tấn công có thể bị chặn tại lần đăng nhập hoặc trước thao tác nhạy cảm.
+If after a password reset the system still requires an independent factor the adversary lacks, the attack chain may be blocked at login or before sensitive operations.
 
-Tuy nhiên, cần xét mọi đường truy cập. Giữ passkey trong cấu hình không giúp chặn đối thủ nếu cùng tài khoản vẫn có đường đăng nhập chỉ bằng mật khẩu vừa đặt lại, hoặc hỗ trợ cho phép gỡ passkey bằng chính SMS đó.
+However, every access path must be checked. Keeping a passkey configured does not block an adversary if the same account still has a password-only login path using the reset password, or if support allows removing the passkey with that same SMS.
 
-## 5. Phân tích từng cấu hình thay vì chỉ hỏi “có SMS không?”
+## 5. Analyzing each configuration rather than just asking "is SMS used?"
 
-| Cấu hình | Tác động của việc chiếm số | Câu hỏi cần trả lời |
+| Configuration | Impact of number takeover | Questions to answer |
 | --- | --- | --- |
-| Số chỉ dùng làm định danh, không nhận bí mật hay cấp quyền | Chưa trực tiếp mở ra đường recovery bằng SMS | Các luồng hỗ trợ có âm thầm dùng số làm bằng chứng không? |
-| Đăng nhập chỉ bằng OTP SMS | Đối thủ có thể đáp ứng căn cứ đăng nhập đó | Có cần thay cơ chế xác thực cho mức rủi ro của tài khoản không? |
-| Mật khẩu kết hợp SMS MFA | Chiếm số làm mất tính bảo vệ của thành phần SMS trong kịch bản này | Đối thủ có hoặc có thể đặt lại mật khẩu bằng đường nào? |
-| Đặt lại mật khẩu bằng SMS, vẫn bắt buộc yếu tố độc lập | Đối thủ có thể đổi mật khẩu nhưng chưa chắc đăng nhập được | Có thể gây gián đoạn; yếu tố độc lập có bị gỡ qua fallback khác không? |
-| Mất MFA được xử lý chỉ bằng SMS | Đối thủ có thể xin thay yếu tố chưa từng sở hữu | Bằng chứng nào khác hoặc quyền hạn nào ngăn việc thay trái phép? |
-| Đăng nhập bằng passkey, recovery toàn bộ bằng SMS | Đối thủ nhắm vào fallback thay vì khóa riêng | SMS có thể cấp quyền thêm passkey hoặc mở phiên đầy đủ không? |
-| SMS kết hợp cuộc gọi đến cùng số | Cả hai có thể cùng phụ thuộc số bị chiếm | Có đang nhầm nhiều bước với nhiều căn cứ độc lập không? |
-| Email kết hợp SMS nhưng email cũng khôi phục được bằng số đó | Có thể hình thành chuỗi chiếm email rồi ứng dụng | Hai đường bằng chứng độc lập đến mức nào trước đối thủ này? |
+| Number used only as identifier, never receives secrets or grants authority | Does not directly open an SMS recovery path | Do support flows silently use the number as evidence? |
+| SMS OTP-only login | Adversary can satisfy that login factor | Should the authentication mechanism change for the account's risk level? |
+| Password combined with SMS MFA | Number takeover removes the SMS component's protection in this scenario | Does the adversary have, or can they reset, the password via another path? |
+| Password reset via SMS while still requiring an independent factor | Adversary can change the password but may not be able to log in | Can cause disruption; can the independent factor be removed via another fallback? |
+| Lost MFA handled solely via SMS | Adversary can request replacing a factor they never held | What other evidence or authority blocks unauthorized replacement? |
+| Passkey login, full recovery via SMS | Adversary targets the fallback instead of the private key | Can SMS grant permission to add a passkey or open a full session? |
+| SMS combined with voice call to the same number | Both may depend on the hijacked number | Are multiple steps being mistaken for independent evidence? |
+| Email combined with SMS where email is also recoverable by that number | Can form a chain to take over email then the app | How independent are the two evidence paths against this adversary? |
 
-Tác động phải bao gồm cả mất quyền truy cập. Ngay cả khi đối thủ chưa vượt được MFA, một lần đặt lại mật khẩu trái phép vẫn có thể làm gián đoạn người dùng hoặc trở thành bước chuẩn bị cho đợt tấn công tiếp theo.
+Impact assessment must include loss of access. Even when the adversary cannot bypass MFA, an unauthorized password reset can still disrupt the user or serve as preparation for a follow-on attack.
 
-## 6. Viết các phát biểu đe dọa có điều kiện rõ
+## 6. Writing clear conditional threat statements
 
-Thay vì ghi “SMS không an toàn”, hãy ghi tiền đề, hành động được phép bởi thiết kế hiện tại và hậu quả.
+Instead of writing "SMS is insecure," document the preconditions, the actions allowed by the current design, and the consequences.
 
-| Phát biểu đe dọa | Tiền đề | Hậu quả nếu không có kiểm soát khác |
+| Threat statement | Precondition | Consequence without other controls |
 | --- | --- | --- |
-| Chiếm số để đặt mật khẩu mới | SMS đủ quyền đặt lại mật khẩu | Đối thủ thay bí mật mà chủ tài khoản dùng để đăng nhập |
-| Chiếm số để gỡ MFA | Luồng mất MFA chấp nhận SMS là căn cứ duy nhất | Yếu tố độc lập bị vô hiệu hóa qua fallback |
-| Chiếm số để đăng ký passkey mới | Quyền recovery bằng SMS cho phép thêm phương tiện | Đối thủ có phương tiện đăng nhập bền vững của riêng mình |
-| Chiếm số rồi chiếm hộp thư | Hộp thư có recovery dựa trên số đó | Đối thủ lấy thêm một kênh dùng để khôi phục ứng dụng khác |
-| Chiếm số để thao túng hỗ trợ | Nhân viên coi mã SMS hoặc cuộc gọi là đủ quyền đổi yếu tố | Đường thủ công bỏ qua chính sách của luồng tự động |
-| Giữ quyền sau khi chủ số lấy lại dịch vụ | Phiên, phương tiện và thay đổi trái phép chưa bị xử lý | Khôi phục quyền nhận SMS chưa chấm dứt việc chiếm tài khoản |
+| Hijack number to set a new password | SMS has sufficient authority to reset the password | Adversary replaces the secret the owner uses to log in |
+| Hijack number to remove MFA | Lost-MFA flow accepts SMS as sole evidence | Independent factor is disabled via fallback |
+| Hijack number to enroll a new passkey | SMS recovery authority allows adding factors | Adversary gains their own persistent login method |
+| Hijack number then take over mailbox | Mailbox has recovery based on that number | Adversary gains another channel used to recover other apps |
+| Hijack number to manipulate support | Staff treat SMS code or call as sufficient authority to change factors | Manual path bypasses automated flow policy |
+| Retain access after owner recovers phone service | Sessions, factors, and unauthorized changes remain unhandled | Restoring SMS reception does not end the account takeover |
 
-Có thể dùng mẫu mô tả sau trong tài liệu thiết kế:
+The following template can be used in design documents:
 
 ```text
-Đối thủ: người đang kiểm soát số điện thoại đã đăng ký
-Tài sản: quyền thay yếu tố MFA của tài khoản
-Tiền đề: SMS được dùng làm căn cứ duy nhất cho luồng mất MFA
-Ranh giới bị vượt: quyền nhận mã -> quyền thay phương tiện xác thực
-Tác động: đăng ký yếu tố mới do đối thủ kiểm soát
-Kiểm soát cần đánh giá: căn cứ độc lập, phạm vi quyền và xử lý sau thay đổi
-Rủi ro còn lại: không thể bảo đảm an toàn chỉ bằng cách làm token khó đoán hơn
+Adversary: party currently controlling the registered phone number
+Asset: authority to replace the account's MFA factor
+Precondition: SMS is used as the sole basis for the lost-MFA flow
+Boundary crossed: ability to receive a code -> authority to change authentication methods
+Impact: enrollment of a new factor controlled by the adversary
+Controls to evaluate: independent evidence, permission scope, and post-change handling
+Residual risk: safety cannot be ensured merely by making tokens harder to guess
 ```
 
-Mẫu này buộc đội thiết kế nêu đúng điều kiện. Một tài khoản không dùng SMS để cấp bất kỳ quyền nào không có cùng đường đe dọa với tài khoản cho phép SMS thay toàn bộ yếu tố.
+This template forces the design team to specify exact conditions. An account that never uses SMS to grant any authority does not share the same threat path as an account allowing SMS to replace all factors.
 
-## 7. Kiểm soát ở trước và trong luồng khôi phục
+## 7. Controls before and inside the recovery flow
 
-### 7.1. Bảo vệ việc gắn hoặc đổi số điện thoại
+### 7.1. Protecting attachment or modification of the phone number
 
-Một số được xác minh là nhận được mã chưa chắc đã được phép trở thành kênh recovery của tài khoản.
+A number verified as able to receive a code is not automatically entitled to become an account recovery channel.
 
-Việc thêm, đổi hoặc xóa kênh cần được cấp quyền trong một ngữ cảnh phù hợp. Với thay đổi nhạy cảm, hệ thống có thể yêu cầu xác thực lại bằng phương tiện còn tin cậy, áp dụng kiểm soát theo rủi ro và thông báo qua kênh đã đăng ký trước.
+Adding, changing, or removing channels must be authorized within an appropriate context. For sensitive changes, the system may require reauthentication using a still-trusted factor, apply risk-based controls, and notify via previously registered channels.
 
-Nếu một session yếu có thể đổi số rồi dùng số mới để đáp ứng recovery, hệ thống tạo ra một vòng bằng chứng: đối thủ tự gắn kênh của mình rồi dùng nó để chứng minh quyền sở hữu.
+If a weak session can change the number and then use the new number to satisfy recovery, the system creates an evidence loop: the adversary attaches their own channel and uses it to prove ownership.
 
-Cần xác định cả tác động tới giao dịch đang mở. Khi số hoặc trạng thái bảo mật thay đổi, những quyền recovery dựa trên cấu hình cũ phải được kiểm tra, thu hồi hoặc giữ lại theo một quyết định rõ ràng.
+Impact on open transactions must also be defined. When a number or security state changes, recovery permissions grounded in the old configuration must be rechecked, revoked, or retained by explicit decision.
 
-### 7.2. Chọn căn cứ phù hợp với đối thủ đang xét
+### 7.2. Choosing evidence aligned with the adversary in scope
 
-Một phương tiện còn hợp lệ có khả năng chứng minh quyền sử dụng khóa đã đăng ký, hoặc một mã dự phòng được lưu ở nơi độc lập, có thể giúp chặn đối thủ chỉ kiểm soát số điện thoại.
+A remaining valid factor capable of proving possession of a registered key, or backup codes stored independently, can help block an adversary who only controls the phone number.
 
-Không nên gọi căn cứ là độc lập chỉ vì nó có tên khác:
+Evidence must not be called independent merely because it has a different name:
 
-- Mã dự phòng lưu trong hộp thư vừa bị chiếm qua số điện thoại có thể không còn độc lập.
-- Passkey có thể không bị lộ chỉ từ SIM swap, nhưng đường khôi phục tài khoản đồng bộ cần được xét nếu hệ thống phụ thuộc vào nó.
-- Câu hỏi dựa trên dữ liệu cá nhân dễ biết không tạo ra một bí mật mạnh chỉ vì được hỏi sau SMS.
-- Một cuộc gọi đến cùng số bị chiếm không khôi phục lại tính độc lập đã mất.
+- Backup codes saved inside a mailbox just taken over via the phone number may no longer be independent.
+- A passkey may not be exposed by a SIM swap alone, yet its sync account recovery must be evaluated if the system depends on it.
+- Questions based on easily known personal data do not create a strong secret merely by being asked after SMS.
+- A phone call to the same hijacked number does not restore lost independence.
 
-Độ mạnh của recovery cần được đánh giá theo toàn bộ quan hệ phụ thuộc và quyền được cấp, không chỉ theo số bước giao diện.
+Recovery strength must be evaluated across the full dependency graph and granted permissions, not just the number of UI steps.
 
-### 7.3. Giới hạn quyền khi vẫn cần hỗ trợ SMS
+### 7.3. Scoping permissions when SMS must still be supported
 
-Nếu sản phẩm chấp nhận SMS cho một phần recovery, cần mô tả phạm vi cụ thể. Chẳng hạn, bằng chứng có thể đủ để bắt đầu một giao dịch giới hạn, nhưng chưa đủ để gỡ MFA, đổi email hoặc mở quyền giao dịch nhạy cảm.
+If the product accepts SMS for part of recovery, the exact scope must be specified. For example, the evidence might suffice to initiate a restricted case, yet remain insufficient to remove MFA, change email, or unlock sensitive transactions.
 
-Ngữ cảnh recovery nên gắn với tài khoản, mục đích, thời hạn, bằng chứng đã kiểm tra và tập thao tác được phép. Không chuyển một lần nhập mã thành cờ `authenticated = true` mà mọi API đều chấp nhận.
+The recovery context should bind to the account, purpose, expiration, verified evidence, and allowed set of operations. Do not turn a single code entry into an `authenticated = true` flag accepted by every API.
 
-Cũng không ghi nhận session là đã xác thực bằng passkey hoặc MFA độc lập nếu căn cứ thực tế chỉ là SMS. Mức bảo đảm và độ mới của xác thực phải phản ánh điều đã xảy ra.
+Nor should a session be recorded as authenticated via passkey or independent MFA when the actual basis was only SMS. Assurance level and authentication recency must reflect what actually occurred.
 
-Giới hạn một số thao tác sau recovery có thể giảm tác động, nhưng không bù được mọi thiệt hại. Nếu đối thủ đã đọc dữ liệu bí mật trong phiên đầy đủ, khóa chức năng chuyển tiền không thu hồi được dữ liệu đã lộ.
+Restricting certain post-recovery actions can mitigate impact, though it cannot undo all harm. If the adversary already read confidential data in a full session, blocking money transfers does not retrieve leaked data.
 
-### 7.4. Trì hoãn và thông báo là biện pháp bổ trợ
+### 7.4. Delays and notifications are supplementary controls
 
-Một khoảng chờ cho thay đổi nhạy cảm có thể tạo thời gian phát hiện hoặc phản ứng. Nhưng thời gian trôi qua không tự chứng minh chủ tài khoản đã đồng ý.
+A waiting period for sensitive changes can create time for detection or response. However, elapsed time does not by itself prove the account owner consented.
 
-Thông báo nên được gửi qua các kênh phù hợp còn được tin cậy, thay vì chỉ gửi SMS đến chính số đang bị nghi ngờ. Một phiên ứng dụng còn hợp lệ hoặc email đã đăng ký có thể hỗ trợ phát hiện, nhưng phải xét cả khả năng chúng cũng bị xâm nhập.
+Notifications should be delivered through appropriate still-trusted channels rather than sending SMS solely to the suspected number. An active valid app session or registered email may aid detection, though the possibility of their compromise must also be weighed.
 
-Không nhận được phản đối không có nghĩa yêu cầu là hợp pháp. Người dùng có thể chưa có mạng, mất thiết bị hoặc chưa đọc thông báo.
+Receiving no objection does not mean the request is legitimate. The user may be offline, without their device, or have not read the notification.
 
-### 7.5. Đường hỗ trợ phải giữ cùng ranh giới quyền
+### 7.5. Support channels must preserve the same permission boundaries
 
-Nếu luồng tự động yêu cầu căn cứ độc lập nhưng nhân viên hỗ trợ được gỡ MFA chỉ vì người gọi nhận được SMS, đối thủ sẽ chọn đường hỗ trợ.
+If the automated flow requires independent evidence while support staff can remove MFA solely because a caller receives SMS, the adversary will choose the support path.
 
-Quy trình thủ công cần xác định bằng chứng, thẩm quyền phê duyệt, phạm vi thao tác và dấu vết kiểm tra. Không để cảm giác khẩn cấp hoặc việc người gọi biết nhiều thông tin cá nhân thay thế chính sách.
+Manual processes need defined evidence, approval authority, operation scope, and audit trails. Do not let a sense of urgency or the caller knowing personal details override policy.
 
-## 8. Tín hiệu phát hiện và giới hạn của chúng
+## 8. Detection signals and their limits
 
-Một số hệ thống có thể có thông tin từ nhà cung cấp về thay đổi SIM, chuyển số hoặc đặc điểm liên quan. Khả năng truy cập, độ trễ, độ bao phủ và ý nghĩa của dữ liệu phụ thuộc tích hợp cụ thể; không nên thiết kế như thể tín hiệu luôn có và luôn chính xác.
+Some systems can obtain carrier data regarding SIM changes, number porting, or related attributes. Availability, latency, coverage, and semantics of such data depend on the specific integration; systems should not be designed as though signals are always present and accurate.
 
-| Tín hiệu | Giá trị có thể có | Giới hạn |
+| Signal | Potential value | Limitations |
 | --- | --- | --- |
-| Thay đổi SIM hoặc chuyển số gần đây, nếu có dữ liệu đáng tin cậy | Gợi ý cần kiểm tra thêm trước recovery nhạy cảm | Có thay đổi hợp pháp; dữ liệu có thể thiếu hoặc đến muộn |
-| Recovery ngay sau thay đổi số trong ứng dụng | Gợi ý chuỗi thay đổi đáng kiểm tra | Không tự chứng minh gian lận; phải xét ngữ cảnh cấp quyền đổi số |
-| Thiết bị hoặc phiên mới | Cho biết yêu cầu khác lịch sử quan sát | Người dùng thật cũng có thể vừa mất thiết bị |
-| Nhiều yêu cầu hoặc thử mã bất thường | Hỗ trợ phát hiện lạm dụng và tự động hóa | Đối thủ có thể thử ít, còn người dùng thật có thể retry |
-| Mất dịch vụ di động được người dùng báo cáo | Có thể liên quan việc số bị chuyển quyền | Nhiều lỗi mạng hoặc thiết bị khác cũng gây triệu chứng tương tự |
-| Đổi yếu tố rồi đổi kênh recovery liên tiếp | Gợi ý hành vi duy trì quyền kiểm soát | Cần đánh giá cả các thao tác hợp pháp sau mất thiết bị |
+| Recent SIM change or port, if reliable data exists | Suggests extra verification before sensitive recovery | Legitimate changes occur; data may be missing or delayed |
+| Recovery immediately after in-app number change | Suggests a change sequence worth inspecting | Does not prove fraud by itself; must check context that authorized the number change |
+| New device or session | Indicates request differs from observed history | Legitimate users may also have just lost a device |
+| Abnormal request volume or code attempts | Helps detect abuse and automation | Adversaries may try sparingly, while real users may retry |
+| User-reported loss of mobile service | May relate to number transfer | Many network or device failures cause similar symptoms |
+| Sequential factor change and recovery channel change | Suggests persistence-establishing behavior | Must also evaluate legitimate post-device-loss actions |
 
-Không có tín hiệu SIM swap không đồng nghĩa không có SIM swap. Cũng không nên từ chối mọi người vừa thay SIM mà không có hướng xử lý phù hợp.
+Absence of a SIM swap signal does not mean no SIM swap occurred. Nor should everyone who recently replaced a SIM be denied without a viable resolution path.
 
-Tín hiệu rủi ro có thể dẫn đến xác minh bổ sung, giữ quyền ở phạm vi hẹp, trì hoãn thay đổi hoặc chuyển thẩm định theo chính sách. Nó không nên trở thành cách bỏ qua bằng chứng chỉ vì điểm rủi ro thấp.
+Risk signals can lead to additional verification, keeping authority narrowly scoped, delaying changes, or routing for review per policy. They should not become a way to skip required evidence merely because a risk score is low.
 
-Một IP quen thuộc hoặc vị trí gần lịch sử sử dụng không phục hồi độ tin cậy của SMS khi đối thủ đang kiểm soát số. Những dữ liệu đó chỉ bổ sung ngữ cảnh.
+A familiar IP or location near usage history does not restore trust in SMS when an adversary controls the number. Those details only add context.
 
-## 9. Nhật ký cần giúp tái dựng chuỗi thay đổi
+## 9. Logs must enable reconstructing the change chain
 
-Khi điều tra, câu hỏi không chỉ là “OTP có đúng không?” mà là “bằng chứng nào đã cấp quyền gì, và quyền đó đã làm thay đổi những gì?”.
+During an investigation, the question is not only "was the OTP valid?" but "what evidence granted what authority, and what did that authority change?"
 
-Các loại sự kiện hữu ích gồm:
+Useful event types include:
 
-- Khởi tạo recovery, mục đích và định danh giao dịch.
-- Loại kênh đã dùng, tham chiếu kênh và phiên bản cấu hình liên quan.
-- Kết quả kiểm tra bằng chứng, điều kiện chính sách và lý do chuyển bước.
-- Tín hiệu về thay đổi số hoặc SIM nếu có, kèm nguồn và thời điểm quan sát.
-- Quyền recovery được cấp, phạm vi, thời hạn và việc kết thúc quyền.
-- Phương tiện nào được thêm, thay thế hoặc thu hồi.
-- Kênh recovery nào được đổi và session nào được xử lý.
-- Thông báo đã được lập lịch, gửi hoặc thất bại ở mốc nào.
+- Recovery initiation, purpose, and transaction identifier.
+- Channel type used, channel reference, and relevant configuration version.
+- Evidence check outcomes, policy conditions, and transition reasons.
+- Number or SIM change signals if available, with source and observation timestamp.
+- Granted recovery authority, scope, expiration, and termination.
+- Which factors were added, replaced, or revoked.
+- Which recovery channels were modified and which sessions were handled.
+- Notifications scheduled, sent, or failed at each stage.
 
-Không cần ghi OTP, token nguyên vẹn, mật khẩu hoặc bí mật của mã dự phòng để có dấu vết này. Số điện thoại và dữ liệu tương quan cũng cần quyền truy cập và thời hạn lưu phù hợp.
+There is no need to log OTPs, raw tokens, passwords, or backup code secrets to maintain this trail. Phone numbers and correlation data also require appropriate access controls and retention limits.
 
-Phải phân biệt sự kiện do hệ thống trực tiếp kiểm tra với lời khai. Ví dụ, “người dùng báo mất SIM” không có cùng ý nghĩa với “nhà cung cấp trả về thông tin thay đổi SIM tại thời điểm X”, và thông tin nhà cung cấp cũng không tự chứng minh yêu cầu là gian lận.
+Events directly verified by the system must be distinguished from claims. For example, "user reported lost SIM" does not carry the same meaning as "carrier returned a SIM change event at time X," and carrier information does not by itself prove a request is fraudulent.
 
-## 10. Ví dụ: passkey mạnh bị vượt qua bằng fallback yếu
+## 10. Example: Strong passkey bypassed via weak fallback
 
-Giả sử tài khoản của Minh đăng nhập bằng passkey. Sản phẩm có một đường “Tôi mất mọi thiết bị”, trong đó SMS về số đã đăng ký đủ để thêm passkey mới và tạo phiên đầy đủ.
+Suppose Minh's account logs in with a passkey. The product includes an "I lost all devices" path where an SMS to the registered number suffices to add a new passkey and open a full session.
 
-### 10.1. Diễn tiến của thiết kế có lỗ hổng
+### 10.1. Progression of the vulnerable design
 
-| Mốc | Điều xảy ra | Nhận định bảo mật |
+| Time | What happens | Security assessment |
 | --- | --- | --- |
-| T0 | Minh có passkey và số điện thoại đã đăng ký | Đây là cấu hình trước sự cố |
-| T1 | Đối thủ nhận được liên lạc đến số sau một thay đổi trái phép | Chưa chứng minh đối thủ có khóa passkey |
-| T2 | Đối thủ bắt đầu luồng mất thiết bị | Chỉ là một yêu cầu do người ngoài gửi |
-| T3 | Đối thủ nhập đúng mã SMS | Hệ thống kiểm tra được bí mật gửi qua số, chưa xác lập mọi quyền khác |
-| T4 | Backend cho thêm passkey và mở phiên đầy đủ | Fallback biến quyền kiểm soát số thành quyền kiểm soát tài khoản |
-| T5 | Đối thủ đổi kênh recovery hoặc duy trì session | Việc chiếm tài khoản có thể tiếp tục sau khi Minh lấy lại số |
+| T0 | Minh has a passkey and a registered phone number | Pre-incident configuration |
+| T1 | Adversary receives communications to the number after an unauthorized change | Does not prove adversary holds the passkey key |
+| T2 | Adversary initiates the lost-device flow | Merely a request submitted by an external party |
+| T3 | Adversary enters the valid SMS code | System verified a secret sent via the number; has not established all other rights |
+| T4 | Backend allows adding a passkey and opens a full session | Fallback turns number control into account control |
+| T5 | Adversary changes recovery channel or maintains session | Account takeover can persist after Minh recovers the number |
 
-Đối thủ không phá cơ chế mật mã của passkey. Họ đi qua một đường được sản phẩm cho phép để thay thế phương tiện mà mình không có.
+The adversary did not break the passkey's cryptography. They took a product-permitted path to replace the factor they lacked.
 
-### 10.2. Một phương án chính sách chặn đối thủ này
+### 10.2. A policy approach that blocks this adversary
 
-Giả sử sản phẩm quy định rằng SMS chỉ là một phần đầu vào của luồng mất thiết bị. Để thêm passkey mới, người dùng cần một căn cứ còn được chấp nhận và độc lập với số trong kịch bản này, hoặc một quy trình thẩm định có bảo đảm được xác định trước.
+Suppose the product specifies that SMS is only one input to the lost-device flow. To add a new passkey, the user needs an accepted remaining factor independent of the number in this scenario, or a pre-defined review process with defined assurance.
 
-Tại T3, đối thủ chỉ có mã SMS nên chưa được cấp quyền đăng ký passkey. Hệ thống có thể tiếp tục yêu cầu bước phù hợp hoặc từ chối nếu không đủ bằng chứng. Nó không tự chuyển sang xác minh yếu hơn để hoàn thành yêu cầu.
+At T3, the adversary only has an SMS code and therefore is not granted authority to enroll a passkey. The system may require the appropriate next step or reject if evidence is insufficient. It does not automatically fall back to weaker verification to complete the request.
 
-Nếu Minh thật sự mất mọi căn cứ, khả năng khôi phục có thể bị hạn chế. Đây là đánh đổi cần được sản phẩm giải thích từ lúc người dùng đăng ký phương án dự phòng, thay vì hứa mọi tài khoản đều lấy lại được chỉ bằng một số điện thoại.
+If Minh truly lost every factor, recoverability may be restricted. That trade-off should be explained by the product when users enroll backup methods, rather than promising every account can be recovered using a single phone number.
 
-### 10.3. Không biến phòng vệ thành cách khóa người dùng
+### 10.3. Do not turn defense into user lockout
 
-Một yêu cầu SMS chưa được xác minh không nên tự xóa passkey hoặc khóa mọi session của Minh. Nếu làm như vậy, chỉ cần biết số điện thoại cũng có thể gây gián đoạn.
+An unverified SMS request should not automatically delete Minh's passkey or lock all of Minh's sessions. Doing so would allow anyone who knows the phone number to cause disruption.
 
-Phòng vệ cần chặn việc cấp quyền không đủ căn cứ, đồng thời tránh tạo ra tác động phá hoại từ một yêu cầu công khai chưa được tin cậy.
+Defenses must block granting authority without sufficient basis while avoiding destructive side effects from untrusted public requests.
 
-## 11. Khi người dùng báo đã bị chiếm số và tài khoản
+## 11. When a user reports both their number and account were compromised
 
-Xử lý sự cố cần tách việc lấy lại dịch vụ viễn thông khỏi việc lấy lại quyền kiểm soát tài khoản ứng dụng.
+Incident response must separate recovering telecom service from recovering application account control.
 
-### 11.1. Không tiếp tục tin duy nhất kênh bị nghi ngờ
+### 11.1. Do not continue trusting only the suspected channel
 
-Nếu số đang bị chiếm quyền, gửi thêm mã đến chính số đó có thể tiếp tục cấp lợi thế cho đối thủ. Cần chuyển sang một đường đã được chính sách cho phép và có căn cứ khác phù hợp, chẳng hạn phương tiện xác thực còn an toàn hoặc quy trình tổ chức đã được ủy quyền.
+If the number is compromised, sending more codes to that same number may keep giving the adversary an advantage. Switch to a policy-permitted path with another suitable basis, such as a still-safe authentication factor or an authorized organizational process.
 
-Người dùng có thể cần làm việc với nhà cung cấp để xử lý quyền phục vụ số. Nhưng việc một người lại nhận được SMS không tự chứng minh mọi thay đổi tài khoản trước đó là hợp pháp hoặc mọi session của đối thủ đã mất hiệu lực.
+The user may need to work with their carrier to restore service for the number. However, regaining SMS reception does not prove previous account changes were legitimate or that all adversary sessions have expired.
 
-### 11.2. Rà soát những gì đối thủ đã thay đổi
+### 11.2. Review what the adversary changed
 
-Phạm vi xử lý có thể bao gồm:
+Remediation scope may include:
 
-- Mật khẩu bị đặt lại và yếu tố mới được thêm trái phép.
-- Passkey, MFA hoặc kênh recovery đã bị sửa.
-- Token recovery, mã dự phòng và quyền tạm thời còn có thể sử dụng.
-- Session, refresh token và thiết bị được tin cậy mà đối thủ có thể giữ.
-- Hành động nhạy cảm đã xảy ra trong thời gian bị chiếm quyền.
+- Passwords reset and new factors added without authorization.
+- Passkeys, MFA, or recovery channels modified.
+- Recovery tokens, backup codes, and temporary grants still usable.
+- Sessions, refresh tokens, and trusted devices the adversary may hold.
+- Sensitive actions that occurred during the compromise window.
 
-Chỉ đổi mật khẩu có thể chưa đủ. Một passkey do đối thủ thêm hoặc một session còn hợp lệ có thể tiếp tục cấp quyền theo cách không phụ thuộc mật khẩu mới.
+Changing the password alone may be insufficient. A passkey added by the adversary or a still-valid session can continue granting access independently of the new password.
 
-Không nhất thiết xóa mọi phương tiện còn an toàn. Cần phân biệt phương tiện của người dùng với phương tiện bị lộ hoặc được thêm trái phép, rồi áp dụng chính sách xử lý sự cố tương ứng.
+Not all still-safe factors must necessarily be deleted. Distinguish the user's factors from those compromised or added without authorization, and apply incident handling policy accordingly.
 
-### 11.3. Thu hồi phải có tác dụng ở nơi thực thi truy cập
+### 11.3. Revocation must take effect where access is enforced
 
-Một cờ “đã thu hồi” trong dịch vụ tài khoản chưa chắc làm mọi API ngừng chấp nhận token cũ. Cần kiểm tra cơ chế session, refresh token, access token và các lớp cache theo kiến trúc thực tế.
+A "revoked" flag in the account service does not guarantee every API stops accepting old tokens. Sessions, refresh tokens, access tokens, and caching layers must be checked against the actual architecture.
 
-Nếu chỉ thu hồi refresh token, access token đã phát hành có thể còn được chấp nhận cho tới khi hết hạn hoặc bị chặn bằng cơ chế khác. Mốc hoàn tất xử lý phải phản ánh bảo đảm mà hệ thống thực sự thực thi.
+If only refresh tokens are revoked, already-issued access tokens may remain accepted until expiration or until blocked by another mechanism. Completion milestones must reflect the guarantees the system actually enforces.
 
-Đồng thời, kết quả recovery cần cho biết phần nào đã hoàn tất, phần nào còn chờ. Không gọi sự cố đã được xử lý hoàn toàn chỉ vì người dùng vừa nhận lại một mã SMS.
+At the same time, the recovery outcome should indicate what is completed and what remains pending. Do not mark an incident fully resolved merely because the user just received an SMS code again.
 
-## 12. Các tình huống cần đưa vào đặc tả bảo vệ
+## 12. Scenarios to include in the protection specification
 
-| Tình huống | Hành vi cần xác định |
+| Scenario | Behavior to specify |
 | --- | --- |
-| Đối thủ có số nhưng không có yếu tố độc lập | Không tự cấp quyền thay mọi yếu tố chỉ vì SMS đúng |
-| Tài khoản còn một passkey hợp lệ | Cho phép đường sử dụng phương tiện còn an toàn theo chính sách, không ép sang fallback yếu hơn |
-| SMS và cuộc gọi cùng về một số | Không coi là hai căn cứ độc lập trước đối thủ chiếm số |
-| Email có thể được khôi phục bằng cùng số | Xét chuỗi phụ thuộc thay vì mặc định email là lớp tách biệt |
-| Có tín hiệu thay SIM nhưng người dùng thay hợp pháp | Có hướng xác minh bổ sung hoặc xử lý phù hợp, tránh từ chối vô điều kiện |
-| Không có dữ liệu thay SIM từ nhà cung cấp | Không xem việc thiếu tín hiệu là bằng chứng an toàn |
-| Đối thủ gửi nhiều yêu cầu recovery | Giới hạn lạm dụng và thông báo, không tự hủy mọi đường truy cập hợp lệ |
-| Số đã được lấy lại nhưng đối thủ còn session | Tiếp tục xử lý quyền và thay đổi trái phép trong ứng dụng |
-| Nhân viên hỗ trợ nhận yêu cầu gỡ MFA bằng SMS | Giữ ranh giới bằng chứng, thẩm quyền và ghi nhận như đường tự động |
-| Token SMS đủ mạnh nhưng giao cho đối thủ | Thừa nhận đây là lỗi căn cứ hoặc phạm vi quyền, không giải quyết chỉ bằng đổi định dạng token |
+| Adversary holds the number but lacks an independent factor | Do not automatically grant authority to replace all factors based solely on a valid SMS |
+| Account still has a valid passkey | Provide a path to use the still-safe factor per policy rather than forcing a weaker fallback |
+| SMS and voice call go to the same number | Do not count as two independent grounds against a number-hijacking adversary |
+| Email can be recovered via the same number | Examine the dependency chain instead of assuming email is a separate layer |
+| SIM change signal appears for a legitimate user change | Provide additional verification or suitable handling; avoid unconditional rejection |
+| No SIM change data from the carrier | Do not treat absence of signal as proof of safety |
+| Adversary sends many recovery requests | Rate-limit abuse and notify; do not auto-destroy all legitimate access paths |
+| Number recovered while adversary still holds sessions | Continue handling unauthorized permissions and changes inside the application |
+| Support staff receives request to remove MFA via SMS | Preserve evidence boundaries, authority, and logging just like automated paths |
+| Strong SMS token delivered to the adversary | Recognize this as an evidence or scope flaw, not solved merely by changing token format |
 
-Một mô hình đe dọa tốt phải trả lời được: **nếu đối thủ nhận được mọi SMS và cuộc gọi đến số đã đăng ký trong một khoảng thời gian, họ có thể thay những yếu tố nào, mở những phiên nào và giữ lại quyền gì sau đó?**
+A good threat model must answer: **if an adversary receives every SMS and call sent to the registered number over a period of time, which factors can they replace, which sessions can they open, and what authority can they retain afterwards?**
 
-Câu trả lời giúp tìm đúng điểm cần bảo vệ: quan hệ giữa số điện thoại và tài khoản, phạm vi quyền mà recovery cấp, sự độc lập của bằng chứng và việc chấm dứt quyền truy cập sau sự cố. SMS hợp lệ chỉ là một kết quả kiểm tra; quyền kiểm soát tài khoản phải được quyết định bằng toàn bộ chính sách tương ứng với mối đe dọa này.
+The answer pinpoints the exact areas to protect: the relationship between phone number and account, the scope of authority recovery grants, the independence of evidence, and post-incident access termination. A valid SMS is only one check result; account control must be decided by the full policy aligned with this threat.

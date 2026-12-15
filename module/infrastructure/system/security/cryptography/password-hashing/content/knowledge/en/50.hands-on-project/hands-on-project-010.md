@@ -1,111 +1,111 @@
-# Hoàn thiện hồ sơ password security
+# Finalizing the Password Security Dossier
 
-## Mục tiêu dự án
+## Project Objective
 
-Bạn là kỹ sư phụ trách bảo mật tài khoản cho một dịch vụ web có đăng ký, đăng nhập và đặt lại mật khẩu. Nhóm phát triển cần một hồ sơ kỹ thuật đủ rõ để triển khai, vận hành và kiểm tra việc lưu trữ mật khẩu.
+You are the engineer responsible for account security of a web service supporting registration, login, and password reset. The development team needs a technical dossier clear enough to implement, operate, and audit password storage.
 
-Trong dự án này, bạn sẽ đưa ra quyết định về thuật toán băm, tham số chi phí, cấu trúc dữ liệu, luồng xác minh, nâng cấp hash cũ và các kiểm soát bảo vệ đăng nhập. Kết quả là một **hồ sơ password security** có thể bàn giao cho lập trình viên và người vận hành.
+In this project, you will make decisions on the hashing algorithm, cost parameters, data structures, verification flow, legacy hash upgrades, and login protection controls. The deliverable is a **password security dossier** ready to hand over to developers and operators.
 
-Sau khi hoàn thành, bạn cần có thể:
+Upon completion, you must be able to:
 
-- Giải thích vì sao mật khẩu phải được băm bằng hàm chuyên dụng thay vì mã hóa hoặc SHA-256 thông thường.
-- Chọn và biện minh cho Argon2id, bcrypt, scrypt hoặc PBKDF2 theo yêu cầu hệ thống.
-- Lưu salt và tham số cùng hash theo định dạng có thể nhận diện và nâng cấp.
-- Xây dựng luồng đăng ký, đăng nhập và đổi mật khẩu có kiểm soát.
-- Di trú hash cũ khi người dùng đăng nhập thành công mà không cần biết mật khẩu gốc.
-- Kiểm thử tính đúng đắn, giới hạn tài nguyên và khả năng xử lý sự cố.
+- Explain why passwords must be hashed with a dedicated function rather than encryption or plain SHA-256.
+- Select and justify Argon2id, bcrypt, scrypt, or PBKDF2 according to system requirements.
+- Store salts and parameters alongside hashes in an identifiable, upgradeable format.
+- Build controlled registration, login, and password-change flows.
+- Migrate legacy hashes when users log in successfully without needing to know the original password.
+- Test correctness, resource limits, and incident-response readiness.
 
-## 1. Bối cảnh và mô hình đe dọa
+## 1. Context and Threat Model
 
-Giả sử dịch vụ có các chức năng:
+Assume the service offers these features:
 
-1. Người dùng đăng ký bằng email và mật khẩu.
-2. Người dùng đăng nhập bằng mật khẩu, có thể kết hợp MFA.
-3. Người dùng đổi mật khẩu khi đang đăng nhập.
-4. Người dùng đặt lại mật khẩu qua liên kết gửi đến kênh đã xác minh.
-5. Hệ thống đang có một số tài khoản cũ dùng bcrypt hoặc PBKDF2; tài khoản mới phải dùng thuật toán hiện tại.
+1. Users register with email and password.
+2. Users log in with a password, optionally combined with MFA.
+3. Users change their password while logged in.
+4. Users reset their password via a link sent to a verified channel.
+5. The system currently holds some legacy accounts using bcrypt or PBKDF2; new accounts must use the current algorithm.
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-| Tài sản | Rủi ro chính | Yêu cầu |
+| Asset | Primary risk | Requirement |
 |---|---|---|
-| Mật khẩu người dùng | Lộ qua database, log, trace hoặc bản sao lưu | Không lưu và không ghi log mật khẩu rõ |
-| Password hash và salt | Bị đánh cắp rồi dò ngoại tuyến | Dùng hàm băm mật khẩu có chi phí cao, salt riêng từng tài khoản |
-| Reset token | Bị lấy cắp để chiếm tài khoản | Token ngẫu nhiên mạnh, dùng một lần, có hạn dùng và chỉ lưu dạng hash |
-| Phiên đăng nhập | Bị tái sử dụng sau khi đổi mật khẩu | Có cơ chế thu hồi hoặc tăng phiên bản thông tin xác thực |
-| Tài nguyên máy chủ | Bị tiêu hao bởi đăng nhập hàng loạt | Giới hạn tốc độ và số phép băm chạy đồng thời |
+| User passwords | Exposure via databases, logs, traces, or backups | Never store or log plaintext passwords |
+| Password hashes and salts | Stolen and guessed offline | Use a high-cost password hashing function with unique salt per account |
+| Reset tokens | Stolen for account takeover | Strong random tokens, single-use, time-limited, stored only hashed |
+| Login sessions | Reused after password change | Provide revocation mechanism or increment credential version |
+| Server resources | Exhausted by mass login requests | Rate-limit and cap concurrent hash operations |
 
-### Kịch bản cần xử lý
+### Scenarios to Handle
 
-- Kẻ tấn công lấy được bản sao chỉ đọc của database và thử đoán mật khẩu ngoại tuyến.
-- Kẻ tấn công gửi nhiều yêu cầu đăng nhập để đoán mật khẩu trực tuyến hoặc làm cạn CPU/RAM.
-- Một hash cũ dùng thuật toán hoặc tham số yếu vẫn còn trong database.
-- Một hash bị hỏng, không nhận diện được hoặc có tham số bất thường.
-- Người dùng đổi mật khẩu trong lúc một yêu cầu đăng nhập khác đang xác minh hash cũ.
-- Reset token bị dùng lại hoặc được gửi cho địa chỉ không tồn tại.
+- An attacker obtains a read-only database copy and attempts offline password guessing.
+- An attacker sends high volumes of login requests to guess passwords online or exhaust CPU/RAM.
+- Legacy hashes using weak algorithms or parameters still exist in the database.
+- A hash is corrupted, unrecognized, or carries abnormal parameters.
+- A user changes their password while another login request is verifying the old hash.
+- Reset tokens are replayed or requested for non-existent addresses.
 
-Giả định TLS được bật, quyền truy cập database được giới hạn, secret được quản lý riêng và hệ thống có cơ chế bảo vệ phiên. Password hashing làm giảm thiệt hại khi hash database bị lộ; nó không thay thế các kiểm soát này và không bảo vệ được mật khẩu rõ nếu ứng dụng, thiết bị người dùng hoặc log đã bị xâm nhập.
+Assume TLS is enabled, database access is restricted, secrets are managed separately, and the system has session-protection mechanisms. Password hashing mitigates damage when database hashes leak; it does not replace those controls and cannot protect plaintext passwords if the application, user device, or logs are compromised.
 
-## 2. Chọn thuật toán và tham số
+## 2. Selecting Algorithm and Parameters
 
-### Quyết định cho hệ thống
+### System Decision
 
-Ưu tiên **Argon2id** cho hash mới. Argon2id kết hợp khả năng chống dò đoán bằng GPU/ASIC nhờ chi phí bộ nhớ với đặc tính giảm rủi ro từ các kiểu tấn công side-channel. Thư viện phải tự sinh salt ngẫu nhiên bằng nguồn an toàn và lưu chuỗi hash theo định dạng PHC.
+Prefer **Argon2id** for new hashes. Argon2id combines GPU/ASIC guessing resistance via memory cost with properties that reduce side-channel attack risks. The library must automatically generate random salts from a secure source and store hash strings in PHC format.
 
-Bảng dưới đây là điểm khởi đầu cho phòng lab và quá trình benchmark. Đây không phải bộ tham số dùng chung cho mọi máy chủ. Hãy đo trên cấu hình triển khai thật, sau đó chọn mức chi phí phù hợp với ngân sách độ trễ, RAM và lưu lượng đăng nhập.
+The table below provides a starting point for the lab and benchmarking. These are not universal parameters for every server. Measure on real deployment configurations, then pick cost levels fitting your latency, RAM, and login traffic budgets.
 
-| Thuật toán | Cấu hình bắt đầu để thử nghiệm | Khi cân nhắc | Điểm cần kiểm tra |
+| Algorithm | Starting test configuration | When to consider | Points to verify |
 |---|---|---|---|
-| Argon2id | memory 64 MiB, time cost 3, parallelism 4, salt 16 byte, output 32 byte | Lựa chọn mặc định cho hệ thống mới khi thư viện hỗ trợ | RAM tiêu thụ theo số phép băm đồng thời; độ trễ p95 |
-| scrypt | N = 2^17, r = 8, p = 1 | Khi cần hàm băm memory-hard và môi trường chưa hỗ trợ Argon2id | Bộ nhớ tăng theo N và r; giới hạn đồng thời |
-| bcrypt | Cost 12 làm mốc benchmark | Tương thích với hệ thống cũ hoặc thư viện chỉ hỗ trợ bcrypt | Giới hạn đầu vào 72 byte của bcrypt; cost càng cao thì thời gian càng tăng |
-| PBKDF2-HMAC-SHA-256 | 600.000 vòng làm mốc benchmark | Môi trường cần triển khai theo yêu cầu tương thích hoặc tiêu chuẩn đã chọn | PBKDF2 chủ yếu tăng chi phí CPU; lưu số vòng và salt cùng hash |
+| Argon2id | memory 64 MiB, time cost 3, parallelism 4, salt 16 bytes, output 32 bytes | Default choice for new systems when supported by libraries | RAM consumption across concurrent hashes; p95 latency |
+| scrypt | `N = 2^17`, `r = 8`, `p = 1` | When a memory-hard hash is needed and Argon2id is unsupported | Memory grows with N and r; concurrency limits |
+| bcrypt | Cost 12 as benchmark baseline | Compatibility with legacy systems or bcrypt-only libraries | bcrypt's 72-byte input limit; higher cost increases duration |
+| PBKDF2-HMAC-SHA-256 | 600,000 rounds as benchmark baseline | Environments requiring compatibility or chosen compliance standards | PBKDF2 mainly raises CPU cost; store rounds and salt with hash |
 
-Một vài nguyên tắc bắt buộc:
+Mandatory rules:
 
-- Không dùng MD5, SHA-1 hoặc SHA-256 trực tiếp để lưu mật khẩu. Đây là các hàm băm nhanh, phù hợp với mục đích khác và giúp kẻ tấn công thử được rất nhiều phỏng đoán mỗi giây.
-- Không mã hóa mật khẩu bằng khóa có thể giải mã lại. Hệ thống xác minh cần so khớp bằng password hash.
-- Mỗi mật khẩu phải có salt ngẫu nhiên riêng. Không tự tạo salt từ email, user ID, thời gian hoặc một giá trị cố định dùng chung.
-- Để thư viện sinh salt và tạo chuỗi hash chuẩn. Không tự cắt ghép chuỗi hash theo định dạng riêng nếu thư viện đã cung cấp định dạng có thể tự mô tả.
-- Tham số chi phí phải được lưu trong chuỗi hash hoặc metadata phiên bản tương ứng để có thể xác minh và nâng cấp về sau.
-- Pepper có thể bổ sung một lớp bảo vệ nếu được quản lý trong secret manager/HSM tách khỏi database. Pepper không thay thế salt; cần có kế hoạch phiên bản và xoay khóa trước khi bật.
+- Never use MD5, SHA-1, or SHA-256 directly to store passwords. Those are fast hash functions designed for other purposes and allow attackers to test massive numbers of guesses per second.
+- Never encrypt passwords with a reversible decryption key. Verification must match via password hashes.
+- Every password must have a unique random salt. Never derive salts from email, user ID, time, or a shared static value.
+- Let the library generate salts and produce standard hash strings. Never manually construct custom hash formats if the library already supplies a self-describing format.
+- Cost parameters must be stored in the hash string or corresponding versioned metadata for future verification and upgrades.
+- Pepper can add a protection layer when managed in a secret manager/HSM separate from the database. Pepper does not replace salt; prepare a versioning and key-rotation plan before enabling it.
 
-Ví dụ chuỗi Argon2id theo định dạng PHC có cấu trúc như sau:
+Example Argon2id string in PHC format:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=4$<salt-base64>$<hash-base64>
 ~~~
 
-Chuỗi này cho biết thuật toán, phiên bản, tham số, salt và kết quả hash. Giá trị trong dấu ngoặc nhọn chỉ là chỗ giữ chỗ, không phải hash hợp lệ để dùng trong hệ thống.
+This string specifies algorithm, version, parameters, salt, and hash output. Bracketed values are placeholders, not valid hashes for system use.
 
-### Benchmark trước khi chốt
+### Benchmarking Before Finalizing
 
-Chạy benchmark trên máy có cấu hình gần môi trường production và ghi lại:
+Run benchmarks on hardware closely matching production and record:
 
-- Phiên bản runtime, thư viện, loại CPU và lượng RAM.
-- Thời gian trung vị và p95 cho một lần hash và một lần verify.
-- RAM tiêu thụ khi chạy 1, 5, 10 và số lượng yêu cầu đồng thời dự kiến.
-- Tỷ lệ lỗi hoặc timeout khi tải tăng.
-- Độ trễ đăng nhập tổng thể khi kết hợp rate limit, truy vấn database và MFA.
+- Runtime version, library version, CPU model, and RAM capacity.
+- Median and p95 times for one hash generation and one verification.
+- RAM consumption running 1, 5, 10, and expected concurrent requests.
+- Error or timeout rates under increasing load.
+- Overall login latency combining rate limits, database queries, and MFA.
 
-Chọn tham số sao cho một lần xác minh đủ tốn kém để làm chậm việc dò ngoại tuyến, nhưng máy chủ vẫn xử lý được lưu lượng hợp lệ. Đặt giới hạn số phép băm đồng thời; nếu chỉ tăng tham số mà không tính RAM và concurrency, hệ thống có thể tự gây từ chối dịch vụ.
+Pick parameters so each verification is costly enough to slow offline guessing while the server still handles legitimate traffic. Cap concurrent hashing operations; increasing parameters without accounting for RAM and concurrency can cause self-inflicted denial of service.
 
-## 3. Thiết kế dữ liệu lưu trữ
+## 3. Storage Data Design
 
-Một bản ghi tài khoản có thể chứa các trường sau:
+An account record may contain the following fields:
 
-| Trường | Kiểu gợi ý | Mục đích |
+| Field | Suggested type | Purpose |
 |---|---|---|
-| user_id | UUID hoặc khóa chính hiện có | Định danh tài khoản |
-| password_hash | Text | Chuỗi hash tự mô tả, gồm thuật toán, salt và tham số |
-| password_changed_at | Timestamp | Thời điểm người dùng đặt mật khẩu gần nhất |
-| hash_updated_at | Timestamp | Thời điểm hash được tạo hoặc nâng cấp gần nhất |
-| auth_version | Integer | Phiên bản thông tin xác thực để thu hồi phiên khi cần |
-| password_reset_required | Boolean | Đánh dấu tài khoản cần đặt lại mật khẩu |
+| `user_id` | UUID or existing primary key | Account identifier |
+| `password_hash` | Text | Self-describing hash string containing algorithm, salt, and parameters |
+| `password_changed_at` | Timestamp | Timestamp when the user last set a password |
+| `hash_updated_at` | Timestamp | Timestamp when the hash was last created or upgraded |
+| `auth_version` | Integer | Credential version for revoking sessions when needed |
+| `password_reset_required` | Boolean | Marks accounts requiring a password reset |
 
-Không cần thêm cột salt riêng nếu định dạng hash do thư viện sử dụng đã chứa salt. Tránh lưu mật khẩu rõ, mật khẩu đã mã hóa có thể giải mã, câu hỏi bảo mật dạng rõ hoặc bản sao mật khẩu trong log.
+No separate `salt` column is required if the library's hash format already embeds salt. Avoid storing plaintext passwords, reversibly encrypted passwords, plaintext security questions, or password copies in logs.
 
-Ví dụ một bản ghi minh họa:
+Example illustrative record:
 
 ~~~json
 {
@@ -118,25 +118,25 @@ Ví dụ một bản ghi minh họa:
 }
 ~~~
 
-Đây là dữ liệu giả lập để minh họa cấu trúc. Khi triển khai, dùng giá trị hash do thư viện sinh ra và lưu timestamp theo chuẩn thống nhất.
+This is synthetic data illustrating structure. In deployment, use library-generated hashes and store timestamps in a uniform standard.
 
-## 4. Triển khai hash và xác minh
+## 4. Implementing Hashing and Verification
 
-Ví dụ sau dùng Python với hai thư viện:
+The examples below use Python with two libraries:
 
-- **argon2-cffi** để tạo và xác minh Argon2id.
-- **bcrypt** để minh họa xác minh hash bcrypt cũ trong giai đoạn di trú.
+- **argon2-cffi** to generate and verify Argon2id hashes.
+- **bcrypt** to illustrate verifying legacy bcrypt hashes during migration.
 
-Cài thư viện trong môi trường dự án bằng trình quản lý dependency đang sử dụng. Khóa phiên bản đã kiểm thử trong lockfile.
+Install libraries in the project environment via your dependency manager. Pin tested versions in a lockfile.
 
-### 4.1. Tạo hash mới
+### 4.1. Creating New Hashes
 
 ~~~python
 from argon2 import PasswordHasher, Type
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=64 * 1024,  # KiB, tương đương 64 MiB
+    memory_cost=64 * 1024,  # KiB, equivalent to 64 MiB
     parallelism=4,
     hash_len=32,
     salt_len=16,
@@ -147,20 +147,20 @@ def create_password_hash(password: str) -> str:
     if not isinstance(password, str):
         raise TypeError("password must be a string")
 
-    # Giới hạn đầu vào là chính sách bảo vệ tài nguyên của ví dụ.
-    # Không cắt ngắn mật khẩu vì sẽ làm thay đổi thông tin xác thực.
+    # Input length limit is the example's resource-protection policy.
+    # Do not truncate passwords because doing so alters credentials.
     if len(password.encode("utf-8")) > 1024:
         raise ValueError("password is too long")
 
-    # Thư viện tự sinh salt ngẫu nhiên cho từng lần gọi.
+    # The library generates a fresh random salt on each call.
     return password_hasher.hash(password)
 ~~~
 
-Hai lần gọi với cùng một mật khẩu phải tạo ra hai chuỗi hash khác nhau do salt khác nhau. Cả hai chuỗi vẫn phải xác minh được cùng mật khẩu gốc.
+Two calls with the same password must produce two distinct hash strings due to differing salts. Both strings must still verify the original password.
 
-Không tự trim hoặc chuyển đổi chữ hoa/thường của mật khẩu. Nếu sản phẩm quyết định chuẩn hóa Unicode, quyết định đó phải được thiết kế nhất quán từ lúc tạo mật khẩu đến lúc xác minh và phải được áp dụng tương thích với dữ liệu cũ.
+Never automatically trim or change password case. If the product decides to normalize Unicode, that decision must be designed consistently from creation through verification and applied compatibly with legacy data.
 
-### 4.2. Xác minh và nâng cấp tham số Argon2id
+### 4.2. Verifying and Upgrading Argon2id Parameters
 
 ~~~python
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -178,13 +178,13 @@ def verify_argon2id(password: str, stored_hash: str):
     return True, replacement_hash
 ~~~
 
-Thư viện xử lý việc đọc salt và tham số từ chuỗi hash đã lưu. Khi xác minh thành công, **check_needs_rehash** cho biết hash hiện tại có cần nâng cấp theo cấu hình mới hay không. Chỉ tạo hash thay thế sau khi mật khẩu đã được xác minh.
+The library handles reading salts and parameters from the stored hash string. Upon successful verification, **`check_needs_rehash`** indicates whether the current hash needs upgrading to the new configuration. Generate a replacement hash only after the password is verified.
 
-Không so sánh chuỗi hash mới với chuỗi hash cũ để xác minh: salt ngẫu nhiên khiến chúng khác nhau. Hãy dùng hàm verify của thư viện.
+Never compare a newly hashed string against the stored hash to verify: random salts make them differ. Use the library's verify function.
 
-### 4.3. Xác minh bcrypt cũ trong giai đoạn di trú
+### 4.3. Verifying Legacy bcrypt During Migration
 
-Ví dụ sau cho thấy cách giữ bộ xác minh bcrypt tạm thời. Mọi mật khẩu được xác minh thành công bằng bcrypt sẽ được băm lại bằng Argon2id.
+The following example shows how to retain a temporary bcrypt verifier. Every password successfully verified with bcrypt is rehashed with Argon2id.
 
 ~~~python
 import bcrypt
@@ -192,9 +192,9 @@ import bcrypt
 def verify_legacy_bcrypt(password: str, stored_hash: str):
     password_bytes = password.encode("utf-8")
 
-    # bcrypt chỉ xử lý tối đa 72 byte đầu vào.
-    # Với đầu vào dài hơn, yêu cầu đặt lại mật khẩu để tránh nâng cấp
-    # một thông tin xác thực có ngữ nghĩa không rõ ràng.
+    # bcrypt processes at most 72 bytes of input.
+    # For longer inputs, require a password reset to avoid upgrading
+    # a credential with ambiguous semantics.
     if len(password_bytes) > 72:
         return False, None, "RESET_REQUIRED"
 
@@ -212,22 +212,22 @@ def verify_legacy_bcrypt(password: str, stored_hash: str):
     return True, password_hasher.hash(password), "UPGRADED"
 ~~~
 
-Trong hệ thống thật, bộ định tuyến xác minh cần nhận diện định dạng hash bằng prefix hoặc metadata đã được kiểm soát. Không cho client gửi tên thuật toán hay tham số để quyết định cách xác minh.
+In real systems, the verification router must identify hash formats via controlled prefixes or metadata. Never allow clients to send algorithm names or parameters to dictate verification behavior.
 
-Với hash bcrypt cũ, hãy xác minh chính xác theo hành vi của phiên bản thư viện và hệ thống đã tạo hash đó. Nếu hệ thống cũ từng cắt đầu vào ở 72 byte, cần kiểm tra riêng khả năng tương thích và chính sách buộc reset. Không tự động băm lại một chuỗi hash cũ như thể nó là mật khẩu gốc.
+For legacy bcrypt hashes, verify with the exact behavior of the library version and system that created them. If the legacy system previously truncated input at 72 bytes, separately evaluate compatibility and forced-reset policies. Never automatically rehash an old hash string as if it were the original password.
 
-### 4.4. Quy tắc xử lý kết quả xác minh
+### 4.4. Rules for Handling Verification Outcomes
 
-| Kết quả | Xử lý |
+| Outcome | Handling |
 |---|---|
-| Hash hiện tại hợp lệ, đúng mật khẩu | Cho phép bước tiếp theo của đăng nhập; nâng cấp hash nếu cần |
-| Hash hiện tại hợp lệ, sai mật khẩu | Từ chối đăng nhập và tăng bộ đếm giới hạn tốc độ |
-| Hash cũ hợp lệ, đúng mật khẩu | Tạo Argon2id mới rồi cập nhật có điều kiện |
-| Hash sai định dạng hoặc thuật toán không hỗ trợ | Ghi nhận sự kiện kỹ thuật an toàn, không cho đăng nhập; đưa tài khoản vào luồng phục hồi phù hợp |
-| Tài khoản được đánh dấu reset bắt buộc | Yêu cầu hoàn tất luồng đặt lại mật khẩu |
-| Database cập nhật hash thất bại | Không giả vờ đã nâng cấp; xử lý lỗi theo chính sách và không ghi đè hash mới hơn |
+| Current hash valid, correct password | Proceed to next login step; upgrade hash if needed |
+| Current hash valid, wrong password | Reject login and increment rate-limit counters |
+| Legacy hash valid, correct password | Generate new Argon2id hash and update conditionally |
+| Malformed hash or unsupported algorithm | Record safe technical event, block login; route account to recovery flow |
+| Account flagged reset-required | Require completing the password reset flow |
+| Database hash update failed | Do not pretend upgrade succeeded; handle error per policy without overwriting newer hashes |
 
-Khi cập nhật hash sau đăng nhập, dùng transaction hoặc cập nhật có điều kiện theo hash cũ, ví dụ:
+When updating a hash post-login, use a transaction or conditional update matching the old hash, for example:
 
 ~~~sql
 UPDATE users
@@ -237,211 +237,210 @@ WHERE user_id = :user_id
   AND password_hash = :old_hash;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, dữ liệu đã thay đổi bởi một yêu cầu khác. Đọc lại bản ghi và xác minh trạng thái hiện tại trước khi tiếp tục; tuyệt đối không ghi đè một mật khẩu mới vừa được người dùng đặt.
+If 0 rows are updated, data was modified by another request. Re-read the record and verify current state before proceeding; never overwrite a newer password just set by the user.
 
-## 5. Hoàn thiện các luồng tài khoản
+## 5. Completing Account Flows
 
-### Đăng ký
+### Registration
 
-1. Kiểm tra đầu vào theo chính sách độ dài và giới hạn request.
-2. Cho phép passphrase dài và ký tự Unicode; không cắt ngắn mật khẩu.
-3. Từ chối mật khẩu nằm trong danh sách mật khẩu phổ biến hoặc đã bị lộ theo nguồn kiểm tra được phê duyệt.
-4. Tạo Argon2id hash bằng salt ngẫu nhiên của thư viện.
-5. Lưu hash và timestamp trong transaction.
-6. Không ghi mật khẩu, reset token hoặc hash đầy đủ vào log.
+1. Validate input against length policy and request limits.
+2. Allow long passphrases and Unicode characters; do not truncate passwords.
+3. Reject passwords on common or breached password lists using an approved verification source.
+4. Generate an Argon2id hash with the library's random salt.
+5. Save hash and timestamps within a transaction.
+6. Never write passwords, reset tokens, or full hashes to logs.
 
-### Đăng nhập
+### Login
 
-1. Chuẩn hóa định danh tài khoản theo quy tắc đã công bố; không tự chuẩn hóa mật khẩu.
-2. Áp dụng rate limit theo tài khoản và nguồn gửi yêu cầu. Dùng thêm giới hạn tổng thể để giảm tấn công phân tán.
-3. Lấy password hash từ database và xác minh bằng thuật toán được nhận diện từ bản ghi.
-4. Trả thông báo chung cho trường hợp tài khoản không tồn tại và mật khẩu sai để giảm khả năng dò tài khoản.
-5. Nếu xác minh hash cũ thành công, tạo hash Argon2id và cập nhật có điều kiện.
-6. Hoàn tất MFA nếu tài khoản yêu cầu, sau đó tạo phiên mới và xoay session identifier.
-7. Ghi log sự kiện thành công/thất bại cùng mã tương quan và thông tin cần thiết; không ghi thông tin bí mật.
+1. Normalize account identifiers per published rules; do not automatically normalize passwords.
+2. Apply rate limiting by account and request source. Add global limits to curb distributed attacks.
+3. Retrieve the password hash from the database and verify using the algorithm identified from the record.
+4. Return a generic message for both non-existent accounts and wrong passwords to reduce account enumeration.
+5. If legacy hash verification succeeds, generate an Argon2id hash and update conditionally.
+6. Complete MFA if required for the account, then create a new session and rotate the session identifier.
+7. Log success/failure events with correlation IDs and necessary details; log no secret data.
 
-Không chạy một lượng hash không giới hạn cho mọi request. Có thể dùng một hash giả với chi phí tương đương khi tài khoản không tồn tại để giảm chênh lệch thời gian, nhưng phải benchmark và giới hạn concurrency để tránh biến biện pháp này thành điểm gây cạn tài nguyên.
+Never run unbounded hashes for every request. A dummy hash of equivalent cost may be used when an account does not exist to reduce timing gaps, yet it must be benchmarked and concurrency-capped to avoid turning that measure into a resource exhaustion vector.
 
-### Đổi mật khẩu khi đang đăng nhập
+### Changing Password While Logged In
 
-- Yêu cầu xác minh mật khẩu hiện tại hoặc một bước xác thực mạnh tương đương.
-- Kiểm tra mật khẩu mới theo chính sách và danh sách mật khẩu bị chặn.
-- Tạo hash mới bằng cấu hình hiện tại.
-- Cập nhật hash, **password_changed_at** và tăng **auth_version** trong cùng transaction.
-- Thu hồi các phiên khác theo chính sách sản phẩm; phiên hiện tại cần được xoay hoặc xác thực lại.
+- Require verifying the current password or an equivalent strong authentication step.
+- Validate the new password against policy and blocklists.
+- Generate a new hash using the current configuration.
+- Update the hash, **`password_changed_at`**, and increment **`auth_version`** within one transaction.
+- Revoke other sessions per product policy; the current session must be rotated or re-authenticated.
 
-### Đặt lại mật khẩu
+### Password Reset
 
-- Tạo token bằng bộ sinh số ngẫu nhiên mật mã, đủ dài và khó đoán (ví dụ 32 byte ngẫu nhiên).
-- Chỉ lưu hash của token trong database; token rõ chỉ xuất hiện trong liên kết gửi qua kênh đã xác minh.
-- Token phải có hạn dùng, chỉ dùng một lần và được tiêu thụ nguyên tử khi đặt lại thành công.
-- Phản hồi yêu cầu reset nên tránh tiết lộ email có tồn tại hay không.
-- Sau khi đặt mật khẩu mới, tạo Argon2id hash, tăng **auth_version**, vô hiệu hóa reset token còn hiệu lực và thu hồi phiên cũ theo chính sách.
-- Không gửi mật khẩu mới qua email hoặc kênh hỗ trợ.
+- Generate tokens with a cryptographic random generator, sufficiently long and unpredictable (e.g., 32 random bytes).
+- Store only the token's hash in the database; raw tokens appear only in links sent via verified channels.
+- Tokens must expire, be single-use, and be consumed atomically upon successful reset.
+- Reset request responses should avoid disclosing whether an email exists.
+- After setting the new password, create an Argon2id hash, increment **`auth_version`**, invalidate active reset tokens, and revoke old sessions per policy.
+- Never send new passwords via email or support channels.
 
-Reset token có entropy cao là bearer token ngẫu nhiên; lưu hash nhanh của token có thể phù hợp vì không gian tìm kiếm quá lớn. Quy tắc này không áp dụng cho mật khẩu do con người chọn, vốn cần hàm băm mật khẩu chuyên dụng.
+High-entropy reset tokens are random bearer tokens; storing a fast hash of the token can be suitable because the search space is vast. That rule does not apply to human-chosen passwords, which require a dedicated password hashing function.
 
-## 6. Kế hoạch di trú hash cũ
+## 6. Legacy Hash Migration Plan
 
-Di trú theo từng tài khoản giúp tránh phải yêu cầu toàn bộ người dùng đổi mật khẩu cùng lúc.
+Migrating account by account avoids forcing all users to change passwords simultaneously.
 
-| Giai đoạn | Việc thực hiện | Bằng chứng cần lưu |
+| Stage | Tasks | Evidence to retain |
 |---|---|---|
-| 1. Kiểm kê | Phân loại prefix, thuật toán, phiên bản thư viện và tham số hash hiện có | Số lượng bản ghi theo thuật toán/phiên bản, không kèm mật khẩu |
-| 2. Chuẩn bị | Triển khai bộ xác minh tương thích cho từng định dạng cũ đã xác nhận | Kiểm thử fixture hash cũ hợp lệ và không hợp lệ |
-| 3. Chuyển đổi | Chỉ khi đăng nhập thành công, băm mật khẩu vừa xác minh bằng Argon2id | Số hash đã nâng cấp và số lỗi cập nhật |
-| 4. Phục hồi | Đưa hash hỏng, không hỗ trợ hoặc trường hợp không thể xác minh an toàn vào luồng reset | Số tài khoản cần reset và trạng thái xử lý |
-| 5. Theo dõi | Đo số tài khoản còn dùng từng thuật toán cũ | Dashboard số lượng theo thuật toán, không có dữ liệu bí mật |
-| 6. Kết thúc | Gỡ bộ xác minh cũ khi không còn bản ghi cần hỗ trợ hoặc sau hạn chuyển đổi đã công bố | Biên bản kết thúc và kiểm tra số dư bằng 0 |
+| 1. Inventory | Classify existing prefixes, algorithms, library versions, and hash parameters | Record counts by algorithm/version, without passwords |
+| 2. Preparation | Deploy compatible verifiers for each confirmed legacy format | Tests with valid and invalid legacy hash fixtures |
+| 3. Conversion | Only upon successful login, hash the verified password with Argon2id | Counts of upgraded hashes and update failures |
+| 4. Recovery | Route corrupted, unsupported, or safely unverifiable hashes to reset flow | Counts of accounts needing reset and processing status |
+| 5. Monitoring | Track accounts remaining on each legacy algorithm | Dashboard of counts by algorithm, with no secret data |
+| 6. Closure | Remove legacy verifiers once no records require support or past announced deadline | Closure sign-off and zero-remainder verification |
 
-Nguyên tắc di trú:
+Migration principles:
 
-- Không thể chuyển đổi một hash cũ sang Argon2id nếu không có mật khẩu rõ. Chờ lần đăng nhập thành công hoặc yêu cầu reset.
-- Không dùng hash cũ làm đầu vào để tạo hash mới; cách đó tạo một lớp hash lồng nhau và vẫn giữ nguyên điểm yếu của mật khẩu gốc.
-- Hash chỉ được cập nhật sau khi xác minh thành công.
-- Cập nhật bằng điều kiện theo giá trị hash cũ để tránh ghi đè thay đổi đồng thời.
-- Nếu dùng pepper, ghi nhận phiên bản pepper và lập kế hoạch xoay khóa. Không lưu pepper trong cùng database với hash.
-- Không xóa bộ xác minh cũ trước khi đã thống kê, xử lý và kiểm tra các tài khoản còn phụ thuộc.
+- An old hash cannot be converted to Argon2id without the plaintext password. Wait for a successful login or require a reset.
+- Never feed an old hash as input to create a new hash; doing so creates nested hashing and preserves the original password's weaknesses.
+- Hashes are updated only after successful verification.
+- Conditional updates match on the old hash value to prevent overwriting concurrent changes.
+- If using pepper, record pepper version and plan key rotation. Never store pepper in the same database as hashes.
+- Do not delete legacy verifiers before inventorying, processing, and checking dependent accounts.
 
-## 7. Kiểm soát vận hành và giám sát
+## 7. Operational Controls and Monitoring
 
-### Giới hạn tài nguyên
+### Resource Limits
 
-Argon2id và scrypt tiêu thụ RAM có chủ đích. Nếu một lần hash dùng 64 MiB thì 100 phép hash đồng thời có thể cần khoảng 6,4 GiB chỉ cho phần bộ nhớ thuật toán, chưa tính ứng dụng và hệ điều hành. Vì vậy:
+Argon2id and scrypt consume RAM intentionally. If a single hash uses 64 MiB, 100 concurrent hashes can require roughly 6.4 GiB just for algorithm memory, excluding the application and OS. Therefore:
 
-- Đặt giới hạn số tác vụ hash đồng thời theo ngân sách RAM thực tế.
-- Giới hạn tốc độ đăng nhập theo tài khoản, IP và toàn hệ thống.
-- Áp dụng timeout, hàng đợi có giới hạn và cơ chế từ chối tải có kiểm soát.
-- Không để người dùng điều khiển memory cost, time cost hoặc số vòng lặp.
-- Benchmark lại khi đổi runtime, thư viện, CPU hoặc cấu hình máy chủ.
+- Cap concurrent hashing tasks based on actual RAM budgets.
+- Rate-limit logins by account, IP, and system-wide.
+- Apply timeouts, bounded queues, and controlled load shedding.
+- Never allow users to control memory cost, time cost, or iteration counts.
+- Re-benchmark whenever runtime, libraries, CPUs, or server configurations change.
 
-### Log và cảnh báo
+### Logging and Alerting
 
-Có thể ghi nhận: kết quả đăng nhập, mã lỗi nội bộ, thuật toán hash được dùng, số lần nâng cấp hash, độ trễ p50/p95, số request bị rate limit và số reset token hết hạn.
+Permitted logs: login outcomes, internal error codes, hash algorithms used, hash upgrade counts, p50/p95 latencies, rate-limited request counts, and expired reset token counts.
 
-Không ghi nhận: mật khẩu, token rõ, cookie/session secret, pepper, hoặc toàn bộ password hash. Nếu cần điều tra một bản ghi, dùng user ID nội bộ và quyền truy cập có kiểm soát.
+Prohibited logs: passwords, raw tokens, cookie/session secrets, peppers, or full password hashes. When investigating a specific record, use internal user IDs under access-controlled logging.
 
-Cảnh báo khi:
+Alert when:
 
-- Tỷ lệ đăng nhập thất bại tăng đột biến.
-- Số request bị rate limit hoặc số lần khóa tạm thời tăng cao.
-- Độ trễ p95 của verify vượt ngưỡng vận hành.
-- RAM hoặc độ dài hàng đợi hash tiến gần giới hạn.
-- Số hash dùng thuật toán cũ không giảm theo kế hoạch.
-- Có nhiều hash sai định dạng hoặc lỗi xác minh bất thường.
+- Login failure rates surge sharply.
+- Rate-limited requests or temporary blocks spike.
+- Verification p95 latency breaches operational thresholds.
+- RAM or hash queue depth approaches limits.
+- Legacy hash counts fail to decline as planned.
+- Many malformed hashes or abnormal verification errors appear.
 
-## 8. Kế hoạch kiểm thử
+## 8. Test Plan
 
-Thực hiện kiểm thử ở môi trường không chứa mật khẩu thật. Dùng fixture hash giả lập và tài khoản kiểm thử.
+Execute tests in environments containing no real passwords. Use synthetic hash fixtures and test accounts.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 |---|---|---|
-| T01 | Tạo hash hai lần cho cùng một mật khẩu | Hai hash khác nhau do salt riêng |
-| T02 | Xác minh đúng mật khẩu Argon2id | Thành công |
-| T03 | Xác minh sai mật khẩu | Thất bại, không tạo phiên |
-| T04 | Hash có tham số cũ nhưng mật khẩu đúng | Thành công và sinh hash mới nếu cần |
-| T05 | Hash Argon2id sai định dạng | Thất bại an toàn, không làm tiến trình crash |
-| T06 | Hash bcrypt cũ hợp lệ và mật khẩu đúng | Thành công, tạo hash Argon2id mới |
-| T07 | Hash bcrypt với mật khẩu đầu vào vượt 72 byte | Chuyển sang yêu cầu reset theo chính sách di trú |
-| T08 | Hash dùng thuật toán không hỗ trợ | Không xác minh bằng fallback tùy tiện; yêu cầu phục hồi |
-| T09 | Hai yêu cầu đồng thời cùng nâng cấp một hash | Không ghi đè thay đổi mật khẩu mới hơn |
-| T10 | Đăng nhập tài khoản không tồn tại và tài khoản sai mật khẩu | Thông báo bên ngoài không tiết lộ tài khoản tồn tại |
-| T11 | Gửi nhiều lần đăng nhập sai | Rate limit được kích hoạt |
-| T12 | Reset token đã hết hạn hoặc đã dùng | Bị từ chối |
-| T13 | Kiểm tra log sau đăng ký, đăng nhập và reset | Không có mật khẩu, token rõ hoặc hash đầy đủ |
-| T14 | Tải đồng thời ở mức dự kiến | Độ trễ và RAM nằm trong ngân sách đã định |
+| T01 | Hash the same password twice | Two distinct hashes due to unique salts |
+| T02 | Verify correct Argon2id password | Succeeds |
+| T03 | Verify wrong password | Fails, no session created |
+| T04 | Hash with old parameters and correct password | Succeeds and generates new hash if needed |
+| T05 | Malformed Argon2id hash | Fails safely without crashing process |
+| T06 | Valid legacy bcrypt hash and correct password | Succeeds, creates new Argon2id hash |
+| T07 | bcrypt hash with password exceeding 72 bytes | Routes to reset requirement per migration policy |
+| T08 | Hash using unsupported algorithm | Does not verify via arbitrary fallback; requires recovery |
+| T09 | Two concurrent requests upgrading the same hash | Does not overwrite a newer password change |
+| T10 | Login to non-existent account vs. wrong password | External message does not disclose account existence |
+| T11 | Repeated wrong login attempts | Rate limit triggers |
+| T12 | Expired or already-used reset token | Rejected |
+| T13 | Inspect logs after registration, login, and reset | No passwords, raw tokens, or full hashes |
+| T14 | Concurrent load at expected level | Latency and RAM remain within budget |
 
-### Kiểm tra hiệu năng
+### Performance Testing
 
-Đặt ngưỡng trước khi chạy thử, ví dụ p95 verify không vượt ngân sách độ trễ đăng nhập của sản phẩm và RAM không vượt giới hạn của nhóm dịch vụ. Chạy ở mức tải bình thường, tải đỉnh dự kiến và tải vượt ngưỡng để xác nhận hệ thống từ chối có kiểm soát. Ghi lại cấu hình và kết quả để có thể so sánh sau này.
+Set thresholds prior to running tests—for instance, verify p95 must not exceed the product's login latency budget and RAM must stay within the service group's quota. Run at normal load, expected peak load, and overload to verify controlled rejection. Record configurations and results for future comparisons.
 
-## 9. Các bước thực hiện và sản phẩm bàn giao
+## 9. Execution Steps and Deliverables
 
-Thực hiện dự án theo thứ tự:
+Execute the project in order:
 
-1. **Viết quyết định bảo mật:** mô tả tài sản, kịch bản tấn công, thuật toán được chọn và lý do.
-2. **Chốt tham số:** chạy benchmark, ghi nhận độ trễ/RAM và chọn giới hạn concurrency.
-3. **Thiết kế lưu trữ:** xác định schema, định dạng hash, timestamp và cơ chế thu hồi phiên.
-4. **Triển khai:** hoàn thành tạo hash, xác minh, đăng ký, đăng nhập, đổi mật khẩu và reset.
-5. **Di trú:** hỗ trợ xác minh định dạng cũ đã kiểm kê, nâng cấp khi đăng nhập thành công và xử lý tài khoản cần reset.
-6. **Kiểm thử:** chạy các trường hợp T01–T14, kiểm tra tải và rà soát log.
-7. **Bàn giao:** điền hồ sơ dưới đây, đính kèm kết quả benchmark và bằng chứng kiểm thử.
+1. **Write security decision:** document assets, attack scenarios, chosen algorithm, and rationale.
+2. **Finalize parameters:** run benchmarks, record latency/RAM, and set concurrency limits.
+3. **Design storage:** define schema, hash formats, timestamps, and session revocation mechanisms.
+4. **Implement:** complete hashing, verification, registration, login, password change, and reset.
+5. **Migrate:** support verifying inventoried legacy formats, upgrade on successful login, and handle accounts needing resets.
+6. **Test:** run cases T01–T14, load tests, and log reviews.
+7. **Hand over:** fill in the dossier below, attaching benchmark results and test evidence.
 
-### Mẫu hồ sơ password security
+### Password Security Dossier Template
 
-Sao chép mẫu này vào tài liệu bàn giao của dự án và điền bằng kết quả thực tế:
+Copy this template into the project's handover documentation and fill it in with actual results:
 
 ~~~markdown
 # Password Security Dossier
 
-## Phạm vi
-- Dịch vụ:
-- Môi trường:
-- Chủ sở hữu:
-- Ngày đánh giá:
+## Scope
+- Service:
+- Environment:
+- Owner:
+- Assessment date:
 
-## Mô hình đe dọa
-- Tài sản:
-- Kịch bản tấn công:
-- Giả định và giới hạn:
+## Threat Model
+- Assets:
+- Attack scenarios:
+- Assumptions and limits:
 
-## Quyết định thuật toán
-- Thuật toán cho hash mới:
-- Thư viện và phiên bản:
+## Algorithm Decision
+- Algorithm for new hashes:
+- Library and version:
 - Memory cost:
 - Time cost:
 - Parallelism:
 - Salt length:
 - Hash length:
-- Lý do chọn:
+- Rationale:
 
-## Kết quả benchmark
-- Cấu hình máy:
+## Benchmark Results
+- Machine configuration:
 - Verify p50:
 - Verify p95:
-- RAM ở tải dự kiến:
-- Giới hạn hash đồng thời:
-- Ngưỡng cảnh báo:
+- RAM at expected load:
+- Concurrent hash limit:
+- Alert thresholds:
 
-## Lưu trữ và luồng xác thực
-- Định dạng password_hash:
-- Trường metadata:
-- Rate limit:
+## Storage and Authentication Flows
+- `password_hash` format:
+- Metadata fields:
+- Rate limits:
 - MFA:
-- Quy tắc thu hồi phiên:
-- Quy trình reset:
+- Session revocation rules:
+- Reset workflow:
 
-## Di trú
-- Các định dạng cũ:
-- Số tài khoản theo định dạng:
-- Quy tắc nâng cấp:
-- Tài khoản cần reset:
-- Điều kiện gỡ verifier cũ:
+## Migration
+- Legacy formats:
+- Account counts by format:
+- Upgrade rules:
+- Accounts requiring reset:
+- Legacy verifier retirement criteria:
 
-## Kiểm thử và vận hành
-- Kết quả T01–T14:
-- Kết quả kiểm thử tải:
-- Log đã rà soát:
-- Cảnh báo đã cấu hình:
-- Vấn đề còn mở:
-- Người phê duyệt:
+## Testing and Operations
+- Results for T01–T14:
+- Load test results:
+- Reviewed logs:
+- Configured alerts:
+- Open issues:
+- Approver:
 ~~~
 
-## 10. Tiêu chí nghiệm thu
+## 10. Acceptance Criteria
 
-Hồ sơ được xem là hoàn thành khi đáp ứng tất cả điều kiện sau:
+The dossier is complete when all criteria below are satisfied:
 
-- [ ] Có mô hình đe dọa và xác định rõ tài sản cần bảo vệ.
-- [ ] Chọn thuật toán phù hợp, ghi rõ lý do và tham số đã benchmark.
-- [ ] Hash mới dùng salt ngẫu nhiên riêng cho từng mật khẩu.
-- [ ] Chuỗi hash hoặc metadata lưu đủ thông tin để nhận diện thuật toán và tham số.
-- [ ] Không lưu mật khẩu rõ, không dùng hash nhanh thông thường và không có đường giải mã mật khẩu.
-- [ ] Luồng đăng nhập xử lý hash sai định dạng, mật khẩu sai và tài khoản không tồn tại an toàn.
-- [ ] Hash cũ chỉ được nâng cấp sau khi xác minh thành công; cập nhật không ghi đè mật khẩu mới hơn.
-- [ ] Luồng đổi/reset mật khẩu có token dùng một lần, thời hạn và cơ chế thu hồi phiên.
-- [ ] Có rate limit và giới hạn concurrency cho tác vụ băm.
-- [ ] Các kiểm thử T01–T14 có kết quả và bằng chứng.
-- [ ] Mẫu Password Security Dossier đã được điền bằng số liệu thực tế và có người chịu trách nhiệm.
+- [ ] Threat model exists and assets needing protection are clearly defined.
+- [ ] Appropriate algorithm is selected with documented rationale and benchmarked parameters.
+- [ ] New hashes use a unique random salt per password.
+- [ ] Hash strings or metadata store sufficient information to identify algorithms and parameters.
+- [ ] No plaintext passwords stored, no fast general-purpose hashes used, and no password decryption paths exist.
+- [ ] Login flow safely handles malformed hashes, wrong passwords, and non-existent accounts.
+- [ ] Legacy hashes upgrade only after successful verification; updates never overwrite newer passwords.
+- [ ] Password change/reset flows use single-use, time-limited tokens and session revocation mechanisms.
+- [ ] Rate limits and concurrency caps protect hashing operations.
+- [ ] Tests T01–T14 have recorded results and evidence.
+- [ ] Password Security Dossier template is filled with actual metrics and assigned owners.
 
-Nếu một tiêu chí chưa đạt, ghi rõ nguyên nhân, tác động, biện pháp khắc phục, người phụ trách và thời hạn xử lý. Không đánh dấu nghiệm thu chỉ dựa trên việc mã nguồn đã chạy thành công; cần có kết quả kiểm thử và benchmark tương ứng.
-
+If any criterion is unmet, record the cause, impact, remediation plan, accountable owner, and due date. Never sign off solely because code runs successfully; require matching test and benchmark evidence.

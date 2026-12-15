@@ -1,92 +1,92 @@
-# Alert theo malware signal
+# Alerting on malware signals
 
-## 1. Mục tiêu của cảnh báo theo tín hiệu malware
+## 1. Objective of malware signal alerting
 
-**Malware signal** là dữ liệu quan sát hoặc kết luận từ một nguồn phát hiện về mã độc hay hành vi có thể liên quan mã độc. Nguồn có thể là antivirus, endpoint detection and response — EDR, dịch vụ quét file, bộ phân tích hành vi, bảo vệ email hoặc telemetry mạng.
+A **malware signal** is observation data or a conclusion from a detection source regarding malware or potentially malware-related behavior. Sources may include antivirus, endpoint detection and response (EDR), file-scanning services, behavioral analyzers, email protection, or network telemetry.
 
-**Alert theo malware signal** là yêu cầu chuyển tín hiệu đủ điều kiện thành một cảnh báo có bằng chứng, phạm vi, mức ưu tiên và người chịu trách nhiệm xử lý. Tạo alert không tự chứng minh máy đã bị nhiễm, malware đã chạy hoặc sự cố đã được xử lý xong.
+A **malware signal alert** is a requirement to turn qualifying signals into an alert carrying evidence, scope, priority, and an accountable handler. Generating an alert does not prove a host is infected, malware executed, or the incident is resolved.
 
-Ví dụ, một file bị scanner gắn verdict độc hại trong vùng upload chưa công bố. Hệ thống cần ngăn phục vụ file theo policy, lưu bằng chứng và chuyển cảnh báo phù hợp. Điều đó khác với quan sát một tiến trình đang sửa dữ liệu hàng loạt trên máy chủ quan trọng.
+For instance, a scanner flags a file with a malicious verdict in an unpublished upload staging area. The system must block serving the file per policy, store evidence, and route an appropriate alert. That differs from observing a process modifying data in bulk on a critical server.
 
-Bài học thuộc chương Monitoring và detection của module yêu cầu bảo mật. Trọng tâm là chuyển rủi ro thành contract: nhận tín hiệu gì, tin cậy đến đâu, tạo alert khi nào, phản ứng nào được phép và bằng chứng nào xác nhận hiệu lực.
+This lesson belongs to the Monitoring and Detection chapter of the security requirements module. The focus is turning risks into contracts: what signals are ingested, how far they are trusted, when alerts fire, which responses are permitted, and what evidence confirms effectiveness.
 
-[NIST SP 800-83 Rev. 1](https://csrc.nist.gov/pubs/sp/800/83/r1/final) bàn về phòng ngừa và xử lý malware trên desktop/laptop. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) đặt phát hiện, phản ứng và phục hồi trong quản lý rủi ro an ninh. Bài học vận dụng các mục tiêu đó để đặc tả pipeline cảnh báo; không coi một sản phẩm hay chữ ký đơn lẻ là bảo đảm toàn diện.
+[NIST SP 800-83 Rev. 1](https://csrc.nist.gov/pubs/sp/800/83/r1/final) discusses malware prevention and incident handling on desktops/laptops. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) frames detection, response, and recovery within security risk management. This lesson applies those objectives to specify an alert pipeline; do not treat a single product or signature as comprehensive assurance.
 
-Mọi rule, ngưỡng, thời hạn, tên tài nguyên và verdict trong ví dụ là thiết kế giả định, không phải giá trị bắt buộc cho mọi hệ thống.
+All rules, thresholds, deadlines, resource names, and verdicts in examples are hypothetical designs, not mandatory values for every system.
 
-## 2. Phân loại nguồn tín hiệu và giới hạn của chúng
+## 2. Classifying signal sources and their limitations
 
-| Nguồn | Tín hiệu minh họa | Giới hạn cần giữ khi diễn giải |
+| Source | Illustrative signals | Limits to preserve during interpretation |
 |---|---|---|
-| Antivirus/file scanner | Chữ ký, verdict hoặc danh tính nội dung | Phát hiện nội dung không tự chứng minh nội dung đã thực thi |
-| EDR/runtime sensor | Process, lineage, hành vi, tamper hoặc action outcome | Cần asset/process identity, coverage và trạng thái sensor |
-| Email/upload gateway | File bị chặn, kết quả phân tích attachment | Không mặc định mọi bản sao hoặc đường chia sẻ đều đã bị chặn |
-| Reputation/threat intelligence | Digest, domain/IP hoặc publisher bị đánh giá rủi ro | Indicator có thời hạn, nguồn và khả năng trùng bối cảnh hợp lệ |
-| Network telemetry | Kết nối hoặc mẫu lưu lượng đáng ngờ | Kết nối tới một đích không tự chứng minh mã độc nào đã chạy |
-| Sandbox/phân tích có kiểm soát | Hành vi quan sát trong môi trường phân tích | Phạm vi quan sát không đồng nhất với điều đã xảy ra trên production |
-| Bảo vệ container/cloud workload | Verdict hoặc hoạt động gắn với image/workload cụ thể | Cần version/instance; finding lỗ hổng không đồng nghĩa finding malware |
+| Antivirus/file scanner | Signatures, verdicts, or content identity | Content detection does not prove the content executed |
+| EDR/runtime sensor | Processes, lineage, behavior, tampering, or action outcomes | Requires asset/process identity, coverage, and sensor status |
+| Email/upload gateway | Blocked files, attachment analysis outcomes | Do not assume all copies or sharing paths are blocked |
+| Reputation/threat intelligence | Digests, domains/IPs, or risk-rated publishers | Indicators have expirations, sources, and legitimate-context overlap |
+| Network telemetry | Suspicious connections or traffic patterns | Connecting to a destination does not prove malware ran |
+| Sandbox/controlled analysis | Behaviors observed in an analysis environment | Observed scope does not equate to what happened in production |
+| Container/cloud workload protection | Verdicts or activity tied to specific images/workloads | Needs version/instance; vulnerability findings are not malware findings |
 
-Các tín hiệu có thể bổ sung cho nhau. Tuy nhiên, hai alert do cùng một engine phát sinh rồi chuyển qua hai hệ thống không phải hai nguồn độc lập xác nhận lẫn nhau.
+Signals can complement one another. However, two alerts emitted by the same engine and forwarded through two systems do not become two independent sources confirming each other.
 
-Một file chưa có reputation hoặc không khớp chữ ký đã biết vẫn có thể cần phân tích theo policy. Ngược lại, một công cụ quản trị hợp lệ có thể bị đánh dấu đáng ngờ do ngữ cảnh. Yêu cầu cần nói rõ kết luận nào đã được nguồn xác lập và điều nào mới là giả thuyết.
+A file lacking reputation or matching no known signatures may still need analysis per policy. Conversely, a legitimate admin tool can be flagged suspicious due to context. Requirements must distinguish conclusions established by sources from hypotheses.
 
-## 3. Không gộp verdict, thực thi và xử lý thành một trạng thái
+## 3. Do not collapse verdicts, execution, and handling into one state
 
-### 3.1. Kết quả quét cần tách khỏi lỗi quét
+### 3.1. Scan outcomes must stay separate from scan errors
 
-| Kết quả | Ý nghĩa theo contract minh họa | Điều không được tự suy ra |
+| Outcome | Meaning under illustrative contract | What must not be inferred |
 |---|---|---|
-| `MALICIOUS` | Engine đã kết luận độc hại theo profile/version | Chắc chắn đã lây nhiễm mọi asset liên quan |
-| `SUSPICIOUS` | Có dấu hiệu cần đánh giá thêm | Đã xác nhận một họ malware hoặc hành vi xâm phạm |
-| `NO_DETECTION` | Không phát hiện trong phép quét đã hoàn tất và phạm vi đã nêu | Nội dung chắc chắn an toàn trong mọi điều kiện |
-| `UNSCANNABLE` | Không thể kiểm đủ do định dạng, mã hóa, giới hạn hoặc điều kiện khác | Tương đương không có malware |
-| `ERROR` | Quét không hoàn tất do lỗi | Có thể cho qua như một file đã quét sạch |
-| `UNKNOWN` | Chưa có kết luận đáng tin cậy | Có một kết luận âm tính |
+| `MALICIOUS` | Engine concluded malicious per profile/version | Definitely infected every related asset |
+| `SUSPICIOUS` | Signs warrant further evaluation | Confirmed a malware family or compromise behavior |
+| `NO_DETECTION` | Nothing detected in completed scan within stated scope | Content is definitely safe under all conditions |
+| `UNSCANNABLE` | Unable to inspect adequately due to format, encryption, limits, or other conditions | Equivalent to no malware |
+| `ERROR` | Scan failed to complete due to errors | Safe to pass through as a clean file |
+| `UNKNOWN` | No trustworthy conclusion yet | A negative finding |
 
-Tên enum có thể khác theo sản phẩm. Adapter cần giữ ý nghĩa, scan status, coverage và lý do; không ép mọi kết quả khác positive thành `CLEAN`.
+Enum names may vary by product. Adapters must preserve meaning, scan status, coverage, and reasons; never force every non-positive outcome to `CLEAN`.
 
-Archive được bảo vệ bằng password, định dạng không hỗ trợ hoặc file vượt giới hạn quét cần đường xử lý riêng. Bài học không đặt quy tắc chung phải nhận hay từ chối tất cả; profile phải quyết định, và audit/alert phải phản ánh đúng.
+Password-protected archives, unsupported formats, or oversized files require separate handling paths. This lesson sets no universal rule to accept or reject all; profiles must decide, and audits/alerts must reflect the truth.
 
-### 3.2. Các mốc tác động và xử lý là những dữ kiện riêng
+### 3.2. Impact and handling milestones are separate facts
 
 ```text
 signal detected
-  -> file delivery prevented hoặc chưa biết
-  -> execution observed hoặc chưa có bằng chứng
+  -> file delivery prevented or unknown
+  -> execution observed or no evidence yet
   -> quarantine/isolation requested
-  -> quarantine/isolation confirmed theo scope
-  -> investigation và remediation
-  -> verification/recovery theo quyết định
+  -> quarantine/isolation confirmed within scope
+  -> investigation and remediation
+  -> verification/recovery per decision
 ```
 
-Một công cụ có thể đã chặn file nhưng còn cần điều tra nguồn phát tán. Một request cách ly đã được gửi có thể chưa tới agent. Một file đã được quarantine không chứng minh tiến trình đã chạy trước đó cũng bị dừng hoặc credential liên quan không bị lộ.
+A tool may block a file while distribution sources still need investigation. An isolation request dispatched may not have reached the agent yet. A quarantined file does not prove previously spawned processes stopped or related credentials escaped exposure.
 
-Không đóng incident chỉ vì API phản ứng trả thành công, trừ khi contract và bằng chứng thật sự đáp ứng điều kiện đóng đã định.
+Never close an incident merely because a response API returned success, unless contracts and evidence genuinely satisfy defined closure criteria.
 
-## 4. Mô hình đe dọa và mục tiêu phát hiện
+## 4. Threat model and detection objectives
 
-| Mã | Tình huống | Rủi ro cần giải quyết |
+| ID | Scenario | Risk to address |
 |---|---|---|
-| R1 | Chỉ dựa vào chữ ký hoặc một nguồn duy nhất | Bỏ sót hành vi hoặc nội dung ngoài coverage |
-| R2 | Ghép sai file/version/asset hoặc tin verdict tự khai | Chặn nhầm, cho nhầm hoặc quy sai phạm vi |
-| R3 | Không quét được, sensor im lặng hoặc dữ liệu trễ bị coi là an toàn | Điểm mù không được phát hiện |
-| R4 | Positive, execution và containment bị gộp | Đánh giá sai mức ảnh hưởng hoặc đóng case quá sớm |
-| R5 | Alert lặp hoặc suppression chỉ theo hash | Nhiễu hoặc bỏ sót các asset mới chịu tác động |
-| R6 | Hành động tự động quá rộng hoặc phá bằng chứng | Gián đoạn nghiệp vụ, mất khả năng điều tra |
-| R7 | File, command line, URL, token hoặc mẫu nghi độc bị phát tán qua alert | Rò rỉ dữ liệu hoặc tạo thêm đường tiếp cận vật phẩm nguy hiểm |
-| R8 | Không có owner, kênh lỗi hoặc rule thay đổi không kiểm thử | Cảnh báo không dẫn tới xử lý có trách nhiệm |
+| R1 | Relying solely on signatures or a single source | Misses behaviors or content outside coverage |
+| R2 | Mis-binding file/version/asset or trusting self-asserted verdicts | Wrong blocks, wrong allows, or mis-scoped impact |
+| R3 | Unscannable files, silent sensors, or late data treated as safe | Undetected blind spots |
+| R4 | Positives, execution, and containment collapsed together | Misjudged impact or premature case closure |
+| R5 | Repeat alerts or hash-only suppression | Noise or missing newly affected assets |
+| R6 | Overbroad automated actions or destroying evidence | Business disruption, loss of investigative capability |
+| R7 | Files, command lines, URLs, tokens, or suspicious samples leaked via alerts | Data leaks or creating new access paths to dangerous artifacts |
+| R8 | Unowned alerts, failing channels, or untested rule edits | Alerts fail to drive accountable handling |
 
-Các mục tiêu minh họa:
+Illustrative objectives:
 
-- Phát hiện nội dung bị engine tin cậy kết luận độc hại trong luồng nhận file.
-- Ưu tiên cao hơn khi có bằng chứng thực thi hoặc hành vi gây ảnh hưởng.
-- Nối các asset/workload liên quan mà không nhầm duplicate với lây lan mới.
-- Phát hiện mất coverage hoặc hành động bảo vệ chưa hoàn tất.
-- Chuyển evidence an toàn tới đúng owner và xác minh phản ứng theo scope.
+- Detect content concluded malicious by trusted engines in file-intake flows.
+- Prioritize higher when execution evidence or impactful behavior exists.
+- Link affected assets/workloads without confusing duplicates with new spread.
+- Detect coverage loss or incomplete protective actions.
+- Deliver evidence safely to the right owner and verify responses by scope.
 
-## 5. Chuẩn hóa tín hiệu và xác minh nguồn
+## 5. Signal normalization and source verification
 
-### 5.1. Schema đầu vào tối thiểu
+### 5.1. Minimum input schema
 
 ```json
 {
@@ -112,95 +112,95 @@ Các mục tiêu minh họa:
 }
 ```
 
-Đây là dữ liệu giả. `contentDigestRef` trỏ tới record digest được bảo vệ phù hợp, không phải một chuỗi giả làm giá trị hash. Schema thực tế cần loại/định dạng digest khi dùng để đối chiếu nội dung.
+This is synthetic data. `contentDigestRef` points to an appropriately protected digest record, not a fake string pretending to be a hash value. Production schemas need digest algorithms/formats when used for content matching.
 
-Nguồn event phải được xác minh qua kênh và identity của producer. Field `sourceRef` trong JSON hoặc header kiểu “scan clean” từ client không đủ để xác lập verdict.
+Event sources must be verified via producer channels and identities. A `sourceRef` field in JSON or a client header saying "scan clean" cannot establish a verdict.
 
-### 5.2. Identity của asset và process phải bền trong đúng phạm vi
+### 5.2. Asset and process identities must hold within exact scopes
 
-File name hoặc path có thể bị đổi và tái sử dụng. Kết quả quét cần gắn với object/version hoặc nội dung cụ thể. Một file khác ghi vào cùng path không được thừa hưởng verdict của file trước.
+Filenames or paths can be renamed and reused. Scan outcomes must bind to exact object/versions or specific content. Another file written to the same path must not inherit the prior file's verdict.
 
-PID có thể được tái sử dụng. Tương quan process cần danh tính instance phù hợp với host/boot/start hoặc cơ chế do nguồn cung cấp, không chỉ PID. Tên host, pod hoặc workload cũng có thể được tái sử dụng sau triển khai; cần tham chiếu instance và inventory tại thời điểm liên quan.
+PIDs can be recycled. Process correlation requires instance identities compatible with host/boot/start or source-provided mechanisms—not PID alone. Hostnames, pods, or workload names can also be reused across deployments; instance references and point-in-time inventories are required.
 
-Với image/container, cần phân biệt artifact được quét với workload đang thực thi. Một tên tag thay đổi không tự chứng minh mọi instance đang chạy cùng nội dung.
+For images/containers, distinguish scanned artifacts from running workloads. An unchanged tag name does not prove every running instance uses the same content.
 
-### 5.3. Timestamps, coverage và giới hạn quan sát
+### 5.3. Timestamps, coverage, and observation limits
 
-Giữ thời điểm xảy ra, thu nhận và trạng thái độ mới của engine/sensor. Event đến muộn không được đổi thời điểm nguồn thành hiện tại để che backlog.
+Preserve occurrence time, ingestion time, and engine/sensor freshness status. Late events must never replace source time with current time to hide backlogs.
 
-Nếu source không cung cấp một thuộc tính, giữ unknown hoặc trạng thái chất lượng tương ứng. Không suy “chưa quan sát thực thi” thành “chắc chắn chưa từng chạy” khi telemetry không bao phủ toàn bộ khoảng cần xem xét.
+If a source omits an attribute, keep `unknown` or the matching quality status. Never infer "execution not observed" into "definitely never executed" when telemetry does not span the full period of interest.
 
-## 6. Rule theo malware signal cần gì ngoài một verdict?
+## 6. What malware signal rules need beyond a verdict
 
-### 6.1. Bộ use case minh họa
+### 6.1. Illustrative use-case set
 
-| Rule | Điều kiện minh họa | Điều cần giữ trong alert |
+| Rule | Illustrative condition | What alerts must preserve |
 |---|---|---|
-| MAL-A01 | Verdict `MALICIOUS` hợp lệ cho một artifact/version thuộc luồng được giám sát | Nguồn, version, vị trí/scope, delivery và containment chưa/đã xác nhận |
-| MAL-A02 | Tín hiệu đáng ngờ nối với process execution và hành vi bổ sung trong cửa sổ phù hợp | Process lineage, asset instance, quan hệ thời gian và mức độc lập của evidence |
-| MAL-A03 | Mẫu sửa dữ liệu hàng loạt vượt baseline, kết hợp tín hiệu runtime liên quan | Giả thuyết ảnh hưởng dữ liệu; phân biệt backup, mã hóa hoặc công cụ hợp lệ |
-| MAL-A04 | Hành vi làm suy giảm sensor hoặc control đi cùng tín hiệu bất thường | Phân biệt maintenance được duyệt với tamper chưa giải thích |
-| MAL-A05 | Artifact/tín hiệu liên quan xuất hiện trên nhiều instance trong phạm vi tương quan | Danh sách asset mới, evidence tại từng nơi và thời gian |
-| MAL-H01 | Sensor, scanner, rule hoặc kênh phản ứng mất khả năng theo contract | Health/coverage alert, không giả thành malware đã xác nhận |
+| MAL-A01 | Valid `MALICIOUS` verdict for an artifact/version in a monitored flow | Source, version, location/scope, delivery, and confirmed/unconfirmed containment |
+| MAL-A02 | Suspicious signal linked with process execution and supplemental behavior within window | Process lineage, asset instance, time relationship, and evidence independence |
+| MAL-A03 | Bulk data-modification pattern above baseline paired with related runtime signals | Data-impact hypothesis; distinguish backups, encryption, or legitimate tools |
+| MAL-A04 | Behavior degrading sensors or controls alongside anomalous signals | Distinguish approved maintenance from unexplained tampering |
+| MAL-A05 | Related artifact/signal appearing across multiple instances within correlation scope | New asset list, per-location evidence, and timing |
+| MAL-H01 | Sensor, scanner, rule, or response channel loses capability per contract | Health/coverage alert; do not masquerade as confirmed malware |
 
-Không cần chờ nhiều tín hiệu mới tạo alert cho một positive đủ tin cậy. Tương quan dùng để nâng ngữ cảnh và ưu tiên; nó không phải lý do trì hoãn mọi cảnh báo quan trọng.
+Do not wait for multiple signals before alerting on a sufficiently trusted positive. Correlation enriches context and priority; it is no excuse to delay critical alerts.
 
-Với giả thuyết ransomware, [MITRE ATT&CK T1486](https://attack.mitre.org/techniques/T1486/) mô tả mã hóa dữ liệu nhằm gây ảnh hưởng khả dụng. Tuy nhiên, chỉ nhìn một thao tác mã hóa hoặc nhiều file đổi tên chưa đủ xác định ransomware; cần ngữ cảnh và bằng chứng thích hợp.
+For ransomware hypotheses, [MITRE ATT&CK T1486](https://attack.mitre.org/techniques/T1486/) describes data encryption for availability impact. Yet seeing one encryption operation or many renamed files does not confirm ransomware; context and proper evidence are required.
 
-### 6.2. Điều kiện thời gian và ngưỡng phải cụ thể
+### 6.2. Timing and threshold conditions must be concrete
 
-Ví dụ một rule hành vi có thể xét cùng process instance tạo nhiều thay đổi tài liệu trong 60 giây và có evidence bổ sung. Ngưỡng, loại thay đổi, scope tài liệu, baseline và hành vi hợp lệ phải được đặc tả theo môi trường.
+For example, a behavioral rule might inspect the same process instance making many document modifications within 60 seconds plus supplemental evidence. Thresholds, change types, document scopes, baselines, and legitimate behaviors must be specified per environment.
 
-Nếu đặt một ngưỡng số lượng minh họa để thử nghiệm, cần kiểm quanh biên, tải hợp lệ và các mẫu hoạt động chậm/phân tán. Không lấy một con số dùng ở desktop rồi áp nguyên cho server xử lý batch.
+If setting an illustrative count threshold for testing, verify boundaries, legitimate load, and slow/distributed patterns. Never lift a desktop number verbatim onto a batch-processing server.
 
-Cần nêu event time hay ingest time, biên cửa sổ, cadence, lateness và cách cập nhật alert khi có evidence muộn. Thứ tự đến không luôn là thứ tự xảy ra.
+Specify event time vs. ingest time, window boundaries, cadence, lateness, and how alerts update on late evidence. Arrival order is not always occurrence order.
 
-### 6.3. Reputation và allowlist có vòng đời
+### 6.3. Reputation and allowlists have lifecycles
 
-Indicator có nguồn, thời điểm đánh giá, phạm vi và thời hạn. Một hash không có trong danh sách xấu không tự là bằng chứng an toàn; một IP có reputation xấu có thể dùng chung nhiều dịch vụ.
+Indicators carry sources, assessment times, scopes, and expirations. A hash absent from bad lists is not proof of safety; a bad-reputation IP may host shared services.
 
-Allowlist cần gắn đúng nội dung, publisher/profile, scope và điều kiện, có owner cùng ngày rà soát. Chỉ tên file, path, chữ ký publisher hoặc tag image không tự bảo đảm nội dung không thể bị lạm dụng.
+Allowlists must bind to exact content, publishers/profiles, scopes, and conditions, with owners and review dates. Filenames, paths, publisher signatures, or image tags alone do not guarantee content cannot be abused.
 
-Khi verdict hoặc detection content thay đổi, cần giữ phiên bản và mối liên hệ với kết luận trước. Không ghi đè lịch sử khiến không thể giải thích tại sao một object từng được cho qua hoặc bị chặn.
+When verdicts or detection content change, retain versions and links to prior conclusions. Never overwrite history so it becomes impossible to explain why an object was once passed or blocked.
 
-## 7. Kết nối alert với cổng nhận file mà không nhầm chức năng
+## 7. Connecting alerts to file-intake gates without confusing functions
 
-### 7.1. Prevention và detection là hai contract
+### 7.1. Prevention and detection are two contracts
 
-Một luồng upload có thể có trạng thái pending scan, được phép phục vụ, quarantine hoặc review. Alert có thể chạy bất đồng bộ, nên không được là lý do duy nhất để giả định file đã được chặn trước khi người dùng tải.
+An upload flow may have states like pending scan, allowed to serve, quarantined, or under review. Alerts may run asynchronously, so they must never be the sole reason to assume a file was blocked before user download.
 
-Quyết định phục vụ cần xét verdict hợp lệ, artifact version, freshness và policy ngay tại cổng liên quan. Lỗi detector không được khiến cổng bỏ qua điều kiện quét bắt buộc.
+Serving decisions must inspect valid verdicts, artifact versions, freshness, and policy right at the relevant gate. Detector failures must not let gates skip mandatory scanning checks.
 
-Nếu một archive không quét đủ, phải theo profile cho unsupported/unscannable, không biến thành `NO_DETECTION` để giữ luồng chạy. Những đường download trực tiếp, signed URL, cache, bản sao và alias cũng cần được đánh giá theo phạm vi phục vụ.
+If an archive cannot be fully scanned, follow unsupported/unscannable profiles rather than converting it to `NO_DETECTION` to keep traffic flowing. Direct downloads, signed URLs, caches, copies, and aliases must also be evaluated across serving scope.
 
-### 7.2. Giữ binding giữa kết quả và nội dung
+### 7.2. Preserving binding between results and content
 
-Một object có thể thay nội dung sau khi được quét. Cần cơ chế version/immutability hoặc kiểm binding thích hợp để kết quả cũ không áp vào bytes mới.
+An object's content can change after scanning. Use versioning/immutability or appropriate binding checks so old results never apply to new bytes.
 
-Quét lại sau cập nhật engine hoặc khi có intelligence mới có thể làm thay đổi verdict cho nội dung trước đây. Cần rule về tác động tới bản đang được phục vụ, case liên quan và người chịu trách nhiệm; không tự xóa lịch sử verdict cũ.
+Rescanning after engine or intelligence updates can alter verdicts for prior content. Require rules governing impact on currently served copies, related cases, and accountable people; never auto-delete old verdict histories.
 
-### 7.3. Positive trong upload chưa chứng minh host bị nhiễm
+### 7.3. Positive in upload does not prove host infection
 
-Một file được nhận trong vùng cách ly có thể chưa được thực thi. Alert nên ghi đúng trạng thái delivery/execution đã biết và giữ các trạng thái khác là unknown hoặc theo evidence.
+A file received into quarantine may never have executed. Alerts should state known delivery/execution states and keep others unknown or evidence-bound.
 
-Ngược lại, một lần quarantine thành công không phủ nhận evidence rằng file đã được thực thi trước đó. Điều tra và phản ứng phải xét timeline của từng mốc.
+Conversely, a successful quarantine does not negate evidence that the file ran earlier. Investigation and response must inspect timelines across every milestone.
 
-## 8. Nội dung alert: đủ để điều tra, không suy diễn quá mức
+## 8. Alert contents: sufficient for investigation, without over-inference
 
-### 8.1. Một alert phải trả lời những câu hỏi nào?
+### 8.1. Which questions must an alert answer?
 
-| Nhóm | Thông tin cần có |
+| Group | Required information |
 |---|---|
-| Phát hiện | Rule/version, nguồn, loại tín hiệu, verdict và detection content |
-| Giả thuyết | Điều đang nghi ngờ, mức tin cậy và lý do |
-| Phạm vi | Tenant, asset instance, artifact/version hoặc process reference |
-| Thời gian | First/last observation phù hợp, cửa sổ và thời điểm nhận |
-| Tác động | Delivery, execution, dữ liệu hoặc chức năng liên quan đã biết |
-| Kiểm soát | Action requested/confirmed/failed/unknown với scope |
-| Chất lượng | Sensor coverage, nguồn thiếu, dữ liệu trễ hoặc tương quan chưa chắc chắn |
-| Xử lý | Owner, playbook, evidence reference, severity và trạng thái case |
+| Detection | Rule/version, source, signal type, verdict, and detection content |
+| Hypothesis | What is suspected, confidence level, and rationale |
+| Scope | Tenant, asset instance, artifact/version, or process reference |
+| Timing | Appropriate first/last observations, window, and receive time |
+| Impact | Known delivery, execution, related data, or functions |
+| Controls | Actions requested/confirmed/failed/unknown with scope |
+| Quality | Sensor coverage, missing sources, late data, or uncertain correlation |
+| Handling | Owner, playbook, evidence reference, severity, and case status |
 
-Ví dụ một alert upload:
+Example upload alert:
 
 ```json
 {
@@ -225,166 +225,166 @@ Ví dụ một alert upload:
 }
 ```
 
-Severity trong ví dụ là lựa chọn minh họa, không phải mọi positive upload đều ở mức trung bình. Chưa có bằng chứng thực thi thì không gắn host là đã nhiễm; action mới requested thì không gắn incident là đã contained.
+Severity in this example is an illustrative choice; not all positive uploads are medium. Without execution evidence, do not mark hosts infected; when an action is merely requested, do not mark the incident contained.
 
-### 8.2. Severity, confidence và tác động là các trục riêng
+### 8.2. Severity, confidence, and impact are separate axes
 
-Severity nên xét mức quan trọng của asset, dữ liệu, bằng chứng thực thi, khả năng lan rộng và kiểm soát đã hiệu lực. Confidence phản ánh độ vững của kết luận theo nguồn/evidence. Hai trục không tự thay thế nhau.
+Severity should weigh asset criticality, data sensitivity, execution evidence, spread potential, and active controls. Confidence reflects how solid the conclusion is per sources/evidence. The two axes do not replace each other.
 
-Một positive mạnh đã bị chặn trước công bố có thể có confidence cao nhưng tác động khác với hành vi phá dữ liệu đang diễn ra trên hệ thống quan trọng. Một anomaly độ tin cậy thấp trên asset quan trọng vẫn cần cách xử lý thận trọng theo profile.
+A high-confidence positive blocked before publication has different impact from ongoing data destruction on critical systems. A low-confidence anomaly on a critical asset still warrants careful handling per profile.
 
-Nếu nguồn cung cấp risk score, phải giữ ý nghĩa/version và giới hạn. Không chuyển một số điểm thành xác suất xâm phạm hoặc sự chắc chắn tuyệt đối nếu không có cơ sở tương ứng.
+If a source supplies a risk score, preserve its meaning/version and limits. Never convert a score into compromise probability or absolute certainty without basis.
 
-### 8.3. Kênh cảnh báo chỉ mang dữ liệu tối thiểu
+### 8.3. Alert channels carry only minimum data
 
-Thông báo nên có tóm tắt, phạm vi tối thiểu và link tới evidence được phân quyền. Không đính kèm mẫu nghi độc hoặc raw command line có token/password vào email/chat thông thường.
+Notifications should carry summaries, minimum scopes, and links to authorized evidence. Never attach suspicious samples or raw command lines containing tokens/passwords to routine emails/chats.
 
-Filename, path, URL, tên người dùng và nội dung file có thể chứa PII, secret hoặc chuỗi không tin cậy. Cần projection, encode và giới hạn phù hợp; evidence chi tiết nằm ở vùng có quyền riêng.
+Filenames, paths, URLs, usernames, and file contents can carry PII, secrets, or untrusted strings. Project, encode, and bound them appropriately; detailed evidence stays in separately authorized stores.
 
-Link evidence không phải bearer bypass. Biết Alert ID hoặc URL không được tự tạo quyền tải mẫu, xem dữ liệu tenant khác hoặc điều khiển phản ứng.
+Evidence links are not bearer bypasses. Knowing an Alert ID or URL must not grant permission to download samples, view other tenants' data, or trigger responses.
 
-## 9. Correlation, dedup và suppression phải giữ phạm vi ảnh hưởng
+## 9. Correlation, deduplication, and suppression must preserve blast radius
 
-### 9.1. Không dedup cả sự cố chỉ bằng hash
+### 9.1. Do not deduplicate whole incidents solely by hash
 
-Cùng một nội dung xuất hiện trên hai asset mới là thông tin về phạm vi, không đơn thuần là hai bản log trùng. Nếu suppress theo hash toàn hệ thống, asset thứ hai có thể bị bỏ qua.
+The same content appearing on two new assets is scope information, not merely two duplicate log lines. Suppressing globally by hash can hide the second asset.
 
-Cần tách:
+Separate:
 
-- Duplicate vận chuyển: cùng event được gửi lại, không phải một lần phát hiện mới.
-- Phát hiện lặp tại cùng object/asset theo policy: có thể cập nhật cùng incident.
-- Phát hiện trên instance hoặc object version mới: phải giữ bằng chứng phạm vi mới.
-- Verdict mới, nguồn mới hoặc evidence thực thi mới: có thể làm thay đổi severity và workflow.
+- Transport duplicates: the same event redelivered, not a new detection.
+- Repeated detections on the same object/asset per policy: can update the same incident.
+- Detections on new instances or object versions: must preserve new scope evidence.
+- New verdicts, new sources, or new execution evidence: may shift severity and workflows.
 
-Correlation có thể gom các case liên quan thành một chiến dịch, nhưng phải giữ từng asset, mốc thời gian và trạng thái xử lý. Không dùng danh sách asset đã bị cache cũ để gửi lệnh cách ly tới một instance khác vừa dùng lại tên.
+Correlation can group related cases into a campaign while preserving each asset, timestamp, and handling status. Never use stale cached asset lists to send isolation commands to a different instance that reused the name.
 
-### 9.2. Suppression giới hạn thông báo, không xóa sự kiện
+### 9.2. Suppression throttles notifications, not events
 
-Rule cần scope, thời hạn, lý do, owner và điều kiện escalation. Trong thời gian suppress, evidence hoặc counter quan trọng vẫn được cập nhật theo contract.
+Rules need scope, duration, rationale, owner, and escalation conditions. During suppression, key evidence or counters continue updating per contract.
 
-Bằng chứng execution mới, asset quan trọng mới hoặc containment thất bại có thể cần vượt suppression theo policy. Không tiếp tục im lặng chỉ vì case đầu đã được một provider đánh dấu “handled”.
+New execution evidence, new critical assets, or failed containment may need to break suppression per policy. Do not stay silent solely because the initial case was marked "handled" by one provider.
 
-Allowlist cho một bản công cụ kiểm thử hoặc bảo trì không tự miễn mọi file cùng tên hay mọi hoạt động từ một nhóm người dùng. Phải định nghĩa binding và ngày rà soát phù hợp.
+An allowlist for a test tool or maintenance build does not exempt every file with that name or all activity by a user group. Define bindings and review dates appropriately.
 
-### 9.3. Một pipeline nhiều tầng không tạo nhiều nguồn độc lập giả
+### 9.3. A multi-tier pipeline does not create multiple independent sources
 
-Một verdict từ scanner được chuyển qua gateway, SIEM và case management vẫn có thể là cùng một nguồn ban đầu. Evidence lineage giúp tránh cộng confidence như thể ba công cụ đã tự xác nhận độc lập.
+A scanner verdict forwarded through a gateway, SIEM, and case tool can still be the exact same original source. Evidence lineage prevents stacking confidence as if three tools independently confirmed it.
 
-Nếu dùng nhiều nguồn, cần xem chúng quan sát cùng vật phẩm, cùng thời điểm hay những hoạt động khác nhau. Không ghép hai process chỉ vì tên giống nhau hoặc hai file chỉ vì path trùng.
+When combining multiple sources, check whether they observed the same artifact, the same time, or different activities. Never merge two processes just because names match, or two files just because paths match.
 
-## 10. Chuyển cảnh báo và phản ứng theo thẩm quyền
+## 10. Alert delivery and authorized response
 
-### 10.1. Alert, notification và incident có trạng thái riêng
+### 10.1. Alerts, notifications, and incidents have separate states
 
 ```mermaid
 flowchart LR
-    S[Tín hiệu đã xác minh] --> R[Chuẩn hóa và đánh giá rule]
-    R --> I[Incident và evidence]
-    I --> N[Kênh chuyển có owner]
-    N --> T[Triage theo phạm vi]
-    T --> A[Phản ứng được ủy quyền]
-    A --> V[Xác minh hiệu lực và xử lý tiếp]
+    S[Verified signals] --> R[Normalize and evaluate rules]
+    R --> I[Incidents and evidence]
+    I --> N[Owned delivery channel]
+    N --> T[Scoped triage]
+    T --> A[Authorized response]
+    A --> V[Verify effectiveness and follow-up]
 ```
 
-Incident cần được lưu bền và công việc gửi có khả năng retry thích hợp. Kênh thông báo chấp nhận không đồng nghĩa người trực đã xem; cần acknowledgment, chuyển ca và escalation theo mức ưu tiên.
+Incidents must be persisted durably, with delivery jobs supporting proper retries. Channel acceptance does not mean an on-call responder viewed it; require acknowledgment, handoffs, and priority-based escalation.
 
-Nếu kênh lỗi, phải có trạng thái và đường dự phòng. Không tạo một incident mới cho mỗi lần gửi lại cùng notification, và không đóng incident chỉ vì gửi webhook thành công.
+If channels fail, provide status tracking and fallback paths. Never create a new incident for each retry of the same notification, and never close an incident simply because a webhook succeeded.
 
-### 10.2. Phản ứng cần đúng đối tượng và mức tác động
+### 10.2. Responses need exact targets and impact bounds
 
-| Hành động | Bằng chứng cần xác nhận | Điều không tự được suy ra |
+| Action | Evidence to confirm | What must not be assumed |
 |---|---|---|
-| Chặn nhận/serving artifact | Đúng object/version và các đường phục vụ trong scope bị chặn | Mọi bản sao hoặc host liên quan đã an toàn |
-| Quarantine file/object | Lưu trữ/quyền truy cập của vật phẩm đã thay theo contract | Process đã chạy bị dừng hoặc credential đã lộ được xử lý |
-| Dừng process | Đúng process instance bị xử lý và kết quả được xác minh | Persistence hoặc các process khác đã được loại bỏ |
-| Cách ly asset | Scope kết nối cần chặn đã có hiệu lực trên đúng instance | Đã xóa malware hoặc có thể phục hồi production ngay |
-| Thu hồi credential liên quan | Credential/session đúng phạm vi bị chặn theo profile | Mọi tác động trước thu hồi đã được đảo ngược |
-| Cleanup/rebuild/recovery | Hoàn tất các bước và phép kiểm theo quyết định có thẩm quyền | Chỉ cần một lần scan không phát hiện là đủ cho mọi case |
+| Block intake/serving of artifact | Exact object/version and serving paths in scope blocked | Every copy or related host is now safe |
+| Quarantine file/object | Artifact storage/access changed per contract | Already-running processes stopped or exposed credentials resolved |
+| Terminate process | Exact process instance handled and outcome verified | Persistence or other processes eliminated |
+| Isolate asset | Required network scope blocked on exact instance | Malware eradicated or ready for immediate production restore |
+| Revoke related credentials | Scoped credentials/sessions blocked per profile | Prior impacts before revocation were undone |
+| Cleanup/rebuild/recovery | Steps and checks completed under authorized decision | One clean scan suffices for every case |
 
-Phản ứng tự động cần điều kiện, identity có quyền tối thiểu, giới hạn blast radius, idempotency và audit. Không xóa mọi file cùng tên hoặc cách ly mọi host có chung một địa chỉ mạng do một tín hiệu yếu.
+Automated responses need conditions, least-privilege identities, blast-radius limits, idempotency, and audits. Never delete every file with the same name or isolate every host sharing a network address on weak signals.
 
-Với asset quan trọng, profile cần xét tác động và cách phối hợp người chịu trách nhiệm. Đối với dấu hiệu gây hại đang diễn ra, không đặt quy tắc máy móc luôn chờ thu thập toàn bộ evidence rồi mới được ngăn tác động.
+For critical assets, profiles must weigh impact and owner coordination. For signs of active ongoing harm, do not enforce rigid rules requiring full forensic collection before blocking damage.
 
-### 10.3. Cân bằng ngăn hại và bảo toàn bằng chứng
+### 10.3. Balancing harm prevention and evidence preservation
 
-Playbook cần xác định dữ liệu dễ mất, quyền thu thập, thao tác có thể làm thay đổi hiện trường và quyết định ưu tiên trong từng mức rủi ro. Không mặc định luôn xóa, reboot hoặc hủy vật phẩm ngay khi thấy một alert.
+Playbooks must define volatile data, collection permissions, actions that alter scenes, and priority choices per risk level. Do not automatically delete, reboot, or destroy artifacts on every alert.
 
-Cũng không chờ vô hạn trong lúc thiệt hại tiếp diễn chỉ vì evidence chưa hoàn hảo. Yêu cầu phải phân công thẩm quyền và ghi lại quyết định, scope, kết quả quan sát và phần chưa biết.
+Nor wait indefinitely while damage spreads just because evidence is imperfect. Requirements must assign authority and record decisions, scope, observed outcomes, and unknowns.
 
-Sự cân bằng này nằm trong thiết kế ứng phó và phục hồi gắn với rủi ro; tham khảo cách tiếp cận của [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final). Alert chỉ là một đầu vào, không thay toàn bộ quy trình.
+This balance sits within risk-aligned response and recovery design; refer to [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final). Alerts are only one input, not the entire workflow.
 
-## 11. Bảo vệ evidence và vật phẩm nghi độc
+## 11. Protecting evidence and suspicious artifacts
 
-### 11.1. Không biến kho cảnh báo thành nơi phát tán mẫu
+### 11.1. Do not turn the alert store into a sample distribution hub
 
-Evidence có thể bao gồm artifact, digest, metadata process, command line hoặc network observation. Cần phân quyền theo nhiệm vụ/case, mã hóa và retention phù hợp; mẫu nghi độc có vùng lưu và thao tác riêng.
+Evidence may include artifacts, digests, process metadata, command lines, or network observations. Require role/case-based authorization, encryption, and retention; suspicious samples need segregated storage and handling.
 
-Không tự mở preview, render, extract hoặc index nội dung mẫu bằng công cụ xử lý tài liệu production chỉ để làm đẹp giao diện case. Nếu cần phân tích, phải có môi trường và quyền phù hợp, giới hạn tài nguyên cùng kiểm soát việc đưa dữ liệu ra ngoài.
+Never automatically preview, render, extract, or index sample contents using production document processors just to enrich case UIs. If analysis is needed, require isolated environments, appropriate permissions, resource limits, and egress controls.
 
-Không để enrichment job tự tải URL lấy từ file hoặc command line với quyền/mạng của production. Những giá trị đó là dữ liệu không tin cậy, không phải chỉ dẫn thực thi.
+Never let enrichment jobs automatically fetch URLs extracted from files or command lines using production credentials/networks. Those values are untrusted data, not execution directives.
 
-### 11.2. Nguồn gốc và toàn vẹn của evidence
+### 11.2. Provenance and integrity of evidence
 
-Cần tham chiếu tới object/version, thời điểm thu, nguồn, người/workload xử lý, digest phù hợp và các thao tác đã thực hiện. Hash hỗ trợ kiểm vật phẩm không đổi so với mốc đã ghi, không tự chứng minh nguồn đúng hoặc nội dung đã được kết luận chính xác.
+Reference exact objects/versions, collection times, sources, handling users/workloads, proper digests, and performed operations. Hashes help check items did not change after recording; they do not prove source accuracy or verdict correctness.
 
-Lịch sử verdict, containment và các quyết định sửa kết luận cần được giữ theo policy. Không sửa đè một event quá khứ thành kết luận mới mà không có lineage khiến mất khả năng tái dựng.
+Verdict, containment, and override histories must follow retention policies. Never overwrite a past event with a new conclusion lacking lineage, breaking reconstruction.
 
-Quyền thay rule, xóa event và đọc mẫu cần được tách phù hợp. Audit truy cập/export evidence cũng là một phần kiểm soát, kể cả với nhân sự có đặc quyền.
+Separate permissions to alter rules, delete events, and read samples appropriately. Auditing evidence access/exports is also a control, including for privileged personnel.
 
-### 11.3. Dữ liệu gửi tới công cụ ngoài
+### 11.3. Data sent to external tools
 
-Đưa mẫu, path, hash hoặc telemetry tới một dịch vụ phân tích ngoài có thể tiết lộ dữ liệu hay inventory nhạy cảm. Cần policy về dịch vụ được phép, dữ liệu tối thiểu, quyền, nơi xử lý và retention; không mặc định tải mẫu lên dịch vụ công khai để có thêm verdict.
+Submitting samples, paths, hashes, or telemetry to external analysis services can leak sensitive data or inventories. Require policies on approved services, minimized data, permissions, processing locations, and retention; never upload samples to public services by default for extra verdicts.
 
-Kênh thông báo thông thường không mang secret, token, raw memory hoặc attachment nghi độc. Link và metadata vẫn cần kiểm scope, không chỉ bảo vệ mỗi kho lưu mẫu.
+Routine notification channels must not carry secrets, tokens, raw memory, or suspicious attachments. Links and metadata still need scope checks—not solely sample buckets.
 
-## 12. Health, độ trễ và chất lượng phát hiện
+## 12. Health, latency, and detection quality
 
-### 12.1. Không có positive chưa chắc là có coverage
+### 12.1. Zero positives does not ensure coverage
 
-Sensor bị tắt, engine/content quá cũ, scanner queue tồn, nguồn không hỗ trợ loại artifact hoặc parser không hiểu verdict đều có thể làm không có alert. Cần inventory coverage theo loại asset/luồng và health signal riêng.
+Disabled sensors, stale engines/content, backed-up scanner queues, unsupported artifact types, or parsers failing on verdicts can all eliminate alerts. Require coverage inventories by asset/flow type plus separate health signals.
 
-Một heartbeat chỉ chứng minh agent còn liên lạc theo contract, không tự chứng minh mọi tính năng phát hiện, quyền quét hoặc đường phản ứng còn hiệu lực. Synthetic event hoặc kiểm tra được kiểm soát giúp đo từng chặng cần thiết.
+A heartbeat proves only agent connectivity per contract, not that all detection features, scan permissions, or response paths remain functional. Synthetic events or controlled checks measure each required segment.
 
-Nguồn im lặng trên một workload đã kết thúc có thể bình thường; nguồn mất trên asset còn cần bảo vệ là trường hợp khác. Health rule cần nối với inventory và vòng đời asset.
+Source silence on a terminated workload can be normal; a lost source on an active protected asset is different. Health rules must tie to inventories and asset lifecycles.
 
-### 12.2. Tách các khoảng thời gian
+### 12.2. Separating time intervals
 
-Ví dụ mục tiêu kỹ thuật:
+Example technical target:
 
-> Trong tải thiết kế, khi nhận được một verdict `MALICIOUS` hợp lệ thuộc rule MAL-A01, incident phải được lưu và chuyển tới kênh chịu trách nhiệm trong tối đa 60 giây theo điểm nhận đã xác định.
+> Under design load, upon receiving a valid `MALICIOUS` verdict under rule MAL-A01, the incident must be persisted and delivered to the accountable channel within at most 60 seconds from the defined intake milestone.
 
-Đây là ngưỡng giả định. Nó không bao gồm toàn bộ thời gian từ lúc file xuất hiện tới scanner có kết quả nếu chưa có yêu cầu riêng cho khâu quét/ingest.
+This is a hypothetical threshold. It excludes total time from file arrival until the scanner finishes unless separate scanning/ingest requirements exist.
 
-Cần đo riêng occurrence-to-scan, scan-to-ingest, rule-to-incident, incident-to-owner, action-request-to-confirmation và tiến trình recovery. Mỗi mốc cần nguồn timestamp, điều kiện vận hành và cách xử lý quá hạn.
+Measure separately: occurrence-to-scan, scan-to-ingest, rule-to-incident, incident-to-owner, action-request-to-confirmation, and recovery progress. Each milestone needs timestamp sources, operating conditions, and overdue handling.
 
-Nếu chỉ có p99, phải công bố giới hạn của số liệu và cách xử lý phần vượt ngưỡng. Lệnh cách ly được enqueue chưa đạt một mục tiêu “đã cách ly” nếu chưa có bằng chứng scope đã bị chặn.
+If reporting only p99, publish metric limits and tail-handling policies. An enqueued isolation command does not meet an "isolated" target without evidence the scope is actually blocked.
 
-### 12.3. Chất lượng và false positive
+### 12.3. Quality and false positives
 
-Cần theo dõi positive đã được review, kết luận chưa xác định, action thành công/thất bại, case trễ và phạm vi dữ liệu thiếu. Không tự coi chưa có phản hồi từ analyst là false positive.
+Track reviewed positives, undetermined conclusions, action successes/failures, overdue cases, and missing-data scopes. Never assume lack of analyst feedback equals false positives.
 
-Precision trên case đã gán nhãn và recall trên bộ kịch bản có ground truth phục vụ những câu hỏi khác nhau. Một mẫu thử được phát hiện không chứng minh coverage của mọi malware hoặc mọi đường thực thi.
+Precision on labeled cases and recall on ground-truth scenario sets answer different questions. Detecting one test file does not prove coverage of all malware or execution paths.
 
-Thay engine/content, parser, rule hoặc allowlist cần kiểm tương thích và tác động tới false positive. Không tắt rule trên toàn hệ thống chỉ vì một artifact hợp lệ bị nhận nhầm; cần ngoại lệ có scope, review và thời hạn thích hợp.
+Changing engines/content, parsers, rules, or allowlists requires compatibility and false-positive impact checks. Never disable rules system-wide because one legitimate artifact triggered falsely; use scoped, reviewed, time-limited exceptions.
 
-## 13. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 13. Sample verifiable security requirements
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risk and evidence |
 |---|---|---|
-| MALERT-01 | Có inventory nguồn, loại artifact/asset và use case; giới hạn coverage được công bố | R1, R3; threat-to-signal map và inventory |
-| MALERT-02 | Verdict, scan status, execution và containment được tách theo ngữ nghĩa nguồn | R3, R4; adapter test, unscannable/error và action pending |
-| MALERT-03 | Event source được xác minh; kết quả gắn đúng object/version, process và asset instance | R2; giả verdict, đổi nội dung cùng path và PID/hostname tái sử dụng |
-| MALERT-04 | Rule có condition, window, lateness, scope và version; không phụ thuộc duy nhất indicator thiếu ngữ cảnh | R1, R2; scenario replay, baseline và nguồn có quan hệ phụ thuộc |
-| MALERT-05 | Alert có hypothesis, evidence, quality, impact và owner; không khẳng định infection/remediation quá mức | R4, R8; kiểm payload và timeline thực tế |
-| MALERT-06 | Dedup/suppression giữ evidence và asset mới, không gộp mọi phạm vi chỉ theo hash | R5; duplicate, nhiều instance và severity tăng |
-| MALERT-07 | Incident và notification có độ bền, trạng thái, retry và escalation đo được | R8; mất ack, kênh lỗi và chuyển ca |
-| MALERT-08 | Cổng nhận/serving artifact giữ policy quét và binding nội dung, không phụ thuộc vào giả định alert đã chặn | R2, R3; TOCTOU version, direct download và scanner lỗi |
-| MALERT-09 | Reaction có quyền, scope, giới hạn tác động và xác minh hiệu lực; yêu cầu action khác với confirmation | R4, R6; sai target, agent không phản hồi và isolation scope |
-| MALERT-10 | Evidence/mẫu/telemetry có quyền, lineage, retention và cách phân tích/chia sẻ được phép | R6, R7; kiểm UI/API/export, sample store và enrichment |
-| MALERT-11 | Health/latency được đo theo chặng; thiếu signal không bị diễn đạt thành an toàn | R3, R8; sensor mất, content stale, queue và parser lỗi |
-| MALERT-12 | Có bộ kiểm thử an toàn, ground truth và regression cho engine/rule/content, không suy rộng quá phạm vi thử | R1, R5, R8; test plan, tuning và rollback |
+| MALERT-01 | Maintain inventories of sources, artifact/asset types, and use cases; publish coverage limits | R1, R3; threat-to-signal map and inventory |
+| MALERT-02 | Verdict, scan status, execution, and containment stay separate per source semantics | R3, R4; adapter tests, unscannable/error, and pending actions |
+| MALERT-03 | Event sources are verified; outcomes bind accurately to object/version, process, and asset instance | R2; spoofed verdicts, content swaps at same path, and recycled PIDs/hostnames |
+| MALERT-04 | Rules define conditions, windows, lateness, scope, and versions; do not rely solely on contextless indicators | R1, R2; scenario replay, baselines, and source lineage |
+| MALERT-05 | Alerts carry hypothesis, evidence, quality, impact, and owner without overclaiming infection/remediation | R4, R8; payload inspection and actual timelines |
+| MALERT-06 | Dedup/suppression preserves evidence and new assets without collapsing all scopes solely by hash | R5; duplicates, multi-instance, and severity escalations |
+| MALERT-07 | Incidents and notifications have durability, status tracking, retries, and measurable escalation | R8; lost acks, channel failures, and shift handoffs |
+| MALERT-08 | Intake/serving gates enforce scan policies and content binding without assuming alerts already blocked | R2, R3; TOCTOU versions, direct downloads, and scanner errors |
+| MALERT-09 | Reactions have authorization, scope, blast limits, and outcome verification; requests differ from confirmations | R4, R6; wrong targets, unresponsive agents, and isolation scopes |
+| MALERT-10 | Evidence/samples/telemetry enforce permissions, lineage, retention, and authorized analysis/sharing | R6, R7; UI/API/export checks, sample stores, and enrichment |
+| MALERT-11 | Health/latency measured per stage; missing signals never reported as safe | R3, R8; lost sensors, stale content, queues, and parser errors |
+| MALERT-12 | Safe test suites, ground truth, and regression exist for engines/rules/content without overclaiming | R1, R5, R8; test plans, tuning, and rollbacks |
 
-Ví dụ một rule có thể đặc tả như sau:
+Example rule specification:
 
 ```yaml
 id: MAL-A01-DEMO
@@ -409,66 +409,66 @@ qualityBehavior: Preserve unknown or unsupported context explicitly
 owner: application-security
 ```
 
-Mẫu không phải cấu hình deploy cho một engine cụ thể. Nó thể hiện thông tin cần đủ để triển khai và nghiệm thu thống nhất. Action quarantine vẫn cần policy và kiểm hiệu lực riêng, không tự được coi là hoàn tất bởi rule này.
+This sample is not a deployable config for a specific engine. It shows sufficient detail for consistent implementation and acceptance. Quarantine actions still need separate policy and effectiveness checks rather than being assumed complete by this rule.
 
-## 14. Kiểm thử an toàn và ma trận nghiệm thu
+## 14. Safe testing and acceptance matrix
 
-### 14.1. Chọn đúng loại phép thử
+### 14.1. Choosing the right test types
 
-Có thể dùng event tổng hợp, stub scanner, fault injection và vật phẩm kiểm thử được phê duyệt. [EICAR](https://www.eicar.org/download-anti-malware-testfile/) cung cấp test file không phải virus thật để kiểm phản ứng của sản phẩm hỗ trợ cơ chế đó.
+Use synthetic events, scanner stubs, fault injection, and approved test artifacts. [EICAR](https://www.eicar.org/download-anti-malware-testfile/) provides a non-viral test file to verify products supporting that mechanism.
 
-Một phép thử EICAR có thể giúp kiểm một đường phát hiện/chuyển cảnh báo, nhưng không chứng minh engine phát hiện mọi malware, hành vi runtime hay ransomware. Nếu browser/network chặn test trước khi tới upload scanner, nó cũng chưa chứng minh upload scanner đã được kiểm.
+An EICAR test verifies one detection/alerting path, not that the engine catches all malware, runtime behaviors, or ransomware. If browsers or networks block the test before it reaches the upload scanner, it has not verified the upload scanner either.
 
-Các ca dưới đây mô tả thuộc tính cần nghiệm thu bằng dữ liệu tổng hợp hoặc vật phẩm kiểm thử được phê duyệt trong môi trường có thẩm quyền.
+Cases below specify properties to verify with synthetic data or approved test artifacts in authorized environments.
 
-### 14.2. Ma trận kiểm thử
+### 14.2. Test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Positive hợp lệ từ nguồn tin cậy cho object đúng version | Có incident/evidence/owner theo rule và không suy thực thi ngoài bằng chứng |
-| Client tự khai verdict sạch/độc hoặc giả source | Không được nhập như kết luận tin cậy |
-| Scanner trả error, unsupported hoặc archive không kiểm đủ | Không chuyển thành `NO_DETECTION`/clean |
-| Nội dung đổi nhưng path/tên giữ nguyên sau quét | Verdict cũ không áp cho bytes/version mới |
-| Cùng artifact xuất hiện ở nhiều asset mới | Giữ scope từng nơi, không suppress toàn bộ bằng một hash |
-| Event vận chuyển trùng hoặc replay | Không tạo case/action thừa, vẫn giữ lineage |
-| PID, hostname hoặc workload name được tái sử dụng | Không tương quan/cách ly nhầm instance |
-| Nguồn thứ hai chỉ chuyển lại verdict của nguồn thứ nhất | Không tăng confidence như xác nhận độc lập |
-| Hành vi backup, batch rewrite hoặc công cụ hợp lệ | Rule xét baseline/ngữ cảnh; phản ứng theo policy phù hợp |
-| Evidence thực thi xuất hiện sau alert upload ban đầu | Incident được cập nhật/escalate theo policy |
-| Quarantine đã requested nhưng chưa confirmed | Không đóng case như đã xử lý xong |
-| Agent nhận lệnh isolation nhưng scope chưa hiệu lực | Theo dõi chưa hoàn tất, đo tại boundary đã đặc tả |
-| File bị chặn nhưng có evidence đã thực thi trước đó | Không xóa giả thuyết ảnh hưởng chỉ từ trạng thái block hiện tại |
-| Scanner/detector bị lỗi khi có luồng nhận file | Cổng phục vụ giữ policy tương ứng, health có trạng thái |
-| Suppression đang hoạt động khi có asset/impact mới | Evidence và escalation quan trọng không bị bỏ |
-| Kênh notification lỗi hoặc không có người nhận ca | Retry/escalation có trạng thái và owner |
-| Alert chứa canary token/PII hoặc link/sample không được phép | Không xuất dữ liệu/vật phẩm ngoài scope |
-| Enrichment gặp URL/path/command line không tin cậy | Không tự biến nội dung đó thành chỉ dẫn truy cập/thực thi |
-| Sensor mất, engine content stale hoặc parser không hiểu schema | Health alert, không kết luận môi trường không có malware |
-| Test file/event chỉ chạm một lớp trước scanner mục tiêu | Bằng chứng ghi đúng đường được kiểm, không đánh dấu nhầm coverage |
-| Verdict được điều chỉnh là false positive hoặc policy thay | Có lineage, review và kiểm release phù hợp; không sửa đè lịch sử |
-| Thay engine, rule, allowlist hoặc rollback phiên bản | Có regression cho positive, benign, unknown và reaction |
+| Valid positive from trusted source for exact object version | Incident/evidence/owner created per rule without inferring execution beyond evidence |
+| Client asserts clean/malicious verdict or spoofs source | Never ingested as trusted conclusion |
+| Scanner returns error, unsupported, or partially inspected archive | Not converted to `NO_DETECTION`/clean |
+| Content changes while path/name stays identical post-scan | Old verdict does not apply to new bytes/version |
+| Same artifact appears across multiple new assets | Per-location scope retained; not globally suppressed by one hash |
+| Duplicate transport events or replays | No redundant cases/actions; lineage preserved |
+| Recycled PID, hostname, or workload name | No wrong correlation or isolating the wrong instance |
+| Second source merely relays first source's verdict | Does not boost confidence as independent confirmation |
+| Backups, batch rewrites, or legitimate tools | Rules weigh baseline/context; responses follow appropriate policy |
+| Execution evidence arrives after initial upload alert | Incident updated/escalated per policy |
+| Quarantine requested but not yet confirmed | Case not closed as resolved |
+| Agent receives isolation command but scope not yet effective | Tracked incomplete; measured at specified boundary |
+| File blocked but prior execution evidence exists | Does not erase impact hypothesis solely from current block status |
+| Scanner/detector fails during file intake | Serving gate enforces fallback policy; health shows status |
+| Active suppression when new asset/impact appears | Crucial evidence and escalations are not dropped |
+| Notification channel fails or unstaffed queue | Retries/escalation retain explicit status and owner |
+| Alert containing canary tokens/PII or unauthorized links/samples | No out-of-scope data/artifacts emitted |
+| Enrichment encounters untrusted URLs/paths/command lines | Never treats them as access/execution directives |
+| Lost sensor, stale engine content, or parser schema error | Health alert triggers; does not conclude environment is malware-free |
+| Test file/event hits only a layer ahead of target scanner | Evidence records exact tested path; coverage not falsely marked |
+| Verdict adjusted as false positive or policy changes | Lineage, review, and release checks preserved; history not overwritten |
+| Engine, rule, allowlist change, or version rollback | Regression covers positives, benign, unknowns, and reactions |
 
-Kiểm cả output rule, incident, giao nhận, action request và hành vi thực tế của control. Một API HTTP thành công hoặc dashboard ghi “handled” không đủ xác nhận asset đã được bảo vệ theo scope.
+Inspect rule outputs, incidents, delivery, action requests, and actual control behavior. An HTTP API success or a dashboard saying "handled" does not confirm the asset is protected in scope.
 
-Case về nội dung/version cần kiểm ngay ranh giới phục vụ. Case về isolation cần xác định đúng instance và kết nối cần chặn; case về evidence cần kiểm cả export, sample store và quyền người đọc.
+Content/version cases must verify at serving boundaries. Isolation cases must verify exact instances and blocked connections; evidence cases must inspect exports, sample stores, and reader permissions.
 
-## 15. Quản trị detection và điều kiện đóng case
+## 15. Detection governance and case-closure criteria
 
-Rule, parser, detection content, baseline và reaction profile cần owner cùng phiên bản. Khi nguồn thay enum verdict hoặc semantics action, phải đánh giá lại mapping trước khi coi pipeline tương thích.
+Rules, parsers, detection content, baselines, and reaction profiles require owners and versions. When sources change verdict enums or action semantics, re-evaluate mappings before treating the pipeline as compatible.
 
-Đóng case cần tiêu chí theo loại sự cố: false positive đã được xác minh, artifact bị chặn trong scope phù hợp, hoặc điều tra/containment/remediation/recovery đạt những điều kiện được duyệt. Không dùng một nhãn đóng chung để che phần ảnh hưởng chưa biết.
+Case closure needs criteria per incident type: verified false positive, artifact blocked in appropriate scope, or investigation/containment/remediation/recovery meeting approved conditions. Never use one generic closed label to hide unknown impacts.
 
-Release một vật phẩm bị nhận nhầm cũng là hành động cần quyền, xác minh binding/version và audit. Việc một chữ ký được sửa không tự chứng minh mọi hoạt động trước đó đều hợp lệ.
+Releasing a falsely flagged item is also an action requiring authorization, binding/version verification, and auditing. Fixing a signature does not prove all prior activity was benign.
 
-Những lỗi đặc tả thường gặp:
+Common specification mistakes:
 
-- **“Positive nghĩa là host đã nhiễm.”** Nhầm phát hiện artifact với bằng chứng thực thi.
-- **“Không phát hiện nghĩa là an toàn.”** Bỏ qua coverage, unscannable, lỗi và nội dung mới.
-- **“Quarantine requested là xử lý xong.”** Chưa có xác nhận hiệu lực hoặc đánh giá tác động trước đó.
-- **“Gộp theo hash là hết trùng.”** Làm mất asset mới và trạng thái từng phạm vi.
-- **“Tên file/PID đủ nhận diện đối tượng.”** Có thể gán verdict hoặc phản ứng cho instance khác.
-- **“Đính mẫu vào cảnh báo cho dễ điều tra.”** Đưa vật phẩm và dữ liệu nhạy cảm ra ngoài vùng kiểm soát.
-- **“Một test file được phát hiện là có coverage mọi malware.”** Suy rộng vượt đường và loại phép thử.
-- **“Không có alert là sensor đang bảo vệ tốt.”** Không xét health, độ mới và những nguồn bị mất.
+- **"Positive means the host is infected."** Confuses artifact detection with execution evidence.
+- **"No detection means safe."** Ignores coverage, unscannable files, errors, and novel content.
+- **"Quarantine requested means handled."** Lacks effectiveness confirmation or prior-impact assessment.
+- **"Deduplicating by hash eliminates duplicates."** Loses new assets and per-scope statuses.
+- **"Filename/PID suffices to identify objects."** Can assign verdicts or reactions to different instances.
+- **"Attach samples to alerts for easier triage."** Moves dangerous items and sensitive data outside controlled zones.
+- **"One detected test file proves full malware coverage."** Overgeneralizes beyond tested paths and file types.
+- **"No alerts means sensors protect well."** Ignores health, freshness, and lost sources.
 
-Một yêu cầu alert theo malware signal tốt giữ được ý nghĩa của nguồn, binding của vật phẩm/asset và giới hạn quan sát. Cảnh báo cần đủ bằng chứng để ưu tiên đúng, chuyển tới người có trách nhiệm và dẫn tới phản ứng được xác minh, đồng thời bảo vệ dữ liệu và tránh làm tăng thiệt hại do xử lý nhầm.
+A strong malware signal alert specification preserves source semantics, artifact/asset bindings, and observation bounds. Alerts must provide enough evidence to prioritize accurately, route to accountable people, and drive verified responses while protecting data and avoiding harm from wrong actions.

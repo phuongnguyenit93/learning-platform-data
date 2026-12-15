@@ -1,187 +1,187 @@
-# White-box Penetration Testing: kiểm thử xâm nhập khi có thông tin nội bộ
+# White-box Penetration Testing: Penetration Testing with Internal Knowledge
 
-## 1. Tổng quan và mục tiêu
+## 1. Overview and Objectives
 
-**White-box penetration testing** (kiểm thử xâm nhập hộp trắng) là phương pháp kiểm thử mà người thực hiện được cung cấp thông tin nội bộ phù hợp với phạm vi được ủy quyền: mã nguồn, thiết kế kiến trúc, cấu hình, luồng dữ liệu, quy tắc phân quyền, tài khoản thử nghiệm và đôi khi cả log hoặc môi trường kiểm thử có khả năng quan sát phía máy chủ.
+**White-box penetration testing** is a testing methodology in which the tester is provided with internal information appropriate to the authorized scope: source code, architectural design, configurations, data flows, authorization rules, test accounts, and sometimes logs or a test environment with server-side observability.
 
-Thông tin nội bộ được dùng để hình thành **giả thuyết về cách một kiểm soát bảo mật có thể bị vượt qua**, xác định nơi kiểm thử và kiểm chứng giả thuyết bằng hành vi thực tế. Đọc thấy một đoạn mã đáng ngờ chưa đủ để kết luận có lỗ hổng khai thác được: người kiểm thử còn phải đối chiếu phiên bản triển khai, các kiểm soát ở lớp khác, điều kiện thực thi và bằng chứng quan sát.
+Internal information is used to form **hypotheses about how a security control might be bypassed**, determine where to test, and verify those hypotheses through actual behavior. Reading a suspicious piece of code is not sufficient to conclude that an exploitable vulnerability exists: the tester must also cross-check the deployed version, controls at other layers, execution conditions, and observed evidence.
 
-Trong chương **Penetration testing** của module **SECURITY_SECURITY_ASSURANCE**, cách tiếp cận này hỗ trợ mục tiêu đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục và xác minh lại. Kết quả phải có thể truy vết từ **yêu cầu → phép thử → bằng chứng → kết luận → biện pháp khắc phục → retest**.
+In the **Penetration testing** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this approach supports the goal of evidence-based assessment showing that a system meets its security objectives—from risk analysis, requirements, and security controls to testing, auditing, remediation, and retesting. Results must be traceable from **requirement → test → evidence → conclusion → remediation → retest**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích white-box khác gray-box và black-box ở mức thông tin và các giới hạn kết luận.
-2. Xác định scope, rules of engagement (RoE) và điều kiện chuẩn bị trước khi kiểm thử.
-3. Dùng code, kiến trúc, threat model và cấu hình để thiết kế phép thử có mục tiêu.
-4. Xác minh một vấn đề phân quyền bằng các tài khoản, dữ liệu và phép thử đối chứng.
-5. Ghi phát hiện có nguồn gốc, tác động, bằng chứng tái lập và bước retest.
-6. Biết khi nào kết quả là true positive, false positive hoặc chưa đủ dữ liệu.
+1. Explain how white-box testing differs from gray-box and black-box testing in terms of information depth and conclusion boundaries.
+2. Define scope, rules of engagement (RoE), and readiness prerequisites before testing.
+3. Use code, architecture, threat models, and configurations to design targeted tests.
+4. Verify an authorization issue using test accounts, data fixtures, and control tests.
+5. Document findings with root cause, impact, reproducible evidence, and retest steps.
+6. Distinguish when a result is a true positive, false positive, or inconclusive.
 
-## 2. So sánh black-box, gray-box và white-box
+## 2. Comparing Black-box, Gray-box, and White-box
 
-Ba cách tiếp cận chủ yếu khác nhau ở **độ sâu thông tin được phép sử dụng**, không phải một cách luôn tốt hơn hai cách còn lại.
+The three approaches differ primarily in the **depth of information permitted for use**, rather than one approach always being better than the other two.
 
-| Tiêu chí | Black-box | Gray-box | White-box |
+| Criterion | Black-box | Gray-box | White-box |
 |---|---|---|---|
-| Thông tin tester biết | Ít hoặc không có thông tin nội bộ | Một phần, chẳng hạn tài khoản test hoặc API spec | Mã nguồn, thiết kế, cấu hình, luồng nghiệp vụ và log theo scope |
-| Cách tiếp cận | Khám phá từ giao diện/điểm vào được phép | Kết hợp truy cập thử với một phần hiểu biết hệ thống | Xây giả thuyết từ nội bộ rồi xác minh bằng chạy thử |
-| Điểm mạnh | Quan sát rõ bề mặt tiếp xúc từ bên ngoài | Hiệu quả cho phân quyền theo role và API | Khám phá đường đi ẩn, nhánh đặc biệt, nguyên nhân và kiểm soát |
-| Giới hạn | Có thể không tìm được chức năng sâu | Thiếu code hoặc điều kiện triển khai | Dễ thiên lệch do tin vào thiết kế; code có thể khác bản chạy |
-| Ví dụ | Kiểm tra endpoint công khai | Người dùng A thử truy cập dữ liệu B | Đọc service/repository, tìm nhánh thiếu authorization rồi thử A/B |
+| Information known to tester | Little or no internal information | Partial, such as test accounts or API spec | Source code, design, configuration, business flows, and logs within scope |
+| Approach | Explore from permitted interfaces/entry points | Combine test access with partial system understanding | Build hypotheses from internal details, then verify by runtime testing |
+| Strengths | Clear observation of the external attack surface | Effective for role-based and API authorization | Discovers hidden paths, edge branches, root causes, and controls |
+| Limitations | May miss deep functionality | Lacks full code or deployment conditions | Prone to bias from trusting design docs; code may differ from running build |
+| Example | Testing a public endpoint | User A attempts to access User B's data | Reading service/repository code, finding a missing authorization branch, then testing A/B |
 
-**White-box không đồng nghĩa với SAST.** SAST phân tích mã mà không cần ứng dụng chạy. Pentest hộp trắng có thể dùng SAST và code review để định hướng, nhưng vẫn phải kiểm tra điều kiện khai thác hoặc hành vi kiểm soát trên hệ thống được phép. Ngược lại, kết quả từ một bài pentest staging không tự động chứng minh trạng thái production nếu hai môi trường khác biệt.
+**White-box is not synonymous with SAST.** SAST analyzes code without running the application. White-box pentesting may use SAST and code review for guidance, but it must still verify exploitability conditions or control behavior on an authorized system. Conversely, results from a staging pentest do not automatically prove production posture if the two environments differ.
 
-## 3. Những thông tin và quyền truy cập cần thiết
+## 3. Required Information and Access
 
-Chủ hệ thống nên cấp **đủ điều kiện để kiểm chứng**, thay vì mặc định trao toàn bộ quyền admin hoặc bí mật sản xuất.
+The system owner should grant **sufficient conditions for verification**, rather than defaulting to full admin privileges or production secrets.
 
-| Nguồn thông tin | Mục đích | Điểm cần lưu ý |
+| Information Source | Purpose | Key Considerations |
 |---|---|---|
-| Mã nguồn và dependency | Lần theo entry point, source, sink và control | Chốt commit, nhánh và phạm vi repo |
-| Architecture diagram / data flow diagram | Hiểu thành phần và trust boundary | Đối chiếu với hệ thống triển khai thực tế |
-| Threat model, risk register và security requirements | Xác định tài sản, rủi ro và expected behavior | Làm rõ yêu cầu mơ hồ trước khi test |
-| API specification / route inventory | Xây coverage endpoint, method và trạng thái | Tài liệu có thể thiếu route mới |
-| Tài khoản theo role và tenant | Tạo positive/negative control cho quyền | Dùng tài khoản thử với dữ liệu giả |
-| Cấu hình bảo mật và deployment | Kiểm tra policy, middleware, gateway, WAF, TLS | Không phát tán secret, token, private key |
-| Log, trace và metrics có giới hạn | Đối chiếu nhánh thực thi và nguyên nhân response | Bảo vệ PII; dùng correlation ID |
-| Staging/lab được phép | Kiểm tra runtime và tình huống nghiệp vụ | Ghi khác biệt so với production |
+| Source code and dependencies | Trace entry points, sources, sinks, and controls | Pin the commit, branch, and repository scope |
+| Architecture diagram / data flow diagram | Understand components and trust boundaries | Reconcile against the actually deployed system |
+| Threat model, risk register, and security requirements | Identify assets, risks, and expected behavior | Clarify ambiguous requirements before testing |
+| API specification / route inventory | Build endpoint, method, and state coverage | Documentation may omit new routes |
+| Role- and tenant-scoped accounts | Create positive/negative authorization controls | Use test accounts with synthetic data |
+| Security and deployment configuration | Inspect policies, middleware, gateway, WAF, TLS | Do not leak secrets, tokens, or private keys |
+| Scoped logs, traces, and metrics | Correlate execution branches and response causes | Protect PII; use correlation IDs |
+| Authorized staging/lab environment | Verify runtime and business workflow scenarios | Document differences compared to production |
 
-Ví dụ, khi đánh giá lỗi phân quyền theo đối tượng, bộ thông tin hữu ích có thể chỉ gồm code, role A/B, fixture thuộc sở hữu rõ ràng, bản build và log theo request ID. Có tài khoản admin thật nhưng không có dữ liệu đối chứng thường **không** làm kết quả đáng tin hơn.
+For example, when assessing an object-level authorization flaw, a useful information package may consist merely of the code, roles A/B, fixtures with clear ownership, the build version, and request-ID-scoped logs. Having a real admin account without control-group data generally does **not** make results more reliable.
 
-### Phân biệt white-box và insider threat
+### Distinguishing White-box from Insider Threat
 
-Một tester biết thiết kế nội bộ **không nhất thiết** có quyền hệ thống của nhân viên. Trong mô hình rủi ro, nên xác định rõ người tấn công giả định có khả năng biết gì, có tài khoản gì và điểm vào nào. Nếu đánh giá một actor bên ngoài, không được mặc định actor đó có credential nội bộ chỉ vì tester được cấp credential để hiểu luồng kiểm soát.
+A tester who knows the internal design does **not necessarily** hold employee system privileges. In a risk model, clearly specify what the assumed attacker knows, what accounts they hold, and which entry points they have. When assessing an external actor, do not assume that actor possesses internal credentials merely because the tester was given credentials to understand the control flow.
 
-## 4. Phạm vi, ủy quyền và rules of engagement
+## 4. Scope, Authorization, and Rules of Engagement
 
-Mọi hoạt động phải thuộc phạm vi đã được chủ hệ thống ủy quyền. Có quyền đọc mã nguồn không đồng nghĩa với quyền kiểm thử bất kỳ host, tài khoản, tenant hay dịch vụ tích hợp nào.
+All activities must fall within the scope authorized by the system owner. Having permission to read source code does not imply permission to test arbitrary hosts, accounts, tenants, or integrated services.
 
-Một bản **RoE** nên có:
+An **RoE** document should include:
 
-1. **Tài sản trong scope:** service, host, API, repository, môi trường, bản build và tenant.
-2. **Mục đích kiểm tra:** security requirements, threat scenarios, dữ liệu và luồng ưu tiên.
-3. **Hành vi được phép:** mức quét tự động, account switching, kiểm tra input và quyền, dữ liệu thử, log.
-4. **Hành vi bị giới hạn:** phá hoại dữ liệu, tạo tải gây gián đoạn, truy cập thông tin khách hàng thật, thử với đối tác thứ ba, di chuyển ra ngoài scope.
-5. **Điều kiện an toàn:** cửa sổ chạy, giới hạn lưu lượng, cách khôi phục trạng thái, tiêu chí dừng.
-6. **Đầu mối xử lý:** chủ hệ thống, AppSec, người vận hành, kênh báo cáo phát hiện nghiêm trọng.
-7. **Bảo quản kết quả:** nơi lưu artifact, quyền truy cập, yêu cầu che dữ liệu và thời hạn lưu.
-8. **Tiêu chí bàn giao:** báo cáo, bằng chứng, người phê duyệt, retest và giới hạn kết luận.
+1. **In-scope assets:** services, hosts, APIs, repositories, environments, builds, and tenants.
+2. **Assessment objectives:** security requirements, threat scenarios, priority data, and priority flows.
+3. **Permitted activities:** level of automated scanning, account switching, input and authorization checks, test data, logs.
+4. **Restricted activities:** data destruction, disruptive load generation, accessing real customer data, testing third-party partners, pivoting out of scope.
+5. **Safety conditions:** execution window, traffic limits, state restoration procedures, stop criteria.
+6. **Points of contact:** system owner, AppSec, operations, escalation channel for critical findings.
+7. **Artifact protection:** storage location, access controls, data redaction requirements, and retention period.
+8. **Deliverable criteria:** report format, evidence, approvers, retesting, and conclusion boundaries.
 
-Ưu tiên **môi trường staging cô lập** có cấu hình bảo mật tương đương phần cần kiểm tra, tài khoản/fixture giả lập và hành động có thể hoàn tác. Khi buộc phải quan sát sản xuất, phạm vi, tính năng được phép và mức tác động phải được xác định riêng.
+Prefer an **isolated staging environment** with security configurations equivalent to the components under test, synthetic accounts/fixtures, and reversible actions. When production observation is unavoidable, scope, permitted features, and impact limits must be defined separately.
 
-Không dùng mã nguồn hoặc cấu hình đọc được để tự suy diễn quyền sử dụng token sản xuất. Mọi credential hỗ trợ kiểm thử nên theo nguyên tắc đặc quyền tối thiểu, có thời hạn và audit được.
+Do not use readable source code or configurations to infer permission to use production tokens. Every credential supporting testing should follow least privilege, be time-bound, and be auditable.
 
-## 5. Quy trình white-box: từ giả thuyết đến bằng chứng
+## 5. White-box Process: From Hypothesis to Evidence
 
-Một quy trình có cấu trúc giúp tránh biến white-box thành hoạt động đọc code rời rạc hoặc chạy scanner thiếu định hướng.
+A structured process prevents white-box testing from turning into fragmented code reading or unfocused scanner runs.
 
 ```mermaid
 flowchart TD
-    A["Scope, RoE, mục tiêu bảo mật"] --> B["Đọc kiến trúc, code, config, threat model"]
-    B --> C["Xác định trust boundary và giả thuyết"]
-    C --> D["Thiết kế test, fixture, positive/negative control"]
-    D --> E["Thực thi trên môi trường được phép"]
-    E --> F["Thu response, state, log và trace"]
-    F --> G{"Bằng chứng đủ kết luận?"}
-    G -->|Chưa| H["Bổ sung phép thử hoặc ghi inconclusive"]
+    A["Scope, RoE, security objectives"] --> B["Read architecture, code, config, threat model"]
+    B --> C["Identify trust boundaries and hypotheses"]
+    C --> D["Design tests, fixtures, positive/negative controls"]
+    D --> E["Execute in authorized environment"]
+    E --> F["Collect responses, state, logs, and traces"]
+    F --> G{"Is evidence sufficient to conclude?"}
+    G -->|Not yet| H["Add tests or mark inconclusive"]
     H --> F
-    G -->|Có| I["Triage, đánh giá tác động và báo cáo"]
-    I --> J["Sửa lỗi hoặc quyết định rủi ro có thẩm quyền"]
-    J --> K["Retest trên build xác định"]
-    K --> L["Lưu evidence và cập nhật assurance"]
+    G -->|Yes| I["Triage, assess impact, and report"]
+    I --> J["Fix issue or authorized risk decision"]
+    J --> K["Retest on specific build"]
+    K --> L["Store evidence and update assurance"]
 ```
 
-### Bước 1: chọn kiểm soát và tài sản cần bảo vệ
+### Step 1: Select Controls and Assets to Protect
 
-Khởi đầu từ rủi ro có ý nghĩa với dịch vụ. Ví dụ “khách hàng không được xem đơn hàng của khách hàng khác” cụ thể hơn mục tiêu chung “kiểm soát truy cập an toàn”. Chuyển mục tiêu đó thành **security assertion** có thể kiểm tra: “User B không nhận được nội dung đơn hàng thuộc User A khi gọi bất kỳ route đọc đơn được liệt kê trong scope”.
+Start from a risk meaningful to the service. For example, "customers must not view another customer's orders" is more concrete than the generic goal "secure access control." Translate that objective into a testable **security assertion**: "User B does not receive order contents belonging to User A when calling any order-read route listed in scope."
 
-Thực hiện ánh xạ:
+Perform the mapping:
 
-| Rủi ro | Security control / expected behavior | Phép thử đề xuất |
+| Risk | Security Control / Expected Behavior | Proposed Test |
 |---|---|---|
-| Lộ dữ liệu giữa tenant | Mỗi truy vấn dữ liệu phải giới hạn theo quyền và tenant | Người dùng tenant B truy cập object của A |
-| Truy vấn SQL bị thay đổi bởi input | Giá trị input được bind bằng tham số | Lần theo input đến DB sink; thử trên fixture và log phù hợp |
-| Truy cập chức năng quản trị sai quyền | Chức năng nhạy cảm kiểm tra role phía server | User thường gọi API admin được liệt kê |
-| Thao tác sai trạng thái nghiệp vụ | Domain invariant được thực thi tại service | Thử chuyển trạng thái trên dữ liệu test |
-| Thông tin nhạy cảm trong log | Secret và PII không bị log trái policy | Quan sát log với dữ liệu thử và trường nhạy cảm |
+| Cross-tenant data exposure | Every data query must be restricted by permission and tenant | Tenant B user accesses Tenant A's object |
+| SQL query altered by input | Input values are bound via parameters | Trace input to DB sink; test with fixtures and appropriate logs |
+| Unauthorized access to admin functions | Sensitive functions enforce server-side role checks | Regular user calls listed admin API |
+| Invalid business state transitions | Domain invariants are enforced in the service layer | Attempt invalid state transitions on test data |
+| Sensitive information in logs | Secrets and PII are not logged against policy | Observe logs using test data and sensitive fields |
 
-### Bước 2: đọc luồng xử lý trong code
+### Step 2: Trace Execution Flows in Code
 
-Theo từng luồng quan trọng, lần từ **entry point** qua các lớp kiểm soát tới **side effect**:
+For each critical flow, trace from the **entry point** through control layers to the **side effect**:
 
 ```text
 HTTP route / message consumer
     ↓
-Input do client/đối tác cung cấp
+Client- or partner-supplied input
     ↓
-Authentication context và tenant/role
+Authentication context and tenant/role
     ↓
 Authorization / validation / domain policy
     ↓
 Service → repository → database / external service
     ↓
-Response, event, file hoặc trạng thái giao dịch
+Response, event, file, or transaction state
 ```
 
-Đánh dấu các điểm:
+Mark key points:
 
-- **Source:** input từ query/path/body/header, claim/token, message, tên file và URL.
-- **Trust boundary:** chuyển từ input người dùng đến thao tác nhạy cảm, giữa tenant hoặc giữa service với service.
-- **Control:** authentication, authorization, validation, parameterization, output encoding, giới hạn tài nguyên và kiểm tra transaction.
-- **Sink/side effect:** truy vấn DB, sửa trạng thái, truy cập file, outbound request, gửi notification hoặc ghi log.
-- **Nhánh khác biệt:** fallback, error handler, asynchronous flow, endpoint cũ, feature flag, trường hợp thiếu dữ liệu.
+- **Source:** inputs from query/path/body/headers, claims/tokens, messages, filenames, and URLs.
+- **Trust boundary:** transition from user input to sensitive operations, between tenants, or between services.
+- **Control:** authentication, authorization, validation, parameterization, output encoding, resource limits, and transaction checks.
+- **Sink/side effect:** DB queries, state mutations, file access, outbound requests, sending notifications, or writing logs.
+- **Divergent branches:** fallbacks, error handlers, asynchronous flows, legacy endpoints, feature flags, missing-data cases.
 
-Một đoạn `findById(id)` không gắn owner có thể gây nghi vấn về BOLA/IDOR, nhưng phải tiếp tục tìm xem policy đã được thực thi ở middleware, controller, service, repository hoặc database chưa. Sau đó thiết kế phép thử để **xác minh hành vi thật**, thay vì gắn nhãn lỗi ngay từ một dòng mã.
+A `findById(id)` call without an owner check may raise suspicion of BOLA/IDOR, but you must check whether policy is enforced in middleware, controller, service, repository, or database. Then design a test to **verify actual behavior**, rather than labeling it a vulnerability from a single line of code.
 
-### Bước 3: thiết kế ma trận actor × resource × operation × state
+### Step 3: Design an Actor × Resource × Operation × State Matrix
 
 | Actor | Resource | Operation | Expected |
 |---|---|---|---|
-| User A | Đơn A sở hữu | Read | Được phép |
-| User B | Đơn A sở hữu | Read | Không nhận dữ liệu |
-| User B | Đơn A sở hữu | Update | Không có side effect |
-| Guest | Đơn A sở hữu | Read | Bị từ chối |
-| Support hợp lệ | Đơn A sở hữu | Read | Theo policy và có audit |
-| User A | Đơn đã khóa | Update | Bị chặn bởi trạng thái |
+| User A | Order owned by A | Read | Allowed |
+| User B | Order owned by A | Read | No data returned |
+| User B | Order owned by A | Update | No side effect |
+| Guest | Order owned by A | Read | Denied |
+| Authorized Support | Order owned by A | Read | Per policy and audited |
+| User A | Locked order | Update | Blocked by state check |
 
-Thông tin nội bộ giúp chọn đúng tổ hợp có rủi ro. Nhưng bằng chứng chỉ có giá trị khi tester kiểm tra role, phiên đăng nhập, ownership, dữ liệu thử và trạng thái trước/sau, tránh nhầm response do mock hoặc session hết hạn.
+Internal knowledge helps select high-risk combinations. However, evidence is only valid when the tester verifies roles, login sessions, ownership, test data, and pre/post states, avoiding confusion caused by mocks or expired sessions.
 
-### Bước 4: chạy, quan sát và đối chiếu
+### Step 4: Execute, Observe, and Correlate
 
-Chạy phép thử ở mức được phép, ghi **expected vs actual**, không chỉ status HTTP. Khi có thể, gắn correlation ID không chứa bí mật vào request và đối chiếu với log xử lý. Với hệ thống bất đồng bộ, cần theo dõi trạng thái cuối của worker/queue; HTTP 202 chỉ cho biết request được chấp nhận để xử lý, chưa chứng minh tác vụ đã diễn ra.
+Run tests at the permitted level, recording **expected vs actual**—not just HTTP status codes. When possible, attach a secret-free correlation ID to requests and cross-check processing logs. For asynchronous systems, inspect the final state of workers/queues; HTTP 202 only indicates the request was accepted for processing, not that the task succeeded or failed securely.
 
-### Bước 5: triage và xác minh sau sửa
+### Step 5: Triage and Post-Fix Verification
 
-Phân loại rõ **true positive, false positive, inconclusive**. Nếu có rủi ro thật được chấp nhận, phải ghi quyết định phê duyệt riêng. Sau khi sửa, retest trên build mới và kiểm tra cả đường thành công hợp lệ để tránh sửa lỗi bằng cách làm hỏng chức năng.
+Clearly classify as **true positive, false positive, or inconclusive**. If a real risk is accepted, record a separate formal approval decision. After remediation, retest on the new build and also verify the legitimate success path to avoid fixing a flaw by breaking functionality.
 
-## 6. Những nhóm kiểm thử thường ưu tiên
+## 6. Frequently Prioritized Testing Categories
 
-| Nhóm | Mã nguồn/ngữ cảnh giúp gì? | Bằng chứng cần xem |
+| Category | How Source Code / Context Helps | Evidence to Inspect |
 |---|---|---|
-| Authentication và session | Tìm nơi tạo, kiểm tra, refresh, hủy token | Token sai/hết hạn bị từ chối, session xử lý đúng |
-| Authorization / BOLA / IDOR | Xác định object ID, owner, tenant, chỗ kiểm tra quyền | User không có quyền không đọc/sửa được object |
-| Injection | Lần theo input đến query/template/command sink | Kiểm chứng parameterization, input và behavior có đối chứng |
-| XSS / output encoding | Theo dữ liệu đến HTML/JS/DOM sink | Ngữ cảnh render, DOM runtime và điều kiện thực thi |
-| SSRF / outbound request | Xác định URL đầu vào, allowlist, proxy policy | Canaries và endpoint chỉ trong hạ tầng thử nghiệm được phép |
-| File upload và path | Xem canonicalization, lưu trữ, quyền truy cập | File thử được cô lập, không có truy cập sai phạm vi |
-| Business logic | Xác định trạng thái, invariants, idempotency | Thử hành vi trên dữ liệu giả, xác minh trạng thái cuối |
-| Config và secrets | Xem security headers, policy, quyền service account | Đối chiếu bản cấu hình thật ở đường truy cập được phép |
-| Async tasks | Truy theo queue, callback và retry | Correlation ID, log và trạng thái xử lý cuối |
+| Authentication and session | Locate token issuance, verification, refresh, and revocation | Invalid/expired tokens rejected; sessions handled properly |
+| Authorization / BOLA / IDOR | Identify object IDs, owners, tenants, and permission checks | Unauthorized user cannot read/modify object |
+| Injection | Trace input to query/template/command sinks | Verify parameterization, input handling, and control-group behavior |
+| XSS / output encoding | Follow data to HTML/JS/DOM sinks | Rendering context, DOM runtime, and execution conditions |
+| SSRF / outbound requests | Identify input URLs, allowlists, proxy policies | Canaries and endpoints strictly within authorized test infrastructure |
+| File upload and path handling | Inspect canonicalization, storage, and access permissions | Test files isolated; no out-of-scope access |
+| Business logic | Identify states, invariants, and idempotency | Test behavior on synthetic data; verify final state |
+| Config and secrets | Review security headers, policies, service account permissions | Cross-check actual configuration at authorized entry points |
+| Async tasks | Trace queues, callbacks, and retries | Correlation IDs, logs, and final processing state |
 
-Công cụ có thể hỗ trợ đọc mã, tìm pattern và thu trace, nhưng kết luận pentest vẫn cần lập luận kỹ thuật gắn với bối cảnh và bằng chứng. Một scanner trả “0 findings” khi không vào được authenticated flow không thể chứng minh kiểm soát đã đạt.
+Tools can assist with reading code, finding patterns, and collecting traces, but pentest conclusions still require technical reasoning tied to context and evidence. A scanner reporting "0 findings" when it failed to enter authenticated flows cannot prove controls passed.
 
-## 7. Ví dụ Java/Spring: kiểm tra BOLA có hiểu biết về mã nguồn
+## 7. Java/Spring Example: Code-Informed BOLA Testing
 
-### 7.1. Bối cảnh và giả thuyết
+### 7.1. Context and Hypothesis
 
-Trong môi trường staging đã được cho phép, có hai tài khoản:
+In an authorized staging environment, two accounts exist:
 
-- `ACCOUNT_A` sở hữu đơn `ORDER_731`.
-- `ACCOUNT_B` không sở hữu đơn đó và không có quyền support/admin.
-- Security requirement `SEC-AUTHZ-07`: người dùng thường chỉ được đọc đơn hàng của mình.
-- API cần kiểm tra: `GET /api/orders/{id}`.
+- `ACCOUNT_A` owns order `ORDER_731`.
+- `ACCOUNT_B` does not own that order and holds no support/admin role.
+- Security requirement `SEC-AUTHZ-07`: regular users may only read their own orders.
+- API under test: `GET /api/orders/{id}`.
 
-Tester được cung cấp đoạn code giản lược:
+The tester is provided with an abridged code snippet:
 
 ```java
 @RestController
@@ -203,9 +203,9 @@ class OrderController {
 }
 ```
 
-Đây là **mã minh họa lược bỏ import và cấu hình**. Hàm tìm theo ID mà snippet không cho thấy kiểm tra owner. Giả thuyết: nếu các lớp khác không áp dụng policy, B có thể đọc object của A. Tester cần kiểm tra cả security filter, method-level authorization, service policy và query logic trước khi chọn phép thử.
+This is **illustrative code with imports and configuration omitted**. The method looks up by ID while the snippet shows no owner check. Hypothesis: if other layers do not enforce policy, B may be able to read A's object. The tester must examine security filters, method-level authorization, service policies, and query logic before selecting tests.
 
-### 7.2. Positive control: chủ sở hữu truy cập
+### 7.2. Positive Control: Owner Access
 
 ```http
 GET /api/orders/731 HTTP/1.1
@@ -214,7 +214,7 @@ Authorization: Bearer [ACCOUNT_A_TOKEN_REDACTED]
 X-Request-ID: wb-authz-a-01
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -224,11 +224,11 @@ X-Request-ID: wb-authz-a-01
 {"id":731,"owner":"ACCOUNT_A","total":125000}
 ```
 
-Kết quả giúp xác nhận route, session và fixture A đang hoạt động; nếu A cũng không truy cập được, việc B bị từ chối chưa chứng minh được authorization theo owner.
+This result confirms the route, session, and fixture A are working; if A cannot access it either, B being denied does not prove owner-based authorization.
 
-### 7.3. Negative control: tài khoản khác truy cập
+### 7.3. Negative Control: Another Account Accesses the Resource
 
-Giữ nguyên resource ID, route và method; thay bằng token hợp lệ của B:
+Keep the same resource ID, route, and method; substitute B's valid token:
 
 ```http
 GET /api/orders/731 HTTP/1.1
@@ -237,7 +237,7 @@ Authorization: Bearer [ACCOUNT_B_TOKEN_REDACTED]
 X-Request-ID: wb-authz-b-01
 ```
 
-Giả sử response:
+Suppose the response is:
 
 ```http
 HTTP/1.1 200 OK
@@ -247,13 +247,13 @@ X-Request-ID: wb-authz-b-01
 {"id":731,"owner":"ACCOUNT_A","total":125000}
 ```
 
-Nếu xác minh được B là người dùng không có quyền, đơn thuộc A, response là dữ liệu thực từ endpoint và không có policy ngoại lệ hợp lệ, đây là **true positive cho lỗi đọc object ngoài quyền**. Kiểm tra thêm log với request ID để xác định service thực sự xử lý request, tránh nhầm response được cache hoặc mock cứng.
+If it is verified that B is an unauthorized user, the order belongs to A, the response is real data from the endpoint, and no valid exception policy applies, this is a **true positive for unauthorized object read**. Also check logs using the request ID to verify the service actually processed the request, avoiding confusion with cached responses or hardcoded mocks.
 
-**Không kết luận từ HTTP 200 một mình:** body có thể rỗng, chứa thông báo lỗi hoặc trang đăng nhập. Cũng không kết luận an toàn chỉ vì HTTP 403 nếu response phát sinh từ WAF, endpoint sai hoặc phiên đã hết hạn.
+**Do not conclude from HTTP 200 alone:** the body may be empty, contain an error message, or return a login page. Likewise, do not conclude safety from HTTP 403 alone if the response came from a WAF, wrong endpoint, or expired session.
 
-### 7.4. Truy nguyên nhân và hướng khắc phục
+### 7.4. Root-Cause Tracing and Remediation Direction
 
-Trong ví dụ, giả sử xác nhận không có authorization tại các lớp khác. Điểm nguyên nhân có thể là truy vấn chỉ theo ID, thiếu ràng buộc với principal/owner. Một cách sửa:
+In this example, suppose no authorization is confirmed in other layers. The root cause may be querying solely by ID without binding to the principal/owner. One remediation approach:
 
 ```java
 interface OrderRepository extends JpaRepository<Order, Long> {
@@ -278,32 +278,32 @@ class OrderService {
 }
 ```
 
-Tham số `authenticatedOwnerId` **phải được ánh xạ từ principal đã xác thực ở phía server**, không được tin vào ID do client truyền trong path, query hoặc body. Với hệ thống multi-tenant, có vai trò support hoặc delegated access, policy cần đánh giá cả tenant, operation và điều kiện nghiệp vụ. Có thể trả 403 hay 404 tùy API contract miễn không tiết lộ dữ liệu ngoài quyền.
+The `authenticatedOwnerId` parameter **must be mapped from the server-side authenticated principal**, never trusting an ID passed by the client in the path, query, or body. For multi-tenant systems, support roles, or delegated access, policy must evaluate tenant, operation, and business conditions as well. Returning 403 or 404 depends on the API contract, provided no unauthorized data is disclosed.
 
-### 7.5. Retest sau sửa
+### 7.5. Retest After Fix
 
-| Test | Kỳ vọng sau sửa | Mục đích |
+| Test | Expected After Fix | Purpose |
 |---|---|---|
-| A đọc ORDER_731 | Thành công, đúng dữ liệu A | Không phá chức năng hợp lệ |
-| B đọc ORDER_731 | Bị từ chối, không lộ nội dung | Xác nhận kiểm soát theo owner |
-| Guest đọc ORDER_731 | Bị từ chối | Kiểm soát xác thực |
-| B cập nhật đơn A, nếu route thuộc scope | Không có thay đổi trạng thái | Kiểm tra side effect |
-| A đọc đơn khác của mình | Thành công đúng policy | Phát hiện regression |
+| A reads ORDER_731 | Succeeds, returns A's data | Does not break legitimate functionality |
+| B reads ORDER_731 | Denied, no content disclosed | Verifies owner-based control |
+| Guest reads ORDER_731 | Denied | Verifies authentication control |
+| B updates A's order, if route is in scope | No state change | Verifies side effects |
+| A reads another order of their own | Succeeds per policy | Detects regressions |
 
-Gắn finding ban đầu với ticket/PR, commit sửa, build retest, request/response mới và log. Chỉ kết luận “đã khắc phục ở các route, role, điều kiện đã thử trên build X”, tránh suy rộng cho mọi API authorization.
+Link the initial finding to the ticket/PR, fix commit, retest build, new requests/responses, and logs. Conclude only "remediated for the tested routes, roles, and conditions on build X," avoiding overgeneralization across all API authorization.
 
-## 8. Ví dụ ngắn: nhận diện SQL injection từ source đến runtime
+## 8. Short Example: Tracing SQL Injection from Source to Runtime
 
-Một ưu thế của white-box là tester biết input đi qua đâu trước khi đến thao tác nhạy cảm. Giả sử đọc code Java:
+One advantage of white-box testing is knowing where input travels before reaching a sensitive operation. Suppose you read Java code:
 
 ```java
 String sql = "SELECT id FROM users WHERE email = '" + email + "'";
 return jdbcTemplate.queryForList(sql, Long.class);
 ```
 
-Nếu `email` đi từ HTTP request, cách nối chuỗi tạo giả thuyết **SQL injection**. Tester cần kiểm tra có validation, query wrapper hoặc điều kiện build nào ảnh hưởng đến đường thực thi; sau đó kiểm tra ứng dụng bằng dữ liệu thử vô hại, đối chứng phù hợp và log/query trace khi được phép. Không cần dùng thao tác xóa hoặc thay đổi dữ liệu sản xuất để xác minh.
+If `email` originates from an HTTP request, string concatenation creates a **SQL injection** hypothesis. The tester must check whether validation, query wrappers, or build conditions affect the execution path; then test the application with benign test inputs, appropriate controls, and logs/query traces where permitted. Destructive deletions or altering production data are unnecessary to verify the flaw.
 
-Một hướng sửa là parameterized query:
+One remediation is a parameterized query:
 
 ```java
 return jdbcTemplate.queryForList(
@@ -313,62 +313,62 @@ return jdbcTemplate.queryForList(
 );
 ```
 
-Tham số hóa tách **giá trị** khỏi **cú pháp truy vấn**. Với SQL động liên quan tên bảng, tên cột hoặc `ORDER BY`, tham số bind giá trị không giải quyết việc chọn identifier; cần allowlist do server quản lý. Sau khi sửa, chạy lại test trên build mới và xác minh luồng hợp lệ vẫn trả kết quả đúng.
+Parameterization separates **values** from **query syntax**. For dynamic SQL involving table names, column names, or `ORDER BY`, value bind parameters do not handle identifier selection; a server-managed allowlist is required. After fixing, rerun tests on the new build and verify legitimate flows still return correct results.
 
-**Điều cần học:** source code giúp phát hiện nguyên nhân tiềm năng và đề xuất sửa đúng chỗ; kết quả runtime, build, đối chứng và log giúp khẳng định liệu lỗ hổng tồn tại và bản sửa đã có tác dụng chưa.
+**Key takeaway:** source code helps locate potential root causes and propose targeted fixes; runtime results, build verification, control tests, and logs confirm whether the vulnerability exists and whether the fix works.
 
-## 9. Phân loại phát hiện và đánh giá rủi ro
+## 9. Classifying Findings and Assessing Risk
 
-White-box làm lộ ra nhiều nhánh code có vẻ nguy hiểm hơn cách thử từ giao diện. Không nên tự động biến mọi đoạn code đáng ngờ thành finding đã xác nhận.
+White-box testing exposes more suspicious-looking code branches than interface-level testing. Do not automatically convert every suspicious snippet into a confirmed finding.
 
-| Phân loại | Khi áp dụng | Cần làm tiếp |
+| Classification | When Applied | Next Action |
 |---|---|---|
-| **True positive** | Điều kiện lỗ hổng được kiểm chứng | Đánh giá tác động, ghi ticket, khắc phục và retest |
-| **False positive** | Bằng chứng cho thấy giả thuyết cảnh báo không đúng trong scope | Lưu lý do, review, loại trừ hẹp nếu cần |
-| **Inconclusive** | Thiếu phiên test, log, điều kiện tái lập hoặc kết quả mâu thuẫn | Bổ sung kiểm thử; không ép thành TP hay FP |
-| **Not applicable** | Control/test không áp dụng cho tài sản/build đã xác định | Ghi chính sách và phạm vi |
-| **Accepted risk** | Rủi ro có thật được người có thẩm quyền chấp thuận theo quy trình | Giữ kết luận kỹ thuật, lưu biện pháp bù trừ và thời hạn review |
-| **Verified fixed** | Có bản sửa và kiểm thử lại đạt trên build cụ thể | Lưu evidence before/after và regression coverage |
+| **True positive** | Vulnerability conditions are verified | Assess impact, file ticket, remediate, and retest |
+| **False positive** | Evidence shows the alert hypothesis does not hold in scope | Record rationale, review, add narrow suppression if needed |
+| **Inconclusive** | Missing test session, logs, reproduction conditions, or conflicting results | Add tests; do not force into TP or FP |
+| **Not applicable** | Control/test does not apply to the defined asset/build | Document policy and scope |
+| **Accepted risk** | Real risk formally approved by an authorized authority | Retain technical conclusion, record compensating controls and review deadline |
+| **Verified fixed** | Fix implemented and retest passed on specific build | Store before/after evidence and regression coverage |
 
-**Severity khác confidence:** một phát hiện có thể có tác động tiềm tàng lớn nhưng bằng chứng còn yếu. Ngược lại, một vấn đề nhỏ có thể được xác minh chắc chắn. Mức ưu tiên khắc phục phụ thuộc mức độ ảnh hưởng đến dữ liệu/hoạt động, khả năng khai thác trong threat model, quyền cần có, blast radius và các kiểm soát giảm thiểu.
+**Severity differs from confidence:** a finding may have high potential impact while evidence remains weak. Conversely, a minor issue may be verified with high certainty. Remediation priority depends on data/operational impact, exploitability within the threat model, required privileges, blast radius, and mitigating controls.
 
-Các giả định cần nói rõ. Ví dụ, nếu user B phải có một vai trò phụ đặc biệt mới gặp được lỗi, điều kiện đó ảnh hưởng cách đánh giá rủi ro. Việc chỉ thấy một method authorization tồn tại trong code không đủ để tuyên bố bảo vệ đã được thực thi trên mọi route.
+Assumptions must be stated explicitly. For example, if User B must hold a special secondary role to trigger the flaw, that condition affects risk rating. Merely seeing an authorization method exist in code is insufficient to claim protection is enforced across all routes.
 
-### Những trường hợp phải giữ trạng thái chưa kết luận
+### Cases That Must Remain Inconclusive
 
-- Chỉ đọc source mà chưa xác định code đó có nằm trong build hiện hành.
-- Endpoint yêu cầu trạng thái nghiệp vụ chưa tạo được trong dữ liệu thử.
-- Request bị WAF hoặc rate limit chặn nên chưa đi tới backend cần đánh giá.
-- Không có hai tài khoản/tenant độc lập để kiểm tra truy cập theo đối tượng.
-- Scanner không đăng nhập thành công, crawl lỗi, log không đủ hoặc response có nội dung bất định.
-- Một lần thử thất bại nhưng các tín hiệu code, config và runtime chưa được giải thích thống nhất.
+- Source code was read without verifying whether that code is in the running build.
+- Endpoint requires a business state not yet created in test data.
+- Requests were blocked by a WAF or rate limiter before reaching the target backend.
+- Two independent accounts/tenants were unavailable to test object-level access.
+- Scanner failed to log in, crawling failed, logs were insufficient, or responses were non-deterministic.
+- A single attempt failed while code, configuration, and runtime signals have not been consistently reconciled.
 
-Không nên kết luận “hệ thống an toàn” từ kết quả bất thành của cuộc thử nghiệm. Hãy ghi điều kiện thiếu, scope chưa được kiểm tra và bước cần làm để có bằng chứng.
+Do not conclude "the system is secure" from an unsuccessful test attempt. Record missing conditions, untested scope, and steps needed to gather evidence.
 
-## 10. Viết báo cáo white-box pentest có thể kiểm tra lại
+## 10. Writing Verifiable White-box Pentest Reports
 
-Báo cáo phải có giá trị đối với developer, product owner, AppSec và auditor. Người chưa tham gia test vẫn phải hiểu **lỗi nằm ở đâu, vì sao là vấn đề, cách tái lập và điều gì chứng minh bản sửa hiệu quả**.
+Reports must be actionable for developers, product owners, AppSec, and auditors. Someone who did not run the test must still understand **where the flaw is, why it matters, how to reproduce it, and what proves the fix works**.
 
-### 10.1. Thông tin tối thiểu cho mỗi finding
+### 10.1. Minimum Information per Finding
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Questions to Answer |
 |---|---|
-| ID, tiêu đề và loại lỗ hổng | Phát hiện nào, thuộc security control nào? |
-| Tài sản, scope và build | Service, endpoint, môi trường, phiên bản code/config nào? |
-| Giả thuyết và code context | File, hàm, luồng dữ liệu, trust boundary có liên quan |
-| Preconditions | Tài khoản, role, fixture ownership, feature flag, trạng thái |
-| Bước kiểm thử | Request/response, dữ liệu test, positive và negative control |
-| Expected vs actual | Đâu là hành vi chính sách yêu cầu và điều gì đã xảy ra? |
-| Bằng chứng độc lập | Log, correlation ID, trace, screenshot/DOM khi có ích |
-| Tác động và giới hạn | Tài sản bị ảnh hưởng, quyền cần có, điều chưa xác minh |
-| Phân loại và quyết định | TP/FP/inconclusive, severity, owner, reviewer, phê duyệt ngoại lệ |
-| Remediation và retest | Ticket/PR/commit, build mới, kết quả trước/sau |
+| ID, title, and vulnerability type | What is the finding, and which security control does it relate to? |
+| Asset, scope, and build | Which service, endpoint, environment, and code/config version? |
+| Hypothesis and code context | Relevant files, functions, data flows, and trust boundaries |
+| Preconditions | Accounts, roles, fixture ownership, feature flags, state |
+| Test steps | Requests/responses, test data, positive and negative controls |
+| Expected vs actual | What behavior does policy require, and what actually happened? |
+| Independent evidence | Logs, correlation IDs, traces, screenshots/DOM when helpful |
+| Impact and limitations | Affected assets, required privileges, what was not verified |
+| Classification and decision | TP/FP/inconclusive, severity, owner, reviewer, exception approvals |
+| Remediation and retest | Ticket/PR/commit, new build, before/after results |
 
-### 10.2. Ví dụ bản ghi phát hiện
+### 10.2. Example Finding Record
 
 ```yaml
 finding_id: PT-WB-AUTHZ-005
-title: "Tài khoản khác đọc được đơn hàng ngoài quyền"
+title: "Another account can read unauthorized orders"
 test_type: white-box-penetration-testing
 control: SEC-AUTHZ-07
 scope:
@@ -381,9 +381,9 @@ scope:
 code_context:
   file: src/main/java/example/OrderController.java
   method: get
-  observation: "Repository lookup bằng ID chưa giới hạn theo owner"
-expected: "B không nhận nội dung đơn 731"
-observed: "B nhận nội dung đơn thuộc A từ API"
+  observation: "Repository lookup by ID is not scoped by owner"
+expected: "B does not receive contents of order 731"
+observed: "B receives contents of A's order from API"
 evidence:
   - redacted/owner-request-response.http
   - redacted/other-user-request-response.http
@@ -391,103 +391,103 @@ evidence:
   - redacted/correlation-logs.txt
 triage:
   classification: true_positive
-  severity: "đánh giá theo chính sách tổ chức"
+  severity: "assessed per organizational policy"
   reviewer: "AppSec reviewer"
 tracking:
   ticket: SEC-EXAMPLE-205
   retest_build: pending
 ```
 
-Mẫu trên hoàn toàn **hư cấu**. Giá trị report thực tế phải xuất phát từ cuộc kiểm thử, không điền sẵn status TP, mức severity hoặc log để hoàn chỉnh hình thức.
+The sample above is entirely **fictitious**. Real report values must originate from actual testing, not pre-filled TP status, severity, or logs just to complete the template.
 
-### 10.3. Truy vết bằng chứng
+### 10.3. Evidence Traceability
 
-Một chuỗi truy vết mẫu:
+An example traceability chain:
 
 ```text
-Risk: lộ dữ liệu giữa khách hàng
+Risk: cross-customer data exposure
   → Requirement: SEC-AUTHZ-07
-  → Test case: ACCOUNT_A / ACCOUNT_B truy cập ORDER_731
-  → White-box hypothesis: truy vấn thiếu điều kiện owner
+  → Test case: ACCOUNT_A / ACCOUNT_B accessing ORDER_731
+  → White-box hypothesis: query missing owner condition
   → Observation: request, response, fixture, logs
   → Finding: PT-WB-AUTHZ-005
   → Fix ticket / PR / commit
-  → Retest: build mới, A được phép và B bị từ chối
-  → Assurance decision: resolved trong phạm vi được test
+  → Retest: new build, A allowed and B denied
+  → Assurance decision: resolved within tested scope
 ```
 
-Bằng chứng chỉ nên được chia sẻ sau khi che session cookie, access token, secret, PII và dữ liệu nhạy cảm. Có thể lưu bản gốc tại kho có quyền hạn phù hợp theo chính sách, và cung cấp bản đã khử nhạy cảm cho reviewer. Khi che ID, phải giữ quan hệ actor/resource bằng nhãn nhất quán như `ACCOUNT_A`, `ACCOUNT_B` và `ORDER_731`.
+Evidence should only be shared after redacting session cookies, access tokens, secrets, PII, and sensitive data. Originals may be stored in an appropriately access-controlled repository per policy, while sanitized copies are provided to reviewers. When redacting IDs, preserve actor/resource relationships using consistent labels such as `ACCOUNT_A`, `ACCOUNT_B`, and `ORDER_731`.
 
-Một screenshot hoặc cảnh báo scanner đơn lẻ ít giá trị hơn tập bằng chứng có request, vai trò, build, trạng thái dữ liệu và actual result. Nếu dùng checksum/hash, lưu giá trị tham chiếu tại nơi được bảo vệ khỏi sửa đổi để phát hiện thay đổi artifact; hash tự thân không chứng minh ai đã tạo bằng chứng.
+A standalone screenshot or scanner alert carries less value than an evidence bundle containing requests, roles, build, data state, and actual results. If using checksums/hashes, store reference values in tamper-protected storage to detect artifact modification; a hash alone does not prove who created the evidence.
 
-## 11. Từ white-box pentest sang kiểm soát trong CI/CD
+## 11. From White-box Pentesting to CI/CD Controls
 
-Kết quả pentest nên được chuyển thành bài học và regression test để ngăn lỗi tái phát. Có thể thực hiện theo chuỗi:
+Pentest results should be converted into lessons learned and regression tests to prevent recurrence. Follow this sequence:
 
-1. **Tạo finding:** có risk/control ID, code context và testcase tái lập.
-2. **Giao ownership:** xác định người sửa, người đánh giá security và chính sách ưu tiên.
-3. **Sửa nguyên nhân:** trong ví dụ BOLA, đặt authorization ở server/service/query và bảo đảm policy bao phủ mọi đường.
-4. **Tạo test tự động:** positive/negative control cho các role và trạng thái đã xác định.
-5. **Chạy trong CI:** build, test, SAST, dependency checks và những job dynamic phù hợp với tài nguyên.
-6. **Retest độc lập:** xác minh testcase ban đầu trên build mới; kiểm tra hiệu ứng và trường hợp hoạt động bình thường.
-7. **Theo dõi giới hạn:** ghi những route/role chưa bao phủ, ngoại lệ hợp lệ và thời điểm rà soát lại.
+1. **Create finding:** include risk/control ID, code context, and reproducible test case.
+2. **Assign ownership:** identify the fixer, security reviewer, and priority policy.
+3. **Fix root cause:** in the BOLA example, place authorization in server/service/query layers and ensure policy covers all paths.
+4. **Create automated tests:** positive/negative controls for defined roles and states.
+5. **Run in CI:** build, unit/integration tests, SAST, dependency checks, and dynamic jobs appropriate for resources.
+6. **Independent retest:** verify the original test case on the new build; check side effects and normal functionality.
+7. **Track limitations:** document uncovered routes/roles, valid exceptions, and review schedules.
 
-Ví dụ một kiểm tra phân quyền tự động ở mức tích hợp có thể dựng hai principal test, fixture một đơn thuộc A, sau đó assert rằng B không nhận dữ liệu A. Framework và cách tạo principal tùy dự án; điều quan trọng là **server xác định quyền từ danh tính được xác thực** và test so sánh hành vi của nhiều actor.
+For example, an automated integration-level authorization check can set up two test principals, fixture an order belonging to A, and assert that B does not receive A's data. Frameworks and principal creation depend on the project; what matters is that the **server determines permissions from the authenticated identity** and tests compare behavior across multiple actors.
 
-White-box pentest không thay thế code review, SAST, SCA, DAST hoặc kiểm tra cấu hình. Các hoạt động này kiểm tra những lớp và tình huống khác nhau; nhóm assurance nên kết hợp chúng quanh cùng yêu cầu và rủi ro.
+White-box pentesting does not replace code review, SAST, SCA, DAST, or configuration checks. These activities inspect different layers and scenarios; the assurance team should combine them around shared requirements and risks.
 
-## 12. Đo chất lượng chương trình kiểm thử
+## 12. Measuring Testing Program Quality
 
-Đếm số lỗ hổng được tìm ra là chưa đủ để đánh giá chất lượng. Nên theo dõi cả **độ bao phủ, tính đáng tin của bằng chứng và mức độ khắc phục**.
+Counting discovered vulnerabilities is insufficient to measure quality. Track **coverage, evidence reliability, and remediation progress** as well.
 
-| Chỉ số | Cách đo | Lưu ý |
+| Metric | How Measured | Notes |
 |---|---|---|
-| Coverage theo control | Số security requirements ưu tiên đã có test và evidence / tổng số trong scope | Nêu scope và control chưa test |
-| Coverage theo role/tenant/state | Các tổ hợp được chạy / các tổ hợp rủi ro đã thống nhất | Không chỉ đếm URL |
-| Findings có bằng chứng | Tỷ lệ finding có code context, điều kiện, request/response, triage | Không biến alert thô thành finding đã xác nhận |
-| Thời gian đến retest thành công | Từ xác nhận TP tới khi test lại pass | Tách severity và các lý do bị chặn |
-| Tỷ lệ reopen | Finding đã đóng nhưng phát hiện lại do sửa thiếu | Phân biệt code regress với khác biệt môi trường |
-| Ngoại lệ có trách nhiệm | FP và accepted risk có owner, lý do, thời hạn review | Tránh suppression không giới hạn |
-| Kết quả không xác minh được | Số inconclusive do thiếu fixture, session, log, môi trường | Không ép thành TP hoặc FP cho đẹp dashboard |
+| Control coverage | Prioritized security requirements with tests and evidence / total in scope | State scope and untested controls |
+| Role/tenant/state coverage | Executed combinations / agreed risk combinations | Do not just count URLs |
+| Evidenced findings | Share of findings with code context, preconditions, requests/responses, triage | Do not turn raw alerts into confirmed findings |
+| Time to successful retest | From TP confirmation to passing retest | Separate by severity and blocking reasons |
+| Reopen rate | Closed findings rediscovered due to incomplete fixes | Distinguish code regressions from environment differences |
+| Accountable exceptions | FPs and accepted risks with owner, rationale, and review expiry | Avoid indefinite suppressions |
+| Inconclusive results | Count of inconclusive items due to missing fixtures, sessions, logs, environments | Do not force into TP or FP to polish dashboards |
 
-Ví dụ, nhóm báo “12/15 yêu cầu bảo mật quan trọng đã có bằng chứng kiểm thử trên staging build X, còn ba yêu cầu chưa xác minh vì thiếu role hoặc luồng bất đồng bộ” giúp reviewer hiểu **phần còn thiếu** rõ hơn con số “đã chạy 500 request”.
+For example, reporting "12/15 critical security requirements have test evidence on staging build X, while three remain unverified due to missing roles or async flows" helps reviewers understand **remaining gaps** far better than "500 requests executed."
 
-## 13. Cách phối hợp với Security Assurance và audit
+## 13. Coordinating with Security Assurance and Audits
 
-Một white-box pentest chất lượng cao trả lời được các câu hỏi:
+A high-quality white-box pentest answers:
 
-- Security requirement nào được kiểm thử? Kết quả quan sát có tương thích với expected behavior không?
-- Giả thuyết đến từ phần nào của code/kiến trúc; đã xác minh rằng code đó nằm trên bản deploy chưa?
-- Có thông tin đủ để người khác tái lập test, gồm actor, quyền, fixture và trạng thái?
-- Có rủi ro nào đang được chấp nhận? Ai phê duyệt và trong điều kiện/thời hạn nào?
-- Bản sửa nào đã được triển khai và retest trên build nào?
-- Những phần chưa test là gì, và chúng ảnh hưởng kết luận tổng thể ra sao?
+- Which security requirements were tested? Do observed results match expected behavior?
+- Which parts of the code/architecture did the hypothesis come from, and was that code verified to be in the deployed build?
+- Is there enough information for others to reproduce the test, including actor, permissions, fixtures, and state?
+- Are any risks accepted? Who approved them, under what conditions, and until when?
+- Which fixes were deployed and retested on which build?
+- What remains untested, and how does it affect the overall conclusion?
 
-Kết luận của một test đơn lẻ chỉ áp dụng cho **tài sản + endpoint/flow + actor + build + môi trường + trạng thái** đã xác minh. Để đưa ra quyết định assurance ở phạm vi hệ thống, phải tổng hợp nhiều test, kiểm soát và hoạt động khác như threat modeling, SAST, SCA, DAST, kiểm thử thủ công, audit cấu hình và quản lý rủi ro.
+The conclusion of a single test applies only to the verified **asset + endpoint/flow + actor + build + environment + state**. Making a system-wide assurance decision requires combining multiple tests, controls, and activities such as threat modeling, SAST, SCA, DAST, manual testing, configuration audits, and risk management.
 
-**Ví dụ cách diễn đạt đúng:** “Vấn đề truy cập đơn hàng ngoài quyền đã được khắc phục trên staging build def456 tại endpoint và vai trò đã kiểm tra; vẫn cần kiểm thử các thao tác cập nhật/xóa và tenant khác trước khi kết luận về toàn bộ phân quyền đơn hàng.”
+**Example of accurate phrasing:** "Unauthorized order access was remediated on staging build def456 for the tested endpoints and roles; update/delete operations and other tenants still require testing before concluding on overall order authorization."
 
-### Khi nào nên làm white-box pentest?
+### When Should White-box Pentesting Be Performed?
 
-Ưu tiên tại các thời điểm có thay đổi hoặc rủi ro đáng kể: thiết kế hệ thống mới, thay đổi trust boundary, thêm role/tenant, tích hợp đối tác, thay đổi xác thực/phân quyền, triển khai xử lý dữ liệu nhạy cảm, sau incident, trước mốc phát hành quan trọng hoặc sau finding nghiêm trọng. Lịch pentest định kỳ nên được xác định bởi risk-based policy; khi có bản sửa, retest cần theo đúng phạm vi phát hiện và phần liên quan.
+Prioritize during significant changes or risks: new system designs, trust boundary changes, adding roles/tenants, partner integrations, authentication/authorization changes, sensitive data processing deployments, post-incident, before major releases, or after critical findings. Periodic pentest schedules should be driven by a risk-based policy; when fixes are made, retesting should cover the exact finding scope and related paths.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-**Bối cảnh:** bạn thuộc nhóm AppSec kiểm thử dịch vụ Java/Spring ở staging. Bạn được cấp source code, tài khoản A/B có role thường, fixture đơn hàng, bản build và quyền xem log đã che dữ liệu.
+**Scenario:** You are on the AppSec team testing a Java/Spring service in staging. You are given source code, regular-role accounts A/B, order fixtures, the build ID, and access to redacted logs.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết security requirement về phân quyền đối với đơn hàng và xác định tài sản, threat actor, trust boundary.
-2. Đọc đường đi controller → service → repository; tìm điểm code có thể thiếu authorization.
-3. Thiết kế giả thuyết, positive control, negative control và các điều kiện cần.
-4. Xác minh tài khoản, ownership và build; thực hiện test với dữ liệu giả lập trong RoE.
-5. Ghi HTTP response, body, correlation ID, code context, expected/actual và scope.
-6. Phân loại finding là TP, FP hoặc inconclusive; viết lý do gắn với bằng chứng.
-7. Đề xuất bản sửa ở server, kiểm tra không tin owner ID từ client.
-8. Thiết kế retest gồm trường hợp A được phép, B bị từ chối và không có side effect.
-9. Tạo traceability từ requirement đến ticket, PR/commit và retest.
+1. Write a security requirement for order authorization and identify the asset, threat actor, and trust boundary.
+2. Trace the controller → service → repository path; locate code points potentially missing authorization.
+3. Design a hypothesis, positive control, negative control, and required preconditions.
+4. Verify accounts, ownership, and build; execute tests with synthetic data within the RoE.
+5. Record HTTP responses, bodies, correlation IDs, code context, expected/actual, and scope.
+6. Classify the finding as TP, FP, or inconclusive; write a rationale tied to evidence.
+7. Propose a server-side fix ensuring client-supplied owner IDs are not trusted.
+8. Design a retest verifying A is allowed, B is denied, and no side effects occur.
+9. Establish traceability from requirement to ticket, PR/commit, and retest.
 
-### Worksheet nộp bài
+### Submission Worksheet
 
 ```markdown
 Security requirement / control:
@@ -510,26 +510,26 @@ Untested routes / states / roles:
 Reviewer:
 ```
 
-**Tiêu chí hoàn thành:** lập luận phân biệt giả thuyết từ source code với kết luận sau kiểm thử; có đối chứng đúng role và ownership; bảo vệ dữ liệu/credential; chứng minh actual khác expected bằng bằng chứng có thể kiểm tra; đặt điều kiện retest và không suy rộng kết quả vượt scope.
+**Completion criteria:** reasoning distinguishes hypotheses from source code from post-test conclusions; includes proper role and ownership controls; protects data/credentials; proves actual differs from expected with verifiable evidence; defines retest conditions; and avoids generalizing results beyond scope.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Pitfall | Consequence | How to Avoid |
 |---|---|---|
-| Có code rồi tự cho phép quét mọi host | Sai ủy quyền và có thể gây sự cố | Chốt RoE theo tài sản, thời gian và hành vi |
-| Đọc code rồi coi đó là pentest đã hoàn tất | Chưa xác minh runtime, exploitability và build | Chạy test an toàn có đối chứng khi được phép |
-| Tin tuyệt đối vào thiết kế hoặc annotation | Bỏ sót cấu hình, route và chính sách chạy thật | Đối chiếu code với phiên bản deploy và trace |
-| Chỉ test một tài khoản | Không đánh giá được quyền ngang giữa người dùng | Dùng ít nhất A/B và fixture ownership |
-| Coi HTTP 200 là BOLA | Body có thể rỗng hoặc là trang lỗi | Xem body, principal, ownership và side effect |
-| Coi HTTP 403 là hoàn toàn an toàn | Có thể WAF chặn hoặc request chưa tới route | Kiểm tra điều kiện và log nếu được phép |
-| Bỏ qua route bất đồng bộ | HTTP success không nói được side effect cuối | Kiểm tra queue/event và trạng thái nghiệp vụ |
-| Thử dữ liệu thật hoặc payload gây gián đoạn | Rủi ro mất dữ liệu và gián đoạn | Dùng lab/staging, fixture giả, giới hạn tải |
-| Ghi credential thật vào ticket | Làm lộ bí mật và dữ liệu | Redact và lưu bằng chứng có phân quyền |
-| Sửa code mà không retest | Không biết lỗi đã đóng và có regression không | Test lại trên build mới với positive/negative control |
-| Công bố “không có lỗ hổng” khi thiếu coverage | Sai lệch quyết định assurance | Nêu rõ phạm vi đã test và phần chưa kiểm tra |
+| Having code and assuming permission to scan any host | Unauthorized testing and potential incidents | Finalize RoE by asset, time window, and actions |
+| Reading code and treating it as a finished pentest | Runtime, exploitability, and build unverified | Run safe controlled tests where authorized |
+| Blindly trusting design docs or annotations | Misses runtime configs, routes, and active policies | Reconcile code against deployed version and traces |
+| Testing with only one account | Fails to evaluate horizontal access between users | Use at least A/B and ownership fixtures |
+| Treating HTTP 200 as BOLA | Body might be empty or an error page | Inspect body, principal, ownership, and side effects |
+| Treating HTTP 403 as completely safe | May be WAF block or request never reached route | Check conditions and logs if permitted |
+| Ignoring asynchronous routes | HTTP success does not reflect final side effects | Inspect queues/events and final business state |
+| Testing real data or disruptive payloads | Risk of data loss and service disruption | Use lab/staging, synthetic fixtures, load limits |
+| Putting real credentials into tickets | Leaks secrets and sensitive data | Redact and store evidence with access controls |
+| Fixing code without retesting | Unknown whether flaw is closed or regressed | Retest on new build with positive/negative controls |
+| Claiming "no vulnerabilities" with incomplete coverage | Distorts assurance decisions | Explicitly state tested scope and untested areas |
 
-## 16. Tổng kết
+## 16. Summary
 
-**White-box penetration testing** dùng kiến thức về mã nguồn, kiến trúc, cấu hình, quyền và dữ liệu để tạo giả thuyết bảo mật có chủ đích, rồi **xác minh bằng hành vi thực tế** trong phạm vi được cấp phép. Ưu thế chính là tìm đúng đường đi rủi ro, hiểu vì sao kiểm soát thất bại và đề xuất khắc phục ở nguyên nhân.
+**White-box penetration testing** uses knowledge of source code, architecture, configurations, permissions, and data to formulate targeted security hypotheses, then **verifies them via actual behavior** within an authorized scope. Its primary advantage is pinpointing risky paths, understanding why controls fail, and proposing root-cause fixes.
 
-Trong **Security Assurance**, giá trị của white-box nằm ở chuỗi **rủi ro → yêu cầu/control → giả thuyết → testcase → bằng chứng → quyết định → khắc phục → retest**. Mỗi kết luận phải gắn với actor, dữ liệu, build, môi trường và điều kiện đã kiểm tra, đồng thời công bố phần chưa xác minh. Nhờ đó kiểm thử hộp trắng trở thành nguồn bằng chứng đáng tin cho phát triển và vận hành an toàn liên tục.
+In **Security Assurance**, the value of white-box testing lies in the chain **risk → requirement/control → hypothesis → test case → evidence → decision → remediation → retest**. Every conclusion must be anchored to the tested actor, data, build, environment, and conditions, while disclosing unverified areas. This makes white-box testing a reliable source of evidence for continuous secure development and operations.

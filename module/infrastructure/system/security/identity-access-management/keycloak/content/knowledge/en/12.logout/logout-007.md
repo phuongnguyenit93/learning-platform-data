@@ -1,204 +1,204 @@
-# Xóa token và cookie ở ứng dụng đúng thời điểm
+# Deleting Tokens and Cookies in the Application at the Right Time
 
-Một luồng đăng xuất có thể gọi đúng endpoint Keycloak nhưng vẫn để người dùng tiếp tục thao tác, hoặc xóa sạch token quá sớm rồi không còn dữ liệu để hoàn tất yêu cầu logout. Vấn đề nằm ở thứ tự xử lý và ranh giới giữa trạng thái ứng dụng, trạng thái trình duyệt và phiên SSO.
+A logout flow can call the exact right Keycloak endpoint yet still allow the user to keep acting, or wipe out all tokens too early and lose the data needed to complete the logout request. The issue lies in the processing order and the boundaries between application state, browser state, and the SSO session.
 
-Nguyên tắc thực hành là: **chặn việc tiếp tục sử dụng phiên ngay khi bắt đầu đăng xuất; chuẩn bị dữ liệu giao thức cần thiết trước khi loại bỏ nó; sau đó hủy trạng thái xác thực đúng nơi đang quản lý**. Không đợi đến khi trình duyệt quay về từ Keycloak mới bắt đầu bảo vệ phiên cục bộ.
+The practical principle is: **block continued session usage as soon as logout begins; prepare the required protocol data before discarding it; then destroy authentication state at the exact place managing it**. Do not wait until the browser returns from Keycloak before beginning to protect the local session.
 
-Bài học này thuộc chương Đăng xuất của Keycloak. Các ví dụ áp dụng cho ứng dụng web, SPA và backend ở nhiều ngôn ngữ; không phụ thuộc một framework bảo mật cụ thể.
+This lesson belongs to the Keycloak Logout chapter. The examples apply to web applications, SPAs, and backends across multiple languages, independent of any specific security framework.
 
-## 1. Kiểm kê dữ liệu trước khi quyết định xóa
+## 1. Inventorying Data Before Deciding What to Delete
 
-Từ “token” thường bị dùng như một tên gọi chung, nhưng những dữ liệu sau có vai trò khác nhau:
+The word "token" is often used as a catch-all name, but the following data items serve different roles:
 
-| Dữ liệu | Mục đích | Lưu ý khi logout |
+| Data Item | Purpose | Note During Logout |
 |---|---|---|
-| Access token | Gọi API được bảo vệ | Ngừng gửi và xóa bản sao do ứng dụng quản lý |
-| Refresh token | Xin token mới | Chặn tác vụ refresh, xóa bản sao; thu hồi nếu chính sách yêu cầu |
-| ID token | Mô tả kết quả xác thực OIDC | Có thể cần làm `id_token_hint` khi chuẩn bị yêu cầu logout |
-| Cookie phiên ứng dụng | Đưa định danh phiên tới backend | Hủy phiên máy chủ và gửi cookie hết hạn đúng phạm vi |
-| Bản ghi phiên phía máy chủ | Quyết định cookie còn được chấp nhận không | Vô hiệu hóa tại nguồn sự thật của ứng dụng |
-| Cookie Keycloak | Giúp Keycloak nhận diện trạng thái đăng nhập | Do Keycloak xử lý; ứng dụng không tự xóa cookie khác origin |
-| Dữ liệu người dùng trên giao diện | Hiển thị hồ sơ, quyền, tài nguyên đã tải | Dọn để tránh tiếp tục hiển thị hoặc dùng nhầm tài khoản |
-| Giao dịch logout | Liên kết yêu cầu logout với callback | Ngắn hạn, tách khỏi phiên đăng nhập vừa bị hủy |
+| Access token | Call protected APIs | Stop sending and delete application-managed copies |
+| Refresh token | Request new tokens | Stop refresh tasks, delete copies; revoke if policy requires |
+| ID token | Describes the OIDC authentication result | May be needed as `id_token_hint` when preparing the logout request |
+| Application session cookie | Carries session identifier to backend | Destroy server session and send expired cookie with exact scope |
+| Server-side session record | Decides whether cookie is still accepted | Invalidate at the application's source of truth |
+| Keycloak cookie | Helps Keycloak recognize login state | Handled by Keycloak; app cannot delete cross-origin cookies |
+| User data in UI | Displays profile, roles, loaded resources | Clear to avoid continuing to display or misusing another account |
+| Logout transaction | Binds logout request to callback | Short-lived, separate from the login session just destroyed |
 
-Không phải ứng dụng nào cũng giữ tất cả dữ liệu trong bảng. Với backend-for-frontend, token thường nằm ở backend và trình duyệt chỉ có cookie phiên. Với SPA, token có thể nằm trong bộ nhớ của thư viện OIDC.
+Not every application holds all items in this table. With backend-for-frontend, tokens usually reside on the backend and the browser holds only a session cookie. With an SPA, tokens may reside in the OIDC library's memory.
 
-Tài liệu JavaScript adapter của Keycloak mô tả access token và refresh token được giữ trong bộ nhớ, không được lưu bền vững; cũng cung cấp `logout()`, `createLogoutUrl()` và `clearToken()` với mục đích khác nhau. Không nên tạo thêm bản sao trong localStorage chỉ để thuận tiện cho logout. [Tài liệu JavaScript adapter Keycloak](https://www.keycloak.org/securing-apps/javascript-adapter).
+Keycloak's JavaScript adapter documentation states that access tokens and refresh tokens are kept in memory rather than persisted; it also provides `logout()`, `createLogoutUrl()`, and `clearToken()` for different purposes. Do not create extra copies in `localStorage` just for logout convenience. [Keycloak JavaScript Adapter Documentation](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-Trước khi triển khai, hãy lập bản đồ nơi dữ liệu thực sự nằm: thư viện OIDC, kho trạng thái giao diện, cookie, kho phiên backend, cache phía máy chủ hay tác vụ nền. Xóa một trường `accessToken` trong component không tác động đến bản sao ở các nơi khác.
+Before implementing, map where data actually lives: OIDC library, UI state store, cookies, backend session store, server-side caches, or background tasks. Clearing one `accessToken` field in a component does not affect copies elsewhere.
 
-## 2. Xóa bản sao, hủy phiên và thu hồi là ba thao tác riêng
+## 2. Deleting a Copy, Destroying a Session, and Revoking Are Three Separate Operations
 
-**Xóa bản sao** khiến ứng dụng không còn giữ thông tin xác thực tại vị trí lưu trữ đó. Ví dụ, gán tham chiếu token trong bộ nhớ thành rỗng và bỏ token khỏi kho trạng thái.
+**Deleting a copy** causes the application to stop holding credentials at that storage location. For example, setting an in-memory token reference to null and removing the token from a state store.
 
-**Hủy phiên ứng dụng** khiến cơ chế xác thực của ứng dụng ngừng chấp nhận phiên hiện tại. Nếu backend có kho phiên, cần sửa hoặc xóa bản ghi ở kho đó. Chỉ xóa cookie trên trình duyệt không làm một bản sao cookie đã bị lấy cắp mất hiệu lực ở máy chủ.
+**Destroying an application session** causes the application's authentication mechanism to stop accepting the current session. If the backend has a session store, the record in that store must be updated or deleted. Deleting only the browser cookie does not invalidate a stolen copy of the cookie on the server.
 
-**Thu hồi tại máy chủ danh tính** thay đổi hiệu lực thông tin xác thực hoặc phiên theo cơ chế được hỗ trợ. Xóa refresh token khỏi trình duyệt không tương đương gửi yêu cầu thu hồi thành công đến nhà cung cấp danh tính.
+**Revoking at the identity server** alters credential or session validity through a supported mechanism. Deleting a refresh token from the browser is not equivalent to sending a successful revocation request to the identity provider.
 
-Từ đó có ba hệ quả quan trọng:
+Three key consequences follow:
 
-1. Xóa token ở ứng dụng không tự kết thúc phiên SSO Keycloak.
-2. Kết thúc phiên SSO không tự dọn toàn bộ dữ liệu giao diện và cache riêng của ứng dụng.
-3. Xóa mọi bản sao mà ứng dụng biết không thể chứng minh rằng bản sao đã bị lộ ở nơi khác cũng bị xóa.
+1. Deleting tokens in the application does not automatically terminate the Keycloak SSO session.
+2. Terminating the SSO session does not automatically clean up all UI data and application-specific caches.
+3. Deleting every copy the application knows about does not prove that a copy exposed elsewhere has been removed.
 
-Access token dạng JWT còn có giới hạn riêng: một API chỉ kiểm tra chữ ký và thời hạn có thể tiếp tục chấp nhận token cũ đến khi hết hạn nếu không có thông tin thu hồi bổ sung. Khi yêu cầu nghiệp vụ là “ngừng mọi quyền truy cập ngay”, cần thiết kế cả điểm quyết định truy cập của API, không chỉ hàm xóa token phía client.
+JWT access tokens carry an additional limitation: an API checking only signature and expiration may keep accepting an old token until expiry unless additional revocation information exists. When the business requirement is "stop all access immediately", the API's access decision point must also be designed, not just a client-side token-deletion function.
 
-## 3. Thứ tự xử lý nên bắt đầu từ một rào chắn logout
+## 3. Processing Order Should Start with a Logout Barrier
 
-Luồng hợp lý có thể được tổ chức thành các trạng thái:
+A sound flow can be organized into states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Authenticated
-    Authenticated --> LoggingOut: Người dùng yêu cầu logout
-    LoggingOut --> LocalSignedOut: Hủy phiên và dọn thông tin cục bộ
-    LocalSignedOut --> SSOLogoutPending: Chuyển sang Keycloak nếu cần
-    SSOLogoutPending --> SignedOut: Hoàn tất hoặc quay về trang công khai
-    SSOLogoutPending --> LocalOnly: Không xác nhận được kết thúc SSO
-    LocalOnly --> SignedOut: Xử lý tiếp theo chính sách
+    Authenticated --> LoggingOut: User requests logout
+    LoggingOut --> LocalSignedOut: Destroy session and clear local data
+    LocalSignedOut --> SSOLogoutPending: Redirect to Keycloak if needed
+    SSOLogoutPending --> SignedOut: Complete or return to public page
+    SSOLogoutPending --> LocalOnly: Could not confirm SSO termination
+    LocalOnly --> SignedOut: Handle per policy
 ```
 
-Tên trạng thái là lựa chọn thiết kế của ứng dụng. Điều cần bảo đảm là từ lúc vào `LoggingOut`, các luồng cũ không được tiếp tục tạo trạng thái đăng nhập mới ngoài ý muốn.
+State names are an application design choice. What must be guaranteed is that once `LoggingOut` is entered, old flows cannot continue creating unintended logged-in state.
 
-### Bước 1: Ngăn hoạt động có thể làm phiên sống lại
+### Step 1: Prevent Activity That Could Revive the Session
 
-Ngay khi nhận yêu cầu logout hợp lệ:
+As soon as a valid logout request is received:
 
-- Ngừng cho tạo yêu cầu API mới dưới danh tính hiện tại.
-- Dừng bộ hẹn giờ tự refresh và các cơ chế thử lại dùng thông tin xác thực.
-- Đánh dấu kết quả bất đồng bộ thuộc phiên cũ là không còn được phép cập nhật trạng thái đăng nhập.
-- Điều phối các tab hoặc worker có dùng chung trạng thái theo thiết kế ứng dụng.
+- Stop allowing new API requests under the current identity.
+- Stop auto-refresh timers and retry mechanisms using credentials.
+- Mark asynchronous results belonging to the old session as no longer permitted to update login state.
+- Coordinate tabs or workers sharing state per application design.
 
-Không cần chờ phản hồi mạng từ Keycloak mới làm các việc này. Nếu mạng chậm, người dùng đã bấm logout nhưng hệ thống vẫn refresh liên tục thì phiên cục bộ đang được kéo dài trái với ý định của người dùng.
+Do not wait for a network response from Keycloak before doing these. If the network is slow, a user who clicked logout while the system keeps refreshing is having their local session extended against their intent.
 
-### Bước 2: Chuẩn bị dữ liệu tối thiểu cho luồng logout
+### Step 2: Prepare Minimal Data for the Logout Flow
 
-Nếu thực hiện OIDC RP-Initiated Logout, ứng dụng có thể cần ID token để gửi `id_token_hint`. Endpoint logout được lấy từ `end_session_endpoint` trong discovery; `post_logout_redirect_uri` cần được đăng ký, còn `state` liên kết lượt quay về với giao dịch logout. [Đặc tả RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+When performing OIDC RP-Initiated Logout, the application may need the ID token to send `id_token_hint`. The logout endpoint comes from `end_session_endpoint` in discovery; `post_logout_redirect_uri` must be registered, and `state` binds the return trip to the logout transaction. [RP-Initiated Logout Specification](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Do đó, chuẩn bị request hoặc lời gọi thư viện trong khi dữ liệu cần thiết vẫn còn. Nếu xóa ID token trước rồi mới gọi một API thư viện vốn cần ID token, hành vi có thể khác dự kiến, chẳng hạn mất ngữ cảnh xác định phiên hoặc xuất hiện thêm bước xác nhận.
+Therefore, prepare the request or library call while the required data is still present. If you delete the ID token first and then invoke a library API that expects the ID token, behavior may differ from expectations—such as losing session-identification context or triggering an extra confirmation step.
 
-Chỉ giữ dữ liệu cần cho một giao dịch đang thực hiện. Không giữ toàn bộ phiên đăng nhập và mọi token chỉ vì “có thể cần lại sau logout”.
+Keep only the data needed for the in-progress transaction. Do not retain the entire login session and all tokens simply because "they might be needed again after logout".
 
-### Bước 3: Vô hiệu hóa phiên ứng dụng và dọn thông tin xác thực
+### Step 3: Invalidate Application Session and Clear Credentials
 
-Ở phía máy chủ, thay đổi nguồn sự thật để phiên cũ không còn được chấp nhận. Ở phía client, xóa các bản sao do ứng dụng quản lý và đưa giao diện về trạng thái chưa đăng nhập.
+On the server side, update the source of truth so the old session is no longer accepted. On the client side, clear application-managed copies and transition the UI to an unauthenticated state.
 
-Nếu chính sách yêu cầu gửi yêu cầu thu hồi thông tin xác thực, phải chuẩn bị dữ liệu cho thao tác đó trước khi quên bản sao cuối cùng. Việc giữ tạm dữ liệu để thực hiện một thao tác cần thiết phải có phạm vi, thời hạn và cơ chế bảo vệ rõ ràng. Lỗi thu hồi không phải lý do khôi phục phiên cục bộ.
+If policy requires sending a credential revocation request, prepare the data for that operation before forgetting the last copy. Temporarily retaining data to execute a necessary operation must have clear scope, lifetime, and protection. A revocation failure is not a reason to restore the local session.
 
-### Bước 4: Điều hướng tới Keycloak nếu cần kết thúc SSO
+### Step 4: Navigate to Keycloak If SSO Termination Is Needed
 
-Với luồng dựa trên trình duyệt, đưa trình duyệt tới luồng logout chuẩn đã chọn. Request nền của backend hoặc `fetch()` từ SPA không tự có tác dụng giống một lượt điều hướng có ngữ cảnh cookie tương ứng.
+For browser-based flows, navigate the browser through the selected standard logout flow. Background backend requests or `fetch()` calls from an SPA do not automatically produce the same effect as a navigation carrying the relevant cookie context.
 
-Ứng dụng cần phân biệt “đã logout cục bộ” với “đã xác nhận xong bước logout SSO”. Nếu Keycloak tạm thời không truy cập được, giữ trạng thái cục bộ đã đăng xuất và thông báo kết quả đúng mức đã biết.
+The application needs to distinguish "logged out locally" from "SSO logout step confirmed". If Keycloak is temporarily unreachable, keep the local logged-out state and report the outcome accurately as far as is known.
 
-### Bước 5: Xử lý callback và dọn dữ liệu giao dịch
+### Step 5: Handle Callback and Clean Up Transaction Data
 
-Trang nhận callback phải hoạt động khi người dùng chưa đăng nhập. Kiểm tra và tiêu thụ giao dịch logout, dọn dữ liệu tạm theo chính sách và hiển thị trạng thái công khai.
+The callback-receiving page must work when the user is unauthenticated. Validate and consume the logout transaction, clean up temporary data per policy, and display public status.
 
-Không tự gọi chức năng đăng nhập chỉ vì không còn token. Quy tắc “không có token thì tự login” dùng chung cho mọi route có thể khiến trang sau logout đưa người dùng trở lại SSO ngay lập tức.
+Do not automatically call login simply because no token remains. A blanket "no token means auto-login" rule across all routes can cause the post-logout page to send the user straight back to SSO immediately.
 
-## 4. Luồng backend-for-frontend: hủy phiên trước khi mất người dùng
+## 4. Backend-for-Frontend Flow: Destroy Session Before Losing the User
 
-Giả sử token được giữ tại backend, trình duyệt mang cookie `APP_SESSION`. Người dùng gửi yêu cầu logout đến backend của ứng dụng.
+Suppose tokens are kept on the backend and the browser carries an `APP_SESSION` cookie. The user sends a logout request to the application's backend.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant A as Backend ứng dụng
-    participant S as Kho phiên
+    actor U as User
+    participant B as Browser
+    participant A as Application Backend
+    participant S as Session Store
     participant K as Keycloak
-    U->>B: Bấm Đăng xuất
-    B->>A: POST /logout có bảo vệ CSRF
-    A->>A: Chuẩn bị dữ liệu giao thức và giao dịch logout
-    A->>S: Vô hiệu hóa phiên hiện tại
-    A->>A: Dọn token và trạng thái gắn với phiên
-    A-->>B: Set-Cookie hết hạn và 303 tới Keycloak
-    B->>K: Điều hướng tới logout endpoint
-    K->>K: Xử lý phiên và cookie thuộc Keycloak
-    K-->>B: Quay về trang công khai theo luồng logout
+    U->>B: Click Sign Out
+    B->>A: CSRF-protected POST /logout
+    A->>A: Prepare protocol data and logout transaction
+    A->>S: Invalidate current session
+    A->>A: Clear session-bound tokens and state
+    A-->>B: Expired Set-Cookie and 303 to Keycloak
+    B->>K: Navigate to logout endpoint
+    K->>K: Process Keycloak session and cookies
+    K-->>B: Return to public page per logout flow
 ```
 
-Trong một phản hồi HTTP, backend có thể vừa gửi `Set-Cookie` làm cookie ứng dụng hết hạn, vừa gửi `Location` để điều hướng. Không cần giữ nguyên phiên ứng dụng cho đến callback mới xóa cookie.
+In a single HTTP response, the backend can send both `Set-Cookie` expiring the application cookie and `Location` to redirect. There is no need to keep the application session intact until the callback just to clear the cookie.
 
-Giả mã phía máy chủ:
+Server-side pseudocode:
 
 ```text
 POST /logout:
-    xác nhận yêu cầu logout hợp lệ và bảo vệ CSRF
-    lấy dữ liệu cần thiết từ phiên hiện tại
-    chuẩn bị yêu cầu logout theo thư viện OIDC
-    tạo giao dịch logout ngắn hạn độc lập với phiên đăng nhập
+    verify valid logout request and CSRF protection
+    read required data from current session
+    prepare logout request via OIDC library
+    create short-lived logout transaction independent of login session
 
-    vô hiệu hóa bản ghi phiên trong kho dùng chung
-    xóa token/cache/tác vụ gắn với phiên
+    invalidate session record in shared store
+    clear tokens/caches/tasks bound to the session
 
-    gửi cookie phiên hết hạn đúng phạm vi
-    gửi Cache-Control: no-store
-    chuyển hướng tới luồng logout Keycloak
+    send expired session cookie with exact scope
+    send Cache-Control: no-store
+    redirect to Keycloak logout flow
 ```
 
-Nếu phiên được cache ở nhiều instance, bước vô hiệu hóa phải có hiệu lực theo cam kết của hệ thống. Xóa bản ghi trung tâm nhưng để instance khác tiếp tục tin cache phiên trong thời gian dài sẽ làm thứ tự trên không đạt mục đích.
+If sessions are cached across multiple instances, the invalidation step must take effect within the system's committed SLA. Deleting the central record while leaving other instances trusting stale session caches for a long time defeats the ordering above.
 
-Một lỗi khác là lưu `state` chỉ trong bản ghi phiên vừa bị xóa. Khi callback quay về, ứng dụng không còn dữ liệu để đối chiếu. Giải pháp là kho giao dịch logout ngắn hạn hoặc một cơ chế tách biệt có bảo vệ phù hợp, không phải giữ nguyên phiên đăng nhập ACTIVE.
+Another mistake is storing `state` only inside the session record that was just deleted. When the callback returns, the application has no data left to verify against. The fix is a short-lived logout transaction store or a separate appropriately protected mechanism, not keeping the login session ACTIVE.
 
-## 5. Xóa cookie phải khớp cookie đã tạo
+## 5. Cookie Deletion Must Match Cookie Creation
 
-Cookie không chỉ có tên. Việc xóa phải nhắm đúng phạm vi của cookie. RFC 6265 mô tả cách làm hết hạn cookie bằng `Set-Cookie`; tên, Domain và Path phải khớp cookie cần thay thế. Cookie có thuộc tính HttpOnly không được JavaScript truy cập như cookie thông thường. [RFC 6265 về quản lý cookie](https://www.rfc-editor.org/rfc/rfc6265.html).
+A cookie is more than just a name. Deletion must target the cookie's exact scope. RFC 6265 describes expiring a cookie using `Set-Cookie`; the name, Domain, and Path must match the cookie being replaced. Cookies with the `HttpOnly` attribute cannot be accessed by JavaScript like ordinary cookies. [RFC 6265 on HTTP State Management](https://www.rfc-editor.org/rfc/rfc6265.html).
 
-### Ví dụ cookie host-only
+### Host-Only Cookie Example
 
-Giả sử ứng dụng tại `https://learn.example.test` tạo cookie:
+Suppose the application at `https://learn.example.test` sets a cookie:
 
 ```http
 Set-Cookie: APP_SESSION=session-value; Path=/portal; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie này không có thuộc tính Domain trong lúc tạo. Phản hồi logout từ origin thích hợp có thể gửi:
+This cookie had no `Domain` attribute when created. The logout response from the matching origin can send:
 
 ```http
 Set-Cookie: APP_SESSION=; Path=/portal; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Điểm cần quan sát là `Path=/portal`. Nếu logout chỉ gửi một cookie hết hạn cùng tên nhưng `Path=/`, cookie cũ dưới `/portal` có thể vẫn tồn tại.
+The detail to watch is `Path=/portal`. If logout sends an expired cookie with the same name but `Path=/`, the old cookie under `/portal` can remain intact.
 
-### Ví dụ cookie có Domain
+### Cookie with Domain Example
 
-Nếu thiết kế ban đầu dùng:
+If the original setup used:
 
 ```http
 Set-Cookie: APP_SESSION=session-value; Domain=example.test; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-thì thao tác làm hết hạn cần nhắm lại phạm vi Domain và Path tương ứng. Không tự thêm Domain chỉ vì thấy các ứng dụng có chung hậu tố hostname; hãy dùng định nghĩa cookie thật của ứng dụng.
+then the expiration operation must target that matching `Domain` and `Path` scope. Do not add a `Domain` attribute just because applications share a hostname suffix; use the application's actual cookie definition.
 
-Một trình duyệt có thể có nhiều cookie cùng tên nhưng khác phạm vi. Việc nhìn thấy “APP_SESSION đã rỗng” ở một hàng trong DevTools chưa chứng minh tất cả cookie cùng tên đã bị xử lý. Cần kiểm tra domain, path và cookie thực sự được gửi trong request tiếp theo.
+A browser can hold multiple cookies with the same name across different scopes. Seeing "APP_SESSION is empty" on one row in DevTools does not prove every cookie with that name was handled. Inspect domain, path, and the cookies actually sent in the subsequent request.
 
-### Những điểm không được suy diễn
+### Things Not to Infer
 
-- `document.cookie` không liệt kê cookie HttpOnly, nên không nhìn thấy không có nghĩa cookie không tồn tại.
-- Xóa cookie ở ứng dụng không xóa cookie đăng nhập của Keycloak trên origin khác.
-- Xóa cookie ứng dụng không đồng nghĩa bản ghi phiên phía máy chủ đã mất hiệu lực.
-- Cookie có prefix hoặc cơ chế phân vùng riêng cần được xử lý theo cấu hình và quy tắc tương ứng của nó; không tự làm mất những thuộc tính bắt buộc khi gửi header.
+- `document.cookie` does not list `HttpOnly` cookies, so not seeing one does not mean it does not exist.
+- Deleting cookies in the application does not delete Keycloak's login cookie on a different origin.
+- Deleting the application cookie does not mean the server-side session record is invalidated.
+- Cookies with prefixes or special partitioning mechanisms must be handled according to their configuration and rules; do not strip required attributes when sending the header.
 
-Ứng dụng nên dùng cùng một nơi định nghĩa thuộc tính cookie khi tạo và khi làm hết hạn. Việc chép tay tên, path và domain ở nhiều module dễ làm hai thao tác lệch nhau sau khi cấu hình thay đổi.
+Applications should use a single shared definition of cookie attributes when creating and expiring cookies. Copying name, path, and domain manually across multiple modules makes it easy for the two operations to drift after a configuration change.
 
-## 6. SPA: tránh để refresh hoàn tất sau khi đã xóa token
+## 6. SPA: Prevent Refresh from Completing After Tokens Are Cleared
 
-Một lỗi thời điểm phổ biến có trình tự như sau:
+A common timing bug follows this sequence:
 
 ```text
-T0  Tác vụ refresh bắt đầu
-T1  Người dùng bấm logout
-T2  Ứng dụng xóa token khỏi kho trạng thái
-T3  Phản hồi refresh thành công quay về
-T4  Callback lưu token mới, đánh dấu người dùng đã đăng nhập
+T0  Refresh task starts
+T1  User clicks logout
+T2  Application clears tokens from state store
+T3  Successful refresh response returns
+T4  Callback saves new tokens, marking user logged in
 ```
 
-Ở T2, thao tác xóa thực sự đã chạy. Lỗi nằm ở việc một kết quả cũ vẫn có quyền ghi trạng thái mới tại T4.
+At T2, deletion actually ran. The bug is that an old result still had permission to write new state at T4.
 
-Có thể dùng một thế hệ xác thực để từ chối kết quả thuộc vòng đời cũ. Ví dụ dưới đây minh họa tầng điều phối của ứng dụng; `requestRefresh()` và `installTokens()` là các hàm giả định, không phải API của Keycloak:
+An authentication generation counter can be used to reject results from an old lifecycle. The example below illustrates the application's orchestration layer; `requestRefresh()` and `installTokens()` are hypothetical functions, not Keycloak APIs:
 
 ```javascript
 let authGeneration = 0;
@@ -229,125 +229,125 @@ function enterLogoutBarrier() {
 }
 ```
 
-Sau khi vào rào chắn, ứng dụng chuẩn bị yêu cầu logout theo luồng thư viện hỗ trợ, rồi dọn trạng thái và điều hướng. Đăng nhập mới phải mở một vòng đời xác thực mới theo chính sách rõ ràng.
+After entering the barrier, the application prepares the logout request per supported library flow, then clears state and navigates. A new login must open a new authentication lifecycle under explicit policy.
 
-Nếu SDK tự cập nhật kho token nội bộ trước khi trả kết quả, chỉ kiểm tra thế hệ ở callback ứng dụng chưa đủ. Cần phối hợp với cơ chế logout, hủy hoặc kiểm soát cập nhật của SDK đang dùng. Không sao chép giả mã này rồi giả định nó ngăn được mọi thay đổi trong thư viện.
+If an SDK updates its internal token store before resolving the Promise, checking `generation` only outside the Promise does not protect the SDK's internal state. You must coordinate with the SDK's logout, cancellation, or update-control mechanisms, isolate instances by context, or orchestrate at the commit boundary. Do not copy this pseudocode and assume it blocks all side effects inside an SDK.
 
-`AbortController` có thể giúp ngừng chờ một số request nhưng không chứng minh phía máy chủ chưa xử lý request đó. Rào chắn trạng thái vẫn cần thiết để kết quả cũ không khôi phục giao diện hoặc phiên.
+`AbortController` helps stop waiting on certain requests, but it does not prove the server did not already process that request. A state barrier is still required so stale results never restore UI or sessions.
 
-Cùng nguyên tắc này áp dụng cho các phản hồi dữ liệu: một request tải hồ sơ bắt đầu trước logout không được điền lại tên, quyền hoặc dữ liệu riêng tư lên màn hình sau logout.
+The same principle applies to data responses: a profile-loading request started before logout must not repopulate name, roles, or private data onto the screen after logout.
 
-## 7. Dọn dữ liệu giao diện và bộ nhớ theo chủ sở hữu
+## 7. Cleaning UI Data and Memory by Owner
 
-Sau logout, cần xem xét cả dữ liệu xác thực và dữ liệu riêng tư đã được tải. Những nơi thường bị bỏ sót gồm:
+After logout, inspect both authentication data and previously loaded private data. Commonly overlooked locations include:
 
-| Nơi lưu | Việc cần xem xét |
+| Storage Location | What to Review |
 |---|---|
-| Bộ nhớ thư viện OIDC | Dùng cơ chế dọn trạng thái của thư viện |
-| Kho trạng thái giao diện | Bỏ thông tin người dùng, quyền và dữ liệu gắn tài khoản |
-| Cache truy vấn | Hủy yêu cầu đang chờ, xóa cache riêng của tài khoản |
-| localStorage/sessionStorage | Xóa những khóa do ứng dụng sở hữu nếu đã dùng |
-| IndexedDB | Xử lý bản ghi gắn tài khoản hoặc thông tin xác thực theo thiết kế |
-| Service worker/cache ứng dụng | Tránh trả dữ liệu riêng của phiên cũ cho phiên mới |
-| Kết nối WebSocket hoặc stream | Kết thúc hoặc tái xác thực theo vòng đời phiên |
-| Tác vụ nền | Ngừng tác vụ đại diện cho người dùng đã logout |
+| OIDC library memory | Use the library's state-cleanup mechanism |
+| UI state store | Remove user info, permissions, and account-bound data |
+| Query cache | Cancel pending requests, clear account-specific caches |
+| localStorage/sessionStorage | Delete application-owned keys if used |
+| IndexedDB | Handle account-bound records or credentials per design |
+| Service worker/app cache | Avoid serving private data from an old session to a new session |
+| WebSocket or stream connections | Close or re-authenticate per session lifecycle |
+| Background jobs | Stop jobs acting on behalf of the logged-out user |
 
-Không gọi `localStorage.clear()` một cách tùy ý nếu nhiều phần của sản phẩm cùng dùng một origin. Nó có thể xóa cấu hình hoặc dữ liệu của chức năng không thuộc phiên đang logout. Nên có danh sách khóa, namespace và cơ chế dọn do ứng dụng quản lý.
+Do not call `localStorage.clear()` indiscriminately if multiple parts of a product share one origin. It can delete settings or data belonging to features outside the session being logged out. Maintain an application-managed key list, namespace, and cleanup mechanism.
 
-Chỉ xóa cache API ở client cũng chưa đủ nếu backend hoặc proxy trả nội dung riêng tư từ cache không phân biệt người dùng. Chính sách cache cho phản hồi có dữ liệu cá nhân phải phù hợp với cách xác thực, bên cạnh việc dọn trạng thái khi logout.
+Clearing only the client-side API cache is also insufficient if a backend or proxy serves private content from a cache that does not distinguish users. Caching policies for responses containing personal data must align with authentication, alongside logout state cleanup.
 
-Dữ liệu đã hiển thị trước đó có thể vẫn xuất hiện khi dùng Back hoặc cơ chế khôi phục trang. Cần xử lý vòng đời trang và chính sách cache thích hợp. Tiêu chí bảo vệ tài nguyên là yêu cầu mới không được dùng phiên cũ, đồng thời giao diện không tiếp tục lộ dữ liệu riêng tư ngoài chính sách sản phẩm.
+Previously rendered data may still appear when using Back or page restoration mechanisms. Page lifecycle and appropriate caching policies must be handled. The resource-protection criterion is that new requests cannot use the old session, while the UI does not continue exposing private data beyond product policy.
 
-Việc xóa tham chiếu trong JavaScript không tạo ra bảo đảm ghi đè vật lý bộ nhớ ngay lập tức. Mục tiêu thực tế là ứng dụng và thư viện không còn dùng hoặc giữ thông tin xác thực ngoài vòng đời đã định, đồng thời hạn chế ghi token ra các nơi bền vững hoặc log.
+Clearing references in JavaScript does not guarantee immediate physical memory overwriting. The practical goal is that the application and libraries no longer use or hold credentials beyond their intended lifecycle, while avoiding writing tokens to persistent storage or logs.
 
-## 8. Nhiều tab: một tab logout không tự dọn mọi tab
+## 8. Multiple Tabs: One Tab Logging Out Does Not Automatically Clean All Tabs
 
-Hai tab cùng origin có thể dùng chung một số nơi lưu trữ nhưng có vùng nhớ JavaScript riêng. Xóa token trong bộ nhớ tab A không xóa token đang nằm trong bộ nhớ tab B.
+Two tabs on the same origin may share certain storage areas but have separate JavaScript heaps. Clearing a token in tab A's memory does not clear the token sitting in tab B's memory.
 
-Một cơ chế điều phối có thể gửi sự kiện logout qua kênh phù hợp như BroadcastChannel hoặc thông báo thay đổi trạng thái do ứng dụng thiết kế. Thông báo giữa tab chỉ cần mang tín hiệu và thông tin điều phối tối thiểu, không nên phát token thô.
+A coordination mechanism can broadcast logout events over an appropriate channel such as `BroadcastChannel` or an application-designed state-change notification. Cross-tab notifications only need to carry a signal and minimal coordination info; do not broadcast raw tokens.
 
 ```text
 Tab A:
-  vào rào chắn logout
-  phát sự kiện logout cho phiên/thế hệ hiện tại
-  chuẩn bị và thực hiện luồng logout
-  dọn trạng thái của A
+  enter logout barrier
+  broadcast logout event for current session/generation
+  prepare and execute logout flow
+  clear A's state
 
 Tab B:
-  nhận tín hiệu hợp lệ theo mô hình ứng dụng
-  tăng thế hệ xác thực cục bộ
-  dừng refresh và retry
-  dọn trạng thái của B
-  chuyển về giao diện chưa đăng nhập
+  receive valid signal per application model
+  increment local auth generation
+  stop refresh and retries
+  clear B's state
+  transition to unauthenticated UI
 ```
 
-Các tab đang ngủ hoặc đã bị trình duyệt tạm dừng có thể xử lý tín hiệu muộn. Vì vậy, khi tab hoạt động lại, cần kiểm tra tình trạng phiên theo cơ chế của ứng dụng, thay vì chỉ tin biến `isLoggedIn` được đặt từ trước.
+Sleeping or browser-suspended tabs may process signals late. Therefore, when a tab resumes activity, check session status using the application's mechanism instead of blindly trusting an old `isLoggedIn` flag.
 
-Cũng cần tránh để mọi tab nhận tín hiệu đều đồng thời khởi tạo logout SSO mới. Một tab có thể điều phối luồng tương tác, các tab khác chỉ thực hiện dọn trạng thái cục bộ. Dù lựa chọn cơ chế nào, thông báo cũ không được hủy nhầm trạng thái của một lần đăng nhập mới ngoài phạm vi thiết kế.
+Also avoid having every tab that receives the signal simultaneously start a new SSO logout. One tab can orchestrate the interactive flow while other tabs perform local state cleanup only. Regardless of mechanism, stale notifications must not mistakenly destroy state belonging to a new login outside the intended scope.
 
-Không dựa vào việc tự đọc cookie nội bộ của Keycloak để đồng bộ. Đó là chi tiết do Keycloak quản lý và không thuộc hợp đồng lưu trữ của ứng dụng.
+Do not rely on directly reading Keycloak's internal cookies for synchronization. That is an implementation detail managed by Keycloak and not part of the application's storage contract.
 
-## 9. Xử lý lỗi mà không phục hồi phiên ngoài ý muốn
+## 9. Handling Errors Without Unintentionally Restoring Sessions
 
-### Không liên lạc được với Keycloak
+### Unable to Reach Keycloak
 
-Nếu đã hủy phiên cục bộ nhưng chưa hoàn tất bước SSO, giao diện cần phản ánh đúng phần đã làm được. Có thể hiển thị trạng thái đã logout ứng dụng và cung cấp hành động tiếp tục kết thúc SSO theo chính sách.
+If the local session was destroyed but the SSO step has not completed, the UI must accurately reflect what succeeded. It can show an application-logged-out state and offer an action to retry ending SSO per policy.
 
-Không lấy token từ một bản sao dự phòng rồi cài lại vào kho xác thực chỉ để đưa màn hình về trạng thái trước đó. Người dùng đã bày tỏ ý định kết thúc phiên.
+Never pull tokens from a backup copy and reinstall them into the auth store just to revert the screen to its previous state. The user already expressed intent to end the session.
 
-### Backend logout bị lỗi
+### Backend Logout Fails
 
-Nếu trình duyệt không liên lạc được với backend đang giữ phiên, client có thể dọn dữ liệu do nó sở hữu nhưng không được khẳng định phiên máy chủ đã bị hủy. Đặc biệt, JavaScript không có cách tự xóa cookie HttpOnly.
+If the browser cannot reach the backend holding the session, the client may clean up data it owns, but it must not claim the server session was destroyed. In particular, JavaScript has no way to delete `HttpOnly` cookies on its own.
 
-Cần phân biệt lỗi này với lỗi chỉ xảy ra ở bước Keycloak sau khi backend đã hủy phiên thành công. Hai trạng thái có mức hoàn tất khác nhau và cần thông tin quan sát khác nhau.
+Distinguish this failure from a failure occurring only at the Keycloak step after the backend successfully destroyed its session. Those two states represent different completion levels and require different observability details.
 
-### Callback không quay về
+### Callback Never Returns
 
-Người dùng có thể đóng tab ngay sau khi sang Keycloak. Thiết kế tốt không phụ thuộc callback mới bắt đầu vô hiệu hóa phiên ứng dụng. Dữ liệu giao dịch ngắn hạn còn lại phải tự hết hạn hoặc được dọn theo cơ chế vận hành.
+The user may close the tab right after reaching Keycloak. A good design does not depend on the callback to begin invalidating the application session. Remaining short-lived transaction data should expire on its own or be cleaned up by operational routines.
 
-### Nhận callback lặp hoặc muộn
+### Duplicate or Late Callbacks
 
-Callback lặp không được tạo phiên mới hoặc khôi phục token. Nếu người dùng đã đăng nhập bằng tài khoản khác, một callback logout cũ cũng không được tự ý xóa trạng thái mới chỉ vì nó truy cập cùng một URL.
+Repeated callbacks must not create a new session or restore tokens. If the user has already logged in with another account, an old logout callback must also not arbitrarily wipe new state merely because it hits the same URL.
 
-Cần ràng buộc giao dịch, thời hạn, trạng thái đã tiêu thụ và vòng đời phiên. Cách xử lý cụ thể phụ thuộc giao thức và thư viện, nhưng phải được kiểm thử trong tình huống cạnh tranh.
+Bind transactions, expiration, consumed state, and session lifecycles. Exact handling depends on the protocol and library, and must be tested under concurrent conditions.
 
-## 10. Thứ tự nào nên tránh?
+## 10. Sequences to Avoid
 
-| Trình tự hoặc cách làm | Vấn đề | Cách tổ chức phù hợp hơn |
+| Sequence or Practice | Problem | Better Organization |
 |---|---|---|
-| Xóa mọi token rồi mới chuẩn bị yêu cầu logout | Mất dữ liệu giao thức cần thiết | Chuẩn bị request hoặc dùng workflow logout của SDK trước khi loại bỏ dữ liệu cần thiết |
-| Gọi logout Keycloak, chờ callback rồi mới hủy phiên ứng dụng | Phiên cục bộ có thể tiếp tục hoạt động khi luồng bị gián đoạn | Hủy phiên cục bộ trước hoặc trong phản hồi bắt đầu điều hướng |
-| Xóa token nhưng để refresh chạy | Phản hồi cũ có thể ghi lại token mới | Có rào chắn và kiểm soát vòng đời bất đồng bộ |
-| Chỉ xóa cookie trình duyệt | Cookie bị sao chép có thể còn dùng được ở backend | Vô hiệu hóa phiên tại máy chủ |
-| Chỉ hủy phiên máy chủ mà không xử lý cookie | Trình duyệt tiếp tục mang định danh cũ và giao diện dễ hiểu sai | Gửi cookie hết hạn đúng phạm vi |
-| Dùng JavaScript xóa cookie HttpOnly | Thao tác không đạt mục đích | Để máy chủ sở hữu cookie gửi Set-Cookie thích hợp |
-| Xóa cookie Keycloak theo tên dự đoán | Sai origin và phụ thuộc chi tiết nội bộ | Đi qua cơ chế logout của Keycloak |
-| Tự login mỗi khi token rỗng | Trang sau logout lập tức đăng nhập lại | Tách route công khai sau logout khỏi luồng yêu cầu đăng nhập |
-| Đưa token vào URL nội bộ hoặc log để tiện retry | Tăng nơi lưu thông tin xác thực | Giao dịch tối thiểu, được bảo vệ, ngắn hạn và không log token |
+| Delete all tokens before preparing logout request | Loses needed protocol data | Prepare request or use SDK logout workflow before discarding needed data |
+| Call Keycloak logout, wait for callback, then destroy app session | Local session may stay active if flow is interrupted | Destroy local session before or in the response starting navigation |
+| Delete tokens while leaving refresh running | Old response may write new tokens back | Use a barrier and async lifecycle controls |
+| Delete only browser cookies | Copied cookies may still work at the backend | Invalidate the session on the server |
+| Destroy only server session without handling cookies | Browser keeps carrying old ID and UI easily misreads state | Send expired cookies with exact scope |
+| Use JavaScript to delete `HttpOnly` cookies | Operation fails to achieve its goal | Have the cookie-owning server send an appropriate `Set-Cookie` |
+| Delete Keycloak cookies by guessed names | Wrong origin and relies on internal details | Go through Keycloak's logout mechanism |
+| Auto-login whenever token is empty | Post-logout page immediately logs back in | Separate public post-logout route from login-required flows |
+| Put tokens into internal URLs or logs for easy retry | Increases places storing credentials | Minimal, protected, short-lived transaction and never log tokens |
 
-Một điểm thực hành hữu ích là đặt logic hủy phiên và dọn dữ liệu vào một thành phần có chủ sở hữu rõ ràng. Các màn hình có thể gọi nó, nhưng không nên mỗi màn hình tự viết một phiên bản xóa token, cookie và cache khác nhau.
+A useful practical pattern is placing session destruction and data cleanup into a single component with clear ownership. Screens can call it, rather than each screen writing its own divergent version of token, cookie, and cache deletion.
 
-## 11. Kiểm thử đúng các mốc thời gian
+## 11. Testing the Exact Timing Milestones
 
-Bộ kiểm thử logout cần chủ động làm chậm, ngắt hoặc đảo thứ tự phản hồi. Nếu chỉ thử mạng nhanh trong một tab, nhiều lỗi thứ tự sẽ không xuất hiện.
+A logout test suite must intentionally delay, interrupt, or reorder responses. Testing only on a fast network in a single tab hides many ordering bugs.
 
-| Ca kiểm thử | Điều cần quan sát |
+| Test Case | What to Observe |
 |---|---|
-| Bấm logout khi không có request đang chạy | Token, phiên, cookie và giao diện chuyển đúng trạng thái |
-| Refresh bắt đầu trước logout, hoàn tất sau logout | Không cài lại token và không khôi phục trạng thái đăng nhập |
-| API trả dữ liệu sau logout | Không điền lại dữ liệu riêng lên giao diện |
-| Đóng tab sau khi sang Keycloak | Phiên ứng dụng đã bị vô hiệu hóa, không chờ callback |
-| Keycloak không truy cập được | Giữ kết quả logout cục bộ và phản ánh đúng bước chưa xác nhận |
-| Backend không truy cập được | Không khẳng định đã hủy phiên máy chủ chỉ vì client đã dọn màn hình |
-| Cookie được tạo với Path khác `/` | Cookie cũ thực sự bị làm hết hạn đúng phạm vi |
-| Có hai cookie cùng tên khác phạm vi | Không bỏ sót cookie thực sự được dùng |
-| Dùng cookie cũ gửi yêu cầu trực tiếp | Backend từ chối phiên đã hủy |
-| Tab B đang có refresh hoặc tác vụ nền | Dừng hoặc bỏ kết quả theo vòng đời logout |
-| Tab B hoạt động lại sau khi ngủ | Không chỉ dựa vào trạng thái đăng nhập cũ trong bộ nhớ |
-| Logout rồi đăng nhập tài khoản khác | Không hiển thị hồ sơ hoặc dữ liệu cache của tài khoản trước |
-| Callback logout cũ quay về sau đăng nhập mới | Không vô tình phục hồi hoặc hủy sai phiên mới |
-| Dùng nút Back sau logout | Tài nguyên mới bị bảo vệ đúng và dữ liệu giao diện theo chính sách cache |
+| Click logout with no requests in flight | Tokens, session, cookies, and UI transition to exact expected state |
+| Refresh starts before logout, completes after logout | No tokens reinstalled and no login state restored |
+| API returns data after logout | Private data is not repopulated into the UI |
+| Close tab after navigating to Keycloak | Application session is already invalidated without waiting for callback |
+| Keycloak unreachable | Local logout result preserved and unconfirmed step accurately reported |
+| Backend unreachable | Do not claim server session was destroyed just because client cleared screen |
+| Cookie created with Path other than `/` | Old cookie is actually expired with matching scope |
+| Two cookies with same name, different scopes | Do not miss the cookie actually in use |
+| Send direct request using old cookie | Backend rejects the destroyed session |
+| Tab B has active refresh or background task | Stops or discards results per logout lifecycle |
+| Tab B wakes up after sleeping | Does not rely solely on stale in-memory login state |
+| Logout then log in with another account | Does not display profile or cached data from the previous account |
+| Old logout callback arrives after new login | Does not accidentally restore or destroy the new session |
+| Use Back button after logout | New resources are properly protected and UI data follows cache policy |
 
-Khi xác minh, kết hợp trạng thái trong DevTools với hành vi máy chủ. Cookie biến mất không chứng minh kho phiên đã hủy; kho phiên đã hủy không chứng minh cache giao diện đã sạch; Keycloak ghi sự kiện logout cũng không thay thế hai kiểm tra ấy.
+When verifying, combine DevTools state with server behavior. A cookie disappearing does not prove the session store invalidated the session; an invalidated session store does not prove UI caches are clean; Keycloak logging a logout event does not replace those two checks either.
 
-Thời điểm xóa đúng là thời điểm hệ thống đã giữ đủ dữ liệu để hoàn tất giao thức nhưng đã ngăn mọi luồng cũ tiếp tục sử dụng danh tính. Một triển khai nhất quán cần phối hợp rào chắn logout, chuẩn bị request, vô hiệu hóa phiên, dọn token, làm hết hạn cookie và xử lý callback như các bước có trách nhiệm rõ ràng.
+The right time to delete is when the system has retained just enough data to complete the protocol while already blocking all old flows from continuing to use the identity. A consistent implementation coordinates the logout barrier, request preparation, session invalidation, token cleanup, cookie expiration, and callback handling as steps with clear responsibilities.

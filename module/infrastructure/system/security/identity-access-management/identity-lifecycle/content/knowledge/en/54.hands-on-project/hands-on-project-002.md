@@ -1,107 +1,107 @@
-# Dự án thực hành: Provision identity qua SCIM và đối soát quyền
+# Hands-on Project: Identity Provisioning via SCIM and Access Reconciliation
 
-> **Chương:** Dự án thực hành  
-> **Đề bài:** Provision identity  
-> **Phạm vi module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — quản lý vòng đời danh tính trong IAM theo Joiner–Mover–Leaver, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi thay đổi vai trò; liên kết IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.  
-> **Hình thức:** Lab cục bộ với Python 3.10+ và SQLite; không cần tài khoản IdP thật.  
-> **Thời lượng gợi ý:** 120–180 phút.
+> **Chapter:** Hands-on Project  
+> **Topic:** Provision Identity  
+> **Module Scope:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — identity lifecycle management in IAM following Joiner–Mover–Leaver, from verification, account creation, and permission assignment to review and revocation upon role changes; connecting IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.  
+> **Format:** Local lab with Python 3.10+ and SQLite; no real IdP account required.  
+> **Suggested Duration:** 120–180 minutes.
 
-## 1. Bối cảnh
+## 1. Context
 
-Công ty có hệ thống HR làm nguồn dữ liệu nhân sự, một dịch vụ Identity Lifecycle nhận sự kiện **Joiner**, một Identity Provider (**IdP**) và nhiều ứng dụng SaaS được tích hợp Single Sign-On (**SSO**). Khi HR xác minh và quản lý phê duyệt một nhân viên mới, dịch vụ IAM phải:
+A company has an HR system as its personnel data source, an Identity Lifecycle service receiving **Joiner** events, an Identity Provider (**IdP**), and multiple SaaS applications integrated with Single Sign-On (**SSO**). When HR verifies and a manager approves a new employee, the IAM service must:
 
-1. Lưu yêu cầu cấp phát có thể truy vết đến phiếu phê duyệt.
-2. Chỉ cấp phát khi đến ngày bắt đầu làm việc.
-3. Tạo đúng **một tài khoản** trên IdP; trả về mã tài nguyên của IdP.
-4. Gán đúng các **nhóm quyền tối thiểu** theo vai trò được HR xác thực.
-5. Xử lý sự cố mạng, gửi yêu cầu lặp, mất phản hồi xác nhận và kiểm tra lệch quyền.
-6. Giữ bằng chứng để sau này thực hiện **Mover** hoặc **Leaver**, đặc biệt là xóa nhóm/quyền cũ.
+1. Store a provisioning request traceable to the approval ticket.
+2. Provision only when the start date has arrived.
+3. Create exactly **one account** on the IdP; return the IdP's resource ID.
+4. Assign only the **least-privilege groups** based on the HR-verified role.
+5. Handle network failures, duplicate requests, lost acknowledgments, and detect permission drift.
+6. Retain evidence for future **Mover** or **Leaver** operations, especially for removing old groups/permissions.
 
-Bài này tập trung vào **provisioning** (cấp phát và đồng bộ tài khoản/quyền) sau bước khởi tạo identity. Phân biệt ba khái niệm:
+This lab focuses on **provisioning** (account and permission provisioning and synchronization) after identity initialization. Distinguish three concepts:
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 |---|---|
-| **Identity registry / IAM** | Quyết định *ai* được tham gia hệ thống, *khi nào*, *quyền mong muốn* là gì và lưu trạng thái yêu cầu. |
-| **SCIM / provisioning adapter** | Chuyển trạng thái mong muốn thành thao tác tạo/cập nhật User, Group tại IdP hoặc ứng dụng, xử lý retry và đối soát. |
-| **IdP / SSO / OIDC hoặc SAML** | Xác thực người dùng, hỗ trợ MFA, phát hành assertion/token hoặc phiên SSO; không tự bảo đảm ứng dụng đã nhận đủ quyền SCIM. |
+| **Identity registry / IAM** | Decides *who* joins the system, *when*, what the *desired permissions* are, and tracks request status. |
+| **SCIM / provisioning adapter** | Translates desired state into User/Group creation or update operations at the IdP or applications, handling retries and reconciliation. |
+| **IdP / SSO / OIDC or SAML** | Authenticates users, enforces MFA, issues assertions/tokens or SSO sessions; does not automatically guarantee the application has received all SCIM permissions. |
 
-Một identity có thể ánh xạ đến nhiều account ở các ứng dụng. Không được đồng nhất “identity đã tồn tại” với “tài khoản đích đã được cấp phát thành công” hoặc “người dùng đăng nhập được”.
+One identity can map to multiple accounts across applications. Never equate "identity exists" with "target account was provisioned successfully" or "user can log in."
 
-### Mục tiêu đầu ra
+### Learning Outcomes
 
-Hoàn thành bài, bạn phải giải thích và trình diễn được:
+Upon completing this lab, you must be able to explain and demonstrate:
 
-- Khác biệt giữa `employee_id`/`externalId` từ HR, `userName` có thể đổi và `id` do IdP cấp.
-- Vì sao lệnh cấp phát cần **idempotency**, định danh đối soát bền vững, giới hạn tenant và **outbox**.
-- Vì sao retry sau lỗi 503 khác retry khi IdP đã tạo User nhưng ACK bị mất.
-- Cách ánh xạ **RBAC → nhóm quản lý**, và vì sao **ABAC** như tenant, ngày hiệu lực, MFA vẫn phải được kiểm tra.
-- Cách phát hiện drift: quyền thiếu, quyền thừa, trạng thái `active` không khớp.
-- Những giới hạn của một mock so với SCIM 2.0 và yêu cầu triển khai production.
+- The difference between `employee_id`/`externalId` from HR, mutable `userName`, and IdP-issued `id`.
+- Why provisioning commands require **idempotency**, durable correlation identifiers, tenant boundaries, and an **outbox**.
+- Why retrying after a 503 error differs from retrying when the IdP created the User but the ACK was lost.
+- How to map **RBAC → managed groups**, and why **ABAC** attributes such as tenant, effective date, and MFA must still be enforced.
+- How to detect drift: missing permissions, excess permissions, and mismatched `active` state.
+- The limitations of a mock compared to SCIM 2.0 and production deployment requirements.
 
-## 2. Sơ đồ luồng
+## 2. Flow Diagram
 
 ```mermaid
 flowchart LR
-    HR["HR / xác minh nhân sự"] --> J["IAM: duyệt Joiner"]
+    HR["HR / Personnel Verification"] --> J["IAM: Approve Joiner"]
     J --> OB["Provisioning Outbox"]
     OB --> W["Worker / SCIM Adapter"]
     W -->|POST /Users, PATCH /Groups| IDP["IdP / SCIM"]
-    IDP -->|resource id, ETag, trạng thái| W
+    IDP -->|resource id, ETag, status| W
     W --> OB
-    IDP --> APP["Ứng dụng SaaS"]
+    IDP --> APP["SaaS Applications"]
     APP -. "SSO OIDC/SAML" .-> IDP
-    R["Reconciler"] -->|So sánh desired / actual| OB
+    R["Reconciler"] -->|Compare desired / actual| OB
     R --> IDP
-    R --> AUD["Audit / cảnh báo"]
+    R --> AUD["Audit / Alerts"]
     W --> AUD
 ```
 
-**Nguyên tắc quan trọng:** lưu “ý định cấp phát” là một hành động giao dịch nội bộ, còn gọi IdP là thao tác có thể thất bại ở mạng ngoài. Khi không thể dùng một transaction chung, dùng **transactional outbox + retry idempotent + đối soát** thay vì giả định một lệnh HTTP thành công trọn vẹn.
+**Key Principle:** saving the "provisioning intent" is an internal transactional action, whereas calling the IdP is an external network operation that can fail. When a shared distributed transaction is impossible, use a **transactional outbox + idempotent retry + reconciliation** instead of assuming a single HTTP call completes cleanly.
 
-### 2.1. Hợp đồng và ranh giới tin cậy
+### 2.1. Contract and Trust Boundaries
 
-Sự kiện Joiner mẫu chứa:
+A sample Joiner event contains:
 
-| Trường | Ý nghĩa | Kiểm soát |
+| Field | Meaning | Control |
 |---|---|---|
-| `request_id` | Mã yêu cầu nghiệp vụ, dùng để chống replay | Cùng ID/cùng payload → bỏ qua; cùng ID/khác payload → xung đột |
-| `employee_id` | Khóa từ hệ thống HR | Dùng làm `externalId` khi cấp phát; không thay bằng email |
-| `tenant_id` | Phạm vi tổ chức | Mọi thao tác truy vấn/cấp phát đều phải giới hạn tenant |
-| `work_email` | Tên đăng nhập tại ứng dụng | Kiểm tra duy nhất trong tenant; có thể đổi ở luồng Mover |
-| `department`, `job_title` | Thuộc tính đã duyệt | Tính nhóm được phép từ ma trận RBAC |
-| `start_date` | Ngày bắt đầu làm việc | Chưa đến ngày → `WAITING_START`, không cấp phát |
-| `hr_verified`, `manager_approved` | Tín hiệu đã xác minh/phê duyệt | Lab mô phỏng bằng boolean; hệ thống thật xác thực từ HR/workflow |
-| `approval_ticket` | Tham chiếu phê duyệt | Dùng để tra cứu, audit; không thay thế xác thực |
-| `remote_id` | ID tài nguyên do IdP trả về | Không tự suy từ email; lưu bền vững để PATCH/DELETE tiếp theo |
+| `request_id` | Business request ID used for replay protection | Same ID / same payload → ignore; same ID / different payload → conflict |
+| `employee_id` | Key from HR system | Used as `externalId` when provisioning; not replaced by email |
+| `tenant_id` | Organizational scope | Every query and provisioning operation must be tenant-scoped |
+| `work_email` | Login name at applications | Checked for uniqueness within tenant; may change in Mover flow |
+| `department`, `job_title` | Approved attributes | Allowed groups computed from RBAC matrix |
+| `start_date` | Employment start date | Date not reached → `WAITING_START`, do not provision |
+| `hr_verified`, `manager_approved` | Verification/approval signals | Lab simulates via booleans; production verifies from HR/workflow |
+| `approval_ticket` | Approval reference | Used for lookup and audit; does not replace authentication |
+| `remote_id` | Resource ID returned by IdP | Never inferred from email; stored durably for future PATCH/DELETE |
 
-Mã nguồn **không nhận quyền tùy ý từ JSON sự kiện**. Chỉ cho phép những vai trò được đưa vào ma trận:
+The source code **does not accept arbitrary permissions from the event JSON**. Only roles defined in the matrix are permitted:
 
-| Phòng ban / Chức danh | Nhóm provisioning mong muốn |
+| Department / Job Title | Desired Provisioning Groups |
 |---|---|
 | Engineering / Developer | `group:all-employees`, `group:engineering-read` |
 | Support / Agent | `group:all-employees`, `group:support-read` |
 | Finance / Analyst | `group:all-employees`, `group:finance-read` |
 
-Các nhóm trên là **nhóm mock**; khi tích hợp thực tế, chúng phải ánh xạ đến **Group ID** của IdP và quyền tương ứng tại ứng dụng đích. Một nhóm có tên giống nhau ở hai tenant không nhất thiết là cùng một tài nguyên.
+These groups are **mock groups**; in real integrations, they must map to the IdP's **Group IDs** and corresponding permissions in target applications. A group with the same name in two tenants is not necessarily the same resource.
 
-## 3. Môi trường thực hành
+## 3. Lab Environment
 
-Yêu cầu: Python 3.10 trở lên, chỉ dùng thư viện chuẩn (`argparse`, `sqlite3`, `json`, `uuid`, `hashlib`, `datetime`, `re`). Tạo một thư mục thực hành bất kỳ:
+Requirements: Python 3.10 or higher, standard library only (`argparse`, `sqlite3`, `json`, `uuid`, `hashlib`, `datetime`, `re`). Create a dedicated lab folder:
 
 ```text
 identity-provisioning-lab/
 ├── provision_identity.py
 ├── joiner-2001.json
-└── provision-lab.sqlite       # Tự tạo khi chạy chương trình
+└── provision-lab.sqlite       # Auto-created when running the program
 ```
 
-Lab chủ ý lưu cả **outbox nội bộ** và **trạng thái IdP giả lập** trong một SQLite để dễ quan sát. Chương trình vẫn tách riêng giao dịch “provider nhận thay đổi” và giao dịch “IAM ghi ACK”, từ đó mô phỏng mất ACK. Trong hệ thống thực tế hai bên nằm ở hai dịch vụ/cơ sở dữ liệu khác nhau và giao tiếp qua HTTPS.
+The lab intentionally stores both the **internal outbox** and the **mock IdP state** in a single SQLite file for easy inspection. The program still separates the "provider commits change" transaction from the "IAM records ACK" transaction to simulate lost ACKs. In real systems, both sides reside in separate services/databases communicating over HTTPS.
 
-Không dùng thông tin nhân sự thật, token hay mật khẩu thật. Email mẫu thuộc miền `example.test`.
+Do not use real employee data, tokens, or passwords. Sample emails belong to the `example.test` domain.
 
-## 4. Viết bộ cấp phát và IdP giả lập
+## 4. Writing the Provisioner and Mock IdP
 
-Tạo file `provision_identity.py` với nội dung sau.
+Create `provision_identity.py` with the following contents.
 
 ```python
 import argparse
@@ -185,7 +185,7 @@ def log(conn, action, reference, detail):
 
 def validate(raw):
     if not isinstance(raw, dict) or set(raw) != FIELDS:
-        raise ValueError("BAD_SCHEMA: thiếu trường hoặc có trường lạ")
+        raise ValueError("BAD_SCHEMA: missing or extra fields")
 
     e = raw.copy()
     for key in FIELDS - {"hr_verified", "manager_approved"}:
@@ -194,7 +194,7 @@ def validate(raw):
         e[key] = e[key].strip()
 
     if e["hr_verified"] is not True or e["manager_approved"] is not True:
-        raise ValueError("NOT_APPROVED: thiếu xác minh HR/phê duyệt")
+        raise ValueError("NOT_APPROVED: missing HR verification/approval")
     if not re.fullmatch(r"REQ-[0-9]{4,8}", e["request_id"]):
         raise ValueError("INVALID_REQUEST_ID")
     if not re.fullmatch(r"EMP-[0-9]{6}", e["employee_id"]):
@@ -212,7 +212,7 @@ def validate(raw):
     if len(e["full_name"]) > 120:
         raise ValueError("INVALID_FULL_NAME")
 
-    # fromisoformat từ chối ngày không hợp lệ như 2026-02-30.
+    # fromisoformat rejects invalid dates like 2026-02-30.
     date = dt.date.fromisoformat(e["start_date"])
     if date.isoformat() != e["start_date"]:
         raise ValueError("INVALID_START_DATE")
@@ -239,8 +239,8 @@ def submit(conn, file_path):
         ).fetchone()
         if old:
             if old["payload_sha256"] != sha:
-                raise ValueError("REQUEST_CONFLICT: request_id dùng lại với dữ liệu khác")
-            print("REPLAY_IGNORED: request đã tồn tại")
+                raise ValueError("REQUEST_CONFLICT: request_id reused with different payload")
+            print("REPLAY_IGNORED: request already exists")
             return
 
         other = conn.execute(
@@ -248,7 +248,7 @@ def submit(conn, file_path):
             (e["tenant_id"], e["employee_id"]),
         ).fetchone()
         if other:
-            raise ValueError("JOINER_ALREADY_SUBMITTED: cần quy trình Mover/Leaver")
+            raise ValueError("JOINER_ALREADY_SUBMITTED: Mover/Leaver workflow required")
 
         conn.execute(
             """INSERT INTO requests(request_id, tenant_id, employee_id,
@@ -264,9 +264,9 @@ def submit(conn, file_path):
 
 def provider_upsert(conn, e):
     """
-    Giả lập adapter gửi SCIM và kiểm tra trạng thái tại IdP.
-    origin_request_id là marker RIÊNG của mock để kiểm tra nguồn gốc;
-    SCIM User chuẩn không có thuộc tính này.
+    Simulates adapter sending SCIM and checking state at the IdP.
+    origin_request_id is a MOCK-ONLY marker to verify provenance;
+    standard SCIM User does not have this attribute.
     """
     old = conn.execute(
         "SELECT * FROM provider_users WHERE tenant_id=? AND external_id=?",
@@ -274,7 +274,7 @@ def provider_upsert(conn, e):
     ).fetchone()
 
     if old:
-        # Chỉ cho phép retry của đúng Joiner cũ; Mover/Rejoiner cần duyệt riêng.
+        # Only allow retries of the exact prior Joiner; Mover/Rejoiner needs separate approval.
         same_request = old["origin_request_id"] == e["request_id"]
         same_profile = (
             old["username"] == e["work_email"]
@@ -283,7 +283,7 @@ def provider_upsert(conn, e):
             and old["active"] == 1
         )
         if not same_request or not same_profile:
-            raise ValueError("REMOTE_CONFLICT: không ghi đè account hiện hữu")
+            raise ValueError("REMOTE_CONFLICT: will not overwrite existing account")
         remote_id, mode = old["id"], "REUSED"
     else:
         remote_id = "scim-" + uuid.uuid4().hex
@@ -326,7 +326,7 @@ def process(conn, fail_once=False, lose_ack=False):
             print(f"WAITING_START: {job['request_id']}")
             continue
 
-        # 503 xảy ra trước khi IdP xử lý request.
+        # 503 occurs before the IdP processes the request.
         if fail_once and not failure_injected:
             failure_injected = True
             with conn:
@@ -340,7 +340,7 @@ def process(conn, fail_once=False, lose_ack=False):
             print(f"RETRY_503: {job['request_id']}")
             continue
 
-        # Giao dịch 1: IdP giả lập đã commit tài khoản và nhóm.
+        # Transaction 1: mock IdP commits the account and groups.
         try:
             with conn:
                 remote_id, mode = provider_upsert(conn, e)
@@ -357,7 +357,7 @@ def process(conn, fail_once=False, lose_ack=False):
             print(f"BLOCKED: {job['request_id']} {exc}")
             continue
 
-        # Giả lập IdP đã thành công nhưng IAM không nhận được ACK.
+        # Simulates IdP succeeding but IAM failing to receive the ACK.
         if lose_ack and not ack_lost:
             ack_lost = True
             with conn:
@@ -371,7 +371,7 @@ def process(conn, fail_once=False, lose_ack=False):
             print(f"ACK_LOST: {job['request_id']} remote_id={remote_id}")
             continue
 
-        # Giao dịch 2: IAM lưu ACK sau khi biết ID tài nguyên đích.
+        # Transaction 2: IAM saves the ACK after knowing the target resource ID.
         with conn:
             conn.execute(
                 """UPDATE requests SET state='DONE',
@@ -450,13 +450,13 @@ def reconcile(conn):
 
 def simulate_drift(conn, tenant, employee, add_group, remove_group):
     if bool(add_group) == bool(remove_group):
-        raise ValueError("Chỉ chọn một trong --add-group / --remove-group")
+        raise ValueError("Choose only one of --add-group / --remove-group")
     row = conn.execute(
         "SELECT id FROM provider_users WHERE tenant_id=? AND external_id=?",
         (tenant, employee),
     ).fetchone()
     if not row:
-        raise ValueError("Không tìm thấy tài khoản trong mock IdP")
+        raise ValueError("Account not found in mock IdP")
     with conn:
         if add_group:
             conn.execute(
@@ -533,18 +533,18 @@ if __name__ == "__main__":
         sys.exit(2)
 ```
 
-### 4.1. Vì sao mô hình này an toàn hơn lệnh tạo User đơn lẻ?
+### 4.1. Why Is This Model Safer Than Standalone User Creation Commands?
 
-- **Chỉ nhận yêu cầu hợp lệ:** hợp đồng JSON không có trường `roles` hay `groups`. Quyền tính từ ma trận được IAM phê duyệt; không thể thêm `group:super-admin` qua payload HR.
-- **Ngăn tạo lặp từ nguồn:** `request_id` duy nhất, hash phát hiện cùng ID nhưng nội dung khác; `(tenant_id, employee_id)` duy nhất để một Joiner thứ hai không âm thầm thay vai trò.
-- **Ngăn chiếm dụng tài khoản đích:** mock chỉ coi account hiện hữu là retry nếu `origin_request_id` khớp và thuộc tính trọng yếu không thay đổi. Trong SCIM thật, `origin_request_id` không phải thuộc tính chuẩn; connector phải có bảng tương quan đáng tin cậy, kiểm tra `externalId` và `id` đã lưu.
-- **Hạn chế blast radius:** role mapping mặc định là quyền đọc; không cấp quyền quản trị. Identity chưa đến ngày bắt đầu chỉ có outbox `WAITING_START`, chưa có account tại đích.
-- **Tách hai lần commit:** provider có thể ghi thành công trước khi IAM lưu ACK. Worker truy vấn/cấp phát idempotent giúp retry không tạo tài khoản thứ hai.
-- **Đối soát hai chiều:** dữ liệu “mong muốn” đến từ request đã duyệt; nhóm và account “thực tế” ở provider phải được kiểm tra định kỳ. Chênh lệch phải được điều tra/thu hồi theo đúng ownership.
+- **Accepts only valid requests:** the JSON contract has no `roles` or `groups` fields. Permissions are calculated from an IAM-approved matrix; `group:super-admin` cannot be injected via the HR payload.
+- **Prevents duplicate creation from the source:** unique `request_id`, hash detection of same ID with altered content; `(tenant_id, employee_id)` uniqueness prevents a second Joiner from silently changing roles.
+- **Prevents takeover of target accounts:** the mock treats an existing account as a valid retry only if `origin_request_id` matches and core attributes have not changed. In real SCIM, `origin_request_id` is not a standard attribute; the connector must maintain a reliable correlation table checking `externalId` and the stored `id`.
+- **Limits blast radius:** default role mappings are read-only; no administrative privileges are granted. Identities whose start date has not arrived only have a `WAITING_START` outbox state and no target account.
+- **Separates the two commits:** the provider may commit successfully before IAM records the ACK. An idempotent query/provision worker ensures retries do not create a second account.
+- **Two-way reconciliation:** "desired" data comes from approved requests; "actual" groups and accounts at the provider must be periodically checked. Discrepancies must be investigated and revoked according to ownership.
 
-## 5. Tạo yêu cầu đầu vào
+## 5. Creating the Input Request
 
-Tạo file `joiner-2001.json`:
+Create the file `joiner-2001.json`:
 
 ```json
 {
@@ -562,9 +562,9 @@ Tạo file `joiner-2001.json`:
 }
 ```
 
-Ngày bắt đầu trong quá khứ giúp thực hành ngay, không phụ thuộc ngày chạy. Cờ xác minh chỉ là mô phỏng: **trong production, worker không được tin boolean do một client tùy ý gửi**; kết quả phê duyệt phải do dịch vụ HR/workflow có xác thực cung cấp.
+A past start date lets you run the lab immediately regardless of the execution date. Verification flags are simulated only: **in production, workers must not trust booleans sent by an arbitrary client**; approval results must be supplied by an authenticated HR/workflow service.
 
-Chạy từ thư mục chứa hai file:
+Run from the directory containing both files:
 
 ```bash
 python provision_identity.py init
@@ -572,18 +572,18 @@ python provision_identity.py submit joiner-2001.json
 python provision_identity.py status REQ-2001
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 INITIALIZED: provision-lab.sqlite
 ENQUEUED: REQ-2001 state=PENDING
 ```
 
-Lệnh `status` phải hiển thị `state = PENDING`, `attempts = 0` và `remote_id = null`. Lúc này **chưa có tài khoản trên IdP**.
+The `status` command must show `state = PENDING`, `attempts = 0`, and `remote_id = null`. At this point **no account exists on the IdP**.
 
-## 6. Thử ba trường hợp phân phối
+## 6. Testing Three Delivery Scenarios
 
-### 6.1. Provider trả lỗi tạm thời
+### 6.1. Provider Returns a Transient Error
 
 ```bash
 python provision_identity.py process --fail-once
@@ -591,9 +591,9 @@ python provision_identity.py status REQ-2001
 python provision_identity.py inspect EMP-002001 --tenant tenant-a
 ```
 
-Mong đợi: `RETRY_503`, `state = RETRY`, `last_error = SIMULATED_HTTP_503`, `attempts = 1`; chưa có user đích (`NOT_PROVISIONED`). Trong production đây là ví dụ của **retryable failure**. Cần exponential backoff, jitter, giới hạn số lần retry, dead-letter queue, circuit breaker và giám sát; mã lab chưa tự lập lịch.
+Expected: `RETRY_503`, `state = RETRY`, `last_error = SIMULATED_HTTP_503`, `attempts = 1`; no target user yet (`NOT_PROVISIONED`). In production this is an example of a **retryable failure**. Exponential backoff, jitter, retry limits, dead-letter queues, circuit breakers, and monitoring are required; the lab code does not schedule retries automatically.
 
-### 6.2. Provider commit thành công nhưng ACK bị mất
+### 6.2. Provider Commits Successfully but ACK Is Lost
 
 ```bash
 python provision_identity.py process --lose-ack
@@ -601,16 +601,16 @@ python provision_identity.py status REQ-2001
 python provision_identity.py inspect EMP-002001 --tenant tenant-a
 ```
 
-Mong đợi: `ACK_LOST`, request vẫn `RETRY` nhưng provider đã có User với:
+Expected: `ACK_LOST`, request remains `RETRY`, but the provider now has a User with:
 
 - `externalId = EMP-002001`.
 - `userName = linh.nguyen@example.test`.
 - `active = true`.
-- Hai nhóm `group:all-employees` và `group:engineering-read`.
+- Two groups: `group:all-employees` and `group:engineering-read`.
 
-Đây là tình huống thường gây tạo tài khoản lặp nếu worker cứ `POST /Users` vô điều kiện. Cần kiểm tra tài nguyên đích theo `externalId`/mapping trước khi quyết định POST hay cập nhật.
+This is the situation that commonly causes duplicate account creation if a worker unconditionally sends `POST /Users`. The target resource must be queried by `externalId`/mapping before deciding to POST or update.
 
-### 6.3. Retry và lưu ACK
+### 6.3. Retrying and Recording the ACK
 
 ```bash
 python provision_identity.py process
@@ -621,31 +621,31 @@ python provision_identity.py reconcile
 python provision_identity.py audit
 ```
 
-Mong đợi:
+Expected:
 
-| Quan sát | Giá trị đúng |
+| Observation | Correct Value |
 |---|---|
-| Lệnh retry | `PROVISIONED_REUSED` |
-| Trạng thái outbox | `DONE`, `attempts = 3`, `remote_id` đã lưu |
-| Account đích | Vẫn **một** account với cùng `id` như sau bước 6.2 |
-| Nhóm quyền | Hai nhóm dự kiến, không thêm quyền |
-| Lệnh process sau DONE | Không xử lý lại job `DONE` |
+| Retry command | `PROVISIONED_REUSED` |
+| Outbox state | `DONE`, `attempts = 3`, `remote_id` saved |
+| Target account | Still **one** account with the same `id` as after step 6.2 |
+| Permission groups | Two expected groups, no extra permissions |
+| Process command after DONE | Does not reprocess `DONE` jobs |
 | Reconcile | `REQ-2001: OK` |
-| Audit | Có dấu vết accepted, 503/retry, provider created, lost ACK, provider reused, ACK |
+| Audit | Trail of accepted, 503/retry, provider created, lost ACK, provider reused, ACK |
 
-**Ghi chú:** `attempts = 3` là tổng lần worker cố xử lý trong lab: 503, mất ACK, ACK thành công. Không phải số lần HTTP request thực tế đến mọi endpoint, vì mock giản lược mạng.
+**Note:** `attempts = 3` is the total number of times the lab worker attempted processing: 503, lost ACK, successful ACK. It does not reflect actual HTTP request counts to every endpoint, as the mock simplifies networking.
 
-Gửi lại chính yêu cầu ban đầu:
+Resubmit the original request:
 
 ```bash
 python provision_identity.py submit joiner-2001.json
 ```
 
-Kết quả phải là `REPLAY_IGNORED`; số lượng tài khoản và số nhóm không đổi.
+The result must be `REPLAY_IGNORED`; the number of accounts and groups remains unchanged.
 
-## 7. Mô phỏng quyền truy cập lệch khỏi chính sách
+## 7. Simulating Access Drift from Policy
 
-Trong môi trường nhiều ứng dụng, nhân viên có thể được gán thêm quyền trực tiếp trên ứng dụng hoặc một nhóm bị xóa nhầm. Dùng lệnh **chỉ dành cho lab** để tạo drift:
+In multi-application environments, employees may be assigned permissions directly in an app or have a group removed by mistake. Use the **lab-only** command to introduce drift:
 
 ```bash
 python provision_identity.py simulate-drift EMP-002001 --tenant tenant-a --add-group group:root-admin
@@ -653,40 +653,40 @@ python provision_identity.py inspect EMP-002001 --tenant tenant-a
 python provision_identity.py reconcile
 ```
 
-`reconcile` phải báo `REQ-2001: GROUPS_DRIFT`. Đây là ví dụ **quyền truy cập tồn dư hoặc quyền ngoài phê duyệt** cần điều tra. Không tự xóa một quyền thuộc hệ thống khác khi chưa xác định ownership; với những nhóm do provisioning adapter quản lý độc quyền, quyền thừa phải được thu hồi theo chính sách và lưu audit.
+`reconcile` must report `REQ-2001: GROUPS_DRIFT`. This is an example of **residual or unapproved access** requiring investigation. Do not automatically delete permissions belonging to another system without determining ownership; for groups managed exclusively by the provisioning adapter, excess permissions must be revoked per policy and audited.
 
-Để hoàn nguyên **trong mock**, chạy:
+To revert **in the mock**, run:
 
 ```bash
 python provision_identity.py simulate-drift EMP-002001 --tenant tenant-a --remove-group group:root-admin
 python provision_identity.py reconcile
 ```
 
-Kết quả trở lại `REQ-2001: OK`. Hãy thử xóa `group:engineering-read`, đối soát phát hiện thiếu quyền; sau đó bổ sung lại nhóm mock và đối soát một lần nữa. Các lệnh `simulate-drift` **không tương ứng với một API quản trị production**: chúng chỉ sửa database giả lập để phục vụ kiểm thử.
+The result returns to `REQ-2001: OK`. Try removing `group:engineering-read`, running reconcile to detect missing permissions, then re-adding the mock group and reconciling again. The `simulate-drift` commands **do not correspond to any production management API**: they merely modify the simulated database for testing.
 
-### Lưu ý về reconcile
+### Note on Reconcile
 
-Mã minh họa so sánh **toàn bộ** nhóm của user vì IdP giả lập chỉ có nhóm do bài lab tạo. Một tổ chức thực tế có thể có các nhóm thuộc nhiều owner. Reconciler production phải phân biệt nhóm **IAM quản lý** với nhóm ngoài phạm vi, kiểm tra quyền nhạy cảm và tránh thu hồi không có phê duyệt. Drift được phát hiện không đồng nghĩa có thể tự động sửa mọi thay đổi.
+The demonstration code compares **all** groups of the user because the mock IdP only contains groups created by the lab. A real organization may have groups belonging to multiple owners. A production reconciler must distinguish **IAM-managed** groups from out-of-scope groups, verify sensitive permissions, and avoid unapproved revocations. Detecting drift does not automatically mean every change should be auto-remediated.
 
-## 8. Mapping sang SCIM 2.0
+## 8. Mapping to SCIM 2.0
 
-Lab dùng bảng SQLite để mô phỏng provider. Khi làm với IdP thật, adapter cần tuân theo API SCIM 2.0 do **nhà cung cấp thực sự hỗ trợ**, bao gồm `ServiceProviderConfig`, `ResourceTypes`, `Schemas`, filter, pagination, ETag và mã lỗi. Không giả định hai nhà cung cấp hỗ trợ giống nhau.
+The lab uses SQLite tables to simulate the provider. When working with a real IdP, the adapter must follow the SCIM 2.0 API **actually supported by the provider**, including `ServiceProviderConfig`, `ResourceTypes`, `Schemas`, filtering, pagination, ETag, and error codes. Do not assume two providers share identical support.
 
-### 8.1. Phân biệt các trường định danh
+### 8.1. Distinguishing Identifier Fields
 
-| Trường | Ai cấp? | Có thể thay đổi? | Công dụng |
+| Field | Issued By | Mutable? | Purpose |
 |---|---|---|---|
-| `employee_id` | HR | Thường giữ ổn định trong phạm vi HR | Khóa nguồn để nhận diện nhân sự |
-| `externalId` của SCIM User | Client provisioning | Duy trì ổn định theo hợp đồng tích hợp | Tìm lại tài nguyên do client quản lý |
-| `id` của SCIM User | SCIM service provider | Phải được coi là định danh opaque của provider | GET/PATCH tới đúng tài nguyên |
-| `userName` | Chính sách đăng nhập/IdP | Có thể thay đổi | Tên người dùng; không làm khóa nội bộ duy nhất xuyên suốt vòng đời |
-| `Group.id` | SCIM service provider | Định danh provider | Cập nhật membership mà không phụ thuộc tên nhóm hiển thị |
+| `employee_id` | HR | Usually kept stable within HR | Source key to identify personnel |
+| SCIM User `externalId` | Provisioning client | Maintained stably per integration contract | Look up client-managed resources |
+| SCIM User `id` | SCIM service provider | Must be treated as an opaque provider ID | GET/PATCH the exact resource |
+| `userName` | Login policy / IdP | Mutable | Username; do not use as a unique internal key across the lifecycle |
+| `Group.id` | SCIM service provider | Provider identifier | Update membership without depending on group display name |
 
-`externalId` là thuộc tính do client cấp, và khả năng dùng filter/uniqueness cần được kiểm tra theo provider cụ thể. `id` là thuộc tính do server cấp; adapter phải lưu cả phạm vi tenant/connector vì cùng một ID có thể không mang ý nghĩa toàn cục giữa các hệ thống.
+`externalId` is a client-supplied attribute, and filter/uniqueness capabilities must be checked per provider. `id` is a server-issued attribute; the adapter must store it alongside tenant/connector scope because the same ID may not be globally meaningful across systems.
 
-### 8.2. Mẫu tạo User
+### 8.2. User Creation Template
 
-Ví dụ yêu cầu biểu diễn logic khi đã được phép provisioning; URI và token chỉ là placeholder:
+Example request illustrating the logic once provisioning is permitted; URI and token are placeholders only:
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -712,11 +712,11 @@ Accept: application/scim+json
 }
 ```
 
-Một response thành công thường có HTTP `201 Created` và đối tượng SCIM User chứa `id`; có thể có `Location` và `meta.version`/ETag tùy khả năng provider. Lưu đúng `id` trả về.
+A successful response typically returns HTTP `201 Created` and the SCIM User object containing `id`; it may include `Location` and `meta.version`/ETag depending on provider support. Store the exact `id` returned.
 
-**Tenant không phải trường chuẩn trong SCIM User core:** phạm vi tenant trong ví dụ lab được ràng buộc tại **connector, endpoint hoặc tổ chức đích**, không tự thêm `tenant_id` vào core schema rồi giả định mọi IdP hiểu.
+**Tenant is not a standard field in SCIM User core:** tenant scope in the lab example is bound at the **connector, endpoint, or target organization**, rather than adding `tenant_id` to the core schema and assuming every IdP understands it.
 
-### 8.3. Tìm trước khi tạo hoặc sau mất ACK
+### 8.3. Querying Before Creation or After Lost ACK
 
 ```http
 GET /scim/v2/Users?filter=externalId%20eq%20%22EMP-002001%22 HTTP/1.1
@@ -725,11 +725,11 @@ Authorization: Bearer <access-token>
 Accept: application/scim+json
 ```
 
-Phản hồi dạng `ListResponse` chứa `Resources` và `totalResults`. Sau `409 Conflict`, timeout hoặc ACK bị mất, **không lập tức POST lại vô hạn**. Kiểm tra tương quan giữa `externalId`, tài khoản đã lưu, tenant và dữ liệu HR đã duyệt; nếu phát hiện nhiều kết quả hoặc một tài khoản không khớp, đưa vào luồng điều tra.
+The response is a `ListResponse` containing `Resources` and `totalResults`. After `409 Conflict`, timeout, or lost ACK, **do not immediately retry POST indefinitely**. Correlate `externalId`, stored accounts, tenant, and approved HR data; if multiple results or a mismatched account are found, route to investigation.
 
-### 8.4. Gán membership qua Group
+### 8.4. Assigning Membership via Group
 
-Sau khi tìm được `Group.id` và `User.id` thật:
+After finding the real `Group.id` and `User.id`:
 
 ```http
 PATCH /scim/v2/Groups/<group-id> HTTP/1.1
@@ -751,11 +751,11 @@ Content-Type: application/scim+json
 }
 ```
 
-Không gửi literal `<group-id>`/`<user-id>`; đây là placeholder. Kiểm tra membership trước khi phát lại PATCH, đồng thời xử lý trường hợp group bị xóa, người dùng chuyển tenant hoặc app không hỗ trợ Group. Một số ứng dụng đồng bộ user bằng SCIM nhưng phân quyền bằng API ứng dụng riêng.
+Do not send literal `<group-id>`/`<user-id>`; these are placeholders. Check membership before re-issuing PATCH, and handle cases where the group is deleted, the user changes tenant, or the app does not support Groups. Some applications sync users via SCIM but manage authorization via a separate application API.
 
-### 8.5. Thay đổi trạng thái, không xóa dấu vết
+### 8.5. Changing State Without Deleting Trails
 
-Leaver thường cần chặn truy cập ngay lập tức và làm sạch quyền ứng dụng. Ví dụ thao tác SCIM một phần:
+Leaver typically requires immediate access blocking and cleanup of application permissions. Example partial SCIM operation:
 
 ```http
 PATCH /scim/v2/Users/<user-id> HTTP/1.1
@@ -773,30 +773,30 @@ Content-Type: application/scim+json
 }
 ```
 
-Không coi việc đặt `active: false` là đã vô hiệu hóa mọi phiên, API key, refresh token, quyền được cấp trực tiếp hay tài khoản downstream. Quy trình Leaver production phải bao gồm thu hồi phiên/token, gỡ membership/quyền, đối soát SaaS và lưu bằng chứng kiểm toán. Khi sửa đổi tài nguyên có phiên bản, dùng `If-Match`/ETag nếu nhà cung cấp hỗ trợ để tránh ghi đè thay đổi đồng thời.
+Do not assume setting `active: false` invalidates all sessions, API keys, refresh tokens, direct grants, or downstream accounts. A production Leaver workflow must include session/token revocation, membership/permission removal, SaaS reconciliation, and audit evidence retention. When modifying versioned resources, use `If-Match`/ETag if supported by the provider to avoid overwriting concurrent updates.
 
-## 9. Bài kiểm thử âm và điều kiện biên
+## 9. Negative Tests and Boundary Conditions
 
-Thao tác trên **bản sao** `joiner-2001.json`, lưu file khác tên. Tránh dùng lại cùng `request_id`/`employee_id` ngoài bài kiểm thử xung đột. Kiểm thử lần lượt và ghi output:
+Operate on a **copy** of `joiner-2001.json`, saved under a different filename. Avoid reusing the same `request_id`/`employee_id` outside of conflict tests. Test sequentially and record outputs:
 
-| Trường hợp | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected Result |
 |---|---|---|
-| Không có phê duyệt | Đổi `manager_approved` thành `false`, dùng ID mới | `NOT_APPROVED`; không thêm request |
-| Không xác minh HR | Đổi `hr_verified` thành `false`, dùng ID mới | `NOT_APPROVED` |
-| Tự xin quyền admin | Thêm trường `"groups": ["group:root-admin"]` | `BAD_SCHEMA`; không được cấp quyền |
-| Vai trò không hợp lệ | Đổi `job_title` thành `Owner`, dùng ID mới | `ROLE_MAPPING_NOT_APPROVED` |
-| Tenant lạ | Đổi `tenant_id` thành `tenant-x`, dùng ID mới | `TENANT_NOT_ALLOWED` |
-| Replay | Gửi lại file gốc sau khi DONE | `REPLAY_IGNORED`; không tạo User thứ hai |
-| Cùng request ID, dữ liệu thay đổi | Giữ `REQ-2001`, sửa `full_name` | `REQUEST_CONFLICT` |
-| Joiner mới cho cùng nhân sự | Dùng `request_id` khác, giữ `tenant_id` + `employee_id` | `JOINER_ALREADY_SUBMITTED` |
-| Cùng email, nhân sự khác | Dùng request/employee khác nhưng cùng email trong `tenant-a` | Sau process: `BLOCKED` do uniqueness ở provider |
-| Cùng email ở tenant khác | Dùng request/employee khác và `tenant-b` | Được phép trong mock vì uniqueness giới hạn tenant; production phải theo chính sách IdP cụ thể |
-| Ngày bắt đầu trong tương lai | Dùng ID mới và `start_date = 2099-01-01` | `WAITING_START`; sau `process` vẫn `NOT_PROVISIONED` |
-| ACK bị mất | Chạy `process --lose-ack` với request đang xử lý | Provider đã có user, request còn RETRY; chạy lại phải reuse |
-| Gán nhóm ngoài chính sách | Dùng `simulate-drift --add-group` | `GROUPS_DRIFT` khi đối soát |
-| Thiếu nhóm hợp lệ | Dùng `simulate-drift --remove-group` | `GROUPS_DRIFT` khi đối soát |
+| No approval | Change `manager_approved` to `false`, use new IDs | `NOT_APPROVED`; no request added |
+| No HR verification | Change `hr_verified` to `false`, use new IDs | `NOT_APPROVED` |
+| Self-request admin permission | Add field `"groups": ["group:root-admin"]` | `BAD_SCHEMA`; no permissions granted |
+| Invalid role | Change `job_title` to `Owner`, use new IDs | `ROLE_MAPPING_NOT_APPROVED` |
+| Unknown tenant | Change `tenant_id` to `tenant-x`, use new IDs | `TENANT_NOT_ALLOWED` |
+| Replay | Resubmit original file after DONE | `REPLAY_IGNORED`; no second User created |
+| Same request ID, altered data | Keep `REQ-2001`, edit `full_name` | `REQUEST_CONFLICT` |
+| New Joiner for same employee | Use different `request_id`, keep `tenant_id` + `employee_id` | `JOINER_ALREADY_SUBMITTED` |
+| Same email, different employee | Use different request/employee but same email in `tenant-a` | After process: `BLOCKED` due to provider uniqueness |
+| Same email in another tenant | Use different request/employee and `tenant-b` | Allowed in mock because uniqueness is tenant-scoped; production must follow specific IdP policy |
+| Future start date | Use new IDs and `start_date = 2099-01-01` | `WAITING_START`; still `NOT_PROVISIONED` after `process` |
+| Lost ACK | Run `process --lose-ack` on a pending request | Provider has user, request stays RETRY; next run must reuse |
+| Out-of-policy group assigned | Use `simulate-drift --add-group` | `GROUPS_DRIFT` on reconcile |
+| Missing valid group | Use `simulate-drift --remove-group` | `GROUPS_DRIFT` on reconcile |
 
-**Gợi ý test ngày tương lai:** sao chép mẫu, đổi `request_id` thành `REQ-2002`, `employee_id` thành `EMP-002002`, `work_email` thành `new.person@example.test`, `approval_ticket` thành `IAM-2026-2002` và `start_date` thành `2099-01-01`. Chạy:
+**Future date test tip:** copy the template, change `request_id` to `REQ-2002`, `employee_id` to `EMP-002002`, `work_email` to `new.person@example.test`, `approval_ticket` to `IAM-2026-2002`, and `start_date` to `2099-01-01`. Run:
 
 ```bash
 python provision_identity.py submit joiner-2002.json
@@ -805,85 +805,85 @@ python provision_identity.py status REQ-2002
 python provision_identity.py inspect EMP-002002 --tenant tenant-a
 ```
 
-Kết quả: request chờ, attempts bằng 0 và account đích chưa tồn tại. Tại ngày bắt đầu thực tế, một scheduler của production sẽ chạy lại worker; lab không thay đồng hồ hệ thống và không chủ động kích hoạt sớm.
+Result: request stays pending, attempts equals 0, and target account does not exist yet. On the actual start date, a production scheduler re-runs the worker; the lab does not alter the system clock and does not activate early.
 
-## 10. Từ lab tới hệ thống IAM production
+## 10. From Lab to Production IAM Systems
 
-Lab mô phỏng các cơ chế chính nhưng không bao gồm stack mạng, MFA, token thật hoặc bảo đảm an toàn vận hành của IdP. Khi triển khai:
+The lab simulates core mechanisms but does not include the network stack, MFA, real tokens, or IdP operational security guarantees. When deploying:
 
-### 10.1. Quy trình trạng thái provisioning
+### 10.1. Provisioning State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Joiner hợp lệ, đã đến ngày
-    [*] --> WAITING_START: Joiner hợp lệ, chưa đến ngày
+    [*] --> PENDING: Valid Joiner, start date reached
+    [*] --> WAITING_START: Valid Joiner, before start date
     WAITING_START --> PENDING: start_date reached
-    PENDING --> IN_FLIGHT: Worker nhận job
-    IN_FLIGHT --> DONE: IdP xác nhận và lưu remote_id
+    PENDING --> IN_FLIGHT: Worker claims job
+    IN_FLIGHT --> DONE: IdP confirms and remote_id saved
     IN_FLIGHT --> RETRY: Timeout / 429 / 5xx / ACK lost
-    RETRY --> IN_FLIGHT: Backoff và đối soát
-    IN_FLIGHT --> BLOCKED: 409/vi phạm policy không giải quyết được
-    BLOCKED --> PENDING: Đã điều tra, phê duyệt retry
+    RETRY --> IN_FLIGHT: Backoff and correlation check
+    IN_FLIGHT --> BLOCKED: 409 / unresolvable policy violation
+    BLOCKED --> PENDING: Investigated, retry approved
     DONE --> [*]
 ```
 
-Sơ đồ là **quy trình sản phẩm đề xuất**; code lab đơn giản hóa `IN_FLIGHT`. Khi tổ chức sử dụng nhiều worker, cần claim job có lease/lock, idempotency key, timeout và recovery, tránh hai worker cùng cấp phát. Không tái thử vô hạn các lỗi vĩnh viễn.
+This diagram represents the **recommended production workflow**; the lab code simplifies `IN_FLIGHT`. When an organization runs multiple workers, jobs must be claimed with a lease/lock, idempotency key, timeout, and recovery to prevent two workers from provisioning concurrently. Never retry permanent errors indefinitely.
 
-### 10.2. Ranh giới và các điều kiện kiểm soát
+### 10.2. Boundaries and Controls
 
-| Chủ đề | Yêu cầu |
+| Topic | Requirement |
 |---|---|
-| **Nguồn HR** | Xác thực webhook/queue, kiểm tra chữ ký hoặc mTLS, kiểm chứng quyền phê duyệt và version của bản ghi nhân sự |
-| **Secrets / SCIM token** | Lấy từ secret manager, scope tối thiểu, rotation và không in token vào log; gửi qua TLS |
-| **SCIM API** | Dùng phân trang khi tìm kiếm, xử lý `409`, `412`, `429`, `5xx`, retry với backoff, tôn trọng rate limit và ETag |
-| **Identity mapping** | Lưu `source employee_id ↔ connector/tenant ↔ remote id`, không suy ID bằng email; xử lý account đã tồn tại bằng kiểm tra sở hữu |
-| **Phê duyệt quyền** | Quyền chuẩn lấy từ RBAC, quyền nhạy cảm cần phê duyệt và SoD; ABAC kiểm tra tenant, trạng thái, phiên, MFA và ngữ cảnh |
-| **SSO** | OIDC/SAML cần cấu hình issuer, audience, signature, expiry; SCIM thành công không bảo đảm phiên đăng nhập đã an toàn |
-| **Mover** | Tính chênh lệch nhóm cũ/mới; thu hồi nhóm không còn hợp lệ trước hoặc đồng thời cấp nhóm mới theo policy; đối soát quyền dư |
-| **Leaver** | Disable, revoke token/session/key, thu hồi membership và quyền trực tiếp, kiểm tra mọi ứng dụng đích |
-| **Tài khoản dịch vụ** | Vòng đời riêng, owner, mục đích, scope, credential rotation và ngày hết hạn; không tạo service account từ Joiner nhân sự |
-| **Audit** | Lưu event, người/nguồn phê duyệt, trạng thái, lỗi, ID đích và dấu vết thu hồi; bảo vệ tính toàn vẹn và hạn chế lưu PII |
-| **Đối soát** | Lịch định kỳ, so khớp dữ liệu HR và IdP/app, phát hiện tài khoản mồ côi, disabled user vẫn còn session hoặc quyền dư |
+| **HR source** | Authenticate webhook/queue, verify signatures or mTLS, validate approval authority and HR record version |
+| **Secrets / SCIM tokens** | Retrieve from secret manager, least-privilege scopes, rotation, never log tokens; transmit over TLS |
+| **SCIM API** | Use pagination on searches, handle `409`, `412`, `429`, `5xx`, retry with backoff, respect rate limits and ETags |
+| **Identity mapping** | Store `source employee_id ↔ connector/tenant ↔ remote id`, never infer ID from email; handle existing accounts via ownership checks |
+| **Permission approval** | Standard permissions from RBAC, sensitive permissions require approval and SoD; ABAC enforces tenant, status, session, MFA, and context |
+| **SSO** | OIDC/SAML requires configuring issuer, audience, signature, expiry; SCIM success does not guarantee a secure login session |
+| **Mover** | Compute diff between old and new groups; revoke invalid groups before or concurrently with granting new ones per policy; reconcile residual permissions |
+| **Leaver** | Disable, revoke tokens/sessions/keys, remove memberships and direct grants, verify all target applications |
+| **Service accounts** | Separate lifecycle, owner, purpose, scope, credential rotation, and expiration date; do not create service accounts via employee Joiner |
+| **Audit** | Record event, approver/source, status, errors, target ID, and revocation trail; protect integrity and minimize PII |
+| **Reconciliation** | Scheduled runs comparing HR and IdP/apps, detecting orphan accounts, disabled users with active sessions, or excess permissions |
 
-**Phân biệt RBAC với ABAC:** nhóm `group:engineering-read` được cấp phát bằng RBAC không đủ để cho phép truy cập mọi yêu cầu. Ứng dụng vẫn cần kiểm tra token/phiên đã xác thực, MFA nếu chính sách yêu cầu, đúng tenant, trạng thái identity và thuộc tính tài nguyên. Đối với quyền nhạy cảm, cần điều kiện ngữ cảnh bổ sung và phân tách nhiệm vụ.
+**Distinguishing RBAC from ABAC:** the `group:engineering-read` group provisioned via RBAC is not sufficient to allow all requests. Applications must still verify authenticated tokens/sessions, MFA if required by policy, matching tenant, identity status, and resource attributes. For sensitive permissions, enforce additional contextual conditions and Separation of Duties.
 
-### 10.3. Checklist trước khi đưa lên production
+### 10.3. Production Readiness Checklist
 
-- Có mapping bền vững và chính sách khi `externalId` bị trùng/không tìm thấy.
-- Có cơ chế ghi trạng thái ACK riêng; phân biệt “đã gửi”, “provider đã nhận”, “đã đồng bộ” và “người dùng truy cập được”.
-- Có retry backoff, cảnh báo độ tuổi job, hàng đợi lỗi, dashboard provisioning success rate.
-- Có bài kiểm thử mất ACK, sự cố 429, cập nhật đồng thời và group drift.
-- Có chính sách quyền sở hữu nhóm và rollback khi cấp sai quyền.
-- Có quy trình kiểm tra trạng thái cho Joiner–Mover–Leaver và rà soát quyền truy cập tồn dư.
+- Durable mapping and policy for duplicate/missing `externalId`.
+- Separate ACK state tracking; distinguish "sent", "provider received", "synced", and "user can access".
+- Retry backoff, job age alerts, dead-letter queue, and provisioning success rate dashboards.
+- Tests for lost ACKs, 429 rate limits, concurrent updates, and group drift.
+- Group ownership policy and rollback plan for mis-provisioned permissions.
+- State verification procedures for Joiner–Mover–Leaver and residual access reviews.
 
-## 11. Bài nộp và tiêu chí đánh giá
+## 11. Deliverables and Evaluation Criteria
 
-Nộp một thư mục lab có `provision_identity.py`, `joiner-2001.json` và các file JSON kiểm thử. Kèm báo cáo ngắn gồm:
+Submit a lab folder containing `provision_identity.py`, `joiner-2001.json`, and the test JSON files, accompanied by a brief report including:
 
-1. **Bảng kiểm thử** cho các ca ở mục 9, ghi lệnh, trạng thái thực tế và PASS/FAIL.
-2. **Bằng chứng trước/sau cấp phát**: output `status`, `inspect`, `reconcile`, `audit`; nêu rõ ID remote giữ nguyên khi retry sau mất ACK.
-3. **Ảnh hoặc sơ đồ kiến trúc** giải thích luồng HR → IAM outbox → SCIM adapter → IdP → SaaS/SSO.
-4. **Bảng mapping** ba vai trò sang nhóm, cơ sở phê duyệt và quy tắc tenant.
-5. **Một đoạn 200–300 chữ** phân tích cách bổ sung Mover/Leaver, quản lý tài khoản dịch vụ và khắc phục quyền truy cập tồn dư.
+1. **Test table** for the cases in Section 9, recording commands, actual states, and PASS/FAIL.
+2. **Pre/post-provisioning evidence**: output of `status`, `inspect`, `reconcile`, `audit`; explicitly showing that the remote ID remains unchanged on retry after a lost ACK.
+3. **Architecture diagram or screenshot** explaining the flow HR → IAM outbox → SCIM adapter → IdP → SaaS/SSO.
+4. **Mapping table** of the three roles to groups, approval basis, and tenant rules.
+5. **A 200–300 word paragraph** analyzing how to add Mover/Leaver, manage service accounts, and remediate residual access.
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Hợp đồng đầu vào, xác minh/phê duyệt, chặn provisioning sớm | 20 |
-| Outbox, xử lý lỗi tạm thời, mất ACK và idempotency | 25 |
-| Cấp phát đúng tài khoản/nhóm, giới hạn tenant, chống ghi đè | 20 |
-| Đối soát drift và hiểu quy trình thu hồi quyền | 15 |
-| Giải thích SCIM, IdP/SSO, RBAC/ABAC và audit | 15 |
-| Bằng chứng thực hành và trình bày kết quả | 5 |
-| **Tổng** | **100** |
+| Input contract, verification/approval, blocking early provisioning | 20 |
+| Outbox, transient errors, lost ACK, and idempotency | 25 |
+| Accurate account/group provisioning, tenant isolation, overwrite protection | 20 |
+| Drift reconciliation and understanding of permission revocation | 15 |
+| Explanation of SCIM, IdP/SSO, RBAC/ABAC, and auditing | 15 |
+| Practical evidence and presentation of results | 5 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Một yêu cầu Joiner hợp lệ tạo đúng một tài khoản đích, quyền nhóm đúng ma trận, replay không tạo tài khoản lặp, lỗi/ACK mất có thể phục hồi an toàn, quyền thừa được phát hiện và request chưa đến ngày bắt đầu không được cấp phát.
+**Passing criteria:** A valid Joiner request creates exactly one target account, group permissions match the matrix, replays do not create duplicate accounts, errors/lost ACKs recover safely, excess permissions are detected, and requests before the start date are not provisioned.
 
-### Câu hỏi thảo luận nâng cao
+### Advanced Discussion Questions
 
-1. Một user được tạo ở IdP nhưng request chưa kịp ghi `remote_id` do mạng đứt. Bạn dùng những dữ liệu nào để phân biệt retry hợp lệ với chiếm dụng account có sẵn?
-2. Tài khoản chuyển từ Engineering sang Finance và nhóm cũ chưa được thu hồi. Những thành phần nào cần cập nhật để loại bỏ `group:engineering-read` ở IdP **và** ứng dụng downstream?
-3. Nếu provider không hỗ trợ filter theo `externalId` hoặc SCIM Group API, adapter có thể dùng cơ chế tương quan nào mà vẫn an toàn?
-4. Một tài khoản dịch vụ thuộc team đã giải thể nhưng token vẫn hoạt động. Quy trình kiểm toán và owner/expiry/revocation nào cần bổ sung?
-5. Vì sao “SCIM trả 200/201” vẫn chưa đủ để khẳng định quyền ở mọi SaaS đã đồng bộ và an toàn?
+1. A user is created at the IdP, but the request fails to record `remote_id` due to a network drop. What data do you use to distinguish a valid retry from hijacking an existing account?
+2. An account transfers from Engineering to Finance and the old group was not revoked. Which components must be updated to remove `group:engineering-read` at both the IdP **and** downstream applications?
+3. If a provider does not support filtering by `externalId` or the SCIM Group API, what safe correlation mechanism can the adapter use?
+4. A service account belongs to a disbanded team, yet its token still works. What auditing and owner/expiry/revocation processes must be added?
+5. Why is "SCIM returned 200/201" still insufficient to guarantee that permissions across all SaaS apps are synchronized and secure?
 
-Từ kết quả dự án, bạn có thể tiếp tục thiết kế luồng **Mover** để thay đổi membership theo vai trò, **Leaver** để thu hồi truy cập và một tác vụ **reconciliation** định kỳ để giảm quyền tồn dư trên toàn hệ thống.
+Building on these project results, you can proceed to design the **Mover** flow to update memberships by role, **Leaver** to revoke access, and a periodic **reconciliation** task to reduce residual permissions across the system.

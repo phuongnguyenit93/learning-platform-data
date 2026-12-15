@@ -1,114 +1,114 @@
-# Export, import realm và giới hạn của dữ liệu xuất
+# Realm Export, Import, and Limits of Exported Data
 
-Export realm giúp lấy cấu hình và một tập dữ liệu danh tính ra dạng JSON; import đưa dữ liệu được hỗ trợ vào một môi trường Keycloak. Hai thao tác này hữu ích cho việc tạo lab, chuyển cấu hình hoặc di chuyển dữ liệu có kế hoạch. Tuy nhiên, một file JSON tải từ Admin Console không phải bản sao đầy đủ của toàn bộ hệ thống đang vận hành.
+Realm export extracts configuration and a subset of identity data into JSON; import loads supported data into a Keycloak environment. Both operations are useful for setting up labs, transferring configurations, or planned migrations. However, a JSON file downloaded from the Admin Console is not a complete replica of an entire running system.
 
-Bài học thuộc chương **Quản lý realm**, phân biệt các đường export/import, lựa chọn dữ liệu người dùng và những phần phải xử lý ngoài file xuất. Nội dung áp dụng cho nền tảng danh tính tập trung, không phụ thuộc ngôn ngữ hoặc framework của ứng dụng tích hợp.
+This lesson belongs to the **Realm Management** chapter, distinguishing export/import paths, user export options, and parts that must be handled outside exported files. The content applies to centralized identity platforms, independent of integrating application languages or frameworks.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn đúng Console, CLI hoặc startup import theo mục tiêu.
-- Xuất đúng một realm thay vì vô tình lấy toàn bộ server.
-- Hiểu lựa chọn có/không có user và cách chia file dữ liệu.
-- Giữ đúng quy ước file khi import từ thư mục.
-- Phân biệt skip, fail và overwrite trong từng cơ chế.
-- Xử lý secret, credential, dữ liệu nguồn ngoài và phụ thuộc hạ tầng.
-- Giải thích giới hạn của export so với kế hoạch backup/restore.
-- Kiểm chứng sau import bằng cả dữ liệu và hành trình đăng nhập.
+- Choose Console, CLI, or startup import appropriately for the goal.
+- Export a single exact realm instead of accidentally dumping the whole server.
+- Understand with/without-user options and file-splitting strategies.
+- Maintain file naming conventions for directory imports.
+- Distinguish skip, fail, and overwrite across mechanisms.
+- Handle secrets, credentials, external sources, and infrastructure dependencies.
+- Explain export limitations compared to a backup/restore plan.
+- Verify post-import state using both data inspection and login journeys.
 
-Ví dụ dùng realm `acme-export-lab`, một server nguồn và một server đích lab độc lập. Không import đè vào realm đang được ứng dụng thật sử dụng để làm thử nghiệm.
+Examples use the `acme-export-lab` realm, a source server, and an independent lab target server. Do not overwrite live realms serving real applications for experimentation.
 
-## 2. Bắt đầu từ mục tiêu thay vì bắt đầu từ nút Export
+## 2. Start from the Goal Rather Than the Export Button
 
-| Mục tiêu | Hướng cần xem xét | Điều phải làm rõ |
+| Goal | Path to Consider | What Must Be Clarified |
 |---|---|---|
-| Lưu mẫu cấu hình để học lại | Export phù hợp rồi làm sạch | Có cần user hoặc secret thật không? |
-| Xem một phần cấu hình trên server đang chạy | Partial export | Những tài nguyên nào được chọn và giá trị nào bị che? |
-| Chuyển realm cùng user có kế hoạch | CLI export/import theo điều kiện phiên bản | Tính nhất quán, dữ liệu user và nguồn ngoài |
-| Khởi tạo realm chưa có khi triển khai lab | Startup import | Tên file và hành vi khi realm đã tồn tại |
-| Bổ sung tài nguyên vào realm có sẵn | Partial import/API phù hợp | Quy tắc xử lý trùng và phạm vi thay đổi |
-| Phục hồi toàn hệ thống sau sự cố | Kế hoạch backup/restore đã kiểm thử | DB, secret, vật liệu khóa, image và trạng thái ngoài export |
+| Save a configuration template for reuse | Appropriate export then sanitize | Are real users or secrets needed? |
+| Inspect partial config on a running server | Partial export | Which resources are selected and which values are masked? |
+| Migrate realm with users in a planned move | CLI export/import per version constraints | Consistency, user data, and external sources |
+| Initialize a nonexistent realm in lab setup | Startup import | Filenames and behavior if the realm already exists |
+| Add resources to an existing realm | Appropriate partial import/API | Conflict rules and change scope |
+| Full system recovery after an incident | Tested backup/restore plan | DB, secrets, key material, images, and non-export state |
 
-Một artifact có thể phù hợp mục tiêu thứ nhất nhưng không đáp ứng mục tiêu cuối cùng. Không gọi mọi loại file “backup” mà bỏ qua tập dữ liệu thực sự chứa trong đó.
+An artifact suited to the first goal may fail the last goal. Do not label every file a "backup" while overlooking what data it actually contains.
 
-### 2.1. Ba mức dữ liệu
+### 2.1. Three Levels of Data
 
 ```text
-Mẫu cấu hình tái tạo
-    ↓ có thể bổ sung dữ liệu đã chọn
-Artifact chuyển cấu hình/dữ liệu realm
-    ↓ cần thêm trạng thái và tài nguyên của hệ thống
-Kế hoạch phục hồi dịch vụ danh tính
+Reusable configuration template
+    ↓ optionally add selected data
+Realm config/data transfer artifact
+    ↓ requires additional system state and resources
+Identity service recovery plan
 ```
 
-Đây là cách phân loại theo mục đích. Nó không có nghĩa export tự động nâng cấp thành backup đầy đủ khi chỉ đổi một tùy chọn.
+This is a purpose-based classification. It does not mean an export automatically upgrades into a complete backup just by toggling one option.
 
-## 3. Phân biệt các cơ chế
+## 3. Distinguishing the Mechanisms
 
-### 3.1. Partial export trên Admin Console
+### 3.1. Partial Export in the Admin Console
 
-Console cung cấp xuất một phần cấu hình của realm đang hoạt động, với những tài nguyên như client, role hoặc group được chọn. Theo hướng dẫn Keycloak, cách này không xuất user và các giá trị nhạy cảm như password/client secret bị che.
+The Console provides partial configuration export for an active realm, selecting resources such as clients, roles, or groups. According to Keycloak documentation, this does not export users, and sensitive values like passwords/client secrets are masked.
 
-Do đó, file tải từ Console phù hợp để xem hoặc làm đầu vào cấu hình có kiểm soát, nhưng không được xem là bản chuyển nguyên vẹn tài khoản và credential sang server khác. [Hướng dẫn import/export Keycloak](https://www.keycloak.org/server/importExport).
+Therefore, files downloaded from the Console are useful for inspection or controlled configuration input, but must not be treated as a full transfer of accounts and credentials to another server. [Keycloak Import/Export Guide](https://www.keycloak.org/server/importExport).
 
-### 3.2. Export và import bằng CLI
+### 3.2. CLI Export and Import
 
-CLI là một lần khởi chạy công cụ có kết nối tới DB để thực hiện công việc rồi thoát, không phải request gọi vào Admin Console đang mở.
+The CLI is a standalone tool invocation that connects to the DB to execute work and exit, not a request sent to a running Admin Console.
 
-Điều đó có hai hệ quả:
+This has two implications:
 
-- Công cụ phải dùng đúng cấu hình DB và phiên bản/phần mở rộng cần thiết.
-- Trạng thái các node đang hoạt động và tính nhất quán của dữ liệu phải được xử lý trong kế hoạch vận hành.
+- The tool must use the exact DB configuration, version, and required extensions.
+- Running node states and data consistency must be addressed in the operations plan.
 
-Không chạy một container mới với cấu hình DB mặc định rồi cho rằng nó đang export DB của cụm production chỉ vì image giống nhau.
+Do not spin up a new container with default DB settings and assume it is exporting the production cluster's DB just because the image matches.
 
-### 3.3. Startup import
+### 3.3. Startup Import
 
-Startup import là cơ chế khởi tạo từ các file ở thư mục import khi server bắt đầu chạy. Nó phù hợp việc chuẩn bị realm chưa có, nhưng không phải công cụ đồng bộ mọi thay đổi vào realm có sẵn.
+Startup import initializes realms from files in the import directory when the server starts. It suits provisioning realms that do not yet exist, not syncing ongoing changes into existing realms.
 
-### 3.4. Partial import
+### 3.4. Partial Import
 
-Partial import đưa các tài nguyên được hỗ trợ vào một realm đang tồn tại, với quy tắc xử lý trùng theo lựa chọn. Phạm vi này khác với việc thay thế toàn bộ DB hoặc phục hồi mọi trạng thái lịch sử.
+Partial import adds supported resources into an existing realm, applying chosen conflict-handling rules. This scope differs from replacing an entire DB or restoring all historical state.
 
-Admin REST API có endpoint `partial-export` và `partialImport` riêng; chúng không đồng nghĩa `GET` hoặc `PUT` biểu diễn cấp cao của realm. [API partial export/import](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+The Admin REST API exposes dedicated `partial-export` and `partialImport` endpoints; they are not equivalent to top-level realm `GET` or `PUT` representations. [Partial Export/Import API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-## 4. Chuẩn bị export nhất quán và đúng phạm vi
+## 4. Preparing a Consistent, Properly Scoped Export
 
-Lập thông tin trước khi chạy:
+Document details before running:
 
 ```text
-Nguồn: hostname/môi trường và DB thực sự được dùng
+Source: actual hostname/environment and DB used
 Realm: acme-export-lab
-Phiên bản Keycloak nguồn
-Phần mở rộng/theme liên quan
-Mục tiêu: cấu hình hay cả user
-Đường dẫn artifact và quyền đọc
-Trạng thái các node khi export
-Người chịu trách nhiệm xử lý artifact
+Source Keycloak version
+Related extensions/themes
+Goal: configuration only or including users
+Artifact path and read permissions
+Node status during export
+Person responsible for handling the artifact
 ```
 
-Với CLI export, lập cửa sổ bảo trì và dừng các node theo hướng dẫn của bản đang dùng để bảo đảm dữ liệu không thay đổi trong lúc xuất. Với import ghi đè, việc dừng các node là đặc biệt quan trọng vì công cụ không tham gia cụm cache như một node phục vụ bình thường.
+For CLI export, schedule a maintenance window and stop nodes per your version's guide so data does not change mid-export. For overwriting imports, stopping nodes is especially critical because the CLI tool does not join the cluster cache like a serving node.
 
-Không chỉ dừng một container rồi bỏ qua các replica khác đang tiếp tục sửa user hoặc cấu hình.
+Do not stop just one container while leaving other replicas running and modifying users or settings.
 
-### 4.1. Cấu hình công cụ phải trỏ đúng DB
+### 4.1. Tool Configuration Must Point to the Exact DB
 
-DB host, tên DB/schema, credential và các tùy chọn runtime cần phù hợp môi trường nguồn hoặc đích tương ứng. Các giá trị nhạy cảm nên được cấp qua cơ chế cấu hình được kiểm soát, không ghi literal vào lịch sử lệnh hoặc log CI.
+DB host, DB/schema name, credentials, and runtime flags must match the respective source or target environment. Sensitive values should be supplied via controlled configuration mechanisms rather than literal commands in shell history or CI logs.
 
-Nếu dùng image tối ưu, áp dụng tùy chọn `--optimized` theo hướng dẫn phiên bản và giữ nhất quán lựa chọn build. Đừng trộn tùy chọn build/runtime tùy ý giữa công cụ và server.
+If using an optimized image, apply `--optimized` per version guidelines and keep build options consistent. Never mix arbitrary build/runtime options between the CLI tool and server.
 
-### 4.2. Chọn thư mục artifact riêng
+### 4.2. Choose a Dedicated Artifact Directory
 
-Dùng một thư mục đầu ra mới cho mỗi lần xuất. Điều đó giúp tránh trộn file user cũ với realm mới hoặc nhầm phần còn lại của một lần chạy lỗi.
+Use a fresh output directory for each export run. This prevents mixing old user files with new realms or picking up leftovers from a failed run.
 
-Không xuất trực tiếp vào repository dùng chung. Trước khi chia sẻ, phải kiểm tra có secret, credential và dữ liệu cá nhân trong tập file hay không.
+Never export directly into a shared repository. Before sharing, check whether secrets, credentials, and personal data are present in the file set.
 
-## 5. Ví dụ CLI export đúng một realm
+## 5. Example: CLI Export of a Single Realm
 
-Các lệnh trong bài là minh họa để thực hiện trên môi trường đã chuẩn bị; không phải lệnh đang được chạy vào một server có sẵn.
+Commands here illustrate steps for a prepared environment; they are not commands to run blindly against an existing live server.
 
-Với bản phân phối Windows, từ thư mục Keycloak đã cấu hình đúng DB:
+On a Windows distribution, from a Keycloak directory configured with the exact DB:
 
 ```powershell
 .\bin\kc.bat export `
@@ -118,33 +118,33 @@ Với bản phân phối Windows, từ thư mục Keycloak đã cấu hình đú
     --users-per-file 100
 ```
 
-Trên hệ điều hành dùng script shell, dùng `bin/kc.sh` cùng các tùy chọn tương ứng.
+On shell-based operating systems, use `bin/kc.sh` with the equivalent flags.
 
-Các quyết định trong ví dụ:
+Decisions in this example:
 
-- `--realm` giới hạn realm cần xuất.
-- `--dir` đưa kết quả vào một thư mục riêng.
-- Chiến lược user được ghi rõ thay vì phụ thuộc trí nhớ về mặc định.
-- Kích thước mỗi file được chọn để phục vụ việc xử lý và kiểm tra.
+- `--realm` restricts which realm is exported.
+- `--dir` places outputs in a dedicated directory.
+- User strategy is specified explicitly rather than relying on memory of defaults.
+- File size is chosen to aid processing and inspection.
 
-Không bỏ `--realm` khi chỉ muốn một realm. Công cụ có thể xuất tất cả realm nếu không chỉ định phạm vi; điều này làm tăng cả khối lượng lẫn mức nhạy cảm của artifact.
+Do not omit `--realm` when you only want one realm. The tool can export all realms if unscoped, increasing both volume and artifact sensitivity.
 
-### 5.1. Các chiến lược user
+### 5.1. User Export Strategies
 
-| Giá trị `--users` | Cách tổ chức dữ liệu |
+| `--users` Value | How Data Is Organized |
 |---|---|
-| `skip` | Không xuất user |
-| `different_files` | Chia user vào nhiều file |
-| `realm_file` | Đưa user cùng file realm |
-| `same_file` | Đưa user vào một file riêng cho tập user của realm |
+| `skip` | Do not export users |
+| `different_files` | Split users across multiple files |
+| `realm_file` | Include users inside the realm file |
+| `same_file` | Place users in a single separate file for the realm's users |
 
-Lựa chọn phải theo mục tiêu. Một mẫu cấu hình cho lớp học thường không cần mang theo user thật; một bài chuyển tài khoản cần kiểm tra đầy đủ dữ liệu và khả năng tương thích liên quan.
+Choose based on your goal. A classroom config template usually should not carry real users; an account migration requires verifying full data and compatibility.
 
-Đối với tập user lớn, chia thư mục/file giúp tránh một JSON đơn quá lớn và áp lực bộ nhớ. Đo tài nguyên và thời gian trên dữ liệu đại diện, không lấy một lab vài user làm số liệu cho môi trường lớn.
+For large user sets, splitting into directory/files avoids a massive single JSON and memory pressure. Benchmark resources and runtime on representative data rather than extrapolating from a few-user lab.
 
-### 5.2. Export ra một file
+### 5.2. Exporting to a Single File
 
-Ví dụ:
+Example:
 
 ```powershell
 .\bin\kc.bat export `
@@ -152,64 +152,64 @@ Ví dụ:
     --realm acme-export-lab
 ```
 
-Chọn file đơn khi phù hợp kích thước và quy trình. Đừng mặc định thêm mọi tùy chọn của chế độ thư mục vào file đơn sẽ có cùng tác dụng; kiểm tra `export --help` và tài liệu của phiên bản đang dùng.
+Choose a single file when size and workflow suit it. Do not assume adding all directory-mode flags to single-file mode works identically; check `export --help` and documentation for your version.
 
-Không kết luận file “đầy đủ” chỉ vì tên có chữ `full` hoặc dung lượng lớn. Nội dung và phương thức xuất mới xác định phạm vi.
+Do not conclude a file is "complete" just because its filename contains `full` or it is large. Contents and export method determine scope.
 
-## 6. Kiểm tra tập file sau export
+## 6. Inspecting Files After Export
 
-Một thư mục xuất theo quy ước có thể gồm:
+A conventional export directory may contain:
 
 ```text
 acme-export-lab-realm.json
 acme-export-lab-users-0.json
 acme-export-lab-users-1.json
-acme-export-lab-federated-users-0.json   nếu phương thức xuất tạo file này
+acme-export-lab-federated-users-0.json   if this export method produces it
 ```
 
-Không tự tạo file federated chỉ để giống ví dụ. Tập file phụ thuộc dữ liệu và cấu hình xuất thực tế.
+Do not manually create a federated file just to match the example. Produced files depend on actual data and export settings.
 
-Cần kiểm tra:
+Verify:
 
-1. Tiến trình thoát với kết quả thành công, không chỉ “có một file được tạo”.
-2. File có nội dung JSON hợp lệ và không bị cắt cụt.
-3. Realm trong nội dung đúng phạm vi dự kiến.
-4. Tập file user đầy đủ theo kết quả xuất và lựa chọn đã dùng.
-5. Không trộn file của nhiều lần chạy chưa được chủ động thiết kế.
-6. Quyền đọc thư mục phù hợp với mức nhạy cảm.
+1. The process exited cleanly, not just "a file appeared".
+2. Files contain valid, untruncated JSON.
+3. The realm inside matches the intended scope.
+4. User files match the export output and selected options.
+5. Outputs from multiple uncoordinated runs are not mixed together.
+6. Directory read permissions reflect sensitivity.
 
-Có thể dùng hash/checksum để kiểm tra file không đổi trong lúc chuyển. Checksum không chứng minh file không chứa secret hoặc dữ liệu đã nhất quán; đó là những kiểm tra khác.
+Hashes/checksums can verify files were not altered in transit. Checksums do not prove files lack secrets or that data is consistent; those are separate checks.
 
-### 6.1. Tên file là hợp đồng của directory import
+### 6.1. Filenames Are a Contract for Directory Import
 
-Khi import thư mục hoặc startup import, quy ước tên file giúp công cụ nhận diện realm và các tập user liên quan. Đổi tên tùy ý có thể làm file bị bỏ sót hoặc không được xử lý như mong đợi.
+During directory import or startup import, naming conventions help the tool recognize the realm and associated user files. Arbitrary renaming can cause files to be skipped or misprocessed.
 
-Nếu đổi tên realm trong artifact, phải xử lý nhất quán nội dung, tên file và những tham chiếu tích hợp liên quan. Không dùng thay thế chuỗi toàn thư mục rồi coi mọi URL và định danh đã đúng.
+If renaming a realm within an artifact, update contents, filenames, and integration references consistently. Do not run a global search-and-replace across the directory and assume all URLs and identifiers are right.
 
-### 6.2. Không chỉ đếm số dòng JSON
+### 6.2. Do Not Merely Count JSON Lines
 
-Số dòng thay đổi theo định dạng. Một file nén thành một dòng vẫn có thể chứa nhiều đối tượng; một file đẹp có nhiều dòng không có nghĩa nhiều user hơn.
+Line counts vary with formatting. A minified one-line JSON can hold many objects; a pretty-printed multi-line file does not mean more users.
 
-Kiểm tra đối tượng theo cấu trúc và dùng số liệu nguồn phù hợp. Với một realm lab, có thể đối chiếu danh sách ID/username tổng hợp đã tạo trước đó.
+Inspect objects structurally and compare against source counts. For a lab realm, cross-check against the synthetic ID/username list created earlier.
 
-## 7. Import bằng CLI vào server đích lab
+## 7. Importing via CLI into a Lab Target Server
 
-### 7.1. Kiểm tra đích trước thao tác
+### 7.1. Check the Target Before Running
 
-Xác nhận:
+Confirm:
 
-- Server đích và DB đích là lab riêng, không phải DB nguồn.
-- Các node đích đã được xử lý theo kế hoạch import.
-- Tên realm đích có tồn tại hay chưa.
-- Phiên bản và phần mở rộng cần thiết có sẵn.
-- File đầu vào và secret cần cấp phát đã được kiểm tra.
-- Có đường quản trị phù hợp sau import.
+- Target server and target DB are an isolated lab, not the source DB.
+- Target nodes have been handled per import plan.
+- Whether the target realm name already exists.
+- Required version and extensions are present.
+- Input files and secrets needing provisioning have been checked.
+- A suitable post-import administrative path exists.
 
-Không dùng cùng một biến môi trường DB của nguồn cho cả bước export và import mà không đối chiếu lại. Đây là cách dễ đưa dữ liệu vào nhầm nơi.
+Never reuse the same source DB environment variables for both export and import without verifying. That is an easy way to push data into the wrong place.
 
-### 7.2. Ghi rõ chính sách override
+### 7.2. Specify Override Policy Explicitly
 
-Ví dụ import vào môi trường mới, không cho phép ghi đè realm đã tồn tại:
+Example importing into a new environment without overwriting an existing realm:
 
 ```powershell
 .\bin\kc.bat import `
@@ -217,7 +217,7 @@ Ví dụ import vào môi trường mới, không cho phép ghi đè realm đã 
     --override false
 ```
 
-Một file đơn có thể dùng:
+A single file can use:
 
 ```powershell
 .\bin\kc.bat import `
@@ -225,147 +225,147 @@ Một file đơn có thể dùng:
     --override false
 ```
 
-Đừng bỏ tùy chọn rồi suy rằng mặc định sẽ bảo vệ realm đang có. Hướng dẫn CLI hiện hành mô tả `override` mặc định là `true`; luôn ghi rõ quyết định trong quy trình. [Tùy chọn import và quy tắc ghi đè](https://www.keycloak.org/server/importExport).
+Do not omit the flag assuming the default protects existing realms. Current CLI documentation specifies `override` defaults to `true`; always make the decision explicit in procedures. [Import Options and Override Rules](https://www.keycloak.org/server/importExport).
 
-`override=false` cũng không có nghĩa công cụ đã đồng bộ cập nhật vào realm trùng tên. Nếu realm đã có và bị bỏ qua, phải đọc log và ghi đúng kết quả đó.
+`override=false` also does not mean updates were synced into a matching existing realm. If an existing realm was skipped, read the logs and record that exact outcome.
 
-### 7.3. Overwrite là thay đổi vòng đời, không phải một merge nhỏ
+### 7.3. Overwrite Is a Lifecycle Change, Not a Minor Merge
 
-Ghi đè một realm có thể thay đổi phạm vi danh tính và cấu hình rộng. Không diễn giải nó như một `PATCH` chỉ cập nhật một field mới thêm trong JSON.
+Overwriting a realm can alter broad identity scopes and configurations. Do not interpret it as a `PATCH` updating only one newly added JSON field.
 
-Khi cần điều chỉnh vài client hoặc thuộc tính trên hệ thống đang hoạt động, dùng cơ chế quản trị phù hợp với các tài nguyên đó và có kế hoạch thay đổi. Không chọn CLI overwrite chỉ vì file JSON đã có sẵn.
+When adjusting a few clients or attributes on a live system, use resource-appropriate management mechanisms and a change plan. Do not choose CLI overwrite simply because a JSON file is handy.
 
-Do CLI import không đồng bộ cache như một node đang phục vụ trong cụm, không thực hiện ghi đè khi các node vẫn đang sử dụng trạng thái cũ. Kế hoạch cần bao gồm trạng thái DB, cache, khởi động lại và kiểm chứng.
+Because CLI import does not synchronize cluster caches like a serving node, do not overwrite while nodes are actively serving old state. Planning must cover DB state, caches, restarts, and verification.
 
-## 8. Startup import: dùng cho khởi tạo, không phải đồng bộ cấu hình
+## 8. Startup Import: For Initialization, Not Config Sync
 
-Keycloak hỗ trợ:
+Keycloak supports:
 
 ```text
 bin/kc.sh start --import-realm
 ```
 
-Hoặc script `.bat` tương ứng. Với lab development, chế độ chạy vẫn phải được chọn có chủ đích theo môi trường, không chỉ sao chép lệnh production.
+Or the corresponding `.bat` script. For development labs, startup mode must still be chosen intentionally per environment rather than copying production commands blindly.
 
-Trong container Keycloak, thư mục import thường dùng là:
+In Keycloak containers, the standard import directory is:
 
 ```text
 /opt/keycloak/data/import
 ```
 
-Cần mount đúng thư mục chứa các JSON theo quy ước. Nên dùng mount chỉ đọc khi quy trình cho phép để bảo vệ artifact đầu vào khỏi bị sửa ngoài dự kiến.
+Mount the directory containing properly named JSON files. Use a read-only mount when workflow permits to protect input artifacts from unexpected modification.
 
-### 8.1. Realm có sẵn sẽ được bỏ qua
+### 8.1. Existing Realms Are Skipped
 
-Một tình huống phổ biến:
+A common scenario:
 
-1. Lần chạy đầu import `acme-export-lab`.
-2. Người học sửa JSON thêm role.
-3. Người học restart với `--import-realm`.
-4. Role mới không xuất hiện trong realm đã tồn tại.
+1. First run imports `acme-export-lab`.
+2. Learner edits JSON to add a role.
+3. Learner restarts with `--import-realm`.
+4. The new role does not appear in the existing realm.
 
-Điều này phù hợp hành vi bỏ qua realm đang có của startup import. Restart không tự làm nó thành công cụ quản lý drift hoặc áp dụng mọi thay đổi.
+This matches startup import's behavior of skipping existing realms. Restarting does not turn it into a drift management tool or apply incremental changes.
 
-Đừng xóa realm chỉ để buộc JSON mới được đọc mà chưa đánh giá user, phiên và tích hợp. Chọn quy trình cập nhật phù hợp hoặc reset một lab riêng có kế hoạch.
+Do not delete a realm just to force re-reading JSON without evaluating users, sessions, and integrations. Choose an appropriate update workflow or reset an isolated lab intentionally.
 
-### 8.2. Thời gian startup và volume dữ liệu
+### 8.2. Startup Time and Data Volumes
 
-Import diễn ra trong quá trình khởi động; server chưa hoàn toàn phục vụ cho đến khi bước cần thiết hoàn tất. Với dữ liệu lớn, probe và thời gian chờ phải phù hợp số liệu đo được.
+Import happens during startup; the server is not fully ready until required steps finish. For large datasets, probes and timeouts must match measured timings.
 
-Một volume cũ chứa realm khiến lần khởi động sau có thể đi vào nhánh bỏ qua, dù container vừa được tạo lại. Vòng đời container và vòng đời DB không đồng nhất.
+A persistent volume already containing a realm causes subsequent startups to take the skip branch even if the container was recreated. Container lifecycle and DB lifecycle are not identical.
 
-## 9. Partial export/import trên Console và API
+## 9. Partial Export/Import in Console and API
 
-### 9.1. Dùng partial export đúng mục đích
+### 9.1. Using Partial Export for Its Intended Purpose
 
-Chọn realm, vào phần hành động hỗ trợ partial export và chọn loại tài nguyên. Kiểm tra file thực tế trước khi dùng.
+Select the realm, open the partial export action, and pick resource types. Inspect the resulting file before use.
 
-Những điểm cần xác nhận:
+Points to confirm:
 
-- User không được đưa ra bằng đường partial export của Console.
-- Secret bị che không phải secret có thể dùng ở đích.
-- Tên file mặc định không bảo đảm đã theo quy ước cho một đường import khác.
-- Tài nguyên được chọn có thể tham chiếu tới role, scope hoặc thành phần không được chọn.
+- Users are not exported via Console partial export.
+- Masked secrets are not usable secrets at the target.
+- Default filenames are not guaranteed to fit another import mechanism's naming convention.
+- Selected resources may reference roles, scopes, or components that were not selected.
 
-Một artifact partial vẫn có thể chứa tên, URL, group hoặc thông tin nội bộ. “Đã che secret” không đồng nghĩa “có thể công khai toàn bộ file”.
+A partial artifact can still contain internal names, URLs, groups, or configuration details. "Secrets masked" does not mean "safe to publish the entire file".
 
-### 9.2. Partial import xử lý tài nguyên trùng
+### 9.2. Partial Import Conflict Handling
 
-Khi import vào realm hiện có, các lựa chọn như fail, skip hoặc overwrite cần được hiểu theo tài nguyên và cơ chế được hỗ trợ:
+When importing into an existing realm, choices like fail, skip, or overwrite must be understood per resource and supported mechanism:
 
-| Lựa chọn | Ý định | Điều cần kiểm chứng |
+| Choice | Intent | What to Verify |
 |---|---|---|
-| Fail | Không chấp nhận xung đột theo cơ chế import | Kết quả trả về và trạng thái cuối cùng |
-| Skip | Giữ tài nguyên trùng đã có | Khác biệt nào đã không được áp dụng |
-| Overwrite | Thay tài nguyên trùng theo dữ liệu nhập | Quan hệ, secret và hành vi sau thay đổi |
+| Fail | Reject conflicts per import mechanism | Returned status and final state |
+| Skip | Keep existing conflicting resources | Which differences were not applied |
+| Overwrite | Replace conflicting resources from input | Relationships, secrets, and post-change behavior |
 
-Không giả định một lỗi partial import luôn đồng nghĩa không có gì đã thay đổi nếu hợp đồng không bảo đảm điều đó. Đọc kết quả và kiểm tra lại tài nguyên liên quan.
+Do not assume a partial import error guarantees zero changes occurred unless the contract guarantees atomicity. Check results and re-read affected resources.
 
-Partial import có thể tiếp nhận dữ liệu từ một số file CLI, kể cả user khi đầu vào phù hợp và được hỗ trợ. Điều này khác với việc Console tự xuất được user. Cần phân biệt khả năng nhập và khả năng xuất của từng đường.
+Partial import can accept data from certain CLI files, including users when input fits supported formats. This differs from Console's ability to export users. Distinguish import capabilities from export capabilities for each path.
 
-### 9.3. Không thay thế API chuyên biệt bằng import tùy tiện
+### 9.3. Do Not Replace Dedicated APIs with Arbitrary Imports
 
-Admin REST API còn có các thao tác quản lý user, client, role và cấu hình riêng. Nếu mục tiêu là sửa một client, một API cập nhật có phạm vi rõ thường dễ kiểm chứng hơn một lần partial import nhiều tài nguyên.
+The Admin REST API provides dedicated operations for managing users, clients, roles, and settings. If the goal is updating one client, a scoped update API is usually easier to verify than a multi-resource partial import.
 
-Đồng thời, `GET /admin/realms/{realm}` chỉ trả biểu diễn cấp cao, không phải một full export gồm mọi user và client. `PUT` tương ứng cũng không phải cơ chế nhập toàn bộ các đối tượng lồng vào một realm. [Hợp đồng Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/).
+Meanwhile, `GET /admin/realms/{realm}` returns only the top-level representation, not a full export of all users and clients. The corresponding `PUT` is also not a mechanism to import all nested objects into a realm. [Admin REST API Contract](https://www.keycloak.org/docs-api/latest/rest-api/).
 
-## 10. Những gì export không chứng minh hoặc không mang theo
+## 10. What Exports Do Not Prove or Carry Over
 
-### 10.1. Trạng thái vận hành không nằm đầy đủ trong JSON
+### 10.1. Operational State Is Not Fully in JSON
 
-Hướng dẫn Keycloak nêu các giới hạn như không xuất sự kiện user/admin, persisted session và một số trạng thái vận hành khác. Tập dữ liệu cụ thể cần đối chiếu phiên bản, nhất là khi hệ thống dùng thêm tính năng mới. [Giới hạn dữ liệu import/export](https://www.keycloak.org/server/importExport).
+Keycloak documentation notes limitations such as not exporting user/admin events, persisted sessions, and certain other operational state. Specific datasets should be checked against your version, especially when using newer features. [Import/Export Data Limits](https://www.keycloak.org/server/importExport).
 
-Từ đó có thể suy ra các giới hạn của kế hoạch chuyển đổi:
+From this follow migration plan limits:
 
-- Người dùng có thể cần đăng nhập lại; đừng cam kết giữ nguyên mọi phiên đang hoạt động.
-- JSON không tự thay thế lịch sử audit ở hệ thống theo dõi.
-- Trạng thái thu hồi token hoặc xử lý tác vụ có thể cần cơ chế phục hồi riêng.
-- Thành công khi import không chứng minh mọi credential cũ và mọi đường truy cập đều có hành vi như trước.
+- Users may need to log in again; never promise to preserve all active sessions.
+- JSON does not replace audit history in monitoring systems.
+- Token revocation state or pending tasks may require separate recovery mechanisms.
+- Import success does not prove all legacy credentials and access paths behave identically.
 
-### 10.2. Nguồn danh tính bên ngoài
+### 10.2. External Identity Sources
 
-Một realm có thể chứa cấu hình LDAP hoặc identity provider ngoài. Artifact không tự sao chép toàn bộ thư mục LDAP, tài khoản mạng xã hội hoặc phiên ở IdP đó.
+A realm may hold configurations for LDAP or external identity providers. Artifacts do not copy the entire LDAP directory, social accounts, or sessions at those IdPs.
 
-Cần biết phần dữ liệu nào đang nằm ở Keycloak, phần nào được đọc theo thời gian thực và credential kết nối nào phải cấp ở đích. Có một file tên `federated-users` cũng không chứng minh đã có backup đầy đủ của hệ thống danh tính bên ngoài.
+Identify which data lives in Keycloak, which is read in real time, and which connection credentials must be provisioned at the target. Having a `federated-users` file does not prove you have a full backup of external identity systems.
 
-### 10.3. Hạ tầng và tài nguyên trên filesystem
+### 10.3. Infrastructure and Filesystem Resources
 
-Realm có thể tham chiếu theme, phần mở rộng, chứng thư hoặc nguồn vật liệu khóa bên ngoài. JSON không tự đóng gói mọi file, provider và thiết bị giữ khóa mà server phụ thuộc.
+A realm may reference themes, extensions, certificates, or external key material. JSON does not package every file, provider, or key-holding device the server depends on.
 
-Tương tự, reverse proxy, DNS, TLS công khai, NetworkPolicy, DB và secret của deployment có vòng đời riêng. Import realm không dựng lại những thành phần đó.
+Likewise, reverse proxies, DNS, public TLS, NetworkPolicies, DBs, and deployment secrets have separate lifecycles. Importing a realm does not reconstruct those components.
 
-### 10.4. Dữ liệu nghiệp vụ và liên kết user
+### 10.4. Business Data and User Links
 
-Nền tảng học tập có thể lưu tiến độ, bài nộp và quan hệ user trong DB riêng. Export realm không chứa các dữ liệu nghiệp vụ này.
+A learning platform may store progress, submissions, and user relationships in its own DB. Realm exports do not contain this business data.
 
-Khi di chuyển, phải xác định cách giữ hoặc ánh xạ định danh mà ứng dụng dùng, ví dụ cặp `(issuer, subject)` với OIDC. Không chỉ đối chiếu email rồi gán toàn bộ dữ liệu cũ cho một tài khoản mới có email giống nhau.
+During migration, define how application identifiers are preserved or mapped, such as `(issuer, subject)` for OIDC. Do not match solely on email and assign all old data to a new account sharing that email.
 
-## 11. Secret, credential và dữ liệu cá nhân
+## 11. Secrets, Credentials, and Personal Data
 
-### 11.1. Phân loại artifact trước khi lưu
+### 11.1. Classifying Artifacts Before Storage
 
-| Thành phần có thể gặp | Cách xem xét |
+| Item Encountered | How to Treat It |
 |---|---|
-| URL và tên client | Có thể lộ cấu trúc nội bộ |
-| Hồ sơ/thuộc tính user | Dữ liệu nhận diện cần giới hạn truy cập |
-| Password hash và metadata credential nếu được xuất | Vẫn là dữ liệu nhạy cảm, không phải dữ liệu vô hại |
-| Client secret hoặc credential tích hợp nếu có | Cần bảo vệ và có kế hoạch cấp lại/xoay |
-| Vật liệu mật mã hoặc tham chiếu khóa | Xác định nơi giữ thực tế và quyền sử dụng |
-| Giá trị bị che | Không được coi là credential dùng được ở đích |
+| URLs and client names | May disclose internal architecture |
+| User profiles/attributes | Identifying data requiring restricted access |
+| Password hashes and credential metadata if exported | Still sensitive data, not harmless |
+| Client secrets or integration credentials if present | Must be protected and planned for re-issuance/rotation |
+| Cryptographic material or key references | Identify actual custody and usage permissions |
+| Masked values | Must not be treated as usable target credentials |
 
-Không mong đợi khôi phục password dạng rõ từ một password hash. Nếu di chuyển credential được hỗ trợ, khả năng sử dụng phụ thuộc định dạng, thuật toán và khả năng tương thích cần được kiểm chứng.
+Do not expect to recover plaintext passwords from password hashes. If credential migration is supported, usability depends on format, algorithm, and compatibility that must be tested.
 
-Không đưa full CLI export vào Git chỉ vì không nhìn thấy password rõ trên vài dòng đầu.
+Never commit a full CLI export to Git just because you do not see plaintext passwords in the first few lines.
 
-### 11.2. Mẫu sạch và artifact di chuyển có mục đích khác nhau
+### 11.2. Clean Templates vs. Migration Artifacts Have Different Goals
 
-Một mẫu lab có thể chủ động bỏ user thật, bỏ secret và thay URL theo thiết kế. Artifact di chuyển lại cần giữ chính xác những dữ liệu được phép chuyển và có cơ chế cấp secret ở đích.
+A lab template may intentionally omit real users, drop secrets, and rewrite URLs by design. A migration artifact must preserve exact authorized data and pair with target secret provisioning.
 
-Đừng làm sạch trực tiếp bản duy nhất rồi coi nó vẫn đáp ứng mục tiêu khôi phục ban đầu. Tạo bản làm việc riêng theo quy trình và ghi rõ mục đích của mỗi artifact.
+Do not sanitize your only copy directly and assume it still fulfills the original recovery goal. Create working copies per workflow and label each artifact's purpose.
 
-### 11.3. Placeholder môi trường
+### 11.3. Environment Placeholders
 
-Keycloak hỗ trợ placeholder cho giá trị lấy từ môi trường trong file cấu hình realm ở các đường được hỗ trợ. Ví dụ khái niệm:
+Keycloak supports placeholders for environment-supplied values in realm configuration files on supported paths. Conceptual example:
 
 ```json
 {
@@ -374,105 +374,105 @@ Keycloak hỗ trợ placeholder cho giá trị lấy từ môi trường trong f
 }
 ```
 
-Chỉ dùng file từ nguồn tin cậy và tập biến được kiểm soát. Một artifact có khả năng tham chiếu biến môi trường không được xem là dữ liệu thụ động tuyệt đối; phải tránh để nó đưa secret sang một trường có thể bị hiển thị hoặc xuất ra ngoài.
+Use files only from trusted sources with controlled variable sets. An artifact capable of referencing environment variables must not be treated as wholly passive data; prevent it from routing secrets into fields that may be displayed or exported.
 
-Không giả định export sau khi import sẽ giữ nguyên placeholder thay vì giá trị đã được giải quyết. Kiểm tra artifact kết quả trước khi chia sẻ.
+Do not assume exporting after import preserves placeholders rather than resolved values. Inspect resulting artifacts before sharing.
 
-## 12. Tương thích phiên bản và kế hoạch chuyển môi trường
+## 12. Version Compatibility and Environment Promotion Plans
 
-Ghi rõ phiên bản nguồn/đích và các phần mở rộng. Không giả định JSON từ mọi phiên bản Keycloak có thể import tùy ý theo cả hai chiều.
+Record source/target versions and extensions. Do not assume JSON from any Keycloak version can be imported arbitrarily in either direction.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Chọn cặp phiên bản được hỗ trợ theo hướng dẫn liên quan.
-2. Thử trên bản dữ liệu đại diện trong môi trường cô lập.
-3. Đọc log cảnh báo, trường không được nhận và lỗi tham chiếu.
-4. Kiểm tra cấu hình cùng hành trình ứng dụng.
-5. Xác định cách quay lại phù hợp DB và phiên bản.
+1. Select supported version pairs per relevant guides.
+2. Test on representative data in an isolated environment.
+3. Inspect logs for warnings, unrecognized fields, and reference errors.
+4. Test configuration alongside application journeys.
+5. Define rollback suitable for the DB and version.
 
-Không dùng export/import như một cách bỏ qua toàn bộ quy trình nâng cấp. Migrate schema, thay đổi tính năng và thay đổi hợp đồng tích hợp có thể cần công việc khác.
+Do not use export/import as a shortcut to skip an entire upgrade process. Schema migrations, feature changes, and integration contract changes may require separate work.
 
-Đổi image về bản cũ sau khi DB đã thay đổi cũng không tự tạo rollback hoàn chỉnh. Backup/restore phải được thiết kế và kiểm thử theo hệ thống thực tế.
+Rolling back an image after the DB has changed also does not automatically create a complete rollback. Backup/restore must be designed and tested for the actual system.
 
-## 13. Kiểm chứng sau import
+## 13. Post-Import Verification
 
-Một lần import báo thành công cần được nối với bằng chứng ở nhiều lớp:
+An import reporting success must be paired with multi-layer evidence:
 
-| Lớp | Kiểm chứng |
+| Layer | Verification |
 |---|---|
-| Realm | Tên, trạng thái enabled, cấu hình cấp cao và ngữ cảnh đúng |
-| Tài nguyên | Client, role, group, mapper và quan hệ quan trọng |
-| User | Đúng phạm vi, số lượng và định danh cần giữ |
-| Credential | Cách đăng nhập và MFA hoạt động theo chính sách |
-| Giao thức | Issuer, discovery, metadata và callback |
-| Tích hợp ngoài | IdP, nguồn user, SMTP và quyền kết nối |
-| Ứng dụng | Claim/quyền và liên kết dữ liệu nghiệp vụ |
-| Vận hành | Không tự lặp import hoặc tạo lại ngoài kế hoạch |
+| Realm | Name, enabled status, top-level settings, and context are right |
+| Resources | Clients, roles, groups, mappers, and key relationships |
+| Users | Right scope, counts, and preserved identifiers |
+| Credentials | Login methods and MFA work per policy |
+| Protocols | Issuer, discovery, metadata, and callbacks |
+| External integrations | IdPs, user sources, SMTP, and connectivity permissions |
+| Applications | Claims/permissions and business data links |
+| Operations | No unexpected re-imports or unplanned recreation |
 
-Không kiểm tra bằng một tài khoản quản trị duy nhất rồi suy ra mọi client/user đều đúng. Chọn các trường hợp đại diện: user cục bộ, user broker, MFA và service account nếu môi trường sử dụng.
+Do not test with a single admin account and conclude every client/user works. Pick representative cases: local users, brokered users, MFA, and service accounts if used.
 
-Với môi trường đích có hostname mới, issuer và URL hành động có thể cần thay đổi có kiểm soát. Không nới kiểm tra issuer ở API để che một cấu hình đích chưa hoàn chỉnh.
+When target environments have new hostnames, issuers and action URLs may require controlled changes. Do not relax API issuer checks to mask an incomplete target configuration.
 
-## 14. Bài thực hành so sánh ba artifact
+## 14. Hands-On Comparison of Three Artifacts
 
-Dùng realm lab có một client, một role, một group và vài user tổng hợp:
+Use a lab realm with one client, one role, one group, and a few synthetic users:
 
-1. Ghi danh sách tài nguyên nguồn và mục tiêu kiểm chứng.
-2. Partial export từ Console, chọn tài nguyên cần quan sát.
-3. Kiểm tra file Console có/không có user và các giá trị bị che; không công khai dữ liệu nhạy cảm.
-4. Chuẩn bị cửa sổ CLI export theo hướng dẫn, xuất riêng realm không có user.
-5. Xuất thêm một bộ riêng có user được chia file.
-6. Đối chiếu cấu trúc ba artifact, không chỉ tên file hoặc dung lượng.
-7. Import bộ đã chọn vào server đích lab độc lập với `override=false` ghi rõ.
-8. Khởi động đích và thực hiện các kiểm chứng dữ liệu/đăng nhập phù hợp.
-9. Thử lại startup import khi realm đã có để quan sát nhánh bỏ qua, không dùng realm thật.
-10. Dọn artifact, user và secret theo vòng đời bài thực hành.
+1. Record source resources and verification goals.
+2. Run Console partial export selecting resources to observe.
+3. Inspect the Console file for users (present/absent) and masked values; do not expose sensitive data.
+4. Prepare a CLI export window per guidelines, exporting the realm alone without users.
+5. Export another separate bundle with users split across files.
+6. Compare the structure of all three artifacts, not just filenames or sizes.
+7. Import the chosen bundle into an independent lab target server with `override=false` explicitly set.
+8. Start the target and run appropriate data/login verifications.
+9. Retry startup import when the realm already exists to observe the skip branch; do not use a real realm.
+10. Clean up artifacts, users, and secrets per exercise lifecycle.
 
-Ghi riêng những gì không được chuyển, ví dụ lịch sử sự kiện hoặc phiên đang hoạt động. Nếu bài chỉ kiểm tra mẫu cấu hình, không ghi kết luận đã khôi phục toàn hệ thống.
+Separately document what was not transferred, such as event history or active sessions. If the lab tested only a config template, do not record that full system recovery was achieved.
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Nguồn và đích:
-Phiên bản cùng phần mở rộng liên quan:
-Realm và phạm vi dữ liệu:
-Cơ chế export/import:
-Lựa chọn user và cách chia file:
-Trạng thái node/DB khi thao tác:
-Chính sách xử lý trùng/override:
-Các secret phải cấp riêng:
-Dữ liệu không được mang theo:
-Kết quả kiểm chứng:
-Nơi giữ artifact và trạng thái dọn:
+Source and target:
+Versions and related extensions:
+Realm and data scope:
+Export/import mechanism:
+User option and file-splitting strategy:
+Node/DB state during operation:
+Conflict/override policy:
+Secrets provisioned separately:
+Data not carried over:
+Verification results:
+Artifact storage location and cleanup status:
 ```
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Export không có user | Đang dùng Console partial export hoặc đã chọn skip? |
-| Client ở đích không xác thực được | Secret bị che, không được cấp đúng hoặc có thay đổi ngoài kế hoạch |
-| Restart không áp dụng JSON mới | Startup import bỏ qua realm đã tồn tại |
-| User file bị bỏ sót | Tên file, thư mục, tập file và quy ước import |
-| Import nhầm DB | Cấu hình DB thật của công cụ khác dự kiến |
-| Realm bị thay ngoài ý muốn | Override không được ghi rõ hoặc thiếu kiểm tra đích |
-| Một số node vẫn dùng cấu hình cũ | Import ghi đè khi cụm đang hoạt động/cache chưa được xử lý |
-| Đích thiếu theme/provider | Artifact không chứa phần runtime được tham chiếu |
-| Đăng nhập được nhưng ứng dụng nhận người dùng khác | Issuer, subject hoặc quy tắc liên kết đã thay đổi |
-| File parse được nhưng hành vi sai | Chỉ kiểm tra cú pháp, chưa kiểm chứng quan hệ và tích hợp |
+| Export has no users | Was Console partial export used or `skip` selected? |
+| Target client fails authentication | Secret was masked, not provisioned properly, or changed unexpectedly |
+| Restart ignores updated JSON | Startup import skips already-existing realms |
+| User files are skipped | Filenames, directory, file set, and import conventions |
+| Imported into wrong DB | Tool's actual DB config differed from intended target |
+| Realm overwritten unintentionally | Override not set explicitly or target check missed |
+| Some nodes still serve old settings | Overwriting import ran while cluster was active/caches unhandled |
+| Target missing theme/provider | Artifact does not include referenced runtime components |
+| Login succeeds but app sees different user | Issuer, subject, or linking rules changed |
+| File parses cleanly yet behavior fails | Only syntax was checked; relationships and integrations were not verified |
 
-Không chữa một import thất bại bằng cách xóa toàn bộ DB hoặc realm đang dùng chung. Trước hết giữ bằng chứng, xác định phần đã thay đổi và dùng phương án phục hồi đúng phạm vi.
+Do not fix a failed import by wiping the entire DB or a shared realm. Preserve evidence first, identify what changed, and apply properly scoped recovery.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Partial export của Console khác CLI export có user ở những điểm nào?
-2. Vì sao các giá trị `*` trong file Console không thể dùng như secret ở server đích?
-3. Vì sao cần ghi `--realm` khi chỉ muốn xuất một realm?
-4. Quy ước tên file có tác động gì tới directory import và startup import?
-5. Startup import và CLI import khác nhau thế nào khi realm đã tồn tại?
-6. Tại sao phải ghi rõ override thay vì dựa vào mặc định?
-7. Những trạng thái và tài nguyên nào không thể mặc định phục hồi chỉ từ JSON realm?
-8. Vì sao một file chứa password hash vẫn phải được coi là dữ liệu nhạy cảm?
-9. Import thành công còn thiếu những bằng chứng nào trước khi chuyển ứng dụng sang đích?
+1. How does Console partial export differ from a CLI export with users?
+2. Why cannot `*` values in a Console file be used as secrets on a target server?
+3. Why must `--realm` be specified when exporting only one realm?
+4. How do file naming conventions affect directory import and startup import?
+5. How do startup import and CLI import differ when a realm already exists?
+6. Why should override be specified explicitly rather than relying on defaults?
+7. Which operational states and resources cannot be restored by default from realm JSON alone?
+8. Why must a file containing password hashes still be treated as sensitive data?
+9. What evidence is still missing after a successful import before switching applications to the target?
 
-Giá trị của export/import nằm ở việc biết chính xác dữ liệu nào được chuyển và điều kiện nào cần được tái lập. Một artifact chỉ trở thành công cụ vận hành đáng tin khi phạm vi, bảo vệ secret và phép kiểm chứng của nó đều được xác định rõ.
+The value of export/import lies in knowing precisely what data moves and what conditions must be reconstructed. An artifact becomes a reliable operational tool only when its scope, secret protection, and verification criteria are clearly defined.

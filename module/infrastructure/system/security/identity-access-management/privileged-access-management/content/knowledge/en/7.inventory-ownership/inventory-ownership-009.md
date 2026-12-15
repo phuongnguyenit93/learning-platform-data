@@ -1,250 +1,250 @@
-# Review frequency
+# Review Frequency
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Inventory và ownership** của quản lý truy cập đặc quyền (**Privileged Access Management — PAM**), **review frequency** là cách xác định khi nào phải rà soát lại tính đúng đắn của inventory, ownership và nhu cầu truy cập đặc quyền.
+In the **Inventory and ownership** chapter of **Privileged Access Management (PAM)**, **review frequency** defines when the accuracy of inventory, ownership, and privileged access needs must be re-examined.
 
-Một bản ghi từng đúng có thể trở nên lỗi thời khi người dùng chuyển đội, workload đổi chức năng, tài nguyên được thay thế hoặc role được mở rộng. Vì vậy, lịch review cần bám vào mức rủi ro và các sự kiện thay đổi, đồng thời tạo bằng chứng về những gì thực sự đã được xác nhận.
+A once-accurate record can grow stale when users change teams, workloads shift functions, resources are replaced, or roles expand. Therefore, review schedules must tie to risk levels and change events while generating evidence of what was actually confirmed.
 
-Bài học áp dụng cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Sau bài học, bạn có thể:
+This lesson applies to administrative accounts, service accounts, and sensitive infrastructure. After this lesson, you can:
 
-- Phân biệt chu kỳ review với chu kỳ discovery, luân chuyển credential và thời hạn quyền.
-- Chọn nhịp rà soát phù hợp với tác động, mức thay đổi và chất lượng dữ liệu.
-- Kết hợp review định kỳ, review theo sự kiện và đối soát liên tục.
-- Quản lý ngày đến hạn, lần review thất bại, phần chưa bao phủ và trường hợp quá hạn.
-- Lưu bằng chứng phục vụ least privilege, JIT/JEA, quản lý credential, kiểm toán và ứng phó sự cố.
+- Distinguish review cadences from discovery schedules, credential rotation schedules, and privilege durations.
+- Choose review intervals suited to impact, rate of change, and data quality.
+- Combine periodic reviews, event-driven reviews, and continuous reconciliation.
+- Manage due dates, failed review attempts, uncovered gaps, and overdue cases.
+- Retain evidence supporting least privilege, JIT/JEA, credential management, audits, and incident response.
 
-## 1. Review frequency thực sự kiểm soát điều gì?
+## 1. What Does Review Frequency Actually Control?
 
-Mục tiêu của lịch review là giới hạn khoảng thời gian một sai lệch có thể tồn tại mà chưa được xem xét bằng quy trình phù hợp. Lịch không tự sửa dữ liệu hoặc thu hồi quyền; nó tạo điểm kiểm tra và trách nhiệm xử lý.
+The goal of a review schedule is to bound how long drift can persist unexamined through an appropriate workflow. A schedule does not fix data or revoke privileges by itself; it establishes checkpoints and remediation accountability.
 
-Trong inventory PAM, cần trả lời lại những câu hỏi như:
+In PAM inventory, questions to re-answer include:
 
-- Danh tính và tài nguyên này còn tồn tại trong đúng hệ thống không?
-- Owner còn chịu trách nhiệm và có khả năng xác nhận nhu cầu không?
-- Business purpose còn đúng với công việc hiện tại không?
-- Phạm vi hệ thống và workload sử dụng đã thay đổi chưa?
-- Quyền hiệu lực còn phù hợp với nhiệm vụ không?
-- Credential, đường cấp quyền và phiên có được quản lý theo yêu cầu hiện tại không?
-- Bằng chứng quan sát có đủ mới và đủ bao phủ không?
+- Do this identity and resource still exist in the exact system?
+- Is the owner still accountable and capable of confirming need?
+- Does the business purpose still match current work?
+- Have system scope and consuming workloads changed?
+- Do effective privileges still match the task?
+- Are credentials, entitlement paths, and sessions managed per current requirements?
+- Is observation evidence sufficiently fresh and comprehensive?
 
-Review frequency không chỉ là một trường ghi “hàng quý”. Cần biết chu kỳ áp dụng cho đối tượng nào, loại review nào, ai thực hiện và điều gì được tính là hoàn tất.
+Review frequency is not just a field reading "quarterly." You must know which objects the cadence applies to, which review type, who executes it, and what counts as complete.
 
-### Bốn yếu tố cần xác định riêng
+### Four Elements to Define Separately
 
-| Yếu tố | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| Chu kỳ | Khoảng lặp lại của review định kỳ |
-| Sự kiện kích hoạt | Thay đổi khiến phải xem lại trước kỳ tiếp theo |
-| Hạn hoàn tất | Mốc mà review phải được thực hiện theo quy tắc đã định |
-| Tiêu chí hoàn tất | Bằng chứng và quyết định cần có để đóng review |
+| Cadence | Repetition interval of periodic reviews |
+| Trigger events | Changes forcing a review prior to the next scheduled cycle |
+| Due date | Milestone by which the review must execute per defined rules |
+| Completion criteria | Evidence and decisions required to close a review |
 
-Nếu chỉ có chu kỳ mà không có tiêu chí hoàn tất, một thao tác bấm xác nhận có thể bị hiểu nhầm thành review đầy đủ.
+If a cadence exists without completion criteria, clicking a confirmation button may be mistaken for a thorough review.
 
-## 2. Những lịch khác nhau không thay thế nhau
+## 2. Different Schedules Do Not Replace One Another
 
-| Hoạt động | Câu hỏi chính | Không tự chứng minh điều gì? |
+| Activity | Core Question | What Does It Not Automatically Prove? |
 | --- | --- | --- |
-| Discovery hoặc đồng bộ inventory | Hiện quan sát được danh tính, tài nguyên và quan hệ nào? | Owner đã xác nhận nhu cầu và quyền đã phù hợp |
-| Review ownership | Ai chịu trách nhiệm và trách nhiệm còn hiệu lực không? | Mọi quyền kỹ thuật của tài khoản đã được phân tích |
-| Review business purpose | Công việc nào còn cần danh tính hoặc đường truy cập? | Tập quyền hiện tại là tập quyền tối thiểu |
-| Review quyền | Khả năng hiệu lực có phù hợp với nhiệm vụ không? | Credential cũ và phiên hiện tại đều đã được xử lý |
-| Luân chuyển credential | Credential được thay và bên phụ thuộc được cập nhật thế nào? | Quyền của tài khoản tại đích đã giảm |
-| Hết hạn grant JIT | Grant tạm thời có kết thúc theo thiết kế không? | Quyền đủ điều kiện kích hoạt và ownership còn phù hợp |
-| Đánh giá giám sát phiên | Hành động nhạy cảm có thể truy vết thế nào? | Mọi đường truy cập trực tiếp đã đi qua cơ chế ghi phiên |
+| Discovery or inventory sync | Which identities, resources, and links are currently observed? | Owner confirmed need and privileges are appropriate |
+| Ownership review | Who is accountable, and is accountability still valid? | Every technical privilege of the account was analyzed |
+| Business purpose review | Which work still requires the identity or access path? | The current privilege set is minimal |
+| Access review | Do effective capabilities match the task? | Old credentials and active sessions were handled |
+| Credential rotation | How are credentials replaced and dependencies updated? | Target-side account privileges decreased |
+| JIT grant expiration | Did temporary grants end as designed? | Activation eligibility and ownership remain appropriate |
+| Session monitoring evaluation | How are sensitive actions traceable? | All direct access paths passed through session recording |
 
-Một hệ thống có thể discovery hàng ngày, review ownership theo chu kỳ khác và review quyền nhạy cảm theo chu kỳ ngắn hơn. Các lịch có thể được phối hợp trong một chiến dịch nhưng vẫn phải lưu phạm vi và kết quả của từng phần.
+A system might run discovery daily, review ownership on one cadence, and review sensitive privileges on a shorter cadence. Schedules can be coordinated into a campaign while preserving scope and outcomes for each part.
 
-Ví dụ, vault luân chuyển mật khẩu thành công không phải lý do để cập nhật ngày “quyền đã review”. Một collector đọc được tài khoản hôm nay cũng chưa chứng minh owner được ghi từ năm trước vẫn hợp lệ.
+For instance, a vault successfully rotating a password is no reason to update the "privileges reviewed" date. A collector reading an account today likewise does not prove an owner recorded last year remains valid.
 
-## 3. Xác định đơn vị review trước khi đặt chu kỳ
+## 3. Define the Review Unit Before Setting a Cadence
 
-Một ngày đến hạn chỉ có ý nghĩa khi gắn với đối tượng và nội dung rõ ràng. Có thể có review ở các mức:
+A due date only has meaning when bound to an explicit object and content. Reviews can occur at several levels:
 
-- Một danh tính hoặc tài khoản đặc quyền.
-- Một quan hệ gán quyền hoặc quyền đủ điều kiện kích hoạt.
-- Một workload và các danh tính nó sử dụng.
-- Một system scope với tài nguyên, ownership và phụ thuộc.
-- Một tập credential và consumer liên quan.
-- Một ngoại lệ có thời hạn.
+- A privileged identity or account.
+- A privilege assignment or eligible-to-activate entitlement.
+- A workload and the identities it consumes.
+- A system scope with resources, ownership, and dependencies.
+- A set of credentials and related consumers.
+- A time-bound exception.
 
-Không nên dùng kết quả review của một tài khoản để tự động đánh dấu toàn bộ hệ thống đã review. Tương tự, owner của hệ thống được xác nhận không đồng nghĩa mọi tài khoản dịch vụ bên trong đều có owner hợp lệ.
+Do not use one account's review outcome to automatically mark the entire system reviewed. Similarly, confirming a system's owner does not mean every service account inside has a valid owner.
 
-### Phạm vi cần bao gồm quyền gián tiếp
+### Scope Must Include Indirect Privileges
 
-Nếu review quyền chỉ kiểm tra role trực tiếp, lịch ngắn hơn cũng không khắc phục được điểm mù. Cần xem những đường liên quan như nhóm lồng nhau, kế thừa, trust, quyền lấy credential và khả năng sửa workload chạy dưới danh tính mạnh hơn.
+If access reviews only inspect direct roles, shorter intervals will not fix blind spots. Inspect paths such as nested groups, inheritance, trusts, credential retrieval rights, and ability to modify workloads running under stronger identities.
 
-Mỗi nền tảng có quy tắc đánh giá quyền riêng. Trong hồ sơ review, nêu rõ những nguồn và điều kiện đã kiểm tra, cùng phần chưa đủ dữ liệu.
+Each platform has its own privilege evaluation rules. In review records, document exactly which sources and conditions were checked, along with parts lacking sufficient data.
 
-## 4. Chọn chu kỳ theo rủi ro và mức thay đổi
+## 4. Choosing Cadence Based on Risk and Rate of Change
 
-Không có một chu kỳ duy nhất phù hợp cho mọi tài khoản và hệ thống. Cần dựa trên chính sách áp dụng, mức tác động và khả năng sai lệch xuất hiện giữa hai lần review.
+No single cadence suits all accounts and systems. Base decisions on applicable policy, impact level, and how likely drift is between reviews.
 
-| Chiều đánh giá | Câu hỏi lựa chọn chu kỳ |
+| Assessment Dimension | Cadence Selection Question |
 | --- | --- |
-| Tác động của quyền | Tài khoản có thể sửa IAM, credential, audit, dữ liệu nhạy cảm hoặc cơ chế phục hồi không? |
-| Phạm vi ảnh hưởng | Quyền chỉ áp dụng cho một tài nguyên hay nhiều hệ thống và môi trường? |
-| Tính biến động | Nhân sự, workload, role, nhóm và tài nguyên thay đổi nhanh đến mức nào? |
-| Cách nhận quyền | Quyền thường trực, có điều kiện, JIT, JEA hay qua danh tính trung gian? |
-| Mức phơi lộ credential | Có nhiều bên nhận, bản sao ngoài quản lý hoặc credential dùng chung không? |
-| Chất lượng ownership | Owner đã xác nhận, có đầu mối thay thế và cơ chế bàn giao chưa? |
-| Độ bao phủ quan sát | Có biết nguồn nào lỗi, dữ liệu nào cũ và đường nào chưa được kiểm tra không? |
-| Lịch sử phát hiện | Có lặp lại quyền dư, ngoại lệ quá hạn hoặc thay đổi ngoài quy trình không? |
-| Phụ thuộc vận hành | Có nhiệm vụ hiếm gặp, phục hồi hoặc dịch vụ trọng yếu cần ngữ cảnh riêng không? |
+| Privilege impact | Can the account alter IAM, credentials, audits, sensitive data, or recovery mechanisms? |
+| Blast radius | Do privileges apply to one resource or multiple systems and environments? |
+| Volatility | How fast do personnel, workloads, roles, groups, and resources change? |
+| Grant mechanism | Standing, conditional, JIT, JEA, or via intermediary identities? |
+| Credential exposure | Are there many recipients, unmanaged copies, or shared credentials? |
+| Ownership quality | Is an owner confirmed with backup contacts and handover mechanisms? |
+| Observation coverage | Are failing sources, stale data, and unchecked paths known? |
+| Finding history | Are excess privileges, overdue exceptions, or out-of-process changes recurring? |
+| Operational dependencies | Are there rare tasks, recovery duties, or critical services needing special context? |
 
-Tài khoản có credential ngắn hạn vẫn có thể cần review thường xuyên nếu được nhận role rất rộng. Tài khoản khẩn cấp ít sử dụng vẫn cần được xem xét về ownership, điều kiện sử dụng và khả năng hoạt động khi cần.
+An account with short-lived credentials may still need frequent review if it assumes a very broad role. Rarely used emergency accounts still need review for ownership, usage conditions, and operational readiness.
 
-### Tần suất cao không bù được nội dung review yếu
+### High Frequency Cannot Compensate for Weak Review Content
 
-Một đội có thể xác nhận danh sách mỗi tuần nhưng chỉ dựa vào tên role. Đội khác review ít hơn nhưng phân tích quyền hiệu lực, xác nhận owner và đóng phần chênh lệch. Không thể đánh giá chất lượng chỉ từ số lần review.
+One team might confirm a list weekly relying solely on role names. Another team reviews less often yet analyzes effective privileges, confirms owners, and closes gaps. Quality cannot be judged by review count alone.
 
-Nếu lịch quá dày khiến người phụ trách duyệt hàng loạt mà không xem bằng chứng, cần điều chỉnh cách tổ chức, dữ liệu hỗ trợ và ưu tiên. Không tự kéo dài chu kỳ chỉ vì thiếu nhân lực mà không có quyết định và xử lý rủi ro phù hợp.
+If schedules are too dense and cause reviewers to rubber-stamp lists without checking evidence, adjust organization, supporting data, and prioritization. Do not unilaterally stretch cadences due to staffing shortages without formal risk decisions and handling.
 
-## 5. Kết hợp ba lớp kiểm tra
+## 5. Combining Three Layers of Inspection
 
 ```text
-Review định kỳ
-    -> Kiểm tra lại tập đối tượng theo lịch đã chốt
+Periodic review
+    -> Re-check object set on committed schedule
 
-Review theo sự kiện
-    -> Xem lại phần bị ảnh hưởng khi có thay đổi quan trọng
+Event-driven review
+    -> Re-examine affected parts when significant changes occur
 
-Đối soát hoặc giám sát liên tục
-    -> Phát hiện sai lệch và đưa vào luồng xác minh
+Continuous reconciliation or monitoring
+    -> Detect drift and route into verification workflows
 
-              Cùng cung cấp đầu vào cho
+              Together feed into
                         |
                         v
-     Quyết định + thay đổi + xác minh + bằng chứng
+     Decision + change + verification + evidence
 ```
 
-### 5.1. Review định kỳ
+### 5.1. Periodic Review
 
-Review định kỳ giúp tìm những thay đổi không tạo sự kiện, sự kiện bị bỏ lỡ hoặc dữ liệu không được cập nhật. Nó cũng tạo điểm xác nhận lại trách nhiệm và nhu cầu.
+Periodic reviews catch changes that emitted no events, missed events, or unupdated records. They also create checkpoints to re-confirm accountability and need.
 
-Cần có lịch cho phần đã biết và cơ chế đưa đối tượng mới vào lịch. Một tài khoản chưa được phân loại không nên bị bỏ quên chỉ vì chưa được gán chu kỳ.
+Maintain schedules for known objects and mechanisms to onboard new objects into schedules. Unclassified accounts should not be ignored merely because they lack an assigned cadence.
 
-### 5.2. Review theo sự kiện
+### 5.2. Event-Driven Review
 
-| Sự kiện | Nội dung cần xem lại |
+| Event | What to Re-Examine |
 | --- | --- |
-| Người dùng chuyển đội hoặc kết thúc nhiệm vụ | Mục đích, nhóm, role và phạm vi tài nguyên còn cần |
-| Owner chuyển vai trò hoặc không còn liên hệ được | Trách nhiệm, người kế nhiệm và cơ chế phê duyệt |
-| Workload đổi chức năng hoặc môi trường | Business purpose, danh tính, credential và scope |
-| Role hoặc nhóm được mở rộng | Các chủ thể và hệ thống nhận khả năng mới |
-| Trust hoặc cơ chế nhận danh tính thay đổi | Chủ thể nguồn, điều kiện và phạm vi quyền có thể nhận |
-| Dự án hoặc migration kết thúc | Quyền tạm thời, tài khoản, credential và job còn tồn tại |
-| Thêm consumer dùng chung credential | Ownership, phạm vi sử dụng và phụ thuộc luân chuyển |
-| Có dấu hiệu lạm dụng | Điều tra, bảo toàn bằng chứng và hạn chế tác động theo quy trình sự cố |
+| User transfers teams or ends duties | Purpose, groups, roles, and still-needed resource scope |
+| Owner changes roles or becomes unreachable | Accountability, successor, and approval mechanisms |
+| Workload changes function or environment | Business purpose, identity, credentials, and scope |
+| Role or group expands | Principals and systems receiving new capabilities |
+| Trust or identity-assumption mechanism changes | Source principals, conditions, and acquirable privilege scope |
+| Project or migration ends | Remaining temporary privileges, accounts, credentials, and jobs |
+| Additional consumer shares credential | Ownership, usage scope, and rotation dependencies |
+| Signs of abuse appear | Investigate, preserve evidence, and contain impact per incident procedures |
 
-Không chờ kỳ định kỳ tiếp theo để xem lại quyền của người đã kết thúc nhiệm vụ. Với sự cố đang diễn ra, review định kỳ không thay thế ứng phó.
+Do not wait until the next periodic cycle to review privileges of someone who ended their duties. For active incidents, periodic reviews do not replace incident response.
 
-### 5.3. Đối soát liên tục
+### 5.3. Continuous Reconciliation
 
-Công cụ có thể phát hiện owner không còn hợp lệ, quyền tăng, tài nguyên mới hoặc credential ngoài danh mục. Tín hiệu đó nên tạo đầu việc xác minh với bên chịu trách nhiệm.
+Tools can detect invalid owners, privilege increases, new resources, or out-of-catalog credentials. Those signals should generate verification tasks with accountable parties.
 
-Không biến mọi cảnh báo thành thu hồi tự động nếu quy tắc chưa đủ rõ và chưa xét tác động. Ngược lại, cũng không đánh dấu review thành công chỉ vì một lần đối soát không có cảnh báo.
+Do not turn every alert into automatic revocation if rules lack clarity and impact checks. Conversely, do not mark a review successful simply because one reconciliation run emitted zero alerts.
 
-## 6. Ví dụ xây dựng lịch theo nhóm rủi ro
+## 6. Example Schedule Construction by Risk Group
 
-Bảng dưới đây là **giả định cho một tổ chức minh họa**, không phải chuẩn bắt buộc hoặc khuyến nghị dùng nguyên xi:
+The table below is **hypothetical for an illustrative organization**, not a mandatory standard or verbatim recommendation:
 
-| Nhóm trong ví dụ | Chu kỳ review định kỳ giả định | Kiểm tra theo sự kiện |
+| Group in Example | Hypothetical Periodic Cadence | Event-Driven Checks |
 | --- | --- | --- |
-| Quyền sửa IAM, credential hoặc quản trị rộng production | Mỗi 30 ngày | Khi role, trust, owner hoặc bên sử dụng thay đổi |
-| Quyền vận hành production có scope đã giới hạn | Mỗi 90 ngày | Khi nhiệm vụ, tài nguyên hoặc danh tính thay đổi |
-| Quyền nhạy cảm có scope hẹp trong môi trường ít biến động | Mỗi 180 ngày | Khi môi trường, mức nhạy cảm hoặc phạm vi quyền thay đổi |
+| Rights to edit IAM, credentials, or broad production admin | Every 30 days | When roles, trusts, owners, or consumers change |
+| Scoped production operational privileges | Every 90 days | When tasks, resources, or identities change |
+| Narrowly scoped sensitive privileges in low-churn environments | Every 180 days | When environment, sensitivity, or privilege scope changes |
 
-Các con số chỉ giúp minh họa cách gắn chu kỳ với phân loại. Khi áp dụng thực tế, tổ chức phải xác định tiêu chí, nguồn yêu cầu và người có thẩm quyền quyết định.
+Numbers only illustrate tying cadences to classifications. In practice, organizations must define criteria, requirement sources, and authorized decision-makers.
 
-### Áp dụng nhiều yêu cầu cho cùng đối tượng
+### Multiple Requirements Applying to the Same Object
 
-Một tài khoản có thể đồng thời thuộc review quyền định kỳ, review ownership và ngoại lệ sắp hết hạn. Không chọn chu kỳ dài nhất để thay mọi nghĩa vụ.
+One account may simultaneously fall under periodic access review, ownership review, and an expiring exception. Do not pick the longest cadence to cover all obligations.
 
-Nên lưu lịch riêng theo loại review hoặc dùng một chiến dịch chung có thể chứng minh đã đáp ứng từng phần. Nếu một sự kiện chỉ yêu cầu review trust, kết quả của nó không tự đặt lại ngày review toàn bộ quyền.
+Maintain separate schedules by review type or run a unified campaign able to prove each part was satisfied. If an event only requires a trust review, its outcome does not automatically reset the full access review date.
 
-### Thiếu thông tin cần được xử lý, không bỏ qua
+### Missing Information Must Be Handled, Not Skipped
 
-Nếu chưa biết tài khoản thuộc nhóm rủi ro nào, gán trạng thái chờ phân loại và đầu mối xử lý theo quy trình. Không mặc định đưa nó vào nhóm chu kỳ dài nhất.
+If an account's risk group is unknown, assign a pending-classification status and handler per workflow. Do not default it into the longest-interval group.
 
-Với tài khoản không rõ owner hoặc có khả năng quản trị lớn chưa xác minh, cần ưu tiên làm rõ khoảng trống thay vì chờ hết một chu kỳ dài.
+For accounts with unknown owners or unverified major administrative power, prioritize resolving gaps rather than waiting out a long cycle.
 
-## 7. Tính ngày đến hạn bằng quy tắc rõ ràng
+## 7. Calculating Due Dates with Clear Rules
 
-Cần chọn cách tính và dùng nhất quán. Hai cách thường gặp có ý nghĩa khác nhau:
+Choose a calculation method and apply it consistently. Two common approaches mean different things:
 
-| Cách lập lịch | Đặc điểm | Điều cần kiểm soát |
+| Scheduling Method | Characteristics | What Needs Control |
 | --- | --- | --- |
-| Theo mốc lịch cố định | Ví dụ review trong từng quý hoặc theo ngày đã chốt | Review làm muộn không được che mất kỳ đã quá hạn |
-| Theo khoảng cách từ lần hoàn tất hợp lệ | Kỳ tiếp theo dựa trên một lần review đáp ứng tiêu chí | Lần thất bại, thử lại hoặc chỉ sửa metadata không được đặt lại đồng hồ |
+| Fixed calendar milestones | E.g., review within each quarter or on fixed dates | Late reviews must not mask an already overdue cycle |
+| Interval from valid completion | Next cycle bases on a review meeting criteria | Failed attempts, retries, or metadata-only edits must not reset the clock |
 
-Phải phân biệt **ngày** với **tháng theo lịch**. Ba tháng không luôn bằng 90 ngày. Nếu dùng mốc tháng, cần quy tắc cho ngày không tồn tại ở tháng đích. Nếu dùng thời điểm, lưu múi giờ hoặc thời gian chuẩn nhất quán.
+Distinguish **days** from **calendar months**. Three months does not always equal 90 days. If using monthly milestones, define rules for dates absent in target months. If using timestamps, maintain consistent timezones or standard UTC time.
 
-### Ví dụ minh họa cách tính
+### Illustrative Calculation Example
 
-Giả sử một loại review có quy tắc mỗi ba tháng theo lịch từ lần hoàn tất hợp lệ. Review hoàn tất ngày `2026-06-15` thì ngày đến hạn tiếp theo là `2026-09-15`, theo múi giờ đã quy định.
+Suppose a review type uses every three calendar months from valid completion. A review completes on `2026-06-15`, making the next due date `2026-09-15` in the specified timezone.
 
-Nếu một thay đổi role ngày `2026-07-02` tạo review theo sự kiện, sự kiện có hạn riêng theo chính sách. Không chờ đến `2026-09-15` để xem xét thay đổi đó.
+If a role change on `2026-07-02` triggers an event-driven review, that event carries its own deadline per policy. Do not wait until `2026-09-15` to inspect that change.
 
-Nếu review theo sự kiện chỉ đánh giá phần role mới, ngày đến hạn review toàn bộ vẫn giữ nguyên. Chỉ được dùng nó làm lần hoàn tất cho review định kỳ khi phạm vi, bằng chứng và tiêu chí thực sự bao phủ nghĩa vụ tương ứng.
+If the event-driven review only evaluates the new role portion, the full review due date remains unchanged. It may only count as completing the periodic review when scope, evidence, and criteria truly cover the corresponding obligation.
 
-### Không để thời hạn trượt do thao tác hành chính
+### Prevent Administrative Actions from Slipping Deadlines
 
-Các thao tác sau không tự tạo lần review hợp lệ:
+The following actions do not automatically create a valid review:
 
-- Đồng bộ dữ liệu từ nguồn.
-- Đổi người được giao review.
-- Thử lại một job thu thập bị lỗi.
-- Sửa ngày đến hạn mà không có căn cứ.
-- Bấm xác nhận khi thiếu dữ liệu bắt buộc.
-- Gia hạn ngoại lệ mà chưa xem xét lại theo thẩm quyền.
+- Syncing data from sources.
+- Reassigning the reviewer.
+- Retrying a failed collection job.
+- Editing due dates without rationale.
+- Clicking confirm while mandatory data is missing.
+- Extending exceptions without authorized re-review.
 
-Nếu đã quá hạn, giữ lịch sử quá hạn. Khi review muộn được hoàn tất, lưu thời điểm thực tế và cách lập kỳ tiếp theo; không sửa lịch sử để trông như đã hoàn tất đúng hạn.
+If overdue, preserve overdue history. When a late review completes, record the actual completion time and next cycle calculation; never alter history to look on time.
 
-## 8. Xác định thế nào là review đã hoàn tất
+## 8. Defining When a Review Is Complete
 
-Một lần review cần có phạm vi, người thực hiện, nguồn bằng chứng, kết luận và phần chưa giải quyết. Không yêu cầu mọi review đều phải thay quyền; giữ nguyên có thể là kết luận hợp lệ nếu có căn cứ.
+A review requires scope, executor, evidence sources, conclusions, and unresolved items. Not every review must alter privileges; keeping privileges intact can be a valid, justified conclusion.
 
-Có thể tách hai luồng trạng thái:
+Two status flows can be separated:
 
 ```text
-Luồng review:
-Đến hạn -> Đang thực hiện -> Đủ bằng chứng và có quyết định
-                         -> Thiếu dữ liệu / chưa quyết định
+Review flow:
+Due -> In progress -> Sufficient evidence and decision reached
+                   -> Missing data / undecided
 
-Luồng xử lý phát hiện:
-Phát hiện -> Có chủ trì -> Áp dụng thay đổi -> Xác minh kết quả
+Finding remediation flow:
+Finding -> Assigned owner -> Apply change -> Verify outcome
 ```
 
-Theo quy trình của tổ chức, review có thể được đóng sau khi có quyết định đầy đủ và đã giao xử lý phát hiện. Khi đó, trạng thái phải cho biết còn công việc khắc phục mở. Không diễn giải “review hoàn tất” thành “mọi quyền đã giảm” hoặc “không còn rủi ro”.
+Per organizational workflow, a review may close once full decisions exist and findings are assigned. In that case, status must indicate open remediation work remains. Never interpret "review complete" as "all privileges reduced" or "zero risk remains."
 
-Nếu tiêu chí yêu cầu dữ liệu bắt buộc mà chưa có, không đóng review đầy đủ chỉ bằng một ghi chú sẽ bổ sung sau. Có thể ghi kết quả một phần, ngoại lệ hoặc trạng thái chờ theo cơ chế được chấp nhận.
+If criteria require mandatory data that is missing, do not close a full review with a promise to add it later. Partial results, exceptions, or pending states can be recorded per approved mechanisms.
 
-### Bằng chứng tối thiểu cần xác định trong thiết kế
+### Minimum Evidence to Define in Design
 
-- Tập đối tượng và loại review được thực hiện.
-- Mốc chụp dữ liệu, phiên bản scope và các nguồn đã dùng.
-- Owner, mục đích và quyền đã được xem xét đến mức nào.
-- Người ra quyết định và thời điểm thực tế.
-- Kết luận giữ, thay đổi, thu hồi, chuyển cơ chế hoặc cần xác minh thêm.
-- Phát hiện, chủ trì xử lý, hạn và tiêu chí xác minh.
-- Phần thiếu dữ liệu, ngoại lệ và giới hạn của kết luận.
+- Target object set and review type executed.
+- Data snapshot timestamp, scope version, and used sources.
+- Extent to which owner, purpose, and privileges were examined.
+- Decision-maker and actual completion timestamp.
+- Conclusion to retain, modify, revoke, switch mechanisms, or investigate further.
+- Findings, remediation assignees, deadlines, and verification criteria.
+- Data gaps, exceptions, and conclusion limitations.
 
-Nếu một review bao phủ nhiều tài khoản nhưng còn hai tài khoản chưa có bằng chứng, nên lưu kết quả theo từng đối tượng hoặc phần phạm vi. Không để trạng thái chung che mất phần chưa hoàn tất.
+If a review covers multiple accounts yet two lack evidence, store results per object or scope portion. Never let an overall status hide incomplete items.
 
-## 9. Lưu riêng các mốc thời gian
+## 9. Storing Timestamps Separately
 
-| Mốc | Ý nghĩa | Sai lầm cần tránh |
+| Milestone | Meaning | Mistake to Avoid |
 | --- | --- | --- |
-| Lần quan sát dữ liệu gần nhất | Khi collector hoặc nguồn cung cấp dữ liệu | Coi đó là ngày owner đã xác nhận |
-| Lần thử review gần nhất | Khi đã khởi động một lần thực hiện | Coi thử thất bại là hoàn tất |
-| Lần review hợp lệ gần nhất | Khi phạm vi tương ứng đáp ứng tiêu chí | Dùng review phạm vi nhỏ cho toàn bộ hệ thống |
-| Ngày đến hạn hiện tại | Nghĩa vụ cần hoàn tất theo quy tắc | Tự đẩy lùi khi chưa hoàn tất |
-| Thời điểm phát sinh sự kiện | Khi thay đổi quan trọng xảy ra | Chỉ lưu ngày phát hiện rồi mất khoảng chậm trễ |
-| Thời điểm ghi nhận sự kiện | Khi hệ thống hoặc đội vận hành biết sự kiện | Giả định luôn trùng thời điểm xảy ra |
-| Hạn xử lý phát hiện | Khi cần áp dụng và xác minh thay đổi | Gộp với ngày đóng review |
+| Last data observation | When collector or source supplied data | Treating it as owner confirmation date |
+| Last review attempt | When an execution attempt started | Treating failed attempts as complete |
+| Last valid completed review | When corresponding scope met criteria | Applying narrow-scope review to entire system |
+| Current due date | Obligation due per rules | Pushing forward when incomplete |
+| Event occurrence time | When significant change occurred | Recording only detection time and losing lag visibility |
+| Event recording time | When system or ops team learned of event | Assuming it always equals occurrence time |
+| Finding remediation due date | When changes must apply and verify | Merging with review closure date |
 
-Ví dụ sau là **hồ sơ lịch review minh họa**, không phải cấu hình của một sản phẩm:
+The example below is an **illustrative review schedule record**, not a product configuration:
 
 ```yaml
 review_schedule:
@@ -271,178 +271,178 @@ review_schedule:
   evidence_ref: protected-records/review-attempt-example-009
 ```
 
-Dữ liệu mới ngày 30/08 không làm thay đổi lần hoàn tất hợp lệ ngày 15/06. Lần thử ngày 30/08 thiếu bằng chứng cần thiết nên không tự tạo kỳ tiếp theo.
+Fresh data on Aug 30 does not alter the valid completion on Jun 15. The Aug 30 attempt lacked required evidence and therefore did not generate the next cycle.
 
-Nếu có gia hạn được chấp nhận, lưu cả hạn gốc, hạn mới, người quyết định và lý do. Không xóa hạn gốc hoặc sửa ngày hoàn tất quá khứ.
+If an extension is approved, record both original due date, new due date, decision-maker, and rationale. Do not erase original deadlines or edit past completion dates.
 
-## 10. Tình huống: thay owner giữa hai kỳ review
+## 10. Scenario: Owner Changes Between Review Cycles
 
-Giả sử một hệ thống dùng lịch review đầy đủ mỗi ba tháng theo lịch, tính từ lần hoàn tất hợp lệ. Đây là quy tắc của tình huống minh họa.
+Suppose a system uses a full review schedule every three calendar months from valid completion. That is the rule in this illustrative scenario.
 
-| Thời điểm | Sự kiện | Cách ghi nhận |
+| Date | Event | How to Record |
 | --- | --- | --- |
-| 01/08 | Review đầy đủ hoàn tất | Lưu kết quả và hạn tiếp theo 01/11 |
-| 10/09 | Owner chuyển sang đội khác | Tạo review theo sự kiện về ownership và các quyền bị ảnh hưởng |
-| 12/09 | Owner mới nhận bàn giao | Ghi xác nhận trách nhiệm; không tự coi toàn bộ quyền đã review |
-| 01/11 | Lượt thu thập quyền ở đích thất bại | Giữ hạn cũ và phần thiếu; không đánh dấu hoàn tất |
-| 03/11 | Có dữ liệu cho 8 trong 10 đối tượng | Ghi phần đã review và hai đối tượng chưa đủ bằng chứng |
-| 05/11 | Đủ dữ liệu, review đầy đủ có quyết định | Lưu hoàn tất muộn, phát hiện còn mở và kỳ tiếp theo theo quy tắc |
+| 01/08 | Full review completes | Save result and next due date 01/11 |
+| 10/09 | Owner transfers to another team | Trigger event-driven review on ownership and affected privileges |
+| 12/09 | New owner accepts handover | Record accountability confirmation; do not assume all privileges reviewed |
+| 01/11 | Target permission collection run fails | Keep old due date and missing items; do not mark complete |
+| 03/11 | Data available for 8 of 10 objects | Record reviewed portion and two objects lacking sufficient evidence |
+| 05/11 | Data complete; full review reaches decisions | Record late completion, open findings, and next cycle per rules |
 
-### Điều cần học từ tình huống
+### Lessons from the Scenario
 
-Review theo sự kiện ngày 12/09 giải quyết phần ownership nhưng không nhất thiết bao phủ toàn bộ nhiệm vụ của kỳ định kỳ. Lượt thu thập thất bại không đặt lại đồng hồ. Kết quả một phần phải được thể hiện rõ.
+The event-driven review on 12/09 addresses ownership without necessarily covering all duties of the periodic cycle. Failed collection runs do not reset the clock. Partial results must be represented explicitly.
 
-Khi hoàn tất ngày 05/11, có thể lập kỳ tiếp theo theo quy tắc đã chọn, nhưng vẫn giữ bằng chứng kỳ trước bị muộn. Nếu dùng lịch cố định thay cho khoảng cách từ lần hoàn tất, mốc kỳ tiếp theo phải theo lịch cố định tương ứng.
+Upon completion on 05/11, the next cycle can be scheduled per chosen rules while keeping evidence that the prior cycle ran late. If using fixed calendar milestones instead of completion-based intervals, the next milestone follows the corresponding fixed schedule.
 
-Việc có owner mới cũng không tự thu hồi quyền của owner cũ. Cần kiểm tra các quan hệ cấp quyền liên quan và trạng thái credential hoặc phiên nếu có thay đổi quyền.
+Having a new owner also does not automatically revoke the previous owner's privileges. Inspect related grant relationships and credential or session states if privileges changed.
 
-## 11. Tổ chức thực hiện để lịch có khả năng vận hành
+## 11. Organizing Execution So Schedules Remain Viable
 
-### Phân công rõ người quyết định
+### Assign Clear Decision-Makers
 
-Owner dịch vụ xác nhận nhu cầu; chủ sở hữu tài nguyên hoặc nền tảng hỗ trợ đánh giá quyền; nhóm IAM/PAM hỗ trợ dữ liệu và cơ chế kiểm soát. Một đội có thể đảm nhiệm nhiều vai trò nhưng cần biết ai chịu trách nhiệm cho kết luận.
+The service owner confirms need; the resource or platform owner helps evaluate privileges; the IAM/PAM team provides data and control mechanisms. One team may hold multiple roles, provided who is accountable for conclusions stays clear.
 
-Không để reviewer chỉ nhận một danh sách role không có ngữ cảnh. Hồ sơ nên có mục đích, tài nguyên, thay đổi từ lần trước, nguồn quyền và phát hiện cần chú ý.
+Do not hand reviewers a bare list of roles without context. Dossiers should include purpose, resources, changes since last review, entitlement sources, and notable findings.
 
-Nếu reviewer rời tổ chức hoặc không còn đủ ngữ cảnh, cần chuyển giao. Việc đổi người được giao không làm nghĩa vụ review cũ biến mất.
+If a reviewer leaves the organization or loses context, hand over the review. Reassigning the person does not make the prior review obligation vanish.
 
-### Phân bổ lịch và ưu tiên
+### Staggering Schedules and Prioritization
 
-Có thể chia chiến dịch thành các nhóm để tránh mọi review cùng đến hạn một ngày. Cách phân bổ phải phù hợp với quy tắc chu kỳ và không âm thầm kéo dài khoảng tối đa được chấp nhận.
+Campaigns can be batched into groups so all reviews do not fall due on a single day. Distribution must align with cadence rules and avoid silently extending maximum acceptable intervals.
 
-Khi có nhiều việc, ưu tiên theo khả năng tác động và mức khẩn cấp. Một thay đổi trust cho tài khoản quản trị rộng cần được xem xét khác với cập nhật mô tả của tài nguyên thử nghiệm.
+When backlogs build up, prioritize by potential impact and urgency. A trust change on a broad admin account warrants different scrutiny than a description update on a test resource.
 
-### Gộp công việc có kiểm soát
+### Controlled Work Consolidation
 
-Nhiều sự kiện có thể cùng ảnh hưởng một tài khoản. Có thể gộp vào một đầu việc nếu lưu các sự kiện nguồn, phạm vi cần kiểm tra và hạn áp dụng. Không để một sự kiện mới ít khẩn cấp ghi đè hạn sớm hơn của sự kiện cũ.
+Multiple events may affect the same account. They can consolidate into one work item if source events, inspection scope, and applicable deadlines are preserved. Do not let a less urgent new event overwrite an earlier deadline from an older event.
 
-Một review toàn diện có thể đáp ứng nhiều nghĩa vụ nếu bằng chứng thực sự bao phủ từng nghĩa vụ. Khi đó, liên kết kết quả chung tới từng lịch tương ứng; không chỉ đổi mọi mốc thời gian về cùng một ngày.
+One comprehensive review can satisfy multiple obligations if evidence genuinely covers each obligation. Link the unified outcome to each corresponding schedule rather than simply moving all dates to the same day.
 
-### Chuẩn bị dữ liệu trước hạn
+### Pre-Deadline Data Preparation
 
-Trước khi đến hạn, có thể kiểm tra nguồn dữ liệu, định danh reviewer và phần scope chưa rõ. Chuẩn bị giúp giảm chậm trễ nhưng chưa được tính như review đã hoàn tất.
+Before due dates, inspect data sources, reviewer identities, and unclear scope segments. Preparation cuts delays without counting as a completed review.
 
-Quyền của công cụ thu thập cũng cần giới hạn phù hợp. Không cấp quyền quản trị toàn hệ thống cho collector chỉ để đơn giản hóa review.
+Collector permissions must also remain appropriately scoped. Do not grant full system-wide admin rights to collectors merely to simplify reviews.
 
-## 12. Xử lý quá hạn và ngoại lệ
+## 12. Handling Overdue Cases and Exceptions
 
-Quá hạn là trạng thái cần được quản lý, không phải lý do để tự thay ngày đến hạn.
+Overdue is a state to manage, not a reason to unilaterally alter due dates.
 
-Một luồng xử lý có thể gồm:
+A handling flow can include:
 
-1. Xác định review nào quá hạn và phần nào chưa hoàn tất.
-2. Phân biệt nguyên nhân: thiếu reviewer, thiếu dữ liệu, tranh chấp ownership hoặc chưa quyết định.
-3. Đánh giá tác động của việc chưa có kết luận.
-4. Giao trách nhiệm, chuyển cấp và áp dụng biện pháp phù hợp theo thẩm quyền.
-5. Nếu cần ngoại lệ, lưu căn cứ, phạm vi, hạn và điều kiện kết thúc.
-6. Hoàn tất review bằng bằng chứng thực tế, rồi tiếp tục xử lý các phát hiện.
+1. Identify which reviews are overdue and which portions remain incomplete.
+2. Distinguish root causes: missing reviewer, missing data, ownership dispute, or undecided.
+3. Assess impact of lacking a conclusion.
+4. Assign accountability, escalate, and apply appropriate measures per authority.
+5. If exceptions are needed, store rationale, scope, deadline, and exit conditions.
+6. Complete the review with actual evidence, then continue addressing findings.
 
-Không có một phản ứng tự động phù hợp cho mọi tài khoản quá hạn. Vô hiệu hóa ngay một danh tính phục hồi hoặc tài khoản dịch vụ trọng yếu có thể gây tác động vận hành. Giữ quyền rộng vô thời hạn cũng không phải cách xử lý đầy đủ.
+No single automated response fits all overdue accounts. Immediately disabling a recovery identity or critical service account can cause operational impact. Keeping broad privileges indefinitely is likewise inadequate.
 
-Biện pháp trong thời gian chờ có thể là hạn chế cấp quyền mới, tăng giám sát, thu hẹp đường sử dụng hoặc cơ chế khác phù hợp với hệ thống. Cần mô tả chính xác biện pháp nào đã áp dụng và rủi ro nào vẫn còn.
+Interim measures may include restricting new privilege grants, increasing monitoring, narrowing usage paths, or other system-appropriate mechanisms. Accurately document which measures applied and which risks remain.
 
-### Ngoại lệ không biến review thành đúng hạn
+### Exceptions Do Not Make Reviews On Time
 
-Một quyết định chấp nhận tiếp tục vận hành có thể cho phép xử lý theo kế hoạch, nhưng không nên xóa trạng thái lịch sử của kỳ bị trễ. Báo cáo cần phân biệt đã review, đang quá hạn và đang được xử lý theo ngoại lệ.
+A decision accepting continued operation can allow planned remediation, but should not erase historical late status. Reports must distinguish reviewed, overdue, and handled under exception.
 
-Nếu vấn đề lặp lại, xem lại nguồn dữ liệu, cách phân công và khả năng vận hành của lịch. Thay đổi chu kỳ phải có căn cứ; không chỉ làm cho chỉ số nhìn tốt hơn.
+If issues recur, inspect data sources, assignments, and schedule viability. Changing cadences requires justification, never just making metrics look better.
 
-## 13. Kiểm chứng kết quả liên quan tới PAM
+## 13. Verifying Outcomes Related to PAM
 
-Review có thể dẫn tới giữ nguyên, giảm quyền, đổi ownership, tách danh tính hoặc thay cơ chế cấp credential. Mỗi quyết định cần bước xác nhận tương ứng.
+Reviews can lead to retaining privileges, reducing privileges, changing ownership, splitting identities, or changing credential mechanisms. Each decision requires corresponding verification.
 
-| Quyết định | Điều cần kiểm tra tiếp |
+| Decision | Follow-Up Check Required |
 | --- | --- |
-| Giữ quyền | Nhu cầu, scope, điều kiện và bên xác nhận có căn cứ |
-| Đổi owner | Bàn giao trách nhiệm và quyền của người/đội cũ được xem xét |
-| Thu hẹp quyền | Khả năng dư đã mất và nhiệm vụ hợp lệ vẫn hoạt động |
-| Chuyển sang JIT | Điều kiện kích hoạt, thời hạn, khả năng cấp quyền tiếp và phiên được xử lý |
-| Chuyển sang JEA | Tác vụ, tham số, đích và khả năng sửa công cụ được giới hạn thực chất |
-| Luân chuyển credential | Bên phụ thuộc đã chuyển và credential cũ được xử lý theo mục tiêu |
-| Kết thúc nhu cầu | Các đường quyền, credential và phiên liên quan được xem xét |
+| Retain privileges | Need, scope, conditions, and confirming parties are justified |
+| Change owner | Accountability handover and old user/team privileges reviewed |
+| Narrow privileges | Excess capabilities removed and valid tasks still run |
+| Move to JIT | Activation conditions, duration, re-granting ability, and sessions handled |
+| Move to JEA | Tasks, parameters, targets, and tool-modification ability genuinely constrained |
+| Rotate credentials | Dependent parties switched and old credentials handled per objective |
+| End of need | Related privilege paths, credentials, and sessions examined |
 
-Không gắn mọi bước xử lý vào chu kỳ review tiếp theo. Một phát hiện cần xử lý sớm phải có hạn riêng. Nếu thay đổi đã áp dụng nhưng chưa xác minh, giữ trạng thái đó thay vì coi đã khắc phục.
+Do not defer every remediation step to the next review cycle. Urgent findings require dedicated deadlines. If changes applied without verification, maintain that pending state instead of marking remediated.
 
-Credential và phiên có vòng đời khác nhau tùy nền tảng. Thu hồi một grant không tự bảo đảm mọi token hoặc phiên đã mất khả năng; cũng không nên khẳng định mọi token luôn giữ quyền tới khi hết hạn. Kế hoạch cần dựa trên cơ chế thực tế.
+Credentials and sessions have different lifecycles across platforms. Revoking a grant does not automatically guarantee all tokens or sessions lost capability; nor should one assume tokens always keep privileges until expiration. Plans must rest on actual mechanics.
 
-## 14. Đo lịch review bằng chỉ số có mẫu số rõ
+## 14. Measuring Review Schedules with Clear Denominators
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số nghĩa vụ review đến hạn trong kỳ.
-- Tỷ lệ hoàn tất đúng hạn.
-- Số đã hoàn tất muộn và số còn quá hạn.
-- Số kết quả một phần hoặc bị chặn do thiếu dữ liệu.
-- Tỷ lệ đối tượng đã có kết luận trong từng chiến dịch.
-- Số phát hiện chưa áp dụng hoặc chưa xác minh.
-- Số sự kiện thay đổi chưa được gắn với review cần thiết.
+- Number of review obligations due in the period.
+- On-time completion rate.
+- Count completed late and count still overdue.
+- Count of partial outcomes or attempts blocked by missing data.
+- Percentage of objects with conclusions per campaign.
+- Count of unapplied or unverified findings.
+- Count of change events not yet linked to required reviews.
 
-### Ví dụ tính chỉ số
+### Example Metric Calculation
 
-Giả sử có **12 nghĩa vụ review đến hạn** trong kỳ, tất cả có cùng đơn vị đếm đã được định nghĩa:
+Suppose **12 review obligations are due** in the period, all sharing the same defined counting unit:
 
-| Kết quả | Số nghĩa vụ |
+| Outcome | Obligation Count |
 | --- | --- |
-| Hoàn tất đúng hạn | 9 |
-| Hoàn tất muộn | 2 |
-| Chưa hoàn tất sau hạn | 1 |
+| Completed on time | 9 |
+| Completed late | 2 |
+| Incomplete past due | 1 |
 
-Tỷ lệ hoàn tất đúng hạn là **9/12 = 75%**. Tổng tỷ lệ đã hoàn tất tại thời điểm báo cáo là **11/12**, khoảng **91,7%**. Hai chỉ số trả lời hai câu hỏi khác nhau.
+On-time completion rate is **9/12 = 75%**. Total completion rate at reporting time is **11/12**, roughly **91.7%**. Both metrics answer different questions.
 
-Nếu một review tạo ra phát hiện chưa khắc phục, cần báo cáo riêng phần đó. Không cộng “đã giao người xử lý” vào số phát hiện đã xác minh hoàn tất.
+If a review produces unresolved findings, report them separately. Never lump "assigned to owner" into verified-complete findings.
 
-### Tránh mẫu số bị thay đổi để che khoảng trống
+### Avoid Shifting Denominators to Mask Gaps
 
-Một tài khoản không truy vấn được vẫn cần được thể hiện trong phạm vi phù hợp. Không xóa đối tượng lỗi khỏi chiến dịch rồi báo đạt 100%. Nếu scope thực sự thay đổi, lưu quyết định, phiên bản và lý do.
+An unreachable account still belongs in the appropriate scope. Do not drop failing objects from a campaign and report 100%. If scope genuinely changes, save the decision, version, and rationale.
 
-Không trộn số tài khoản, số grant và số hệ thống trong cùng một tỷ lệ nếu chưa định nghĩa đơn vị. Một tài khoản có nhiều loại review có thể tạo nhiều nghĩa vụ; cần giải thích rõ điều đó.
+Do not mix account counts, grant counts, and system counts in one ratio without defining the unit. One account with multiple review types can generate multiple obligations; explain that clearly.
 
-Với scope động, lưu tập đối tượng tại mốc chốt và cách xử lý đối tượng thêm hoặc xóa giữa kỳ. Kết quả tại một thời điểm không chứng minh toàn bộ tài nguyên phát sinh sau đó đã được review.
+For dynamic scopes, save the object set at freeze milestones and rules for mid-cycle additions or removals. Results at one point in time do not prove all subsequently created resources have been reviewed.
 
-## 15. Bảo vệ và lưu bằng chứng
+## 15. Protecting and Retaining Evidence
 
-Hồ sơ lịch và kết quả review nên liên kết được:
+Schedule and review records should link:
 
-1. Quy tắc chu kỳ và phiên bản chính sách được dùng.
-2. Đối tượng, scope và loại review.
-3. Hạn gốc, thay đổi hạn nếu có và lý do.
-4. Những lần thử, dữ liệu thiếu và sự kiện nguồn.
-5. Người xác nhận, quyết định và thời điểm thực tế.
-6. Đầu việc khắc phục, ngoại lệ và kết quả xác minh.
+1. Cadence rules and policy version used.
+2. Target objects, scope, and review type.
+3. Original due dates, due date changes if any, and rationale.
+4. Attempts, missing data, and triggering source events.
+5. Confirming party, decision, and actual timestamp.
+6. Remediation work items, exceptions, and verification results.
 
-Inventory và hồ sơ quyền có thể tiết lộ kiến trúc, đường quản trị và tài nguyên nhạy cảm. Cần giới hạn quyền xem/sửa, bảo vệ lịch sử và lưu theo chính sách áp dụng. Không đưa mật khẩu, token hoặc private key vào hồ sơ review.
+Inventory and entitlement records can reveal architecture, administrative paths, and sensitive resources. Restrict read/write permissions, protect history, and retain per applicable policy. Never place passwords, tokens, or private keys in review records.
 
-Một người kiểm tra cần tái dựng được vì sao lịch được chọn, kỳ nào bị chậm và quyết định nào còn chưa được thực thi. Một ngày xác nhận đơn lẻ không đủ thay thế chuỗi bằng chứng đó.
+An auditor must be able to reconstruct why a schedule was chosen, which cycles slipped, and which decisions remain unexecuted. A single confirmation date cannot substitute for that evidence chain.
 
-## 16. Tình huống tự đánh giá
+## 16. Self-Assessment Scenario
 
-Một tổ chức quy định review toàn bộ quyền của tài khoản phát hành mỗi quý. Collector đồng bộ hàng ngày. Giữa quý, tài khoản được thêm quyền sửa IAM và owner cũ chuyển đội. Cuối quý, reviewer chỉ xác nhận owner mới rồi đánh dấu toàn bộ review hoàn tất.
+An organization mandates reviewing all privileges of release accounts quarterly. Collectors sync daily. Mid-quarter, an account receives IAM-editing rights and the previous owner transfers teams. At quarter-end, the reviewer merely confirms the new owner and marks the entire review complete.
 
-### Những điểm cần phát hiện
+### Points to Catch
 
-- Đồng bộ hàng ngày không chứng minh quyền đã được đánh giá.
-- Quyền sửa IAM là thay đổi cần xem xét theo sự kiện và có thể làm thay đổi phân loại rủi ro.
-- Owner chuyển đội cần bàn giao trách nhiệm và xem xét quyền liên quan.
-- Xác nhận owner mới chưa bao phủ nội dung review toàn bộ quyền.
-- Trạng thái hoàn tất cần phản ánh phạm vi bằng chứng thực tế.
+- Daily sync does not prove privileges were evaluated.
+- IAM-editing rights constitute a change requiring event-driven review and may alter risk classification.
+- Owner team transfer requires accountability handover and reviewing related privileges.
+- Confirming the new owner does not cover reviewing all privileges.
+- Completion status must reflect actual evidence scope.
 
-### Hướng xử lý
+### Remediation Approach
 
-Tách phần ownership đã xác nhận khỏi phần quyền chưa review. Bổ sung đánh giá quyền hiệu lực, nhu cầu sửa IAM, điều kiện nhận quyền và các đường gián tiếp liên quan. Ghi các nghĩa vụ đã trễ, giao xử lý phát hiện và xem lại chu kỳ dựa trên mức rủi ro hiện tại.
+Separate confirmed ownership from unreviewed privileges. Add an evaluation of effective privileges, IAM-editing need, entitlement conditions, and related indirect paths. Record overdue obligations, assign finding remediation, and re-evaluate cadence based on current risk levels.
 
-Nếu quyền sửa IAM không thuộc nhiệm vụ phát hành, cần lập thay đổi giảm quyền với xác minh phù hợp. Nếu có nhu cầu riêng hợp lệ, mô tả nhiệm vụ và cơ chế kiểm soát tương ứng, thay vì giữ quyền rộng bằng một xác nhận chung.
+If IAM editing does not belong to release duties, create a privilege-reduction change with proper verification. If a separate valid need exists, document the task and corresponding controls instead of keeping broad privileges under one generic confirmation.
 
-## 17. Checklist thiết kế review frequency
+## 17. Review Frequency Design Checklist
 
-- Xác định rõ đối tượng và loại nội dung cần review.
-- Chọn chu kỳ dựa trên rủi ro, biến động và yêu cầu áp dụng.
-- Có sự kiện kích hoạt trước kỳ định kỳ.
-- Ghi quy tắc tính hạn, múi giờ và cách xử lý lịch cố định hoặc lịch từ lần hoàn tất.
-- Phân biệt dữ liệu mới, lần thử và lần review hợp lệ.
-- Có tiêu chí hoàn tất và cách thể hiện kết quả một phần.
-- Có reviewer, bên chuyển cấp và trách nhiệm xử lý dữ liệu thiếu.
-- Giữ hạn gốc và lịch sử quá hạn khi gia hạn hoặc hoàn tất muộn.
-- Tách review hoàn tất khỏi khắc phục đã được xác minh.
-- Đo bằng đơn vị, mẫu số và scope có thể đối chiếu.
+- Clearly define target objects and review content types.
+- Choose cadences based on risk, churn, and applicable requirements.
+- Establish trigger events prior to periodic cycles.
+- Document deadline calculation rules, timezones, and handling of fixed vs. completion-based schedules.
+- Distinguish fresh data, attempts, and valid completed reviews.
+- Define completion criteria and representation of partial results.
+- Designate reviewers, escalation contacts, and missing-data accountability.
+- Retain original deadlines and overdue history when extending or completing late.
+- Separate review completion from verified remediation.
+- Measure using auditable units, denominators, and scopes.
 
-Review frequency có giá trị khi giúp phát hiện sai lệch đúng lúc và buộc thông tin inventory, ownership cùng nhu cầu quyền được xem lại bằng bằng chứng. Lịch phù hợp kết hợp **chu kỳ theo rủi ro, sự kiện thay đổi và kết quả có thể truy vết**, thay vì chỉ tạo thêm ngày xác nhận trên danh mục.
+Review frequency delivers value when it catches drift on time and forces inventory, ownership, and privilege needs to be re-examined with evidence. Effective schedules combine **risk-based cadences, change events, and traceable outcomes**, rather than merely adding confirmation dates to a catalog.

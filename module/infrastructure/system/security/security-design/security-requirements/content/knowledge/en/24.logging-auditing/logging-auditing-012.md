@@ -1,121 +1,121 @@
 # Security configuration change
 
-## 1. Vì sao thay đổi cấu hình bảo mật cần audit riêng?
+## 1. Why do security configuration changes require dedicated audits?
 
-**Security configuration change** là thay đổi cấu hình có thể tác động tới cách hệ thống xác thực, phân quyền, bảo vệ dữ liệu, kiểm soát kết nối, phát hiện hoặc ứng phó sự cố. Thay đổi có thể đến từ người quản trị, pipeline triển khai, chính sách tự động hoặc thao tác khẩn cấp.
+A **security configuration change** is a configuration edit that can impact how the system authenticates, authorizes, protects data, controls connectivity, detects issues, or responds to incidents. Changes may originate from administrators, deployment pipelines, automated policies, or emergency operations.
 
-Trong chương Logging và audit, bài học tập trung vào bằng chứng của thay đổi: ai yêu cầu, ai được phép, nội dung và phạm vi nào đã được chấp thuận, trạng thái nào đã được lưu, thành phần nào thực sự áp dụng và kết quả kiểm chứng ra sao.
+In the Logging and Auditing chapter, this lesson focuses on change evidence: who requested it, who was authorized, which content and scope were approved, which state was stored, which components actually applied it, and what verification results showed.
 
-Ví dụ, tổ chức bật yêu cầu MFA cho các hành động đặc quyền. Kho cấu hình đã lưu phiên bản mới, nhưng một số instance vẫn dùng cache cũ. Một dòng `configuration updated successfully` không đủ chứng minh mọi đường thực thi đã giữ chính sách mới.
+For example, the organization enables an MFA requirement for privileged actions. The config store saved the new version, yet some instances still use stale caches. A single `configuration updated successfully` line does not prove every execution path enforces the new policy.
 
-[NIST SP 800-128](https://csrc.nist.gov/pubs/sp/800/128/upd1/final) đặt quản lý cấu hình có trọng tâm an toàn trong quá trình quản lý và giám sát rủi ro hệ thống. Với yêu cầu logging, điều đó có nghĩa phải nối quyết định thay đổi với trạng thái thực tế, thay vì chỉ đếm request quản trị thành công.
+[NIST SP 800-128](https://csrc.nist.gov/pubs/sp/800/128/upd1/final) situates security-focused configuration management within system risk management and monitoring. For logging requirements, that means linking change decisions to actual runtime state rather than merely counting successful admin requests.
 
-Mục tiêu của bài học là chuyển chuỗi này thành yêu cầu cụ thể, đo được và kiểm chứng được. Các tên field, generation, mục tiêu thời gian và cấu hình dưới đây thuộc hệ thống giả định, không phải giá trị bắt buộc áp dụng chung.
+This lesson turns that chain into concrete, measurable, and verifiable requirements. Field names, generations, timing targets, and configurations below belong to a hypothetical system, not universal mandatory values.
 
-## 2. Xác định những cấu hình thuộc phạm vi bảo mật
+## 2. Identifying configurations within security scope
 
-### 2.1. Không chỉ là file có chữ security
+### 2.1. More than files named "security"
 
-| Nhóm | Ví dụ thay đổi | Điều có thể bị tác động |
+| Group | Example changes | What can be impacted |
 |---|---|---|
-| Xác thực | Yêu cầu MFA, session policy, trust với identity provider | Điều kiện xác minh danh tính và duy trì phiên |
-| Phân quyền | Policy, rule, scope, điều kiện truy cập quản trị | Ai được làm gì trên tài nguyên nào |
-| Kết nối | Xác minh TLS, trust store, mạng được phép, endpoint tích hợp | Đối tác được tin cậy và đường dữ liệu |
-| Dữ liệu | Chính sách mã hóa, export, retention, nơi lưu/backup | Phạm vi bảo vệ và công bố dữ liệu |
-| Lớp API | Rate limit, giới hạn upload, field trả về, chế độ debug | Khả năng lạm dụng và rò rỉ thông tin |
-| Logging/detection | Event bắt buộc, audit sink, retention, rule cảnh báo | Khả năng tạo và sử dụng bằng chứng |
-| Vận hành | Feature flag, cấu hình deployment, quyền công cụ hỗ trợ | Mở đường tắt hoặc thay đổi kiểm soát thực thi |
+| Authentication | MFA requirements, session policies, identity provider trust | Identity verification and session maintenance conditions |
+| Authorization | Policies, rules, scopes, admin access conditions | Who can do what on which resources |
+| Connectivity | TLS verification, trust stores, allowed networks, integration endpoints | Trusted partners and data paths |
+| Data | Encryption, export, retention, storage/backup location policies | Data protection and disclosure scope |
+| API layer | Rate limits, upload limits, returned fields, debug modes | Abuse surface and information leakage |
+| Logging/detection | Mandatory events, audit sinks, retention, alert rules | Ability to produce and use evidence |
+| Operations | Feature flags, deployment configs, support-tool permissions | Opening bypasses or altering enforcement controls |
 
-Một feature flag được đặt tên nghiệp vụ vẫn có thể bỏ bước kiểm quyền. Do đó, phân loại theo tác động, không chỉ theo tên file hoặc tiền tố khóa.
+A feature flag with a business name can still skip an authorization check. Therefore, classify by impact rather than solely by filename or key prefix.
 
-Không phải mọi giá trị đều được phép xuất nguyên vào audit. Một endpoint nội bộ, trust policy hoặc danh sách tài nguyên có thể là thông tin nhạy cảm về kiến trúc dù không phải password.
+Not every value may appear raw in audits. Internal endpoints, trust policies, or resource lists can be sensitive architectural information even if they are not passwords.
 
-### 2.2. Bao phủ mọi đường thay đổi
+### 2.2. Covering every change path
 
-Phạm vi phải gồm giao diện quản trị, API, CLI, Git/deployment pipeline, cloud console, thay trực tiếp ở hạ tầng, biến môi trường, cấu hình runtime và automation. Nếu một đường có thể thay hiệu lực kiểm soát thì cần owner và cách tạo/đối soát bằng chứng.
+Scope must include admin UIs, APIs, CLIs, Git/deployment pipelines, cloud consoles, direct infrastructure edits, environment variables, runtime configs, and automation. If a path can alter control effectiveness, it needs an owner and evidence generation/reconciliation mechanisms.
 
-Commit trong repository có thể thể hiện nội dung dự kiến, nhưng chưa chứng minh nội dung đó đã được triển khai hoặc đang có hiệu lực. Chữ ký trên artifact hỗ trợ xác minh nguồn/toàn vẹn trong mô hình thích hợp, không tự chứng minh thay đổi đã được phép theo đúng rủi ro và phạm vi nghiệp vụ.
+A repository commit expresses intended content, not that the content was deployed or is active. Artifact signatures aid source/integrity verification under suitable models, yet do not prove a change was authorized for specific risks and business scopes.
 
-## 3. Mô hình đe dọa và câu hỏi điều tra
+## 3. Threat model and investigative questions
 
-| Mã | Tình huống | Hậu quả cần hạn chế |
+| Code | Situation | Consequence to limit |
 |---|---|---|
-| R1 | Người hoặc workload sửa cấu hình ngoài nhiệm vụ/scope | Làm yếu hoặc mở rộng kiểm soát trái phép |
-| R2 | Phê duyệt một nội dung nhưng áp nội dung khác | Vượt quy trình bằng thay payload sau duyệt |
-| R3 | Lưu desired state được coi như mọi instance đã áp dụng | Kết luận sai về mức bảo vệ đang hoạt động |
-| R4 | Diff, snapshot hoặc request log có secret/dữ liệu quá mức | Audit trở thành nguồn rò rỉ |
-| R5 | Thay trực tiếp, override, cấu hình cũ hoặc rollback không được phát hiện | Drift và khôi phục điều kiện không còn an toàn |
-| R6 | Thay cấu hình logging để che chính hành động thay đổi | Mất bằng chứng và tạo điểm mù |
-| R7 | Retry, cạnh tranh hoặc sai thứ tự làm ghi đè/hội tụ sai | Cấu hình ngoài dự định hoặc lịch sử không khớp |
-| R8 | Ngoại lệ khẩn cấp không hết hạn hoặc automation bị nhầm là actor con người | Đặc quyền tồn tại kéo dài và khó quy trách nhiệm |
+| R1 | Human or workload alters configs outside duty/scope | Weakening or expanding controls without authorization |
+| R2 | Approving one content set while applying another | Bypassing workflow by modifying payloads post-approval |
+| R3 | Treating saved desired state as applied across all instances | False conclusions about active protection levels |
+| R4 | Diffs, snapshots, or request logs hold secrets/excessive data | Audits become leakage sources |
+| R5 | Direct edits, overrides, stale configs, or undetected rollbacks | Drift and restoring insecure conditions |
+| R6 | Modifying logging configs to conceal the change itself | Loss of evidence and creation of blind spots |
+| R7 | Retries, races, or out-of-order events cause wrong overwrites/convergence | Unintended configs or mismatched history |
+| R8 | Emergency exceptions never expire or automation mistaken for human actors | Long-lived privileges and difficult accountability |
 
-Một cuộc điều tra cần trả lời được:
+An investigation must answer:
 
-1. Ai khởi tạo, ai phê duyệt, workload nào thực thi và quyền nào được dùng?
-2. Thay đổi nhắm tới môi trường, tenant, service và tập thành phần nào?
-3. Phiên bản nào trước/sau, nội dung an toàn nào đã đổi và tài liệu kiểm chứng ở đâu?
-4. Đây là đề xuất, source commit, bắt đầu rollout hay đã xác nhận hiệu lực?
-5. Thành phần nào chưa áp dụng, lỗi, mất liên lạc hoặc bị override?
-6. Có rollback, ngoại lệ, drift hoặc tác động tiếp theo nào cần xem xét không?
+1. Who initiated, who approved, which workload executed, and which permissions were used?
+2. Which environment, tenant, service, and component set did the change target?
+3. What were the before/after versions, what safe content changed, and where is verification documentation?
+4. Is this a proposal, source commit, rollout start, or confirmed effectiveness?
+5. Which components have not applied it, failed, went unreachable, or were overridden?
+6. Are there rollbacks, exceptions, drift, or downstream impacts to examine?
 
-Audit phải công bố giới hạn của bằng chứng. Một actor ID gắn với phiên đã xác thực không tự chứng minh một con người cụ thể không bị chiếm phiên hay dùng chung credential.
+Audits must disclose evidence limits. An actor ID bound to an authenticated session does not prove a specific human was free from session hijacking or credential sharing.
 
-## 4. Phân biệt trạng thái mong muốn, đã lưu và có hiệu lực
+## 4. Distinguishing desired, stored, and effective state
 
-### 4.1. Ba loại trạng thái không thể gộp
+### 4.1. Three states that cannot be merged
 
-| Trạng thái | Ý nghĩa | Bằng chứng minh họa |
+| State | Meaning | Illustrative evidence |
 |---|---|---|
-| Proposed/approved state | Nội dung dự kiến và nội dung được phép | Change request, policy, approval gắn với artifact/scope |
-| Committed desired state | Nguồn có thẩm quyền đã lưu generation mới | Revision/transaction tại kho cấu hình |
-| Effective state | Thành phần thực thi đang dùng cấu hình tương ứng | Quan sát runtime, xác nhận applier và phép kiểm hành vi phù hợp |
+| Proposed/approved state | Intended and authorized content | Change request, policy, approval bound to artifact/scope |
+| Committed desired state | Authoritative source saved the new generation | Revision/transaction at the config store |
+| Effective state | Executing components enforce the corresponding config | Runtime observations, applier confirmations, and behavioral probes |
 
-Event HTTP thành công của control plane thường chỉ chứng minh mốc theo contract API đó. Không mặc định rằng cache, replica, job, gateway hoặc các instance đã chuyển cùng lúc.
+Control-plane HTTP success events typically confirm only milestones per that API contract. Never assume caches, replicas, jobs, gateways, or instances all switched simultaneously.
 
-Cũng cần phân biệt target đã nhận artifact, đã nạp thành công và đã thực thi đúng kiểm soát. Một acknowledgment “downloaded” chưa phải phép kiểm hành vi.
+Also distinguish targets receiving artifacts, loading them successfully, and enforcing controls accurately. A "downloaded" acknowledgment is not a behavioral check.
 
-### 4.2. Event catalog theo vòng đời
+### 4.2. Lifecycle event catalog
 
-| Sự kiện minh họa | Điều kiện và ý nghĩa |
+| Illustrative event | Condition and meaning |
 |---|---|
-| `SECURITY_CONFIG_CHANGE_REQUESTED` | Nhận đề xuất và scope được nhận diện |
-| `SECURITY_CONFIG_CHANGE_REJECTED` | Từ chối vì quyền, điều kiện hoặc validation |
-| `SECURITY_CONFIG_CHANGE_APPROVED` | Nội dung và phạm vi cụ thể được chấp thuận |
-| `SECURITY_CONFIG_SOURCE_COMMITTED` | Generation mới đã được lưu ở nguồn có thẩm quyền |
-| `SECURITY_CONFIG_ROLLOUT_STARTED` | Bắt đầu áp dụng tới target set |
-| `SECURITY_CONFIG_TARGET_STATUS_CHANGED` | Một target có trạng thái mới, gồm lỗi/chưa xác định |
-| `SECURITY_CONFIG_EFFECT_VERIFIED` | Có bằng chứng hiệu lực theo phạm vi đã khai báo |
-| `SECURITY_CONFIG_DRIFT_DETECTED` | Quan sát khác trạng thái được phép/mong muốn |
-| `SECURITY_CONFIG_ROLLBACK_REQUESTED` | Có quyết định đưa nội dung về baseline được chọn |
-| `SECURITY_CONFIG_EXCEPTION_STATUS_CHANGED` | Ngoại lệ được cấp, hết hạn, thu hồi hoặc gia hạn |
+| `SECURITY_CONFIG_CHANGE_REQUESTED` | Proposal and recognized scope received |
+| `SECURITY_CONFIG_CHANGE_REJECTED` | Denied due to permissions, preconditions, or validation |
+| `SECURITY_CONFIG_CHANGE_APPROVED` | Specific content and scope approved |
+| `SECURITY_CONFIG_SOURCE_COMMITTED` | New generation stored at authoritative source |
+| `SECURITY_CONFIG_ROLLOUT_STARTED` | Application to target set initiated |
+| `SECURITY_CONFIG_TARGET_STATUS_CHANGED` | A target reached a new state, including failure/indeterminate |
+| `SECURITY_CONFIG_EFFECT_VERIFIED` | Effectiveness evidence exists within declared scope |
+| `SECURITY_CONFIG_DRIFT_DETECTED` | Observation diverges from permitted/desired state |
+| `SECURITY_CONFIG_ROLLBACK_REQUESTED` | Decision made to revert content to chosen baseline |
+| `SECURITY_CONFIG_EXCEPTION_STATUS_CHANGED` | Exception granted, expired, revoked, or extended |
 
-Tên event là lựa chọn minh họa. Catalog thực tế có thể gộp bằng một state machine và nhiều event, miễn không làm mất ý nghĩa từng mốc.
+Event names are illustrative choices. Real catalogs may consolidate via one state machine and multiple events, provided individual milestone meanings stay intact.
 
-### 4.3. Định nghĩa hoàn tất theo phạm vi
+### 4.3. Defining completion by scope
 
-Một rollout cần target set, điều kiện thành công và cách xử lý thành phần chưa biết. Không ghi “hoàn tất toàn hệ thống” nếu mới kiểm một canary instance.
+A rollout needs a target set, success criteria, and handling for indeterminate components. Never log "system-wide complete" after verifying only one canary instance.
 
-Nếu target set thay đổi do autoscaling hoặc phục hồi node, cần quy tắc cho thành phần mới trước khi nhận traffic. Không để một rollout đã đóng trở thành lý do bỏ kiểm generation của node được thêm sau đó.
+If the target set shifts due to autoscaling or node recovery, establish rules for new components before they take traffic. Never let a closed rollout justify skipping generation checks on nodes added later.
 
-## 5. Schema audit và diff an toàn
+## 5. Audit schema and safe diffs
 
-### 5.1. Metadata cần có
+### 5.1. Metadata to include
 
-| Nhóm | Trường minh họa | Nguồn tin cậy |
+| Group | Illustrative fields | Trusted source |
 |---|---|---|
-| Nhận diện | Event ID, change ID, schema version | Cơ chế cấp ID và replay có kiểm soát |
-| Chủ thể | Initiator, executor, approver, delegation reference | Context xác thực/phân quyền và approval thực tế |
-| Phạm vi | Service, environment, tenant, target set reference | Nguồn inventory và scope được duyệt |
-| Phiên bản | Previous generation, new generation, artifact reference | Trạng thái nguồn và vật phẩm thật được dùng |
-| Thay đổi | Safe path, loại thay đổi, giá trị đã được phép | Projection theo allowlist, không dump nguyên cấu hình |
-| Kết quả | Lifecycle stage, outcome, reason code | Bằng chứng tại mốc tương ứng |
-| Policy | Rule/version, approval/exception reference | Policy thực sự có hiệu lực |
-| Thời gian | Occurred, observed, thời hạn ngoại lệ nếu có | Nguồn đồng hồ/collector và quy tắc đã công bố |
-| Liên kết | Request, workflow, deployment, verification reference | Context được tạo hoặc xác minh |
+| Identification | Event ID, change ID, schema version | Controlled ID issuance and replay mechanisms |
+| Subject | Initiator, executor, approver, delegation reference | Actual auth/authz context and approvals |
+| Scope | Service, environment, tenant, target set reference | Inventory sources and approved scope |
+| Version | Previous generation, new generation, artifact reference | Source state and real artifacts used |
+| Change | Safe path, change type, permitted values | Allowlisted projection; never dump raw config |
+| Outcome | Lifecycle stage, outcome, reason code | Evidence at corresponding milestone |
+| Policy | Rule/version, approval/exception reference | Policy actually in effect |
+| Time | Occurred, observed, exception expiry if any | Declared clock/collector sources and rules |
+| Correlation | Request, workflow, deployment, verification reference | Created or verified context |
 
-Thiếu trạng thái trước không được tự điền bằng một cache đã cũ rồi coi như đã biết. Event phải biểu diễn chưa có before-state đáng tin hoặc dẫn tới nguồn đối soát phù hợp.
+Missing prior state must not be filled in from a stale cache and treated as known. Events must express unreliable/missing before-states or point to suitable reconciliation sources.
 
-### 5.2. Ví dụ source commit
+### 5.2. Source commit example
 
 ```json
 {
@@ -149,47 +149,47 @@ Thiếu trạng thái trước không được tự điền bằng một cache �
 }
 ```
 
-Đây là dữ liệu giả. `SUCCESS` chỉ nói source commit thành công, không có nghĩa mọi verifier đã yêu cầu MFA. `safeChanges` chỉ chứa field được phép công bố trong kho audit có mức bảo vệ phù hợp.
+This is synthetic data. `SUCCESS` asserts only that source commit succeeded, not that every verifier requires MFA yet. `safeChanges` contains only fields permitted for disclosure in an appropriately protected audit store.
 
-Một event hiệu lực có thể giữ generation, target scope, số target được xác minh, số chưa xác định và verification reference. Không cần chép toàn bộ cấu hình của từng instance vào event.
+Effectiveness events may keep generation, target scope, verified target count, indeterminate count, and verification reference. Copying every instance's entire configuration into events is unnecessary.
 
-### 5.3. Không log secret qua diff hoặc digest
+### 5.3. Do not log secrets via diffs or digests
 
-Không ghi password, API secret, private key, raw token, connection string có secret hoặc blob request/response cấu hình. Thay secret có thể được biểu diễn bằng tham chiếu/version phù hợp, còn vật liệu bí mật đi qua cơ chế quản lý secret riêng.
+Never log passwords, API secrets, private keys, raw tokens, secret-bearing connection strings, or configuration request/response blobs. Secret changes can be represented via appropriate references/versions while secret material travels through dedicated secret-management mechanisms.
 
-Một hash công khai của một cấu hình chứa giá trị bí mật dễ đoán có thể giúp thử ứng viên; không mặc định dùng hash toàn blob chứa secret như một dấu vết audit vô hại. Có thể dùng version/opaque reference hoặc digest của artifact không chứa secret theo thiết kế được duyệt.
+A public hash of a config containing guessable secret values can assist candidate guessing; never assume hashing a whole secret-bearing blob yields a harmless audit trace. Use version/opaque references or digests of secret-free artifacts per approved design.
 
-Ví dụ, tài liệu [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) phân biệt mức metadata với mức có request/response body, và minh họa ghi metadata cho một số thay đổi secret/configmap. Đây là ví dụ về lựa chọn mức dữ liệu, không phải policy đủ cho mọi cluster hoặc hệ thống.
+For example, [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) distinguishes Metadata levels from Request/Response body levels and illustrates metadata-only logging for secret/configmap changes. This exemplifies choosing data levels, not a complete policy for every cluster or system.
 
-Phần cấu hình đầy đủ, nếu cần lưu để review/phục hồi, phải ở kho có quyền, mã hóa, retention và kiểm soát export tương ứng. Không coi một audit sink thông thường là kho secret.
+Full configurations, if stored for review or recovery, belong in stores with matching permissions, encryption, retention, and export controls. Never treat routine audit sinks as secret stores.
 
-## 6. Phê duyệt phải gắn với đúng nội dung và quyền
+## 6. Approvals must bind to exact content and authority
 
-### 6.1. Xác minh người và workload theo vai trò
+### 6.1. Verifying humans and workloads by role
 
-Initiator là người hoặc hệ thống yêu cầu; executor có thể là pipeline; approver là chủ thể quyết định cho phép theo profile. Không ghi mọi thứ dưới một actor chung là `admin` hoặc chỉ ghi service account làm mất dấu người khởi tạo.
+Initiator is the requesting human or system; executor may be a pipeline; approver is the subject authorizing per profile. Never log everything under a generic `admin` actor or record only a service account losing the initiator.
 
-Cần phân quyền theo nhóm cấu hình, môi trường, tenant và mức rủi ro. Có quyền deploy một service không tự đồng nghĩa có quyền tắt kiểm toán hoặc sửa trust của toàn tổ chức.
+Authorize by config group, environment, tenant, and risk level. Permission to deploy a service does not mean permission to disable auditing or alter org-wide trust.
 
-Policy có thể yêu cầu xác thực tăng cường, người duyệt độc lập hoặc giới hạn giờ/phạm vi cho thay đổi nhạy cảm. Các điều kiện này phải được hệ thống thực thi và ghi bằng chứng, không chỉ tồn tại trong một checkbox tự khai.
+Policy may require step-up authentication, independent approvers, or time/scope bounds for sensitive changes. These conditions must be enforced and evidenced by the system, not merely reside in a self-declared checkbox.
 
-### 6.2. Ngăn thay đổi nội dung sau khi duyệt
+### 6.2. Preventing content alteration post-approval
 
-Approval nên gắn với nội dung/artifact, target scope, expected generation, thời hạn và điều kiện liên quan. Nếu payload, scope hoặc precondition quan trọng đổi, phải đánh giá lại theo policy.
+Approvals should bind to content/artifacts, target scope, expected generation, expiration, and relevant preconditions. If payloads, scope, or key preconditions change, re-evaluate per policy.
 
-Một ticket đã được duyệt cho môi trường thử nghiệm không được tái sử dụng để đổi production. Một approval cho bật MFA không được dùng để tắt nó bằng cách sửa request sau đó.
+A ticket approved for staging must not be reused to modify production. An approval to enable MFA must not be used to disable it by editing the request afterward.
 
-Không log nguyên bearer approval token hoặc vật phẩm có thể được dùng lại để thực thi. Audit giữ approval reference và metadata đủ điều tra, còn bằng chứng nhạy cảm ở vùng được bảo vệ.
+Never log raw bearer approval tokens or reusable execution artifacts. Audits keep approval references and sufficient investigative metadata while sensitive proofs stay in protected areas.
 
-### 6.3. Validation không thay thế authorization
+### 6.3. Validation does not replace authorization
 
-Cấu hình đúng schema vẫn có thể không được phép, ví dụ một giá trị hợp lệ về kiểu nhưng làm yếu kiểm soát ngoài policy. Cần kiểm cả nội dung, tác động và quyền của người thực hiện.
+Schema-valid configs can still be unauthorized—such as a type-valid value weakening controls outside policy. Check content, impact, and actor permissions.
 
-Nếu dùng chính sách tự động, cần ghi policy/rule version và nguồn context. Một verdict do client tự gửi không phải bằng chứng rằng thay đổi đã được kiểm.
+When using automated policies, log policy/rule versions and context sources. A client-sent verdict is not proof that the change was checked.
 
-## 7. Gắn source commit với bằng chứng bền vững
+## 7. Binding source commits to durable evidence
 
-Ghi event trước commit có thể tạo lịch sử thành công giả. Ghi sau commit bằng thao tác riêng có thể mất event khi process chết. Khi trạng thái cấu hình và outbox cùng phạm vi transaction được hỗ trợ, có thể dùng mẫu:
+Logging events before commit can create false success history. Logging after commit via separate operations risks losing events on process crashes. When config state and outboxes share supported transaction scopes, patterns like this work:
 
 ```text
 verify change authorization and approval binding
@@ -207,19 +207,19 @@ start or continue rollout using the committed generation
 record target outcomes and effect verification separately
 ```
 
-Mã giả mô tả tính nhất quán ở nguồn, không bảo đảm một transaction xuyên mọi node và provider. Nếu nguồn là dịch vụ ngoài, cần cơ chế change journal, operation reference, sự kiện control plane hoặc đối soát theo contract của nguồn đó.
+This pseudocode describes consistency at the source, not a transaction spanning all nodes and providers. If the source is an external service, use change journals, operation references, control-plane events, or reconciliation per that source's contract.
 
-Khi mất xác nhận commit, giữ trạng thái chưa xác định và kiểm nguồn có thẩm quyền. Không thử lại mù quáng rồi tạo nhiều generation hoặc ghi đè một thay đổi mới của người khác.
+When commit confirmation is lost, retain an indeterminate state and inspect the authoritative source. Never retry blindly, creating extra generations or overwriting someone else's new change.
 
-Retry cùng event phải giữ Event ID và thời điểm nguồn. Thay đổi mới hoặc rollback có ý nghĩa mới cần change ID/generation tương ứng, không chỉ phát lại một event cũ rồi coi là đã hoàn tất tác động mới.
+Retrying the same event keeps its Event ID and source timestamp. New changes or rollbacks carrying new intent need matching change IDs/generations rather than replaying old events to claim new effects completed.
 
-## 8. Kiểm chứng hiệu lực trên hệ thống phân tán
+## 8. Verifying effectiveness across distributed systems
 
-### 8.1. Theo dõi từng target và nguồn cấu hình hiệu lực
+### 8.1. Tracking individual targets and effective config sources
 
-Một generation có thể được lưu nhưng chưa có hiệu lực vì cache, reload lỗi, cần restart, override bằng biến môi trường hoặc code đang dùng default khác. Audit cần liên kết với trạng thái cấu hình đã được phân giải tại điểm thực thi, không chỉ với file được gửi đi.
+A generation may be saved yet remain ineffective due to caches, reload errors, restart needs, environment-variable overrides, or code using different defaults. Audits must link to resolved config state at enforcement points, not merely dispatched files.
 
-Mỗi target có thể có trạng thái:
+Each target may hold statuses such as:
 
 ```text
 PENDING
@@ -230,162 +230,162 @@ FAILED
 UNKNOWN
 ```
 
-Các trạng thái cần định nghĩa theo hệ thống. `LOADED` không tự là `VERIFIED`. Nếu target mất liên lạc, giữ `UNKNOWN`; không tự coi nó là thành công hoặc loại khỏi mẫu số để rollout đạt 100%.
+Statuses require system-specific definitions. `LOADED` does not automatically mean `VERIFIED`. If targets go unreachable, preserve `UNKNOWN`; never treat them as successful or drop them from denominators to report 100% rollout.
 
-Cần biết tập target được kỳ vọng và nguồn inventory. Một bản ghi “3 target thành công” chưa đủ nếu không biết còn bao nhiêu target hoặc entry point phục vụ cùng chức năng.
+Know expected target sets and inventory sources. Recording "3 targets succeeded" is insufficient if you do not know how many targets or entry points serve that function.
 
-### 8.2. Dùng phép kiểm phù hợp với thay đổi
+### 8.2. Using checks tailored to the change
 
-Với ví dụ bật MFA cho hành động đặc quyền, bằng chứng có thể gồm projection an toàn của cấu hình hiệu lực và phép kiểm được kiểm soát: hành động phù hợp bị từ chối khi thiếu bằng chứng MFA, được xử lý đúng khi đủ điều kiện.
+For enabling MFA on privileged actions, evidence may combine safe projections of effective configs with controlled checks: the targeted action is denied without MFA proof and handled accurately when conditions are met.
 
-Phép kiểm phải có scope, tài khoản thử nghiệm và hành động không gây tác động trái phép. Không bật/tắt kiểm soát production tùy ý chỉ để tạo một dashboard xanh.
+Checks need scopes, test accounts, and non-disruptive test actions. Never toggle production controls arbitrarily just to turn a dashboard green.
 
-Một target báo đã đọc generation mới có thể vẫn thực thi code cũ không dùng field đó. Vì vậy, tùy mức rủi ro, cần nối artifact, deployment version, runtime state và hành vi kiểm soát.
+A target reporting it read the new generation may still run older code ignoring that field. Thus, depending on risk, link artifacts, deployment versions, runtime states, and control behavior.
 
-### 8.3. Ngân sách hội tụ và hành vi khi quá hạn
+### 8.3. Convergence budgets and timeout behavior
 
-Ví dụ yêu cầu kỹ thuật:
+Example engineering requirement:
 
-> Sau source commit tại T0, mọi entry point trong target set phải thực thi yêu cầu MFA mới trong tối đa 2 phút. Target không đáp ứng phải bị xử lý theo policy, chẳng hạn chưa được phục vụ hành động đặc quyền liên quan, và rollout không được đánh dấu hoàn tất.
+> After source commit at T0, every entry point in the target set must enforce the new MFA requirement within at most 2 minutes. Non-compliant targets must be handled per policy—such as pausing service for the relevant privileged actions—and the rollout must not be marked complete.
 
-Hai phút là mục tiêu giả định. Nó chỉ khả thi nếu có cơ chế phân phối, kiểm trạng thái và hạn chế đường phục vụ chưa hội tụ. Một event `ROLLOUT_STARTED` không đáp ứng yêu cầu này.
+Two minutes is a hypothetical target. It is feasible only with distribution, status-checking, and restriction mechanisms for unconverged paths. A `ROLLOUT_STARTED` event does not satisfy this requirement.
 
-Phải nêu cách xử lý request đang chạy và các phiên/caches liên quan. Một cấu hình được bật cho request mới không tự hủy mọi thao tác đã bắt đầu trước đó.
+Specify handling for in-flight requests and related sessions/caches. Enabling configs for new requests does not automatically abort already-started operations.
 
-Khi có node mới hoặc node khôi phục, cần xác nhận generation/policy được phép trước khi nhận traffic thuộc scope. Không giới hạn bảo đảm vào những node đã tồn tại lúc rollout đầu tiên.
+When new or recovered nodes join, verify permitted generations/policies before serving scoped traffic. Never limit guarantees only to nodes existing during initial rollout.
 
-## 9. Drift, rollback và automation cũng là thay đổi cần audit
+## 9. Drift, rollbacks, and automation are also auditable changes
 
-### 9.1. Drift là khác biệt so với trạng thái nào?
+### 9.1. Drift is divergence from which state?
 
-Drift cần một baseline/desired state được xác định rõ và một quan sát thực tế có thời điểm, nguồn và mức tin cậy. Cần phân biệt “khác bản file gần nhất” với “khác cấu hình hiệu lực được phép”.
+Drift requires a clearly defined baseline/desired state and an actual observation with timestamp, source, and confidence. Distinguish "differs from latest file" from "differs from permitted effective configuration."
 
-Nguồn khác biệt có thể gồm thay trực tiếp trên console, override runtime, default sau nâng cấp, nội dung cũ sau restore hoặc rollout không hội tụ. Không mặc định mọi drift là tấn công; nó là tín hiệu cần đánh giá.
+Divergence sources include direct console edits, runtime overrides, post-upgrade defaults, stale post-restore content, or unconverged rollouts. Never assume every drift is an attack; it is a signal for evaluation.
 
-Event drift nên giữ target, expected generation, observed reference hoặc safe projection, thời điểm quan sát và reason nếu biết. Không sao chép toàn bộ môi trường hoặc secret để chứng minh có khác biệt.
+Drift events should hold target, expected generation, observed reference or safe projection, observation time, and reason if known. Never copy entire environments or secrets just to prove divergence.
 
-Nếu không xác định được ai đã thay trực tiếp, phải ghi actor chưa biết và bằng chứng quan sát. Không tự gán người đang trực ca làm actor để hoàn thiện field.
+If direct editors cannot be identified, record unknown actor and observed evidence. Never assign the on-call engineer automatically just to populate fields.
 
-### 9.2. Rollback là một thay đổi mới
+### 9.2. Rollback is a new change
 
-Rollback cần change ID hoặc quan hệ `rollbackOf`, người quyết định, baseline được chọn, lý do và kết quả mới. Nội dung cũ có thể được dùng lại, nhưng generation vận hành nên thể hiện lần áp dụng mới theo contract của hệ thống.
+Rollbacks need change IDs or `rollbackOf` links, decision-makers, chosen baselines, reasons, and new outcomes. Old content may be reused, yet operational generations should reflect the new application per system contracts.
 
-Ví dụ: generation 18 gặp vấn đề; quyết định quay về nội dung baseline 17 được thực hiện bằng generation 19, có liên kết tới thay đổi gốc. Điều này giúp phân biệt một rollback được phép với một thông điệp cũ đang bị replay.
+For example: generation 18 hits issues; deciding to revert to baseline 17's content executes as generation 19, linked to the original change. This separates an authorized rollback from an old message being replayed.
 
-Không mặc định baseline trước luôn an toàn theo policy hiện tại. Nếu nó chứa điều kiện đã bị cấm hoặc đã được sửa vì lỗ hổng, phải đánh giá lại phương án phục hồi. “Khôi phục tính sẵn sàng” không tự cho phép làm yếu mọi kiểm soát.
+Never assume prior baselines remain safe under current policies. If they hold now-banned settings or patched vulnerabilities, re-evaluate recovery options. "Restoring availability" does not automatically permit weakening controls.
 
-Sau rollback vẫn cần kiểm chứng hiệu lực, xử lý target chưa hội tụ và ghi kết quả. Không chỉ ghi đã phát lệnh rollback rồi đóng sự cố.
+Post-rollback still requires verifying effectiveness, handling unconverged targets, and recording outcomes. Never log rollback command dispatch and close the incident.
 
-### 9.3. Automation phải có dấu vết riêng
+### 9.3. Automation must leave its own trail
 
-Một controller có thể tự sửa drift theo policy đã được duyệt. Audit nên ghi workload thực thi, rule/version, target và kết quả. Không gán một con người là actor chỉ vì họ từng tạo policy cho controller.
+A controller may auto-remediate drift under approved policies. Audits should log executing workload, rule/version, target, and outcome. Never assign a human as actor solely because they once authored the controller's policy.
 
-Khi automation và thao tác thủ công cạnh tranh, cần version/precondition phù hợp để tránh ghi đè ngoài dự định. Sự kiện đến sai thứ tự không được tự đưa target về trạng thái cũ trái desired generation.
+When automation and manual operations race, use versions/preconditions to avoid unintended overwrites. Out-of-order events must never revert targets to stale states violating desired generation.
 
-Việc tự sửa thành công không xóa bằng chứng drift trước đó. Nếu không, lịch sử sẽ không giải thích được khoảng thời gian hệ thống từng khác baseline.
+Successful self-healing does not erase earlier drift evidence. Otherwise, history cannot explain intervals where systems diverged from baselines.
 
-## 10. Khi thay đổi nhắm vào chính logging và detection
+## 10. When changes target logging and detection themselves
 
-### 10.1. Ngăn thay kiểm soát để che mất dấu vết
+### 10.1. Preventing control edits to conceal traces
 
-Tắt event bắt buộc, đổi audit sink, hạ retention, thêm bộ lọc drop hoặc vô hiệu rule phát hiện đều có tác động an toàn. Chúng phải có catalog, quyền và nguồn bằng chứng phù hợp.
+Disabling mandatory events, altering audit sinks, lowering retention, adding drop filters, or disabling detection rules all impact security. They require catalogs, permissions, and suitable evidence sources.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#customizable-logging) đề cập quản lý thay đổi mức/phạm vi logging và khả năng kiểm tra cấu hình. Trong thiết kế cụ thể, cần giữ bằng chứng của chính thay đổi này bằng đường không bị thao tác đó tùy ý xóa bỏ.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#customizable-logging) discusses managing logging level/scope changes and inspecting configs. Concrete designs must preserve evidence of those changes via paths not arbitrarily erasable by those very operations.
 
-Một event “audit disabled” được gửi duy nhất tới sink vừa bị tắt có thể không còn tồn tại để điều tra. Cần xem xét control-plane journal, nguồn quan sát độc lập hoặc cơ chế bảo vệ thích hợp, cùng giới hạn tin cậy của từng nguồn.
+An "audit disabled" event sent solely to the newly disabled sink may vanish before investigation. Consider control-plane journals, independent observation sources, or suitable protections alongside per-source trust limits.
 
-### 10.2. Không coi cấu hình khác là đủ để chứng minh audit còn hoạt động
+### 10.2. Do not assume config diffs prove audits still work
 
-Sau thay policy log, cần kiểm một synthetic event hoặc một hành động kiểm soát có thể truy vết qua các chặng phù hợp: tạo record, nhận, lưu, truy vấn và rule cần thiết. Việc file policy hợp lệ không chứng minh pipeline thực sự nhận được event.
+After log-policy changes, test a synthetic event or traceable control action across relevant stages: creation, receipt, storage, query, and required rules. Valid policy files do not prove pipelines actually receive events.
 
-Cần quan sát source health, backlog, schema rejection và nguồn im lặng. Đường cảnh báo mất audit không nên chỉ phụ thuộc vào chính phần đang bị vô hiệu.
+Monitor source health, backlogs, schema rejections, and silent sources. Alert paths for audit loss must not depend solely on the disabled component itself.
 
-Giữ quyền thay policy audit, xóa lịch sử và quản lý nơi lưu ở phạm vi phù hợp. Chỉ đổi tên role không tạo phân tách nếu cùng một chủ thể có thể tự cấp mọi quyền đó.
+Keep audit-policy edit, history deletion, and store management rights appropriately scoped. Merely renaming roles creates no separation if one subject can grant themselves all those rights.
 
-### 10.3. Toàn vẹn không đồng nghĩa đầy đủ
+### 10.3. Integrity does not equal completeness
 
-Hash/chữ ký hỗ trợ phát hiện thay đổi record trong mô hình thích hợp, không tự chứng minh mọi thao tác đã được tạo event. Nếu nguồn, khóa hoặc toàn bộ đường thu thập bị chiếm, cần nêu giới hạn của bằng chứng và dùng các nguồn đối soát phù hợp.
+Hashes/signatures aid detecting record tampering under suitable models, not proving every action generated events. If sources, keys, or entire collection paths are compromised, state evidence limits and use appropriate reconciliation sources.
 
-Không gắn nhãn “không thể chối bỏ” chỉ vì log có timestamp, username và một hash. Mức tin cậy phụ thuộc vào danh tính, khóa, quyền quản trị và ngữ nghĩa event đã được bảo vệ tới đâu.
+Never label logs "non-repudiable" simply because they hold timestamps, usernames, and a hash. Trust depends on how thoroughly identities, keys, admin privileges, and event semantics are protected.
 
-## 11. Ngoại lệ khẩn cấp và hành vi khi phụ thuộc lỗi
+## 11. Emergency exceptions and dependency failure behavior
 
-### 11.1. Break glass cần phạm vi và thời hạn
+### 11.1. Break-glass needs scope and expiration
 
-Một ngoại lệ có thể cần initiator, người cấp quyền, cấu hình được phép thay, target, lý do, thời điểm bắt đầu/kết thúc và điều kiện hoàn nguyên. Ticket là một tham chiếu công việc, không tự là quyền thực hiện.
+Exceptions may require initiator, authorizer, editable config subset, target, reason, start/end times, and reversion conditions. Tickets are work references, not execution authority.
 
-Không để người thao tác tự mở rộng field, môi trường hoặc thời hạn ngoài profile đã được cấp. Gia hạn là quyết định mới cần bằng chứng; không thay thời gian trong record cũ để che việc ngoại lệ đã hết hạn.
+Never let operators expand fields, environments, or durations beyond granted profiles. Extensions are new decisions requiring evidence; never edit timestamps in old records to hide expired exceptions.
 
-Hết hạn quyền break glass không chắc tự hoàn nguyên cấu hình đã áp dụng. Policy cần nói rõ có khôi phục không, ai thực hiện, baseline nào và cách kiểm chứng. Hai mốc “quyền thao tác đã hết hạn” và “kiểm soát đã được đưa về trạng thái yêu cầu” phải được theo dõi riêng.
+Expiring break-glass rights does not necessarily revert applied configs. Policy must clarify whether reversion occurs, who executes it, which baseline applies, and verification. Track "edit privileges expired" and "controls returned to required state" separately.
 
-### 11.2. Không áp một quy tắc lỗi cho mọi loại thay đổi
+### 11.2. Do not apply one failure rule to all change types
 
-| Tình huống | Hành vi cần đặc tả |
+| Situation | Behavior to specify |
 |---|---|
-| Thay đổi làm yếu kiểm soát nhưng thiếu quyền/approval hoặc record nguồn bắt buộc | Không thực hiện/không xác nhận hoàn tất ngoài policy |
-| Collector tập trung lỗi nhưng journal nguồn còn bền vững | Có thể tiếp tục trong giới hạn được duyệt, giữ backlog và cảnh báo |
-| Thắt chặt khẩn cấp để chặn truy cập đang nguy hiểm | Có đường được ủy quyền và bằng chứng dự phòng phù hợp, không bỏ audit tùy ý |
-| Rollout một phần hoặc mất phản hồi target | Giữ trạng thái chưa hoàn tất; áp biện pháp bảo vệ scope và đối soát |
-| Policy/rule không tải được hoặc context không đủ tin cậy | Không coi thiếu thông tin là một chấp thuận thay đổi |
+| Control-weakening change lacking permissions/approvals or mandatory source record | Never execute/confirm completion outside policy |
+| Central collector fails while source journal remains durable | May continue within approved bounds, holding backlogs and alerting |
+| Emergency tightening to block active dangerous access | Authorized path with suitable fallback evidence; never skip audits arbitrarily |
+| Partial rollout or lost target responses | Retain incomplete state; apply scope protections and reconciliation |
+| Policy/rules fail to load or untrusted context | Never treat missing info as change approval |
 
-Không nên vô tình ngăn mọi hành động chặn khẩn cấp chỉ vì một kho log tập trung đang ngừng hoạt động. Thiết kế cần chuẩn bị đường ghi nhận/đối soát và thẩm quyền phù hợp trước sự cố, không tạo bypass bất kỳ lúc nào có lỗi.
+Avoid accidentally blocking all emergency defensive actions simply because a central log store is down. Prepare recording/reconciliation paths and authority before incidents rather than creating ad-hoc bypasses on every error.
 
-Nếu không thực hiện được thay đổi bảo vệ cần thiết, phải thể hiện trạng thái thật và chuyển owner xử lý. Một event thành công giả làm giảm khả năng ứng phó hơn là một trạng thái chưa xác định được công bố rõ.
+If required protective changes fail, surface true status and escalate to owners. False success events harm incident response far more than explicitly declared indeterminate states.
 
-### 11.3. Không dùng debug như phương án chữa lỗi audit
+### 11.3. Do not use debug dumps as audit-failure workarounds
 
-Không dump toàn bộ cấu hình, environment hoặc request quản trị vào response/log để xử lý nhanh sự cố. Fallback của audit cũng phải giữ allowlist và không tiết lộ lỗi thứ cấp của sink.
+Never dump entire configs, environments, or admin requests into responses/logs to speed up troubleshooting. Audit fallbacks must also preserve allowlists and avoid leaking secondary sink errors.
 
-Các trường free-text như reason hoặc comment cần giới hạn, encode và xử lý dữ liệu nhạy cảm. Khi một field phụ không hợp lệ, phải có quy tắc bảo toàn event cốt lõi thay vì tự bỏ mọi bằng chứng.
+Free-text fields like reasons or comments need bounds, encoding, and sensitive-data handling. When secondary fields are invalid, preserve core events rather than dropping all evidence.
 
-## 12. Phát hiện, điều tra và bảo vệ lịch sử thay đổi
+## 12. Detecting, investigating, and protecting change history
 
-### 12.1. Use case cần dữ liệu nào?
+### 12.1. Which data do use cases need?
 
-| Use case | Bằng chứng cần nối |
+| Use case | Evidence to correlate |
 |---|---|
-| Một policy bị làm yếu bất thường | Actor, change flow, safe delta, approval và effective scope |
-| Thay cấu hình không qua đường quản trị được duyệt | Drift, source identity, journal ngoài luồng và runtime observation |
-| Tắt logging rồi xuất dữ liệu | Chuỗi change ID, event bị tác động, dữ liệu truy xuất và các mốc thời gian |
-| Ngoại lệ tồn tại quá hạn | Exception record, quyền còn hiệu lực và observed effective state |
-| Rollout hoặc rollback không hội tụ | Desired generation, inventory, target status và verification |
+| Unusual policy weakening | Actor, change flow, safe delta, approval, and effective scope |
+| Config changed outside approved admin paths | Drift, source identity, out-of-band journals, and runtime observations |
+| Disabling logging then exporting data | Change ID sequence, affected events, data reads, and timestamps |
+| Exceptions persisting past expiry | Exception records, active permissions, and observed effective state |
+| Non-converging rollouts or rollbacks | Desired generation, inventory, target status, and verification |
 
-Rule cần xét mức rủi ro, quyền, mục đích và bối cảnh. Một lần đổi cấu hình ngoài giờ có thể là bảo trì hợp lệ; một thay đổi tăng bảo vệ cũng có thể gây gián đoạn cần theo dõi. Không coi mọi cấu hình thay đổi đều là tấn công.
+Rules must evaluate risk, privileges, purpose, and context. Off-hours config edits may be legitimate maintenance; control-tightening edits can also cause disruptions needing tracking. Do not treat every config change as an attack.
 
-### 12.2. Đo riêng các chặng
+### 12.2. Measuring stages separately
 
-Cần tách thời gian từ yêu cầu tới quyết định, từ commit tới hiệu lực, từ event tới lưu/truy vấn, từ điều kiện phát hiện tới cảnh báo và phản ứng. Một mốc không thay thế các mốc còn lại.
+Separate time from request to decision, commit to effectiveness, event to storage/queryability, and detection condition to alert and response. One milestone does not substitute for others.
 
-Khi đo, phải xét đồng hồ nguồn, collector và event đến trễ. Timestamps cần có ý nghĩa rõ; request/trace ID hỗ trợ tương quan nhưng không tự tạo quyền xem log.
+Measurements must account for source clocks, collectors, and late events. Timestamps need clear meanings; request/trace IDs assist correlation without granting log-read rights.
 
-Số liệu quan trọng gồm rollout chưa xác minh, drift chưa xử lý, ngoại lệ quá hạn và commit thiếu event tương ứng. Không đưa raw diff hoặc comment quản trị vào metric label không giới hạn.
+Key metrics include unverified rollouts, unresolved drift, overdue exceptions, and commits lacking corresponding events. Never put raw diffs or admin comments into unbounded metric labels.
 
-### 12.3. Quyền và retention của audit cấu hình
+### 12.3. Permissions and retention of config audits
 
-Audit có thể chứa topology, policy, danh tính quản trị và đường kiểm soát nhạy cảm. Cần quyền đọc theo nhiệm vụ/case, bảo vệ export, archive và các bản sao. Không chỉ che trên UI trong khi API trực tiếp trả nguyên dữ liệu.
+Audits may hold sensitive topologies, policies, admin identities, and control paths. Scope read rights by duty/case, protecting exports, archives, and copies. Never mask solely in UI while direct APIs return raw data.
 
-Producer không mặc nhiên được sửa/xóa lịch sử. Thao tác quản trị kho, đổi retention, xem evidence và xuất lịch sử cần được kiểm soát phù hợp. Artifact đầy đủ, approval evidence và safe event có thể có mức dữ liệu và thời hạn khác nhau.
+Producers cannot modify/delete history by default. Store admin tasks, retention edits, evidence reads, and history exports need appropriate controls. Full artifacts, approval evidence, and safe events may carry distinct data levels and lifetimes.
 
-Retention cần theo mục tiêu, rủi ro và nghĩa vụ áp dụng. Không giữ mọi snapshot chứa secret vô hạn vì audit; cũng không xóa event nguồn trước khi đủ điều kiện sử dụng, lưu trữ hoặc bảo toàn theo case.
+Retention must match purpose, risk, and applicable obligations. Never keep all secret-bearing snapshots forever for audits; nor delete source events before usability, archival, or case-hold conditions are met.
 
-## 13. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 13. Sample acceptable security requirements set
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risks and evidence |
 |---|---|---|
-| SCONFIG-01 | Inventory và catalog bao phủ cấu hình có tác động an toàn cùng mọi đường thay đổi được hỗ trợ | R1, R5, R8; sơ đồ source/override, UI/API/CLI/pipeline và control plane |
-| SCONFIG-02 | Audit phân biệt initiator, executor, approver và scope từ nguồn tin cậy | R1, R8; kiểm giả metadata, delegation và quyền chéo môi trường/tenant |
-| SCONFIG-03 | Approval gắn với nội dung, target, expected generation và thời hạn; thay điều kiện quan trọng được đánh giá lại | R2; sửa payload/scope sau duyệt và approval hết hạn |
-| SCONFIG-04 | Source commit có record bền vững nhất quán, không nhầm request/decision với commit | R3, R7; crash/transaction và đối soát operation |
-| SCONFIG-05 | Diff và event theo allowlist; secret, raw request/blob và evidence có khả năng sử dụng lại không xuất vào audit thông thường | R4; canary ở mọi telemetry và đường export |
-| SCONFIG-06 | Rollout có target set, trạng thái từng target, ngân sách hội tụ và bằng chứng hiệu lực phù hợp | R3; partial rollout, cache/reload, node mới và behavior probe |
-| SCONFIG-07 | Drift giữa trạng thái hiệu lực và baseline được phát hiện; không tự bịa actor hoặc before-state | R3, R5; override, default thay đổi, nguồn mất và runtime observation |
-| SCONFIG-08 | Rollback là thay đổi có lineage và version; baseline được đánh giá theo policy hiện tại rồi kiểm chứng hiệu lực | R5, R7; rollback an toàn, replay generation cũ và target chưa hội tụ |
-| SCONFIG-09 | Thay logging/detection có bằng chứng không bị chính thay đổi đó tùy ý xóa; pipeline được kiểm thực tế | R6; đổi sink/filter/rule và synthetic event qua nguồn độc lập |
-| SCONFIG-10 | Break glass có scope, thẩm quyền, thời hạn và kết quả hoàn nguyên/đóng; lỗi phụ thuộc có hành vi theo rủi ro | R1, R8; ngoại lệ hết hạn, journal lỗi và chặn khẩn cấp |
-| SCONFIG-11 | Quyền đọc/sửa/xóa/export và retention bảo vệ lịch sử, artifact và evidence theo mức dữ liệu | R4, R6; IAM, archive, API trực tiếp và thao tác quản trị kho |
-| SCONFIG-12 | Use case phát hiện/điều tra có owner, rule/version và mục tiêu thời gian; thay schema/policy có regression | R3, R5, R8; diễn tập end-to-end, rollout và rollback phiên bản |
+| SCONFIG-01 | Inventories and catalogs cover security-impacting configs and all supported change paths | R1, R5, R8; source/override maps, UI/API/CLI/pipelines, and control planes |
+| SCONFIG-02 | Audits separate initiator, executor, approver, and scope from trusted sources | R1, R8; metadata spoofing, delegation, and cross-env/tenant tests |
+| SCONFIG-03 | Approvals bind to content, target, expected generation, and duration; changed key conditions trigger re-evaluation | R2; post-approval payload/scope edits and expired approvals |
+| SCONFIG-04 | Source commits have consistent durable records; requests/decisions never confused with commits | R3, R7; crash/transaction and operation reconciliation |
+| SCONFIG-05 | Diffs and events follow allowlists; secrets, raw requests/blobs, and reusable evidence excluded from routine audits | R4; canaries across all telemetry and export paths |
+| SCONFIG-06 | Rollouts track target sets, per-target statuses, convergence budgets, and suitable effectiveness evidence | R3; partial rollouts, cache/reloads, new nodes, and behavior probes |
+| SCONFIG-07 | Drift between effective state and baselines detected; actors or before-states never fabricated | R3, R5; overrides, default shifts, lost sources, and runtime observations |
+| SCONFIG-08 | Rollbacks are changes with lineage and versions; baselines evaluated against current policies then verified effective | R5, R7; safe rollbacks, stale generation replays, and unconverged targets |
+| SCONFIG-09 | Logging/detection edits retain evidence unerasable by those edits; pipelines tested end-to-end | R6; sink/filter/rule changes and synthetic events via independent sources |
+| SCONFIG-10 | Break-glass has scope, authority, duration, and reversion/closure outcomes; dependency failures follow risk behavior | R1, R8; expired exceptions, journal errors, and emergency blocks |
+| SCONFIG-11 | Read/modify/delete/export rights and retention protect history, artifacts, and evidence per data level | R4, R6; IAM, archives, direct APIs, and store admin actions |
+| SCONFIG-12 | Detection/investigation use cases have owners, rules/versions, and timing targets; schema/policy edits have regressions | R3, R5, R8; end-to-end drills, version rollouts, and rollbacks |
 
-Ví dụ đặc tả chi tiết cho hiệu lực:
+Detailed specification example for effectiveness:
 
 ```yaml
 id: SCONFIG-06
@@ -408,58 +408,58 @@ evidence:
 owner: identity-platform
 ```
 
-120 giây là tham số của ví dụ. Mẫu không tự chứng minh khả thi; cơ chế phân phối, kiểm chứng và xử lý quá hạn phải được thiết kế tương ứng. Một field `effectiveGeneration` không có nguồn tin cậy cũng không tạo ra bằng chứng.
+120 seconds is an example parameter. Templates do not prove feasibility; distribution, verification, and timeout-handling mechanisms must be designed accordingly. An `effectiveGeneration` field lacking trusted provenance also creates no evidence.
 
-## 14. Ma trận kiểm thử theo thuộc tính
+## 14. Property-based test matrix
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng cấu hình, tài khoản và thao tác kiểm soát trong môi trường được phép.
+These are test design criteria, not QA results of a specific implementation. Use controlled configs, accounts, and operations in an authorized environment.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Thay đổi hợp lệ qua đường chuẩn | Có lineage từ approval tới source commit và effect verification |
-| Client giả actor, approver, tenant hoặc environment | Không tạo quyền hoặc bằng chứng tin cậy từ metadata tự khai |
-| Payload/target thay sau khi được duyệt | Không thực thi ngoài approval binding |
-| Approval hợp lệ về ID nhưng hết hạn hoặc sai expected generation | Được xử lý theo policy, không mở rộng quyền mặc định |
-| Cấu hình đúng schema nhưng làm yếu kiểm soát trái policy | Bị chặn, có event phù hợp |
-| Secret/canary nằm trong request, diff, artifact hoặc exception | Không xuất vào audit/response/telemetry ngoài policy |
-| Reason/comment có CR/LF, markup hoặc quá dài | Không tạo event giả hoặc làm mất event cốt lõi ngoài contract |
-| Commit lỗi hoặc process chết quanh commit | Không có thành công giả, không mất record bắt buộc cho commit đã xảy ra |
-| Mất acknowledgment rồi retry cùng operation/event | Không tạo thay đổi thừa hoặc đếm nhiều lần cùng event |
-| Hai thay đổi cùng expected generation cạnh tranh | Không ghi đè âm thầm ngoài quy tắc version |
-| Target chỉ nhận/nạp artifact nhưng chưa thực thi đúng | Không gắn VERIFIED chỉ từ download acknowledgment |
-| Một số target lỗi, stale cache hoặc mất liên lạc | Hiển thị partial/unknown, áp bảo vệ quá hạn và không đóng rollout sai |
-| Node mới hoặc node từ backup tham gia sau rollout | Kiểm generation/policy trước khi phục vụ scope liên quan |
-| Biến môi trường/default/deployment tạo override | Phát hiện khác biệt ở cấu hình hiệu lực phù hợp |
-| Thay trực tiếp bằng console/script ngoài pipeline | Có bằng chứng tương ứng hoặc drift được phát hiện; không bịa actor |
-| Rollback về baseline cũ không còn được phép | Không áp máy móc chỉ vì đó là bản trước |
-| Rollback được phép và generation mới áp nội dung cũ | Có quan hệ rollback, version mới và kiểm chứng hiệu lực |
-| Tắt/sửa audit sink, filter hoặc detection rule | Giữ bằng chứng theo thiết kế, kiểm được pipeline sau thay đổi |
-| Collector lỗi nhưng journal nguồn còn hoặc cũng lỗi | Hành vi theo profile rủi ro, không fail-open hoặc lộ debug |
-| Ngoại lệ hết hạn/gia hạn hoặc đóng mà cấu hình chưa hoàn nguyên | Các trạng thái được phân biệt và có owner xử lý |
-| Reader khác scope thử đọc/export artifact/evidence | Bị chặn ở UI, API và archive tương ứng |
-| Rollout/rollback schema audit hoặc logging config | Không âm thầm mất event/field bắt buộc hoặc mở raw payload |
+| Valid change through standard path | Lineage from approval to source commit and effect verification |
+| Client spoofs actor, approver, tenant, or environment | Creates no permissions or trusted evidence from self-declared metadata |
+| Payload/target modified post-approval | Does not execute outside approval binding |
+| ID-valid approval yet expired or mismatched expected generation | Handled per policy without expanding default permissions |
+| Schema-valid config weakening controls against policy | Blocked with appropriate event |
+| Secret/canary in request, diff, artifact, or exception | Absent from audits/responses/telemetry outside policy |
+| Reason/comment contains CR/LF, markup, or excessive length | Forges no events and drops no core events outside contract |
+| Commit fails or process crashes around commit | No fake success, no lost mandatory records for committed changes |
+| Lost acknowledgment then retry of same operation/event | Creates no extra changes or duplicate counts of same event |
+| Two changes compete on same expected generation | No silent overwrites violating version rules |
+| Target merely receives/loads artifact without enforcing properly | Never marked VERIFIED solely from download acknowledgment |
+| Some targets fail, hold stale cache, or go unreachable | Surfaces partial/unknown, enforces timeout protection, never falsely closes rollout |
+| New node or restored-backup node joins post-rollout | Checks generation/policy before serving scoped traffic |
+| Environment variable/default/deployment causes override | Divergence detected at appropriate effective config layer |
+| Direct edit via console/script outside pipeline | Matching evidence or drift detected; actor never fabricated |
+| Rollback to baseline no longer permitted | Never applied mechanically merely because it was previous |
+| Permitted rollback where new generation applies old content | Carries rollback lineage, new version, and effectiveness verification |
+| Disabling/editing audit sinks, filters, or detection rules | Retains evidence per design; pipeline testable post-change |
+| Collector fails while source journal survives or also fails | Behavior follows risk profile; no fail-open or debug leaks |
+| Exception expires/extends or closes before config reverts | States distinguished with assigned owners |
+| Out-of-scope reader tries reading/exporting artifacts/evidence | Blocked across UI, APIs, and archives |
+| Rollout/rollback of audit schema or logging configs | Never silently drops mandatory events/fields or opens raw payloads |
 
-Bằng chứng cần lấy ở nguồn trạng thái, journal, collector, target và điểm thực thi phù hợp. Một request HTTP 200 hoặc một dòng “updated” không chứng minh kiểm soát đã hoạt động trên toàn scope.
+Gather evidence from state sources, journals, collectors, targets, and relevant enforcement points. An HTTP 200 or "updated" line does not prove controls work across the entire scope.
 
-Canary không xuất hiện chỉ chứng minh ca thử đó. Cần phối hợp schema, nguồn giá trị, instrumentation và đường export. Với hiệu lực, test phải quan sát hành vi hoặc trạng thái có ý nghĩa tại boundary, không chỉ assert một event name.
+Absence of a canary proves only that test case. Combine schemas, field provenance, instrumentation, and export paths. For effectiveness, tests must observe meaningful behavior or state at boundaries rather than merely asserting an event name.
 
-## 15. Quản trị catalog và những lỗi đặc tả thường gặp
+## 15. Catalog governance and common specification mistakes
 
-Catalog, classification của key, baseline, approval profile, rollout policy và detection rule cần owner cùng phiên bản. Khi thêm feature flag hoặc tích hợp mới, cần đánh giá tác động an toàn và đường audit tương ứng.
+Catalogs, key classifications, baselines, approval profiles, rollout policies, and detection rules need owners and versions. Adding feature flags or integrations requires evaluating security impacts and audit paths.
 
-Một thay đổi tên field có thể phá query điều tra hoặc rule phát hiện dù event vẫn được ingest. Rollout/rollback phải xem cả tương thích parser, schema và dữ liệu cũ.
+Renaming fields can break investigative queries or detection rules even while events continue ingesting. Rollouts/rollbacks must account for parser, schema, and legacy-data compatibility.
 
-Khi điều tra, cần bảo toàn lịch sử và phân biệt điều đã biết với điều suy luận. Không sửa một event cũ từ UNKNOWN thành SUCCESS mà không có cơ chế lưu lịch sử/bằng chứng cập nhật phù hợp; có thể ghi một event đối soát mới liên kết với mốc trước.
+During investigations, preserve history and separate knowns from inferences. Never mutate an old event from `UNKNOWN` to `SUCCESS` without proper history/update-evidence storage; emit a new reconciliation event linked to the prior milestone instead.
 
-Những lỗi thường gặp:
+Common pitfalls:
 
-- **“Có Git history là đủ audit.”** Chưa chứng minh quyền phê duyệt, triển khai và cấu hình có hiệu lực.
-- **“Control plane trả thành công là mọi node đã áp.”** Nhầm source commit với enforcement.
-- **“Ghi nguyên before/after cho đầy đủ.”** Làm lộ secret, topology hoặc evidence nhạy cảm.
-- **“Approval theo ticket ID là đủ.”** Không ràng buộc nội dung, scope và điều kiện thực thi.
-- **“Rollback luôn quay về trạng thái an toàn.”** Bỏ qua policy hiện tại và lỗ hổng đã được khắc phục.
-- **“Tắt audit thì ghi một event vào chính sink đó.”** Không có bằng chứng đủ tin cậy khi đường ghi bị vô hiệu.
-- **“Hết hạn quyền break glass là đã hoàn nguyên.”** Nhầm thời hạn quyền thao tác với trạng thái cấu hình còn tồn tại.
-- **“Automation không cần actor.”** Mất nguồn, rule và khả năng giải thích thay đổi tự động.
+- **"Git history is enough audit."** Fails to prove approval authority, deployment, and effective configs.
+- **"Control plane returned success means all nodes applied it."** Confuses source commit with enforcement.
+- **"Log full before/after for completeness."** Exposes secrets, topologies, or sensitive evidence.
+- **"Ticket ID approval is enough."** Fails to bind content, scope, and execution preconditions.
+- **"Rollback always returns to a safe state."** Ignores current policies and patched vulnerabilities.
+- **"When disabling audits, log one event to that very sink."** Lacks reliable evidence once that write path is disabled.
+- **"Break-glass privilege expiration means config reverted."** Confuses edit-privilege expiry with persisting configuration state.
+- **"Automation needs no actor."** Loses provenance, rules, and explainability of automated changes.
 
-Yêu cầu audit cho security configuration change tốt nối được thẩm quyền, nội dung được duyệt, trạng thái đã lưu và kiểm soát thực sự đang chạy. Mỗi khẳng định hoàn tất cần scope và bằng chứng tương ứng; mỗi đường ngoại lệ, rollback và thay đổi logging phải giữ được khả năng truy vết mà không làm lộ cấu hình nhạy cảm.
+Strong audit requirements for security configuration changes link authority, approved content, persisted state, and actively running controls. Every completion claim requires matching scope and evidence; every exception, rollback, and logging change must preserve traceability without exposing sensitive configurations.

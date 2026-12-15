@@ -1,190 +1,190 @@
-# Xác nhận destruction
+# Destruction Verification
 
-Xác nhận destruction là bước chứng minh một khóa mật mã đã được hủy theo đúng phạm vi, phương pháp và chính sách đã phê duyệt. Việc gửi lệnh `DeleteKey`, xóa tệp, nhận phản hồi HTTP thành công hoặc nhìn thấy một key ID không còn trong giao diện quản trị chưa đủ để kết luận key material đã biến mất. Bằng chứng phải cho biết khóa nào được xử lý, bản sao nào nằm trong phạm vi, hệ thống nào thực hiện, kết quả nào đã được xác minh và giới hạn nào vẫn còn.
+Destruction verification is the step of proving that a cryptographic key has been destroyed according to the approved scope, method, and policy. Sending a `DeleteKey` command, deleting a file, receiving a successful HTTP response, or seeing a key ID disappear from an admin console is not sufficient to conclude key material is gone. Evidence must show which key was handled, which copies were within scope, which system executed it, which results were verified, and what limitations remain.
 
-Trong quản lý vòng đời khóa, destruction thường là bước cuối sau khi khóa đã được retire hoặc revoke, các phụ thuộc đã được di chuyển và yêu cầu lưu giữ đã được giải quyết. Một lần hủy sai có thể làm dữ liệu không thể phục hồi; một lần xác nhận sai có thể khiến tổ chức tin rằng bí mật đã biến mất trong khi bản sao vẫn còn trong HSM backup, snapshot, replica, archive hoặc thiết bị ngoại tuyến. Vì vậy cần tách rõ **yêu cầu hủy**, **thực thi hủy**, **xác minh kết quả** và **đóng hồ sơ destruction**.
+In key lifecycle management, destruction is usually the final step after a key has been retired or revoked, dependencies have been migrated, and retention requirements have been resolved. A mistaken destruction can render data unrecoverable; a mistaken verification can leave the organization believing a secret is gone while copies still persist in HSM backups, snapshots, replicas, archives, or offline devices. Therefore, clearly separate the **destruction request**, **destruction execution**, **result verification**, and **destruction record closure**.
 
-## 1. Xác nhận destruction chứng minh điều gì?
+## 1. What Does Destruction Verification Prove?
 
-Một hồ sơ destruction tốt phải chứng minh được bốn điều:
+A strong destruction record must prove four things:
 
-1. **Đúng đối tượng:** key ID, phiên bản, fingerprint hoặc định danh provider được đối chiếu chính xác; không nhầm alias hay khóa có tên tương tự.
-2. **Đúng phạm vi:** key material và các bản sao nằm trong phạm vi đã xác định, gồm bản export, encrypted key blob, backup, snapshot, replica, cache và thiết bị lưu trữ liên quan.
-3. **Đúng phương pháp:** phương pháp hủy phù hợp loại khóa, nơi lưu trữ, mức rủi ro và yêu cầu tái sử dụng hoặc thanh lý.
-4. **Có bằng chứng đáng tin:** kết quả đến từ nguồn có thẩm quyền, gắn với đúng đối tượng và thời điểm, có người thực hiện/kiểm soát, có thể kiểm toán và không chứa bí mật.
+1. **Right target:** key ID, version, fingerprint, or provider identifier is accurately matched; no confusion with aliases or similarly named keys.
+2. **Right scope:** key material and copies lie within the defined scope, including exports, encrypted key blobs, backups, snapshots, replicas, caches, and related storage devices.
+3. **Right method:** the destruction method suits the key type, storage location, risk level, and reuse or decommissioning requirements.
+4. **Trustworthy evidence:** results come from an authoritative source, tie to the right target and timestamp, identify executors/approvers, are auditable, and contain no secrets.
 
-Xác nhận không có nghĩa là phải chứng minh một mệnh đề vật lý tuyệt đối vượt quá khả năng quan sát. Ví dụ, một KMS managed service có thể chỉ cung cấp trạng thái key đã schedule deletion, thời điểm hoàn tất và audit event; khách hàng không trực tiếp quan sát chip lưu trữ của provider. Hồ sơ cần mô tả chính xác bằng chứng mà provider cung cấp và phạm vi trách nhiệm theo dịch vụ, không biến một trạng thái “đã nhận yêu cầu” thành khẳng định “key material đã bị hủy”.
+Verification does not mean proving an absolute physical statement beyond observability. For example, a managed KMS service may only provide a key's scheduled-deletion state, completion timestamp, and audit events; the customer does not directly observe the provider's storage chips. Records must accurately describe the evidence the provider supplies and service responsibilities, without turning a "request received" state into a claim that "key material has been physically destroyed."
 
-## 2. Phân biệt các trạng thái trong quy trình destruction
+## 2. Distinguishing States in the Destruction Workflow
 
-Các trạng thái nên phản ánh tiến độ thực tế và có định nghĩa thống nhất trong inventory. Một mô hình tham khảo:
+States should reflect actual progress and have consistent definitions in the inventory. A reference model:
 
-| Trạng thái | Ý nghĩa | Bằng chứng tối thiểu để chuyển tiếp |
+| State | Meaning | Minimum evidence to transition |
 |---|---|---|
-| `DESTROY_REQUESTED` | Đã nhận yêu cầu hủy | Event ID, người yêu cầu, lý do, phạm vi và thời điểm |
-| `DESTROY_PENDING` | Đang kiểm tra phụ thuộc, retention, phê duyệt hoặc chờ thời gian trì hoãn | Kết quả preflight, owner và điều kiện còn mở |
-| `DESTROY_AUTHORIZED` | Đã được người có thẩm quyền cho phép | Phê duyệt, phân vai và xác nhận không còn dependency cấm hủy |
-| `DESTROY_IN_PROGRESS` | Đã bắt đầu lệnh hủy hoặc sanitization | Execution ID, provider/device reference và thời điểm bắt đầu |
-| `DESTROY_SUBMITTED` | Provider đã nhận yêu cầu nhưng chưa xác nhận hoàn tất | Response ID hoặc job ID; phải ghi rõ chưa phải kết quả cuối |
-| `DESTROYED` | Phương pháp hủy đã hoàn tất theo tiêu chí đã định nghĩa và có bằng chứng | Provider/device confirmation hoặc biên bản phù hợp, đã kiểm tra phạm vi |
-| `PARTIALLY_DESTROYED` | Một phần bản sao đã hủy nhưng còn bản sao hoặc ngoại lệ | Danh sách location đã xử lý và location còn tồn tại |
-| `DESTROY_FAILED` | Lệnh hủy thất bại hoặc kết quả không đạt | Error code, nguyên nhân, lần thử và hành động khắc phục |
-| `DESTROY_EXCEPTION` | Có ngoại lệ được phê duyệt, chẳng hạn legal hold hoặc bản backup trong retention | Quyết định ngoại lệ, owner, thời hạn và biện pháp kiểm soát |
+| `DESTROY_REQUESTED` | Destruction request received | Event ID, requester, reason, scope, and timestamp |
+| `DESTROY_PENDING` | Checking dependencies, retention, approvals, or waiting out delay period | Preflight results, owner, and open conditions |
+| `DESTROY_AUTHORIZED` | Authorized by personnel with proper authority | Approvals, role separation, and confirmation that no dependency blocks destruction |
+| `DESTROY_IN_PROGRESS` | Destruction or sanitization command initiated | Execution ID, provider/device reference, and start time |
+| `DESTROY_SUBMITTED` | Provider accepted the request but has not confirmed completion | Response ID or job ID; must note it is not the final result |
+| `DESTROYED` | Destruction method completed per defined criteria with evidence | Provider/device confirmation or appropriate record, scope verified |
+| `PARTIALLY_DESTROYED` | Some copies destroyed, but remaining copies or exceptions exist | List of processed locations and remaining locations |
+| `DESTROY_FAILED` | Destruction command failed or verification unsuccessful | Error code, root cause, attempts, and remediation action |
+| `DESTROY_EXCEPTION` | Approved exception exists, such as legal hold or backups under retention | Exception decision, owner, deadline, and controls |
 
-Không phải mọi nền tảng đều dùng đúng các tên này. Một số provider dùng `PendingDeletion`, `Disabled`, `Deleted` hoặc trạng thái tương tự. Phải ánh xạ trạng thái provider sang trạng thái inventory nội bộ theo ngữ nghĩa thực tế. `Disabled` thường chỉ ngăn sử dụng; `PendingDeletion` có thể còn thời gian khôi phục; `Deleted` ở API có thể chỉ xóa resource reference. Không suy ra rằng key material đã bị sanitization chỉ từ tên trạng thái.
+Not every platform uses these exact names. Some providers use `PendingDeletion`, `Disabled`, `Deleted`, or similar states. Map provider states to internal inventory states according to actual semantics. `Disabled` usually only prevents usage; `PendingDeletion` may still have a recovery window; `Deleted` in an API may only remove a resource reference. Never infer that key material was sanitized solely from a state name.
 
-Nên quản lý riêng trạng thái vòng đời, trạng thái vật liệu và trạng thái bản sao. Ví dụ, key version có thể đã bị xóa khỏi KMS primary nhưng backup HSM còn được lưu theo chính sách; hoặc key file đã bị xóa khỏi disk gốc nhưng một immutable backup vẫn tồn tại trong retention. Một trường trạng thái duy nhất không diễn tả được những sự thật này.
+Track lifecycle state, material state, and copy state separately. For instance, a key version may be deleted from primary KMS while an HSM backup remains retained per policy; or a key file may be deleted from the original disk while an immutable backup persists under retention. A single status field cannot express these facts.
 
-## 3. Xác định phạm vi trước khi xác nhận
+## 3. Defining Scope Before Verification
 
-Trước khi xem xét bằng chứng, phải có danh sách đầy đủ các đối tượng và bản sao thuộc phạm vi destruction. Định danh nên bao gồm:
+Before reviewing evidence, establish a complete list of objects and copies within the destruction scope. Identification should include:
 
-- `key_id` và version bất biến; alias chỉ là tham chiếu có thể thay đổi.
-- Key type, thuật toán, mục đích, trạng thái và cryptoperiod.
-- Fingerprint, public key identifier hoặc certificate serial phù hợp để đối chiếu mà không tiết lộ private key.
-- Provider, account/project, region, HSM partition/security domain, resource reference và storage location.
-- Owner, custodian, người phê duyệt, workload và dữ liệu phụ thuộc.
-- Quan hệ wrapping giữa KEK, DEK và encrypted key blob.
-- Các bản export, backup, snapshot, replica, archive, cache, swap/pagefile và thiết bị ngoại tuyến.
+- Immutable `key_id` and version; aliases are mutable references.
+- Key type, algorithm, purpose, state, and cryptoperiod.
+- Fingerprint, public key identifier, or certificate serial suitable for matching without exposing the private key.
+- Provider, account/project, region, HSM partition/security domain, resource reference, and storage location.
+- Owner, custodian, approver, workloads, and dependent data.
+- Wrapping relationships among KEKs, DEKs, and encrypted key blobs.
+- Exports, backups, snapshots, replicas, archives, caches, swap/pagefile, and offline devices.
 
-Với envelope encryption, cần xác định KEK nào bọc DEK nào, wrapped DEK được lưu ở đâu và có bản sao độc lập nào của KEK hay không. Hủy một KEK dùng chung có thể khiến nhiều dịch vụ mất khả năng giải mã. Với khóa bất đối xứng, phải phân biệt private key material với public key, certificate và trust metadata; hủy private key không đồng nghĩa phải xóa public key cần để xác minh chữ ký lịch sử.
+With envelope encryption, determine which KEK wraps which DEK, where wrapped DEKs are stored, and whether independent copies of the KEK exist. Destroying a shared KEK can cause multiple services to lose decryption capability. With asymmetric keys, distinguish private key material from public keys, certificates, and trust metadata; destroying a private key does not require deleting public keys needed to verify historical signatures.
 
-Phạm vi cũng phải xét các yêu cầu legal hold, retention, điều tra sự cố và nghĩa vụ lưu trữ. Nếu một bản backup bất biến vẫn phải được giữ, hồ sơ phải ghi rõ bản sao đó còn tồn tại, ai có quyền truy cập và thời điểm xem xét xử lý tiếp theo. Không đánh dấu toàn bộ đối tượng `DESTROYED` khi còn một bản sao nằm ngoài kết quả xác minh.
+Scope must also account for legal holds, retention, incident investigations, and archival obligations. If an immutable backup must remain retained, the record must specify that the copy still exists, who has access, and when it will next be reviewed for handling. Never mark the entire object `DESTROYED` while any copy falls outside verified results.
 
-## 4. Bằng chứng cần thu theo phương pháp hủy
+## 4. Evidence to Collect by Destruction Method
 
-Không có một loại bằng chứng duy nhất phù hợp cho mọi phương pháp. Bằng chứng phải tương ứng với cơ chế đã thực hiện và có khả năng liên kết tới đúng key version hoặc media.
+No single evidence type fits every method. Evidence must correspond to the actual mechanism executed and link directly to the right key version or medium.
 
-| Phương pháp | Bằng chứng chính | Giới hạn cần ghi nhận |
+| Method | Primary evidence | Limitations to document |
 |---|---|---|
-| Xóa key object trong KMS | Provider event/audit record, key ID/version, operation ID, trạng thái cuối và thời điểm | API có thể xóa metadata hoặc resource trước khi mọi bản sao nội bộ hết vòng đời; cần theo ngữ nghĩa provider |
-| Hủy key trong HSM | HSM audit log, key object identifier, partition/security domain, operator/quorum record và kết quả lệnh | Phải xác định backup domain, replication và các HSM khác có bản sao hay không |
-| Xóa key file khỏi disk | Danh sách path/resource, log thao tác, kiểm tra bản sao và xác nhận sanitization của media nếu yêu cầu | File không còn xuất hiện không chứng minh block vật lý hay snapshot đã bị xóa |
-| Device sanitize/secure erase | Serial number, model, firmware, sanitize job/result, trạng thái hoàn tất và người chứng kiến | Lệnh phải bao phủ đúng thiết bị; snapshot hoặc backup độc lập cần xử lý riêng |
-| Physical destruction | Asset tag/serial, chain of custody, phương pháp, ảnh/biên bản phù hợp và chứng nhận đơn vị xử lý | Chứng nhận phải mô tả thiết bị và phạm vi thực tế, không chỉ xác nhận đã nhận thiết bị |
-| Crypto-erasure | Key hierarchy, bằng chứng hủy tất cả khóa giải mã/wrapping key, inventory replica/backup và kiểm tra không còn recovery path | Chỉ có giá trị nếu mọi dữ liệu mục tiêu được mã hóa và không có plaintext hoặc khóa thay thế |
-| Hủy chứng thư/PKI | CA audit event, serial, CRL/OCSP update, key lifecycle event và trạng thái trust store | Thu hồi certificate không tự chứng minh private key đã bị hủy |
+| Delete key object in KMS | Provider event/audit record, key ID/version, operation ID, final state, and timestamp | API may remove metadata or resource before all internal copies expire; follow provider semantics |
+| Destroy key in HSM | HSM audit log, key object identifier, partition/security domain, operator/quorum record, and command result | Must determine whether backup domains, replication, or other HSMs hold copies |
+| Delete key file from disk | Path/resource list, operation logs, copy checks, and media sanitization confirmation if required | File absence does not prove physical blocks or snapshots were erased |
+| Device sanitize/secure erase | Serial number, model, firmware, sanitize job/result, completion status, and witness | Command must cover the right device; independent snapshots or backups need separate handling |
+| Physical destruction | Asset tag/serial, chain of custody, method, appropriate photos/records, and processor certificate | Certificate must describe actual devices and scope, not merely acknowledge device receipt |
+| Crypto-erasure | Key hierarchy, proof of destruction of all decryption/wrapping keys, replica/backup inventory, and check that no recovery paths remain | Valid only if all target data is encrypted and no plaintext or alternative keys exist |
+| Certificate/PKI revocation | CA audit event, serial, CRL/OCSP update, key lifecycle event, and trust store state | Certificate revocation alone does not prove the private key was destroyed |
 
-Một log cho biết lệnh đã được gọi chỉ chứng minh có yêu cầu. Một phản hồi `202 Accepted` hoặc job ID thường chỉ cho biết tác vụ đã được tiếp nhận. Chỉ dùng trạng thái hoàn tất do nguồn có thẩm quyền xác nhận, kết hợp kiểm tra đối tượng và phạm vi, để chuyển sang `DESTROYED`.
+A log showing a command was invoked proves only that a request was made. A `202 Accepted` response or job ID usually only indicates the task was queued. Use only completion states confirmed by an authoritative source, combined with target and scope checks, to transition to `DESTROYED`.
 
-## 5. Xác minh destruction trong KMS và HSM
+## 5. Verifying Destruction in KMS and HSM
 
-### 5.1. KMS managed service
+### 5.1. Managed KMS Services
 
-Với KMS do nhà cung cấp quản lý, xác minh theo API, audit event và tài liệu ngữ nghĩa của đúng dịch vụ. Cần kiểm tra:
+For provider-managed KMS, verify via APIs, audit events, and documentation of exact service semantics. Check that:
 
-1. Key ID, version hoặc resource reference đúng với yêu cầu đã phê duyệt.
-2. Lệnh hủy đã được gọi bởi principal hợp lệ và không phải một principal tạm thời không rõ nguồn.
-3. Provider trả về operation ID, request ID hoặc audit record có thể truy vấn độc lập.
-4. Trạng thái cuối đạt điều kiện xóa theo dịch vụ; thời gian chờ deletion window hoặc recovery window đã kết thúc nếu có.
-5. Alias, grant, policy, replica và các region liên quan không còn cung cấp đường sử dụng trái chính sách.
-6. Các bản backup hoặc cơ chế phục hồi mà provider quản lý được mô tả đúng trong phạm vi dịch vụ và hợp đồng.
+1. Key ID, version, or resource reference matches the approved request.
+2. The destruction command was invoked by a valid principal rather than an unknown temporary principal.
+3. The provider returned an operation ID, request ID, or independently queryable audit record.
+4. The final state meets deletion criteria per the service; deletion waiting or recovery windows have elapsed if applicable.
+5. Aliases, grants, policies, replicas, and related regions no longer provide an unauthorized usage path.
+6. Provider-managed backups or recovery mechanisms are accurately described within service and contractual scope.
 
-Nếu provider có thời gian chờ trước khi xóa vĩnh viễn, việc schedule deletion chỉ nên được ghi nhận là `DESTROY_PENDING` hoặc trạng thái tương đương. Trong khoảng thời gian đó, key có thể vẫn khôi phục được hoặc vẫn tồn tại ở trạng thái không hoạt động. Hồ sơ phải có ngày giờ dự kiến hoàn tất và quy trình theo dõi.
+If the provider enforces a waiting period before permanent deletion, scheduling deletion should only be recorded as `DESTROY_PENDING` or an equivalent state. During that window, the key may still be recoverable or exist in an inactive state. Records must include the expected completion date/time and a tracking workflow.
 
-### 5.2. HSM tự quản lý
+### 5.2. Self-Managed HSMs
 
-Với HSM, cần kiểm tra key object trong đúng partition hoặc security domain, kết quả lệnh hủy, audit log và danh tính operator. Nếu thao tác yêu cầu quorum hoặc dual control, lưu bằng chứng những người giữ vai trò đã tham gia và quyết định được phê duyệt; không ghi recovery share, PIN hoặc bí mật của từng người vào hồ sơ.
+For HSMs, verify the key object in the exact partition or security domain, command execution output, audit logs, and operator identities. If the operation requires quorum or dual control, retain evidence of the role-holders who participated and the approved decision; do not record recovery shares, PINs, or individual secrets in the record.
 
-Phải xem xét các bản sao trong HA cluster, HSM backup, secure backup file, disaster recovery device và backup domain. Xóa key object trên một HSM không tự động xóa bản sao đã export hoặc bản backup được bảo vệ ở nơi khác. Nếu HSM có cơ chế backup/restore, xác định liệu key object đã hủy có thể được khôi phục từ backup cũ hay không và cách tombstone hoặc event ledger ngăn việc đó.
+Account for copies in HA clusters, HSM backups, secure backup files, disaster recovery devices, and backup domains. Deleting a key object on one HSM does not automatically remove exported copies or backups protected elsewhere. If the HSM has a backup/restore mechanism, determine whether a destroyed key object can be restored from old backups and how tombstones or event ledgers prevent that.
 
-### 5.3. Phân biệt xóa key với thu hồi quyền
+### 5.3. Distinguishing Key Deletion from Access Revocation
 
-Thu hồi IAM grant, disable key hoặc xóa alias là biện pháp ngăn sử dụng. Chúng có thể cần thiết trước destruction, nhưng không chứng minh key material đã bị hủy. Ngược lại, xóa key material có thể không xóa metadata, public key hoặc audit record cần giữ lại. Hồ sơ phải ghi riêng thao tác chặn sử dụng, thao tác xóa key material và việc giữ metadata.
+Revoking IAM grants, disabling keys, or deleting aliases are measures to prevent usage. They may be needed before destruction, but they do not prove key material has been destroyed. Conversely, deleting key material may not delete metadata, public keys, or audit records that must be retained. Records must separately document access blocking, key material deletion, and metadata retention.
 
-## 6. Xác minh destruction trên disk và thiết bị lưu trữ
+## 6. Verifying Destruction on Disk and Storage Devices
 
-Với key file, trước tiên cần xác định file chứa raw key hay encrypted key blob. Sau đó đối chiếu danh sách vị trí: filesystem gốc, thư mục tạm, repository, container image, artifact, snapshot, backup, replica, swap/pagefile và crash dump. Nếu chỉ kiểm tra đường dẫn gốc, kết quả chỉ chứng minh tệp không còn ở vị trí đó.
+For key files, first determine whether the file holds a raw key or an encrypted key blob. Then check the location list: original filesystem, temp directories, repositories, container images, artifacts, snapshots, backups, replicas, swap/pagefiles, and crash dumps. Checking only the original path proves nothing beyond the file no longer being at that path.
 
-Với HDD, SSD, USB flash hoặc NVMe, bằng chứng phải phản ánh đúng phương pháp media sanitization đã chọn. Ghi nhận serial, model, firmware, công cụ, sanitize job ID, trạng thái hoàn tất và người chứng kiến. Với SSD, không coi overwrite một tệp hoặc TRIM là bằng chứng xóa mọi trang NAND. Với filesystem copy-on-write, phải xử lý snapshot và block lịch sử theo kiến trúc. Với cloud volume, dùng trạng thái và xác nhận do provider cung cấp; khách hàng không tự khẳng định đã kiểm tra trực tiếp media vật lý khi không có quyền quan sát.
+For HDDs, SSDs, USB flash drives, or NVMe drives, evidence must reflect the chosen media sanitization method. Record serial, model, firmware, tool, sanitize job ID, completion status, and witness. For SSDs, never treat single-file overwrites or TRIM as proof that all NAND pages were erased. For copy-on-write filesystems, handle snapshots and historical blocks per architecture. For cloud volumes, use status and confirmations provided by the provider; customers should not claim direct inspection of physical media without observability.
 
-Nếu thiết bị không thể sanitization đáng tin cậy hoặc không có cách xác minh, cần áp dụng phương pháp thay thế phù hợp như physical destruction hoặc ghi rõ ngoại lệ và rủi ro. Không được thay bằng một câu xác nhận chung không có nguồn, serial hoặc phạm vi.
+If a device cannot be reliably sanitized or lacks a verification method, apply an appropriate alternative such as physical destruction, or explicitly document the exception and risk. Never substitute a generic confirmation statement lacking source, serial, or scope.
 
-## 7. Xác minh crypto-erasure
+## 7. Verifying Crypto-Erasure
 
-Crypto-erasure dựa trên việc hủy mọi khóa cần thiết để giải mã dữ liệu. Đây không phải thao tác xóa tệp wrapped key đơn lẻ. Phải chứng minh rằng dữ liệu mục tiêu đã được mã hóa bằng key hierarchy đã xác định và không còn đường giải mã nào khác.
+Crypto-erasure relies on destroying all keys required to decrypt data. This is not a single-file wrapped-key deletion. You must prove the target data was encrypted under the identified key hierarchy and no other decryption path remains.
 
-Các bước xác minh nên bao gồm:
+Verification steps should include:
 
-- Xác định toàn bộ ciphertext, volume, object, backup và replica nằm trong phạm vi.
-- Xác định DEK, KEK, wrapping key, recovery key và các bản export có thể mở dữ liệu.
-- Xác minh key material đã bị hủy tại mọi provider, HSM, partition, region và backup domain liên quan.
-- Kiểm tra escrow, split-key shares, offline backup, disaster recovery và provider recovery window.
-- Xác minh không còn plaintext, export hoặc bản sao không mã hóa ngoài phạm vi.
-- Kiểm tra event ledger/tombstone ngăn snapshot cũ phục hồi khóa đã hủy.
-- Ghi rõ ngoại lệ, ví dụ bản backup còn trong retention nhưng không thể giải mã do khóa đã hủy.
+- Identifying all ciphertexts, volumes, objects, backups, and replicas in scope.
+- Identifying DEKs, KEKs, wrapping keys, recovery keys, and exports capable of unwrapping data.
+- Verifying key material was destroyed across all relevant providers, HSMs, partitions, regions, and backup domains.
+- Checking escrow, split-key shares, offline backups, disaster recovery, and provider recovery windows.
+- Verifying no plaintext, exports, or unencrypted copies exist outside scope.
+- Checking event ledgers/tombstones preventing old snapshots from restoring destroyed keys.
+- Recording exceptions, such as backups still under retention that cannot be decrypted due to destroyed keys.
 
-Một phép thử decrypt thất bại không đủ để chứng minh crypto-erasure: nguyên nhân có thể là sai context, sai quyền, sai endpoint hoặc lỗi mạng. Cần kết hợp bằng chứng hủy key material, xác minh toàn bộ đường phục hồi và test kiểm soát phù hợp trong môi trường an toàn. Không thử khôi phục raw key thật để chứng minh nó không thể khôi phục.
+A failed decryption test alone is insufficient to prove crypto-erasure: the cause could be wrong context, missing permissions, wrong endpoint, or network errors. Combine proof of key material destruction, verification of all recovery paths, and controlled testing in a safe environment. Do not attempt to recover the real raw key simply to prove it cannot be recovered.
 
-## 8. Chuỗi kiểm soát và tính toàn vẹn của bằng chứng
+## 8. Chain of Control and Evidence Integrity
 
-Bằng chứng destruction có thể bị sửa, thiếu hoặc gắn nhầm thiết bị nếu không có kiểm soát. Mỗi hồ sơ nên có event ID duy nhất và các trường liên kết:
+Destruction evidence can be tampered with, lost, or attributed to the wrong device without controls. Each record should have a unique event ID and linked fields:
 
-- Request ID, change/incident ID và approval reference.
-- Key ID, version, fingerprint hoặc public key reference.
-- Provider resource ID, HSM partition, device serial hoặc storage resource.
-- Phương pháp, phiên bản công cụ/firmware, execution/job ID.
-- Người yêu cầu, người phê duyệt, người thực hiện và người xác minh.
-- Thời điểm yêu cầu, thời điểm thực thi, thời điểm provider xác nhận và thời điểm đóng.
-- Kết quả, error code, ngoại lệ, phạm vi chưa xử lý và bằng chứng đính kèm.
+- Request ID, change/incident ID, and approval reference.
+- Key ID, version, fingerprint, or public key reference.
+- Provider resource ID, HSM partition, device serial, or storage resource.
+- Method, tool/firmware version, execution/job ID.
+- Requester, approver, executor, and verifier.
+- Request time, execution time, provider confirmation time, and closure time.
+- Result, error code, exceptions, unresolved scope, and attached evidence.
 
-Log nên được lưu trong hệ thống audit có kiểm soát truy cập, chống sửa đổi hoặc có cơ chế phát hiện sửa đổi. Có thể dùng chữ ký số hoặc hash chain để phát hiện thay đổi, nhưng khóa ký audit phải được quản lý độc lập với key material đang hủy. Nếu dùng một khóa sắp bị hủy để ký bằng chứng destruction của chính nó, sau khi khóa biến mất sẽ khó xác minh hồ sơ; cần trust anchor hoặc signing key độc lập.
+Logs should be stored in an audit system with access control, tamper resistance, or tamper detection. Digital signatures or hash chains can detect alterations, but the audit signing key must be managed independently of the key material being destroyed. If a key about to be destroyed is used to sign its own destruction evidence, verifying the record after the key disappears will be difficult; use an independent trust anchor or signing key.
 
-Không ghi raw key, private key, recovery share, passphrase, token, PIN hoặc plaintext nhạy cảm vào log. Fingerprint/public key reference và provider request ID thường đủ để liên kết đối tượng. Hạn chế quyền đọc hồ sơ, lưu giữ theo chính sách và ghi lại mọi lần truy cập bằng chứng.
+Never write raw keys, private keys, recovery shares, passphrases, tokens, PINs, or sensitive plaintext into logs. Fingerprints/public key references and provider request IDs are typically sufficient to correlate objects. Restrict read access to records, retain per policy, and log every access to the evidence.
 
-## 9. Quy trình xác nhận destruction end-to-end
+## 9. End-to-End Destruction Verification Workflow
 
-### Bước 1: Tiếp nhận và kiểm tra phê duyệt
+### Step 1: Intake and Check Approvals
 
-Kiểm tra event ID, người yêu cầu, lý do, phạm vi, owner, custodian, phê duyệt và điều kiện legal hold. Nếu thiếu phê duyệt hoặc có tranh chấp về retention, giữ trạng thái chờ và chuyển cho người có thẩm quyền.
+Verify event ID, requester, reason, scope, owner, custodian, approvals, and legal-hold conditions. If approvals are missing or retention is disputed, keep in a pending state and escalate to authorized personnel.
 
-### Bước 2: Đối chiếu danh tính khóa
+### Step 2: Reconcile Key Identity
 
-So sánh `key_id`, version, fingerprint, provider reference và purpose với inventory. Kiểm tra alias mapping và xác nhận alias hiện tại không trỏ sang một phiên bản khác. Nếu bất kỳ định danh quan trọng nào không khớp, dừng xác nhận và điều tra sai lệch.
+Compare `key_id`, version, fingerprint, provider reference, and purpose against the inventory. Check alias mappings and confirm the current alias does not point to a different version. If any critical identifier mismatches, halt verification and investigate the discrepancy.
 
-### Bước 3: Đối chiếu dependency và bản sao
+### Step 3: Reconcile Dependencies and Copies
 
-Kiểm tra workload, DEK/KEK, backup, snapshot, replica, export, cache, archive và storage location. Xác định bản sao đã được hủy, còn trong retention, đang xử lý hay chưa biết trạng thái. Mỗi ngoại lệ cần owner và hạn xử lý.
+Check workloads, DEKs/KEKs, backups, snapshots, replicas, exports, caches, archives, and storage locations. Identify which copies are destroyed, under retention, in progress, or of unknown status. Each exception needs an owner and a resolution deadline.
 
-### Bước 4: Kiểm tra kết quả thực thi
+### Step 4: Check Execution Results
 
-Lấy provider audit event, HSM log, sanitize job result hoặc destruction certificate từ nguồn tin cậy. Đối chiếu operation ID, resource ID, thời gian, actor và trạng thái cuối. Nếu kết quả chỉ là accepted/submitted/pending, không đóng destruction.
+Retrieve provider audit events, HSM logs, sanitize job results, or destruction certificates from trusted sources. Match operation ID, resource ID, timestamp, actor, and final state. If the result is only accepted/submitted/pending, do not close destruction.
 
-### Bước 5: Xác minh độc lập
+### Step 5: Independent Verification
 
-Một người hoặc hệ thống độc lập kiểm tra bằng chứng và phạm vi. Tùy phương pháp, có thể xác minh provider status qua API read-only, kiểm tra HSM audit log, kiểm tra sanitize result, đối chiếu asset serial hoặc kiểm tra event ledger. Việc xác minh không được yêu cầu tiết lộ key material.
+An independent person or system verifies the evidence and scope. Depending on the method, this may mean checking provider status via read-only APIs, inspecting HSM audit logs, checking sanitize output, matching asset serials, or checking event ledgers. Verification must not require exposing key material.
 
-### Bước 6: Đánh giá ngoại lệ và mức độ hoàn tất
+### Step 6: Assess Exceptions and Completion Level
 
-Nếu còn bản sao, backup retention, legal hold hoặc provider window, xác định trạng thái `PARTIALLY_DESTROYED`, `DESTROY_PENDING` hoặc `DESTROY_EXCEPTION`. Không chuyển toàn bộ key record sang `DESTROYED` chỉ vì primary object đã biến mất.
+If remaining copies, backup retention, legal holds, or provider windows exist, assign `PARTIALLY_DESTROYED`, `DESTROY_PENDING`, or `DESTROY_EXCEPTION`. Never transition the whole key record to `DESTROYED` just because the primary object vanished.
 
-### Bước 7: Cập nhật inventory và đóng hồ sơ
+### Step 7: Update Inventory and Close Record
 
-Chỉ cập nhật `DESTROYED` khi tiêu chí đã đạt và có đủ bằng chứng. Giữ metadata lịch sử, tombstone và quan hệ với key version thay thế. Đóng event với kết quả, ngoại lệ, người xác minh và thời điểm. Nếu thất bại, giữ error, gán owner và tạo hành động khắc phục.
+Update to `DESTROYED` only when criteria are met and sufficient evidence exists. Retain historical metadata, tombstones, and relationships to replacement key versions. Close the event with results, exceptions, verifier, and timestamp. If failed, keep the error, assign an owner, and create remediation actions.
 
-## 10. Sơ đồ quyết định xác nhận
+## 10. Verification Decision Diagram
 
 ```mermaid
 flowchart TD
-    A[Nhận destruction evidence] --> B[Đối chiếu key ID, version và resource]
-    B --> C{Đúng đối tượng?}
-    C -->|Không| X[FAIL: dừng và điều tra]
-    C -->|Có| D[Kiểm tra phạm vi và dependency]
-    D --> E{Còn bản sao hoặc legal hold?}
-    E -->|Có| P[PARTIAL hoặc EXCEPTION, gán owner]
-    E -->|Không| F[Kiểm tra phương pháp và provider/device result]
-    F --> G{Kết quả đã hoàn tất?}
-    G -->|Không| Q[PENDING hoặc FAILED]
-    G -->|Có| H[Đánh giá bằng chứng độc lập]
-    H --> I{Đủ tin cậy và đúng phạm vi?}
-    I -->|Không| X
-    I -->|Có| J[Cập nhật inventory DESTROYED]
-    J --> K[Lưu audit evidence và đóng event]
+    A[Receive destruction evidence] --> B[Match key ID, version, and resource]
+    B --> C{Right target?}
+    C -->|No| X[FAIL: stop and investigate]
+    C -->|Yes| D[Check scope and dependencies]
+    D --> E{Remaining copies or legal hold?}
+    E -->|Yes| P[PARTIAL or EXCEPTION, assign owner]
+    E -->|No| F[Check method and provider/device result]
+    F --> G{Result completed?}
+    G -->|No| Q[PENDING or FAILED]
+    G -->|Yes| H[Evaluate independent evidence]
+    H --> I{Trustworthy and right scope?}
+    I -->|No| X
+    I -->|Yes| J[Update inventory DESTROYED]
+    J --> K[Store audit evidence and close event]
 ```
 
-## 11. Ví dụ hồ sơ xác nhận
+## 11. Example Verification Record
 
-Ví dụ YAML dưới đây mô tả một key version được hủy trong KMS. Các giá trị chỉ minh họa cấu trúc, không phải kết quả từ một provider thật.
+The YAML example below describes a key version destroyed in a KMS. Values illustrate structure only, not output from a real provider.
 
 ```yaml
 destruction_record:
@@ -220,9 +220,9 @@ destruction_record:
   final_state: DESTROYED
 ```
 
-Trong thực tế, `provider_final_state: DESTROYED` chỉ được ghi khi provider thực sự định nghĩa và xác nhận trạng thái đó. Nếu provider chỉ trả `PendingDeletion`, cần giữ trạng thái chờ và kiểm tra lại sau thời gian trì hoãn. Các trường `backups: retention_expired` hoặc `replicas_and_regions: verified` cần có bằng chứng riêng; không tự điền dựa trên giả định.
+In practice, `provider_final_state: DESTROYED` should be recorded only when the provider actually defines and confirms that state. If the provider only returns `PendingDeletion`, maintain a pending state and re-check after the delay period. Fields like `backups: retention_expired` or `replicas_and_regions: verified` require separate evidence; do not fill them in based on assumptions.
 
-Một báo cáo destruction tối thiểu có thể diễn đạt như sau:
+A minimal destruction report can be formatted as follows:
 
 ```text
 Event: KEY-DESTROY-2026-0142
@@ -237,64 +237,64 @@ Exceptions: NONE
 Inventory state: DESTROYED
 ```
 
-Đây là mẫu định dạng báo cáo. Mỗi trường phải được điền từ bằng chứng thật, không dùng các giá trị ví dụ để xác nhận một lần hủy thực tế.
+This is a report template. Every field must be populated from real evidence—never use example values to confirm an actual destruction.
 
-## 12. Các trường hợp không được xác nhận hoàn tất
+## 12. Cases Where Completion Cannot Be Confirmed
 
-Các trường hợp sau phải giữ trạng thái chờ, một phần hoặc thất bại:
+The following cases must remain pending, partial, or failed:
 
-- Provider mới tiếp nhận lệnh, chưa hoàn tất deletion window hoặc sanitize job.
-- Chỉ có log CLI cho biết command exit code 0 nhưng không có resource ID hoặc trạng thái cuối.
-- Key object biến mất khỏi UI nhưng chưa kiểm tra API/audit event hoặc replica.
-- Alias bị xóa nhưng key version vẫn tồn tại và có thể được gọi bằng resource reference.
-- HSM primary đã xóa key nhưng secure backup hoặc HSM DR còn bản sao chưa xử lý.
-- Key file không còn ở đường dẫn gốc nhưng chưa kiểm tra snapshot, backup, repository, swap hoặc crash dump.
-- Crypto-erasure mới hủy một wrapped blob nhưng KEK hoặc bản sao của DEK vẫn tồn tại.
-- Physical destruction certificate không khớp serial/asset tag hoặc chỉ xác nhận đã nhận thiết bị.
-- Có legal hold, immutable backup hoặc retention requirement chưa được giải quyết.
-- Không xác định được owner, phạm vi hoặc nguồn gốc bằng chứng.
+- Provider has only accepted the command and has not completed the deletion window or sanitize job.
+- Only a CLI log showing exit code 0 exists without a resource ID or final status.
+- Key object disappeared from the UI, but APIs/audit events or replicas have not been checked.
+- Alias was deleted, but the key version still exists and can be invoked by resource reference.
+- Primary HSM deleted the key, but secure backups or DR HSMs still hold unprocessed copies.
+- Key file is gone from the original path, but snapshots, backups, repositories, swap, or crash dumps have not been checked.
+- Crypto-erasure destroyed one wrapped blob, but the KEK or copies of the DEK still exist.
+- Physical destruction certificate does not match serial/asset tag or only confirms device receipt.
+- Unresolved legal holds, immutable backups, or retention requirements exist.
+- Owner, scope, or source of evidence cannot be determined.
 
-Trong các trường hợp này, ghi rõ điều gì đã hoàn tất, điều gì chưa, ai chịu trách nhiệm và điều kiện để tiếp tục. Trạng thái một phần có giá trị hơn một xác nhận toàn bộ không có căn cứ.
+In these cases, explicitly record what is complete, what is not, who is responsible, and the conditions to proceed. A partial status is far more valuable than an unsubstantiated full confirmation.
 
-## 13. Lỗi thường gặp khi xác nhận destruction
+## 13. Common Mistakes When Verifying Destruction
 
-- **Nhầm `DeleteKey` với hủy vật liệu:** kiểm tra ngữ nghĩa API và trạng thái cuối của provider.
-- **Dùng phản hồi accepted làm bằng chứng hoàn tất:** theo dõi operation ID đến trạng thái terminal và lưu audit event.
-- **Chỉ kiểm tra primary region:** đối chiếu replica, backup region, HSM DR và các account/project liên quan.
-- **Không phân biệt alias và key version:** dùng định danh bất biến, fingerprint hoặc provider resource reference.
-- **Không kiểm tra encrypted key blob:** xác minh KEK, passphrase, recovery share và backup có thể mở blob.
-- **Không xét retention/legal hold:** ghi ngoại lệ, owner và ngày xem xét; không tuyên bố toàn bộ bản sao đã hủy.
-- **Tự xác minh thao tác của chính mình:** yêu cầu reviewer độc lập theo mức rủi ro và separation of duties.
-- **Lưu bí mật trong bằng chứng:** chỉ lưu metadata, ID tham chiếu và kết quả; loại bỏ key material, PIN, token và recovery share.
-- **Không giữ tombstone:** snapshot cũ hoặc replication replay có thể tạo lại trạng thái active; giữ sự kiện hủy có thẩm quyền.
-- **Đánh dấu `DESTROYED` quá sớm:** chỉ chuyển trạng thái sau khi phạm vi và phương pháp đạt tiêu chí.
+- **Confusing `DeleteKey` with material destruction:** verify API semantics and the provider's final state.
+- **Using an accepted response as completion proof:** track the operation ID to a terminal state and retain audit events.
+- **Checking only the primary region:** reconcile replicas, backup regions, HSM DR, and related accounts/projects.
+- **Failing to distinguish aliases and key versions:** use immutable identifiers, fingerprints, or provider resource references.
+- **Failing to check encrypted key blobs:** verify KEKs, passphrases, recovery shares, and backups that could unwrap blobs.
+- **Ignoring retention/legal holds:** record exceptions, owners, and review dates; do not claim all copies are destroyed.
+- **Self-verifying one's own operation:** require an independent reviewer based on risk level and separation of duties.
+- **Storing secrets in evidence:** record only metadata, reference IDs, and results; exclude key material, PINs, tokens, and recovery shares.
+- **Failing to retain tombstones:** old snapshots or replication replay could recreate an active state; retain authoritative destruction events.
+- **Marking `DESTROYED` too early:** transition status only after scope and method meet criteria.
 
-## 14. Tình huống thực tế: xác nhận hủy KEK sau migration
+## 14. Real-World Scenario: Verifying KEK Destruction After Migration
 
-Một dịch vụ thanh toán đã chuyển các DEK từ KEK `v3` sang KEK `v4`. Nhóm vận hành gửi yêu cầu hủy `v3`. Provider KMS trả về operation ID và trạng thái `PendingDeletion` do dịch vụ có khoảng thời gian chờ trước khi xóa vĩnh viễn.
+A payment service migrated DEKs from KEK `v3` to KEK `v4`. The operations team submitted a request to destroy `v3`. The KMS provider returned an operation ID and a `PendingDeletion` status because the service enforces a waiting period before permanent deletion.
 
-Trong thời gian chờ, nhóm kiểm tra inventory để xác nhận không còn workload tạo dữ liệu mới bằng `v3`, tất cả wrapped DEK cần giữ đã được rewrap sang `v4`, và dữ liệu có thể giải mã bằng phiên bản mới. Nhóm rà soát backup, replica, region, grant và alias; mọi ngoại lệ retention được ghi lại với owner và thời hạn. Audit event xác nhận ai đã schedule deletion và thời điểm provider tiếp nhận yêu cầu.
+During the waiting period, the team checked the inventory to confirm no workloads were creating new data with `v3`, all retained wrapped DEKs had been rewrapped to `v4`, and data could be decrypted with the new version. The team reviewed backups, replicas, regions, grants, and aliases; any retention exceptions were recorded with owners and deadlines. Audit events confirmed who scheduled deletion and when the provider accepted the request.
 
-Khi hết thời gian chờ, nhóm truy vấn lại provider bằng operation ID và key resource reference. Provider trả trạng thái cuối theo ngữ nghĩa dịch vụ; reviewer độc lập đối chiếu audit record và xác nhận đúng version `v3`. Nhóm kiểm tra các region/replica và cập nhật inventory. Nếu backup có chứa key material `v3` vẫn được giữ theo retention, hồ sơ phải thể hiện chính xác bản sao đó còn được bảo vệ hoặc đã mất khả năng giải mã theo thiết kế; không được xóa ngoại lệ khỏi báo cáo.
+Once the waiting period ended, the team re-queried the provider using the operation ID and key resource reference. The provider returned the final state per service semantics; an independent reviewer matched the audit record and confirmed exact version `v3`. The team checked regions/replicas and updated the inventory. If backups containing `v3` key material remained retained per retention policy, the record had to accurately show those copies were still protected or rendered undecryptable by design—exceptions could not be removed from the report.
 
-Chỉ khi mọi điều kiện trong phạm vi đã đạt, nhóm mới đóng event và chuyển trạng thái theo quy ước. `v4` vẫn tiếp tục hoạt động và có hồ sơ vòng đời riêng; destruction của `v3` không được ảnh hưởng nhầm tới phiên bản thay thế.
+Only when all conditions within scope were met did the team close the event and transition the state per convention. `v4` continued operating with its own lifecycle record; destruction of `v3` must never inadvertently impact the replacement version.
 
-## 15. Checklist xác nhận destruction
+## 15. Destruction Verification Checklist
 
-- [ ] Có event ID, lý do, owner, approver và phạm vi hủy đã được phê duyệt.
-- [ ] Key ID, version, fingerprint hoặc resource reference khớp với inventory.
-- [ ] Đã phân biệt thao tác disable/revoke/delete alias với hủy key material.
-- [ ] Đã xác định KEK/DEK relationship, workload và dữ liệu phụ thuộc.
-- [ ] Đã kiểm tra bản export, encrypted key blob, backup, snapshot, replica, archive và DR.
-- [ ] Đã xử lý legal hold, retention và các ngoại lệ có phê duyệt.
-- [ ] Bằng chứng execution có operation ID/job ID, actor, resource ID và thời gian.
-- [ ] Trạng thái cuối được xác nhận bởi nguồn có thẩm quyền, không chỉ là accepted/submitted/pending.
-- [ ] Phương pháp hủy phù hợp với KMS/HSM, HDD/SSD, cloud storage hoặc crypto-erasure.
-- [ ] Đã xác minh replica, backup domain, region và provider recovery window trong phạm vi.
-- [ ] Có reviewer độc lập hoặc kiểm soát bốn mắt theo mức rủi ro.
-- [ ] Audit evidence không chứa raw key, private key, recovery share, PIN, token hoặc plaintext.
-- [ ] Tombstone và metadata lịch sử ngăn key bị phục hồi hoặc tái kích hoạt trái phép.
-- [ ] Inventory phản ánh đúng `DESTROYED`, `PARTIALLY_DESTROYED`, `DESTROY_PENDING` hoặc `DESTROY_EXCEPTION`.
-- [ ] Các ngoại lệ có owner, thời hạn và kế hoạch xử lý tiếp theo.
+- [ ] Event ID, reason, owner, approver, and approved destruction scope exist.
+- [ ] Key ID, version, fingerprint, or resource reference matches inventory.
+- [ ] Disable/revoke/alias-delete operations are distinguished from key material destruction.
+- [ ] KEK/DEK relationships, workloads, and dependent data have been identified.
+- [ ] Exports, encrypted key blobs, backups, snapshots, replicas, archives, and DR have been checked.
+- [ ] Legal holds, retention, and approved exceptions have been handled.
+- [ ] Execution evidence includes operation ID/job ID, actor, resource ID, and timestamp.
+- [ ] Final state is confirmed by an authoritative source, not merely accepted/submitted/pending.
+- [ ] Destruction method suits KMS/HSM, HDD/SSD, cloud storage, or crypto-erasure.
+- [ ] Replicas, backup domains, regions, and provider recovery windows within scope have been verified.
+- [ ] An independent reviewer or four-eyes check exists based on risk level.
+- [ ] Audit evidence contains no raw keys, private keys, recovery shares, PINs, tokens, or plaintext.
+- [ ] Tombstones and historical metadata prevent unauthorized recovery or reactivation.
+- [ ] Inventory accurately reflects `DESTROYED`, `PARTIALLY_DESTROYED`, `DESTROY_PENDING`, or `DESTROY_EXCEPTION`.
+- [ ] Exceptions have owners, deadlines, and follow-up action plans.
 
-Xác nhận destruction là kết luận dựa trên định danh, phạm vi, phương pháp và bằng chứng. Khi bốn yếu tố này khớp nhau, tổ chức có thể giải thích rõ khóa nào đã được hủy, phần nào còn tồn tại theo ngoại lệ và vì sao trạng thái cuối trong inventory đáng tin cậy. Nếu bằng chứng chưa đủ, tiếp tục giữ trạng thái chờ hoặc một phần cho đến khi hoàn tất xác minh.
+Destruction verification is a conclusion grounded in identity, scope, method, and evidence. When these four elements align, the organization can clearly explain which key was destroyed, what remains under exception, and why the final inventory state is trustworthy. If evidence is insufficient, keep the status pending or partial until verification is complete.

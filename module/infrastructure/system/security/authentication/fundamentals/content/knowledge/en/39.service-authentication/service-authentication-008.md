@@ -1,219 +1,219 @@
 # Service authentication audit
 
-**Service authentication audit** là việc ghi nhận, bảo vệ và phân tích bằng chứng về cách một service, workload hoặc machine identity chứng minh danh tính khi giao tiếp với service khác. Audit cần trả lời được các câu hỏi: service nào khởi tạo kết nối, nó dùng credential hoặc cơ chế nào, issuer/authority nào được tin cậy, request hướng tới resource nào, quyết định xác thực là gì và sự kiện diễn ra trong phiên bản policy nào.
+**Service authentication audit** is the recording, protection, and analysis of evidence showing how a service, workload, or machine identity proves its identity when communicating with another service. Audits must answer: which service initiated the connection, which credential or mechanism it used, which issuer/authority was trusted, which resource the request targeted, what the authentication decision was, and under which policy version the event occurred.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity federation và account recovery. Với service authentication, chủ thể có thể là workload chạy trong container, backend API, batch job, agent hoặc thiết bị; không nhất thiết là con người. Vì vậy, audit cần ghi đúng machine identity, nguồn cấp credential, ranh giới tin cậy và quan hệ giữa client với resource server.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. For service authentication, the subject may be a containerized workload, backend API, batch job, agent, or device—not necessarily a human. Therefore, audits must accurately capture machine identities, credential issuance sources, trust boundaries, and client-to-resource-server relationships.
 
-Điểm cốt lõi: **audit xác thực phải chứng minh được quyết định và nguồn danh tính mà hệ thống đã chấp nhận, nhưng không được lưu chính bí mật dùng để xác thực**. Log chứa client secret, private key, bearer token, session cookie hoặc HMAC key sẽ biến hệ thống audit thành mục tiêu chiếm quyền. Hãy lưu credential reference, key ID, certificate fingerprint và reason code cần thiết, rồi bảo vệ chúng bằng kiểm soát truy cập, tính toàn vẹn và retention phù hợp.
+Core principle: **authentication audits must prove the decision and identity source accepted by the system, without storing the actual secret used to authenticate**. Logs containing client secrets, private keys, bearer tokens, session cookies, or HMAC keys turn the audit system into a high-value takeover target. Store credential references, key IDs, certificate fingerprints, and required reason codes, then protect them with access controls, integrity protections, and proper retention.
 
-## 1. Service authentication audit là gì?
+## 1. What is service authentication audit?
 
-Service authentication là quá trình một machine identity chứng minh danh tính với một service hoặc resource server. Service authentication audit ghi lại các sự kiện liên quan đến quá trình đó, từ việc cấp hoặc đổi credential đến việc xác minh request và thu hồi quyền.
+Service authentication is the process where a machine identity proves its identity to a service or resource server. Service authentication auditing records events throughout that process—from issuing or rotating credentials to verifying requests and revoking permissions.
 
-Ví dụ:
-- Một workload trong Kubernetes dùng X.509 SVID hoặc client certificate để kết nối service nội bộ qua mTLS.
-- Một backend dùng OAuth 2.0 Client Credentials để lấy access token từ authorization server rồi gọi API.
-- Một service dùng private key để ký client assertion khi xác thực với token endpoint.
-- Một integration dùng HMAC request signature để chứng minh request được tạo bởi bên giữ shared secret.
-- Một workload dùng identity federation để đổi token từ môi trường cloud lấy credential có phạm vi hẹp.
+Examples:
+- A Kubernetes workload uses an X.509 SVID or client certificate to connect to an internal service over mTLS.
+- A backend uses OAuth 2.0 Client Credentials to obtain an access token from an authorization server and call an API.
+- A service uses a private key to sign a client assertion when authenticating at a token endpoint.
+- An integration uses an HMAC request signature to prove the request originated from a party holding the shared secret.
+- A workload uses identity federation to exchange a cloud-environment token for a narrowly scoped credential.
 
-Audit phải ghi được danh tính và kết quả đã xác minh, không chỉ ghi “HTTP 200” hoặc “login success”.
+Audits must capture the verified identity and decision, not merely "HTTP 200" or "login success."
 
-### 1.1. Mục tiêu của audit
+### 1.1. Goals of auditing
 
-Một hệ thống audit tốt hỗ trợ:
+A sound audit system supports:
 
-1. **Accountability:** xác định workload/client nào đã thực hiện một hoạt động.
-2. **Incident response:** truy vết credential bị lộ, token replay, client giả mạo hoặc truy cập ngoài dự kiến.
-3. **Policy verification:** chứng minh quyết định xác thực tuân theo issuer, audience, scope và trust policy.
-4. **Lifecycle management:** theo dõi issuance, renewal, rotation, expiry và revocation.
-5. **Compliance evidence:** cung cấp bằng chứng kiểm toán có nguồn gốc và thời điểm rõ ràng.
-6. **Operational reliability:** phát hiện certificate sắp hết hạn, lỗi federation, clock drift và sự cố cấp token.
-7. **Least privilege:** nhận ra service dùng scope, audience hoặc credential rộng hơn nhu cầu.
+1. **Accountability:** identifying which workload/client performed an operation.
+2. **Incident response:** tracing leaked credentials, token replays, impersonated clients, or unexpected access.
+3. **Policy verification:** proving authentication decisions comply with issuer, audience, scope, and trust policies.
+4. **Lifecycle management:** tracking issuance, renewal, rotation, expiry, and revocation.
+5. **Compliance evidence:** providing tamper-evident audit records with clear provenance and timestamps.
+6. **Operational reliability:** spotting expiring certificates, federation errors, clock drift, and token issuance issues.
+7. **Least privilege:** surfacing services holding broader scopes, audiences, or credentials than needed.
 
-### 1.2. Audit khác debug log và distributed trace
+### 1.2. Audits vs. debug logs and distributed traces
 
-| Loại dữ liệu | Câu hỏi chính | Đặc điểm |
+| Data type | Primary question | Characteristics |
 | --- | --- | --- |
-| **Security audit event** | Ai đã xác thực, bằng gì, với ai, theo policy nào và kết quả ra sao? | Có schema ổn định, actor/target rõ, được bảo vệ chống sửa đổi. |
-| **Application log** | Ứng dụng đã xử lý nhánh logic nào và gặp lỗi gì? | Hữu ích cho vận hành, có thể thay đổi theo phiên bản code. |
-| **Debug log** | Giá trị nội bộ nào giúp tìm lỗi? | Có thể rất chi tiết; nguy cơ vô tình ghi secret cao. |
-| **Distributed trace** | Request đi qua những service nào và mất bao lâu? | Dùng trace/span ID để nối đường đi; không thay thế audit evidence. |
-| **Metrics** | Tần suất, tỷ lệ lỗi và độ trễ là bao nhiêu? | Dữ liệu tổng hợp, không đủ để xác định từng actor/request. |
+| **Security audit event** | Who authenticated, with what, to whom, under which policy, and with what result? | Stable schema, clear actor/target, tamper-protected. |
+| **Application log** | Which code branches executed and what errors occurred? | Useful for operations; may change across code versions. |
+| **Debug log** | Which internal values help troubleshoot bugs? | Very verbose; high risk of accidentally logging secrets. |
+| **Distributed trace** | Which services did a request traverse and how long did each take? | Uses trace/span IDs to stitch hops; does not replace audit evidence. |
+| **Metrics** | What are request rates, error ratios, and latencies? | Aggregated data; insufficient to pinpoint individual actors/requests. |
 
-Có thể liên kết các loại dữ liệu bằng request ID hoặc trace ID, nhưng không nên dùng debug log làm nguồn audit duy nhất. Trace sampling có thể bỏ qua request; log ứng dụng có thể bị xoay vòng hoặc thiếu trường actor; metric không chứa đủ chi tiết để điều tra một lần truy cập cụ thể.
+These telemetry types can be correlated via request IDs or trace IDs, yet debug logs should never serve as the sole audit source. Trace sampling may drop requests; application logs may rotate quickly or omit actor fields; metrics lack the granularity needed to investigate specific access events.
 
-## 2. Xác định đúng service identity
+## 2. Identifying the true service identity
 
-Audit chỉ có giá trị nếu định danh được ghi nhận là định danh đã được xác minh. Tên process, pod name, IP hoặc user-agent do client gửi không tự chứng minh workload là ai.
+Audits are valuable only if recorded identifiers are verified identities. Process names, pod names, IPs, or client-sent user agents do not prove who a workload is.
 
-### 2.1. Các loại machine identity
+### 2.1. Types of machine identities
 
-| Loại identity | Ví dụ | Nguồn xác minh có thể dùng |
+| Identity type | Example | Available verification source |
 | --- | --- | --- |
-| **OAuth client** | client ID của integration gọi API. | Client registration, client authentication tại authorization server. |
-| **Workload identity** | Service chạy trong cluster hoặc cloud runtime. | Workload identity provider, SPIFFE ID, cloud instance identity. |
-| **X.509 client identity** | Service dùng certificate trong mTLS. | Certificate chain, SAN, issuer, EKU và trust policy. |
-| **Service account** | Principal dành cho automation hoặc batch. | Directory/IAM record và credential gắn với account. |
-| **Device identity** | Thiết bị hoặc gateway kết nối backend. | Device certificate, attestation hoặc enrollment record. |
-| **Signing client** | Client ký assertion/request bằng private key. | Public key đã đăng ký, key ID và proof of possession. |
+| **OAuth client** | Integration client ID calling an API. | Client registration, client authentication at authorization server. |
+| **Workload identity** | Service running in a cluster or cloud runtime. | Workload identity provider, SPIFFE ID, cloud instance identity. |
+| **X.509 client identity** | Service using a certificate in mTLS. | Certificate chain, SAN, issuer, EKU, and trust policy. |
+| **Service account** | Principal for automation or batch jobs. | Directory/IAM record and credentials bound to the account. |
+| **Device identity** | Device or gateway connecting to backends. | Device certificate, attestation, or enrollment record. |
+| **Signing client** | Client signing assertions/requests with a private key. | Registered public key, key ID, and proof of possession. |
 
-Tên gọi có thể khác nhau giữa cloud, container platform và IAM product. Điều quan trọng là identity có owner, issuer, namespace, environment và mục đích được quản lý rõ.
+Names vary across clouds, container platforms, and IAM products. What matters is that the identity has a clearly managed owner, issuer, namespace, environment, and purpose.
 
-### 2.2. Principal, workload instance và credential reference
+### 2.2. Principals, workload instances, and credential references
 
-Một service có thể chạy nhiều replica. Audit nên phân biệt:
-- **Logical principal:** danh tính service ổn định, ví dụ payments-api.
-- **Workload instance:** một pod, VM hoặc process cụ thể đã khởi tạo request.
-- **Credential reference:** certificate serial/fingerprint, key ID, client registration ID hoặc secret version.
-- **Issuer/authority:** hệ thống cấp hoặc xác nhận credential.
-- **Target resource:** API, service, tenant hoặc audience được gọi.
+A service may run many replicas. Audits should distinguish:
+- **Logical principal:** stable service identity, e.g., `payments-api`.
+- **Workload instance:** specific pod, VM, or process initiating the request.
+- **Credential reference:** certificate serial/fingerprint, key ID, client registration ID, or secret version.
+- **Issuer/authority:** system that issued or attested the credential.
+- **Target resource:** API, service, tenant, or audience being called.
 
-Không dùng instance ID thay cho logical principal: pod có thể bị thay thế liên tục. Cũng không gộp tất cả workload của một team vào một identity chung nếu cần thu hồi riêng và truy vết chính xác.
+Do not use an instance ID in place of a logical principal: pods are replaced constantly. Nor should you lump every workload in a team under one shared identity when separate revocation and granular tracing are required.
 
-### 2.3. Provenance và trust boundary
+### 2.3. Provenance and trust boundaries
 
-Với mỗi identity, cần biết:
-- Ai tạo và phê duyệt identity.
-- Namespace, tenant, environment và owner.
-- Credential được cấp từ CA, secret manager, IdP hay cloud identity service nào.
-- Public key hoặc certificate được đăng ký từ nguồn nào.
-- Identity được phép gọi service/resource nào.
-- Khi nào credential được rotate hoặc revoke.
-- Mapping từ external identity sang principal nội bộ được thực hiện theo rule nào.
+For every identity, know:
+- Who created and approved the identity.
+- Namespace, tenant, environment, and owner.
+- Which CA, secret manager, IdP, or cloud identity service issued the credential.
+- Where public keys or certificates were registered from.
+- Which services/resources the identity is permitted to call.
+- When credentials were rotated or revoked.
+- Which rule maps external identities to internal principals.
 
-Nếu gateway ghi nhận client identity từ header như X-Client-ID, header đó chỉ đáng tin khi gateway xóa giá trị do client tự gửi và tự đặt lại sau khi xác minh credential. Nếu không, attacker có thể giả principal trong audit log.
+If a gateway records client identity from a header like `X-Client-ID`, that header is trustworthy only when the gateway strips client-supplied values and writes the value itself after credential verification. Otherwise, an attacker can spoof principals in audit logs.
 
-## 3. Các cơ chế service authentication cần audit
+## 3. Service authentication mechanisms to audit
 
-Mỗi cơ chế tạo ra bằng chứng khác nhau. Audit schema có thể thống nhất ở mức sự kiện, nhưng phải giữ được loại credential và semantics của cơ chế.
+Each mechanism produces different evidence. Audit schemas can stay unified at the event level while preserving credential types and mechanism semantics.
 
 ### 3.1. Mutual TLS (mTLS)
 
-Trong mTLS, cả client và server đều xác thực certificate trong TLS handshake. Client certificate có thể cung cấp bằng chứng về workload identity theo trust profile.
+In mTLS, both client and server validate certificates during the TLS handshake. Client certificates provide proof of workload identity per the trust profile.
 
-Audit phía server có thể ghi:
-- TLS version và cipher suite nếu cần cho policy.
-- Certificate issuer, serial number và fingerprint.
-- Subject/SAN hoặc URI SAN đã được map thành principal.
-- EKU/key usage và kết quả chain validation.
-- Trạng thái validity và revocation check.
-- Trust bundle/CA version hoặc policy version.
-- Kết quả handshake và reason code khi thất bại.
+Server-side audits can record:
+- TLS version and cipher suite if needed for policy.
+- Certificate issuer, serial number, and fingerprint.
+- Subject/SAN or URI SAN mapped to the principal.
+- EKU/key usage and chain validation outcome.
+- Validity and revocation check status.
+- Trust bundle/CA version or policy version.
+- Handshake outcome and failure reason code.
 
-Không ghi private key hoặc toàn bộ certificate chain vào mỗi event nếu fingerprint và metadata đủ dùng. Certificate có thể chứa thông tin nhạy cảm; chỉ giữ subject/SAN cần thiết theo mục đích.
+Avoid logging private keys or full certificate chains on every event when fingerprints and metadata suffice. Certificates may contain sensitive info; retain only necessary subject/SAN fields.
 
-mTLS handshake thành công chứng minh client kiểm soát private key tương ứng với certificate được chấp nhận theo trust policy. Nó không tự cấp quyền gọi mọi endpoint. Authorization vẫn phải kiểm tra principal, audience/resource, action và policy.
+A successful mTLS handshake proves the client controls the private key for a certificate accepted by trust policy. It does not grant access to every endpoint. Authorization must still verify principal, audience/resource, action, and policy.
 
 ### 3.2. OAuth 2.0 Client Credentials
 
-Client Credentials Grant thường được dùng khi một confidential client truy cập resource thay mặt chính nó, không phải thay mặt một người dùng tương tác.
+The Client Credentials Grant is typically used when a confidential client accesses resources on its own behalf rather than an interactive user's.
 
-Audit cần phân biệt:
-- Client ID đã xác thực.
-- Cơ chế client authentication: client secret, private_key_jwt, mTLS hoặc phương thức được hỗ trợ.
+Audits must distinguish:
+- Authenticated client ID.
+- Client authentication mechanism: client secret, `private_key_jwt`, mTLS, or another supported method.
 - Authorization server/token endpoint.
-- Scope và resource/audience được yêu cầu.
-- Grant/policy đã áp dụng.
-- Token issuance result, token ID/reference nếu có và thời hạn.
-- Resource server đã nhận token nào và quyết định ra sao.
+- Requested scopes and resources/audiences.
+- Applied grant/policy.
+- Token issuance result, token ID/reference if any, and lifetime.
+- Which resource server received the token and its decision.
 
-Không ghi client secret hoặc access token thô. Nếu token có jti hoặc token identifier, có thể ghi identifier theo policy; nếu không, dùng một reference/hash được thiết kế để tương quan mà không biến log thành bearer credential.
+Never log client secrets or raw access tokens. If a token includes a `jti` or token identifier, record the identifier per policy; otherwise use a reference/hash designed for correlation without turning logs into bearer credentials.
 
-Client Credentials không chứng minh có người dùng cuối. Không tự gán employee ID hoặc user subject cho request chỉ vì service được gọi bởi một user ở tầng trước. Nếu service hoạt động thay mặt người dùng, cần một delegation/on-behalf-of model được định nghĩa riêng và audit cả actor lẫn delegated subject.
+Client Credentials does not prove an end user exists. Never assign an employee ID or user subject to a request just because an upstream user triggered the service. When a service acts on behalf of a user, define a dedicated delegation/on-behalf-of model and audit both actor and delegated subject.
 
-### 3.3. Private key JWT và client assertion
+### 3.3. Private key JWT and client assertions
 
-Một client có thể tạo JWT assertion và ký bằng private key để xác thực tại token endpoint. Audit nên ghi:
-- Client ID và issuer/subject của assertion theo profile.
-- Audience token endpoint.
-- Key ID hoặc public-key fingerprint đã dùng.
-- Thời điểm phát hành, expiry và assertion ID.
-- Kết quả signature/claim validation.
-- Replay detection result nếu assertion ID được theo dõi.
+A client can build a JWT assertion and sign it with a private key to authenticate at the token endpoint. Audits should capture:
+- Client ID and assertion issuer/subject per profile.
+- Token endpoint audience.
+- Key ID or public-key fingerprint used.
+- Issuance time, expiry, and assertion ID.
+- Signature/claim validation outcome.
+- Replay detection outcome if assertion IDs are tracked.
 
-Assertion cần thời hạn ngắn, audience đúng và identifier dùng một lần theo profile. Không lưu assertion nguyên vẹn hoặc private key trong log. Một assertion hợp lệ cho token endpoint không phải access token để gửi tới API.
+Assertions require short lifetimes, accurate audience, and single-use identifiers per profile. Never log raw assertions or private keys. A valid assertion for the token endpoint is not an access token for APIs.
 
 ### 3.4. HMAC request authentication
 
-Một số API dùng shared secret để tạo request signature. Nếu profile có hỗ trợ, audit có thể ghi key ID, canonicalization profile/version, timestamp, nonce reference, body digest reference và kết quả signature validation.
+Some APIs use shared secrets to generate request signatures. When supported by the profile, audits can record key ID, canonicalization profile/version, timestamp, nonce reference, body digest reference, and signature validation outcome.
 
-Request signature cần ràng buộc các thành phần như HTTP method, target/path, timestamp, nonce và digest của payload theo một specification nhất quán. Server cần chống replay bằng cửa sổ thời gian và lưu nonce/request identifier đã dùng. Không ghi shared secret hoặc chữ ký có thể bị tái sử dụng nếu chữ ký vẫn còn trong cửa sổ hợp lệ.
+Request signatures should bind HTTP method, target/path, timestamp, nonce, and payload digest under a consistent specification. Servers must prevent replay using time windows and tracking used nonces/request identifiers. Never log shared secrets or reusable signatures while still inside their validity window.
 
-Không tự thiết kế HMAC protocol mới chỉ từ vài header tùy ý. Dùng profile đã được đánh giá, quy định rõ canonicalization, encoding, duplicate headers, proxy behavior, nonce store, clock skew và key rotation.
+Never invent a custom HMAC protocol out of arbitrary headers. Use an evaluated profile with defined canonicalization, encoding, duplicate-header rules, proxy behavior, nonce stores, clock skew, and key rotation.
 
 ### 3.5. Workload identity federation
 
-Workload có thể lấy identity token từ môi trường cloud hoặc orchestrator rồi đổi nó lấy token/certificate ở một authority khác. Audit nên nối được:
-- External issuer và subject.
-- Environment/cluster/namespace/service account đã được xác minh.
-- Federation trust rule đã match.
+Workloads can obtain identity tokens from cloud or orchestrator environments and exchange them for tokens/certificates from another authority. Audits should correlate:
+- External issuer and subject.
+- Verified environment/cluster/namespace/service account.
+- Matched federation trust rule.
 - Target audience/resource.
-- Credential mới được cấp và lifetime.
-- Policy version, result và correlation ID.
+- Newly minted credential and lifetime.
+- Policy version, outcome, and correlation ID.
 
-Không tin claim do workload tự gửi ngoài token đã xác minh. Trust rule cần giới hạn issuer, subject pattern, audience và environment; wildcard quá rộng có thể cho workload khác mượn danh tính.
+Never trust client-submitted claims outside verified tokens. Trust rules must constrain issuer, subject pattern, audience, and environment; overly broad wildcards can allow other workloads to borrow identities.
 
-### 3.6. SPIFFE/SVID và service mesh
+### 3.6. SPIFFE/SVID and service mesh
 
-Trong kiến trúc dùng SPIFFE, workload identity có thể được biểu diễn bằng SPIFFE ID và được chứng minh qua X.509-SVID hoặc JWT-SVID theo trust domain. Audit có thể ghi SPIFFE ID, trust domain, SVID type, issuer/authority, certificate/key reference và thời hạn.
+In SPIFFE-based architectures, workload identities are represented by SPIFFE IDs and proved via X.509-SVID or JWT-SVID per trust domain. Audits can record SPIFFE ID, trust domain, SVID type, issuer/authority, certificate/key reference, and lifetime.
 
-Service mesh có thể thực hiện mTLS ở sidecar/proxy. Khi đó audit ở application layer có thể chỉ thấy proxy identity hoặc header do mesh inject. Cần xác định proxy nào được tin, cách truyền principal tới ứng dụng và cách bảo vệ metadata khỏi spoofing. Không cho client bên ngoài tự gửi header giống header identity nội bộ.
+A service mesh may perform mTLS at sidecars/proxies. Application-layer audits might then observe only proxy identities or mesh-injected headers. Clearly document which proxies are trusted, how principals propagate to apps, and how metadata is protected from spoofing. Block external clients from sending headers mimicking internal identity headers.
 
-## 4. Vòng đời credential và các sự kiện cần ghi
+## 4. Credential lifecycles and events to log
 
-Audit không chỉ ghi lần authentication thành công. Cần theo dõi vòng đời credential để điều tra khi key bị lộ hoặc owner thay đổi.
+Audits do not record only successful authentications. Track the credential lifecycle to support investigations when keys leak or owners change.
 
 ### 4.1. Credential lifecycle events
 
-| Event | Trường hợp | Bằng chứng cần lưu |
+| Event | Situation | Evidence to store |
 | --- | --- | --- |
-| **Created/issued** | Client secret, certificate, SVID hoặc key reference được cấp. | Actor/authority, target identity, key/cert reference, scope, expiry, approval. |
-| **Activated** | Credential bắt đầu được chấp nhận. | Thời điểm, environment, validation result và owner. |
-| **Used** | Credential được dùng xác thực. | Principal, target, method, result, timestamp, correlation. |
-| **Renewed/rotated** | Credential mới thay thế credential cũ. | Old/new references, overlap window, rollout status, actor/automation. |
-| **Suspended** | Credential tạm dừng để review. | Lý do, người quyết định, phạm vi và thời hạn review. |
-| **Revoked** | Credential không còn được tin cậy. | Thời điểm hiệu lực, reason, issuer/consumer acknowledgement. |
-| **Expired** | Credential vượt thời hạn. | Expected expiry, observed rejection và consumer/resource. |
-| **Deleted/retired** | Metadata hoặc registration được dọn dẹp. | Owner, retention basis và confirmation. |
+| **Created/issued** | Client secret, certificate, SVID, or key reference is issued. | Actor/authority, target identity, key/cert reference, scope, expiry, approval. |
+| **Activated** | Credential begins being accepted. | Timestamp, environment, validation outcome, and owner. |
+| **Used** | Credential is used to authenticate. | Principal, target, method, outcome, timestamp, correlation. |
+| **Renewed/rotated** | New credential replaces old credential. | Old/new references, overlap window, rollout status, actor/automation. |
+| **Suspended** | Credential paused for review. | Reason, decision maker, scope, and review deadline. |
+| **Revoked** | Credential is no longer trusted. | Effective timestamp, reason, issuer/consumer acknowledgement. |
+| **Expired** | Credential passed its lifetime. | Expected expiry, observed rejection, and consumer/resource. |
+| **Deleted/retired** | Metadata or registration cleaned up. | Owner, retention basis, and confirmation. |
 
-Không phải mọi lần sử dụng đều cần ghi ở mọi tầng nếu volume quá lớn. Nhưng hệ thống phải xác định event nào là audit bắt buộc, event nào được aggregate và event nào có thể lấy từ trace/telemetry khác. Quyết định này phải dựa trên rủi ro và yêu cầu điều tra.
+Not every single use must be logged at every layer if volume is massive. However, the system must define which events are mandatory audit events, which are aggregated, and which live in other traces/telemetry. Base these decisions on risk and investigative needs.
 
-### 4.2. Issuance và usage phải liên kết được
+### 4.2. Issuance and usage must be linkable
 
-Một certificate được cấp hôm nay nhưng không rõ workload nào dùng nó là inventory thiếu. Một request xác thực thành công mà không truy ngược được key/certificate version cũng khó điều tra.
+A certificate issued today without knowing which workload uses it reflects an incomplete inventory. A successful request that cannot be traced back to a key/certificate version is hard to investigate.
 
-Dùng credential reference ổn định:
-- Certificate serial + issuer hoặc fingerprint.
+Use stable credential references:
+- Certificate serial + issuer, or fingerprint.
 - KID/public key fingerprint.
-- Client registration ID và secret version reference.
+- Client registration ID and secret version reference.
 - Workload identity subject.
-- Token family/grant reference hoặc token ID theo policy.
+- Token family/grant reference or token ID per policy.
 
-Không dùng raw secret làm correlation ID. Không dùng một hash không khóa của secret ngắn/dễ đoán làm reference, vì có thể cho phép offline guessing. Ưu tiên ID do issuer/secret manager cấp hoặc keyed reference được bảo vệ.
+Never use raw secrets as correlation IDs. Never use unsalted/unkeyed hashes of short or predictable secrets as references, as that can enable offline guessing. Prefer issuer/secret-manager IDs or protected keyed references.
 
-## 5. Schema của một authentication audit event
+## 5. Schema of an authentication audit event
 
-Một event cần đủ trường để xác định actor, target, cơ chế, quyết định và provenance. Schema phải version hóa để các consumer không hiểu sai khi field thay đổi.
+An event needs enough fields to identify actor, target, mechanism, decision, and provenance. Schemas must be versioned so consumers never misinterpret changing fields.
 
-### 5.1. Các nhóm trường đề xuất
+### 5.1. Suggested field groups
 
-| Nhóm | Trường ví dụ | Mục đích |
+| Group | Example fields | Purpose |
 | --- | --- | --- |
-| **Event envelope** | event_id, event_type, schema_version | Định danh event và schema. |
-| **Time** | occurred_at, observed_at, ingested_at | Phân biệt thời điểm xảy ra, collector quan sát và SIEM nhận. |
-| **Actor** | principal_id, principal_type, issuer, tenant, workload_instance | Xác định service đã được xác minh. |
-| **Credential** | auth_method, credential_type, credential_ref, key_id | Biết credential nào được dùng mà không lộ secret. |
-| **Target** | resource_server, audience, service, endpoint, action | Xác định service/resource nhận request. |
-| **Decision** | outcome, reason_code, policy_id, policy_version | Giải thích kết quả xác thực. |
-| **Context** | environment, cluster, namespace, source network | Bổ sung ngữ cảnh có nguồn tin cậy. |
-| **Correlation** | request_id, trace_id, span_id, transaction_id | Nối event với request và hệ thống khác. |
-| **Evidence** | issuer_key_ref, certificate_fingerprint, validation_flags | Ghi bằng chứng xác minh tối thiểu. |
-| **Lifecycle** | credential_expiry, rotation_version, revocation_state | Hỗ trợ theo dõi credential. |
+| **Event envelope** | `event_id`, `event_type`, `schema_version` | Identify event and schema. |
+| **Time** | `occurred_at`, `observed_at`, `ingested_at` | Distinguish occurrence, collector observation, and SIEM ingestion. |
+| **Actor** | `principal_id`, `principal_type`, `issuer`, `tenant`, `workload_instance` | Identify verified calling service. |
+| **Credential** | `auth_method`, `credential_type`, `credential_ref`, `key_id` | Know which credential was used without exposing secrets. |
+| **Target** | `resource_server`, `audience`, `service`, `endpoint`, `action` | Identify receiving service/resource. |
+| **Decision** | `outcome`, `reason_code`, `policy_id`, `policy_version` | Explain authentication decision. |
+| **Context** | `environment`, `cluster`, `namespace`, `source_network` | Add context from trusted sources. |
+| **Correlation** | `request_id`, `trace_id`, `span_id`, `transaction_id` | Link events across requests and systems. |
+| **Evidence** | `issuer_key_ref`, `certificate_fingerprint`, `validation_flags` | Record minimal verification proof. |
+| **Lifecycle** | `credential_expiry`, `rotation_version`, `revocation_state` | Support credential tracking. |
 
-Không bắt buộc mọi event phải có mọi field. Field không áp dụng cần được biểu diễn rõ theo schema, không điền giá trị giả như “unknown trusted”.
+Not every field is mandatory on every event. Inapplicable fields should be represented cleanly per schema, never padded with fake values like `"unknown trusted"`.
 
-### 5.2. Ví dụ event JSON
+### 5.2. Example JSON event
 
     {
       "event_id": "evt-8b31",
@@ -251,67 +251,67 @@ Không bắt buộc mọi event phải có mọi field. Field không áp dụng 
       }
     }
 
-Đây là schema minh họa, không phải chuẩn giao thức. Các identifier và timestamp cần theo quy ước nội bộ; credential reference trong ví dụ là metadata, không phải certificate private key hay token có thể dùng để truy cập.
+This is an illustrative schema, not a protocol standard. Identifiers and timestamps must follow internal conventions; the credential reference here is metadata, not a certificate private key or usable access token.
 
-### 5.3. Ghi cả success và failure
+### 5.3. Record both successes and failures
 
-Chỉ ghi thành công sẽ bỏ mất nhiều dấu hiệu tấn công. Failure event cần ghi reason code đủ hữu ích nhưng không tiết lộ chi tiết giúp attacker dò cấu hình.
+Logging only successes misses most attack signals. Failure events must include informative reason codes without leaking configuration details that help attackers probe.
 
-Ví dụ reason code:
-- UNKNOWN_CLIENT
-- ISSUER_MISMATCH
-- AUDIENCE_MISMATCH
-- SIGNATURE_INVALID
-- CERTIFICATE_EXPIRED
-- CERTIFICATE_REVOKED
-- CLIENT_NOT_AUTHORIZED
-- PROOF_OF_POSSESSION_FAILED
-- ASSERTION_REPLAY
-- CLOCK_SKEW_EXCEEDED
-- CREDENTIAL_DISABLED
-- TRUST_POLICY_MISMATCH
+Example reason codes:
+- `UNKNOWN_CLIENT`
+- `ISSUER_MISMATCH`
+- `AUDIENCE_MISMATCH`
+- `SIGNATURE_INVALID`
+- `CERTIFICATE_EXPIRED`
+- `CERTIFICATE_REVOKED`
+- `CLIENT_NOT_AUTHORIZED`
+- `PROOF_OF_POSSESSION_FAILED`
+- `ASSERTION_REPLAY`
+- `CLOCK_SKEW_EXCEEDED`
+- `CREDENTIAL_DISABLED`
+- `TRUST_POLICY_MISMATCH`
 
-Có thể nhóm lỗi trả về client để tránh enumeration, trong khi audit nội bộ giữ reason code chi tiết với quyền truy cập hạn chế.
+Error responses returned to clients can be grouped to prevent enumeration, while internal audit logs keep detailed reason codes under restricted access.
 
-## 6. Correlation trong hệ thống nhiều service
+## 6. Correlation in multi-service systems
 
-Một request có thể đi qua gateway, service A, service B, authorization server và resource server. Audit cần nối các sự kiện mà không nhầm principal ban đầu với principal của từng hop.
+A single request may traverse a gateway, service A, service B, an authorization server, and a resource server. Audits must stitch these events without confusing the initial principal with hop-level principals.
 
-### 6.1. Request ID và trace ID
+### 6.1. Request IDs and trace IDs
 
-Dùng:
-- Request ID để nhận diện một request tại boundary.
-- Trace ID để nối distributed trace.
-- Span ID để xác định một hop.
-- Transaction ID cho một nghiệp vụ gồm nhiều request.
-- Credential reference để liên kết sự kiện với key/certificate/token family.
+Use:
+- Request ID to identify a request at a boundary.
+- Trace ID to connect distributed traces.
+- Span ID to pinpoint a single hop.
+- Transaction ID for a business operation spanning multiple requests.
+- Credential reference to tie events to keys/certificates/token families.
 
-Không để client tùy ý ghi đè trace context tin cậy nếu giá trị đó được dùng cho security correlation. Gateway có thể tiếp nhận hoặc tạo ID mới theo policy, validate format và ghi lại nguồn.
+Never let clients arbitrarily overwrite trusted trace context if those values drive security correlation. Gateways can accept or mint new IDs per policy, validate formats, and record provenance.
 
-### 6.2. Giữ quan hệ giữa caller và delegated service
+### 6.2. Preserving relationships between callers and delegated services
 
-Ví dụ service A gọi service B thay mặt một user. Cần phân biệt:
-- Original actor/user nếu có delegation hợp lệ.
+For instance, service A calls service B on behalf of a user. Distinguish:
+- Original actor/user when valid delegation exists.
 - Calling workload A.
 - Receiving service B.
-- Delegation token/claim hoặc authorization context.
-- Action/resource được yêu cầu.
+- Delegation token/claim or authorization context.
+- Requested action/resource.
 
-Không ghi service A thành user cuối, cũng không ghi user cuối như thể trực tiếp kết nối mTLS tới service B. Giữ cả hai lớp actor để điều tra trách nhiệm và kiểm tra delegation.
+Never log service A as the end user, and never log the end user as if they established a direct mTLS connection to service B. Preserve both actor layers to investigate accountability and verify delegation.
 
-### 6.3. Clock và thứ tự sự kiện
+### 6.3. Clocks and event ordering
 
-Dùng timestamp UTC và đồng bộ clock trên workload, gateway, IdP, CA và collector. Nên ghi cả occurred_at và ingested_at để nhận biết event đến trễ. Không dựa vào thứ tự nhận log để kết luận thứ tự request nếu hệ thống phân tán.
+Use UTC timestamps and synchronize clocks across workloads, gateways, IdPs, CAs, and collectors. Record both `occurred_at` and `ingested_at` to detect delayed events. Never infer distributed request ordering solely from log ingestion order.
 
-Nếu clock drift vượt tolerance, có thể ảnh hưởng exp/nbf, certificate validity, HMAC timestamp hoặc replay window. Audit cần ghi clock health hoặc reason code khi thời gian là nguyên nhân xác thực thất bại.
+Clock drift exceeding tolerance can break `exp`/`nbf`, certificate validity, HMAC timestamps, or replay windows. Audits should capture clock health or reason codes whenever timing causes authentication failures.
 
-## 7. Bảo vệ tính toàn vẹn và khả năng chống sửa audit
+## 7. Protecting audit integrity and tamper resistance
 
-Audit log có giá trị điều tra nên cần bảo vệ khỏi sửa, xóa, giả mạo và truy cập trái phép. Nếu attacker kiểm soát service đã bị xâm nhập và có thể xóa log cục bộ, bằng chứng chỉ lưu cùng service đó không đủ tin cậy.
+Audit logs hold forensic value and must be protected from tampering, deletion, forgery, and unauthorized access. If an attacker compromises a service and can erase local logs, evidence stored solely on that service is untrustworthy.
 
-### 7.1. Kiến trúc thu thập
+### 7.1. Collection architecture
 
-Một kiến trúc tham khảo:
+Reference architecture:
 
     Service / Gateway / IdP / CA
                 |
@@ -332,296 +332,296 @@ Một kiến trúc tham khảo:
                 |
        SIEM / alert / reports
 
-Emitter nên gửi event qua transport xác thực tới collector tập trung. Collector cần xác thực nguồn, validate schema, giới hạn kích thước, chống event injection và xử lý retry. Không để service có quyền sửa hoặc xóa audit record đã được lưu tập trung.
+Emitters should ship events over authenticated transport to a central collector. Collectors must authenticate sources, validate schemas, cap payload sizes, prevent event injection, and handle retries. Never grant services permission to modify or delete centrally stored audit records.
 
 ### 7.2. Tamper resistance
 
-Có thể kết hợp:
-- Append-only hoặc immutable/WORM storage.
-- Phân tách quyền vận hành service với quyền quản trị audit.
-- Encryption in transit và at rest.
-- Hash chaining hoặc signed batch để phát hiện sửa đổi.
-- Timestamp/sequence từ collector đáng tin.
-- Backup tách biệt và kiểm tra restore.
-- Audit mọi thao tác truy vấn, export, retention change và deletion.
-- Alert khi log source đột ngột im lặng hoặc sequence bị đứt.
+Combine:
+- Append-only or immutable/WORM storage.
+- Separation of service operations privileges from audit administration privileges.
+- Encryption in transit and at rest.
+- Hash chaining or signed batches to detect tampering.
+- Collector-assigned trusted timestamps/sequences.
+- Isolated backups with tested restores.
+- Auditing of all query, export, retention-change, and deletion operations.
+- Alerts when a log source suddenly goes silent or sequences show gaps.
 
-Hash chain chỉ giúp phát hiện thay đổi khi anchor/checkpoint được lưu ở nơi độc lập. Nếu attacker có thể sửa toàn bộ log và toàn bộ hash chain trước khi checkpoint được bảo vệ, chuỗi hash đơn thuần không đủ. Chữ ký batch cần key được bảo vệ và quy trình rotation.
+Hash chains detect tampering only when anchors/checkpoints are stored independently. If an attacker can alter both the logs and the entire hash chain before checkpoints are secured, plain hashing is insufficient. Batch signing requires protected keys and rotation procedures.
 
-### 7.3. Không nhầm immutable với inaccessible
+### 7.3. Do not confuse immutable with inaccessible
 
-Audit cần bất biến trước actor không có quyền, nhưng vẫn phải có quy trình truy cập điều tra và retention/deletion hợp pháp. Dùng role-based access, just-in-time approval, reason/ticket, export logging và separation of duties. Không để mọi developer có thể tải toàn bộ audit production.
+Audits must be immutable against unauthorized actors while remaining accessible for legitimate investigations and legal retention/deletion. Use role-based access, just-in-time approvals, reason/ticket tracking, export logging, and separation of duties. Never let every developer download full production audit logs.
 
-## 8. Không ghi secret hoặc dữ liệu nhạy cảm
+## 8. Never log secrets or sensitive data
 
-Audit phải cung cấp bằng chứng đủ dùng mà không biến thành kho credential thứ hai.
+Audits must deliver sufficient evidence without becoming a second credential store.
 
-**Không ghi:**
-- Password, client secret hoặc API key plaintext.
-- Private key, HMAC shared secret hoặc TOTP seed.
-- Access token, refresh token, ID Token hoặc bearer assertion nguyên vẹn.
-- Session cookie, authorization header hoặc recovery code.
-- Nội dung request/response nhạy cảm nếu không cần cho audit.
-- Dữ liệu cá nhân vượt mục đích điều tra.
+**Never log:**
+- Plaintext passwords, client secrets, or API keys.
+- Private keys, HMAC shared secrets, or TOTP seeds.
+- Raw access tokens, refresh tokens, ID Tokens, or bearer assertions.
+- Session cookies, authorization headers, or recovery codes.
+- Sensitive request/response payloads unnecessary for auditing.
+- Personal data exceeding investigative necessity.
 
-**Có thể ghi nếu cần và được bảo vệ:**
-- Credential ID, secret version reference, key ID.
-- Certificate serial/fingerprint, issuer và validity.
-- Token jti hoặc keyed reference theo policy.
-- Client ID, workload identity và audience.
-- Scope đã được cấp ở mức cần thiết.
-- Reason code và validation flags.
-- Request/trace ID.
-- Network metadata đã giảm chi tiết hoặc được kiểm soát.
+**May log if needed and protected:**
+- Credential IDs, secret version references, key IDs.
+- Certificate serials/fingerprints, issuers, and validity.
+- Token `jti` or keyed references per policy.
+- Client IDs, workload identities, and audiences.
+- Granted scopes to the level needed.
+- Reason codes and validation flags.
+- Request/trace IDs.
+- Minimized or controlled network metadata.
 
-### 8.1. Redaction phải diễn ra trước khi lưu
+### 8.1. Redaction must happen before storage
 
-Không chỉ trông chờ SIEM tự che dữ liệu sau khi nhận log. Secret có thể đã bị sao chép sang queue, backup, archive và nhiều index. Redaction cần ở emitter/gateway hoặc collector trước khi ghi bền vững.
+Do not wait for the SIEM to mask data after receiving logs. Secrets may already have replicated to queues, backups, archives, and multiple indexes. Redaction belongs at the emitter/gateway or collector before durable writes.
 
-Cần có test để bảo đảm:
-- Authorization header không bị log.
-- Query string chứa token không bị ghi.
-- Exception không in object chứa secret.
-- TLS/client library không dump private key hoặc credential.
-- Debug mode production không vô tình bật payload logging.
+Test to ensure:
+- `Authorization` headers are never logged.
+- Query strings containing tokens are never recorded.
+- Exceptions never dump objects containing secrets.
+- TLS/client libraries never dump private keys or credentials.
+- Production debug modes never accidentally enable payload logging.
 
-### 8.2. Pseudonymization và data minimization
+### 8.2. Pseudonymization and data minimization
 
-Nếu cần liên kết cùng một client qua thời gian nhưng không cần hiển thị raw identifier, dùng reference hoặc keyed pseudonym có quản lý khóa. Không dùng hash không khóa cho identifier entropy thấp nếu có thể dò ngược. Chỉ thu thập IP/hostname/device metadata khi có mục đích rõ và retention phù hợp.
+If you need to correlate the same client over time without exposing raw identifiers, use references or keyed pseudonyms with managed keys. Never use unkeyed hashes on low-entropy identifiers where offline guessing is feasible. Collect IP/hostname/device metadata only with clear purpose and aligned retention.
 
-## 9. Phát hiện bất thường từ service authentication audit
+## 9. Detecting anomalies from service authentication audits
 
-Audit event có thể giúp phát hiện service identity bị lạm dụng. Detector cần hiểu baseline theo workload, environment, resource và lịch triển khai.
+Audit events help spot abused service identities. Detectors must understand baselines by workload, environment, resource, and deployment schedule.
 
-### 9.1. Dấu hiệu cần theo dõi
+### 9.1. Signals to monitor
 
-- Client ID hoặc workload identity mới xuất hiện.
-- Service gọi audience/resource chưa từng được cấp.
-- Certificate fingerprint hoặc key ID thay đổi ngoài lịch rotation.
-- Một credential được dùng đồng thời ở nhiều environment hoặc vị trí không phù hợp.
-- Tỷ lệ authentication failure tăng đột ngột.
-- Token issuance tăng bất thường hoặc scope rộng hơn bình thường.
-- mTLS certificate gần hết hạn hoặc chain validation thất bại.
-- Refresh/token exchange diễn ra từ workload không đúng namespace.
-- HMAC nonce bị lặp hoặc timestamp nằm ngoài replay window.
-- Identity tiếp tục hoạt động sau khi owner/service đã bị disable.
-- Audit emitter im lặng, event sequence thiếu hoặc collector từ chối hàng loạt.
+- Newly appearing client IDs or workload identities.
+- Services calling previously ungranted audiences/resources.
+- Certificate fingerprints or key IDs changing outside rotation schedules.
+- One credential used concurrently across disparate environments or unexpected locations.
+- Sudden spikes in authentication failures.
+- Unusual spikes in token issuance or broader-than-normal scopes.
+- mTLS certificates nearing expiry or failing chain validation.
+- Refreshes/token exchanges originating from the wrong namespace.
+- Repeated HMAC nonces or timestamps outside replay windows.
+- Identities staying active after their owner/service was disabled.
+- Silent audit emitters, sequence gaps, or mass collector rejections.
 
-### 9.2. Baseline theo service và environment
+### 9.2. Baselines by service and environment
 
-Một workload batch có thể tạo burst vào cuối ngày; API tương tác có lưu lượng đều; service mesh có thể xác thực mỗi kết nối hoặc mỗi request tùy cấu hình. Không so sánh tất cả workload bằng cùng threshold.
+A batch workload may burst at end-of-day; interactive APIs see steady traffic; service meshes may authenticate per connection or per request depending on configuration. Never apply identical thresholds across all workloads.
 
-Baseline cần xét:
-- Logical principal và workload instance.
-- Dev/test/staging/production.
-- Audience, endpoint, scope và action.
-- Lịch batch, deploy và autoscaling.
-- Key/certificate rotation window.
-- Số replica và network egress đã được phê duyệt.
-- Owner, dependency và mức độ quan trọng của service.
+Baselines should consider:
+- Logical principals and workload instances.
+- Dev/test/staging/production environments.
+- Audience, endpoint, scope, and action.
+- Batch, deployment, and autoscaling schedules.
+- Key/certificate rotation windows.
+- Approved replica counts and network egress.
+- Service owner, dependencies, and criticality.
 
-### 9.3. Detection không tự động chứng minh compromise
+### 9.3. Detection is not automatic proof of compromise
 
-Một certificate fingerprint mới có thể là rotation hợp lệ; một workload xuất hiện ở node khác có thể do rescheduling. Detection nên tạo signal và evidence. Policy/analyst cần đối chiếu deployment, change request, owner và trust state trước khi kết luận.
+A new certificate fingerprint may reflect a routine rotation; a workload appearing on another node may result from rescheduling. Detection generates signals and evidence. Policies/analysts must cross-check deployments, change requests, owners, and trust state before concluding compromise.
 
-Với điều kiện chắc chắn như certificate revoked, signature invalid hoặc audience mismatch, resource server phải từ chối theo policy dù anomaly score thấp. Risk score không được ghi đè hard authentication checks.
+For deterministic failures like revoked certificates, invalid signatures, or audience mismatches, resource servers must reject per policy even if anomaly scores are low. Risk scores must never override hard authentication checks.
 
-## 10. Audit quyết định xác thực và authorization
+## 10. Auditing authentication vs. authorization decisions
 
-Authentication audit và authorization audit liên quan nhưng cần phân biệt. Một service có thể xác thực thành công nhưng không được phép gọi action cụ thể.
+Authentication audits and authorization audits are related yet distinct. A service can authenticate cleanly while lacking permission for a specific action.
 
-Audit xác thực ghi:
-- Principal đã được xác minh.
-- Cơ chế và credential reference.
-- Issuer, trust policy và audience.
-- Kết quả kiểm tra credential/token.
-- Thời điểm và correlation.
+Authentication audits record:
+- Verified principal.
+- Mechanism and credential reference.
+- Issuer, trust policy, and audience.
+- Credential/token validation outcome.
+- Timestamp and correlation.
 
-Audit authorization ghi:
-- Actor và subject/delegated identity.
-- Action và resource.
-- Policy/rule được đánh giá.
-- Quyền hoặc scope liên quan.
-- Decision allow/deny và reason.
-- Context hoặc approval cần thiết.
+Authorization audits record:
+- Actor and subject/delegated identity.
+- Action and resource.
+- Evaluated policy/rules.
+- Relevant permissions or scopes.
+- Allow/deny decision and reason.
+- Required context or approvals.
 
-Một event có thể chứa cả hai kết quả nếu chúng diễn ra trong cùng request, nhưng không nên gộp thành một boolean “authenticated=true” rồi suy ra mọi hành động đều được phép.
+One event can contain both outcomes if evaluated within the same request, yet never collapse them into a single boolean `authenticated=true` implying every action is allowed.
 
 ### 10.1. Service-to-service delegation
 
-Nếu service A gọi service B thay mặt user, audit phải ghi:
-- Client/workload A đã xác thực.
-- Subject user được delegate nếu có.
-- Token/claim hoặc delegation context đã xác minh.
-- Audience là service B.
-- Scope/action/resource được yêu cầu.
-- Authorization decision ở service B.
+When service A calls service B on behalf of a user, audits must record:
+- Authenticated client/workload A.
+- Delegated user subject, if any.
+- Verified delegation token/claim or context.
+- Service B as audience.
+- Requested scope/action/resource.
+- Authorization decision at service B.
 
-Nếu không có delegation, ghi rõ request là machine-to-machine của client A. Không tự gắn user identity từ header X-User do client gửi.
+When no delegation exists, explicitly record the request as machine-to-machine from client A. Never attach a user identity from a client-supplied `X-User` header.
 
-## 11. Vận hành pipeline audit
+## 11. Operating the audit pipeline
 
-### 11.1. Reliability và event delivery
+### 11.1. Reliability and event delivery
 
-Audit pipeline phải xử lý:
-- Retry và duplicate event.
-- Out-of-order event.
-- Collector hoặc queue outage.
-- Backpressure và disk exhaustion.
-- Schema version mới.
-- Event malformed hoặc quá lớn.
-- Source bị mất kết nối.
-- Dead-letter và replay sau phục hồi.
+Audit pipelines must handle:
+- Retries and duplicate events.
+- Out-of-order events.
+- Collector or queue outages.
+- Backpressure and disk exhaustion.
+- New schema versions.
+- Malformed or oversized events.
+- Disconnected sources.
+- Dead-lettering and post-recovery replay.
 
-Dùng event ID duy nhất và idempotent ingestion để tránh duplicate làm sai thống kê. Với event security quan trọng, xác định rõ nếu không ghi được audit thì request có bị từ chối, chuyển sang queue bền vững hoặc tiếp tục theo policy. Không để lỗi audit vô tình làm bỏ qua authentication.
+Use unique event IDs and idempotent ingestion so duplicates do not skew metrics. For critical security events, define whether un-auditable requests fail closed, buffer into a durable local queue, or continue per policy. Never let an audit error cause authentication checks to be bypassed.
 
-### 11.2. Fail-open hay fail-closed?
+### 11.2. Fail-open or fail-closed?
 
-Không có một lựa chọn chung cho mọi service:
-- Nếu audit chỉ phục vụ analytics bổ trợ và event đã được ghi vào durable local queue, request có thể tiếp tục theo policy.
-- Với hành động đặc quyền cần audit bắt buộc, có thể từ chối nếu không thể bảo đảm ghi nhận bằng chứng.
-- Không bỏ qua signature, issuer, audience, expiry hoặc credential revocation chỉ vì collector lỗi.
-- Cần cảnh báo khi queue đầy hoặc event bị drop; không im lặng bỏ audit.
+No single choice fits every service:
+- If audits serve supplementary analytics and events land safely in a durable local queue, requests may continue per policy.
+- For high-privilege actions mandating audit trails, requests may be denied if evidence capture cannot be guaranteed.
+- Never skip signature, issuer, audience, expiry, or credential revocation checks just because a collector is down.
+- Alert when queues fill up or events drop; never silently drop audits.
 
-Quyết định phải được xác định trong threat model, có owner và runbook. Nếu dùng local queue, cần bảo vệ khỏi sửa/xóa và giới hạn thời gian tồn đọng.
+Document this decision in your threat model with an owner and runbook. Local queues must be protected against tampering/deletion and bounded in retention age.
 
 ### 11.3. Schema evolution
 
-Mỗi event nên có schema_version. Khi đổi tên field hoặc semantics:
-- Tăng version và tài liệu hóa migration.
-- Duy trì consumer tương thích trong giai đoạn chuyển đổi.
-- Kiểm tra dashboard/rule không hiểu nhầm giá trị.
-- Không tái sử dụng field cũ cho nghĩa khác.
-- Kiểm tra dữ liệu cũ và mới có thể truy vấn nhất quán.
+Every event should carry a `schema_version`. When renaming fields or changing semantics:
+- Increment the version and document migrations.
+- Maintain compatible consumers during transitions.
+- Verify dashboards/rules do not misread values.
+- Never repurpose an old field with a different meaning.
+- Verify historical and new data remain consistently queryable.
 
-## 12. Retention, access control và privacy
+## 12. Retention, access control, and privacy
 
-Audit có thể chứa service topology, account ID, tenant, certificate subject, IP và lịch sử truy cập. Đây là dữ liệu nhạy cảm về vận hành và đôi khi là dữ liệu cá nhân.
+Audits can contain service topology, account IDs, tenants, certificate subjects, IPs, and access histories. These are operationally sensitive and sometimes personal data.
 
-Chính sách cần xác định:
-- Mục đích và cơ sở lưu giữ.
-- Thời hạn retention theo loại event và yêu cầu điều tra.
-- Ai được đọc, tìm kiếm, export hoặc xóa.
-- Cách mask/pseudonymize identifier.
-- Phân vùng tenant và environment.
+Policies must specify:
+- Purpose and retention basis.
+- Retention duration by event type and investigative needs.
+- Who may read, search, export, or delete.
+- How identifiers are masked/pseudonymized.
+- Tenant and environment partitioning.
 - Encryption key management.
-- Legal hold và deletion process.
-- Audit cho chính thao tác truy cập audit.
+- Legal hold and deletion workflows.
+- Auditing of audit-access operations themselves.
 
-Không giữ mọi log vô thời hạn “để phòng khi cần”. Retention phải cân bằng nhu cầu điều tra, yêu cầu pháp lý, chi phí và rủi ro lộ dữ liệu. Khi xóa theo lịch, cần ghi nhận policy và kết quả mà không làm mất bằng chứng đang bị legal hold.
+Never retain all logs forever "just in case." Retention must balance investigative utility, legal mandates, cost, and data exposure risk. Scheduled deletions must log policies and outcomes without destroying evidence under legal hold.
 
-## 13. Incident response dựa trên audit
+## 13. Audit-driven incident response
 
-Khi nghi ngờ service credential bị lộ, audit giúp xác định phạm vi và trình tự hoạt động.
+When service credential exposure is suspected, audits establish blast radius and timelines.
 
-### 13.1. Câu hỏi điều tra
+### 13.1. Investigative questions
 
-1. Principal nào đã được xác thực và issuer nào xác nhận?
-2. Credential reference/key ID/certificate fingerprint nào được dùng?
-3. Lần sử dụng hợp lệ cuối cùng là khi nào?
-4. Request đi tới audience, service, endpoint và tenant nào?
-5. Có dấu hiệu credential được dùng từ workload/environment khác không?
-6. Có token issuance, exchange hoặc refresh bất thường không?
-7. Credential đã bị rotate/revoke chưa và các consumer đã nhận trạng thái mới chưa?
-8. Có service downstream nào chấp nhận request từ credential đó?
-9. Audit source có bị mất, trễ, sửa hoặc drop event không?
-10. Có user delegation hoặc OAuth grant liên quan không?
+1. Which principal authenticated and which issuer attested it?
+2. Which credential reference/key ID/certificate fingerprint was used?
+3. When was its last known legitimate use?
+4. Which audiences, services, endpoints, and tenants did requests hit?
+5. Are there signs the credential was used from another workload/environment?
+6. Were there unusual token issuances, exchanges, or refreshes?
+7. Has the credential been rotated/revoked, and did consumers receive the update?
+8. Did downstream services accept requests from that credential?
+9. Were any audit sources missing, delayed, tampered with, or dropping events?
+10. Are user delegations or OAuth grants involved?
 
 ### 13.2. Containment
 
-Theo mức độ và kiến trúc:
-- Disable/revoke credential hoặc client registration bị ảnh hưởng.
-- Rotate key/secret/certificate qua authority tin cậy.
-- Revoke token family/grant và session liên quan.
-- Chặn workload identity hoặc namespace có dấu hiệu compromise.
-- Thu hẹp audience/scope và egress.
-- Cô lập instance bị xâm nhập, bảo toàn evidence.
-- Kiểm tra key cache, trust bundle và propagation tới mọi resource server.
-- Theo dõi việc sử dụng credential cũ sau thời điểm revoke.
+Depending on severity and architecture:
+- Disable/revoke affected credentials or client registrations.
+- Rotate keys/secrets/certificates through a trusted authority.
+- Revoke affected token families/grants and related sessions.
+- Block compromised workload identities or namespaces.
+- Tighten audiences/scopes and egress.
+- Isolate compromised instances and preserve evidence.
+- Verify key caches, trust bundles, and propagation across all resource servers.
+- Monitor for old credential usage past the revocation timestamp.
 
-Không chỉ xóa secret khỏi vault rồi cho rằng attacker mất quyền. Credential có thể đã được copy; cần revoke ở verifier/issuer và đánh giá token/session downstream.
+Never just delete a secret from a vault and assume the attacker lost access. Credentials may have been copied; revoke at verifiers/issuers and address downstream tokens/sessions.
 
-### 13.3. Bảo toàn bằng chứng
+### 13.3. Preserving evidence
 
-Giữ event gốc, schema version, collector metadata, integrity checkpoint và thời gian ingest. Ghi lại ai truy vấn/export evidence và mọi thay đổi trong incident timeline. Không sửa event gốc để “làm sạch”; bổ sung annotation/case record riêng có actor và timestamp.
+Preserve original events, schema versions, collector metadata, integrity checkpoints, and ingest timestamps. Log who queried/exported evidence and every edit to the incident timeline. Never alter raw events to "clean them up"; append separate annotations/case records with actor and timestamp.
 
-## 14. Tình huống thực hành: workload dùng certificate không đúng môi trường
+## 14. Practice scenario: workload presenting wrong-environment certificate
 
-**Bối cảnh:** Service billing chạy ở production dùng mTLS để gọi ledger-api. Trong một đợt triển khai, một pod production bắt đầu xác thực bằng certificate fingerprint vốn chỉ được cấp cho staging. Một số request thành công vì trust bundle dùng chung cả hai môi trường.
+**Context:** Production billing service uses mTLS to call `ledger-api`. During a deployment, a production pod begins authenticating with a certificate fingerprint issued only for staging. Some requests succeed because both environments share a single trust bundle.
 
-**Phân tích:**
+**Analysis:**
 
-1. Chain có thể hợp lệ nhưng certificate được cấp cho environment khác.
-2. Nếu policy chỉ kiểm CA chung mà không kiểm URI SAN, namespace hoặc environment, trust boundary quá rộng.
-3. Audit cần ghi certificate reference, issuer, principal mapping, environment, target audience và policy version.
-4. Một request thành công không chứng minh service có authority trong production.
-5. Việc chia sẻ trust bundle không phân biệt environment làm tăng blast radius.
+1. The chain may be valid, yet the certificate was issued for a different environment.
+2. When policy checks only a shared CA without inspecting URI SAN, namespace, or environment, the trust boundary is overly broad.
+3. Audits must capture certificate reference, issuer, principal mapping, environment, target audience, and policy version.
+4. A succeeding request does not prove the service holds production authority.
+5. Sharing trust bundles without environment separation enlarges blast radius.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Dùng trust domain hoặc CA/profile riêng theo environment khi phù hợp.
-- Ràng buộc principal với URI SAN/namespace/service account và environment.
-- Policy production chỉ chấp nhận identity đã đăng ký cho production.
-- Audit success/failure gồm credential reference, mapped principal, target và rule đã match.
-- Cảnh báo khi credential staging xuất hiện trong production.
-- Rotate/revoke certificate bị dùng sai, kiểm tra các request đã được chấp nhận và thu hẹp trust bundle.
-- Thêm kiểm thử negative case: certificate đúng CA nhưng sai namespace/environment phải bị từ chối.
+- Use distinct trust domains or CAs/profiles per environment where appropriate.
+- Bind principals to URI SAN/namespace/service account and environment.
+- Production policy must accept only identities registered for production.
+- Audit successes/failures including credential reference, mapped principal, target, and matched rule.
+- Alert when staging credentials appear in production.
+- Rotate/revoke misused certificates, review accepted requests, and narrow trust bundles.
+- Add negative test cases: certificates from a valid CA with wrong namespace/environment must be rejected.
 
-**Bài tập:** Nếu certificate staging có chữ ký CA hợp lệ và còn hạn, service production có nên chấp nhận không? Không, trừ khi trust policy đã chủ đích cho phép identity đó. Chain validity chỉ là một phần của xác thực; principal mapping và environment boundary vẫn phải được kiểm tra.
+**Exercise:** If a staging certificate has a valid CA signature and is unexpired, should a production service accept it? No, unless trust policy intentionally authorizes that identity. Chain validity is only part of authentication; principal mapping and environment boundaries must still be verified.
 
-## 15. Checklist thiết kế service authentication audit
+## 15. Service authentication audit design checklist
 
-- [ ] Inventory service/client/workload identities, owner, tenant, environment và mục đích.
-- [ ] Phân biệt logical principal, workload instance, credential reference và target resource.
-- [ ] Xác định issuer/authority và trust boundary của từng cơ chế authentication.
-- [ ] Audit mTLS certificate, OAuth client authentication, private_key_jwt, workload federation và HMAC theo semantics riêng.
-- [ ] Ghi cả authentication success, failure, issuance, renewal, rotation, suspension, revocation và expiry.
-- [ ] Dùng event ID/schema version, UTC timestamp và occurred/observed/ingested time.
-- [ ] Ghi principal, issuer, credential reference, audience/resource, method, decision, reason và policy version.
-- [ ] Correlate bằng request/trace/transaction ID nhưng không tin header client không được xác minh.
-- [ ] Phân biệt machine identity với delegated user/subject; không giả mạo actor qua header.
-- [ ] Không log password, client secret, private key, HMAC secret, bearer token, cookie, assertion hoặc recovery code.
-- [ ] Redact trước khi ghi bền vững; kiểm thử exception, proxy và debug logging.
-- [ ] Bảo vệ collector, queue và store bằng authentication, encryption, append-only/immutable storage và separation of duties.
-- [ ] Có integrity checkpoint/signature hoặc cơ chế phát hiện sửa/xóa phù hợp.
-- [ ] Theo dõi source silence, event loss, queue backlog, duplicate và out-of-order.
-- [ ] Xây baseline theo principal, workload, environment, audience và deployment window.
-- [ ] Cảnh báo credential mới, audience/scope lạ, replay, expiry, revoked key usage và trust mismatch.
-- [ ] Tách authentication decision khỏi authorization decision; audit cả delegation khi có.
-- [ ] Định nghĩa retention, access, export, privacy và legal hold.
-- [ ] Có runbook revoke/rotate credential, token/grant và downstream sessions.
-- [ ] Kiểm thử sai issuer, audience, certificate environment, replay, clock skew, collector outage và log tampering.
+- [ ] Inventory service/client/workload identities, owners, tenants, environments, and purposes.
+- [ ] Distinguish logical principals, workload instances, credential references, and target resources.
+- [ ] Identify issuers/authorities and trust boundaries for each authentication mechanism.
+- [ ] Audit mTLS certificates, OAuth client authentication, `private_key_jwt`, workload federation, and HMAC with mechanism-specific semantics.
+- [ ] Log authentication successes, failures, issuance, renewal, rotation, suspension, revocation, and expiry.
+- [ ] Include event IDs/schema versions, UTC timestamps, and occurred/observed/ingested times.
+- [ ] Record principal, issuer, credential reference, audience/resource, method, decision, reason, and policy version.
+- [ ] Correlate via request/trace/transaction IDs without trusting unverified client headers.
+- [ ] Distinguish machine identities from delegated users/subjects; never spoof actors via headers.
+- [ ] Never log passwords, client secrets, private keys, HMAC secrets, bearer tokens, cookies, assertions, or recovery codes.
+- [ ] Redact prior to durable storage; test exceptions, proxies, and debug logging.
+- [ ] Protect collectors, queues, and stores with authentication, encryption, append-only/immutable storage, and separation of duties.
+- [ ] Maintain integrity checkpoints/signatures or appropriate tamper/deletion detection.
+- [ ] Monitor source silence, event loss, queue backlogs, duplicates, and out-of-order arrivals.
+- [ ] Build baselines per principal, workload, environment, audience, and deployment window.
+- [ ] Alert on new credentials, unfamiliar audiences/scopes, replays, expiry, revoked key usage, and trust mismatches.
+- [ ] Separate authentication decisions from authorization decisions; audit delegations where present.
+- [ ] Define retention, access, exports, privacy, and legal holds.
+- [ ] Maintain runbooks to revoke/rotate credentials, tokens/grants, and downstream sessions.
+- [ ] Test wrong issuers, audiences, certificate environments, replays, clock skew, collector outages, and log tampering.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Service authentication audit là gì?**  
-Là ghi nhận và bảo vệ bằng chứng về service/workload nào đã xác thực, dùng credential nào, với issuer và target nào, theo policy nào và kết quả ra sao.
+**1. What is service authentication audit?**  
+Recording and protecting evidence of which service/workload authenticated, using which credential, with which issuer and target, under which policy, and with what outcome.
 
-**2. Vì sao không thể dùng pod name hoặc IP làm service identity?**  
-Chúng có thể thay đổi, được tái sử dụng hoặc giả mạo; cần principal được xác minh bằng credential và trust mapping.
+**2. Why can't pod names or IPs serve as service identities?**  
+They can change, be reused, or be spoofed; principals must be verified via credentials and trust mappings.
 
-**3. mTLS audit nên lưu gì?**  
-Certificate issuer, serial/fingerprint, mapped principal, validity, chain/ revocation result, target và policy version; không lưu private key.
+**3. What should mTLS audits store?**  
+Certificate issuer, serial/fingerprint, mapped principal, validity, chain/revocation result, target, and policy version; never private keys.
 
-**4. Client Credentials Grant có đại diện người dùng cuối không?**  
-Không mặc định. Nó thường đại diện confidential client. Nếu có delegation, phải audit riêng client actor và delegated subject.
+**4. Does the Client Credentials Grant represent an end user?**  
+Not by default. It typically represents a confidential client. When delegation exists, audit the client actor and delegated subject separately.
 
-**5. Vì sao không log access token hoặc client secret?**  
-Vì log có thể bị đọc, sao chép hoặc lưu lâu; secret trong log có thể trực tiếp trở thành credential để truy cập.
+**5. Why avoid logging access tokens or client secrets?**  
+Because logs can be read, copied, or retained long-term; secrets in logs immediately become usable access credentials.
 
-**6. Audit event cần liên kết với request bằng gì?**  
-Event ID, request ID, trace ID, span ID hoặc transaction ID được xác thực/kiểm soát, cùng credential reference phù hợp.
+**6. How should audit events link to requests?**  
+Via validated/controlled event IDs, request IDs, trace IDs, span IDs, or transaction IDs, paired with appropriate credential references.
 
-**7. Chữ ký certificate hợp lệ có đủ cho production access không?**  
-Không. Cần kiểm tra principal mapping, SAN, environment, audience, action và authorization policy.
+**7. Is a valid certificate signature sufficient for production access?**  
+No. You must verify principal mapping, SAN, environment, audience, action, and authorization policy.
 
-**8. Audit khác distributed trace thế nào?**  
-Audit ghi bằng chứng bảo mật có tính trách nhiệm và integrity; trace mô tả đường đi/độ trễ và có thể bị sampling.
+**8. How do audits differ from distributed traces?**  
+Audits capture accountable, integrity-protected security evidence; traces describe request paths/latencies and may be sampled.
 
-**9. Nếu collector audit tạm thời lỗi thì có bỏ kiểm tra authentication không?**  
-Không. Áp dụng fallback audit đã định nghĩa, nhưng vẫn phải giữ các kiểm tra credential, issuer, audience, expiry và revocation bắt buộc.
+**9. If the audit collector temporarily fails, should authentication checks be skipped?**  
+No. Follow defined audit fallbacks while keeping mandatory credential, issuer, audience, expiry, and revocation checks active.
 
-**10. Khi service credential bị lộ, chỉ rotate secret có đủ không?**  
-Không. Cần revoke credential cũ tại verifier/issuer, xử lý token/grant/session downstream, xác định phạm vi truy cập và theo dõi credential cũ sau revoke.
+**10. When a service credential leaks, is rotating the secret enough?**  
+No. You must revoke the old credential at verifiers/issuers, handle downstream tokens/grants/sessions, scope access exposure, and monitor for old credential usage post-revocation.
 
-**Ghi nhớ:** Service authentication audit phải liên kết được machine identity đã xác minh, credential reference, issuer, target, policy và kết quả của từng quyết định quan trọng. Hãy ghi cả thành công lẫn thất bại, bảo vệ log chống sửa đổi, không lưu secret, tách authentication khỏi authorization và chuẩn bị quy trình revoke/rotate có thể truy vết. Audit tốt giúp tổ chức biết service nào đang được tin cậy, vì sao nó được tin và điều gì cần làm khi trust bị phá vỡ.
+**Remember:** Service authentication audits must link verified machine identities, credential references, issuers, targets, policies, and outcomes of every key decision. Log both successes and failures, protect logs against tampering, never store secrets, separate authentication from authorization, and prepare traceable revocation/rotation workflows. Strong auditing lets an organization know which services are trusted, why they are trusted, and how to respond when trust breaks.

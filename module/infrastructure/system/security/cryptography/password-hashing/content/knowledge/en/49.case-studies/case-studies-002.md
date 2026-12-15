@@ -1,120 +1,120 @@
-# Đăng nhập dùng Argon2id
+# Login Using Argon2id
 
-## Mục tiêu
+## Objective
 
-Case study này mô phỏng quá trình một nền tảng dịch vụ chuyển luồng đăng nhập từ cách lưu mật khẩu cũ sang Argon2id. Qua tình huống, bạn sẽ thấy cách chọn tham số bằng benchmark, tạo và xác minh hash, giới hạn tài nguyên, nâng cấp hash khi đăng nhập thành công và theo dõi quá trình chuyển đổi.
+This case study simulates how a service platform migrates its login flow from a legacy password storage scheme to Argon2id. Through this scenario, you will see how to select parameters via benchmarking, generate and verify hashes, bound resources, upgrade hashes upon successful login, and monitor the transition.
 
-Bạn cần phân biệt ba lớp bảo vệ: chính sách mật khẩu giúp người dùng chọn bí mật khó đoán; password hashing làm chậm việc thử đoán ngoại tuyến nếu database bị lấy cắp; kiểm soát đăng nhập như rate limit và MFA giảm khả năng lạm dụng trực tuyến. Argon2id giải quyết lớp lưu trữ mật khẩu, không thay thế hai lớp còn lại.
+You need to distinguish three layers of defense: password policies help users choose hard-to-guess secrets; password hashing slows down offline guessing if the database is stolen; login controls such as rate limiting and MFA reduce online abuse. Argon2id addresses the password storage layer and does not replace the other two layers.
 
-## 1. Bối cảnh: hệ thống đăng nhập cũ
+## 1. Context: The Legacy Login System
 
-Nền tảng giả định trong bài có 180.000 tài khoản đang hoạt động và một API đăng nhập dùng chung cho web, ứng dụng di động và một số tích hợp đối tác. Hệ thống được xây dựng từ nhiều năm trước. Mật khẩu được lưu bằng SHA-256 một lần với salt dùng chung được cấu hình ở cấp ứng dụng. Dịch vụ không có cơ chế phân loại phiên bản hash, không đo riêng thời gian xác minh và chưa có quy trình nâng cấp hash.
+The hypothetical platform in this scenario has 180,000 active accounts and a shared login API serving web, mobile apps, and several partner integrations. The system was built years ago. Passwords are stored using single-round SHA-256 with a shared application-level salt. The service has no hash versioning mechanism, does not measure verification latency separately, and has no hash upgrade process.
 
-Cách lưu cũ có ba vấn đề chính:
+The legacy storage approach has three primary issues:
 
-- SHA-256 là hàm hash nhanh, phù hợp với mục đích khác nhưng không được thiết kế để làm chậm việc đoán mật khẩu.
-- Salt dùng chung khiến các tài khoản có cùng mật khẩu tạo ra cùng kết quả hash và không ngăn được việc dùng lại một bảng tra cứu cho toàn bộ tài khoản.
-- Hệ thống không có metadata rõ ràng để biết bản ghi nào đã được nâng cấp, bản ghi nào còn dùng định dạng cũ.
+- SHA-256 is a fast hash function well-suited for other purposes, not designed to slow down password guessing.
+- A shared salt causes accounts with the same password to produce identical hashes and fails to prevent reusing a single lookup table across all accounts.
+- The system lacks explicit metadata to distinguish which records have been upgraded from which still use the legacy format.
 
-Đội bảo mật đề xuất chuyển sang Argon2id. Mục tiêu là tạo hash mới theo chính sách hiện tại, vẫn xác minh được credential cũ trong thời gian chuyển đổi và nâng cấp từng tài khoản khi người dùng đăng nhập thành công. Các tài khoản không đăng nhập trong thời hạn chuyển đổi sẽ được xử lý theo chính sách reset đã được phê duyệt.
+The security team proposes migrating to Argon2id. The goal is to generate new hashes under current policy, continue verifying legacy credentials during the transition period, and upgrade each account upon successful login. Accounts that do not log in before the migration deadline will be handled under an approved reset policy.
 
-### Yêu cầu của hệ thống
+### System Requirements
 
-| Yêu cầu | Mục tiêu trong case study |
+| Requirement | Case Study Target |
 |---|---|
-| Số tài khoản | 180.000 |
-| Đường đăng nhập | Web, mobile và API đối tác |
-| Thuật toán mới | Argon2id |
-| Dữ liệu cũ | SHA-256 một lần với salt dùng chung |
-| Khả năng tương thích | Xác minh hash cũ trong giai đoạn chuyển đổi |
-| Tài nguyên | Mỗi pod có giới hạn bộ nhớ và số phép xác minh đồng thời |
-| Trải nghiệm | Không yêu cầu tất cả người dùng đổi mật khẩu ngay khi bắt đầu migration |
-| Giám sát | Theo dõi tỷ lệ hash theo policy, độ trễ, lỗi xác minh và tiến độ rehash |
+| Account count | 180,000 |
+| Login paths | Web, mobile, and partner APIs |
+| Target algorithm | Argon2id |
+| Legacy data | Single-round SHA-256 with shared salt |
+| Compatibility | Verify legacy hashes during the transition period |
+| Resources | Each pod has memory and concurrent verification limits |
+| Experience | Avoid forcing all users to change passwords at migration start |
+| Monitoring | Track hash ratios by policy, latency, verification errors, and rehash progress |
 
-Các số liệu tài khoản và giới hạn vận hành ở đây là giả định để minh họa. Khi triển khai thật, đội dự án phải thay bằng lưu lượng, cấu hình máy và mục tiêu dịch vụ đã đo.
+The account numbers and operational limits here are hypothetical for illustration. In a real deployment, the project team must substitute measured traffic, hardware specifications, and service objectives.
 
-## 2. Thiết kế đích và quyết định kỹ thuật
+## 2. Target Design and Engineering Decisions
 
-Đội chọn Argon2id vì đây là biến thể kết hợp các đặc tính bảo vệ trước tấn công theo thời gian và truy cập bộ nhớ. Argon2id được thiết kế cho password hashing và có thể điều chỉnh memory cost, time cost và parallelism. Với hệ thống mới, thư viện sẽ tạo salt ngẫu nhiên riêng cho từng mật khẩu và lưu kết quả ở định dạng tự mô tả.
+The team selects Argon2id because it combines protections against time-based and memory-access attacks. Argon2id is purpose-built for password hashing with tunable memory cost, time cost, and parallelism. For the new system, the library generates a unique random salt for each password and encodes the result in a self-describing format.
 
-Argon2id không phải mã hóa và không có khóa giải mã để khôi phục mật khẩu gốc. Khi người dùng đăng nhập, ứng dụng đưa mật khẩu vừa nhập và các tham số được lưu vào hàm xác minh để kiểm tra phỏng đoán. scrypt cũng là lựa chọn memory-hard; bcrypt và PBKDF2 chủ yếu điều chỉnh chi phí theo cost hoặc số vòng lặp. Đội chọn Argon2id vì chính sách mới ưu tiên khả năng tăng chi phí bộ nhớ và thư viện đã chọn đáp ứng yêu cầu tương thích của nền tảng.
+Argon2id is not encryption and has no decryption key to recover the original password. When a user logs in, the application passes the submitted password and stored parameters to the verification function to test the guess. scrypt is another memory-hard option; bcrypt and PBKDF2 primarily scale cost via cost factor or iteration count. The team chose Argon2id because the new policy prioritizes raising memory cost and the selected library satisfies platform compatibility requirements.
 
-Định dạng PHC thường có cấu trúc như sau:
+The PHC format typically has the following structure:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- argon2id là tên biến thể.
-- v=19 là phiên bản thuật toán được mã hóa trong chuỗi.
-- m=65536 là memory cost tính theo KiB, tương đương 64 MiB.
-- t=3 là time cost.
-- p=1 là parallelism.
-- Phần salt và digest là các dữ liệu được mã hóa theo định dạng PHC.
+- `argon2id` is the variant name.
+- `v=19` is the algorithm version encoded in the string.
+- `m=65536` is the memory cost in KiB, equivalent to 64 MiB.
+- `t=3` is the time cost.
+- `p=1` is the parallelism.
+- The salt and digest segments hold data encoded according to the PHC format.
 
-Đây là cấu hình minh họa cho quá trình benchmark, không phải bộ tham số phù hợp cho mọi hệ thống. Đội không tự tạo salt, không tự ghép chuỗi PHC và không tự triển khai Argon2id. Thư viện password hashing được phê duyệt chịu trách nhiệm tạo salt, mã hóa kết quả và xác minh.
+This configuration illustrates the benchmarking process and is not a universal parameter set for every system. The team does not manually generate salts, concatenate PHC strings, or implement Argon2id themselves. The approved password hashing library handles salt generation, output encoding, and verification.
 
-### Registry chính sách
+### Policy Registry
 
-Đội tạo registry có phiên bản bất biến:
+The team maintains an immutable versioned registry:
 
-| Policy ID | Thuật toán | Tham số | Trạng thái |
+| Policy ID | Algorithm | Parameters | Status |
 |---|---|---|---|
-| legacy-sha256-v1 | SHA-256 một lần, salt dùng chung | Theo định dạng cũ | Chỉ xác minh trong thời gian chuyển đổi |
-| pwd-argon2id-v1 | Argon2id v=19 | m=65536 KiB, t=3, p=1 | Chính sách tạo hash mới trong giai đoạn đầu |
-| pwd-argon2id-v2 | Argon2id v=19 | Tham số được tăng sau benchmark tiếp theo | Chưa bật, chờ đánh giá và phê duyệt |
+| legacy-sha256-v1 | Single-round SHA-256, shared salt | Per legacy format | Verify-only during transition |
+| pwd-argon2id-v1 | Argon2id v=19 | m=65536 KiB, t=3, p=1 | Policy for new hashes in phase one |
+| pwd-argon2id-v2 | Argon2id v=19 | Increased parameters after next benchmark | Inactive, pending evaluation and approval |
 
-Mã policy không thay thế thông tin trong chuỗi hash. Nó giúp ứng dụng và báo cáo vận hành nhận diện một cấu hình đã được phê duyệt. Nếu tham số thay đổi, đội tạo policy ID mới; không âm thầm thay đổi ý nghĩa của policy cũ.
+The policy ID does not replace the information inside the hash string. It helps the application and operational reporting identify an approved configuration. If parameters change, the team creates a new policy ID rather than silently altering the meaning of an old policy.
 
-Registry cũng xác định các định dạng được phép xác minh, giới hạn trên của tham số và phiên bản thư viện tương ứng. Khi đọc hash từ database, ứng dụng phải parse bằng API của thư viện, ánh xạ vào registry và kiểm tra tham số trước khi chạy phép xác minh. Một chuỗi hash có tham số bất thường không được phép buộc dịch vụ cấp phát bộ nhớ hoặc CPU không giới hạn.
+The registry also defines allowed verification formats, upper parameter bounds, and corresponding library versions. When reading a hash from the database, the application must parse it via the library API, map it against the registry, and validate parameters before running verification. A hash string with anomalous parameters must never force the service to allocate unbounded memory or CPU.
 
-## 3. Benchmark để chọn tham số
+## 3. Benchmarking to Select Parameters
 
-Đội triển khai benchmark trên staging có cấu hình gần production. Họ đo riêng thao tác tạo hash và xác minh, với tải đồng thời dự kiến. Kết quả giả định:
+The team runs benchmarks in a staging environment matching production specifications. They measure hash generation and verification separately under expected concurrent load. Hypothetical results:
 
-| Cấu hình thử | Độ trễ verify p95 | Bộ nhớ cho mỗi phép tính theo cấu hình | Nhận xét |
+| Tested Configuration | Verify p95 Latency | Configured Memory per Operation | Notes |
 |---|---:|---:|---|
-| m=32768 KiB, t=3, p=1 | 105 ms | 32 MiB | Nhanh hơn, nhưng chi phí bộ nhớ thấp hơn mục tiêu ban đầu |
-| m=65536 KiB, t=3, p=1 | 215 ms | 64 MiB | Đạt ngân sách độ trễ thử nghiệm |
-| m=131072 KiB, t=3, p=1 | 430 ms | 128 MiB | Vượt ngân sách p95 trong tải dự kiến |
+| m=32768 KiB, t=3, p=1 | 105 ms | 32 MiB | Faster, but memory cost below initial target |
+| m=65536 KiB, t=3, p=1 | 215 ms | 64 MiB | Meets test latency budget |
+| m=131072 KiB, t=3, p=1 | 430 ms | 128 MiB | Exceeds p95 budget under projected load |
 
-Đây là kết quả giả định của một môi trường thử nghiệm cụ thể. Không suy ra rằng một cấu hình luôn có các độ trễ này trên máy khác.
+These are hypothetical results from one specific test environment. Do not assume a configuration will exhibit the same latencies on different hardware.
 
-Đội chọn cấu hình 64 MiB, ba lượt và parallelism một làm điểm bắt đầu. Với 12 phép xác minh chạy đồng thời trên một pod, phần bộ nhớ dành cho Argon2id có thể xấp xỉ 12 × 64 MiB = 768 MiB, chưa tính bộ nhớ của tiến trình, request, runtime và các dịch vụ khác. Do đó, đội đặt giới hạn số phép tính đồng thời và theo dõi bộ nhớ thực tế.
+The team selects 64 MiB, three passes, and parallelism of one as a starting point. With 12 concurrent verifications on a single pod, memory dedicated to Argon2id is roughly 12 × 64 MiB = 768 MiB, excluding process, request, runtime, and co-located service memory. Therefore, the team caps concurrent operations and monitors actual memory consumption.
 
-### Quyết định về concurrency
+### Concurrency Decisions
 
-Argon2id cố ý tiêu tốn bộ nhớ. Nếu API nhận quá nhiều request cùng lúc, nhiều phép tính có thể làm pod hết bộ nhớ và gây ảnh hưởng tới toàn bộ dịch vụ. Đội thực hiện:
+Argon2id intentionally consumes memory. If the API receives too many simultaneous requests, concurrent operations can exhaust pod memory and impact the entire service. The team implements:
 
-- Giới hạn số phép hash/verify đang chạy trên mỗi pod bằng semaphore hoặc worker pool.
-- Giới hạn độ dài đầu vào trước khi gọi thư viện.
-- Áp dụng rate limit theo tài khoản, nguồn và các tín hiệu rủi ro.
-- Đặt hàng đợi có giới hạn và trả lỗi có thể thử lại khi hệ thống quá tải.
-- Theo dõi bộ nhớ, CPU, số phép tính đang chạy và thời gian chờ trong hàng đợi.
+- Bounding concurrent hash/verify operations per pod with a semaphore or worker pool.
+- Enforcing input length limits before calling the library.
+- Applying rate limits by account, source, and risk signals.
+- Using a bounded queue and returning retryable errors when overloaded.
+- Monitoring memory, CPU, in-flight operations, and queue wait time.
 
-Không giảm memory cost hoặc time cost một cách tự động khi tải tăng. Nếu ngân sách tài nguyên không đủ, đội phải điều chỉnh năng lực, concurrency hoặc kế hoạch triển khai rồi benchmark lại.
+Never dynamically downgrade memory cost or time cost when load rises. If resource budgets are insufficient, the team must adjust capacity, concurrency, or rollout pacing and re-benchmark.
 
-## 4. Mô hình lưu credential
+## 4. Credential Storage Model
 
-Bảng credential của hệ thống lưu một bản ghi cho mỗi tài khoản:
+The system's credential table stores one record per account:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| account_id | ID tài khoản |
-| password_hash | Chuỗi hash đã mã hóa theo định dạng thư viện |
-| hash_policy | Mã policy dùng để tạo hash |
-| password_changed_at | Thời điểm đổi mật khẩu gần nhất |
-| credential_updated_at | Thời điểm bản ghi credential được cập nhật |
+| account_id | Account identifier |
+| password_hash | Encoded hash string in library format |
+| hash_policy | Policy ID used to generate the hash |
+| password_changed_at | Timestamp of most recent password change |
+| credential_updated_at | Timestamp when the credential record was updated |
 
-Với Argon2id, chuỗi PHC thường đã chứa thuật toán, phiên bản, tham số, salt và digest. Trường hash_policy là metadata phục vụ quản trị, báo cáo và rollout. Nếu lưu cả hai, ứng dụng cần bảo đảm chúng nhất quán.
+With Argon2id, the PHC string already encodes algorithm, version, parameters, salt, and digest. The `hash_policy` field serves governance, reporting, and rollout tracking. When storing both, the application must keep them consistent.
 
-Khi tạo hash mới hoặc nâng cấp hash, cập nhật password_hash và hash_policy trong cùng transaction. Không ghi giá trị hash, salt hoặc mật khẩu vào log. Quyền đọc bảng credential, replica, backup và bản export phải được giới hạn và có audit.
+When creating or upgrading a hash, update `password_hash` and `hash_policy` in the same transaction. Never log hash values, salts, or passwords. Read access to the credential table, replicas, backups, and exports must be restricted and audited.
 
-## 5. Luồng đăng ký và tạo hash mới
+## 5. Registration and New Hash Creation Flow
 
-Khi người dùng đăng ký, máy chủ kiểm tra chính sách mật khẩu trước khi gọi Argon2id. Giao diện cho phép dùng password manager, dán mật khẩu và passphrase. Backend kiểm tra độ dài, blocklist và giới hạn đầu vào; không bắt buộc mẫu ký tự hình thức nếu chính sách không có căn cứ yêu cầu.
+When a user registers, the server validates the password policy before calling Argon2id. The interface allows password managers, pasting passwords, and passphrases. The backend checks length, blocklists, and input bounds; it does not enforce arbitrary character composition rules unless grounded in policy requirements.
 
 Pseudocode:
 
@@ -140,27 +140,27 @@ def register(account_id, password):
     return registration_success()
 ~~~
 
-Các hàm trong ví dụ là abstraction của ứng dụng, không phải tên API bắt buộc của một thư viện cụ thể. Thư viện phải tự sinh salt ngẫu nhiên mới cho mỗi lần tạo hash. Bản ghi và policy ID được lưu nguyên tử để tránh trường hợp hash mới đi cùng metadata cũ.
+The functions in this example are application abstractions, not required API names of any specific library. The library must generate a fresh random salt for each hash operation. The record and policy ID are saved atomically to prevent a new hash from being paired with stale metadata.
 
-Nếu lưu trữ thất bại, ứng dụng không được trả về thông báo đăng ký thành công. Lỗi cần được ghi nhận bằng mã đã chuẩn hóa, không ghi request body hoặc mật khẩu.
+If persistence fails, the application must not return a registration success response. Failures must be logged with standardized error codes without recording the request body or password.
 
-## 6. Luồng đăng nhập trong giai đoạn chuyển đổi
+## 6. Login Flow During Transition
 
-Trong giai đoạn migration, hệ thống phải xác minh được cả credential cũ và mới. Đường đi chung:
+During migration, the system must verify both legacy and new credentials. General flow:
 
-1. Nhận request và áp dụng rate limit.
-2. Tra cứu tài khoản bằng định danh đã chuẩn hóa theo chính sách.
-3. Đọc hash và metadata policy.
-4. Parse định dạng bằng thư viện đã phê duyệt.
-5. Kiểm tra thuật toán, policy và giới hạn tham số.
-6. Xác minh mật khẩu.
-7. Nếu thành công, kiểm tra có cần rehash sang policy hiện tại không.
-8. Cập nhật hash mới theo thao tác có điều kiện.
-9. Tạo phiên theo chính sách MFA và rủi ro của tài khoản.
+1. Receive request and apply rate limits.
+2. Look up the account using the policy-normalized identifier.
+3. Read the stored hash and policy metadata.
+4. Parse the format using the approved library.
+5. Validate algorithm, policy, and parameter bounds.
+6. Verify the password.
+7. If valid, check whether rehashing to the current policy is required.
+8. Conditionally update the new hash.
+9. Issue a session based on account MFA and risk policy.
 
-Đối với bản ghi legacy, hệ thống gọi verifier tương thích với đúng định dạng cũ. Verifier phải tái hiện chính xác cách hệ thống cũ tạo đầu vào, thứ tự ghép mật khẩu và salt, encoding và cách biểu diễn digest. Đội tạo test vector tổng hợp từ triển khai cũ để xác nhận kết quả. Nếu không xác định được chính xác định dạng hoặc không thể xác minh đáng tin cậy, tài khoản cần đi qua quy trình khôi phục/reset đã phê duyệt; không đoán cách tạo hash. Chỉ sau khi mật khẩu được xác minh thành công, ứng dụng mới có mật khẩu gốc trong bộ nhớ request để tạo hash Argon2id. Không thể lấy chuỗi SHA-256 cũ rồi băm lại bằng Argon2id để tạo credential tương đương.
+For legacy records, the system invokes a verifier compatible with the exact legacy format. The verifier must reproduce how the legacy system constructed input, password and salt concatenation order, encoding, and digest representation. The team creates synthetic test vectors from the legacy implementation to confirm behavior. If the format cannot be determined accurately or verified reliably, the account must go through an approved recovery/reset workflow; never guess how the hash was computed. Only after password verification succeeds does the application hold the original password in request memory to create an Argon2id hash. You cannot take an old SHA-256 string and hash it again with Argon2id to produce an equivalent credential.
 
-### Pseudocode xác minh và nâng cấp
+### Verification and Upgrade Pseudocode
 
 ~~~python
 def login(account_name, submitted_password):
@@ -232,55 +232,55 @@ def login(account_name, submitted_password):
     return complete_mfa_and_create_session(account)
 ~~~
 
-Đây là pseudocode mô tả logic. Các hàm parse, verify, compare-and-swap, ghi sự kiện và tạo phiên phải được triển khai bằng API đã review và kiểm thử. Trong code thực tế, lỗi định dạng và lỗi lưu trữ cần được phân loại riêng, nhưng thông báo gửi cho người chưa xác thực phải tránh tiết lộ thông tin nội bộ.
+This pseudocode illustrates logic flow. Parsing, verification, compare-and-swap, event logging, and session creation must be implemented with reviewed and tested APIs. In production code, format errors and storage errors must be classified separately, while responses to unauthenticated callers must avoid leaking internal details.
 
-Thao tác cập nhật có điều kiện chỉ cập nhật khi hash hiện tại vẫn bằng giá trị đã xác minh. Điều này tránh ghi đè mật khẩu vừa được đổi ở request khác. Nếu cập nhật thất bại vì credential đã thay đổi, đọc lại bản ghi và xác minh lại theo policy hiện tại trước khi cấp phiên. Không ghi đè mù quáng.
+The conditional update succeeds only if the current hash still matches the verified value. This prevents overwriting a password changed concurrently by another request. If the update fails because the credential changed, reload the record and re-verify under the current policy before issuing a session. Never overwrite blindly.
 
-### Tại sao có dummy verification?
+### Why Include Dummy Verification?
 
-Nếu tài khoản không tồn tại thì hệ thống có thể trả lời nhanh hơn nhiều so với trường hợp phải chạy Argon2id. Kẻ tấn công có thể khai thác chênh lệch thời gian để suy đoán tài khoản tồn tại. Một lần verify trên hash giả được tạo sẵn, dùng cùng policy và tham số an toàn, có thể giảm chênh lệch rõ rệt. Đây là biện pháp bổ trợ, không phải bảo đảm thời gian tuyệt đối bằng nhau; chỉ thực hiện sau rate limit, có giới hạn concurrency và cần benchmark để tránh tạo thêm bề mặt từ chối dịch vụ.
+When an account does not exist, the system can respond much faster than when executing Argon2id. An attacker can exploit timing differences to infer whether an account exists. Running a single verify against a precomputed dummy hash under the same policy and safe parameters noticeably reduces that discrepancy. This is a supporting mitigation rather than a guarantee of identical timing; it must execute only after rate limiting, within concurrency caps, and must be benchmarked to avoid introducing an additional denial-of-service vector.
 
-## 7. Rehash on login và nhóm tài khoản không hoạt động
+## 7. Rehash on Login and Inactive Account Cohorts
 
-Sau khi người dùng đăng nhập đúng bằng hash cũ, hệ thống tạo hash Argon2id mới. Rehash chỉ xảy ra sau xác minh thành công. Hash mới có salt mới do thư viện sinh tự động. Sau cập nhật, bản ghi được đánh dấu policy hiện tại.
+Once a user logs in successfully with an old hash, the system creates a new Argon2id hash. Rehashing occurs only after successful verification. The new hash receives a fresh salt generated automatically by the library. After updating, the record is tagged with the current policy.
 
-Có hai nhóm cần theo dõi:
+Two groups must be tracked:
 
-- Tài khoản đã đăng nhập: có cơ hội được nâng cấp tự động trong lần đăng nhập thành công.
-- Tài khoản không đăng nhập: tiếp tục giữ hash cũ cho tới khi người dùng quay lại hoặc chính sách chuyển đổi yêu cầu reset.
+- Accounts that log in: eligible for automatic upgrade upon successful login.
+- Accounts that do not log in: retain the old hash until the user returns or transition policy mandates a reset.
 
-Đội không nên tuyên bố migration hoàn tất chỉ vì tỷ lệ rehash thành công cao. Inventory mới là phép đo trạng thái hash còn lưu. Với tài khoản không hoạt động, xác định thời hạn hỗ trợ định dạng cũ, mức rủi ro, cách thông báo và quy trình khôi phục. Nếu dữ liệu legacy yếu hoặc có dấu hiệu bị lộ, có thể cần yêu cầu reset mật khẩu cho nhóm bị ảnh hưởng thay vì chờ đăng nhập tự nhiên.
+The team must not declare migration complete merely because the rehash success rate is high. Inventory is the measure of remaining stored hash state. For inactive accounts, define the support window for legacy formats, risk level, notification strategy, and recovery workflow. If legacy data is weak or shows signs of compromise, forcing password resets for the affected cohort may be necessary instead of waiting for organic logins.
 
-### Theo dõi tiến độ
+### Tracking Progress
 
-Giả sử inventory đầu kỳ có 180.000 credential trong cùng một cohort tài khoản được theo dõi:
+Assume the starting inventory holds 180,000 credentials in a tracked account cohort:
 
-| Policy | Số tài khoản đầu kỳ | Số tài khoản sau 30 ngày |
+| Policy | Accounts at Start | Accounts After 30 Days |
 |---|---:|---:|
-| legacy-sha256-v1 | 180.000 | 121.000 |
-| pwd-argon2id-v1 | 0 | 59.000 |
-| Tổng | 180.000 | 180.000 |
+| legacy-sha256-v1 | 180,000 | 121,000 |
+| pwd-argon2id-v1 | 0 | 59,000 |
+| Total | 180,000 | 180,000 |
 
-Số liệu minh họa cho thấy 59.000 tài khoản đã được nâng cấp. Còn 121.000 bản ghi legacy. Cần kiểm tra thêm số tài khoản mới, reset mật khẩu, tài khoản bị vô hiệu hóa và thay đổi phạm vi để diễn giải chính xác. Tỷ lệ nâng cấp không thay thế việc đánh giá rủi ro của các bản ghi còn lại.
+These illustrative numbers show 59,000 accounts upgraded, leaving 121,000 legacy records. You must also inspect new registrations, password resets, disabled accounts, and scope changes to interpret the figures accurately. Upgrade percentage does not replace risk assessment for the remaining records.
 
-## 8. Bảo vệ luồng đăng nhập trực tuyến
+## 8. Protecting the Online Login Flow
 
-Argon2id làm chậm việc thử đoán từ bản sao hash, nhưng kẻ tấn công vẫn có thể gửi mật khẩu đoán trực tiếp vào API đăng nhập. Do đó, dịch vụ kết hợp:
+Argon2id slows guessing against a stolen hash copy, yet attackers can still submit password guesses directly to the login API. Therefore, the service combines:
 
-- Rate limit theo tài khoản, IP hoặc nguồn, thiết bị và tín hiệu rủi ro.
-- Phát hiện nhiều tài khoản bị thử từ một nguồn và một tài khoản bị thử từ nhiều nguồn.
-- MFA hoặc step-up authentication cho hành vi đăng nhập rủi ro.
-- Thông báo lỗi tổng quát để tránh tiết lộ tài khoản có tồn tại hay không.
-- Giới hạn concurrency và hàng đợi cho các phép tính Argon2id.
-- Cơ chế chống bot phù hợp với rủi ro và trải nghiệm người dùng.
+- Rate limits by account, IP or source, device, and risk signals.
+- Detection of many accounts targeted from one source and one account targeted from many sources.
+- MFA or step-up authentication for risky login behavior.
+- Generic error messages to avoid disclosing whether an account exists.
+- Concurrency and queue limits for Argon2id computations.
+- Bot defenses suited to risk and user experience.
 
-Tránh khóa tài khoản cứng chỉ dựa trên số lần thất bại. Kẻ tấn công có thể cố ý làm người dùng hợp lệ bị khóa. Ưu tiên giới hạn theo cửa sổ thời gian, tăng dần độ khó, xác minh bổ sung và giám sát. Các ngưỡng cần dựa trên baseline của dịch vụ.
+Avoid hard account lockouts based solely on failed attempt counts. Attackers can intentionally lock legitimate users out. Prefer time-window limits, progressive friction, additional verification, and monitoring. Thresholds must be grounded in service baselines.
 
-Nếu database credential bị lấy cắp, Argon2id không ngăn kẻ tấn công chạy thử đoán trên bản sao đó. Salt giúp mỗi bản ghi có đầu vào riêng, còn memory cost và time cost làm tăng chi phí mỗi lần thử. Khả năng chống chịu còn phụ thuộc độ khó đoán của mật khẩu, tham số thực tế, việc bảo vệ pepper nếu có và quyền truy cập vào backup hoặc bản export.
+If the credential database is stolen, Argon2id does not stop an attacker from running guesses offline against that copy. Salts give each record a unique input, while memory and time costs increase the expense of each attempt. Overall resilience still depends on password unpredictability, chosen parameters, protection of any pepper, and access controls over backups and exports.
 
-## 9. Giám sát sau khi triển khai
+## 9. Post-Deployment Monitoring
 
-Đội tạo dashboard cho cả chất lượng xác minh và tiến độ migration. Các metric ví dụ:
+The team creates dashboards covering both verification quality and migration progress. Example metrics:
 
 ~~~text
 password_verify_total{policy="pwd-argon2id-v1",result="success"} 8200
@@ -291,107 +291,107 @@ password_hash_parse_error_total{reason="unsupported_format"} 0
 password_hash_inventory{policy="legacy-sha256-v1"} 121000
 ~~~
 
-Các con số là dữ liệu minh họa. Metric inventory là gauge từ báo cáo tổng hợp; counter ghi nhận sự kiện tích lũy. Nhãn phải có tập giá trị nhỏ như policy, thuật toán và kết quả. Không dùng email, user ID, IP, salt, digest hoặc toàn bộ chuỗi hash làm nhãn metric.
+These numbers are illustrative. Inventory metrics are gauges from aggregated reports; counters record cumulative events. Labels must have small, bounded value sets such as policy, algorithm, and outcome. Never use email, user ID, IP, salt, digest, or full hash strings as metric labels.
 
-Theo dõi tối thiểu:
+Minimum telemetry to track:
 
-| Chỉ số | Ý nghĩa | Khi cần điều tra |
+| Metric | Meaning | When to Investigate |
 |---|---|---|
-| p50/p95/p99 verify | Độ trễ xác minh | Tăng đột ngột sau rollout hoặc vượt ngân sách |
-| CPU và bộ nhớ | Tài nguyên của Argon2id | Bộ nhớ gần giới hạn, OOM hoặc CPU bão hòa |
-| Số phép tính đồng thời | Mức tải đang chạy | Vượt concurrency đã cấu hình |
-| Queue wait và timeout | Áp lực hàng đợi | Thời gian chờ tăng hoặc request timeout |
-| Inventory theo policy | Số hash đang lưu | Legacy không giảm hoặc xuất hiện policy lạ |
-| Rehash success/failure | Kết quả nâng cấp | Lỗi lưu trữ hoặc CAS tăng |
-| Parse/verify error | Dữ liệu hoặc định dạng bất thường | Có hash không hỗ trợ, tham số ngoài allowlist |
+| p50/p95/p99 verify | Verification latency | Sudden spikes after rollout or budget breaches |
+| CPU and memory | Argon2id resource usage | Memory near limit, OOMs, or CPU saturation |
+| Concurrent operations | Active execution load | Exceeds configured concurrency |
+| Queue wait and timeouts | Queue pressure | Rising wait times or request timeouts |
+| Inventory by policy | Stored hash counts | Legacy counts stop declining or unexpected policies appear |
+| Rehash success/failure | Upgrade outcomes | Rising storage errors or CAS conflicts |
+| Parse/verify errors | Anomalous data or formats | Unsupported hashes or out-of-allowlist parameters |
 
-Log chỉ ghi metadata cần thiết như policy, thuật toán, outcome, reason, request ID giả danh và thời gian xử lý. Không ghi password, encoded hash, salt, digest, token hay nội dung request body. Các dashboard phải tránh dữ liệu định danh trực tiếp và có quyền truy cập theo vai trò.
+Logs should record only essential metadata such as policy, algorithm, outcome, reason, pseudonymous request ID, and processing duration. Never log passwords, encoded hashes, salts, digests, tokens, or request bodies. Dashboards must avoid direct PII and enforce role-based access control.
 
-## 10. Kiểm thử trước và sau rollout
+## 10. Pre- and Post-Rollout Testing
 
-Đội kiểm thử trên môi trường staging bằng tài khoản synthetic, fixture và mật khẩu giả. Bộ kiểm thử cần bao phủ:
+The team tests in staging using synthetic accounts, fixtures, and dummy passwords. The test suite should cover:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Đăng ký mật khẩu mới | Hash được tạo bằng Argon2id và policy hiện tại |
-| Hai tài khoản dùng cùng mật khẩu | Hash khác nhau do salt riêng |
-| Đăng nhập bằng mật khẩu đúng | Xác minh thành công |
-| Đăng nhập bằng mật khẩu sai | Xác minh thất bại |
-| Hash legacy hợp lệ | Xác minh được trong thời gian chuyển đổi |
-| Đăng nhập thành công bằng hash legacy | Rehash sang Argon2id và cập nhật policy |
-| Đăng nhập sai bằng hash legacy | Không rehash |
-| Hash không hỗ trợ | Từ chối có kiểm soát và ghi sự kiện an toàn |
-| Tham số hash vượt giới hạn | Từ chối trước khi chạy phép tính tốn tài nguyên |
-| Hai request đổi mật khẩu đồng thời | Không ghi đè credential mới hơn |
-| Tải đăng nhập cao | Concurrency và memory budget được giữ trong giới hạn |
-| Log và telemetry | Không có mật khẩu hoặc dữ liệu hash |
+| Registering a new password | Hash generated with Argon2id and current policy |
+| Two accounts with the same password | Different hashes due to distinct salts |
+| Login with correct password | Verification succeeds |
+| Login with wrong password | Verification fails |
+| Valid legacy hash | Verifies properly during transition |
+| Successful login with legacy hash | Rehashes to Argon2id and updates policy |
+| Failed login with legacy hash | Does not rehash |
+| Unsupported hash | Rejected safely with sanitized security event |
+| Hash parameters out of bounds | Rejected before running resource-intensive computation |
+| Concurrent password change requests | Older update does not overwrite newer credential |
+| High login load | Concurrency and memory budget stay within limits |
+| Logs and telemetry | No passwords or hash data present |
 
-Sau rollout theo giai đoạn, theo dõi lỗi xác minh, độ trễ, memory pressure, tỷ lệ rehash và inventory. Nếu p95 tăng bất thường hoặc có OOM, giảm concurrency hoặc tạm dừng rollout để điều tra. Không thay tham số policy trong lúc triển khai mà không tạo phiên bản mới và chạy lại benchmark.
+During phased rollout, monitor verification errors, latency, memory pressure, rehash rates, and inventory. If p95 spikes unexpectedly or OOMs occur, reduce concurrency or pause rollout to investigate. Never change policy parameters mid-rollout without creating a new version and re-benchmarking.
 
-## 11. Sự cố giả định: database credential bị đọc trái phép
+## 11. Hypothetical Incident: Unauthorized Credential Database Read
 
-Hai tuần sau rollout, hệ thống phát hiện một tài khoản dịch vụ có quyền đọc bảng credential đã được sử dụng từ một môi trường không thường lệ. Đội chưa xác nhận dữ liệu đã bị export, nhưng phải xem đây là sự cố cần điều tra.
+Two weeks post-rollout, the system detects that a service account with read access to the credential table was used from an unusual environment. The team has not confirmed data export yet, but must treat this as an incident requiring investigation.
 
-Các bước xử lý:
+Response steps:
 
-1. Bảo toàn audit log của database, IAM, backup, snapshot, object storage và secret manager.
-2. Xác định danh tính, thời gian, truy vấn và phạm vi bản ghi có thể đã bị đọc.
-3. Kiểm tra liệu hash, metadata, bản sao lưu hoặc pepper có thể đã bị truy cập.
-4. Thu hồi quyền hoặc credential của tài khoản dịch vụ bị nghi ngờ và khắc phục đường truy cập.
-5. Đánh giá tài khoản dùng policy cũ và mới theo mức độ phơi nhiễm.
-6. Nếu có bằng chứng hash bị lấy, xác định nhóm cần reset mật khẩu và thu hồi phiên.
-7. Theo dõi đăng nhập thành công bất thường, MFA, thay đổi thông tin khôi phục và hoạt động sau đăng nhập.
-8. Ghi lại phạm vi, bằng chứng, quyết định, người chịu trách nhiệm và thời hạn xử lý.
+1. Preserve audit logs from the database, IAM, backups, snapshots, object storage, and secret manager.
+2. Identify the principal, timestamps, queries, and scope of records that may have been read.
+3. Check whether hashes, metadata, backups, or peppers could have been accessed.
+4. Revoke credentials or permissions of the suspected service account and close the access path.
+5. Assess accounts under old and new policies based on exposure level.
+6. If evidence shows hashes were taken, identify cohorts requiring password resets and session revocation.
+7. Monitor anomalous successful logins, MFA activity, recovery detail changes, and post-login actions.
+8. Document scope, evidence, decisions, owners, and remediation deadlines.
 
-Rehash on login không xóa được bản sao hash mà kẻ tấn công có thể đã lấy trước đó. Nếu mật khẩu đã bị đoán từ bản sao, việc ứng dụng lưu hash mới không thay đổi mật khẩu người dùng. Cần đánh giá đổi mật khẩu, thu hồi phiên và các biện pháp xử lý theo phạm vi ảnh hưởng.
+Rehash-on-login does not erase a hash copy an attacker may have already taken. If a password was cracked from a stolen copy, storing a new hash does not change the user's password. Evaluate password resets, session revocation, and remediation according to impact scope.
 
-## 12. Kế hoạch rollout và tiêu chí kết thúc migration
+## 12. Rollout Plan and Migration Exit Criteria
 
-Đội triển khai theo các giai đoạn:
+The team deploys in phases:
 
-| Giai đoạn | Công việc | Điều kiện chuyển tiếp |
+| Phase | Work | Gate to Proceed |
 |---|---|---|
-| 1. Chuẩn bị | Chọn thư viện, policy, benchmark và test vector | Review và kiểm thử đạt |
-| 2. Dual verify | Ứng dụng xác minh cả hash legacy và Argon2id | Test tương thích và quan sát staging đạt |
-| 3. New hash | Đăng ký, đổi và reset tạo Argon2id | Lỗi và độ trễ trong ngân sách |
-| 4. Rehash on login | Nâng cấp credential cũ khi xác minh thành công | Inventory giảm và CAS hoạt động đúng |
-| 5. Xử lý tài khoản không hoạt động | Thông báo, reset hoặc áp dụng thời hạn hỗ trợ | Có kế hoạch và bằng chứng hoàn tất |
-| 6. Loại bỏ legacy | Gỡ verifier cũ và policy legacy | Inventory legacy bằng 0 hoặc ngoại lệ đã được xử lý theo phê duyệt |
+| 1. Preparation | Choose library, policy, benchmarks, and test vectors | Review and tests pass |
+| 2. Dual verify | Application verifies both legacy hashes and Argon2id | Compatibility tests and staging checks pass |
+| 3. New hash | Register, change, and reset create Argon2id | Errors and latency within budget |
+| 4. Rehash on login | Upgrade legacy credentials on successful verify | Inventory declines and CAS works properly |
+| 5. Handle inactive accounts | Notify, reset, or enforce support deadline | Plan and completion evidence in place |
+| 6. Remove legacy | Remove legacy verifier and legacy policy | Legacy inventory at 0 or approved exceptions handled |
 
-Trước khi loại bỏ verifier legacy, đội cần đối chiếu inventory và kiểm tra mọi nguồn lưu credential trong phạm vi. Bản sao backup có thể vẫn chứa hash cũ; chúng cần được bảo vệ theo chính sách lưu trữ và thời hạn retention. Không xóa hoặc bỏ qua backup chỉ để làm số liệu inventory hiện tại về 0.
+Before removing the legacy verifier, the team must reconcile inventory and verify all credential stores in scope. Backups may still hold old hashes; they must be protected under retention and storage policies. Never delete or ignore backups just to drive current inventory metrics to zero.
 
-Tiêu chí hoàn tất gồm: mọi credential đang hoạt động dùng policy được phê duyệt; không còn bản ghi legacy chưa có phương án xử lý; verifier cũ được gỡ theo change record; dashboard và cảnh báo hoạt động; backup và quyền truy cập đã được rà soát; tài liệu vận hành được cập nhật.
+Exit criteria include: all active credentials use an approved policy; no unhandled legacy records remain; the legacy verifier is removed via change record; dashboards and alerts are operational; backups and access permissions are reviewed; and operational documentation is updated.
 
-## 13. Những quyết định cần giải thích trong review
+## 13. Decisions to Explain During Review
 
-Khi trình bày case study, người thực hiện cần giải thích được:
+When presenting the case study, practitioners should be able to explain:
 
-1. Vì sao SHA-256 một lần không phù hợp để lưu mật khẩu?
-2. Argon2id giải quyết nguy cơ nào khi database credential bị lộ?
-3. Vì sao memory cost ảnh hưởng tới concurrency và khả năng chịu tải?
-4. Tại sao salt phải khác nhau cho từng lần tạo hash?
-5. Vì sao không thể chuyển hash cũ sang Argon2id bằng cách băm lại chuỗi hash?
-6. Tại sao chỉ rehash sau khi mật khẩu được xác minh thành công?
-7. Vì sao cần cập nhật credential có điều kiện khi có request đồng thời?
-8. Làm thế nào để xử lý tài khoản không hoạt động?
-9. Những metric nào cho thấy dịch vụ đang quá tải?
-10. Nếu nghi ngờ hash bị lấy cắp, vì sao phải xem xét reset mật khẩu và thu hồi phiên thay vì chỉ rehash?
+1. Why is single-round SHA-256 unsuitable for password storage?
+2. What threat does Argon2id mitigate if the credential database is exposed?
+3. Why does memory cost affect concurrency and load capacity?
+4. Why must the salt differ for every hash generation?
+5. Why can't legacy hashes be migrated to Argon2id by re-hashing the hash string?
+6. Why should rehashing happen only after successful password verification?
+7. Why are conditional credential updates needed under concurrent requests?
+8. How should inactive accounts be handled?
+9. Which metrics indicate the service is overloaded?
+10. If hash theft is suspected, why consider password resets and session revocation instead of relying only on rehashing?
 
-Một câu trả lời tốt cần liên hệ quyết định với bằng chứng: kết quả benchmark, registry policy, test report, inventory, metric độ trễ và audit log. Không chỉ nêu tên Argon2id rồi kết luận hệ thống an toàn.
+A strong answer links decisions to evidence: benchmark results, the policy registry, test reports, inventory, latency metrics, and audit logs. Never merely name Argon2id and declare a system secure.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Có registry policy bất biến và cấu hình Argon2id được phê duyệt.
-- [ ] Thư viện tự sinh salt ngẫu nhiên riêng và định dạng hash có thể xác minh.
-- [ ] Tham số được benchmark trên hạ tầng gần production.
-- [ ] Có giới hạn concurrency, memory budget và đầu vào.
-- [ ] Hash và metadata policy được cập nhật nguyên tử.
-- [ ] Hỗ trợ xác minh legacy có thời hạn và chủ sở hữu.
-- [ ] Rehash chỉ diễn ra sau xác minh thành công.
-- [ ] Cập nhật hash dùng thao tác có điều kiện và xử lý xung đột.
-- [ ] Rate limit, MFA và thông báo lỗi chống dò tài khoản được áp dụng.
-- [ ] Metrics không chứa dữ liệu định danh hoặc bí mật.
-- [ ] Có kế hoạch cho tài khoản không hoạt động và backup cũ.
-- [ ] Có quy trình xử lý khi nghi ngờ database hash bị lấy cắp.
+- [ ] Maintain an immutable policy registry and approved Argon2id configuration.
+- [ ] Library generates unique random salts and verifiable hash formats.
+- [ ] Parameters benchmarked on production-like infrastructure.
+- [ ] Concurrency, memory budget, and input limits enforced.
+- [ ] Hash and policy metadata updated atomically.
+- [ ] Legacy verification support has a deadline and assigned owner.
+- [ ] Rehashing occurs only after successful verification.
+- [ ] Hash updates use conditional operations and handle conflicts.
+- [ ] Rate limiting, MFA, and anti-enumeration error messages enforced.
+- [ ] Metrics contain no PII or secrets.
+- [ ] Plan established for inactive accounts and legacy backups.
+- [ ] Incident response procedure ready for suspected credential database theft.
 
-Case study cho thấy triển khai Argon2id là một thay đổi xuyên suốt từ thư viện, cấu hình, database, luồng đăng nhập đến giám sát và ứng phó sự cố. Khi tham số được benchmark, salt được sinh riêng, hash được xác minh bằng thư viện tin cậy và migration được theo dõi bằng inventory, hệ thống có thể nâng mức bảo vệ mật khẩu mà vẫn duy trì khả năng đăng nhập cho tài khoản hiện hữu.
+This case study demonstrates that deploying Argon2id is a cross-cutting change spanning libraries, configuration, databases, login flows, monitoring, and incident response. When parameters are benchmarked, salts are unique, hashes are verified with a trusted library, and migration is tracked by inventory, a system can strengthen password protection while maintaining login availability for existing accounts.

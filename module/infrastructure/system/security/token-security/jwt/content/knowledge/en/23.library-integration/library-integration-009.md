@@ -1,62 +1,62 @@
-# Quản lý phiên bản phụ thuộc và xử lý thông báo lỗ hổng
+# Managing Dependency Versions and Handling Vulnerability Advisories
 
-Trong một hệ thống sử dụng JSON Web Token (JWT), thư viện JWT thường nằm trên đường đi của các thao tác nhạy cảm: phân tích token, kiểm tra chữ ký, xử lý khóa, giải mã nội dung hoặc xác thực các claim. Một lỗi trong thư viện trực tiếp hoặc trong dependency bắc cầu có thể làm suy yếu ranh giới xác thực, gây từ chối dịch vụ hoặc khiến hệ thống chấp nhận dữ liệu không đáng tin cậy.
+In systems using JSON Web Tokens (JWTs), the JWT library sits along the path of sensitive operations: token parsing, signature verification, key handling, content decryption, and claim validation. A bug in a direct library or a transitive dependency can weaken authentication boundaries, cause denial of service, or lead the system to accept untrusted data.
 
-Vì vậy, tích hợp thư viện JWT không kết thúc ở thời điểm chọn một package và gọi API. Đội phát triển cần quản lý phiên bản, kiểm soát nguồn cung ứng, theo dõi thông báo bảo mật và có quy trình xử lý lỗ hổng xuyên suốt vòng đời phần mềm. Các nguyên tắc dưới đây áp dụng cho nhiều ngôn ngữ và nền tảng; chúng không phụ thuộc vào một framework cụ thể.
+Therefore, JWT library integration does not end when a package is chosen and its API is called. Development teams must manage versions, control supply-chain provenance, monitor security advisories, and maintain vulnerability remediation processes throughout the software lifecycle. The principles below apply across languages and platforms and do not depend on any specific framework.
 
-## 1. Vì sao phiên bản dependency là một phần của bảo mật JWT?
+## 1. Why Are Dependency Versions Part of JWT Security?
 
-Thư viện JWT có thể phụ thuộc vào nhiều thành phần khác nhau:
+A JWT library can depend on many components:
 
-- Bộ phân tích JSON và bộ mã hóa/giải mã Base64URL.
-- Thư viện mật mã hoặc crypto provider thực hiện các phép toán chữ ký và mã hóa.
-- Thành phần xử lý khóa, định dạng khóa và chứng thư.
-- HTTP client dùng để lấy khóa công khai từ JWKS endpoint.
-- Bộ nhớ đệm, parser hoặc tiện ích xử lý dữ liệu mà thư viện sử dụng gián tiếp.
+- JSON parsers and Base64URL encoders/decoders.
+- Cryptographic libraries or crypto providers executing signature and encryption operations.
+- Components handling keys, key formats, and certificates.
+- HTTP clients used to fetch public keys from JWKS endpoints.
+- Caches, parsers, or data-processing utilities used indirectly by the library.
 
-Một lỗ hổng không nhất thiết nằm trong package mang tên JWT. Ví dụ, lỗi trong parser có thể bị kích hoạt khi hệ thống nhận một token không đáng tin cậy; lỗi trong thành phần mật mã có thể ảnh hưởng đến việc xác minh chữ ký; lỗi trong HTTP client có thể làm tăng rủi ro khi tải JWKS. Dependency bắc cầu vì thế cũng cần được kiểm kê và theo dõi như dependency trực tiếp.
+A vulnerability does not necessarily live inside the package named JWT. For instance, a parser bug may be triggered when receiving an untrusted token; a flaw in the cryptographic component may affect signature verification; an HTTP client flaw may increase risk when fetching JWKS. Transitive dependencies must therefore be inventoried and monitored just like direct dependencies.
 
-Quản lý phiên bản tốt giúp tổ chức:
+Good version management enables an organization to:
 
-1. Biết chính xác mã nguồn và phiên bản nào được đưa vào từng bản phát hành.
-2. Tái tạo được cùng một dependency graph khi build và triển khai.
-3. Phát hiện sớm phiên bản bị ảnh hưởng bởi advisory.
-4. Nâng cấp có kiểm soát, hạn chế thay đổi ngoài dự kiến.
-5. Chứng minh được lỗ hổng đã được xử lý hoặc có ngoại lệ được phê duyệt.
+1. Know the exact source code and versions included in every release.
+2. Reproduce the exact same dependency graph across builds and deployments.
+3. Detect versions affected by advisories early.
+4. Upgrade in a controlled manner, minimizing unexpected regressions.
+5. Demonstrate that vulnerabilities have been remediated or covered by approved exceptions.
 
-## 2. Kiểm kê dependency trực tiếp và bắc cầu
+## 2. Inventorying Direct and Transitive Dependencies
 
-Trước khi đặt chính sách phiên bản, cần biết hệ thống thực sự sử dụng những thành phần nào. Không chỉ xem manifest khai báo dependency trực tiếp; hãy kiểm tra cả dependency graph sau khi công cụ build đã phân giải phiên bản.
+Before setting version policies, you need to know which components the system actually uses. Do not inspect only the manifest declaring direct dependencies; inspect the full resolved dependency graph produced by your build tooling.
 
-Với mỗi dependency liên quan đến luồng JWT, nên lưu tối thiểu:
+For every dependency involved in the JWT flow, record at minimum:
 
-| Thông tin | Ý nghĩa |
+| Information | Significance |
 |---|---|
-| Tên và định danh package | Phân biệt package cùng tên hoặc khác hệ sinh thái; có thể dùng Package URL (purl) khi phù hợp |
-| Phiên bản được phân giải | Phiên bản thực tế có trong artifact, không chỉ là khoảng phiên bản trong manifest |
-| Quan hệ dependency | Trực tiếp hay bắc cầu, và package nào kéo nó vào |
-| Nguồn tải | Registry, repository hoặc nhà cung cấp đã được phê duyệt |
-| Mục đích sử dụng | Parse token, verify signature, xử lý khóa, tải JWKS hay chức năng khác |
-| Môi trường sử dụng | Production, build, test hoặc công cụ phát triển |
-| Trạng thái hỗ trợ | Còn được bảo trì hay đã hết vòng đời hỗ trợ |
+| Package name and identifier | Distinguishes same-named packages or cross-ecosystem packages; use Package URL (purl) where appropriate |
+| Resolved version | Actual version embedded in the artifact, not just the version range in the manifest |
+| Dependency relationship | Direct or transitive, and which package pulls it in |
+| Download source | Approved registry, repository, or vendor |
+| Usage purpose | Token parsing, signature verification, key handling, JWKS fetching, or other role |
+| Usage environment | Production, build, test, or developer tooling |
+| Support status | Actively maintained or end-of-life |
 
-Danh mục thành phần phần mềm (SBOM) ở định dạng như SPDX hoặc CycloneDX giúp biểu diễn dependency graph và hỗ trợ đối chiếu với dữ liệu lỗ hổng. SBOM cần gắn với artifact hoặc bản phát hành cụ thể; một danh sách dependency chung không đủ để chứng minh phiên bản đang chạy trong production.
+A Software Bill of Materials (SBOM) in formats such as SPDX or CycloneDX represents the dependency graph and aids matching against vulnerability feeds. An SBOM must be tied to a specific artifact or release; a generic dependency list is insufficient to prove which versions are running in production.
 
-**Lưu ý:** scanner không tìm thấy cảnh báo không đồng nghĩa dependency an toàn. Package có thể chưa được lập mã định danh, advisory chưa được công bố hoặc phiên bản thực tế chưa được scanner nhận diện. Kiểm kê và rà soát nguồn bảo mật của nhà duy trì vẫn cần thiết.
+**Note:** A scanner reporting no findings does not mean a dependency is safe. The package may lack an identifier mapping, an advisory may not yet be published, or the scanner may fail to recognize the actual version. Inventorying and reviewing maintainer security channels remain essential.
 
-## 3. Chính sách ghim và cập nhật phiên bản
+## 3. Version Pinning and Update Policies
 
-### 3.1. Phân biệt phiên bản yêu cầu và phiên bản được phân giải
+### 3.1. Distinguishing Requested vs. Resolved Versions
 
-Manifest thường cho phép khai báo một phiên bản chính xác hoặc một khoảng phiên bản. Công cụ quản lý dependency sau đó chọn phiên bản thỏa điều kiện. Hai giá trị này không nhất thiết giống nhau.
+Manifests typically permit declaring an exact version or a version range. The dependency manager then selects a version satisfying those constraints. These two values are not necessarily identical.
 
-- **Phiên bản yêu cầu (requested version):** điều kiện mà manifest cho phép.
-- **Phiên bản được phân giải (resolved version):** phiên bản cụ thể thực sự được đưa vào dependency graph.
-- **Lockfile:** ghi lại kết quả phân giải để các lần build sau có thể tái tạo cùng đồ thị dependency.
+- **Requested version:** constraint permitted by the manifest.
+- **Resolved version:** specific version actually placed into the dependency graph.
+- **Lockfile:** records resolution results so subsequent builds reproduce the identical dependency graph.
 
-Đối với ứng dụng, nên kiểm soát phiên bản được phân giải bằng lockfile và đưa lockfile vào quy trình review. Chỉ khai báo một khoảng phiên bản trong manifest mà không khóa kết quả có thể khiến hai lần build tạo ra artifact khác nhau.
+For applications, lock down resolved versions using a lockfile and include lockfile changes in code review. Declaring only a version range in the manifest without locking resolution can cause two builds to produce different artifacts.
 
-Ví dụ minh họa dưới đây là quy ước giả lập, không phải cú pháp của một package manager cụ thể:
+The illustrative example below uses a conceptual syntax, not a specific package manager's format:
 
 ```yaml
 dependencies:
@@ -64,182 +64,182 @@ dependencies:
     requested: ">=4.2.0 <5.0.0"
     resolved: "4.3.2"
     source: "approved-registry"
-    integrity: "<digest-do-cong-cu-quan-ly-ghi-nhan>"
+    integrity: "<digest-recorded-by-package-manager>"
 ```
 
-Khoảng phiên bản thể hiện chính sách tương thích mà dự án mong muốn; phiên bản `4.3.2` và digest thể hiện nội dung cụ thể được build. Trong hệ thống thực tế, hãy dùng định dạng và cơ chế integrity do hệ sinh thái hỗ trợ, không tự tạo digest minh họa.
+The version range expresses the project's desired compatibility policy; version `4.3.2` and its digest denote the exact content built. In real systems, use the integrity formats and mechanisms supported by your ecosystem rather than fabricating illustrative digests.
 
-### 3.2. Không dựa hoàn toàn vào số phiên bản
+### 3.2. Do Not Rely Solely on Version Numbers
 
-Nếu thư viện tuân theo Semantic Versioning, thông thường:
+If a library follows Semantic Versioning, typically:
 
-| Thành phần phiên bản | Ý nghĩa thường gặp | Cách đánh giá |
+| Version Component | Typical Meaning | How to Evaluate |
 |---|---|---|
-| PATCH | Sửa lỗi tương thích trong cùng dòng phiên bản | Thường có phạm vi thay đổi nhỏ hơn, nhưng vẫn cần đọc release note và kiểm thử |
-| MINOR | Bổ sung chức năng tương thích ngược | Kiểm tra thay đổi hành vi, mặc định và dependency mới |
-| MAJOR | Có thể chứa thay đổi không tương thích | Cần kế hoạch migration và kiểm thử tương thích đầy đủ |
+| PATCH | Backwards-compatible bug fixes within the same line | Usually smaller scope of change, yet still read release notes and test |
+| MINOR | Backwards-compatible feature additions | Check behavioral changes, defaults, and new dependencies |
+| MAJOR | May include breaking changes | Requires migration planning and full compatibility testing |
 
-Semantic Versioning là cam kết của nhà phát hành, không phải bằng chứng an toàn hay bảo đảm rằng mọi bản PATCH đều không có tác động. Một phiên bản mới hơn cũng không tự động là lựa chọn đúng nếu nó đã ngừng hỗ trợ, thay đổi API hoặc chưa tương thích với các thành phần khác.
+Semantic Versioning is a publisher's commitment, not proof of security or a guarantee that every PATCH release is risk-free. Newer versions are also not automatically the right choice if support has changed, APIs shifted, or compatibility with other components is unverified.
 
-### 3.3. Quy tắc quản lý phiên bản nên có
+### 3.3. Recommended Versioning Rules
 
-- Tránh wildcard, phiên bản động hoặc cơ chế tự lấy `latest` trong build production.
-- Dùng lockfile và bảo đảm quy trình CI build từ đúng lockfile đã review.
-- Ưu tiên release còn được nhà duy trì hỗ trợ và có thông tin phát hành rõ ràng.
-- Theo dõi release note, breaking change, thay đổi mặc định mật mã và dependency mới.
-- Không tự ý ép phiên bản dependency bắc cầu nếu chưa xác nhận tương thích với package phụ thuộc nó.
-- Xác minh nguồn tải, chữ ký hoặc checksum khi hệ sinh thái cung cấp cơ chế đáng tin cậy.
-- Định kỳ cập nhật cả dependency trực tiếp lẫn bắc cầu; không chỉ cập nhật khi có sự cố.
+- Avoid wildcards, dynamic versions, or pulling `latest` automatically in production builds.
+- Use lockfiles and ensure CI builds from the exact reviewed lockfile.
+- Prefer releases still supported by maintainers with clear release notes.
+- Track release notes, breaking changes, cryptographic default shifts, and newly introduced dependencies.
+- Never force-override transitive dependency versions without verifying compatibility with the parent package.
+- Verify download sources, signatures, or checksums when the ecosystem offers reliable mechanisms.
+- Regularly update both direct and transitive dependencies rather than updating only during incidents.
 
-Ghim phiên bản không có nghĩa là giữ nguyên phiên bản mãi mãi. Ghim giúp build có thể tái lập; quy trình cập nhật định kỳ giúp dependency không bị tụt lại ở phiên bản lỗi thời.
+Pinning versions does not mean freezing versions forever. Pinning guarantees reproducible builds; scheduled updates ensure dependencies do not fall behind on unsupported versions.
 
-## 4. Theo dõi thông báo lỗ hổng
+## 4. Monitoring Vulnerability Advisories
 
-Không nên phụ thuộc vào một nguồn cảnh báo duy nhất. Có thể kết hợp các nguồn sau:
+Do not rely on a single alerting source. Combine multiple sources:
 
-1. **Thông báo của nhà duy trì:** security advisory, release note bảo mật, mailing list hoặc kênh thông báo chính thức của thư viện và crypto provider.
-2. **Cơ sở dữ liệu advisory:** CVE/NVD, GitHub Security Advisories, OSV và nguồn tương ứng với hệ sinh thái package.
-3. **Công cụ phân tích dependency:** Software Composition Analysis (SCA), scanner trong CI/CD hoặc dịch vụ quản lý lỗ hổng.
-4. **SBOM và artifact registry:** đối chiếu thành phần của từng artifact đã build với advisory mới được công bố.
-5. **Thông tin từ đội vận hành:** cảnh báo runtime, sự cố xác thực bất thường hoặc dấu hiệu khai thác có thể làm thay đổi mức ưu tiên xử lý.
+1. **Maintainer announcements:** security advisories, security release notes, mailing lists, or official notification channels of the library and crypto provider.
+2. **Advisory databases:** CVE/NVD, GitHub Security Advisories, OSV, and ecosystem-specific advisory feeds.
+3. **Dependency analysis tools:** Software Composition Analysis (SCA), CI/CD scanners, or vulnerability management services.
+4. **SBOM and artifact registries:** cross-referencing built artifact components against newly published advisories.
+5. **Operations intelligence:** runtime alerts, anomalous authentication failures, or active exploitation indicators that can shift remediation priority.
 
-Khi nhận cảnh báo, cần chuẩn hóa các trường thông tin: mã advisory, package định danh, hệ sinh thái, dải phiên bản bị ảnh hưởng, phiên bản đã sửa, mức độ nghiêm trọng, điều kiện khai thác, ngày công bố/cập nhật và khuyến nghị của nhà duy trì.
+When receiving an alert, normalize key fields: advisory ID, package identifier, ecosystem, affected version range, fixed version, severity, exploitation prerequisites, publish/update dates, and maintainer recommendations.
 
-Không phải advisory nào cũng có CVE; ngược lại, chỉ dựa vào CVE cũng có thể bỏ sót cảnh báo riêng của nhà cung cấp. Cần đối chiếu package và phiên bản chính xác, tránh kết luận chỉ từ tên thư viện gần giống nhau.
+Not every advisory has a CVE; conversely, relying solely on CVEs can miss vendor-specific advisories. Match exact package identifiers and versions rather than drawing conclusions from similar-sounding library names.
 
-## 5. Quy trình xử lý một thông báo lỗ hổng
+## 5. Process for Handling a Vulnerability Advisory
 
-Quy trình nên có người chịu trách nhiệm, thời hạn xử lý theo chính sách tổ chức và bằng chứng đóng cảnh báo. Một luồng điển hình:
+The workflow needs clear ownership, remediation deadlines per organizational policy, and closure evidence. A typical flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận advisory] --> B[Định danh package và dải phiên bản]
-    B --> C[Đối chiếu SBOM, lockfile và artifact production]
-    C --> D{Có phiên bản bị ảnh hưởng?}
-    D -- Không --> E[Ghi nhận bằng chứng và đóng cảnh báo]
-    D -- Có --> F[Đánh giá khả năng khai thác và mức độ tác động]
-    F --> G[Chọn bản sửa hoặc biện pháp giảm thiểu]
-    G --> H[Cập nhật dependency và kiểm thử]
-    H --> I[Triển khai có kiểm soát]
-    I --> J[Xác minh phiên bản, giám sát và lưu bằng chứng]
+    A[Receive advisory] --> B[Identify package and version range]
+    B --> C[Cross-check SBOM, lockfile, and production artifacts]
+    C --> D{Affected version present?}
+    D -- No --> E[Record evidence and close alert]
+    D -- Yes --> F[Assess exploitability and impact]
+    F --> G[Select fix or mitigation]
+    G --> H[Update dependency and test]
+    H --> I[Controlled rollout]
+    I --> J[Verify version, monitor, and archive evidence]
 ```
 
-### Bước 1: Xác minh package và phiên bản bị ảnh hưởng
+### Step 1: Confirm Affected Package and Version
 
-- Xác định package bằng định danh đầy đủ, hệ sinh thái và nguồn phát hành.
-- So sánh phiên bản đã phân giải với dải phiên bản bị ảnh hưởng trong advisory.
-- Kiểm tra cả dependency bắc cầu và các artifact đang chạy, không chỉ nhánh mã nguồn mới nhất.
-- Xác minh bản sửa được nhà duy trì công bố; lưu ý có thể có nhiều nhánh hỗ trợ với các phiên bản vá khác nhau.
+- Identify the package using its full identifier, ecosystem, and release source.
+- Compare the resolved version against the affected range in the advisory.
+- Check both transitive dependencies and running artifacts, not just the latest source branch.
+- Verify the fixed version published by maintainers; note that multiple maintained release branches may have distinct patched versions.
 
-Nếu advisory không nêu rõ phiên bản hoặc dữ liệu giữa các nguồn không thống nhất, cần kiểm tra thông báo gốc và hỏi nhà duy trì thay vì tự suy diễn.
+If an advisory omits exact versions or sources disagree, check the original disclosure and contact maintainers rather than guessing.
 
-### Bước 2: Đánh giá khả năng khai thác trong hệ thống
+### Step 2: Assess Exploitability in Your System
 
-Mức độ nghiêm trọng được công bố là đầu vào quan trọng nhưng chưa đủ để quyết định thứ tự xử lý. Hãy đánh giá thêm:
+Published severity is an important input, yet insufficient alone to determine priority. Also evaluate:
 
-- **Khả năng tiếp cận:** thành phần dễ bị ảnh hưởng có xử lý token hoặc dữ liệu từ Internet, đối tác hay người dùng không?
-- **Khả năng đi tới đoạn mã lỗi (reachability):** chức năng dễ bị ảnh hưởng có thực sự được gọi trong cấu hình triển khai không?
-- **Vai trò trong xác thực:** lỗi có thể ảnh hưởng đến parse, verify chữ ký, chọn khóa, giải mã hoặc kiểm tra claim không?
-- **Điều kiện khai thác:** cần quyền truy cập, cấu hình đặc biệt, loại token hoặc thuật toán cụ thể nào?
-- **Tác động:** có thể dẫn đến chấp nhận token không hợp lệ, lộ dữ liệu, giả mạo danh tính, thực thi hành vi ngoài ý muốn hay từ chối dịch vụ không?
-- **Tình trạng khai thác:** có bằng chứng khai thác thực tế hoặc cảnh báo khẩn cấp từ nguồn đáng tin cậy không?
+- **Exposure:** does the vulnerable component process tokens or data from the Internet, partners, or users?
+- **Reachability:** is the vulnerable code path actually invoked in your deployed configuration?
+- **Authentication role:** can the bug affect parsing, signature verification, key selection, decryption, or claim checks?
+- **Exploitation prerequisites:** does exploitation require specific privileges, non-default settings, token types, or algorithms?
+- **Impact:** could it lead to accepting invalid tokens, data exposure, identity spoofing, unintended execution, or denial of service?
+- **Exploitation status:** is there evidence of active exploitation or urgent warnings from trusted sources?
 
-Không nên hạ mức ưu tiên chỉ vì scanner đánh dấu dependency là bắc cầu. Nếu dependency đó nằm trên đường xử lý token production thì rủi ro vẫn có thể trực tiếp đối với hệ thống.
+Never downgrade priority merely because a scanner labels a dependency as transitive. If that dependency sits on the production token-processing path, the risk to your system can still be direct.
 
-### Bước 3: Chọn phương án khắc phục
+### Step 3: Choose a Remediation Option
 
-Ưu tiên phiên bản đã sửa được nhà duy trì hỗ trợ. Khi chọn phiên bản, cần xem xét:
+Prefer a patched version supported by the maintainer. When selecting a version, check:
 
-- Phiên bản có thực sự nằm ngoài dải bị ảnh hưởng không?
-- Bản sửa có dành cho nhánh đang sử dụng không, hay bắt buộc nâng cấp major?
-- Có thay đổi API, mặc định thuật toán, định dạng khóa hoặc hành vi kiểm tra claim không?
-- Dependency bắc cầu và crypto provider có tương thích không?
-- Bản phát hành có nguồn gốc và tính toàn vẹn xác minh được không?
+- Is the version genuinely outside the affected range?
+- Is the patch available on your current release branch, or is a major upgrade required?
+- Are there changes to APIs, algorithm defaults, key formats, or claim validation behavior?
+- Are transitive dependencies and crypto providers compatible?
+- Are release provenance and artifact integrity verifiable?
 
-Nếu chưa có bản vá, cần đánh giá biện pháp giảm thiểu được nhà duy trì khuyến nghị. Với luồng JWT, biện pháp tạm thời có thể bao gồm vô hiệu hóa chức năng hoặc đường xử lý bị ảnh hưởng, giới hạn loại token/thuật toán được chấp nhận bằng allowlist rõ ràng, hạn chế nguồn JWKS được phép truy cập hoặc chặn đầu vào gây lỗi. Chỉ áp dụng biện pháp phù hợp với nguyên nhân advisory; không xem cấu hình phòng vệ chung là cách thay thế cho bản vá.
+If no patch is available yet, evaluate maintainer-recommended mitigations. In JWT flows, temporary mitigations might include disabling the affected feature or code path, restricting accepted token types/algorithms with an explicit allowlist, constraining allowed JWKS sources, or blocking triggering inputs. Only apply mitigations matching the advisory's root cause; never treat generic defensive settings as a substitute for patching.
 
-Nếu không thể giảm thiểu an toàn, cân nhắc tạm dừng chức năng hoặc cô lập thành phần bị ảnh hưởng. Mọi ngoại lệ phải có người phê duyệt, lý do, phạm vi, biện pháp bù đắp, ngày hết hạn và kế hoạch xử lý tiếp theo.
+If safe mitigation is impossible, consider temporarily disabling the feature or isolating the affected component. Every exception requires an approver, justification, scope, compensating controls, expiration date, and follow-up remediation plan.
 
-### Bước 4: Kiểm thử sau khi cập nhật
+### Step 4: Testing After Updates
 
-Kiểm thử không chỉ nhằm xác nhận ứng dụng khởi động được. Cần kiểm tra lại hành vi bảo mật và tương thích của toàn bộ luồng token:
+Testing must verify more than simply whether the application starts. Re-verify security behavior and compatibility across the entire token flow:
 
-- Token có chữ ký hợp lệ được xác minh đúng với khóa và thuật toán dự kiến.
-- Token sai chữ ký, sai định dạng hoặc bị sửa đổi vẫn bị từ chối.
-- Thuật toán không được cho phép, thuật toán không an toàn hoặc cấu hình không xác định không được chấp nhận.
-- Các claim quan trọng như `iss`, `aud`, `exp` và `nbf` vẫn được kiểm tra theo chính sách của ứng dụng.
-- Việc chọn khóa, tải JWKS, cache và xoay vòng khóa hoạt động đúng; lỗi khi lấy khóa không khiến hệ thống bỏ qua xác minh.
-- Token quá lớn, JSON bất thường hoặc đầu vào lỗi không gây treo hay tiêu thụ tài nguyên vượt kiểm soát.
-- Các trường hợp tương thích và hiệu năng quan trọng không bị suy giảm ngoài dự kiến.
+- Tokens with valid signatures verify against expected keys and algorithms.
+- Tokens with invalid signatures, malformed structure, or tampering are still rejected.
+- Disallowed algorithms, insecure algorithms, or undefined configurations are not accepted.
+- Critical claims such as `iss`, `aud`, `exp`, and `nbf` continue to be enforced per application policy.
+- Key selection, JWKS fetching, caching, and key rotation work properly; key-fetch errors never cause verification to be skipped.
+- Oversized tokens, malformed JSON, or invalid inputs do not cause hangs or unbounded resource consumption.
+- Critical compatibility and performance baselines do not regress unexpectedly.
 
-Nên bổ sung regression test cho điều kiện đã kích hoạt advisory nếu có thể mô tả an toàn. Không đưa token thật, khóa riêng hoặc dữ liệu xác thực production vào log và bộ kiểm thử dùng chung.
+Add a regression test for the advisory trigger condition whenever it can be represented safely. Never place real tokens, private keys, or production authentication data into logs or shared test suites.
 
-### Bước 5: Triển khai và xác minh
+### Step 5: Deployment and Verification
 
-Triển khai theo chiến lược phù hợp với mức độ rủi ro: canary, từng nhóm dịch vụ hoặc rollout có kiểm soát. Theo dõi tỷ lệ xác thực thất bại, lỗi parse/verify, lỗi tải JWKS, độ trễ và tài nguyên. Đặt tiêu chí dừng hoặc rollback trước khi triển khai.
+Deploy using a risk-appropriate strategy: canary, service-by-service batches, or controlled rollout. Monitor authentication failure rates, parse/verify error rates, JWKS fetch errors, latency, and resource utilization. Define stop or rollback criteria before deployment.
 
-Rollback phải tránh quay lại phiên bản đang có lỗ hổng. Nếu bản cập nhật gây sự cố, phương án quay lui cần là một phiên bản an toàn đã được xác minh hoặc một bản sửa tương thích khác; không tự động khôi phục dependency dễ bị khai thác chỉ để đưa dịch vụ về trạng thái hoạt động.
+Rollbacks must avoid reverting to a vulnerable version. If an update causes issues, the fallback should be another verified safe version or a compatible alternative fix; never automatically restore an exploitable dependency just to bring a service back online.
 
-Sau triển khai, xác nhận phiên bản thực tế trong artifact và môi trường production, cập nhật SBOM/đăng ký dependency, đóng cảnh báo bằng bằng chứng và thông báo cho các nhóm chịu ảnh hưởng.
+After rollout, confirm the actual version in artifacts and production, update SBOMs/dependency inventories, close the alert with evidence, and notify affected teams.
 
-## 6. Ví dụ: lỗ hổng trong dependency bắc cầu của thư viện JWT
+## 6. Example: Vulnerability in a Transitive Dependency of a JWT Library
 
-Giả sử một dịch vụ xác thực sử dụng `jwt-gateway` và package này kéo theo dependency giả định `token-parser`. Nhà duy trì thông báo rằng các phiên bản `token-parser` thấp hơn `3.4.1` có lỗi xử lý một dạng header không hợp lệ; `3.4.1` là phiên bản đã sửa. Đây là ví dụ minh họa, không phải advisory của một sản phẩm có thật.
+Suppose an authentication service uses `jwt-gateway`, which pulls in a hypothetical dependency `token-parser`. Maintainers announce that versions of `token-parser` below `3.4.1` mishandle a malformed header format; `3.4.1` fixes the issue. This is an illustrative example, not a real-world product advisory.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Scanner phát hiện `token-parser` trong dependency graph, dù nhóm phát triển không khai báo package này trực tiếp.
-2. Đội phụ trách đối chiếu lockfile, SBOM và artifact production để xác nhận phiên bản thực tế là `3.3.8`.
-3. Kiểm tra dịch vụ có nhận JWT từ nguồn bên ngoài và có đi qua parser bị ảnh hưởng hay không. Vì đường xử lý này đang được sử dụng, cảnh báo được ưu tiên cao.
-4. Kiểm tra release note và nâng dependency cha hoặc cập nhật dependency bắc cầu theo cách được nhà duy trì hỗ trợ để phân giải sang `3.4.1` hoặc bản an toàn mới hơn.
-5. Chạy regression test cho token hợp lệ, token có header lỗi, chữ ký không hợp lệ, thuật toán ngoài allowlist và các trường hợp tương thích.
-6. Build lại artifact từ lockfile đã cập nhật, triển khai theo từng giai đoạn và xác minh phiên bản trong production.
-7. Lưu advisory, phiên bản trước/sau, kết quả kiểm thử, phê duyệt triển khai và bằng chứng scanner không còn phát hiện phiên bản bị ảnh hưởng.
+1. The scanner detects `token-parser` in the dependency graph even though the team never declared it directly.
+2. The owning team checks lockfiles, SBOMs, and production artifacts to confirm the resolved version is `3.3.8`.
+3. They verify whether the service accepts JWTs from external sources and routes them through the affected parser. Because that path is active, the alert receives high priority.
+4. They review release notes and upgrade the parent dependency or update the transitive dependency in a maintainer-supported way to resolve to `3.4.1` or a newer safe version.
+5. They run regression tests for valid tokens, malformed headers, invalid signatures, out-of-allowlist algorithms, and compatibility cases.
+6. They rebuild artifacts from the updated lockfile, roll out in stages, and verify the version in production.
+7. They archive the advisory, before/after versions, test results, deployment approvals, and scanner proof that the vulnerable version is gone.
 
-Nếu dependency cha chưa hỗ trợ phiên bản đã sửa, không nên âm thầm ép một phiên bản bất kỳ rồi coi như hoàn tất. Cần xác minh tương thích, yêu cầu bản phát hành mới từ nhà duy trì, áp dụng biện pháp giảm thiểu phù hợp hoặc lập ngoại lệ có thời hạn.
+If the parent dependency does not yet support the patched version, never silently force an arbitrary override and mark the task done. Verify compatibility, request an updated parent release from maintainers, apply appropriate mitigations, or file a time-bound exception.
 
-## 7. Tự động hóa trong CI/CD
+## 7. Automation in CI/CD
 
-Một quy trình hiệu quả kết hợp kiểm soát ở thời điểm thay đổi mã nguồn và giám sát sau khi phát hành:
+An effective workflow combines source-change gates with post-release continuous monitoring:
 
-| Điểm kiểm soát | Việc cần thực hiện |
+| Checkpoint | Required Actions |
 |---|---|
-| Khi thêm hoặc nâng dependency | Review nguồn, phiên bản, release note, license và thay đổi dependency graph |
-| Khi tạo pull request | Quét dependency trực tiếp/bắc cầu, kiểm tra lockfile và so sánh SBOM nếu có |
-| Khi build artifact | Sinh hoặc gắn SBOM với artifact; lưu định danh và digest của thành phần |
-| Theo lịch định kỳ | Quét lại dependency đã tồn tại vì advisory có thể được công bố sau ngày build |
-| Khi có advisory mới | Đối chiếu với SBOM/artifact đã phát hành, tạo ticket và chỉ định người xử lý |
-| Trước khi release | Áp dụng chính sách chặn theo mức rủi ro, xác nhận ngoại lệ còn hiệu lực và có phê duyệt |
+| Adding or upgrading a dependency | Review source, version, release notes, license, and dependency graph changes |
+| Creating a pull request | Scan direct/transitive dependencies, inspect lockfile, and diff SBOM if available |
+| Building artifacts | Generate or attach SBOM to artifact; record component identifiers and digests |
+| Scheduled runs | Re-scan existing dependencies since advisories may appear after build date |
+| New advisory published | Match against released SBOMs/artifacts, open tickets, and assign owners |
+| Before release | Enforce risk-based blocking policy and verify exceptions are valid and approved |
 
-Chính sách CI/CD nên quy định rõ ngưỡng chặn build, thời hạn khắc phục theo mức độ, người có quyền phê duyệt ngoại lệ và cách xử lý cảnh báo sai. Ngưỡng thời gian cụ thể cần dựa trên khả năng vận hành và khẩu vị rủi ro của tổ chức; không có một SLA duy nhất phù hợp cho mọi hệ thống.
+CI/CD policies should explicitly state build-blocking thresholds, severity-based SLAs, exception approvers, and false-positive handling. Exact timelines must align with organizational capacity and risk appetite; no single SLA fits every system.
 
-Không nên chỉ cấu hình scanner để báo cáo rồi bỏ qua. Cảnh báo cần được chuyển thành công việc có chủ sở hữu, mức ưu tiên, hạn xử lý và trạng thái theo dõi. Đồng thời, tránh chặn build một cách máy móc khi chưa xác minh package, phiên bản và khả năng ảnh hưởng; false positive kéo dài sẽ khiến đội ngũ mất niềm tin vào hệ thống cảnh báo.
+Do not configure scanners merely to report and get ignored. Alerts must turn into tracked work with owners, priorities, due dates, and status tracking. At the same time, avoid mechanically blocking builds without verifying package, version, and reachability; prolonged false positives erode team trust in alerting.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-- **Chỉ kiểm tra dependency trực tiếp:** bỏ sót package bắc cầu nằm trong đường xử lý JWT.
-- **Chỉ quét tại thời điểm build:** bỏ sót advisory được công bố sau khi artifact đã phát hành.
-- **Coi lockfile là bằng chứng an toàn:** lockfile chỉ giúp tái lập dependency graph, không chứng minh các phiên bản trong đó không có lỗ hổng.
-- **Nâng lên phiên bản mới nhất mà không đọc release note:** có thể đưa vào breaking change hoặc thay đổi cấu hình bảo mật ngoài dự kiến.
-- **Dựa duy nhất vào CVSS:** bỏ qua khả năng tiếp cận, reachability, mức độ quan trọng của luồng xác thực và bằng chứng khai thác.
-- **Ép dependency bắc cầu tùy tiện:** có thể làm package cha không tương thích hoặc tạo ra lỗi runtime khó phát hiện.
-- **Tắt cảnh báo mà không lưu lý do:** khiến tổ chức mất dấu rủi ro và không biết khi nào cần đánh giá lại.
-- **Rollback về bản dễ bị khai thác:** biến sự cố tương thích thành việc khôi phục lỗ hổng đã biết.
-- **Không xác minh production:** mã nguồn đã cập nhật nhưng artifact cũ hoặc một dịch vụ khác vẫn có thể đang chạy phiên bản bị ảnh hưởng.
+- **Checking only direct dependencies:** missing transitive packages sitting inside the JWT processing path.
+- **Scanning only at build time:** missing advisories disclosed after an artifact is released.
+- **Treating lockfiles as proof of security:** lockfiles guarantee reproducible dependency graphs, not vulnerability-free versions.
+- **Upgrading to `latest` without reading release notes:** risking breaking changes or unintended security configuration shifts.
+- **Relying solely on CVSS:** ignoring exposure, reachability, criticality of authentication flows, and active exploitation signals.
+- **Arbitrarily forcing transitive versions:** breaking parent package compatibility or introducing subtle runtime errors.
+- **Suppressing alerts without documenting rationale:** causing the organization to lose track of risk and re-evaluation schedules.
+- **Rolling back to vulnerable releases:** turning a compatibility incident into reintroducing a known vulnerability.
+- **Failing to verify production:** source may be updated while stale artifacts or another service still run the affected version.
 
-## 9. Checklist vận hành
+## 9. Operational Checklist
 
-- [ ] Có danh mục dependency trực tiếp và bắc cầu của thành phần JWT.
-- [ ] Biết phiên bản thực tế trong artifact và production, không chỉ phiên bản khai báo.
-- [ ] Lockfile được quản lý trong review và build có thể tái lập.
-- [ ] Dependency đến từ nguồn đáng tin cậy; integrity được xác minh khi có hỗ trợ.
-- [ ] Có SBOM hoặc cách tương đương để đối chiếu advisory với artifact.
-- [ ] Theo dõi advisory của nhà duy trì và cơ sở dữ liệu lỗ hổng phù hợp.
-- [ ] Mỗi cảnh báo được xác minh package, dải phiên bản và khả năng ảnh hưởng.
-- [ ] Có chủ sở hữu, mức ưu tiên, hạn xử lý và quy trình ngoại lệ.
-- [ ] Bản nâng cấp được kiểm thử cả tương thích lẫn các điều kiện bảo mật JWT.
-- [ ] Sau triển khai đã xác minh phiên bản production và lưu bằng chứng đóng cảnh báo.
+- [ ] Inventory of direct and transitive dependencies for JWT components exists.
+- [ ] Actual versions in artifacts and production are known, not just declared ranges.
+- [ ] Lockfiles are code-reviewed and builds are reproducible.
+- [ ] Dependencies originate from trusted sources; integrity is verified where supported.
+- [ ] SBOM or equivalent mechanism exists to match advisories against artifacts.
+- [ ] Maintainer advisories and relevant vulnerability databases are monitored.
+- [ ] Every alert is verified for exact package, version range, and impact.
+- [ ] Ownership, priority, due dates, and an exception process are established.
+- [ ] Upgrades are tested for both compatibility and JWT security invariants.
+- [ ] Post-deployment production versions are verified and alert-closure evidence is archived.
 
-## Kết luận
+## Conclusion
 
-Quản lý dependency của thư viện JWT là một hoạt động bảo mật liên tục, không phải thao tác cập nhật package đơn lẻ. Cần kiểm kê toàn bộ dependency graph, khóa kết quả phân giải để build có thể tái lập, theo dõi nhiều nguồn advisory, đánh giá khả năng khai thác trong ngữ cảnh thực tế và triển khai bản sửa có kiểm thử. Khi chưa có bản vá, biện pháp giảm thiểu phải có căn cứ, người chịu trách nhiệm và thời hạn rõ ràng. Một quy trình như vậy giúp duy trì độ tin cậy của luồng xác thực JWT trong suốt vòng đời vận hành.
+Dependency management for JWT libraries is a continuous security practice, not a one-time package update. Maintain an inventory of the full dependency graph, lock resolved versions for reproducible builds, monitor multiple advisory sources, evaluate exploitability in real context, and deploy tested fixes. When no patch is available, mitigations must have sound rationale, assigned owners, and explicit expiration dates. This discipline preserves the trustworthiness of JWT authentication throughout the operational lifecycle.

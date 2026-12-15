@@ -1,174 +1,174 @@
-# Administrator notification trong khôi phục tài khoản
+# Administrator notification in account recovery
 
-## 1. Mục đích của thông báo cho quản trị viên
+## 1. Purpose of administrator notifications
 
-Trong quy trình khôi phục tài khoản, một thay đổi nhỏ có thể làm thay đổi người kiểm soát quyền truy cập: phát hành token thay mật khẩu, gỡ MFA, thu hồi passkey, thay kênh khôi phục hoặc cho phép đăng ký thiết bị mới. Các hành động này cần được nhìn thấy bởi những người có trách nhiệm bảo vệ tài khoản và vận hành dịch vụ.
+In account recovery workflows, a small change can alter who controls access: issuing password reset tokens, removing MFA, revoking passkeys, changing recovery channels, or allowing new device enrollment. These actions need to be visible to those responsible for protecting accounts and operating the service.
 
-**Administrator notification** là cơ chế đưa sự kiện khôi phục tới đúng quản trị viên, đúng phạm vi và với đủ ngữ cảnh để họ có thể xử lý. Thông báo có thể phục vụ yêu cầu phê duyệt, phát hiện lạm dụng, theo dõi thực thi hoặc cảnh báo quy trình đang gặp lỗi.
+**Administrator notification** is the mechanism for delivering recovery events to the right administrators, in the right scope, and with sufficient context so they can act. Notifications may serve approval requests, abuse detection, execution tracking, or alerting on failing workflows.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, thông báo hỗ trợ khôi phục an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó kết nối đánh giá rủi ro, xác minh danh tính, token dùng một lần, chống lạm dụng và kiểm soát phiên thành một quy trình có thể quan sát và phản ứng.
+Within the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, notifications support safe recovery when users lose passwords, MFA, passkeys, or authentication devices. They connect risk assessment, identity verification, single-use tokens, abuse prevention, and session controls into an observable and responsive workflow.
 
-Thông báo tự nó không xác minh danh tính, không cấp quyền khôi phục và không thay thế phê duyệt. Một email đã được nhà cung cấp chấp nhận cũng không chứng minh rằng người trực đã đọc hoặc xử lý sự kiện.
+Notifications do not by themselves verify identity, grant recovery authority, or replace approvals. An email accepted by a provider also does not prove that the on-duty operator read or handled the event.
 
-Ba câu hỏi cần được trả lời cho mỗi loại thông báo là:
+Three questions must be answered for each notification type:
 
-1. Ai cần biết sự kiện này, và vì sao họ có quyền biết?
-2. Người nhận cần thực hiện hành động nào trong hệ thống chính thức?
-3. Nếu thông báo không đến hoặc không được xử lý, quy trình sẽ tiếp tục thế nào?
+1. Who needs to know about this event, and why are they authorized to know?
+2. What action does the recipient need to perform in the official system?
+3. If the notification does not arrive or is not handled, how will the workflow proceed?
 
-## 2. Phân biệt người nhận và mục đích
+## 2. Distinguishing recipients and purposes
 
-Không nên gộp mọi thông báo về khôi phục thành một email gửi cho tất cả quản trị viên. Mỗi nhóm có trách nhiệm khác nhau và quyền truy cập dữ liệu khác nhau.
+All recovery notifications should not be lumped into one email sent to all administrators. Each group has different responsibilities and different data access rights.
 
-| Nhóm người nhận | Mục đích | Ví dụ |
+| Recipient group | Purpose | Example |
 | --- | --- | --- |
-| Nhóm vận hành khôi phục | Theo dõi hồ sơ và xử lý tác vụ đang chờ | Cần bổ sung bằng chứng, yêu cầu sắp hết hạn |
-| Người phê duyệt được phân công | Ra quyết định trong phạm vi được cấp | Đề xuất gỡ MFA đang chờ phê duyệt độc lập |
-| Nhóm an ninh | Phát hiện và điều tra dấu hiệu lạm dụng | Nhiều lần khôi phục tài khoản đặc quyền từ các nguồn bất thường |
-| Quản trị viên tenant | Theo dõi thay đổi thuộc tenant của mình | Tài khoản quản trị tenant vừa được khôi phục |
-| Nhóm vận hành hệ thống | Xử lý lỗi kỹ thuật | Hàng đợi thông báo tồn đọng hoặc kênh gửi bị gián đoạn |
+| Recovery operations team | Track cases and handle pending tasks | Additional evidence needed, request nearing expiration |
+| Assigned approvers | Make decisions within granted scope | MFA removal proposal awaiting independent approval |
+| Security team | Detect and investigate signs of abuse | Repeated privileged account recoveries from unusual sources |
+| Tenant administrators | Monitor changes within their tenant | Tenant administrator account was just recovered |
+| System operations team | Resolve technical failures | Notification queue backlog or delivery channel outage |
 
-Thông báo cho **chủ tài khoản** là một luồng riêng. Người dùng có thể cần biết rằng ai đó đã yêu cầu khôi phục tài khoản của họ hoặc một yếu tố xác thực vừa bị thay. Nội dung dành cho chủ tài khoản không nên mặc nhiên giống nội dung điều tra dành cho nhóm an ninh.
+Notifications to the **account owner** are a separate flow. Users may need to know someone requested recovery of their account or an authentication factor was just changed. Content for the account owner should not implicitly match investigative content meant for the security team.
 
-Nếu tài khoản đích là tài khoản của một quản trị viên, không chỉ gửi thông báo cho chính người đó rồi coi như đã có giám sát độc lập. Theo policy, cần định tuyến tới nhóm an ninh hoặc người có trách nhiệm độc lập. Đây là trường hợp tài khoản đặc quyền có thể đang bị chiếm, nên phiên và kênh liên lạc của chủ tài khoản cũng cần được đánh giá rủi ro.
+If the target account belongs to an administrator, do not notify only that person and consider independent oversight achieved. Under policy, route to the security team or an independently accountable party. This is a scenario where a privileged account may be compromised, so the owner's sessions and communication channels also require risk evaluation.
 
-## 3. Những sự kiện nào cần phát thông báo?
+## 3. Which events should emit notifications?
 
-Sự kiện nên mô tả điều đã xảy ra hoặc điều đang cần xử lý, thay vì một trạng thái mơ hồ như `RECOVERY_UPDATE` cho mọi tình huống.
+Events should describe what happened or what needs handling, rather than a vague status like `RECOVERY_UPDATE` for every situation.
 
-| Sự kiện | Ý nghĩa vận hành | Hành động có thể cần |
+| Event | Operational meaning | Action that may be needed |
 | --- | --- | --- |
-| Yêu cầu khôi phục được tiếp nhận | Có hồ sơ mới hợp lệ về mặt tiếp nhận | Phân loại nếu thuộc diện xử lý thủ công |
-| Rủi ro vượt ngưỡng policy | Quy trình tự động không được tiếp tục như bình thường | Điều tra hoặc chuyển luồng kiểm soát cao hơn |
-| Đề xuất đang chờ phê duyệt | Cần quyết định cho một snapshot cụ thể | Xem bằng chứng và phê duyệt hoặc từ chối |
-| Đề xuất bị thay đổi hoặc phê duyệt hết hiệu lực | Quyết định cũ không còn đủ điều kiện | Xem lại đề xuất hiện tại |
-| Quyền khôi phục được phát hành | Một khả năng nhạy cảm vừa được cấp | Theo dõi với tài khoản hoặc tình huống cần giám sát |
-| Khôi phục đã áp dụng | Trạng thái xác thực đã thực sự thay đổi | Kiểm tra hậu xử lý theo policy |
-| Thu hồi phiên thất bại hoặc chưa hoàn tất | Một phần quyền truy cập cũ có thể còn hiệu lực | Xử lý sự cố và giới hạn ảnh hưởng |
-| Có dấu hiệu vượt quyền hoặc bỏ qua phê duyệt | Đường quản trị có hành vi bị từ chối đáng chú ý | Điều tra an ninh |
-| Gửi thông báo bắt buộc thất bại kéo dài | Lớp quan sát hoặc điều phối không hoạt động | Chuyển kênh dự phòng hoặc xử lý sự cố |
+| Recovery request intaken | A new intake-valid case exists | Triage if subject to manual handling |
+| Risk exceeds policy threshold | Automated flow cannot proceed normally | Investigate or route to higher-control workflow |
+| Proposal awaiting approval | A decision is needed for a specific snapshot | Review evidence and approve or reject |
+| Proposal changed or approval invalidated | Previous decision is no longer eligible | Review the current proposal |
+| Recovery capability issued | A sensitive capability was just granted | Monitor for accounts or scenarios needing oversight |
+| Recovery applied | Authentication state actually changed | Check post-processing per policy |
+| Session revocation failed or incomplete | Part of old access may still be active | Handle incident and limit impact |
+| Signs of privilege bypass or skipped approval | Administrative path showed notable denied behavior | Security investigation |
+| Mandatory notification delivery failing persistently | Observability or coordination layer is impaired | Switch to backup channel or handle incident |
 
-Không phải mọi yêu cầu đặt lại mật khẩu thông thường đều phải gọi người trực. Việc phát quá nhiều cảnh báo làm giảm khả năng nhận biết sự kiện quan trọng. Policy cần phân loại mức độ và mục đích: thông tin để tra cứu, tác vụ phải xử lý, cảnh báo cần phản ứng ngay.
+Not every routine password reset request needs to page an on-call operator. Emitting too many alerts degrades the ability to recognize critical events. Policy must classify severity and purpose: informational for lookup, actionable task, or alert requiring immediate response.
 
-Các yếu tố phân loại có thể gồm mức đặc quyền của tài khoản, số yếu tố bị mất, dấu hiệu chiếm tài khoản, yêu cầu thay kênh liên lạc, số lần thử gần đây, mức độ khẩn cấp và kết quả xác minh danh tính. Không để client tự gửi `severity=LOW` rồi quyết định mức cảnh báo của chính yêu cầu đó.
+Classification factors may include account privilege level, number of lost factors, signs of account takeover, contact channel change requests, recent attempt counts, urgency level, and identity verification outcomes. Do not let the client send `severity=LOW` and decide the alert level of its own request.
 
-Đối với sự kiện nhạy cảm, thông báo phải nêu rõ **trạng thái thực tế**. “Đã được phê duyệt” không có nghĩa “đã thực thi”; “đã gửi yêu cầu thu hồi phiên” không có nghĩa “mọi phiên đã mất hiệu lực”. Tách các trạng thái giúp người trực không đóng sự cố quá sớm.
+For sensitive events, notifications must clearly state the **actual state**. “Approved” does not mean “executed”; “session revocation request sent” does not mean “all sessions are invalidated.” Separating states keeps operators from closing incidents prematurely.
 
-## 4. Xác định người nhận từ nguồn đáng tin cậy
+## 4. Resolving recipients from authoritative sources
 
-Một lỗi nguy hiểm là lấy địa chỉ quản trị viên từ biểu mẫu khôi phục:
+A dangerous mistake is taking the administrator address from the recovery form:
 
 ```text
-Người yêu cầu nhập adminEmail
+Requester enters adminEmail
         ↓
-Hệ thống gửi chi tiết hoặc liên kết xử lý tới adminEmail đó
+System sends details or handling links to that adminEmail
 ```
 
-Người yêu cầu có thể nhập địa chỉ do mình kiểm soát, biến thông báo thành công cụ lấy dữ liệu hoặc giả mạo người có thẩm quyền.
+The requester can enter an address they control, turning notifications into a data exfiltration tool or an impersonation vector for an authorized person.
 
-Người nhận phải được phân giải từ nguồn phân quyền và cấu hình đáng tin cậy, ví dụ danh bạ quản trị tenant, danh sách trực ca được quản lý hoặc nhóm an ninh đã được phê duyệt. Cần xét ít nhất:
+Recipients must be resolved from authoritative authorization and configuration sources, such as a tenant administrator directory, managed on-call roster, or approved security group. Consider at least:
 
-- Tenant và tài khoản đích của hồ sơ.
-- Vai trò hiện tại và phạm vi quyền của người nhận.
-- Loại sự kiện và trách nhiệm xử lý.
-- Trạng thái hoạt động của danh tính và kênh nhận.
-- Các điều kiện độc lập, như loại trừ người lập yêu cầu khỏi nhóm phê duyệt theo policy.
+- Target tenant and account of the case.
+- Current role and permission scope of the recipient.
+- Event type and handling responsibility.
+- Active status of the identity and receiving channel.
+- Independence conditions, such as excluding the requester from the approver group per policy.
 
-Một địa chỉ thuộc domain công ty chưa đủ để chứng minh có quyền nhận. Một người có vai trò quản trị ở tenant A cũng không được nhận dữ liệu khôi phục của tenant B. Với danh sách phân phối hoặc kênh chat, cần quản lý cả thành viên, quyền truy cập lịch sử và khả năng chuyển tiếp của kênh.
+A company-domain address is not enough to prove authorization to receive. Someone with an administrative role in tenant A must also not receive recovery data for tenant B. For distribution lists or chat channels, manage membership, history access rights, and channel forwarding capabilities.
 
-Nếu thay đổi người nhận hoặc kênh nhận là thao tác nhạy cảm, bản thân thao tác đó cần kiểm soát và truy vết. Không cho một người vừa đổi toàn bộ đích nhận cảnh báo sang địa chỉ của mình, vừa thực hiện khôi phục mà không có lớp giám sát độc lập phù hợp.
+If changing recipients or delivery channels is sensitive, that operation itself requires control and traceability. Do not allow one person to redirect all alert destinations to their own address and perform recovery without an appropriate independent oversight layer.
 
-### Người nhận thay đổi khi thông báo đang chờ
+### Recipients changing while a notification is pending
 
-Một quản trị viên có thể bị thu hồi quyền sau khi sự kiện được tạo nhưng trước khi email được gửi lại. Vì vậy, trước mỗi lần gửi dữ liệu nhạy cảm, cần kiểm tra lại người nhận còn đủ điều kiện theo policy. Không gửi lại vô hạn đến một địa chỉ đã bị loại khỏi phạm vi.
+An administrator may have permissions revoked after an event is created but before an email is resent. Therefore, before each transmission of sensitive data, re-check that the recipient remains eligible under policy. Do not resend indefinitely to an address removed from scope.
 
-Nếu dùng thông báo tối giản chỉ dẫn người nhận vào console, máy chủ vẫn phải kiểm tra quyền hiện tại mỗi lần mở hồ sơ. Một email cũ không giữ lại quyền đọc sau khi vai trò đã bị thu hồi.
+If using minimal notifications that only direct recipients to the console, the server must still check current permissions each time the case is opened. An old email does not preserve read access after a role has been revoked.
 
-Việc thay người nhận không nên xóa mất lịch sử. Lưu nhóm đích hoặc quyết định định tuyến lúc tạo sự kiện, các lần phân giải sau đó, người nhận thực tế và lý do thay đổi. Nếu không tìm thấy người nhận hợp lệ cho một thông báo bắt buộc, ghi rõ lỗi và chuyển theo tuyến dự phòng đã cấu hình.
+Changing recipients should not erase history. Record the target group or routing decision at event creation, subsequent resolutions, actual recipients, and reasons for changes. If no valid recipient is found for a mandatory notification, log the error clearly and route via the configured fallback path.
 
-## 5. Nội dung đủ để phản ứng, không mang theo bí mật
+## 5. Sufficient content to respond, carrying no secrets
 
-Một thông báo tốt giúp người nhận nhận biết loại sự kiện, phạm vi, mức độ và bước xử lý. Nó không nên trở thành bản sao hồ sơ xác minh danh tính.
+A good notification helps recipients recognize the event type, scope, severity, and handling steps. It should not become a copy of the identity verification dossier.
 
-Ví dụ nội dung tối giản:
+Minimal content example:
 
 ```text
-Chủ đề: [Recovery][Cần xem xét] Hồ sơ AR-2481
+Subject: [Recovery][Review Required] Case AR-2481
 
-Một đề xuất khôi phục MFA đang chờ xử lý trong tenant bạn quản lý.
-Mức độ: cần phê duyệt độc lập theo policy.
-Phạm vi đề xuất: đăng ký lại yếu tố xác thực đã mất.
-Mã hồ sơ: AR-2481
-Thời điểm sự kiện: 09:10, 24/11/2026, Asia/Saigon.
+An MFA recovery proposal is pending in a tenant you manage.
+Severity: requires independent approval per policy.
+Proposed scope: re-enroll lost authentication factor.
+Case ID: AR-2481
+Event time: 09:10, 24/11/2026, Asia/Saigon.
 
-Mở console bảo mật chính thức để xem bằng chứng và quyết định.
-Thông báo này không chứa token khôi phục và không thực hiện phê duyệt.
+Open the official security console to inspect evidence and decide.
+This notification does not contain recovery tokens and does not perform approval.
 ```
 
-Mốc thời gian trên chỉ minh họa cách hiển thị rõ múi giờ. Trong triển khai, lưu thời gian theo một chuẩn nhất quán và chuyển sang múi giờ thích hợp khi trình bày. Phân biệt thời điểm sự kiện xảy ra với thời điểm thông báo được gửi, nhất là khi hàng đợi bị chậm.
+The timestamp above only illustrates clear timezone display. In implementations, store timestamps in a consistent standard and convert to the appropriate timezone on presentation. Distinguish event occurrence time from notification send time, especially when queues are delayed.
 
-Nội dung có thể bao gồm mã hồ sơ không mang quyền truy cập, loại hành động, mức độ, trạng thái và đường dẫn tới console. Nếu cần nhận diện tài khoản, chỉ hiển thị dữ liệu tối thiểu phù hợp với kênh và quyền người nhận. Một màn hình khóa điện thoại hoặc tiêu đề email có thể bị người ngoài nhìn thấy.
+Content may include a non-privileged case ID, action type, severity, status, and path to the console. If account identification is needed, display only minimal data suitable for the channel and recipient permissions. A phone lock screen or email subject line may be visible to bystanders.
 
-Không đưa các dữ liệu sau vào thông báo vận hành thông thường:
+Do not include the following data in standard operational notifications:
 
-- Mật khẩu hiện tại hoặc mật khẩu mới.
-- OTP, backup code, khóa bí mật MFA hoặc token khôi phục đầy đủ.
-- Liên kết mang quyền đăng nhập hoặc quyền đổi yếu tố xác thực không cần xác thực lại.
-- Bản chụp giấy tờ, dữ liệu định danh thô hoặc toàn bộ hồ sơ xác minh.
-- Cookie, refresh token, header xác thực hoặc nội dung phiên quản trị.
+- Current passwords or new passwords.
+- OTPs, backup codes, MFA secret keys, or full recovery tokens.
+- Links carrying login authority or authority to change authentication factors without re-authenticating.
+- Document scans, raw identity data, or full verification records.
+- Cookies, refresh tokens, authentication headers, or administrative session contents.
 
-Các chi tiết bằng chứng và tín hiệu điều tra nên được xem trong hệ thống có phân quyền và ghi nhận truy cập. Việc một quản trị viên có quyền xử lý tác vụ không mặc nhiên cho phép xuất tất cả bằng chứng ra email.
+Evidence details and investigative signals should be viewed inside a system with authorization and access logging. An administrator having permission to handle a task does not automatically permit exporting all evidence over email.
 
-### Bảo vệ template và liên kết
+### Protecting templates and links
 
-Dữ liệu như tên hiển thị, lý do yêu cầu và ghi chú có thể do người không đáng tin cậy nhập. Khi đưa vào HTML, phải escape đúng ngữ cảnh. Với email dạng văn bản, vẫn cần ngăn xuống dòng trái phép trong header, chèn liên kết giả và nội dung đánh lừa người nhận.
+Data such as display names, request reasons, and notes may be supplied by untrusted parties. When rendering into HTML, escape contextually. For plain-text emails, still prevent unauthorized header line breaks, injected fake links, and content misleading recipients.
 
-Tạo liên kết từ origin console đã được cấu hình và xác minh. Không xây origin từ header `Host`, `X-Forwarded-Host` hoặc một tham số `returnUrl` chưa được kiểm soát. Hạ tầng proxy có thể cung cấp các header hợp lệ trong kiến trúc đã cấu hình, nhưng không nên mặc định mọi giá trị nhận được đều đáng tin cậy.
+Build links from a configured and verified console origin. Do not construct origins from `Host`, `X-Forwarded-Host` headers, or an unvalidated `returnUrl` parameter. Proxy infrastructure may supply valid headers in a configured architecture, but one should not assume every received value is trustworthy.
 
-Liên kết hồ sơ chỉ là định vị. Người mở vẫn phải đăng nhập, có quyền trên tenant và đáp ứng yêu cầu xác thực tăng cường nếu thực hiện hành động nhạy cảm. Đoán được mã hồ sơ không được tạo ra quyền đọc hoặc quyền khôi phục.
+Case links are merely locators. Anyone opening them must still sign in, hold permissions on the tenant, and satisfy step-up authentication requirements if performing sensitive actions. Guessing a case ID must not grant read or recovery permissions.
 
-## 6. Thông báo, xác nhận đã nhận và phê duyệt là ba việc khác nhau
+## 6. Notifying, acknowledging receipt, and approving are three different things
 
-Một hệ thống có thể ghi nhận ba loại hành động riêng:
+A system can record three separate types of actions:
 
-| Hành động | Nó chứng minh điều gì? | Nó không chứng minh điều gì? |
+| Action | What does it prove? | What does it not prove? |
 | --- | --- | --- |
-| Nhà cung cấp chấp nhận gửi | Thông điệp đã được bên gửi tiếp nhận | Người cần xử lý đã đọc |
-| Quản trị viên xác nhận đã nhận | Một người được xác thực nhận trách nhiệm xử lý theo contract | Đề xuất đã được phê duyệt |
-| Quản trị viên phê duyệt | Người có quyền đồng ý với snapshot cụ thể | Tác vụ đã thực thi thành công |
+| Provider accepted delivery | The message was accepted by the delivery service | The intended handler read it |
+| Administrator acknowledged receipt | An authenticated person accepted handling responsibility per contract | The proposal was approved |
+| Administrator approved | An authorized person agreed with a specific snapshot | The task executed successfully |
 
-Theo dõi mở email hoặc click liên kết không phải bằng chứng chắc chắn rằng quản trị viên đã đọc. Công cụ quét bảo mật có thể tự mở link; một người cũng có thể mở email nhưng chưa kiểm tra bằng chứng.
+Tracking email opens or link clicks is not reliable proof that an administrator read it. Security scanners can automatically open links; someone can also open an email without inspecting the evidence.
 
-Nếu cần xác nhận đã nhận, thực hiện trong console hoặc qua tích hợp được xác thực, kiểm tra quyền và ghi nhận danh tính người nhận trách nhiệm. Không coi một pixel được tải là sự kiện hoàn tất tác vụ.
+If acknowledgement is required, perform it in the console or via an authenticated integration, verifying permissions and recording the identity of the person taking ownership. Do not treat a loaded tracking pixel as a task completion event.
 
-Nếu cần phê duyệt, quyết định phải gắn với snapshot bất biến của yêu cầu, có kiểm tra quyền và các điều kiện độc lập. Không chấp nhận trả lời email “OK” hoặc nhấn một liên kết công khai để thay thế toàn bộ cổng phê duyệt. Hành động thay đổi trạng thái không nên xảy ra chỉ vì một trình quét truy cập link bằng phương thức GET.
+If approval is required, the decision must bind to an immutable request snapshot, with permission checks and independence conditions. Do not accept replying “OK” to an email or clicking a public link in place of the entire approval gate. State-changing actions should not occur simply because a scanner visits a link via HTTP GET.
 
-Thông báo cũ cũng cần được xử lý đúng: khi đề xuất đã bị hủy, hết hạn hoặc thay phiên bản, mở link phải hiển thị trạng thái hiện tại. Không cho nút trong email cũ thực thi quyết định đối với đề xuất mới.
+Stale notifications must also be handled properly: when a proposal has been cancelled, expired, or superseded by a new version, opening the link must show the current status. Do not let buttons in old emails execute decisions against a new proposal.
 
-## 7. Gửi bền vững bằng sự kiện và outbox
+## 7. Durable delivery via events and outbox
 
-Không nên gửi email trực tiếp rồi mới cập nhật trạng thái khôi phục, hoặc cập nhật xong rồi gửi email theo cách không lưu dấu vết. Cách thứ nhất có thể gửi thông báo về một thay đổi chưa từng được commit. Cách thứ hai có thể bỏ mất thông báo nếu tiến trình dừng ngay sau khi dữ liệu khôi phục đã được ghi.
+Do not send emails directly and then update recovery state, or update state and send emails without leaving a trace. The first approach can send notifications about a change that was never committed. The second can drop notifications if the process crashes right after recovery data was written.
 
-Nếu trạng thái và outbox nằm trong cùng cơ sở dữ liệu giao dịch, có thể ghi chúng trong một giao dịch:
+If state and outbox reside in the same transactional database, they can be written in a single transaction:
 
 ```text
-Giao dịch nghiệp vụ:
-  kiểm tra điều kiện và chuyển trạng thái yêu cầu
-  ghi sự kiện nghiệp vụ có event_id ổn định
-  ghi một hàng outbox cho sự kiện đó
+Business transaction:
+  check conditions and transition request state
+  write business event with stable event_id
+  write an outbox row for that event
   commit
 
-Bộ gửi thông báo:
-  nhận sự kiện đã commit
-  phân giải người nhận và kênh còn hợp lệ
-  dựng thông báo tối thiểu từ template được quản lý
-  gửi qua adapter tương ứng
-  lưu từng lần thử, phản hồi và trạng thái giao nhận
+Notification sender:
+  receive committed event
+  resolve still-eligible recipients and channels
+  build minimal notice from managed template
+  deliver via corresponding adapter
+  store each attempt, response, and delivery status
 ```
 
-Nếu hệ thống phân tán dùng event log hoặc cơ chế giao sự kiện khác, cần bảo đảm tương đương theo contract của kiến trúc. Chỉ gọi một message broker bên trong đoạn code có annotation giao dịch không tự tạo ra giao dịch nguyên tử giữa broker và cơ sở dữ liệu.
+If a distributed system uses an event log or another event-delivery mechanism, ensure equivalent guarantees per architectural contract. Merely calling a message broker inside transaction-annotated code does not automatically create an atomic transaction between the broker and the database.
 
-Một cấu trúc sự kiện minh họa:
+An illustrative event structure:
 
 ```yaml
 eventId: 972f25d1-8e34-49d5-a116-7b9a08d8a082
@@ -182,58 +182,58 @@ severity: ACTION_REQUIRED
 routingPolicyId: ADMINISTRATIVE_RECOVERY_REVIEW
 ```
 
-Sự kiện không chứa token, mật khẩu hoặc tài liệu xác minh. Người gửi nạp dữ liệu được phép từ dịch vụ nghiệp vụ; không tin toàn bộ payload do người yêu cầu khôi phục gửi lên. Quyền phát sự kiện và quyền dùng hàng đợi cũng cần được giới hạn để kẻ tấn công không tự tạo cảnh báo giả.
+Events contain no tokens, passwords, or verification documents. Senders load permitted data from the business service; do not trust the entire payload submitted by the recovery requester. Event-publishing permissions and queue access must also be restricted so attackers cannot inject fake alerts.
 
-### Retry và chống gửi trùng
+### Retries and deduplication
 
-Lỗi mạng, giới hạn tốc độ hoặc timeout có thể yêu cầu gửi lại. Bộ gửi cần giới hạn số lần thử, tăng khoảng chờ phù hợp, thêm độ lệch ngẫu nhiên và phân biệt lỗi tạm thời với lỗi không thể khắc phục bằng retry.
+Network errors, rate limits, or timeouts may require resending. The sender needs to cap retry attempts, use suitable backoff with jitter, and distinguish transient errors from non-retryable failures.
 
-Một khóa chống trùng có thể gồm:
+A deduplication key may consist of:
 
 ```text
 event_id + recipient_identity + channel + notification_purpose
 ```
 
-Lưu phiên bản template đã dùng và giữ các lần retry của cùng thông báo nhất quán. Nếu nội dung cần sửa vì sự kiện nghiệp vụ đã thay đổi, phát thông báo cập nhật có quan hệ rõ ràng với sự kiện trước, thay vì âm thầm thay nội dung của một quyết định đã gửi.
+Store the template version used and keep retries of the same notification consistent. If content must change because the business event changed, emit an updated notification explicitly linked to the prior event rather than silently altering the content of a previously sent decision.
 
-Khóa chống trùng trong cơ sở dữ liệu giúp ngăn nhiều worker tạo cùng một tác vụ gửi. Tuy nhiên, nếu nhà cung cấp đã nhận thông điệp nhưng phản hồi bị mất, lần retry vẫn có thể tạo email thứ hai trừ khi phía nhận hỗ trợ cơ chế chống trùng tương ứng. Thiết kế phải chấp nhận khả năng gửi ít nhất một lần và bảo đảm bản sao không gây thêm tác dụng phụ bảo mật.
+Database deduplication keys prevent multiple workers from creating the same send task. However, if a provider accepted the message and the response dropped, a retry can still produce a second email unless the receiving side supports corresponding idempotency. Design must tolerate at-least-once delivery and ensure duplicates cause no extra security side effects.
 
-Không để việc gửi lại thông báo tạo token khôi phục mới, thay đổi thời hạn hồ sơ, cộng thêm phiếu phê duyệt hoặc thực thi lại hành động. Vòng đời thông báo và vòng đời quyền khôi phục phải được tách rõ.
+Do not let resending a notification generate new recovery tokens, change case deadlines, add approval votes, or re-execute actions. Notification lifecycle and recovery authority lifecycle must remain clearly separated.
 
-### Thứ tự và sự kiện đến muộn
+### Ordering and late-arriving events
 
-Thông báo “đang chờ phê duyệt” có thể tới sau thông báo “đã hủy” nếu các kênh có độ trễ khác nhau. Gắn request ID, phiên bản đề xuất và thời điểm sự kiện vào dữ liệu để đối chiếu. Console luôn hiển thị trạng thái hiện tại và lịch sử, không suy ra trạng thái chỉ từ email đến sau cùng.
+An “awaiting approval” notice might arrive after a “cancelled” notice if channels have different latencies. Attach request ID, proposal version, and event timestamp to data for reconciliation. The console always displays current state and history rather than inferring state solely from the latest-arriving email.
 
-Trước khi gửi một tác vụ đã chờ lâu, có thể kiểm tra nó còn có ích hay không. Nếu yêu cầu đã đóng, đánh dấu thông báo tác vụ là không còn phù hợp và ghi lý do theo policy. Không âm thầm bỏ cảnh báo an ninh chỉ vì hồ sơ đã được đóng; dấu hiệu lạm dụng vẫn có thể cần điều tra.
+Before sending a long-delayed task, check whether it is still useful. If the request has closed, mark the notification task as no longer applicable and log the reason per policy. Do not silently drop security alerts merely because the case closed; signs of abuse may still require investigation.
 
-## 8. Xử lý khi thông báo là điều kiện của quy trình
+## 8. Handling notifications when they are a workflow condition
 
-Không phải mọi loại thông báo đều có ảnh hưởng giống nhau tới quyền tiếp tục khôi phục. Policy nên định nghĩa rõ mức bảo đảm cần có.
+Not all notifications have the same impact on permission to continue recovery. Policy should explicitly define required delivery assurances.
 
-| Loại yêu cầu | Điều kiện ví dụ | Khi không đạt |
+| Requirement type | Example condition | When unmet |
 | --- | --- | --- |
-| Thông tin hậu xử lý | Lưu được sự kiện và tác vụ gửi bền vững | Retry, theo dõi tồn đọng và chuyển tuyến khi vượt ngưỡng |
-| Tác vụ cần người tiếp nhận | Người trực có quyền xác nhận đã nhận | Chuyển người hoặc nhóm trực theo quy trình |
-| Thao tác cần phê duyệt | Có quyết định hợp lệ cho snapshot hiện tại | Giữ chờ, hết hạn hoặc từ chối theo policy |
-| Hành động yêu cầu thông báo trước | Đạt tiêu chí giao nhận được policy chấp nhận trước khi có tác dụng | Chưa áp dụng hành động; dùng kênh dự phòng đã duyệt nếu có |
+| Post-processing info | Event and send task durably stored | Retry, monitor backlog, and escalate when thresholds are exceeded |
+| Task needing handler | Authorized on-duty person acknowledges receipt | Escalate to another person or on-call group per workflow |
+| Action needing approval | Valid decision exists for current snapshot | Keep pending, expire, or deny per policy |
+| Action requiring prior notice | Meets policy-accepted delivery criteria before taking effect | Do not apply action yet; use pre-approved backup channel if available |
 
-“Gửi thành công” phải có định nghĩa cụ thể: đã tạo tác vụ, nhà cung cấp chấp nhận, báo phát tới hòm thư, hay người có quyền xác nhận đã nhận. Các mức này không tương đương và đều có giới hạn. Báo phát của email không chứng minh một con người đã đọc; xác nhận đã nhận cũng không thay thế quyết định phê duyệt.
+“Delivered successfully” must have a concrete definition: task created, provider accepted, mailbox delivery report, or authorized person acknowledged receipt. These levels are not equivalent and all have limits. An email delivery report does not prove a human read it; acknowledgement also does not replace an approval decision.
 
-Nếu cần thông báo trước hành động, quy trình phải có trạng thái chờ riêng. Sau khi điều kiện thông báo đạt, máy chủ vẫn kiểm tra lại hiệu lực yêu cầu, bằng chứng, phê duyệt và rủi ro trước khi tiêu thụ quyền thực thi. Một callback cũ không được làm sống lại đề xuất đã hết hạn.
+If notification is required before an action, the workflow must have a dedicated waiting state. Once the notification condition is met, the server still re-checks request validity, evidence, approval, and risk before consuming execution authority. An old callback must not revive an expired proposal.
 
-Không thể thu hồi chắc chắn một thay đổi đã có tác dụng chỉ bằng cách phát hiện email gửi lỗi sau đó. Ví dụ, người dùng đã hoàn tất đổi yếu tố xác thực; lỗi email hậu xử lý không nên tự khôi phục yếu tố đã bị báo mất. Cần ghi nhận trạng thái thực tế và xử lý sự cố theo policy, thay vì thực hiện một phép rollback bảo mật tùy tiện.
+An already-effective change cannot be reliably undone simply by discovering a failed email afterward. For instance, the user already completed changing an authentication factor; a post-processing email error should not automatically restore a factor reported lost. Record the actual state and handle the incident per policy rather than performing an arbitrary security rollback.
 
-Nếu tất cả kênh bắt buộc đều thất bại, dùng tuyến dự phòng được cấu hình và xác minh trước. Không gửi hồ sơ sang số điện thoại hoặc email mới do người gọi cung cấp để vượt lỗi kênh. Nếu không có tuyến hợp lệ, đưa quy trình về trạng thái chờ hoặc xử lý sự cố đúng với điều kiện của hành động.
+If all mandatory channels fail, use a pre-configured and pre-verified fallback route. Do not send case details to a new phone number or email supplied by the caller to bypass channel failures. If no valid route exists, move the workflow into a pending state or incident handling matching the action's conditions.
 
-### Callback từ nhà cung cấp
+### Callbacks from providers
 
-Webhook báo gửi, bounce hoặc thất bại phải được xác thực theo cơ chế của nhà cung cấp. Kiểm tra chữ ký trên đúng dữ liệu gốc, giới hạn thời gian và chống phát lại theo contract được sử dụng; liên kết callback với lần gửi đã biết.
+Webhooks reporting delivery, bounce, or failure must be authenticated per the provider's mechanism. Verify signatures over the exact raw payload, enforce time bounds, and protect against replay per the contract in use; correlate callbacks to known send attempts.
 
-Callback không được tự thay tài khoản đích, người nhận hoặc trạng thái phê duyệt. Một sự kiện `DELIVERED` chỉ cập nhật dữ liệu giao nhận trong phạm vi của nó. Nó không phải lệnh “cho phép khôi phục tài khoản”.
+Callbacks must not alter target accounts, recipients, or approval states. A `DELIVERED` event only updates delivery data within its scope. It is not a command to “authorize account recovery.”
 
-## 9. Ví dụ Java: dựng thông báo không mang quyền khôi phục
+## 9. Java example: composing a notice carrying no recovery authority
 
-Ví dụ dưới minh họa một thông báo văn bản thuần. Các trường động gồm định danh có kiểu, thời gian và loại sự kiện do máy chủ xác định. Không đưa lý do tự do, tên hiển thị hoặc token vào nội dung.
+The example below illustrates a plain-text notification. Dynamic fields consist of typed identifiers, timestamps, and server-determined event types. Free-form reasons, display names, and tokens are omitted from the content.
 
 ```java
 import java.net.URI;
@@ -259,7 +259,7 @@ record PlainTextNotice(String subject, String body) {
 }
 
 final class RecoveryNoticeComposer {
-    // Địa chỉ minh họa; triển khai dùng origin đã được quản lý và xác minh.
+    // Illustrative address; deployments use a managed and verified origin.
     private static final URI CONSOLE_ORIGIN =
             URI.create("https://security.example.org");
 
@@ -272,24 +272,24 @@ final class RecoveryNoticeComposer {
         Objects.requireNonNull(event.type());
 
         String title = switch (event.type()) {
-            case APPROVAL_REQUIRED -> "Đề xuất đang chờ phê duyệt";
-            case RECOVERY_APPLIED -> "Khôi phục đã được áp dụng";
+            case APPROVAL_REQUIRED -> "Proposal awaiting approval";
+            case RECOVERY_APPLIED -> "Recovery has been applied";
             case SESSION_REVOCATION_INCOMPLETE ->
-                    "Thu hồi phiên chưa hoàn tất";
+                    "Session revocation incomplete";
         };
 
         URI requestPage = CONSOLE_ORIGIN.resolve(
                 "/admin/recovery/requests/" + event.requestId());
 
         String body = """
-                Sự kiện: %s
-                Mã sự kiện: %s
-                Mã hồ sơ: %s
-                Thời điểm sự kiện (UTC): %s
+                Event: %s
+                Event ID: %s
+                Case ID: %s
+                Event time (UTC): %s
 
-                Mở console chính thức: %s
-                Đăng nhập để xem phạm vi và trạng thái hiện tại.
-                Thông báo không chứa token khôi phục.
+                Open official console: %s
+                Sign in to view current scope and status.
+                This notice contains no recovery tokens.
                 """.formatted(
                 title,
                 event.eventId(),
@@ -302,34 +302,34 @@ final class RecoveryNoticeComposer {
 }
 ```
 
-Ví dụ dùng cú pháp Java hiện đại để minh họa dựng nội dung, không bao gồm gửi email hay quyết định phân quyền. Việc không truyền địa chỉ người nhận vào composer giúp tránh trộn thao tác dựng nội dung với quyết định ai được nhận dữ liệu.
+The example uses modern Java syntax to illustrate content composition without sending emails or making authorization decisions. Not passing recipient addresses into the composer avoids mixing content generation with deciding who is permitted to receive data.
 
-Trong luồng thực tế, một thành phần khác phải phân giải người nhận từ `tenantId`, kiểm tra quyền hiện tại, áp dụng policy kênh, lưu tác vụ chống trùng và gọi adapter gửi. API của console phải xác minh rằng request thuộc đúng tenant và người đăng nhập được phép đọc nó. Không tin tenant do URL hoặc client khai báo nếu không đối chiếu với hồ sơ phía máy chủ.
+In an actual flow, another component must resolve recipients from `tenantId`, check current permissions, apply channel policy, save deduplicated tasks, and invoke the delivery adapter. The console API must verify that the request belongs to the exact tenant and the signed-in user is allowed to read it. Do not trust tenants declared in URLs or by clients without cross-checking server-side records.
 
-Nếu chuyển sang HTML, cần template escape phù hợp; kiểu dữ liệu UUID trong ví dụ không có nghĩa mọi chuỗi khác đều an toàn để chèn trực tiếp vào HTML. Nếu thêm trường tự do sau này, phải xét lại cách đưa trường đó vào nội dung và giới hạn thông tin được gửi.
+If switching to HTML, proper template escaping is required; the `UUID` type in the example does not mean arbitrary strings are safe to interpolate directly into HTML. If free-form fields are added later, re-evaluate how those fields are included and limit transmitted data.
 
-## 10. Chống lạm dụng thông báo và ngập cảnh báo
+## 10. Preventing notification abuse and alert fatigue
 
-Kẻ tấn công có thể gửi hàng loạt yêu cầu khôi phục để làm phiền người dùng, khiến người trực bỏ qua cảnh báo hoặc che giấu một yêu cầu nguy hiểm trong nhiều thông báo bình thường. Đường gửi thông báo vì vậy cũng cần chống lạm dụng.
+Attackers may submit massive numbers of recovery requests to harass users, cause on-duty staff to ignore alerts, or hide a dangerous request inside many routine notices. Notification pipelines therefore also need abuse prevention.
 
-Các biện pháp có thể phối hợp gồm:
+Measures that can be combined include:
 
-- Giới hạn tốc độ tiếp nhận yêu cầu theo nhiều chiều phù hợp: tài khoản, tenant, nguồn và đặc điểm rủi ro.
-- Chống tạo nhiều tác vụ cho cùng một sự kiện nghiệp vụ.
-- Gộp các sự kiện lặp có cùng ý nghĩa thành một hồ sơ hoặc bản tổng hợp có số lượng rõ ràng.
-- Dành tài nguyên và tuyến xử lý riêng cho cảnh báo ưu tiên cao.
-- Chuyển một đợt yêu cầu bất thường thành cảnh báo tổng hợp về hành vi lạm dụng.
-- Theo dõi số sự kiện bị gộp, trì hoãn hoặc chặn để người vận hành vẫn thấy quy mô thật.
+- Rate-limiting request intake across suitable dimensions: account, tenant, source, and risk characteristics.
+- Preventing duplicate task creation for the same business event.
+- Aggregating repeated events with the same meaning into one case or summary with explicit counts.
+- Reserving dedicated resources and handling lanes for high-priority alerts.
+- Escalating an anomalous burst of requests into an aggregate abuse alert.
+- Tracking counts of aggregated, delayed, or blocked events so operators still see true scale.
 
-Không dùng một giới hạn chung khiến kẻ tấn công có thể tiêu hết hạn mức bằng sự kiện thấp rồi làm mất cảnh báo tài khoản đặc quyền. Cũng không gộp mọi thứ chỉ theo email người dùng nếu việc đó có thể trộn tenant hoặc trộn các loại hành động khác nhau.
+Do not use a single shared quota that attackers can exhaust with low-level events and cause privileged-account alerts to drop. Also do not aggregate everything solely by user email if doing so could mix tenants or different action types.
 
-Thông báo chuyển tới email hoặc chat có thể bị chuyển tiếp ngoài hệ thống. Nội dung tối giản giảm ảnh hưởng nhưng không thay thế kiểm soát thành viên và cấu hình kênh. Các kênh chứa chi tiết nhạy cảm cần được quản lý như một phần của bề mặt quản trị.
+Notifications sent to email or chat can be forwarded outside the system. Minimal content limits exposure but does not replace channel membership and configuration controls. Channels containing sensitive details must be managed as part of the administrative surface.
 
-API tiếp nhận khôi phục không nên tiết lộ danh sách quản trị viên, lịch trực hoặc địa chỉ nhận thông báo. Phản hồi công khai cần tránh trở thành công cụ xác định tài khoản hoặc cấu trúc quản trị. Các thông tin điều phối đó chỉ hiển thị cho người có quyền thích hợp.
+Recovery intake APIs should not disclose administrator lists, on-call schedules, or notification addresses. Public responses should avoid becoming a tool for account enumeration or discovering administrative structure. Coordination details are visible only to appropriately authorized personnel.
 
-## 11. Nhật ký, giám sát và chuyển tuyến
+## 11. Logging, monitoring, and escalation
 
-Mỗi thông báo cần có quan hệ truy vết tới sự kiện nghiệp vụ nhưng không làm lộ bí mật. Có thể lưu:
+Every notification must be traceable to its business event without exposing secrets. Fields to store may include:
 
 ```text
 notification_id, event_id, request_id, tenant_id
@@ -340,40 +340,40 @@ delivery_state, error_category, next_attempt_at
 acknowledged_by, acknowledged_at, escalation_reference
 ```
 
-Chỉ ghi các trường xác nhận khi có hành động tương ứng hợp lệ. Không tự điền `acknowledged_by` bằng người nhận dự kiến chỉ vì nhà cung cấp trả về thành công.
+Record acknowledgement fields only when a valid corresponding action occurred. Do not auto-populate `acknowledged_by` with the intended recipient just because the provider returned success.
 
-Địa chỉ nhận cũng có thể là dữ liệu nhạy cảm. Tùy nhu cầu vận hành, dùng tham chiếu tới danh bạ hoặc giá trị che bớt trong log phổ thông; giới hạn quyền xem bản đầy đủ. Không lưu token truy cập adapter, toàn bộ request gửi nhà cung cấp hoặc bằng chứng danh tính vào log chỉ để dễ debug.
+Recipient addresses can also be sensitive data. Depending on operational needs, use directory references or masked values in general logs; restrict permissions to view full values. Do not log adapter access tokens, full provider requests, or identity evidence solely for debugging convenience.
 
-Các chỉ số vận hành hữu ích gồm tuổi của thông báo chưa gửi lâu nhất, độ trễ theo mức độ, tỷ lệ lỗi theo kênh, số người nhận không còn hợp lệ, tác vụ chưa được tiếp nhận và thời gian chuyển tuyến. Số email “sent” đơn thuần không mô tả liệu quy trình khôi phục có được theo dõi hay không.
+Useful operational metrics include age of the oldest unsent notification, latency by severity, failure rate by channel, count of recipients no longer eligible, unacknowledged tasks, and escalation time. Mere “sent” email counts do not describe whether recovery workflows are being monitored.
 
-Khi gửi thất bại sau giới hạn retry, giữ tác vụ trong khu vực xử lý lỗi có kiểm soát thay vì xóa im lặng. Một tác vụ được đưa ra gửi lại vẫn phải kiểm tra thời hạn, trạng thái hồ sơ và quyền người nhận. Không phát lại nguyên lô cũ mà bỏ các điều kiện đó.
+When delivery fails after retry limits, retain the task in a controlled dead-letter/error-handling area instead of silently deleting it. Any task re-queued for sending must still verify deadlines, case status, and recipient permissions. Do not replay an old batch blindly while skipping those conditions.
 
-Quy tắc chuyển tuyến cần nêu nhóm nhận tiếp theo, điều kiện kích hoạt và cách kết thúc trách nhiệm. Khi một người đã nhận xử lý, các người khác phải thấy trạng thái đó để tránh xử lý trùng; việc nhận xử lý không ngăn người có quyền khác thực hiện quy trình ứng cứu cần thiết.
+Escalation rules must define the next receiving group, trigger conditions, and how responsibility closes. Once one person acknowledges handling, others must see that status to avoid duplicate work; acknowledgement does not block other authorized personnel from executing necessary incident response procedures.
 
-Nếu cảnh báo lỗi gửi cũng được phát qua chính kênh đang hỏng, lớp giám sát có thể im lặng cùng lúc. Có thể dùng một kênh giám sát độc lập đã cấu hình trước, cùng dashboard truy cập được bởi người trực. Không để mọi cơ chế dự phòng cùng phụ thuộc vào một bí mật, một mailbox hoặc một quyền quản trị đơn lẻ.
+If delivery-failure alerts are sent over the exact broken channel, monitoring may go silent at the same time. A pre-configured independent monitoring channel can be used alongside a dashboard accessible to on-duty staff. Do not let every backup mechanism depend on a single secret, mailbox, or administrative permission.
 
-## 12. Tình huống xuyên suốt: khôi phục MFA cho quản trị viên tenant
+## 12. End-to-end scenario: MFA recovery for a tenant administrator
 
-Quản trị viên An báo mất điện thoại chứa MFA và không thể dùng phương thức xác thực dự phòng. Yêu cầu đi vào luồng khôi phục thủ công vì tài khoản có quyền quản trị tenant.
+Administrator An reports losing their MFA phone and cannot use backup authentication methods. The request enters the manual recovery flow because the account holds tenant administrator privileges.
 
-Hệ thống tạo hồ sơ và thông báo tối giản cho nhóm Recovery Operations được phân giải từ tenant của An. Nhóm an ninh nhận một sự kiện có mức độ phù hợp do tài khoản đặc quyền. Không gửi token khôi phục cho các nhóm này và không xem email phản hồi của An là bằng chứng đủ để gỡ MFA.
+The system creates a case and sends a minimal notification to the Recovery Operations group resolved for An's tenant. The security team receives an event with appropriate severity due to the privileged account. No recovery tokens are sent to these groups, and an email reply from An is not treated as sufficient evidence to remove MFA.
 
-Sau xác minh danh tính và đánh giá rủi ro, nhân viên tạo đề xuất có phiên bản cụ thể. Người phê duyệt độc lập nhận thông báo tác vụ. Một người nhấn link từ email, đăng nhập console và thấy bằng chứng cùng phạm vi hiện tại. Việc mở link chỉ ghi nhận truy cập, chưa tạo phiếu phê duyệt.
+After identity verification and risk assessment, an agent creates a versioned proposal. Independent approvers receive task notifications. One clicks the link from email, signs into the console, and views the current evidence and scope. Opening the link logs access only; it does not cast an approval vote.
 
-Trong lúc chờ người thứ hai, người lập hồ sơ sửa đề xuất để thêm thay đổi kênh khôi phục. Snapshot cũ bị thay thế theo policy và các phê duyệt cũ không được dùng tiếp. Email cũ vẫn dẫn tới hồ sơ nhưng console giải thích rằng đề xuất trước không còn hiệu lực.
+While waiting for the second person, the case creator edits the proposal to add a recovery channel change. The old snapshot is superseded per policy, and prior approvals can no longer be used. The old email still links to the case, but the console explains that the previous proposal is no longer valid.
 
-Khi đề xuất cuối cùng đủ điều kiện, dịch vụ áp dụng hành động và ghi sự kiện cùng outbox. Nhóm an ninh nhận thông báo “khôi phục đã áp dụng”; chủ tài khoản nhận thông báo riêng qua kênh được phép. Việc thu hồi một nhóm phiên chưa hoàn tất tạo sự kiện riêng, không bị che bởi thông báo thành công của bước trước.
+When the final proposal becomes eligible, the service applies the action and writes the event alongside the outbox. The security team receives a “recovery applied” notification; the account owner receives a separate notification via a permitted channel. Incomplete revocation of one session group emits a separate event rather than being masked by the prior step's success notice.
 
-Giả sử nhà cung cấp email gặp timeout sau khi đã tiếp nhận một thông điệp. Retry có thể làm người trực nhận hai bản giống nhau. Cả hai bản có cùng mã sự kiện và dẫn tới cùng trạng thái hồ sơ; chúng không tạo thêm token, phê duyệt hay hành động khôi phục.
+Suppose the email provider times out after accepting a message. Retries may cause the on-duty operator to receive two identical copies. Both carry the same event ID and lead to the same case state; they create no extra tokens, approvals, or recovery actions.
 
-Nếu kênh của nhóm trực tiếp tục lỗi, tác vụ được chuyển qua tuyến dự phòng đã duyệt và xuất hiện trên dashboard vận hành. Một callback báo gửi muộn sau khi hồ sơ đóng chỉ cập nhật lịch sử giao nhận. Nó không mở lại hồ sơ hoặc thay đổi kết quả khôi phục.
+If the primary on-duty channel continues failing, the task escalates via the approved backup route and appears on the operations dashboard. A late delivery callback arriving after case closure updates delivery history only. It does not reopen the case or alter the recovery outcome.
 
-## 13. Các nguyên tắc thiết kế cần giữ
+## 13. Design principles to preserve
 
-Thông báo quản trị cần phục vụ một trách nhiệm cụ thể, với người nhận được phân quyền theo đúng tenant và loại sự kiện. Nội dung nên đủ để định hướng phản ứng, còn bí mật và bằng chứng chi tiết được giữ trong hệ thống chính thức.
+Administrative notifications should serve a specific responsibility, with recipients authorized for the exact tenant and event type. Content should be enough to guide response, while secrets and detailed evidence remain in the authoritative system.
 
-Sự kiện phải phản ánh trạng thái đã xảy ra hoặc tác vụ thực sự đang chờ. Luồng gửi cần chịu được retry, bản sao và độ trễ mà không tạo lại quyền khôi phục. Những trạng thái như đã gửi, đã nhận trách nhiệm, đã phê duyệt và đã thực thi phải được ghi nhận riêng.
+Events must reflect states that actually occurred or tasks genuinely pending. Delivery pipelines must tolerate retries, duplicates, and delays without recreating recovery authority. States such as sent, acknowledged, approved, and executed must be recorded separately.
 
-Khi thông báo là điều kiện của một hành động, policy cần xác định rõ mức giao nhận và phương án khi không đạt. Khi thông báo chỉ phục vụ hậu xử lý, lỗi gửi vẫn phải được theo dõi và chuyển tuyến mà không tự ý đảo ngược trạng thái bảo mật đã áp dụng.
+When notification is a precondition for an action, policy must clearly specify delivery thresholds and fallback handling when unmet. When notification serves post-processing only, delivery failures must still be monitored and escalated without arbitrarily reversing applied security state.
 
-Một cơ chế administrator notification có giá trị khi nó giúp người đúng thẩm quyền phát hiện và xử lý khôi phục bất thường, đồng thời không mở thêm đường lấy token, vượt quyền hoặc rò rỉ hồ sơ. Khả năng quan sát chỉ hoàn chỉnh khi gắn được sự kiện, thông báo, phản ứng của con người và kết quả thực thi vào cùng một chuỗi truy vết.
+An administrator notification mechanism is valuable when it helps authorized personnel detect and handle anomalous recoveries without opening new paths to obtain tokens, escalate privileges, or leak cases. Observability is complete only when events, notifications, human responses, and execution outcomes are linked into one traceable chain.

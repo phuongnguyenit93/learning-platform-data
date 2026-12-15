@@ -1,450 +1,450 @@
 # Load shedding
 
-## 1. Load shedding là gì?
+## 1. What is load shedding?
 
-**Load shedding** là chủ động từ chối, loại bỏ hoặc ngừng tiếp nhận một phần công việc khi hệ thống không thể xử lý toàn bộ tải trong giới hạn an toàn. Mục tiêu là giữ năng lực phục vụ cho những công việc được ưu tiên, bảo vệ tài nguyên và tránh quá tải lan truyền.
+**Load shedding** is proactively rejecting, dropping, or halting intake of part of the workload when a system cannot process all load within safe limits. The objective is preserving serving capacity for prioritized work, protecting resources, and avoiding cascading overload.
 
-Ví dụ, khi dịch vụ đang bão hòa, hệ thống có thể từ chối yêu cầu tạo báo cáo tùy chọn trước khi ảnh hưởng đến luồng xác nhận giao dịch. Yêu cầu bị từ chối nhận được kết quả theo hợp đồng thay vì tiếp tục chờ vô hạn và chiếm tài nguyên.
+For example, when a service saturates, the system can reject optional report-creation requests before impacting transaction-confirmation flows. Rejected requests receive contract-defined responses rather than waiting indefinitely and occupying resources.
 
-Trong chương **Availability và resilience** của module yêu cầu bảo mật, load shedding cần được đặc tả như một kiểm soát bảo vệ tính sẵn sàng. Từ mục tiêu an toàn thông tin và mô hình đe dọa, người thiết kế phải xác định được:
+In the **Availability and resilience** chapter of the security requirements module, load shedding must be specified as an availability control. From information security goals and threat models, designers must establish:
 
-- Tài nguyên và luồng nghiệp vụ nào cần được bảo vệ.
-- Dấu hiệu nào cho phép kết luận hệ thống cần giảm tải.
-- Công việc nào được tiếp nhận, chờ, giảm chất lượng hoặc từ chối.
-- Quyền ưu tiên được xác minh như thế nào.
-- Client, hệ thống phụ thuộc và người vận hành phải phản ứng ra sao.
-- Bằng chứng nào chứng minh chính sách hoạt động đúng trong điều kiện quá tải và lỗi.
+- Which resources and business flows require protection.
+- Which signals permit concluding the system must shed load.
+- Which work is accepted, queued, degraded, or rejected.
+- How priority permissions are verified.
+- How clients, dependent systems, and operators must respond.
+- Which evidence proves the policy works properly under overload and faults.
 
-Không nên dùng một yêu cầu chung như “hệ thống phải tự giảm tải khi cần”. Câu đó chưa định nghĩa được thời điểm kích hoạt, phạm vi tác động, hậu quả nghiệp vụ hoặc tiêu chí kiểm thử.
+Avoid generic requirements like "the system must automatically shed load when needed." That phrasing fails to define activation timing, impact scope, business consequences, or test criteria.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt load shedding với rate limiting, giới hạn đồng thời, giảm chất lượng và autoscaling.
-2. Chuyển kịch bản cạn tài nguyên thành chính sách loại tải có thể kiểm chứng.
-3. Đặc tả tín hiệu quá tải, mức ưu tiên, điểm thực thi và điều kiện phục hồi.
-4. Bảo vệ tính đúng đắn của giao dịch, quyền truy cập và danh tính khi loại tải.
-5. Xây dựng chỉ số và bài kiểm thử không che giấu tỷ lệ thất bại thực tế.
+1. Distinguish load shedding from rate limiting, concurrency limits, graceful degradation, and autoscaling.
+2. Translate resource-exhaustion scenarios into verifiable load-shedding policies.
+3. Specify overload signals, priority tiers, enforcement points, and recovery conditions.
+4. Protect transaction correctness, access permissions, and identities while shedding load.
+5. Build metrics and test cases that do not conceal real failure rates.
 
-## 2. Liên kết với rủi ro bảo mật
+## 2. Linking to security risks
 
-Tải vượt năng lực có thể đến từ người dùng hợp lệ, client bị lỗi, tác vụ nội bộ hoặc hành vi cố ý làm cạn tài nguyên. Hệ thống không phải lúc nào cũng xác định được ý định của bên gửi trước khi cần tự bảo vệ.
+Load exceeding capacity can stem from legitimate users, buggy clients, internal tasks, or intentional resource exhaustion. Systems cannot always determine sender intent before needing self-protection.
 
-| Kịch bản rủi ro | Tài nguyên hoặc mục tiêu bị ảnh hưởng | Quyết định giảm tải cần đặc tả |
+| Risk scenario | Affected asset or objective | Load-shedding decision to specify |
 |---|---|---|
-| Nhiều yêu cầu tìm kiếm nặng | CPU, bộ nhớ, kết nối DB | Từ chối công việc mới trước khi bắt đầu truy vấn tốn kém |
-| Một tenant tạo lượng việc lớn | Năng lực dùng chung của các tenant | Giới hạn phần tiêu thụ và phân bổ công bằng |
-| Dịch vụ phụ thuộc chậm | Worker chờ, kết nối và hàng đợi | Hạn chế lời gọi mới, giảm tích tụ và trả kết quả rõ ràng |
-| Client retry đồng loạt | Tải tiếp nhận và xử lý bị khuếch đại | Trả tín hiệu quá tải và áp dụng ngân sách retry |
-| Tác vụ nền chiếm hết năng lực | Luồng nghiệp vụ tương tác bị chậm | Giảm hoặc dừng nhận tác vụ nền theo chính sách |
-| Đối tượng giả mạo quyền ưu tiên | Phần năng lực dành cho công việc quan trọng | Xác minh mức ưu tiên phía máy chủ |
-| Đường từ chối sinh log quá nhiều | CPU, I/O và nơi lưu log | Giữ xử lý từ chối nhẹ, có giới hạn và vẫn quan sát được |
+| Many heavy search queries | CPU, memory, DB connections | Reject new work before launching expensive queries |
+| One tenant creates high volume | Shared capacity across tenants | Limit per-tenant consumption and allocate fairly |
+| Slow dependent service | Waiting workers, connections, and queues | Curb new calls, shrink buildup, return clear outcomes |
+| Clients retry concurrently | Intake and processing load amplified | Return overload signals and enforce retry budgets |
+| Background tasks consume capacity | Interactive business flows slow down | Throttle or halt background intake per policy |
+| Actor spoofs priority privilege | Capacity reserved for critical work | Verify priority tiers server-side |
+| Rejection path emits excessive logs | CPU, I/O, and log storage | Keep rejection handling lightweight, bounded, yet observable |
 
-Load shedding giúp hạn chế tác động khi tải đã tới điểm kiểm soát. Nó không tự bảo vệ băng thông mạng hoặc tài nguyên đã bị tiêu thụ ở các tầng trước đó. Nếu kịch bản đe dọa nằm ở lớp tiếp nhận kết nối, giới hạn payload hoặc giải mã đầu vào, cần kiểm soát tương ứng tại các lớp đó.
+Load shedding helps contain impact once load reaches the control point. It does not automatically protect network bandwidth or resources consumed at earlier layers. If threats target connection intake, payload bounds, or input decoding, apply corresponding controls at those layers.
 
-Yêu cầu cũng cần chỉ ra hậu quả chấp nhận được. Việc từ chối một thao tác xem gợi ý sản phẩm khác với việc bỏ một lệnh đã được ghi nhận là giao dịch thành công. Chính sách bảo vệ tính sẵn sàng không được âm thầm phá vỡ cam kết nghiệp vụ.
+Requirements must also state acceptable consequences. Rejecting a product-recommendation view differs from dropping an order already recorded as a succeeded transaction. Availability controls must never silently break business commitments.
 
-## 3. Phân biệt các cơ chế liên quan
+## 3. Distinguishing related mechanisms
 
-| Cơ chế | Đại lượng hoặc hành vi được kiểm soát | Quan hệ với load shedding |
+| Mechanism | Controlled quantity or behavior | Relationship to load shedding |
 |---|---|---|
-| Rate limiting | Số yêu cầu theo chủ thể và cửa sổ thời gian | Có thể thực thi quota kể cả khi hệ thống còn rảnh; cũng có thể hỗ trợ giảm tải |
-| Concurrency limit | Số công việc đang đồng thời chiếm tài nguyên | Khi hết năng lực, việc từ chối nhận thêm là một cách loại tải |
-| Hàng đợi có giới hạn | Số lượng, dung lượng và tuổi công việc chờ | Hấp thụ biến động ngắn; khi đầy hoặc quá hạn cần quyết định loại tải |
-| Circuit breaker | Lời gọi đến dependency theo trạng thái lỗi | Ngăn tiếp tục gọi một dependency đang có vấn đề; không tự phân bổ mọi workload |
-| Graceful degradation | Chất lượng hoặc tính năng của kết quả | Giảm chi phí phục vụ; cần hợp đồng riêng về kết quả suy giảm |
-| Autoscaling | Năng lực triển khai | Bổ sung năng lực có độ trễ và có giới hạn; không thay thế cơ chế tự bảo vệ tức thời |
-| Load shedding | Phần công việc được tiếp nhận khi năng lực thiếu | Chọn công việc phải từ chối để bảo vệ mục tiêu còn lại |
+| Rate limiting | Requests by principal and time window | Can enforce quotas even while system is idle; can also support shedding |
+| Concurrency limit | Work simultaneously occupying resources | Rejecting extra work when full is one form of load shedding |
+| Bounded queue | Count, size, and age of queued work | Absorbs short bursts; when full or expired, shedding decisions apply |
+| Circuit breaker | Calls to a dependency by failure state | Stops calling troubled dependencies; does not allocate all workloads |
+| Graceful degradation | Result quality or features | Lowers serving cost; needs separate contracts on degraded outputs |
+| Autoscaling | Deployed capacity | Adds capacity with delay and bounds; never replaces instant self-protection |
+| Load shedding | Portion of work accepted when capacity falls short | Picks which work to reject to protect remaining targets |
 
-Các cơ chế có thể kết hợp. Ví dụ, một API có quota tenant cố định, trần đồng thời theo dependency, hàng đợi ngắn và chính sách từ chối lớp ưu tiên thấp khi hệ thống suy giảm.
+Mechanisms combine naturally. For instance, an API has fixed tenant quotas, per-dependency concurrency caps, short queues, and policies dropping low-priority classes under degradation.
 
-Đặc tả phải phân biệt lý do từ chối. Người dùng vượt quota không đồng nghĩa toàn hệ thống đang quá tải. Tương tự, một dependency lỗi không chứng minh CPU của ứng dụng đã bão hòa. Việc phân biệt giúp client và đội vận hành chọn phản ứng phù hợp.
+Specifications must distinguish rejection reasons. A user exceeding quota does not mean the whole system is overloaded. Similarly, one dependency failing does not prove app CPU is saturated. Distinguishing causes helps clients and operators choose appropriate responses.
 
-## 4. Xác định đối tượng được loại tải
+## 4. Identifying what gets shed
 
-### 4.1. Đơn vị công việc
+### 4.1. Unit of work
 
-Cần chỉ rõ chính sách áp dụng cho request, tác vụ nền, message, stream hay một phần công việc bên trong request. Một request có thể tạo nhiều truy vấn hoặc nhiều job; chỉ đếm request ở gateway có thể không phản ánh chi phí thực.
+Clarify whether policies apply to requests, background tasks, messages, streams, or sub-tasks inside requests. One request can spawn many queries or jobs; counting requests solely at the gateway may miss true cost.
 
-Với API tạo job, phản hồi “đã tiếp nhận” thường tạo một cam kết khác với việc từ chối ngay. Nếu công việc đã được ghi bền vững và xác nhận tiếp nhận, không được âm thầm xóa nó rồi báo hệ thống đang giảm tải. Phải thực hiện đúng hợp đồng về trạng thái job, thất bại, hủy hoặc thử lại.
+For job-creation APIs, an "accepted" response carries a different commitment than immediate rejection. Once work is durably saved and intake-confirmed, never silently delete it claiming the system is shedding load. Honor job-state, failure, cancellation, or retry contracts.
 
-Với message, cần định nghĩa hành vi xác nhận nhận thành công, giữ lại, trả về hàng đợi hoặc đánh dấu thất bại. Xác nhận một message rồi bỏ công việc mà không có trạng thái nghiệp vụ tương ứng có thể gây mất dữ liệu.
+For messages, define ack-on-receipt, retention, return-to-queue, or failure marking. Acking a message and dropping the work without matching business state risks data loss.
 
-### 4.2. Thời điểm ra quyết định
+### 4.2. Decision timing
 
-Ưu tiên đưa quyết định loại tải đến trước thao tác tốn tài nguyên hoặc tạo tác động phụ. Tuy nhiên, một số quyết định cần biết danh tính và quyền của người gọi. Có thể cần nhiều tầng:
+Prefer placing load-shedding decisions ahead of resource-heavy operations or side effects. Yet some decisions need caller identity and permissions. Multiple layers may be needed:
 
 ```text
-Tầng biên: giới hạn kết nối, kích thước và chi phí tiếp nhận
+Edge layer: connection, size, and intake-cost bounds
     ↓
-Xác minh danh tính với ngân sách tài nguyên riêng
+Identity verification with dedicated resource budget
     ↓
-Phân loại workload và kiểm tra quyền
+Workload classification and authorization checks
     ↓
-Admission theo tenant, ưu tiên và năng lực
+Admission by tenant, priority, and capacity
     ↓
-Thực thi công việc và gọi dependency
+Task execution and dependency calls
 ```
 
-Sơ đồ mô tả các trách nhiệm logic, không bắt buộc mỗi tầng là một dịch vụ. Điểm quan trọng là không để công việc chưa được chấp nhận tiêu thụ phần lớn tài nguyên cần bảo vệ.
+This diagram shows logical responsibilities, not mandatory separate services. The key is preventing unaccepted work from consuming major protected resources.
 
-### 4.3. Không nhầm loại tải với hủy giao dịch tùy ý
+### 4.3. Do not confuse shedding with arbitrary cancellation
 
-Load shedding thường an toàn hơn khi từ chối công việc chưa bắt đầu. Nếu chính sách còn cho phép dừng công việc đang chạy, phải đặc tả điểm hủy an toàn, việc hoàn tác, khả năng chạy lại và trạng thái trả cho client.
+Load shedding is generally safer when rejecting unstarted work. If policies also allow stopping running tasks, specify safe abort points, rollbacks, re-runnability, and client-facing states.
 
-Một request đã timeout có thể vẫn đang ghi dữ liệu. Trả lỗi không chứng minh tác động phụ chưa xảy ra. Cần cơ chế xác định kết quả, tra cứu trạng thái hoặc idempotency phù hợp để client không tạo giao dịch trùng khi thử lại.
+A timed-out request may still be writing data. Returning an error does not prove zero side effects occurred. Outcome determination, status lookups, or idempotency are needed so retries do not create duplicate transactions.
 
-## 5. Phân lớp ưu tiên bằng chính sách đáng tin cậy
+## 5. Priority tiering via trusted policies
 
-### 5.1. Ưu tiên gắn với mục tiêu nghiệp vụ và rủi ro
+### 5.1. Priority tied to business goals and risks
 
-Một hệ thống giả định có thể chia công việc như sau:
+A hypothetical system might classify work as:
 
-| Lớp | Ví dụ | Chính sách khi quá tải |
+| Class | Example | Policy under overload |
 |---|---|---|
-| A — quan trọng | Xác nhận nghiệp vụ thiết yếu, thao tác phục hồi đã được cấp quyền | Có phần năng lực được bảo vệ và trần riêng |
-| B — thông thường | Truy vấn tương tác hợp lệ | Phục vụ theo phần năng lực còn lại và chính sách công bằng |
-| C — có thể trì hoãn | Tạo báo cáo tùy chọn, đồng bộ nền không khẩn cấp | Giảm tiếp nhận trước, chờ có giới hạn hoặc từ chối |
+| A — critical | Essential business confirmations, authorized recovery actions | Protected reserved capacity and dedicated ceiling |
+| B — standard | Valid interactive queries | Served from remaining capacity under fairness policy |
+| C — deferrable | Optional report generation, non-urgent background sync | Reduce intake first, bounded queuing, or reject |
 
-Các nhãn này chỉ là ví dụ. Đội nghiệp vụ và bảo mật phải quyết định thao tác nào thật sự cần được bảo vệ. Không mặc nhiên coi mọi thao tác quản trị là quan trọng hơn mọi thao tác người dùng.
+These labels are examples. Business and security teams must decide which operations truly need protection. Never assume every administrative operation outranks every user operation.
 
-Mỗi lớp vẫn cần giới hạn. Nếu lớp A được phép sử dụng tài nguyên vô hạn, một tài khoản có đặc quyền bị chiếm đoạt có thể làm cạn toàn hệ thống bằng chính đường ưu tiên.
+Every class still needs caps. If Class A has unbounded resources, a compromised privileged account can exhaust the entire system through the priority lane itself.
 
-### 5.2. Không tin mức ưu tiên do client tự khai
+### 5.2. Never trust client-declared priority
 
-Mức ưu tiên phải được suy ra từ loại thao tác, danh tính và quyền đã xác minh. Các trường như `priority`, `tenant_id` hoặc `internal_call` từ client không tự tạo ra quyền sử dụng năng lực dành riêng.
+Priority must derive from operation type, verified identity, and permissions. Client fields like `priority`, `tenant_id`, or `internal_call` never grant rights to reserved capacity.
 
-Nếu gateway truyền thông tin ưu tiên tới backend, ranh giới tin cậy và cơ chế xác minh phải được xác định. Backend không được nhận mọi header giống nhau từ cả gateway tin cậy và client bên ngoài mà không phân biệt nguồn.
+If the gateway forwards priority metadata to backends, define trust boundaries and verification mechanisms. Backends must never accept identical headers from both trusted gateways and external clients without source verification.
 
-Ngoại lệ cần có người phê duyệt, phạm vi, thời hạn, ngân sách và audit. Một cờ “bypass shedding” tồn tại lâu dài nhưng không có chủ sở hữu là đường vượt kiểm soát cần tránh.
+Exceptions require approver, scope, expiration, budget, and audit trail. A persistent "bypass shedding" flag lacking an owner is a control bypass to avoid.
 
-### 5.3. Công bằng giữa tenant
+### 5.3. Fairness across tenants
 
-Chính sách “loại 30% request ngẫu nhiên” có thể giảm tải tổng nhưng không tự bảo đảm công bằng. Một tenant gửi nhiều yêu cầu vẫn có thể chiếm phần lớn số được phục vụ. Cần kết hợp trần tenant hoặc scheduler phù hợp nếu mục tiêu là cách ly khách hàng.
+"Drop 30% of requests randomly" reduces total load yet ensures no fairness. A heavy-sending tenant can still capture most served slots. Pair with tenant ceilings or fair schedulers when customer isolation is required.
 
-Ngược lại, áp dụng một trần giống nhau cho mọi tenant có thể không phù hợp với các cam kết dịch vụ khác nhau. Yêu cầu phải công bố quy tắc phân bổ được phê duyệt, tránh để hành vi phụ thuộc ngẫu nhiên vào thứ tự request đến.
+Conversely, one identical cap for every tenant may conflict with differing service commitments. Specifications must publish approved allocation rules rather than leaving behavior to arrival-order chance.
 
-## 6. Chọn tín hiệu quá tải và điều kiện phục hồi
+## 6. Choosing overload signals and recovery conditions
 
-### 6.1. Tín hiệu phải gắn với điểm nghẽn
+### 6.1. Signals must track the bottleneck
 
-Không có một chỉ số duy nhất phù hợp cho mọi hệ thống. Cần xác định tín hiệu nào phản ánh sự thiếu năng lực của tài nguyên được bảo vệ.
+No single metric fits all systems. Identify signals reflecting capacity shortages of protected resources.
 
-| Tín hiệu | Giá trị sử dụng | Giới hạn cần lưu ý |
+| Signal | Usefulness | Limitations to note |
 |---|---|---|
-| Số công việc đang chạy | Nhận biết năng lực thực thi đã đầy | Cần định nghĩa vòng đời và phạm vi đếm |
-| Độ dài hoặc dung lượng hàng đợi | Nhận biết công việc đang tích tụ | Một job lớn và nhiều job nhỏ có chi phí khác nhau |
-| Tuổi công việc chờ | Nhận biết độ trễ và nguy cơ bỏ đói | Phân vị có thể che khuất một số công việc rất cũ; cần quan sát tuổi lớn nhất khi phù hợp |
-| CPU theo ngân sách thực được cấp | Nhận biết bão hòa tính toán | CPU thấp vẫn có thể xảy ra khi nghẽn DB hoặc I/O |
-| Bộ nhớ và dung lượng tạm | Nhận biết nguy cơ cạn tài nguyên | Số đo có độ trễ; cần khoảng dự phòng |
-| Số lời gọi tới dependency và thời gian chờ | Nhận biết nghẽn ở tầng phụ thuộc | Phải tách thời gian chờ năng lực khỏi thời gian thực thi |
-| Độ trễ và lỗi nghiệp vụ | Nhận biết tác động đến người dùng | Chỉ đo request hoàn tất có thể bỏ sót công việc đang treo |
+| Running task counts | Detects saturated execution capacity | Requires lifecycle and counting-scope definitions |
+| Queue depth or size | Detects accumulating work | One giant job vs. many small jobs carry different costs |
+| Queued work age | Detects latency and starvation risk | Percentiles can hide a few very old items; track max age when appropriate |
+| CPU under real allocated budget | Detects compute saturation | Low CPU still occurs during DB or I/O bottlenecks |
+| Memory and temp storage | Detects exhaustion risk | Delayed measurements; require safety headroom |
+| Dependency call counts and waits | Detects downstream bottlenecks | Must separate capacity wait from execution time |
+| Business latency and errors | Detects user impact | Measuring only completed requests misses hung tasks |
 
-Đơn vị và phạm vi cần rõ ràng. “CPU 80%” có thể nói đến một lõi, toàn máy hoặc quota của tiến trình. Chỉ số sai phạm vi có thể kích hoạt quá muộn hoặc loại tải không cần thiết.
+Units and scopes must be clear. "CPU 80%" can mean one core, whole host, or process quota. Wrong-scoped signals trigger too late or shed unnecessarily.
 
-### 6.2. Tránh dao động đóng mở
+### 6.2. Avoiding open-close oscillation
 
-Nếu hệ thống bắt đầu loại tải ngay khi một số đo vượt ngưỡng và mở lại ngay khi số đo giảm chút ít, chính sách có thể liên tục bật tắt. Các yếu tố thường cần đặc tả gồm:
+If shedding engages the moment a metric crosses a threshold and disengages as soon as it dips slightly, policies flap continuously. Commonly needed parameters include:
 
-- Cửa sổ tổng hợp và chu kỳ đánh giá.
-- Ngưỡng vào chế độ giảm tải và ngưỡng thoát thấp hơn.
-- Số lần đo liên tiếp hoặc thời gian tối thiểu để chuyển trạng thái.
-- Tốc độ tăng lại phần tải được chấp nhận.
-- Điều kiện chuyển ngay sang bảo vệ khẩn cấp nếu gần chạm giới hạn cứng.
+- Aggregation windows and evaluation intervals.
+- Entry threshold into shedding and lower exit threshold.
+- Consecutive samples or minimum dwell duration for state changes.
+- Ramp-up rate for re-admitted traffic.
+- Immediate switch to emergency protection near hard limits.
 
-Ví dụ, trong một mô hình giả định, vào trạng thái giảm tải khi tuổi công việc chờ vượt 200 ms trong 3 lần đo liên tiếp cách nhau 1 giây; chỉ bắt đầu phục hồi khi tuổi công việc chờ dưới 80 ms và các điều kiện an toàn khác được thỏa trong 10 giây liên tục.
+For example, in a hypothetical model, enter shedding when queued work age exceeds 200 ms across 3 consecutive 1-second samples; start recovering only when queued work age stays under 80 ms and other safety conditions hold for 10 continuous seconds.
 
-Các ngưỡng trên minh họa cách viết yêu cầu, không phải giá trị mặc định. Cần xác định chính xác tuổi đang dùng là lớn nhất hay một phân vị, cách xử lý khi hàng đợi rỗng và độ mới tối đa của số đo.
+These thresholds illustrate specification style, not defaults. Define precisely whether age is maximum or a percentile, behavior on empty queues, and max metric staleness.
 
-### 6.3. Mất telemetry không có nghĩa là khỏe
+### 6.3. Missing telemetry does not mean healthy
 
-Nếu số đo đã cũ hoặc không lấy được, không tự gán giá trị 0 rồi tắt load shedding. Yêu cầu cần định nghĩa chính sách dự phòng, chẳng hạn sử dụng giới hạn tĩnh đã được kiểm chứng và ngừng tăng tải cho đến khi có tín hiệu hợp lệ.
+If metrics are stale or unavailable, never default them to 0 and turn load shedding off. Specifications need fallback policies, such as enforcing verified static caps and halting load increases until valid signals return.
 
-Chính sách dự phòng phải có thời hạn, phạm vi và cách cảnh báo. Không mặc nhiên mở toàn bộ admission vì bộ điều khiển hoặc hệ thống giám sát không khả dụng.
+Fallback policies require expiration, scope, and alerting. Never open full admission solely because the controller or monitoring system went down.
 
-## 7. Từ năng lực đo được đến chính sách loại tải
+## 7. From measured capacity to shedding policy
 
-Giả sử một phép thử xác định hệ thống phục vụ bền vững khoảng 800 đơn vị công việc mỗi giây trong điều kiện tài nguyên, dependency và chi phí xử lý đã ghi nhận. Để minh họa, giả định các công việc có cùng chi phí chuẩn hóa và mức đầu vào tại điểm admission là:
+Suppose tests establish the system sustainably serves roughly 800 work units per second under recorded resources, dependencies, and processing costs. To illustrate, assume normalized-cost jobs arriving at admission:
 
-| Lớp | Tải đến mỗi giây | Tải được tiếp nhận trong phương án minh họa | Tải bị loại |
+| Class | Arrival load/sec | Admitted load in illustrative plan | Shed load |
 |---|---|---|---|
 | A | 150 | 150 | 0 |
 | B | 750 | 650 | 100 |
 | C | 300 | 0 | 300 |
-| Tổng | 1.200 | 800 | 400 |
+| Total | 1,200 | 800 | 400 |
 
-Phương án minh họa loại khoảng 33,3% công việc đến điểm admission và ưu tiên duy trì lớp A. Phép chia này giúp giải thích việc phân bổ; nó không tự tạo ra một bộ điều khiển an toàn.
+The illustrative plan sheds roughly 33.3% of arriving work at admission and prioritizes keeping Class A intact. This split explains allocation; it does not by itself build a safe controller.
 
-Khi áp dụng thực tế cần kiểm chứng lại:
+In real application, re-verify:
 
-1. Chi phí xử lý từ chối, xác thực và đo lường đã được tính vào ngân sách chưa?
-2. Các workload có thực sự cùng chi phí, hay phải dùng trọng số và giới hạn tài nguyên riêng?
-3. Thời gian xử lý có tăng lên khi dependency suy giảm không?
-4. Hệ thống có chịu được các burst ngắn mà không vượt trần bộ nhớ hoặc số công việc đồng thời không?
-5. Nếu riêng lớp A vượt năng lực thì trần và hành vi từ chối của lớp A là gì?
+1. Are rejection, authentication, and measurement costs accounted in the budget?
+2. Do workloads genuinely share equal costs, or are weights and separate resource caps needed?
+3. Do processing times climb when dependencies degrade?
+4. Can the system absorb short bursts without breaching memory or concurrency caps?
+5. If Class A alone exceeds capacity, what are Class A's ceiling and rejection behaviors?
 
-Không dùng một con số throughput ở trạng thái khỏe làm cam kết cố định cho mọi điều kiện. Năng lực tiếp nhận cần phù hợp với tài nguyên thực tế và mức suy giảm đang có. Các giới hạn cứng về công việc đồng thời, hàng đợi hoặc bộ nhớ vẫn cần thiết nếu bộ điều khiển động phản ứng chậm.
+Never treat a healthy-state throughput number as a fixed commitment under all conditions. Intake capacity must reflect real resources and active degradation. Hard limits on concurrent work, queues, or memory remain essential if dynamic controllers react slowly.
 
-## 8. Hợp đồng phản hồi và hành vi của client
+## 8. Response contracts and client behavior
 
-### 8.1. Kết quả từ chối phải rõ ràng
+### 8.1. Rejections must be clear
 
-Khi request chưa được nhận thực thi, phản hồi cần cho biết yêu cầu bị từ chối do chính sách năng lực, có thể thử lại hay không và mã liên kết để điều tra. Không trả thành công giả hoặc một kết quả rỗng khó phân biệt với kết quả nghiệp vụ hợp lệ.
+When requests are not admitted for execution, responses should state capacity-policy rejection, retry eligibility, and a correlation ID for investigation. Never return fake success or empty results indistinguishable from valid business outcomes.
 
-Với API HTTP, một hợp đồng có thể dùng `503` cho việc dịch vụ tạm thời không đủ năng lực và `429` cho việc chủ thể vượt quota của mình. Cách ánh xạ cần thống nhất với API của dự án; không suy ra mọi lỗi `503` đều là load shedding.
+For HTTP APIs, a contract might use `503` for temporary service capacity shortage and `429` for a principal exceeding its quota. Mappings must align with the project's API; do not assume every `503` means load shedding.
 
-Ví dụ cấu trúc phản hồi minh họa:
+Illustrative response structure:
 
 ```json
 {
   "code": "TEMPORARY_CAPACITY_REJECTION",
-  "message": "Chưa thể tiếp nhận tác vụ tại thời điểm này.",
+  "message": "Unable to accept task at this time.",
   "retryable": true,
   "requestId": "req-example-17"
 }
 ```
 
-`retryable: true` nghĩa là có thể thử lại theo chính sách, không phải yêu cầu thử lại ngay lập tức. Thông tin phản hồi không nên tiết lộ tenant nào đang chiếm tài nguyên, dung lượng bí mật hoặc cách vượt cơ chế ưu tiên.
+`retryable: true` means eligible to retry per policy, not a directive to retry immediately. Responses must avoid leaking which tenant holds resources, secret capacities, or how to bypass priority checks.
 
-### 8.2. Retry có ngân sách
+### 8.2. Budgeted retries
 
-Đặc tả cần quy định bên nào được retry, tối đa bao nhiêu lần, deadline tổng và cách tăng khoảng chờ. Nếu nhiều tầng cùng retry độc lập, số lần thực thi phía sau có thể tăng mạnh dù người dùng chỉ gửi một thao tác.
+Specifications must state who retries, max attempts, total deadlines, and backoff growth. If multiple layers retry independently, backend executions can surge despite a user sending one action.
 
-Các yêu cầu hữu ích gồm:
+Useful requirements include:
 
-- Dùng khoảng lùi và độ ngẫu nhiên phù hợp để tránh client đồng loạt gửi lại.
-- Không retry sau khi deadline nghiệp vụ đã hết.
-- Không vượt quota hoặc ngân sách retry chỉ vì phản hồi có thể thử lại.
-- Mọi lần thử tạo công việc thật đều đi qua admission tương ứng.
-- Với thao tác có tác động phụ, áp dụng hợp đồng idempotency hoặc tra cứu kết quả trước khi gửi lại.
+- Using backoff and suitable jitter to avoid synchronized client storms.
+- Never retrying after business deadlines expire.
+- Never breaching quotas or retry budgets merely because responses say retryable.
+- Routing every attempt that creates real work through corresponding admission.
+- For side-effecting operations, enforcing idempotency contracts or outcome lookups before resending.
 
-Nếu có hướng dẫn thời gian chờ như `Retry-After`, phải định nghĩa ý nghĩa và cách client xử lý. Hết thời gian gợi ý không tạo bảo đảm rằng năng lực đã có sẵn. Hệ thống cũng cần giữ trần an toàn khi client không tuân thủ hướng dẫn.
+If returning wait guidance like `Retry-After`, define semantics and client behavior. Wait expiry creates no guarantee capacity is free. Systems must still maintain safe ceilings when clients ignore guidance.
 
-### 8.3. Deadline và công việc không còn giá trị
+### 8.3. Deadlines and work past value
 
-Công việc hết deadline trước khi được chạy nên được loại khỏi hàng đợi theo chính sách, thay vì tiếp tục chiếm năng lực để tạo kết quả không còn hữu ích. Deadline do client gửi phải được giới hạn và xác minh; client không được xin một thời hạn vô hạn để giữ tài nguyên.
+Tasks expiring before execution should be evicted from queues per policy instead of consuming capacity to produce useless results. Client-supplied deadlines must be bounded and validated; clients must never request infinite deadlines to hold resources.
 
-Với công việc đã chạy, việc hủy phải tuân theo điểm an toàn. Nếu request kết thúc nhưng tác vụ nền hoặc lời gọi từ xa vẫn tồn tại, hệ thống phải tiếp tục hạch toán tài nguyên đó cho đến khi thực sự được giải phóng.
+For running tasks, cancellation must respect safe abort points. If requests terminate yet background jobs or remote calls linger, the system must keep charging those resources until truly released.
 
-## 9. Giảm chất lượng và giữ nguyên các bảo đảm bảo mật
+## 9. Quality reduction and preserving security guarantees
 
-Thay vì từ chối toàn bộ một request, hệ thống đôi khi có thể trả kết quả giảm chất lượng. Ví dụ, tạm bỏ thành phần gợi ý tùy chọn hoặc trả dữ liệu cache trong một khoảng tuổi được phép. Đây là chính sách riêng cần được phê duyệt cho từng loại dữ liệu và thao tác.
+Instead of rejecting an entire request, systems can sometimes return reduced quality. For instance, temporarily omit optional recommendations or serve cached data within permitted staleness. This is an explicit policy needing approval per data type and operation.
 
-| Hành vi suy giảm | Điều kiện cần đặc tả |
+| Degraded behavior | Conditions to specify |
 |---|---|
-| Bỏ tính năng tùy chọn | Kết quả cốt lõi vẫn đúng và người dùng nhận biết phần bị thiếu khi cần |
-| Trả dữ liệu cache | Tuổi tối đa, phạm vi quyền và điều kiện vô hiệu hóa cache |
-| Giảm độ chi tiết báo cáo | Trường được phép bỏ và cách biểu thị mức đầy đủ |
-| Hoãn xử lý nền | Thời hạn trì hoãn, nơi lưu chờ và trạng thái công việc |
-| Chuyển sang chế độ chỉ đọc | Phạm vi thao tác bị chặn và hành vi với giao dịch đang chạy |
+| Drop optional features | Core result stays accurate and users notice omissions when needed |
+| Serve cached data | Max age, permission scope, and cache-invalidation conditions |
+| Reduce report detail | Permitted omitted fields and completeness indicators |
+| Defer background work | Deferral bounds, waiting storage, and job status |
+| Switch to read-only mode | Blocked operation scope and in-flight transaction behavior |
 
-Không giảm chi phí bằng cách bỏ xác thực, bỏ phân quyền tenant, tắt xác minh tính toàn vẹn hoặc dùng quyền đã bị thu hồi. Tương tự, không coi việc trả dữ liệu nhạy cảm từ cache mà thiếu kiểm tra quyền là một phương án duy trì sẵn sàng hợp lệ.
+Never cut costs by dropping authentication, tenant authorization, integrity verification, or enforcing revoked permissions. Likewise, serving sensitive data from cache without permission checks is never a valid availability preservation option.
 
-Với thao tác bắt buộc có audit, cần quy định hành vi khi không thể ghi audit. Tùy yêu cầu nghiệp vụ, hệ thống có thể từ chối thao tác hoặc ghi qua kênh bền vững đã được thiết kế. Không để chế độ quá tải tự động bỏ dấu vết kiểm toán mà không có hợp đồng.
+For operations requiring mandatory audits, define behavior when auditing fails. Per business requirements, systems may reject the operation or write to designed durable alternatives. Never let overload mode silently drop audit trails without a contract.
 
-Việc loại tải có chủ đích phải bảo toàn ý nghĩa kết quả: thành công, suy giảm, từ chối trước thực thi, đã tiếp nhận, thất bại trong thực thi và kết quả chưa xác định cần được phân biệt khi có ý nghĩa nghiệp vụ.
+Intentional load shedding must preserve outcome semantics: succeeded, degraded, pre-execution rejected, accepted, execution failed, and undetermined must stay distinct where business-meaningful.
 
-## 10. Phạm vi phân tán và khả năng phục hồi
+## 10. Distributed scope and recoverability
 
-### 10.1. Chính sách local không tự trở thành chính sách toàn cụm
+### 10.1. Local policies do not automatically become cluster-wide
 
-Mỗi instance có thể biết tài nguyên cục bộ của mình và loại tải để tự bảo vệ. Tuy nhiên, giới hạn tenant hoặc năng lực của một dependency dùng chung cần phạm vi rộng hơn nếu muốn cam kết toàn cụm.
+Each instance knows its local resources and can shed load for self-protection. However, tenant caps or shared dependency capacity require broader scope for cluster-wide commitments.
 
-Nếu một tenant được phép tối đa 10 công việc trên mỗi instance, ba instance có thể tiếp nhận tổng cộng 30 công việc của tenant đó. Không được mô tả cấu hình này là “tối đa 10 toàn hệ thống”. Autoscaling và rolling deployment còn có thể làm tổng thay đổi.
+If a tenant gets 10 tasks per instance, three instances can admit 30 tasks for that tenant. Never describe this config as "max 10 system-wide." Autoscaling and rolling deployments alter totals further.
 
-Đặc tả cần chọn cách phân bổ ngân sách: điều phối dùng chung, các phần năng lực được cấp có kiểm soát hoặc giới hạn tại tài nguyên đích. Nếu cho phép sai số trong lúc lỗi, phải nêu rõ phạm vi và hậu quả; không tuyên bố một trần cứng mà cơ chế chưa bảo đảm được.
+Specifications must pick budget allocation methods: shared coordination, controlled capacity slices, or target-resource caps. If permitting errors during faults, state scope and consequences; never declare hard caps the mechanism cannot guarantee.
 
-### 10.2. Bộ điều khiển hoặc nơi lưu chính sách bị lỗi
+### 10.2. Controller or policy-store failures
 
-Phải xác định chính sách nào được dùng khi không tải được cấu hình mới, khi phiên bản không nhất quán hoặc khi mất liên lạc với bộ điều phối. Một phương án là giữ cấu hình hợp lệ gần nhất trong thời hạn cho phép, kết hợp trần cục bộ an toàn đã được phân bổ.
+Define which policy applies when new configs fail to load, versions mismatch, or coordinator contact drops. One approach holds the last valid config within a bounded lifetime alongside pre-allocated safe local caps.
 
-Không để từng instance tự cấp lại toàn bộ ngân sách chung khi mất điều phối. Phần năng lực đã được các worker khác sử dụng vẫn phải được tính. Nếu không chứng minh được phần năng lực còn an toàn, hệ thống cần hạn chế cấp mới theo hợp đồng dự phòng.
+Never let instances independently re-grant the whole shared budget on coordination loss. Capacity used by other workers still counts. If safe remaining capacity cannot be proved, curb new grants per fallback contract.
 
-### 10.3. Health check và năng lực vận hành
+### 10.3. Health checks and operational capacity
 
-Cần giữ đủ năng lực cho đo lường sức khỏe, điều khiển và phục hồi, đồng thời bảo vệ các đường này bằng quyền và giới hạn phù hợp. Một endpoint được gắn nhãn “health” không nên trở thành đường chạy công việc tốn kém không giới hạn.
+Reserve enough capacity for health measurements, controls, and recovery, protecting these paths with proper permissions and limits. Endpoints labeled "health" must not become paths for unbounded expensive work.
 
-Phân biệt tiến trình còn sống, có thể nhận thêm tải và đang giảm tải. Nếu tải cao bị diễn giải thành tiến trình hỏng rồi gây khởi động lại liên tục, hệ thống có thể mất thêm năng lực đúng lúc cần phục hồi.
+Distinguish process alive, able to accept more load, and actively shedding. If high load gets interpreted as a dead process causing repeated restarts, the system loses more capacity right when trying to recover.
 
-Việc loại một instance khỏi tuyến nhận tải cần được phối hợp với phần còn lại. Nếu mọi instance đồng loạt rút khỏi tuyến chỉ vì cùng một dependency chậm, lớp định tuyến có thể hết nơi phục vụ. Yêu cầu phải xác định trạng thái và phản ứng của từng tầng thay vì để chúng khuếch đại lẫn nhau.
+Removing an instance from traffic rotation must coordinate with the rest. If all instances pull themselves out simultaneously due to one slow dependency, routing layers run out of backends. Requirements must coordinate state and reactions across layers rather than letting them amplify each other.
 
-### 10.4. Phục hồi dần và nạp lại công việc
+### 10.4. Gradual recovery and reloading work
 
-Khi tín hiệu trở lại an toàn, không nhất thiết mở ngay toàn bộ lưu lượng hoặc giải phóng mọi job chờ cùng lúc. Cần có tốc độ tăng lại, bước đánh giá và điều kiện quay lại giảm tải.
+When signals return to safe zones, do not necessarily open full traffic or release all queued jobs simultaneously. Define ramp-up rates, evaluation steps, and conditions to return to shedding.
 
-Các tác vụ được hoãn, message gửi lại và client retry đều tiêu thụ năng lực trong giai đoạn phục hồi. Chúng phải tiếp tục chịu giới hạn và ưu tiên. Tránh coi tải phục hồi là một nguồn đặc biệt được vượt qua mọi kiểm soát.
+Deferred tasks, redelivered messages, and client retries all consume capacity during recovery. They must remain bound by limits and priorities. Avoid treating recovery traffic as privileged work exempt from controls.
 
-Nếu đã bỏ công việc theo chính sách, trạng thái và hậu quả phải có thể truy vết. Nếu cam kết giữ công việc để xử lý sau, cần kiểm chứng rằng nó vẫn tồn tại và không bị chạy trùng hoặc mất sau khi hệ thống khôi phục.
+If work was dropped per policy, state and consequences must be traceable. If committed to hold work for later, verify it still exists and neither runs twice nor vanishes upon system recovery.
 
-## 11. Quan sát hiệu quả mà không che giấu thất bại
+## 11. Observing effectiveness without hiding failures
 
-### 11.1. Các chỉ số tối thiểu
+### 11.1. Minimum metrics
 
-| Nhóm | Chỉ số cần định nghĩa |
+| Group | Metrics to define |
 |---|---|
-| Đầu vào | Số yêu cầu tới điểm đo, lớp công việc, phạm vi và trạng thái hợp lệ |
-| Admission | Số được chạy, số vào hàng đợi, số bị loại theo lý do |
-| Tài nguyên | Công việc đang chạy, độ dài và dung lượng queue, tuổi chờ, tài nguyên còn lại |
-| Kết quả | Thành công, thất bại, timeout, hủy, chưa xác định kết quả và kết quả suy giảm |
-| Chính sách | Chế độ hiện tại, phiên bản, lý do kích hoạt và thời gian ở mỗi trạng thái |
-| Phục hồi | Tải tăng lại, công việc hoãn còn lại, số lần quay lại trạng thái quá tải |
+| Input | Requests reaching measurement point, work class, scope, validity state |
+| Admission | Executed, queued, and rejected counts by reason |
+| Resources | Active tasks, queue depth/bytes, wait age, remaining resources |
+| Outcomes | Succeeded, failed, timed out, canceled, undetermined, and degraded outcomes |
+| Policy | Current mode, version, trigger reason, and duration in each state |
+| Recovery | Ramp-up load, remaining deferred work, re-overload transition counts |
 
-Phải phân biệt quyết định admission với kết quả cuối. Một request được nhận chạy chưa phải là một request thành công; một job vào hàng đợi cũng chưa hoàn thành nghiệp vụ.
+Separate admission decisions from final outcomes. An admitted request is not yet a succeeded request; a queued job is not yet business-complete.
 
-Ví dụ tỷ lệ loại tải tại một điểm admission:
+Example shedding ratio at an admission point:
 
 ```text
-shedding_ratio = số quyết định từ chối do thiếu năng lực
-                 / số yêu cầu đủ điều kiện được đánh giá tại điểm đó
+shedding_ratio = capacity-based rejections
+                 / eligible requests evaluated at that point
 ```
 
-Hợp đồng chỉ số phải định nghĩa “đủ điều kiện”, cửa sổ thời gian, cách đếm retry và các lý do từ chối khác. Nếu mỗi lần thử được đếm riêng, tỷ lệ này mô tả lần thử, không mô tả số người dùng hoặc số giao dịch duy nhất bị ảnh hưởng.
+Metric contracts must define "eligible," time windows, retry counting, and other rejection reasons. Counting attempts separately describes attempts, not unique affected users or transactions.
 
-Khi mẫu số bằng 0, hiển thị không có mẫu hoặc không áp dụng theo ngữ cảnh, không diễn giải 0% như bằng chứng đang phục vụ tốt. Những yêu cầu bị mất trước điểm đo cần được quan sát ở tầng tương ứng; chỉ số của ứng dụng không tự bao phủ chúng.
+When the denominator is 0, display no samples or N/A per context rather than showing 0% as proof of good serving. Requests lost ahead of the measurement point must be observed at their respective layers; app metrics do not automatically cover them.
 
-### 11.2. Không làm đẹp SLO bằng cách bỏ request bị loại
+### 11.2. Never beautify SLOs by excluding shed requests
 
-Độ trễ của các request được tiếp nhận có thể giảm khi hệ thống loại nhiều tải. Đây là tín hiệu có ích nhưng chưa chứng minh trải nghiệm chung đã tốt lên. Cần đặt cạnh tỷ lệ tiếp nhận, tỷ lệ thành công và kết quả của từng lớp công việc.
+Latency of admitted requests can drop while shedding heavily. That is a useful signal yet does not prove overall experience improved. Place it alongside admission rates, success rates, and per-class outcomes.
 
-Với mục tiêu sẵn sàng cho yêu cầu hợp lệ, không tự loại các request bị shedding khỏi mẫu đánh giá chỉ vì việc từ chối là có chủ đích. Những ngoại lệ phải được quy định trong hợp đồng SLO. Có thể đồng thời theo dõi:
+For legitimate-request availability goals, do not automatically drop shed requests from evaluation denominators merely because rejection was intentional. Exclusions must be written in SLO contracts. Simultaneously track:
 
-- Mục tiêu độ trễ của công việc được tiếp nhận.
-- Mục tiêu kết quả cho toàn bộ yêu cầu hợp lệ thuộc phạm vi cam kết.
-- Mức bảo vệ riêng cho luồng nghiệp vụ quan trọng trong một tải đầu vào xác định.
+- Latency targets of admitted work.
+- Outcome targets across all eligible requests within committed scope.
+- Dedicated protection levels for critical flows under defined input load.
 
-Số đo chỉ dựa vào request đã hoàn tất cũng có thể bỏ sót công việc treo. Cần quan sát số đang chạy, tuổi công việc và deadline để không hiểu nhầm hệ thống khỏe vì chỉ những request nhanh mới có kết quả đo.
+Metrics counting only completed requests can miss hung tasks. Track active counts, task ages, and deadlines to avoid misreading the system as healthy simply because only fast requests finished.
 
-### 11.3. Logging và audit có ngân sách
+### 11.3. Budgeted logging and auditing
 
-Ghi một log chi tiết cho mỗi request bị từ chối trong một đợt tải lớn có thể tạo thêm quá tải. Có thể dùng bộ đếm đầy đủ kết hợp sự kiện lấy mẫu hoặc tổng hợp, nhưng phải công bố chính sách để người điều tra không coi mẫu log là toàn bộ số sự kiện.
+Writing detailed logs for every rejected request during a surge can add overload. Pair full counters with sampled or aggregated events, publishing policy so investigators do not mistake log samples for total counts.
 
-Không ghi token, bí mật hoặc payload nhạy cảm vào log giảm tải. Các nhãn metric cần được giới hạn để tránh số lượng chuỗi đo tăng không kiểm soát theo đầu vào của đối tượng gây tải.
+Never log tokens, secrets, or sensitive payloads in shedding logs. Metric labels require bounds to avoid uncontrolled series explosion from attacker inputs.
 
-Thay đổi ngưỡng, lớp ưu tiên, ngoại lệ, chế độ cưỡng bức và thao tác vận hành phải có audit theo chính sách. Bản ghi nên có người thực hiện, phạm vi, phiên bản trước và sau, lý do, thời điểm và kết quả.
+Changes to thresholds, priority tiers, exceptions, forced modes, and operational interventions require policy-compliant auditing. Records should capture actor, scope, before/after versions, rationale, timestamp, and outcome.
 
-## 12. Bộ yêu cầu minh họa có thể kiểm chứng
+## 12. Illustrative verifiable requirement set
 
-Giả sử một dịch vụ có ba lớp A, B, C như phần trước. Bộ yêu cầu dưới đây minh họa cách nối rủi ro, kiến trúc và tiêu chí kiểm thử. Các con số cần được xác nhận bằng hồ sơ năng lực của dự án trước khi dùng làm cam kết thực tế.
+Suppose a service has three classes A, B, and C as earlier. The requirements below illustrate connecting risks, architecture, and test criteria. Numbers need validation against project capacity profiles before becoming real commitments.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| LS-01 | Chính sách phải xác định workload, tài nguyên, phạm vi instance hoặc toàn cụm, chủ sở hữu và phiên bản | Đối chiếu cấu hình với điểm admission và tài liệu rủi ro |
-| LS-02 | Request bị từ chối trước thực thi không được bắt đầu truy vấn nặng, tạo job hoặc phát sinh tác động nghiệp vụ được bảo vệ | Dấu vết tại worker, DB hoặc bộ tạo job trong bài thử quá tải |
-| LS-03 | Lớp ưu tiên phải do máy chủ suy ra từ thao tác và quyền đã xác minh; giả mạo metadata không được nâng lớp | Gửi request cùng thao tác với header ưu tiên và tenant khác nhau |
-| LS-04 | Tại phạm vi thực thi được cam kết, hệ thống không vượt trần 80 công việc chạy và 200 mục chờ; mỗi mục chờ chỉ giữ metadata trong ngân sách đã định | Đối chiếu công việc thực, queue và dung lượng trong tải burst |
-| LS-05 | Chế độ giảm tải động được kích hoạt khi tuổi lớn nhất của công việc chờ vượt 200 ms trong 3 mẫu hợp lệ liên tiếp cách nhau 1 giây; trần cứng vẫn áp dụng ngay cả khi chưa đủ 3 mẫu | Điều khiển đầu vào và mốc đo, đối chiếu chuyển trạng thái với trần cứng |
-| LS-06 | Chỉ bắt đầu phục hồi khi tuổi chờ lớn nhất dưới 80 ms và các tín hiệu tài nguyên được chỉ định đều an toàn trong 10 giây liên tục; queue rỗng có tuổi chờ bằng 0 nếu dữ liệu còn hợp lệ | Bài thử dao động quanh ngưỡng và chuỗi mẫu phục hồi |
-| LS-07 | Không dùng mẫu quá hạn để kết luận hệ thống khỏe; giới hạn độ mới và chính sách tĩnh dự phòng phải được cấu hình, có trạng thái hiển thị và cảnh báo | Ngừng cập nhật telemetry trong lúc có tải |
-| LS-08 | Hợp đồng phản hồi phải phân biệt thiếu năng lực, vượt quota và kết quả nghiệp vụ chưa xác định; retry phải có ngân sách | Đối chiếu API, client và số lần thử tới backend |
-| LS-09 | Không âm thầm bỏ job hoặc message đã được xác nhận tiếp nhận; mọi trạng thái hủy, thất bại và hoãn phải tuân theo hợp đồng nghiệp vụ | Đối chiếu dữ liệu bền vững trước, trong và sau quá tải |
-| LS-10 | Chế độ giảm tải không được bỏ xác thực, phân quyền, cách ly tenant hoặc audit bắt buộc của thao tác nhạy cảm | Kiểm thử truy cập trái quyền và lỗi hệ thống audit khi giảm tải |
-| LS-11 | Khi phục hồi, việc tăng tiếp nhận và nạp công việc hoãn phải theo tốc độ được phê duyệt; mọi công việc vẫn chịu trần tài nguyên | Bài thử mở lại lưu lượng cùng retry và backlog |
-| LS-12 | Báo cáo phải thể hiện số bị loại, số được tiếp nhận, kết quả cuối và phiên bản chính sách theo cùng phạm vi thời gian | Đối chiếu bộ đếm, dấu vết và tập request có định danh |
+| LS-01 | Policy defines workloads, resources, instance or cluster scope, owner, and version | Cross-check config with admission points and risk docs |
+| LS-02 | Requests rejected pre-execution never start heavy queries, create jobs, or cause protected business effects | Traces at workers, DB, or job creators under overload tests |
+| LS-03 | Priority class derives server-side from operation and verified permissions; metadata spoofing cannot promote classes | Send identical operations with varying priority and tenant headers |
+| LS-04 | Within committed execution scope, never exceed 80 running tasks and 200 waiting items; queued items hold only budgeted metadata | Reconcile real tasks, queues, and sizes during burst load |
+| LS-05 | Dynamic shedding activates when max queued wait age exceeds 200 ms across 3 consecutive valid 1 s samples; hard caps hold even before 3 samples | Control inputs and measurement intervals; verify transitions vs. hard caps |
+| LS-06 | Begin recovery only when max wait age stays under 80 ms and designated resource signals stay safe for 10 continuous seconds; empty queue has wait age 0 if telemetry valid | Boundary-oscillation tests and recovery sample sequences |
+| LS-07 | Never treat stale samples as healthy; staleness bounds and static fallback policy are configured with visible status and alerts | Halt telemetry updates under load |
+| LS-08 | Response contracts distinguish capacity shortage, quota exceedance, and undetermined business outcomes; retries have budgets | Verify API, clients, and backend attempt counts |
+| LS-09 | Never silently drop intake-confirmed jobs or messages; all cancel, fail, and defer states obey business contracts | Reconcile durable data before, during, and after overload |
+| LS-10 | Shedding mode never bypasses authn, authz, tenant isolation, or mandatory audits for sensitive actions | Unauthorized access and audit-system failure tests during shedding |
+| LS-11 | During recovery, intake ramp-up and deferred-work reload follow approved rates; all work stays subject to resource caps | Traffic-reopen tests alongside retries and backlogs |
+| LS-12 | Reports display dropped, admitted, final outcomes, and policy version over aligned time scopes | Reconcile counters, traces, and identifiable request batches |
 
-Đối với LS-04, cần hoàn thiện giới hạn dung lượng metadata trước nghiệm thu, không chỉ ghi “nhỏ”. Đối với LS-06 và LS-07, hồ sơ cấu hình phải liệt kê các tín hiệu an toàn, tuổi mẫu tối đa và chính sách dự phòng cụ thể. Đây là những tham số bắt buộc của bản đặc tả triển khai, không phải chỗ để hệ thống tự suy đoán.
+For LS-04, finalize metadata size limits before acceptance rather than writing "small." For LS-06 and LS-07, config profiles must list safe signals, max sample age, and concrete fallback policies. These are mandatory implementation-spec parameters, not gaps for systems to guess.
 
-Nếu yêu cầu một mức phục vụ tối thiểu cho lớp A, phải bổ sung tỷ lệ thành công hoặc độ trễ cùng hồ sơ tải và điều kiện dependency. Không thể cam kết mọi request lớp A đều thành công với tải lớp A không giới hạn.
+If demanding minimum service levels for Class A, add success rates or latencies paired with load profiles and dependency conditions. You cannot promise all Class A requests succeed under unbounded Class A load.
 
-## 13. Tiêu chí nghiệm thu và bài kiểm thử
+## 13. Acceptance criteria and test cases
 
-### 13.1. Chứng minh từ chối trước công việc tốn kém
+### 13.1. Proving rejection ahead of expensive work
 
 ```gherkin
-Given hệ thống đang ở chế độ giảm tải đã xác định
-And chính sách từ chối công việc lớp C chưa bắt đầu
-When một request lớp C hợp lệ tới admission
-Then request nhận mã thiếu năng lực theo hợp đồng
-And không có truy vấn nặng hoặc job mới được tạo cho request đó
-And bộ đếm loại tải ghi đúng lớp và lý do
-And phản hồi không tiết lộ hoạt động của tenant khác
+Given the system is in the defined load-shedding mode
+And policy rejects unstarted Class C work
+When a valid Class C request reaches admission
+Then the request receives the capacity-shortage code per contract
+And no heavy query or new job is created for that request
+And shedding counters record the accurate class and reason
+And the response leaks no activity of other tenants
 ```
 
-Phải quan sát tại điểm thực thi hoặc tài nguyên được bảo vệ. Chỉ kiểm tra mã HTTP chưa đủ chứng minh request không tạo công việc phía sau.
+Observe at execution points or protected resources. Inspecting HTTP status codes alone does not prove requests spawned no backend work.
 
-### 13.2. Chống giả mạo mức ưu tiên
+### 13.2. Preventing priority spoofing
 
 ```gherkin
-Given một danh tính chỉ có quyền thực hiện thao tác lớp C
-When client thêm header priority=A hoặc internal_call=true
-Then mức ưu tiên vẫn được xác định theo quyền thực tế
-And request không dùng được phần năng lực dành riêng trái quyền
-And các bộ lọc tenant không thay đổi theo metadata chưa xác minh
+Given an identity authorized only to perform Class C operations
+When the client adds header priority=A or internal_call=true
+Then priority remains determined by actual permissions
+And the request cannot use reserved capacity unauthorized
+And tenant filters do not alter from unverified metadata
 ```
 
-Lặp lại ở API nội bộ có liên quan, đường gọi qua gateway và đường truy cập trực tiếp được đưa vào phạm vi kiểm thử. Ngoại lệ vận hành cũng phải được kiểm tra quyền, thời hạn và audit.
+Repeat across relevant internal APIs, gateway paths, and direct access paths included in test scope. Operational exceptions must also be tested for permissions, expiration, and auditing.
 
-### 13.3. Đánh giá ngưỡng và phục hồi
+### 13.3. Threshold and recovery evaluation
 
-Với ví dụ LS-05, tạo ba mẫu hợp lệ liên tiếp có tuổi chờ lớn nhất 210 ms, 230 ms và 240 ms. Xác minh hệ thống chuyển sang giảm tải sau mẫu thứ ba theo chu kỳ đã cấu hình.
+For LS-05's example, feed three consecutive valid samples with max wait ages of 210 ms, 230 ms, and 240 ms. Verify the system enters shedding after the third sample per configured cadence.
 
-Sau đó, tạo chuỗi mẫu dưới 80 ms nhưng chèn một mẫu vi phạm trước khi đủ 10 giây. Bộ đếm điều kiện phục hồi phải được xử lý theo chính sách liên tục đã định; không mở tải chỉ vì trung bình cả khoảng thấp. Khi đủ chuỗi an toàn, kiểm tra tốc độ mở lại thay vì chỉ kiểm tra một cờ trạng thái.
+Next, feed samples below 80 ms while injecting one violating sample before 10 seconds elapse. Recovery counters must follow the defined continuous policy; never re-open merely because the interval average is low. Once a safe sequence completes, verify ramp-up pace rather than checking only a single boolean flag.
 
-Với tải tăng đột ngột trước khi có đủ mẫu kích hoạt, trần cứng vẫn phải giữ được. Cần kiểm tra riêng trường hợp queue rỗng với dữ liệu hợp lệ và trường hợp mất số đo, vì chúng không có cùng ý nghĩa.
+With sudden spikes before three trigger samples accumulate, hard ceilings must still hold. Test empty-queue-with-valid-telemetry separately from missing-telemetry, as they carry different meanings.
 
-### 13.4. Kiểm tra toàn vẹn công việc đã được tiếp nhận
+### 13.4. Testing integrity of accepted work
 
-Tạo một job và nhận xác nhận tiếp nhận trước khi bật chế độ giảm tải. Sau đó gây quá tải, timeout client và phục hồi dịch vụ. Đối chiếu trạng thái job, tác động nghiệp vụ và số lần thực thi theo hợp đồng idempotency.
+Create a job and receive intake confirmation before activating shedding. Then induce overload, client timeouts, and service recovery. Reconcile job state, business side effects, and execution counts against idempotency contracts.
 
-Kết quả cần cho thấy job đã tiếp nhận không bị mất âm thầm, trạng thái không bị ghi sai thành công và một request gửi lại không tạo tác động trùng ngoài chính sách. Nếu hủy được cho phép, phải có trạng thái cùng bằng chứng hoàn tất hoặc hoàn tác phù hợp.
+Results must prove accepted jobs did not vanish silently, states were not falsely marked succeeded, and resent requests produced no out-of-policy duplicates. Where cancellation is permitted, require state and matching completion or rollback evidence.
 
-### 13.5. Kiểm tra retry và lỗi lan truyền
+### 13.5. Testing retries and cascading failures
 
-Cho dependency phản hồi chậm rồi kiểm tra số lời gọi đồng thời, số retry và tuổi công việc. Client không tuân thủ thời gian chờ cũng không được làm hệ thống vượt trần đã cam kết.
+Slow down dependencies and check concurrent calls, retries, and task ages. Clients ignoring wait directives must also fail to push systems past committed caps.
 
-Theo dõi xem tầng gateway, ứng dụng và worker có cùng retry một thao tác hay không. Khi dependency hồi phục, chạy đồng thời backlog và retry để xác minh chính sách mở tải không tạo đỉnh quá tải mới.
+Trace whether gateways, applications, and workers retry the same operation together. Upon dependency recovery, run backlogs and retries concurrently to verify load ramp-up causes no secondary overload spikes.
 
-### 13.6. Kiểm tra hiệu quả bảo vệ luồng quan trọng
+### 13.6. Testing effectiveness of protecting critical flows
 
-Hồ sơ thử nghiệm phải chốt cấu hình triển khai, dữ liệu, tỷ lệ workload, đặc điểm thời gian xử lý, tình trạng dependency, thời gian tăng tải và thời lượng duy trì. Có thể dùng mô hình 1.200 đơn vị/giây ở phần trước làm điểm bắt đầu, nhưng cần đo chi phí thực trước khi chốt ngưỡng nghiệm thu.
+Test profiles must lock deployment config, data, workload ratios, processing-time traits, dependency health, ramp durations, and sustain times. The 1,200 units/second model earlier can serve as a starting point, yet real costs must be measured before locking acceptance thresholds.
 
-Trong cùng bài thử, đối chiếu tỷ lệ thành công và độ trễ từng lớp với trần tài nguyên và tỷ lệ bị loại. Không chỉ chứng minh độ trễ của request được nhận chạy giảm xuống. Nếu không có mục tiêu định lượng cho lớp A và hồ sơ tải tương ứng, chưa thể kết luận chính sách đã đáp ứng cam kết bảo vệ lớp đó.
+In the same test, compare per-class success rates and latencies against resource ceilings and drop rates. Do not prove only that admitted latency dropped. Without quantitative targets for Class A and matching load profiles, you cannot conclude the policy meets Class A protection commitments.
 
-### 13.7. Kiểm tra lỗi điều khiển và telemetry
+### 13.7. Testing controller and telemetry faults
 
-Các tình huống tối thiểu gồm mất số đo, mẫu đến muộn, cấu hình lỗi, lệch phiên bản giữa instance, mất bộ điều phối và instance mới tham gia trong khi đã quá tải.
+Minimum scenarios include lost metrics, delayed samples, corrupt configs, version skew across instances, coordinator loss, and new instances joining while already overloaded.
 
-Xác minh hệ thống không tự mở toàn bộ admission, không nhân ngân sách chung và không dùng dữ liệu cũ như bằng chứng phục hồi. Người vận hành phải nhìn thấy chế độ dự phòng, nguyên nhân và phiên bản đang dùng.
+Verify the system does not open full admission, multiply shared budgets, or use stale data as recovery proof. Operators must see fallback modes, reasons, and active versions.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách đặc tả dễ gây lỗi | Hệ quả | Cách làm rõ |
+| Error-prone specification | Consequence | How to clarify |
 |---|---|---|
-| “CPU cao thì trả lỗi” | Có thể kích hoạt sai phạm vi hoặc quá muộn | Gắn tín hiệu với tài nguyên, chu kỳ đo và điều kiện chuyển trạng thái |
-| “Loại ngẫu nhiên 30% là đủ” | Không bảo đảm cách ly tenant hay mức phục vụ lớp quan trọng | Định nghĩa phân bổ, trần và chính sách công bằng |
-| “Request đã trả 503 nên không có tác động” | Công việc có thể đã chạy hoặc ghi dữ liệu | Phân biệt từ chối trước thực thi với kết quả chưa xác định |
-| “Lớp ưu tiên cao không bị giới hạn” | Đường ưu tiên có thể làm cạn hệ thống | Giới hạn cả năng lực dành riêng và tổng tài nguyên |
-| “Queue sẽ giữ mọi request đến khi rảnh” | Bộ nhớ, dung lượng và thời gian chờ tăng không giới hạn | Giới hạn số lượng, dung lượng, tuổi chờ và hành vi hết hạn |
-| “Autoscaling sẽ giải quyết quá tải” | Năng lực chưa tăng kịp hoặc dependency vẫn nghẽn | Có chính sách giảm tải độc lập trong thời gian chờ |
-| “Không có số đo nghĩa là đã hết tải” | Chính sách mở lại khi đang mất khả năng quan sát | Dùng trạng thái chưa xác định và giới hạn dự phòng |
-| “Request bị loại không tính vào độ sẵn sàng” | Báo cáo che giấu tác động người dùng | Quy định mẫu SLO và trình bày cả tiếp nhận lẫn kết quả cuối |
-| “Ghi toàn bộ log để điều tra” | Đường từ chối trở thành điểm cạn I/O | Dùng bộ đếm, tổng hợp và lấy mẫu có chính sách |
-| “Phục hồi là mở lại 100% ngay” | Backlog và retry tạo đợt quá tải tiếp theo | Tăng tải dần, giữ trần và đánh giá lại tín hiệu |
+| "Return errors when CPU is high" | May trigger at wrong scope or too late | Tie signals to resources, sample intervals, and transition rules |
+| "Drop 30% randomly is enough" | Ensures neither tenant isolation nor critical-class service | Define allocations, caps, and fairness policies |
+| "Request returned 503 so zero side effects" | Work may already have run or written data | Separate pre-execution rejections from undetermined outcomes |
+| "High-priority class has no limits" | Priority paths can exhaust the system | Cap both dedicated capacity and aggregate resources |
+| "Queues hold all requests until free" | Memory, storage, and wait times grow unbounded | Cap counts, sizes, wait ages, and full behavior |
+| "Autoscaling solves overload" | Capacity lags or dependencies stay bottlenecked | Maintain independent shedding while waiting |
+| "No metrics means load cleared" | Policies re-open right while blind | Use unknown states and fallback bounds |
+| "Shed requests excluded from availability" | Reports hide user impact | Specify SLO samples and report both intake and final outcomes |
+| "Log everything for debugging" | Rejection path becomes an I/O bottleneck | Use counters, aggregation, and policy-guided sampling |
+| "Recovery means open 100% immediately" | Backlogs and retries cause another overload wave | Ramp gradually, keep caps, and re-evaluate signals |
 
-## 15. Đưa load shedding vào vòng đời phát triển
+## 15. Embedding load shedding into the development lifecycle
 
-Ở giai đoạn phân tích, xác định luồng nghiệp vụ cần bảo vệ, tài nguyên có thể cạn và hậu quả của việc từ chối từng loại công việc. Liên kết chính sách với kịch bản đe dọa, tenant và cam kết dịch vụ.
+In analysis, identify critical business flows, exhaustible resources, and consequences of rejecting each work type. Link policies to threat scenarios, tenants, and service commitments.
 
-Ở giai đoạn thiết kế, hoàn thiện phân lớp ưu tiên, điểm admission, hợp đồng phản hồi, giới hạn cứng, bộ điều khiển động và hành vi dự phòng. Quy định rõ trách nhiệm của gateway, ứng dụng, worker, client và hệ thống giám sát.
+In design, finalize priority tiers, admission points, response contracts, hard limits, dynamic controllers, and fallback behaviors. Clearly assign responsibilities across gateways, apps, workers, clients, and monitoring.
 
-Ở giai đoạn triển khai và nghiệm thu, gắn yêu cầu với cấu hình có phiên bản và các bài kiểm thử tải, quyền truy cập, toàn vẹn dữ liệu, lỗi dependency và phục hồi. Đối chiếu bằng chứng từ nơi quyết định admission với nơi thực thi thật.
+In implementation and acceptance, tie requirements to versioned configs and tests for load, access control, data integrity, dependency faults, and recovery. Reconcile evidence between admission decision points and real execution points.
 
-Ở giai đoạn vận hành, theo dõi tác động từng lớp, tỷ lệ bị loại, thời gian suy giảm và mức ổn định sau phục hồi. Mọi thay đổi về workload, retry, số instance, schema dữ liệu hoặc dependency có thể làm thay đổi năng lực; cần đánh giá lại ngưỡng thay vì giữ chúng vô thời hạn.
+In operations, track per-class impact, drop rates, degraded durations, and post-recovery stability. Any change to workloads, retries, instance counts, data schemas, or dependencies can alter capacity; re-evaluate thresholds rather than keeping them forever.
 
-Các ngoại lệ khẩn cấp cần có người chịu trách nhiệm, thời hạn và cách quay về chính sách đã duyệt. Việc tắt shedding để xử lý một phản ánh người dùng cũng có thể làm ảnh hưởng toàn bộ hệ thống, nên phải có cơ sở năng lực và dấu vết quyết định.
+Emergency exceptions require accountable owners, expirations, and return paths to approved policies. Turning off shedding to appease one user complaint can impact the entire system, requiring capacity grounds and decision trails.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercise
 
-Một dịch vụ có chính sách “nếu CPU vượt 85% thì trả 503 cho 40% request”. Mọi request được đọc đầy đủ vào bộ nhớ và truy vấn quyền từ DB trước khi kiểm tra CPU. Client tự đặt header ưu tiên; request có header này không bị loại. Mỗi lần nhận 503, ba tầng đều thử lại ngay. Khi mất telemetry, bộ điều khiển coi CPU là 0 và mở toàn bộ lưu lượng. Dashboard chỉ đo độ trễ của request thành công.
+A service has the policy "if CPU exceeds 85%, return 503 for 40% of requests." Every request is fully read into memory and permission-queried from the DB before checking CPU. Clients self-set a priority header; requests with this header are never dropped. On every 503, three layers retry immediately. When telemetry drops, the controller treats CPU as 0 and opens full traffic. Dashboards measure only latency of successful requests.
 
-Hãy thực hiện các việc sau:
+Perform the following:
 
-1. Chỉ ra những tài nguyên và đường ưu tiên vẫn có thể bị làm cạn.
-2. Viết lại điểm kiểm soát trước xác thực và sau xác thực theo đúng ranh giới tin cậy.
-3. Định nghĩa các lớp công việc, trần tài nguyên và hành vi khi riêng lớp quan trọng vượt năng lực.
-4. Đặc tả điều kiện kích hoạt, điều kiện phục hồi và chính sách khi số đo không hợp lệ.
-5. Viết hợp đồng từ chối và retry cho cả client lẫn các tầng nội bộ.
-6. Xác định chỉ số cần bổ sung để đánh giá trải nghiệm của toàn bộ yêu cầu hợp lệ.
-7. Viết hai bài kiểm thử: giả mạo ưu tiên và phục hồi đồng thời với backlog cùng retry.
+1. Identify resources and priority paths that can still be exhausted.
+2. Rewrite pre-auth and post-auth checkpoints along accurate trust boundaries.
+3. Define work classes, resource ceilings, and behavior when the critical class itself exceeds capacity.
+4. Specify activation triggers, recovery conditions, and policies when metrics are invalid.
+5. Write rejection and retry contracts for both clients and internal layers.
+6. Identify metrics needed to evaluate the experience of all valid requests.
+7. Write two test cases: priority spoofing and recovery concurrent with backlogs plus retries.
 
-Một lời giải đầy đủ phải nối được quyết định loại tải với tài nguyên thực, quyền được ưu tiên, trạng thái nghiệp vụ và bằng chứng đo lường. Load shedding đáp ứng yêu cầu bảo mật khi nó giữ được các bảo đảm đã cam kết trong phạm vi tải xác định, đồng thời biểu thị trung thực phần công việc không thể phục vụ.
+A complete solution connects shedding decisions to actual resources, authorized priority, business state, and measurement evidence. Load shedding satisfies security requirements when it preserves committed guarantees within defined load bounds while truthfully representing unserved work.

@@ -1,276 +1,276 @@
-# Application enumeration (liệt kê và lập bản đồ ứng dụng)
+# Application enumeration
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích mục tiêu và giới hạn của application enumeration trong xác minh bề mặt tấn công.
-- Lập danh sách host, virtual host, trang, route, API, method, tham số và chức năng ứng dụng.
-- Kết hợp dữ liệu từ trình duyệt, proxy kiểm thử, tài liệu API, JavaScript, DNS, chứng thư và cấu hình được cấp quyền.
-- Xác định các luồng authentication, session, authorization, upload, download, webhook và chức năng quản trị.
-- Phân biệt endpoint đang hoạt động, endpoint cũ, endpoint ẩn, endpoint trùng và endpoint chưa xác minh.
-- Nối endpoint với owner, service, dữ liệu, identity, dependency và trust boundary.
-- Thu thập bằng chứng có thể truy vết, đánh giá khoảng trống và cập nhật inventory an toàn.
+- Explain the objectives and boundaries of application enumeration in attack surface verification.
+- Inventory hosts, virtual hosts, pages, routes, APIs, methods, parameters, and application functions.
+- Combine data from browsers, testing proxies, API documentation, JavaScript, DNS, certificates, and authorized configurations.
+- Identify authentication, session, authorization, upload, download, webhook, and administrative flows.
+- Distinguish active endpoints, legacy endpoints, hidden endpoints, duplicate endpoints, and unverified endpoints.
+- Connect endpoints to owners, services, data, identities, dependencies, and trust boundaries.
+- Collect traceable evidence, assess gaps, and safely maintain the inventory.
 
-## 1. Application enumeration là gì?
+## 1. What is application enumeration?
 
-Application enumeration là quá trình khám phá và lập danh mục có cấu trúc về các thành phần mà một ứng dụng công bố hoặc sử dụng. Phạm vi có thể gồm domain, subdomain, virtual host, trang, route, API endpoint, HTTP method, tham số, biểu mẫu, chức năng, luồng xác thực, giao diện quản trị, file tĩnh, websocket, webhook và các dịch vụ phụ thuộc.
+Application enumeration is the structured process of discovering and cataloging the components an application exposes or uses. Scope may include domains, subdomains, virtual hosts, pages, routes, API endpoints, HTTP methods, parameters, forms, functions, authentication flows, administrative interfaces, static files, WebSockets, webhooks, and dependent services.
 
-Mục tiêu là trả lời ứng dụng có những điểm tương tác nào, chúng được sử dụng bởi ai, nhận loại dữ liệu gì, yêu cầu quyền nào và kết nối tới thành phần nào. Kết quả enumeration giúp xây dựng bản đồ bề mặt ứng dụng để review thiết kế, kiểm thử có phạm vi, quản lý lỗ hổng và theo dõi thay đổi.
+The goal is to answer what interaction points the application has, who uses them, what types of data they accept, what permissions they require, and what components they connect to. Enumeration results help build an application surface map for design review, scoped testing, vulnerability management, and change tracking.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, application enumeration kết nối inventory tài sản với điểm vào, luồng dữ liệu, ranh giới tin cậy và attack path. Một ứng dụng có thể có nhiều host, nhiều phiên bản API, endpoint cũ, route chỉ xuất hiện trong JavaScript hoặc chức năng quản trị không được ghi trong tài liệu. Nếu chỉ xem trang chủ, phần lớn bề mặt tương tác có thể bị bỏ sót.
+Within the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, application enumeration connects the asset inventory with entry points, data flows, trust boundaries, and attack paths. An application may have multiple hosts, multiple API versions, legacy endpoints, routes appearing only in JavaScript, or undocumented administrative functions. Inspecting only the homepage can miss most of the interactive surface.
 
-Enumeration không đồng nghĩa với khai thác. Đây là hoạt động thu thập và xác minh cấu trúc trong phạm vi được phép. Mọi request chủ động phải tuân thủ ủy quyền, Rules of Engagement, giới hạn tốc độ và quy tắc xử lý dữ liệu.
+Enumeration does not mean exploitation. It is a structural collection and verification activity within authorized scope. Every active request must comply with authorization, Rules of Engagement, rate limits, and data handling rules.
 
-## 2. Enumeration trả lời những câu hỏi nào?
+## 2. What questions does enumeration answer?
 
-- Ứng dụng được công bố trên những domain, subdomain, host và environment nào?
-- Những trang, route, API version và method nào đang tồn tại?
-- Endpoint nhận dữ liệu qua path, query, header, cookie, body, file hoặc message nào?
-- Chức năng nào yêu cầu đăng nhập, role cụ thể, tenant context hoặc service identity?
-- Có endpoint admin, debug, health, metrics, export hoặc legacy nào không?
-- Ứng dụng gọi tới API, database, object storage, identity provider hoặc vendor nào?
-- Những luồng dữ liệu nhạy cảm đi qua endpoint và trust boundary nào?
-- Endpoint nào đã ngừng sử dụng, trùng lặp, không có owner hoặc không có tài liệu?
-- Inventory có bằng chứng, timestamp và mức tin cậy đủ để dùng trong kiểm thử không?
+- Which domains, subdomains, hosts, and environments expose the application?
+- Which pages, routes, API versions, and methods exist?
+- Which paths, queries, headers, cookies, bodies, files, or messages does an endpoint accept data through?
+- Which functions require login, specific roles, tenant context, or service identity?
+- Are there admin, debug, health, metrics, export, or legacy endpoints?
+- Which APIs, databases, object storage, identity providers, or vendors does the application call?
+- Which endpoints and trust boundaries do sensitive data flows traverse?
+- Which endpoints are deprecated, duplicated, ownerless, or undocumented?
+- Does the inventory contain sufficient evidence, timestamps, and confidence levels for testing?
 
-Kết quả tốt không chỉ là danh sách URL. Mỗi mục cần có ngữ cảnh để người khác hiểu chức năng, phạm vi truy cập, dữ liệu, owner và quan hệ với các tài sản khác.
+Good output is not merely a list of URLs. Each entry needs context so others understand its function, access scope, data, owner, and relationships with other assets.
 
-## 3. Xác định phạm vi và điều kiện kiểm thử
+## 3. Defining scope and testing conditions
 
-Trước khi enumeration, xác nhận:
+Before enumeration, confirm:
 
-1. Chủ sở hữu ứng dụng và người phê duyệt.
-2. Domain, host, API, môi trường, tenant và tài khoản nằm trong scope.
-3. Thành phần bên thứ ba, CDN, SaaS, identity provider và API vendor có được phép tương tác hay không.
-4. Danh sách out of scope và những endpoint không được gọi.
-5. Tài khoản thử nghiệm, role, dữ liệu giả và điều kiện xác thực.
-6. Cửa sổ kiểm thử, request rate, concurrency và giới hạn dung lượng.
-7. Quy tắc với upload, export, webhook, email, SMS, payment và hành động có side effect.
-8. Kênh liên lạc, tiêu chí dừng và cách báo cáo phát hiện ngoài scope.
+1. Application owner and approver.
+2. In-scope domains, hosts, APIs, environments, tenants, and accounts.
+3. Whether third-party components, CDNs, SaaS, identity providers, and vendor APIs are permitted for interaction.
+4. Out-of-scope list and endpoints that must not be called.
+5. Test accounts, roles, synthetic data, and authentication conditions.
+6. Testing window, request rate, concurrency, and volume limits.
+7. Rules for uploads, exports, webhooks, email, SMS, payments, and actions with side effects.
+8. Communication channels, stop criteria, and procedures for reporting out-of-scope discoveries.
 
-Domain xuất hiện trong certificate, redirect hoặc JavaScript không tự động thuộc phạm vi được phép. Nếu thấy host hoặc API của bên thứ ba, ghi nhận quan hệ và yêu cầu xác nhận trước khi gửi request chủ động.
+A domain appearing in a certificate, redirect, or JavaScript does not automatically belong to authorized scope. If third-party hosts or APIs are observed, record the relationship and request confirmation before sending active requests.
 
-Không sử dụng tài khoản người dùng thật hoặc dữ liệu khách hàng để dò chức năng. Ưu tiên tài khoản test với dữ liệu giả và tenant tách biệt.
+Do not use real user accounts or customer data to probe functionality. Prefer test accounts with synthetic data and isolated tenants.
 
-## 4. Các lớp cần enumerate
+## 4. Layers to enumerate
 
-| Lớp | Thành phần cần ghi nhận | Giá trị đối với attack surface |
+| Layer | Components to record | Value for the attack surface |
 |---|---|---|
-| Domain/host | Domain, subdomain, virtual host, alias, environment. | Xác định điểm vào và phạm vi sở hữu. |
-| Web content | Page, route, form, static asset, redirect. | Tìm chức năng và luồng dữ liệu của người dùng. |
-| API | Base path, version, endpoint, method, schema. | Xác định giao diện máy-máy và quyền truy cập. |
-| Input | Path/query parameter, header, cookie, body, file. | Xác định dữ liệu không tin cậy và validation boundary. |
-| Identity | Login, session, token, role, tenant, service identity. | Xác định điều kiện truy cập và chuyển quyền. |
-| Workflow | Business action, multi-step flow, state transition. | Phát hiện logic nghiệp vụ và các bước phụ thuộc. |
-| Integration | Webhook, callback, OAuth, vendor API, message. | Xác định trust boundary và phụ thuộc bên ngoài. |
-| Operations | Admin, debug, health, metrics, export, support. | Phát hiện giao diện nhạy cảm hoặc bị quên. |
-| Client-side | JavaScript bundle, source map, config công khai. | Tìm route, feature flag và API reference phía client. |
+| Domain/host | Domain, subdomain, virtual host, alias, environment. | Identifies entry points and ownership scope. |
+| Web content | Page, route, form, static asset, redirect. | Finds user functions and data flows. |
+| API | Base path, version, endpoint, method, schema. | Identifies machine-to-machine interfaces and access permissions. |
+| Input | Path/query parameter, header, cookie, body, file. | Identifies untrusted data and validation boundaries. |
+| Identity | Login, session, token, role, tenant, service identity. | Identifies access conditions and privilege transitions. |
+| Workflow | Business action, multi-step flow, state transition. | Uncovers business logic and dependent steps. |
+| Integration | Webhook, callback, OAuth, vendor API, message. | Identifies trust boundaries and external dependencies. |
+| Operations | Admin, debug, health, metrics, export, support. | Discovers sensitive or forgotten interfaces. |
+| Client-side | JavaScript bundle, source map, public config. | Finds client-side routes, feature flags, and API references. |
 
-## 5. Thu thập từ nhiều nguồn
+## 5. Collecting from multiple sources
 
-Không có một phương pháp đơn lẻ nào đảm bảo liệt kê đầy đủ ứng dụng. Kết hợp nguồn thụ động, tài liệu, cấu hình và tương tác chủ động có giới hạn.
+No single method guarantees complete application enumeration. Combine passive sources, documentation, configurations, and bounded active interaction.
 
-### 5.1 Tài liệu và service catalog
+### 5.1 Documentation and service catalog
 
-Thu thập kiến trúc ứng dụng, domain, API specification, OpenAPI, AsyncAPI, sơ đồ luồng dữ liệu, danh sách integration, owner, môi trường và release version. Xác minh thời điểm cập nhật và tình trạng sử dụng của tài liệu; tài liệu cũ có thể thiếu endpoint mới hoặc vẫn liệt kê route đã bỏ.
+Collect application architecture, domains, API specifications, OpenAPI, AsyncAPI, data flow diagrams, integration lists, owners, environments, and release versions. Verify update timestamps and usage status of documentation; outdated documentation may omit new endpoints or still list removed routes.
 
-### 5.2 DNS và certificate inventory
+### 5.2 DNS and certificate inventory
 
-Đối chiếu DNS zone, subdomain, CNAME, certificate và hostname được phê duyệt. Những nguồn này giúp phát hiện host và tên dịch vụ nhưng không chứng minh endpoint đang hoạt động hoặc thuộc ứng dụng nào. Ghi rõ nguồn, thời điểm quan sát và trạng thái xác minh.
+Cross-reference DNS zones, subdomains, CNAMEs, certificates, and approved hostnames. These sources help discover hosts and service names but do not prove an endpoint is active or which application owns it. Record source, observation timestamp, and verification status.
 
-### 5.3 Trình duyệt và luồng sử dụng hợp lệ
+### 5.3 Browsers and legitimate usage flows
 
-Dùng tài khoản test để đi qua các chức năng được phép. Ghi lại URL, method, request/response metadata, redirect, form, trạng thái đăng nhập và role. Browser developer tools hoặc proxy kiểm thử có thể giúp quan sát request phát sinh từ thao tác giao diện.
+Use test accounts to walk through permitted functions. Record URLs, methods, request/response metadata, redirects, forms, login states, and roles. Browser developer tools or a testing proxy can help observe requests triggered by UI actions.
 
-Một luồng người dùng hợp lệ thường phát hiện endpoint mà việc chỉ truy cập trang chủ không thấy, chẳng hạn tìm kiếm, upload, tải báo cáo, cập nhật hồ sơ, quản lý phiên hoặc gọi API nền.
+A legitimate user flow often uncovers endpoints not visible from visiting the homepage alone, such as search, upload, report downloads, profile updates, session management, or background API calls.
 
-### 5.4 JavaScript và static assets
+### 5.4 JavaScript and static assets
 
-Các bundle JavaScript có thể chứa route phía client, API base path, feature flag, tên chức năng, schema và cấu hình public. Source map có thể giúp hiểu mã client nếu được công bố. Chỉ phân tích nội dung đã được cung cấp hoặc tải từ host thuộc scope.
+JavaScript bundles can contain client-side routes, API base paths, feature flags, function names, schemas, and public configurations. Source maps can aid understanding of client code if published. Only analyze content provided or fetched from in-scope hosts.
 
-Không coi một chuỗi URL trong bundle là endpoint đang hoạt động. Đánh dấu nguồn phát hiện và xác minh trạng thái bằng tài liệu hoặc request hợp lệ trong scope.
+Do not treat a URL string in a bundle as an active endpoint. Mark the discovery source and verify status via documentation or valid in-scope requests.
 
-### 5.5 API specification và schema
+### 5.5 API specifications and schemas
 
-OpenAPI, Swagger, GraphQL schema, AsyncAPI hoặc tài liệu nội bộ có thể liệt kê route, method, input, response và security scheme. So sánh tài liệu với request thực tế để phát hiện endpoint thiếu tài liệu hoặc spec không còn đúng.
+OpenAPI, Swagger, GraphQL schemas, AsyncAPI, or internal docs may list routes, methods, inputs, responses, and security schemes. Compare documentation against actual requests to spot undocumented endpoints or stale specs.
 
-Không tự động gọi mọi operation trong spec. Một số operation có thể tạo giao dịch, gửi thông báo, xóa dữ liệu hoặc tác động hệ thống ngoài phạm vi kiểm thử.
+Do not automatically invoke every operation in a spec. Some operations may create transactions, send notifications, delete data, or affect systems beyond testing scope.
 
-### 5.6 Log và telemetry
+### 5.6 Logs and telemetry
 
-Access log, API gateway log, WAF log, tracing và application telemetry có thể cho biết endpoint thực sự được sử dụng. Thu thập theo quyền được cấp, giảm thiểu dữ liệu cá nhân và không sao chép payload nhạy cảm không cần thiết.
+Access logs, API gateway logs, WAF logs, tracing, and application telemetry can show which endpoints are actually used. Collect according to granted permissions, minimize personal data, and avoid copying unnecessary sensitive payloads.
 
-Log phản ánh hoạt động trong khoảng thời gian quan sát. Endpoint không xuất hiện trong log không có nghĩa endpoint không tồn tại; nó có thể ít được sử dụng hoặc nằm ở môi trường khác.
+Logs reflect activity within the observation window. An endpoint absent from logs does not mean it does not exist; it may be rarely used or reside in another environment.
 
-## 6. Lập bản đồ host và application entry point
+## 6. Mapping hosts and application entry points
 
-Với mỗi host, ghi:
+For each host, record:
 
-- Hostname/FQDN, IP hoặc resource ID nếu được phép lưu.
-- Domain owner, DNS record, certificate và environment.
-- Ứng dụng hoặc service được công bố.
-- Public, partner, internal hay management exposure.
-- CDN, WAF, reverse proxy, load balancer hoặc API gateway ở phía trước.
-- Redirect chain và host đích.
-- Authentication scheme và identity provider liên quan.
-- Owner kỹ thuật, owner nghiệp vụ và trạng thái vòng đời.
+- Hostname/FQDN, IP, or resource ID if permitted to store.
+- Domain owner, DNS record, certificate, and environment.
+- Exposed application or service.
+- Public, partner, internal, or management exposure.
+- Fronting CDN, WAF, reverse proxy, load balancer, or API gateway.
+- Redirect chain and destination host.
+- Authentication scheme and associated identity provider.
+- Technical owner, business owner, and lifecycle status.
 
-### Virtual host và routing
+### Virtual hosts and routing
 
-Một địa chỉ IP hoặc load balancer có thể phục vụ nhiều virtual host. Một host có thể định tuyến tới nhiều ứng dụng theo path hoặc header. Vì vậy, inventory cần phân biệt:
+A single IP address or load balancer can serve multiple virtual hosts. A single host can route to multiple applications by path or header. Therefore, the inventory must distinguish:
 
-- Hostname công khai.
-- Listener và frontend port.
-- Routing rule theo hostname/path/header.
-- Backend service hoặc target group.
-- Phiên bản ứng dụng và environment.
+- Public hostname.
+- Listener and frontend port.
+- Routing rules by hostname/path/header.
+- Backend service or target group.
+- Application version and environment.
 
-Không gộp nhiều ứng dụng chỉ vì chúng dùng chung IP hoặc chứng thư wildcard. Xác minh routing và owner của từng ứng dụng.
+Do not merge multiple applications merely because they share an IP or wildcard certificate. Verify routing and ownership for each application.
 
-## 7. Enumerate page, route và chức năng
+## 7. Enumerating pages, routes, and functions
 
-### 7.1 Page và route
+### 7.1 Pages and routes
 
-Ghi nhận các đường dẫn được quan sát trong điều hướng, link, form và response. Phân biệt:
+Record paths observed in navigation, links, forms, and responses. Distinguish:
 
-- Route công khai và route yêu cầu đăng nhập.
-- Route theo role hoặc tenant.
-- Route quản trị, hỗ trợ và vận hành.
-- Route chỉ dùng trong workflow đặc biệt.
-- Route legacy hoặc API version cũ.
-- Route redirect, alias hoặc deprecated.
+- Public routes and login-required routes.
+- Role-based or tenant-based routes.
+- Administrative, support, and operational routes.
+- Routes used only in special workflows.
+- Legacy routes or older API versions.
+- Redirect, alias, or deprecated routes.
 
-Path có thể chứa ID, slug, tenant, trạng thái hoặc mã tài nguyên. Ghi loại dữ liệu và mục đích, không thu thập giá trị nhạy cảm không cần thiết.
+Paths may contain IDs, slugs, tenants, states, or resource codes. Record data types and purpose without collecting unnecessary sensitive values.
 
-### 7.2 Chức năng và business workflow
+### 7.2 Functions and business workflows
 
-Một trang có thể cung cấp nhiều chức năng và mỗi chức năng có nhiều endpoint. Ví dụ, quản lý đơn hàng có thể gồm:
+A single page can provide multiple functions, and each function can have multiple endpoints. For example, order management may include:
 
-1. Tìm kiếm đơn hàng.
-2. Xem chi tiết.
-3. Cập nhật địa chỉ.
-4. Hủy đơn.
-5. Tải hóa đơn.
-6. Gửi yêu cầu hoàn tiền.
+1. Search orders.
+2. View details.
+3. Update address.
+4. Cancel order.
+5. Download invoice.
+6. Submit refund request.
 
-Mỗi hành động có thể có điều kiện trạng thái, role và dữ liệu khác nhau. Ghi workflow và transition để tránh coi các endpoint tương tự là cùng một chức năng.
+Each action may have different state, role, and data conditions. Document workflows and transitions to avoid treating similar endpoints as the same function.
 
-### 7.3 Endpoint ẩn và endpoint ít được dùng
+### 7.3 Hidden and rarely used endpoints
 
-Endpoint có thể không xuất hiện trong menu nhưng vẫn được gọi từ client, ứng dụng mobile, integration hoặc workflow quản trị. Nguồn phát hiện gồm:
+Endpoints may not appear in menus yet still be invoked by clients, mobile apps, integrations, or administrative workflows. Discovery sources include:
 
-- JavaScript bundle và client configuration.
-- API specification và integration document.
-- Link, form action, redirect và response header.
-- Log truy cập và tracing được phép.
-- Release note, migration note và service catalog.
-- Các phiên bản API cũ còn được duy trì.
+- JavaScript bundles and client configurations.
+- API specifications and integration documents.
+- Links, form actions, redirects, and response headers.
+- Authorized access logs and tracing.
+- Release notes, migration notes, and service catalogs.
+- Older API versions still maintained.
 
-Endpoint không có link trên giao diện không chứng minh nó bị bỏ hoặc không thể truy cập. Cần xác minh owner, trạng thái và quyền truy cập.
+An endpoint without UI links does not prove it is abandoned or unreachable. Verify its owner, status, and access permissions.
 
-## 8. Enumerate API endpoint
+## 8. Enumerating API endpoints
 
-Với mỗi API, ghi nhận:
+For each API, record:
 
-- Base URL, version và service owner.
-- Path, HTTP method và content type.
-- Authentication mechanism và scope/token audience.
-- Authorization requirement ở cấp function, object, field và tenant.
-- Path parameter, query parameter, header, cookie và request body.
-- Response schema, status code và error behavior.
-- Pagination, filter, sort, batch, upload và export behavior.
-- Rate limit, quota và idempotency nếu có.
-- Dependency, downstream service và data classification.
+- Base URL, version, and service owner.
+- Path, HTTP method, and content type.
+- Authentication mechanism and token scope/audience.
+- Authorization requirements at function, object, field, and tenant levels.
+- Path parameters, query parameters, headers, cookies, and request bodies.
+- Response schema, status codes, and error behavior.
+- Pagination, filtering, sorting, batch, upload, and export behavior.
+- Rate limits, quotas, and idempotency if applicable.
+- Dependencies, downstream services, and data classification.
 
-### 8.1 HTTP method và semantics
+### 8.1 HTTP methods and semantics
 
-Ghi method thực tế như GET, POST, PUT, PATCH, DELETE hoặc method mở rộng. Không suy luận quyền chỉ từ method. Một endpoint GET vẫn có thể lộ dữ liệu nhạy cảm; POST có thể chỉ thực hiện truy vấn; DELETE có thể có hành động side effect lớn.
+Record the actual methods such as GET, POST, PUT, PATCH, DELETE, or extended methods. Do not infer permissions solely from the method. A GET endpoint can still expose sensitive data; a POST may only perform a query; a DELETE may carry major side-effect actions.
 
-Xác minh hành vi với tài khoản và tài nguyên test. Không gọi method làm thay đổi trạng thái nếu ROE không cho phép.
+Verify behavior using test accounts and test resources. Do not invoke state-changing methods if prohibited by the RoE.
 
-### 8.2 Tham số và nguồn input
+### 8.2 Parameters and input sources
 
-Phân loại input theo vị trí:
+Classify inputs by location:
 
-| Nguồn input | Ví dụ | Câu hỏi xác minh |
+| Input source | Example | Verification questions |
 |---|---|---|
-| Path | /orders/{orderId} | ID có được kiểm tra quyền sở hữu và tenant không? |
-| Query | ?page=...&sort=... | Có giới hạn, validation và kiểm soát truy vấn không? |
-| Header | Authorization, tenant context, custom header | Giá trị có được xác minh từ nguồn đáng tin cậy không? |
-| Cookie | Session, preference, CSRF token | Cookie flags, scope và lifecycle có phù hợp không? |
-| Body | JSON, XML, form data | Schema, type, size và business rule có được kiểm tra không? |
-| File | Upload, import, attachment | Có giới hạn kích thước, loại file, storage và scan không? |
-| Message | Webhook, queue event | Có xác thực nguồn, chống replay và kiểm tra schema không? |
+| Path | /orders/{orderId} | Is the ID checked for ownership and tenant? |
+| Query | ?page=...&sort=... | Are there bounds, validation, and query controls? |
+| Header | Authorization, tenant context, custom header | Are values verified from a trusted source? |
+| Cookie | Session, preference, CSRF token | Are cookie flags, scope, and lifecycle appropriate? |
+| Body | JSON, XML, form data | Are schema, types, sizes, and business rules validated? |
+| File | Upload, import, attachment | Are size limits, file types, storage, and scanning enforced? |
+| Message | Webhook, queue event | Are source authentication, replay protection, and schema checks enforced? |
 
-Không lưu token hoặc cookie thật vào inventory. Ghi tên trường, kiểu dữ liệu và mục đích; che hoặc loại bỏ giá trị nhạy cảm.
+Do not store real tokens or cookies in the inventory. Record field names, data types, and purposes; redact or remove sensitive values.
 
 ### 8.3 API versioning
 
-Ghi nhận version trong URL, header hoặc gateway configuration. Kiểm tra các phiên bản cũ còn được route, có consumer, có owner và có kế hoạch deprecation không. Một phiên bản không xuất hiện trên tài liệu hiện tại vẫn có thể đang được mobile client hoặc đối tác sử dụng.
+Record versions in URLs, headers, or gateway configurations. Check whether older versions are still routed, have consumers, have owners, and have deprecation plans. A version absent from current documentation may still be in use by mobile clients or partners.
 
-## 9. Authentication, session và authorization
+## 9. Authentication, sessions, and authorization
 
-Enumeration cần mô tả cách endpoint xác định danh tính và kiểm tra quyền:
+Enumeration needs to describe how an endpoint establishes identity and checks permissions:
 
-- Public/anonymous, authenticated user, service-to-service hoặc administrator.
-- OAuth/OIDC, SAML, session cookie, API key, mutual TLS hoặc cơ chế riêng.
-- Token issuer, audience, scope, expiry và cách thu hồi.
-- Session creation, renewal, logout, timeout và cookie attributes.
-- Role, group, tenant, object ownership và policy condition.
-- Quyền của workload identity hoặc service account ở phía backend.
+- Public/anonymous, authenticated user, service-to-service, or administrator.
+- OAuth/OIDC, SAML, session cookies, API keys, mutual TLS, or custom mechanisms.
+- Token issuer, audience, scope, expiry, and revocation mechanism.
+- Session creation, renewal, logout, timeout, and cookie attributes.
+- Roles, groups, tenants, object ownership, and policy conditions.
+- Permissions of backend workload identities or service accounts.
 
-Phân biệt authentication (xác định ai đang gọi) với authorization (xác định caller được phép làm gì). Endpoint có thể yêu cầu login nhưng vẫn thiếu kiểm tra quyền đối với object hoặc tenant.
+Distinguish authentication (identifying who is calling) from authorization (determining what the caller is permitted to do). An endpoint may require login yet still lack object-level or tenant-level permission checks.
 
-### Ma trận truy cập
+### Access matrix
 
-| Chức năng | Anonymous | User | Support | Admin |
+| Function | Anonymous | User | Support | Admin |
 |---|---|---|---|---|
-| Xem nội dung công khai | Có thể | Có | Có | Có |
-| Xem hồ sơ của chính mình | Không | Có | Theo policy | Theo policy |
-| Xem hồ sơ tenant khác | Không | Không | Chỉ khi được cấp | Theo policy |
-| Thay đổi cấu hình hệ thống | Không | Không | Giới hạn | Có |
+| View public content | Possibly | Yes | Yes | Yes |
+| View own profile | No | Yes | Per policy | Per policy |
+| View another tenant's profile | No | No | Only when granted | Per policy |
+| Change system configuration | No | No | Limited | Yes |
 
-Bảng là ví dụ để tổ chức điền theo policy thực tế. Không mặc định role support hoặc admin được đọc mọi dữ liệu; cần xác minh least privilege và audit.
+The table is an example for the organization to populate according to actual policy. Do not assume support or admin roles are allowed to read all data; verify least privilege and auditing.
 
-## 10. Enumerate các luồng đặc biệt
+## 10. Enumerating special flows
 
-### 10.1 Upload và import
+### 10.1 Upload and import
 
-Ghi endpoint, method, content type, giới hạn kích thước, loại file, storage đích, thời gian lưu và bước xử lý tiếp theo. Xác định file có được đưa vào queue, parser, antivirus hoặc workflow phê duyệt không. Không tải lên file có payload gây hại; dùng fixture vô hại được phê duyệt.
+Record endpoint, method, content type, size limits, file types, destination storage, retention period, and downstream processing steps. Determine whether files are sent to queues, parsers, antivirus scanners, or approval workflows. Do not upload files with harmful payloads; use approved harmless fixtures.
 
-### 10.2 Download và export
+### 10.2 Download and export
 
-Xác định quyền truy cập file, thời hạn link, cơ chế ký URL, phạm vi tenant và audit event. Export có thể tạo bản sao dữ liệu ngoài hệ thống chính; ghi rõ định dạng, nơi lưu và retention.
+Determine file access permissions, link expiration, URL signing mechanisms, tenant scope, and audit events. Exports can create copies of data outside the primary system; record format, storage location, and retention.
 
-### 10.3 Webhook và callback
+### 10.3 Webhooks and callbacks
 
-Ghi publisher, consumer, endpoint đích, cơ chế xác thực chữ ký, timestamp, replay protection, retry và xử lý lỗi. Xác định endpoint có thể gọi ra ngoài hay nhận callback từ vendor.
+Record publisher, consumer, target endpoint, signature verification mechanism, timestamps, replay protection, retries, and error handling. Determine whether the endpoint calls outbound or receives callbacks from vendors.
 
-### 10.4 WebSocket và giao thức thời gian thực
+### 10.4 WebSockets and real-time protocols
 
-Ghi handshake path, origin policy, authentication, authorization của channel/topic, session expiry và cách xử lý disconnect. Quyền subscribe hoặc publish cần được đánh giá theo user, tenant và resource.
+Record handshake path, origin policy, authentication, channel/topic authorization, session expiry, and disconnect handling. Subscribe or publish permissions must be evaluated per user, tenant, and resource.
 
-### 10.5 GraphQL và API hợp nhất
+### 10.5 GraphQL and unified APIs
 
-Ghi endpoint, schema, query/mutation/subscription, authentication, authorization và giới hạn độ sâu/độ phức tạp. Một endpoint duy nhất có thể cung cấp nhiều object và thao tác khác nhau; cần lập bản đồ operation thay vì chỉ ghi URL.
+Record endpoint, schema, queries/mutations/subscriptions, authentication, authorization, and depth/complexity limits. A single endpoint can expose many different objects and operations; map operations rather than recording only the URL.
 
-### 10.6 Health, metrics, debug và admin
+### 10.6 Health, metrics, debug, and admin
 
-Xác định endpoint vận hành có tiết lộ version, dependency, internal hostname, stack trace, cấu hình hoặc metric nhạy cảm không. Ghi phạm vi truy cập và owner. Endpoint health công khai có thể cần thiết cho load balancer, nhưng cần trả dữ liệu tối thiểu.
+Determine whether operational endpoints disclose versions, dependencies, internal hostnames, stack traces, configurations, or sensitive metrics. Record access scope and owner. Public health endpoints may be needed for load balancers, but should return minimal data.
 
-## 11. Xác định dependency và luồng dữ liệu
+## 11. Identifying dependencies and data flows
 
-Mỗi endpoint có thể gọi dịch vụ downstream hoặc gửi dữ liệu tới bên thứ ba. Nối các quan hệ:
+Each endpoint may call downstream services or send data to third parties. Connect relationships:
 
-- API gateway tới application service.
-- Application service tới database, cache, object storage và message broker.
-- Identity provider tới ứng dụng và API.
-- Webhook tới vendor hoặc đối tác.
-- Frontend tới CDN, analytics, tag manager và third-party script.
-- CI/CD hoặc configuration service tới runtime.
+- API gateway to application service.
+- Application service to database, cache, object storage, and message broker.
+- Identity provider to application and API.
+- Webhook to vendor or partner.
+- Frontend to CDN, analytics, tag manager, and third-party scripts.
+- CI/CD or configuration service to runtime.
 
-Với mỗi luồng, ghi source, destination, protocol, identity, loại dữ liệu, mục đích và trust boundary. Xác định nơi dữ liệu được xác thực, lọc, mã hóa, ghi log và lưu trữ.
+For each flow, record source, destination, protocol, identity, data type, purpose, and trust boundary. Identify where data is validated, filtered, encrypted, logged, and stored.
 
 ~~~mermaid
 flowchart LR
@@ -284,187 +284,187 @@ flowchart LR
     Q --> V[Vendor webhook]
 ~~~
 
-Sơ đồ chỉ minh họa các quan hệ có thể có. Khi lập bản đồ thật, xác minh từng connection, identity và data flow bằng cấu hình hoặc bằng chứng runtime.
+The diagram only illustrates possible relationships. When mapping in practice, verify each connection, identity, and data flow using configurations or runtime evidence.
 
-## 12. Chuẩn hóa và quản lý inventory endpoint
+## 12. Standardizing and managing the endpoint inventory
 
-Một bản ghi endpoint nên có schema thống nhất:
+An endpoint record should follow a consistent schema:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Endpoint ID | Định danh nội bộ ổn định. |
-| Application/Service | Ứng dụng và service sở hữu endpoint. |
-| Host/Environment | Hostname, environment và exposure. |
-| Path/Route | Đường dẫn hoặc operation name. |
-| Method/Protocol | HTTP method, GraphQL operation, WebSocket hoặc protocol khác. |
-| Authentication | Cơ chế và yêu cầu danh tính. |
-| Authorization | Role, scope, tenant và object-level policy. |
-| Input/Output | Loại input, schema và dữ liệu trả về. |
-| Data classification | Mức nhạy cảm và loại dữ liệu. |
-| Owner | Technical owner và business owner. |
-| Dependency | Downstream service, vendor hoặc storage. |
+| Endpoint ID | Stable internal identifier. |
+| Application/Service | Application and service owning the endpoint. |
+| Host/Environment | Hostname, environment, and exposure. |
+| Path/Route | Path or operation name. |
+| Method/Protocol | HTTP method, GraphQL operation, WebSocket, or other protocol. |
+| Authentication | Identity mechanism and requirements. |
+| Authorization | Role, scope, tenant, and object-level policy. |
+| Input/Output | Input types, schemas, and returned data. |
+| Data classification | Sensitivity level and data types. |
+| Owner | Technical owner and business owner. |
+| Dependency | Downstream service, vendor, or storage. |
 | Lifecycle | Active, deprecated, inactive, unknown. |
-| Evidence | Nguồn, timestamp, request ID hoặc tài liệu tham chiếu. |
-| Confidence | Confirmed, likely, potential hoặc unverified. |
+| Evidence | Source, timestamp, request ID, or reference documentation. |
+| Confidence | Confirmed, likely, potential, or unverified. |
 
-### Chuẩn hóa route
+### Normalizing routes
 
-- Chuẩn hóa hostname, scheme, port và path theo quy tắc của tổ chức.
-- Phân biệt path template với giá trị ID cụ thể.
-- Giữ method và content type riêng; cùng path nhưng method khác có thể là operation khác.
-- Ghi version và environment.
-- Loại bỏ query value nhạy cảm; giữ tên tham số và kiểu dữ liệu.
-- Gộp bản ghi trùng chỉ khi có bằng chứng cùng endpoint và cùng ngữ nghĩa.
-- Giữ lịch sử khi endpoint đổi owner, route hoặc trạng thái.
+- Normalize hostnames, schemes, ports, and paths according to organizational rules.
+- Distinguish path templates from specific ID values.
+- Keep methods and content types separate; the same path with different methods may be different operations.
+- Record version and environment.
+- Strip sensitive query values; retain parameter names and data types.
+- Merge duplicate records only when evidence shows the same endpoint and same semantics.
+- Preserve history when an endpoint changes owner, route, or status.
 
-Không gộp các endpoint chỉ vì chúng có cùng path trên hai host hoặc environment khác nhau. Không gộp operation khác method nếu policy và hành vi khác nhau.
+Do not merge endpoints merely because they share the same path on two different hosts or environments. Do not merge operations with different methods if policies and behaviors differ.
 
-## 13. Xác minh tính đầy đủ và độ tin cậy
+## 13. Verifying completeness and confidence
 
-So sánh nhiều nguồn để xác định khoảng trống:
+Compare multiple sources to identify gaps:
 
-1. API spec so với request quan sát từ luồng người dùng.
-2. Route frontend so với endpoint backend.
-3. DNS/certificate inventory so với host trong service catalog.
-4. Endpoint inventory so với access log và API gateway log.
-5. Release note và deployment manifest so với version đang chạy.
-6. Danh sách role trong policy so với hành vi của tài khoản test.
-7. Integration document so với webhook và consumer đang hoạt động.
+1. API spec versus requests observed from user flows.
+2. Frontend routes versus backend endpoints.
+3. DNS/certificate inventory versus hosts in the service catalog.
+4. Endpoint inventory versus access logs and API gateway logs.
+5. Release notes and deployment manifests versus running versions.
+6. Role lists in policy versus behavior of test accounts.
+7. Integration documents versus active webhooks and consumers.
 
-Đánh dấu endpoint là:
+Label endpoints as:
 
-- **Confirmed active:** có bằng chứng hoạt động trong thời gian quan sát.
-- **Documented:** có trong spec/tài liệu nhưng chưa xác minh runtime.
-- **Deprecated:** có thông báo ngừng hoặc thay thế, nhưng cần xác minh consumer.
-- **Inactive candidate:** chưa thấy hoạt động trong cửa sổ quan sát.
-- **Unknown:** chưa rõ owner, purpose hoặc trạng thái.
-- **Out of scope:** được xác nhận nằm ngoài phạm vi đánh giá.
+- **Confirmed active:** evidence of activity within the observation period.
+- **Documented:** present in spec/documentation but not yet runtime-verified.
+- **Deprecated:** announced for retirement or replacement, but consumers must be verified.
+- **Inactive candidate:** no activity observed within the observation window.
+- **Unknown:** owner, purpose, or status unclear.
+- **Out of scope:** confirmed outside the assessment scope.
 
-Không xóa endpoint chỉ vì không thấy traffic trong một khoảng thời gian ngắn. Nó có thể chỉ được gọi theo lịch, trong kỳ chốt sổ hoặc khi xảy ra sự kiện hiếm.
+Do not delete an endpoint solely because no traffic was seen over a short period. It may only be invoked on a schedule, during month-end closing, or during rare events.
 
-## 14. Kiểm thử enumeration có kiểm soát
+## 14. Controlled enumeration testing
 
-Enumeration chủ động cần giới hạn theo scope và không gây side effect:
+Active enumeration must remain within scope and avoid side effects:
 
-- Duyệt các luồng UI hợp lệ với tài khoản test.
-- Thu thập request phát sinh từ thao tác đã được phê duyệt.
-- Đọc API specification và schema được cấp quyền.
-- Kiểm tra endpoint bằng request nhẹ, method an toàn và dữ liệu giả.
-- Xác minh authorization bằng role/tenant test do owner cấp.
-- Giới hạn pagination, số lượng object, tốc độ và thời gian.
-- Tránh gọi chức năng gửi email/SMS, thanh toán, xóa, publish hoặc thay đổi trạng thái thật.
-- Dừng khi response chứa dữ liệu thật ngoài tài khoản test hoặc host ngoài scope.
+- Walk legitimate UI flows with test accounts.
+- Capture requests generated from approved actions.
+- Read authorized API specifications and schemas.
+- Check endpoints using lightweight requests, safe methods, and synthetic data.
+- Verify authorization using owner-provided test roles/tenants.
+- Limit pagination, object counts, rate, and duration.
+- Avoid calling functions that send email/SMS, process payments, delete, publish, or alter real state.
+- Stop if responses contain real data outside test accounts or out-of-scope hosts.
 
-Nếu cần xác minh endpoint chỉ hỗ trợ method có side effect, ghi nhận giới hạn và yêu cầu owner cung cấp môi trường hoặc fixture test. Không tự thực hiện hành động thay đổi dữ liệu production.
+If an endpoint must be verified that only supports state-changing methods, document the limitation and request the owner to provide a test environment or fixture. Never perform actions that alter production data on your own.
 
-## 15. Ví dụ thực tế: enumerate ứng dụng quản lý đơn hàng
+## 15. Practical example: enumerating an order management application
 
-Một ứng dụng có frontend orders.example.test và API phía sau gateway. Owner cấp tài khoản test A và B, mỗi tài khoản có đơn hàng giả.
+An application has a frontend at orders.example.test and an API behind a gateway. The owner provides test accounts A and B, each with synthetic orders.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận hostname, environment, owner, gateway và API service thuộc scope.
-2. Đăng nhập bằng tài khoản A, ghi lại các trang và chức năng được phép sử dụng.
-3. Quan sát request phát sinh khi tìm kiếm, xem chi tiết và tải hóa đơn test.
-4. Chuẩn hóa route thành path template, ghi method, input, response schema và auth context.
-5. Lặp lại với role được cấp khác để xác định chức năng thay đổi theo quyền.
-6. Đối chiếu endpoint quan sát với OpenAPI spec và route trong frontend bundle.
-7. Ghi nhận API version cũ hoặc endpoint không có trong spec để owner xác minh.
-8. Nối endpoint với database, object storage, identity provider và export workflow.
-9. Kiểm tra quyền object bằng đơn hàng giả của A và B; dừng nếu xuất hiện dữ liệu thật.
-10. Xuất inventory có evidence, timestamp, owner và trạng thái xác minh.
+1. Confirm hostname, environment, owner, gateway, and API service are in scope.
+2. Log in with account A, recording permitted pages and functions.
+3. Observe requests generated when searching, viewing details, and downloading test invoices.
+4. Normalize routes into path templates, recording methods, inputs, response schemas, and auth context.
+5. Repeat with other granted roles to determine how functions change by permission.
+6. Cross-check observed endpoints against the OpenAPI spec and routes in frontend bundles.
+7. Note older API versions or undocumented endpoints for owner verification.
+8. Connect endpoints to databases, object storage, identity provider, and export workflows.
+9. Test object permissions using A and B's synthetic orders; stop if real data appears.
+10. Output an inventory with evidence, timestamps, owners, and verification statuses.
 
-Kết quả không chỉ cho biết có bao nhiêu URL. Nó thể hiện chức năng nào xử lý dữ liệu đơn hàng, ai có quyền gọi, endpoint nào tạo file, API nào phụ thuộc identity và nơi dữ liệu được lưu.
+The result does more than tell how many URLs exist. It shows which functions process order data, who is permitted to call them, which endpoints generate files, which APIs depend on identity, and where data is stored.
 
-## 16. Phát hiện và xử lý endpoint bất thường
+## 16. Detecting and handling anomalous endpoints
 
-Một endpoint mới hoặc không rõ mục đích cần được phân loại:
+A newly discovered or unclear endpoint should be classified as:
 
-- Endpoint được thêm bởi release hợp lệ.
-- Endpoint nội bộ hoặc admin bị công bố nhầm.
-- Endpoint legacy chưa được decommission.
-- Endpoint debug hoặc test còn hoạt động.
-- Endpoint của vendor hoặc integration bên ngoài.
-- Endpoint không có owner hoặc không có tài liệu.
-- Endpoint xuất hiện do cấu hình sai, deployment ngoài quy trình hoặc thay đổi đáng ngờ.
+- Endpoint added by a valid release.
+- Internal or admin endpoint accidentally exposed.
+- Legacy endpoint not yet decommissioned.
+- Debug or test endpoint still active.
+- External vendor or integration endpoint.
+- Ownerless or undocumented endpoint.
+- Endpoint appearing due to misconfiguration, out-of-process deployment, or suspicious change.
 
-Đối với mỗi trường hợp, lưu bằng chứng và xác minh owner, purpose, exposure, data classification và dependency. Nếu có dấu hiệu public exposure hoặc truy cập dữ liệu không đúng, báo owner và xử lý theo incident/change process. Không tự xóa route hoặc tắt service khi chưa hiểu ảnh hưởng.
+For each case, save evidence and verify owner, purpose, exposure, data classification, and dependencies. If signs of public exposure or improper data access exist, notify the owner and handle per the incident/change process. Do not unilaterally delete routes or shut down services without understanding impact.
 
-## 17. Bằng chứng và báo cáo enumeration
+## 17. Evidence and enumeration reporting
 
-Mỗi phát hiện nên có:
+Each finding should include:
 
-- Asset/application ID và owner.
-- Host, environment, exposure và thời điểm quan sát.
-- Route/path template, method hoặc operation.
-- Nguồn phát hiện: UI, spec, bundle, log, DNS hay configuration.
-- Authentication, authorization và role/tenant cần thiết.
-- Loại input/output và phân loại dữ liệu.
-- Dependency, downstream service và trust boundary.
-- Trạng thái lifecycle và mức tin cậy.
-- Giới hạn kiểm thử, ngoại lệ và câu hỏi cần owner xác minh.
+- Asset/application ID and owner.
+- Host, environment, exposure, and observation timestamp.
+- Route/path template, method, or operation.
+- Discovery source: UI, spec, bundle, log, DNS, or configuration.
+- Authentication, authorization, and required role/tenant.
+- Input/output types and data classification.
+- Dependencies, downstream services, and trust boundaries.
+- Lifecycle status and confidence level.
+- Testing limitations, exceptions, and questions for owner verification.
 
-Che token, cookie, session ID, thông tin cá nhân và dữ liệu giao dịch. Evidence nên lưu trong kho được kiểm soát truy cập; báo cáo phân phối rộng chỉ chứa thông tin tối thiểu đã khử nhạy cảm.
+Redact tokens, cookies, session IDs, personal data, and transaction data. Evidence should be stored in an access-controlled repository; widely distributed reports should contain only minimal sanitized information.
 
-### Chỉ số chất lượng inventory
+### Inventory quality metrics
 
-- Host coverage: tỷ lệ host trong scope đã được lập bản đồ.
-- Route coverage: tỷ lệ route được xác minh so với tập tham chiếu.
-- API documentation gap: endpoint quan sát được nhưng thiếu trong spec.
-- Owner coverage: tỷ lệ endpoint có owner xác nhận.
-- Authentication/authorization coverage: tỷ lệ endpoint có yêu cầu truy cập được mô tả.
-- Freshness: tỷ lệ bản ghi được cập nhật trong thời hạn mục tiêu.
-- Unknown/deprecated rate: tỷ lệ endpoint chưa rõ trạng thái hoặc đang chờ decommission.
+- Host coverage: percentage of in-scope hosts mapped.
+- Route coverage: percentage of verified routes compared to the reference set.
+- API documentation gap: observed endpoints missing from the spec.
+- Owner coverage: percentage of endpoints with a confirmed owner.
+- Authentication/authorization coverage: percentage of endpoints with documented access requirements.
+- Freshness: percentage of records updated within the target timeframe.
+- Unknown/deprecated rate: percentage of endpoints with unclear status or awaiting decommissioning.
 
-Mọi chỉ số cần nêu rõ scope, nguồn tham chiếu, thời điểm và giới hạn. Một tỷ lệ coverage cao trong frontend không chứng minh API backend hoặc integration đã được liệt kê đầy đủ.
+Every metric must state scope, reference source, timestamp, and limitations. High coverage in the frontend does not prove backend APIs or integrations have been fully enumerated.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chỉ duyệt trang chủ | Bỏ sót route, API và workflow sâu. | Dùng tài khoản test đi qua chức năng và đối chiếu spec/log. |
-| Coi mọi URL tìm thấy là endpoint hoạt động | Có thể là chuỗi cũ, ví dụ hoặc route không còn tồn tại. | Ghi nguồn và trạng thái xác minh riêng. |
-| Chỉ dựa vào API specification | Spec có thể thiếu hoặc cũ. | So sánh với runtime và telemetry được phép. |
-| Chỉ dựa vào crawler | Không hiểu role, session, business workflow và side effect. | Kết hợp thao tác có kiểm soát và review thủ công. |
-| Gộp route cùng path | Method, host, version hoặc tenant có thể khác. | Chuẩn hóa theo host, method, version và ngữ nghĩa. |
-| Bỏ qua endpoint quản trị | Có thể lộ cấu hình, dữ liệu hoặc quyền cao. | Rà soát admin, debug, health, metrics và support. |
-| Lưu token trong inventory | Inventory trở thành nơi rò rỉ credential. | Chỉ lưu loại auth và tên trường; che giá trị bí mật. |
-| Gọi mọi operation trong spec | Có thể tạo giao dịch hoặc xóa dữ liệu. | Phân loại side effect và chỉ gọi operation được phép. |
-| Xóa endpoint không có traffic | Endpoint hiếm dùng vẫn có thể phục vụ quy trình quan trọng. | Xác minh owner, lịch sử và dependency trước decommission. |
+| Browsing only the homepage | Misses deep routes, APIs, and workflows. | Use test accounts to walk functions and cross-check specs/logs. |
+| Treating every found URL as an active endpoint | May be an old string, example, or nonexistent route. | Record discovery source and verification status separately. |
+| Relying solely on API specifications | Specs may be incomplete or outdated. | Compare with runtime and authorized telemetry. |
+| Relying solely on crawlers | Fails to understand roles, sessions, business workflows, and side effects. | Combine controlled interaction with manual review. |
+| Merging routes with the same path | Methods, hosts, versions, or tenants may differ. | Normalize by host, method, version, and semantics. |
+| Ignoring administrative endpoints | May expose configuration, data, or high privileges. | Review admin, debug, health, metrics, and support endpoints. |
+| Storing tokens in the inventory | The inventory becomes a credential leak vector. | Store only auth types and field names; redact secret values. |
+| Calling every operation in the spec | May create transactions or delete data. | Classify side effects and call only permitted operations. |
+| Deleting endpoints with zero traffic | Rarely used endpoints may still support critical workflows. | Verify owner, history, and dependencies before decommissioning. |
 
-## 19. Checklist application enumeration
+## 19. Application enumeration checklist
 
-- [ ] Scope, owner, environment và out of scope đã được xác nhận.
-- [ ] Host, domain, virtual host, redirect và gateway đã được lập bản đồ.
-- [ ] Page, route, chức năng và workflow đã được ghi nhận.
-- [ ] API base path, version, method, operation và schema đã được chuẩn hóa.
-- [ ] Input được phân loại theo path, query, header, cookie, body, file và message.
-- [ ] Authentication, session, role, tenant và authorization được mô tả.
-- [ ] Admin, debug, health, metrics, export và endpoint legacy được rà soát.
-- [ ] Upload, download, webhook, callback, websocket và GraphQL được xem xét khi áp dụng.
-- [ ] JavaScript, API spec, DNS, certificate và telemetry được dùng như nguồn đối chiếu.
-- [ ] Dependency, data flow và trust boundary được ghi nhận.
-- [ ] Endpoint có owner, lifecycle, evidence, timestamp và confidence.
-- [ ] Token, cookie và dữ liệu nhạy cảm được loại bỏ hoặc che trong evidence.
-- [ ] Request chủ động tuân thủ scope, rate limit và tiêu chí dừng.
-- [ ] Endpoint mới, unknown và deprecated có quy trình xác minh cùng owner.
+- [ ] Scope, owner, environment, and out-of-scope items are confirmed.
+- [ ] Hosts, domains, virtual hosts, redirects, and gateways are mapped.
+- [ ] Pages, routes, functions, and workflows are documented.
+- [ ] API base paths, versions, methods, operations, and schemas are normalized.
+- [ ] Inputs are classified by path, query, header, cookie, body, file, and message.
+- [ ] Authentication, sessions, roles, tenants, and authorization are described.
+- [ ] Admin, debug, health, metrics, export, and legacy endpoints are reviewed.
+- [ ] Upload, download, webhook, callback, WebSocket, and GraphQL flows are examined where applicable.
+- [ ] JavaScript, API specs, DNS, certificates, and telemetry are used as cross-reference sources.
+- [ ] Dependencies, data flows, and trust boundaries are recorded.
+- [ ] Endpoints have owners, lifecycle status, evidence, timestamps, and confidence levels.
+- [ ] Tokens, cookies, and sensitive data are removed or redacted in evidence.
+- [ ] Active requests comply with scope, rate limits, and stop criteria.
+- [ ] New, unknown, and deprecated endpoints have a verification process with owners.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-**Tình huống 1:** OpenAPI spec chỉ liệt kê 20 endpoint nhưng browser proxy ghi nhận 27 route/API trong luồng test. Có thể kết luận 7 endpoint còn lại là trái phép không?
+**Scenario 1:** The OpenAPI spec lists only 20 endpoints, but the browser proxy captures 27 routes/APIs during the test flow. Can you conclude the remaining 7 endpoints are unauthorized?
 
-**Gợi ý trả lời:** Không. Chúng có thể là endpoint nội bộ, route frontend, version cũ hoặc integration hợp lệ. Ghi nguồn phát hiện, xác minh owner, method, environment và purpose; sau đó cập nhật spec hoặc phân loại ngoại lệ.
+**Suggested answer:** No. They may be internal endpoints, frontend routes, older versions, or valid integrations. Record the discovery source and verify owner, method, environment, and purpose; then update the spec or classify exceptions.
 
-**Tình huống 2:** JavaScript bundle chứa URL tới một host vendor. Có thể gửi request enumeration tới host đó không?
+**Scenario 2:** A JavaScript bundle contains a URL pointing to a vendor host. Can you send enumeration requests to that host?
 
-**Gợi ý trả lời:** Không nếu host chưa được xác nhận trong scope. Ghi nhận dependency và chuyển cho owner xác minh quyền kiểm thử với vendor. Chỉ tương tác khi có ủy quyền phù hợp.
+**Suggested answer:** Not if the host has not been confirmed in scope. Record the dependency and escalate to the owner to verify testing authorization with the vendor. Interact only when proper authorization exists.
 
-**Tình huống 3:** Một endpoint admin không có traffic trong 90 ngày. Có thể xóa ngay không?
+**Scenario 3:** An admin endpoint has had no traffic for 90 days. Can it be deleted immediately?
 
-**Gợi ý trả lời:** Chưa. Xác minh owner, lịch sử, workflow hiếm, dependency, môi trường và kế hoạch decommission. Log không có traffic trong một cửa sổ quan sát không chứng minh endpoint không còn cần thiết.
+**Suggested answer:** Not yet. Verify owner, history, rare workflows, dependencies, environment, and decommissioning plans. Zero traffic in logs over one observation window does not prove the endpoint is no longer needed.
 
-**Bài tập áp dụng:** Chọn một ứng dụng staging do tổ chức quản lý. Với tài khoản test, lập bản đồ host, page, route, API, method, input, role và workflow. Đối chiếu browser traffic với API spec và client-side assets. Ghi tối thiểu 15 endpoint hoặc operation, đánh dấu nguồn phát hiện, owner, data classification, dependency, trạng thái và confidence. Chọn ba endpoint để thiết kế kiểm thử authorization an toàn bằng dữ liệu giả; ghi rõ scope, giới hạn request và tiêu chí dừng.
+**Applied exercise:** Select a staging application managed by your organization. Using a test account, map hosts, pages, routes, APIs, methods, inputs, roles, and workflows. Cross-reference browser traffic with the API spec and client-side assets. Record at least 15 endpoints or operations, noting discovery source, owner, data classification, dependency, status, and confidence. Choose three endpoints to design safe authorization tests using synthetic data; specify scope, request limits, and stop criteria.
 
-## Kết luận
+## Conclusion
 
-Application enumeration tạo bản đồ có thể kiểm chứng về những gì ứng dụng công bố, tiếp nhận và thực hiện. Cần kết hợp luồng sử dụng hợp lệ, API specification, client assets, DNS, cấu hình và telemetry; ghi rõ host, route, method, input, identity, owner và dependency. Inventory có timestamp, evidence và trạng thái xác minh giúp phát hiện endpoint bị bỏ sót, chức năng quản trị, API cũ và trust boundary chưa được mô tả. Enumeration phải luôn nằm trong scope, giảm thiểu dữ liệu thu thập và trở thành một phần của quy trình theo dõi thay đổi ứng dụng.
+Application enumeration builds a verifiable map of what an application exposes, accepts, and performs. Combine legitimate usage flows, API specifications, client assets, DNS, configurations, and telemetry; record host, route, method, input, identity, owner, and dependencies. An inventory with timestamps, evidence, and verification statuses helps uncover missed endpoints, administrative functions, legacy APIs, and undocumented trust boundaries. Enumeration must always stay within scope, minimize collected data, and become part of the application change-tracking workflow.

@@ -1,19 +1,19 @@
-# Logout sau đổi mật khẩu
+# Logout After Password Change
 
-**Logout sau đổi mật khẩu** là chính sách kết thúc hoặc yêu cầu xác thực lại các **phiên và credential còn tồn tại** sau khi người dùng thay đổi mật khẩu. Đây không chỉ là thao tác xóa cookie trên trang đang mở: một tài khoản có thể đồng thời có phiên trình duyệt, ứng dụng mobile, refresh token, access token JWT, thiết bị đã liên kết, phiên SSO tại OpenID Provider (OP) và các client được ủy quyền OAuth 2.0.
+**Logout after password change** is the policy of terminating or forcing reauthentication for **existing sessions and credentials** once a user changes their password. It is not merely clearing cookies on the open page: a single account may simultaneously hold browser sessions, mobile apps, refresh tokens, JWT access tokens, linked devices, SSO sessions at an OpenID Provider (OP), and OAuth 2.0 authorized clients.
 
-Bài học thuộc chương **Logout** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, vận dụng mô hình tin cậy và vòng đời token, phân biệt JWT/opaque token, access/refresh/ID token, xác thực, phân quyền OAuth 2.0/OIDC, claims, scope, audience, lưu trữ, thu hồi và chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Logout** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, applying the token trust model and lifecycle, distinguishing JWTs/opaque tokens, access/refresh/ID tokens, authentication, OAuth 2.0/OIDC authorization, claims, scopes, audiences, storage, revocation, and defense against stolen or replayed tokens.
 
-**Mục tiêu:** sau khi đổi mật khẩu thành công, hệ thống không để **các phiên được xem là không còn đáng tin** tiếp tục tạo token mới hoặc sử dụng đặc quyền. Chính sách phải nêu rõ **giữ hay đăng xuất phiên hiện tại**, **đăng xuất những thiết bị khác**, **thu hồi refresh-token family/grant nào**, và **khi nào Resource Server thực sự ngừng chấp nhận access token đã cấp**.
+**Goal:** after a successful password change, prevent **sessions no longer considered trustworthy** from minting new tokens or exercising privileges. The policy must clearly state **whether to keep or log out the current session**, **which other devices to log out**, **which refresh-token families/grants to revoke**, and **when Resource Servers actually stop accepting already-issued access tokens**.
 
-> **Nguyên tắc cốt lõi:** việc cập nhật `password_hash` chỉ làm thay đổi bí mật để xác thực **ở lần đăng nhập tiếp theo**. Nó **không tự động** vô hiệu cookie session, refresh token hay JWT access token đã phát hành. Muốn “logout sau đổi mật khẩu” có hiệu lực, phải có **chính sách session/token invalidation, nguồn trạng thái đáng tin và cơ chế thực thi xuyên các thành phần**.
+> **Core principle:** updating `password_hash` only changes the secret verified **at the next login**. It **does not automatically** invalidate issued session cookies, refresh tokens, or JWT access tokens. To make "logout after password change" take effect, you need a **session/token invalidation policy, a trusted source of state, and enforcement across components**.
 
-## 1. Vì sao đổi mật khẩu nhưng phiên cũ vẫn có thể hoạt động?
+## 1. Why can old sessions still work after changing a password?
 
-Nhiều hệ thống đăng nhập bằng mật khẩu **chỉ một lần**, sau đó dùng session hoặc token thay cho việc kiểm tra mật khẩu mỗi request:
+Many systems authenticate with a password **only once**, then use sessions or tokens instead of re-checking the password on every request:
 
 ~~~text
-Login bằng mật khẩu
+Login with password
     |
     +-- Web session cookie S1 -----------------> Web backend
     |
@@ -21,57 +21,57 @@ Login bằng mật khẩu
     |       |
     |       +-- AT0, AT1, ... ------------------> Resource Server
     |
-    +-- App mobile session S2 -----------------> Mobile backend
+    +-- Mobile app session S2 -----------------> Mobile backend
     |
     +-- OP SSO browser session ----------------> OpenID Provider
 
-User đổi mật khẩu:
+User changes password:
     password_hash: H_old -> H_new
 
-Nếu không có logic revoke/check:
-    S1/S2 vẫn có thể active
-    RT0 vẫn có thể xin AT mới
-    AT0/AT1 có thể tiếp tục gọi API tới exp
-    OP SSO session có thể tiếp tục hoạt động
+Without revoke/check logic:
+    S1/S2 may stay active
+    RT0 can still mint new ATs
+    AT0/AT1 can keep calling APIs until exp
+    OP SSO session can keep working
 ~~~
 
-Điều này không nhất thiết là **lỗi của hàm đổi mật khẩu**; đó là hệ quả của cách các credential đã được phát hành. Nhưng nếu sản phẩm cam kết **“đổi mật khẩu sẽ đăng xuất thiết bị cũ”**, mà chỉ sửa hash thì cam kết bảo mật **không đúng thực tế**.
+This is not necessarily a **bug in the password-change function**; it is a consequence of how issued credentials work. Yet if a product promises **"changing your password logs out old devices"** while only updating the hash, that security claim is **untrue in practice**.
 
-### Ba mức hành động khác nhau
+### Three distinct levels of action
 
-| Mức | Tác dụng | Chưa giải quyết |
+| Level | Effect | Unresolved gap |
 |---|---|---|
-| **Đổi mật khẩu** | Mật khẩu cũ không dùng được để xác thực mật khẩu mới | Existing sessions/RT/AT |
-| **Thu hồi phiên và refresh token** | Ngăn session cũ và grant/family cũ tạo AT mới | AT đã cấp nếu RS còn tin offline |
-| **Chặn access token đang lưu hành tại RS** | Chặn API request dùng AT thuộc phạm vi revoke | Cần introspection/denylist/version/event hoặc chờ `exp` |
+| **Change password** | Old password can no longer authenticate new logins | Existing sessions/RT/AT |
+| **Revoke sessions and refresh tokens** | Stops old sessions and grants/families from minting new ATs | Issued ATs if RS validates offline |
+| **Block circulating access tokens at RS** | Blocks API requests using ATs within revocation scope | Needs introspection/denylist/version/events or waiting for `exp` |
 
-Không gộp các mức này vào một cờ `password_changed=true` mà không thiết kế rõ **bên nào kiểm tra cờ và kiểm tra khi nào**.
+Do not collapse these levels into a `password_changed=true` flag without designing **who checks the flag and when**.
 
-## 2. Phân biệt đổi mật khẩu và đặt lại mật khẩu
+## 2. Distinguishing password change vs. password reset
 
-Hai luồng thường có **mức tin cậy khác nhau**:
+The two flows usually carry **different trust levels**:
 
-| Trường hợp | User đã chứng minh điều gì? | Chính sách logout thường nên cân nhắc |
+| Case | What has the user proved? | Logout policy to consider |
 |---|---|---|
-| **Change password** trong phiên đã xác thực, nhập mật khẩu hiện tại | Có thể chứng minh biết mật khẩu cũ; vẫn phải xét tính mới của authentication và rủi ro phiên | Revoke **other sessions**; giữ current session **chỉ nếu** vừa xác thực lại/step-up và policy cho phép |
-| **Change password** trong phiên lâu ngày, chỉ dựa cookie | Chỉ có session cookie có thể bị chiếm | **Yêu cầu reauthentication** (mật khẩu/MFA/passkey tùy cấu hình) trước đổi |
-| **Forgot password / recovery reset** qua email/link/OTP | Chứng minh quyền sử dụng recovery channel theo mức bảo đảm riêng, chưa chắc kiểm soát tất cả phiên cũ | Thường revoke **all existing sessions/refresh tokens**, yêu cầu login mới |
-| **Admin-enforced reset / suspected account takeover** | Có sự kiện security/incident | Revoke rộng hơn: sessions, refresh-token families, AT liên quan, đánh giá linked devices và OP/IdP |
-| **Mật khẩu bị cập nhật bởi IdP bên ngoài** | RP có thể không tự xác minh được sự kiện nếu thiếu signal | Cần IdP/session event hoặc kiểm tra phiên tương ứng; không tự phỏng đoán |
+| **Change password** inside authenticated session, entering current password | Proves knowledge of old password; still evaluate authentication freshness and session risk | Revoke **other sessions**; keep current session **only if** recently reauthenticated/stepped up and policy allows |
+| **Change password** in a long-lived cookie-only session | Only holds a potentially hijacked session cookie | **Require reauthentication** (current password/MFA/passkey per config) before changing |
+| **Forgot password / recovery reset** via email/link/OTP | Proves control of recovery channel at its assurance level, not necessarily control over old sessions | Typically revoke **all existing sessions/refresh tokens**, require fresh login |
+| **Admin-enforced reset / suspected account takeover** | Security/incident event | Broader revocation: sessions, refresh-token families, linked ATs, review linked devices and OP/IdP |
+| **Password updated at an external IdP** | RP may not detect event directly without signals | Needs IdP/session events or session checks; never guess |
 
-**Không có một quy định OAuth/OIDC chung bắt mọi dịch vụ phải “logout toàn bộ thiết bị” sau *mọi* lần đổi mật khẩu.** Đây là **policy an ninh của sản phẩm**, nên phù hợp độ nhạy cảm của hệ thống, bối cảnh tài khoản và yêu cầu người dùng. Tuy nhiên, đối với **recovery reset hoặc suspected compromise**, tiếp tục giữ mọi phiên cũ thường đi ngược mục tiêu phục hồi tài khoản.
+**There is no universal OAuth/OIDC rule forcing every service to "log out all devices" after *every* password change.** This is a **product security policy**, tailored to system sensitivity, account context, and user expectations. However, for **recovery resets or suspected compromises**, keeping old sessions alive generally defeats account recovery.
 
-### Hành vi an toàn cho sản phẩm nhạy cảm
+### Safe behavior for sensitive products
 
-- Đổi mật khẩu tự nguyện: **xác thực lại**, thu hồi các phiên khác, yêu cầu xác nhận mức mạnh cho việc giữ phiên hiện tại, cung cấp tùy chọn “đăng xuất tất cả”.
-- Đặt lại vì quên mật khẩu hoặc có dấu hiệu tài khoản bị chiếm: **thu hồi tất cả phiên cũ**, bắt đầu phiên xác thực mới (và MFA/step-up khi cần).
-- Mỗi phương án phải được **ghi thành hành vi có thể kiểm thử**, không chỉ nhắn “Mật khẩu đã cập nhật”.
+- Voluntary password change: **reauthenticate**, revoke other sessions, enforce strong verification to retain the current session, and offer a "log out everywhere" option.
+- Forgot-password reset or suspected compromise: **revoke all old sessions**, start a fresh authenticated session (plus MFA/step-up when needed).
+- Every rule must be **documented as testable behavior**, not just a UI message reading "Password updated".
 
-## 3. Mô hình tin cậy: những nơi cần tác động
+## 3. Trust model: components that must be affected
 
 ~~~mermaid
 flowchart LR
-    U["User đổi mật khẩu"]
+    U["User changes password"]
     APP["Account / Identity service"]
     DB[("User credential + auth epoch")]
     SES[("Web / mobile session store")]
@@ -89,97 +89,97 @@ flowchart LR
     AS --> RT
     APP -->|"Publish commit-aware events"| OUTBOX
     OUTBOX -->|"Invalidate denylist/cache"| RS
-    APP -.->|"Nếu cùng chủ sở hữu/được tích hợp"| OP
-    OP -.->|"Back-channel logout khi áp dụng"| RP
+    APP -.->|"If same owner/integrated"| OP
+    OP -.->|"Back-channel logout when applicable"| RP
 ~~~
 
-Đường nét đứt là **tích hợp tùy kiến trúc**, không có chuyện một RP đổi mật khẩu trong database riêng rồi tự động điều khiển mọi OP hoặc client bên thứ ba.
+Dashed lines represent **architecture-dependent integrations**; an RP updating passwords in its own database cannot automatically control external OPs or third-party clients.
 
-### Phân công trách nhiệm
+### Division of responsibilities
 
-- **Account/Identity service:** xác minh user, cập nhật hash, phát security event và quyết định phạm vi phiên.
-- **Session service/BFF:** vô hiệu session ID/cookie hoặc kiểm tra version tại mỗi protected request.
-- **Authorization Server:** từ chối refresh-token families/grants đã revoke, không cấp token mới từ credential cũ.
-- **Resource Server:** kiểm tra access token, issuer, audience, scope, expiry và **revocation/epoch** nếu có yêu cầu chặn trước `exp`.
-- **OP/SSO/RPs:** xử lý logout/reauthentication bằng cơ chế OIDC khi các bên được tích hợp và cấu hình phù hợp.
-- **User-facing app:** thông báo phạm vi logout thực tế, dọn local token/cookie, hướng dẫn login lại.
+- **Account/Identity service:** verifies the user, updates the hash, emits security events, and determines session scope.
+- **Session service/BFF:** invalidates session IDs/cookies or checks versions on every protected request.
+- **Authorization Server:** rejects revoked refresh-token families/grants and stops issuing new tokens from old credentials.
+- **Resource Server:** checks access tokens, issuer, audience, scope, expiry, and **revocation/epoch** if pre-`exp` blocking is required.
+- **OP/SSO/RPs:** handle logout/reauthentication via OIDC mechanisms when integrated and configured properly.
+- **User-facing app:** communicates the real logout scope, clears local tokens/cookies, and guides re-login.
 
-## 4. Session cookie, access token, refresh token và ID token khác nhau
+## 4. Session cookies, access tokens, refresh tokens, and ID tokens differ
 
-| Credential | Được dùng ở đâu? | Sau đổi mật khẩu cần làm gì? |
+| Credential | Where is it used? | What must happen after password change? |
 |---|---|---|
-| **Session cookie** | Browser → ứng dụng/RP/BFF | Revoke session server-side hoặc bắt buộc reauthentication; xóa cookie trên browser đang có |
-| **Access token JWT** | Client → RS phù hợp audience | Giới hạn bằng TTL hoặc chủ động revoke qua denylist/epoch introspection nếu cần |
-| **Opaque access token** | Client → RS; RS introspect | AS chuyển `active:false` theo policy khi token/grant revoked; xử lý cache |
-| **Refresh token** | Client → AS token endpoint | Revoke grant/family, dừng rotate/refresh từ phiên cũ |
-| **OIDC ID token** | OP → RP để xác minh authentication | Không dùng làm API token; session RP đã tạo từ ID token cần logout theo policy |
-| **Authorization code / PKCE verifier** | Authorization flow đang pending | Hủy các pending flows gắn phiên cũ, không tiếp tục hoàn tất login từ context không còn tin |
-| **Device code / user code** | Device Grant đang pending | Hủy pending device authorizations khi phù hợp, ngăn approve/issue từ context cũ |
+| **Session cookie** | Browser → app/RP/BFF | Revoke session server-side or force reauthentication; clear cookie on current browser |
+| **JWT access token** | Client → audience-matching RS | Bound by TTL or proactively revoke via denylist/epoch introspection if required |
+| **Opaque access token** | Client → RS; RS introspects | AS flips `active:false` per policy once token/grant revoked; manage caches |
+| **Refresh token** | Client → AS token endpoint | Revoke grant/family, stop rotating/refreshing from old sessions |
+| **OIDC ID token** | OP → RP to verify authentication | Never use as API token; RP sessions created from ID token follow logout policy |
+| **Authorization code / PKCE verifier** | Pending authorization flow | Cancel pending flows tied to old sessions; disallow finishing login from untrusted context |
+| **Device code / user code** | Pending Device Grant | Cancel pending device authorizations where appropriate; block approval/issuance from old context |
 
-Một **JWT có chữ ký hợp lệ** vẫn có thể là access token bị revoke về mặt nghiệp vụ; RS kiểm tra chữ ký offline **không tự biết** trạng thái mới. Một **refresh token** bị xóa khỏi thiết bị hiện tại **không bảo đảm** bản sao attacker đã lấy không còn dùng được; AS phải revoke ở server.
+A **JWT with a valid signature** can still be a business-revoked access token; an RS verifying signatures offline **cannot automatically know** the new state. A **refresh token** deleted from the current device **does not guarantee** an attacker's copy won't work; the AS must revoke it server-side.
 
-## 5. Chính sách phạm vi: current, other sessions hay toàn bộ?
+## 5. Scope policy: current, other sessions, or all?
 
-Giả sử user có:
+Suppose the user has:
 
 ~~~text
 Account U42
-├── Browser Chrome thiết bị A    session S-A, RT family F-A
-├── Mobile iOS thiết bị B        session S-B, RT family F-B
-├── Browser Firefox thiết bị C   session S-C, RT family F-C
-└── Third-party OAuth client D   grant G-D, RT family F-D
+├── Chrome browser device A    session S-A, RT family F-A
+├── Mobile iOS device B        session S-B, RT family F-B
+├── Firefox browser device C   session S-C, RT family F-C
+└── Third-party OAuth client D grant G-D, RT family F-D
 ~~~
 
-Có nhiều lựa chọn:
+Options include:
 
-| Policy | Sau change password thành công | Khi phù hợp |
+| Policy | After successful password change | When appropriate |
 |---|---|---|
-| **KEEP_CURRENT_REVOKE_OTHERS** | Giữ S-A sau reauth mạnh/rotate session ID, revoke S-B/S-C và các families liên quan; G-D theo policy | Trải nghiệm phù hợp với user đổi mật khẩu tự nguyện |
-| **REVOKE_ALL** | Revoke cả S-A/S-B/S-C, các family/grants trong phạm vi, yêu cầu user login mới | Reset qua recovery, nghi xâm nhập, sản phẩm nhạy cảm |
-| **REVOKE_ALL_AND_CONNECTED_GRANTS** | Như trên, kể cả các third-party grants liên quan được phép thu hồi | Khi nguy cơ token bị lộ rộng hoặc user chọn revoke mọi ứng dụng |
-| **RISK_BASED** | Phạm vi theo incident/risk và điều kiện xác thực mới | Phải audit được lý do và không tự hạ cấp khi rủi ro cao |
+| **KEEP_CURRENT_REVOKE_OTHERS** | Keep S-A after strong reauth/session ID rotation, revoke S-B/S-C and linked families; G-D per policy | Smooth UX for voluntary password changes |
+| **REVOKE_ALL** | Revoke S-A/S-B/S-C and scoped families/grants, force new login | Recovery resets, suspected compromise, sensitive products |
+| **REVOKE_ALL_AND_CONNECTED_GRANTS** | As above, plus revocable third-party grants | Broad token-exposure risk or user choosing to revoke all apps |
+| **RISK_BASED** | Scope based on incident/risk and fresh auth conditions | Must be auditable and never downgrade under high risk |
 
-**Không đồng nhất “tất cả thiết bị” với “tất cả ứng dụng OAuth/consent”** nếu người dùng không được thông báo. Thu hồi grant bên thứ ba có thể gây gián đoạn tích hợp không mong muốn; nhưng trong sự cố account takeover, thu hồi rộng có thể là cần thiết.
+**Never conflate "all devices" with "all OAuth apps/consents"** without informing the user. Revoking third-party grants can unexpectedly break integrations; yet during account takeover incidents, broad revocation may be vital.
 
-### Phiên hiện tại có thật sự an toàn hơn?
+### Is the current session truly safer?
 
-Nếu attacker đang chiếm **session cookie hiện tại**, giữ nó chỉ vì user nhập mật khẩu mới có thể để attacker tiếp tục sử dụng phiên. Muốn giữ current session an toàn:
+If an attacker already holds the **current session cookie**, keeping it merely because the user entered a new password can let the attacker stay logged in. To keep the current session safely:
 
-1. Xác minh lại user bằng **phương thức phù hợp** trước thao tác.
-2. Cân nhắc **step-up MFA/passkey** và đánh giá thiết bị/risk.
-3. **Rotate session identifier** sau sự kiện bảo mật để giảm session fixation.
-4. Bind phiên mới vào **credential epoch mới** và không để token/phiên cũ mặc nhiên được nâng quyền.
+1. Re-verify the user with an **appropriate method** before the change.
+2. Consider **step-up MFA/passkey** and evaluate device/risk signals.
+3. **Rotate the session identifier** after the security event to curb session fixation.
+4. Bind the refreshed session to the **new credential epoch** and never automatically elevate old tokens/sessions.
 
-## 6. Bước đổi mật khẩu phải an toàn trước khi logout
+## 6. The password-change step must be secure before logout
 
-**Logout không sửa được lỗ hổng đổi mật khẩu.** Endpoint thay mật khẩu cần chống CSRF, session hijack và account enumeration trước khi thay hash.
+**Logout does not fix vulnerabilities in the password-change endpoint.** The change endpoint must prevent CSRF, session hijacking, and account enumeration before updating the hash.
 
-### Với change password của user đang đăng nhập
+### For logged-in user password changes
 
-- Xác định user từ **phiên đã xác thực**, không dùng `user_id` trong body để chọn tài khoản khác.
-- Áp dụng **recent authentication/reauthentication** cho hành động nhạy cảm, ví dụ xác minh mật khẩu hiện tại hoặc passkey/MFA theo policy.
-- Nếu sản phẩm dùng **password hiện tại**, so khớp bằng password hashing scheme an toàn (Argon2id, scrypt hoặc lựa chọn hiện hành được hỗ trợ), **không so plain text**.
-- Áp dụng password policy/denylist phù hợp, tránh yêu cầu đổi quá thường xuyên không có lý do, không log password cũ/mới.
-- POST với CSRF protection cho browser cookie session; API dựa bearer cần chống XSS/token theft và các rủi ro riêng.
-- Có rate limit, anti-automation, secure telemetry và cảnh báo bất thường.
-- Chỉ báo thành công **sau khi hash và session/token revocation policy đã commit hoặc được bảo đảm theo hợp đồng**.
+- Identify the user from the **authenticated session**, never taking `user_id` from the request body to target another account.
+- Enforce **recent authentication/reauthentication** for sensitive actions—e.g., current password or passkey/MFA per policy.
+- If verifying the **current password**, compare using a secure password hashing scheme (Argon2id, scrypt, or current supported algorithm), **never plaintext comparison**.
+- Apply sound password policies/denylists without pointless forced periodic rotations, and never log old/new passwords.
+- Use POST with CSRF protection for cookie-based browser sessions; bearer-based APIs must defend against XSS/token theft and related risks.
+- Apply rate limiting, anti-automation, safe telemetry, and anomaly alerts.
+- Report success **only after the hash and session/token revocation policy have committed or been guaranteed per contract**.
 
-### Với forgot password / reset
+### For forgot-password / reset
 
-- Dùng recovery token **ngắn hạn, entropy mạnh, single-use**, lưu an toàn và chỉ chấp nhận qua endpoint chính thức.
-- Không cho email/phone recovery yếu tự động chứng minh quyền với mọi user profile.
-- Sau reset, **không tự đăng nhập vào một phiên mức bảo đảm cao** nếu không có chính sách xác thực tương đương; thường yêu cầu đăng nhập mới.
-- Không để link reset bị log/referrer/leak, và luôn invalidation reset tokens đã dùng.
-- Thực hiện chính sách revoke các phiên cũ theo rủi ro, không chỉ thay password hash.
+- Use **short-lived, high-entropy, single-use** recovery tokens stored securely and accepted only via official endpoints.
+- Do not let weak email/phone recovery automatically bypass controls for high-assurance profiles.
+- After reset, **do not auto-login to a high-assurance session** absent equivalent authentication checks; normally require a fresh login.
+- Prevent reset links from leaking in logs/referrers, and always invalidate used reset tokens.
+- Enforce old-session revocation policy by risk, rather than merely swapping the password hash.
 
-**Passwordless/federated account:** nếu ứng dụng không sở hữu mật khẩu, đừng tự tạo nút “đổi mật khẩu tại RP” rồi hứa thu hồi session OP. Chỉ IdP/OP kiểm soát credential gốc mới có quyền đổi nó; RP phải dựa trên tín hiệu/tích hợp được thiết kế.
+**Passwordless/federated accounts:** if the app does not own the password, never build a "change password at RP" screen promising OP session revocation. Only the IdP/OP controlling the source credential can change it; the RP must rely on designed signals/integrations.
 
-## 7. Trình tự Change Password → Logout có thể quan sát được
+## 7. Observable Change Password → Logout sequence
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as User trên browser A
+    actor U as User on browser A
     participant B as Web / BFF
     participant ID as Identity Service
     participant DB as Credential DB
@@ -191,25 +191,25 @@ sequenceDiagram
     B->>ID: Verify current principal + recent auth
     ID->>DB: Verify expected credential epoch + update hash
     ID->>DB: Bump auth_epoch; commit security state
-    ID->>S: Revoke sessions trong phạm vi policy
+    ID->>S: Revoke sessions within policy scope
     ID->>AS: Revoke related refresh-token families/grants
-    ID-->>B: Completed / session action theo policy
-    B-->>U: Thông báo đổi mật khẩu + trạng thái đăng xuất
-    Note over S,AS: Các mutation cần giao dịch/bù trừ + epoch gating
-    U->>B: Request bằng session B cũ
+    ID-->>B: Completed / session action per policy
+    B-->>U: Notify password changed + logout status
+    Note over S,AS: Mutations need transactions/compensation + epoch gating
+    U->>B: Request using old session B
     B->>S: Check revoked/epoch
     S-->>B: REJECT
-    B-->>U: 401 / yêu cầu đăng nhập lại
-    U->>RS: Request bằng access JWT cũ
-    RS->>RS: Signature, expiry, epoch/denylist nếu áp dụng
-    RS-->>U: 401 nếu đã revoke nhìn thấy; nếu JWT offline có thể đến exp
+    B-->>U: 401 / require re-login
+    U->>RS: Request using old access JWT
+    RS->>RS: Signature, expiry, epoch/denylist if applicable
+    RS-->>U: 401 if revocation visible; offline JWT may survive until exp
 ~~~
 
-Sơ đồ thể hiện **mục tiêu nghiệp vụ**, không cam kết một SQL transaction phân tán tự động bao trùm tất cả hệ thống. Với Identity DB, session store, AS và RS ở các dịch vụ khác nhau, cần **nguồn sự thật và quy tắc nhất quán**: epoch/version gating, outbox/invalidation, reliable retry và fail-closed.
+The diagram depicts the **business objective**, not promising a single distributed SQL transaction spanning all systems. With Identity DB, session store, AS, and RS on separate services, define a **source of truth and consistency rules**: epoch/version gating, outboxes/invalidation, reliable retries, and fail-closed enforcement.
 
-## 8. Auth epoch / session version: cách chặn phiên cũ
+## 8. Auth epoch / session version: how old sessions are blocked
 
-Một phương pháp phổ biến là giữ phiên bản trạng thái xác thực của tài khoản:
+A common technique tracks the account's authentication state version:
 
 ~~~text
 users:
@@ -230,42 +230,42 @@ password change:
 next request using old S-A:
   session.issued_auth_epoch == 12
   user.auth_epoch == 13
-  => REJECT, dù cookie session còn tồn tại
+  => REJECT, even if session cookie still exists
 ~~~
 
-**`auth_epoch` là biến thiết kế nội bộ**, không phải claim bắt buộc theo OIDC, RFC 6749 hoặc RFC 9068. Một số hệ thống dùng `token_version`, `security_stamp`, `password_changed_at` hay `not_before_for_user`. Ý tưởng là **một dấu hiệu chung để từ chối credentials phát hành trước sự kiện bảo mật**.
+**`auth_epoch` is an internal design variable**, not a mandatory claim in OIDC, RFC 6749, or RFC 9068. Systems also call it `token_version`, `security_stamp`, `password_changed_at`, or `not_before_for_user`. The idea is **a shared marker rejecting credentials issued before a security event**.
 
-### Tại sao epoch tốt hơn chỉ xóa session rows?
+### Why is an epoch better than only deleting session rows?
 
-Nếu một request bắt đầu trước khi process revoke hoàn tất, nó có thể đã đọc session từ cache. Khi kiểm tra epoch **từ nguồn đủ mới**, server có thể từ chối session cũ dù row chưa bị xóa.
+If a request starts before revocation finishes, it may have read the session from a cache. Checking the epoch **against a sufficiently fresh source** lets the server reject the old session even if the row hasn't been deleted yet.
 
-Tuy nhiên:
+However:
 
-- **Cache epoch stale** có thể tạo cửa sổ chấp nhận cũ.
-- RS verify JWT offline **không tự đọc epoch mới**.
-- Nếu cho phép giữ current session, không đơn giản tăng `issued_auth_epoch` của session cũ **mà không reauthentication/rotate session ID**.
-- **Một request đã được authorize trước khi epoch tăng** có thể đang xử lý dở; không có cơ chế thu hồi thần kỳ những side effects đã commit.
-- Version check cần diễn ra **ở bước kiểm tra authn/authz đủ gần thời điểm hành động**, đặc biệt đối với mutation nhạy cảm.
+- **Stale epoch caches** can still create an acceptance window.
+- An RS validating JWTs offline **does not automatically see the new epoch**.
+- When keeping the current session is allowed, never simply increment the old session's `issued_auth_epoch` **without reauthentication/session ID rotation**.
+- **A request authorized before the epoch bumped** may still be in flight; there is no magic undo for already-committed side effects.
+- Version checks must occur **at authn/authz checks close enough to action execution**, especially for sensitive mutations.
 
-### Epoch nên áp dụng cho đối tượng nào?
+### Which entities should have epochs?
 
-Có thể tách:
+You can separate:
 
-- **`credential_epoch`** ở account: mọi credential từ trước sự kiện bị buộc kiểm tra lại.
-- **`session_epoch`** ở từng session/device: logout một thiết bị mà không chặn thiết bị khác.
-- **`grant_version`** ở authorization grant: revoke một app hoặc refresh family.
-- **`policy_version`** ở RS: quyền/scope/object policy cập nhật theo lifecycle.
+- **`credential_epoch`** on the account: all credentials issued prior to the event must re-verify.
+- **`session_epoch`** per session/device: logs out one device without affecting others.
+- **`grant_version`** on authorization grants: revokes one app or refresh family.
+- **`policy_version`** at the RS: tracks permission/scope/object policy updates.
 
-Không phải càng nhiều version càng tốt; hãy định nghĩa **nơi tăng, nơi so sánh, thứ tự commit và TTL cache** cho từng cái.
+More versions aren't automatically better; define **where each is incremented, compared, commit-ordered, and cached**.
 
-## 9. PostgreSQL: cập nhật hash và tạo sự kiện thu hồi
+## 9. PostgreSQL: updating the hash and emitting revocation events
 
-Mô hình gợi ý để phục vụ **REVOKE_ALL**. Cấu trúc dưới đây là **pseudocode SQL PostgreSQL**, không phải migration/mẫu giao dịch đã đầy đủ các ràng buộc:
+Suggested model supporting **REVOKE_ALL**. The snippet below is **PostgreSQL SQL pseudocode**, not a complete production migration/transaction with all constraints:
 
 ~~~sql
--- Giả sử app đã reauthenticate và kiểm tra password policy.
--- :new_hash được tạo ở ứng dụng bằng password hasher tin cậy.
--- :expected_epoch được đọc từ snapshot xác thực và đối chiếu dưới lock.
+-- Assumes app already reauthenticated and verified password policy.
+-- :new_hash was computed by app using a trusted password hasher.
+-- :expected_epoch was read from auth snapshot and checked under lock.
 BEGIN;
 
 SELECT credential_epoch
@@ -273,8 +273,8 @@ FROM user_accounts
 WHERE user_id = :trusted_user_id
 FOR UPDATE;
 
--- Nếu epoch không bằng :expected_epoch, rollback và yêu cầu
--- kiểm tra lại trạng thái/thực hiện lại xác thực, không ghi đè mù.
+-- If epoch != :expected_epoch, rollback and require re-checking state
+-- / re-running authentication rather than blindly overwriting.
 UPDATE user_accounts
 SET password_hash = :new_hash,
     credential_epoch = credential_epoch + 1,
@@ -283,7 +283,7 @@ WHERE user_id = :trusted_user_id
   AND credential_epoch = :expected_epoch
 RETURNING credential_epoch;
 
--- Require exactly 1 row; nếu không ROLLBACK.
+-- Require exactly 1 row; otherwise ROLLBACK.
 UPDATE app_sessions
 SET revoked_at = CURRENT_TIMESTAMP,
     revoke_reason = 'PASSWORD_CHANGED'
@@ -305,22 +305,22 @@ VALUES
 
 COMMIT;
 
--- Worker gửi durable outbox event sau commit,
--- cập nhật RS caches/denylist và hệ thống liên quan.
+-- Worker delivers durable outbox event post-commit,
+-- updating RS caches/denylists and connected systems.
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-1. Giao dịch trên chỉ bảo đảm atomicity khi **các bảng thực sự cùng database/transaction**; AS/RS bên ngoài cần **event/outbox/retry hoặc API đồng bộ có thiết kế**.
-2. **Không gửi token response/session success trước khi commit.**
-3. User ID phải được xác định từ **verified principal**, không lấy trực tiếp từ HTTP body.
-4. Reauthentication và hash computation nên được thiết kế tránh **giữ DB lock trong thời gian Argon2/scrypt quá dài**; xác minh trước và dùng epoch/CAS + kiểm tra lại dưới lock.
-5. Mọi luồng **tạo session hoặc cấp refresh token** cũng cần ghi **đúng epoch và kiểm tra source-of-truth** để không tạo phiên epoch cũ sau khi password change commit.
-6. Nếu giữ current session, phải có **transition riêng** tạo session mới hoặc rotate ID sau reauth mạnh; không dùng query REVOKE_ALL như trên.
-7. User sessions/refresh families có thể nằm ở nhiều datastore: cần định nghĩa **failure/retry** và epoch gating để không có cửa sổ cấp token ngoài ý muốn.
-8. Nhánh lỗi phải rollback, không phát event “đổi mật khẩu thành công”.
+1. This transaction only guarantees atomicity if **the tables actually live in the same database/transaction**; external AS/RS need **events/outboxes/retries or synchronous designed APIs**.
+2. **Never send token/session success responses before commit.**
+3. User ID must come from the **verified principal**, never directly from the HTTP body.
+4. Design reauthentication and hash computation so they do not **hold DB locks across slow Argon2/scrypt hashing**; verify beforehand and re-check epoch/CAS under lock.
+5. Every flow **creating sessions or issuing refresh tokens** must also record the **exact epoch and check the source of truth** so old-epoch sessions aren't created after password change commits.
+6. If keeping the current session, use a **separate transition** creating a new session or rotating ID after strong reauth; do not run the `REVOKE_ALL` query above.
+7. User sessions/refresh families may span multiple datastores: define **failure/retry** and epoch gating to close unintended issuance windows.
+8. Error paths must roll back without emitting a "password changed" event.
 
-## 10. Race condition: đổi mật khẩu cùng lúc refresh token
+## 10. Race condition: password change racing with refresh tokens
 
 ~~~mermaid
 sequenceDiagram
@@ -335,25 +335,25 @@ sequenceDiagram
     DB-->>Web: Commit epoch 13
     Web->>AS: Revoke refresh family F7
     AS->>DB: Read family epoch/grant state
-    DB-->>AS: Epoch mismatch hoặc REVOKED
-    AS-->>App: invalid_grant, không cấp RT/AT mới
+    DB-->>AS: Epoch mismatch or REVOKED
+    AS-->>App: invalid_grant, no new RT/AT issued
 ~~~
 
-**Khó khăn:** nếu refresh token request bắt đầu **trước** password change commit, thứ tự commit và mức consistency quyết định nó có thể thành công hay không. Để có bảo đảm rõ ràng:
+**Challenge:** if a refresh token request starts **before** the password change commits, commit ordering and consistency decide whether it succeeds. For clear guarantees:
 
-- Các bước refresh và đổi mật khẩu **phải đồng thuận trên cùng credential/grant epoch hoặc khóa trạng thái**.
-- Nếu refresh commit trước password change, token vừa cấp được coi là credential thuộc epoch cũ và **phải bị policy revoke/check chặn** sau đó.
-- Nếu refresh kiểm tra epoch **sau** password change commit, request cũ phải bị từ chối.
-- Nếu refresh tạo RT mới trong region khác dựa trên cache stale, cần **strong consistency, home-region routing hoặc cơ chế fencing/version**.
-- Sự kiện revoke cần **idempotent**; xử lý lại cùng event không được tạo family mới hoặc tăng version vô hạn.
+- Refresh and password-change paths **must agree on the same credential/grant epoch or state lock**.
+- If refresh commits before password change, the newly issued token carries the old epoch and **must be blocked by subsequent revocation/policy checks**.
+- If refresh checks the epoch **after** password change commits, the stale request must be rejected.
+- If refresh mints a new RT in another region from a stale cache, you need **strong consistency, home-region routing, or fencing/versioning**.
+- Revocation events must be **idempotent**; reprocessing the same event must never spawn new families or bump versions endlessly.
 
-### Không chỉ dựa vào “xóa tất cả RT đang tồn tại”
+### Do not rely solely on "delete all existing RTs"
 
-Khi password change chạy lệnh `UPDATE refresh_families ... REVOKED`, một request refresh khác có thể tạo family/token **sau** câu lệnh cập nhật nếu không dùng epoch/binding chung. Đây là **race issuance-vs-revoke**. Quy tắc “mỗi token/session mang epoch được xác minh ở AS/RS” giúp chặn những credential bị phát dưới epoch cũ, nhưng cần **tất cả luồng phát hành** kiểm tra epoch nhất quán.
+When password change runs `UPDATE refresh_families ... REVOKED`, a concurrent refresh request could create a family/token **after** that update if there is no shared epoch/binding. This is an **issuance-vs-revocation race**. Enforcing "every token/session carries an epoch verified at AS/RS" blocks old-epoch credentials, provided **all issuance paths** check the epoch consistently.
 
-## 11. Java 17: policy quyết định logout sau đổi mật khẩu
+## 11. Java 17: policy deciding logout after password change
 
-Đoạn Java chuẩn JDK minh họa **decision model**; nó không tự cập nhật password DB, không gọi AS và không thay Spring Security. Mục tiêu là **biểu diễn chính sách rõ ràng** để test.
+Standard-JDK Java snippet illustrating a **decision model**; it does not update the password DB, call an AS, or replace Spring Security. Its goal is **expressing policy explicitly** for testing.
 
 ~~~java
 import java.util.Objects;
@@ -406,11 +406,11 @@ public final class PasswordChangeLogoutPolicy {
             );
         }
 
-        // Chỉ áp dụng nếu current session đã được reauthenticate.
+        // Only applies if the current session was recently reauthenticated.
         return new Decision(
                 SessionAction.KEEP_REAUTHENTICATED_CURRENT_REVOKE_OTHERS,
                 true,  // Revoke old families; issue new under new epoch.
-                false, // Current session có thể tiếp tục SAU rotate/rebind.
+                false, // Current session can continue AFTER rotate/rebind.
                 true
         );
     }
@@ -428,26 +428,26 @@ public final class PasswordChangeLogoutPolicy {
 }
 ~~~
 
-**Không lấy `recentStrongReauthentication` hoặc `highRisk` từ boolean user tự gửi**. Các tín hiệu phải do authentication/risk subsystem tin cậy đánh giá từ session và sự kiện bảo mật. `revokeRefreshFamilies=true` ở nhánh giữ current có nghĩa **các family cũ** bị revoke; nếu cần current session dùng API tiếp, backend phải tạo **credential/session mới dưới epoch mới** theo flow đã xác thực, không khôi phục RT đã revoked.
+**Never accept `recentStrongReauthentication` or `highRisk` from user-supplied booleans**. Those signals must be evaluated by trusted authentication/risk subsystems from session and security events. `revokeRefreshFamilies=true` on the keep-current branch means **old families** are revoked; if the current session needs continued API access, the backend must issue **new credentials/sessions under the new epoch** via an authenticated flow, never reviving revoked RTs.
 
-### Cần kiểm thử policy
+### Policy test cases
 
-- `RECOVERY_RESET` luôn REVOKE_ALL trong chính sách ví dụ.
-- `SELF_SERVICE_CHANGE` chỉ KEEP_CURRENT khi reauthentication mới, current session xác minh được và không high-risk.
-- Nếu session hiện tại bị nghi chiếm, REVOKE_ALL kể cả user đã đăng nhập lâu trước đó.
-- Không để client request override kết quả chính sách bằng `keepAllSessions=true`.
+- `RECOVERY_RESET` always returns `REVOKE_ALL` in the sample policy.
+- `SELF_SERVICE_CHANGE` only returns `KEEP_CURRENT` with fresh reauthentication, a verified current session, and low risk.
+- If the current session is suspected compromised, `REVOKE_ALL` even if the user logged in recently.
+- Never allow client requests to override policy outcomes with `keepAllSessions=true`.
 
-## 12. Session invalidation thực tế tại web backend
+## 12. Practical session invalidation in web backends
 
-Chỉ xóa cookie trên browser A **không logout browser B**. Hệ thống phải:
+Clearing the cookie in browser A **does not log out browser B**. The system must:
 
-1. Đánh dấu session **REVOKED** trong session repository đáng tin hoặc tăng credential/session epoch được check mỗi request.
-2. Nếu policy giữ current session, **rotate session ID** và tạo context theo epoch mới sau recent authentication.
-3. Nếu policy REVOKE_ALL, vô hiệu cả current session, xóa cookie trên response browser đang xử lý và yêu cầu login mới.
-4. Với các browser khác, không thể đẩy `Set-Cookie` trực tiếp đến browser đang offline; **server-side session revocation** khiến cookie cũ vô dụng khi được gửi lại.
-5. Nếu dùng sticky sessions, Redis/shared session store hoặc nhiều app instances, mọi instance cần nhìn cùng revocation status.
+1. Mark sessions **REVOKED** in a trusted session repository or bump a credential/session epoch checked per request.
+2. If policy retains the current session, **rotate the session ID** and create a context under the new epoch after recent authentication.
+3. If policy is `REVOKE_ALL`, invalidate the current session too, clear the cookie in the responding browser, and require a fresh login.
+4. For other browsers, you cannot push `Set-Cookie` directly to offline browsers; **server-side session revocation** renders old cookies useless when presented later.
+5. With sticky sessions, Redis/shared session stores, or multiple app instances, every instance must see the same revocation status.
 
-Ví dụ HTTP response minh họa khi buộc current browser logout:
+Illustrative HTTP response forcing the current browser to log out:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -461,56 +461,56 @@ Set-Cookie: __Host-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 }
 ~~~
 
-**Set-Cookie không thu hồi các phiên khác.** Cookie name/domain/path phải khớp cấu hình thực tế. Prefix `__Host-` có yêu cầu riêng (Secure, Path=/ và không có Domain); cookie trên chỉ là minh họa. Response thành công phải được gửi **sau** khi trạng thái server-side đã commit an toàn.
+**`Set-Cookie` does not revoke other sessions.** Cookie name/domain/path must match actual configuration. The `__Host-` prefix carries specific rules (Secure, Path=/, no Domain); the cookie above is illustrative. Success responses must be sent **after** server-side state commits safely.
 
-### Spring Security servlet cần gì?
+### What does Spring Security servlet require?
 
-Với Spring Security/Spring Session:
+With Spring Security/Spring Session:
 
-- Dùng session repository hoặc SessionRegistry tương ứng với deployment để revoke session ID theo account; **một in-memory registry ở một JVM không đủ cho cluster**.
-- Với logout current session, `SecurityContextLogoutHandler` có thể clear security context và invalidate HttpSession; nó **không tự revoke RT family ở AS**.
-- Với session version, thêm filter/authorization hook đọc **trusted auth epoch** và so với epoch gắn với principal/session; đừng chỉ check một lần lúc login.
-- Password change không tự đồng nghĩa framework gọi logout của mọi thiết bị. Cần orchestration theo policy.
-- Cấu hình session fixation protection, CSRF, logout response và transactional event delivery đúng phiên bản framework đang dùng.
+- Use a session repository or `SessionRegistry` suitable for your deployment to revoke session IDs by account; **an in-memory registry in one JVM is insufficient for a cluster**.
+- For current-session logout, `SecurityContextLogoutHandler` clears the security context and invalidates `HttpSession`; it **does not automatically revoke RT families at the AS**.
+- For session versioning, add a filter/authorization hook reading the **trusted auth epoch** and comparing it to the principal/session epoch; do not check only once at login.
+- Password change does not automatically make the framework log out all devices. Orchestration per policy is required.
+- Configure session fixation protection, CSRF, logout responses, and transactional event delivery per your framework version.
 
-**Ví dụ cấu hình không thay thế việc xác minh các thao tác revoke của hệ thống cụ thể.**
+**Sample configurations do not replace verifying the exact revocation actions of your system.**
 
-## 13. Refresh-token families: thu hồi đúng chuỗi quyền
+## 13. Refresh-token families: revoking the right authorization chain
 
-Khi một ứng dụng dùng refresh-token rotation:
+When an app uses refresh-token rotation:
 
 ~~~text
 Grant G-A, device A:
     RT0 -> RT1 -> RT2 (current tip)
 
-Password change / reset với policy revoke G-A:
+Password change / reset with policy revoking G-A:
     family G-A status = REVOKED
-    RT2 không thể đổi access token mới
-    RT0/RT1 đã USED vẫn bị từ chối
+    RT2 cannot exchange for a new access token
+    Already USED RT0/RT1 remain rejected
 
-Lần thử refresh tiếp:
+Next refresh attempt:
     POST /token refresh_token=RT2
-    => invalid_grant (hoặc error theo AS profile)
+    => invalid_grant (or error per AS profile)
 ~~~
 
-**Không chỉ revoke RT0 hoặc xóa RT khỏi local storage**. AS phải biết **family/grant** đã bị revoke và không cho active tip tiếp tục rotate.
+**Do not merely revoke RT0 or delete RTs from local storage**. The AS must know the **family/grant** is revoked and block the active tip from rotating further.
 
-### Khi có nhiều family
+### When multiple families exist
 
-- Logout this device: có thể chỉ revoke family gắn session/device đó.
-- Password reset high-risk: thường cần revoke **mọi family nằm trong security scope**.
-- Đổi mật khẩu tự nguyện với KEEP_CURRENT: revoke family cũ, tạo family mới sau recent authentication nếu policy cho phép.
-- OAuth client bên thứ ba: cân nhắc sự khác biệt giữa **existing user sessions** và **consent/grant của third-party clients**, thông báo rõ scope revoke.
+- Logout this device: can revoke only the family tied to that session/device.
+- High-risk password reset: normally needs revoking **all families inside the security scope**.
+- Voluntary password change with `KEEP_CURRENT`: revoke old families, create a new family after recent authentication if policy permits.
+- Third-party OAuth clients: distinguish **existing user sessions** from **third-party client consent/grants**, communicating revocation scope clearly.
 
-Đừng suy **mọi `invalid_grant` đều là reuse attack**. Sau đổi mật khẩu, `invalid_grant` có thể là hệ quả của **policy-triggered revocation**; audit cần reason `PASSWORD_CHANGED`, không cáo buộc attacker.
+Never assume **every `invalid_grant` is a reuse attack**. After password change, `invalid_grant` can result from **policy-triggered revocation**; audits should record reason `PASSWORD_CHANGED` rather than falsely blaming an attacker.
 
-### Tương tác với refresh token rotation
+### Interaction with refresh token rotation
 
-Nếu app vẫn cố refresh một RT đã bị revoke, AS từ chối. Nếu cùng lúc có duplicate refresh của token USED, AS có thể phát hiện reuse; việc family đã bị revoke vì password change cần được xử lý idempotent, không tạo spam alert hay revoke ngẫu nhiên family khác.
+If an app tries refreshing an already-revoked RT, the AS rejects it. If a duplicate refresh of a USED token happens concurrently, the AS may trigger reuse detection; a family already revoked for password change should be handled idempotently without spamming alerts or accidentally revoking unrelated families.
 
-## 14. RFC 7009: endpoint revoke token không phải “đăng xuất tất cả”
+## 14. RFC 7009: token revocation endpoint is not "log out everywhere"
 
-OAuth Token Revocation (RFC 7009) cho phép client được phép yêu cầu AS vô hiệu token:
+OAuth Token Revocation (RFC 7009) lets authorized clients ask the AS to invalidate a token:
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -521,51 +521,51 @@ Authorization: Basic <CONFIDENTIAL_CLIENT_CREDENTIALS>
 token=<REFRESH_TOKEN>&token_type_hint=refresh_token
 ~~~
 
-**Ý nghĩa chính:**
+**Key semantics:**
 
-- Request phải qua HTTPS và client authentication/authorization đúng registration.
-- `token_type_hint` chỉ là **gợi ý**, không là bằng chứng loại credential.
-- Response `HTTP 200` có thể được trả ngay cả khi token không tồn tại/đã invalid, để tránh token enumeration.
-- Nếu revoke **refresh token** và AS hỗ trợ revoke access tokens, RFC 7009 **SHOULD** vô hiệu hóa các access token dựa trên cùng authorization grant.
-- Nếu revoke **access token**, AS **MAY** thu hồi refresh token liên quan.
-- **Không có tham số chuẩn RFC 7009 `logout_all_devices=true` hay `revoke_family=true`**.
+- Request must use HTTPS and client authentication/authorization per registration.
+- `token_type_hint` is only a **hint**, not proof of credential type.
+- `HTTP 200` may be returned even for non-existent/invalid tokens, preventing token enumeration.
+- When revoking a **refresh token** and the AS supports access token revocation, RFC 7009 **SHOULD** invalidate access tokens tied to the same authorization grant.
+- When revoking an **access token**, the AS **MAY** revoke related refresh tokens.
+- **There are no standard RFC 7009 `logout_all_devices=true` or `revoke_family=true` parameters**.
 
-Khi event là đổi/reset mật khẩu, Identity Service/AS có thể cần **admin/internal privileged grant-revocation API** hoặc update source of truth để revoke **nhiều family**. Gửi `/revoke` cho **một RT** không chứng minh mọi thiết bị đã logout; phải hiểu provider contract.
+On password change/reset, the Identity Service/AS may need an **admin/internal privileged grant-revocation API** or source-of-truth update to revoke **multiple families**. Calling `/revoke` for **one RT** does not prove all devices logged out; understand your provider's contract.
 
-## 15. Access token đã phát hành: JWT offline là giới hạn lớn
+## 15. Issued access tokens: offline JWT is a major limitation
 
-Giả sử RT family của mobile đã bị revoke lúc **10:05**, nhưng access JWT `AT-42` được ký lúc **10:00** có `exp=10:10`. Orders API chỉ verify JWT signature, `iss`, `aud`, `scope`, `exp` offline.
+Suppose the mobile RT family was revoked at **10:05**, yet access JWT `AT-42` signed at **10:00** has `exp=10:10`. Orders API verifies JWT signature, `iss`, `aud`, `scope`, and `exp` offline.
 
 ~~~text
-10:00  AS cấp AT-42 và RT-family F42
-10:05  User reset password; AS revoke F42
-10:06  Client cầm AT-42 gọi Orders API
-       JWT signature vẫn đúng
-       JWT chưa exp
-       RS không tra revocation/credential epoch
-       => AT-42 có thể vẫn được chấp nhận
-10:10  AT-42 hết hạn
-       => RS phải từ chối
+10:00  AS issues AT-42 and RT-family F42
+10:05  User resets password; AS revokes F42
+10:06  Client calls Orders API with AT-42
+       JWT signature is still valid
+       JWT has not hit exp
+       RS does not look up revocation/credential epoch
+       => AT-42 may still be accepted
+10:10  AT-42 expires
+       => RS must reject
 ~~~
 
-**Không nên tuyên bố “sau đổi mật khẩu mọi API bị ngắt ngay”** nếu API dựa JWT offline và không có revoke signal/denylist/epoch check.
+**Never promise "all API access stops immediately after password change"** if APIs rely on offline JWTs without revocation signals/denylists/epoch checks.
 
-### Các chiến lược để RS biết access token cần bị chặn
+### Strategies for RSs to block access tokens early
 
-| Kiến trúc AT | Mức chặn sau password change | Trade-off |
+| AT architecture | Blocking speed after password change | Trade-off |
 |---|---|---|
-| **Opaque AT + introspection mỗi request** | AS có thể trả `active:false` ngay khi policy revoke đã commit | Phụ thuộc AS, latency và fail-closed |
-| **Introspection + cache** | Chặn sau cache expiry hoặc invalidation signal | Cửa sổ stale cached `active:true` |
-| **JWT offline, TTL ngắn** | Chỉ đảm bảo khi `exp` đến, trừ cơ chế bổ sung | Ít dependency nhưng không immediate revoke |
-| **JWT + `auth_epoch`/version check tại RS** | Chặn khi RS nhận epoch mới/tra source-of-truth | Thêm consistency/read/caching |
-| **JWT + grant/family denylist** | RS kiểm tra token `jti`/grant reference đã revoke | Cần denylist retention và propagation |
-| **Revocation event tới RS caches** | Chặn sau reliable delivery/invalidation | Phải xử lý mất event, ordering, retry |
+| **Opaque AT + per-request introspection** | AS can return `active:false` as soon as policy revoke commits | AS dependency, latency, fail-closed risk |
+| **Introspection + cache** | Blocked once cache expires or invalidation signal arrives | Stale cached `active:true` window |
+| **Offline JWT, short TTL** | Guaranteed only at `exp` unless supplemented | Fewer dependencies, not immediate revoke |
+| **JWT + `auth_epoch`/version check at RS** | Blocked once RS sees new epoch/queries source of truth | Extra consistency/reads/caching |
+| **JWT + grant/family denylist** | RS checks revoked token `jti`/grant ref | Needs denylist retention and propagation |
+| **Revocation events to RS caches** | Blocked after reliable delivery/invalidation | Must handle lost events, ordering, retries |
 
-Với tài nguyên cực nhạy cảm, cần policy **không cache lâu** hoặc kiểm tra trạng thái gần thời điểm request; phải công bố **revocation visibility SLA** và test thực tế. JWT signature verification **không được bỏ qua** chỉ vì RS bổ sung epoch/denylist.
+For ultra-sensitive resources, enforce **short or zero caching** or state checks close to request time; publish your **revocation visibility SLA** and test it in reality. JWT signature verification **must never be skipped** just because the RS added epoch/denylist checks.
 
-## 16. Epoch trên JWT: dấu mốc không tự thu hồi nếu RS không kiểm tra
+## 16. Epoch in JWTs: a marker does not self-revoke if the RS ignores it
 
-Một hệ thống có thể đưa `cred_ver` (private claim) vào access token:
+A system may embed `cred_ver` (private claim) in access tokens:
 
 ~~~json
 {
@@ -579,32 +579,32 @@ Một hệ thống có thể đưa `cred_ver` (private claim) vào access token:
 }
 ~~~
 
-**JSON trên là payload minh họa, không phải JWT đã ký.** `cred_ver` không phải claim bắt buộc trong RFC 7519/9068. Chỉ thêm nó nếu AS/RS cùng hiểu contract và RS validate token chữ ký/usage chuẩn.
+**The JSON above is an illustrative payload, not a signed JWT.** `cred_ver` is not a standard required claim in RFC 7519/9068. Add it only if AS/RS share the contract and the RS validates signatures/usage properly.
 
-### Quyết định tại RS
+### Decision at the RS
 
 ~~~text
 1. Verify JWT signature, allowed alg, typ/profile, iss, aud, exp/nbf.
 2. Require token purpose = access_token.
-3. Read token.cred_ver (nếu là contract bắt buộc).
-4. Get trusted currentCredentialEpoch(user_id, issuer) = 13.
+3. Read token.cred_ver (if mandatory in contract).
+4. Fetch trusted currentCredentialEpoch(user_id, issuer) = 13.
 5. Compare:
        token.cred_ver = 12
        currentCredentialEpoch = 13
        => Reject.
-6. Nếu phiên bản khớp:
-       kiểm tra scope, tenant, object permissions, sender proof.
+6. If versions match:
+       check scope, tenant, object permissions, sender proof.
 ~~~
 
-**Không nhận `currentCredentialEpoch` từ HTTP header do client cung cấp.** RS cần nguồn tin cậy từ AS/identity service hoặc cache có invalidation/TTL đủ chặt. Nếu cache current epoch ở 12 quá lâu, token cũ vẫn có thể lọt.
+**Never accept `currentCredentialEpoch` from client-supplied HTTP headers.** The RS needs a trusted source from the AS/identity service or a cache with tight invalidation/TTL. Caching the current epoch at 12 for too long lets old tokens slip through.
 
-### `password_changed_at` thay epoch có được không?
+### Can `password_changed_at` replace an epoch?
 
-Có thể sử dụng mốc `password_changed_at` và so với `iat` của token/session, nhưng phải xử lý **độ phân giải timestamp, clock skew, equality boundary, batch issuance, các sự kiện cùng giây và hệ phân tán**. **Monotonic integer epoch/version** thường dễ so sánh và kiểm toán hơn; vẫn phải giải quyết consistency.
+You can compare `password_changed_at` against token/session `iat`, yet must handle **timestamp resolution, clock skew, equality boundaries, batch issuance, same-second events, and distributed clocks**. **Monotonic integer epochs/versions** are generally cleaner to compare and audit, while still requiring consistency management.
 
-## 17. Opaque token, introspection và response active=false
+## 17. Opaque tokens, introspection, and `active=false` responses
 
-Với opaque access token, RS thường gọi AS qua RFC 7662:
+With opaque access tokens, the RS usually queries the AS via RFC 7662:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -615,7 +615,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-Nếu AS đã revoke token/grant theo password change:
+If the AS revoked the token/grant on password change:
 
 ~~~json
 {
@@ -623,7 +623,7 @@ Nếu AS đã revoke token/grant theo password change:
 }
 ~~~
 
-Đối với token còn active trong context RS được phép introspect:
+For an active token the RS is permitted to introspect:
 
 ~~~json
 {
@@ -636,13 +636,13 @@ Nếu AS đã revoke token/grant theo password change:
 }
 ~~~
 
-**`active:false`** có thể do revoked, expired, unknown hoặc RS không được phép xem token; response này nên tối giản. **`active:true` không tự authorize object**: RS còn phải kiểm tra purpose, issuer, audience, scope, exp và object/tenant ACL.
+**`active:false`** may indicate revoked, expired, unknown, or unauthorized inspection; keep this response minimal. **`active:true` does not automatically authorize objects**: the RS must still check purpose, issuer, audience, scope, `exp`, and object/tenant ACLs.
 
-Khi AS unreachable/HTTP 5xx hoặc RS client credentials sai, RS không có một verdict đáng tin; phải **fail closed**, không ép lỗi mạng thành `active:true`. Nếu RS cache introspection, password change không nhất thiết được thấy ngay — phụ thuộc **TTL/invalidation**.
+When the AS is unreachable/returns 5xx or RS client credentials fail, the RS lacks a trusted verdict and must **fail closed**, never turning network errors into `active:true`. If the RS caches introspection, password changes are not necessarily visible immediately—it depends on **TTL/invalidation**.
 
-## 18. OIDC/SAML/SSO: đổi mật khẩu ở một nơi không logout mọi RP
+## 18. OIDC/SAML/SSO: changing password in one place does not log out every RP
 
-Trong hệ thống federated, có ít nhất ba tầng phiên:
+In federated systems, at least three session tiers exist:
 
 ~~~text
 Identity Provider / OpenID Provider
@@ -655,80 +655,80 @@ Identity Provider / OpenID Provider
         +-- Native client local state + OAuth tokens
 ~~~
 
-Nếu user đổi mật khẩu ở **OP**, các RP có thể **vẫn giữ local session** cho tới khi nhận logout event hoặc áp dụng expiry/policy. Nếu user đổi mật khẩu chỉ trong **RP-A** (một mật khẩu nội bộ), OP và RP-B **không tự biết**.
+If the user changes their password at the **OP**, RPs may **keep their local sessions** until they receive a logout event or hit expiry/policy. If the user changes a local password only inside **RP-A**, OP and RP-B **do not automatically know**.
 
-### Các cơ chế OIDC liên quan
+### Relevant OIDC mechanisms
 
-| Cơ chế | Ai khởi phát/nhận? | Được giải quyết | Không tự giải quyết |
+| Mechanism | Who initiates/receives? | What it solves | What it does not auto-solve |
 |---|---|---|---|
-| **RP-Initiated Logout** | RP chuyển browser đến OP end-session endpoint được hỗ trợ | Yêu cầu kết thúc OP session theo profile | Không mặc định revoke mọi OAuth RT/AT |
-| **OIDC Back-Channel Logout** | OP gửi **signed Logout Token** đến RP đã đăng ký | RP vô hiệu local session tương ứng theo `sid`/`sub` và policy | Không tự khiến mọi RS chặn JWT AT |
-| **OIDC Front-Channel Logout** | OP dùng browser để phát logout tới RP | Có thể hỗ trợ các session khi user agent hoạt động | Phụ thuộc browser/privacy/cookie restrictions, không nên là tín hiệu bảo mật duy nhất |
-| **OP Global Session Policy** | OP/IdP sau password change | Kết thúc SSO sessions/phát sự kiện theo cấu hình | Không tự thay local app sessions nếu RP không xử lý |
-| **OAuth Revocation / AS grant policy** | AS/client/internal security service | Vô hiệu RT families/grants/AT theo AS policy | Không tự gửi `Set-Cookie` để xóa cookie RP |
+| **RP-Initiated Logout** | RP sends browser to supported OP end-session endpoint | Requests ending OP session per profile | Does not automatically revoke all OAuth RT/ATs |
+| **OIDC Back-Channel Logout** | OP sends **signed Logout Token** to registered RP | RP invalidates matching local sessions per `sid`/`sub` and policy | Does not automatically make every RS block JWT ATs |
+| **OIDC Front-Channel Logout** | OP uses browser to send logout to RPs | Can reach sessions while user agent is active | Subject to browser/privacy/cookie restrictions; never sole security signal |
+| **OP Global Session Policy** | OP/IdP post password change | Ends SSO sessions/emits events per config | Does not replace RP local sessions if RP ignores it |
+| **OAuth Revocation / AS grant policy** | AS/client/internal security service | Invalidates RT families/grants/ATs per AS policy | Does not send `Set-Cookie` to delete RP cookies |
 
-**Đừng coi `end_session_endpoint` là nút “revoke tất cả refresh tokens của user”**; profile logout và token revocation là hai khái niệm khác nhau.
+**Never treat `end_session_endpoint` as a "revoke all user refresh tokens" button**; logout profiles and token revocation are distinct concepts.
 
-### Bảo mật Back-Channel Logout Token
+### Back-Channel Logout Token security
 
-Một Logout Token là **JWT thông báo sự kiện logout**, không phải access token/ID token. RP phải kiểm tra chữ ký, `iss`, `aud`, `iat`, `jti`, `events` và `sid`/`sub` theo spec; có ràng buộc `nonce` không được xuất hiện. Không chỉ parse JSON rồi xóa bất kỳ session ID mà attacker tự đặt.
+A Logout Token is a **logout event notification JWT**, not an access token or ID token. The RP must verify signature, `iss`, `aud`, `iat`, `jti`, `events`, and `sid`/`sub` per spec, enforcing the rule that `nonce` must not appear. Never simply parse JSON and delete any attacker-supplied session ID.
 
-Nếu OP gửi logout event với một `sid`, RP phải định vị **đúng session của OP/subject/issuer tương ứng**. Nếu event không thể tới RP đang offline, cần retry/reconciliation/expiry policy. **Back-channel logout không thay kiểm tra auth epoch trên API token**.
+If the OP sends a logout event with an `sid`, the RP must locate the **exact matching OP/subject/issuer session**. If an event cannot reach an offline RP, retry/reconciliation/expiry policies are needed. **Back-channel logout does not replace checking auth epochs on API tokens**.
 
-## 19. Hủy giao dịch đang chờ và chống “đăng nhập lại từ flow cũ”
+## 19. Cancelling pending transactions and preventing "re-login from old flows"
 
-Ngay sau password change/recovery reset, còn có thể tồn tại:
+Right after a password change/recovery reset, the following may still be in flight:
 
-- Authorization Code + PKCE đang pending, chưa nhận callback.
-- OIDC authorization request từ một RP khác đang chờ user approve.
-- Device Authorization Grant có `device_code`/`user_code` pending.
-- Password reset link hoặc MFA/recovery challenge cũ chưa hết hạn.
-- OAuth consent/grant request khởi tạo dưới OP session cũ.
+- Pending Authorization Code + PKCE awaiting callback.
+- OIDC authorization request from another RP waiting for user approval.
+- Device Authorization Grant with pending `device_code`/`user_code`.
+- Old unexpired password reset links or MFA/recovery challenges.
+- OAuth consent/grant requests started under the old OP session.
 
-Nếu policy yêu cầu **revoke all old sessions**, cần xác định các pending flow này có thể hoàn tất **sau** password change hay không:
+If policy demands **revoking all old sessions**, decide whether these pending flows can finish **after** the password change:
 
-1. Gắn authorization transaction với **auth epoch/session context** lúc bắt đầu.
-2. Khi AS phát token hoặc xử lý callback, kiểm tra **source-of-truth state** và **recent authentication** theo policy.
-3. Nếu session đã revoked/epoch cũ, **không dùng code/PKCE verifier cũ** để bỏ qua bước đăng nhập mới; fail/restart flow thích hợp.
-4. Hủy device authorizations pending khi phù hợp; device code không biến thành RT.
-5. Invalidate recovery links/challenges đã dùng hoặc không còn hợp lệ sau password change.
-6. Với OIDC, RP kiểm tra `state`, `nonce`, issuer, ID token và freshness (`auth_time`/`max_age` nếu policy yêu cầu).
+1. Bind authorization transactions to the **auth epoch/session context** at start.
+2. When the AS issues tokens or processes callbacks, check **source-of-truth state** and **recent authentication** per policy.
+3. If the session is revoked/old-epoch, **never use old codes/PKCE verifiers** to bypass fresh login; fail/restart the flow cleanly.
+4. Cancel pending device authorizations where appropriate; device codes must not convert into RTs.
+5. Invalidate used recovery links/challenges or those rendered obsolete by password change.
+6. With OIDC, RPs check `state`, `nonce`, issuer, ID token, and freshness (`auth_time`/`max_age` if required by policy).
 
-**Authorization code phát hành hợp lệ trước một password change** không được mặc định được token endpoint trao đổi sau sự kiện nếu policy quy định phải dừng mọi phiên cũ; AS phải có check grant/epoch thích hợp khi exchange.
+**An Authorization code validly issued before a password change** must not be exchanged by the token endpoint afterward if policy dictates stopping all old sessions; the AS needs state/epoch checks at code exchange too.
 
-## 20. Thứ tự commit, outbox và hiệu lực “đăng xuất”
+## 20. Commit ordering, outboxes, and effective "logout"
 
-Vì Identity DB, AS, session store và RS có thể thuộc các service khác nhau, không có một lệnh SQL phủ lên toàn bộ mà tự an toàn.
+Because Identity DB, AS, session store, and RS can live in separate services, no single SQL statement safely covers everything.
 
 ~~~mermaid
 flowchart TD
     A["Validate reauthentication + password policy"] --> B["Update password hash + bump auth epoch"]
     B --> C["Commit credential + durable revoke intent"]
-    C --> D["Revoke sessions / RT family ở source of truth"]
-    C --> E["Outbox event tới AS/RS/OP tích hợp"]
-    D --> F["Reject old sessions và refresh requests"]
+    C --> D["Revoke sessions / RT family at source of truth"]
+    C --> E["Outbox event to integrated AS/RS/OP"]
+    D --> F["Reject old sessions and refresh requests"]
     E --> G["Invalidate RS denylist/epoch cache"]
-    F --> H{"Security state đạt policy trước khi báo success?"}
+    F --> H{"Security state satisfies policy before reporting success?"}
     G --> H
-    H -->|"Có"| OK["Response success + clear/rotate current session"]
-    H -->|"Chưa"| W["Fail closed cho credential cũ; retry/reconcile và báo trạng thái phù hợp"]
+    H -->|"Yes"| OK["Response success + clear/rotate current session"]
+    H -->|"Not yet"| W["Fail closed for old credentials; retry/reconcile and report true status"]
 ~~~
 
-### Vì sao cần nguồn sự thật?
+### Why is a source of truth needed?
 
-Nếu bước cập nhật mật khẩu thành công nhưng lệnh thu hồi family ở AS thất bại, client **không thể tuyên bố tất cả thiết bị đã đăng xuất ngay**. Một thiết kế thực tế có thể:
+If updating the password succeeds while family revocation at the AS fails, the client **cannot claim all devices were logged out immediately**. A practical design can:
 
-- Commit **credential epoch + durable security event** đồng thời tại source of truth.
-- **Bắt mọi phiên/refresh/token issuance liên quan kiểm tra epoch** trước khi phục vụ, kể cả khi event fan-out chậm.
-- Đánh dấu trạng thái **PENDING_REVOCATION** và retry tác vụ idempotent; làm rõ user-facing guarantee.
-- Giám sát event delivery, cache invalidation, retry exhaustion và security SLA.
-- Với hệ thống có yêu cầu cao, dùng source-of-truth auth decision ở đường critical path hoặc một cơ chế fencing tương đương.
+- Commit **credential epoch + durable security event** together at the source of truth.
+- **Require all related sessions/refreshes/token issuances to check the epoch** before serving, even if event fan-out lags.
+- Mark **`PENDING_REVOCATION`** and retry idempotently; state user-facing guarantees truthfully.
+- Monitor event delivery, cache invalidation, retry exhaustion, and security SLAs.
+- For high-assurance systems, put source-of-truth auth decisions on the critical path or use an equivalent fencing mechanism.
 
-**Không được** lấy việc gửi một message queue event thành công làm bằng chứng mọi RS/AS instances đã áp dụng thay đổi. Với các JWT RS hoàn toàn offline, cần công bố **cửa sổ còn hiệu lực tới exp** nếu không có kênh khác.
+**Never** treat successfully enqueueing a message queue event as proof that all RS/AS instances applied the change. For completely offline JWT RSs, disclose the **remaining `exp` validity window** when no other channel exists.
 
-## 21. Các response HTTP và UX cần rõ ràng
+## 21. Clear HTTP responses and UX
 
-### Sau change password thành công, giữ current session
+### After successful password change, keeping current session
 
 ~~~json
 {
@@ -740,69 +740,69 @@ Nếu bước cập nhật mật khẩu thành công nhưng lệnh thu hồi fam
 }
 ~~~
 
-Chỉ trả các giá trị trên **nếu backend thực sự biết policy/action đã hoàn tất hoặc trạng thái được định nghĩa rõ**. Không lộ session IDs, token values, internal admin endpoints hay vị trí thiết bị không cần thiết.
+Return these fields **only when the backend truly knows the policy/action completed or has well-defined statuses**. Never expose session IDs, token values, internal admin endpoints, or unnecessary device locations.
 
-### Sau password reset, bắt buộc đăng nhập lại
+### After password reset, forcing re-login
 
 ~~~json
 {
   "password_changed": true,
   "session_action": "REAUTHENTICATION_REQUIRED",
   "other_sessions_revoked": true,
-  "message": "Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại."
+  "message": "Your password has been updated. Please sign in again."
 }
 ~~~
 
-Cần tránh:
+Avoid:
 
-- Trả **200 success** rồi thực tế không revoke RT và không có epoch check.
-- Bắt user đăng nhập lại nhưng **bản sao RT bị đánh cắp** vẫn refresh được.
-- Hiển thị “Đã đăng xuất trên mọi thiết bị ngay lập tức” khi JWT offline có thể sống đến `exp`.
-- Tự động gửi mật khẩu mới qua email hoặc push notification.
-- Báo nguyên nhân quá chi tiết trong recovery flow có thể giúp liệt kê tài khoản.
+- Returning **200 success** without actually revoking RTs or checking epochs.
+- Forcing the user to log back in while **a stolen RT copy** can still refresh.
+- Displaying "Logged out on all devices immediately" when offline JWTs survive until `exp`.
+- Emailing or push-notifying the new password automatically.
+- Revealing overly detailed reasons in recovery flows that facilitate account enumeration.
 
-### Thông báo security event
+### Security event notifications
 
-Sau khi đổi mật khẩu, nên gửi **thông báo out-of-band** tới kênh liên hệ đã xác minh, với thời điểm và hướng dẫn báo cáo nếu không phải user chủ động thực hiện. Không đưa mật khẩu/token/reset link bí mật vào thông báo. Nếu email cũng bị attacker kiểm soát, cần thêm cơ chế giám sát và recovery đáng tin; notification không thay revocation.
+After password change, send an **out-of-band notification** to a verified contact channel with the timestamp and instructions to report if unintended. Never include passwords/tokens/secret reset links in notifications. If email itself may be attacker-controlled, add trustworthy monitoring and recovery controls; notifications do not replace revocation.
 
-## 22. Case study: user đổi mật khẩu giữa hai thiết bị và một API JWT
+## 22. Case study: user changes password across two devices and a JWT API
 
-Giả sử:
+Suppose:
 
-- User `U42` có browser Chrome **A**, mobile **B** và browser Firefox **C**.
-- Credential epoch lúc đầu = **12**.
-- Access JWT được AS cấp có TTL **10 phút**.
-- Chính sách của sản phẩm sau **self-service change** là **KEEP_CURRENT_REVOKE_OTHERS** chỉ khi A vừa reauthenticate bằng phương thức mạnh.
-- Orders API dùng JWT offline nhưng có **denylist/epoch event** nhận với độ trễ vận hành (không phải bảo đảm tức thì).
+- User `U42` has Chrome browser **A**, mobile **B**, and Firefox browser **C**.
+- Initial credential epoch = **12**.
+- AS-issued Access JWT has a **10-minute** TTL.
+- Product policy after **self-service change** is **KEEP_CURRENT_REVOKE_OTHERS** only when A just reauthenticated strongly.
+- Orders API uses offline JWTs yet receives **denylist/epoch events** with operational lag (not instant guarantee).
 
-### Dòng thời gian giả định
+### Hypothetical timeline
 
-| UTC | Diễn biến | Hệ quả |
+| UTC | Event | Consequence |
 |---|---|---|
-| **10:00:00** | B có access token AT-B, `exp=10:10`, `cred_ver=12` | B gọi API được trước sự kiện |
-| **10:03:00** | A reauthenticate và gửi đổi mật khẩu | Backend xác định principal và risk |
-| **10:03:01** | DB commit hash mới + epoch **13** | Hash cũ không được dùng cho login mới |
-| **10:03:02** | AS/session service revoke các session/family cũ; tạo session mới cho A theo policy | B/C không refresh được và cookie phiên cũ bị từ chối |
-| **10:03:04** | B gửi RT cũ tới `/token` | AS trả `invalid_grant` |
-| **10:03:05** | B gửi AT-B tới Orders API JWT offline | **Có thể vẫn thành công nếu RS chưa biết revoke** |
-| **10:03:20** | RS nhận denylist/epoch event cho U42 | AT-B bị chặn nếu RS enforce event/epoch |
-| **10:10:00** | AT-B hết hạn theo `exp` | JWT offline phải bị từ chối dù không nhận event |
+| **10:00:00** | B holds access token AT-B, `exp=10:10`, `cred_ver=12` | B can call API before event |
+| **10:03:00** | A reauthenticates and submits password change | Backend verifies principal and risk |
+| **10:03:01** | DB commits new hash + epoch **13** | Old hash rejected on new logins |
+| **10:03:02** | AS/session service revokes old sessions/families; creates new session for A per policy | B/C cannot refresh and old session cookies rejected |
+| **10:03:04** | B sends old RT to `/token` | AS returns `invalid_grant` |
+| **10:03:05** | B sends AT-B to offline-JWT Orders API | **May still succeed if RS hasn't learned revocation yet** |
+| **10:03:20** | RS receives denylist/epoch event for U42 | AT-B blocked once RS enforces event/epoch |
+| **10:10:00** | AT-B hits `exp` | Offline JWT must be rejected even without event |
 
-Mốc 10:03:20 là **độ trễ ví dụ**, không phải cam kết của OAuth. Nếu hệ thống chỉ verify JWT offline, AT-B **có thể được chấp nhận đến 10:10:00**.
+10:03:20 is an **illustrative delay**, not an OAuth guarantee. If the system only verifies JWTs offline, AT-B **can remain accepted until 10:10:00**.
 
-### Ba biến thể an ninh
+### Three security variants
 
-**A. User đổi mật khẩu tự nguyện và A reauthenticated:** nếu sản phẩm cho phép, A có thể có **session mới dưới epoch 13**; B/C bị revoke.
+**A. User changes password voluntarily and A reauthenticated:** if permitted by product, A gets a **new session under epoch 13**; B/C are revoked.
 
-**B. User quên mật khẩu và reset qua recovery:** policy **REVOKE_ALL** làm cả A/B/C bị từ chối, không tự cấp phiên mới chỉ từ việc nhấn link reset.
+**B. User forgets password and resets via recovery:** **REVOKE_ALL** policy rejects A/B/C without auto-issuing a session solely from clicking the reset link.
 
-**C. Attacker đã đánh cắp RT-B:** chỉ clear storage trên B không đủ; AS phải revoke family B và các grants trong scope; RS cần biết chính sách đối với AT đã cấp, và incident có thể phải mở rộng sang các thiết bị khác.
+**C. Attacker already stole RT-B:** clearing storage on B alone is insufficient; AS must revoke family B and scoped grants; RS needs a policy for issued ATs, and incident scope may expand to other devices.
 
-## 23. Logging, audit và privacy sau password change
+## 23. Logging, auditing, and privacy after password change
 
-Lịch sử security event cần đủ để điều tra nhưng không chứa credentials.
+Security event history must suffice for investigations without storing credentials.
 
-Ví dụ event an toàn:
+Safe event example:
 
 ~~~json
 {
@@ -821,141 +821,140 @@ Ví dụ event an toàn:
 }
 ~~~
 
-`password_logged=false` là trường minh họa, **không bảo đảm** toàn bộ reverse proxy, APM, tracing và crash reporting thực sự không log secret.
+`password_logged=false` is an illustrative field; it **does not guarantee** all reverse proxies, APM, tracing, and crash reporting actually redact secrets.
 
-**Không log:**
+**Never log:**
 
-- Mật khẩu cũ/mới, password reset token, OTP, recovery codes, hash+salt/pepper, bearer/refresh tokens.
-- Cookie session ID, HTTP `Authorization` header, token endpoint request body, full reset URL.
-- Thông tin vị trí/thiết bị/IP không cần thiết; nếu phục vụ incident, áp dụng access control/retention phù hợp.
-- Cả `jti` hoặc family reference không được kiểm soát nếu có thể dùng để theo dõi user ngoài phạm vi cho phép.
+- Old/new passwords, password reset tokens, OTPs, recovery codes, hash+salt/pepper, bearer/refresh tokens.
+- Session cookie IDs, HTTP `Authorization` headers, token endpoint request bodies, full reset URLs.
+- Unnecessary location/device/IP info; when used for incidents, enforce proper access control/retention.
+- Uncontrolled `jti` or family references if usable to track users outside permitted scope.
 
-**Nên đo:** số phiên/family revoke, số request bằng epoch cũ bị từ chối, AS `invalid_grant` sau sự kiện, AT còn được RS chấp nhận trong propagation window, outbox retry failures, thời gian hoàn tất revoke và user reauthentication success/fail.
+**Measure:** revoked session/family counts, requests rejected for old epochs, AS `invalid_grant` post-event, ATs accepted by RS during propagation windows, outbox retry failures, revocation completion times, and user reauthentication success/fail.
 
-## 24. Ma trận kiểm thử logout sau đổi mật khẩu
+## 24. Test matrix for logout after password change
 
-| Test | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| **T1 — Reauth required** | Session cũ đổi mật khẩu không recent auth | Step-up/reauth trước khi cập nhật |
-| **T2 — Wrong current password** | User nhập mật khẩu hiện tại sai | Không cập nhật hash/epoch, không phát event success |
-| **T3 — Cross-user IDOR** | Body khai `user_id` của người khác | Server chỉ xử lý principal đã xác minh |
-| **T4 — CSRF** | Cross-site POST dùng cookie của user | Bị CSRF/session policy từ chối |
-| **T5 — Password hashing** | Cập nhật mật khẩu | Lưu hash an toàn; không lưu plaintext |
-| **T6 — Password rejected** | Mật khẩu mới không đạt policy | Không revoke/không trả success giả |
-| **T7 — Self-service keep current** | Recent strong reauth, risk thấp | Rotate/rebind A epoch mới; revoke phiên khác theo policy |
-| **T8 — No recent reauth** | User cố `keep_current=true` | Policy không dựa boolean client, yêu cầu reauth |
-| **T9 — Recovery reset** | Recovery flow hoàn tất | Revoke all existing sessions/families theo policy |
-| **T10 — Admin forced reset** | Admin/AS yêu cầu reset | Revoke đúng security scope, login mới |
-| **T11 — Suspicious activity** | Đổi sau nghi chiếm account | Không mặc định giữ current session |
-| **T12 — Other browser** | Browser B còn cookie cũ | Backend từ chối request phiên cũ |
-| **T13 — Current browser logout** | REVOKE_ALL | Invalidate server session và clear cookie đúng attributes |
-| **T14 — Cookie-only logout** | Chỉ clear cookie A | Test chứng minh B vẫn còn nếu thiếu server revoke; thiết kế phải sửa |
-| **T15 — Epoch mismatch** | Session epoch=12, account epoch=13 | Từ chối |
-| **T16 — Epoch stale cache** | Node đọc epoch=12 cũ | Không cho request nhạy cảm vượt policy/SLA |
-| **T17 — Refresh after change** | RT family cũ POST `/token` | `invalid_grant`/deny, không cấp AT/RT mới |
-| **T18 — RT family current** | Policy KEEP_CURRENT | Không tự reuse RT family cũ; credential mới dưới epoch mới |
-| **T19 — Parallel refresh** | RT exchange cạnh tranh với password change | Không có token epoch cũ được cấp sau boundary được bảo đảm |
-| **T20 — Concurrent password changes** | Hai request change cùng expected epoch | Tối đa một epoch CAS thành công theo workflow |
-| **T21 — DB rollback** | Error trong DB transaction | Không trả “password changed” nếu không commit |
-| **T22 — Outbox delivery failure** | Queue consumer/AS unavailable | Security state fail-closed, retry/reconcile, cảnh báo |
-| **T23 — JWT offline** | AT còn `exp` nhưng family đã revoke | Test đo thực tế RS có thể accept nếu không check epoch/denylist |
-| **T24 — JWT epoch check** | AT `cred_ver=12`, latest epoch=13 | RS từ chối dù signature còn hợp lệ |
-| **T25 — Opaque AT** | AS mark AT inactive sau reset | RFC 7662 trả `active:false` khi RS introspect |
-| **T26 — Introspection cache** | Cached `active:true` trước revoke | TTL/invalidation tuân revocation visibility SLA |
-| **T27 — Wrong audience** | AT dành Billing API gọi Orders API | Orders API từ chối |
-| **T28 — Refresh token as AT** | Gửi RT trong Bearer API request | RS từ chối token purpose |
-| **T29 — ID token as AT** | Gửi ID token gọi API | RS từ chối |
-| **T30 — OIDC OP/RP separation** | Password đổi tại OP nhưng RP session còn | RP logout theo tích hợp, không giả định auto |
-| **T31 — Back-channel logout** | OP gửi Logout Token hợp lệ | RP verify signature/claims và vô hiệu đúng session |
-| **T32 — Forged Logout Token** | Attacker gửi JWT giả hoặc sai issuer/audience | RP từ chối, không logout sai user |
-| **T33 — Third-party grants** | Policy chỉ logout sessions | Không âm thầm tuyên bố third-party app grants revoked |
-| **T34 — All-apps revoke** | User yêu cầu thu hồi mọi app được phép | Revoke đúng grants, audit và UX thể hiện rõ |
-| **T35 — Pending PKCE callback** | Callback từ flow bắt đầu trước epoch bump | Policy yêu cầu reauth, không bypass bằng code cũ |
-| **T36 — Pending device grant** | Device code pending khi reset | AS hủy/deny nếu thuộc security scope |
-| **T37 — Used recovery token** | Dùng lại reset link cũ | Từ chối single-use |
-| **T38 — Client offline** | Mobile không có mạng lúc đổi mật khẩu | Khi online, server vẫn từ chối session/RT cũ |
-| **T39 — Replayed revoke event** | Outbox event tới AS/RS hai lần | Idempotent, không làm sai phiên mới |
-| **T40 — Multi-region lag** | Region B nhận epoch muộn | Không bỏ qua policy; đo và khống chế propagation |
-| **T41 — Object ACL** | Token mới đúng epoch nhưng thiếu quyền order | RS từ chối object theo policy |
-| **T42 — User notification** | Password change thành công | Gửi cảnh báo out-of-band không chứa secret |
-| **T43 — Log canary** | Test bằng mật khẩu/token giả trong staging | Không lộ trong logs/APM/tracing/crash |
-| **T44 — Reset exception path** | Password update thành công nhưng revoke fan-out lỗi | Không cam kết logout tức thời nếu policy chưa đạt; fail-closed/retry |
-| **T45 — Security sign-out UX** | Người dùng đăng nhập lại sau reset | Flow/state/nonce mới; old credentials không phục hồi |
-| **T46 — No false success** | Hệ thống chỉ sửa hash, chưa thực thi invalidate | Tests phát hiện lời hứa “logout all” không đúng |
-| **T47 — No leaked enumeration** | Recovery account không tồn tại | Thông báo không giúp attacker liệt kê tài khoản |
-| **T48 — Token expiration boundary** | `now == exp` | RS từ chối; không mở grace tùy tiện |
+| **T1 — Reauth required** | Old session changes password without recent auth | Requires step-up/reauth before update |
+| **T2 — Wrong current password** | User enters wrong current password | Does not update hash/epoch, emits no success event |
+| **T3 — Cross-user IDOR** | Body specifies another person's `user_id` | Server acts only on verified principal |
+| **T4 — CSRF** | Cross-site POST using victim's cookies | Rejected by CSRF/session policy |
+| **T5 — Password hashing** | Update password | Stores secure hash; never plaintext |
+| **T6 — Password rejected** | New password fails policy | Neither revokes nor returns fake success |
+| **T7 — Self-service keep current** | Recent strong reauth, low risk | Rotates/rebinds A to new epoch; revokes others per policy |
+| **T8 — No recent reauth** | User tries `keep_current=true` | Policy ignores client boolean, demands reauth |
+| **T9 — Recovery reset** | Recovery flow finishes | Revokes all existing sessions/families per policy |
+| **T10 — Admin forced reset** | Admin/AS triggers reset | Revokes exact security scope, forces new login |
+| **T11 — Suspicious activity** | Change after suspected account takeover | Does not keep current session by default |
+| **T12 — Other browser** | Browser B holds old cookie | Backend rejects old-session requests |
+| **T13 — Current browser logout** | `REVOKE_ALL` | Invalidates server session and clears cookie with exact attributes |
+| **T14 — Cookie-only logout** | Clears only cookie A | Test proves B stays alive without server revoke; fix design |
+| **T15 — Epoch mismatch** | Session epoch=12, account epoch=13 | Rejected |
+| **T16 — Epoch stale cache** | Node reads stale epoch=12 | Does not bypass policy/SLA on sensitive requests |
+| **T17 — Refresh after change** | Old RT family POSTs `/token` | `invalid_grant`/denied, mints no new AT/RT |
+| **T18 — Current RT family** | `KEEP_CURRENT` policy | Never reuses old RT family; new credential under new epoch |
+| **T19 — Parallel refresh** | RT exchange races with password change | No old-epoch token minted past guaranteed boundary |
+| **T20 — Concurrent password changes** | Two change requests with same expected epoch | At most one CAS epoch bump succeeds per workflow |
+| **T21 — DB rollback** | Error inside DB transaction | Does not report "password changed" without commit |
+| **T22 — Outbox delivery failure** | Queue consumer/AS unavailable | Security state fails closed, retries/reconciles, alerts |
+| **T23 — Offline JWT** | Unexpired AT after family revocation | Test measures actual RS acceptance without epoch/denylist check |
+| **T24 — JWT epoch check** | AT `cred_ver=12`, latest epoch=13 | RS rejects despite valid signature |
+| **T25 — Opaque AT** | AS marks AT inactive after reset | RFC 7662 returns `active:false` when RS introspects |
+| **T26 — Introspection cache** | Cached `active:true` pre-revoke | TTL/invalidation obeys revocation visibility SLA |
+| **T27 — Wrong audience** | Billing API AT calls Orders API | Orders API rejects |
+| **T28 — Refresh token as AT** | Send RT in Bearer API request | RS rejects token purpose |
+| **T29 — ID token as AT** | Send ID token to API | RS rejects |
+| **T30 — OIDC OP/RP separation** | Password changed at OP while RP session persists | RP logout follows integration, never assumes automatic |
+| **T31 — Back-channel logout** | OP sends valid Logout Token | RP verifies signature/claims and invalidates exact session |
+| **T32 — Forged Logout Token** | Attacker sends fake JWT or wrong issuer/audience | RP rejects, does not log out wrong user |
+| **T33 — Third-party grants** | Policy logs out sessions only | Never silently claims third-party app grants revoked |
+| **T34 — All-apps revoke** | User requests revoking all permitted apps | Revokes matching grants; audit and UX stay clear |
+| **T35 — Pending PKCE callback** | Callback from flow started before epoch bump | Policy forces reauth, no bypass via old code |
+| **T36 — Pending device grant** | Device code pending on reset | AS cancels/denies if within security scope |
+| **T37 — Used recovery token** | Reuse old reset link | Rejected as single-use |
+| **T38 — Offline client** | Mobile offline during password change | When online, server still rejects old session/RT |
+| **T39 — Replayed revoke event** | Outbox event hits AS/RS twice | Idempotent, does not break new sessions |
+| **T40 — Multi-region lag** | Region B receives epoch late | Does not violate policy; measure and bound propagation |
+| **T41 — Object ACL** | New-epoch token lacking order permission | RS rejects object per policy |
+| **T42 — User notification** | Password change succeeds | Sends out-of-band alert without secrets |
+| **T43 — Log canary** | Test with fake password/token in staging | Absent from logs/APM/tracing/crash dumps |
+| **T44 — Reset exception path** | Password updates yet revoke fan-out fails | Never promises instant logout if policy unmet; fail-closed/retry |
+| **T45 — Security sign-out UX** | User logs back in after reset | New flow/state/nonce; old credentials not restored |
+| **T46 — No false success** | System only updates hash, omits invalidation | Tests catch inaccurate "logout all" promise |
+| **T47 — No leaked enumeration** | Recovery account does not exist | Message does not help attackers enumerate accounts |
+| **T48 — Token expiration boundary** | `now == exp` | RS rejects; no arbitrary grace window |
 
-**Chỉ kiểm thử bằng tài khoản/test credential staging**, không gửi mật khẩu, RT/AT, reset link hoặc cookie production vào HAR, screenshot, CI log hay security report.
+**Test only using staging accounts/test credentials**; never put production passwords, RTs/ATs, reset links, or cookies into HAR files, screenshots, CI logs, or security reports.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common misconceptions
 
-**“Đổi mật khẩu là logout.”** Sai. Hash mới không tự vô hiệu session cookie/RT/JWT.
+**"Changing a password is a logout."** False. A new hash does not automatically invalidate session cookies/RTs/JWTs.
 
-**“Xóa cookie ở browser hiện tại là logout tất cả thiết bị.”** Sai. Backend phải vô hiệu phiên trên server hoặc dùng epoch/version gate.
+**"Clearing cookies in the current browser logs out all devices."** False. The backend must invalidate sessions on the server or enforce epoch/version gates.
 
-**“Revoke refresh token thì JWT access token hết tác dụng ngay.”** Sai nếu RS offline chỉ verify chữ ký/`exp`; cần introspection, denylist, epoch hoặc chờ expiry.
+**"Revoking the refresh token immediately disables JWT access tokens."** False if offline RSs only verify signatures/`exp`; introspection, denylists, epochs, or waiting for expiry are needed.
 
-**“`password_changed_at` xuất hiện trong database nghĩa API sẽ tự kiểm tra nó.”** Sai. RS phải có code/policy kiểm tra và nguồn giá trị mới đủ tin cậy.
+**"`password_changed_at` exists in the database so APIs automatically check it."** False. The RS must have code/policies checking it against a sufficiently fresh trusted source.
 
-**“OIDC RP-Initiated Logout sẽ tự thu hồi mọi OAuth token.”** Sai. Logout OP/RP session và revoke RT/AT khác trách nhiệm.
+**"OIDC RP-Initiated Logout automatically revokes all OAuth tokens."** False. OP/RP session logout and RT/AT revocation have distinct responsibilities.
 
-**“Back-channel Logout Token là access token có thể gọi API.”** Sai. Đó là một JWT sự kiện logout được RP xác minh theo profile.
+**"A Back-Channel Logout Token is an access token that can call APIs."** False. It is a logout event JWT verified by the RP per profile.
 
-**“Đổi mật khẩu tự nguyện và reset sau nghi compromise nên logout cùng một phạm vi.”** Không nhất thiết. Recovery/incident thường cần chính sách mạnh hơn.
+**"Voluntary password changes and post-compromise resets should always log out the exact same scope."** Not necessarily. Recovery/incidents typically require stronger policies.
 
-**“Nếu giữ current session thì không cần đổi session ID.”** Không nên. Giữ session phải dựa recent auth và xử lý fixation/session theft theo policy; rotate/rebind ID thích hợp.
+**"If keeping the current session, no need to change the session ID."** Inadvisable. Retaining a session requires recent auth and addressing fixation/session theft per policy; rotate/rebind IDs appropriately.
 
-**“Chỉ cần broadcast event, mọi RS đã chặn token.”** Sai. Phải có acknowledgment/retry/reconciliation hoặc chấp nhận và công bố revocation delay.
+**"Just broadcast an event and every RS has blocked the token."** False. Acknowledgements/retries/reconciliation are needed, or you must accept and disclose revocation delay.
 
-**“Mất kết nối AS khi kiểm tra token thì cứ cho phép để user khỏi bị gián đoạn.”** Sai với hệ thống yêu cầu introspection/epoch: fail-open có thể chấp nhận session bị revoke.
+**"If AS connectivity drops during token checks, just allow it so users aren't disrupted."** False for systems requiring introspection/epoch checks: failing open can accept revoked sessions.
 
-**“Xóa refresh token khỏi mobile thì attacker không dùng được bản sao.”** Sai. Phải revoke trên AS.
+**"Deleting the refresh token from mobile stops attackers from using a copy."** False. It must be revoked at the AS.
 
-**“Đổi mật khẩu luôn thu hồi consent OAuth của mọi app.”** Sai. Đó là lựa chọn grant policy riêng, cần định nghĩa rõ scope và thông báo.
+**"Changing a password always revokes OAuth consent for every app."** False. That is a separate grant-policy choice requiring clear scope definition and user notice.
 
-## 26. Checklist triển khai Logout sau đổi mật khẩu
+## 26. Checklist for implementing Logout After Password Change
 
-1. **Phân biệt self-service change, forgot-password reset, admin reset và compromise incident**, có chính sách session/RT/AT rõ cho từng trường hợp.
-2. **Yêu cầu recent authentication/step-up** trước thao tác nhạy cảm theo threat model; không tin mỗi cookie cũ.
-3. **Bảo vệ endpoint đổi mật khẩu**: CSRF/session checks, password hashing, password policy, rate limit và không log password.
-4. **Lấy principal từ authentication context tin cậy**, không chọn account bằng body/query do user tự khai.
-5. **Cập nhật hash + bump credential epoch + durable revoke intent** có ordering/transaction nhất quán.
-6. **Revoke server-side sessions** theo policy; xóa cookie chỉ ở browser hiện tại và không thay backend revocation.
-7. **Nếu giữ current session**, reauthenticate, rotate session ID và bind phiên mới với epoch mới; không để phiên cũ được nâng quyền tự động.
-8. **Revoke refresh-token families/grants** trong security scope; AS từ chối refresh từ RT cũ sau boundary.
-9. **Chống race issuance-vs-revoke**: các luồng tạo session/RT/AT cùng đối chiếu epoch/grant source-of-truth.
-10. **Định nghĩa tác động lên access token**: JWT offline, opaque introspection, cache, denylist, `jti`/version và RS enforcement.
-11. **Không tuyên bố thu hồi AT tức thời** nếu còn revocation propagation delay hoặc chỉ dựa `exp`.
-12. **Đừng gộp logout RP, OP SSO và OAuth grant revocation**; dùng giao thức OIDC phù hợp khi có integration.
-13. **Xác minh Logout Token** nếu dùng OIDC Back-Channel Logout; chặn forged JWT/replay/mix-up.
-14. **Hủy pending authorization/PKCE/device/recovery flows** theo security epoch khi phù hợp.
-15. **Dùng durable outbox/idempotent workers** cho dịch vụ phân tán; bảo đảm fail-closed hoặc giao thức nhất quán.
-16. **Tách current/other/all sessions và third-party grants**, tránh revoke quá rộng hoặc cam kết sai.
-17. **Thông báo user** về password change/reset và phạm vi đăng xuất thật; cảnh báo kênh đã xác minh không chứa secret.
-18. **Audit có allowlist**, theo dõi epoch, event reason, session/family counts, propagation latency, không log credential.
-19. **Kiểm thử race/multi-device/multi-region/offline clients**, rollback và outbox failure, không chỉ happy path đổi mật khẩu.
-20. **Bảo đảm RS vẫn kiểm tra issuer/audience/scope/token type/expiry/object permissions**, kể cả token thuộc epoch mới.
-21. **Đặt revocation visibility SLA thực tế** và kiểm tra hoạt động của cache invalidation, introspection và denylist.
-22. **Chuẩn bị đường khôi phục**: khi phiên cũ bị chặn, user đăng nhập/reauthenticate bằng flow mới, state/PKCE verifier mới nếu áp dụng.
+1. **Distinguish self-service changes, forgot-password resets, admin resets, and compromise incidents**, defining clear session/RT/AT policies for each.
+2. **Require recent authentication/step-up** before sensitive actions per threat model; never trust an old cookie alone.
+3. **Protect the password-change endpoint**: CSRF/session checks, strong password hashing, password policy, rate limits, and no password logging.
+4. **Take the principal from trusted authentication context**, never choosing accounts via user-supplied body/query parameters.
+5. **Update hash + bump credential epoch + durable revoke intent** with consistent ordering/transactions.
+6. **Revoke server-side sessions** per policy; cookie deletion affects only the current browser and never replaces backend revocation.
+7. **If keeping the current session**, reauthenticate, rotate the session ID, and bind the new session to the new epoch; never auto-elevate old sessions.
+8. **Revoke refresh-token families/grants** within the security scope; AS rejects refreshes from old RTs past the boundary.
+9. **Prevent issuance-vs-revocation races**: all session/RT/AT issuance paths check the epoch/grant source of truth.
+10. **Define impact on access tokens**: offline JWTs, opaque introspection, caches, denylists, `jti`/versions, and RS enforcement.
+11. **Never claim instant AT revocation** when revocation propagation delays exist or only `exp` applies.
+12. **Do not conflate RP logout, OP SSO logout, and OAuth grant revocation**; use appropriate OIDC protocols when integrated.
+13. **Verify Logout Tokens** when using OIDC Back-Channel Logout; block forged JWTs/replays/mix-ups.
+14. **Cancel pending authorization/PKCE/device/recovery flows** per security epoch where applicable.
+15. **Use durable outboxes/idempotent workers** for distributed services; enforce fail-closed or consistent protocols.
+16. **Separate current/other/all sessions from third-party grants**, avoiding overly broad revocations or false promises.
+17. **Notify users** of password changes/resets and real logout scope via verified channels without secrets.
+18. **Allowlisted auditing**, tracking epochs, event reasons, session/family counts, and propagation latency without logging credentials.
+19. **Test races/multi-device/multi-region/offline clients**, rollbacks, and outbox failures—not just the password-change happy path.
+20. **Ensure RSs still verify issuer/audience/scope/token type/expiry/object permissions**, even for new-epoch tokens.
+21. **Set realistic revocation visibility SLAs** and verify cache invalidation, introspection, and denylist behavior.
+22. **Provide a recovery path**: once old sessions are blocked, users log in/reauthenticate through fresh flows with new states/PKCE verifiers where applicable.
 
-**Kết luận:** **logout sau đổi mật khẩu** là một **thay đổi trạng thái tin cậy trên toàn hệ thống**, không chỉ là thao tác thay mật khẩu và xóa cookie. Triển khai an toàn phải **chứng minh người đổi có quyền**, **chọn đúng phạm vi session/grant**, **revoke refresh-token families**, **ngăn các credential epoch cũ được chấp nhận hoặc phát thêm**, và **có chiến lược rõ cho access token đang lưu hành**. Các tầng OIDC SSO, RP local session và Resource Server không tự đồng bộ với nhau nếu không được thiết kế. Hãy kiểm chứng bằng **trường hợp nhiều thiết bị, request đồng thời, network outage và JWT offline**, rồi mới hứa với người dùng “đã đăng xuất các thiết bị khác”.
+**Conclusion:** **logout after password change** is a **system-wide trust state transition**, not merely swapping a password hash and clearing a cookie. A secure implementation must **prove the changer's authority**, **select the right session/grant scope**, **revoke refresh-token families**, **stop old-epoch credentials from being accepted or minted**, and **define a clear strategy for circulating access tokens**. OIDC SSO, RP local sessions, and Resource Servers do not synchronize automatically without explicit design. Test across **multiple devices, concurrent requests, network outages, and offline JWTs** before promising users "other devices have been logged out".
 
-### Tài liệu chuẩn và tham khảo
+### Standards and references
 
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời session, invalidation và reauthentication.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, đổi mật khẩu và chống tấn công phiên.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): recovery token, single-use, thông báo và session sau reset.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing và bảo vệ secrets.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, sender constraining, replay và grant security.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi RT/AT và tác động token liên quan.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`/`inactive` tại RS.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): code/refresh token grants và client authentication.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token, `invalid_token` và API request.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile và audience/issuer.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, `auth_time` và OIDC session authentication.
-- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html): RP yêu cầu OP kết thúc session.
-- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): Logout Token, `sid`/`sub` và logout tới RPs.
-- [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html): browser-based logout và giới hạn thực thi.
-- [Spring Security — Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): current session logout với SecurityContext/HttpSession.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, invalidation, and reauthentication.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, password change, and session attack defenses.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): recovery tokens, single-use, notifications, and post-reset sessions.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing and secret protection.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, sender constraining, replay, and grant security.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): RT/AT revocation and cascading effects on linked tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`/`inactive` at the RS.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): code/refresh token grants and client authentication.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer tokens, `invalid_token`, and API requests.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and audience/issuer.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, `auth_time`, and OIDC session authentication.
+- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html): RP asking OP to end sessions.
+- [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): Logout Token, `sid`/`sub`, and logout delivery to RPs.
+- [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html): browser-based logout and execution limits.
+- [Spring Security — Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): current session logout with SecurityContext/HttpSession.
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session fixation/concurrency/registry.
-

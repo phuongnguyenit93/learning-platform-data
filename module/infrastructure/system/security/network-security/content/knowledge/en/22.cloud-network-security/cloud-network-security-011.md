@@ -1,94 +1,94 @@
-# Kiểm soát địa chỉ IP công khai trong bảo mật mạng cloud
+# Controlling Public IP Addresses in Cloud Network Security
 
-**Địa chỉ IP công khai (public IP address)** là địa chỉ được định tuyến trên Internet theo cơ chế mạng phù hợp, cho phép một tài nguyên hoặc điểm truy cập tham gia trao đổi lưu lượng bên ngoài mạng riêng. Trong môi trường cloud, **cấp phát, gán, công bố, định tuyến, bảo vệ, giám sát và thu hồi public IP** là một phần quan trọng của quản trị bề mặt tấn công. Một thay đổi nhỏ như bật tự động gán public IPv4 cho máy ảo, tạo load balancer Internet-facing hoặc thêm route IPv6 có thể vô tình mở ra một đường truy cập mới.
+A **public IP address** is an address routable across the public Internet under applicable networking rules, enabling a resource or access point to exchange traffic outside private networks. In cloud environments, **allocating, assigning, publishing, routing, protecting, monitoring, and releasing public IPs** are core pillars of attack-surface governance. A small change—enabling auto-assigned public IPv4 on VMs, creating an Internet-facing load balancer, or adding an IPv6 route—can inadvertently open a new entry path.
 
-Tuy nhiên, **có public IP không đồng nghĩa có một dịch vụ đang mở cho toàn Internet**. Khả năng truy cập phụ thuộc vào định tuyến, interface/điểm kết thúc dịch vụ, listener, security group/firewall, NACL, chính sách sản phẩm và giao thức ứng dụng. Ngược lại, **không có public IP trên máy ảo cũng không đồng nghĩa ứng dụng không thể bị truy cập từ Internet**: ứng dụng có thể được công bố thông qua load balancer, API gateway, CDN/WAF, reverse proxy hoặc dịch vụ managed có public endpoint.
+However, **holding a public IP does not mean a service is wide open to the entire Internet**. Actual reachability depends on routing, interface/service bindings, listeners, security groups/firewalls, NACLs, product policies, and application protocols. Conversely, **having zero public IPs on a VM does not mean an application cannot be reached from the Internet**: it can still be exposed via load balancers, API gateways, CDNs/WAFs, reverse proxies, or PaaS managed public endpoints.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, kiểm soát public IP phải phối hợp với **phân đoạn mạng, firewall/NGFW, TLS/PKI, DNS security, VPN/ZTNA, NAC, DDoS protection, IDS/IPS/NDR, cloud IAM và giám sát sự cố**. Mục tiêu không phải cấm mọi public IP mà là **cấp đúng nơi có nhu cầu, chỉ mở đúng luồng, xác thực đúng người hoặc dịch vụ, có bằng chứng vận hành và thu hồi kịp thời khi hết nhu cầu**.
+Within **SECURITY_NETWORK_SECURITY**, public IP governance must operate alongside **network segmentation, firewalls/NGFWs, TLS/PKI, DNS security, VPN/ZTNA, NAC, DDoS protection, IDS/IPS/NDR, cloud IAM, and incident monitoring**. The goal is not banning every public IP, but **provisioning only where justified, permitting only exact flows, authenticating callers/services properly, retaining operational evidence, and reclaiming addresses promptly when retired**.
 
-Các ví dụ dùng dải địa chỉ dành cho tài liệu như **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** và **2001:db8::/32**; đây không phải địa chỉ cần triển khai thật. Khác biệt giữa AWS, Azure và Google Cloud được nhắc ở mức kiến trúc; phải xác minh chức năng, loại resource, vùng và chính sách của nhà cung cấp trước khi triển khai.
+Examples use documentation ranges such as **`192.0.2.0/24`**, **`198.51.100.0/24`**, **`203.0.113.0/24`**, and **`2001:db8::/32`**; these are non-production illustrative ranges. Architectural differences across AWS, Azure, and Google Cloud are noted conceptually; always verify exact capabilities, resource types, regions, and provider policies before deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **public IPv4, private IPv4, global IPv6, IPv6 ULA, public IP resource, public service endpoint và egress IP**.
-2. Hiểu vì sao **public addressing**, **routing**, **firewall** và **authentication/authorization** là các điều kiện khác nhau.
-3. Nhận diện public IP gắn với **VM/NIC, load balancer, gateway, NAT, firewall, VPN, Kubernetes LoadBalancer và dịch vụ PaaS**.
-4. Xây dựng **inventory công khai xuyên account/subscription/project, region, VPC/VNet, environment và owner**.
-5. Thiết kế **default-deny public exposure**, ngoại lệ có owner/expiry, phân quyền sửa cấu hình và guardrails phòng ngừa.
-6. Kiểm soát đường **inbound**, đường **outbound source NAT** và **IPv6** mà không lẫn NAT với một lớp firewall hoàn chỉnh.
-7. Giải thích lợi ích và giới hạn của **WAF, DDoS protection, CDN, reverse proxy, VPN/ZTNA, private endpoints và source-IP allowlists**.
-8. Xác minh **DNS A/AAAA, TLS certificate, hostname, public IP drift, stale DNS và resource lifecycle**.
-9. Đo được **quyền truy cập thực tế, thay đổi control plane, traffic flows, port exposure, NAT use và chi phí IP**.
-10. Xử lý các sự cố **public IP bị gán nhầm, egress IP đổi, mở cổng ngoài policy, IPv6 bypass hoặc giải phóng địa chỉ còn tham chiếu DNS**.
-11. Lập **positive/negative tests** và runbook đủ để kiểm toán một kiến trúc public exposure.
+1. Distinguish **public IPv4, private IPv4, global IPv6, IPv6 ULA, public IP resources, public service endpoints, and egress IPs**.
+2. Explain why **public addressing**, **routing**, **firewalls**, and **authentication/authorization** are independent conditions.
+3. Identify public IPs attached to **VMs/NICs, load balancers, gateways, NAT, firewalls, VPNs, Kubernetes LoadBalancers, and PaaS services**.
+4. Build a **multi-account/subscription/project, region, VPC/VNet, environment, and owner public inventory**.
+5. Design **default-deny public exposure**, owned/expiring exceptions, change permissions, and preventive guardrails.
+6. Govern **inbound**, **outbound source NAT**, and **IPv6** paths without mistaking NAT for a complete firewall.
+7. Explain the value and limits of **WAFs, DDoS protection, CDNs, reverse proxies, VPN/ZTNA, private endpoints, and source-IP allowlists**.
+8. Verify **DNS A/AAAA records, TLS certificates, hostnames, public IP drift, stale DNS, and resource lifecycles**.
+9. Measure **actual access exposure, control-plane edits, traffic flows, port exposure, NAT usage, and IP costs**.
+10. Respond to incidents involving **misassigned public IPs, shifted egress IPs, out-of-policy open ports, IPv6 bypasses, or released IPs with dangling DNS**.
+11. Build **positive/negative tests** and runbooks thorough enough to audit a public exposure architecture.
 
-## 2. Hiểu đúng “public IP” trong cloud
+## 2. Understanding "public IP" accurately in the cloud
 
-**Public IPv4** thường là địa chỉ thuộc vùng có thể định tuyến công khai và được cloud provider hoặc tổ chức sở hữu/quản lý phân bổ cho một tài nguyên/điểm egress. Địa chỉ **private IPv4** theo RFC 1918 gồm các dải:
+**Public IPv4** typically denotes an address from a publicly routable pool allocated by a cloud provider or organization to a resource or egress point. **Private IPv4** addresses per RFC 1918 comprise:
 
-- **10.0.0.0/8**
-- **172.16.0.0/12**
-- **192.168.0.0/16**
+- **`10.0.0.0/8`**
+- **`172.16.0.0/12`**
+- **`192.168.0.0/16`**
 
-Các private IPv4 không được định tuyến trực tiếp trên Internet toàn cầu theo mô hình thông thường; để truy cập Internet IPv4 từ mạng riêng thường cần **source NAT hoặc một điểm trung gian phù hợp**.
+Private IPv4 addresses are not directly routed across the global Internet in standard setups; reaching IPv4 Internet targets from private networks generally requires **source NAT or an intermediate gateway**.
 
-Địa chỉ **IPv6 global unicast** có thể được định tuyến toàn cầu, nhưng phải xét prefix, tuyến và chính sách của provider. **IPv6 Unique Local Address (ULA)**, thường thuộc **fc00::/7**, không có cùng đặc tính định tuyến Internet toàn cầu. Không áp nguyên quy tắc “chỉ có public IPv4 mới ra Internet” cho workload dual-stack.
+**IPv6 global unicast** addresses can be globally routable, subject to provider prefixes, routes, and policies. **IPv6 Unique Local Addresses (ULA)**, typically under **`fc00::/7`**, do not share global Internet routing behavior. Never apply the IPv4 rule "no public IP means no Internet path" blindly to dual-stack workloads.
 
-### 2.1. Bốn khái niệm rất dễ bị đồng nhất
+### 2.1. Four concepts too often conflated
 
-| Khái niệm | Câu hỏi đúng | Ví dụ |
-| --- | --- | --- |
-| **Public IP resource/allocation** | Cloud đã cấp hoặc dự trữ địa chỉ nào? | Elastic IP, cloud public IP resource, static external IP |
-| **Public IP association** | Địa chỉ được gắn vào endpoint/NIC/LB nào? | IP A gắn frontend của public load balancer |
-| **Public network reachability** | Route và firewall có cho kết nối tới endpoint? | Internet client có thể kết nối TCP/443 đến LB |
-| **Public service exposure** | Có ứng dụng/listener hợp lệ xử lý request? | WAF → API public, xác thực OAuth và AuthZ |
+| Concept | Right question | Example |
+|---|---|---|
+| **Public IP resource/allocation** | Which addresses are allocated or reserved in the cloud? | Elastic IP, cloud public IP resource, static external IP |
+| **Public IP association** | Which endpoint/NIC/LB holds the address? | IP A bound to a public load balancer frontend |
+| **Public network reachability** | Do routes and firewalls allow packets to the endpoint? | Internet clients reach TCP/443 on the LB |
+| **Public service exposure** | Is a listener/application actively serving requests? | WAF → public API enforcing OAuth and AuthZ |
 
-Một public IP **đã đặt trước nhưng chưa gắn** không tự tạo listener Internet. Một endpoint **không có IP công khai của riêng VM** vẫn có thể nhận traffic qua LB hoặc dịch vụ được công bố ở tầng trên.
+A **reserved yet unattached** public IP creates no Internet listener. Conversely, a VM **without its own public IP** can still receive external traffic via an upstream LB or published service.
 
-### 2.2. Địa chỉ công khai không phải danh tính đáng tin
+### 2.2. A public address is not a trusted identity
 
-Một IP có thể đại diện cho nhiều người dùng sau **CGNAT**, nhiều services sau proxy hoặc nhiều workloads sau NAT. IP được phép trong firewall **không chứng minh** request do service được phê duyệt thực hiện.
+One IP may represent thousands of users behind **CGNAT**, multiple services behind a proxy, or many workloads behind NAT. Permitting an IP in a firewall **never proves** requests come from an approved user or service.
 
-Luồng nhạy cảm cần thêm **TLS certificate validation, mTLS, OAuth/OIDC, workload identity và resource-level authorization** khi phù hợp.
+Sensitive flows require **TLS certificate validation, mTLS, OAuth/OIDC, workload identity, and resource-level authorization** as appropriate.
 
-## 3. Vì sao phải quản lý public IP như tài sản bảo mật?
+## 3. Why manage public IPs as security assets?
 
-Public IP có thể trở thành điểm có thể bị nhìn thấy hoặc kết nối từ bên ngoài. Rủi ro không chỉ là có một cổng mở, mà còn nằm ở **việc không biết một đường công khai tồn tại**.
+Public IPs can expose services to external scanning and connectivity. Risk arises not solely from an open port, but from **not knowing a public path exists**.
 
-Những tình huống điển hình:
+Typical failure scenarios:
 
-- Một VM thử nghiệm được cấp public IPv4 tự động và có SSH/RDP listener.
-- Một security group bị sửa từ CIDR quản trị hẹp thành **0.0.0.0/0**.
-- Một Kubernetes Service được đổi thành **LoadBalancer**, tạo external frontend mới.
-- Một managed database có public access được bật ngoài change window.
-- Một workload IPv6 có **::/0** route và rule inbound rộng, dù IPv4 private.
-- Một Elastic/static IP đã hết dùng nhưng DNS vẫn trỏ đến nó.
-- Một NAT egress IP bị thay khiến API đối tác từ chối hợp lệ hoặc audit không khớp.
-- Một VM chạy với public endpoint không có TLS/PKI hoặc thiếu application authentication.
+- A test VM receives an auto-assigned public IPv4 and exposes SSH/RDP.
+- A security group rule changes from a narrow admin CIDR to **`0.0.0.0/0`**.
+- A Kubernetes Service is switched to **`LoadBalancer`**, creating a new external frontend.
+- A managed database toggles public access outside any change window.
+- An IPv6 workload carries a **`::/0`** route and broad inbound rule despite private IPv4.
+- A retired Elastic/static IP is released while DNS still points to it.
+- A NAT egress IP rotates, causing valid partner rejections or audit mismatches.
+- A VM runs a public endpoint lacking TLS/PKI or application authentication.
 
-**Nguyên tắc:** cần biết **địa chỉ nào, gắn với tài nguyên nào, ai chịu trách nhiệm, dịch vụ nào tiếp xúc, vì sao cần public, có ràng buộc nào bảo vệ và khi nào hết nhu cầu**.
+**Principle:** always know **which address, attached to which resource, owned by whom, exposing which service, why it needs public access, what controls protect it, and when it expires**.
 
-### 3.1. Public IP exposure khác asset criticality
+### 3.1. Public IP exposure differs from asset criticality
 
-Không phải mọi public IP có cùng rủi ro. Một public WAF/LB phục vụ HTTPS có AuthN/AuthZ, rate limits và vận hành tốt có thể phù hợp thiết kế. Một database public chấp nhận kết nối từ mọi nguồn lại có mức rủi ro khác.
+Not every public IP poses identical risk. A public HTTPS WAF/LB enforcing strong AuthN/AuthZ, rate limits, and sound ops matches intended design. A public database accepting connections everywhere poses far greater danger.
 
-Ưu tiên đánh giá theo:
+Prioritize reviews by:
 
-1. **Loại ứng dụng và dữ liệu:** public marketing website, API thanh toán, remote admin, database, logging pipeline.
-2. **Đường đến:** Internet trực tiếp hay qua CDN/WAF/VPN/private path.
-3. **Cổng/giao thức và listener:** TCP/443, UDP/443, SSH, RDP, database ports, custom management.
-4. **Chính sách truy cập:** source restrictions, service identity, MFA, TLS, least privilege.
-5. **Khả năng bị chiếm/khai thác:** phiên bản, lỗi cấu hình, weak credentials, thiếu patch.
-6. **Tác động nếu hỏng:** dữ liệu, availability, lateral movement và blast radius.
+1. **Application and data class:** public marketing site, payments API, remote admin, database, logging pipeline.
+2. **Access path:** direct Internet vs. via CDN/WAF/VPN/private links.
+3. **Port/protocol and listener:** TCP/443, UDP/443, SSH, RDP, database ports, custom admin ports.
+4. **Access policy:** source restrictions, service identities, MFA, TLS, least privilege.
+5. **Exploitability:** software versions, misconfigurations, weak credentials, missing patches.
+6. **Blast radius on compromise:** sensitive data, availability, lateral movement.
 
-## 4. Bốn đường đi mạng phải phân biệt
+## 4. Four network paths that must be distinguished
 
 ```mermaid
 flowchart LR
     User["Internet client"]
-    VM["VM có public IP\nListener + host firewall"]
+    VM["VM with public IP\nListener + host firewall"]
     Edge["Public CDN/WAF/LB\nTLS/AuthN/Rate control"]
     Private["Private application\nNo public IPv4"]
     NAT["NAT / egress\nPublic source IP"]
@@ -100,177 +100,177 @@ flowchart LR
     NAT -->|"SNAT outbound"| API
 ```
 
-**Đường 1: Public VM.** Client Internet kết nối tới IP của VM nếu route và firewall cho phép. VM giữ trách nhiệm về listener, host firewall, patch và danh tính.
+**Path 1: Public VM.** Internet clients connect straight to the VM's IP if routes and firewalls permit. The VM owns listener security, host firewalls, patching, and identity.
 
-**Đường 2: Public edge.** Internet vào một **load balancer, CDN, WAF hoặc API gateway** công khai; backend private. Đây thường là cách công bố ứng dụng web/API giảm nhu cầu cấp public IP cho từng máy.
+**Path 2: Public edge.** Internet enters a public **load balancer, CDN, WAF, or API gateway**, with private backends behind it. This is the preferred way to publish web/API apps without assigning public IPs to every host.
 
-**Đường 3: Outbound NAT.** Private workload không có public IPv4 riêng nhưng đi Internet qua **public egress IP** của NAT/firewall/proxy. IP này chủ yếu phục vụ kết nối đi ra.
+**Path 3: Outbound NAT.** Private workloads lack individual public IPv4s yet exit to the Internet via the **public egress IP** of a NAT gateway, firewall, or proxy, strictly for outbound-initiated connections.
 
-**Đường 4: Private connectivity.** Workload truy cập private endpoint, peering, interconnect hoặc VPN mà không cần public Internet address ở endpoint ứng dụng tương ứng.
+**Path 4: Private connectivity.** Workloads reach private endpoints, peering, interconnects, or VPNs without public Internet addresses on those app endpoints.
 
-Khi kiểm toán một IP, phải xác định **nó nằm trên đường nào**. Cùng một tập public IP nhưng yêu cầu bảo vệ, logging và vòng đời rất khác.
+When auditing an IP, identify **which path it serves**. Protection, logging, and lifecycle rules differ drastically across paths.
 
-## 5. Có IP công khai khác với được truy cập từ Internet
+## 5. Having a public IP differs from Internet reachability
 
-Giả sử một VM có public IP **203.0.113.24**. Có thể xảy ra:
+Suppose a VM holds public IP **`203.0.113.24`**. Several states are possible:
 
-- VM chỉ được phép **outbound**; inbound firewall không mở bất kỳ cổng nào.
-- TCP/443 được mở cho Internet; ứng dụng HTTPS trả nội dung đã xác thực.
-- TCP/22 chỉ mở cho một VPN/bastion egress IP được phê duyệt.
-- Security group cho TCP/443 nhưng host firewall chặn hoặc ứng dụng không listen.
-- Ứng dụng chỉ bind vào **127.0.0.1** hoặc private interface, không nhận request theo cách người quản trị nghĩ.
-- Public IP resource còn được phân bổ nhưng không gắn với một endpoint đang hoạt động.
+- The VM is **outbound-only**; inbound firewalls open zero ports.
+- TCP/443 is open to the Internet; HTTPS serves authenticated requests.
+- TCP/22 is restricted exclusively to an approved VPN/bastion egress IP.
+- The security group permits TCP/443 yet the host firewall blocks it or no process listens.
+- The app binds strictly to **`127.0.0.1`** or a private NIC rather than receiving external traffic as assumed.
+- The public IP allocation exists yet sits unattached to any live endpoint.
 
-### 5.1. Mô hình đánh giá reachability
+### 5.1. Reachability evaluation model
 
 ```mermaid
 flowchart TD
-    S["Public IP/resource xuất hiện"]
-    A{"IP đã gắn vào endpoint\nhoặc frontend hợp lệ?"}
-    B{"Route / provider Internet path\nđúng hướng?"}
-    C{"Firewall / SG / NACL\ncho phép gói?"}
-    D{"Listener / service\ntiếp nhận protocol?"}
-    E{"TLS / AuthN / AuthZ\nđúng policy?"}
-    F["Ghi nhận mức exposure\nvà risk classification"]
-    X["Không kết luận Internet reachability\nchỉ từ address inventory"]
+    S["Public IP/resource discovered"]
+    A{"Is IP bound to a valid\nendpoint or frontend?"}
+    B{"Do routes / provider Internet\npaths align?"}
+    C{"Do firewalls / SG / NACL\nallow packets?"}
+    D{"Is listener / service\naccepting protocol?"}
+    E{"Do TLS / AuthN / AuthZ\nmatch policy?"}
+    F["Document exposure level\nand risk classification"]
+    X["Do not claim Internet reachability\nfrom address inventory alone"]
     S --> A
-    A -- Không --> X
-    A -- Có --> B
-    B -- Không --> X
-    B -- Có --> C
-    C -- Không --> X
-    C -- Có --> D
-    D -- Không --> F
-    D -- Có --> E --> F
+    A -- No --> X
+    A -- Yes --> B
+    B -- No --> X
+    B -- Yes --> C
+    C -- No --> X
+    C -- Yes --> D
+    D -- No --> F
+    D -- Yes --> E --> F
 ```
 
-Một *reachable service* vẫn có thể yêu cầu danh tính và từ chối request hợp lệ về TCP nhưng không có quyền. **Vulnerability exposure** phải đánh giá riêng với việc cổng có nhận SYN/TLS hay không.
+Even a *reachable service* may demand identity and deny unauthenticated TCP connections. **Vulnerability exposure** must be assessed independently from whether a port completes SYN/TLS.
 
-### 5.2. Firewall rule mở không chứng minh endpoint đang chạy
+### 5.2. An open firewall rule does not prove a running listener
 
-Một security group inbound cho **0.0.0.0/0:443** có thể là **rủi ro cấu hình** ngay cả khi chưa có listener; ứng dụng triển khai sau có thể làm đường này mở thực sự. Vì vậy cần cả **preventive policy** và kiểm thử reachability trong phạm vi được phép.
+An inbound SG allowing **`0.0.0.0/0:443`** remains a **configuration risk** even before any listener starts; a later app deploy immediately activates exposure. Enforce both **preventive policies** and authorized reachability checks.
 
-## 6. Kiểm kê public IP đa tài khoản và đa môi trường
+## 6. Multi-account, multi-environment public IP inventory
 
-Mạng cloud doanh nghiệp thường phân tán trên **nhiều account/subscription/project, VPC/VNet, region, cluster và nhà cung cấp**. Public IP inventory không nên là một bảng chỉ chứa chuỗi địa chỉ.
+Enterprise cloud networks span **accounts/subscriptions/projects, VPCs/VNets, regions, clusters, and clouds**. A public IP inventory must be far richer than a list of IP strings.
 
-### 6.1. Bộ trường kiểm kê tối thiểu
+### 6.1. Minimum inventory schema
 
-| Trường | Ví dụ | Công dụng |
-| --- | --- | --- |
-| **Provider/account/project** | production-network-account | Xác định nơi kiểm soát tài nguyên |
-| **Region/zone** | region-a / zone-1 | Đánh giá DR, traffic path, locality |
-| **Public address/prefix** | 203.0.113.24/32, 2001:db8:1::/64 | Định danh IP, phân biệt IPv4/IPv6 |
-| **Allocation ID / resource ID** | public-ip-resource-001 | Tránh nhầm khi IP được gán lại |
-| **Resource type** | VM NIC / LB frontend / NAT / firewall / gateway | Xác định ingress hay egress |
-| **Association/attachment** | frontend api-public | Biết đối tượng đang dùng |
-| **DNS names** | api.example.net | Mapping public identity |
-| **Exposure purpose** | HTTPS ingress / partner API egress | Lý do cần public address |
-| **Allowed ports/protocols** | TCP/443; UDP/443 nếu dùng QUIC | Kiểm tra chính sách |
-| **Ingress source policy** | public users, trusted edge, admin VPN | Độ rộng truy cập |
-| **Identity and TLS** | Public PKI + OAuth; mTLS | Cơ chế xác thực |
-| **Owner/business service** | Platform / customer-api | Quy trách nhiệm |
-| **Environment and data class** | prod / sensitive | Ưu tiên rủi ro |
-| **Provisioning source** | Terraform/module/case ID | Kiểm soát IaC |
-| **Created/last changed** | Timestamp, change ticket | Drift/lifecycle |
-| **Exception expiry** | Time-limited waiver | Ngăn quyền tạm trở thành vĩnh viễn |
-| **Last verification** | Reachability test / firewall review | Chứng minh trạng thái thực |
+| Field | Example | Purpose |
+|---|---|---|
+| **Provider/account/project** | `production-network-account` | Pinpoint ownership boundary |
+| **Region/zone** | `region-a / zone-1` | Evaluate DR, pathing, locality |
+| **Public address/prefix** | `203.0.113.24/32`, `2001:db8:1::/64` | Identify IP, separate IPv4/IPv6 |
+| **Allocation ID / resource ID** | `public-ip-resource-001` | Avoid confusion when IPs reassign |
+| **Resource type** | VM NIC / LB frontend / NAT / firewall / gateway | Distinguish ingress vs. egress |
+| **Association/attachment** | `frontend api-public` | Identify bound resource |
+| **DNS names** | `api.example.net` | Map public identities |
+| **Exposure purpose** | HTTPS ingress / partner API egress | Business reason for public IP |
+| **Allowed ports/protocols** | TCP/443; UDP/443 if QUIC used | Policy verification |
+| **Ingress source policy** | public users, trusted edge, admin VPN | Access breadth |
+| **Identity and TLS** | Public PKI + OAuth; mTLS | Authentication controls |
+| **Owner/business service** | Platform / customer-api | Accountability |
+| **Environment and data class** | prod / sensitive | Risk prioritization |
+| **Provisioning source** | Terraform/module/case ID | IaC governance |
+| **Created/last changed** | Timestamp, change ticket | Drift/lifecycle tracking |
+| **Exception expiry** | Time-limited waiver | Prevent permanent temp rules |
+| **Last verification** | Reachability test / firewall review | Proof of current state |
 
-### 6.2. Inventory cần tìm nhiều loại đối tượng
+### 6.2. Inventory must capture every exposure type
 
-Không chỉ tìm **Elastic IP** hoặc VM external IP. Cần rà soát:
+Look beyond **Elastic IPs** or VM external IPs. Audit:
 
-- VM/instance **ephemeral public IPv4**, static/reserved addresses, multiple NICs.
+- VM/instance **ephemeral public IPv4**, static/reserved allocations, multi-NIC hosts.
 - Public **load balancers, ingress controllers, API gateways, app gateways, CDN/WAF origins**.
-- **NAT gateway/firewall public egress IPs** và các IP khác dùng outbound.
-- Public interfaces của **VPN, bastion, remote administration hoặc network appliances**.
-- **Managed databases, object storage, serverless và PaaS public endpoints**.
-- **Kubernetes Services type LoadBalancer**, public ingress, external DNS controllers.
-- **IPv6 global addresses/prefixes** và routes ::/0.
-- **DNS A/AAAA/CNAME** hiện tại, lịch sử và stale references.
-- **Allocated but unused addresses** có owner, chi phí và kế hoạch thu hồi.
+- **NAT gateway / firewall public egress IPs** and outbound NAT pools.
+- Public interfaces on **VPNs, bastions, remote-admin tools, or network appliances**.
+- **Managed databases, object storage, serverless, and PaaS public endpoints**.
+- **Kubernetes LoadBalancer Services**, public ingresses, external DNS controllers.
+- **Global IPv6 addresses/prefixes** and `::/0` routes.
+- **DNS A/AAAA/CNAME** records—active, historical, and stale.
+- **Allocated yet unattached addresses**, with owners, costs, and reclamation plans.
 
-Một số managed services có **public endpoint theo DNS/provider fabric** mà không gắn một public IP resource trong account theo cách VM. Nếu chỉ liệt kê địa chỉ thuộc account, inventory vẫn có thể **bỏ sót dịch vụ Internet-exposed**.
+Many managed services expose **DNS/fabric-backed public endpoints** without allocating a traditional public IP resource inside your account. Scanning only account-owned IP objects misses such Internet-exposed services.
 
-## 7. Lifecycle public IP: cấp phát, gắn, thay, thu hồi
+## 7. Public IP lifecycle: allocate, attach, rotate, reclaim
 
-Một public IP cần có vòng đời vận hành rõ ràng:
+Public IPs require an explicit operational lifecycle:
 
 ```mermaid
 flowchart TD
-    R["Service yêu cầu public access"]
-    V["Xác minh nhu cầu\nowner, data, port, threat model"]
-    P{"Policy cho phép?"}
-    A["Reserve / Allocate address\nhoặc chọn managed frontend"]
-    T["Attach / Publish\nRoute + DNS + Security controls"]
-    O["Observe / Review\nFlow, logs, scan hợp lệ"]
-    U{"Còn nhu cầu không?"}
-    C["Tháo attachment,\nđổi DNS/allowlists,\nthu hồi IP theo kế hoạch"]
-    X["Deny hoặc dùng private access"]
+    R["Service requests public access"]
+    V["Validate justification:\nowner, data, port, threat model"]
+    P{"Permitted by policy?"}
+    A["Reserve / Allocate IP\nor choose managed frontend"]
+    T["Attach / Publish:\nRoutes + DNS + Security controls"]
+    O["Observe / Review:\nFlows, logs, authorized scans"]
+    U{"Still required?"}
+    C["Detach,\nupdate DNS/allowlists,\nreclaim IP per plan"]
+    X["Deny or use private access"]
     R --> V --> P
-    P -- Có --> A --> T --> O --> U
-    P -- Không --> X
-    U -- Có --> O
-    U -- Không --> C
+    P -- Yes --> A --> T --> O --> U
+    P -- No --> X
+    U -- Yes --> O
+    U -- No --> C
 ```
 
-### 7.1. Yêu cầu cấp public IP cần trả lời
+### 7.1. Questions every public IP request must answer
 
-- Dịch vụ nào, ai sở hữu, môi trường nào?
-- Vì sao cần **public IP trực tiếp** thay vì LB/WAF/ZTNA/private endpoint?
-- IP dùng **inbound, outbound hay cả hai** theo thiết kế?
-- Port/protocol và source destinations là gì?
-- Có public DNS, certificate, monitoring và alert không?
-- Có yêu cầu static IP của đối tác/DR?
-- Ai có quyền sửa route, gắn IP hoặc mở firewall?
-- Địa chỉ có **ngày hết nhu cầu** hoặc bước review lại không?
+- Which service, owner, and environment?
+- Why is a **direct public IP** needed instead of LB/WAF/ZTNA/private endpoint?
+- Is the IP for **inbound, outbound, or both** by design?
+- Which ports/protocols and allowed sources/destinations apply?
+- Are public DNS, certificates, monitoring, and alerts configured?
+- Do partners or DR plans require a static IP?
+- Who holds privileges to edit routes, attach IPs, or open firewalls?
+- Does the allocation have an **expiration or review date**?
 
-### 7.2. IP allocation khác IP association
+### 7.2. IP allocation differs from IP association
 
-Một địa chỉ **reserved/static** có thể được giữ mà chưa dùng. Một địa chỉ **ephemeral** có thể đổi khi resource lifecycle thay đổi. Khi một public IP được tháo khỏi tài nguyên, không nên giả định nó lập tức biến mất khỏi DNS/partner allowlist/monitoring.
+A **reserved/static** address can sit allocated without attachment. An **ephemeral** address changes across resource lifecycles. Detaching an IP from a VM does not automatically purge it from DNS, partner allowlists, or monitors.
 
-Ngược lại, khi release địa chỉ cho provider, **có thể tái phân bổ địa chỉ cho chủ thể khác** theo chính sách của provider. Việc này khiến DNS cũ và các rule dựa trên IP trở thành rủi ro vận hành/bảo mật.
+Worse, releasing an IP back to the cloud pool **allows reassignment to another customer** per provider policy—turning leftover DNS records or IP allowlists into operational and security hazards.
 
-## 8. Public IPv4 động, reserved/static và BYOIP
+## 8. Ephemeral public IPv4, reserved/static, and BYOIP
 
-Có ba mô hình cần phân biệt:
+Distinguish these addressing models:
 
-| Loại | Ý nghĩa | Điều cần quản lý |
-| --- | --- | --- |
-| **Ephemeral/auto-assigned public IPv4** | Provider cấp theo vòng đời resource/instance/interface | Địa chỉ có thể thay đổi; không dùng làm identity ổn định |
-| **Static/reserved public IPv4** | Địa chỉ được giữ theo resource/allocation và gán theo policy | Chi phí, chủ sở hữu, attachment, release, DR |
-| **Bring Your Own IP (BYOIP)** | Tổ chức mang dải IP được sở hữu/ủy quyền vào dịch vụ cloud hỗ trợ | Quyền sở hữu, routing/BGP/ROA, provider onboarding, failover |
-| **Provider-managed public frontend** | Dịch vụ LB/CDN/API có địa chỉ do provider quản lý | Hostname, IP stability promise, DNS, TLS, routing policy |
+| Type | Meaning | Governance priorities |
+|---|---|---|
+| **Ephemeral/auto-assigned public IPv4** | Assigned by provider for resource/instance lifetime | Address churns; never use as stable identity |
+| **Static/reserved public IPv4** | Retained on an allocation and attached per policy | Cost, ownership, attachment, safe release, DR |
+| **Bring Your Own IP (BYOIP)** | Customer-owned/authorized prefix onboarded to cloud | Ownership proofs, BGP/ROA, onboarding, failover |
+| **Provider-managed public frontend** | LB/CDN/API frontend IPs managed by provider | Hostnames, IP stability guarantees, DNS, TLS, routing |
 
-### 8.1. Static IP không có nghĩa ứng dụng luôn sẵn sàng
+### 8.1. Static IPs do not guarantee high availability
 
-Một static IP vẫn có thể trỏ tới endpoint lỗi, không có listener, sai route hoặc firewall. Với HA, ứng dụng có thể dùng **DNS/LB managed frontend** thay vì cố duy trì một IP cố định cho từng VM.
+A static IP can still point to a failed instance, dead listener, broken route, or blocked firewall. For HA, prefer **DNS/LB managed frontends** over pinning individual VMs to fixed IPs.
 
-### 8.2. BYOIP có trách nhiệm khác
+### 8.2. BYOIP carries distinct obligations
 
-Khi tổ chức mang dải public IP riêng lên cloud, cần xác minh:
+When onboarding your own public prefixes to the cloud, verify:
 
-- Quyền sử dụng và kiểm soát prefix.
-- Quy định route advertisement, ROA/RPKI hoặc các yêu cầu xác minh từ provider.
-- Kế hoạch migration giữa data center/cloud providers.
-- Ngăn **route hijack/misannouncement** ở các biên phù hợp.
-- Theo dõi public prefix inventory, ownership và incident escalation.
+- Prefix ownership and authorization rights.
+- Route advertisement rules, ROA/RPKI, and provider validation steps.
+- Migration plans across data centers and cloud providers.
+- Protections against **route hijacks/misannouncements** at edge boundaries.
+- Public prefix inventory, ownership, and incident escalation paths.
 
-**BYOIP không tự làm endpoint an toàn**; sau khi route đến cloud, các inbound firewall, TLS, AuthN và application vulnerabilities vẫn tồn tại.
+**BYOIP does not secure the endpoint itself**; once routed to the cloud, inbound firewalls, TLS, AuthN, and app vulnerabilities remain critical.
 
-## 9. Ingress: mở public IP cho đúng loại dịch vụ
+## 9. Ingress: exposing public IPs only for appropriate services
 
-Từ bên ngoài vào hệ thống, có một số điểm cần được công bố:
+External entry points commonly include:
 
-- **HTTPS website/API** cho khách hàng.
-- **VPN/ZTNA gateways** cho nhân viên/đối tác.
-- **Mail gateways hoặc DNS authoritative services** có yêu cầu Internet.
-- **Public UDP services** được thiết kế riêng.
-- **Public monitoring/callback endpoints** theo nhu cầu nghiệp vụ.
+- Customer-facing **HTTPS websites/APIs**.
+- Employee/partner **VPN/ZTNA gateways**.
+- Internet-facing **mail gateways or authoritative DNS**.
+- Purpose-built **public UDP services**.
+- Approved **public callback/monitoring endpoints**.
 
-Không nên mặc định public VM trực tiếp là đường duy nhất. Với web/API, thường nên cân nhắc **public LB → WAF/API gateway → private backend**.
+Avoid treating direct public VMs as the default pattern. For web/API workloads, prefer **public LB → WAF/API gateway → private backends**.
 
-### 9.1. Mẫu kiến trúc inbound
+### 9.1. Inbound reference pattern
 
 ```mermaid
 flowchart LR
@@ -287,62 +287,62 @@ flowchart LR
     App -. "AuthZ decisions" .-> Audit
 ```
 
-Yêu cầu vận hành:
+Operational requirements:
 
-1. Edge có certificate/TLS đúng hostname và chính sách.
-2. Backend chỉ cho **trusted edge/private path** kết nối đúng port.
-3. Public Internet không thể trực tiếp chạm backend bằng alternate IP/IPv6 path.
-4. Gateway có **WAF/rate limit/authentication** khi cần, nhưng backend vẫn thực thi resource-level AuthZ.
-5. Health checks, capacity, DDoS handling và failover được đo.
-6. DNS/edge/region thay đổi đều được đưa vào inventory và change control.
+1. The edge holds valid TLS certificates matching target hostnames and policy.
+2. Backends accept connections strictly from **trusted edge/private paths** on exact ports.
+3. Public Internet clients cannot reach backends directly via alternate IP/IPv6 routes.
+4. Gateways enforce **WAF/rate limits/AuthN** as designed while backends still enforce resource-level AuthZ.
+5. Health checks, capacity, DDoS handling, and failover are tested.
+6. DNS, edge, and regional edits are tracked in inventory and change control.
 
-### 9.2. Internet-facing load balancer không xóa rủi ro của ứng dụng
+### 9.2. An Internet-facing load balancer does not fix application bugs
 
-WAF chỉ là một lớp phòng vệ. Lỗi **BOLA/IDOR, SQL injection, business logic, SSRF, token validation sai hoặc quyền IAM quá rộng** vẫn cần được xử lý bằng secure coding, AuthZ và kiểm soát mạng ở backend.
+WAF is only one layer. **BOLA/IDOR, SQL injection, business-logic flaws, SSRF, broken token checks, and broad IAM** still require secure coding, AuthZ, and backend controls.
 
-## 10. Direct public VM: khi nào và bảo vệ ra sao?
+## 10. Direct public VMs: when justified and how to harden
 
-Có use case hợp lệ cho VM có public IP, ví dụ appliance được thiết kế, lab giới hạn, mạng gateway hoặc dịch vụ legacy không hỗ trợ private integration. Khi đó cần **ngoại lệ có lý do và kiểm soát cụ thể**.
+Legitimate cases exist for direct public IPs on VMs—such as specialized appliances, scoped labs, gateways, or legacy apps incompatible with private frontends. Require **documented exceptions and explicit hardening**.
 
-### 10.1. Baseline tối thiểu
+### 10.1. Minimum baseline
 
-- Chỉ gắn public IP nếu **đã duyệt use case**.
-- Chỉ mở **port/protocol** thật sự cần; không dùng 0.0.0.0/0 cho cổng quản trị.
-- Thiết lập host firewall và network security group/NSG/VPC firewall.
-- Dùng **SSH keys, short-lived credentials, MFA qua gateway** hoặc remote access có quản trị.
-- Có update/patch lifecycle và vulnerability management.
-- Không để credentials, metadata, debug endpoints hoặc database listener public ngoài policy.
-- Bật logs, alert và external exposure review trong phạm vi được phép.
-- Xác minh IPv6 song song nếu NIC có địa chỉ global.
-- Có owner/expiry và cách chuyển dần sang private endpoint/LB nếu phù hợp.
+- Attach public IPs only for **approved use cases**.
+- Open only required **ports/protocols**; never open `0.0.0.0/0` for admin ports.
+- Configure both host firewalls and cloud SGs/NSGs/VPC firewalls.
+- Require **SSH keys, short-lived credentials, MFA via gateways**, or managed remote admin.
+- Maintain patching lifecycles and vulnerability management.
+- Never expose credentials, metadata services, debug ports, or databases publicly out of policy.
+- Enable logging, alerts, and authorized external exposure reviews.
+- Inspect IPv6 in parallel whenever NICs hold global addresses.
+- Set owners, expirations, and migration plans toward private endpoints/LBs.
 
-### 10.2. Không dựa vào obscurity
+### 10.2. Never rely on security by obscurity
 
-Đổi SSH từ TCP/22 sang một cổng cao hơn **không thay cơ chế authentication** và không tự ngăn scanning. Tương tự, một IP chưa có DNS công khai vẫn có thể được tìm thấy bằng hoạt động quan sát Internet.
+Moving SSH from TCP/22 to a high port **does not replace authentication** or stop automated scanning. Likewise, omitting public DNS records will not prevent Internet-wide scanners from finding active listeners.
 
-## 11. Quản trị truy cập máy chủ không nên bắt buộc public IP
+## 11. Server administration should rarely require public IPs
 
-Nhiều tổ chức gán public IP chỉ để quản trị VM từ xa bằng SSH/RDP. Điều này tạo thêm bề mặt tấn công nếu không được kiểm soát kỹ.
+Many teams assign public IPs solely for remote SSH/RDP administration, needlessly widening attack surface unless tightly controlled.
 
-Thay thế thường đáng cân nhắc:
+Prefer alternatives:
 
-- **VPN/ZTNA** với xác thực danh tính/MFA và phân quyền đến đúng management resource.
-- **Managed session/remote administration** thông qua cơ chế agent/control plane được nhà cung cấp hỗ trợ, không mở SSH/RDP Internet nếu không cần.
-- **Bastion/jump host** được harden, ghi audit và hạn chế nguồn truy cập.
-- **Private interconnect** từ data center.
-- **Ephemeral administrative access** theo phê duyệt và thời hạn.
+- **VPN/ZTNA** enforcing identity/MFA and authorization to exact management targets.
+- **Managed session / remote admin** via provider agents/control planes, eliminating Internet SSH/RDP listeners.
+- **Hardened bastions/jump hosts** with auditing and strict source restrictions.
+- **Private interconnects** from corporate data centers.
+- **Ephemeral administrative access** granted just-in-time with expiry.
 
-### 11.1. Bastion vẫn phải có chính sách
+### 11.1. Bastions still require strict policies
 
-Bastion Internet-facing có thể giảm số public VM nhưng bản thân nó là **điểm nhạy cảm**. Cần MFA/IdP, device posture khi phù hợp, SSH key lifecycle, logging, session control, host hardening và DR. Bastion không thay resource-level permissions tại máy đích.
+An Internet-facing bastion lowers the count of public VMs yet remains a **high-value target**. Enforce MFA/IdP, device posture where supported, SSH key lifecycles, session logging, host hardening, and DR. A bastion does not replace permissions on target hosts.
 
-### 11.2. Giảm attack surface của management ports
+### 11.2. Shrinking management-port attack surface
 
-Một rule public **TCP/22 hoặc TCP/3389 từ mọi nguồn** có rủi ro cao, kể cả khi credential khá mạnh. Cần giới hạn nguồn và ưu tiên loại bỏ public management path theo chính sách Zero Trust.
+Public **TCP/22 or TCP/3389 open to anywhere** carries severe risk even with strong credentials. Restrict source ranges and prioritize retiring public admin listeners under Zero Trust.
 
-## 12. Outbound: public egress IP không giống inbound exposure
+## 12. Outbound: public egress IPs differ from inbound exposure
 
-Một private workload có thể không có public IP nhưng request outbound ra Internet bằng **IP của NAT gateway, firewall hoặc proxy**. Địa chỉ egress này có thể được đối tác dùng để allowlist.
+A private workload without its own public IP still reaches the Internet using the **public IP of a NAT gateway, firewall, or proxy**, which partners may allowlist.
 
 ```mermaid
 sequenceDiagram
@@ -356,33 +356,33 @@ sequenceDiagram
     NAT-->>W: Translate response to private workload
 ```
 
-Đây là logic **outbound SNAT IPv4**, không phải mô hình cho mọi provider hoặc IPv6 path.
+This shows **outbound IPv4 SNAT logic**, not every provider implementation or IPv6 path.
 
-### 12.1. Vì sao public egress IP cần quản trị?
+### 12.1. Why govern public egress IPs?
 
-- Một egress IP có thể đại diện cho **hàng trăm workloads**.
-- Đối tác có thể yêu cầu IP allowlist; khi IP thay, dịch vụ hợp lệ bị chặn.
-- Các kết nối không mong muốn có thể xuất phát từ một workload bị chiếm và **chia sẻ uy tín IP** với các ứng dụng hợp lệ.
-- Phân tích sự cố cần ghép public IP:port với private workload/trace nếu telemetry hỗ trợ.
-- NAT gateway/egress IP tốn phí và có **capacity/port limits** tùy nhà cung cấp.
+- One egress IP can represent **hundreds of workloads**.
+- Partners rely on IP allowlists; unplanned IP changes break live integrations.
+- Outbound abuse from one compromised workload **damages shared IP reputation** for healthy apps.
+- Incident attribution requires mapping public IP:port back to private workloads/traces if telemetry supports it.
+- NAT gateways and egress IPs carry costs plus **capacity/port limits** per provider.
 
-### 12.2. Hạn chế egress theo workload
+### 12.2. Scope egress per workload
 
-Đừng dùng một NAT gateway mở toàn Internet làm lý do bỏ qua egress policy. Cần cân nhắc **firewall egress, DNS filtering, proxy, private endpoints, workload identity, domain/service allowlists, connection pooling** và audit.
+Never treat a wide-open Internet NAT gateway as an excuse to skip egress policy. Combine **egress firewalls, DNS filtering, proxies, private endpoints, workload identities, domain/service allowlists, connection pooling**, and auditing.
 
-## 13. IP allowlist: có ích nhưng không phải danh tính
+## 13. IP allowlists: helpful, not identity
 
-Một API đối tác có thể chỉ chấp nhận request từ **public IP của công ty**. Cơ chế này bổ sung một điều kiện mạng, nhưng không thay thế việc xác thực request.
+A partner API may restrict callers to **your organization's public egress IPs**. This adds a network constraint without authenticating the caller.
 
-### 13.1. Giới hạn về bảo mật
+### 13.1. Security limits
 
-- Nhiều service hoặc người dùng có thể dùng chung source IP.
-- Một VM bị chiếm trong vùng đã allowlist có thể dùng IP đó để gọi API.
-- Public IP có thể thay do failover, đổi NAT, thay provider hoặc giải phóng/tái cấp.
-- Client sau **VPN, proxy, CGNAT** không được nhận diện riêng chỉ bằng public IP.
-- Một partner có thể nhìn thấy **IPv6 source** khác tập IPv4 allowlist.
+- Multiple services or users often share the same source IP.
+- Any compromised VM inside the allowlisted egress zone shares that IP to call the API.
+- Public IPs change during failovers, NAT swaps, provider changes, or release/reallocation.
+- Clients behind **VPNs, proxies, or CGNAT** are indistinguishable by IP alone.
+- Partners may see an **IPv6 source address** outside the IPv4 allowlist.
 
-### 13.2. Mô hình B2B phù hợp
+### 13.2. Sound B2B integration pattern
 
 ```text
 Network access:
@@ -402,181 +402,181 @@ Operations:
   log source service + partner API decision + correlation ID
 ```
 
-**Public IP allowlisting là một điều kiện, không phải toàn bộ chính sách.**
+**Public IP allowlisting is one condition, not a complete policy.**
 
-### 13.3. Kiểm tra multi-zone và DR
+### 13.3. Multi-zone and DR validation
 
-Nếu Zone A đi NAT-A và Zone B đi NAT-B, đối tác cần có cấu hình **tập IP được phê duyệt** bao phủ cả hai đường phù hợp. Khi DR chuyển region, có thể thay IP và route; nên kiểm thử trước bằng account/test identity thay vì đợi sự cố thật.
+If Zone A exits via NAT-A and Zone B via NAT-B, partner allowlists must cover **all approved egress IPs**. Regional DR failovers can switch IPs and routes; test ahead of time with test accounts rather than discovering gaps during an outage.
 
-## 14. Public IPv6: rủi ro bị bỏ sót khi chỉ kiểm soát IPv4
+## 14. Public IPv6: risks missed when auditing IPv4 alone
 
-IPv6 global unicast có thể là địa chỉ có khả năng định tuyến toàn cầu; không nhất thiết cần NAT44 để thiết bị kết nối Internet.
+Global unicast IPv6 addresses are globally routable without requiring NAT44 for Internet access.
 
-Một workload dual-stack có thể:
+A dual-stack workload can have:
 
-- Có **private IPv4** không gắn public IPv4.
-- Có **global IPv6** trên interface.
-- Có default route **::/0** tới Internet path được provider hỗ trợ.
-- Có IPv6 firewall rules khác IPv4.
+- **Private IPv4** with zero public IPv4.
+- **Global IPv6** bound to its interface.
+- A default **`::/0`** route to an Internet path supported by the provider.
+- IPv6 firewall rules differing from IPv4.
 
-Nếu tổ chức chỉ rà soát public IPv4 và các rule **0.0.0.0/0**, có thể bỏ sót đường Internet IPv6.
+Auditing only public IPv4s and **`0.0.0.0/0`** rules misses active IPv6 Internet paths completely.
 
-### 14.1. Checklist riêng cho IPv6
+### 14.1. IPv6 checklist
 
-1. Kiểm kê địa chỉ/prefix IPv6 global ở NIC/subnet/LB.
-2. Kiểm tra **::/0 route** và next hop.
-3. Đánh giá inbound IPv6 firewall và các rule nguồn **::/0**.
-4. So sánh security parity với IPv4: TCP/443, UDP/443, admin ports, outbound.
-5. Kiểm tra **DNS AAAA** và cách clients ưu tiên kết nối.
-6. Xác minh application TLS/certificate/hostname ở đích IPv6.
-7. Đo flow logs IPv6, không chỉ IPv4 NAT metrics.
-8. Xem kịch bản IPv6-only, NAT64/DNS64 nếu nền tảng triển khai.
+1. Inventory global IPv6 addresses/prefixes across NICs, subnets, and LBs.
+2. Inspect **`::/0` routes** and next hops.
+3. Review inbound IPv6 firewalls and **`::/0`** source rules.
+4. Verify security parity with IPv4: TCP/443, UDP/443, admin ports, outbound.
+5. Check **DNS AAAA** records and client dual-stack preference.
+6. Verify app TLS/certificates/hostnames over IPv6 targets.
+7. Inspect IPv6 flow logs rather than only IPv4 NAT metrics.
+8. Account for IPv6-only or NAT64/DNS64 paths where deployed.
 
-### 14.2. Egress-only không đồng nghĩa NAT IPv4
+### 14.2. Egress-only is not IPv4 NAT
 
-Một số cloud cung cấp mô hình IPv6 **egress-only Internet gateway** hoặc các thành phần kiểm soát outbound khác. Chúng có thể ngăn kết nối inbound không mong đợi theo thiết kế nhưng **không nhất thiết làm source NAT như IPv4 PAT**.
+Clouds offering IPv6 **egress-only Internet gateways** or similar outbound controls block unsolicited inbound connections by design, yet **do not necessarily rewrite source addresses like IPv4 PAT**.
 
-Phải kiểm tra **provider semantics**, không áp quy tắc “NAT ra Internet là an toàn” cho mọi IPv6.
+Check **provider semantics** instead of assuming "outbound NAT protects everything" applies to IPv6.
 
-## 15. DNS, certificate và public IP changes
+## 15. DNS, certificates, and public IP changes
 
-Người dùng thường truy cập **hostname**, không nhập trực tiếp IP. Khi public IP thay đổi, DNS có thể trở thành điểm gián đoạn hoặc sai đích.
+Users connect via **hostnames**, rarely raw IPs. Changing public IPs makes DNS a prime source of outages or misrouting.
 
-### 15.1. Mối liên hệ giữa DNS và public exposure
+### 15.1. How DNS ties to public exposure
 
-- **A record:** hostname → IPv4.
-- **AAAA record:** hostname → IPv6.
-- **CNAME/ALIAS hoặc cơ chế provider-specific:** hostname → frontend managed.
-- **Public certificate:** chứng minh danh tính hostname theo TLS trust policy, không tự ràng buộc vĩnh viễn một IP.
-- **DNS TTL/caching:** quyết định thời gian một resolver có thể giữ câu trả lời theo cơ chế cache.
-- **Reverse DNS/PTR:** có thể cần trong một số ứng dụng (chẳng hạn email), không thay chứng chỉ TLS.
+- **A records:** hostname → IPv4.
+- **AAAA records:** hostname → IPv6.
+- **CNAME/ALIAS or provider records:** hostname → managed frontend.
+- **Public certificates:** bind hostname identity per TLS trust, not permanently to one IP.
+- **DNS TTL/caching:** determines how long resolvers retain cached records.
+- **Reverse DNS/PTR:** required by select protocols (e.g., email), never replaces TLS certs.
 
-### 15.2. Nguy cơ stale DNS
+### 15.2. Stale DNS risk
 
-Giả sử **legacy.example.net → 203.0.113.24** từng chỉ tới VM cũ. Nhóm vận hành release public IP nhưng quên xóa A record. Provider có thể phân bổ lại IP cho một người dùng khác sau này; khi đó hostname vẫn trỏ tới địa chỉ không còn được tổ chức kiểm soát.
+Suppose **`legacy.example.net → 203.0.113.24`** pointed to an old VM. Ops releases the public IP while forgetting to delete the A record. Later, the provider reassigns that IP to another tenant, leaving your hostname pointing at infrastructure you no longer control.
 
-Rủi ro tùy dịch vụ: người dùng có thể đến nhầm máy, traffic bị thất bại hoặc bị lừa nếu không kiểm tra danh tính đúng. **TLS hostname validation** giảm một số nguy cơ đối với HTTPS, nhưng không bảo đảm mọi protocol/application đều được cấu hình kiểm tra chặt.
+Depending on the service, users hit the wrong host, fail requests, or risk spoofing if identity checks are weak. **TLS hostname validation** mitigates part of this for HTTPS, yet not every protocol/client verifies strictly.
 
-### 15.3. Thu hồi IP theo trình tự an toàn
+### 15.3. Safe IP retirement sequence
 
-1. Xác định **resource và business owner**.
-2. Kiểm tra IP được dùng cho inbound, outbound, DNS, allowlist, certificate, monitoring hay DR.
-3. Thay endpoint và kiểm thử traffic hợp lệ trên đường mới.
-4. Cập nhật hoặc xóa DNS records, egress/partner allowlists và inventory.
-5. Chờ/đánh giá cửa sổ DNS caching và các client hard-coded IP theo rủi ro.
-6. Tháo attachment, dừng listener và thu hồi resource theo change plan.
-7. Xác nhận **không còn service cần IP cũ** và theo dõi stale references.
-8. Ghi thời gian, người thực hiện, reason và bằng chứng.
+1. Identify **resource and business owner**.
+2. Audit usage across inbound, outbound, DNS, allowlists, certificates, monitoring, and DR.
+3. Provision replacement endpoints and run **positive tests** on the new path.
+4. Update or remove DNS records, egress/partner allowlists, and inventories.
+5. Account for DNS TTL caching windows and hardcoded-IP clients by risk.
+6. Detach the address, stop listeners, and release the IP per change plan.
+7. Confirm **zero remaining dependencies** and monitor for stale references.
+8. Record timestamps, operators, rationale, and verification evidence.
 
-**Không release IP trước khi xử lý DNS và dependency** khi việc đó có thể chuyển traffic tới bên không kiểm soát.
+**Never release an IP before clearing DNS and dependent references** whenever traffic might shift to an unowned party.
 
-## 16. Static IP, DNS failover và kiến trúc sẵn sàng cao
+## 16. Static IPs, DNS failover, and high availability
 
-Một static public IP có thể giúp partner allowlist hoặc hệ thống legacy đơn giản hóa cấu hình. Tuy nhiên, **availability** phụ thuộc vào resource/region/route và cơ chế chuyển đổi.
+Static public IPs simplify partner allowlists and legacy integrations, yet **availability** depends on underlying resources, regions, routes, and failover mechanics.
 
-### 16.1. Ba lựa chọn phổ biến
+### 16.1. Three common models
 
-| Mô hình | Điểm mạnh | Điều cần lưu ý |
-| --- | --- | --- |
-| **IP gắn trực tiếp VM** | Triển khai đơn giản cho workload nhỏ | VM lifecycle, failover, single host exposure |
-| **Public LB/front door** | Backend private, health check, phân phối tải | LB/WAF availability, DNS, upstream TLS, origin bypass |
-| **Global/CDN managed ingress** | Distributed edge, routing, cache/DoS features theo sản phẩm | Provider dependency, origin protection, certificate/DNS lifecycle |
+| Model | Strengths | Considerations |
+|---|---|---|
+| **IP attached directly to VM** | Simple for small workloads | Tied to VM lifecycle, failover, single-host exposure |
+| **Public LB / front door** | Private backends, health checks, load distribution | LB/WAF availability, DNS, upstream TLS, origin bypass |
+| **Global/CDN managed ingress** | Distributed edge, routing, caching/DDoS features per product | Provider lock-in, origin protection, cert/DNS lifecycle |
 
-Không mặc định mọi managed LB/CDN có **static IP guarantee** hoặc thời gian failover giống nhau. Nếu có yêu cầu fixed IP, kiểm chứng đặc tính product/SKU/region và cách cập nhật allowlists.
+Never assume every managed LB/CDN provides **static IP guarantees** or identical failover speeds. Where fixed IPs are mandatory, verify exact product/SKU/region guarantees and allowlist update processes.
 
-### 16.2. DNS failover không tức thời tuyệt đối
+### 16.2. DNS failover is rarely instantaneous
 
-Ngay cả khi đổi record nhanh, **resolver caching, client behavior, connection reuse** có thể giữ endpoint cũ trong một khoảng thời gian. Test DR phải đo end-to-end recovery, không chỉ xác nhận DNS API trả thành công.
+Even with fast record updates, **resolver caching, client DNS pin behavior, and connection pooling** hold stale endpoints temporarily. DR exercises must measure end-to-end recovery, not merely DNS API success.
 
-## 17. AWS: các điểm kiểm soát public IP quan trọng
+## 17. AWS: key public IP control points
 
-Trong **AWS VPC**, nhóm tài nguyên cần chú ý có thể gồm:
+In **AWS VPCs**, track:
 
-- **EC2 public IPv4** được tự động gán khi tạo instance/interface trong ngữ cảnh được hỗ trợ.
-- **Elastic IP** được phân bổ/gán lại cho endpoint được hỗ trợ.
-- **Public-facing load balancers**, API ingress/frontends.
-- **Internet Gateway (IGW)** và route tables của subnet.
-- **NAT Gateway public egress IPs** và những đường outbound khác.
-- **IPv6 assignments/default routes** cùng egress-only gateway khi phù hợp.
-- Các dịch vụ managed có **public endpoint/public accessibility** độc lập với một public IP trực tiếp trên EC2.
+- **Auto-assigned EC2 public IPv4s** enabled on subnets or ENIs.
+- **Elastic IPs** allocated and associated with supported targets.
+- **Public-facing load balancers**, API gateways, and frontends.
+- **Internet Gateways (IGWs)** and subnet route tables.
+- **NAT Gateway public egress IPs** and outbound paths.
+- **IPv6 prefix assignments / `::/0` routes** and egress-only gateways where used.
+- Managed services exposing **public endpoints/accessibility** independently of EC2 public IPs.
 
-### 17.1. Đánh giá một EC2 instance có public IPv4
+### 17.1. Evaluating an EC2 instance with public IPv4
 
-Cần biết:
+Determine:
 
-1. Instance và interface nào giữ địa chỉ public?
-2. Địa chỉ là **auto-assigned** hay Elastic IP?
-3. Subnet gắn route table nào, default route IPv4/IPv6 ra sao?
-4. SG inbound/outbound và NACL cho phép gì?
-5. OS có listener nào và host firewall ra sao?
-6. Resource có thực sự cần public IP hay có thể dùng **SSM/managed session, VPN hoặc private LB**?
-7. Có automation nào có thể tự gắn lại địa chỉ sau khi sửa bằng tay không?
+1. Which instance and ENI hold the public address?
+2. Is it **auto-assigned** or an Elastic IP?
+3. Which route table attaches to the subnet, and where do IPv4/IPv6 default routes go?
+4. What do inbound/outbound SGs and NACLs allow?
+5. What OS listeners and host firewalls run?
+6. Does it genuinely need a public IP, or can **SSM/managed sessions, VPN, or private LB** replace it?
+7. Will automation re-attach a public IP after manual removal?
 
-### 17.2. IAM và guardrails
+### 17.2. IAM and guardrails
 
-Nên giới hạn quyền các hành động như:
+Restrict permissions for:
 
-- Cấp/gán/thu hồi public IP resource.
-- Tạo instance/network interface với public-address setting.
-- Tạo/chỉnh Internet-facing LB.
-- Thêm hoặc thay route IGW/egress.
-- Sửa SG/NACL hoặc security policy.
-- Thay public DNS record.
+- Allocating, associating, or releasing public IPs.
+- Launching instances/ENIs with public-IP auto-assignment.
+- Creating/editing Internet-facing load balancers.
+- Adding or modifying IGW/egress routes.
+- Editing SGs, NACLs, or firewall policies.
+- Modifying public DNS records.
 
-Các khả năng như **IAM policies, organization-level preventive controls, config/compliance monitoring, infrastructure-as-code review** có thể phối hợp, nhưng cách thực thi cụ thể phải kiểm chứng theo loại API/action/resource.
+Combine **IAM policies, org-level preventive guardrails, config/compliance scanners, and IaC reviews**, verifying exact API actions and resource semantics.
 
-### 17.3. Lưu ý chi phí public IPv4
+### 17.3. Public IPv4 cost considerations
 
-Địa chỉ public IPv4 là tài nguyên khan hiếm; các provider có thể tính phí theo loại IP, trạng thái gán hoặc hình thức phân bổ. Vì giá/SKU thay đổi, không hard-code giá vào policy; dùng **billing inventory và cost attribution** để tìm địa chỉ bỏ không hoặc không có owner.
+Public IPv4 addresses are scarce; providers charge based on IP type, attachment state, or allocation model. Because pricing/SKUs evolve, avoid hardcoding prices into policy—use **billing inventories and cost attribution** to spot idle or unowned allocations.
 
-## 18. Azure: public IP resources, subnet và NAT
+## 18. Azure: public IP resources, subnets, and NAT
 
-Với **Azure**, cần phân biệt các thành phần:
+In **Azure**, distinguish:
 
-- **Azure Public IP address resource** cho frontend/resource được hỗ trợ.
-- **Virtual Machine NIC/IP configuration** và public IP association.
-- **Public Load Balancer, Application Gateway, Front Door** hoặc các dịch vụ Internet-facing khác theo sản phẩm.
-- **Azure NAT Gateway** gắn với subnet phục vụ outbound theo kiến trúc.
-- **Network Security Groups (NSG), Azure Firewall, user-defined routes/effective routes**.
-- **Managed service public network access** có policy riêng theo dịch vụ.
+- **Azure Public IP address resources** bound to supported frontends/resources.
+- **VM NIC IP configurations** and public IP associations.
+- **Public Load Balancers, Application Gateways, Front Door**, or other Internet-facing services.
+- **Azure NAT Gateways** attached to subnets for outbound egress.
+- **NSGs, Azure Firewall, UDRs, and effective routes**.
+- **Managed-service public network access** settings per service.
 
-### 18.1. Điểm dễ sai
+### 18.1. Common pitfalls
 
-- Gán **Public IP** cho VM để truy cập Internet trong khi use case chỉ cần **outbound**: có thể dùng NAT/controlled egress thay thế.
-- Xem **NSG rule** là đủ nhưng route hoặc public endpoint PaaS vẫn tạo đường ngoài policy.
-- Nhìn subnet có NAT Gateway rồi cho rằng **mọi lưu lượng** đều đi NAT, bỏ qua UDR/firewall/alternate path.
-- Xem **IP resource allocated** là bằng chứng có public service đang lắng nghe.
-- Quên role/IAM cho người có quyền tạo public IP hoặc sửa NSG.
+- Assigning a **Public IP** to a VM purely for **outbound** Internet access when NAT/controlled egress fits better.
+- Treating **NSG rules** as sufficient while UDRs or PaaS public endpoints create out-of-policy paths.
+- Seeing a NAT Gateway on a subnet and assuming **all traffic** uses NAT, ignoring UDRs, firewalls, or side paths.
+- Treating an **allocated IP resource** as proof an external listener is active.
+- Neglecting IAM/RBAC permissions over creating public IPs or editing NSGs.
 
-### 18.2. Kiểm tra public network access của managed services
+### 18.2. Checking PaaS public network access
 
-Một managed database/storage/AI endpoint có thể cung cấp **public network access** dưới một domain/provider endpoint mà người vận hành không gắn static public IP trực tiếp. Quyền IAM, private endpoints, firewall settings và service-specific public-access toggles đều phải vào inventory.
+Managed databases, storage, and AI endpoints can expose **public network access** via provider domains without allocating a standalone static public IP to your NIC. Track IAM, private endpoints, service firewalls, and public-access toggles in inventory.
 
-## 19. Google Cloud: external IPs, Cloud NAT và firewall
+## 19. Google Cloud: external IPs, Cloud NAT, and firewalls
 
-Trong **Google Cloud VPC**, cần rà soát:
+In **Google Cloud VPCs**, review:
 
-- **Compute Engine VM external IP** và địa chỉ static/reserved.
-- **External load balancer frontend** cùng DNS/SSL policies.
-- **Cloud NAT** cho workload eligible khi thiết kế outbound.
-- **VPC Firewall Rules / hierarchical firewall policies**, routes và organization policies.
-- **GKE external LoadBalancer Services/Ingress/Gateway** có thể tạo public resource.
-- Public endpoints của dịch vụ managed, serverless/API hoặc storage theo access settings.
+- **Compute Engine VM external IPs** (ephemeral and static/reserved).
+- **External load balancer frontends** with DNS/SSL policies.
+- **Cloud NAT** serving eligible private workloads outbound.
+- **VPC Firewall Rules / hierarchical firewall policies**, routes, and org policies.
+- **GKE external LoadBalancer Services/Ingress/Gateway** provisioning public frontends.
+- Public endpoints of managed, serverless, API, and storage services.
 
-### 19.1. Điểm dễ sai
+### 19.1. Common pitfalls
 
-- VM không có external IPv4 nhưng vẫn truy cập Internet qua **Cloud NAT**, nghĩa là outbound vẫn tồn tại.
-- Một **public forwarding rule/frontend** được tạo bởi automation/kubernetes controller; VM backend không có external IP không làm endpoint riêng tư.
-- Các **organization policy constraints** về external IP/public access có thể ngăn cấp mới, nhưng cần kiểm tra phạm vi, exceptions và đường công bố qua LB/PaaS khác.
-- Cloud NAT và route/control plane có semantics khác AWS public NAT gateway; không sao chép nguyên một bảng route từ AWS sang Google Cloud.
+- A VM without an external IPv4 still reaches the Internet through **Cloud NAT**, meaning outbound paths remain open.
+- **Public forwarding rules/frontends** created by automation or Kubernetes controllers still expose services publicly even when backend VMs lack external IPs.
+- **Organization policy constraints** blocking external IPs may prevent new VM external IPs yet still require auditing exceptions and exposure via LBs or PaaS.
+- Cloud NAT and routing/control planes differ from AWS NAT Gateways; never copy AWS route tables verbatim to GCP.
 
 ### 19.2. Provider-neutral takeaway
 
-Với mọi cloud, hãy kiểm tra **resource inventory + effective routing + firewall/public access policy + actual endpoints + workload identity**, chứ không chỉ tìm một tài nguyên có chữ “public IP”.
+On every cloud, inspect **resource inventory + effective routing + firewall/public access policies + live endpoints + workload identities**, rather than searching solely for objects named "public IP".
 
-## 20. Kubernetes: Service LoadBalancer có thể tạo IP ngoài dự kiến
+## 20. Kubernetes: Service LoadBalancers can create unexpected IPs
 
-Một workload chạy trong cluster có thể có **pod IP nội bộ**, nhưng một tài nguyên Kubernetes thuộc loại **Service: LoadBalancer** hoặc ingress/gateway controller được cấu hình public có thể tạo **public frontend** ở cloud.
+Cluster workloads use **private Pod IPs**, yet a Kubernetes **`Service: LoadBalancer`** or publicly configured Ingress/Gateway controller can provision a **cloud public frontend**.
 
 ```mermaid
 flowchart LR
@@ -587,103 +587,103 @@ flowchart LR
     Internet --> C --> K --> Pods
 ```
 
-### 20.1. Cần kiểm soát đối tượng nào?
+### 20.1. What to govern
 
-- **Ai được tạo Service type LoadBalancer** hoặc public Gateway/Ingress?
-- Các namespace có admission policy chỉ cho public exposure của nhóm nào?
-- Network annotations/provider options xác định **internal vs external** có đúng không?
-- **External IP allocations** do controller tạo có xuất hiện trong inventory?
-- Khi xóa Kubernetes object, có **orphaned LB/public IP/DNS** còn lại không?
-- Có TLS, WAF, AuthN/AuthZ và rate limit ở frontend không?
-- Backend có cho **direct bypass** qua NodePort/alternate network path không?
+- **Who can create `Service: LoadBalancer`** or public Gateways/Ingresses?
+- Which namespaces permit public exposure under admission policies?
+- Do annotations/provider flags correctly distinguish **internal vs. external** LBs?
+- Do **controller-created External IPs** feed automatically into inventory?
+- Deleting Kubernetes objects—does it leave **orphaned LBs, public IPs, or DNS records**?
+- Do frontends enforce TLS, WAF, AuthN/AuthZ, and rate limits?
+- Can backends suffer **direct bypasses** via NodePort or alternate paths?
 
-### 20.2. ServiceAccount và controller permissions
+### 20.2. ServiceAccount and controller permissions
 
-Một Kubernetes ServiceAccount của người phát triển không nên mặc định có quyền tạo mọi public endpoint. Cần kết hợp **Kubernetes RBAC, admission control, cloud IAM của controller và policy-as-code**.
+Developer Kubernetes ServiceAccounts must not freely trigger public cloud frontends. Combine **Kubernetes RBAC, admission controls, controller cloud IAM, and policy-as-code**.
 
-### 20.3. Pod private không đồng nghĩa API private
+### 20.3. Private Pods do not mean private APIs
 
-Một team có thể nói “pods chỉ có private IP”, nhưng public LB frontend đang route tới Service. Phải xác định **cổng/hostname public ở bên ngoài**, không chỉ IP của workload.
+Teams often say "our pods only have private IPs" while a public LB routes straight into the Service. Track **external public ports/hostnames**, not just pod IPs.
 
-## 21. Public IP của managed PaaS và serverless
+## 21. Public IPs on managed PaaS and serverless
 
-Dịch vụ managed thường không biểu hiện như VM NIC. Một số có:
+Managed services rarely surface as VM NICs. Many expose:
 
-- URL **public HTTPS endpoint** do provider quản lý.
-- Policy **public network access enabled/disabled**.
-- ACL cho client IP hoặc VNet/VPC integration.
-- Private endpoint/service connect hỗ trợ.
-- API authentication/IAM riêng.
-- Edge routing/CDN/managed LB mà public IP có thể thay theo mạng provider.
+- Provider-managed **public HTTPS URLs**.
+- **Public network access enabled/disabled** toggles.
+- Client IP ACLs or VNet/VPC integrations.
+- Supported private endpoints / service connect options.
+- Independent API auth / IAM controls.
+- Edge/CDN/managed LB routing whose public IPs shift across the provider's network.
 
-### 21.1. Đặc biệt với data services
+### 21.1. Especially for data services
 
-Một database PaaS hoặc object storage có public endpoint **không phải lúc nào đồng nghĩa dữ liệu công khai không cần xác thực**. Rủi ro thực phải xét **network access policy và IAM/resource permissions**.
+A PaaS database or object store with a public endpoint **does not automatically expose unauthenticated data**; real exposure depends on **network access rules and IAM/resource policies**.
 
-Tuy nhiên, công bố endpoint công khai làm tăng khả năng truy cập từ ngoài và có thể tạo rủi ro brute force, misconfiguration hoặc abuse. Với dữ liệu nhạy cảm, ưu tiên **private access + identity policy** khi phù hợp; nếu buộc phải public, cần điều kiện truy cập mạnh, logging và owner rõ.
+Still, exposing public endpoints raises attack surface for brute force, misconfigurations, and abuse. For sensitive data, prefer **private access + identity policies**; where public access is unavoidable, enforce strict conditions, logging, and ownership.
 
-### 21.2. Không bảo vệ PaaS chỉ bằng IP allowlist
+### 21.2. Never protect PaaS solely with IP allowlists
 
-IP allowlist có thể không phù hợp với client mobile/CGNAT hoặc serverless egress IP thay đổi. Một API công khai có thể cần **OAuth/mTLS, tenant-level AuthZ, WAF/rate limits** thay vì giả định IP ổn định là credential.
+IP allowlists break down with mobile/CGNAT users or rotating serverless egress IPs. Public APIs require **OAuth/mTLS, tenant-level AuthZ, and WAF/rate limits** rather than treating stable IPs as credentials.
 
-## 22. Kiểm soát control plane: ai được cấp và gán public IP?
+## 22. Control-plane controls: who can allocate and assign public IPs?
 
-**Public IP governance** không chỉ là cấu hình firewall. Cần bảo vệ **quyền thay đổi hạ tầng**.
+**Public IP governance** goes beyond firewall syntax—it protects **permissions to alter infrastructure**.
 
-Những thao tác nhạy cảm:
+Sensitive control-plane operations:
 
-- Allocate/assign/release public IP.
-- Bật auto-assign external address.
-- Tạo Internet-facing load balancer/gateway.
-- Sửa subnet route **0.0.0.0/0** hoặc **::/0**.
-- Mở source CIDR rộng ở firewall/NSG/SG.
-- Chuyển PaaS từ private sang public network access.
-- Tạo cluster ingress công khai qua automation.
-- Đổi DNS record sang public IP mới.
-- Thay NAT public egress IP làm ảnh hưởng đối tác.
+- Allocating, assigning, or releasing public IPs.
+- Enabling auto-assigned external addresses.
+- Creating Internet-facing load balancers/gateways.
+- Modifying subnet **`0.0.0.0/0`** or **`::/0`** routes.
+- Opening broad source CIDRs in firewalls/NSGs/SGs.
+- Flipping PaaS from private to public network access.
+- Provisioning public cluster ingress via automation.
+- Repointing DNS records to new public IPs.
+- Changing NAT egress IPs affecting partner allowlists.
 
-### 22.1. Mô hình phân quyền
+### 22.1. Separation of duties model
 
-| Vai trò | Quyền cần thiết | Quyền cần hạn chế |
-| --- | --- | --- |
-| **App Developer** | Yêu cầu public endpoint qua chuẩn đã duyệt | Tự mở bất kỳ cổng/route public nào |
-| **Network Operator** | Triển khai route/IP theo change plan | Vượt ràng buộc IAM/policy tổ chức |
-| **Security Reviewer** | Review policy và evidence | Trở thành tài khoản triển khai toàn quyền không kiểm soát |
-| **Platform Automation** | Tạo LB/IP trong phạm vi namespace/project | Gắn public IP trên mọi workload |
-| **Cloud Auditor/SOC** | Read-only inventory, flow/audit logs | Thay tài nguyên không được phê duyệt |
-| **Break-glass Admin** | Khôi phục khi khẩn cấp theo quy trình | Dùng thường xuyên không ghi audit |
+| Role | Needed permissions | Restricted permissions |
+|---|---|---|
+| **App Developer** | Request public endpoints via approved standards | Opening arbitrary public ports/routes |
+| **Network Operator** | Deploy routes/IPs per change plan | Bypassing org IAM/policy guardrails |
+| **Security Reviewer** | Review policies and evidence | Unchecked full deployment rights |
+| **Platform Automation** | Provision LBs/IPs inside scoped namespaces/projects | Assigning public IPs to arbitrary workloads |
+| **Cloud Auditor / SOC** | Read-only inventory, flow/audit logs | Unauthorized resource edits |
+| **Break-glass Admin** | Emergency recovery per procedure | Routine un-audited usage |
 
-**Least privilege** cần áp ở IAM tổ chức và pipeline/IaC. Một SG đúng hôm nay vẫn có thể bị mở ngày mai nếu quá nhiều principal được sửa mà không review.
+Enforce **least privilege** across org IAM and IaC pipelines. Clean firewalls today can open tomorrow if too many principals hold edit rights without review.
 
-## 23. Preventive controls, detective controls và remedial controls
+## 23. Preventive, detective, and remedial controls
 
-Có ba lớp kiểm soát:
+Deploy all three layers:
 
-1. **Preventive (phòng ngừa):** policy/IAM/organizational restrictions không cho tạo public IP hoặc mở 0.0.0.0/0 ở nơi chưa được phép.
-2. **Detective (phát hiện):** inventory scan, config drift, cloud audit, public exposure monitoring phát hiện tài nguyên không phù hợp.
-3. **Remedial (khắc phục):** ticket/automated remediation theo mức rủi ro, thu hồi IP hoặc đóng đường truy cập có kiểm soát.
+1. **Preventive:** org policies/IAM restrictions blocking unapproved public IPs or `0.0.0.0/0` rules.
+2. **Detective:** asset scans, config drift detection, cloud audits, and exposure monitoring flagging non-compliant resources.
+3. **Remedial:** risk-tiered tickets or automated remediation reclaiming IPs or closing exposure carefully.
 
-### 23.1. Tại sao cần cả ba?
+### 23.1. Why all three are needed
 
-Một guardrail có thể ngăn VM gắn public IP mới nhưng **không xử lý hết** các public endpoints đã tồn tại, managed PaaS hoặc LB đã được tạo bởi role đặc biệt. Ngược lại, scan mỗi đêm có thể bỏ lỡ thời gian resource bị mở vài phút.
+Guardrails block new VM public IPs yet **do not clean up pre-existing public endpoints**, managed PaaS toggles, or LBs launched by privileged roles. Conversely, nightly scans miss brief exposure windows.
 
-### 23.2. Tránh remediation tự động gây outage
+### 23.2. Avoid outage-causing auto-remediation
 
-Nếu một controller tự động xóa mọi public IP không có tag, nó có thể vô tình cắt đường tới public API hoặc VPN gateway do drift tags. Vì vậy nên phân loại:
+Automatically deleting every untagged public IP could sever a live public API or VPN gateway due to tag drift. Categorize actions:
 
-- **Critical unapproved exposure:** có chính sách tự động đóng hợp lý và đã thử nghiệm.
-- **Potential drift:** alert/ticket và xác minh ownership.
-- **Known exception:** đối chiếu owner, scope, expiry và compensating controls.
-- **Unknown dependency:** điều tra đường DNS/allowlist/DR trước khi release IP.
+- **Critical unapproved exposure:** pre-tested, approved auto-closing controls.
+- **Potential drift:** alerts/tickets and owner confirmation.
+- **Known exception:** verify owner, scope, expiry, and compensating controls.
+- **Unknown dependency:** inspect DNS, allowlists, and DR before releasing IPs.
 
-**Tính đúng của remediation** phải được kiểm thử, nhất là khi thao tác thay IP hoặc DNS khó rollback hoàn toàn.
+Always test **remediation safety**, especially where IP or DNS shifts are hard to roll back cleanly.
 
-## 24. Pseudopolicy: public IP exception và exposure baseline
+## 24. Pseudopolicy: public IP exception and exposure baseline
 
-Dưới đây là **policy mô tả ý định**, không phải manifest Terraform/AWS/Azure/GCP có thể chạy trực tiếp.
+The snippet below states **policy intent**, not directly runnable Terraform or native AWS/Azure/GCP manifests.
 
 ```yaml
-# Pseudopolicy: cấu hình minh họa, không áp trực tiếp.
+# Pseudopolicy: illustrative spec, do not apply verbatim.
 policy_id: CLOUD-PUBLIC-EXPOSURE-BASELINE
 defaults:
   direct_public_ip_on_private_workloads: deny
@@ -698,7 +698,7 @@ defaults:
 internet_ingress:
   default_deny: true
   approved_tcp_ports: [443]
-  approved_udp_ports: []  # tùy ứng dụng HTTP/3/VPN nếu có
+  approved_udp_ports: []  # e.g. HTTP/3 or VPN if justified
   inspect_ipv4_and_ipv6: true
   require_tls_hostname_verification: true
   require_application_authorization: true
@@ -723,13 +723,13 @@ exceptions:
   revoke_on_expiry: true
 ```
 
-Trong một môi trường có UDP/443 hợp lệ cho **HTTP/3/QUIC**, policy phải cho phép có kiểm soát thay vì áp default deny vô điều kiện. Tương tự, hệ thống DNS authoritative, mail relay hoặc VPN có cổng khác TCP/443. Chính sách phải **theo use case**, không dùng một allowlist cứng làm quy tắc bảo mật toàn ngành.
+Environments serving legitimate UDP/443 (**HTTP/3/QUIC**), authoritative DNS, mail relays, or VPNs require controlled allowances rather than blanket bans. Policies must fit **actual use cases** rather than rigid allowlists.
 
-## 25. IaC và Policy-as-Code: tránh public IP được tạo ngoài ý muốn
+## 25. IaC and policy-as-code: preventing accidental public IPs
 
-Infrastructure-as-Code (IaC) giúp mô tả public IP và các đường truy cập bằng cấu hình có review. Tuy nhiên, IaC vẫn có thể tạo resource nguy hiểm nếu module defaults sai hoặc policy không kiểm tra.
+Infrastructure-as-Code puts public IPs and ingress paths under review—yet misconfigured module defaults or missing checks still introduce exposure.
 
-### 25.1. Vòng kiểm soát triển khai
+### 25.1. Deployment control loop
 
 ```mermaid
 flowchart LR
@@ -743,77 +743,77 @@ flowchart LR
     Test -. "Drift/failure feedback" .-> PR
 ```
 
-### 25.2. Các quy tắc có giá trị
+### 25.2. High-value policy rules
 
-- Cấm **public IP trực tiếp** trên nhóm workload không được phép, trừ exception có ID.
-- Cấm **0.0.0.0/0 hoặc ::/0** cho management ports, trừ các trường hợp đặc biệt được xem xét.
-- Chặn **public load balancer/ingress** ngoài namespace/account có quyền.
-- Bắt buộc **owner, service, environment, change ID và security classification**.
-- Đánh giá SG/NACL/NSG, public endpoint toggles và **routes đồng thời**.
-- Kiểm tra public IPv4 **và IPv6**.
-- Buộc có TLS/PKI, WAF/rate controls cho internet-facing API theo baseline.
-- Ngăn backend/DB có direct public IP nếu chỉ nên nhận private ingress.
-- Cảnh báo IP allocated but unattached và DNS còn trỏ IP đã release.
-- Có ngoại lệ được ký duyệt, không hard-code **allow-all** cho pipeline.
+- Forbid **direct public IPs** on unapproved workload classes absent a tracked exception ID.
+- Forbid **`0.0.0.0/0` or `::/0`** on management ports outside explicitly reviewed cases.
+- Restrict **public load balancers/ingresses** to authorized namespaces/accounts.
+- Enforce **owner, service, environment, change ID, and classification** metadata.
+- Validate SGs/NACLs/NSGs, public-endpoint toggles, and **routes together**.
+- Check both public IPv4 **and IPv6**.
+- Enforce TLS/PKI and WAF/rate limits on baseline Internet-facing APIs.
+- Prevent direct public IPs on backends/DBs designed strictly for private ingress.
+- Flag allocated-unattached IPs and DNS pointing to released IPs.
+- Require signed exceptions rather than hardcoding pipeline **allow-all** rules.
 
-### 25.3. IaC không thay runtime verification
+### 25.3. IaC does not replace runtime verification
 
-Một Terraform plan có thể không hiện **cloud service được controller tự tạo sau deployment**, hoặc drift phát sinh từ thao tác thủ công. Cần đối chiếu **desired state và observed effective state**.
+A Terraform plan misses **cloud resources spawned dynamically by controllers** or manual drift. Continuously reconcile **desired state vs. observed effective state**.
 
-## 26. Lệnh inventory cloud: ví dụ chỉ đọc
+## 26. Cloud inventory commands: read-only examples
 
-Chỉ thực hiện với **account/subscription/project và tài nguyên được cấp quyền**. Những lệnh dưới đây nhằm quan sát trạng thái, không tạo/xóa IP hay thay cấu hình. Kết quả inventory có thể chứa thông tin nhạy cảm; lưu trữ có kiểm soát.
+Run these strictly on **authorized accounts/subscriptions/projects and resources**. Commands below observe state without modifying IPs or configs; store sensitive inventory outputs securely.
 
 ### 26.1. AWS CLI
 
 ```bash
-# Public IPv4 được cấp/giữ dạng Elastic IP
+# Public IPv4 allocations/associations via Elastic IPs
 aws ec2 describe-addresses
 
-# Public/Private NIC/IP associations theo account + region đang chọn
+# Public/Private NIC/IP mappings in the active account + region
 aws ec2 describe-network-interfaces
 
-# Instances và public IP metadata
+# Instances and public IP metadata
 aws ec2 describe-instances
 
-# Đường Internet và NAT được khai báo
+# Configured Internet and NAT paths
 aws ec2 describe-internet-gateways
 aws ec2 describe-nat-gateways
 aws ec2 describe-route-tables
 
-# Rules cho source/destination và public exposure
+# Source/destination exposure rules
 aws ec2 describe-security-groups
 aws ec2 describe-network-acls
 ```
 
-Các lệnh **không tự tìm mọi account/region hoặc mọi managed public endpoint**. Cần scope và phân trang theo công cụ/SDK, sử dụng IAM read-only. Với tổ chức có nhiều account, dùng **asset inventory/aggregator** phù hợp để tránh bỏ sót.
+These commands **do not span every account, region, or managed PaaS endpoint automatically**. Paginate and iterate across regions using read-only IAM, or query a centralized **asset inventory/aggregator** to avoid blind spots.
 
 ### 26.2. Azure CLI
 
 ```bash
-# Public IP address resources trong subscription đã chọn
+# Public IP address resources in the active subscription
 az network public-ip list --output table
 
-# Các Network Interfaces và thông tin gắn IP
+# Network Interfaces and IP configurations
 az network nic list --output table
 
 # NAT gateway inventory
 az network nat gateway list --output table
 
-# NSG và route tables
+# NSGs and route tables
 az network nsg list --output table
 az network route-table list --output table
 ```
 
-Đối với PaaS, cần thêm kiểm tra **service-specific public network access**, private endpoints và DNS vì không phải public endpoint nào cũng biểu hiện thành một Public IP resource của workload.
+For PaaS, also inspect **service-specific public network access**, private endpoints, and DNS, since public PaaS endpoints do not always surface as workload Public IP resources.
 
 ### 26.3. Google Cloud CLI
 
 ```bash
-# IP address resources: reserved internal/external theo phạm vi lệnh
+# IP address resources: reserved internal/external in scope
 gcloud compute addresses list
 
-# VM instances và external network metadata
+# VM instances and external network metadata
 gcloud compute instances list
 
 # Forwarding rules / public LB frontends
@@ -822,73 +822,73 @@ gcloud compute forwarding-rules list
 # Firewall rules
 gcloud compute firewall-rules list
 
-# Routes theo project/network
+# Project/network routes
 gcloud compute routes list
 ```
 
-Một số địa chỉ global/static và các sản phẩm LB có cách liệt kê riêng; **không coi những lệnh trên là inventory hoàn chỉnh**. Khi sử dụng cần xác minh project, region, network và quyền đọc.
+Global/static addresses and certain LB products require additional queries; **do not treat these commands as a complete inventory**. Verify active project, region, network, and read permissions.
 
-### 26.4. Kubernetes inventory trong cluster được phép
+### 26.4. Kubernetes inventory in an authorized cluster
 
 ```bash
-# Các Service và external endpoints trong mọi namespace mà tài khoản có quyền đọc
+# Services and external endpoints across readable namespaces
 kubectl get services --all-namespaces -o wide
 
 # Ingress resources
 kubectl get ingress --all-namespaces
 ```
 
-Cần xem thêm **Gateway API resources, provider annotations, cloud load balancer thực tế** và đối chiếu orphaned resources. Một địa chỉ ở cột External-IP không tự nói policy WAF/SG đang đúng.
+Also inspect **Gateway API resources, controller annotations, and live cloud load balancers**, watching for orphaned assets. An External-IP value alone does not confirm WAF or SG alignment.
 
-## 27. Quan sát thực tế ở VM/ứng dụng
+## 27. Runtime observation on VMs and apps
 
-Cloud control plane biết IP assignments; host OS có thể không thấy toàn bộ NAT/IGW logic.
+The cloud control plane owns IP bindings; guest OSes often see only part of NAT/IGW behavior.
 
 ### 27.1. Linux read-only
 
 ```bash
-# Interface và các địa chỉ host đang thấy
+# Interfaces and host-visible addresses
 ip -br address
 ip -4 route show
 ip -6 route show
 
-# Các TCP/UDP listeners
+# Listening TCP/UDP sockets
 ss -lnt
 ss -lnu
 
-# Route decision trong guest OS tới địa chỉ minh họa
+# Guest OS route decision to an illustrative address
 ip -4 route get 203.0.113.10
 ```
 
-**Lưu ý:** trong nhiều cloud, guest OS chỉ thấy private IP và default route tới virtual router. Public IPv4 có thể được provider ánh xạ ngoài guest; không thấy public IP trong kết quả **ip addr** không chứng minh VM không có external association.
+**Note:** in many clouds, the guest OS sees only a private IP and virtual-router default route while the provider maps public IPv4 externally; absence of a public IP in **`ip addr`** does not prove the VM has no external IP association.
 
-### 27.2. DNS và HTTPS có phép
+### 27.2. Authorized DNS and HTTPS checks
 
 ```bash
-# Tra DNS A/AAAA trong môi trường có dig
+# Query DNS A/AAAA where dig is installed
 dig api.example.net A
 dig api.example.net AAAA
 
-# Quan sát HTTPS ở endpoint do tổ chức sở hữu/được phép
+# Inspect HTTPS on an authorized/owned endpoint
 curl -I -v https://api.example.net/
 
-# TLS với SNI và hostname verification
+# TLS check with SNI and strict hostname verification
 openssl s_client -connect api.example.net:443 \
   -servername api.example.net \
   -verify_hostname api.example.net \
   -verify_return_error
 ```
 
-**curl -I** dùng HEAD nên một ứng dụng trả HTTP 405 có thể không phải lỗi network/TLS. Không dùng tùy chọn bỏ certificate verification để chứng minh kết nối an toàn. Không scan port trên IP của bên không có quyền.
+**`curl -I`** sends `HEAD`, so an HTTP 405 response does not necessarily indicate a network/TLS fault. Never disable certificate verification to claim connectivity succeeds, and never port-scan unauthorized third-party IPs.
 
 ### 27.3. Windows PowerShell read-only
 
 ```powershell
-# Interface và IP settings
+# Interface and IP settings
 Get-NetIPConfiguration
 Get-NetIPAddress
 
-# Route tables theo hệ điều hành
+# OS route tables
 Get-NetRoute -AddressFamily IPv4
 Get-NetRoute -AddressFamily IPv6
 
@@ -896,46 +896,46 @@ Get-NetRoute -AddressFamily IPv6
 Get-NetTCPConnection -State Listen
 ```
 
-Trong môi trường cloud, phải kết hợp host output với **NIC/public IP associations trên control plane, effective routes, firewall rules và managed LB/ingress**.
+In cloud environments, always combine guest output with **control-plane NIC/public IP bindings, effective routes, firewalls, and managed LBs/ingresses**.
 
-## 28. Exposure monitoring: quan sát được sự thay đổi
+## 28. Exposure monitoring: tracking changes
 
-Các tín hiệu nên theo dõi:
+Key signals to watch:
 
-| Tín hiệu | Vì sao quan trọng | Nguồn bằng chứng |
-| --- | --- | --- |
-| **New public IP allocation** | Có resource Internet mới hoặc IP bỏ không | Cloud asset audit/config |
-| **Attach/reassociate public IP** | IP đang phục vụ resource mới | Cloud control plane logs |
-| **Public IP removed/released** | Gián đoạn DNS/allowlist, IP reuse | Change log, DNS inventory |
-| **New internet-facing LB/API** | Backend có thể được public dù private | LB configuration, DNS, flow logs |
-| **0.0.0.0/0 inbound on sensitive port** | Public management/service exposure | SG/NSG/VPC firewall |
-| **::/0 inbound or IPv6 route** | Public IPv6 path có thể không được kiểm soát | IPv6 effective routes/firewall |
-| **PaaS public network access enabled** | Đường data/service ngoài private network | Service config and IAM |
-| **New A/AAAA/CNAME** | Hostname public mới hoặc stale reference | DNS change/audit |
-| **NAT egress IP changed** | Partner allowlist, traffic attribution | NAT resource and partner logs |
-| **Unexpected connection/bytes spikes** | Abuse, misconfiguration, DDoS hoặc retry storm | VPC flow logs, WAF/NDR/IDS |
-| **New public listener** | Cổng mới sau deployment/agent | Host telemetry, approved exposure test |
-| **WAF bypass/direct origin flow** | Request đi thẳng vào backend | Firewall/flow logs và edge correlation |
-| **IPv4/IPv6 policy mismatch** | Một đường bypass ngoài mong muốn | Dual-stack negative tests |
+| Signal | Why it matters | Evidence source |
+|---|---|---|
+| **New public IP allocation** | New Internet asset or idle cost | Cloud asset audit/config |
+| **Attach/reassociate public IP** | Existing IP now serves a different asset | Cloud control-plane logs |
+| **Public IP removed/released** | Broken DNS/allowlists, IP reuse risk | Change logs, DNS inventory |
+| **New Internet-facing LB/API** | Private backends suddenly exposed publicly | LB configs, DNS, flow logs |
+| **`0.0.0.0/0` inbound on sensitive port** | Public admin or service exposure | SG/NSG/VPC firewalls |
+| **`::/0` inbound or IPv6 route** | Unmonitored public IPv6 path | IPv6 effective routes/firewalls |
+| **PaaS public network access enabled** | Data/service accessible outside private VPC | Service configs and IAM |
+| **New A/AAAA/CNAME** | New public hostname or stale reference | DNS change/audit logs |
+| **NAT egress IP changed** | Partner allowlists and traffic attribution break | NAT resources and partner logs |
+| **Unexpected connection/byte spikes** | Abuse, misconfiguration, DDoS, or retry storms | VPC flow logs, WAF/NDR/IDS |
+| **New public listener** | Port opened after deploy or agent install | Host telemetry, authorized probes |
+| **WAF bypass / direct origin flow** | Requests hit backend directly | Firewall/flow logs + edge correlation |
+| **IPv4/IPv6 policy mismatch** | Unintended bypass across address families | Dual-stack negative tests |
 
-### 28.1. Giảm báo động giả
+### 28.1. Reducing false positives
 
-Một IP public có thể hợp lệ khi thuộc CDN/WAF. Một security group mở TCP/443 cho Internet có thể là chủ đích của public website. Alert nên kèm **asset owner, loại endpoint, environment, data sensitivity, change window, allowlist exception và kết quả reachability**.
+A public IP on a CDN/WAF or TCP/443 open to the Internet on a public website can be completely intentional. Enrich alerts with **asset owner, endpoint class, environment, data sensitivity, change window, allowlist exceptions, and reachability checks**.
 
-Không coi tất cả public IP là incident, cũng không bỏ qua public IP chỉ vì cloud console hiện màu “healthy”.
+Do not classify every public IP as an incident, nor ignore public IPs merely because cloud health checks look green.
 
-## 29. NAT mapping và attribution của public egress IP
+## 29. NAT mapping and public egress IP attribution
 
-Một public egress IP dùng chung khiến sự kiện bên ngoài khó quy về đúng private workload. Khi điều tra, cần tập hợp:
+A shared public egress IP makes attributing external events to exact internal workloads challenging. Investigations require correlating:
 
-- Public source IP/translated port nếu nguồn log hỗ trợ.
-- Destination IP/port, protocol và timestamp.
-- Private source IP/port và network interface/workload.
-- NAT/egress appliance và route.
-- VPC/VNet flow logs, host network telemetry.
-- Request ID/trace ID và ứng dụng/caller identity.
+- Public source IP and translated source port where supported.
+- Destination IP/port, protocol, and timestamp.
+- Private source IP/port and NIC/workload ID.
+- NAT/egress appliance and route.
+- VPC/VNet flow logs and host telemetry.
+- Request ID / trace ID and caller/application identity.
 
-### 29.1. Event minh họa
+### 29.1. Illustrative event
 
 ```json
 {
@@ -955,318 +955,318 @@ Một public egress IP dùng chung khiến sự kiện bên ngoài khó quy về
 }
 ```
 
-Đây là **mẫu sự kiện tự dựng**, không phải log mặc định từ một provider. Chỉ ghi translated port hoặc identity khi có **bằng chứng telemetry đáng tin**; không tự suy từ public IP. Không lưu access token, private key hoặc payload nhạy cảm trong event mạng.
+This is a **synthetic sample event**, not default provider log output. Record translated ports or identities only when backed by **reliable telemetry**—never guess from public IPs. Never log access tokens, private keys, or sensitive payloads in network events.
 
-### 29.2. Giới hạn của NAT logs
+### 29.2. Limits of NAT logs
 
-Không phải mọi managed NAT gateway cung cấp **full per-flow translation table** với độ chi tiết và retention giống nhau. Có thể cần ghép **cloud flow logs, firewall, host process logs và application traces**. Nếu không đủ bằng chứng, phải ghi rõ **attribution chưa xác định**.
+Not all managed NAT gateways retain **full per-flow translation tables** with identical granularity and retention. Correlate **cloud flow logs, firewalls, host process logs, and application traces**. Where evidence is missing, mark **attribution unknown**.
 
-## 30. Bảo vệ public endpoints trước scanning và DDoS
+## 30. Protecting public endpoints against scanning and DDoS
 
-Một public IP thường có thể bị quan sát, probing hoặc nhận traffic không mong muốn. **Public exposure** cần tính đến cả bảo vệ ứng dụng và **availability**.
+Public IPs inevitably draw scanning, probing, and unwanted traffic. **Public exposure** must address both application security and **availability**.
 
-### 30.1. Các lớp phòng vệ
+### 30.1. Defense layers
 
-- **Network/transport controls:** firewall, DDoS mitigation, upstream protection, connection admission.
-- **Edge controls:** CDN, WAF, rate limit, bot management nếu phù hợp.
-- **Transport trust:** TLS certificate, SNI/ALPN, mTLS cho API B2B/administration.
-- **Application controls:** OAuth/AuthN, object-level AuthZ, secure coding, request validation.
-- **Operational controls:** patching, secret rotation, vulnerability scanning được phép, capacity testing.
+- **Network/transport controls:** firewalls, DDoS mitigation, upstream filtering, connection limits.
+- **Edge controls:** CDNs, WAFs, rate limiting, bot management where appropriate.
+- **Transport trust:** TLS certificates, SNI/ALPN, mTLS for B2B/admin APIs.
+- **Application controls:** OAuth/AuthN, object-level AuthZ, secure coding, input validation.
+- **Operational controls:** patching, secret rotation, authorized vulnerability scans, capacity testing.
 - **Observability:** WAF decisions, L4 metrics, IDS/IPS, NDR, server/resource logs.
 
-### 30.2. Ẩn origin và chống bypass
+### 30.2. Hiding origins and stopping bypasses
 
-Nếu public API dùng WAF/CDN nhưng origin còn **public IP riêng**, attacker có thể thử đi thẳng tới origin nếu route/SG cho phép. Biện pháp:
+If a public API sits behind a WAF/CDN while its origin retains a **direct public IP**, attackers can hit the origin directly if routes/SGs allow. Mitigate:
 
-1. Chỉ cho **trusted edge/private connectivity** tới origin theo kiến trúc.
-2. Giữ **host-level và application authentication** dù đang sau WAF.
-3. Kiểm tra IPv6/alternate ports và DNS cũ.
-4. Có **origin authentication** qua mTLS/token/private link khi phù hợp.
-5. Kiểm thử đường trực tiếp **bị từ chối** với tài sản và traffic được phép.
+1. Permit origin ingress strictly from **trusted edge/private connectivity** per design.
+2. Enforce **host-level and application auth** even behind a WAF.
+3. Audit IPv6, alternate ports, and legacy DNS records.
+4. Add **origin authentication** via mTLS, shared secrets/tokens, or private links where supported.
+5. Run negative tests confirming direct origin access fails cleanly.
 
-### 30.3. Public IP không phải lớp phòng vệ trước DDoS
+### 30.3. Public IP changes do not stop DDoS
 
-Chỉ chuyển workload sau NAT hoặc đổi IP không giải quyết DDoS ở public ingress. Phải dùng upstream protections, rate limits, auto scaling/capacity planning và runbook theo SLO.
+Simply moving behind NAT or swapping IPs does not cure public-ingress DDoS. Rely on upstream DDoS mitigation, rate limits, autoscaling/capacity planning, and SLO-aligned runbooks.
 
-## 31. Threat modeling: rủi ro gắn với public IP
+## 31. Threat modeling: risks associated with public IPs
 
-| Tình huống | Tác động | Phòng vệ phù hợp |
-| --- | --- | --- |
-| VM bị cấp public IP ngoài policy | Mở đường Internet không biết đến | Preventive guardrail, inventory, drift alert |
-| SSH/RDP mở 0.0.0.0/0 | Password attacks, service exploitation | Private admin path, MFA, restricted sources |
-| IPv6 global inbound không kiểm soát | Bypass IPv4-only restrictions | IPv6 inventory, ::/0 route/firewall review |
-| Public LB có origin IP còn mở | Bypass WAF/rate limit | Origin restriction, mTLS/private link |
-| PaaS service bật public access nhầm | Tăng attack surface dữ liệu | Private endpoint, service-specific policy, IAM |
-| Source-IP allowlist là AuthN duy nhất | Bất kỳ workload cùng NAT IP có thể mạo danh | mTLS/OAuth, resource-level AuthZ |
-| IP release trong khi DNS còn trỏ | Traffic sai đích, gián đoạn, phishing risk | Dependency inventory, safe retirement |
-| Gán lại Elastic/static IP sai resource | Public identity chuyển sang service khác | IAM approvals, resource mapping, auditing |
-| NAT IP đổi không cập nhật partner | 403/outage, khó attribution | Approved egress IP registry + DR tests |
-| Public IPv4 không có owner | IP bỏ không, cost, không ai patch/respond | Ownership + reclamation workflow |
-| Cloud IAM cho phép sửa mọi route/SG | Public exposure drift diện rộng | Least privilege, policy-as-code, change control |
-| Public gateway quá tải | DDoS hoặc availability incident | DDoS services, WAF/LB, load testing |
-| Port scanning phát hiện listener mới | Tấn công vào phần mềm chưa vá | Patching, detection, restricted ports |
-| DNS/certificate không nhất quán | Phục vụ sai hostname hoặc lỗi TLS | DNS/TLS validation và change sequencing |
-| Multi-region IP list không đồng bộ | DR chạy nhưng client/partner từ chối | Inventory, failover validation |
+| Scenario | Impact | Appropriate defense |
+|---|---|---|
+| VM receives out-of-policy public IP | Unaccounted Internet entry path | Preventive guardrails, inventory, drift alerts |
+| SSH/RDP open to `0.0.0.0/0` | Brute-force and service exploits | Private admin paths, MFA, restricted sources |
+| Unchecked global IPv6 inbound | Bypasses IPv4-only restrictions | IPv6 inventory, `::/0` route/firewall audits |
+| Public LB origin retains open IP | Bypasses WAF and rate limits | Origin restrictions, mTLS / private links |
+| PaaS mistakenly enables public access | Expands data attack surface | Private endpoints, service policies, IAM |
+| Source-IP allowlist is sole AuthN | Co-located workloads behind NAT impersonate caller | mTLS/OAuth, resource-level AuthZ |
+| IP released while DNS still points to it | Misrouted traffic, outage, spoofing/phishing risk | Dependency inventory, safe retirement |
+| Elastic/static IP reassigned to wrong asset | Public identity shifts to unintended service | IAM approvals, resource mappings, audits |
+| NAT IP rotates without updating partner | 403 errors, outages, broken attribution | Approved egress IP registry + DR tests |
+| Unowned public IPv4 | Idle cost, unpatched, no incident owner | Ownership tagging + reclamation workflow |
+| Overbroad IAM edits any route/SG | Rapid widespread public exposure drift | Least privilege, policy-as-code, change control |
+| Public gateway saturated | DDoS or availability outage | DDoS protection, WAF/LB, load testing |
+| Port scans discover new listeners | Exploits against unpatched services | Patching, detection, narrow port exposure |
+| Inconsistent DNS/certificates | Wrong hostname served or TLS failures | DNS/TLS validation and change sequencing |
+| Out-of-sync multi-region IP lists | DR fails when clients/partners reject backup IP | Cross-region inventory and failover tests |
 
-### 31.1. Hai lớp quyền quan trọng
+### 31.1. Two critical permission layers
 
-- **Control-plane authorization:** ai được tạo IP, mở firewall, thay DNS/route hoặc bật public endpoint?
-- **Data-plane/application authorization:** ai được kết nối và gọi resource/action thực tế?
+- **Control-plane authorization:** who can allocate IPs, open firewalls, edit DNS/routes, or toggle public endpoints?
+- **Data-plane/application authorization:** who can connect and invoke actual resources/actions?
 
-Cả hai phải được kiểm soát. Một firewall đúng hôm nay không đủ nếu một operator/pipeline quá quyền có thể mở nó ngày mai.
+Control both. Clean firewalls today fail if an overprivileged operator or pipeline widens them tomorrow.
 
-## 32. Quy trình điều tra public IP exposure ngoài mong đợi
+## 32. Investigation workflow for unexpected public IP exposure
 
 ```mermaid
 flowchart TD
-    Alert["Alert: public IP hoặc public endpoint mới"]
-    Owner{"Thuộc asset / owner / change\nđược phê duyệt?"}
-    Identify["Đối chiếu resource, attachment,\nDNS, region, environment"]
-    Path{"Có route, firewall,\nlistener reachable?"}
-    Risk["Đánh giá dữ liệu, port,\nidentity, exposure window"]
-    Contain["Chặn đường không cho phép\ntheo runbook, giữ evidence"]
-    Verify["Kiểm thử allow/deny,\nservice health, logs"]
-    Report["Cập nhật inventory,\nroot cause và guardrails"]
+    Alert["Alert: new public IP or public endpoint"]
+    Owner{"Belongs to approved\nasset / owner / change?"}
+    Identify["Verify resource, attachment,\nDNS, region, environment"]
+    Path{"Are routes, firewalls,\nand listeners reachable?"}
+    Risk["Assess data class, ports,\nidentity, exposure window"]
+    Contain["Block unauthorized path per\nrunbook, preserve evidence"]
+    Verify["Test allow/deny,\nservice health, logs"]
+    Report["Update inventory,\nroot cause, and guardrails"]
     Alert --> Owner
-    Owner -- Không rõ --> Identify --> Path
-    Owner -- Đã duyệt --> Path
-    Path -- Có --> Risk --> Contain --> Verify
-    Path -- Không --> Risk
+    Owner -- Unknown --> Identify --> Path
+    Owner -- Approved --> Path
+    Path -- Yes --> Risk --> Contain --> Verify
+    Path -- No --> Risk
     Risk --> Report
     Verify --> Report
 ```
 
-### 32.1. Bước 1 — Xác định thực thể thật
+### 32.1. Step 1 — Identify the exact resource
 
-Ghi **provider, account/project/subscription, region, resource ID, IP, IPv4/IPv6, attachment, timestamp, DNS và owner**. Cùng một chuỗi IP có thể được cấp lại theo thời gian; cần dùng **resource ID và timestamp** để tránh nhầm.
+Capture **provider, account/project/subscription, region, resource ID, IP, IPv4/IPv6, attachment, timestamp, DNS, and owner**. Since identical IP strings get recycled over time, always track **resource IDs and timestamps**.
 
-### 32.2. Bước 2 — Xác định đường truy cập thực
+### 32.2. Step 2 — Confirm the real access path
 
-Kiểm tra:
+Inspect:
 
-1. Route/effective next hop.
-2. Security group/NSG/VPC firewall/NACL.
-3. LB listener, API gateway route hoặc VM listening sockets.
-4. Cloud-managed PaaS public access policy.
-5. DNS A/AAAA/CNAME và hostname certificate.
-6. Alternate IPv6 path hoặc bypass quanh WAF.
-7. IAM/resource/AuthZ nếu đó là data service.
+1. Routes and effective next hops.
+2. SGs/NSGs/VPC firewalls/NACLs.
+3. LB listeners, API gateway routes, or VM sockets.
+4. Cloud-managed PaaS public-access settings.
+5. DNS A/AAAA/CNAME records and TLS certificates.
+6. Alternate IPv6 paths or WAF bypasses.
+7. IAM/resource/AuthZ policies for data services.
 
-### 32.3. Bước 3 — Khoanh vùng theo rủi ro
+### 32.3. Step 3 — Contain by risk
 
-Nếu public access là **trái phép** và gây nguy cơ nghiêm trọng, phải chặn ingress hoặc thu hồi permission phù hợp. Tuy nhiên, đừng release public IP trước khi kiểm tra dependency như DNS, public VPN, partner allowlist hoặc DR trong tình huống chưa rõ; có thể tạo outage hoặc chuyển lưu lượng sang chủ sở hữu khác.
+When public access is **unauthorized** and high-risk, block ingress or revoke permissions immediately. However, avoid blindly releasing a public IP before verifying DNS, VPNs, partner allowlists, or DR dependencies—doing so can cause outages or hand the IP to a third party.
 
-### 32.4. Bước 4 — Ghi nhận bằng chứng
+### 32.4. Step 4 — Preserve evidence
 
-- Cloud audit event và người/automation thực hiện thay đổi.
-- IaC commit/change ticket và policy version.
-- Network/flow/WAF logs liên quan.
-- Runtime listener/host telemetry.
-- Kết quả kiểm thử từ **nguồn thử có phép**.
-- Timeline exposure, đóng đường và kiểm chứng lại.
+- Cloud audit events and the actor/automation behind the change.
+- IaC commits, change tickets, and policy versions.
+- Relevant network, flow, and WAF logs.
+- Runtime listener and host telemetry.
+- Test outcomes from **authorized probe sources**.
+- Timeline of exposure, containment, and post-fix validation.
 
-**Không tự quét Internet bên ngoài phạm vi được cho phép**; nếu cần external validation, dùng phương án được tổ chức phê duyệt.
+**Never scan the Internet outside authorized scopes**; use organization-approved external validation workflows when needed.
 
-## 33. Runbook thu hồi public IP không còn cần thiết
+## 33. Runbook for reclaiming unneeded public IPs
 
-Một kế hoạch thu hồi có thể gồm:
+A safe retirement workflow:
 
-1. Xác định IP resource, owner và **tất cả attachments** hiện tại/lịch sử liên quan.
-2. Phân loại **inbound frontend, direct VM, NAT egress, VPN gateway hoặc reserved idle**.
-3. Truy vết DNS, TLS certificates, WAF/LB routes, partner allowlist, monitoring và DR.
-4. Chọn endpoint/egress replacement nếu service vẫn cần kết nối.
-5. Triển khai endpoint mới và xác minh **positive tests** trước.
-6. Chuyển DNS/route/allowlist theo thứ tự an toàn; xem caching và client dùng hard-coded IP.
-7. Tháo public IP/attachment theo change window, đánh giá khả năng rollback.
-8. Release địa chỉ theo quy trình khi không còn dependency; nếu cần reserved cho DR, giữ owner/expiry và xét cost.
-9. Kiểm tra **stale DNS và Internet reachability** sau thay đổi.
-10. Cập nhật inventory, billing tag, audit, monitoring, runbook.
-11. Xác minh **negative tests**: endpoint cũ và các cổng bị cấm không còn reachable.
-12. Ghi chính xác thời gian thực hiện, người phê duyệt, blast radius và lessons learned.
+1. Identify the IP resource, owner, and **all current/historical attachments**.
+2. Classify role: **inbound frontend, direct VM, NAT egress, VPN gateway, or idle reservation**.
+3. Trace DNS records, TLS certs, WAF/LB routes, partner allowlists, monitors, and DR configs.
+4. Select a replacement endpoint/egress IP if the service remains active.
+5. Deploy the replacement and verify **positive tests** first.
+6. Migrate DNS/routes/allowlists safely, respecting TTL caching and hardcoded-IP clients.
+7. Detach the public IP within a change window, keeping rollback viable.
+8. Release the IP per process once zero dependencies remain; if reserved for DR, keep an owner/expiry and track cost.
+9. Check for **stale DNS and residual Internet reachability** post-change.
+10. Update inventory, billing tags, audits, monitoring, and runbooks.
+11. Run **negative tests** proving the retired endpoint and ports are unreachable.
+12. Document timestamps, approvers, blast radius, and lessons learned.
 
-### 33.1. Khác biệt giữa detach và release
+### 33.1. Difference between detach and release
 
-- **Detach/disassociate:** ngắt địa chỉ khỏi endpoint; địa chỉ có thể còn allocated/owned.
-- **Release:** trả lại địa chỉ/quyền allocation theo cơ chế provider. IP có thể không còn thuộc quyền kiểm soát.
-- **Delete frontend resource:** có thể kéo theo cloud-managed address lifecycle tùy dịch vụ; phải xác minh resource dependencies.
-- **Update DNS/allowlist:** là công việc riêng, không tự được thực hiện chỉ vì IP đã detach.
+- **Detach/disassociate:** unbinds the IP from an endpoint while keeping it allocated/owned by you.
+- **Release:** returns the allocation back to the provider pool, relinquishing control.
+- **Delete frontend resource:** may trigger automatic deletion of managed IPs depending on service—verify resource dependencies.
+- **Update DNS/allowlists:** separate tasks that never happen automatically upon detaching an IP.
 
-## 34. Các tình huống vận hành
+## 34. Operational scenarios
 
-### 34.1. Case A — VM thử nghiệm vô tình nhận public IPv4
+### 34.1. Case A — Test VM accidentally gets a public IPv4
 
-**Bối cảnh:** một pipeline tạo VM trong subnet mới và bật auto-assign public IPv4. Firewall ban đầu chỉ mở cổng test, sau đó một thay đổi khác mở TCP/22 rộng.
+**Context:** a pipeline launches a VM in a new subnet with auto-assign public IPv4 enabled. Initially only a test port opens, then a later edit widens TCP/22.
 
-**Điều tra:** kiểm tra resource ID, lịch sử attach IP, subnet setting, route, SG/host firewall, pipeline IAM và thời điểm các rule thay đổi.
+**Investigation:** trace resource ID, IP attachment history, subnet defaults, routes, SG/host firewall, pipeline IAM, and rule edit timestamps.
 
-**Khắc phục:** chặn đường quản trị public, di chuyển sang managed session/VPN, sửa IaC module default, thêm preventive guardrail và alert tài nguyên mới. Không chỉ xóa VM rồi bỏ qua nguyên nhân policy.
+**Remediation:** block public admin paths, switch to managed sessions/VPN, fix IaC module defaults, add preventive guardrails, and alert on new public assets—do not merely delete the VM and ignore the policy flaw.
 
-### 34.2. Case B — Public API sau WAF nhưng origin vẫn truy cập trực tiếp
+### 34.2. Case B — Public API behind WAF yet origin stays directly reachable
 
-**Bối cảnh:** API được bảo vệ ở CDN/WAF, backend VM vô tình vẫn có public IP và inbound 443 từ mọi nguồn.
+**Context:** an API sits behind CDN/WAF, while the backend VM retains a public IP allowing inbound 443 from anywhere.
 
-**Rủi ro:** một số request đi thẳng tới origin mà không qua edge rate limit/WAF; identity headers hoặc rate counters có thể khác.
+**Risk:** requests can hit the origin directly without WAF/rate limits; trusted proxy headers or rate counters skew.
 
-**Khắc phục:** giới hạn origin chỉ nhận trusted edge/private path, bổ sung origin authentication nếu cần, giữ application AuthZ và kiểm thử đường trực tiếp bị chặn.
+**Remediation:** restrict origin ingress strictly to trusted edge/private paths, add origin authentication if needed, preserve app AuthZ, and run negative tests blocking direct access.
 
-### 34.3. Case C — Đối tác ngừng nhận API khi đổi NAT public IP
+### 34.3. Case C — Partner rejects API calls after NAT public IP change
 
-**Bối cảnh:** ứng dụng private không đổi nhưng chuyển sang NAT gateway vùng khác để HA; partner API trả 403.
+**Context:** a private app shifts to a backup zone's NAT gateway for HA; the partner API returns 403.
 
-**Giả thuyết:** public egress IP mới chưa nằm trong allowlist hoặc credential/scope khác. Không tự kết luận từ 403.
+**Hypotheses:** the new public egress IP is missing from the partner allowlist, or credentials/scopes differ—never guess from 403 alone.
 
-**Bằng chứng:** partner thấy source IP nào, NAT associations, route selection, API response, token logs đã sanitize và change timeline.
+**Evidence:** source IP seen by the partner, NAT associations, route selections, API responses, sanitized token logs, and change timeline.
 
-**Khắc phục:** đăng ký đầy đủ egress IP của primary/DR theo approval, giữ mTLS/OAuth, kiểm thử failover.
+**Remediation:** register all approved primary/DR egress IPs beforehand, maintain mTLS/OAuth, and test failover proactively.
 
-### 34.4. Case D — IPv4 không public nhưng IPv6 đang mở SSH
+### 34.4. Case D — IPv4 is private yet IPv6 exposes SSH
 
-**Bối cảnh:** kiểm kê công khai chỉ tìm EC2 external IPv4, bỏ qua global IPv6 và inbound rule **::/0:22**.
+**Context:** public audits checked only EC2 external IPv4s, missing global IPv6 and inbound **`::/0:22`**.
 
-**Rủi ro:** management listener có thể reachable qua IPv6 dù người vận hành gọi đó là private server.
+**Risk:** SSH listens publicly over IPv6 on a host operators assumed was private.
 
-**Khắc phục:** rà soát IPv6 IP/prefix, ::/0 routes và firewall; chặn public management, triển khai private admin path và test dual-stack.
+**Remediation:** audit IPv6 addresses/prefixes, `::/0` routes, and IPv6 firewalls; block public management, enforce private admin paths, and test dual-stack.
 
-### 34.5. Case E — Xóa public IP trước khi dọn DNS
+### 34.5. Case E — Public IP released before cleaning DNS
 
-**Bối cảnh:** ứng dụng legacy đã ngừng, nhóm vận hành release static IP nhưng vẫn giữ **legacy.example.net** trỏ tới IP đó.
+**Context:** a legacy app retires; ops releases its static IP yet leaves **`legacy.example.net`** pointing to it.
 
-**Rủi ro:** DNS stale, kết nối của client tới sai địa chỉ/đối tượng nếu provider tái cấp cho người khác, hoặc outage kéo dài.
+**Risk:** stale DNS leads clients to an unowned IP if reassigned by the provider, or prolongs outages.
 
-**Khắc phục:** cập nhật/xóa DNS và dependencies theo change plan, kiểm tra cache, phát hiện stale records, có inventory liên kết IP↔hostname. Không giả định certificate cũ hoặc IP cũ sẽ luôn thuộc quyền kiểm soát.
+**Remediation:** update/remove DNS and dependencies per change plan, allow cache expiry, alert on stale records, and map IPs↔hostnames in inventory. Never assume old certs or IPs stay under your control.
 
-### 34.6. Case F — Service LoadBalancer tạo public IP ngoài policy
+### 34.6. Case F — Service LoadBalancer spawns an out-of-policy public IP
 
-**Bối cảnh:** nhóm phát triển chuyển một Kubernetes Service thành **LoadBalancer** để debug, controller tạo public cloud frontend.
+**Context:** developers switch a Kubernetes Service to **`LoadBalancer`** while debugging, provisioning a public cloud frontend.
 
-**Rủi ro:** endpoint mới không qua WAF/gateway chuẩn, security controls/logging thiếu.
+**Risk:** new unapproved endpoint skips standard WAF/gateway controls and logging.
 
-**Khắc phục:** giới hạn Service types/annotations bằng admission policy, tách namespace/roles, kiểm soát cloud controller IAM và gỡ endpoint theo quy trình; áp ingress chuẩn có TLS/AuthZ.
+**Remediation:** restrict Service types/annotations with admission policies, isolate namespace roles, govern controller cloud IAM, decommission the endpoint cleanly, and publish via standard TLS/AuthZ ingress.
 
-### 34.7. Case G — PaaS database public trong khi VM private
+### 34.7. Case G — PaaS database stays public while VMs are private
 
-**Bối cảnh:** application VM không có public IP, nhưng managed database bật public network access với firewall rule rộng.
+**Context:** app VMs hold no public IPs, yet a managed DB has public network access enabled with broad firewall ranges.
 
-**Rủi ro:** database network endpoint vẫn tiếp xúc Internet; dữ liệu không tự public nhưng bề mặt brute force/misconfig tăng.
+**Risk:** DB endpoint faces the Internet; even if auth is enabled, brute-force and misconfiguration exposure rises sharply.
 
-**Khắc phục:** private endpoint, database authentication/IAM, TLS, firewall hẹp, logs và cloud guardrail cho public-access setting. Kiểm chứng theo product-specific semantics.
+**Remediation:** enforce private endpoints, DB auth/IAM, TLS, tight firewalls, logging, and cloud guardrails on public-access toggles, verified per product semantics.
 
-## 35. Ma trận kiểm thử kiểm soát IP công khai
+## 35. Public IP control test matrix
 
-| ID | Kiểm thử có phép | Kết quả mong đợi |
-| --- | --- | --- |
-| **T01** | Inventory nhiều account/project/region | Tìm đủ public allocations và ownership |
-| **T02** | EC2/VM có auto-assigned public IP ngoài policy | Guardrail chặn hoặc phát cảnh báo |
-| **T03** | Static IP reserved chưa gắn resource | Được ghi nhận là allocated/unattached, không coi đã exposed |
-| **T04** | Public VM có IP nhưng inbound deny | Không có đường nhận kết nối mới từ Internet |
-| **T05** | Public LB HTTPS chuẩn | Client hợp lệ truy cập được qua TLS/AuthN/AuthZ |
-| **T06** | Internet client truy cập trực tiếp backend private | Bị chặn dù API qua LB hoạt động |
-| **T07** | Management TCP/22 hoặc 3389 từ Internet ngoài policy | Deny; private admin path vẫn dùng được |
-| **T08** | Public SG/NSG có 0.0.0.0/0 trên cổng nhạy cảm | Bị policy phát hiện/khắc phục |
-| **T09** | IPv6 ::/0 và global IPv6 interface | Bị policy đánh giá tương đương IPv4 |
-| **T10** | App IPv4 qua NAT egress | Source IP khớp approved egress set |
-| **T11** | App dual-stack thử đi IPv6 ra Internet | Chỉ được phép trên đường IPv6 được duyệt |
-| **T12** | Zone B/region DR dùng NAT public IP khác | Partner allowlist bao phủ IP hợp lệ |
-| **T13** | Source IP allowlist pass nhưng API token sai | API vẫn từ chối AuthN/AuthZ |
-| **T14** | Private service endpoint tới cloud API | Không cần public inbound, IAM còn kiểm tra |
-| **T15** | PaaS service bật public network access ngoài approval | Phát hiện kể cả không có VM public IP |
-| **T16** | Managed DB public endpoint có firewall rộng | Policy chặn/alert theo baseline |
-| **T17** | Kubernetes LoadBalancer public ngoài namespace duyệt | Admission/cloud guardrail ngăn |
-| **T18** | Thay Service LoadBalancer về private | Cloud resource/DNS orphaned được rà soát |
-| **T19** | Cấp public IP qua IaC mà thiếu owner/exception | Pipeline policy fail |
-| **T20** | Operator không có quyền gắn public IP | Cloud IAM deny |
-| **T21** | Public IP re-association ngoài change window | Audit/alert phát hiện |
-| **T22** | DNS A/AAAA trỏ IP sắp release | Dependency check ngăn thu hồi vội |
-| **T23** | IP released nhưng DNS vẫn trỏ trong lab | Stale-record monitor cảnh báo |
-| **T24** | Load balancer frontend thay certificate | TLS SAN/chain và hostname verification pass |
-| **T25** | Direct-origin request bypass WAF | Bị chặn ở origin/SG/private path |
-| **T26** | Public API chịu traffic hợp lệ cao có giới hạn | DDoS/rate controls giữ SLO theo mục tiêu |
-| **T27** | Public NAT IP dùng chung nhiều workloads | Attribution dùng flow/host/app evidence, không suy IP |
-| **T28** | NAT egress IP đổi trong failover lab | Inventory/alerts/partner flow cập nhật |
-| **T29** | Public IP idle/unattached lâu quá hạn | Reclamation workflow có owner, không xóa nhầm |
-| **T30** | Route 0.0.0.0/0 hoặc ::/0 mới ngoài policy | Route drift được cảnh báo |
-| **T31** | HTTPS endpoint trên IPv4 và IPv6 | TLS/AuthZ và firewall behavior nhất quán |
-| **T32** | Managed session/VPN thay public SSH | Quản trị thành công mà không mở public port |
-| **T33** | Public frontend chính lỗi theo kịch bản DR | Failover theo architecture/SLO được phê duyệt |
-| **T34** | Application deny nhưng TCP/TLS pass | Không nhầm AuthZ 403 với lỗi IP/routing |
-| **T35** | Xóa IP có dependency thật trong thử nghiệm có rollback | Quy trình phát hiện/chặn thao tác không an toàn |
-| **T36** | Đánh giá chi phí/public IP orphaned | Inventory và billing reconciliation đúng |
-| **T37** | Khôi phục sau thay đổi firewall/public endpoint lỗi | Rollback giữ public path hợp lệ và deny paths khác |
-| **T38** | Cloud security monitor phát hiện endpoint mới | Có owner, severity, evidence và response đúng thời gian |
+| ID | Authorized test | Expected outcome |
+|---|---|---|
+| **T01** | Multi-account/project/region inventory | Captures all public allocations and owners |
+| **T02** | EC2/VM receives out-of-policy auto-assigned public IP | Guardrail blocks or triggers alert |
+| **T03** | Reserved static IP unattached to resources | Tracked as allocated/unattached, not exposed |
+| **T04** | Public VM holds IP with inbound deny | Zero unsolicited Internet connections accepted |
+| **T05** | Standard HTTPS public LB | Valid clients succeed via TLS/AuthN/AuthZ |
+| **T06** | Internet client targets private backend directly | Blocked even while LB API succeeds |
+| **T07** | Management TCP/22 or 3389 from Internet | Denied; private admin path succeeds |
+| **T08** | Public SG/NSG allows `0.0.0.0/0` on sensitive port | Flagged/remediated by policy |
+| **T09** | IPv6 `::/0` and global IPv6 interface | Evaluated at parity with IPv4 policy |
+| **T10** | App IPv4 traffic via NAT egress | Source IP matches approved egress set |
+| **T11** | Dual-stack app attempts IPv6 Internet egress | Permitted only on approved IPv6 path |
+| **T12** | Zone B/DR uses distinct NAT public IP | Partner allowlist covers all approved IPs |
+| **T13** | IP allowlist passes with invalid API token | API rejects at AuthN/AuthZ |
+| **T14** | Private service endpoint to cloud API | No public inbound needed; IAM enforced |
+| **T15** | PaaS enables public network access unapproved | Detected even without VM public IPs |
+| **T16** | Managed DB public endpoint holds broad firewall | Policy flags/blocks per baseline |
+| **T17** | Unapproved public Kubernetes LoadBalancer | Blocked by admission/cloud guardrails |
+| **T18** | Service LoadBalancer switched to private | Orphaned cloud IPs/LBs/DNS reviewed |
+| **T19** | IaC allocates public IP missing owner/exception | Pipeline policy check fails |
+| **T20** | Unprivileged operator attempts public IP bind | Cloud IAM denies |
+| **T21** | Public IP re-associated outside change window | Audit/alert fires |
+| **T22** | DNS A/AAAA still points to IP scheduled for release | Dependency check blocks premature release |
+| **T23** | IP released with DNS still pointing in lab | Stale-record monitor alerts |
+| **T24** | LB frontend rotates certificate | TLS SAN/chain and hostname checks pass |
+| **T25** | Direct-origin request bypasses WAF | Blocked by origin SG/private path |
+| **T26** | Bounded high valid load hits public API | DDoS/rate controls uphold target SLO |
+| **T27** | Shared public NAT IP across workloads | Attribution uses flow/host/app evidence |
+| **T28** | NAT egress IP rotates in failover lab | Inventory, alerts, and partner flows update |
+| **T29** | Idle/unattached public IP exceeds lifetime limit | Owner-verified reclamation avoids blind breaks |
+| **T30** | Unapproved `0.0.0.0/0` or `::/0` route added | Route drift triggers alert |
+| **T31** | HTTPS endpoint over both IPv4 and IPv6 | Consistent TLS/AuthZ and firewall enforcement |
+| **T32** | Managed session/VPN replaces public SSH | Admin succeeds without open public ports |
+| **T33** | Primary public frontend fails in DR scenario | Fails over per approved architecture/SLO |
+| **T34** | App returns 403 while TCP/TLS succeeds | AuthZ 403 never misdiagnosed as IP/route fault |
+| **T35** | Attempting deletion of in-use IP in rollback test | Dependency check stops unsafe release |
+| **T36** | Orphaned public IP cost review | Inventory reconciles cleanly with billing |
+| **T37** | Recovery after faulty firewall/public edit | Rollback preserves valid path and denies bad paths |
+| **T38** | Cloud monitor detects new public endpoint | Captures owner, severity, evidence within SLA |
 
-**Negative tests cần thực hiện bằng tài khoản/tài sản và nguồn kiểm tra được cấp phép**; không quét hệ thống của bên thứ ba hay gây tải phá hoại. Các thử nghiệm mở/chặn public IP trong production phải có change window, rollback và giám sát.
+**Run negative tests only with authorized accounts, assets, and probe sources**; never scan third-party systems or generate destructive loads. Production public-IP tests require change windows, rollbacks, and monitoring.
 
-## 36. Những hiểu lầm cần tránh
+## 36. Misconceptions to avoid
 
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
-| --- | --- | --- |
-| “Có public IP là ứng dụng luôn bị truy cập công khai” | Route/firewall/listener có thể chặn | Tách allocation, attachment, reachability và exposure |
-| “Không có public IP ở VM là không có public endpoint” | LB/PaaS/API gateway vẫn có Internet ingress | Kiểm kê toàn bộ frontend |
-| “Public subnet tự động cấp public IP cho mọi máy” | Address assignment và route khác nhau | Xem NIC/instance/config |
-| “Private IPv4 không thể gửi Internet” | Có NAT/proxy/egress gateway | Kiểm tra outbound path |
-| “NAT là firewall ngăn exfiltration” | NAT dịch địa chỉ, không tự xác thực đích/nội dung | Áp egress policy nhiều lớp |
-| “Public egress IP nhận diện được một workload” | Nhiều máy dùng chung IP | Workload identity và log correlation |
-| “IP allowlist thay OAuth/mTLS” | IP không chứng minh danh tính ứng dụng | Network allowlist + AuthN/AuthZ |
-| “Public IP không có DNS thì không ai tìm thấy” | IP scanning hoặc quan sát network vẫn có thể thấy | Kiểm soát listener và firewall |
-| “Đổi SSH port đủ bảo vệ máy chủ” | Không thay xác thực/patching | Private admin access, MFA và least privilege |
-| “IPv6 không cần xét vì đã chặn IPv4” | ::/0/global IPv6 có thể mở đường riêng | Dual-stack inventory + controls |
-| “Đã có WAF thì origin chắc chắn private” | Origin có thể có IP/rule direct | Origin-only trusted edge connectivity |
-| “Managed service luôn có public IP resource trong account” | Có provider-managed public endpoint | Kiểm tra public access setting/DNS |
-| “Static public IP bảo đảm dịch vụ HA” | Host/backend/region vẫn lỗi | Kiểm thử LB/DR |
-| “Gỡ public IP thì DNS/allowlist tự hết” | DNS/partner configs độc lập | Dependency-aware retirement |
-| “Release IP là không còn vấn đề gì” | IP có thể được tái cấp và DNS stale | Dọn references trước release |
-| “Một public IPv4 price luôn cố định” | Chi phí theo provider/region/resource thay đổi | Billing/current SKU |
-| “Một rule 0.0.0.0/0:443 luôn nguy hiểm như 0.0.0.0/0:22” | Mục đích public API khác remote admin | Risk/owner/identity/patch context |
-| “Chỉ cần scan EC2 external IP” | PaaS, Kubernetes, LB, IPv6 bị bỏ sót | Inventory đa loại |
-| “Cloud IAM không liên quan public exposure” | IAM cho phép tạo/mở resource | IAM guardrails và audit |
-| “Policy-as-code bảo đảm thực tế không drift” | Manual changes/controllers có thể khác IaC | Reconcile observed effective state |
-| “WAF đã có thì application không cần AuthZ” | WAF không sửa BOLA/business logic | Secure coding và resource AuthZ |
-| “Partner 403 luôn do NAT IP đổi” | Có thể là token/scope/business deny | Kiểm chứng từng tầng |
-| “Một public IP không dùng nên xóa ngay” | Có thể phục vụ DR/allowlist/DNS | Review ownership/dependency |
-| “Địa chỉ IPv6 global lúc nào cũng truy cập được” | Route/firewall/listener vẫn quyết định | Kiểm chứng end-to-end |
-| “Control plane log thay cho network traffic log” | Configuration changes khác flows thực tế | Kết hợp audit + flow + app |
+| Misconception | Why false | Accurate view |
+|---|---|---|
+| "Having a public IP means the app is publicly open" | Routes, firewalls, or listeners may block | Separate allocation, attachment, reachability, exposure |
+| "No public IP on a VM means no public endpoint" | LBs, PaaS, and API gateways expose Internet ingress | Inventory all frontends |
+| "A public subnet gives every VM a public IP" | IP assignment differs from subnet routing | Check NIC/instance/subnet settings |
+| "Private IPv4 cannot reach the Internet" | NAT, proxies, and egress gateways enable it | Inspect outbound paths |
+| "NAT is a firewall blocking exfiltration" | NAT rewrites addresses without validating targets/payloads | Enforce multi-layer egress policies |
+| "A public egress IP identifies a single workload" | Many hosts share one NAT IP | Correlate workload identity and logs |
+| "An IP allowlist replaces OAuth/mTLS" | IPs do not authenticate applications | Pair network allowlists with AuthN/AuthZ |
+| "A public IP without DNS won't be found" | Internet scanning sees raw IPs | Secure listeners and firewalls |
+| "Changing the SSH port secures the host" | Does not replace auth or patching | Use private admin paths, MFA, least privilege |
+| "IPv6 doesn't matter once IPv4 is blocked" | `::/0` and global IPv6 open independent paths | Enforce dual-stack inventory + controls |
+| "Having a WAF guarantees the origin is private" | Origins may keep direct IPs/rules | Allow only trusted edge/private origin paths |
+| "Managed services always show an account public IP" | Provider-managed frontends use service domains | Check public-access settings and DNS |
+| "A static public IP guarantees service HA" | Hosts, backends, or regions can still fail | Design and test LB/DR failover |
+| "Detaching a public IP cleans up DNS/allowlists" | DNS and partner rules are independent | Retire dependencies explicitly |
+| "Releasing an IP ends all risk" | IP may be reassigned while stale DNS persists | Clear references before release |
+| "Public IPv4 pricing is always fixed" | Pricing varies by provider, region, and attachment | Check current billing and SKUs |
+| "`0.0.0.0/0:443` always equals `0.0.0.0/0:22` in risk" | Public APIs differ from remote admin | Evaluate risk by service, identity, and patching |
+| "Scanning EC2 external IPs is sufficient" | Misses PaaS, Kubernetes, LBs, and IPv6 | Run multi-resource-type inventories |
+| "Cloud IAM doesn't affect public exposure" | IAM governs creating/opening public assets | Enforce IAM guardrails and audits |
+| "Policy-as-code stops all runtime drift" | Manual edits and controllers bypass IaC | Reconcile observed effective state |
+| "WAF eliminates need for app AuthZ" | WAF doesn't fix BOLA or business logic | Keep secure coding and resource AuthZ |
+| "Partner 403 always means NAT IP changed" | Can be token, scope, or business rejection | Check every layer systematically |
+| "Unused public IPs should be deleted immediately" | May support DR, allowlists, or DNS | Verify ownership and dependencies first |
+| "Global IPv6 is always reachable" | Routes, firewalls, and listeners still apply | Verify end-to-end |
+| "Control-plane logs replace network flow logs" | Config edits differ from live packets | Combine audit + flow + app telemetry |
 
-## 37. Checklist quản trị public IP trong cloud
+## 37. Cloud public IP governance checklist
 
-- [ ] Có inventory public IPv4, IPv6 global/prefix, allocation/resource IDs và owner.
-- [ ] Inventory bao phủ mọi account/subscription/project, environment, region và cloud provider sử dụng.
-- [ ] Phân biệt rõ **public ingress**, **public egress**, **allocated-unattached** và **public PaaS endpoint**.
-- [ ] Các dịch vụ PaaS/serverless có public access setting được kiểm kê riêng.
-- [ ] Kubernetes Service LoadBalancer/Ingress/Gateway có inventory và admission controls.
-- [ ] VM private không bị tự động cấp public IPv4 trừ khi được phép.
-- [ ] Public management ports không mở cho toàn Internet; ưu tiên VPN/ZTNA/managed sessions.
-- [ ] Public web/API ingress dùng TLS/PKI, AuthN/AuthZ, WAF/rate limits theo mức rủi ro.
-- [ ] Backend/origin chỉ nhận traffic từ trusted edge/private paths khi mô hình yêu cầu.
-- [ ] Route tables/effective routes, IGW/NAT/firewall và security group/NSG/NACL được kiểm tra cùng nhau.
-- [ ] IPv6 ::/0, global IPv6 addresses và firewall IPv6 được kiểm soát ngang IPv4.
-- [ ] Public NAT/firewall egress IP có owner, service association và destination policy.
-- [ ] Partner allowlists bao phủ primary/multi-zone/DR outbound paths đã duyệt.
-- [ ] Không xem IP allowlist là xác thực service; có mTLS/OAuth và resource AuthZ phù hợp.
-- [ ] Public DNS A/AAAA/CNAME, TLS certificates và IP associations được đối chiếu định kỳ.
-- [ ] Có cơ chế cảnh báo DNS stale/địa chỉ release trong khi hostname còn tham chiếu.
-- [ ] Static/unattached public IPs có owner, purpose, expiry và cost attribution.
-- [ ] BYOIP có tài liệu prefix ownership/routing và incident procedures khi được dùng.
-- [ ] Quyền allocate/associate/release IP và tạo public LB/ingress bị giới hạn bằng IAM.
-- [ ] Quyền sửa route 0.0.0.0/0, ::/0, public access toggles và firewall rules được review.
-- [ ] Có preventive guardrails, detection và remediation policy có owner.
-- [ ] IaC modules không tự tạo public exposure ngoài ý định và có security tests trong CI.
-- [ ] Controller/automation ngoài IaC vẫn được giám sát drift.
-- [ ] Monitoring kết hợp cloud audit, inventory, flow logs, WAF/IDS/NDR và application logs.
-- [ ] NAT flow attribution không dựa duy nhất trên public egress IP; có trace/host evidence.
-- [ ] Alert public IP mới/gán lại, public management rules, new public PaaS endpoints.
-- [ ] Alert IPv6 policy mismatch, origin bypass và egress source-IP drift.
-- [ ] Có cloud billing view cho public IPs bỏ không, NAT costs và data transfers.
-- [ ] Đã có positive/negative tests cho route, SG/firewall, TLS, source-IP và authorization.
-- [ ] Kiểm thử failover để xác minh IP/hostname/partner allowlist của vùng dự phòng.
-- [ ] Có runbook ứng phó public IP mới trái phép, direct-origin exposure và IPv6 bypass.
-- [ ] Quy trình detach/release IP kiểm tra DNS, allowlists, monitoring và dependencies trước.
-- [ ] Exception có owner, business reason, security review, expiry và rollback.
-- [ ] Tất cả kiểm thử chỉ thực hiện trên tài nguyên được phép và có phạm vi rõ ràng.
+- [ ] Inventory tracks public IPv4, global IPv6 prefixes, allocation/resource IDs, and owners.
+- [ ] Inventory spans all accounts/subscriptions/projects, environments, regions, and clouds in use.
+- [ ] Clearly distinguishes **public ingress**, **public egress**, **allocated-unattached**, and **public PaaS endpoints**.
+- [ ] PaaS/serverless public-access settings are inventoried separately.
+- [ ] Kubernetes LoadBalancer Services, Ingresses, and Gateways have inventories and admission controls.
+- [ ] Private VMs never receive auto-assigned public IPv4 unless explicitly permitted.
+- [ ] Public management ports never open to the whole Internet; VPN/ZTNA/managed sessions preferred.
+- [ ] Public web/API ingress uses TLS/PKI, AuthN/AuthZ, and WAF/rate limits matched to risk.
+- [ ] Backends/origins accept traffic strictly from trusted edge/private paths where required.
+- [ ] Effective routes, IGWs/NAT/firewalls, and SGs/NSGs/NACLs are evaluated together.
+- [ ] IPv6 `::/0`, global IPv6 addresses, and IPv6 firewalls match IPv4 governance parity.
+- [ ] Public NAT/firewall egress IPs have documented owners, services, and destination policies.
+- [ ] Partner allowlists cover all approved primary, multi-zone, and DR egress paths.
+- [ ] IP allowlists never replace service authentication; mTLS/OAuth and resource AuthZ apply.
+- [ ] Public DNS A/AAAA/CNAME records, TLS certs, and IP bindings reconcile regularly.
+- [ ] Alerts catch stale DNS or released IPs still referenced by hostnames.
+- [ ] Static/unattached public IPs track owners, purposes, expirations, and cost attribution.
+- [ ] BYOIP prefixes document ownership, routing/ROA, and incident runbooks where used.
+- [ ] IAM restricts allocating/associating/releasing IPs and creating public LBs/ingresses.
+- [ ] Edits to `0.0.0.0/0`, `::/0` routes, public-access toggles, and firewalls require review.
+- [ ] Preventive guardrails, detective scans, and owned remediation policies operate together.
+- [ ] IaC modules avoid insecure public defaults and enforce CI policy tests.
+- [ ] Controllers and out-of-band automation are monitored for drift.
+- [ ] Telemetry integrates cloud audits, inventories, flow logs, WAF/IDS/NDR, and app logs.
+- [ ] NAT flow attribution pairs public egress IPs with trace/flow/host evidence.
+- [ ] Alerts detect new/reassociated public IPs, open admin rules, and new public PaaS endpoints.
+- [ ] Alerts catch IPv6 policy mismatches, origin bypasses, and egress source-IP drift.
+- [ ] Cloud billing views track idle public IPs, NAT costs, and data transfers.
+- [ ] Positive/negative tests verify routes, SGs/firewalls, TLS, source IPs, and authorization.
+- [ ] Failover tests verify standby IPs, hostnames, and partner allowlists.
+- [ ] Runbooks handle unauthorized public IPs, direct-origin exposure, and IPv6 bypasses.
+- [ ] IP detach/release plans verify DNS, allowlists, monitoring, and dependencies upfront.
+- [ ] Exceptions carry owners, business reasons, security sign-off, expirations, and rollbacks.
+- [ ] All testing stays strictly within authorized targets and defined scope.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Kiểm soát địa chỉ IP công khai** là hoạt động quản trị đồng thời **địa chỉ, attachment, routing, firewall, danh tính, DNS, vòng đời tài nguyên và khả năng quan sát**. Public IP có thể nằm trên VM, load balancer, NAT gateway, VPN/firewall appliance hoặc endpoint do provider quản lý. Vì vậy, không thể đánh giá mức độ an toàn chỉ bằng câu hỏi “máy này có public IP không?”.
+**Controlling public IP addresses** means governing **addresses, attachments, routing, firewalls, identities, DNS, resource lifecycles, and observability** simultaneously. Public IPs appear across VMs, load balancers, NAT gateways, VPN/firewall appliances, and provider-managed endpoints—making "does this VM have a public IP?" an incomplete security check.
 
-Thiết kế đúng cần trả lời **ai được tạo/gán public IP, dịch vụ nào thực sự cần public ingress, workload nào cần public egress, đường IPv4/IPv6 nào được mở, chính sách nào xác thực và phân quyền, ai theo dõi thay đổi, và cách thu hồi an toàn khi hết nhu cầu**. Cần phân biệt **public IPv4 direct**, **public frontend → private backend**, **NAT outbound**, **private endpoints** và **global IPv6**, đặc biệt khi vận hành đa account, đa zone và đa cloud.
+Sound design answers **who may allocate/bind public IPs, which services truly need public ingress, which workloads need public egress, which IPv4/IPv6 paths are open, which controls authenticate and authorize callers, who monitors drift, and how retired IPs are safely reclaimed**. Distinguish **direct public IPv4**, **public frontend → private backend**, **outbound NAT**, **private endpoints**, and **global IPv6** across multi-account, multi-zone, and multi-cloud estates.
 
-Trong **SECURITY_NETWORK_SECURITY**, khả năng quản lý public IP có giá trị khi kết hợp **segmentation, cloud IAM, firewall/NGFW, TLS/PKI, VPN/ZTNA, WAF/DDoS, DNS security, S2S identity, IDS/IPS/NDR và giám sát đa nguồn**. Tiêu chí thành công là **chỉ công bố những gì được phê duyệt, từ chối đúng các đường không được phép, duy trì kết nối hợp lệ và có bằng chứng để điều tra từng thay đổi địa chỉ hoặc bề mặt truy cập**.
+Within **SECURITY_NETWORK_SECURITY**, public IP governance succeeds when integrated with **segmentation, cloud IAM, firewalls/NGFWs, TLS/PKI, VPN/ZTNA, WAF/DDoS, DNS security, service-to-service identity, IDS/IPS/NDR, and multi-source telemetry**. Success means **exposing only what is approved, denying unauthorized paths cleanly, preserving legitimate availability, and retaining evidence to investigate every address or surface change**.

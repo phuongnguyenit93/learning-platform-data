@@ -1,66 +1,66 @@
-# Reactive request body
+# Reactive Request Body
 
-## 1. Vì sao request body trong Spring WebFlux cần cách xử lý riêng?
+## 1. Why Does the Request Body in Spring WebFlux Need Special Handling?
 
-Với **HTTP request authentication bằng HMAC**, client và server thống nhất một **canonical request** bao gồm phương thức HTTP, URI, một tập header và/hoặc **dấu băm của đúng bytes trong body**. Server chỉ chấp nhận request khi biết client sở hữu shared secret của key version tương ứng, MAC khớp và các điều kiện timestamp/nonce chống replay được thỏa mãn.
+With **HMAC-based HTTP request authentication**, client and server agree on a **canonical request** containing the HTTP method, URI, a set of headers, and/or **the hash of the exact body bytes**. The server accepts the request only when it knows the client holds the shared secret for the corresponding key version, the MAC matches, and timestamp/nonce anti-replay conditions are satisfied.
 
-Trong **Spring MVC Servlet**, ứng dụng hay nhận body qua `InputStream`. Trong **Spring WebFlux**, body là một luồng bất đồng bộ **`Flux<DataBuffer>`**. Nó thường được phát ra từ Netty dưới dạng những chunks có bộ nhớ tham chiếu đếm; **không có quyền giả định có sẵn một `byte[]`, cũng không thể đọc body hai lần chỉ bằng cách subscribe lại**.
+In **Spring MVC Servlet**, applications typically read the body via `InputStream`. In **Spring WebFlux**, the body is an asynchronous stream **`Flux<DataBuffer>`**. It is commonly emitted from Netty as chunks backed by reference-counted memory; **you cannot assume a `byte[]` is already available, nor can you read the body twice simply by re-subscribing**.
 
 ```mermaid
 flowchart TD
-    A[HTTP POST body qua WebFlux] --> B[Flux<DataBuffer> nhận từng chunk]
-    B --> C[Đọc body có giới hạn và giải phóng buffers]
-    C --> D[Raw bytes cố định dùng SHA-256]
+    A[HTTP POST body through WebFlux] --> B[Flux<DataBuffer> receives chunks]
+    B --> C[Read bounded body and release buffers]
+    C --> D[Fixed raw bytes for SHA-256]
     D --> E[Canonical request + HMAC verification]
-    E --> F{Key/MAC/timestamp/nonce hợp lệ?}
-    F -- Không --> G[401/413/503; không gọi business]
-    F -- Có --> H[Reactive SecurityContext]
-    H --> I[Request decorator phát lại cùng body bytes]
+    E --> F{Key/MAC/timestamp/nonce valid?}
+    F -- No --> G[401/413/503; do not invoke business]
+    F -- Yes --> H[Reactive SecurityContext]
+    H --> I[Request decorator replays same body bytes]
     I --> J[Spring authorization]
     J --> K[WebFlux handler / @RequestBody]
 ```
 
-Nếu WebFilter gọi `exchange.getRequest().getBody().subscribe(...)` riêng rồi vẫn chuyển request gốc xuống controller, có thể dẫn tới:
+If a `WebFilter` calls `exchange.getRequest().getBody().subscribe(...)` separately and still passes the original request down to the controller, it can cause:
 
-- Lỗi do **body stream bị subscribe/consume trước**; controller nhận stream rỗng hoặc bị từ chối subscribe lần hai.
-- **DataBuffer leak**, nếu pooled buffers không được release.
-- **Đọc vô hạn vào heap** (không có cap), dẫn đến DoS.
-- **Chữ ký tính trên bytes khác bytes controller xử lý**, ví dụ gateway thay nội dung hoặc code parse rồi serialize JSON.
-- **Race condition** nếu code xác thực trong callback `subscribe(...)` nhưng gọi `chain.filter(...)` trước khi verification hoàn thành.
-- **Sai security context**, do dùng Servlet ThreadLocal thay cho Reactor Context.
+- Failure because the **body stream was already subscribed to/consumed**; the controller receives an empty stream or a rejected second subscription.
+- **`DataBuffer` leaks** if pooled buffers are not released.
+- **Unbounded reads into heap** (missing cap), leading to DoS.
+- **Signature computed on bytes different from those processed by the controller**, e.g., a gateway modifying content or code parsing and re-serializing JSON.
+- **Race conditions** if verification runs inside a `subscribe(...)` callback while `chain.filter(...)` is called before verification finishes.
+- **Wrong security context** due to using Servlet `ThreadLocal` instead of Reactor Context.
 
-Bài **“Reactive request body”** thuộc chương **Spring WebFlux integration** của mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Phạm vi mô-đun là thiết kế xác thực HTTP request bằng **HMAC/shared secret**, canonical request có method/URI/headers/body, xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và tách authentication với authorization.
+The lesson **"Reactive Request Body"** belongs to the **Spring WebFlux integration** chapter of the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module. The module's scope is designing HTTP request authentication using **HMAC/shared secrets**, canonical requests with method/URI/headers/body, signature verification, timestamp/nonce replay protection, key rotation, proxy/gateway testing, and separating authentication from authorization.
 
-**Sau khi học, bạn có thể:**
+**After learning, you will be able to:**
 
-- Giải thích `Flux<DataBuffer>`, `Publisher`, subscription, cancellation, backpressure và pooled buffers.
-- Đọc body **một lần** với giới hạn kích thước, giữ **đúng raw bytes**, và nhả buffer sau khi copy.
-- Sử dụng `DataBufferUtils.join(..., maxByteCount)` một cách an toàn cho body nhỏ.
-- Tạo `ServerHttpRequestDecorator` có body có thể phát lại cho downstream, không phụ thuộc vào double subscription của nguồn gốc.
-- Gắn `Authentication` bằng `ReactiveSecurityContextHolder` chỉ sau khi HMAC, key policy, timestamp và atomic nonce reservation thành công.
-- Chọn giữa **bounded buffering** và **thiết kế streaming/spool-to-disk** theo threat model.
-- Kiểm thử golden HMAC vectors, body rỗng, chunking, tampering, cancellation, byte limit, gateway, tenant isolation và replay.
+- Explain `Flux<DataBuffer>`, `Publisher`, subscription, cancellation, backpressure, and pooled buffers.
+- Read the body **once** with a size limit, preserve the **exact raw bytes**, and release the buffer after copying.
+- Safely use `DataBufferUtils.join(..., maxByteCount)` for small bodies.
+- Build a `ServerHttpRequestDecorator` whose body can be replayed downstream without relying on double subscription of the original source.
+- Attach `Authentication` via `ReactiveSecurityContextHolder` only after HMAC, key policy, timestamp, and atomic nonce reservation succeed.
+- Choose between **bounded buffering** and **streaming/spool-to-disk designs** according to your threat model.
+- Test golden HMAC vectors, empty bodies, chunking, tampering, cancellation, byte limits, gateways, tenant isolation, and replays.
 
-**Bất biến:** chỉ một bản body byte sequence được coi là **nguồn sự thật** cho cả HMAC và business handler. Downstream chỉ được chạy **sau khi** việc xác thực toàn bộ request body hoàn tất.
+**Invariant:** only one canonical byte sequence of the body serves as the **source of truth** for both HMAC and the business handler. Downstream must execute **only after** verification of the entire request body completes.
 
-## 2. Servlet body và reactive body khác nhau ở đâu?
+## 2. How Do Servlet Bodies and Reactive Bodies Differ?
 
-| Khía cạnh | Spring MVC Servlet | Spring WebFlux |
+| Aspect | Spring MVC Servlet | Spring WebFlux |
 | --- | --- | --- |
 | HTTP request body | `ServletInputStream` | `Flux<DataBuffer>` |
-| Cách lấy dữ liệu | Đọc blocking theo thread | Subscription, tín hiệu bất đồng bộ |
-| Lặp đọc | Cần wrapper/cache thích hợp | Không tự resubscribe source; cần body decorator/cache |
-| Kiểm soát bộ nhớ | Byte array/stream, request limit | `DataBuffer`, có thể là pooled/ref-counted |
-| Lỗi client disconnect | `IOException` | `onError` hoặc `cancel` |
-| Authentication context | `SecurityContextHolder` theo ThreadLocal trong servlet | `ReactiveSecurityContextHolder` qua Reactor Context |
-| Tích hợp security | `OncePerRequestFilter`, `SecurityFilterChain` | `WebFilter`, `SecurityWebFilterChain` |
-| Nguy cơ điển hình | Read-once stream, thread leakage | Double subscribe, buffer leaks, race, event-loop blocking |
+| How data is read | Blocking reads per thread | Subscription, asynchronous signals |
+| Repeated reads | Requires an appropriate wrapper/cache | Never auto-resubscribe source; requires body decorator/cache |
+| Memory control | Byte array/stream, request limit | `DataBuffer`, potentially pooled/ref-counted |
+| Client disconnect error | `IOException` | `onError` or `cancel` |
+| Authentication context | `SecurityContextHolder` via ThreadLocal in servlet | `ReactiveSecurityContextHolder` via Reactor Context |
+| Security integration | `OncePerRequestFilter`, `SecurityFilterChain` | `WebFilter`, `SecurityWebFilterChain` |
+| Typical hazards | Read-once stream, thread leakage | Double subscribe, buffer leaks, races, event-loop blocking |
 
-**WebFlux không đồng nghĩa với “mọi thư viện bên dưới đều nonblocking”**. Gọi `JDBC` sync, `Vault` sync, `Thread.sleep` hoặc `Mono.block()` trên Netty event-loop sẽ làm đình trệ nhiều requests khác.
+**WebFlux does not mean "every underlying library is non-blocking."** Calling synchronous `JDBC`, synchronous `Vault`, `Thread.sleep`, or `Mono.block()` on the Netty event loop stalls many other requests.
 
-### 2.1. “Một body” không nhất thiết là một buffer
+### 2.1. "One Body" Does Not Necessarily Mean One Buffer
 
-Ví dụ trên wire:
+Example on the wire:
 
 ```text
 Content-Type: application/json
@@ -71,32 +71,32 @@ Chunk 2: 42","amountMinor":
 Chunk 3: 250000,"currency":"VND"}
 ```
 
-Framework có thể phát ba `DataBuffer`. HMAC không được ký từng chunk text thay vì body bytes theo contract, cũng không được đưa metadata **HTTP chunk framing** vào SHA-256 trừ khi hợp đồng đã định nghĩa như vậy.
+The framework may emit three `DataBuffer` instances. HMAC must not sign individual text chunks instead of body bytes per contract, nor include **HTTP chunk framing** metadata in SHA-256 unless the contract explicitly defines it.
 
-Nếu contract ký **raw HTTP entity body bytes sau transfer decoding**, body đã ghép là chuỗi:
+If the contract signs **raw HTTP entity body bytes after transfer decoding**, the assembled body is:
 
 ```json
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-Chiến lược `bounded join` chỉ phù hợp khi body có kích thước tối đa rõ ràng. Giới hạn đó là **một quyết định bảo mật**, không phải lựa chọn style.
+The `bounded join` strategy only fits when the body has a clear maximum size. That limit is **a security decision**, not a stylistic preference.
 
-### 2.2. Không gọi `subscribe()` thủ công trong WebFilter
+### 2.2. Never Call `subscribe()` Manually in a WebFilter
 
-Mẫu **sai**:
+**Wrong** pattern:
 
 ```java
-// SAI: việc subscribe chạy riêng; chain không chờ verify.
+// WRONG: subscription runs independently; the chain does not wait for verify.
 exchange.getRequest().getBody().subscribe(buffer -> {
     verifyHmacAfterBodyArrives(buffer);
 });
 return chain.filter(exchange);
 ```
 
-Thay bằng **composed reactive publisher**:
+Replace with a **composed reactive publisher**:
 
 ```java
-// Ý tưởng đúng: chain chỉ chạy sau khi read + verify hoàn tất.
+// Right idea: chain runs only after read + verify complete.
 return bodyReader.read(exchange.getRequest())
         .flatMap(rawBody ->
             verifier.verify(exchange, rawBody)
@@ -108,21 +108,21 @@ return bodyReader.read(exchange.getRequest())
                                         toAuthentication(verified)))));
 ```
 
-Ở các mục sau, ví dụ đầy đủ sẽ thêm error mapping, body ownership và cancellation cleanup.
+In subsequent sections, the full example adds error mapping, body ownership, and cancellation cleanup.
 
-## 3. `DataBuffer`, pooled memory và ownership
+## 3. `DataBuffer`, Pooled Memory, and Ownership
 
-`DataBuffer` là abstraction của Spring cho vùng bytes; trên Reactor Netty nó có thể bọc `ByteBuf` **reference-counted**. Khi đọc một chunk:
+`DataBuffer` is Spring's abstraction over a region of bytes; on Reactor Netty it can wrap a **reference-counted** `ByteBuf`. When reading a chunk:
 
-- `readableByteCount()` cho biết bao nhiêu bytes còn có thể đọc.
-- `read(byte[])` copy bytes và cập nhật vị trí đọc của buffer.
-- `DataBufferUtils.release(buffer)` giải phóng buffer theo chính sách của implementation; điều này đặc biệt quan trọng với pooled buffers.
-- `DataBufferUtils.join` có thể tạo **composite buffer**; giải phóng **joined buffer** đúng lúc thay vì release nhầm các component đã được nó quản lý.
+- `readableByteCount()` reports how many bytes remain to be read.
+- `read(byte[])` copies bytes and advances the buffer's read position.
+- `DataBufferUtils.release(buffer)` releases the buffer according to its implementation's policy; this is especially critical for pooled buffers.
+- `DataBufferUtils.join` may create a **composite buffer**; release the **joined buffer** at the right moment rather than mistakenly releasing its internally managed components.
 
-### 3.1. Vì sao “đọc xong bỏ đó” nguy hiểm?
+### 3.1. Why Is "Read and Forget" Dangerous?
 
 ```java
-// SAI: không có release, có thể leak pooled memory.
+// WRONG: no release, can leak pooled memory.
 return exchange.getRequest().getBody()
         .map(dataBuffer -> {
             byte[] chunk = new byte[dataBuffer.readableByteCount()];
@@ -131,80 +131,80 @@ return exchange.getRequest().getBody()
         });
 ```
 
-Mỗi `DataBuffer` đến từ hệ thống I/O cần có **đường sở hữu/giải phóng** rõ ràng. Không lấy `ByteBuffer` view rồi giữ lại sau khi pooled buffer đã được release.
+Every `DataBuffer` coming from the I/O system needs a clear **ownership/release path**. Never retain a `ByteBuffer` view after the pooled buffer has been released.
 
-### 3.2. Vì sao “release hai lần” cũng nguy hiểm?
+### 3.2. Why Is "Releasing Twice" Also Dangerous?
 
 ```java
-// SAI về ownership nếu joined quản lý component buffers:
-// release từng component bằng tay, rồi lại release joined buffer.
+// WRONG regarding ownership if joined manages component buffers:
+// manually releasing each component, then releasing the joined buffer again.
 ```
 
-Trong thuật toán ở bài, `DataBufferUtils.join(body, limit)` là thành phần quản lý các chunks đầu vào; khi phát ra một `joined`, **code của ta sở hữu đúng một joined buffer** và nhả nó sau khi copy.
+In this lesson's algorithm, `DataBufferUtils.join(body, limit)` takes ownership of the incoming chunks; when it emits `joined`, **our code owns exactly one joined buffer** and releases it after copying.
 
-### 3.3. Không dựa vào kích thước chunk để giới hạn body
+### 3.3. Never Rely on Chunk Size to Limit Body Size
 
-Một request 100 MiB có thể đến dưới dạng hàng nghìn chunks 8 KiB. Chỉ kiểm `readableByteCount() <= MAX` **trên từng chunk** không chặn tổng số bytes. Giới hạn phải áp dụng **trên tổng dữ liệu được join/đọc**.
+A 100 MiB request can arrive as thousands of 8 KiB chunks. Checking `readableByteCount() <= MAX` **per chunk** does not bound the total bytes. The limit must be enforced **on the total data joined/read**.
 
-## 4. Threat model: body re-consumption, tampering và DoS
+## 4. Threat Model: Body Re-Consumption, Tampering, and DoS
 
-| Rủi ro | Ví dụ | Bất biến |
+| Risk | Example | Invariant |
 | --- | --- | --- |
-| **Double subscribe** | Filter và controller cùng subscribe source body | Chỉ consume source một lần, downstream đọc cached body |
-| **Auth-before-body** | Gọi chain trước khi body hash xong | Chỉ authorize business sau full verification |
-| **Buffer leak** | Không release pooled `DataBuffer` | Release theo ownership, kể cả lỗi/cancel |
-| **Unbounded buffering** | Attacker gửi body không giới hạn | Hard bound + rate/concurrency limits |
-| **JSON reserialization** | Filter parse thành Map rồi serialize lại | Hash đúng raw bytes theo contract |
-| **Content-Encoding ambiguity** | Gateway decompress gzip, backend ký bytes khác | Ràng buộc transformation/encoding vào contract |
-| **Proxy rewriting** | Path/header/query thay đổi sau khi client ký | Verify trước rewrite hoặc dùng metadata gateway đáng tin |
-| **Duplicate signed headers** | Gateway first-wins, backend last-wins | Ingress reject ambiguity |
-| **Tenant/key confusion** | Cùng key ID thuộc nhiều clients/tenants | Resolver scope đầy đủ và ký tenant/client/key |
-| **Replay** | MAC hợp lệ được gửi lại với nonce cũ | Atomic nonce reserve sau MAC |
-| **Key rotation** | Key A bị revoke nhưng cache giữ A VERIFY_ONLY | Kiểm lifecycle theo server clock và revocation SLO |
-| **Event-loop blocking** | Secret lookup sync chặn Netty loop | Reactive I/O hoặc offload có giới hạn |
-| **Cancellation** | Client ngắt giữa lúc join/verify | Release buffers, không tạo context/business effect |
-| **Payload smuggling** | CL/TE hoặc HTTP2/HTTP1 ambiguity | Gateway/container reject inconsistent framing |
-| **Memory copies** | Cache body ở nhiều layers | Cân bằng bound, số concurrent requests, GC |
-| **Reactive context confusion** | Dùng ThreadLocal ở Reactor pipeline | `ReactiveSecurityContextHolder` đúng boundary |
+| **Double subscribe** | Filter and controller both subscribe to source body | Consume source once; downstream reads cached body |
+| **Auth-before-body** | Calling chain before body hash finishes | Authorize business logic only after full verification |
+| **Buffer leak** | Not releasing pooled `DataBuffer` | Release per ownership, including on error/cancel |
+| **Unbounded buffering** | Attacker sends unbounded body | Hard bound + rate/concurrency limits |
+| **JSON reserialization** | Filter parses into Map then re-serializes | Hash exact raw bytes per contract |
+| **Content-Encoding ambiguity** | Gateway decompresses gzip, backend signs different bytes | Bind transformation/encoding into contract |
+| **Proxy rewriting** | Path/header/query changed after client signed | Verify before rewrite or use trusted gateway metadata |
+| **Duplicate signed headers** | Gateway first-wins, backend last-wins | Reject ambiguity at ingress |
+| **Tenant/key confusion** | Same key ID across multiple clients/tenants | Scope resolver fully and sign tenant/client/key |
+| **Replay** | Valid MAC resent with old nonce | Atomic nonce reserve after MAC |
+| **Key rotation** | Key A revoked while cache keeps A VERIFY_ONLY | Check lifecycle via server clock and revocation SLO |
+| **Event-loop blocking** | Sync secret lookup stalls Netty loop | Reactive I/O or bounded offload |
+| **Cancellation** | Client disconnects mid-join/verify | Release buffers; create no context/business effects |
+| **Payload smuggling** | CL/TE or HTTP2/HTTP1 ambiguity | Gateway/container rejects inconsistent framing |
+| **Memory copies** | Body cached across multiple layers | Balance bounds, concurrent requests, and GC |
+| **Reactive context confusion** | Using ThreadLocal in Reactor pipeline | `ReactiveSecurityContextHolder` at proper boundary |
 
-HMAC chỉ bảo vệ **những thành phần đã được ký theo hợp đồng**. Nếu path, query, Content-Type hoặc Content-Encoding ảnh hưởng ý nghĩa business nhưng không được ký và/hoặc validate, attacker có thể thay đổi cách server diễn giải request dù body MAC đúng.
+HMAC protects **only the components signed under the contract**. If path, query, `Content-Type`, or `Content-Encoding` affect business semantics without being signed and/or validated, an attacker can alter how the server interprets the request even with a valid body MAC.
 
-## 5. Chọn chiến lược: bounded buffering hay streaming?
+## 5. Choosing a Strategy: Bounded Buffering or Streaming?
 
-Không có một giải pháp cho mọi kích thước body.
+No single solution fits every body size.
 
-| Cách làm | Ưu điểm | Giới hạn / khi không nên dùng |
+| Approach | Pros | Limitations / When Not to Use |
 | --- | --- | --- |
-| **Bounded in-memory join** | Dễ canonicalize, verify trước handler, replay body | Tăng heap/direct-memory; chỉ dùng request nhỏ có bound |
-| **Spool-to-disk/object storage** | Hỗ trợ body lớn, verify trước business | Cần quota, cleanup, encrypted temp, lifecycle, async I/O |
-| **Incremental SHA-256 + durable spool** | Không giữ toàn body trong heap | Vẫn phải giữ/đọc lại body sau khi verify |
-| **Incremental hash + stream thẳng vào business** | Ít buffering | **Không an toàn** nếu business xử lý trước MAC cuối cùng |
-| **Signed chunk/trailer protocol riêng** | Có thể xác thực từng phần | Phải có protocol chống reorder/truncation và security review |
-| **Gateway verify + protected internal assertion** | Backend không cần đọc lại body | Gateway phải là trust boundary rõ; body downstream không được thay đổi |
+| **Bounded in-memory join** | Easy to canonicalize, verify before handler, replay body | Increases heap/direct-memory; only for small bounded requests |
+| **Spool-to-disk/object storage** | Supports large bodies, verify before business | Needs quotas, cleanup, encrypted temp storage, lifecycle, async I/O |
+| **Incremental SHA-256 + durable spool** | Does not hold entire body in heap | Still must retain/re-read body after verification |
+| **Incremental hash + stream straight into business** | Minimal buffering | **Unsafe** if business acts before final MAC |
+| **Custom signed chunk/trailer protocol** | Can authenticate incrementally | Requires anti-reorder/truncation protocol and security review |
+| **Gateway verify + protected internal assertion** | Backend avoids re-reading body | Gateway must be a clear trust boundary; downstream body cannot change |
 
-Bài chọn **bounded in-memory join (1 MiB)** làm profile minh họa, vì dễ kiểm chứng correctness và resource cap. Không coi 1 MiB là chuẩn cố định: mỗi dịch vụ cần budget theo traffic, concurrency, số lần copy và TLS/Netty memory.
+This lesson picks **bounded in-memory join (1 MiB)** as the illustrative profile because correctness and resource caps are easy to verify. Do not treat 1 MiB as a fixed standard: every service must budget based on traffic, concurrency, copy count, and TLS/Netty memory.
 
-### 5.1. Vì sao không đưa body cho handler trước khi MAC được xác minh?
+### 5.1. Why Not Feed the Body to the Handler Before the MAC Is Verified?
 
-Một handler có thể ghi DB, gửi email hoặc tạo payment ngay khi nhận chunk đầu. HMAC-SHA-256 trên toàn body **chỉ có thể được xác nhận hoàn chỉnh sau khi đọc hết body**. Nếu có side effect trước đó, việc trả 401 sau khi đọc chunk cuối **không hoàn tác** được payment.
+A handler might write to the DB, send an email, or initiate a payment as soon as it receives the first chunk. Full-body HMAC-SHA-256 **can only be fully verified after reading the entire body**. If side effects occurred earlier, returning 401 after the last chunk **cannot undo** the payment.
 
-**Thiết kế phải đảm bảo mọi side effect nghiệp vụ nằm sau authentication và authorization** hoặc áp dụng một protocol per-chunk có ràng buộc mật mã được review riêng.
+**Design must guarantee all business side effects occur after authentication and authorization**, or else apply an independently reviewed cryptographically bound per-chunk protocol.
 
-### 5.2. Tác động bộ nhớ cần tính theo concurrent requests
+### 5.2. Memory Impact Must Factor in Concurrent Requests
 
-Một API có 1 MiB cap nhưng 2.000 requests cùng lúc có thể giữ hàng GiB dữ liệu nếu mỗi request có nhiều bản sao `byte[]`, Netty buffers và JSON decoder buffers. Ngoài size limit cần:
+An API with a 1 MiB cap and 2,000 concurrent requests can hold gigabytes of data if each request keeps multiple `byte[]` copies, Netty buffers, and JSON decoder buffers. Beyond the size limit, you need:
 
-- Concurrency quota, rate limit, connection/read timeouts.
-- Bound số bản copy body và thời điểm release.
-- Giới hạn các codec (`maxInMemorySize`) ở layer tương ứng.
-- Theo dõi Netty direct-memory, heap, GC và pending reads.
-- Streaming/spooling cho use case không phù hợp in-memory.
+- Concurrency quotas, rate limits, and connection/read timeouts.
+- Bounds on body copy counts and release timing.
+- Codec limits (`maxInMemorySize`) at the appropriate layer.
+- Monitoring of Netty direct memory, heap, GC, and pending reads.
+- Streaming/spooling for use cases unsuitable for in-memory buffering.
 
-## 6. Hợp đồng canonical HMAC cho reactive request body
+## 6. Canonical HMAC Contract for Reactive Request Bodies
 
-Chọn **profile V1 tự định nghĩa** cho ví dụ. Server dùng **đúng body bytes được đọc từ nguồn reactive** trước khi parse JSON.
+Choose a **custom-defined V1 profile** for the example. The server uses the **exact body bytes read from the reactive source** before JSON parsing.
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/tenants/tenant-42/payments?merchantId=m-42 HTTP/1.1
@@ -219,7 +219,7 @@ X-Signature: <Base64-Basic-full-HMAC-SHA256>
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-**Canonical request đúng 11 dòng**, nối bằng **LF `\n`**, **không có LF cuối**:
+**Canonical request has exactly 11 lines**, joined by **LF `\n`**, **with no trailing LF**:
 
 ```text
 HMAC-WEBFLUX-BODY-V1
@@ -235,49 +235,49 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 <lowercase-hex-SHA256(raw HTTP body bytes)>
 ```
 
-Quy tắc cụ thể:
+Specific rules:
 
-- `method` chính xác là `POST`.
-- `rawPath` chính xác là `/v1/tenants/<tenantId>/payments` theo grammar V1.
-- `rawQuery` chính xác một `merchantId=m-<digits>`; profile V1 không hỗ trợ query phức tạp.
-- `Content-Type` có đúng một giá trị `application/json`; không normalize ngầm từ `application/json; charset=UTF-8`.
-- `tenantId`, `clientId`, `keyId` từ headers đã kiểm định dạng và cardinality, **đều được ký**; chưa phải principal cho tới khi MAC khớp.
-- `timestamp` là Unix seconds canonical, `nonce` là Base64URL unpadded của 16 random bytes (22 ASCII chars).
-- `bodyHash` là SHA-256 hex lowercase trên **raw bytes**; không tin body digest do client gửi mà không kiểm lại.
-- `X-Signature` chứa Base64 Basic padded của **full 32-byte HMAC-SHA-256 tag**, không nằm trong canonical message.
-- `Content-Encoding` **không được phép** trong profile minh họa; transformation upstream phải được kiểm soát.
+- `method` is strictly `POST`.
+- `rawPath` is strictly `/v1/tenants/<tenantId>/payments` per V1 grammar.
+- `rawQuery` is strictly a single `merchantId=m-<digits>`; V1 profile does not support complex queries.
+- `Content-Type` has a single value `application/json`; do not implicitly normalize from `application/json; charset=UTF-8`.
+- `tenantId`, `clientId`, and `keyId` from headers are format- and cardinality-validated, and **all are signed**; they are not principals until the MAC matches.
+- `timestamp` is canonical Unix seconds; `nonce` is unpadded Base64URL of 16 random bytes (22 ASCII chars).
+- `bodyHash` is lowercase hex SHA-256 over **raw bytes**; never trust a client-sent body digest without recomputing it.
+- `X-Signature` holds standard padded Base64 of the **full 32-byte HMAC-SHA-256 tag**, and is not part of the canonical message.
+- `Content-Encoding` **is disallowed** in the illustrative profile; upstream transformations must be controlled.
 
-### 6.1. Vì sao ký tenant/client/key ID?
+### 6.1. Why Sign Tenant/Client/Key IDs?
 
-Một attacker có thể thay `X-Client-Id` hoặc `X-Key-Id` để ép verifier tra nhầm key; ký các trường này và kiểm ownership sẽ ràng buộc chúng với credential. Trong môi trường nhiều tenants, metadata lookup là **untrusted hint** cho tới lúc MAC khớp.
+An attacker could swap `X-Client-Id` or `X-Key-Id` to force the verifier to look up the wrong key; signing these fields and verifying ownership binds them to the credential. In multi-tenant environments, lookup metadata is an **untrusted hint** until the MAC matches.
 
-### 6.2. “Raw body” không đồng nghĩa với bytes trên TCP wire
+### 6.2. "Raw Body" Is Not Equivalent to Bytes on the TCP Wire
 
-HTTP transfer decoding bỏ chunk framing; TLS cũng không thuộc body. Nếu reverse proxy **decompresses** hoặc **rewrites** payload trước khi WebFlux nhận, `rawBody` của WebFlux có thể khác bytes client ban đầu ký. Hợp đồng phải nêu rõ **ở điểm nào** HMAC được verify và transformation nào được phép.
+HTTP transfer decoding strips chunk framing; TLS is also outside the body. If a reverse proxy **decompresses** or **rewrites** the payload before WebFlux receives it, WebFlux's `rawBody` can differ from the bytes the client originally signed. The contract must state **at which point** HMAC is verified and which transformations are allowed.
 
-## 7. Golden HMAC vectors tính độc lập từ bytes
+## 7. Independently Computed Golden HMAC Vectors from Bytes
 
-Dữ liệu ở phần này **chỉ dành cho test**, không dùng secret/timestamp/nonce cố định trong production.
+Data in this section is **for testing only**; never use fixed secrets, timestamps, or nonces in production.
 
-Body gốc, **56 UTF-8 bytes**, không LF cuối:
+Original body, **56 UTF-8 bytes**, no trailing LF:
 
 ```json
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-SHA-256 của body, lowercase hex:
+SHA-256 of body, lowercase hex:
 
 ```text
 eaeb86c57439a64c80d023bc882535c45ebfcabb7617add8d2a628637faab41a
 ```
 
-Test secret **32 raw bytes** (hiển thị hex):
+Test secret **32 raw bytes** (displayed as hex):
 
 ```text
 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 ```
 
-Canonical bytes **279 UTF-8 bytes**, đủ 11 dòng:
+Canonical bytes **279 UTF-8 bytes**, all 11 lines:
 
 ```text
 HMAC-WEBFLUX-BODY-V1
@@ -303,29 +303,29 @@ Base64 Basic padded (44 chars):
 ZUrco9XqR3MpsGm0CS0LGJMzXIKbnPdFNR1bPp9gznQ=
 ```
 
-### 7.1. Đổi amount nhưng giữ signature cũ
+### 7.1. Changing Amount While Keeping the Old Signature
 
-Nếu body đổi thành:
+If the body changes to:
 
 ```json
 {"orderId":"O-42","amountMinor":250001,"currency":"VND"}
 ```
 
-Body hash thành:
+The body hash becomes:
 
 ```text
 db14082abf9cce1c093d31baca5cb661e24b54afe5650eb13f5bef67bb217d28
 ```
 
-Expected HMAC theo canonical **mới** là:
+The expected HMAC for the **new** canonical request is:
 
 ```text
 w4AgH0X/ohjeka7weGGflBEod7tlbCXHM9EfC1+KWgQ=
 ```
 
-Như vậy signature **cũ** `ZUrco9...` phải bị từ chối khi body amount bị sửa.
+Thus, the **old** signature `ZUrco9...` must be rejected when the body amount is tampered with.
 
-### 7.2. Chỉ thêm một dấu cách trong JSON
+### 7.2. Adding Just One Space in JSON
 
 Body:
 
@@ -333,61 +333,61 @@ Body:
 {"orderId":"O-42", "amountMinor":250000,"currency":"VND"}
 ```
 
-có **57 UTF-8 bytes**. Dù parser JSON có thể tạo cùng object nghiệp vụ, SHA-256 bytes đổi thành:
+has **57 UTF-8 bytes**. Although a JSON parser produces the same business object, the SHA-256 of bytes changes to:
 
 ```text
 5b77d34282272434a23d8586b8f9bbebe5acb0dcc9f444ad57efcaf3d0b2a597
 ```
 
-HMAC mới:
+New HMAC:
 
 ```text
 8P5EMsW8fYiUsh9A3j5xL0DwaFXr8MGCOis8nLjSW74=
 ```
 
-Đây là bằng chứng không được parse JSON rồi serialize lại trước HMAC **nếu contract ký raw body bytes**.
+This proves you must not parse JSON and re-serialize it before HMAC **if the contract signs raw body bytes**.
 
-### 7.3. Body rỗng vẫn có hash xác định
+### 7.3. Empty Body Still Has a Deterministic Hash
 
-Một body rỗng có SHA-256:
+An empty body has SHA-256:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Nếu mọi trường còn lại giữ nguyên, HMAC cho body rỗng là:
+Keeping all other fields the same, the HMAC for an empty body is:
 
 ```text
 SrS5WNQvoRpHjbQ/Rw7k6uWOcKdfaeI0gR/vkVo4gy4=
 ```
 
-Body **không có bytes** khác với body chứa ký tự `{}` hoặc newline. Một `Flux.empty()` phải được biểu diễn thành **`byte[0]`**, không thành null hay “body hash bất kỳ”.
+A body with **zero bytes** differs from a body containing `{}` or a newline. A `Flux.empty()` must be represented as **`byte[0]`**, not null or an arbitrary placeholder hash.
 
-### 7.4. Đổi tenant nhưng dùng cùng secret thử nghiệm
+### 7.4. Changing Tenant While Using the Same Test Secret
 
-Chỉ thay path và signed tenant ID từ `tenant-42` sang `tenant-99` trong canonical fixture, vẫn dùng secret thử nghiệm trên:
+Changing only the path and signed tenant ID from `tenant-42` to `tenant-99` in the canonical fixture, still using the test secret above:
 
 ```text
 Tyvg7nWcZntBb4FRSb0u5fXKN307BcRj9Hk0sXu+vg4=
 ```
 
-Tag đổi vì canonical tenant/path đổi. **Trong production**, tenant-99 phải có **secret riêng**, nên key lookup của tenant-99 **không được trả secret tenant-42** ngay từ đầu. Golden vector chỉ chứng minh binding mật mã, không thay thế authorization.
+The tag changes because canonical tenant/path changed. **In production**, tenant-99 must have its **own distinct secret**, so tenant-99's key lookup **must never return tenant-42's secret** in the first place. The golden vector proves cryptographic binding, not a substitute for authorization.
 
-### 7.5. Tóm tắt dữ liệu kiểm thử
+### 7.5. Summary of Test Fixtures
 
-| Fixture | Body bytes | Canonical bytes | HMAC Base64 |
+| Fixture | Body Bytes | Canonical Bytes | HMAC Base64 |
 | --- | ---: | ---: | --- |
-| Gốc | 56 | 279 | `ZUrco9XqR3MpsGm0CS0LGJMzXIKbnPdFNR1bPp9gznQ=` |
+| Original | 56 | 279 | `ZUrco9XqR3MpsGm0CS0LGJMzXIKbnPdFNR1bPp9gznQ=` |
 | Amount +1 | 56 | 279 | `w4AgH0X/ohjeka7weGGflBEod7tlbCXHM9EfC1+KWgQ=` |
-| Thêm space | 57 | 279 | `8P5EMsW8fYiUsh9A3j5xL0DwaFXr8MGCOis8nLjSW74=` |
-| Body rỗng | 0 | 279 | `SrS5WNQvoRpHjbQ/Rw7k6uWOcKdfaeI0gR/vkVo4gy4=` |
-| Tenant đổi | 56 | 279 | `Tyvg7nWcZntBb4FRSb0u5fXKN307BcRj9Hk0sXu+vg4=` |
+| Added space | 57 | 279 | `8P5EMsW8fYiUsh9A3j5xL0DwaFXr8MGCOis8nLjSW74=` |
+| Empty body | 0 | 279 | `SrS5WNQvoRpHjbQ/Rw7k6uWOcKdfaeI0gR/vkVo4gy4=` |
+| Tenant changed | 56 | 279 | `Tyvg7nWcZntBb4FRSb0u5fXKN307BcRj9Hk0sXu+vg4=` |
 
-**Cả năm vectors được tính độc lập** từ raw key, SHA-256 body và canonical bytes trước khi đưa vào bài. Các test vector có **timestamp/nonce cố định** nên không thể gửi như production authenticated requests; API thực phải tạo timestamp/nonce mới.
+**All five vectors were computed independently** from the raw key, body SHA-256, and canonical bytes prior to inclusion in this lesson. The test vectors have **fixed timestamps/nonces** and therefore cannot be sent as live production authenticated requests; real API calls must generate fresh timestamps/nonces.
 
-## 8. Java 17: đọc `Flux<DataBuffer>` một lần với size cap
+## 8. Java 17: Reading `Flux<DataBuffer>` Once with a Size Cap
 
-Đây là phần cốt lõi của bài. Đọc **tối đa 1 MiB** body vào `byte[]`, dùng `DataBufferUtils.join` để quản lý chunks, sau đó **release joined buffer** khi đã copy bytes.
+This is the core of the lesson. Read **up to 1 MiB** of body into a `byte[]`, use `DataBufferUtils.join` to manage chunks, and **release the joined buffer** once bytes are copied.
 
 ```java
 import java.util.Objects;
@@ -413,7 +413,7 @@ public final class BoundedRawBodyReaderV1 {
         return read(request, MAX_BODY_BYTES);
     }
 
-    // maxBytes phải có giá trị dương và tính theo tổng bytes.
+    // maxBytes must be positive and applies to total bytes.
     public static Mono<byte[]> read(
             ServerHttpRequest request, int maxBytes) {
 
@@ -426,16 +426,16 @@ public final class BoundedRawBodyReaderV1 {
         long contentLength =
                 request.getHeaders().getContentLength();
         if (contentLength > maxBytes) {
-            // Fast reject; vẫn cần bound thực vì Content-Length
-            // có thể thiếu/không phản ánh tổng data nhận được.
+            // Fast reject; actual byte bound still required because Content-Length
+            // may be missing or fail to reflect total bytes received.
             return Mono.error(new BodyTooLargeException(null));
         }
 
         return DataBufferUtils
                 .join(request.getBody(), maxBytes)
                 .map(joined -> {
-                    // DataBufferUtils.join sở hữu chunks; khi
-                    // joined phát ra, ta sở hữu joined buffer.
+                    // DataBufferUtils.join owns chunks; once
+                    // joined is emitted, we own the joined buffer.
                     try {
                         byte[] out =
                                 new byte[joined.readableByteCount()];
@@ -445,7 +445,7 @@ public final class BoundedRawBodyReaderV1 {
                         DataBufferUtils.release(joined);
                     }
                 })
-                // Flux.empty() là body rỗng => SHA256(empty).
+                // Flux.empty() is an empty body => SHA256(empty).
                 .switchIfEmpty(Mono.fromSupplier(
                         () -> new byte[0]))
                 .onErrorMap(DataBufferLimitException.class,
@@ -454,35 +454,35 @@ public final class BoundedRawBodyReaderV1 {
 }
 ```
 
-### 8.1. Vì sao dùng `join(body, maxBytes)` thay vì `collectList()`?
+### 8.1. Why Use `join(body, maxBytes)` Instead of `collectList()`?
 
-`collectList()` mặc định có thể giữ số lượng chunks không giới hạn, rồi lại cấp phát byte array khổng lồ. `join` với `maxByteCount` đặt **total-buffer-size bound** và thực hiện ownership/release của buffers qua operator.
+`collectList()` by default can accumulate an unbounded number of chunks and then allocate a massive byte array. `join` with `maxByteCount` enforces a **total-buffer-size bound** and handles buffer ownership/release through the operator.
 
-Theo contract của `DataBufferUtils.join`, nếu vượt giới hạn nó phát `DataBufferLimitException`; buffer input được quản lý/release theo operator semantics. **Đừng tự release lại từng upstream chunk** sau khi `join` đã nhận ownership.
+Per `DataBufferUtils.join`'s contract, exceeding the limit emits `DataBufferLimitException`; input buffers are managed/released according to operator semantics. **Do not manually release individual upstream chunks** once `join` has taken ownership.
 
-### 8.2. `onErrorMap` đúng vị trí
+### 8.2. `onErrorMap` in the Right Place
 
-`onErrorMap(DataBufferLimitException.class, BodyTooLargeException::new)` nằm trong **body reader**, nên chỉ biến **body-join overflow** thành lỗi 413 theo contract.
+`onErrorMap(DataBufferLimitException.class, BodyTooLargeException::new)` resides inside the **body reader**, so it converts only **body-join overflow** into a 413 error per contract.
 
-Không đặt `onErrorResume(DataBufferLimitException.class, ...)` bao quanh **cả `chain.filter(...)`**, vì có thể vô tình đổi lỗi của downstream codecs/business thành “HMAC body too large”, làm sai semantics.
+Do not wrap **the entire `chain.filter(...)`** in `onErrorResume(DataBufferLimitException.class, ...)`, because doing so could accidentally turn downstream codec or business errors into "HMAC body too large," corrupting error semantics.
 
-### 8.3. `Content-Length` chỉ là tối ưu từ chối sớm
+### 8.3. `Content-Length` Is Only an Early-Rejection Optimization
 
-`Transfer-Encoding: chunked` hoặc HTTP/2 có thể không gửi Content-Length; và nếu headers bị normalize sai ở gateway, metadata có thể không chính xác. **Bound trên raw bytes được đọc vẫn bắt buộc**. Kiểm chính xác CL/TE ambiguity và framing phải ở HTTP server/ingress.
+`Transfer-Encoding: chunked` or HTTP/2 may omit `Content-Length`; and if headers are misnormalized at a gateway, metadata can be inaccurate. **Bounding the actual bytes read remains mandatory.** Exact CL/TE ambiguity and framing checks belong at the HTTP server/ingress.
 
-### 8.4. `doFinally`, cancellation và buffer ownership
+### 8.4. `doFinally`, Cancellation, and Buffer Ownership
 
-Nếu client ngắt giữa khi `join` đang tích lũy chunks, operator cần giải phóng buffers đã nhận. `DataBufferUtils.join` được thiết kế để release accumulated buffers trên error/cancel; ứng dụng không nên giữ buffer references trong một `List` bên ngoài pipeline.
+If the client disconnects while `join` is accumulating chunks, the operator must release received buffers. `DataBufferUtils.join` is designed to release accumulated buffers on error/cancel; applications should not stash buffer references in an external `List` outside the pipeline.
 
-Sau khi `read(...)` trả `byte[]`, không còn `DataBuffer` nào do code ở ví dụ giữ; byte array là **bản copy riêng** phục vụ ký/xác minh và decorator downstream.
+Once `read(...)` returns `byte[]`, no `DataBuffer` is retained by this example code; the byte array is an **independent copy** for signing/verification and the downstream decorator.
 
-### 8.5. Tại sao không gọi `block()`?
+### 8.5. Why Not Call `block()`?
 
-`block()` trên Netty event loop làm mất reactive backpressure, có thể deadlock hoặc làm nghẽn server. Toàn bộ quá trình đọc body phải được **compose bằng Mono/Flux**, không chuyển về blocking chỉ để dễ dùng một method sync.
+Calling `block()` on the Netty event loop breaks reactive backpressure, risks deadlocks, and stalls the server. The entire body-reading flow must be **composed with `Mono`/`Flux`**, never switched to blocking just for the convenience of a synchronous method.
 
-## 9. Java 17: phát lại đúng body bytes cho downstream
+## 9. Java 17: Replaying Exact Body Bytes Downstream
 
-Sau khi đọc body để kiểm HMAC, nguồn `request.getBody()` ban đầu đã được consume. Để Spring WebFlux controller hoặc codec nhận lại **đúng bytes đã xác thực**, dùng `ServerHttpRequestDecorator`:
+After reading the body to check HMAC, the original `request.getBody()` source has been consumed. So that Spring WebFlux controllers or codecs receive the **exact verified bytes**, use `ServerHttpRequestDecorator`:
 
 ```java
 import java.util.Objects;
@@ -511,9 +511,9 @@ public final class CachedBodyRequestV1
 
     @Override
     public Flux<DataBuffer> getBody() {
-        // Mỗi subscription nhận DataBuffer mới, không
-        // resubscribe source body và không chia cùng
-        // mutable data buffer position giữa consumers.
+        // Each subscription gets a new DataBuffer, without
+        // resubscribing the source body or sharing a mutable
+        // data buffer position across consumers.
         return Flux.defer(() ->
                 Flux.just(factory.wrap(
                         verifiedBodyBytes.clone())));
@@ -521,27 +521,27 @@ public final class CachedBodyRequestV1
 }
 ```
 
-### 9.1. Vì sao cần `Flux.defer`?
+### 9.1. Why Is `Flux.defer` Necessary?
 
-`Flux.defer` tạo `DataBuffer` tại lúc **downstream subscribe**, nên một request-body consumer nhận **buffer mới, có reader index riêng**. Nếu tái sử dụng một `DataBuffer` duy nhất đã đọc/released từ trước, lần subscribe sau có thể thấy index ở EOF hoặc truy cập pooled memory đã được giải phóng.
+`Flux.defer` creates a `DataBuffer` at the time of **downstream subscription**, so a request-body consumer receives a **fresh buffer with its own reader index**. Reusing a single previously read/released `DataBuffer` would cause a subsequent subscription to see an index at EOF or access already-freed pooled memory.
 
-Điều này cho phép handler/decoder đọc lại bytes đã được verifier xác thực. Tuy nhiên `Flux.defer` **không phải giấy phép** cho downstream subscribe body vô hạn lần; cần giới hạn read pattern và số bản sao ở HTTP adapter/codec nếu có nguy cơ DoS.
+This lets handlers/decoders re-read the bytes verified by the verifier. However, `Flux.defer` **is not a license** for downstream to subscribe to the body indefinitely; limit read patterns and copy counts at the HTTP adapter/codec if there is DoS risk.
 
-### 9.2. Không để downstream mutate cached raw-body
+### 9.2. Preventing Downstream from Mutating the Cached Raw Body
 
-Constructor giữ một bản clone của `verifiedBodyBytes`, và mỗi subscription lại cấp `clone()`. Bản gốc dùng tính MAC không bị decoder ghi đè ngoài ý muốn.
+The constructor keeps a clone of `verifiedBodyBytes`, and each subscription hands out a `clone()`. The original bytes used for MAC computation cannot be inadvertently overwritten by a decoder.
 
-### 9.3. Byte[] mới vẫn cần lifecycle bảo mật
+### 9.3. Fresh `byte[]` Copies Still Need a Security Lifecycle
 
-`byte[]` được GC quản lý; bản sao trong wrapper và codec có thể còn trong heap. Với nội dung nhạy cảm, không log/serialize raw body ra debug. `Arrays.fill(...)` sau khi xử lý là **best effort**, không bảo đảm xóa mọi copy trong JVM hoặc buffer Netty.
+`byte[]` is managed by GC; copies in wrappers and codecs can remain on the heap. For sensitive payloads, do not log or serialize raw bodies to debug output. `Arrays.fill(...)` after processing is **best effort**, and does not guarantee erasing every copy in the JVM or Netty buffers.
 
-### 9.4. Decorator không thay đổi canonical target
+### 9.4. The Decorator Does Not Change the Canonical Target
 
-`ServerHttpRequestDecorator` mặc định delegate path/query/headers/method. Điều này hữu ích vì chúng phải giữ đúng như bytes/fields đã được ký. Nếu middleware downstream tự rewrite path/body sau verification, ý nghĩa nghiệp vụ có thể thay đổi; cần bảo vệ trust boundary hoặc verify sau rewrite theo contract.
+`ServerHttpRequestDecorator` delegates path/query/headers/method by default. This is helpful because they must stay identical to the signed bytes/fields. If downstream middleware rewrites path/body after verification, business semantics can diverge; protect the trust boundary or verify after rewrite per contract.
 
-## 10. Ghép body reader, verifier và decorator: điều kiện trước downstream
+## 10. Combining Body Reader, Verifier, and Decorator: Pre-Downstream Conditions
 
-Ở mức ý tưởng, cần một **chuỗi có thứ tự rõ ràng**:
+Conceptually, you need a **clearly ordered chain**:
 
 ```text
 read bounded body
@@ -553,11 +553,11 @@ read bounded body
                 -> authorize and run handler
 ```
 
-Nếu bất kỳ bước nào trước authentication fail, **không gọi downstream handler**.
+If any step prior to authentication fails, **do not call the downstream handler**.
 
-### 10.1. Một “empty publisher” không tự có nghĩa verified
+### 10.1. An "Empty Publisher" Does Not Mean Verified
 
-Hợp đồng `HmacReactiveVerifier.verify(...)` cần quy định:
+The `HmacReactiveVerifier.verify(...)` contract should specify:
 
 ```text
 Mono.just(VerifiedCaller) = verified success
@@ -566,28 +566,28 @@ Mono.error(HmacUnavailableException) = cannot verify, fail closed
 Mono.empty() = CONTRACT VIOLATION; caller must reject
 ```
 
-Không dùng `Mono.empty()` để “bỏ qua HMAC nếu không có key”, vì khi đó chuỗi `switchIfEmpty` khác có thể vô tình chạy business.
+Never use `Mono.empty()` to "skip HMAC if there is no key," because a subsequent `switchIfEmpty` could accidentally run business logic.
 
-### 10.2. Không tự subscribe verifier
+### 10.2. Never Manually Subscribe to the Verifier
 
 ```java
-// SAI: verifier chạy asynchronous riêng,
-// chain có thể nhận body trước khi MAC xác minh.
+// WRONG: verifier runs asynchronously out-of-band;
+// chain may receive the body before MAC verification completes.
 verifier.verify(exchange, body).subscribe();
 return chain.filter(exchange);
 ```
 
-Sử dụng `flatMap` để downstream **phụ thuộc trực tiếp vào thành công** của verification publisher.
+Use `flatMap` so downstream **depends directly on the success** of the verification publisher.
 
-### 10.3. Chỉ đưa verified body cho downstream
+### 10.3. Pass Only the Verified Body Downstream
 
-Nếu verifier hash `bodyA` nhưng controller đọc `bodyB`, chữ ký không còn bảo vệ dữ liệu nghiệp vụ. Decorator phải phát **exact verified bytes**; không tái lấy dữ liệu từ untrusted request headers, cache bên ngoài hoặc nguồn body chưa xác thực.
+If the verifier hashes `bodyA` while the controller reads `bodyB`, the signature no longer protects the business data. The decorator must emit the **exact verified bytes**; never re-fetch data from untrusted request headers, external caches, or an unverified body source.
 
-## 11. Reactive Context: không dùng Servlet ThreadLocal trong WebFlux
+## 11. Reactive Context: Do Not Use Servlet ThreadLocal in WebFlux
 
-Spring Security WebFlux sử dụng **`ReactiveSecurityContextHolder`**, lưu security context qua **Reactor Context** gắn với subscriber chain. Nó không tương đương với việc set `SecurityContextHolder` ThreadLocal trên một Netty thread.
+Spring Security WebFlux uses **`ReactiveSecurityContextHolder`**, storing the security context in the **Reactor Context** bound to the subscriber chain. It is not equivalent to setting the `SecurityContextHolder` `ThreadLocal` on a Netty thread.
 
-Ví dụ xây context sau verification:
+Example building the context after verification:
 
 ```java
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -605,7 +605,7 @@ public final class ReactiveHmacContextV1 {
         Authentication authentication =
                 UsernamePasswordAuthenticationToken.authenticated(
                         verified.principal(),
-                        null,                     // Không chứa secret.
+                        null,                     // Must not hold secret.
                         verified.authorities());
 
         return downstream.contextWrite(
@@ -615,32 +615,32 @@ public final class ReactiveHmacContextV1 {
 }
 ```
 
-`HmacVerifiedCallerV1` ở ví dụ sẽ được định nghĩa tại mục 12.
+`HmacVerifiedCallerV1` in this example will be defined in Section 12.
 
-**Không bao giờ đặt `Authentication` từ `X-Client-Id` hoặc `X-Tenant-Id` trước khi MAC khớp.** Chỉ có credential record đã verify mới được cung cấp principal/authorities.
+**Never populate `Authentication` from `X-Client-Id` or `X-Tenant-Id` before the MAC matches.** Only a verified credential record may supply the principal and authorities.
 
-### 11.1. Reactor Context khác ThreadLocal
+### 11.1. Reactor Context Differs from ThreadLocal
 
-Reactor Context được truyền qua **reactive subscription**, không phải một global map. Không viết:
+Reactor Context propagates along the **reactive subscription**, not a global map. Do not write:
 
 ```java
-// SAI trong WebFlux: thread có thể đổi giữa các signals.
+// WRONG in WebFlux: thread may switch between signals.
 SecurityContextHolder.getContext()
         .setAuthentication(tokenFromRequest);
 ```
 
-Các method Spring Security reactive authorization đọc context theo `ReactiveSecurityContextHolder`. Với asynchronous service calls, giữ nguyên reactive chain hoặc truyền identity có chủ đích, tránh tự đưa principal vào mutable static variables.
+Spring Security reactive authorization methods read context via `ReactiveSecurityContextHolder`. For asynchronous service calls, preserve the reactive chain or pass identity explicitly, avoiding mutable static variables for principals.
 
-### 11.2. 401 khác 403
+### 11.2. 401 Differs from 403
 
-- Signature sai, key revoked, timestamp stale, nonce replay → **401**, **không có authenticated principal**.
-- Secret store/Redis unavailable → **503/fail closed**, **không tạo context**.
-- HMAC hợp lệ, principal thiếu `payments:create` hoặc tenant/merchant scope → **403/404 theo authorization policy** sau authentication.
-- Body vượt limit → **413**, **không gọi verifier/business**.
+- Wrong signature, revoked key, stale timestamp, nonce replay → **401**, **no authenticated principal**.
+- Secret store/Redis unavailable → **503/fail closed**, **no context created**.
+- Valid HMAC, principal lacks `payments:create` or tenant/merchant scope → **403/404 per authorization policy** after authentication.
+- Body exceeds limit → **413**, **neither verifier nor business invoked**.
 
-## 12. Contract cho verified principal và reactive HMAC verifier
+## 12. Contract for Verified Principal and Reactive HMAC Verifier
 
-Tách các thành phần thành interfaces, không đặt raw HMAC key vào `Authentication`.
+Separate components into interfaces and never place the raw HMAC key into `Authentication`.
 
 ```java
 import java.security.Principal;
@@ -690,7 +690,7 @@ public record HmacVerifiedCallerV1(
 
     @FunctionalInterface
     public interface ReactiveVerifier {
-        // Chỉ emit VerifiedCaller sau:
+        // Emit VerifiedCaller ONLY after:
         // key owner/state + full MAC + timestamp +
         // atomic nonce reserve.
         Mono<HmacVerifiedCallerV1> verify(
@@ -700,24 +700,24 @@ public record HmacVerifiedCallerV1(
 }
 ```
 
-**Nội dung không được đưa vào principal:** raw secret, `SecretKeySpec`, signature, full body, Vault token hoặc internal secret path.
+**Data forbidden from the principal:** raw secret, `SecretKeySpec`, signature, full body, Vault token, or internal secret path.
 
-### 12.1. Scope đúng trong multi-tenant
+### 12.1. Proper Scoping in Multi-Tenant Systems
 
-Key catalog phải tìm credential theo `(tenantId, clientId, environment, purpose, keyId)`. Trước khi MAC khớp, tenant/client IDs từ request chỉ là **lookup hints chưa đáng tin**. Chỉ lấy principal và authorities từ **trusted key record đã verify**.
+The key catalog must look up credentials by `(tenantId, clientId, environment, purpose, keyId)`. Before the MAC matches, request-supplied tenant/client IDs are merely **untrusted lookup hints**. Only extract principal and authorities from the **verified trusted key record**.
 
-### 12.2. “Reactive verifier” không có nghĩa làm sync work trên event loop
+### 12.2. "Reactive Verifier" Does Not Mean Running Sync Work on the Event Loop
 
-Interfaces `Mono<...>` có thể bọc code blocking một cách sai. Secret-store/Redis/JDBC clients phải là **nonblocking** hoặc được offload bằng bounded executor phù hợp, với timeout và bulkhead. Không gọi `block()` hay `subscribe()` để ép kết quả.
+`Mono<...>` interfaces can mistakenly wrap blocking code. Secret-store/Redis/JDBC clients must be **non-blocking** or offloaded to an appropriately bounded executor with timeouts and bulkheads. Never call `block()` or `subscribe()` to force a result.
 
-### 12.3. Phân biệt domain authentication với authorization
+### 12.3. Distinguishing Domain Authentication from Authorization
 
-Verifier trả `HmacVerifiedCallerV1` khi biết sender là ai, nhưng **không** quyết định có được tạo payment cho `merchantId=m-99` hay không. Tầng authorization phải kiểm `principal.tenantId`, authorities và resource ownership sau đó.
+The verifier returns `HmacVerifiedCallerV1` once it knows who the sender is, but **does not** decide whether that sender may create a payment for `merchantId=m-99`. The authorization layer must check `principal.tenantId`, authorities, and resource ownership afterward.
 
 
-## 13. Java 17: parser canonical request có chính sách chặt
+## 13. Java 17: Canonical Request Parser with Strict Policy
 
-Một body hash chuẩn vẫn **không an toàn** nếu path, query hoặc các header định danh được phân tích mơ hồ. V1 chọn một endpoint nhỏ, kiểm định dạng và cardinality ngay tại boundary.
+A valid body hash is still **unsafe** if the path, query, or identifier headers are parsed ambiguously. V1 chooses a small endpoint and validates format and cardinality right at the boundary.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -841,30 +841,30 @@ public final class ReactiveCanonicalHmacV1 {
 }
 ```
 
-**Vì sao parser chặt?**
+**Why is the parser strict?**
 
-- `X-Tenant-Id`, `X-Client-Id`, `X-Key-Id` là **gợi ý lookup** nhưng đều được ký và phải khớp trusted key record sau verification.
-- Path được so với tenant ID; từ đó tránh tình huống header nói tenant-42 nhưng route đến tenant-99.
-- Raw query V1 chỉ cho phép `merchantId=m-42` dạng một parameter; không có sorted query/percent-encoding ambiguity.
-- `Content-Encoding` bị reject để tránh client và gateway bất đồng về compressed body bytes.
-- Timestamp dạng số Unix seconds canonical; nonce là **16 raw bytes Base64URL unpadded**, không chấp nhận biến thể tương đương ngoài contract.
-- `X-Signature` không được đưa vào canonical bytes nhưng phải được kiểm bằng helper full-tag ở mục kế tiếp.
+- `X-Tenant-Id`, `X-Client-Id`, and `X-Key-Id` are **lookup hints** yet are all signed and must match the trusted key record after verification.
+- Path is compared against the tenant ID, preventing a situation where a header says `tenant-42` while routing goes to `tenant-99`.
+- V1 raw query allows only `merchantId=m-42` as a single parameter; there is no sorted-query or percent-encoding ambiguity.
+- `Content-Encoding` is rejected to prevent client and gateway from disagreeing on compressed body bytes.
+- Timestamp is canonical Unix seconds; nonce is **16 raw bytes as unpadded Base64URL**, rejecting non-canonical variants outside the contract.
+- `X-Signature` is excluded from the canonical bytes and verified by the full-tag helper in the next section.
 
-### 13.1. Limitation của `getHeaders(name)`
+### 13.1. Limitation of `getHeaders(name)`
 
-`HttpHeaders` cung cấp danh sách giá trị, nhưng nếu reverse proxy đã **gộp hai headers trùng tên** vào một chuỗi trước khi vào WebFlux, ứng dụng có thể không biết ban đầu có hai field. Phải **reject duplicate/ambiguous signed headers ở ingress** và kiểm tra HTTP/1.1–HTTP/2 translation.
+`HttpHeaders` provides a list of values, yet if a reverse proxy already **merged two identically named headers** into one string before reaching WebFlux, the application cannot tell there were originally two fields. You must **reject duplicate/ambiguous signed headers at ingress** and test HTTP/1.1–HTTP/2 translation.
 
-### 13.2. Trong production không thể chỉ có một regex query
+### 13.2. Production Cannot Rely on a Single Query Regex
 
-Một API có optional parameters, Unicode, percent encoding, dấu `+` và duplicate keys cần **quy tắc canonical query versioned**. Demo cố tình chỉ nhận một mẫu duy nhất để không tạo ra những normalization rules chưa được xác định.
+An API with optional parameters, Unicode, percent-encoding, `+` signs, and duplicate keys requires **versioned canonical query rules**. The demo intentionally accepts only one fixed pattern to avoid introducing undefined normalization rules.
 
-### 13.3. `ServerHttpRequest#getURI` có thật sự là public URI?
+### 13.3. Is `ServerHttpRequest#getURI` Always the Public URI?
 
-Không luôn luôn. Gateway có thể rewrite path, host hoặc scheme. Nếu ký public raw request target nhưng backend nhận internal rewritten target, HMAC mismatch. Cần verify trước rewrite hoặc một metadata protocol **được bảo vệ khỏi Internet caller** để tái tạo public target.
+Not always. A gateway can rewrite path, host, or scheme. If the public raw request-target is signed while the backend receives an internal rewritten target, HMAC mismatches. Verify before rewrite or use a metadata protocol **protected from Internet callers** to reconstruct the public target.
 
-## 14. Java 17: full-tag HMAC, constant-time compare và lỗi rõ ràng
+## 14. Java 17: Full-Tag HMAC, Constant-Time Compare, and Explicit Errors
 
-HMAC-SHA-256 trả 32 raw bytes. Profile này yêu cầu **Base64 Basic padded** có đúng **44 ký tự**:
+HMAC-SHA-256 produces 32 raw bytes. This profile requires **padded Standard Base64** of exactly **44 characters**:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -886,7 +886,7 @@ public final class ReactiveFullHmacV1 {
 
         if (ownedRawKey.length != 32) {
             // Server provisioning/configuration error,
-            // không phải một MAC mismatch bình thường.
+            // not a normal MAC mismatch.
             throw new IllegalStateException(
                     "Invalid provisioned HMAC key size");
         }
@@ -914,7 +914,7 @@ public final class ReactiveFullHmacV1 {
             return false;
         }
 
-        // Đủ 32 raw bytes; Base64 canonical encode-back.
+        // Full 32 raw bytes; canonical Base64 round-trip check.
         if (actual.length != 32
                 || !Base64.getEncoder().encodeToString(actual)
                         .equals(base64Signature)) {
@@ -926,33 +926,33 @@ public final class ReactiveFullHmacV1 {
 }
 ```
 
-**Không** làm:
+**Do not** do:
 
 ```java
-// SAI: attacker có thể gửi tag rỗng hoặc rất ngắn.
+// WRONG: attacker can send an empty or very short tag.
 MessageDigest.isEqual(
     java.util.Arrays.copyOf(expectedTag, received.length),
     received);
 ```
 
-Với HMAC authentication, **truncated tag** chỉ được hỗ trợ nếu cả hai phía cố định độ dài an toàn theo một contract khác đã được security review; client không được tự quyết định số bytes phải so.
+With HMAC authentication, **truncated tags** are supported only if both sides fix a safe length under a separate security-reviewed contract; the client must never dictate how many bytes are compared.
 
-### 14.1. Secret Base64 khác signature Base64
+### 14.1. Base64 Secret Differs from Base64 Signature
 
-Nếu provisioning API giao secret dưới Base64, phải **decode về raw bytes** trước `SecretKeySpec`. Không lấy `secretBase64.getBytes(UTF_8)` làm HMAC key.
+If a provisioning API delivers the secret in Base64, you must **decode it into raw bytes** before `SecretKeySpec`. Never pass `secretBase64.getBytes(UTF_8)` as the HMAC key.
 
-Trong profile:
+In this profile:
 - Secret: 32 random raw bytes.
-- Nonce: 16 random raw bytes, Base64URL không padding trên wire.
-- Signature: 32 raw HMAC tag bytes, Base64 Basic **có padding**.
+- Nonce: 16 random raw bytes, unpadded Base64URL on the wire.
+- Signature: 32 raw HMAC tag bytes, **padded** Standard Base64.
 
-### 14.2. Constant-time compare chỉ giải quyết một phần
+### 14.2. Constant-Time Compare Solves Only Part of the Problem
 
-`MessageDigest.isEqual` giúp tránh so từng byte theo kiểu `return false` ngay vị trí đầu tiên. Nhưng toàn endpoint vẫn có lookup/cache/HTTP timing khác nhau. Kết hợp public error thống nhất, rate limiting, bounded work, không để lộ key existence và key-scope policy.
+`MessageDigest.isEqual` avoids byte-by-byte comparisons that return `false` on the first mismatch. Yet the overall endpoint still exhibits lookup/cache/HTTP timing differences. Combine uniform public errors, rate limiting, bounded work, and avoid leaking key existence or key-scope policies.
 
-## 15. Domain ports: catalog, key lifecycle, secret và replay store
+## 15. Domain Ports: Catalog, Key Lifecycle, Secret, and Replay Store
 
-Để custom WebFilter thật sự nonblocking, verifier phải dùng **reactive contract** với dependency adapters phát tín hiệu lỗi đúng:
+To make a custom `WebFilter` truly non-blocking, the verifier must use **reactive contracts** whose dependency adapters signal errors accurately:
 
 ```java
 import java.time.Instant;
@@ -1011,16 +1011,16 @@ public final class ReactiveHmacPortsV1 {
 
     @FunctionalInterface
     public interface SecretStore {
-        // Return an OWNED raw 32-byte copy, không phải
-        // mutable array được share từ global key cache.
+        // Return an OWNED raw 32-byte copy, not a mutable
+        // array shared from a global key cache.
         // Failures MUST be onError.
         Mono<byte[]> readOwned(String trustedLocator);
     }
 
     @FunctionalInterface
     public interface ReplayStore {
-        // Atomic insert-if-absent trên mọi verifier nodes.
-        // False=duplicate; failure=onError; không fallback local.
+        // Atomic insert-if-absent across all verifier nodes.
+        // False=duplicate; failure=onError; no local fallback.
         Mono<Boolean> reserveOnce(
                 String authenticatedTenant,
                 String authenticatedPrincipal,
@@ -1030,25 +1030,25 @@ public final class ReactiveHmacPortsV1 {
 }
 ```
 
-**Quan trọng:** `Catalog.find` phải return `Mono.empty()` **chỉ khi không có key**, không dùng empty để che timeout. `SecretStore.readOwned` phải return **owned copy**, vì verifier sẽ xóa bản copy sau tính HMAC. Không trả trực tiếp mutable `byte[]` đang được nhiều requests chia sẻ trong secret cache rồi xóa nó.
+**Important:** `Catalog.find` must return `Mono.empty()` **only when the key is absent**, never using empty to mask a timeout. `SecretStore.readOwned` must return an **owned copy**, because the verifier zeros out the copy after computing the HMAC. Never return a mutable `byte[]` shared across concurrent requests in a secret cache and then wipe it.
 
-### 15.1. Vì sao không lưu raw secret trong `KeyRecord`?
+### 15.1. Why Not Store the Raw Secret in `KeyRecord`?
 
-Key record gồm trusted locator, owner, principal, state/time window và authorities. Secret material nằm trong Vault/KMS/secret manager theo chính sách; nếu service dùng HSM non-exportable key, adapter có thể cung cấp primitive `compute/verifyMac` và verifier cần điều chỉnh interface tương ứng.
+The key record contains the trusted locator, owner, principal, state/time window, and authorities. Secret material lives in Vault/KMS/secret manager per policy; if a service uses non-exportable HSM keys, the adapter can expose a `compute/verifyMac` primitive and the verifier interface can be adapted accordingly.
 
-**Server giữ key và client cùng biết shared secret**; nếu key non-exportable trên server, provisioning phải nêu rõ cách client nhận được cùng secret mà không vi phạm mục tiêu lưu trữ.
+**Both server and client share the secret**; if the key is non-exportable on the server, provisioning must specify how the client receives the same secret without violating storage goals.
 
-### 15.2. Không “giải quyết” outage bằng cách thử một secret khác
+### 15.2. Never "Work Around" an Outage by Trying Another Secret
 
-Nếu `SecretStore` không đọc được key đã chọn, **đừng fallback tới key cũ đã REVOKED**, thử key của client khác hoặc bỏ qua MAC. Kết quả phải là **unavailable/fail closed**.
+If `SecretStore` cannot read the selected key, **never fall back to an older REVOKED key**, try another client's key, or skip MAC verification. The outcome must be **unavailable/fail closed**.
 
-### 15.3. Key lifecycle sử dụng server clock
+### 15.3. Key Lifecycle Uses the Server Clock
 
-`canVerifyAt(now)` nhận **server clock**, không lấy signed timestamp do caller cung cấp làm thời gian quyết định có được dùng key. Một request ký trước grace deadline nhưng đến sau `verifyUntil` vẫn bị từ chối theo contract này.
+`canVerifyAt(now)` takes the **server clock**, never using the caller-supplied signed timestamp to decide whether a key is eligible. A request signed before the grace deadline that arrives after `verifyUntil` is still rejected under this contract.
 
-## 16. Domain errors: reject khác dependency unavailable
+## 16. Domain Errors: Rejection vs. Dependency Unavailability
 
-Định nghĩa hai exception ngắn, không chứa secrets:
+Define two concise exceptions without secrets:
 
 ```java
 public final class ReactiveHmacFailureV1 {
@@ -1074,22 +1074,22 @@ public final class ReactiveHmacFailureV1 {
 }
 ```
 
-Ý nghĩa:
+Meanings:
 
-| Kết quả | Nghĩa | Public HTTP |
+| Outcome | Meaning | Public HTTP |
 | --- | --- | --- |
-| `Rejected` | Credential/MAC/timestamp/nonce sai policy | 401 generic |
-| `Unavailable` | Catalog/Vault/KMS/replay store không thể xác minh | 503, fail closed |
-| `BodyTooLargeException` | Đọc body vượt 1 MiB | 413 |
-| `IllegalArgumentException` bất ngờ | Bug nội bộ / contract mismatch | 5xx generic; không accept |
-| Downstream access denied | Đã xác thực, thiếu quyền | 403 theo Spring Security |
-| Downstream business exception | Lỗi nghiệp vụ | 4xx/5xx theo business contract |
+| `Rejected` | Credential/MAC/timestamp/nonce fails policy | Generic 401 |
+| `Unavailable` | Catalog/Vault/KMS/replay store cannot verify | 503, fail closed |
+| `BodyTooLargeException` | Body read exceeds 1 MiB | 413 |
+| Unexpected `IllegalArgumentException` | Internal bug / contract mismatch | Generic 5xx; never accept |
+| Downstream access denied | Authenticated, lacking permission | 403 via Spring Security |
+| Downstream business exception | Business error | 4xx/5xx per business contract |
 
-Không map `Rejected` bằng cách catch **toàn bộ pipeline bao gồm `chain.filter`**. Làm vậy có thể biến lỗi downstream thành authentication failure; ví dụ đầy đủ sẽ **cô lập error mapping trong verification phase**.
+Do not map `Rejected` by catching over **the entire pipeline including `chain.filter`**. Doing so can convert downstream errors into authentication failures; the full example **isolates error mapping to the verification phase**.
 
-## 17. Reactive verifier: chỉ phát principal sau body HMAC + nonce
+## 17. Reactive Verifier: Emit Principal Only After Body HMAC + Nonce
 
-Một implementation minh họa, chạy trên WebFlux, không gọi `block()`. Mỗi dependency port phải phát lỗi `Unavailable` khi backend không phục vụ được.
+An illustrative implementation running on WebFlux without calling `block()`. Each dependency port must emit `Unavailable` when its backend cannot serve.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -1141,7 +1141,7 @@ public final class ReactiveHmacVerificationServiceV1
                         request, rawBodyBytes, signed);
             } catch (GeneralSecurityException cryptoConfigError) {
                 // Server provider/configuration failure;
-                // không giả thành MAC mismatch.
+                // do not pretend it is a MAC mismatch.
                 return Mono.error(
                     new ReactiveHmacFailureV1.Unavailable(
                         cryptoConfigError));
@@ -1179,7 +1179,7 @@ public final class ReactiveHmacVerificationServiceV1
             byte[] canonical,
             byte[] ownedSecret) {
 
-        // Mỗi request sở hữu secret array riêng.
+        // Each request owns its own secret array.
         final byte[] expectedTag;
         try {
             expectedTag = ReactiveFullHmacV1.compute(
@@ -1225,8 +1225,8 @@ public final class ReactiveHmacVerificationServiceV1
                 new ReactiveHmacFailureV1.Rejected());
         }
 
-        // Recheck tại thời điểm gần quyết định hơn,
-        // phòng secret lookup/crypto kéo dài qua verifyUntil.
+        // Recheck closer to the decision point in case
+        // secret lookup/crypto took past verifyUntil.
         if (!key.canVerifyAt(clock.instant())) {
             return Mono.error(
                 new ReactiveHmacFailureV1.Rejected());
@@ -1245,8 +1245,8 @@ public final class ReactiveHmacVerificationServiceV1
                         new ReactiveHmacFailureV1.Rejected());
                 }
 
-                // Replay backend có thể phản hồi muộn. Không
-                // chấp nhận key vừa hết hạn lúc finalize.
+                // Replay backend may respond late. Do not
+                // accept a key that just expired at finalization.
                 if (!key.canVerifyAt(clock.instant())) {
                     return Mono.error(
                         new ReactiveHmacFailureV1.Rejected());
@@ -1264,36 +1264,36 @@ public final class ReactiveHmacVerificationServiceV1
 }
 ```
 
-### 17.1. Điểm nonblocking
+### 17.1. Non-Blocking Aspects
 
-`Mono.defer` chỉ trì hoãn thực thi parser/canonical CPU đến khi subscribe. `Catalog`, `SecretStore` và `ReplayStore` phải cung cấp I/O nonblocking hoặc offload thích hợp. Không được wrap một JDBC/Vault sync call đơn giản trong `Mono.just(syncLookup())` và cho rằng nó nonblocking — `syncLookup()` đã chạy trước khi Mono được tạo.
+`Mono.defer` only defers parser/canonical CPU execution until subscription. `Catalog`, `SecretStore`, and `ReplayStore` must provide non-blocking I/O or proper offloading. Never wrap a synchronous JDBC/Vault call in `Mono.just(syncLookup())` and assume it is non-blocking—`syncLookup()` already ran before the `Mono` was created.
 
-Nếu bắt buộc dùng thư viện blocking:
+If forced to use a blocking library:
 
 ```java
-// Chỉ là mẫu adapter cho I/O blocking BẮT BUỘC;
-// cần boundedElastic quota, timeout và backpressure.
+// Adapter pattern ONLY for MANDATORY blocking I/O;
+// requires boundedElastic quota, timeouts, and backpressure.
 Mono.fromCallable(() -> legacySecretStore.read(secretRef))
     .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 ```
 
-Đây không phải lựa chọn mặc định cho sản phẩm tải cao. Ưu tiên reactive drivers/clients khi có thể.
+This is not the default choice for high-load production systems. Prefer reactive drivers/clients whenever possible.
 
-### 17.2. Mapping timeout của dependency
+### 17.2. Mapping Dependency Timeouts
 
-Ports phải chuyển timeout/error của Vault/Redis thành `ReactiveHmacFailureV1.Unavailable`, không `Mono.empty()`, để custom WebFilter trả 503 và dừng chain.
+Ports must translate Vault/Redis timeouts/errors into `ReactiveHmacFailureV1.Unavailable`, never `Mono.empty()`, so the custom `WebFilter` returns 503 and halts the chain.
 
-### 17.3. Bảo vệ tính toàn vẹn của key cache
+### 17.3. Protecting Key Cache Integrity
 
-`SecretStore.readOwned` trả một `byte[]` **thuộc quyền sở hữu request**. `Arrays.fill` xóa best-effort **bản copy đó**. Nếu port đưa thẳng shared cache array, xóa nó sẽ phá cả requests khác; không được làm vậy.
+`SecretStore.readOwned` returns a `byte[]` **owned by the request**. `Arrays.fill` performs a best-effort wipe of **that copy**. If a port returns a shared cache array directly, zeroing it corrupts other concurrent requests; never do that.
 
-### 17.4. Replay scope
+### 17.4. Replay Scope
 
-`reserveOnce(tenantId, principalId, nonce, ttl)` dùng **authenticated tenant/principal từ trusted key record**, không từ header trước MAC. Nếu key A và B cùng principal trong rotation, nonce namespace nên chung giữa chúng khi policy single-use per-principal.
+`reserveOnce(tenantId, principalId, nonce, ttl)` uses the **authenticated tenant/principal from the trusted key record**, not pre-MAC headers. If keys A and B belong to the same principal during rotation, the nonce namespace should be shared across them when policy enforces single-use per principal.
 
-## 18. WebFilter tích hợp body HMAC và Reactor SecurityContext
+## 18. WebFilter Integrating Body HMAC and Reactor SecurityContext
 
-Đây là ví dụ tích hợp cốt lõi: **bước đọc body, bước verify và bước downstream được compose tuần tự**, không manual subscribe. Error mapping chỉ bao quanh **đúng stage tạo lỗi**.
+This is the core integration example: **body reading, verification, and downstream execution are composed sequentially**, with no manual `subscribe`. Error mapping wraps **only the stage producing the error**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1354,7 +1354,7 @@ public final class HmacBodyAuthenticationWebFilterV1
     public Mono<Void> filter(
             ServerWebExchange exchange, WebFilterChain chain) {
 
-        // Chỉ body-reader errors được map thành 413.
+        // Map ONLY body-reader errors to 413.
         Mono<ReadDecision> readPhase =
             BoundedRawBodyReaderV1.read(exchange.getRequest())
                 .map(ReadDecision::ok)
@@ -1371,8 +1371,8 @@ public final class HmacBodyAuthenticationWebFilterV1
 
             byte[] rawBody = read.body();
 
-            // Chỉ verifier errors được map thành 401/503.
-            // Không bọc chain.filter vào onErrorResume này.
+            // Map ONLY verifier errors to 401/503.
+            // Do not wrap chain.filter in this onErrorResume.
             Mono<AuthDecision> verificationPhase =
                 verifier.verify(exchange, rawBody)
                     .switchIfEmpty(Mono.error(
@@ -1403,7 +1403,7 @@ public final class HmacBodyAuthenticationWebFilterV1
                     UsernamePasswordAuthenticationToken
                         .authenticated(
                             decision.caller().principal(),
-                            null,  // Không giữ secret/tag.
+                            null,  // Do not hold secret/tag.
                             decision.caller().authorities());
 
                 ServerHttpRequest decorated =
@@ -1420,8 +1420,8 @@ public final class HmacBodyAuthenticationWebFilterV1
                         ReactiveSecurityContextHolder
                             .withAuthentication(auth));
             })
-            // Clear bản copy của reader khi pipeline kết thúc,
-            // lỗi hoặc subscriber hủy; decorator đã clone.
+            // Clear reader copy on pipeline completion,
+            // error, or subscriber cancel; decorator already cloned it.
             .doFinally(signal ->
                 Arrays.fill(rawBody, (byte) 0));
         });
@@ -1438,15 +1438,15 @@ public final class HmacBodyAuthenticationWebFilterV1
                     "Response already committed"));
         }
 
-        // publicCode chỉ truyền constants nội bộ.
+        // publicCode passes internal constants only.
         response.setStatusCode(status);
         response.getHeaders().setContentType(
                 MediaType.APPLICATION_JSON);
         response.getHeaders().setCacheControl("no-store");
 
         if (status == HttpStatus.UNAUTHORIZED) {
-            // Private HMAC auth scheme của API, không phải
-            // HTTP HMAC standard cho mọi vendor.
+            // Private HMAC auth scheme of this API, not a universal
+            // HTTP HMAC standard across vendors.
             response.getHeaders().set(
                 "WWW-Authenticate",
                 "HMAC realm=\"payments\"");
@@ -1462,9 +1462,9 @@ public final class HmacBodyAuthenticationWebFilterV1
 }
 ```
 
-### 18.1. Vì sao `verificationPhase` phải được tạo riêng?
+### 18.1. Why Must `verificationPhase` Be Constructed Separately?
 
-Hãy chú ý:
+Notice:
 
 ```java
 Mono<AuthDecision> verificationPhase = verifier.verify(...)
@@ -1474,40 +1474,40 @@ return verificationPhase.flatMap(result ->
     chain.filter(decoratedExchange));
 ```
 
-`onErrorResume` nằm **trước** `flatMap` downstream. Nó chỉ phân loại lỗi của verifier; **không nuốt exception** như `AccessDeniedException` hoặc lỗi DB nghiệp vụ phát sinh trong `chain.filter`.
+`onErrorResume` sits **before** the downstream `flatMap`. It classifies only verifier errors; it **does not swallow exceptions** such as `AccessDeniedException` or business DB errors raised inside `chain.filter`.
 
-Nếu viết:
+If you wrote:
 
 ```java
-// SAI: có thể bắt cả lỗi phát sinh từ controller/authz.
+// WRONG: can catch errors thrown by controller/authz.
 return verifier.verify(...)
     .flatMap(v -> chain.filter(exchange))
     .onErrorResume(Throwable.class, e -> return401());
 ```
 
-thì một 403/500 downstream có thể bị biến thành “HMAC bad” 401.
+then a downstream 403/500 could be turned into a "bad HMAC" 401.
 
-### 18.2. Vì sao không trả `Mono.empty()` khi HMAC fail?
+### 18.2. Why Not Return `Mono.empty()` When HMAC Fails?
 
-`Mono.empty()` trong `WebFilter.filter` biểu thị completion thành công; nếu không ghi response và không có security policy chặn, server có thể trả response không như mong đợi. Filter phải **viết lỗi và kết thúc**, hoặc propagate một error được xử lý bởi framework. Không dùng empty như “cho phép tiếp tục”.
+`Mono.empty()` in `WebFilter.filter` signals successful completion; if no response was written and no security policy blocks it, the server may emit an unexpected response. The filter must **write the error and complete**, or propagate an error handled by the framework. Never use empty to mean "allow to continue."
 
-### 18.3. Vì sao `doFinally` dùng trên downstream Mono?
+### 18.3. Why Is `doFinally` Applied on the Downstream Mono?
 
-Khi verifier fail, downstream success, downstream error hoặc cancellation, `doFinally` sẽ chạy. Nó xóa best-effort bản byte[] do body reader tạo ra. Decorator đã clone bytes để downstream, nên không phụ thuộc bản gốc đã bị xóa ở thời điểm pipeline kết thúc.
+Whether the verifier fails, downstream succeeds, downstream errors, or cancellation occurs, `doFinally` runs. It performs a best-effort zeroing of the `byte[]` created by the body reader. The decorator already cloned the bytes for downstream, so downstream does not depend on the original array cleared when the pipeline terminates.
 
-**Không** diễn giải `Arrays.fill` là bảo đảm xóa mọi copy trong Netty buffers, codec hoặc heap dumps; cần các chính sách dữ liệu nhạy cảm khác.
+**Never** interpret `Arrays.fill` as guaranteeing deletion of all copies across Netty buffers, codecs, or heap dumps; other sensitive-data policies are required.
 
-### 18.4. Không tự tạo `SecurityContext` khi request chưa verified
+### 18.4. Never Create `SecurityContext` Before the Request Is Verified
 
-`UsernamePasswordAuthenticationToken.authenticated(...)` nằm **duy nhất trong nhánh `AuthKind.VALID`**. Chỉ `HmacVerifiedCallerV1` do verifier tạo sau MAC/key/timestamp/nonce được đưa vào Reactor Context. Không tin `X-Roles` hoặc `X-Authenticated-Principal` do caller khai.
+`UsernamePasswordAuthenticationToken.authenticated(...)` sits **exclusively in the `AuthKind.VALID` branch**. Only `HmacVerifiedCallerV1` produced by the verifier after MAC/key/timestamp/nonce is placed into the Reactor Context. Never trust caller-declared `X-Roles` or `X-Authenticated-Principal`.
 
-### 18.5. Cách xử lý lỗi trước khi body đã đọc xong
+### 18.5. Handling Errors Before Body Reading Finishes
 
-Body overflow tạo 413 **trước khi verifier chạy**. Network I/O error khi đọc `Flux<DataBuffer>` được propagate thành lỗi hạ tầng/request-stream, không tạo authentication hay business side effect. Hệ thống có thể map nó thành 400/499-like internal metrics theo contract ở ingress, nhưng không được coi là MAC đúng.
+Body overflow returns 413 **before the verifier runs**. Network I/O errors while reading `Flux<DataBuffer>` propagate as infrastructure/request-stream failures without creating authentication or business side effects. The system may map them to 400/499-like internal metrics at ingress per contract, but never treat them as a valid MAC.
 
-## 19. `SecurityWebFilterChain`: đặt filter đúng vị trí
+## 19. `SecurityWebFilterChain`: Placing the Filter in the Right Position
 
-Cấu hình reactive Spring Security cho các endpoint HMAC, Java 17:
+Reactive Spring Security configuration for HMAC endpoints, Java 17:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1561,38 +1561,38 @@ public class ReactiveHmacSecurityConfigV1 {
 }
 ```
 
-Code này tham chiếu `ReactiveErrorHandlerV1` cho lỗi do Spring authorization layer tạo; định nghĩa ở mục 20.
+This code references `ReactiveErrorHandlerV1` for errors produced by the Spring authorization layer; defined in Section 20.
 
-### 19.1. Tại sao dùng `SecurityWebFiltersOrder.AUTHENTICATION`?
+### 19.1. Why Use `SecurityWebFiltersOrder.AUTHENTICATION`?
 
-HMAC filter phải chạy **trước phần authorization** để Reactor Context chứa verified principal khi authorization quyết định quyền. Đặt nó ngoài Spring Security chain hoặc sau authorization có thể khiến authentication không được nhìn thấy, hoặc handler đã chạy trước khi MAC được kiểm.
+The HMAC filter must run **before authorization** so the Reactor Context holds the verified principal when authorization evaluates permissions. Placing it outside the Spring Security chain or after authorization can make authentication invisible or let handlers run before MAC verification.
 
-Khi application có thêm Bearer, OAuth2 hoặc cookie/session auth, cần thiết kế **route matcher và lựa chọn cơ chế** rõ; không cho route bắt buộc HMAC được chấp nhận nhờ cơ chế khác vô tình bật sẵn.
+When an application also uses Bearer, OAuth2, or cookie/session auth, design **route matchers and mechanism selection** explicitly; never let an HMAC-required route be accepted by another accidentally enabled mechanism.
 
-### 19.2. Vì sao dùng `NoOpServerSecurityContextRepository`?
+### 19.2. Why Use `NoOpServerSecurityContextRepository`?
 
-HMAC-per-request không cần phục hồi authentication từ WebSession request trước. Mỗi attempt phải có timestamp/nonce/signature mới. `NoOpServerSecurityContextRepository` không lưu context cho request sau.
+Per-request HMAC does not restore authentication from a prior request's `WebSession`. Each attempt must carry a fresh timestamp/nonce/signature. `NoOpServerSecurityContextRepository` prevents persisting context for subsequent requests.
 
-Nhưng hệ thống **vẫn cần replay store có trạng thái**, ví dụ Redis atomic insert-if-absent, để nonce không được sử dụng lại trên nhiều pods/regions. “Stateless API” không có nghĩa bỏ anti-replay.
+Yet the system **still needs a stateful replay store**, such as Redis atomic insert-if-absent, so a nonce cannot be reused across pods/regions. "Stateless API" does not mean skipping anti-replay.
 
-### 19.3. Không đăng ký filter hai lần
+### 19.3. Do Not Register the Filter Twice
 
-Đừng vừa annotate `@Component` cho `HmacBodyAuthenticationWebFilterV1` khiến Spring Boot đưa nó vào global WebFilter chain, vừa `addFilterAt` vào `SecurityWebFilterChain`. Double execution có thể:
+Do not simultaneously annotate `HmacBodyAuthenticationWebFilterV1` with `@Component`—causing Spring Boot to add it to the global `WebFilter` chain—and register it via `addFilterAt` inside `SecurityWebFilterChain`. Double execution can cause:
 
-- Body bị đọc hai lần.
-- Nonce đã reserve ở lần đầu, lần sau bị xem là replay.
-- Reactor Context hoặc response handling đi sai thứ tự.
+- The body to be read twice.
+- The nonce to be reserved on the first pass and treated as a replay on the second.
+- Reactor Context or response handling to run out of order.
 
-Ở đây filter được tạo bằng `new` và chỉ đăng ký trong chain dành riêng cho HMAC.
+Here the filter is instantiated with `new` and registered only inside the dedicated HMAC chain.
 
-### 19.4. Security matcher chưa bảo vệ mọi route
+### 19.4. Security Matcher Does Not Protect Every Route
 
-`securityMatcher("/v1/**")` là ranh giới được chọn cho ví dụ. Endpoint `/v2/payments`, `/admin/rotate-key`, actuator và WebSocket routes cần security policies riêng; không suy rằng chúng tự động được bảo vệ bởi chain này.
+`securityMatcher("/v1/**")` is the boundary chosen for this example. Endpoints like `/v2/payments`, `/admin/rotate-key`, actuator, and WebSocket routes need their own security policies; never assume they are automatically protected by this chain.
 
 
-## 20. Reactive error handler: 401 khác 403
+## 20. Reactive Error Handler: 401 Differs from 403
 
-Trong WebFlux, `ServerHttpSecurity.exceptionHandling(...)` cho phép cấu hình reactive authentication entry point và access denied handler. Custom HMAC filter cũng cần phát response rõ ràng khi signature sai hoặc dependency không hoạt động.
+In WebFlux, `ServerHttpSecurity.exceptionHandling(...)` lets you configure a reactive authentication entry point and access denied handler. A custom HMAC filter must also emit explicit responses when signatures fail or dependencies are unavailable.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1623,7 +1623,7 @@ public final class ReactiveErrorHandlerV1 {
 
         var response = exchange.getResponse();
         if (response.isCommitted()) {
-            // Không cố ghi response thứ hai sau khi committed.
+            // Do not attempt a second response write after commit.
             return Mono.error(new IllegalStateException(
                     "Response already committed"));
         }
@@ -1634,7 +1634,7 @@ public final class ReactiveErrorHandlerV1 {
         response.getHeaders().setCacheControl("no-store");
 
         if (status == HttpStatus.UNAUTHORIZED) {
-            // Private scheme của API minh họa.
+            // Private scheme of the illustrative API.
             response.getHeaders().set(
                 "WWW-Authenticate", "HMAC realm=\"payments\"");
         }
@@ -1649,36 +1649,36 @@ public final class ReactiveErrorHandlerV1 {
 }
 ```
 
-**`HMAC realm="payments"` trong ví dụ là private scheme**, không phải một chuẩn xác thực HMAC áp dụng chung cho mọi API. Giao thức thực cần công bố HTTP challenge phù hợp và các client phải biết cách xử lý.
+**`HMAC realm="payments"` in the example is a private scheme**, not a universal HMAC authentication standard across APIs. Real protocols should publish an appropriate HTTP challenge that clients know how to handle.
 
-| Trường hợp | Có authenticated principal? | Kết quả theo profile |
+| Case | Authenticated Principal Present? | Outcome per Profile |
 | --- | --- | --- |
-| Thiếu signature, sai MAC | Không | 401 |
-| Key ID lạ, key bị revoke/hết hạn | Không | 401 public generic |
-| Timestamp quá cũ, nonce đã dùng | Không | 401 |
-| Body vượt giới hạn | Không | 413 |
-| Catalog/Vault/Redis timeout | Không | 503, fail closed |
-| HMAC đúng nhưng thiếu `payments:create` | Có | 403 |
-| HMAC đúng nhưng sai quyền merchant/tenant | Có | 403/404 theo authz policy |
-| Lỗi business trong handler | Có thể đã có | Business 4xx/5xx, không giả HMAC sai |
-| Gateway rate limit trước authentication | Không | 429 |
-| Client đóng kết nối trước response | Không có response đáng tin | Cancel/I/O error, không tạo success giả |
+| Missing signature, bad MAC | No | 401 |
+| Unknown key ID, revoked/expired key | No | Generic public 401 |
+| Stale timestamp, reused nonce | No | 401 |
+| Body exceeds limit | No | 413 |
+| Catalog/Vault/Redis timeout | No | 503, fail closed |
+| Valid HMAC but lacks `payments:create` | Yes | 403 |
+| Valid HMAC but wrong merchant/tenant permission | Yes | 403/404 per authz policy |
+| Business error in handler | Possibly present | Business 4xx/5xx, never misreport as bad HMAC |
+| Gateway rate limit before authentication | No | 429 |
+| Client closes connection before response | No reliable response | Cancel/I/O error, no fake success |
 
-### 20.1. Tại sao không catch lỗi downstream thành 401?
+### 20.1. Why Not Catch Downstream Errors as 401?
 
-Trong `HmacBodyAuthenticationWebFilterV1`, `onErrorResume(Rejected.class, ...)` chỉ áp dụng trên publisher `verifier.verify(...)`, trước khi gọi `chain.filter(...)`. Một `AccessDeniedException` hoặc database exception ở downstream **không phải HMAC authentication failure**.
+In `HmacBodyAuthenticationWebFilterV1`, `onErrorResume(Rejected.class, ...)` applies only to `verifier.verify(...)`, before calling `chain.filter(...)`. A downstream `AccessDeniedException` or database exception **is not an HMAC authentication failure**.
 
-### 20.2. Đừng gửi exception details cho caller
+### 20.2. Never Send Exception Details to Callers
 
-Không đưa `exception.getMessage()`, Vault secret path, key ID existence, full expected HMAC hoặc server stacktrace vào public response. Có thể ghi internal error category an toàn trong telemetry.
+Do not include `exception.getMessage()`, Vault secret paths, key ID existence, full expected HMAC, or server stack traces in public responses. Record safe internal error categories in telemetry instead.
 
-### 20.3. Response đã committed
+### 20.3. Response Already Committed
 
-Nếu handler đã stream body của `200 OK` rồi gặp lỗi, không thể sửa phần response đã gửi thành `401`. Vì vậy **đọc và verify toàn bộ body trước handler** là ranh giới bảo mật, không chỉ là cách viết code.
+If a handler has already streamed a `200 OK` body and then fails, you cannot change the already-sent response to `401`. Therefore, **reading and verifying the entire body before the handler** is a security boundary, not just coding style.
 
-## 21. Controller nhận raw-body đã verify qua decorator
+## 21. Controller Receiving the Verified Raw Body via Decorator
 
-Sau khi filter xác thực và truyền `ServerHttpRequestDecorator`, WebFlux codec có thể đọc lại body để giải mã JSON cho controller.
+Once the filter authenticates and passes `ServerHttpRequestDecorator`, the WebFlux codec can re-read the body to decode JSON for the controller.
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -1729,26 +1729,26 @@ public final class ReactivePaymentControllerV1 {
 }
 ```
 
-**Quan trọng:** `@AuthenticationPrincipal` lấy principal từ **Reactor SecurityContext** do HMAC filter cấp sau MAC/freshness/replay. Không lấy `tenantId` tự khai trong path/header làm quyền truy cập resource, dù có thể dùng nó làm routing hint.
+**Important:** `@AuthenticationPrincipal` retrieves the principal from the **Reactor SecurityContext** populated by the HMAC filter after MAC/freshness/replay checks. Never take a self-declared `tenantId` from the path/header as resource authorization, though it may serve as a routing hint.
 
-### 21.1. Authority không thay resource-level authorization
+### 21.1. Authority Does Not Replace Resource-Level Authorization
 
-`hasAuthority("payments:create")` chỉ kiểm loại quyền. Service/authorization manager phải tiếp tục kiểm principal thực sự được phép thao tác với `merchantId=m-42` trong `tenant-42`. HMAC đúng không có nghĩa được thao tác mọi merchants.
+`hasAuthority("payments:create")` only checks the permission type. The service or authorization manager must still verify that the principal is authorized to operate on `merchantId=m-42` inside `tenant-42`. A valid HMAC does not grant access to all merchants.
 
-### 21.2. Không verify nonce thêm lần nữa ở controller
+### 21.2. Never Re-Verify the Nonce in the Controller
 
-Nếu filter đã reserve nonce, controller không nên gọi cùng verifier để “double-check”; lần thứ hai có thể bị coi là replay. Trong mô hình gateway verify HMAC rồi backend nhận protected assertion, cần một trust protocol rõ, không tiêu thụ nonce ở cả hai nơi.
+If the filter already reserved the nonce, the controller must not call the same verifier to "double-check"; the second pass will be treated as a replay. In a model where a gateway verifies HMAC and the backend receives a protected assertion, establish a clear trust protocol and never consume the nonce in both places.
 
-### 21.3. Không sửa body sau verification
+### 21.3. Never Mutate the Body After Verification
 
-Downstream chỉ được xử lý **verified bytes**. Nếu một middleware tiếp theo rewrite body hoặc decode gzip không nằm trong signed contract, business semantics có thể khác thứ đã được HMAC bảo vệ.
+Downstream must process only the **verified bytes**. If subsequent middleware rewrites the body or decodes gzip outside the signed contract, business semantics may differ from what HMAC protected.
 
-## 22. Memory, backpressure và concurrency budget
+## 22. Memory, Backpressure, and Concurrency Budget
 
-`DataBufferUtils.join(body, 1_048_576)` là một **per-request cap**, không tự giải quyết resource exhaustion khi nhiều request đồng thời.
+`DataBufferUtils.join(body, 1_048_576)` is a **per-request cap**, and does not by itself prevent resource exhaustion under many concurrent requests.
 
 ```text
-Một request ở đỉnh dùng bộ nhớ:
+Peak memory per request:
   joined DataBuffer up to ~1 MiB
   + rawBody byte[] up to ~1 MiB
   + decorator copy up to ~1 MiB
@@ -1757,101 +1757,101 @@ Một request ở đỉnh dùng bộ nhớ:
   + runtime/I/O overhead
 ```
 
-Nếu có 1.000 requests in-flight, tổng bộ nhớ có thể rất lớn dù mỗi body chỉ 1 MiB. Các buffer allocations còn có thể thuộc direct memory của Netty, không chỉ heap.
+With 1,000 in-flight requests, total memory can grow very large even if each body is only 1 MiB. Buffer allocations may also come from Netty direct memory, not just heap.
 
-### 22.1. Các lớp giới hạn cần phối hợp
+### 22.1. Coordinated Limit Layers
 
-- Gateway/WAF HTTP body và header limits.
-- Server connection quota, read deadlines, HTTP/2 stream concurrency.
-- HMAC body cap trong `DataBufferUtils.join(..., maxByteCount)`.
-- WebFlux codecs `maxInMemorySize` cho `@RequestBody` khi phù hợp.
-- KMS/Vault/Redis concurrency limits, timeout và circuit breaker.
-- Memory/GC/direct-memory metrics, rejected request telemetry.
-- Quota theo tenant/client sau khi authentication và theo network identity trước authentication.
+- Gateway/WAF HTTP body and header limits.
+- Server connection quotas, read deadlines, and HTTP/2 stream concurrency.
+- HMAC body cap in `DataBufferUtils.join(..., maxByteCount)`.
+- WebFlux codec `maxInMemorySize` for `@RequestBody` where applicable.
+- KMS/Vault/Redis concurrency limits, timeouts, and circuit breakers.
+- Memory/GC/direct-memory metrics and rejected-request telemetry.
+- Quotas per tenant/client post-authentication and per network identity pre-authentication.
 
-### 22.2. Một chunk quá lớn vẫn có overhead nhất thời
+### 22.2. A Single Oversized Chunk Still Incurs Transient Overhead
 
-Nếu client gửi một `DataBuffer` lớn vượt cap, chunk đó có thể đã được Netty/server cấp phát trước khi `join` phát `DataBufferLimitException`. Do đó 413 ở WebFilter không thay thế ingress hard limit.
+If a client sends a large `DataBuffer` exceeding the cap, Netty/the server may have already allocated that chunk before `join` emits `DataBufferLimitException`. Hence 413 in a `WebFilter` does not replace ingress hard limits.
 
-### 22.3. Backpressure không thay quota
+### 22.3. Backpressure Does Not Replace Quotas
 
-Reactive backpressure điều tiết demand, nhưng `collectList()` không có size limit vẫn có thể tích lũy lượng bytes khổng lồ. Một pipeline an toàn cần **hard total-byte bound** và tests overflow/cancellation.
+Reactive backpressure regulates demand, yet an unbounded `collectList()` can still accumulate enormous byte counts. A safe pipeline requires a **hard total-byte bound** plus overflow/cancellation tests.
 
-### 22.4. Blocking I/O làm tăng bộ nhớ in-flight
+### 22.4. Blocking I/O Increases In-Flight Memory
 
-Nếu HMAC verifier gọi JDBC/Vault sync trên event-loop, requests chờ lâu trong khi vẫn giữ body arrays. Ưu tiên reactive drivers; nếu offload sync work, dùng bounded scheduler, timeout, bulkhead và đo throughput.
+If the HMAC verifier calls synchronous JDBC/Vault on the event loop, requests wait longer while holding body arrays. Prefer reactive drivers; if offloading sync work, use a bounded scheduler, timeouts, and bulkheads, and measure throughput.
 
-## 23. Cancellation, timeouts và lifecycle cleanup
+## 23. Cancellation, Timeouts, and Lifecycle Cleanup
 
-Reactive request có thể bị **cancel** bất kỳ lúc nào:
+A reactive request can be **cancelled** at any time:
 
-- Client ngắt giữa khi Netty vẫn đang phát body.
-- Timeout của gateway khi filter đang chờ secret manager.
-- Nonce store chưa trả kết quả nhưng caller đã ngắt.
-- Downstream client ngắt khi handler bắt đầu gửi response.
+- Client disconnects while Netty is still emitting the body.
+- Gateway times out while the filter waits on the secret manager.
+- Nonce store has not responded yet and the caller disconnects.
+- Downstream client disconnects as the handler begins sending the response.
 
-### 23.1. Cancel trong quá trình join
+### 23.1. Cancellation During Join
 
-`DataBufferUtils.join` có semantics release các buffers đã tích lũy trên error/cancel. Sau khi `joined` được emit, code tự `DataBufferUtils.release(joined)` sau copy trong `finally`.
+`DataBufferUtils.join` has semantics to release accumulated buffers on error/cancel. Once `joined` is emitted, code calls `DataBufferUtils.release(joined)` in `finally` after copying.
 
-Không giữ `DataBuffer` trong một `List` bên ngoài publisher mà thiếu cleanup path; không giữ view của pooled bytes sau khi buffer đã release.
+Never hold `DataBuffer` instances in a `List` outside the publisher without a cleanup path; never retain views of pooled bytes after the buffer is released.
 
-### 23.2. Cancel sau khi có byte[]
+### 23.2. Cancellation After Obtaining `byte[]`
 
-`HmacBodyAuthenticationWebFilterV1` dùng `doFinally` để xóa best-effort bản body copy của reader khi complete/error/cancel. Decorator đã clone array; không tuyên bố `Arrays.fill` xóa được mọi bản copy trong codec/heap/Netty.
+`HmacBodyAuthenticationWebFilterV1` uses `doFinally` for best-effort zeroing of the reader's body copy on complete/error/cancel. The decorator already cloned the array; never claim `Arrays.fill` wipes every copy in codecs, heap, or Netty.
 
-### 23.3. Nonce reservation không rollback vô điều kiện
+### 23.3. Do Not Unconditionally Roll Back Nonce Reservations
 
-Nếu Redis đã atomic-reserve nonce N1 nhưng client disconnect, đừng xóa N1 chỉ để caller gửi lại cùng HTTP request; nó có thể mở lại cơ hội replay. Client retry với **timestamp mới, nonce N2 và HMAC mới**, đồng thời giữ business `Idempotency-Key` cho cùng intent.
+If Redis atomically reserved nonce N1 and the client disconnects, do not delete N1 just so the caller can resend the exact same HTTP request; that can reopen a replay window. The client retries with a **new timestamp, nonce N2, and new HMAC**, while keeping the business `Idempotency-Key` for the same intent.
 
-### 23.4. Timeout cần map đúng phạm vi
+### 23.4. Scope Timeouts Properly
 
-`Mono.timeout(...)` trên Vault/Redis stage có thể được adapter map thành `Unavailable` → 503. Không bọc cả `chain.filter` trong catch-all rồi biến business timeout thành HMAC failure.
+`Mono.timeout(...)` on the Vault/Redis stage can be mapped by the adapter to `Unavailable` → 503. Never wrap `chain.filter` in a catch-all that turns a business timeout into an HMAC failure.
 
-Kiểm cancellation của nonblocking clients, không retry vô hạn và không phát authenticated principal khi chưa có bằng chứng.
+Verify cancellation of non-blocking clients, avoid unbounded retries, and never emit an authenticated principal without proof.
 
-### 23.5. Client cancellation không rollback business commit
+### 23.5. Client Cancellation Does Not Roll Back a Business Commit
 
-Một request đã authenticate và commit transaction có thể mất response vì mạng. Retry muốn tránh double-payment cần idempotency ledger; `SecurityContext` và nonce store không cung cấp exactly-once business semantics.
+A request that authenticated and committed a transaction can lose its response over the network. Retries wanting to avoid double payments need an idempotency ledger; `SecurityContext` and the nonce store do not provide exactly-once business semantics.
 
-## 24. Upload lớn: tại sao không `join` hàng gigabyte?
+## 24. Large Uploads: Why Not `join` Gigabytes?
 
-Đối với file upload lớn, 1 MiB cached body profile ở bài không phù hợp. HMAC trên **whole body digest** yêu cầu **đọc hết body trước khi cho phép business side effect**.
+For large file uploads, the 1 MiB cached body profile in this lesson is inappropriate. HMAC over a **whole-body digest** requires **reading the entire body before allowing business side effects**.
 
 ```mermaid
 flowchart TD
-    A[Flux<DataBuffer> upload lớn] --> B[Quota/stream vào protected temporary storage]
-    B --> C[Incremental SHA-256 theo byte order]
-    C --> D[Read hết và tính expected HMAC]
+    A[Flux<DataBuffer> large upload] --> B[Quota/stream into protected temporary storage]
+    B --> C[Incremental SHA-256 in byte order]
+    C --> D[Finish reading and compute expected HMAC]
     D --> E{MAC/key/timestamp/nonce pass?}
-    E -- Không --> F[Delete temp object, reject]
-    E -- Có --> G[Authorization]
+    E -- No --> F[Delete temp object, reject]
+    E -- Yes --> G[Authorization]
     G --> H[Consume verified temporary body]
     H --> I[Cleanup/audit]
 ```
 
-### 24.1. Các yêu cầu khi spool
+### 24.1. Requirements When Spooling
 
-- Temporary storage có encryption-at-rest, quota theo request/tenant, retention và cleanup khi cancel/crash.
-- Digest được `update(chunk bytes)` theo **đúng thứ tự**; không parse/serialize JSON trước khi hash.
-- Không để downstream nhận data trước khi toàn body được verify.
-- Không cho request tự cung cấp trusted temp storage path.
-- Nếu cần resume, phải có protocol chunk/part riêng, hash chain/truncation/order checks và idempotency.
-- Async file/object-store I/O hoặc offload blocking I/O đúng cách.
+- Temporary storage has encryption at rest, per-request/tenant quotas, retention limits, and cleanup on cancel/crash.
+- Digest calls `update(chunk bytes)` in **exact order**; never parse/serialize JSON before hashing.
+- Never allow downstream to consume data before the entire body is verified.
+- Never let the request supply a trusted temporary storage path.
+- If resume is needed, build a dedicated chunk/part protocol with hash chains, truncation/order checks, and idempotency.
+- Use async file/object-store I/O or properly offloaded blocking I/O.
 
-### 24.2. “Vừa stream vừa verify” có thể không bảo mật
+### 24.2. "Verify While Streaming" Can Be Insecure
 
-Nếu business handler tạo payment khi nhận chunk đầu rồi signature trên toàn body sai ở chunk cuối, việc trả 401 **không hoàn tác** payment. Không coi HMAC cuối body có tác dụng hồi tố.
+If the business handler creates a payment on receiving the first chunk and the whole-body signature fails at the last chunk, returning 401 **does not undo** the payment. Never treat a trailing HMAC as retroactive.
 
-Nếu use case đòi xử lý trước khi upload kết thúc, cần **authenticated per-chunk protocol và commit barrier**, không copy giải pháp bounded join vào hoàn cảnh khác.
+If a use case demands processing before an upload completes, design an **authenticated per-chunk protocol and commit barrier** instead of copying the bounded-join solution to a different problem.
 
-### 24.3. Incremental hash không tự giải quyết downstream body
+### 24.3. Incremental Hashing Does Not Solve Downstream Body Delivery
 
-`MessageDigest.update(...)` tránh giữ toàn body chỉ để tính SHA-256, nhưng controller vẫn cần body để xử lý. Phải spool rồi replay hoặc thay đổi hợp đồng ứng dụng để dùng verified object reference.
+`MessageDigest.update(...)` avoids buffering the whole body solely to compute SHA-256, yet the controller still needs the body to process it. You must spool and replay or change the application contract to pass a verified object reference.
 
-## 25. JUnit 5 + StepVerifier: đọc chunks, body rỗng, size boundaries
+## 25. JUnit 5 + StepVerifier: Reading Chunks, Empty Body, and Size Boundaries
 
-`BoundedRawBodyReaderV1` có thể test bằng `MockServerHttpRequest` và `reactor-test` mà không mở HTTP port:
+`BoundedRawBodyReaderV1` can be tested with `MockServerHttpRequest` and `reactor-test` without opening an HTTP port:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1921,27 +1921,27 @@ class BoundedRawBodyReaderV1Test {
 }
 ```
 
-### 25.1. Non-pooled unit tests không chứng minh Netty pooled cleanup
+### 25.1. Non-Pooled Unit Tests Do Not Prove Netty Pooled Cleanup
 
-`DefaultDataBufferFactory` đủ để kiểm bytes/cap nhưng không chứng minh reference-counted pooled buffers được release. Trong integration, dùng `NettyDataBufferFactory` hoặc `PooledDataBuffer` để kiểm refcount/cleanup khi:
+`DefaultDataBufferFactory` suffices for checking bytes and caps, but does not prove reference-counted pooled buffers are released. In integration tests, use `NettyDataBufferFactory` or `PooledDataBuffer` to verify refcounts and cleanup during:
 
 - Normal success.
-- `join` vượt bound.
-- Client cancel giữa stream.
-- Verifier reject sau đọc body.
-- Downstream codec trả error hoặc cancel.
+- `join` exceeding the bound.
+- Client cancel mid-stream.
+- Verifier rejection after reading the body.
+- Downstream codec error or cancellation.
 
-### 25.2. Thêm tests chia chunk tại UTF-8 boundary
+### 25.2. Add Tests Splitting Chunks at UTF-8 Boundaries
 
-Chia bytes của ký tự Unicode thành nhiều `DataBuffer`. Hash phải phụ thuộc **raw bytes nối theo đúng thứ tự**, không được decode mỗi chunk thành String rồi nối text (có thể làm hỏng multi-byte character).
+Split bytes of a multi-byte Unicode character across multiple `DataBuffer` chunks. The hash must depend on **concatenated raw bytes in exact order**; never decode each chunk into a `String` and concatenate text (which can corrupt multi-byte characters).
 
-### 25.3. Content-Length và chunked
+### 25.3. Content-Length and Chunked Transfer
 
-Test body 1 MiB+1 dù không có Content-Length, và Content-Length báo nhỏ hơn payload thực. Ingress phải chặn framing ambiguity, body reader vẫn kiểm tổng bytes nhận được.
+Test a 1 MiB+1 body with no `Content-Length`, and a forged `Content-Length` smaller than the actual payload. Ingress must block framing ambiguity, while the body reader still bounds total received bytes.
 
-## 26. JUnit 5: kiểm cached decorator phát đúng verified bytes
+## 26. JUnit 5: Verifying Cached Decorator Emits Exact Verified Bytes
 
-`ServerHttpRequestDecorator` phải phát lại bytes từ bản cache, không thử subscribe `source.getBody()` đã consume.
+`ServerHttpRequestDecorator` must replay bytes from the cache, without trying to subscribe to the already-consumed `source.getBody()`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -2013,12 +2013,12 @@ class CachedBodyRequestV1Test {
 }
 ```
 
-**Giới hạn:** đây là unit test byte replay, chưa chứng minh WebFlux codecs/controller thực tế hoặc proxy transformations. Cần WebTestClient/integration tests để bảo đảm downstream đọc **đúng verified body**.
+**Limitation:** this is a byte-replay unit test and does not prove real WebFlux codecs/controllers or proxy transformations. `WebTestClient`/integration tests are required to confirm downstream reads the **exact verified body**.
 
 
-## 27. JUnit 5: kiểm 5 golden HMAC vectors bằng Java crypto API
+## 27. JUnit 5: Verifying 5 Golden HMAC Vectors with Java Crypto API
 
-Bộ test sau độc lập với WebFilter. Nó nhận raw JSON body bytes, tính SHA-256 và HMAC-SHA-256 theo profile mục 6, rồi đối chiếu kết quả đã tính trước ở mục 7.
+The following test suite is independent of `WebFilter`. It takes raw JSON body bytes, computes SHA-256 and HMAC-SHA-256 per Section 6's profile, and checks them against the precomputed results in Section 7.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -2132,15 +2132,15 @@ class ReactiveBodyHmacGoldenV1Test {
 }
 ```
 
-**Giới hạn:** đây là kiểm thử cryptographic deterministic. Nó không tự chứng minh nonce store là atomic, key đang CURRENT_SIGNER, timestamp còn hạn hoặc principal được phép merchant. Những điều đó cần tests domain/integration riêng.
+**Limitation:** this is a deterministic cryptographic test. It does not prove the nonce store is atomic, the key is `CURRENT_SIGNER`, the timestamp is fresh, or the principal is authorized for the merchant. Those require separate domain/integration tests.
 
-### 27.1. Đừng dùng fixture timestamp cho live API
+### 27.1. Never Use Fixture Timestamps for Live APIs
 
-`1795856400` và nonce `AAAAAAAAAAAAAAAAAAAAAA` được cố định để so byte-for-byte. Trong test freshness có thể inject `Clock.fixed(...)` phù hợp; production luôn dùng timestamp/nonce ngẫu nhiên hợp lệ cho từng attempt.
+`1795856400` and nonce `AAAAAAAAAAAAAAAAAAAAAA` are fixed for byte-for-byte comparison. Freshness tests can inject an appropriate `Clock.fixed(...)`; production always uses a valid timestamp and random nonce per attempt.
 
-## 28. JUnit 5 + StepVerifier: WebFilter không chạy downstream trước khi verify
+## 28. JUnit 5 + StepVerifier: WebFilter Never Runs Downstream Before Verification
 
-Test WebFilter tập trung xác minh **trật tự reactive, Reactor Context và body bytes ở downstream**. Fake verifier trong test là stub có chủ đích, **không thay thế golden HMAC và integration test với verifier thật**.
+`WebFilter` tests focus on verifying **reactive ordering, Reactor Context, and downstream body bytes**. The fake verifier in this test is an intentional stub and **does not replace golden HMAC and integration tests with the real verifier**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -2276,33 +2276,33 @@ class HmacBodyAuthenticationWebFilterV1Test {
             .expectError(AccessDeniedException.class)
             .verify();
 
-        // Test filter standalone chưa có WebFlux
-        // ExceptionTranslationWebFilter; integration chain
-        // thực mới chuyển denial thành 403.
+        // Standalone filter test lacks WebFlux
+        // ExceptionTranslationWebFilter; real integration chain
+        // translates denial into 403.
     }
 }
 ```
 
-### 28.1. Assert body đúng là bằng chứng thiết yếu
+### 28.1. Asserting the Exact Body Is Essential Proof
 
-Một test chỉ assert 2xx không đủ. Downstream phải thấy **exact bytes** verifier đã nhận; nếu khác, body signature có thể bảo vệ dữ liệu khác business xử lý.
+A test asserting only 2xx is insufficient. Downstream must observe the **exact bytes** the verifier received; otherwise the body signature could protect different data from what business logic executes.
 
-### 28.2. Test isolate context giữa requests
+### 28.2. Testing Context Isolation Across Requests
 
-Chạy liên tiếp request A với fake success, request B với fake reject; B không được nhận principal của A. `ReactiveSecurityContextHolder` được truyền theo **subscriber context**, không bằng biến global/ThreadLocal tự tạo.
+Run request A with fake success followed by request B with fake rejection; B must never inherit A's principal. `ReactiveSecurityContextHolder` propagates via **subscriber context**, not a custom global variable or `ThreadLocal`.
 
-### 28.3. Test `Mono.empty()` từ verifier
+### 28.3. Testing `Mono.empty()` from Verifier
 
-`HmacBodyAuthenticationWebFilterV1` biến `Mono.empty()` thành `Rejected`. Viết test xác nhận no downstream, status 401. Nếu service returns empty một cách bất ngờ, filter không được “rơi qua” một nhánh mặc định cho phép.
+`HmacBodyAuthenticationWebFilterV1` converts `Mono.empty()` into `Rejected`. Write a test confirming no downstream call and status 401. If the service unexpectedly returns empty, the filter must never "fall through" to a permissive default branch.
 
-## 29. WebTestClient: kiểm toàn bộ security chain và gateway behavior
+## 29. WebTestClient: Testing the Full Security Chain and Gateway Behavior
 
-Unit test `WebFilter` không chứng minh `SecurityWebFilterChain` được gắn đúng, authorization chạy đúng hoặc HTTP headers/body đi qua Reactor Netty mà không bị normalize.
+A `WebFilter` unit test does not prove `SecurityWebFilterChain` is wired properly, authorization runs correctly, or HTTP headers/bodies traverse Reactor Netty without normalization.
 
-WebFlux thường sử dụng **`WebTestClient`** để test:
+WebFlux typically uses **`WebTestClient`** to test:
 
-- Khởi động Spring application test context với `@SpringBootTest` và `@AutoConfigureWebTestClient`; hoặc
-- Bind WebTestClient vào `ApplicationContext` và áp dụng Spring Security test configurers phù hợp.
+- Booting the Spring test application context with `@SpringBootTest` and `@AutoConfigureWebTestClient`; or
+- Binding `WebTestClient` to the `ApplicationContext` and applying appropriate Spring Security test configurers.
 
 Skeleton:
 
@@ -2330,189 +2330,189 @@ class ReactiveHmacApiWebTestClientIT {
             .expectStatus().isUnauthorized();
     }
 
-    // Với test verifier thật cần:
-    // - Public key fixtures theo mục 7.
-    // - Clock.fixed cho timestamp freshness.
-    // - Test catalog/secret source/replay store riêng.
-    // - Signed headers và signature được tính cho raw body.
-    // - Assert business side effect không chạy khi reject.
+    // Testing the real verifier requires:
+    // - Public key fixtures per Section 7.
+    // - Clock.fixed for timestamp freshness.
+    // - Dedicated test catalog/secret source/replay store.
+    // - Signed headers and signature computed over raw body.
+    // - Assertion that business side effects do not run on rejection.
 }
 ```
 
-**Đây là skeleton để định hướng integration setup**, không khẳng định đã có các beans/controller/test dependencies trong project hiện tại. STEP 4 chỉ viết tài liệu; không chạy Gradle/Content QA theo quy trình Worker.
+**This is a skeleton to guide integration setup**, and does not claim those beans/controllers/test dependencies already exist in the current project. STEP 4 only authors documentation; Gradle/Content QA is not run in the Worker workflow.
 
-### 29.1. Bộ test cần có cho WebTestClient
+### 29.1. Required WebTestClient Test Suite
 
-| Input | HMAC/authentication | Expected |
+| Input | HMAC/Authentication | Expected |
 | --- | --- | --- |
-| Missing signature | Reject | 401, handler không chạy |
-| MAC sai | Reject | 401 |
-| Body amount đổi sau khi ký | Reject | 401 |
-| Body JSON chỉ khác whitespace | Reject nếu giữ signature cũ | 401 |
-| Full valid MAC + fresh nonce | Verified | Handler chạy sau authorization |
-| HMAC đúng, không có `payments:create` | Verified | 403 |
-| HMAC đúng, merchant tenant khác | Verified | 403/404 |
-| Empty body + signature đúng | HMAC có thể đúng | Codec/business có thể trả 400 nếu JSON required |
-| Body ở size limit | Theo policy | Có thể đi tới verification |
-| Body vượt limit 1 byte | Không verify | 413 |
-| Unknown/revoked key | Reject | 401 generic |
-| Redis/Vault unavailable | Không thể verify | 503 fail closed |
-| Nonce đã dùng | Reject | 401, no side effect |
-| Two regions cùng nonce | Chỉ một thành công | Atomic replay |
-| Gateway rewrite public URI | Mismatch hoặc trusted metadata flow | Không silent bypass |
-| Duplicate signed headers | Reject tại ingress | 400/401 theo contract |
-| Authenticated principal không đúng tenant | Reject/deny | Không cross-tenant data access |
+| Missing signature | Reject | 401, handler does not run |
+| Wrong MAC | Reject | 401 |
+| Body amount altered after signing | Reject | 401 |
+| JSON body differing only in whitespace | Reject if keeping old signature | 401 |
+| Full valid MAC + fresh nonce | Verified | Handler runs after authorization |
+| Valid HMAC, missing `payments:create` | Verified | 403 |
+| Valid HMAC, different merchant tenant | Verified | 403/404 |
+| Empty body + valid signature | HMAC may be valid | Codec/business may return 400 if JSON required |
+| Body at size limit | Per policy | May proceed to verification |
+| Body 1 byte over limit | Not verified | 413 |
+| Unknown/revoked key | Reject | Generic 401 |
+| Redis/Vault unavailable | Cannot verify | 503 fail closed |
+| Reused nonce | Reject | 401, no side effects |
+| Two regions with same nonce | Only one succeeds | Atomic replay |
+| Gateway rewrites public URI | Mismatch or trusted metadata flow | No silent bypass |
+| Duplicate signed headers | Reject at ingress | 400/401 per contract |
+| Authenticated principal wrong tenant | Reject/deny | No cross-tenant data access |
 
-### 29.2. Dùng `@WithMockUser` có đủ chứng minh HMAC không?
+### 29.2. Is `@WithMockUser` Sufficient to Prove HMAC?
 
-Không. `@WithMockUser` hoặc Spring Security test context helpers có thể đặt sẵn principal để test authorization, nhưng **không** chạy MAC verifier với signed HTTP bytes thật. Giữ **hai nhóm tests riêng**:
+No. `@WithMockUser` or Spring Security test context helpers can pre-populate a principal to test authorization, but **do not** exercise the MAC verifier against real signed HTTP bytes. Keep **two separate test groups**:
 
-1. Authentication integration: send signed requests qua WebFilter/verifier/catalog/nonce.
-2. Authorization integration: principal đã authenticated (có thể dùng test helper), kiểm resource policy.
+1. Authentication integration: send signed requests through `WebFilter`/verifier/catalog/nonce.
+2. Authorization integration: pre-authenticated principal (can use test helpers), testing resource policies.
 
-### 29.3. HTTP/1.1 so với HTTP/2
+### 29.3. HTTP/1.1 vs. HTTP/2
 
-Thử requests qua ingress thực với HTTP/1.1 và HTTP/2, đặc biệt:
+Test requests through a real ingress with HTTP/1.1 and HTTP/2, paying attention to:
 
-- Header names lowercase trong HTTP/2 (values vẫn case-sensitive theo contract).
-- Duplicate signed headers và header merging.
-- Query/path raw percent-encoding.
-- Body split thành nhiều chunks/frames.
-- Content-Length không có, Transfer-Encoding/chunked.
-- CDN/WAF/gateway decompression hoặc JSON normalization.
+- Lowercase header names in HTTP/2 (values remain case-sensitive per contract).
+- Duplicate signed headers and header merging.
+- Raw percent-encoding of query/path.
+- Body split across multiple chunks/frames.
+- Missing `Content-Length`, `Transfer-Encoding: chunked`.
+- CDN/WAF/gateway decompression or JSON normalization.
 
-### 29.4. Đừng gọi verifier hai lần ở hai lớp
+### 29.4. Never Invoke the Verifier Twice Across Two Layers
 
-Nếu API Gateway đã HMAC verify + reserve nonce, backend không nên tự verify và reserve **cùng nonce** lần hai rồi báo replay. Dùng protected internal assertion với backend trust rules hoặc chọn duy nhất một verification boundary.
+If the API Gateway already performed HMAC verification and reserved the nonce, the backend must not re-verify and reserve **the same nonce** a second time and treat it as a replay. Use a protected internal assertion with backend trust rules or pick a single verification boundary.
 
-## 30. Ma trận QA: tính đúng của reactive body và HMAC
+## 30. QA Matrix: Correctness of Reactive Body and HMAC
 
-### 30.1. Unit tests cho bytes, parsing và crypto
+### 30.1. Unit Tests for Bytes, Parsing, and Crypto
 
-| ID | Kịch bản | Kết quả cần kiểm |
+| ID | Scenario | Check Required |
 | --- | --- | --- |
-| U01 | `Flux.empty()` | Body `byte[0]`, SHA-256 của empty |
-| U02 | Một chunk chứa toàn body | Exact raw bytes |
-| U03 | Nhiều chunks bất kỳ | Bytes nối theo thứ tự |
-| U04 | Chia giữa các bytes UTF-8 multi-byte | Hash không đổi |
-| U05 | Body đúng max | Accept ở body reader |
+| U01 | `Flux.empty()` | Body `byte[0]`, SHA-256 of empty |
+| U02 | Single chunk containing full body | Exact raw bytes |
+| U03 | Arbitrary multiple chunks | Bytes concatenated in order |
+| U04 | Split across multi-byte UTF-8 bytes | Hash unchanged |
+| U05 | Body at exact max | Accepted by body reader |
 | U06 | Body max+1 | `BodyTooLargeException` |
-| U07 | Body chunked không Content-Length | Vẫn có total-byte cap |
-| U08 | Content-Length giả báo nhỏ | Bound theo bytes thực |
-| U09 | Joined buffer normal completion | Release đúng ownership |
-| U10 | Buffer error/cancel | Không pooled buffer leak |
-| U11 | Decorator đọc lần đầu | Exact bytes đã verify |
-| U12 | Decorator đọc lần hai | Buffer mới, reader index mới |
-| U13 | Đổi byte[] đầu vào sau decorator constructor | Cached copy không thay đổi |
-| U14 | Body JSON chỉ khác whitespace | SHA/HMAC khác |
-| U15 | Body amount bị sửa | MAC mismatch |
-| U16 | Body rỗng và `{}` | Hai body hash khác |
-| U17 | Golden fixture original | Tag `ZUrco9...` khớp |
-| U18 | Golden fixture amount+1 | Tag `w4Ag...` khớp |
-| U19 | Golden fixture whitespace | Tag `8P5...` khớp |
-| U20 | Golden fixture empty | Tag `SrS5...` khớp |
-| U21 | Golden fixture tenant-changed | Tag `Tyvg...` khớp |
-| U22 | Base64 tag truncated | Reject, không so prefix |
-| U23 | Noncanonical Base64 tag | Reject |
-| U24 | Noncanonical Base64URL nonce | Reject |
-| U25 | Timestamp overflow/outside window | Reject |
-| U26 | Signed key ID thay | Canonical/MAC thay |
-| U27 | Signed tenant ID/path mismatch | Reject |
-| U28 | Duplicate signed header | Reject tại ingress/adapter |
-| U29 | Content-Encoding có giá trị bất kỳ | Reject theo V1 |
-| U30 | Unexpected internal exception | Fail closed, không authenticated |
+| U07 | Chunked body without `Content-Length` | Total-byte cap still enforced |
+| U08 | Forged small `Content-Length` | Bound enforced on actual bytes |
+| U09 | Joined buffer normal completion | Released per ownership |
+| U10 | Buffer error/cancel | No pooled buffer leak |
+| U11 | Decorator first read | Exact verified bytes |
+| U12 | Decorator second read | Fresh buffer, fresh reader index |
+| U13 | Mutating input `byte[]` after decorator constructor | Cached copy unchanged |
+| U14 | JSON body differing only in whitespace | Different SHA/HMAC |
+| U15 | Body amount tampered | MAC mismatch |
+| U16 | Empty body vs. `{}` | Different body hashes |
+| U17 | Golden fixture original | Tag `ZUrco9...` matches |
+| U18 | Golden fixture amount+1 | Tag `w4Ag...` matches |
+| U19 | Golden fixture whitespace | Tag `8P5...` matches |
+| U20 | Golden fixture empty | Tag `SrS5...` matches |
+| U21 | Golden fixture tenant-changed | Tag `Tyvg...` matches |
+| U22 | Truncated Base64 tag | Rejected, no prefix comparison |
+| U23 | Noncanonical Base64 tag | Rejected |
+| U24 | Noncanonical Base64URL nonce | Rejected |
+| U25 | Timestamp overflow/outside window | Rejected |
+| U26 | Signed key ID altered | Canonical/MAC changes |
+| U27 | Signed tenant ID/path mismatch | Rejected |
+| U28 | Duplicate signed header | Rejected at ingress/adapter |
+| U29 | `Content-Encoding` with any value | Rejected per V1 |
+| U30 | Unexpected internal exception | Fail closed, not authenticated |
 
-### 30.2. WebFlux integration/security tests
+### 30.2. WebFlux Integration/Security Tests
 
-| ID | Kịch bản | Kết quả cần kiểm |
+| ID | Scenario | Check Required |
 | --- | --- | --- |
-| I01 | Signed request hợp lệ | Handler nhận body đúng; principal đúng |
-| I02 | Không có signature | 401, handler không chạy |
-| I03 | Key revoked nhưng MAC toán học đúng | 401 |
-| I04 | Key verify-only còn grace | Có thể verify theo policy |
-| I05 | Key đã qua `verifyUntil` | Reject theo server clock |
-| I06 | Vault/KMS outage | 503, không bypass |
-| I07 | Redis replay outage | 503, không bypass |
-| I08 | Nonce N1 dùng hai lần | Chỉ request đầu được accept |
-| I09 | Nonce N1 đồng thời trên hai pods | Atomic reserve chỉ một pass |
-| I10 | Nonce N1 đổi HMAC key A→B cùng principal | Replay reject theo policy |
-| I11 | HMAC đúng thiếu `payments:create` | 403 |
-| I12 | HMAC đúng nhưng sai merchant ownership | 403/404 |
-| I13 | Cùng client/key ID text giữa tenants | Secret resolver không cross-tenant |
-| I14 | Gateway rewrite signed public URI | Reject hoặc trusted metadata path |
-| I15 | HTTP/2 header lowercase | Canonical headers đúng |
-| I16 | Duplicate signature headers | Reject |
-| I17 | Gzip Content-Encoding / decompression | Reject theo profile V1 |
-| I18 | Body size max+1 | 413 trước verifier |
-| I19 | Client disconnect mid-body | Cancel/release, không side effect |
-| I20 | Client disconnect after nonce reserve | Retry fresh nonce policy |
-| I21 | Downstream business 500 | Không map thành HMAC 401 |
-| I22 | Reactive Context across operators | Principal không bị mất hoặc rò |
-| I23 | Request A verified rồi request B missing MAC | B 401, không reuse auth |
-| I24 | WebFilter được register hai lần | Test phát hiện double nonce reserve |
-| I25 | WebFlux route mới ngoài HMAC matcher | Coverage test bắt missing auth |
-| I26 | Memory pressure với nhiều bodies 1 MiB | Backpressure/quota/GC trong SLO |
-| I27 | Response đã committed rồi downstream fails | Không gửi 401 giả |
-| I28 | Verified body đổi giữa filter và codec | Test phát hiện byte mismatch |
-| I29 | Retry payment A→B với Idempotency-Key ổn định | Không double commit |
-| I30 | HTTP auth gateway và backend cùng reserve nonce | Test phát hiện double consumption |
+| I01 | Valid signed request | Handler gets exact body; correct principal |
+| I02 | Missing signature | 401, handler does not run |
+| I03 | Revoked key with mathematically valid MAC | 401 |
+| I04 | Verify-only key within grace window | Verifiable per policy |
+| I05 | Key past `verifyUntil` | Rejected per server clock |
+| I06 | Vault/KMS outage | 503, no bypass |
+| I07 | Redis replay outage | 503, no bypass |
+| I08 | Nonce N1 used twice | Only first request accepted |
+| I09 | Nonce N1 concurrent across two pods | Atomic reserve passes only one |
+| I10 | Nonce N1 across HMAC key rotation A→B same principal | Replay rejected per policy |
+| I11 | Valid HMAC missing `payments:create` | 403 |
+| I12 | Valid HMAC with wrong merchant ownership | 403/404 |
+| I13 | Same client/key ID text across tenants | Secret resolver does not cross tenants |
+| I14 | Gateway rewrites signed public URI | Rejected or trusted metadata path |
+| I15 | HTTP/2 lowercase headers | Canonical headers intact |
+| I16 | Duplicate signature headers | Rejected |
+| I17 | Gzip `Content-Encoding` / decompression | Rejected per V1 profile |
+| I18 | Body size max+1 | 413 before verifier |
+| I19 | Client disconnect mid-body | Cancel/release, no side effects |
+| I20 | Client disconnect after nonce reserve | Retry with fresh nonce policy |
+| I21 | Downstream business 500 | Not mapped to HMAC 401 |
+| I22 | Reactive Context across operators | Principal neither lost nor leaked |
+| I23 | Request A verified then request B missing MAC | B returns 401, no auth reuse |
+| I24 | `WebFilter` registered twice | Test detects double nonce reserve |
+| I25 | New WebFlux route outside HMAC matcher | Coverage test catches missing auth |
+| I26 | Memory pressure with many 1 MiB bodies | Backpressure/quotas/GC within SLO |
+| I27 | Response already committed then downstream fails | No fake 401 sent |
+| I28 | Verified body altered between filter and codec | Test detects byte mismatch |
+| I29 | Payment retry A→B with stable `Idempotency-Key` | No double commit |
+| I30 | HTTP auth gateway and backend both reserve nonce | Test detects double consumption |
 
-### 30.3. Fault injection theo reactive lifecycle
+### 30.3. Fault Injection Across the Reactive Lifecycle
 
 ```text
-F1. Cancel trước chunk đầu.
-F2. Cancel khi join đã tích lũy một số pooled buffers.
-F3. Chunk cuối đẩy body từ MAX lên MAX+1.
-F4. Content-Length đúng nhưng Flux phát nhiều bytes hơn.
-F5. DataBuffer source onError trong lúc join.
-F6. Catalog.find mất kết nối.
-F7. SecretStore.readOwned timeout sau catalog lookup.
-F8. ReplayStore.reserveOnce timeout, không rõ đã ghi.
-F9. Nonce reserve thành công rồi client disconnect.
-F10. Verifier Mono.empty() bất ngờ.
-F11. Verifier throw unexpected runtime exception.
-F12. WebFilter verify success nhưng downstream access denied.
-F13. Downstream Mono.error sau khi body read.
-F14. Gateway rewrite path/header/body giữa client và verifier.
-F15. Hai tenants có cùng clientId/keyId text.
-F16. Key A revoked, một region cache còn VERIFY_ONLY.
-F17. HMAC filter vô tình được đăng ký hai lần.
-F18. Upload rất lớn nhưng không có ingress cap.
-F19. Response committed rồi gặp lỗi late business.
-F20. Async job giữ principal cũ sau khi quyền bị revoke.
+F1. Cancel before the first chunk.
+F2. Cancel after join has accumulated several pooled buffers.
+F3. Final chunk pushes body from MAX to MAX+1.
+F4. Content-Length is valid but Flux emits more bytes.
+F5. DataBuffer source emits onError during join.
+F6. Catalog.find loses connection.
+F7. SecretStore.readOwned times out after catalog lookup.
+F8. ReplayStore.reserveOnce times out, write outcome unknown.
+F9. Nonce reserve succeeds, then client disconnects.
+F10. Verifier unexpectedly returns Mono.empty().
+F11. Verifier throws an unexpected runtime exception.
+F12. WebFilter verifies successfully, then downstream denies access.
+F13. Downstream Mono.error after body read.
+F14. Gateway rewrites path/header/body between client and verifier.
+F15. Two tenants share identical clientId/keyId strings.
+F16. Key A is revoked while one region cache still sees VERIFY_ONLY.
+F17. HMAC filter accidentally registered twice.
+F18. Very large upload with no ingress cap.
+F19. Response committed, then late business error occurs.
+F20. Async job holds old principal after permissions are revoked.
 ```
 
-Với mỗi case, kiểm **release/cancellation behavior, có tạo authenticated principal không, response contract, business side effects, tenant isolation và telemetry không lộ dữ liệu**.
+For every case, inspect **release/cancellation behavior, whether an authenticated principal is created, response contract, business side effects, tenant isolation, and non-leaking telemetry**.
 
-## 31. Vận hành WebFlux HMAC khi 401, 413 hoặc 503 tăng
+## 31. Operating WebFlux HMAC When 401, 413, or 503 Spikes
 
-### 31.1. Khi 401 tăng đột biến
+### 31.1. When 401 Spikes
 
-1. Xem route, region, canonical version, client/key identifier **trong audit có phân quyền**.
-2. Phân biệt internal reasons: `BAD_MAC`, `UNKNOWN_KEY`, `REVOKED`, `STALE_TIMESTAMP`, `NONCE_REPLAY`.
-3. Kiểm client và server có cùng **method, raw path/query, signed headers và raw body bytes**.
-4. Đặc biệt kiểm gateway compression, decompression, path rewrite và Content-Type normalization.
-5. So golden vectors trên môi trường test (không yêu cầu đối tác gửi production raw secret qua ticket).
-6. Kiểm key rotation grace, timestamp skew và client retry với nonce mới.
-7. Kiểm Reactor Context chain, filter order và duplicate WebFilter registration.
+1. Inspect route, region, canonical version, and client/key identifier **in access-controlled audit logs**.
+2. Distinguish internal reasons: `BAD_MAC`, `UNKNOWN_KEY`, `REVOKED`, `STALE_TIMESTAMP`, `NONCE_REPLAY`.
+3. Check whether client and server agree on **method, raw path/query, signed headers, and raw body bytes**.
+4. Specifically inspect gateway compression, decompression, path rewriting, and `Content-Type` normalization.
+5. Compare golden vectors in a test environment (never ask partners to send production raw secrets via support tickets).
+6. Check key rotation grace periods, timestamp skew, and whether clients retry with fresh nonces.
+7. Check Reactor Context chain, filter ordering, and duplicate `WebFilter` registrations.
 
-### 31.2. Khi 413 tăng đột biến
+### 31.2. When 413 Spikes
 
-1. Kiểm max-body policy có phù hợp traffic không.
-2. Đo request body sizes, concurrency, heap/direct-memory và pooled buffers.
-3. Xác định uploads vượt giới hạn có cần chuyển sang **streaming/spooling protocol** thay vì nâng max vô hạn.
-4. Kiểm ingress cap, Content-Length/chunked behavior và read timeouts.
-5. Test exact-boundary MAX/MAX+1; bảo đảm khi 413 thì verifier và business **không chạy**.
+1. Verify whether the max-body policy suits traffic.
+2. Measure request body sizes, concurrency, heap/direct memory, and pooled buffers.
+3. Determine if oversized uploads need a **streaming/spooling protocol** instead of raising max indefinitely.
+4. Inspect ingress caps, `Content-Length`/chunked behavior, and read timeouts.
+5. Test the exact MAX/MAX+1 boundary; ensure verifier and business logic **do not run** on 413.
 
-### 31.3. Khi 503 tăng đột biến
+### 31.3. When 503 Spikes
 
-1. Kiểm secret manager/KMS, key catalog, replay store health và latency.
-2. Đo HTTP client connection pool, bounded concurrency, event-loop blocking và backpressure.
-3. Giữ **fail closed**: không fallback secret cũ đã revoked, không bypass nonce.
-4. Áp dụng backoff, retries có giới hạn, circuit breaker/bulkhead theo dependency.
-5. Sau phục hồi, kiểm nonce-store consistency và revocation propagation.
+1. Check secret manager/KMS, key catalog, and replay store health and latency.
+2. Measure HTTP client connection pools, bounded concurrency, event-loop blocking, and backpressure.
+3. Stay **fail closed**: never fall back to revoked secrets, never bypass nonces.
+4. Apply backoff, bounded retries, and per-dependency circuit breakers/bulkheads.
+5. After recovery, verify nonce-store consistency and revocation propagation.
 
-### 31.4. Metrics có giá trị
+### 31.4. Valuable Metrics
 
 ```text
 hmac_body_bytes_received_bucket
@@ -2528,122 +2528,115 @@ http_request_inflight_count
 payment_idempotency_hit_total
 ```
 
-Tên metrics chỉ **minh họa**, phụ thuộc observability stack. Không đưa raw secrets, HMAC tags, nonces hoặc toàn bộ request payload vào logs/metrics. Tránh labels cardinality cao theo raw clientId/keyId khi số lượng lớn.
+Metric names are **illustrative** and depend on your observability stack. Never put raw secrets, HMAC tags, nonces, or full request payloads into logs/metrics. Avoid high-cardinality labels keyed on raw `clientId`/`keyId` when counts are large.
 
-### 31.5. Checklist code review
+### 31.5. Code Review Checklist
 
-- [ ] Source body `Flux<DataBuffer>` chỉ consume **một lần** trước verification.
-- [ ] Body reader có **total-byte bound**; không dùng unbounded `collectList()`.
-- [ ] `DataBufferUtils.join` xử lý cancellation/error; joined buffer được release sau copy.
-- [ ] Body rỗng thành `byte[0]`, không dùng null/special hash.
-- [ ] Cached request decorator phát **DataBuffer mới** cho mỗi downstream subscription.
-- [ ] HMAC ký chính xác raw body bytes, không parse/serialize lại JSON ngoài contract.
-- [ ] Path/query/headers/Content-Encoding có canonical contract versioned, kiểm gateway transformations.
-- [ ] Ingress reject duplicate signed headers/framing ambiguities.
-- [ ] Full 32-byte HMAC-SHA-256 tag + canonical Base64, so bằng `MessageDigest.isEqual`.
-- [ ] Key lookup có tenant/client/environment/purpose/keyId scope; kiểm current/verify-only/revoke.
-- [ ] Timestamp và nonce được ký; replay reservation atomic, fail closed khi store outage.
-- [ ] `Mono.empty()` từ verifier bị reject, không coi là authentication success.
-- [ ] Không `block()` hoặc tự `subscribe()` trong WebFilter.
-- [ ] 401/413/503 mapping chỉ nằm ở **verify/body stage**, không bắt nhầm downstream 403/500.
-- [ ] `ReactiveSecurityContextHolder.withAuthentication` chỉ dùng sau verified result.
-- [ ] Không dùng Servlet ThreadLocal để truyền principal giữa reactive operators.
-- [ ] `NoOpServerSecurityContextRepository` nếu API bắt buộc HMAC-per-request không session.
-- [ ] WebFilter chỉ đăng ký **một lần**, đúng `SecurityWebFiltersOrder.AUTHENTICATION`.
-- [ ] Business handler chỉ nhận body **đã verify**; không có side effect trước authentication.
-- [ ] 401 challenge/error body không tiết lộ secrets/key existence.
-- [ ] Body size và số in-flight requests đều có quota/telemetry.
-- [ ] Cancellation, pooled buffers, Netty direct-memory được test riêng.
-- [ ] WebTestClient tests gồm 401/403/413/503, body tamper, replay, tenant isolation, gateway.
-- [ ] Retry sau timeout dùng nonce/signature mới nhưng giữ business Idempotency-Key cho cùng intent.
+- [ ] Source body `Flux<DataBuffer>` is consumed **only once** prior to verification.
+- [ ] Body reader enforces a **total-byte bound**; no unbounded `collectList()`.
+- [ ] `DataBufferUtils.join` handles cancellation/errors; joined buffer is released after copying.
+- [ ] Empty body becomes `byte[0]`, not null or a special-case hash.
+- [ ] Cached request decorator emits a **fresh DataBuffer** for every downstream subscription.
+- [ ] HMAC signs the exact raw body bytes; JSON is not parsed/re-serialized outside the contract.
+- [ ] Path/query/headers/`Content-Encoding` follow a versioned canonical contract, accounting for gateway transformations.
+- [ ] Ingress rejects duplicate signed headers and framing ambiguities.
+- [ ] Full 32-byte HMAC-SHA-256 tag + canonical Base64, compared via `MessageDigest.isEqual`.
+- [ ] Key lookup is scoped by tenant/client/environment/purpose/keyId; checks current/verify-only/revoked states.
+- [ ] Timestamp and nonce are signed; replay reservation is atomic and fails closed on store outage.
+- [ ] `Mono.empty()` from the verifier is rejected, never treated as authentication success.
+- [ ] No `block()` or manual `subscribe()` in `WebFilter`.
+- [ ] 401/413/503 mapping wraps only the **verify/body stage**, never catching downstream 403/500 by mistake.
+- [ ] `ReactiveSecurityContextHolder.withAuthentication` is applied only after a verified result.
+- [ ] Servlet `ThreadLocal` is not used to pass principals across reactive operators.
+- [ ] `NoOpServerSecurityContextRepository` is configured when the API enforces sessionless per-request HMAC.
+- [ ] `WebFilter` is registered **only once**, at `SecurityWebFiltersOrder.AUTHENTICATION`.
+- [ ] Business handler receives only the **verified** body; no side effects occur before authentication.
+- [ ] 401 challenge/error bodies never disclose secrets or key existence.
+- [ ] Both body size and in-flight request count have quotas and telemetry.
+- [ ] Cancellation, pooled buffers, and Netty direct memory are tested separately.
+- [ ] `WebTestClient` tests cover 401/403/413/503, body tampering, replays, tenant isolation, and gateway rewrites.
+- [ ] Retries after timeout use a new nonce/signature while preserving the business `Idempotency-Key` for the same intent.
 
-## 32. Bài tập thực hành: HMAC cho reactive payment API
+## 32. Hands-On Exercise: HMAC for a Reactive Payment API
 
-Bạn xây Spring WebFlux API ký HMAC cho `POST /v1/tenants/tenant-42/payments?merchantId=m-42`. Body là `Flux<DataBuffer>`, Gateway dùng HTTP/2, Secret Manager lưu per-client keys, Redis dùng atomic nonce reservation. Client thực hiện payment với body JSON và đôi lúc retry sau timeout.
+You are building an HMAC-signed Spring WebFlux API for `POST /v1/tenants/tenant-42/payments?merchantId=m-42`. The body is `Flux<DataBuffer>`, the gateway uses HTTP/2, Secret Manager holds per-client keys, and Redis handles atomic nonce reservation. Clients submit payments with JSON bodies and occasionally retry after timeouts.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao body trong WebFlux không được giả định là `byte[]` sẵn có?
-2. Vì sao filter và controller không thể tự subscribe source body độc lập như một collection?
-3. `DataBuffer` có thể là pooled/ref-counted không? Vì sao điều đó quan trọng?
-4. `DataBufferUtils.join(body,maxByteCount)` giải quyết vấn đề gì?
-5. Vì sao kiểm từng chunk size ≤ 1 MiB chưa đủ?
-6. Ai chịu trách nhiệm release joined DataBuffer sau khi đã copy?
-7. Điều gì xảy ra khi upstream body source bị cancel giữa stream?
-8. Body `Flux.empty()` nên có SHA-256 nào?
-9. Vì sao không parse JSON rồi serialize lại nếu hợp đồng ký raw bytes?
-10. Nếu chỉ thêm một khoảng trắng vào JSON, HMAC signature cũ có còn hợp lệ không?
-11. Nếu tăng amount 250000→250001 nhưng giữ MAC cũ, kỳ vọng status nào?
-12. Vì sao cần `ServerHttpRequestDecorator` sau khi filter consume body?
-13. `Flux.defer` trong `getBody()` giải quyết lỗi gì?
-14. Vì sao không tái dùng một `DataBuffer` instance đã bị read/release?
-15. Khi nào nên chọn spool-to-disk/object storage thay vì in-memory join?
-16. Vì sao “vừa stream vào business vừa verify HMAC cuối body” nguy hiểm?
-17. Vì sao `Content-Length` không đủ làm cơ chế chống DoS?
-18. `Content-Encoding` gzip cần được xử lý thế nào trong profile V1?
-19. Vì sao không gọi `block()` trên Netty event-loop?
-20. Nếu Vault client chỉ cung cấp API blocking, hướng xử lý tối thiểu là gì?
-21. `ReactiveSecurityContextHolder` khác `SecurityContextHolder` servlet ra sao?
-22. Vì sao `Authentication` chỉ được tạo sau timestamp và nonce checks?
-23. `Mono.empty()` từ verifier có nên cho request qua không?
-24. Nonce-store trả `false` khác timeout như thế nào?
-25. Nếu request A và B cùng authenticated principal dùng cùng nonce qua key rotation, replay policy per-principal xử lý ra sao?
-26. HMAC đúng nhưng principal thiếu `payments:create` trả mã nào?
-27. HMAC đúng và role đúng nhưng merchant thuộc tenant khác, tầng nào từ chối?
-28. Gateway rewrite public path trước khi backend verify cần có thỏa thuận gì?
-29. Vì sao `X-Authenticated-Principal` từ Internet không phải identity đáng tin?
-30. Khi client retry sau network timeout, giữ trường nghiệp vụ nào để tránh double charge?
-31. `@WithMockUser` có chứng minh HMAC filter đọc body và xác minh signature thật không?
-32. Kể ba test quan trọng nhất để kiểm pooled buffer cleanup và body integrity.
+1. Why can't the body in WebFlux be assumed to be a pre-available `byte[]`?
+2. Why can't the filter and controller independently subscribe to the source body like a collection?
+3. Can `DataBuffer` be pooled/ref-counted? Why does that matter?
+4. What problem does `DataBufferUtils.join(body, maxByteCount)` solve?
+5. Why is checking each chunk size ≤ 1 MiB insufficient?
+6. Who is responsible for releasing the joined `DataBuffer` after copying?
+7. What happens when the upstream body source is cancelled mid-stream?
+8. What SHA-256 should a `Flux.empty()` body produce?
+9. Why shouldn't you parse JSON and re-serialize it if the contract signs raw bytes?
+10. If just one space is added to JSON, is the old HMAC signature still valid?
+11. If amount increases from 250000→250001 while keeping the old MAC, what status is expected?
+12. Why is `ServerHttpRequestDecorator` needed after the filter consumes the body?
+13. What bug does `Flux.defer` inside `getBody()` prevent?
+14. Why shouldn't a previously read/released `DataBuffer` instance be reused?
+15. When should you choose spool-to-disk/object storage over in-memory join?
+16. Why is "streaming straight into business logic while verifying HMAC at the end of the body" dangerous?
+17. Why is `Content-Length` insufficient as a DoS defense?
+18. How should gzip `Content-Encoding` be handled in profile V1?
+19. Why shouldn't `block()` be called on the Netty event loop?
+20. If the Vault client only offers a blocking API, what is the minimal mitigation?
+21. How does `ReactiveSecurityContextHolder` differ from Servlet `SecurityContextHolder`?
+22. Why must `Authentication` be created only after timestamp and nonce checks?
+23. Should `Mono.empty()` from the verifier allow the request through?
+24. How does a nonce store returning `false` differ from a timeout?
+25. If requests A and B share the same authenticated principal and reuse the same nonce across key rotation, how does a per-principal replay policy handle it?
+26. Valid HMAC but principal lacks `payments:create` returns which status code?
+27. Valid HMAC and valid role, but merchant belongs to a different tenant—which layer denies it?
+28. When a gateway rewrites the public path before backend verification, what agreement is required?
+29. Why is `X-Authenticated-Principal` from the Internet not a trusted identity?
+30. When a client retries after a network timeout, which business field should stay the same to prevent double charging?
+31. Does `@WithMockUser` prove the HMAC filter reads the body and verifies real signatures?
+32. Name the three most important tests for verifying pooled buffer cleanup and body integrity.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Nó là publisher chunks bất đồng bộ, không phải toàn bộ array.
-2. Source reactive body có thể chỉ đọc một lần; phải compose verification và replay bytes.
-3. Có; thiếu release gây leak direct memory.
-4. Join tổng bytes có hạn và sở hữu cleanup cho upstream chunks.
-5. Tổng nhiều chunks nhỏ vẫn có thể vượt limit.
-6. Code đã nhận joined buffer, release trong `finally` sau copy.
-7. Operator join phải cleanup accumulated buffers; không tạo authenticated business side effects.
-8. SHA-256 empty = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
-9. Bytes JSON có thể thay đổi dù object tương đương.
-10. Không; raw-body SHA-256 khác, tag khác.
-11. 401 generic nếu chữ ký cũ được giữ.
-12. Downstream cần một publisher mới phát đúng verified bytes.
-13. Tạo buffer mới tại subscription, không reuse reader index.
-14. Reader index đã thay hoặc pooled memory có thể đã release.
-15. Khi body lớn hoặc concurrency khiến heap caching không phù hợp.
-16. Side effect có thể xảy ra trước khi nhận MAC cuối và không hoàn tác được.
-17. Header có thể thiếu/sai, cần bound bytes thực và ingress limits.
-18. Profile V1 reject; nếu hỗ trợ phải ký/verify transformation/encoding rõ ràng.
-19. Block event loop gây đình trệ nhiều requests.
-20. Offload có giới hạn/timeout, tốt hơn là nonblocking driver.
-21. Reactor Context theo subscriber chain vs ThreadLocal.
-22. Không được tạo principal khi request replay hoặc stale.
-23. Không, fail closed.
-24. False = duplicate đã biết; timeout = chưa biết, fail closed/503.
-25. Reject reuse nếu nonce single-use xuyên key version cùng principal.
+1. It is an asynchronous publisher of chunks, not a whole array.
+2. The reactive body source may only be readable once; verification and byte replay must be composed.
+3. Yes; failing to release leaks direct memory.
+4. Bounded total-byte joining and managing cleanup of upstream chunks.
+5. The sum of many small chunks can still exceed the limit.
+6. The code receiving the joined buffer, releasing it in `finally` after copying.
+7. The `join` operator must clean up accumulated buffers; no authenticated business side effects may occur.
+8. Empty SHA-256 = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+9. JSON bytes can change even when representing the same object.
+10. No; raw-body SHA-256 differs, so the tag differs.
+11. Generic 401 if the old signature is kept.
+12. Downstream needs a fresh publisher emitting the exact verified bytes.
+13. Creates a new buffer at subscription time without reusing a spent reader index.
+14. The reader index has advanced or pooled memory may already be released.
+15. When bodies are large or concurrency makes heap caching unsuitable.
+16. Side effects may occur before the final MAC arrives and cannot be undone.
+17. The header can be absent/forged; actual byte bounds and ingress limits are required.
+18. Profile V1 rejects it; if supported, transformation/encoding must be explicitly signed/verified.
+19. Blocking the event loop stalls many requests.
+20. Offload with bounds/timeouts, though a non-blocking driver is preferable.
+21. Reactor Context follows the subscriber chain vs. `ThreadLocal`.
+22. No principal may be created for replayed or stale requests.
+23. No; fail closed.
+24. `false` = known duplicate; timeout = unknown, fail closed / 503.
+25. Reject reuse if nonces are single-use across key versions for the same principal.
 26. 403.
 27. Resource-level authorization.
-28. Verify trước rewrite hoặc dùng protected canonical public target metadata.
-29. Caller có thể giả mạo, cần gateway strip và protected assertion.
-30. Giữ Idempotency-Key của cùng business intent; nonce/timestamp/signature mới.
-31. Không; chỉ tạo sẵn test principal, phải dùng signed HTTP request thật.
-32. Success release, max-overflow/cancellation release, verified body bytes y nguyên downstream.
+28. Verify before rewrite or use protected canonical public target metadata.
+29. Callers can spoof it; gateway stripping and a protected assertion are required.
+30. Keep the `Idempotency-Key` for the same business intent; use a fresh nonce/timestamp/signature.
+31. No; it merely supplies a pre-built test principal—real signed HTTP requests must be used.
+32. Normal-completion release, max-overflow/cancellation release, and byte-for-byte intact verified body delivered downstream.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Reactive request body** trong Spring WebFlux là `Flux<DataBuffer>` có thể gồm nhiều chunks và pooled memory, không phải một `byte[]` có thể đọc lại tùy ý. Để xác thực HMAC trên body, ứng dụng cần **consume source một lần**, giới hạn tổng bytes, tính SHA-256 trên **exact raw body bytes**, và chỉ cho downstream xử lý dữ liệu sau khi full HMAC, key lifecycle, timestamp/nonce đạt.
+**Reactive request body** in Spring WebFlux is a `Flux<DataBuffer>` that may span multiple chunks and pooled memory, not a `byte[]` that can be arbitrarily re-read. To authenticate HMAC over a body, the application must **consume the source once**, cap total bytes, compute SHA-256 over the **exact raw body bytes**, and allow downstream to process data only after full HMAC, key lifecycle, timestamp, and nonce checks pass.
 
-Với body nhỏ, `DataBufferUtils.join(..., maxByteCount)` cùng `DataBufferUtils.release(joined)` và `ServerHttpRequestDecorator` phát lại cached bytes là một phương án minh họa dễ kiểm chứng. Với uploads lớn, cần **streaming digest + protected spool/storage + verify-before-business barrier**, không thể chỉ nâng max in-memory size vô hạn.
+For small bodies, `DataBufferUtils.join(..., maxByteCount)` paired with `DataBufferUtils.release(joined)` and `ServerHttpRequestDecorator` replaying cached bytes is an easily verifiable illustrative approach. For large uploads, you need **streaming digests + protected spool/storage + a verify-before-business barrier**, rather than endlessly raising the in-memory limit.
 
-Spring Security WebFlux đưa verified principal vào **`ReactiveSecurityContextHolder` (Reactor Context)**, không phải Servlet ThreadLocal. Các lỗi **401 bad credential, 413 over-limit, 503 verifier unavailable** cần dừng trước controller; **403 authorization denied** là lớp sau khi HMAC hợp lệ. Tránh `block()`, manual `subscribe()` và catch-all errors nuốt downstream exceptions.
+Spring Security WebFlux places the verified principal into **`ReactiveSecurityContextHolder` (Reactor Context)**, not Servlet `ThreadLocal`. Errors for **401 bad credentials, 413 over-limit, and 503 verifier unavailable** must halt before the controller; **403 authorization denied** is a subsequent layer after valid HMAC. Avoid `block()`, manual `subscribe()`, and catch-all error handlers that swallow downstream exceptions.
 
-Chất lượng production phải được chứng minh bằng **golden raw-byte/HMAC vectors, pooled-buffer release/cancellation tests, body replay tests, WebTestClient security integration, key rotation/revocation, gateway rewrite, tenant isolation, Redis atomic nonce và business idempotency tests**. Điều cần bảo vệ không chỉ là một signature đúng, mà là **chính các bytes mà business thật sự xử lý**.
-
-
-
-
-
-
-
+Production readiness must be demonstrated through **golden raw-byte/HMAC vectors, pooled-buffer release/cancellation tests, body-replay tests, WebTestClient security integration, key rotation/revocation, gateway rewrites, tenant isolation, Redis atomic nonces, and business idempotency tests**. What needs protection is not just a valid signature, but **the exact bytes that business logic actually processes**.

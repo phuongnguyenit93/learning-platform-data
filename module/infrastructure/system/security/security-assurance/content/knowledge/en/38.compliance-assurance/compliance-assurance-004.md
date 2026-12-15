@@ -1,504 +1,504 @@
-# Applicable regulation: Xác định quy định pháp luật áp dụng và chứng minh tuân thủ
+# Applicable regulation: Identifying applicable laws and regulations and proving compliance
 
-## 1. Applicable regulation là gì?
+## 1. What is an applicable regulation?
 
-**Applicable regulation** là tập hợp quy định pháp luật có hiệu lực và **thực sự ràng buộc một pháp nhân, hoạt động, hệ thống, loại dữ liệu hoặc quan hệ kinh doanh trong phạm vi cụ thể**, sau khi đối chiếu các điều kiện áp dụng với sự kiện thực tế. Trong thực hành compliance assurance, câu hỏi đầu tiên không phải “đã tuân thủ quy định X chưa?” mà là **“quy định X có áp dụng không, áp dụng cho ai, điều khoản nào, từ khi nào, theo điều kiện nào và dựa vào căn cứ gì?”**.
+**Applicable regulation** refers to the set of active laws and regulations that **actually bind a legal entity, activity, system, data class, or business relationship within a specific scope**, after reconciling applicability conditions against real-world facts. In compliance assurance practice, the first question is not "are we compliant with Regulation X?" but **"does Regulation X apply, to whom, which clauses, since when, under what conditions, and based on what authority?"**
 
-Một doanh nghiệp có văn phòng tại Việt Nam, chạy dịch vụ phần mềm trên cloud và phục vụ khách hàng ở nhiều khu vực không thể mặc định rằng *mọi* quy định của tất cả các khu vực đều áp dụng, cũng không thể kết luận chỉ cần kiểm tra luật nơi đặt máy chủ. Phạm vi pháp lý có thể phụ thuộc vào địa điểm hoạt động, nhóm khách hàng, bản chất dịch vụ, loại dữ liệu, vai trò xử lý, ngành nghề, khả năng cung cấp dịch vụ xuyên biên giới và các quy định chuyên ngành.
+An enterprise with offices in Vietnam, running software services in the cloud, and serving customers across multiple regions cannot assume *every* regulation of all regions applies, nor conclude it only needs to check the laws where servers reside. Legal scope can depend on operating locations, customer segments, service nature, data types, processing roles, industry sectors, cross-border service delivery, and sector-specific rules.
 
-Trong chương **Compliance assurance** thuộc module **SECURITY_SECURITY_ASSURANCE**, ta học cách xây dựng **lập luận có bằng chứng** từ phân tích rủi ro và yêu cầu pháp lý đến security controls, kiểm thử, audit và xử lý phát hiện. Một kết luận tuân thủ chỉ đáng tin khi xác định đúng **phạm vi quy định áp dụng (applicability)** trước, sau đó mới đánh giá **mức đáp ứng các nghĩa vụ (compliance)**.
+In the **Compliance assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, we learn to construct **evidence-backed arguments** from risk analysis and legal requirements to security controls, testing, audits, and finding remediation. A compliance conclusion is trustworthy only when **applicable regulatory scope (applicability)** is determined first, followed by evaluating **fulfillment of obligations (compliance)**.
 
-Ví dụ:
+Examples:
 
-- Một công ty giữ dữ liệu cá nhân có thể có nghĩa vụ bảo vệ dữ liệu nhất định, nhưng muốn xác định điều khoản cụ thể phải biết vai trò của từng bên, chủ thể dữ liệu, hoạt động xử lý, vị trí và luật hiện hành.
-- Một công ty dùng dịch vụ cloud không đương nhiên phải áp dụng tất cả quy định dành riêng cho ngân hàng chỉ vì nhà cung cấp cloud cũng có khách hàng ngân hàng.
-- Một chứng nhận ISO/IEC 27001 hoặc báo cáo SOC 2 có thể hỗ trợ **bằng chứng đánh giá**, nhưng bản thân chúng **không luôn là luật bắt buộc**. Chúng có thể trở thành nghĩa vụ theo hợp đồng, điều kiện cấp phép hoặc quy định chuyên ngành nếu được viện dẫn phù hợp.
+- A company holding personal data may carry certain data protection obligations, yet determining exact clauses requires knowing each party's role, data subjects, processing activities, locations, and current law.
+- A company using cloud services is not automatically subject to all banking-specific regulations just because its cloud provider also serves banking clients.
+- An ISO/IEC 27001 certificate or SOC 2 report can support **assessment evidence**, yet by themselves they **are not always mandatory law**. They may become obligations under contracts, licensing conditions, or sector rules if appropriately referenced.
 
-**Mục tiêu:** biết xác định điều gì thật sự bắt buộc, điều gì là cam kết khác, điều gì vẫn chưa đủ dữ liệu để kết luận; từ đó tổ chức một chương trình kiểm soát có bằng chứng, tránh bỏ sót nghĩa vụ lẫn “tuân thủ hình thức”.
+**Objective:** know how to identify what is genuinely mandatory, what is another type of commitment, and where data remains insufficient to conclude; thereby organizing an evidence-based control program that avoids both missed obligations and "paper compliance."
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt luật/quy định áp dụng, tiêu chuẩn tự nguyện, yêu cầu hợp đồng và chính sách nội bộ.
-2. Xây dựng **regulatory inventory** gắn pháp nhân, hệ thống, dữ liệu, hoạt động và khu vực pháp lý.
-3. Phân tích **applicability test** dựa trên phạm vi và điều kiện trong văn bản có thẩm quyền.
-4. Thiết lập **obligation register** liên kết điều khoản với control owner, test và evidence.
-5. Xử lý trạng thái **APPLICABLE / NOT_APPLICABLE / CONDITIONAL / UNDETERMINED** và ngoại lệ có thẩm quyền.
-6. Kiểm chứng hiệu lực theo thời gian, phát hiện thay đổi và tái đánh giá sau thay đổi đáng kể.
-7. Báo cáo kết quả assurance rõ phạm vi, giới hạn, phát hiện, quyết định và kế hoạch retest.
+1. Distinguish applicable laws/regulations, voluntary standards, contractual requirements, and internal policies.
+2. Build a **regulatory inventory** linking legal entities, systems, data, activities, and jurisdictions.
+3. Perform an **applicability test** based on scope and conditions in authoritative texts.
+4. Establish an **obligation register** linking clauses to control owners, tests, and evidence.
+5. Handle **APPLICABLE / NOT_APPLICABLE / CONDITIONAL / UNDETERMINED** statuses and authorized exemptions.
+6. Verify effectiveness over time, detect changes, and re-assess following material changes.
+7. Report assurance results stating clear scope, limitations, findings, decisions, and retest plans.
 
-## 2. Đừng nhầm applicability với compliance
+## 2. Do not confuse applicability with compliance
 
-Ba câu hỏi phải được phân biệt:
+Three questions must be kept separate:
 
-| Câu hỏi | Nội dung | Ví dụ kết luận |
-| --- | --- | --- |
-| **Có áp dụng? (Applicability)** | Điều khoản có ràng buộc pháp nhân, hoạt động và thời điểm này không? | “Điều khoản A áp dụng cho hoạt động P của pháp nhân E từ ngày D” |
-| **Phải làm gì? (Obligation)** | Nghĩa vụ chính xác là hành động, tiêu chí hoặc kết quả nào? | “Duy trì hồ sơ xử lý theo yêu cầu và điều kiện được xác nhận” |
-| **Đã đáp ứng chưa? (Assurance/compliance)** | Bằng chứng có chứng minh nghĩa vụ đạt trong phạm vi và kỳ đánh giá không? | “Control C đạt kiểm thử; phần Q vẫn UNKNOWN” |
+| Question | Content | Example Conclusion |
+|---|---|---|
+| **Does it apply? (Applicability)** | Does the clause bind this legal entity, activity, and timeframe? | "Clause A applies to activity P of entity E from date D." |
+| **What must be done? (Obligation)** | What exact action, criterion, or outcome is required? | "Maintain processing records per confirmed requirements and conditions." |
+| **Is it met? (Assurance/compliance)** | Does evidence prove the obligation is met within assessment scope and period? | "Control C passes testing; part Q remains UNKNOWN." |
 
-Khi xác định một nghĩa vụ có áp dụng, **không có nghĩa** control đang PASS. Một dịch vụ có thể hoàn toàn thuộc phạm vi quy định nhưng thiếu log, thiếu tài liệu hoặc không kiểm tra được, khi đó đánh giá nghĩa vụ phải cho ra FAIL hoặc UNKNOWN theo bằng chứng.
+Determining that an obligation applies **does not mean** the control is PASS. A service can fall squarely within regulatory scope yet lack logs, documentation, or testability, in which case obligation assessment must output FAIL or UNKNOWN per evidence.
 
-Ngược lại, một security control tốt không khiến quy định không áp dụng trở thành áp dụng. Ví dụ tổ chức có triển khai mã hóa rất tốt nhưng vẫn cần lập luận riêng để xác định một quy định chuyên ngành nào đó có ràng buộc tổ chức hay không.
+Conversely, having a strong security control does not make an inapplicable regulation applicable. For example, an organization implementing strong encryption still needs a separate rationale to determine whether a sector-specific regulation binds it.
 
-### Bốn sai lầm xuất phát từ nhầm lẫn này
+### Four mistakes stemming from this confusion
 
-- **“Chúng tôi tuân thủ GDPR vì dùng cloud tại châu Âu.”** Vị trí cloud đơn lẻ không đủ để kết luận phạm vi áp dụng; phải kiểm tra các điều kiện pháp lý và vai trò xử lý thực tế.
-- **“Không cần đánh giá vì doanh nghiệp không đặt trụ sở ở nước đó.”** Một số quy định có điều kiện áp dụng ngoài lãnh thổ; cần kiểm tra đầy đủ văn bản.
-- **“Đã có chứng nhận nên tất cả nghĩa vụ được đáp ứng.”** Chứng nhận có scope và kỳ hiệu lực, không phủ mọi nghĩa vụ hay customer-side controls.
-- **“Không tìm thấy tài liệu thì N/A.”** Thiếu thông tin là **UNDETERMINED/UNKNOWN**, không phải bằng chứng không áp dụng.
+- **"We comply with GDPR because we use cloud in Europe."** Cloud location alone is insufficient to determine applicability scope; legal conditions and actual processing roles must be checked.
+- **"No need to assess since the company is not headquartered in that country."** Some regulations carry extraterritorial applicability criteria; full texts must be examined.
+- **"We have a certificate so all obligations are met."** Certificates carry scope and validity periods, and do not cover all obligations or customer-side controls.
+- **"Couldn't find documentation, so N/A."** Missing information is **UNDETERMINED/UNKNOWN**, not proof of non-applicability.
 
-## 3. Phân biệt nguồn nghĩa vụ: luật, quy định, tiêu chuẩn và cam kết
+## 3. Distinguishing sources of obligations: laws, regulations, standards, and commitments
 
-Trong thực hành, nhiều yêu cầu bảo mật có ngôn ngữ tương tự nhau nhưng **nguồn thẩm quyền** khác nhau.
+In practice, many security requirements share similar wording yet have different **sources of authority**.
 
-| Loại nguồn | Bản chất | Cách đưa vào assurance |
-| --- | --- | --- |
-| **Luật, nghị định, quy định, văn bản có hiệu lực** | Nghĩa vụ pháp lý khi đáp ứng điều kiện áp dụng | Kiểm tra thẩm quyền ban hành, hiệu lực, đối tượng, phạm vi và nghĩa vụ |
-| **Quy định chuyên ngành/cơ quan quản lý** | Áp dụng cho ngành, giấy phép, loại dịch vụ hoặc đối tượng được xác định | Kiểm tra ngành, tư cách pháp lý, giấy phép, hoạt động và văn bản hiện hành |
-| **Hướng dẫn của cơ quan quản lý** | Hỗ trợ giải thích/thực thi; hiệu lực pháp lý tùy loại văn bản và hệ thống pháp luật | Phân biệt hướng dẫn không ràng buộc với nghĩa vụ trong văn bản quy phạm |
-| **Tiêu chuẩn, khuôn khổ** | Thường là tham chiếu kỹ thuật/quản lý, đôi khi trở thành yêu cầu khi được luật/hợp đồng viện dẫn | Ghi nguồn viện dẫn; không mặc định mọi phần của tiêu chuẩn là luật |
-| **Hợp đồng/DPA/SLA** | Cam kết giữa các bên theo điều khoản đã ký và luật điều chỉnh | Liên kết pháp nhân, hợp đồng, phiên bản, dịch vụ và thẩm quyền |
-| **Chính sách nội bộ** | Quy tắc quản trị mà tổ chức tự ban hành, có thể nghiêm hơn mức tối thiểu pháp lý | Đánh giá thành control riêng, không gọi nhầm là điều khoản pháp luật |
-| **Cam kết công khai** | Tuyên bố với khách hàng/đối tác, có thể tạo hệ quả pháp lý hoặc thương mại tùy hoàn cảnh | Review tính nhất quán, thẩm quyền và điều kiện áp dụng thực tế |
+| Source Type | Nature | How to Incorporate into Assurance |
+|---|---|---|
+| **Laws, decrees, regulations, effective instruments** | Legal obligation when applicability conditions are met. | Verify issuing authority, effective date, subjects, scope, and obligations. |
+| **Sector/regulatory authority rules** | Applies to specific sectors, licenses, service types, or defined subjects. | Verify sector, legal status, licenses, activities, and active texts. |
+| **Regulatory guidance** | Supports interpretation/enforcement; legal binding force depends on instrument type and legal system. | Distinguish non-binding guidance from obligations in statutory instruments. |
+| **Standards, frameworks** | Usually technical/management references; sometimes become requirements when invoked by law/contract. | Record invoking source; do not assume all parts of a standard are law. |
+| **Contracts/DPA/SLA** | Inter-party commitments per signed clauses and governing law. | Link legal entity, contract, version, service, and authority. |
+| **Internal policies** | Governance rules issued by the organization, potentially stricter than legal minimums. | Assess as internal controls; never mislabel as statutory clauses. |
+| **Public commitments** | Statements to customers/partners, potentially creating legal or commercial consequences depending on circumstances. | Review consistency, authority, and actual applicability conditions. |
 
-Một hệ thống có thể cùng lúc chịu nhiều lớp nghĩa vụ. Ví dụ, yêu cầu retention xuất phát từ luật, hợp đồng khách hàng và chính sách nội bộ; các thời hạn có thể khác nhau hoặc xung đột. **Không tự chọn thời hạn ngắn nhất hoặc dài nhất** nếu chưa có đánh giá pháp lý, phân loại dữ liệu và quy định về lưu giữ/bảo toàn.
+A system may simultaneously face multiple layers of obligations. For example, retention requirements may arise from law, customer contracts, and internal policy; durations may differ or conflict. **Do not arbitrarily choose the shortest or longest duration** without legal review, data classification, and preservation/hold rules.
 
-### Ví dụ đúng về chứng nhận và framework
+### Proper view of certifications and frameworks
 
-**ISO/IEC 27001** thường dùng để đánh giá hệ thống quản lý an toàn thông tin trong phạm vi chứng nhận; **SOC 2** là báo cáo kiểm toán dịch vụ theo các tiêu chí và phạm vi xác định; **PCI DSS** là chuẩn bảo mật trong hệ sinh thái thẻ thanh toán với các điều kiện áp dụng theo quan hệ/qui tắc chương trình, có thể liên quan hợp đồng và quy định cụ thể. Không nên gán cho bất kỳ tiêu chuẩn nào một tính chất pháp lý phổ quát ở mọi nơi. **NIST CSF** thường là framework tham khảo, trừ khi được viện dẫn bắt buộc trong một quy chế hoặc cam kết xác định.
+**ISO/IEC 27001** is commonly used to assess an information security management system within a certified scope; **SOC 2** is a service audit report against defined criteria and scope; **PCI DSS** is a security standard in the payment card ecosystem with applicability rules tied to relationships/program rules, potentially intersecting contracts and specific regulations. Never assign universal statutory force everywhere to any standard. **NIST CSF** is generally a reference framework unless mandated by a specific regulation or commitment.
 
-## 4. Các chiều xác định quy định áp dụng
+## 4. Dimensions for determining applicable regulations
 
-Một **applicability analysis** tốt phải nhìn theo nhiều chiều, không chỉ căn cứ vào địa chỉ đăng ký doanh nghiệp.
+A sound **applicability analysis** looks across multiple dimensions rather than relying solely on company registration address.
 
-| Chiều | Câu hỏi bắt buộc | Bằng chứng điển hình |
-| --- | --- | --- |
-| **Legal entity** | Pháp nhân/chi nhánh/đơn vị nào thực hiện hoạt động và chịu trách nhiệm? | Đăng ký pháp nhân, group structure, hợp đồng |
-| **Jurisdiction** | Luật của quốc gia/khu vực nào có thể điều chỉnh hành vi? | Hoạt động, hợp đồng, nơi cung cấp dịch vụ, mô hình giao dịch |
-| **Establishment/operations** | Có cơ sở hoạt động, nhân sự hoặc hoạt động ổn định tại địa bàn không? | Sơ đồ tổ chức, hoạt động thực tế và tư vấn pháp lý |
-| **Product/service** | Dịch vụ thuộc loại nào; có giấy phép hoặc ngành được quản lý không? | Product catalog, giấy phép, điều kiện kinh doanh |
-| **Customer/data subject** | Đối tượng khách hàng/chủ thể dữ liệu thuộc nhóm hoặc khu vực nào? | Chính sách cung cấp dịch vụ, customer segmentation, dữ liệu tối thiểu |
-| **Data type** | Có dữ liệu cá nhân, thông tin nhạy cảm, hồ sơ ngành hoặc dữ liệu mật không? | Data classification, data flow, schema |
-| **Processing role** | Là chủ thể quyết định mục đích/phương tiện, bên xử lý, bên nhận/đồng xử lý hay vai trò khác? | DPA, data mapping, responsibility matrix |
-| **Processing operation** | Thu thập, truy cập, lưu, phân tích, chuyển giao, xóa hoặc đào tạo mô hình? | Data processing inventory, application design |
-| **Geographical flow** | Dữ liệu được lưu, truy cập từ xa, chuyển hoặc sao lưu qua đâu? | Hosting config, subprocessor locations, transfer map |
-| **Threshold/exemption** | Có ngưỡng quy mô, doanh thu, số người, giấy phép hoặc ngoại lệ được văn bản quy định? | Báo cáo hoạt động, chứng cứ thuộc/không thuộc ngưỡng |
-| **Effective period** | Nghĩa vụ có hiệu lực vào ngày đánh giá không; có điều khoản chuyển tiếp? | Văn bản chính thức, phiên bản hợp nhất, amendment history |
-| **Third parties** | Vendor/subprocessor thực hiện phần nào, trách nhiệm của bên nào? | Hợp đồng, CUECs, provider model, subprocessor register |
+| Dimension | Mandatory Questions | Typical Evidence |
+|---|---|---|
+| **Legal entity** | Which legal entity/branch/unit conducts the activity and holds liability? | Corporate registration, group structure, contracts. |
+| **Jurisdiction** | Which country/region's laws may govern the conduct? | Operations, contracts, service delivery location, transaction model. |
+| **Establishment/operations** | Are there operating establishments, personnel, or stable operations in the territory? | Org charts, actual operations, and legal advice. |
+| **Product/service** | What type of service; is a license or regulated sector involved? | Product catalog, licenses, business conditions. |
+| **Customer/data subject** | To which group or region do customers/data subjects belong? | Service terms, customer segmentation, minimal data. |
+| **Data type** | Are there personal data, sensitive info, sector records, or confidential data? | Data classification, data flow, schema. |
+| **Processing role** | Controller determining purposes/means, processor, recipient/joint controller, or other role? | DPA, data mapping, responsibility matrix. |
+| **Processing operation** | Collecting, accessing, storing, analyzing, transferring, deleting, or model training? | Data processing inventory, application design. |
+| **Geographical flow** | Where is data stored, remotely accessed, transferred, or backed up? | Hosting config, subprocessor locations, transfer map. |
+| **Threshold/exemption** | Are there thresholds of scale, revenue, headcount, licenses, or statutory exemptions? | Activity reports, evidence of meeting/not meeting thresholds. |
+| **Effective period** | Is the obligation effective on assessment date; are there transition clauses? | Official text, consolidated version, amendment history. |
+| **Third parties** | Which parts do vendors/subprocessors perform, and whose responsibility is it? | Contracts, CUECs, provider model, subprocessor register. |
 
-Một quy định có thể chỉ áp dụng cho **một pháp nhân và một hoạt động cụ thể** trong tập đoàn, không phải tự động áp dụng mọi công ty con. Ngược lại, chỉ xét pháp nhân đứng tên hợp đồng mà bỏ qua vai trò và hoạt động thực tế của đơn vị khác cũng có thể gây thiếu sót.
+A regulation may apply only to **one legal entity and one specific activity** within a corporate group, rather than automatically binding all subsidiaries. Conversely, examining only the contracting entity while ignoring the actual role and operations of another unit can cause omissions.
 
-### Không lấy một dấu hiệu làm bằng chứng quyết định
+### Never treat a single indicator as conclusive proof
 
-- **Máy chủ ở một quốc gia** chưa chứng minh tất cả luật tại đó ràng buộc mọi nghiệp vụ và cũng chưa loại trừ nghĩa vụ nước khác.
-- **Khách truy cập website từ nước ngoài** chưa tự chứng minh hành vi chủ động cung cấp dịch vụ vào một thị trường theo mọi khung pháp lý.
-- **Tên miền, ngôn ngữ hoặc tiền tệ** có thể là chỉ dấu trong một bài kiểm tra pháp lý nhưng phải đọc cùng các điều kiện khác.
-- **Vendor tuyên bố “compliant”** không xác định nghĩa vụ phía khách hàng hoặc hợp đồng đã đáp ứng.
+- **Servers located in a country** do not prove all local laws bind every operation, nor exclude obligations from other countries.
+- **Website visitors from abroad** do not automatically prove active targeting of a market under every legal framework.
+- **Domain name, language, or currency** may be indicators in a legal test, yet must be read alongside other criteria.
+- **A vendor claiming "compliant"** does not determine whether customer-side or contractual obligations are met.
 
-## 5. Tách fact pattern khỏi diễn giải pháp lý
+## 5. Separating fact patterns from legal interpretation
 
-**Fact pattern** là bộ sự kiện thực tế cần xác nhận trước khi áp điều khoản pháp lý. Cần phân loại **FACT**, **ASSUMPTION**, **UNKNOWN** và **LEGAL INTERPRETATION**.
+A **fact pattern** is the set of real-world facts needing confirmation prior to applying legal clauses. Classify **FACT**, **ASSUMPTION**, **UNKNOWN**, and **LEGAL INTERPRETATION**.
 
-Ví dụ một SaaS:
+SaaS example:
 
-- **FACT:** công ty E ký hợp đồng cung cấp SaaS P với khách hàng A, có dữ liệu người dùng được lưu tại region R.
-- **FACT:** dữ liệu được xử lý bởi cloud subprocessor S; có thể thấy qua hợp đồng và kiến trúc thực tế.
-- **UNKNOWN:** có nhân viên hỗ trợ từ quốc gia T truy cập dữ liệu hay không; cần kiểm tra quyền và log.
-- **ASSUMPTION:** sản phẩm chỉ dùng cho mục đích nội bộ của khách hàng; phải xác minh với business owner và điều khoản.
-- **LEGAL INTERPRETATION:** điều khoản pháp lý X áp dụng hay không sau khi đối chiếu tất cả điều kiện trong phạm vi và luật hiện hành.
+- **FACT:** Company E signed a contract to provide SaaS P to Customer A, with user data stored in region R.
+- **FACT:** Data is processed by cloud subprocessor S; observable via contracts and live architecture.
+- **UNKNOWN:** Whether support staff from country T access the data; requires checking permissions and logs.
+- **ASSUMPTION:** The product is used only for the customer's internal purposes; must verify with business owner and clauses.
+- **LEGAL INTERPRETATION:** Whether legal clause X applies after reconciling all in-scope conditions and current law.
 
-Nếu nhầm assumption với fact, một kết luận N/A có thể không còn nền tảng. Nếu không ghi nguồn và thời điểm fact, sau khi sản phẩm thay đổi tổ chức khó biết khi nào applicability cần đánh giá lại.
+Confusing an assumption with a fact can strip an N/A conclusion of its foundation. Failing to record fact sources and timestamps makes it hard to know when applicability needs re-evaluation after product changes.
 
-### Một sự kiện – nhiều căn cứ
+### One event – multiple corroborating bases
 
-Data flow map có thể giúp xác định dữ liệu đi đâu nhưng không chứng minh quyền xử lý đã hợp lệ. DPA xác định cam kết giữa các bên nhưng không tự chứng minh cấu hình production phù hợp. Kết quả thực tế nên dùng **corroboration** từ hợp đồng, sơ đồ, IaC/cloud state, kiểm tra quyền và phỏng vấn chủ nghiệp vụ khi thích hợp.
+A data flow map helps identify where data travels, yet does not prove processing rights are lawful. A DPA establishes inter-party commitments, yet does not prove live production configurations match. Actual verification should use **corroboration** across contracts, diagrams, IaC/cloud state, access checks, and interviews with business owners where appropriate.
 
-## 6. Quy trình quyết định applicability
+## 6. Applicability decision workflow
 
-Có thể triển khai quy trình này cho từng **(legal entity, activity/service, jurisdiction, regulatory instrument, assessment date)**.
+This workflow can run for each **(legal entity, activity/service, jurisdiction, regulatory instrument, assessment date)**.
 
 ```mermaid
 flowchart TD
-    A["Chọn pháp nhân + dịch vụ + thời điểm"] --> B["Thu fact pattern và nguồn chứng cứ"]
-    B --> C["Tìm văn bản chính thức, phiên bản có hiệu lực"]
-    C --> D["Xác định định nghĩa, điều kiện kích hoạt, loại trừ"]
-    D --> E{"Fact có đủ để đối chiếu?"}
-    E -->|Không| F["UNDETERMINED: owner và evidence request"]
-    E -->|Có| G{"Có đáp ứng điều kiện áp dụng?"}
-    G -->|Không| H["NOT_APPLICABLE + lý do và chứng cứ"]
-    G -->|Có điều kiện chưa phát sinh| I["CONDITIONAL + trigger phải theo dõi"]
-    G -->|Có| J["APPLICABLE + điều khoản, phạm vi và hiệu lực"]
-    J --> K["Tách obligation và map control owner"]
-    K --> L["Test và lưu bằng chứng tuân thủ"]
-    H --> M["Review theo thời gian / thay đổi"]
+    A["Select entity + service + timestamp"] --> B["Gather fact pattern and evidence sources"]
+    B --> C["Locate official text, effective version"]
+    C --> D["Identify definitions, triggers, exclusions"]
+    D --> E{"Facts sufficient to reconcile?"}
+    E -->|No| F["UNDETERMINED: owner and evidence request"]
+    E -->|Yes| G{"Applicability conditions met?"}
+    G -->|No| H["NOT_APPLICABLE + rationale and evidence"]
+    G -->|Condition not yet triggered| I["CONDITIONAL + trigger to monitor"]
+    G -->|Yes| J["APPLICABLE + clauses, scope, and effective date"]
+    J --> K["Decompose obligations and map control owners"]
+    K --> L["Test and store compliance evidence"]
+    H --> M["Review over time / changes"]
     I --> M
     F --> M
     L --> M
 ```
 
-### Quy trình tám bước
+### Eight-step workflow
 
-1. **Định danh phạm vi:** pháp nhân, đơn vị kinh doanh, hệ thống, hoạt động, loại dữ liệu, nơi vận hành, ngày đánh giá.
-2. **Xác định nguồn quy phạm có thẩm quyền:** tên văn bản, cơ quan ban hành, phiên bản, ngày hiệu lực, điều khoản liên quan, văn bản sửa đổi/hướng dẫn.
-3. **Tách điều kiện áp dụng:** khái niệm định nghĩa, ngành, vai trò, ngưỡng, mục đích, đối tượng, khu vực và ngoại lệ.
-4. **Thu bằng chứng thực tế:** inventory, data map, contract, license, role, customer/processing context; kiểm tra chất lượng nguồn.
-5. **Đối chiếu từng điều kiện:** xác nhận đạt/không đạt/chưa biết kèm căn cứ; không suy từ một điều kiện đơn lẻ nếu luật yêu cầu nhiều điều kiện.
-6. **Kết luận applicability:** APPLICABLE, NOT_APPLICABLE, CONDITIONAL hoặc UNDETERMINED; ghi version và người review.
-7. **Map obligations nếu áp dụng:** control, owner, security requirements, bằng chứng, tần suất và điều kiện thông báo.
-8. **Theo dõi thay đổi và tái đánh giá:** luật sửa, điều kiện kinh doanh đổi, dữ liệu/khách hàng thay đổi hoặc xuất hiện subprocessor mới.
+1. **Identify scope:** legal entity, business unit, system, activity, data type, operating location, assessment date.
+2. **Identify authoritative regulatory sources:** instrument name, issuing body, version, effective date, relevant clauses, amendments/guidance.
+3. **Extract applicability conditions:** defined terms, sector, role, thresholds, purpose, subjects, region, and exceptions.
+4. **Collect factual evidence:** inventory, data map, contracts, licenses, roles, customer/processing context; verify source quality.
+5. **Reconcile each condition:** confirm met/unmet/unknown with basis; do not infer from a single condition if law requires multiple cumulative conditions.
+6. **Conclude applicability:** `APPLICABLE`, `NOT_APPLICABLE`, `CONDITIONAL`, or `UNDETERMINED`; record version and reviewer.
+7. **Map obligations if applicable:** controls, owners, security requirements, evidence, cadence, and notification conditions.
+8. **Monitor changes and reassess:** amended laws, shifted business conditions, changed data/customers, or newly added subprocessors.
 
-**Điểm dừng quan trọng:** một tài liệu chưa đầy đủ không cho phép chuyển từ UNDETERMINED thành NOT_APPLICABLE. Với nghĩa vụ quan trọng, Legal/Compliance cần quyết định cách xử lý tạm thời trong khi bổ sung dữ liệu.
+**Critical stopping point:** incomplete documentation must not allow transitioning `UNDETERMINED` to `NOT_APPLICABLE`. For high-stakes obligations, Legal/Compliance must decide interim treatment while gathering missing facts.
 
-## 7. Quản trị nguồn pháp lý và tính hiệu lực theo thời gian
+## 7. Governing legal sources and validity over time
 
-Một **regulatory inventory** thiếu bản hiệu lực có thể gây sai kết luận dù nội dung đã đúng ở một thời điểm trước đây.
+A **regulatory inventory** lacking effective versions can yield false conclusions even if content was accurate at an earlier time.
 
-### Metadata tối thiểu của một nguồn
+### Minimum metadata for a source
 
-| Thuộc tính | Tại sao quan trọng? |
-| --- | --- |
-| Instrument ID / title | Định danh không nhầm với tên gọi không chính thức |
-| Issuing authority / jurisdiction | Xác nhận nguồn thẩm quyền |
-| Official source URL/reference | Cho reviewer kiểm tra lại văn bản |
-| Publication date / effective date | Phân biệt ngày ban hành và ngày áp dụng |
-| Amendment / consolidation version | Xác định điều khoản bị sửa, thay thế hoặc bãi bỏ |
-| Transition / grandfathering provisions | Kiểm tra cơ chế chuyển tiếp nếu có |
-| Language / controlling text | Nhận diện bản dịch tham khảo so với văn bản có giá trị pháp lý |
-| Interpretation/guidance | Ghi nguồn giải thích và độ ràng buộc |
-| Last legal review / reviewer | Biết kết luận còn được duy trì đến đâu |
-| Next review trigger | Đặt hành động khi văn bản hoặc hoạt động thay đổi |
+| Attribute | Why It Matters |
+|---|---|
+| Instrument ID / title | Identify precisely without confusing informal names. |
+| Issuing authority / jurisdiction | Confirm authoritative source. |
+| Official source URL/reference | Let reviewers re-check the text. |
+| Publication date / effective date | Distinguish issuance date from effective date. |
+| Amendment / consolidation version | Identify amended, replaced, or repealed clauses. |
+| Transition / grandfathering provisions | Check transitional mechanisms if any. |
+| Language / controlling text | Distinguish reference translations from legally authoritative texts. |
+| Interpretation/guidance | Record interpretive sources and binding force. |
+| Last legal review / reviewer | Know how current the maintained conclusion is. |
+| Next review trigger | Set actions when text or operations change. |
 
-Cần ưu tiên văn bản từ **cơ sở dữ liệu pháp luật chính thức, công báo, cơ quan quản lý hoặc cổng thông tin có thẩm quyền**. Bài blog, tóm tắt của vendor và checklist từ bên thứ ba hữu ích để định hướng nhưng không thay thế nguồn pháp lý chính thức.
+Prioritize texts from **official legal databases, gazettes, regulators, or authoritative portals**. Blog posts, vendor summaries, and third-party checklists help orientate, yet never replace official legal sources.
 
-### Ngày công bố khác ngày có hiệu lực
+### Publication date differs from effective date
 
-Một văn bản có thể được ban hành vào thời điểm X nhưng hiệu lực ở thời điểm Y; một nghĩa vụ trong văn bản có thể được chuyển tiếp đến Z. Khi review kỳ 2026, không thể dùng ngẫu nhiên phiên bản hợp nhất hiện tại để đánh giá hành vi của kỳ trước nếu quy định có thay đổi theo thời gian. Cần lưu **effective interval** và phân biệt kiểm tra hồi tố với tình trạng hiện tại.
+An instrument may be issued at time X yet take effect at time Y; an obligation within it may have a transition period until Z. When reviewing a 2026 period, do not casually apply today's consolidated version to judge prior-period behavior if regulations changed over time. Store **effective intervals** and separate retrospective checks from current state.
 
-**Không tự suy luận thứ bậc áp dụng hoặc quy tắc ưu tiên luật của các quốc gia**. Nếu hai quy định có vẻ mâu thuẫn, cần Legal đánh giá xung đột pháp luật, điều kiện ngoại lệ và đường xử lý hợp lệ; đội kỹ thuật không tự “chọn luật dễ làm hơn”.
+**Do not infer legal hierarchy or conflict-of-laws precedence rules across countries.** If two rules appear to conflict, Legal must assess conflicts of laws, exceptions, and valid resolution paths; engineering must never "pick the easier law."
 
-## 8. Applicable regulation register: sổ xác định phạm vi
+## 8. Applicable regulation register: the scoping ledger
 
-Một danh mục chỉ chứa tên các văn bản như “GDPR, quy định nội địa, tiêu chuẩn ngành” không đủ. Cần một bản ghi theo **pháp nhân–dịch vụ–hoạt động–văn bản/điều khoản** với quyết định có căn cứ.
+A list containing only regulation names like "GDPR, local laws, industry standards" is insufficient. Records must be keyed by **legal entity–service–activity–instrument/clause** with justified decisions.
 
-### Các trường được khuyến nghị
+### Recommended fields
 
-| Nhóm | Trường mẫu | Ý nghĩa |
-| --- | --- | --- |
-| Định danh | `applicability_id`, `legal_entity_id`, `service_id` | Khóa liên kết chính xác |
-| Đối tượng | `activity_id`, `data_categories`, `processing_role` | Điều kiện thực tế |
-| Nguồn pháp lý | `instrument_id`, `provision_ref`, `source_version` | Truy vết điều khoản và kỳ hiệu lực |
-| Khu vực | `jurisdiction`, `geographical_scope` | Ranh giới có thể áp dụng |
-| Điều kiện | `applicability_tests`, `exclusions` | Cấu trúc lập luận |
-| Kết luận | `status`, `rationale`, `confidence` | APPLICABLE / N/A / CONDITIONAL / UNDETERMINED |
-| Bằng chứng | `fact_evidence_refs`, `legal_source_refs` | Kiểm toán lại quyết định |
-| Trách nhiệm | `legal_reviewer`, `business_owner`, `approved_by` | Ai xác minh và phê duyệt |
-| Thời gian | `assessed_at`, `effective_from`, `next_review_at` | Độ mới và mốc pháp lý |
-| Thay đổi | `trigger_conditions`, `supersedes`, `change_ticket` | Tái đánh giá khi phạm vi thay đổi |
+| Group | Sample Fields | Meaning |
+|---|---|---|
+| Identification | `applicability_id`, `legal_entity_id`, `service_id` | Precise join keys. |
+| Target | `activity_id`, `data_categories`, `processing_role` | Real-world conditions. |
+| Legal source | `instrument_id`, `provision_ref`, `source_version` | Trace clauses and effective periods. |
+| Region | `jurisdiction`, `geographical_scope` | Potentially applicable boundaries. |
+| Conditions | `applicability_tests`, `exclusions` | Structured reasoning. |
+| Conclusion | `status`, `rationale`, `confidence` | `APPLICABLE / N/A / CONDITIONAL / UNDETERMINED`. |
+| Evidence | `fact_evidence_refs`, `legal_source_refs` | Re-audit the decision. |
+| Accountability | `legal_reviewer`, `business_owner`, `approved_by` | Who verified and approved. |
+| Timing | `assessed_at`, `effective_from`, `next_review_at` | Freshness and legal milestones. |
+| Changes | `trigger_conditions`, `supersedes`, `change_ticket` | Reassess when scope changes. |
 
-**Khóa theo pháp nhân–dịch vụ–hoạt động** rất quan trọng. Một công ty có thể cung cấp SaaS tư vấn và đồng thời cung cấp dịch vụ thanh toán; nghĩa vụ của hai hoạt động không nhất thiết giống nhau. Tổ chức cũng có thể vừa là bên kiểm soát dữ liệu cho hoạt động nội bộ, vừa là bên xử lý dữ liệu theo yêu cầu khách hàng cho một dịch vụ khác.
+**Keying by legal entity–service–activity** is vital. One company may offer advisory SaaS while also offering payment services; obligations for the two activities need not match. An organization can simultaneously be a data controller for internal operations and a data processor on behalf of customers for another service.
 
-## 9. Trạng thái quyết định applicability và cách diễn giải
+## 9. Applicability decision statuses and interpretation
 
-| Trạng thái | Khi dùng | Ví dụ |
-| --- | --- | --- |
-| **APPLICABLE** | Điều kiện ràng buộc đã được đối chiếu đầy đủ với fact pattern và nguồn hiện hành | Một nghĩa vụ được xác nhận cho hoạt động P của E |
-| **NOT_APPLICABLE** | Có bằng chứng và lập luận rằng điều kiện áp dụng không đạt trong phạm vi đánh giá | Quy định dành cho hoạt động có giấy phép X, còn E không thực hiện hoạt động thuộc phạm vi đó |
-| **CONDITIONAL** | Nghĩa vụ sẽ kích hoạt nếu điều kiện xác định xảy ra hoặc thay đổi | Mở sản phẩm sang nhóm khách hàng/khu vực được quy định |
-| **UNDETERMINED** | Chưa có đủ fact, nguồn pháp lý hoặc review để xác nhận | Chưa rõ subprocessor thực sự truy cập loại dữ liệu nào |
-| **EXEMPTION_CONFIRMED** | Có căn cứ rằng ngoại lệ pháp lý hợp lệ áp dụng cho phạm vi cụ thể | Đã được Legal kiểm tra điều kiện và giới hạn ngoại lệ |
+| Status | When to Use | Example |
+|---|---|---|
+| **APPLICABLE** | Binding conditions fully reconciled against fact pattern and current source. | Obligation confirmed for activity P of entity E. |
+| **NOT_APPLICABLE** | Evidence and reasoning show applicability conditions are not met in assessment scope. | Rule targets licensed activity X, while E performs no in-scope activity. |
+| **CONDITIONAL** | Obligation triggers if defined condition occurs or changes. | Expanding product to a regulated customer group/region. |
+| **UNDETERMINED** | Insufficient facts, legal sources, or review to confirm. | Unclear what data types a subprocessor actually accesses. |
+| **EXEMPTION_CONFIRMED** | Substantiated basis that a valid statutory exemption applies to specific scope. | Legal verified conditions and boundaries of exemption. |
 
-Không được dùng **EXEMPTION_CONFIRMED** như “được miễn hết mọi nghĩa vụ” nếu ngoại lệ chỉ áp dụng một điều khoản hoặc một tập đối tượng. Nên lưu **nguồn và phạm vi ngoại lệ** ở cấp provision.
+Do not treat **EXEMPTION_CONFIRMED** as "exempt from all obligations" if the exemption applies only to one clause or subset of targets. Store **source and scope of exemption** at the provision level.
 
-**CONDITIONAL** không phải tình trạng “có thể tùy thích thực hiện”. Nó phải gắn trigger quan sát được và người chịu trách nhiệm; nếu trigger đã xảy ra, trạng thái cần được đánh giá lại thành APPLICABLE hoặc trạng thái thích hợp khác.
+**CONDITIONAL** is not "optional to implement." It must bind to an observable trigger and an accountable owner; once the trigger occurs, the status must be reassessed to `APPLICABLE` or another appropriate status.
 
-Đối với chương trình audit có thể ánh xạ các trạng thái này sang một workflow có **HOLD_FOR_LEGAL_REVIEW** khi còn UNDETERMINED ở rủi ro cao; không tự phát hành kết luận compliance lúc chưa có cơ sở.
+Audit programs can map these statuses to a workflow featuring **HOLD_FOR_LEGAL_REVIEW** when high-risk items remain `UNDETERMINED`; never issue compliance conclusions without basis.
 
-## 10. Từ quy định áp dụng đến nghĩa vụ có thể kiểm tra
+## 10. From applicable regulation to testable obligations
 
-Văn bản pháp lý thường mô tả một nghĩa vụ ở mức kết quả hoặc quy trình; đội assurance cần **decompose** thành yêu cầu có thể thu thập bằng chứng, nhưng không thay thế ý nghĩa pháp lý bằng diễn giải kỹ thuật tùy tiện.
+Legal texts often describe an obligation at an outcome or process level; assurance teams must **decompose** it into collectable evidence requirements without arbitrarily replacing legal meaning with improvised technical interpretations.
 
-### Các bước bóc tách nghĩa vụ
+### Steps to decompose obligations
 
-1. **Chỉ rõ provision:** định danh điều khoản, đoạn, mục, phiên bản và ngày hiệu lực.
-2. **Nhận diện subject:** bên nào phải thực hiện và trong vai trò nào.
-3. **Nhận diện action/constraint:** phải làm, cấm làm, cho phép khi có điều kiện hay phải báo cáo.
-4. **Xác định scope:** loại dữ liệu, tài sản, hoạt động và người nhận liên quan.
-5. **Xác định trigger/time:** khi nào phát sinh, có deadline hay chu kỳ kiểm tra không.
-6. **Kiểm tra exceptions/qualifiers:** các điều kiện và ngoại lệ làm thay đổi nghĩa vụ.
-7. **Chọn controls:** policies, procedures và technical mechanisms đáp ứng nghĩa vụ.
-8. **Chọn evidence/test:** làm thế nào chứng minh control đã vận hành trong phạm vi và kỳ cần thiết.
-9. **Review với Legal/Compliance:** xác nhận mapping kỹ thuật không bóp méo nội dung pháp lý.
+1. **Specify provision:** identify clause, paragraph, section, version, and effective date.
+2. **Identify subject:** which party must perform and in what role.
+3. **Identify action/constraint:** must do, prohibited from doing, conditionally permitted, or must report.
+4. **Determine scope:** relevant data types, assets, activities, and recipients.
+5. **Determine trigger/timing:** when it arises, any deadlines or check cycles.
+6. **Check exceptions/qualifiers:** conditions and exemptions altering the obligation.
+7. **Select controls:** policies, procedures, and technical mechanisms fulfilling the obligation.
+8. **Select evidence/tests:** how to prove the control operated within required scope and period.
+9. **Review with Legal/Compliance:** confirm technical mapping does not distort legal substance.
 
-Một nghĩa vụ có thể được đáp ứng bởi **nhiều controls**, và một control có thể hỗ trợ **nhiều nghĩa vụ**. Quan hệ many-to-many này nên được mô hình hóa rõ, không nhân bản mọi tài liệu rồi làm khó việc cập nhật.
+One obligation can be met by **multiple controls**, and one control can support **multiple obligations**. Model this many-to-many relationship explicitly rather than duplicating whole documents and complicating updates.
 
-### Ma trận regulation–obligation–control–evidence
+### Regulation–obligation–control–evidence matrix
 
-| Provision giả định | Nghĩa vụ được diễn giải | Control | Test/evidence |
-| --- | --- | --- | --- |
-| REG-A `P-01` | Chỉ người được phép truy cập dữ liệu theo vai trò | IAM least privilege, MFA, review | Effective permission readback, negative access test, approval log |
-| REG-A `P-02` | Truy vết thao tác với dữ liệu thuộc phạm vi | Audit logging và retention | Source-to-sink event test, log integrity, retrieval |
-| REG-B `Q-03` | Có quy trình phối hợp/thông báo khi điều kiện cụ thể xảy ra | Incident escalation và notification workflow | Trigger record, legal assessment, draft/approval, delivery receipts |
-| REG-C `R-04` | Duy trì khả năng phục hồi theo tiêu chí đã xác định | Backup, DR, BIA-driven recovery | Restore evidence, RTO/RPO, business acceptance |
-| REG-D `S-05` | Quản trị bên xử lý phụ được phép | Vendor/subprocessor controls | DPA, subprocessor list, change review và monitoring |
+| Hypothetical Provision | Interpreted Obligation | Control | Test/Evidence |
+|---|---|---|---|
+| REG-A `P-01` | Only authorized persons access data per role | IAM least privilege, MFA, review | Effective permission readback, negative access test, approval log. |
+| REG-A `P-02` | Trace operations on in-scope data | Audit logging and retention | Source-to-sink event test, log integrity, retrieval. |
+| REG-B `Q-03` | Coordination/notification workflow when defined conditions occur | Incident escalation and notification workflow | Trigger record, legal assessment, draft/approval, delivery receipts. |
+| REG-C `R-04` | Maintain resilience per defined criteria | Backup, DR, BIA-driven recovery | Restore evidence, RTO/RPO, business acceptance. |
+| REG-D `S-05` | Govern authorized subprocessors | Vendor/subprocessor controls | DPA, subprocessor list, change review, and monitoring. |
 
-**REG-A/B/C/D là mã văn bản giả định**, không phải tên luật thật. Bảng minh họa mô hình hóa chứng cứ; khi dùng trong doanh nghiệp phải thay bằng điều khoản pháp luật thật đã được xác nhận hiệu lực và diễn giải đúng.
+**REG-A/B/C/D are hypothetical instrument codes**, not real law names. The table illustrates evidence modeling; in enterprise practice, replace them with real laws confirmed effective and properly interpreted.
 
-## 11. Ví dụ: một yêu cầu pháp lý có nhiều control owners
+## 11. Example: one legal requirement with multiple control owners
 
-Giả sử một quy định áp dụng yêu cầu tổ chức bảo đảm các hoạt động truy cập dữ liệu nhạy cảm được kiểm soát và có thể kiểm tra được. Việc đáp ứng có thể đòi hỏi:
+Suppose an applicable regulation requires the organization to ensure activities accessing sensitive data are controlled and auditable. Fulfillment may require:
 
-- **Data Owner:** phân loại dữ liệu và xác định nhóm principal được phép.
-- **IAM Team:** cấu hình quyền tối thiểu, MFA/SSO và lifecycle người dùng.
-- **Platform/Cloud:** bảo vệ network paths, workload identities và cấu hình log sources.
-- **Security Monitoring:** kiểm tra log delivery, detection, retention theo baseline.
-- **GRC/Assurance:** thực hiện sampling, đối chiếu log, kiểm tra quyền và tổng hợp bằng chứng.
-- **Legal/Compliance:** xác nhận control set phản ánh nghĩa vụ cụ thể và phạm vi được duyệt.
+- **Data Owner:** classify data and define authorized principal groups.
+- **IAM Team:** configure least privilege, MFA/SSO, and user lifecycle.
+- **Platform/Cloud:** secure network paths, workload identities, and configure log sources.
+- **Security Monitoring:** verify log delivery, detection, and retention per baseline.
+- **GRC/Assurance:** run sampling, reconcile logs, check permissions, and compile evidence.
+- **Legal/Compliance:** confirm the control set reflects specific obligations and approved scope.
 
-Nếu một cloud account production không bật audit hoặc một nhóm privileged account chưa được kiểm tra quyền, kết luận có thể là **FAIL** của control vận hành hoặc **UNKNOWN** của một nghĩa vụ nếu chưa đủ bằng chứng điều kiện liên quan. Không được tự suy ra mọi nghĩa vụ pháp lý đều bị vi phạm khi mới có một telemetry gap; ngược lại, không thể kết luận đạt nghĩa vụ nếu những control cần thiết chưa được kiểm tra.
+If one production cloud account lacks auditing or one privileged group has not undergone access review, the outcome may be **FAIL** on operational control or **UNKNOWN** for an obligation lacking sufficient condition evidence. Do not automatically conclude every legal obligation is violated from a single telemetry gap; conversely, never conclude an obligation is met if required controls remain untested.
 
-## 12. Những trường hợp hay làm thay đổi applicability
+## 12. Common scenarios that change applicability
 
-### 12.1. Mở rộng thị trường
+### 12.1. Market expansion
 
-Dịch vụ bắt đầu phục vụ thị trường mới, cung cấp tính năng cho người dùng ở khu vực khác hoặc mở pháp nhân địa phương. Cần xem lại **điều kiện cung cấp dịch vụ, mối liên hệ lãnh thổ, luật chuyên ngành, nghĩa vụ dữ liệu, thương mại và khách hàng**.
+A service begins serving new markets, offering features to users in other regions, or opening local entities. Review **service delivery conditions, territorial nexus, sector laws, data obligations, commercial terms, and customers**.
 
-### 12.2. Thay đổi mục đích xử lý dữ liệu
+### 12.2. Changing data processing purpose
 
-Một hệ thống chăm sóc khách hàng bắt đầu dùng hội thoại để phân tích hoặc huấn luyện tính năng AI. Đây là thay đổi processing purpose và có thể làm phát sinh nghĩa vụ hoặc đánh giá riêng; không thể dựa vào data map của kỳ trước.
+A customer-support system starts using conversations for analytics or training AI features. This alters processing purpose and may trigger new obligations or dedicated assessments; one cannot rely on last period's data map.
 
-### 12.3. Thêm third party hoặc subprocessor
+### 12.3. Adding third parties or subprocessors
 
-Subprocessor mới có thể thay vùng xử lý, quyền truy cập, thời hạn lưu hoặc luồng chuyển dữ liệu. Cần cập nhật contract/DPA, responsibility matrix, data flow và điều kiện pháp lý liên quan.
+A new subprocessor may alter processing regions, access rights, retention periods, or data transfer flows. Update contracts/DPAs, responsibility matrices, data flows, and relevant legal conditions.
 
-### 12.4. Thay đổi loại hình dịch vụ hoặc giấy phép
+### 12.4. Changing service type or licensing
 
-Một nền tảng từ cung cấp phần mềm thuần túy chuyển sang cung cấp chức năng tài chính, y tế, viễn thông hoặc dịch vụ được quản lý đặc thù. Không mặc định chỉ cần áp cùng bộ control của SaaS ban đầu.
+A platform shifts from pure software delivery to offering financial, healthcare, telecommunications, or specifically regulated functions. Do not assume the initial SaaS control set suffices.
 
-### 12.5. M&A, tách pháp nhân, chuyển sở hữu
+### 12.5. M&A, entity split, ownership transfer
 
-Nghĩa vụ gắn đúng pháp nhân/đối tượng có thể thay đổi; phải đánh giá ảnh hưởng tới hợp đồng, nơi lưu dữ liệu, thẩm quyền và trách nhiệm của bên tham gia.
+Obligations bound to specific legal entities/subjects may shift; assess impacts on contracts, data storage locations, authorities, and participating party responsibilities.
 
-### 12.6. Văn bản pháp luật sửa đổi hoặc chuyển tiếp
+### 12.6. Regulatory amendment or transition
 
-Thay đổi định nghĩa, ngưỡng, thời hạn, nghĩa vụ báo cáo hoặc ngày có hiệu lực có thể khiến hồ sơ cũ lỗi thời ngay cả khi hệ thống kỹ thuật không thay đổi.
+Changes to definitions, thresholds, deadlines, reporting obligations, or effective dates can render old records obsolete even when technical systems did not change.
 
-## 13. Case study 1: SaaS ở Việt Nam phục vụ khách hàng nhiều khu vực
+## 13. Case study 1: SaaS in Vietnam serving customers across multiple regions
 
-### Bối cảnh
+### Context
 
-Công ty giả định **LotusCloud** đăng ký tại Việt Nam, cung cấp nền tảng hỗ trợ khách hàng (SaaS), dùng hạ tầng cloud và một số nhà cung cấp phụ. Sản phẩm hiện có:
+Hypothetical company **LotusCloud**, registered in Vietnam, provides a customer-support SaaS platform using cloud infrastructure and several sub-vendors. Currently:
 
-- Khách hàng doanh nghiệp ở Việt Nam và một số nước khác.
-- Tenant có thể lưu nội dung trao đổi với người dùng cuối, đôi khi có dữ liệu cá nhân.
-- Đội hỗ trợ vận hành từ nhiều địa điểm; một vendor phụ cung cấp xử lý email.
-- Công ty đang cân nhắc chủ động tiếp thị cho tổ chức tại Liên minh châu Âu (EU) và thêm tính năng phân tích hành vi người dùng.
+- Enterprise customers in Vietnam and several other countries.
+- Tenants may store end-user interactions, sometimes containing personal data.
+- Support teams operate from multiple locations; a sub-vendor provides email processing.
+- The company is considering actively marketing to organizations in the European Union (EU) and adding user-behavior analytics features.
 
-Tình huống này **không đủ để tự kết luận** một quy định EU cụ thể có áp dụng. Cần kiểm tra văn bản, các yếu tố về **establishment**, việc cung cấp hàng hóa/dịch vụ cho đối tượng được xác định, hoạt động monitoring behavior nếu có, vai trò trong xử lý dữ liệu và các điều kiện khác của khuôn khổ liên quan.
+This situation **is insufficient to self-conclude** whether a specific EU regulation applies. One must inspect the legal text, factors of **establishment**, offering of goods/services to identified subjects, behavior monitoring activities if any, data processing roles, and other criteria of relevant frameworks.
 
-### Những câu hỏi cần xác minh
+### Questions to verify
 
-| Nhóm | Câu hỏi | Bằng chứng |
-| --- | --- | --- |
-| Pháp nhân | Bên ký hợp đồng và vận hành thực tế là ai? | Corporate registry, contract |
-| Đối tượng dịch vụ | SaaS chỉ cung cấp B2B hay trực tiếp phục vụ người dùng cuối? | Product terms, customer journeys |
-| Phạm vi địa lý | Dịch vụ có chủ động hướng tới thị trường/đối tượng trong vùng được điều chỉnh không? | Marketing, localization, pricing, sales channel, hợp đồng |
-| Hoạt động theo dõi | Có theo dõi hành vi thuộc định nghĩa pháp lý cần xét không? | Product analytics design, data events, consent/config |
-| Vai trò dữ liệu | Công ty quyết định mục đích xử lý nào và xử lý thay khách hàng phần nào? | DPA, data flow, processing purposes |
-| Dữ liệu | Loại thông tin và nơi lưu, remote support, backup, subprocessor? | Data inventory, provider config |
-| Thời gian | Feature và hợp đồng có hiệu lực từ khi nào; thay đổi từ kỳ trước? | Release log, change approvals |
-| Nguồn pháp lý | Văn bản, điều khoản, phiên bản và hướng dẫn có thẩm quyền nào liên quan? | Official source references và legal review |
+| Group | Question | Evidence |
+|---|---|---|
+| Legal entity | Who signs contracts and operates in practice? | Corporate registry, contracts. |
+| Service audience | Is SaaS strictly B2B or directly serving end users? | Product terms, customer journeys. |
+| Geographic scope | Does the service actively target markets/subjects in regulated territories? | Marketing, localization, pricing, sales channels, contracts. |
+| Monitoring activity | Is there behavioral monitoring meeting legal definitions under review? | Product analytics design, data events, consent/config. |
+| Data role | For which purposes does the company decide, and which does it process on customers' behalf? | DPA, data flow, processing purposes. |
+| Data | Information types and storage locations, remote support, backups, subprocessors? | Data inventory, provider config. |
+| Timing | When did features and contracts take effect; changes since last period? | Release logs, change approvals. |
+| Legal source | Which official instruments, clauses, versions, and authoritative guidance apply? | Official source references and legal review. |
 
-### Kết luận minh họa
+### Illustrative conclusions
 
-- **Quy định dữ liệu áp dụng tại Việt Nam:** cần xem xét theo hoạt động và điều kiện cụ thể trong **hệ thống pháp luật Việt Nam hiện hành**; không tuyên bố “mọi SaaS đều thuộc tất cả điều khoản” mà không phân tích.
-- **Khung GDPR của EU:** có thể cần đánh giá điều kiện **phạm vi lãnh thổ và loại hoạt động** theo Điều 3, cùng vai trò xử lý và các nghĩa vụ cụ thể. Chỉ biết có người dùng ở EU hoặc có server EU không đủ để suy ra toàn bộ nghĩa vụ áp dụng; cũng không được loại trừ chỉ vì công ty không đặt trụ sở ở EU.
-- **Hợp đồng khách hàng:** DPA, bảo mật, hỗ trợ audit và notification có thể ràng buộc riêng dù một điều khoản pháp luật cụ thể chưa được xác định là áp dụng trực tiếp.
-- **Tính năng phân tích hành vi mới:** là **trigger reassessment**, không tự động một câu trả lời đúng/sai cho mọi quy định.
+- **Data regulations applicable in Vietnam:** must be evaluated per specific activities and conditions under **current Vietnamese law**; do not claim "all SaaS fall under all clauses" without analysis.
+- **EU GDPR framework:** may require evaluating **territorial scope and activity conditions** under Article 3, alongside processing roles and concrete obligations. Merely knowing there are EU users or EU servers is insufficient to deduce all obligations apply; nor may it be excluded simply because the company is not headquartered in the EU.
+- **Customer contracts:** DPAs, security clauses, audit support, and notifications may bind independently even if a specific statutory clause is not determined directly applicable.
+- **New behavioral analytics feature:** is a **reassessment trigger**, not an automatic yes/no answer for every regulation.
 
-**Điểm học:** applicability là một **lập luận pháp lý dựa trên fact pattern**, và fact pattern phải được kiểm tra bằng evidence do business, product, platform, privacy và Legal cùng cung cấp.
+**Key lesson:** applicability is a **legal argument grounded in a fact pattern**, and the fact pattern must be verified using evidence jointly supplied by business, product, platform, privacy, and Legal.
 
-## 14. Case study 2: Nhà cung cấp cloud, trách nhiệm chia sẻ và luật ngành
+## 14. Case study 2: Cloud providers, shared responsibility, and sector laws
 
-Một tổ chức tài chính giả định vận hành ứng dụng trên cloud. Nhà cung cấp có chứng nhận security quốc tế và công bố các báo cáo tuân thủ cho một số ngành. Chủ ứng dụng đề xuất đánh dấu toàn bộ quy định chuyên ngành là PASS dựa trên chứng nhận vendor.
+A hypothetical financial institution runs an application in the cloud. The provider holds international security certifications and publishes compliance reports for certain sectors. The application owner proposes marking all sector-specific regulations as PASS based on the vendor's certifications.
 
-Đây là kết luận không có cơ sở vì:
+This conclusion is unfounded because:
 
-1. **Applicability** phải được xác định đối với tổ chức tài chính, hoạt động, dịch vụ và giấy phép cụ thể, không dựa vào danh mục khách hàng của cloud vendor.
-2. Nếu quy định thực sự áp dụng, nhiều nghĩa vụ thuộc **trách nhiệm khách hàng**, chẳng hạn phân quyền trong tenant, data classification, incident response, kiểm soát thay đổi và báo cáo.
-3. Vendor evidence có **scope, thời kỳ và exclusions**; một chứng chỉ không nhất thiết bao phủ ứng dụng, dữ liệu hay cấu hình phía khách hàng.
-4. **Hợp đồng outsourcing, data processing và audit right** có thể bổ sung nghĩa vụ riêng và cần được đánh giá.
-5. Các nghĩa vụ báo cáo/sự cố có thể thuộc bên sử dụng dịch vụ, bên cung cấp hoặc cả hai theo các điều kiện khác nhau.
+1. **Applicability** must be determined for the financial institution, its specific activities, services, and licenses—not from the cloud vendor's customer roster.
+2. If the regulation actually applies, many obligations fall under **customer responsibility**, such as tenant access controls, data classification, incident response, change control, and reporting.
+3. Vendor evidence carries **scope, period, and exclusions**; a certificate does not automatically cover customer-side applications, data, or configurations.
+4. **Outsourcing, data processing, and audit-right contracts** may add separate obligations requiring evaluation.
+5. Reporting/incident obligations may rest with the service user, provider, or both under differing conditions.
 
-Ma trận trách nhiệm nên mô tả:
+A responsibility matrix should describe:
 
-| Nghĩa vụ giả định | Provider | Customer | Shared | Evidence |
-| --- | --- | --- | --- | --- |
-| Physical data center security | Primary | Review assurance | Có thể có | Báo cáo đúng scope |
-| Tenant identity và MFA | Cung cấp capability | Cấu hình và review | Có thể có | Tenant readback + access test |
-| Logging source và export | API/cơ chế nền tảng | Bật, route, retention theo yêu cầu | Có | Config + event source-to-sink |
-| Incident notification | Thông tin theo thỏa thuận | Đánh giá nghĩa vụ của mình | Có | Contract, notifications, decision records |
-| Backup/restore | Capability theo dịch vụ | Thiết kế mục tiêu và kiểm thử | Có | Restore test, RTO/RPO evidence |
+| Hypothetical Obligation | Provider | Customer | Shared | Evidence |
+|---|---|---|---|---|
+| Physical data center security | Primary | Review assurance | Possibly | Properly scoped report. |
+| Tenant identity and MFA | Supplies capability | Configures and reviews | Possibly | Tenant readback + access test. |
+| Logging sources and export | Platform API/mechanism | Enables, routes, retains per requirement | Yes | Config + event source-to-sink. |
+| Incident notification | Informs per agreement | Evaluates own obligations | Yes | Contract, notifications, decision records. |
+| Backup/restore | Service capability | Designs targets and tests | Yes | Restore tests, RTO/RPO evidence. |
 
-Đây là **ví dụ responsibility model**, không phải phân bổ trách nhiệm cố định của mọi sản phẩm cloud. Cần đọc chính xác tài liệu dịch vụ, hợp đồng và quy định được xác định là áp dụng.
+This is an **example responsibility model**, not a fixed allocation for all cloud products. Read exact service documentation, contracts, and regulations determined applicable.
 
-## 15. Privacy và dữ liệu xuyên biên giới: vì sao cần phân tích theo hoạt động
+## 15. Privacy and cross-border data: why activity-based analysis is needed
 
-Đối với dữ liệu cá nhân, nhiều hệ thống pháp luật phân biệt **vai trò, loại dữ liệu, đối tượng, mục đích và luồng xử lý**. Cách tiếp cận “có mã hóa AES nên đã tuân thủ toàn bộ luật dữ liệu” bỏ qua phần lớn yêu cầu phi kỹ thuật.
+For personal data, many legal regimes distinguish **roles, data classes, subjects, purposes, and processing flows**. The approach "we use AES encryption so we comply with all data laws" skips most non-technical requirements.
 
 ### Data processing activity record
 
-Mỗi hoạt động nên có:
+Each activity should record:
 
-- Mục đích và mô tả nghiệp vụ.
-- Legal entity và các vai trò theo luật áp dụng.
-- Nguồn, loại dữ liệu và nhóm đối tượng liên quan.
-- Data flow: thu thập, truy cập từ xa, hosting, backup, subprocessor và nơi nhận.
-- Cơ chế quản lý yêu cầu của chủ thể dữ liệu nếu nghĩa vụ tương ứng áp dụng.
-- Cơ sở/quyền xử lý, retention, xóa, giới hạn mục đích theo điều khoản liên quan.
+- Business purpose and description.
+- Legal entity and roles per applicable law.
+- Sources, data types, and affected subject groups.
+- Data flow: collection, remote access, hosting, backup, subprocessors, and recipients.
+- Mechanism for handling data subject requests if corresponding obligations apply.
+- Processing basis/authority, retention, deletion, and purpose limitation per relevant clauses.
 - Security controls: encryption, IAM, logging, DLP, key management, incident response.
-- Evidence và kết quả review, kể cả trường hợp còn UNDETERMINED.
+- Evidence and review results, including items still `UNDETERMINED`.
 
-Không được mặc định một bản DPA có hiệu lực đủ cho mọi luồng dữ liệu mới. Nếu sản phẩm thêm AI analytics, liên kết dữ liệu giữa nhiều mục đích hoặc thuê subprocessor mới, cần review lại điều kiện áp dụng và cơ chế bảo vệ tương ứng.
+Do not assume an effective DPA suffices for every new data flow. If the product adds AI analytics, links data across purposes, or hires a new subprocessor, re-review applicability conditions and corresponding safeguards.
 
-### Residency khác transfer khác remote access
+### Residency differs from transfer differs from remote access
 
-- **Data residency:** vị trí lưu trữ và xử lý được xác định theo cấu hình/pháp lý.
-- **Cross-border transfer:** chuyển hoặc cho phép tiếp cận dữ liệu qua biên giới theo định nghĩa luật liên quan.
-- **Remote support/access:** truy cập từ xa của người/đơn vị khác có thể tạo ra câu hỏi về trách nhiệm và chuyển dữ liệu tùy quy định.
+- **Data residency:** storage and processing location defined by configuration/law.
+- **Cross-border transfer:** moving or permitting data access across borders per definitions in relevant law.
+- **Remote support/access:** remote access by personnel/entities elsewhere can raise responsibility and data-transfer questions depending on regulations.
 
-Một biến `storage_region=local` không chứng minh không có backup, replication, support access hoặc subprocessor ở nơi khác. Cần đọc data flow và operational access thực tế.
+A variable `storage_region=local` does not prove there are no backups, replication, support access, or subprocessors elsewhere. Inspect actual data flows and operational access.
 
-## 16. Incident reporting: xác định điều kiện và mốc thời gian chính xác
+## 16. Incident reporting: pinpointing exact conditions and timelines
 
-Nghĩa vụ thông báo sự cố có thể khác nhau giữa **quy định bảo vệ dữ liệu, quy định ngành, giấy phép, hợp đồng và cơ quan quản lý**. Không được gán một hạn chung cho mọi sự cố.
+Incident notification obligations can vary across **data protection laws, sector regulations, licenses, contracts, and regulators**. Never assign one universal deadline to all incidents.
 
-### Ma trận phân tích trigger
+### Trigger analysis matrix
 
-| Thuộc tính | Nội dung cần làm rõ | Bằng chứng |
-| --- | --- | --- |
-| Incident type | Loại sự kiện nào kích hoạt nghĩa vụ? | Incident classification và legal provision |
-| Entity/role | Bên nào phải gửi và theo vai trò nào? | Corporate/processing-role map |
-| Threshold | Điều kiện về loại dữ liệu, mức ảnh hưởng hoặc risk threshold? | Impact assessment, data inventory |
-| Clock start | Mốc nào bắt đầu thời hạn theo quy định? | Incident timeline, nguồn thời gian và legal review |
-| Recipient | Cơ quan, khách hàng hoặc đối tượng nào phải nhận? | Regulation/contract matrix |
-| Deadline | Thời hạn thật của nghĩa vụ cụ thể? | Điều khoản đúng phiên bản và ngày hiệu lực |
-| Content | Nội dung tối thiểu nào phải cung cấp? | Requirements checklist và approved template |
-| Updates | Có bổ sung/cải chính khi có dữ liệu mới không? | Notification log và version |
-| Evidence | Làm thế nào chứng minh đã gửi đúng? | Approval, transmission ID, receipt, nội dung bản gửi |
+| Attribute | Content to Clarify | Evidence |
+|---|---|---|
+| Incident type | Which event category triggers the obligation? | Incident classification and legal provision. |
+| Entity/role | Which party must send and in what role? | Corporate/processing-role map. |
+| Threshold | Conditions on data type, impact level, or risk threshold? | Impact assessment, data inventory. |
+| Clock start | Which milestone starts the statutory/contractual clock? | Incident timeline, time source, and legal review. |
+| Recipient | Which authority, customer, or subject must receive notice? | Regulation/contract matrix. |
+| Deadline | Real deadline of the specific obligation? | Exact clause version and effective date. |
+| Content | What minimum content must be provided? | Requirements checklist and approved template. |
+| Updates | Are supplements/corrections required as new data emerges? | Notification log and versions. |
+| Evidence | How to prove timely, accurate transmission? | Approval, transmission ID, receipt, sent payload. |
 
-**Ví dụ giả định:** quy định REG-X yêu cầu thông báo trong một khoảng thời gian do pháp luật xác định khi có sự cố thuộc loại Q; hợp đồng H yêu cầu thông báo cho khách hàng theo một trigger khác. Một incident có thể kích hoạt **cả hai**, một hoặc không cái nào. Legal/Compliance phải xác minh điều kiện, không tự động copy thời hạn từ một hệ thống sang hệ thống khác.
+**Hypothetical example:** regulation REG-X requires notification within a legally defined window upon a type-Q incident; contract H requires notifying the customer under a different trigger. An incident may trigger **both**, one, or neither. Legal/Compliance must verify conditions—never blindly copy deadlines from one regime to another.
 
-### Bằng chứng cần ghi trước khi biết toàn bộ nguyên nhân
+### Evidence to record before knowing full root cause
 
-Tổ chức có thể chưa biết root cause nhưng đã có căn cứ để mở đánh giá nghĩa vụ. Cần giữ **detectedAt**, **firstKnownImpact**, **declaredAt**, **notifiedAt**, trạng thái known/unknown và nguồn thời gian. Nếu nguồn log bị gián đoạn, ghi khoảng bất định thay vì tạo mốc chính xác giả tạo.
+The organization might not yet know root cause while already having grounds to open an obligation assessment. Preserve `detectedAt`, `firstKnownImpact`, `declaredAt`, `notifiedAt`, known/unknown status, and time sources. If a log source was interrupted, record the uncertainty window rather than fabricating false precision.
 
-## 17. Biến nghĩa vụ thành kiểm soát kỹ thuật có thể kiểm thử
+## 17. Turning obligations into testable technical controls
 
-Một obligation register hữu ích chỉ ra **control thiết kế**, **hoạt động thực tế** và **bằng chứng đã thu thập**, thay vì checklist kiểu “Có chính sách? Có”.
+A useful obligation register points to **control design**, **live operation**, and **collected evidence**, rather than a "Policy exists? Yes" checklist.
 
-### Ví dụ ánh xạ
+### Mapping examples
 
-| Nghĩa vụ giả định | Control | Cách kiểm thử | Bằng chứng |
-| --- | --- | --- | --- |
-| Hạn chế truy cập dữ liệu | RBAC/ABAC, MFA, least privilege | Thử principal được phép và không được phép; review effective permissions | Access policies, test IDs, approval records |
-| Theo dõi thao tác nhạy cảm | Audit logs + monitoring | Canary event nguồn–đích, truy xuất theo retention | Raw event reference, ingest log, retrieval |
-| Bảo vệ dữ liệu lưu/chuyển | Encryption, key governance | Readback cấu hình, TLS verification, key access test | Crypto config, key policy, rotation record |
-| Quản lý thay đổi | IaC review, approved release | Chọn mẫu deployment, đối chiếu approval vs actual state | PR, CI checks, change log |
-| Phục hồi dịch vụ/dữ liệu | Backup, DR, BIA | Restore và đo business RTO/RPO | Test run, recovered watermark, acceptance |
-| Kiểm soát bên xử lý dữ liệu | DPA và third-party assurance | Review phạm vi, subprocessor, incident, exit | Contracts, vendor evidence, reassessment |
-| Phản ứng sự cố | Incident plan, escalation | Tabletop và kiểm tra notification trigger | SITREP, decision log, approved messages |
+| Hypothetical Obligation | Control | How to Test | Evidence |
+|---|---|---|---|
+| Restrict data access | RBAC/ABAC, MFA, least privilege | Test permitted and unauthorized principals; review effective permissions | Access policies, test IDs, approval records. |
+| Track sensitive actions | Audit logs + monitoring | Source-to-sink canary event, query per retention | Raw event reference, ingest log, retrieval. |
+| Protect data at rest/transit | Encryption, key governance | Config readback, TLS verification, key access test | Crypto config, key policy, rotation record. |
+| Change management | IaC review, approved release | Sample deployments, reconcile approval vs. actual state | PRs, CI checks, change logs. |
+| Service/data recovery | Backup, DR, BIA | Restore and measure business RTO/RPO | Test run, recovered watermark, acceptance. |
+| Govern data processors | DPA and third-party assurance | Review scope, subprocessors, incidents, exit | Contracts, vendor evidence, reassessment. |
+| Incident response | Incident plan, escalation | Tabletop and verify notification triggers | SITREP, decision log, approved messages. |
 
-### Cẩn trọng với một control phục vụ nhiều quy định
+### Caution when one control serves multiple regulations
 
-Tổ chức có thể dùng một dịch vụ logging chung cho nhiều obligations. Nhưng khi đăng ký vào compliance register, phải xác định **data types, asset coverage, retention, integrity, truy cập và test period** cho từng yêu cầu. Không thể mặc định một hệ thống SIEM xanh chứng minh tất cả retention obligations đã đạt.
+An organization may share one logging service across multiple obligations. Yet when registering in the compliance register, specify **data types, asset coverage, retention, integrity, access, and test period** for each requirement. Do not assume a green SIEM proves all retention obligations are met.
 
-Tương tự, cùng một bộ chứng cứ của nhà cung cấp cloud có thể hỗ trợ nhiều quy định, nhưng cần kiểm tra **scope của nhà cung cấp và customer-side controls** mỗi lần tham chiếu.
+Similarly, one cloud provider evidence package can support multiple regulations, yet verify **provider scope and customer-side controls** each time it is referenced.
 
-## 18. Evidence quality: nguồn, phạm vi, độ mới và giới hạn
+## 18. Evidence quality: provenance, scope, freshness, and limitations
 
-Một kiểm toán có thể thất bại không phải vì chưa có chính sách, mà vì **không chứng minh được chính sách đã được thực hiện đúng đối tượng**.
+An audit can fail not for lacking a policy, but for **failing to prove the policy was enforced on the right targets**.
 
-### Chất lượng bằng chứng cần xét
+### Evidence quality checks
 
-1. **Provenance:** nguồn gốc văn bản/control log và người thu thập có rõ?
-2. **Scope:** bằng chứng bao phủ đúng entity, hoạt động, tài sản, dữ liệu, địa bàn?
-3. **Period:** có phù hợp ngày hiệu lực và kỳ đánh giá không?
-4. **Completeness:** có bỏ sót asset, branch, account, subprocessor, loại event?
-5. **Integrity:** dữ liệu có được bảo vệ khỏi sửa/xóa ngoài thẩm quyền không?
-6. **Reproducibility:** reviewer có thể tái hiện query, config readback hay quy trình test?
-7. **Freshness:** kết quả có còn hiệu lực sau thay đổi kiến trúc, dữ liệu hoặc luật?
-8. **Contradiction:** có nguồn nào cho kết quả khác, và đã điều tra chưa?
+1. **Provenance:** are source of documents/control logs and collector clear?
+2. **Scope:** does evidence cover the right entity, activity, asset, data, and region?
+3. **Period:** does it match effective dates and the assessment period?
+4. **Completeness:** were any assets, branches, accounts, subprocessors, or event types omitted?
+5. **Integrity:** is data protected against unauthorized tampering/deletion?
+6. **Reproducibility:** can a reviewer reproduce queries, config readbacks, or test procedures?
+7. **Freshness:** do results remain valid after architectural, data, or legal changes?
+8. **Contradiction:** does another source yield a different result, and was it investigated?
 
-### Ví dụ
+### Examples
 
-- Screenshot IAM của một account không chứng minh toàn bộ account production đáp ứng.
-- Một chứng chỉ ISO/IEC 27001 hết hạn hoặc scope không bao gồm service đang dùng không đủ cho claim.
-- Bản hợp đồng đã ký cho thấy cam kết; không chứng minh mọi điều khoản đã được vận hành.
-- Log không có event vi phạm không chứng minh control đạt nếu collector không hoạt động.
-- Kết quả scan pass không chứng minh phạm vi asset inventory đầy đủ.
+- An IAM screenshot of one account does not prove all production accounts comply.
+- An expired ISO/IEC 27001 certificate or one excluding the service in use is insufficient for a claim.
+- A signed contract shows a commitment; it does not prove every clause operated.
+- Logs with zero violation events do not prove a control passes if the collector was down.
+- Passing scan results do not prove the asset inventory scope is complete.
 
-Cần dùng các bằng chứng **độc lập hoặc bổ sung** khi khả thi, đặc biệt với control rủi ro cao.
+Use **independent or corroborating evidence** wherever feasible, especially for high-risk controls.
 
-## 19. Trạng thái assurance: đừng gộp pháp lý và kỹ thuật
+## 19. Assurance statuses: do not merge legal and technical layers
 
-Một hồ sơ nên phân biệt ba cấp:
+A record should separate three tiers:
 
-| Cấp | Trạng thái | Câu hỏi |
-| --- | --- | --- |
-| **Applicability decision** | APPLICABLE, NOT_APPLICABLE, CONDITIONAL, UNDETERMINED | Điều khoản có ràng buộc hoạt động này không? |
-| **Obligation implementation** | IMPLEMENTED, PARTIAL, NOT_IMPLEMENTED, NOT_EVALUATED | Có thiết kế/triển khai control nào đáp ứng nghĩa vụ? |
-| **Control assessment** | PASS, FAIL, UNKNOWN, EXCEPTION, NOT_APPLICABLE | Bằng chứng chứng minh điều kiện kiểm tra đạt chưa? |
+| Tier | Statuses | Question |
+|---|---|---|
+| **Applicability decision** | `APPLICABLE`, `NOT_APPLICABLE`, `CONDITIONAL`, `UNDETERMINED` | Does the clause bind this activity? |
+| **Obligation implementation** | `IMPLEMENTED`, `PARTIAL`, `NOT_IMPLEMENTED`, `NOT_EVALUATED` | Is there a control designed/deployed to fulfill the obligation? |
+| **Control assessment** | `PASS`, `FAIL`, `UNKNOWN`, `EXCEPTION`, `NOT_APPLICABLE` | Does evidence prove test conditions passed? |
 
-Ví dụ: REG-A `P-02` được Legal kết luận **APPLICABLE**, công cụ audit log được cấu hình (**IMPLEMENTED**), nhưng một cluster production không gửi log; phép kiểm source-to-sink cho cluster đó **FAIL**. Không được biến phần implementation thành kết luận compliance PASS.
+For example: REG-A `P-02` is concluded **APPLICABLE** by Legal, audit logging tools are configured (**IMPLEMENTED**), yet one production cluster fails to send logs; the source-to-sink check for that cluster is **FAIL**. Do not turn partial implementation into a compliance `PASS`.
 
-### Trường hợp chưa có đủ bằng chứng
+### Cases lacking sufficient evidence
 
-Một điều khoản có thể được xác định **APPLICABLE** nhưng các bằng chứng về control còn **UNKNOWN**. Cần ghi finding/owner và phương án kiểm tra. Nếu điều khoản còn **UNDETERMINED**, không nên tạo kết luận “tuân thủ” hay “không tuân thủ” ở cấp điều khoản đó; Legal xác định cách xử lý rủi ro trong thời gian chờ.
+A clause may be determined **APPLICABLE** while control evidence remains **UNKNOWN**. Record a finding/owner and verification plan. If the clause itself remains **UNDETERMINED**, do not generate a "compliant" or "non-compliant" conclusion at that clause level; Legal determines how to manage interim risk.
 
-### Ngoại lệ
+### Exceptions
 
-Phải phân biệt:
+Distinguish:
 
-- **Legal exemption:** ngoại lệ tồn tại trong nguồn luật, có điều kiện và phạm vi.
-- **Risk acceptance nội bộ:** quyết định chấp nhận rủi ro của doanh nghiệp; **không tự vô hiệu hóa nghĩa vụ pháp luật**.
-- **Approved deviation từ policy/hợp đồng:** chỉ hợp lệ nếu đúng thẩm quyền và không xung đột nghĩa vụ bắt buộc.
+- **Legal exemption:** exemption existing in the statutory source, with conditions and scope.
+- **Internal risk acceptance:** enterprise decision to accept risk; **does not invalidate legal obligations**.
+- **Approved deviation from policy/contract:** valid only if properly authorized and not conflicting with mandatory obligations.
 
-**Không có quyền “exception” nội bộ để tự miễn một nghĩa vụ pháp lý.** Nếu control không đạt yêu cầu bắt buộc, tổ chức cần tham vấn Legal/Compliance về biện pháp hợp lệ và nghĩa vụ xử lý; risk acceptance chỉ ghi nhận quyết định quản trị rủi ro, không biến vi phạm thành tuân thủ.
+**There is no internal "exception" power to self-exempt from a legal obligation.** If a control fails a mandatory requirement, consult Legal/Compliance on valid measures and handling obligations; risk acceptance merely records a risk governance decision, never turning a violation into compliance.
 
-## 20. RACI: ai xác định, ai kiểm thử, ai quyết định?
+## 20. RACI: who determines, who tests, who decides?
 
-| Vai trò | Trách nhiệm | Bằng chứng |
-| --- | --- | --- |
-| **Legal Counsel** | Diễn giải điều kiện pháp lý, ngoại lệ, hiệu lực và xung đột | Legal analysis, nguồn chính thức và phê duyệt |
-| **Compliance/GRC** | Duy trì register, mapping, kế hoạch và kết quả kiểm tra | Applicability decisions, obligation IDs, assessment reports |
-| **Privacy Officer / DPO nếu áp dụng** | Xác định vai trò xử lý dữ liệu, yêu cầu riêng tư và hoạt động cần đánh giá | Processing records, data map, privacy assessment |
-| **Business/Product Owner** | Xác nhận hoạt động, khách hàng, thị trường, sản phẩm và thay đổi | Business facts, product release, owner sign-off |
-| **Security Architecture** | Chuyển nghĩa vụ đã xác nhận thành controls có thể thực thi | Security requirements, design, control mapping |
-| **Platform/Engineering** | Triển khai IAM, logging, crypto, backup, configuration | IaC, runtime state, tests |
-| **Security Assurance / Internal Audit** | Đánh giá chất lượng bằng chứng và kết luận theo scope | Test results, findings, retest, independent review |
-| **Third-party Management** | Đánh giá shared controls và vendors | DPA, SOC reports, subprocessor reviews |
-| **Executive/Risk Owner** | Quyết định ưu tiên/nguồn lực và rủi ro còn lại trong thẩm quyền | Decision log, remediation plan, escalation |
+| Role | Responsibility | Evidence |
+|---|---|---|
+| **Legal Counsel** | Interpret legal conditions, exemptions, effective dates, and conflicts. | Legal analysis, official sources, and approvals. |
+| **Compliance/GRC** | Maintain register, mappings, plans, and check outcomes. | Applicability decisions, obligation IDs, assessment reports. |
+| **Privacy Officer / DPO (if applicable)** | Determine data processing roles, privacy requirements, and activities needing assessment. | Processing records, data map, privacy assessments. |
+| **Business/Product Owner** | Confirm activities, customers, markets, products, and changes. | Business facts, product releases, owner sign-offs. |
+| **Security Architecture** | Translate confirmed obligations into executable controls. | Security requirements, designs, control mappings. |
+| **Platform/Engineering** | Implement IAM, logging, crypto, backups, configurations. | IaC, runtime state, tests. |
+| **Security Assurance / Internal Audit** | Assess evidence quality and issue scoped conclusions. | Test results, findings, retests, independent reviews. |
+| **Third-party Management** | Assess shared controls and vendors. | DPAs, SOC reports, subprocessor reviews. |
+| **Executive/Risk Owner** | Decide priorities/resources and residual risk within authority. | Decision logs, remediation plans, escalations. |
 
-### RACI minh họa
+### Illustrative RACI
 
-| Hoạt động | Legal | GRC | Business | Security | Engineering |
-| --- | --- | --- | --- | --- | --- |
-| Xác định hiệu lực/điều kiện luật | A/R | C | C | I | I |
-| Cung cấp fact pattern và data flow | C | C | A/R | C | R |
-| Duy trì regulatory inventory | C | A/R | I | I | I |
-| Map nghĩa vụ sang controls | C | A | C | R | C |
-| Triển khai và vận hành controls | I | C | I | A/C | R |
-| Kiểm tra evidence/control | C | A | I | R | R |
-| Phê duyệt ngoại lệ nội bộ phù hợp | C | C | A theo thẩm quyền | C | I |
-| Phân tích legal exemption hoặc xung đột | A/R | C | C | I | I |
+| Activity | Legal | GRC | Business | Security | Engineering |
+|---|---|---|---|---|---|
+| Determine legal validity/conditions | A/R | C | C | I | I |
+| Provide fact pattern and data flow | C | C | A/R | C | R |
+| Maintain regulatory inventory | C | A/R | I | I | I |
+| Map obligations to controls | C | A | C | R | C |
+| Implement and operate controls | I | C | I | A/C | R |
+| Check evidence/controls | C | A | I | R | R |
+| Approve appropriate internal exceptions | C | C | A per authority | C | I |
+| Analyze legal exemptions or conflicts | A/R | C | C | I | I |
 
-Bảng chỉ là **mô hình tổ chức tham khảo**. Trong thực tế, một đầu việc cần có một người chịu trách nhiệm cuối rõ ràng và không được để quyết định pháp lý cho một automation hoặc bộ phận không có thẩm quyền.
+This table is only a **reference organizational model**. In practice, every task needs a clear ultimate accountable person, and legal decisions must never be delegated to automation or unauthorized units.
 
-## 21. YAML ví dụ: một applicability register có version
+## 21. Example YAML: a versioned applicability register
 
-Dưới đây là **schema quản trị giả định**, không phải mẫu chính thức do bất kỳ cơ quan nhà nước nào ban hành. Các mã `REG-EXAMPLE` và `P-01` **không phải điều khoản thật**.
+Below is a **hypothetical governance schema**, not an official template issued by any government body. Codes `REG-EXAMPLE` and `P-01` **are not real statutory clauses**.
 
 ```yaml
 regulatoryApplicability:
@@ -550,11 +550,11 @@ regulatoryApplicability:
     - "regulatory-amendment"
 ```
 
-Giữ trạng thái `UNDETERMINED` là hành vi đúng khi chưa đủ thông tin. Không điền điều kiện chưa xác minh bằng `false` chỉ để kết thúc workflow. Việc thay đổi trạng thái cần có review, evidence mới, version và audit log của quyết định.
+Keeping status `UNDETERMINED` is the right behavior when information is insufficient. Do not fill unverified conditions with `false` just to close a workflow. Status transitions require review, new evidence, versioning, and decision audit logs.
 
-## 22. JSON ví dụ: obligation, control và test evidence
+## 22. Example JSON: obligation, control, and test evidence
 
-Khi đã xác định một nghĩa vụ **APPLICABLE**, tạo hồ sơ ánh xạ tới control và phép kiểm. Ví dụ sau cũng là **dữ liệu mô phỏng**, không đại diện cho kết quả tuân thủ luật thật.
+Once an obligation is determined **APPLICABLE**, create a record mapping it to controls and checks. The example below is also **simulated data**, not representing actual legal compliance results.
 
 ```json
 {
@@ -592,11 +592,11 @@ Khi đã xác định một nghĩa vụ **APPLICABLE**, tạo hồ sơ ánh xạ
 }
 ```
 
-Một control fail theo bộ tiêu chí nội bộ chưa tự kết luận chính xác hậu quả pháp lý; Legal/Compliance phải xem tính trọng yếu, nghĩa vụ và sự kiện. Nhưng kết quả **FAIL không được chuyển thành PASS** chỉ vì chưa có chế tài hoặc vì chưa có sự cố thực tế.
+A control failing against internal criteria does not immediately determine exact legal consequences; Legal/Compliance must evaluate materiality, obligations, and facts. Yet a **FAIL result must never be flipped to PASS** simply because no penalty occurred or no real incident happened yet.
 
-## 23. SQL minh họa: tìm các applicability records cần review
+## 23. Illustrative SQL: finding applicability records needing review
 
-Giả sử tổ chức duy trì các bảng `regulatory_applicability` và `business_scope_changes` với các trường đã chuẩn hóa. Câu SQL này **chỉ là mô hình báo cáo**, không chạy được nguyên dạng trên một GRC cụ thể.
+Suppose an organization maintains `regulatory_applicability` and `business_scope_changes` tables with normalized fields. This SQL query **is strictly a reporting model**, not executable verbatim on a specific GRC tool.
 
 ```sql
 SELECT
@@ -629,208 +629,208 @@ HAVING
     OR COUNT(c.change_id) > 0;
 ```
 
-Các bảng, tên trường, giá trị thời gian và mức `is_material` do tổ chức tự định nghĩa. Việc có một `change_id` **chỉ là trigger mở đánh giá**, không tự động chứng minh điều khoản bắt đầu áp dụng hoặc không còn áp dụng.
+Tables, field names, timestamps, and `is_material` criteria are defined by the organization. Having a `change_id` **only triggers opening an assessment**, not proving a clause has started or stopped applying.
 
-Nên kết hợp với nguồn cập nhật pháp luật, hiệu lực văn bản và thay đổi hợp đồng. Không dùng thông báo tự động từ trang web không xác minh làm quyết định pháp lý.
+Pair this with legal update feeds, instrument effective dates, and contract changes. Never let automated alerts from unverified websites act as legal decisions.
 
-## 24. Continuous regulatory monitoring: theo dõi điều gì?
+## 24. Continuous regulatory monitoring: what to monitor?
 
-Regulatory monitoring khác việc chỉ đăng ký email nhận tin pháp luật. Nó phải nhận diện thay đổi có khả năng làm đổi **applicability decision hoặc obligation/control**.
+Regulatory monitoring differs from subscribing to legal newsletters. It must detect changes capable of altering **applicability decisions or obligations/controls**.
 
-### Nhóm trigger
+### Trigger categories
 
-| Trigger | Nguồn quan sát | Hành động |
-| --- | --- | --- |
-| Văn bản mới/sửa/hết hiệu lực | Cơ sở dữ liệu/công báo/cơ quan có thẩm quyền | Review affected provisions, effective date, transition |
-| Thay đổi định nghĩa/ngưỡng | Legal monitoring + official guidance | Đánh giá lại fact pattern và trạng thái |
-| Mở thị trường hoặc pháp nhân | Product/legal entity change register | Xác định jurisdiction và hoạt động mới |
-| Dữ liệu/AI processing purpose mới | Data map, DPIA/privacy review khi áp dụng | Xem điều kiện pháp lý, nghĩa vụ mới |
-| Tích hợp vendor/subprocessor | Procurement + IAM + data flow inventory | Review shared responsibilities, transfers |
-| Ngành nghề/giấy phép thay đổi | Business/legal records | Cập nhật industry obligations |
-| Thay đổi cloud region/support | IaC config + provider notices | Review residency/transfer và security controls |
-| Incident/detection finding | Incident records + assurance finding | Đánh giá notification, remediation và nguồn bằng chứng |
-| Contract renewal/change | Contract management | Cập nhật cam kết áp dụng dù luật không đổi |
-| Tài sản/người dùng mới | Authoritative inventory | Kiểm tra obligation coverage và scope |
+| Trigger | Observation Source | Action |
+|---|---|---|
+| New/amended/repealed instrument | Official databases/gazettes/competent authorities | Review affected provisions, effective date, transition. |
+| Definition/threshold changes | Legal monitoring + official guidance | Re-evaluate fact patterns and statuses. |
+| New market or legal entity | Product/legal entity change register | Determine new jurisdictions and activities. |
+| New data/AI processing purpose | Data map, DPIA/privacy review where applicable | Examine legal conditions, new obligations. |
+| Vendor/subprocessor integration | Procurement + IAM + data flow inventory | Review shared responsibilities, transfers. |
+| Sector/license changes | Business/legal records | Update industry obligations. |
+| Cloud region/support changes | IaC config + provider notices | Review residency/transfers and security controls. |
+| Incident/detection finding | Incident records + assurance findings | Evaluate notification, remediation, and evidence sources. |
+| Contract renewal/change | Contract management | Update applicable commitments even if law is unchanged. |
+| New assets/users | Authoritative inventory | Check obligation coverage and scope. |
 
-### Chuyển trigger thành thay đổi có kiểm soát
+### Turning triggers into controlled changes
 
-1. Ghi **source, thời điểm, văn bản hoặc business change ID**.
-2. Xác định entity/service/provision có khả năng bị ảnh hưởng.
-3. Chuyển Legal/Compliance review thay vì tự động kết luận.
-4. Cập nhật applicability version và obligation mapping nếu cần.
-5. Phân công controls thay đổi, thời hạn và evidence.
-6. Kiểm thử, mở finding, xử lý và retest.
-7. Lưu old/new decision để có thể giải thích vì sao kết luận thay đổi.
+1. Record **source, timestamp, instrument, or business change ID**.
+2. Identify potentially affected entities/services/provisions.
+3. Route to Legal/Compliance review instead of auto-concluding.
+4. Update applicability versions and obligation mappings as needed.
+5. Assign control changes, deadlines, and evidence.
+6. Test, open findings, remediate, and retest.
+7. Retain old/new decisions to explain why conclusions changed.
 
-## 25. Xử lý xung đột, ngoại lệ và thiếu rõ ràng
+## 25. Handling conflicts, exemptions, and ambiguity
 
-Trong thực tế có thể xuất hiện nhiều nguồn nghĩa vụ cần phối hợp:
+Multiple obligation sources often require coordination:
 
-- Luật ở nhiều quốc gia có các hạn retention hoặc yêu cầu xử lý dữ liệu khác nhau.
-- Hợp đồng yêu cầu thông báo sớm hơn một mốc pháp lý, hoặc hai khách hàng có nghĩa vụ khác nhau.
-- Một quy định có ngoại lệ cụ thể nhưng chính sách nội bộ vẫn đặt tiêu chuẩn cao hơn.
-- Dữ liệu bị yêu cầu xóa theo một mục đích nhưng đồng thời thuộc phạm vi bảo toàn chứng cứ hoặc nghĩa vụ lưu giữ khác.
+- Laws across countries impose differing retention limits or data-handling rules.
+- Contracts demand faster notification than a statutory milestone, or two customers carry conflicting obligations.
+- A regulation includes a specific exemption, yet internal policy sets a higher standard.
+- Data is requested deleted under one purpose while simultaneously falling under evidence preservation or another retention obligation.
 
-### Quy trình giải quyết
+### Resolution workflow
 
-1. **Phân tách nguồn thẩm quyền:** điều khoản nào là pháp lý, điều khoản nào là hợp đồng, policy nội bộ?
-2. **Xác định fact và scope:** dữ liệu và pháp nhân nào chịu mỗi nghĩa vụ?
-3. **Kiểm tra legal hierarchy và conflict rules** với counsel theo hệ thống pháp luật áp dụng, không tự giả định quy tắc phổ quát.
-4. **Thiết kế giải pháp có phân vùng** khi cần: tách dữ liệu, môi trường, mục đích, quyền, retention hoặc khách hàng.
-5. **Ghi quyết định và căn cứ:** trách nhiệm, thời gian, risk/Legal approvals, action và follow-up.
-6. **Kiểm thử kỹ thuật sau thay đổi:** config readback, data deletion/retention test, access, notification routes.
-7. **Theo dõi residual uncertainty:** nếu chưa có lời giải hợp lệ, trạng thái vẫn cần rõ ràng và được escalation.
+1. **Separate sources of authority:** which clauses are statutory, which are contractual, and which are internal policy?
+2. **Determine facts and scope:** which data and legal entities bear each obligation?
+3. **Check legal hierarchy and conflict rules** with counsel under the applicable legal system—never assume universal rules.
+4. **Design partitioned solutions** where needed: separate data, environments, purposes, access, retention, or customers.
+5. **Document decisions and rationale:** responsibilities, timing, risk/Legal approvals, actions, and follow-up.
+6. **Technologically test post-change:** config readbacks, data deletion/retention tests, access, notification routes.
+7. **Track residual uncertainty:** if no valid resolution exists yet, keep status clear and escalated.
 
-**Một quyết định chấp nhận rủi ro của lãnh đạo không hợp pháp hóa việc không thực hiện nghĩa vụ pháp luật bắt buộc.** Ngoại lệ hoặc biện pháp thay thế chỉ được sử dụng khi văn bản và thẩm quyền phù hợp cho phép. Đây là ranh giới quan trọng giữa **risk management** và **legal compliance**.
+**An executive risk acceptance decision does not legalize failing to meet a mandatory legal obligation.** Exemptions or alternatives apply only when permitted by source texts and proper authority. This is a vital boundary between **risk management** and **legal compliance**.
 
-## 26. Đánh giá thay đổi trong SDLC và vận hành
+## 26. Evaluating changes across SDLC and operations
 
-Applicable regulation cần được kết nối với **vòng đời sản phẩm**, thay vì chỉ xem vào mùa audit.
+Applicable regulations must connect to the **product lifecycle**, rather than being checked only during audit season.
 
-| Giai đoạn | Kiểm tra applicability | Bằng chứng |
-| --- | --- | --- |
-| Khởi tạo sản phẩm | Pháp nhân, khách hàng mục tiêu, loại dữ liệu, phạm vi hoạt động | Product proposal, legal triage, initial register |
-| Thiết kế | Data flows, processing roles, dependencies, ngành/quy định có thể áp dụng | Architecture, threat model, privacy/legal review |
-| Phát triển | Controls từ obligations đã xác nhận | Security requirements, control mapping, test cases |
-| Trước release | Material change có làm mở rộng phạm vi pháp lý? | Launch checklist, legal approval, config readback |
-| Sau release | Actual operation có khớp giả định? | Event logs, data flow observation, access inventory |
-| Vận hành | Luật/nguồn tin, thay đổi business scope và evidence freshness | Monitoring alerts, updated decisions |
-| Incident response | Có trigger thông báo theo nghĩa vụ nào? | Incident classification, Legal assessment, notices |
-| Vendor change | Shared controls, subprocessor và nghĩa vụ mới | DPA, vendor reassessment |
-| Ngừng dịch vụ | Retention, xóa/chuyển dữ liệu, thu hồi quyền, chứng cứ | Exit plan, deletion/transfer evidence |
+| Stage | Applicability Check | Evidence |
+|---|---|---|
+| Product inception | Legal entity, target customers, data types, activity scope | Product proposal, legal triage, initial register. |
+| Design | Data flows, processing roles, dependencies, potentially applicable sectors/rules | Architecture, threat model, privacy/legal review. |
+| Development | Controls derived from confirmed obligations | Security requirements, control mapping, test cases. |
+| Pre-release | Does a material change expand legal scope? | Launch checklist, legal approval, config readback. |
+| Post-release | Does live operation match assumptions? | Event logs, data flow observation, access inventory. |
+| Operations | Regulatory/feed updates, business scope changes, and evidence freshness | Monitoring alerts, updated decisions. |
+| Incident response | Are notifications triggered under any obligation? | Incident classification, Legal assessment, notices. |
+| Vendor change | Shared controls, subprocessors, and new obligations | DPA, vendor reassessment. |
+| Decommissioning | Retention, data deletion/transfer, access revocation, evidence | Exit plan, deletion/transfer evidence. |
 
-Trong CI/CD, hệ thống có thể tự chặn triển khai **một cấu hình trái baseline đã được phê duyệt**. Tuy nhiên, không nên biến một biểu thức `if customerCountry == X then GDPR=true` thành quyết định pháp lý toàn bộ; kiểm tra applicability pháp luật đòi hỏi nhiều yếu tố và thẩm quyền giải thích.
+In CI/CD, systems can automatically block deploying **a configuration violating an approved baseline**. However, never turn an expression like `if customerCountry == X then GDPR=true` into a complete legal determination; legal applicability requires multiple factors and interpretive authority.
 
-## 27. Mô hình kiểm thử chương trình applicability assurance
+## 27. Model for testing the applicability assurance program
 
-Không chỉ cần kiểm thử security control; còn phải kiểm tra **quy trình xác định nghĩa vụ áp dụng có bắt được thay đổi và sai lệch không**.
+Beyond testing security controls, test **whether the applicability determination process catches changes and deviations**.
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
-| --- | --- | --- |
-| AP-T01 | Tạo pháp nhân mới cung cấp dịch vụ thuộc danh mục | Regulatory inventory và owner được tạo, mở legal triage |
-| AP-T02 | Product thêm nhóm dữ liệu nhạy cảm | Data map và applicability được review trước khi triển khai |
-| AP-T03 | SaaS mở thị trường/khu vực mới | Có đánh giá territorial scope, không auto PASS/N/A |
-| AP-T04 | Dịch vụ thêm AI processing purpose | Legal/Privacy review và mapping data flow mới |
-| AP-T05 | Vendor đổi subprocessor/region | Kiểm tra shared obligations và nghĩa vụ thông báo |
-| AP-T06 | Văn bản đổi ngày hiệu lực hoặc có transition | Phiên bản và effective interval được cập nhật |
-| AP-T07 | Hồ sơ thiếu processing role | Ghi UNDETERMINED, không tự chuyển N/A |
-| AP-T08 | Nghĩa vụ đã xác nhận nhưng control thiếu telemetry | Control assessment UNKNOWN/FAIL theo test, mở finding |
-| AP-T09 | Luật áp dụng chỉ cho một service của cùng pháp nhân | Không áp toàn bộ tập đoàn hoặc bỏ sót service có scope |
-| AP-T10 | Tài liệu vendor có ISO certificate scope khác | Không đánh dấu obligation PASS chỉ nhờ chứng chỉ |
-| AP-T11 | Contract yêu cầu mới nhưng regulation không đổi | Contractual obligation register được cập nhật riêng |
-| AP-T12 | Risk owner “miễn trừ” nghĩa vụ pháp luật bằng email | Escalation tới Legal; không coi valid exemption |
-| AP-T13 | Kỳ audit cũ dùng bản quy định mới đã sửa | Tái dựng đúng effective text và evidence tại thời kỳ |
-| AP-T14 | Hoạt động ngừng nhưng dữ liệu còn lưu | Kiểm tra nghĩa vụ retention, deletion, legal hold còn tồn tại |
+| Test ID | Scenario | Expected Result |
+|---|---|---|
+| AP-T01 | New legal entity created offering in-scope service | Regulatory inventory and owner created; legal triage opened. |
+| AP-T02 | Product adds sensitive data group | Data map and applicability reviewed prior to launch. |
+| AP-T03 | SaaS enters new market/region | Territorial scope evaluated; no auto PASS/N/A. |
+| AP-T04 | Service adds AI processing purpose | Legal/Privacy review and new data flow mapping. |
+| AP-T05 | Vendor changes subprocessor/region | Shared obligations and notification duties checked. |
+| AP-T06 | Instrument changes effective date or transition | Version and effective interval updated. |
+| AP-T07 | Record lacks processing role | Marked `UNDETERMINED`, not auto-flipped to N/A. |
+| AP-T08 | Obligation confirmed yet control lacks telemetry | Control assessment `UNKNOWN/FAIL` per test; finding opened. |
+| AP-T09 | Law applies to only one service of same entity | Neither blanket-applied to whole group nor missed on in-scope service. |
+| AP-T10 | Vendor holds ISO certificate with different scope | Obligation not marked PASS solely on certificate. |
+| AP-T11 | New contract requirement while regulation unchanged | Contractual obligation register updated separately. |
+| AP-T12 | Risk owner "waives" legal obligation via email | Escalated to Legal; not treated as valid exemption. |
+| AP-T13 | Old audit period uses amended new regulation text | Reconstruct exact effective text and evidence for that period. |
+| AP-T14 | Activity stops while data remains stored | Check surviving retention, deletion, legal hold obligations. |
 
-**Tabletop** có thể kiểm tra logic phân luồng và trách nhiệm. **Functional test** của automation kiểm tra trigger, versioning, audit trail và data source. Tuy nhiên, kiểm thử workflow thành công không tự chứng minh rằng mọi kết luận pháp lý đều đúng: reviewer vẫn phải kiểm tra nguồn có thẩm quyền và fact pattern.
+**Tabletops** can verify triage logic and accountability. **Functional tests** of automation check triggers, versioning, audit trails, and data sources. Still, passing workflow tests does not prove all legal conclusions are right: reviewers must still verify authoritative sources and fact patterns.
 
-### Chấm điểm kết quả
+### Scoring results
 
-- **PASS:** trigger được phát hiện, chuyển đúng owner, có review/căn cứ và cập nhật register theo tiêu chí.
-- **FAIL:** điều kiện bắt buộc không đạt, ví dụ feature xử lý dữ liệu mới được mở mà không qua review theo chính sách.
-- **UNKNOWN:** thiếu audit log, thiếu source hoặc không xác minh được việc phê duyệt/đánh giá.
-- **EXCEPTION:** chỉ dùng cho quy tắc nội bộ nếu được phê duyệt hợp lệ; không mặc định miễn nghĩa vụ luật.
-- **NOT_APPLICABLE:** phép kiểm không thuộc phạm vi được mô tả và có căn cứ.
+- **PASS:** trigger detected, routed to right owner, reviewed with justification, and register updated per criteria.
+- **FAIL:** mandatory condition unmet, e.g., new data processing feature launched without policy-required review.
+- **UNKNOWN:** missing audit logs, missing sources, or inability to verify approval/assessment.
+- **EXCEPTION:** valid only for internal rules if properly approved; does not waive statutory obligations by default.
+- **NOT_APPLICABLE:** test lies outside described scope with justification.
 
-## 28. Chỉ số và dashboard có ý nghĩa
+## 28. Meaningful metrics and dashboards
 
-| Chỉ số | Cách diễn giải | Lưu ý |
-| --- | --- | --- |
-| **Applicability review coverage** | Số quan hệ entity–activity–jurisdiction có decision hợp lệ / tổng quan hệ cần xem | Mẫu số không được chỉ gồm bản ghi đã biết |
-| **UNDETERMINED aging** | Số lượng/thời gian hồ sơ thiếu fact/legal review | Không loại khỏi coverage |
-| **Legal source freshness** | Số hồ sơ dùng nguồn hiệu lực và version đã kiểm tra | Một nguồn hết hiệu lực gây ra kết luận sai dù control test PASS |
-| **Obligation mapping completeness** | Nghĩa vụ áp dụng được gắn control owner và test/evidence / tổng nghĩa vụ | Mapping không tự chứng minh control đạt |
-| **Control evidence coverage** | Cặp obligation–control có bằng chứng hợp lệ / cặp bắt buộc | Phân biệt có bằng chứng và kết quả PASS |
-| **Regulatory change response** | Thời gian từ trigger hợp lệ đến review/decision | Phân biệt news alert chưa xác minh với legal change |
-| **Assessment overdue rate** | Quyết định/đánh giá quá kỳ theo policy | Có thể khác nhau theo risk tier |
-| **Open material findings** | Findings nghiêm trọng chưa retest đạt | Quan trọng hơn tổng số checkbox tick |
-| **Contract vs legal gap** | Các nghĩa vụ hợp đồng chưa có kiểm soát riêng | Không trộn mọi nguồn thành “regulation” |
-| **Exception expiry** | Ngoại lệ nội bộ hết hạn, kiểm soát bù trừ và owner | Không tự tính ngoại lệ thành PASS |
-| **Evidence retrieval success** | Hồ sơ có thể truy xuất trong kỳ kiểm tra | Link đến portal không đồng nghĩa artifact còn truy cập |
-| **Reassessment trigger completeness** | Số thay đổi ảnh hưởng được xử lý / số thay đổi được nhận diện độc lập | Nếu inventory thiếu, chỉ số đẹp giả tạo |
+| Metric | Interpretation | Note |
+|---|---|---|
+| **Applicability review coverage** | Entity–activity–jurisdiction pairs with valid decisions / total pairs needing review. | Denominator must not exclude unknown records. |
+| **UNDETERMINED aging** | Count/age of records awaiting facts or legal review. | Do not drop from coverage. |
+| **Legal source freshness** | Records relying on verified effective sources and versions. | An expired source causes wrong conclusions even when control tests PASS. |
+| **Obligation mapping completeness** | Applicable obligations linked to control owners and tests/evidence / total obligations. | Mapping does not prove controls pass. |
+| **Control evidence coverage** | Obligation–control pairs with valid evidence / required pairs. | Distinguish having evidence from `PASS` results. |
+| **Regulatory change response** | Time from valid trigger to review/decision. | Separate unverified news alerts from real legal changes. |
+| **Assessment overdue rate** | Decisions/assessments past policy cadence. | Can vary by risk tier. |
+| **Open material findings** | Critical findings not yet retested to pass. | Matters more than total checkboxes ticked. |
+| **Contract vs legal gap** | Contractual obligations lacking dedicated controls. | Do not lump all sources into "regulation." |
+| **Exception expiry** | Expired internal exceptions, compensating controls, and owners. | Do not auto-count exceptions as PASS. |
+| **Evidence retrieval success** | Records retrievable during test period. | Portal links do not guarantee artifacts remain accessible. |
+| **Reassessment trigger completeness** | Material changes processed / changes independently detected. | Incomplete inventory creates falsely rosy metrics. |
 
-### Ví dụ số liệu
+### Numeric example
 
-Có 50 **quan hệ entity–activity–regulation** cần xác định trong kỳ: 35 được xác nhận APPLICABLE, 8 NOT_APPLICABLE có lý do, 3 CONDITIONAL và 4 UNDETERMINED.
+There are 50 **entity–activity–regulation relationships** to determine in a period: 35 confirmed `APPLICABLE`, 8 `NOT_APPLICABLE` with rationale, 3 `CONDITIONAL`, and 4 `UNDETERMINED`.
 
-- **Đã có quyết định phân loại với căn cứ:** 46/50 = **92%**, nếu policy coi CONDITIONAL là quyết định có điều kiện đủ căn cứ và có trigger owner.
-- **UNDETERMINED:** 4/50 = **8%**; không được bỏ 4 bản ghi khỏi mẫu số.
-- **Compliance pass rate:** **không thể suy ra** từ 35 bản ghi APPLICABLE. Cần inventory nghĩa vụ và test/control evidence cụ thể.
+- **Classified with justification:** 46/50 = **92%**, if policy counts `CONDITIONAL` as a justified conditional decision with a trigger owner.
+- **UNDETERMINED:** 4/50 = **8%**; these 4 records must stay in the denominator.
+- **Compliance pass rate:** **cannot be derived** from the 35 `APPLICABLE` records. An obligation inventory and concrete test/control evidence are required.
 
-Nếu 35 bản ghi APPLICABLE gồm 120 nghĩa vụ, mỗi nghĩa vụ có nhiều control, phải đo riêng **nghĩa vụ nào đã được đánh giá và đạt**. Không thể chia số chứng chỉ đã nhận cho số luật để tính compliance.
+If the 35 `APPLICABLE` records contain 120 obligations, each with multiple controls, measure separately **which obligations have been assessed and met**. One cannot divide certificates received by number of laws to calculate compliance.
 
-## 29. Anti-patterns và sai lầm thường gặp
+## 29. Anti-patterns and common mistakes
 
-1. **Dùng mẫu số là danh sách quy định đã biết:** bỏ sót thị trường, pháp nhân và sản phẩm mới.
-2. **Copy danh sách luật từ vendor/đối thủ:** chưa đối chiếu điều kiện pháp lý với doanh nghiệp mình.
-3. **Đồng nhất vị trí cloud với phạm vi luật:** không xem processing roles, subject scope và hoạt động.
-4. **Đồng nhất hợp đồng/ISO/NIST với luật:** sai nguồn thẩm quyền và thẩm quyền miễn trừ.
-5. **Không quản lý văn bản sửa đổi:** viện dẫn điều khoản hết hiệu lực hoặc chưa áp dụng.
-6. **Bỏ qua ngày có hiệu lực/chuyển tiếp:** đánh giá sai thời gian.
-7. **Chỉ ghi “Applicable: Yes/No”:** thiếu căn cứ, nguồn fact, reviewer và điều kiện cập nhật.
-8. **Coi thiếu dữ liệu là NOT_APPLICABLE:** biến UNKNOWN thành điểm xanh giả.
-9. **Không phân biệt pháp nhân/dịch vụ:** một quyết định áp toàn tập đoàn dù hoạt động khác nhau.
-10. **Không phân biệt controller/processor và vai trò tương đương:** mapping sai nghĩa vụ.
-11. **Tin 100% questionnaire “Yes”:** không kiểm tra runtime controls và exceptions.
-12. **Một chứng chỉ thay mọi evidence:** bỏ qua dịch vụ ngoài scope và customer controls.
-13. **Map một policy cho mọi nghĩa vụ:** chưa xác minh test thực thi và phạm vi dữ liệu.
-14. **Lưu screenshot thay raw evidence có thể truy xuất:** không tái dựng được trạng thái/period.
-15. **Lấy kết quả control FAIL làm kết luận pháp lý cuối:** thiếu phân tích điều kiện/trọng yếu và thẩm quyền.
-16. **Risk acceptance coi như legal exemption:** không thể tự miễn nghĩa vụ bắt buộc.
-17. **Không có trigger khi thêm subprocessor/feature AI:** chương trình không kịp cập nhật.
-18. **Chỉ review hằng năm:** bỏ qua luật mới hoặc biến động business xảy ra giữa kỳ.
-19. **Coi “no incident” là compliance PASS:** không có sự kiện không chứng minh detection/control.
-20. **Không ghi điều chưa chắc chắn:** kết luận mạnh hơn bằng chứng hỗ trợ.
-21. **Không tách luật và hợp đồng notification:** nhầm người nhận, thời hạn và nội dung.
-22. **Đóng finding khi PR được merge:** chưa kiểm tra hiệu lực thay đổi.
-23. **Không bảo vệ hồ sơ compliance:** dễ lộ data map, kết quả kiểm thử, policy nhạy cảm.
-24. **Không kiểm tra retention/exit khi dừng dịch vụ:** giả định mọi nghĩa vụ kết thúc khi tắt ứng dụng.
-25. **Dùng automation để “diễn giải luật” không cần reviewer:** rủi ro sai nguồn, điều kiện và hiệu lực.
+1. **Using known regulations as the denominator:** misses new markets, entities, and products.
+2. **Copying law lists from vendors/competitors:** fails to match legal conditions to your own business.
+3. **Equating cloud location with legal scope:** ignores processing roles, subject scope, and activities.
+4. **Equating contracts/ISO/NIST with law:** confuses sources of authority and exemption powers.
+5. **Not managing amended texts:** citing repealed or not-yet-effective clauses.
+6. **Ignoring effective/transition dates:** evaluating wrong timeframes.
+7. **Writing only "Applicable: Yes/No":** lacks rationale, fact sources, reviewers, and update triggers.
+8. **Treating missing data as NOT_APPLICABLE:** turns `UNKNOWN` into fake green points.
+9. **Not distinguishing entities/services:** applying one group-wide decision despite differing activities.
+10. **Not distinguishing controller/processor and equivalent roles:** mis-mapping obligations.
+11. **Trusting 100% of questionnaire "Yes" answers:** failing to verify runtime controls and exceptions.
+12. **One certificate replacing all evidence:** skips out-of-scope services and customer controls.
+13. **Mapping one policy to all obligations:** unverified execution tests and data scope.
+14. **Saving screenshots instead of retrievable raw evidence:** cannot reconstruct state/period.
+15. **Using a control FAIL as the final legal conclusion:** lacks materiality/condition analysis and authority.
+16. **Treating risk acceptance as a legal exemption:** cannot self-waive mandatory obligations.
+17. **Lacking triggers when adding subprocessors/AI features:** program falls behind.
+18. **Reviewing only annually:** misses mid-period laws or business shifts.
+19. **Treating "no incident" as compliance PASS:** absence of events does not prove detection/controls.
+20. **Omitting uncertainty:** conclusions stated stronger than supporting evidence.
+21. **Not separating statutory vs. contractual notifications:** mixing up recipients, deadlines, and content.
+22. **Closing findings when PR merges:** untested effectiveness of change.
+23. **Not protecting compliance records:** risks exposing data maps, test results, sensitive policies.
+24. **Skipping retention/exit checks upon service shutdown:** assuming all obligations end at power-off.
+25. **Using automation to "interpret law" without reviewers:** risks wrong sources, conditions, and validity.
 
-## 30. Bài tập và câu hỏi tự đánh giá
+## 30. Exercises and self-assessment questions
 
-1. Công ty A có trụ sở tại Việt Nam nhưng sản phẩm SaaS được khách hàng EU sử dụng. Hãy lập danh sách fact cần xác minh trước khi kết luận một quy định EU về dữ liệu có thể áp dụng. Vì sao “server ở EU” chưa đủ?
-2. Một startup phát hành tính năng AI phân tích nội dung chat khách hàng. Hãy mô tả trigger mới, fact pattern và các nhóm nghĩa vụ phải được review, không tự gán luật cụ thể.
-3. Tập đoàn có hai pháp nhân: một bán phần mềm, một vận hành dịch vụ tài chính được quản lý. Vì sao không thể dùng một danh sách điều khoản y hệt cho cả hai?
-4. Một chứng chỉ ISO/IEC 27001 còn hạn nhưng scope chỉ bao gồm một văn phòng. Có đủ bằng chứng cho một claim kiểm soát production SaaS ở vùng khác không?
-5. Một regulation được ban hành ngày D1, có hiệu lực D2 và chuyển tiếp một nghĩa vụ tới D3. Hãy thiết kế các trường effective interval và logic đánh giá cho kỳ nằm giữa D1 và D3.
-6. Một bảng applicability có 18 APPLICABLE, 7 NOT_APPLICABLE, 3 CONDITIONAL và 2 UNDETERMINED. Hãy tính tỷ lệ quyết định có đủ căn cứ và giải thích vì sao không thể từ đó suy ra compliance pass rate.
-7. Một DPA quy định báo sự cố theo ngưỡng khác với quy định ngành. Hãy lập ma trận trigger, người nhận, thời hạn và nguồn văn bản; ai phê duyệt giải pháp?
-8. Data map ghi dữ liệu “lưu nội địa” nhưng provider cho phép nhân viên support từ nước ngoài truy cập. Những dữ kiện nào cần bổ sung để đánh giá điều kiện chuyển dữ liệu?
-9. Legal xác định điều khoản P áp dụng, nhưng Security chưa thể truy vấn cloud audit logs. Hãy phân biệt trạng thái applicability và control assessment.
-10. Một quản lý chấp nhận rủi ro để bỏ yêu cầu pháp luật vì dự án gấp. Vì sao quyết định này không tự miễn nghĩa vụ? Quy trình escalation phù hợp là gì?
-11. Xây ma trận obligations cho một ứng dụng có IAM, database, logging, backup và nhà cung cấp cloud. Chọn controls và bằng chứng có thể kiểm thử.
-12. Nhà cung cấp có SOC 2 Type 2 nhưng report dùng carve-out với subservice xử lý dữ liệu. Làm sao xác định phạm vi bằng chứng và shared controls?
-13. Một luật sửa định nghĩa đối tượng áp dụng, trong khi hệ thống không thay đổi. Hãy thiết kế continuous monitoring và trigger reassessment.
-14. Một hồ sơ NOT_APPLICABLE chỉ ghi “không thuộc phạm vi” mà không có căn cứ. Cần bổ sung trường nào để kết luận được kiểm toán?
-15. Kết quả đánh giá cho thấy 3/20 account production thiếu audit log. Hãy trình bày kết quả control-level và các bước xác định tác động tới nghĩa vụ áp dụng.
-16. Viết ví dụ record theo YAML và JSON ở bài học, mô tả một trường hợp UNDETERMINED rồi chuyển thành APPLICABLE khi có bằng chứng mới.
-17. Thiết kế quyền truy cập và retention cho kho hồ sơ pháp lý, evidence kỹ thuật, DPA và bản đánh giá bên thứ ba.
-18. Một sản phẩm dừng hoạt động nhưng còn backup chứa dữ liệu và hợp đồng chưa hết hạn. Vì sao không được mặc định mọi nghĩa vụ đã kết thúc?
-19. Thiết kế test AP-T01 đến AP-T14 cho một dự án SaaS có nhiều khu vực và subprocessor. Phân biệt kiểm thử quy trình với kết luận pháp lý.
-20. Trong case study LotusCloud, xác định 5 giả định dễ bị nhầm thành fact và nguồn nào cần kiểm tra để xác minh.
-21. Phân biệt mốc `detectedAt`, `declaredAt` và `notifiedAt`. Khi nào clock start thực sự được xác định?
-22. Tại sao một KPI “100% regulations mapped” có thể không đáng tin? Đề xuất mẫu số từ product/entity/inventory độc lập.
-23. Tạo một decision log theo bản luật v1/v2 và thay đổi business scope để người đánh giá kỳ sau tái dựng được lý do kết luận.
-24. Nếu một chính sách nội bộ nghiêm hơn luật, có thể đánh giá FAIL policy nhưng không nhất thiết FAIL pháp luật không? Nêu cách ghi báo cáo có giới hạn.
-25. Đưa ra cách xử lý khi hai nguồn chính thức có vẻ mâu thuẫn, bản dịch khác biệt và bộ phận kỹ thuật cần quyết định deploy khẩn.
+1. Company A is headquartered in Vietnam, yet its SaaS product is used by EU customers. List the facts needing verification before concluding an EU data regulation may apply. Why is "servers in the EU" insufficient?
+2. A startup releases an AI feature analyzing customer chat contents. Describe new triggers, fact patterns, and obligation groups needing review without jumping to assign specific laws.
+3. A group has two legal entities: one sells software, one operates regulated financial services. Why can't both share an identical clause list?
+4. An ISO/IEC 27001 certificate is valid, yet its scope covers only one office. Is it sufficient evidence for a control claim on a production SaaS in another region?
+5. A regulation is issued on date D1, effective on D2, with a transition for one obligation until D3. Design effective interval fields and evaluation logic for a period falling between D1 and D3.
+6. An applicability table has 18 `APPLICABLE`, 7 `NOT_APPLICABLE`, 3 `CONDITIONAL`, and 2 `UNDETERMINED`. Compute the rate of justified decisions and explain why compliance pass rate cannot be inferred from it.
+7. A DPA specifies incident notification at a different threshold than a sector rule. Build a matrix of triggers, recipients, deadlines, and document sources; who approves the solution?
+8. A data map notes data is "stored domestically," yet the provider allows overseas support staff to access it. What facts must be added to assess data-transfer conditions?
+9. Legal determines clause P applies, yet Security cannot query cloud audit logs. Distinguish applicability status from control assessment status.
+10. A manager accepts risk to skip a legal requirement due to an urgent project. Why does this decision not waive the obligation? What is the proper escalation flow?
+11. Build an obligation matrix for an app using IAM, database, logging, backups, and a cloud provider. Select testable controls and evidence.
+12. A vendor holds a SOC 2 Type 2 report using the carve-out method for a data-processing subservice. How do you determine evidence scope and shared controls?
+13. A law amends the definition of regulated subjects while systems remain unchanged. Design continuous monitoring and reassessment triggers.
+14. A `NOT_APPLICABLE` record states only "out of scope" without rationale. Which fields must be added so the conclusion is auditable?
+15. Assessment results show 3/20 production accounts lack audit logs. Present control-level outcomes and steps to determine impact on applicable obligations.
+16. Write example records using the lesson's YAML and JSON, describing an `UNDETERMINED` case transitioning to `APPLICABLE` upon new evidence.
+17. Design access controls and retention for a repository holding legal files, technical evidence, DPAs, and third-party assessments.
+18. A product shuts down while backups still hold data and contracts have not expired. Why must one not assume all obligations ended?
+19. Design tests AP-T01 through AP-T14 for a multi-region, multi-subprocessor SaaS project. Distinguish process testing from legal conclusions.
+20. In the LotusCloud case study, identify 5 assumptions easily mistaken for facts and which sources to inspect to verify them.
+21. Distinguish `detectedAt`, `declaredAt`, and `notifiedAt`. When is `clock start` actually determined?
+22. Why can a KPI of "100% regulations mapped" be untrustworthy? Propose denominators from independent product/entity/inventories.
+23. Create a decision log tracking regulation v1/v2 and a business scope change so next period's assessor can reconstruct the conclusion's rationale.
+24. If an internal policy is stricter than law, can an evaluation be `FAIL` on policy while not necessarily `FAIL` on law? Show how to write a scoped report.
+25. Propose how to proceed when two official sources appear to conflict, translations differ, and engineering needs an urgent deployment decision.
 
-**Tiêu chí câu trả lời tốt:** phải nối được **pháp nhân/hoạt động/dữ liệu/địa bàn và thời điểm → nguồn pháp lý có thẩm quyền → điều kiện áp dụng và bằng chứng → quyết định applicability → nghĩa vụ → control và phép kiểm → kết luận assurance có giới hạn → remediation/retest**.
+**Criteria for strong answers:** must connect **legal entity/activity/data/territory and timeframe → authoritative legal source → applicability conditions and evidence → applicability decision → obligations → controls and checks → scoped assurance conclusion → remediation/retest**.
 
-## 31. Tài liệu tham khảo và cách nghiên cứu đúng
+## 31. References and proper research practices
 
-- **Văn bản chính thức và hướng dẫn của cơ quan có thẩm quyền** tại từng quốc gia/khu vực mà doanh nghiệp đã xác định có kết nối pháp lý; luôn kiểm tra phiên bản, hiệu lực, sửa đổi và phạm vi áp dụng.
-- **Cơ sở dữ liệu pháp luật chính thức của Việt Nam** và các văn bản hiện hành liên quan loại hình kinh doanh, bảo vệ dữ liệu, an ninh mạng, giao dịch và ngành nghề thực tế của doanh nghiệp. Chỉ đưa vào register sau khi kiểm tra điều kiện áp dụng.
-- **EUR-Lex và tài liệu chính thức của cơ quan bảo vệ dữ liệu EU** đối với nghiên cứu các nghĩa vụ của EU, bao gồm phạm vi lãnh thổ và vai trò dữ liệu khi liên quan. Bài học không tự khẳng định một dịch vụ cụ thể thuộc GDPR.
-- **NIST Cybersecurity Framework (CSF) 2.0:** dùng để quản trị security outcomes và control mapping, không tự coi framework là nghĩa vụ luật của mọi công ty.
-- **NIST SP 800-53**, các họ quản trị, đánh giá, audit, access control, incident response, privacy và supply-chain khi phù hợp: tham khảo thiết kế và kiểm tra controls.
-- **ISO/IEC 27001 và ISO/IEC 27002:** hệ thống quản lý an toàn thông tin và hướng dẫn controls; kiểm tra khi nào là cam kết tự nguyện, hợp đồng hoặc được nguồn bắt buộc viện dẫn.
-- **ISO/IEC 27701, ISO/IEC 27036 và các hướng dẫn quản trị privacy/third-party** khi phù hợp phạm vi, để hỗ trợ thiết kế controls không thay thế diễn giải luật.
-- **Hợp đồng, DPA, điều kiện cấp phép, thông báo khách hàng và chính sách nội bộ**: nguồn quan trọng của nghĩa vụ không luôn đồng nhất với regulation, cần lập register riêng và đối chiếu.
-- **BIA, threat model, data inventory, product catalog, IAM/cloud inventory, monitoring logs và audit trail thực tế**: là bằng chứng fact pattern và hoạt động control, không phải nguồn quyết định pháp lý tự thân.
+- **Official texts and competent authority guidance** in each country/region where the enterprise has identified a legal nexus; always verify versions, effective dates, amendments, and applicability scope.
+- **Official Vietnamese legal databases** and active instruments relevant to the enterprise's actual business model, data protection, cybersecurity, transactions, and sector. Add to the register only after verifying applicability conditions.
+- **EUR-Lex and official EU data protection authority documents** when researching EU obligations, including territorial scope and data roles where relevant. This lesson does not assert any specific service falls under GDPR.
+- **NIST Cybersecurity Framework (CSF) 2.0:** used for governing security outcomes and control mapping; do not treat the framework as mandatory law for every company.
+- **NIST SP 800-53**, governance, assessment, audit, access control, incident response, privacy, and supply-chain families as appropriate: reference for control design and testing.
+- **ISO/IEC 27001 and ISO/IEC 27002:** information security management systems and control guidance; verify when they represent voluntary commitments, contracts, or are invoked by mandatory sources.
+- **ISO/IEC 27701, ISO/IEC 27036, and privacy/third-party governance guidance** where in scope, supporting control design without replacing legal interpretation.
+- **Contracts, DPAs, licensing conditions, customer notices, and internal policies:** vital obligation sources not always identical to regulations; maintain separate registers and reconcile.
+- **BIA, threat models, data inventories, product catalogs, IAM/cloud inventories, monitoring logs, and live audit trails:** serve as fact-pattern and control-operation evidence, not standalone sources of legal determinations.
 
-### Nguyên tắc sử dụng tài liệu tham khảo
+### Principles for using references
 
-Các ví dụ trong bài sử dụng mã **REG-EXAMPLE**, điều khoản giả định và dữ liệu học tập để giải thích cách làm; chúng **không phải tư vấn pháp lý** và không thay thế việc kiểm tra văn bản đang có hiệu lực. Khi triển khai vào một tổ chức cụ thể, cần Legal/Compliance xác định điều khoản, tư cách pháp lý, vùng liên quan, điều kiện và hạn thực tế trước khi tạo nghĩa vụ bắt buộc.
+Examples in this lesson use **REG-EXAMPLE** codes, hypothetical clauses, and educational data to explain methods; they **are not legal advice** and do not replace checking active official texts. When deploying in a specific organization, Legal/Compliance must confirm clauses, legal standing, relevant regions, conditions, and actual deadlines prior to establishing binding obligations.
 
-**Applicable regulation là một quá trình xác định có căn cứ**, không phải danh sách tên luật được đánh dấu bằng cảm tính. Security assurance đáng tin bắt đầu từ **đúng pháp nhân, đúng hoạt động, đúng dữ liệu, đúng thời gian, đúng điều khoản và nguồn chứng cứ**, sau đó mới tiến tới thiết kế kiểm soát, kiểm thử và khắc phục. Biết **điều gì chưa thể kết luận** quan trọng không kém việc chứng minh những điều đã đáp ứng.
+**Applicable regulation is a substantiated determination process**, not a list of laws checked off by intuition. Trustworthy security assurance begins with **the right entity, right activity, right data, right time, right clause, and evidence sources**, before moving to control design, testing, and remediation. Knowing **what cannot yet be concluded** is just as important as proving what has been met.

@@ -1,47 +1,47 @@
-# Dashboard client: giám sát xác thực HMAC theo từng client
+# Client Dashboards: Per-Client Monitoring of HMAC Authentication
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài học **Dashboard client** thuộc chương **Monitoring** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Trong module này, một client ký HTTP request bằng HMAC với **shared secret**. Gateway hoặc backend dùng hợp đồng **canonical request** (method, URI, header và/hoặc body) để xác minh chữ ký, kiểm tra **timestamp/nonce** nhằm chống replay, quản lý **key rotation**, theo dõi proxy/gateway và phân biệt **authentication** với **authorization**.
+The **Client Dashboards** lesson belongs to the **Monitoring** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. In this module, clients sign HTTP requests using HMAC with a **shared secret**. Gateways or backends use a **canonical request** contract (method, URI, headers, and/or body) to verify signatures, check **timestamps/nonces** against replay, manage **key rotation**, monitor proxies/gateways, and separate **authentication** from **authorization**.
 
-Khi hệ thống có nhiều client đối tác, số lượng request lớn và nhiều gateway/backend instance, chỉ xem tổng số HTTP 401 sẽ không trả lời được: client nào đang gặp sự cố, lỗi bắt đầu sau thay đổi nào, có phải clock skew hay canonical mismatch, việc chuyển sang key mới diễn ra đến đâu và hạ tầng kiểm tra nonce có đang gây từ chối giả hay không. **Dashboard client** biến các tín hiệu này thành số liệu có nghĩa và hành động được, với giới hạn rõ ràng về danh tính và dữ liệu bảo mật.
+When a system serves many partner clients, high request volume, and multiple gateway/backend instances, looking only at total HTTP 401s cannot answer: which client is failing, which change triggered the errors, whether it is clock skew or canonical mismatch, how far key migration has progressed, or whether the nonce-checking infrastructure is causing false rejections. **Client dashboards** convert these signals into meaningful, actionable metrics with clear boundaries around identity and sensitive data.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định **đối tượng xem dashboard**: đội vận hành có quyền giám sát nhiều client và client tự xem dữ liệu của chính mình.
-- Thiết kế các chỉ số cho xác thực HMAC, nonce replay, clock skew, key rotation, lỗi phân quyền, độ trễ và sự cố gateway/backend.
-- Phân biệt sự kiện **đã xác minh danh tính**, **chỉ biết key ID do request khai báo** và **không thể quy thuộc** để tránh báo cáo sai hoặc cho kẻ tấn công thao túng dashboard.
-- Định nghĩa cách tổng hợp và truy vấn per-client có kiểm soát, không gắn hàng triệu client ID/nonce/request ID trực tiếp vào metrics label.
-- Xây dựng sơ đồ dữ liệu từ verifier → metrics/event pipeline → kho tổng hợp → dashboard và cảnh báo.
-- Kiểm thử độ chính xác của số liệu, quyền truy cập theo tenant, hành vi multi-hop và những trường hợp hạ tầng lỗi.
+- Identify **dashboard audiences**: operations teams authorized to monitor multiple clients and clients viewing their own telemetry.
+- Design metrics for HMAC authentication, nonce replays, clock skew, key rotation, authorization errors, latency, and gateway/backend faults.
+- Distinguish events with **verified identity**, **only request-claimed key ID**, and **unattributable** events to avoid misreporting or letting attackers manipulate dashboards.
+- Define controlled per-client aggregation and querying without putting millions of client IDs, nonces, or request IDs directly into metric labels.
+- Architect the data pipeline from verifier → metrics/event pipeline → aggregate store → dashboards and alerts.
+- Test metric accuracy, per-tenant access control, multi-hop behavior, and infrastructure failure scenarios.
 
-## 2. Dashboard phục vụ quyết định nào?
+## 2. Which Decisions Do Dashboards Serve?
 
-Trước khi chọn biểu đồ, cần hiểu **ai dùng số liệu và họ sẽ hành động ra sao**.
+Before picking charts, understand **who uses the metrics and what actions they take**.
 
-| Người dùng | Câu hỏi thường gặp | Quyền dữ liệu |
+| User | Common Questions | Data Access |
 |---|---|---|
-| Chủ tích hợp của client/đối tác | Request HMAC của tôi có hoạt động không? Khi nào nên chuyển key? | Chỉ dữ liệu thuộc client/tenant mà họ được cấp quyền |
-| Nhóm hỗ trợ tích hợp | Client đang lỗi ký, sai giờ hay gặp vấn đề proxy? | Phạm vi các client được phân công hỗ trợ |
-| Security/SRE | Có mẫu tấn công, nonce replay, key compromise, Redis downtime hoặc cache credential stale không? | Dữ liệu nội bộ theo RBAC, audit và quy định bảo mật |
-| Chủ API/backend | Độ trễ verify, 401, 403 và 5xx ảnh hưởng các route thế nào? | Số liệu theo dịch vụ, route template và quyền truy cập |
+| Client/partner integration owner | Are my HMAC requests working? When should I switch keys? | Only data belonging to clients/tenants they are authorized for |
+| Integration support team | Does the client have signing errors, clock drift, or proxy issues? | Scope of assigned support clients |
+| Security/SRE | Are there attack patterns, nonce replays, key compromises, Redis downtime, or stale credential caches? | Internal data per RBAC, audit, and security policies |
+| API/backend owner | How do verify latency, 401s, 403s, and 5xxs affect routes? | Metrics by service, route template, and access permissions |
 
-**Hai loại dashboard không nhất thiết giống nhau:**
+**Two dashboard types are not necessarily identical:**
 
-1. **Dashboard self-service cho client** chỉ hiển thị số liệu đã được gắn với client một cách đáng tin, trạng thái credential được phép xem, kết quả API được phép công bố và một số request ID hỗ trợ tra cứu. Nó không cho xem danh sách key của client khác, expected MAC, raw body, nguồn IP của bên thứ ba hoặc nguyên nhân chi tiết có thể tạo oracle.
-2. **Dashboard vận hành nội bộ** có thể hiển thị thêm nhóm lỗi như `invalid_mac`, `unknown_key`, `claimed_revoked_key`, tình trạng node, vị trí gateway/proxy, propagation lag và nghi vấn tấn công. Các dữ liệu này cần phân quyền, retention và nhật ký truy cập thích hợp.
+1. **Client self-service dashboard** shows only metrics reliably attributed to that client, viewable credential statuses, disclosable API outcomes, and a limited set of support request IDs. It does not expose other clients' key lists, expected MACs, raw bodies, third-party IPs, or detailed reasons that could form an oracle.
+2. **Internal operations dashboard** may additionally show `invalid_mac`, `unknown_key`, `claimed_revoked_key`, node health, gateway/proxy locations, propagation lag, and suspected attacks. Such data requires proper authorization, retention, and access logs.
 
-Với lỗi HMAC chưa xác thực được, điều quan trọng là **không coi giá trị `X-Key-Id` do người gửi khai báo là bằng chứng người gửi thuộc client có ID đó**. Kẻ tấn công có thể chủ động gửi nhiều request sai chữ ký mang key ID của đối tác để làm bẩn dashboard.
+For unauthenticated HMAC failures, it is vital **never to treat the sender-claimed `X-Key-Id` as proof that the sender belongs to that client**. Attackers can deliberately flood invalid-signature requests bearing a partner's key ID to pollute dashboards.
 
-## 3. Mô hình theo dõi một request HMAC
+## 3. Tracking Model for an HMAC Request
 
-Trong kiến trúc có gateway, request có thể qua hai lần xác minh khác nhau:
+In gateway architectures, a request can pass through two distinct verifications:
 
 ```mermaid
 flowchart LR
-    A["Client: ký request"] --> B["Gateway ingress: verify client HMAC"]
+    A["Client: signs request"] --> B["Gateway ingress: verify client HMAC"]
     B --> C["Gateway rewrite / route"]
-    C --> D["Gateway ký lại bằng key nội bộ"]
+    C --> D["Gateway re-signs with internal key"]
     D --> E["Backend: verify gateway HMAC"]
     E --> F["Authorization"]
     F --> G["Business handler"]
@@ -49,61 +49,61 @@ flowchart LR
     E --> H
     F --> H
     G --> I["HTTP outcome / latency"]
-    H --> J["Event stream và metrics"]
+    H --> J["Event stream and metrics"]
     I --> J
     J --> K["Aggregates per client / per hop"]
-    K --> L["Dashboard và cảnh báo"]
+    K --> L["Dashboards and alerts"]
 ```
 
-Một request có thể tạo ra nhiều **sự kiện theo hop**, nhưng chỉ có **một lượt request đi vào hệ thống tại ingress**. Không cộng số lượt xác thực tại gateway và backend để báo cáo “tổng số request client” vì sẽ đếm đôi.
+One request can emit multiple **per-hop events**, yet there is only **one request entering the system at ingress**. Never sum verifications at the gateway and backend to report "total client requests," as that double-counts.
 
-Ví dụ:
+Example:
 
-- Ingress gateway xác minh đúng client `partner-a` → `AUTH_SUCCESS` tại hop `client-to-gateway`.
-- Backend xác minh chữ ký do gateway tạo → `AUTH_SUCCESS` tại hop `gateway-to-backend`. Đây là xác thực **gateway**, không phải lần client tạo chữ ký thứ hai.
-- Backend xác định client không được sửa đơn thuộc tenant khác → `AUTHORIZATION_DENIED` / HTTP 403.
+- Ingress gateway verifies client `partner-a` → `AUTH_SUCCESS` on hop `client-to-gateway`.
+- Backend verifies the signature created by the gateway → `AUTH_SUCCESS` on hop `gateway-to-backend`. This authenticates the **gateway**, not a second client signature.
+- Backend determines the client cannot modify another tenant's order → `AUTHORIZATION_DENIED` / HTTP 403.
 
-Nếu dashboard đơn giản cộng mọi `AUTH_SUCCESS`, nó có thể báo **hai lần thành công** dù chỉ có một request từ client. Cần phân biệt các lớp đo:
+If a dashboard naively sums every `AUTH_SUCCESS`, it reports **two successes** for one client request. Separate the measurement layers:
 
-| Lớp đo | Đơn vị đếm | Ví dụ |
+| Measurement Layer | Unit of Count | Example |
 |---|---|---|
-| **Ingress request** | Một HTTP attempt tới điểm vào đã quy định | 1 request từ client đến gateway |
-| **Authentication decision** | Một quyết định xác minh tại một hop | Gateway verify client; backend verify gateway |
-| **Authorization decision** | Một quyết định quyền trên tài nguyên | Cho phép / từ chối cập nhật order |
-| **Business operation** | Một hành động nghiệp vụ được thực thi hoặc bị loại bằng idempotency | Một payment được tạo |
-| **Outbound attempt** | Một lần gateway thực sự gửi tới backend, có thể retry | Lần gửi 1 timeout; lần gửi 2 ký lại |
+| **Ingress request** | One HTTP attempt reaching the defined entry point | 1 request from client to gateway |
+| **Authentication decision** | One verification decision at one hop | Gateway verifies client; backend verifies gateway |
+| **Authorization decision** | One permission decision on a resource | Allow / deny order update |
+| **Business operation** | One executed business action or idempotency-deduplicated attempt | One payment created |
+| **Outbound attempt** | One actual dispatch from gateway to backend, including retries | Attempt 1 timed out; attempt 2 re-signed |
 
-Dashboard phải nêu rõ **đơn vị đếm và phạm vi hop** của từng biểu đồ.
+Dashboards must state the **unit of count and hop scope** on every chart.
 
-## 4. Ba mức độ quy thuộc danh tính (attribution)
+## 4. Three Levels of Identity Attribution
 
-Đây là quyết định quan trọng nhất khi tạo dashboard theo client.
+This is the single most important design decision when building per-client dashboards.
 
-### 4.1. `UNATTRIBUTED`: chưa chứng minh ai gửi
+### 4.1. `UNATTRIBUTED`: Sender Not Proven
 
-Request thiếu key ID, key không tồn tại hoặc có MAC sai. `X-Key-Id`, `X-Tenant-Id`, IP, User-Agent đều có thể được người gửi giả mạo. Hệ thống được phép dùng chúng ở log an toàn nhằm điều tra, nhưng **không được gắn request thành công của client thật** và không được tính như lỗi do client đó gây ra trong self-service dashboard.
+Requests missing a key ID, referencing a nonexistent key, or failing the MAC check. `X-Key-Id`, `X-Tenant-Id`, IP, and User-Agent can all be spoofed by the sender. Systems may record them in secure logs for investigation, yet **must never attach them to a real client's metrics** or count them as errors caused by that client on a self-service dashboard.
 
-### 4.2. `MAC_VERIFIED_CREDENTIAL`: chứng minh MAC gắn với một credential
+### 4.2. `MAC_VERIFIED_CREDENTIAL`: MAC Proven for a Credential
 
-Server đã xác minh MAC bằng secret của credential xác định, nhưng có thể **chưa hoàn tất authentication** vì timestamp quá cũ hoặc nonce đã dùng. Có thể thống kê attempt liên quan đến credential theo quyền owner, ví dụ **replay phát hiện trên credential này**. Tuy nhiên, request replay có thể do kẻ thu được request cũ thực hiện; không thể khẳng định chính chủ client đã gửi lại.
+The server verified the MAC with a specific credential's secret, yet may **not have completed authentication** because the timestamp was stale or the nonce was already used. Attempts tied to that credential can be counted for its owner—for example, **replays observed against this credential**. However, a replayed request may be sent by someone who captured an old request; it cannot prove the legitimate client resent it.
 
-Chú ý: cần quyết định thứ tự validate chính xác. Nếu verifier trả lỗi timestamp **trước khi tính MAC**, sự kiện chỉ có key được khai báo; không được ghi `MAC_VERIFIED_CREDENTIAL`. Dashboard nên chỉ hiển thị nguyên nhân đã được xác nhận, không “nâng cấp” danh tính sau khi đã từ chối.
+Note: exact validation ordering matters. If the verifier rejects timestamps **before computing the MAC**, the event only has a claimed key; never label it `MAC_VERIFIED_CREDENTIAL`. Dashboards must only display verified causes rather than "upgrading" identity after rejection.
 
-### 4.3. `AUTHENTICATED_CLIENT`: toàn bộ kiểm tra hoàn tất
+### 4.3. `AUTHENTICATED_CLIENT`: All Checks Completed
 
-Key active, canonical/body digest/MAC hợp lệ, timestamp trong cửa sổ, nonce claim thành công; principal được tạo từ credential/tenant/scope đáng tin. Chỉ từ đây các số liệu theo **authenticated client** như successful authentication, authorization denial hay route usage mới có nghĩa.
+Active key, valid canonical/body digest/MAC, timestamp in window, atomic nonce claim succeeded; principal built from trusted credential/tenant/scope. Only from here onward are **authenticated client** metrics—such as successful authentications, authorization denials, or route usage—meaningful.
 
-| Mức attribution | Điều kiện | Có dùng để quy lỗi cho client? |
+| Attribution Level | Condition | Safe to Attribute Errors to Client? |
 |---|---|---|
-| `UNATTRIBUTED` | Chưa có đủ bằng chứng MAC | Không; dữ liệu được xem ở góc nhìn security nội bộ |
-| `MAC_VERIFIED_CREDENTIAL` | MAC hợp lệ nhưng freshness/replay có thể lỗi | Có thể hiển thị theo credential với nhãn “attempt liên quan”, không khẳng định actor |
-| `AUTHENTICATED_CLIENT` | Đủ toàn bộ kiểm tra và principal đã được tạo | Có; giới hạn theo chủ sở hữu đã xác thực và chính sách quyền xem |
+| `UNATTRIBUTED` | Lacks valid MAC proof | No; viewed from internal security perspective |
+| `MAC_VERIFIED_CREDENTIAL` | Valid MAC, though freshness/replay may fail | Can show by credential labeled "associated attempts," without claiming actor identity |
+| `AUTHENTICATED_CLIENT` | All checks passed and principal created | Yes; scoped to authenticated owner and view permissions |
 
-Nếu một credential đã revoked, verifier thường từ chối **trước khi tạo principal**. Việc request gửi key ID trùng với key revoked chỉ là **claimed key**, trừ khi hệ thống có quy trình kiểm chứng thêm bằng chứng. Không ghi một request chưa xác thực như “client X đã sử dụng key revoked”.
+If a credential was revoked, verifiers normally reject **before creating a principal**. A request sending a revoked key ID is merely a **claimed key**, unless additional evidence verification exists. Never log an unauthenticated request as "client X used a revoked key."
 
-### 4.4. Mẫu sự kiện có attribution tường minh
+### 4.4. Explicit Attribution Event Samples
 
-Ví dụ sự kiện xác thực thành công, ở ingress:
+Example successful authentication event at ingress:
 
 ```json
 {
@@ -124,7 +124,7 @@ Ví dụ sự kiện xác thực thành công, ở ingress:
 }
 ```
 
-Ví dụ lỗi MAC, **không** tự gán client:
+Example MAC failure, **without** self-attributing a client:
 
 ```json
 {
@@ -144,23 +144,23 @@ Ví dụ lỗi MAC, **không** tự gán client:
 }
 ```
 
-Không đưa shared secret, raw signature, expected HMAC, canonical request đầy đủ hay body nhạy cảm vào event. Nếu cần phân tích key ID người gửi khai báo, dùng trường riêng `claimedKeyRef` đã hạn chế truy cập và có kiểm soát độ dài/format; **không trộn với `verifiedCredentialRef`**.
+Never put shared secrets, raw signatures, expected HMACs, full canonical requests, or sensitive bodies into events. If analyzing sender-claimed key IDs is needed, use a dedicated restricted-access `claimedKeyRef` field with length/format controls; **never mix it with `verifiedCredentialRef`**.
 
-## 5. Chọn các chỉ số có thể hành động
+## 5. Selecting Actionable Indicators
 
-### 5.1. Trạng thái xác thực
+### 5.1. Authentication Status
 
-| KPI/biểu đồ | Định nghĩa | Cách đọc |
+| KPI / Chart | Definition | How to Read |
 |---|---|---|
-| Ingress request attempts | Số attempt tại edge theo khoảng thời gian | Tổng tải đến hệ thống; bao gồm traffic chưa xác thực |
-| Auth success count/rate | Số lượt verify thành công và tỷ lệ theo mẫu số đã công bố | Tình trạng tầng HMAC, cần chọn đúng hop |
-| Auth failure theo reason | `missing_credentials`, `invalid_mac`, `timestamp_outside_window`, `nonce_replay`... | Tìm lỗi tích hợp hoặc tín hiệu tấn công |
-| Authentication dependency errors | Redis nonce store, secret/credential lookup timeout | Lỗi hạ tầng, thường 503/5xx, không nên gán thành invalid signature |
-| 401 theo route template và hop | Response public 401; không đồng nghĩa mọi 401 do cùng nguyên nhân | Phát hiện sự cố sau deploy hoặc thay route |
-| Authorization denied | Số 403 sau HMAC thành công | Khác với signature invalid; liên quan scope/tenant/resource |
-| Rate limiting | 429 theo route/client đã xác minh hoặc ingress policy | Biểu thị quota/chống abuse, không coi là chữ ký sai |
+| Ingress request attempts | Edge attempts over time | Total system load; includes unauthenticated traffic |
+| Auth success count/rate | Successful verifications and ratio over published denominator | Health of the HMAC layer; pick the right hop |
+| Auth failure by reason | `missing_credentials`, `invalid_mac`, `timestamp_outside_window`, `nonce_replay`... | Spot integration bugs or attack signals |
+| Authentication dependency errors | Redis nonce store, secret/credential lookup timeouts | Infrastructure failures, typically 503/5xx; do not label as invalid signature |
+| 401 by route template and hop | Public 401 responses; not all 401s share one cause | Detect incidents after deploys or route changes |
+| Authorization denied | 403 count after valid HMAC | Distinct from invalid signature; relates to scopes/tenants/resources |
+| Rate limiting | 429 by verified route/client or ingress policy | Indicates quotas/abuse protection, not bad signatures |
 
-Công thức nên được mô tả rõ. Ví dụ **tỷ lệ thành công tại hop client→gateway**:
+Formulas must be documented explicitly. For example, **success rate on the client→gateway hop**:
 
 ```text
 auth_success_rate =
@@ -168,9 +168,9 @@ auth_success_rate =
   (AUTH_SUCCESS + AUTH_FAILURE + AUTH_DEPENDENCY_ERROR)
 ```
 
-Công thức này chỉ áp dụng nếu ba nhóm trên được ghi **đúng một lần cho mỗi verification attempt** và bao phủ đầy đủ các attempt được xét. Cần nêu rõ liệu request bị chặn bởi body limit/rate limit **trước khi chạy verifier** có được đưa vào mẫu số hay không. Không dùng kết quả authorization 403 để làm thay đổi số `AUTH_SUCCESS`: HMAC có thể đã thành công và phân quyền vẫn từ chối.
+This formula applies only if all three groups are recorded **exactly once per verification attempt** and cover all evaluated attempts. State whether requests blocked by body limits/rate limits **before the verifier runs** enter the denominator. Never let 403 authorization results alter `AUTH_SUCCESS`: HMAC may have succeeded while authorization denied access.
 
-Tương tự, **availability của dịch vụ xác thực** nên được định nghĩa riêng để không nhầm lỗi do client sai chữ ký với sự cố server:
+Similarly, **authentication service availability** should be defined separately so client signature errors are never mistaken for server downtime:
 
 ```text
 auth_dependency_availability =
@@ -178,31 +178,31 @@ auth_dependency_availability =
   eligible_verify_attempts
 ```
 
-Đây là chỉ số minh họa có ranh giới: `eligible_verify_attempts` là những attempt đi tới bước xác minh cần dependency; phải định nghĩa chính xác các dependency và điểm đếm. Không tính chữ ký client sai thành downtime của dịch vụ.
+This is a scoped illustrative indicator: `eligible_verify_attempts` are attempts reaching verification steps requiring dependencies; define exact dependencies and counting points. Never count invalid client signatures as service downtime.
 
-### 5.2. Chống replay và thời gian
+### 5.2. Anti-Replay and Time
 
-**Nonce replay rate** có thể tăng vì client retry sai (gửi lại nguyên request với cùng nonce), vì việc ghi nonce store không đồng bộ hoặc vì request bị kẻ thứ ba phát lại. Số lần replay **không tự chứng minh có tấn công**.
+**Nonce replay rate** can climb due to buggy client retries (resending the exact same request and nonce), asynchronous nonce store issues, or third-party replays. Replay counts **alone do not prove an attack**.
 
-**Timestamp reject rate** có thể tăng sau thay đổi môi trường chạy client, lệch clock trên node, nhầm epoch milliseconds với seconds hoặc đặt ngưỡng clock skew quá chặt. Khi hiển thị clock skew, phân biệt:
+**Timestamp rejection rate** can rise after client runtime changes, node clock drift, confusing epoch milliseconds with seconds, or overly tight skew thresholds. When plotting clock skew, separate:
 
-- `rawTimestampDifference` chỉ là dữ liệu chưa đáng tin nếu MAC chưa hợp lệ.
-- `verifiedTimestampDifference` có ý nghĩa điều tra tốt hơn khi MAC đã được xác minh. Chỉ ghi dưới dạng **bucket/summary an toàn** (ví dụ `<-5m`, `-5m..-1m`, `±1m`, `1m..5m`, `>5m`); hạn chế giá trị chính xác nếu có thể lộ thông tin thời gian/thiết bị.
+- `rawTimestampDifference`, which is untrusted data if the MAC has not passed.
+- `verifiedTimestampDifference`, which carries stronger investigative value once the MAC is verified. Record only as **safe buckets/summaries** (e.g., `<-5m`, `-5m..-1m`, `±1m`, `1m..5m`, `>5m`); avoid exact values if they could leak timing/device details.
 
-Nếu server kiểm tra timestamp trước MAC vì tối ưu, chart không được tự gắn mọi timestamp reject cho client qua `X-Key-Id`. Có thể chọn verify MAC trước khi quyết định attribution nếu chi phí và threat model cho phép, hoặc chỉ hiển thị aggregate **unattributed timestamp rejects** trên dashboard vận hành.
+If the server validates timestamps before MAC checks for optimization, charts must not blindly attribute all timestamp rejections to a client via `X-Key-Id`. Either verify the MAC prior to attribution if cost and threat model allow, or display only aggregate **unattributed timestamp rejects** on operations dashboards.
 
-### 5.3. Key rotation và revocation
+### 5.3. Key Rotation and Revocation
 
-| KPI | Ý nghĩa | Cảnh báo/phản ứng |
+| KPI | Meaning | Alert / Response |
 |---|---|---|
-| Active credential versions | Những key ID được phép dùng, theo registry có phân quyền | Phát hiện thiếu key mới/ghi nhận vòng đời |
-| Verified traffic theo key version | Tỷ lệ request đã xác minh dùng old/new key | Theo dõi tiến độ di chuyển client |
-| Last verified use of old key | Lần cuối thấy MAC đúng + authentication thành công với old key | Quyết định thời điểm có thể revoke theo policy |
-| Time to adoption | Thời gian từ khi key mới active đến khi client có traffic hợp lệ với key mới | Hỗ trợ tích hợp nếu chậm |
-| Revocation propagation lag | Commit revoke đến thời điểm verifier áp dụng version tương ứng | Phát hiện stale cache, gateway chưa nhận event |
-| Success using stale credential state | Tín hiệu điều tra khi verifier thành công với version đã cũ | Cảnh báo security ưu tiên cao |
+| Active credential versions | Eligible key IDs per authorized registry | Spot missing new keys / track lifecycle |
+| Verified traffic by key version | Share of verified requests using old/new keys | Monitor client migration progress |
+| Last verified use of old key | Last valid MAC + successful auth with old key | Decide when safe to revoke per policy |
+| Time to adoption | Elapsed time from new key activation until valid traffic uses it | Assist integration if lagging |
+| Revocation propagation lag | Commit of revocation until verifiers enforce that state version | Detect stale caches, un-updated gateways |
+| Success using stale credential state | Investigative signal when verifier succeeds with old state | High-priority security alert |
 
-Cần phân biệt **credential key ID** và **rotation group/client**. Nếu một client có nhiều key active trong khoảng chuyển đổi, tỷ lệ dùng key mới có thể là:
+Separate **credential key ID** from **rotation group/client**. When a client holds multiple active keys during cutover, new-key adoption share can be:
 
 ```text
 new_key_share =
@@ -210,74 +210,74 @@ new_key_share =
   successful_ingress_verifications_with_old_or_new_key
 ```
 
-Mẫu số phải loại bỏ traffic của gateway key nội bộ và những request chưa xác thực. **Last verified use** không bảo đảm client đã xóa secret cũ ở tất cả hệ thống; trước revoke cần xác nhận lịch chuyển đổi và dự phòng của client. Key đã revoked không tự được chấp nhận chỉ vì MAC vẫn khớp.
+The denominator must exclude internal gateway-key traffic and unauthenticated requests. **Last verified use** does not guarantee clients deleted the old secret everywhere; confirm migration schedules and fallbacks before revoking. Revoked keys must never be accepted merely because a MAC still matches.
 
-### 5.4. Hiệu năng verify và tác động nghiệp vụ
+### 5.4. Verification Performance and Business Impact
 
-Phân tách:
+Separate:
 
-- **Verification latency:** thời gian tra credential, kiểm tra canonical/body digest/MAC và claim nonce. Đo từ lúc bắt đầu bước verify đến quyết định auth, không bao gồm thời gian chờ response cuối của API.
-- **Dependency latency:** Redis, cache/DB credential, KMS hoặc vault nếu có; tách để chẩn đoán.
-- **End-to-end request latency:** từ gateway ingress đến trả HTTP response; bao gồm routing, authz và nghiệp vụ.
-- **Business success/error:** 2xx/4xx/5xx thuộc API sau auth; không gộp 500 của business handler thành “HMAC failure”.
+- **Verification latency:** time spent looking up credentials, checking canonical/body digest/MAC, and claiming nonces. Measured from verification start to auth decision, excluding waiting on the final API response.
+- **Dependency latency:** Redis, credential cache/DB, KMS, or vault where present; isolated for diagnosis.
+- **End-to-end request latency:** from gateway ingress to HTTP response; includes routing, authz, and business logic.
+- **Business success/error:** post-auth API 2xx/4xx/5xx; never roll business handler 500s into "HMAC failure."
 
-Nên dùng histogram để nhìn P50/P95/P99 **với điều kiện có đủ số mẫu**; không lấy trung bình đơn giản của P95 từng instance làm P95 toàn cụm. Dashboard phải cho biết số mẫu và cửa sổ tính để tránh kết luận từ 1–2 request lẻ.
+Use histograms for P50/P95/P99 **given sufficient sample counts**; never average per-instance P95s to represent cluster-wide P95. Dashboards must display sample counts and calculation windows to prevent drawing conclusions from 1–2 stray requests.
 
-## 6. Bố cục dashboard đề xuất
+## 6. Recommended Dashboard Layout
 
-Một dashboard theo client nên trả lời được: **Có vấn đề gì? Bắt đầu khi nào? Phạm vi ra sao? Cần làm gì tiếp?**
+A per-client dashboard should answer: **What is wrong? When did it start? What is the scope? What should we do next?**
 
 ```text
 ┌──────────────────────────────────────────────────────────────────┐
-│ Dashboard client: partner-a                                      │
-│ Thời gian: 24h gần nhất  | Time zone: UTC+7 | Ingress only       │
+│ Client dashboard: partner-a                                      │
+│ Range: Last 24h  | Time zone: UTC+7 | Ingress only               │
 ├─────────────────────┬─────────────────────┬──────────────────────┤
 │ HMAC verified       │ Auth failures       │ Dependency errors    │
-│ Số lượt / tỷ lệ     │ Theo nguyên nhân    │ 503 và latency       │
+│ Count / rate        │ By reason           │ 503 and latency      │
 ├─────────────────────┴─────────────────────┴──────────────────────┤
-│ Timeline: auth success / 401 / 403 / 429 / 5xx theo phút          │
+│ Timeline: auth success / 401 / 403 / 429 / 5xx per minute        │
 ├───────────────────────────────┬──────────────────────────────────┤
 │ Rotation old/new share        │ Clock skew / nonce replay trend  │
 ├───────────────────────────────┴──────────────────────────────────┤
 │ Route breakdown / P95 verify latency / gateway release markers   │
 ├──────────────────────────────────────────────────────────────────┤
-│ Support request IDs + tình trạng credential được phép hiển thị   │
+│ Support request IDs + permitted credential status                │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Đây là wireframe bằng văn bản; số liệu mẫu trong bài được **giả định để luyện tập**, không phải dữ liệu hệ thống thực.
+This is a text wireframe; sample figures in this lesson are **assumed for practice**, not live system data.
 
-### 6.1. Các thành phần ở mức tổng quan
+### 6.1. Overview Components
 
-**Thẻ KPI:** hiển thị số tuyệt đối, mẫu số/tỷ lệ nếu có, phạm vi thời gian, hop và mức attribution. Ví dụ “HMAC success (client→gateway, authenticated)” rõ nghĩa hơn “Success”.
+**KPI cards:** show absolute counts, denominators/rates where applicable, time range, hop, and attribution level. For example, "HMAC success (client→gateway, authenticated)" is far clearer than "Success."
 
-**Đồ thị thời gian:** chồng các nhóm outcome hoặc trình bày từng tuyến riêng. Có thể bật đánh dấu thời điểm deploy gateway, thay phiên bản client SDK, thay route, key rotation/revocation, sự cố Redis. Tương quan thời gian giúp tìm đầu mối nhưng chưa chứng minh nguyên nhân.
+**Time-series charts:** stack outcome groups or plot separate lines. Allow toggling markers for gateway deploys, client SDK version changes, route updates, key rotations/revocations, and Redis incidents. Temporal correlation gives leads without proving causation.
 
-**Bảng route:** dùng route **template**, ví dụ `/partner/orders/{id}`. Không dùng raw URI chứa user ID, query token hoặc dữ liệu cá nhân làm nhãn/hàng trong dashboard phổ biến.
+**Route table:** use route **templates**, such as `/partner/orders/{id}`. Never display raw URIs containing user IDs, query tokens, or personal data as labels/rows on general dashboards.
 
-**Phần credential:** chỉ với người xem đủ quyền; hiển thị `keyId` đã kiểm soát, trạng thái ACTIVE/REVOKED, thời điểm kế hoạch rotate và lần cuối có traffic hợp lệ. Không bao giờ hiển thị shared secret, expected MAC hoặc raw body.
+**Credential panel:** restricted to authorized viewers; displays controlled `keyId`, `ACTIVE`/`REVOKED` status, planned rotation time, and last valid traffic timestamp. Never show shared secrets, expected MACs, or raw bodies.
 
-**Phần hành động:** cảnh báo sai đồng hồ, link tài liệu ký request, quy trình yêu cầu rotate và request ID để hỗ trợ. Một biểu đồ không nên tự kích hoạt revoke key chỉ vì một lần 401 hoặc replay; revocation là hành động có policy và audit riêng.
+**Action panel:** clock-skew warnings, links to signing docs, rotation request workflows, and support request IDs. A chart should never trigger automatic key revocation from a single 401 or replay; revocation requires its own policy and audit trail.
 
-### 6.2. Bộ lọc phải có nghĩa rõ ràng
+### 6.2. Filters Must Have Clear Semantics
 
-Có thể lọc theo:
+Support filtering by:
 
-| Bộ lọc | Quy tắc |
+| Filter | Rule |
 |---|---|
-| Khoảng thời gian | Ghi timezone hiển thị; lưu timestamp UTC; hỗ trợ so 1h/24h/7d |
-| Client / tenant | Được giới hạn server-side theo danh tính người xem |
-| Hop | `client-to-gateway` hoặc `gateway-to-backend`; mặc định không cộng gộp |
-| Route | Route template do server xác định |
+| Time range | Show display timezone; store UTC timestamps; support 1h/24h/7d comparisons |
+| Client / tenant | Restricted server-side to viewer's identity |
+| Hop | `client-to-gateway` or `gateway-to-backend`; never summed by default |
+| Route | Server-defined route template |
 | Outcome | `auth_success`, `auth_failure`, `dependency_error`, `authorization_denied`... |
-| Key version | Chỉ cho user có quyền xem credential của chính họ |
-| Gateway release / region | Chỉ khi phạm vi này được phép công bố và đủ số mẫu |
+| Key version | Only for users authorized to view their own credentials |
+| Gateway release / region | Only when scope is disclosable and sample size is sufficient |
 
-Tính năng “Compare previous period” phải so hai khoảng cùng độ dài, cùng timezone/hop/attribution và cách đo. Nếu bản phát hành mới thay đổi logic instrument, hiển thị **điểm thay đổi định nghĩa metric** hoặc thông báo để tránh suy diễn nhầm là lưu lượng tăng đột biến.
+"Compare previous period" must compare equal-length intervals with matching timezone, hop, attribution, and measurement semantics. If a release changes instrumentation logic, mark a **metric definition change annotation** or notice to avoid mistaking it for a traffic spike.
 
-## 7. Thiết kế kiến trúc dữ liệu: metrics cho toàn hệ thống, events cho client
+## 7. Data Architecture Design: System-Wide Metrics, Per-Client Events
 
-Một nguyên tắc vận hành hữu ích: **metrics có label cardinality thấp** dùng cho sức khỏe toàn hệ thống; **event/aggregate theo client có quyền truy cập** dùng cho phân tích chi tiết.
+A practical operational rule: **low-cardinality labeled metrics** for overall system health; **access-controlled per-client events/aggregates** for granular analysis.
 
 ```mermaid
 flowchart LR
@@ -287,20 +287,20 @@ flowchart LR
     E --> Q["Event bus / durable queue"]
     Q --> D["Protected event store"]
     D --> A["Per-client materialized aggregates"]
-    P --> S["SRE dashboard / alerts"]
+    P --> S["SRE dashboards / alerts"]
     A --> C["Authorized client dashboard API"]
     C --> U["Client self-service UI"]
 ```
 
-**Vì sao không cho `clientId` làm label ở mọi metric?**
+**Why not make `clientId` a label on every metric?**
 
-Giả sử có 100.000 client × 20 route × 8 reason × 3 hop × 10 status/region combinations. Số time series có thể tăng khổng lồ, tốn bộ nhớ và làm truy vấn chậm; hơn nữa ID client có thể chứa thông tin nhạy cảm. `nonce`, `signature`, `requestId`, raw path/query thậm chí có cardinality gần bằng số request nên **không bao giờ** dùng làm metrics tag.
+Imagine 100,000 clients × 20 routes × 8 reasons × 3 hops × 10 status/region combinations. Time-series counts explode, exhausting memory and slowing queries; moreover, client IDs can contain sensitive info. `nonce`, `signature`, `requestId`, and raw paths/queries have cardinality near request count and must **never** become metric tags.
 
-Một hệ thống nhỏ có tập client cố định và đã giới hạn chặt có thể dùng label client theo policy, nhưng phải có ngân sách cardinality được đo và cảnh báo. Kiến trúc tổng quát trong bài chọn **không đưa clientId vào Prometheus metrics**.
+A small system with a fixed, strictly bounded client set can use client labels under policy, provided cardinality budgets are measured and alerted. The general architecture in this lesson **keeps `clientId` out of Prometheus metrics**.
 
-### 7.1. Metric dimensions được phép
+### 7.1. Permitted Metric Dimensions
 
-Ví dụ bộ nhãn hữu hạn:
+Example finite label set:
 
 ```text
 hmac_auth_decisions_total{
@@ -329,11 +329,11 @@ hmac_revocation_propagation_seconds_bucket{
 }
 ```
 
-Đây là **tên và nhãn minh họa**; Prometheus dùng tên chuẩn hóa từ instrument. Cần giới hạn tập `route` bằng các route template đã khai báo, không tự chuyển mọi raw path của request lỗi thành label. Nếu sự cố diễn ra trước routing, dùng `route="unmatched"` hoặc tập nhãn an toàn khác.
+These are **illustrative names and labels**; Prometheus applies standardized names from instruments. Restrict `route` to declared route templates, never converting raw failing paths into labels. For errors occurring before routing, use `route="unmatched"` or another safe bucket.
 
-### 7.2. Java/Micrometer: ghi nhận kết quả đúng một lần
+### 7.2. Java/Micrometer: Recording Outcomes Exactly Once
 
-Một instrument đơn giản nằm tại **điểm quyết định cuối của verifier**:
+Simple instrumentation sitting at the **final verifier decision point**:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -371,7 +371,7 @@ final class HmacAuthMetrics {
     }
 
     void record(AuthObservation observation) {
-        // Chỉ các route template/hop đã được allowlist ở application config.
+        // Only route templates/hops allowlisted in application config.
         String route = allowedRoute(observation.routeTemplate());
         String hop = allowedHop(observation.hop());
         String reason = SAFE_REASONS.contains(observation.reason())
@@ -394,7 +394,7 @@ final class HmacAuthMetrics {
     }
 
     private String allowedRoute(String route) {
-        // Ví dụ tối giản: trong sản xuất dùng tập route đã cấu hình.
+        // Minimal example: use configured route set in production.
         return "/partner/orders/{id}".equals(route)
                 ? route : "other";
     }
@@ -407,16 +407,16 @@ final class HmacAuthMetrics {
 }
 ```
 
-Đoạn mã tập trung vào **đếm và thời gian xác minh**, không phải toàn bộ HMAC verifier. Bộ đếm cần được gọi **chính xác một lần trên mỗi authentication decision đã kết thúc**; không vừa ghi trong nhánh verify success vừa ghi lần thứ hai trong global error handler. Khi request bị hủy trước khi có quyết định, ghi `cancelled`/`incomplete` theo một contract riêng; không tự xem là invalid MAC.
+This code focuses on **counting and verification duration**, not the entire HMAC verifier. The counter must be called **exactly once per completed authentication decision**; never record both on the verify-success branch and a second time in a global error handler. When a request cancels before a verdict, record `cancelled`/`incomplete` under a separate contract; never treat it as invalid MAC.
 
-Để histogram hỗ trợ truy vấn percentile, cần cấu hình phân phối `Timer` (ví dụ bật histogram hoặc SLO buckets theo nền tảng dùng). Với WebFlux, đặt phép đo trong pipeline bằng `doOnSuccess`/`doOnError`/`doFinally` có cấu trúc trạng thái rõ ràng; không gọi `block()` hay `subscribe()` thủ công và tránh phát hai event do retry/resubscribe nếu đơn vị đo là một outbound attempt.
+To support percentile queries with histograms, configure `Timer` distribution settings (e.g., enabling histograms or SLO buckets per platform). In WebFlux, place instrumentation inside the pipeline using `doOnSuccess`/`doOnError`/`doFinally` with explicit state tracking; never call `block()` or manual `subscribe()`, and avoid emitting duplicate events on retries/resubscribes when measuring per outbound attempt.
 
-### 7.3. PromQL: nhìn toàn cảnh
+### 7.3. PromQL: System-Wide View
 
-Ví dụ PromQL theo tên đã được chuẩn hóa, với điều kiện exporter đang phát các metric tương ứng:
+PromQL examples using standardized names, assuming the exporter emits the corresponding metrics:
 
 ```promql
-# Tỷ lệ auth failure tại ingress trong 5 phút, tất cả route.
+# Ingress auth failure rate over 5 minutes across all routes.
 sum(rate(hmac_auth_decisions_total{
   hop="client_to_gateway",outcome="failure"
 }[5m]))
@@ -430,7 +430,7 @@ clamp_min(
 ```
 
 ```promql
-# P95 thời gian verify cho ingress, trên tất cả instance/route.
+# P95 ingress verification duration across all instances/routes.
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -442,42 +442,42 @@ histogram_quantile(
 ```
 
 ```promql
-# Tỷ lệ lỗi dependency của bước xác thực.
+# Rate of authentication dependency errors.
 sum(rate(hmac_auth_decisions_total{
   outcome="dependency_error",hop="client_to_gateway"
 }[5m]))
 ```
 
-Đây là các truy vấn **mức toàn hệ thống/hop**. Đừng sửa bằng cách thêm label `clientId` vào mọi metric rồi hy vọng áp dụng RBAC chỉ ở Grafana; dashboard self-service cần phân quyền tại **API/truy vấn dữ liệu** và mô hình lưu trữ ngay từ đầu.
+These are **system/hop-level queries**. Never "solve" per-client visibility by adding `clientId` to every metric and hoping Grafana RBAC alone suffices; self-service dashboards require enforcement in the **data query API** and storage model from the ground up.
 
-## 8. Kho event và bảng tổng hợp theo client
+## 8. Event Store and Per-Client Aggregation Tables
 
-Lựa chọn phù hợp cho per-client thường là một bảng event có quyền truy cập chặt và bảng tổng hợp theo từng khoảng thời gian. Một event nên chứa:
+A solid approach for per-client analytics is a tightly access-controlled event table paired with time-bucketed aggregates. Events should include:
 
-| Trường | Mục đích | Kiểm soát |
+| Field | Purpose | Control |
 |---|---|---|
-| `eventId` | Dedup, kiểm tra at-least-once delivery | Sinh ở hệ thống tin cậy |
-| `requestId` | Correlate một ingress request | Không là authentication token |
-| `observedAt` | Sắp xếp time window | UTC, có cơ chế xử lý late events |
-| `hop` | Không đếm nhầm gateway/backend | Enum |
-| `routeTemplate` | Drilldown theo API | Allowlist |
-| `attribution` | Mức tin cậy của quy thuộc | Enum, lấy từ verifier |
-| `credentialOwnerClientId` | Tổng hợp được theo client khi MAC hợp lệ | Không lấy từ header request |
-| `verifiedClientId` | Principal khi auth hoàn tất | Có thể null |
-| `tenantId` | Ràng buộc truy cập dữ liệu | Lấy từ registry đáng tin |
-| `credentialRef` / `credentialVersion` | Rotation và kiểm toán | Cần phân quyền |
-| `decision`, `reason` | Auth success/failure/dependency | Enum, public vs internal tách biệt |
-| `durationMs`, `httpStatus` | Đo độ trễ và response | HTTP response có thể được ghi ở lớp khác |
+| `eventId` | Dedup, at-least-once delivery checks | Generated by trusted system |
+| `requestId` | Correlate one ingress request | Not an authentication token |
+| `observedAt` | Time-window ordering | UTC, with late-event handling |
+| `hop` | Avoid conflating gateway/backend | Enum |
+| `routeTemplate` | Per-API drilldown | Allowlist |
+| `attribution` | Trust level of attribution | Enum from verifier |
+| `credentialOwnerClientId` | Per-client aggregation once MAC is valid | Never taken from request headers |
+| `verifiedClientId` | Principal upon full auth completion | Nullable |
+| `tenantId` | Data access boundary | From trusted registry |
+| `credentialRef` / `credentialVersion` | Rotation and auditing | Access-controlled |
+| `decision`, `reason` | Auth success/failure/dependency | Enum, public vs internal separated |
+| `durationMs`, `httpStatus` | Measure latency and response | HTTP response may be recorded in another layer |
 
-Nếu chưa xác minh MAC, `credentialOwnerClientId` phải **null** trong event được dùng cho client dashboard. Với nonce replay, sau khi MAC hợp lệ có thể liên kết credential owner dù `verifiedClientId` vẫn null vì authentication thất bại ở bước freshness. Tên trường phải giúp người đọc không coi “MAC-verified” đồng nghĩa “authenticated caller”.
+If MAC verification has not succeeded, `credentialOwnerClientId` must be **null** in events used for client dashboards. For nonce replays, after a valid MAC, it can link the credential owner even while `verifiedClientId` stays null because authentication failed freshness/replay. Field names should ensure readers never equate "MAC-verified" with "authenticated caller."
 
-### 8.1. SQL tổng hợp trên dữ liệu đã quy thuộc
+### 8.1. SQL Aggregation Over Attributed Data
 
-Giả sử có bảng nội bộ `hmac_auth_event` với các trường chuẩn hóa. Ví dụ PostgreSQL sau tính bảng theo phút cho **credential đã được xác minh MAC**; các record chưa có bằng chứng không được đưa vào biểu đồ lỗi per-client:
+Assume an internal `hmac_auth_event` table with normalized fields. This PostgreSQL query builds per-minute buckets for **MAC-verified credentials**; unsubstantiated records are excluded from per-client error charts:
 
 ```sql
--- Giả sử auth_event được dedup theo event_id trước hoặc trong ingest.
--- Các field client/tenant ở đây đến từ registry sau khi MAC đã verify.
+-- Assume auth_event is deduplicated by event_id prior to or during ingest.
+-- Client/tenant fields here come from the registry after MAC verification.
 SELECT
     date_trunc('minute', observed_at) AS bucket_start_utc,
     credential_owner_client_id AS client_id,
@@ -502,143 +502,143 @@ WHERE hop = 'client_to_gateway'
 GROUP BY 1, 2, 3, 4;
 ```
 
-**Ý nghĩa kết quả:** số `mac_verified_attempts` bao gồm cả request có MAC hợp lệ nhưng freshness/replay không pass; **không gọi đây là tổng số request client thực sự đã gửi**, vì request bị replay bởi bên khác cũng có thể nằm trong đó. `AUTH_SUCCESS` chỉ đếm authentication hoàn tất.
+**Result meaning:** `mac_verified_attempts` includes valid-MAC requests that failed freshness/replay; **never call this total requests actually sent by the client**, because requests replayed by third parties are also included. `AUTH_SUCCESS` counts only completed authentications.
 
-Trong production, nên dùng bảng materialized/aggregate theo time bucket hoặc pipeline stream có dedup/version, thay vì quét toàn bộ event với mỗi refresh. Quản lý **late events** và chốt time window: số liệu 5 phút cuối có thể còn tăng khi queue chậm. Dashboard cần thông báo thời điểm `lastUpdatedAt` và độ trễ ingest.
+In production, use time-bucketed materialized/aggregate tables or streaming pipelines with dedup/versioning rather than scanning all raw events on every refresh. Handle **late events** and window finalization: the last 5 minutes may still increase when queues lag. Dashboards should display `lastUpdatedAt` and ingest lag.
 
-### 8.2. API dashboard bắt buộc phân quyền tại server
+### 8.2. Dashboard APIs Must Enforce Server-Side Authorization
 
-Không tin `clientId` do browser gửi làm nguồn quyền truy cập. Một API có thể nhận tham số:
+Never trust a browser-sent `clientId` as an access control boundary. An API may accept parameters like:
 
 ```http
 GET /dashboard/hmac/clients/partner-a?from=2026-11-27T00:00:00Z&to=2026-11-28T00:00:00Z
-Authorization: Bearer <access-token-cho-dashboard>
+Authorization: Bearer <dashboard-access-token>
 ```
 
-Đây là **API dashboard dành cho người xem**, tách khỏi HMAC API mà đối tác đang ký. Lớp authentication của dashboard có thể dùng cơ chế người dùng/ứng dụng phù hợp; không dùng secret HMAC của client làm mật khẩu truy cập bảng điều khiển. Tại server:
+This is a **viewer-facing dashboard API**, separate from the HMAC API partners sign against. Dashboard authentication uses appropriate user/app auth; never use a client's HMAC secret as a dashboard login password. On the server:
 
-1. Xác thực người xem và tra **allowed client/tenant IDs** từ hệ thống quyền quản trị đáng tin.
-2. Kiểm tra requested client nằm trong scope; nếu không, trả 403 (hoặc 404 theo chính sách che dữ liệu).
-3. Ràng buộc query theo `tenant_id` và `client_id` đã xác minh ở server; không chỉ lọc kết quả ở frontend.
-4. Giới hạn time range, kích thước trang, tần suất truy vấn và drilldown để tránh khai thác dữ liệu hoặc quá tải.
-5. Ẩn danh/loại bỏ event không đủ attribution; credential state chỉ hiển thị nếu principal có quyền quản lý key.
-6. Ghi audit cho hành động xem/xuất dữ liệu nhạy cảm theo chính sách.
+1. Authenticate the viewer and look up **allowed client/tenant IDs** from the trusted authorization system.
+2. Verify the requested client is in scope; if not, return 403 (or 404 per data-hiding policy).
+3. Constrain queries by server-verified `tenant_id` and `client_id`; never filter only on the frontend.
+4. Bound time ranges, page sizes, query rates, and drilldowns to prevent data scraping or overload.
+5. Mask/exclude under-attributed events; show credential state only if the principal holds key-management permissions.
+6. Audit views/exports of sensitive data per policy.
 
-Nếu DB hỗ trợ row-level security, có thể dùng như lớp phòng vệ thứ hai; vẫn phải kiểm tra quyền ở API. Không để người dùng tự sửa URL `clientId` rồi xem dữ liệu của tenant khác.
+If the DB supports row-level security, use it as defense-in-depth; API authorization checks remain mandatory. Never let users alter the URL `clientId` to read another tenant's data.
 
-## 9. Từ chart đến cảnh báo hành động được
+## 9. From Charts to Actionable Alerts
 
-Một dashboard chỉ hữu ích khi định nghĩa rõ **điều kiện cảnh báo**, người nhận và bước chẩn đoán. Không đặt ngưỡng cố định chỉ dựa trên một request 401.
+A dashboard is only useful when **alert conditions**, recipients, and diagnostic steps are defined. Never set fixed alerts off a single 401 request.
 
-| Cảnh báo | Điều kiện minh họa | Hành động ban đầu |
+| Alert | Illustrative Condition | Initial Action |
 |---|---|---|
-| Auth failures tăng đột biến | 401 tăng nhiều lần baseline, kèm ngưỡng số lượng tối thiểu | Kiểm tra release SDK, proxy rewrite, key rotation và loại reason |
-| Nonce replay tăng | Replay rate vượt ngưỡng và có nhiều MAC-verified attempts | Kiểm tra retry của client, nonce generator, replay store, dấu hiệu request bị phát lại |
-| Clock skew rejection tăng | Nhiều timestamp rejects có MAC được xác minh | Kiểm tra NTP/clock server-client, đơn vị seconds/milliseconds, timezone |
-| Dependency availability suy giảm | `nonce_store_unavailable`/`registry_unavailable` tăng | Khắc phục Redis/credential store; xác nhận fail-closed |
-| Key rotation chậm | Tỷ lệ dùng key cũ không giảm gần deadline | Thông báo chủ tích hợp, kiểm tra SDK còn dùng key cũ |
-| Revocation propagation lag | Một số gateway/backend chưa áp dụng state version | Kiểm tra event consumer, cache invalidation và bảo đảm freshness |
-| 403 tăng sau thay đổi policy | HMAC success không đổi, authorization denied tăng | Kiểm tra scope/tenant policy; không yêu cầu đổi secret |
-| Gateway/backend mismatch | Ingress auth success nhưng hop backend verify failure tăng | Kiểm tra ký lại, audience, URI rewrite, Content-Encoding và body bytes |
+| Sudden auth failure spike | 401s exceed baseline by multiple factors plus minimum count | Check SDK releases, proxy rewrites, key rotations, and reason codes |
+| Rising nonce replays | Replay rate exceeds threshold with sufficient MAC-verified attempts | Check client retries, nonce generators, replay store, replay signs |
+| Rising clock-skew rejections | Many timestamp rejections with verified MACs | Check client/server NTP/clocks, seconds vs. milliseconds, timezones |
+| Degrading dependency availability | `nonce_store_unavailable`/`registry_unavailable` climbs | Fix Redis/credential store; verify fail-closed |
+| Slow key rotation | Old-key usage share fails to drop near deadline | Notify integration owner, check SDKs still using old key |
+| Revocation propagation lag | Some gateways/backends have not applied state version | Inspect event consumers, cache invalidation, freshness guarantees |
+| 403s rise after policy change | HMAC success steady, authorization denied climbs | Inspect scope/tenant policies; do not ask clients to rotate secrets |
+| Gateway/backend mismatch | Ingress auth succeeds yet backend hop verification fails | Inspect re-signing, audience, URI rewrites, Content-Encoding, body bytes |
 
-Ngưỡng trong bảng là ví dụ về **kiểu điều kiện**, không phải SLO chuẩn chung. Cần hiệu chỉnh theo lưu lượng, ngày trong tuần, giờ hoạt động của đối tác và mức độ quan trọng của API.
+Thresholds in the table are examples of **condition patterns**, not universal SLOs. Calibrate to partner traffic, days of week, operating hours, and API criticality.
 
-**Đặt guardrail thống kê:** một client gửi hai request, một request fail sẽ có “failure rate 50%” nhưng chưa chắc đáng báo động. Có thể yêu cầu ít nhất N attempts trong cửa sổ và so với baseline; với client ít lưu lượng, dùng tổng hợp theo ngày hoặc “last successful verification” thay vì percentile nhiễu.
+**Add statistical guardrails:** a client sending two requests where one fails shows a "50% failure rate" yet rarely merits paging. Require at least N attempts in the window and compare to baseline; for low-volume clients, use daily rollups or "last successful verification" rather than noisy percentiles.
 
-### 9.1. Runbook cho một đợt 401 tăng
+### 9.1. Runbook for a 401 Surge
 
-Thứ tự kiểm tra thực tế:
+Practical triage order:
 
-1. **Xác định điểm phát lỗi:** gateway ingress hay backend sau khi gateway ký lại? Kiểm tra `hop` và release markers.
-2. **Phân loại reason nội bộ:** unknown key, invalid MAC, timestamp window, nonce replay, malformed credential, body digest mismatch. Những reason này không phải mã lỗi public dành cho client.
-3. **Kiểm tra phạm vi:** mọi client hay chỉ một client/route/region? Nếu tất cả client lỗi ngay sau deploy, ưu tiên kiểm tra gateway/canonicalization.
-4. **Đối chiếu hợp đồng ký:** method, raw path/query, header nằm trong canonical, body digest. Xem xét proxy rewrite, chuẩn hóa percent-encoding, giải nén, thay JSON whitespace.
-5. **Kiểm tra vòng đời credential:** keyId mới/cũ, trạng thái active/revoked, thời hạn, key được phép dùng cho audience nào.
-6. **Kiểm tra timestamp/nonce:** server clock, cửa sổ skew, nonce uniqueness, Redis atomic claim và multi-instance state.
-7. **Đối chiếu hạ tầng:** nếu Redis/KMS lỗi, response phù hợp thường là 5xx và phải xử lý như sự cố availability.
-8. **Đưa ra hành động:** liên hệ đối tác với request ID/số liệu đã ẩn nhạy cảm, rollback cấu hình sai hoặc khắc phục dependency; không gửi secret/expected MAC vào ticket.
+1. **Locate the failing hop:** gateway ingress or backend after gateway re-signing? Check `hop` and release markers.
+2. **Classify internal reasons:** unknown key, invalid MAC, timestamp window, nonce replay, malformed credential, body digest mismatch. These are internal, not public error codes for clients.
+3. **Check blast radius:** all clients or a single client/route/region? If all clients fail immediately after a deploy, prioritize gateway/canonicalization checks.
+4. **Compare signing contracts:** method, raw path/query, canonical headers, body digest. Inspect proxy rewrites, percent-encoding normalization, decompression, and JSON whitespace changes.
+5. **Check credential lifecycle:** new/old `keyId`, active/revoked status, expiration, and allowed audience.
+6. **Check timestamp/nonce:** server clock, skew window, nonce uniqueness, Redis atomic claims, and multi-instance state.
+7. **Cross-check infrastructure:** if Redis/KMS fails, responses should typically be 5xx and handled as an availability incident.
+8. **Take action:** contact partners with redacted request IDs/stats, roll back bad configs, or restore dependencies; never paste secrets or expected MACs into tickets.
 
-Không giả định `401` luôn là lỗi phía client: proxy có thể thay đổi URI/body sau khi client ký đúng. Audit log riêng cho sự cố credential/key revocation cần có quyền xem cao hơn dashboard chung.
+Never assume `401` is always a client bug: proxies can mutate URIs/bodies after a client signs validly. Dedicated audit logs for credential/revocation incidents need higher privilege controls than general dashboards.
 
-## 10. Replay, retry và cách đếm cho đúng
+## 10. Replays, Retries, and Counting Correctly
 
-Giả sử client gửi `POST /partner/payments` với nonce `N1`. Backend xử lý thành công nhưng response qua gateway bị timeout. Client retry **nguyên chữ ký và nonce N1**: replay guard có thể từ chối 401. Nếu client tạo timestamp/nonce mới và ký lại, request có thể vượt qua authentication lần nữa và tạo **payment thứ hai** trừ khi ứng dụng có idempotency key nghiệp vụ.
+Suppose a client sends `POST /partner/payments` with nonce `N1`. The backend succeeds, but the gateway response times out. If the client retries with the **exact same signature and nonce `N1`**, the replay guard rejects with 401. If the client generates a fresh timestamp/nonce and re-signs, the request passes authentication again and creates a **second payment** unless the app enforces a business idempotency key.
 
-Dashboard nên có ba loại số liệu tách biệt:
+Dashboards should keep three metrics distinct:
 
-| Số liệu | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 |---|---|---|
-| Authentication attempts | Mỗi lần verify tại một hop | Có thể tăng do retry hoặc replay |
-| Business requests | Mỗi ingress attempt đã đến nghiệp vụ | Chỉ đếm khi vượt qua security |
-| Distinct business operations | Mỗi idempotency key hoặc transaction business hợp lệ theo policy | Theo dõi tác động thực tế, không suy ra từ nonce |
+| Authentication attempts | Per verification at a hop | Can rise from retries or replays |
+| Business requests | Per ingress attempt reaching business logic | Counted only after passing security |
+| Distinct business operations | Per valid idempotency key or business transaction per policy | Tracks real business impact; never inferred from nonces |
 
-Để chống replay ở nhiều node, nonce store cần thao tác nguyên tử, ví dụ `SET namespace:keyId:nonce 1 NX EX ttl`. `NX` thành công lần đầu, thất bại khi nonce đã có; Redis timeout phải là lỗi hạ tầng, **không tự coi là replay**.
+For multi-node replay prevention, nonce stores need atomic operations like `SET namespace:keyId:nonce 1 NX EX ttl`. `NX` succeeds once and fails when already present; Redis timeouts must be infrastructure errors, **never automatically treated as replays**.
 
-Nếu dashboard phát hiện nhiều `nonce_replay` ngay sau khi bật HTTP retry tự động tại gateway, cần xem gateway có ký lại mỗi **outbound attempt** hay đang gửi lại cùng bộ nonce/signature. Retry tại hop gateway→backend không nên được tính như số HMAC retry do client tạo; cần label `hop` rõ ràng.
+If dashboards show surging `nonce_replay` right after enabling automatic HTTP retries on a gateway, check whether the gateway re-signs every **outbound attempt** or resends the exact same nonce/signature. Retries on the `gateway→backend` hop must not count as client-originated HMAC retries; label `hop` clearly.
 
-## 11. Bảo mật dashboard và pipeline
+## 11. Securing Dashboards and Pipelines
 
-Một dashboard về bảo mật chứa dữ liệu có thể giúp tấn công nếu để lộ trạng thái key hoặc ranh giới kiểm tra. Thực hiện các kiểm soát:
+A security dashboard holds data that could aid attackers if it exposes key states or validation boundaries. Apply these controls:
 
-- **RBAC/ABAC theo client/tenant:** principal của người xem được kiểm tra ở backend API; support user chỉ xem client được phân công, admin có quyền tách biệt.
-- **Không lộ bí mật:** tuyệt đối không lưu/show shared secret, raw HMAC signature, expected signature, full canonical request, raw request body nhạy cảm, raw nonce hoặc thông tin KMS.
-- **Tách dữ liệu nội bộ và public:** reason `unknown_key`, `revoked_key`, `invalid_mac` có thể dùng trong vận hành nhưng public response HMAC nên dùng thông báo xác thực chung.
-- **Chống IDOR:** kiểm tra ownership khi truy vấn client ID, credential version hoặc request ID, kể cả ở API export và deep link.
-- **Chống truy vấn tùy ý:** client không được tự truyền SQL/PromQL hoặc label selector không kiểm soát để đọc metric toàn cluster.
-- **Rate limit + pagination:** giới hạn nhiều bảng lọc/drilldown; không cho kéo hết log thô theo một request.
-- **Retention và mục đích:** lưu aggregation lâu hơn raw request events nếu cần, nhưng định nghĩa thời hạn cụ thể theo policy, mức độ nhạy cảm và quy định.
-- **Dữ liệu không đáng tin:** validate request ID, URI/filter, escape nội dung khi render, giới hạn độ dài chuỗi để tránh log injection và cross-site scripting.
-- **Audit truy cập:** ghi ai đã xem/xuất dữ liệu nhạy cảm và lúc nào, nhưng không ghi chính dữ liệu đã xuất vào audit log.
+- **Per-client/tenant RBAC/ABAC:** viewer principals are enforced in backend APIs; support staff see only assigned clients, admins have separated privileges.
+- **No secret leaks:** never store/display shared secrets, raw HMAC signatures, expected signatures, full canonical requests, sensitive raw bodies, raw nonces, or KMS internals.
+- **Separate internal vs. public data:** reasons like `unknown_key`, `revoked_key`, and `invalid_mac` serve operations, whereas public HMAC responses use generic auth errors.
+- **Prevent IDOR:** enforce ownership checks on client ID, credential version, or request ID queries, including exports and deep links.
+- **Prevent arbitrary queries:** clients must never supply raw SQL/PromQL or uncontrolled label selectors to read cluster-wide metrics.
+- **Rate limits + pagination:** cap filter tables/drilldowns; block pulling all raw logs in one request.
+- **Retention and purpose limitation:** retain aggregates longer than raw request events if needed, with explicit limits per policy, sensitivity, and regulations.
+- **Untrusted input hygiene:** validate request IDs, URIs/filters, escape rendered outputs, and cap string lengths against log injection and XSS.
+- **Access auditing:** log who viewed/exported sensitive data and when, without logging the exported payload itself.
 
-Bảo vệ **integrity** của pipeline: các event nguồn phải gắn với service identity, có chính sách publish, schema version, dedup bằng `eventId` và log khi consumer lag/drop. Nếu kẻ tấn công có thể tự phát event `AUTH_SUCCESS`, dashboard sẽ tạo niềm tin giả về mức độ thành công.
+Protect pipeline **integrity**: source events must bind to service identities with publish policies, schema versions, `eventId` deduplication, and consumer lag/drop alerts. If an attacker could inject fake `AUTH_SUCCESS` events, dashboards would report false health.
 
-### 11.1. Sampling và những con số không đầy đủ
+### 11.1. Sampling and Incomplete Counts
 
-Có thể sampling log chi tiết để tiết kiệm chi phí, nhưng khi đó:
+Detailed logs may be sampled to control costs, provided that:
 
-- Không lấy raw sampled event count làm số **toàn bộ** attempt nếu không có trọng số/sampling semantics phù hợp.
-- Số liệu chống replay/security có thể đòi hỏi counter **không sampling** hoặc audit bền vững theo threat model.
-- Nên trình bày nhãn “sampled” với sample rate nếu sử dụng.
-- Phân biệt **0 event** với **không có telemetry** do mất kết nối, queue backlog hoặc quyền truy cập sai.
+- Raw sampled event counts are never presented as **total** attempts without proper weighting/sampling semantics.
+- Anti-replay/security metrics may require **unsampled** counters or durable audits per threat model.
+- "Sampled" labels and sample rates are displayed when sampling is active.
+- **Zero events** are distinguished from **missing telemetry** caused by disconnects, queue backlogs, or bad permissions.
 
-Một dashboard hiển thị “0 auth failures” khi pipeline event đã chết là rủi ro vận hành. Thêm health panel về `events_ingest_lag`, `events_dropped_total`, `metrics_scrape_up` và thời điểm cập nhật gần nhất.
+A dashboard showing "0 auth failures" while the event pipeline is dead creates operational risk. Add health panels for `events_ingest_lag`, `events_dropped_total`, `metrics_scrape_up`, and `lastUpdatedAt`.
 
-## 12. Kiểm thử dashboard client
+## 12. Testing Client Dashboards
 
-Đừng chỉ kiểm tra UI vẽ được biểu đồ. Cần dùng dữ liệu test có chủ đích để chứng minh phép đếm, phạm vi quyền và attribution đúng.
+Do not merely check that the UI renders charts. Use targeted test data to prove counting, permission scoping, and attribution accuracy.
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Request HMAC hợp lệ, nonce mới, key active | Một `AUTH_SUCCESS` tại ingress và dữ liệu được quy đúng client |
-| Cùng request qua gateway rồi backend | Hai decision events khác `hop`; ingress request count không bị nhân đôi |
-| Một request MAC sai nhưng khai báo keyId của client A | Không làm tăng “lỗi do client A” trong self-service dashboard |
-| MAC hợp lệ nhưng nonce replay | Ghi nhóm attempt `MAC_VERIFIED_CREDENTIAL`; không gán actor đã xác thực; 401 theo contract |
-| Timestamp sai trước bước verify MAC | Chỉ ghi `UNATTRIBUTED`, không bịa client identity |
-| HMAC hợp lệ nhưng thiếu quyền tài nguyên | `AUTH_SUCCESS` và `AUTHORIZATION_DENIED` riêng, không đổi thành invalid MAC |
-| Redis/credential store không khả dụng | `DEPENDENCY_ERROR` tăng, public error là 5xx phù hợp; không đánh dấu key bị revoke |
-| Body digest không khớp do proxy rewrite | Ingress/backend diagnostic theo hop; không nhầm thành lỗi key rotation |
-| Chuyển sang key mới, revoke key cũ | Verified usage by version phản ánh chính xác; old key không còn được accept |
-| Hai gateway instance dùng cache revoke khác version | Dashboard nội bộ phát hiện lag/stale và theo dõi SLO propagation |
-| Retry đồng bộ/mất response | Các attempt được đếm riêng, business operation không bị suy ra trùng từ nonce |
-| Event bus phát lại cùng `eventId` | Client aggregate không tăng gấp đôi |
-| Event đến trễ sau khi time bucket chốt | Có quy tắc update/watermark rõ ràng; không silently bỏ hay đếm hai lần |
-| Client A yêu cầu API dashboard của client B | Server từ chối dù sửa URL hoặc export/filter |
-| Client có 2 attempts, 1 thất bại | Biểu đồ hiển thị số mẫu; alert không kích hoạt chỉ do tỷ lệ 50% |
-| Raw URI chứa token/ID động | Không trở thành metric label hoặc lộ dữ liệu ở dashboard |
-| Pipeline metrics/event ngừng hoạt động | Hiển thị trạng thái dữ liệu stale/unavailable, không hiển thị “0 lỗi” giả |
-| Response authentication 401 từ gateway | Challenge và public error hợp đồng được giữ; không lộ internal reason |
-| Key ID/client ID ngẫu nhiên liên tục | Cardinality TSDB không tăng theo input không tin cậy |
+| Valid HMAC, fresh nonce, active key | One `AUTH_SUCCESS` at ingress, accurately attributed to client |
+| Same request traversing gateway then backend | Two decision events with different `hop`; ingress request count not doubled |
+| Bad-MAC request claiming client A's keyId | Does not increment "client A errors" on self-service dashboard |
+| Valid MAC but nonce replay | Recorded as `MAC_VERIFIED_CREDENTIAL`; no authenticated actor assigned; 401 per contract |
+| Bad timestamp prior to MAC verification | Recorded only as `UNATTRIBUTED`, never fabricating client identity |
+| Valid HMAC lacking resource permission | Separate `AUTH_SUCCESS` and `AUTHORIZATION_DENIED`, not changed to invalid MAC |
+| Redis/credential store unavailable | `DEPENDENCY_ERROR` rises, public error is appropriate 5xx; key not marked revoked |
+| Body digest mismatch from proxy rewrite | Ingress/backend diagnostics per hop; not mistaken for key rotation bug |
+| Switching to new key, revoking old key | Verified usage by version matches reality; old key no longer accepted |
+| Two gateway instances holding different revoke caches | Internal dashboard spots lag/stale state and tracks propagation SLO |
+| Synchronous retry / lost response | Attempts counted separately; business operations not falsely deduplicated by nonce |
+| Event bus redelivers same `eventId` | Client aggregates do not double-count |
+| Late event arrives after time bucket finalized | Explicit update/watermark rule; neither silently dropped nor double-counted |
+| Client A requests Client B's dashboard API | Server rejects even when altering URLs, exports, or filters |
+| Client has 2 attempts, 1 failure | Chart displays sample size; alert does not fire on 50% ratio alone |
+| Raw URI contains token/dynamic ID | Never becomes a metric label or leaks on dashboards |
+| Metrics/event pipeline stops working | Displays stale/unavailable data status, never fake "0 errors" |
+| 401 auth response from gateway | Contract challenge and public error preserved; internal reason hidden |
+| Continuous random key IDs/client IDs | TSDB cardinality does not grow with untrusted inputs |
 
-### 12.1. Ví dụ kiểm thử attribution với dữ liệu tổng hợp
+### 12.1. Synthetic Data Attribution Test Example
 
-Một tập fixture được xây dựng như sau:
+Construct a fixture set:
 
 ```text
 A1: key=partner-a-k1, MAC valid, timestamp valid, nonce new
     hop=client_to_gateway → AUTH_SUCCESS, AUTHENTICATED_CLIENT A
 
 A2: key=partner-a-k1, MAC invalid
-    → AUTH_FAILURE, UNATTRIBUTED (không gắn vào A)
+    → AUTH_FAILURE, UNATTRIBUTED (not attached to A)
 
 A3: key=partner-a-k1, MAC valid, nonce replay
     → AUTH_FAILURE, MAC_VERIFIED_CREDENTIAL (associated credential A)
@@ -646,59 +646,59 @@ A3: key=partner-a-k1, MAC valid, nonce replay
 A4: key=partner-b-k1, MAC valid, nonce new
     → AUTH_SUCCESS, AUTHENTICATED_CLIENT B
 
-A5: gateway key MAC invalid ở hop backend
-    → AUTH_FAILURE tại gateway_to_backend, không phải client ký HMAC sai
+A5: gateway key MAC invalid on backend hop
+    → AUTH_FAILURE at gateway_to_backend, not client HMAC signing error
 ```
 
-Kết quả dashboard self-service của **client A**:
+Expected self-service dashboard results for **client A**:
 
 - **Successful ingress authentication:** 1 (`A1`).
-- **MAC-verified replay attempts gắn với credential A:** 1 (`A3`), chú thích không chứng minh ai phát lại.
-- **Unverified invalid-MAC requests của A:** không có phép đếm hợp lệ để khẳng định; `A2` chỉ xuất hiện ở security dashboard dưới `UNATTRIBUTED`.
-- **Backend gateway-key failure:** không được quy là chữ ký HMAC của client A bị sai, dù có thể ảnh hưởng request của A ở góc nhìn availability.
+- **MAC-verified replay attempts tied to credential A:** 1 (`A3`), annotated that replay actor is unproven.
+- **Unverified invalid-MAC requests for A:** no valid count claimed; `A2` appears only on security dashboards under `UNATTRIBUTED`.
+- **Backend gateway-key failure:** never attributed as client A's bad HMAC signature, though it may affect A's requests from an availability standpoint.
 
-Kết quả này sẽ khác nếu implementation gán owner từ `keyId` trước khi verify MAC; đó là một **lỗi mô hình attribution**, cần kiểm tra bằng unit/integration test ngay từ đầu.
+Outcomes differ if an implementation assigns ownership from `keyId` before verifying MAC; that is an **attribution model bug** that unit/integration tests must catch early.
 
-### 12.2. Tiêu chí chấp nhận
+### 12.2. Acceptance Criteria
 
-Một dashboard client đạt yêu cầu khi chứng minh được:
+A client dashboard meets requirements when it proves:
 
-1. Mỗi widget có định nghĩa numerator/denominator, scope hop, phạm vi thời gian và attribution.
-2. Metrics không tạo label cardinality tùy ý từ request; route dùng template.
-3. Self-service API chỉ trả dữ liệu client/tenant đã được phép xem, kể cả export/drilldown.
-4. Lỗi auth, authorization, replay và hạ tầng được phân loại đúng; nonce chưa dùng không bị tự suy đoán khi Redis lỗi.
-5. Số liệu qua gateway/backend không đếm hai lần, retry business có ngữ nghĩa rõ.
-6. Dashboard cho thấy dữ liệu bị stale, ingest lag và sample count; không ngụy trang mất telemetry thành “hệ thống khỏe”.
-7. Key rotation và revocation có số liệu version/propagation phù hợp với chính sách, không hiển thị secret.
-8. Contract test có thể phát hiện khi metric schema, tên reason hoặc đường ghi event thay đổi.
+1. Every widget defines numerator/denominator, hop scope, time range, and attribution level.
+2. Metrics never create arbitrary label cardinality from requests; routes use templates.
+3. Self-service APIs return only authorized client/tenant data, including exports and drilldowns.
+4. Auth, authorization, replay, and infrastructure errors are classified accurately; unused nonces are never guessed when Redis fails.
+5. Gateway/backend counts never double-count, and business retries have clear semantics.
+6. Dashboards expose stale data, ingest lag, and sample counts; never disguising lost telemetry as "healthy system."
+7. Key rotation and revocation report version/propagation stats aligned with policy without exposing secrets.
+8. Contract tests catch changes to metric schemas, reason names, or event emission paths.
 
-## 13. Bài thực hành
+## 13. Practice Lab
 
-Hãy thiết kế dashboard cho một hệ thống gồm ba client `partner-a`, `partner-b`, `partner-c`. Các client gọi `POST /partner/orders` và `GET /partner/orders/{id}`; gateway xác minh HMAC-SHA256 trên canonical request, kiểm tra timestamp/nonce và ký lại request cho backend. Backend xác minh HMAC của gateway rồi phân quyền theo tenant.
+Design a dashboard for a system with three clients: `partner-a`, `partner-b`, and `partner-c`. Clients call `POST /partner/orders` and `GET /partner/orders/{id}`; the gateway verifies HMAC-SHA256 over the canonical request, checks timestamps/nonces, and re-signs requests to the backend. The backend verifies the gateway's HMAC and enforces per-tenant authorization.
 
-**Bước 1 — Định nghĩa sự kiện:** tạo `AuthDecisionEvent` có `requestId`, `eventId`, `hop`, `routeTemplate`, `attribution`, `verifiedClientId`, `credentialOwnerClientId`, `credentialVersion`, `decision`, `internalReason` và `durationMs`. Giải thích khi nào field client có giá trị, khi nào bắt buộc null.
+**Step 1 — Define events:** design `AuthDecisionEvent` containing `requestId`, `eventId`, `hop`, `routeTemplate`, `attribution`, `verifiedClientId`, `credentialOwnerClientId`, `credentialVersion`, `decision`, `internalReason`, and `durationMs`. Explain when client fields are populated vs. strictly null.
 
-**Bước 2 — Instrument:** tại điểm ra quyết định xác thực, tăng counter đúng một lần và ghi latency histogram với label hữu hạn. Gửi structured event qua queue tới kho có kiểm soát. Định nghĩa cách dedup event khi consumer retry.
+**Step 2 — Instrument:** at the authentication decision point, increment counters once and record latency histograms with finite labels. Publish structured events via a queue to a controlled store. Define deduplication when consumers retry.
 
-**Bước 3 — Tổng hợp:** viết query tạo bucket theo phút cho `AUTH_SUCCESS`, `MAC_VERIFIED_CREDENTIAL + NONCE_REPLAY`, tỷ lệ key mới/cũ; đảm bảo filter tenant/client được áp dụng ở server-side trước khi trả API.
+**Step 3 — Aggregate:** write a query creating per-minute buckets for `AUTH_SUCCESS`, `MAC_VERIFIED_CREDENTIAL + NONCE_REPLAY`, and new/old key ratios; ensure server-side tenant/client filtering before API responses.
 
-**Bước 4 — Trực quan:** tạo hàng KPI, timeline 401/403/5xx, bảng route, panel clock-skew/replay, trạng thái rotation và cảnh báo pipeline lag. Mỗi chart ghi phạm vi hop và time window.
+**Step 4 — Visualize:** build KPI rows, 401/403/5xx timelines, route tables, clock-skew/replay panels, rotation status, and pipeline-lag alerts. Annotate hop scope and time window on each chart.
 
-**Bước 5 — Giả lập sự cố:** một client đổi SDK khiến timestamp gửi milliseconds; proxy rewrite `%2F` thành `/`; Redis nonce store bị timeout; một operator revoke key cũ trong giai đoạn rotation. Quan sát từng tình huống qua metric/event, kiểm tra alert và phân loại public status 401/403/5xx.
+**Step 5 — Simulate incidents:** a client SDK update switches timestamps to milliseconds; a proxy rewrites `%2F` to `/`; Redis nonce store times out; an operator revokes an old key mid-rotation. Observe each scenario in metrics/events, verify alerts, and classify 401/403/5xx statuses.
 
-**Bước 6 — Kiểm thử bảo mật:** dùng một request MAC sai khai báo key ID của client B nhưng do người khác gửi; xác minh dashboard B không ghi đó là lỗi do B thực hiện. Thử truy cập data/export của tenant khác và kiểm tra không có secret, nonce, signature hay raw body trong dữ liệu trả về.
+**Step 6 — Security testing:** send a bad-MAC request claiming client B's key ID from another sender; verify B's dashboard does not record it as B's error. Attempt to access/export another tenant's data and verify no secrets, nonces, signatures, or raw bodies appear in responses.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao không thể gắn mọi request mang `X-Key-Id: partner-a` vào dashboard của `partner-a`?
-- Khác biệt giữa `MAC_VERIFIED_CREDENTIAL` và `AUTHENTICATED_CLIENT` có ý nghĩa gì khi phát hiện nonce replay?
-- Vì sao `401` tăng sau gateway deploy không chứng minh key client bị lộ?
-- Vì sao không nên sử dụng `clientId`, raw URI và request ID làm tag của mọi Prometheus counter?
-- Khi backend xác minh gateway key nội bộ, vì sao không cộng thêm một “client authentication success”?
-- Tại sao retry bằng nonce mới có thể qua HMAC nhưng vẫn phải có idempotency key nghiệp vụ?
-- Khi nào sự cố Redis là `503` thay vì một `401 nonce replay`?
-- Làm sao dashboard chứng minh số liệu chính xác khi event bus gửi trùng hoặc đến trễ?
-- Vì sao việc đã publish sự kiện revoke chưa chứng minh mọi verifier áp dụng trạng thái mới?
-- Client A có quyền xem metric nào, còn security operator cần metric nào khác?
+- Why cannot every request carrying `X-Key-Id: partner-a` be attributed to `partner-a`'s dashboard?
+- What does the difference between `MAC_VERIFIED_CREDENTIAL` and `AUTHENTICATED_CLIENT` mean when detecting nonce replays?
+- Why does a `401` surge after a gateway deploy not prove client keys were leaked?
+- Why should `clientId`, raw URI, and request ID not be tags on all Prometheus counters?
+- When the backend verifies an internal gateway key, why should you not add another "client authentication success"?
+- Why can a retry with a new nonce pass HMAC yet still require a business idempotency key?
+- When is a Redis failure a `503` instead of a `401 nonce replay`?
+- How do dashboards prove accuracy when the event bus duplicates or delays deliveries?
+- Why does publishing a revocation event not prove every verifier enforces the new state?
+- Which metrics is Client A authorized to view, and which additional metrics does a security operator need?
 
-**Kết quả cần đạt:** người học xây dựng được dashboard giám sát HMAC có định nghĩa KPI rõ ràng, tránh đếm đôi qua gateway/backend, phân loại thất bại xác thực/phân quyền/hạ tầng, theo dõi nonce replay, clock skew và key rotation, bảo vệ dữ liệu từng client/tenant, kiểm soát metric cardinality và cung cấp số liệu đáng tin để điều tra sự cố mà không tiết lộ shared secret hoặc thông tin xác thực nhạy cảm.
+**Expected outcome:** learners build an HMAC monitoring dashboard with clear KPI definitions, no gateway/backend double counting, separated authentication/authorization/infrastructure failures, tracking for nonce replays, clock skew, and key rotation, per-client/tenant data protection, bounded metric cardinality, and trustworthy telemetry for incident triage without exposing shared secrets or sensitive authentication data.

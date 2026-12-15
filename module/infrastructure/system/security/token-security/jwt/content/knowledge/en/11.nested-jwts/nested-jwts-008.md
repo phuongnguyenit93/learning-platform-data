@@ -1,168 +1,168 @@
-# Ngăn bỏ qua lớp bảo vệ hoặc nhầm nội dung bên trong
+# Preventing Protection Layer Bypass or Inner Content Confusion
 
-> **Chương:** JWT lồng nhau  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Nội dung áp dụng cho hệ thống dùng JWT/JOSE nói chung, độc lập với ngôn ngữ lập trình và framework.
+> **Chapter:** Nested JWTs  
+> **Scope:** Security – JSON Web Token (JWT), belonging to module SECURITY_TOKEN_SECURITY_JWT. Applicable to systems using JWT/JOSE in general, independent of programming language and framework.
 
-## 1. Rủi ro cốt lõi khi xử lý Nested JWT
+## 1. Core Risks When Processing Nested JWTs
 
-Nested JWT có thể kết hợp nhiều lớp JWS và JWE. Mỗi lớp có một nhiệm vụ riêng: chữ ký/MAC bảo vệ tính toàn vẹn và xác thực theo quan hệ khóa tin cậy; JWE bảo vệ tính bí mật và tính toàn vẹn của ciphertext thông qua cơ chế mã hóa có xác thực.
+A Nested JWT can combine multiple JWS and JWE layers. Each layer has a distinct task: signature/MAC protects integrity and authenticates under a trusted key relationship; JWE protects confidentiality and ciphertext integrity through authenticated encryption.
 
-Rủi ro xuất hiện khi bên nhận chỉ xử lý một lớp rồi **coi toàn bộ token đã hợp lệ**. Ví dụ:
+Risk arises when the recipient processes only one layer and **treats the entire token as valid**. For example:
 
-- Giải mã JWE thành công nhưng bỏ qua chữ ký JWS bên trong.
-- Xác minh JWS ngoài thành công nhưng mặc định claims bên trong do issuer gốc phát hành, dù signer thực tế là một gateway.
-- Đọc `cty` hoặc `typ` rồi tin nội dung trước khi xác minh lớp đã bảo vệ header.
-- Chấp nhận token đơn lẻ hoặc một thứ tự nesting khác khi cấu trúc Nested JWT mong đợi bị lỗi.
-- Phân tích payload như Claims Set JSON trong khi payload thực tế còn là một JWT khác.
+- Decrypting a JWE successfully while skipping the inner JWS signature.
+- Verifying an outer JWS successfully while assuming the inner claims were issued by the original issuer, even though the actual signer is a gateway.
+- Reading `cty` or `typ` and trusting the content before verifying the layer protecting the header.
+- Accepting a single token or a different nesting order when the expected Nested JWT structure fails.
+- Parsing a payload as a JSON Claims Set when the payload is actually another JWT.
 
-[RFC 8725 §3.3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.3) yêu cầu xác minh tất cả thao tác mật mã được thực hiện trên JWT. Nếu token có nhiều lớp ký và mã hóa, mọi thao tác bắt buộc đều phải thành công. Một lớp hợp lệ không bù được cho lớp còn lại bị bỏ qua hoặc thất bại.
+[RFC 8725 §3.3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.3) requires verifying all cryptographic operations performed on a JWT. If a token has multiple signing and encryption layers, every required operation must succeed. One valid layer does not compensate for another layer being skipped or failing.
 
-**Nguyên tắc:** xác định trước cấu trúc token mà endpoint chấp nhận; xác minh từng lớp theo đúng thứ tự; chỉ sử dụng nội dung của một lớp sau khi thao tác mật mã của lớp đó thành công.
+**Principle:** define upfront the exact token structure an endpoint accepts; verify each layer in the exact order; use a layer's content only after that layer's cryptographic operation succeeds.
 
-## 2. Hiểu đúng hai cấu trúc phổ biến
+## 2. Understanding the Two Common Structures Properly
 
-### 2.1. Ký rồi mã hóa — `JWE(JWS(claims))`
+### 2.1. Sign-Then-Encrypt — `JWE(JWS(claims))`
 
-Quy trình tạo:
+Creation flow:
 
-1. Issuer tạo Claims Set.
-2. Signer ký Claims Set thành JWS.
-3. Encryptor mã hóa toàn bộ JWS thành JWE cho recipient.
+1. Issuer creates the Claims Set.
+2. Signer signs the Claims Set into a JWS.
+3. Encryptor encrypts the entire JWS into a JWE for the recipient.
 
-Quy trình nhận:
+Receiving flow:
 
-1. Kiểm tra cấu trúc và chính sách JWE ngoài.
-2. Giải mã và xác thực JWE.
-3. Lấy JWS từ plaintext đã xác thực.
-4. Xác minh chữ ký JWS bằng khóa của signer tin cậy.
-5. Kiểm tra claims và quyền.
-
-~~~mermaid
-flowchart TD
-    A["Nhận JWE ngoài"] --> B["Kiểm tra cấu trúc và allowlist"]
-    B --> C["Giải mã + xác thực JWE"]
-    C -->|Thất bại| X["Từ chối"]
-    C -->|Thành công| D["Lấy JWS bên trong"]
-    D --> E["Xác minh chữ ký JWS"]
-    E -->|Thất bại| X
-    E -->|Thành công| F["Kiểm tra claims, audience và quyền"]
-    F -->|Không đạt| X
-    F -->|Đạt| G["Chấp nhận"]
-~~~
-
-**Lớp JWE ngoài không thay thế chữ ký JWS trong.** Với mã hóa khóa công khai, bất kỳ bên nào có khóa công khai của recipient đều có thể tạo JWE gửi đến recipient. Giải mã và xác thực tag thành công không tự chứng minh claims do issuer tin cậy phát hành.
-
-### 2.2. Mã hóa rồi ký — `JWS(JWE(claims))`
-
-Quy trình tạo:
-
-1. Issuer tạo Claims Set.
-2. Encryptor mã hóa claims thành JWE.
-3. Signer ký toàn bộ chuỗi JWE thành JWS.
-
-Quy trình nhận:
-
-1. Kiểm tra cấu trúc và chính sách JWS ngoài.
-2. Xác minh chữ ký JWS.
-3. Lấy JWE từ payload đã xác minh.
-4. Giải mã và xác thực JWE.
-5. Kiểm tra claims và quyền.
+1. Validate the outer JWE structure and policy.
+2. Decrypt and authenticate the JWE.
+3. Extract the JWS from the authenticated plaintext.
+4. Verify the JWS signature using the trusted signer's key.
+5. Validate claims and permissions.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWS ngoài"] --> B["Kiểm tra cấu trúc và allowlist"]
-    B --> C["Xác minh chữ ký JWS"]
-    C -->|Thất bại| X["Từ chối"]
-    C -->|Thành công| D["Lấy JWE bên trong"]
-    D --> E["Giải mã + xác thực JWE"]
-    E -->|Thất bại| X
-    E -->|Thành công| F["Kiểm tra claims, audience và quyền"]
-    F -->|Không đạt| X
-    F -->|Đạt| G["Chấp nhận"]
+    A["Receive outer JWE"] --> B["Check structure and allowlist"]
+    B --> C["Decrypt + authenticate JWE"]
+    C -->|Fail| X["Reject"]
+    C -->|Success| D["Extract inner JWS"]
+    D --> E["Verify JWS signature"]
+    E -->|Fail| X
+    E -->|Success| F["Validate claims, audience, and permissions"]
+    F -->|Fail| X
+    F -->|Pass| G["Accept"]
 ~~~
 
-**Chữ ký JWS ngoài chỉ xác thực người ký đối tượng JWE.** Nếu signer là gateway khác issuer, chữ ký đó không tự chứng minh issuer trong claims đã phát hành nội dung. Recipient vẫn cần kiểm tra quan hệ signer–issuer hoặc cơ chế nguồn gốc đã được hợp đồng quy định.
+**The outer JWE layer does not replace the inner JWS signature.** With public-key encryption, any party holding the recipient's public key can create a JWE addressed to that recipient. Successful decryption and tag verification do not by themselves prove the claims were issued by a trusted issuer.
 
-### 2.3. So sánh thứ tự xác minh
+### 2.2. Encrypt-Then-Sign — `JWS(JWE(claims))`
 
-| Cấu trúc | Lớp ngoài | Thao tác đầu tiên | Thao tác tiếp theo |
+Creation flow:
+
+1. Issuer creates the Claims Set.
+2. Encryptor encrypts the claims into a JWE.
+3. Signer signs the entire JWE string into a JWS.
+
+Receiving flow:
+
+1. Validate the outer JWS structure and policy.
+2. Verify the JWS signature.
+3. Extract the JWE from the verified payload.
+4. Decrypt and authenticate the JWE.
+5. Validate claims and permissions.
+
+~~~mermaid
+flowchart TD
+    A["Receive outer JWS"] --> B["Check structure and allowlist"]
+    B --> C["Verify JWS signature"]
+    C -->|Fail| X["Reject"]
+    C -->|Success| D["Extract inner JWE"]
+    D --> E["Decrypt + authenticate JWE"]
+    E -->|Fail| X
+    E -->|Success| F["Validate claims, audience, and permissions"]
+    F -->|Fail| X
+    F -->|Pass| G["Accept"]
+~~~
+
+**The outer JWS signature authenticates only the signer of the JWE object.** If the signer is a gateway different from the issuer, that signature does not by itself prove the issuer in the claims issued the content. The recipient must still check the signer–issuer relationship or origin mechanism defined by the contract.
+
+### 2.3. Comparing Verification Order
+
+| Structure | Outer Layer | First Operation | Next Operation |
 |---|---|---|---|
-| `JWE(JWS(claims))` | JWE | Giải mã và xác thực JWE | Xác minh chữ ký JWS |
-| `JWS(JWE(claims))` | JWS | Xác minh chữ ký JWS | Giải mã và xác thực JWE |
+| `JWE(JWS(claims))` | JWE | Decrypt and authenticate JWE | Verify JWS signature |
+| `JWS(JWE(claims))` | JWS | Verify JWS signature | Decrypt and authenticate JWE |
 
-Không đảo thứ tự chỉ để thử làm token chạy được. Hợp đồng phải xác định chính xác lớp ngoài, lớp trong, thuật toán và khóa được phép.
+Do not reverse the order merely to try making a token work. The contract must explicitly specify the outer layer, inner layer, allowed algorithms, and allowed keys.
 
-## 3. Những cách bỏ qua lớp bảo vệ thường gặp
+## 3. Common Ways Protection Layers Are Bypassed
 
-### 3.1. Giải mã JWE rồi bỏ qua JWS bên trong
+### 3.1. Decrypting JWE and Skipping the Inner JWS
 
-Đây là lỗi nghiêm trọng với `JWE(JWS(claims))`.
+This is a critical flaw with `JWE(JWS(claims))`.
 
-Giả sử API yêu cầu token được ký bởi issuer A rồi mã hóa cho API. Kẻ tấn công có thể dùng khóa công khai của API để tạo một JWE mới chứa Claims Set do họ tự chọn. Nếu API chỉ giải mã JWE, kiểm tra tag rồi tin claims, token giả có thể được chấp nhận dù không có chữ ký của A.
+Suppose an API requires tokens signed by issuer A and then encrypted for the API. An attacker can use the API's public key to construct a new JWE containing a Claims Set of their choosing. If the API only decrypts the JWE, checks the tag, and trusts the claims, the forged token may be accepted despite lacking A's signature.
 
-**Cách phòng tránh:**
+**Prevention:**
 
-- Endpoint phải yêu cầu đúng JWE chứa JWS theo hợp đồng.
-- Sau khi giải mã và xác thực JWE, bắt buộc parse nội dung thành JWS đúng định dạng.
-- Xác minh chữ ký JWS bằng khóa được gắn với issuer/signer tin cậy.
-- Kiểm tra claims `iss`, `aud`, thời hạn và quyền sau khi chữ ký hợp lệ.
-- Nếu thiếu JWS, chữ ký sai hoặc loại token không đúng, từ chối toàn bộ Nested JWT.
+- The endpoint must require a JWE containing a JWS per the contract.
+- After decrypting and authenticating the JWE, enforce parsing the content into a well-formed JWS.
+- Verify the JWS signature with a key bound to a trusted issuer/signer.
+- Validate `iss`, `aud`, expiration, and permissions after the signature passes.
+- If the JWS is missing, the signature is wrong, or the token type does not match, reject the entire Nested JWT.
 
-### 3.2. Xác minh JWS ngoài rồi bỏ qua JWE bên trong
+### 3.2. Verifying Outer JWS and Skipping the Inner JWE
 
-Với `JWS(JWE(claims))`, chữ ký ngoài có thể hợp lệ nhưng payload vẫn là JWE cần giải mã và xác thực.
+With `JWS(JWE(claims))`, the outer signature may be valid, yet the payload is still a JWE requiring decryption and authentication.
 
-Nếu endpoint yêu cầu claims bí mật và recipient cụ thể, chỉ xác minh chữ ký ngoài là chưa đủ. Hệ thống chưa đọc được claims và chưa kiểm tra được audience, thời hạn hoặc quyền bên trong. Một JWS hợp lệ có thể chứa JWE sai cấu trúc, không giải mã được hoặc được mã hóa cho recipient khác.
+If the endpoint requires confidential claims and a specific recipient, checking only the outer signature is insufficient. The system has not read the claims and cannot check audience, expiration, or inner permissions. A valid JWS can contain a malformed JWE, an undecryptable JWE, or a JWE encrypted for a different recipient.
 
-**Cách phòng tránh:**
+**Prevention:**
 
-- Sau khi xác minh JWS, kiểm tra payload là JWE theo đúng profile.
-- Kiểm tra `alg`, `enc`, `kid` và cấu trúc JWE theo allowlist.
-- Giải mã và xác thực authentication tag bằng khóa recipient được phép.
-- Chỉ parse Claims Set sau khi JWE được xác thực hoàn toàn.
-- Từ chối nếu JWE sai, tag sai hoặc plaintext không phải Claims Set theo profile.
+- After verifying the JWS, verify that the payload is a JWE matching the profile.
+- Check `alg`, `enc`, `kid`, and JWE structure against the allowlist.
+- Decrypt and verify the authentication tag using an allowed recipient key.
+- Parse the Claims Set only after the JWE is fully authenticated.
+- Reject if the JWE is invalid, the tag fails, or the plaintext is not a Claims Set per profile.
 
-### 3.3. Tin chữ ký gateway như chữ ký issuer
+### 3.3. Trusting a Gateway Signature as the Issuer Signature
 
-Trong `JWS(JWE(claims))`, signer ngoài có thể là gateway G, còn claims được phát hành bởi A.
+In `JWS(JWE(claims))`, the outer signer may be gateway G, while the claims were issued by A.
 
-Chữ ký của G chứng minh G đã ký đúng chuỗi JWE. Nếu G không xác minh nguồn gốc claims hoặc không được A ủy quyền, chữ ký đó không chứng minh A đã phát hành nội dung.
+G's signature proves that G signed that exact JWE string. If G did not verify the origin of the claims or is not delegated by A, that signature does not prove A issued the content.
 
-**Cách phòng tránh:**
+**Prevention:**
 
-- Xác định signer được mong đợi cho lớp JWS ngoài.
-- Ràng buộc khóa xác minh với danh tính signer.
-- Nếu signer khác issuer, kiểm tra quyền đại diện hoặc cơ chế xác thực nguồn gốc claims.
-- Không lấy riêng giá trị `iss` trong plaintext làm bằng chứng.
-- Nếu cần bằng chứng chữ ký của issuer gốc, giữ chữ ký đó ở lớp phù hợp và xác minh nó theo hợp đồng.
+- Identify the expected signer for the outer JWS layer.
+- Bind the verification key to the signer's identity.
+- If the signer differs from the issuer, check delegation rights or a claims-origin verification mechanism.
+- Do not rely solely on the `iss` value in plaintext as proof.
+- If proof of the original issuer's signature is needed, preserve that signature in an appropriate layer and verify it per contract.
 
-### 3.4. Bỏ qua authentication tag của JWE
+### 3.4. Bypassing the JWE Authentication Tag
 
-Một số API giải mã có thể xử lý dữ liệu trung gian trước khi hoàn tất kiểm tra authentication tag. Nếu ứng dụng sử dụng plaintext trước khi tag hợp lệ, dữ liệu chưa được xác thực có thể đi vào parser hoặc logic nghiệp vụ.
+Some decryption APIs may process intermediate data before finishing authentication tag verification. If the application uses plaintext before the tag is validated, unauthenticated data can enter parsers or business logic.
 
-**Cách phòng tránh:**
+**Prevention:**
 
-- Chỉ nhận plaintext từ thao tác JWE đã hoàn tất xác thực.
-- Không log, parse claims, định tuyến nhạy cảm hoặc cấp quyền dựa trên plaintext trước khi tag được xác minh.
-- Nếu thư viện trả dữ liệu theo luồng, phải bảo đảm ứng dụng không tiêu thụ dữ liệu như plaintext đáng tin trước khi xác thực hoàn tất.
+- Accept plaintext only from a JWE operation that has completed authentication.
+- Do not log, parse claims, perform sensitive routing, or grant permissions based on plaintext before tag verification.
+- If a library streams output, ensure the application does not consume the data as trusted plaintext prior to complete authentication.
 
-### 3.5. Chỉ kiểm tra lớp ngoài cùng
+### 3.5. Checking Only the Outermost Layer
 
-Một token có thể có nhiều lớp. Nếu validator chỉ xác minh lớp đầu tiên rồi dừng, mọi bảo vệ ở lớp trong đều có thể bị bỏ qua.
+A token may have multiple layers. If the validator verifies only the first layer and stops, all inner-layer protections can be bypassed.
 
-**Cách phòng tránh:**
+**Prevention:**
 
-- Duyệt cấu trúc theo hợp đồng từ ngoài vào trong.
-- Với mỗi lớp, thực hiện đúng thao tác JWS hoặc JWE.
-- Khi lớp đã xác thực có `cty: "JWT"`, tiếp tục xử lý JWT bên trong.
-- Chỉ dừng khi đạt Claims Set cuối cùng đúng profile.
-- Từ chối nếu cấu trúc kết thúc sớm, có lớp thừa hoặc không đúng loại.
+- Traverse the structure per contract from outside to inside.
+- At each layer, execute the exact JWS or JWE operation.
+- When an authenticated layer has `cty: "JWT"`, continue processing the inner JWT.
+- Stop only upon reaching the final Claims Set matching the profile.
+- Reject if the structure terminates early, has extra layers, or has the wrong type.
 
-## 4. Ngăn nhầm lẫn nội dung bên trong
+## 4. Preventing Inner Content Confusion
 
-### 4.1. cty cho biết có JWT lồng bên trong
+### 4.1. cty Indicates an Inner Nested JWT
 
-Theo [RFC 7519 §5.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-5.2), khi một JWT bao bọc một JWT khác do thao tác ký hoặc mã hóa lồng nhau, JOSE Header của lớp bao bọc phải có:
+According to [RFC 7519 §5.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-5.2), when a JWT wraps another JWT due to nested signing or encryption, the JOSE Header of the wrapping layer must contain:
 
 ~~~json
 {
@@ -170,25 +170,25 @@ Theo [RFC 7519 §5.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-5.2), 
 }
 ~~~
 
-Ví dụ:
+For example:
 
-- Với `JWE(JWS(claims))`, JWE ngoài có `cty: "JWT"`.
-- Với `JWS(JWE(claims))`, JWS ngoài có `cty: "JWT"`.
+- With `JWE(JWS(claims))`, the outer JWE has `cty: "JWT"`.
+- With `JWS(JWE(claims))`, the outer JWS has `cty: "JWT"`.
 
-Sau khi lớp hiện tại được xác thực, `cty: "JWT"` báo cho validator rằng message thu được phải được xử lý như một JWT khác. Nó không có nghĩa message đó đã hợp lệ.
+After the current layer is authenticated, `cty: "JWT"` tells the validator that the resulting message must be processed as another JWT. It does not mean that message is already valid.
 
-**Không được:**
+**Do not:**
 
-- Bỏ qua `cty` khi endpoint yêu cầu nesting.
-- Đặt `cty` tùy ý để ép parser xử lý JSON như JWT.
-- Tin `cty` trước khi xác thực lớp bảo vệ header.
-- Tiếp tục xử lý nếu message bên trong không parse được thành JWT đúng định dạng.
+- Ignore `cty` when the endpoint requires nesting.
+- Arbitrarily set `cty` to force a parser to treat JSON as a JWT.
+- Trust `cty` before authenticating the layer protecting the header.
+- Continue processing if the inner message cannot be parsed into a well-formed JWT.
 
-Nếu profile không chấp nhận loại content type được khai báo, phải từ chối thay vì tự đoán.
+If the profile does not accept the declared content type, reject rather than guessing.
 
-### 4.2. typ phân biệt loại JWT
+### 4.2. typ Distinguishes JWT Types
 
-`typ` mô tả loại JWT theo profile. Ví dụ:
+`typ` describes the JWT type per profile. For example:
 
 ~~~json
 {
@@ -196,141 +196,141 @@ Nếu profile không chấp nhận loại content type được khai báo, phả
 }
 ~~~
 
-Nếu hệ thống dùng explicit typing, giá trị `typ` cụ thể phải được kiểm tra ở JWT trong cùng chứa Claims Set, theo [RFC 8725 §3.11](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.11). Có thể lặp lại `typ` ở lớp ngoài nếu profile cần định danh cả Nested JWT, nhưng không được dùng giá trị ngoài thay cho kiểm tra type của JWT trong cùng.
+If the system uses explicit typing, the specific `typ` value must be checked on the innermost JWT containing the Claims Set, per [RFC 8725 §3.11](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.11). `typ` may be repeated on the outer layer if the profile needs to identify the overall Nested JWT, yet the outer value must not replace checking the innermost JWT's type.
 
-Phân biệt:
+Distinction:
 
-| Header | Ý nghĩa | Cách sử dụng |
+| Header | Meaning | Usage |
 |---|---|---|
-| `cty: "JWT"` | Nội dung được bao bọc là một JWT khác. | Điều khiển việc tiếp tục xử lý lớp bên trong theo hợp đồng. |
-| `typ: billing-access+jwt` | JWT thuộc loại/profile cụ thể. | Chọn đúng quy tắc xác minh và tránh nhầm token khác mục đích. |
+| `cty: "JWT"` | The wrapped content is another JWT. | Controls continuing to process the inner layer per contract. |
+| `typ: billing-access+jwt` | The JWT belongs to a specific type/profile. | Selects the right verification rules and prevents cross-purpose token confusion. |
 
-`cty` và `typ` đều là JOSE Header Parameter, không phải claims. Chúng không thay thế chữ ký, authentication tag hay kiểm tra issuer/audience.
+Both `cty` and `typ` are JOSE Header Parameters, not claims. They do not replace signatures, authentication tags, or issuer/audience checks.
 
-### 4.3. Không diễn giải payload theo phỏng đoán
+### 4.3. Do Not Guess Payload Interpretation
 
-Một payload có thể là:
+A payload can be:
 
-- Claims Set JSON cuối cùng.
-- Một JWS Compact hoàn chỉnh.
-- Một JWE Compact hoàn chỉnh.
-- Một nội dung khác được profile cho phép.
+- The final JSON Claims Set.
+- A complete JWS Compact string.
+- A complete JWE Compact string.
+- Other content permitted by the profile.
 
-Validator không nên thử parse cùng một byte sequence theo nhiều cách cho đến khi một cách thành công. Hợp đồng cần xác định serialization và kiểu nội dung mong đợi ở từng lớp.
+The validator should not try parsing the same byte sequence in multiple ways until one succeeds. The contract must specify the expected serialization and content type at each layer.
 
-Ví dụ, nếu sau khi giải mã JWE ngoài, profile yêu cầu JWS Compact, nhưng plaintext là JSON Claims Set trực tiếp, phải từ chối. Không được tự động chấp nhận JSON chỉ vì parse thành công.
+For instance, if after decrypting an outer JWE the profile requires a JWS Compact, yet the plaintext is directly a JSON Claims Set, reject it. Never automatically accept JSON simply because parsing succeeds.
 
-Với JWS, phải xác minh chữ ký trên đúng JWS Signing Input của token nhận được. Không parse payload rồi serialize lại JSON trước khi xác minh, vì việc thay đổi byte hoặc cách biểu diễn có thể làm thay đổi nội dung được ký. Sau khi xác minh thành công, chỉ sử dụng payload gắn với chính JWS đã xác minh.
+For JWS, verify the signature over the exact JWS Signing Input of the received token. Do not parse the payload and re-serialize JSON before verification, because changing bytes or representation can alter the signed content. After verification succeeds, use only the payload tied to that exact verified JWS.
 
-## 5. Chống downgrade và layer stripping
+## 5. Preventing Downgrade and Layer Stripping
 
-**Downgrade** xảy ra khi hệ thống chấp nhận một dạng token có mức bảo vệ thấp hơn dạng endpoint yêu cầu. **Layer stripping** là trường hợp một lớp ký hoặc mã hóa bị loại bỏ nhưng bên nhận vẫn chấp nhận phần còn lại.
+**Downgrade** occurs when a system accepts a token form with weaker protection than the endpoint requires. **Layer stripping** occurs when a signing or encryption layer is removed, yet the recipient still accepts the remaining portion.
 
-Ví dụ:
+For example:
 
-| Endpoint yêu cầu | Đầu vào bị hạ cấp | Rủi ro nếu chấp nhận |
+| Endpoint Requirement | Downgraded Input | Risk If Accepted |
 |---|---|---|
-| `JWE(JWS(claims))` | `JWE(claims)` | Bỏ qua chữ ký issuer bên trong. |
-| `JWE(JWS(claims))` | `JWS(claims)` | Bỏ qua yêu cầu mã hóa/bí mật. |
-| `JWS(JWE(claims))` | `JWS(claims)` | Chấp nhận token không có lớp mã hóa bắt buộc. |
-| `JWS(JWE(claims))` | `JWE(claims)` | Bỏ qua chữ ký ngoài và danh tính signer. |
-| `JWE(JWS(claims))` | `JWS(JWE(claims))` | Đảo thứ tự lớp so với hợp đồng. |
+| `JWE(JWS(claims))` | `JWE(claims)` | Skips the inner issuer signature. |
+| `JWE(JWS(claims))` | `JWS(claims)` | Bypasses the encryption/confidentiality requirement. |
+| `JWS(JWE(claims))` | `JWS(claims)` | Accepts a token missing the required encryption layer. |
+| `JWS(JWE(claims))` | `JWE(claims)` | Skips the outer signature and signer identity. |
+| `JWE(JWS(claims))` | `JWS(JWE(claims))` | Reverses layer order relative to the contract. |
 
-### 5.1. Dùng profile riêng cho từng endpoint
+### 5.1. Use Separate Profiles per Endpoint
 
-Mỗi endpoint nên định nghĩa:
+Each endpoint should define:
 
-- Serialization được chấp nhận.
-- Lớp ngoài bắt buộc.
-- Loại lớp trong và thứ tự nesting.
-- Thuật toán và khóa được phép ở từng lớp.
-- `cty` và `typ` bắt buộc.
-- Issuer, audience và quyền được chấp nhận.
+- Accepted serialization.
+- Required outer layer.
+- Inner layer type and nesting order.
+- Allowed algorithms and keys per layer.
+- Required `cty` and `typ`.
+- Accepted issuer, audience, and permissions.
 
-Nếu hệ thống cần hỗ trợ nhiều loại token, hãy sử dụng profile/endpoint tách biệt hoặc quy tắc xác minh loại trừ lẫn nhau. Không dùng một nhánh xác minh chung có thể tùy ý chấp nhận JWS, JWE và mọi kiểu nesting.
+If a system must support multiple token types, use separate profiles/endpoints or mutually exclusive verification rules. Do not use a single generic verification branch that arbitrarily accepts JWS, JWE, and any nesting style.
 
-[RFC 8725 §3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12) khuyến nghị các JWT có mục đích khác nhau phải có quy tắc xác minh riêng biệt, tránh việc một loại JWT được chấp nhận nhầm ở ngữ cảnh khác.
+[RFC 8725 §3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12) recommends that JWTs for different purposes have distinct validation rules, preventing one type of JWT from being wrongly accepted in another context.
 
-### 5.2. Không fallback khi lớp bắt buộc thất bại
+### 5.2. Do Not Fall Back When a Required Layer Fails
 
-Ví dụ, endpoint yêu cầu `JWE(JWS(claims))`. Nếu JWE giải mã thất bại hoặc plaintext không phải JWS, không thử:
+For example, an endpoint requires `JWE(JWS(claims))`. If JWE decryption fails or the plaintext is not a JWS, do not attempt to:
 
-- Parse plaintext như Claims Set JSON.
-- Xem toàn bộ token như JWS đơn lẻ.
-- Chuyển sang cấu trúc `JWS(JWE(...))`.
-- Bỏ qua lớp trong vì lớp ngoài đã hợp lệ.
+- Parse plaintext as a JSON Claims Set.
+- Treat the whole token as a standalone JWS.
+- Switch to a `JWS(JWE(...))` structure.
+- Ignore the inner layer because the outer layer passed.
 
-Tương tự, nếu endpoint yêu cầu `JWS(JWE(claims))`, chữ ký ngoài hợp lệ nhưng payload không phải JWE đúng định dạng thì phải từ chối.
+Similarly, if an endpoint requires `JWS(JWE(claims))` and the outer signature is valid yet the payload is not a well-formed JWE, reject it.
 
-Một lỗi ở bất kỳ lớp bắt buộc nào làm toàn bộ token không hợp lệ.
+A failure at any required layer invalidates the entire token.
 
-## 6. Chọn thuật toán và khóa đúng lớp
+## 6. Selecting Algorithms and Keys per Layer
 
-Nhầm thuật toán hoặc khóa có thể khiến validator xác minh sai đối tượng, sai danh tính hoặc sai mục đích.
+Confusing algorithms or keys can cause the validator to verify the wrong object, wrong identity, or wrong purpose.
 
-### 6.1. Allowlist độc lập cho từng lớp
+### 6.1. Independent Allowlists per Layer
 
-Với mỗi lớp:
+For each layer:
 
-- JWS kiểm tra `alg` theo allowlist chữ ký/MAC.
-- JWE kiểm tra cả `alg` quản lý khóa và `enc` mã hóa nội dung.
-- Khóa phải tương thích với thuật toán và đúng mục đích.
-- Không tự động chuyển từ chữ ký bất đối xứng sang MAC.
-- Không cho token tự bật thuật toán hoặc profile không được cấu hình.
+- JWS checks `alg` against the signing/MAC allowlist.
+- JWE checks both key management `alg` and content encryption `enc`.
+- Keys must be compatible with the algorithm and have the right purpose.
+- Never automatically switch from asymmetric signatures to MAC.
+- Never allow the token to enable unconfigured algorithms or profiles.
 
-### 6.2. Ràng buộc kid với ngữ cảnh
+### 6.2. Binding kid to Context
 
-`kid` chỉ là gợi ý chọn khóa. Cùng một chuỗi `kid` có thể xuất hiện ở nhiều kho khóa khác nhau, nên cần phân biệt:
+`kid` is only a key lookup hint. The same `kid` string can appear across different key stores, so distinguish:
 
-- JWS ngoài: khóa xác minh của signer ngoài.
-- JWS trong: khóa xác minh của issuer/signer trong.
-- JWE ngoài: khóa giải mã của recipient lớp ngoài.
-- JWE trong: khóa giải mã của recipient tương ứng với lớp trong.
+- Outer JWS: outer signer's verification key.
+- Inner JWS: inner issuer/signer's verification key.
+- Outer JWE: outer-layer recipient's decryption key.
+- Inner JWE: decryption key of the recipient corresponding to the inner layer.
 
-Không dùng `kid` để tự tải khóa từ URL không tin cậy. Không lấy `iss` chưa xác minh làm căn cứ duy nhất để tin một khóa. Sau khi xác minh chữ ký, kiểm tra `iss` khớp với danh tính được ràng buộc với khóa.
+Do not use `kid` to dynamically fetch keys from untrusted URLs. Do not use an unverified `iss` as the sole basis for trusting a key. After verifying the signature, check that `iss` matches the identity bound to the key.
 
-### 6.3. Xác thực đầy đủ từng thao tác mật mã
+### 6.3. Fully Authenticating Every Cryptographic Operation
 
-| Lớp | Điều kiện bắt buộc |
+| Layer | Mandatory Condition |
 |---|---|
-| JWS | Xác minh chữ ký/MAC thành công trên đúng JWS Signing Input. |
-| JWE | Giải mã thành công và xác thực authentication tag hoặc cơ chế toàn vẹn tương ứng. |
-| Nested JWT | Tất cả thao tác của mọi lớp đều thành công; không bỏ qua lớp trong hoặc lớp ngoài. |
+| JWS | Signature/MAC verification succeeds over the exact JWS Signing Input. |
+| JWE | Decryption succeeds and the authentication tag or corresponding integrity mechanism verifies. |
+| Nested JWT | Every operation across all layers succeeds; neither inner nor outer layers are skipped. |
 
-Không sử dụng plaintext JWE trước khi xác thực hoàn tất. Không sử dụng payload JWS trước khi chữ ký/MAC hợp lệ. Không parse Claims Set để cấp quyền trước khi toàn bộ lớp bắt buộc được xác minh.
+Do not use JWE plaintext before authentication finishes. Do not use JWS payload before the signature/MAC is valid. Do not parse the Claims Set to grant permissions before all required layers are verified.
 
-## 7. Kiểm tra claims sau khi mọi lớp hợp lệ
+## 7. Validating Claims After Every Layer Passes
 
-Sau khi xác minh từng lớp mật mã, validator mới kiểm tra ý nghĩa của Claims Set cuối cùng.
+Only after verifying each cryptographic layer does the validator check the semantics of the final Claims Set.
 
-| Điều kiện | Câu hỏi |
+| Condition | Question |
 |---|---|
-| `iss` | Issuer có nằm trong danh sách được tin cậy và khớp với signer hoặc quan hệ ủy quyền đã cấu hình không? |
-| `sub` | Subject có hợp lệ trong miền issuer không? |
-| `aud` | Token có dành cho đúng API/recipient hiện tại không? |
-| `exp` | Token còn hiệu lực không? |
-| `nbf` | Token đã đến thời điểm được phép sử dụng chưa? |
-| `iat` | Thời điểm phát hành có hợp lệ và nằm trong giới hạn tuổi token không? |
-| `jti` | Có cần kiểm tra chống phát lại hoặc trạng thái đã sử dụng không? |
-| `typ` | JWT trong cùng có đúng loại/profile mà endpoint yêu cầu không? |
-| Scope/tài nguyên | Chủ thể có quyền thực hiện hành động trên tài nguyên hiện tại không? |
+| `iss` | Is the issuer on the trusted list and matching the signer or configured delegation relationship? |
+| `sub` | Is the subject valid within the issuer's domain? |
+| `aud` | Is the token intended for the exact current API/recipient? |
+| `exp` | Is the token still valid? |
+| `nbf` | Has the token reached its valid start time? |
+| `iat` | Is the issuance time valid and within token age limits? |
+| `jti` | Are replay checks or used-state checks needed? |
+| `typ` | Does the innermost JWT match the type/profile required by the endpoint? |
+| Scope/resource | Is the subject authorized to perform the action on the current resource? |
 
-Chữ ký hợp lệ không tự cấp quyền. Token mã hóa thành công không chứng minh issuer. Claims đúng định dạng cũng không đủ nếu audience, thời hạn hoặc quyền không phù hợp.
+A valid signature does not automatically grant permission. Successful encryption does not prove the issuer. Well-formed claims are also insufficient if audience, expiration, or permissions do not match.
 
-## 8. Mã giả: xác minh đúng hợp đồng, không bỏ lớp
+## 8. Pseudocode: Verifying Strictly per Contract Without Layer Bypass
 
-Mã giả dưới đây chỉ chấp nhận một profile cụ thể: `JWE(JWS(claims))`. Profile `JWS(JWE(claims))` cần một hợp đồng riêng với thứ tự thao tác tương ứng.
+The pseudocode below accepts only one specific profile: `JWE(JWS(claims))`. A `JWS(JWE(claims))` profile requires a separate contract with the corresponding operation order.
 
 ~~~text
 function validate_signed_then_encrypted(token, policy):
     require_raw_token_size_within_limit(token, policy.max_token_bytes)
 
-    # Endpoint này chỉ chấp nhận JWE Compact ở lớp ngoài.
+    # This endpoint accepts only JWE Compact at the outer layer.
     outer = parse_expected_jwe_compact(token)
     require_allowed_jwe_alg(outer.header.alg, policy.outer_jwe_alg)
     require_allowed_jwe_enc(outer.header.enc, policy.outer_jwe_enc)
-    # Header chưa được xác thực: chỉ dùng cty để kiểm tra profile cố định,
-    # chưa dùng nó để xử lý hoặc tin nội dung bên trong.
+    # Header is not yet authenticated: use cty only to validate the fixed profile,
+    # not to process or trust the inner content yet.
     require_equal(outer.header.cty, "JWT")
 
     recipient_key = resolve_recipient_key(
@@ -339,13 +339,13 @@ function validate_signed_then_encrypted(token, policy):
         allowed_alg = policy.outer_jwe_alg
     )
 
-    # Không sử dụng plaintext trước khi xác thực JWE hoàn tất.
+    # Do not use plaintext before JWE authentication completes.
     inner_jws_bytes = decrypt_and_authenticate_jwe(outer, recipient_key)
     require_size_within_limit(inner_jws_bytes, policy.inner_token_bytes)
 
-    # cty đã xác thực cho biết nội dung phải là JWT; profile yêu cầu JWS.
+    # Authenticated cty indicates content must be a JWT; profile requires JWS.
     inner_jws = parse_expected_jws_compact(inner_jws_bytes)
-    # Header JWS trong vẫn chưa đáng tin cho đến khi chữ ký được xác minh.
+    # Inner JWS header remains untrusted until the signature is verified.
     require_allowed_jws_alg(inner_jws.header.alg, policy.inner_jws_alg)
     require_expected_type_if_configured(inner_jws.header.typ, policy.inner_typ)
 
@@ -366,76 +366,76 @@ function validate_signed_then_encrypted(token, policy):
     return claims
 ~~~
 
-Đây là mã giả mô tả hợp đồng, không phải API của thư viện cụ thể. Profile khác phải có quy trình riêng. Ví dụ, với `JWS(JWE(claims))`, xác minh JWS ngoài trước rồi mới giải mã JWE trong.
+This pseudocode describes the contract, not a specific library API. Another profile must have its own workflow. For example, with `JWS(JWE(claims))`, verify the outer JWS first and then decrypt the inner JWE.
 
-## 9. Ma trận kiểm thử chống bỏ lớp và nhầm nội dung
+## 9. Test Matrix Against Layer Bypass and Content Confusion
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| JWE ngoài hợp lệ, JWS trong hợp lệ, claims đúng profile. | Chấp nhận theo quyền được cấp. |
-| JWE ngoài hợp lệ nhưng plaintext là JSON claims thay vì JWS theo hợp đồng. | Từ chối. |
-| JWE ngoài giải mã được nhưng JWS trong có chữ ký sai. | Từ chối. |
-| JWE authentication tag sai. | Từ chối; không sử dụng plaintext. |
-| JWS ngoài hợp lệ nhưng payload không phải JWE theo hợp đồng. | Từ chối. |
-| JWS ngoài sai chữ ký nhưng payload là JWE hợp lệ. | Từ chối; không giải mã payload. |
-| JWS ngoài hợp lệ do gateway ký nhưng gateway không được ủy quyền cho issuer trong claims. | Từ chối theo quan hệ signer–issuer. |
-| Thiếu `cty: JWT` ở lớp bao bọc theo profile Nested JWT. | Từ chối. |
-| Có `cty: JWT` nhưng message bên trong không parse được thành JWT đúng serialization. | Từ chối. |
-| `typ` của JWT trong cùng không đúng profile. | Từ chối. |
-| Token đơn lẻ gửi đến endpoint chỉ nhận Nested JWT. | Từ chối; không fallback. |
-| Thứ tự nesting bị đảo. | Từ chối. |
-| Thuật toán hoặc khóa của một lớp ngoài allowlist. | Từ chối tại lớp đó. |
-| Chữ ký và mã hóa hợp lệ nhưng audience sai hoặc token hết hạn. | Từ chối ở bước claims. |
-| Một lớp lồng bổ sung ngoài hợp đồng. | Từ chối. |
+| Valid outer JWE, valid inner JWS, claims match profile. | Accept per granted permissions. |
+| Valid outer JWE, yet plaintext is JSON claims instead of JWS per contract. | Reject. |
+| Outer JWE decrypts, yet inner JWS has an invalid signature. | Reject. |
+| Invalid JWE authentication tag. | Reject; do not use plaintext. |
+| Valid outer JWS, yet payload is not JWE per contract. | Reject. |
+| Outer JWS has invalid signature, yet payload is a valid JWE. | Reject; do not decrypt payload. |
+| Valid outer JWS signed by a gateway, yet gateway is not authorized for the issuer in claims. | Reject per signer–issuer relationship. |
+| Missing `cty: JWT` on wrapping layer per Nested JWT profile. | Reject. |
+| `cty: JWT` present, yet inner message cannot parse into a properly serialized JWT. | Reject. |
+| `typ` of innermost JWT does not match profile. | Reject. |
+| Standalone token sent to an endpoint accepting only Nested JWTs. | Reject; no fallback. |
+| Nesting order reversed. | Reject. |
+| Algorithm or key of a layer outside allowlist. | Reject at that layer. |
+| Valid signature and encryption, yet wrong audience or expired token. | Reject at claims step. |
+| An extra nesting layer outside the contract. | Reject. |
 
-## 10. Cách xử lý lỗi và ghi log
+## 10. Error Handling and Logging
 
-Lỗi ở một lớp cần làm toàn bộ token thất bại. Tuy nhiên, phản hồi ra bên ngoài không nên tiết lộ chi tiết có thể giúp kẻ tấn công phân biệt khóa, chữ ký hoặc trạng thái giải mã.
+A failure at one layer must fail the entire token. However, external responses should not expose details that could help an attacker distinguish keys, signatures, or decryption states.
 
-Thực hành phù hợp:
+Appropriate practices:
 
-- Trả lỗi xác thực chung theo giao thức và chính sách API.
-- Ghi nhận loại lớp thất bại, mã lỗi nội bộ, correlation ID và thời điểm.
-- Không ghi nguyên bearer token, khóa, CEK hoặc plaintext nhạy cảm.
-- Giới hạn quyền truy cập log và thời gian lưu trữ.
-- Có metric để phân biệt lỗi định dạng, lỗi chữ ký, lỗi giải mã, lỗi claims và lỗi authorization mà không tiết lộ bí mật cho client.
-- Không tự động thử fallback hoặc cấu trúc khác khi gặp lỗi.
+- Return generic authentication errors per the protocol and API policy.
+- Record the failing layer type, internal error code, correlation ID, and timestamp.
+- Never log raw bearer tokens, keys, CEKs, or sensitive plaintext.
+- Restrict log access permissions and retention periods.
+- Maintain metrics distinguishing format errors, signature errors, decryption errors, claims errors, and authorization errors without leaking secrets to clients.
+- Never automatically try fallbacks or alternate structures on error.
 
-Không nên che giấu mọi lỗi trong hệ thống quan sát nội bộ. Cần đủ thông tin để điều tra nhưng không làm lộ dữ liệu mật mã hoặc token có thể sử dụng lại.
+Do not suppress all error visibility in internal observability systems. Enough detail is needed for investigation without exposing cryptographic material or reusable tokens.
 
-## 11. Checklist thiết kế
+## 11. Design Checklist
 
-- [ ] Endpoint đã xác định chính xác cấu trúc Nested JWT được chấp nhận.
-- [ ] Thứ tự JWS/JWE được cố định và không tự suy đoán.
-- [ ] Mỗi lớp có allowlist thuật toán và khóa đúng mục đích.
-- [ ] `cty: "JWT"` được yêu cầu ở lớp bao bọc JWT khác.
-- [ ] `typ` của JWT trong cùng được kiểm tra nếu profile sử dụng explicit typing.
-- [ ] Mọi chữ ký JWS đều được xác minh.
-- [ ] Mọi JWE đều được giải mã và xác thực tag hoàn chỉnh.
-- [ ] Không sử dụng payload/plaintext trước khi lớp tương ứng được xác thực.
-- [ ] Không tin signer ngoài là issuer nếu không có ràng buộc/ủy quyền.
-- [ ] Không fallback sang JWS/JWE đơn lẻ hoặc thứ tự nesting khác.
-- [ ] Claims chỉ được kiểm tra sau khi toàn bộ lớp bắt buộc hợp lệ.
-- [ ] Issuer, audience, thời hạn, token type và quyền được xác minh.
-- [ ] Log không lưu nguyên token hoặc plaintext nhạy cảm.
+- [ ] Endpoint explicitly defines the accepted Nested JWT structure.
+- [ ] JWS/JWE ordering is fixed and never guessed.
+- [ ] Each layer has an algorithm allowlist and purpose-bound keys.
+- [ ] `cty: "JWT"` is required on any layer wrapping another JWT.
+- [ ] `typ` of the innermost JWT is checked if the profile uses explicit typing.
+- [ ] All JWS signatures are verified.
+- [ ] All JWEs are decrypted and fully tag-authenticated.
+- [ ] Payload/plaintext is never used before its corresponding layer is authenticated.
+- [ ] An outer signer is never trusted as the issuer without binding/delegation.
+- [ ] No fallback to standalone JWS/JWE or another nesting order.
+- [ ] Claims are checked only after all required layers pass.
+- [ ] Issuer, audience, expiration, token type, and permissions are verified.
+- [ ] Logs do not store raw tokens or sensitive plaintext.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao giải mã JWE thành công không đủ để chấp nhận `JWE(JWS(claims))`?
-2. Trong `JWS(JWE(claims))`, chữ ký ngoài chứng minh điều gì và không chứng minh điều gì?
-3. Vì sao phải xác minh authentication tag JWE trước khi sử dụng plaintext?
-4. `cty: "JWT"` cho biết điều gì? Nó có chứng minh JWT bên trong hợp lệ không?
-5. `typ` khác `cty` như thế nào?
-6. Layer stripping và downgrade có thể xảy ra trong những trường hợp nào?
-7. Vì sao endpoint không nên tự động fallback sang JWS/JWE đơn lẻ?
-8. Khi signer là gateway khác issuer, cần kiểm tra thêm quan hệ nào?
-9. Tại sao RFC 8725 yêu cầu xác minh mọi thao tác mật mã trong Nested JWT?
-10. Vì sao phải kiểm tra claims và authorization sau khi các lớp mật mã đều thành công?
+1. Why is successful JWE decryption insufficient to accept `JWE(JWS(claims))`?
+2. In `JWS(JWE(claims))`, what does the outer signature prove and what does it not prove?
+3. Why must the JWE authentication tag be verified before using plaintext?
+4. What does `cty: "JWT"` indicate? Does it prove the inner JWT is valid?
+5. How does `typ` differ from `cty`?
+6. Under what circumstances can layer stripping and downgrade happen?
+7. Why should an endpoint not automatically fall back to a standalone JWS/JWE?
+8. When the signer is a gateway different from the issuer, what additional relationship must be checked?
+9. Why does RFC 8725 require verifying all cryptographic operations in a Nested JWT?
+10. Why must claims and authorization be checked after all cryptographic layers succeed?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): Nested JWT, `cty`, cách tạo và xác minh các lớp lồng nhau (§5.2, §7.1–7.2).
-- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): JWS Compact Serialization, protected header, payload và xác minh chữ ký.
-- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): JWE Compact Serialization, giải mã và xác thực nội dung.
-- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): thuật toán ký, quản lý khóa và mã hóa nội dung.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): tránh nhầm lẫn JWT (§2.3), xác minh mọi thao tác mật mã (§3.3), explicit typing (§3.11) và quy tắc xác minh loại trừ lẫn nhau (§3.12).
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): Nested JWT, `cty`, creating and verifying nested layers (§5.2, §7.1–7.2).
+- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): JWS Compact Serialization, protected header, payload, and signature verification.
+- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): JWE Compact Serialization, decryption, and content authentication.
+- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): signing, key management, and content encryption algorithms.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): avoiding JWT confusion (§2.3), verifying all cryptographic operations (§3.3), explicit typing (§3.11), and mutually exclusive verification rules (§3.12).

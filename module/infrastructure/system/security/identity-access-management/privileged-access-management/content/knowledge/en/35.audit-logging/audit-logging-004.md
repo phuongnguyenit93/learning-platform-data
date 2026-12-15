@@ -1,129 +1,129 @@
-# Log checkout credential
+# Credential Checkout Logs
 
-## 1. Checkout credential cần để lại bằng chứng gì?
+## 1. What Evidence Must Credential Checkout Leave Behind?
 
-Trong hệ thống quản lý truy cập đặc quyền (PAM), **checkout credential** là thao tác một người dùng hoặc workload yêu cầu lấy một credential được quản lý để thực hiện công việc có quyền cao. Credential có thể là mật khẩu tài khoản quản trị, khóa truy cập hoặc một bí mật tương đương.
+In a Privileged Access Management (PAM) system, **credential checkout** is the operation where a user or workload requests to retrieve a managed credential to perform high-privilege work. The credential may be an administrative account password, an access key, or an equivalent secret.
 
-Tùy cơ chế, PAM có thể hiển thị secret cho người dùng, trả secret qua API hoặc cấp một lease cho phép truy xuất secret. Một số hệ thống chỉ chèn credential vào phiên kết nối mà không cho người dùng nhìn thấy. Những cách này có mức độ phơi lộ khác nhau và phải được phân biệt trong log.
+Depending on the mechanism, PAM may display the secret to the user, return it via API, or issue a lease authorizing secret retrieval. Some systems only inject the credential into a connection session without letting the user see it. These methods carry different exposure levels and must be distinguished in logs.
 
-Log checkout credential phải giúp trả lời:
+Credential checkout logs must help answer:
 
-- Chủ thể nào yêu cầu và chủ thể nào được PAM xác thực?
-- Credential của tài khoản, tài nguyên và môi trường nào được yêu cầu?
-- Chính sách nào quyết định cho phép hoặc từ chối? Approval nào được áp dụng?
-- PAM đã thực hiện đến bước nào: nhận yêu cầu, cấp lease, xuất secret hay gặp lỗi?
-- Khoảng thời gian được phép sử dụng là bao lâu?
-- Sau khi kết thúc, credential đã được checkin, hết hạn, thu hồi hoặc luân chuyển như thế nào?
+- Which subject requested it and which subject was authenticated by PAM?
+- Which account, resource, and environment's credential was requested?
+- Which policy decided allow or deny? Which approval applied?
+- How far did PAM proceed: request received, lease granted, secret revealed, or error encountered?
+- What is the permitted usage duration?
+- Afterward, how was the credential checked in, expired, revoked, or rotated?
 
-Điểm cần nhớ: **log thành công của checkout không chứng minh credential đã được sử dụng trên hệ thống đích**. Tương tự, log checkin không chứng minh mọi bản sao secret đã biến mất hoặc mọi phiên đang mở đã kết thúc.
+Key point to remember: **a successful checkout log does not prove the credential was used on the target system**. Likewise, a checkin log does not prove every copy of the secret disappeared or every open session ended.
 
-Ví dụ, kỹ sư vận hành cần mật khẩu tài khoản quản trị của một máy chủ cơ sở dữ liệu để xử lý sự cố. Bằng chứng cần liên kết người yêu cầu, yêu cầu thay đổi, approval, tài khoản đích, lease và kết quả luân chuyển sau sử dụng. Bằng chứng không cần và không được chứa chính mật khẩu.
+For example, an operations engineer needs the administrative account password of a database server to resolve an incident. Evidence must link the requester, change request, approval, target account, lease, and post-use rotation outcome. Evidence does not need—and must not contain—the password itself.
 
-## 2. Phân biệt checkout với các thao tác liên quan
+## 2. Distinguishing Checkout from Related Operations
 
-| Thao tác | Điều xảy ra | Ý nghĩa đối với audit |
+| Operation | What Happens | Audit Significance |
 | --- | --- | --- |
-| Yêu cầu checkout | Chủ thể đề nghị lấy credential | Có nhu cầu truy cập; chưa được phép nhận secret |
-| Authorization/approval | Chính sách và người duyệt đánh giá yêu cầu | Có quyết định truy cập; chưa chứng minh secret đã được xuất |
-| Checkout thành công | Dịch vụ PAM hoàn thành việc cấp phát theo định nghĩa của sản phẩm | Có một lần cấp phát credential hoặc quyền lấy credential |
-| Reveal/read secret | Secret được xuất qua giao diện hoặc API | Có thêm một lần có thể làm lộ secret cho chủ thể |
-| Kết nối qua broker | PAM sử dụng credential để mở phiên | Có truy cập được môi giới; người dùng có thể không nhận secret |
-| Checkin/release lease | Chủ thể hoặc dịch vụ trả lại lease | Kết thúc quyền giữ lease theo cơ chế PAM |
-| Rotation | Credential tại nguồn quản lý và hệ thống đích được đổi, đồng bộ theo quy trình | Có thay đổi hiệu lực credential; cần kiểm tra kết quả thực tế |
-| Session termination | Phiên trên hệ thống đích bị kết thúc | Chấm dứt phiên cụ thể; độc lập với việc đổi mật khẩu |
+| Checkout request | Subject proposes retrieving a credential | Access demand exists; secret not yet permitted |
+| Authorization/approval | Policy and approvers evaluate request | Access decision exists; does not prove secret was exported |
+| Checkout succeeded | PAM service completed allocation per product definition | One allocation of credential or right to retrieve it occurred |
+| Reveal/read secret | Secret was exported via UI or API | Another event where the secret could be exposed to the subject |
+| Brokered connection | PAM uses credential to open a session | Brokered access occurred; user may not receive secret |
+| Checkin/release lease | Subject or service returns the lease | Ends lease holding right under PAM mechanism |
+| Rotation | Credential at managed source and target system is changed and synced per process | Credential validity changed; actual result must be checked |
+| Session termination | Session on target system ends | Ends specific session; independent of changing the password |
 
-Không gộp tất cả thành một sự kiện chung như `password_accessed`. Sự kiện chung không cho biết secret đã được tiết lộ, chỉ được broker sử dụng, hay yêu cầu bị từ chối trước đó.
+Do not collapse everything into a single generic event like `password_accessed`. A generic event cannot tell whether the secret was disclosed, merely used by a broker, or denied earlier.
 
-Một API của sản phẩm có thể gộp lease và reveal trong cùng thao tác. Khi đó, tài liệu schema phải ghi rõ `checkout.succeeded` có nghĩa gì. Không suy diễn từ tên endpoint rằng người dùng đã đọc thành công secret hoặc đã đăng nhập.
+A product API may combine lease and reveal into the same operation. In that case, schema documentation must explicitly state what `checkout.succeeded` means. Do not infer from the endpoint name that the user successfully read the secret or logged in.
 
-Nếu người dùng nhấn “hiển thị lại” credential nhiều lần trong một lease, cần ghi các lần reveal theo mô hình của hệ thống. Chỉ ghi checkout đầu tiên sẽ che khuất số lần secret được xuất.
+If a user clicks “show again” on a credential multiple times within one lease, each reveal should be logged according to the system model. Logging only the initial checkout obscures how many times the secret was exported.
 
-## 3. Xác định đúng chủ thể: ai yêu cầu, ai được phục vụ?
+## 3. Identifying the Right Subjects: Who Requested, Who Was Served?
 
-PAM thường có nhiều lớp danh tính:
+PAM typically involves multiple identity layers:
 
-1. **Actor đã xác thực:** danh tính mà PAM xác minh tại thời điểm yêu cầu.
-2. **Subject được đại diện:** người hoặc workload mà actor đang hành động thay mặt, nếu có cơ chế delegation.
-3. **Client gọi API:** ứng dụng, agent hoặc connector gửi yêu cầu.
-4. **Tài khoản đích:** tài khoản có credential được checkout.
+1. **Authenticated actor:** the identity PAM verifies at request time.
+2. **Represented subject:** the person or workload the actor is acting on behalf of, if delegation exists.
+3. **API-calling client:** the application, agent, or connector sending the request.
+4. **Target account:** the account whose credential is checked out.
 
-Ví dụ, kỹ sư đăng nhập cổng vận hành; cổng dùng workload identity gọi PAM thay mặt kỹ sư. Nếu log chỉ ghi danh tính workload của cổng, điều tra viên không biết người nào khởi tạo. Nếu log chỉ ghi tên kỹ sư do client tự khai báo, kẻ gọi API có thể giả mạo danh tính.
+For example, an engineer logs into the operations portal; the portal uses its workload identity to call PAM on the engineer's behalf. If logs only record the portal's workload identity, investigators do not know which human initiated it. If logs only record a self-reported engineer name from the client, an API caller could spoof the identity.
 
-Cần ghi chuỗi đại diện được xác thực, đồng thời phân biệt rõ trường nào do hệ thống chứng thực và trường nào chỉ là thông tin khai báo. Không tin một HTTP header chứa tên người dùng nếu header đó không được thiết lập và bảo vệ bởi thành phần đáng tin cậy.
+Record the authenticated delegation chain while clearly distinguishing which fields are system-authenticated versus merely declared metadata. Never trust an HTTP header containing a username unless that header is set and protected by a trusted component.
 
-Danh tính nên dùng ID ổn định, kèm loại như `human`, `workload` hoặc `service`. Tên hiển thị có thể thay đổi; ID hỗ trợ đối chiếu xuyên thời gian. Việc ghi tên thật, địa chỉ nguồn hoặc thông tin thiết bị phải phù hợp nhu cầu điều tra và chính sách bảo vệ dữ liệu.
+Identities should use stable IDs alongside types such as `human`, `workload`, or `service`. Display names can change; IDs support correlation over time. Recording real names, source addresses, or device details must align with investigative needs and data protection policies.
 
-Với MFA, ghi phương thức hoặc mức bảo đảm và tham chiếu ngữ cảnh xác thực nếu cần. Không ghi OTP, recovery code, token, cookie hay toàn bộ assertion xác thực.
+For MFA, record the method or assurance level and authentication context reference if needed. Do not log OTPs, recovery codes, tokens, cookies, or full authentication assertions.
 
-## 4. Mô hình sự kiện và vòng đời lease
+## 4. Event Model and Lease Lifecycle
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu checkout] --> B[Đánh giá chính sách]
-    B -->|Từ chối| C[Ghi quyết định từ chối]
-    B -->|Cần phê duyệt| D[Chờ approval]
-    D -->|Được duyệt và đánh giá lại| E[Cấp phát credential hoặc lease]
-    B -->|Được phép| E
-    E -->|Lỗi hoặc chưa rõ kết quả| F[Ghi trạng thái và đối soát]
-    E -->|Hoàn thành theo contract| G[Ghi checkout thành công]
-    G --> H[Checkin, hết hạn hoặc thu hồi lease]
-    H --> I[Luân chuyển nếu chính sách yêu cầu]
-    I --> J[Ghi kết quả đổi và đồng bộ credential]
+    A[Checkout requested] --> B[Policy evaluation]
+    B -->|Denied| C[Record denial decision]
+    B -->|Approval needed| D[Await approval]
+    D -->|Approved and re-evaluated| E[Allocate credential or lease]
+    B -->|Allowed| E
+    E -->|Error or unknown outcome| F[Record state and reconcile]
+    E -->|Completed per contract| G[Record checkout succeeded]
+    G --> H[Checkin, expiry, or lease revocation]
+    H --> I[Rotate if required by policy]
+    I --> J[Record credential change and sync result]
 ```
 
-Đây là mô hình khái niệm, không phải yêu cầu mọi sản phẩm phải có đúng số sự kiện này. Trong thực tế, rotation có thể xảy ra trước checkout, sau checkin hoặc theo lịch riêng.
+This is a conceptual model, not a requirement that every product emit this exact number of events. In practice, rotation may occur before checkout, after checkin, or on a separate schedule.
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
-| Nhóm | Tên minh họa | Nội dung cần thể hiện |
+| Group | Illustrative Name | Content to Represent |
 | --- | --- | --- |
-| Tiếp nhận | `pam.credential.checkout.requested` | Danh tính, credential tham chiếu, mục đích, thời hạn yêu cầu |
-| Quyết định | `pam.credential.checkout.authorized` hoặc `denied` | Chính sách, phiên bản, kết quả, mã lý do |
-| Chờ duyệt | `pam.credential.checkout.pending_approval` | Approval cần có; không được xem như checkout thành công |
-| Cấp phát | `pam.credential.checkout.succeeded` | Lease, thời hạn thực cấp, access mode, kết quả phía PAM |
-| Thất bại | `pam.credential.checkout.failed` | Giai đoạn lỗi, mã lỗi đã lọc, khả năng retry hoặc đối soát |
-| Kết thúc lease | `pam.credential.lease.released`, `expired`, `revoked` | Nguyên nhân và chủ thể thực hiện chuyển trạng thái |
-| Đổi credential | `pam.credential.rotation.succeeded` hoặc `failed` | Lần rotation, tham chiếu version và kết quả đồng bộ |
+| Intake | `pam.credential.checkout.requested` | Identity, credential ref, purpose, requested duration |
+| Decision | `pam.credential.checkout.authorized` or `denied` | Policy, version, decision, reason code |
+| Pending approval | `pam.credential.checkout.pending_approval` | Required approval; must not be treated as checkout success |
+| Allocation | `pam.credential.checkout.succeeded` | Lease, actual granted duration, access mode, PAM-side outcome |
+| Failure | `pam.credential.checkout.failed` | Failure stage, sanitized error code, retry or reconciliation eligibility |
+| Lease end | `pam.credential.lease.released`, `expired`, `revoked` | Reason and actor performing state transition |
+| Credential change | `pam.credential.rotation.succeeded` or `failed` | Rotation run, version ref, and sync outcome |
 
-Approval có thể bị thu hồi hoặc hết hạn trước khi cấp phát. Vì vậy, một approval hợp lệ lúc nhận yêu cầu không tự động đủ điều kiện để checkout ở thời điểm sau. Audit cần phản ánh quyết định thực sự được áp dụng tại lúc cấp phát.
+Approvals can be revoked or expire before allocation. Thus, an approval valid at request intake is not automatically valid for checkout at a later time. Audits must reflect the decision actually applied at allocation time.
 
-Nếu kết quả thao tác chưa biết vì timeout hoặc mất kết nối, ghi `unknown` hoặc sự kiện đối soát phù hợp với schema. Không đổi “không nhận được phản hồi” thành “chắc chắn thất bại” khi tác dụng phụ có thể đã xảy ra.
+If operation outcome is unknown due to timeout or disconnect, record `unknown` or an appropriate reconciliation event per schema. Do not turn “no response received” into “definitely failed” when side effects may have occurred.
 
-## 5. Schema tối thiểu cho một sự kiện checkout
+## 5. Minimum Schema for a Checkout Event
 
-Nên tổ chức sự kiện theo nhóm thay vì chuỗi văn bản tự do khó phân tích.
+Events should be structured into groups rather than hard-to-parse free-text strings.
 
-| Nhóm trường | Ví dụ | Mục đích |
+| Field Group | Examples | Purpose |
 | --- | --- | --- |
-| Định danh sự kiện | `event_id`, `event_type`, `schema_version` | Phân biệt sự kiện, hỗ trợ thay đổi schema |
-| Thời gian | `occurred_at`, `ingested_at` | Tách thời điểm nguồn phát sinh và lúc hệ thống nhận |
-| Nguồn | `producer_id`, `environment`, `tenant_id` | Xác định hệ thống và ranh giới dữ liệu |
-| Chủ thể | `actor.id`, `actor.type`, `client.id` | Quy trách nhiệm cho người hoặc workload |
-| Đối tượng | `credential_ref`, `target_resource_ref`, `target_account_ref` | Biết credential và tài khoản đích mà không chép secret |
-| Liên kết | `request_id`, `operation_id`, `lease_id` | Nối yêu cầu, lần thực thi và vòng đời lease |
-| Quyết định | `decision`, `reason_code`, `policy_ref`, `policy_version` | Giải thích căn cứ cho phép hoặc từ chối |
-| Approval | `approval_ref` | Liên kết bằng chứng duyệt, nếu chính sách cần |
-| Cấp phát | `access_mode`, `issued_at`, `expires_at` | Phân biệt xuất secret với broker và thời hạn thực cấp |
-| Kết quả | `outcome`, `failure_stage`, `error_code` | Thể hiện thành công, thất bại hoặc chưa rõ |
-| Liên hệ nghiệp vụ | `purpose_code`, `change_ref` | Nối tới mục đích và yêu cầu thay đổi có kiểm soát |
+| Event identification | `event_id`, `event_type`, `schema_version` | Distinguish events, support schema evolution |
+| Timestamps | `occurred_at`, `ingested_at` | Separate source generation time from system receipt time |
+| Source | `producer_id`, `environment`, `tenant_id` | Identify system and data boundaries |
+| Subject | `actor.id`, `actor.type`, `client.id` | Attribute accountability to human or workload |
+| Target object | `credential_ref`, `target_resource_ref`, `target_account_ref` | Know credential and target account without copying secret |
+| Linkage | `request_id`, `operation_id`, `lease_id` | Connect request, execution attempt, and lease lifecycle |
+| Decision | `decision`, `reason_code`, `policy_ref`, `policy_version` | Explain basis for allow or deny |
+| Approval | `approval_ref` | Link approval evidence, if policy requires |
+| Allocation | `access_mode`, `issued_at`, `expires_at` | Distinguish secret reveal from broker and actual granted duration |
+| Outcome | `outcome`, `failure_stage`, `error_code` | Express success, failure, or unknown |
+| Business context | `purpose_code`, `change_ref` | Connect to purpose and controlled change request |
 
-Những điểm thiết kế quan trọng:
+Important design points:
 
-- `event_id` định danh một sự kiện, không phải một lease. Nhiều sự kiện của cùng lease có các event ID khác nhau.
-- `request_id` và `operation_id` phải có ý nghĩa được tài liệu hóa. Một yêu cầu HTTP retry có thể tương ứng cùng một thao tác nghiệp vụ.
-- `lease_id` dùng trong log phải là tham chiếu không có khả năng cấp quyền. Nếu lease token thực tế có thể dùng để truy xuất secret, tạo một audit reference riêng.
-- `credential_ref` là ID đối tượng bí mật; không phải giá trị credential, đường dẫn chứa token hay URL ký sẵn.
-- `credential_version_ref`, nếu sử dụng, là ID phiên bản không bí mật. Không tính hash mật khẩu để tạo trường audit này.
-- Nếu có thời hạn yêu cầu và thời hạn thực cấp, ghi riêng để nhìn thấy việc chính sách rút ngắn TTL.
-- Trường không áp dụng cần được biểu diễn nhất quán bằng cách bỏ trường hoặc dùng `null` theo schema, không bịa approval ID.
+- `event_id` identifies one event, not one lease. Multiple events for the same lease have different event IDs.
+- `request_id` and `operation_id` must have documented semantics. An HTTP retry request may correspond to the same business operation.
+- `lease_id` used in logs must be a reference incapable of granting access. If the real lease token can retrieve secrets, generate a separate audit reference.
+- `credential_ref` is the secret object ID; not the credential value, a path containing a token, or a presigned URL.
+- `credential_version_ref`, if used, is a non-secret version ID. Do not compute a password hash to populate this audit field.
+- If requested duration and actual granted duration exist, record both separately to make policy TTL shortening visible.
+- Non-applicable fields must be represented consistently by omitting them or using `null` per schema, never by fabricating an approval ID.
 
-Tham chiếu tới approval và policy chỉ có ích nếu dữ liệu lịch sử còn truy xuất được. Khi đối tượng nguồn có thể bị sửa, cần giữ phiên bản hoặc bằng chứng quyết định đủ để tái dựng căn cứ lúc xảy ra sự kiện.
+References to approvals and policies are only useful if historical data remains retrievable. When source objects can be modified, retain versions or decision evidence sufficient to reconstruct the rationale at event time.
 
-## 6. Ví dụ log checkout thành công
+## 6. Example of a Successful Checkout Log
 
-JSON dưới đây là schema minh họa tự thiết kế, không phải output mặc định của một sản phẩm PAM:
+The JSON below is a self-designed illustrative schema, not the default output of a PAM product:
 
 ```json
 {
@@ -170,35 +170,35 @@ JSON dưới đây là schema minh họa tự thiết kế, không phải output
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Dịch vụ PAM đã cấp phát theo contract checkout của nó.
-- `secret_reveal` cho biết cơ chế cho phép secret được xuất, khác với chỉ mở phiên bằng broker.
-- TTL thực cấp là 15 phút.
-- Tài khoản đích và người yêu cầu có ID khác nhau.
-- Lease reference chỉ dùng audit; không dùng để lấy secret.
-- Log không chứa mật khẩu, OTP, token, response body hoặc lệnh kết nối chứa credential.
+- The PAM service completed allocation per its checkout contract.
+- `secret_reveal` indicates the mechanism permitted secret export, distinct from broker-only session opening.
+- Actual granted TTL is 15 minutes.
+- Target account and requester have different IDs.
+- Lease reference is for audit only; cannot be used to retrieve the secret.
+- The log contains no passwords, OTPs, tokens, response bodies, or connection commands holding credentials.
 
-Sự kiện trên chưa chứng minh tài khoản `account-db-admin-02` đã đăng nhập vào cơ sở dữ liệu. Muốn chứng minh sử dụng, cần đối chiếu với log xác thực, log phiên hoặc bằng chứng hệ thống đích.
+The event above does not prove account `account-db-admin-02` logged into the database. To prove usage, correlate with authentication logs, session logs, or target system evidence.
 
-Nếu secret được trả trong HTTP response nhưng kết nối bị đứt, phía PAM có thể không biết client đã nhận đầy đủ hay chưa. Cần ghi nhận ngữ nghĩa kết quả phía dịch vụ và trạng thái delivery riêng nếu có bằng chứng. Không phát biểu chắc chắn rằng người dùng “đã nhìn thấy mật khẩu” chỉ vì máy chủ tạo được response.
+If the secret is returned in an HTTP response yet the connection drops, the PAM side may not know whether the client received it completely. Record the service-side outcome semantics and delivery status separately if evidence exists. Do not assert with certainty that the user “saw the password” merely because the server generated a response.
 
-## 7. Ghi nhận từ chối và thất bại đúng ý nghĩa
+## 7. Recording Denials and Failures Accurately
 
-Yêu cầu bị từ chối cũng là bằng chứng quan trọng. Các mã lý do có thể gồm:
+Denied requests are also important evidence. Reason codes may include:
 
-- `POLICY_DENIED`: chủ thể không đáp ứng chính sách.
-- `APPROVAL_REQUIRED`: chưa có approval hợp lệ.
-- `APPROVAL_EXPIRED`: approval đã hết hiệu lực.
-- `MFA_REQUIRED`: thiếu ngữ cảnh xác thực cần thiết.
-- `LEASE_CONFLICT`: có lease xung đột theo chính sách độc quyền.
-- `TARGET_UNAVAILABLE`: không thể hoàn tất bước liên quan hệ thống đích.
-- `AUDIT_DURABILITY_UNAVAILABLE`: không bảo đảm ghi audit bền vững theo yêu cầu.
-- `DELIVERY_RESULT_UNKNOWN`: không xác định được kết quả giao secret từ bằng chứng hiện có.
+- `POLICY_DENIED`: subject does not satisfy policy.
+- `APPROVAL_REQUIRED`: no valid approval present.
+- `APPROVAL_EXPIRED`: approval has expired.
+- `MFA_REQUIRED`: required authentication context missing.
+- `LEASE_CONFLICT`: conflicting lease under exclusivity policy.
+- `TARGET_UNAVAILABLE`: unable to complete step involving target system.
+- `AUDIT_DURABILITY_UNAVAILABLE`: cannot guarantee required durable audit logging.
+- `DELIVERY_RESULT_UNKNOWN`: unable to determine secret delivery outcome from available evidence.
 
-Các mã này là ví dụ thiết kế. Một mã từ chối chính sách không nên dùng thay lỗi hạ tầng, và lỗi hạ tầng không được ghi như một quyết định cho phép.
+These codes are design examples. A policy denial code should not substitute for an infrastructure error, and an infrastructure error must not be logged as an allow decision.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -223,56 +223,56 @@ Ví dụ rút gọn:
 }
 ```
 
-Không có lease được cấp nên ví dụ không có `lease_id`. Không tạo lease giả để đủ schema.
+No lease was granted, so the example has no `lease_id`. Do not invent a fake lease just to satisfy a schema.
 
-Với yêu cầu từ chối trước xác thực, không khẳng định tên người dùng khai báo là actor đã được xác thực. Có thể ghi identity claim đã giảm thiểu cùng trạng thái xác thực, theo contract riêng cho sự kiện thất bại.
+For requests denied prior to authentication, do not assert a self-reported username as an authenticated actor. A minimized identity claim may be logged alongside authentication status, following a dedicated contract for failure events.
 
-Đối với log nội bộ, mã lý do nên đủ để điều tra. Đối với thông báo trả về client không có quyền, cần tránh tiết lộ không cần thiết rằng một credential hoặc tài khoản đặc quyền cụ thể tồn tại.
+For internal logs, reason codes should be sufficient for investigation. For messages returned to unauthorized clients, avoid unnecessarily disclosing that a specific credential or privileged account exists.
 
-## 8. Checkin, expiry và rotation phải nối được với checkout
+## 8. Checkin, Expiry, and Rotation Must Link Back to Checkout
 
-Giả sử có chuỗi sự kiện:
+Consider an event sequence:
 
-| Thời điểm UTC | Sự kiện | Diễn giải |
+| UTC Time | Event | Interpretation |
 | --- | --- | --- |
-| 02:15:04 | Checkout thành công | Lease được cấp cho credential version 88 |
-| 02:22:10 | Lease được release | Người dùng kết thúc giữ lease trước hạn |
-| 02:22:11 | Rotation bắt đầu | Dịch vụ chuẩn bị thay credential theo chính sách |
-| 02:22:14 | Rotation thành công | Credential đích và trạng thái quản lý đã đồng bộ theo contract |
-| 02:22:17 | Phiên đích kết thúc | Có bằng chứng riêng nếu hệ thống hỗ trợ giám sát phiên |
+| 02:15:04 | Checkout succeeded | Lease granted for credential version 88 |
+| 02:22:10 | Lease released | User ended lease early |
+| 02:22:11 | Rotation started | Service preparing to change credential per policy |
+| 02:22:14 | Rotation succeeded | Target credential and managed state synchronized per contract |
+| 02:22:17 | Target session ended | Separate evidence exists if system supports session monitoring |
 
-Chuỗi cần nối bằng tham chiếu lease, credential và rotation operation. Nếu rotation nằm ngoài luồng checkout, có thể thêm nguyên nhân hoặc tham chiếu sự kiện kích hoạt.
+The chain must be linked via lease, credential, and rotation operation references. If rotation occurs outside the checkout flow, a trigger reason or trigger event reference can be added.
 
-Ba giới hạn dễ bị hiểu sai:
+Three easily misunderstood limitations:
 
-**Lease hết hạn không tự làm mật khẩu tĩnh hết hiệu lực.** TTL của lease có thể chỉ giới hạn quyền truy xuất trên PAM. Nếu credential đã được sao chép, nó có thể còn dùng được cho tới khi đích vô hiệu hóa hoặc thay credential.
+**Lease expiration does not automatically invalidate a static password.** Lease TTL may only bound retrieval rights on PAM. If the credential was copied, it can remain usable until the target invalidates or rotates the credential.
 
-**Rotation thành công không mặc định đóng phiên đã đăng nhập.** Nhiều giao thức giữ phiên sau khi xác thực xong. Cần bằng chứng session termination riêng nếu yêu cầu nghiệp vụ là kết thúc truy cập.
+**Successful rotation does not automatically close logged-in sessions.** Many protocols keep sessions alive after authentication completes. Separate session termination evidence is required if the business requirement is ending access.
 
-**Một credential có thể có nhiều lease.** Nếu cho phép checkout đồng thời cùng một mật khẩu, rotation khi một lease kết thúc có thể ảnh hưởng lease khác. Chính sách phải định nghĩa độc quyền, chia sẻ hoặc cách quản lý phiên bản; log phải phản ánh đúng mô hình đó.
+**A credential may have multiple leases.** If concurrent checkouts of the same password are allowed, rotating when one lease ends can affect another lease. Policy must define exclusivity, sharing, or version management; logs must accurately reflect that model.
 
-Nếu thay mật khẩu ở đích thành công nhưng cập nhật kho quản lý thất bại, không ghi một sự kiện thành công trọn vẹn. Cần thể hiện trạng thái lệch, bước lỗi và hoạt động khôi phục, đồng thời tránh log giá trị mới để “hỗ trợ debug”.
+If changing the password on the target succeeds while updating the management store fails, do not record a clean full-success event. Represent the drift state, failed step, and recovery action, while avoiding logging the new value to “aid debugging.”
 
-## 9. Độ tin cậy của luồng audit
+## 9. Reliability of the Audit Stream
 
-Một thiết kế có log đầy đủ khi mọi thứ thuận lợi vẫn có thể mất bằng chứng ở thời điểm sự cố. Cần xét các điểm lỗi cụ thể.
+A design that has complete logs when everything goes smoothly can still lose evidence during an incident. Specific failure points must be examined.
 
-### 9.1. Tách sinh sự kiện khỏi chuyển tới hệ thống phân tích
+### 9.1. Decouple Event Generation from Delivery to Analytics Systems
 
-Dịch vụ PAM nên có cơ chế ghi bền vững tại nguồn hoặc hàng đợi bền vững trước khi phụ thuộc vào việc gửi tới SIEM. SIEM tạm ngừng nhận không nhất thiết làm mất audit nếu sự kiện đã được lưu bền vững và sẽ gửi lại.
+The PAM service should have local durable persistence or a durable queue before depending on delivery to a SIEM. Temporary SIEM downtime need not lose audit data if events are durably stored and will be resent.
 
-Cần phân biệt:
+Distinguish between:
 
-- Sự kiện đã tạo trong bộ nhớ.
-- Sự kiện đã ghi bền vững.
-- Sự kiện đã chuyển thành công.
-- Sự kiện đã được hệ thống nhận lưu hoặc lập chỉ mục.
+- Event created in memory.
+- Event durably persisted.
+- Event successfully transmitted.
+- Event stored or indexed by the receiving system.
 
-Một HTTP response “accepted” của collector không tự chứng minh sự kiện đã sẵn sàng cho truy vấn điều tra. Ngữ nghĩa xác nhận phụ thuộc contract của collector.
+An HTTP “accepted” response from a collector does not itself prove the event is ready for investigative queries. Acknowledgment semantics depend on the collector's contract.
 
-### 9.2. Không ghi success trước khi thao tác thực sự hoàn thành
+### 9.2. Do Not Log Success Before the Operation Truly Completes
 
-Luồng khái niệm có thể được biểu diễn bằng pseudocode:
+The conceptual flow can be represented in pseudocode:
 
 ```text
 authenticate and authorize request
@@ -283,185 +283,185 @@ deliver outcome to caller according to the operation contract
 export audit records with retry and duplicate detection
 ```
 
-Đây không phải thuật toán giao dịch đầy đủ. Việc xuất secret, ghi log và phản hồi mạng không thể mặc định là một giao dịch nguyên tử. Sự cố giữa các bước phải có trạng thái và cơ chế đối soát.
+This is not a complete transaction algorithm. Exporting a secret, writing logs, and sending network responses cannot default to being a single atomic transaction. Failures between steps must have defined states and reconciliation mechanisms.
 
-Nếu metadata lease và audit record cùng nằm trong một cơ sở dữ liệu hỗ trợ giao dịch phù hợp, transactional outbox có thể giúp tránh việc metadata đã commit nhưng sự kiện chưa được xếp hàng. Nó không tự giải quyết sự không chắc chắn khi secret đã đi qua mạng hoặc hệ thống đích được thay đổi ngoài giao dịch đó.
+If lease metadata and audit records reside in the same suitable transaction-capable database, a transactional outbox can help prevent metadata from committing while the event goes unqueued. It does not by itself resolve uncertainty once a secret has crossed the network or a target system was modified outside that transaction.
 
-Sau crash, một intent chưa có outcome cần được kiểm tra bằng operation state hoặc bằng chứng nguồn. Không tự tạo success chỉ vì có intent; cũng không xóa intent để che đi khoảng chưa xác định.
+After a crash, an intent lacking an outcome must be checked via operation state or source evidence. Never synthesize a success simply because an intent exists; nor delete the intent to hide the unknown gap.
 
-### 9.3. Chính sách khi không ghi được audit
+### 9.3. Policy When Auditing Fails
 
-Với checkout có rủi ro cao, chính sách thường cần chặn cấp phát nếu không bảo đảm ghi audit bền vững. Quyết định này phải nằm trong thiết kế vận hành và được thử nghiệm, không phát sinh tùy hứng ở nhánh xử lý lỗi.
+For high-risk checkouts, policy often requires blocking allocation if durable audit persistence cannot be guaranteed. This decision must be part of the operational design and tested, rather than improvised in an error handler.
 
-Nếu tổ chức cho phép break-glass khi hệ thống audit chính gặp sự cố, phải có đường ghi bằng chứng dự phòng đã định nghĩa, định danh người thực hiện và quy trình đối soát sau đó. Không coi break-glass là cờ “tắt audit”.
+If the organization permits break-glass when the primary audit system experiences an outage, there must be a defined fallback evidence channel, identity of the executor, and post-incident reconciliation procedure. Do not treat break-glass as an “audit off” flag.
 
-Cần giám sát dung lượng buffer, lỗi ghi, sự kiện bị bỏ, tuổi sự kiện chưa chuyển và khoảng mất kết nối nguồn. Im lặng từ nguồn có thể là mất quan sát, không phải không có checkout.
+Monitor buffer capacity, write errors, dropped events, age of unshipped events, and source disconnect intervals. Silence from a source may indicate loss of observability, not zero checkouts.
 
-## 10. Retry, trùng lặp và thứ tự sự kiện
+## 10. Retries, Duplicates, and Event Ordering
 
-Trong luồng phân tán, retry có thể tạo hai vấn đề khác nhau:
+In distributed flows, retries can create two distinct problems:
 
-- **Trùng truyền sự kiện:** cùng một sự kiện được chuyển nhiều lần.
-- **Lặp thao tác checkout:** client gửi lại yêu cầu và có thể gây cấp phát thêm lần nữa.
+- **Event delivery duplication:** the same event is transmitted multiple times.
+- **Checkout operation repetition:** the client resends the request and may trigger another allocation.
 
-Dùng `event_id` ổn định khi gửi lại cùng một sự kiện giúp phía nhận khử trùng truyền. Không sinh event ID mới cho mỗi lần export retry rồi coi đó là nhiều checkout.
+Using a stable `event_id` when resending the same event lets the receiver deduplicate transmissions. Do not generate a new event ID on each export retry and treat them as multiple checkouts.
 
-Idempotency của thao tác nghiệp vụ cần cơ chế riêng. Idempotency key phải được ràng buộc với principal, đối tượng credential và ngữ cảnh được phép, theo thiết kế của API. Không cho phép một actor khác dùng lại key để lấy kết quả chứa secret.
+Business operation idempotency requires its own mechanism. Idempotency keys must be bound to principal, credential object, and permitted context per API design. Do not allow another actor to reuse a key to retrieve a response containing a secret.
 
-Không lưu secret trong log hoặc kho idempotency không được bảo vệ chỉ để trả lại response. Việc có được xuất secret lần nữa hay không cần được xác định trong contract bảo mật của API và ghi audit tương ứng.
+Do not store secrets in logs or unprotected idempotency stores just to replay responses. Whether a secret may be re-exported must be defined in the API security contract and audited accordingly.
 
-Ví dụ:
+Example:
 
 ```text
 request req-A -> operation op-91 -> lease L-7 -> event evt-11
-client retry  -> operation op-91 -> không cấp lease thứ hai
-export retry  -> event evt-11     -> phía nhận khử trùng event
+client retry  -> operation op-91 -> no second lease issued
+export retry  -> event evt-11     -> receiver deduplicates event
 ```
 
-Đối với thứ tự, thời gian ingest có thể đến muộn hoặc đảo thứ tự. Không kết luận “checkin xảy ra trước checkout” chỉ từ thứ tự hàng trong SIEM. Cần dùng thời gian nguồn, liên kết operation và sequence nếu nguồn hỗ trợ.
+Regarding ordering, ingestion timestamps can arrive late or out of order. Do not conclude “checkin occurred before checkout” solely from row order in a SIEM. Use source time, operation links, and sequences if supported by the source.
 
-Đồng bộ thời gian và giám sát độ lệch là cần thiết. Một sequence trong một producer không tự tạo thứ tự toàn cục giữa mọi producer; clock timestamp cũng không thay thế trạng thái nghiệp vụ.
+Clock synchronization and drift monitoring are necessary. A sequence within one producer does not automatically establish global ordering across all producers; clock timestamps also do not replace business state.
 
-## 11. Không để audit trở thành kho secret thứ hai
+## 11. Do Not Turn Audit Logs into a Secondary Secret Store
 
-Các dữ liệu không được ghi vào log checkout gồm:
+Data that must never be written to checkout logs includes:
 
-- Mật khẩu, private key, seed, access token và refresh token.
-- Header Authorization, cookie phiên, OTP và recovery code.
-- Lease token hoặc URL có khả năng cấp quyền.
-- Request/response body chứa secret.
-- Connection string, câu lệnh hoặc biến môi trường có nhúng credential.
-- Nội dung lỗi hoặc stack trace chưa lọc có thể mang theo dữ liệu nhạy cảm.
+- Passwords, private keys, seeds, access tokens, and refresh tokens.
+- Authorization headers, session cookies, OTPs, and recovery codes.
+- Real lease tokens or URLs capable of granting access.
+- Request/response bodies containing secrets.
+- Connection strings, commands, or environment variables embedding credentials.
+- Unfiltered error contents or stack traces that may carry sensitive data.
 
-Không dùng “chỉ ghi vài ký tự đầu/cuối mật khẩu” làm định danh. Không hash mật khẩu để so sánh các lần checkout trong audit: điều đó vẫn tạo dữ liệu phụ thuộc secret và có thể hỗ trợ suy đoán mật khẩu yếu. Dùng ID đối tượng và ID phiên bản không bí mật.
+Do not “log only the first/last few characters of the password” as an identifier. Do not hash passwords to compare checkouts in audits: that still creates secret-dependent data and can aid weak password guessing. Use non-secret object IDs and version IDs.
 
-Mục đích công việc do người dùng nhập tự do cũng có rủi ro. Người dùng có thể dán mật khẩu, dữ liệu khách hàng hoặc ký tự điều khiển vào đó. Nên ưu tiên purpose code, tham chiếu ticket, giới hạn độ dài và xử lý đầu vào theo schema.
+Free-text work purposes entered by users also carry risk. Users may paste passwords, customer data, or control characters into them. Prefer purpose codes, ticket references, length limits, and schema-based input handling.
 
-Log có cấu trúc giúp tránh việc xuống dòng giả mạo một sự kiện mới, nhưng chỉ khi serializer được dùng đúng. Không ghép thủ công chuỗi JSON từ dữ liệu người dùng. Cần escape an toàn khi hiển thị trên giao diện, vì log viewer cũng có thể là nơi dữ liệu độc hại được render.
+Structured logging helps prevent newlines from spoofing a new event, but only when serializers are used properly. Never manually concatenate JSON strings from user input. Escape safely when rendering in the UI, as log viewers can also be places where malicious data gets rendered.
 
-Nếu bộ lọc phát hiện secret trong trường tự do, áp dụng quy tắc loại bỏ hoặc che phù hợp và ghi chỉ báo xử lý. Không tạo thêm log cảnh báo chứa nguyên đoạn secret vừa bị phát hiện.
+If a filter detects a secret in a free-text field, apply appropriate stripping or masking rules and log a processing indicator. Do not generate an alert log containing the raw detected secret.
 
-## 12. Bảo vệ log và quyền truy cập bằng chứng
+## 12. Protecting Logs and Evidence Access Rights
 
-Log checkout tiết lộ cấu trúc tài khoản đặc quyền, lịch vận hành và mục tiêu có giá trị. Vì vậy, dù không chứa secret, log vẫn cần bảo vệ.
+Checkout logs reveal privileged account structure, operational schedules, and high-value targets. Therefore, even without secrets, logs still require protection.
 
-Các biện pháp nền tảng gồm:
+Foundational measures include:
 
-- Truyền qua kênh được xác thực và mã hóa; producer chỉ được gửi trong phạm vi của mình.
-- Tách quyền quản trị credential khỏi quyền xóa hoặc sửa bằng chứng.
-- Giới hạn quyền đọc log theo vai trò và ranh giới tenant.
-- Ghi audit cho việc truy vấn nhạy cảm, export và thay đổi chính sách lưu log.
-- Duy trì bản lưu hoặc cơ chế chống sửa phù hợp yêu cầu bằng chứng.
-- Có quy trình xử lý khi khóa mã hóa, khóa ký hoặc tài khoản collector bị xâm phạm.
+- Transporting over authenticated, encrypted channels; producers may only emit within their own scope.
+- Separating credential administration privileges from evidence deletion or modification privileges.
+- Restricting log read access by role and tenant boundaries.
+- Auditing sensitive queries, exports, and log retention policy changes.
+- Maintaining archival copies or tamper-resistant mechanisms matching evidence requirements.
+- Having procedures for when encryption keys, signing keys, or collector accounts are compromised.
 
-Hash chain hoặc chữ ký có thể giúp phát hiện thay đổi trong tập dữ liệu được bảo vệ đúng cách. Chúng không tự chứng minh rằng nguồn đã ghi mọi sự kiện; một nguồn bị kiểm soát có thể không phát sinh sự kiện ngay từ đầu. Cần kết hợp giám sát nguồn, đối soát hoạt động và bảo vệ bản lưu độc lập.
+Hash chains or signatures can help detect tampering in properly protected data sets. They do not by themselves prove the source logged every event; a compromised source may fail to emit events in the first place. Combine source monitoring, activity reconciliation, and independent archive protection.
 
-Chính sách retention cần cân bằng nhu cầu điều tra, kiểm toán, bảo vệ dữ liệu, chi phí và yêu cầu áp dụng cho tổ chức. Không đặt một số ngày chung cho mọi hệ thống. Nếu giữ log lâu hơn dữ liệu danh tính tham chiếu, cần có phương án giải nghĩa ID lịch sử mà vẫn kiểm soát truy cập.
+Retention policies must balance investigative needs, auditing, data protection, cost, and applicable organizational requirements. Do not set a single universal day count for all systems. If logs are retained longer than referenced identity records, plan how to resolve historical IDs while maintaining access controls.
 
-Khi export làm bằng chứng, giữ nguyên dữ liệu nguồn, ghi điều kiện truy vấn, khoảng thời gian, timezone, phiên bản schema và hash của gói export theo quy trình. Hash của gói export hỗ trợ kiểm tra tính toàn vẹn gói, không thay thế bằng chứng nguồn hay chuỗi quản lý bằng chứng.
+When exporting as evidence, preserve source data, record query filters, time range, timezone, schema version, and export package hash per procedure. Export package hashes help verify package integrity, without replacing source evidence or chain of custody.
 
-## 13. Từ sự kiện checkout đến phát hiện bất thường
+## 13. From Checkout Events to Anomaly Detection
 
-Các tín hiệu nên được đánh giá cùng ngữ cảnh nghiệp vụ:
+Signals should be evaluated alongside business context:
 
-| Tín hiệu | Giả thuyết cần kiểm tra | Ngữ cảnh bổ sung |
+| Signal | Hypothesis to Check | Additional Context |
 | --- | --- | --- |
-| Một actor checkout nhiều credential production trong thời gian ngắn | Thu thập credential hàng loạt hoặc tác vụ tự động hợp lệ | Vai trò, lịch tác vụ, change/incident |
-| Nhiều lần từ chối rồi checkout thành công | Thăm dò quyền hoặc thay đổi chính sách vừa được duyệt | Lịch sử approval, policy version, actor |
-| Checkout thành công nhưng thiếu approval khi policy yêu cầu | Lỗi luồng kiểm soát hoặc bypass | Bằng chứng policy áp dụng tại thời điểm đó |
-| Lease quá hạn chưa có trạng thái kết thúc | Lỗi thu hồi, luồng sự kiện thiếu hoặc xử lý trễ | Lease state tại PAM và độ trễ ingest |
-| Rotation thất bại sau release | Credential đã lộ còn hiệu lực lâu hơn dự kiến | Trạng thái đích, kế hoạch khôi phục |
-| Nguồn log ngừng phát trong khi có truy cập đặc quyền ở đích | Mất quan sát hoặc đường truy cập ngoài PAM | Heartbeat, log đích, trạng thái collector |
+| One actor checks out many production credentials in a short period | Bulk credential harvesting or legitimate automated task | Role, task schedule, change/incident |
+| Multiple denials followed by successful checkout | Privilege probing or newly approved policy change | Approval history, policy version, actor |
+| Checkout succeeded without approval when policy requires it | Control flow bug or bypass | Policy evidence active at that time |
+| Expired lease lacks termination status | Revocation failure, missing event stream, or delayed processing | Lease state in PAM and ingest latency |
+| Rotation failed after release | Exposed credential remains valid longer than expected | Target state, recovery plan |
+| Log source stopped emitting during target privileged access | Loss of observability or access path outside PAM | Heartbeat, target logs, collector status |
 
-Một nguyên tắc truy vấn logic:
+A logical query principle:
 
 ```text
-chọn checkout thành công trong khoảng thời gian T
-khử trùng theo event_id
-nhóm theo actor.id và environment
-đếm operation_id khác nhau
-đối chiếu số credential_ref khác nhau và lịch công việc
+select successful checkouts within time window T
+deduplicate by event_id
+group by actor.id and environment
+count distinct operation_id
+reconcile distinct credential_ref count and work schedule
 ```
 
-Đếm `event_id` một cách máy móc có thể tính cả nhiều sự kiện của cùng thao tác. Đếm theo `operation_id` cũng chỉ đúng khi semantics operation đã thống nhất giữa các nguồn. Cần định nghĩa rõ “một lần checkout” trước khi xây metric.
+Mechanically counting `event_id` can count multiple events for the same operation. Counting by `operation_id` is also only accurate when operation semantics are consistent across sources. Clearly define “one checkout” before building metrics.
 
-Một alert không tự chứng minh hành vi xấu. Ví dụ workload backup có thể checkout nhiều credential theo lịch. Ngược lại, đưa workload đó vào allowlist vô thời hạn có thể làm mất tín hiệu khi nó bị xâm phạm. Ngoại lệ cần có phạm vi, người sở hữu và thời hạn xem xét.
+An alert does not by itself prove malicious behavior. For instance, a backup workload may check out many credentials on schedule. Conversely, placing that workload on a permanent allowlist can blind you when it is compromised. Exceptions need scope, an owner, and a review expiration.
 
-## 14. Quy trình điều tra một checkout đáng ngờ
+## 14. Procedure for Investigating a Suspicious Checkout
 
-Giả sử SOC nhận cảnh báo actor `usr-1042` checkout credential production ngoài lịch dự kiến.
+Suppose the SOC receives an alert that actor `usr-1042` checked out a production credential outside expected hours.
 
-Một trình tự điều tra có thể là:
+A possible investigative sequence:
 
-1. Xác minh nguồn log, event ID, thời gian và độ trễ ingest; loại bản trùng khi dựng timeline.
-2. Đối chiếu actor với hệ thống danh tính và ngữ cảnh xác thực. Kiểm tra chuỗi delegation nếu request đi qua cổng trung gian.
-3. Xem chính sách và approval ở đúng phiên bản áp dụng, mục đích và ticket liên quan.
-4. Xác định credential, tài khoản đích, access mode và TTL thực cấp.
-5. Tìm log xác thực/phiên ở đích để biết credential có được sử dụng hay không; không suy từ checkout.
-6. Kiểm tra release, expiry, revocation, rotation và trạng thái đích. Phân biệt kết thúc lease với kết thúc phiên.
-7. Nếu có khoảng thiếu dữ liệu, ghi rõ điều chưa xác định và tìm bằng chứng từ nguồn độc lập.
-8. Lưu bằng chứng và kết quả đối chiếu theo quy trình ứng phó của tổ chức.
+1. Verify log source, event ID, timestamps, and ingest latency; remove duplicates when building the timeline.
+2. Reconcile actor against the identity system and authentication context. Check the delegation chain if the request passed through an intermediary portal.
+3. Inspect the policy and approval at the exact version applied, purpose, and linked ticket.
+4. Identify the credential, target account, access mode, and actual granted TTL.
+5. Search target authentication/session logs to determine whether the credential was used; do not infer usage from checkout.
+6. Check release, expiry, revocation, rotation, and target state. Distinguish lease termination from session termination.
+7. If data gaps exist, clearly record what is unknown and seek evidence from independent sources.
+8. Preserve evidence and reconciliation results per the organization's response procedure.
 
-Kết luận tốt có thể là: “PAM ghi nhận cấp credential theo lease L; hệ thống đích ghi nhận một phiên tương ứng; rotation hoàn tất sau release.” Nếu thiếu log đích, kết luận phải giới hạn ở cấp phát, không khẳng định đã thực thi lệnh.
+A sound conclusion might read: “PAM recorded credential allocation under lease L; target system recorded a corresponding session; rotation completed after release.” If target logs are missing, keep the conclusion limited to allocation, without asserting command execution.
 
-Trong điều tra, không yêu cầu người vận hành dán secret vào ticket để “xác nhận đúng credential”. ID đối tượng, version reference và bằng chứng nguồn là cơ sở đối chiếu phù hợp hơn.
+During investigations, never ask operators to paste secrets into tickets to “confirm the right credential.” Object IDs, version references, and source evidence are far more appropriate bases for reconciliation.
 
-## 15. Bài thực hành thiết kế audit checkout
+## 15. Practice Exercise: Designing Checkout Auditing
 
-Một nhóm vận hành cho phép người dùng checkout mật khẩu quản trị máy chủ với TTL 15 phút. Approval là bắt buộc đối với production; mỗi credential chỉ có một lease đang hoạt động. Khi lease kết thúc, PAM phải chạy rotation theo chính sách.
+An operations team allows users to check out server administrative passwords with a 15-minute TTL. Approval is mandatory for production; each credential may only have one active lease. When a lease ends, PAM must run rotation per policy.
 
-Hãy mô tả sự kiện và bằng chứng mong đợi cho các tình huống:
+Describe the expected events and evidence for these scenarios:
 
-### Tình huống A: checkout hợp lệ, release trước hạn
+### Scenario A: Valid Checkout, Early Release
 
-Người dùng có MFA, approval hợp lệ, checkout thành công và release sau 7 phút.
+The user has MFA, valid approval, succeeds checkout, and releases after 7 minutes.
 
-Kết quả cần nhìn thấy: actor đã xác thực, policy version, approval reference, lease, TTL thực cấp, access mode, release và kết quả rotation. Không cần log giá trị mật khẩu.
+Expected visibility: authenticated actor, policy version, approval reference, lease, actual granted TTL, access mode, release, and rotation outcome. No need to log password values.
 
-### Tình huống B: client timeout rồi retry
+### Scenario B: Client Timeout Followed by Retry
 
-Dịch vụ đã cấp lease, nhưng client không nhận được phản hồi rõ ràng.
+The service issued a lease, but the client received no clear response.
 
-Kết quả cần nhìn thấy: operation reference ổn định, trạng thái phía nguồn, các lần thử truyền hoặc gọi lại theo contract; không mặc định cấp thêm lease. Nếu không xác định được secret đã tới client, giữ kết luận giới hạn và đối soát.
+Expected visibility: stable operation reference, source-side state, delivery or callback attempts per contract; do not default to issuing another lease. If uncertain whether the secret reached the client, keep conclusions bounded and reconcile.
 
-### Tình huống C: approval hết hạn trong khi chờ
+### Scenario C: Approval Expired While Waiting
 
-Yêu cầu được tạo khi approval còn hiệu lực, nhưng đến lúc cấp phát thì approval đã hết hạn.
+The request was created while approval was valid, yet by allocation time the approval had expired.
 
-Kết quả cần nhìn thấy: quyết định ở thời điểm cấp phát từ chối hoặc yêu cầu duyệt lại theo chính sách. Không phát sinh checkout thành công chỉ vì từng có approval.
+Expected visibility: decision at allocation time denies or requires re-approval per policy. Do not emit a successful checkout solely because an approval once existed.
 
-### Tình huống D: SIEM mất kết nối
+### Scenario D: SIEM Disconnected
 
-PAM vẫn ghi được vào buffer bền vững, nhưng chưa chuyển sự kiện đi được.
+PAM still writes to its durable buffer, yet cannot transmit events.
 
-Kết quả cần nhìn thấy: dữ liệu được giữ theo chính sách, export retry, cảnh báo backlog và tuổi sự kiện. Phân biệt mất kết nối SIEM với mất khả năng ghi bền vững tại nguồn.
+Expected visibility: data retained per policy, export retries, backlog alerts, and event age. Distinguish SIEM disconnect from loss of durable persistence at the source.
 
-### Tình huống E: rotation sau release thất bại
+### Scenario E: Post-Release Rotation Failed
 
-Lease đã release, nhưng hệ thống đích từ chối thay credential.
+The lease was released, yet the target system rejected the credential change.
 
-Kết quả cần nhìn thấy: release thành công và rotation thất bại là hai trạng thái riêng. Có bằng chứng lỗi đã lọc, tình trạng rủi ro và hoạt động xử lý tiếp theo; không dùng release để kết luận credential cũ đã vô hiệu.
+Expected visibility: release success and rotation failure as two separate states. Sanitized error evidence, risk status, and follow-up remediation exist; do not use release to conclude the old credential is invalid.
 
-### Tình huống F: yêu cầu chứa secret trong phần lý do
+### Scenario F: Request Contains a Secret in Justification
 
-Người dùng dán nhầm token vào mô tả mục đích.
+The user accidentally pasted a token into the purpose description.
 
-Kết quả cần nhìn thấy: chính sách xử lý đầu vào và redaction được áp dụng; log audit không giữ token, và log lỗi của bộ lọc cũng không tái lộ token đó.
+Expected visibility: input sanitization and redaction policies applied; audit logs do not retain the token, and filter error logs do not re-expose that token either.
 
-Đầu ra của bài thực hành là một schema, timeline cho từng tình huống và các kết luận mà bằng chứng cho phép rút ra. Không cần dùng credential thật hoặc thực hiện checkout trên production để thiết kế bài.
+The exercise output is a schema, a timeline for each scenario, and the conclusions that the evidence supports. No real credentials or production checkouts are needed to design this exercise.
 
-## 16. Các lỗi thiết kế cần tránh
+## 16. Design Mistakes to Avoid
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp hơn |
+| Mistake | Consequence | Better Design Approach |
 | --- | --- | --- |
-| Chỉ ghi checkout thành công | Không thấy truy cập bị chặn hoặc bước lỗi | Ghi intent, quyết định và outcome theo contract |
-| Ghi toàn bộ request/response để debug | Secret đi vào log và bản sao downstream | Chọn trường theo allowlist, lọc lỗi và dữ liệu tự do |
-| Dùng tên hiển thị làm danh tính duy nhất | Khó quy trách nhiệm sau đổi tên | Dùng ID ổn định và lịch sử ánh xạ được kiểm soát |
-| Dùng lease token thật làm correlation ID | Người đọc log có thể có thêm quyền truy cập | Dùng audit reference không có khả năng cấp quyền |
-| Coi release là rotation thành công | Đánh giá thấp credential còn hiệu lực | Theo dõi hai vòng đời và kết quả riêng |
-| Coi rotation là đóng phiên | Bỏ sót phiên đã xác thực còn hoạt động | Thu thập bằng chứng session termination nếu cần |
-| Chỉ dựa vào SIEM, không có buffer bền vững | Mất sự kiện khi đường truyền lỗi | Ghi tại nguồn, chuyển lại và giám sát backlog |
-| Dựa hoàn toàn vào thứ tự ingest | Timeline sai khi sự kiện tới trễ | Dùng thời gian nguồn, operation state và correlation |
-| Xóa sự kiện chưa rõ kết quả | Mất bằng chứng tại thời điểm sự cố | Giữ trạng thái chưa xác định và đối soát có dấu vết |
+| Logging only successful checkouts | Blind to blocked access or failure steps | Log intent, decision, and outcome per contract |
+| Logging full request/response for debugging | Secrets enter logs and downstream copies | Select fields via allowlist, sanitize errors and free text |
+| Using display name as sole identity | Difficult attribution after renames | Use stable IDs and controlled mapping history |
+| Using real lease token as correlation ID | Log readers may gain extra access rights | Use an audit reference incapable of granting access |
+| Treating release as successful rotation | Underestimates still-valid credentials | Track the two lifecycles and outcomes separately |
+| Treating rotation as session termination | Misses still-active authenticated sessions | Collect session termination evidence when needed |
+| Relying solely on SIEM without durable buffer | Events lost when transport fails | Persist at source, retry delivery, and monitor backlog |
+| Relying entirely on ingest order | Incorrect timeline when events arrive late | Use source time, operation state, and correlation |
+| Deleting events with uncertain outcomes | Evidence lost during incidents | Keep unknown state and reconcile with an audit trail |
 
-Một log checkout hữu ích phải chứng minh được việc **cấp phát quyền tiếp cận credential** trong ngữ cảnh cụ thể, đồng thời giữ ranh giới rõ với việc sử dụng credential và kết thúc truy cập. Giá trị của audit nằm ở danh tính đáng tin cậy, ngữ nghĩa sự kiện nhất quán, khả năng nối vòng đời và độ bền của bằng chứng; không nằm ở việc thu thập càng nhiều dữ liệu càng tốt.
+A useful checkout log must prove the **allocation of access rights to a credential** in a specific context, while maintaining a clear boundary from credential usage and access termination. Audit value lies in trustworthy identities, consistent event semantics, lifecycle linkability, and evidence durability—not in collecting as much data as possible.

@@ -1,370 +1,370 @@
-# Xác định môi trường triển khai
+# Defining the Deployment Environment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Cùng một ứng dụng có thể cần các yêu cầu bảo mật khác nhau khi chạy trên máy cá nhân, trong mạng doanh nghiệp, trên hạ tầng đám mây hoặc trong một nền tảng do nhà cung cấp vận hành. Nơi chạy chỉ là một phần của khác biệt. Ai được triển khai, dữ liệu nào được sử dụng, đường quản trị đi qua đâu và hệ thống phục hồi như thế nào đều ảnh hưởng đến mức bảo vệ cần thiết.
+The same application may require different security requirements when running on a personal machine, inside an enterprise network, on cloud infrastructure, or on a vendor-operated platform. Where it runs is only part of the difference. Who may deploy, which data is used, where administrative paths pass, and how the system recovers all affect the required level of protection.
 
-Trong chương Bối cảnh và phạm vi, xác định môi trường triển khai là bước mô tả đủ bối cảnh để trả lời: **yêu cầu bảo mật áp dụng cho hệ thống nào, trong điều kiện nào, do ai thực hiện và bằng chứng nào có thể kiểm tra?**
+In the Context and Scope chapter, defining the deployment environment is the step of describing sufficient context to answer: **which system do security requirements apply to, under what conditions, operated by whom, and verifiable with what evidence?**
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt mục đích môi trường, mô hình lưu trú và hình thức vận hành.
-- Lập hồ sơ môi trường bao gồm ứng dụng, hạ tầng, danh tính, dữ liệu và các đường quản trị.
-- Nhận diện ranh giới tin cậy, phụ thuộc bên ngoài và trách nhiệm còn lại khi dùng dịch vụ được quản lý.
-- Chuyển đặc điểm triển khai thành yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Gắn yêu cầu với rủi ro, quyết định kiến trúc và tiêu chí kiểm chứng trong vòng đời phát triển.
+- Distinguish environment purpose, hosting model, and operational model.
+- Build an environment profile covering application, infrastructure, identities, data, and administrative paths.
+- Identify trust boundaries, external dependencies, and remaining responsibilities when using managed services.
+- Translate deployment characteristics into requirements for authentication, authorization, data, logging, and recovery.
+- Link requirements to risks, architectural decisions, and verification criteria across the development lifecycle.
 
-Ví dụ trong bài dùng tên và ngưỡng giả định để minh họa cách đặc tả. Các con số phải được người chịu trách nhiệm nghiệp vụ và vận hành xác nhận trước khi áp dụng thực tế.
+Examples in the lesson use hypothetical names and thresholds to illustrate specification methods. Figures must be confirmed by business and operational owners before real-world application.
 
-## 1. Môi trường triển khai gồm những gì?
+## 1. What Does a Deployment Environment Include?
 
-### 1.1. Một mô tả rộng hơn tên máy chủ
+### 1.1. A Description Broader Than Server Names
 
-**Môi trường triển khai** là tập hợp điều kiện kỹ thuật và tổ chức nơi một phiên bản hệ thống được xây dựng cấu hình để chạy, truy cập dữ liệu và cung cấp chức năng. Trong phân tích yêu cầu bảo mật, cần xét cả thành phần chạy ứng dụng lẫn những thành phần có thể thay đổi hoặc khôi phục nó.
+A **deployment environment** is the set of technical and organizational conditions where a version of a system is built and configured to run, access data, and deliver functionality. In security requirements analysis, consider both components running the application and components able to modify or restore it.
 
-Một hồ sơ môi trường thường bao gồm:
+An environment profile typically includes:
 
-| Nhóm thông tin | Nội dung cần xác định |
+| Information Group | Content to Determine |
 |---|---|
-| Mục đích và phạm vi | Phát triển, kiểm thử, nghiệm thu, sản xuất, phục hồi; chức năng nào có mặt |
-| Nền tảng thực thi | Máy vật lý, máy ảo, container, nền tảng ứng dụng hoặc hàm được quản lý |
-| Hạ tầng và mạng | Miền quản trị hạ tầng, vùng triển khai, đường vào/ra, DNS, cổng truy cập |
-| Danh tính và quyền | Người dùng, quản trị viên, pipeline, tài khoản dịch vụ, quyền khẩn cấp |
-| Dữ liệu và bí mật | Loại dữ liệu, nơi lưu, bản sao, khóa, thông tin xác thực tích hợp |
-| Đường thay đổi hệ thống | Nguồn mã, quy trình xây dựng, kho bản phát hành, CI/CD, sửa cấu hình trực tiếp |
-| Quan sát và phục hồi | Log, audit, cảnh báo, sao lưu, môi trường phục hồi, đối soát dữ liệu |
-| Phụ thuộc và trách nhiệm | Nhà cung cấp, đội vận hành, chủ dữ liệu, giới hạn kiểm soát của từng bên |
+| Purpose and scope | Development, testing, acceptance, production, recovery; which features are present |
+| Execution platform | Physical machines, virtual machines, containers, application platforms, or managed functions |
+| Infrastructure and network | Infrastructure admin domain, deployment region, ingress/egress paths, DNS, access ports |
+| Identities and permissions | Users, administrators, pipelines, service accounts, emergency access |
+| Data and secrets | Data types, storage locations, copies, keys, integration credentials |
+| System change paths | Source code, build process, release registry, CI/CD, direct config edits |
+| Observability and recovery | Logs, audit, alerts, backups, recovery environment, data reconciliation |
+| Dependencies and responsibilities | Providers, operations teams, data owners, control limits of each party |
 
-CI/CD là chuỗi tự động hóa tích hợp, kiểm tra, đóng gói và chuyển bản phát hành tới môi trường. Một pipeline có quyền triển khai có thể thay đổi mã đang xử lý dữ liệu sản xuất; vì vậy nó là một phần của bối cảnh bảo mật dù không trực tiếp phục vụ người dùng cuối.
+CI/CD is the automation chain integrating, testing, packaging, and delivering releases to environments. A pipeline with deployment privileges can change code processing production data; it is therefore part of the security context even though it does not serve end users directly.
 
-### 1.2. Phân biệt đường phục vụ và đường quản trị
+### 1.2. Separating Serving Paths and Administrative Paths
 
-- **Đường phục vụ nghiệp vụ:** người dùng gọi API, ứng dụng đọc database, worker xử lý tác vụ, hệ thống gửi thông báo.
-- **Đường quản trị:** người vận hành đổi quyền, pipeline đưa bản mới lên, công cụ thay cấu hình mạng, người được cấp quyền phục hồi dữ liệu.
+- **Business serving path:** users call APIs, application reads database, worker processes jobs, system sends notifications.
+- **Administrative path:** operators change permissions, pipeline pushes new releases, tools alter network config, authorized personnel restore data.
 
-Đường phục vụ có thể được bảo vệ tốt nhưng hệ thống vẫn bị tác động nếu một danh tính triển khai có quyền không giới hạn hoặc một giao diện quản trị bị công khai ngoài ý muốn. Khi lập hồ sơ, hai đường này cần được mô tả và kiểm chứng riêng.
+The serving path can be well protected while the system remains exposed if a deployment identity has unrestricted permissions or an administrative interface is unintentionally public. When profiling, both paths must be described and verified separately.
 
-## 2. Tách các chiều mô tả để tránh hiểu nhầm
+## 2. Separating Descriptive Dimensions to Avoid Misunderstandings
 
-### 2.1. Mục đích môi trường khác với nơi lưu trú
+### 2.1. Environment Purpose Differs from Hosting Location
 
-Các nhãn sau trả lời những câu hỏi khác nhau:
+The following labels answer different questions:
 
-| Chiều mô tả | Ví dụ | Điều chưa thể suy ra chỉ từ nhãn |
+| Dimension | Examples | What Cannot Be Inferred from the Label Alone |
 |---|---|---|
-| Mục đích | DEV, TEST, UAT, PROD, DR | Dữ liệu và quyền thực tế có được tách biệt hay không |
-| Nơi lưu trú | Tại chỗ, đám mây, kết hợp nhiều nơi | Thành phần nào được công khai hoặc bên nào chịu trách nhiệm cấu hình |
-| Hình thức thực thi | Máy ảo, container, nền tảng được quản lý | Quyền ứng dụng có bị giới hạn và bí mật có được bảo vệ hay không |
-| Mô hình phục vụ | Một khách hàng riêng, nhiều tenant dùng chung | Dữ liệu có được cách ly đúng tại mọi đường truy cập hay không |
-| Mô hình vận hành | Tự vận hành, nhà cung cấp vận hành, phối hợp | Ai phải phát hiện, xử lý và chứng minh việc khắc phục sự cố |
+| Purpose | DEV, TEST, UAT, PROD, DR | Whether data and permissions are actually isolated |
+| Hosting location | On-premises, cloud, hybrid multi-location | Which components are public or which party owns configuration |
+| Execution form | Virtual machine, container, managed platform | Whether app privileges are restricted and secrets protected |
+| Serving model | Single dedicated customer, shared multi-tenant | Whether data is properly isolated across every access path |
+| Operational model | Self-operated, vendor-operated, shared | Who must detect, respond to, and prove remediation of incidents |
 
-DEV là môi trường phát triển; TEST dùng để kiểm thử; UAT phục vụ người nghiệp vụ nghiệm thu; PROD cung cấp dịch vụ thực; DR phục vụ phục hồi sau sự cố. Tên gọi có thể khác giữa các tổ chức, nên hồ sơ phải định nghĩa cách dùng của dự án.
+DEV is the development environment; TEST is for testing; UAT serves business user acceptance; PROD serves live operations; DR serves disaster recovery. Names may vary across organizations, so profiles must define the project's usage.
 
-“Chạy trên cloud” không trả lời ứng dụng có tiếp xúc Internet hay không. “Dùng container” không chứng minh container không có quyền cao trên máy chủ. “Môi trường test” cũng không chứng minh dữ liệu bên trong ít nhạy cảm hơn sản xuất.
+“Runs on the cloud” does not answer whether the app faces the Internet. “Uses containers” does not prove containers lack elevated host privileges. “Test environment” also does not prove data inside is less sensitive than production.
 
-### 2.2. Một sản phẩm có thể có nhiều hồ sơ triển khai
+### 2.2. One Product Can Have Multiple Deployment Profiles
 
-Nếu sản phẩm hỗ trợ cả bản do nhà cung cấp vận hành và bản cài tại doanh nghiệp khách hàng, cần tách các hồ sơ khi điều kiện bảo vệ khác nhau. Ví dụ, bên quản lý khóa, cách cập nhật, đường truy cập quản trị và nơi thu thập log có thể khác hoàn toàn.
+If a product supports both a vendor-operated version and a version installed at customer enterprises, split profiles when protection conditions differ. For instance, who manages keys, update methods, admin access paths, and log collection destinations may differ completely.
 
-Có thể giữ một phần yêu cầu chung như kiểm tra quyền trên đối tượng, rồi bổ sung yêu cầu và bằng chứng theo từng hồ sơ. Không nên gắn nhãn “hỗ trợ mọi môi trường” nếu chưa xác định những giả định mà hệ thống phụ thuộc để giữ an toàn.
+Shared core requirements—such as object-level permission checks—can be kept, then supplemented with per-profile requirements and evidence. Do not label a product “supports all environments” without identifying the assumptions it relies on to stay secure.
 
-## 3. Bắt đầu bằng các câu hỏi về nghiệp vụ và vận hành
+## 3. Start with Business and Operational Questions
 
-Trước khi chọn biện pháp cụ thể, cần làm rõ các nhóm câu hỏi sau.
+Before picking specific controls, clarify the following question groups.
 
-### Người nào truy cập và qua đâu?
+### Who Accesses and Through Where?
 
-Xác định người dùng nội bộ, khách hàng, đối tác, người hỗ trợ và quản trị viên. Với mỗi nhóm, ghi điểm truy cập: Internet, mạng doanh nghiệp, cổng đối tác, công cụ quản trị hay API tích hợp.
+Identify internal users, customers, partners, support staff, and administrators. For each group, record access points: Internet, corporate network, partner portal, admin tools, or integration APIs.
 
-Một đối tác kết nối qua mạng riêng vẫn cần danh tính và phạm vi quyền phù hợp. Vị trí mạng không thay thế việc xác minh ai đang gọi và người đó được thao tác trên dữ liệu nào.
+A partner connecting over a private network still requires an identity and appropriate permission scope. Network location does not replace verifying who is calling and which data they may act on.
 
-### Môi trường xử lý dữ liệu gì?
+### What Data Does the Environment Process?
 
-Ghi các loại dữ liệu, mức nhạy cảm theo chính sách của tổ chức, bên quyết định cách sử dụng và nơi tạo bản sao. Xem cả log, bản dump, tệp tạm, kho kết quả xuất, sao lưu và dữ liệu đưa sang công cụ vận hành.
+Record data types, sensitivity levels per organizational policy, who decides usage, and where copies are created. Examine logs, dumps, temporary files, export stores, backups, and data sent to operational tools.
 
-Nếu có giới hạn vị trí lưu hoặc xử lý, cần nêu phạm vi vị trí được chấp thuận và áp dụng cho cả bản chính, bản sao, log, sao lưu và phục hồi. Không chỉ ghi vị trí database rồi bỏ qua các bản khác. Những nghĩa vụ cụ thể phải do đầu mối có thẩm quyền xác nhận theo bối cảnh của tổ chức.
+If storage or processing location constraints exist, state approved locations and apply them to primary data, copies, logs, backups, and recovery. Do not record only the database location while overlooking other copies. Specific obligations must be confirmed by authorized focal points according to organizational context.
 
-### Ai được thay đổi hệ thống?
+### Who May Modify the System?
 
-Liệt kê danh tính có thể phát hành mã, thay cấu hình, cấp quyền, đọc bí mật hoặc khôi phục bản sao. Ghi cả công cụ tự động và quyền sửa trực tiếp trong tình huống khẩn cấp.
+List identities able to release code, modify configurations, grant permissions, read secrets, or restore backups. Record both automated tools and direct modification privileges in emergencies.
 
-Quyền đọc mã nguồn không nên mặc nhiên đồng nghĩa với quyền triển khai sản xuất. Ngược lại, một pipeline không đọc dữ liệu nghiệp vụ trực tiếp vẫn có thể tác động tới dữ liệu bằng cách đưa mã mới vào hệ thống.
+Source-code read access should not automatically equate to production deployment permission. Conversely, a pipeline that never reads business data directly can still impact data by pushing new code into the system.
 
-### Hệ thống phải chịu được những sự cố nào?
+### Which Incidents Must the System Withstand?
 
-Phân biệt hỏng một tiến trình, mất một máy, mất một miền hạ tầng, mất cả vùng triển khai và tài khoản quản trị bị chiếm. Mỗi kịch bản cần tập giả định và biện pháp khác nhau.
+Distinguish failure of a single process, loss of one machine, loss of an infrastructure domain, loss of an entire deployment region, and compromise of an admin account. Each scenario needs different assumptions and measures.
 
-Hai bản ứng dụng chạy ở hai máy nhưng dùng chung một database, một khóa hoặc một tài khoản quản trị vẫn có thể cùng bị ảnh hưởng bởi một sự cố chung. Số lượng bản chạy không đủ để kết luận có khả năng phục hồi độc lập.
+Two application instances running on two machines yet sharing one database, one key, or one admin account can still be affected together by a common failure. Instance count alone does not prove independent recovery capability.
 
-## 4. Ví dụ: hồ sơ môi trường cho cổng tiếp nhận bảo trì
+## 4. Example: Environment Profile for a Maintenance Intake Portal
 
-Giả sử một cổng tiếp nhận bảo trì phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant, tức phạm vi dữ liệu và quyền riêng. Người dùng tạo yêu cầu, gửi thông tin liên hệ và tệp đính kèm; nhân viên được phân công xử lý; worker gửi email và tạo báo cáo.
+Suppose a maintenance intake portal serves multiple enterprises. Each enterprise is a tenant—a separate data and permission scope. Users create requests, submit contact info and attachments; assigned staff process them; workers send emails and generate reports.
 
-Chủ dịch vụ xác nhận các mục tiêu nghiệp vụ:
+The service owner confirms the business objectives:
 
-1. Dữ liệu của tenant này không được tiết lộ cho tenant khác.
-2. Chỉ danh tính được phê duyệt mới có thể đưa mã hoặc cấu hình vào sản xuất.
-3. Môi trường ngoài sản xuất không được trở thành đường truy cập dữ liệu sản xuất.
-4. Có dấu vết đủ để xác định ai thay đổi hệ thống và khi nào.
-5. Dịch vụ có thể phục hồi tới mức vận hành đã thống nhất sau kịch bản sự cố được chọn.
+1. Data of one tenant shall not be disclosed to another tenant.
+2. Only approved identities can push code or configuration into production.
+3. Non-production environments must not become access paths to production data.
+4. Sufficient trails exist to determine who modified the system and when.
+5. The service can recover to the agreed operating level after selected incident scenarios.
 
-### 4.1. Ma trận môi trường
+### 4.1. Environment Matrix
 
-| Môi trường | Mục đích | Dữ liệu theo chính sách ví dụ | Danh tính và đường thay đổi | Giới hạn cần giữ |
+| Environment | Purpose | Data per Example Policy | Identities and Change Paths | Limits to Maintain |
 |---|---|---|---|---|
-| DEV | Phát triển trên máy cá nhân hoặc tài nguyên riêng | Dữ liệu tổng hợp giả lập | Lập trình viên dùng quyền phát triển | Không có bí mật hay kết nối dữ liệu sản xuất |
-| TEST | Chạy kiểm thử tự động | Bộ dữ liệu kiểm thử có thể tạo lại | Pipeline kiểm thử với quyền riêng | Không thể dùng quyền này để triển khai PROD |
-| UAT | Nghiệm thu quy trình | Dữ liệu giả lập đại diện cho nghiệp vụ | Người nghiệm thu có tài khoản và vai trò riêng | Không dùng bản sao thô của dữ liệu sản xuất |
-| PROD | Phục vụ giao dịch thực | Dữ liệu thật trong phạm vi được chấp thuận | Pipeline phát hành và người vận hành được cấp quyền | Thay đổi phải được kiểm soát, quan sát và truy vết |
-| DR | Diễn tập hoặc phục hồi khi có sự cố | Bản phục hồi được kiểm soát như dữ liệu sản xuất | Vai trò phục hồi được cấp cho nhiệm vụ | Không mở truy cập trước khi xác minh dữ liệu, quyền và tích hợp |
+| DEV | Development on personal machines or dedicated resources | Synthetic dummy data | Developers using dev permissions | No production secrets or production data connections |
+| TEST | Running automated tests | Reproducible test datasets | Test pipeline with dedicated permissions | Cannot use these permissions to deploy to PROD |
+| UAT | Workflow acceptance | Representative synthetic data for business | Acceptance testers with separate accounts and roles | No raw copies of production data |
+| PROD | Serving live transactions | Real data within approved scope | Release pipeline and authorized operators | Changes must be controlled, observed, and traceable |
+| DR | Drills or incident recovery | Restored copies controlled like production data | Recovery roles granted per task | No opening access before verifying data, permissions, and integrations |
 
-Tách tên tài nguyên hoặc thêm tiền tố `prod-` không chứng minh đạt giới hạn trên. Cần xác định ranh giới tài khoản hạ tầng, danh tính, quyền, bí mật, mạng và dữ liệu thực tế. Khi dùng hạ tầng chung, nhóm phải chỉ rõ cơ chế cách ly và bằng chứng cho phần dùng chung đó.
+Separating resource names or adding a `prod-` prefix does not prove the above limits are met. Determine actual infrastructure account, identity, permission, secret, network, and data boundaries. When sharing infrastructure, the team must specify isolation mechanisms and evidence for the shared portion.
 
-### 4.2. Hình dạng triển khai sản xuất
+### 4.2. Production Deployment Shape
 
-Trong giả định của ví dụ:
+Under the example's assumptions:
 
-- Cổng ứng dụng có một điểm vào công khai được phê duyệt; API nội bộ, database và đường quản trị không được mở trực tiếp ra Internet.
-- API và worker chạy bằng danh tính riêng, chỉ được gọi những dịch vụ cần cho chức năng.
-- Dữ liệu được lưu trong database và kho tệp; sao lưu nằm trong miền quản trị có quyền riêng với tài khoản ứng dụng.
-- Nhà cung cấp danh tính và nhà cung cấp email là các phụ thuộc ngoài hệ thống.
-- Pipeline lấy bản phát hành từ kho đã xác định và dùng một danh tính triển khai có phạm vi giới hạn cho PROD.
-- Nhân sự vận hành đi qua cơ chế đăng nhập tập trung và cấp quyền đặc biệt có thời hạn.
+- The application portal has one approved public entry point; internal APIs, database, and admin paths are not exposed directly to the Internet.
+- API and worker run under separate identities, allowed to call only services needed for their functions.
+- Data is stored in the database and file store; backups reside in an administrative domain with permissions separate from application accounts.
+- Identity provider and email provider are external dependencies outside the system.
+- Pipeline pulls releases from a defined registry and uses a deployment identity scoped to PROD.
+- Operations personnel go through centralized login and time-bound elevated privilege grants.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> EDGE["Điểm vào công khai"]
-    IDP["Nhà cung cấp danh tính"] --> API
-    subgraph PROD["Miền sản xuất"]
+    U["Users"] --> EDGE["Public entry point"]
+    IDP["Identity provider"] --> API
+    subgraph PROD["Production domain"]
         EDGE --> API["API"]
         API --> DB["Database"]
-        API --> OBJ["Kho tệp"]
-        API --> Q["Hàng đợi"]
+        API --> OBJ["File store"]
+        API --> Q["Queue"]
         Q --> W["Worker"]
         W --> DB
         W --> OBJ
-        API --> AUD["Audit và giám sát"]
+        API --> AUD["Audit and monitoring"]
         W --> AUD
     end
-    W --> MAIL["Nhà cung cấp email"]
-    PIPE["Pipeline phát hành"] --> CTRL["Điểm kiểm soát triển khai"]
-    OPS["Người vận hành"] --> CTRL
+    W --> MAIL["Email provider"]
+    PIPE["Release pipeline"] --> CTRL["Deployment control point"]
+    OPS["Operators"] --> CTRL
     CTRL --> API
     CTRL --> W
-    DB --> BAK["Kho sao lưu có quyền riêng"]
+    DB --> BAK["Backup store with separate permissions"]
     OBJ --> BAK
-    BAK --> DR["Môi trường phục hồi"]
+    BAK --> DR["Recovery environment"]
 ```
 
-Sơ đồ thể hiện các đường chính, chưa phải cấu hình chi tiết. Cần bổ sung DNS, kho bí mật, nguồn thời gian, kho bản phát hành và các đường quản trị của database, mạng, sao lưu. Mũi tên chỉ cho biết có tương tác cần phân tích, không khẳng định tương tác đó đã được cho phép đúng quyền.
+The diagram shows primary paths, not detailed configurations. Add DNS, secret store, time source, release registry, and administrative paths for databases, networking, and backups. Arrows indicate only interactions requiring analysis, not assertions that those interactions are already properly authorized.
 
-## 5. Những thành phần phải có trong hồ sơ môi trường
+## 5. Required Elements of an Environment Profile
 
-### 5.1. Phạm vi hạ tầng và ranh giới tin cậy
+### 5.1. Infrastructure Scope and Trust Boundaries
 
-Ghi miền quản trị hoặc tài khoản hạ tầng, vị trí triển khai, phần được chia sẻ và các điểm tiếp xúc bên ngoài. Với mỗi đường vào/ra quan trọng, mô tả nguồn, đích, mục đích, giao thức dự kiến và điều kiện cho phép.
+Record infrastructure administrative domains or accounts, deployment locations, shared portions, and external exposure points. For each significant ingress/egress path, describe source, destination, purpose, expected protocol, and allow conditions.
 
-Không chỉ liệt kê lưu lượng người dùng vào ứng dụng. Cần xét ứng dụng gọi dịch vụ bên ngoài, worker nhận tác vụ, người vận hành truy cập giao diện quản trị và pipeline chuyển bản phát hành. Đường ra không giới hạn có thể tạo thêm khả năng chuyển dữ liệu ra ngoài khi một thành phần bị chiếm quyền.
+Do not list only user traffic into the application. Consider the application calling external services, workers picking up jobs, operators accessing admin interfaces, and pipelines delivering releases. Unrestricted egress can create additional data exfiltration paths if a component is compromised.
 
-Nếu dùng dịch vụ hạ tầng có giao diện công khai, cần phân biệt giao diện quản lý của nhà cung cấp với điểm truy cập dữ liệu ứng dụng. Mỗi loại có chính sách danh tính, quyền và điều kiện mạng riêng; không thể kết luận bằng một câu “dịch vụ này dùng HTTPS”.
+If using infrastructure services with public interfaces, distinguish the provider's management plane from application data endpoints. Each type has its own identity, permission, and network conditions; one cannot conclude with a sentence “this service uses HTTPS.”
 
-### 5.2. Danh tính người, danh tính máy và bí mật
+### 5.2. Human Identities, Machine Identities, and Secrets
 
-Danh tính người gồm người dùng, nhân viên hỗ trợ và người quản trị. Danh tính máy gồm API, worker, pipeline, tác vụ sao lưu và công cụ phục hồi. Mỗi nhóm cần phạm vi quyền theo nhiệm vụ và theo môi trường.
+Human identities include users, support staff, and administrators. Machine identities include API, worker, pipeline, backup jobs, and recovery tools. Each group needs task-scoped and environment-scoped permissions.
 
-Ghi rõ nơi phát hành thông tin xác thực, cách cấp quyền, thời hạn, cơ chế thu hồi và nơi giữ bí mật. Không dùng một tài khoản quản trị chung cho mọi tác vụ rồi dựa vào log ứng dụng để suy đoán ai đã thao tác.
+Specify where credentials are issued, how permissions are granted, expiration, revocation mechanisms, and where secrets are stored. Do not share one common admin account across all tasks and rely on application logs to guess who acted.
 
-Các môi trường cần có bí mật và quyền riêng theo chính sách đã chọn. Một bộ kiểm thử có thể an toàn khi dùng dữ liệu giả, nhưng sẽ tạo đường nguy hiểm nếu được cấp cùng khóa hoặc thông tin xác thực truy cập sản xuất.
+Environments must have separate secrets and permissions per chosen policy. A test suite may be safe using dummy data yet create a dangerous path if granted the same keys or credentials that access production.
 
-### 5.3. Dữ liệu, log và các bản sao
+### 5.3. Data, Logs, and Copies
 
-Liệt kê nơi lưu dữ liệu chính, tệp đính kèm, cache, chỉ mục, tệp xuất, log và sao lưu. Với mỗi nơi, xác định ai được đọc/sửa/xóa, thời hạn lưu, vị trí và cách xử lý khi phục hồi.
+List primary data storage, attachments, caches, indexes, exports, logs, and backups. For each location, determine who may read/edit/delete, retention period, location, and handling during recovery.
 
-Không chuyển dữ liệu sản xuất sang UAT chỉ bằng cách đổi tên database. Trong chính sách minh họa của bài, các môi trường ngoài sản xuất chỉ dùng dữ liệu giả lập. Nếu tổ chức muốn cho phép một tập dữ liệu đã biến đổi, cần có yêu cầu riêng về cách tạo, mức nhận diện còn lại, người phê duyệt và bằng chứng trước khi chuyển.
+Do not copy production data to UAT merely by renaming a database. In this lesson's illustrative policy, non-production environments use only synthetic data. If an organization wishes to permit a transformed dataset, separate requirements are needed for how it is generated, residual identifiability, approvers, and evidence prior to transfer.
 
-Log cũng có thể chứa dữ liệu nhạy cảm. Việc gửi log sang một dịch vụ quan sát bên ngoài là một luồng chia sẻ dữ liệu, cần được đánh giá về trường dữ liệu, quyền truy cập, lưu giữ và trách nhiệm xử lý sự cố.
+Logs can also contain sensitive data. Shipping logs to an external observability service is a data-sharing flow requiring evaluation of data fields, access permissions, retention, and incident response responsibilities.
 
-### 5.4. Chuỗi phát hành và thay đổi cấu hình
+### 5.4. Release Chain and Configuration Changes
 
-Mô tả nguồn mã, quy trình xây dựng, người hoặc hệ thống phê duyệt, kho bản phát hành và điểm thực hiện triển khai. Một **artifact** là sản phẩm đóng gói của quá trình xây dựng, chẳng hạn tệp ứng dụng hoặc image container.
+Describe source code origin, build process, human or system approvers, release registry, and deployment execution point. An **artifact** is a packaged output of the build process, such as an application package or container image.
 
-Cần nhận diện bản phát hành bằng định danh nội dung có thể kiểm tra, thay vì chỉ dựa vào một nhãn có thể bị đổi. Ví dụ, một digest băm nội dung giúp đối chiếu artifact được phê duyệt với artifact triển khai; digest riêng lẻ chưa chứng minh nguồn xây dựng đáng tin cậy. Nhóm vẫn phải xác định nguồn artifact, danh tính xây dựng và quy trình kiểm tra trước phát hành.
+Identify releases using verifiable content identifiers rather than relying solely on mutable tags. For example, a content hash digest helps reconcile approved artifacts with deployed artifacts; a digest alone does not prove a trustworthy build origin. The team must still define artifact origin, build identity, and pre-release checks.
 
-Thay đổi cấu hình mạng, quyền, chế độ debug hoặc mức logging có thể làm đổi trạng thái bảo mật mà không thay mã. Hồ sơ phải bao phủ cả những đường thay đổi này, kể cả đường sửa khẩn cấp.
+Changes to network configuration, permissions, debug modes, or logging levels can alter security posture without changing code. Profiles must cover these change paths as well, including emergency hotfixes.
 
-### 5.5. Khả năng quan sát và phục hồi
+### 5.5. Observability and Recovery
 
-Ghi sự kiện cần audit, nơi nhận cảnh báo, bên phản hồi và các phụ thuộc như đồng bộ thời gian. Muốn ghép các sự kiện giữa pipeline, hạ tầng và ứng dụng, cần có thời điểm và mã liên kết đủ dùng.
+Record events needing auditing, alert destinations, responders, and dependencies like time synchronization. Correlating events across pipeline, infrastructure, and application requires timestamps and sufficient correlation IDs.
 
-Đối với phục hồi, xác định không chỉ bản sao dữ liệu mà còn khóa, cấu hình, danh tính, cách chuyển lưu lượng và đối soát với hệ thống bên ngoài. Một bản sao lưu không đọc được vì thiếu khóa không đáp ứng mục tiêu phục hồi. Một bản phục hồi dùng quyền cũ cũng có thể làm tái xuất hiện truy cập đã bị thu hồi.
+For recovery, determine not only data copies but also keys, configurations, identities, traffic cutover methods, and reconciliation with external systems. An unreadable backup due to missing keys fails recovery goals. A restore using old permissions can reintroduce revoked access.
 
-## 6. Phân định trách nhiệm khi dùng dịch vụ được quản lý
+## 6. Allocating Responsibilities When Using Managed Services
 
-Dịch vụ được quản lý có thể giảm phần việc vận hành nhưng không làm mất các quyết định bảo mật của sản phẩm. Phân công cụ thể phụ thuộc hợp đồng, loại dịch vụ và cấu hình thực tế.
+Managed services can reduce operational effort yet do not eliminate product security decisions. Specific division depends on contracts, service types, and actual configurations.
 
-| Hạng mục | Câu hỏi phải xác nhận | Trách nhiệm thường còn lại với nhóm sản phẩm |
+| Item | Questions to Confirm | Responsibilities Typically Remaining with Product Team |
 |---|---|---|
-| Nền tảng thực thi | Ai cập nhật hệ điều hành hoặc nền tảng? Phạm vi bản vá là gì? | Cập nhật mã và phụ thuộc thuộc phạm vi mình, cấu hình thực thi, kiểm tra tương thích |
-| Database được quản lý | Ai quản lý hạ tầng? Sao lưu có sẵn đến mức nào? | Quyền truy cập dữ liệu, cấu hình tiếp xúc mạng, lưu giữ, kiểm chứng phục hồi |
-| Kho tệp | Cơ chế truy cập và chia sẻ nào được hỗ trợ? | Chính sách công khai, danh tính được đọc/ghi, vòng đời tệp và liên kết |
-| Dịch vụ danh tính | Bằng chứng xác thực nào được cung cấp? | Kiểm tra bằng chứng, ánh xạ tài khoản, phân quyền nghiệp vụ và thu hồi truy cập |
-| Công cụ log | Dữ liệu được lưu ở đâu và ai quản trị? | Chọn trường ghi, che dữ liệu cần thiết, phân quyền đọc và điều tra |
-| CI/CD được cung cấp bên ngoài | Ai chạy tác vụ xây dựng, giữ thông tin xác thực và kết nối tới PROD? | Giới hạn quyền, quản lý bí mật, kiểm soát nguồn phát hành và điều kiện triển khai |
+| Execution platform | Who patches the OS or platform? What is the patch scope? | Updating in-scope code and dependencies, runtime config, compatibility testing |
+| Managed database | Who manages infrastructure? To what extent are backups built-in? | Data access permissions, network exposure config, retention, recovery verification |
+| File store | Which access and sharing mechanisms are supported? | Public-access policies, read/write identities, file and link lifecycles |
+| Identity service | Which authentication assertions are provided? | Verifying assertions, account mapping, business authorization, and access revocation |
+| Logging tool | Where is data stored and who administers it? | Selecting logged fields, redacting necessary data, read permissions, and investigation |
+| Externally provided CI/CD | Who runs build jobs, holds credentials, and connects to PROD? | Restricting permissions, managing secrets, controlling release sources and deploy conditions |
 
-Đây là danh sách câu hỏi để xác định trách nhiệm, không phải ma trận áp dụng giống nhau cho mọi nhà cung cấp. Mỗi kiểm soát quan trọng cần có bên thực thi, bên xác nhận và nơi lấy bằng chứng. Một khoảng trống trách nhiệm phải được xử lý hoặc được người có thẩm quyền chấp nhận như rủi ro còn lại.
+This is a checklist of questions to determine responsibility, not a uniform matrix across all providers. Each critical control needs an implementer, a verifier, and an evidence source. An unowned responsibility gap must be addressed or accepted by an authorized decision-maker as residual risk.
 
-## 7. Từ đặc điểm môi trường tới yêu cầu bảo mật
+## 7. From Environment Characteristics to Security Requirements
 
-Chuỗi chuyển đổi nên giữ được mối liên hệ:
+The derivation chain should maintain traceability:
 
-> Điều kiện triển khai → kịch bản rủi ro → kết quả cần bảo vệ → hành vi bắt buộc → điểm thực thi → bằng chứng.
+> Deployment condition → risk scenario → outcome to protect → mandatory behavior → enforcement point → evidence.
 
-Ví dụ: “runner CI/CD nằm ngoài miền sản xuất” là điều kiện; “thông tin xác thực triển khai bị lộ từ một tác vụ không tin cậy” là kịch bản; “chỉ bản phát hành đã phê duyệt được thay đổi PROD” là mục tiêu. Yêu cầu phải chỉ ra cách giới hạn danh tính, nguồn phát hành và quyền tại điểm triển khai.
+For example: “CI/CD runner lies outside production domain” is a condition; “deployment credentials leak from an untrusted job” is a scenario; “only approved releases can modify PROD” is the goal. Requirements must specify how to restrict identities, release sources, and permissions at the deployment point.
 
-Các yêu cầu minh họa sau sử dụng chính sách của cổng bảo trì, không phải cấu hình mặc định cho mọi hệ thống.
+The illustrative requirements below use the maintenance portal's policy, not default settings for every system.
 
-### ENV-REQ-01 — Tách quyền và dữ liệu giữa các môi trường
+### ENV-REQ-01 — Separate Permissions and Data Across Environments
 
-Danh tính của DEV, TEST và UAT không được có quyền đọc dữ liệu, đọc bí mật hoặc thay đổi tài nguyên PROD. Các môi trường này chỉ dùng dữ liệu giả lập theo ma trận đã thống nhất. Mọi đường kết nối được cho phép phải được ghi rõ mục đích và phạm vi; không mặc nhiên dùng chung thông tin xác thực.
+Identities in DEV, TEST, and UAT shall not hold permission to read data, read secrets, or modify PROD resources. These environments shall use only synthetic data per the agreed matrix. Every permitted connection path shall have documented purpose and scope; credentials shall not be shared by default.
 
-**Rủi ro liên quan:** một thành phần thử nghiệm bị chiếm trở thành đường vào sản xuất.
+**Related Risk:** A compromised test component becomes an entry path into production.
 
-**Kiểm chứng:** dùng từng danh tính ngoài sản xuất thử đọc kho bí mật, truy cập dữ liệu và gọi thao tác triển khai PROD; tất cả thao tác trái phạm vi phải bị từ chối. Đối chiếu quyền thực tế và cấu hình kết nối với danh mục môi trường. Chỉ thấy hai database khác tên là chưa đủ.
+**Verification:** Use each non-production identity to attempt reading secret stores, accessing data, and invoking PROD deployment actions; all out-of-scope actions must be denied. Reconcile actual permissions and connection configs against the environment catalog. Seeing two differently named databases is insufficient.
 
-### ENV-REQ-02 — Chỉ công khai các điểm vào được phê duyệt
+### ENV-REQ-02 — Expose Only Approved Entry Points
 
-Trong ví dụ, lưu lượng nghiệp vụ từ Internet chỉ được vào điểm công khai đã đăng ký qua HTTPS trên TCP 443. Database, API quản trị và điểm điều khiển triển khai không được tiếp xúc trực tiếp với Internet. Luồng nội bộ và luồng ra ngoài phải khớp danh sách nguồn, đích, danh tính và mục đích được chấp thuận.
+In the example, business traffic from the Internet shall enter only registered public entry points over HTTPS on TCP 443. Databases, administrative APIs, and deployment control points shall not face the Internet directly. Internal and outbound flows shall match the approved list of sources, destinations, identities, and purposes.
 
-**Rủi ro liên quan:** bề mặt truy cập ngoài ý muốn hoặc đường chuyển dữ liệu không được kiểm soát.
+**Related Risk:** Unintended attack surface or uncontrolled data exfiltration paths.
 
-**Kiểm chứng:** kiểm tra cấu hình và truy cập thực tế từ bên ngoài, từ miền ứng dụng và từ miền quản trị. Xác nhận cả luồng phải được phép lẫn luồng phải bị chặn. Cổng 443 chỉ là chi tiết của chính sách ví dụ; bảo vệ vẫn cần xác thực, phân quyền và xử lý yêu cầu an toàn.
+**Verification:** Inspect configurations and test actual connectivity from outside, from the application domain, and from the administrative domain. Confirm both flows that must succeed and flows that must be blocked. Port 443 is merely a detail of the example policy; protection still requires authentication, authorization, and secure request handling.
 
-### ENV-REQ-03 — Kiểm soát quyền quản trị đặc biệt
+### ENV-REQ-03 — Control Elevated Administrative Privileges
 
-Người thực hiện thao tác quản trị PROD phải dùng danh tính cá nhân, xác thực đa yếu tố và được cấp quyền theo nhiệm vụ. Trong ví dụ, một lần cấp quyền đặc biệt có hiệu lực tối đa **60 phút** từ thời điểm được cấp. Sau khi hết hạn, yêu cầu quản trị mới không được tiếp tục sử dụng quyền đó, kể cả phiên đăng nhập còn tồn tại.
+Personnel performing PROD administrative actions shall use personal identities, multi-factor authentication, and task-scoped grants. In the example, an elevated grant is valid for at most **60 minutes** from issuance. After expiration, new administrative requests shall not continue using that grant, even if the login session remains open.
 
-**Rủi ro liên quan:** quyền quản trị tồn tại lâu hoặc không xác định được người thao tác.
+**Related Risk:** Long-lived administrative privileges or inability to identify who acted.
 
-**Kiểm chứng:** thử thao tác trước khi cấp, trong thời hạn và sau thời hạn; đối chiếu danh tính, lý do, người cấp, thời điểm và hành động với audit. Nếu có cơ chế khẩn cấp, phải đặc tả riêng người được dùng, phạm vi, thời hạn và hậu kiểm.
+**Verification:** Attempt operations before grant, within validity, and after expiration; reconcile identity, reason, grantor, timestamp, and action with audit logs. If an emergency mechanism exists, specify allowed users, scope, duration, and post-incident review separately.
 
-### ENV-REQ-04 — Giới hạn danh tính triển khai và nguồn bản phát hành
+### ENV-REQ-04 — Restrict Deployment Identities and Release Sources
 
-Pipeline chỉ được triển khai PROD qua danh tính và điểm kiểm soát đã đăng ký. Điểm đó phải xác minh artifact đến từ nguồn phát hành được cho phép và khớp định danh nội dung đã được phê duyệt; nếu không xác minh được thì từ chối triển khai. Quyền của tác vụ TEST không được đổi artifact hay cấu hình PROD.
+Pipelines shall deploy to PROD only through registered identities and control points. That point shall verify the artifact originates from an allowed release source and matches an approved content identifier; if verification fails, deny deployment. TEST job permissions shall not modify PROD artifacts or configurations.
 
-**Rủi ro liên quan:** bản không được phép hoặc artifact bị thay thế đi vào sản xuất.
+**Related Risk:** Unauthorized builds or tampered artifacts entering production.
 
-**Kiểm chứng:** thử artifact sai định danh, artifact từ nguồn không được phép và danh tính kiểm thử yêu cầu triển khai. Đối chiếu bản được phê duyệt, bản thực tế đang chạy và sự kiện triển khai. Với mô hình hỗ trợ quay lui, bản quay lui cũng phải đáp ứng chính sách nguồn phát hành đã định nghĩa.
+**Verification:** Test wrong-digest artifacts, artifacts from unpermitted sources, and test identities requesting deployment. Reconcile approved builds, actually running builds, and deployment events. Where rollbacks are supported, rollback builds must also satisfy defined release-source policies.
 
-### ENV-REQ-05 — Audit thay đổi và phát hiện lệch cấu hình
+### ENV-REQ-05 — Audit Changes and Detect Configuration Drift
 
-Hệ thống phải ghi audit cho triển khai, thay đổi quyền đặc biệt, thay đổi điểm công khai, thay đổi chính sách truy cập dữ liệu và thao tác phục hồi. Sự kiện gồm danh tính, môi trường, tài nguyên, hành động, kết quả, thời điểm và mã liên kết; không ghi giá trị bí mật hoặc token.
+The system shall log audit events for deployments, elevated privilege changes, public entry-point changes, data access policy changes, and recovery actions. Events shall include identity, environment, resource, action, outcome, timestamp, and correlation ID; do not log secret values or tokens.
 
-Nhóm phải lập danh sách cấu hình bảo mật chuẩn cần theo dõi. Trong ví dụ, thay đổi trái chuẩn đối với điểm công khai và quyền đọc kho dữ liệu phải được phát hiện và đưa tới hàng đợi vận hành trong **15 phút** từ khi thay đổi có hiệu lực. Khái niệm **lệch cấu hình** ở đây là khác biệt giữa cấu hình thực tế và bản chuẩn đã được phê duyệt.
+The team shall maintain a baseline list of security configurations to monitor. In the example, unauthorized drift on public entry points and data-store read permissions shall be detected and routed to the operations queue within **15 minutes** of taking effect. **Configuration drift** here means a difference between live configuration and the approved baseline.
 
-**Rủi ro liên quan:** cấu hình bị mở rộng ngoài kiểm soát mà không được phát hiện.
+**Related Risk:** Configuration expanded out of control without detection.
 
-**Kiểm chứng:** trong môi trường kiểm chứng đại diện, tạo thay đổi được kiểm soát và đo thời gian tới cảnh báo; kiểm tra trường audit, quyền đọc/sửa log và tình huống mất luồng quan sát. Chỉ so sánh các file cấu hình trong kho mã sẽ bỏ sót thay đổi trực tiếp trên tài nguyên đang chạy.
+**Verification:** In a representative verification environment, make a controlled change and measure time to alert; verify audit fields, log read/modify permissions, and loss of observability stream. Comparing only configuration files in a code repository misses direct edits on live resources.
 
-### ENV-REQ-06 — Phục hồi đủ quy trình, dữ liệu và quyền
+### ENV-REQ-06 — Recover Complete Procedures, Data, and Permissions
 
-Giả sử chủ dịch vụ chọn **RPO không quá 15 phút** và **RTO không quá 60 phút** cho kịch bản mất miền chạy chính, trong khi kho sao lưu, khóa và miền phục hồi vẫn sử dụng được.
+Suppose the service owner selects **RPO no more than 15 minutes** and **RTO no more than 60 minutes** for loss of the primary serving domain, while the backup store, keys, and recovery domain remain usable.
 
-- **RPO — Recovery Point Objective:** mức mất dữ liệu có thể chấp nhận biểu diễn bằng thời gian. Trong kịch bản này, điểm dữ liệu khôi phục phải nằm trong vòng 15 phút trước thời điểm sự cố đối với dữ liệu thuộc phạm vi đã thống nhất.
-- **RTO — Recovery Time Objective:** thời gian mục tiêu khôi phục dịch vụ. Trong ví dụ, đo từ lúc gián đoạn tới khi người dùng có thể đăng nhập, tạo/đọc yêu cầu đúng tenant và tải tệp hợp lệ trên môi trường phục hồi, sau các bước kiểm tra bắt buộc.
+- **RPO — Recovery Point Objective:** acceptable data loss expressed as time. In this scenario, the restored data point must fall within 15 minutes prior to the incident for agreed in-scope data.
+- **RTO — Recovery Time Objective:** target time to restore service. In the example, measured from disruption until users can log in, create/read tenant-rightful requests, and download valid files on the recovery environment, following mandatory verification steps.
 
-Quy trình phục hồi phải đưa vào phạm vi database, tệp đính kèm, khóa cần thiết, cấu hình ứng dụng và chính sách truy cập. Trước khi mở lưu lượng, phải kiểm tra quyền, đối soát trạng thái dữ liệu và kiểm soát các tác vụ gửi ra ngoài. Trong diễn tập, phải ngăn gửi email thật hoặc tạo tác động ngoài phạm vi thử nghiệm.
+Recovery procedures must bring in-scope databases, attachments, required keys, application configs, and access policies. Before opening traffic, verify permissions, reconcile data state, and control outbound-sending jobs. During drills, prevent sending real emails or causing effects outside test scope.
 
-**Rủi ro liên quan:** có bản sao nhưng không thể phục vụ nghiệp vụ hoặc mở lại dịch vụ với trạng thái bảo mật sai.
+**Related Risk:** Having backups yet being unable to serve business or reopening service with an incorrect security state.
 
-**Kiểm chứng:** diễn tập trong điều kiện được định nghĩa, ghi các mốc đo và chạy kiểm tra nghiệp vụ/phân quyền. Chu kỳ sao lưu 15 phút không tự chứng minh đạt RPO; việc khởi động được một máy cũng chưa chứng minh đạt RTO. Nếu cần chịu được cả việc miền sao lưu hoặc khóa bị chiếm/mất, phải bổ sung kịch bản và yêu cầu tương ứng.
+**Verification:** Run drills under defined conditions, record measurement milestones, and run business/authorization checks. A 15-minute backup schedule does not by itself prove RPO is met; booting one machine does not prove RTO is met. If survivability against backup-domain or key compromise/loss is also required, add corresponding scenarios and requirements.
 
-## 8. Mẫu hồ sơ triển khai đủ dùng cho đặc tả
+## 8. Sufficient Deployment Profile Template for Specifications
 
-Không cần đưa mọi chi tiết hạ tầng vào một bài mô tả. Cần đủ thông tin để mỗi giả định và yêu cầu có nơi thực thi và người chịu trách nhiệm.
+There is no need to cram every infrastructure detail into a single write-up. Provide enough detail so each assumption and requirement has an enforcement place and an owner.
 
 ```text
 Environment ID: ENV-PROD-01
-Phiên bản hồ sơ: 1.0, trạng thái thiết kế dự kiến
-Mục đích: Phục vụ cổng tiếp nhận bảo trì nhiều tenant
-Chủ dịch vụ: Đầu mối vận hành cổng bảo trì
-Mô hình lưu trú: Đám mây, miền quản trị sản xuất riêng
-Thành phần: Điểm vào, API, worker, hàng đợi, database, kho tệp
-Dữ liệu: Yêu cầu bảo trì, thông tin liên hệ, tệp đính kèm
-Điểm công khai: Cổng HTTPS đã đăng ký
-Đường quản trị: Danh tính cá nhân, MFA, quyền theo nhiệm vụ có thời hạn
-Danh tính máy: API, worker, triển khai, sao lưu và phục hồi tách theo nhiệm vụ
-Đường phát hành: Kho artifact được phép -> điểm kiểm soát -> tài nguyên PROD
-Phụ thuộc ngoài: Danh tính, email, quan sát theo giao diện đã xác định
-Sao lưu/DR: Miền quyền riêng; phục hồi cả dữ liệu, khóa và cấu hình
-Yêu cầu liên quan: ENV-REQ-01 đến ENV-REQ-06
-Giả định cần xác nhận: Miền phục hồi và khóa còn dùng được trong kịch bản DR
-Chưa quyết định: Danh sách đích ra ngoài chi tiết và người xác nhận từng đích
-Bằng chứng cần thu: Ma trận quyền, kiểm tra kết nối, audit, diễn tập phục hồi
-Điều kiện xem xét lại: Đổi nhà cung cấp, vị trí, quyền, dữ liệu hoặc đường phát hành
+Profile version: 1.0, intended design status
+Purpose: Serve multi-tenant maintenance intake portal
+Service owner: Maintenance portal operations focal point
+Hosting model: Cloud, dedicated production administrative domain
+Components: Entry point, API, worker, queue, database, file store
+Data: Maintenance requests, contact info, attachments
+Public exposure: Registered HTTPS portal
+Admin path: Personal identity, MFA, time-bound task-scoped permissions
+Machine identities: API, worker, deployment, backup, and recovery separated by task
+Release path: Permitted artifact registry -> control point -> PROD resources
+External dependencies: Identity, email, observability via defined interfaces
+Backup/DR: Separate permission domain; restore data, keys, and config
+Linked requirements: ENV-REQ-01 through ENV-REQ-06
+Assumptions needing confirmation: Recovery domain and keys remain usable in DR scenario
+Undecided: Detailed outbound destination list and confirmer per destination
+Evidence to collect: Permission matrix, connectivity checks, audit, recovery drills
+Re-evaluation conditions: Changing providers, locations, permissions, data, or release path
 ```
 
-Phân biệt **thiết kế dự kiến**, **cấu hình đã triển khai** và **kết quả đã kiểm chứng**. Một hồ sơ thiết kế nêu “database không công khai” là yêu cầu hoặc ý định; kết luận về cấu hình thực tế cần bằng chứng ở giai đoạn phù hợp.
+Distinguish **intended design**, **deployed configuration**, and **verified results**. A design profile stating “database is not public” is a requirement or intent; concluding about actual configuration requires evidence at the proper stage.
 
-Thông tin chưa quyết định phải có người phụ trách và thời điểm chốt. Không biến một chỗ trống trong hồ sơ thành giả định mặc định rằng hệ thống đã an toàn. Các mã môi trường và mã yêu cầu cần được giữ ổn định để hỗ trợ truy vết khi kiến trúc thay đổi.
+Undecided information needs an owner and a closing date. Never turn a blank space in a profile into a default assumption that the system is already secure. Environment IDs and requirement IDs must remain stable to support traceability as architecture evolves.
 
-## 9. Duy trì liên kết trong vòng đời phát triển
+## 9. Maintaining Traceability Across the Development Lifecycle
 
-| Giai đoạn | Sử dụng hồ sơ môi trường như thế nào? | Bằng chứng hoặc quyết định cần giữ |
+| Stage | How Is the Environment Profile Used? | Evidence or Decisions to Retain |
 |---|---|---|
-| Xác định phạm vi | Chốt loại môi trường, dữ liệu, người dùng và trách nhiệm | Ma trận môi trường, giả định và phần chưa quyết định |
-| Thiết kế | Chọn điểm thực thi danh tính, quyền, mạng, log và phục hồi | Sơ đồ, quyết định kiến trúc, liên kết yêu cầu-rủi ro |
-| Phát triển | Cấu hình đường triển khai và quyền theo hồ sơ | Cấu hình được quản lý, tham chiếu bản phát hành, phân công thay đổi |
-| Kiểm chứng | Kiểm tra hành vi và cấu hình trên môi trường đại diện | Kết quả kiểm tra quyền, kết nối, cảnh báo và phục hồi |
-| Phát hành | Xác nhận bản, cấu hình và điều kiện mở dịch vụ | Định danh artifact, kết quả kiểm tra, audit phát hành |
-| Vận hành | Theo dõi thay đổi, sự cố và lệch cấu hình | Cảnh báo, xử lý sự cố, thay đổi được phê duyệt |
+| Scoping | Lock environment types, data, users, and responsibilities | Environment matrix, assumptions, and undecided items |
+| Design | Pick enforcement points for identity, authorization, network, logs, recovery | Diagrams, architectural decisions, requirement-risk links |
+| Development | Configure deployment paths and permissions per profile | Managed configs, release references, change ownership |
+| Verification | Test behavior and configurations in representative environments | Permission, connectivity, alerting, and recovery test results |
+| Release | Confirm build, configuration, and service-opening conditions | Artifact identifiers, check results, release audit |
+| Operations | Monitor changes, incidents, and configuration drift | Alerts, incident handling, approved changes |
 
-Môi trường đại diện cần giống ở những thuộc tính ảnh hưởng yêu cầu đang kiểm chứng. Không nhất thiết mọi tài nguyên phải có cùng quy mô, nhưng không thể dùng một bản local không có tenant, pipeline hay cổng quản trị để kết luận các yêu cầu tương ứng đã đạt ở PROD.
+Representative environments must match attributes affecting the requirements under verification. Not all resources need identical scale, yet a local instance lacking tenants, pipelines, or admin portals cannot be used to conclude corresponding requirements pass in PROD.
 
-Khi có khác biệt giữa nơi kiểm thử và nơi triển khai, ghi rõ phần nào đã kiểm tra được, phần nào cần xác minh thêm tại đích và giới hạn của kết luận. Điều này giúp đánh giá rủi ro còn lại dựa trên bằng chứng thực tế.
+When differences exist between test and deployment sites, record what was testable, what needs additional verification at target, and limits of conclusions. This grounds residual risk assessment in real evidence.
 
-Các thay đổi bắt buộc xem xét lại thường gồm: thêm điểm công khai, đổi nhà cung cấp, đưa dữ liệu thật vào môi trường khác, tăng quyền pipeline, mở thêm vùng triển khai, thay cách quản lý khóa hoặc đổi quy trình DR. Việc xem xét phải lần theo các yêu cầu bị ảnh hưởng, không chỉ sửa một ô trong sơ đồ.
+Changes mandating review typically include: adding public endpoints, changing providers, bringing real data to other environments, increasing pipeline privileges, adding deployment regions, changing key management, or changing DR procedures. Reviews must trace affected requirements rather than merely editing a box on a diagram.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Cách làm | Khoảng trống tạo ra | Cách cải thiện |
+| Practice | Gap Created | Improvement |
 |---|---|---|
-| Chỉ ghi “cloud” hoặc “on-premises” | Không biết ai quản lý, ai truy cập và dữ liệu đi đâu | Mô tả từng chiều: mục đích, lưu trú, thực thi, vận hành và trách nhiệm |
-| Dùng tên môi trường để suy ra cách ly | Có thể vẫn dùng chung quyền và bí mật | Kiểm tra tài khoản, quyền, mạng, khóa và dữ liệu thực tế |
-| Chỉ bảo vệ API phục vụ người dùng | Bỏ sót pipeline và giao diện quản trị | Mô tả cả đường phục vụ lẫn đường thay đổi hệ thống |
-| Cho rằng dịch vụ được quản lý đã bảo vệ toàn bộ | Quyền và cấu hình của khách hàng có thể bị bỏ trống | Chốt trách nhiệm và bằng chứng cho từng kiểm soát |
-| Dùng dữ liệu thật cho UAT vì “chỉ nội bộ” | Bản sao có thể được truy cập bởi nhóm khác và ít giám sát hơn | Xác định chính sách dữ liệu theo môi trường và kiểm soát việc chuyển bản sao |
-| Chỉ kiểm tra file cấu hình trong kho mã | Thay đổi trực tiếp có thể không được phát hiện | So sánh trạng thái thực tế và theo dõi lệch cấu hình |
-| Có nhiều bản chạy nên kết luận đã có DR | Các bản có thể phụ thuộc cùng dữ liệu, khóa hoặc miền quyền | Phân tích sự cố chung và diễn tập toàn bộ quy trình |
-| Đổi cấu hình mà không cập nhật hồ sơ | Yêu cầu, kiến trúc và bằng chứng không còn khớp | Gắn cập nhật hồ sơ và xem xét yêu cầu vào quy trình thay đổi |
+| Writing only “cloud” or “on-premises” | Unclear who manages, who accesses, and where data goes | Describe each dimension: purpose, hosting, execution, operations, and accountability |
+| Using environment names to infer isolation | May still share permissions and secrets | Verify actual accounts, permissions, networks, keys, and data |
+| Protecting only user-facing APIs | Misses pipelines and admin interfaces | Describe both serving paths and system-change paths |
+| Assuming managed services protect everything | Customer-side permissions and configs left uncovered | Lock responsibilities and evidence for each control |
+| Using real data for UAT because “internal only” | Copies accessible to other teams under weaker monitoring | Define per-environment data policies and control copy transfers |
+| Checking only config files in code repos | Direct live edits go undetected | Compare live state and monitor configuration drift |
+| Having multiple instances so concluding DR exists | Instances may share data, keys, or privilege domains | Analyze common failures and drill the full procedure |
+| Changing config without updating profile | Requirements, architecture, and evidence drift out of sync | Tie profile updates and requirement reviews into change workflows |
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một nhóm muốn thêm một runner CI/CD do nhà cung cấp bên ngoài vận hành để xây dựng nhanh hơn. Runner cần đọc mã, tạo artifact và yêu cầu triển khai lên UAT. Nhóm đề xuất dùng luôn thông tin xác thực đang triển khai PROD để giảm cấu hình.
+A team wants to add an externally operated CI/CD runner to build faster. The runner needs to read code, produce artifacts, and request deployment to UAT. The team proposes reusing existing PROD deployment credentials to reduce configuration.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Đặt runner vào hồ sơ và sơ đồ triển khai, đánh dấu đường quản trị mới.
-2. Liệt kê mã nguồn, artifact, bí mật và tài nguyên mà runner có thể tác động.
-3. Viết một kịch bản rủi ro khi một tác vụ xây dựng không tin cậy đọc được thông tin xác thực dùng chung.
-4. Viết yêu cầu giới hạn quyền runner và điều kiện tiếp nhận artifact.
-5. Nêu các kiểm tra chứng minh quyền UAT không thể triển khai, đọc bí mật hoặc truy cập dữ liệu PROD.
-6. Chỉ ra ai phải xác nhận trách nhiệm lưu giữ log, bí mật và xử lý sự cố với nhà cung cấp.
+1. Place the runner into the deployment profile and diagram, marking the new administrative path.
+2. List source code, artifacts, secrets, and resources the runner can impact.
+3. Write a risk scenario where an untrusted build job reads shared credentials.
+4. Write requirements restricting runner permissions and conditions for accepting artifacts.
+5. State checks proving UAT permissions cannot deploy to, read secrets from, or access data in PROD.
+6. Identify who must confirm log retention, secret management, and incident handling responsibilities with the provider.
 
-**Gợi ý tự đối chiếu:** runner tạo ra một miền thực thi và danh tính mới trong chuỗi thay đổi hệ thống. Nó không cần quyền PROD chỉ vì artifact sau này có thể được phát hành lên PROD. Quyền UAT, quyền phê duyệt bản và quyền triển khai PROD cần được xác định theo nhiệm vụ. Phải kiểm chứng cả nguồn artifact, định danh nội dung và danh tính được yêu cầu triển khai, thay vì chỉ kiểm tra tác vụ xây dựng đã báo thành công.
+**Self-Check Hints:** The runner creates a new execution domain and identity in the system-change chain. It does not need PROD permissions merely because artifacts might later be promoted to PROD. UAT permissions, build approval permissions, and PROD deployment permissions must be scoped by task. Verification must check artifact origin, content identifiers, and deployment-requesting identities, rather than merely checking that the build job reported success.
 
-## 12. Checklist bàn giao hồ sơ môi trường
+## 12. Environment Profile Handover Checklist
 
-- [ ] Mỗi môi trường có mục đích, phạm vi, người chịu trách nhiệm và mốc thiết kế rõ ràng.
-- [ ] Mô hình lưu trú, hình thức thực thi và mô hình vận hành được mô tả riêng.
-- [ ] Điểm công khai, đường nội bộ, đường ra ngoài và đường quản trị đã được nhận diện.
-- [ ] Danh tính người, ứng dụng, pipeline, sao lưu và phục hồi có phạm vi quyền xác định.
-- [ ] Chính sách dữ liệu, bí mật và khóa giữa các môi trường được nêu rõ.
-- [ ] Các bản sao, log, tệp tạm và nơi phục hồi được đưa vào phạm vi.
-- [ ] Chuỗi phát hành bao phủ nguồn artifact, phê duyệt, triển khai và thay cấu hình.
-- [ ] Trách nhiệm của nhà cung cấp và nhóm sản phẩm không có khoảng trống không được xử lý.
-- [ ] Kịch bản sự cố, mục tiêu phục hồi và giả định còn lại được thống nhất.
-- [ ] Yêu cầu liên kết được tới rủi ro, điểm thực thi và bằng chứng chấp nhận.
-- [ ] Những khác biệt giữa môi trường kiểm chứng và sản xuất đã được ghi nhận.
-- [ ] Có người phụ trách điều chưa quyết định và điều kiện xem xét lại khi môi trường thay đổi.
+- [ ] Each environment has clear purpose, scope, owner, and design milestone.
+- [ ] Hosting model, execution form, and operational model are described separately.
+- [ ] Public exposure, internal paths, outbound paths, and admin paths are identified.
+- [ ] Human, application, pipeline, backup, and recovery identities have defined permission scopes.
+- [ ] Data, secret, and key policies across environments are clearly stated.
+- [ ] Copies, logs, temp files, and recovery sites are brought into scope.
+- [ ] Release chain covers artifact origin, approvals, deployment, and config changes.
+- [ ] Provider and product-team responsibilities have no unaddressed gaps.
+- [ ] Incident scenarios, recovery targets, and remaining assumptions are agreed.
+- [ ] Requirements link to risks, enforcement points, and acceptance evidence.
+- [ ] Differences between verification and production environments are recorded.
+- [ ] Undecided items have owners and re-evaluation conditions on environment change exist.
 
-Một hồ sơ triển khai đủ rõ giúp nhóm biến mục tiêu an toàn thông tin thành hành vi có thể thực hiện và kiểm chứng trong đúng bối cảnh vận hành. Giá trị của hồ sơ nằm ở việc chỉ ra quyền, dữ liệu, trách nhiệm và bằng chứng cụ thể mà từng yêu cầu bảo mật phụ thuộc vào.
+A sufficiently clear deployment profile helps the team turn information security objectives into behaviors implementable and verifiable in the exact operational context. The value of the profile lies in pinpointing the concrete permissions, data, responsibilities, and evidence on which each security requirement depends.

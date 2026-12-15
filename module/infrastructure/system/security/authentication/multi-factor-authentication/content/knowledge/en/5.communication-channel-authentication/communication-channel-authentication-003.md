@@ -1,236 +1,236 @@
-# Phê duyệt qua thông báo đẩy và ràng buộc thiết bị
+# Push Notification Approval and Device Binding
 
-**Phê duyệt qua thông báo đẩy (push approval)** là hình thức xác thực trong đó một yêu cầu đăng nhập hoặc hành động nhạy cảm được gửi tới **ứng dụng xác thực trên thiết bị đã đăng ký**. Người dùng xem yêu cầu và chọn chấp thuận hoặc từ chối. Cách này giúp giảm thao tác nhập mã thủ công, nhưng một thông báo “Approve” đơn giản **không tự chứng minh** rằng người dùng đã kiểm soát đúng thiết bị hoặc thật sự hiểu mình đang phê duyệt điều gì.
+**Push approval** is an authentication method in which a sign-in or sensitive-action request is sent to an **authenticator app on a registered device**. The user reviews the request and chooses to approve or deny it. This reduces manual code entry, yet a simple "Approve" notification **does not automatically prove** the user controls the right device or truly understands what they are approving.
 
-Để xác thực có ý nghĩa, hệ thống phải liên kết **tài khoản – thiết bị/authenticator – yêu cầu cụ thể – bằng chứng phản hồi – phiên đăng nhập**. Đây là bài toán **ràng buộc thiết bị (device binding)** và **ràng buộc giao dịch (transaction binding)**.
+For authentication to be meaningful, the system must link **account – device/authenticator – specific request – response proof – sign-in session**. This is the problem of **device binding** and **transaction binding**.
 
-Bài thuộc chương **Xác thực qua kênh liên lạc** của mô-đun xác thực đa yếu tố (MFA). Nội dung trình bày cơ chế push, đăng ký thiết bị, luồng phê duyệt, chống **MFA fatigue/push bombing**, cách thay hoặc thu hồi thiết bị và những giới hạn bảo mật. Đây là kiến thức bảo mật **không phụ thuộc ngôn ngữ lập trình**.
+This lesson belongs to the **Communication Channel Authentication** chapter of the multi-factor authentication (MFA) module. It covers push mechanisms, device enrollment, approval flows, defending against **MFA fatigue/push bombing**, device replacement or revocation, and security limitations. This is programming-language-independent security knowledge.
 
-Sau bài học, bạn có thể giải thích vì sao **gửi push thành công không phải xác thực thành công**, phân biệt push token với khóa ràng buộc thiết bị, mô tả điều kiện để verifier chấp nhận một phản hồi và thiết kế các phép kiểm thử an toàn.
+After this lesson, you will be able to explain why **successfully sending a push is not successful authentication**, distinguish push tokens from device-bound keys, describe conditions for a verifier to accept a response, and design safe test cases.
 
-## 1. Push approval khác OTP và khác thông báo thông thường
+## 1. Push approval differs from OTP and ordinary notifications
 
-Một số dịch vụ xác thực bằng cách gửi mã qua SMS/email. Với **push approval**, người dùng thường thao tác trong **ứng dụng xác thực** trên thiết bị, thay vì đọc mã rồi nhập vào website.
+Some services authenticate by sending codes via SMS/email. With **push approval**, the user usually acts inside an **authenticator app** on a device instead of reading a code and typing it into a website.
 
-| Cơ chế | Người dùng thực hiện | Bằng chứng mà bộ xác minh cần kiểm tra |
-| --- | --- | --- |
-| **SMS/email OTP** | Đọc mã và nhập vào phiên đăng nhập. | Mã hợp lệ, đúng giao dịch, còn thời hạn, chưa dùng lại; chất lượng kênh cần được đánh giá. |
-| **TOTP** | Mở ứng dụng sinh mã rồi nhập mã. | Mã suy ra từ seed đã đăng ký và bước thời gian được chấp nhận. |
-| **Push approval đơn giản** | Nhấn “Approve” trong ứng dụng. | Phản hồi phải đến từ kênh/app được xác thực, đúng tài khoản, thiết bị và yêu cầu; không chỉ tin một click trên client. |
-| **Push + number matching** | Nhập/chọn số hiển thị ở màn hình đăng nhập trong ứng dụng xác thực. | Phản hồi hợp lệ từ thiết bị đăng ký, số khớp yêu cầu đang chờ, chính sách đạt. |
-| **Push có bằng chứng mật mã từ thiết bị** | Mở ứng dụng, xác minh cục bộ khi cần, chấp thuận. | Chữ ký/MAC hoặc bằng chứng tương đương của credential đã đăng ký, gắn với challenge/giao dịch. |
-| **WebAuthn/FIDO2** | Xác nhận trên authenticator theo luồng giao thức. | Chữ ký, challenge, RP ID/origin, user presence/verification và các điều kiện WebAuthn. |
+| Mechanism | What the user does | Evidence the verifier must check |
+|---|---|---|
+| **SMS/email OTP** | Reads a code and enters it into the sign-in session. | Valid code, right transaction, unexpired, unused; channel quality must be evaluated. |
+| **TOTP** | Opens the code-generating app and enters the code. | Code derived from registered seed and accepted time step. |
+| **Simple push approval** | Taps "Approve" in the app. | Response must come from an authenticated channel/app, matching account, device, and request; do not trust a client click alone. |
+| **Push + number matching** | Enters/selects the number shown on the sign-in screen in the authenticator app. | Valid response from registered device, number matches pending request, policy met. |
+| **Push with cryptographic device proof** | Opens app, performs local verification if needed, approves. | Signature/MAC or equivalent proof from registered credential bound to challenge/transaction. |
+| **WebAuthn/FIDO2** | Confirms on authenticator per protocol flow. | Signature, challenge, RP ID/origin, user presence/verification, and WebAuthn conditions. |
 
-**Push approval không mặc nhiên là phishing-resistant MFA.** Number matching, hiển thị vị trí/thiết bị hoặc yêu cầu mở khóa ứng dụng có thể giảm phê duyệt nhầm, nhưng không giống cơ chế ràng buộc **origin/RP ID** của WebAuthn. Nếu kẻ tấn công đánh lừa người dùng chấp thuận chính giao dịch đăng nhập của kẻ tấn công, một luồng push thông thường vẫn có thể bị vượt qua.
+**Push approval is not inherently phishing-resistant MFA.** Number matching, displaying location/device, or requiring app unlock can reduce accidental approvals, but they are not the same as WebAuthn's **origin/RP ID** binding. If an attacker tricks a user into approving the attacker's own sign-in transaction, an ordinary push flow can still be bypassed.
 
-### Khi nào push là một yếu tố MFA?
+### When is push an MFA factor?
 
-Push thường biểu diễn **bằng chứng sở hữu** thiết bị/authenticator đã được đăng ký. Nếu hệ thống trước đó kiểm tra một yếu tố độc lập, chẳng hạn mật khẩu, và verifier kiểm chứng được bằng chứng sở hữu, đây **có thể** là quy trình MFA.
+Push typically represents **possession proof** of a registered device/authenticator. If the system previously verified an independent factor—such as a password—and the verifier cryptographically or securely verifies the possession proof, this **can** be an MFA workflow.
 
-Tuy nhiên, một thông báo được gửi tới điện thoại **không tự là yếu tố**. Một lời nhấn “Đồng ý” trên giao diện giả hoặc một request JSON do client tự khai `approved=true` không có giá trị nếu server không xác thực thiết bị và giao dịch. Nếu thao tác chỉ mở lại phiên đã có mà không kiểm tra yếu tố độc lập mới, cũng không được tự gọi nó là “MFA vừa được thực hiện”.
+However, a notification sent to a phone **is not automatically a factor**. A click on "Agree" in a spoofed UI or a client-asserted JSON request saying `approved=true` has no value if the server does not authenticate the device and transaction. If the action merely resumes an existing session without checking a new independent factor, it must not be called "freshly performed MFA."
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-| Thành phần | Vai trò | Điều cần tránh |
-| --- | --- | --- |
-| **Người dùng** | Khởi tạo đăng nhập hoặc xét duyệt thao tác trên thiết bị. | Cho rằng người dùng đã nhìn thấy request chỉ vì push được gửi. |
-| **Ứng dụng / Relying Party (RP)** | Yêu cầu xác thực, quyết định quyền truy cập sau kết quả đáng tin cậy. | Tin một cờ “MFA passed” do trình duyệt gửi. |
-| **Identity Provider (IdP) / Authentication Server** | Quản lý tài khoản, yêu cầu đăng nhập, chính sách và phiên xác thực. | Cấp session đầy đủ khi còn chờ phê duyệt. |
-| **MFA Verifier** | Quản lý challenge, credential và kiểm tra phản hồi. | Chỉ kiểm tra request ID mà bỏ xác thực thiết bị. |
-| **Ứng dụng authenticator trên thiết bị** | Nhận yêu cầu, hiển thị ngữ cảnh, thu xác nhận và tạo phản hồi có thể kiểm chứng. | Tự chấp thuận âm thầm chỉ vì nhận thông báo. |
-| **Hệ thống chuyển push** | Ví dụ Apple Push Notification service hoặc Firebase Cloud Messaging: phân phối tín hiệu tới ứng dụng. | Xem delivery token hoặc callback “delivered” là bằng chứng người dùng đã đồng ý. |
-| **Credential / Device Registry** | Lưu liên kết account–authenticator, khóa công khai/metadata, trạng thái active/revoked. | Dùng mỗi số điện thoại hoặc tên thiết bị làm căn cứ duy nhất. |
-| **Session & Audit Services** | Hoàn tất đúng phiên, ghi sự kiện và hỗ trợ thu hồi. | Lưu nội dung secret hoặc cho phép replay kết quả phê duyệt. |
+| Component | Role | What to avoid |
+|---|---|---|
+| **User** | Initiates sign-in or reviews actions on the device. | Assuming the user saw the request just because a push was sent. |
+| **Application / Relying Party (RP)** | Requests authentication, decides access after a trusted result. | Trusting an "MFA passed" flag sent by the browser. |
+| **Identity Provider (IdP) / Authentication Server** | Manages accounts, sign-in requests, policies, and auth sessions. | Issuing a full session while approval is still pending. |
+| **MFA Verifier** | Manages challenges, credentials, and verifies responses. | Checking only the request ID while skipping device authentication. |
+| **Authenticator app on device** | Receives request, displays context, collects confirmation, generates verifiable response. | Silently auto-approving simply because a notification arrived. |
+| **Push delivery system** | E.g., Apple Push Notification service or Firebase Cloud Messaging: delivers signals to the app. | Treating a delivery token or "delivered" callback as proof of user consent. |
+| **Credential / Device Registry** | Stores account–authenticator bindings, public keys/metadata, active/revoked state. | Using only a phone number or device name as the sole basis. |
+| **Session & Audit Services** | Completes the right session, logs events, and supports revocation. | Logging secret contents or allowing approval replay. |
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt / Client đăng nhập"] --> RP["Ứng dụng RP"]
+    B["Browser / Sign-in Client"] --> RP["RP Application"]
     RP --> IDP["IdP / Authentication Service"]
     IDP --> V["MFA Verifier + Policy"]
     V <--> R["Credential & Device Registry"]
-    V --> P["Dịch vụ chuyển push"]
-    P --> A["Authenticator đã đăng ký<br/>trên thiết bị"]
-    A -. "Bằng chứng phê duyệt<br/>qua kênh đã bảo vệ" .-> V
+    V --> P["Push Delivery Service"]
+    P --> A["Registered Authenticator<br/>on Device"]
+    A -. "Approval proof<br/>over protected channel" .-> V
     V --> IDP
-    IDP -. "Kết quả có thể xác minh" .-> RP
-    RP --> S["Phiên ứng dụng"]
+    IDP -. "Verifiable result" .-> RP
+    RP --> S["Application Session"]
 ```
 
-Sơ đồ thể hiện **vai trò chức năng**: IdP, verifier và registry có thể là một dịch vụ; phản hồi từ authenticator có thể đi tới API của IdP/verifier qua TLS, không nhất thiết đi ngược qua hệ thống chuyển push.
+The diagram shows **functional roles**: the IdP, verifier, and registry may be a single service; responses from the authenticator can go to the IdP/verifier API over TLS rather than back through the push delivery system.
 
-### Ba đường cần phân biệt
+### Three paths to distinguish
 
-1. **Đường gửi thông báo:** verifier → dịch vụ push → ứng dụng thiết bị. Đây là **đường báo có công việc cần xem**, có thể chậm, trùng, thất lạc hoặc không được hiển thị.
-2. **Đường tạo bằng chứng:** người dùng → ứng dụng authenticator → khóa/credential đã đăng ký. Đây là nơi xác nhận sự hiện diện/ý định người dùng theo chính sách.
-3. **Đường trả kết quả:** authenticator → verifier → IdP/RP. Chỉ kết quả được verifier kiểm tra, đúng phiên và đúng yêu cầu mới được phép thay đổi trạng thái xác thực.
+1. **Notification delivery path:** verifier → push service → device app. This is the **path signaling pending work**; it can be delayed, duplicated, dropped, or hidden.
+2. **Proof generation path:** user → authenticator app → registered key/credential. This is where user presence/intent is confirmed per policy.
+3. **Result return path:** authenticator → verifier → IdP/RP. Only results verified by the verifier, matching the session and request, may change authentication state.
 
-Không được đồng nhất ba đường này.
+Do not conflate these three paths.
 
-## 3. “Ràng buộc thiết bị” thực chất ràng buộc điều gì?
+## 3. What does "device binding" actually bind?
 
-Từ “thiết bị tin cậy” có thể chỉ nhiều cơ chế khác nhau. Chúng **không có sức bảo vệ tương đương**.
+The phrase "trusted device" can refer to many different mechanisms. They **do not have equivalent protective strength**.
 
-| Dữ liệu hoặc cơ chế | Chứng minh được gì? | Không chứng minh được gì? |
-| --- | --- | --- |
-| **Push delivery token** | Hệ thống đẩy có địa chỉ để gửi thông báo đến một bản cài ứng dụng. | Người nào nhấn Approve, thiết bị có giữ khóa xác thực hay không, request có hợp lệ không. |
-| **Device ID/installation ID** | Giúp định danh hoặc quản lý bản cài/thiết bị trong registry. | Có thể được sao chép/giả mạo tùy cách sinh và lưu; không tự là bằng chứng sở hữu. |
-| **“Remember this device” cookie** | Client từng có phiên/trạng thái được ghi nhận. | Không tự chứng minh hiện tại người dùng kiểm soát một authenticator độc lập. |
-| **Khóa riêng được bảo vệ trên thiết bị + khóa công khai tại verifier** | Thiết bị nắm khóa có thể tạo chữ ký cho challenge, theo chính sách bảo vệ khóa. | Không tự chứng minh người dùng hiểu yêu cầu; thiết bị bị chiếm vẫn là rủi ro. |
-| **Xác minh người dùng cục bộ** | PIN, sinh trắc hoặc cơ chế mở khóa thiết bị được áp dụng trước khi sử dụng credential. | Không tự gửi bằng chứng sinh trắc tới server hoặc tự ràng buộc kết quả với một website. |
-| **Attestation/đánh giá tính toàn vẹn thiết bị** | Cung cấp tín hiệu về phần cứng, môi trường hoặc xuất xứ credential tùy nền tảng. | Không bảo đảm thiết bị không có malware và không thay thế xác minh giao dịch. |
+| Data or mechanism | What can it prove? | What can it NOT prove? |
+|---|---|---|
+| **Push delivery token** | The push system has an address to deliver a notification to an app installation. | Who tapped Approve, whether the device holds an auth key, or whether the request is valid. |
+| **Device ID/installation ID** | Helps identify or manage an app install/device in the registry. | Can be copied/spoofed depending on generation and storage; not proof of possession on its own. |
+| **"Remember this device" cookie** | The client previously had a recorded session/state. | Does not prove the user currently controls an independent authenticator. |
+| **Device-protected private key + verifier-stored public key** | The device holding the key can sign the challenge under key-protection policy. | Does not automatically prove the user understood the request; compromised device remains a risk. |
+| **Local user verification** | PIN, biometrics, or device unlock was enforced before credential use. | Does not send biometric evidence to the server or bind the result to a website. |
+| **Attestation/device integrity assessment** | Provides signals about hardware, environment, or credential provenance depending on platform. | Does not guarantee the device is malware-free and does not replace transaction verification. |
 
-**Thiết kế nên ưu tiên:** cấp một **credential riêng cho mỗi authenticator**, với khóa riêng được bảo vệ bằng khả năng nền tảng và khóa công khai được registry lưu. Khi phê duyệt, authenticator tạo bằng chứng gắn với challenge và chi tiết giao dịch. Đây là mẫu ràng buộc mật mã mạnh hơn việc chỉ tin một delivery token.
+**Preferred design:** issue a **unique credential per authenticator**, with the private key protected by platform capabilities and the public key stored in the registry. Upon approval, the authenticator produces proof bound to the challenge and transaction details. This is a stronger cryptographic binding pattern than trusting a delivery token alone.
 
-Hệ thống có thể hỗ trợ kiểu ràng buộc khác, nhưng phải **công bố rõ mức bảo đảm và rủi ro**. Không gọi một push token hoặc fingerprint thiết bị là “khóa mật mã” nếu bản thân nó không có khả năng chứng minh sở hữu một bí mật/khóa.
+Systems may support other binding styles, but must **explicitly state their assurance level and risks**. Do not call a push token or device fingerprint a "cryptographic key" if it cannot prove possession of a secret/key.
 
-## 4. Luồng đăng ký thiết bị (*enrollment/binding*)
+## 4. Device enrollment flow (*enrollment/binding*)
 
-Thiết bị phải được **đăng ký an toàn trước** khi dùng phê duyệt. Nếu người đã biết mật khẩu có thể tự thêm điện thoại của họ mà không bị kiểm tra, hệ thống đã tạo một **đường vượt MFA**.
+A device must be **securely enrolled first** before being used for approvals. If someone who knows only the password can add their own phone unchecked, the system has created an **MFA bypass path**.
 
-### Các bước đăng ký được khuyến nghị
+### Recommended enrollment steps
 
-1. Người dùng vào phần quản lý yếu tố xác thực từ một **phiên đủ tin cậy**.
-2. Dịch vụ yêu cầu **xác thực lại hoặc step-up** phù hợp với rủi ro thêm authenticator mới.
-3. Server tạo **enrollment transaction** gắn account, thời hạn và nonce/challenge.
-4. Ứng dụng authenticator cài trên thiết bị tạo hoặc kích hoạt một **credential riêng**, ví dụ cặp khóa được bảo vệ trong kho khóa an toàn của nền tảng khi khả dụng.
-5. Thiết bị gửi dữ liệu đăng ký như **khóa công khai**, credential ID và bằng chứng cần thiết qua kênh được xác thực.
-6. Verifier kiểm chứng challenge, quyền đăng ký, nguồn credential và bằng chứng theo chính sách; nếu áp dụng, đánh giá attestation hoặc trạng thái bảo vệ khóa.
-7. Registry liên kết credential với **đúng tài khoản**, trạng thái **active**, thông tin thiết bị và chính sách sử dụng.
-8. Hệ thống thử một thao tác xác minh thiết bị khi cần, **thông báo việc thêm thiết bị** qua kênh đã tin cậy và ghi audit.
-9. Người dùng được hướng dẫn thiết lập **phương thức dự phòng/khôi phục** phù hợp.
+1. The user enters authentication-factor management from a **sufficiently trusted session**.
+2. The service requires **re-authentication or step-up** proportional to the risk of adding a new authenticator.
+3. The server creates an **enrollment transaction** bound to the account, expiration, and nonce/challenge.
+4. The authenticator app installed on the device generates or activates a **unique credential**, such as a key pair protected in the platform's secure keystore when available.
+5. The device sends enrollment data such as the **public key**, credential ID, and required proof over an authenticated channel.
+6. The verifier checks the challenge, enrollment authority, credential origin, and proof per policy; if applicable, it evaluates attestation or key-protection status.
+7. The registry binds the credential to the **exact account**, **active** status, device metadata, and usage policy.
+8. The system tests a device verification step if needed, **notifies about the device addition** over a trusted channel, and writes an audit log.
+9. The user is guided to set up appropriate **backup/recovery methods**.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Phiên quản lý tài khoản
+    actor U as User
+    participant C as Account Management Session
     participant IDP as IdP / MFA Policy
-    participant A as App xác thực trên thiết bị
+    participant A as Authenticator App on Device
     participant V as MFA Verifier / Registry
-    U->>C: Yêu cầu thêm thiết bị
+    U->>C: Request to add device
     C->>IDP: Enrollment request
-    IDP->>IDP: Xác thực lại / step-up và kiểm quyền
-    IDP->>V: Tạo challenge đăng ký có thời hạn
+    IDP->>IDP: Re-auth / step-up and permission check
+    IDP->>V: Create time-limited enrollment challenge
     V-->>C: Enrollment challenge
-    U->>A: Xác nhận đăng ký thiết bị
-    A->>A: Tạo/bảo vệ credential riêng
-    A->>V: Khóa công khai + bằng chứng đăng ký
-    V->>V: Kiểm challenge, account binding, policy
-    V-->>IDP: Credential đã được liên kết
-    IDP-->>U: Thông báo thiết bị mới được thêm
+    U->>A: Confirm device enrollment
+    A->>A: Generate/protect unique credential
+    A->>V: Public key + enrollment proof
+    V->>V: Verify challenge, account binding, policy
+    V-->>IDP: Credential bound
+    IDP-->>U: Notification of newly added device
 ```
 
-Sơ đồ chỉ là **mô hình luồng**, không phải protocol hoàn chỉnh. Khi thiết bị đăng ký qua QR hoặc mã ghép nối, mã này cần **ngẫu nhiên, có thời hạn, dùng một lần và gắn với giao dịch/tài khoản đúng**; không thể dùng một QR tĩnh hoặc mã dễ đoán để tự gắn thiết bị vào tài khoản.
+The diagram is a **flow model**, not a complete protocol. When a device enrolls via QR or pairing code, that code must be **random, time-limited, single-use, and bound to the right transaction/account**; a static QR or guessable code must never attach a device to an account.
 
-### Những câu hỏi cần trả lời khi enrollment
+### Questions to answer during enrollment
 
-- Ai có quyền thêm thiết bị? Một kẻ chỉ biết mật khẩu có đủ không?
-- Khóa được tạo và bảo vệ ở đâu? Có sao lưu/đồng bộ sang thiết bị khác không, và mức bảo đảm có thay đổi không?
-- Registry có credential ID riêng cho **từng thiết bị** không?
-- Delivery token thay đổi khi cài lại ứng dụng hoặc OS rotation thì cập nhật thế nào mà **không tái đăng ký quyền**?
-- Khi thay điện thoại, chứng minh quyền sở hữu tài khoản bằng phương thức nào nếu thiết bị cũ đã mất?
-- Người dùng có nhận thông báo an toàn khi thêm/xóa thiết bị không?
+- Who has permission to add a device? Is someone who only knows the password enough?
+- Where is the key generated and protected? Is it backed up/synced to other devices, and does the assurance level change?
+- Does the registry have a distinct credential ID for **each device**?
+- When the delivery token changes on app reinstall or OS rotation, how is it updated **without re-granting enrollment privileges**?
+- When replacing a phone, what method proves account ownership if the old device is lost?
+- Does the user receive a secure notification when a device is added/removed?
 
-**Khóa riêng tốt nhất không rời thiết bị** khi chính sách yêu cầu device-bound credential. Nếu một cơ chế cho phép đồng bộ hoặc sao lưu khóa, cần ghi rõ đây không còn là bảo đảm “một khóa chỉ nằm trên một thiết bị vật lý” như trước; chính sách phải dựa trên **đặc tính credential thực tế**, không chỉ tên gọi thiết bị.
+**Ideally, private keys never leave the device** when policy requires a device-bound credential. If a mechanism allows key syncing or backup, explicitly document that this no longer guarantees "one key resides on only one physical device"; policy must rest on **actual credential properties**, not just device labels.
 
-## 5. Luồng phê duyệt đăng nhập qua push
+## 5. Push sign-in approval flow
 
-Xét ví dụ: người dùng nhập đúng mật khẩu ở trình duyệt và IdP yêu cầu xác thực thứ hai trên điện thoại đã đăng ký.
+Consider an example: the user enters the correct password in the browser and the IdP requests second-factor authentication on the registered phone.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant IDP as IdP / Login Service
     participant V as MFA Verifier
     participant P as Push Gateway
-    participant A as Thiết bị đã đăng ký
-    U->>B: Đăng nhập bằng yếu tố đầu
-    B->>IDP: Gửi bằng chứng đầu tiên
-    IDP->>IDP: Primary verified, chưa cấp phiên đầy đủ
-    IDP->>V: Tạo request MFA cho account + session
-    V->>V: Sinh request ID, nonce, TTL, số ghép (nếu dùng)
-    V->>P: Gửi tín hiệu push tới thiết bị đã đăng ký
-    P-->>A: Thông báo có yêu cầu đang chờ
-    V-->>B: Hiển thị màn hình chờ / số cần đối chiếu
-    U->>A: Mở app, xem chi tiết, chấp thuận hoặc từ chối
-    A->>A: Xác minh người dùng cục bộ theo policy
-    A->>V: Phản hồi có bằng chứng và ràng buộc giao dịch
-    V->>V: Kiểm khóa, challenge, trạng thái, TTL, chống replay
-    V-->>IDP: Kết quả cho đúng authentication transaction
-    IDP->>IDP: Hoàn tất mức xác thực yêu cầu
-    IDP-->>B: Tiếp tục luồng đăng nhập hợp lệ
+    participant A as Registered Device
+    U->>B: Sign in with primary factor
+    B->>IDP: Submit primary evidence
+    IDP->>IDP: Primary verified, full session not yet issued
+    IDP->>V: Create MFA request for account + session
+    V->>V: Generate request ID, nonce, TTL, matching number (if used)
+    V->>P: Send push signal to registered device
+    P-->>A: Notify pending request
+    V-->>B: Display waiting screen / number to match
+    U->>A: Open app, review details, approve or deny
+    A->>A: Local user verification per policy
+    A->>V: Response with proof and transaction binding
+    V->>V: Verify key, challenge, state, TTL, anti-replay
+    V-->>IDP: Result for exact authentication transaction
+    IDP->>IDP: Complete required authentication level
+    IDP-->>B: Continue valid sign-in flow
 ```
 
-**Những điều phải đúng trước khi cấp phiên:**
+**Conditions that must hold before issuing a session:**
 
-- **Yếu tố đầu tiên** đã đạt, nếu chính sách yêu cầu mật khẩu cộng push.
-- Authenticator được đăng ký cho **đúng tài khoản**, còn active, chưa bị thu hồi.
-- Kết quả phê duyệt đúng **request ID/challenge**, còn hạn, chưa bị tiêu thụ.
-- Bằng chứng được kiểm tra theo credential của **đúng thiết bị được phép dùng**.
-- Nếu chính sách yêu cầu user presence/verification, authenticator phải cung cấp bằng chứng hoặc bảo đảm tương ứng.
-- **Một request chỉ được hoàn tất một lần**, không bị phê duyệt trùng qua retry hoặc kết nối song song.
-- IdP/RP chỉ cấp session sau khi nhận **kết quả đáng tin cậy** từ verifier, không vì trình duyệt tự báo `approved=true`.
+- **Primary factor** succeeded, if policy requires password plus push.
+- Authenticator is registered to the **exact account**, active, and not revoked.
+- Approval result matches the **request ID/challenge**, is unexpired, and has not been consumed.
+- Proof is verified against the credential of the **authorized device**.
+- If policy requires user presence/verification, the authenticator provides corresponding proof or assurance.
+- **One request is completed only once**, not approved multiple times via retries or parallel connections.
+- IdP/RP only issues a session after receiving a **trusted result** from the verifier, never because the browser self-reports `approved=true`.
 
-### Phê duyệt trong app khác việc bấm nút trên thông báo
+### In-app approval differs from tapping a notification button
 
-Một thông báo trên màn hình khóa có thể bị nhìn thấy hoặc thao tác khi thiết bị chưa được mở; trải nghiệm này có rủi ro tùy nền tảng và chính sách. Với tài khoản nhạy cảm, nên đưa người dùng **vào ứng dụng authenticator**, hiển thị chi tiết yêu cầu và thực hiện xác minh cục bộ phù hợp trước khi tạo bằng chứng. Không đặt secret, token phiên hoặc dữ liệu cá nhân không cần thiết ngay trong nội dung push.
+A lock-screen notification may be seen or acted upon while the device is still locked; this carries risks depending on platform and policy. For sensitive accounts, direct users **into the authenticator app**, display request details, and perform appropriate local verification before generating proof. Do not place secrets, session tokens, or unnecessary personal data directly in the push payload.
 
-## 6. Number matching và thông tin ngữ cảnh
+## 6. Number matching and contextual information
 
-**Number matching** buộc người dùng đối chiếu một số ngắn ở màn hình đăng nhập với ứng dụng xác thực. Ví dụ:
+**Number matching** forces the user to match a short number on the sign-in screen with the authenticator app. For example:
 
-1. Trình duyệt của giao dịch hợp lệ hiển thị **42**.
-2. Ứng dụng authenticator hỏi “Hãy nhập hoặc chọn số đang hiển thị tại nơi bạn đăng nhập”.
-3. Verifier chỉ chấp nhận nếu phản hồi từ thiết bị đăng ký khớp với **số của đúng transaction** còn hiệu lực.
+1. The browser for the legitimate transaction displays **42**.
+2. The authenticator app asks "Enter or select the number shown where you are signing in."
+3. The verifier accepts only if the response from the registered device matches the **number of the active transaction**.
 
-Số **42** ở đây chỉ là minh họa, không phải một mã có thể dùng lại cho nhiều giao dịch.
+The number **42** here is merely illustrative, not a code reusable across multiple transactions.
 
-### Number matching giúp gì?
+### What does number matching help with?
 
-- Buộc người dùng **liên hệ** yêu cầu push với một màn hình đang đăng nhập.
-- Giảm hành vi nhấn “Approve” theo phản xạ trước một push bất ngờ.
-- Tạo thêm tín hiệu để phát hiện một lời yêu cầu không thuộc hoạt động hiện tại.
+- Forces the user to **associate** the push request with an active sign-in screen.
+- Reduces reflexive "Approve" taps on unexpected pushes.
+- Provides an extra signal to detect requests not belonging to current activity.
 
-### Number matching không làm được gì?
+### What can number matching NOT do?
 
-- Không tự xác minh rằng **website đang mở là website thật**.
-- Không ngăn kẻ tấn công **chuyển số sang nạn nhân qua điện thoại/chat/trang phishing** để lừa họ phê duyệt một phiên của kẻ tấn công.
-- Không thay thế chữ ký/bằng chứng thiết bị, chống replay hay giới hạn thử.
-- Không bảo vệ session token đã bị đánh cắp sau khi MFA.
+- Does not verify that **the open website is the legitimate website**.
+- Does not stop an attacker from **relaying the number to the victim via phone/chat/phishing page** to trick them into approving the attacker's session.
+- Does not replace device signatures/proofs, anti-replay, or attempt limits.
+- Does not protect session tokens stolen after MFA.
 
-**Phân biệt:** *transaction ID/nonce* dùng để ràng buộc mật mã và trạng thái **ở server**, còn **số hiển thị** thường chỉ là yếu tố hỗ trợ người dùng nhận biết giao dịch. Số hiển thị ngắn **không nên được dùng làm bí mật xác thực duy nhất**.
+**Distinction:** *transaction ID/nonce* provides cryptographic and state binding **on the server**, whereas the **displayed number** mainly helps the user recognize the transaction. Short displayed numbers **should not be used as the sole authentication secret**.
 
-### Hiển thị ngữ cảnh nào?
+### What context should be shown?
 
-Ứng dụng xác thực nên trình bày đủ thông tin để người dùng đánh giá:
+The authenticator app should display enough details for the user to evaluate:
 
-| Dữ liệu trên màn hình duyệt | Lợi ích | Giới hạn |
-| --- | --- | --- |
-| Tên dịch vụ/ứng dụng yêu cầu đăng nhập | Nhận ra dịch vụ không mong muốn. | Tên hiển thị phải do hệ thống đáng tin cậy xác định, không chỉ tin chuỗi client gửi. |
-| Hành động “Đăng nhập”, “Thêm thiết bị” hoặc “Xác nhận giao dịch” | Phân biệt mức rủi ro. | Nhãn quá chung chung dễ dẫn đến nhấn nhầm. |
-| Thiết bị/trình duyệt và vị trí tương đối | Gợi ý phát hiện hành vi lạ. | IP geolocation không chính xác tuyệt đối, VPN/proxy có thể làm sai. |
-| Thời điểm và số matching | Giúp đối chiếu đúng yêu cầu. | Cần hạn dùng và chống yêu cầu đến muộn. |
-| Nội dung giao dịch quan trọng (nếu có) | Người dùng biết **mình sắp phê duyệt điều gì**. | Dữ liệu phải được server ràng buộc nguyên vẹn với giao dịch. |
+| Data on approval screen | Benefit | Limitation |
+|---|---|---|
+| Name of service/app requesting sign-in | Spot unwanted services. | Display name must come from a trusted source, not blindly trusted from client input. |
+| Action: "Sign in," "Add device," or "Confirm transaction" | Distinguish risk levels. | Overly generic labels lead to accidental approvals. |
+| Device/browser and approximate location | Hint to detect abnormal behavior. | IP geolocation is imprecise; VPNs/proxies skew it. |
+| Timestamp and matching number | Helps verify the right request. | Requires expiration and protection against delayed requests. |
+| Critical transaction details (if any) | User knows **what they are about to approve**. | Data must be integrity-bound to the transaction by the server. |
 
-Không yêu cầu người dùng **tiết lộ mã matching cho nhân viên hỗ trợ hoặc người lạ**. Quy tắc an toàn cho người dùng là: **nếu bạn không chủ động đăng nhập hoặc không nhận ra giao dịch, hãy từ chối và báo cáo**.
+Never ask users to **reveal the matching number to support staff or strangers**. The safety rule for users is: **if you did not actively initiate sign-in or do not recognize the transaction, deny and report**.
 
-## 7. Ràng buộc phản hồi với thiết bị và giao dịch
+## 7. Binding responses to device and transaction
 
-Một phản hồi phê duyệt nên có các trường hoặc tính chất tương đương:
+An approval response should contain these fields or equivalent properties:
 
-| Trường/thuộc tính | Mục đích |
-| --- | --- |
-| **Account ID / subject** | Xác định tài khoản nào có quyền đăng nhập. |
-| **Credential/device ID** | Chọn credential đã đăng ký, trạng thái active/revoked. |
-| **Authentication transaction ID** | Gắn với yêu cầu đăng nhập cụ thể đang chờ. |
-| **Challenge/nonce** | Chống tái sử dụng một phản hồi từ yêu cầu khác. |
-| **Expires at / issued at** | Giới hạn thời gian chấp thuận. |
-| **Action/context digest** | Gắn với “đăng nhập” hoặc chi tiết hành động nhạy cảm được chuẩn hóa tại server. |
-| **User verification/presence evidence** | Cho verifier biết chính sách xác minh người dùng tại authenticator đã đạt hay chưa. |
-| **Cryptographic proof** | Chứng minh thiết bị/credential sở hữu khóa và xác nhận nội dung cần bảo vệ. |
-| **State transition** | Đảm bảo challenge chỉ được tiêu thụ một lần. |
+| Field/property | Purpose |
+|---|---|
+| **Account ID / subject** | Identifies which account has permission to sign in. |
+| **Credential/device ID** | Selects the registered credential and active/revoked status. |
+| **Authentication transaction ID** | Ties to the specific pending sign-in request. |
+| **Challenge/nonce** | Prevents reusing a response from another request. |
+| **Expires at / issued at** | Limits the approval window. |
+| **Action/context digest** | Ties to "sign in" or server-canonicalized sensitive action details. |
+| **User verification/presence evidence** | Tells the verifier whether local user-verification policy at the authenticator was met. |
+| **Cryptographic proof** | Proves the device/credential holds the key and confirms protected content. |
+| **State transition** | Ensures the challenge is consumed only once. |
 
-### Pseudocode kiểm tra ở mức khái niệm
+### Conceptual verification pseudocode
 
 ```text
 verify_push_approval(transaction_id, device_id, proof):
@@ -264,29 +264,29 @@ verify_push_approval(transaction_id, device_id, proof):
     return VERIFIED_FOR_THIS_TRANSACTION_ONLY
 ```
 
-Đây là **sơ đồ logic**, không phải code có thể triển khai trực tiếp. Trong hệ thống thật, định dạng bằng chứng, thuật toán, kiểm tra chữ ký, xử lý thiết bị và trạng thái phải được thiết kế theo một giao thức đã được đánh giá và thư viện được bảo trì. Nếu sản phẩm push không dùng khóa bất đối xứng, cần mô tả **cách bằng chứng được xác thực tương đương**; không được xem thông báo đẩy đã gửi hoặc chuỗi `device_id` là đủ.
+This is a **logic sketch**, not production-ready code. In real systems, proof format, algorithms, signature checks, device handling, and state transitions must follow an evaluated protocol and maintained libraries. If a push product does not use asymmetric keys, document **how proof is equivalently authenticated**; never treat a sent push notification or a `device_id` string as sufficient.
 
-### Ràng buộc giao dịch khi step-up
+### Transaction binding for step-up
 
-Giả sử người dùng muốn **đổi tài khoản ngân hàng nhận tiền**, **thay số điện thoại khôi phục** hoặc **thêm khóa bảo mật**. Một yêu cầu push chỉ ghi “Xác nhận” là khó đánh giá.
+Suppose a user wants to **change a payout bank account**, **change a recovery phone number**, or **add a security key**. A push prompt saying only "Confirm" is hard to evaluate.
 
-Thiết kế phù hợp phải gắn phản hồi với **chi tiết hành động đã chuẩn hóa tại server**; ví dụ thao tác, đích thay đổi và transaction ID. Nếu dữ liệu giao dịch thay đổi sau phê duyệt, hệ thống phải **yêu cầu xác thực lại** hoặc từ chối, không sử dụng lại phê duyệt trước đó cho giao dịch mới.
+Proper design binds the response to **server-canonicalized action details**—such as the operation, target of change, and transaction ID. If transaction data changes after approval, the system must **require re-authentication** or reject, never reusing a prior approval for a new transaction.
 
-Không gửi chi tiết nhạy cảm không cần thiết qua hạ tầng push; có thể gửi thông báo tối giản để ứng dụng authenticator **tải nội dung giao dịch từ backend qua kênh bảo vệ**.
+Do not send unnecessary sensitive details through push infrastructure; send a minimal notification so the authenticator app **fetches transaction details from the backend over a protected channel**.
 
-## 8. Trạng thái yêu cầu và xử lý bất đồng bộ
+## 8. Request states and asynchronous handling
 
-Push không bảo đảm đến ngay, đúng thứ tự hoặc chỉ một lần. Verifier phải quản lý **trạng thái trên server**, không quyết định theo trạng thái UI.
+Push does not guarantee immediate, in-order, or exactly-once delivery. The verifier must manage **state on the server**, not decide based on UI state.
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> APPROVED: Bằng chứng hợp lệ, transaction còn hạn
-    PENDING --> DENIED: Người dùng từ chối
-    PENDING --> EXPIRED: Hết thời hạn
-    PENDING --> CANCELLED: Phiên đăng nhập bị hủy
-    PENDING --> LOCKED: Abuse / quá số lần thử
-    APPROVED --> CONSUMED: Hoàn tất đúng phiên và policy
+    PENDING --> APPROVED: Valid proof, transaction unexpired
+    PENDING --> DENIED: User denied
+    PENDING --> EXPIRED: Timed out
+    PENDING --> CANCELLED: Sign-in session cancelled
+    PENDING --> LOCKED: Abuse / too many attempts
+    APPROVED --> CONSUMED: Completed right session and policy
     DENIED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
@@ -294,216 +294,216 @@ stateDiagram-v2
     CONSUMED --> [*]
 ```
 
-Các trạng thái chỉ minh họa. Khi hiện thực:
+The states are illustrative. In implementation:
 
-- **Approved** phải là kết quả kiểm chứng từ verifier, không phải push gateway báo “delivered”.
-- **Đến muộn:** phản hồi hợp lệ nhưng giao dịch đã hết hạn → **từ chối**; không tự mở phiên mới.
-- **Đến trùng:** cùng một bằng chứng gửi hai lần → tối đa **một lần tiêu thụ thành công**.
-- **Đến sai thứ tự:** “Deny” từ yêu cầu cũ không làm thay đổi giao dịch mới.
-- **Đồng thời:** hai thiết bị được phép phê duyệt cùng một transaction → chính sách phải xác định ai được phép hoàn tất, chuyển trạng thái nguyên tử, tránh cấp nhiều phiên ngoài ý định.
-- **Hủy login:** người dùng đóng hoặc hủy màn hình đăng nhập → hủy transaction còn chờ, không để phản hồi sau đó mở lại quyền truy cập.
-- **Push không đến:** có retry có giới hạn hoặc cơ chế mở ứng dụng kiểm tra yêu cầu đang chờ; không bỏ MFA để “giữ trải nghiệm”.
+- **Approved** must be a verified result from the verifier, not the push gateway reporting "delivered."
+- **Late arrival:** valid response but expired transaction → **reject**; never automatically open a new session.
+- **Duplicate arrival:** same proof submitted twice → at most **one successful consumption**.
+- **Out of order:** "Deny" from an old request does not alter a new transaction.
+- **Concurrency:** two authorized devices approve the same transaction → policy must decide who can complete it, transitioning state atomically to avoid issuing unintended extra sessions.
+- **Cancelled login:** user closes or cancels the sign-in screen → cancel the pending transaction so late responses cannot reopen access.
+- **Push not received:** provide bounded retries or a mechanism to open the app and check pending requests; never skip MFA to "preserve UX."
 
-Nếu dùng nhiều instance verifier, lưu trạng thái challenge trong một hệ thống **có tính nhất quán phù hợp**. Không để từng instance giữ riêng `PENDING/APPROVED` không đồng bộ rồi cùng chấp nhận một yêu cầu.
+If running multiple verifier instances, store challenge state in a system with **appropriate consistency**. Do not let each instance hold unsynchronized local `PENDING/APPROVED` state and simultaneously accept the same request.
 
-## 9. Mối đe dọa chính: MFA fatigue / push bombing
+## 9. Primary threat: MFA fatigue / push bombing
 
-**MFA fatigue** xảy ra khi kẻ tấn công kích hoạt liên tục yêu cầu phê duyệt, hy vọng nạn nhân chán nản, mất tập trung hoặc tưởng đó là yêu cầu hợp lệ rồi chấp thuận. Đôi khi kẻ tấn công còn tự xưng nhân viên hỗ trợ để yêu cầu người dùng duyệt.
+**MFA fatigue** occurs when an attacker repeatedly triggers approval requests, hoping the victim grows tired, distracted, or assumes it is legitimate and approves. Sometimes attackers also impersonate support staff to tell the user to approve.
 
 ```mermaid
 flowchart TD
-    A["Kẻ tấn công biết yếu tố đầu tiên<br/>hoặc khai thác đường khởi tạo push"] --> B["Tạo nhiều yêu cầu MFA"]
-    B --> C["Điện thoại liên tục hiện thông báo"]
-    C --> D{"Người dùng có nhận ra<br/>yêu cầu không do mình tạo?"}
-    D -->|Có| E["Từ chối, báo cáo, tăng cảnh báo"]
-    D -->|Không| F["Nguy cơ nhấn Approve nhầm"]
-    F --> G["Verifier chấp nhận phản hồi nếu các lớp bảo vệ yếu"]
-    G --> H["Nguy cơ chiếm phiên"]
-    I["Rate limit + number matching + hiển thị ngữ cảnh<br/>+ bằng chứng thiết bị + phát hiện abuse"] -.-> B
+    A["Attacker knows first factor<br/>or exploits push-trigger path"] --> B["Generates many MFA requests"]
+    B --> C["Phone continuously shows notifications"]
+    C --> D{"Does user recognize<br/>requests they did not initiate?"}
+    D -->|Yes| E["Deny, report, raise alert"]
+    D -->|No| F["Risk of accidental Approve tap"]
+    F --> G["Verifier accepts response if protections are weak"]
+    G --> H["Session takeover risk"]
+    I["Rate limit + number matching + context display<br/>+ device proof + abuse detection"] -.-> B
 ```
 
-### Các biện pháp phòng vệ
+### Defensive measures
 
-1. **Giới hạn số yêu cầu push** theo tài khoản, credential, transaction và các tín hiệu nguồn. Tránh để một đối tượng ngoài ý muốn liên tục làm phiền một người dùng.
-2. **Number matching** hoặc cơ chế yêu cầu thao tác có ý thức, không chỉ nhấn một nút mù.
-3. Hiển thị **dịch vụ, hành động và ngữ cảnh** dễ hiểu trong authenticator.
-4. Có nút **Deny / “Đây không phải tôi”** nổi bật, xử lý như sự kiện đáng ngờ khi thích hợp.
-5. Yêu cầu **mở ứng dụng và xác minh cục bộ** cho tài khoản/hoạt động có rủi ro cao.
-6. Dùng **challenge có thời hạn, dùng một lần**, từ chối mọi phản hồi không ràng buộc đúng.
-7. Không để đường **fallback yếu hơn** được kích hoạt dễ dàng khi push bị từ chối hoặc timeout.
-8. Cảnh báo khi một tài khoản liên tục **đúng mật khẩu nhưng không vượt MFA**; xem khả năng credential đầu tiên đã bị lộ.
+1. **Limit push request rates** per account, credential, transaction, and source signals. Prevent an unwanted party from harassing a user indefinitely.
+2. **Number matching** or mechanisms requiring deliberate interaction rather than blind one-tap approval.
+3. Display clear **service, action, and context** inside the authenticator.
+4. Provide a prominent **Deny / "This wasn't me"** button, treating it as a suspicious event when appropriate.
+5. Require **opening the app and local verification** for high-risk accounts/operations.
+6. Use **time-limited, single-use challenges**, rejecting any improperly bound response.
+7. Do not allow weaker **fallbacks** to be triggered easily when push is denied or times out.
+8. Alert when an account repeatedly **passes the password step but fails MFA**; investigate potential first-factor compromise.
 
-**Lưu ý:** rate limit cần tính cả nguy cơ **từ chối dịch vụ (DoS)**. Một chính sách khóa cứng ngay sau vài request do người ngoài tạo có thể khiến nạn nhân không thể đăng nhập. Cần cân bằng giữa giảm spam, chống đoán và khả năng phục hồi hợp pháp.
+**Note:** rate limits must account for **denial-of-service (DoS)** risk. A policy that hard-locks an account after a few externally triggered requests could block the legitimate user from signing in. Balance spam reduction, anti-guessing, and legitimate recovery.
 
-## 10. Những cuộc tấn công mà push không tự ngăn được
+## 10. Attacks that push does not stop on its own
 
-| Đe dọa | Kịch bản | Lớp bảo vệ cần thêm |
-| --- | --- | --- |
-| **Phishing/social engineering** | Nạn nhân bị thuyết phục duyệt một phiên của kẻ tấn công. | Phương thức phishing-resistant như WebAuthn/FIDO2; hướng dẫn, transaction context và đánh giá rủi ro. |
-| **Push fatigue** | Yêu cầu đến dồn dập cho tới khi nạn nhân nhấn nhầm. | Rate limit, number matching, hiển thị ngữ cảnh, deny/report. |
-| **Thiết bị bị đánh cắp** | Điện thoại bị mất, ứng dụng vẫn mở/không khóa đủ mạnh. | Khóa ứng dụng/thiết bị, local verification, thu hồi credential. |
-| **Malware hoặc app bị xâm nhập** | Thiết bị/app có thể bị điều khiển hoặc thông tin giao dịch bị thay đổi. | Bảo vệ khóa, integrity signals khi phù hợp, cảnh báo, revoke và kiểm tra giao dịch. |
-| **Chiếm kênh recovery** | Kẻ tấn công thêm thiết bị của mình bằng thủ tục reset yếu. | Step-up, identity verification, quy trình hỗ trợ được phê duyệt, audit. |
-| **Đánh cắp session sau MFA** | Cookie/token đã xác thực bị lấy cắp. | Session protection, token rotation/revocation, reauthentication cho hành động nhạy cảm. |
-| **Replay/race** | Một phản hồi dùng để hoàn tất nhiều request. | Nonce, expiration, state transition nguyên tử, transaction binding. |
-| **Push token lộ hoặc thay đổi** | Hệ thống phân phối bị lỗi hoặc token bị sao chép. | Không dùng push token làm bằng chứng; credential mật mã và cập nhật token an toàn. |
-| **Lỗi ở API/legacy auth** | Một đường đăng nhập khác bỏ qua yêu cầu MFA. | Chính sách MFA áp dụng nhất quán ở IdP và mọi đường cấp phiên. |
+| Threat | Scenario | Additional protection layers needed |
+|---|---|---|
+| **Phishing/social engineering** | Victim is persuaded to approve an attacker's session. | Phishing-resistant methods like WebAuthn/FIDO2; guidance, transaction context, and risk evaluation. |
+| **Push fatigue** | Requests arrive nonstop until victim mis-taps. | Rate limiting, number matching, context display, deny/report. |
+| **Stolen device** | Phone is lost and app remains unlocked/weakly locked. | App/device lock, local verification, credential revocation. |
+| **Malware or compromised app** | Device/app can be controlled or transaction details altered. | Key protection, integrity signals where appropriate, alerts, revocation, and transaction checks. |
+| **Recovery channel takeover** | Attacker adds their own device via weak reset procedure. | Step-up, identity verification, approved support workflow, audit. |
+| **Post-MFA session theft** | Authenticated cookie/token is stolen. | Session protection, token rotation/revocation, re-authentication for sensitive actions. |
+| **Replay/race** | One response used to complete multiple requests. | Nonce, expiration, atomic state transitions, transaction binding. |
+| **Push token exposure or change** | Delivery system flawed or token copied. | Do not use push tokens as proof; cryptographic credentials and secure token updates. |
+| **API/legacy auth flaws** | Another sign-in path bypasses MFA requirements. | Enforce MFA policy consistently at the IdP and all session-issuing paths. |
 
-### Push approval và phishing resistance
+### Push approval and phishing resistance
 
-Number matching có thể khiến hành vi nhấn nhầm khó hơn, nhưng kẻ tấn công vẫn có thể **dùng một trang giả hoặc cuộc gọi lừa đảo để yêu cầu người dùng đọc và nhập số tương ứng**. Một chữ ký từ thiết bị chứng minh một credential đã phê duyệt dữ liệu nó được cung cấp; nếu người dùng bị lừa phê duyệt sai ngữ cảnh, chữ ký **không tự chứng minh ý định hợp lệ của người dùng**.
+Number matching makes accidental taps harder, but an attacker can still **use a fake site or scam call to ask the user to read and enter the matching number**. A device signature proves a credential approved the data it was given; if the user is tricked into approving the wrong context, the signature **does not automatically prove legitimate user intent**.
 
-Với tài khoản quản trị hoặc giao dịch rủi ro cao, cân nhắc **WebAuthn/FIDO2** đáp ứng yêu cầu chống phishing theo tiêu chuẩn, kết hợp session security và quy trình recovery tương xứng.
+For admin accounts or high-risk transactions, consider **WebAuthn/FIDO2** meeting standard phishing-resistance requirements, combined with session security and proportional recovery workflows.
 
-## 11. Thay điện thoại, mất thiết bị và thu hồi
+## 11. Changing phones, lost devices, and revocation
 
-**Device binding** chỉ có ý nghĩa nếu hệ thống quản lý được toàn bộ vòng đời của authenticator.
+**Device binding** only matters if the system manages the authenticator's entire lifecycle.
 
-### Khi người dùng đổi điện thoại
+### When the user changes phones
 
-Một quy trình an toàn có thể là:
+A secure workflow might be:
 
-1. Dùng **thiết bị cũ hoặc yếu tố dự phòng đủ mạnh** để xác minh yêu cầu thêm thiết bị mới.
-2. Thực hiện enrollment mới với credential riêng cho điện thoại mới.
-3. Xác minh thử thành công, sau đó quyết định giữ cả hai thiết bị hay thu hồi thiết bị cũ theo chính sách.
-4. Ghi audit, thông báo qua kênh đã đăng ký và cho phép người dùng xem danh sách thiết bị active.
+1. Use the **old device or a sufficiently strong backup factor** to verify the request to add a new device.
+2. Perform a fresh enrollment with a distinct credential for the new phone.
+3. Verify a test check, then decide whether to keep both devices or revoke the old one per policy.
+4. Log an audit event, notify via a registered channel, and allow the user to view active devices.
 
-Không **sao chép thẳng push token** hoặc giả định cài lại ứng dụng đồng nghĩa còn sở hữu credential cũ. Khóa có thể bị xóa khi cài lại hoặc có chính sách backup/sync riêng; phải xác minh tình trạng credential thay vì dựa trên tên thiết bị.
+Do not **directly copy push tokens** or assume reinstalling the app means the old credential is still held. Keys may be wiped upon reinstall or follow separate backup/sync policies; verify credential status instead of relying on device names.
 
-### Khi mất hoặc nghi bị chiếm thiết bị
+### When a device is lost or suspected compromised
 
-- Cho người dùng **báo mất**, khóa/thu hồi credential của thiết bị đó bằng một đường có xác minh danh tính.
-- Không chấp nhận bằng chứng mới từ credential đã bị revoke.
-- Xem xét **các giao dịch và session đang chờ**, hủy yêu cầu push cũ và đánh giá có cần thu hồi session không.
-- Thông báo việc xóa/thêm thiết bị bằng kênh tin cậy; ghi dấu vết quản trị.
-- Hướng dẫn đăng ký lại qua phương thức dự phòng hoặc quy trình recovery thích hợp.
+- Let the user **report it lost**, locking/revoking that device's credential through an identity-verified path.
+- Reject any new proof from a revoked credential.
+- Review **pending transactions and sessions**, cancel old push requests, and assess whether sessions must be revoked.
+- Notify about device removal/addition via a trusted channel; record administrative audit trails.
+- Guide re-enrollment via backup methods or an appropriate recovery process.
 
-### Recovery là đường có rủi ro cao
+### Recovery is a high-risk path
 
-Nếu người dùng chỉ cần biết mật khẩu để bấm “Không có điện thoại” rồi thêm authenticator mới, kẻ tấn công đã biết mật khẩu có thể **đi vòng MFA**.
+If a user only needs a password to click "Don't have my phone" and add a new authenticator, an attacker who knows the password can **bypass MFA**.
 
-Phải phân tách **quyền sử dụng phiên đã xác thực**, **quyền thay đổi authenticator** và **quyền thực hiện recovery**. Các hành động có rủi ro cao cần reauthentication/step-up hoặc xác minh danh tính theo chính sách, có giới hạn thử, audit và thông báo.
+Separate **authority to use an authenticated session**, **authority to change authenticators**, and **authority to perform recovery**. High-risk actions require re-authentication/step-up or policy-based identity verification, attempt limits, auditing, and notifications.
 
-Không coi **số điện thoại, SMS hoặc email** là bằng chứng danh tính đủ mạnh cho mọi tình huống. Các kênh này có thể bị chuyển tiếp, chiếm hộp thư hoặc SIM swap.
+Do not treat **phone numbers, SMS, or email** as sufficient identity proof for every scenario. These channels are subject to forwarding, mailbox takeover, or SIM swap.
 
-## 12. Push approval trong hệ thống dùng IdP và SSO
+## 12. Push approval in systems using IdP and SSO
 
-Một ứng dụng RP có thể không tự phát push. Thường **IdP** quản lý đăng nhập, MFA verifier và credential registry, rồi phát hành một **assertion/token** theo giao thức như OpenID Connect (OIDC) hoặc SAML.
+An RP application might not issue pushes itself. Often an **IdP** manages sign-in, the MFA verifier, and the credential registry, then issues an **assertion/token** over protocols like OpenID Connect (OIDC) or SAML.
 
-Đường trách nhiệm:
+Chain of responsibility:
 
-1. RP bắt đầu một yêu cầu xác thực hợp lệ với IdP.
-2. IdP thực hiện yếu tố đầu tiên và yêu cầu push theo chính sách.
-3. Verifier nhận và kiểm tra bằng chứng từ authenticator đã đăng ký.
-4. IdP hoàn tất transaction, phát hành kết quả xác thực.
-5. RP kiểm tra chữ ký, issuer, audience, thời hạn và các ràng buộc giao thức tương ứng, rồi mới tạo phiên ứng dụng.
-6. RP áp dụng **authorization** cho tài nguyên; MFA không tự trao quyền quản trị.
+1. RP initiates a valid authentication request with the IdP.
+2. IdP verifies the first factor and requests push per policy.
+3. Verifier receives and validates proof from the registered authenticator.
+4. IdP completes the transaction and issues the authentication result.
+5. RP validates the signature, issuer, audience, expiration, and corresponding protocol bindings before creating an app session.
+6. RP enforces **authorization** for resources; MFA does not automatically grant administrative privileges.
 
-Nếu IdP phát hành `acr`, `amr` hoặc `auth_time`, RP có thể sử dụng các claim này theo **hợp đồng tin cậy đã thiết kế** để xác định mức/phương thức xác thực và thời điểm xác thực. Không giả định mọi IdP đều dùng cùng giá trị `amr` hoặc rằng một chuỗi “push” tự bảo đảm đủ mức bảo vệ.
+If the IdP issues `acr`, `amr`, or `auth_time`, the RP can use these claims per the **designed trust contract** to determine authentication level/method and time. Do not assume all IdPs use the same `amr` values or that a string like "push" automatically guarantees sufficient protection.
 
-### Đừng nhầm việc phê duyệt đăng nhập với phê duyệt giao dịch
+### Do not confuse sign-in approval with transaction approval
 
-Một push “Bạn đang đăng nhập?” không tự cho phép sau đó đổi tài khoản thanh toán, thêm credential hay xuất dữ liệu nhạy cảm. Với hành động có rủi ro cao, cần **step-up/freshness** và có thể cần **transaction-specific approval** được ràng buộc với nội dung hành động. Kết quả xác thực cũ không nên được dùng mãi cho một thao tác mới.
+A "Are you signing in?" push does not automatically authorize later changing a payout account, adding a credential, or exporting sensitive data. High-risk actions require **step-up/freshness** and possibly **transaction-specific approval** bound to the action details. Stale authentication results should not remain valid indefinitely for new operations.
 
-## 13. Quan sát, cảnh báo và bảo vệ dữ liệu
+## 13. Monitoring, alerting, and data protection
 
-Những log hữu ích cho việc điều tra MFA bao gồm:
+Useful logs for MFA investigations include:
 
-- **Request ID**, account/credential ID đã tối thiểu hóa, trạng thái tạo – gửi – chờ – approve – deny – expired – consumed.
-- Thời điểm, phương thức, trạng thái thiết bị active/revoked, số lần retry và lý do lỗi tổng quát.
-- Tần suất push theo tài khoản và thời gian, các trường hợp **deny** hoặc “not me”.
-- Sự kiện thêm/xóa/đổi thiết bị và recovery, cùng actor/phê duyệt liên quan.
-- Tỷ lệ delivery failure, lỗi verifier, số request được phê duyệt nhưng transaction đã hết hạn.
-- Hoạt động đăng nhập trái phép sau khi primary factor đã đạt.
+- **Request ID**, minimized account/credential ID, state transitions: created – sent – pending – approve – deny – expired – consumed.
+- Timestamps, method, device active/revoked status, retry counts, and generic failure reasons.
+- Push frequency per account over time, **deny** or "not me" events.
+- Device add/remove/change and recovery events, with associated actor/approvals.
+- Delivery failure rates, verifier errors, requests approved after transaction expiration.
+- Unauthorized sign-in attempts passing the primary factor.
 
-**Không ghi:** private key, token phiên, mã recovery, seed OTP, raw biometric, nội dung challenge nhạy cảm hoặc push payload có dữ liệu cá nhân không cần thiết. Push delivery token cũng phải được bảo vệ như định danh nhạy cảm của ứng dụng/thiết bị, dù nó **không phải yếu tố xác thực**.
+**Do not log:** private keys, session tokens, recovery codes, OTP seeds, raw biometrics, sensitive challenge contents, or push payloads with unnecessary personal data. Push delivery tokens must also be protected as sensitive app/device identifiers, even though they are **not authentication factors**.
 
-### Một số chỉ số chất lượng
+### Some quality metrics
 
-| Chỉ số | Câu hỏi cần trả lời |
-| --- | --- |
-| Tỷ lệ phê duyệt hợp lệ / request | Người dùng có hoàn tất được luồng không? |
-| Deny / “not me” tăng đột biến | Có dấu hiệu push fatigue, credential đầu tiên bị lộ hoặc lỗi sản phẩm? |
-| Push mỗi tài khoản trên một khoảng thời gian | Có request bombing hoặc lặp thông báo ngoài ý muốn? |
-| Thời gian từ request đến xác minh | Có sự cố đường push hay trải nghiệm khó hiểu? |
-| Tỷ lệ approve sai transaction/hết hạn | Có lỗi trạng thái hoặc replay/race? |
-| Số lần thay/reset authenticator | Recovery có trở thành đường khai thác yếu? |
-| Số tài khoản dùng WebAuthn/FIDO2 | Độ bao phủ phương thức chống phishing cho các nhóm rủi ro? |
+| Metric | Question to answer |
+|---|---|
+| Valid approval rate / requests | Are users able to complete the flow? |
+| Sudden spike in Deny / "not me" | Signs of push fatigue, primary credential compromise, or product bug? |
+| Pushes per account over a time window | Request bombing or unintended notification loops? |
+| Time from request to verification | Push delivery issues or confusing UX? |
+| Approvals for wrong/expired transactions | State bugs or replay/race issues? |
+| Authenticator change/reset counts | Is recovery becoming a weak exploitation path? |
+| Accounts using WebAuthn/FIDO2 | Coverage of phishing-resistant methods for risk groups? |
 
-Không đặt mục tiêu “tỷ lệ Approve càng cao càng tốt” mà bỏ qua yêu cầu đáng ngờ; **Deny đúng** cũng là một kết quả bảo mật thành công.
+Do not optimize solely for "highest Approve rate possible" at the expense of ignoring suspicious requests; a **correct Deny** is also a successful security outcome.
 
-## 14. Ví dụ phân tích một lần đăng nhập bị từ chối
+## 14. Example analysis of a denied sign-in attempt
 
-Giả sử người dùng đang làm việc trên máy tính, chưa hề yêu cầu đăng nhập mới, nhưng điện thoại nhận push:
+Suppose a user is working on their computer, has not requested any new sign-in, yet their phone receives a push:
 
 ```text
-Dịch vụ: Cổng quản trị tổ chức
-Hành động: Đăng nhập từ trình duyệt mới
-Thời gian: 14:32
-Yêu cầu: Vui lòng xác nhận
+Service: Organization Admin Portal
+Action: Sign-in from new browser
+Time: 14:32
+Request: Please confirm
 ```
 
-**Người dùng nên:** không phê duyệt, chọn **Deny / Not me** và báo qua kênh hỗ trợ bảo mật chính thức. Không đọc số number matching cho người gọi tự xưng nhân viên hỗ trợ.
+**The user should:** not approve, select **Deny / Not me**, and report through official security support channels. Never read number-matching digits to callers claiming to be support.
 
-**Hệ thống nên:**
+**The system should:**
 
-1. Đóng yêu cầu đăng nhập tương ứng, không tạo phiên.
-2. Ghi sự kiện từ chối và điều tra xem yếu tố đầu tiên có bị lộ không.
-3. Giới hạn các yêu cầu push tiếp theo nếu có dấu hiệu spam.
-4. Cảnh báo người dùng về các hoạt động liên quan và hỗ trợ đổi credential nếu có căn cứ.
-5. Kiểm tra xem có đường đăng nhập khác hoặc session cũ đang bị lạm dụng không.
+1. Close the corresponding sign-in request without creating a session.
+2. Log the denial event and investigate whether the primary factor was exposed.
+3. Rate-limit further push requests if spam is indicated.
+4. Alert the user about related activity and assist in credential rotation if warranted.
+5. Check whether other sign-in paths or existing sessions are being abused.
 
-**Không kết luận ngay:** “có push lạ chắc chắn mật khẩu bị lộ”. Một số hệ thống cho tạo yêu cầu push ở những trạng thái khác nhau hoặc có lỗi tích hợp. Nhưng đây là **tín hiệu đáng điều tra**, không được coi là bình thường.
+**Do not jump immediately to:** "an unexpected push definitely means the password leaked." Some systems allow triggering push requests in various states or have integration bugs. Still, it is a **signal worth investigating**, never to be dismissed as normal.
 
-## 15. Ma trận kiểm thử chức năng và bảo mật
+## 15. Functional and security test matrix
 
-| Tình huống | Điều kiện kiểm thử | Kỳ vọng |
-| --- | --- | --- |
-| **Luồng hợp lệ** | Primary đạt, thiết bị đã đăng ký nhận push, người dùng phê duyệt đúng request. | Verifier xác nhận bằng chứng và cấp kết quả cho **đúng transaction**. |
-| **Push chỉ được gửi** | Gateway báo delivered nhưng chưa có phản hồi thiết bị. | Transaction vẫn **PENDING**, không cấp phiên. |
-| **Sai thiết bị** | Phản hồi dùng credential không thuộc tài khoản. | Từ chối. |
-| **Thiết bị bị thu hồi** | Chữ ký từ credential đã revoked. | Từ chối dù bằng chứng có thể kiểm tra mật mã. |
-| **Sai number matching** | Số đối chiếu không thuộc transaction. | Không phê duyệt; xử lý theo chính sách giới hạn thử. |
-| **Replay** | Gửi lại bằng chứng đã được chấp nhận. | Từ chối lần sau; không tạo thêm phiên. |
-| **Yêu cầu hết hạn** | Approve đến sau TTL. | Từ chối, không tự khôi phục request cũ. |
-| **Đăng nhập bị hủy** | Người dùng hủy ở trình duyệt trước khi approve. | Không cho phản hồi đến muộn hoàn tất login. |
-| **Hai phản hồi đồng thời** | Hai thiết bị/instance xử lý một transaction. | Tối đa một chuyển trạng thái thành công. |
-| **Push bị gửi trùng** | Gateway gửi cùng thông báo nhiều lần. | Một transaction duy nhất, không có nhiều cơ hội cấp phiên. |
-| **Người dùng chọn Deny** | Có phản hồi từ chối hợp lệ. | Transaction không thể được phê duyệt lại bằng response cũ. |
-| **Push bombing** | Nhiều request trong khoảng ngắn. | Rate limit/cảnh báo, không làm phiền người dùng vô hạn. |
-| **Thay/cài lại ứng dụng** | Delivery token đổi hoặc credential không còn. | Không tự tin rằng đó là thiết bị đã ràng buộc; cần xác minh/đăng ký lại phù hợp. |
-| **Lộ push delivery token** | Có thể gửi thông báo nhưng không giữ khóa authenticator. | Không được giả mạo được approval hợp lệ chỉ bằng token. |
-| **Recovery không đủ quyền** | Kẻ chỉ biết mật khẩu cố thêm authenticator mới. | Bị chặn bởi chính sách step-up/recovery. |
-| **Đăng nhập từ phiên khác** | Phản hồi của transaction A được gửi cho B. | Từ chối vì sai challenge/transaction binding. |
-| **Thao tác nhạy cảm bị đổi sau approval** | Đích giao dịch thay đổi giữa yêu cầu và lúc áp dụng. | Phê duyệt cũ không có hiệu lực cho dữ liệu mới. |
-| **Kênh push offline** | Thiết bị không nhận thông báo. | Có retry/fallback được kiểm soát, không tự bỏ qua MFA. |
+| Scenario | Test condition | Expectation |
+|---|---|---|
+| **Valid flow** | Primary passed, registered device receives push, user approves right request. | Verifier validates proof and issues result for **exact transaction**. |
+| **Push only sent** | Gateway reports delivered but no device response yet. | Transaction stays **PENDING**, no session issued. |
+| **Wrong device** | Response uses credential not belonging to account. | Rejected. |
+| **Revoked device** | Signature from a revoked credential. | Rejected even if proof verifies cryptographically. |
+| **Wrong number matching** | Matching number does not belong to transaction. | Not approved; handled per attempt-limit policy. |
+| **Replay** | Resubmits already accepted proof. | Rejected on retry; no extra session created. |
+| **Expired request** | Approval arrives after TTL. | Rejected; old request not revived. |
+| **Cancelled login** | User cancels in browser before approving. | Late response must not complete login. |
+| **Two concurrent responses** | Two devices/instances process one transaction. | At most one state transition succeeds. |
+| **Duplicate push delivery** | Gateway delivers the same notification multiple times. | Single transaction, no multiple opportunities to issue sessions. |
+| **User selects Deny** | Valid denial response received. | Transaction cannot be re-approved using old response. |
+| **Push bombing** | Many requests in a short span. | Rate-limited/alerted; user not harassed indefinitely. |
+| **App replaced/reinstalled** | Delivery token changes or credential is gone. | Do not assume it is the bound device; require appropriate re-verification/re-enrollment. |
+| **Push delivery token leaked** | Can send notifications but lacks authenticator key. | Must not forge valid approval using token alone. |
+| **Insufficient recovery privilege** | Someone knowing only password tries adding a new authenticator. | Blocked by step-up/recovery policy. |
+| **Cross-session response** | Response from transaction A sent for B. | Rejected due to challenge/transaction binding mismatch. |
+| **Sensitive action altered after approval** | Transaction target changes between request and execution. | Prior approval invalid for new data. |
+| **Push channel offline** | Device does not receive notifications. | Controlled retry/fallback available without bypassing MFA. |
 
-**Cách thử:** dùng tài khoản, thiết bị và hệ thống **staging** thuộc quyền kiểm thử. Không dùng thông tin đăng nhập thật của người khác, không tạo spam push cho tài khoản người dùng ngoài phạm vi được cho phép.
+**How to test:** use **staging** accounts, devices, and systems within authorized testing scope. Do not use others' real credentials or spam push notifications to unauthorized user accounts.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and operations checklist
 
-- [ ] Phân biệt rõ **push delivery** với **bằng chứng phê duyệt từ authenticator**.
-- [ ] Không dùng push token, device ID hoặc trusted-device cookie làm bằng chứng sở hữu duy nhất.
-- [ ] Enrollment gắn credential **riêng cho từng authenticator** với tài khoản sau xác thực lại/step-up thích hợp.
-- [ ] Credential và khóa được bảo vệ trong suốt vòng đời; registry hỗ trợ active/revoked.
-- [ ] Challenge/transaction có ID, nonce, thời hạn, account binding và hành động cần xác nhận.
-- [ ] Verifier chỉ chấp nhận phản hồi đã kiểm tra thiết bị, đúng transaction và chính sách.
-- [ ] Sử dụng number matching hoặc cách thể hiện ý định người dùng rõ ràng, biết **giới hạn chống phishing** của nó.
-- [ ] Hiển thị tên dịch vụ, hành động, thời điểm và ngữ cảnh đáng tin cậy cho người dùng.
-- [ ] Không phê duyệt âm thầm chỉ vì push đã đến; xem xét local user verification cho hoạt động nhạy cảm.
-- [ ] Mọi request chỉ được tiêu thụ một lần, cập nhật trạng thái nguyên tử khi có retry/đồng thời.
-- [ ] Hủy, hết hạn và từ chối đều không để lại quyền đăng nhập ngoài ý định.
-- [ ] Có rate limit cho push bombing, chính sách xử lý Deny/Not me và cảnh báo bất thường.
-- [ ] Có quy trình thay/mất/thu hồi thiết bị, recovery không yếu hơn yêu cầu bảo mật tài khoản.
-- [ ] Kết quả MFA tới RP phải đi qua giao thức đáng tin cậy, gắn đúng phiên; RP kiểm tra authorization riêng.
-- [ ] Giao dịch nhạy cảm dùng step-up và transaction binding thay vì dùng lại push xác thực cũ.
-- [ ] Các logs không chứa secret, dữ liệu sinh trắc thô hoặc token phiên; có giới hạn quyền xem và thời gian lưu.
-- [ ] Đã kiểm thử replay, race, sai thiết bị, sai transaction, push đến muộn, recovery bypass và thiết bị bị revoke.
-- [ ] Các nhóm rủi ro cao được đánh giá nhu cầu **phishing-resistant MFA** như WebAuthn/FIDO2.
+- [ ] Clearly distinguish **push delivery** from **authenticator approval proof**.
+- [ ] Do not use push tokens, device IDs, or trusted-device cookies as sole proof of possession.
+- [ ] Enrollment binds a **distinct credential per authenticator** to the account after appropriate re-auth/step-up.
+- [ ] Credentials and keys are protected throughout their lifecycle; registry supports active/revoked states.
+- [ ] Challenges/transactions include ID, nonce, expiration, account binding, and action to confirm.
+- [ ] Verifier accepts only responses verified against the device, exact transaction, and policy.
+- [ ] Use number matching or clear user-intent mechanisms while understanding their **phishing-resistance limits**.
+- [ ] Display trusted service name, action, timestamp, and context to the user.
+- [ ] Do not silently approve merely because a push arrived; consider local user verification for sensitive operations.
+- [ ] Every request is consumed only once, with atomic state transitions under retries/concurrency.
+- [ ] Cancellation, expiration, and denial never leave unintended sign-in access.
+- [ ] Enforce rate limits against push bombing, Deny/Not me workflows, and anomaly alerts.
+- [ ] Have processes for device change/loss/revocation, with recovery no weaker than account security requirements.
+- [ ] MFA results to the RP travel over trusted protocols bound to the right session; RP checks authorization separately.
+- [ ] Sensitive transactions use step-up and transaction binding rather than reusing stale authentication pushes.
+- [ ] Logs contain no secrets, raw biometrics, or session tokens; restrict viewer access and retention.
+- [ ] Test replay, race conditions, wrong device, wrong transaction, late pushes, recovery bypass, and revoked devices.
+- [ ] Evaluate high-risk groups for **phishing-resistant MFA** such as WebAuthn/FIDO2.
 
-**Kết luận:** Push approval chỉ an toàn khi một **yêu cầu xác thực có giới hạn** được gắn với **thiết bị/authenticator đã đăng ký**, và verifier kiểm chứng được **bằng chứng phản hồi cho đúng tài khoản, đúng giao dịch, đúng thời điểm**. Push delivery token chỉ giúp chuyển thông báo; nó không phải yếu tố xác thực. Number matching và ngữ cảnh giúp giảm phê duyệt nhầm, nhưng không loại bỏ phishing hoặc chiếm phiên. Hệ thống cần kết hợp đăng ký thiết bị an toàn, chứng minh sở hữu credential, kiểm soát ý định người dùng, chống replay, giới hạn lạm dụng và recovery chặt chẽ.
+**Conclusion:** Push approval is only secure when a **time-bounded authentication request** is tied to a **registered device/authenticator**, and the verifier validates **response proof for the right account, right transaction, and right time**. A push delivery token only transports notifications; it is not an authentication factor. Number matching and context help reduce accidental approvals, but do not eliminate phishing or session hijacking. Systems must combine secure device enrollment, credential possession proof, user-intent controls, anti-replay, abuse limits, and strict recovery.
 
-### Tài liệu tham khảo
+### References
 
 - [NIST SP 800-63B — Authentication and Authenticator Management (out-of-band authentication)](https://pages.nist.gov/800-63-4/sp800-63b.html)
 - [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html)

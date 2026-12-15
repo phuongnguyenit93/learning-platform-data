@@ -1,8 +1,8 @@
-# Không tự thiết kế crypto protocol
+# Never roll your own crypto protocol
 
-Một thuật toán mật mã tốt **không tự tạo nên một giao thức bảo mật tốt**. Ứng dụng có thể dùng AES-256, SHA-256, RSA-3072 hoặc Ed25519 đúng cú pháp, nhưng vẫn để lộ dữ liệu, cho phép giả mạo danh tính hoặc phát lại token nếu **ghép các bước sai**, dùng lại nonce, thiếu ràng buộc danh tính/ngữ cảnh, xử lý lỗi khác nhau hoặc cho bên chưa đáng tin điều khiển thuật toán xác minh.
+A sound cryptographic algorithm **does not by itself make a sound security protocol**. An application can use AES-256, SHA-256, RSA-3072, or Ed25519 syntactically correctly and still leak data, allow identity impersonation, or suffer token replay if it **combines steps wrongly**, reuses nonces, omits identity/context bindings, exposes differing error responses, or lets an untrusted party dictate verification algorithms.
 
-Ví dụ một nhóm phát minh cơ chế đăng nhập:
+Suppose a team invents a login mechanism:
 
 ```text
 Client:
@@ -13,9 +13,9 @@ API:
   if expiresAt > now and hash matches -> "authenticated"
 ```
 
-Nhìn bề ngoài, hệ thống có một “secret”, một “hash” và thời hạn. Nhưng đây **không phải giao thức OAuth/OIDC/JWT được chuẩn hóa**, không nêu rõ thuật toán MAC, cách encode dữ liệu, ngăn cách các trường, audience, issuer, chống replay, key rotation, quản lý session, mục đích token hoặc cách thu hồi. Cơ chế còn có thể mắc lỗi **ambiguous serialization**, dùng sai hàm băm để xác thực hoặc bị tái sử dụng token ở API không intended. **Không nên triển khai** cách này làm hệ thống authentication.
+On the surface, the system has a "secret", a "hash", and an expiration timestamp. Yet this is **not a standardized OAuth/OIDC/JWT protocol**—it fails to define a proper MAC algorithm, canonical encoding, field separation, audience, issuer, replay protection, key rotation, session management, token purpose, or revocation. It may also suffer from **ambiguous serialization**, misusing a plain hash for authentication, or accepting tokens across unintended APIs. Such a scheme **must not be deployed** as an authentication system.
 
-Một thiết kế an toàn hơn là dùng **giao thức được chuẩn hóa, đã được phân tích công khai**, kết hợp **thư viện đáng tin và cấu hình bắt buộc rõ ràng**:
+A far safer design relies on **publicly analyzed, standardized protocols**, paired with **trusted libraries and explicit mandatory configuration**:
 
 ```text
 Browser / Native App                  Authorization Server
@@ -41,76 +41,76 @@ Browser / Native App                  Authorization Server
         +-- reject invalid/revoked/replayed credentials
 ```
 
-Ngay cả khi dùng OAuth 2.0/OIDC đúng flow, ứng dụng vẫn phải đặt **trust boundaries, chính sách thuật toán, issuer/audience và quản lý token** phù hợp. **“Không tự thiết kế crypto protocol” không có nghĩa chỉ cần cài một thư viện và mọi lỗi bảo mật biến mất**. Ý nghĩa là không phát minh cấu trúc mã hóa, trao đổi khóa, thuật toán xác thực, format token hoặc trình tự thông điệp mới chỉ để tiết kiệm công; thay vào đó **tái sử dụng chuẩn + implementation được kiểm thử, rồi cấu hình và thẩm định những điểm lựa chọn của ứng dụng**.
+Even when following OAuth 2.0/OIDC properly, applications still must establish sound **trust boundaries, algorithm policies, issuer/audience checks, and token management**. **"Never roll your own crypto protocol" does not mean merely installing a library makes every vulnerability vanish**. It means never inventing custom encryption structures, key exchanges, authentication algorithms, token formats, or message sequences just to save effort; instead, **reuse standards plus vetted implementations, then configure and verify application-level decisions carefully**.
 
-Bài này thuộc chương **Cryptography** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Phạm vi module gồm mô hình tin cậy và vòng đời JWT/opaque token, access token/refresh token trong authentication, authorization, OAuth 2.0/OIDC; phát hành, xác minh claims/scope/audience, lưu trữ, thu hồi và chống token bị đánh cắp/phát lại. Trọng tâm là nguyên tắc **“Không tự thiết kế crypto protocol”** trong toàn bộ hành trình phát hành và sử dụng token bảo mật.
+This lesson belongs to the **Cryptography** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Module scope covers trust models and lifecycles of JWT/opaque tokens and access/refresh tokens across authentication, authorization, and OAuth 2.0/OIDC; issuance, claim/scope/audience verification, storage, revocation, and preventing token theft or replay. The core theme is **"Never roll your own crypto protocol"** across the entire lifecycle of issuing and using security tokens.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **cryptographic primitive**, **cryptographic construction**, **protocol** và **security application profile**.
-2. Giải thích vì sao dùng thuật toán mạnh chưa đủ để đảm bảo **confidentiality, integrity, authenticity, freshness, authorization và replay resistance**.
-3. Mô tả **threat model** của hệ thống token: attacker trên mạng, client độc hại, token theft, compromised RS, compromised keys và lỗi cấu hình.
-4. Nhận diện anti-pattern: tự ghép `hash + secret`, mã hóa không xác thực, tự tạo JWT, tự viết OAuth callback, algorithm confusion, signature stripping và token substitution.
-5. Chọn **TLS 1.3, OAuth 2.0 Authorization Code + PKCE, OpenID Connect, JOSE/JWT, JWE, mTLS/DPoP** đúng mục đích thay cho giao thức tự chế.
-6. Phân biệt **mã hóa** với **ký/MAC** và **chứng minh danh tính/ủy quyền**; kiểm ranh giới JWS/JWE và JWT/opaque.
-7. Thiết kế **message binding** đúng client, issuer, audience, session, nonce, state, code verifier, key, endpoint và phương thức HTTP.
-8. Biết vì sao **canonicalization, encoding, nonce reuse, downgrade, error oracle, side channel** dễ phá hỏng giao thức.
-9. Triển khai Java/Spring dùng **framework và provider tin cậy** thay tự xây token protocol; viết kiểm thử bảo mật có cả negative paths.
-10. Xác định lúc nào cần **security review, protocol expert, interoperability testing** và cách migrate giao thức legacy an toàn.
+1. Distinguish **cryptographic primitives**, **cryptographic constructions**, **protocols**, and **security application profiles**.
+2. Explain why strong algorithms alone cannot guarantee **confidentiality, integrity, authenticity, freshness, authorization, and replay resistance**.
+3. Describe the **threat model** of a token system: network attackers, malicious clients, token theft, compromised RSs, compromised keys, and misconfigurations.
+4. Spot anti-patterns: custom `hash + secret` concatenation, unauthenticated encryption, DIY JWTs, custom OAuth callbacks, algorithm confusion, signature stripping, and token substitution.
+5. Choose **TLS 1.3, OAuth 2.0 Authorization Code + PKCE, OpenID Connect, JOSE/JWT, JWE, mTLS/DPoP** for their intended roles instead of bespoke protocols.
+6. Separate **encryption** from **signing/MAC** and **authentication/authorization**; enforce JWS/JWE and JWT/opaque boundaries.
+7. Design **message bindings** tying client, issuer, audience, session, nonce, state, code verifier, key, endpoint, and HTTP method.
+8. Understand how **canonicalization, encoding, nonce reuse, downgrades, error oracles, and side channels** break protocols.
+9. Implement Java/Spring using **trusted frameworks and providers** instead of building custom token protocols; write security tests covering negative paths.
+10. Know when to require **security review, protocol specialists, and interoperability testing**, and how to migrate legacy protocols safely.
 
-## 2. Primitive, construction, protocol và profile là bốn tầng khác nhau
+## 2. Primitives, constructions, protocols, and profiles are four separate tiers
 
-| Tầng | Ví dụ | Nhiệm vụ | Không tự đảm bảo |
+| Tier | Examples | Responsibility | Does not guarantee on its own |
 | --- | --- | --- | --- |
-| **Primitive** | AES block cipher, SHA-256, RSA, elliptic-curve operations | Phép toán mật mã cơ sở | Định dạng message, nonces, handshake, identity |
-| **Construction / mode** | AES-GCM, HMAC-SHA256, HKDF, RSA-PSS | Dùng primitive để đạt tính chất như AEAD, MAC, KDF, signature | Ai có quyền dùng, chống replay ở giao thức |
-| **Protocol** | TLS 1.3, OAuth 2.0 Authorization Code + PKCE, OIDC, mTLS | Quy tắc thông điệp, vai trò, thứ tự và binding | Mọi business permission hoặc policy vận hành |
-| **Application profile** | OIDC client registration, JWT access-token profile RFC 9068, DPoP profile | Ràng buộc thuật toán/claims/endpoint/use case | Không tự bảo vệ app XSS, log leak hoặc resource authorization |
+| **Primitive** | AES block cipher, SHA-256, RSA, elliptic-curve operations | Base cryptographic math | Message formatting, nonces, handshakes, identities |
+| **Construction / mode** | AES-GCM, HMAC-SHA256, HKDF, RSA-PSS | Combines primitives for AEAD, MAC, KDF, signatures | Who holds rights, protocol replay resistance |
+| **Protocol** | TLS 1.3, OAuth 2.0 Authorization Code + PKCE, OIDC, mTLS | Message rules, roles, ordering, and bindings | Application business permissions or ops policies |
+| **Application profile** | OIDC client registration, RFC 9068 JWT access-token profile, DPoP profile | Constrains algorithms, claims, endpoints, and use cases | Does not prevent XSS, log leaks, or broken object authorization |
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three distinct questions
 
-1. **Primitive/construction có an toàn trong điều kiện sử dụng không?** Ví dụ AES-GCM có nonce không bị trùng theo cùng key?
-2. **Protocol có cung cấp bảo đảm mong muốn không?** Ví dụ một request có được ràng buộc với đúng session, client, nonce và audience, hay thông điệp hợp lệ ở session A bị dùng tại session B?
-3. **Ứng dụng có thực thi policy đúng không?** Ví dụ access token có scope `orders:read` nhưng API bỏ kiểm tenant và trả orders của người khác.
+1. **Are the primitive and construction safe under usage constraints?** For example, does AES-GCM avoid nonce reuse under the same key?
+2. **Does the protocol uphold the intended security properties?** For example, is a request bound to the right session, client, nonce, and audience, or can a valid message from session A be accepted in session B?
+3. **Does the application enforce authorization policy properly?** For example, an access token carries `scope=orders:read`, yet the API skips tenant validation and returns another tenant's orders.
 
-Thất bại ở bất cứ tầng nào cũng có thể gây vi phạm. Không thể nói “đã dùng AES-256 nên giao thức đăng nhập an toàn”.
+A failure at any tier breaks security. You can never declare "we used AES-256 so the login protocol is secure."
 
-### 2.2. Security properties cần định nghĩa chính xác
+### 2.2. Security properties to define precisely
 
-| Thuộc tính | Câu hỏi kiểm chứng |
+| Property | Verification question |
 | --- | --- |
-| **Confidentiality** | Bên không có key có đọc nội dung không? |
-| **Integrity** | Dữ liệu bị thay đổi có bị phát hiện không? |
-| **Message authentication** | Thông điệp có thực sự do bên nắm key/identity mong đợi tạo không? |
-| **Entity authentication** | Bên đối thoại có được xác thực là client, server hoặc end user đúng không? |
-| **Freshness** | Thông điệp thuộc transaction/thời điểm hiện tại hay bản cũ? |
-| **Replay resistance** | Bản sao hợp lệ từ trước có thể được dùng lại trái phép không? |
-| **Key confirmation / binding** | Đúng khóa, đúng đối tác và đúng session đã được thỏa thuận chưa? |
-| **Authorization** | Subject/client có được làm hành động này trên resource này không? |
-| **Revocability** | Sau sự kiện thu hồi, token còn được RS chấp nhận bao lâu? |
-| **Downgrade resistance** | Attacker có làm hai bên chuyển sang thuật toán/profile yếu hơn không? |
+| **Confidentiality** | Can a party lacking the key read the contents? |
+| **Integrity** | Are data modifications detected reliably? |
+| **Message authentication** | Was the message truly produced by a party holding the expected key/identity? |
+| **Entity authentication** | Was the peer genuinely authenticated as the expected client, server, or end user? |
+| **Freshness** | Does the message belong to the current transaction/time rather than an old copy? |
+| **Replay resistance** | Can a previously captured valid copy be reused without authorization? |
+| **Key confirmation / binding** | Were the right key, peer, and session agreed upon? |
+| **Authorization** | Is this subject/client permitted to perform this action on this resource? |
+| **Revocability** | Once revoked, how long can a token still pass RS checks? |
+| **Downgrade resistance** | Can an attacker force peers onto weaker algorithms or profiles? |
 
-Một **digital signature** có thể kiểm message authenticity với đúng key, nhưng **không tự ngăn phát lại**: chữ ký của một request cũ vẫn đúng khi attacker gửi lại nguyên byte. **TLS** có thể bảo vệ đường truyền nhưng **không tự kiểm client được truy cập order nào**. **OAuth consent** có thể cấp scope nhưng **không biến bearer token thành sender-constrained**.
+A **digital signature** verifies message authenticity under a key, yet **does not stop replay**: a past request's signature remains valid when re-sent byte-for-byte. **TLS** protects transport yet **cannot determine which orders a client may read**. **OAuth consent** grants scopes yet **does not turn a bearer token into a sender-constrained credential**.
 
-## 3. Vì sao tự thiết kế giao thức có chi phí bảo mật khó thấy?
+## 3. Why DIY protocol design carries hidden security costs
 
-Giao thức mật mã phải an toàn trước **đối thủ chủ động**, không chỉ trong thử nghiệm "client và server đều hành xử đúng". Người tấn công có thể:
+Cryptographic protocols must hold against **active adversaries**, not merely pass tests where "both client and server behave nicely." Attackers will:
 
-- Gửi message sai định dạng/khác thứ tự, trùng lặp field hoặc message quá lớn.
-- Quan sát/copy thông điệp hợp lệ rồi **replay** hoặc trộn từ nhiều sessions.
-- Thay `client_id`, `redirect_uri`, `aud`, `alg`, `kid`, `scope` hoặc URL để tìm đường binding yếu.
-- Đưa hệ thống vào **outage, retry, race condition** hay trạng thái handshake chưa hoàn tất.
-- Tấn công parser, timing/error behavior, encoding Unicode/URL/JSON/JWT.
-- Xâm nhập một thành phần như browser/RS/client nhưng **chưa** có private key của AS.
-- Tận dụng thuật toán cũ trong hỗn hợp key rotation/migration.
+- Submit malformed, out-of-order, duplicate-field, or oversized messages.
+- Observe and copy valid messages to **replay** or mix across concurrent sessions.
+- Mutate `client_id`, `redirect_uri`, `aud`, `alg`, `kid`, `scope`, or URLs to find weak bindings.
+- Push systems into **outages, retries, race conditions**, or half-finished handshakes.
+- Exploit parsers, timing/error oracles, and Unicode/URL/JSON/JWT encodings.
+- Compromise one component like a browser, RS, or client **without** holding the AS private key.
+- Abuse legacy algorithms kept alive during key rotation or migration.
 
-Nếu một giao thức mới chỉ được kiểm bằng kịch bản happy path, lỗi thường nằm ở **trình tự**, **ràng buộc**, **trạng thái giữa các bước** và **negative paths** hơn là phép toán mã hóa.
+When a newly invented protocol is tested only on happy paths, bugs hide inside **sequencing**, **missing bindings**, **cross-step state**, and **negative paths** rather than raw cipher math.
 
-### 3.1. “Tự viết crypto” và “tự ghép crypto” đều có rủi ro
+### 3.1. Both "rolling your own crypto" and "rolling your own crypto protocol" carry high risk
 
-Hai sai lầm:
+Two common mistakes:
 
 ```text
 DIY primitive:
@@ -122,11 +122,11 @@ DIY protocol:
   packet order, token grant rules and replay semantics.
 ```
 
-**Cả hai đều cần tránh** trong sản phẩm thông thường. Với giao thức thực sự mới (nghiên cứu/chuyên dụng), quy trình phải có security architecture, formal/informal cryptanalysis, peer review, test vectors, independent audit và tiêu chí triển khai/migration; **không phải bài tập CRUD với deadline gấp**.
+**Avoid both** in standard engineering projects. Truly novel protocols (research or specialized domains) demand formal security architecture, formal/informal cryptanalysis, peer review, test vectors, independent audits, and strict migration criteria—**never a hurried CRUD sprint task**.
 
-### 3.2. Đúng mỗi thành phần nhưng sai khi ghép
+### 3.2. Sound parts assembled wrongly
 
-Giả sử API dùng:
+Suppose an API does:
 
 ```text
 1) Encrypt userId with AES-CBC.
@@ -135,15 +135,15 @@ Giả sử API dùng:
 4) Server decrypts and trusts userId.
 ```
 
-Điểm sai: **AES-CBC encryption không tự xác thực ciphertext**, không có issuer/audience/expiry/scope, không chống replay, không có grant/revocation semantics. Dù AES nguyên thủy không bị phá, **cấu trúc token có thể không đáp ứng authentication**.
+Flaws: **AES-CBC encryption provides no ciphertext authentication**, no issuer/audience/expiry/scope, no anti-replay, and no grant/revocation semantics. Even though raw AES is unbroken, **this token design fails basic authentication requirements**.
 
-Tương tự, dùng một API RSA ký đúng mà không kiểm algorithm/type hoặc trust anchor vẫn có thể chấp nhận JWT giả từ key lạ. **Khóa mạnh không sửa giao thức sai**.
+Likewise, signing properly with an RSA API while ignoring algorithm/type or trust anchors still lets attackers submit forged JWTs signed by rogue keys. **Strong keys cannot rescue a broken protocol.**
 
-## 4. Bắt đầu bằng threat model trước khi chọn công nghệ
+## 4. Start from a threat model before picking technologies
 
-Không thể đánh giá giao thức chỉ bằng danh sách thuật toán. Trước tiên xác định **ai tin ai, tài sản nào cần bảo vệ và attacker kiểm soát gì**.
+You cannot evaluate a protocol from an algorithm list alone. First establish **who trusts whom, what assets need protection, and what the attacker controls**.
 
-### 4.1. Ví dụ: hệ thống gọi API bằng access token
+### 4.1. Example: API calls authenticated with an access token
 
 ```mermaid
 flowchart LR
@@ -159,115 +159,115 @@ flowchart LR
 **Trust boundaries:**
 
 1. **User-agent ↔ AS:** user authentication, login UX, state/nonce/PKCE, redirect URI.
-2. **Client ↔ token endpoint:** TLS, authorization code one-time, PKCE verifier, client authentication nếu có.
-3. **Client ↔ RS:** token transport, audience/scope, session, bearer theft/sender proof.
+2. **Client ↔ token endpoint:** TLS, single-use authorization code, PKCE verifier, client authentication when confidential.
+3. **Client ↔ RS:** token transport, audience/scope, session, bearer theft / sender proof.
 4. **RS ↔ AS/JWKS/introspection:** issuer trust, key validation, token active state.
 5. **RS ↔ data:** tenant, ownership, object-level authorization.
-6. **Services ↔ logs/telemetry:** credentials/PII không được lộ qua debugging.
+6. **Services ↔ logs/telemetry:** prevent credential and PII exposure during debugging.
 
-### 4.2. Một số giả định cần ghi rõ
+### 4.2. Explicitly document assumptions
 
-| Giả định | Nếu sai thì sao? |
+| Assumption | Consequence if violated |
 | --- | --- |
-| AS private signing key không bị lộ | Attacker có thể forge tokens dưới public key đã tin |
-| Client giữ PKCE verifier đúng transaction | Authorization code bị chặn có thể bị đổi trái phép nếu thiếu PKCE |
-| RS chỉ tin public key của issuer đã cấu hình | Attacker có thể tráo JWKS/key và ký token giả |
-| Token audience được kiểm | Token của API A có thể được dùng tại API B |
-| User consent/step-up đã hoàn tất trước issuance | Token có thể cấp trước khi authentication/authorization đạt |
-| RS không log raw bearer token | Token bị sao chép có thể replay ngoài kênh hợp lệ |
-| Kết quả active/revoked đủ mới | Token bị thu hồi vẫn được chấp nhận do cache |
+| AS private signing key remains secret | Attacker can forge tokens trusted under its public key |
+| Client ties PKCE verifier to exact transaction | Intercepted authorization codes can be exchanged without PKCE |
+| RS trusts only configured issuer's public keys | Attacker swaps JWKS/keys to forge accepted tokens |
+| Token audience is enforced | Tokens for API A get accepted at API B |
+| User consent/step-up finishes before issuance | Tokens issue prior to completed auth/authz gates |
+| RS never logs raw bearer tokens | Leaked tokens replay outside legitimate channels |
+| Active/revoked state stays fresh enough | Revoked tokens remain accepted due to stale cache |
 
-### 4.3. Đừng chọn “bí mật là internal network”
+### 4.3. Never bet security on "internal network secrecy"
 
-Một protocol tự chế thường giả định các service đều tin nhau vì nằm trong VPC. Nhưng SSRF, compromised service, leaked credential, CI access, lateral movement hoặc cấu hình proxy sai có thể làm biến mất giả định đó. **Phân đoạn mạng giúp giảm rủi ro nhưng không thay entity authentication, TLS, audience và authorization**.
+Custom protocols often assume services trust each other simply by sharing a VPC. SSRF, a compromised service, leaked credentials, CI access, lateral movement, or proxy misconfiguration quickly breaks that assumption. **Network segmentation lowers blast radius, never replacing entity authentication, TLS, audience checks, or authorization**.
 
-## 5. Ưu tiên giao thức/profile được chuẩn hóa và bảo trì
+## 5. Prefer standardized, actively maintained protocols and profiles
 
-Khi có nhu cầu cụ thể, lựa chọn đầu tiên nên là **một chuẩn phù hợp đã được review công khai**, không tự viết một “mini OAuth” hoặc “TLS lite”.
+Whenever a concrete security need arises, reach first for a **publicly reviewed matching standard**, never a homebrew "mini OAuth" or "TLS lite".
 
-| Mục đích | Lựa chọn thích hợp | Tránh tự chế |
+| Purpose | Sound standard choice | Avoid homebrewing |
 | --- | --- | --- |
-| Bảo vệ giao tiếp mạng client/server | **TLS 1.3** hoặc cấu hình TLS phù hợp chính sách | XOR/AES+JSON tự tạo trên HTTP |
-| Đăng nhập user bên ngoài qua OP | **OIDC Authorization Code + PKCE**, client library tin cậy | Login bằng chuỗi email/hash trong query |
-| Ủy quyền API delegated user | **OAuth 2.0** và security profile hiện hành | Tự nhét `role=admin` vào token chưa verify |
-| Xác thực service-to-service | OAuth Client Credentials/mTLS/workload identity theo architecture | Shared “internal” password truyền trong header tự đặt |
-| JWT signature/interoperability | **JWS/JWT theo JOSE**, RFC 8725, library tin cậy | JSON + SHA-256 + Base64 “ký tay” |
-| JWT claims bí mật | **JWE** khi profile cần, hoặc tránh đặt secret/PII trong JWT | AES-CBC ciphertext dùng trực tiếp làm identity proof |
-| Server hỏi token còn active | **RFC 7662 introspection** | Cache boolean `tokenExists=true` không có revoke model |
-| Thu hồi token | **RFC 7009**, grant/token family policy | Xóa cookie frontend rồi gọi là token revoked |
-| Ràng buộc token với bên giữ khóa | **mTLS-bound tokens / DPoP (RFC 8705/9449)** | Tự ký header `Device-ID` bằng string đoán được |
-| Derive independent subkeys | **HKDF (RFC 5869)**/vetted KDF khi đúng use case | `SHA256(master + purpose)` tự phát minh |
-| Mã hóa dữ liệu ở tầng ứng dụng | **AEAD (AES-GCM/ChaCha20-Poly1305)** qua managed crypto SDK | AES-ECB/CBC không MAC, IV reuse |
-| Lưu mật khẩu | **Argon2id hoặc PBKDF2/bcrypt/scrypt theo chính sách** | SHA-256(password) không salt rồi dùng như credential |
+| Protecting client/server network traffic | **TLS 1.3** or policy-compliant TLS config | Custom XOR/AES+JSON over raw HTTP |
+| External user login via OP | **OIDC Authorization Code + PKCE** with trusted client library | Email/hash strings passed in query parameters |
+| Delegated API user authorization | **OAuth 2.0** under current security BCPs | Packing unverified `role=admin` inside tokens |
+| Service-to-service authentication | OAuth Client Credentials / mTLS / workload identity per architecture | Shared "internal" password in a custom header |
+| JWT signatures / interoperability | **JWS/JWT per JOSE**, RFC 8725, vetted libraries | Hand-rolled JSON + SHA-256 + Base64 "signatures" |
+| Confidential JWT claims | **JWE** when profiled, or omit secrets/PII from JWTs | Raw AES-CBC ciphertext treated as identity proof |
+| Checking token active status | **RFC 7662 introspection** | Caching boolean `tokenExists=true` with no revocation model |
+| Revoking tokens | **RFC 7009** + grant/token-family policies | Deleting a frontend cookie and calling it revoked |
+| Binding tokens to key holders | **mTLS-bound tokens / DPoP (RFC 8705/9449)** | Signing a custom `Device-ID` header with a guessable string |
+| Deriving independent subkeys | **HKDF (RFC 5869)** / vetted KDFs where fitting | Ad-hoc `SHA256(master + purpose)` concatenation |
+| Application-layer data encryption | **AEAD (AES-GCM / ChaCha20-Poly1305)** via managed crypto SDKs | Unauthenticated AES-ECB/CBC or reused IVs |
+| Password storage | **Argon2id or PBKDF2/bcrypt/scrypt per policy** | Unsalted `SHA-256(password)` used like credentials |
 
-**“Chuẩn” không đồng nghĩa luôn chọn theo thói quen**: TLS 1.3, OAuth 2.0 và OIDC giải quyết mục tiêu khác nhau; không triển khai tất cả nếu không cần. Một hệ thống service-only có thể dùng mTLS/workload identity và OAuth Client Credentials **mà không có OIDC end-user login**.
+**"Standard" does not mean turning everything on out of habit**: TLS 1.3, OAuth 2.0, and OIDC solve different problems; skip components you do not need. A pure service-to-service system may use mTLS/workload identity and OAuth Client Credentials **without any OIDC end-user login**.
 
-### 5.1. Chuẩn cũng có version và profile
+### 5.1. Standards also carry versions and profiles
 
-Ví dụ:
+For example:
 
-- OAuth 2.0 có nhiều grant types; **Implicit Flow** hoặc Resource Owner Password Credentials không phải lựa chọn mới mặc định cho ứng dụng hiện đại.
-- PKCE dùng `S256` theo best practice; không coi việc client tự gửi `code_verifier` trong HTTP header tùy ý là PKCE.
-- JOSE/JWT có nhiều thuật toán/serializations; **RFC 8725** hướng dẫn validation, algorithm policy, cross-JWT confusion.
-- TLS phải được cấu hình trust/cipher/hostname validation phù hợp; bật HTTPS nhưng tắt certificate validation là sai.
-- JWE hỗ trợ nhiều key management/content encryption algorithms; không bật mọi lựa chọn legacy chỉ để “compatible”.
+- OAuth 2.0 defines multiple grant types; **Implicit Flow** and Resource Owner Password Credentials are no longer default choices for modern applications.
+- PKCE requires `S256` per best practice; sending a custom `code_verifier` header in your own API is not PKCE.
+- JOSE/JWT supports numerous algorithms and serializations; **RFC 8725** governs validation, algorithm policy, and cross-JWT confusion.
+- TLS requires strict trust anchors, cipher policies, and hostname verification; enabling HTTPS while disabling certificate verification breaks security.
+- JWE lists many key-management and content-encryption algorithms; never enable legacy options solely for "compatibility".
 
-Ưu tiên **bản chuẩn và implementation được bảo trì, có security advisories và compatibility matrix**, không sao chép đoạn code từ bài viết cũ rồi coi là giao thức cập nhật.
+Prefer **current specs and maintained implementations backed by security advisories and compatibility matrices**, never copying stale blog snippets and treating them as modern protocols.
 
-## 6. Nguy cơ thứ nhất: tự tạo token bằng Base64, hash hoặc encryption
+## 6. Risk #1: building tokens from Base64, plain hashes, or raw encryption
 
-### 6.1. Base64 không có bảo mật
+### 6.1. Base64 provides zero security
 
 ```text
 payload = base64url("{\"sub\":\"user-42\",\"role\":\"admin\"}")
 ```
 
-Bất kỳ ai có token đều có thể đọc và tạo payload mới. **Encoding không phải signing hoặc encryption**. Nếu server tin payload chỉ vì decode hợp lệ, attacker có thể tự ghi role.
+Anyone holding the token can decode and fabricate new payloads. **Encoding is neither signing nor encryption.** Trusting payloads simply because they decode lets attackers rewrite roles freely.
 
-### 6.2. Hash thuần không xác thực nguồn gốc
+### 6.2. Plain hashes cannot authenticate origin
 
 ```text
 token = base64url(payload) + "." + hex(SHA256(payload))
 ```
 
-Vì SHA-256 là hàm công khai, attacker thay payload rồi tính digest mới. **HMAC** có secret mới cung cấp MAC, nhưng tự viết format HMAC token vẫn cần key/serialization/issuer/audience/expiry/replay policy; trong OAuth nên dùng **vetted token service** thay phát minh format.
+Because SHA-256 is public, an attacker modifies the payload and recomputes the hash. **HMAC** uses a secret key to produce a MAC, yet rolling a custom HMAC token still forces you to design keys, serialization, issuer, audience, expiry, and replay policies; in OAuth, use a **vetted token service** instead of inventing formats.
 
-### 6.3. `SHA256(secret || message)` không thay HMAC
+### 6.3. `SHA256(secret || message)` is not HMAC
 
-Một lối tự chế là ghép `secret + message` rồi SHA-256. Cách làm đó **không phải HMAC chuẩn**, và các cấu trúc prefix-MAC dựa trên một số hàm băm Merkle–Damgård có thể gặp vấn đề length-extension nếu dùng sai. **HMAC** được chuẩn hóa để tránh lớp lỗi này; khi cần MAC, dùng HMAC chuẩn qua library và key đủ entropy, không tạo construction tùy ý.
+A frequent shortcut concatenates `secret + message` and takes SHA-256. That is **not standard HMAC**, and naive prefix-MACs built on Merkle–Damgård hashes risk length-extension flaws when misused. **HMAC** was standardized specifically to avoid that flaw class; when a MAC is needed, use library HMAC with high-entropy keys rather than ad-hoc constructions.
 
-### 6.4. Encryption không chứng minh ai cấp token
+### 6.4. Encryption does not prove who issued a token
 
-Mã hóa một chuỗi `user_id` bằng AES rồi gọi đó là “session token” có thể thiếu:
+Encrypting a `user_id` string with AES and calling it a "session token" often lacks:
 
-- **Integrity/authentication** nếu dùng mode không AEAD.
-- **Purpose/audience**: token dành API nào?
-- **Time/TTL**: còn dùng được khi nào?
-- **Anti-replay**: bản cũ bị chặn ra sao?
-- **Revoke**: user logout/revoke rồi RS biết thế nào?
-- **Key rotation**: token cũ giải mã bằng key nào, hết trust lúc nào?
+- **Integrity/authentication** if using non-AEAD modes.
+- **Purpose/audience**: which API may accept it?
+- **Time/TTL**: when does it expire?
+- **Anti-replay**: how are old copies rejected?
+- **Revocation**: how do RSs learn after logout/revocation?
+- **Key rotation**: which key decrypts older tokens, and when does trust end?
 
-Một ứng dụng có thể dùng **opaque high-entropy reference token** được AS phát và quản lý server-side, hoặc chuẩn JWS/JWE/JOSE phù hợp. **Không tự chế ciphertext làm bearer authorization credential**.
+Applications can use **high-entropy opaque reference tokens** issued and tracked server-side by the AS, or proper JOSE JWS/JWE standards. **Never invent raw ciphertexts as bearer authorization credentials.**
 
-### 6.5. JWT có chữ ký chưa đồng nghĩa access token hợp lệ
+### 6.5. A signed JWT does not automatically authorize an API request
 
-Với JWT:
+For a JWT:
 
 ```text
 header.payload.signature
 ```
 
-RS phải kiểm **signature theo thuật toán/key trust được pin**, sau đó kiểm `iss`, `aud`, `exp`/`nbf`, token `typ`/purpose, scope/client/tenant và authorization tài nguyên. Một JWT ký hợp lệ cho `profile-api` **không thể dùng** tại `payments-api` chỉ vì cùng AS.
+An RS must verify the **signature against pinned algorithm/key trust**, then check `iss`, `aud`, `exp`/`nbf`, token `typ`/purpose, scope/client/tenant, and resource authorization. A JWT validly signed for `profile-api` **must not work** at `payments-api` just because both share the AS.
 
-## 7. Nguy cơ thứ hai: tự ghép encryption và authentication
+## 7. Risk #2: hand-rolling encryption and authentication combinations
 
-### 7.1. AES-ECB làm rò cấu trúc
+### 7.1. AES-ECB leaks structure
 
-AES-ECB mã hóa các block giống nhau thành ciphertext blocks giống nhau dưới cùng key, làm lộ pattern. **Không dùng ECB để bảo vệ dữ liệu ứng dụng hoặc làm token format**. Với dữ liệu cần confidentiality + integrity, ưu tiên AEAD chuẩn.
+AES-ECB encrypts identical plaintext blocks into identical ciphertext blocks under the same key, exposing patterns. **Never use ECB for application data or token formats.** When confidentiality and integrity are needed, choose a standard AEAD.
 
-### 7.2. AES-CBC không MAC có thể bị sửa hoặc làm lộ oracle
+### 7.2. Unauthenticated AES-CBC enables tampering and oracles
 
-Encryption **không tự cung cấp integrity**. Nếu một API giải mã AES-CBC rồi trả lỗi khác nhau giữa "padding sai" và "user không tồn tại", attacker có thể tận dụng **error oracle** trong một số mô hình.
+Encryption **does not automatically provide integrity**. If an API decrypts AES-CBC and distinguishes "bad padding" from "unknown user" errors, attackers can exploit an **error oracle** in certain models.
 
 ```text
 BAD:
@@ -279,40 +279,40 @@ PREFERRED:
   authentication tag and authenticated associated data (AAD).
 ```
 
-Không tự viết "encrypt then hash", "MAC then encrypt" hoặc "encrypt then MAC" theo một packet format ad hoc. Các thứ tự composition có những điều kiện bảo mật riêng; **dùng AEAD primitive và message format đã được quy định/test** thay vì tự phát minh serialization.
+Never invent ad-hoc "encrypt-then-hash", "MAC-then-encrypt", or "encrypt-then-MAC" packet formats. Each composition order carries subtle security conditions; **use standardized AEAD primitives and formats** instead of bespoke serialization.
 
-### 7.3. AES-GCM có điều kiện nonce cực quan trọng
+### 7.3. AES-GCM imposes critical nonce invariants
 
-Với AES-GCM, **không được tái sử dụng cùng nonce/IV với cùng key**. Key mạnh 256 bit **không cứu** việc reuse nonce. Với AEAD, phải:
+With AES-GCM, **never reuse a `(key, nonce/IV)` pair**. Even a 256-bit key **cannot rescue nonce reuse**. Under AEAD, you must:
 
-- Dùng **nonce generation strategy theo library/protocol**, bảo đảm uniqueness per key.
-- Kiểm authentication tag **trước khi tin plaintext**.
-- Dùng `AAD` để ràng buộc metadata không mã hóa nhưng cần xác thực (ví dụ version, tenant context, message type) theo profile.
-- Quản lý key rotation và sequence/persistence khi dùng counter-based nonces.
-- Không tự cắt/ghép tag, IV, key hay ciphertext tùy ý.
+- Follow **library/protocol nonce strategies** enforcing strict per-key uniqueness.
+- Verify the authentication tag **before touching plaintext**.
+- Pass unencrypted authenticated context in `AAD` (such as version, tenant context, message type) per profile.
+- Manage key rotation and persistent sequences when using counter-based nonces.
+- Never slice or assemble tags, IVs, keys, or ciphertexts arbitrarily.
 
-### 7.4. JWE không chỉ là gọi `Cipher.doFinal`
+### 7.4. JWE is far more than calling `Cipher.doFinal`
 
-JWE định nghĩa key-management `alg`, content encryption `enc`, protected header, encrypted key, IV, ciphertext, tag và serialization. Nếu tự “JWE-compatible” bằng việc gộp AES output vào JWT 3 phần, sẽ **không còn profile/interoperability** mong đợi.
+JWE specifies key-management `alg`, content-encryption `enc`, protected headers, encrypted keys, IVs, ciphertexts, authentication tags, and serialization. Trying to mimic JWE by stuffing raw AES bytes into a 3-part JWT **breaks interoperability and profile guarantees**.
 
-Với nested signed-and-encrypted JWT, thường ký nội dung bằng JWS rồi mã hóa bằng JWE theo profile. **Decrypt thành công không tự xác minh issuer**, vì người có public encryption key có thể tạo ciphertext; RP cần validate inner JWS và claims nếu trust contract yêu cầu.
+In nested signed-and-encrypted JWTs, content is typically JWS-signed first and then JWE-encrypted per profile. **Successful JWE decryption does not prove the issuer authored the claims**, since anyone holding a public encryption key can encrypt ciphertext; the RP must validate the inner JWS and claims per trust contract.
 
-## 8. Nguy cơ thứ ba: nonce, freshness và chống replay thiếu ràng buộc
+## 8. Risk #3: nonces, freshness, and anti-replay lacking bindings
 
-Một chữ ký/MAC hợp lệ chứng minh **message chưa bị sửa**, không chứng minh message thuộc **transaction hiện tại**. Attacker có thể copy request hoặc token hợp lệ rồi gửi lại.
+A valid signature or MAC proves a **message was not modified**, not that it belongs to the **current transaction**. Attackers can copy valid requests or tokens and replay them.
 
-### 8.1. Nonce không chỉ là “số ngẫu nhiên”
+### 8.1. A nonce is not just "any random number"
 
-Một nonce là giá trị được dùng theo **ngữ nghĩa protocol cụ thể**:
+A nonce acts under **protocol-specific semantics**:
 
-- Với **AES-GCM**, yêu cầu then chốt là **unique key–nonce pair**.
-- Với **OIDC**, `nonce` ràng buộc ID token với authentication request của RP khi được dùng/yêu cầu.
-- Với **DPoP**, AS có thể phát nonce cho client proof; proof còn có `jti`/`iat` và request binding.
-- Với một challenge–response protocol được chuẩn hóa, nonce thường ngăn replay của câu trả lời cũ sang phiên mới.
+- In **AES-GCM**, the rule is a **unique `(key, nonce)` pair**.
+- In **OIDC**, `nonce` binds an ID token to the RP's authentication request when used/required.
+- In **DPoP**, the AS may issue server nonces for proofs, alongside proof `jti`/`iat` and HTTP bindings.
+- In standardized challenge–response protocols, nonces stop stale responses from replaying in fresh sessions.
 
-Không thể kết luận “thêm trường `nonce` vào JSON thì đã chống replay”. **Bên kiểm phải tạo/ghi nhớ hoặc xác minh giá trị đúng session/không lặp theo policy**.
+Adding a `"nonce"` JSON field proves nothing on its own. **The verifier must generate, track, or validate uniqueness/session binding per policy**.
 
-### 8.2. Timestamp không đủ chống replay
+### 8.2. Timestamps alone cannot prevent replay
 
 ```text
 request = {
@@ -323,19 +323,19 @@ request = {
 signature = Sign(privateKey, request)
 ```
 
-Nếu server chấp nhận signature trong một cửa sổ 5 phút và **không kiểm request ID/nonce one-time**, attacker có thể gửi lại cùng request nhiều lần trong 5 phút. **Timestamp có tác dụng giới hạn độ tuổi, không tự bảo đảm at-most-once semantics**.
+If a server accepts signatures across a 5-minute window **without tracking one-time request IDs/nonces**, attackers can replay the exact request repeatedly during those 5 minutes. **Timestamps bound message age; they never enforce at-most-once execution.**
 
-### 8.3. Request replay và token replay là hai lớp khác
+### 8.3. Request replay vs. token replay
 
-- **Bearer access token:** copy token còn hạn có thể cho attacker gửi request mới được phép, trừ khi có sender binding/controls.
-- **Authorization code:** phải short-lived, one-time và PKCE/client binding; code bị đánh cắp không nên đổi được ngoài client/transaction.
-- **Refresh token:** rotation, client binding, reuse detection và revocation theo policy.
-- **DPoP proof:** xác minh `htu`, `htm`, `iat`, `jti`, nonce khi áp dụng, `ath`/key binding; không chỉ signature.
-- **Business command:** idempotency keys/transaction constraints có thể cần riêng để tránh double charge ngay cả khi authentication đúng.
+- **Bearer access tokens:** copying an unexpired token lets an attacker send newly authorized requests unless sender constraints or other controls intervene.
+- **Authorization codes:** short-lived, single-use, and PKCE/client-bound; stolen codes cannot be swapped outside their client/transaction.
+- **Refresh tokens:** rotation, client binding, reuse detection, and revocation per policy.
+- **DPoP proofs:** validate `htu`, `htm`, `iat`, `jti`, server nonce when required, and `ath`/key binding—not just signature.
+- **Business commands:** idempotency keys and transactional guards may also be needed to avoid double-charging even under valid authentication.
 
-**Không lấy `jti` của access token làm bằng chứng mỗi API request mới duy nhất**: token có thể được dùng hợp lệ nhiều lần. Replay defense phải phù hợp **loại credential và semantics**.
+**Never treat an access token's `jti` as a single-use per-API-request nonce**: access tokens normally authorize many API calls. Replay defenses must match **the credential and its semantics**.
 
-### 8.4. State machine làm rõ lúc nào được phát token
+### 8.4. State machines clarify when tokens may be issued
 
 ```mermaid
 stateDiagram-v2
@@ -353,39 +353,39 @@ stateDiagram-v2
     CODE_CONSUMED --> [*]
 ```
 
-Đây là mô hình đơn giản cho OAuth/OIDC code flow. Một hệ thống có MFA/step-up cần trạng thái riêng: **không có đường từ `AUTHENTICATION_PENDING`, `CONSENT_PENDING` hoặc `STEP_UP_PENDING` sang token issuance** khi chưa hoàn tất policy. Tạo JWT cryptographically valid **trước** khi xác thực/consent hoàn tất là lỗi giao thức, không phải lỗi thuật toán ký.
+This is a simplified OAuth/OIDC code-flow state machine. Systems requiring MFA/step-up need dedicated states: **no edge may jump from `AUTHENTICATION_PENDING`, `CONSENT_PENDING`, or `STEP_UP_PENDING` straight to token issuance** before policy completion. Minting a cryptographically valid JWT **prior** to finishing auth/consent is a protocol state-machine bug, not a signing bug.
 
-## 9. Nguy cơ thứ tư: ràng buộc sai danh tính, channel và ngữ cảnh
+## 9. Risk #4: weak bindings to identity, channel, and context
 
-### 9.1. Những trường cần binding
+### 9.1. Fields that must be bound
 
-Một giao thức an toàn phải xác định **thông điệp ký/MAC bảo vệ chính xác điều gì**:
+A sound protocol defines **exactly what a signature/MAC protects**:
 
-| Binding | Ví dụ | Nếu thiếu |
+| Binding | Example | Impact if omitted |
 | --- | --- | --- |
-| **Issuer** | `iss=https://id.example.test` | Token AS khác có thể bị chấp nhận |
-| **Recipient/audience** | `aud=orders-api` | Token API A dùng tại API B |
-| **Client** | `client_id=storefront-web` | Code/grant/token bị chuyển client |
-| **Subject** | `sub=user-42` sau xác minh | Account/tenant swapping |
-| **Transaction** | `state`, PKCE verifier, OIDC nonce | Callback/login/replay từ phiên khác |
-| **HTTP method/URL** | DPoP `htm`/`htu` | Proof cho GET bị dùng vào POST/endpoint khác |
-| **Token hash** | DPoP `ath` | Proof hợp lệ bị gắn với token khác |
-| **Expiry/not-before** | `exp`, `nbf` | Token/messages sống ngoài thời hạn |
-| **Grant/scope** | `orders:read` | Quyền bị mở rộng sau issuance |
-| **Tenant/resource** | Tenant A, order 42 | Cross-tenant/data ownership bypass |
-| **Sender/key** | mTLS certificate/`cnf`, DPoP thumbprint | Bearer token bị copy và replay |
+| **Issuer** | `iss=https://id.example.test` | Tokens from another AS may be accepted |
+| **Recipient/audience** | `aud=orders-api` | Tokens for API A accepted at API B |
+| **Client** | `client_id=storefront-web` | Code/grant/token diverted to another client |
+| **Subject** | `sub=user-42` after auth | Account/tenant swapping |
+| **Transaction** | `state`, PKCE verifier, OIDC nonce | Cross-session callback/login replay |
+| **HTTP method/URL** | DPoP `htm`/`htu` | Proof for GET replayed against POST/another endpoint |
+| **Token hash** | DPoP `ath` | Valid proof paired with a different token |
+| **Expiry/not-before** | `exp`, `nbf` | Tokens/messages live beyond intended lifetime |
+| **Grant/scope** | `orders:read` | Privileges expanded post-issuance |
+| **Tenant/resource** | Tenant A, order 42 | Cross-tenant / object ownership bypass |
+| **Sender/key** | mTLS cert/`cnf`, DPoP thumbprint | Copied bearer token replayed off-device |
 
-**Một HMAC đúng trên `amount` nhưng không ký `currency` hoặc `recipient` không bảo vệ toàn bộ lệnh chuyển tiền**. Khi xây ứng dụng, dùng giao thức message binding đã chuẩn hóa hoặc ký payload theo **profile xác định đầy đủ các trường có ảnh hưởng đến security decision**.
+**An HMAC covering `amount` while omitting `currency` or `recipient` fails to protect the payment instruction.** Adopt standardized message-binding protocols or sign canonical payloads covering **every security-relevant field**.
 
-### 9.2. Unknown key-share/identity misbinding
+### 9.2. Unknown key-share / identity misbinding
 
-Trong các giao thức trao đổi khóa hoặc đăng nhập liên kết, hai bên có thể cùng sở hữu một key/session có vẻ hợp lệ nhưng **không đồng ý ai là đối tác đang trao đổi** nếu identity/transcript không được ràng buộc đúng. Những lỗi này được gọi theo nhiều mô hình như **identity misbinding / unknown-key share**.
+In key-exchange or federated login protocols, two parties can share a seemingly valid key or session while **disagreeing on who the peer is** if identities and transcripts are poorly bound—known in protocol analysis as **identity misbinding / unknown key-share**.
 
-Lựa chọn đáng tin là **TLS với hostname/certificate validation**, OAuth client registration/redirect URI/issuer binding và các chuẩn proof phù hợp, thay tự thiết kế handshake “server gửi nonce, client ký là xong”.
+Rely on **TLS with hostname/certificate validation**, OAuth client registrations, redirect-URI/issuer bindings, and standardized proofs rather than inventing "server sends nonce, client signs it, done" handshakes.
 
-### 9.3. Không dùng user-controlled key ID làm trust
+### 9.3. Never derive trust from user-controlled key IDs
 
-JWT header `kid` giúp chọn public key **trong trust set được cấu hình**. Nó không là “chứng chỉ uy tín” do token tự tạo. Header `jku`/`x5u` trỏ URL ngoài nếu được thư viện tự động tải mà không pin có thể gây **key substitution, SSRF và exfiltration**.
+JWT `kid` picks a public key **from a configured trust set**; it is not a self-certified credential. Fetching external URLs from `jku`/`x5u` without pinning risks **key substitution, SSRF, and data exfiltration**.
 
 ```text
 BAD:
@@ -400,13 +400,13 @@ GOOD:
   algorithm, type, issuer, audience and claims all checked
 ```
 
-### 9.4. Channel binding không phải mọi thứ
+### 9.4. Channel binding is not everything
 
-TLS mã hóa và xác thực kênh nhưng nếu bearer token rò qua browser XSS, log hoặc analytics, attacker có thể dùng token trên **một TLS connection khác**. Khi threat model cần chống copy, mTLS-bound access token hoặc DPoP có thể giúp ràng buộc token với sender key/certificate. **Cả hai cần proof verification**, không chỉ có `cnf` trong token.
+TLS encrypts and authenticates the transport channel, yet if a bearer token leaks through browser XSS, logs, or analytics, an attacker replays it over **another TLS session**. When threat models require copy resistance, mTLS-bound access tokens or DPoP bind tokens to sender keys/certificates. **Both still require proof verification**, not merely reading `cnf` inside a token.
 
-## 10. Nguy cơ thứ năm: protocol downgrade và algorithm confusion
+## 10. Risk #5: protocol downgrades and algorithm confusion
 
-### 10.1. Thuật toán từ header không phải policy
+### 10.1. Header algorithms are not policy
 
 ```text
 JWT header:
@@ -414,44 +414,44 @@ JWT header:
   kid = arbitrary-string
 ```
 
-Header được parse **trước khi verify signature** và do sender kiểm soát. Verifier chỉ nên dùng `alg`/`kid` như **input để kiểm match** với chính sách tin cậy, không để chúng mở rộng algorithm allowlist hoặc chọn khóa từ nơi bất kỳ.
+Headers are parsed **before signature verification** and come from the sender. Verifiers must treat `alg`/`kid` purely as **values to match against trusted policy**, never letting them widen the algorithm allowlist or pick keys arbitrarily.
 
-### 10.2. `alg=none` và HS↔RSA confusion
+### 10.2. `alg=none` and HS↔RSA confusion
 
-Những lỗi nổi tiếng:
+Well-known failure modes:
 
-- Verifier chấp nhận `alg=none` rồi coi JWT không ký là authenticated token.
-- Verifier chấp nhận `HS256` trong khi expected asymmetric RSA; dùng **RSA public key bytes** (công khai) như HMAC secret.
-- Verifier chọn algorithm/key từ JWT của attacker mà không pin issuer/token type.
-- Một JWT ID token được dùng thay OAuth access token vì cùng issuer/signature.
+- Accepting `alg=none` and treating unsigned JWTs as authenticated.
+- Accepting `HS256` when expecting asymmetric RSA, passing **public RSA key bytes** as the HMAC secret.
+- Picking algorithms/keys from an attacker's JWT without pinning issuer or token type.
+- Accepting an OIDC ID token in place of an OAuth access token due to shared issuer/keys.
 
-**Phòng:** pin allowed algorithms theo issuer/profile, kiểm key type/length, không dùng generic HMAC secret fallback, kiểm `typ`/audience và cross-JWT confusion theo **RFC 8725**.
+**Defenses:** pin allowed algorithms per issuer/profile, enforce key types and minimum sizes, remove generic HMAC secret fallbacks, validate `typ`/audience, and guard against cross-JWT confusion per **RFC 8725**.
 
-### 10.3. Đừng tự tạo protocol version fallback
+### 10.3. Never create silent protocol version fallbacks
 
-Một client thấy `PS256` verification fail rồi retry `HS256` hoặc “disable signature check để hỗ trợ old provider” là **downgrade đường bảo mật**. Migration có thể tạm hỗ trợ hai thuật toán **chỉ khi rõ issuer, key ID, token profile, thời hạn và có security approval**.
+Retrying `HS256` after `PS256` verification fails—or "skipping signatures for legacy providers"—is a **security downgrade**. Migrations may temporarily permit two algorithms **only with explicit issuer, key ID, token profile, expiration dates, and security approval**.
 
-### 10.4. Cẩn trọng với canonicalization
+### 10.4. Watch out for canonicalization bugs
 
-Hai bên có thể nhìn **cùng đối tượng JSON về ý nghĩa** nhưng ký trên bytes khác nhau:
+Two systems can view **logically identical JSON objects** yet sign different byte sequences:
 
 ```json
 {"amount":100,"currency":"VND"}
 ```
 
-và
+and
 
 ```json
 { "currency": "VND", "amount": 100 }
 ```
 
-Thứ tự field, whitespace, number formats, Unicode normalization, duplicate JSON keys và encoding khiến bytes khác nhau. Nếu tự viết “canonical JSON signer”, client/server có thể diễn giải khác nhau hoặc attacker lợi dụng **parser differential**.
+Field order, whitespace, number formatting, Unicode normalization, duplicate JSON keys, and character encodings all alter bytes. Rolling a custom "canonical JSON signer" invites **parser differentials** between client and server.
 
-**JWS ký trên chuỗi byte đã được định nghĩa bởi JOSE**; library phải tạo/verify đúng signing input. Đừng “verify object bằng parse lại rồi serialize theo ý mình” nếu profile không quy định canonicalization. Với custom signed business messages, chọn **một định dạng canonical được chuẩn hóa với test vectors và review**, không tự phát minh.
+**JWS signs the exact JOSE-encoded byte segments**; libraries construct and verify the true signing input. Never "parse then re-serialize JSON as you like before verifying" outside explicit specs. For custom signed business messages, adopt a **standardized canonical format with test vectors and security review**, never an invented one.
 
-## 11. Nguy cơ thứ sáu: key derivation và key separation tự chế
+## 11. Risk #6: homemade key derivation and weak key separation
 
-Một master secret có thể được dùng để sinh nhiều khóa con nhưng **không nên** viết:
+A master secret can derive child keys, yet you **must not** write:
 
 ```text
 tokenKey = SHA256(masterKey + "token")
@@ -459,11 +459,11 @@ cookieKey = SHA256(masterKey + "cookie")
 dbKey = SHA256(masterKey + "database")
 ```
 
-Đây là một construction tự thiết kế với serialization và giả định không được chứng minh. Khi cần KDF từ key material đã có entropy đủ, sử dụng **HKDF (RFC 5869)** hoặc KDF đã được profile chuẩn hóa, có **salt, context/info và output length** đúng specification. Với password do người dùng nhập thì **không dùng HKDF như thay thế password hashing**; cần memory-hard password hashing như Argon2id hoặc approved KDF theo bối cảnh.
+This is an unproven custom construction with ambiguous serialization. When deriving keys from high-entropy key material, use **HKDF (RFC 5869)** or a standardized profiled KDF with proper **salt, context/info, and output length**. For user passwords, **never substitute HKDF for slow password hashing**; use memory-hard hashing like Argon2id or an approved password KDF.
 
-### 11.1. Domain separation là gì?
+### 11.1. What is domain separation?
 
-**Domain separation** nhằm ngăn cùng key material được dùng nhầm giữa hai chức năng. Ví dụ:
+**Domain separation** keeps one piece of key material from serving unintended functions. Example:
 
 ```text
 master key (KMS-managed, high entropy)
@@ -475,42 +475,42 @@ master key (KMS-managed, high entropy)
   +-- HKDF context: "token-digest-v1"  -> K_lookup
 ```
 
-Đây là **mô hình khái niệm**, không phải chỉ thị bắt buộc tạo mọi signing key bằng HKDF. Với RSA/EC private signing keys, **keypair generation phải theo thuật toán/provider thích hợp**, không tự cắt bytes HKDF thành RSA/EC private key. Nhiều trường hợp đơn giản hơn và an toàn hơn là tạo **khóa độc lập trong KMS/HSM** theo đúng purpose.
+This is a **conceptual diagram**, not an instruction to derive all signing keys via HKDF. For RSA/EC private signing keys, **keypair generation must follow algorithm/provider procedures**, never slicing raw HKDF bytes into RSA/EC keys. Often the cleanest, safest pattern is provisioning **independent purpose-scoped keys inside KMS/HSM**.
 
-### 11.2. Key reuse phá các ranh giới
+### 11.2. Key reuse erodes trust boundaries
 
-Không nên dùng một HMAC secret cho cả:
+Never share a single HMAC secret simultaneously for:
 
 - JWT HS256 signing.
 - Webhook signatures.
 - Cookie session integrity.
-- Opaque token database lookup.
-- Password reset link MAC.
+- Opaque token database lookups.
+- Password-reset link MACs.
 
-Nếu một bên liên quan webhook biết secret để verify, họ có thể giả MAC cho các mục đích khác nếu protocol dùng cùng secret/format. **Tách keys theo use case, môi trường, issuer, client và trust boundary**, không chỉ thêm string prefix trong payload mà vẫn chia sẻ quyền sign một cách vô hạn.
+If a webhook verifier knows the shared secret, it could forge MACs for other functions sharing format/keys. **Isolate keys by use case, environment, issuer, client, and trust boundary**, rather than adding string prefixes while sharing universal signing authority.
 
-### 11.3. Độ dài/entropy khóa không đủ khi key leaked
+### 11.3. Key size/entropy cannot save leaked keys
 
-Một HS256 secret 32 byte từ CSPRNG có thể rất khó brute force, nhưng nếu bị **log ra CI, đóng trong mobile binary hoặc gửi đến nhiều RS**, attacker không cần brute force. Key management cần:
+A 32-byte CSPRNG HS256 secret resists brute force, yet fails immediately if **logged in CI, bundled in a mobile binary, or shared across dozens of RSs**. Key management requires:
 
-- Sinh/rotate bằng CSPRNG hoặc KMS/HSM phù hợp.
-- Lưu secret trong secret manager và giữ private signing keys non-exportable khi policy cần.
-- Chỉ cấp **sign** cho issuer, **verify** cho RS (public keys khi dùng asymmetric).
-- Không dùng cùng signing key giữa dev/test/prod.
-- Bảo vệ backup, key logs, metrics, crash dumps, traces và support tickets.
-- Có emergency distrust/rotation policy khi lộ khóa.
+- Generating/rotating via CSPRNG or proper KMS/HSM.
+- Keeping secrets in a secret manager and signing keys non-exportable where supported.
+- Granting **sign** solely to issuers and **verify** to RSs (public keys with asymmetric crypto).
+- Separating dev, test, staging, and production keys.
+- Keeping secrets out of backups, logs, metrics, crash dumps, traces, and tickets.
+- Maintaining emergency distrust/rotation runbooks.
 
-### 11.4. Random bytes và IDs
+### 11.4. Random bytes and IDs
 
-Ngẫu nhiên mật mã phải dùng **CSPRNG**, không dùng `Math.random()` hay predictable timestamp để làm access token/session secret/nonce/challenge. Nhưng CSPRNG **không tự quản lý uniqueness** cho counter-based AEAD IV hoặc anti-replay memory; cần protocol-specific policy và state.
+Cryptographic randomness requires a **CSPRNG**—never `Math.random()` or predictable timestamps for access tokens, session secrets, nonces, or challenges. Yet CSPRNG **alone does not guarantee uniqueness** for counter-based AEAD IVs or anti-replay tracking; enforce protocol-specific state and quotas too.
 
-## 12. Nguy cơ thứ bảy: thứ tự xử lý và các kênh lỗi
+## 12. Risk #7: processing order and error channels
 
-Ngay cả khi mọi phép toán crypto đều chuẩn, **thứ tự kiểm tra** cũng quan trọng.
+Even when every primitive is standard, **check ordering** matters.
 
-### 12.1. Không tin plaintext trước khi tag/authentication hoàn tất
+### 12.1. Never trust plaintext before tag authentication finishes
 
-Trong một luồng AEAD:
+In an AEAD flow:
 
 ```text
 Receive: header + nonce + ciphertext + tag
@@ -527,25 +527,25 @@ Authenticated decryption: verify tag
 Process plaintext only after integrity/authenticity succeeds
 ```
 
-Không giải mã CBC rồi thực thi business action trước khi kiểm MAC. Không bỏ tag vì “nội dung JSON parse đúng”. Với streaming authenticated encryption, phải chú ý khi nào plaintext thực sự được authenticated theo **profile/library**.
+Never decrypt CBC and run business logic before checking the MAC. Never discard tag verification because "the JSON parsed cleanly." With streaming AEAD, check carefully when plaintext becomes authenticated per **library and profile**.
 
-### 12.2. Không parse untrusted JWT thành authenticated principal
+### 12.2. Never turn an unverified JWT parse into an authenticated principal
 
-Một số thư viện cho phép **parse JWT mà chưa verify** để đọc header/claims. Điều đó có thể cần cho key selection hoặc diagnostics, nhưng giá trị **chưa được tin**.
+Libraries may expose **unverified JWT parsing** to inspect headers or debug. That data remains **untrusted**.
 
 ```java
-// SAI: chỉ decode claims rồi tạo session.
+// WRONG: decoding claims directly into a session.
 var claims = decodeJwtPayloadWithoutVerification(token);
 if (claims.containsKey("sub")) {
     createUserSession(claims.get("sub"));
 }
 ```
 
-Đúng là **verify JWS với trusted key/algorithm, issuer, audience, expiry, token type và các policy** trước khi tạo authenticated principal. Một `sub` nhìn đúng định dạng không chứng minh danh tính.
+Instead, **verify JWS under trusted keys/algorithms, issuer, audience, expiry, token type, and policy** before creating any authenticated principal. A well-formatted `sub` proves nothing about identity.
 
-### 12.3. Error messages cũng là một phần protocol
+### 12.3. Error messages are part of the protocol
 
-Nếu một server trả:
+If a server responds:
 
 ```text
 "wrong RSA key"        -> 401
@@ -554,33 +554,33 @@ Nếu một server trả:
 "token MAC wrong"      -> 500
 ```
 
-thì **khác biệt lỗi, timing và side effects** có thể rò thông tin trong một số threat models. Không tự phân biệt chi tiết “token tồn tại”, “chữ ký sai” và “user tồn tại” ra response công khai. Cung cấp **reason code an toàn cho audit** và thông báo lỗi công khai theo chuẩn (ví dụ RFC 6750 `invalid_token`) mà không lộ credential/key material.
+then **differing error shapes, timings, and side effects** can leak oracle signals under some threat models. Do not broadcast distinctions like "token exists", "bad signature", or "valid user" publicly. Log **safe audit reason codes** internally while returning standardized public errors (such as RFC 6750 `invalid_token`) devoid of credentials or key material.
 
-### 12.4. Constant-time comparison và side channels
+### 12.4. Constant-time comparison and side channels
 
-Khi bắt buộc tự so sánh **MAC/digest bí mật**, cần dùng API so sánh time-resistant thích hợp của platform, không tự viết vòng lặp “return false ở byte đầu sai”. Nhưng **dùng constant-time compare không sửa protocol sai**; quan trọng là thư viện crypto hoàn chỉnh đúng và kết quả so sánh không để lộ dữ liệu qua lỗi/timing/branch khác.
+Whenever comparing **secret MACs/digests** directly, use timing-resistant platform APIs rather than early-return byte loops. Even so, **constant-time comparison cannot fix a flawed protocol**; use full vetted crypto libraries and ensure error/branch paths do not leak outcomes separately.
 
-### 12.5. Invalid data phải fail closed
+### 12.5. Invalid states must fail closed
 
-Một số lỗi phải dẫn tới **không cấp quyền**:
+All of the following must **deny access**:
 
-- Không đọc được key hoặc JWKS tin cậy.
-- Crypto library báo signature/MAC/tag invalid.
-- Algorithm không nằm trong allowlist.
-- Token audience/issuer/type thiếu hoặc không đúng.
-- PKCE verifier/state/nonce không khớp.
-- Consent/MFA chưa hoàn thành.
-- Introspection outage không có trạng thái active đáng tin khi policy yêu cầu.
+- Unreachable trusted keys or JWKS.
+- Invalid signature, MAC, or AEAD tag reported by crypto library.
+- Algorithm outside the allowlist.
+- Missing or mismatched audience, issuer, or token type.
+- Mismatched PKCE verifier, `state`, or OIDC `nonce`.
+- Incomplete consent or MFA/step-up gates.
+- Introspection outage lacking trusted active state when mandated.
 
-Không tạo fallback “catch all Exception → allow because internal request”.
+Never write a fallback `"catch (Exception e) -> allow as internal request"`.
 
-## 13. Không tự viết OAuth/OIDC flow
+## 13. Never hand-write OAuth/OIDC flows
 
-OAuth 2.0/OIDC là các **authorization/authentication protocols**, không chỉ là cách phát một JWT sau khi user nhập password.
+OAuth 2.0/OIDC are full **authorization and authentication protocols**, not just "mint a JWT after checking a password".
 
-### 13.1. Authorization Code + PKCE có nhiều ràng buộc
+### 13.1. Authorization Code + PKCE enforces multiple bindings
 
-Các bước chính:
+Key steps:
 
 ```mermaid
 sequenceDiagram
@@ -604,32 +604,32 @@ sequenceDiagram
     RS-->>C: Authorized response or deny
 ```
 
-Khi tự làm callback “nhận `?code=...` rồi gọi token endpoint”, developer dễ quên:
+When hand-rolling a callback that "reads `?code=...` and posts to `/token`", developers routinely omit:
 
-- `state` và browser transaction binding, chống login CSRF.
-- `code_verifier`/`code_challenge=S256`, one-time code.
-- Exact registered `redirect_uri`, không open redirect.
-- Expected authorization server issuer, multi-AS mix-up defense.
-- Confidential client authentication tại token endpoint.
-- User authentication, MFA/step-up, consent và grant authorization gate.
-- OIDC `nonce` và ID token validation khi áp dụng.
-- Token storage/rotation/revocation, callback URL/referrer/log safety.
+- `state` and browser transaction binding for login CSRF defense.
+- `code_verifier`/`code_challenge=S256` and single-use code checks.
+- Exact registered `redirect_uri` enforcement against open redirects.
+- Expected authorization server issuer binding for multi-AS mix-up defense.
+- Confidential client authentication at the token endpoint.
+- User auth, MFA/step-up, consent, and grant authorization gates.
+- OIDC `nonce` and ID token validation where required.
+- Token storage, rotation, revocation, and callback URL/referrer/log hygiene.
 
-### 13.2. `state`, `nonce` và PKCE không thay nhau
+### 13.2. `state`, `nonce`, and PKCE do not substitute for one another
 
-| Thành phần | Ràng buộc/chức năng | Không thay thế |
+| Element | Binding / role | Does not replace |
 | --- | --- | --- |
-| **`state`** | Client liên kết authorization response với transaction/user-agent state và CSRF defense | PKCE verifier/token audience |
-| **PKCE** | Ràng buộc đổi authorization code với client giữ `code_verifier` | User consent, OIDC nonce, client identity |
-| **OIDC `nonce`** | Liên kết ID token với authentication request khi được gửi/yêu cầu | Exact redirect URI, PKCE |
-| **`iss`/AS binding** | Chống nhầm authorization server/issuer | Scope/resource authorization |
-| **`aud`** | Token dành client/RS nào | Revocation, sender proof |
+| **`state`** | Client binds authorization response to transaction/user-agent state and defends against CSRF | PKCE verifier / token audience |
+| **PKCE** | Binds code exchange to the client holding `code_verifier` | User consent, OIDC nonce, client identity |
+| **OIDC `nonce`** | Binds ID token to authentication request when sent/required | Exact redirect URI, PKCE |
+| **`iss` / AS binding** | Prevents authorization server / issuer mix-up | Scope / resource authorization |
+| **`aud`** | Designates target client or RS | Revocation, sender proofs |
 
-Không “tối ưu” bằng cách dùng **một giá trị random duy nhất** cho mọi trường khi chuẩn/security profile yêu cầu giá trị/chức năng riêng. Tách transaction artifacts với TTL và storage phù hợp.
+Never "optimize" by reusing **one random string** across all fields when profiles assign distinct semantics. Maintain separate transaction artifacts with proper TTLs and storage.
 
-### 13.3. Token endpoint có cấu trúc giao thức chuẩn
+### 13.3. Standard protocol structure at the token endpoint
 
-Với OAuth 2.0 token endpoint, một request điển hình:
+Typical OAuth 2.0 token endpoint request:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -640,24 +640,24 @@ Authorization: Basic CLIENT_CREDENTIALS_TEST_PLACEHOLDER
 grant_type=authorization_code&code=CODE_TEST_ONLY&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback&code_verifier=VERIFIER_TEST_ONLY
 ```
 
-Đây là **mẫu minh họa**, placeholder không có giá trị dùng thật. Không tự phát minh token endpoint nhận JSON và các key tùy ý nếu đang tuyên bố tuân OAuth profile; không đặt code/verifier/refresh token vào URL hoặc log.
+This is an **illustrative pattern** using non-functional placeholders. Never invent custom JSON token-endpoint formats while claiming OAuth compliance, and never leak codes, verifiers, or refresh tokens in URLs or logs.
 
-### 13.4. Bắt đầu bằng client SDK và AS có chuẩn
+### 13.4. Start with standardized client SDKs and AS frameworks
 
-**Trong Java/Spring**, dùng Spring Security OAuth2 Client/OIDC login cho RP, Spring Security Resource Server cho API, và Authorization Server framework được bảo trì nếu tổ chức thật sự cần vận hành AS. **Không tự viết code để mint JWT từ một controller `/login`** nếu mục tiêu là OAuth 2.0/OIDC federation.
+**In Java/Spring**, adopt Spring Security OAuth2 Client / OIDC Login for RPs, Spring Security Resource Server for APIs, and a maintained Authorization Server framework if you genuinely operate an AS. **Never hand-code JWT minting inside a `/login` controller** when federated OAuth 2.0/OIDC is the goal.
 
-Tuy nhiên vẫn cần cấu hình:
+You still must configure properly:
 
-- Issuer URI và client registration đúng môi trường.
-- Redirect URI exact match và trusted reverse proxy headers.
-- PKCE S256 theo profile/phiên bản thư viện.
-- Token persistence/secrets và HTTP/TLS timeouts.
-- Audience/scope/tenant validation.
-- Logout, refresh rotation, revocation/fail-closed behavior.
+- Environment-specific issuer URIs and client registrations.
+- Exact redirect URIs and trusted reverse-proxy headers.
+- PKCE `S256` matching library version and profile.
+- Secret persistence and HTTP/TLS timeouts.
+- Audience, scope, and tenant validation.
+- Logout, refresh rotation, and revocation/fail-closed behavior.
 
-## 14. Java/Spring: ví dụ RP OIDC thay cơ chế login tự chế
+## 14. Java/Spring: OIDC RP example instead of custom login schemes
 
-Một ứng dụng Spring Boot server-side có thể dùng cấu hình:
+A server-side Spring Boot application might configure:
 
 ```yaml
 spring:
@@ -679,7 +679,7 @@ spring:
             issuer-uri: https://id.example.test
 ```
 
-Đây là **ví dụ cấu hình**, không chứa secret thật. Các phiên bản Spring Security có hành vi PKCE/nonce/provider validation và các options khác nhau; cần xác nhận **PKCE S256** được bật/thi hành theo yêu cầu security profile cả với confidential client. Không dùng `http://localhost` callback ở production public.
+This is an **illustrative config** without real secrets. Spring Security versions vary in PKCE/nonce/provider defaults—verify **PKCE `S256`** is active per security profile even for confidential clients. Never use `http://localhost` callbacks in public production.
 
 ### 14.1. Filter chain
 
@@ -705,9 +705,9 @@ class OidcLoginSecurity {
 }
 ```
 
-Filter chain này **không là toàn bộ cấu hình production**. Phải xác minh session cookie/CSRF/forwarded headers, token security, app roles và tenant policy. **Không chuyển từ "tự viết OAuth" sang "cài framework rồi tắt CSRF, state, nonce hoặc JWT verification để sửa lỗi"**.
+This filter chain is **not complete production config**. Configure session cookies, CSRF, forwarded headers, token security, app roles, and tenant rules. **Never graduate from "hand-rolled OAuth" to "installing a framework and disabling CSRF, state, nonce, or JWT verification to silence errors".**
 
-### 14.2. Sử dụng `OidcUser` đã được framework xác minh
+### 14.2. Using framework-verified `OidcUser`
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -722,8 +722,8 @@ class IdentityController {
         if (user == null || user.getIdToken() == null) {
             throw new IllegalStateException("OIDC login required");
         }
-        // Minh họa: một identity cần cả issuer lẫn subject.
-        // Production nên map sang internal user ID, tránh lộ raw key nếu không cần.
+        // Illustration: identity requires both issuer and subject.
+        // Production should map to an internal user ID, avoiding raw exposures.
         String issuer = user.getIdToken().getIssuer().toString();
         String subject = user.getSubject();
         return issuer + "|" + subject;
@@ -731,17 +731,17 @@ class IdentityController {
 }
 ```
 
-**Không sử dụng email làm immutable identity key**, vì có thể thay đổi/trùng giữa các OP. `OidcUser` ở ví dụ là principal được tạo qua **OIDC login đã verify**, không lấy từ JSON input chưa xác thực.
+**Never use email as an immutable identity key**, as emails change or collide across OPs. `OidcUser` here reflects a **verified OIDC login**, never unvalidated JSON input.
 
-### 14.3. Đăng nhập thành công không tự cấp quyền API
+### 14.3. Successful login does not grant API permissions automatically
 
-OIDC xác định OP đã xác thực user; resource authorization vẫn cần membership, scope, tenant/object ownership. Không lấy `name`, `email_verified` hoặc một claim role chưa có trusted mapping để tự cấp admin.
+OIDC tells you the OP authenticated the user; resource access still requires membership, scopes, and tenant/object ownership. Never treat `name`, `email_verified`, or an unmapped role claim as admin authorization.
 
-## 15. Java/Spring: Resource Server không tự viết JWT verifier
+## 15. Java/Spring: Resource Servers never hand-roll JWT verifiers
 
-Với JWT access token, **không parse bằng `split(".")` rồi tin claims**. Spring Resource Server có JWT decoder/validators cho signature/issuer/time, nhưng ứng dụng còn phải pin audience/algorithm/token type khi policy cần.
+For JWT access tokens, **never `split(".")` and trust claims**. Spring Resource Server handles signature/issuer/time verification via `JwtDecoder` and validators, while your app pins audience, algorithms, and token types per policy.
 
-### 15.1. Cấu hình issuer cho JWT RS
+### 15.1. Issuer configuration for a JWT RS
 
 ```yaml
 spring:
@@ -752,9 +752,9 @@ spring:
           issuer-uri: https://id.example.test
 ```
 
-Chỉ khai báo `issuer-uri` **không chứng minh đầy đủ** kiểm audience, `typ` hoặc crypto policy của tổ chức. Cần explicit validators/cấu hình tương ứng.
+Declaring `issuer-uri` alone **does not guarantee** audience, `typ`, or organizational crypto policies are enforced. Add explicit validators and configuration.
 
-### 15.2. Ví dụ pin thuật toán và audience
+### 15.2. Pinning algorithm and audience
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -796,7 +796,7 @@ public class OrdersJwtValidation {
 }
 ```
 
-**Giới hạn của ví dụ:** pinned `PS256` và issuer/aud không tự kiểm JWT access-token `typ`, tenant, required scopes/resource ownership, sender proof hoặc revocation. Đồng thời khóa RSA modulus/key usage policy và JWKS key rotation còn cần review theo version Spring/Nimbus. Phải bổ sung **security rules cho endpoint**:
+**Limits of this example:** pinning `PS256` and issuer/aud does not automatically enforce JWT access-token `typ`, tenant isolation, action scopes, resource ownership, sender proofs, or revocation. RSA modulus policy, key usage, and JWKS rotation also need review against your Spring/Nimbus versions. Pair it with **endpoint security rules**:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -806,9 +806,9 @@ public class OrdersJwtValidation {
     org.springframework.security.config.Customizer.withDefaults()))
 ```
 
-Đây là **fragment DSL**, không phải một lớp Java đầy đủ và chưa biểu diễn method-specific write policy. Với API thật, kiểm `aud`, `typ`, method/action scope và tenant/ownership riêng. Một token ký đúng nhưng hết hạn hoặc dùng cho API khác phải bị từ chối.
+This is a **DSL fragment**, not a complete class, and does not cover write methods. Production APIs must validate `aud`, `typ`, method/action scopes, and tenant/ownership checks. A validly signed token that expired or targets a different API must still be rejected.
 
-### 15.3. Opaque access token dùng introspection
+### 15.3. Opaque access tokens via introspection
 
 ```yaml
 spring:
@@ -821,15 +821,15 @@ spring:
           client-secret: TEST_PLACEHOLDER_FROM_SECRET_MANAGER
 ```
 
-RS không cần tự thiết kế format opaque token hay JWT-like decoding. Nó gọi introspection theo RFC 7662 với **RS authentication**, kiểm `active` và metadata/policy, áp dụng caching/revocation objective. **`active=true` không thay `aud`, scope hoặc tenant authorization**, và introspection outage không được mặc định allow.
+The RS needs no custom opaque-token format or JWT parsing. It invokes RFC 7662 introspection with **RS authentication**, checks `active` plus metadata/policy, and honors caching/revocation budgets. **`active=true` does not replace `aud`, scope, or tenant authorization**, and introspection outages must never default to allow.
 
-### 15.4. Framework luôn cần negative-path tests
+### 15.4. Frameworks still require negative-path tests
 
-Một test “valid access JWT → 200” không đủ. Cần thêm `alg=none`, wrong issuer/audience/type, expired, insufficient scope, mismatch `kid`, JWKS outage, ID token gửi vào RS, opaque inactive và revoked access token.
+One test for "valid access JWT → 200" proves little. Test `alg=none`, wrong issuer/audience/type, expired tokens, insufficient scope, mismatched `kid`, JWKS outages, ID tokens sent to RSs, inactive opaque tokens, and revoked access tokens.
 
-## 16. Java/JCA: AEAD đúng API nhưng đừng tự biến thành giao thức truyền token
+## 16. Java/JCA: use AEAD properly without turning it into a custom token protocol
 
-Khi thực sự cần **mã hóa dữ liệu ứng dụng** (ví dụ data at rest) và không có higher-level SDK phù hợp, dùng **authenticated encryption** do JCA/provider bảo trì, không tự viết AES hoặc packet cipher. Ví dụ sau minh họa **một lần mã hóa trong process**, không phải một token protocol/format persistence/transport hoàn chỉnh:
+When **application data encryption** (such as data at rest) is genuinely needed and no higher-level SDK applies, use **authenticated encryption** from a maintained JCA provider instead of custom ciphers. The snippet below shows a **single in-process encryption**, not a complete storage/transport token protocol:
 
 ```java
 import javax.crypto.Cipher;
@@ -857,17 +857,17 @@ final class SingleMessageAeadExample {
 
         byte[] ciphertextWithTag = cipher.doFinal(plaintext);
 
-        // Chỉ minh họa output một message. Không tự ghép thành token.
-        // Caller cần một profile format/version/keyId/IV/AAD rõ ràng,
-        // replay/rotation policies và decryption/authentication handling.
+        // Illustrates encrypting one message only. Never assemble into a custom token.
+        // Production needs version/format/keyId/IV/AAD framing, replay/rotation policies,
+        // and full decryption/authentication handling.
         return ciphertextWithTag;
     }
 }
 ```
 
-**Lưu ý về giới hạn:** ví dụ này **không trả về `iv`**, vì mục đích là minh họa lời gọi AEAD, **không cung cấp format có thể giải mã để dùng production**. Nếu phải lưu/transmit ciphertext, cần format chuẩn chứa IV/key reference/version/AAD/codec phù hợp và assurance rằng key+IV **không bao giờ tái sử dụng**, kể cả qua restart/multi-node. Với high-throughput/bounded nonce collision risks, random-IV policy phải được đánh giá theo quy mô; cân nhắc **managed envelope encryption hoặc JWE SDK** thay tự xây wire protocol. Không dùng `Cipher` trực tiếp để phát bearer access token.
+**Important boundaries:** this example **does not even return `iv`**, since it illustrates only the AEAD call rather than a decryptable production wire format. Persisting or transmitting ciphertext demands a structured envelope carrying IV, key reference, version, and AAD framing while guaranteeing `(key, IV)` **is never reused** across restarts or multiple nodes. For high-throughput workloads risking random-IV collisions, evaluate volume bounds or adopt **managed envelope encryption / a JWE SDK** rather than inventing a wire format. Never use raw `Cipher` directly to mint bearer access tokens.
 
-### 16.1. AEAD tag failure phải từ chối
+### 16.1. AEAD tag failures must reject outright
 
 ```text
 Decrypt with correct key, IV and exact AAD.
@@ -876,25 +876,25 @@ If authentication fails:
    do not retry without tag or switch to CBC.
 ```
 
-Một số thư viện có exception như `AEADBadTagException`; không catch rồi coi plaintext là đủ dùng. Nếu AAD gồm tenant ID, **decryption phải dùng đúng tenant context** mà ứng dụng xác định từ trusted source, không để ciphertext tự đặt tenant nhằm bypass.
+Crypto APIs throw exceptions like `AEADBadTagException`; never catch them and proceed with unverified output. When AAD encodes a tenant ID, **pass the trusted tenant context** resolved by the application—never read tenant IDs straight out of untrusted ciphertext envelopes to bypass isolation.
 
-### 16.2. KDF, keys và provider
+### 16.2. KDFs, keys, and providers
 
-Không sinh AES key bằng `SHA256(password)` rồi gọi là AES-256 bảo mật. Dùng key sinh từ CSPRNG/KMS hoặc KDF được chuẩn hóa đúng nguồn secret/entropy, quản lý rotation/permissions và kiểm provider support. Không dùng cùng AES key cho mọi loại thông điệp/protocol nếu có thể domain-separate.
+Never derive AES keys via `SHA256(password)` and claim AES-256 security. Provision keys from a CSPRNG/KMS or standardized KDF anchored in high-entropy secrets, enforce rotation/ACLs, and verify provider support. Separate keys across message domains wherever practical.
 
-## 17. JOSE: dùng JWS/JWE đúng profile, không tự chế serialization
+## 17. JOSE: follow JWS/JWE profiles instead of inventing serialization
 
-### 17.1. JWS Signing Input là bytes theo chuẩn
+### 17.1. JWS Signing Input follows strict bytes
 
-Trong JWS compact, signing input dùng:
+In JWS compact serialization, signing input is:
 
 ```text
 BASE64URL(UTF8(protected_header)) + "." + BASE64URL(payload)
 ```
 
-Với payload/options đặc biệt, áp dụng semantics JWS/profile tương ứng. **Không parse JSON rồi tự serialize/normalize trước khi verify** nếu không đúng specification; chữ ký áp dụng lên **byte representation** được quy định, không phải “JSON object nghĩa tương tự”.
+Special profiles/options apply their defined semantics. **Never parse JSON and re-serialize/normalize arbitrarily before verifying** outside the spec; the signature covers the **exact transmitted byte representation**, not an "equivalent JSON object".
 
-### 17.2. JWK/JWKS và trust anchor
+### 17.2. JWK/JWKS and trust anchors
 
 ```json
 {
@@ -907,24 +907,24 @@ Với payload/options đặc biệt, áp dụng semantics JWS/profile tương �
 }
 ```
 
-Đây là public JWK minh họa; `n` placeholder không phải key thật. RS/RP chọn key **trong JWKS của issuer đã được tin**, kiểm key type/length/algorithm policy, signature và claims. **Không fetch `jku` từ attacker token**, không công bố RSA private parameters `d`/`p`/`q` qua public JWKS.
+This is an illustrative public JWK; the placeholder `n` is not a real modulus. RS/RP instances select keys **within a trusted issuer's JWKS**, checking key type/length/algorithm policy, signature, and claims. **Never fetch `jku` from attacker tokens**, and never expose RSA private fields (`d`/`p`/`q`) in public JWKS.
 
 ### 17.3. Token type separation
 
-| Token | Ai sử dụng | Không được dùng làm |
+| Token | Intended consumer | Must never be used as |
 | --- | --- | --- |
-| **OIDC ID token** | RP/client xác minh user authentication result | Bearer access token để gọi API nghiệp vụ |
-| **OAuth access token** | RS đúng `aud`, đúng scope/permission | Đăng nhập RP chỉ bằng decode `sub` |
-| **Refresh token** | Client gửi tới AS token endpoint để refresh | Credential gọi RS nghiệp vụ |
-| **Client assertion JWT** | AS xác thực OAuth client | Access token cho user/API |
-| **DPoP proof JWT** | AS/RS kiểm proof cho request cụ thể | Token thay thế access token |
-| **Signed webhook message** | Webhook consumer xác minh event producer | Proof rằng user có quyền vào API |
+| **OIDC ID token** | RP/client verifying user authentication | Bearer access token calling business APIs |
+| **OAuth access token** | Target RS matching `aud` and scopes | RP login proof solely by reading `sub` |
+| **Refresh token** | Client sending to AS token endpoint | Credential calling business RSs |
+| **Client assertion JWT** | AS authenticating OAuth client | User/API access token |
+| **DPoP proof JWT** | AS/RS checking per-request proof | Replacement for an access token |
+| **Signed webhook message** | Webhook receiver authenticating producer | Proof a user may access APIs |
 
-**Cùng dùng ES256/PS256 không làm các token hoán đổi được.** Profile cần explicit `typ`/claims, audience, issuer, key trust và validation rules riêng.
+**Sharing ES256 or PS256 never makes tokens interchangeable.** Profiles need distinct explicit `typ`/claims, audience, issuer, key trust, and validation logic.
 
-### 17.4. JWE key management khác JWS signing
+### 17.4. JWE key management differs from JWS signing
 
-Trong JWE, `alg` chỉ **key management**, `enc` chỉ **content encryption**:
+In JWE, `alg` specifies **key management** and `enc` specifies **content encryption**:
 
 ```json
 {
@@ -934,11 +934,11 @@ Trong JWE, `alg` chỉ **key management**, `enc` chỉ **content encryption**:
 }
 ```
 
-Một JWE được giải mã bằng private key của RP **chưa tự xác minh OP đã phát claims**. Nếu profile đòi issuer authentication, cần kiểm nested JWS hoặc bảo đảm tương đương được chuẩn hóa. Tránh `RSA1_5` JWE legacy, AEAD tag bypass và dynamic algorithm downgrade.
+A JWE decrypted by an RP's private key **does not prove the OP signed the claims**. If the profile requires issuer authentication, verify the nested JWS or an equivalent standardized guarantee. Reject legacy `RSA1_5`, AEAD tag bypasses, and dynamic algorithm downgrades.
 
-## 18. Protocol composition: điều nguy hiểm thường nằm giữa hai hệ thống
+## 18. Protocol composition: bugs hide in the seams between systems
 
-Một ứng dụng có thể dùng **TLS + OAuth + JWT + API gateway** nhưng ghép sai:
+An app can assemble **TLS + OAuth + JWT + API gateway** yet wire the pieces together unsafely:
 
 ```text
 Browser obtains access token for profile-api
@@ -953,226 +953,226 @@ Orders API trusts gateway header "X-User-ID"
 Orders API returns cross-tenant order because audience/tenant unchecked
 ```
 
-Không có lỗi “AES yếu” hoặc “RSA bị phá”; lỗi là **trust boundary và protocol composition**.
+Nothing broke in "AES" or "RSA"—the flaw sits at **trust boundaries and protocol composition**.
 
-### 18.1. Claims từ gateway phải có provenance
+### 18.1. Gateway-asserted headers require strict provenance
 
-Nếu gateway tạo `X-User-ID` hoặc `X-Scopes` cho backend:
+If a gateway injects `X-User-ID` or `X-Scopes` for downstream services:
 
-- Chỉ backend **sau gateway tin cậy** được nhận header đó.
-- Gateway phải **xóa/ghi đè** các header cùng tên do external caller gửi.
-- Backend phải có mTLS/network auth đảm bảo request thật sự từ gateway, hoặc tự validate token.
-- Gateway/RS phải kiểm issuer, audience, token type, expiry và policy.
-- Tenant/ownership authorization không được bỏ vì đã có header user ID.
+- Only backends **isolated behind the trusted gateway** may accept those headers.
+- The gateway must **strip/overwrite** identically named headers coming from external callers.
+- Backends must enforce mTLS/network authentication proving the gateway origin, or validate tokens directly.
+- Gateway/RS must verify issuer, audience, token type, expiry, and policy.
+- Tenant/ownership authorization remains mandatory even with an asserted user-ID header.
 
-Không biến header thường thành “cryptographic proof” chỉ bằng đặt tên `X-Secure-Principal`.
+Naming a header `X-Secure-Principal` does not turn it into cryptographic proof.
 
-### 18.2. HTTP request signing phải ràng buộc đủ dữ liệu
+### 18.2. HTTP request signing must cover all meaningful context
 
-Nếu một nghiệp vụ cần signed HTTP requests ngoài OAuth, đừng ký riêng request body rồi bỏ method/path/host/context. Chọn **HTTP Message Signatures RFC 9421** hoặc profile đã chuẩn hóa, xác định components cần ký theo threat model, thời gian, nonce, key ID, signature algorithm, canonicalization và replay handling.
+When business logic genuinely requires signed HTTP requests outside OAuth, never sign only the body while leaving HTTP method, path, host, and context unsigned. Prefer **RFC 9421 HTTP Message Signatures** or a reviewed profile specifying covered components per threat model, timestamps, nonces, key IDs, signature algorithms, canonicalization, and replay tracking.
 
-**Không tự tạo** `X-Signature = SHA256(secret + body)` rồi công bố nó là universal request authentication; không có nghĩa mọi HTTP Message Signatures deployment tự giải quyết OAuth authorization hay tenant policy.
+**Never roll** `X-Signature = SHA256(secret + body)` as universal request authentication; equally, HTTP Message Signatures alone do not replace OAuth authorization or tenant policies.
 
-### 18.3. Message queue và asynchronous jobs
+### 18.3. Message queues and async jobs
 
-Một event `orderPaid` được ký/MAC hợp lệ có thể bị phát lại qua queue nếu consumer không có **event ID/idempotency state**, issuer/producer trust, tenant binding và retention policy. Không dùng “JWT đã ký” như bằng chứng sự kiện chỉ cần xử lý đúng một lần.
+A validly signed/MACed `orderPaid` event can still be replayed across a queue if consumers lack **event ID/idempotency state**, issuer/producer trust, tenant binding, and retention policies. Never treat "signed JWT" as a guarantee of exactly-once event processing.
 
-### 18.4. File uploads, callbacks và redirects
+### 18.4. File uploads, callbacks, and redirects
 
-Với OAuth callback, `code`/`state` nằm trong browser navigation; nếu RP tải analytics/scripts ngoài trước khi xử lý callback hoặc log full URL, authorization code có thể bị lộ. **Bảo vệ token transport và callback** là một phần của giao thức, không được khắc phục chỉ bằng signature mạnh hơn.
+During OAuth callbacks, `code`/`state` pass through browser navigation; loading third-party scripts or logging full callback URLs leaks authorization codes. **Protecting token transport and callbacks** is core protocol engineering—stronger signatures alone cannot fix it.
 
-## 19. Có bao giờ được tạo một protocol mới?
+## 19. Is it ever acceptable to invent a new protocol?
 
-Đối với sản phẩm học tập/doanh nghiệp, **mặc định là không**. Khi không có chuẩn phù hợp vì hệ thống có yêu cầu đặc biệt, nhóm cần chuyển từ “implementation task” thành **security protocol engineering project** với review độc lập.
+For typical commercial or learning applications, **the default answer is no**. Only when specialized constraints genuinely defy existing standards should a team escalate from an implementation task to a **dedicated security protocol engineering project** with independent review.
 
-### 19.1. Điều kiện tối thiểu cho một protocol mới
+### 19.1. Minimum bar before designing a new protocol
 
-1. **Business/security objective** được ghi cụ thể, chứng minh chuẩn sẵn có không đáp ứng.
-2. **Threat model:** attackers, capabilities, trust anchors, assets và giả định vận hành.
-3. **Formal security goals:** authentication, secrecy, integrity, freshness, replay, forward secrecy nếu cần, key compromise impact.
-4. **Message specification:** serialization/canonicalization, version, transcript, identities, channels, key IDs, nonce policy, limits.
-5. **Cryptographic design:** chọn primitive/construction đã chuẩn hóa; không tự viết primitive.
-6. **Independent cryptographic review** và red-team/peer review có năng lực phù hợp.
-7. **Protocol state-machine tests**, fuzzing, test vectors, interop fixtures, negative paths và formal methods khi phù hợp.
-8. **Key lifecycle:** generation, distribution, rotation, compromise recovery, algorithm agility.
-9. **Migration/versioning/downgrade protection** và cách vô hiệu phiên/tokens cũ.
-10. **Operational controls:** logging redaction, rate limiting, monitoring, incident runbook và policy ownership.
+1. **Written business/security justification** proving existing standards fall short.
+2. **Complete threat model:** adversaries, capabilities, trust anchors, assets, and operational assumptions.
+3. **Formal security goals:** authentication, secrecy, integrity, freshness, replay, forward secrecy if needed, compromise blast radius.
+4. **Exact message spec:** serialization/canonicalization, versions, transcripts, identities, channels, key IDs, nonce rules, bounds.
+5. **Cryptographic design:** standardized primitives/constructions only—never bespoke math.
+6. **Independent cryptographic review** plus qualified red-team and peer review.
+7. **State-machine tests**, fuzzing, test vectors, interop fixtures, negative paths, and formal verification where warranted.
+8. **Full key lifecycle:** generation, distribution, rotation, compromise recovery, algorithm agility.
+9. **Migration, versioning, downgrade defense**, and invalidation of legacy sessions/tokens.
+10. **Operational readiness:** log redaction, rate limits, monitoring, incident runbooks, clear policy ownership.
 
-Chỉ khi hoàn thành các bước và có phê duyệt, một giao thức bespoke mới có thể được xem xét. Điều này **không có nghĩa mọi protocol bespoke đều không thể an toàn**, mà là chi phí chứng minh an toàn và vận hành lớn hơn nhiều so với việc dùng chuẩn.
+Even after all these steps and formal sign-off, a custom protocol demands far greater assurance and maintenance effort than adopting an established standard.
 
-### 19.2. Không nhầm custom business protocol với tự phát minh crypto
+### 19.2. Do not confuse custom business workflows with rolling your own crypto
 
-Ứng dụng được phép thiết kế business APIs như `POST /orders`, workflows và access policies. Nhưng khi cần:
+Applications freely design business APIs like `POST /orders`, state machines, and access rules. Whenever you need:
 
-- **Authentication:** dùng OIDC/mTLS/workload identity chuẩn.
-- **Authorization:** dùng OAuth access tokens, scopes, object-level policy.
-- **Confidentiality/integrity on network:** dùng TLS hoặc managed messaging security.
-- **Credential signing:** dùng JOSE/JWS hoặc standardized message signing.
-- **Encryption at rest:** dùng KMS/AEAD SDK/envelope encryption.
+- **Authentication:** use standardized OIDC / mTLS / workload identity.
+- **Authorization:** use OAuth access tokens, scopes, and object-level policy.
+- **Network confidentiality/integrity:** use TLS or managed messaging security.
+- **Credential signing:** use JOSE/JWS or standardized message signing.
+- **Encryption at rest:** use KMS / AEAD SDKs / envelope encryption.
 
-“Tự xây order workflow” là nghiệp vụ; “tự sáng tạo handshake/cryptographic token format/key exchange” mới là **rolling your own crypto protocol**.
+Designing an order workflow is application engineering; inventing a custom handshake, cryptographic token format, or key-exchange scheme is **rolling your own crypto protocol**.
 
-## 20. Review checklist cho một thiết kế trước khi code
+## 20. Pre-code design review checklist
 
-Trong buổi kiến trúc, nhóm nên trả lời các câu hỏi sau **bằng tài liệu và test criteria**:
+During architecture review, verify every item with **documented artifacts and test criteria**:
 
-| Câu hỏi | Bằng chứng cần thấy |
+| Question | Evidence required |
 | --- | --- |
-| Giải pháp có chuẩn sẵn có không? | RFC/profile/thư viện và lý do lựa chọn |
-| Ai là issuer/client/RS/RP/end user? | Sơ đồ roles/trust boundaries |
-| Attacker điều khiển trường nào? | Threat model và untrusted input inventory |
-| Key/credential nào thực sự bí mật? | KMS/HSM/IAM/trust matrix |
-| Message nào cần bảo mật? | Confidentiality/integrity/authentication properties |
-| Nonce/replay được quản lý ra sao? | State/TTL/one-time/replay cache theo profile |
-| Dữ liệu nào được ký/MAC? | Message binding/canonicalization specification |
-| `alg`/key source đến từ đâu? | Explicit algorithm policy và trusted issuer registry |
-| Có chuyển token giữa contexts không? | Token type/audience/issuer tests |
-| Authentication gate ở đâu? | State machine trước token/session issuance |
-| Consent/authorization gate ở đâu? | Grant/scope/resource policy |
-| Key rotation/revoke hoạt động ra sao? | End-to-end tests và time-to-deny |
-| Lỗi/outage xử lý thế nào? | Fail-closed behavior, bounded retries |
-| Logs có chứa secrets không? | Redaction tests/retention controls |
-| Migration/legacy interoperability? | Deprecation path có hạn và test vectors |
+| Does an existing standard cover this? | Selected RFC/profile/library and rationale |
+| Who are issuer, client, RS, RP, and end user? | Roles and trust-boundary diagram |
+| Which inputs are attacker-controlled? | Threat model and untrusted-input inventory |
+| Which keys/credentials are truly secret? | KMS/HSM/IAM trust matrix |
+| Which messages require protection? | Confidentiality, integrity, and auth properties |
+| How are nonces and replays handled? | State/TTL/single-use/replay cache per profile |
+| What exact bytes are signed/MACed? | Message-binding and canonicalization spec |
+| Where do `alg` and keys come from? | Explicit algorithm policy and trusted issuer registry |
+| Can tokens cross contexts? | Token-type, audience, and issuer tests |
+| Where sits the authentication gate? | State machine blocking pre-auth issuance |
+| Where sit consent and authz gates? | Grant, scope, and resource policies |
+| How do key rotation and revocation work? | End-to-end tests and time-to-deny budgets |
+| How are errors and outages handled? | Fail-closed behavior and bounded retries |
+| Can secrets leak into logs? | Redaction tests and retention controls |
+| How are migration and legacy interop handled? | Time-bounded deprecation path and test vectors |
 
-### 20.1. Các dấu hiệu cần dừng và review
+### 20.1. Red flags that should halt implementation for review
 
-Các phát biểu sau là **red flags**:
+Stop immediately if anyone says:
 
-- “Chỉ là internal token, không cần OAuth.”
-- “Base64 nhìn khó đọc rồi.”
-- “AES-256 rất mạnh nên không cần MAC.”
-- “Dùng `SHA256(secret + payload)` là đủ, HMAC phức tạp.”
-- “Tự viết OAuth callback chỉ khoảng 30 dòng.”
-- “JWT header đã ghi `alg` thì mình verify theo nó.”
-- “Không kiểm issuer/audience vì cả công ty dùng một provider.”
-- “Không cần `nonce`, thêm timestamp là chống replay.”
-- “Đã có TLS nên token copy đi chỗ khác cũng không dùng được.”
-- “JWT không cần revoke vì chữ ký vẫn đúng.”
-- “KMS timeout thì fallback sang hardcoded signing key.”
-- “Khi introspection fail cứ allow để hệ thống không downtime.”
+- "It's just an internal token; we don't need OAuth."
+- "Base64 already looks unreadable."
+- "AES-256 is super strong, so we don't need a MAC."
+- "`SHA256(secret + payload)` is enough; HMAC is overkill."
+- "Writing an OAuth callback by hand is only 30 lines."
+- "The JWT header says `alg`, so we verify with whatever it asks for."
+- "The whole company uses one provider, so skip issuer/audience checks."
+- "We have a timestamp, so replay is impossible."
+- "TLS is enabled, so copied tokens can't work elsewhere."
+- "JWTs don't need revocation because the signature stays valid."
+- "If KMS times out, fall back to a hardcoded signing key."
+- "Allow requests when introspection fails so uptime never drops."
 
-Mỗi câu có thể ẩn một **giả định sai về security property hoặc trust boundary**. Cách sửa là quay về chuẩn, ghi yêu cầu và thiết kế test/architecture bảo vệ tương ứng.
+Every statement hides a **broken assumption about security properties or trust boundaries**. Return to established standards, formalize requirements, and cover them with tests.
 
-## 21. Khi dùng thư viện chuẩn vẫn có thể mắc lỗi
+## 21. Even standard libraries fail when misused
 
-### 21.1. Dependency không tự là policy
+### 21.1. A dependency is not a security policy
 
-Một JOSE library có thể hỗ trợ `HS256`, `RS256`, `PS256`, `ES256` và `none`. Hệ thống **không nên bật tất cả**; policy cần chọn những algorithm/type phù hợp, kiểm issuer/key/claims. Một TLS library có thể cho phép tắt hostname verification; cấu hình như vậy phá expected server identity.
+A JOSE library might implement `HS256`, `RS256`, `PS256`, `ES256`, and `none`. Applications **must never permit all of them**; policy selects valid algorithms/types and enforces issuer, key, and claim checks. Similarly, TLS libraries offer flags to skip hostname verification—flipping that flag destroys server authentication.
 
-### 21.2. Version/patching quan trọng
+### 21.2. Versioning and patching matter
 
-Thư viện OAuth/OIDC/JOSE có thể có security advisories về parser, JWT validation, redirect handling, JWKS fetching hoặc token caching. Cần:
+OAuth/OIDC/JOSE libraries receive advisories covering parsers, JWT validation, redirects, JWKS fetching, and caching. Maintain:
 
-- Dependency inventory/SBOM.
-- Pinned/managed dependency versions và security upgrade cadence.
-- Kiểm transitive dependencies.
-- Theo dõi security advisories từ maintainers.
-- Regression tests trước và sau upgrade.
+- A dependency inventory and SBOM.
+- Pinned dependency versions with regular security updates.
+- Auditing of transitive dependencies.
+- Monitoring of upstream security advisories.
+- Regression test suites before and after upgrades.
 
-Không fork library rồi tùy tiện bỏ validation để “giảm CPU”.
+Never fork a library to rip out validations just to "save CPU cycles".
 
-### 21.3. Interoperability tests không chỉ kiểm successful login
+### 21.3. Interoperability tests must go beyond happy logins
 
-Khi AS và client khác vendors, test:
+When AS and client run different vendor stacks, verify:
 
-- PKCE S256, state, nonce và issuer binding.
-- Client authentication tại token endpoint.
-- Algorithm/key registration và JWKS rotation.
-- ID token claims/`azp`/auth_time khi áp dụng.
-- Access JWT `typ`/`aud`/scope theo profile hoặc opaque introspection.
-- Refresh rotation/reuse, revocation, logout semantics.
-- Errors: `invalid_grant`, `invalid_client`, `invalid_token`, `consent_required`...
+- PKCE `S256`, `state`, `nonce`, and issuer bindings.
+- Client authentication at the token endpoint.
+- Algorithm/key registrations and JWKS rotation.
+- ID token claims, `azp`, and `auth_time` where profiled.
+- Access JWT `typ`/`aud`/scope or opaque introspection.
+- Refresh rotation/reuse detection, revocation, and logout flows.
+- Standard error behaviors (`invalid_grant`, `invalid_client`, `invalid_token`, `consent_required`).
 
-Không yêu cầu mọi provider trả một JSON lỗi hay logout behavior giống nhau khi chuẩn/profile không định nghĩa như vậy. Nhưng **mọi thất bại validation phải fail closed**.
+Providers differ slightly in exact error payloads or optional logout details when left open by specs—yet **every validation failure must fail closed**.
 
-## 22. Ma trận kiểm thử: phát hiện “crypto đúng nhưng protocol sai”
+## 22. Test matrix: catching "right crypto, wrong protocol"
 
-Để xác nhận hệ thống **không tự tạo một giao thức yếu**, cần chạy **positive và negative tests** ở những ranh giới: parser, crypto, trust, transaction, replay, authorization, revocation, errors và deployment. Các test sau là **mục tiêu thiết kế**, không phải một bộ kiểm thử tự động chạy được nguyên bảng.
+Confirm the system **has not built a weak bespoke protocol** by running **positive and negative tests** across boundaries: parser, crypto, trust, transactions, replay, authorization, revocation, errors, and deployment. These rows represent **design targets**, not a turnkey automated suite.
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | OIDC Authorization Code + PKCE S256 hợp lệ | RP kiểm transaction + ID token và login theo policy |
-| 2 | Authorization callback không có `state` | Không đổi code/tạo session |
-| 3 | Callback `state` sai | Từ chối, không login |
-| 4 | Code của phiên A gửi sang phiên B | Transaction/PKCE binding fail |
-| 5 | Authorization code dùng lần hai | AS token endpoint từ chối |
-| 6 | PKCE `code_verifier` sai | Không cấp token |
-| 7 | PKCE plain trong profile yêu cầu S256 | Reject hoặc không được khởi tạo |
-| 8 | Redirect URI khác registration | AS không redirect đến URI không được tin |
-| 9 | Authorization response từ issuer lạ | RP từ chối mix-up |
-| 10 | User chưa authentication xong | AS không phát code/token |
-| 11 | MFA/step-up đang pending | Không phát token trước assurance gate |
-| 12 | Consent bị từ chối | Không cấp grant tương ứng |
-| 13 | Consent preview trước login | Không tạo durable user grant trước verified subject |
-| 14 | `prompt=none` nhưng cần consent | OIDC error thích hợp; không silently approve |
-| 15 | Client Credentials được cấp service token | RS không biến service token thành end-user login |
-| 16 | Access token active đúng `iss`/`aud`/scope | RS có thể authorize theo resource policy |
-| 17 | Access token có chữ ký sai | RS từ chối |
-| 18 | JWT `alg=none` | RS/RP từ chối protected token |
-| 19 | JWT `alg=HS256` khi expected PS256 | Từ chối algorithm confusion |
-| 20 | RSA 1024-bit trong JWS policy | Từ chối weak key |
-| 21 | ES256 token với wrong curve | Từ chối |
-| 22 | `kid` không có trong trusted issuer JWKS | Fail closed, bounded refresh |
-| 23 | Issuer A/B dùng cùng `kid` | Không dùng key của B cho A |
-| 24 | JWT `jku` trỏ attacker host | Không tải/trust unregistered key URL |
-| 25 | Public JWKS chứa private key field | Security gate FAIL, rotate/incident |
-| 26 | ID token gửi đến RS thay access token | Từ chối token type/audience |
-| 27 | Refresh token gửi đến RS | Từ chối |
-| 28 | DPoP proof gửi thay access token | Từ chối |
-| 29 | Access JWT có `aud=profile-api` vào orders API | Từ chối |
-| 30 | Access JWT có `scope=orders:read` gọi write API | 403/insufficient scope |
-| 31 | Access JWT đúng nhưng tenant khác | Resource policy deny |
-| 32 | ID token `aud` của client khác | RP từ chối |
-| 33 | OIDC ID token đúng chữ ký nhưng nonce sai | RP từ chối khi nonce được yêu cầu |
-| 34 | OIDC UserInfo `sub` khác ID token `sub` | RP không gộp identity |
-| 35 | JWT `exp` đã qua | Từ chối |
-| 36 | JWT `nbf` trong tương lai | Từ chối |
-| 37 | JWT payload thiếu claim bắt buộc | Từ chối theo token profile |
-| 38 | Token JWT ký đúng nhưng grant revoked | RS deny theo revocation-aware security objective |
-| 39 | Opaque token `active=false` | RS deny dù introspection HTTP 200 |
-| 40 | Introspection trả `active="true"` string | Parser strict từ chối |
-| 41 | AS introspection timeout | Không fail-open |
-| 42 | JWKS outage | Không bỏ signature check |
-| 43 | HSM signing outage | AS không fallback unsigned/weak key |
-| 44 | HMAC secret hardcoded đoán được | Static/config review FAIL |
-| 45 | Signing secret dùng chung webhook và JWT | Key separation policy FAIL |
-| 46 | JWT parser nhận duplicated JSON claims | Strict parser/profile handling, không bị ambiguity |
-| 47 | Header có `crit` không hỗ trợ | Từ chối |
-| 48 | JSON khác thứ tự field nhưng ký sai bytes | Không "tự sửa" signature |
-| 49 | Text Unicode normalized khác giữa producer/verifier | Từ chối hoặc thống nhất canonical profile |
-| 50 | AES-GCM dùng lại key+nonce | Crypto protocol test FAIL |
-| 51 | AES-GCM tag bị sửa | Reject, không dùng plaintext |
-| 52 | AES-CBC padding lỗi khác MAC lỗi có thể quan sát | Security review không để oracle |
-| 53 | JWE giải mã được nhưng inner JWS sai | RP từ chối identity theo signed profile |
-| 54 | JWE `enc=A256GCM` CEK sai độ dài | Reject |
-| 55 | JWE `alg`/`enc` ngoài allowlist | Reject |
-| 56 | DPoP proof đúng signature nhưng `htu` sai | RS từ chối |
-| 57 | DPoP `htm` sai | RS từ chối |
-| 58 | DPoP `ath` sai | RS từ chối access-token binding |
-| 59 | DPoP `jti` bị phát lại | RS/AS replay defense từ chối theo profile |
-| 60 | mTLS-bound token dùng cert không đúng | RS từ chối |
-| 61 | mTLS certificate info chỉ do external header khai | Không tin raw header, yêu cầu trusted TLS/proxy |
-| 62 | Timestamp vẫn trong window nhưng business request được replay | Business idempotency/replay policy deny duplicate |
-| 63 | Webhook chỉ ký body, đổi recipient/method ngoài signature profile | Test phát hiện message-binding gap |
-| 64 | API gateway nhận forged `X-User-ID` từ client | Header được strip/replaced, backend không tin untrusted |
-| 65 | Access token xuất hiện ở URL/referrer/log | Security test FAIL |
-| 66 | K1 signing key được rotate planned sang K2 | Verifiers chấp nhận đúng key trong overlap |
-| 67 | K1 compromised nhưng verifier cache còn trust | Emergency distrust/time-to-deny test |
-| 68 | Revoke refresh token rồi client vẫn refresh thành công | Fail theo AS revocation/family policy |
-| 69 | Reverse proxy tự suy callback base URL từ untrusted Host | Chặn host/header injection |
-| 70 | Parser cho phép oversized JOSE token | Enforce size/depth/rate limits |
-| 71 | Authenticated user không có object permission | 403/deny |
-| 72 | Client giả issuer hoặc JWKS URL ở callback | Chỉ chọn trusted AS registration |
-| 73 | Logout RP nhưng access token vẫn active | Kết quả theo explicit revoke/logout contract, không giả định |
-| 74 | Two regions chấp nhận revoked JWT khác nhau | Đo bounded propagation và sửa cache/state |
-| 75 | Two clients cùng email khác (`iss`, `sub`) | Không tự link account |
-| 76 | Third-party script lấy bearer token ở browser | Threat model/token storage/BFF/XSS controls |
-| 77 | TLS cert hostname sai | Không tắt hostname verification |
-| 78 | Protocol error quá chi tiết làm lộ token existence | Giảm error oracle, giữ reason code trong audit |
-| 79 | Secret/ID token bị in qua exception/toString | Logging redaction test FAIL |
-| 80 | Vetted library nâng version | Regression suite vẫn chặn wrong alg/issuer/aud/replay |
+| 1 | Valid OIDC Authorization Code + PKCE S256 | RP checks transaction + ID token and establishes login per policy |
+| 2 | Authorization callback omits `state` | Never exchanges code or creates session |
+| 3 | Callback `state` mismatches | Rejected; no login |
+| 4 | Session A authorization code replayed in session B | Transaction/PKCE binding fails |
+| 5 | Authorization code submitted a second time | AS token endpoint rejects |
+| 6 | Wrong PKCE `code_verifier` | No tokens issued |
+| 7 | PKCE `plain` used where policy mandates `S256` | Rejected or never accepted |
+| 8 | Unregistered `redirect_uri` | AS refuses redirect |
+| 9 | Authorization response naming unexpected issuer | RP rejects mix-up |
+| 10 | User authentication incomplete | AS issues no code or token |
+| 11 | MFA/step-up still pending | No token minted prior to assurance gate |
+| 12 | User declines consent | Corresponding grant denied |
+| 13 | Consent preview shown pre-login | No durable grant stored before verified subject |
+| 14 | `prompt=none` when consent is required | Returns OIDC error; never silently approves |
+| 15 | Client Credentials issues service token | RS never treats service token as an end-user login |
+| 16 | Active access token with valid `iss`/`aud`/scope | RS authorizes per resource policy |
+| 17 | Access token with invalid signature | RS rejects |
+| 18 | JWT `alg=none` | RS/RP rejects protected token |
+| 19 | JWT `alg=HS256` when `PS256` expected | Algorithm confusion rejected |
+| 20 | 1024-bit RSA key under JWS policy | Weak key rejected |
+| 21 | ES256 token with mismatched EC curve | Rejected |
+| 22 | `kid` missing from trusted issuer JWKS | Fails closed after bounded refresh |
+| 23 | Issuer A and B share `kid` | Issuer B's key never verifies Issuer A |
+| 24 | JWT `jku` points to attacker host | Never fetches or trusts rogue key URL |
+| 25 | Public JWKS exposes private key fields | Security gate FAILS; rotate/incident response |
+| 26 | ID token sent to RS instead of access token | Wrong token type/audience rejected |
+| 27 | Refresh token sent to RS | Rejected |
+| 28 | DPoP proof sent instead of access token | Rejected |
+| 29 | Access JWT `aud=profile-api` sent to Orders API | Rejected |
+| 30 | Access JWT `scope=orders:read` calls write endpoint | 403 / insufficient scope |
+| 31 | Valid access JWT for wrong tenant | Denied by resource policy |
+| 32 | ID token `aud` names another client | RP rejects |
+| 33 | OIDC ID token valid signature with mismatched `nonce` | RP rejects when nonce required |
+| 34 | OIDC UserInfo `sub` differs from ID token `sub` | RP refuses to merge identities |
+| 35 | Expired JWT `exp` | Rejected |
+| 36 | Future JWT `nbf` | Rejected |
+| 37 | JWT missing mandatory profile claim | Rejected per profile |
+| 38 | Validly signed JWT whose grant was revoked | RS denies per revocation-aware security goal |
+| 39 | Opaque token introspection `active=false` | RS denies despite HTTP 200 response |
+| 40 | Introspection returns string `active="true"` | Strict parser rejects |
+| 41 | AS introspection times out | Never fails open |
+| 42 | JWKS endpoint outage | Never disables signature validation |
+| 43 | HSM signing outage | AS refuses fallback to unsigned/weak key |
+| 44 | Hardcoded predictable HMAC secret | Static/config review FAILS |
+| 45 | Signing secret shared between webhooks and JWTs | Key-separation policy FAILS |
+| 46 | JWT parser receives duplicate JSON claims | Strict parser/profile prevents ambiguity |
+| 47 | Unsupported `crit` header parameter | Rejected |
+| 48 | JSON keys reordered without re-signing | Never "fixes" or overlooks invalid signature bytes |
+| 49 | Divergent Unicode normalization across signer/verifier | Rejected or unified under canonical profile |
+| 50 | AES-GCM reuses `(key, nonce)` | Crypto protocol check FAILS |
+| 51 | Corrupted AES-GCM tag | Rejects without exposing plaintext |
+| 52 | Observable difference between CBC padding vs. MAC errors | Security review rejects oracle |
+| 53 | Valid JWE decrypts to invalid inner JWS | RP rejects identity per signed profile |
+| 54 | `enc=A256GCM` with wrong CEK length | Rejected |
+| 55 | JWE `alg`/`enc` outside allowlist | Rejected |
+| 56 | Valid DPoP proof signature with wrong `htu` | RS rejects |
+| 57 | DPoP proof wrong `htm` | RS rejects |
+| 58 | DPoP proof wrong `ath` | RS rejects access-token binding |
+| 59 | Replayed DPoP `jti` | RS/AS anti-replay rejects per profile |
+| 60 | mTLS-bound token presented with wrong cert | RS rejects |
+| 61 | mTLS cert info supplied only via client HTTP header | Untrusted raw header rejected; require TLS/trusted proxy |
+| 62 | Business request replayed inside valid timestamp window | Business idempotency/replay control denies duplicate |
+| 63 | Webhook signs body only; attacker swaps recipient/method | Test catches message-binding gap |
+| 64 | API gateway receives forged `X-User-ID` header | Stripped/replaced; backend ignores untrusted caller headers |
+| 65 | Access token leaked in URL/referrer/logs | Security test FAILS |
+| 66 | Planned key rotation K1 → K2 | Verifiers accept overlap cleanly |
+| 67 | Compromised K1 cached at RS | Emergency distrust / time-to-deny test catches stale cache |
+| 68 | Client refreshes successfully after refresh-token revoke | Fails AS revocation/family policy test |
+| 69 | Reverse proxy derives callback URL from untrusted `Host` | Host/header injection blocked |
+| 70 | Oversized JOSE token accepted by parser | Size, depth, and rate limits enforced |
+| 71 | Authenticated user lacks object permission | Denied / 403 |
+| 72 | Client tricks callback into picking wrong issuer/JWKS | Only registered trusted AS accepted |
+| 73 | User logs out of RP while access token remains active | Outcome honors explicit revocation/logout contract |
+| 74 | Regions diverge on rejecting a revoked JWT | Bounded propagation measured; caches/state fixed |
+| 75 | Two clients share email under distinct `(iss, sub)` | Never auto-links accounts |
+| 76 | Third-party script reads browser bearer token | Threat model mandates token storage / BFF / XSS controls |
+| 77 | Mismatched TLS cert hostname | Hostname verification never disabled |
+| 78 | Verbose protocol error reveals token existence | Mitigate error oracle; keep detailed reason codes in audit |
+| 79 | Secret/ID token printed in exception or `toString()` | Log redaction test FAILS |
+| 80 | Vetted library upgraded | Regression suite preserves all `alg`/issuer/aud/replay blocks |
 
-### 22.1. Test oracle nên gồm hai tầng
+### 22.1. Test oracles should separate two layers
 
 ```text
 Cryptographic/protocol validity:
@@ -1186,11 +1186,11 @@ Any mandatory failure:
   NO authorized business side effect.
 ```
 
-Một token `scope=orders:read` gửi đến DELETE endpoint có thể bị 403 dù **token hoàn toàn hợp lệ về crypto và authentication**. Test cần phân biệt **token invalid (401)** với **quyền thiếu (403)** để không quy nhầm lỗi sang thuật toán ký.
+A `scope=orders:read` token hitting a `DELETE` endpoint returns `403` even though **the token is cryptographically valid and authenticated**. Tests should separate **invalid token (`401`)** from **insufficient privileges (`403`)** instead of misattributing policy denials to cryptography.
 
-### 22.2. Dùng token fixtures giả, không dùng credential thật
+### 22.2. Always use synthetic test fixtures, never real credentials
 
-Các ca test nên sinh token trong sandbox với issuer/keys/clients riêng:
+Generate sandbox tokens with isolated test issuers, keys, and clients:
 
 ```text
 Sandbox AS: https://id.test.example
@@ -1200,13 +1200,13 @@ Safe fixture labels: ACCESS_VALID, ACCESS_REVOKED, ID_WRONG_AUD
 No production tokens, private keys or user PII in CI output.
 ```
 
-Kiểm log sinks, APM, proxy, build artifacts và crash reports bằng synthetic sentinel values để phát hiện secret leakage. Không thử brute force tokens/queries trên hệ thống production nếu không có thẩm quyền và change control.
+Verify log sinks, APM, proxies, build artifacts, and crash dumps using synthetic sentinel values to catch leaks. Never run brute-force probes against production systems without explicit authorization and change control.
 
-## 23. Từ “happy path” đến adversarial state-machine tests
+## 23. From happy-path checks to adversarial state-machine testing
 
-Protocol security nằm ở **chuỗi thông điệp**, nên test từng method đơn lẻ không đủ.
+Protocol security lives in **message sequences**, so testing individual methods in isolation falls short.
 
-### 23.1. Chuỗi bình thường
+### 23.1. Normal sequence
 
 ```text
 REGISTER CLIENT
@@ -1220,7 +1220,7 @@ REGISTER CLIENT
 -> ACCESS GRANTED IF POLICY ALLOWS
 ```
 
-### 23.2. Chuỗi bị trộn session
+### 23.2. Cross-session mixed sequence
 
 ```text
 START AUTH REQUEST (session A)
@@ -1229,9 +1229,9 @@ CALLBACK FROM A delivered to B
 -> EXPECT state/issuer/PKCE/nonce binding rejection
 ```
 
-Nếu ứng dụng chỉ lưu một `code_verifier` global và nhiều tab ghi đè, callback có thể lỗi/nhầm transaction. **Tách transaction references**, TTL và session binding; không bỏ PKCE vì multi-tab khó xử lý.
+If an application keeps only one global `code_verifier` variable overwritten across tabs, callbacks collide or misbind. **Separate transaction records**, enforce TTLs, and bind sessions—never drop PKCE over multi-tab complexity.
 
-### 23.3. Chuỗi bị replay
+### 23.3. Replayed sequence
 
 ```text
 CODE ISSUED
@@ -1247,9 +1247,9 @@ DPoP proof JTI=P1
 -> REPLAY P1 (deny according to replay policy)
 ```
 
-Không tự bắt mỗi lần dùng access token có `jti` phải unique: Bearer access token có thể dùng nhiều lần. Anti-replay phải đúng **loại thông điệp**, không dùng một quy tắc toàn hệ thống mơ hồ.
+Never force every access-token `jti` to be single-use: Bearer access tokens normally execute multiple requests. Enforce anti-replay **tailored to each artifact type**, never an ambiguous global rule.
 
-### 23.4. Chuỗi failover/outage
+### 23.4. Failover/outage sequence
 
 ```text
 JWKS K1 cached
@@ -1276,13 +1276,13 @@ AUTHENTICATION_PENDING
 -> EXPECT: no code/token issued for cancelled transaction
 ```
 
-Một protocol tự chế dễ bị **late callback**, double submit, concurrent refresh và eventually consistent grant state. Cần state transitions atomic/idempotent khi appropriate, không cho trạng thái `CANCELLED/REVOKED` hồi sinh qua callback trễ.
+Bespoke protocols easily break on **late callbacks**, double submits, concurrent refreshes, and eventually consistent grant state. Enforce atomic/idempotent state transitions so `CANCELLED`/`REVOKED` never flips back via a delayed callback.
 
-## 24. Java/JUnit: ví dụ test chính sách an toàn
+## 24. Java/JUnit: policy test examples
 
-Các ví dụ là **pseudocode theo domain**; helper như `TokenFixtureIssuer`/`OAuthTestHarness` do test project xây, không phải API Spring/JUnit có sẵn. Mục tiêu là nêu **assertions**, không tự cài đặt mật mã.
+Examples below use **domain pseudocode**; helpers like `TokenFixtureIssuer`/`OAuthTestHarness` represent test harnesses rather than built-in Spring/JUnit APIs. Focus on **security assertions**, not rolling custom crypto.
 
-### 24.1. Không chấp nhận algorithm ngoài allowlist
+### 24.1. Reject algorithms outside allowlist
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1309,9 +1309,9 @@ final class JoseAlgorithmPolicyTest {
 }
 ```
 
-**Không tự xây code giả mạo ngoài môi trường test** chỉ để thử bypass; thư viện JOSE test fixture đủ phục vụ validation. Với một token sai signature/algorithm, không tạo principal hoặc side effects.
+**Never craft custom forgery code outside isolated test harnesses**; JOSE test fixtures suffice. Invalid signatures/algorithms must produce zero principals and zero business side effects.
 
-### 24.2. Không chấp nhận token đúng crypto nhưng sai audience
+### 24.2. Reject cryptographically valid tokens targeting another audience
 
 ```java
 @Test
@@ -1326,9 +1326,9 @@ void validJwtForProfileApiIsNotValidForOrdersApi() {
 }
 ```
 
-Đây là test **token purpose/audience binding**, không phải test độ dài khóa. Nó chứng minh crypto validity là **điều kiện cần nhưng chưa đủ**.
+This tests **token purpose and audience binding**, not key length, demonstrating cryptographic validity is **necessary yet insufficient**.
 
-### 24.3. Login chưa hoàn tất không thể cấp token
+### 24.3. Incomplete logins must not mint tokens
 
 ```java
 @Test
@@ -1344,9 +1344,9 @@ void pendingMfaCannotProduceAuthorizationCode() {
 }
 ```
 
-Các class và fixtures là minh họa. Test cần kiểm **database/token issuer side effects**, không chỉ HTTP 400. Nếu quá trình finalize có external callbacks, test cả late/replay/race paths.
+Classes and fixtures here are illustrative. Tests should verify **database and issuer side effects**, not just HTTP 400. When finalization relies on external callbacks, test late, replayed, and racing paths too.
 
-### 24.4. Token bị revoke dù signature vẫn hợp lệ
+### 24.4. Revoked tokens rejected despite valid signatures
 
 ```java
 @Test
@@ -1362,9 +1362,9 @@ void revokedJwtCannotAuthorizeApiAfterPropagationBound() {
 }
 ```
 
-Test này chỉ hợp lệ khi **RS có revocation-aware mechanism** và propagation SLA rõ; nếu RS JWT-only offline, kết quả deny trước `exp` không thể được khẳng định khi kiến trúc chưa hỗ trợ. Test fixtures cần cấp token đủ thời gian sống để không bị expiry nhầm nguyên nhân.
+This test applies only when the **RS supports revocation awareness** with a defined propagation SLA; pure offline JWT RSs cannot guarantee pre-`exp` rejection absent supporting mechanisms. Issue fixtures with generous lifetimes so natural `exp` cannot mask revocation behavior.
 
-### 24.5. Không cho error fallback thành allow
+### 24.5. Never fail open on dependency errors
 
 ```java
 @Test
@@ -1377,116 +1377,116 @@ void introspectionOutageNeverMakesUnknownTokenAuthenticated() {
 }
 ```
 
-Response có thể 401 hoặc 503 tùy RS/service contract; invariant quan trọng là **không có authenticated principal hay business action khi thiếu trạng thái active đáng tin**.
+Responses may be `401` or `503` depending on RS contract; the invariant is **zero authenticated principals and zero business side effects when active status cannot be trusted**.
 
-## 25. Tình huống thực tế và cách lựa chọn thay thế
+## 25. Practical scenarios and safe alternatives
 
-### 25.1. “Tạo JWT mini để đỡ cài OIDC”
+### 25.1. "Let's build a mini JWT to avoid installing OIDC"
 
-Nhóm tự định nghĩa chuỗi:
+The team invents:
 
 ```text
 userId.expiry.sha256(sharedSecret+userId+expiry)
 ```
 
-Họ quên client registration, consent, scope, issuer, audience, key rotation, logout, refresh, replay và security monitoring.
+They miss client registration, consent, scopes, issuer, audience, key rotation, logout, refresh, replay, and security telemetry.
 
-**Hướng xử lý:** nếu chỉ là một ứng dụng web có server-side session, dùng **session framework được bảo vệ**; nếu cần login liên kết, dùng **OIDC code flow + PKCE**; nếu cần gọi API, dùng OAuth access token đúng RS/scope. **Không bắt buộc mọi session đều phải là JWT**.
+**Right approach:** for a standalone web app with server-side state, use a **hardened session framework**; for federated login, use **OIDC Code + PKCE**; for API calls, use OAuth access tokens with proper RS/scope checks. **Not every session needs to be a JWT.**
 
-### 25.2. “Dùng AES-CBC để giấu role”
+### 25.2. "Use AES-CBC to hide the role"
 
-Developer mã hóa `{"sub":"alice","role":"admin"}` và server chỉ decrypt. Không có authentication tag và token lifecycle.
+A developer encrypts `{"sub":"alice","role":"admin"}` and only decrypts server-side, skipping authentication tags and token lifecycles.
 
-**Hướng xử lý:** dùng session/AS token issuance chuẩn; nếu nội dung thực sự cần được giữ bí mật, dùng **JWE/AEAD** theo profile và kiểm issuer/authorization riêng, không tin plaintext chỉ vì decrypt được.
+**Right approach:** use standard session or AS issuance; when contents genuinely need secrecy, use **AEAD/JWE** per profile alongside independent issuer/authorization checks, never trusting plaintext simply because decryption succeeded.
 
-### 25.3. “Tạo API signature bằng SHA256(secret + body)”
+### 25.3. "Sign API calls with `SHA256(secret + body)`"
 
-Không có method/path/query/recipient/nonce/context binding; parser client/server có thể hiểu JSON khác nhau.
+Missing method, path, query, recipient, nonce, and context bindings; JSON parsers can even diverge across client and server.
 
-**Hướng xử lý:** nếu phù hợp, dùng **OAuth/mTLS**; nếu cần signed HTTP requests độc lập, cân nhắc **RFC 9421 HTTP Message Signatures** theo profile đã review và replay controls.
+**Right approach:** use **OAuth/mTLS** where fitting; for standalone signed HTTP messages, adopt **RFC 9421 HTTP Message Signatures** with reviewed profiles and anti-replay defenses.
 
-### 25.4. “Cho token tự chọn JWKS URL”
+### 25.4. "Let tokens carry their own JWKS URL"
 
-RS tải `jku` từ JWT chưa verify và thấy chữ ký đúng với key vừa tải.
+The RS fetches `jku` from an unverified JWT and validates the signature against that downloaded key.
 
-**Hướng xử lý:** issuer/JWKS trust từ trusted configuration; pin algorithm/type/key size, chặn SSRF, kiểm `iss`/`aud`/token type. Một signature check với **attacker-chosen key** không chứng minh token đến từ AS đáng tin.
+**Right approach:** resolve issuer/JWKS trust from pinned configuration; lock algorithms, key types, and sizes; block SSRF; check `iss`/`aud`/token type. A signature verified with an **attacker-chosen key** proves nothing about a trusted AS.
 
-### 25.5. “TLS chạy rồi, không cần PKCE”
+### 25.5. "We already use TLS, so skip PKCE"
 
-Authorization code có thể bị lộ qua OS redirect/callback/browser logs/extension/URI handlers trong một số threat models. TLS bảo vệ channel nhưng không thay **authorization code binding**.
+Authorization codes can leak via OS redirects, callbacks, browser logs, extensions, or custom URI handlers in multiple threat models. TLS protects transport yet cannot replace **authorization code binding**.
 
-**Hướng xử lý:** Authorization Code + PKCE `S256`, `state`, strict redirect URI và issuer binding theo OAuth security profile.
+**Right approach:** Authorization Code + PKCE `S256`, `state`, strict redirect URIs, and issuer binding per OAuth security profiles.
 
-### 25.6. “Có timestamp rồi, không thể replay”
+### 25.6. "A timestamp stops replay"
 
-Webhook ký đúng nhưng giữ timestamp window 5 phút và không có event ID/anti-replay. Gửi lại trong window có thể gây cùng business action nhiều lần.
+A validly signed webhook accepts a 5-minute timestamp window with no event ID or anti-replay tracking. Replaying within that window repeats the business action.
 
-**Hướng xử lý:** chuẩn message signing khi cần, nonce/event ID replay defense và **business idempotency**; đừng tự cho timestamp là proof one-time.
+**Right approach:** pair standardized message signing with nonce/event-ID anti-replay and **business idempotency**; timestamps never guarantee single execution.
 
-### 25.7. “MFA chưa xong nhưng token ký rồi”
+### 25.7. "Mint the token early before MFA finishes to cut latency"
 
-AS phát code/access token ngay sau password success để giảm latency, cho phép user hoàn tất MFA sau.
+The AS issues codes/access tokens upon password verification and asks for MFA afterward.
 
-**Hướng xử lý:** token issuance gate chỉ chạy khi **authentication assurance và consent/authorization policy hoàn tất**. Ký mạnh PS256 không sửa state-machine bypass.
+**Right approach:** gate token issuance strictly behind **completed authentication assurance and consent/authorization policies**. Even `PS256` signatures cannot fix a bypassed state machine.
 
-### 25.8. “ID token đã ký nên API nào cũng tin”
+### 25.8. "ID tokens are signed by the same OP, so any API can trust them"
 
-RS nhận ID token của RP, vì cùng OP/JWKS nên kiểm signature và cho truy cập orders.
+An RS accepts an RP's ID token simply because signature verification succeeds against the shared OP JWKS.
 
-**Hướng xử lý:** token type/purpose separation; ID token xác thực user cho RP, access token dành RS; kiểm `aud`, `typ`, scope và policy tài nguyên.
+**Right approach:** separate token types and purposes; ID tokens authenticate end users for RPs, while access tokens authorize APIs via `aud`, `typ`, scopes, and resource policies.
 
-### 25.9. “Đã revoke, nhưng JWT còn đúng chữ ký”
+### 25.9. "Revoked, yet the JWT signature still checks out"
 
-AS revoke grant nhưng RS chỉ verify JWT offline; token vẫn được dùng tới `exp`.
+The AS revokes a grant while offline RSs keep accepting the JWT until `exp`.
 
-**Hướng xử lý:** thiết kế **revocation-aware enforcement** (introspection, denylist, grant version, sender constraints/short TTL tùy objective), đo time-to-deny. Không tự gọi signature invalid hoặc xoay khóa toàn hệ thống cho mỗi logout.
+**Right approach:** design **revocation-aware enforcement** (introspection, denylists, grant versions, sender constraints, and short TTLs matching objectives) and measure time-to-deny. Never call signatures broken or rotate global keys on every logout.
 
-### 25.10. “KMS unavailable thì dùng fallback secret”
+### 25.10. "KMS failed, so fall back to a shared secret"
 
-AS có PS256 key trong HSM nhưng khi lỗi lại ký HS256 bằng hardcoded shared secret.
+The AS uses an HSM `PS256` key normally, yet falls back to `HS256` with a hardcoded secret on KMS errors.
 
-**Hướng xử lý:** **fail closed issuance** hoặc dùng approved alternate signing key/path đã review; không tự hạ chuẩn và không cho client/RS chấp nhận thuật toán ngoài allowlist.
+**Right approach:** **fail closed on issuance** or use a reviewed, approved backup signing path; never downgrade algorithms silently or let verifiers accept non-allowlisted algorithms.
 
-### 25.11. “Mã hóa bằng AES-GCM nhưng cố định IV”
+### 25.11. "Encrypt with AES-GCM using a fixed IV"
 
-Developer dùng AES-256-GCM với key dài 32 byte và nonce toàn zero cho mỗi message.
+A developer pairs a 32-byte AES-256-GCM key with an all-zero nonce on every message.
 
-**Hướng xử lý:** managed AEAD/JWE SDK, key–nonce uniqueness, encrypt-once policy, tag validation, rotation và test no-reuse. Khóa 256 bit không bảo vệ được nonce reuse.
+**Right approach:** managed AEAD/JWE SDKs, strict `(key, nonce)` uniqueness, one-time encryption policies, tag checks, rotation, and reuse detection tests. 256-bit keys do not mitigate reused nonces.
 
-### 25.12. “Dùng RSA public key làm HMAC secret”
+### 25.12. "Feed RSA public key bytes as an HMAC secret"
 
-Một generic JWT verifier chấp nhận HS256 trong khi expected RS256; bytes của public key được dùng như HMAC secret.
+A generic verifier accepts `HS256` where `RS256` was intended, passing RSA public key bytes to HMAC.
 
-**Hướng xử lý:** pin algorithm/key type/issuer trust, chống algorithm confusion; không dùng generic verifier chọn key type từ untrusted `alg`.
+**Right approach:** pin algorithm, key type, and issuer trust; never let an untrusted `alg` pick the verification key type.
 
-### 25.13. “Một issuer dành cho cả công ty nên không cần audience”
+### 25.13. "One corporate issuer means audience checks are optional"
 
-Orders và Payments cùng tin AS; token `aud=orders-api` được Payments chấp nhận chỉ vì signature đúng.
+Orders and Payments trust the same AS; Payments accepts `aud=orders-api` tokens solely because signatures match.
 
-**Hướng xử lý:** resource audience validation và scope policy, không coi shared issuer là global permission.
+**Right approach:** enforce explicit resource audiences and scopes; a shared issuer is never global authorization.
 
-### 25.14. “Mọi lỗi introspection đều 200 để đảm bảo availability”
+### 25.14. "Return 200 on introspection errors to maximize uptime"
 
-RS tự trả 200 khi AS introspection timeout.
+The RS permits requests whenever AS introspection times out.
 
-**Hướng xử lý:** fail closed; nếu có **bounded stale cache** được security review cho endpoint rủi ro thấp, phải có TTL, incident revoke/deny mechanism và explicit authorization contract. Không có catch-all allow.
+**Right approach:** fail closed; if a **bounded stale cache** is approved after security review for low-risk reads, constrain TTL, support emergency revocations, and enforce authorization rules explicitly—never blindly allow.
 
-## 26. Khi cần migrate giao thức tự chế
+## 26. Migrating away from custom legacy protocols
 
-Một hệ thống legacy có thể đã có token/cipher format riêng. Thay ngay toàn bộ không có kế hoạch có thể gây downtime hoặc làm mất thông tin authorization.
+Legacy systems may rely on proprietary token or cipher formats. Abruptly dropping them without planning can trigger outages or break authorization data.
 
-### 26.1. Inventory trước khi thay
+### 26.1. Inventory before migrating
 
-1. Xác định **issuer/consumers**, client, RS, gateways, token TTL/refresh, format, keys và nơi lưu.
-2. Kiểm **giao thức cũ bảo vệ gì**: encryption/MAC/signature, audience, scope, expiry, replay, revoke, client/user binding.
-3. Phân loại **lỗ hổng nghiêm trọng** cần chặn ngay (forged token, unauthenticated encryption, fail-open, leaked key).
-4. Chọn **chuẩn thay thế**: server-side session, OIDC, OAuth access/opaque token, JWS/JWE, mTLS/DPoP.
-5. Thiết kế **compatibility window** và cơ chế dừng chấp nhận legacy token, không bật legacy vô thời hạn.
-6. Thử E2E các paths, outage, revocation, key rotation và logging.
+1. Map all **issuers, consumers**, clients, RSs, gateways, token TTLs/refreshes, formats, keys, and storage.
+2. Document **what the old protocol protects**: encryption/MAC/signature, audience, scope, expiry, replay, revocation, client/user binding.
+3. Classify **critical flaws** needing immediate cutoff (token forgery, unauthenticated encryption, fail-open paths, leaked keys).
+4. Choose **target standards**: server-side sessions, OIDC, OAuth access/opaque tokens, JWS/JWE, mTLS/DPoP.
+5. Plan a bounded **compatibility window** and hard sunset for legacy tokens—never leave legacy open forever.
+6. Test end-to-end flows, outages, revocations, key rotations, and log hygiene.
 
-### 26.2. Dual-read có rủi ro downgrade
+### 26.2. Dual-read introduces downgrade risk
 
-Giả sử giai đoạn migration:
+Consider a migration window:
 
 ```text
 Issuer new: OAuth JWT access tokens PS256
@@ -1495,7 +1495,7 @@ Legacy old: base64+custom-MAC tokens
 RS temporarily accepts both.
 ```
 
-Không viết verifier “thử JWT mới thất bại thì tự fallback legacy” cho **mọi** input. Cần routing/format discriminator có chính sách, user/client/resource constraints, hạn chót, rate limits và test attacker không thể biến token mới thành legacy để bỏ validation. Nếu legacy có lỗ hổng forgery nghiêm trọng, **không thể dual-read an toàn**; cần buộc reauthentication/reissuance hoặc shutdown compatibility path.
+Never let a verifier "try new JWT validation and fall back to legacy on failure" for **every** input. Enforce explicit routing/format discriminators, user/client/resource constraints, hard deadlines, rate limits, and tests ensuring attackers cannot coerce new tokens down into legacy parsing. If legacy format permits trivial forgery, **safe dual-read is impossible**—force reauthentication/re-issuance or shut down legacy access.
 
 ### 26.3. Planned deprecation
 
@@ -1508,44 +1508,44 @@ Phase D: Invalidate old grant/session/token formats.
 Phase E: Remove legacy parsers/keys; add tests for permanent reject.
 ```
 
-Không dùng `alg=none` hay “ignore signature for old clients” làm migration shortcut. Test cả **old tokens refused after deadline** và **new tokens work with correct issuer/audience/policy**.
+Never adopt `alg=none` or "skip signatures for old clients" as migration shortcuts. Verify both **old tokens rejected post-deadline** and **new tokens enforced with full issuer/audience/policy**.
 
-### 26.4. Rollback phải giữ trust boundary
+### 26.4. Rollbacks must preserve trust boundaries
 
-Nếu rollback code khiến verifier nhận lại legacy tokens yếu, đây là **security regression**. Có thể rollback vận hành nhưng vẫn giữ cấm thuật toán/token format không an toàn. Crypto policy và trust configuration phải là **change-controlled assets** độc lập với business deployment khi cần.
+If rolling back application code re-enables weak legacy tokens, that is a **security regression**. Operational rollbacks should keep unsafe algorithms and legacy formats disabled by separating crypto policies and trust configs as independently change-controlled assets where appropriate.
 
-## 27. Sự cố và phản ứng khi phát hiện DIY crypto lỗi
+## 27. Responding when vulnerable DIY crypto is found
 
-### 27.1. Trường hợp token tự chế có thể bị giả mạo
+### 27.1. When bespoke tokens can be forged
 
-1. **Chặn đường chấp nhận token yếu** theo incident severity; không chỉ đổi secret rồi giữ parser sai.
-2. **Xác định phạm vi** clients, users, tenants, endpoints, token families bị ảnh hưởng.
-3. **Rotate/revoke keys/tokens/grants** phù hợp, cập nhật trust state ở RS/gateway.
-4. **Rà logs** bằng request IDs và audit metadata, không paste raw tokens vào ticket.
-5. **Kiểm business operations trái phép**, nhất là quyền admin, thanh toán, data export, cross-tenant.
-6. **Thay giao thức** bằng chuẩn/vetted implementation với negative tests.
-7. **Theo dõi propagation**: mọi RS đã ngừng accept old/forged tokens hay chưa.
-8. **Đánh giá root cause**: thiếu threat model, security review, CI test, library governance hay cấu hình allowlist.
+1. **Shut off the weak acceptance path** commensurate with incident severity; rotating a secret while keeping a broken parser solves nothing.
+2. **Scope impact** across affected clients, users, tenants, endpoints, and token families.
+3. **Rotate/revoke keys, tokens, and grants**, flushing trust states at RSs and gateways.
+4. **Audit logs** via request IDs and safe metadata—never paste raw tokens into tickets.
+5. **Inspect unauthorized business actions**, prioritizing admin operations, payments, data exports, and cross-tenant calls.
+6. **Replace the protocol** with a standard, vetted implementation backed by negative tests.
+7. **Monitor convergence**: confirm all RSs refuse old or forged tokens.
+8. **Address root causes**: missing threat models, security reviews, CI gates, library governance, or allowlist policies.
 
-### 27.2. Khi lộ private signing key
+### 27.2. When a private signing key leaks
 
-Attacker có thể **tự ký token mới** dưới public key đã tin. Chỉ phát một khóa mới không ngăn RS đang cache public key cũ tiếp tục chấp nhận forged token.
+Attackers can **sign fresh tokens** under the trusted public key. Simply adding a new key does not keep RSs caching the old public key from trusting forged tokens.
 
-- Disable signer K1 và hạn chế/thu hồi quyền key access.
-- Xử lý **emergency distrust K1** tại JWKS/verifiers, invalidate caches và pinning.
-- Phát K2 bằng trusted process.
-- Xem xét tokens/sessions/grants liên quan và reauthentication/denylists theo chính sách.
-- Đo time-to-deny ở mọi region/RS, không giả định đã xong vì JWKS đã thay.
+- Disable signer K1 and revoke/restrict key-access permissions.
+- Execute **emergency distrust of K1** across JWKS/verifiers, invalidating caches and pinned stores.
+- Issue fresh K2 via a trusted process.
+- Audit impacted tokens, sessions, and grants, triggering reauthentication/denylists per policy.
+- Measure time-to-deny across every region and RS rather than stopping once JWKS publishes.
 
-### 27.3. Khi phát hiện AEAD nonce reuse
+### 27.3. When AEAD nonce reuse is detected
 
-Mức độ ảnh hưởng phụ thuộc algorithm/mode, key scope, số messages và dữ liệu được bảo vệ; cần **crypto expert** đánh giá. Có thể phải rotate encryption keys, ngừng format lỗi, đánh giá confidentiality/integrity của dữ liệu đã mã hóa và re-encrypt bằng mechanism an toàn. **Không chỉ sửa nonce cho message mới rồi xem ciphertext cũ vô hại.**
+Impact depends on algorithm/mode, key scope, message count, and protected data; involve **cryptographic specialists**. Rotate encryption keys, shut down the buggy scheme, assess confidentiality/integrity exposure of existing ciphertexts, and re-encrypt safely. **Never patch only future nonces and assume older ciphertexts are harmless.**
 
-### 27.4. Khi phát hiện OAuth flow sai state/PKCE
+### 27.4. When OAuth flows lack `state` or PKCE bindings
 
-Kiểm login CSRF/session swapping, code interception, account linking và token issuance. Bật/siết PKCE S256, `state`/issuer/nonce binding theo profile, revoke affected sessions/grants và test cả callback race/multi-tab.
+Check for login CSRF, session swapping, code interception, improper account linking, and unauthorized issuance. Enforce PKCE `S256` and `state`/issuer/nonce bindings per profile, revoke exposed sessions/grants, and test callback races and multiple tabs.
 
-### 27.5. Incident report nên tách lỗi thuật toán và lỗi giao thức
+### 27.5. Incident reports should separate algorithm bugs from protocol bugs
 
 ```text
 incident_classification:
@@ -1565,13 +1565,13 @@ artifacts:
   no raw credentials / private keys
 ```
 
-Đây là mẫu metadata điều tra, không phải format chuẩn. Mỗi nhóm lỗi có cách khắc phục khác nhau: **tăng RSA từ 2048 lên 4096 không sửa thiếu audience; thêm PKCE không sửa key leak; thêm AEAD không tự sửa replay**.
+This is an illustrative investigative template, not a standard schema. Distinct bug classes need distinct fixes: **bumping RSA from 2048 to 4096 will not fix missing audience validation; adding PKCE will not fix a leaked key; adding AEAD will not automatically prevent replay**.
 
-## 28. Bài thực hành
+## 28. Hands-on exercises
 
-### Bài A — Phân loại tầng bảo mật
+### Exercise A — Classify security tiers
 
-Cho các kỹ thuật:
+Given these mechanisms:
 
 ```text
 AES-256
@@ -1586,27 +1586,27 @@ Spring Security Resource Server
 Object-level authorization in Orders API
 ```
 
-Hãy phân loại đâu là **primitive/construction**, đâu là **protocol/profile**, đâu là **framework implementation** và đâu là **application policy**. Giải thích vì sao một phần tử riêng không bảo đảm toàn bộ security objective.
+Classify each into **primitive/construction**, **protocol/profile**, **framework implementation**, or **application policy**, and explain why no single item achieves the whole security objective alone.
 
-### Bài B — Sửa một token tự chế
+### Exercise B — Fix a homemade token
 
-Developer muốn dùng:
+A developer proposes:
 
 ```text
 token = BASE64(userId + "|" + expiry + "|" + SHA256(secret+userId))
 ```
 
-Nêu **ít nhất tám** vấn đề liên quan integrity, serialization, token purpose, issuer, audience, scope, client, replay, expiry, key management, revocation hoặc authorization. Đề xuất một lựa chọn thích hợp hơn:
+Identify **at least eight** flaws spanning integrity, serialization, token purpose, issuer, audience, scope, client, replay, expiry, key management, revocation, or authorization, then choose the proper alternative:
 
-1. Server-side session framework nếu chỉ là login web nội bộ.
-2. OIDC nếu cần authentication qua external OP.
-3. OAuth access token opaque/JWT nếu cần cho RS theo scope/audience.
+1. A server-side session framework for single-app web login.
+2. OIDC for authenticating via an external OP.
+3. OAuth opaque/JWT access tokens when calling RSs with scopes and audiences.
 
-**Không yêu cầu viết lại token format tự chế**; mục tiêu bài tập là lựa chọn kiến trúc.
+**Do not redesign a custom token format**; the goal is architectural selection.
 
-### Bài C — “AES-256” có đủ?
+### Exercise C — Is "AES-256" enough?
 
-Một nhóm mã hóa trạng thái login:
+A team encrypts login state:
 
 ```text
 AES mode = CBC
@@ -1616,25 +1616,25 @@ Token contains user role
 Server trusts decrypted JSON
 ```
 
-Chỉ ra các lỗi: mode chưa cung cấp integrity, IV policy, thiếu identity/grant binding, không có anti-replay/revocation. Hãy đề xuất dùng session/standard token và **AEAD/JWE nếu thật sự cần confidentiality**, nhưng không tự biến ciphertext thành bearer token protocol.
+Pinpoint the failures: unauthenticated encryption mode, constant IV reuse, missing identity/grant binding, and missing anti-replay/revocation. Recommend standard sessions/tokens plus **AEAD/JWE when confidentiality is genuinely required**, without turning raw ciphertext into a bearer token protocol.
 
-### Bài D — Có chữ ký nhưng vẫn replay
+### Exercise D — Signed yet replayable
 
-Một request thanh toán được ký bằng private key, gồm amount và timestamp trong 5 phút. Hãy giải thích vì sao attacker gửi lại nguyên request trong cửa sổ còn có thể gây xử lý lặp, và cách **idempotency key/event ID/replay cache** kết hợp với protocol hiện có giúp chống double processing.
+A payment request is signed with a private key and includes an amount and a 5-minute timestamp window. Explain why replaying the identical request inside the window triggers duplicate execution, and how **idempotency keys, event IDs, and replay caches** pair with existing protocols to stop double processing.
 
-### Bài E — So sánh `state`, PKCE và `nonce`
+### Exercise E — Compare `state`, PKCE, and `nonce`
 
-Ba sự cố:
+Three incidents occur:
 
-1. Callback thuộc login session A được gửi vào browser session B.
-2. Authorization code bị chặn và attacker muốn tự đổi sang token.
-3. ID token cũ được phát lại cho một authentication request khác.
+1. A callback from login session A is delivered to browser session B.
+2. An authorization code is intercepted and an attacker tries exchanging it for tokens.
+3. An old ID token is replayed into a different authentication request.
 
-Chọn **state/transaction binding**, **PKCE S256**, **OIDC nonce/ID token validation** phù hợp. Vì sao không dùng một cơ chế để thay cả ba?
+Assign **state/transaction binding**, **PKCE S256**, and **OIDC nonce / ID token validation** appropriately, and explain why one mechanism cannot substitute for all three.
 
-### Bài F — Cross-JWT confusion
+### Exercise F — Cross-JWT confusion
 
-AS phát:
+The AS issues:
 
 ```text
 id_token:
@@ -1649,16 +1649,16 @@ access_token:
   scope = orders:read
 ```
 
-Cả hai được ký bằng PS256 từ issuer đã tin. Tại sao Orders API không được chấp nhận ID token? Tại sao RP không được lấy access token rồi coi nó là ID token chỉ vì có `sub`? Hãy mô tả các **profile validators** tương ứng.
+Both carry valid `PS256` signatures from the trusted issuer. Why must Orders API reject the ID token, and why must the RP never treat the access token as an ID token merely because `sub` is present? Describe the matching **profile validators**.
 
-### Bài G — Key substitution qua `jku`
+### Exercise G — Key substitution via `jku`
 
-Một RS có JWKS URI cố định cho issuer A nhưng library mặc định cũng cho phép tải `jku` trong JWT header. Hãy đề xuất cách **pin trusted issuer registry**, vô hiệu arbitrary key URLs, kiểm `kid`/`alg`/key type và test SSRF. Vì sao một chữ ký hợp lệ bằng public key do token tự cung cấp **không chứng minh AS A đã ký**?
+An RS pins a JWKS URI for issuer A, yet its library allows fetching `jku` from JWT headers by default. Propose how to **pin the trusted issuer registry**, disable arbitrary key URLs, enforce `kid`/`alg`/key types, and test SSRF. Why does a valid signature under a token-supplied public key **not prove AS A signed it**?
 
-### Bài H — Sửa fallback lỗi
+### Exercise H — Fix a fail-open catch block
 
 ```java
-// Code sai: lỗi crypto lại cấp quyền.
+// Wrong code: crypto error grants privileges.
 try {
     return tokenValidator.verify(token);
 } catch (Exception ex) {
@@ -1666,212 +1666,212 @@ try {
 }
 ```
 
-Viết thiết kế fail-closed thích hợp: trả 401 với invalid token, 503 tùy service contract khi không truy cập được dependency, audit reason codes và **không tạo principal**. Không copy raw token vào exception/log.
+Design proper fail-closed handling: `401` on invalid tokens, `503` per service contract when dependencies fail, audited reason codes, and **no authenticated principal created**. Keep raw tokens out of exceptions and logs.
 
-### Bài I — JCA AES-GCM không phải một protocol
+### Exercise I — JCA AES-GCM is not a protocol
 
-Đánh giá `SingleMessageAeadExample`:
+Evaluate `SingleMessageAeadExample`:
 
-1. Nó có kiểm tag qua JCA `doFinal` không?
-2. Nonce/IV có được trả để giải mã message không?
-3. Với nhiều nodes và nhiều tỷ message, random 96-bit IV có cần đánh giá collision/security bound không?
-4. Làm sao quản lý key ID, rotation, AAD/metadata version, canonical message encoding?
-5. Vì sao không nên gửi riêng ciphertext output của ví dụ làm access token?
+1. Does it verify the tag via JCA `doFinal`?
+2. Is the nonce/IV returned so the message can even be decrypted?
+3. Across multiple nodes and billions of messages, does a random 96-bit IV need collision/quota limits?
+4. How do you manage key IDs, rotation, AAD/metadata versioning, and canonical encoding?
+5. Why shouldn't raw ciphertext from that snippet act as an access token?
 
-Nêu lý do sử dụng managed envelope encryption/JWE library trong hệ thống có yêu cầu interoperable message format.
+Explain when managed envelope encryption or JWE libraries provide necessary interoperable framing.
 
-### Bài J — KDF và domain separation
+### Exercise J — KDF and domain separation
 
-Một tổ chức dùng cùng secret cho HS256 access tokens, webhook HMAC và cookie integrity. Hãy xác định rủi ro **cross-protocol key reuse**. Đề xuất tách independent keys bằng KMS/HSM hoặc dùng HKDF theo specification khi nguồn key đủ entropy; nêu vì sao **HKDF không thay password hashing**.
+An organization reuses one secret for HS256 access tokens, webhook HMACs, and cookie integrity. Identify the **cross-protocol key reuse** risk, propose separating independent keys in KMS/HSM or via HKDF per specification when source entropy suffices, and explain why **HKDF never replaces password hashing**.
 
-### Bài K — Spring Resource Server
+### Exercise K — Spring Resource Server
 
-Dựa vào `OrdersJwtValidation`:
+Building on `OrdersJwtValidation`:
 
-1. Kiểm trusted issuer và PS256.
-2. Thêm audience `orders-api`.
-3. Thêm token type/claims/profile validation nếu hệ thống dùng RFC 9068.
-4. Giới hạn scope `orders:read` cho GET và `orders:write` cho POST/PATCH/DELETE tùy policy.
-5. Kiểm tenant/resource ownership.
-6. Test wrong alg/issuer/audience/type, expired JWT và JWKS outage.
-7. Giải thích tại sao vẫn cần revoke-aware enforcement nếu JWT có thể bị revoke trước `exp`.
+1. Validate trusted issuer and `PS256`.
+2. Require audience `orders-api`.
+3. Enforce token type/claims/profile checks when using RFC 9068.
+4. Restrict `orders:read` to GET and `orders:write` to POST/PATCH/DELETE per policy.
+5. Enforce tenant and resource ownership.
+6. Test wrong `alg`/issuer/audience/type, expired JWTs, and JWKS outages.
+7. Explain why revocation-aware enforcement remains necessary when JWTs can be revoked before `exp`.
 
-### Bài L — OIDC account mapping
+### Exercise L — OIDC account mapping
 
-Hai OP trả cùng `email=alice@example.test` nhưng (`iss`, `sub`) khác nhau. RP tự link account chỉ bằng email. Hãy viết quy tắc mapping/linking an toàn và nêu vì sao ID token signature validation **không tự chứng minh** hai identities cùng một account nội bộ.
+Two OPs return identical `email=alice@example.test` with different `(iss, sub)` pairs, and the RP auto-links accounts by email. Define safe identity mapping/linking rules and explain why valid ID token signatures **do not prove** two identities belong to the same internal account.
 
-### Bài M — Migration khỏi legacy protocol
+### Exercise M — Migrating off a legacy protocol
 
-Hệ thống cũ phát token theo `Base64(user|timestamp|hash)`, RS mới muốn chấp nhận OAuth access JWT PS256:
+A legacy system issues `Base64(user|timestamp|hash)` tokens, while a new RS targets OAuth `PS256` access JWTs:
 
-1. Kiểm kê legacy clients/RS/keys/session TTL.
-2. Xác định legacy token có thể bị forge hay không.
-3. Chọn migration/reauth/reissue phù hợp.
-4. Thiết kế cách từ chối legacy token sau deadline.
-5. Không dùng `JWT verify failed → legacy fallback` cho mọi input.
-6. Test no-downgrade, key rotation và revoke.
+1. Inventory legacy clients, RSs, keys, and session TTLs.
+2. Assess whether legacy tokens can be forged.
+3. Select migration, reauthentication, and re-issuance steps.
+4. Enforce a hard cutoff rejecting legacy tokens past the deadline.
+5. Never fall back `JWT verify failed → legacy` across all inputs.
+6. Test no-downgrade, key rotation, and revocation.
 
-Nếu legacy format có lỗ hổng forgery không thể cô lập, **không giữ dual-read chỉ vì backward compatibility**.
+If the legacy format allows uncontained forgery, **never retain dual-read purely for backward compatibility**.
 
-### Bài N — DPoP và request binding
+### Exercise N — DPoP and request binding
 
-Client có private key DPoP và access token bound với thumbprint. Một proof đã ký đúng nhưng có `htu=/orders`, `htm=GET` được gửi lại để gọi `POST /payments`.
+A client holds a DPoP private key and a thumbprint-bound access token. A validly signed proof carrying `htu=/orders` and `htm=GET` is replayed against `POST /payments`.
 
-Hãy chỉ ra vì sao **verify signature thôi chưa đủ**, và kiểm `htu`, `htm`, `ath`, `jti`, `iat`, nonce khi có, key thumbprint/`cnf`. Khi nào mTLS sender-bound token là lựa chọn phù hợp hơn?
+Explain why **signature verification alone fails**, and specify checks for `htu`, `htm`, `ath`, `jti`, `iat`, server nonces if present, and `cnf` key thumbprints. When are mTLS sender-bound tokens preferable?
 
-### Bài O — Threat modeling
+### Exercise O — Threat modeling
 
-Vẽ sơ đồ:
+Draw the architecture:
 
 ```text
 Browser -> RP -> AS -> RS -> Database
                     \-> JWKS/introspection
 ```
 
-Đánh dấu attacker có thể kiểm **browser JavaScript**, một **compromised client**, một **compromised RS**, và một **network proxy**. Nêu ranh giới nào còn đứng vững nếu chỉ RS bị xâm nhập nhưng AS signing private key vẫn được giữ trong HSM và RS chỉ có public JWKS.
+Mark potential adversary control over **browser JavaScript**, a **compromised client**, a **compromised RS**, and a **network proxy**. Identify which security boundaries still hold if one RS is breached while the AS signing private key stays inside an HSM and RSs hold only public JWKS.
 
-### Bài P — Incident drill
+### Exercise P — Incident drill
 
-Private signing key K1 bị lộ qua CI log, một số RS vẫn cache public K1. Hãy phác thảo:
+Private signing key K1 leaks in a CI log while some RSs still cache public K1. Outline steps to:
 
-- Stop signing K1, rotate trusted keys.
-- Emergency distrust K1 và invalidate JWKS caches.
-- Revoke/reissue các tokens/grants bị ảnh hưởng theo policy.
-- Chứng minh RS trên mọi region không còn accept JWT ký K1.
-- Điều tra API actions và bảo vệ logs/tickets.
+- Halt K1 signing and rotate trusted keys.
+- Distrust K1 in an emergency and purge JWKS caches.
+- Revoke/reissue affected tokens and grants per policy.
+- Prove RSs across all regions reject K1-signed JWTs.
+- Audit API actions while keeping secrets out of logs and tickets.
 
-Vì sao chỉ phát K2 hoặc tăng `exp` validation không giải quyết ngay forged JWT ký K1?
+Explain why simply generating K2 or tightening `exp` checks fails to block forged K1 JWTs right away.
 
-## 29. Checklist thiết kế và triển khai production
+## 29. Production design and deployment checklist
 
-- [ ] Có tài liệu **security objective, threat model, trust boundaries, attacker capabilities và assumptions**.
-- [ ] Chọn chuẩn/protocol đã được review, bảo trì và có implementation phù hợp; không phát minh token/encryption/handshake format cho authentication.
-- [ ] Phân biệt primitive, construction, protocol và application authorization policy.
-- [ ] Không dùng Base64, URL encoding hoặc hash công khai làm authentication/signature proof.
-- [ ] Không tự làm `SHA256(secret + message)` thay HMAC; khi cần MAC, dùng construction chuẩn và key entropy cao.
-- [ ] Không lấy password/clock làm signing secret; CSPRNG/KMS/HSM được kiểm soát.
-- [ ] Không dùng AES-ECB, unauthenticated CBC hoặc encryption-only ciphertext như bearer authorization token.
-- [ ] Nếu dùng AEAD, quản lý **key–nonce uniqueness, tag validation, AAD/context binding** theo library/protocol.
-- [ ] Không tự tạo JWE/JWS serialization; dùng JOSE implementation với allowed algorithms và profile rõ.
-- [ ] Không cho JWT `alg` hoặc `jku`/`x5u`/embedded JWK tự định nghĩa thuật toán/trust anchor.
-- [ ] JOSE verifier pin algorithm, key type/length/curve, issuer JWKS, `kid` namespace và key usage.
-- [ ] Protected JWT không tự chấp nhận `alg=none`; chống HS↔RSA confusion.
-- [ ] JWT access/ID tokens được tách theo `typ`, issuer, audience và required claims.
-- [ ] Không decode JWT unverified rồi tạo authenticated principal từ `sub`/`role`.
-- [ ] RS kiểm signature hoặc introspection `active`, expiry, audience, scope và resource-level policy.
-- [ ] RP OIDC kiểm `iss`, `aud=client_id`, `exp`, `nonce` khi áp dụng, `azp`/`auth_time` khi cần và account mapping (`iss`, `sub`).
-- [ ] OAuth Authorization Code + PKCE `S256`, strict registered redirect URI, state/transaction binding và issuer selection đúng.
-- [ ] Token issuance chỉ xảy ra khi **authentication/MFA/consent/authorization** đã hoàn tất.
-- [ ] Không gửi code, PKCE verifier, refresh/access/ID token, secrets vào URL, log, referrer, analytics hoặc support ticket.
-- [ ] TLS được cấu hình với certificate/hostname validation; không tắt trust validation để debug.
-- [ ] DPoP/mTLS sender constraints được RS kiểm proof/cert thực tế, không chỉ đọc `cnf`.
-- [ ] Nonce, timestamp, `jti`/request ID được dùng **theo đúng semantics từng protocol**, có replay defense tương ứng.
-- [ ] Business operations nhạy cảm có idempotency/re-check policy nếu cần; chữ ký đúng không mặc nhiên ngăn double processing.
-- [ ] Key separation theo use case/môi trường/issuer; không chia sẻ signing secret tràn lan cho verifiers.
-- [ ] KMS/HSM/secret manager least privilege; RS chỉ verify, AS mới có quyền sign khi dùng asymmetric signing.
-- [ ] Key rotation có pre-publish, accepted overlap được giới hạn và emergency compromise handling.
-- [ ] Outage/parse/signature/tag/nonce error **fail closed**, không chuyển thành “allow” hoặc downgrade.
-- [ ] Có strict parsers, limits cho message/header/token size, duplicate fields, unsupported `crit`/algorithms.
-- [ ] JWKS/introspection endpoints và outbound network theo trusted configuration, tránh SSRF/token exfiltration.
-- [ ] Refresh token rotation, replay detection và revoke/consent/logout boundaries được định nghĩa riêng.
-- [ ] Caching introspection/JWKS có TTL/invalidation phù hợp security objective, không tin revoked key/token quá hạn.
-- [ ] Có **unit, integration, E2E, adversarial state-machine và negative-path tests** cho các ranh giới bảo mật.
-- [ ] Key/token/secret không xuất hiện trong logs/APM/CI/dumps; audit giữ reason code và safe references.
-- [ ] Dùng dependency được bảo trì, theo dõi advisories, nâng cấp có regression tests.
-- [ ] Crypto/algorithm policy có owner, version, phê duyệt, timeline migration và no-downgrade tests.
-- [ ] Giao thức bespoke chỉ được cân nhắc sau threat model, independent crypto review, formal/peer analysis và explicit sign-off.
+- [ ] Document **security objectives, threat model, trust boundaries, adversary capabilities, and assumptions**.
+- [ ] Pick reviewed, maintained standard protocols and implementations; never invent authentication token, cipher, or handshake formats.
+- [ ] Distinguish primitives, constructions, protocols, and application authorization policies.
+- [ ] Never use Base64, URL encoding, or public hashes as authentication/signature proof.
+- [ ] Never replace HMAC with `SHA256(secret + message)`; use standard MAC constructions with high-entropy keys.
+- [ ] Never use passwords or clocks as signing secrets; protect CSPRNG/KMS/HSM usage.
+- [ ] Never use AES-ECB, unauthenticated CBC, or bare ciphertext as bearer authorization tokens.
+- [ ] With AEAD, maintain **key–nonce uniqueness, tag validation, and AAD/context bindings** per library/protocol.
+- [ ] Never invent JWE/JWS serializations; use JOSE libraries with explicit algorithm policies and profiles.
+- [ ] Never let JWT `alg`, `jku`, `x5u`, or embedded JWKs choose algorithms or trust anchors.
+- [ ] Pin JOSE verifier algorithms, key types/lengths/curves, issuer JWKS, `kid` namespaces, and key usage.
+- [ ] Reject `alg=none` on protected JWTs; block HS↔RSA algorithm confusion.
+- [ ] Separate JWT access and ID tokens via `typ`, issuer, audience, and mandatory claims.
+- [ ] Never decode unverified JWTs into authenticated principals from `sub`/`role`.
+- [ ] RS validates signatures or introspection `active`, expiry, audience, scopes, and resource policies.
+- [ ] OIDC RPs verify `iss`, `aud=client_id`, `exp`, `nonce` when applicable, `azp`/`auth_time` as needed, and `(iss, sub)` mapping.
+- [ ] OAuth Authorization Code + PKCE `S256`, exact registered redirect URIs, state/transaction binding, and issuer validation.
+- [ ] Gate token issuance strictly after **completed authentication/MFA/consent/authorization**.
+- [ ] Keep codes, PKCE verifiers, refresh/access/ID tokens, and secrets out of URLs, logs, referrers, analytics, and tickets.
+- [ ] Enable TLS certificate and hostname verification; never disable validation for debugging.
+- [ ] Enforce DPoP/mTLS sender proofs/certs at RSs rather than merely checking `cnf`.
+- [ ] Match nonces, timestamps, and `jti`/request IDs to **exact protocol semantics** alongside proper anti-replay state.
+- [ ] Protect sensitive business commands with idempotency/re-checks; signatures alone do not prevent double execution.
+- [ ] Separate keys per use case, environment, and issuer; avoid broadly distributing shared signing secrets to verifiers.
+- [ ] Enforce least-privilege KMS/HSM/secret manager policies; RS verifies while AS signs under asymmetric crypto.
+- [ ] Plan key rotation with pre-publishing, bounded overlap windows, and emergency compromise procedures.
+- [ ] Enforce **fail closed** on outages, parse errors, bad signatures/tags, and nonce mismatches—never allow or downgrade.
+- [ ] Use strict parsers with caps on message/header/token size, duplicate fields, and unsupported `crit`/algorithms.
+- [ ] Restrict JWKS/introspection endpoints and outbound calls via trusted configs to block SSRF and token leaks.
+- [ ] Define refresh token rotation, reuse detection, revocation, consent, and logout boundaries explicitly.
+- [ ] Align JWKS/introspection cache TTLs and invalidation with security objectives so revoked keys/tokens do not persist.
+- [ ] Cover trust boundaries with **unit, integration, E2E, adversarial state-machine, and negative-path tests**.
+- [ ] Exclude keys, tokens, and secrets from logs/APM/CI/dumps; store safe reason codes and audit references.
+- [ ] Track maintained dependencies, monitor advisories, and verify upgrades with regression suites.
+- [ ] Assign owners, versions, approvals, migration timelines, and no-downgrade tests for crypto/algorithm policies.
+- [ ] Consider bespoke protocols only after full threat modeling, independent crypto review, formal/peer analysis, and explicit sign-off.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-assessment questions
 
-**1. Tại sao không nên tự thiết kế crypto protocol dù dùng AES-256?** Vì giao thức còn phụ thuộc xác thực message, nonce, key exchange, danh tính, thứ tự thông điệp, replay, authorization và error handling; AES riêng không đảm bảo chúng.
+**1. Why shouldn't you invent a crypto protocol even when using AES-256?** Because protocol security hinges on message authentication, nonces, key exchange, identity binding, message sequencing, replay defense, authorization, and error handling—AES alone guarantees none of those.
 
-**2. Primitive khác protocol thế nào?** Primitive là phép toán mật mã cơ sở; protocol xác định vai trò, trình tự, ràng buộc và xử lý trạng thái giữa các bên.
+**2. How does a primitive differ from a protocol?** A primitive performs a foundational mathematical operation; a protocol defines roles, ordering, bindings, and state handling across participants.
 
-**3. HMAC khác `SHA256(secret + message)` ra sao?** HMAC là MAC chuẩn với thiết kế key-based integrity; prefix-hash tự chế không thay được HMAC và có thể có lỗi cấu trúc.
+**3. How does HMAC differ from `SHA256(secret + message)`?** HMAC is a standardized MAC engineered for keyed integrity; ad-hoc prefix hashes do not substitute for HMAC and introduce structural weaknesses.
 
-**4. Base64 có phải encryption không?** Không. Đây chỉ là encoding.
+**4. Is Base64 encryption?** No. It is merely an encoding format.
 
-**5. JWS signed token có che giấu payload không?** Không. JWS chủ yếu bảo vệ integrity/authenticity; payload thường đọc được.
+**5. Does a JWS-signed token hide its payload?** No. JWS protects integrity and authenticity; payloads are normally readable.
 
-**6. JWE decrypt thành công có nghĩa AS đã ký claims không?** Không tự động. Cần issuer authentication/signature hoặc assurance tương đương theo profile.
+**6. Does decrypting a JWE prove the AS signed the claims?** Not automatically. You still need issuer authentication, an inner signature, or an equivalent profiled assurance.
 
-**7. Vì sao không dùng AES-CBC không MAC cho login token?** Nó không tự cung cấp integrity; protocol còn thiếu identity/audience/expiry/replay/revoke.
+**7. Why avoid unauthenticated AES-CBC for login tokens?** It omits integrity protection as well as identity, audience, expiry, anti-replay, and revocation semantics.
 
-**8. AES-GCM key 256 bit có cho phép tái sử dụng nonce không?** Không. Reuse key+nonce có thể phá confidentiality/integrity.
+**8. Does a 256-bit AES-GCM key permit reusing nonces?** No. Reusing `(key, nonce)` breaks confidentiality and integrity.
 
-**9. Timestamp có tự chống replay không?** Không. Bản sao còn trong cửa sổ thời gian vẫn có thể được xử lý lại nếu thiếu replay/idempotency policy.
+**9. Do timestamps stop replay on their own?** No. Identical messages replayed inside the valid time window still execute without replay state or idempotency policies.
 
-**10. `jti` của access token có phải one-time request nonce không?** Không mặc định; access token có thể được dùng nhiều lần, `jti` thường là token ID.
+**10. Is an access token's `jti` a one-time request nonce?** Not by default; access tokens may serve multiple API calls, with `jti` serving as a token identifier.
 
-**11. `state` và PKCE có cùng chức năng không?** Không. State liên kết callback/CSRF transaction; PKCE ràng buộc authorization code exchange.
+**11. Do `state` and PKCE serve the same function?** No. `state` binds callbacks/transactions against CSRF; PKCE protects authorization code exchanges.
 
-**12. OIDC `nonce` dùng để làm gì?** Ràng buộc ID token với authentication request khi được gửi/áp dụng theo OIDC profile.
+**12. What is OIDC `nonce` for?** Binding the ID token to its originating authentication request when sent or required by the OIDC profile.
 
-**13. Vì sao `alg=none` nguy hiểm ở verifier protected JWT?** Vì token không chữ ký có thể bị coi là authenticated nếu verifier không enforce signing policy.
+**13. Why is `alg=none` dangerous in a verifier expecting protected JWTs?** Because unsigned attacker-crafted tokens get treated as authenticated if the verifier lacks strict signing enforcement.
 
-**14. HS256↔RS256 confusion là gì?** Verifier có thể nhầm RSA public key công khai thành HMAC shared secret, làm sai trust boundary.
+**14. What is HS256↔RS256 algorithm confusion?** A verifier mistakenly treats a public RSA key as a shared HMAC secret, breaking the asymmetric trust boundary.
 
-**15. Có được tin `kid` là public key hợp lệ chỉ vì nó tồn tại không?** Không. Key phải thuộc issuer/trust set đã được xác minh và phù hợp algorithm/purpose.
+**15. May a verifier trust a `kid` simply because it exists?** No. The key must belong to the verified issuer trust set and match permitted algorithms and usage.
 
-**16. Tại sao không tải `jku` từ header chưa verify?** Vì attacker có thể thay nguồn public key hoặc gây SSRF/key substitution.
+**16. Why never fetch `jku` from an unverified JWT header?** Attackers can swap in their own public keys or trigger SSRF.
 
-**17. JWT ký hợp lệ có thể bị từ chối do sai `aud` không?** Có. Chữ ký đúng nhưng token không dành cho RS hiện tại.
+**17. Can a validly signed JWT be rejected for wrong `aud`?** Yes. The signature may match while the token targets a different resource server.
 
-**18. ID token có thể dùng làm Bearer access token của API không?** Không theo profile OAuth/OIDC thông thường; token purpose/audience khác nhau.
+**18. Can an ID token act as a Bearer access token for an API?** No under standard OAuth/OIDC profiles; purpose and audience differ.
 
-**19. Một RS bị compromise có tạo JWT của AS được nếu chỉ có public JWKS không?** Không chỉ từ public key; nhưng vẫn có thể gây rò tokens/trust/config hoặc thực hiện hành vi trái phép trong RS.
+**19. If an RS holding only public JWKS is compromised, can the attacker mint AS JWTs?** Not solely from public keys; however, the compromised RS can still leak tokens/trust configs or abuse its own data access.
 
-**20. KMS/HSM có tự kiểm scope, tenant và resource ownership không?** Không. Key operations và authorization policy là các tầng khác.
+**20. Do KMS/HSMs enforce scopes, tenants, and resource ownership?** No. Key operations and application authorization policies operate at distinct layers.
 
-**21. Nếu JWT access token bị revoke, signature có tự sai không?** Không. RS cần cơ chế revocation-aware hoặc chờ expiry theo thiết kế.
+**21. Does revoking a JWT access token automatically invalidate its mathematical signature?** No. RSs need revocation-aware checks or must rely on short lifetimes per architecture.
 
-**22. DPoP proof ký đúng có đủ không?** Không. Cần request binding, token/key thumbprint, replay và nonce khi áp dụng.
+**22. Is a validly signed DPoP proof sufficient on its own?** No. Verify HTTP request binding, token/key thumbprints, anti-replay `jti`, `iat`, and server nonces when required.
 
-**23. Có cần request idempotency khi đã ký HTTP request không?** Có thể cần cho nghiệp vụ; chữ ký không đảm bảo một business transaction chỉ được xử lý một lần.
+**23. Can signed HTTP requests still need request idempotency?** Often yes for business safety; signatures do not ensure a transaction executes only once.
 
-**24. OAuth Client Credentials có end user consent/login mặc định không?** Không. Đây là grant cho service/client principal theo AS policy.
+**24. Does OAuth Client Credentials involve interactive end-user consent/login by default?** No. It is a grant for confidential client/service principals per AS policy.
 
-**25. Nên làm gì khi crypto library báo unsupported algorithm?** Fail closed hoặc thay profile/provider theo change control, không tự chuyển sang `none`/HS256 yếu hơn.
+**25. What should happen when a crypto library reports an unsupported algorithm?** Fail closed or update profiles/providers via change control—never degrade silently to `none` or weak `HS256`.
 
-**26. Đã dùng Spring Security có cần kiểm audience/scope không?** Có. Framework cung cấp cơ chế, nhưng ứng dụng phải cấu hình validators và authorization policy đúng.
+**26. When using Spring Security, do you still need to check audience and scopes?** Yes. The framework provides the plumbing, while your application configures exact validators and authorization rules.
 
-**27. Vì sao không dùng `Thread.sleep` và vài happy-path tests để chứng minh giao thức?** Vì lỗi có thể nằm ở replay, concurrency, session binding, cache/outage; cần adversarial tests và bounded assertions.
+**27. Why are `Thread.sleep` and a few happy-path tests inadequate to validate a protocol?** Critical bugs lurk in replay, concurrency, session binding, caches, and outages, requiring adversarial tests and deterministic assertions.
 
-**28. Được tự thiết kế business workflow không?** Được. Nguyên tắc tránh tự phát minh security protocol/cryptographic construction khi có chuẩn phù hợp.
+**28. Are you allowed to design custom business workflows?** Yes. The rule forbids inventing security protocols or cryptographic constructions when standards exist.
 
-**29. Khi nào có thể nghiên cứu protocol mới?** Khi có nhu cầu đặc thù đã chứng minh, threat model, crypto experts, independent review, interoperability/test vectors, formal analysis và explicit governance.
+**29. When might engineering a new protocol be considered?** Only with demonstrated unique requirements unaddressed by standards, a full threat model, crypto specialists, independent review, interop/test vectors, formal analysis, and explicit governance.
 
-**30. Khi phát hiện token tự chế có thể forge, ưu tiên gì?** Chặn acceptance path, revoke/rotate keys/grants theo scope, điều tra ảnh hưởng và chuyển sang giao thức chuẩn với test fail-closed.
+**30. When homemade tokens turn out to be forgeable, what takes top priority?** Shut down the vulnerable acceptance path, rotate/revoke affected keys and grants, assess impact, and migrate to a standardized protocol with fail-closed tests.
 
-## 31. Tài liệu tiêu chuẩn và hướng dẫn tham khảo
+## 31. Standards and reference documentation
 
-- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** handshake, cipher suites, authentication, transcript binding và channel security.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** roles, authorization grants, authorization/token endpoints và scopes.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, redirect/issuer mix-up defenses, token theft, refresh rotation và OAuth threat model.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** code verifier/challenge và `S256`.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer binding cho authorization response.
-- **RFC 8252 — OAuth 2.0 for Native Apps:** external user-agent và redirect binding.
-- **OpenID Connect Core 1.0:** authentication result, ID token, nonce, subject, UserInfo, `auth_time`/`acr`/`amr`.
-- **OpenID Connect Discovery 1.0:** trusted issuer metadata, endpoints và JWKS URI.
-- **RFC 7515 — JSON Web Signature (JWS):** protected header, signing input, signature serialization.
-- **RFC 7516 — JSON Web Encryption (JWE):** encryption serialization, algorithms, IV/tag và nested JWT contexts.
-- **RFC 7517 — JSON Web Key (JWK):** JWKS, `kid`, key types/usage.
-- **RFC 7518 — JSON Web Algorithms (JWA):** HS/RS/PS/ES, encryption algorithms, key requirements.
-- **RFC 7519 — JSON Web Token (JWT):** JWT compact format và registered claims.
-- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm confusion, key trust, cross-JWT confusion và explicit typing.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt`, audience, resource-server claims validation.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revoke token/grant theo policy và request handling.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, introspection caller protection và response semantics.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client identity và sender-constraining.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof JWT, asymmetric key, `htu`/`htm`/`jti`/`ath` và replay handling.
-- **RFC 9421 — HTTP Message Signatures:** structured HTTP signature inputs, signature parameters và canonicalization theo profile.
-- **RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function (HKDF):** key derivation với extract/expand và context separation.
-- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** một ví dụ về construction/protocol encryption được chuẩn hóa khi đúng use case; không mặc nhiên thay OAuth/JOSE.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key lifecycles, strength và key separation guidance.
-- **NIST SP 800-38D — Galois/Counter Mode (GCM):** authenticated encryption, IV/nonce và tag requirements.
-- **OWASP Cryptographic Storage Cheat Sheet:** authenticated encryption, key management, secure algorithms.
-- **OWASP OAuth 2.0 / JSON Web Token Cheat Sheets:** bảo vệ authorization flow, JWT validation, token storage và chống token sidejacking.
-- **Spring Security OAuth2 Client, OAuth2 Login và Resource Server documentation:** sử dụng framework chuẩn cho RP/RS, issuer/audience/token validation.
-- **Nimbus JOSE + JWT documentation:** JOSE implementation, JWK/JWKS, JWT processing, algorithm/key selection.
+- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** handshake, cipher suites, authentication, transcript binding, and channel security.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** roles, authorization grants, authorization/token endpoints, and scopes.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, redirect/issuer mix-up defenses, token theft, refresh rotation, and OAuth threat models.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** code verifier/challenge and `S256`.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer binding on authorization responses.
+- **RFC 8252 — OAuth 2.0 for Native Apps:** external user-agents and redirect bindings.
+- **OpenID Connect Core 1.0:** authentication results, ID tokens, `nonce`, subjects, UserInfo, `auth_time`/`acr`/`amr`.
+- **OpenID Connect Discovery 1.0:** trusted issuer metadata, endpoints, and JWKS URIs.
+- **RFC 7515 — JSON Web Signature (JWS):** protected headers, signing inputs, and signature serialization.
+- **RFC 7516 — JSON Web Encryption (JWE):** encryption serialization, algorithms, IV/tag, and nested JWT contexts.
+- **RFC 7517 — JSON Web Key (JWK):** JWKS, `kid`, key types, and usage.
+- **RFC 7518 — JSON Web Algorithms (JWA):** HS/RS/PS/ES, encryption algorithms, and key requirements.
+- **RFC 7519 — JSON Web Token (JWT):** compact JWT format and registered claims.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm confusion, key trust, cross-JWT confusion, and explicit typing.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt`, audience, and resource-server claim validation.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens/grants per policy and request handling.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, introspection caller protection, and response semantics.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client identity and sender constraining.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof JWTs, asymmetric keys, `htu`/`htm`/`jti`/`ath`, and replay handling.
+- **RFC 9421 — HTTP Message Signatures:** structured HTTP signature inputs, signature parameters, and profiled canonicalization.
+- **RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function (HKDF):** key derivation with extract/expand and context separation.
+- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** an example standardized encryption construction/protocol when fitting; does not substitute for OAuth/JOSE.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key lifecycles, strengths, and key separation guidance.
+- **NIST SP 800-38D — Galois/Counter Mode (GCM):** authenticated encryption, IV/nonce, and tag requirements.
+- **OWASP Cryptographic Storage Cheat Sheet:** authenticated encryption, key management, and secure algorithms.
+- **OWASP OAuth 2.0 / JSON Web Token Cheat Sheets:** hardening authorization flows, JWT validation, token storage, and preventing sidejacking.
+- **Spring Security OAuth2 Client, OAuth2 Login, and Resource Server documentation:** using standard frameworks for RP/RS and issuer/audience/token validation.
+- **Nimbus JOSE + JWT documentation:** JOSE implementations, JWK/JWKS, JWT processing, and algorithm/key selection.
 
-**Kết luận:** **Không tự thiết kế crypto protocol** là nguyên tắc kiến trúc quan trọng vì an toàn không nằm riêng ở một phép toán AES, RSA, SHA hay HMAC. Nó nằm ở **cách xác thực danh tính, thỏa thuận/chọn khóa, ràng buộc thông điệp với transaction/issuer/audience, chống replay/downgrade, quản lý trạng thái, xử lý lỗi và thu hồi quyền**. Khi cần login và API security, hãy dùng **TLS + OAuth 2.0/OIDC + JOSE/introspection + các thư viện được bảo trì**, đồng thời cấu hình algorithm allowlist, PKCE/state/nonce, key trust, scope/audience, resource policy và revocation chính xác. Khi cần mã hóa ứng dụng, dùng **AEAD/JWE/managed encryption SDK** đúng protocol thay vì tự ghép cipher. Hãy dành công sức kỹ thuật cho **threat model, cấu hình, kiểm thử negative paths, vận hành và ứng phó sự cố**, không phát minh một giao thức mật mã mới chỉ vì code ngắn hơn. Một giao thức được chuẩn hóa, có implementation đúng và được xác minh end-to-end là nền tảng vững chắc hơn cho vòng đời token chống giả mạo, đánh cắp và phát lại.
+**Conclusion:** **Never roll your own crypto protocol** is an essential architectural principle because security never lives solely inside a single AES, RSA, SHA, or HMAC operation. It depends on **how identities are authenticated, keys are agreed/selected, messages are bound to transactions/issuers/audiences, replays and downgrades are blocked, state is managed, errors fail closed, and privileges are revoked**. For login and API security, build on **TLS + OAuth 2.0/OIDC + JOSE/introspection + maintained libraries**, configuring strict algorithm allowlists, PKCE/`state`/`nonce`, key trust, scopes/audiences, resource policies, and revocation accurately. For application encryption, use **AEAD/JWE/managed encryption SDKs** per protocol rather than piecing ciphers together yourself. Invest engineering effort in **threat modeling, accurate configuration, negative-path testing, operations, and incident response**—never inventing a bespoke cryptographic protocol just for shorter code. Standardized protocols backed by sound implementations and end-to-end verification form a resilient foundation against token forgery, theft, and replay.

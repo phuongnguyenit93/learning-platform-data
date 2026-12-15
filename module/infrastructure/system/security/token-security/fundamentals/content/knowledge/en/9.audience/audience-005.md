@@ -1,49 +1,49 @@
-# Audience alias và migration
+# Audience Aliases and Migration
 
-Một hệ thống phát hành access token cho API đơn hàng với claim `aud = "orders-api"`. Sau khi nâng cấp, API được đặt định danh mới là `"https://api.example.com/orders"`. Nếu Authorization Server (AS) đổi `aud` ngay lập tức nhưng Resource Server (RS) vẫn chỉ chấp nhận `orders-api`, các request hợp lệ sẽ nhận lỗi xác thực. Ngược lại, nếu để API chấp nhận mọi audience có chữ `orders`, một token dành cho API khác có thể bị dùng nhầm.
+A system issues access tokens for an orders API with the claim `aud = "orders-api"`. After an upgrade, the API is assigned a new identifier `"https://api.example.com/orders"`. If the Authorization Server (AS) changes `aud` immediately while the Resource Server (RS) still only accepts `orders-api`, valid requests will receive authentication errors. Conversely, letting the API accept every audience containing the word `orders` allows a token meant for a different API to be misused.
 
-Giải pháp thường là **migration theo giai đoạn**: xác định alias được phép, cập nhật bên xác minh trước, chuyển bên phát hành sau, quan sát token cũ cho đến khi hết hiệu lực, rồi gỡ alias. Cốt lõi là giữ đúng **ranh giới tin cậy** của token trong suốt quá trình.
+The usual solution is a **phased migration**: define permitted aliases, update the verifier first, switch the issuer afterward, observe old tokens until they expire, and then remove the alias. The core goal is preserving the token's **trust boundaries** throughout the entire process.
 
-Bài thuộc chương **Audience** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung kết nối JWT và opaque token với access/refresh token, OAuth 2.0/OIDC, phát hành, kiểm tra claims và scope, thu hồi, lưu trữ và phòng tránh token bị đánh cắp hoặc phát lại. Trọng tâm là **audience alias và migration** — thay đổi định danh bên nhận token một cách có kiểm soát.
+This lesson belongs to the **Audience** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its content connects JWT and opaque tokens with access/refresh tokens, OAuth 2.0/OIDC, issuance, claim and scope validation, revocation, storage, and preventing token theft or replay. The focus is **audience aliases and migration**—changing the token recipient identifier in a controlled manner.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò `aud` và phân biệt nó với `iss`, `sub`, `client_id`, `scope` và tenant.
-2. Phân biệt **định danh audience chính thức**, **alias tạm thời**, URL mạng, API version và scope.
-3. Thiết kế phép kiểm audience chính xác cho JWT access token và opaque access token qua introspection.
-4. Lập kế hoạch migration không gián đoạn dịch vụ theo thứ tự **Resource Server → Authorization Server → Client → loại alias cũ**.
-5. Đánh giá rủi ro **token substitution**, nhận nhầm token giữa API, audience quá rộng và token có nhiều audience.
-6. Xây dựng điều kiện quan sát, rollback, thu hồi và bộ test để kết thúc migration an toàn.
+1. Explain the role of `aud` and distinguish it from `iss`, `sub`, `client_id`, `scope`, and tenant.
+2. Distinguish an **official canonical audience identifier**, a **temporary alias**, network URLs, API versions, and scopes.
+3. Design exact audience checks for JWT access tokens and opaque access tokens via introspection.
+4. Plan zero-downtime migrations in the order **Resource Server → Authorization Server → Client → remove old alias**.
+5. Assess risks of **token substitution**, cross-API token confusion, overly broad audiences, and multi-audience tokens.
+6. Establish observability, rollback, revocation conditions, and a test suite to conclude migration safely.
 
-## 2. Audience là gì?
+## 2. What Is Audience?
 
-`aud` (*audience*) xác định **bên nhận mà token hướng tới**. Trong JWT (RFC 7519), `aud` có thể là một chuỗi hoặc một mảng các chuỗi. Bên xử lý JWT phải xác định mình có nằm trong tập audience được chỉ định hay không, theo hợp đồng token và cấu hình bảo mật.
+`aud` (*audience*) specifies **the recipient toward which a token is directed**. In JWT (RFC 7519), `aud` can be a string or an array of strings. A JWT processor must determine whether it belongs to the specified audience set, according to the token contract and security configuration.
 
-Với OAuth 2.0:
+In OAuth 2.0:
 
-- **Authorization Server (AS)** cấp access token, lựa chọn audience dựa trên yêu cầu hợp lệ và chính sách cấp quyền.
-- **Resource Server (RS)** là API nhận access token và kiểm token có được cấp **cho API này** hay không.
-- **OAuth Client** yêu cầu token rồi trình token khi gọi API; client không được tùy ý sửa `aud` của JWT đã ký.
-- **OpenID Provider (OP)** trong OIDC thường phát hành ID token có `aud` là **client ID** của bên đăng nhập. ID token không được dùng làm access token của Resource Server.
+- **Authorization Server (AS)** issues access tokens, selecting audience based on valid requests and authorization policy.
+- **Resource Server (RS)** is the API receiving access tokens and checking whether the token was issued **for this API**.
+- **OAuth Client** requests tokens and presents them when calling APIs; the client must not arbitrarily modify `aud` inside a signed JWT.
+- **OpenID Provider (OP)** in OIDC typically issues ID tokens whose `aud` is the login party's **client ID**. ID tokens must not be used as Resource Server access tokens.
 
-Ví dụ các vai trò trong hệ thống bán hàng:
+Example roles in a retail system:
 
-| Thuộc tính | Giá trị minh họa | Câu hỏi được trả lời |
+| Attribute | Illustrative Value | Question Answered |
 |---|---|---|
-| `iss` | `https://login.example.com` | Ai phát hành token? |
-| `sub` | `user-742` | Token nói về chủ thể nào? |
-| `client_id` | `shop-web` | Client nào đã yêu cầu/được gắn với token theo profile? |
-| `aud` | `orders-api` | Token dành cho API nào? |
-| `scope` | `orders:read` | Token được cấp phạm vi hành động nào? |
-| `tenant_id`, nếu có | `tenant-beta` | Ngữ cảnh tenant nào, theo hợp đồng riêng của hệ thống? |
+| `iss` | `https://login.example.com` | Who issued the token? |
+| `sub` | `user-742` | Which subject is the token about? |
+| `client_id` | `shop-web` | Which client requested/was bound to the token per profile? |
+| `aud` | `orders-api` | Which API is the token intended for? |
+| `scope` | `orders:read` | Which action scopes were granted to the token? |
+| `tenant_id`, if present | `tenant-beta` | Which tenant context, per the system's dedicated contract? |
 
-**Đúng issuer và chữ ký chưa đủ.** Access token từ `https://login.example.com` với `aud=payments-api` vẫn phải bị `orders-api` từ chối. Scope `orders:read` cũng không sửa được việc sai audience.
+**Valid issuer and signature are not enough.** An access token from `https://login.example.com` with `aud=payments-api` must still be rejected by `orders-api`. Scope `orders:read` does not fix a wrong audience either.
 
-### 2.1. So khớp chuỗi phải chính xác
+### 2.1. String Matching Must Be Exact
 
-Audience là định danh theo hợp đồng giữa issuer và Resource Server. Không tự rút gọn hoặc chuẩn hóa:
+Audience is an identifier agreed by contract between the issuer and Resource Server. Do not shorten or normalize it arbitrarily:
 
 ~~~text
 "orders-api"                     != "orders-api-v2"
@@ -52,15 +52,15 @@ Audience là định danh theo hợp đồng giữa issuer và Resource Server. 
 "api://orders"                   != "api://orders-v2"
 ~~~
 
-Trong JWT, việc so sánh `aud` theo chuẩn là so khớp **case-sensitive** của từng giá trị chuỗi. Không áp dụng `startsWith`, `contains`, biểu thức chính quy rộng, so theo suffix host, đổi chữ hoa/thường hoặc bỏ dấu `/` tùy tiện. Nếu có hai cách viết được chấp nhận, khai báo **hai giá trị cụ thể trong danh sách có kiểm soát**.
+In JWT, standard `aud` comparison is **case-sensitive** matching of each string value. Do not apply `startsWith`, `contains`, broad regular expressions, host suffix matching, casing changes, or arbitrary trailing `/` stripping. If two spellings are permitted, declare **both specific values in a controlled list**.
 
-Một audience có dạng URI không có nghĩa RS phải tự xử lý nó như URL điều hướng hay DNS lookup; mục đích chính là **định danh tài nguyên**, và issuer/RS phải thống nhất cách sử dụng. Thay DNS, đổi hostname vận hành hoặc đổi route URL không nhất thiết yêu cầu đổi audience.
+Having a URI-shaped audience does not mean the RS must treat it as a routing URL or DNS lookup; its primary purpose is **resource identification**, and issuer/RS must agree on usage. Changing DNS, operational hostnames, or route URLs does not necessarily require changing audience.
 
-## 3. Audience alias là gì?
+## 3. What Is an Audience Alias?
 
-**Audience alias** trong bài này là một hoặc nhiều định danh audience thay thế được hệ thống **chủ động cho phép** biểu thị cùng một Resource Server hoặc cùng một ranh giới API trong một giai đoạn chuyển đổi. Đây là **quy ước triển khai** của AS/RS, không phải một claim OAuth/JWT chuẩn tên `aud_alias`.
+An **audience alias** in this lesson is one or more alternative audience identifiers that the system **intentionally allows** to represent the same Resource Server or API boundary during a transition period. This is an **implementation convention** of the AS/RS, not a standard OAuth/JWT claim named `aud_alias`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 resourceServer: orders-api
@@ -72,21 +72,21 @@ temporarilyAcceptedAudiences:
 migrationId: orders-audience-2026
 ~~~
 
-Đây là tài liệu chính sách minh họa, **không phải cấu hình sẵn có của Spring Security**.
+This is an illustrative policy document, **not a built-in Spring Security configuration**.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Canonical audience** | Định danh audience mục tiêu mà AS sẽ phát hành khi chuyển đổi xong | `https://api.example.com/orders` |
-| **Legacy audience** | Định danh AS từng cấp cho cùng Resource Server | `orders-api` |
-| **Accepted audiences** | Tập chính xác các audience mà RS có thể nhận trong một khoảng thời gian | `{orders-api, https://api.example.com/orders}` |
-| **Migration window** | Thời gian duy trì khả năng nhận token cũ/new token theo chính sách | Từ khi RS nhận alias mới đến khi gỡ alias cũ |
-| **Rollback** | Quy trình quay về cấu hình phát hành/nhận token cũ nếu gặp lỗi | AS ngừng phát aud mới khi RS vẫn nhận cả hai |
+| **Canonical audience** | The target audience identifier the AS will issue once migration completes | `https://api.example.com/orders` |
+| **Legacy audience** | The identifier the AS previously issued for the same Resource Server | `orders-api` |
+| **Accepted audiences** | The exact set of audiences the RS may accept during a time window | `{orders-api, https://api.example.com/orders}` |
+| **Migration window** | The duration maintaining acceptance of both old/new tokens per policy | From when RS accepts new alias until old alias is removed |
+| **Rollback** | The procedure to revert to old issuance/acceptance config upon error | AS stops issuing new aud while RS still accepts both |
 
-Cần tránh **alias collision**: không dùng một chuỗi audience để chỉ hai API có ranh giới tin cậy khác nhau. Ví dụ `orders-api` và `payments-api` không được coi là alias chỉ vì đi qua cùng gateway hoặc cùng domain.
+Avoid **alias collision**: never use one audience string to designate two APIs with different trust boundaries. For instance, `orders-api` and `payments-api` must not be treated as aliases merely because they share a gateway or domain.
 
-### 3.1. Alias không phải wildcard
+### 3.1. An Alias Is Not a Wildcard
 
-Các cấu hình sau rất nguy hiểm:
+The following configurations are dangerous:
 
 ~~~text
 acceptAnyAudience = true
@@ -95,38 +95,38 @@ acceptIfContains = "orders"
 acceptAnySignedTokenFromIssuer = true
 ~~~
 
-Chúng có thể khiến API đơn hàng chấp nhận token dành cho một API khác từ cùng issuer. **Alias phải là tập định danh cụ thể, hữu hạn, đã thẩm định**, gắn với issuer, Resource Server và thời gian chuyển đổi.
+They can cause the orders API to accept tokens intended for a different API from the same issuer. **An alias must be a specific, finite, vetted set of identifiers**, bound to the issuer, Resource Server, and transition period.
 
-### 3.2. Alias không tự trao quyền
+### 3.2. An Alias Does Not Grant Permissions by Itself
 
-Ngay cả khi token có một audience nằm trong tập được phép, API vẫn phải kiểm:
+Even when a token's audience lies in the permitted set, the API must still verify:
 
-- Loại token là **access token** đúng hồ sơ, không phải ID token/refresh token.
-- `iss` đúng nguồn phát hành và chữ ký/khóa tin cậy, hoặc introspection trả dữ liệu tin cậy cho opaque token.
-- `exp`, `nbf` và các điều kiện thời gian hợp lệ.
-- Scope/permission phù hợp hành động.
-- Quyền với tài nguyên, tenant, trạng thái người dùng, client và các chính sách nghiệp vụ.
+- Token type is a profile-valid **access token**, not an ID token/refresh token.
+- `iss` matches the trusted issuer and signature/key, or introspection returns trusted data for opaque tokens.
+- `exp`, `nbf`, and time conditions are valid.
+- Scope/permission fits the action.
+- Permissions on the resource, tenant, user state, client, and business policies hold.
 
-Bên nhận token **không được dùng audience alias để bỏ qua authorization**.
+The token recipient **must not use an audience alias to bypass authorization**.
 
-## 4. Những thay đổi nào thực sự cần migration audience?
+## 4. Which System Changes Actually Require an Audience Migration?
 
-| Thay đổi hệ thống | Có nhất thiết đổi `aud`? | Lưu ý |
+| System Change | Must `aud` Change? | Notes |
 |---|---|---|
-| Đổi DNS/CDN hoặc IP của cùng API | **Không** | Audience là định danh logic; endpoint mạng có thể đổi mà audience giữ nguyên. |
-| Đổi domain API nhưng giữ nguyên ranh giới quyền | **Không nhất thiết** | Giữ audience cũ thường đơn giản và an toàn hơn nếu không có yêu cầu thay đổi định danh. |
-| Chuẩn hóa audience từ tên ngắn thành URI ổn định | **Có, nếu chủ động đổi hợp đồng** | Dùng alias tạm thời cùng kế hoạch loại bỏ. |
-| Tách một API lớn thành orders-api và payments-api | **Cần đánh giá lại ranh giới** | Không mặc định hai API mới nhận token audience cũ; nguy cơ mở rộng quyền. |
-| Gộp hai API thành một gateway | **Không tự động** | Gateway có thể định tuyến, nhưng từng backend vẫn phải giữ policy phù hợp. |
-| Nâng API v1 lên v2, quyền không đổi | **Tùy hợp đồng audience** | Không bắt buộc mỗi version URL có một audience mới. |
-| Đổi Authorization Server hoặc issuer | **Không phải chỉ migration audience** | Cần xử lý thay đổi `iss`, JWKS, trust và policy riêng; tuyệt đối không nhập nhằng khóa tin cậy. |
-| Đổi tenant của một request | **Không** | Audience chỉ API nhận token; tenant là ranh giới authorization khác. |
+| Changing DNS/CDN or IP of the same API | **No** | Audience is a logical identifier; network endpoints can change while audience stays intact. |
+| Changing API domain while keeping same permission boundary | **Not necessarily** | Keeping the old audience is often simpler and safer if there is no requirement to change identifiers. |
+| Standardizing audience from short name to stable URI | **Yes, if intentionally changing contract** | Use a temporary alias with a removal plan. |
+| Splitting a monolith API into orders-api and payments-api | **Requires boundary re-evaluation** | Do not let both new APIs accept old-audience tokens by default; risk of privilege expansion. |
+| Merging two APIs behind one gateway | **Not automatically** | Gateway can route, yet each backend must preserve appropriate policies. |
+| Upgrading API v1 to v2 with unchanged permissions | **Depends on audience contract** | Every URL version does not require a new audience. |
+| Changing Authorization Server or issuer | **Not merely an audience migration** | Must handle `iss`, JWKS, trust, and policy changes separately; never blur trust keys. |
+| Changing a request's tenant | **No** | Audience identifies the receiving API; tenant is a separate authorization boundary. |
 
-**Câu hỏi cần trả lời trước khi đặt alias:** Hai audience cũ và mới có thật sự đại diện cho **cùng một Resource Server hoặc cùng một phạm vi an ninh** không? Nếu câu trả lời là không, cần phát hành token riêng hoặc thiết kế token exchange; alias chung thường không an toàn.
+**Question to answer before creating an alias:** Do the old and new audiences truly represent **the exact same Resource Server or security perimeter**? If the answer is no, separate tokens or token exchange must be designed; a shared alias is generally unsafe.
 
-## 5. Mô hình tin cậy trong migration
+## 5. Trust Model During Migration
 
-Giả sử các thành phần:
+Suppose the components are:
 
 ~~~text
 Authorization Server:
@@ -139,7 +139,7 @@ New canonical audience:
   https://api.example.com/orders
 
 Resource Server:
-  Order Service (cùng ranh giới quyền cũ)
+  Order Service (same old permission boundary)
 
 OAuth Clients:
   shop-web
@@ -149,7 +149,7 @@ Endpoint:
   GET /orders/{id} requires orders:read
 ~~~
 
-Trong migration, RS có thể tạm chấp nhận:
+During migration, the RS may temporarily accept:
 
 ~~~text
 issuer == "https://login.example.com"
@@ -162,13 +162,13 @@ AND exp/nbf is valid
 AND scope and object-level permissions allow the request
 ~~~
 
-Phép kiểm `aud intersects` trong ví dụ **phù hợp khi hai định danh đã được xác minh là alias của cùng resource boundary**. Không được coi “có bất kỳ audience nào trong mảng đúng” là lý do bỏ qua audience không mong muốn: một JWT đa audience có thể cần quy tắc kiểm soát chặt hơn tùy tính chất API và chính sách AS.
+The `aud intersects` check in the example is **appropriate when both identifiers have been verified as aliases of the same resource boundary**. Do not treat "any audience in the array matches" as an excuse to ignore unwanted audiences: a multi-audience JWT may require stricter control rules depending on API nature and AS policy.
 
-### 5.1. Đừng nhầm “được ký bởi cùng AS” với “được phép đi qua cùng API”
+### 5.1. Do Not Confuse "Signed by Same AS" with "Permitted Across the Same API"
 
-AS có thể phát hành token cho `payments-api` và `orders-api` bằng cùng signing key. Nếu Order Service bỏ kiểm `aud`, token thanh toán có thể bị dùng nhầm để gọi đơn hàng. Nguy cơ này được gọi là **token substitution** hoặc **cross-resource token replay**, tùy tình huống.
+The AS can issue tokens for `payments-api` and `orders-api` using the same signing key. If Order Service skips `aud` checks, payment tokens could be misused to call orders. This hazard is called **token substitution** or **cross-resource token replay**, depending on context.
 
-Sơ đồ đối chiếu:
+Comparison diagram:
 
 ~~~mermaid
 flowchart LR
@@ -177,15 +177,15 @@ flowchart LR
     AS -->|aud = payments-api| P[Payments Token]
     O --> ORD[Orders Resource Server]
     P --> PAY[Payments Resource Server]
-    P -. không được dùng .-> ORD
-    O -. không được dùng .-> PAY
+    P -. must not be used .-> ORD
+    O -. must not be used .-> PAY
 ~~~
 
-Alias chỉ được nối giữa **định danh cũ và mới của cùng ranh giới Orders**, không nối toàn bộ token có chữ ký đúng từ AS.
+An alias must bridge **only the old and new identifiers of the same Orders boundary**, never bridging all validly signed tokens from the AS.
 
-### 5.2. Phải gắn alias với issuer đã tin cậy
+### 5.2. Aliases Must Be Bound to a Trusted Issuer
 
-Nếu API tin nhiều Authorization Server, danh sách audience có thể khác nhau theo issuer:
+If an API trusts multiple Authorization Servers, audience lists may differ per issuer:
 
 ~~~yaml
 trustedIssuerProfiles:
@@ -198,26 +198,26 @@ trustedIssuerProfiles:
       - partner-orders-api
 ~~~
 
-Đây chỉ là mẫu chính sách. Không nên dùng một tập alias toàn cục cho mọi issuer nếu định danh và quyền của mỗi nhà phát hành khác nhau. Token chỉ được đánh giá bằng profile và khóa của **issuer tương ứng**, sau đó mới đối chiếu audience/claims.
+This is just a policy template. Do not use a global alias set across all issuers when identifiers and permissions of each issuer differ. A token must be evaluated only with the profile and keys of its **corresponding issuer**, before matching audience/claims.
 
-## 6. Quy trình migration không gián đoạn
+## 6. Zero-Downtime Migration Procedure
 
-Nguyên tắc thứ tự là **mở khả năng xác minh trước khi đổi cách phát hành**, sau đó gỡ tương thích cũ khi chắc chắn không còn token/client cần nó.
+The ordering principle is **enable verification capability before changing issuance**, then remove backward compatibility once sure no tokens/clients still need it.
 
-### Giai đoạn 0 — Kiểm kê và chốt phạm vi
+### Phase 0 — Inventory and Scope Lock
 
-Trước khi triển khai:
+Before deployment:
 
-1. Liệt kê **tất cả Resource Server** có nhận audience cũ: API public, microservice, worker, gateway, tác vụ định kỳ và các môi trường được áp dụng.
-2. Xác định **issuer** nào cấp token cũ, token profile, JWKS/introspection và các client/grant liên quan.
-3. Ghi nhận access token TTL lớn nhất, clock skew cho phép, thời gian cache, cơ chế refresh và xử lý token cấp ngoại lệ.
-4. Xác nhận audience mới có **cùng ranh giới bảo mật** với audience cũ. Nếu API đang bị tách quyền, cần thiết kế riêng.
-5. Định nghĩa canonical audience, alias tạm, ngày ngừng cấp audience cũ và điều kiện gỡ alias. Có phương án rollback.
-6. Xác nhận cách đo lượng token theo audience **không ghi token thô hoặc dữ liệu nhạy cảm**.
+1. List **all Resource Servers** accepting the old audience: public APIs, microservices, workers, gateways, scheduled tasks, and applicable environments.
+2. Identify which **issuers** issue old tokens, token profiles, JWKS/introspection, and related clients/grants.
+3. Record maximum access token TTL, allowed clock skew, cache durations, refresh mechanisms, and exception-issued tokens.
+4. Confirm the new audience has the **same security boundary** as the old audience. If the API is splitting permissions, a separate design is needed.
+5. Define canonical audience, temporary alias, cutoff date for issuing the old audience, and alias-removal criteria. Have a rollback plan.
+6. Confirm how to measure token volume by audience **without logging raw tokens or sensitive data**.
 
-### Giai đoạn 1 — Triển khai verifier nhận cả audience cũ và mới
+### Phase 1 — Deploy Verifiers Accepting Both Old and New Audiences
 
-Cập nhật tất cả RS liên quan để tạm chấp nhận **hai giá trị chính xác**. Giữ nguyên issuer, chữ ký, token type, expiry, scope, quyền.
+Update all relevant RSs to temporarily accept **both exact values**. Keep issuer, signature, token type, expiry, scope, and permissions unchanged.
 
 ~~~text
 Accepted by orders-api:
@@ -232,72 +232,72 @@ Rejected:
   missing aud
 ~~~
 
-Triển khai lần lượt qua staging/canary, đồng bộ các instance và gateway. **Không đổi AS phát token mới** trước khi mọi RS cần thiết đã nhận được audience mới; nếu không, các request sẽ đột ngột trả `401`.
+Roll out progressively via staging/canary, synchronizing instances and gateways. **Do not switch the AS to issue the new token** before all necessary RSs can accept the new audience; otherwise, requests will suddenly return `401`.
 
-### Giai đoạn 2 — Chuyển AS sang phát audience mới
+### Phase 2 — Switch AS to Issue the New Audience
 
-Sau khi RS xác minh thành công giá trị mới:
+Once RSs verify the new value successfully:
 
-1. Đổi mapping audience của AS từ `orders-api` sang `https://api.example.com/orders` cho resource được cấu hình.
-2. Đảm bảo chỉ cấp audience mới cho **grant/client/scope hợp lệ**; client gửi giá trị tùy ý trong request không phải bằng chứng được cấp quyền.
-3. Chạy canary với client được chọn, xác minh token mới được nhận bởi tất cả gateway/RS.
-4. Quan sát tỷ lệ request có aud mới, lỗi `invalid_token`, audience mismatch và thời gian phát hành token cuối cùng với aud cũ.
+1. Change the AS's audience mapping from `orders-api` to `https://api.example.com/orders` for the configured resource.
+2. Ensure the new audience is issued only for **valid grants/clients/scopes**; arbitrary values sent by clients in requests are not proof of authorization.
+3. Run a canary with selected clients, verifying the new token is accepted across all gateways/RSs.
+4. Monitor the rate of requests carrying the new aud, `invalid_token` errors, audience mismatches, and the issuance timestamp of the last token with the old aud.
 
-**Mục tiêu:** từ thời điểm này, **không còn access token mới nào được phát hành với audience cũ** trong các luồng liên quan. Nếu refresh token grant tiếp tục phát access token audience cũ, migration vẫn chưa bước sang giai đoạn thu hẹp.
+**Goal:** from this point onward, **no new access token is issued with the old audience** in the relevant flows. If refresh token grants keep issuing old-audience access tokens, migration has not entered the wind-down phase yet.
 
-### Giai đoạn 3 — Đợi token cũ hết hiệu lực và xử lý client cũ
+### Phase 3 — Wait for Old Tokens to Expire and Handle Legacy Clients
 
-Resource Server vẫn tạm nhận cả hai audience. Cần đảm bảo mọi nguồn phát hành cũ đã ngừng, kể cả:
+The Resource Server still temporarily accepts both audiences. Ensure all old issuance paths have stopped, including:
 
-- Scheduled jobs, service credentials và token exchange.
-- Refresh token grants, offline clients có cấu hình endpoint/resource cũ.
-- Các Authorization Server instance hoặc region cấu hình không đồng bộ.
-- Token sống lâu, cache introspection và clock skew.
-- Resource Server chưa được triển khai/đã roll back bản cũ.
+- Scheduled jobs, service credentials, and token exchange.
+- Refresh token grants and offline clients with old endpoint/resource configs.
+- Desynchronized Authorization Server instances or regions.
+- Long-lived tokens, introspection caches, and clock skew.
+- Undeployed or rolled-back Resource Servers still running old versions.
 
-**Khoảng chờ tối thiểu không được đo chỉ bằng thời điểm triển khai AS.** Nó phụ thuộc token cũ cuối cùng được phát hành **cộng tuổi thọ tối đa còn lại, giới hạn lệch đồng hồ và các cache/chính sách liên quan**, đồng thời phải xác minh hành vi thực tế bằng telemetry.
+**The minimum waiting window must not be measured solely from AS deployment time.** It depends on the last issued old token **plus its maximum remaining lifetime, clock skew limits, and relevant caches/policies**, and actual behavior must be confirmed via telemetry.
 
-Một refresh token có thể sống lâu hơn access token; việc này **không buộc giữ alias cũ mãi mãi** nếu AS đã chuyển tất cả lần refresh sang access token aud mới và các client tương thích. Nhưng nếu có client cũ vẫn yêu cầu token cho resource cũ và AS vẫn đáp ứng, cần sửa/gỡ đường cấp đó trước.
+A refresh token can outlive an access token; this **does not force keeping the old alias forever** if the AS has switched all refreshes to issuing new-aud access tokens and clients are compatible. However, if old clients still request tokens for the old resource and the AS still fulfills them, fix/remove that issuance path first.
 
-### Giai đoạn 4 — Ngừng chấp nhận audience cũ
+### Phase 4 — Stop Accepting the Old Audience
 
-Sau khi đạt điều kiện kết thúc:
+Once exit criteria are satisfied:
 
-- RS chỉ còn chấp nhận `https://api.example.com/orders`.
-- AS từ chối hoặc chuyển đổi có kiểm soát những request chỉ đòi audience cũ, theo hợp đồng đã thống nhất.
-- Gỡ cấu hình alias ở mọi instance/gateway; cập nhật tài liệu và test.
-- Duy trì chỉ số phát hiện request `aud=orders-api` để biết client nào chưa migration, nhưng **không mở lại** alias không kiểm soát.
+- RS accepts only `https://api.example.com/orders`.
+- AS rejects or performs controlled conversion on requests demanding only the old audience, per the agreed contract.
+- Remove alias configuration across all instances/gateways; update docs and tests.
+- Keep metrics detecting `aud=orders-api` requests to identify unmigrated clients, but **do not reopen** uncontrolled aliases.
 
-Không nên để alias tạm thành vĩnh viễn: càng nhiều giá trị được chấp nhận càng tăng bề mặt cấu hình sai và khả năng dùng nhầm token.
+Temporary aliases should never become permanent: the more values accepted, the larger the surface for misconfiguration and token misuse.
 
-## 7. Sơ đồ trình tự triển khai
+## 7. Deployment Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant OPS as Nhóm vận hành
+    participant OPS as Operations team
     participant RS as Orders Resource Server
     participant AS as Authorization Server
     participant C as OAuth Client
-    OPS->>RS: Triển khai acceptedAudiences={old,new}
-    RS-->>OPS: Mọi instance sẵn sàng nhận aud mới
-    OPS->>AS: Chuyển phát hành sang canonical audience mới
-    AS-->>OPS: Xác nhận token mới có aud mới
-    C->>AS: Xin access token hợp lệ
-    AS-->>C: Access token aud mới
-    C->>RS: Gọi API bằng token mới
-    RS-->>C: Chấp nhận nếu token + quyền hợp lệ
-    Note over RS,AS: Token aud cũ còn hạn được nhận trong migration window
-    OPS->>OPS: Kiểm telemetry, TTL, refresh, client/region cũ
-    OPS->>RS: Gỡ legacy audience khi đã đạt điều kiện
-    RS-->>OPS: Chỉ nhận canonical audience
+    OPS->>RS: Deploy acceptedAudiences={old,new}
+    RS-->>OPS: All instances ready for new aud
+    OPS->>AS: Switch issuance to new canonical audience
+    AS-->>OPS: Confirm new tokens have new aud
+    C->>AS: Request valid access token
+    AS-->>C: New-aud access token
+    C->>RS: Call API with new token
+    RS-->>C: Accept if token + permissions valid
+    Note over RS,AS: Unexpired old-aud tokens accepted during migration window
+    OPS->>OPS: Check telemetry, TTL, refresh, legacy clients/regions
+    OPS->>RS: Remove legacy audience once criteria met
+    RS-->>OPS: Accept only canonical audience
 ~~~
 
-Điểm then chốt: đây là **thay đổi hợp đồng giữa issuer và Resource Server**, không chỉ là đổi tên biến trong mã.
+Key takeaway: this is a **contract change between the issuer and Resource Server**, not merely renaming a variable in code.
 
-## 8. JWT access token: validator cần xử lý alias thế nào?
+## 8. JWT Access Tokens: How Should the Validator Handle Aliases?
 
-Ví dụ JWT access token trước migration:
+Example JWT access token before migration:
 
 ~~~json
 {
@@ -311,7 +311,7 @@ Ví dụ JWT access token trước migration:
 }
 ~~~
 
-Token mới, được AS phát hành sau khi đổi:
+New token, issued by AS after the switch:
 
 ~~~json
 {
@@ -325,9 +325,9 @@ Token mới, được AS phát hành sau khi đổi:
 }
 ~~~
 
-Các timestamp chỉ để minh họa; khi thử thực tế phải dùng token do AS phát hành với thời gian hợp lệ.
+Timestamps are illustrative only; real testing must use tokens issued by the AS with valid times.
 
-### 8.1. Pseudocode xác minh
+### 8.1. Verification Pseudocode
 
 ~~~text
 function validateOrdersAccessToken(rawToken, trustedIssuer, timeNow):
@@ -344,7 +344,7 @@ function validateOrdersAccessToken(rawToken, trustedIssuer, timeNow):
         reject 401
 
     allowedAudiences = {
-        "orders-api",                      # alias tạm
+        "orders-api",                      # temporary alias
         "https://api.example.com/orders"   # canonical
     }
 
@@ -363,13 +363,13 @@ function validateOrdersAccessToken(rawToken, trustedIssuer, timeNow):
     accept
 ~~~
 
-`token.aud` được chuẩn hóa thành danh sách chuỗi sau khi xác minh JWT; **không so khớp phần chuỗi**. Trong giai đoạn kết thúc, tập chỉ còn audience canonical.
+`token.aud` is normalized into a string list after JWT verification; **do not match partial strings**. At the final stage, the set contains only the canonical audience.
 
-Một thư viện JWT có thể xác minh chữ ký và thời hạn mặc định nhưng **chưa kiểm audience** nếu ứng dụng không cấu hình validator riêng. Chỉ cấu hình issuer và JWKS không đảm bảo migration an toàn.
+A JWT library may verify signatures and expiration by default yet **still not check audience** if the application has not configured a dedicated validator. Configuring only issuer and JWKS does not guarantee a safe migration.
 
-### 8.2. Ví dụ Spring Security Resource Server
+### 8.2. Spring Security Resource Server Example
 
-Ví dụ dưới đây minh họa phần audience validator cho JWT với issuer và JWKS **được cấu hình sẵn**. Nó giả định ứng dụng sử dụng Spring Security phù hợp và sẽ có cấu hình bảo mật endpoint, token profile và policy riêng.
+The example below illustrates the audience validator portion for JWT with **pre-configured** issuer and JWKS. It assumes the app uses Spring Security properly and has separate endpoint security, token profile, and policy configurations.
 
 ~~~java
 import java.util.List;
@@ -390,7 +390,7 @@ public final class AudienceMigrationDecoder {
         String issuer = "https://login.example.com";
         String jwksUri = "https://login.example.com/oauth2/jwks";
 
-        // Chỉ dùng cho khoảng migration có kiểm soát.
+        // Use only during a controlled migration window.
         Set<String> accepted = Set.of(
             "orders-api",
             "https://api.example.com/orders"
@@ -424,19 +424,19 @@ public final class AudienceMigrationDecoder {
 }
 ~~~
 
-Giải thích giới hạn của ví dụ:
+Explaining the limitations of this example:
 
-- `jwksUri` chỉ là URL minh họa, phải lấy từ cấu hình đáng tin và phù hợp issuer; cần HTTPS và quản lý key rotation.
-- `JwtValidators.createDefaultWithIssuer` có nhiệm vụ xác minh các claim mặc định/issuer theo phiên bản framework; **audienceValidator** bổ sung kiểm aud chính xác.
-- Không mặc định ví dụ đã giải quyết mọi yêu cầu `typ`/token purpose theo JWT access-token profile (ví dụ `at+jwt`), client/tenant/permission hoặc tất cả điều kiện thuật toán. Cần validator và cấu hình chính sách tương ứng.
-- Trong production, khóa và thuật toán tin cậy, issuer, token profile, scope/authority và resource-level authorization phải được cấu hình/test riêng.
-- `accepted` là tập cấu hình **có thời hạn**. Sau migration, loại `orders-api` và tiếp tục kiểm aud mới.
+- `jwksUri` is an illustrative URL only and must come from trusted configuration matching the issuer; HTTPS and key rotation management are required.
+- `JwtValidators.createDefaultWithIssuer` verifies default/issuer claims per framework version; `audienceValidator` adds exact `aud` checking.
+- Do not assume the example covers every `typ`/token-purpose requirement under the JWT access-token profile (e.g., `at+jwt`), client/tenant/permission checks, or all algorithm constraints. Appropriate validators and policy configs are needed.
+- In production, trusted keys and algorithms, issuer, token profile, scope/authority, and resource-level authorization must be configured and tested separately.
+- `accepted` is a **time-bounded** config set. After migration, remove `orders-api` and continue checking only the new `aud`.
 
-Nếu chỉ thay `anyMatch` bằng `jwt.getAudience().stream().anyMatch(a -> a.startsWith("https://api.example.com"))` thì đã biến allowlist chính xác thành wildcard rủi ro.
+Replacing `anyMatch` with `jwt.getAudience().stream().anyMatch(a -> a.startsWith("https://api.example.com"))` turns an exact allowlist into a risky wildcard.
 
-## 9. Khi token có nhiều audience
+## 9. When a Token Has Multiple Audiences
 
-JWT cho phép `aud` là mảng:
+JWT allows `aud` to be an array:
 
 ~~~json
 {
@@ -451,22 +451,22 @@ JWT cho phép `aud` là mảng:
 }
 ~~~
 
-Một token có hai audience nghĩa là issuer **đang chỉ định nhiều bên nhận** theo hợp đồng. Không nên tự sửa token để thêm cả hai giá trị, và **không cần cấp token hai audience** chỉ để RS chấp nhận old/new: thông thường AS phát **một audience** tại một thời điểm, còn RS chấp nhận hai audience trong giai đoạn chuyển tiếp.
+A token with two audiences means the issuer **is specifying multiple recipients** per contract. Do not edit tokens yourself to add both values, and **do not issue dual-audience tokens** merely so the RS accepts old/new: normally the AS issues **one audience** at a time, while the RS accepts both during the transition period.
 
-Lý do nên thận trọng với multi-audience token:
+Reasons to be cautious with multi-audience tokens:
 
-1. Nếu hai chuỗi thực sự là alias cùng Resource Server, token có thể tương thích; nhưng vẫn làm tăng nghĩa vụ kiểm soát.
-2. Nếu hai audience thuộc **hai API độc lập** (`orders-api` và `payments-api`), bearer token có thể sử dụng ở cả hai; cần đánh giá kỹ nguy cơ rò token giữa tài nguyên, scope và trust boundary.
-3. Không được coi `aud` là scope. Có hai audience không có nghĩa mọi hành động tại hai API đều được cho phép.
-4. Nếu policy của một Resource Server yêu cầu **một audience duy nhất** để giảm token substitution, token có nhiều audience phải bị từ chối theo policy đó dù một phần tử có vẻ khớp.
+1. If both strings truly alias the same Resource Server, the token may be compatible; yet it still increases control obligations.
+2. If the two audiences belong to **two independent APIs** (`orders-api` and `payments-api`), the bearer token is usable at both; risks of cross-resource leakage, scope, and trust boundaries must be evaluated carefully.
+3. Do not treat `aud` as scope. Having two audiences does not mean all actions at both APIs are permitted.
+4. If a Resource Server's policy requires a **single unique audience** to reduce token substitution, multi-audience tokens must be rejected per that policy even if one element looks like a match.
 
-**Khuyến nghị thiết kế:** trong migration đổi tên đơn thuần, để RS nhận hai tên nhưng AS ưu tiên cấp access token **chỉ với canonical audience mới**.
+**Design recommendation:** in a pure rename migration, have the RS accept both names while the AS prefers issuing access tokens **with only the new canonical audience**.
 
-## 10. Opaque access token và migration audience
+## 10. Opaque Access Tokens and Audience Migration
 
-Không phải mọi access token là JWT. Với opaque token, Resource Server có thể dùng **OAuth 2.0 Token Introspection (RFC 7662)** hoặc lookup đáng tin cậy để nhận trạng thái và metadata.
+Not every access token is a JWT. For opaque tokens, the Resource Server can use **OAuth 2.0 Token Introspection (RFC 7662)** or a trusted lookup to obtain status and metadata.
 
-Ví dụ phản hồi introspection trước migration:
+Example introspection response before migration:
 
 ~~~json
 {
@@ -480,7 +480,7 @@ Ví dụ phản hồi introspection trước migration:
 }
 ~~~
 
-Sau migration, AS có thể trả `aud = "https://api.example.com/orders"` cho access token mới. RS áp dụng **cùng tập accepted audiences hữu hạn** với các thông tin đã được xác thực từ introspection.
+After migration, the AS can return `aud = "https://api.example.com/orders"` for new access tokens. The RS applies the **same finite accepted-audiences set** to verified information from introspection.
 
 ~~~mermaid
 sequenceDiagram
@@ -489,31 +489,31 @@ sequenceDiagram
     participant RS as Orders Resource Server
     participant AS as Authorization Server
     C->>RS: Bearer opaque access token
-    RS->>AS: Introspection qua TLS, RS được xác thực
+    RS->>AS: Introspection over TLS, RS authenticated
     AS-->>RS: active, iss, aud, scope, expiry...
-    RS->>RS: Kiểm active + issuer/profile + accepted audience
-    RS->>RS: Kiểm scope và quyền trên tài nguyên
+    RS->>RS: Verify active + issuer/profile + accepted audience
+    RS->>RS: Verify scope and resource permissions
     RS-->>C: 200 / 401 / 403
 ~~~
 
-**`active=true` chưa đủ.** Token có thể active nhưng dành cho `payments-api` hoặc thiếu `orders:read`. Introspection có thể trả metadata khác nhau tùy AS và quyền của bên gọi; phải có hợp đồng rõ ràng về audience và loại token.
+**`active=true` is not enough.** A token may be active yet intended for `payments-api` or missing `orders:read`. Introspection can return different metadata depending on the AS and caller privileges; an explicit contract regarding audience and token type is required.
 
-### 10.1. Cẩn thận với cache introspection
+### 10.1. Be Careful with Introspection Caching
 
-Khi migration:
+During migration:
 
-- Cache có thể giữ metadata audience cũ cho token còn hiệu lực.
-- Sau khi AS đổi phát hành, RS phải chấp nhận metadata cũ trong khoảng chuyển tiếp.
-- Khi thu hồi token hoặc xóa alias, cache `active=true` có thể giữ trạng thái cũ nếu TTL quá dài.
-- Không cho phép **cache miss hoặc AS không sẵn sàng** khiến API bỏ kiểm audience. Nếu thiếu thông tin đáng tin để quyết định, **fail closed**.
+- Caches may hold old audience metadata for still-valid tokens.
+- After the AS switches issuance, the RS must accept old metadata during the transition window.
+- When tokens are revoked or aliases are removed, cached `active=true` entries may preserve stale state if TTL is too long.
+- Never allow **cache misses or AS unavailability** to make the API skip audience checking. When trusted decision data is missing, **fail closed**.
 
-API Gateway thực hiện introspection tập trung cũng phải có phiên bản alias policy đúng. Downstream không tin header `X-Audience`, `X-User` hoặc `X-Scope` do caller bên ngoài tự gửi.
+An API Gateway performing centralized introspection must also carry the right alias policy version. Downstream services must not trust `X-Audience`, `X-User`, or `X-Scope` headers sent by external callers.
 
-## 11. AS phát audience mới: resource indicators và client migration
+## 11. AS Issuing New Audience: Resource Indicators and Client Migration
 
-Trong OAuth 2.0, client có thể cần chỉ định Resource Server mà mình muốn gọi. **RFC 8707 — Resource Indicators for OAuth 2.0** định nghĩa tham số `resource` cho một số yêu cầu cấp token.
+In OAuth 2.0, clients may need to specify which Resource Server they want to call. **RFC 8707 — Resource Indicators for OAuth 2.0** defines the `resource` parameter for certain token-issuance requests.
 
-Ví dụ yêu cầu authorize minh họa:
+Illustrative authorization request example:
 
 ~~~http
 GET /authorize?response_type=code&
@@ -527,46 +527,46 @@ GET /authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-Tham số `resource` phải được AS kiểm theo đăng ký/chính sách. **Client không được quyết định `aud` của JWT bằng cách gửi một chuỗi tùy ý rồi khiến AS cấp quyền cho tài nguyên đó.** AS có thể ánh xạ `resource` sang canonical audience; không bắt buộc `resource` và `aud` phải có chuỗi giống nhau trong mọi triển khai.
+The `resource` parameter must be checked by the AS against registration/policy. **The client must not dictate the JWT's `aud` by sending an arbitrary string and having the AS grant permissions to that resource.** The AS can map `resource` to a canonical audience; `resource` and `aud` do not have to be identical strings in every implementation.
 
-Khi đổi audience:
+When changing audience:
 
-1. Client được cập nhật để gửi resource indicator mới nếu AS dùng cơ chế này.
-2. AS kiểm client được phép yêu cầu tài nguyên đích.
-3. AS phát access token với audience theo mapping đã chốt.
-4. RS xác minh audience được phát hành, không dựa vào tham số resource chưa được AS chấp thuận.
+1. Clients are updated to send the new resource indicator if the AS uses this mechanism.
+2. AS checks whether the client is permitted to request the target resource.
+3. AS issues access tokens with audience per the finalized mapping.
+4. RS verifies the issued audience, rather than relying on a resource parameter unapproved by the AS.
 
-**Không dùng refresh token làm access token của API**. Nếu AS cho phép refresh grant yêu cầu resource cụ thể, AS vẫn phải ràng buộc audience/scope với grant và chính sách; refresh token không phải giấy phép xin access token tới bất kỳ API nào.
+**Never use a refresh token as an API access token**. If the AS allows a refresh grant to request a specific resource, the AS must still bind audience/scope to the grant and policy; a refresh token is not a license to request access tokens for arbitrary APIs.
 
-### 11.1. OAuth scope không thay audience
+### 11.1. OAuth Scope Does Not Replace Audience
 
-Scope `orders:read` có thể được cấp cho token có `aud=payments-api` vì issuer cấu hình sai hoặc dùng namespace quyền chung. Orders API vẫn phải từ chối token sai audience dù chuỗi scope trùng. Ngược lại, token aud đúng nhưng scope thiếu cũng phải bị từ chối.
+Scope `orders:read` could be issued on a token with `aud=payments-api` due to issuer misconfiguration or a shared permission namespace. Orders API must still reject the wrong-audience token despite matching scope strings. Conversely, a token with the right aud yet missing scope must also be rejected.
 
-## 12. Khi nào cần token exchange thay vì alias?
+## 12. When Is Token Exchange Needed Instead of an Alias?
 
-Giả sử trước đây `monolith-api` chứa cả đơn hàng và thanh toán. Sau khi tách:
+Suppose `monolith-api` previously contained both orders and payments. After splitting:
 
 ~~~text
 Monolith API -> Orders Service (aud=orders-api)
             -> Payments Service (aud=payments-api)
 ~~~
 
-Nếu cả hai service mới chấp nhận vĩnh viễn `aud=monolith-api`, một token cũ có quyền rộng có thể tiếp tục đi qua cả hai và phá giới hạn quyền mới. **Đây là thay đổi ranh giới tài nguyên**, không đơn thuần là đổi tên.
+If both new services permanently accept `aud=monolith-api`, an old over-privileged token can continue passing through both and break the new permission boundaries. **This is a resource boundary change**, not a simple rename.
 
-Các hướng xử lý:
+Remediation approaches:
 
-- AS cấp access token riêng cho từng Resource Server với audience và scope tối thiểu.
-- Gateway/BFF yêu cầu token đúng audience cho backend tương ứng.
-- Khi cần gọi B thay mặt người dùng hoặc dịch vụ, có thể dùng **OAuth 2.0 Token Exchange (RFC 8693)** nếu AS hỗ trợ và policy cho phép; token mới phải giới hạn audience/scope phù hợp.
-- Giai đoạn chuyển đổi legacy token cần thời gian ngắn, điều kiện riêng, theo dõi và chặn lạm dụng quyền.
+- AS issues separate access tokens per Resource Server with minimal audience and scope.
+- Gateway/BFF requests tokens with the right audience for the corresponding backend.
+- When needing to call B on behalf of a user or service, **OAuth 2.0 Token Exchange (RFC 8693)** may be used if supported by AS and permitted by policy; the new token must restrict audience/scope appropriately.
+- Legacy token transition periods must be short, have dedicated conditions, monitoring, and abuse prevention.
 
-**Không mặc định** gateway có thể chuyển một bearer token audience `orders-api` vào Payments API rồi Payments API bỏ kiểm aud vì “cùng hệ thống”. Chuyển tiếp token giữa các API chỉ an toàn khi có cơ chế ủy quyền được thiết kế cho đúng resource.
+**Do not assume** a gateway can forward an `orders-api` bearer token to Payments API and let Payments API skip aud checks because it is "the same system." Forwarding tokens across APIs is safe only when an authorization mechanism designed for the target resource is in place.
 
-## 13. Audience alias, client identity, ID token và tenant
+## 13. Audience Aliases, Client Identity, ID Tokens, and Tenants
 
-### 13.1. ID token không nằm trong alias của API
+### 13.1. ID Tokens Do Not Belong in API Aliases
 
-Một ID token OIDC có thể có:
+An OIDC ID token may look like:
 
 ~~~json
 {
@@ -578,108 +578,108 @@ Một ID token OIDC có thể có:
 }
 ~~~
 
-OIDC Client `shop-web` xác minh ID token theo OIDC. Orders API cần **access token** có audience của Orders API; nó không được thêm `shop-web` vào accepted audiences của Resource Server chỉ để nhận ID token. `azp` (*authorized party*) cũng không làm ID token có quyền gọi API.
+OIDC Client `shop-web` verifies the ID token per OIDC. Orders API requires an **access token** with Orders API's audience; it must not add `shop-web` to the Resource Server's accepted audiences merely to accept ID tokens. `azp` (*authorized party*) likewise does not give an ID token authority to call APIs.
 
-### 13.2. `client_id` và `aud` khác nhau
+### 13.2. `client_id` and `aud` Are Different
 
-`client_id=shop-web` nói về ứng dụng gắn với việc xin token. `aud=orders-api` nói về API nhận token. Khi migration, thay đổi audience **không buộc client ID đổi**, trừ khi có thay đổi đăng ký ứng dụng riêng.
+`client_id=shop-web` identifies the application associated with requesting the token. `aud=orders-api` identifies the API receiving the token. During migration, changing audience **does not require changing client ID**, unless there is a separate app-registration change.
 
-Nếu API có client allowlist, kiểm `client_id` từ token/metadata **sau validation**, cùng issuer và chính sách. Client ID không tự chống token replay vì bearer token bị đánh cắp vẫn giữ nguyên claim đó.
+If an API has a client allowlist, verify `client_id` from verified token/metadata **after validation**, alongside issuer and policy. Client ID does not itself prevent token replay because a stolen bearer token keeps that claim intact.
 
-### 13.3. Tenant không phải audience
+### 13.3. Tenant Is Not Audience
 
-Một access token cho `orders-api` có thể mang ngữ cảnh `tenant=beta` theo hợp đồng hệ thống. Audience alias chỉ giải quyết định danh **API nhận token**; API vẫn phải kiểm membership, role, tenant và quyền trên dữ liệu cụ thể. Alias `orders-api` không tự trao quyền truy cập mọi tenant.
+An access token for `orders-api` may carry `tenant=beta` context per system contract. An audience alias only resolves the identity of the **receiving API**; the API must still verify membership, role, tenant, and permissions on specific data. The `orders-api` alias does not grant access across all tenants.
 
-### 13.4. JWKS rotation không đồng nghĩa audience migration
+### 13.4. JWKS Rotation Is Not Audience Migration
 
-**Key rotation** thay khóa xác minh; **audience migration** thay định danh bên nhận. Hai việc có thể diễn ra độc lập. Trộn cả hai thay đổi cùng một đợt sẽ khó xác định nguyên nhân lỗi `401`. Nếu phải làm cùng nhau, cần kế hoạch kiểm thử, quan sát và rollback riêng cho issuer/khóa và audience.
+**Key rotation** changes verification keys; **audience migration** changes the recipient identifier. The two can occur independently. Mixing both changes in one rollout makes diagnosing `401` errors hard. If they must happen together, plan separate testing, monitoring, and rollback for issuers/keys and audience.
 
-## 14. Telemetry và điều kiện gỡ alias
+## 14. Telemetry and Conditions for Removing an Alias
 
-Để biết migration đã hoàn tất, cần số liệu **không tiết lộ token**:
+To know when migration is complete, gather metrics **without exposing tokens**:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số token AS phát theo `issuer + audience + grant/client` | Xác nhận AS ngừng cấp audience cũ, bao gồm refresh và service token. |
-| Request theo audience đã **xác minh** tại RS | Theo dõi token cũ còn được sử dụng; không dựa vào payload chưa verify. |
-| Tỷ lệ `401 invalid_token`, audience mismatch | Phát hiện RS chưa triển khai hoặc client yêu cầu sai resource. |
-| Lỗi `403 insufficient_scope` / authorization | Phân biệt lỗi quyền với lỗi audience. |
-| Tuổi thọ tối đa của token cũ | Tính thời điểm an toàn để gỡ alias. |
-| Cache TTL tại gateway/RS và introspection | Tránh nhận nhầm token cũ do cache giữ quá lâu. |
-| Client/region vẫn tạo request với aud cũ | Xác định nơi cần nâng cấp trước ngày ngừng hỗ trợ. |
-| Phiên bản cấu hình verifier tại từng RS | Kiểm mọi instance nhận canonical audience trước khi AS chuyển cấp. |
+| Tokens issued by AS by `issuer + audience + grant/client` | Confirm AS stopped issuing old audience, including refresh and service tokens. |
+| Requests by **verified** audience at RS | Monitor remaining old tokens in use; never rely on unverified payloads. |
+| `401 invalid_token`, audience mismatch rate | Detect undeployed RSs or clients requesting wrong resources. |
+| `403 insufficient_scope` / authorization errors | Distinguish permission errors from audience errors. |
+| Maximum lifetime of old tokens | Calculate a safe time to remove the alias. |
+| Cache TTL at gateway/RS and introspection | Avoid accidentally accepting stale tokens due to overlong caching. |
+| Clients/regions still generating old-aud requests | Identify places needing upgrades before deprecation date. |
+| Verifier configuration version at each RS | Confirm every instance accepts canonical audience before AS switches issuance. |
 
-**Không log nguyên access/refresh token** hoặc header `Authorization`. Nếu cần phân tích token, chỉ log metadata đã xác minh và được phép lưu, với chính sách bảo vệ dữ liệu phù hợp.
+**Never log raw access/refresh tokens** or `Authorization` headers. If token analysis is needed, log only verified metadata approved for retention under proper data-protection policies.
 
-### 14.1. Điều kiện nên đạt trước khi xóa alias cũ
+### 14.1. Conditions to Meet Before Removing the Old Alias
 
-1. AS đã ngừng cấp audience cũ ở **mọi môi trường/region/luồng liên quan**.
-2. Đã đi qua tuổi thọ còn lại tối đa của token cũ cộng giới hạn clock skew/cache liên quan.
-3. Client, job, service và gateway hiện dùng canonical audience.
-4. Không còn traffic hợp lệ với aud cũ trong khoảng quan sát đã quy định.
-5. Bộ test âm tính xác minh audience cũ bị từ chối sau khi gỡ; audience khác cũng tiếp tục bị từ chối.
-6. Rollback đã được xác định rõ và có bản ghi thay đổi/chủ sở hữu để xử lý nếu xuất hiện client chưa nâng cấp.
+1. AS has stopped issuing the old audience in **all relevant environments/regions/flows**.
+2. The maximum remaining lifetime of old tokens plus relevant clock skew/cache bounds has elapsed.
+3. Clients, jobs, services, and gateways now use the canonical audience.
+4. Zero valid traffic with the old aud occurs during the defined observation window.
+5. Negative test suite verifies the old audience is rejected after removal; other audiences remain rejected.
+6. Rollback is clearly defined with change records/owners to handle any un-upgraded clients that surface.
 
-Nếu không thể chứng minh thời hạn tồn tại của một loại token, **đừng giả định nó đã hết hạn**; cần xử lý thu hồi hoặc thỏa thuận cắt chuyển có thông báo rõ.
+If the lifetime of a token class cannot be proven, **do not assume it has expired**; apply revocation or an explicitly communicated cutover agreement.
 
-## 15. Rollback và xử lý sự cố
+## 15. Rollback and Incident Handling
 
-### 15.1. AS vừa đổi audience, một số RS chưa nhận được
+### 15.1. AS Just Switched Audience, Some RSs Have Not Received Update
 
-Triệu chứng: token mới có aud canonical nhưng các instance RS cũ trả `401`. Hướng xử lý:
+Symptom: new tokens carry the canonical aud, but old RS instances return `401`. Remediation:
 
-1. Xác nhận lỗi audience mismatch qua metadata/log an toàn.
-2. Roll back **việc AS phát hành** về aud cũ nếu RS vẫn nhận aud cũ, hoặc đẩy bản verifier hỗ trợ canonical tới các instance thiếu.
-3. Không mở rule wildcard hoặc tắt kiểm audience để “chữa cháy”.
-4. Sau khi đồng bộ RS, tái triển khai cấp token mới theo canary và quan sát.
+1. Confirm audience mismatch errors via safe metadata/logs.
+2. Roll back **AS issuance** to the old aud while RSs still accept the old aud, or push verifier updates supporting canonical aud to lagging instances.
+3. Never open wildcard rules or disable audience validation as a "quick fix."
+4. Once RSs are synchronized, re-roll out new token issuance via canary and monitor.
 
-### 15.2. Token aud cũ vẫn xuất hiện sau thời điểm dự kiến
+### 15.2. Old-Aud Tokens Keep Appearing After Expected Cutoff
 
-Xác định nguồn cấp: refresh grant, service account, partner AS, worker chưa nâng cấp hay instance cũ. Nếu AS còn cấp aud cũ, **chưa bắt đầu đếm hết TTL kể từ lần cuối cấp**. Dùng telemetry tại AS và thông tin issuer/client đáng tin; không chỉ đo số request API.
+Identify the issuing source: refresh grants, service accounts, partner ASs, un-upgraded workers, or stale instances. If the AS is still issuing the old aud, **the TTL countdown since last issuance has not started yet**. Use AS telemetry and trusted issuer/client metadata; do not measure only API request counts.
 
-### 15.3. Phát hiện token một API được dùng ở API khác
+### 15.3. Detecting One API's Token Used at Another API
 
-Đây là sự cố ranh giới tin cậy. Kiểm tra alias collision, cấu hình verifier, token profile, issuer và audience. Thu hẹp accepted audience về tập chính xác; nếu có token bị lạm dụng, áp dụng thu hồi và xử lý sự cố theo chính sách. **Không duy trì alias vì mục tiêu tương thích khi nó làm mất phân tách an ninh.**
+This is a trust-boundary incident. Inspect alias collisions, verifier configuration, token profiles, issuers, and audiences. Narrow accepted audiences down to the exact set; if tokens were abused, revoke and handle the incident per policy. **Do not preserve an alias for compatibility if it breaks security isolation.**
 
-### 15.4. Hệ thống bị rollback giữa chừng
+### 15.4. System Rolled Back Mid-Flight
 
-Để rollback được:
+To keep rollback feasible:
 
-- Trong giai đoạn đầu, RS có thể vẫn nhận **cả hai** audience.
-- Chỉ cần đảo AS phát token về giá trị cũ khi verifier vẫn chấp nhận giá trị đó.
-- Nếu đã gỡ legacy audience khỏi RS, rollback AS về phát token cũ sẽ gây lỗi `401`; phải có kế hoạch triển khai verifier tương thích trở lại, đồng thời đánh giá an ninh trước khi tái mở alias.
-- Không khôi phục nguyên mọi rule cũ khi có dấu hiệu alias gây token substitution.
+- During the initial phase, RSs still accept **both** audiences.
+- Simply flipping AS issuance back to the old value works while verifiers still accept it.
+- If the legacy audience has already been removed from RSs, rolling the AS back to issuing old tokens will cause `401` errors; a plan to redeploy compatible verifiers—along with a security review before reopening an alias—is required.
+- Never blindly restore all old rules if there are signs the alias caused token substitution.
 
-## 16. Ma trận test migration
+## 16. Migration Test Matrix
 
-Giả sử Order Service có issuer `https://login.example.com`, audience cũ `orders-api`, audience mới `https://api.example.com/orders`. Trong migration, RS nhận hai chuỗi này và endpoint đọc đơn yêu cầu `orders:read`.
+Suppose Order Service has issuer `https://login.example.com`, old audience `orders-api`, and new audience `https://api.example.com/orders`. During migration, RS accepts both strings, and the read-order endpoint requires `orders:read`.
 
-| Token / request | Trong migration | Sau khi gỡ alias | Vì sao |
+| Token / Request | During Migration | After Alias Removal | Why |
 |---|---|---|---|
-| JWT issuer/chữ ký hợp lệ, `aud=orders-api`, scope đủ, quyền đủ | Cho phép | Từ chối | Alias cũ chỉ được nhận tạm thời. |
-| JWT hợp lệ, `aud=https://api.example.com/orders`, scope đủ, quyền đủ | Cho phép | Cho phép | Audience canonical. |
-| JWT hợp lệ, `aud=payments-api` | Từ chối | Từ chối | Sai Resource Server. |
-| JWT hợp lệ, `aud=https://api.example.com/orders-admin` | Từ chối | Từ chối | Không khớp chuỗi chính xác. |
-| JWT hợp lệ, `aud=https://api.example.com/orders/` | Từ chối | Từ chối | Dấu `/` khác biệt; chưa khai báo alias. |
-| JWT đúng aud nhưng chữ ký sai | Từ chối | Từ chối | Không được đọc claims chưa tin cậy. |
-| JWT đúng aud nhưng `iss` của issuer khác | Từ chối | Từ chối | Cấu hình nguồn phát hành. |
-| JWT đúng aud nhưng đã hết hạn | Từ chối | Từ chối | Token không còn hiệu lực. |
-| JWT đúng aud nhưng chỉ có `orders:read`, gọi DELETE | Từ chối | Từ chối | Thiếu scope/quyền nghiệp vụ. |
-| JWT đúng aud/scope nhưng đơn thuộc tenant khác | Từ chối | Từ chối | Object/tenant authorization. |
-| ID token `aud=shop-web` từ cùng OP | Từ chối | Từ chối | Sai token purpose/audience. |
-| Opaque token introspection `active=false` | Từ chối | Từ chối | Token không active. |
-| Opaque token `active=true`, aud mới, đủ scope/quyền | Cho phép | Cho phép | Introspection/metadata và quyền hợp lệ. |
-| Token aud cũ được refresh thành aud mới | Cho phép theo token mới | Cho phép theo token mới | Refresh token không bị đưa tới API; AS cấp lại access token. |
-| Token có `aud=[orders-api,payments-api]` | Theo policy đa audience đã thẩm định | Theo policy sau gỡ alias | Tránh vô tình mở quyền giữa hai tài nguyên. |
+| Valid issuer/signature JWT, `aud=orders-api`, sufficient scope & permissions | Allow | Reject | Legacy alias accepted only temporarily. |
+| Valid JWT, `aud=https://api.example.com/orders`, sufficient scope & permissions | Allow | Allow | Canonical audience. |
+| Valid JWT, `aud=payments-api` | Reject | Reject | Wrong Resource Server. |
+| Valid JWT, `aud=https://api.example.com/orders-admin` | Reject | Reject | Not an exact string match. |
+| Valid JWT, `aud=https://api.example.com/orders/` | Reject | Reject | Trailing `/` differs; not declared as alias. |
+| JWT with right aud but bad signature | Reject | Reject | Never read untrusted claims. |
+| JWT with right aud but `iss` from different issuer | Reject | Reject | Issuance source configuration. |
+| JWT with right aud but expired | Reject | Reject | Token no longer valid. |
+| JWT with right aud, only `orders:read`, calling DELETE | Reject | Reject | Missing scope/business permission. |
+| JWT with right aud/scope, order belongs to another tenant | Reject | Reject | Object/tenant authorization. |
+| OIDC ID token `aud=shop-web` from same OP | Reject | Reject | Wrong token purpose/audience. |
+| Opaque token introspection `active=false` | Reject | Reject | Token is inactive. |
+| Opaque token `active=true`, new aud, sufficient scope/permissions | Allow | Allow | Valid introspection/metadata and permissions. |
+| Old-aud token refreshed into new aud | Allow per new token | Allow per new token | Refresh token is not sent to API; AS reissues access token. |
+| Token with `aud=[orders-api,payments-api]` | Per vetted multi-audience policy | Per post-removal policy | Avoid accidentally opening access across two resources. |
 
-**Kiểm tra bổ sung:** multi-instance rollout, stale cache, key rotation, clock skew, client chưa cập nhật `resource`, token exchange, rollback AS và token còn sống sau logout.
+**Additional checks:** multi-instance rollout, stale cache, key rotation, clock skew, clients with un-updated `resource`, token exchange, AS rollback, and tokens still alive post-logout.
 
-### 16.1. Kiểm thử chống chấp nhận sai chuỗi
+### 16.1. Tests Against Accepting Wrong Strings
 
-Dùng test tự động để chứng minh implementation không chấp nhận nhầm:
+Use automated tests to prove the implementation does not falsely accept strings:
 
 ~~~text
-assertAccepts("orders-api")                     # chỉ trong migration
+assertAccepts("orders-api")                     # during migration only
 assertAccepts("https://api.example.com/orders")
 assertRejects("payments-api")
 assertRejects("https://api.example.com/orders/")
@@ -690,24 +690,24 @@ assertRejects("")
 assertRejects(null)
 ~~~
 
-Các hàm là pseudocode và **giả định các claim khác đều hợp lệ**; mục tiêu test là riêng logic audience alias. Sau migration, đổi `assertAccepts("orders-api")` thành `assertRejects("orders-api")`.
+These functions are pseudocode and **assume all other claims are valid**; the test goal is strictly audience alias logic. Post-migration, change `assertAccepts("orders-api")` to `assertRejects("orders-api")`.
 
-## 17. Bài thực hành: thiết kế kế hoạch migration
+## 17. Practice Exercise: Designing a Migration Plan
 
-Đề bài: SaaS hiện dùng access token JWT có `aud=inventory-api`. Đội kỹ thuật muốn đổi canonical audience thành `https://api.example.com/inventory`. Token sống tối đa 20 phút; clock skew cho phép tối đa 60 giây. Hệ thống có ba Resource Server instance, một gateway, client web và một worker chạy theo lịch.
+Prompt: A SaaS currently uses JWT access tokens with `aud=inventory-api`. Engineering wants to change the canonical audience to `https://api.example.com/inventory`. Maximum token lifetime is 20 minutes; maximum allowed clock skew is 60 seconds. The system has three Resource Server instances, one gateway, a web client, and a scheduled worker.
 
-Hãy trả lời:
+Answer:
 
-1. **Cần triển khai ở đâu trước?** Ở gateway/RS/verifier liên quan để nhận hai audience; kiểm tất cả instance trước khi AS phát token mới.
-2. **Có cần đổi ngay mọi client không?** Chỉ khi client yêu cầu resource/audience theo hợp đồng có liên quan. Chuyển AS và client phải có kế hoạch phối hợp; client không tự quyết token được cấp.
-3. **Sau khi AS ngừng cấp aud cũ, chờ đúng 20 phút có đủ chưa?** Chưa chắc. Cần tính từ **token cũ cuối cùng** được cấp, cộng thời gian lệch đồng hồ có thể áp dụng và cache/trạng thái; xác nhận không có đường phát token cũ.
-4. **Worker còn xin token aud cũ thì sao?** Cập nhật worker hoặc mapping AS; chỉ bắt đầu cửa sổ loại alias khi nguồn cấp cũ thực sự dừng.
-5. **Có thể chấp nhận `inventory-api-v2` bằng rule `startsWith("inventory-api")` không?** Không; cần danh sách alias chính xác, được xét duyệt.
-6. **Nếu tương lai inventory API tách thành inventory-read và inventory-admin thì dùng lại alias cũ cho cả hai có ổn không?** Không tự động. Cần đánh giá ranh giới và cấp audience/scope/permissions riêng; khi cần dùng token exchange.
+1. **Where must deployment happen first?** On the relevant gateway/RS/verifiers to accept both audiences; verify all instances before the AS issues new tokens.
+2. **Must every client change immediately?** Only if clients request resource/audience under the applicable contract. AS and client cutovers must be coordinated; clients do not unilaterally decide issued tokens.
+3. **After AS stops issuing old aud, is waiting exactly 20 minutes enough?** Not necessarily. Count from the **last old token** issued, plus applicable clock skew and cache/state durations; confirm no old-token issuance path remains.
+4. **What if the worker still requests old-aud tokens?** Update the worker or AS mapping; start the alias-removal countdown only once old issuance actually stops.
+5. **Can `inventory-api-v2` be accepted via a `startsWith("inventory-api")` rule?** No; an exact, vetted alias list is required.
+6. **If the inventory API later splits into inventory-read and inventory-admin, is reusing the old alias for both okay?** Not automatically. Boundaries must be evaluated and separate audiences/scopes/permissions issued; use token exchange when needed.
 
-### 17.1. Bài tập phản biện thiết kế
+### 17.1. Design Critique Exercise
 
-Một đồng nghiệp đề xuất:
+A colleague proposes:
 
 ~~~text
 if token.signatureValid && token.iss == trustedIssuer:
@@ -715,46 +715,46 @@ if token.signatureValid && token.iss == trustedIssuer:
         allowRequest()
 ~~~
 
-Tìm ít nhất năm vấn đề. Gợi ý:
+Find at least five flaws. Hints:
 
-- `contains("api")` không phải so khớp audience chính xác.
-- Không kiểm `exp`/`nbf`, token purpose/profile và các claim bắt buộc.
-- Không kiểm scope của endpoint.
-- Không kiểm quyền tài nguyên và tenant.
-- Coi token do cùng issuer cấp là đủ để dùng tại mọi API.
-- Không có chính sách chấp nhận/gỡ audience alias.
-- Không xử lý token bị thu hồi hoặc replay nếu hệ thống yêu cầu trạng thái bổ sung.
+- `contains("api")` is not exact audience matching.
+- Does not check `exp`/`nbf`, token purpose/profile, or required claims.
+- Does not check endpoint scope.
+- Does not check resource and tenant permissions.
+- Assumes any token issued by the same issuer suffices for all APIs.
+- Lacks policy for accepting/removing audience aliases.
+- Does not handle revoked tokens or replay if the system requires extra state checks.
 
-Hãy viết lại thành điều kiện token validation, danh sách audience hữu hạn theo issuer và bước authorization tách biệt.
+Rewrite this into token validation conditions, a finite per-issuer audience list, and a separate authorization step.
 
-## 18. Checklist thực thi
+## 18. Execution Checklist
 
-- [ ] Đã xác định **canonical audience**, **legacy alias**, issuer và Resource Server đích bằng định danh chính xác.
-- [ ] Đã thẩm định hai audience thực sự chỉ cùng một ranh giới API/quyền.
-- [ ] Trình xác minh JWT hoặc introspection kiểm đúng issuer, token purpose, aud, thời gian, chữ ký/trạng thái.
-- [ ] Không có wildcard, prefix, suffix hoặc case-insensitive matching không được cho phép.
-- [ ] Đã cập nhật verifier ở **mọi instance/gateway** trước khi AS đổi phát hành.
-- [ ] AS kiểm resource indicator/client/grant và chỉ cấp audience mới theo chính sách.
-- [ ] Client, service worker, refresh/token-exchange path được kiểm để không tiếp tục phát token aud cũ.
-- [ ] Đã xác định max TTL, cache, clock skew và thời điểm token cũ cuối cùng được phát hành.
-- [ ] Có telemetry audience theo metadata được xác minh mà không log token thô.
-- [ ] Có giới hạn thời gian, chủ sở hữu, tiêu chí kết thúc và kế hoạch rollback cho alias.
-- [ ] Sau migration, đã gỡ legacy audience và kiểm lại trường hợp token cũ bị từ chối.
-- [ ] Có test cross-API token substitution, sai issuer, sai chữ ký, ID token, thiếu scope và sai quyền tài nguyên.
-- [ ] Các rủi ro refresh token, thu hồi, bearer replay và multi-tenant authorization vẫn được xử lý độc lập.
+- [ ] Identified **canonical audience**, **legacy alias**, issuer, and target Resource Server by exact identifiers.
+- [ ] Vetted that both audiences genuinely refer to the exact same API/permission boundary.
+- [ ] JWT verifier or introspection checks exact issuer, token purpose, aud, timestamps, and signature/status.
+- [ ] No disallowed wildcards, prefixes, suffixes, or case-insensitive matching.
+- [ ] Updated verifiers across **every instance/gateway** before AS changes issuance.
+- [ ] AS validates resource indicators/clients/grants and issues the new audience only per policy.
+- [ ] Clients, service workers, and refresh/token-exchange paths verified not to keep generating old-aud tokens.
+- [ ] Determined max TTL, caches, clock skew, and issuance time of the last old token.
+- [ ] Audience telemetry based on verified metadata exists without logging raw tokens.
+- [ ] Time bounds, owner, exit criteria, and rollback plan exist for the alias.
+- [ ] Post-migration, removed legacy audience and re-tested rejection of old tokens.
+- [ ] Tests exist for cross-API token substitution, wrong issuer, bad signature, ID tokens, missing scope, and wrong resource permissions.
+- [ ] Risks of refresh tokens, revocation, bearer replay, and multi-tenant authorization remain handled independently.
 
-**Ghi nhớ:** Audience alias là **ngoại lệ có kiểm soát** cho quá trình chuyển đổi định danh bên nhận access token. Để migration an toàn, Resource Server tạm chấp nhận **chính xác** tên cũ và mới sau khi đã xác nhận cùng ranh giới quyền; Authorization Server chuyển sang phát tên mới; hệ thống quan sát token cũ đến khi hết hạn và loại alias. **Không đánh đổi kiểm `aud`, scope, issuer hoặc quyền tài nguyên để đạt tương thích.**
+**Key takeaway:** An audience alias is a **controlled exception** during an access token recipient-identifier transition. To migrate safely, the Resource Server temporarily accepts **exact** old and new names after confirming they share a permission boundary; the Authorization Server switches to issuing the new name; the system observes old tokens until expiry and removes the alias. **Never trade away `aud`, scope, issuer, or resource-permission checks for compatibility.**
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** `aud` và quy tắc biểu diễn audience.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh audience, chống token substitution/confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile JWT access token và xác minh Resource Server.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** Authorization Server, Resource Server, access/refresh token và scope.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng bearer access token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` và metadata của opaque access token.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** tham số `resource` và chỉ định Resource Server.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** cấp token mới cho resource/actor khi cần.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** giới hạn audience/scope và phòng chống lạm dụng.
-- **OpenID Connect Core 1.0:** đối chiếu audience của ID token với client, phân biệt với audience của access token.
+- **RFC 7519 — JSON Web Token (JWT):** `aud` and audience representation rules.
+- **RFC 8725 — JSON Web Token Best Current Practices:** audience validation, preventing token substitution/confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token profile and Resource Server validation.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** Authorization Server, Resource Server, access/refresh tokens, and scopes.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer access token usage.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` and metadata of opaque access tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` parameter and specifying Resource Servers.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** issuing new tokens for target resources/actors when needed.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** restricting audience/scope and preventing abuse.
+- **OpenID Connect Core 1.0:** matching ID token audience to client, distinct from access token audience.

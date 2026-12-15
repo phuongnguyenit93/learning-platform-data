@@ -1,219 +1,219 @@
-# Degraded mode trong hệ thống PAM có tính sẵn sàng cao
+# Degraded Mode in High-Availability PAM Systems
 
-## 1. Degraded mode là gì?
+## 1. What Is Degraded Mode?
 
-Degraded mode là chế độ vận hành suy giảm có chủ đích: khi một số thành phần hoặc dịch vụ phụ thuộc gặp sự cố, hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) chỉ tiếp tục những hoạt động vẫn đáp ứng được các điều kiện an toàn đã xác định. Phạm vi chức năng, số lượng phiên, thời gian truy cập hoặc đối tượng được phục vụ có thể giảm xuống.
+Degraded mode is an intentional operating state of reduced capability: when certain components or dependent services fail, a Privileged Access Management (PAM) system continues only the operations that still satisfy defined safety conditions. Functional scope, session count, access duration, or served resources may be scaled down.
 
-Một cổng PAM vẫn trả về trang đăng nhập chưa chứng minh rằng hệ thống có thể cấp quyền an toàn. Đăng nhập có thể hoạt động trong khi dịch vụ phê duyệt mất kết nối, vault mất quorum hoặc nơi lưu bản ghi phiên không còn dung lượng. Ngược lại, dịch vụ cấp quyền có thể dừng nhưng một số phiên đang chạy vẫn được kiểm soát và ghi nhận đầy đủ.
+A PAM portal still returning a login page does not prove the system can authorize safely. Login may work while the approval service is disconnected, the vault lost quorum, or the session recording store is out of space. Conversely, the authorization service may stop while some running sessions remain fully controlled and recorded.
 
-Vì vậy, degraded mode phải được mô tả theo **khả năng cụ thể**, không chỉ bằng một nhãn “đang hoạt động” cho toàn hệ thống:
+Therefore, degraded mode must be described by **concrete capabilities**, not merely a blanket "up" status for the whole system:
 
-- Còn xác minh được danh tính người yêu cầu hay không?
-- Còn đánh giá được quyền và trạng thái phê duyệt cho đúng tài nguyên hay không?
-- Còn cấp và thu hồi được credential hay không?
-- Còn ghi bền vững được bằng chứng bắt buộc hay không?
-- Còn kiểm soát được phiên truy cập đang tồn tại hay không?
+- Can the requester's identity still be verified?
+- Can permissions and approval state still be evaluated for the right resource?
+- Can credentials still be issued and revoked?
+- Can mandatory evidence still be durably recorded?
+- Can existing access sessions still be controlled?
 
-Trong module PAM, mục tiêu của chế độ này là duy trì những hoạt động quản trị cần thiết mà vẫn giữ được least privilege, giới hạn JIT/JEA, bảo vệ credential và khả năng truy vết. Hệ thống không được tự biến sự cố hạ tầng thành lý do mở rộng quyền.
+In the PAM module, the goal of this mode is preserving necessary administrative operations while upholding least privilege, JIT/JEA bounds, credential protection, and traceability. The system must never turn an infrastructure outage into an excuse to expand privileges.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Một tổ chức sử dụng PAM để quản trị máy chủ thanh toán. Khi hệ thống nhận log tập trung ngừng hoạt động, các gateway vẫn có vùng đệm audit bền vững, còn dung lượng và còn khả năng ghi bản ghi phiên. Theo chính sách đã duyệt, gateway có thể tiếp tục một tập phiên giới hạn trong thời gian ngắn.
+An organization uses PAM to manage payment servers. When the central log-ingestion system goes down, gateways still have a durable local audit spool with free space and session-recording capability. Under approved policy, gateways may continue a bounded set of sessions for a short duration.
 
-Nếu sau đó vùng đệm gần đầy, gateway giảm số phiên mới được nhận. Khi không thể bảo đảm lưu bằng chứng cho phiên tiếp theo, nó từ chối cấp phiên đó. Việc hệ thống đích vẫn chạy bình thường không làm mất yêu cầu audit.
+If the spool later nears full, the gateway throttles new admitted sessions. When it can no longer guarantee saving evidence for the next session, it rejects granting that session. The target system remaining healthy does not waive the audit requirement.
 
-Đây là degraded mode có kiểm soát: quyết định tiếp tục hay dừng phụ thuộc vào những bảo đảm còn giữ được, cùng ngân sách và thời hạn đã xác định.
+This is controlled degraded mode: deciding to continue or stop depends on which guarantees remain intact, alongside a defined budget and expiration.
 
-## 2. Phân biệt degraded mode với các cơ chế liên quan
+## 2. Distinguishing Degraded Mode from Related Mechanisms
 
-| Khái niệm | Vai trò chính | Ví dụ trong PAM |
+| Concept | Primary Role | Example in PAM |
 |---|---|---|
-| High availability | Giảm gián đoạn khi một thành phần hỏng | Gateway khác nhận phiên mới khi một gateway ngừng hoạt động |
-| Failover | Chuyển vai trò hoặc lưu lượng sang thành phần thay thế | Chuyển yêu cầu tới vault node hợp lệ còn phục vụ |
-| Degraded mode | Thu hẹp chức năng theo những bảo đảm còn tồn tại | Tiếp tục phiên hiện hữu có lease hợp lệ, tạm dừng cấp quyền mới |
-| Disaster recovery | Khôi phục khả năng phục vụ sau sự cố lớn | Khôi phục dịch vụ PAM tại địa điểm dự phòng |
-| Break-glass | Cấp đường truy cập khẩn cấp theo quy trình riêng | Người ứng cứu được ủy quyền dùng credential khẩn cấp có kiểm soát |
+| High availability | Reduce interruption when a component fails | Another gateway accepts new sessions when one gateway stops |
+| Failover | Transfer role or traffic to a replacement component | Route requests to a valid serving vault node |
+| Degraded mode | Narrow functionality according to surviving guarantees | Continue existing sessions with valid leases; pause new grants |
+| Disaster recovery | Restore service after a major outage | Restore PAM service at a standby site |
+| Break-glass | Provide emergency access path via separate procedure | Authorized responders use controlled emergency credentials |
 
-Failover có thể diễn ra mà người dùng không nhận thấy suy giảm đáng kể. Degraded mode vẫn có thể tồn tại sau failover nếu thành phần mới chưa kết nối được với dịch vụ danh tính, nơi lưu audit hoặc hệ thống đích.
+Failover can occur without users noticing significant degradation. Degraded mode may still exist after failover if the new component cannot yet reach the identity service, audit store, or target systems.
 
-Break-glass cũng không đồng nghĩa với “PAM gặp lỗi thì cho phép đăng nhập trực tiếp”. Đó phải là một luồng được thiết kế, phê duyệt và giám sát riêng, với danh tính, phạm vi, thời hạn và trách nhiệm rõ ràng. Nếu đường khẩn cấp phụ thuộc hoàn toàn vào chính thành phần đã hỏng, tổ chức có thể không còn khả năng sử dụng nó khi cần.
+Break-glass also does not mean "when PAM fails, allow direct logins." It must be a separately designed, approved, and monitored flow with clear identity, scope, lifetime, and accountability. If the emergency path depends completely on the failed component, the organization may be unable to use it when needed.
 
-## 3. Bắt đầu bằng bản đồ phụ thuộc và bất biến an toàn
+## 3. Starting with Dependency Maps and Safety Invariants
 
-Một triển khai PAM thường có nhiều phụ thuộc: nhà cung cấp danh tính, MFA, bộ đánh giá chính sách, hệ thống phê duyệt, vault, cơ chế lease, session broker, kho bản ghi, nguồn thời gian và hệ thống nhận sự kiện.
+A PAM deployment typically has many dependencies: identity providers, MFA, policy evaluators, approval workflows, vault, lease mechanisms, session brokers, recording stores, time sources, and event receivers.
 
-Không nên chỉ hỏi “thành phần nào đang đỏ?”. Cần hỏi thêm: “sự cố này làm mất bảo đảm nào của từng hoạt động?”.
+Do not ask only "which component is red?" Also ask: "which guarantee of each operation did this incident break?"
 
-Ví dụ, mất kết nối tới kho tìm kiếm audit có thể chỉ làm chậm tra cứu nếu bằng chứng gốc vẫn được ghi an toàn. Mất cơ chế ghi audit tại gateway lại ảnh hưởng trực tiếp tới việc chấp nhận phiên mới. Hai trường hợp đều liên quan tới audit nhưng hậu quả khác nhau.
+For instance, losing connectivity to an audit search index may only slow queries if raw evidence is still persisted safely. Losing the audit write path at the gateway directly affects admitting new sessions. Both cases involve audit, yet consequences differ.
 
-### Các bất biến cần bảo vệ
+### Invariants to Protect
 
-Một thiết kế degraded mode nên quy định rõ những điều kiện không được tự ý bỏ qua:
+A degraded mode design should explicitly specify conditions never to bypass arbitrarily:
 
-1. **Danh tính có thể quy trách nhiệm.** Yêu cầu đặc quyền phải gắn với một chủ thể đã được xác minh bằng cơ chế được chấp nhận cho luồng đó.
-2. **Quyền không vượt phê duyệt.** Người dùng, tài nguyên, hành động và thời hạn phải nằm trong phạm vi được phép.
-3. **Credential còn hiệu lực theo mô hình quản lý của nó.** Không cấp lại credential đã hết hạn, bị thu hồi hoặc có trạng thái không thể xác định trong tình huống chính sách yêu cầu xác minh.
-4. **Bằng chứng bắt buộc có nơi lưu bền vững.** Chưa chuyển được lên hệ thống trung tâm khác với chưa ghi được bằng chứng.
-5. **Không có hai chủ thể cùng thực hiện thao tác ghi xung đột.** Hoạt động cấp, xoay vòng và cập nhật bí mật phải tuân thủ cơ chế điều phối của hệ thống.
-6. **Chế độ suy giảm tự hết hạn.** Mọi ngoại lệ có thời hạn, điều kiện dừng và người chịu trách nhiệm.
-7. **Có đường thoát và phục hồi.** Hệ thống biết phải làm gì với phiên, credential và bằng chứng phát sinh trong thời gian sự cố.
+1. **Accountable identity.** Privileged requests must tie to a subject verified by an accepted mechanism for that flow.
+2. **Privileges never exceed approval.** User, resource, actions, and duration must stay within permitted bounds.
+3. **Credentials remain valid per their management model.** Do not reissue expired, revoked, or uncertain-state credentials in situations where policy requires verification.
+4. **Mandatory evidence has durable storage.** Not yet shipped centrally differs from not yet recorded.
+5. **No two actors perform conflicting write operations.** Issuance, rotation, and secret updates must obey system coordination mechanisms.
+6. **Degraded mode self-expires.** Every exception has an expiration, stop condition, and accountable owner.
+7. **Clear exit and recovery path.** The system knows what to do with sessions, credentials, and evidence generated during the outage.
 
-Các bất biến phải phù hợp với thiết kế thực tế. Ví dụ, việc tạm thời không truy vấn được nguồn thu hồi quyền là chấp nhận được hay không phụ thuộc vào loại truy cập, thời hạn credential và chính sách của tổ chức. Đây là quyết định cần được xác định trước, không phải quyết định tùy ý của gateway lúc xảy ra lỗi.
+Invariants must fit the real design. For example, whether temporarily failing to query a revocation source is acceptable depends on access type, credential lifetime, and organizational policy. This is a pre-defined decision, not an ad-hoc choice by a gateway during a fault.
 
-## 4. Tách quyết định theo từng loại hoạt động
+## 4. Separating Decisions by Operation Type
 
-Một công tắc chung “allow on error” quá thô cho PAM. Nên đánh giá riêng ít nhất các loại hoạt động sau:
+A global "allow on error" toggle is too coarse for PAM. Assess at least these operation types separately:
 
-- Xác thực mới và tái xác thực.
-- Cấp phiên mới.
-- Tiếp tục phiên đang chạy.
-- Gia hạn phiên hoặc lease.
-- Cấp credential cho người hoặc workload.
-- Tạo mới, thay đổi hoặc phê duyệt quyền.
-- Xoay vòng credential.
-- Thu hồi quyền và chấm dứt phiên.
-- Lưu, chuyển tiếp và tra cứu bằng chứng.
+- Fresh authentication and re-authentication.
+- Granting new sessions.
+- Continuing running sessions.
+- Extending sessions or leases.
+- Issuing credentials to humans or workloads.
+- Creating, modifying, or approving grants.
+- Rotating credentials.
+- Revoking access and terminating sessions.
+- Storing, forwarding, and querying evidence.
 
-Một phiên đã được cấp hợp lệ có thể được tiếp tục trong phạm vi lease ban đầu, trong khi việc mở phiên mới bị từ chối. Tuy nhiên, **tiếp tục phiên không bao gồm tự động gia hạn**. Nếu việc gia hạn cần một quyết định mới từ dịch vụ đang mất kết nối, gateway không được giả định rằng phê duyệt cũ vẫn bao phủ phần thời gian bổ sung.
+A validly issued session may continue within its original lease while opening new sessions is denied. However, **continuing a session does not include automatic renewal.** If renewal requires a fresh decision from a disconnected service, the gateway must not assume the old approval covers extra time.
 
-Tương tự, việc cho phép đọc một bí mật đã được cấp trước đó không có nghĩa là cho phép tạo thêm tài khoản quản trị hoặc thay đổi danh sách người được nhận bí mật.
+Similarly, permitting reads of a previously issued secret does not permit creating new administrative accounts or altering who receives the secret.
 
-### Ma trận quyết định minh họa
+### Illustrative Decision Matrix
 
-Bảng sau là một thiết kế tham khảo, không phải hành vi mặc định của mọi sản phẩm PAM.
+The table below is a reference design, not default behavior of every PAM product.
 
-| Tình trạng | Phiên mới | Phiên hiện hữu | Thao tác quản lý credential |
+| Condition | New Sessions | Existing Sessions | Credential Management Ops |
 |---|---|---|---|
-| Chỉ mất hệ thống tra cứu log; nguồn audit gốc còn ghi tốt | Có thể tiếp tục theo chính sách | Tiếp tục nếu còn đủ điều kiện | Đánh giá theo các phụ thuộc khác |
-| Mất hệ thống nhận audit trung tâm; local spool còn an toàn | Có thể cấp giới hạn trong ngân sách đã duyệt | Theo dõi dung lượng và thời hạn | Chỉ thực hiện nếu có audit bền vững và điều phối hợp lệ |
-| Không thể ghi audit bắt buộc ở bất kỳ nơi được chấp nhận nào | Từ chối | Áp dụng quy tắc dừng phiên của loại tài nguyên | Từ chối thao tác đòi hỏi bằng chứng đó |
-| Mất dịch vụ phê duyệt | Chỉ cân nhắc grant đã cấp, còn hiệu lực và dùng được cho yêu cầu này | Không mở rộng grant cũ | Tạm dừng thay đổi cần phê duyệt mới |
-| Vault không có điều kiện phục vụ an toàn | Từ chối nếu cần lấy credential mới | Không tự suy rằng phiên cũ đã bị đóng | Không ép ghi hoặc xoay vòng từ phía không có thẩm quyền |
-| Không xác định được tính hợp lệ của quyền theo chính sách | Từ chối cấp mới | Đánh giá yêu cầu tái kiểm tra và khả năng chấm dứt | Không dùng dữ liệu không đủ tin cậy để mở rộng quyền |
+| Only log search lost; raw audit still writes well | May continue per policy | Continue if conditions remain met | Evaluate per other dependencies |
+| Central audit receiver lost; local spool safe | May grant bounded within approved budget | Monitor capacity and duration | Execute only with durable audit and valid coordination |
+| Unable to write mandatory audit anywhere acceptable | Deny | Apply resource class's session-stop rule | Deny operations requiring that evidence |
+| Approval service lost | Consider only pre-issued, unexpired, exact-matching grants | Do not extend old grants | Pause changes needing new approval |
+| Vault lacks safe serving conditions | Deny if fresh credentials needed | Do not assume old sessions closed | Never force writes or rotations from unauthoritative side |
+| Unable to determine policy validity of privileges | Deny new grants | Evaluate recheck requirements and termination | Never use untrusted data to expand privileges |
 
-Điểm quan trọng là mỗi ô trong ma trận phải có chủ sở hữu, điều kiện đo được và cách thực thi. “Tiếp tục nếu cần” không phải một chính sách có thể kiểm chứng.
+Crucially, every cell in the matrix needs an owner, measurable conditions, and enforcement mechanisms. "Continue if needed" is not a testable policy.
 
-## 5. Fail-closed và truy cập giới hạn có điều kiện
+## 5. Fail-Closed and Conditional Bounded Access
 
-Fail-closed nghĩa là từ chối một hoạt động khi hệ thống không chứng minh được các điều kiện bắt buộc để cho phép hoạt động đó. Điều này không nhất thiết có nghĩa là tắt ngay mọi thành phần hoặc cắt tất cả phiên khi bất kỳ phụ thuộc nào lỗi.
+Fail-closed means denying an operation when the system cannot prove mandatory conditions permitting it. This does not necessarily mean shutting down every component or severing all sessions the moment any dependency fails.
 
-Ví dụ:
+Examples:
 
-- Không xác minh được quyền nhận credential mới: từ chối cấp credential.
-- Không tải được giao diện báo cáo nhưng vẫn ghi được audit: có thể tiếp tục các hoạt động không phụ thuộc vào giao diện đó.
-- Không ghi được bản ghi phiên bắt buộc: không nhận thêm phiên cần bản ghi.
-- Mất kết nối tới nguồn chính sách: chỉ cân nhắc chính sách cục bộ nếu cơ chế đó đã được thiết kế, xác thực, giới hạn thời gian và được tổ chức chấp nhận.
+- Cannot verify permission to receive new credentials: deny credential issuance.
+- Cannot load reporting UI while audit writes work: operations not needing that UI may continue.
+- Cannot persist mandatory session recordings: admit no more sessions requiring recordings.
+- Disconnected from policy source: consider local policy only if that mechanism is designed, authenticated, time-bounded, and accepted by the organization.
 
-Cần phân biệt **tiếp tục một quyền đã cấp trong giới hạn được duyệt** với **tự phê duyệt một quyền mới do không liên lạc được với hệ thống trung tâm**.
+Distinguish **continuing an already-granted privilege within approved limits** from **self-approving a new privilege because the central system is unreachable.**
 
-Trong một số môi trường có yêu cầu vận hành đặc biệt, tổ chức có thể xác định ngoại lệ cho một số tình huống. Ngoại lệ đó vẫn cần định danh người chịu trách nhiệm, điều kiện kích hoạt, phạm vi tài nguyên, giới hạn hành động, thời hạn và bằng chứng thay thế. Không biến ngoại lệ thành đường truy cập thường trực.
+In certain environments with special operational requirements, organizations may define exceptions for specific scenarios. Those exceptions still require an accountable owner, activation triggers, resource scope, action limits, expiration, and substitute evidence. Never turn exceptions into permanent access paths.
 
-## 6. Các kiểu sự cố và cách suy giảm phù hợp
+## 6. Failure Types and Appropriate Degradation
 
-### 6.1. Mất IdP hoặc MFA
+### 6.1. Loss of IdP or MFA
 
-Khi nhà cung cấp danh tính hoặc MFA mất kết nối, cổng PAM không nên tự bỏ bước xác minh vốn bắt buộc cho lần truy cập mới.
+When the identity provider or MFA is disconnected, the PAM portal should not silently skip verification steps mandatory for fresh access.
 
-Một số hệ thống có thể hỗ trợ cơ chế xác minh cục bộ hoặc bằng chứng xác thực có thể kiểm tra độc lập. Nếu sử dụng, phải xác định rõ:
+Some systems may support local verification or independently verifiable auth evidence. If used, explicitly define:
 
-- Cơ chế đó xác minh được điều gì và không xác minh được điều gì.
-- Thời điểm xác thực, thời điểm hết hạn và mức bảo đảm được chấp nhận.
-- Khả năng phát hiện tài khoản đã bị khóa hoặc quyền đã bị thu hồi.
-- Việc bằng chứng có được ràng buộc với đúng người, thiết bị, dịch vụ và yêu cầu hay không.
-- Giới hạn trước rủi ro phát lại, đánh cắp hoặc sử dụng ngoài ngữ cảnh.
+- What that mechanism verifies and what it cannot verify.
+- Auth timestamp, expiration, and acceptable assurance level.
+- Ability to detect locked accounts or revoked privileges.
+- Whether evidence is bound to the exact person, device, service, and request.
+- Controls against replay, theft, or out-of-context usage.
 
-Một token còn thời hạn không tự động chứng minh rằng chủ thể vẫn còn mọi quyền ban đầu. Xác thực danh tính và ủy quyền cho một hành động là hai điều kiện cần đánh giá riêng.
+An unexpired token does not automatically prove the subject retains all original permissions. Identity authentication and authorization for an action are separate conditions requiring separate evaluation.
 
-Với phiên đang chạy, cần xác định liệu chính sách yêu cầu tái xác thực vào thời điểm nào. Nếu lần tái xác thực bắt buộc không thực hiện được, hệ thống phải áp dụng quy tắc hết hạn hoặc chấm dứt đã thiết kế.
+For running sessions, define when policy requires re-authentication. If a mandatory re-auth cannot execute, the system must enforce designed expiration or termination rules.
 
-### 6.2. Mất dịch vụ chính sách hoặc phê duyệt
+### 6.2. Loss of Policy or Approval Service
 
-Nếu dịch vụ chính sách không truy cập được, không chuyển từ “không xác định” sang “cho phép”.
+If the policy service is unreachable, never convert "unknown" into "allow."
 
-Một bản chính sách đã được xác thực và lưu cục bộ có thể hỗ trợ một tập quyết định hữu hạn nếu thiết kế cho phép. Nhưng bản chính sách và grant là hai thứ khác nhau: chính sách nói cách đánh giá, còn grant nói quyền nào đã được cấp cho chủ thể cụ thể.
+A locally cached, authenticated policy bundle may support a finite set of decisions if the design permits. However, a policy bundle and a grant are two different things: policy defines evaluation rules, while a grant specifies which privilege was issued to a specific subject.
 
-Một grant dùng trong degraded mode nên có tối thiểu:
+A grant used in degraded mode should carry at minimum:
 
-- Định danh grant và chủ thể nhận.
-- Tài nguyên hoặc tập tài nguyên chính xác.
-- Hành động được phép; với JEA, có thể là tập lệnh hoặc endpoint quản trị giới hạn.
-- Thời điểm bắt đầu, hết hạn và điều kiện sử dụng.
-- Tham chiếu phê duyệt và phiên bản chính sách.
-- Các ràng buộc cần thiết như thiết bị, phiên, số lần dùng hoặc nơi phát hành.
+- Grant ID and recipient subject.
+- Exact resource or resource set.
+- Permitted actions; for JEA, a restricted command set or management endpoints.
+- Start time, expiration, and usage conditions.
+- Approval reference and policy version.
+- Required constraints such as device, session, use count, or issuer.
 
-Nếu grant chỉ dùng một lần nhưng nhiều gateway không đồng bộ được trạng thái đã dùng, việc mỗi gateway tự chấp nhận có thể gây sử dụng lặp. Phải có cơ chế chống lặp phù hợp hoặc từ chối luồng đó trong phân vùng mạng.
+If a grant is single-use yet multiple gateways cannot sync consumed state, letting each gateway accept it independently risks repeated use. Appropriate anti-replay mechanisms or refusing that flow during network partitions are required.
 
-### 6.3. Mất quorum hoặc phân vùng mạng tại vault
+### 6.3. Loss of Quorum or Network Partition at Vault
 
-Không phải mọi vault đều có cùng kiến trúc, nhưng nguyên tắc chung là không cho một thành phần tự nhận quyền ghi khi nó không còn điều kiện hợp lệ theo cơ chế điều phối của hệ thống.
+Not every vault shares the same architecture, yet the general rule is never letting a component claim write authority when it no longer meets system coordination rules.
 
-Trong phân vùng mạng, hai phía có thể nhìn thấy trạng thái khác nhau. Nếu cả hai phía cùng xoay credential cho một tài khoản, hệ thống đích và các bản lưu có thể không còn thống nhất. Một mật khẩu vừa được cấp có thể đã bị phía khác thay thế.
+During a network partition, two sides may observe different states. If both sides rotate credentials for an account, target systems and stored copies diverge. A freshly issued password may already be overwritten by the other side.
 
-Cách xử lý cần bám theo kiến trúc đã triển khai:
+Handling must follow the deployed architecture:
 
-- Duy trì vai trò ghi hợp lệ và ngăn phía mất quyền điều phối tiếp tục ghi.
-- Không tự hạ số nút cần thiết hoặc vô hiệu hóa cơ chế bảo vệ để “lấy lại availability”.
-- Không coi một bản sao đọc được là đủ điều kiện cấp credential cho mọi loại truy cập.
-- Khi không xác định được trạng thái credential, đánh dấu không thể cấp và đưa vào quy trình đối soát.
-- Dừng tác vụ xoay vòng trên các phía không có quyền thực hiện.
+- Preserve valid writer roles and stop components lacking coordination authority from writing.
+- Never lower required node counts or disable safeguards to "regain availability."
+- Never treat a readable replica as eligible to issue credentials for every access type.
+- When credential state is indeterminate, flag it un-issuable and route to reconciliation.
+- Halt rotation jobs on sides lacking authority to execute them.
 
-Tính sẵn sàng cao cho phép chịu được một số lỗi đã dự kiến; nó không tạo ra quyền bỏ qua các điều kiện nhất quán của kho bí mật.
+High availability tolerates planned fault models; it creates no right to bypass secret-store consistency conditions.
 
-### 6.4. Mất audit hoặc session recording
+### 6.4. Loss of Audit or Session Recording
 
-Cần tách ít nhất ba khâu: tạo bằng chứng tại điểm thực thi, lưu bền vững và chuyển bằng chứng tới nơi tập trung.
+Separate at least three stages: generating evidence at the enforcement point, durable persistence, and forwarding evidence centrally.
 
-Nếu chỉ mất kết nối chuyển tiếp, local spool có thể giúp duy trì hoạt động. Spool phải có các đặc tính được thiết kế trước: kiểm soát truy cập, bảo vệ tính toàn vẹn, mã hóa phù hợp, hạn mức dung lượng, kiểm tra lỗi và cơ chế phát lại.
+If only forwarding connectivity drops, a local spool can sustain operations. The spool must have pre-designed traits: access control, integrity protection, appropriate encryption, capacity quotas, error checking, and replay mechanisms.
 
-Nếu không còn nơi lưu bền vững được chấp nhận, việc chỉ đẩy sự kiện vào RAM không đáp ứng cùng một bảo đảm. Tiến trình hoặc máy chủ có thể mất dữ liệu khi khởi động lại.
+Without acceptable durable storage, pushing events only into RAM does not provide equivalent assurance. Processes or hosts can lose data upon restart.
 
-Bản ghi sự kiện và bản ghi nội dung phiên cũng khác nhau. Một audit event “đã mở SSH” không thay thế được video hoặc luồng lệnh nếu chính sách yêu cầu bản ghi phiên đó. Quyết định phải dựa trên đúng loại bằng chứng bắt buộc.
+Event logs and session content recordings also differ. An "SSH opened" audit event does not substitute for video or command streams when policy mandates session recording. Decisions must check the exact mandatory evidence type.
 
-### 6.5. Mất kết nối tới hệ thống đích trong khi xoay credential
+### 6.5. Loss of Target Connectivity During Credential Rotation
 
-Một thao tác xoay credential có thể bị gián đoạn sau khi hệ thống đích đã đổi mật khẩu nhưng trước khi PAM nhận được phản hồi thành công. Timeout không chứng minh rằng phía đích chưa thay đổi.
+A credential rotation may drop after the target changed the password yet before PAM received confirmation. A timeout does not prove the target made no change.
 
-Trong trường hợp này, không nên thử ghi liên tục hoặc tự khôi phục bí mật cũ mà chưa xác định trạng thái. Cần:
+In this case, do not retry writes continuously or revert to old secrets without determining state. Instead:
 
-1. Đánh dấu credential đang có kết quả chưa xác định.
-2. Ngăn cấp thêm credential đó theo cách giả định trạng thái đã rõ.
-3. Dùng cơ chế đối soát được hỗ trợ để xác minh trạng thái tại đích.
-4. Ghi lại các lần thử và kết quả mà không đưa giá trị bí mật vào log.
-5. Chỉ đưa credential trở lại phục vụ khi đã xác định bản có hiệu lực và hoàn tất lưu trữ an toàn.
+1. Flag the credential as having an uncertain outcome.
+2. Prevent further issuance of that credential on the assumption its state is known.
+3. Use a supported reconciliation mechanism to verify state at the target.
+4. Log attempts and outcomes without placing secret values into logs.
+5. Return the credential to service only after identifying the active version and completing secure storage.
 
-Đây là một lý do quan trọng để đưa quản lý trạng thái credential vào thiết kế degraded mode, thay vì chỉ theo dõi trạng thái kết nối mạng.
+This is a key reason to include credential state management in degraded mode design, rather than monitoring network connectivity alone.
 
-## 7. Thiết kế ngân sách suy giảm
+## 7. Designing Degraded Mode Budgets
 
-Degraded mode cần giới hạn tài nguyên và thời gian. Một hệ thống có thể còn hoạt động kỹ thuật nhưng đã vượt mức rủi ro được chấp nhận.
+Degraded mode needs resource and time bounds. A system may still work technically while exceeding acceptable risk.
 
-Các giá trị dưới đây chỉ minh họa cho bài học, không phải ngưỡng khuyến nghị chung:
+Values below illustrate the lesson only, not universal recommended thresholds:
 
-| Ngân sách | Giá trị minh họa | Ý nghĩa |
+| Budget | Illustrative Value | Meaning |
 |---|---|---|
-| Thời lượng chế độ suy giảm | 20 phút | Hết hạn thì đánh giá lại theo luồng được duyệt; không tự gia hạn |
-| Phiên mới trong chế độ suy giảm | Tối đa 10 phiên cho toàn phạm vi được quản lý | Giảm tải và giới hạn lượng truy cập phát sinh |
-| Grant cục bộ | Không quá 5 phút và không vượt hạn grant gốc | Hạn chế thời gian sử dụng thông tin có thể đã cũ |
-| Spool audit | Dành riêng 4 GiB | Tách dung lượng khỏi nhu cầu lưu trữ thông thường |
-| Ngưỡng giảm nhận phiên | 70% dung lượng spool | Có thời gian ứng phó trước khi đầy |
-| Ngưỡng dừng nhận phiên mới | 85% dung lượng spool | Giữ phần còn lại cho phiên đang chạy và sự kiện kết thúc |
-| Tài nguyên được phép | Danh sách cụ thể đã duyệt | Không dùng một mẫu “mọi máy chủ nội bộ” |
+| Degraded mode duration | 20 minutes | Upon expiration, re-evaluate via approved flow; no auto-renewal |
+| New sessions in degraded mode | Max 10 sessions across managed scope | Shed load and cap newly generated access |
+| Local grant | No more than 5 minutes and never past original grant limit | Bound exposure window of potentially stale info |
+| Audit spool | Dedicated 4 GiB | Isolate space from normal storage demands |
+| Session-admission throttle threshold | 70% spool capacity | Leave time to react before saturation |
+| Stop new sessions threshold | 85% spool capacity | Reserve remainder for running sessions and close events |
+| Permitted resources | Explicit approved list | Never use a blanket pattern like "all internal servers" |
 
-Nếu giới hạn phiên là toàn cụm, một bộ đếm riêng trên mỗi gateway không tự bảo đảm được giới hạn đó. Khi bộ điều phối chung mất kết nối, cần có cơ chế phân bổ hạn mức trước hoặc từ chối phần hoạt động không thể kiểm soát ngân sách. Phải ghi rõ giới hạn nào áp dụng theo node, theo vùng và theo toàn hệ thống.
+If a session cap is cluster-wide, per-gateway local counters do not enforce that global cap. When the central coordinator disconnects, pre-allocate quotas or deny operations whose budget cannot be controlled. Document explicitly which limits apply per node, per zone, and system-wide.
 
-Dung lượng spool cũng cần được đánh giá bằng tốc độ sinh dữ liệu, không chỉ phần trăm sử dụng. Với tốc độ tương đối ổn định, có thể ước lượng:
+Spool capacity must also be evaluated by data generation rate, not just usage percentage. Under roughly steady rates, estimate:
 
 ~~~text
-thời gian còn ghi được ≈ dung lượng còn sử dụng được / tốc độ phát sinh bằng chứng
+remaining recording time ≈ usable free space / evidence generation rate
 ~~~
 
-Nếu còn 600 MiB và bằng chứng phát sinh 20 MiB mỗi phút, thời gian lý thuyết là khoảng 30 phút. Trong thực tế cần trừ phần dự phòng cho burst, metadata, sự kiện đóng phiên và sai số đo. Khi bản ghi phiên tăng đột biến, ngưỡng phần trăm có thể chưa đủ để đưa ra quyết định.
+With 600 MiB remaining and evidence generated at 20 MiB per minute, theoretical time is roughly 30 minutes. Practically, subtract margin for bursts, metadata, close events, and measurement error. When recording throughput spikes, percentage thresholds alone may be insufficient for decisions.
 
-Giới hạn thời gian không được phụ thuộc hoàn toàn vào đồng hồ có thể bị chỉnh lùi. Một thiết kế thường cần phân biệt thời gian tuyệt đối để đánh giá hạn token và thời gian trôi qua để giới hạn một chế độ đã bắt đầu. Nếu không còn đủ tin cậy về thời gian, phải thu hẹp hoặc dừng các quyết định phụ thuộc vào hạn hiệu lực.
+Time bounds must not rely solely on clocks that can jump backward. Designs often need absolute time for token limits and monotonic elapsed time to bound an already-started mode. When time confidence drops, narrow or halt decisions relying on validity deadlines.
 
-## 8. Chính sách minh họa và thứ tự đánh giá
+## 8. Illustrative Policy and Evaluation Order
 
-Cấu hình dưới đây mô tả ý định của một hệ thống giả định; đây không phải cú pháp cấu hình của sản phẩm PAM cụ thể.
+The configuration below expresses intent for a hypothetical system; it is not configuration syntax of any concrete PAM product.
 
 ~~~yaml
 degradedMode:
@@ -248,9 +248,9 @@ degradedMode:
     requireControlledExit: true
 ~~~
 
-Giới hạn trong cấu hình là theo gateway, nên tổng số phiên mới của cả cụm còn phụ thuộc số gateway đang tham gia. Nếu yêu cầu thực là giới hạn toàn cụm, cần bổ sung cơ chế ngân sách tương ứng.
+Limits in this config are per gateway, so cluster-wide new session totals also depend on participating gateway count. If a true cluster-wide cap is required, add corresponding budget mechanisms.
 
-Một thứ tự kiểm tra cho yêu cầu mở phiên mới có thể được mô tả như sau:
+An evaluation order for new session requests can be described as:
 
 ~~~text
 evaluateNewSession(request, health, grant, mode):
@@ -288,45 +288,45 @@ evaluateNewSession(request, health, grant, mode):
     ))
 ~~~
 
-Đây là mã giả để giải thích cách ra quyết định, không phải bộ kiểm soát truy cập hoàn chỉnh. Việc kiểm tra chữ ký, chống phát lại, điều phối ngân sách, lưu quyết định và thực thi thời hạn phải do các thành phần tin cậy của hệ thống đảm nhiệm.
+This pseudocode explains decision ordering, not a complete access-control engine. Signature checking, anti-replay, budget coordination, decision persistence, and deadline enforcement must be handled by trusted system components.
 
-Đặc biệt, “kiểm tra còn chỗ” và “tăng bộ đếm” ở hai thao tác rời có thể bị nhiều yêu cầu đồng thời vượt qua. Cơ chế nhận phiên cần giữ được ngân sách trước khi phát hành quyền và xử lý được lỗi giữa các bước. Nếu phần điều phối đó không còn hoạt động, nhánh cho phép không được mặc định thành công.
+In particular, "check space remaining" and "increment counter" as two separate steps can be bypassed by concurrent requests. Admission must reserve budget before issuing access and handle mid-step failures cleanly. If that coordination component fails, the allow branch must not default to succeeding.
 
-## 9. Điều khiển phiên và credential trong thời gian suy giảm
+## 9. Controlling Sessions and Credentials During Degradation
 
-### 9.1. Phiên đang chạy
+### 9.1. Running Sessions
 
-Mỗi loại phiên nên có quy tắc riêng cho các sự kiện: hết lease, mất tái xác thực, mất bản ghi, mất kênh điều khiển và thay đổi mức rủi ro.
+Each session type needs explicit rules for lease expiration, lost re-auth, lost recording, lost control channel, and risk changes.
 
-Đối với phiên đi qua proxy, đóng kết nối proxy có thể ngăn người dùng gửi thêm lệnh qua đường đó. Nhưng thao tác đã khởi chạy tại máy đích có thể tiếp tục, và một tiến trình tách khỏi phiên có thể vẫn tồn tại. Không được báo “đã chấm dứt toàn bộ quyền tại đích” chỉ từ việc đóng socket.
+For proxied sessions, closing the proxy connection stops the user from sending further commands over that path. However, commands already launched on the target machine may keep running, and detached processes may survive. Never report "all target privileges terminated" purely from closing a socket.
 
-Nếu người dùng đã nhận credential để kết nối trực tiếp, PAM có thể không còn ở trong đường truyền để cắt phiên. Hết lease trong PAM cũng không bảo đảm hệ thống đích tự làm credential đó vô hiệu. Thiết kế phải xác định rõ khả năng thu hồi tại đích, thời hạn credential thực sự và hành động bù khi khôi phục.
+If the user received a credential for direct connection, PAM may no longer sit inline to sever the session. Expiring a lease inside PAM also does not guarantee the target invalidates that credential automatically. Design must specify target revocation capability, real credential lifetime, and compensating actions on recovery.
 
-### 9.2. Credential lưu cục bộ
+### 9.2. Locally Cached Credentials
 
-Bộ đệm credential có thể giảm phụ thuộc vào kết nối trung tâm nhưng cũng tạo thêm điểm lưu bí mật. Cần xác định rõ:
+Credential caches reduce reliance on central connectivity yet add another secret storage point. Specify:
 
-- Credential nào được lưu, cho tài nguyên nào và trong thời gian bao lâu.
-- Cách mã hóa, kiểm soát truy cập và xóa khi hết điều kiện sử dụng.
-- Cơ chế ngăn cấp nhầm credential đã được xoay vòng hoặc thu hồi.
-- Khả năng phát hiện credential đang ở trạng thái không xác định.
-- Bằng chứng cho từng lần cấp mà không ghi giá trị bí mật vào log.
+- Which credentials are cached, for which resources, and for how long.
+- Encryption, access controls, and erasure once usage conditions expire.
+- Mechanisms preventing accidental issuance of rotated or revoked credentials.
+- Ability to detect credentials in an uncertain state.
+- Evidence per issuance without writing secret values to logs.
 
-Mã hóa dữ liệu trên đĩa không tự giải quyết rủi ro dữ liệu đã cũ hoặc quyền đã bị thu hồi. Một bản cache được bảo vệ tốt vẫn có thể là nguồn sai nếu không có điều kiện hiệu lực rõ ràng.
+Disk encryption alone does not resolve stale data or revoked privilege risks. A well-encrypted cache can still serve wrong data without explicit validity conditions.
 
-### 9.3. Workload và tài khoản dịch vụ
+### 9.3. Workloads and Service Accounts
 
-Workload thường yêu cầu credential tự động và liên tục. Khi dịch vụ cấp bí mật suy giảm, việc retry đồng loạt có thể làm tăng tải và kéo dài sự cố.
+Workloads typically request credentials automatically and continuously. When secret issuance degrades, synchronized retries can amplify load and prolong outages.
 
-Nên quy định giới hạn retry, khoảng chờ tăng dần có độ lệch, số yêu cầu đồng thời và cách trả lỗi có thể phân loại. Workload không được chuyển sang một credential dài hạn dùng chung chỉ vì không lấy được credential ngắn hạn.
+Specify retry limits, exponential backoff with jitter, concurrency caps, and classifiable error responses. Workloads must never fall back to a shared long-lived credential simply because a short-lived one failed to fetch.
 
-Nếu workload được phép tiếp tục dùng credential đã nhận, thời gian sử dụng phải không vượt hạn thực tế và chính sách tương ứng. Đừng nhầm khả năng ứng dụng còn kết nối được với bằng chứng rằng quyền truy cập vẫn hợp lệ.
+If a workload may continue using an already-obtained credential, usage duration must not exceed actual validity and policy. Never confuse an app staying connected with proof its access remains valid.
 
-## 10. Audit trong degraded mode
+## 10. Audit in Degraded Mode
 
-Audit phải đủ để trả lời: ai được cấp quyền gì, dựa trên thông tin nào, thành phần nào ra quyết định, hệ thống đang suy giảm vì nguyên nhân nào và kết quả thực thi ra sao.
+Audit must suffice to answer: who received what access, based on what info, which component decided, why the system was degraded, and what enforcement occurred.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ~~~json
 {
@@ -347,17 +347,17 @@ Một sự kiện minh họa:
 }
 ~~~
 
-Không đưa mật khẩu, private key, bearer token, mã khôi phục hoặc toàn bộ nội dung credential vào sự kiện.
+Never include passwords, private keys, bearer tokens, recovery codes, or full credential payloads in events.
 
-Khi chuyển tiếp trở lại, nên dùng định danh sự kiện ổn định để bên nhận xử lý bản gửi lặp mà không tạo ra các hành động lặp ngoài ý muốn. Cần giữ thông tin thứ tự tại nguồn; chỉ dựa vào timestamp có thể không đủ khi nhiều node lệch thời gian hoặc đồng bộ trở lại.
+When forwarding resumes, use stable event IDs so receivers deduplicate retransmissions without triggering unwanted duplicate actions. Preserve source sequence info; timestamps alone may be insufficient when nodes experience clock skew or resynchronize.
 
-Bên gửi chỉ giải phóng dữ liệu local theo cơ chế xác nhận lưu bền vững đã thiết kế. Việc kết nối TCP thành công hoặc một API trung gian nhận request không nhất thiết chứng minh rằng bằng chứng đã được lưu ở nơi có thể phục hồi.
+Senders should free local data only per designed durable-persistence acknowledgments. A successful TCP connection or intermediate API accepting a request does not necessarily prove evidence is durably stored in a recoverable location.
 
-Nếu mất một đoạn bằng chứng, phải ghi nhận khoảng trống và đánh giá ảnh hưởng. Không tạo sự kiện giả để làm hồ sơ trông liên tục.
+If an evidence segment is lost, record the gap and assess impact. Never fabricate dummy events to make logs appear continuous.
 
-## 11. Quản lý vòng đời chế độ suy giảm
+## 11. Managing the Degraded Mode Lifecycle
 
-Một mô hình trạng thái giúp tránh việc các thành phần tự vào và ra khỏi chế độ suy giảm một cách khó kiểm soát.
+A state model keeps components from entering and exiting degraded mode unpredictably.
 
 ~~~text
 NORMAL
@@ -365,146 +365,146 @@ NORMAL
   → RECOVERING
   → NORMAL
 
-DEGRADED hoặc RECOVERING
+DEGRADED or RECOVERING
   → RESTRICTED
-  khi mất một bảo đảm bắt buộc hoặc vượt ngân sách
+  when a mandatory guarantee is lost or budget is exceeded
 
 RESTRICTED
   → RECOVERING
-  sau khi khôi phục đủ điều kiện và có quyết định hợp lệ
+  after conditions recover sufficiently and a valid decision occurs
 ~~~
 
-- **NORMAL:** các khả năng cần thiết đang đáp ứng điều kiện vận hành bình thường.
-- **DEGRADED:** một tập khả năng đã bị giới hạn; lý do, phạm vi và hạn hiệu lực được công bố.
-- **RESTRICTED:** từ chối các hoạt động đặc quyền không còn đáp ứng điều kiện; có thể vẫn duy trì quan sát và thao tác kiểm soát được phép.
-- **RECOVERING:** phụ thuộc đã phục hồi nhưng hệ thống còn đối soát bằng chứng, quyền, phiên và credential.
+- **NORMAL:** required capabilities satisfy normal operating conditions.
+- **DEGRADED:** a subset of capabilities is bounded; reason, scope, and expiration are published.
+- **RESTRICTED:** privileged activities failing conditions are denied; monitoring and permitted control actions may continue.
+- **RECOVERING:** dependencies returned, yet the system is reconciling evidence, privileges, sessions, and credentials.
 
-Một lần kiểm tra sức khỏe thành công không đủ để chuyển ngay về NORMAL. Cần thời gian ổn định phù hợp, kiểm tra từ đúng vị trí thực thi và xác nhận các điều kiện chức năng. Ví dụ, vault trả lời health endpoint chưa chứng minh gateway đã có quyền thực hiện thao tác cần thiết với đúng tài nguyên.
+A single passing health check is insufficient to jump straight back to NORMAL. Require appropriate stabilization duration, checks from actual execution points, and functional confirmations. For instance, the vault answering a health endpoint does not prove gateways hold permission to execute required operations on the right resources.
 
-Để hạn chế chuyển trạng thái liên tục khi mạng chập chờn, thiết kế có thể sử dụng cửa sổ quan sát và ngưỡng vào/ra khác nhau. Tuy nhiên, cơ chế chống dao động không được kéo dài việc cho phép truy cập khi một bảo đảm bắt buộc đã mất.
+To dampen flapping on unstable networks, designs can use observation windows and distinct entry/exit thresholds. However, anti-flap logic must never prolong access grants after a mandatory guarantee is lost.
 
-## 12. Runbook vận hành
+## 12. Operational Runbook
 
-### Bước 1: Xác nhận tác động
+### Step 1: Confirm Impact
 
-Ghi nhận sự cố, phạm vi ảnh hưởng và nguồn phát hiện. Xác định lỗi thuộc mặt phẳng danh tính, chính sách, credential, phiên hay bằng chứng. Kiểm tra từ gateway và các thành phần thực thi, không chỉ từ màn hình tổng quan.
+Record the incident, blast radius, and detection source. Identify whether failure sits in identity, policy, credential, session, or evidence planes. Check from gateways and execution components, not solely overview screens.
 
-Đồng thời phân biệt sự cố khả dụng với dấu hiệu xâm nhập. Nếu nghi ngờ gateway, vault hoặc nguồn chính sách bị chiếm quyền, chế độ duy trì hoạt động dựa trên độ tin cậy của chính thành phần đó có thể không còn phù hợp.
+Also separate availability incidents from compromise indicators. If a gateway, vault, or policy source is suspected compromised, operating modes trusting that component are no longer appropriate.
 
-### Bước 2: Chọn chính sách suy giảm đã duyệt
+### Step 2: Select Approved Degraded Policy
 
-Đối chiếu nguyên nhân và các điều kiện còn giữ được. Xác định rõ hoạt động nào tiếp tục, hoạt động nào bị từ chối, tài nguyên nào nằm trong phạm vi và thời điểm bắt buộc kết thúc.
+Match the cause against surviving conditions. Explicitly state what continues, what is denied, which resources are in scope, and mandatory stop times.
 
-Nếu không có chính sách phù hợp, không tự dựng một ngoại lệ rộng trong lúc xử lý sự cố. Chuyển yêu cầu khẩn cấp sang quy trình được ủy quyền tương ứng.
+If no policy fits, never invent a broad exception mid-incident. Route urgent needs through the appropriate authorized emergency workflow.
 
-### Bước 3: Kích hoạt và thông báo
+### Step 3: Activate and Communicate
 
-Gắn trạng thái với incident ID, người chịu trách nhiệm và thời hạn. Thông báo rõ cho đội vận hành: hành động nào còn sử dụng được, lỗi nào là chủ đích và đường xử lý yêu cầu khẩn cấp ở đâu.
+Attach the state to an incident ID, accountable owner, and deadline. Clearly inform operations: which actions remain usable, which errors are intentional, and where emergency paths reside.
 
-Một thông báo “PAM đã khôi phục một phần” không đủ nếu người vận hành không biết phiên mới đang bị giới hạn vào tài nguyên nào.
+A notice saying "PAM partially recovered" is insufficient if operators do not know which resources new sessions are restricted to.
 
-### Bước 4: Theo dõi ngân sách và điều kiện dừng
+### Step 4: Track Budgets and Stop Conditions
 
-Theo dõi thời gian còn lại, dung lượng bằng chứng, số phiên đang hoạt động, credential chưa xác định trạng thái và yêu cầu bị từ chối.
+Monitor remaining time, evidence space, active session counts, uncertain credentials, and denied requests.
 
-Khi chạm điều kiện dừng, hệ thống cần thực thi quy tắc đã định; không chỉ gửi thêm cảnh báo rồi tiếp tục cấp quyền. Nếu cần một ngoại lệ mới, phải có quyết định mới qua luồng được ủy quyền.
+Upon hitting a stop condition, the system must enforce the defined rule—not merely fire another alert while continuing to grant access. If a new exception is needed, require a new decision through an authorized channel.
 
-### Bước 5: Phục hồi và đối soát
+### Step 5: Recover and Reconcile
 
-Xác nhận phụ thuộc thực sự phục hồi; chuyển sang RECOVERING. Phát lại bằng chứng, đối soát quyết định cục bộ và kiểm tra trạng thái credential. Chỉ mở lại chức năng theo điều kiện của từng khả năng.
+Confirm dependencies truly recovered; move to RECOVERING. Replay evidence, reconcile local decisions, and check credential states. Reopen functions per each capability's readiness criteria.
 
-### Bước 6: Đóng chế độ suy giảm
+### Step 6: Exit Degraded Mode
 
-Xác minh không còn ngoại lệ hết hạn đang dùng, không còn yêu cầu cấp quyền treo và các phiên cần thu hồi đã được xử lý. Lưu bằng chứng chuyển trạng thái, đánh giá khoảng trống và cập nhật runbook sau sự cố.
+Verify no expired exceptions remain in use, no stale grant requests hang, and sessions slated for revocation are handled. Archive state-transition evidence, evaluate gaps, and update runbooks post-incident.
 
-## 13. Tình huống thực hành: mất đường chuyển tiếp audit
+## 13. Practice Scenario: Lost Audit Forwarding Path
 
-Giả sử một cụm PAM phục vụ đội vận hành cơ sở dữ liệu. Chính sách yêu cầu audit sự kiện và bản ghi phiên; gateway có nơi lưu cục bộ được chấp nhận cho cả hai loại bằng chứng.
+Suppose a PAM cluster serves database operations. Policy mandates event audits and session recordings; gateways have acceptable local storage for both evidence types.
 
-Tại phút 0, đường truyền tới kho trung tâm mất kết nối. Gateway vẫn xác minh được danh tính, đánh giá grant và ghi bền vững. Hệ thống chuyển sang DEGRADED với phạm vi chỉ đọc chẩn đoán trên một nhóm tài nguyên cụ thể.
+At minute 0, the link to the central repository drops. Gateways still verify identities, evaluate grants, and persist durably. The system enters DEGRADED scoped to read-only diagnostics on a specific resource group.
 
-Tại phút 4, một kỹ sư yêu cầu mở phiên chẩn đoán bằng grant còn hiệu lực. Gateway xác minh đúng chủ thể, tài nguyên, tập hành động và hạn sử dụng; giữ chỗ trong ngân sách; ghi quyết định rồi mới tạo phiên.
+At minute 4, an engineer requests a diagnostic session using a valid grant. The gateway verifies subject, resource, action set, and expiration; reserves budget capacity; logs the decision; and then opens the session.
 
-Tại phút 7, một kỹ sư khác yêu cầu phiên để thay đổi cấu hình. Dù người này có vai trò quản trị trong điều kiện bình thường, yêu cầu bị từ chối vì chế độ suy giảm chỉ cho phép tập hành động chẩn đoán.
+At minute 7, another engineer requests a session to modify configuration. Even though that person normally holds admin rights, the request is denied because degraded mode allows only the diagnostic action set.
 
-Tại phút 11, tốc độ sinh bản ghi tăng nhanh. Dung lượng hiện tại chưa vượt ngưỡng dừng nhưng dự báo thời gian còn ghi được đã thấp hơn phần dự phòng cho các phiên đang chạy. Gateway dừng nhận phiên mới và áp dụng chính sách cho phiên hiện hữu.
+At minute 11, recording generation rates spike. Current disk usage has not crossed the hard stop percent yet, but projected remaining recording time falls below reserve margin for running sessions. The gateway stops accepting new sessions and applies policy to active sessions.
 
-Tại phút 14, kết nối trở lại. Hệ thống chuyển sang RECOVERING, phát lại dữ liệu theo định danh sự kiện và xác nhận lưu trữ. Việc chuyển tiếp được ưu tiên và giới hạn tốc độ phù hợp để không làm các dịch vụ vừa phục hồi quá tải.
+At minute 14, connectivity returns. The system transitions to RECOVERING, replays data by event ID, and verifies storage persistence. Forwarding is prioritized and rate-limited so recovering services are not overwhelmed.
 
-Tại phút 18, hệ thống xác nhận bằng chứng đã đối soát, ngân sách đã trở lại mức cho phép, không có credential không rõ trạng thái và các phép thử chức năng đạt yêu cầu. Người chịu trách nhiệm cho phép kết thúc chế độ suy giảm.
+At minute 18, the system confirms evidence reconciled, budgets restored, zero uncertain credentials, and functional tests passing. The accountable owner approves exiting degraded mode.
 
-Trong ví dụ này, khả năng tiếp tục phiên không đến từ việc bỏ yêu cầu audit. Nó đến từ một đường lưu bằng chứng dự phòng đã được chấp nhận và còn đủ năng lực.
+In this example, session continuity did not come from waiving audit requirements. It came from an accepted redundant evidence-persistence path with sufficient capacity.
 
-## 14. Phục hồi không chỉ là đưa health check về màu xanh
+## 14. Recovery Is More Than Turning Health Checks Green
 
-Sau một khoảng thời gian suy giảm, hệ thống trung tâm có thể chưa biết đầy đủ những gì đã xảy ra tại gateway. Quá trình phục hồi cần giải quyết các nhóm dữ liệu sau.
+After a degraded interval, central systems may lack full visibility into what happened at gateways. Recovery must address these data groups.
 
-### Bằng chứng
+### Evidence
 
-Đối chiếu số lượng sự kiện, các khoảng thứ tự tại nguồn, bản ghi phiên và xác nhận nhận dữ liệu. Phân loại sự kiện gửi lặp, dữ liệu còn tồn và khoảng trống không thể phục hồi.
+Reconcile event counts, per-source sequence ranges, session recordings, and storage acknowledgments. Classify duplicates, pending backlogs, and unrecoverable gaps.
 
-### Quyền và phiên
+### Privileges and Sessions
 
-Kiểm tra grant nào đã được dùng, quyền nào bị thu hồi trong thời gian mất kết nối và phiên nào vẫn tồn tại. Áp dụng quyết định thu hồi theo khả năng thực thi tại đích; ghi nhận trường hợp chưa xác minh được.
+Inspect which grants were consumed, which privileges were revoked during disconnection, and which sessions remain alive. Enforce revocation decisions per target capabilities; document any unverifiable cases.
 
-### Credential
+### Credentials
 
-Đối soát từng thao tác xoay vòng có kết quả chưa rõ. Với credential khẩn cấp đã được sử dụng, thực hiện quy trình thay đổi, vô hiệu hóa hoặc thu hồi phù hợp sau sự cố và xác nhận tại hệ thống đích.
+Reconcile every rotation with an uncertain outcome. For emergency credentials used during the outage, execute post-incident rotation, invalidation, or revocation procedures and verify on target systems.
 
-Không giả định rằng khôi phục một bản sao vault cũ sẽ đồng bộ trạng thái credential với các máy chủ đã đổi mật khẩu trong thời gian sự cố. Khôi phục dữ liệu và xác định credential thực sự có hiệu lực là hai công việc liên quan nhưng khác nhau.
+Never assume restoring an old vault copy aligns credentials with hosts whose passwords changed during the incident. Data restoration and determining active target credentials are related yet distinct tasks.
 
-### Hàng đợi công việc
+### Job Queues
 
-Không phát lại mù mọi yêu cầu quản trị đang chờ. Yêu cầu có thể đã hết hạn, bị hủy hoặc đã thực hiện tại đích dù phía PAM chưa nhận được kết quả. Cần xác minh tính hợp lệ hiện tại và xử lý khả năng lặp trước khi thực hiện lại.
+Never blindly replay all queued administrative requests. Requests may have expired, been canceled, or already executed on targets even though PAM missed responses. Verify current validity and deduplication before re-executing.
 
-### Tải sau phục hồi
+### Post-Recovery Load
 
-Một đợt reconnect, lấy credential và chuyển log đồng thời có thể làm dịch vụ vừa phục hồi lại quá tải. Nên mở lại chức năng theo từng nhóm, giới hạn tốc độ và theo dõi độ trễ, lỗi cùng độ sâu hàng đợi.
+Simultaneous reconnections, credential fetches, and log shipping can overload newly recovered services. Reopen capabilities in batches, rate-limit, and watch latency, errors, and queue depth.
 
-## 15. Kiểm thử thiết kế degraded mode
+## 15. Testing Degraded Mode Designs
 
-Kiểm thử cần diễn ra trong môi trường và phạm vi được cho phép, với phương án khôi phục rõ ràng. Mỗi tình huống phải có kết quả mong đợi đo được.
+Testing must occur in authorized environments and scopes with clear rollback plans. Each case needs measurable expected outcomes.
 
-| Tình huống thử | Bằng chứng cần quan sát |
+| Test Case | Evidence to Observe |
 |---|---|
-| Ngắt kết nối tới IdP | Yêu cầu xác thực mới không tự bỏ MFA; phiên hiện hữu tuân thủ hạn và yêu cầu tái xác thực |
-| Mất dịch vụ phê duyệt | Không có phê duyệt mới giả định; grant cũ chỉ dùng đúng phạm vi và thời hạn |
-| Phân vùng mạng giữa các node | Phía không có quyền ghi không cấp hoặc xoay credential trái cơ chế điều phối |
-| Mất kho audit trung tâm | Bằng chứng vẫn ghi bền vững cục bộ và có hạn mức |
-| Làm local spool gần đầy | Hệ thống giảm hoặc dừng nhận phiên đúng ngưỡng; còn phần dự phòng đã thiết kế |
-| Khởi động lại gateway khi có dữ liệu chưa gửi | Bằng chứng và trạng thái cần thiết phục hồi theo thiết kế; không tự xóa giới hạn thời gian |
-| Thay đổi hoặc mất tin cậy về thời gian | Không kéo dài grant, lease hay chế độ suy giảm ngoài giới hạn |
-| Timeout trong lúc xoay credential | Credential được đưa vào trạng thái cần đối soát, không được cấp dựa trên phỏng đoán |
-| Gửi lại một yêu cầu hoặc một grant | Cơ chế chống lặp và giới hạn số lần dùng vẫn có hiệu lực theo thiết kế |
-| Phục hồi kết nối chập chờn | Không mở lại toàn bộ chức năng chỉ sau một lần thành công |
-| Cấp quyền đồng thời tại nhiều gateway | Hạn mức được thực thi đúng phạm vi node hoặc toàn cụm đã cam kết |
-| Kết thúc phiên proxy | Xác minh được điều gì đã bị ngắt và điều gì còn có thể tồn tại trên máy đích |
+| Cut connectivity to IdP | New auth requests do not silently skip MFA; running sessions obey limits and re-auth rules |
+| Loss of approval service | No assumed new approvals; existing grants work only within exact scope and lifetime |
+| Network partition among nodes | Non-writer side does not issue or rotate credentials violating coordination |
+| Loss of central audit store | Evidence still persists durably locally within quotas |
+| Fill local spool near capacity | System throttles or stops admitting sessions at exact threshold; designed margin remains |
+| Restart gateway with unsent data | Needed evidence and state recover per design; time limits do not auto-reset |
+| Skew or lose time confidence | Grants, leases, or degraded mode do not extend past bounds |
+| Timeout mid-credential-rotation | Credential enters reconciliation state; never issued based on guesswork |
+| Replay a request or grant | Anti-replay and use-count limits remain enforced per design |
+| Flapping connectivity recovery | Full functions do not reopen after a single fleeting success |
+| Concurrent grants across gateways | Quotas enforced accurately per node or cluster-wide as committed |
+| Terminate proxy session | Verified what severed vs what may still survive on target machine |
 
-Một bài kiểm thử chỉ chứng minh “người dùng vẫn đăng nhập được” là chưa đủ. Cần kiểm tra cả nhánh cho phép, nhánh từ chối, hành vi khi hết hạn và dữ liệu phục hồi.
+A test proving only "users can still log in" is insufficient. Test allow branches, deny branches, expiration behavior, and recovery data.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-**Dùng tài khoản quản trị dùng chung khi PAM lỗi.** Cách này làm yếu khả năng quy trách nhiệm và có thể tạo ra một credential tồn tại lâu hơn sự cố. Nếu cần truy cập khẩn cấp, phải đi qua luồng được thiết kế cho mục đích đó.
+**Using shared admin accounts when PAM fails.** This weakens accountability and can leave credentials outliving the incident. If emergency access is needed, route through a purpose-built flow.
 
-**Coi cache là nguồn quyền vô thời hạn.** Thông tin từng đúng không đồng nghĩa luôn đúng. Cache phải gắn với điều kiện hiệu lực, phạm vi, nguồn gốc và cách xử lý khi không thể kiểm tra thu hồi.
+**Treating caches as perpetual sources of authority.** Data once true is not always true. Caches must carry validity bounds, scope, provenance, and handling when revocations cannot be checked.
 
-**Tự động gia hạn chế độ suy giảm mỗi lần tiến trình khởi động lại.** Điều này có thể biến một ngoại lệ ngắn thành trạng thái thường trực. Mốc bắt đầu và hạn kết thúc cần được duy trì, xác minh theo thiết kế.
+**Auto-renewing degraded mode every time a process restarts.** This can turn a brief exception into a permanent state. Start timestamps and hard end limits must persist and verify per design.
 
-**Chỉ theo dõi CPU và health endpoint.** PAM cần đo cả khả năng đánh giá quyền, cấp và thu hồi credential, điều khiển phiên và lưu bằng chứng.
+**Monitoring only CPU and health endpoints.** PAM must measure authorization evaluation, credential issuance/revocation, session control, and evidence persistence.
 
-**Dừng nhận phiên khi đĩa đã đầy.** Khi đó hệ thống có thể không còn chỗ ghi sự kiện kết thúc hoặc bản ghi của phiên đang chạy. Cần hạn mức và phần dự phòng trước khi đạt mức đầy.
+**Stopping new sessions only when disk hits full.** By then the system may lack space to write close events or recordings of running sessions. Enforce caps and reserves well before saturation.
 
-**Tự thử lại thao tác đặc quyền sau timeout.** Thao tác có thể đã hoàn tất tại đích. Việc thực hiện lại có thể gây thay đổi lặp hoặc làm credential lệch trạng thái.
+**Auto-retrying privileged operations after timeout.** The operation may have completed on target. Re-running can repeat mutations or skew credential state.
 
-**Về NORMAL trước khi đối soát.** Cách này che giấu grant đã dùng, credential chưa rõ trạng thái hoặc bằng chứng còn tồn; có thể mở rộng tải khi hệ thống chưa sẵn sàng.
+**Returning to NORMAL before reconciliation.** This masks consumed grants, uncertain credentials, or pending evidence; it can widen load while the system is unready.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Self-Check
 
-1. Kho tìm kiếm audit không truy cập được nhưng gateway vẫn lưu đủ bằng chứng bền vững. Vì sao tình huống này khác với việc gateway không thể ghi audit?
-2. Một phiên còn 3 phút lease khi dịch vụ chính sách mất kết nối. Vì sao “được tiếp tục tới hạn gốc” không có nghĩa là “được gia hạn thêm 3 phút”?
-3. Một grant chỉ dùng một lần được đưa tới hai gateway đang phân vùng mạng. Thiết kế phải giải quyết rủi ro nào trước khi cho phép dùng grant?
-4. Vì sao đóng kết nối proxy chưa đủ để khẳng định mọi tác vụ đặc quyền ở hệ thống đích đã dừng?
-5. Khi xoay credential bị timeout sau lệnh thay đổi tại đích, vì sao không thể kết luận rằng bí mật cũ vẫn còn đúng?
-6. Những đối soát nào phải hoàn tất trước khi ra khỏi RECOVERING?
+1. The audit search store is unreachable while gateways still persist evidence durably. Why does this differ from gateways being unable to write audits?
+2. A session has 3 minutes left on its lease when the policy service disconnects. Why does "permitted to continue until original expiration" not mean "extended by another 3 minutes"?
+3. A single-use grant reaches two gateways separated by a network partition. Which risk must design resolve before permitting grant usage?
+4. Why is closing a proxy connection insufficient to assert all privileged tasks on the target system stopped?
+5. When credential rotation times out after the target change command, why can you not conclude the old secret remains valid?
+6. Which reconciliations must finish before exiting RECOVERING?
 
-Gợi ý trả lời: tập trung vào bảo đảm còn giữ được, phạm vi quyền đã cấp, khả năng điều phối và bằng chứng thực thi. Degraded mode có chất lượng khi nó xác định rõ những gì hệ thống vẫn chứng minh được, thực thi các giới hạn tương ứng và đưa mọi trạng thái phát sinh trở lại quy trình quản lý sau khi phục hồi.
+Answer hint: focus on surviving guarantees, granted privilege scopes, coordination capabilities, and execution evidence. A degraded mode has quality when it states clearly what the system still proves, enforces corresponding bounds, and brings all generated state back under governance upon recovery.

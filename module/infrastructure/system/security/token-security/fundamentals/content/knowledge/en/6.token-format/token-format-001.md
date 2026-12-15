@@ -1,65 +1,65 @@
-# Token có cấu trúc và token chỉ là chuỗi ngẫu nhiên
+# Structured tokens vs. random string tokens
 
-Giả sử hai ứng dụng đều nhận được access token sau khi đăng nhập OAuth 2.0:
+Suppose two applications both receive an access token after an OAuth 2.0 sign-in:
 
-- Hệ thống A trả về chuỗi có ba phần ngăn bằng dấu chấm. Khi giải mã phần giữa, lập trình viên thấy `sub`, `aud`, `scope`, `exp`.
-- Hệ thống B trả về chuỗi ký tự khó đoán, không có thông tin nào đọc được. API phải hỏi máy chủ cấp token hoặc tra kho lưu trữ để biết chuỗi đó đại diện cho ai và được phép làm gì.
+- System A returns a string with three dot-separated parts. When decoding the middle part, the developer sees `sub`, `aud`, `scope`, and `exp`.
+- System B returns a hard-to-guess string of characters with no readable information. The API must query the token-issuing server or look up a storage repository to know whom the string represents and what it is allowed to do.
 
-Cả hai token đều **có thể là access token hợp lệ và an toàn khi được thiết kế, sử dụng đúng**. Sự khác biệt cốt lõi nằm ở **cách biểu diễn dữ liệu và cách bên nhận xác minh**. Token có cấu trúc cho phép chứa thông tin và bằng chứng toàn vẹn ngay trong token; token tham chiếu ngẫu nhiên thường chỉ là một **khóa tra cứu bí mật** trỏ tới trạng thái phía máy chủ.
+Both tokens **can be valid and secure access tokens when designed and used properly**. The core difference lies in **how data is represented and how the recipient verifies it**. Structured tokens allow information and integrity proof to be carried directly inside the token; random reference tokens are typically just a **secret lookup key** pointing to server-side state.
 
-Trong phần **Token format** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài này giúp phân biệt JWT, opaque token, access token và refresh token; hiểu phát hành, kiểm tra issuer/claims/scope/audience, lưu trữ, thu hồi, bảo vệ trước đánh cắp hoặc phát lại trong OAuth 2.0 và OpenID Connect (OIDC).
+In the **Token format** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson helps distinguish JWT, opaque token, access token, and refresh token; and understand issuance, issuer/claims/scope/audience validation, storage, revocation, and protection against theft or replay in OAuth 2.0 and OpenID Connect (OIDC).
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **token có cấu trúc** với **token ngẫu nhiên dạng tham chiếu**; hiểu vì sao “opaque” không đồng nghĩa bắt buộc “random”.
-2. Giải thích JWT, JWS, JWE, claim, chữ ký, khóa xác minh, reference token và introspection.
-3. Xác định **access token/refresh token/ID token** theo *mục đích sử dụng* thay vì suy ra từ hình thức chuỗi.
-4. Thiết kế quy trình phát hành và kiểm tra JWT access token hoặc opaque access token tại Resource Server.
-5. Chọn cách lưu và thu hồi token; nhận diện giới hạn của JWT tự chứa, cache introspection, tính ngẫu nhiên và độ dài token.
-6. Đánh giá rủi ro token bị sửa, bị lộ, bị phát lại, bị dùng sai audience hoặc bị nhầm loại.
+1. Distinguish **structured tokens** from **random reference tokens**; understand why "opaque" does not necessarily mean "random".
+2. Explain JWT, JWS, JWE, claims, signatures, verification keys, reference tokens, and introspection.
+3. Identify **access token / refresh token / ID token** by *intended purpose* rather than inferring from string appearance.
+4. Design issuance and validation flows for a JWT access token or an opaque access token at the Resource Server.
+5. Choose how to store and revoke tokens; recognize the limitations of self-contained JWTs, introspection caching, randomness, and token length.
+6. Assess risks of token tampering, leakage, replay, audience misuse, or token type confusion.
 
-## 2. Hai trục phân loại phải tách riêng
+## 2. Two classification axes that must be kept separate
 
-Hãy đặt hai câu hỏi khác nhau:
+Ask two different questions:
 
-- **Token được biểu diễn như thế nào?** Có cấu trúc tự mô tả, có chữ ký/mã hóa, hay chỉ là chuỗi tham chiếu không thể hiểu trực tiếp?
-- **Token được dùng để làm gì?** Truy cập API, đổi lấy token mới, hay thông báo kết quả xác thực cho một OIDC Client?
+- **How is the token represented?** Does it have a self-describing structure with signature/encryption, or is it just a reference string that cannot be interpreted directly?
+- **What is the token used for?** Accessing an API, exchanging for a new token, or communicating an authentication result to an OIDC Client?
 
-| Trục | Nhóm | Ý nghĩa |
+| Axis | Category | Meaning |
 |---|---|---|
-| **Định dạng / biểu diễn** | JWT có cấu trúc | Các thành phần được định nghĩa theo chuẩn JWT/JOSE; có thể mang claims ngay trong token. |
-| **Định dạng / biểu diễn** | Opaque token | Bên cầm token **không thể hoặc không nên tự diễn giải** chuỗi theo hợp đồng giao thức; cần một cách xác minh đã được chỉ định. |
-| **Cách triển khai opaque** | Random reference token | Chuỗi ngẫu nhiên có entropy cao, dùng làm khóa tham chiếu đến bản ghi trạng thái token ở phía server. |
-| **Mục đích** | Access token | Chứng chỉ ủy quyền được client gửi đến **Resource Server** để gọi tài nguyên bảo vệ. |
-| **Mục đích** | Refresh token | Bí mật được client gửi về **Authorization Server** để xin access token mới theo grant phù hợp. |
-| **Mục đích** | ID token trong OIDC | Token xác thực được **OpenID Provider** cấp cho **OIDC Client**, không phải access token của API. |
+| **Format / representation** | Structured JWT | Components are defined according to JWT/JOSE standards; can carry claims directly inside the token. |
+| **Format / representation** | Opaque token | The token holder **cannot or should not self-interpret** the string under the protocol contract; a designated verification method is required. |
+| **Opaque implementation** | Random reference token | High-entropy random string used as a lookup key pointing to a server-side token state record. |
+| **Purpose** | Access token | Authorization credential sent by a client to a **Resource Server** to call protected resources. |
+| **Purpose** | Refresh token | Secret sent by a client back to the **Authorization Server** to request new access tokens under the appropriate grant. |
+| **Purpose** | ID token in OIDC | Authentication token issued by an **OpenID Provider** to an **OIDC Client**, not an API access token. |
 
-Các kết hợp phổ biến:
+Common combinations:
 
-- **JWT access token:** API kiểm chữ ký và claims tại chỗ bằng khóa đáng tin cậy.
-- **Opaque random access token:** API tra cứu bản ghi hoặc hỏi Authorization Server bằng token introspection.
-- **Opaque refresh token:** Client giữ một chuỗi bí mật và gửi đến token endpoint; AS kiểm trạng thái, client binding và rotation.
-- **JWT ID token:** OIDC Client kiểm issuer, audience là client của mình, chữ ký và quy tắc OIDC.
+- **JWT access token:** The API verifies the signature and claims locally using trusted keys.
+- **Opaque random access token:** The API looks up a record or queries the Authorization Server via token introspection.
+- **Opaque refresh token:** The client holds a secret string and sends it to the token endpoint; the AS checks state, client binding, and rotation.
+- **JWT ID token:** The OIDC Client checks the issuer, audience matching its own client, signature, and OIDC rules.
 
-**Không suy luận “thấy ba đoạn có dấu chấm thì chắc chắn là access token”**. Một chuỗi ba phần có thể là JWT chưa kiểm, ID token, JWT thuộc issuer khác hoặc nội dung giả mạo. Ngược lại, một access token opaque hoàn toàn có thể hợp lệ dù không giải mã thành JSON.
+**Do not infer that "seeing three dot-separated segments definitely means an access token"**. A three-part string could be an unverified JWT, an ID token, a JWT from another issuer, or forged content. Conversely, an opaque access token can be completely valid even though it cannot be decoded into JSON.
 
-### 2.1. “Opaque” không luôn có nghĩa là chuỗi ngẫu nhiên
+### 2.1. "Opaque" does not always mean a random string
 
-Một **random reference token** thường là opaque: nó chỉ có ý nghĩa khi được tra đúng kho trạng thái. Nhưng một token opaque **cũng có thể chứa cấu trúc nội bộ**, ví dụ blob mã hóa hoặc chuỗi định dạng riêng mà Resource Server không được giải nghĩa. “Opaque” mô tả **giao diện và kỳ vọng của bên nhận**, không cam kết thuật toán tạo chuỗi cụ thể.
+A **random reference token** is usually opaque: it only has meaning when looked up in the right state store. However, an opaque token **can also contain internal structure**, such as an encrypted blob or a proprietary-formatted string that the Resource Server must not interpret. "Opaque" describes **the interface and expectation of the recipient**, not a commitment to a specific string-generation algorithm.
 
-Ngay cả khi Authorization Server phát JWT access token, client **nên coi access token là opaque đối với chính client**: không phụ thuộc các claim nội bộ chưa được hợp đồng API bảo đảm. Resource Server mới là bên áp dụng hồ sơ token tương ứng.
+Even when an Authorization Server issues JWT access tokens, the client **should treat the access token as opaque to the client itself**: do not depend on internal claims not guaranteed by the API contract. The Resource Server is the party that applies the corresponding token profile.
 
-## 3. JWT: token có cấu trúc và claims
+## 3. JWT: structured tokens and claims
 
-JWT (JSON Web Token, RFC 7519) định nghĩa tập claims biểu diễn trong JSON cùng các cách bảo vệ trong hệ sinh thái JOSE. Một dạng rất phổ biến là **JWS Compact Serialization** gồm ba đoạn:
+JWT (JSON Web Token, RFC 7519) defines a set of claims represented in JSON along with protection mechanisms in the JOSE ecosystem. A very common form is **JWS Compact Serialization** consisting of three segments:
 
 ~~~text
 BASE64URL(protected_header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Ví dụ dạng hiển thị rút gọn, **không phải token hợp lệ để sử dụng thật**:
+Truncated display example, **not a valid token for real use**:
 
 ~~~text
 eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleS0yMDI2In0.
@@ -67,11 +67,11 @@ eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUuY29tIn0.
 <signature-bytes-base64url>
 ~~~
 
-Trong truyền thực tế, ba phần sẽ nằm trên **một dòng liên tục**, không chèn xuống dòng hay dấu `< >`.
+In actual transmission, the three parts appear on **one continuous line**, without inserted line breaks or `< >` markers.
 
-### 3.1. Header cho biết cách kiểm bảo vệ mật mã
+### 3.1. The header specifies how to verify cryptographic protection
 
-Ví dụ protected header:
+Example protected header:
 
 ~~~json
 {
@@ -81,15 +81,15 @@ Ví dụ protected header:
 }
 ~~~
 
-- `alg`: thuật toán chữ ký mà token khai báo. **Resource Server vẫn phải kiểm thuật toán này thuộc danh sách cho phép** theo cấu hình của issuer; không tin tùy ý header chưa kiểm.
-- `typ`: gợi ý loại token. `at+jwt` được dùng trong JWT Profile for OAuth 2.0 Access Tokens (RFC 9068), giúp giảm nhầm loại khi được validator kiểm theo hồ sơ.
-- `kid`: định danh **chọn khóa trong tập khóa đã tin cậy**; không phải bằng chứng khóa hoặc issuer tự nó đáng tin.
+- `alg`: the signature algorithm declared by the token. **The Resource Server must still check that this algorithm belongs to the allowlist** configured for the issuer; do not arbitrarily trust an unverified header.
+- `typ`: token type hint. `at+jwt` is used in the JWT Profile for OAuth 2.0 Access Tokens (RFC 9068), helping reduce type confusion when validated by the validator according to the profile.
+- `kid`: identifier to **select a key from an already trusted key set**; it is not proof that the key or issuer itself is trustworthy.
 
-Không cho token điều khiển việc tải khóa từ một URL bất kỳ trong header, ví dụ `jku`/`x5u`, rồi tin khóa đó. Việc khám phá metadata/JWKS phải **gắn với issuer đã được cấu hình** và dùng kết nối được bảo vệ.
+Do not let a token control loading keys from an arbitrary URL in the header, such as `jku`/`x5u`, and then trust that key. Metadata/JWKS discovery must be **bound to a configured issuer** and use a protected connection.
 
-### 3.2. Payload chứa claims
+### 3.2. The payload contains claims
 
-Ví dụ JWT access token được cấp cho API đơn hàng:
+Example JWT access token issued for the orders API:
 
 ~~~json
 {
@@ -105,71 +105,71 @@ Ví dụ JWT access token được cấp cho API đơn hàng:
 }
 ~~~
 
-| Claim | Vai trò | Lưu ý |
+| Claim | Role | Notes |
 |---|---|---|
-| `iss` | Issuer phát hành token | API so với danh sách issuer đáng tin. |
-| `sub` | Chủ thể token đề cập | Có thể là user **hoặc client/service**, tùy grant và profile. |
-| `aud` | Resource Server được nhận token | Phải chứa audience của **API hiện tại**. |
-| `scope` | Phạm vi ủy quyền | Không thay kiểm quyền trên từng endpoint và tài nguyên. |
-| `iat` | Thời điểm phát hành | Không phải thời điểm đăng nhập hay MFA gần nhất. |
-| `nbf` | Mốc bắt đầu có hiệu lực | Phải được kiểm nếu token dùng claim này. |
-| `exp` | Thời điểm hết hiệu lực | API từ chối sau mốc này theo đồng hồ và leeway hợp lý. |
-| `jti` | Định danh token | Dùng trong audit/revocation nếu hệ thống triển khai; **không tự chống replay**. |
-| `client_id` | Client được AS gắn với token | Không phải claim bắt buộc ở mọi hồ sơ JWT. |
+| `iss` | Issuer that issued the token | The API compares against a list of trusted issuers. |
+| `sub` | Subject the token refers to | Can be a user **or a client/service**, depending on grant and profile. |
+| `aud` | Intended Resource Server(s) for the token | Must contain the audience of the **current API**. |
+| `scope` | Authorization scope | Does not replace permission checks on individual endpoints and resources. |
+| `iat` | Issued-at timestamp | Not the time of the most recent login or MFA. |
+| `nbf` | Not-before timestamp when validity begins | Must be checked if the token uses this claim. |
+| `exp` | Expiration timestamp | The API rejects after this point according to clock and reasonable leeway. |
+| `jti` | Token identifier | Used in audit/revocation if implemented by the system; **does not prevent replay on its own**. |
+| `client_id` | Client bound to the token by the AS | Not a mandatory claim in every JWT profile. |
 
-Các claim cụ thể thay đổi theo hồ sơ token và hợp đồng AS–Resource Server. **Giải mã được JSON không chứng minh claims là thật.** Chỉ được tin claims sau khi kiểm chữ ký hoặc cơ chế bảo vệ thích hợp, issuer, audience, thời gian, loại token và chính sách.
+Specific claims vary by token profile and the AS–Resource Server contract. **Being able to decode JSON does not prove the claims are genuine.** Claims may only be trusted after verifying the signature or appropriate protection mechanism, issuer, audience, timestamps, token type, and policy.
 
-### 3.3. JWS ký và JWE mã hóa không giống nhau
+### 3.3. Signed JWS and encrypted JWE are not the same
 
-- **JWS** cung cấp bằng chứng **toàn vẹn và nguồn ký** (theo khóa, thuật toán và trust config). Payload JWT JWS Compact thường đọc được sau Base64URL decode. **Ký không đồng nghĩa mã hóa**.
-- **JWE** bảo mật nội dung được mã hóa cho bên có khóa giải mã, với cơ chế bảo vệ toàn vẹn tương ứng. Compact JWE thường có **năm** phần, không phải ba.
-- Có thể có **nested JWT** (ký rồi mã hóa hoặc cấu trúc khác). Cần thư viện và hồ sơ quy định chính xác bước giải mã, kiểm chữ ký và thứ tự xử lý.
+- **JWS** provides proof of **integrity and signing origin** (according to key, algorithm, and trust config). A JWS Compact JWT payload is usually readable after Base64URL decoding. **Signing does not mean encryption**.
+- **JWE** protects confidentiality of encrypted content for a party holding the decryption key, with a corresponding integrity protection mechanism. Compact JWE typically has **five** parts, not three.
+- **Nested JWTs** can exist (signed then encrypted, or other structures). A library and profile must specify the exact decryption, signature verification, and processing order steps.
 
-Vì vậy, không lưu mật khẩu, API key, thông tin cá nhân nhạy cảm hoặc dữ liệu nội bộ không cần thiết trong payload **JWT chỉ ký**. JWT không phải kho bí mật.
+Therefore, do not store passwords, API keys, sensitive personal information, or unnecessary internal data inside a **signed-only JWT** payload. A JWT is not a secret vault.
 
-## 4. Random reference token: chỉ là khóa tra cứu
+## 4. Random reference token: just a lookup key
 
-Một cách phát hành token opaque là:
+One way to issue an opaque token is:
 
-1. AS dùng **CSPRNG** (cryptographically secure pseudorandom number generator) sinh chuỗi có entropy đủ lớn.
-2. AS lưu **bản ghi token**: mã định danh hoặc hash token, chủ thể, client, scope, audience, expiry, trạng thái và chính sách.
-3. AS trả **giá trị token bí mật** cho client; client gửi giá trị này trong header `Authorization: Bearer ...` tới API.
-4. Resource Server **không tự diễn giải chuỗi**, mà tra cứu thông tin tại AS (ví dụ introspection) hoặc tại kho đã được ủy thác.
+1. The AS uses a **CSPRNG** (cryptographically secure pseudorandom number generator) to generate a string with sufficiently large entropy.
+2. The AS stores a **token record**: token identifier or hash, subject, client, scope, audience, expiry, status, and policy.
+3. The AS returns the **secret token value** to the client; the client sends this value in the `Authorization: Bearer ...` header to the API.
+4. The Resource Server **does not self-interpret the string**, but looks up the information at the AS (e.g., introspection) or at a delegated store.
 
-Mô hình:
+Model:
 
 ~~~mermaid
 flowchart LR
-    AS[Authorization Server] -->|Sinh token ngẫu nhiên| T[Chuỗi token bí mật]
-    AS -->|Lưu hash + metadata| DB[(Kho trạng thái token)]
-    T -->|Cấp cho| C[Client]
+    AS[Authorization Server] -->|Generate random token| T[Secret token string]
+    AS -->|Store hash + metadata| DB[(Token state store)]
+    T -->|Issue to| C[Client]
     C -->|Bearer token| API[Resource Server]
-    API -->|Introspection / lookup đáng tin| AS
-    AS -->|Đối chiếu trạng thái| DB
-    AS -->|Active + metadata tối thiểu| API
+    API -->|Trusted introspection / lookup| AS
+    AS -->|Match state| DB
+    AS -->|Active + minimal metadata| API
 ~~~
 
-Điểm quan trọng: **bản thân chuỗi không cần mang claims**. Năng lực của token đến từ bản ghi phía server và chính sách kiểm tra, không đến từ việc API phân tích các ký tự trong chuỗi.
+Key point: **the string itself does not need to carry claims**. The token's authority comes from the server-side record and validation policy, not from the API parsing characters in the string.
 
-### 4.1. Độ ngẫu nhiên và không thể đoán
+### 4.1. Randomness and unpredictability
 
-Nếu tạo token tham chiếu, yêu cầu quan trọng là **entropy** và **khả năng dự đoán**, không phải chuỗi “nhìn phức tạp”.
+When creating reference tokens, the critical requirements are **entropy** and **unpredictability**, not a string that "looks complex".
 
-- Nên dùng CSPRNG của nền tảng, không dùng `Math.random()`, `java.util.Random`, timestamp, ID tăng dần hoặc hash đơn giản của email/user ID.
-- Một lựa chọn thường dùng cho bearer reference token là **32 byte ngẫu nhiên = 256 bit entropy**, rồi mã hóa Base64URL không padding (khoảng **43 ký tự**). Ví dụ này minh họa thiết kế có biên an toàn rộng; chính sách cụ thể còn tùy nguy cơ và tiêu chuẩn hệ thống.
-- Tối thiểu 128 bit entropy thường được dùng cho nhiều bí mật sinh ngẫu nhiên; việc chọn độ dài phải xét số token phát hành, thời hạn, khả năng thử đoán và kiểm soát rate limit.
-- Base64URL, hex hay UUID **chỉ là cách biểu diễn**. Encoding không tăng entropy của dữ liệu gốc.
-- Token cần được sinh mới cho từng lần cấp. Tránh ghép `userId + timestamp + secret` rồi tin chuỗi dài là khó đoán nếu thuật toán không có bảo đảm mật mã rõ ràng.
+- Use the platform's CSPRNG; do not use `Math.random()`, `java.util.Random`, timestamps, sequential IDs, or a simple hash of an email/user ID.
+- A common choice for a bearer reference token is **32 random bytes = 256 bits of entropy**, then encoded with unpadded Base64URL (about **43 characters**). This example illustrates a design with a wide safety margin; specific policy also depends on threat model and system standards.
+- A minimum of 128 bits of entropy is often used for many randomly generated secrets; length selection must consider the number of issued tokens, lifetime, guessing feasibility, and rate-limiting controls.
+- Base64URL, hex, or UUID **are just representations**. Encoding does not increase the entropy of the underlying data.
+- A token must be freshly generated for each issuance. Avoid concatenating `userId + timestamp + secret` and assuming a long string is hard to guess without explicit cryptographic guarantees.
 
-Xác suất collision xấp xỉ theo bài toán ngày sinh nhật:
+Approximate collision probability per the birthday problem:
 
 \[
-P(\text{có collision}) \approx \frac{n(n-1)}{2^{k+1}}
+P(\text{collision}) \approx \frac{n(n-1)}{2^{k+1}}
 \]
 
-Trong đó `n` là số token sinh độc lập, `k` là số bit ngẫu nhiên đều. Với `k=256`, xác suất va chạm cực nhỏ ở quy mô phát hành thông thường; vẫn có thể thiết kế ràng buộc **unique** trong kho lưu trữ để phát hiện tình huống bất thường.
+Where `n` is the number of independently generated tokens and `k` is the number of uniformly random bits. With `k=256`, collision probability is negligible at normal issuance scale; a **unique** constraint can still be designed in the store to detect anomalies.
 
-### 4.2. Ví dụ Java sinh token tham chiếu
+### 4.2. Java example generating a reference token
 
 ~~~java
 import java.security.SecureRandom;
@@ -191,11 +191,11 @@ public final class ReferenceTokenGenerator {
 }
 ~~~
 
-Đoạn code chỉ làm nhiệm vụ **sinh chuỗi ngẫu nhiên**. Để trở thành access/refresh token dùng thật, AS còn phải quản lý metadata, cấp đúng client/đối tượng, expiry, scope, audience, trạng thái, chống lạm dụng, logging an toàn và cơ chế thu hồi. **Không in token ra log** để chứng minh sinh thành công.
+This snippet only performs **random string generation**. To become a real access/refresh token, the AS must also manage metadata, issue to the right client/principal, handle expiry, scope, audience, state, abuse prevention, safe logging, and revocation mechanisms. **Never print the token to logs** to prove generation succeeded.
 
-## 5. JWT được tin như thế nào?
+## 5. How is a JWT trusted?
 
-Với **JWT access token ký bất đối xứng**, AS giữ **private key** để ký; API dùng **public key** đáng tin cậy để kiểm. Ví dụ AS công bố public key qua JWKS, API gắn JWKS đó với issuer được cấu hình trước. Key rotation cần hỗ trợ khóa mới và giai đoạn chuyển đổi hợp lý.
+With an **asymmetrically signed JWT access token**, the AS holds the **private key** for signing; the API uses a trusted **public key** for verification. For example, the AS publishes public keys via JWKS, and the API binds that JWKS to a preconfigured issuer. Key rotation must support new keys and a reasonable transition period.
 
 ~~~mermaid
 sequenceDiagram
@@ -203,37 +203,37 @@ sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
     participant API as Resource Server
-    C->>AS: OAuth grant hợp lệ
-    AS->>AS: Quyết định audience, scope, claims, TTL
-    AS->>AS: Ký JWT bằng khóa phát hành
+    C->>AS: Valid OAuth grant
+    AS->>AS: Determine audience, scope, claims, TTL
+    AS->>AS: Sign JWT with issuing key
     AS-->>C: JWT access token
     C->>API: Authorization: Bearer JWT
-    API->>API: Chọn khóa tin cậy theo issuer/kid
-    API->>API: Kiểm chữ ký, thuật toán, typ, iss, aud, exp/nbf
-    API->>API: Kiểm scope, principal, quyền trên resource
-    API-->>C: 200 nếu đủ điều kiện; nếu không 401/403
+    API->>API: Select trusted key by issuer/kid
+    API->>API: Verify signature, algorithm, typ, iss, aud, exp/nbf
+    API->>API: Check scope, principal, resource permissions
+    API-->>C: 200 if authorized; otherwise 401/403
 ~~~
 
-Resource Server **không bắt buộc gọi AS cho từng request** khi đã có khóa và đủ thông tin để xác minh cục bộ. Nhưng API vẫn có thể cần dữ liệu trạng thái (tài khoản bị khóa, quyền vừa thu hồi, tenant membership, denylist) để ra quyết định cuối cùng.
+The Resource Server **does not necessarily have to call the AS on every request** once it has the keys and sufficient information for local verification. However, the API may still need state data (locked account, recently revoked permissions, tenant membership, denylist) to make the final decision.
 
-### 5.1. Quy trình validator đúng
+### 5.1. Proper validator workflow
 
-1. Chỉ cho phép **issuer** và bộ khóa đã cấu hình; không suy tin nguồn phát hành từ `iss` chưa xác minh.
-2. Giới hạn **algorithms**/kiểu khóa, không nhận `alg=none` tùy ý và không rơi vào lỗi nhầm HMAC với RSA/ECDSA.
-3. Kiểm chữ ký bằng thư viện uy tín; việc chọn khóa qua `kid` chỉ thực hiện trong bộ khóa hợp lệ.
-4. Kiểm `iss`, `aud`, `exp`, `nbf`, cấu trúc claim, clock skew có giới hạn, loại token/hồ sơ (`typ` nếu được yêu cầu).
-5. Kiểm `scope`, role/permission, ownership/tenant và các điều kiện nghiệp vụ **sau** validation.
-6. Thực thi chính sách thu hồi/denylist hoặc lookup bổ sung khi mức độ rủi ro cần vô hiệu hóa token trước `exp`.
+1. Only allow configured **issuers** and key sets; do not infer trust in the issuing source from an unverified `iss`.
+2. Restrict **algorithms**/key types, never accept arbitrary `alg=none`, and do not fall into HMAC vs. RSA/ECDSA key-confusion vulnerabilities.
+3. Verify the signature using a reputable library; key selection via `kid` must only happen within the valid key set.
+4. Check `iss`, `aud`, `exp`, `nbf`, claim structure, bounded clock skew, and token type/profile (`typ` if required).
+5. Check `scope`, role/permission, ownership/tenant, and business conditions **after** validation.
+6. Enforce revocation/denylist policies or supplemental lookups when risk level requires invalidating tokens before `exp`.
 
-Các phần mềm có thể hỗ trợ sẵn một số validator nhưng **không được giả định mọi validator đều bật mặc định**, đặc biệt audience và quyền trên tài nguyên.
+Software frameworks may provide built-in validators, but **never assume every validator is enabled by default**, especially audience and resource-level authorization.
 
-### 5.2. Đừng nhầm chữ ký hợp lệ với quyền hợp lệ
+### 5.2. Do not confuse a valid signature with valid authorization
 
-Một token có `aud=payments-api` không được gọi `orders-api` dù cùng issuer và chữ ký hợp lệ. Token có `scope=orders:read` không được gọi endpoint xóa đơn. Token đọc đơn thuộc tenant Anpha không được đọc đơn của Beta chỉ vì user đang đăng nhập. **Quyền API dựa trên policy của Resource Server**, không chỉ dựa vào việc claims tồn tại.
+A token with `aud=payments-api` must not call `orders-api` even with the same issuer and a valid signature. A token with `scope=orders:read` must not call an order deletion endpoint. A token reading orders belonging to tenant Alpha must not read Beta's orders just because the user is signed in. **API authorization relies on the Resource Server's policy**, not merely on the presence of claims.
 
-## 6. Opaque access token được tin như thế nào?
+## 6. How is an opaque access token trusted?
 
-Với OAuth 2.0 Token Introspection (RFC 7662), Resource Server hỏi AS để kiểm access token opaque còn hoạt động hay không và nhận metadata:
+With OAuth 2.0 Token Introspection (RFC 7662), the Resource Server asks the AS whether an opaque access token is still active and receives metadata:
 
 ~~~mermaid
 sequenceDiagram
@@ -243,15 +243,15 @@ sequenceDiagram
     participant AS as Authorization Server
     participant DB as Token Store
     C->>API: Authorization: Bearer opaque_token
-    API->>AS: POST /introspect (API tự xác thực)
-    AS->>DB: Tìm token / kiểm hash, expiry, revocation
-    DB-->>AS: Metadata/trạng thái
-    AS-->>API: active + thông tin token hợp lệ
-    API->>API: Kiểm active, audience, scope, quyền tài nguyên
-    API-->>C: Cho phép hoặc từ chối
+    API->>AS: POST /introspect (API authenticates itself)
+    AS->>DB: Find token / verify hash, expiry, revocation
+    DB-->>AS: Metadata/state
+    AS-->>API: active + valid token info
+    API->>API: Check active, audience, scope, resource permissions
+    API-->>C: Allow or deny
 ~~~
 
-Ví dụ **request introspection** (giá trị minh họa, không sử dụng token thật):
+Example **introspection request** (illustrative values, do not use real tokens):
 
 ~~~http
 POST /introspect HTTP/1.1
@@ -262,9 +262,9 @@ Authorization: Basic <resource-server-credentials>
 token=<opaque-access-token>&token_type_hint=access_token
 ~~~
 
-`token_type_hint` chỉ là *gợi ý* cho server tối ưu lookup; không thay việc AS tự kiểm token loại nào. Cách xác thực Resource Server với AS (Basic, private_key_jwt, mTLS...) phụ thuộc cấu hình triển khai. Phải dùng TLS, bảo vệ credentials và giới hạn ai được introspect token.
+`token_type_hint` is only a *hint* to help the server optimize lookup; it does not replace the AS verifying what kind of token it actually is. How the Resource Server authenticates to the AS (Basic, private_key_jwt, mTLS, etc.) depends on deployment configuration. TLS must be used, credentials protected, and who may introspect tokens restricted.
 
-Ví dụ phản hồi metadata khi active:
+Example metadata response when active:
 
 ~~~json
 {
@@ -278,66 +278,66 @@ Ví dụ phản hồi metadata khi active:
 }
 ~~~
 
-Các metadata khác `active` phụ thuộc AS và hợp đồng. Với `{"active": false}`, API **phải từ chối**; không suy đoán token “gần đúng” hay tự cấp quyền từ thông tin đã cache quá hạn. Với `active=true`, API vẫn cần kiểm audience, scope, trạng thái quyền, tenant/resource policy. Nếu metadata không đủ để ra quyết định an toàn, **fail closed** hoặc thực hiện lookup tin cậy bổ sung.
+Metadata beyond `active` depends on the AS and contract. For `{"active": false}`, the API **must reject**; do not guess an "approximately valid" token or self-grant permissions from expired cached information. For `active=true`, the API still needs to check audience, scope, permission state, and tenant/resource policy. If metadata is insufficient to make a safe decision, **fail closed** or perform an additional trusted lookup.
 
-### 6.1. Vì sao introspection chưa phải là authorization toàn phần?
+### 6.1. Why is introspection not complete authorization?
 
-Introspection trả lời token có active và metadata liên quan trong phạm vi thông tin AS cung cấp. AS thường không biết Resource Server hiện đang xử lý **đơn hàng nào, thuộc người dùng nào, tenant nào, trạng thái đã khóa chưa**. API phải thực hiện object-level authorization theo dữ liệu nghiệp vụ của chính nó.
+Introspection answers whether a token is active and returns relevant metadata within the scope of what the AS provides. The AS usually does not know **which order, belonging to which user, which tenant, or whether locked** the Resource Server is currently processing. The API must perform object-level authorization against its own business data.
 
-### 6.2. Phụ thuộc tính sẵn sàng và cache
+### 6.2. Availability dependency and caching
 
-Với introspection online, API phụ thuộc mạng và AS. Có thể cache kết quả để giảm độ trễ, nhưng **cache “active=true” làm chậm hiệu lực revocation**. Phải chọn TTL cache phù hợp với giới hạn rủi ro, expiry và yêu cầu cập nhật quyền. Khi AS không sẵn sàng và không có trạng thái cache còn hợp lệ theo chính sách, API nên **từ chối an toàn**, không chấp nhận mọi bearer token.
+With online introspection, the API depends on the network and the AS. Results can be cached to reduce latency, but **caching "active=true" delays revocation taking effect**. Choose a cache TTL aligned with risk limits, expiry, and permission-update requirements. When the AS is unavailable and there is no policy-valid cached state, the API should **fail closed**, not accept every bearer token.
 
-Một số kiến trúc dùng API Gateway làm điểm introspection tập trung, nhưng downstream chỉ nên tin kết quả/hệ thống gateway **đã được xác thực**, không tin header `X-User-Id` hoặc `X-Scope` do client bên ngoài có thể giả mạo.
+Some architectures use an API Gateway as a centralized introspection point, but downstream services should only trust results/gateway systems **that have been authenticated**, not `X-User-Id` or `X-Scope` headers that an external client could spoof.
 
-## 7. Bảng so sánh định dạng và cơ chế xác minh
+## 7. Comparison table of formats and verification mechanisms
 
-| Tiêu chí | JWT access token tự chứa (thường JWS) | Random reference access token (opaque) |
+| Criterion | Self-contained JWT access token (typically JWS) | Random reference access token (opaque) |
 |---|---|---|
-| Chuỗi trên đường truyền | Có header/payload/signature; payload có thể giải mã | Chuỗi CSPRNG không tự mô tả |
-| Metadata về subject/scope/audience | Nằm trong claims, nếu issuer đặt vào | Nằm trong kho trạng thái/metadata introspection |
-| API kiểm tính xác thực | Chữ ký + issuer/audience/thời gian/loại token | Lookup hoặc introspection từ nguồn đã tin |
-| Phụ thuộc AS mỗi request | Không nhất thiết sau khi có khóa | Thường có nếu introspect online; cache/kiến trúc khác có thể giảm |
-| Thu hồi sớm | Cần trạng thái bổ sung hoặc chờ token hết hạn | Đổi trạng thái server có thể thấy sớm, tùy cache |
-| Lộ metadata khi client thấy token | JWT ký, không mã hóa: payload đọc được | Chuỗi random thường không lộ claims |
-| Quản lý khóa / lưu trữ | Cần quản lý signing keys, JWKS, rotation | Cần CSPRNG, token store, lookup/index, quản lý secrets |
-| Quy mô nhiều API | Thuận tiện xác minh phân tán nếu key distribution tốt | Có chi phí tra cứu/trạng thái trung tâm |
-| Nguy cơ bị phát lại khi token bị đánh cắp | Có nếu là bearer token | Có nếu là bearer token |
-| Rủi ro cấu hình nổi bật | Sai `alg`/`kid`/`aud`, token substitution, stale claims | Token entropy kém, lộ store, lookup thiếu audience, cache stale |
-| Dữ liệu quyền đổi nhanh | Claim cũ có thể còn hiệu lực đến `exp` | Metadata có thể cập nhật nhanh nếu API không dùng cache cũ |
+| Wire string | Has header/payload/signature; payload can be decoded | Non-self-describing CSPRNG string |
+| Metadata on subject/scope/audience | Resides in claims, if placed there by the issuer | Resides in state store / introspection metadata |
+| API authenticity verification | Signature + issuer/audience/timestamps/token type | Lookup or introspection from a trusted source |
+| Per-request AS dependency | Not strictly required once keys are obtained | Typically yes if introspected online; caching/other architectures can reduce |
+| Early revocation | Requires additional state or waiting for token expiry | Server-side state changes can be visible early, depending on cache |
+| Metadata exposure when client sees token | Signed, unencrypted JWT: payload is readable | Random string typically does not expose claims |
+| Key / storage management | Requires managing signing keys, JWKS, rotation | Requires CSPRNG, token store, lookup/index, secret management |
+| Multi-API scale | Convenient distributed verification if key distribution is solid | Incurs central lookup/state cost |
+| Replay risk if token stolen | Yes if used as a bearer token | Yes if used as a bearer token |
+| Prominent configuration risks | Wrong `alg`/`kid`/`aud`, token substitution, stale claims | Poor token entropy, store leak, lookup missing audience, stale cache |
+| Rapidly changing permission data | Old claims may remain valid until `exp` | Metadata can update quickly if the API does not use stale cache |
 
-Không có định dạng “tự động an toàn tuyệt đối”. **JWT đã ký vẫn có thể bị đánh cắp**; random opaque token cũng có thể bị đoán nếu entropy kém hoặc bị lộ trong log. Khả năng tự xác minh, cách thu hồi, yêu cầu bảo mật metadata và chi phí vận hành là các trade-off kiến trúc thực tế.
+No format is "automatically completely secure". **Signed JWTs can still be stolen**; random opaque tokens can also be guessed if entropy is poor or leaked in logs. Self-verification capability, revocation behavior, metadata confidentiality requirements, and operational costs are real architectural trade-offs.
 
-### 7.1. “Stateless JWT” chỉ đúng ở mức độ nào?
+### 7.1. To what extent is "Stateless JWT" true?
 
-JWT chứa claims cho phép kiểm tại chỗ, nhưng việc **quyết định quyền thực tế** vẫn có thể cần database/policy service. Nếu cần revocation tức thời, session state hoặc kiểm membership hiện hành, hệ thống JWT cũng phải có thành phần state bổ sung. “JWT = hoàn toàn stateless” là đơn giản hóa dễ gây sai thiết kế.
+JWTs carry claims allowing local verification, but **actual authorization decisions** may still require a database or policy service. If immediate revocation, session state, or current membership checks are needed, a JWT system must also include an additional state component. "JWT = completely stateless" is an oversimplification that easily leads to flawed designs.
 
-### 7.2. “Opaque” có bắt buộc introspection không?
+### 7.2. Does "Opaque" mandate introspection?
 
-Không. Introspection chuẩn OAuth là một cách phổ biến. Nếu Resource Server và AS cùng chia sẻ token store đáng tin, API có thể tra cứu trực tiếp theo hợp đồng nội bộ. Opaque cũng có thể được xử lý bởi gateway chuyên trách. Điểm bắt buộc là **có nguồn xác minh đáng tin và policy rõ**, không phải nhất định có một endpoint mạng cụ thể.
+No. Standard OAuth introspection is one common approach. If the Resource Server and AS share a trusted token store, the API can look up records directly under an internal contract. Opaque tokens can also be handled by a dedicated gateway. What is mandatory is **a trusted verification source and clear policy**, not necessarily a specific network endpoint.
 
-## 8. Vòng đời phát hành và lưu trữ token
+## 8. Token issuance and storage lifecycle
 
-### 8.1. Với JWT access token
+### 8.1. With JWT access tokens
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. AS kiểm client/grant, danh tính/ủy quyền, audience và scope.
-2. AS chọn claims tối thiểu, TTL ngắn và key/algorithm đúng chính sách.
-3. AS ký token (hoặc áp dụng profile bảo vệ phù hợp), trả qua kênh TLS.
-4. Client lưu token theo mức rủi ro môi trường (browser, mobile, server) và gửi bearer token đến API.
-5. API xác minh JWT, kiểm quyền và xử lý request; có thể dựa vào `exp` và trạng thái bổ sung.
-6. AS xoay vòng khóa bằng JWKS/metadata đáng tin; API cập nhật keys đúng cách.
+1. The AS validates client/grant, identity/authorization, audience, and scope.
+2. The AS selects minimal claims, short TTL, and policy-compliant key/algorithm.
+3. The AS signs the token (or applies the appropriate protection profile) and returns it over a TLS channel.
+4. The client stores the token according to environment risk (browser, mobile, server) and sends the bearer token to the API.
+5. The API verifies the JWT, checks permissions, and processes the request; may rely on `exp` and supplemental state.
+6. The AS rotates keys using trusted JWKS/metadata; the API updates keys properly.
 
-**Không đưa private signing key tới Resource Server** nếu dùng chữ ký bất đối xứng: API chỉ cần public key xác minh. Với HMAC, tất cả bên giữ shared secret đều có khả năng tạo chữ ký hợp lệ, làm ranh giới phát hành/xác minh khó tách hơn.
+**Do not distribute the private signing key to Resource Servers** when using asymmetric signatures: the API only needs the public key for verification. With HMAC, every party holding the shared secret can forge valid signatures, making the issuance/verification boundary harder to separate.
 
-### 8.2. Với random reference token
+### 8.2. With random reference tokens
 
-AS có thể lưu dữ liệu như sau:
+The AS may store data as follows:
 
 ~~~text
 token_records
-  token_lookup_hash    # HMAC-SHA-256 hoặc SHA-256 theo thiết kế an toàn
+  token_lookup_hash    # HMAC-SHA-256 or SHA-256 per secure design
   token_type           # access / refresh
   subject_id
   client_id
@@ -347,14 +347,14 @@ token_records
   expires_at
   revoked_at
   status
-  token_family_id      # nếu refresh rotation cần theo dõi family
+  token_family_id      # if refresh rotation needs to track families
 ~~~
 
-**Không nhất thiết lưu nguyên token dạng rõ**. Với chuỗi ngẫu nhiên đủ entropy, có thể lưu **hash** hoặc **HMAC** làm khóa tra cứu. Khi client trình token, server tính cùng giá trị và so với index/bản ghi. HMAC với khóa bí mật độc lập có thể tăng phòng vệ khi kho dữ liệu bị lộ. Khóa HMAC phải được quản lý/bảo vệ/rotation đúng cách.
+**It is not necessary to store the raw token in plaintext**. For a random string with sufficient entropy, a **hash** or **HMAC** can be stored as a lookup key. When the client presents the token, the server computes the same value and matches it against the index/record. HMAC with an independent secret key adds defense-in-depth if the data store is compromised. The HMAC key must be properly managed, protected, and rotated.
 
-Khác mật khẩu do người dùng tự đặt, random token 256 bit có entropy cao; dùng hash mật mã nhanh có thể phù hợp để tra cứu. Không áp dụng máy móc “mọi bí mật phải bcrypt/Argon2” mà bỏ qua yêu cầu lookup hiệu quả và mô hình đe dọa. Ngược lại, nếu “token” được tạo từ ID ngắn, timestamp hoặc dữ liệu dễ đoán, **hash không sửa được vấn đề entropy gốc**.
+Unlike user-chosen passwords, a 256-bit random token has high entropy; using a fast cryptographic hash can be appropriate for lookup. Do not mechanically apply "every secret must use bcrypt/Argon2" while ignoring efficient lookup requirements and the threat model. Conversely, if a "token" is built from a short ID, timestamp, or predictable data, **hashing cannot fix the underlying entropy problem**.
 
-Ví dụ pseudocode mô hình store:
+Pseudocode example of the store model:
 
 ~~~text
 function issueOpaqueAccessToken(principal, client, audience, scopes, ttl):
@@ -382,135 +382,135 @@ function introspectPresentedToken(raw):
     return authorizedMetadataForCallingResourceServer(record)
 ~~~
 
-Đây là pseudocode; triển khai thật cần transaction/unique constraints, chống race, kiểm quyền endpoint introspection, lưu secret key an toàn, cân nhắc so sánh nhạy timing, rate limit, monitoring và quản lý lỗi. Không trả metadata vượt quyền cho Resource Server không được phép introspect token đó.
+This is pseudocode; real implementations need transactions/unique constraints, race condition protection, introspection endpoint authorization, secure secret key storage, timing-sensitive comparison considerations, rate limiting, monitoring, and error handling. Do not return excessive metadata to a Resource Server not authorized to introspect that token.
 
-### 8.3. Lưu token phía client
+### 8.3. Client-side token storage
 
-- **Backend/confidential client:** giữ token trong kho secret/session có kiểm soát truy cập, tránh log, backup không bảo vệ và telemetry.
-- **Browser application:** cân nhắc mô hình backend-for-frontend (BFF) hoặc session cookie `HttpOnly`/`Secure`/`SameSite` phù hợp để giảm tiếp xúc token với JavaScript; vẫn cần xử lý CSRF và XSS theo mô hình.
-- **Mobile/native client:** dùng cơ chế lưu secret an toàn của nền tảng khi có, hạn chế token xuất hiện ở log hoặc deep link.
-- **Authorization header qua TLS:** ưu tiên `Authorization: Bearer <token>`, không đặt bearer token vào URL/query string vì dễ lọt vào browser history, access log hoặc referrer.
+- **Backend/confidential client:** keep tokens in an access-controlled secret/session store, avoiding logs, unprotected backups, and telemetry.
+- **Browser application:** consider a backend-for-frontend (BFF) pattern or `HttpOnly`/`Secure`/`SameSite` session cookies as appropriate to reduce token exposure to JavaScript; CSRF and XSS still need to be addressed per the threat model.
+- **Mobile/native client:** use the platform's secure secret storage when available, limiting token appearances in logs or deep links.
+- **Authorization header over TLS:** prefer `Authorization: Bearer <token>`; do not place bearer tokens in URLs/query strings because they easily leak into browser history, access logs, or referrers.
 
-Không có cơ chế lưu nào bảo vệ tuyệt đối trước thiết bị/ứng dụng đã bị chiếm quyền; TTL, scope, phát hiện bất thường và revocation vẫn cần thiết.
+No storage mechanism provides absolute protection on an already compromised device or application; TTL, scope, anomaly detection, and revocation remain necessary.
 
-## 9. Token format không quyết định access hay refresh
+## 9. Token format does not determine access vs. refresh
 
-Một AS có thể phát hành:
+An AS may issue:
 
-| Token | Định dạng khả thi | Nơi sử dụng |
+| Token | Possible formats | Where used |
 |---|---|---|
-| Access token cho API | JWT hoặc opaque reference | Client gửi đến **Resource Server** |
-| Refresh token | Thường là chuỗi opaque bí mật; có thể thiết kế khác theo profile | Client gửi đến **token endpoint của AS** |
-| ID token trong OIDC | JWT theo profile OIDC | **OIDC Client** xác minh để xử lý kết quả xác thực |
+| Access token for API | JWT or opaque reference | Client sends to **Resource Server** |
+| Refresh token | Usually an opaque secret string; may be designed differently per profile | Client sends to **AS token endpoint** |
+| ID token in OIDC | JWT per OIDC profile | **OIDC Client** verifies to process authentication result |
 
-**Refresh token không nên được Resource Server chấp nhận** dù có vẻ có cấu trúc như JWT. Chữ ký hợp lệ từ cùng AS cũng không biến ID token thành access token. Cần kiểm audience, token purpose/profile và chính sách của đúng bên nhận.
+**A refresh token must not be accepted by a Resource Server** even if it appears structured like a JWT. A valid signature from the same AS does not turn an ID token into an access token either. Audience, token purpose/profile, and recipient-specific policies must be enforced.
 
-### 9.1. Refresh token rotation và reuse detection
+### 9.1. Refresh token rotation and reuse detection
 
-Refresh token thường có tuổi thọ dài hơn access token và phải được bảo vệ nghiêm ngặt. Khi dùng **refresh token rotation**, AS có thể:
+Refresh tokens typically have a longer lifetime than access tokens and must be strictly protected. When using **refresh token rotation**, the AS can:
 
-1. Nhận refresh token đang active và kiểm client binding/phiên/grant.
-2. Vô hiệu hóa token cũ và phát refresh token mới cùng access token mới.
-3. Ghi quan hệ token family hoặc grant để phát hiện việc token cũ bị dùng lại.
-4. Khi phát hiện reuse đáng ngờ, áp dụng chính sách thu hồi family/phiên, yêu cầu đăng nhập lại hoặc điều tra.
+1. Receive an active refresh token and check client binding/session/grant.
+2. Invalidate the old token and issue a new refresh token along with a new access token.
+3. Record the token family or grant relationship to detect reuse of old tokens.
+4. When suspicious reuse is detected, apply policy to revoke the family/session, require re-authentication, or investigate.
 
-**Phát access token mới sau refresh không đồng nghĩa người dùng vừa xác thực lại bằng MFA**. Nếu API cần độ mới xác thực, phải dựa trên bằng chứng như `auth_time` theo hợp đồng assurance, không dùng `iat` access token thay thế.
+**Issuing a new access token after refresh does not mean the user just re-authenticated with MFA**. If an API requires authentication recency, it must rely on evidence such as `auth_time` under an assurance contract, not use the access token's `iat` as a substitute.
 
-## 10. Thu hồi token và hành vi sau đăng xuất
+## 10. Token revocation and post-logout behavior
 
-### 10.1. JWT tự xác minh
+### 10.1. Self-verifying JWT
 
-Khi Resource Server chỉ kiểm chữ ký và `exp`, JWT đã phát hành có thể còn được chấp nhận đến hết hạn dù người dùng vừa logout, tài khoản bị khóa hoặc role đã bị hạ. Để vô hiệu hóa sớm có thể:
+When a Resource Server only checks the signature and `exp`, an issued JWT can remain accepted until expiration even if the user just logged out, the account was locked, or roles were downgraded. To invalidate early, you can:
 
-- Dùng TTL access token ngắn.
-- Tra trạng thái phiên/grant/principal, token version hoặc denylist theo `jti`/hash phù hợp.
-- Dùng revocation/introspection hoặc cơ chế trạng thái bổ sung cho tài nguyên nhạy cảm.
-- Thu hồi refresh token để ngăn cấp access token mới; lưu ý **không tự thu hồi** mọi access JWT cũ.
+- Use short access token TTLs.
+- Check session/grant/principal state, token version, or an appropriate `jti`/hash denylist.
+- Use revocation/introspection or supplemental state mechanisms for sensitive resources.
+- Revoke the refresh token to prevent issuing new access tokens; note that this **does not automatically revoke** all previously issued access JWTs.
 
 ### 10.2. Opaque reference token
 
-AS có thể đặt `revoked_at` hoặc `status=revoked` trong kho lưu. Nếu API introspect online và AS kiểm trạng thái đó, token sẽ bị trả `active=false`. Tuy nhiên, **cache tại API/gateway có thể trì hoãn hiệu lực**; phải xác định mức trễ chấp nhận được.
+The AS can set `revoked_at` or `status=revoked` in its store. If the API introspects online and the AS checks that state, the token will return `active=false`. However, **caching at the API/gateway can delay enforcement**; acceptable delay bounds must be defined.
 
-### 10.3. Không đồng nhất “logout” và “revocation everywhere”
+### 10.3. Do not equate "logout" with "revocation everywhere"
 
-Logout ở client, logout tại OP, thu hồi refresh token và vô hiệu hóa access token là các hành động có cơ chế, phạm vi và độ trễ khác nhau. Tài liệu thiết kế nên nói rõ token nào bị ảnh hưởng, ở đâu, khi nào và cách kiểm thử.
+Client logout, OP logout, refresh token revocation, and access token invalidation are actions with different mechanisms, scopes, and latencies. Design documentation should explicitly state which tokens are affected, where, when, and how it is tested.
 
-## 11. Phát lại: token nào dễ bị lợi dụng?
+## 11. Replay: which token is vulnerable to abuse?
 
-Nếu cả JWT và opaque token được dùng dưới dạng **bearer token**, bên nào có bản sao token còn hiệu lực có thể gửi lại token đến API theo khả năng/quyền của nó. Xác minh chữ ký JWT hoặc introspection opaque **không tự chứng minh người gửi request là chủ thể hợp pháp ban đầu**.
+If both JWT and opaque tokens are used as **bearer tokens**, any party holding a valid copy of the token can replay it to the API within its capabilities/permissions. Verifying a JWT signature or introspecting an opaque token **does not by itself prove the request sender is the original legitimate subject**.
 
-Một số biện pháp bổ trợ:
+Mitigations include:
 
-1. Bảo vệ TLS, không lộ token vào URL, log, analytics, crash report hoặc thông báo lỗi.
-2. Access token sống ngắn; giới hạn audience/scope/tenant, giới hạn quyền trên tài nguyên.
-3. Refresh token rotation và kiểm reuse; bảo vệ client và secret storage.
-4. Dùng **DPoP** hoặc **mTLS sender-constrained token** khi kiến trúc hỗ trợ. API phải kiểm binding giữa token và khóa/chứng chỉ, bằng chứng sở hữu khóa và các điều kiện chống replay theo giao thức.
-5. Với giao dịch nhạy cảm, dùng step-up authentication, transaction authorization, idempotency và risk checks phù hợp.
+1. Protect TLS, avoid leaking tokens into URLs, logs, analytics, crash reports, or error messages.
+2. Short-lived access tokens; constrain audience/scope/tenant and limit permissions on resources.
+3. Refresh token rotation and reuse detection; protect clients and secret storage.
+4. Use **DPoP** or **mTLS sender-constrained tokens** when supported by the architecture. The API must verify binding between the token and key/certificate, proof of key possession, and protocol anti-replay conditions.
+5. For sensitive transactions, use step-up authentication, transaction authorization, idempotency, and appropriate risk checks.
 
-**`jti` chỉ là một ID; nó không tự chống replay.** Nếu muốn xử lý replay theo `jti`, hệ thống phải duy trì trạng thái và quy tắc chấp nhận cụ thể. Tương tự, random token có 256 bit entropy vẫn bị phát lại được **nếu đã bị đánh cắp**.
+**`jti` is only an ID; it does not prevent replay on its own.** To handle replay via `jti`, the system must maintain state and specific acceptance rules. Similarly, a random token with 256 bits of entropy can still be replayed **once stolen**.
 
-## 12. Rủi ro bảo mật riêng từng định dạng
+## 12. Format-specific security risks
 
 ### 12.1. JWT
 
-| Lỗi | Vì sao nguy hiểm? | Cách phòng vệ |
+| Mistake | Why is it dangerous? | Defense |
 |---|---|---|
-| Chỉ decode Base64URL rồi tin payload | Người tấn công tự đặt `sub`/`scope`/`aud` | Xác minh chữ ký/kiểu token trước khi dùng claims |
-| Bỏ `iss` hoặc `aud` | Token issuer khác hoặc API khác bị nhận sai | Cấu hình nguồn phát hành và audience chính xác |
-| Cho header quyết định khóa tùy ý | Kẻ tấn công đưa `jku` tới JWKS của họ | Chỉ nhận khóa từ issuer/config đáng tin |
-| Nhận tùy ý `alg` | Dễ gặp lỗ hổng algorithm confusion/`none` | Whitelist thuật toán và kiểu khóa |
-| Lẫn ID token/access token | Token đúng chữ ký nhưng sai mục đích | Kiểm token profile/`typ`/audience/claims theo hợp đồng |
-| JWT chứa thông tin bí mật | Payload của JWS đọc được | Không chứa thông tin nhạy cảm trừ khi có cơ chế mã hóa phù hợp |
-| Claim quyền cũ | Membership/role thay đổi mà token còn hiệu lực | TTL ngắn, lookup trạng thái hoặc cơ chế revoke |
+| Only Base64URL-decoding and trusting payload | Attacker sets `sub`/`scope`/`aud` arbitrarily | Verify signature/token type before using claims |
+| Skipping `iss` or `aud` | Tokens from other issuers or for other APIs are wrongly accepted | Configure exact issuing source and audience |
+| Letting header determine arbitrary keys | Attacker points `jku` to their own JWKS | Only accept keys from trusted issuer/config |
+| Accepting arbitrary `alg` | Vulnerable to algorithm confusion/`none` attacks | Whitelist algorithms and key types |
+| Confusing ID token and access token | Valid signature but wrong token purpose | Verify token profile/`typ`/audience/claims per contract |
+| JWT contains secret information | JWS payload is readable | Do not include sensitive data unless appropriate encryption is used |
+| Stale permission claims | Membership/role changes while token remains valid | Short TTL, state lookup, or revocation mechanism |
 
 ### 12.2. Opaque reference token
 
-| Lỗi | Vì sao nguy hiểm? | Cách phòng vệ |
+| Mistake | Why is it dangerous? | Defense |
 |---|---|---|
-| Sinh từ timestamp/ID tăng dần | Token đoán được | Dùng CSPRNG và entropy phù hợp |
-| Lưu nguyên token trong DB/log | Lộ DB hoặc log có thể dùng token trực tiếp | Lưu hash/HMAC khi phù hợp, redact log |
-| Tra hash nhưng không kiểm expiry/revocation | Token hết hạn vẫn active | Kiểm toàn bộ vòng đời và trạng thái |
-| Introspection trả quá nhiều metadata | Bên không đủ quyền lấy thông tin chủ thể | Xác thực Resource Server, kiểm quyền response |
-| Chỉ kiểm `active=true` | Nhận token sai audience/scope | Kiểm token purpose, audience, scope, resource policy |
-| Cache active quá lâu | Thu hồi không có hiệu lực đúng kỳ vọng | TTL, invalidate cache, fail closed khi không đủ căn cứ |
-| Token store phụ thuộc mạng không sẵn sàng | API từ chối/đình trệ hoặc fail open | Thiết kế độ sẵn sàng, timeout, cache an toàn, fail closed |
+| Generated from timestamp/sequential ID | Predictable tokens | Use CSPRNG and adequate entropy |
+| Storing raw tokens in DB/logs | DB or log leak allows direct token reuse | Store hash/HMAC where appropriate, redact logs |
+| Looking up hash without checking expiry/revocation | Expired tokens stay active | Check full lifecycle and status |
+| Introspection returning excessive metadata | Underprivileged callers obtain subject details | Authenticate Resource Server, authorize response fields |
+| Checking only `active=true` | Accepts tokens with wrong audience/scope | Check token purpose, audience, scope, resource policy |
+| Caching `active` for too long | Revocation does not take effect as expected | TTL, cache invalidation, fail closed when uncertain |
+| Network-dependent token store unavailable | API hangs/denies or fails open | Design high availability, timeouts, safe caching, fail closed |
 
-### 12.3. Sai lầm áp dụng cho cả hai
+### 12.3. Mistakes applicable to both
 
-- Nhận access token đúng định dạng nhưng không kiểm quyền đối tượng (**BOLA/IDOR**) hoặc tenant.
-- Nhận refresh token/ID token làm access token.
-- Giả định “token ký hợp lệ” đồng nghĩa “được phép mọi thao tác”.
-- Không phân biệt client credentials principal và end user.
-- Đặt access token vào cookie hoặc header rồi bỏ CSRF/XSS protection theo mô hình thực tế.
-- Truyền token giữa API mà không kiểm **audience** của từng Resource Server.
-- Không phân biệt token bị sửa với token bị sao chép: mật mã bảo vệ toàn vẹn nhưng bearer token sao chép vẫn có thể được dùng.
+- Accepting a well-formed access token without checking object-level authorization (**BOLA/IDOR**) or tenant boundaries.
+- Accepting a refresh token or ID token as an access token.
+- Assuming "validly signed token" means "authorized for every operation".
+- Failing to distinguish a client credentials principal from an end user.
+- Placing an access token in a cookie or header while omitting CSRF/XSS protections suited to the actual model.
+- Forwarding tokens across APIs without verifying each Resource Server's **audience**.
+- Failing to distinguish a tampered token from a copied token: cryptography protects integrity, but a copied bearer token can still be used.
 
-## 13. Lựa chọn kiến trúc theo nhu cầu
+## 13. Choosing an architecture based on requirements
 
-Giả sử hệ thống có 25 microservices, yêu cầu độ trễ thấp, nhưng một số API tài chính cần thu hồi nhanh.
+Suppose a system has 25 microservices requiring low latency, yet some financial APIs need rapid revocation.
 
-| Nhu cầu | Cách cân nhắc | Rủi ro cần xử lý |
+| Requirement | Considerations | Risks to manage |
 |---|---|---|
-| Nhiều API kiểm độc lập, AS không cần online mỗi request | JWT access token ký bất đối xứng, TTL ngắn, JWKS rotation | Validator phải đồng nhất; claims/permission có thể stale |
-| Thu hồi sớm và quản lý phiên tập trung | Opaque reference + introspection hoặc stateful validation | Độ trễ, tải và tính sẵn sàng AS; cache active |
-| Quyền thay đổi nhiều theo tenant/tài nguyên | Có thể dùng **bất kỳ định dạng**, nhưng API/PDP vẫn kiểm membership/resource hiện hành | Không nhét role cũ vào token rồi coi là nguồn chân lý vĩnh viễn |
-| Không muốn lộ claims ra client | Opaque random; hoặc cơ chế mã hóa phù hợp nếu cần token có cấu trúc | Bảo vệ kho token, mã hóa và key management |
-| Yêu cầu giảm phát lại khi token bị sao chép | Sender-constrained token DPoP/mTLS trên format được hỗ trợ | Kiểm possession/binding thực tế, không chỉ thêm claim |
-| Ứng dụng nhỏ, một API và AS cùng miền tin cậy | Random reference + lookup nội bộ có thể đơn giản | Quản lý store, expiry, revocation và lookup an toàn |
-| Mỗi request phải kiểm trạng thái tài khoản | Tra lookup/introspection hoặc dùng JWT kết hợp state check | Không coi JWT tự chứa là đầy đủ mọi dữ kiện authorization |
+| Many APIs verifying independently, AS not needed online per request | Asymmetrically signed JWT access token, short TTL, JWKS rotation | Validators must be consistent; claims/permissions can be stale |
+| Early revocation and centralized session management | Opaque reference + introspection or stateful validation | Latency, load, and AS availability; `active` caching |
+| Permissions change frequently per tenant/resource | Can use **any format**, but API/PDP still checks current membership/resource | Do not embed stale roles in tokens and treat them as permanent truth |
+| Avoid exposing claims to clients | Opaque random; or appropriate encryption if structured tokens are needed | Protect token store, encryption, and key management |
+| Need to reduce replay if token is copied | Sender-constrained DPoP/mTLS on supported formats | Verify actual possession/binding, not just adding a claim |
+| Small app, one API and AS in the same trust domain | Random reference + internal lookup can be simple | Secure store management, expiry, revocation, and lookup |
+| Every request must verify account status | Lookup/introspection or JWT combined with state check | Do not treat self-contained JWTs as sufficient for all authorization facts |
 
-Một hệ thống có thể **kết hợp**: JWT access token TTL ngắn cho API có mức rủi ro vừa phải; opaque access token/online authorization cho thao tác cần thu hồi nhanh; refresh token bảo vệ riêng. Kiến trúc không nhất thiết chọn một định dạng cho toàn bộ loại token.
+A system can **combine approaches**: short-TTL JWT access tokens for moderate-risk APIs; opaque access tokens/online authorization for operations requiring rapid revocation; separately protected refresh tokens. An architecture does not have to choose a single format for every token type.
 
-## 14. Ví dụ thiết kế API bán hàng
+## 14. Retail API design example
 
-Giả sử:
+Suppose:
 
 - Authorization Server: `https://login.example.com`.
 - Resource Server: `orders-api`.
 - Client: `shop-web`.
-- Endpoint `GET /orders/42` cần scope `orders:read` và quyền với đơn 42.
+- Endpoint `GET /orders/42` requires scope `orders:read` and permission on order 42.
 
-### 14.1. Khi chọn JWT access token
+### 14.1. When choosing JWT access tokens
 
 ~~~text
 bearer = request.Authorization
@@ -530,7 +530,7 @@ if not orderPolicy.canRead(claims.subject, orderId=42):
 return 200
 ~~~
 
-### 14.2. Khi chọn opaque reference access token
+### 14.2. When choosing opaque reference access tokens
 
 ~~~text
 bearer = request.Authorization
@@ -548,86 +548,86 @@ if not orderPolicy.canRead(metadata.subject, orderId=42):
 return 200
 ~~~
 
-Pseudocode chỉ minh họa **các điểm quyết định**, không phải triển khai xác minh mật mã hoặc tích hợp framework đầy đủ. Với cả hai, Resource Server phải có chính sách tránh rò trạng thái tài nguyên ngoài quyền và cơ chế lỗi nhất quán.
+Pseudocode illustrates only **decision points**, not full cryptographic verification or framework integration. For both, the Resource Server must enforce policies against leaking out-of-bounds resource state and ensure consistent error handling.
 
-### 14.3. Với Spring Security
+### 14.3. With Spring Security
 
-Spring Security OAuth2 Resource Server hỗ trợ lựa chọn **JWT decoder** hoặc **opaque token introspection**. Với JWT, cấu hình issuer/JWKS không đồng nghĩa audience luôn được kiểm đúng yêu cầu ứng dụng: cần kiểm validator/config thực tế. Với opaque token, cấu hình introspection endpoint và Resource Server credentials, sau đó ánh xạ metadata thành principal/authority một cách đáng tin cậy.
+Spring Security OAuth2 Resource Server supports choosing either a **JWT decoder** or **opaque token introspection**. With JWT, configuring issuer/JWKS does not mean audience is always checked per application requirements: verify actual validator/configuration behavior. With opaque tokens, configure the introspection endpoint and Resource Server credentials, then reliably map metadata to principal/authorities.
 
-Dù dùng cấu hình nào, annotation scope như `hasAuthority('SCOPE_orders:read')` vẫn **chưa đủ** để bảo đảm người dùng được xem đơn 42. Kiểm ownership và tenant tại service/repository.
+Regardless of configuration, a scope annotation like `hasAuthority('SCOPE_orders:read')` is still **insufficient** to guarantee a user may view order 42. Check ownership and tenant at the service/repository layer.
 
-## 15. Bài thực hành
+## 15. Hands-on exercises
 
-### Bài 1 — Phân loại token
+### Exercise 1 — Classify tokens
 
-| Token mô tả | Định dạng/mục đích | Bên kiểm tra phù hợp |
+| Token description | Format/purpose | Appropriate verifier |
 |---|---|---|
-| `header.payload.signature`, `aud=orders-api`, dùng gọi GET /orders | JWT access token *nếu* đã được xác minh đúng | Orders Resource Server |
-| Chuỗi ngẫu nhiên 256 bit, gửi đến GET /orders | Opaque reference access token *nếu* được AS cấp cho API | Orders Resource Server thông qua lookup/introspection |
-| Chuỗi ngẫu nhiên, dùng xin access token mới | Opaque refresh token | Authorization Server/token endpoint |
-| JWT có `aud=shop-web` và claims xác thực OIDC | ID token | OIDC Client `shop-web` |
-| JWT có cấu trúc rõ nhưng từ issuer lạ | Chưa đáng tin | API từ chối nếu issuer không được cấu hình |
+| `header.payload.signature`, `aud=orders-api`, used to call GET /orders | JWT access token *if* properly verified | Orders Resource Server |
+| 256-bit random string, sent to GET /orders | Opaque reference access token *if* issued by AS for the API | Orders Resource Server via lookup/introspection |
+| Random string, used to request a new access token | Opaque refresh token | Authorization Server / token endpoint |
+| JWT with `aud=shop-web` and OIDC authentication claims | ID token | OIDC Client `shop-web` |
+| Well-structured JWT from an unknown issuer | Untrusted | API rejects if issuer is not configured |
 
-Chú ý: không xác định loại token **chỉ bằng hình dạng chuỗi**. Phải biết mục đích phát hành và trust contract.
+Note: do not determine token type **solely from string shape**. You must know the issuance purpose and trust contract.
 
-### Bài 2 — Chọn cách xác minh
+### Exercise 2 — Choose verification approach
 
-Dự án có hai hệ thống:
+A project has two systems:
 
-1. **API A** đọc báo cáo hàng nghìn request mỗi giây, cho phép quyền thay đổi có độ trễ nhỏ theo TTL access token. Đề xuất: JWT ngắn hạn, chữ ký bất đối xứng, audience và scope rõ, kiểm resource policy; thêm trạng thái nếu có yêu cầu đặc biệt.
-2. **API B** thực hiện thay đổi thông tin ngân hàng, yêu cầu thu hồi quyền gần như ngay lập tức. Đề xuất: opaque + introspection/lookup trạng thái hoặc JWT + online state check, TTL/cache theo rủi ro, thêm step-up/transaction authorization khi cần.
+1. **API A** reads reports at thousands of requests per second, tolerating slight permission-change latency up to the access token TTL. Recommendation: short-lived JWT, asymmetric signature, explicit audience and scope, resource policy check; add state checks if special requirements arise.
+2. **API B** modifies banking details, requiring near-immediate permission revocation. Recommendation: opaque + introspection/state lookup or JWT + online state check, risk-appropriate TTL/cache, plus step-up/transaction authorization when needed.
 
-Không được kết luận “A buộc phải JWT, B buộc phải opaque”. Đây là các hướng chọn **theo yêu cầu vận hành**.
+Never conclude "A must use JWT, B must use opaque". These are choices **driven by operational requirements**.
 
-### Bài 3 — Sửa thiết kế nguy hiểm
+### Exercise 3 — Fix dangerous designs
 
-Một nhóm đề xuất sinh token như sau:
+One team proposes generating tokens as follows:
 
 ~~~text
 token = base64(userId + ":" + timestamp)
 database[token] = scope + expiry
 ~~~
 
-**Vấn đề:** nội dung token đoán được; Base64 không tạo entropy, kẻ tấn công có thể suy hoặc brute-force. Sửa thành `base64url(CSPRNG(32 bytes))`, lưu hash/HMAC làm khóa lookup, gắn metadata/expiry/client/audience, kiểm quyền và rate limit.
+**Issue:** token content is predictable; Base64 adds no entropy, and attackers can infer or brute-force it. Fix by using `base64url(CSPRNG(32 bytes))`, storing a hash/HMAC as the lookup key, binding metadata/expiry/client/audience, enforcing authorization, and adding rate limits.
 
-Một nhóm khác cho API nhận mọi JWT mà thư viện decode được và dùng `scope` luôn. **Vấn đề:** decode không phải verify; phải ràng buộc issuer, thuật toán/khóa, chữ ký, audience, thời gian, token profile và sau đó kiểm quyền.
+Another team lets the API accept any JWT the library can decode and immediately uses `scope`. **Issue:** decode is not verify; must enforce issuer, algorithm/key, signature, audience, timestamps, token profile, and then check authorization.
 
-### Bài 4 — Ma trận kiểm thử âm tính
+### Exercise 4 — Negative test matrix
 
-- JWT sai chữ ký, sai issuer, sai audience, hết hạn, `nbf` tương lai, `alg` không cho phép, `kid` lạ hoặc URL khóa giả.
-- JWT ID token đưa vào access-token endpoint: từ chối.
-- JWT đúng scope nhưng không có quyền trên đơn thuộc user/tenant khác: từ chối.
-- Opaque token được sinh bằng RNG kém: kiểm thử/đánh giá chất lượng sinh, không dùng đoán được.
-- Opaque token đã revoke/expired: introspection trả inactive và API từ chối.
-- Opaque token active nhưng scope/audience không khớp API: từ chối.
-- Introspection chậm/mất kết nối: hành vi fail closed đúng chính sách.
-- JWT access token sau logout còn `exp`: kiểm rằng quyết định thu hồi **đúng cam kết kiến trúc**, không dựa vào giả định.
-- Token lộ qua log rồi bị phát lại: kiểm giới hạn TTL/scope, sender binding nếu triển khai và cách phát hiện bất thường.
-- Key rotation JWT: API chấp nhận đúng khóa mới, ngừng chấp nhận khóa đã bị rút theo chính sách.
+- JWT with bad signature, wrong issuer, wrong audience, expired, future `nbf`, disallowed `alg`, unknown `kid`, or fake key URL.
+- JWT ID token sent to an access-token endpoint: reject.
+- JWT with valid scope but lacking permission on an order belonging to another user/tenant: reject.
+- Opaque token generated with weak RNG: test/audit generation quality; never use predictable generation.
+- Revoked/expired opaque token: introspection returns inactive and API rejects.
+- Active opaque token whose scope/audience does not match the API: reject.
+- Slow/unreachable introspection: fail-closed behavior per policy.
+- JWT access token after logout still within `exp`: verify revocation behavior **matches architectural commitments**, not assumptions.
+- Token leaked via logs and replayed: verify TTL/scope limits, sender binding if implemented, and anomaly detection.
+- JWT key rotation: API accepts the new key properly and stops accepting retired keys per policy.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Đã phân biệt **định dạng token** với **mục đích** (access, refresh, ID).
-- [ ] Nếu dùng JWT: xác minh chữ ký, issuer, audience, exp/nbf, thuật toán, khóa, loại token và policy.
-- [ ] Không tin claims của JWT chỉ vì decode được; không nhận `alg=none` tùy ý hay URL khóa do token chỉ định.
-- [ ] Nếu dùng reference token: sinh bằng CSPRNG có entropy đủ lớn; không dùng timestamp/ID dễ đoán.
-- [ ] Có kho token/lookup hash được bảo vệ, expiry, status, revoke và kiểm quyền introspection.
-- [ ] Không đặt bí mật nhạy cảm trong JWT JWS payload đọc được.
-- [ ] Không cho ID token/refresh token gọi Resource Server; không cho token sai audience đi qua.
-- [ ] API kiểm scope và quyền tài nguyên/tenant riêng, dù token hợp lệ.
-- [ ] Có chiến lược TTL, logout, refresh rotation, revoke và cache phù hợp yêu cầu hiệu lực.
-- [ ] Token được lưu và truyền an toàn, không vào URL/log; có biện pháp giảm đánh cắp/phát lại.
-- [ ] Có kiểm thử âm tính cho token giả, sai loại, sai issuer/audience, token hết hạn, revoked và thiếu quyền.
-- [ ] Xác định hành vi an toàn khi khóa/JWKS hoặc AS introspection không sẵn sàng.
+- [ ] Separated **token format** from **purpose** (access, refresh, ID).
+- [ ] If using JWT: verified signature, issuer, audience, exp/nbf, algorithm, key, token type, and policy.
+- [ ] Did not trust JWT claims merely because they decoded; rejected arbitrary `alg=none` or token-specified key URLs.
+- [ ] If using reference tokens: generated with CSPRNG of sufficient entropy; avoided predictable timestamps/IDs.
+- [ ] Have protected token store/lookup hash, expiry, status, revocation, and introspection authorization.
+- [ ] Did not place sensitive secrets inside readable JWT JWS payloads.
+- [ ] Prevented ID tokens/refresh tokens from calling Resource Servers; blocked tokens with wrong audience.
+- [ ] API checks scope and resource/tenant permissions separately, even when the token is valid.
+- [ ] Defined TTL, logout, refresh rotation, revocation, and caching strategies matching enforcement requirements.
+- [ ] Tokens stored and transmitted securely, never in URLs/logs; mitigations in place for theft/replay.
+- [ ] Added negative tests for forged tokens, wrong type, wrong issuer/audience, expired, revoked, and insufficient permissions.
+- [ ] Defined safe fail behavior when keys/JWKS or AS introspection are unavailable.
 
-**Ghi nhớ:** JWT là **định dạng có cấu trúc**, thường cho API tự xác minh chữ ký và claims; random reference token là **bí mật khó đoán** mà server tra thành metadata. Opaque là khái niệm rộng hơn random. Cả hai có thể là access token; chúng đều phải được phát hành, xác minh và cấp quyền đúng, đồng thời phải bảo vệ vòng đời trước rò rỉ, thu hồi trễ và phát lại.
+**Key takeaway:** JWT is a **structured format**, typically allowing APIs to verify signatures and claims themselves; a random reference token is an **unpredictable secret** that the server resolves to metadata. Opaque is a broader concept than random. Both can serve as access tokens; both must be properly issued, verified, and authorized, while protecting the lifecycle against leakage, delayed revocation, and replay.
 
-### Tài liệu chuẩn tham khảo
+### Standard references
 
 - **RFC 7519** — JSON Web Token (JWT).
 - **RFC 7515** — JSON Web Signature (JWS).
 - **RFC 7516** — JSON Web Encryption (JWE).
-- **RFC 7517** — JSON Web Key (JWK), dùng với tập khóa JWKS.
+- **RFC 7517** — JSON Web Key (JWK), used with JWKS key sets.
 - **RFC 8725** — JSON Web Token Best Current Practices.
 - **RFC 9068** — JWT Profile for OAuth 2.0 Access Tokens.
 - **RFC 6749** — OAuth 2.0 Authorization Framework (access/refresh token).
@@ -636,4 +636,4 @@ Một nhóm khác cho API nhận mọi JWT mà thư viện decode được và d
 - **RFC 7009** — OAuth 2.0 Token Revocation.
 - **RFC 9449** — OAuth 2.0 Demonstrating Proof of Possession (DPoP).
 - **RFC 9700** — Best Current Practice for OAuth 2.0 Security.
-- **OpenID Connect Core 1.0** — ID token và các quy tắc xác minh.
+- **OpenID Connect Core 1.0** — ID token and verification rules.

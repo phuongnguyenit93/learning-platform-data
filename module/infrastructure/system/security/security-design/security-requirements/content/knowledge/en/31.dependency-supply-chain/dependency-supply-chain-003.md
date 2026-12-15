@@ -1,45 +1,45 @@
 # Dependency vulnerability
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Dependency vulnerability là lỗ hổng trong một thành phần phần mềm mà hệ thống sử dụng trực tiếp hoặc gián tiếp. Thành phần đó có thể là thư viện của ứng dụng, thư viện kéo theo, công cụ build, plugin, gói hệ điều hành hoặc một phần của image triển khai.
+A dependency vulnerability is a flaw in a software component that a system uses directly or indirectly. That component may be an application library, a pulled-in library, a build tool, a plugin, an OS package, or part of a deployment image.
 
-Trong chương Dependency và supply chain, yêu cầu bảo mật cần biến mục tiêu “không đưa thư viện nguy hiểm vào hệ thống” thành những điều có thể đo và kiểm chứng:
+In the Dependency and supply chain chapter, security requirements need to turn the goal “do not introduce dangerous libraries into the system” into measurable and verifiable controls:
 
-- Biết chính xác thành phần nào có mặt trong từng bản build và môi trường.
-- Phát hiện thông tin lỗ hổng mới trong phạm vi thời gian đã cam kết.
-- Xác định một phát hiện có thực sự áp dụng cho sản phẩm và ngữ cảnh đang dùng không.
-- Ưu tiên xử lý theo rủi ro, thay vì chỉ đếm số cảnh báo.
-- Kiểm soát phát hành, ngoại lệ, khắc phục và xác minh sau triển khai.
-- Lưu bằng chứng nối được lỗ hổng với dependency, artifact, yêu cầu và người chịu trách nhiệm.
+- Know exactly which components are present in each build and environment.
+- Detect new vulnerability intelligence within a committed timeframe.
+- Determine whether a finding actually applies to the product and active context.
+- Prioritize remediation by risk instead of merely counting alerts.
+- Control releases, exceptions, remediation, and post-deployment verification.
+- Retain evidence connecting vulnerabilities to dependencies, artifacts, requirements, and accountable owners.
 
-Một kết quả quét không có cảnh báo chỉ cho biết công cụ chưa tìm được lỗ hổng đã biết trong phạm vi dữ liệu và khả năng phân tích của lần quét đó. Nó không chứng minh phần mềm không còn lỗ hổng.
+A scan result with zero alerts only indicates that the tool found no known vulnerabilities within that scan's data scope and analysis capability. It does not prove the software is free of vulnerabilities.
 
-Các package, advisory, phiên bản và mốc thời gian trong bài là **dữ liệu hoặc chính sách minh họa**, không mô tả một lỗ hổng thực tế đang tồn tại.
+Package names, advisories, versions, and timelines in this lesson are **illustrative data or policies**, not descriptions of an existing real-world vulnerability.
 
-## 2. Phân biệt các khái niệm trước khi viết yêu cầu
+## 2. Distinguishing concepts before writing requirements
 
-| Khái niệm | Ý nghĩa | Ảnh hưởng tới đặc tả |
+| Concept | Meaning | Impact on specification |
 | --- | --- | --- |
-| Dependency trực tiếp | Thành phần được ứng dụng khai báo sử dụng | Phải theo dõi phiên bản được resolver chọn, không chỉ chuỗi trong file khai báo |
-| Dependency bắc cầu | Thành phần được kéo vào thông qua thành phần khác | Phải biết đường đi trong dependency graph và các bản sao thực sự được đóng gói |
-| Vulnerability advisory | Thông tin mô tả lỗ hổng, phạm vi ảnh hưởng và dữ liệu liên quan | Cần kiểm tra định danh package, phiên bản, nguồn và độ mới của thông tin |
-| Finding | Một kết quả đối chiếu giữa thành phần của sản phẩm và thông tin lỗ hổng | Là đầu vào để phân tích, chưa mặc nhiên là kết luận sản phẩm có thể bị khai thác |
-| False positive | Đối chiếu sai, ví dụ ghép nhầm package hoặc phiên bản | Cần bằng chứng sửa kết quả đối chiếu và điều kiện tái đánh giá |
-| Không bị ảnh hưởng trong ngữ cảnh đã xét | Thành phần được đối chiếu đúng nhưng điều kiện ảnh hưởng được chứng minh không tồn tại | Cần ghi giả định, phạm vi artifact và bằng chứng có thể kiểm tra |
-| Biện pháp giảm thiểu | Giảm khả năng hoặc hậu quả khai thác trong khi thành phần vẫn còn | Không được đồng nhất với việc đã sửa dependency |
-| Khắc phục | Loại bỏ nguyên nhân áp dụng cho finding, chẳng hạn nâng cấp hoặc bỏ thành phần | Phải xác minh trong artifact và môi trường thực tế |
-| SBOM | Danh mục thành phần của một sản phẩm tại một thời điểm | Cần ràng buộc với đúng artifact; tự nó không phải chứng nhận an toàn |
+| Direct dependency | Component declared as used by the application | Must track the version selected by the resolver, not just the string in the declaration file |
+| Transitive dependency | Component pulled in through another component | Must know paths in the dependency graph and actual packaged copies |
+| Vulnerability advisory | Information describing a vulnerability, affected scope, and related data | Must verify package identifier, version, source, and freshness of information |
+| Finding | A match result between a product component and vulnerability information | Input for analysis; not automatically a conclusion that the product is exploitable |
+| False positive | Erroneous match, e.g., matching the wrong package or version | Requires evidence correcting the match and conditions for re-evaluation |
+| Not affected in evaluated context | Component matched accurately, but impact conditions are proven absent | Must record assumptions, artifact scope, and testable evidence |
+| Mitigation | Reducing exploitation likelihood or impact while the component remains | Must not be equated with having fixed the dependency |
+| Remediation | Removing the applicable cause of the finding, such as upgrading or removing the component | Must be verified in the actual artifact and environment |
+| SBOM | Component inventory of a product at a point in time | Must bind to the exact artifact; by itself it is not a safety certificate |
 
-Dependency có lỗ hổng cũng khác với package bị cài mã độc hoặc tài khoản phát hành bị chiếm quyền. Các sự cố đó có thể chồng lấn, nhưng quét cơ sở dữ liệu lỗ hổng không bao phủ đầy đủ mọi rủi ro nguồn gốc và tính toàn vẹn của supply chain.
+Vulnerable dependencies also differ from packages injected with malware or compromised publishing accounts. Such incidents can overlap, yet scanning vulnerability databases does not fully cover all origin and supply chain integrity risks.
 
-Do đó, yêu cầu về lỗ hổng cần liên kết với kiểm soát nguồn package, quyền thay dependency, độ tin cậy của pipeline và kiểm tra artifact.
+Therefore, vulnerability requirements must connect with package source controls, dependency change permissions, pipeline trustworthiness, and artifact verification.
 
-## 3. Bắt đầu từ thành phần thực sự được dùng
+## 3. Starting from components actually used
 
-### 3.1. Khai báo, kết quả resolve và nội dung artifact
+### 3.1. Declarations, resolution results, and artifact contents
 
-Một ứng dụng Java có thể khai báo:
+A Java application might declare:
 
 ```text
 orders-api
@@ -47,197 +47,197 @@ orders-api
        -> org.example:expr-engine:2.3.4
 ```
 
-Nhưng kết quả thực tế có thể thay đổi do quản lý phiên bản tập trung, ràng buộc dependency, lựa chọn biến thể, exclusion hoặc một thư viện khác đưa vào phiên bản khác.
+However, actual results can change due to centralized version management, dependency constraints, variant selection, exclusions, or another library bringing in a different version.
 
-Cần phân biệt:
+Distinguish between:
 
-1. Phiên bản được khai báo trong source.
-2. Phiên bản mà resolver chọn cho cấu hình build cụ thể.
-3. Thành phần thực sự nằm trong artifact.
-4. Thành phần thực sự được nạp hoặc có thể được sử dụng ở môi trường triển khai.
+1. Version declared in source.
+2. Version selected by the resolver for a specific build configuration.
+3. Component actually present inside the artifact.
+4. Component actually loaded or usable in the deployment environment.
 
-Một file cấu hình build đã sửa không chứng minh artifact mới đã được tạo. Một artifact đã sửa cũng không chứng minh mọi instance sản xuất đã được thay thế.
+An edited build configuration file does not prove a new artifact was created. A fixed artifact also does not prove all production instances were replaced.
 
-### 3.2. Không bỏ sót thành phần được đóng gói theo cách khác
+### 3.2. Do not overlook components packaged differently
 
-Yêu cầu kiểm kê cần xét các dạng liên quan:
+Inventory requirements need to consider related forms:
 
-- Dependency bắc cầu và nhiều đường đi tới cùng thành phần.
-- JAR lồng trong executable JAR hoặc distribution.
-- Thư viện được shade, đổi package hoặc sao chép mã nguồn vào repository.
-- Thành phần do application server hoặc môi trường chạy cung cấp.
-- Gói hệ điều hành và runtime trong image.
-- Thư viện giao diện phía client nếu sản phẩm có phần frontend.
-- Plugin, công cụ build và dependency chỉ dùng khi kiểm thử.
+- Transitive dependencies and multiple paths to the same component.
+- Nested JARs inside an executable JAR or distribution.
+- Shaded, repackaged libraries, or source code copied into the repository.
+- Components provided by the application server or runtime environment.
+- OS and runtime packages inside an image.
+- Client-side UI libraries if the product has a frontend.
+- Plugins, build tools, and test-only dependencies.
 
-Không thể coi một thành phần là không có mặt chỉ vì không thấy nó trong danh sách dependency trực tiếp.
+Do not assume a component is absent just because it does not appear in the direct dependency list.
 
-Một dependency không được đóng gói vào runtime có thể không tạo cùng rủi ro với API đang chạy, nhưng vẫn có thể ảnh hưởng môi trường CI. Cần phân tích riêng phạm vi build, test và runtime; không tự động loại toàn bộ dependency kiểm thử khỏi quản lý bảo mật.
+A dependency not packaged into runtime may not pose the same risk as a running API, yet can still affect the CI environment. Analyze build, test, and runtime scopes separately; do not automatically exempt all test dependencies from security management.
 
-### 3.3. Nhận diện đủ chính xác
+### 3.3. Identify accurately enough
 
-Mỗi thành phần nên có thông tin phù hợp với hệ sinh thái:
+Each component should have information suited to its ecosystem:
 
-- Tên, namespace hoặc tọa độ package.
-- Phiên bản được resolve và biến thể liên quan.
-- Nguồn phân phối và định danh artifact.
-- Digest nếu có thể xác định.
-- Đường đi trong dependency graph.
-- Phạm vi build, test hoặc runtime.
-- Artifact sản phẩm và môi trường có chứa nó.
+- Package name, namespace, or coordinates.
+- Resolved version and relevant variant.
+- Distribution source and artifact identifier.
+- Digest when determinable.
+- Path in the dependency graph.
+- Build, test, or runtime scope.
+- Product artifacts and environments containing it.
 
-Ví dụ định danh minh họa:
+Illustrative identifier example:
 
 ```text
 pkg:maven/org.example/expr-engine@2.3.4
 ```
 
-Không chỉ so tên ngắn như `expr-engine`. Hai package khác namespace hoặc hệ sinh thái có thể mang tên giống nhau.
+Do not compare only short names like `expr-engine`. Two packages with different namespaces or ecosystems can share the same name.
 
-Với bản do nhà cung cấp backport bản vá, phiên bản upstream không đủ để kết luận. Cần dữ liệu chứng minh cho đúng gói và bản build được cung cấp. Ngược lại, cũng không được tự gắn nhãn “đã backport” nếu chưa có bằng chứng đáng tin cậy.
+For vendor-backported patches, the upstream version alone is insufficient to conclude. Evidence proving the exact supplied package and build is needed. Conversely, do not self-label something “backported” without reliable evidence.
 
-## 4. Từ advisory tới kết luận ảnh hưởng
+## 4. From advisory to impact conclusion
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ```mermaid
 flowchart LR
-    A[Artifact và inventory] --> C[Đối chiếu thành phần]
-    B[Thông tin lỗ hổng] --> C
-    C --> D[Finding có bằng chứng]
-    D --> E[Phân tích ngữ cảnh]
-    E --> F[Ưu tiên và quyết định phát hành]
-    F --> G[Khắc phục hoặc giảm thiểu]
-    G --> H[Xác minh artifact và triển khai]
+    A[Artifact and inventory] --> C[Component matching]
+    B[Vulnerability intelligence] --> C
+    C --> D[Evidence-backed finding]
+    D --> E[Context analysis]
+    E --> F[Prioritization and release decision]
+    F --> G[Remediation or mitigation]
+    G --> H[Artifact and deployment verification]
     H --> A
 ```
 
-### 4.1. Kiểm tra chất lượng đối chiếu
+### 4.1. Checking match quality
 
-Trước khi quyết định mức độ ảnh hưởng, cần kiểm tra:
+Before deciding impact level, check:
 
-- Đúng package và hệ sinh thái chưa?
-- Phiên bản thực tế có nằm trong phạm vi bị ảnh hưởng không?
-- Advisory có điều kiện về nền tảng, tính năng hoặc cấu hình không?
-- Có nhiều advisory identifier cùng mô tả một lỗ hổng không?
-- Thông tin có được sửa, rút lại hoặc bổ sung không?
-- Công cụ có nhận diện được thành phần đầy đủ không?
+- Is it the right package and ecosystem?
+- Does the actual version fall within the affected range?
+- Does the advisory carry platform, feature, or configuration conditions?
+- Do multiple advisory identifiers describe the same vulnerability?
+- Was the intelligence corrected, retracted, or supplemented?
+- Did the tool fully identify the component?
 
-Các alias của cùng lỗ hổng cần được liên kết để tránh tạo nhiều công việc độc lập cho một vấn đề. Tuy vậy, không gộp các lỗ hổng khác nhau chỉ vì chúng nằm trong cùng package.
+Aliases of the same vulnerability should be linked to avoid creating multiple independent work items for one issue. Still, do not merge different vulnerabilities merely because they live in the same package.
 
-Việc so phiên bản phải dùng quy tắc của hệ sinh thái và dữ liệu advisory. Không so chuỗi từ điển hoặc tự giả định mọi hệ thống đều dùng cùng quy tắc semantic versioning.
+Version comparison must follow ecosystem rules and advisory data. Do not compare strings lexicographically or assume every system uses the same semantic versioning rules.
 
-### 4.2. Trạng thái phân tích phải rõ nghĩa
+### 4.2. Analysis states must have clear meaning
 
-Có thể dùng một bộ trạng thái nội bộ như sau:
+An internal set of states such as the following can be used:
 
-| Trạng thái minh họa | Điều kiện | Bằng chứng cần có |
+| Illustrative state | Condition | Required evidence |
 | --- | --- | --- |
-| UNDER_REVIEW | Chưa đủ dữ liệu để kết luận | Câu hỏi còn mở, chủ sở hữu và thời hạn phân tích |
-| AFFECTED | Thành phần và điều kiện ảnh hưởng áp dụng | Đối chiếu phiên bản và phân tích ngữ cảnh |
-| NOT_AFFECTED | Có bằng chứng điều kiện ảnh hưởng không tồn tại trong phạm vi xác định | Lý do kỹ thuật, giả định, artifact và điều kiện phải đánh giá lại |
-| FALSE_POSITIVE | Kết quả nhận diện hoặc đối chiếu sai | Package, phiên bản hoặc ánh xạ đã được xác minh lại |
-| FIXED | Biện pháp khắc phục đã được xác minh trong phạm vi cần đóng | Artifact thay thế, kết quả kiểm tra và tình trạng triển khai |
+| UNDER_REVIEW | Insufficient data to conclude | Open questions, owner, and analysis deadline |
+| AFFECTED | Component and impact conditions apply | Version match and context analysis |
+| NOT_AFFECTED | Evidence that impact conditions do not exist within defined scope | Technical rationale, assumptions, artifact, and re-evaluation triggers |
+| FALSE_POSITIVE | Identification or matching error | Re-verified package, version, or mapping |
+| FIXED | Remediation verified within scope to close | Replacement artifact, test results, and deployment status |
 
-Đây là mô hình trạng thái minh họa, không phải bộ enum bắt buộc của một định dạng trao đổi cụ thể.
+This is an illustrative state model, not a mandatory enum set of a specific exchange format.
 
-Một tài liệu đánh giá ảnh hưởng theo dạng VEX có thể giúp truyền kết luận giữa các bên. Cần kiểm tra người phát hành, phạm vi sản phẩm, phiên bản, thời điểm đánh giá, cơ sở kết luận và mức tin cậy được chấp nhận. Một phát biểu “không bị ảnh hưởng” từ nguồn bên ngoài không tự động thay thế việc đánh giá ngữ cảnh của sản phẩm đang vận hành.
+An impact assessment document such as VEX can help communicate conclusions between parties. Verify the issuer, product scope, version, assessment time, basis for conclusion, and accepted trust level. A “not affected” statement from an external source does not automatically replace assessing the running product's context.
 
-### 4.3. Không rõ phải được giữ là không rõ
+### 4.3. Unknowns must remain unknown
 
-Nếu scanner không phân tích được JAR lồng, thiếu inventory hoặc không tải được dữ liệu, kết quả là thiếu bằng chứng. Không chuyển tình huống đó thành “không tìm thấy lỗ hổng”.
+If the scanner cannot analyze a nested JAR, lacks inventory, or fails to download data, the result is missing evidence. Do not turn that situation into “no vulnerabilities found”.
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- Lần quét hoàn tất theo phạm vi đã cam kết.
-- Lần quét chỉ bao phủ một phần.
-- Lần quét thất bại.
-- Finding chưa được phân tích xong.
+- Scan completed per committed scope.
+- Scan covered only partially.
+- Scan failed.
+- Finding not yet finished analyzing.
 
-Tính hoàn tất của lần quét và kết luận về một finding là hai loại trạng thái khác nhau.
+Scan completeness and finding conclusion are two different types of status.
 
-## 5. Đánh giá khả năng bị ảnh hưởng và mức ưu tiên
+## 5. Assessing impactability and priority
 
-### 5.1. Severity là một đầu vào
+### 5.1. Severity is one input
 
-Điểm mức độ nghiêm trọng như CVSS mô tả các đặc tính tác động và khai thác theo phương pháp chấm điểm tương ứng. Nó không trực tiếp cho biết xác suất một deployment cụ thể sẽ bị tấn công.
+Severity scores like CVSS describe impact and exploitation characteristics under their corresponding scoring methodology. They do not directly indicate the probability that a specific deployment will be attacked.
 
-Khi sử dụng điểm, cần lưu cả phiên bản phương pháp, vector hoặc dữ liệu nguồn liên quan. Các điểm từ những phiên bản phương pháp khác nhau cần được diễn giải đúng ngữ cảnh.
+When using scores, store the methodology version, vector, or relevant source data. Scores from different methodology versions must be interpreted in their proper context.
 
-Quyết định ưu tiên nên xét thêm:
+Prioritization decisions should consider additionally:
 
-| Yếu tố | Câu hỏi cần trả lời |
+| Factor | Question to answer |
 | --- | --- |
-| Khả năng khai thác | Có bằng chứng đáng tin cậy về khai thác thực tế hoặc điều kiện khai thác không? |
-| Độ phơi lộ | Dữ liệu không tin cậy có tới được thành phần không? Tuyến có công khai hoặc dành cho đối tác không? |
-| Reachability | Đường thực thi liên quan có thể được sử dụng trong cấu hình hiện tại không? |
-| Đặc quyền | Thành phần chạy với quyền nào và tiếp cận dữ liệu gì? |
-| Phạm vi hậu quả | Có thể ảnh hưởng một tenant, nhiều tenant hoặc môi trường build không? |
-| Biện pháp hiện có | Kiểm soát nào thực sự chặn điều kiện khai thác và đã được kiểm tra? |
-| Khả năng khắc phục | Có bản sửa, cách loại bỏ tính năng hoặc phương án thay thế không? |
-| Độ chắc chắn | Kết luận dựa trên bằng chứng trực tiếp hay giả định chưa xác minh? |
+| Exploitability | Is there credible evidence of active exploitation or exploitation conditions? |
+| Exposure | Does untrusted data reach the component? Is the route public or partner-facing? |
+| Reachability | Can the relevant execution path be used under current configuration? |
+| Privileges | What privileges does the component run with and what data can it access? |
+| Blast radius | Could it affect one tenant, multiple tenants, or the build environment? |
+| Existing controls | Which controls actually block exploitation conditions and have been tested? |
+| Remediability | Is there a fix, way to remove the feature, or alternative option? |
+| Certainty | Is the conclusion based on direct evidence or unverified assumptions? |
 
-Một lỗ hổng có severity thấp hơn vẫn có thể cần xử lý khẩn nếu nó áp dụng trực tiếp cho đường truy cập nhạy cảm. Một finding severity cao bị ghép sai package cần được sửa kết quả đối chiếu thay vì buộc nâng cấp một thư viện không liên quan.
+A lower-severity vulnerability may still need urgent handling if it applies directly to a sensitive access path. A high-severity finding matched to the wrong package needs its match corrected rather than forcing an upgrade of an unrelated library.
 
-### 5.2. Reachability có giới hạn
+### 5.2. Reachability has limitations
 
-Phân tích static call graph có thể hỗ trợ đánh giá, nhưng cần chú ý:
+Static call graph analysis can support assessment, but note:
 
-- Reflection, dependency injection và plugin có thể tạo đường gọi không thấy rõ.
-- Một tính năng bị tắt trong cấu hình này có thể được bật ở môi trường khác.
-- Deserialization, tải lớp hoặc xử lý dữ liệu có thể kích hoạt hành vi mà không có lời gọi trực tiếp dễ nhận diện.
-- Một đường chưa xuất hiện trong trace quan sát không chứng minh nó không thể xảy ra.
-- Kết quả phụ thuộc đúng artifact, cấu hình và giả định phân tích.
+- Reflection, dependency injection, and plugins can create non-obvious call paths.
+- A feature disabled in this configuration may be enabled in another environment.
+- Deserialization, class loading, or data processing can trigger behavior without easily recognizable direct calls.
+- A path absent from observed traces does not prove it cannot occur.
+- Results depend on exact artifact, configuration, and analysis assumptions.
 
-Vì vậy, `unknown` không được tự chuyển thành `not reachable`.
+Therefore, `unknown` must not automatically become `not reachable`.
 
-Nếu kết luận không bị ảnh hưởng dựa trên việc tính năng bị tắt, cần kiểm soát cấu hình đó và đánh giá lại khi thay đổi. Nếu chỉ dựa trên việc endpoint được xác thực, vẫn phải xét người dùng hợp lệ có quyền truy cập và khả năng chiếm tài khoản.
+If a not-affected conclusion relies on a feature being disabled, control that configuration and re-evaluate upon change. If relying solely on an endpoint being authenticated, still consider authorized users with access and account compromise scenarios.
 
-### 5.3. Biện pháp giảm thiểu phải kiểm chứng được
+### 5.3. Mitigations must be verifiable
 
-Ví dụ giảm thiểu gồm vô hiệu hóa tính năng liên quan, ngăn dữ liệu không tin cậy tới parser hoặc giới hạn quyền của tiến trình.
+Mitigation examples include disabling the relevant feature, blocking untrusted data from reaching a parser, or restricting process privileges.
 
-Một rule mạng hay rule lọc đầu vào chỉ được xem là kiểm soát bù trong phạm vi nó thực sự bao phủ. Cần kiểm tra các đường đi khác, khả năng bypass theo kiến trúc và thời hạn duy trì.
+A network rule or input filtering rule counts as a compensating control only within the scope it truly covers. Check alternate paths, architectural bypass possibilities, and maintenance duration.
 
-Tình trạng dependency vẫn cần được theo dõi cho đến khi khắc phục hoặc có quyết định rủi ro còn hiệu lực. Không đổi trạng thái sang FIXED chỉ vì đã thêm một bộ lọc bên ngoài.
+Dependency status still needs tracking until remediated or covered by a valid risk decision. Do not change status to FIXED simply because an external filter was added.
 
-## 6. Viết yêu cầu bảo mật có thể nghiệm thu
+## 6. Writing testable security requirements
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| Code | Requirement | Acceptance criteria |
 | --- | --- | --- |
-| SEC-DEP-01 | Mọi artifact phát hành phải có inventory hoặc SBOM gắn với định danh artifact bất biến | Truy được thành phần, phiên bản và phạm vi; artifact không có bằng chứng đủ phạm vi không được coi là đã kiểm tra |
-| SEC-DEP-02 | Đối chiếu lỗ hổng phải dùng thành phần đã resolve và nội dung artifact trong phạm vi đã định | Phát hiện được dependency bắc cầu của ví dụ; không chỉ kiểm tra file khai báo |
-| SEC-DEP-03 | Kết quả quét phải ghi nguồn dữ liệu, độ mới, công cụ và phạm vi bao phủ | Dữ liệu quá hạn hoặc phân tích thiếu tạo trạng thái INCOMPLETE thay vì kết quả sạch |
-| SEC-DEP-04 | Finding phải có định danh package, advisory, artifact, đường dependency và chủ sở hữu | Mỗi finding có thể được tái kiểm tra và chuyển đúng đội xử lý |
-| SEC-DEP-05 | Phân tích ảnh hưởng phải ghi điều kiện, bằng chứng và độ chắc chắn | Không dùng reachability chưa xác định để kết luận không bị ảnh hưởng |
-| SEC-DEP-06 | Cổng phát hành phải chặn rủi ro vượt chính sách hoặc bằng chứng bắt buộc chưa đầy đủ | Các đầu vào chặn tạo quyết định từ chối; không có fallback coi lỗi scanner là thành công |
-| SEC-DEP-07 | Ngoại lệ phải có phạm vi, thẩm quyền, biện pháp bù và hạn hết hiệu lực | Ngoại lệ hết hạn, sai artifact hoặc sai finding không cho phép phát hành |
-| SEC-DEP-08 | Khắc phục phải được xác minh trên artifact mới và phạm vi triển khai | Không đóng finding chỉ vì merge thay đổi phiên bản trong source |
-| SEC-DEP-09 | Sản phẩm đang chạy phải được đánh giá lại khi có thông tin lỗ hổng mới | Advisory mới phù hợp inventory tạo công việc và quyết định trong thời hạn đã chọn |
-| SEC-DEP-10 | Rollback phải xét lại thông tin lỗ hổng hiện tại | Artifact từng được phép phát hành có thể bị chặn nếu rủi ro mới vượt chính sách |
-| SEC-DEP-11 | Chứng cứ phải được bảo vệ và truy vết được | Liên kết được bản build, artifact, inventory, kết quả phân tích, quyết định và người thực hiện |
+| SEC-DEP-01 | Every released artifact must have an inventory or SBOM bound to an immutable artifact identifier | Components, versions, and scope are traceable; artifacts lacking full-scope evidence are not considered checked |
+| SEC-DEP-02 | Vulnerability matching must use resolved components and artifact contents within defined scope | Detects the example's transitive dependency; does not inspect only declaration files |
+| SEC-DEP-03 | Scan results must record data source, freshness, tool, and coverage scope | Stale data or incomplete analysis produces INCOMPLETE status instead of a clean result |
+| SEC-DEP-04 | Findings must have package ID, advisory, artifact, dependency path, and owner | Each finding can be re-checked and routed to the right handling team |
+| SEC-DEP-05 | Impact analysis must record conditions, evidence, and certainty | Does not use undetermined reachability to conclude unaffected |
+| SEC-DEP-06 | Release gate must block risks exceeding policy or incomplete mandatory evidence | Blocking inputs produce rejection decisions; no fallback treating scanner errors as success |
+| SEC-DEP-07 | Exceptions must have scope, authority, compensating controls, and expiration | Expired, wrong-artifact, or wrong-finding exceptions do not permit release |
+| SEC-DEP-08 | Remediation must be verified on the new artifact and deployment scope | Do not close finding merely because a version change PR was merged in source |
+| SEC-DEP-09 | Running products must be re-evaluated when new vulnerability intelligence arrives | New advisories matching inventory generate work and decisions within chosen deadlines |
+| SEC-DEP-10 | Rollbacks must re-evaluate current vulnerability intelligence | An artifact previously permitted for release may be blocked if new risks exceed policy |
+| SEC-DEP-11 | Evidence must be protected and traceable | Links build, artifact, inventory, analysis results, decisions, and actors |
 
-Yêu cầu cần có phạm vi thực thi. SEC-DEP-06 áp dụng cho ứng viên phát hành; SEC-DEP-09 áp dụng cho sản phẩm đã triển khai. Một advisory mới không tự động đồng nghĩa phải dừng mọi instance ngay lập tức, nhưng phải kích hoạt quy trình xử lý rủi ro đã đặc tả.
+Requirements need execution scopes. SEC-DEP-06 applies to release candidates; SEC-DEP-09 applies to deployed products. A new advisory does not automatically mean stopping every instance immediately, but must trigger the specified risk-handling workflow.
 
-### Mốc thời gian minh họa
+### Illustrative timelines
 
-Dịch vụ có thể chọn hợp đồng sau:
+A service may adopt the following contract:
 
-- Đối chiếu lại inventory đang hoạt động trong tối đa 24 giờ kể từ khi advisory có mặt trong nguồn dữ liệu được phê duyệt.
-- Dữ liệu dùng để quyết định phát hành không cũ quá 24 giờ theo thời điểm nguồn được xác nhận cập nhật.
-- Với finding khẩn, hoàn tất đánh giá ban đầu và áp dụng giảm thiểu cần thiết trong tối đa 4 giờ kể từ mốc T0.
-- Với finding khẩn, đặt thời hạn khắc phục là 72 giờ kể từ T0; nếu chưa thể hoàn thành phải đi qua quy trình ngoại lệ hoặc ghi nhận vi phạm theo chính sách.
-- Ngoại lệ khẩn chỉ có hiệu lực tối đa 7 ngày trong ví dụ này và phải được đánh giá lại ít nhất mỗi 24 giờ.
+- Re-match active inventories within at most 24 hours from when an advisory appears in approved data sources.
+- Data used for release decisions is no older than 24 hours per confirmed source update timestamp.
+- For urgent findings, complete initial triage and apply needed mitigations within at most 4 hours from T0.
+- For urgent findings, set a remediation deadline of 72 hours from T0; if uncompletable, go through exception workflow or record violation per policy.
+- Urgent exceptions are valid for at most 7 days in this example and must be re-evaluated at least every 24 hours.
 
-T0 là thời điểm tổ chức lần đầu nhận được bằng chứng đáng tin cậy cho thấy finding áp dụng hoặc có khả năng áp dụng cho một artifact thuộc phạm vi quản lý. Không đặt lại T0 bằng cách tạo lại ticket, gộp alias, đổi đội hoặc chạy lại scanner.
+T0 is when the organization first receives credible evidence showing the finding applies or potentially applies to an artifact under managed scope. Do not reset T0 by recreating tickets, merging aliases, switching teams, or re-running scanners.
 
-Các mốc 4 giờ và 72 giờ cùng tính từ T0, không cộng nối tiếp. Chính sách thực tế cần xác định lịch trực, nguồn thông báo và điều kiện nâng mức khẩn để các cam kết có thể thực hiện được.
+The 4-hour and 72-hour milestones both run from T0, not sequentially added. Real policies need to define on-call schedules, notification sources, and escalation criteria so commitments are achievable.
 
-## 7. Thiết kế cổng phát hành và dữ liệu quyết định
+## 7. Designing release gates and decision data
 
-### 7.1. Tách trạng thái bằng chứng khỏi quyết định
+### 7.1. Separating evidence state from decision
 
-Một mô hình hữu ích có ba lớp:
+A useful model has three layers:
 
 ```text
 scanStatus:
@@ -250,50 +250,50 @@ releaseDecision:
   ALLOW | ALLOW_WITH_EXCEPTION | BLOCK | INCOMPLETE
 ```
 
-Ví dụ, một lần quét COMPLETE vẫn có thể dẫn tới BLOCK. Một finding được chấp nhận rủi ro không biến thành FALSE_POSITIVE; quyết định có thể là ALLOW_WITH_EXCEPTION trong thời hạn được duyệt.
+For example, a COMPLETE scan can still lead to BLOCK. A risk-accepted finding does not turn into FALSE_POSITIVE; the decision can be ALLOW_WITH_EXCEPTION within an approved period.
 
-Một ứng viên chưa đủ bằng chứng không được nhận ALLOW chỉ vì số finding bằng 0.
+A candidate lacking sufficient evidence must not receive ALLOW just because the finding count is 0.
 
-### 7.2. Quy tắc minh họa
+### 7.2. Illustrative rules
 
 ```text
-Nếu inventory bắt buộc thiếu, lần quét lỗi hoặc dữ liệu quá hạn:
+If mandatory inventory is missing, scan failed, or data is stale:
     INCOMPLETE
 
-Nếu có finding áp dụng hoặc chưa xác định,
-và có bằng chứng khai thác thực tế đáng tin cậy:
-    BLOCK, trừ ngoại lệ hợp lệ theo đúng chính sách khẩn
+If an applicable or undetermined finding exists,
+and credible active exploitation evidence exists:
+    BLOCK, unless a valid exception per urgent policy applies
 
-Nếu có finding critical áp dụng hoặc chưa xác định:
-    BLOCK, trừ ngoại lệ hợp lệ
+If an applicable or undetermined critical finding exists:
+    BLOCK, unless a valid exception applies
 
-Nếu các finding còn lại đã được phân loại,
-có chủ sở hữu và thời hạn đáp ứng chính sách:
-    ALLOW hoặc ALLOW_WITH_EXCEPTION theo trường hợp
+If remaining findings are triaged,
+with owners and deadlines meeting policy:
+    ALLOW or ALLOW_WITH_EXCEPTION as applicable
 
-Nếu còn bất định mà chính sách chưa cho phép:
-    BLOCK hoặc INCOMPLETE theo nguyên nhân
+If uncertainty remains that policy does not permit:
+    BLOCK or INCOMPLETE depending on cause
 ```
 
-Đây là quy tắc minh họa cho dịch vụ, không phải thuật toán xếp hạng chung cho mọi tổ chức. Nguy cơ phơi lộ, loại tài sản và điều kiện giảm thiểu có thể tạo các nhánh quyết định bổ sung, nhưng phải được đặc tả rõ để tránh xử lý tùy ý.
+These are illustrative rules for a service, not a universal ranking algorithm for every organization. Exposure risk, asset type, and mitigation conditions can create extra decision branches, but must be clearly specified to avoid arbitrary handling.
 
-### 7.3. Gắn quyết định với đúng đầu vào
+### 7.3. Binding decisions to exact inputs
 
-Quyết định cần ràng buộc với:
+Decisions need binding to:
 
-- Digest của artifact ứng viên.
-- Phiên bản inventory hoặc SBOM.
-- Thời điểm và định danh dữ liệu lỗ hổng.
-- Phiên bản chính sách.
-- Kết quả phân tích và ngoại lệ đang dùng.
+- Candidate artifact digest.
+- Inventory or SBOM version.
+- Vulnerability data timestamp and identifier.
+- Policy version.
+- Analysis results and active exceptions.
 
-Nếu rebuild tạo artifact khác, thay base image, đổi dependency hoặc điều kiện ảnh hưởng thay đổi, phải đánh giá lại phần bằng chứng liên quan.
+If a rebuild produces a different artifact, changes base image, alters dependencies, or impact conditions change, relevant evidence must be re-evaluated.
 
-Một chữ ký của báo cáo có thể bảo vệ nguồn gốc và tính toàn vẹn của báo cáo theo mô hình tin cậy đã chọn. Nó không tự chứng minh inventory đầy đủ hay kết luận vulnerability đúng.
+A report signature can protect the report's origin and integrity under the chosen trust model. It does not by itself prove inventory completeness or correctness of vulnerability conclusions.
 
-## 8. Ví dụ finding có đủ ngữ cảnh
+## 8. Example finding with sufficient context
 
-Dữ liệu sau dùng advisory giả định `ADV-DEMO-001`. Giả sử advisory mô tả lỗi trong tính năng xử lý biểu thức của `org.example:expr-engine`, ảnh hưởng các bản từ 2.0.0 tới trước 2.3.7.
+The following data uses hypothetical advisory `ADV-DEMO-001`. Suppose the advisory describes a flaw in the expression processing feature of `org.example:expr-engine`, affecting versions from 2.0.0 up to before 2.3.7.
 
 ```json
 {
@@ -315,7 +315,7 @@ Dữ liệu sau dùng advisory giả định `ADV-DEMO-001`. Giả sử advisory
   "assessment": {
     "status": "AFFECTED",
     "reachability": "confirmed",
-    "reason": "Tinh nang xu ly bieu thuc nhan du lieu khong tin cay"
+    "reason": "Expression processing feature accepts untrusted data"
   },
   "owner": "orders-team",
   "policyVersion": "dependency-risk-demo-v1",
@@ -323,177 +323,177 @@ Dữ liệu sau dùng advisory giả định `ADV-DEMO-001`. Giả sử advisory
 }
 ```
 
-`<digest-artifact-A>` là placeholder cần được thay bằng định danh digest thực trong hệ thống triển khai. Một finding vận hành còn cần thời điểm phát hiện, nguồn advisory, thời hạn xử lý và liên kết bằng chứng chi tiết.
+`<digest-artifact-A>` is a placeholder that must be replaced by an actual digest identifier in deployed systems. An operational finding also needs detection timestamp, advisory source, remediation deadline, and detailed evidence links.
 
-Không nên nhúng dữ liệu khách hàng, token hoặc nội dung bí mật dùng trong quá trình tái hiện vào báo cáo chung. Chứng cứ nhạy cảm cần kho riêng với quyền truy cập phù hợp.
+Do not embed customer data, tokens, or secrets used during reproduction into general reports. Sensitive evidence requires a separate store with appropriate access permissions.
 
-### Diễn giải tình huống
+### Scenario interpretation
 
-1. Package bị ảnh hưởng là dependency bắc cầu, không có khai báo trực tiếp trong ứng dụng.
-2. Bản được resolve và đóng gói là 2.3.4.
-3. Tính năng liên quan đang bật và có đường nhận dữ liệu không tin cậy.
-4. Finding được xác định áp dụng cho artifact A.
-5. Bản 2.3.7 được giả định sửa advisory này, nhưng vẫn phải kiểm tra tương thích và các finding khác.
+1. The affected package is a transitive dependency, not directly declared in the application.
+2. The resolved and packaged version is 2.3.4.
+3. The relevant feature is enabled and has a path receiving untrusted data.
+4. The finding is determined to apply to artifact A.
+5. Version 2.3.7 is assumed to fix this advisory, yet compatibility and other findings must still be checked.
 
-“Nâng lên 2.3.7” là hướng khắc phục finding giả định, không phải tuyên bố rằng phiên bản đó không có bất kỳ lỗ hổng nào.
+“Upgrade to 2.3.7” is the remediation path for the hypothetical finding, not a claim that that version has zero vulnerabilities.
 
-## 9. Lựa chọn khắc phục và xác minh
+## 9. Remediation options and verification
 
-### 9.1. Các phương án
+### 9.1. Options
 
-| Phương án | Khi có thể dùng | Điều cần xác minh |
+| Option | When usable | What to verify |
 | --- | --- | --- |
-| Nâng dependency trực tiếp | Thành phần có bản sửa tương thích | Resolver chọn đúng bản; chức năng và kiểm soát bảo mật vẫn đúng |
-| Nâng thành phần cha | Bản starter hoặc framework mới kéo dependency đã sửa | Graph thực tế không còn bản bị ảnh hưởng ở đường khác |
-| Ràng buộc phiên bản bắc cầu | Có thể thay riêng dependency và đã đánh giá tương thích | API, hành vi, cấu hình và hỗ trợ của thành phần cha |
-| Loại bỏ dependency hoặc tính năng | Không cần sử dụng nữa | Không còn bản sao trong artifact và không còn đường sử dụng cần thiết |
-| Dùng bản vá của nhà cung cấp | Có bằng chứng backport cho đúng gói | Nguồn gốc, định danh bản build và phạm vi bản vá |
-| Giảm thiểu tạm thời | Chưa có bản sửa hoặc cần thời gian chuyển đổi | Hiệu lực kiểm soát bù, rủi ro còn lại và ngoại lệ có hạn |
+| Upgrade direct dependency | Component has a compatible fix | Resolver selects right version; functionality and security controls remain intact |
+| Upgrade parent component | Newer starter or framework pulls in fixed dependency | Actual graph no longer contains affected version on other paths |
+| Constrain transitive version | Can swap dependency separately and compatibility assessed | Constraints take real effect; does not break parent API, behavior, config, or support |
+| Remove dependency or feature | No longer needed | No copies remain in artifact and no needed usage paths remain |
+| Apply vendor patch | Backport evidence exists for exact package | Origin, build identifier, and patch scope |
+| Temporary mitigation | Fix unavailable or transition time needed | Compensating control efficacy, residual risk, and time-boxed exception |
 
-Không nên ép mọi dependency bắc cầu lên một số phiên bản mới nhất mà bỏ qua tương thích. Một bản sửa bảo mật có thể thay đổi hành vi hoặc yêu cầu cấu hình, nên cần kế hoạch kiểm tra phù hợp.
+Do not force every transitive dependency to a latest version number while ignoring compatibility. A security patch may alter behavior or require configuration changes, needing an appropriate test plan.
 
-Dependency locking giúp kiểm soát phiên bản đã chọn, nhưng không chứng minh phiên bản đó không có lỗ hổng. Kiểm tra digest giúp phát hiện thay đổi nội dung so với giá trị được tin cậy, nhưng không thay thế phân tích lỗ hổng và độ tin cậy của nguồn cung cấp.
+Dependency locking helps control selected versions, yet does not prove those versions lack vulnerabilities. Digest checks detect content changes against trusted values, yet do not replace vulnerability analysis and supply source trustworthiness.
 
-### 9.2. Xác minh theo nhiều ranh giới
+### 9.2. Verification across multiple boundaries
 
-Với ví dụ ở trên:
+For the example above:
 
-1. Chọn bản starter tương thích hoặc ràng buộc dependency đã sửa.
-2. Resolve lại graph và kiểm tra các đường đưa `expr-engine` vào.
-3. Tạo artifact mới và xác nhận nội dung thực tế.
-4. Quét lại với dữ liệu còn mới theo chính sách.
-5. Chạy kiểm tra chức năng và bảo mật liên quan tới xử lý biểu thức.
-6. Triển khai theo quy trình được phê duyệt.
-7. Xác nhận các instance, job hoặc môi trường thuộc phạm vi không còn chạy artifact A.
-8. Lưu bằng chứng và cập nhật trạng thái finding theo phạm vi đã hoàn tất.
+1. Select a compatible starter version or constrain the fixed dependency.
+2. Re-resolve the graph and check all paths introducing `expr-engine`.
+3. Build a new artifact and confirm actual contents.
+4. Re-scan with fresh data per policy.
+5. Run functional and security tests related to expression processing.
+6. Deploy following approved process.
+7. Confirm in-scope instances, jobs, or environments no longer run artifact A.
+8. Save evidence and update finding status according to completed scope.
 
-Một kiểm thử hồi quy có ý nghĩa cần chứng minh hành vi bảo mật đã thay đổi ở ranh giới liên quan, không chỉ xác nhận một chuỗi phiên bản khác đi.
+A meaningful regression test must prove security behavior changed at the relevant boundary, not just confirm a version string changed.
 
-### 9.3. Đóng finding đúng phạm vi
+### 9.3. Closing findings with accurate scope
 
-Có thể ghi nhận “đã sửa trong bản build B” khi artifact B đã được xác minh. Chỉ đóng phạm vi sản xuất khi các đối tượng cần thay thế đã được xử lý theo yêu cầu.
+One can record “fixed in build B” once artifact B is verified. Close production scope only when all targets requiring replacement have been handled as required.
 
-Nếu một image cũ vẫn được dùng bởi scheduled job hoặc một môi trường phục hồi, inventory phải phản ánh điều đó. Việc deployment chính đã cập nhật không tự bao phủ mọi nơi có thể khởi chạy lại artifact cũ.
+If an old image is still used by a scheduled job or a recovery environment, the inventory must reflect that. Updating the primary deployment does not automatically cover every place able to relaunch the old artifact.
 
-## 10. Ngoại lệ và chấp nhận rủi ro
+## 10. Exceptions and risk acceptance
 
-Một ngoại lệ tối thiểu cần:
+An exception minimally needs:
 
-- Finding và thành phần cụ thể.
-- Artifact hoặc tập artifact được nhận diện rõ.
-- Môi trường, tính năng và thời hạn áp dụng.
-- Lý do chưa khắc phục được.
-- Rủi ro còn lại và biện pháp giảm thiểu có bằng chứng.
-- Chủ sở hữu khắc phục và người có thẩm quyền chấp nhận rủi ro.
-- Thời điểm hết hiệu lực và điều kiện phải đánh giá lại sớm.
-- Kế hoạch sửa và cách xác nhận hoàn tất.
+- Specific finding and component.
+- Clearly identified artifact or artifact set.
+- Applicable environment, feature, and duration.
+- Reason remediation is not yet possible.
+- Residual risk and evidence-backed mitigations.
+- Remediation owner and risk-accepting authority.
+- Expiration time and early re-evaluation triggers.
+- Fix plan and completion verification method.
 
-Điều kiện đánh giá lại có thể gồm có thông tin khai thác mới, thay đổi độ phơi lộ, bật tính năng liên quan, đổi artifact hoặc kiểm soát bù mất hiệu lực.
+Re-evaluation triggers can include new exploitation info, exposure changes, enabling related features, changing artifacts, or compensating controls becoming ineffective.
 
-### Suppression không phải quyết định rủi ro
+### Suppression is not a risk decision
 
-Một suppression chỉ ẩn hoặc thay cách hiển thị kết quả của công cụ. Nó không tự tạo bằng chứng false positive và cũng không thay thế ngoại lệ.
+A suppression merely hides or changes how tool output displays. It neither creates false-positive evidence nor replaces an exception.
 
-Nếu cần suppression để tránh nhiễu, nó phải tham chiếu tới kết luận đã được phê duyệt, có phạm vi và hạn sử dụng. Không dùng wildcard bao phủ toàn package hoặc mọi advisory nếu cơ sở đánh giá chỉ áp dụng cho một finding.
+If suppression is needed to reduce noise, it must reference an approved conclusion, with scope and expiration. Do not use wildcards covering an entire package or all advisories when assessment basis applies to a single finding.
 
-Ngoại lệ hết hạn phải trở lại trạng thái bị chặn hoặc cần đánh giá theo chính sách. Tự gia hạn vô hạn làm mất ý nghĩa của yêu cầu thời hạn.
+Expired exceptions must return to blocked or require assessment per policy. Unlimited auto-renewal defeats the purpose of deadline requirements.
 
-### Phát hành khẩn khi công cụ gặp lỗi
+### Emergency releases when tools fail
 
-Nếu cần đường phát hành khẩn, phải đặc tả sẵn thẩm quyền, bằng chứng thay thế, giới hạn artifact và thời hạn bổ sung kiểm tra. Không coi scanner lỗi là một kết quả quét sạch.
+If an emergency release path is needed, pre-specify authority, alternative evidence, artifact restrictions, and deadline to complete missing checks. Do not treat a failed scanner as a clean scan result.
 
-Quy trình khẩn cần hiển thị rõ rằng quyết định dựa trên ngoại lệ hoặc bằng chứng thay thế. Người xem báo cáo phải phân biệt được nó với một lần kiểm tra đầy đủ theo quy trình bình thường.
+Emergency workflows must clearly display that the decision relies on an exception or alternative evidence. Report viewers must be able to distinguish it from a full normal check.
 
-## 11. Theo dõi sau phát hành và rollback
+## 11. Post-release monitoring and rollback
 
-Một dependency có thể chưa có advisory khi phát hành nhưng được công bố lỗ hổng sau đó. Vì vậy, cần đối chiếu lại inventory của sản phẩm đang chạy khi nguồn dữ liệu có thay đổi.
+A dependency might have no advisory at release time and have a vulnerability disclosed later. Therefore, re-match inventories of running products when data sources change.
 
-Hệ thống quản lý cần trả lời được:
+The management system must answer:
 
-- Artifact nào chứa thành phần bị ảnh hưởng?
-- Artifact đó ở môi trường, instance, job hoặc nhóm khách hàng nào?
-- Phiên bản nào đã được thay thế và phiên bản nào còn tồn tại?
-- Ngoại lệ nào đang cho phép tiếp tục sử dụng?
-- Thông tin mới có làm mất hiệu lực kết luận không bị ảnh hưởng trước đây không?
+- Which artifacts contain the affected component?
+- Which environments, instances, jobs, or customer groups hold that artifact?
+- Which versions were replaced and which still remain?
+- Which exceptions currently permit continued use?
+- Does new intelligence invalidate prior not-affected conclusions?
 
-Theo dõi sau phát hành có thể dùng đối chiếu lại inventory đã lưu. Khi dữ liệu inventory thiếu hoặc nghi ngờ sai, cần tái kiểm kê hoặc quét artifact, không chỉ chạy lại phép đối chiếu trên danh sách chưa đầy đủ.
+Post-release monitoring can reuse stored inventories for re-matching. When inventory data is missing or suspected inaccurate, re-inventory or scan the artifact rather than simply re-matching an incomplete list.
 
-Rollback là một quyết định phát hành có rủi ro riêng. Artifact cũ có thể đã được chấp thuận trước khi advisory mới xuất hiện. Cần đánh giá với thông tin hiện tại thay vì dùng lại vô điều kiện quyết định cũ.
+Rollback is a release decision carrying its own risks. An old artifact might have been approved before a new advisory emerged. Evaluate against current intelligence rather than unconditionally reusing old decisions.
 
-Trong sự cố, biện pháp có thể là rollback tới một bản còn đáp ứng chính sách, tắt một tính năng, hạn chế đường truy cập hoặc triển khai bản vá. Việc lựa chọn phải dựa vào cả rủi ro bảo mật và khả năng phục hồi được đặc tả cho dịch vụ.
+During incidents, measures may include rolling back to a build still meeting policy, disabling a feature, restricting access paths, or deploying a patch. The choice must weigh both security risk and recoverability specified for the service.
 
-## 12. Thiết kế kiểm thử từ yêu cầu
+## 12. Designing tests from requirements
 
-| Tình huống | Kết quả mong đợi | Yêu cầu liên quan |
+| Scenario | Expected result | Related requirements |
 | --- | --- | --- |
-| Dependency trực tiếp không có finding trong phạm vi dữ liệu thử | Kết quả đúng phạm vi, không tuyên bố an toàn tuyệt đối | SEC-DEP-03 |
-| Dependency bắc cầu thuộc khoảng ảnh hưởng | Tạo finding với đúng đường dependency | SEC-DEP-02, SEC-DEP-04 |
-| File khai báo và bản resolve khác nhau | Đánh giá bản resolve và artifact thực | SEC-DEP-02 |
-| Hai package cùng tên ngắn nhưng khác namespace | Không ghép nhầm advisory | SEC-DEP-04, SEC-DEP-05 |
-| Hai advisory ID là alias của cùng lỗ hổng | Liên kết đúng, tránh nhân đôi công việc | SEC-DEP-04 |
-| Có hai bản sao thư viện trong artifact | Nhận diện cả bản còn bị ảnh hưởng | SEC-DEP-01, SEC-DEP-02 |
-| Scanner không đọc được một JAR trong phạm vi bắt buộc | PARTIAL hoặc INCOMPLETE, không ALLOW do số finding bằng 0 | SEC-DEP-03, SEC-DEP-06 |
-| Dữ liệu advisory quá tuổi cho phép | Không quyết định như với dữ liệu còn mới | SEC-DEP-03, SEC-DEP-06 |
-| Reachability không xác định | Giữ trạng thái bất định và áp chính sách tương ứng | SEC-DEP-05 |
-| Bằng chứng NOT_AFFECTED chỉ áp dụng artifact A | Không tự áp cho artifact B hoặc cấu hình khác | SEC-DEP-05, SEC-DEP-07 |
-| Dependency chỉ dùng trong build | Đánh giá rủi ro CI, không coi là không thuộc quản lý | SEC-DEP-01 |
-| Ngoại lệ hết hạn hoặc sai digest | Không bỏ qua cổng phát hành | SEC-DEP-07 |
-| Cấu hình suppression rộng hơn kết luận phê duyệt | Phát hiện và từ chối suppression không hợp lệ | SEC-DEP-07 |
-| PR đã merge nhưng artifact vẫn chứa bản cũ | Finding chưa được coi là khắc phục ở artifact | SEC-DEP-08 |
-| Artifact mới sạch finding nhưng một job vẫn chạy bản cũ | Chưa đóng phạm vi triển khai còn bị ảnh hưởng | SEC-DEP-08, SEC-DEP-09 |
-| Advisory mới xuất hiện sau phát hành | Tạo đánh giá lại và công việc trong thời hạn | SEC-DEP-09 |
-| Rollback tới artifact có rủi ro mới vượt chính sách | Chặn hoặc yêu cầu ngoại lệ hợp lệ | SEC-DEP-10 |
-| Báo cáo chứa nội dung thử nghiệm nhạy cảm | Chỉ lưu chứng cứ ở phạm vi và quyền phù hợp | SEC-DEP-11 |
+| Direct dependency has no findings in test data scope | Result scoped accurately, no absolute safety claim | SEC-DEP-03 |
+| Transitive dependency falls in affected range | Generates finding with accurate dependency path | SEC-DEP-02, SEC-DEP-04 |
+| Declaration file and resolved version differ | Evaluates resolved version and actual artifact | SEC-DEP-02 |
+| Two packages share short name across namespaces | Does not cross-match advisories | SEC-DEP-04, SEC-DEP-05 |
+| Two advisory IDs are aliases of the same vulnerability | Linked properly, avoiding duplicated work | SEC-DEP-04 |
+| Two copies of library exist in artifact | Identifies the copy still affected | SEC-DEP-01, SEC-DEP-02 |
+| Scanner fails to read a JAR within mandatory scope | PARTIAL or INCOMPLETE, no ALLOW based on 0 findings | SEC-DEP-03, SEC-DEP-06 |
+| Advisory data exceeds allowed age | Does not decide as if data were fresh | SEC-DEP-03, SEC-DEP-06 |
+| Reachability undetermined | Retains uncertain status and applies corresponding policy | SEC-DEP-05 |
+| NOT_AFFECTED evidence applies only to artifact A | Not auto-applied to artifact B or other configs | SEC-DEP-05, SEC-DEP-07 |
+| Build-only dependency | Evaluates CI risk, not treated as unmanaged | SEC-DEP-01 |
+| Expired or wrong-digest exception | Does not bypass release gate | SEC-DEP-07 |
+| Suppression configuration broader than approved conclusion | Detects and rejects invalid suppression | SEC-DEP-07 |
+| PR merged but artifact still contains old version | Finding not considered remediated in artifact | SEC-DEP-08 |
+| New artifact clean of findings while a job still runs old build | Affected deployment scope not yet closed | SEC-DEP-08, SEC-DEP-09 |
+| New advisory appears post-release | Triggers re-evaluation and work items within deadline | SEC-DEP-09 |
+| Rollback to artifact with new risk exceeding policy | Blocks or requires valid exception | SEC-DEP-10 |
+| Report contains sensitive test contents | Stores evidence only in appropriate scope and permissions | SEC-DEP-11 |
 
-### Ví dụ Given/When/Then cho cổng phát hành
+### Given/When/Then example for release gate
 
 ```text
 Given:
-  Artifact A chứa org.example:expr-engine:2.3.4.
-  Advisory giả định ADV-DEMO-001 áp dụng cho phiên bản này.
-  Finding thuộc nhóm bị chặn theo chính sách.
-  Không có ngoại lệ còn hiệu lực.
+  Artifact A contains org.example:expr-engine:2.3.4.
+  Hypothetical advisory ADV-DEMO-001 applies to this version.
+  The finding falls under the policy's blocking category.
+  No valid exception exists.
 
 When:
-  Pipeline yêu cầu phát hành artifact A.
+  The pipeline requests to release artifact A.
 
 Then:
-  Quyết định là BLOCK.
-  Artifact A không được triển khai qua cổng phát hành đó.
-  Kết quả ghi đúng digest, advisory, package và phiên bản chính sách.
-  Việc đổi tên ticket hoặc chạy lại cùng scan không làm mất finding.
+  The decision is BLOCK.
+  Artifact A is not deployed through that release gate.
+  Result records exact digest, advisory, package, and policy version.
+  Renaming tickets or re-running the same scan does not erase the finding.
 ```
 
-Một phép thử khác cần làm scanner lỗi hoặc dữ liệu quá hạn và xác nhận kết quả INCOMPLETE. Hai trường hợp “có rủi ro bị chặn” và “chưa đủ bằng chứng” cần được phân biệt trong báo cáo, dù cả hai có thể ngăn phát hành.
+Another test must induce scanner failure or stale data and confirm an INCOMPLETE result. The two cases “risk blocked” and “insufficient evidence” must be distinguished in reports, even though both can prevent release.
 
-## 13. Liên kết rủi ro, kiến trúc và bằng chứng
+## 13. Linking risks, architecture, and evidence
 
-| Rủi ro | Yêu cầu | Điểm cưỡng chế | Bằng chứng |
+| Risk | Requirements | Enforcement point | Evidence |
 | --- | --- | --- | --- |
-| R-DEP-01: bỏ sót thư viện bắc cầu có lỗ hổng | SEC-DEP-01, SEC-DEP-02 | Resolver, kiểm kê artifact và bộ đối chiếu | Inventory và test có dependency bắc cầu bị ảnh hưởng |
-| R-DEP-02: phát hành khi scanner thất bại | SEC-DEP-03, SEC-DEP-06 | Cổng phát hành | Test lỗi scanner và quyết định INCOMPLETE |
-| R-DEP-03: đánh giá sai là không bị ảnh hưởng | SEC-DEP-05 | Quy trình triage và quản lý bằng chứng | Kết luận có phạm vi, giả định và điều kiện tái đánh giá |
-| R-DEP-04: ngoại lệ tồn tại vô hạn | SEC-DEP-07 | Kho ngoại lệ và kiểm tra tại thời điểm phát hành | Test hết hạn, sai artifact và kiểm soát gia hạn |
-| R-DEP-05: source đã sửa nhưng sản xuất còn bản cũ | SEC-DEP-08, SEC-DEP-09 | Kiểm chứng artifact và inventory triển khai | Đối chiếu digest trên phạm vi cần xử lý |
-| R-DEP-06: phục hồi bằng artifact không còn đáp ứng chính sách | SEC-DEP-10 | Quy trình rollback | Đánh giá lại với dữ liệu advisory hiện tại |
+| R-DEP-01: missing vulnerable transitive library | SEC-DEP-01, SEC-DEP-02 | Resolver, artifact inventory, and matcher | Inventory and test with affected transitive dependency |
+| R-DEP-02: releasing when scanner fails | SEC-DEP-03, SEC-DEP-06 | Release gate | Scanner failure test and INCOMPLETE decision |
+| R-DEP-03: falsely assessed as unaffected | SEC-DEP-05 | Triage process and evidence management | Conclusion with scope, assumptions, and re-evaluation triggers |
+| R-DEP-04: exceptions lasting indefinitely | SEC-DEP-07 | Exception store and release-time verification | Expiration, wrong-artifact, and renewal control tests |
+| R-DEP-05: source fixed while production retains old build | SEC-DEP-08, SEC-DEP-09 | Artifact verification and deployment inventory | Digest reconciliation across remediation scope |
+| R-DEP-06: recovering with artifact no longer meeting policy | SEC-DEP-10 | Rollback workflow | Re-evaluation with current advisory intelligence |
 
-Thiết kế cần phân công rõ đội nền tảng sở hữu công cụ và dữ liệu, đội sản phẩm sở hữu ngữ cảnh sử dụng và khắc phục, người có thẩm quyền chịu trách nhiệm quyết định rủi ro. Quyền chấp nhận ngoại lệ không nên được suy ra chỉ từ quyền sửa file build.
+Design must clearly assign platform teams to own tools and data, product teams to own usage context and remediation, and authorized personnel to own risk decisions. Authority to approve exceptions should not be inferred merely from permissions to edit build files.
 
-Khi thay công cụ quét, nguồn advisory, cách đóng gói hoặc phiên bản framework, cần xem xét lại độ bao phủ và cách diễn giải kết quả. Một bộ kiểm thử đối chiếu với dữ liệu giả định đã biết giúp phát hiện việc pipeline đột nhiên bỏ sót phạm vi mà không bị nhận ra.
+When changing scanning tools, advisory sources, packaging methods, or framework versions, review coverage and result interpretation. A benchmark test suite against known synthetic data helps detect when a pipeline suddenly drops scope unnoticed.
 
-## 14. Lỗi thường gặp và cách hoàn thiện đặc tả
+## 14. Common mistakes and how to complete specifications
 
-| Lỗi | Cách hoàn thiện |
+| Mistake | Way to improve |
 | --- | --- |
-| Chỉ kiểm tra dependency khai báo trực tiếp | Kiểm kê bản resolve, dependency bắc cầu và nội dung artifact |
-| Lấy số lượng CVE làm thước đo duy nhất | Đánh giá ảnh hưởng, phơi lộ, khai thác và rủi ro còn lại |
-| Coi không có call trong trace là không thể bị ảnh hưởng | Ghi giới hạn phân tích và giữ unknown khi thiếu bằng chứng |
-| Đổi scanner lỗi thành kết quả không có finding | Tách trạng thái quét, kết luận finding và quyết định phát hành |
-| Gắn suppression để vượt gate mà không có hồ sơ | Ràng buộc suppression với kết luận hoặc ngoại lệ có hạn |
-| Chỉ cập nhật số phiên bản trong source | Xác minh graph, artifact, hành vi và triển khai |
-| Dùng bản mới hơn rồi gọi là không còn lỗ hổng | Đánh giá lại finding và dữ liệu hiện có trên artifact mới |
-| Cho rằng SBOM hoặc chữ ký là chứng nhận không có lỗ hổng | Kiểm tra riêng độ đầy đủ, nguồn gốc và thông tin vulnerability |
-| Tự khởi động lại thời hạn xử lý khi đổi ticket | Giữ T0 theo quy tắc, lưu lịch sử và lý do thay đổi |
-| Dùng lại quyết định an toàn cũ khi rollback | Đánh giá theo advisory, chính sách và ngữ cảnh hiện tại |
+| Checking only directly declared dependencies | Inventory resolved builds, transitive dependencies, and artifact contents |
+| Using CVE count as the sole metric | Evaluate impact, exposure, exploitability, and residual risk |
+| Treating no call in traces as impossible to be affected | Record analysis limitations and preserve unknown when evidence lacks |
+| Turning failed scans into zero findings | Separate scan state, finding conclusion, and release decision |
+| Adding suppressions to pass gates without records | Bind suppressions to time-boxed conclusions or exceptions |
+| Updating only version numbers in source | Verify graph, artifact, behavior, and deployment |
+| Using newer version and calling it vulnerability-free | Re-evaluate findings and available data on the new artifact |
+| Assuming an SBOM or signature certifies zero vulnerabilities | Separately verify completeness, origin, and vulnerability intelligence |
+| Resetting remediation deadlines on ticket changes | Keep T0 per rules, store history and change reasons |
+| Reusing old safety decisions on rollback | Evaluate against current advisories, policies, and context |
 
-Một đặc tả đầy đủ giúp đội phát triển biết cần thay đổi thành phần nào, đội kiểm thử biết điều kiện nào phải chặn và đội vận hành biết artifact nào còn bị ảnh hưởng. Khi finding được gắn với đúng thành phần, ngữ cảnh, thời hạn và bằng chứng, quản lý dependency vulnerability trở thành một phần có thể kiểm chứng của vòng đời phát triển an toàn.
+A complete specification helps developers know which component to change, testers know which conditions must block, and operators know which artifacts remain affected. When findings are bound to exact components, contexts, deadlines, and evidence, dependency vulnerability management becomes a verifiable part of the secure development lifecycle.

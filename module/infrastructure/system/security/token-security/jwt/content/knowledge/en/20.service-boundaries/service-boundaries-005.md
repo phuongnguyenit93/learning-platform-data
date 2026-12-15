@@ -1,93 +1,93 @@
-# Tách danh tính người dùng khỏi danh tính dịch vụ
+# Separating User Identity from Service Identity
 
-## 1. Vì sao phải tách hai loại danh tính?
+## 1. Why must the two types of identities be separated?
 
-Trong hệ thống có nhiều API và dịch vụ, một request thường đi qua nhiều thành phần. Ví dụ, người dùng Alice gọi Orders API; Orders API cần gọi Inventory API để kiểm tra tồn kho rồi gọi Payments API để thanh toán. Khi request đi qua các ranh giới dịch vụ, hệ thống phải trả lời hai câu hỏi riêng:
+In a system with multiple APIs and services, a request often traverses multiple components. For example, user Alice calls the Orders API; the Orders API needs to call the Inventory API to check stock and then call the Payments API to charge payment. As the request crosses service boundaries, the system must answer two separate questions:
 
-- **Ai là người dùng hoặc chủ thể mà hành động đang đại diện?**
-- **Dịch vụ hoặc workload nào đang thực hiện request tới dịch vụ tiếp theo?**
+- **Who is the user or principal on whose behalf the action is being performed?**
+- **Which service or workload is executing the request to the next service?**
 
-Hai danh tính này liên quan với nhau nhưng không giống nhau. Alice là subject của hành động nghiệp vụ; Orders Service là service/client đang gọi Inventory hoặc Payments. Nếu gộp chúng thành một danh tính, hệ thống dễ gặp các vấn đề:
+These two identities are related, but they are not the same. Alice is the subject of the business action; Orders Service is the service/client calling Inventory or Payments. Conflating them into a single identity leads to problems:
 
-- Không phân biệt được quyền của người dùng với quyền vận hành của dịch vụ.
-- Dịch vụ có quyền rộng vô tình dùng quyền của mình thay cho người dùng (confused deputy).
-- Audit log chỉ ghi một tên, không biết ai yêu cầu và thành phần nào thực hiện.
-- Token của một dịch vụ bị chuyển tiếp sang API không phải recipient dự kiến.
-- Quyền của người dùng bị nâng lên theo quyền rộng của service account.
-- Một service credential bị dùng để giả lập danh tính người dùng.
+- Inability to distinguish user permissions from service operational permissions.
+- A broadly privileged service inadvertently using its own authority on behalf of a user (confused deputy).
+- Audit logs recording only a single name, obscuring who requested and which component executed.
+- A service's token being forwarded to an API that is not the intended recipient.
+- User privileges being elevated to match the broad permissions of a service account.
+- A service credential being used to fabricate a user identity.
 
-JWT có thể mang nhiều thông tin về subject, client, actor và recipient. Nhưng tên claim và ý nghĩa của chúng phải theo profile/giao thức. Không được mặc định rằng mọi JWT có cùng cách biểu diễn user và service.
+JWTs can carry a great deal of information about subject, client, actor, and recipient. However, claim names and their semantics must follow the profile/protocol. Never assume all JWTs represent users and services in the same way.
 
-Bài học này thuộc phạm vi bảo mật JWT/OAuth và ranh giới dịch vụ tổng quát, không phụ thuộc Java, Spring Security hay framework triển khai.
+This lesson belongs to general JWT/OAuth security and service boundaries, independent of Java, Spring Security, or any implementation framework.
 
-## 2. Phân biệt các khái niệm danh tính
+## 2. Distinguishing identity concepts
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| User / resource owner | Người dùng nào đang được đại diện? | Alice |
-| Subject (sub) | Token đang nói về chủ thể nào? | Alice trong token delegated; client trong một số token client credentials |
-| OAuth client (client_id) | Phần mềm/client nào đã yêu cầu hoặc nhận token? | orders-service |
-| Service/workload identity | Workload đang chạy và kết nối tới dịch vụ là workload nào? | spiffe://example.org/prod/orders hoặc danh tính workload được quản lý |
-| Actor (act) | Thực thể nào đang hành động thay mặt subject trong delegation? | Orders Service |
-| Audience (aud) | Token được phát hành cho resource server nào? | Payments API |
-| Scope/permission | Token cho phép thực hiện hành động nào? | payments.write |
+| User / resource owner | Which user is being represented? | Alice |
+| Subject (`sub`) | Which principal does the token speak about? | Alice in a delegated token; the client in certain client credentials tokens |
+| OAuth client (`client_id`) | Which software/client requested or received the token? | `orders-service` |
+| Service/workload identity | Which running workload is connecting to the service? | `spiffe://example.org/prod/orders` or a managed workload identity |
+| Actor (`act`) | Which entity is acting on behalf of the subject in delegation? | Orders Service |
+| Audience (`aud`) | Which resource server was the token issued for? | Payments API |
+| Scope/permission | Which actions does the token permit? | `payments.write` |
 
 ### User identity
 
-User identity đại diện cho người dùng cuối hoặc principal mà hành động nghiệp vụ tác động tới. Nó thường được xác định bằng claim sub trong access token dành cho user. sub phải được hiểu trong namespace của issuer; cùng một chuỗi subject từ hai issuer khác nhau không nhất thiết là cùng một người.
+User identity represents the end user or principal affected by the business action. It is usually identified by the `sub` claim in a user-targeted access token. `sub` must be interpreted within the issuer's namespace; the same subject string from two different issuers is not necessarily the same person.
 
-User identity không tự cho biết dịch vụ nào đang gọi API. Nếu một request đi qua Orders Service, resource server có thể cần biết cả Alice và Orders Service.
+User identity does not by itself tell which service is calling the API. If a request passes through Orders Service, the resource server may need to know both Alice and Orders Service.
 
 ### OAuth client identity
 
-client_id nhận diện OAuth client đã được đăng ký với Authorization Server. Trong hệ thống service-to-service, OAuth client thường tương ứng với một ứng dụng hoặc workload logic như orders-service.
+`client_id` identifies an OAuth client registered with the Authorization Server. In service-to-service systems, an OAuth client usually corresponds to a logical application or workload such as `orders-service`.
 
-Tuy nhiên, client_id không nhất thiết nhận diện một process, container hoặc instance duy nhất. Nhiều replica của cùng một dịch vụ có thể dùng chung client registration. Nếu cần nhận diện workload cụ thể, có thể dùng cơ chế workload identity hoặc chứng thư riêng theo kiến trúc.
+However, `client_id` does not necessarily identify a single unique process, container, or instance. Multiple replicas of the same service can share a client registration. If identifying a specific workload is required, use workload identity mechanisms or per-instance certificates as suited to the architecture.
 
 ### Service/workload identity
 
-Service identity đại diện cho workload đang chạy, ví dụ một service trong môi trường production. Danh tính này có thể được xác thực bằng:
+Service identity represents the running workload, such as a service in a production environment. This identity can be authenticated via:
 
-- OAuth client authentication, chẳng hạn private_key_jwt hoặc client certificate.
-- Mutual TLS (mTLS) với chứng thư client được cấp cho workload.
-- Workload identity do nền tảng hạ tầng cấp và xác minh.
-- Một cơ chế service account được quản trị tập trung.
+- OAuth client authentication, such as `private_key_jwt` or client certificates.
+- Mutual TLS (mTLS) with a client certificate issued to the workload.
+- Workload identity issued and verified by the infrastructure platform.
+- A centrally managed service account mechanism.
 
-Service identity trả lời "workload nào đang kết nối?". Nó không tự chứng minh rằng người dùng cuối có quyền thực hiện thao tác đang yêu cầu.
+Service identity answers "which workload is connecting?". It does not by itself prove that the end user has permission to perform the requested operation.
 
 ### Actor identity
 
-Trong mô hình delegation, actor là thực thể thực hiện hành động thay mặt subject. RFC 8693 định nghĩa claim act để biểu diễn actor trong token được phát hành qua Token Exchange. Actor có thể là một dịch vụ hoặc một client khác.
+In a delegation model, the actor is the entity performing the action on behalf of the subject. RFC 8693 defines the `act` claim to represent the actor in tokens issued via Token Exchange. An actor can be a service or another client.
 
-Không phải mọi token đều cần claim act. Nếu service gọi API bằng quyền của chính nó, không có user delegation thì token có thể chỉ đại diện cho client/service theo profile client credentials.
+Not every token needs an `act` claim. If a service calls an API using its own authority without user delegation, the token can simply represent the client/service under the client credentials profile.
 
-## 3. sub, client_id, act và aud không thay thế nhau
+## 3. sub, client_id, act, and aud do not replace one another
 
-Các claim thường xuất hiện trong access token có ngữ nghĩa khác nhau:
+Claims commonly appearing in access tokens have distinct semantics:
 
-| Claim | Ý nghĩa thường dùng | Không nên suy diễn |
+| Claim | Common meaning | Should not infer |
 | --- | --- | --- |
-| sub | Subject của token theo issuer/profile | Không luôn luôn là user cuối |
-| client_id | OAuth client đã yêu cầu token | Không nhất thiết là một instance duy nhất |
-| act | Actor đang hành động thay mặt subject theo RFC 8693 | Không phải bằng chứng tự thân rằng actor được phép |
-| aud | Resource server hoặc audience được phép nhận token | Không biểu diễn người dùng hay caller |
-| scope | Quyền được cấp cho token theo profile | Không tự chứng minh user/actor có quyền nghiệp vụ |
-| iss | Issuer phát hành token | Không phải subject hoặc client |
-| azp | Authorized party trong một số ngữ cảnh OpenID Connect, đặc biệt ID Token | Không phải claim service identity phổ quát cho mọi access token |
+| `sub` | Subject of the token per issuer/profile | Not always the end user |
+| `client_id` | OAuth client that requested the token | Not necessarily a unique instance |
+| `act` | Actor acting on behalf of subject per RFC 8693 | Not standalone proof that the actor is permitted |
+| `aud` | Resource server or audience permitted to receive the token | Does not represent the user or caller |
+| `scope` | Permissions granted to the token per profile | Does not prove user/actor has business permissions |
+| `iss` | Issuer that issued the token | Not subject or client |
+| `azp` | Authorized party in some OpenID Connect contexts, especially ID Tokens | Not a universal service identity claim for all access tokens |
 
-### sub không phải lúc nào cũng là user
+### sub is not always a user
 
-Với JWT access token theo RFC 9068:
+For JWT access tokens per RFC 9068:
 
-- sub xác định subject của token.
-- Với token được cấp bằng client credentials grant, sub phải là client_id của client theo profile này.
-- Với luồng đại diện người dùng, sub thường là định danh người dùng.
+- `sub` identifies the subject of the token.
+- For tokens issued via the client credentials grant, `sub` must be the client's `client_id` under this profile.
+- For user-delegated flows, `sub` is typically the user identifier.
 
-Do đó, resource server không được chỉ nhìn thấy sub rồi mặc định đó là user. Nó phải biết token profile/grant context hoặc áp dụng quy ước issuer đã công bố.
+Therefore, a resource server must not simply see `sub` and assume it is a user. It must know the token profile/grant context or apply the issuer's published conventions.
 
-### Ví dụ token delegated
+### Example delegated token
 
-Một access token có thể biểu diễn Alice là subject, Orders Service là client và actor:
+An access token can represent Alice as subject and Orders Service as client and actor:
 
 ~~~json
 {
@@ -104,11 +104,11 @@ Một access token có thể biểu diễn Alice là subject, Orders Service là
 }
 ~~~
 
-Đây là ví dụ profile JWT access token có delegation. Cấu trúc thực tế phụ thuộc Authorization Server và profile. Resource server phải xác minh chữ ký, issuer, audience, thời hạn và quyền trước khi tin bất kỳ claim nào.
+This is an example of a JWT access token profile with delegation. Actual structure depends on the Authorization Server and profile. The resource server must verify signature, issuer, audience, expiration, and permissions before trusting any claim.
 
-### Ví dụ token client credentials
+### Example client credentials token
 
-Khi Orders Service gọi Inventory API bằng quyền của chính dịch vụ, token có thể biểu diễn client làm subject:
+When Orders Service calls Inventory API with the service's own authority, the token may represent the client as subject:
 
 ~~~json
 {
@@ -122,75 +122,75 @@ Khi Orders Service gọi Inventory API bằng quyền của chính dịch vụ, 
 }
 ~~~
 
-Token này không khẳng định Alice đang thực hiện request. Nếu Inventory API cần biết user nào khởi tạo thao tác, một service-only token như trên không đủ; cần một mô hình delegation được xác thực.
+This token does not assert that Alice is performing the request. If the Inventory API needs to know which user initiated the operation, a service-only token like this is insufficient; a verified delegation model is required.
 
-## 4. Hai mô hình gọi dịch vụ: service acts as itself và on-behalf-of
+## 4. Two service invocation patterns: service acts as itself and on-behalf-of
 
-### Dịch vụ hành động bằng quyền của chính nó
+### Service acting with its own authority
 
-Client Credentials grant phù hợp khi một service cần truy cập resource bằng quyền được cấp cho chính OAuth client/service đó, không đại diện cho user cụ thể.
+The Client Credentials grant is appropriate when a service needs to access a resource using permissions granted to that OAuth client/service itself, without representing a specific user.
 
-Ví dụ:
+Examples:
 
-- Inventory Service định kỳ đồng bộ dữ liệu kho.
-- Billing Service đọc cấu hình thanh toán của hệ thống.
-- Monitoring Service truy vấn metrics mà nó được phép xem.
+- Inventory Service periodically syncing warehouse data.
+- Billing Service reading system payment configuration.
+- Monitoring Service querying metrics it is permitted to view.
 
-Trong mô hình này:
+In this pattern:
 
-- Service phải xác thực với Authorization Server.
-- AS kiểm tra client, grant và quyền đã đăng ký.
-- Token mới có audience đúng resource server và scope tối thiểu.
-- Resource server xác minh token như machine-to-machine credential.
-- Không tự tạo sub giả đại diện cho một người dùng.
+- The service must authenticate to the Authorization Server.
+- The AS checks the registered client, grant, and permissions.
+- The new token has an audience matching the resource server and minimal scope.
+- The resource server verifies the token as a machine-to-machine credential.
+- Do not fabricate a fake `sub` representing a user.
 
-### Dịch vụ hành động thay mặt người dùng
+### Service acting on behalf of a user
 
-Nếu Alice yêu cầu xem hoặc sửa dữ liệu của chính mình qua Orders Service, downstream API có thể cần biết Alice là subject và Orders Service là actor.
+If Alice requests to view or modify her own data via Orders Service, downstream APIs may need to know that Alice is the subject and Orders Service is the actor.
 
-Mô hình on-behalf-of/delegation cần:
+The on-behalf-of/delegation pattern requires:
 
-- Token đầu vào đã xác thực đại diện cho Alice.
-- Orders Service được xác thực như client/actor.
-- AS kiểm tra Orders Service có được phép hành động thay mặt Alice hay không.
-- Token đầu ra giới hạn theo audience, scope và thời hạn cần thiết.
-- Downstream resource server kiểm tra cả subject lẫn actor nếu nghiệp vụ yêu cầu.
+- An authenticated inbound token representing Alice.
+- Orders Service authenticated as client/actor.
+- The AS checking whether Orders Service is permitted to act on behalf of Alice.
+- An outbound token restricted by required audience, scope, and lifetime.
+- Downstream resource servers checking both subject and actor if business logic requires.
 
-Không phải mọi hệ thống đều triển khai cùng một OAuth extension cho on-behalf-of. RFC 8693 Token Exchange cung cấp cơ chế chuẩn hóa với subject_token và actor tùy chọn; các profile khác có thể định nghĩa quy trình tương đương.
+Not every system implements the same OAuth extension for on-behalf-of. RFC 8693 Token Exchange provides a standardized mechanism with `subject_token` and optional actor; other profiles may define equivalent workflows.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Client Credentials / service-only | Delegated / on-behalf-of |
+| Criterion | Client Credentials / service-only | Delegated / on-behalf-of |
 | --- | --- | --- |
-| Subject | Client/service theo token profile | User hoặc principal được đại diện |
-| Actor | Không nhất thiết có actor riêng; client chính là principal của token | Service/client đang hành động thay mặt subject |
-| Nguồn quyền | Quyền được cấp cho service/client | Quyền của subject kết hợp quyền và phạm vi delegation của actor |
-| Dùng khi | Tác vụ hệ thống không gắn với user cụ thể | Request có ngữ cảnh user cần giữ qua ranh giới dịch vụ |
-| Rủi ro chính | Service account có quyền quá rộng | Actor vượt quyền delegation hoặc nhầm subject/actor |
+| Subject | Client/service per token profile | User or represented principal |
+| Actor | No separate actor necessarily; client itself is the token principal | Service/client acting on behalf of subject |
+| Permission source | Permissions granted to the service/client | Subject permissions combined with actor delegation permissions and scope |
+| When to use | System tasks not tied to a specific user | Requests with user context that must persist across service boundaries |
+| Main risk | Service account having overly broad permissions | Actor exceeding delegation scope or confusing subject/actor |
 
-## 5. Vì sao không nên gộp user và service thành một tài khoản?
+## 5. Why should user and service not be merged into one account?
 
-Một cách triển khai sai thường gặp là tạo một user giả như system-user rồi gán mọi request của service vào user đó. Cách này làm mất thông tin ai đã yêu cầu hành động và dễ tạo quyền quá rộng.
+A common anti-pattern is creating a fake user like `system-user` and assigning all service requests to that user. This loses information about who requested the action and easily creates overly broad privileges.
 
-Ví dụ, Orders Service có quyền gọi Payments API để tạo giao dịch. Nếu mọi request được gán sub=system-user và có role administrator, Payments API không thể phân biệt:
+For example, Orders Service has permission to call Payments API to create transactions. If every request is assigned `sub=system-user` with the `administrator` role, Payments API cannot distinguish:
 
-- Alice đang thanh toán đơn hàng của cô ấy.
-- Bob đang thanh toán đơn hàng của Bob.
-- Một tác vụ nền do Orders Service khởi tạo.
-- Một request bị khai thác để sử dụng quyền service ngoài ý định.
+- Alice paying for her own order.
+- Bob paying for Bob's order.
+- A background task initiated by Orders Service.
+- An exploited request abusing service privileges unintentionally.
 
-Hậu quả:
+Consequences:
 
-- Authorization khó kiểm tra ownership theo user.
-- Audit trail không thể quy trách nhiệm đúng.
-- Service credential trở thành con đường vượt qua quyền user.
-- Quyền bị lan truyền giữa các API.
+- Authorization cannot easily check user-based ownership.
+- Audit trails cannot assign proper accountability.
+- Service credentials become a bypass around user permissions.
+- Privileges bleed across APIs.
 
-Thay vì gộp danh tính, hãy giữ riêng subject và caller/actor, rồi định nghĩa rõ quan hệ ủy quyền giữa chúng.
+Instead of merging identities, keep subject and caller/actor separate, and explicitly define the delegation relationship between them.
 
-## 6. Token propagation qua nhiều service
+## 6. Token propagation across multiple services
 
-Khi một request đi qua nhiều dịch vụ, không nên mặc định chuyển tiếp cùng một access token tới mọi downstream API.
+When a request traverses multiple services, do not forward the exact same access token to every downstream API by default.
 
 ~~~mermaid
 flowchart LR
@@ -199,71 +199,71 @@ flowchart LR
     O -->|"Token aud=payments"| P["Payments API"]
 ~~~
 
-Orders API có thể nhận token dành cho chính nó. Khi cần gọi Inventory hoặc Payments, nó cần credential phù hợp với resource đích:
+The Orders API can accept tokens intended for itself. When it needs to call Inventory or Payments, it needs a credential appropriate for the target resource:
 
-- Nếu hành động hoàn toàn thuộc quyền service, dùng client credentials token có audience và scope phù hợp.
-- Nếu hành động phải giữ ngữ cảnh Alice, dùng token exchange/delegation để phát hành token cho downstream với subject Alice và actor Orders Service.
-- Nếu downstream chỉ cần một phần quyền, downscope token theo nguyên tắc quyền tối thiểu.
-- Không forward token có audience chỉ dành cho Orders API sang Payments API.
+- If the action falls strictly under service authority, use a client credentials token with appropriate audience and scope.
+- If the action must preserve Alice's context, use token exchange/delegation to issue a downstream token with subject Alice and actor Orders Service.
+- If downstream only needs a subset of permissions, downscope the token under the principle of least privilege.
+- Never forward a token whose audience is strictly Orders API to Payments API.
 
-Token exchange giúp thay đổi audience và quyền theo ranh giới dịch vụ mà vẫn giữ được thông tin subject/actor cần thiết. AS phải xác thực client và subject token trước khi phát hành token mới.
+Token exchange helps shift audience and permissions at service boundaries while retaining necessary subject/actor information. The AS must authenticate the client and subject token before issuing the new token.
 
-### Không truyền toàn bộ claims một cách mù quáng
+### Do not blindly propagate all claims
 
-Khi tạo token downstream, không sao chép mọi claim từ token đầu vào. Cần chọn các claim thật sự cần thiết:
+When creating downstream tokens, do not copy every claim from the inbound token. Select only the claims genuinely needed:
 
-- Giữ subject nếu downstream cần quyết định theo user.
-- Giữ actor/delegation context nếu downstream cần kiểm tra dịch vụ đang hành động.
-- Đặt audience đúng downstream resource.
-- Cấp scope vừa đủ cho thao tác.
-- Giữ các claim về tenant, transaction hoặc authorization context chỉ khi chúng có định nghĩa và nguồn tin cậy rõ ràng.
-- Không chuyển tiếp thông tin xác thực nhạy cảm hoặc claim không liên quan.
+- Preserve subject if downstream must make user-based decisions.
+- Preserve actor/delegation context if downstream needs to verify the acting service.
+- Set audience to the target downstream resource.
+- Grant only enough scope for the operation.
+- Retain tenant, transaction, or authorization context claims only when they have clear definitions and trusted origins.
+- Do not forward sensitive authentication details or unrelated claims.
 
-## 7. Xác thực service identity
+## 7. Authenticating service identity
 
-Service identity cần được xác thực độc lập với user identity. Một số cơ chế phổ biến:
+Service identity must be authenticated independently of user identity. Common mechanisms:
 
 ### OAuth client authentication
 
-Service có thể xác thực với token endpoint bằng phương thức client authentication được AS hỗ trợ và đăng ký, ví dụ:
+A service can authenticate to the token endpoint using a client authentication method supported and registered with the AS, such as:
 
-- Client secret qua kênh TLS trong trường hợp phù hợp; secret phải được quản lý và xoay vòng an toàn.
-- private_key_jwt, trong đó client ký assertion bằng private key đã đăng ký.
-- mTLS client authentication bằng chứng thư client.
+- Client secret over a TLS channel where appropriate; secrets must be securely managed and rotated.
+- `private_key_jwt`, where the client signs an assertion with a registered private key.
+- mTLS client authentication using a client certificate.
 
-Không dùng một client secret dùng chung cho mọi dịch vụ nếu có thể cấp credential riêng theo service. Credential cần có vòng đời, quyền và khả năng thu hồi riêng.
+Do not share a single client secret across all services when per-service credentials can be issued. Credentials need independent lifecycles, permissions, and revocability.
 
-### Mutual TLS và workload identity
+### Mutual TLS and workload identity
 
-mTLS cho phép hai bên xác thực chứng thư trong quá trình thiết lập TLS. Chứng thư client có thể gắn với danh tính service/workload. Cần kiểm tra chain, danh tính, thời hạn, key usage và policy cấp phát chứng thư.
+mTLS allows both sides to verify certificates during TLS establishment. A client certificate can be bound to a service/workload identity. Verify the certificate chain, identity, expiration, key usage, and issuance policy.
 
-Trong hạ tầng có workload identity, mỗi workload có thể nhận một danh tính riêng từ control plane hoặc identity provider. Resource server hoặc gateway xác minh danh tính đó qua trust domain và policy. Không coi tên pod, hostname hoặc header do caller tự gửi là bằng chứng workload identity.
+In infrastructure with workload identity, each workload can receive a dedicated identity from a control plane or identity provider. The resource server or gateway verifies that identity via trust domain and policy. Never treat pod names, hostnames, or caller-supplied headers as proof of workload identity.
 
-### Xác thực ở transport không thay thế authorization
+### Transport authentication does not replace authorization
 
-mTLS thành công chứng minh peer có quyền sử dụng chứng thư được tin cậy trong kết nối. Nó không tự chứng minh:
+Successful mTLS proves that the peer is authorized to use a trusted certificate in the connection. It does not by itself prove that:
 
-- User có quyền xem dữ liệu.
-- Service được phép gọi mọi endpoint.
-- Request thuộc đúng tenant.
-- Scope nghiệp vụ đủ cho thao tác.
+- The user has permission to view the data.
+- The service is permitted to call every endpoint.
+- The request belongs to the right tenant.
+- Business scope is sufficient for the operation.
 
-Resource server vẫn phải áp dụng authorization dựa trên token claims và policy.
+The resource server must still enforce authorization based on token claims and policies.
 
-## 8. Quy tắc authorization kết hợp user và service
+## 8. Authorization rules combining user and service
 
-Trong mô hình delegation, một thao tác chỉ nên được chấp nhận khi các điều kiện liên quan đều đạt:
+In a delegation model, an operation should only be accepted when all relevant conditions pass:
 
-1. Token được phát hành bởi issuer tin cậy và chữ ký hợp lệ.
-2. Audience khớp resource server.
-3. Subject là user/principal hợp lệ và còn hoạt động.
-4. Actor/client là service được phép gọi API.
-5. Actor được phép hành động thay mặt subject cho loại thao tác này.
-6. Scope của token bao gồm quyền cần thiết.
-7. User có quyền nghiệp vụ trên resource cụ thể (ownership/tenant/relationship).
-8. Service không vượt quá phạm vi delegation được cấp.
+1. The token was issued by a trusted issuer and the signature is valid.
+2. Audience matches the resource server.
+3. Subject is a valid and active user/principal.
+4. Actor/client is a service permitted to call the API.
+5. The actor is permitted to act on behalf of the subject for this type of operation.
+6. The token's scope includes the required permission.
+7. The user has business permission on the specific resource (ownership/tenant/relationship).
+8. The service does not exceed the granted delegation bounds.
 
-Ví dụ:
+Example:
 
 ~~~text
 allow =
@@ -277,23 +277,23 @@ allow =
     AND transaction_is_in_user_context
 ~~~
 
-Đây là policy minh họa. Không phải mọi API đều cần kiểm tra ownership theo cùng cách; nhưng quyền user, quyền service và quyền trên resource cần được phân biệt.
+This is an illustrative policy. Not every API needs to check ownership in the exact same way; however, user permissions, service permissions, and resource permissions must be kept distinct.
 
-### Tránh confused deputy
+### Preventing confused deputy
 
-Service có quyền gọi downstream không được tự động dùng quyền đó cho mọi request của user. Trước khi gọi downstream, service phải xác định:
+A service authorized to call downstream must not automatically exercise that privilege for every user request. Before calling downstream, the service must determine:
 
-- Request đến từ user nào?
-- User có quyền thực hiện hành động ở API nguồn không?
-- Service có quyền thực hiện hành động downstream không?
-- User có được ủy quyền cho service thực hiện hành động downstream không?
-- Token gửi downstream có audience/scope/subject/actor đúng không?
+- Which user did the request come from?
+- Does the user have permission to perform the action at the source API?
+- Does the service have permission to perform the downstream action?
+- Is the user authorized to delegate the downstream action to the service?
+- Does the token sent downstream have the right audience/scope/subject/actor?
 
-Nếu chỉ service có quyền mà user không có quyền, không được dùng service credential để vượt qua giới hạn user, trừ khi đây là một tác vụ hệ thống độc lập đã được policy cho phép.
+If only the service has permission while the user does not, never use the service credential to bypass user restrictions, unless it is an independent system task explicitly allowed by policy.
 
-## 9. Thiết kế token và claim theo từng luồng
+## 9. Designing tokens and claims per flow
 
-### Token service-only
+### Service-only token
 
 ~~~json
 {
@@ -307,9 +307,9 @@ Nếu chỉ service có quyền mà user không có quyền, không được dù
 }
 ~~~
 
-Token này đại diện cho service/client theo profile. Không gắn sub thành Alice nếu không có user delegation thực sự.
+This token represents the service/client per profile. Do not set `sub` to Alice without genuine user delegation.
 
-### Token delegated
+### Delegated token
 
 ~~~json
 {
@@ -326,26 +326,26 @@ Token này đại diện cho service/client theo profile. Không gắn sub thàn
 }
 ~~~
 
-Token này thể hiện subject Alice và actor Orders Service theo profile hỗ trợ delegation. Resource server phải xác minh claim và policy trước khi xử lý.
+This token expresses subject Alice and actor Orders Service under a profile supporting delegation. The resource server must verify claims and policies before processing.
 
-### Không nhầm azp với act
+### Do not confuse azp with act
 
-Trong OpenID Connect, azp là authorized party claim được sử dụng trong một số ngữ cảnh ID Token để nhận diện bên được token phát hành/được phép sử dụng token. act trong RFC 8693 biểu diễn actor trong delegation. Chúng có ngữ nghĩa và phạm vi khác nhau; không thay thế cho nhau.
+In OpenID Connect, `azp` is the authorized party claim used in certain ID Token contexts to identify the party to which the token was issued/is permitted to use it. `act` in RFC 8693 represents the actor in delegation. They have different semantics and scopes; do not substitute one for the other.
 
-Với JWT access token, hãy dùng claim và profile được AS công bố (ví dụ client_id theo RFC 9068 và act khi dùng RFC 8693). Không tự suy ra service identity từ azp nếu access-token profile không quy định.
+For JWT access tokens, use claims and profiles published by the AS (such as `client_id` per RFC 9068 and `act` when using RFC 8693). Do not infer service identity from `azp` if the access-token profile does not specify it.
 
-## 10. Audit và truy vết qua ranh giới dịch vụ
+## 10. Auditing and tracing across service boundaries
 
-Audit log cần giữ được cả user và service identity để trả lời:
+Audit logs need to capture both user and service identities to answer:
 
-- Ai khởi tạo hành động?
-- Dịch vụ nào đã nhận và xử lý request?
-- Dịch vụ nào gọi downstream?
-- Token được phát hành cho audience nào?
-- Quyền/scope nào được sử dụng?
-- Hành động được thực hiện thay mặt subject hay bằng quyền riêng của service?
+- Who initiated the action?
+- Which service received and processed the request?
+- Which service called downstream?
+- Which audience was the token issued for?
+- Which permissions/scopes were used?
+- Was the action performed on behalf of a subject or using the service's own authority?
 
-Một log event có thể chứa:
+A log event can contain:
 
 ~~~json
 {
@@ -361,93 +361,93 @@ Một log event có thể chứa:
 }
 ~~~
 
-Đây là cấu trúc audit minh họa, không phải claim JWT chuẩn. Không ghi raw access token, refresh token, client secret hoặc private key vào log. Có thể ghi token ID/fingerprint an toàn theo chính sách để điều tra mà không làm lộ credential.
+This is an illustrative audit structure, not a standard JWT claim set. Never log raw access tokens, refresh tokens, client secrets, or private keys. Safe token IDs/fingerprints may be logged per policy for investigation without exposing credentials.
 
-Correlation ID giúp nối request qua nhiều service nhưng không phải bằng chứng xác thực. Không tin correlation ID do caller tùy ý gửi nếu nó được dùng làm định danh bảo mật.
+Correlation IDs help link requests across services, but they are not authentication evidence. Never trust a caller-supplied correlation ID as a security identifier.
 
-## 11. Ranh giới tin cậy và các quy tắc vận hành
+## 11. Trust boundaries and operational rules
 
-### Mỗi service có identity và quyền riêng
+### Each service has its own identity and permissions
 
-- Cấp client registration/credential riêng theo service hoặc workload boundary.
-- Chỉ cấp scope cần thiết cho công việc của service.
-- Tách credential production, staging và development.
-- Xoay vòng và thu hồi credential độc lập.
-- Không chia sẻ private key hoặc client secret giữa các service không cùng trust boundary.
+- Issue separate client registrations/credentials per service or workload boundary.
+- Grant only the scopes needed for the service's work.
+- Separate production, staging, and development credentials.
+- Rotate and revoke credentials independently.
+- Never share private keys or client secrets across services in different trust boundaries.
 
-### Mỗi API xác minh recipient và caller
+### Each API verifies recipient and caller
 
-- Xác minh issuer và chữ ký hoặc introspection.
-- Kiểm tra audience đúng API.
-- Xác định token thuộc service-only hay delegated profile.
-- Kiểm tra subject, client/actor và scope theo profile.
-- Không tin các header như X-User, X-Service-Name hoặc X-Roles do request bên ngoài tự gửi, trừ khi chúng được gateway tin cậy xóa/ghi đè và truyền qua một kênh đã xác thực.
+- Verify issuer and signature or introspection.
+- Check audience matches the API.
+- Identify whether the token follows a service-only or delegated profile.
+- Check subject, client/actor, and scope per profile.
+- Never trust headers such as `X-User`, `X-Service-Name`, or `X-Roles` sent by external requests, unless they are stripped/overwritten by a trusted gateway and sent over an authenticated channel.
 
-### Gateway không thay thế kiểm tra tại service
+### The gateway does not replace service-level checks
 
-API gateway có thể xác thực token ở lớp biên, nhưng downstream service vẫn cần hiểu trust boundary của request. Nếu service có thể được gọi trực tiếp hoặc qua nhiều đường mạng, cần xác minh token hoặc nhận một assertion nội bộ được bảo vệ và ràng buộc đúng nguồn.
+An API gateway can validate tokens at the perimeter, but downstream services still need to understand the request's trust boundary. If a service can be called directly or over multiple network paths, it must verify tokens or receive a protected internal assertion bound to the right origin.
 
-Không mặc định rằng request đến từ mạng nội bộ là đáng tin. Mạng nội bộ có thể có workload bị xâm nhập, misconfiguration hoặc đường gọi ngoài dự kiến.
+Never assume that requests coming from an internal network are inherently trustworthy. Internal networks can harbor compromised workloads, misconfigurations, or unintended call paths.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một service account chung cho nhiều dịch vụ | Khó thu hồi riêng, audit không rõ và quyền bị chia sẻ | Identity/credential riêng theo service boundary |
-| Gán mọi request vào một user giả như system-user | Mất subject thật và khó kiểm tra ownership | Giữ subject user riêng; biểu diễn actor/service riêng |
-| Coi sub luôn là user | Hiểu sai token client credentials | Diễn giải theo issuer và token profile; RFC 9068 quy định sub là client_id trong client credentials |
-| Coi client_id là workload instance duy nhất | Không phân biệt được nhiều replica hoặc môi trường | Dùng workload identity riêng nếu cần nhận diện instance |
-| Dùng service credential toàn quyền cho mọi request user | Confused deputy và privilege escalation | Kết hợp quyền user, actor delegation và scope downstream |
-| Forward nguyên user token tới mọi API | Sai audience, lộ token rộng và vi phạm ranh giới | Token exchange hoặc credential đúng recipient |
-| Dùng client credentials token rồi tự thêm user claim | Tạo danh tính user không có bằng chứng | Dùng delegated flow được AS xác thực |
-| Chỉ kiểm tra scope, bỏ qua subject/actor | Service có thể dùng scope thay user ngoài ý muốn | Kiểm tra cả principal, actor và quyền trên resource |
-| Tin header X-User/X-Service từ caller | Caller có thể giả mạo danh tính | Xác thực token/workload; chỉ tin metadata từ hop đã xác thực |
-| Coi mTLS thành công là đủ authorization | Service hợp lệ có thể gọi API ngoài quyền | Kiểm tra audience, scope và policy nghiệp vụ |
-| Nhầm azp với act | Nhầm authorized party OIDC với actor delegation | Dùng đúng claim theo profile |
-| Không log riêng subject và actor | Không truy vết được ai yêu cầu và service nào thực hiện | Audit cả user, client/actor, workload và resource |
-| Dùng access token sai audience vì "cùng hệ thống" | Token bị chấp nhận ngoài mục tiêu phát hành | Audience validation chính xác tại từng resource server |
+| Sharing one service account across multiple services | Hard to revoke individually, unclear audits, shared privileges | Separate identities/credentials per service boundary |
+| Assigning all requests to a fake user like `system-user` | Loses real subject and prevents proper ownership checks | Keep user subject separate; represent actor/service separately |
+| Assuming `sub` is always a user | Misinterprets client credentials tokens | Interpret per issuer and token profile; RFC 9068 specifies `sub` is `client_id` in client credentials |
+| Treating `client_id` as a unique workload instance | Cannot distinguish multiple replicas or environments | Use dedicated workload identity if instance identification is needed |
+| Using full-privilege service credentials for all user requests | Confused deputy and privilege escalation | Combine user permissions, actor delegation, and downstream scope |
+| Forwarding the raw user token to all APIs | Wrong audience, broad token exposure, boundary violations | Token exchange or recipient-specific credentials |
+| Using a client credentials token and manually adding a user claim | Fabricates user identity without proof | Use an AS-verified delegated flow |
+| Checking only scope, ignoring subject/actor | Service can exercise scope on behalf of users unintentionally | Check principal, actor, and resource permissions |
+| Trusting `X-User`/`X-Service` headers from caller | Callers can spoof identity | Verify token/workload; trust metadata only from authenticated hops |
+| Treating successful mTLS as sufficient authorization | Valid services can call APIs outside their permissions | Check audience, scope, and business policies |
+| Confusing `azp` with `act` | Confuses OIDC authorized party with delegation actor | Use the right claim per profile |
+| Failing to log subject and actor separately | Cannot trace who requested and which service executed | Audit user, client/actor, workload, and resource |
+| Using wrong-audience access tokens because "same system" | Tokens accepted outside issuance target | Exact audience validation at each resource server |
 
-## 13. Bộ ca kiểm thử
+## 13. Test case suite
 
-Giả sử Alice gọi Orders API; Orders Service cần gọi Payments API. AS hỗ trợ access token JWT theo RFC 9068 và delegation theo RFC 8693.
+Suppose Alice calls Orders API; Orders Service needs to call Payments API. The AS supports JWT access tokens per RFC 9068 and delegation per RFC 8693.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Service gọi Inventory bằng client credentials token đúng audience/scope | **Chấp nhận** nếu service policy cho phép |
-| Client credentials token có sub=orders-service, API coi đó là Alice | **Từ chối**; token không đại diện user |
-| Delegated token có sub=alice, client_id=orders-service, actor hợp lệ và audience Payments API | **Chấp nhận** nếu scope và policy nghiệp vụ đạt |
-| Delegated token có actor là service không được phép | **Từ chối** |
-| User Alice không có quyền trên order nhưng Orders Service có quyền service rộng | **Từ chối** theo user/resource policy |
-| Token có chữ ký hợp lệ nhưng aud chỉ là Orders API gửi tới Payments API | **Từ chối** |
-| Token có scope=payments.read dùng cho thao tác capture | **Từ chối** |
-| Client tự gửi header X-User: admin để thay subject | **Bỏ qua/từ chối metadata không tin cậy** |
-| Service credential của staging được dùng ở production | **Từ chối** theo trust boundary |
-| mTLS certificate hợp lệ nhưng service không có scope yêu cầu | **Từ chối** |
-| Token có azp nhưng không có actor claim theo profile delegation | Không suy diễn azp thành actor; xử lý theo profile |
-| AS token exchange thành công nhưng cấp scope rộng hơn policy | **Không được phát hành**; test phát hiện lỗi authorization |
-| Token delegated có subject và actor đúng nhưng sai tenant/resource ownership | **Từ chối** |
-| Request đi qua gateway hợp lệ nhưng gọi trực tiếp downstream với token sai audience | Downstream **từ chối** |
-| Audit event ghi cả subject, actor/client và resource | Có thể truy vết đúng luồng; không chứa raw token |
+| Service calls Inventory with client credentials token of matching audience/scope | **Accept** if service policy permits |
+| Client credentials token has `sub=orders-service`, API treats it as Alice | **Reject**; token does not represent a user |
+| Delegated token has `sub=alice`, `client_id=orders-service`, valid actor, and Payments API audience | **Accept** if scope and business policies pass |
+| Delegated token has an unauthorized service as actor | **Reject** |
+| User Alice lacks permission on order, yet Orders Service has broad service permission | **Reject** per user/resource policy |
+| Token has valid signature, but `aud` is only Orders API sent to Payments API | **Reject** |
+| Token has `scope=payments.read` used for a capture operation | **Reject** |
+| Client sends `X-User: admin` header to alter subject | **Ignore/reject untrusted metadata** |
+| Staging service credential used in production | **Reject** per trust boundary |
+| Valid mTLS certificate, but service lacks required scope | **Reject** |
+| Token has `azp` but lacks delegation profile's actor claim | Do not infer `azp` as actor; handle per profile |
+| AS token exchange succeeds but issues scope broader than policy | **Must not issue**; test catches authorization flaw |
+| Delegated token has valid subject and actor, but wrong tenant/resource ownership | **Reject** |
+| Request passes through valid gateway, then calls downstream directly with wrong-audience token | Downstream **rejects** |
+| Audit event records both subject, actor/client, and resource | Traceable flow; contains no raw tokens |
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- User identity và service identity trả lời hai câu hỏi khác nhau; không gộp chúng thành một user giả.
-- sub là subject theo issuer/profile, không phải lúc nào cũng là user cuối. Với JWT access token theo RFC 9068, trong client credentials grant, sub là client_id.
-- client_id nhận diện OAuth client; nó không nhất thiết nhận diện một workload instance duy nhất.
-- Workload identity xác thực service đang kết nối; nó không tự cấp quyền nghiệp vụ cho user.
-- act theo RFC 8693 biểu diễn actor trong delegation; azp của OpenID Connect có ngữ nghĩa khác.
-- Client credentials phù hợp khi service hành động bằng quyền của chính nó; delegated/on-behalf-of phù hợp khi cần giữ subject và actor qua ranh giới dịch vụ.
-- Mỗi token phải có audience đúng resource server và scope tối thiểu.
-- Không forward token sai audience; dùng token exchange hoặc credential phù hợp cho downstream.
-- Authorization cần kết hợp subject, actor/service, scope và quyền trên resource; chỉ có service permission không đồng nghĩa user được phép.
-- mTLS/OAuth client authentication xác thực service; resource server vẫn phải kiểm tra authorization.
-- Audit cần ghi riêng subject, actor/client, workload và resource nhưng không ghi raw credential.
+- User identity and service identity answer two different questions; never merge them into a fake user.
+- `sub` is the subject per issuer/profile, not always the end user. For JWT access tokens per RFC 9068, in the client credentials grant, `sub` is `client_id`.
+- `client_id` identifies the OAuth client; it does not necessarily identify a single unique workload instance.
+- Workload identity authenticates the connecting service; it does not grant business permissions on behalf of a user.
+- `act` per RFC 8693 represents the actor in delegation; OpenID Connect's `azp` has different semantics.
+- Client credentials fit when a service acts under its own authority; delegated/on-behalf-of fits when preserving subject and actor across service boundaries is required.
+- Every token must have the target resource server's audience and minimal scope.
+- Never forward wrong-audience tokens; use token exchange or appropriate credentials for downstream.
+- Authorization needs to combine subject, actor/service, scope, and resource permissions; having service permission alone does not imply the user is permitted.
+- mTLS/OAuth client authentication authenticates the service; the resource server must still check authorization.
+- Audits must separately record subject, actor/client, workload, and resource without logging raw credentials.
 
-### Tài liệu chuẩn tham khảo
+### Reference standards
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework, mục 4.4](https://www.rfc-editor.org/rfc/rfc6749): Client Credentials Grant cho client truy cập bằng quyền của chính nó.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject token, actor token, delegation và claim act.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claim sub, client_id, audience và profile JWT access token.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): xác thực client bằng mTLS và ràng buộc access token với certificate.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth, giới hạn token và bảo vệ credential.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): danh tính end-user, ID Token và claim azp.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework, section 4.4](https://www.rfc-editor.org/rfc/rfc6749): Client Credentials Grant for clients accessing under their own authority.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): subject token, actor token, delegation, and `act` claim.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `sub`, `client_id`, audience claims, and JWT access token profile.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): authenticating clients via mTLS and binding access tokens to certificates.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth security practices, token restriction, and credential protection.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): end-user identity, ID Tokens, and `azp` claim.

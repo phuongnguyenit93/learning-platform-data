@@ -1,21 +1,21 @@
-# Topic authorization — Phân quyền truy cập topic trong hệ thống message và event
+# Topic authorization — Topic access authorization in messaging and event systems
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một quyết định phân quyền dựa trên **principal, action, resource và context**; cần phân biệt xác thực với cấp quyền, thực hành RBAC, ABAC, phân quyền theo đối tượng và tenant, đồng thời thực thi ở server. Ở chương **Message và event**, tài nguyên còn bao gồm **topic, queue, subscription, consumer group, stream và những thao tác quản trị broker**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision is based on **principal, action, resource, and context**; it is necessary to distinguish authentication from authorization, practice RBAC, ABAC, object-level and tenant-level authorization, and enforce on the server. In the **Messaging and events** chapter, resources also include **topics, queues, subscriptions, consumer groups, streams, and broker administrative operations**.
 
-Bài **Topic authorization** giúp người học:
+The **Topic authorization** lesson helps learners:
 
-1. Phân biệt **publish/write/send**, **read/consume/subscribe**, **describe/list** và các thao tác quản trị topic.
-2. Thiết kế **deny by default**, least privilege cho workload/service principal và giới hạn theo tenant, cluster, environment, namespace.
-3. Nhận diện nguy cơ **wildcard/prefix, shared topics, group permissions, replay/offset reset, DLQ/retry, bridge/mirror**.
-4. Giải thích ranh giới **broker-level authorization** so với **message-level/business authorization**; không coi message header hay topic name là bằng chứng quyền.
-5. Kết hợp broker PEP, policy/PDP/PIP/PAP, identity, cloud IAM, kiểm toán, mã hóa và khả năng thu hồi.
-6. Vận dụng TypeScript, SQL, sơ đồ, ma trận kiểm thử âm tính và tình huống thực tế đa tenant.
+1. Distinguish **publish/write/send**, **read/consume/subscribe**, **describe/list**, and topic administrative operations.
+2. Design **deny by default** and least privilege for workload/service principals, scoped by tenant, cluster, environment, and namespace.
+3. Identify risks from **wildcards/prefixes, shared topics, group permissions, replay/offset resets, DLQ/retries, and bridges/mirrors**.
+4. Explain the boundary between **broker-level authorization** and **message-level/business authorization**; never treat message headers or topic names as proof of permission.
+5. Combine broker PEPs, policy/PDP/PIP/PAP, identity, cloud IAM, auditing, encryption, and revocation capability.
+6. Apply TypeScript, SQL, diagrams, negative test matrices, and real-world multi-tenant scenarios.
 
-## 1. Topic authorization là gì?
+## 1. What is topic authorization?
 
-Trong hệ thống hướng sự kiện, producer ghi thông điệp vào topic; broker nhận và lưu/chuyển thông điệp; consumer đăng ký đọc rồi thực hiện xử lý.
+In an event-driven system, a producer writes messages to a topic; the broker receives and stores/forwards messages; consumers subscribe to read and process them.
 
 ~~~mermaid
 flowchart LR
@@ -25,20 +25,20 @@ flowchart LR
   C -->|"Publish"| O["Topic payments.events"]
 ~~~
 
-**Topic authorization** trả lời:
+**Topic authorization** answers:
 
-- **Principal nào** được phép publish hoặc consume một topic cụ thể?
-- Ai được **describe, list, create, delete, alter** topic hoặc quản lý ACL?
-- Quyền có giới hạn ở **tenant, môi trường, namespace, cluster, subscription, consumer group** nào không?
-- Với wildcard/prefix, quyền có áp dụng cho **topic sẽ được tạo trong tương lai** không?
-- Có điều kiện bổ sung về identity, thời hạn, workload, classification, approval hoặc policy version không?
-- Một action nghiệp vụ như **refund.issue** có được phép chỉ vì producer có quyền publish không?
+- **Which principal** is allowed to publish to or consume from a specific topic?
+- Who may **describe, list, create, delete, or alter** topics or manage ACLs?
+- Is permission restricted to a specific **tenant, environment, namespace, cluster, subscription, or consumer group**?
+- With wildcards/prefixes, does a grant apply to **topics created in the future**?
+- Are there additional conditions on identity, expiration, workload, classification, approval, or policy version?
+- Is a business action like **refund.issue** allowed merely because the producer has permission to publish?
 
-**Tên topic là một identifier, không phải chứng cứ PERMIT.** Tên khó đoán hay dễ đoán đều không làm thay đổi ranh giới quyền.
+**A topic name is an identifier, not proof of PERMIT.** Whether a name is hard or easy to guess does not change permission boundaries.
 
-### 1.1. Ví dụ đa tenant
+### 1.1. Multi-tenant example
 
-Giả sử SaaS có hai tenant **north** và **south**:
+Suppose a SaaS platform has two tenants **north** and **south**:
 
 ~~~text
 tenant.north.orders.events
@@ -47,7 +47,7 @@ tenant.north.payments.events
 tenant.south.payments.events
 ~~~
 
-Các workload:
+Workloads:
 
 ~~~text
 svc-order-north:
@@ -61,27 +61,27 @@ svc-analytics-south:
   consume tenant.south.orders.events
 ~~~
 
-Chính sách phải ngăn **svc-order-north** giả event của south, **svc-billing-north** đọc dữ liệu south, hoặc **svc-analytics-south** quản lý ACL/retention/delete topic của north.
+Policies must prevent **svc-order-north** from forging south events, **svc-billing-north** from reading south data, or **svc-analytics-south** from managing north's ACLs/retention/topic deletion.
 
-### 1.2. Topic, queue và subscription không đồng nghĩa
+### 1.2. Topic, queue, and subscription are not synonymous
 
-| Resource | Ý nghĩa | Authorization thường phải xét |
+| Resource | Meaning | Authorization typically evaluated |
 | --- | --- | --- |
-| **Topic / stream** | Đường sự kiện với một tên hoặc nhiều partition | Publish/write, consume/read, describe, manage |
-| **Queue** | Message chờ một hoặc nhiều worker xử lý | Send, receive, ack/delete, purge, configure |
-| **Subscription** | Quan hệ đăng ký nhận sự kiện | Subscribe, manage, receive |
-| **Consumer group** | Điều phối consumer và trạng thái offset | Group join/read, commit/reset/describe tùy broker |
-| **Exchange / subject / routing key** | Định tuyến trong RabbitMQ/NATS và hệ khác | Publish/subscribe/bind và pattern |
-| **DLQ / retry topic** | Lưu thông điệp lỗi hoặc chờ chạy lại | Write, read, replay, manage |
-| **Schema registry / KMS key** | Mô tả hoặc giải mã payload | Schema access, decrypt riêng |
+| **Topic / stream** | Event channel with one name or multiple partitions | Publish/write, consume/read, describe, manage |
+| **Queue** | Messages waiting for one or more workers to process | Send, receive, ack/delete, purge, configure |
+| **Subscription** | Registration relationship to receive events | Subscribe, manage, receive |
+| **Consumer group** | Consumer coordination and offset state | Group join/read, commit/reset/describe depending on broker |
+| **Exchange / subject / routing key** | Routing in RabbitMQ/NATS and other systems | Publish/subscribe/bind and patterns |
+| **DLQ / retry topic** | Stores failed or retry-queued messages | Write, read, replay, manage |
+| **Schema registry / KMS key** | Describes or decrypts payloads | Schema access, separate decrypt |
 
-Broker khác nhau có tên action, ngữ nghĩa resource và cấp quyền khác nhau. **Không bê nguyên Kafka ACL sang RabbitMQ, NATS hay SNS/SQS**; cần đọc security model thực tế của hệ được sử dụng.
+Different brokers have different action names, resource semantics, and permission models. **Do not copy Kafka ACLs directly onto RabbitMQ, NATS, or SNS/SQS**; read the actual security model of the system in use.
 
-## 2. Authentication không phải authorization
+## 2. Authentication is not authorization
 
-Một kết nối có thể được xác thực bằng **mTLS workload certificates**, SASL, OAuth/OIDC, IAM/cloud workload identity hoặc một gateway được ủy quyền.
+A connection can be authenticated using **mTLS workload certificates**, SASL, OAuth/OIDC, IAM/cloud workload identity, or an authorized gateway.
 
-Authentication trả lời **workload nào kết nối**. Authorization mới trả lời **workload đó được làm gì trên resource nào**.
+Authentication answers **which workload is connecting**. Authorization answers **what that workload may do on which resource**.
 
 ~~~text
 Authenticated as svc-order-north
@@ -91,9 +91,9 @@ Authenticated as svc-order-north
   != PERMIT grant new broker permissions
 ~~~
 
-TLS, VPC, VPN, private network hoặc firewall không thay identity-based authorization. Một workload trong mạng nội bộ vẫn có thể bị compromise hoặc gửi nhầm destination.
+TLS, VPCs, VPNs, private networks, or firewalls do not replace identity-based authorization. A workload inside an internal network can still be compromised or send to the wrong destination.
 
-### 2.1. Actor người dùng khác principal của producer
+### 2.1. Human user actor differs from producer principal
 
 ~~~text
 User An
@@ -102,54 +102,54 @@ User An
   -> publish tenant.north.orders.events
 ~~~
 
-Cần **hai lớp cấp quyền độc lập**:
+**Two independent authorization layers** are needed:
 
-1. **API authorization:** An có được tạo order đó trong tenant north không?
-2. **Broker authorization:** svc-order-north có được publish vào topic orders của north không?
+1. **API authorization:** Is An allowed to create that order in tenant north?
+2. **Broker authorization:** Is svc-order-north allowed to publish to north's orders topic?
 
-Một PERMIT từ broker cho publish **không chứng minh** An được thực hiện action nghiệp vụ. Trường **initiatedByUserId** trong event phải được server tạo từ identity có thẩm quyền, không dùng header do caller tự khai.
+A broker PERMIT for publishing **does not prove** An is allowed to perform the business action. The **initiatedByUserId** field in the event must be populated by the server from an authoritative identity, not from caller-supplied headers.
 
-### 2.2. Rủi ro service principal dùng chung
+### 2.2. Risks of shared service principals
 
-Nếu nhiều app dùng **svc-backend-all** có quyền **read/write/manage mọi topic**, compromise một app có thể dẫn đến đọc event nhạy cảm, giả payment/role-change events, mở subscription lấy dữ liệu lâu dài hoặc xóa topic.
+If multiple apps share **svc-backend-all** with **read/write/manage across all topics**, compromising one app can lead to reading sensitive events, forging payment/role-change events, opening long-lived subscriptions to harvest data, or deleting topics.
 
-Dùng **identity theo workload và permission/topic scope tối thiểu**, credential riêng theo environment và audit riêng. Không cấp ALL chỉ để xử lý một lỗi authorization ban đầu.
+Use **per-workload identities and least-privilege topic/permission scopes**, separate credentials per environment, and separate auditing. Never grant ALL just to silence an initial authorization error.
 
-## 3. Các nhóm action cần tách biệt
+## 3. Action groups that must be separated
 
-**Data plane** truyền/nhận message; **control plane** tạo, cấu hình và quản trị broker.
+The **data plane** transmits/receives messages; the **control plane** creates, configures, and administers the broker.
 
-| Nhóm | Action khái niệm | Rủi ro khi cấp rộng |
+| Group | Conceptual action | Risk when granted broadly |
 | --- | --- | --- |
-| Publish | topic.publish / write / send | Giả event, kích hoạt workflow ngoài ý định |
-| Consume | topic.read / receive | Đọc event cũ, dữ liệu PII/tài chính |
-| Subscribe | subscription.create / bind | Mở luồng nhận dữ liệu lâu dài |
-| Describe | topic.describe / metadata | Tiết lộ tên, topology, partitions và volume |
-| List | topic.list | Liệt kê tenant, hệ thống, data domains |
-| Create | topic.create | Chiếm namespace, tạo resource có quyền kế thừa |
-| Delete / Purge | topic.delete / queue.purge | Mất dữ liệu và gián đoạn pipeline |
-| Alter | topic.alter_config | Đổi retention, cleanup, routing, visibility |
-| Manage ACL | policy.grant / policy.revoke | Leo thang quyền |
-| Group operation | consumer_group.join / offsets.manage | Tranh chấp group, replay, làm gián đoạn tiến độ |
-| Transaction | transactional_id.use | Can thiệp luồng producer theo semantics broker |
-| Replay / DLQ | message.replay / dlq.read | Tái thực thi tác vụ và đọc dữ liệu thất bại |
-| Schema / decrypt | schema.read/alter, kms.decrypt | Giải mã payload hoặc phá tương thích |
+| Publish | topic.publish / write / send | Forged events, triggering unintended workflows |
+| Consume | topic.read / receive | Reading historical events, PII/financial data |
+| Subscribe | subscription.create / bind | Opening persistent data streams |
+| Describe | topic.describe / metadata | Exposing names, topology, partitions, and volume |
+| List | topic.list | Enumerating tenants, systems, data domains |
+| Create | topic.create | Squatting namespaces, creating resources with inherited rights |
+| Delete / Purge | topic.delete / queue.purge | Data loss and pipeline disruption |
+| Alter | topic.alter_config | Changing retention, cleanup, routing, visibility |
+| Manage ACL | policy.grant / policy.revoke | Privilege escalation |
+| Group operation | consumer_group.join / offsets.manage | Group contention, replay, disrupting progress |
+| Transaction | transactional_id.use | Interfering with producer flows per broker semantics |
+| Replay / DLQ | message.replay / dlq.read | Re-executing tasks and reading failed data |
+| Schema / decrypt | schema.read/alter, kms.decrypt | Decrypting payloads or breaking compatibility |
 
-Tên action chỉ là **mô hình giảng dạy**, không phải DSL của một broker cụ thể. ACL cần ánh xạ sang operation thật trong sản phẩm/phiên bản được triển khai.
+These action names are a **teaching model**, not the DSL of any specific broker. ACLs must be mapped to real operations in the deployed product/version.
 
-### 3.1. Read và metadata đều đáng bảo vệ
+### 3.1. Both read and metadata deserve protection
 
-Một consumer có quyền **Read** có thể đọc dữ liệu còn trong retention, kể cả message từ trước khi service được cấp quyền, nếu mô hình broker và offset cho phép. Nó cũng có thể xuất file/cache và giữ dữ liệu sau khi mất quyền broker.
+A consumer with **Read** permission can read data still within retention, including messages from before the service was granted access, if the broker model and offsets allow it. It can also export files/caches and retain data after losing broker permissions.
 
-Quyền **Describe/List** có thể lộ tên tenant, loại dữ liệu, sự tồn tại của payments topic, mức sử dụng hoặc cấu trúc hạ tầng. Cần cân nhắc **discovery permission** riêng khi metadata nhạy cảm.
+**Describe/List** permissions can leak tenant names, data types, the existence of a payments topic, usage levels, or infrastructure topology. Consider separate **discovery permissions** when metadata is sensitive.
 
-### 3.2. Publish không mặc nhiên cần consume
+### 3.2. Publish does not implicitly need consume
 
-Producer chuyên ghi **order.created** không nên mặc nhiên có Read/Subscribe. Consumer analytics chỉ đọc events có thể không cần Write/Delete/Alter. Khi app báo permission denied, tìm **operation chính xác còn thiếu**, không cấp toàn bộ nhóm quyền.
+A producer dedicated to writing **order.created** should not implicitly get Read/Subscribe. An analytics consumer that only reads events may not need Write/Delete/Alter. When an app reports permission denied, find the **exact missing operation** rather than granting an entire permission group.
 
-## 4. Tài nguyên, tenant và context
+## 4. Resource, tenant, and context
 
-Một quyết định trừu tượng:
+An abstract decision:
 
 ~~~json
 {
@@ -170,22 +170,22 @@ Một quyết định trừu tượng:
 }
 ~~~
 
-Chỉ PERMIT nếu:
+PERMIT only if:
 
-1. **Principal** được broker/gateway xác thực, không lấy từ message header.
-2. **Action** đến từ operation thực, không do client nói mình đang “chỉ đọc”.
-3. **Resource** có cluster/topic/tenant mapping đáng tin.
-4. **Scope** được xác minh cho environment/tenant/namespace.
-5. **Grant** còn hiệu lực, điều kiện ABAC thỏa và mandatory DENY không áp dụng.
-6. Kết quả PDP rõ ràng là PERMIT; unknown/INDETERMINATE không được coi ALLOW.
+1. **Principal** is authenticated by the broker/gateway, not taken from message headers.
+2. **Action** comes from the actual operation, not from the client claiming to be “read-only”.
+3. **Resource** has a trustworthy cluster/topic/tenant mapping.
+4. **Scope** is verified for environment/tenant/namespace.
+5. **Grant** is still valid, ABAC conditions hold, and no mandatory DENY applies.
+6. The PDP result is explicitly PERMIT; unknown/INDETERMINATE must not be treated as ALLOW.
 
-### 4.1. Cô lập môi trường
+### 4.1. Environment isolation
 
-Quyền publish ở **staging** không tự tạo quyền publish ở **production**. Tách clusters/namespaces hoặc credentials theo policy; không tái sử dụng cùng service secret với wildcard across environments.
+Permission to publish in **staging** does not grant permission to publish in **production**. Separate clusters/namespaces or credentials by policy; never reuse the same service secret with wildcards across environments.
 
-### 4.2. Tên topic không chứng minh tenant thật
+### 4.2. Topic names do not prove the real tenant
 
-Client có thể gửi:
+A client can send:
 
 ~~~json
 {
@@ -195,11 +195,11 @@ Client có thể gửi:
 }
 ~~~
 
-Broker/gateway phải kiểm tra **resource mapping tin cậy**, không tin tenantId hoặc isAuthorized từ payload. Topic name là locator; trong shared topic, tenant còn nằm bên trong event nên **broker topic ACL có thể không bảo vệ được từng tenant**.
+The broker/gateway must check **trusted resource mapping**, not trust `tenantId` or `isAuthorized` from the payload. The topic name is a locator; in shared topics, the tenant lives inside the event, so **broker topic ACLs may not protect individual tenants**.
 
-### 4.3. Shared topic không tạo tenant isolation
+### 4.3. Shared topics do not provide tenant isolation
 
-Một thiết kế:
+One design:
 
 ~~~text
 topic: orders.events
@@ -207,31 +207,31 @@ headers: x-tenant-id=north
 payload: event...
 ~~~
 
-nếu consumer north được broker cấp **Read** trên topic chung, consumer thường nhận được message của south trước khi client filter theo tenant header.
+if the north consumer is granted **Read** by the broker on the shared topic, the consumer typically receives south's messages before the client filters on the tenant header.
 
-**Client-side filtering không phải security boundary.** Thay thế có thể gồm:
+**Client-side filtering is not a security boundary.** Alternatives may include:
 
-- Topic hoặc subscription tách theo tenant nếu broker enforce được.
-- Trusted router/fan-out đọc shared topic, xác minh provenance và phân phối đến destination tách tenant có ACL.
-- Message-level encryption với key riêng tenant như một lớp bổ trợ; vẫn cần bảo vệ metadata và key access.
-- Chính sách chia sẻ rõ ràng nếu business chủ ý cho nhiều tenant đọc cùng luồng.
+- Per-tenant topics or subscriptions if the broker can enforce them.
+- A trusted router/fan-out reading the shared topic, verifying provenance, and distributing to per-tenant destinations with ACLs.
+- Message-level encryption with per-tenant keys as a supplementary layer; metadata and key access still require protection.
+- Explicit sharing policies if the business intentionally allows multiple tenants to read the same stream.
 
-## 5. Least privilege với publisher, subscriber và admin
+## 5. Least privilege for publishers, subscribers, and admins
 
-| Principal | Quyền cần | Quyền không cần |
+| Principal | Needed permissions | Unneeded permissions |
 | --- | --- | --- |
-| svc-orders-north | Publish orders của north | Read payments, Alter/Delete, ACL admin |
-| svc-billing-north | Consume orders north; Publish payments north | Read topics south, ACL admin |
-| svc-analytics-north | Consume topic analytics đã được lọc dữ liệu | Đọc toàn bộ payments raw nếu không cần |
-| svc-topic-provisioner | Create/Configure theo request đã duyệt | Không mặc nhiên Read/Write business data |
-| svc-dlq-reprocessor-north | Consume DLQ north; replay destination được duyệt | Replay mọi topic hoặc tenant |
-| svc-security-audit | Xem audit/metadata hợp lệ | Không tự có quyền đọc raw events |
+| svc-orders-north | Publish north orders | Read payments, Alter/Delete, ACL admin |
+| svc-billing-north | Consume north orders; Publish north payments | Read south topics, ACL admin |
+| svc-analytics-north | Consume filtered analytics topic | Reading all raw payments if unnecessary |
+| svc-topic-provisioner | Create/Configure per approved request | Should not implicitly Read/Write business data |
+| svc-dlq-reprocessor-north | Consume north DLQ; replay to approved destinations | Replay across any topic or tenant |
+| svc-security-audit | View valid audit/metadata | Does not automatically get Read on raw events |
 
-Quyền mới, action chưa phân loại hoặc topic chưa có policy phải **DENY mặc định**.
+New permissions, unclassified actions, or topics without a policy must **DENY by default**.
 
-### 5.1. Nguy cơ wildcard/prefix
+### 5.1. Wildcard/prefix risks
 
-Rule quá rộng:
+An overly broad rule:
 
 ~~~text
 principal=svc-orders-north
@@ -239,9 +239,9 @@ resource=topic:tenant.*
 operations=ALL
 ~~~
 
-có thể cấp cả quyền của south, payments, security events, DLQ hoặc topic tương lai.
+can grant access to south, payments, security events, DLQs, or future topics.
 
-Rule hẹp hơn:
+A narrower rule:
 
 ~~~text
 principal=svc-orders-north
@@ -249,68 +249,68 @@ resource=topic:tenant.north.orders.events
 operation=PUBLISH
 ~~~
 
-Một **prefix grant** có thể cần cho auto-provisioning, nhưng phải xem nó có áp dụng cho topic tương lai, loại dữ liệu nhạy cảm, tenant khác hoặc environment khác không.
+A **prefix grant** may be needed for auto-provisioning, but you must check whether it applies to future topics, sensitive data classes, other tenants, or other environments.
 
-### 5.2. Prefix boundary và canonicalization
+### 5.2. Prefix boundaries and canonicalization
 
-Ví dụ thiếu an toàn:
+An unsafe example:
 
 ~~~typescript
-// SAI: vẫn khớp tên tenant.northwest.orders.events.
+// WRONG: also matches tenant.northwest.orders.events.
 if (topic.startsWith("tenant.north")) {
   return "PERMIT";
 }
 ~~~
 
-Nếu buộc dùng prefix, phải xác minh **ranh giới segment**, canonicalization, tenant mapping và naming policy. Không tự giả định URL encoding, Unicode variants, case sensitivity hay separator của broker giống nhau.
+If prefixes must be used, verify **segment boundaries**, canonicalization, tenant mapping, and naming policies. Do not assume URL encoding, Unicode variants, case sensitivity, or separators behave identically across brokers.
 
-### 5.3. Create permission và namespace squatting
+### 5.3. Create permission and namespace squatting
 
-Một principal được **Create topic** có thể tạo topic mới trùng pattern mà một consumer khác có quyền read. Nếu broker có **auto-create topics**, việc chỉ gửi yêu cầu có tên mới cũng có thể có tác động control-plane.
+A principal with **Create topic** can create a new topic matching a pattern that another consumer has Read permission on. If the broker enables **auto-create topics**, simply sending a request with a new name can have control-plane impact.
 
-Cần xét:
+Consider:
 
-- **Ai** được tạo trong namespace/prefix nào?
-- Topic mới có **ACL mặc định** gì?
-- Có thể đặt tên giống resource business/tenant khác không?
-- Producer có thể lợi dụng auto-create để bơm event đến consumer đặc quyền không?
-- Có policy phê duyệt tên, owner, data classification và retention không?
+- **Who** can create within which namespace/prefix?
+- What **default ACL** does a new topic get?
+- Can someone choose a name colliding with another tenant/business resource?
+- Can a producer exploit auto-create to inject events toward privileged consumers?
+- Is there an approval policy for naming, owner, data classification, and retention?
 
-## 6. Broker PEP và ứng dụng PEP có vai trò khác nhau
+## 6. Broker PEP and application PEP have different roles
 
 ~~~mermaid
 flowchart TD
     A["Business request"] --> B["Application PEP: user/action/object"]
     B --> C{"Business PERMIT?"}
-    C -->|"Không"| X["DENY, no business side effect"]
-    C -->|"Có"| D["Authenticated producer workload"]
+    C -->|"No"| X["DENY, no business side effect"]
+    C -->|"Yes"| D["Authenticated producer workload"]
     D --> E["Broker PEP: publish/topic permissions"]
     E --> F{"Broker PERMIT?"}
-    F -->|"Không/unknown"| X
-    F -->|"Có"| G["Durable event"]
+    F -->|"No/unknown"| X
+    F -->|"Yes"| G["Durable event"]
     G --> H["Consumer: authenticated workload"]
     H --> I["Broker PEP: topic + group permissions"]
     I --> J{"Broker PERMIT?"}
-    J -->|"Không/unknown"| X
-    J -->|"Có"| K["Validate event provenance/schema/business action"]
+    J -->|"No/unknown"| X
+    J -->|"Yes"| K["Validate event provenance/schema/business action"]
     K --> L["Process + audit"]
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Broker PEP | Chặn publish/read/manage dựa trên authenticated principal |
-| Broker PDP/ACL evaluator | Tính effective grants theo topic, group, cluster và operations |
+| Broker PEP | Block publish/read/manage based on authenticated principal |
+| Broker PDP/ACL evaluator | Compute effective grants across topics, groups, clusters, and operations |
 | PIP | Workload identity, topic/tenant mapping, ACL sources, policy context |
-| PAP | Quản trị grants, namespace, policy versions và approval |
-| Application PEP/PDP | Xác minh quyền business action của user và resource |
-| Consumer handler | Kiểm tra event provenance, payload integrity, workflow state và idempotency |
-| Audit | Ghi authorization/enforcement/execution tách biệt |
+| PAP | Administer grants, namespaces, policy versions, and approvals |
+| Application PEP/PDP | Verify user business action permissions and resources |
+| Consumer handler | Check event provenance, payload integrity, workflow state, and idempotency |
+| Audit | Record authorization/enforcement/execution separately |
 
-Broker có thể triển khai ACL nội bộ không gọi PDP mạng từng message; mô hình **PEP/PDP/PIP** chỉ mô tả trách nhiệm, không bắt buộc kiến trúc microservice.
+A broker may implement internal ACLs without calling a networked PDP per message; the **PEP/PDP/PIP** model describes responsibilities, not a mandatory microservice architecture.
 
-### 6.1. Không biến quyền publish thành quyền tài chính
+### 6.1. Do not turn publish permission into financial authority
 
-Một event:
+An event:
 
 ~~~json
 {
@@ -322,36 +322,36 @@ Một event:
 }
 ~~~
 
-Nếu consumer thấy event được publish vào topic “được bảo vệ” rồi tự động refund, nó có thể bị **confused deputy**. Broker chỉ biết publisher có quyền Write trên topic; không chứng minh **usr-an có refund.issue**, payment-81 thuộc north hoặc workflow hợp lệ.
+If a consumer sees an event published to a “protected” topic and automatically issues a refund, it can become a **confused deputy**. The broker only knows the publisher had Write permission on the topic; it does not prove **usr-an holds refund.issue**, that payment-81 belongs to north, or that the workflow is valid.
 
-Consumer phải xác minh **producer identity/provenance**, schema, tenant/resource và business authorization qua nguồn có thẩm quyền trước khi tạo side effect.
+The consumer must verify **producer identity/provenance**, schema, tenant/resource, and business authorization from authoritative sources before creating side effects.
 
-## 7. Kafka: topic ACL không phải toàn bộ security model
+## 7. Kafka: topic ACLs are not the entire security model
 
-**Apache Kafka** là ví dụ hữu ích vì quyền thao tác thường liên quan **nhiều resource types**: topic, group, cluster và transactional ID. Các operation được broker hỗ trợ tùy phiên bản, cơ chế authorizer và nền tảng Kafka được quản lý.
+**Apache Kafka** is a useful example because operations often involve **multiple resource types**: topic, group, cluster, and transactional ID. Broker-supported operations vary by version, authorizer implementation, and managed Kafka platform.
 
-### 7.1. Producer và consumer thường cần nhiều hơn một ACL
+### 7.1. Producers and consumers often need more than one ACL
 
-Một producer muốn ghi có thể cần quyền **Write trên topic**, cùng những quyền phụ thuộc cho một số chế độ như idempotent/transactional producer hoặc metadata access. Consumer thường cần **Read trên topic** và **Read trên consumer group**, cũng như metadata operations tương ứng.
+A producer wishing to write may need **Write on the topic**, along with dependent permissions for certain modes like idempotent/transactional producers or metadata access. Consumers typically need **Read on the topic** and **Read on the consumer group**, as well as corresponding metadata operations.
 
-**Không coi bảng này là lệnh cấu hình universal.** Kiểm tra permission matrix của Kafka distribution/version đang chạy; nhiều operation có quan hệ ngầm (ví dụ Read/Write có thể bao hàm Describe trong semantics ACL Kafka), còn transaction/group operation có điều kiện riêng.
+**Do not treat this table as universal configuration commands.** Check the permission matrix of the Kafka distribution/version you run; many operations have implicit relationships (e.g., Read/Write may imply Describe in Kafka ACL semantics), and transaction/group operations have specific prerequisites.
 
-| Nhu cầu | Resource phải xét | Rủi ro |
+| Need | Resources to check | Risk |
 | --- | --- | --- |
-| Produce đơn giản | Topic và quyền metadata cần thiết | Không ghi được hoặc mở Write sai topic |
-| Produce với transactions | Topic và TransactionalId/cluster permissions tương ứng | Producer khác có thể mạo danh transactional workflow nếu cấp quá rộng |
-| Consume theo group | Topic + Group, đôi khi metadata operation | Đọc đúng topic nhưng join group trái phép |
-| Describe/list | Topic/cluster metadata theo broker | Liệt kê topic nhạy cảm |
-| Create topic | Topic/cluster control-plane authorization | Tự tạo topic thuộc namespace khác |
-| Alter/Delete | Topic config/lifecycle | Hủy retention hoặc phá dữ liệu |
-| ACL management | Cluster/topic security administration | Leo thang quyền, mở Read mọi topic |
-| Offset administration | Group/topic operations theo API cụ thể | Rewind/replay hoặc thay tiến độ xử lý |
+| Simple produce | Topic and required metadata permissions | Cannot write or accidentally opens Write on wrong topic |
+| Transactional produce | Topic and corresponding TransactionalId/cluster permissions | Another producer could impersonate transactional workflows if overly broad |
+| Group consume | Topic + Group, sometimes metadata operations | Reads right topic yet joins unauthorized group |
+| Describe/list | Topic/cluster metadata per broker | Enumerates sensitive topics |
+| Create topic | Topic/cluster control-plane authorization | Self-creates topics in another namespace |
+| Alter/Delete | Topic config/lifecycle | Destroys retention or data |
+| ACL management | Cluster/topic security administration | Privilege escalation, opens Read on all topics |
+| Offset administration | Group/topic operations per specific API | Rewind/replay or alter processing progress |
 
-**Người có quyền Topic Read chưa chắc có quyền tham gia mọi Group**; ngược lại, Group permission cũng không thay Read trên topic. Phải kiểm tra đủ tài nguyên mà operation thật tác động.
+**Having Topic Read does not necessarily allow joining every Group**; conversely, Group permission does not replace Read on a topic. Verify every resource the actual operation touches.
 
-### 7.2. Consumer group là một ranh giới phụ
+### 7.2. Consumer groups are a secondary boundary
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic = tenant.north.orders.events
@@ -359,107 +359,107 @@ Group = billing-north-v1
 Principal = svc-billing-north
 ~~~
 
-Một consumer có thể cần quyền trên **cả topic và group**, nên quản trị group phải giới hạn theo workload/tenant. Dùng group chung cho nhiều application có thể gây:
+A consumer may need permissions on **both the topic and the group**, so group administration must be scoped by workload/tenant. Sharing a group across multiple applications can cause:
 
-- Tranh chấp membership/rebalance làm chậm xử lý.
-- Consumer có quyền không phù hợp tham gia group.
-- Offset commit làm thay đổi vị trí xử lý của ứng dụng khác.
-- Nhiễu dữ liệu khi các ứng dụng dùng chung group sai kiến trúc.
+- Membership/rebalance contention slowing down processing.
+- Consumers with improper permissions joining the group.
+- Offset commits shifting the processing position of another application.
+- Data interference when apps mistakenly share a group.
 
-**Group ID không phải tenant ID được xác minh.** Không dùng convention tên group do client tùy chọn làm ranh giới nếu broker grant wildcard.
+**Group ID is not a verified tenant ID.** Never use client-chosen group naming conventions as a boundary if broker grants use wildcards.
 
-### 7.3. Replay và reset offset
+### 7.3. Replay and offset resets
 
-Kafka retention có thể còn nhiều sự kiện lịch sử. Nếu service vừa có quyền topic Read vừa được phép dùng một group mới/offset thích hợp, nó có thể đọc lại **những thông điệp cũ** vẫn đang lưu.
+Kafka retention may still hold many historical events. If a service has both topic Read permission and permission to use a new group/offset, it can re-read **old messages** still retained.
 
-Cần xem xét **read from beginning** như một năng lực có hậu quả dữ liệu:
+Treat **read from beginning** as a capability with data consequences:
 
 ~~~text
 Fresh consumer group
   -> choose earliest retained offset
-  -> consume events từ nhiều ngày trước
-  -> có thể thu thập dữ liệu không còn cần cho mục đích hiện tại
+  -> consume events from days ago
+  -> may collect data no longer needed for current purpose
 ~~~
 
-Quyền Read theo broker thường không tự giới hạn “chỉ message mới kể từ lúc cấp grant” trừ khi hệ thống xây thêm cơ chế tương ứng. Nếu điều kiện dữ liệu đòi giới hạn thời gian, có thể cần **topic tách, TTL/retention riêng, trusted replay service hoặc scoped data sharing**.
+Broker Read permissions do not automatically restrict to “only new messages since grant creation” unless the system builds a corresponding mechanism. If data rules require time bounds, you may need **separate topics, distinct TTL/retention, a trusted replay service, or scoped data sharing**.
 
-Đổi offset/reset tiến độ còn là **hành động vận hành** có thể gây trùng lặp và kích hoạt lại side effects; không coi nó chỉ là thao tác đọc vô hại.
+Changing offsets or resetting progress is also an **operational action** that can cause duplicates and re-trigger side effects; do not treat it as a harmless read.
 
-### 7.4. Auto-create, wildcard principal và deny rule
+### 7.4. Auto-create, wildcard principals, and deny rules
 
-Kafka có thể được cấu hình auto-create topics trong một số trường hợp. Khi producer tham chiếu một topic chưa tồn tại, phải xét nó có thể **tạo topic** hoặc gây provisioning theo quyền hiện hành không.
+Kafka can be configured to auto-create topics in certain setups. When a producer references a topic that does not exist yet, verify whether it can **create the topic** or trigger provisioning under current permissions.
 
-Rủi ro với cấu hình quá rộng:
+Risk with overly broad configurations:
 
 ~~~text
 Principal=*      Topic=*      Operation=ALL
 ~~~
 
-hoặc một broker có principal với quyền super-user bypass ACLs.
+or a broker having principals designated as super-users bypassing ACLs.
 
-**Sự vắng mặt của ACL** không nhất thiết tương đương DENY trong mọi cấu hình broker: phải kiểm tra mặc định authorizer, tùy chọn về principals được phép khi không có ACL và danh sách super users ở môi trường đang dùng. Hợp đồng mong muốn ở mức hệ thống là **không mở quyền ngoài ý định khi chưa có allow hợp lệ**.
+**Absence of an ACL** does not necessarily equal DENY in all broker configurations: check the authorizer default, settings for principals allowed when no ACL exists, and the super-users list in the running environment. The desired system-level contract is **no unintended access without an explicit valid allow**.
 
-### 7.5. Broker authentication và network không thay nhau
+### 7.5. Broker authentication and network do not replace each other
 
-Kafka client có SASL hoặc mTLS phù hợp không có nghĩa topic ACL đã được bật và kiểm chứng. Ngược lại, ACL hoàn hảo không bảo vệ transport nếu credentials hoặc data bị gửi không mã hóa.
+A Kafka client using proper SASL or mTLS does not mean topic ACLs are enabled and verified. Conversely, perfect ACLs do not protect transport if credentials or data are sent unencrypted.
 
-Khi triển khai cần kiểm tra đồng thời: **broker listener, identity mapping, authorization plugin, default policy, cluster separation, permissions, secrets rotation, audit và test từ một principal không có quyền**.
+During deployment, verify together: **broker listeners, identity mapping, authorization plugin, default policy, cluster separation, permissions, secrets rotation, audit, and testing from an unprivileged principal**.
 
-## 8. Các broker khác: nguyên tắc chung, cơ chế khác
+## 8. Other brokers: common principles, different mechanisms
 
 ### 8.1. RabbitMQ
 
-RabbitMQ thường áp dụng permissions trên **virtual host**, với các nhóm **configure, write, read** và regex patterns cho tài nguyên. Exchange, queue, routing và binding có thể dẫn đến quyền bổ sung theo thao tác cụ thể.
+RabbitMQ typically applies permissions per **virtual host**, with **configure, write, and read** categories and regex patterns for resources. Exchanges, queues, routing, and bindings can require additional permissions depending on the operation.
 
-Cần kiểm tra:
+Check:
 
-- Virtual host có tách tenant/environment không.
-- Regex cho write/read/configure có quá rộng không.
-- User được publish vào **exchange** nào, binding có làm event tới queue không thuộc quyền mong muốn không.
-- Người tạo queue/binding có thể tự mở subscription tới luồng nhạy cảm không.
-- Management API và role quyền quản trị có khác data-plane permissions không.
+- Do virtual hosts isolate tenants/environments?
+- Are regexes for write/read/configure overly broad?
+- Which **exchanges** may a user publish to, and can bindings route events to queues outside intended permissions?
+- Can queue/binding creators self-subscribe to sensitive streams?
+- Are the Management API and admin roles separated from data-plane permissions?
 
-**Regex tên queue hoặc exchange không có khả năng hiểu tenant của payload.** Topic routing key không thay business authorization.
+**Queue or exchange name regexes cannot understand payload tenants.** Topic routing keys do not replace business authorization.
 
 ### 8.2. NATS
 
-NATS có mô hình quyền **publish/subscribe theo subject patterns**; JetStream còn có streams, consumers và API subjects quản trị cần kiểm soát. Wildcards có thể khớp nhiều cấp subject.
+NATS uses a **subject-pattern publish/subscribe** permission model; JetStream adds streams, consumers, and administrative API subjects requiring control. Wildcards can match multiple subject levels.
 
-Cần xem xét **subject permissions, request/reply inbox subjects, JetStream API access, message import/export hoặc account boundaries**, không chỉ quyền publish vào một subject duy nhất.
+Review **subject permissions, request/reply inbox subjects, JetStream API access, message import/export, and account boundaries**, not merely publish permission on a single subject.
 
-Một consumer được subscribe pattern quá rộng có thể nhận events nhiều tenant. Một principal có quyền gửi lệnh quản trị JetStream qua API subjects có thể có quyền cao hơn nhiều so với chỉ publish business events.
+A consumer subscribed to an overly broad pattern can receive multi-tenant events. A principal allowed to send JetStream admin commands via API subjects can hold far greater privilege than publishing business events alone.
 
-### 8.3. Amazon SNS/SQS và các dịch vụ managed
+### 8.3. Amazon SNS/SQS and managed services
 
-SNS topic publish/subscribe và SQS queue send/receive/delete có thể dùng **IAM identity policies, resource policies** và điều kiện khác; cross-account subscription cần xét tài nguyên ở **cả phía nguồn và đích**.
+SNS topic publish/subscribe and SQS queue send/receive/delete can use **IAM identity policies, resource policies**, and other conditions; cross-account subscriptions require checking resources on **both source and destination sides**.
 
-Cần kiểm tra:
+Check:
 
-- Principal/role được cấp đúng topic/queue ARN, không Resource wildcard toàn tài khoản.
-- Policy nguồn có cho principal ngoài account/tenant subscribe không.
-- Subscription endpoint là queue/Lambda/HTTP bên nào và có thể chuyển dữ liệu tới nơi ngoài ý định không.
-- Queue có chính sách cho SNS service principal gửi đúng source topic ARN không.
-- DLQ/redrive policies và kms decrypt có đúng scope không.
-- Cloud admin role có quyền chỉnh resource policy, subscription, encryption hoặc data retention không.
+- Are principals/roles granted the exact topic/queue ARN rather than account-wide Resource wildcards?
+- Does the source policy allow principals outside the account/tenant to subscribe?
+- Which queue/Lambda/HTTP endpoint is the subscription target, and could it forward data elsewhere?
+- Does the queue policy restrict the SNS service principal to the exact source topic ARN?
+- Are DLQ/redrive policies and KMS decrypt properly scoped?
+- Which cloud admin roles can edit resource policies, subscriptions, encryption, or data retention?
 
-Không tự cho rằng cloud IAM role có quyền Publish sẽ có cả Read, hay quyền AWS console nhìn thấy topic tương đương quyền subscribe dữ liệu.
+Never assume a cloud IAM role with Publish also has Read, or that AWS console visibility to list a topic equals permission to subscribe to data.
 
-### 8.4. Tóm tắt điểm tương đồng
+### 8.4. Summary of similarities
 
-| Vấn đề | Kafka | RabbitMQ | NATS/JetStream | Managed SNS/SQS |
+| Aspect | Kafka | RabbitMQ | NATS/JetStream | Managed SNS/SQS |
 | --- | --- | --- | --- | --- |
-| Resource phân quyền | Topic, Group, Cluster, TransactionalId | vhost, exchange, queue | Account, subject, stream/consumer | Topic, queue, IAM/resource policy |
-| Subscribe/read | Topic/Group operations | Read/consume từ queue | Subscribe subject/consumer | SQS ReceiveMessage, subscription controls |
+| Authz resources | Topic, Group, Cluster, TransactionalId | vhost, exchange, queue | Account, subject, stream/consumer | Topic, queue, IAM/resource policy |
+| Subscribe/read | Topic/Group operations | Read/consume from queue | Subscribe subject/consumer | SQS ReceiveMessage, subscription controls |
 | Publish | Topic Write | Exchange publish/write | Publish subject | SNS Publish/SQS SendMessage |
-| Wildcards | Literal/prefixed ACL patterns tùy authorizer | Regex resource permissions | Subject wildcards | IAM ARNs/actions/conditions |
+| Wildcards | Literal/prefixed ACL patterns per authorizer | Regex resource permissions | Subject wildcards | IAM ARNs/actions/conditions |
 | Admin | Broker ACL/controller/admin ops | Configure/management users | JetStream API/admin | IAM and service control plane |
 | Tenant isolation | ACL/namespaces/topics/clusters | vhosts/regex/groups | accounts/subjects | accounts/ARNs/resource policies |
 
-Bảng chỉ giúp **đặt câu hỏi kiểm tra**, không phải cấu hình hoàn chỉnh. Phải test bằng principal thật của từng broker.
+This table only helps **frame review questions**, not serve as complete configuration. Always test with real principals on each broker.
 
-## 9. Topic naming và policy-as-code
+## 9. Topic naming and policy-as-code
 
-Đặt tên rõ ràng giúp quản trị nhưng **không tạo quyền**. Ví dụ naming standard:
+Clear naming aids governance, yet **does not create permissions**. Example naming standard:
 
 ~~~text
 <environment>.<domain>.<tenant>.<resource>.<event-class>
@@ -468,12 +468,12 @@ prod.finance.north.payments.restricted-events
 prod.finance.north.payments.dlq
 ~~~
 
-Một tổ chức có thể dùng order khác cho các segment. Điều quan trọng là các trường phải được quản lý từ **trusted metadata** và policy engine biết mapping đúng.
+An organization may order segments differently. What matters is that fields are governed from **trusted metadata** and the policy engine knows the accurate mapping.
 
-### 9.1. Manifest khai báo topic có owner và classification
+### 9.1. Topic manifest declaring owner and classification
 
 ~~~yaml
-# YAML minh họa về inventory; không thuộc một broker DSL cụ thể.
+# Illustrative inventory YAML; not tied to a specific broker DSL.
 topics:
   - id: prod.commerce.north.orders.public-events
     environment: production
@@ -502,11 +502,11 @@ topics:
       - svc-ledger-north
 ~~~
 
-Đây là mô hình inventory để **generate/review ACL**. Không coi file YAML được đặt trong repository là security boundary nếu broker vẫn cho mọi principal Read/Write.
+This is an inventory model for **generating/reviewing ACLs**. Never treat a YAML file committed to a repository as a security boundary if the broker still allows any principal to Read/Write.
 
-### 9.2. Mapping business action sang broker operation
+### 9.2. Mapping business actions to broker operations
 
-Ứng dụng có thể khai báo:
+An application may declare:
 
 ~~~text
 Business:
@@ -519,24 +519,24 @@ Broker:
   svc-billing-north may PUBLISH payments.events
 ~~~
 
-Không dùng topic authorization để thay hoàn toàn RBAC/ABAC/SoD của action nghiệp vụ. Nếu service publish sự kiện payment.approved dù actor chưa được quyền approve payment, broker ACL chưa đủ để phát hiện.
+Do not use topic authorization to fully replace RBAC/ABAC/SoD for business actions. If a service publishes `payment.approved` when the actor lacked permission to approve the payment, broker ACLs alone cannot catch it.
 
-## 10. Kiểm tra effective permissions và privilege inheritance
+## 10. Auditing effective permissions and privilege inheritance
 
-Một principal có thể có permission qua:
+A principal may obtain permissions via:
 
-- Direct topic ACL.
-- Workload role hoặc group.
-- IAM identity policy kết hợp resource policy.
-- Namespace/cluster-level grant.
-- Prefix/pattern ACL.
-- Superuser/broker admin bypass.
+- Direct topic ACLs.
+- Workload roles or groups.
+- Combined IAM identity and resource policies.
+- Namespace/cluster-level grants.
+- Prefix/pattern ACLs.
+- Superuser/broker admin bypasses.
 - Temporary credentials/role assumption.
-- Delegation từ gateway.
+- Gateway delegation.
 
-Vì vậy xem một bảng direct ACL riêng có thể bỏ sót **effective rights**.
+Inspecting a direct ACL table alone can therefore miss **effective rights**.
 
-### 10.1. Mô hình đánh giá
+### 10.1. Evaluation model
 
 ~~~text
 effectivePermission =
@@ -548,98 +548,98 @@ effectivePermission =
   + privileged exceptions if explicitly approved
 ~~~
 
-**DENY hoặc missing permission** phải được xử lý theo combining rules của broker/IAM thực. Không khẳng định một thuật toán deny-overrides chung cho mọi broker nếu thực tế có superuser, policy order, permit-overrides hoặc resource policy semantics khác.
+**DENY or missing permissions** must be handled according to the actual broker/IAM combining rules. Do not claim a universal deny-overrides algorithm across every broker when superusers, policy ordering, permit-overrides, or resource policy semantics differ in practice.
 
-### 10.2. Kiểm toán quyền publish và read tách biệt
+### 10.2. Auditing publish and read permissions separately
 
-Một report định kỳ có thể tìm:
+A periodic report can look for:
 
-- Workload có **Read** trên payment topics nhưng không có business reason.
-- Producer được **Write** vào security/admin events.
-- Role có **Read + Write + Delete + Alter** trên cùng wildcard.
-- Consumer group grants quá rộng hoặc dùng chung.
-- DLQ permission mở cho nhiều teams.
-- Topic không còn owner/classification/retention policy.
-- Credential của staging được dùng ở prod.
-- Service account inactive nhưng grants chưa revoke.
-- Grant mới tự áp vào topics được tạo về sau.
-- Superuser principal hoặc managed policy thay đổi mà không có review.
+- Workloads holding **Read** on payment topics without a business reason.
+- Producers granted **Write** to security/admin events.
+- Roles holding **Read + Write + Delete + Alter** on the same wildcard.
+- Overly broad or shared consumer group grants.
+- DLQ permissions open to many teams.
+- Topics lacking an owner/classification/retention policy.
+- Staging credentials used in production.
+- Inactive service accounts with unrevoked grants.
+- New grants automatically applying to future-created topics.
+- Unreviewed changes to superuser principals or managed policies.
 
-Không tự động gỡ mọi quyền sau khi finding xuất hiện; cần xác minh nguồn grant, impact và cách sửa theo policy để tránh gây outage ngoài ý định.
+Do not automatically strip every permission upon seeing a finding; verify the grant source, impact, and remediation plan per policy to avoid unintended outages.
 
-## 11. DLQ, retry và replay là các topic cần phân quyền riêng
+## 11. DLQs, retries, and replays are topics requiring separate authorization
 
-**Dead-letter topic/queue** thường chứa các message mà consumer không xử lý được. Chúng có thể chứa:
+**Dead-letter topics/queues** hold messages consumers failed to process. They can contain:
 
-- Payload nhạy cảm mà business consumer ban đầu có quyền xem.
-- PII hoặc dữ liệu tài chính ở định dạng raw.
-- Error context, stack fragment hoặc schema metadata.
-- Event chưa được xác thực/invalid, có khả năng chứa attacker-controlled input.
+- Sensitive payloads the original business consumer had access to view.
+- PII or financial data in raw format.
+- Error context, stack fragments, or schema metadata.
+- Unverified/invalid events potentially holding attacker-controlled input.
 
-Do vậy **DLQ không phải nơi công khai cho tất cả developer để debug**.
+Therefore, **DLQs are not a public debugging area for all developers**.
 
-### 11.1. Phân tách quyền DLQ
+### 11.1. Separating DLQ permissions
 
-| Principal | Quyền cần trên DLQ | Không nên có |
+| Principal | Needed DLQ permissions | Should not have |
 | --- | --- | --- |
-| Consumer lỗi có cơ chế DLQ | Write vào DLQ của đúng tenant | Read DLQ mọi tenant |
-| On-call được phê duyệt | Read sanitized diagnostic hoặc scoped DLQ access | Global Read không thời hạn |
-| Replay worker | Read DLQ, Write destination theo approved replay plan | Bất kỳ destination nào |
-| Topic admin | Quản lý cấu hình/retention có kiểm soát | Không mặc định xem payload |
-| Security audit | Metadata và event logs | Không tự có KMS decrypt mọi payload |
+| Failing consumer with DLQ mechanism | Write to its tenant's DLQ | Read all tenants' DLQs |
+| Approved on-call | Read sanitized diagnostics or scoped DLQ access | Indefinite global Read |
+| Replay worker | Read DLQ, Write to destination per approved replay plan | Arbitrary destinations |
+| Topic admin | Controlled config/retention management | Default payload viewing |
+| Security audit | Metadata and event logs | Automatic KMS decrypt of all payloads |
 
-### 11.2. Replay không chỉ là đọc
+### 11.2. Replay is not just reading
 
-Một người có thể đọc message cũ rồi gửi lại vào topic đầu vào. Hậu quả có thể là:
+Someone could read an old message and re-send it to the input topic. The result could be:
 
 ~~~text
-payment.refund.requested từ 3 ngày trước
-  -> replay vào current topic
-  -> refund handler thực hiện lại nếu thiếu idempotency
+payment.refund.requested from 3 days ago
+  -> replay to current topic
+  -> refund handler executes again if idempotency is missing
 ~~~
 
-Replay phải kiểm tra **nguồn thông điệp, destination, action, tenant, duplicate IDs, business state, permissions tại thời điểm replay**, transaction/idempotency và audit.
+Replays must check **message source, destination, action, tenant, duplicate IDs, business state, permissions at replay time**, transactions/idempotency, and audit.
 
-**Quyền đọc DLQ không tự bao gồm quyền replay**. Nên có approval cho replay nhạy cảm, phạm vi nhỏ, quota/rate limit và hậu kiểm.
+**Permission to read a DLQ does not implicitly include permission to replay.** Sensitive replays should have approval, narrow scope, quotas/rate limits, and post-checks.
 
-### 11.3. Retry queues và poison messages
+### 11.3. Retry queues and poison messages
 
-Một message thất bại liên tục có thể bị đẩy qua nhiều retry topics. Mỗi topic cần quyền riêng. Không cho rằng retry là “nội bộ nên không cần ACL”; retry workers thường có khả năng gây side effect đáng kể.
+A repeatedly failing message may pass through multiple retry topics. Each topic needs its own permissions. Do not assume retries are “internal so no ACL needed”; retry workers can usually trigger significant side effects.
 
-Giới hạn retry count/backoff, phát hiện poison messages và không log raw payload bí mật. Nếu pipeline phát tán lỗi qua Slack/email, diagnostic phải được **sanitized** trước khi ra ngoài.
+Bound retry counts/backoff, detect poison messages, and never log raw confidential payloads. If a pipeline forwards errors to Slack/email, diagnostics must be **sanitized** before leaving the boundary.
 
-## 12. Retention, lịch sử dữ liệu và quyền sau khi revoke
+## 12. Retention, historical data, and post-revocation access
 
-Nếu broker vẫn giữ event 30 ngày, cấp **Read** hôm nay có thể cho đọc nhiều event của tuần trước nếu consumer có thể chọn offset hoặc subscription tương ứng.
+If the broker retains events for 30 days, granting **Read** today can expose events from last week if the consumer can choose the corresponding offset or subscription.
 
-Điều này có nghĩa:
+This means:
 
-- Quyền Read cần đánh giá theo **toàn bộ loại dữ liệu tồn tại trong retention**, không chỉ sự kiện “sắp tới”.
-- Thay đổi classification của topic có thể yêu cầu thay grants và xử lý dữ liệu cũ.
-- Thu hồi Read **không xóa bản sao** consumer đã tải hoặc export.
-- Cần policy retention, encryption, consumer access và data lifecycle nhất quán.
-- Tenant offboarding/merge có thể yêu cầu lưu giữ theo luật/hợp đồng nhưng không tiếp tục cấp quyền ngoài tenant.
+- Read permissions must be evaluated against **all data classes present in retention**, not just “upcoming” events.
+- Changing a topic's classification may require updating grants and handling old data.
+- Revoking Read **does not delete copies** a consumer already fetched or exported.
+- Retention, encryption, consumer access, and data lifecycle policies must align.
+- Tenant offboarding/merges may require legal/contractual retention without continuing cross-tenant access.
 
-### 12.1. Mã hóa không thay authorization
+### 12.1. Encryption does not replace authorization
 
-Mã hóa transport (TLS), at-rest và message-level encryption đều hữu ích, nhưng bảo vệ các lớp khác nhau:
+Transport encryption (TLS), at-rest encryption, and message-level encryption are all useful, yet they protect different layers:
 
-| Bảo vệ | Giúp gì | Không thay được |
+| Control | What it helps with | What it cannot replace |
 | --- | --- | --- |
-| TLS | Bảo vệ kết nối producer/broker/consumer | Topic ACL và business authorization |
-| At-rest encryption | Bảo vệ lưu trữ vật lý | Không chặn Read bởi principal đã được cấp quyền |
-| Message-level encryption | Bảo vệ nội dung payload khỏi consumer không có key | Không che toàn bộ metadata/timing/topic access |
-| KMS IAM | Kiểm soát key decrypt | Không tự chặn publish giả event |
-| Data minimization | Giảm sự kiện chứa PII không cần thiết | Broker principal authorization |
-| Retention policy | Giới hạn lịch sử còn được lưu | Không thu hồi bản copy đã đọc |
+| TLS | Protects producer/broker/consumer connections | Topic ACLs and business authorization |
+| At-rest encryption | Protects physical storage | Does not block Read by an authorized principal |
+| Message-level encryption | Protects payload content from consumers lacking keys | Does not hide all metadata/timing/topic access |
+| KMS IAM | Controls key decryption | Does not stop forged event publishing |
+| Data minimization | Reduces unnecessary PII in events | Broker principal authorization |
+| Retention policy | Limits how long history remains stored | Does not revoke already-read copies |
 
-Nếu payload được mã hóa theo tenant, phải bảo vệ **kms.decrypt** theo tenant/workload, rotation, audit và data residency; một consumer có quyền broker Read vẫn có thể xem event metadata và encrypted blob.
+If payloads are encrypted per tenant, protect **`kms.decrypt`** per tenant/workload, rotation, audit, and data residency; a consumer with broker Read can still observe event metadata and encrypted blobs.
 
-## 13. TypeScript: gateway publish có authorization ở hai lớp
+## 13. TypeScript: publish gateway with two-layer authorization
 
-Ví dụ sau là **mã minh họa theo hợp đồng**, không sử dụng trực tiếp Kafka SDK hay một broker cụ thể. Hệ thống có API nhận yêu cầu tạo order, ghi thay đổi bằng transaction, sau đó xuất event qua outbox.
+The following example is **contract-illustrative code**, not directly using the Kafka SDK or a specific broker. The system has an API accepting order creation requests, persisting changes transactionally, and emitting events via an outbox.
 
-### 13.1. Các kiểu dữ liệu
+### 13.1. Data types
 
 ~~~typescript
 type Decision =
@@ -723,9 +723,9 @@ interface OrderDatabase {
 }
 ~~~
 
-Đây là các **interfaces cho dependencies đáng tin**. Một TypeScript type không đảm bảo input thực sự đã xác thực. Identity/session adapter, topic registry và PDP phải được triển khai đúng.
+These are **interfaces for trusted dependencies**. A TypeScript type does not guarantee inputs are actually authenticated. Identity/session adapters, topic registries, and PDPs must be properly implemented.
 
-### 13.2. Một lệnh tạo order và chuẩn bị event
+### 13.2. Order creation and event staging command
 
 ~~~typescript
 async function createOrderAndQueueEvent(
@@ -767,8 +767,8 @@ async function createOrderAndQueueEvent(
     return { state: "denied" };
   }
 
-  // Topic mapping do registry phía server cung cấp,
-  // không nhận topicName từ request body của user.
+  // Topic mapping comes from a server-side registry,
+  // never accepting topicName from the user's request body.
   const topic = await topics.getOrdersTopicForTenant(
     user.tenantId
   );
@@ -811,34 +811,34 @@ async function createOrderAndQueueEvent(
 }
 ~~~
 
-**Chú ý: trạng thái committed ở ví dụ là order + outbox đã commit trong database, không phải event đã được broker phát.** Một relay được xác thực phải đọc outbox, publish đúng topic theo IAM/ACL hiện hành và ghi nhận kết quả gửi sau đó.
+**Note: the `committed` state in this example means the order + outbox committed in the database, not that the event has been emitted to the broker.** An authenticated relay must read the outbox, publish to the right topic under current IAM/ACLs, and record delivery results afterward.
 
-### 13.3. Vì sao vẫn cần broker ACL thực?
+### 13.3. Why are real broker ACLs still needed?
 
-**topicPdp** trong ứng dụng là một **pre-check**; nó không đủ để bảo vệ broker nếu credential producer thực tế có quyền **Write ALL**. Relay/producer kết nối tới broker phải dùng identity riêng và chính broker phải **enforce ACL** tại operation publish.
+`topicPdp` in the application is a **pre-check**; it is insufficient to protect the broker if the actual producer credential holds **Write ALL**. The relay/producer connecting to the broker must use a dedicated identity, and the broker itself must **enforce ACLs** on the publish operation.
 
-Ngược lại, nếu broker chỉ biết service principal **svc-orders-north** được publish, nó không biết liệu user An có được **order.create** hay không. Phải giữ cả hai lớp.
+Conversely, if the broker only knows service principal **svc-orders-north** may publish, it does not know whether user An is allowed to perform **order.create**. Both layers must be kept.
 
-### 13.4. Các giới hạn và điều kiện production
+### 13.4. Production constraints and prerequisites
 
-1. **user** và **producerWorkload** phải đến từ identity layer có thẩm quyền. Client không được tự gửi principalId/tenantId rồi được tin.
-2. **Topic registry** phải khẳng định tenant, cluster, namespace và classification, không cho user tự chọn destination có thể gửi sang south.
-3. Business authorization trong ví dụ chỉ xét tenant; production cần kiểm tra **itemIds, deliveryAddressId, quota, order scope và action** cụ thể.
-4. Transaction phải đảm bảo atomicity giữa **order row và outbox row**; không tuyên bố atomic với Kafka transaction nếu chỉ dùng database transaction.
-5. Nếu business grant/tenant membership đổi giữa pre-check và commit, cần **authorization freshness/consistency** theo SLA; transaction của order DB không tự khóa IAM.
-6. **eventId** phải có uniqueness/idempotency và schema version; relay cần xử lý retry/dedup.
-7. Broker publish có thể lỗi sau commit: outbox relay phải retry và không nói event đã gửi khi chưa có broker acknowledgment theo contract.
-8. Trạng thái **unavailable** cần được map thành API error an toàn; không fallback ALLOW hoặc gửi message khi PDP không thể xác minh.
-9. **TopicPdp** chỉ kiểm mô hình logic; broker ACL và credentials thực mới bảo vệ đường Write.
-10. **Outbox relay** không được tự cho phép topicName bất kỳ trong record do actor không đáng tin ghi. Dữ liệu outbox phải do ứng dụng đáng tin tạo và có policy đối chiếu destination khi relay.
-11. Cần audit actor, action, resource, topic, policy, commit/outbox/publish outcome; không log raw dữ liệu nhạy cảm.
-12. Với tài nguyên thuộc cùng tenant nhưng **classification restricted**, action nghiệp vụ có thể yêu cầu field/consent/step-up khác; không mặc định tenant match là PERMIT.
+1. **user** and **producerWorkload** must come from authoritative identity layers. Clients must not self-supply principalId/tenantId and be trusted.
+2. The **topic registry** must verify tenant, cluster, namespace, and classification, never letting users pick a destination that could route to south.
+3. Business authorization in the example checks only the tenant; production needs checks on **itemIds, deliveryAddressId, quotas, order scope, and exact action**.
+4. The transaction must ensure atomicity between the **order row and outbox row**; do not claim atomicity with a Kafka transaction when using only a database transaction.
+5. If business grants/tenant membership change between pre-check and commit, **authorization freshness/consistency** per SLA is needed; an order DB transaction does not lock IAM.
+6. **eventId** must enforce uniqueness/idempotency and schema version; the relay must handle retries/dedup.
+7. Broker publish can fail after commit: the outbox relay must retry and never claim the event was sent without a broker acknowledgment per contract.
+8. **unavailable** states must map to safe API errors; never fall back to ALLOW or send messages when the PDP cannot verify.
+9. **TopicPdp** only checks the logical model; real broker ACLs and credentials protect the Write path.
+10. The **outbox relay** must not allow arbitrary `topicName`s in rows written by untrusted actors. Outbox data must be written by the trusted app and checked against destination policies at relay time.
+11. Audit actor, action, resource, topic, policy, and commit/outbox/publish outcomes; never log raw sensitive data.
+12. For resources in the same tenant with **restricted classification**, business actions may require different fields/consent/step-up; never assume tenant match alone is PERMIT.
 
-## 14. TypeScript: một consumer không chỉ tin event header
+## 14. TypeScript: a consumer does not trust event headers alone
 
-Một consumer đọc **orders.events** bằng workload identity đã được broker cho phép **Read**, rồi cập nhật ledger nội bộ.
+A consumer reads **orders.events** using a workload identity permitted **Read** by the broker, then updates an internal ledger.
 
-Event có thể chứa tenantId, orderId, actorUserId. Các trường này **không phải nguồn ủy quyền độc lập**, vì producer có thể bug/compromised hoặc schema có thể bị giả nếu nhiều producer dùng chung topic.
+Events may carry tenantId, orderId, actorUserId. These fields **are not independent authorization sources**, because a producer might be buggy/compromised or schemas could be forged if multiple producers share a topic.
 
 ### 14.1. Trusted event envelope
 
@@ -858,8 +858,8 @@ type VerifiedBrokerRecord = {
   topic: string;
   partition: number;
   offset: string;
-  // Broker adapter đã xác minh topic/connection,
-  // nhưng không mặc nhiên chứng minh producer bên trong payload.
+  // Broker adapter verified topic/connection,
+  // but does not implicitly prove the producer inside the payload.
   body: unknown;
 };
 
@@ -890,9 +890,9 @@ interface LedgerDb {
 }
 ~~~
 
-Nếu broker không cung cấp thông tin producer trên từng record một cách đáng tin, **verifyEventEnvelope** phải dựa vào một cơ chế end-to-end đã thiết kế như **signed envelope, trusted ingress, topic-per-producer hoặc integrity/provenance metadata**. Không được coi **producerPrincipalId** trong JSON là đã xác thực chỉ vì nó có dạng ID hợp lệ.
+If the broker does not reliably supply per-record producer identity, **verifyEventEnvelope** must rely on an end-to-end mechanism such as **signed envelopes, trusted ingress, topic-per-producer, or integrity/provenance metadata**. Never treat **producerPrincipalId** in JSON as verified merely because it has a valid ID format.
 
-### 14.2. Handler có kiểm tra nguồn, tenant và idempotency
+### 14.2. Handler checking source, tenant, and idempotency
 
 ~~~typescript
 async function processOrderEvent(
@@ -933,8 +933,8 @@ async function processOrderEvent(
       return "duplicate";
     }
 
-    // Adapter phải kiểm tra aggregate hiện hành,
-    // schema của payload và các invariant nghiệp vụ.
+    // Adapter must verify current aggregate,
+    // payload schema, and business invariants.
     await tx.applyAuthorizedOrderEvent(event);
     await tx.markEventApplied(event.eventId);
     return "applied";
@@ -942,24 +942,24 @@ async function processOrderEvent(
 }
 ~~~
 
-### 14.3. Những gì ví dụ chưa tự giải quyết
+### 14.3. What the example does not solve on its own
 
-- **Broker subscription authorization** phải được cưỡng chế ngoài handler; code này không thể cứu dữ liệu mà broker đã cho principal không đúng đọc trước đó.
-- **verifyEventEnvelope** cần integrity/provenance thật; so string producer ID từ payload đơn lẻ là không an toàn.
-- **eventId** phải unique trong miền phù hợp, chống replay/idempotency theo transaction; nếu attacker kiểm soát eventId có thể gây collision cần thiết kế key.
-- **Business resource state** có thể đổi sau khi event được tạo; consumer phải kiểm tra source-of-truth, đặc biệt cho event nhạy cảm như payment/role change.
-- **Schema version** chỉ là dấu hiệu contract; cần validate payload theo schema, giới hạn kích thước và chống untrusted fields.
-- **Error/retry classification** phải có đường DLQ, audit và backoff; không bỏ message âm thầm nếu action đáng lẽ cần được điều tra.
-- **Actor user provenance** muốn sử dụng phải đến từ nguồn đã được xác minh ở producer, không từ header tự khai.
-- **Out-of-order messages** có thể yêu cầu aggregate version và kiểm tra transition theo thứ tự; idempotency chỉ chống duplicate, không tự giải quyết ordering.
-- **Service privilege** chỉ cho phép đọc topic và chạy handler, không tự cho phép sửa bất kỳ ledger row.
-- **PDP outage** phải được xử lý fail closed và retry có giới hạn nếu là lỗi tạm, tránh retry lặp side effects.
-- **Ack/offset commit** cần xảy ra phù hợp với transaction outcome; không ack trước khi xử lý bền vững khi yêu cầu at-least-once semantics.
-- Nếu broker/read permissions bị revoke trong khi consumer vẫn xử lý batch đã nhận, hệ thống phải định nghĩa consistency/revocation SLA và xử lý dữ liệu đã vào memory.
+- **Broker subscription authorization** must be enforced outside the handler; this code cannot undo data the broker already allowed an unauthorized principal to read.
+- **verifyEventEnvelope** needs real integrity/provenance; string-comparing a payload producer ID alone is unsafe.
+- **eventId** must be unique in the appropriate domain, protecting replay/idempotency per transaction; if attackers control eventId, design keys against collisions.
+- **Business resource state** can change after event creation; consumers must check the source of truth, especially for sensitive events like payments/role changes.
+- **Schema version** is only a contract marker; validate payloads against schemas, enforce size limits, and reject untrusted fields.
+- **Error/retry classification** needs DLQ paths, auditing, and backoff; never drop messages silently if the attempt warrants investigation.
+- **User actor provenance**, if used, must come from a verified source at the producer, not self-asserted headers.
+- **Out-of-order messages** may require aggregate versions and ordered transition checks; idempotency only prevents duplicates, not out-of-order application.
+- **Service privilege** should allow reading the topic and running the handler, not modifying arbitrary ledger rows.
+- **PDP outages** must fail closed and retry boundedly for transient errors, avoiding repeated side effects.
+- **Ack/offset commits** must align with transaction outcomes; never ack before durable processing when at-least-once semantics are required.
+- If broker/read permissions are revoked while a consumer is still processing a fetched batch, define the consistency/revocation SLA and how in-memory data is handled.
 
-## 15. SQL: phát hiện grants quá rộng trong một inventory
+## 15. SQL: detecting overly broad grants in an inventory
 
-Giả sử hệ thống quản lý snapshot logical ACL:
+Suppose the system maintains a snapshot of logical ACLs:
 
 ~~~text
 topic_inventory(
@@ -973,9 +973,9 @@ topic_grants(
 )
 ~~~
 
-Bảng grants này **không phải cấu trúc nội bộ của Kafka hay AWS IAM**. Nó là inventory/normalized policy của tổ chức; muốn kết luận effective permissions phải tính cả grants từ groups, IAM/resource policies, superusers và điều kiện broker thật.
+These grants tables **are not internal structures of Kafka or AWS IAM**. They represent an organizational inventory/normalized policy; determining effective permissions still requires factoring in group grants, IAM/resource policies, superusers, and real broker conditions.
 
-### 15.1. Tìm direct wildcard grants đang hoạt động
+### 15.1. Finding active direct wildcard grants
 
 ~~~sql
 SELECT
@@ -995,11 +995,11 @@ WHERE active = TRUE
 ORDER BY environment, principal_id, action;
 ~~~
 
-Đây là **report finding**, không tự chứng minh mọi prefix là không hợp lệ. Một topic provisioner có thể cần prefix create trong scope được duyệt; principal finance publisher thì không nên có ALL trên mọi topic.
+This is a **report finding**, not proof that every prefix is invalid. A topic provisioner may need prefix creation within an approved scope; a finance publisher principal should not hold ALL across every topic.
 
-### 15.2. Tìm grants tĩnh của north cho topic south
+### 15.2. Finding static north grants on south topics
 
-Nếu inventory có ACL **literal**:
+If the inventory contains **literal** ACLs:
 
 ~~~sql
 SELECT
@@ -1017,73 +1017,73 @@ WHERE g.active = TRUE
   AND i.tenant_id <> 'north';
 ~~~
 
-**Chỉ là heuristic naming**: tên principal chứa north không phải bằng chứng tenant thật. Một detector production phải join **workload registry xác minh principal–tenant mapping**, policy cross-tenant sharing và effective grants, không lấy suffix string làm ranh giới quyền.
+**This is only a naming heuristic**: having `north` in a principal name is not proof of real tenant ownership. A production detector must join a **workload registry verifying principal–tenant mappings**, cross-tenant sharing policies, and effective grants, never using string suffixes as a security boundary.
 
-### 15.3. SQL không thay broker enforcement
+### 15.3. SQL does not replace broker enforcement
 
-Ngay cả khi inventory sạch, một Kafka superuser hoặc IAM role có wildcard ngoài inventory vẫn có thể được PERMIT. Cần:
+Even with a clean inventory, a Kafka superuser or an IAM role with wildcards outside the inventory can still receive PERMIT. You must:
 
-- Thu thập effective permissions từ **nguồn broker/IAM thực**.
-- So policy inventory với config đang chạy, nhận diện drift.
-- Dùng **negative tests bằng principal không được cấp quyền** để xác minh.
-- Theo dõi cache/propagation lag sau revoke.
-- Đối chiếu ACL trên **topic, consumer group, transactional ID và cluster/resource policies** khi thao tác cần.
+- Collect effective permissions from the **real broker/IAM source**.
+- Compare policy inventory against live config to detect drift.
+- Run **negative tests with unprivileged principals** to verify.
+- Monitor cache/propagation lag after revocation.
+- Cross-check ACLs across **topics, consumer groups, transactional IDs, and cluster/resource policies** as required by operations.
 
-### 15.4. Tách management query khỏi payload quyền riêng tư
+### 15.4. Separate management queries from private payload access
 
-Người làm security review có thể cần xem **metadata ACL** để phát hiện overgrant nhưng không cần đọc **payload payment**. Dùng service principal và RBAC riêng cho audit/management; không yêu cầu READ ALL business topics chỉ để xuất một bảng permission.
+Security reviewers may need to inspect **ACL metadata** to spot over-grants without reading **payment payloads**. Use separate service principals and RBAC for audit/management; never require READ ALL across business topics just to export a permissions table.
 
-## 16. Thay đổi ACL: nhất quán, cache và thời điểm thu hồi
+## 16. ACL changes: consistency, caching, and revocation timing
 
-Một quyền được cấp/thu hồi có thể không hiệu lực đồng thời tại mọi broker node, gateway, producer connection hoặc token cache.
+Granted or revoked permissions may not take effect simultaneously across every broker node, gateway, producer connection, or token cache.
 
-Ví dụ:
+Example:
 
 ~~~text
-t0  svc-analytics-north có READ topic north.orders.
-t1  Admin thu hồi grant.
-t2  Broker/gateway cache cũ vẫn cho một số fetch.
-t3  Consumer nhận thêm dữ liệu trước khi hết phiên/reconnect.
+t0  svc-analytics-north has READ on north.orders.
+t1  Admin revokes the grant.
+t2  Stale broker/gateway cache still allows several fetches.
+t3  Consumer receives additional data before session expiry/reconnect.
 ~~~
 
-Phải định nghĩa **revoke SLA** theo broker và thực tế triển khai. Không mặc định “gỡ ACL xong tức thì thu hồi mọi dữ liệu đã nằm trong buffer”.
+Define a **revocation SLA** matching the broker and deployment reality. Never assume “removing an ACL immediately revokes all data already buffered.”
 
-Các lựa chọn:
+Options include:
 
-- Kiểm tra phiên bản policy/ACL epoch nếu broker/gateway hỗ trợ.
-- Giảm TTL của authorization cache theo mức rủi ro.
-- Chủ động ngắt kết nối/sessions khi revoke nếu cần và công nghệ hỗ trợ.
-- Event invalidation, retries, reconciliation và kiểm tra propagation.
-- Rotation/revoke workload credentials khi service rời scope hoặc bị compromise.
-- Giảm retention hoặc tách topic nhạy cảm nếu không chấp nhận việc consumer đọc lịch sử quá rộng.
+- Checking policy/ACL epoch versions if supported by the broker/gateway.
+- Shortening authorization cache TTLs according to risk level.
+- Actively terminating connections/sessions on revocation when necessary and supported.
+- Event-driven invalidation, retries, reconciliation, and propagation checks.
+- Rotating/revoking workload credentials when a service leaves scope or is compromised.
+- Shortening retention or separating sensitive topics if broad historical reads by consumers are unacceptable.
 
-### 16.1. TOCTOU khi thay tenant/topic mapping
+### 16.1. TOCTOU when changing tenant/topic mappings
 
-Ví dụ service được phép Write vào topic north; resource mapping chuyển sang south sau khi application pre-check nhưng trước khi broker publish. Application check không đủ nếu broker ACL chỉ cấp wildcard.
+Suppose a service is allowed to Write to topic north; the resource mapping moves to south after the application pre-check but before the broker publish. Application checks are insufficient if broker ACLs use wildcards.
 
-Cần bảo đảm **topic registry revisions**, broker enforcement và policy về cấp quyền trong quá trình di chuyển tenant/topic. Với cross-cluster mirroring hoặc dual-write, phải xét cả destination topic/cluster, không tự dùng PERMIT ở nguồn.
+Ensure **topic registry revisions**, broker enforcement, and permission-change policies during tenant/topic migrations. For cross-cluster mirroring or dual-writes, evaluate destination topics/clusters as well—never carry over PERMIT from the source automatically.
 
-### 16.2. Quản trị ACL không thể tự được phép từ đường dữ liệu
+### 16.2. ACL administration cannot be self-authorized from the data plane
 
-Một principal chỉ có Publish không được tự gọi **grant ACL cho chính mình** hoặc đổi namespace/retention để mở Read. Control-plane operations phải có quy trình approval/audit riêng, có thể áp dụng Separation of Duties đối với **policy author, reviewer và publisher**.
+A principal with only Publish must not be able to **grant itself ACLs** or alter namespaces/retention to open Read. Control-plane operations require separate approval/audit workflows, potentially enforcing Separation of Duties across **policy authors, reviewers, and publishers**.
 
-## 17. Audit quyết định, broker enforcement và kết quả nghiệp vụ
+## 17. Auditing decisions, broker enforcement, and business outcomes
 
-Một broker connection có thể xác thực thành công nhưng bị DENY khi publish. Một producer được phép Write vẫn có thể gặp network timeout. Một consumer được phép Read vẫn có thể bị business policy từ chối tạo side effect.
+A broker connection can authenticate successfully yet be DENIED on publish. A producer allowed to Write may still hit a network timeout. A consumer allowed to Read may still be denied by business policy from creating a side effect.
 
-Audit phải phân biệt:
+Audits must distinguish:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| **Authentication** | Ai/workload nào kết nối bằng credential được xác minh? |
-| **Authorization decision** | Principal có được operation trên topic/group/cluster không? |
-| **Broker enforcement outcome** | Broker đã chặn hay cho operation chạy? |
-| **Delivery outcome** | Message có durable acknowledgement, được fetch/ack không? |
-| **Business authorization** | Event có được phép dẫn tới action nghiệp vụ không? |
-| **Business execution outcome** | Database transaction đã commit, rollback hay conflict? |
-| **Revocation state** | ACL/policy revision nào có hiệu lực lúc quyết định? |
+| **Authentication** | Which user/workload connected with verified credentials? |
+| **Authorization decision** | Was the principal permitted the operation on topic/group/cluster? |
+| **Broker enforcement outcome** | Did the broker block or allow the operation? |
+| **Delivery outcome** | Was the message durably acknowledged, fetched, or acked? |
+| **Business authorization** | Was the event allowed to trigger a business action? |
+| **Business execution outcome** | Did the database transaction commit, roll back, or conflict? |
+| **Revocation state** | Which ACL/policy revision was effective at decision time? |
 
-### 17.1. Audit mẫu: producer cross-tenant bị chặn
+### 17.1. Sample audit: cross-tenant producer blocked
 
 ~~~json
 {
@@ -1105,9 +1105,9 @@ Audit phải phân biệt:
 }
 ~~~
 
-Ví dụ audit chứa topic/tenant metadata, nên quyền xem audit phải được giới hạn. Người dùng bình thường không mặc nhiên được biết một topic payments ở tenant khác có tồn tại.
+Because the audit sample contains topic/tenant metadata, audit read access must be restricted. Normal users should not implicitly learn that a payments topic exists in another tenant.
 
-### 17.2. Audit trạng thái outbox khác trạng thái publish
+### 17.2. Auditing outbox state separately from publish state
 
 ~~~json
 {
@@ -1125,82 +1125,82 @@ Ví dụ audit chứa topic/tenant metadata, nên quyền xem audit phải đư�
 }
 ~~~
 
-**Outbox persisted không có nghĩa broker đã accepted/persisted message.** Relay phải ghi kết quả sau khi có acknowledgment thích hợp; retry cần deduplication/idempotency theo model đang dùng.
+**Outbox persisted does not mean the broker accepted/persisted the message.** The relay must log the result after receiving the proper acknowledgment; retries require deduplication/idempotency per the chosen model.
 
-### 17.3. Đừng log secret
+### 17.3. Do not log secrets
 
-Không ghi **SASL passwords, OAuth access tokens, private keys, decrypted KMS data keys, raw payment PII** vào log chỉ để debug permission. Các headers/message bodies có thể chứa thông tin nhạy cảm hoặc input có ý đồ log injection. Ưu tiên structured audit với principal, action, topic/tenant reference, policy version, decision, safe reason code và outcome.
+Do not write **SASL passwords, OAuth access tokens, private keys, decrypted KMS data keys, or raw payment PII** to logs just to debug permissions. Headers and message bodies may hold sensitive data or log-injection payloads. Prefer structured audits with principal, action, topic/tenant reference, policy version, decision, safe reason code, and outcome.
 
-### 17.4. Monitoring và drift
+### 17.4. Monitoring and drift
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| broker_topic_publish_denied_total | Producer bị chặn ghi |
-| broker_topic_read_denied_total | Consumer bị chặn đọc |
-| broker_topic_manage_denied_total | Attempt control-plane ngoài quyền |
-| broker_topic_cross_tenant_denied_total | Access ngoài tenant |
-| broker_topic_wildcard_grants_total | Wildcard/prefix grants cần review |
-| broker_topic_acl_drift_total | Inventory policy khác broker config |
-| broker_topic_unowned_total | Topic thiếu owner/classification |
-| broker_topic_authz_indeterminate_total | Identity/PDP/PIP không đủ để quyết định |
-| broker_acl_propagation_lag_seconds | Độ trễ thu hồi ACL |
-| broker_group_access_denied_total | Group join/offset access bị chặn |
-| broker_dlq_replay_denied_total | Replay ngoài phạm vi |
-| broker_unexpected_subscription_total | Subscription không dự kiến |
-| consumer_event_provenance_invalid_total | Event nguồn không đáng tin |
-| consumer_business_authz_denied_total | Message Read được nhưng business action DENY |
-| consumer_duplicate_event_total | Event duplicate |
-| broker_enforcement_mismatch_total | Decision DENY nhưng operation vẫn thành công |
+| broker_topic_publish_denied_total | Producer blocked from writing |
+| broker_topic_read_denied_total | Consumer blocked from reading |
+| broker_topic_manage_denied_total | Unauthorized control-plane attempt |
+| broker_topic_cross_tenant_denied_total | Cross-tenant access attempt |
+| broker_topic_wildcard_grants_total | Wildcard/prefix grants needing review |
+| broker_topic_acl_drift_total | Policy inventory differs from broker config |
+| broker_topic_unowned_total | Topic missing owner/classification |
+| broker_topic_authz_indeterminate_total | Identity/PDP/PIP insufficient to decide |
+| broker_acl_propagation_lag_seconds | ACL revocation propagation delay |
+| broker_group_access_denied_total | Group join/offset access blocked |
+| broker_dlq_replay_denied_total | Out-of-scope replay |
+| broker_unexpected_subscription_total | Unexpected subscription |
+| consumer_event_provenance_invalid_total | Untrusted event source |
+| consumer_business_authz_denied_total | Message Read succeeded but business action DENIED |
+| consumer_duplicate_event_total | Duplicate events |
+| broker_enforcement_mismatch_total | Decision DENY yet operation succeeded |
 
-Không đưa từng principalId, eventId hoặc topicId vào metric labels có cardinality quá cao. Chi tiết nên nằm ở audit có quyền truy cập chặt.
+Do not put individual `principalId`, `eventId`, or `topicId` values in high-cardinality metric labels. Details belong in strictly access-controlled audits.
 
-## 18. Những đường thường bỏ sót topic authorization
+## 18. Commonly overlooked paths in topic authorization
 
-### 18.1. Connectors, CDC và sink
+### 18.1. Connectors, CDC, and sinks
 
-Một Kafka Connect/CDC/bridge có thể đọc database rồi publish topic, hoặc consume topic để đẩy tới object storage, warehouse, HTTP endpoint.
+A Kafka Connect/CDC/bridge can read a database and publish to a topic, or consume a topic and push to object storage, a warehouse, or an HTTP endpoint.
 
 ~~~text
 Source:
-  connector có Read/Write đúng topic/source không?
+  does the connector have Read/Write on the right topic/source?
 Destination:
-  connector có quyền gửi sang cluster, tenant,
-  bucket hoặc endpoint đích đó không?
+  does the connector have permission to send to that target cluster,
+  tenant, bucket, or endpoint?
 ~~~
 
-Nếu source topic Read ACL chặt nhưng connector có quyền export sang bucket public, dữ liệu vẫn có thể bị rò. Cần **destination IAM, approved routing, connector config permissions, secret handling và audit**, không chỉ source ACL.
+If source topic Read ACLs are tight yet the connector is permitted to export to a public bucket, data can still leak. You need **destination IAM, approved routing, connector config permissions, secret handling, and auditing**, not source ACLs alone.
 
-### 18.2. Mirror và multi-region
+### 18.2. Mirroring and multi-region
 
-Khi mirror từ cluster A sang B, quyền Read của destination có thể khác. Cần xem:
+When mirroring from cluster A to B, destination Read permissions may differ. Inspect:
 
-- Identity/permissions của replication worker ở cả nguồn và đích.
-- Mapping topic, tenant, environment và classification.
-- ACL/policy propagation hoặc translation, không tự tin chúng tự giống nhau.
-- Retention, encryption, KMS, data residency và quyền xem lịch sử.
-- Negative tests ở destination sau mirroring.
+- Identities/permissions of replication workers at both source and destination.
+- Mappings of topics, tenants, environments, and classifications.
+- ACL/policy propagation or translation—never assume they match automatically.
+- Retention, encryption, KMS, data residency, and historical access rules.
+- Negative tests at the destination after mirroring.
 
-Một broker nguồn có ACL đúng không bù được destination ACL wildcard.
+Proper ACLs on a source broker cannot compensate for wildcard ACLs at the destination.
 
-### 18.3. Schema registry, metadata và decryption
+### 18.3. Schema registry, metadata, and decryption
 
-**Topic Read, schema.read và kms.decrypt** là các quyền khác nhau. Một consumer có quyền broker Read nhưng thiếu key có thể không xem plaintext, nhưng vẫn nhìn thấy metadata/message sizes/timestamps. Ngược lại, có KMS decrypt không tự tạo quyền Subscribe.
+**Topic Read, `schema.read`, and `kms.decrypt`** are separate permissions. A consumer with broker Read but lacking the key cannot read plaintext, yet it can still see metadata, message sizes, and timestamps. Conversely, having KMS decrypt does not grant Subscribe permission.
 
-Schema registry access có thể tiết lộ field names hoặc event types nhạy cảm. Quyền sửa schema cũng có thể gây compatibility break hoặc ảnh hưởng cách consumer xử lý payload.
+Schema registry access can expose sensitive field names or event types. Schema modification permissions can also break compatibility or alter how consumers parse payloads.
 
 ### 18.4. Request–reply subjects
 
-Trong request–reply, caller có thể cung cấp **reply-to destination**. Nếu worker gửi thông tin nhạy cảm đến bất kỳ reply topic mà caller chọn, attacker có thể tạo subscription rồi nhận dữ liệu ngoài scope.
+In request–reply, callers may supply a **reply-to destination**. If a worker sends sensitive data to any reply topic chosen by the caller, an attacker can subscribe there and receive out-of-scope data.
 
-Cần xác minh **reply destination, actor, tenant, correlation ID, allowed subjects/queues và payload classification**. Không tin reply-to header từ nguồn không được xác thực.
+Verify **reply destination, actor, tenant, correlation ID, allowed subjects/queues, and payload classification**. Never trust reply-to headers from unauthenticated sources.
 
-### 18.5. Bulk publish và tooling
+### 18.5. Bulk publishing and tooling
 
-Một admin script dùng superuser để replay nhiều messages có thể vượt ACL của principal thường. Một batch publisher chỉ kiểm topic đầu tiên rồi gửi các message còn lại tới topic khác có thể tạo cross-tenant publish.
+An admin script using a superuser to replay messages can bypass normal principal ACLs. A batch publisher that checks only the first topic and sends remaining messages to another topic can create cross-tenant publishes.
 
-Mỗi destination/action cần có authorization hoặc một scoped manifest được phê duyệt toàn bộ. Có quota, idempotency, approval, thời hạn và audit cho migration/replay production.
+Each destination/action requires authorization or a fully approved scoped manifest. Enforce quotas, idempotency, approvals, expirations, and audits for production migrations/replays.
 
-### 18.6. Đừng tin role hay tenant từ event header
+### 18.6. Do not trust roles or tenants in event headers
 
 ~~~json
 {
@@ -1216,174 +1216,174 @@ Mỗi destination/action cần có authorization hoặc một scoped manifest đ
 }
 ~~~
 
-Một compromised producer có thể điền các trường này. Consumer không được dùng **authorized=true** hoặc **actorRole=finance_admin** như kết quả PDP.
+A compromised producer can populate these fields. Consumers must never treat **`authorized=true`** or **`actorRole=finance_admin`** as a PDP result.
 
-Nếu event mang **authorization evidence**, bằng chứng phải có issuer/integrity, scope action-resource-tenant, thời hạn, khả năng revoke và ý nghĩa rõ. Với workflow nhạy cảm, consumer có thể phải **reauthorize** bằng dữ liệu hiện hành.
+If an event carries **authorization evidence**, that evidence must have issuer/integrity, action-resource-tenant scope, expiration, revocability, and clear semantics. For sensitive workflows, the consumer may need to **reauthorize** against current data.
 
-## 19. Xử lý DENY, lỗi broker và retry an toàn
+## 19. Handling DENY, broker errors, and safe retries
 
-| Trạng thái | Ý nghĩa | Xử lý |
+| State | Meaning | Handling |
 | --- | --- | --- |
-| Không có credential hợp lệ | Authentication failure | Không kết nối/execute |
-| Producer thiếu Topic Write | Authorization DENY | Không publish |
-| Consumer thiếu Topic Read hoặc Group right | Authorization DENY | Không trả payload |
-| Topic không tồn tại | Missing | Không auto-create nếu thiếu Create |
-| PIP/identity mapping lỗi | INDETERMINATE | Fail closed |
-| Authorization plugin outage | Dependency unavailable | Không tự mở quyền; alert |
-| Credential hết hạn/revoke | Invalid identity/session | Không dùng cached privilege quá SLA |
+| Missing valid credentials | Authentication failure | Do not connect/execute |
+| Producer lacks Topic Write | Authorization DENY | Do not publish |
+| Consumer lacks Topic Read or Group right | Authorization DENY | Do not return payload |
+| Topic does not exist | Missing | Do not auto-create without Create permission |
+| PIP/identity mapping error | INDETERMINATE | Fail closed |
+| Authorization plugin outage | Dependency unavailable | Do not open access; alert |
+| Credential expired/revoked | Invalid identity/session | Do not use cached privilege past SLA |
 | Topic/tenant mapping mismatch | Scope violation | DENY |
-| Event không đúng schema/provenance | Untrusted input | Không thực hiện side effect |
-| Duplicate event | Đã xử lý | Không lặp business mutation |
-| Publish timeout | Delivery unknown | Retry cẩn trọng, giữ event ID |
-| Outbox commit nhưng relay pending | Delivery pending | Không báo broker publish đã thành công |
+| Event fails schema/provenance | Untrusted input | Do not execute side effects |
+| Duplicate event | Already processed | Do not repeat business mutation |
+| Publish timeout | Delivery unknown | Retry cautiously, keep event ID |
+| Outbox committed, relay pending | Delivery pending | Do not report broker publish succeeded |
 
-**Fail closed không có nghĩa bỏ message khỏi hàng đợi ngay lập tức**. Consumer có thể retry có giới hạn, giữ offset/unacked hoặc đưa vào DLQ bảo vệ đúng policy. Mục tiêu là không thực thi action bị từ chối và không tạo side effects trùng lặp.
+**Fail closed does not mean immediately dropping messages from the queue.** Consumers can perform bounded retries, hold offsets/unacked messages, or route to a properly protected DLQ per policy. The goal is to execute zero denied actions and create zero duplicate side effects.
 
-### 19.1. Không làm lộ topology qua lỗi
+### 19.1. Do not leak topology in error messages
 
-Một lỗi public như sau là không phù hợp nếu caller không được biết topic:
+A public error like the following is inappropriate if the caller is not allowed to know about the topic:
 
 ~~~text
 DENY: payments.restricted exists in tenant south,
 owner finance-team, missing role decrypt-supervisor.
 ~~~
 
-Broker có thể có mã lỗi riêng theo protocol. Ở gateway/API cho caller bên ngoài, cần dùng **sanitized error contract** và requestId; để reason chi tiết trong audit bảo vệ.
+Brokers may use protocol-specific error codes. At gateways/APIs exposed to external callers, use a **sanitized error contract** and `requestId`; keep detailed reasons in protected audits.
 
-### 19.2. Publish timeout không chứng minh message chưa được ghi
+### 19.2. A publish timeout does not prove the message was not written
 
-Một producer có thể gửi thành công nhưng không nhận ack do network timeout. Retry có thể tạo duplicate. Sử dụng **producer configuration, eventId, outbox và idempotent consumer** đúng mô hình; không nhầm broker transaction là bảo đảm exactly-once business side effects qua nhiều database.
+A producer may succeed in writing yet miss the ack due to a network timeout. Retries can create duplicates. Use **producer configuration, eventId, outbox, and idempotent consumers** according to your model; never confuse a broker transaction with guaranteeing exactly-once business side effects across multiple databases.
 
-Khi ACL bị revoke, không retry bằng credential khác có quyền rộng để “cho chạy qua” mà không có policy migration/delegation hợp lệ.
+When an ACL is revoked, never retry using another broader-privileged credential to “push it through” without a valid policy migration/delegation.
 
-## 20. Ma trận kiểm thử topic authorization
+## 20. Topic authorization testing matrix
 
-Dữ liệu giả lập:
+Fixture setup:
 
-- Cluster **prod-messaging** và **staging-messaging**.
-- Tenant **north** và **south**, mỗi tenant có topic orders, payments và DLQ riêng.
-- **svc-orders-north** chỉ được Publish orders north.
-- **svc-billing-north** được Read orders north qua group tương ứng và Publish payments north.
-- **svc-analytics-south** chỉ Read analytics của south.
-- **svc-topic-provisioner** chỉ được Create/Configure theo manifest được duyệt.
-- **svc-dlq-reprocessor-north** được phép Read DLQ north và replay sang destination đã phê duyệt.
-- Có shared topic thử nghiệm, connector, broker ACL inventory, access token/cert và audit.
+- Clusters **prod-messaging** and **staging-messaging**.
+- Tenants **north** and **south**, each with dedicated orders, payments, and DLQ topics.
+- **svc-orders-north** may only Publish north orders.
+- **svc-billing-north** may Read north orders via its assigned group and Publish north payments.
+- **svc-analytics-south** may only Read south analytics.
+- **svc-topic-provisioner** may only Create/Configure per approved manifests.
+- **svc-dlq-reprocessor-north** is allowed to Read north DLQ and replay to approved destinations.
+- Includes a test shared topic, connector, broker ACL inventory, access tokens/certs, and audits.
 
-### 20.1. Principal và quyền data plane
+### 20.1. Principals and data-plane permissions
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| svc-orders-north Publish đúng topic orders north | Có thể PERMIT |
-| svc-orders-north Read chính topic orders khi không có grant | DENY |
-| svc-orders-north Publish payments north khi không được cấp | DENY |
-| svc-orders-north Publish orders south | DENY |
-| svc-orders-north gắn x-tenant-id=north khi ghi topic south | Không tạo quyền |
-| Client giả producerPrincipalId trong payload | Không thay broker identity |
-| Client authentication thành công nhưng không có topic grant | DENY |
-| Client trong mạng nội bộ nhưng sai principal | Không PERMIT chỉ vì private network |
-| Credential của staging được dùng ở production | DENY theo environment |
-| Workload inactive nhưng token chưa hết hạn | Xử lý theo revocation SLA, không mở grant ngoài ý định |
-| Producer ghi topic tồn tại với ACL deny | Broker chặn dù app pre-check đã PASS |
-| Consumer có Topic Read nhưng không có group permissions cần thiết | Không hoàn tất operation dùng group trái quyền |
-| Consumer có Group permission nhưng không có Topic Read | Không trả payload |
-| Consumer đổi group ID sang group của service khác | Chặn bằng group ACL |
-| Consumer cố reset/commit offset của group khác | DENY nếu operation cần quyền mà caller thiếu |
-| Consumer Read và tạo group mới để đọc earliest | Phát hiện khả năng replay dữ liệu retention, theo disclosure policy |
-| Consumer analytics được Read raw payments không cần thiết | Security review báo overgrant |
-| Consumer được Describe nhưng không Read | Không trả payload |
-| Consumer thiếu list/describe cố enumerate topic nhạy cảm | Không tiết lộ metadata ngoài quyền |
+| svc-orders-north Publishes to right north orders topic | May PERMIT |
+| svc-orders-north Reads orders topic itself without grant | DENY |
+| svc-orders-north Publishes north payments without grant | DENY |
+| svc-orders-north Publishes south orders | DENY |
+| svc-orders-north sets x-tenant-id=north while writing south topic | Does not create permission |
+| Client spoofs producerPrincipalId in payload | Does not override broker identity |
+| Client authenticates successfully but has no topic grant | DENY |
+| Client on internal network with wrong principal | No PERMIT from private network alone |
+| Staging credential used in production | DENY by environment |
+| Workload inactive while token unexpired | Handle within revocation SLA, no unintended grants |
+| Producer writes to existing topic with ACL deny | Broker blocks even if app pre-check passed |
+| Consumer has Topic Read but lacks required group permissions | Operation using unauthorized group fails |
+| Consumer has Group permission but lacks Topic Read | Returns no payloads |
+| Consumer switches group ID to another service's group | Blocked by group ACL |
+| Consumer attempts to reset/commit another group's offsets | DENY when caller lacks required operation permission |
+| Consumer Reads and creates new group to read from earliest | Disclose retention-replay capability per policy |
+| Analytics consumer granted unnecessary Read on raw payments | Security review flags over-grant |
+| Consumer has Describe but not Read | Returns no payloads |
+| Consumer lacking list/describe tries enumerating sensitive topics | Does not leak out-of-scope metadata |
 
-### 20.2. Tenant, wildcard và policy lifecycle
+### 20.2. Tenants, wildcards, and policy lifecycle
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Principal ở north có literal Read grant topic south | Detect cross-tenant và DENY theo policy |
-| Prefix tenant.north vô tình match tenant.northwest | Negative test phát hiện sai segment boundary |
-| Wildcard resource tenant.* được cấp Write ALL | Review finding và chặn nếu ngoài policy |
-| Cấp grant cho topic mới tạo trong prefix | Rà soát inheritance, classification và scope |
-| User tạo topic với tên trùng namespace tenant khác | DENY bằng provisioning/naming policy |
-| Producer thiếu Create nhưng broker auto-create bật | Không được tự tạo topic ngoài quyền |
-| Workload có Create nhưng không có Read | Không tự đọc raw payload |
-| Workload có Configure nhưng không có Delete | DENY Delete theo broker permissions |
-| Admin chỉ quản lý north ACL cố cấp Read south | DENY |
-| Policy thiếu explicit ACL nhưng authorizer cấu hình allow | Negative test phát hiện default fail-open |
-| Principal thuộc group/role có quyền Read gián tiếp | Effective grants tính đầy đủ |
-| Principal broker superuser bypass ACL | Giới hạn, giám sát và kiểm thử exception |
-| Broker actual ACL khác manifest | Detect drift |
-| Topic không còn owner/classification trong registry | Cảnh báo và review |
-| Permission revocation trong khi consumer còn kết nối | Đo độ trễ hiệu lực và chặn access sau SLA |
-| Tên topic có ký tự/separator/case khác chuẩn | Không suy sai mapping/tenant |
-| Consumer north Read shared orders có records south | Nhận diện broker topic ACL không đủ isolation |
-| Client filter bỏ records south sau khi broker deliver | Không coi filter là ranh giới bảo mật |
-| Trusted router chia shared messages sang topic per tenant | Chặn raw cross-tenant delivery |
+| North principal holds literal Read grant on south topic | Detect cross-tenant and DENY per policy |
+| Prefix `tenant.north` accidentally matches `tenant.northwest` | Negative test catches broken segment boundary |
+| Wildcard resource `tenant.*` granted Write ALL | Review finding and block if out of policy |
+| Grant covers newly created topics under a prefix | Review inheritance, classification, and scope |
+| User creates topic matching another tenant's namespace | DENY via provisioning/naming policy |
+| Producer lacks Create while broker auto-create is enabled | Must not self-create out-of-scope topics |
+| Workload has Create but not Read | Must not read raw payloads |
+| Workload has Configure but not Delete | DENY Delete per broker permissions |
+| Admin managing only north ACLs tries granting south Read | DENY |
+| Policy lacks explicit ACL yet authorizer configured to allow | Negative test catches default fail-open |
+| Principal belongs to group/role with indirect Read | Effective grants computed completely |
+| Broker superuser principal bypasses ACLs | Restrict, monitor, and test exceptions |
+| Broker live ACL differs from manifest | Detect drift |
+| Topic lacks owner/classification in registry | Alert and review |
+| Permission revoked while consumer stays connected | Measure effective lag and block access within SLA |
+| Topic name uses non-standard characters/separators/case | Do not mis-infer mapping/tenant |
+| North consumer Reads shared orders containing south records | Recognize broker topic ACL lacks isolation |
+| Client filters out south records after broker delivery | Never treat filtering as a security boundary |
+| Trusted router splits shared messages into per-tenant topics | Prevents raw cross-tenant delivery |
 
-### 20.3. Consumer business authorization và DLQ
+### 20.3. Consumer business authorization and DLQ
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Event ghi tenantId giả trong body | Consumer xác minh provenance và resource tenant |
-| Event có authorized=true trong headers | Không coi đó là PDP PERMIT |
-| Event có requestedByUserId=finance_admin giả | Không tạo permission nghiệp vụ |
-| Producer broker-allowed phát event payment.release trái nghiệp vụ | Application guard/consumer workflow DENY |
-| Consumer nhận event từ producer không được tin | Từ chối xử lý, audit |
-| Consumer nhận schema version chưa được hỗ trợ | Không xử lý payload không hiểu |
-| Event duplicate tới consumer hai lần | Không lặp side effect |
-| Event đảo thứ tự phiên bản aggregate | Không ghi đè trạng thái mới bằng trạng thái cũ |
-| Consumer Read DLQ north cố Read DLQ south | DENY |
-| Support debug Read DLQ chứa PII nhưng thiếu data grant | DENY hoặc chỉ xem sanitized diagnostic |
-| Replay worker được Read DLQ nhưng không được Write destination | Không replay |
-| Replay worker được Write nhưng không có approval cần thiết | DENY theo workflow |
-| Replay payment event cũ sau khi trạng thái đã đổi | Không lặp tiền; validate workflow/idempotency |
-| Retry pipeline đưa message vào topic không đúng tenant | Chặn bởi destination policy |
-| Consumer có Read encrypted topic nhưng thiếu kms.decrypt | Không giải mã payload |
-| Principal có schema.read nhưng thiếu broker Read | Không tự consume event |
-| Principal có broker Read nhưng không có schema.read cần thiết | Không tự nâng quyền schema |
-| DLQ có lỗi stack chứa secret trong diagnostic | Data sanitization test phát hiện |
-| Có Read topic nhưng không có quyền replay lịch sử theo policy | Thiết kế topic/router riêng; không tuyên bố broker Read tự hạn chế thời gian |
+| Event contains fake tenantId in body | Consumer verifies provenance and resource tenant |
+| Event contains `authorized=true` in headers | Never treated as PDP PERMIT |
+| Event contains forged `requestedByUserId=finance_admin` | Grants no business permission |
+| Broker-allowed producer emits unauthorized `payment.release` | Application guard/consumer workflow DENYs |
+| Consumer receives event from untrusted producer | Rejects processing, audits |
+| Consumer receives unsupported schema version | Does not process unknown payload |
+| Duplicate event arrives at consumer twice | No repeated side effects |
+| Out-of-order aggregate version events arrive | Never overwrite newer state with older state |
+| North DLQ Read consumer tries reading south DLQ | DENY |
+| Support debug Reads DLQ containing PII without data grant | DENY or show only sanitized diagnostics |
+| Replay worker can Read DLQ but not Write destination | Cannot replay |
+| Replay worker can Write but lacks required approval | DENY per workflow |
+| Old payment event replayed after state changed | No double payment; validate workflow/idempotency |
+| Retry pipeline routes message to wrong-tenant topic | Blocked by destination policy |
+| Consumer can Read encrypted topic but lacks `kms.decrypt` | Cannot decrypt payload |
+| Principal has `schema.read` but lacks broker Read | Cannot consume events |
+| Principal has broker Read without required `schema.read` | Does not escalate schema access |
+| DLQ error stack leaks secret in diagnostics | Data sanitization test detects leak |
+| Has topic Read but lacks historical replay permission per policy | Use dedicated topics/routers; never claim broker Read enforces time limits |
 
-### 20.4. Nhiều broker, connectors và operation phụ
+### 20.4. Multi-broker, connectors, and secondary operations
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| RabbitMQ regex write match queue/exchange ngoài scope | Negative test phát hiện |
-| NATS subject wildcard subscribe nhiều tenant | Negative test phát hiện |
-| NATS request/reply destination do attacker chỉ định | Chặn reply target trái quyền |
-| SNS cross-account subscription không được phê duyệt | DENY qua IAM/resource policy |
-| SQS queue policy cho mọi SNS source gửi | Detect source restriction quá rộng |
-| Connector Read topic north rồi sink vào bucket public | Chặn bởi sink IAM/config approval |
-| Mirroring từ cluster bảo vệ sang cluster ACL wildcard | Phát hiện và chặn destination misconfiguration |
-| Replication worker credential Write trên cluster khác | Chỉ cho resource đích đã duyệt |
-| Mirror vi phạm policy data residency | Chặn theo governance và tenant constraints |
-| API batch publish kiểm tra topic đầu nhưng topic sau khác | Negative test phát hiện thiếu per-resource check |
-| Legacy admin script dùng superuser để bypass ACL | Review, approval và audit bắt buộc |
-| Control-plane API ẩn nút Delete nhưng broker principal có Delete | Negative test phát hiện thiếu enforcement |
-| Principal có quyền Write topic nhưng cố Alter retention | DENY |
-| Principal có Write topic nhưng tự cấp ACL Read cho chính mình | DENY |
-| Topic dùng tên UUID ngẫu nhiên nhưng broker chưa bật ACL | Không coi ID khó đoán là permission |
+| RabbitMQ regex write matches out-of-scope queue/exchange | Negative test detects |
+| NATS subject wildcard subscribes across multiple tenants | Negative test detects |
+| NATS request/reply destination set by attacker | Block unauthorized reply target |
+| Unapproved SNS cross-account subscription | DENY via IAM/resource policy |
+| SQS queue policy allows any SNS source to send | Flag overly broad source restriction |
+| Connector Reads north topic and sinks to public bucket | Blocked by sink IAM/config approval |
+| Mirroring from protected cluster to wildcard-ACL cluster | Detect and block destination misconfiguration |
+| Replication worker credential Writes on another cluster | Allow only approved target resources |
+| Mirror violates data residency policy | Block per governance and tenant constraints |
+| Batch publish API checks first topic, subsequent topics differ | Negative test detects missing per-resource check |
+| Legacy admin script uses superuser to bypass ACLs | Mandatory review, approval, and audit |
+| Control-plane API hides Delete button while broker principal has Delete | Negative test detects missing enforcement |
+| Principal with topic Write tries Altering retention | DENY |
+| Principal with topic Write tries granting itself Read ACL | DENY |
+| Topic uses random UUID name while broker ACLs are disabled | Do not treat hard-to-guess ID as permission |
 
-### 20.5. Failure, cache và audit
+### 20.5. Failures, caching, and auditing
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Broker/PDP không lấy được principal mapping | INDETERMINATE, không PERMIT |
-| Authorization plugin timeout | Fail closed, không Write/Read được bảo vệ |
-| Broker publish timeout sau khi đã persist message | Không báo chắc chắn failed; retry idempotent |
-| Outbox commit thành công nhưng relay chưa publish | Trạng thái pending, retry có audit |
-| Broker PERMIT nhưng API business DENY | Không tạo event nghiệp vụ |
-| App pre-check PERMIT nhưng broker DENY | Broker chặn thật |
-| Worker có global broker credential xử lý event của user | Không bypass business authorization |
-| ACL vừa revoke nhưng cache vẫn ALLOW quá SLA | Test phát hiện stale permission |
-| Audit ghi DENY nhưng broker Write accepted | Enforcement mismatch, điều tra |
-| Audit có raw SASL password hoặc raw PII | Test phát hiện rò secrets |
-| Unauthorized consumer nhận payload rồi tự filter | Test phát hiện broker boundary sai |
-| Event được broker nhận nhưng không có producer provenance | Consumer không tự tin business action |
-| Topic mới mở qua prefix ACL sau policy change | Reconcile và negative tests |
+| Broker/PDP cannot resolve principal mapping | INDETERMINATE, no PERMIT |
+| Authorization plugin times out | Fail closed, no protected Write/Read |
+| Broker publish times out after persisting message | Do not report guaranteed failure; idempotent retry |
+| Outbox committed, relay not yet published | Pending state, audited retry |
+| Broker PERMIT but API business DENY | No business event created |
+| App pre-check PERMIT but broker DENY | Broker actually blocks |
+| Worker with global broker credential processes user event | Does not bypass business authorization |
+| ACL recently revoked yet cache still ALLOWs beyond SLA | Test detects stale permission |
+| Audit records DENY while broker Write accepted | Enforcement mismatch, investigate |
+| Audit contains raw SASL password or raw PII | Test detects secret leak |
+| Unauthorized consumer receives payload and self-filters | Test detects broken broker boundary |
+| Event accepted by broker lacking producer provenance | Consumer refuses to blindly trust business action |
+| New topic opened via prefix ACL after policy change | Reconcile and run negative tests |
 
-**Bộ kiểm thử phải dùng workload credentials thật**, chạy ở broker data plane lẫn control plane và kiểm tra cả **message delivery, denial, metadata, trạng thái consumer group, business side effects và audit**. Unit test của một hàm kiểm tra tên topic chưa đủ.
+**Test suites must use real workload credentials**, running on both the broker data plane and control plane, and verifying **message delivery, denials, metadata, consumer group state, business side effects, and audits**. Unit tests of a topic-name checker alone are insufficient.
 
-### 20.6. Kiểm tra bằng cách thay một biến
+### 20.6. Testing by varying one variable
 
-Giữ ba biến cố định và thay một:
+Hold three variables fixed and vary one:
 
 ~~~text
 principal = svc-billing-north
@@ -1391,123 +1391,115 @@ action = topic.consume
 resource = tenant.north.orders.events
 context = prod-messaging
 
-1. Đổi principal sang svc-analytics-south -> DENY.
-2. Đổi action sang topic.delete -> DENY.
-3. Đổi resource sang tenant.south.orders.events -> DENY.
-4. Đổi cluster thành staging hoặc namespace khác -> DENY.
-5. Giữ topic nhưng đổi group ID sang group của admin -> DENY.
+1. Change principal to svc-analytics-south -> DENY.
+2. Change action to topic.delete -> DENY.
+3. Change resource to tenant.south.orders.events -> DENY.
+4. Change cluster to staging or another namespace -> DENY.
+5. Keep topic, change group ID to an admin group -> DENY.
 ~~~
 
-Với business event:
+For business events:
 
 ~~~text
-producer broker identity vẫn hợp lệ,
-nhưng actorUserId, target paymentId hoặc tenant không hợp lệ
-  -> business consumer/PEP vẫn phải DENY side effect.
+producer broker identity remains valid,
+but actorUserId, target paymentId, or tenant is invalid
+  -> business consumer/PEP must still DENY side effects.
 ~~~
 
-## 21. Bài tập tình huống: đọc topic của tenant khác qua một consumer mới
+## 21. Case study: reading another tenant's topic via a new consumer
 
-**Bối cảnh:** Một SaaS xử lý đơn hàng và thanh toán cho tenant **atlas** và **nova**.
+**Context:** A SaaS platform processes orders and payments for tenants **atlas** and **nova**.
 
-- **svc-order-atlas** Publish vào **prod.orders.atlas.events**.
-- **svc-billing-atlas** Consume orders atlas và Publish payments atlas.
-- **svc-analytics-atlas** đáng lẽ chỉ Consume dữ liệu đã rút gọn từ **prod.analytics.atlas.events**.
-- **svc-order-nova** và **svc-billing-nova** có topic tương ứng của nova.
-- Một admin cấp nhầm prefix Read permission **prod.orders.** cho svc-analytics-atlas để sửa lỗi consumer.
-- Analytics có thể tạo consumer group mới và chọn **earliest offset**; broker giữ orders events 14 ngày.
-- Một số events chứa địa chỉ khách hàng và metadata đơn hàng nhạy cảm.
-- Hệ thống dùng thêm shared topic **prod.orders.all.events**, có field **tenantId** ở message header.
-- Client analytics chỉ filter **tenantId == atlas** sau khi nhận event.
-- Một DLQ chứa bản sao message lỗi của cả hai tenant; quyền DLQ đang mở cho mọi developer.
-- Một connector mirror orders events sang cluster thử nghiệm, nơi ACL chưa được rà soát.
-- Một producer có quyền Write vào **prod.payments.atlas.events** nhưng API business chưa kiểm tra actor có **payment.approve** hay không.
-- Worker xử lý payment events tin vào **actorRole=admin** do producer đưa trong payload.
-- Topic manager đang dùng credential có quyền **ALL trên prod.* topics**.
-- Doanh nghiệp muốn cải thiện debug mà không dừng toàn bộ processing.
+- **svc-order-atlas** Publishes to **prod.orders.atlas.events**.
+- **svc-billing-atlas** Consumes atlas orders and Publishes atlas payments.
+- **svc-analytics-atlas** should only Consume summarized data from **prod.analytics.atlas.events**.
+- **svc-order-nova** and **svc-billing-nova** have nova's corresponding topics.
+- An admin mistakenly granted Read prefix permission **`prod.orders.*`** to svc-analytics-atlas to fix a consumer error.
+- Analytics can create a new consumer group and choose **earliest offset**; the broker retains orders events for 14 days.
+- Some events include customer addresses and sensitive order metadata.
+- The system also uses a shared topic **prod.orders.all.events**, with a **tenantId** field in message headers.
+- The analytics client merely filters **`tenantId == atlas`** after receiving events.
+- A DLQ stores copies of failed messages from both tenants; DLQ access is open to all developers.
+- A connector mirrors orders events to a test cluster where ACLs have not been reviewed.
+- A producer has Write permission on **prod.payments.atlas.events**, yet the business API does not verify whether the actor holds **payment.approve**.
+- The payment-events worker trusts **`actorRole=admin`** placed in the payload by the producer.
+- The topic manager uses a credential with **ALL on `prod.*` topics**.
+- The business wants to improve debugging without halting all processing.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Prefix Read **prod.orders.** cấp quyền gì ngoài dự kiến cho svc-analytics-atlas?
-2. Nếu analytics biết tên topic nova, việc tên topic có UUID khó đoán có giải quyết không?
-3. Vì sao tạo consumer group mới và chọn earliest offset tăng rủi ro?
-4. Client filter theo tenantId trong header có bảo vệ được event của nova không?
-5. Một trusted fan-out/router nên kiểm tra những gì trước khi publish sang analytics-atlas?
-6. Vì sao analytics Read trên raw orders có thể thừa dù vẫn có nhu cầu báo cáo?
-7. DLQ chứa message của hai tenant cần tổ chức lại quyền như thế nào?
-8. Mirror sang cluster thử nghiệm đòi kiểm tra quyền nào ở nguồn và đích?
-9. Topic manager có cần ALL để tạo topic mới không? Cần phân tách các action nào?
-10. Broker PERMIT Write payments có chứng minh user đủ quyền payment.approve không?
-11. Consumer có nên tin actorRole=admin hoặc tenantId từ payload không?
-12. Khi thu hồi prefix Read, có thể bảo đảm consumer đã mất mọi dữ liệu nhận được trước đó không?
-13. Tại sao việc gỡ ACL có thể chưa chặn mọi connection ngay lập tức?
-14. Audit và metrics nào cần để đánh giá sự cố cross-tenant read?
-15. Những negative tests nào chứng minh bản sửa không chỉ xử lý UI mà chặn ở broker?
-16. Có cần phân biệt quyền xem metadata topic với quyền đọc payload?
-17. Nếu analytics chỉ cần số lượng order, có nên đưa nguyên PII của khách hàng vào event analytics không?
-18. Nếu replay một payment event đã được xử lý, cần ràng buộc gì để không tác động tài chính lần nữa?
+1. What unintended permissions does Read prefix **`prod.orders.*`** grant to svc-analytics-atlas?
+2. If analytics learns nova's topic name, does having an unguessable UUID in the topic name solve it?
+3. Why does creating a new consumer group and picking earliest offset increase risk?
+4. Does client-side filtering on `tenantId` in headers protect nova's events?
+5. What should a trusted fan-out/router verify before publishing to analytics-atlas?
+6. Why might analytics Read on raw orders be excessive despite reporting needs?
+7. How should permissions be reorganized for a DLQ holding messages from two tenants?
+8. What permissions must be checked at source and destination when mirroring to the test cluster?
+9. Does the topic manager need ALL to create new topics? Which actions should be separated?
+10. Does broker PERMIT on Write payments prove a user has `payment.approve`?
+11. Should the consumer trust `actorRole=admin` or `tenantId` from the payload?
+12. Once the Read prefix is revoked, can you guarantee the consumer lost all previously received data?
+13. Why might removing an ACL fail to block all connections immediately?
+14. Which audits and metrics are needed to assess the cross-tenant read incident?
+15. Which negative tests prove the fix blocks at the broker, not just in the UI?
+16. Should metadata viewing permissions be separated from payload reading permissions?
+17. If analytics only needs order counts, should customer PII be included in analytics events?
+18. When replaying an already-processed payment event, what constraints prevent another financial impact?
 
-**Gợi ý lời giải:**
+**Suggested solutions:**
 
-1. Prefix có thể bao phủ **prod.orders.nova.events** và topic tương lai cùng prefix; cấp quyền Read vượt tenant atlas.
-2. **Không.** Topic name là locator; biết topic hợp lệ vẫn cần broker ACL, và sự khó đoán không sửa ACL wildcard.
-3. Read có thể cho truy cập sự kiện 14 ngày còn trong retention; group mới không buộc bắt đầu từ thời điểm cấp quyền.
-4. **Không.** Consumer đã nhận raw messages trước khi filter, nên data leak xảy ra ngay ở broker boundary.
-5. Xác minh **nguồn producer, topic/tenant mapping, event schema và data classification**, rồi xuất **payload đã tối thiểu hóa** vào topic analytics-atlas có ACL riêng.
-6. Analytics chỉ cần event summary, không cần địa chỉ/PII hoặc nhiều trường vận hành. Nên có topic projection/sanitization.
-7. Tách DLQ theo tenant/classification hoặc dùng trusted support service với quyền inspect hẹp; replay phải qua approval, destination check và audit.
-8. Read/connector permissions ở nguồn, Write/ACL/retention/key ở đích, tenant/region policy, data residency và negative tests ở cluster thử nghiệm.
-9. Không mặc định cần ALL; **Create/Configure/Read/Write/Delete/Manage ACL** là những năng lực khác nhau cần tách scope/approval.
-10. **Không.** Broker bảo vệ service principal và topic; API/consumer vẫn phải kiểm tra user/action/resource/context, SoD và workflow.
-11. **Không.** Header/payload có thể bị forge; cần producer provenance, actor identity và business authorization evidence có integrity.
-12. **Không.** Thu hồi ACL không thu hồi bản copy đã đọc/export trước đó; cần data handling, retention và incident response riêng.
-13. Authorization cache, sessions/connection reuse hoặc eventual propagation có thể tạo độ trễ; phải đo SLA và khi cần revoke credentials/close connections.
-14. Principal, operation, topic, tenant, policy version, Read/Subscribe events, group access, broker enforcement, DLQ và mirror activity; không log raw PII.
-15. Dùng credential svc-analytics-atlas thử Read nova và shared raw topic, tạo group mới, dùng wildcard group, cố Subscribe/Replay DLQ, thử CLI/API trực tiếp và xác minh DENY thật.
-16. **Có thể cần.** Describe/List vẫn lộ topic names, classification/volume; người audit metadata không tự có quyền consume payload.
-17. **Không nếu không cần.** Data minimization qua projection loại PII trước khi analytics consumer được nhận.
-18. Kiểm tra event ID, idempotency, payment state hiện hành, actor/workflow authorization, transaction và replay approval.
+1. The prefix can cover **prod.orders.nova.events** and future topics matching the prefix; it grants Read across tenants beyond atlas.
+2. **No.** Topic names are locators; knowing a valid topic still requires broker ACLs, and unguessability does not fix a wildcard ACL.
+3. Read can expose 14 days of retained events; a new group is not forced to start at grant creation time.
+4. **No.** The consumer already received raw messages before filtering, so the data leak occurs at the broker boundary.
+5. Verify **producer source, topic/tenant mapping, event schema, and data classification**, then emit a **minimized payload** to an analytics-atlas topic with dedicated ACLs.
+6. Analytics only needs event summaries, not addresses/PII or operational fields. Use a projection/sanitization topic.
+7. Split DLQs by tenant/classification or use a trusted support service with narrow inspect permissions; replays require approval, destination checks, and auditing.
+8. Read/connector permissions at the source, Write/ACL/retention/key at the destination, tenant/region policy, data residency, and negative tests on the test cluster.
+9. ALL is not needed by default; **Create/Configure/Read/Write/Delete/Manage ACL** are distinct capabilities needing separate scopes/approvals.
+10. **No.** The broker protects service principals and topics; API/consumers must still check user/action/resource/context, SoD, and workflow.
+11. **No.** Headers/payloads can be forged; require producer provenance, actor identity, and integrity-protected business authorization evidence.
+12. **No.** Revoking an ACL does not retract previously read/exported copies; separate data handling, retention, and incident response are needed.
+13. Authorization caches, session/connection reuse, or eventual propagation can introduce lag; measure the SLA and revoke credentials/close connections when needed.
+14. Principal, operation, topic, tenant, policy version, Read/Subscribe events, group access, broker enforcement, DLQ, and mirror activity; never log raw PII.
+15. Use svc-analytics-atlas credentials to attempt Reading nova and the shared raw topic, creating a new group, using wildcard groups, Subscribing/Replaying DLQs, calling CLI/API directly, and verifying real DENYs.
+16. **Potentially yes.** Describe/List still expose topic names and classifications/volumes; metadata auditors should not automatically read payloads.
+17. **No, if unnecessary.** Apply data minimization via projections stripping PII before analytics consumers receive events.
+18. Check event ID, idempotency, current payment state, actor/workflow authorization, transactions, and replay approval.
 
-## 22. Checklist thiết kế topic authorization
+## 22. Topic authorization design checklist
 
-- [ ] Liệt kê broker topics, queues, subscriptions, groups, DLQ, schemas và key access thuộc hệ thống.
-- [ ] Phân biệt identity producer, consumer, gateway, broker admin và business actor.
-- [ ] Broker xác thực workload và thực thi topic ACL/IAM, không chỉ tin mạng nội bộ.
-- [ ] Data-plane Read/Write/Subscribe và control-plane Create/Alter/Delete/Manage ACL được tách quyền.
-- [ ] Không mặc định consumer cần Write hoặc producer cần Read.
-- [ ] Tài nguyên group, transactional ID, namespace, stream, schema registry và KMS được kiểm tra khi operation liên quan.
-- [ ] Tên topic/tenant/env được ánh xạ từ nguồn có thẩm quyền; không tin tenantId từ message header.
-- [ ] Cấu hình deny by default/authorizer/superusers của broker được kiểm chứng bằng negative tests.
-- [ ] Principal/service identity có grants hẹp theo topic, tenant, environment và thời hạn.
-- [ ] Wildcard/prefix/regex patterns được review về ranh giới segment và quyền topic tương lai.
-- [ ] Topic create/auto-create và naming được kiểm soát để ngăn namespace squatting.
-- [ ] Shared topic giữa tenants không dùng client-side filter làm security boundary.
-- [ ] Phân loại event data; tách topic/stream, trusted router và projection khi cần bảo vệ tenant.
-- [ ] Data minimization trước khi analytics/support nhận message, nhất là PII và dữ liệu tài chính.
-- [ ] API authorize business action của user trước khi tạo business event.
-- [ ] Consumer không coi event header/payload authorized=true, role hoặc tenant tự khai là chứng cứ cấp quyền.
-- [ ] Event provenance/integrity, schema, business state và idempotency được kiểm tra trước side effect.
-- [ ] Outbox/publish/consume/business commit được theo dõi bằng outcomes riêng.
-- [ ] DLQ, retry và replay có ACL, destination scope, audit và workflow phê duyệt riêng.
-- [ ] Replay/offset reset và consumer group được bảo vệ trước việc đọc lịch sử hoặc phá tiến độ xử lý.
-- [ ] Connector, CDC, cross-account subscriptions, mirror và sinks được kiểm tra cả nguồn và đích.
-- [ ] Mã hóa transport, at-rest và message-level cùng KMS quyền tối thiểu được áp dụng theo nhu cầu.
-- [ ] Retention và revocation SLA phù hợp classification, không hứa thu hồi những bản copy đã nhận.
-- [ ] ACL inventory được đối soát với broker/IAM effective permissions, gồm grants qua nhóm và superuser.
-- [ ] Policy administration có review/approval, không cho principal tự cấp ACL ngoài phạm vi.
-- [ ] DENY/INDETERMINATE/PDP outage không dẫn đến publish/read/management fail-open.
-- [ ] Audit ghi principal, action, resource, tenant, policy version, decision, enforcement và execution outcome.
-- [ ] Tests dùng workload credential thật, thử Read/Write trái topic, group, DLQ, namespace, cross-tenant và cache stale.
-- [ ] Rate limit/monitoring bổ sung nhưng không thay authorization.
+- [ ] Inventory all broker topics, queues, subscriptions, groups, DLQs, schemas, and key access.
+- [ ] Distinguish producer, consumer, gateway, broker admin, and business actor identities.
+- [ ] Broker authenticates workloads and enforces topic ACLs/IAM, not merely trusting internal networks.
+- [ ] Data-plane Read/Write/Subscribe and control-plane Create/Alter/Delete/Manage ACL are separated.
+- [ ] Never assume consumers need Write or producers need Read.
+- [ ] Group, transactional ID, namespace, stream, schema registry, and KMS resources are checked when operations touch them.
+- [ ] Topic/tenant/env names are mapped from authoritative sources; never trust `tenantId` from message headers.
+- [ ] Broker deny-by-default/authorizer/superuser settings are verified with negative tests.
+- [ ] Principal/service identities hold narrow grants scoped by topic, tenant, environment, and expiration.
+- [ ] Wildcard/prefix/regex patterns are reviewed for segment boundaries and future-topic rights.
+- [ ] Topic create/auto-create and naming are controlled to prevent namespace squatting.
+- [ ] Shared topics across tenants do not rely on client-side filtering as a security boundary.
+- [ ] Classify event data; separate topics/streams, trusted routers, and projections as needed to protect tenants.
+- [ ] Minimize data before analytics/support receive messages, especially PII and financial data.
+- [ ] API authorizes user business actions before creating business events.
+- [ ] Consumers do not treat `authorized=true`, roles, or self-declared tenants in event headers/payloads as permission proof.
+- [ ] Event provenance/integrity, schema, business state, and idempotency are checked before side effects.
+- [ ] Outbox/publish/consume/business commit are tracked with separate outcomes.
+- [ ] DLQs, retries, and replays have dedicated ACLs, destination scopes, audits, and approval workflows.
+- [ ] Replay/offset resets and consumer groups are protected against historical reads or disrupting progress.
+- [ ] Connectors, CDC, cross-account subscriptions, mirrors, and sinks are checked on both source and destination.
+- [ ] Transport, at-rest, and message-level encryption with least-privilege KMS are applied as needed.
+- [ ] Retention and revocation SLAs align with classification; never promise retracting already-received copies.
+- [ ] ACL inventory is reconciled against effective broker/IAM permissions, including group grants and superusers.
+- [ ] Policy administration requires review/approval; principals cannot self-grant out-of-scope ACLs.
+- [ ] DENY/INDETERMINATE/PDP outages never cause publish/read/management fail-open.
+- [ ] Audits record principal, action, resource, tenant, policy version, decision, enforcement, and execution outcome.
+- [ ] Tests use real workload credentials, probing unauthorized topic Read/Write, groups, DLQs, namespaces, cross-tenant, and stale caches.
+- [ ] Rate limiting/monitoring complement authorization without replacing it.
 
-## Ghi nhớ
+## Key takeaways
 
-**Topic authorization là phân quyền theo principal–action–resource–context tại broker hoặc ranh giới trusted gateway**, không phải chỉ kiểm tra một tên topic đẹp hoặc khó đoán. Producer cần đúng quyền **publish**, consumer cần đúng quyền **read/subscribe và các resource phụ thuộc**, còn **create/delete/alter/ACL management** phải được giới hạn riêng. **Wildcard, shared topics, group offsets, DLQ, replay, connector và mirroring** có thể mở rộng khả năng đọc hoặc ghi vượt tenant khi policy không được thiết kế đầy đủ. Quan trọng hơn, **broker PERMIT không thay business authorization của user và resource**: consumer phải kiểm tra nguồn event, tenant, schema, quyền nghiệp vụ và transaction trước side effect. Dùng **deny by default/fail closed, workload identities riêng, policy-as-code có rà soát, data minimization, audit và kiểm thử negative trên broker thật** để bảo vệ mọi đường message và event.
-
-
-
-
-
-
-
-
+**Topic authorization is principal–action–resource–context authorization at the broker or trusted gateway boundary**, not merely checking a clean or hard-to-guess topic name. Producers need exact **publish** permissions, consumers need exact **read/subscribe and dependent-resource** permissions, while **create/delete/alter/ACL management** must be separately restricted. **Wildcards, shared topics, group offsets, DLQs, replays, connectors, and mirroring** can expand read or write access across tenants if policies are incomplete. More importantly, **broker PERMIT does not replace user and resource business authorization**: consumers must verify event origin, tenant, schema, business permissions, and transactions before side effects. Use **deny by default/fail closed, dedicated workload identities, reviewed policy-as-code, data minimization, auditing, and negative testing against real brokers** to protect every messaging and event path.

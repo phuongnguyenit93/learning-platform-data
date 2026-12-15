@@ -1,246 +1,246 @@
-# Separation of duties: Phân tách nhiệm vụ trong quản trị token
+# Separation of Duties in Token Administration
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong hệ thống OAuth 2.0/OIDC, một token có thể mở quyền truy cập dữ liệu, thực hiện giao dịch hoặc cho phép service gọi hệ thống nội bộ. Nếu một cá nhân hoặc một tài khoản có thể tự tạo client, tự cấp scope đặc quyền, tự phát hành token, tự thay đổi khóa ký và tự xóa dấu vết audit, tổ chức khó phát hiện hoặc ngăn chặn lạm dụng quyền. **Separation of duties (SoD)** là nguyên tắc phân chia các bước nhạy cảm giữa những vai trò hoặc danh tính độc lập, để một chủ thể không thể đơn phương hoàn thành toàn bộ hành động có rủi ro cao.
+In OAuth 2.0/OIDC systems, a token can unlock data access, authorize transactions, or let services invoke internal systems. If one individual or account can unilaterally create a client, grant privileged scopes, issue tokens, modify signing keys, and delete audit trails, the organization struggles to detect or prevent privilege abuse. **Separation of duties (SoD)** is the principle of dividing sensitive steps across independent roles or identities so no single subject can unilaterally complete an entire high-risk action.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, SoD áp dụng xuyên suốt vòng đời token: đăng ký OAuth client, cấp scope/audience, phê duyệt quyền, phát hành và exchange token, quản lý signing key, cấu hình introspection, thu hồi token, xử lý sự cố và truy cập audit. Mục tiêu là giảm khả năng lạm dụng đặc quyền, sai sót không được phát hiện và sửa đổi trái phép đối với ranh giới tin cậy.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, SoD applies across the entire token lifecycle: OAuth client registration, scope/audience assignment, permission approvals, token issuance and exchange, signing key management, introspection configuration, token revocation, incident response, and audit access. The goal is reducing privilege abuse, undetected errors, and unauthorized alterations to trust boundaries.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích SoD, least privilege, dual control và maker-checker.
-- Xác định các nhiệm vụ xung đột trong quản trị OAuth client, scope, audience và signing key.
-- Thiết kế vai trò, quyền và quy trình phê duyệt độc lập cho hành động nhạy cảm.
-- Phân biệt danh tính con người, service account và workload identity.
-- Áp dụng SoD cho phát hành token, token exchange, thu hồi và audit.
-- Xử lý trường hợp khẩn cấp mà vẫn giữ được kiểm soát và bằng chứng.
+- Explain SoD, least privilege, dual control, and maker-checker.
+- Identify conflicting duties in administering OAuth clients, scopes, audiences, and signing keys.
+- Design roles, permissions, and independent approval workflows for sensitive actions.
+- Distinguish human identities, service accounts, and workload identities.
+- Apply SoD to token issuance, token exchange, revocation, and auditing.
+- Handle emergency situations while preserving controls and evidence.
 
-## 2. Separation of duties là gì?
+## 2. What Is Separation of Duties?
 
-SoD chia một quy trình nhạy cảm thành các nhiệm vụ có trách nhiệm khác nhau. Người khởi tạo yêu cầu (maker/requester) không đồng thời là người phê duyệt (checker/approver); người triển khai thay đổi không có quyền tự xóa bằng chứng hoặc tự xác nhận thay đổi của mình. Tùy rủi ro, có thể cần hai người độc lập, hai vai trò độc lập hoặc một bước phê duyệt tự động dựa trên policy do nhóm khác quản lý.
+SoD divides a sensitive workflow into tasks with distinct responsibilities. The requester (maker) is not simultaneously the approver (checker); the person deploying a change does not have permissions to delete evidence or self-confirm their own change. Depending on risk, this may require two independent people, two independent roles, or an automated approval gate driven by policies managed by another group.
 
-Ví dụ, một kỹ sư cần thêm scope quản trị cho OAuth client:
+For example, an engineer needs to add an administrative scope to an OAuth client:
 
-1. Kỹ sư tạo yêu cầu, nêu business purpose, audience, scope, thời hạn và owner.
-2. Chủ sở hữu API xác nhận scope thực sự cần thiết.
-3. Security hoặc IAM approver kiểm tra rủi ro, least privilege và môi trường.
-4. Pipeline/administrator được phép triển khai thay đổi sau khi đủ phê duyệt.
-5. Hệ thống ghi audit event về requester, approver, policy version, thay đổi trước/sau và thời điểm áp dụng.
+1. The engineer creates a request stating business purpose, audience, scope, duration, and owner.
+2. The API owner confirms the scope is genuinely needed.
+3. A security or IAM approver evaluates risk, least privilege, and environment.
+4. A pipeline/administrator permitted to deploy applies the change after required approvals complete.
+5. The system writes audit events capturing requester, approver, policy version, before/after diff, and execution timestamp.
 
-Người yêu cầu không tự phê duyệt yêu cầu của mình. Người triển khai cũng không được sửa lịch sử audit để che giấu thay đổi. Với hành động rủi ro thấp, quy trình có thể tự động nếu policy và quyền sở hữu được kiểm soát độc lập.
+Requesters cannot approve their own requests. Deployers cannot alter audit history to hide changes. For low-risk actions, workflows can be automated if policies and ownership are independently governed.
 
-### 2.1 SoD, least privilege và dual control
+### 2.1 SoD, Least Privilege, and Dual Control
 
-| Nguyên tắc | Câu hỏi chính | Cách áp dụng |
+| Principle | Core Question | Application |
 | --- | --- | --- |
-| Least privilege | Chủ thể cần quyền tối thiểu nào để làm nhiệm vụ? | Chỉ cấp scope, audience, role và thời hạn cần thiết |
-| Separation of duties | Có nhiệm vụ xung đột nào do cùng một chủ thể kiểm soát? | Tách requester, approver, deployer, auditor |
-| Dual control / two-person rule | Hành động nào cần hai người độc lập cùng xác nhận? | Phê duyệt thay đổi khóa ký hoặc cấp quyền đặc quyền |
-| Maker-checker | Người tạo yêu cầu có tự kiểm tra/phê duyệt được không? | Hệ thống chặn self-approval |
-| Privileged access management | Quyền đặc quyền được cấp và giám sát ra sao? | Just-in-time access, session recording, time-bound elevation |
+| Least privilege | What is the minimum permission needed for the task? | Grant only required scopes, audiences, roles, and durations |
+| Separation of duties | Are conflicting duties controlled by the same subject? | Separate requester, approver, deployer, auditor |
+| Dual control / two-person rule | Which actions require two independent people to confirm? | Approving signing key changes or granting privileged access |
+| Maker-checker | Can the requester review/approve their own request? | System blocks self-approval |
+| Privileged access management | How are privileged permissions granted and monitored? | Just-in-time access, session recording, time-bound elevation |
 
-Các nguyên tắc hỗ trợ lẫn nhau nhưng không đồng nghĩa. Chia vai trò mà mỗi vai trò vẫn có quyền quá rộng không đạt least privilege. Cấp quyền tối thiểu nhưng cho một người tự tạo, tự duyệt và tự triển khai một thay đổi đặc quyền vẫn thiếu SoD. Dual control là một biện pháp cụ thể trong những trường hợp cần hai xác nhận.
+These principles reinforce one another but are not identical. Splitting roles where each role still holds overly broad permissions fails least privilege. Granting minimal permissions while letting one person create, approve, and deploy a privileged change still lacks SoD. Dual control is a concrete measure when two confirmations are warranted.
 
-## 3. Xác định nhiệm vụ xung đột trong vòng đời token
+## 3. Identifying Conflicting Duties in the Token Lifecycle
 
-Để thiết kế SoD, trước tiên liệt kê tài sản, hành động nhạy cảm và khả năng một chủ thể tự thực hiện toàn bộ chuỗi. Các nhiệm vụ có rủi ro cao thường gồm:
+To design SoD, first inventory assets, sensitive actions, and ways one subject could execute an entire chain alone. High-risk tasks typically include:
 
-- Tạo hoặc sửa OAuth client, redirect URI, client authentication method và credential.
-- Cấp scope đặc quyền, audience/resource mới hoặc quyền impersonation/delegation.
-- Thay đổi policy token exchange, token lifetime, refresh-token rotation và revocation.
-- Tạo, kích hoạt, xoay hoặc vô hiệu hóa JWT signing key.
-- Thay đổi introspection endpoint, issuer trust, JWKS configuration hoặc truststore.
-- Cấp quyền đọc/export audit hoặc thay đổi retention và integrity control.
-- Thực hiện break-glass, thu hồi hàng loạt token hoặc vô hiệu hóa client production.
+- Creating or modifying OAuth clients, redirect URIs, client authentication methods, and credentials.
+- Granting privileged scopes, new audiences/resources, or impersonation/delegation rights.
+- Modifying token exchange policies, token lifetimes, refresh-token rotation, and revocation rules.
+- Creating, activating, rotating, or disabling JWT signing keys.
+- Modifying introspection endpoints, issuer trust, JWKS configurations, or truststores.
+- Granting audit read/export permissions or altering retention and integrity controls.
+- Executing break-glass actions, mass token revocation, or disabling production clients.
 
-Ví dụ ma trận xung đột:
+Example conflict matrix:
 
-| Nhiệm vụ A | Nhiệm vụ B | Rủi ro nếu cùng một chủ thể kiểm soát |
+| Duty A | Duty B | Risk If Controlled by One Subject |
 | --- | --- | --- |
-| Đăng ký OAuth client | Phê duyệt client của chính mình | Tạo client ngoài quy trình |
-| Yêu cầu scope/audience | Phê duyệt scope/audience | Tự cấp quyền vượt nhu cầu |
-| Thay đổi token exchange policy | Tự xác nhận policy đó | Cho phép exchange sang resource đặc quyền |
-| Tạo signing key | Phê duyệt/đưa key vào trust | Phát hành token giả hoặc không được kiểm soát |
-| Triển khai cấu hình IAM | Quản trị audit trail | Che giấu thay đổi hoặc xóa bằng chứng |
-| Thu hồi token/client | Phê duyệt ngoại lệ giữ token | Tự vô hiệu hóa hoặc giữ quyền không phù hợp |
-| Quản trị production | Kiểm tra độc lập quyền production | Tự mở rộng quyền mà không có kiểm tra |
+| Register OAuth client | Approve own client | Creating unauthorized clients outside process |
+| Request scope/audience | Approve scope/audience | Self-granting permissions beyond need |
+| Modify token exchange policy | Self-confirm that policy | Enabling exchange to privileged resources |
+| Create signing key | Approve/trust that key | Forging or issuing uncontrolled tokens |
+| Deploy IAM configuration | Administer audit trail | Hiding changes or deleting evidence |
+| Revoke tokens/clients | Approve token-retention exceptions | Disabling controls or keeping improper access |
+| Administer production | Independently review production access | Expanding own permissions unchecked |
 
-Không phải mọi cặp nhiệm vụ đều phải tách tuyệt đối. Đánh giá dựa trên mức độ đặc quyền, khả năng gây thiệt hại, tác động đến dữ liệu, khả năng khôi phục, quy mô hệ thống và yêu cầu pháp lý/hợp đồng. Kết quả nên được ghi thành ma trận SoD và policy kiểm tra xung đột.
+Not every pair of duties requires absolute separation. Evaluate based on privilege level, potential damage, data impact, recoverability, organizational size, and legal/contractual requirements. Document results in an SoD matrix and conflict-checking policies.
 
-## 4. Vai trò và trách nhiệm tham khảo
+## 4. Reference Roles and Responsibilities
 
-Một mô hình IAM có thể chia vai trò như sau. Tên vai trò chỉ là ví dụ; tổ chức cần ánh xạ vào cấu trúc thực tế:
+An IAM model may divide roles as follows. Role names are examples; map them to your organization's structure:
 
-| Vai trò | Trách nhiệm | Quyền nên có | Quyền cần tránh |
+| Role | Responsibility | Recommended Permissions | Permissions to Avoid |
 | --- | --- | --- | --- |
-| Application owner | Xác nhận nhu cầu nghiệp vụ, owner và phạm vi client | Đọc cấu hình client thuộc ứng dụng; yêu cầu thay đổi | Tự phê duyệt scope đặc quyền |
-| OAuth client requester | Tạo yêu cầu đăng ký/cập nhật client | Submit request, xem trạng thái của yêu cầu | Approve hoặc deploy yêu cầu của mình |
-| API/resource owner | Xác nhận audience và scope API | Phê duyệt quyền thuộc resource của mình | Quản trị signing key toàn hệ thống |
-| Security/IAM approver | Đánh giá rủi ro, policy và SoD | Approve/reject theo phạm vi được giao | Tự triển khai thay đổi đã duyệt nếu không có kiểm soát độc lập |
-| IAM operator | Thực thi cấu hình theo change đã duyệt | Deploy đúng artifact/request được phê duyệt | Tự sửa approval hoặc xóa audit |
-| Key custodian | Quản lý quy trình key ceremony, HSM/KMS và rotation | Thực hiện thao tác key theo policy | Tự phê duyệt toàn bộ thay đổi trust |
-| Auditor/compliance reviewer | Kiểm tra bằng chứng và quyền truy cập | Read-only audit, truy vấn lịch sử | Sửa cấu hình hoặc xóa audit record |
-| Incident commander | Điều phối ứng phó sự cố | Kích hoạt quy trình khẩn cấp có giới hạn | Tự bỏ qua mọi kiểm soát mà không ghi lý do |
+| Application owner | Confirm business need, owner, and client scope | Read client configs for own app; request changes | Self-approving privileged scopes |
+| OAuth client requester | Submit client registration/update requests | Submit requests, view own request status | Approving or deploying own requests |
+| API/resource owner | Confirm API audiences and scopes | Approve permissions for own resources | Administering global signing keys |
+| Security/IAM approver | Evaluate risk, policy, and SoD | Approve/reject within assigned scope | Self-deploying approved changes without independent checks |
+| IAM operator | Execute configs per approved changes | Deploy exact approved artifacts/requests | Modifying approvals or deleting audits |
+| Key custodian | Manage key ceremonies, HSM/KMS, and rotation | Execute key operations per policy | Unilaterally approving all trust changes |
+| Auditor/compliance reviewer | Inspect evidence and access rights | Read-only audit, query history | Modifying configs or deleting audit records |
+| Incident commander | Coordinate incident response | Trigger bounded emergency workflows | Bypassing all controls without justification |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng hệ thống phải phát hiện và kiểm soát các xung đột có rủi ro cao. Khi không đủ nhân sự độc lập, có thể dùng phê duyệt từ người quản lý khác, kiểm soát tự động, kiểm tra hậu kiểm độc lập hoặc giới hạn thời gian và phạm vi của quyền.
+One person may wear multiple hats in small organizations, yet systems must detect and govern high-risk conflicts. When independent staffing is limited, use manager approvals, automated policy checks, independent post-hoc reviews, or time- and scope-bounded permissions.
 
-### 4.1 Human identity và workload identity
+### 4.1 Human Identities and Workload Identities
 
-Không trộn danh tính con người với danh tính máy:
+Never mix human identities with machine identities:
 
-- **Human identity** là tài khoản của nhân viên/administrator, thường được xác thực qua SSO, MFA và chính sách truy cập đặc quyền.
-- **Workload identity** là danh tính của ứng dụng, pod, service hoặc job; dùng để xác thực service-to-service và lấy token.
-- **OAuth client identity** là client đã đăng ký với authorization server; client ID xác định ứng dụng, không chứng minh cá nhân nào đã phê duyệt thay đổi.
+- **Human identity:** an employee/administrator account, typically authenticated via SSO, MFA, and privileged access policies.
+- **Workload identity:** an application, pod, service, or job identity used for service-to-service authentication and obtaining tokens.
+- **OAuth client identity:** a client registered with the authorization server; the client ID identifies the application, not which individual approved changes.
 
-Một service account không nên được dùng chung như tài khoản quản trị của nhiều người. Credential của workload nên được cấp tự động theo môi trường, giới hạn audience/scope và xoay theo chính sách. Phê duyệt thay đổi quyền của workload cần gắn với người yêu cầu, approver và pipeline đã xác thực; không chỉ ghi client ID.
+A service account should never be shared as an administrative account among multiple people. Workload credentials should be provisioned automatically per environment, restricted by audience/scope, and rotated per policy. Approval for workload permission changes must tie to an authenticated requester, approver, and pipeline—not just a client ID.
 
-## 5. SoD trong đăng ký client và cấp scope
+## 5. SoD in Client Registration and Scope Assignment
 
-### 5.1 Quy trình maker-checker
+### 5.1 Maker-Checker Workflow
 
-Yêu cầu thay đổi OAuth client nên chứa đủ thông tin để approver đánh giá:
+OAuth client change requests should provide enough detail for approvers to evaluate:
 
-- Client ID/owner và môi trường.
-- Loại client và phương thức xác thực client.
-- Redirect URI hoặc endpoint callback khi áp dụng.
-- Audience/resource cần truy cập.
-- Requested scopes và lý do nghiệp vụ cho từng scope.
-- Access token/refresh token lifetime và yêu cầu rotation.
-- Có dùng impersonation, delegation hoặc token exchange hay không.
-- Ngày bắt đầu, ngày hết hạn hoặc thời điểm review lại.
+- Client ID/owner and environment.
+- Client type and client authentication method.
+- Redirect URIs or callback endpoints where applicable.
+- Target audiences/resources.
+- Requested scopes and business justification per scope.
+- Access token/refresh token lifetimes and rotation requirements.
+- Whether impersonation, delegation, or token exchange is used.
+- Start date, expiration date, or next review date.
 
-Quy trình:
+Workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Requester tạo yêu cầu client/scope] --> B[Kiểm tra schema và policy tự động]
-    B --> C{Có xung đột SoD?}
-    C -->|Có| X[Từ chối hoặc chuyển approver độc lập]
-    C -->|Không| D[Resource owner đánh giá audience/scope]
-    D --> E[Security/IAM approver đánh giá rủi ro]
-    E --> F{Đủ phê duyệt?}
-    F -->|Không| R[Reject và ghi lý do]
-    F -->|Có| G[Pipeline triển khai artifact đã duyệt]
-    G --> H[Readback và kiểm tra cấu hình thực tế]
-    H --> I[Audit event và thông báo owner]
+    A[Requester creates client/scope request] --> B[Automated schema and policy check]
+    B --> C{SoD conflict?}
+    C -->|Yes| X[Reject or route to independent approver]
+    C -->|No| D[Resource owner evaluates audience/scope]
+    D --> E[Security/IAM approver evaluates risk]
+    E --> F{Sufficient approvals?}
+    F -->|No| R[Reject and record reason]
+    F -->|Yes| G[Pipeline deploys approved artifact]
+    G --> H[Readback and verify live configuration]
+    H --> I[Audit event and notify owner]
 ~~~
 
-Pipeline cần kiểm tra requester và approver không phải cùng một identity khi policy yêu cầu hai người. Không chấp nhận approval chỉ dựa trên tên hiển thị hoặc email tự khai trong request body; phải lấy identity từ phiên xác thực đáng tin cậy. Approval cần ràng buộc với đúng nội dung được duyệt, ví dụ hash/version của change artifact, để tránh thay đổi scope sau khi đã được phê duyệt.
+Pipelines must check that requester and approver are not the same identity when policy requires two people. Never accept approvals based solely on display names or self-asserted emails in a request body; extract identities from trusted authenticated sessions. Bind approvals to the exact approved content—such as the hash/version of a change artifact—to prevent scope changes after approval.
 
-### 5.2 Scope và audience theo least privilege
+### 5.2 Least-Privilege Scopes and Audiences
 
-Một client chỉ nên nhận scope phục vụ đúng use case. Ví dụ:
+A client should receive only scopes serving its exact use case. For example:
 
-| Client | Audience | Scope phù hợp |
+| Client | Audience | Appropriate Scopes |
 | --- | --- | --- |
-| orders-web | orders-api | orders.read, orders.create |
-| orders-worker | inventory-api | inventory.read |
-| billing-worker | billing-api | billing.invoice.read, billing.payment.create |
-| audit-console | audit-api | audit.read |
+| `orders-web` | `orders-api` | `orders.read`, `orders.create` |
+| `orders-worker` | `inventory-api` | `inventory.read` |
+| `billing-worker` | `billing-api` | `billing.invoice.read`, `billing.payment.create` |
+| `audit-console` | `audit-api` | `audit.read` |
 
-Không cấp scope quản trị chỉ vì client "có thể cần trong tương lai". Khi cần mở rộng, requester nêu lý do và resource owner phê duyệt. Scope nhạy cảm như quyền hoàn tiền, export dữ liệu, quản trị người dùng hoặc impersonation cần kiểm soát chặt hơn, có thể yêu cầu hai approver độc lập.
+Do not grant administrative scopes just because a client "might need them later." When expansion is required, the requester states the justification and the resource owner approves. Sensitive scopes such as refunds, data exports, user administration, or impersonation require stricter controls, potentially two independent approvers.
 
-Token exchange cũng cần ràng buộc theo client, subject/actor, audience và scope. STS không nên cho client tự yêu cầu bất kỳ audience/scope nào rồi tin rằng token nguồn đã có quyền đó. Policy phải giới hạn tập audience/scope được phép phát hành; thay đổi policy cần SoD riêng.
+Token exchange must also be constrained by client, subject/actor, audience, and scope. The STS must not let clients freely request any audience/scope and trust that the source token held those rights. Policy must restrict issuable audiences/scopes, and modifying that policy requires separate SoD.
 
-## 6. SoD trong quản lý signing key và trust
+## 6. SoD in Signing Key and Trust Management
 
-JWT signing key có thể cho phép phát hành token được resource server tin cậy. Quyền tạo, kích hoạt, phân phối public key và thu hồi key vì vậy có tác động lớn.
+JWT signing keys authorize minting tokens trusted by resource servers. Permissions to create, activate, distribute public keys, and revoke keys therefore carry high impact.
 
-Một quy trình quản lý key có thể chia:
+A key management workflow may divide duties:
 
-1. Security/key owner đề xuất rotation hoặc tạo key mới theo lịch.
-2. Key custodian tạo key trong HSM/KMS theo quy trình được kiểm soát; private key không được xuất ra dạng plaintext.
-3. Approver độc lập xác nhận key ID, thuật toán, mục đích và phạm vi issuer.
-4. Operator cập nhật JWKS/trust configuration theo change đã duyệt.
-5. Hệ thống kiểm tra resource server tải được public key mới và xác minh token thử nghiệm.
-6. Key owner theo dõi giai đoạn overlap và phê duyệt thời điểm ngừng key cũ.
-7. Auditor kiểm tra log thao tác, approval và bằng chứng xác minh.
+1. Security/key owner proposes rotation or new key creation on schedule.
+2. Key custodian generates the key in HSM/KMS under controlled procedures; private keys are never exported in plaintext.
+3. Independent approver confirms key ID, algorithm, purpose, and issuer scope.
+4. Operator updates JWKS/trust configuration per the approved change.
+5. System verifies resource servers fetch the new public key and validate test tokens.
+6. Key owner monitors the overlap window and approves retiring the old key.
+7. Auditor inspects operation logs, approvals, and verification evidence.
 
-Không một cá nhân đơn lẻ nên vừa tạo key, tự đưa key vào trust, phát hành token đặc quyền và xóa audit. Tùy HSM/KMS, có thể dùng quorum hoặc dual authorization để thao tác key nhạy cảm cần nhiều người.
+No single individual should generate a key, add it to trust, issue privileged tokens, and delete audits. Depending on the HSM/KMS, use quorum or dual authorization so sensitive key operations require multiple people.
 
-### 6.1 Không nhầm TLS certificate với JWT signing key
+### 6.1 Do Not Confuse TLS Certificates with JWT Signing Keys
 
-TLS certificate bảo vệ kênh kết nối và xác thực peer. JWT signing key ký token. Chúng có thể được quản lý bởi các hệ thống khác nhau và có vòng đời khác nhau. SoD phải bao phủ cả hai nhóm nếu chúng thuộc phạm vi tổ chức, nhưng không dùng cùng một approval hoặc runbook một cách máy móc.
+TLS certificates protect transport channels and authenticate peers. JWT signing keys sign tokens. They may be managed by different systems with different lifecycles. SoD must cover both categories if within organizational scope, without mechanically applying identical approvals or runbooks.
 
-Ví dụ, gia hạn TLS certificate của introspection endpoint cần owner endpoint và người triển khai; xoay JWT signing key cần key custodian, approver và xác minh JWKS/resource server. Khi một CA hoặc trust anchor thay đổi, cần đánh giá ảnh hưởng tới nhiều client và dịch vụ phụ thuộc.
+For instance, renewing a TLS certificate on an introspection endpoint involves the endpoint owner and deployer; rotating a JWT signing key involves key custodians, approvers, and JWKS/resource-server verification. When a CA or trust anchor changes, assess impact across dependent clients and services.
 
-## 7. SoD trong phát hành, exchange và thu hồi token
+## 7. SoD in Token Issuance, Exchange, and Revocation
 
-Phát hành token thông thường là hoạt động tự động theo policy; không yêu cầu con người phê duyệt từng token. SoD tập trung vào **ai được thay đổi policy và credential để hệ thống phát hành token**, không làm chậm từng request nghiệp vụ.
+Routine token issuance is automated by policy; humans do not approve individual tokens. SoD focuses on **who can change policies and credentials governing token issuance**, without slowing down business requests.
 
-| Hoạt động | Kiểm soát SoD đề xuất |
+| Activity | Recommended SoD Controls |
 | --- | --- |
-| Cấp access token theo flow đã duyệt | STS/Authorization Server tự động thực thi policy; không cho application tự ký token bằng key issuer |
-| Cấp refresh token | Policy quy định client, rotation, reuse detection và lifetime; thay đổi policy cần owner/approver độc lập |
-| Token exchange | Client được allowlist audience/scope; thay đổi allowlist và delegation policy cần phê duyệt |
-| Impersonation/delegation | Phân biệt subject và actor; yêu cầu lý do, thời hạn và approval theo mức rủi ro |
-| Thu hồi một token | Quyền thao tác giới hạn theo issuer/client/resource; audit bắt buộc |
-| Thu hồi hàng loạt hoặc vô hiệu hóa client | Có thể yêu cầu hai người xác nhận; incident process có ngoại lệ khẩn cấp |
-| Thay đổi introspection/JWKS trust | Tách người yêu cầu, người duyệt và người triển khai |
+| Issuing access tokens per approved flows | STS/Authorization Server enforces policy automatically; applications cannot self-sign tokens with issuer keys |
+| Issuing refresh tokens | Policies define clients, rotation, reuse detection, and lifetimes; policy changes require independent owner/approver |
+| Token exchange | Clients allowlisted for audience/scope; changing allowlists and delegation policies requires approval |
+| Impersonation/delegation | Distinguish subject and actor; require justification, time bounds, and risk-tiered approval |
+| Revoking a single token | Execution permissions scoped by issuer/client/resource; auditing mandatory |
+| Mass revocation or disabling a client | May require two-person confirmation; incident processes include controlled emergency exceptions |
+| Changing introspection/JWKS trust | Separate requester, approver, and deployer |
 
-Một administrator có thể cần quyền revoke token trong sự cố, nhưng không nên có quyền tự thay đổi policy để giữ token của mình active hoặc xóa dấu vết revoke. Tách quyền revoke khỏi quyền sửa audit retention và quyền quản trị signing key.
+An administrator may need permission to revoke tokens during incidents, yet should lack permission to alter policies to keep their own tokens active or erase revocation trails. Separate revocation rights from audit-retention editing and signing-key administration.
 
-## 8. Audit và bằng chứng phê duyệt
+## 8. Auditing and Approval Evidence
 
-SoD chỉ hiệu quả khi có thể chứng minh ai đã yêu cầu, ai phê duyệt, ai triển khai và kết quả thực tế có khớp với nội dung được duyệt hay không.
+SoD is effective only when you can prove who requested, who approved, who deployed, and that the live result matches what was approved.
 
-Audit event cho một change có thể chứa:
+A change audit event may include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| change_id | Định danh change request |
-| requester_id | Human identity đã xác thực khởi tạo |
-| approver_ids | Identity độc lập đã phê duyệt |
-| executor_id | Operator hoặc pipeline identity triển khai |
-| resource | Client, audience, scope, policy hoặc key bị thay đổi |
-| before/after | Diff cấu hình cần thiết, không chứa secret |
-| artifact_hash | Hash/version của nội dung đã được duyệt |
-| approval_time / execution_time | Thời điểm theo UTC |
-| policy_version | Phiên bản policy kiểm tra SoD |
-| outcome | Approved, rejected, deployed, failed hoặc rolled_back |
-| correlation_id | Liên kết log/trace liên quan |
+| `change_id` | Change request identifier |
+| `requester_id` | Authenticated initiating human identity |
+| `approver_ids` | Independent approving identities |
+| `executor_id` | Deploying operator or pipeline identity |
+| `resource` | Modified client, audience, scope, policy, or key |
+| `before/after` | Necessary configuration diff, free of secrets |
+| `artifact_hash` | Hash/version of the approved content |
+| `approval_time` / `execution_time` | Timestamps in UTC |
+| `policy_version` | SoD evaluation policy version |
+| `outcome` | `approved`, `rejected`, `deployed`, `failed`, or `rolled_back` |
+| `correlation_id` | Links related logs/traces |
 
-Không ghi client secret, private key, access token, refresh token hoặc raw credential vào audit. Khi cần định danh credential, dùng secret reference hoặc fingerprint được bảo vệ theo policy. Bản ghi audit nên được lưu ở hệ thống có quyền ghi hạn chế, chống sửa/xóa và retention phù hợp.
+Never log client secrets, private keys, access tokens, refresh tokens, or raw credentials in audits. When credentials must be identified, use secret references or fingerprints protected per policy. Audit records must reside in a system with restricted write access, tamper resistance, and appropriate retention.
 
-### 8.1 Kiểm tra approval ràng buộc với change
+### 8.1 Binding Approvals to Exact Changes
 
-Một lỗi nguy hiểm là requester gửi yêu cầu scope A, approver duyệt A, nhưng operator hoặc pipeline triển khai scope B. Để tránh:
+A dangerous failure occurs when a requester submits scope A, an approver approves A, and an operator or pipeline deploys scope B. To prevent this:
 
-- Chuẩn hóa nội dung change thành artifact bất biến.
-- Tính hash/version của artifact và đưa vào approval.
-- Pipeline chỉ triển khai artifact có approval hợp lệ cho đúng hash.
-- Sau triển khai, đọc lại cấu hình thực tế và so sánh với artifact.
-- Nếu có drift, chặn hoặc rollback theo policy và tạo security event.
+- Canonicalize change contents into an immutable artifact.
+- Compute the artifact's hash/version and bind it into the approval.
+- Pipelines deploy only artifacts carrying a valid approval for that exact hash.
+- Post-deployment, read back live configuration and compare against the artifact.
+- If drift occurs, block or roll back per policy and emit a security event.
 
-Không cho phép người triển khai chỉnh artifact sau khi duyệt mà không tạo vòng phê duyệt mới.
+Never let deployers edit artifacts after approval without triggering a new approval cycle.
 
-## 9. Break-glass và trường hợp khẩn cấp
+## 9. Break-Glass and Emergency Procedures
 
-Trong incident, có thể cần vô hiệu hóa client bị xâm nhập, thu hồi token hoặc xoay key ngay lập tức. Quy trình khẩn cấp không thể luôn chờ đủ người như thay đổi thông thường, nhưng cần giới hạn và hậu kiểm:
+During incidents, compromised clients may need immediate disablement, tokens revoked, or keys rotated. Emergency workflows cannot always wait for standard multi-person queues, yet still require bounds and post-incident review:
 
-1. Chỉ định người kích hoạt break-glass theo danh sách đã phê duyệt.
-2. Xác thực mạnh (MFA/phương thức tương đương) và cấp quyền JIT có thời hạn ngắn.
-3. Chỉ cấp đúng quyền cần thiết cho incident, ví dụ revoke một client hoặc một nhóm token.
-4. Ghi lý do, ticket/incident ID, phạm vi và thời điểm bắt đầu.
-5. Gửi thông báo ngay cho incident commander/security owner.
-6. Hậu kiểm độc lập trong thời hạn quy định; bổ sung approval hoặc xác nhận quyết định.
-7. Thu hồi quyền break-glass, kiểm tra thay đổi và lưu audit bằng chứng.
+1. Restrict break-glass activation to an approved roster.
+2. Require strong authentication (MFA/equivalent) and issue short-lived JIT access.
+3. Grant only permissions required for the incident—such as revoking one client or token group.
+4. Record justification, ticket/incident ID, scope, and start time.
+5. Notify the incident commander/security owner immediately.
+6. Perform independent post-hoc review within the defined deadline; add retroactive approval or confirmation.
+7. Revoke break-glass access, inspect changes, and preserve audit evidence.
 
-Không dùng break-glass làm tài khoản vận hành thường ngày. Tài khoản khẩn cấp phải được giám sát, kiểm tra định kỳ, thử nghiệm phục hồi và có cảnh báo khi sử dụng. Nếu audit pipeline đang lỗi, cần cơ chế ghi bằng chứng thay thế có kiểm soát và đồng bộ lại sau khi hệ thống phục hồi.
+Never use break-glass accounts for daily operations. Emergency accounts must be monitored, periodically tested for recovery, and generate alerts whenever used. If the audit pipeline is down, use a controlled fallback evidence log and resynchronize once systems recover.
 
-## 10. Phát hiện và xử lý xung đột SoD
+## 10. Detecting and Handling SoD Conflicts
 
-Xung đột có thể được phát hiện lúc cấp quyền, lúc tạo change request hoặc qua review định kỳ. Một số kiểm tra tự động:
+Conflicts can be caught at access provisioning, change-request creation, or periodic reviews. Automated checks include:
 
-- Requester và approver cùng một immutable user ID.
-- Executor đồng thời là người phê duyệt change đặc quyền.
-- Một identity có cả quyền quản lý signing key và quyền xóa audit.
-- Service account có quyền admin ngoài audience/resource cần thiết.
-- Một người có quyền tự tạo OAuth client, tự cấp scope và tự triển khai production.
-- Break-glass identity được dùng ngoài incident hoặc vượt thời hạn.
-- Approval không còn hợp lệ do artifact hash đã thay đổi.
+- Requester and approver share the same immutable user ID.
+- Executor is also the approver for a privileged change.
+- One identity holds both signing-key management and audit-deletion rights.
+- A service account holds admin permissions beyond required audiences/resources.
+- One person can create OAuth clients, assign scopes, and deploy to production alone.
+- Break-glass identities used outside incidents or past expiration.
+- Approval invalidated because the artifact hash changed.
 
-Pseudo-policy minh họa:
+Illustrative pseudo-policy:
 
 ~~~text
 rule: privileged_client_scope_change
@@ -259,85 +259,85 @@ audit:
   record_request_approval_execution_and_readback: true
 ~~~
 
-Đây là pseudo-policy để minh họa logic; schema và cách biểu diễn phải theo IAM/change management platform của tổ chức. Với nhiều approver, có thể cần kiểm tra độc lập cả requester, approver và executor. Không chỉ so sánh display name; dùng immutable identity ID và kiểm tra quan hệ tài khoản/nhóm có thể gây xung đột.
+This pseudo-policy illustrates logic only; exact schemas and expressions must follow the organization's IAM/change management platform. With multiple approvers, verify independence across requester, approvers, and executor. Never compare only display names; use immutable identity IDs and evaluate account/group relationships that could introduce conflicts.
 
-## 11. Kiểm thử Separation of duties
+## 11. Testing Separation of Duties
 
-Kiểm thử SoD cần bao phủ cả trường hợp hợp lệ và trường hợp xung đột. Không chỉ test giao diện phê duyệt; phải test API/pipeline phía sau để tránh bypass bằng request trực tiếp.
+SoD testing must cover both compliant flows and conflicting cases. Do not test only the approval UI; test backing APIs and pipelines to prevent bypassing via direct requests.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| SOD-01 | Requester tự phê duyệt yêu cầu scope đặc quyền | Bị từ chối |
-| SOD-02 | Requester và approver là hai identity độc lập, đủ quyền | Có thể được duyệt |
-| SOD-03 | Approver không phải owner của resource | Bị từ chối hoặc yêu cầu đúng approver |
-| SOD-04 | Artifact thay đổi sau approval | Approval mất hiệu lực; không deploy |
-| SOD-05 | Executor triển khai artifact chưa được duyệt | Pipeline chặn |
-| SOD-06 | Một người có quyền sửa signing key và xóa audit | Phát hiện conflict/không cấp đồng thời |
-| SOD-07 | Service account yêu cầu audience ngoài allowlist | STS từ chối |
-| SOD-08 | Token exchange yêu cầu scope cao hơn policy | Không phát token vượt quyền |
-| SOD-09 | Thu hồi hàng loạt không có phê duyệt theo policy | Chặn hoặc yêu cầu dual control |
-| SOD-10 | Break-glass được kích hoạt đúng điều kiện | Cấp JIT ngắn hạn, audit và alert |
-| SOD-11 | Break-glass hết hạn | Quyền bị thu hồi tự động |
-| SOD-12 | Auditor chỉ có quyền đọc | Không thể sửa client, policy, key hoặc audit |
-| SOD-13 | Approval log bị sửa/xóa | Integrity control phát hiện hoặc ngăn chặn |
-| SOD-14 | Người dùng bị disable sau khi duyệt nhưng trước deploy | Pipeline kiểm tra lại trạng thái/ủy quyền theo policy |
+| SOD-01 | Requester self-approves a privileged scope request | Rejected |
+| SOD-02 | Requester and approver are two independent, authorized identities | Can be approved |
+| SOD-03 | Approver is not the resource owner | Rejected or routed to correct approver |
+| SOD-04 | Artifact modified after approval | Approval invalidated; deployment blocked |
+| SOD-05 | Executor deploys an unapproved artifact | Pipeline blocks |
+| SOD-06 | One person holds both signing-key edit and audit-delete permissions | Conflict detected / dual grant blocked |
+| SOD-07 | Service account requests an audience outside allowlist | STS denies |
+| SOD-08 | Token exchange requests higher scope than policy allows | Excess-privilege token not issued |
+| SOD-09 | Mass revocation without policy-required approval | Blocked or requires dual control |
+| SOD-10 | Break-glass activated under valid conditions | Short-lived JIT granted, audited, and alerted |
+| SOD-11 | Break-glass expires | Permissions automatically revoked |
+| SOD-12 | Read-only auditor | Cannot edit clients, policies, keys, or audits |
+| SOD-13 | Approval logs edited/deleted | Integrity control detects or blocks |
+| SOD-14 | User disabled after approving but before deployment | Pipeline re-checks status/authorization per policy |
 
-### 11.1 Kiểm tra ma trận quyền
+### 11.1 Checking Permission Matrices
 
-Có thể biểu diễn ma trận role-permission để rà soát:
+Role-permission matrices can be reviewed systematically:
 
-| Permission | Requester | Resource owner | Security approver | Operator | Auditor |
+| Permission | Requester | Resource Owner | Security Approver | Operator | Auditor |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Submit client change | Có | Có thể | Có thể | Không cần | Không |
-| Approve resource scope | Không cho yêu cầu của mình | Có | Có thể | Không | Không |
-| Approve security policy | Không | Không | Có | Không | Không |
-| Deploy approved change | Không | Không | Không mặc định | Có | Không |
-| Manage signing key | Không | Không | Theo key policy | Key custodian | Read-only |
-| Read audit | Theo phạm vi | Theo phạm vi | Có | Theo phạm vi | Có |
-| Delete/alter audit | Không | Không | Không | Không | Không |
+| Submit client change | Yes | Possibly | Possibly | Not needed | No |
+| Approve resource scope | Not for own request | Yes | Possibly | No | No |
+| Approve security policy | No | No | Yes | No | No |
+| Deploy approved change | No | No | Not by default | Yes | No |
+| Manage signing keys | No | No | Per key policy | Key custodian | Read-only |
+| Read audit | Scoped | Scoped | Yes | Scoped | Yes |
+| Delete/alter audit | No | No | No | No | No |
 
-Ma trận là ví dụ định hướng. Quyền đọc audit có thể được cấp cho nhiều vai trò theo nhu cầu; quyền sửa/xóa audit phải được hạn chế và có kiểm soát riêng. Một permission có thể được chia nhỏ hơn trong hệ thống thực tế.
+This matrix is illustrative guidance. Audit read access may be granted to multiple roles as needed; audit modification/deletion must be tightly restricted with dedicated controls. Permissions may be split more granularly in production systems.
 
-## 12. Vận hành và review định kỳ
+## 12. Operations and Periodic Reviews
 
-SoD không dừng ở thời điểm thiết kế. Khi nhân viên chuyển nhóm, workload được thay thế hoặc dự án kết thúc, quyền cũ có thể tạo xung đột mới.
+SoD does not stop at design time. When staff switch teams, workloads are replaced, or projects end, lingering permissions create new conflicts.
 
-Chu kỳ review nên:
+Review cycles should:
 
-- Rà soát membership của nhóm IAM/security/key custodian và approver.
-- Đối chiếu quyền thực tế với ma trận SoD và danh mục client/scope.
-- Xác định tài khoản không dùng, quyền JIT quá hạn và service account không còn owner.
-- Kiểm tra change request, approval, artifact hash, deployment và readback.
-- Kiểm tra break-glass usage và hậu kiểm còn thiếu.
-- Kiểm tra quyền truy cập audit, retention và tính toàn vẹn.
-- Rà soát ngoại lệ SoD, owner, lý do, biện pháp bù trừ và ngày hết hạn.
+- Inspect memberships of IAM, security, key custodian, and approver groups.
+- Reconcile effective permissions against the SoD matrix and client/scope catalog.
+- Identify unused accounts, expired JIT permissions, and unowned service accounts.
+- Verify change requests, approvals, artifact hashes, deployments, and readbacks.
+- Inspect break-glass usage and any missing post-hoc reviews.
+- Verify audit access permissions, retention, and integrity.
+- Review SoD exceptions, owners, justifications, compensating controls, and expiration dates.
 
-Mọi ngoại lệ cần có owner, lý do, phạm vi, thời hạn và biện pháp bù trừ. Ngoại lệ không nên trở thành quyền vĩnh viễn. Khi nhân sự thay đổi, thu hồi quyền approver/operator cũ và xác minh các workflow đang chờ không còn dựa trên approval không hợp lệ.
+Every exception needs an owner, justification, scope, expiration, and compensating controls. Exceptions must never become permanent entitlements. When personnel change roles, revoke prior approver/operator rights and confirm pending workflows no longer rely on invalid approvals.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã lập danh mục hành động nhạy cảm trong vòng đời token.
-- [ ] Có ma trận nhiệm vụ xung đột và vai trò chịu trách nhiệm.
-- [ ] Requester không thể tự phê duyệt yêu cầu đặc quyền của mình.
-- [ ] Resource owner xác nhận audience/scope thuộc API của mình.
-- [ ] Security/IAM approver đánh giá thay đổi có rủi ro cao.
-- [ ] Pipeline chỉ triển khai artifact đúng hash/version đã được duyệt.
-- [ ] Quyền quản lý signing key, trust configuration và audit được tách phù hợp.
-- [ ] Workload identity không dùng chung với tài khoản quản trị con người.
-- [ ] Token exchange giới hạn audience/scope theo allowlist và policy.
-- [ ] Thu hồi token/client và thay đổi khẩn cấp có audit, scope và owner rõ ràng.
-- [ ] Break-glass có MFA, JIT, thời hạn, cảnh báo và hậu kiểm.
-- [ ] Auditor có quyền đọc độc lập; không thể sửa/xóa bằng chứng.
-- [ ] Có review định kỳ và xử lý ngoại lệ SoD hết hạn.
-- [ ] Test API/pipeline để chứng minh không thể bypass approval bằng request trực tiếp.
+- [ ] Inventory sensitive actions across the token lifecycle.
+- [ ] Maintain a conflicting-duties matrix and accountable roles.
+- [ ] Requesters cannot self-approve privileged requests.
+- [ ] Resource owners confirm audiences/scopes belonging to their APIs.
+- [ ] Security/IAM approvers review high-risk changes.
+- [ ] Pipelines deploy only artifacts matching exact approved hashes/versions.
+- [ ] Signing-key, trust-configuration, and audit management permissions are separated.
+- [ ] Workload identities are never shared with human admin accounts.
+- [ ] Token exchange restricts audiences/scopes via allowlists and policies.
+- [ ] Token/client revocations and emergency changes include clear audits, scopes, and owners.
+- [ ] Break-glass enforces MFA, JIT, expiration, alerts, and post-hoc review.
+- [ ] Auditors hold independent read-only access and cannot modify/delete evidence.
+- [ ] Periodic reviews address expired SoD exceptions.
+- [ ] API/pipeline tests prove approvals cannot be bypassed via direct requests.
 
-## Tài liệu tham khảo
+## References
 
-- **NIST SP 800-53 Rev. 5 — AC-5 Separation of Duties:** kiểm soát phân tách nhiệm vụ để giảm rủi ro lạm dụng đặc quyền.
-- **NIST SP 800-53 Rev. 5 — AC-6 Least Privilege:** giới hạn quyền theo nhiệm vụ được giao.
-- **NIST SP 800-53 Rev. 5 — IA-2 / IA-5:** nhận dạng, xác thực và quản lý authenticator.
-- **NIST SP 800-57:** hướng dẫn quản lý khóa mật mã và vòng đời khóa.
-- **OAuth 2.0 Security Best Current Practice (RFC 9700):** khuyến nghị bảo vệ OAuth client, token và authorization flow.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** subject/actor token, audience và scope trong token exchange.
+- **NIST SP 800-53 Rev. 5 — AC-5 Separation of Duties:** separation of duties control to reduce privilege abuse risks.
+- **NIST SP 800-53 Rev. 5 — AC-6 Least Privilege:** restricting permissions to assigned duties.
+- **NIST SP 800-53 Rev. 5 — IA-2 / IA-5:** identification, authentication, and authenticator management.
+- **NIST SP 800-57:** cryptographic key management and lifecycle guidance.
+- **OAuth 2.0 Security Best Current Practice (RFC 9700):** recommendations for protecting OAuth clients, tokens, and authorization flows.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** subject/actor tokens, audiences, and scopes in token exchange.
 
-Separation of duties giúp bảo đảm một quyết định đặc quyền có người yêu cầu, người đánh giá, người triển khai và bằng chứng độc lập phù hợp với mức rủi ro. Khi áp dụng cùng least privilege, quản lý workload identity và audit bền vững, tổ chức giảm khả năng một tài khoản hoặc một cá nhân đơn phương thay đổi ranh giới tin cậy của hệ thống token.
+Separation of duties ensures privileged decisions involve independent requesters, reviewers, deployers, and evidence appropriate to the risk level. Combined with least privilege, workload identity governance, and durable auditing, organizations reduce the chance that a single account or individual can unilaterally alter the token system's trust boundaries.

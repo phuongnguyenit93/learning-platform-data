@@ -1,276 +1,275 @@
-# Kẻ tấn công kiểm soát hộp thư (Compromised mailbox attacker)
+# Compromised mailbox attacker
 
-Trong chương **Recovery Threat Model** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, tình huống này xem xét một đối thủ có thể đọc hoặc thao tác với email khôi phục của người dùng. Phạm vi là luồng lấy lại tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; mục tiêu là tránh biến quyền truy cập hộp thư thành quyền chiếm đoạt tài khoản ở dịch vụ.
+In the **Recovery Threat Model** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this scenario examines an adversary who can read or manipulate the user's recovery email. The scope covers regaining access when a user loses a password, MFA, passkey, or authentication device; the goal is to prevent mailbox access from turning into service account takeover.
 
-Điểm mấu chốt: **một token email hợp lệ chứng minh người trình token có quyền tiếp cận thông điệp đó; nó không tự chứng minh người ấy là chủ hợp pháp của tài khoản**. Khi hộp thư đã bị xâm nhập, token ngẫu nhiên mạnh, thời hạn ngắn và cơ chế dùng một lần vẫn cần thiết, nhưng không giải quyết được việc token được gửi đúng vào kênh mà đối thủ đang kiểm soát.
+The key point: **a valid email token proves the presenter has access to that message; it does not by itself prove that person is the legitimate account owner**. Once the mailbox is compromised, cryptographically random tokens, short lifetimes, and single-use enforcement remain necessary, but they do not solve the fact that the token is delivered directly into a channel controlled by the adversary.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Xác định tài sản, năng lực của đối thủ và ranh giới tin cậy liên quan đến email khôi phục.
-- Giải thích đường đi từ hộp thư bị xâm nhập đến việc thay mật khẩu, vô hiệu MFA và đăng ký thiết bị của đối thủ.
-- Phân biệt bằng chứng độc lập với nhiều bước xác minh cùng phụ thuộc vào một hộp thư.
-- Thiết kế luồng khôi phục có kiểm soát token, session, thay đổi yếu tố xác thực và xử lý khi không còn bằng chứng đủ mạnh.
-- Nêu được rủi ro còn lại của hệ thống mà email là bằng chứng khôi phục duy nhất.
+- Identify assets, adversary capabilities, and trust boundaries associated with recovery email.
+- Explain the path from a compromised mailbox to changing passwords, disabling MFA, and enrolling an adversary-controlled device.
+- Distinguish independent evidence from multiple verification steps that all depend on the same mailbox.
+- Design a recovery flow with controls over tokens, sessions, authentication factor changes, and handling when strong evidence is no longer available.
+- State the residual risks of a system where email is the sole recovery evidence.
 
-## 1. Tình huống mở đầu: MFA mạnh nhưng khôi phục yếu
+## 1. Opening scenario: Strong MFA, weak recovery
 
-Lan có một tài khoản chứa dữ liệu nhạy cảm. Đăng nhập bình thường yêu cầu mật khẩu và passkey. Địa chỉ email của Lan được dùng để nhận thông báo và liên kết đặt lại mật khẩu.
+Lan has an account containing sensitive data. Normal login requires a password and a passkey. Lan's email address is used to receive notifications and password reset links.
 
-Một đối thủ có quyền đọc hộp thư, nhưng không có passkey. Nếu dịch vụ cho phép chuỗi thao tác sau, passkey không còn bảo vệ được đường khôi phục:
+An adversary has read access to the mailbox, but does not have the passkey. If the service allows the following sequence, the passkey no longer protects the recovery path:
 
-1. Yêu cầu đặt lại mật khẩu bằng địa chỉ email.
-2. Mở liên kết trong hộp thư và đặt mật khẩu mới.
-3. Chọn “Tôi mất thiết bị xác thực”.
-4. Nhận một mã khác qua cùng hộp thư để xóa passkey cũ.
-5. Đăng ký passkey của đối thủ và nhận một session đầy đủ.
+1. Request a password reset using the email address.
+2. Open the link in the mailbox and set a new password.
+3. Select "I lost my authentication device."
+4. Receive another code via the same mailbox to remove the old passkey.
+5. Enroll the adversary's passkey and receive a full session.
 
-Mỗi bước có thể dùng token hợp lệ. Lỗi nằm ở chính sách cấp quyền: hệ thống dùng cùng một kênh đã bị xâm nhập để thay cả mật khẩu lẫn yếu tố xác thực vốn được kỳ vọng độc lập với email.
+Every step may use a valid token. The flaw lies in the authorization policy: the system uses the same compromised channel to replace both the password and an authentication factor that was expected to be independent of email.
 
-Không phải mọi chức năng “đặt lại mật khẩu bằng email” đều có cùng mức rủi ro. Nếu sau khi đổi mật khẩu, hệ thống vẫn yêu cầu passkey đã đăng ký để đăng nhập, đối thủ chưa hoàn tất chiếm đoạt tài khoản. Threat model phải theo dõi đến quyền truy cập thực tế, thay vì dừng ở việc một biểu mẫu đã được xác nhận.
+Not every "reset password via email" feature carries the same level of risk. If, after changing the password, the system still requires the enrolled passkey to log in, the adversary has not completed account takeover. The threat model must trace through to actual access rights rather than stopping at whether a form was confirmed.
 
-## 2. Tài sản cần bảo vệ và định nghĩa thành công của đối thủ
+## 2. Assets to protect and defining adversary success
 
-Tài sản không chỉ là mật khẩu. Luồng recovery có thể thay đổi toàn bộ quan hệ giữa một người và tài khoản.
+The asset is not merely the password. The recovery flow can alter the entire binding between a person and an account.
 
-| Tài sản hoặc thuộc tính | Vì sao cần bảo vệ |
+| Asset or property | Why it needs protection |
 |---|---|
-| Ràng buộc chủ tài khoản | Ngăn người có hộp thư tạm thời trở thành chủ tài khoản lâu dài |
-| Passkey, MFA và mã dự phòng | Ngăn xóa yếu tố cũ hoặc thêm yếu tố của đối thủ |
-| Email và kênh khôi phục đã đăng ký | Ngăn thay địa chỉ nhận bằng chứng, cảnh báo và yêu cầu trợ giúp |
-| Session, refresh token và thiết bị được tin cậy | Ngăn đối thủ duy trì quyền truy cập sau khi nạn nhân lấy lại mật khẩu |
-| Dữ liệu và hành động nhạy cảm | Ngăn đọc dữ liệu, xuất dữ liệu hoặc thay đổi thông tin quan trọng |
-| Khả năng khôi phục của người dùng thật | Tránh thiết kế khiến đối thủ dễ khóa nạn nhân ngoài tài khoản |
-| Lịch sử và bằng chứng điều tra | Giữ được dấu vết dù email cảnh báo bị xóa |
+| Account owner binding | Prevent someone with temporary mailbox access from becoming the permanent account owner |
+| Passkeys, MFA, and backup codes | Prevent removal of old factors or enrollment of adversary factors |
+| Registered email and recovery channels | Prevent changing the address that receives evidence, alerts, and support requests |
+| Sessions, refresh tokens, and trusted devices | Prevent the adversary from retaining access after the victim recovers the password |
+| Sensitive data and actions | Prevent reading data, exporting data, or altering critical information |
+| Legitimate user's ability to recover | Avoid designs that make it easy for an adversary to lock the victim out of the account |
+| History and forensic evidence | Preserve an audit trail even if alert emails are deleted |
 
-Cần ghi rõ tiêu chí thành công của đối thủ. Một số mục tiêu khác nhau là:
+The adversary's success criteria must be stated clearly. Several distinct objectives include:
 
-- **Chiếm đoạt:** có session đủ quyền để sử dụng tài khoản như chủ sở hữu.
-- **Thiết lập chỗ đứng lâu dài:** thêm passkey, ứng dụng được cấp quyền hoặc kênh khôi phục của đối thủ.
-- **Khóa người dùng thật:** vô hiệu yếu tố của nạn nhân hoặc lạm dụng quy trình chờ và hủy.
-- **Che giấu:** xóa email cảnh báo, làm người dùng chậm phát hiện.
-- **Truy cập trong thời gian ngắn:** lấy dữ liệu trước khi recovery bị đảo ngược.
+- **Takeover:** obtaining a session with sufficient permissions to use the account as the owner.
+- **Establishing persistence:** adding a passkey, authorizing an application, or changing recovery channels to ones controlled by the adversary.
+- **Locking out the legitimate user:** invalidating the victim's factors or abusing waiting and cancellation workflows.
+- **Concealment:** deleting alert emails to delay user detection.
+- **Short-term access:** extracting data before recovery is reversed.
 
-Một thiết kế ngăn được việc thêm passkey mới nhưng vẫn cấp session cho phép tải toàn bộ dữ liệu chưa bảo vệ được tài sản dữ liệu.
+A design that blocks adding a new passkey yet issues a session allowing full data download still fails to protect the data asset.
 
-## 3. Mô hình năng lực: đối thủ thực sự kiểm soát điều gì?
+## 3. Capability model: What does the adversary actually control?
 
-Không nên gộp mọi sự cố email thành một mức quyền duy nhất. Cần phân biệt việc lộ một thông điệp với việc kiểm soát liên tục hộp thư.
+Do not collapse all email incidents into a single privilege level. Distinguish the exposure of one message from ongoing mailbox control.
 
-| Biến thể | Năng lực giả định | Hệ quả đối với recovery |
+| Variant | Assumed capability | Consequence for recovery |
 |---|---|---|
-| Lộ một email recovery | Đọc được một token cụ thể, có thể chưa đọc được email tiếp theo | Token đó phải được coi là đã lộ; không tự suy ra toàn bộ hộp thư bị kiểm soát lâu dài |
-| Quyền đọc hộp thư đang hoạt động | Đọc email mới, tìm lịch sử và lấy các mã tiếp theo | Gửi lại OTP qua email không tạo thêm bằng chứng độc lập |
-| Quyền đọc, gửi và xóa thư | Nhận token, mạo danh trao đổi email và che cảnh báo | Email trả lời hoặc thư “tôi xác nhận” không đủ để chứng minh chủ tài khoản |
-| Quyền truy cập kéo dài | Có thể tồn tại qua session email, quyền ứng dụng hoặc quy tắc chuyển tiếp | Chỉ đổi mật khẩu email có thể chưa chấm dứt mọi đường truy cập |
-| Đọc được nhiều kênh | Ví dụ, hộp thư và nơi lưu mã dự phòng đều bị lộ | Một bằng chứng chỉ độc lập khi đối thủ trong mô hình chưa kiểm soát nó |
+| Single recovery email exposed | Can read one specific token, may not read subsequent emails | That token must be treated as compromised; do not automatically infer long-term full mailbox control |
+| Active mailbox read access | Reads new emails, searches history, and retrieves subsequent codes | Resending an OTP via email does not create independent evidence |
+| Read, send, and delete access | Receives tokens, impersonates email correspondence, and hides alerts | An email reply or "I confirm" message is insufficient to prove account ownership |
+| Persistent access | May persist via email sessions, app permissions, or forwarding rules | Changing the email password alone may not terminate all access paths |
+| Multi-channel read access | For example, both mailbox and backup code storage are compromised | Evidence is only independent when the adversary in the model does not control it |
 
-Trong kịch bản chính của bài, giả định đối thủ đọc được email recovery mới và có thể theo dõi hộp thư đủ lâu để tham gia toàn bộ quy trình. Khả năng gửi, xóa và chuyển tiếp là các biến thể cần kiểm tra thêm.
+In the primary scenario of this lesson, assume the adversary reads new recovery emails and can monitor the mailbox long enough to participate throughout the workflow. Send, delete, and forwarding capabilities are variants that require additional checks.
 
-**Không mặc định** đối thủ có passkey trên thiết bị của nạn nhân, mã dự phòng được giữ riêng, hay một session đã xác thực mạnh tại dịch vụ. Tuy nhiên, cũng không mặc định những tài sản ấy an toàn nếu chúng được đồng bộ, lưu trữ hoặc khôi phục qua chính tài khoản email bị xâm nhập.
+**Do not assume** the adversary holds the passkey on the victim's device, separately stored backup codes, or a strongly authenticated session on the service. However, also do not assume those assets are safe if they are synced, stored, or recovered through the very email account that was compromised.
 
-Một passkey có thể chống phishing ở bước đăng nhập, nhưng câu hỏi ở đây là đường khôi phục passkey hoặc tài khoản đồng bộ có phụ thuộc vào cùng hộp thư hay không. Phải xét toàn bộ chuỗi phụ thuộc, không chỉ tên công nghệ.
+A passkey can resist phishing at login, but the question here is whether passkey recovery or sync account recovery depends on the same mailbox. The entire dependency chain must be examined, not just the technology's name.
 
-### Đối thủ có thể biết nhiều thông tin thật
+### The adversary may know plenty of real information
 
-Lịch sử email thường chứa tên, giao dịch, hóa đơn, ngày tham gia dịch vụ và trao đổi hỗ trợ. Vì vậy, các câu hỏi như “giao dịch gần nhất là gì?” hoặc “bạn đăng ký ngày nào?” có thể bị trả lời đúng bởi người đang đọc hộp thư.
+Email history often contains names, transactions, invoices, service join dates, and support threads. Consequently, questions like "what was your most recent transaction?" or "what date did you sign up?" can be answered accurately by someone reading the mailbox.
 
-Thông tin đúng giúp đối chiếu hồ sơ, nhưng không tự trở thành bí mật chứng minh quyền sở hữu. Đối thủ cũng có thể dùng dữ liệu đó để tạo một câu chuyện hỗ trợ khách hàng thuyết phục.
+Accurate facts help locate and cross-check records, but they do not automatically become secrets proving ownership. The adversary can also use that data to craft a convincing customer support story.
 
-## 4. Ranh giới tin cậy: đọc thư không đồng nghĩa được cấp lại toàn quyền
+## 4. Trust boundaries: Reading mail does not equal being re-granted full authority
 
-Luồng khôi phục đi qua ít nhất bốn ranh giới:
+A recovery flow crosses at least four boundaries:
 
-1. Từ người gửi yêu cầu đến dịch vụ: chưa biết người gửi có phải chủ tài khoản hay không.
-2. Từ dịch vụ sang hạ tầng email: token ra khỏi miền kiểm soát trực tiếp của dịch vụ.
-3. Từ token được trình lại sang hồ sơ recovery: phải kiểm tra đúng tài khoản, lần yêu cầu, mục đích và trạng thái.
-4. Từ recovery sang cấp quyền: đây là nơi quyết định có được đổi yếu tố, tạo session và truy cập dữ liệu hay không.
+1. From requester to service: it is unknown whether the requester is the account owner.
+2. From service to email infrastructure: the token leaves the service's direct control domain.
+3. From presented token back to recovery case: must verify the correct account, request instance, purpose, and state.
+4. From recovery to authorization: this is where decisions are made on whether factors can be changed, sessions created, and data accessed.
 
 ~~~mermaid
 flowchart TD
-    A["Người yêu cầu chưa được xác minh"] --> B["Dịch vụ tạo hồ sơ recovery"]
-    B --> C["Hộp thư nhận liên kết"]
-    X["Đối thủ kiểm soát hộp thư"] --> C
-    C --> D["Người yêu cầu trình token email"]
-    D --> E["Chỉ xác nhận khả năng tiếp cận email"]
-    E --> F{"Có bằng chứng độc lập đủ mạnh?"}
-    F -->|Có| G["Đánh giá chính sách và hoàn tất recovery"]
-    F -->|Không| H["Xử lý tăng cường hoặc chưa cấp quyền"]
-    G --> I["Thiết lập yếu tố và xử lý session"]
+    A["Unverified requester"] --> B["Service creates recovery case"]
+    B --> C["Mailbox receives link"]
+    X["Adversary controls mailbox"] --> C
+    C --> D["Requester presents email token"]
+    D --> E["Only confirms email accessibility"]
+    E --> F{"Sufficiently strong independent evidence?"}
+    F -->|Yes| G["Evaluate policy and complete recovery"]
+    F -->|No| H["Enhanced handling or withhold authorization"]
+    G --> I["Set up factors and handle sessions"]
 ~~~
 
-Bước dễ sai nhất là đổi nhãn của bằng chứng: từ “token được gửi tới email đã đăng ký” thành “chủ tài khoản đã được xác minh”.
+The easiest step to get wrong is relabeling the evidence: turning "token sent to registered email" into "account owner verified."
 
-Một bất biến bảo mật có thể viết như sau:
+A security invariant can be stated as follows:
 
-> Không được dùng riêng khả năng đọc hộp thư để vượt qua yêu cầu bằng chứng độc lập mà chính sách recovery của tài khoản đòi hỏi.
+> Mailbox read access alone must never be used to bypass the independent evidence requirements mandated by the account's recovery policy.
 
-Bất biến này phải áp dụng cho giao diện tự phục vụ, API, luồng hỗ trợ và thao tác quản trị. Một quy trình hỗ trợ có thể bỏ qua nó sẽ trở thành đường recovery thực tế của hệ thống.
+This invariant must apply to self-service UIs, APIs, support workflows, and administrative actions. A support process that can bypass it becomes the de facto recovery path of the system.
 
-## 5. Những đường tấn công cần mô hình hóa
+## 5. Attack paths that must be modeled
 
-### 5.1. Đổi mật khẩu rồi bỏ qua MFA
+### 5.1. Change password then bypass MFA
 
-Đối thủ dùng token email để đổi mật khẩu. Nếu endpoint hoàn tất tự cấp một session đầy đủ, yêu cầu MFA ở màn hình đăng nhập đã bị bỏ qua.
+The adversary uses an email token to change the password. If the completion endpoint automatically issues a full session, the MFA requirement on the login screen has been bypassed.
 
-Cần quyết định riêng hai việc: cho phép thay mật khẩu và cho phép tạo session. Nếu tài khoản vẫn yêu cầu yếu tố đã đăng ký, việc đặt lại mật khẩu không được ngầm xóa yêu cầu ấy.
+Two decisions must be made separately: permitting the password change and permitting session creation. If the account still requires enrolled factors, resetting the password must not silently clear that requirement.
 
-### 5.2. “Mất tất cả thiết bị” trở thành lối tắt
+### 5.2. "Lost all devices" becomes a shortcut
 
-Luồng dự phòng cho mất MFA hoặc passkey gửi một mã email khác. Hai mã đến cùng một hộp thư vẫn nằm trong một miền bị xâm nhập. Đối thủ không phải phá yếu tố thứ hai; dịch vụ đã cho phép thay thế yếu tố đó bằng email.
+The fallback flow for lost MFA or passkey sends another email code. Two codes arriving at the same mailbox still sit inside one compromised domain. The adversary did not have to break the second factor; the service allowed replacing that factor with email.
 
-### 5.3. Đổi email trước, recovery sau
+### 5.3. Change email first, recover later
 
-Nếu một recovery session quyền hạn thấp được phép đổi email nhận mã, đối thủ có thể chuyển các bước tiếp theo về địa chỉ của mình. Việc xác nhận địa chỉ mới chỉ chứng minh đối thủ đọc được địa chỉ mới, không chứng minh họ được phép chuyển quyền sở hữu tài khoản cũ.
+If a low-privilege recovery session is allowed to change the code-receiving email, the adversary can redirect subsequent steps to their own address. Confirming the new address only proves the adversary reads the new address, not that they are authorized to transfer ownership of the old account.
 
-Kênh nhận bằng chứng phải lấy từ cấu hình đáng tin cậy trước yêu cầu recovery. Việc thay kênh là một hành động nhạy cảm riêng, cần thỏa chính sách tương ứng.
+The evidence-receiving channel must be drawn from trusted configuration established prior to the recovery request. Changing a channel is a separate sensitive action that must satisfy corresponding policy.
 
-### 5.4. Củng cố quyền kiểm soát sau lần truy cập đầu tiên
+### 5.4. Consolidating control after initial access
 
-Đối thủ có thể thêm passkey, tạo mã dự phòng, cấp quyền cho ứng dụng hoặc giữ refresh token. Sau đó, việc nạn nhân đổi lại mật khẩu có thể không đủ để loại bỏ đối thủ.
+The adversary may add a passkey, generate backup codes, authorize applications, or retain refresh tokens. Afterwards, having the victim change the password back may not be enough to evict the adversary.
 
-Threat model phải bao gồm bước thiết lập lại thông tin xác thực và quyền truy cập tồn tại sau recovery, không chỉ bước nhận email.
+The threat model must include credential re-establishment steps and post-recovery persistent access, not just the email receipt step.
 
-### 5.5. Che cảnh báo hoặc lạm dụng cơ chế hủy
+### 5.5. Hiding alerts or abusing cancellation mechanisms
 
-Đối thủ có quyền xóa thư có thể che thông báo “tài khoản của bạn đang được khôi phục”. Nếu một liên kết email có thể hủy vô điều kiện mọi recovery, người đang kiểm soát hộp thư còn có thể liên tục cản trở người dùng thật.
+An adversary with delete permissions can conceal "your account is being recovered" notifications. If an email link can unconditionally cancel any recovery, someone controlling the mailbox can also continuously obstruct the legitimate user.
 
-Cảnh báo và hủy là các cơ chế khác nhau: cảnh báo giúp phát hiện; quyền hủy làm thay đổi trạng thái bảo mật. Cần quyết định mức bằng chứng cho quyền hủy, đồng thời cung cấp đường xử lý khi các bên tranh chấp quyền sở hữu.
+Alerting and cancellation are distinct mechanisms: alerting aids detection; cancellation authority changes security state. The evidence threshold for cancellation authority must be decided, alongside a handling path when parties dispute ownership.
 
-### 5.6. Lợi dụng hỗ trợ khách hàng
+### 5.6. Exploiting customer support
 
-Đối thủ trình bày đúng thông tin từ lịch sử thư để yêu cầu nhân viên bỏ MFA hoặc đổi địa chỉ recovery. Nếu hỗ trợ được phép thay đổi yếu tố chỉ dựa vào email và thông tin hồ sơ, giao diện tự phục vụ dù chặt chẽ cũng không đủ.
+The adversary presents accurate details from email history to ask staff to remove MFA or change the recovery address. If support is permitted to change factors based solely on email and profile information, a strict self-service UI is not enough.
 
-Quyền nhân viên, bằng chứng được chấp nhận, trường hợp phải chuyển cấp và dấu vết phê duyệt cần nằm trong cùng threat model.
+Staff permissions, accepted evidence, escalation cases, and approval trails must all belong to the same threat model.
 
-## 6. Bằng chứng nào còn giá trị khi email bị xâm nhập?
+## 6. What evidence remains valuable when email is compromised?
 
-Câu hỏi quan trọng không phải “đã có bao nhiêu bước?”, mà là “đối thủ có phải vượt qua thêm một miền kiểm soát độc lập hay không?”.
+The crucial question is not "how many steps were there?" but "must the adversary cross an additional independent control domain?"
 
-| Bằng chứng | Giá trị trong kịch bản này | Điều kiện và giới hạn |
+| Evidence | Value in this scenario | Conditions and limitations |
 |---|---|---|
-| Liên kết hoặc OTP qua hộp thư bị xâm nhập | Chứng minh quyền tiếp cận thông điệp | Không phân biệt được nạn nhân với đối thủ |
-| Email thứ hai đến cùng hộp thư, alias hoặc nơi chuyển tiếp chung | Không tăng tính độc lập | Khác địa chỉ hiển thị chưa có nghĩa là khác miền kiểm soát |
-| Mật khẩu cũ | Có thể bổ sung trong một số tình huống | Có thể đã lộ cùng sự cố; không phù hợp khi mục tiêu recovery là mất mật khẩu |
-| Passkey đã đăng ký trước sự cố | Có thể là bằng chứng mạnh | Kiểm tra ceremony của dịch vụ, challenge, RP ID, origin và yêu cầu xác minh người dùng theo chính sách; xét phụ thuộc vào đồng bộ và recovery |
-| Mã dự phòng được tạo trước và giữ riêng | Có thể là bằng chứng sở hữu | Phải đủ khó đoán, dùng một lần và chưa bị lưu trong hộp thư bị lộ |
-| Session ứng dụng có sẵn | Có thể hỗ trợ xác minh hoặc phản đối | Cookie đơn thuần không đồng nghĩa xác thực mạnh; xét thời điểm, mức xác thực, nguy cơ đánh cắp và step-up |
-| Kênh khác đã đăng ký từ trước | Có thể bổ sung bằng chứng | Đánh giá quyền kiểm soát thực tế; SMS vẫn có rủi ro riêng như chuyển SIM và phishing |
-| Thiết bị, IP, vị trí hoặc lịch sử hành vi | Tín hiệu đánh giá rủi ro | Có thể bị giả lập hoặc thay đổi hợp lệ; không tự là bằng chứng sở hữu |
-| Danh tính hoặc hồ sơ được đối chiếu qua quy trình riêng | Có thể dùng ở dịch vụ phù hợp | Chỉ có ý nghĩa khi liên kết được với chủ tài khoản đã xác lập; cần quy trình kiểm tra, chống giả mạo và bảo vệ dữ liệu |
+| Link or OTP via compromised mailbox | Proves access to the message | Cannot distinguish the victim from the adversary |
+| Second email to same mailbox, alias, or shared forwarder | Adds no independence | Different display address does not imply a different control domain |
+| Old password | May supplement in some scenarios | May have been exposed in the same incident; unsuitable when recovery goal is a lost password |
+| Passkey enrolled prior to incident | Can be strong evidence | Verify the service's ceremony, challenge, RP ID, origin, and user verification per policy; assess sync and recovery dependencies |
+| Backup codes generated earlier and kept separately | Can be proof of possession | Must be hard to guess, single-use, and not stored in the compromised mailbox |
+| Existing app session | May support verification or objection | A cookie alone does not equal strong authentication; evaluate age, auth level, theft risk, and step-up |
+| Another previously registered channel | May supplement evidence | Evaluate actual control; SMS still carries distinct risks such as SIM swap and phishing |
+| Device, IP, location, or behavior history | Risk assessment signals | Can be spoofed or change legitimately; not proof of ownership by themselves |
+| Identity or records matched via dedicated process | Usable on suitable services | Meaningful only when linked to an established owner; requires verification, anti-spoofing, and data protection controls |
 
-Không phải dịch vụ nào cũng đã biết danh tính pháp lý của người dùng. Thu thập giấy tờ ở thời điểm recovery cho một tài khoản trước đây ẩn danh không tự tạo ra mối liên hệ đáng tin cậy với chủ tài khoản cũ.
+Not every service already knows the user's legal identity. Collecting identity documents at recovery time for a previously anonymous account does not automatically create a reliable link to the original account owner.
 
-Cũng không nên biến mọi thất bại recovery thành yêu cầu gửi tài liệu nhạy cảm. Bằng chứng cần tương xứng với tài sản và mô hình danh tính của dịch vụ.
+Nor should every recovery failure turn into a demand for sensitive documents. Evidence must be commensurate with the asset and the service's identity model.
 
-### Sự độc lập phải được kiểm tra theo chuỗi
+### Independence must be checked along the entire chain
 
-Giả sử mã dự phòng được gửi vào email lúc tạo tài khoản, rồi người dùng để nguyên trong hộp thư. Khi hộp thư bị xâm nhập, mã ấy không còn độc lập.
+Suppose backup codes were emailed upon account creation and the user left them sitting in the inbox. When the mailbox is compromised, those codes are no longer independent.
 
-Tương tự, hai kênh có thể nhìn khác nhau nhưng cùng phụ thuộc vào một tài khoản nền. Cần ghi lại cách mỗi kênh được thiết lập và cách khôi phục chính kênh đó.
+Similarly, two channels may look different yet depend on the same underlying account. How each channel is provisioned and how each channel itself is recovered must be documented.
 
-## 7. Chọn chính sách theo khả năng xác minh thực tế
+## 7. Choosing policy based on actual verification capability
 
-### Trường hợp A: còn bằng chứng độc lập đủ mạnh
+### Case A: Sufficiently strong independent evidence remains
 
-Ví dụ, người dùng mất mật khẩu nhưng vẫn có passkey đã đăng ký. Luồng recovery có thể yêu cầu bằng chứng đó trước khi cấp lại quyền thích hợp.
+For instance, the user lost their password but still has an enrolled passkey. The recovery flow can require that evidence before re-granting appropriate authority.
 
-Chính sách cần xác định rõ bằng chứng cho từng hành động: đổi mật khẩu, xóa yếu tố cũ, đổi email, thêm passkey và nhận session. Không suy ra mọi quyền chỉ từ việc đã qua một bước hợp lệ.
+Policy must define exact evidence per action: changing password, removing old factors, changing email, adding a passkey, and receiving a session. Do not infer all permissions merely from passing one valid step.
 
-### Trường hợp B: có tín hiệu hỗ trợ nhưng chưa đủ để kết luận
+### Case B: Supporting signals exist, but are insufficient to conclude
 
-Ví dụ, yêu cầu xuất phát từ một thiết bị quen thuộc, nhưng không còn yếu tố xác thực. Các tín hiệu có thể giúp phân luồng để xem xét thêm, yêu cầu bằng chứng phù hợp hoặc áp dụng thời gian chờ.
+For example, the request originates from a familiar device, yet no authentication factors remain. Signals can help triage for further review, request appropriate evidence, or apply a waiting period.
 
-Thời gian chờ tạo cơ hội phát hiện và phản ứng; nó **không tự biến người giữ hộp thư thành chủ tài khoản**. Đối thủ có thể kiên nhẫn và chặn thông báo. Với hành động rủi ro cao, hết thời gian chờ mà không có phản đối chưa chắc là điều kiện đủ để cấp quyền.
+A waiting period creates an opportunity for detection and response; it **does not by itself turn a mailbox holder into the account owner**. An adversary can be patient and block notifications. For high-risk actions, a waiting period expiring without objection is not necessarily sufficient to grant authority.
 
-### Trường hợp C: email là bằng chứng duy nhất còn lại
+### Case C: Email is the only remaining evidence
 
-Nếu dịch vụ chưa từng thiết lập bằng chứng độc lập, hệ thống không thể phân biệt chắc chắn người dùng thật và đối thủ chỉ bằng dữ liệu email đó.
+If the service never established independent evidence, the system cannot reliably distinguish the real user from the adversary using that email data alone.
 
-Có hai hệ quả thiết kế cần nhìn thẳng:
+Two design consequences must be faced directly:
 
-- Với tài sản đòi hỏi bảo đảm cao, có thể phải chưa cấp lại quyền cho đến khi đạt chính sách xác minh; một số tài khoản có thể không khôi phục được.
-- Nếu sản phẩm chủ động chấp nhận email là gốc tin cậy để ưu tiên khả năng phục hồi, phải ghi nhận rằng việc chiếm hộp thư có thể kéo theo việc chiếm tài khoản. Token tốt chỉ giảm các rủi ro khác của đường email.
+- For assets requiring high assurance, re-granting access may have to be withheld until verification policy is satisfied; some accounts may be unrecoverable.
+- If the product intentionally accepts email as the root of trust to prioritize recoverability, it must document that mailbox compromise can lead to account compromise. Good tokens only mitigate other risks on the email path.
 
-Quyết định này cần được xác lập trong chính sách sản phẩm. Nhân viên hỗ trợ không nên tự ứng biến một lối bỏ qua yêu cầu khi người yêu cầu gây áp lực.
+This decision must be established in product policy. Support staff should not improvise a bypass around requirements when a requester applies pressure.
 
-Chính sách rõ ràng cũng giảm tình trạng người dùng bị yêu cầu thử các bằng chứng không thể đáp ứng hoặc bị chuyển vòng giữa các kênh hỗ trợ.
+Clear policy also reduces situations where users are asked to attempt unmeetable evidence checks or bounced between support channels.
 
+## 8. Designing recovery state so authority is not granted prematurely
 
-## 8. Thiết kế trạng thái recovery để không cấp quyền quá sớm
+One way to structure this is to use a server-side recovery case and separate states by security meaning:
 
-Một cách tổ chức là dùng hồ sơ recovery phía máy chủ và tách các trạng thái theo ý nghĩa bảo mật:
-
-| Trạng thái | Ý nghĩa | Quyền được phép |
+| State | Meaning | Permitted authority |
 |---|---|---|
-| `REQUESTED` | Đã tiếp nhận yêu cầu | Chưa có quyền đối với tài khoản |
-| `EMAIL_PROVEN` | Token email hợp lệ đã được trình | Chỉ tiếp tục hồ sơ recovery; chưa được coi là chủ tài khoản |
-| `EVIDENCE_VERIFIED` | Đạt bằng chứng mà chính sách yêu cầu | Chuyển sang bước chờ hoặc chuẩn bị hoàn tất theo chính sách |
-| `WAITING` | Đang trong khoảng chờ, nếu có | Chưa nhận quyền vượt quá giới hạn đã quy định |
-| `READY_TO_COMMIT` | Đã đáp ứng các điều kiện hoàn tất hiện hành | Chỉ được thực hiện thay đổi đã được phê duyệt |
-| `COMPLETED` | Đã áp dụng các thay đổi và quyết định session | Quyền sau recovery được cấp theo chính sách |
-| `EXPIRED`, `CANCELLED`, `REJECTED` | Hồ sơ kết thúc mà không hoàn tất | Không được tái sử dụng để đổi yếu tố hoặc tạo session |
+| `REQUESTED` | Request received | No authority over the account |
+| `EMAIL_PROVEN` | Valid email token presented | Only continue the recovery case; not yet treated as account owner |
+| `EVIDENCE_VERIFIED` | Policy-required evidence satisfied | Transition to wait period or prepare completion per policy |
+| `WAITING` | Inside waiting period, if any | No permissions beyond defined limits |
+| `READY_TO_COMMIT` | Current completion conditions met | Only permitted to execute approved changes |
+| `COMPLETED` | Changes and session decisions applied | Post-recovery access granted per policy |
+| `EXPIRED`, `CANCELLED`, `REJECTED` | Case ended without completion | Must not be reused to alter factors or create sessions |
 
-Không nhất thiết mọi hệ thống cần đúng các tên này. Điều quan trọng là **quyền của từng trạng thái phải rõ ràng và được thực thi phía máy chủ**.
+Not every system needs these exact names. What matters is that **each state's permissions are explicit and enforced server-side**.
 
-### Token email và hồ sơ recovery có vòng đời khác nhau
+### Email tokens and recovery cases have different lifecycles
 
-Ví dụ, token email có thể hết hạn sau 15 phút, còn hồ sơ recovery có thể cần chờ lâu hơn. Đây chỉ là con số minh họa, không phải giá trị mặc định cho mọi dịch vụ.
+For example, an email token might expire in 15 minutes, while a recovery case may need a longer waiting window. These are illustrative numbers, not universal defaults for every service.
 
-Sau khi token được chấp nhận, máy chủ ghi nhận bằng chứng vào đúng hồ sơ. Không giữ một bearer token email còn hiệu lực suốt thời gian chờ. Việc tiếp tục hồ sơ dùng một ngữ cảnh quyền hạn thấp, có hạn riêng và không thể đổi sang tài khoản hay mục đích khác.
+Once the token is accepted, the server records the evidence on the correct case. Do not keep an active email bearer token valid across the entire waiting period. Continuing the case uses a low-privilege context with its own expiration that cannot be switched to another account or purpose.
 
-Bằng chứng đã được ghi nhận cũng cần giới hạn độ mới. Nếu hồ sơ chờ quá lâu hoặc trạng thái tài khoản thay đổi, có thể phải đánh giá lại. Không để một lần xác minh từ nhiều tuần trước trở thành quyền đổi yếu tố vô thời hạn.
+Recorded evidence also needs freshness limits. If a case waits too long or account state changes, re-evaluation may be required. Do not let a verification from weeks ago become perpetual authority to swap factors.
 
-### Không cho phép đổi yêu cầu sau khi đã xác minh
+### Do not allow changing the request after verification
 
-Một hồ sơ được phê duyệt để đặt lại mật khẩu không được âm thầm chuyển thành hồ sơ xóa toàn bộ MFA. Các hành động nhạy cảm cần được ràng buộc với bằng chứng và quyết định chính sách.
+A case approved for password reset must not silently turn into a case removing all MFA. Sensitive actions must be bound to evidence and policy decisions.
 
-Trước khi hoàn tất, cần kiểm tra lại ít nhất:
+Before completing, re-verify at minimum:
 
-- Hồ sơ còn hiệu lực và chưa hoàn tất, bị hủy hoặc bị từ chối.
-- Bằng chứng đủ, còn phù hợp với chính sách và đúng hành động yêu cầu.
-- Khoảng chờ đã kết thúc nếu chính sách có yêu cầu.
-- Không có thay đổi liên quan đến yếu tố xác thực hoặc kênh recovery làm quyết định cũ mất hiệu lực.
-- Những thay đổi dự kiến vẫn là những thay đổi đã được phê duyệt.
-- Kế hoạch xử lý session và quyền tồn tại sau recovery đã được xác định.
+- The case is still active and has not been completed, cancelled, or rejected.
+- Evidence is sufficient, still aligns with policy, and matches the requested action.
+- Any policy-required waiting period has elapsed.
+- No changes to authentication factors or recovery channels have invalidated the prior decision.
+- Intended changes are still the approved changes.
+- A plan for handling post-recovery sessions and persistent access has been determined.
 
-Có thể dùng phiên bản cấu hình bảo mật của tài khoản để phát hiện quyết định dựa trên dữ liệu cũ. Ví dụ, người dùng thật vừa thay kênh recovery thì hồ sơ trước đó cần được xem xét lại theo chính sách, thay vì tự động hoàn tất.
+An account security configuration version can be used to detect decisions based on stale state. For example, if the real user just changed the recovery channel, an earlier case should be re-evaluated per policy rather than automatically completed.
 
-## 9. Token an toàn vẫn cần thiết, dù không sửa được hộp thư bị xâm nhập
+## 9. Secure tokens remain necessary, even though they cannot fix a compromised mailbox
 
-Không nên hiểu giới hạn của email thành lý do bỏ các biện pháp bảo vệ token. Chúng giải quyết những mối đe dọa khác: đoán token, lộ token ngoài ý muốn, dùng sai mục đích và phát lại.
+Limitations of email must not be taken as a reason to omit token protections. They address different threats: token guessing, unintended token leakage, misuse across purposes, and replay.
 
-### Thuộc tính cơ bản
+### Fundamental properties
 
-- Sinh token bằng nguồn ngẫu nhiên mật mã; ví dụ 32 byte ngẫu nhiên cho một token bearer khó đoán.
-- Lưu dấu băm hoặc HMAC để tra cứu, thay vì lưu token thô; nếu dùng HMAC, khóa phải được quản lý tách khỏi dữ liệu token.
-- Gắn token với tài khoản, hồ sơ recovery, mục đích, thời điểm phát hành, thời điểm hết hạn và trạng thái sử dụng.
-- Dùng thời hạn ngắn phù hợp với trải nghiệm và mô hình rủi ro.
-- Chỉ chấp nhận một lần bằng thao tác nguyên tử, tránh hai yêu cầu đồng thời cùng thành công.
-- Không cho token của thao tác xác nhận email dùng để xóa MFA, đổi kênh recovery hoặc cấp session đầy đủ.
+- Generate tokens using a cryptographic random source; for example, 32 random bytes for an unguessable bearer token.
+- Store a hash or HMAC for lookup rather than the raw token; if using HMAC, manage the key separately from token data.
+- Bind the token to the account, recovery case, purpose, issuance timestamp, expiration timestamp, and usage state.
+- Use short lifetimes suited to UX and the risk model.
+- Accept only once via an atomic operation, preventing two concurrent requests from both succeeding.
+- Never allow an email-confirmation token to be used to remove MFA, change recovery channels, or issue a full session.
 
-Dấu băm chỉ phù hợp khi token vốn đã có entropy cao; nó không làm một mã ngắn, dễ đoán trở nên khó thử. Với OTP ngắn, cần giới hạn số lần thử, thời hạn và phạm vi hồ sơ một cách chặt chẽ.
+Hashing is only appropriate when tokens already have high entropy; it does not make a short, guessable code hard to brute-force. For short OTPs, attempt limits, lifetimes, and case scoping must be strictly enforced.
 
-Việc lưu dấu băm bảo vệ tốt hơn khi dữ liệu lưu trữ bị lộ; nó không ngăn người đang đọc hộp thư lấy token thô từ email.
+Storing hashes protects better when stored data is exposed; it does not stop someone reading the mailbox from taking the raw token out of the email.
 
-### Tránh tiêu thụ token chỉ vì truy cập liên kết
+### Avoid consuming tokens merely by visiting a link
 
-Bộ quét an toàn email hoặc trình xem trước có thể mở liên kết mà không có hành động chủ động của người dùng. Không dùng một yêu cầu GET để đổi mật khẩu, xóa yếu tố hoặc hoàn tất recovery.
+Email security scanners or link previewers may open links without intentional user action. Never use a GET request to change passwords, remove factors, or complete recovery.
 
-GET có thể hiển thị trang tiếp tục, nhưng thao tác thay đổi trạng thái cần một hành động xác nhận phù hợp qua POST và bảo vệ chống giả mạo yêu cầu theo ngữ cảnh session. Việc trình token không phải là sự đồng ý với mọi thay đổi bảo mật.
+GET may display a continuation page, while state-changing actions require an appropriate confirmation via POST along with session-context anti-forgery protection. Presenting a token does not constitute consent to arbitrary security changes.
 
-Trang xử lý token cần hạn chế việc lộ bí mật qua log, analytics, referrer và tài nguyên bên thứ ba. Có thể trao đổi token lấy ngữ cảnh tạm phía máy chủ rồi chuyển tới URL sạch. Không ghi nguyên URL chứa token vào hệ thống giám sát.
+The token-handling page must limit secret leakage via logs, analytics, referrers, and third-party resources. The token can be exchanged for a temporary server-side context followed by redirecting to a clean URL. Never log full URLs containing tokens into monitoring systems.
 
-### Dùng một lần và phát hành lại
+### Single-use and re-issuance
 
-Khi có nhiều yêu cầu recovery, cần chính sách rõ cho token cũ và mới. Một phương án là token mới thay thế token cũ trong cùng hồ sơ; phương án khác cho phép số lượng giới hạn với phạm vi riêng.
+When multiple recovery requests exist, a clear policy for old and new tokens is needed. One option is for a new token to supersede older tokens within the same case; another permits a bounded count with distinct scopes.
 
-Không để một người chưa xác minh có thể vô hạn phát hành token mới, liên tục làm mất hiệu lực tiến trình hợp lệ của nạn nhân. Cần kết hợp giới hạn tần suất và quy tắc ổn định hồ sơ.
+Do not allow an unverified party to endlessly issue new tokens, repeatedly invalidating the victim's legitimate progress. Rate limiting and case stabilization rules should be combined.
 
-Không vô hiệu token cũ không có nghĩa được cho phép nhiều lần hoàn tất: quyết định cuối cùng vẫn phải bảo đảm mỗi hồ sơ chỉ được áp dụng một lần và các hồ sơ cạnh tranh được xử lý nhất quán.
+Not invalidating old tokens does not mean allowing multiple completions: the final decision must still guarantee each case is applied at most once and competing cases are handled consistently.
 
-## 10. Ví dụ logic cấp quyền phía máy chủ
+## 10. Example server-side authorization logic
 
-Đoạn mã sau là mã giả để minh họa ranh giới quyền. Nó không phải một triển khai sẵn để đưa vào sản xuất.
+The following snippet is pseudocode to illustrate permission boundaries. It is not a production-ready implementation.
 
 ~~~text
 function proveEmail(rawToken, recoveryContext):
@@ -293,7 +292,7 @@ function proveEmail(rawToken, recoveryContext):
         recordEvent("RECOVERY_EMAIL_PROVEN", attempt.id)
 
     return limitedRecoveryContext(attempt.id)
-    // Chưa tạo session tài khoản đầy đủ ở đây.
+    // Do not create a full account session here.
 
 
 function completeRecovery(attemptId, limitedContext, proposedChanges):
@@ -332,129 +331,129 @@ function completeRecovery(attemptId, limitedContext, proposedChanges):
     return nextAuthenticationStep(decision)
 ~~~
 
-Trong chính sách cho phép recovery chỉ bằng email, điều kiện bằng chứng độc lập có thể không được yêu cầu. Khi ấy hệ thống phải ghi nhận mức bảo đảm thấp hơn và chấp nhận rủi ro tương ứng; không nên gắn nhãn quyết định đó là đã chống được đối thủ kiểm soát hộp thư.
+In a policy allowing email-only recovery, the independent evidence condition might not be required. In that case, the system must record the lower assurance level and accept the corresponding risk; it must not label that decision as resistant to a compromised mailbox attacker.
 
-Một vài chi tiết triển khai quan trọng:
+Several important implementation details:
 
-- Thứ tự khóa và transaction phải nhất quán để xử lý cạnh tranh, tránh việc hai hồ sơ cùng vượt qua kiểm tra rồi áp dụng những thay đổi khác nhau.
-- `approvedChanges` mô tả mục đích và phạm vi thay đổi, không chứa bí mật thô trong audit log.
-- Các bằng chứng mật mã cần được xác minh đúng trước khi đưa vào hồ sơ; hàm đánh giá chính sách không thể sửa một bằng chứng vốn được ghi nhận sai.
-- Nếu session và credential ở nhiều dịch vụ, cần cơ chế thu hồi có hiệu lực thực tế. Chỉ xếp một tác vụ thu hồi bất đồng bộ rồi cấp quyền ngay có thể để lại khoảng truy cập cho đối thủ.
-- Thông báo có thể dùng cơ chế outbox để được gửi lại khi lỗi; việc hệ thống đã xếp hàng gửi không chứng minh người dùng đã đọc được cảnh báo.
+- Lock ordering and transactions must be consistent to handle concurrency, preventing two cases from both passing checks and applying conflicting changes.
+- `approvedChanges` describes the purpose and scope of modifications without storing raw secrets in audit logs.
+- Cryptographic evidence must be properly verified before being attached to the case; the policy evaluation function cannot fix evidence that was erroneously recorded.
+- If sessions and credentials span multiple services, revocation must take real effect. Merely enqueueing an async revocation job and immediately granting access may leave an access window for the adversary.
+- Notifications may use an outbox pattern for retries on failure; enqueueing delivery does not prove the user read the alert.
 
-## 11. Xử lý session và yếu tố xác thực sau recovery
+## 11. Handling sessions and authentication factors after recovery
 
-Recovery hoàn tất là một sự kiện thay đổi quyền sở hữu tiềm tàng. Chính sách session cần dựa trên loại sự cố và mức bằng chứng, không chỉ dựa vào việc mật khẩu vừa đổi.
+Recovery completion is a potential ownership-change event. Session policy should depend on the incident type and evidence level, not solely on the fact that the password just changed.
 
-### Không cấp session đầy đủ ngay sau bằng chứng email
+### Do not issue a full session immediately after email proof
 
-Một recovery context nên có phạm vi tối thiểu, chẳng hạn chỉ cho phép xem tiến độ và gửi bằng chứng vào đúng hồ sơ. Nó không nên có quyền đọc dữ liệu, xuất dữ liệu, thêm passkey hoặc cấp quyền cho ứng dụng.
+A recovery context should have minimal scope, such as only viewing progress and submitting evidence to the specific case. It must not have permission to read data, export data, add a passkey, or authorize applications.
 
-Giới hạn giao diện là chưa đủ. API cũng phải từ chối thao tác ngoài phạm vi. Đối thủ có thể gọi trực tiếp endpoint ngay cả khi nút tương ứng không xuất hiện trên trang.
+UI restrictions are insufficient. APIs must also reject out-of-scope operations. An adversary can call endpoints directly even when the corresponding button is absent from the page.
 
-### Quyết định thu hồi theo các quyền đang tồn tại
+### Deciding revocation across existing permissions
 
-Tùy kết quả xác minh và loại sự cố, kế hoạch có thể bao gồm:
+Depending on verification results and incident type, the plan may include:
 
-- Thu hồi session và refresh token được xác định là không còn đáng tin.
-- Xóa hoặc vô hiệu dấu tin cậy thiết bị và cơ chế bỏ qua MFA liên quan.
-- Đánh giá ứng dụng đã được cấp quyền, token API và quyền tồn tại lâu dài; không giả định chúng tự mất hiệu lực khi mật khẩu đổi.
-- Luân chuyển mã dự phòng nếu có nguy cơ lộ hoặc nếu chúng đã được dùng.
-- Chấm dứt recovery context đã hoàn tất và xử lý các hồ sơ recovery cạnh tranh.
+- Revoking sessions and refresh tokens determined to be no longer trustworthy.
+- Removing or invalidating device trust markers and associated MFA bypass mechanisms.
+- Reviewing authorized applications, API tokens, and long-lived grants; never assume they automatically expire on password change.
+- Rotating backup codes if exposure is suspected or if they were used.
+- Terminating the completed recovery context and resolving competing recovery cases.
 
-Không áp dụng hàng loạt việc thu hồi chỉ vì nhận một yêu cầu email chưa được xác minh. Nếu mỗi yêu cầu bắt đầu đều đăng xuất mọi thiết bị, đối thủ có thể gây từ chối dịch vụ mà không cần đọc hộp thư.
+Do not perform sweeping revocations solely upon receiving an unverified email request. If every initiated request logs out all devices, an adversary can cause denial of service without even reading the mailbox.
 
-Ngược lại, cũng không luôn giữ session cũ chỉ để tránh gây phiền. Khi bằng chứng cho thấy session hoặc thiết bị đã bị chiếm, duy trì chúng có thể phá hỏng toàn bộ recovery.
+Conversely, do not always preserve old sessions merely to avoid inconvenience. When evidence indicates sessions or devices were compromised, keeping them can undermine the entire recovery.
 
-### Thêm yếu tố mới và mở lại quyền nhạy cảm
+### Adding new factors and reopening sensitive permissions
 
-Việc đăng ký passkey hoặc MFA mới phải nằm sau các điều kiện recovery phù hợp. Yếu tố do người đang giữ một recovery context yếu tạo ra không tự trở thành bằng chứng mạnh cho quyền sở hữu trước đó.
+Enrolling a new passkey or MFA must sit behind appropriate recovery conditions. A factor created by someone holding a weak recovery context does not retroactively become strong proof of prior ownership.
 
-Với một số hành động rủi ro cao, dịch vụ có thể tiếp tục hạn chế trong khoảng thời gian sau recovery. Tuy nhiên, hạn chế phải gắn với tài sản thực tế: chặn đổi email nhưng vẫn cho tải toàn bộ dữ liệu nhạy cảm có thể không đáp ứng mục tiêu bảo vệ dữ liệu.
+For certain high-risk actions, the service may keep restrictions in place for a post-recovery period. However, restrictions must align with actual assets: blocking email changes while still allowing full download of sensitive data may fail data protection goals.
 
-Nếu nghi ngờ hộp thư còn bị đối thủ kiểm soát, tiếp tục gửi mọi bằng chứng và cảnh báo vào đó sẽ giữ nguyên điểm yếu. Cần một đường xác minh phù hợp để chuyển sang kênh đáng tin cậy; quyền truy cập địa chỉ mới đơn thuần chưa đủ để cho phép chuyển.
+If the mailbox is suspected of still being under adversary control, continuing to send all evidence and alerts there preserves the weakness. An appropriate verification path is required to transition to a trusted channel; access to the new address alone is insufficient to allow the switch.
 
-## 12. Chống lạm dụng, cảnh báo và hỗ trợ người dùng
+## 12. Anti-abuse, alerting, and user support
 
-### Giới hạn tần suất theo nhiều chiều
+### Multi-dimensional rate limiting
 
-Cần bảo vệ cả bước khởi tạo, gửi lại thư, thử token, gửi bằng chứng và liên hệ hỗ trợ. Có thể kết hợp giới hạn theo tài khoản, hồ sơ, nguồn yêu cầu và các tín hiệu lạm dụng.
+Protect initiation, email resends, token attempts, evidence submissions, and support contacts. Limits can be combined across accounts, cases, request sources, and abuse signals.
 
-Giới hạn chỉ theo IP có thể gây ảnh hưởng người dùng chung mạng và không đủ khi đối thủ thay nguồn gửi. Giới hạn chỉ theo tài khoản có thể bị dùng để ngăn nạn nhân recovery. Cần có cách xử lý khi người dùng hợp lệ bị giới hạn mà không tạo lối bỏ xác minh.
+IP-only limits can impact users sharing a network and fall short when adversaries rotate sources. Account-only limits can be abused to block a victim from recovering. There must be a way to handle rate-limited legitimate users without creating a verification bypass.
 
-Phản hồi khởi tạo nên tránh tiết lộ tùy tiện việc địa chỉ email có tài khoản hay không. Tuy vậy, chống dò tài khoản không ngăn đối thủ đã biết địa chỉ và có quyền đọc hộp thư.
+Initiation responses should avoid arbitrarily revealing whether an email address has an account. Still, anti-enumeration does not stop an adversary who already knows the address and has mailbox read access.
 
-### Cảnh báo qua kênh đã thiết lập từ trước
+### Alerts via pre-established channels
 
-Nếu có kênh độc lập hoặc thiết bị đáng tin đã đăng ký, có thể gửi thông báo về yêu cầu recovery, thay đổi yếu tố và session mới. Cảnh báo nên giúp người dùng biết:
+If independent channels or registered trusted devices exist, notifications can be sent for recovery requests, factor changes, and new sessions. Alerts should help users understand:
 
-- Sự kiện nào đã xảy ra và vào thời điểm nào.
-- Thay đổi nào đang chờ hoặc đã được thực hiện.
-- Đường phản hồi an toàn khi họ không thực hiện yêu cầu.
+- Which event occurred and when.
+- Which changes are pending or were applied.
+- A safe response path if they did not initiate the request.
 
-Không đưa bí mật recovery vào thông báo. Không coi việc gửi được thông báo hoặc không nhận phản hồi là bằng chứng người dùng đã chấp thuận.
+Never include recovery secrets in notifications. Never treat successful delivery or lack of response as proof the user consented.
 
-Nếu chỉ có email, cảnh báo vẫn hữu ích khi người dùng thật còn truy cập hộp thư, nhưng phải ghi rõ giới hạn: đối thủ có thể đọc hoặc xóa nó.
+If only email exists, alerts remain useful while the real user still accesses the mailbox, though limitations must be noted: the adversary can read or delete them.
 
-### Hỗ trợ không được trở thành đường vòng
+### Support must not become a bypass
 
-Nhân viên cần quy tắc cho việc thay email, xóa MFA và hủy recovery. Không chấp nhận việc “gửi email từ đúng địa chỉ” như bằng chứng đủ mạnh trong chính kịch bản hộp thư bị xâm nhập.
+Staff need rules for email changes, MFA removal, and recovery cancellation. Do not accept "sent an email from that address" as sufficient evidence in the very scenario where the mailbox is compromised.
 
-Với tài khoản nhạy cảm, có thể yêu cầu chuyển cấp hoặc phê duyệt phù hợp. Mọi ngoại lệ được phép phải có lý do và dấu vết, không phải một quyền bỏ qua chính sách không giới hạn.
+For sensitive accounts, escalation or appropriate approval may be required. Every permitted exception must carry a reason and an audit trail, not an unbounded policy override.
 
-Người dùng thật cũng cần hướng dẫn xử lý kênh email trước khi tiếp tục nhận bí mật mới: xem xét các session email, quyền ứng dụng, cấu hình khôi phục và quy tắc chuyển tiếp liên quan. Dịch vụ không nên giả định hộp thư đã an toàn chỉ vì người dùng thông báo đã đổi mật khẩu.
+Legitimate users also need guidance on securing their email channel before continuing to receive new secrets: reviewing email sessions, app permissions, recovery configurations, and forwarding rules. The service should not assume a mailbox is clean solely because the user reports changing their password.
 
-## 13. Quan sát và điều tra mà không làm lộ bí mật
+## 13. Observability and investigation without exposing secrets
 
-Các sự kiện hữu ích bao gồm yêu cầu recovery được tạo, email proof được chấp nhận, bằng chứng độc lập được xác minh, quyết định chờ, thay đổi bị từ chối, hoàn tất recovery và kết quả thu hồi session.
+Useful events include recovery request created, email proof accepted, independent evidence verified, waiting decisions, rejected changes, recovery completed, and session revocation results.
 
-Một bản ghi có thể chứa:
+A log record may include:
 
-- Mã hồ sơ recovery và định danh tài khoản nội bộ.
-- Loại sự kiện, thời điểm và phiên bản chính sách.
-- Nhóm bằng chứng đã được sử dụng, không phải nội dung bí mật.
-- Mã lý do cho phép hoặc từ chối.
-- Định danh session đã được giả danh hóa phù hợp và kết quả thu hồi.
+- Recovery case ID and internal account identifier.
+- Event type, timestamp, and policy version.
+- Category of evidence used, not the secret content itself.
+- Reason codes for approval or denial.
+- Appropriately pseudonymized session identifiers and revocation outcomes.
 
-Không ghi token, OTP, mã dự phòng, cookie, URL recovery đầy đủ hoặc tài liệu xác minh thô vào log thông thường. Dữ liệu mạng, thiết bị và hồ sơ danh tính cũng cần quyền truy cập và thời hạn lưu phù hợp.
+Never write tokens, OTPs, backup codes, cookies, full recovery URLs, or raw verification documents into standard logs. Network, device, and identity records also require appropriate access controls and retention periods.
 
-Các mẫu cần chú ý gồm recovery từ môi trường mới rồi xóa yếu tố và thêm yếu tố khác, nhiều hồ sơ cạnh tranh, hoặc yêu cầu hỗ trợ ngay sau nhiều lần xác minh thất bại. Chúng là tín hiệu để điều tra hoặc tăng kiểm tra, không phải kết luận tự động rằng người dùng là đối thủ.
+Patterns worth watching include recovery from a new environment followed by removing factors and adding others, multiple competing cases, or support requests immediately after repeated verification failures. These are signals for investigation or heightened checks, not automatic conclusions that the user is an adversary.
 
-## 14. Tự kiểm tra thiết kế bằng các tình huống đối nghịch
+## 14. Self-testing the design with adversarial scenarios
 
-Bảng sau là các câu hỏi rà soát thiết kế, không phải kết quả kiểm thử của một hệ thống cụ thể.
+The following table lists design review questions, not test results from a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Đối thủ đọc được token email nhưng không có passkey đã đăng ký | Không vượt qua yêu cầu passkey độc lập nếu chính sách yêu cầu |
-| Đổi mật khẩu thành công nhưng chưa qua MFA bắt buộc | Chưa nhận session đầy đủ hoặc quyền nhạy cảm |
-| Đối thủ nhận hai mã qua cùng một hộp thư | Không được nâng mức bảo đảm chỉ vì có hai lần xác nhận |
-| Dùng token email proof cho endpoint xóa MFA | Bị từ chối do sai mục đích hoặc thiếu quyền |
-| Hai yêu cầu trình cùng token đồng thời | Chỉ một lần được ghi nhận thành công |
-| Bộ quét email mở liên kết bằng GET | Không đổi mật khẩu, xóa yếu tố hoặc hoàn tất recovery |
-| Người chưa xác minh thay email nhận bằng chứng trong lúc chờ | Bị từ chối hoặc chuyển sang quy trình thay kênh có chính sách riêng |
-| Đối thủ đăng ký passkey mới chỉ bằng recovery context yếu | Bị từ chối; yếu tố mới không được dùng để hợp thức hóa chính recovery ấy |
-| Không ai phản đối trong thời gian chờ nhưng chưa có bằng chứng bắt buộc | Không tự động bỏ qua điều kiện bằng chứng |
-| Người dùng thật thay yếu tố khi hồ sơ cũ vẫn đang chờ | Quyết định cũ được kiểm tra lại theo phiên bản bảo mật |
-| Đối thủ liên tục tạo yêu cầu mới hoặc bấm hủy qua email | Không dễ dàng làm người dùng thật mất quyền vô thời hạn; có đường xử lý tranh chấp |
-| Mật khẩu đã đổi nhưng refresh token của đối thủ còn tồn tại | Chính sách thu hồi phát hiện và xử lý đúng phạm vi sự cố |
-| Hộp thư vẫn có quyền ứng dụng hoặc chuyển tiếp ngoài ý muốn | Không coi việc đổi mật khẩu email là bằng chứng kênh đã được làm sạch |
-| Nhân viên nhận đúng thông tin hóa đơn từ người gửi email | Chưa tự kết luận đã xác minh chủ tài khoản |
-| Hệ thống không có bất kỳ bằng chứng độc lập nào | Nêu rõ giới hạn bảo đảm; không tuyên bố đã loại trừ đối thủ kiểm soát email |
+| Adversary reads email token but lacks enrolled passkey | Cannot bypass independent passkey requirement if policy mandates it |
+| Password changed successfully without mandatory MFA | No full session or sensitive permissions granted |
+| Adversary receives two codes via the same mailbox | Assurance level is not elevated merely because two confirmations occurred |
+| Email proof token used against MFA removal endpoint | Rejected due to wrong purpose or missing authority |
+| Two requests present the same token concurrently | Only one succeeds |
+| Email scanner opens link via GET | Does not change password, remove factors, or complete recovery |
+| Unverified requester changes evidence-receiving email during wait | Rejected or routed to channel-change workflow with separate policy |
+| Adversary enrolls new passkey using only weak recovery context | Rejected; new factor cannot be used to legitimize that recovery |
+| Nobody objects during waiting period while required evidence is missing | Evidence requirement is not automatically waived |
+| Real user changes factors while an old case is waiting | Prior decision is re-evaluated according to security version |
+| Adversary repeatedly creates new requests or clicks cancel via email | Cannot easily lock out real user indefinitely; dispute handling exists |
+| Password changed but adversary's refresh token persists | Revocation policy detects and handles the incident scope properly |
+| Mailbox still has unwanted app permissions or forwarding | Changing email password is not treated as proof the channel is clean |
+| Staff receives accurate invoice details from email sender | Does not automatically conclude account owner is verified |
+| System lacks any independent evidence | Clearly states assurance limits; does not claim to exclude mailbox-controlling adversaries |
 
-Một câu hỏi chốt cho từng endpoint là: **người chỉ đọc được hộp thư có thể làm gì tại đây?** Trả lời câu hỏi ấy từ lúc bắt đầu đến lúc có quyền truy cập dữ liệu sẽ bộc lộ các bước nâng quyền ngầm.
+A decisive check for each endpoint is: **what can someone who can only read the mailbox do here?** Answering that question from start through data access reveals implicit privilege escalation steps.
 
-## 15. Áp dụng lại vào tình huống của Lan
+## 15. Reapplying to Lan's scenario
 
-Một thiết kế phù hợp hơn cho tài khoản có passkey của Lan có thể vận hành như sau:
+A better design for Lan's passkey-protected account could operate as follows:
 
-1. Email chỉ giúp khởi tạo và tiếp tục một hồ sơ recovery có quyền hạn thấp.
-2. Nếu Lan chỉ mất mật khẩu, passkey đã đăng ký được dùng theo chính sách để cho phép hành động tương ứng.
-3. Nếu Lan mất cả passkey và thiết bị, dịch vụ chuyển sang mã dự phòng hoặc quy trình xác minh đã xác lập; không mặc định thay bằng một OTP email khác.
-4. Khi bằng chứng chưa đủ, hồ sơ được xử lý theo chính sách tăng cường hoặc chưa được cấp lại quyền. Thời gian chờ không thay thế bằng chứng bắt buộc.
-5. Khi hoàn tất, dịch vụ áp dụng đúng thay đổi đã phê duyệt, xử lý session và quyền tồn tại, rồi yêu cầu bước xác thực tiếp theo phù hợp.
-6. Kênh recovery mới chỉ được thiết lập sau khi người yêu cầu có đủ thẩm quyền. Các sự kiện quan trọng được ghi nhận và thông báo qua những kênh đã có khi khả dụng.
+1. Email only helps initiate and continue a low-privilege recovery case.
+2. If Lan only lost her password, the enrolled passkey is used per policy to authorize the corresponding action.
+3. If Lan lost both passkey and device, the service transitions to backup codes or an established verification workflow; it does not default to replacing it with another email OTP.
+4. When evidence is insufficient, the case is handled under heightened policy or re-granting access is withheld. Waiting periods do not substitute for required evidence.
+5. Upon completion, the service applies only approved changes, handles sessions and persistent grants, and then requires the appropriate next authentication step.
+6. New recovery channels are established only after the requester holds sufficient authority. Significant events are logged and notified via existing channels when available.
 
-Nếu Lan không còn bất kỳ bằng chứng độc lập nào và dịch vụ chỉ có email, không có một mẹo token nào giải quyết được sự mơ hồ đó. Hệ thống phải chọn chính sách chấp nhận rủi ro hoặc chưa cho khôi phục, đồng thời giúp người dùng chuẩn bị phương án dự phòng từ trước.
+If Lan has no independent evidence left and the service only has email, no token trick resolves that ambiguity. The system must choose either a risk-acceptance policy or disallow recovery, while helping users set up backup methods in advance.
 
-Điều cần ghi nhớ là sự khác nhau giữa **vận chuyển bí mật an toàn** và **xác minh đúng chủ tài khoản**. Luồng recovery an toàn cần cả hai; trong mô hình compromised mailbox attacker, phần thứ hai phải được thiết kế với giả định rằng đối thủ cũng nhận được email.
+What to remember is the difference between **secure secret transport** and **verifying the rightful account owner**. A secure recovery flow needs both; under the compromised mailbox attacker model, the second part must be designed assuming the adversary also receives the email.

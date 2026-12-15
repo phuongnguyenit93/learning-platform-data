@@ -1,72 +1,72 @@
-# Orchestration policy trong Platform Assurance
+# Orchestration Policy in Platform Assurance
 
-## 1. Orchestration policy là gì và vì sao cần assurance?
+## 1. What Is Orchestration Policy and Why Does It Need Assurance?
 
-Trong nền tảng điều phối workload (orchestration platform), các hệ thống như Kubernetes tự động lập lịch, tạo, thay thế, mở rộng và kết nối các workload. Cơ chế tự động hóa này giúp vận hành ở quy mô lớn, nhưng cũng khiến một thay đổi nhỏ ở policy, namespace, vai trò hoặc template có thể ảnh hưởng nhiều dịch vụ. Một container chạy bằng quyền root, một service account có đặc quyền quá rộng hoặc một namespace thiếu giới hạn mạng có thể trở thành đường tấn công lan rộng trong cluster.
+In a workload orchestration platform, systems such as Kubernetes automatically schedule, instantiate, replace, scale, and connect workloads. This automation enables operations at scale, yet also means a minor change to a policy, namespace, role, or template can impact many services. A container running as root, an overly privileged service account, or a namespace lacking network restrictions can become a lateral-spread path across the cluster.
 
-**Orchestration policy** là tập quy tắc xác định *ai được phép triển khai gì, ở đâu, dưới những điều kiện nào, được kết nối và truy cập tài nguyên nào, và cách hệ thống xử lý những thay đổi vi phạm*. Policy có thể được thực thi ở nhiều điểm: CI/CD, API admission, cơ chế phân quyền, network data plane, scheduler, node runtime và công cụ giám sát.
+**Orchestration policy** is the set of rules defining *who may deploy what, where, under which conditions, what they may connect to and access, and how the system handles violating changes*. Policy can be enforced at multiple points: CI/CD, API admission, authorization mechanisms, network data plane, scheduler, node runtime, and monitoring tooling.
 
-Đối với module **SECURITY_SECURITY_ASSURANCE**, trong chủ đề **Platform assurance**, mục tiêu không dừng ở việc “đã bật policy engine”. Người học phải biết thiết kế và **đánh giá có bằng chứng** rằng nền tảng đáp ứng mục tiêu bảo mật từ phân tích rủi ro, định nghĩa yêu cầu và security controls, triển khai, kiểm thử đến audit, xử lý finding và giám sát liên tục.
+For the **SECURITY_SECURITY_ASSURANCE** module under **Platform assurance**, the objective goes beyond “the policy engine is enabled.” Learners must know how to design and **evaluate with evidence** that the platform satisfies security objectives—from risk analysis, requirement and security-control definition, implementation, and testing through auditing, finding remediation, and continuous monitoring.
 
-Ví dụ: yêu cầu *“Workload ứng dụng production không được chạy privileged container”* đòi hỏi nhiều hơn một đoạn YAML có `privileged: false`. Cần chứng minh:
+For example, the requirement *“Production application workloads must not run privileged containers”* demands more than a YAML snippet containing `privileged: false`. You must prove:
 
-1. Control áp dụng đúng namespace, cluster, API resource và đường triển khai.
-2. Có cơ chế thực thi/deny khi workload đề nghị `privileged: true`.
-3. Workload đang chạy không có ngoại lệ trái phép hoặc quyền bị nâng lên qua đường khác.
-4. Policy, cấu hình engine và kết quả thử nghiệm có bằng chứng gắn với thời điểm, phiên bản và tài sản.
+1. The control applies to the right namespaces, clusters, API resources, and deployment paths.
+2. An enforcement/denial mechanism rejects workloads requesting `privileged: true`.
+3. Running workloads have no unauthorized exceptions or privilege elevation via other paths.
+4. Policies, engine configuration, and test results have evidence tied to timestamp, version, and asset.
 
-**Orchestration policy assurance** là quá trình chứng minh các điều kiện đó và phát hiện khi trạng thái thay đổi. Không được diễn giải sự tồn tại của một policy object thành bằng chứng rằng mọi workload đều tuân thủ.
+**Orchestration policy assurance** is the process of proving those conditions and detecting when state changes. The mere existence of a policy object must never be interpreted as proof that all workloads comply.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định các lớp policy quan trọng của nền tảng điều phối và trách nhiệm của mỗi lớp.
-- Thiết kế baseline và tiêu chí kiểm tra cho admission, workload security, RBAC, network isolation, scheduling và rollout.
-- Phân biệt **policy khai báo**, **policy đang có hiệu lực** và **hành vi thực tế** khi workload được triển khai.
-- Thu thập bằng chứng có thể tái lập, xử lý `PASS`/`FAIL`/`INCONCLUSIVE` và theo dõi configuration drift.
-- Đánh giá ngoại lệ, chính sách ở chế độ audit/warn và các nguy cơ khi fail-open hoặc fail-closed.
+- Identify critical policy layers of an orchestration platform and each layer's responsibilities.
+- Design baselines and verification criteria for admission, workload security, RBAC, network isolation, scheduling, and rollouts.
+- Distinguish **declared policy**, **effective policy**, and **actual behavior** when workloads deploy.
+- Collect reproducible evidence, handle `PASS`/`FAIL`/`INCONCLUSIVE`, and track configuration drift.
+- Evaluate exceptions, `audit`/`warn`-mode policies, and risks of fail-open vs. fail-closed behavior.
 
-## 2. Phạm vi: không phải chỉ có Kubernetes admission policy
+## 2. Scope: It Is Not Only Kubernetes Admission Policy
 
-Một orchestration platform thường gồm **control plane**, **data plane**, hạ tầng node, hệ thống identity và pipeline triển khai. Kubernetes là ví dụ xuyên suốt bài học; các nguyên tắc tương tự áp dụng cho các nền tảng điều phối khác nếu đối chiếu đúng khả năng cung cấp policy của từng sản phẩm.
+An orchestration platform typically spans the **control plane**, **data plane**, node infrastructure, identity systems, and deployment pipelines. Kubernetes serves as the running example throughout this lesson; similar principles apply to other orchestration platforms once mapped accurately to each product's policy capabilities.
 
-| Thành phần | Trách nhiệm | Ví dụ chính sách cần đánh giá |
+| Component | Responsibility | Example Policies to Evaluate |
 |---|---|---|
-| **CI/CD và GitOps** | Chuẩn bị manifest và đưa desired state lên cluster | Policy-as-code, kiểm tra image/digest, review/approval |
-| **API authorization** | Quyết định danh tính nào được thao tác API resource nào | RBAC, service account, impersonation, quyền quản trị |
-| **Admission** | Kiểm tra/mutate object trước khi Kubernetes lưu/áp dụng | Pod Security Admission, ValidatingAdmissionPolicy, admission webhooks |
-| **Scheduling** | Chọn node hợp lệ, phân bổ placement | Node selector/affinity, taints/tolerations, topology, ưu tiên |
-| **Workload runtime** | Chạy container với giới hạn quyền và tài nguyên | Security context, seccomp, capabilities, runtime policy |
-| **Network data plane** | Cho phép/chặn lưu lượng giữa pod, namespace và mạng ngoài | NetworkPolicy/CNI policy, ingress, egress, mesh policy |
-| **Secrets/identity** | Cung cấp danh tính và dữ liệu bí mật cho workload | ServiceAccount, secret volume, workload identity, secret rotation |
-| **Observability và audit** | Ghi nhận policy decision, thay đổi, drift, sự kiện bất thường | Kubernetes audit log, policy report, alert, finding |
+| **CI/CD and GitOps** | Prepare manifests and apply desired state to the cluster | Policy-as-code, image/digest checks, reviews/approvals |
+| **API authorization** | Decide which identities can operate on which API resources | RBAC, service accounts, impersonation, admin rights |
+| **Admission** | Validate/mutate objects before Kubernetes persists/applies them | Pod Security Admission, ValidatingAdmissionPolicy, admission webhooks |
+| **Scheduling** | Select valid nodes and allocate placement | Node selectors/affinity, taints/tolerations, topology, priorities |
+| **Workload runtime** | Run containers with constrained privileges and resources | Security context, seccomp, capabilities, runtime policy |
+| **Network data plane** | Allow/block traffic among Pods, namespaces, and external networks | NetworkPolicy/CNI policy, ingress, egress, mesh policy |
+| **Secrets/identity** | Provide identities and secrets to workloads | ServiceAccounts, secret volumes, workload identity, secret rotation |
+| **Observability and auditing** | Record policy decisions, changes, drift, and anomalies | Kubernetes audit logs, policy reports, alerts, findings |
 
-**Ranh giới trách nhiệm phải rõ.** Với managed Kubernetes, cloud provider có thể quản lý một phần control plane nhưng khách hàng vẫn chịu trách nhiệm cấu hình RBAC, namespace, workload, network policy, admission và các tài nguyên họ có quyền kiểm soát. Với cluster tự quản lý, còn phải xem cấu hình kube-apiserver, etcd, controller, node/kubelet, CNI, runtime và cơ chế sao lưu. Không suy từ báo cáo compliance của cloud provider rằng mọi policy ở tenant của khách hàng đã được triển khai.
+**Responsibility boundaries must be explicit.** With managed Kubernetes, a cloud provider may manage part of the control plane, while the customer remains responsible for configuring RBAC, namespaces, workloads, network policies, admission, and customer-controlled resources. With self-managed clusters, you must also inspect `kube-apiserver`, `etcd`, controllers, nodes/kubelet, CNI, runtime, and backup mechanisms. Never infer from a cloud provider's compliance report that all customer-side tenant policies are implemented.
 
-Orchestration policy cũng không thay thế các security controls bên ngoài cluster. Tường lửa cloud/VPC, IAM của cloud, bảo vệ registry, encryption keys, host hardening và cơ chế giám sát vẫn có thể quyết định hiệu quả thực tế của control.
+Orchestration policies also do not replace security controls outside the cluster. Cloud/VPC firewalls, cloud IAM, registry protections, encryption keys, host hardening, and monitoring can still determine whether a control is effective in practice.
 
-## 3. Mối đe dọa và mục tiêu bảo mật
+## 3. Threats and Security Objectives
 
-Policy phải được lựa chọn từ các mối đe dọa và mục tiêu đo được, thay vì áp một bộ rule giống nhau cho mọi workload.
+Policies must be chosen from measurable threats and security objectives rather than applying the same rule set to every workload.
 
-| Kịch bản rủi ro | Mục tiêu | Nhóm policy và bằng chứng cần có |
+| Risk Scenario | Objective | Policies and Evidence Needed |
 |---|---|---|
-| Container được cấp quyền root/privileged hoặc host namespace không cần thiết | Giảm khả năng vượt ranh giới container và can thiệp host | Pod Security Standards, admission deny, runtime security context |
-| Service account có quyền tạo pod, đọc secret hoặc sửa role quá rộng | Chặn leo thang đặc quyền qua API | RBAC, danh sách binding, kiểm tra quyền hiệu lực bằng danh tính đại diện |
-| Workload truy cập ngang sang dịch vụ/dữ liệu không liên quan | Giảm lateral movement | NetworkPolicy, CNI enforcement, phép thử kết nối |
-| Image không kiểm soát nguồn gốc được triển khai | Giảm nguy cơ supply-chain compromise | Registry allowlist, digest/signature/attestation theo policy và xác minh triển khai |
-| Pod bí mật được lập lịch lên node chung với workload không tin cậy | Cách ly theo mức độ nhạy cảm | Placement policy, node labels được bảo vệ, taints/tolerations, node isolation |
-| Deployment không có giới hạn tài nguyên, làm cạn node | Bảo vệ tính sẵn sàng | LimitRange/ResourceQuota, requests/limits, quota usage, load test |
-| Admission webhook ngừng hoạt động hoặc bị bỏ qua | Duy trì enforcement và khả năng triển khai | Webhook config, failurePolicy, availability, alert, negative test |
-| Policy thay đổi ngoài Git hoặc ngoại lệ tồn tại quá hạn | Hạn chế configuration drift | Audit API, GitOps reconciliation, policy diff, exception register |
-| Một controller có đặc quyền rộng hoặc CRD tạo workload qua đường khác | Tránh bypass qua controller/đường gián tiếp | Phạm vi API resources, controller permissions, generated pod spec, runtime inventory |
+| Containers granted root/privileged or unnecessary host namespaces | Reduce container escape and host-interference risk | Pod Security Standards, admission denials, runtime security contexts |
+| Service accounts overly broad in creating Pods, reading secrets, or editing roles | Block API-based privilege escalation | RBAC, binding inventory, effective-permission checks via representative identity |
+| Workloads move laterally to unrelated services/data | Reduce lateral movement | NetworkPolicy, CNI enforcement, connectivity tests |
+| Unverified-origin images deployed | Reduce supply-chain compromise risk | Registry allowlists, digest/signature/attestation policies, deploy verification |
+| Confidential Pods scheduled on nodes shared with untrusted workloads | Isolate by sensitivity tier | Placement policies, protected node labels, taints/tolerations, node isolation |
+| Deployments lack resource limits, exhausting nodes | Protect availability | LimitRange/ResourceQuota, requests/limits, quota usage, load tests |
+| Admission webhook goes down or is bypassed | Maintain enforcement and deployment availability | Webhook config, `failurePolicy`, availability, alerts, negative tests |
+| Policies modified outside Git or exceptions linger past expiry | Limit configuration drift | API auditing, GitOps reconciliation, policy diffs, exception register |
+| Over-privileged controller or CRD spawns workloads via another path | Prevent indirect controller bypasses | API resource scope, controller permissions, generated PodSpecs, runtime inventory |
 
-Ví dụ, với một dịch vụ thanh toán production, mục tiêu **PLAT-ORCH-01** có thể là: “Mọi pod ứng dụng thuộc namespace `payments` phải được kiểm tra theo Pod Security Standards mức Restricted, trừ ngoại lệ được phê duyệt theo quy trình và có thời hạn”. Đây mới là *control statement*. Mức độ Restricted có phù hợp với toàn bộ thành phần hệ thống hay không cần xem thiết kế và khả năng tương thích của workload.
+For example, for a production payments service, objective **PLAT-ORCH-01** might state: “All application Pods in the `payments` namespace must be evaluated under Pod Security Standards Restricted level, barring time-bounded exceptions approved through the formal workflow.” That is a *control statement*. Whether Restricted fits every system component depends on design and workload compatibility.
 
-## 4. Các lớp policy và nguyên tắc defense in depth
+## 4. Policy Layers and Defense in Depth
 
-Không có một lớp policy duy nhất bảo đảm toàn bộ platform. Một cấu hình đúng ở CI có thể không được áp dụng ở production nếu người quản trị triển khai trực tiếp qua API; một webhook từ chối pod mới không sửa được pod không tuân thủ đã tồn tại trước đó.
+No single policy layer secures the entire platform. A clean configuration in CI may never reach production if an administrator deploys directly via the API; a webhook rejecting new Pods cannot fix non-compliant Pods created beforehand.
 
 ```mermaid
 flowchart LR
@@ -76,38 +76,38 @@ flowchart LR
     D --> E["Admission policies<br/>validate / deny / mutate"]
     E --> F["Scheduler + node runtime<br/>+ network enforcement"]
     F --> G["Runtime evidence<br/>+ audit events"]
-    G --> H{"Đáp ứng control?"}
-    H -->|"Có"| I["PASS, giám sát drift"]
-    H -->|"Không / thiếu dữ liệu"| J["Finding / Inconclusive<br/>khắc phục và kiểm tra lại"]
+    G --> H{"Meets control?"}
+    H -->|"Yes"| I["PASS, monitor drift"]
+    H -->|"No / missing data"| J["Finding / Inconclusive<br/>remediate and retest"]
     J --> B
 ```
 
-Ba lớp bằng chứng phải được phân biệt:
+Distinguish three layers of evidence:
 
-- **Declared:** repository, policy template, Helm chart/Kustomize, cấu hình namespace, tài liệu baseline định nghĩa điều gì?
-- **Effective:** policy object đã được áp dụng vào cluster nào, có selector/namespace nào, chế độ `enforce` hay `audit`, có webhook hoạt động và CNI hỗ trợ rule hay không?
-- **Behavioral:** yêu cầu tạo workload vi phạm có bị từ chối không? Pod được tạo thực sự có security context đúng không? Một luồng mạng không được phép có bị chặn không?
+- **Declared:** what do repositories, policy templates, Helm charts/Kustomize, namespace configs, and baseline docs define?
+- **Effective:** which policy objects are applied to which clusters, with which selectors/namespaces, in `enforce` or `audit` mode, with active webhooks and CNI rule support?
+- **Behavioral:** are violating workload requests rejected? Do created Pods actually have compliant security contexts? Are forbidden network flows actually blocked?
 
-**Nguyên tắc:** việc một cơ chế xuất hiện trong cluster chưa đủ để kết luận control đạt. Chỉ `audit` hoặc `warn` thường giúp phát hiện và thông báo vi phạm; chúng không nhất thiết **ngăn** workload không phù hợp được tạo. Ngoài ra, control được admission thực thi trên đường tạo/cập nhật object có thể không sửa lại các đối tượng đã tồn tại. Cần đo thêm trạng thái runtime và lịch sử triển khai.
+**Principle:** the presence of a mechanism in a cluster is insufficient to conclude a control passes. `audit` or `warn` alone typically detects and notifies on violations without necessarily **blocking** non-compliant workloads from being created. Moreover, admission controls executed on object create/update may leave pre-existing objects untouched. Runtime state and deployment history must also be measured.
 
-## 5. Thiết kế một orchestration policy baseline có thể kiểm chứng
+## 5. Designing a Verifiable Orchestration Policy Baseline
 
-Baseline nên được chia theo môi trường và nhóm workload như `prod-app`, `prod-system`, `sandbox`, `batch` hoặc `sensitive-data`. Một policy áp dụng cho pod ứng dụng thông thường có thể không phù hợp với CNI, CSI driver, node agent hay thành phần cần quyền host; ngoại lệ phải có quản trị thay vì tắt policy toàn cluster.
+Baselines should be organized by environment and workload tier such as `prod-app`, `prod-system`, `sandbox`, `batch`, or `sensitive-data`. A policy suited to standard application Pods may not fit a CNI, CSI driver, node agent, or host-privileged component; govern exceptions rather than disabling policies cluster-wide.
 
-| Control ID | Tiêu chí ví dụ | Đối tượng và kiểm tra |
+| Control ID | Example Criteria | Targets and Checks |
 |---|---|---|
-| `ORCH-01 Admission enforcement` | Namespace production có mức Pod Security Admission được phê duyệt ở chế độ chặn vi phạm | Namespace labels/config; thử tạo pod vi phạm trong môi trường an toàn |
-| `ORCH-02 Workload privilege` | App containers không privileged, không nâng quyền, không dùng host namespace tùy tiện | Template/pod spec thực tế; admission test |
-| `ORCH-03 Image trust` | Production workload chỉ triển khai image nguồn được phép và digest/signature được xác minh theo chính sách | Registry/digest, admission result, provenance/attestation |
-| `ORCH-04 API least privilege` | ServiceAccount ứng dụng chỉ có quyền Kubernetes API cần thiết | Role/RoleBinding/ClusterRoleBinding; đánh giá quyền hiệu lực |
-| `ORCH-05 Network isolation` | Luồng ingress/egress tuân thủ danh sách nguồn/đích được duyệt | NetworkPolicy/CNI, nhãn pod/namespace, thử kết nối |
-| `ORCH-06 Resource governance` | Mỗi workload có requests/limits phù hợp; quota áp dụng theo namespace | LimitRange, ResourceQuota, PodSpec và quan sát sử dụng |
-| `ORCH-07 Scheduling isolation` | Workload nhạy cảm chạy trên node pool đúng chuẩn; ràng buộc placement không bị tự ý thay | Node/Pod affinity, node labels, admission, danh sách node thực tế |
-| `ORCH-08 Secret and identity` | Workload không nhận API token nếu không cần; secret không nằm trong image/manifest; workload identity đúng phạm vi | ServiceAccount, automount, secret usage, IAM/federation config |
-| `ORCH-09 Policy continuity` | Policy engine hoạt động; các lỗi admission có cảnh báo và cách xử lý được phê duyệt | Webhook availability/failurePolicy, audit, monitoring và thử nghiệm |
-| `ORCH-10 Change and exception` | Thay đổi policy qua review; ngoại lệ có owner, lý do, phạm vi và hạn | Git history, approval, admission exceptions, findings và retest |
+| `ORCH-01 Admission enforcement` | Production namespaces enforce approved Pod Security level in blocking mode | Namespace labels/configs; test creating a violating Pod in a safe test scope |
+| `ORCH-02 Workload privilege` | App containers are non-privileged, block escalation, avoid arbitrary host namespaces | Actual templates/PodSpecs; admission tests |
+| `ORCH-03 Image trust` | Production workloads deploy only images from allowed sources with verified digests/signatures per policy | Registry/digests, admission results, provenance/attestation |
+| `ORCH-04 API least privilege` | App ServiceAccounts hold only needed Kubernetes API permissions | Roles/RoleBindings/ClusterRoleBindings; effective-permission review |
+| `ORCH-05 Network isolation` | Ingress/egress flows follow approved source/destination allowlists | NetworkPolicy/CNI, Pod/namespace labels, connectivity tests |
+| `ORCH-06 Resource governance` | Each workload sets appropriate requests/limits; quotas apply per namespace | LimitRange, ResourceQuota, PodSpec, usage observations |
+| `ORCH-07 Scheduling isolation` | Sensitive workloads run on approved node pools; placement constraints cannot be arbitrarily altered | Node/Pod affinity, node labels, admission, actual node list |
+| `ORCH-08 Secret and identity` | Workloads receive no API token unless needed; no secrets in images/manifests; workload identity properly scoped | ServiceAccounts, automount settings, secret usage, IAM/federation config |
+| `ORCH-09 Policy continuity` | Policy engine stays healthy; admission failures generate alerts with approved handling | Webhook availability/`failurePolicy`, auditing, monitoring, and tests |
+| `ORCH-10 Change and exception` | Policy changes go through review; exceptions carry owner, rationale, scope, and expiry | Git history, approvals, admission exceptions, findings, and retests |
 
-Một bản ghi mô tả control minh họa:
+An illustrative control specification record:
 
 ```yaml
 control_id: ORCH-01
@@ -129,24 +129,24 @@ owner: platform-security
 review_cycle: "After policy changes and on a risk-based schedule"
 ```
 
-Đây là mẫu **control specification**, chưa phải bằng chứng đã tuân thủ. Khi đánh giá thực tế cần lưu thông tin cluster ID, thời điểm UTC, dữ liệu gốc, công cụ thu, kết quả kiểm thử và giới hạn phạm vi.
+This is a **control specification** sample, not compliance evidence. In actual assessments, record cluster ID, UTC timestamp, raw data, collection tool, test results, and scope limits.
 
-## 6. Kubernetes admission: nhận diện policy thực sự đang chặn
+## 6. Kubernetes Admission: Identifying Policies That Actually Block
 
-Kubernetes có nhiều điểm xử lý trước khi API object được lưu:
+Kubernetes runs multiple processing stages before storing an API object:
 
-1. **Authentication** xác định danh tính gửi yêu cầu.
-2. **Authorization** xác định danh tính có quyền thao tác API đó hay không, thường qua RBAC.
-3. **Admission** có thể thay đổi (mutate), kiểm tra (validate) hoặc từ chối request tùy cơ chế được cấu hình.
-4. Sau khi object được tạo/cập nhật, controller và scheduler biến desired state thành pod thực tế. Runtime và network data plane áp dụng các hạn chế tương ứng.
+1. **Authentication** identifies the calling principal.
+2. **Authorization** checks whether that principal has permission for the API action, typically via RBAC.
+3. **Admission** can mutate, validate, or reject the request depending on configured mechanisms.
+4. Once persisted, controllers and the scheduler turn desired state into actual Pods. Runtime and network data planes enforce corresponding constraints.
 
-Thứ tự và cơ chế admission chi tiết phụ thuộc phiên bản/cấu hình cluster. Các công cụ như **Pod Security Admission (PSA)**, **ValidatingAdmissionPolicy** (dựa trên CEL, tùy API/version) và admission webhooks của Gatekeeper, Kyverno hoặc giải pháp khác có khả năng, quy tắc chọn đối tượng và chế độ enforce khác nhau. Cần xem tài liệu phiên bản đang sử dụng thay vì giả định các công cụ tương đương.
+Exact ordering and admission mechanisms depend on cluster version and configuration. Tools such as **Pod Security Admission (PSA)**, **ValidatingAdmissionPolicy** (CEL-based, API/version-dependent), and admission webhooks like Gatekeeper, Kyverno, or others differ in capabilities, object selection rules, and enforcement modes. Consult documentation for your exact deployed version rather than assuming tools behave identically.
 
-### 6.1. Pod Security Standards và Pod Security Admission
+### 6.1. Pod Security Standards and Pod Security Admission
 
-Pod Security Standards (PSS) định nghĩa các mức **Privileged**, **Baseline** và **Restricted**. Pod Security Admission có các chế độ **enforce**, **audit** và **warn**; chế độ audit/warn không tự ngăn yêu cầu vi phạm.
+Pod Security Standards (PSS) define the **Privileged**, **Baseline**, and **Restricted** levels. Pod Security Admission supports **enforce**, **audit**, and **warn** modes; `audit`/`warn` do not block violating requests.
 
-Ví dụ namespace ứng dụng cần bắt đầu bằng Baseline enforcement và theo dõi khả năng đạt Restricted:
+Example application namespace starting with Baseline enforcement while tracking Restricted readiness:
 
 ```yaml
 apiVersion: v1
@@ -159,26 +159,26 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Với cấu hình minh họa này, **enforce Baseline** không đồng nghĩa **enforce Restricted**. Nếu control yêu cầu `Restricted` nhưng giá trị thực tế chỉ là `baseline`, phải đánh giá `FAIL` cho tiêu chí đó, dù audit/warn đều ghi `restricted`.
+In this illustrative config, **enforce Baseline** does not equal **enforce Restricted**. If the control requires `Restricted` while the actual value is `baseline`, evaluate that criterion as `FAIL`, even if `audit` and `warn` are set to `restricted`.
 
-Khi chuyển lên Restricted, cần kiểm tra pod spec, container init/ephemeral containers, controller templates, các thành phần hệ thống đặc biệt và môi trường triển khai. Có thể chốt phiên bản PSS bằng nhãn version được hỗ trợ để tránh thay đổi hành vi bất ngờ khi nâng cấp Kubernetes, nhưng phải chọn phiên bản có thật và tương thích với cluster. Không tự sao chép một giá trị version minh họa vào production.
+When moving to Restricted, inspect PodSpecs, init/ephemeral containers, controller templates, specialized system components, and deployment environments. You can pin PSS rule versions via supported version labels to avoid unexpected behavior changes during Kubernetes upgrades, using real cluster-compatible versions. Never copy illustrative version strings blindly into production.
 
-**Giới hạn quan trọng:** PSA tập trung vào các yêu cầu liên quan pod; nó không thay thế image signature verification, RBAC least privilege, network isolation, cloud IAM hoặc kiểm soát mọi tài nguyên tùy biến (CRD). Cơ chế exemption cấu hình ở cấp phù hợp có thể làm mất enforcement cho một số danh tính/namespace/runtime class và phải được kiểm kê. Pod đang chạy trước khi policy được bật không tự động được sửa lại.
+**Important limits:** PSA focuses on Pod-level fields; it does not replace image signature verification, least-privilege RBAC, network isolation, cloud IAM, or governance of arbitrary custom resources (CRDs). Exemptions configured at relevant levels can bypass enforcement for specific identities/namespaces/runtime classes and must be inventoried. Pods running prior to policy activation are not automatically modified.
 
-### 6.2. Admission webhook: fail-open và fail-closed
+### 6.2. Admission Webhooks: Fail-Open vs. Fail-Closed
 
-Đối với validating admission webhook, `failurePolicy` chi phối cách API server xử lý một số lỗi gọi webhook như timeout hoặc không liên hệ được backend; đây không phải cờ quyết định cho mọi trường hợp “deny”. Ở mức cơ bản:
+For validating admission webhooks, `failurePolicy` governs how the API server handles certain webhook invocation errors such as timeouts or unreachable backends; it is not a blanket flag deciding every “deny.” At a high level:
 
-- **Fail-closed** (thường tương ứng `Fail`): khi webhook không thể xử lý yêu cầu, nhiều request nằm trong phạm vi của webhook bị từ chối. An toàn trước bypass nhưng có thể ảnh hưởng triển khai/khôi phục khi backend lỗi.
-- **Fail-open** (thường tương ứng `Ignore`): một số lỗi gọi webhook được bỏ qua, hỗ trợ tính sẵn sàng của API nhưng có thể cho phép resource vi phạm lọt vào nếu không có kiểm soát bù trừ.
+- **Fail-closed** (typically `Fail`): when the webhook cannot process a request, matching requests in webhook scope are rejected. Safer against bypass, yet can block deployments/recovery if the backend fails.
+- **Fail-open** (typically `Ignore`): certain webhook invocation failures are ignored, preserving API availability yet potentially letting violating resources slip through without compensating controls.
 
-Lựa chọn phải dựa trên rủi ro, loại resource, tính trọng yếu của policy, khả năng hoạt động cao của webhook và phương án phục hồi. Ngoài `failurePolicy`, phải kiểm tra `namespaceSelector`, `objectSelector`, loại API/operation áp dụng, timeout, chứng chỉ TLS, webhook service và tình trạng backend. Một policy có rule đúng nhưng selector loại toàn bộ namespace production sẽ không thực thi như mong đợi.
+Base the choice on risk, resource type, policy criticality, webhook high availability, and recovery procedures. Beyond `failurePolicy`, inspect `namespaceSelector`, `objectSelector`, matched API/operation rules, timeouts, TLS certificates, webhook services, and backend health. A policy with flawless rules whose selector excludes all production namespaces will not enforce as intended.
 
-Đối với engine xử lý policy, cần chứng minh **quy tắc đã tải, đang áp dụng ở chế độ nào và có đường nào bypass**. Quyết định cho phép/deny cũng nên có audit event hoặc report được giới hạn truy cập; log có thể chứa thông tin nhạy cảm về tên namespace, identity và workload.
+For policy engines, prove **which rules are loaded, in which mode they run, and whether bypass paths exist**. Allow/deny decisions should emit audit events or reports with restricted access, since logs can expose sensitive namespace names, identities, and workloads.
 
-## 7. Workload security policy: từ manifest đến pod runtime
+## 7. Workload Security Policy: From Manifest to Pod Runtime
 
-Ví dụ sau minh họa các thiết lập hardening trong `Deployment`. Đây là ví dụ học tập; image/ports và tài nguyên phải điều chỉnh theo ứng dụng thật, và một baseline production có thể yêu cầu pin image bằng digest đã được xác minh.
+The example below illustrates hardening settings in a `Deployment`. This is a learning example; adjust images/ports and resources to real apps, and production baselines may require pinning images by verified digest.
 
 ```yaml
 apiVersion: apps/v1
@@ -220,22 +220,22 @@ spec:
               memory: "512Mi"
 ```
 
-Một số điểm cần giải thích khi đánh giá:
+Points to explain when evaluating:
 
-- `runAsNonRoot` và `runAsUser` làm rõ ý định chạy không phải root; cần xác minh image, entrypoint và permission thực tế cho tài khoản đó.
-- `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]` và `seccompProfile` góp phần giảm bề mặt tấn công. Chúng không biến container thành sandbox bảo mật tuyệt đối.
-- `readOnlyRootFilesystem: true` có thể buộc ứng dụng dùng volume tạm có kiểm soát cho thư mục cần ghi; bản thân PSS Restricted không đòi mọi workload phải có trường này.
-- `automountServiceAccountToken: false` giảm việc tự gắn token Kubernetes API khi ứng dụng không cần gọi API. Với workload cần API hoặc workload identity, phải thiết kế quyền, thời hạn token và cách cấp token phù hợp.
-- Requests/limits hỗ trợ ổn định tài nguyên nhưng không bảo đảm khả năng phục hồi nếu thiếu replica, topology hoặc kiểm thử tải.
-- Image được pin bằng tag trong ví dụ chỉ để minh họa cấu trúc; nếu control yêu cầu **immutable digest và xác minh nguồn gốc**, phải sửa đúng digest và thu evidence về policy image trust.
+- `runAsNonRoot` and `runAsUser` express non-root intent; verify the image, entrypoint, and filesystem permissions support that account.
+- `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, and `seccompProfile` reduce attack surface. They do not turn a container into an absolute security sandbox.
+- `readOnlyRootFilesystem: true` may require a controlled temporary volume for writable paths; PSS Restricted itself does not mandate this field for every workload.
+- `automountServiceAccountToken: false` avoids auto-mounting Kubernetes API tokens when the app does not call the API. For workloads needing the API or workload identity, design appropriate permissions, token lifetimes, and provisioning.
+- Requests/limits stabilize resources yet do not guarantee resilience without replicas, topology spread, and load testing.
+- The tag-pinned image here is solely for structural illustration; if a control mandates **immutable digests and provenance verification**, supply the exact digest and gather image-trust policy evidence.
 
-**Điều phải chứng minh:** deployment template trong Git không đủ. Controller có thể tạo replica từ revision khác; mutation webhook có thể thay đổi pod spec; runtime và node có thể có hành vi khác ý định. Cần thu cả template **và các pod thực tế**, đối chiếu revision và kết quả admission.
+**What must be proven:** a Deployment template in Git is not enough. Controllers may still manage replicas from another revision; mutating webhooks can alter PodSpecs; runtimes and nodes may behave differently than intended. Collect both templates **and actual running Pods**, comparing revisions and admission outcomes.
 
-## 8. RBAC và workload identity trong orchestration policy
+## 8. RBAC and Workload Identity in Orchestration Policy
 
-RBAC kiểm soát quyền Kubernetes API theo subject, role và binding. Những quyền như tạo pod, sửa role binding, đọc secret, cập nhật workload hoặc impersonate service account có thể kết hợp thành đường leo thang đặc quyền. Policy assurance nên đánh giá **quyền thực tế của danh tính**, cả role trực tiếp và khả năng gián tiếp.
+RBAC governs Kubernetes API permissions by subject, role, and binding. Rights such as creating Pods, editing role bindings, reading secrets, updating workloads, or impersonating service accounts can chain into privilege-escalation paths. Policy assurance should evaluate **effective permissions of an identity**, both direct roles and indirect capabilities.
 
-Ví dụ một Role chỉ đọc thông tin pod trong namespace cụ thể:
+Example of a Role granting Pod read-only access within a specific namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -263,17 +263,17 @@ roleRef:
   name: pod-status-reader
 ```
 
-Role này không cấp trực tiếp quyền đọc secret. Tuy vậy, để kết luận service account `diagnostics` **thực sự không thể đọc secret**, phải xét thêm RoleBinding và ClusterRoleBinding khác, quyền kế thừa, tài khoản đang sử dụng, khả năng impersonation và các đường truy cập ngoài Kubernetes API.
+This Role does not directly grant secret read access. Yet to conclude service account `diagnostics` **genuinely cannot read secrets**, inspect other RoleBindings and ClusterRoleBindings, inherited permissions, the actual running identity, impersonation capabilities, and access paths outside the Kubernetes API.
 
-Để thử quyền bằng `kubectl auth can-i` cho một subject khác, người chạy lệnh cần quyền **impersonate** tương ứng và phải kiểm tra trong đúng cluster/namespace. Kết quả API authorization không thay thế đánh giá quyền đọc dữ liệu thông qua application endpoint hoặc cloud IAM.
+To check another subject's permissions with `kubectl auth can-i`, the caller needs corresponding **impersonate** permissions and must verify against the exact cluster/namespace. API authorization results do not replace evaluating data access through application endpoints or cloud IAM.
 
-**Tách biệt policy:** workload identity trên cloud (ví dụ gắn role truy cập object storage cho service account) là một lớp khác với Kubernetes RBAC. Một service account có quyền `get pods` hạn chế vẫn có thể truy cập dịch vụ cloud rộng nếu role cloud được gán sai; cả hai lớp phải được kiểm chứng.
+**Separate policy layers:** cloud workload identity (e.g., binding an object-storage role to a service account) is distinct from Kubernetes RBAC. A service account limited to `get pods` can still hold broad cloud access if a cloud role is misbound; verify both layers.
 
-## 9. Network orchestration policy: phạm vi và kiểm thử thực tế
+## 9. Network Orchestration Policy: Scope and Real-World Testing
 
-Kubernetes `NetworkPolicy` thường biểu diễn nhóm pod áp dụng cùng các luồng ingress/egress được cho phép. Enforcement phụ thuộc plugin mạng/CNI và tính năng được hỗ trợ. Chỉ tạo object NetworkPolicy **không bảo đảm** gói tin bị chặn nếu data plane không thực thi chính sách tương ứng.
+Kubernetes `NetworkPolicy` describes target Pod groups and allowed ingress/egress flows. Enforcement depends on the CNI/network plugin and supported features. Creating a NetworkPolicy object **does not guarantee** packets are blocked if the data plane does not enforce it.
 
-Ví dụ default-deny ingress và egress trong namespace `payments`:
+Example default-deny ingress and egress in the `payments` namespace:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -288,133 +288,133 @@ spec:
     - Egress
 ```
 
-Policy trên chọn mọi pod trong namespace và không khai báo luồng allow. Nếu CNI thực thi đúng NetworkPolicy, đây là điểm khởi đầu cho thiết kế **deny-by-default**. Những policy allow khác có thể bổ sung luồng hợp lệ; chính sách cơ bản thường có tính **cộng gộp quyền cho phép**, nên không được nhìn một object rồi kết luận toàn bộ mạng đã bị khóa. Cần liệt kê tập NetworkPolicy hiệu lực, pod labels, namespace selectors, port/protocol và plugin mạng.
+This policy selects all Pods in the namespace with zero allow rules. If the CNI enforces NetworkPolicy properly, it provides a **deny-by-default** starting point. Additional allow policies can permit valid flows; because base policies are **additive on allow rules**, never judge from a single object that all network traffic is locked down. List the effective NetworkPolicy set, Pod labels, namespace selectors, ports/protocols, and CNI plugin.
 
-**Tác động vận hành:** default-deny egress có thể chặn DNS, telemetry, dịch vụ đăng nhập, cơ sở dữ liệu hoặc API cloud. Một rollout hợp lệ phải xác định các dependency cần thiết, thêm policy cho luồng hợp lệ, thử từ nguồn đại diện và có rollback. Không mặc định DNS sẽ tự hoạt động sau khi chặn toàn bộ egress.
+**Operational impact:** default-deny egress can block DNS, telemetry, login services, databases, or cloud APIs. A safe rollout identifies required dependencies, adds allow policies for legitimate flows, tests from representative sources, and prepares rollback. Never assume DNS still works after blocking all egress.
 
-Các câu hỏi assurance gồm:
+Assurance questions include:
 
-- CNI có hỗ trợ enforcement của policy đang khai báo không? Cơ chế cloud firewall, mesh hoặc CNI extension có thay đổi kết quả không?
-- Policy selector thực sự chọn bao nhiêu pod, namespace nào, nhãn đó có được kiểm soát không?
-- Luồng bị hạn chế ở lớp pod network nào? Có đường truy cập node/host network/ingress gateway cần đánh giá riêng không?
-- Đã thử negative path (nguồn không được phép bị chặn) **và** positive path (nguồn hợp lệ kết nối thành công) chưa?
-- NetworkPolicy đang đo là bản cũ, có bị cập nhật ngoài quy trình hoặc sau lần kiểm thử không?
+- Does the CNI enforce the declared policy? Do cloud firewalls, service meshes, or CNI extensions alter behavior?
+- How many Pods and which namespaces do selectors actually match, and are those labels protected?
+- At which Pod network layer are flows restricted? Are there node/host-network/ingress-gateway paths needing separate assessment?
+- Were both negative paths (unauthorized source blocked) **and** positive paths (valid source succeeds) tested?
+- Is the measured NetworkPolicy current, or modified out of band or after the last test?
 
-NetworkPolicy không thay thế mã hóa trong truyền tải, authorization ở cấp ứng dụng hoặc chính sách mạng ngoài cluster.
+NetworkPolicy does not replace encryption in transit, application-level authorization, or external network policies.
 
-## 10. Scheduling, tenancy và resource policy
+## 10. Scheduling, Tenancy, and Resource Policies
 
-Orchestrator quyết định pod chạy trên node nào, dịch vụ nào được ưu tiên và cách chúng tiêu thụ tài nguyên. Đối với hệ thống nhiều tenant hoặc dữ liệu nhạy cảm, đây cũng là vấn đề bảo mật.
+The orchestrator decides which nodes run which Pods, which services receive priority, and how resources are consumed. For multi-tenant or sensitive-data systems, these are security concerns as well.
 
-| Loại policy | Mục tiêu kiểm chứng | Bằng chứng thực tế |
+| Policy Type | Verification Goal | Actual Evidence |
 |---|---|---|
-| **Node placement** | Pod nhạy cảm chỉ chạy trên node pool được phê duyệt | Node affinity/selector, nhãn node, `spec.nodeName` của pod |
-| **Taints/tolerations** | Hạn chế các workload không phù hợp vào node chuyên dụng | Taints/tolerations và kết quả schedule thực tế |
-| **Topology spread** | Giảm rủi ro cùng một sự cố node/zone làm mất toàn bộ replica | Topology constraints, phân bố pod, bài thử failover |
-| **Pod priority/preemption** | Workload quan trọng được ưu tiên phù hợp; tránh lạm dụng priority | PriorityClass, PodSpec, event và impact test |
-| **ResourceQuota/LimitRange** | Một namespace không tiêu thụ tài nguyên vượt mức kiểm soát | Quota/limit object và usage/thực nghiệm tạo resource |
-| **Node admission/labels** | Chỉ admin hoặc controller được tin cậy điều chỉnh nhãn dùng cho bảo mật | RBAC/NodeRestriction hoặc cơ chế tương ứng, audit API |
-| **Namespace isolation** | Mỗi tenant có policy network/RBAC/quota và secret handling phù hợp | Inventory namespace, effective policy, kiểm thử hai chiều |
+| **Node placement** | Sensitive Pods run only on approved node pools | Node affinity/selectors, node labels, Pod `spec.nodeName` |
+| **Taints/tolerations** | Keep unsuitable workloads off dedicated nodes | Taints/tolerations and actual scheduling results |
+| **Topology spread** | Reduce risk of single node/zone failure taking down all replicas | Topology constraints, Pod distribution, failover drills |
+| **Pod priority/preemption** | Prioritize critical workloads appropriately; prevent priority abuse | `PriorityClass`, PodSpec, events, and impact tests |
+| **ResourceQuota/LimitRange** | Prevent one namespace from exhausting shared resources | Quota/limit objects and usage/creation tests |
+| **Node admission/labels** | Only trusted admins/controllers edit security-relevant node labels | RBAC/`NodeRestriction` or equivalent, API audit |
+| **Namespace isolation** | Each tenant has proper network/RBAC/quota and secret policies | Namespace inventory, effective policies, bidirectional tests |
 
-**Taint không tự bảo đảm cách ly bảo mật**: taint/toleration tác động tới lựa chọn lịch chạy, còn các workload có quyền tạo pod hoặc thêm toleration vẫn cần được hạn chế bởi admission/RBAC. Nếu dùng node label để bắt buộc đặt workload lên host được tin cậy, phải kiểm soát ai có quyền chỉnh nhãn; một node hoặc danh tính không tin cậy không được tự gán nhãn “secure”.
+**Taints do not guarantee security isolation**: taints/tolerations influence scheduling, while workloads able to create Pods or add tolerations must still be constrained via admission/RBAC. If node labels force workloads onto trusted hosts, restrict who can edit labels; untrusted nodes or identities must not self-label as “secure.”
 
-Đối với policy về số replica và rollout, hãy xác minh cấu hình `Deployment`, `PodDisruptionBudget`, topology, health probes và kết quả thử nghiệm. Một cấu hình `replicas: 3` không tự chứng minh ba replica đang chạy trên ba failure domains độc lập.
+For replica and rollout policies, inspect `Deployment`, `PodDisruptionBudget`, topology, health probes, and test results. `replicas: 3` does not prove three replicas reside in three independent failure domains.
 
-## 11. Policy-as-code và quy trình thay đổi có kiểm soát
+## 11. Policy-as-Code and Controlled Change Management
 
-Policy có thể được viết thành rule, manifest, template hoặc điều kiện kiểm tra trong CI, nhưng phải vận hành như **một artifact bảo mật có vòng đời**:
+Policies can be authored as rules, manifests, templates, or CI checks, yet must be operated as **security artifacts with a lifecycle**:
 
-1. **Yêu cầu và owner:** mỗi control có phạm vi, mức rủi ro, tiêu chí đo và người chịu trách nhiệm phê duyệt.
-2. **Version control:** lưu policy, phiên bản engine, tập test cases và tài liệu mapping trong nguồn quản lý được kiểm soát.
-3. **Pre-merge verification:** kiểm tra syntax/schema, unit tests cho cả trường hợp hợp lệ và vi phạm, mô phỏng tác động lên workload hiện có.
-4. **Staged rollout:** dùng audit/warn để quan sát khi cần, sau đó chuyển enforce theo kế hoạch; không để policy quan trọng mãi ở chế độ chỉ cảnh báo mà vẫn ghi đạt.
-5. **Approval + rollback:** áp dụng theo cluster/env, có change ID, lịch, owner, phương án rollback và cảnh báo khi admission bất thường.
-6. **Runtime reconciliation:** đối chiếu Git desired state với object thực tế, phát hiện drift/override và đánh giá ngoài quy trình.
-7. **Retest:** xác minh cả workload hợp lệ vẫn được triển khai và workload không phù hợp bị từ chối theo phạm vi đã định.
+1. **Requirements and owners:** each control has scope, risk tier, measurement criteria, and an approving owner.
+2. **Version control:** store policies, engine versions, test suites, and mapping docs in controlled repositories.
+3. **Pre-merge verification:** validate syntax/schemas, run unit tests for both compliant and violating cases, and simulate impact on existing workloads.
+4. **Staged rollout:** use `audit`/`warn` for observation when needed, then move to `enforce` on schedule; do not leave critical policies permanently in warn-only mode while marking them compliant.
+5. **Approval + rollback:** roll out per cluster/env with change ID, schedule, owner, rollback plan, and alerts on abnormal admission denials.
+6. **Runtime reconciliation:** compare Git desired state against live objects, detect drift/overrides, and review out-of-band edits.
+7. **Retest:** verify both that compliant workloads deploy and non-compliant ones are denied across scope.
 
-Với GitOps, một commit merge thành công chỉ chứng minh cấu hình mong muốn đã được duyệt; cần xem trạng thái đồng bộ của controller, phiên bản revision đang được áp dụng, policy engine và kết quả hành vi. Một cluster có thể tạm thời out-of-sync hoặc bị thay đổi ngoài Git.
+With GitOps, a merged commit proves only that desired state was approved; verify controller sync status, applied revision, policy engine state, and runtime behavior. A cluster can temporarily drift out of sync or be edited outside Git.
 
-### Ví dụ ma trận kiểm thử policy
+### Example Policy Test Matrix
 
-| Case | Manifest/yêu cầu mẫu | Kỳ vọng khi control áp dụng | Điều phải ghi nhận |
+| Case | Sample Manifest / Request | Expected When Control Active | What Must Be Recorded |
 |---|---|---|---|
-| T01 — Positive | Pod không root, không privileged, security context phù hợp | `ALLOW` | API status, UID/timestamp, policy revision |
-| T02 — Privileged | Pod yêu cầu `privileged: true` | `DENY` | Lý do deny, danh tính/namespace, rule ID |
-| T03 — Escalation | Pod yêu cầu `allowPrivilegeEscalation: true` | `DENY` nếu policy cấm | Admission response và điều kiện test |
-| T04 — Wrong namespace | Pod vi phạm trong namespace production khác | `DENY` theo phạm vi control | Chứng minh selector không bỏ sót namespace |
-| T05 — Exemption | Workload hệ thống có ngoại lệ hợp lệ | Theo quyết định được phê duyệt | Exception ID, người duyệt, thời hạn, scope |
-| T06 — Engine outage | Admission backend không sẵn có | Theo `failurePolicy` và rủi ro đã duyệt | Event, alert và ảnh hưởng availability |
-| T07 — Existing workload | Pod cũ không tuân thủ tồn tại trước policy | Được phát hiện bởi runtime scan | Inventory + finding, không chỉ admission |
+| T01 — Positive | Non-root, non-privileged Pod with compliant security context | `ALLOW` | API status, UID/timestamp, policy revision |
+| T02 — Privileged | Pod requesting `privileged: true` | `DENY` | Denial reason, identity/namespace, rule ID |
+| T03 — Escalation | Pod requesting `allowPrivilegeEscalation: true` | `DENY` if disallowed by policy | Admission response and test conditions |
+| T04 — Wrong namespace | Violating Pod in another production namespace | `DENY` per control scope | Proves selectors do not skip namespaces |
+| T05 — Exemption | System workload with valid exception | Per approved decision | Exception ID, approver, expiry, scope |
+| T06 — Engine outage | Admission backend unavailable | Per `failurePolicy` and approved risk | Events, alerts, and availability impact |
+| T07 — Existing workload | Old non-compliant Pod predating policy | Detected by runtime scan | Inventory + finding, not admission alone |
 
-Những phép thử có khả năng gây gián đoạn chỉ được thực hiện trên môi trường thử hoặc trong cửa sổ đã phê duyệt. Đối với test deny, có thể dùng server-side dry-run nếu API/webhook hỗ trợ, nhưng cần xác minh kết quả từ đường admission tương ứng; không tự coi lệnh dry-run nào cũng đầy đủ hoặc không có tác động ở mọi hệ thống.
+Potentially disruptive tests must run only in test environments or approved windows. For deny tests, server-side dry-run may help if supported by the API/webhook, yet confirm results come from the relevant admission path; never assume every dry-run is complete or side-effect-free across all systems.
 
-## 12. Thu thập bằng chứng trên Kubernetes
+## 12. Collecting Evidence on Kubernetes
 
-Các lệnh sau là **ví dụ quan sát** bằng `kubectl` trên cluster được ủy quyền. Chúng không tự thay đổi object. Cần xác định rõ `current-context`, cluster UID, namespace, thời điểm UTC, user/role thu thập và phiên bản công cụ để tránh trộn bằng chứng từ các môi trường khác nhau.
+The following commands are **read-only observation examples** using `kubectl` on an authorized cluster. They do not mutate objects. Record `current-context`, cluster UID, namespace, UTC timestamp, collector identity/role, and tool versions to avoid mixing evidence across environments.
 
 ```bash
-# Xác định context và endpoint cluster của phiên làm việc
+# Confirm the session's cluster context and endpoint
 kubectl config current-context
 kubectl cluster-info
 
-# Namespace labels liên quan Pod Security Admission
+# Namespace labels related to Pod Security Admission
 kubectl get namespace payments -o yaml
 
-# Role/RoleBinding trong namespace; kiểm tra thêm ClusterRoleBinding
+# Namespace Roles/RoleBindings; also inspect ClusterRoleBindings
 kubectl get role,rolebinding -n payments -o yaml
 kubectl get clusterrolebinding -o yaml
 
-# Các policy mạng khai báo trong namespace
+# Declared network policies in the namespace
 kubectl get networkpolicy -n payments -o yaml
 
-# Quota và default resources
+# Quotas and default resource limits
 kubectl get resourcequota,limitrange -n payments -o yaml
 
-# Pod runtime inventory ở namespace đích
+# Runtime Pod inventory in the target namespace
 kubectl get pods -n payments -o wide
 
-# Admission webhook configurations, nếu cluster sử dụng
+# Admission webhook configurations, if used by the cluster
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o yaml
 ```
 
-Khi kiểm tra quyền một service account, ví dụ:
+Example checking permissions for a service account:
 
 ```bash
-# Chỉ hoạt động nếu người kiểm tra có quyền impersonate phù hợp.
+# Works only if the inspector has appropriate impersonation rights.
 kubectl auth can-i get secrets \
   --as=system:serviceaccount:payments:diagnostics -n payments
 ```
 
-Kết quả `no` ở đây là một mảnh bằng chứng: danh tính thử không được quyền đọc secret theo đường request đang kiểm tra; nó chưa chứng minh danh tính đó không có quyền bằng cơ chế khác, không thể assume role, không được cấp quyền từ binding khác ở thời điểm khác hoặc không truy cập secret qua ứng dụng.
+A `no` result here is one piece of evidence: the tested identity lacks secret-read rights along the checked API request path; it does not prove the identity cannot obtain rights via another mechanism, assume a role, receive another binding later, or access secrets via the application.
 
-**Chú ý khi thu evidence:** bản export `-o yaml` có thể chứa cấu hình nhạy cảm, nhãn nội bộ, đường dẫn, environment variable và dữ liệu secret khi truy vấn loại resource không phù hợp. Chỉ thu những object/trường cần cho control, lưu ở kho hạn chế truy cập và tránh sao chép vào log công khai. Không đưa token, private key hoặc plaintext secret vào bộ bằng chứng.
+**Caution when collecting evidence:** `-o yaml` exports can contain sensitive settings, internal labels, paths, environment variables, and secret data if querying sensitive resource types. Collect only fields required for the control, store in access-restricted repositories, and avoid pasting into public logs. Never place tokens, private keys, or plaintext secrets inside evidence bundles.
 
-### Không chỉ đọc trạng thái khai báo
+### Do Not Read Only Declared State
 
-- Namespace labels chỉ hỗ trợ đánh giá PSA configuration; còn phải kiểm tra hành vi reject/allow và các exemptions.
-- NetworkPolicy manifest chỉ là khai báo; cần xác nhận CNI thực thi và kiểm thử kết nối.
-- RoleBinding hiện có cho thấy binding được lưu; kiểm tra hiệu lực phải tính các binding khác và danh tính thực sự.
-- Pod securityContext trong template có thể khác pod thực tế hoặc bị mutation; kiểm tra pod runtime và rollout revision.
-- Admission webhook có thể tồn tại nhưng backend unavailable, selector không chọn target hoặc đang chế độ chỉ audit.
+- Namespace labels support assessing PSA configuration; you still must verify allow/reject behavior and exemptions.
+- A NetworkPolicy manifest is only declared intent; confirm CNI enforcement and test connectivity.
+- Existing RoleBindings show stored bindings; effective checks must factor in other bindings and real identities.
+- Pod `securityContext` in templates may differ from running Pods or be mutated; inspect runtime Pods and rollout revisions.
+- Admission webhooks may exist while backends are down, selectors miss targets, or mode is audit-only.
 
-Nếu một lệnh trả lỗi permission denied/timeout/unsupported API, phải ghi `INCONCLUSIVE` và tiếp tục xác định cách thu phù hợp; không suy ra control đã đạt.
+If a command fails with permission denied, timeout, or unsupported API, record `INCONCLUSIVE` and determine a proper collection path; never infer the control passes.
 
-## 13. Thiết kế evidence package cho orchestration assurance
+## 13. Designing an Evidence Package for Orchestration Assurance
 
-Bằng chứng phải cho phép người khác dựng lại *vì sao* một policy được coi là hiệu lực trong một cluster, đối với một workload và một thời điểm.
+Evidence must allow another reviewer to reconstruct *why* a policy was deemed effective in a given cluster, for a given workload, at a given time.
 
-| Nhóm dữ liệu | Trường gợi ý | Ý nghĩa |
+| Data Group | Suggested Fields | Meaning |
 |---|---|---|
-| **Định danh** | `cluster_id`, provider, region, namespace, workload name/UID | Ngăn trộn dữ liệu giữa cluster hoặc lần tạo lại object |
-| **Tiêu chí** | `control_id`, `baseline_version`, policy engine/revision, scope selector | Biết chuẩn và đối tượng áp dụng |
-| **Người thu** | `collector_id`, `kubectl_version`, identity, permissions | Truy vết phương pháp và quyền |
-| **Thời điểm** | `collected_at_utc`, resourceVersion/generation khi có, event timestamp | Đánh giá tính mới và thứ tự thay đổi |
-| **Quan sát** | declared config, effective scope, runtime object, decision test | Phân biệt các lớp bằng chứng |
-| **Kết luận** | `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`, lý do, giới hạn | Tái tạo logic đánh giá |
-| **Lưu trữ** | raw reference, checksum, retention, quyền truy cập | Bảo toàn tính toàn vẹn và bảo mật |
-| **Theo dõi** | finding/exception ID, owner, remediation, retest reference | Chứng minh đã xử lý sai lệch |
+| **Identity** | `cluster_id`, provider, region, namespace, workload name/UID | Prevents mixing data across clusters or object recreations |
+| **Criteria** | `control_id`, `baseline_version`, policy engine/revision, scope selector | Identifies standard and applicability target |
+| **Collector** | `collector_id`, `kubectl_version`, identity, permissions | Traces collection method and access rights |
+| **Timing** | `collected_at_utc`, `resourceVersion`/generation if present, event timestamps | Evaluates freshness and change ordering |
+| **Observations** | declared config, effective scope, runtime object, test decisions | Separates layers of evidence |
+| **Conclusion** | `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`, rationale, limitations | Reproduces evaluation logic |
+| **Storage** | raw references, checksums, retention, access control | Preserves integrity and confidentiality |
+| **Tracking** | finding/exception ID, owner, remediation, retest reference | Proves deviations were addressed |
 
-Ví dụ một bản ghi **mô phỏng** cho control admission:
+Example **simulated** record for an admission control:
 
 ```yaml
 assessment_id: orch-20261128-007
@@ -447,114 +447,114 @@ tracking:
   owner: platform-operations
 ```
 
-Ở đây, phép thử deny cho `privileged` có thể thành công vì Baseline cũng chặn privileged container, nhưng **không chứng minh Restricted đã được enforce**. Kết luận `FAIL` được rút ra từ chính tiêu chí cần đo. Đây là ví dụ quan trọng về tránh diễn giải một phép kiểm tra đơn lẻ vượt quá phạm vi chứng minh của nó.
+Here, a deny test for a `privileged` Pod may succeed because Baseline also blocks privileged containers, yet **that does not prove Restricted is enforced**. `FAIL` follows directly from the criterion under test. This illustrates avoiding over-extrapolating from a single test.
 
-## 14. Quy tắc kết luận, độ phủ và độ mới bằng chứng
+## 14. Conclusion Rules, Coverage, and Evidence Freshness
 
-Các trạng thái đánh giá nên được định nghĩa nhất quán:
+Assessment statuses should be defined consistently:
 
-| Trạng thái | Dùng khi | Cách xử lý |
+| Status | When Used | Handling |
 |---|---|---|
-| `PASS` | Control áp dụng, dữ liệu tin cậy và đủ mới, trạng thái/behavior đạt đúng tiêu chí | Lưu raw evidence, tiếp tục giám sát |
-| `FAIL` | Control áp dụng, kiểm tra thành công nhưng có lệch so với tiêu chí | Tạo finding, ưu tiên, owner, deadline và retest |
-| `INCONCLUSIVE` | Không có quyền, scanner lỗi, thiếu resource, hết hạn evidence hoặc không đánh giá được enforcement | Ghi nguyên nhân, bổ sung phép đo; không mặc định PASS |
-| `NOT_APPLICABLE` | Workload/namespace nằm ngoài scope theo điều kiện được duyệt | Lưu lý do và phiên bản điều kiện |
-| **Exception accepted** | Có ngoại lệ/risk acceptance với phạm vi, owner, thời hạn và bù trừ | Giữ trạng thái kiểm tra thực tế, theo dõi exception riêng |
+| `PASS` | Control applies, data is reliable and fresh, state/behavior meets criteria | Retain raw evidence, continue monitoring |
+| `FAIL` | Control applies, check ran and revealed deviation from criteria | Create finding, prioritize, assign owner, deadline, and retest |
+| `INCONCLUSIVE` | Missing permissions, scanner error, missing resource, stale evidence, or unverifiable enforcement | Document cause, restore measurement; never default to PASS |
+| `NOT_APPLICABLE` | Workload/namespace out of scope per approved rules | Record rationale and rule version |
+| **Exception accepted** | Approved exception/risk acceptance with scope, owner, expiry, and compensating controls | Keep actual technical check status; track exception separately |
 
-Đo **độ phủ** và **tỷ lệ tuân thủ** trên mẫu số rõ ràng. Ví dụ nền tảng có 80 namespace production phải kiểm tra ORCH-01; thu được kết quả hợp lệ ở 60 namespace, trong đó 54 đạt. Khi đó:
+Measure **coverage** and **compliance rate** against explicit denominators. Suppose a platform has 80 production namespaces requiring `ORCH-01`; valid results are collected for 60 namespaces, of which 54 pass. Then:
 
-- Độ phủ kết luận hợp lệ: **60/80 = 75%**.
-- Tỷ lệ đạt trong tập kiểm tra hợp lệ: **54/60 = 90%**.
-- 20 namespace thiếu bằng chứng vẫn là khoảng trống; không được báo “90% production đã đạt” mà không nêu phạm vi.
+- Valid assessment coverage: **60/80 = 75%**.
+- Pass rate within valid assessed set: **54/60 = 90%**.
+- The 20 unassessed namespaces remain a gap; never report “90% of production passes” without stating scope.
 
-Với control có nhiều workload trên mỗi namespace, cần nêu đơn vị là namespace, workload hay cặp control/workload. Một namespace có nhãn PSA đúng chưa đủ để tuyên bố mọi pod trong đó tuân thủ, đặc biệt khi có workload cũ hoặc bypass/exemption.
+For controls spanning multiple workloads per namespace, state whether the unit is namespace, workload, or control/workload pair. Compliant namespace PSA labels do not guarantee every Pod inside complies, especially with legacy workloads or bypasses/exemptions.
 
-## 15. Phát hiện drift và quản lý ngoại lệ
+## 15. Drift Detection and Exception Management
 
-Orchestration drift phát sinh khi trạng thái thực tế khác baseline đã duyệt: namespace bị đổi nhãn từ `restricted` thành `baseline`; webhook selector loại production; policy engine bị tắt; workload đẩy lên bằng tag không bất biến; ai đó thêm ClusterRoleBinding hoặc cập nhật NetworkPolicy ngoài Git.
+Orchestration drift arises when live state diverges from the approved baseline: a namespace label shifts from `restricted` to `baseline`; a webhook selector excludes production; a policy engine stops; a workload deploys by mutable tag; or someone adds a ClusterRoleBinding or edits a NetworkPolicy outside Git.
 
-Để điều tra, cần lưu:
+To investigate, record:
 
-1. **Expected:** policy/revision được duyệt, scope, người phê duyệt và thời điểm hiệu lực.
-2. **Observed:** trạng thái thực tế, API resource UID/resourceVersion, timestamp và raw output.
-3. **Change trace:** commit, deployment/reconciliation, Kubernetes audit event và chủ thể thay đổi (nếu có).
-4. **Impact:** workload/tenant đang chịu tác động, loại policy bị yếu đi và nguy cơ thực tế.
-5. **Decision:** rollback, sửa nguồn cấu hình, ngoại lệ có phê duyệt hay điều tra tiếp.
-6. **Retest:** kết quả mới và đường dẫn evidence để xác nhận khắc phục.
+1. **Expected:** approved policy/revision, scope, approver, and effective time.
+2. **Observed:** actual state, API resource UID/`resourceVersion`, timestamp, and raw output.
+3. **Change trace:** commit, deployment/reconciliation, Kubernetes audit event, and acting principal if known.
+4. **Impact:** affected workloads/tenants, weakened policies, and real risk.
+5. **Decision:** roll back, fix source config, approve exception, or investigate further.
+6. **Retest:** fresh result and evidence links confirming remediation.
 
-Ngoại lệ phải có **ID, owner, justification, rủi ro còn lại, phạm vi hẹp nhất, biện pháp bù trừ, người duyệt và ngày hết hạn**. Tránh dùng `namespaceSelector` loại trừ toàn bộ team chỉ để một service đặc biệt chạy; nếu có thể hãy tách scope và kiểm soát riêng. Hệ thống phải cảnh báo khi ngoại lệ hết hạn hoặc bị mở rộng.
+Exceptions must include **ID, owner, justification, residual risk, narrowest scope, compensating controls, approver, and expiration date**. Avoid using `namespaceSelector` to exempt an entire team just for one special service; isolate scope and apply targeted controls instead. Alert when exceptions expire or expand.
 
-**Auto-remediation** có rủi ro: siết admission, RBAC hoặc NetworkPolicy quá nhanh có thể làm đứt pipeline, khiến controller không tạo được pod, cắt DNS hoặc phá luồng hồi phục hệ thống. Cần có môi trường test, canary, phương án truy cập khẩn cấp, rollback và giám sát tác động sau thay đổi.
+**Auto-remediation** carries risks: tightening admission, RBAC, or NetworkPolicies too aggressively can break pipelines, block controllers from creating Pods, sever DNS, or disrupt recovery paths. Require test environments, canaries, emergency access, rollback plans, and post-change monitoring.
 
-## 16. Tình huống thực hành: policy tồn tại nhưng không enforce đúng
+## 16. Practical Scenario: Policy Exists Yet Fails to Enforce Properly
 
-**Bối cảnh:** nhóm vận hành tuyên bố toàn bộ namespace ứng dụng production đáp ứng Pod Security Restricted. Repository có manifest policy chặt chẽ; dashboard cho biết policy engine được cài đặt. Sau một đợt triển khai, phát hiện pod trong namespace `payments` chạy với cấu hình được Baseline cho phép nhưng Restricted từ chối.
+**Context:** Operations asserts all production application namespaces comply with Pod Security Restricted. The repository holds strict policy manifests; the dashboard shows the policy engine installed. After a deployment, a Pod in `payments` is found running with settings permitted by Baseline yet rejected by Restricted.
 
-**Các nguồn bằng chứng:**
+**Evidence sources:**
 
-| Nguồn | Quan sát | Kết luận đúng |
+| Source | Observation | Accurate Conclusion |
 |---|---|---|
-| Repository | File namespace dự kiến `enforce: restricted` | Chỉ thể hiện desired state |
-| Cluster hiện tại | Namespace `payments` có `enforce: baseline`, `audit/warn: restricted` | Enforcement hiện tại thấp hơn yêu cầu |
-| Kết quả dry-run một pod privileged | Request bị deny | Chứng minh phần kiểm soát chống privileged; chưa chứng minh Restricted |
-| Pod đang chạy | Có cấu hình vi phạm Restricted | Runtime không đáp ứng baseline |
-| Audit log | Có event đổi nhãn namespace sau lần đồng bộ GitOps | Dấu vết thay đổi cần điều tra, chưa đủ kết luận nguyên nhân |
+| Repository | Namespace file intends `enforce: restricted` | Represents desired state only |
+| Live cluster | Namespace `payments` has `enforce: baseline`, `audit/warn: restricted` | Current enforcement falls below requirement |
+| Dry-run of a privileged Pod | Request denied | Proves anti-privileged check; does not prove Restricted |
+| Running Pod | Contains Restricted-violating configuration | Runtime does not meet baseline |
+| Audit log | Event changing namespace label after GitOps sync | Change trail needing investigation; not yet root cause |
 
-**Đánh giá:** ORCH-01 `FAIL` do mức enforcement hiện hành chỉ là Baseline. Nếu engine riêng chỉ audit với toàn bộ pod thì cũng không thỏa tiêu chí chặn. Báo cáo “policy installed” hoặc “deny privileged pod” đã suy diễn quá mức.
+**Assessment:** `ORCH-01` is `FAIL` because current enforcement is only Baseline. If a separate policy engine is running in audit-only mode across Pods, it likewise fails blocking criteria. Reports claiming “policy installed” or “privileged Pod denied” over-extrapolated.
 
-**Khắc phục có kiểm soát:** tạo finding gắn cluster/namespace/control, xác định ai thay label, trạng thái GitOps sync và các workload không tương thích. Sửa nguồn cấu hình được quản lý, điều chỉnh các pod vi phạm theo kế hoạch, kiểm tra compatibility trên cluster test, nâng lên `enforce: restricted` trong cửa sổ được duyệt và lưu khả năng rollback.
+**Controlled remediation:** open a finding linked to cluster/namespace/control; identify who changed the label, GitOps sync status, and incompatible workloads. Fix the managed config source, adapt violating Pods per plan, test compatibility in a test cluster, raise to `enforce: restricted` during an approved window, and keep a rollback plan.
 
-**Xác minh:** đọc lại namespace labels và các exemption; kiểm thử một mẫu pod vi phạm Restricted bị từ chối, đồng thời workload hợp lệ tạo/cập nhật được; kiểm tra pod đang chạy và policy decision log; lưu tất cả với timestamp, policy revision, test ID và liên kết ticket. Chỉ đóng finding khi phạm vi yêu cầu đạt và không gây gián đoạn ngoài dự kiến.
+**Verification:** read back namespace labels and exemptions; verify a Restricted-violating sample Pod is rejected while compliant workloads create/update cleanly; inspect running Pods and policy decision logs; save everything with timestamp, policy revision, test ID, and ticket links. Close the finding only when required scope passes without unintended disruption.
 
-Kết quả kiểm tra sau khắc phục chỉ phản ánh các cluster/namespace và thời điểm đã đo. Cần tiếp tục phát hiện drift do controller, người vận hành hoặc pipeline làm thay đổi trạng thái lần sau.
+Post-remediation test results reflect only the clusters/namespaces and timestamp measured. Continue watching for future drift from controllers, operators, or pipelines.
 
-## 17. Những lỗi đánh giá thường gặp
+## 17. Common Assessment Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi policy object có tồn tại là đã enforce | Bỏ qua `warn`/`audit`, selector và webhook outage | Kiểm tra effective scope/mode và phép thử deny |
-| Dùng một negative test để suy ra toàn profile | Bỏ sót rule khác hoặc exemption | Thiết kế ma trận test cho control cụ thể |
-| Chỉ đánh giá manifest từ Git | Bỏ qua drift, mutation và rollout cũ | Đối chiếu API thực tế, pod runtime và Git revision |
-| Chỉ xem RBAC role của một namespace | Bỏ qua ClusterRoleBinding và quyền impersonation | Đánh giá quyền hiệu lực theo danh tính, scope, đường gián tiếp |
-| Coi NetworkPolicy tồn tại là mạng đã cách ly | CNI có thể không enforce, policy allow khác cộng gộp | Kiểm tra data plane và thử positive/negative connection |
-| Cho rằng taints/tolerations là bảo mật tuyệt đối | Workload vẫn có thể được schedule nếu được cấp toleration | Kết hợp RBAC/admission và bảo vệ node labels |
-| Không lưu lỗi scanner hoặc tuổi evidence | Tỉ lệ tuân thủ bị thổi phồng | Dùng `INCONCLUSIVE`, công bố coverage và stale evidence |
-| Mở ngoại lệ vô hạn hoặc không owner | Đường bypass trở thành mặc định | Giới hạn scope và expiry, ghi phê duyệt, review định kỳ |
-| Siết policy đồng loạt mà không thử | Có thể làm ngừng deploy và DR | Audit giai đoạn đầu khi cần, canary, rollback |
-| Lưu YAML chứa secret vào ticket công khai | Lộ dữ liệu nhạy cảm từ chính hoạt động assurance | Thu trường tối thiểu và lưu evidence có kiểm soát |
+| Treating policy object existence as enforcement | Misses `warn`/`audit`, selectors, and webhook outages | Inspect effective scope/mode and run deny tests |
+| Extrapolating an entire profile from one negative test | Misses other rules or exemptions | Design control-specific test matrices |
+| Evaluating only manifests in Git | Misses drift, mutations, and legacy rollouts | Reconcile live API, Pod runtime, and Git revision |
+| Checking RBAC Roles in only one namespace | Misses ClusterRoleBindings and impersonation rights | Evaluate effective permissions by identity, scope, and indirect paths |
+| Treating NetworkPolicy existence as isolated network | CNI may not enforce; additive allow policies may exist | Inspect data plane and run positive/negative connectivity tests |
+| Assuming taints/tolerations are absolute security | Workloads with tolerations can still be scheduled | Combine RBAC/admission and protect node labels |
+| Omitting scanner errors or evidence age | Inflates apparent compliance rates | Use `INCONCLUSIVE`; disclose coverage and stale evidence |
+| Permanent or ownerless exceptions | Bypass paths become the default | Bound scope and expiry; record approvals and periodic reviews |
+| Tightening policies everywhere without testing | Can halt deployments and DR | Stage with audit when needed, canary, and keep rollback |
+| Pasting YAML containing secrets into public tickets | Exposes sensitive data via assurance work itself | Collect minimal fields and store evidence securely |
 
-## 18. Bài tập thiết kế một bộ policy assurance
+## 18. Exercise: Designing a Policy Assurance Suite
 
-Giả sử tổ chức có hai cluster Kubernetes: `staging` và `production`. Production gồm namespace `payments`, `orders` và `analytics`. Baseline yêu cầu:
+Suppose an organization runs two Kubernetes clusters: `staging` and `production`. Production includes namespaces `payments`, `orders`, and `analytics`. The baseline requires:
 
-- Workload ứng dụng phải tuân thủ **Pod Security Restricted** ở chế độ enforce.
-- ServiceAccount ứng dụng không được đọc Kubernetes Secrets ngoài nhu cầu đã phê duyệt.
-- Ingress và egress bị hạn chế theo luồng mạng được duyệt, có kiểm thử deny/allow.
-- Image chỉ được triển khai từ registry có kiểm soát với digest và bằng chứng nguồn gốc được phê duyệt.
-- Policy engine, các thay đổi role/network/namespace và denial events được ghi nhận.
+- Application workloads enforce **Pod Security Restricted**.
+- Application ServiceAccounts cannot read Kubernetes Secrets beyond approved needs.
+- Ingress and egress are restricted to approved flows with allow/deny testing.
+- Images deploy only from controlled registries with approved digests and provenance evidence.
+- Policy engines, role/network/namespace changes, and denial events are audited.
 
-Ở đợt kiểm tra gần nhất, `payments` có nhãn `enforce: baseline`; `orders` áp dụng Restricted nhưng thiếu bằng chứng kiểm tra CNI; `analytics` chưa được quét do collector thiếu quyền.
+In the latest check, `payments` has `enforce: baseline`; `orders` enforces Restricted yet lacks CNI test evidence; `analytics` went unscanned because the collector lacked permissions.
 
-**Yêu cầu học viên:**
+**Learner tasks:**
 
-1. Xác định phạm vi cluster/namespace/workload và gán các control ID, owner, baseline version tương ứng.
-2. Chỉ rõ bằng chứng **declared**, **effective** và **behavioral** cần lấy cho năm nhóm yêu cầu.
-3. Viết ma trận positive/negative test cho PSA, RBAC và network; tách phép thử an toàn tại staging và quan sát ở production.
-4. Phân loại `payments` là `FAIL` đối với điều kiện Restricted enforce; `orders` cần kết luận từng control riêng và đánh dấu thiếu kiểm chứng network là `INCONCLUSIVE` nếu tiêu chí yêu cầu hành vi; `analytics` là `INCONCLUSIVE` cho các control chưa đo được.
-5. Đề xuất cách khắc phục cho từng namespace, kế hoạch theo dõi drift và bộ evidence cần để đóng finding.
-6. Thiết kế báo cáo thể hiện tổng scope, phần đo được, phần không đo được, ngoại lệ và tuổi evidence.
+1. Define cluster/namespace/workload scope and assign control IDs, owners, and baseline version.
+2. Specify **declared**, **effective**, and **behavioral** evidence needed for the five requirement groups.
+3. Write a positive/negative test matrix for PSA, RBAC, and networking, separating safe staging tests from production observations.
+4. Classify `payments` as `FAIL` for Restricted enforcement; evaluate `orders` per control and mark unverified network enforcement as `INCONCLUSIVE` if behavioral proof is required; mark `analytics` as `INCONCLUSIVE` for unmeasured controls.
+5. Propose remediation for each namespace, a drift-monitoring plan, and closure evidence.
+6. Design a report showing total scope, measured share, unmeasured share, exceptions, and evidence age.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `audit: restricted` không tương đương `enforce: restricted`?
-- Admission deny một pod `privileged` có đủ chứng minh toàn bộ PSS Restricted được áp dụng không?
-- RBAC và workload identity trên cloud kiểm soát các loại quyền nào khác nhau?
-- Khi object NetworkPolicy tồn tại nhưng không có thử nghiệm kết nối, còn thiếu bằng chứng nào?
-- Tại sao phải kiểm tra pod runtime sau khi cập nhật policy?
-- Chỉ số “96% PASS” cần đi kèm những thông tin nào để kết luận không bị hiểu sai?
+- Why is `audit: restricted` not equivalent to `enforce: restricted`?
+- Does denying a `privileged` Pod prove all of PSS Restricted is enforced?
+- What different permission scopes do Kubernetes RBAC and cloud workload identity govern?
+- When a NetworkPolicy object exists without connectivity tests, what evidence is missing?
+- Why must Pod runtime state be checked after updating a policy?
+- What context must accompany a “96% PASS” metric to prevent misinterpretation?
 
-## 19. Tiêu chí hoàn thành Orchestration policy assurance
+## 19. Completion Criteria for Orchestration Policy Assurance
 
-Một lượt đánh giá đáng tin cậy phải trả lời được: **policy nào**, đang áp dụng cho **cluster, namespace, workload và identity nào**, theo **baseline phiên bản nào**, kiểm tra bằng **phương pháp và kết quả gì**, ghi nhận ở **thời điểm nào**, và có đường bypass/ngoại lệ nào ảnh hưởng kết luận. Bằng chứng phải bao gồm phạm vi kiểm tra, raw data, decision logs, kết quả runtime/network khi cần, người sở hữu finding và kết quả retest sau khắc phục.
+A trustworthy assessment must answer: **which policy**, applying to **which clusters, namespaces, workloads, and identities**, against **which baseline version**, checked by **which methods and outcomes**, recorded at **what timestamp**, and whether any **bypasses or exceptions** affect the conclusion. Evidence must include checked scope, raw data, decision logs, runtime/network results where needed, finding owners, and post-remediation retest outcomes.
 
-Khi policy chỉ ở chế độ cảnh báo, khi công cụ quét không đủ quyền hoặc khi data plane chưa được kiểm tra, báo cáo phải thể hiện đúng **giới hạn của chứng cứ**. Assurance liên tục đòi hỏi đo lại sau thay đổi, nhận diện drift, quản lý ngoại lệ có thời hạn và xử lý finding đến khi có bằng chứng mới chứng minh control đạt. Đây là cách orchestration policy đóng góp trực tiếp vào mục tiêu security assurance trong phát triển và vận hành nền tảng.
+When policies are warn-only, scanners lack permissions, or the data plane has not been tested, the report must explicitly state **evidence limitations**. Continuous assurance requires re-measuring after changes, detecting drift, governing time-bounded exceptions, and tracking findings until fresh evidence proves the control passes. This is how orchestration policy contributes directly to security assurance in platform development and operations.

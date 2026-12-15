@@ -1,333 +1,333 @@
 # PAM policy
 
-**PAM policy** là chính sách quản lý truy cập đặc quyền: tập quy tắc xác định ai hoặc workload nào được sử dụng quyền đặc biệt, để làm gì, trên tài nguyên nào, trong điều kiện nào và ai chịu trách nhiệm về quyết định đó.
+A **PAM policy** is a privileged access management policy: a set of rules that defines who or which workload is permitted to use special privileges, for what purpose, on which resources, under what conditions, and who is accountable for that decision.
 
-Trong phạm vi Identity and Access Management, Privileged Access Management (PAM) bảo vệ tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Chính sách PAM nối các hoạt động kiểm kê quyền, least privilege, JIT/JEA, quản lý credential, giám sát phiên và lưu bằng chứng thành một cơ chế quản trị có thể thực thi và kiểm tra.
+Within Identity and Access Management, Privileged Access Management (PAM) protects administrative accounts, service accounts, and sensitive infrastructure. A PAM policy connects entitlement inventory, least privilege, JIT/JEA, credential management, session monitoring, and evidence retention into an enforceable and auditable governance mechanism.
 
-Một chính sách hữu ích phải giúp người vận hành đưa ra quyết định cụ thể. Câu “mọi truy cập quản trị phải an toàn” chưa đủ để biết có nên cho kỹ sư trực ca khởi động lại dịch vụ thanh toán, phải dùng danh tính nào, quyền hết hạn khi nào và xử lý ra sao nếu không thể thu hồi phiên.
+A useful policy must help operators make concrete decisions. A statement such as “all administrative access must be secure” is not enough to determine whether an on-call engineer should be allowed to restart the payment service, which identity must be used, when the privilege expires, and how to handle a session that cannot be revoked.
 
-## 1. Chính sách phải trả lời những câu hỏi nào
+## 1. What questions a policy must answer
 
-Với một hành động đặc quyền, cần trả lời tối thiểu:
+For any privileged action, the policy should answer at a minimum:
 
-- **Chủ thể:** người dùng, nhà thầu hoặc workload nào yêu cầu và sử dụng quyền.
-- **Mục đích:** công việc, thay đổi hoặc sự cố nào cần quyền đó.
-- **Khả năng:** hành động được phép và những hành động vượt phạm vi.
-- **Tài nguyên:** hệ thống, môi trường, dữ liệu hoặc đối tượng cụ thể.
-- **Điều kiện:** xác thực, phê duyệt, thiết bị, trạng thái rủi ro và đường truy cập được phép.
-- **Thời gian:** khi nào được kích hoạt, được sử dụng bao lâu và cách kết thúc.
-- **Trách nhiệm:** ai duyệt, vận hành, xác minh và chấp nhận ngoại lệ.
-- **Bằng chứng:** dữ liệu nào chứng minh quyết định được áp dụng đúng ở đích.
+- **Subject:** which user, contractor, or workload requests and uses the privilege.
+- **Purpose:** which task, change, or incident requires that privilege.
+- **Capability:** which actions are permitted and which actions exceed scope.
+- **Resource:** which specific system, environment, data, or object is targeted.
+- **Condition:** authentication, approval, device, risk state, and permitted access path.
+- **Duration:** when it is activated, how long it may be used, and how it terminates.
+- **Accountability:** who approves, operates, verifies, and accepts exceptions.
+- **Evidence:** what data proves the decision was properly enforced at the target.
 
-Một quyết định có thể được diễn đạt theo mô hình:
+A decision can be expressed using the following model:
 
 ```text
-Cho phép chủ thể P thực hiện hành động A trên tài nguyên R
-trong thời gian T, khi các điều kiện C được đáp ứng,
-với danh tính thực thi E và bằng chứng B phải được tạo.
+Allow subject P to perform action A on resource R
+for duration T, when conditions C are satisfied,
+using execution identity E, and evidence B must be generated.
 ```
 
-Không xem đăng nhập thành công là đủ để cho phép mọi hành động quản trị. Xác thực chứng minh danh tính theo cơ chế sử dụng; chính sách còn phải quyết định quyền, phạm vi và điều kiện thực thi.
+Do not treat a successful login as sufficient to allow any administrative action. Authentication verifies identity under the mechanism used; the policy must still determine entitlement, scope, and execution conditions.
 
-## 2. Phân biệt chính sách với tiêu chuẩn và quy trình
+## 2. Distinguishing policy from standards and procedures
 
-Chính sách cần ổn định đủ để định hướng, nhưng không nên chứa toàn bộ hướng dẫn cấu hình của mọi nền tảng.
+A policy should remain stable enough to provide direction, without containing full configuration instructions for every platform.
 
-| Loại tài liệu hoặc thành phần | Vai trò | Ví dụ |
+| Document type or component | Role | Example |
 | --- | --- | --- |
-| Chính sách | Quy định điều bắt buộc, phạm vi, thẩm quyền và cách quản lý ngoại lệ | Quyền quản trị sản xuất phải có nhu cầu xác định, thời hạn và bằng chứng |
-| Tiêu chuẩn kiểm soát | Cụ thể hóa yêu cầu theo loại tài nguyên hoặc mức rủi ro | Quy tắc xác thực, giới hạn phiên và điều kiện ghi nhận cho một nhóm hệ thống |
-| Quy trình vận hành | Hướng dẫn người thực hiện theo từng tình huống | Cấp quyền trực ca, luân chuyển secret, thu hồi khi nghỉ việc |
-| Cấu hình kỹ thuật | Cưỡng chế các điều kiện trên nền tảng | Role, endpoint JEA, vault policy, gateway và cơ chế hết hạn |
-| Bằng chứng | Chứng minh điều gì đã xảy ra và kết quả | Phê duyệt, phiên bản policy, log phiên và xác minh thu hồi |
+| Policy | Defines mandatory requirements, scope, authority, and how exceptions are managed | Production administrative privileges must have a defined need, time limit, and evidence |
+| Control standard | Specifies concrete requirements by resource type or risk level | Authentication rules, session limits, and logging conditions for a system group |
+| Operating procedure | Guides practitioners through specific situations | On-call privilege provisioning, secret rotation, offboarding revocation |
+| Technical configuration | Enforces conditions on the platform | Roles, JEA endpoints, vault policies, gateways, and expiration mechanisms |
+| Evidence | Proves what occurred and the outcome | Approvals, policy versions, session logs, and revocation verification |
 
-Ví dụ, chính sách yêu cầu credential của dịch vụ phải có chủ quản và vòng đời được kiểm soát. Tiêu chuẩn xác định phương thức phù hợp với từng backend; quy trình mô tả cập nhật các consumer; cấu hình thực hiện thao tác; bằng chứng xác nhận credential cũ không còn được chấp nhận theo yêu cầu.
+For example, a policy requires service credentials to have an owner and a controlled lifecycle. A standard specifies methods suited to each backend; a procedure describes updating consumers; configuration performs the operation; evidence confirms the old credential is no longer accepted as required.
 
-Phân biệt các lớp giúp tránh hai vấn đề: một văn bản quá chung không thể áp dụng, hoặc một chính sách chứa quá nhiều chi tiết công cụ rồi nhanh chóng không còn khớp triển khai.
+Separating these layers avoids two pitfalls: a document too vague to apply, or a policy overloaded with tool-specific details that quickly fall out of sync with implementation.
 
-## 3. Xác định phạm vi bao phủ
+## 3. Defining coverage scope
 
-### 3.1. Chủ thể và loại đặc quyền
+### 3.1. Subjects and privilege types
 
-Phạm vi không nên chỉ gồm tài khoản có tên `admin`. Cần bao phủ:
+Scope should not be limited to accounts named `admin`. It must cover:
 
-- Tài khoản quản trị của con người, kể cả tài khoản cục bộ và tài khoản khẩn cấp.
-- Tài khoản dịch vụ, danh tính workload, service principal và danh tính triển khai.
-- Nhóm, role hoặc quan hệ có thể cấp, chuyển giao hay kích hoạt đặc quyền.
-- Credential có thể cho phép truy cập mạnh: mật khẩu, khóa, chứng thư, API key và token theo cơ chế áp dụng.
-- Bên thứ ba và nhà cung cấp có đường truy cập tới tài nguyên của tổ chức.
+- Human administrative accounts, including local accounts and emergency accounts.
+- Service accounts, workload identities, service principals, and deployment identities.
+- Groups, roles, or relationships capable of granting, transferring, or activating privileges.
+- Credentials capable of enabling strong access: passwords, keys, certificates, API keys, and tokens according to the applicable mechanism.
+- Third parties and vendors with access paths to organizational resources.
 
-Đặc quyền bao gồm quản lý hệ thống, sửa quyền truy cập, lấy bí mật, giải mã dữ liệu, triển khai mã bằng danh tính mạnh hoặc can thiệp cơ chế giám sát. Quyền chỉ đọc vẫn có thể nhạy cảm nếu làm lộ bí mật hoặc dữ liệu quan trọng.
+Privilege includes system administration, modifying access rights, retrieving secrets, decrypting data, deploying code with strong identities, or interfering with monitoring mechanisms. Read-only access can still be sensitive if it exposes secrets or critical data.
 
-### 3.2. Tài nguyên và đường truy cập
+### 3.2. Resources and access paths
 
-Cần xác định môi trường, hệ thống và đường truy cập nằm trong chính sách: directory, máy chủ, cơ sở dữ liệu, cloud, nền tảng container, thiết bị hạ tầng, vault và ứng dụng quản trị tương ứng.
+Environments, systems, and access paths in policy scope must be identified: directories, servers, databases, cloud, container platforms, infrastructure appliances, vaults, and corresponding administrative applications.
 
-Chính sách phải xét cả đường đi qua PAM và đường trực tiếp có cùng khả năng tác động. Việc đưa một tài khoản vào vault chưa chứng minh mọi lần sử dụng tài khoản đều bị kiểm soát.
+The policy must account for both paths through PAM and direct paths with equivalent impact. Placing an account into a vault does not prove that every use of that account is controlled.
 
-Hệ thống cũ chưa tích hợp được không nên biến mất khỏi phạm vi. Cần có chủ quản, mức bao phủ hiện tại, biện pháp bù đắp, ngoại lệ có hạn và kế hoạch xử lý phù hợp.
+Legacy systems that cannot yet be integrated should not disappear from scope. They require an owner, current coverage status, compensating controls, time-bounded exceptions, and an appropriate remediation plan.
 
-### 3.3. Quyền của chính hệ thống PAM
+### 3.3. Privileges of the PAM system itself
 
-Quyền sửa policy, quản lý vault, xuất dữ liệu, thay kết nối đích hoặc xóa bằng chứng của PAM cũng là đặc quyền. Cần kiểm kê và bảo vệ các quyền này thay vì chỉ kiểm soát tài khoản mà PAM quản lý.
+Permissions to modify policies, administer the vault, export data, change target connectors, or delete PAM evidence are also privileges. These permissions must be inventoried and protected rather than controlling only the accounts managed by PAM.
 
-Một người vừa có thể tự cấp quyền, sửa đường truy cập và xóa log liên quan tạo ra rủi ro tập trung. Chính sách phải xác định cách phân tách, giám sát và quản lý ngoại lệ cho các trường hợp không thể tách hoàn toàn.
+One person being able to self-grant permissions, alter access paths, and delete related logs creates concentration risk. Policy must define segregation, monitoring, and exception management for cases where complete separation is not feasible.
 
-## 4. Nguyên tắc nền tảng
+## 4. Foundational principles
 
-### 4.1. Có danh tính và trách nhiệm rõ ràng
+### 4.1. Clear identity and accountability
 
-Mỗi tài khoản đặc quyền phải có mục đích và chủ quản. Tài khoản của con người cần liên kết được với người chịu trách nhiệm; tài khoản dịch vụ cần liên kết với workload và đơn vị vận hành.
+Every privileged account must have a purpose and an owner. Human accounts must be linkable to an accountable person; service accounts must be linked to a workload and an operating unit.
 
-Nếu nhiều người sử dụng cùng một tài khoản đích qua PAM, phải truy vết được người dùng thực tế đứng sau từng phiên hoặc hành động. Chỉ ghi tên tài khoản dùng chung không đáp ứng mục tiêu quy trách nhiệm.
+If multiple people use the same target account through PAM, it must be possible to trace the actual user behind each session or action. Recording only a shared account name does not satisfy accountability.
 
-### 4.2. Quyền tối thiểu và mặc định từ chối
+### 4.2. Least privilege and default deny
 
-Quyền chỉ được cấp trong phạm vi cần thiết cho nhiệm vụ. Khi chưa có căn cứ cho phép hoặc thiếu điều kiện bắt buộc, luồng thông thường không tự mở quyền.
+Privileges are granted only to the extent necessary for the task. When there is no basis to permit or mandatory conditions are missing, normal flows do not open access by default.
 
-Không dùng khả năng công cụ cho phép làm căn cứ cho nhu cầu nghiệp vụ. Một role tổng quát dễ cấu hình chưa chắc phù hợp với công việc chỉ cần thao tác một dịch vụ.
+Do not use what a tool makes easy to configure as the basis for business need. A broad role that is easy to assign may not fit a task that only requires operating a single service.
 
-### 4.3. Thời gian và khả năng thực thi cùng được giới hạn
+### 4.3. Limiting both duration and execution capability
 
-JIT thu hẹp khoảng thời gian có quyền. JEA thu hẹp thao tác, tham số và đối tượng được quản trị. Hai cơ chế bổ sung cho nhau và vẫn cần quyền tối thiểu ở hệ thống đích.
+JIT narrows the time window during which privilege exists. JEA narrows the operations, parameters, and objects that can be administered. The two mechanisms complement each other and still require least privilege on the target system.
 
-Một shell quản trị đầy đủ trong năm phút vẫn có thể tạo thay đổi tồn tại lâu dài. Ngược lại, một chức năng hẹp được cấp thường trực vẫn cần đánh giá nhu cầu, scope và rủi ro theo thời gian.
+A full administrative shell for five minutes can still make persistent changes. Conversely, a narrow function granted permanently still requires periodic review of need, scope, and risk.
 
-### 4.4. Kiểm tra kết quả ở điểm thực thi
+### 4.4. Verifying outcomes at enforcement points
 
-Phê duyệt, cấu hình PAM và trạng thái tài nguyên phải được đối chiếu. Không xem một bản ghi “đã thu hồi” là bằng chứng đủ nếu token, phiên hoặc quyền trực tiếp ở đích vẫn còn khả năng sử dụng.
+Approvals, PAM configuration, and resource state must be reconciled. Do not treat a “revoked” record as sufficient evidence if tokens, sessions, or direct permissions at the target remain usable.
 
-Chính sách phải nêu mức bằng chứng cần thiết và cách xử lý khi chưa xác minh được, thay vì mặc định mọi API thành công đều đồng nghĩa toàn bộ quyền đã thay đổi.
+Policy must specify the required level of evidence and how unverified states are handled, rather than assuming every successful API call means all privileges have changed.
 
-## 5. Phân công thẩm quyền và trách nhiệm
+## 5. Assigning authority and accountability
 
-| Vai trò | Trách nhiệm trong chính sách |
+| Role | Policy responsibilities |
 | --- | --- |
-| Chủ chính sách | Duy trì mục tiêu, yêu cầu, thẩm quyền và chu kỳ rà soát |
-| Chủ tài sản hoặc dịch vụ | Xác nhận nhu cầu, tác động, scope và phụ thuộc vận hành |
-| Người duyệt hoặc cơ chế duyệt được ủy quyền | Quyết định yêu cầu theo đúng thẩm quyền và điều kiện |
-| Đội vận hành PAM | Triển khai, vận hành, xử lý lỗi và lưu bằng chứng |
-| Người dùng hoặc chủ workload | Sử dụng đúng mục đích, bảo vệ phương tiện truy cập và báo vấn đề |
-| Đội giám sát, ứng phó | Theo dõi bất thường, điều tra và phối hợp thu hồi |
-| Bên đánh giá độc lập phù hợp | Kiểm tra thiết kế, hiệu lực và việc xử lý sai lệch |
-| Người chấp nhận ngoại lệ | Chấp thuận rủi ro trong phạm vi thẩm quyền với thời hạn rõ ràng |
+| Policy owner | Maintain objectives, requirements, authority, and review cadence |
+| Asset or service owner | Confirm need, impact, scope, and operational dependencies |
+| Approver or delegated approval mechanism | Decide requests in accordance with authority and conditions |
+| PAM operations team | Deploy, operate, troubleshoot, and retain evidence |
+| User or workload owner | Use strictly for approved purpose, protect access mechanisms, and report issues |
+| Monitoring and response team | Track anomalies, investigate, and coordinate revocation |
+| Appropriate independent reviewer | Assess design, effectiveness, and remediation of deviations |
+| Exception approver | Accept risk within delegated authority with a clear expiration date |
 
-Cần xác định người thay thế khi đầu mối vắng mặt và quy tắc ủy quyền. Tránh để việc thiếu người duyệt dẫn tới tự động cấp quyền hoặc dùng một tài khoản quản trị chung ngoài kiểm soát.
+Backup contacts during absences and delegation rules must be defined. Avoid letting missing approvers lead to automatic grants or uncontrolled use of a shared administrative account.
 
-Người vận hành PAM không mặc nhiên được tự duyệt nhu cầu sử dụng đặc quyền của mình. Nếu tổ chức có hạn chế nhân sự, biện pháp bù đắp và cơ chế rà soát độc lập phải được quy định rõ.
+PAM operators must not by default approve their own privileged access requests. Where staffing constraints exist, compensating controls and independent review mechanisms must be explicitly defined.
 
-## 6. Khung điều khoản cốt lõi
+## 6. Core clause framework
 
-Bảng dưới đây là khung minh họa để xây dựng chính sách. Tổ chức cần xác định phạm vi, mức rủi ro và cơ chế áp dụng cụ thể trước khi ban hành.
+The table below provides an illustrative framework for policy drafting. Organizations must define concrete scope, risk levels, and enforcement mechanisms before issuance.
 
-| Điều khoản mẫu | Yêu cầu | Bằng chứng chính |
+| Sample clause | Requirement | Primary evidence |
 | --- | --- | --- |
-| Kiểm kê và ownership | Đối tượng đặc quyền trong phạm vi phải được nhận diện, có mục đích và chủ quản | Inventory, nguồn discovery, xác nhận ownership và phần chưa bao phủ |
-| Xác thực | Truy cập phải dùng mức bảo đảm phù hợp; con người và workload có cơ chế kiểm chứng tương ứng | Cấu hình, sự kiện xác thực và danh tính nguồn |
-| Cấp quyền | Quyền phải có nhu cầu, scope và thẩm quyền phê duyệt hoặc quy tắc tự động được chấp thuận | Yêu cầu, quyết định và phiên bản chính sách |
-| Least privilege | Quyền và giao diện quản trị phải phù hợp nhiệm vụ, xét cả đường gián tiếp | Role, policy, tham số được phép và đánh giá quyền hiệu lực |
-| Thời hạn | Quyền tạm thời phải có mốc hết hạn, giới hạn gia hạn và cơ chế cưỡng chế | Lịch hiệu lực, sự kiện áp dụng, xác minh hết hạn |
-| Credential | Bí mật phải được bảo vệ, giới hạn truy xuất và quản lý vòng đời | Tham chiếu nơi quản lý, log sử dụng và trạng thái luân chuyển/thu hồi |
-| Phiên và hành động | Hoạt động đặc quyền phải có bằng chứng phù hợp với giao thức và rủi ro | Log phiên, sự kiện API, hành động ở đích và liên kết danh tính |
-| Vòng đời danh tính | Thay đổi công việc, kết thúc hợp đồng hoặc ngừng dịch vụ phải kích hoạt rà soát, thu hồi phù hợp | Sự kiện vòng đời, quyết định và kết quả tại đích |
-| Ngoại lệ và khẩn cấp | Sai khác được chấp thuận phải có thẩm quyền, scope, biện pháp bù đắp và hạn | Hồ sơ ngoại lệ, log sử dụng và rà soát sau sự kiện |
-| Rà soát và thay đổi | Policy và triển khai phải được rà soát, quản lý phiên bản và xử lý sai lệch | Lịch sử thay đổi, kiểm chứng, kết quả đối soát và quyết định xử lý |
+| Inventory and ownership | Privileged objects in scope must be identified, with a purpose and an owner | Inventory, discovery sources, ownership confirmation, and uncovered gaps |
+| Authentication | Access must use appropriate assurance; humans and workloads have corresponding verification mechanisms | Configuration, authentication events, and source identity |
+| Authorization / Granting | Privileges require a valid need, scope, and approving authority or approved automated rule | Request, decision, and policy version |
+| Least privilege | Privileges and administrative interfaces must fit the task, including indirect paths | Roles, policies, permitted parameters, and effective entitlement review |
+| Duration | Temporary privileges must have an expiration, renewal limits, and enforcement mechanism | Validity schedule, enforcement events, and expiration verification |
+| Credentials | Secrets must be protected, access-restricted, and lifecycle-managed | Managed store reference, usage logs, and rotation/revocation state |
+| Sessions and actions | Privileged activity must have evidence appropriate to protocol and risk | Session logs, API events, target actions, and identity linkage |
+| Identity lifecycle | Job changes, contract end, or service decommissioning must trigger appropriate review and revocation | Lifecycle events, decisions, and target outcomes |
+| Exceptions and emergencies | Approved deviations require authority, scope, compensating controls, and expiration | Exception records, usage logs, and post-event review |
+| Review and change | Policies and implementations must be reviewed, versioned, and deviations remediated | Change history, verification, reconciliation results, and remediation decisions |
 
-Khi viết điều khoản, nên dùng ngôn ngữ rõ ràng. “Phải” là yêu cầu bắt buộc trong phạm vi áp dụng; “nên” là khuyến nghị có lý do; ngoại lệ chỉ có hiệu lực khi đáp ứng quy trình tương ứng. Tránh dùng “thường xuyên”, “đủ mạnh” hoặc “kịp thời” mà không có tiêu chí cụ thể ở chính sách hoặc tiêu chuẩn được tham chiếu.
+When drafting clauses, use unambiguous language. “Must” indicates a mandatory requirement within scope; “should” indicates a reasoned recommendation; exceptions are valid only when following the corresponding process. Avoid terms like “regularly,” “sufficiently strong,” or “timely” without concrete criteria in the policy or referenced standard.
 
-## 7. Quyết định theo rủi ro
+## 7. Risk-based decisions
 
-### 7.1. Phân loại hành động và bối cảnh
+### 7.1. Classifying actions and context
 
-Mức kiểm soát nên dựa trên tác động nếu quyền bị sử dụng sai, phạm vi tài sản, độ nhạy dữ liệu, danh tính đích và khả năng đảo ngược thay đổi.
+Control strength should reflect impact if privilege is misused, asset scope, data sensitivity, target identity, and reversibility of changes.
 
-Một hành động đọc trạng thái không chứa dữ liệu nhạy cảm có thể cần kiểm soát khác hành động sửa IAM hoặc lấy khóa. Tuy nhiên, “chỉ đọc” không mặc nhiên là rủi ro thấp nếu đầu ra chứa bí mật.
+Reading status without sensitive data may require different controls than modifying IAM or retrieving keys. However, “read-only” is not automatically low risk if output contains secrets.
 
-Có thể xác định các tầng kiểm soát như sau:
+Control tiers can be structured as follows:
 
-| Tình huống | Cách thiết kế kiểm soát cần xem xét |
+| Situation | Control design considerations |
 | --- | --- |
-| Quan sát một dịch vụ, đầu ra đã giới hạn | Vai trò hẹp, xác thực phù hợp, log truy cập; tự động duyệt nếu có chính sách cho phép |
-| Thay đổi vận hành trên production | Nhiệm vụ rõ, scope cụ thể, JIT, phê duyệt theo thẩm quyền và giám sát |
-| Sửa cấp quyền, credential hoặc cơ chế bảo vệ | Phân tách nhiệm vụ, kiểm tra tác động và bằng chứng chi tiết hơn |
-| Khôi phục khẩn cấp khi đường thông thường không hoạt động | Cơ chế break-glass đã thiết kế, scope và thời hạn riêng, cảnh báo và rà soát sau sử dụng |
+| Observing a single service with restricted output | Narrow role, appropriate authentication, access logs; automated approval if permitted by policy |
+| Operational change in production | Clear task, specific scope, JIT, authorized approval, and monitoring |
+| Modifying grants, credentials, or protective controls | Segregation of duties, impact checks, and more detailed evidence |
+| Emergency recovery when normal paths fail | Pre-designed break-glass mechanism, dedicated scope and duration, alerting, and post-use review |
 
-Không cần bắt buộc con người duyệt mọi yêu cầu nếu chính sách cho phép tự động hóa trong phạm vi đã đánh giá. Nhưng quyết định tự động phải dựa trên điều kiện rõ, có phiên bản và lưu được lý do cho phép hoặc từ chối.
+Human approval is not mandatory for every request if policy permits automation within an assessed scope. However, automated decisions must rely on clear conditions, be versioned, and record the basis for allow or deny.
 
-### 7.2. Không áp dụng cùng một cơ chế xác thực cho mọi chủ thể
+### 7.2. Not applying the same authentication mechanism to all subjects
 
-Với con người, chính sách có thể yêu cầu MFA và các điều kiện thiết bị hoặc phiên phù hợp với mức rủi ro. Khi cần xác thực tăng cường, phải xác định thao tác nào kích hoạt yêu cầu và bằng chứng được chấp nhận.
+For humans, policy may require MFA and device or session conditions commensurate with risk. When step-up authentication is needed, specify which operations trigger the requirement and what evidence is accepted.
 
-Với workload, cần dùng danh tính và phương thức xác thực được hỗ trợ: ví dụ quan hệ tin cậy, chứng thư hoặc credential ngắn hạn được ràng buộc với môi trường chạy. Không áp dụng MFA tương tác như một yêu cầu hình thức cho tác vụ máy chạy không có người tham gia.
+For workloads, use supported machine identities and authentication methods: for example, trust relationships, certificates, or short-lived credentials bound to the runtime environment. Do not enforce interactive MFA as a formalistic requirement for unattended machine tasks.
 
-Tài khoản dịch vụ không nên trở thành đường đăng nhập quản trị tùy ý của con người. Nếu có nhu cầu vận hành đặc biệt, cần quy định đường sử dụng, thẩm quyền và khả năng truy vết.
+Service accounts must not become arbitrary interactive administrative login paths for humans. If exceptional operational use is needed, specify usage paths, authority, and traceability.
 
-### 7.3. Nêu rõ cách xử lý khi thiếu điều kiện
+### 7.3. Specifying behavior when conditions are missing
 
-Nếu không xác minh được điều kiện bắt buộc như phê duyệt, hiệu lực danh tính hoặc scope, luồng thông thường không tự cho phép. Chính sách phải định nghĩa phản ứng với lỗi phụ thuộc, thiếu log hoặc hệ thống PAM không sẵn sàng.
+If mandatory conditions such as approval, identity validity, or scope cannot be verified, normal flows do not allow access by default. Policy must define responses to dependency failures, missing logs, or PAM unavailability.
 
-Khả năng tiếp tục một phiên đã được cấp cần được thiết kế riêng: kiểm tra nào ở lúc tạo phiên, kiểm tra nào lặp lại, thời hạn nào được cưỡng chế tại đích. Không mặc định sự cố hệ thống điều khiển làm mọi quyền được gia hạn.
+Continuation of an already issued session must be designed separately: which checks run at session creation, which repeat, and which timeouts are enforced at the target. Do not let control-plane outages extend all privileges by default.
 
-Nếu cần duy trì khả năng khôi phục dịch vụ khi PAM gặp sự cố, cơ chế khẩn cấp phải được chuẩn bị và kiểm chứng trước. Không để đường dự phòng trở thành một tài khoản quản trị thường trực thiếu giám sát.
+If service recovery capability must be preserved when PAM fails, emergency mechanisms must be prepared and verified beforehand. Do not allow backup paths to become unsupervised standing administrative accounts.
 
-## 8. Chính sách cho vòng đời cấp quyền
+## 8. Policy for the authorization lifecycle
 
-### 8.1. Yêu cầu và phê duyệt
+### 8.1. Request and approval
 
-Một yêu cầu cần xác định chủ thể hưởng quyền, nhiệm vụ, hành động hoặc role, tài nguyên, thời gian, điều kiện và mức rủi ro. Người duyệt phải có đủ thông tin để đánh giá phần quyền được xin.
+A request must identify the beneficiary subject, task, action or role, resource, duration, conditions, and risk level. Approvers must have sufficient context to evaluate the requested privilege.
 
-Quyết định phải gắn với nội dung cụ thể và phiên bản tương ứng. Thay đổi role, scope hoặc thời gian sau phê duyệt cần được xử lý theo quy tắc đánh giá lại; không mặc định phê duyệt cũ bao phủ nội dung mới.
+Decisions must bind to specific content and its corresponding version. Changes to role, scope, or duration after approval must follow re-evaluation rules; do not assume prior approval covers new content.
 
-Mã phiếu được nhập vào một ô không tự chứng minh phê duyệt hợp lệ. Cần đối chiếu với nguồn có thẩm quyền, trạng thái nhiệm vụ, người được giao và thời hạn tương ứng.
+A ticket ID entered into a field does not by itself prove valid approval. It must be reconciled against an authoritative source, task status, assignee, and corresponding timeframe.
 
-### 8.2. Kích hoạt và sử dụng
+### 8.2. Activation and use
 
-Trước khi áp dụng, hệ thống cần kiểm tra điều kiện còn đạt và yêu cầu chưa hết hiệu lực hoặc bị thu hồi. Chỉ báo quyền đã hoạt động khi có kết quả phù hợp từ thành phần cưỡng chế.
+Before enforcement, the system must verify that conditions still hold and the request has not expired or been revoked. Report privilege as active only when corresponding confirmation is returned from the enforcement component.
 
-Ví dụ, thời hạn hiển thị trong PAM, thành viên nhóm tạm thời và khả năng sử dụng endpoint có thể là ba trạng thái khác nhau. Chính sách cần xác định trạng thái nào là căn cứ cho phép tiếp tục công việc và trạng thái nào cần đối soát.
+For example, the expiration displayed in PAM, temporary group membership, and endpoint usability may represent three different states. Policy must specify which state authorizes continuing work and which requires reconciliation.
 
-Hoạt động phải tuân theo phạm vi được cấp. Người dùng không tự chuyển từ tác vụ khởi động lại dịch vụ sang sửa cấu hình bảo mật vì đang có một phiên quản trị.
+Activity must stay within the granted scope. Users must not pivot from restarting a service to altering security configurations simply because an administrative session is open.
 
-### 8.3. Gia hạn
+### 8.3. Renewal
 
-Gia hạn là quyết định tiếp tục cấp quyền. Cần tái đánh giá nhu cầu, danh tính, trạng thái rủi ro, scope và giới hạn thời gian tích lũy. Chính sách phải có giới hạn mỗi lần, tổng thời lượng hoặc điều kiện khác phù hợp để tránh duy trì quyền vô hạn.
+Renewal is a decision to continue granting privilege. It requires re-evaluating need, identity, risk state, scope, and cumulative time limits. Policy must set per-renewal limits, total duration limits, or other appropriate conditions to prevent indefinite privilege retention.
 
-Một yêu cầu gửi trước hạn nhưng được duyệt sau khi quyền đã hết không tự tạo hiệu lực hồi tố. Nếu phạm vi thay đổi hoặc quyền không còn hoạt động, phải dùng luồng đánh giá phù hợp thay vì chỉ sửa mốc hết hạn.
+A request submitted before expiration but approved after privilege has ended does not retroactively restore validity. If scope changes or privilege is no longer active, an appropriate review flow must be used rather than merely editing the expiration timestamp.
 
-### 8.4. Thu hồi và kết thúc
+### 8.4. Revocation and termination
 
-Cần quy định các tác nhân thu hồi: hết hạn, nhiệm vụ kết thúc, thay đổi vai trò công việc, hợp đồng kết thúc, workload ngừng dùng, vi phạm điều kiện hoặc nghi bị chiếm quyền.
+Revocation triggers must be defined: expiration, task completion, job role change, contract termination, workload retirement, condition violation, or suspected compromise.
 
-Thu hồi phải xét assignment, đường truy cập, phiên, token và credential theo cơ chế áp dụng. Gỡ thành viên nhóm không bảo đảm mọi phiên đã mở mất quyền ngay; đổi mật khẩu cũng không mặc nhiên đóng mọi kết nối đã xác thực.
+Revocation must address assignments, access paths, sessions, tokens, and credentials according to the applicable mechanism. Removing group membership does not guarantee active sessions lose access immediately; changing a password also does not automatically close all authenticated connections.
 
-Khi chưa xác minh được kết quả, trạng thái phải thể hiện còn việc cần xử lý. Chính sách cần xác định người chịu trách nhiệm, thời hạn xử lý và cơ chế nâng cấp sự cố theo tác động.
+When results cannot be verified, the state must indicate pending follow-up. Policy must specify the accountable owner, remediation deadline, and impact-based escalation mechanism.
 
-## 9. Credential, workload và bằng chứng sử dụng
+## 9. Credentials, workloads, and usage evidence
 
-### 9.1. Quản lý credential theo cơ chế thực tế
+### 9.1. Managing credentials according to actual mechanisms
 
-Credential dài hạn còn cần dùng phải được bảo vệ trong cơ chế quản lý phù hợp, với quyền truy xuất và mục đích rõ ràng. Không lưu mật khẩu hoặc private key trong inventory, phiếu yêu cầu hay log phiên.
+Long-lived credentials that remain necessary must be protected in an appropriate management mechanism, with clear access rights and purpose. Do not store passwords or private keys in inventories, request tickets, or session logs.
 
-Không phải mọi role cloud đều có mật khẩu để đưa vào vault. Với danh tính liên kết, khóa không xuất được hoặc credential ngắn hạn, chính sách cần quản lý nguồn cấp, quan hệ tin cậy và quyền sử dụng tương ứng.
+Not every cloud role has a password to place into a vault. For federated identities, non-exportable keys, or short-lived credentials, policy must govern issuers, trust relationships, and corresponding usage rights.
 
-Chu kỳ và điều kiện luân chuyển phải phù hợp loại credential, backend, mức rủi ro và nhu cầu vận hành. Không áp một con số ngày chung cho mọi bí mật mà không xét khả năng cập nhật consumer hoặc cơ chế thu hồi.
+Rotation cycles and conditions must fit credential type, backend, risk level, and operational need. Do not impose a uniform day count across all secrets without considering consumer updates or revocation mechanisms.
 
-Luân chuyển phải bao gồm xác minh đích, nơi quản lý và các consumer liên quan. Nếu nghi bị lộ, cần quy trình xử lý sự cố phù hợp; không chờ tới lịch luân chuyển định kỳ chỉ vì lịch chưa đến.
+Rotation must include verification at the target, managed store, and relevant consumers. If compromise is suspected, follow an appropriate incident response process; do not wait for a scheduled rotation simply because the date has not arrived.
 
-### 9.2. Ghi nhận theo loại hoạt động
+### 9.2. Logging by activity type
 
-Phiên tương tác có thể có bản ghi phiên hoặc transcript; tác vụ tự động có thể cần sự kiện API, danh tính workload, mã triển khai và kết quả tại đích. Chính sách cần xác định bằng chứng đáp ứng mục tiêu thay vì yêu cầu cùng một hình thức cho mọi giao thức.
+Interactive sessions may require session recordings or transcripts; automated tasks may require API events, workload identity, deployment IDs, and target outcomes. Policy must define evidence that satisfies the objective rather than demanding the same format across all protocols.
 
-Nên liên kết người yêu cầu, danh tính thực thi, tài nguyên, tác vụ, thời gian, quyết định và phiên bản chính sách. Bằng chứng phê duyệt không thay thế bằng chứng thực thi; bản ghi phiên cũng không thay thế mọi log trên tài nguyên.
+Requester, execution identity, resource, action, timestamp, decision, and policy version should be linked. Approval evidence does not substitute for execution evidence; session recordings also do not replace all resource-side logs.
 
-Phải kiểm soát dữ liệu nhạy cảm trong nội dung ghi nhận, quyền xem, quyền xuất và quyền xóa. Thời gian lưu, mục đích sử dụng và phạm vi thu thập cần được xác định theo yêu cầu áp dụng của tổ chức và loại dữ liệu, rồi thể hiện trong tiêu chuẩn vận hành.
+Sensitive data in recorded content, viewing rights, export rights, and deletion rights must be controlled. Retention period, usage purpose, and collection scope must be defined according to organizational requirements and data types, then expressed in operating standards.
 
-## 10. Ví dụ chính sách cho thao tác dịch vụ production
+## 10. Example policy for a production service operation
 
-Giả sử đội trực ca cần kiểm tra và khởi động lại `ContosoBillingAgent` trên `APP-PAY-02`. Một bộ quy tắc minh họa có thể gồm:
+Suppose an on-call team needs to inspect and restart `ContosoBillingAgent` on `APP-PAY-02`. An illustrative rule set might include:
 
-| Thuộc tính | Quy tắc trong ví dụ |
+| Attribute | Rule in example |
 | --- | --- |
-| Chủ thể | Thành viên nhóm trực ca đã được xác nhận và được phân công nhiệm vụ |
-| Hành động | Xem trạng thái và khởi động lại đúng dịch vụ đã giao |
-| Phạm vi | Chỉ `APP-PAY-02` trong môi trường production |
-| Xác thực | Người dùng đáp ứng yêu cầu MFA và điều kiện phiên của nhóm tài sản này |
-| Phê duyệt | Chủ dịch vụ hoặc người được ủy quyền phù hợp, độc lập với người yêu cầu |
-| Giao diện | Endpoint JEA hoặc chức năng tương đương chỉ cung cấp các thao tác cần thiết |
-| Credential | Do thành phần được phép sử dụng; người trực ca không mặc nhiên được xem bí mật |
-| Thời gian | Ba mươi phút ban đầu; tổng thời lượng không quá sáu mươi phút nếu gia hạn hợp lệ |
-| Ghi nhận | Yêu cầu, quyết định, người dùng, danh tính thực thi, hành động và kết quả tại đích |
-| Kết thúc | Ngăn sử dụng tiếp theo thời hạn, xử lý phiên liên quan và xác minh theo cơ chế endpoint |
+| Subject | Verified on-call team member assigned to the task |
+| Action | View status and restart only the assigned service |
+| Scope | Only `APP-PAY-02` in the production environment |
+| Authentication | User meets MFA and session requirements for this asset tier |
+| Approval | Service owner or appropriately delegated authority, independent of requester |
+| Interface | JEA endpoint or equivalent capability exposing only necessary operations |
+| Credential | Used by an authorized component; on-call engineer does not view secrets by default |
+| Duration | Thirty minutes initial; total duration no more than sixty minutes if validly renewed |
+| Logging | Request, decision, user, execution identity, action, and target outcome |
+| Termination | Prevent further use at expiration, handle related sessions, and verify per endpoint mechanism |
 
-Các giá trị thời lượng chỉ phục vụ ví dụ; không phải mức chuẩn áp dụng cho mọi tác vụ PAM.
+Duration values are illustrative only; they are not standard baselines for every PAM task.
 
-Một yêu cầu hợp lệ được kích hoạt lúc 09:00 có mốc hết hạn ban đầu 09:30. Nếu cần thêm thời gian, người dùng phải dùng quy trình gia hạn, không tự giữ quyền bằng cách mở thêm phiên hoặc xin liên tiếp các yêu cầu để bỏ qua giới hạn tổng.
+A valid request activated at 09:00 has an initial expiration of 09:30. If additional time is needed, the user must follow the renewal process rather than retaining access by opening extra sessions or submitting consecutive requests to bypass the total limit.
 
-Nếu kỹ sư cần sửa cấu hình hoặc chuyển sang máy chủ khác, yêu cầu đó vượt scope của quy tắc này và cần đánh giá phù hợp. Việc đang xử lý cùng một sự cố không tự mở rộng quyền.
+If the engineer needs to modify configuration or move to another server, that request exceeds this rule’s scope and requires appropriate evaluation. Working on the same incident does not automatically expand privilege.
 
-Triển khai phải bảo đảm không có đường quản trị trực tiếp tương đương làm vô hiệu hóa giới hạn của endpoint, hoặc đường đó phải được quản lý rõ như một phạm vi hay ngoại lệ riêng. Quyền của danh tính thực thi ở đích cũng cần được giới hạn theo nhiệm vụ.
+Implementation must ensure no equivalent direct administrative path bypasses endpoint limits, or that path must be explicitly governed as a separate scope or exception. Execution identity permissions at the target must also be scoped to the task.
 
-Trong kiểm toán, một bộ bằng chứng cần nối được yêu cầu với phiên bản quy tắc, kết quả áp dụng tại endpoint, hành động đã thực hiện và trạng thái kết thúc. Chỉ có ảnh chụp biểu mẫu phê duyệt không đủ trả lời toàn bộ chuỗi này.
+During an audit, an evidence package must link the request to the rule version, endpoint enforcement outcome, actions executed, and termination state. A screenshot of an approval form alone does not answer this entire chain.
 
-## 11. Ngoại lệ, break-glass và bên thứ ba
+## 11. Exceptions, break-glass, and third parties
 
-### 11.1. Ngoại lệ có thời hạn
+### 11.1. Time-bounded exceptions
 
-Ngoại lệ là quyết định cho phép sai khác một hoặc nhiều yêu cầu trong phạm vi xác định. Hồ sơ cần nêu điều khoản liên quan, lý do, tài sản, principal, tác động, người chịu trách nhiệm, người chấp thuận, biện pháp bù đắp và mốc kết thúc hoặc rà soát.
+An exception is a decision allowing deviation from one or more requirements within a defined scope. Records must state the relevant clause, reason, asset, principal, impact, accountable owner, approver, compensating controls, and end or review date.
 
-Không dùng ngoại lệ chung kiểu “ứng dụng cũ” để miễn mọi kiểm soát. Có thể chưa hỗ trợ ghi hình phiên nhưng vẫn phải xác định hình thức log thay thế, giới hạn người dùng và phương án giảm rủi ro phù hợp.
+Do not use blanket exceptions such as “legacy application” to waive all controls. Even if session recording is unsupported, alternative logging, user restrictions, and risk-reduction measures must still be specified.
 
-Khi hết hạn, ngoại lệ cần được đóng, đánh giá lại hoặc chuyển sang quyết định mới theo thẩm quyền. Gia hạn ngoại lệ tự động không có đánh giá có thể tạo ra quyền thường trực ngoài chính sách.
+Upon expiration, exceptions must be closed, re-evaluated, or transitioned to a new authorized decision. Auto-renewing exceptions without review can create standing privileges outside policy.
 
 ### 11.2. Break-glass
 
-Break-glass là đường truy cập khẩn cấp được chuẩn bị để xử lý tình huống đáp ứng điều kiện đã quy định, ví dụ cần khôi phục khi đường truy cập thông thường không dùng được. Nó không phải cách bỏ qua quy trình vì người duyệt đang bận.
+Break-glass is a pre-established emergency access path for situations meeting defined criteria, such as recovery when normal access paths are unavailable. It is not a way to bypass process because an approver is busy.
 
-Chính sách cần xác định:
+Policy must specify:
 
-- Ai đủ điều kiện sử dụng, tiêu chí kích hoạt và scope tối đa.
-- Cách xác thực và bảo vệ phương tiện khôi phục khi một số thành phần không sẵn sàng.
-- Thời hạn, cảnh báo và loại bằng chứng vẫn phải thu thập.
-- Cách kết thúc quyền, xử lý credential và các phiên sau sử dụng.
-- Người rà soát, dữ liệu phải cung cấp và cách xử lý dấu hiệu lạm dụng.
+- Who is eligible to use it, activation criteria, and maximum scope.
+- How recovery mechanisms are authenticated and protected when certain components are unavailable.
+- Duration, alerting, and evidence that must still be collected.
+- How privilege is terminated and credentials and sessions are handled post-use.
+- Who reviews, required data, and how signs of misuse are handled.
 
-Nếu cơ chế ghi nhận chính không hoạt động, phải có cách xử lý được định nghĩa trước cho tình huống đó. Không ngầm bỏ hết bằng chứng; cũng không thiết kế đường khôi phục phụ thuộc duy nhất vào chính thành phần đang cần được khôi phục.
+If primary logging mechanisms are unavailable, pre-defined handling for that situation must exist. Do not silently drop all evidence; nor design recovery paths that depend solely on the very component needing recovery.
 
-### 11.3. Truy cập của bên thứ ba
+### 11.3. Third-party access
 
-Quyền của nhà thầu hoặc nhà cung cấp cần gắn với danh tính, đơn vị bảo trợ, nhiệm vụ và thời hạn hợp đồng hoặc phiên công việc. Quyền từ xa thường trực chỉ vì thuận tiện hỗ trợ phải được đánh giá như một quyết định rủi ro.
+Contractor or vendor access must bind to an identity, internal sponsor, task, and contract or work-session timeframe. Standing remote access solely for support convenience must be evaluated as a risk decision.
 
-Quy trình cần xử lý thay đổi nhân sự bên cung cấp, chấm dứt hợp đồng, sự cố của bên liên quan và xác minh thu hồi ở hệ thống đích. Tài khoản dùng chung của cả nhà cung cấp không tự tạo khả năng truy trách nhiệm từng người.
+Procedures must handle vendor personnel changes, contract termination, third-party incidents, and target revocation verification. Shared vendor-wide accounts do not inherently provide individual accountability.
 
-## 12. Quản lý phiên bản và đưa chính sách vào thực thi
+## 12. Versioning and operationalizing policy
 
-### 12.1. Quản trị văn bản
+### 12.1. Document governance
 
-Một policy cần có định danh, phiên bản, chủ quản, người hoặc cơ chế phê chuẩn, phạm vi, ngày hiệu lực, lịch sử thay đổi và điều kiện rà soát. Tài liệu liên quan phải có cách tham chiếu đủ rõ để biết yêu cầu nào áp dụng tại một thời điểm.
+A policy requires an identifier, version, owner, approving authority, scope, effective date, change history, and review triggers. Related documents must have clear references so it is unambiguous which requirements apply at any point in time.
 
-Khi thay đổi chính sách, cần đánh giá ảnh hưởng tới người dùng, workload, đường khôi phục và phiên đang tồn tại. Có thể cần chuyển đổi theo giai đoạn hoặc ngoại lệ chuyển tiếp có hạn, thay vì để văn bản và cấu hình không khớp mà không có trách nhiệm xử lý.
+When policy changes, assess impact on users, workloads, recovery paths, and active sessions. Phased transitions or time-bounded transitional exceptions may be needed rather than leaving policy text and configuration mismatched without accountability.
 
-### 12.2. Nối điều khoản với cấu hình
+### 12.2. Linking clauses to configuration
 
-Mỗi yêu cầu quan trọng nên có liên kết tới thành phần thực hiện và bằng chứng kiểm tra. Ví dụ, giới hạn thời gian cần được nối tới cơ chế cấp quyền, gateway hoặc endpoint, chứ không chỉ tới một nhãn trên giao diện.
+Each critical requirement should map to enforcing components and verification evidence. For example, time limits should link to the granting mechanism, gateway, or endpoint, not merely a UI label.
 
-Policy-as-code có thể giúp quản lý phiên bản, kiểm tra và triển khai quy tắc, nhưng mã cấu hình không tự thay thế thẩm quyền, mục tiêu quản trị và quy trình ngoại lệ. Cũng phải kiểm soát ai được sửa mã, phê duyệt và triển khai thay đổi có ảnh hưởng đặc quyền.
+Policy-as-code can help version, test, and deploy rules, but configuration code does not replace authority, governance objectives, and exception workflows. Who may edit, approve, and deploy code changes affecting privilege must also be controlled.
 
-Trước khi áp dụng thay đổi, cần có phương án khôi phục phù hợp. Quay lại một phiên bản cấu hình cũ không được vô tình phục hồi quyền đã bị thu hồi vì sự cố hoặc tiếp tục chấp nhận một credential bị lộ.
+Before applying changes, appropriate rollback plans must exist. Rolling back to an older configuration version must not inadvertently restore incident-revoked privileges or re-accept a compromised credential.
 
-### 12.3. Kiểm chứng thiết kế và hiệu lực
+### 12.3. Verifying design and effectiveness
 
-Các tình huống dưới đây gợi ý cách kiểm chứng trong môi trường triển khai; chúng không phải kết quả kiểm thử của một hệ thống cụ thể.
+The scenarios below suggest verification approaches in a deployment environment; they are not test results from a specific system.
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Yêu cầu đúng người, tác vụ và thời gian | Chỉ cấp đúng khả năng được phép |
-| Đổi scope sau phê duyệt | Phát hiện nội dung thay đổi, không dùng lại phê duyệt sai phạm vi |
-| Người dùng tự duyệt khi không có thẩm quyền | Bị từ chối |
-| Workload hợp lệ cần credential ngắn hạn | Được xử lý theo chính sách danh tính máy, không ép MFA tương tác |
-| Quyền hết hạn nhưng phiên còn mở | Hành vi phù hợp với quy tắc kết thúc và cơ chế cưỡng chế |
-| Hệ thống phê duyệt hoặc PAM lỗi | Không ngầm mở rộng quyền; đường khẩn cấp tuân theo điều kiện riêng |
-| Credential cũ bị thu hồi trong lúc thay đổi cấu hình | Cấu hình mới không làm credential đó hoạt động trở lại |
-| Một đường truy cập trực tiếp bỏ qua PAM | Được phát hiện và xử lý theo scope hoặc ngoại lệ |
-| Log chứa dữ liệu nhạy cảm hoặc thiếu sự kiện | Phát hiện và xử lý theo yêu cầu ghi nhận, bảo vệ dữ liệu |
+| Request with valid subject, task, and duration | Grants only the permitted capabilities |
+| Scope modified after approval | Change detected; prior approval is not reused for wrong scope |
+| User self-approves without authority | Denied |
+| Valid workload requires short-lived credential | Handled via machine identity policy without forcing interactive MFA |
+| Privilege expires while session remains open | Behavior matches termination rules and enforcement mechanisms |
+| Approval or PAM system fails | Privileges are not silently expanded; emergency path follows separate rules |
+| Old credential revoked during configuration change | New configuration does not reactivate that credential |
+| Direct access path bypasses PAM | Detected and addressed under scope or exception |
+| Logs contain sensitive data or miss events | Detected and handled per logging and data protection requirements |
 
-Không chỉ kiểm tra trường hợp được phép. Các trường hợp bị từ chối, dữ liệu thiếu, xung đột trạng thái và lỗi tích hợp mới cho thấy ranh giới chính sách có được giữ khi hệ thống gặp vấn đề hay không.
+Do not test only permitted cases. Denied cases, missing data, state conflicts, and integration failures reveal whether policy boundaries hold under system stress.
 
-## 13. Đo hiệu lực và rà soát chính sách
+## 13. Measuring effectiveness and reviewing policy
 
-Chính sách cần được đánh giá bằng cả độ bao phủ và kết quả vận hành. Các chỉ số có thể gồm:
+Policy should be evaluated on both coverage and operational outcomes. Metrics may include:
 
-- Tỷ lệ đối tượng đặc quyền đã biết có chủ quản và mục đích được xác nhận.
-- Tỷ lệ tài sản nằm trong phạm vi đã được discovery và đối soát thành công.
-- Quyền mạnh thường trực, quyền không sử dụng và quyền vượt phạm vi phê duyệt đã xác minh.
-- Độ trễ từ quyết định thu hồi tới xác minh tại đích, gồm những trường hợp còn phiên hoặc token.
-- Ngoại lệ quá hạn, break-glass chưa được rà soát và sai lệch lặp lại.
-- Tỷ lệ bằng chứng không đầy đủ hoặc không nối được người yêu cầu với hành động.
+- Percentage of known privileged objects with confirmed owner and purpose.
+- Percentage of in-scope assets successfully discovered and reconciled.
+- Verified standing strong privileges, unused privileges, and privileges exceeding approved scope.
+- Latency from revocation decision to target verification, including remaining sessions or tokens.
+- Overdue exceptions, unreviewed break-glass uses, and recurring deviations.
+- Percentage of incomplete evidence or inability to link requester to action.
 
-Phải nói rõ mẫu số và phạm vi quan sát. Tỷ lệ một trăm phần trăm tài khoản đã có trong PAM không chứng minh toàn bộ tổ chức được bao phủ nếu discovery còn thiếu hệ thống hoặc đường truy cập.
+Denominators and observation scope must be stated clearly. Having 100% of accounts inside PAM does not prove organization-wide coverage if discovery still misses systems or access paths.
 
-Không dùng số lượng phê duyệt hoặc tỷ lệ chấp thuận như thước đo duy nhất. Quy trình có thể tạo nhiều phiếu nhưng vẫn cấp quyền quá rộng, hoặc gây chậm trễ khiến người dùng tìm đường ngoài kiểm soát.
+Do not use approval volume or approval rate as the sole metric. A workflow can generate many tickets while still granting overly broad rights, or cause delays that drive users toward unmonitored paths.
 
-Rà soát cần được thực hiện theo chu kỳ tổ chức quy định và khi có thay đổi quan trọng: sự cố, hệ thống mới, mô hình danh tính mới, thay đổi chủ sở hữu, phát hiện đường truy cập ngoài dự kiến hoặc bằng chứng kiểm soát không còn hiệu quả.
+Reviews should occur on the organization’s defined cadence and upon significant triggers: incidents, new systems, new identity models, ownership changes, discovery of unexpected access paths, or evidence that controls are no longer effective.
 
-Kết quả rà soát phải dẫn tới quyết định có chủ quản: điều chỉnh scope, thu hẹp role, cải thiện quy trình, sửa cơ chế cưỡng chế hoặc xử lý ngoại lệ. Một chính sách được quản lý tốt nối được yêu cầu quản trị với hành vi tại tài nguyên và bằng chứng về toàn bộ vòng đời đặc quyền.
+Review outcomes must lead to owned decisions: adjusting scope, narrowing roles, improving procedures, fixing enforcement mechanisms, or addressing exceptions. A well-governed policy connects governance intent with resource behavior and evidence across the entire privilege lifecycle.

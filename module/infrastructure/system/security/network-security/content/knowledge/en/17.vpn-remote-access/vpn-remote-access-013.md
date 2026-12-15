@@ -1,55 +1,55 @@
-# Thiết kế VPN cho mô hình hybrid cloud: kết nối an toàn, định tuyến đúng và vận hành bền vững
+# Designing VPN for hybrid cloud models: secure connectivity, accurate routing, and resilient operations
 
-Một doanh nghiệp giữ hệ thống dữ liệu tại data center riêng nhưng triển khai API, dịch vụ phân tích và ứng dụng khách hàng trên public cloud. Nhân viên có thể làm việc từ xa; các dịch vụ trong cloud cần gọi API hoặc truy cập một số tài nguyên on-premises. Nếu chỉ “bật một VPN tunnel” rồi cho phép toàn bộ địa chỉ hai phía kết nối, mạng có thể chạy trong bài kiểm thử ban đầu nhưng sẽ gặp rủi ro khi route đổi, một đường Internet lỗi, dải địa chỉ bị trùng, chứng chỉ hết hạn hoặc workload cloud được mở rộng sang vùng mới.
+An enterprise keeps its data systems in a private data center while deploying APIs, analytics, and customer apps on public cloud. Staff work remotely; cloud services need to call APIs or access selected on-premises resources. Merely "spinning up a VPN tunnel" and allowing all addresses on both sides to talk may pass initial smoke tests, yet will break when routes shift, an Internet link drops, address ranges collide, certificates expire, or cloud workloads expand to new regions.
 
-**Thiết kế VPN cho mô hình hybrid cloud** là quá trình thiết lập kết nối được bảo vệ giữa **hạ tầng tại chỗ (on-premises)**, một hoặc nhiều mạng cloud và **người dùng/thiết bị từ xa**, đồng thời bảo đảm các yêu cầu **xác thực, mã hóa, định tuyến, phân đoạn, khả năng sẵn sàng, quan sát và quản trị vòng đời**. VPN là phương tiện tạo đường truyền tin cậy ở mức nhất định; nó **không tự động xác thực ứng dụng, cấp quyền tối thiểu hay loại bỏ mọi nguy cơ của endpoint**.
+**Designing VPN for hybrid cloud** is the process of establishing protected connectivity linking **on-premises infrastructure**, one or more cloud networks, and **remote users/devices**, while satisfying **authentication, encryption, routing, segmentation, availability, observability, and lifecycle governance**. A VPN provides a certain tier of trusted transport; it **does not automatically authenticate applications, enforce least privilege, or eliminate endpoint threats**.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, kiến trúc VPN liên hệ trực tiếp với firewall stateful, NAT, DNS, IDS/IPS, NAC, Wi-Fi, mô hình hóa mối đe dọa và bảo vệ mạng cloud. Bài này trình bày cách lựa chọn và kiểm chứng **một thiết kế có thể vận hành**, thay vì chỉ mô tả màn hình tạo VPN của một nhà cung cấp.
+In the **SECURITY_NETWORK_SECURITY** module, VPN architecture connects directly to stateful firewalls, NAT, DNS, IDS/IPS, NAC, Wi-Fi, threat modeling, and cloud network security. This lesson presents how to select and verify **an operable design**, rather than just clicking through one provider's VPN creation wizard.
 
-> **Giới hạn và nguyên tắc:** Mọi địa chỉ và cấu hình trong ví dụ chỉ là dữ liệu lab. Không kết nối tới tài nguyên của bên thứ ba, không thay đổi routing/firewall/VPN production hoặc thử ngắt dịch vụ nếu không được cấp quyền. Thuật ngữ và khả năng cụ thể của VPN gateway, transit hub, BGP và cơ chế HA phải được kiểm chứng trên nền tảng thực tế.
+> **Scope and principles:** All example addresses and configurations are lab data. Never connect to third-party assets, alter production routing/firewalls/VPNs, or induce outages without authorization. Exact terminology and features of VPN gateways, transit hubs, BGP, and HA mechanisms must be verified on your real platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **site-to-site VPN**, **remote-access VPN**, **private connectivity** và **ZTNA/application access** trong một mạng hybrid.
-2. Phác thảo kiến trúc **on-premises ↔ cloud hub ↔ spoke workloads**, xác định vùng tin cậy, VPN termination và điểm thực thi firewall.
-3. Giải thích nền tảng của **IPsec/IKEv2**, ESP, NAT traversal, chứng chỉ/PSK và tính chất của tunnel mã hóa.
-4. Thiết kế không gian **CIDR IPv4/IPv6**, tránh hoặc xử lý prefix trùng và xác định định tuyến chiều đi/chiều về.
-5. Lựa chọn **BGP hoặc static routes**, kiểm soát route advertisement, failover, VRF, route leak và đường bypass.
-6. Thiết kế **DNS hybrid**, phân giải tên nội bộ, split-horizon và chính sách resolver cho client từ xa.
-7. Áp dụng **MFA, danh tính thiết bị, chứng chỉ, NAC, phân đoạn và least privilege** thay vì coi kết nối VPN là đủ tin cậy.
-8. Xây dựng **monitoring, SLI/SLO, kiểm thử nghiệm thu, quy trình xử lý sự cố, bảo trì và rollback**.
+1. Distinguish **site-to-site VPN**, **remote-access VPN**, **private connectivity**, and **ZTNA/application access** in a hybrid network.
+2. Sketch an **on-premises ↔ cloud hub ↔ spoke workloads** architecture, identifying trust zones, VPN termination, and firewall enforcement points.
+3. Explain fundamentals of **IPsec/IKEv2**, ESP, NAT traversal, certificates/PSKs, and encrypted tunnel properties.
+4. Plan **IPv4/IPv6 CIDR** allocations, prevent or resolve overlapping prefixes, and design forward/return routing.
+5. Choose **BGP or static routes** and govern route advertisements, failover, VRFs, route leaks, and bypass paths.
+6. Design **hybrid DNS**, internal resolution, split-horizon, and remote-client resolver policies.
+7. Apply **MFA, device identity, certificates, NAC, segmentation, and least privilege** instead of treating VPN connectivity as sufficient trust.
+8. Build **monitoring, SLIs/SLOs, acceptance testing, incident procedures, maintenance, and rollback**.
 
-## 2. Hybrid cloud cần kết nối những đối tượng nào?
+## 2. What must hybrid cloud connect?
 
-Một môi trường hybrid có thể có nhiều loại lưu lượng với yêu cầu khác nhau:
+A hybrid environment carries traffic classes with distinct requirements:
 
-| Luồng | Ví dụ | Yêu cầu cốt lõi |
+| Flow | Example | Core requirements |
 |---|---|---|
-| **On-prem → cloud** | API nội bộ gọi dịch vụ xử lý đơn hàng trong cloud | Route đúng, TLS ứng dụng, DNS và policy chỉ cho endpoint cần thiết |
-| **Cloud → on-prem** | Workload cloud gọi dịch vụ dữ liệu đặt tại data center | Kiểm soát danh tính workload, giới hạn cổng/đích, log và HA |
-| **Cloud ↔ cloud** | Ứng dụng tại VPC/VNet A gọi dịch vụ trong mạng B | Phân đoạn giữa môi trường, tránh tự mở transit quá rộng |
-| **Remote user → ứng dụng nội bộ** | Nhân viên làm việc ở nhà truy cập portal, API quản trị | MFA, posture thiết bị, phân quyền theo ứng dụng/role |
-| **Remote admin → hạ tầng** | Quản trị viên tới bastion/jump host hoặc control plane | PAM, MFA mạnh, session audit, subnet quản trị riêng |
-| **Internet user → dịch vụ công khai** | Khách hàng gọi website được triển khai cloud | CDN/WAF/LB bảo vệ đường public; thường không đi qua corporate VPN |
-| **Backup/DR** | Sao lưu hoặc chuyển dữ liệu giữa data center và cloud | Băng thông, mã hóa, lịch chạy, tính nhất quán và recovery test |
+| **On-prem → cloud** | Internal API calls cloud order-processing service | Accurate routes, app TLS, DNS, policy scoped to required endpoints |
+| **Cloud → on-prem** | Cloud workload queries data service at data center | Workload identity control, port/target bounds, logs, HA |
+| **Cloud ↔ cloud** | App in VPC/VNet A calls service in Network B | Cross-environment segmentation; avoid overly broad automatic transit |
+| **Remote user → internal app** | Home employee accesses portal, admin APIs | MFA, device posture, app/role-scoped authorization |
+| **Remote admin → infrastructure** | Admin accesses bastion/jump host or control plane | PAM, strong MFA, session auditing, dedicated admin subnet |
+| **Internet user → public service** | Customer reaches cloud-hosted website | Public CDN/WAF/LB protection; normally bypasses corporate VPN |
+| **Backup/DR** | Backups or replication between DC and cloud | Bandwidth, encryption, scheduling, consistency, recovery tests |
 
-**Không nên đưa toàn bộ traffic vào một đường VPN chỉ vì môi trường là hybrid.** Người dùng Internet công khai, quản trị viên, batch backup và microservice có **đường đi, bề mặt rủi ro và nhu cầu hiệu năng** khác nhau.
+**Never funnel every traffic type down one VPN tunnel merely because the environment is hybrid.** Public Internet users, admins, batch backups, and microservices differ in **paths, risk surfaces, and performance needs**.
 
-### Các khái niệm dễ nhầm
+### Common misconceptions
 
-- **Hybrid cloud** không đồng nghĩa một data center nối tới đúng một cloud; có thể có nhiều region, tài khoản, subscription hoặc nhà cung cấp.
-- **VPN connectivity** không đồng nghĩa **authorization**. IP có route tới database không chứng minh user hay service có quyền truy cập.
-- **Private IP** không mặc nhiên bảo đảm an toàn. Network segmentation và xác thực vẫn cần thiết dù traffic không đi trực tiếp qua Internet.
-- **Một tunnel lên trạng thái UP** không chứng minh ứng dụng hoạt động: route, DNS, ACL, MTU, TLS và dịch vụ đích còn phải được kiểm chứng.
+- **Hybrid cloud** does not imply one DC talking to one cloud; it often spans regions, accounts, subscriptions, or providers.
+- **VPN connectivity** does not equal **authorization**. Having an IP route to a database does not prove a user or service may read it.
+- **Private IPs** do not ensure safety by themselves. Segmentation and authentication remain vital even off the public Internet.
+- **A tunnel showing UP** does not prove apps work: routes, DNS, ACLs, MTU, TLS, and backend services must still be verified.
 
-## 3. Kiến trúc tham chiếu: tách đường kết nối và quyền truy cập
+## 3. Reference architecture: separating connectivity from access rights
 
-Một sơ đồ logic có thể là:
+A conceptual layout:
 
 ~~~text
-                  Người dùng Internet
+                  Internet Users
                          |
                     [CDN / WAF]
                          |
@@ -72,45 +72,45 @@ Một sơ đồ logic có thể là:
        [Remote user / managed device]
                     |
              [Remote-access VPN
-              hoặc ZTNA broker]
+              or ZTNA broker]
                     |
             [Policy enforcement]
                     |
-          Chỉ ứng dụng được phép
+          Permitted apps only
 ~~~
 
-Sơ đồ là **mô hình khái niệm**; từng cloud có cách tổ chức hub, route table, gateway và firewall khác nhau. Một số thiết kế kết thúc site-to-site VPN tại cloud gateway rồi định tuyến tới transit hub; một số đặt network virtual appliance ở vùng hub. Không mặc định có thể ghép bất kỳ loại gateway với bất kỳ topology nào.
+This is a **conceptual model**; cloud providers vary in how hubs, route tables, gateways, and firewalls assemble. Some designs terminate site-to-site VPN at a managed cloud gateway routed into a transit hub; others run network virtual appliances inside the hub. Never assume arbitrary gateways pair with arbitrary topologies out of the box.
 
-### Ba mặt phẳng cần tách
+### Three planes to separate
 
-1. **Control plane:** cấu hình VPN, khóa, chính sách, BGP, cloud API, identity và route propagation.
-2. **Data plane:** gói ứng dụng thật đi qua các interface, tunnel, firewall, NAT và load balancer.
-3. **Management/observability plane:** logs, metrics, tracing, SIEM, change ticket, PKI và điều khiển sự cố.
+1. **Control plane:** VPN settings, keys, policies, BGP, cloud APIs, identity, and route propagation.
+2. **Data plane:** live app packets crossing interfaces, tunnels, firewalls, NAT, and load balancers.
+3. **Management/observability plane:** logs, metrics, traces, SIEM, change tickets, PKI, and incident controls.
 
-Một kiến trúc tốt xác định **ai quản lý mỗi mặt phẳng, dữ liệu nào có thể quan sát, ai được thay đổi policy và cách xác minh tác động lên data plane**.
+Sound designs define **who administers each plane, what is observable, who edits policies, and how changes are verified on the data plane**.
 
-## 4. Chọn hình thức kết nối phù hợp
+## 4. Choosing the right connectivity option
 
-| Phương án | Phù hợp với | Ưu điểm | Hạn chế/rủi ro |
+| Option | Suits | Advantages | Limits/risks |
 |---|---|---|---|
-| **Site-to-site IPsec VPN** | Kết nối định tuyến giữa on-prem và mạng cloud | Tạo tunnel mã hóa qua mạng IP, triển khai linh hoạt | Phụ thuộc Internet/underlay, thiết kế routing/HA phức tạp |
-| **Remote-access VPN** | Laptop/thiết bị được quản lý truy cập vùng nội bộ | Kiểm soát danh tính/thiết bị và cấp đường truy cập | VPN quá rộng dễ tạo quyền lateral movement |
-| **ZTNA / per-application access** | Cấp quyền tới ứng dụng cụ thể dựa trên identity và posture | Giảm việc phơi bày toàn subnet nếu được thiết kế đúng | Phụ thuộc broker/connector/policy, có giới hạn tương thích |
-| **Private cloud connectivity** | Dịch vụ cần kết nối riêng hoặc throughput/latency có SLA | Đường vận chuyển chuyên dụng theo nhà cung cấp | Không phải mọi dịch vụ private link đều tự mã hóa end-to-end |
-| **Private connection + IPsec overlay** | Cần cả đường riêng và kiểm soát mã hóa rõ ràng | Tách underlay khỏi bảo vệ dữ liệu | Thêm chi phí, MTU và vận hành |
-| **SD-WAN với tunnel được bảo vệ** | Nhiều chi nhánh, nhiều nhà mạng và steering theo chất lượng | Có khả năng chọn tuyến và quản lý tập trung | Độ phức tạp policy, controller và route failover |
+| **Site-to-site IPsec VPN** | Routed links between on-prem and cloud networks | Encrypted IP tunnel; flexible deployment | Depends on Internet/underlay; complex routing/HA |
+| **Remote-access VPN** | Managed laptops/devices reaching internal zones | Checks identity/device and builds access path | Over-broad VPN grants enable lateral movement |
+| **ZTNA / per-application access** | Scoped per-app access via identity and posture | Avoids exposing whole subnets when designed right | Relies on brokers/connectors/policy; compatibility limits |
+| **Private cloud connectivity** | Services needing dedicated link or SLA throughput/latency | Provider-dedicated transport | Not all private links encrypt end-to-end automatically |
+| **Private connection + IPsec overlay** | Needs both private circuit and explicit encryption control | Decouples underlay from data protection | Adds cost, MTU overhead, and operational effort |
+| **SD-WAN with protected tunnels** | Many branches, multi-ISP, quality-based steering | Central management and path steering | Policy, controller, and failover complexity |
 
-**Private connectivity không phải mặc nhiên tương đương VPN mã hóa.** Một leased/private circuit tạo cách vận chuyển riêng ở mức nhất định, nhưng nhu cầu TLS/IPsec vẫn phải được xác định theo mô hình đe dọa và hợp đồng dịch vụ.
+**Private connectivity does not automatically equal encrypted VPN.** Leased/private circuits isolate transport to an extent, yet TLS/IPsec requirements still depend on threat models and SLAs.
 
-**VPN site-to-site và VPN remote access là hai bài toán khác nhau.** Site-to-site thường tin cậy vào gateway/site và policy mạng. Remote access cần xác thực người dùng, kiểm tra thiết bị, quản lý phiên và quyền truy cập từng ứng dụng.
+**Site-to-site VPN and remote-access VPN are two distinct problems.** Site-to-site usually trusts gateways/sites and network policy. Remote access demands user authentication, device checks, session control, and per-app authorization.
 
-### Khi nào không nên mở toàn bộ mạng qua VPN?
+### When not to expose the entire network over VPN?
 
-Nếu mục đích chỉ là cho vài người sử dụng portal hoặc SSH tới jump host, có thể xem xét **ZTNA/app gateway, bastion hoặc giải pháp truy cập theo phiên**. VPN toàn mạng khiến client thấy nhiều route và dịch vụ hơn cần thiết, tạo yêu cầu chặt hơn về NAC, endpoint và host firewall.
+If users only need a portal or SSH to a jump host, consider **ZTNA/app gateways, bastions, or session-scoped access**. Full-network VPN reveals more routes and services than needed, sharpening NAC, endpoint, and host-firewall demands.
 
-## 5. IPsec và IKEv2: những thành phần phải hiểu
+## 5. IPsec and IKEv2: components you must understand
 
-**IPsec** là tập hợp cơ chế bảo vệ traffic IP. Trong nhiều VPN site-to-site, **IKEv2** dùng để xác thực hai peer, thương lượng tham số và thiết lập những security association (SA); **ESP** bảo vệ dữ liệu trong các SA tương ứng.
+**IPsec** is a suite of mechanisms protecting IP traffic. In many site-to-site VPNs, **IKEv2** authenticates peers, negotiates parameters, and establishes Security Associations (SAs); **ESP** protects data inside those SAs.
 
 ~~~text
 On-prem VPN Gateway                         Cloud VPN Gateway
@@ -123,100 +123,100 @@ On-prem VPN Gateway                         Cloud VPN Gateway
         +------ Rekey / liveness / recovery -------+
 ~~~
 
-Đây là **dòng khái quát**, không phải thứ tự đầy đủ mọi thông điệp IKEv2.
+This is an **abstract flow**, not a complete message-by-message IKEv2 transcript.
 
-### IKE SA và Child SA
+### IKE SA and Child SA
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **IKE SA** | Bảo vệ phiên điều khiển IKE và xác thực đối tác theo thuật toán được thương lượng |
-| **Child SA** | Bảo vệ lưu lượng dữ liệu, với các thông số, hướng và traffic selectors tương ứng |
-| **ESP** | Cung cấp cơ chế bảo mật gói IP, thường là mã hóa có xác thực và chống replay khi cấu hình phù hợp |
-| **Traffic selectors** | Xác định tập nguồn/đích traffic được phép bảo vệ trong SA; ý nghĩa triển khai có thể khác route/ACL |
-| **Rekey / SA lifetime** | Luân chuyển trạng thái/khóa theo chính sách, cần tương thích hai peer |
-| **NAT traversal (NAT-T)** | Cho phép IPsec đi qua NAT khi hỗ trợ, thường qua UDP encapsulation |
+| **IKE SA** | Protects IKE control session and peer auth per negotiated algorithms |
+| **Child SA** | Protects data traffic with matching parameters, direction, and traffic selectors |
+| **ESP** | Secures IP packets, typically authenticated encryption and anti-replay when configured |
+| **Traffic selectors** | Defines allowed source/dest traffic inside the SA; semantics can differ from routes/ACLs |
+| **Rekey / SA lifetime** | Rotates keys/state per policy; must align across peers |
+| **NAT traversal (NAT-T)** | Lets IPsec traverse NAT when supported, typically via UDP encapsulation |
 
-Trong cấu hình phổ biến, **IKE dùng UDP/500**, NAT-T thường dùng **UDP/4500**, và ESP native dùng **IP protocol 50**. Những giá trị này **không phải danh sách universal** cho mọi VPN: TLS-based VPN, WireGuard và các sản phẩm đặc thù dùng cơ chế/cổng khác; IPsec có NAT-T có thể vận chuyển ESP đã encapsulate qua UDP thay vì ESP native trên đường ngoài.
+In common configs, **IKE uses UDP/500**, NAT-T commonly uses **UDP/4500**, and native ESP uses **IP protocol 50**. These values **are not universal** across all VPNs: TLS-based VPNs, WireGuard, and proprietary appliances use other mechanisms/ports; IPsec under NAT-T carries ESP inside UDP rather than native ESP on the outer path.
 
-### Nguyên tắc lựa chọn mật mã
+### Cryptographic selection principles
 
-- Ưu tiên bộ thuật toán **được nhà cung cấp hỗ trợ và chính sách hiện hành cho phép**, chẳng hạn các cơ chế AEAD hiện đại phù hợp.
-- Dùng **xác thực peer mạnh** và cách trao đổi khóa cung cấp forward secrecy theo cấu hình, không tự chọn bộ mã cũ chỉ để kết nối được.
-- Thiết lập **rekey/lifetime, chống replay và kiểm tra liveness** nhất quán; giám sát lỗi khi đổi khóa.
-- Không đưa mật khẩu, PSK hoặc private key vào ticket, file cấu hình mẫu hoặc log công khai.
-- Tránh coi tên giao thức một mình là bảo đảm: cấu hình, phiên bản, danh tính peer và vận hành khóa quyết định mức an toàn.
+- Favor algorithm suites **supported by the provider and permitted by current policy**, such as suitable modern AEAD modes.
+- Enforce **strong peer authentication** and forward-secrecy key exchanges per config; never downgrade to obsolete ciphers just to connect.
+- Align **rekey/lifetimes, anti-replay, and liveness checks**; monitor key-rotation errors.
+- Keep passwords, PSKs, and private keys out of tickets, example configs, and public logs.
+- Never trust a protocol name alone: config, version, peer identity, and key hygiene determine real security.
 
-**IPsec bảo vệ đường truyền giữa hai điểm kết thúc tunnel.** Dữ liệu được giải mã ở gateway và có thể tiếp tục đi qua nhiều mạng nội bộ; các lớp bên trong vẫn cần **TLS/mTLS, firewall và authorization** phù hợp.
+**IPsec protects transit only between the two tunnel endpoints.** Decrypted data exits the gateway across internal networks; inner hops still need **TLS/mTLS, firewalls, and authorization**.
 
-## 6. Route-based và policy-based VPN
+## 6. Route-based vs. policy-based VPN
 
-Hai mô hình triển khai IPsec thường gặp:
+Two common IPsec deployment models:
 
-| Tiêu chí | Route-based VPN | Policy-based VPN |
+| Criterion | Route-based VPN | Policy-based VPN |
 |---|---|---|
-| Mô hình | Traffic chọn qua tunnel interface/route, có quan hệ với SA | Traffic được chọn theo tập policy/traffic selector |
-| Định tuyến | Có thể thuận tiện cho BGP/dynamic routing nếu nền tảng hỗ trợ | Phụ thuộc cấu hình selector và khả năng nhà cung cấp |
-| Thay đổi nhiều subnet | Quản lý qua route và firewall khi triển khai phù hợp | Có thể cần quản lý nhiều selector/policy |
-| Failover | Có thể kết hợp nhiều tunnel/route/BGP | Cách chuyển lưu lượng tùy sản phẩm |
-| Điểm cần thận trọng | Route đưa traffic vào tunnel **không thay thế** giới hạn firewall/selector | Selector không tự bảo đảm route chiều về hoặc khả năng phục vụ |
+| Model | Traffic steered via tunnel interface/routes bound to SAs | Traffic selected via explicit policy/traffic selectors |
+| Routing | Suits BGP/dynamic routing when supported | Depends on selector configs and vendor support |
+| Scaling many subnets | Managed via routes and firewalls when properly built | Often needs managing numerous selectors/policies |
+| Failover | Pairs cleanly with multi-tunnel/routes/BGP | Failover mechanics vary by product |
+| Cautions | Routing traffic into the tunnel **does not replace** firewall/selector bounds | Selectors alone do not guarantee return routes or service health |
 
-Không có nghĩa một loại luôn an toàn hơn loại kia. Hãy chọn dựa trên **số mạng, khả năng HA, dynamic routing, automation, cloud gateway và yêu cầu compliance**, rồi kiểm chứng tương thích cả hai đầu.
+Neither is inherently safer. Pick based on **subnet count, HA, dynamic routing, automation, cloud gateway features, and compliance**, then verify compatibility on both ends.
 
-### Những điều phải đối chiếu giữa hai peer
+### Alignment checks between both peers
 
-1. Phiên bản IKE và thuật toán được hỗ trợ.
-2. Danh tính gateway, PSK/certificate và cách xác thực peer.
-3. IP public/endpoint, NAT-T, đường cho IKE/ESP.
-4. Traffic selectors hoặc tunnel interface theo thiết kế.
-5. Routing/route advertisement tới từng CIDR.
-6. Dải IP không trùng, NAT nếu cần và kiểm soát chiều về.
-7. DPD/liveness, rekey, lifetime, HA và log.
-8. Firewall policy cả **trước và sau điểm kết thúc IPsec**.
+1. Supported IKE version and algorithms.
+2. Gateway identities, PSK/certificates, and peer verification rules.
+3. Public/endpoint IPs, NAT-T, and IKE/ESP reachability.
+4. Traffic selectors or tunnel interfaces per design.
+5. Routing/route advertisements to every CIDR.
+6. Non-overlapping IPs, NAT if required, and return-path controls.
+7. DPD/liveness, rekey, lifetimes, HA, and logging.
+8. Firewall policies **both before and after IPsec termination**.
 
-Chỉ cần một mục không tương thích đã có thể khiến tunnel không lên hoặc lên rồi **chỉ một số flow hoạt động**.
+Even one mismatch can keep tunnels down or leave them up with **only partial flows working**.
 
-## 7. Quy hoạch CIDR cho hybrid cloud
+## 7. CIDR planning for hybrid cloud
 
-Mô hình địa chỉ nên có **source of truth/IPAM** trước khi dựng tunnel. Ví dụ:
+Addressing requires a **source of truth/IPAM** before raising tunnels. Example:
 
-| Zone | CIDR IPv4 lab | Chủ sở hữu | Vai trò |
+| Zone | Lab IPv4 CIDR | Owner | Role |
 |---|---|---|---|
-| On-prem applications | **10.20.0.0/16** | Network/DC | Dịch vụ nội bộ |
-| On-prem management | **10.20.40.0/24** | Network/Security | Jump host và thiết bị quản trị |
-| Cloud hub/transit | **10.50.0.0/16** | Cloud networking | Gateway, firewall và shared services |
-| Cloud production spoke | **10.60.0.0/16** | App platform | API và application workloads |
-| Cloud analytics spoke | **10.70.0.0/16** | Data platform | Analytics, báo cáo và batch jobs |
-| Remote-access pool | **10.90.8.0/22** | Identity/Network | Địa chỉ client VPN nếu mô hình sử dụng IP pool |
+| On-prem applications | **10.20.0.0/16** | Network/DC | Internal services |
+| On-prem management | **10.20.40.0/24** | Network/Security | Jump hosts and management gear |
+| Cloud hub/transit | **10.50.0.0/16** | Cloud networking | Gateways, firewalls, shared services |
+| Cloud production spoke | **10.60.0.0/16** | App platform | APIs and application workloads |
+| Cloud analytics spoke | **10.70.0.0/16** | Data platform | Analytics, reporting, batch jobs |
+| Remote-access pool | **10.90.8.0/22** | Identity/Network | VPN client addresses if IP pools used |
 
-Những CIDR riêng trong bảng **chỉ là ví dụ**, phải kiểm tra chúng có trùng với các mạng thực hay không. **On-prem management là subnet con nằm trong 10.20.0.0/16**, nên không phải một dải địa chỉ độc lập được cấp chồng lên cho mục đích khác; cần quản lý policy chính xác ở cả subnet và vùng.
+These private CIDRs **are illustrative only**; check for collisions with live networks. **On-prem management sits inside 10.20.0.0/16**, not an independent block to allocate elsewhere; govern policies accurately at subnet and zone granularity.
 
-### Vấn đề CIDR overlap
+### The CIDR overlap problem
 
-Giả sử mạng on-prem và cloud đều dùng **10.10.0.0/16**. Một router không thể chỉ dựa vào địa chỉ IP đích để xác định gói 10.10.5.10 phải tới máy nào nếu cùng một route context có hai nơi cùng công bố prefix.
+Suppose both on-prem and cloud use **10.10.0.0/16**. Routers cannot tell from destination IP alone whether `10.10.5.10` lives on-prem or in cloud if both advertise the prefix into the same routing context.
 
-**Ưu tiên lựa chọn:**
+**Preferred options:**
 
-1. **Renumber** một bên thành prefix không trùng nếu khả thi, nhất là với thiết kế dài hạn.
-2. Nếu không thể đổi ngay, dùng **translation/NAT có kiểm soát**, các lớp proxy hoặc tách ứng dụng với địa chỉ đại diện khác biệt, theo khả năng nền tảng.
-3. Dùng **VRF/segmentation và route policy** để cô lập các không gian địa chỉ chồng lấn nếu kiến trúc và ứng dụng phù hợp.
+1. **Renumber** one side to a clean prefix where feasible, especially long-term.
+2. When immediate renumbering is impossible, apply **controlled NAT/translation**, proxy tiers, or app isolation with distinct virtual addresses as supported.
+3. Use **VRF/segmentation and route policies** to isolate overlapping spaces where compatible with architecture and apps.
 
-**NAT để xử lý overlap không phải phép sửa miễn phí:** có thể làm sai DNS, audit identity, ACL, logging, protocol dùng IP nhúng trong payload và đường phản hồi. Phải ghi rõ **địa chỉ gốc, địa chỉ dịch, chiều dịch, vị trí NAT và log mapping theo thời gian**.
+**NAT for overlaps is not free:** it can disrupt DNS, audit attribution, ACLs, logging, protocols embedding IPs inside payloads, and return paths. Document **original IP, translated IP, direction, NAT location, and time-bounded mapping logs**.
 
-### Kế hoạch IPv6
+### IPv6 planning
 
-Nếu tổ chức dùng dual-stack, phải quy hoạch **GUA/ULA, route ::/0, firewall IPv6, DNS AAAA, VPN client IPv6 và khả năng hỗ trợ IPv6 của cloud gateway**. Nhiều triển khai không hỗ trợ IPv6 qua VPN giống IPv4; không giả định bật dual-stack ở VPC/VNet là tunnel hiện có tự mang IPv6.
+In dual-stack setups, plan **GUA/ULA, `::/0` routes, IPv6 firewalls, AAAA DNS, client IPv6, and cloud gateway IPv6 support**. Many deployments handle IPv6 differently than IPv4 over VPN; never assume enabling dual-stack on a VPC/VNet makes existing tunnels carry IPv6 automatically.
 
-Một host có thể truy cập dịch vụ qua IPv6 ngoài VPN trong khi chính sách IPv4 buộc đi qua tunnel. Vì vậy cần test **route leak IPv6, DNS, split tunneling, firewall và identity posture** theo thiết kế thật.
+Hosts can reach services over off-VPN IPv6 even when IPv4 rules force traffic through the tunnel. Test **IPv6 route leaks, DNS, split tunneling, firewalls, and identity posture** against real setups.
 
-## 8. Thiết kế routing: hướng đi, chiều về và giới hạn quảng bá
+## 8. Routing design: forward paths, return paths, and advertisement limits
 
-**Tunnel UP không đồng nghĩa route đã đúng.** Muốn một request từ on-prem tới cloud thành công, ít nhất cần:
+**Tunnel UP does not mean routes are right.** For an on-prem-to-cloud request to work, at minimum:
 
-1. Nguồn biết route tới CIDR đích qua gateway/tunnel được duyệt.
-2. Gateway hai đầu chuyển tiếp đúng qua IPsec và route tables.
-3. Firewall/security group cho phép đúng flow.
-4. **Đích có tuyến phản hồi hợp lệ** và không bị policy chặn.
-5. Dịch vụ đích lắng nghe, xác thực và xử lý request theo mong đợi.
+1. Source knows the route to target CIDR via an approved gateway/tunnel.
+2. Both gateways forward cleanly through IPsec and route tables.
+3. Firewalls/security groups permit the flow.
+4. **Target has a valid return route** unblocked by policy.
+5. Target service is listening, authenticates, and serves requests.
 
 ~~~text
 On-prem app 10.20.10.25
@@ -239,38 +239,38 @@ On-prem route -> VPN GW -> Tunnel -> Cloud hub route
                                   On-prem app
 ~~~
 
-### Static route hay BGP?
+### Static routes or BGP?
 
-| Phương án | Lợi thế | Hạn chế |
+| Option | Strengths | Limitations |
 |---|---|---|
-| **Static routing** | Đơn giản, dễ hiểu khi có ít prefix/đường | Khó quản lý nhiều tunnel và failover; dễ stale route khi thay đổi |
-| **Dynamic BGP routing** | Có thể trao đổi prefix, chọn đường, rút route khi phiên/peer thay đổi | Cần peer policy, filtering, ASN, next-hop, route propagation và giám sát |
+| **Static routing** | Simple and predictable for few prefixes/paths | Scales poorly across multi-tunnels and failovers; prone to stale routes |
+| **Dynamic BGP routing** | Exchanges prefixes, selects paths, withdraws routes on peer/link loss | Requires peer policy, filtering, ASNs, next-hop control, route propagation, monitoring |
 
-**BGP là cơ chế phân phối thông tin tuyến, không phải cơ chế bảo mật tunnel.** IPsec bảo vệ đường truyền; BGP giúp truyền đạt reachability theo cấu hình. Một phiên BGP Established không tự chứng minh traffic đã đi vào FIB hoặc ACL cho phép.
+**BGP distributes reachability, not tunnel security.** IPsec secures the transport; BGP communicates routes per config. `BGP Established` does not guarantee prefixes entered the FIB or passed ACLs.
 
-### Guardrails cho BGP trong hybrid
+### Guardrails for BGP in hybrid networks
 
-- Chỉ **advertise các CIDR đã duyệt**, không phát toàn bộ routing table không cần thiết.
-- Dùng **prefix filtering** ở cả import/export, max-prefix theo thiết bị và khả năng nền tảng.
-- Phân biệt route **received, accepted, selected, advertised**; chúng có thể khác nhau.
-- Xác định route ưu tiên, failover và nguyên tắc **không route leak giữa Guest/Production/Management**.
-- Không đưa **default route 0.0.0.0/0 hoặc ::/0** qua VPN nếu không có yêu cầu egress routing rõ ràng.
-- Nếu dùng summarization, xác minh subnet nằm trong summary có thực sự định tuyến được và policy không mở rộng ngoài mong muốn.
-- Theo dõi BGP session, route count, withdrawal, next hop, ECMP và route churn theo baseline.
+- **Advertise only approved CIDRs**; never leak whole routing tables unnecessarily.
+- Apply **prefix filtering** on both import and export, plus device-supported max-prefix limits.
+- Distinguish routes **received, accepted, selected, and advertised**—they often differ.
+- Set path preference, failover, and **no route leaks between Guest/Production/Management**.
+- Do not inject **default routes `0.0.0.0/0` or `::/0`** across VPN absent explicit egress routing design.
+- When summarizing, verify every covered subnet is genuinely routable and policies do not over-expose.
+- Baseline and monitor BGP sessions, prefix counts, withdrawals, next hops, ECMP, and route churn.
 
-**Một tuyến được học là điều kiện để chuyển gói, không phải giấy phép truy cập.** Security policy phải kiểm soát riêng.
+**A learned route enables packet forwarding, not permission to access.** Security policies must enforce access separately.
 
-### Định tuyến bất đối xứng
+### Asymmetric routing
 
-Khi chiều đi qua firewall A nhưng chiều về qua firewall B, stateful firewall không chia sẻ phiên có thể từ chối gói phản hồi. Điều đó thường biểu hiện bằng **một số ứng dụng timeout**, đặc biệt sau failover hoặc thay đổi ECMP.
+When forward packets cross Firewall A while replies return via Firewall B, non-state-sharing stateful firewalls drop replies. Symptoms typically appear as **intermittent app timeouts**, especially post-failover or after ECMP shifts.
 
-Phải kiểm tra **route ở hai đầu và trạng thái phiên firewall**, NAT, VRF cùng policy return path. Không sửa bằng cách mở Allow Any–Any chỉ vì không thấy response ở client.
+Inspect **routing at both ends, firewall session state, NAT, VRFs, and return-path policies**. Never "fix" missing replies by opening Allow Any–Any.
 
-## 9. Chọn topology: point-to-point, hub-and-spoke hay multi-hub?
+## 9. Choosing topology: point-to-point, hub-and-spoke, or multi-hub?
 
 ### 9.1. Point-to-point
 
-Khi có một data center và một mạng cloud, đường site-to-site tương đối đơn giản. Nhưng cần lưu ý **tunnel redundancy, DNS và route overlap** ngay từ đầu nếu dự kiến mở rộng.
+Connecting one DC to one cloud network is straightforward. Still plan **tunnel redundancy, DNS, and non-overlapping CIDRs** upfront to avoid painful expansion later.
 
 ### 9.2. Hub-and-spoke
 
@@ -285,121 +285,121 @@ Khi có một data center và một mạng cloud, đường site-to-site tương
                Prod App   Analytics
 ~~~
 
-Hub có thể tập trung routing, firewall, DNS forwarding, egress và logging. Ưu điểm là quản trị nhất quán; nhược điểm là **hairpin traffic, chi phí truyền qua hub, giới hạn công suất và fault domain**. Không nên mặc định spoke A có thể đi tới spoke B chỉ vì cả hai đã gắn hub — cần route và security policy được duyệt.
+A hub centralizes routing, firewalls, DNS forwarding, egress, and logging. Pros: consistent governance. Cons: **hairpinning, hub transit costs, throughput caps, and shared fault domain**. Never let Spoke A reach Spoke B automatically just because both attach to the hub—require explicit approved routes and security policies.
 
 ### 9.3. Multi-hub/multi-region
 
-Với nhiều region hoặc nhiều nhà cung cấp, có thể dùng **nhiều hub độc lập** để giảm một điểm lỗi. Tuy nhiên, phải tránh **route loop, quảng bá chéo không kiểm soát và hairpin liên vùng**. Quyết định active-active hay active-standby phụ thuộc khả năng gateway, BGP, firewall state, path symmetry và ngân sách.
+Across multiple regions or providers, **independent regional hubs** reduce single-point outages. Guard carefully against **routing loops, uncontrolled cross-advertisements, and cross-region hairpins**. Active-active vs. active-standby depends on gateways, BGP, firewall state, path symmetry, and budget.
 
-### 9.4. Mesh khi nào phù hợp?
+### 9.4. When does mesh fit?
 
-Full mesh có thể giảm số hop giữa các site, nhưng số quan hệ kết nối và policy tăng nhanh khi số site lớn. Một tổ chức ít site quan trọng có thể cần direct connectivity riêng cho vài luồng latency-sensitive, trong khi phần lớn workload vẫn đi qua hub.
+Full mesh cuts hop counts between sites, yet connection links and policies multiply rapidly as sites grow. An org with a few critical sites may add dedicated direct links for latency-sensitive flows while keeping general workloads hub-and-spoke.
 
-**Chọn topology dựa trên luồng nghiệp vụ và fault domain**, không chỉ theo số nút trong sơ đồ.
+**Select topologies around business flows and fault domains**, not node count in a diagram.
 
-## 10. High availability và thiết kế failover
+## 10. High availability and failover design
 
-Một tunnel có thể mất vì Internet uplink, thiết bị VPN, cloud gateway, routing peer, chứng chỉ, rekey hoặc một vùng hạ tầng cloud gặp lỗi. Do đó, **“có hai tunnel” chưa chắc là HA** nếu cả hai cùng đi qua một router, một ISP hoặc một gateway duy nhất.
+Tunnels can drop due to Internet uplinks, VPN gear, cloud gateways, BGP peers, certificates, rekeys, or cloud zone outages. Thus **"having two tunnels" is not HA** if both share one router, ISP, or single gateway.
 
-### Những lớp dự phòng
+### Redundancy layers
 
-| Lớp | Khả năng dự phòng | Điều cần xác minh |
+| Layer | Redundancy capability | What to verify |
 |---|---|---|
-| **On-prem edge** | Hai VPN gateway/firewall theo HA phù hợp | State, routing ownership, heartbeat, firmware và config sync |
-| **Internet uplink** | Hai ISP/đường độc lập khi có thể | Thực sự khác failure domain; BGP/route ưu tiên đúng |
-| **IPsec tunnels** | Hai hoặc nhiều tunnel độc lập theo khả năng cloud | Rekey, DPD, failover, path symmetry |
-| **Cloud VPN gateway** | Gateway/zone dự phòng theo kiến trúc provider | SLA, điểm kết thúc, giới hạn route/BGP, khả năng thay đổi |
-| **Cloud transit/hub** | Năng lực xử lý và dự phòng network path | Không tạo điểm nghẽn duy nhất ở firewall/NVA |
-| **DNS và identity** | Resolver/RADIUS/IdP/PKI có kế hoạch dự phòng | VPN lên nhưng đăng nhập hoặc phân giải tên vẫn có thể lỗi |
-| **Ứng dụng** | Multi-AZ/region, LB, database HA | VPN khỏe không đồng nghĩa ứng dụng có HA |
+| **On-prem edge** | Dual HA VPN gateways/firewalls | State, routing ownership, heartbeats, firmware/config sync |
+| **Internet uplink** | Dual independent ISPs/circuits where feasible | Truly separate failure domains; accurate BGP/route preference |
+| **IPsec tunnels** | Two or more independent tunnels per cloud design | Rekey, DPD, failover, path symmetry |
+| **Cloud VPN gateway** | Provider-redundant gateway/zones | SLAs, termination endpoints, route/BGP limits, mutability |
+| **Cloud transit/hub** | Forwarding capacity and path redundancy | Avoid single NVA/firewall bottlenecks |
+| **DNS and identity** | Redundant resolvers/RADIUS/IdP/PKI | Even with VPN up, logins or name lookups can fail |
+| **Applications** | Multi-AZ/region, LBs, DB HA | Healthy VPN does not make applications highly available |
 
-### Active-active so với active-standby
+### Active-active vs. active-standby
 
-- **Active-active:** nhiều đường có thể vận chuyển traffic cùng lúc, hữu ích cho cân bằng tải hoặc redundancy nhưng phải quan tâm **ECMP hashing, asymmetric return và stateful firewall**.
-- **Active-standby:** đường dự phòng ít được sử dụng cho đến khi có lỗi; dễ kiểm soát một số path nhưng dễ để sót lỗi trên đường standby nếu không kiểm thử định kỳ.
+- **Active-active:** multiple paths carry traffic concurrently, aiding load distribution and redundancy, yet requires attention to **ECMP hashing, asymmetric returns, and stateful firewalls**.
+- **Active-standby:** backup path sits idle until fault; simplifies symmetry yet risks undetected drift on the standby path unless tested regularly.
 
-### Failover không phải luôn tức thời
+### Failover is rarely instantaneous
 
-Thời gian khôi phục có thể bao gồm:
+Recovery time spans multiple stages:
 
 ~~~text
-Fault xảy ra
+Fault occurs
     |
     v
-Phát hiện link/peer lỗi (DPD/BFD/health)
+Detect link/peer loss (DPD/BFD/health)
     |
     v
-Tunnel/route rút hoặc đổi ưu tiên
+Withdraw or re-prioritize tunnel/route
     |
     v
-RIB/FIB hội tụ + firewall state xử lý
+RIB/FIB convergence + firewall state handling
     |
     v
-DNS/app retry hoặc client reconnect
+DNS/app retries or client reconnect
     |
     v
-Giao dịch người dùng phục hồi
+User transactions recover
 ~~~
 
-**RTO và RPO khác nhau:** Recovery Time Objective (RTO) nói về thời gian khôi phục dịch vụ; Recovery Point Objective (RPO) liên quan mức dữ liệu có thể mất trong quy trình recovery. VPN failover có thể đóng góp vào RTO nhưng không thay thế thiết kế sao lưu/nhất quán dữ liệu cho RPO.
+**RTO and RPO differ:** Recovery Time Objective (RTO) measures service recovery duration; Recovery Point Objective (RPO) measures tolerable data loss during recovery. VPN failover contributes to RTO yet never replaces data backups/consistency for RPO.
 
-## 11. Remote access: không cấp toàn mạng chỉ vì người dùng đăng nhập VPN
+## 11. Remote access: never open the whole network just because a user logged in
 
-Remote-access VPN bổ sung một loại endpoint **không luôn nằm trong vùng vật lý do doanh nghiệp kiểm soát**. Laptop có thể kết nối từ Wi-Fi tại nhà, sân bay hoặc hotspot công cộng. Vì thế cần kết hợp:
+Remote-access VPN introduces endpoints **outside physical corporate boundaries**. Laptops connect from homes, airports, or public hotspots, requiring:
 
-1. **MFA/phương thức xác thực chống phishing phù hợp**, đặc biệt với quyền quản trị.
-2. **Device posture:** trạng thái MDM/EDR, bản vá, mã hóa đĩa, certificate, khóa màn hình theo chính sách.
-3. **Least privilege:** cấp route và ACL chỉ tới tài nguyên, cổng, ứng dụng được phép.
-4. **Session controls:** timeout, xác thực lại khi rủi ro thay đổi, revoke khi user/device bị thu hồi.
-5. **Phân đoạn theo vai trò:** nhân viên, nhà thầu, vendor và admin không nhận cùng mức quyền.
-6. **Logging:** user/device/session ID, IP pool, thay đổi role, thất bại MFA và hoạt động tại điểm thực thi.
-7. **Endpoint hardening:** local firewall, EDR, certificate validation và kiểm soát tách dữ liệu.
+1. **MFA/phishing-resistant auth**, especially for privileged roles.
+2. **Device posture:** MDM/EDR state, patches, disk encryption, certificates, screen lock per policy.
+3. **Least privilege:** routes and ACLs strictly to permitted resources, ports, and apps.
+4. **Session controls:** timeouts, risk-based reauthentication, revocation when user/device loses eligibility.
+5. **Role segmentation:** employees, contractors, vendors, and admins receive distinct scopes.
+6. **Logging:** user/device/session IDs, IP pools, role edits, MFA failures, enforcement activity.
+7. **Endpoint hardening:** local firewalls, EDR, cert validation, data-separation controls.
 
-### Remote access và site-to-site đi chung đường hay tách?
+### Combine or separate remote access and site-to-site?
 
-Một số doanh nghiệp kết thúc hai loại VPN tại cùng nền tảng, số khác dùng các gateway hoặc tenant riêng. Quyết định phụ thuộc **khả năng cách ly policy, tải, HA, quản lý identity, kiểm toán và blast radius**. Không nên mặc định người dùng remote được gắn trực tiếp vào mạng database chỉ vì gateway cùng site-to-site có tuyến tới database.
+Some firms terminate both on shared gear; others isolate gateways or tenants. Decide by **policy isolation, capacity, HA, identity management, auditability, and blast radius**. Never give remote users direct routes to databases simply because the same gateway carries a site-to-site link to the database network.
 
-### Mô hình phân quyền minh họa
+### Illustrative authorization model
 
-| Vai trò | Tài nguyên được phép | Điều không nên cấp mặc định |
+| Role | Permitted resources | What must not be granted by default |
 |---|---|---|
-| Employee | Portal và app nội bộ qua gateway | Truy cập trực tiếp DB hoặc mọi subnet cloud |
-| Cloud developer | Dev/test API theo role và phiên | Production network, management interface không có phê duyệt |
-| Operations admin | Bastion và control plane đã xác thực mạnh | SSH/RDP thẳng tới mọi máy từ client không quản lý |
-| Vendor | Một ứng dụng hoặc môi trường được chỉ định, có thời hạn | Route tới toàn bộ VPC/VNet hoặc data center |
-| Incident responder | Quyền khẩn cấp theo quy trình, có audit | Quyền vĩnh viễn không cần review |
+| Employee | Portals and internal apps via gateway | Direct DB access or all cloud subnets |
+| Cloud developer | Dev/test APIs per role and session | Production networks, unapproved management UIs |
+| Operations admin | Bastions and strongly authenticated control planes | Direct SSH/RDP to all servers from unmanaged clients |
+| Vendor | One designated app or environment, time-bounded | Routes to entire VPC/VNet or data center |
+| Incident responder | Workflow-governed emergency rights with audit | Permanent unreviewed access |
 
-**MFA ở cửa VPN không thay thế authorization tại ứng dụng.** Một kết nối đã được xác thực vẫn có thể bị lợi dụng nếu tài khoản bị chiếm hoặc endpoint nhiễm mã độc.
+**VPN-gate MFA does not replace application authorization.** Authenticated links can still be abused if accounts or endpoints are compromised.
 
-## 12. Split tunneling và full tunneling
+## 12. Split tunneling and full tunneling
 
-**Full tunnel** thường đưa phần lớn hoặc toàn bộ traffic theo policy vào VPN trước khi ra Internet. **Split tunnel** chỉ đưa những đích cụ thể vào VPN, còn traffic khác đi qua đường mạng cục bộ.
+**Full tunnel** usually routes most or all policy-scoped traffic over VPN before Internet egress. **Split tunnel** routes only designated targets over VPN while other traffic exits locally.
 
-| Tiêu chí | Full tunnel | Split tunnel |
+| Criterion | Full tunnel | Split tunnel |
 |---|---|---|
-| Đường Internet thông thường | Qua gateway tổ chức nếu chính sách định tuyến như vậy | Có thể đi trực tiếp từ client |
-| Khả năng kiểm soát egress | Tập trung hơn nếu traffic thực sự đi qua gateway | Cần endpoint/secure web gateway/DNS controls bổ trợ |
-| Băng thông/độ trễ | Có thể tăng backhaul và tải VPN | Có thể giảm tải và độ trễ cho SaaS/Internet |
-| Khả năng làm việc từ xa | Phụ thuộc năng lực VPN gateway và uplink | Có thể phù hợp SaaS, nhưng tăng yêu cầu bảo vệ client |
-| Rủi ro đáng chú ý | Gateway là điểm nghẽn; chính sách quá rộng | Route/DNS leak, traffic bypass điểm giám sát, IPv6 khác IPv4 |
+| Standard Internet path | Via corporate gateway if configured so | Direct from client |
+| Egress control | Centralized if traffic genuinely enters gateway | Requires endpoint/SWG/DNS controls |
+| Bandwidth/latency | Adds backhaul and VPN load | Cuts load and SaaS/Internet latency |
+| Remote usability | Depends on VPN gateway and uplink capacity | Suits SaaS well; increases client protection needs |
+| Notable risks | Gateway bottleneck; overly wide policies | Route/DNS leaks, bypassed inspection, IPv6 vs. IPv4 skew |
 
-**Không nên coi full tunnel luôn an toàn hơn hoặc split tunnel luôn kém an toàn.** Phải dựa trên loại dữ liệu, thiết bị có quản lý, chính sách truy cập và kiến trúc giám sát. Ngay cả full tunnel có thể có **local-subnet exceptions, IPv6 routes hoặc ứng dụng bypass** theo cấu hình; cần kiểm chứng traffic thực tế.
+**Never assume full tunnel is always safer or split tunnel always worse.** Base decisions on data sensitivity, device management, access policy, and monitoring design. Even full tunnels can contain **local-subnet exceptions, IPv6 paths, or app bypasses**; test real traffic.
 
-### DNS leak và IPv6 leak
+### DNS leaks and IPv6 leaks
 
-Một máy nhận DNS resolver nội bộ qua VPN nhưng browser vẫn sử dụng DoH bên ngoài, hoặc có IPv6 default route đi trực tiếp ra Internet trong khi IPv4 dùng VPN. Điều đó có thể vi phạm chính sách nếu tổ chức yêu cầu resolver/egress tập trung.
+A host may get internal DNS via VPN yet keep external DoH in the browser, or hold a direct IPv6 default route outside an IPv4 tunnel. That can violate centralized resolver/egress policies.
 
-Kiểm tra cần thực hiện theo **OS/browser/client/VPN mode**, không chỉ nhìn một dòng default route. Những kiểm soát như kill switch, local LAN access, always-on VPN và policy DoH phải có **thiết kế và ngoại lệ rõ**, vì bật sai có thể khiến người dùng mất kết nối ngay cả khi VPN đang lỗi.
+Test across **OS/browser/client/VPN modes**, not one default-route line. Controls like kill switches, local LAN access, always-on VPN, and DoH rules need **careful design and narrow exceptions** to avoid stranding users during VPN outages.
 
-## 13. DNS hybrid: phân giải tên qua nhiều môi trường
+## 13. Hybrid DNS: resolving names across environments
 
-VPN lên nhưng ứng dụng không hoạt động thường bắt nguồn từ **DNS resolution**, không phải mã hóa. Tổ chức có thể có:
+A working VPN where apps still fail frequently traces back to **DNS resolution**, not encryption. Organizations often operate:
 
-- DNS nội bộ cho tên tài nguyên on-prem.
-- DNS private của cloud cho workload trong VPC/VNet.
-- DNS public cho website Internet.
-- Split-horizon DNS trả lời khác nhau tùy nguồn truy vấn và chính sách.
-- Conditional forwarding giữa recursive resolver theo namespace được phê duyệt.
+- On-prem internal DNS for data-center resources.
+- Cloud private DNS for VPC/VNet workloads.
+- Public DNS for external websites.
+- Split-horizon DNS varying answers by query origin and policy.
+- Conditional forwarding between recursive resolvers for approved namespaces.
 
 ~~~text
 Employee / Remote VPN
@@ -407,40 +407,40 @@ Employee / Remote VPN
      [Corp Resolver]
        /         \
 Internal zone   Conditional forward
- on-prem          tới Cloud Resolver
+  on-prem          to Cloud Resolver
                       |
                 Cloud private zone
                       |
                   Cloud API
 ~~~
 
-### Ví dụ domain phân giải
+### Domain resolution examples
 
-| Tên ví dụ | Nguồn dữ liệu DNS | Điều kiện |
+| Example name | Authoritative DNS source | Conditions |
 |---|---|---|
-| **db01.corp.example.test** | Internal DNS on-prem | Chỉ trả lời phù hợp với mạng/vùng được phép |
-| **api.prod.cloud.example.test** | Cloud private DNS zone | Resolver nội bộ forward qua đường được quản lý nếu cần |
-| **www.example.test** | Public authoritative DNS | Không mặc nhiên đưa qua VPN nếu split tunnel và policy không yêu cầu |
+| **db01.corp.example.test** | On-prem internal DNS | Responds only per allowed network/zone |
+| **api.prod.cloud.example.test** | Cloud private DNS zone | Internal resolver forwards over managed link if needed |
+| **www.example.test** | Public authoritative DNS | Do not force over VPN unless required by split/full policy |
 
-Những tên **example.test** là ví dụ tài liệu. Với sản phẩm cloud thực tế, tên resolver endpoint, cách forward, inbound/outbound resolver và security policy phụ thuộc nhà cung cấp.
+`.test` names are documentation examples. On real clouds, resolver endpoints, inbound/outbound forwarders, and security policies vary by provider.
 
-### Checklist DNS khi dựng VPN
+### DNS checklist for VPN builds
 
-1. Định nghĩa **namespace nào thuộc đâu** và owner của mỗi zone.
-2. Cấu hình resolver có **quyền truy cập qua VPN** và định tuyến chiều về phù hợp.
-3. Tránh forwarding loop giữa on-prem và cloud.
-4. Kiểm tra split-horizon và cache/TTL khi đổi địa chỉ workload.
-5. Kiểm soát DNS egress/DoH của remote client theo chính sách.
-6. Phân biệt lỗi **DNS NXDOMAIN/SERVFAIL/timeout** với lỗi TCP/TLS hoặc firewall.
-7. Kiểm tra DNS theo cả **IPv4/IPv6**, gồm AAAA và các interface có thể dùng resolver khác.
+1. Define **which namespace lives where** and each zone's owner.
+2. Ensure resolvers are **reachable over VPN** with valid return paths.
+3. Prevent forwarding loops between on-prem and cloud.
+4. Verify split-horizon views and cache TTLs during workload IP changes.
+5. Enforce client DNS egress/DoH policies.
+6. Distinguish **DNS NXDOMAIN/SERVFAIL/timeout** from TCP/TLS or firewall failures.
+7. Test DNS across **IPv4 and IPv6**, including AAAA records and secondary interfaces.
 
-**DNS name resolution không chứng minh quyền truy cập.** Client có thể phân giải tên private mà vẫn bị firewall/authorization từ chối — đó có thể là hành vi đúng của hệ thống.
+**DNS resolution does not prove access permission.** A client resolving a private IP yet hitting a firewall/auth deny may be seeing intended security enforcement.
 
-## 14. Phân đoạn, firewall và Zero Trust trong VPN hybrid
+## 14. Segmentation, firewalls, and Zero Trust in hybrid VPN
 
-Một lỗi thiết kế thường gặp là khai báo route tổng thể rồi tạo rule **allow all traffic between on-prem and cloud** để “đỡ vướng”. Cách này biến VPN thành đường đi rộng, tăng khả năng lateral movement khi một host bị xâm nhập.
+A frequent design mistake is configuring blanket routes and adding an **allow all traffic between on-prem and cloud** rule for convenience. That creates a wide highway for lateral movement from any compromised host.
 
-### Phân tầng trust zone
+### Tiered trust zones
 
 ~~~text
         [On-prem Employee]    [Remote VPN Client]
@@ -458,21 +458,21 @@ Một lỗi thiết kế thường gặp là khai báo route tổng thể rồi 
                   Application Identity
 ~~~
 
-Chính sách nên ràng buộc:
+Policies should constrain:
 
-- **Nguồn:** site, VLAN/VRF, device posture, identity group hoặc service identity.
-- **Đích:** application, subnet và port cần thiết; tránh cho quyền cả CIDR nếu không cần.
-- **Chiều truy cập:** ai được **khởi tạo phiên** tới đâu; stateful reply khác với cho phép kết nối mới.
-- **Môi trường:** dev/test/prod và tài nguyên quản trị có boundary riêng.
-- **Logging/inspection:** traffic nào phải qua IDS/IPS/WAF/NDR/DLP, và điểm đặt sensor có thấy dữ liệu đã mã hóa không.
-- **Ứng dụng:** mTLS/TLS, authorization, secret management và logging nghiệp vụ sau gateway.
+- **Source:** site, VLAN/VRF, device posture, identity group, or service identity.
+- **Destination:** needed apps, subnets, and ports; avoid whole CIDRs when unnecessary.
+- **Direction:** who may **initiate sessions** where; stateful replies differ from allowing fresh inbound connections.
+- **Environment:** separate boundaries for dev/test/prod and management assets.
+- **Logging/inspection:** which traffic crosses IDS/IPS/WAF/NDR/DLP, and whether sensors can read encrypted layers.
+- **Applications:** mTLS/TLS, authorization, secret management, and business audit logs downstream.
 
-### Mã hóa hai tầng khi cần
+### Two-layer encryption where warranted
 
 ~~~text
 Application Client
      |
-     | HTTPS/mTLS (end-to-end ứng dụng)
+     | HTTPS/mTLS (end-to-end app)
      v
  On-prem VPN Gateway == IPsec == Cloud VPN Gateway
                                         |
@@ -483,120 +483,120 @@ Application Client
                                  Application Server
 ~~~
 
-IPsec bảo vệ đoạn gateway-to-gateway; **TLS/mTLS** có thể tiếp tục bảo vệ end-to-end ở tầng ứng dụng theo thiết kế. IDS trên đường Internet thường chỉ thấy **outer IPsec metadata**; sensor sau điểm giải mã IPsec có thể thấy inner IP flow nhưng **chưa chắc đọc được HTTPS**. Phải xác định visibility theo từng lớp, không tuyên bố giám sát được toàn bộ payload chỉ vì có tunnel.
+IPsec protects gateway-to-gateway transit; **TLS/mTLS** continues end-to-end application protection by design. Internet IDS sensors see only **outer IPsec metadata**; sensors behind IPsec decryption see inner IP flows yet **still cannot inspect HTTPS payloads**. Document exact visibility per layer instead of claiming full payload inspection purely from having a tunnel.
 
-## 15. Quản lý danh tính, chứng chỉ và khóa theo vòng đời
+## 15. Lifecycle management for identities, certificates, and keys
 
-VPN phụ thuộc thông tin xác thực peer và user. Cần có quy trình **tạo, cấp phát, lưu giữ, sử dụng, xoay vòng và thu hồi** các bí mật đó.
+VPNs depend on peer and user credentials. Maintain processes to **generate, distribute, store, use, rotate, and revoke** secrets.
 
-### Chứng chỉ so với pre-shared key
+### Certificates vs. pre-shared keys
 
-| Khía cạnh | PSK | Certificate/PKI |
+| Aspect | PSK | Certificate/PKI |
 |---|---|---|
-| Cấp phát | Chia sẻ bí mật phù hợp cấu hình | Cấp chứng chỉ từ PKI tin cậy |
-| Quản lý nhiều peer | Khó khi dùng chung bí mật hoặc cần đổi đồng loạt | Thường hỗ trợ định danh riêng và thu hồi theo chứng chỉ |
-| Rủi ro | PSK yếu/lộ hoặc bị chia sẻ quá rộng | Sai PKI, trust chain, key protection, thời hạn và revocation |
-| Rotation | Cần phối hợp hai đầu | Cần quản trị vòng đời CA, cert và private key |
-| Điều kiện chọn | Khả năng cloud gateway, quy định tổ chức | Khả năng platform, PKI, danh tính và automation |
+| Provisioning | Share config-aligned secret | Issue certs from trusted PKI |
+| Multi-peer scale | Clumsy when shared widely or rotated en masse | Supports unique identities and per-cert revocation |
+| Risk | Weak/leaked or over-shared PSK | Misconfigured PKI, trust chains, key storage, expiry, revocation |
+| Rotation | Must coordinate both sides | Requires CA, cert, and private-key lifecycle governance |
+| Selection factors | Cloud gateway support, org policies | Platform capabilities, PKI maturity, automation |
 
-**Không tự giả định certificate luôn được hỗ trợ ở mọi kiểu cloud VPN gateway**, hoặc mọi sản phẩm xác minh danh tính peer theo cùng quy tắc. Phải kiểm chứng tính năng, key storage và thông số xác thực của sản phẩm.
+**Never assume certificates work identically across every cloud VPN gateway**, or that all products validate peer identities identically. Verify exact features, key storage, and identity checks per product.
 
-### Checklist secret management
+### Secret management checklist
 
-1. Mỗi VPN peer/gateway có định danh và owner rõ.
-2. Không đưa PSK/private key vào mã nguồn, CI logs hoặc ticket.
-3. Giới hạn quyền đọc/đổi bí mật; audit toàn bộ thao tác.
-4. Có lịch thay và kiểm tra **hết hạn chứng chỉ**, rekey và khả năng rollback.
-5. Xác minh peer identity/trust chain, không chỉ “certificate tồn tại”.
-6. Xử lý user offboarding, thiết bị mất, nhà thầu hết hạn quyền và token/session revoke.
-7. Có phương án ứng cứu khi khóa/CA/PSK bị lộ hoặc thất lạc.
+1. Every VPN peer/gateway has an explicit identity and owner.
+2. Never put PSKs/private keys into source control, CI logs, or tickets.
+3. Restrict secret read/edit rights; audit every operation.
+4. Schedule **certificate expiration**, rekey, and rollback drills.
+5. Validate peer identity/trust chains, not merely "certificate exists."
+6. Execute offboarding, lost-device revocations, contractor expiries, and token/session kills.
+7. Maintain emergency response plans if keys/CAs/PSKs leak.
 
-### Tách quyền cấu hình VPN khỏi quyền ứng dụng
+### Separate VPN config privileges from application privileges
 
-Người có quyền **sửa route hoặc firewall** ở cloud hub có thể tạo tác động rộng hơn người chỉ được **truy cập một ứng dụng**. Vì vậy cần phân quyền quản trị VPN, cloud network, IAM, security rule và log bằng **least privilege + separation of duties** khi phù hợp.
+Anyone able to **edit hub routes or firewalls** holds far broader blast radius than an application user. Apply **least privilege + separation of duties** across VPN admins, cloud networking, IAM, security rules, and logs.
 
-## 16. Hiệu năng: throughput, latency, MTU và chi phí
+## 16. Performance: throughput, latency, MTU, and cost
 
-Một kiến trúc VPN vừa phải đáp ứng bảo mật, vừa phải có đủ năng lực cho tải thật. Những giới hạn thường gặp:
+Hybrid VPNs must balance security with production capacity. Common constraints include:
 
-- Khả năng mã hóa/giải mã của VPN gateway/CPU hoặc accelerator.
-- Băng thông underlay, độ trễ Internet và packet loss.
-- Số tunnel/SA/BGP peer theo giới hạn sản phẩm.
-- MTU và overhead của IPsec/NAT-T, overlay hoặc tunnel bổ sung.
-- Thông lượng của cloud transit, virtual firewall, NAT, proxy và link on-prem.
-- Chi phí egress/inter-region, thiết bị, subscription và logging.
+- Crypto throughput of gateway CPUs or hardware accelerators.
+- Underlay bandwidth, Internet RTT, and packet loss.
+- Tunnel/SA/BGP peer quotas per product.
+- MTU and overhead from IPsec/NAT-T, overlays, or nested tunnels.
+- Cloud transit, virtual firewall, NAT, proxy, and on-prem circuit limits.
+- Cloud egress/inter-region data fees, appliances, subscriptions, and log ingestion.
 
-### MTU và Path MTU Discovery
+### MTU and Path MTU Discovery
 
-IPsec thêm header/overhead; kích thước **inner packet** thích hợp có thể nhỏ hơn MTU của liên kết vật lý. Nếu một gói có cờ/điều kiện không cho fragmentation mà đường đi không hỗ trợ kích thước đó, có thể xảy ra **black-hole MTU**: một số ping nhỏ chạy, nhưng HTTPS/upload/tác vụ lớn lỗi.
+IPsec adds encapsulation overhead, shrinking **inner packet** capacity below physical link MTU. When DF flags prevent fragmentation and paths drop oversized packets, **MTU black-holes** occur: small pings pass while HTTPS/uploads hang.
 
 ~~~text
 Inner packet (IP + TCP/UDP + data)
           |
           v
-IPsec Encapsulation (ESP / NAT-T nếu dùng)
+IPsec Encapsulation (ESP / NAT-T if used)
           |
           v
-Outer packet lớn hơn inner packet
+Outer packet larger than inner packet
           |
      Underlay path MTU
           |
-          +-- Vừa: chuyển tiếp
+          +-- Fits: forward
           |
-          +-- Quá lớn: fragmentation hoặc ICMP
+          +-- Too big: fragment or ICMP
                 Packet Too Big / Fragmentation Needed
-                tùy IP version và điều kiện đường truyền
+                per IP version and path rules
 ~~~
 
-**Không nên chặn toàn bộ ICMP/ICMPv6**: Path MTU Discovery có thể cần những thông báo lỗi thích hợp. **TCP MSS adjustment** có thể là một phần giải pháp trên thiết bị hỗ trợ, nhưng không áp dụng mù một giá trị cho mọi VPN, giao thức hoặc flow UDP. Cần kiểm tra overhead thật, giao thức, path MTU, xử lý IPv4/IPv6 và ứng dụng.
+**Never block all ICMP/ICMPv6**: Path MTU Discovery relies on specific error messages. **TCP MSS clamping** can help on supporting devices, yet never blindly apply one number across all VPNs, protocols, or UDP flows. Measure real overhead, protocols, path MTU, IPv4/IPv6 behavior, and apps.
 
-### Độ trễ và hairpin
+### Latency and hairpinning
 
-Nếu một cloud service ở region gần người dùng lại gọi về on-prem để xác thực/dữ liệu rồi chuyển tiếp sang region khác, mỗi lượt request có thể tạo thêm nhiều RTT. Hãy đo **p95/p99 latency theo luồng nghiệp vụ**, không chỉ ping giữa hai gateway. Tối ưu topology, DNS và vị trí dịch vụ có thể quan trọng hơn chỉ tăng thông lượng VPN.
+If a regional cloud service calls back on-prem for auth/data before calling another region, every request incurs extra RTTs. Measure **business-flow p95/p99 latency**, not just gateway-to-gateway pings. Optimizing topology, DNS, and service placement often outperforms simply buying bigger VPN pipes.
 
-## 17. Monitoring và logging: biết tunnel khỏe chưa đủ
+## 17. Monitoring and logging: knowing the tunnel is healthy is not enough
 
-Một dashboard VPN hybrid nên có **ba lớp**:
+A hybrid VPN dashboard needs **three layers**:
 
-| Lớp | Chỉ số/nhật ký | Điều nó giúp trả lời |
+| Layer | Metrics/logs | What it answers |
 |---|---|---|
-| **Tunnel/control plane** | IKE SA/Child SA, DPD/liveness, rekey errors, peer status, BGP neighbor, route updates | Tunnel/peer có đang thương lượng và duy trì trạng thái? |
-| **Network/data plane** | Byte/packet theo tunnel, latency/loss, drop, firewall denies, NAT, route/FIB, flow logs | Gói có thực sự được chuyển qua đường dự kiến? |
-| **Identity/application** | Login/MFA, device posture, DNS resolution, API success, HTTP status, app trace, transaction result | Người dùng/dịch vụ có hoàn thành nghiệp vụ đúng không? |
+| **Tunnel/control plane** | IKE SA/Child SA, DPD/liveness, rekey errors, peer state, BGP neighbors, route updates | Are tunnels/peers negotiating and staying healthy? |
+| **Network/data plane** | Per-tunnel bytes/packets, latency/loss, drops, firewall denies, NAT, routes/FIB, flow logs | Are packets actually crossing the intended path? |
+| **Identity/application** | Login/MFA, device posture, DNS lookups, API success, HTTP status, traces, transactions | Are users/services completing real work properly? |
 
-### Sự kiện cần cảnh báo
+### Events to alert on
 
-1. Tunnel mất hoặc liveness thất bại, đặc biệt nếu **tất cả đường dự phòng** cùng ảnh hưởng.
-2. BGP neighbor down, prefix quan trọng bị withdraw hoặc route xuất hiện ngoài policy.
-3. Chứng chỉ sắp hết hạn, lỗi rotation, tăng IKE negotiation/rekey failure.
-4. Traffic đổi next hop/điểm kết thúc và firewall session errors tăng.
-5. DNS conditional forwarding không hoạt động hoặc resolver timeout.
-6. Remote VPN login thất bại/MFA bất thường, thiết bị posture không đạt, session bất thường.
-7. Tunnel byte counters vẫn tăng nhưng **API success rate giảm**, gợi ý vấn đề app/DNS/MTU/ACL.
-8. Lưu lượng VPN tăng bất thường so với baseline, đặc biệt tới những subnet không nằm trong ma trận truy cập.
-9. Tunnel health bình thường nhưng **latency, loss hoặc DB connection errors** vượt SLO.
+1. Tunnel drop or liveness failure, especially if **all redundant paths** fail together.
+2. BGP neighbor down, critical prefix withdrawn, or out-of-policy route learned.
+3. Certificates nearing expiry, failed rotations, rising IKE negotiation/rekey errors.
+4. Traffic shifting next hops/endpoints alongside rising firewall session errors.
+5. Broken conditional DNS forwarding or resolver timeouts.
+6. Failed remote VPN logins/MFA spikes, non-compliant posture, anomalous sessions.
+7. Tunnel byte counters rising while **API success rates drop**, pointing to app/DNS/MTU/ACL faults.
+8. Traffic surging off-baseline, especially toward subnets absent from the access matrix.
+9. Healthy tunnel metrics while **latency, packet loss, or DB errors** breach SLOs.
 
-**Tunnel UP không phải SLI cuối cùng.** Hãy dùng synthetic probe hoặc giao dịch kiểm thử có quyền từ đúng zone, qua đường dự kiến và kiểm tra ứng dụng thật.
+**Tunnel UP is not the final SLI.** Run authorized synthetic probes or controlled transactions from target zones across intended paths to verify real applications.
 
-### Quyền riêng tư trong logs
+### Log privacy
 
-Remote VPN logs có thể chứa user ID, device ID, địa chỉ IP tại nhà, thời gian làm việc và hoạt động ứng dụng. Cần:
+Remote VPN logs capture user IDs, device IDs, home IPs, work hours, and app activity. Ensure:
 
-- Chỉ thu trường phục vụ security/operations với mục đích và retention rõ ràng.
-- Che token, password, PSK, private key và dữ liệu nhạy cảm trong log/ticket.
-- Ghi audit khi xem/cấp quyền truy cập log.
-- Phân biệt **IP pool của VPN** với identity của người dùng; NAT hoặc IP tái sử dụng cần gắn timestamp và session ID.
+- Collect only security/operational fields with defined purpose and retention.
+- Redact tokens, passwords, PSKs, private keys, and sensitive payloads from logs/tickets.
+- Audit log viewing and permission grants.
+- Separate **VPN IP pools** from user identities; join NAT or reused IPs with timestamps and session IDs.
 
-## 18. Infrastructure as Code, drift và quản lý thay đổi
+## 18. Infrastructure as Code, drift, and change management
 
-Với nhiều VPC/VNet, region và tunnel, thao tác thủ công dễ tạo cấu hình lệch nhau. Có thể dùng **Infrastructure as Code (IaC)** và nguồn sự thật được phê duyệt để quản lý:
+Across multiple VPCs/VNets, regions, and tunnels, manual clicks breed inconsistency. Use **Infrastructure as Code (IaC)** and approved sources of truth to manage:
 
-- CIDR, VPN peers, tunnel endpoints và route propagation policy.
-- Prefix lists, route tables, firewall/security group rule và DNS forwarders.
-- Danh tính quản trị, logging, metric/alert và owner.
-- Cấu hình HA, dự phòng, change ticket và rollback.
+- CIDRs, VPN peers, tunnel endpoints, and route propagation policies.
+- Prefix lists, route tables, firewall/security group rules, and DNS forwarders.
+- Admin identities, logging, metrics/alerts, and owners.
+- HA settings, redundancy, change tickets, and rollbacks.
 
-### Cần phân biệt desired và observed state
+### Distinguish desired vs. observed state
 
 ~~~text
            IaC / Approved Network Design
@@ -614,26 +614,26 @@ Với nhiều VPC/VNet, region và tunnel, thao tác thủ công dễ tạo cấ
                 Drift alert / review
 ~~~
 
-**Không tự động sửa mọi drift ngay khi phát hiện** nếu chưa xác định đó là can thiệp ứng cứu khẩn cấp, failover có chủ đích hay lỗi cấu hình. Một vòng reconcile thiếu hiểu biết có thể hoàn tác bản sửa sự cố đang cần thiết. Cần có change owner, phê duyệt, giám sát và phương án đảo chiều.
+**Never auto-remediate all drift blindly** before checking whether it reflects an emergency fix, intentional failover, or real misconfig. Unchecked reconciliation loops can undo life-saving incident mitigations. Require change owners, approvals, monitoring, and reversibility.
 
-### Thay đổi đặc biệt rủi ro
+### High-risk changes
 
-- Thêm default route đi qua VPN.
-- Quảng bá summary prefix quá rộng.
-- Mở firewall giữa cloud production và on-prem management.
-- Thay authentication/certificate của VPN gateway.
-- Đổi BGP ASN/peer address/route preference ở cả hai đầu.
-- Bật remote access cho unmanaged device không kiểm soát posture.
-- Thay DNS forwarding hoặc split-horizon cho domain nội bộ.
-- Đổi topology hub-spoke thành đường direct mà bỏ qua inspection.
+- Pushing default routes over VPN.
+- Advertising overly broad summary prefixes.
+- Opening firewalls between cloud production and on-prem management.
+- Changing VPN gateway authentication/certificates.
+- Modifying BGP ASNs/peer IPs/route preferences on both sides.
+- Enabling remote access for unmanaged devices without posture checks.
+- Editing DNS forwarding or split-horizon for internal domains.
+- Switching hub-spoke topologies to direct links bypassing inspection.
 
-Các thay đổi này cần **kiểm thử có kiểm soát, kế hoạch rollback và xác minh chiều đi–chiều về**.
+Require **controlled testing, rollback plans, and bidirectional verification** for all high-risk edits.
 
-## 19. Thiết kế mẫu: kết nối data center với cloud production
+## 19. Sample design: connecting data center to cloud production
 
-**Bối cảnh giả định:** Data center cung cấp một dịch vụ xác thực và cơ sở dữ liệu; cloud triển khai API production. Nhân viên làm việc từ xa chỉ cần truy cập cổng ứng dụng và bastion theo vai trò. Tổ chức muốn tránh công bố DB ra Internet và có đường VPN dự phòng.
+**Fictional context:** Data center hosts an authentication service and database; cloud runs production APIs. Remote employees need only the app portal and role-scoped bastion. The company wants to keep the DB off the Internet and maintain redundant VPN links.
 
-### 19.1. Phân vùng và topology
+### 19.1. Segmentation and topology
 
 ~~~text
              [Remote Managed Laptop]
@@ -663,79 +663,79 @@ Các thay đổi này cần **kiểm thử có kiểm soát, kế hoạch rollba
                    [API Service]
 ~~~
 
-**Sơ đồ mô tả hai đường logic độc lập**, không bảo đảm vật lý khác nhau. Trước triển khai phải xác minh hai ISP/edge/gateway có thật sự giảm failure domain, chính sách route của nền tảng và việc remote VPN client cần đi qua hub hay app gateway.
+**Diagram shows two independent logical links**, not guaranteed physical diversity. Before rollout, verify both ISPs/edges/gateways genuinely separate failure domains, confirm platform route policies, and determine whether remote VPN clients traverse the hub or an app gateway.
 
-### 19.2. Bảng route mong muốn
+### 19.2. Intended routing table
 
-| Thiết bị/vùng | Destination | Next hop/đường mong muốn | Điều cần kiểm tra |
+| Device/zone | Destination | Intended next hop/path | What to verify |
 |---|---|---|---|
-| On-prem edge | **10.60.0.0/16** | VPN A, VPN B theo failover/BGP policy | Route không quảng bá nhầm Guest |
-| Cloud hub | **10.20.0.0/16** | Site-to-site VPN được quản lý | Route tới đúng on-prem gateway |
-| Cloud prod spoke | **10.20.0.0/16** | Transit/hub security path | Không bypass hub firewall |
-| On-prem apps | **10.60.0.0/16** | Internal firewall/edge | Có return route và ACL |
-| Remote-access client | Chỉ app/bastion prefixes được phép | VPN/ZTNA policy theo role | Không đưa toàn bộ DB subnet vào client nếu không cần |
-| Guest / untrusted zone | Internal management/db ranges | Không có đường truy cập được cấp quyền | Deny tại firewall, không chỉ dựa vào thiếu route |
+| On-prem edge | **10.60.0.0/16** | VPN A, VPN B per failover/BGP policy | Never advertise Guest by mistake |
+| Cloud hub | **10.20.0.0/16** | Managed site-to-site VPN | Routes to exact on-prem gateway |
+| Cloud prod spoke | **10.20.0.0/16** | Transit/hub security path | Never bypass hub firewall |
+| On-prem apps | **10.60.0.0/16** | Internal firewall/edge | Return route and ACL present |
+| Remote-access client | Permitted app/bastion prefixes only | Role-based VPN/ZTNA policy | Keep full DB subnet off client routes if unneeded |
+| Guest / untrusted zone | Internal management/db ranges | No authorized access path | Deny at firewall, not merely absent routes |
 
-Nếu cloud có thêm **10.70.0.0/16** cho analytics, việc thêm route không nên mặc nhiên tạo quyền đến data center. Cần cập nhật **IPAM + route policy + firewall + DNS + monitoring** theo luồng được duyệt.
+If cloud adds **10.70.0.0/16** for analytics, adding routes must not grant default DC access. Update **IPAM + route policy + firewall + DNS + monitoring** strictly for approved flows.
 
-### 19.3. Ma trận firewall và ứng dụng
+### 19.3. Firewall and application matrix
 
-| Nguồn | Đích | Dịch vụ | Quyết định minh họa |
+| Source | Destination | Service | Illustrative decision |
 |---|---|---|---|
-| On-prem service **10.20.10.0/24** | Cloud API **10.60.20.0/24** | TCP 443 | **ALLOW** với TLS và xác thực ứng dụng |
-| Cloud API service identity | On-prem auth service **10.20.30.0/24** | TCP 443 | **ALLOW** theo identity/policy nếu platform hỗ trợ |
-| Cloud API | On-prem DB **10.20.50.0/24** | DB port được chỉ định | Chỉ **ALLOW** cho workload đã duyệt; ưu tiên service proxy/gateway khi phù hợp |
-| Guest/Unmanaged client | On-prem DB hoặc Management | Bất kỳ | **DENY** |
-| Remote employee | Internal portal | HTTPS qua access gateway | **ALLOW** sau MFA/posture/authorization |
-| Remote operations admin | Bastion/Jump host | Protocol quản trị được duyệt | **ALLOW** theo phiên và audit |
-| Cloud analytics | Production DB | Bất kỳ ngoài danh mục | **DENY** mặc định |
+| On-prem service **10.20.10.0/24** | Cloud API **10.60.20.0/24** | TCP 443 | **ALLOW** with TLS and app auth |
+| Cloud API service identity | On-prem auth service **10.20.30.0/24** | TCP 443 | **ALLOW** by identity/policy if platform supports |
+| Cloud API | On-prem DB **10.20.50.0/24** | Designated DB port | **ALLOW** only approved workloads; prefer service proxy/gateway where suitable |
+| Guest/Unmanaged client | On-prem DB or Management | Any | **DENY** |
+| Remote employee | Internal portal | HTTPS via access gateway | **ALLOW** post MFA/posture/authorization |
+| Remote operations admin | Bastion/Jump host | Approved admin protocol | **ALLOW** per session and audit |
+| Cloud analytics | Production DB | Any unlisted | **DENY** by default |
 
-**Đây là chính sách khái niệm**, không phải cấu hình firewall production. Với rule thực tế, cần xác định chiều khởi tạo, NAT, source workload identity hoặc IP/subnet cụ thể, log, TTL của quyền và cách rule stateful xử lý phản hồi.
+**This is a conceptual policy**, not production firewall syntax. Live rules must define initiation direction, NAT, workload identity or exact source IPs/subnets, logging, grant TTLs, and stateful reply handling.
 
-### 19.4. DNS và danh tính
+### 19.4. DNS and identity
 
-- On-prem resolver sở hữu namespace nội bộ; cloud private resolver quản lý tên cloud application.
-- Chỉ forward những zone được phê duyệt, tránh vòng lặp DNS.
-- Remote client nhận/áp dụng DNS phù hợp với split/full tunnel và device policy.
-- Backend dùng TLS/mTLS, service identity, authorization; không tin mọi request chỉ vì đến từ IP tunnel.
-- Admin dùng MFA mạnh và truy cập qua bastion, không công bố cổng quản trị trực tiếp ra Internet.
+- On-prem resolvers own internal namespaces; cloud private resolvers handle cloud app names.
+- Forward only approved zones; avoid DNS loops.
+- Remote clients enforce DNS aligned with split/full tunnel and device policies.
+- Backends require TLS/mTLS, service identity, and authorization rather than trusting tunnel IPs.
+- Admins use strong MFA via bastions without exposing management ports directly on the Internet.
 
-### 19.5. Điều kiện chấp nhận thiết kế
+### 19.5. Design acceptance criteria
 
-1. VPN A/B được xác thực, rekey và giám sát.
-2. BGP/static route đúng prefix, có đường về qua boundary mong muốn.
-3. Cloud prod chỉ tới đúng app/auth/DB cần thiết.
-4. Remote employee không có lateral access vượt role.
-5. DNS private resolve đúng, không leak/bypass ngoài chính sách.
-6. Khi hỏng một đường được phép kiểm thử, đường còn lại phục hồi trong SLO.
-7. Ứng dụng/DB hoạt động, có log truy vết giữa network và app.
-8. Keys/certs, IaC, owner, alerts và rollback được tài liệu hóa.
+1. VPN A/B authenticated, rekeying cleanly, and monitored.
+2. BGP/static routes hold exact prefixes with symmetric return paths across intended boundaries.
+3. Cloud prod reaches only needed apps/auth/DB.
+4. Remote employees have no lateral access beyond role.
+5. Private DNS resolves cleanly without out-of-policy leaks/bypasses.
+6. Controlled failure of one link triggers backup recovery within SLO.
+7. Apps/DB work with traceable end-to-end network and app logs.
+8. Keys/certs, IaC, owners, alerts, and rollbacks documented.
 
-## 20. Kiểm thử nghiệm thu: cả thành công và từ chối đúng chính sách
+## 20. Acceptance testing: covering both policy allows and denies
 
-Mỗi phép thử cần có **nguồn và đích được phép**, thời gian, request/connection ID, kết quả tại gateway/firewall và kết quả ứng dụng. Test production chỉ thực hiện khi được phê duyệt, có giới hạn và stop conditions.
+Every test must record **authorized source and target**, timestamp, request/connection ID, gateway/firewall outcome, and application outcome. Run production tests only under approval, bounded scope, and clear stop conditions.
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| **HYB-01** | On-prem → Cloud API HTTPS hợp lệ | Tunnel, route, TLS/app authorization và response thành công |
-| **HYB-02** | Cloud API → On-prem service được duyệt | Đúng route chiều đi/về, firewall state, log |
-| **HYB-03** | Guest/unmanaged → DB/management qua mọi đường | Bị từ chối ở đúng security boundary |
-| **HYB-04** | Remote employee đăng nhập với MFA và thiết bị đạt posture | Chỉ nhận ứng dụng/route được phép |
-| **HYB-05** | Remote user không đạt posture hoặc bị thu hồi quyền | Không được cấp truy cập dù có network path |
-| **HYB-06** | DNS private từ on-prem tới cloud API | Resolve đúng, không loop/timeout |
-| **HYB-07** | DNS từ remote client trên split tunnel | Resolver đúng policy; không có DNS leak ngoài dự kiến |
-| **HYB-08** | Kiểm tra IPv4/IPv6 dual-stack nếu được hỗ trợ | Không có đường bypass, route và firewall tương ứng |
-| **HYB-09** | Một tunnel/peer mất trong lab hoặc maintenance được duyệt | Failover theo thiết kế, SLO dịch vụ chấp nhận được |
-| **HYB-10** | Rekey/certificate rotation theo lịch thử | Kết nối duy trì hoặc phục hồi theo thiết kế; log rõ nguyên nhân |
-| **HYB-11** | Kiểm tra đường truyền với kích thước dữ liệu ứng dụng khác nhau | Không có MTU black-hole, timeout bất thường |
-| **HYB-12** | Prefix không được phép xuất hiện từ peer (mô phỏng policy trong lab) | Không được import/quảng bá ngoài source of truth |
-| **HYB-13** | VPN tunnel UP nhưng route/cloud SG sai trong bài kiểm thử | Monitoring phát hiện ứng dụng không phục vụ, không chỉ coi tunnel UP là PASS |
-| **HYB-14** | Cloud spoke khác thử tới Production DB không có quyền | Deny theo ranh giới đã duyệt |
-| **HYB-15** | Khôi phục cấu hình sau bài thử failover | Route, DNS, log, app health và IaC desired state nhất quán |
+| **HYB-01** | Valid On-prem → Cloud API HTTPS | Tunnel, route, TLS/app authZ, and response succeed |
+| **HYB-02** | Approved Cloud API → On-prem service | Proper forward/return routes, firewall state, logs |
+| **HYB-03** | Guest/unmanaged → DB/management via any path | Blocked at exact security boundary |
+| **HYB-04** | Remote employee logs in with MFA & compliant device | Receives only permitted apps/routes |
+| **HYB-05** | Non-compliant or revoked remote user | Denied access even if network path exists |
+| **HYB-06** | On-prem private DNS lookup for cloud API | Resolves cleanly without loop/timeout |
+| **HYB-07** | Split-tunnel DNS from remote client | Uses policy resolver; no unintended DNS leaks |
+| **HYB-08** | Dual-stack IPv4/IPv6 check if supported | No bypass paths; matching routes and firewalls |
+| **HYB-09** | Single tunnel/peer drop in lab or approved maintenance | Fails over per design within service SLO |
+| **HYB-10** | Scheduled rekey/certificate rotation drill | Connections stay up or recover cleanly with clear logs |
+| **HYB-11** | Varying app payload sizes across link | No MTU black-holes or unexpected timeouts |
+| **HYB-12** | Unauthorized prefix received from peer (lab policy sim) | Blocked from import/advertisement outside source of truth |
+| **HYB-13** | Tunnel UP while cloud route/SG broken in test | Monitoring flags app outage rather than falsely marking tunnel UP as PASS |
+| **HYB-14** | Separate cloud spoke tries reaching Production DB unauthorized | Denied at approved boundary |
+| **HYB-15** | Post-failover configuration restoration | Routes, DNS, logs, app health, and IaC desired state align |
 
-**Chỉ kiểm tra ping nhỏ là chưa đủ.** ICMP có thể bị chặn; HTTPS/DB có thể lỗi vì MTU, TLS trust, auth hoặc return path. Phải kiểm tra **ứng dụng thật và những luồng bị cấm**.
+**Testing small pings alone is insufficient.** ICMP may be blocked; HTTPS/DB can still fail from MTU, TLS trust, auth, or broken return paths. Test **real applications and prohibited flows**.
 
-### Mẫu biên bản nghiệm thu
+### Acceptance test record template
 
 ~~~text
 Test ID:                HYB-01
@@ -756,58 +756,58 @@ Evidence/Reviewer:      [ticket, logs, owner]
 Rollback if needed:     [approved procedure]
 ~~~
 
-**INCONCLUSIVE** đúng khi không chứng minh được request đã đi qua tuyến định kiểm tra, log chỉ có một phía hoặc thiếu bằng chứng về firewall/ứng dụng. Không ghi PASS chỉ vì tunnel báo UP.
+**INCONCLUSIVE** applies when you cannot prove traffic traversed the tested path, logs cover only one side, or firewall/app evidence is missing. Never mark PASS purely because the tunnel reads UP.
 
-## 21. Runbook điều tra sự cố VPN hybrid
+## 21. Hybrid VPN incident investigation runbook
 
-### Giai đoạn 1 — Tách lớp lỗi
+### Phase 1 — Isolate the failing layer
 
 ~~~text
-Người dùng/API báo lỗi
+User/API reports error
           |
-          +-- DNS không resolve? -> resolver, split DNS, forwarding
+          +-- DNS fails to resolve? -> resolver, split DNS, forwarding
           |
-          +-- VPN SA không lên? -> peer, IKE, auth, NAT-T, underlay
+          +-- VPN SA down? -> peer, IKE, auth, NAT-T, underlay
           |
           +-- SA UP, BGP DOWN? -> peering, selectors, route control plane
           |
-          +-- BGP UP, thiếu route? -> filtering, propagation, RIB/FIB
+          +-- BGP UP, missing route? -> filtering, propagation, RIB/FIB
           |
-          +-- Route đúng nhưng timeout? -> firewall, NAT, return path, MTU
+          +-- Route right yet timeout? -> firewall, NAT, return path, MTU
           |
-          +-- TCP/TLS được nhưng app lỗi? -> cert, IAM, backend, DB
+          +-- TCP/TLS OK yet app fails? -> cert, IAM, backend, DB
 ~~~
 
-Đây là **sơ đồ gợi ý thứ tự điều tra**, không có nghĩa các lỗi không thể cùng xuất hiện.
+This suggests **investigation order**; multiple faults can still happen concurrently.
 
-### Giai đoạn 2 — Thu thập bằng chứng
+### Phase 2 — Collect evidence
 
-1. Timestamp, nguồn/đích, zone, request ID hoặc connection ID nếu có.
-2. VPN peer state, IKE SA/Child SA, thương lượng và lỗi rekey gần thời điểm sự cố.
-3. Underlay Internet/ISP health, NAT-T và đường đi tới gateway.
-4. BGP neighbor, prefix advertised/accepted, route/FIB hai đầu, route chiều về.
-5. Firewall deny, NAT translation, IPS, cloud security policy, VPC/VNet route table.
-6. DNS resolver/trả lời, VPN client configuration và endpoint posture khi liên quan.
-7. Ứng dụng/DB health, trace, TLS certificate và lỗi authorization.
+1. Timestamps, source/dest, zones, request or connection IDs.
+2. VPN peer state, IKE SA/Child SA, negotiation/rekey errors near incident time.
+3. Underlay Internet/ISP health, NAT-T, path to gateway.
+4. BGP neighbors, advertised/accepted prefixes, bidirectional routes/FIB, return paths.
+5. Firewall denies, NAT translations, IPS, cloud security policies, VPC/VNet route tables.
+6. DNS resolvers/answers, VPN client configs, and endpoint posture where relevant.
+7. App/DB health, traces, TLS certificates, and authorization errors.
 
-### Giai đoạn 3 — Xác minh và phục hồi an toàn
+### Phase 3 — Verify and recover safely
 
-- Phân loại **tunnel failure, routing failure, policy failure, DNS failure hoặc app failure** dựa vào bằng chứng.
-- Xác định thay đổi gần đây từ IaC/cloud API, gateway config, route và certificate.
-- Chọn phương án có **phạm vi tác động nhỏ nhất**, đủ log, change owner và rollback.
-- Nếu cần failover, bảo đảm đường dự phòng đã được kiểm thử và không bypass firewall/IDS.
-- Không mở **0.0.0.0/0 any-any**, tắt xác thực peer hoặc dùng thuật toán yếu để “khôi phục nhanh”.
-- Xác nhận **dịch vụ thật** phục hồi từ đúng nguồn, không chỉ kiểm tra một đèn xanh gateway.
+- Classify **tunnel failure, routing failure, policy failure, DNS failure, or app failure** strictly from evidence.
+- Identify recent changes from IaC/cloud APIs, gateway configs, routes, and certificates.
+- Pick the fix with the **smallest blast radius**, full logs, change owner, and rollback.
+- If failing over, confirm the backup path is tested and does not skip firewalls/IDS.
+- Never open **0.0.0.0/0 any-any**, disable peer auth, or enable weak crypto to "recover faster."
+- Confirm **real service recovery** from the target source rather than trusting a green gateway icon.
 
-### Giai đoạn 4 — Hậu kiểm
+### Phase 4 — Post-incident review
 
-Ghi sự cố, thời gian phát hiện/phục hồi, route diff, đường bị ảnh hưởng, log IAM/DNS/app, người phê duyệt, thay đổi đã rollback, bí mật có cần xoay không và kế hoạch ngăn tái diễn. Nếu lỗi phát sinh từ một cấu hình đã được duyệt, cần cập nhật test suite và source of truth.
+Document the incident, time to detect/recover, route diffs, affected paths, IAM/DNS/app logs, approvers, rolled-back edits, whether secrets must rotate, and prevention steps. If an approved config caused the flaw, update test suites and sources of truth.
 
-## 22. Case study: VPN UP nhưng API cloud không truy cập được
+## 22. Case study: VPN UP yet cloud API unreachable
 
-**Bối cảnh giả định:** Doanh nghiệp chuyển API sang Cloud Production tại **10.60.20.10**. Kỹ sư thấy hai IPsec tunnel đều UP và BGP Established. Tuy nhiên ứng dụng on-prem **10.20.10.25** gọi API qua HTTPS thường timeout sau khi thay đổi route table cloud.
+**Fictional context:** An enterprise moves an API to Cloud Production at **10.60.20.10**. Engineers observe both IPsec tunnels UP and BGP Established. Yet on-prem app **10.20.10.25** calling the API over HTTPS times out after a cloud route-table edit.
 
-### Bằng chứng ban đầu
+### Initial evidence
 
 ~~~text
 VPN gateways:       IPsec tunnel A = UP; tunnel B = UP
@@ -821,77 +821,77 @@ Client:             HTTPS timeout
 Verdict:            routing/policy/MTU/application not yet isolated
 ~~~
 
-Những dữ liệu này **chưa chứng minh tunnel có vấn đề**. BGP Established chỉ cho biết peer control plane, không bảo đảm spoke route, firewall hoặc đường về đã đúng.
+This data **does not prove the tunnel is broken**. `BGP Established` shows peer control-plane health, not whether spoke routes, firewalls, or return paths are intact.
 
-### Những giả thuyết cạnh tranh
+### Competing hypotheses
 
-1. **Cloud spoke thiếu return route** tới 10.20.0.0/16, hoặc route bị chọn sai next hop.
-2. **Cloud firewall/NSG/SG** chặn TCP/443 hoặc response.
-3. **Định tuyến bất đối xứng** qua hai tunnel/firewall không chia sẻ state đúng cách.
-4. **MTU/PMTUD** khiến gói lớn lỗi trong khi các phép kiểm tra nhỏ thành công.
-5. DNS cache trỏ tới IP workload cũ hoặc application endpoint thay đổi.
-6. Dịch vụ/API bị lỗi, TLS trust/authorization sai hoặc backend chưa sẵn sàng.
+1. **Cloud spoke lacks return route** to `10.20.0.0/16`, or points to the wrong next hop.
+2. **Cloud firewall/NSG/SG** blocks TCP/443 or responses.
+3. **Asymmetric routing** splits flows across dual tunnels/firewalls without synchronized state.
+4. **MTU/PMTUD** drops large packets while small probes pass.
+5. Stale DNS cache points to an old workload IP or changed endpoint.
+6. Service/API crashed, TLS trust/authorization failed, or backend is unready.
 
-### Quy trình kiểm chứng
+### Verification workflow
 
-1. Xác minh IP DNS và request tới **đúng host, port và ứng dụng**.
-2. Xem effective route ở cloud spoke và hub, route on-prem, **chiều đi và chiều về**.
-3. Đối chiếu firewall flow logs/rule hit/NAT, xác định gói có đến cloud API không.
-4. Kiểm tra TLS/application log ở server; nếu request đã tới app thì tìm lỗi ở lớp đó.
-5. Kiểm tra sự khác nhau giữa payload nhỏ/lớn nếu nghi MTU, không chỉ dựa vào ping.
-6. Đối chiếu route diff với change ticket; xác định đúng phạm vi tác động.
-7. Khôi phục bằng thay đổi đã phê duyệt và kiểm thử lại các đường **ALLOW** lẫn **DENY**.
-8. Xác minh tunnel failover và security inspection path sau sửa, không bỏ qua HA.
+1. Verify DNS IP and target **exact host, port, and app**.
+2. Inspect effective routes at cloud spoke, hub, and on-prem for **forward and return directions**.
+3. Check firewall flow logs/rule hits/NAT to confirm whether packets reach the cloud API.
+4. Check server TLS/app logs; if requests reach the app, troubleshoot inside the app layer.
+5. Compare small vs. large payloads if MTU is suspected rather than relying on ping.
+6. Compare route diffs against change tickets to isolate exact impact.
+7. Restore via approved change and re-test both **ALLOW** and **DENY** paths.
+8. Verify tunnel failover and security inspection path post-fix without neglecting HA.
 
-### Kết luận mẫu
+### Sample conclusion
 
-Nếu phát hiện cloud spoke thiếu route trả về qua hub, có thể kết luận **nguyên nhân đã được xác minh ở lớp định tuyến** sau khi bổ sung route theo quy trình và thấy ứng dụng hoạt động trở lại, log hai chiều khớp. Nếu chỉ thấy VPN UP nhưng client timeout, đánh giá đúng là **“chưa xác định nguyên nhân”**, không phải “VPN khỏe nên lỗi chắc do app”.
+If the cloud spoke lacked a return route through the hub, conclude **root cause verified at the routing layer** once the route is restored under change control, the app recovers, and bidirectional logs align. If only "VPN UP and client timeout" are observed, report **"cause not yet isolated"** rather than blaming the app blindly.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Hiểu nhầm | Vì sao nguy hiểm hoặc sai | Cách làm đúng |
+| Misconception | Why it is dangerous or wrong | Sound practice |
 |---|---|---|
-| “Tunnel UP là hybrid network hoạt động” | Route/DNS/ACL/MTU/app có thể lỗi | Kiểm tra RIB/FIB, flow và giao dịch thật |
-| “Có VPN thì mọi máy hai phía được tin cậy” | VPN không thay authorization/NAC/app security | Least privilege theo zone, identity và workload |
-| “Kết nối riêng chắc chắn đã mã hóa” | Private connectivity có thể chỉ là đường vận chuyển riêng | Xác định yêu cầu IPsec/TLS theo threat model |
-| “BGP Established nghĩa route đã đúng” | Prefix có thể bị filter, không selected hoặc không vào FIB | Kiểm tra received/accepted/selected, chiều về |
-| “Hai tunnel luôn là HA” | Có thể chung ISP/router/region và cùng lỗi | Phân tích failure domain, thử failover |
-| “Allow all giữa hai CIDR giúp vận hành dễ” | Mở lateral movement và vượt segmentation | Rule theo ứng dụng/role, mặc định deny |
-| “Cloud và on-prem dùng trùng CIDR không sao” | Route không phân biệt đúng đích | Renumber hoặc translation/VRF có kiểm soát |
-| “Chỉ cần route chiều đi” | State return path và NAT có thể làm timeout | Kiểm tra hai chiều và firewall state |
-| “Chặn mọi ICMP tăng bảo mật” | Có thể hỏng PMTUD/đường kết nối | Lọc đúng loại và phạm vi cần thiết |
-| “Full tunnel luôn tốt hơn split tunnel” | Hairpin, bottleneck và các ngoại lệ khác tạo tradeoff | Chọn theo dữ liệu, policy, thiết bị và SLO |
-| “Remote VPN MFA cho phép vào DB trực tiếp” | MFA ở VPN không cấp quyền ứng dụng | Authorization riêng và bastion/app gateway |
-| “IPv4 rule đã bảo vệ luôn IPv6” | Dual-stack có thể đi đường khác | Kiểm thử IPv6 route/firewall/DNS |
-| “PSK/cert đã cài là không cần quản lý nữa” | Hết hạn, lộ khóa hoặc rekey lỗi gây outage | PKI, lifecycle, alerts, rotation |
-| “Traceroute một lần chứng minh toàn bộ path” | ECMP, ICMP policy, tunnel/overlay có thể che hop | Dùng flow, routing telemetry và test đa nguồn |
-| “Cloud hub là nơi duy nhất cần firewall” | Spoke/workload có thể có đường khác và policy riêng | Kiểm kê routing + SG/NACL + endpoint |
-| “Có change ticket thì mọi route change hợp lệ” | Thay đổi được duyệt vẫn có thể triển khai sai | Desired vs observed + kiểm thử |
-| “Đo ping tốt là API tốt” | DNS, TLS, DB, MTU và ứng dụng còn ảnh hưởng | Synthetic transaction và app tracing |
+| "Tunnel UP means the hybrid network works" | Routes/DNS/ACLs/MTU/apps can fail | Verify RIB/FIB, flows, and real transactions |
+| "Having VPN makes all hosts on both sides trusted" | VPN does not replace authorization/NAC/app security | Least privilege by zone, identity, and workload |
+| "Private connections are automatically encrypted" | Private connectivity may be unencrypted dedicated transport | Define IPsec/TLS needs per threat model |
+| "BGP Established means routes are right" | Prefixes can be filtered, unselected, or absent from FIB | Inspect received/accepted/selected and return paths |
+| "Two tunnels always equal HA" | Both may share one ISP/router/region | Analyze failure domains; test failover |
+| "Allow all between two CIDRs makes ops easy" | Opens lateral movement and breaks segmentation | Per-app/role rules, default deny |
+| "Overlapping cloud and on-prem CIDRs don't matter" | Routing cannot disambiguate targets | Renumber or use controlled translation/VRFs |
+| "Only forward routes matter" | Stateful return paths and NAT cause timeouts | Verify both directions and firewall state |
+| "Blocking all ICMP boosts security" | Breaks PMTUD and connectivity | Filter exact types and scopes needed |
+| "Full tunnel is always better than split tunnel" | Hairpinning, bottlenecks, and exceptions create trade-offs | Decide by data, policy, devices, and SLOs |
+| "Remote VPN MFA allows direct DB access" | VPN MFA does not authorize apps | Separate authorization and bastions/app gateways |
+| "IPv4 rules protect IPv6 too" | Dual-stack can route out-of-band | Test IPv6 routes/firewalls/DNS |
+| "Installed PSK/cert needs no lifecycle upkeep" | Expiry, leaks, or rekey errors cause outages | PKI lifecycle, alerts, rotation |
+| "One traceroute proves the entire path" | ECMP, ICMP rules, tunnels/overlays mask hops | Use flows, routing telemetry, multi-source tests |
+| "Cloud hub is the only place needing a firewall" | Spokes/workloads may have alternate paths and rules | Inventory routing + SGs/NACLs + endpoints |
+| "Approved change ticket means route edit is safe" | Approved edits can still deploy wrong | Compare desired vs. observed + test |
+| "Good ping means good API" | DNS, TLS, DB, MTU, and app logic affect APIs | Synthetic transactions and app tracing |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. Vì sao site-to-site VPN và remote-access VPN cần thiết kế chính sách danh tính khác nhau?
-2. IPsec/IKEv2, IKE SA, Child SA, ESP và NAT-T đóng vai trò gì?
-3. Tại sao có **hai tunnel UP** vẫn chưa chứng minh HA?
-4. Vì sao định tuyến tới cloud phải có cả route chiều đi lẫn return route?
-5. Route-based và policy-based VPN khác nhau ở điểm nào? Tại sao không thể chỉ chọn bằng tên gọi?
-6. Điều gì xảy ra khi on-prem và cloud dùng cùng CIDR **10.10.0.0/16**? Ưu tiên giải pháp nào?
-7. BGP Established có chứng minh mọi prefix đã vào FIB không? Cần kiểm tra những tập route nào?
-8. Vì sao chỉ quảng bá CIDR được phê duyệt và không tự phát default route qua VPN?
-9. Trong topology hub-spoke, traffic bypass hub firewall có thể xuất hiện ở đâu?
-10. MFA cho nhân viên remote có đủ để cấp quyền tới mọi subnet cloud không?
-11. Full tunnel và split tunnel ảnh hưởng DNS/IPv6 leak, egress visibility và hiệu năng như thế nào?
-12. Conditional DNS forwarding giữa on-prem/cloud cần kiểm tra điều gì để tránh loop và timeout?
-13. Vì sao ứng dụng HTTPS có thể lỗi với gói lớn trong khi ping nhỏ vẫn chạy?
-14. Khi xem SA trạng thái UP nhưng API timeout, nên kiểm tra những lớp nào trước khi thay cấu hình VPN?
-15. Một private cloud connection có bảo đảm bí mật dữ liệu end-to-end không? Cần bổ sung điều gì theo threat model?
-16. Những tín hiệu nào giúp phát hiện chứng chỉ VPN sắp hết hạn hoặc rekey lỗi?
-17. Vì sao một bản cập nhật route table cloud được duyệt vẫn cần regression test cả ALLOW và DENY?
-18. Hãy đề xuất một ma trận kiểm thử HA, DNS, IPv6, route leak, policy và application success cho hệ thống hybrid của bạn.
+1. Why do site-to-site VPN and remote-access VPN require different identity policies?
+2. What roles do IPsec/IKEv2, IKE SA, Child SA, ESP, and NAT-T each play?
+3. Why do **two UP tunnels** still fail to prove HA?
+4. Why does cloud routing require both forward and return routes?
+5. How do route-based and policy-based VPNs differ? Why can you not pick solely by name?
+6. What happens when on-prem and cloud share **10.10.0.0/16**? Which solution ranks first?
+7. Does `BGP Established` prove all prefixes entered the FIB? Which route sets must be inspected?
+8. Why advertise only approved CIDRs and avoid pushing default routes across VPN unnecessarily?
+9. In a hub-spoke topology, where can traffic bypass the hub firewall?
+10. Is MFA for remote staff enough to grant access to every cloud subnet?
+11. How do full tunnel and split tunnel affect DNS/IPv6 leaks, egress visibility, and performance?
+12. What must be verified in on-prem/cloud conditional DNS forwarding to prevent loops and timeouts?
+13. Why can HTTPS apps fail on large payloads while small pings succeed?
+14. When SAs read UP yet an API times out, which layers must you inspect before changing VPN configs?
+15. Does a private cloud link guarantee end-to-end data confidentiality? What must be added per threat model?
+16. Which signals warn of expiring VPN certs or failing rekeys?
+17. Why does an approved cloud route-table update still need regression tests for both ALLOW and DENY?
+18. Propose a test matrix covering HA, DNS, IPv6, route leaks, policies, and app success for your hybrid environment.
 
-## 25. Ghi nhớ trọng tâm
+## 25. Key takeaways
 
-**Thiết kế VPN hybrid cloud là thiết kế một đường truyền an toàn có vận hành, định tuyến và kiểm soát quyền đầy đủ — không chỉ dựng IPsec tunnel.** Site-to-site VPN, remote-access VPN, ZTNA, private connectivity và hub/spoke có vai trò khác nhau; chọn dựa trên **luồng nghiệp vụ, fault domain, yêu cầu bảo mật và SLO**. Một tunnel an toàn cần xác thực peer, bảo vệ mật mã phù hợp, quản lý khóa, routing chính xác, DNS đúng và điểm thực thi firewall/identity rõ ràng.
+**Designing hybrid cloud VPN means engineering a secure, operable, properly routed, and access-controlled communications architecture — not merely standing up an IPsec tunnel.** Site-to-site VPN, remote-access VPN, ZTNA, private connectivity, and hub/spoke each play distinct roles; choose by **business flows, fault domains, security needs, and SLOs**. Secure tunnels require peer authentication, appropriate cryptography, key governance, accurate routing, sound DNS, and explicit firewall/identity enforcement points.
 
-Mạng hybrid vững chắc phải có **IPAM/CIDR không chồng lấn, BGP/static route có lọc, return path, HA thực sự độc lập, bảo vệ IPv4/IPv6, DNS hybrid, phân đoạn và quyền tối thiểu**. Người dùng từ xa cần **MFA, posture và quyền theo ứng dụng**, không mặc nhiên được vào toàn mạng. Vận hành cần theo dõi **IKE/SA, BGP, FIB/flow, DNS, firewall, latency và giao dịch ứng dụng**, có IaC/change management, kiểm thử failover, rotation, MTU và rollback. Chỉ coi bài toán hoàn thành khi **traffic hợp lệ đi đúng đường và hoạt động**, còn **traffic ngoài quyền bị chặn** theo bằng chứng từ cả mạng lẫn ứng dụng.
+Resilient hybrid networks demand **non-overlapping IPAM/CIDRs, filtered BGP/static routes, symmetric return paths, truly independent HA, IPv4/IPv6 parity, hybrid DNS, segmentation, and least privilege**. Remote users need **MFA, device posture, and per-app authorization**, never default network-wide entry. Operations must monitor **IKE/SAs, BGP, FIB/flows, DNS, firewalls, latency, and application transactions**, backed by IaC/change control, failover drills, rotation, MTU validation, and rollbacks. Consider the job done only when **legitimate traffic traverses the right path and succeeds**, while **unauthorized traffic is demonstrably blocked** across both network and application logs.

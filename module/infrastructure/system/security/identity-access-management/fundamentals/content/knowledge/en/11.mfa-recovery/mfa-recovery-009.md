@@ -1,130 +1,130 @@
-# Phishing-resistant MFA — Xác thực đa yếu tố chống giả mạo verifier
+# Phishing-resistant MFA — Multi-Factor Authentication Resistant to Verifier Impersonation
 
-## 1. Vì sao bật MFA chưa đủ để kết luận chống phishing?
+## 1. Why is enabling MFA insufficient to claim phishing resistance?
 
-MFA yêu cầu nhiều loại bằng chứng xác thực, chẳng hạn mật khẩu kết hợp mã từ ứng dụng authenticator. Điều này giảm khả năng chiếm tài khoản khi đối thủ chỉ có mật khẩu. Tuy nhiên, nếu người dùng có thể đưa cả mật khẩu và mã dùng một lần cho một trang giả, đối thủ vẫn có thể chuyển tiếp chúng đến hệ thống thật.
+MFA requires multiple categories of authentication evidence, such as a password combined with a code from an authenticator app. This reduces account takeover risk when an adversary only has the password. However, if the user can hand both the password and the one-time code to a fake site, the adversary can still relay them to the real system.
 
-Phishing-resistant MFA bổ sung một yêu cầu quan trọng: giao thức xác thực phải khiến bằng chứng không thể được sử dụng hữu hiệu tại một verifier giả để đăng nhập thay người dùng vào verifier thật. Sự bảo vệ này đến từ cơ chế của giao thức, thay vì phụ thuộc hoàn toàn vào việc người dùng nhận ra tên miền giả.
+Phishing-resistant MFA adds an essential requirement: the authentication protocol must ensure evidence cannot be effectively used at an imposter verifier to authenticate on the user's behalf to the real verifier. This protection stems from the protocol's mechanics rather than relying entirely on the user spotting a fake domain name.
 
-NIST định nghĩa phishing resistance theo khả năng ngăn tiết lộ bí mật và đầu ra xác thực hợp lệ cho verifier giả mà không dựa vào sự cảnh giác của người dùng. Các phương thức nhập thủ công OTP không được xem là phishing-resistant vì đầu ra có thể được chuyển tiếp. [Nguồn: NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
+NIST defines phishing resistance by the ability to prevent revealing secrets and valid authentication outputs to an imposter verifier without relying on user vigilance. Manual OTP-entry methods are not considered phishing-resistant because outputs can be relayed. [Source: NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
 
-Trong bài học này, mục tiêu là hiểu ràng buộc mật mã tạo ra đặc tính đó, lựa chọn luồng MFA thích hợp và giữ chính sách nhất quán từ đăng nhập đến recovery, phiên và quyền đặc quyền.
+In this lesson, the goal is to understand the cryptographic bindings that create this property, select appropriate MFA flows, and keep policies consistent across login, recovery, sessions, and privileged permissions.
 
-## 2. Một mã dùng một lần vẫn có thể bị chuyển tiếp
+## 2. A one-time code can still be relayed
 
-Xét một tình huống giả định: An cần đăng nhập cổng quản trị. Đối thủ gửi cho An một trang có giao diện giống cổng thật, rồi chuyển tiếp dữ liệu An nhập đến hệ thống thật.
-
-```text
-An nhập mật khẩu và OTP
-          ↓
-Trang giả do đối thủ kiểm soát
-          ↓ chuyển tiếp khi mã còn hiệu lực
-Endpoint xác thực thật
-          ↓
-Phiên được cấp trong luồng mà đối thủ kiểm soát
-```
-
-TOTP chỉ còn hiệu lực trong một khoảng thời gian và có thể được kiểm soát chống dùng lại. Nhưng lần sử dụng đầu tiên vẫn có thể là lần đối thủ chuyển tiếp mã. “Dùng một lần” và “chỉ dùng được cho verifier đúng” là hai thuộc tính khác nhau.
-
-Tương tự, thao tác phê duyệt push có thể bị lừa hoặc bị khai thác bằng cách gửi nhiều yêu cầu khiến người dùng bấm chấp nhận. Number matching giúp người dùng đối chiếu ngữ cảnh và giảm một số kiểu phê duyệt nhầm; bản thân việc đối chiếu số không đủ để kết luận giao thức đã ràng buộc mật mã với verifier đúng.
-
-HTTPS trên trang giả cũng không giải quyết tình huống này. Nó có thể bảo vệ kết nối của An với chính trang giả, trong khi trang đó vẫn do đối thủ kiểm soát. Biểu tượng kết nối được mã hóa không phải bằng chứng rằng người dùng đang tương tác với đúng dịch vụ mình định truy cập.
-
-## 3. Ràng buộc mật mã với verifier
-
-NIST nêu hai cách tạo phishing resistance: channel binding và verifier name binding. Cách thứ nhất gắn bằng chứng với kênh xác thực cụ thể; cách thứ hai gắn nó với định danh verifier đã được xác thực. WebAuthn là ví dụ của verifier name binding; TLS xác thực bằng chứng chỉ client là một ví dụ của channel binding. [Nguồn: NIST, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
-
-Để hình dung khác biệt, so sánh hai câu sau:
+Consider a hypothetical scenario: An needs to sign into the admin portal. An adversary sends An a page mimicking the real portal UI, then relays the data An enters to the real system.
 
 ```text
-OTP được nhập lại:
-“Đây là mã hiện tại mà tôi đang có.”
-
-Bằng chứng gắn với verifier và challenge:
-“Tôi kiểm soát khóa đã đăng ký cho dịch vụ này,
-và đang trả lời yêu cầu xác thực cụ thể của dịch vụ đó.”
+An enters password and OTP
+          ↓
+Fake site controlled by adversary
+          ↓ relayed while code is still valid
+Real authentication endpoint
+          ↓
+Session issued inside adversary-controlled flow
 ```
 
-Đây là cách diễn giải để học, không phải định dạng dữ liệu thực của giao thức. Điểm cần giữ là một response hợp lệ không chỉ mang dấu hiệu “người dùng có một bí mật”, mà còn có ràng buộc mà verifier có thể kiểm tra.
+TOTP is valid only for a limited window and can be guarded against reuse. Yet the very first use can still be the adversary relaying the code. "Single-use" and "usable only for the right verifier" are two different properties.
 
-Một challenge ngẫu nhiên giúp ngăn phát lại response cũ. Ràng buộc verifier giúp ngăn dùng response ở sai dịch vụ. Kiểm tra chủ sở hữu credential giúp ngăn dùng một credential hợp lệ để đăng nhập nhầm tài khoản. Các kiểm tra này giải quyết những vấn đề khác nhau và phải phối hợp với nhau.
+Similarly, push approval actions can be tricked or exploited via repeated requests causing the user to tap approve. Number matching helps users compare context and reduces certain accidental approvals; comparing numbers alone is not enough to conclude the protocol cryptographically binds to the genuine verifier.
 
-## 4. So sánh các phương thức theo luồng thực tế
+HTTPS on the fake site does not solve this scenario either. It can protect An's connection to that fake site while the site remains under the adversary's control. An encrypted-connection icon is not proof that the user is interacting with the exact service they intended to reach.
 
-| Phương thức | Có thể tạo MFA trong cấu hình thích hợp? | Đặc tính cần lưu ý khi đánh giá phishing |
+## 3. Cryptographic binding to the verifier
+
+NIST identifies two ways to achieve phishing resistance: channel binding and verifier name binding. The first binds evidence to a specific authentication channel; the second binds it to the authenticated verifier's identity. WebAuthn is an example of verifier name binding; TLS client-certificate authentication is an example of channel binding. [Source: NIST, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing).
+
+To visualize the difference, compare two statements:
+
+```text
+Re-entered OTP:
+"Here is the current code I have."
+
+Evidence bound to verifier and challenge:
+"I control the key registered for this service,
+and I am answering that service's specific authentication request."
+```
+
+This is a learning illustration, not the protocol's actual wire format. The key takeaway is that a valid response carries not merely a sign that "the user holds a secret," but also a binding the verifier can check.
+
+A random challenge prevents replaying old responses. Verifier binding prevents using responses at the wrong service. Credential-owner checks prevent using a valid credential to sign into the wrong account. These checks address distinct problems and must work together.
+
+## 4. Comparing methods across real flows
+
+| Method | Can provide MFA in an appropriate setup? | Properties to note when evaluating phishing |
 | --- | --- | --- |
-| Mật khẩu và SMS OTP | Có | Mã nhập tay có thể bị chuyển tiếp; còn có rủi ro ở số điện thoại |
-| Mật khẩu và TOTP | Có | Mã không tự ràng buộc với verifier mà người dùng đang nhìn thấy |
-| Mật khẩu và push approval | Có | Phải xét giao thức và ngữ cảnh phê duyệt; nút chấp nhận đơn thuần chưa đủ |
-| Mật khẩu và hardware OTP token | Có | Thiết bị vật lý vẫn có thể chỉ tạo mã nhập tay có thể bị phishing |
-| Mật khẩu và khóa FIDO/WebAuthn phù hợp | Có | Có thể dùng ràng buộc verifier của giao thức; backend phải xác minh đúng |
-| Passkey có user verification phù hợp | Có thể thay luồng mật khẩu cộng factor bổ sung | Cần đánh giá UV, khả năng authenticator và chính sách thực tế |
-| Chứng chỉ client với cơ chế kích hoạt phù hợp | Có thể | Cần xét cả channel binding, bảo vệ khóa và yếu tố kích hoạt |
+| Password and SMS OTP | Yes | Manually entered codes can be relayed; phone-number risks also apply |
+| Password and TOTP | Yes | Codes do not self-bind to the verifier the user is viewing |
+| Password and push approval | Yes | Protocol and approval context must be examined; a bare approve button is insufficient |
+| Password and hardware OTP token | Yes | Hardware device may still output manually entered codes vulnerable to phishing |
+| Password and compliant FIDO/WebAuthn key | Yes | Can use protocol verifier binding; backend must verify properly |
+| Passkey with appropriate user verification | Can replace password + additional factor flow | Evaluate UV, authenticator capabilities, and actual policy |
+| Client certificate with appropriate activation mechanism | Yes | Consider channel binding, key protection, and activation factors |
 
-Đây là bảng phân tích kiến trúc, không phải danh sách chứng nhận sản phẩm. Hai thiết bị cùng có cổng USB có thể triển khai hai giao thức hoàn toàn khác nhau: một thiết bị xuất OTP để nhập lại, thiết bị kia tạo chữ ký gắn với dịch vụ. Hình dáng phần cứng không quyết định phishing resistance.
+This is an architectural analysis table, not a product certification list. Two USB devices can implement completely different protocols: one outputs OTPs for manual entry, while the other generates service-bound signatures. Hardware form factor does not determine phishing resistance.
 
-MFA bằng OTP vẫn có giá trị trong việc giảm rủi ro từ mật khẩu bị lộ. Khi yêu cầu là chống chuyển tiếp qua verifier giả, cần thêm cơ chế đáp ứng đúng yêu cầu đó, thay vì chỉ tăng số bước người dùng phải thực hiện.
+OTP-based MFA still holds value in reducing risk from leaked passwords. When the requirement is resisting relay through imposter verifiers, add a mechanism meeting that exact requirement rather than simply adding more user steps.
 
-## 5. WebAuthn tạo khác biệt như thế nào?
+## 5. How does WebAuthn make a difference?
 
-WebAuthn sử dụng credential khóa công khai có phạm vi Relying Party. Trong lần xác thực, authenticator tạo assertion; server kiểm tra bằng khóa công khai đã gắn với tài khoản. Dữ liệu được kiểm tra bao gồm challenge, origin, RP ID và chữ ký, cùng các điều kiện của ceremony. [Nguồn: W3C WebAuthn, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+WebAuthn uses Relying Party-scoped public-key credentials. During authentication, the authenticator produces an assertion; the server checks it using the public key bound to the account. Verified data includes challenge, origin, RP ID, and signature, along with ceremony conditions. [Source: W3C WebAuthn, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Ví dụ cấu hình giả định của một dịch vụ:
+Hypothetical configuration example of a service:
 
 ```text
-Origin hợp lệ: https://login.example.test
-RP ID:         example.test
-Trang giả:     https://login-example.test
+Valid origin: https://login.example.test
+RP ID:        example.test
+Fake site:    https://login-example.test
 ```
 
-Trình duyệt tuân thủ giao thức không cho trang giả tự sử dụng credential của RP hợp lệ chỉ bằng cách yêu cầu một RP ID không thuộc phạm vi được phép. Nếu đối thủ dùng credential của chính tên miền giả, assertion cũng không đáp ứng các kiểm tra kỳ vọng của RP thật.
+A spec-compliant browser will not let the fake site use the legitimate RP's credential merely by requesting an RP ID outside its permitted scope. If the adversary uses a credential belonging to the fake domain itself, the assertion fails the real RP's expected checks.
 
-Tại server, không được bỏ kiểm tra origin vì “trình duyệt đã xử lý rồi”. Không lấy origin được chấp nhận hoặc RP ID kỳ vọng trực tiếp từ request chưa tin cậy. Đó phải là cấu hình của dịch vụ và các trường hợp triển khai đã được cho phép rõ ràng.
+On the server, never skip origin verification assuming "the browser already handled it." Never take the accepted origin or expected RP ID directly from an untrusted request. These must come from service configuration and explicitly permitted deployment cases.
 
-RP ID và origin không đồng nghĩa. Một RP ID có thể bao phủ phạm vi tên miền phù hợp với nhiều origin được cho phép; vì vậy việc quản lý subdomain, origin và những ứng dụng được tin cậy trong cùng phạm vi là một phần của thiết kế.
+RP ID and origin are not synonymous. One RP ID can cover a domain scope matching multiple permitted origins; managing subdomains, origins, and trusted apps within that scope is therefore part of the design.
 
-Trong hệ thống giả định, nhóm phát triển chọn kiểm tra ở backend theo các nhóm sau:
+In this hypothetical system, the development team organizes backend checks into these groups:
 
-| Nhóm kiểm tra | Sai sót mà nó cần ngăn |
+| Check group | Flaw it prevents |
 | --- | --- |
-| Giao dịch đang chờ và challenge | Response cũ, hết hạn hoặc thuộc yêu cầu khác |
-| Loại ceremony và origin kỳ vọng | Dùng sai loại response hoặc response từ ngữ cảnh không được chấp nhận |
-| RP ID và dữ liệu authenticator | Bằng chứng cho sai phạm vi dịch vụ |
-| Credential và chủ sở hữu | Dùng credential của tài khoản hoặc tenant khác |
-| Chữ ký và thuật toán | Bằng chứng không hợp lệ theo credential đã lưu |
-| User verification và yêu cầu chính sách | Chấp nhận một lần xác thực chưa đáp ứng mức bảo vệ cần thiết |
+| Pending transaction and challenge | Stale, expired, or cross-request responses |
+| Ceremony type and expected origin | Wrong response type or response from an unacceptable context |
+| RP ID and authenticator data | Evidence meant for the wrong service scope |
+| Credential and owner | Using a credential from another account or tenant |
+| Signature and algorithm | Invalid evidence against the stored credential |
+| User verification and policy requirements | Accepting an authentication not meeting the required protection level |
 
-Thư viện WebAuthn server cần thực thi đầy đủ đặc tả, gồm cả các trường hợp mở rộng, user handle và trạng thái credential tương ứng; bảng trên không thay thế thuật toán xác minh của chuẩn. Không tự viết một bộ kiểm tra chỉ gồm “chữ ký đúng” rồi coi đó là WebAuthn hoàn chỉnh.
+The WebAuthn server library must implement the full specification, including extensions, user handle, and relevant credential state; the table above does not replace the standard's verification algorithm. Never hand-roll a check doing only "signature valid" and call it complete WebAuthn.
 
-## 6. User presence, user verification và số yếu tố
+## 6. User presence, user verification, and factor counts
 
-User presence thường thể hiện sự tham gia của người dùng vào thao tác, chẳng hạn chạm khóa bảo mật. User verification là kiểm tra người dùng cục bộ, có thể thông qua PIN hoặc sinh trắc theo khả năng authenticator. Hai thuộc tính này không thể thay thế cho nhau khi chính sách yêu cầu UV.
+User presence typically indicates user involvement in an operation, such as touching a security key. User verification is a local user check, potentially via PIN or biometrics depending on authenticator capabilities. These two properties are not interchangeable when policy requires UV.
 
-Một khóa chỉ yêu cầu chạm có thể được dùng cùng mật khẩu trong một luồng MFA. Một authenticator bảo vệ quyền sử dụng khóa bằng PIN hoặc sinh trắc có thể tham gia luồng passwordless nhiều yếu tố theo cấu hình và bằng chứng thích hợp. Không suy ra số factor chỉ từ số màn hình hoặc số lần bấm.
+A key requiring only touch can be paired with a password in an MFA flow. An authenticator protecting key usage with a PIN or biometric can participate in a multi-factor passwordless flow under appropriate configuration and evidence. Never infer factor count solely from screen count or click count.
 
-FIDO mô tả passkey có thể nằm trên thiết bị hoặc được đồng bộ giữa các thiết bị. Khi dùng sinh trắc để mở quyền sử dụng passkey, dữ liệu sinh trắc được xử lý tại thiết bị, không gửi mẫu sinh trắc cho website. [Nguồn: FIDO Alliance, Passkeys FAQ](https://fidoalliance.org/passkeys/).
+FIDO describes passkeys as either device-bound or synced across devices. When biometrics unlock passkey use, biometric data is processed on-device without sending biometric templates to websites. [Source: FIDO Alliance, Passkeys FAQ](https://fidoalliance.org/passkeys/).
 
-Backend phải dựa vào kết quả giao thức đã xác minh và đặc tính được chấp nhận. Chuỗi `userVerified=true` do frontend tự gửi không tương đương với việc kiểm tra UV trong authenticator data hợp lệ.
+The backend must rely on verified protocol results and accepted properties. A `userVerified=true` string sent by the frontend is not equivalent to checking the UV flag in valid authenticator data.
 
-Tên “Face login”, “khóa phần cứng” hoặc “đăng nhập bằng vân tay” trên giao diện cũng chưa đủ mô tả mức bảo vệ. Cần biết bằng chứng nào được tạo, nó có bị chuyển tiếp sang verifier khác không và nó đáp ứng chính sách MFA nào.
+UI labels like "Face login," "hardware key," or "fingerprint sign-in" also insufficiently describe protection level. Determine what evidence is produced, whether it can be relayed to another verifier, and which MFA policy it satisfies.
 
-## 7. Passkey đồng bộ, khóa gắn thiết bị và mức assurance
+## 7. Synced passkeys, device-bound keys, and assurance levels
 
-Một passkey đồng bộ có thể giữ phishing resistance của giao thức khi sử dụng đúng. Khả năng đồng bộ không tự biến nó thành OTP có thể nhập vào một website bất kỳ. Tuy nhiên, việc quản lý và khôi phục tài khoản của nhà cung cấp passkey tạo thêm các phụ thuộc cần được đánh giá.
+A synced passkey can retain the protocol's phishing resistance when used properly. Sync capability does not turn it into an OTP that can be typed into any website. However, managing and recovering the passkey provider's account introduces additional dependencies to evaluate.
 
-Với credential gắn thiết bị, tổ chức phải có cách xử lý mất hoặc hỏng thiết bị. Nếu quy trình khôi phục chỉ cần một cuộc gọi không được xác minh, lợi ích của khóa được bảo vệ tốt có thể bị đường vòng này làm suy yếu.
+With device-bound credentials, the organization must handle lost or broken devices. If the recovery procedure needs only an unverified phone call, the benefit of a well-protected key can be undermined by that bypass.
 
-Không tự gán AAL3 cho mọi passkey hoặc mọi khóa USB. NIST yêu cầu tại AAL3 authenticator chống phishing và khóa riêng không xuất được; khóa của authenticator đồng bộ vốn có khả năng xuất ra ngoài ranh giới thiết bị. AAL3 còn có các yêu cầu khác ngoài hai điều kiện này. [Nguồn: NIST SP 800-63B-4, AAL3 và Non-Exportable Keys](https://pages.nist.gov/800-63-4/sp800-63b.html#aal3).
+Do not automatically assign AAL3 to every passkey or USB key. NIST requires AAL3 authenticators to be phishing-resistant and use non-exportable private keys; synced authenticator keys are by nature exportable outside device boundaries. AAL3 also imposes further requirements beyond these two conditions. [Source: NIST SP 800-63B-4, AAL3 and Non-Exportable Keys](https://pages.nist.gov/800-63-4/sp800-63b.html#aal3).
 
-Đối với một hệ thống IAM cụ thể, nên ghi rõ các đặc tính chính sách cần biết: có yêu cầu UV hay không, có cho phép đồng bộ không, có yêu cầu bằng chứng về phần cứng không, xử lý credential mất như thế nào và ai có quyền thay đổi các yêu cầu đó.
+For a concrete IAM system, explicitly state the policy properties to know: whether UV is required, whether sync is permitted, whether hardware attestation is required, how lost credentials are handled, and who can modify those requirements.
 
-Attestation có thể cung cấp thông tin phục vụ đánh giá authenticator, nhưng không nên suy ra model phần cứng từ tên hiển thị người dùng nhập. Tương tự, không có attestation đáng tin không có nghĩa là giao thức tự mất mọi đặc tính chống phishing; nó giới hạn những kết luận có thể đưa ra về nguồn gốc và thuộc tính thiết bị.
+Attestation can inform authenticator evaluation, yet hardware models should not be inferred from user-entered display names. Similarly, lacking trusted attestation does not mean the protocol loses all phishing-resistant properties; it limits what conclusions can be drawn about device origin and attributes.
 
-## 8. Chính sách phải dựa trên lần xác thực đã xảy ra
+## 8. Policy must rely on the authentication event that occurred
 
-Một tài khoản có passkey đã đăng ký không có nghĩa là phiên hiện tại đã dùng passkey. Người dùng có thể vừa đăng nhập bằng TOTP hoặc vừa hoàn tất một luồng recovery hạn chế.
+An account having a registered passkey does not mean the current session used a passkey. The user might have just signed in with TOTP or completed a restricted recovery flow.
 
-Ví dụ, cổng quản trị chọn quy tắc: thay đổi vai trò quản trị cần một lần xác thực chống phishing gần đây, đáp ứng MFA của chính sách và thuộc đúng người thực hiện. Backend cần một ngữ cảnh xác thực do server quản lý, chẳng hạn:
+For example, an admin portal adopts the rule: changing administrative roles requires a recent phishing-resistant authentication, satisfying policy MFA, performed by the right actor. The backend needs a server-managed authentication context, such as:
 
 ```text
 subject_id
@@ -138,9 +138,9 @@ credential_reference
 authentication_policy_version
 ```
 
-Đây là mô hình nội bộ minh họa, không phải schema chuẩn của WebAuthn hay OIDC. Các giá trị phải được dẫn xuất từ kết quả xác minh hoặc nguồn danh tính tin cậy, không lấy nguyên boolean do client khai báo.
+This is an illustrative internal model, not a standard WebAuthn or OIDC schema. Values must be derived from verified results or trusted identity sources, never copied straight from client-asserted booleans.
 
-Mã giả đánh giá thao tác có thể là:
+Operation evaluation pseudocode may look like:
 
 ```text
 authorizeSensitiveAction(actor, action, authContext):
@@ -159,100 +159,100 @@ authorizeSensitiveAction(actor, action, authContext):
     allowOnlyTheAuthorizedAction
 ```
 
-`requireStepUpAuthentication` biểu thị dừng thao tác hiện tại và yêu cầu luồng xác thực bổ sung; không cho hành động tiếp tục rồi mới hiện cảnh báo. Sau step-up, vẫn phải kiểm tra lại quyền, tài khoản và ngữ cảnh hành động.
+`requireStepUpAuthentication` means halting the current operation and requiring an additional authentication flow; never let the action proceed and show a warning afterward. After step-up, re-verify permissions, account state, and action context.
 
-Xác thực chống phishing chứng minh một đặc tính của đăng nhập, không tự ký nội dung mọi giao dịch sau đó. Nếu thao tác yêu cầu phê duyệt chính xác số tiền, người nhận hoặc thay đổi quyền cụ thể, cần thêm thiết kế ràng buộc nội dung phê duyệt tương ứng.
+Phishing-resistant authentication proves a property of sign-in, not signing the contents of every subsequent transaction. If an operation requires approving an exact amount, recipient, or specific permission change, add corresponding transaction-content binding design.
 
-## 9. SSO/OIDC phải chuyển được bằng chứng phù hợp
+## 9. SSO/OIDC must convey suitable evidence
 
-Trong mô hình SSO, IdP có thể trực tiếp thực hiện WebAuthn, còn ứng dụng chỉ nhận kết quả qua OIDC. Ứng dụng cần biết lần xác thực tại IdP đáp ứng yêu cầu gì trước khi cấp phiên hoặc quyền thao tác nhạy cảm.
+In an SSO model, the IdP may perform WebAuthn directly while applications only receive outcomes via OIDC. Applications need to know what the IdP authentication satisfied before granting sessions or sensitive action rights.
 
-OIDC định nghĩa `acr` cho authentication context, `amr` cho phương thức xác thực và `auth_time` cho thời điểm xác thực. Ý nghĩa mức bảo vệ phải được thống nhất với IdP; không có quy tắc chung rằng mọi chuỗi `mfa` đều có nghĩa là chống phishing. `acr_values` trong request thể hiện giá trị được yêu cầu ưu tiên và tự nó không chứng minh kết quả đã đáp ứng. [Nguồn: OpenID Connect Core 1.0, ID Token và Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+OIDC defines `acr` for authentication context, `amr` for authentication methods, and `auth_time` for authentication timestamp. Protection-level semantics must be agreed with the IdP; no universal rule says every `mfa` string means phishing-resistant. `acr_values` in a request expresses preferred values and does not by itself prove the outcome met them. [Source: OpenID Connect Core 1.0, ID Token and Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-Trong thiết kế cổng quản trị, ứng dụng phải xác minh token theo luồng OIDC, bao gồm nguồn phát hành, đối tượng nhận và các ràng buộc giao dịch cần thiết, rồi kiểm tra authentication context thực nhận theo hợp đồng với IdP. Thiếu bằng chứng cần thiết thì yêu cầu xác thực phù hợp hoặc từ chối thao tác.
+In the admin portal design, the application must verify tokens per the OIDC flow—including issuer, audience, and required transaction bindings—then check the received authentication context against its IdP agreement. Where required evidence is missing, request appropriate authentication or deny the operation.
 
-Không dựa vào một access token chỉ được decode mà chưa được xác minh để gán mức xác thực. Cũng không đánh đồng thời điểm phát hành token mới với thời điểm người dùng vừa xác thực lại: token có thể được cấp lại từ một phiên đã tồn tại.
+Do not rely on an access token that was merely decoded without verification to assign authentication level. Also do not equate fresh token issuance time with when the user last actively authenticated: tokens can be re-issued from an existing session.
 
-Các đường đăng nhập cục bộ dự phòng, tài khoản hỗ trợ và tích hợp cũ phải được kiểm kê. Nếu chúng vẫn cấp cùng quyền quản trị sau một luồng yếu hơn, yêu cầu ở nút “đăng nhập SSO bằng passkey” chưa bao phủ toàn bộ đường truy cập.
+Local fallback logins, support accounts, and legacy integrations must be inventoried. If they still grant the same administrative permissions via a weaker flow, requiring "SSO login with passkey" on one button does not cover all access paths.
 
-## 10. Binding, fallback và recovery là một phần của phạm vi bảo vệ
+## 10. Binding, fallback, and recovery belong in the protection scope
 
-Một đối thủ không nhất thiết phải phá WebAuthn. Họ có thể tìm cách gắn credential của mình vào tài khoản, dùng phương thức dự phòng yếu hơn hoặc thuyết phục hỗ trợ bỏ MFA.
+An adversary does not have to break WebAuthn. They may try to bind their own credential to the account, use a weaker backup method, or persuade support to remove MFA.
 
-Vì vậy, khi triển khai phishing-resistant MFA cần bảo vệ cả quyền đăng ký và thay credential. Một phiên có sẵn chưa chắc đủ để thêm khóa mới; cần xác thực lại phù hợp, kiểm tra rủi ro và thông báo thay đổi. OWASP xem thay factor là thao tác nhạy cảm cần bảo vệ riêng. [Nguồn: OWASP Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+Therefore, deploying phishing-resistant MFA requires protecting credential enrollment and replacement rights as well. An existing session may be insufficient to add a new key; require proper re-authentication, risk checks, and change notifications. OWASP treats changing factors as sensitive operations needing separate protection. [Source: OWASP Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Đối với cổng quản trị giả định, một chính sách nhất quán có thể gồm:
+For the hypothetical admin portal, a consistent policy might include:
 
-- Luồng quản trị thông thường yêu cầu phương thức chống phishing đáp ứng chính sách MFA.
-- Người dùng đăng ký phương tiện dự phòng phù hợp trước khi cần sử dụng recovery.
-- Recovery không tự cấp ngay phiên quản trị đầy đủ nếu chưa có bằng chứng đáp ứng yêu cầu.
-- Sau recovery, thay đổi credential và phiên được đánh giá theo phạm vi nghi bị xâm phạm.
-- Ngoại lệ khẩn cấp có người chịu trách nhiệm, phạm vi, thời hạn và bằng chứng kiểm toán.
+- Routine admin flows require a phishing-resistant method satisfying MFA policy.
+- Users register compliant backup authenticators before needing recovery.
+- Recovery does not immediately grant a full admin session without evidence meeting requirements.
+- Post-recovery credential and session changes are evaluated against suspected compromise scope.
+- Emergency exceptions have accountable owners, scope, expiration, and audit evidence.
 
-Không cần xóa mọi lựa chọn dự phòng một cách thiếu kế hoạch. Cần xác định mỗi lựa chọn được phép đưa người dùng đến trạng thái nào và quyền nào. Một luồng giúp khôi phục quyền thiết lập credential có thể hữu ích mà không được phép vượt thẳng vào chức năng quản trị.
+There is no need to delete every fallback option blindly. Define which state and permissions each option is permitted to reach. A flow that restores credential-setup authority can be useful without allowing direct entry into administrative functions.
 
-Nếu sản phẩm cho phép “thử cách khác”, giao diện và backend phải áp dụng cùng chính sách. Không để frontend yêu cầu khóa bảo mật trong khi endpoint API vẫn cấp cùng phiên sau SMS OTP.
+If the product offers "try another way," UI and backend must enforce the same policy. Never let the frontend ask for a security key while an API endpoint still issues the exact same session after SMS OTP.
 
-## 11. Những nguy cơ vẫn phải xử lý sau đăng nhập
+## 11. Threats that still must be handled post-login
 
-Phishing-resistant MFA tập trung vào giao thức xác thực. Nó không tự bảo vệ mọi thành phần của một hệ thống IAM.
+Phishing-resistant MFA focuses on the authentication protocol. It does not automatically protect every part of an IAM system.
 
-| Nguy cơ còn lại | Vì sao cần cơ chế bổ sung |
+| Remaining threat | Why additional mechanisms are needed |
 | --- | --- |
-| Cookie hoặc bearer token bị lấy cắp sau đăng nhập | Đối thủ có thể dùng credential phiên mà không lặp lại lễ xác thực ban đầu |
-| Mã độc trên endpoint hoặc trình duyệt bị kiểm soát | Môi trường tin cậy của người dùng có thể bị quan sát hoặc điều khiển |
-| Lỗ hổng ứng dụng hoặc origin hợp lệ bị xâm phạm | Phương thức xác thực không sửa được logic ứng dụng bị chiếm |
-| Cấp quyền RBAC/ABAC quá rộng | Đăng nhập đúng vẫn có thể được cấp quá nhiều quyền |
-| Lừa người dùng ủy quyền ứng dụng không mong muốn | Đăng nhập hợp lệ không tự chứng minh quyết định cấp consent là đúng |
-| Recovery hoặc hỗ trợ bị lợi dụng | Đối thủ có thể đổi đường kiểm soát tài khoản mà không phá giao thức đăng nhập |
+| Stolen cookies or bearer tokens post-login | Adversary can use session credentials without repeating initial ceremony |
+| Malware on endpoint or compromised browser | User's trusted environment can be observed or controlled |
+| App vulnerabilities or compromised legitimate origin | Authentication method cannot fix hijacked application logic |
+| Overly broad RBAC/ABAC grants | Valid login can still receive excessive privileges |
+| Tricking user into authorizing unwanted apps | Valid sign-in does not prove a consent decision was sound |
+| Abused recovery or support | Adversary can alter account control without breaking login protocol |
 
-Cần phối hợp bảo vệ phiên, quản lý endpoint, kiểm soát ứng dụng, ít quyền nhất và kiểm toán. Không nên mô tả sản phẩm là “không thể bị phishing” chỉ vì đã bổ sung một loại authenticator.
+Combine session protection, endpoint management, application controls, least privilege, and auditing. Never market a product as "unphishable" merely because one authenticator type was added.
 
-Một phiên được tạo sau WebAuthn cũng không tự trở thành token ràng buộc thiết bị. Nếu đó vẫn là bearer token, việc bảo vệ lưu trữ, truyền tải, thời hạn và thu hồi token vẫn cần được thiết kế riêng.
+A session created after WebAuthn also does not automatically become a device-bound token. If it remains a bearer token, storage protection, transport, lifetimes, and token revocation still require dedicated design.
 
-## 12. Triển khai theo mức độ rủi ro và khả năng vận hành
+## 12. Risk-based rollout and operational readiness
 
-Nhóm IAM có thể bắt đầu bằng những đường có tác động lớn: quản trị danh tính, thay quyền, quản lý secret và truy cập hệ thống nhạy cảm. Trước khi bắt buộc sử dụng, cần bảo đảm người dùng có phương tiện phù hợp và một quy trình hỗ trợ hoạt động được.
+IAM teams can start with high-impact paths: identity administration, role changes, secret management, and sensitive system access. Before enforcing mandatory use, ensure users have compatible devices and a working support workflow.
 
-Một kế hoạch cho cổng quản trị có thể đi theo các bước:
+A rollout plan for an admin portal might follow these steps:
 
-1. Kiểm kê mọi đường đăng nhập và cấp quyền tương đương, gồm cả cục bộ, SSO, API và dự phòng.
-2. Chọn đặc tính authenticator được chấp nhận cho từng loại thao tác và xác định bằng chứng backend sẽ kiểm tra.
-3. Thiết lập phương tiện chính, dự phòng và quy trình thu hồi; bảo vệ binding như một thay đổi credential.
-4. Áp dụng yêu cầu ở backend và tại ranh giới federation, không chỉ ở giao diện.
-5. Theo dõi thất bại, recovery, ngoại lệ và các lần dùng phương thức không đáp ứng yêu cầu.
+1. Inventory all login paths and equivalent privilege-granting paths, including local, SSO, API, and backups.
+2. Select accepted authenticator properties per action type and define backend evidence checks.
+3. Establish primary methods, backups, and revocation flows; protect binding as a credential change.
+4. Enforce requirements in the backend and at federation boundaries, not solely in the UI.
+5. Monitor failures, recoveries, exceptions, and usage of non-compliant methods.
 
-Trong giai đoạn chuyển đổi, có thể hỗ trợ nhiều phương thức nhưng phải phân biệt quyền mà mỗi phiên được sử dụng. Không gán nhãn chống phishing cho toàn bộ tài khoản khi người dùng vẫn được vào cùng chức năng bằng phương thức cũ.
+During migration, multiple methods can coexist while distinguishing which permissions each session may exercise. Never label an entire account phishing-resistant while users can still reach the exact same functions via an old method.
 
-Audit nên ghi phương thức thực dùng, chính sách được áp dụng, kết quả kiểm tra và thời điểm cần thiết. Không ghi OTP, private key, token phiên hoặc payload credential nguyên vẹn để debug.
+Audits should record the actual method used, applied policy, verification outcome, and necessary timestamps. Never log OTPs, private keys, session tokens, or intact credential payloads for debugging.
 
-## 13. Tình huống kiểm chứng thiết kế
+## 13. Design verification scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Response cho challenge đã dùng được gửi lại | Bị từ chối cho lần xác thực mới |
-| Assertion có chữ ký đúng nhưng origin không được chấp nhận | Bị từ chối |
-| Credential hợp lệ thuộc tài khoản hoặc tenant khác | Không đăng nhập hoặc nâng quyền cho chủ thể hiện tại |
-| Chính sách yêu cầu UV nhưng response không đáp ứng | Không cấp mức xác thực yêu cầu |
-| Tài khoản có passkey nhưng phiên hiện tại chỉ dùng OTP | Không tự coi phiên là chống phishing |
-| SSO trả context thấp hơn mức ứng dụng yêu cầu | Step-up hoặc từ chối theo chính sách |
-| Người dùng chuyển sang SMS ở luồng dự phòng | Không nhận cùng quyền nếu SMS không đáp ứng yêu cầu của thao tác |
-| Hoàn tất recovery nhưng chưa đáp ứng xác thực cho quản trị | Chỉ có quyền recovery hoặc thiết lập đã được cho phép |
-| Token phiên bị thu hồi sau sự cố | Các thành phần truy cập thực sự áp dụng trạng thái thu hồi |
-| Mất thiết bị xác thực chính | Có đường dự phòng được thiết kế trước và được kiểm toán |
+| Response for already used challenge is replayed | Rejected for the new authentication |
+| Assertion has valid signature but unacceptable origin | Rejected |
+| Valid credential belonging to another account or tenant | Does not log in or elevate the current subject |
+| Policy requires UV yet response lacks it | Required authentication level not granted |
+| Account has a passkey yet current session used only OTP | Session is not treated as phishing-resistant |
+| SSO returns context weaker than application requires | Step-up or denial per policy |
+| User switches to SMS in backup flow | Does not receive same privileges if SMS fails operation requirements |
+| Recovery completed without meeting admin auth requirements | Holds only permitted recovery or setup authority |
+| Session token revoked post-incident | Access components actually enforce revocation state |
+| Primary authenticator lost | Pre-designed and audited backup path exists |
 
-Các thử nghiệm cần thực hiện trong môi trường được phép với tài khoản và tên miền thử nghiệm. Mục tiêu là kiểm tra chính sách và các ràng buộc giao thức, không chỉ xác nhận rằng nút đăng nhập bằng passkey hoạt động ở luồng thành công.
+Tests must run in authorized environments using test accounts and test domains. The goal is verifying policies and protocol bindings, not merely confirming the passkey sign-in button works on the happy path.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercise
 
-Một doanh nghiệp đã bổ sung WebAuthn tại IdP, nhưng ứng dụng quản trị chỉ kiểm tra claim chung `mfa`. Người dùng có thể chuyển sang TOTP và vẫn nhận cùng quyền. Bộ phận hỗ trợ còn có thể bỏ MFA sau khi hỏi ngày sinh; cookie phiên quản trị tồn tại lâu và không được đánh giá lại khi credential thay đổi.
+An enterprise added WebAuthn at the IdP, yet the admin application checks only a generic `mfa` claim. Users can switch to TOTP and still receive the exact same privileges. Support staff can also remove MFA after asking date of birth; admin session cookies are long-lived and are not re-evaluated when credentials change.
 
-Hãy thiết kế lại chính sách và trả lời:
+Redesign the policy and answer:
 
-1. Ứng dụng cần bằng chứng nào để phân biệt một lần MFA có thể bị chuyển tiếp với lần xác thực chống phishing?
-2. Phần nào thuộc kiểm tra WebAuthn tại IdP, phần nào thuộc hợp đồng OIDC và phân quyền tại ứng dụng?
-3. Luồng dự phòng và recovery được phép cấp những quyền gì trước khi người dùng đáp ứng lại chính sách?
-4. Vì sao việc bảo vệ cookie và thu hồi phiên vẫn cần thiết sau khi đã triển khai WebAuthn?
-5. Cần kiểm chứng những đường truy cập nào trước khi công bố chức năng quản trị đã bắt buộc phishing-resistant MFA?
+1. What evidence does the application need to distinguish relayable MFA from phishing-resistant authentication?
+2. Which parts belong to WebAuthn checks at the IdP, and which belong to the OIDC contract and authorization at the application?
+3. What permissions may backup and recovery flows grant before the user satisfies the policy again?
+4. Why do cookie protection and session revocation remain necessary after deploying WebAuthn?
+5. Which access paths must be verified before announcing that administrative functions mandate phishing-resistant MFA?
 
-Phương án cần làm rõ giao thức, bằng chứng của lần xác thực và nơi thực thi yêu cầu. Số yếu tố, loại thiết bị và nhãn trên giao diện chỉ có ý nghĩa khi chúng phản ánh đúng những ràng buộc mà backend thực sự xác minh.
+The solution must clarify protocol, authentication event evidence, and enforcement points. Factor counts, device types, and UI labels carry meaning only when they accurately reflect constraints the backend genuinely verifies.

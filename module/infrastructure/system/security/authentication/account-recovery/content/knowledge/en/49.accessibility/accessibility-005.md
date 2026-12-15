@@ -1,133 +1,133 @@
-# Timeout announcement — Thông báo giới hạn thời gian khi khôi phục tài khoản
+# Timeout announcement — Time-limit notifications during account recovery
 
-## 1. Thông báo hết hạn phải giúp người dùng tiếp tục được công việc
+## 1. Expiration notices must help users continue their task
 
-Khi quên mật khẩu hoặc mất MFA, passkey hay thiết bị xác thực, người dùng thường phải chuyển qua email, ứng dụng nhắn tin, kho mã dự phòng hoặc một thiết bị khác. Với người dùng trình đọc màn hình, bàn phím, công cụ điều khiển bằng công tắc hoặc công cụ hỗ trợ nhập liệu, mỗi lần chuyển ngữ cảnh có thể cần thêm thời gian.
+When forgetting a password or losing MFA, a passkey, or an authentication device, users often have to switch to email, a messaging app, a backup code vault, or another device. For users of screen readers, keyboards, switch controls, or input assistance tools, each context switch may require extra time.
 
-**Timeout announcement** là cách giao diện thông báo một giới hạn thời gian đang áp dụng, cảnh báo trước khi giới hạn đó kết thúc và giải thích hành động có thể thực hiện sau đó. Một đồng hồ chuyển sang màu đỏ chưa đủ: người không nhìn thấy màn hình phải nhận được thông tin tương đương, còn người đang đọc hướng dẫn phải có cơ hội xử lý cảnh báo.
+**Timeout announcement** is how the UI notifies users of an active time limit, warns before that limit ends, and explains actions available afterward. A timer turning red is not enough: users who cannot see the screen must receive equivalent information, and users reading instructions must have an opportunity to act on the warning.
 
-Trong khôi phục tài khoản, thông báo tốt cần trả lời bốn câu hỏi:
+In account recovery, a good notice should answer four questions:
 
-1. Điều gì sắp hết hạn: mã xác minh, đường dẫn, bước xác minh hay phiên khôi phục?
-2. Người dùng còn khoảng bao lâu để hành động?
-3. Họ có thể xin thêm thời gian, yêu cầu mã mới hoặc chuyển sang phương thức nào?
-4. Nếu hết hạn, phần công việc nào cần làm lại và thông tin nào còn được giữ?
+1. What is about to expire: verification code, link, verification step, or recovery session?
+2. Approximately how much time does the user have left to act?
+3. Can they request more time, request a new code, or switch to which method?
+4. If it expires, which part of the work must be redone and what information is preserved?
 
-Mục tiêu là tạo đủ thời gian và hướng dẫn rõ ràng trong khi vẫn giữ nguyên yêu cầu xác minh danh tính, giới hạn chống lạm dụng và kiểm soát phiên của hệ thống.
+The goal is to provide sufficient time and clear guidance while preserving the system's identity verification requirements, anti-abuse limits, and session controls.
 
-## 2. Phân biệt các loại thời hạn trước khi viết thông báo
+## 2. Distinguishing types of time limits before writing messages
 
-Các đồng hồ khác nhau có ý nghĩa khác nhau. Nhãn chung chung như “Phiên sắp hết hạn” dễ khiến người dùng hiểu sai rằng toàn bộ tài khoản hoặc phiên đăng nhập đang bị đóng.
+Different timers have different meanings. A generic label such as "Session expiring soon" easily misleads users into thinking their entire account or sign-in session is being closed.
 
-| Giới hạn | Ý nghĩa | Thông báo phù hợp | Hành vi cần kiểm soát |
+| Limit | Meaning | Appropriate notice | Behavior to control |
 |---|---|---|---|
-| Thời hạn mã xác minh | Mã chỉ được chấp nhận trong một khoảng thời gian | “Mã xác minh còn hiệu lực khoảng 2 phút.” | Máy chủ kiểm tra hạn và số lần thử khi nhận mã |
-| Thời hạn đường dẫn khôi phục | Đường dẫn chỉ có thể bắt đầu hoặc tiếp tục một hành động nhất định trong hạn | “Đường dẫn này đã hết hạn. Bạn có thể bắt đầu yêu cầu mới.” | Không phục hồi hiệu lực của token bằng thao tác giao diện |
-| Giới hạn không hoạt động | Phiên khôi phục kết thúc nếu không có hoạt động được hệ thống công nhận | “Nếu không tiếp tục thao tác trong 5 phút, bạn cần xác minh lại.” | Xác định rõ hoạt động nào được tính; polling không tự giữ phiên |
-| Giới hạn tuyệt đối của phiên khôi phục | Yêu cầu kết thúc tại một mốc dù vẫn có thao tác | “Yêu cầu khôi phục này sẽ kết thúc lúc 14:30, giờ Việt Nam.” | Hoạt động hoặc yêu cầu gia hạn không được vượt chính sách |
-| Thời gian chờ gửi lại | Người dùng phải đợi trước khi yêu cầu một lần gửi nữa | “Bạn có thể yêu cầu gửi lại sau 30 giây.” | Chờ gửi lại không có nghĩa là mã hiện tại đã hết hạn |
-| Thời gian chờ xét duyệt hoặc bảo vệ | Bước kiểm tra rủi ro chưa cho phép tiếp tục | “Bạn có thể kiểm tra kết quả sau thời điểm được thông báo.” | Không diễn đạt thành hạn chót buộc người dùng thao tác gấp |
+| Verification code lifetime | Code is accepted only within a certain window | "Verification code is valid for about 2 minutes." | Server checks expiration and attempt count when receiving code |
+| Recovery link lifetime | Link can only start or continue a specific action within the limit | "This link has expired. You can start a new request." | Do not restore token validity through UI actions |
+| Inactivity limit | Recovery session ends if there is no system-recognized activity | "If you do not continue within 5 minutes, you will need to verify again." | Define clearly which activities count; polling does not automatically keep sessions alive |
+| Absolute recovery session limit | Request ends at a fixed time even with ongoing activity | "This recovery request will end at 14:30, Vietnam time." | Activity or extension requests must not exceed policy |
+| Resend cooldown | User must wait before requesting another send | "You can request a resend in 30 seconds." | Resend cooldown does not mean the current code has expired |
+| Review or protection wait time | Risk check does not yet allow continuing | "You can check the result after the announced time." | Do not phrase as a deadline forcing users to rush |
 
-Các thời lượng trong bài chỉ minh họa thiết kế. Thời lượng thực tế cần được xác định theo loại yếu tố xác thực, rủi ro tài khoản và khả năng hoàn thành của người dùng.
+Durations in this lesson only illustrate design. Actual durations must be determined by authenticator type, account risk, and user completion capability.
 
-Nếu cùng tồn tại nhiều giới hạn, giao diện phải cho biết giới hạn đang tác động trực tiếp đến hành động. Ví dụ: mã còn 4 phút nhưng phiên khôi phục chỉ còn 1 phút thì chỉ hiển thị “Mã còn 4 phút” sẽ gây hiểu nhầm. Máy chủ có thể trả về thời hạn hữu hiệu của bước cùng lý do phù hợp để giao diện giải thích.
+If multiple limits coexist, the UI must indicate the limit directly affecting the action. For example, if a code has 4 minutes left but the recovery session only has 1 minute left, displaying only "Code has 4 minutes left" is misleading. The server can return the step's effective expiration along with an appropriate reason for the UI to explain.
 
-Với passkey hoặc MFA, còn có thể tồn tại thời hạn của một challenge riêng. Phiên khôi phục vẫn đang mở không đồng nghĩa challenge cũ còn hợp lệ. Sau khi tạo challenge mới, hướng dẫn phải gắn với challenge mới và tránh khiến người dùng tiếp tục thao tác trên yêu cầu cũ.
+With passkeys or MFA, a separate challenge lifetime may also exist. An open recovery session does not imply an old challenge is still valid. After creating a new challenge, instructions must bind to the new challenge and avoid letting users continue interacting with the old request.
 
-## 3. Hiểu yêu cầu tiếp cận mà không nới lỏng xác minh
+## 3. Understanding accessibility requirements without relaxing verification
 
-### 3.1. Cảnh báo là một phần của việc cung cấp đủ thời gian
+### 3.1. Warnings are part of providing adequate time
 
-WCAG 2.2, tiêu chí **2.2.1 Timing Adjustable, mức A**, yêu cầu ít nhất một phương án phù hợp cho giới hạn thời gian do nội dung đặt ra: tắt giới hạn, điều chỉnh trước khi gặp giới hạn với phạm vi tối thiểu gấp 10 lần mặc định, hoặc cho gia hạn. Nếu dùng phương án gia hạn, cần cảnh báo trước, cho ít nhất 20 giây để thực hiện một hành động đơn giản và cho gia hạn ít nhất 10 lần. Tiêu chí có các ngoại lệ, gồm giới hạn thiết yếu, sự kiện thời gian thực và giới hạn dài hơn 20 giờ. Một số mã xác thực có thời hạn có thể thuộc ngoại lệ thiết yếu; việc gắn nhãn “vì bảo mật” tự nó chưa chứng minh ngoại lệ. [W3C: Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)
+WCAG 2.2, criterion **2.2.1 Timing Adjustable, Level A**, requires at least one appropriate option for content-imposed time limits: turn off the limit, adjust it before encountering the limit to at least 10 times the default, or allow extension. If using extension, warn beforehand, give at least 20 seconds to perform a simple action, and allow extending at least 10 times. Exceptions exist, including essential limits, real-time events, and limits longer than 20 hours. Some expiring authentication codes may qualify as essential; merely labeling something "for security" does not prove an exception on its own. [W3C: Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)
 
-Vì vậy, cần đánh giá riêng từng đồng hồ của luồng khôi phục. Thời hạn thiết yếu của mã không tự động giải thích được một giới hạn rất ngắn cho trang đọc hướng dẫn. Nếu sản phẩm chọn phương án gia hạn để đáp ứng tiêu chí, một lần cộng thêm thời gian duy nhất không tự động đủ.
+Therefore, evaluate each timer in the recovery flow separately. A code's essential lifetime does not automatically justify a very short limit for a page where users read instructions. If a product chooses extension to meet the criterion, a single time addition is not automatically sufficient.
 
-Mốc cảnh báo 20 giây cũng không nên được biến thành mục tiêu thiết kế chung. Thời gian đọc thông báo, tìm nút, điều khiển bằng bàn phím và chờ phản hồi mạng đều ảnh hưởng đến khả năng hành động. Nhóm thiết kế nên chọn mốc sớm hơn khi thao tác có nhiều bước.
+The 20-second warning threshold should also not become a general design target. Time to read the notice, find the button, navigate by keyboard, and wait for a network response all affect the ability to act. Design teams should choose earlier thresholds when the action involves multiple steps.
 
-### 3.2. Thông báo phải được xác định bằng chương trình
+### 3.2. Announcements must be programmatically determinable
 
-WCAG **4.1.3 Status Messages, mức AA**, đề cập việc các thông báo trạng thái xuất hiện mà không đổi ngữ cảnh vẫn được công nghệ hỗ trợ nhận biết qua vai trò hoặc thuộc tính phù hợp. Điều đó không có nghĩa mọi thay đổi của bộ đếm đều phải được đọc thành tiếng. [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
+WCAG **4.1.3 Status Messages, Level AA**, addresses ensuring status messages that appear without changing context are perceived by assistive technologies via appropriate roles or attributes. That does not mean every tick of a timer must be spoken aloud. [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
 
-WCAG **2.2.6 Timeouts, mức AAA**, tập trung vào việc cảnh báo khoảng không hoạt động có thể gây mất dữ liệu, trừ khi dữ liệu được giữ hơn 20 giờ khi người dùng không thao tác. Đây không phải yêu cầu giữ token khôi phục có hiệu lực hơn 20 giờ. [W3C: Timeouts](https://www.w3.org/WAI/WCAG22/Understanding/timeouts.html)
+WCAG **2.2.6 Timeouts, Level AAA**, focuses on warning about inactivity periods that could cause data loss, unless data is preserved for more than 20 hours while the user is inactive. This is not a requirement to keep recovery tokens valid for over 20 hours. [W3C: Timeouts](https://www.w3.org/WAI/WCAG22/Understanding/timeouts.html)
 
-Một triển khai có thuộc tính ARIA đúng vẫn cần được kiểm tra với trình đọc màn hình và thao tác thực tế. Thuộc tính trên DOM không chứng minh người dùng đã nghe, hiểu và kịp sử dụng hành động được cung cấp.
+An implementation with valid ARIA attributes still needs testing with screen readers and real interactions. DOM attributes alone do not prove users heard, understood, and had time to use the provided action.
 
-## 4. Thiết kế chuỗi thông báo theo trạng thái
+## 4. Designing state-driven announcement sequences
 
-Một luồng dễ theo dõi có thể dùng các trạng thái sau:
+An easy-to-follow flow can use the following states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Active: Máy chủ xác nhận yêu cầu đang có hiệu lực
-    Active --> Warning: Còn ít thời gian theo ước tính
-    Warning --> Checking: Người dùng yêu cầu thêm thời gian
-    Active --> Checking: Cần xác nhận lại trạng thái
-    Warning --> Checking: Đồng hồ cục bộ về 0 hoặc trang được mở lại
-    Checking --> Active: Máy chủ xác nhận còn hiệu lực hoặc cấp hạn mới
-    Checking --> Expired: Máy chủ xác nhận hết hạn
-    Checking --> Unavailable: Yêu cầu đã dùng hoặc bị thu hồi
-    Checking --> Completed: Máy chủ xác nhận khôi phục thành công
+    [*] --> Active: Server confirms request is currently valid
+    Active --> Warning: Little time remaining per estimate
+    Warning --> Checking: User requests more time
+    Active --> Checking: Need to re-confirm status
+    Warning --> Checking: Local timer reaches 0 or page reopens
+    Checking --> Active: Server confirms still valid or grants new window
+    Checking --> Expired: Server confirms expired
+    Checking --> Unavailable: Request already used or revoked
+    Checking --> Completed: Server confirms recovery succeeded
     Expired --> [*]
     Unavailable --> [*]
     Completed --> [*]
 ```
 
-`Checking` thể hiện một khoảng chưa có kết luận. Lỗi mạng trong trạng thái này không được diễn đạt thành “Mã đã hết hạn” và cũng không cho phép tiếp tục như thể xác minh đã thành công. Khi mạng trở lại, giao diện đối chiếu với máy chủ.
+`Checking` represents an inconclusive interval. A network error in this state must not be phrased as "Code has expired," nor allow continuing as if verification succeeded. When connectivity returns, the UI reconciles with the server.
 
-### 4.1. Khi bắt đầu
+### 4.1. At the start
 
-Giải thích thời hạn trước khi người dùng đầu tư công sức:
+Explain time limits before the user invests effort:
 
-> Mã xác minh có hiệu lực trong khoảng 5 phút kể từ khi được tạo. Nếu cần mã mới, chọn “Yêu cầu gửi lại”. Hệ thống sẽ cho biết mã nào còn sử dụng được.
+> The verification code is valid for about 5 minutes after it is generated. If you need a new code, select "Request resend." The system will tell you which code is still usable.
 
-Thông báo tĩnh này nằm trong thứ tự đọc bình thường của trang. Không dựa vào một live region có sẵn nội dung lúc tải trang làm cách duy nhất cung cấp thông tin ban đầu.
+This static notice sits in the page's normal reading order. Do not rely on a live region pre-populated on page load as the sole way to provide initial information.
 
-Đối với giới hạn không hoạt động, phải nói rõ đó là thời gian **không thao tác**, thay vì khiến người dùng hiểu họ chỉ có từng ấy thời gian cho toàn bộ quá trình.
+For inactivity limits, state clearly that it is **inactivity** time, rather than making users think they only have that much time for the entire process.
 
-### 4.2. Khi sắp hết hạn
+### 4.2. When nearing expiration
 
-Một chính sách minh họa có thể cảnh báo ở các mốc 2 phút, 1 phút và một mốc khẩn cấp còn 20 giây. Không có yêu cầu phải dùng đúng ba mốc này. Với một bước chỉ dài 1 phút, cần thiết kế lại mốc cảnh báo cho phù hợp.
+An illustrative policy might warn at 2 minutes, 1 minute, and an urgent threshold at 20 seconds remaining. There is no requirement to use these exact three thresholds. For a step lasting only 1 minute, redesign the warning thresholds accordingly.
 
-| Tình huống | Nội dung minh họa | Hành động đi kèm |
+| Situation | Illustrative wording | Accompanying action |
 |---|---|---|
-| Phiên được phép gia hạn | “Bước xác minh còn khoảng 1 phút. Chọn ‘Tôi cần thêm thời gian’ nếu bạn muốn tiếp tục.” | Nút gia hạn đã sẵn sàng và dùng được bằng bàn phím |
-| Mã có hạn cố định | “Mã hiện tại còn khoảng 1 phút. Nếu mã hết hạn, bạn có thể yêu cầu mã mới.” | Hướng dẫn rõ cách lấy mã mới theo chính sách |
-| Phiên sắp kết thúc và không được gia hạn | “Yêu cầu khôi phục còn khoảng 1 phút. Sau đó bạn cần bắt đầu yêu cầu mới.” | Đường dẫn bắt đầu lại và thông tin về dữ liệu được giữ |
-| Chưa xác nhận được hạn | “Chưa thể cập nhật thời gian còn lại. Hãy kiểm tra kết nối và thử lại.” | Thao tác thử kết nối lại, không kết luận hết hạn |
+| Session eligible for extension | "Verification step has about 1 minute remaining. Select 'I need more time' if you want to continue." | Extend button is ready and keyboard-accessible |
+| Code has fixed lifetime | "Current code has about 1 minute remaining. If the code expires, you can request a new one." | Clear guidance on how to get a new code per policy |
+| Session ending soon and cannot be extended | "Recovery request has about 1 minute remaining. Afterward you will need to start a new request." | Restart link and info on preserved data |
+| Unable to confirm limit | "Unable to update remaining time yet. Check your connection and try again." | Reconnect retry action without concluding expiration |
 
-Mỗi thông báo phải nói trọn ý. Chỉ đọc “20” hoặc “Còn một chút” không cho biết đối tượng và hành động cần thiết.
+Every announcement must convey a complete thought. Reading only "20" or "A little left" fails to specify the subject and needed action.
 
-### 4.3. Khi hết hạn
+### 4.3. Upon expiration
 
-Khi máy chủ xác nhận hết hạn, thông báo cần tồn tại đủ lâu để người dùng đọc lại:
+Once the server confirms expiration, the notice must persist long enough for users to re-read it:
 
-> Mã xác minh đã hết hạn. Chọn “Yêu cầu mã mới” để tiếp tục. Bạn sẽ cần nhập mã mới được gửi đến kênh khôi phục đã chọn.
+> The verification code has expired. Select "Request new code" to continue. You will need to enter the new code sent to your selected recovery channel.
 
-Nếu mất toàn bộ quyền tiếp tục phiên:
+If all ability to continue the session is lost:
 
-> Phiên khôi phục đã kết thúc. Bạn cần bắt đầu yêu cầu mới và xác minh lại. Mật khẩu hoặc phương thức xác thực của tài khoản chưa được thay đổi bởi bước này.
+> The recovery session has ended. You need to start a new request and verify again. Your account password or authentication methods were not changed by this step.
 
-Câu cuối chỉ dùng khi máy chủ đã xác nhận đúng trạng thái nghiệp vụ đó. Nếu phản hồi của một lần gửi biểu mẫu bị mất, giao diện chưa thể biết thay đổi đã xảy ra hay chưa; cần kiểm tra kết quả trước khi phát thông báo khẳng định.
+Use the final sentence only when the server has confirmed that exact business state. If the response to a form submission was lost, the UI cannot yet know whether the change occurred; verify the outcome before emitting a definitive announcement.
 
-Không tự chuyển trang ngay khi đồng hồ chạm 0. Giữ thông báo, đưa ra hành động rõ ràng và xử lý chuyển trang theo lựa chọn của người dùng hoặc một luồng đã được thông báo trước.
+Do not automatically redirect pages the instant a timer hits 0. Keep the notice, present a clear action, and handle navigation according to user choice or a pre-announced flow.
 
-## 5. Dùng live region, cảnh báo và focus đúng vai trò
+## 5. Using live regions, alerts, and focus in their proper roles
 
-### 5.1. Tách đồng hồ nhìn thấy khỏi kênh đọc thông báo
+### 5.1. Separating the visual timer from the announcement channel
 
-Đồng hồ có thể cập nhật mỗi giây để người nhìn thấy màn hình ước lượng thời gian, trong khi kênh đọc chỉ cập nhật khi có thay đổi đáng chú ý.
+The timer can update every second so sighted users can estimate remaining time, while the announcement channel updates only on notable changes.
 
 ```html
-<section aria-labelledby="recovery-title" lang="vi">
-  <h2 id="recovery-title">Xác minh yêu cầu khôi phục</h2>
+<section aria-labelledby="recovery-title" lang="en">
+  <h2 id="recovery-title">Verify recovery request</h2>
 
   <p id="timeout-help">
-    Thời gian hiển thị là ước tính. Hệ thống xác nhận hiệu lực
-    khi bạn tiếp tục. Gia hạn chỉ khả dụng khi yêu cầu được cho phép.
+    Displayed time is an estimate. The system confirms validity
+    when you continue. Extensions are only available when permitted for the request.
   </p>
 
   <p>
-    Thời gian ước tính còn lại:
+    Estimated time remaining:
     <span id="recovery-timer" role="timer" aria-live="off">--:--</span>
   </p>
 
@@ -136,33 +136,33 @@ Không tự chuyển trang ngay khi đồng hồ chạm 0. Giữ thông báo, đ
 
   <button id="extend-time" type="button"
           aria-describedby="timeout-help" disabled>
-    Tôi cần thêm thời gian
+    I need more time
   </button>
   <button id="restart-recovery" type="button" disabled>
-    Bắt đầu yêu cầu mới
+    Start new request
   </button>
 </section>
 ```
 
-`role="status"` phù hợp với cập nhật thông thường; `role="alert"` dành cho thông tin khẩn cần được chú ý ngay. Không đặt cả hai vai trò lên cùng thông báo và không sao chép cùng câu vào nhiều vùng đọc. Đồng hồ vẫn có thể được người dùng trình đọc màn hình tìm đến để đọc theo nhu cầu.
+`role="status"` suits routine updates; `role="alert"` is for urgent information needing immediate attention. Do not place both roles on the same notice, and do not duplicate the same sentence across multiple spoken regions. Screen reader users can still navigate to the timer to read it on demand.
 
-Vùng thông báo động nên có sẵn trước khi nội dung được cập nhật. Cảnh báo phải hiện bằng chữ và không phụ thuộc riêng vào màu sắc, âm thanh hay rung. Một thông báo khẩn không nên tự biến mất sau vài giây. [W3C APG: Alert Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/alert/)
+Dynamic announcement regions should exist before their content is updated. Warnings must appear as text and not rely solely on color, sound, or vibration. An urgent alert should not auto-dismiss after a few seconds. [W3C APG: Alert Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/alert/)
 
-Nếu người dùng tắt hoặc giảm thông báo âm thanh, thông tin nhìn thấy và hành động vẫn phải hoạt động. Không dùng hiệu ứng nhấp nháy hoặc chuyển động để tạo cảm giác khẩn cấp.
+If the user disables or lowers audio notifications, visual information and actions must still work. Do not use flashing or motion effects to create urgency.
 
-### 5.2. Giữ focus ổn định
+### 5.2. Keeping focus stable
 
-Cảnh báo thông thường không cần lấy focus khỏi ô nhập mã. Người dùng có thể đang ở ký tự cuối, đang nghe nhãn của một trường hoặc đang dùng lệnh điều hướng của trình đọc màn hình. Việc chuyển focus bất ngờ có thể làm họ mất vị trí và mất thêm thời gian.
+Routine warnings do not need to steal focus from the code input field. The user may be on the last character, listening to a field label, or using screen reader navigation commands. Unexpected focus shifts can make them lose their place and cost more time.
 
-Nếu thiết kế thực sự cần một hộp thoại yêu cầu quyết định, phải triển khai đầy đủ hành vi bàn phím và quản lý focus cho hộp thoại. Không chỉ thêm `role="alertdialog"` vào một khối chữ. Nút gia hạn cần có tên rõ ràng; thao tác đóng hộp thoại không tự động được hiểu là đồng ý gia hạn.
+If a design genuinely requires a dialog demanding a decision, full keyboard behavior and dialog focus management must be implemented. Do not merely add `role="alertdialog"` to a block of text. The extend button needs a clear name; closing the dialog must not automatically be interpreted as agreeing to extend.
 
-Sau khi người dùng chủ động bắt đầu một yêu cầu mới và giao diện đổi sang bước khác, có thể chuyển focus đến tiêu đề hoặc trường đầu tiên phù hợp. Đây là thay đổi ngữ cảnh có chủ đích, khác với tự cướp focus ở mỗi mốc thời gian.
+After the user actively starts a new request and the UI switches to another step, focus can move to the new heading or first appropriate field. That is an intentional context change, unlike hijacking focus at every timer threshold.
 
-## 6. Minh họa lớp hiển thị không đọc lại mỗi giây
+## 6. Illustrating a presentation layer without repeating every second
 
-Ví dụ sau chỉ minh họa cách trình bày trạng thái và chống lặp thông báo. Nó không xác thực token, không gọi API gia hạn và không thay thế xử lý phiên trên máy chủ.
+The following example only illustrates presenting state and deduplicating announcements. It does not validate tokens, call extension APIs, or replace server-side session handling.
 
-Lớp điều phối cung cấp `state`, số giây ước tính còn lại, quyền hiển thị hành động và `windowVersion`. `windowVersion` là định danh phiên bản cửa sổ thời gian do máy chủ cấp hoặc được ánh xạ từ phản hồi máy chủ; nó không phải mã bí mật và không có quyền xác thực.
+The orchestration layer provides `state`, estimated remaining seconds, action display permissions, and `windowVersion`. `windowVersion` is a time-window version identifier issued by the server or mapped from server responses; it is not a secret and holds no authentication authority.
 
 ```javascript
 const timer = document.querySelector('#recovery-timer');
@@ -193,7 +193,7 @@ function renderTimeout(model) {
   const seconds = model.remainingSeconds;
   if (state === 'ACTIVE'
       && (!Number.isFinite(seconds) || seconds <= 0)) {
-    // Đồng hồ cục bộ không có quyền kết luận EXPIRED.
+    // Local timer has no authority to conclude EXPIRED.
     state = 'CHECKING';
   }
 
@@ -204,12 +204,12 @@ function renderTimeout(model) {
   if (!active) {
     timer.textContent = '--:--';
     const messages = {
-      CHECKING: 'Đang xác nhận trạng thái. Hãy giữ trang này mở.',
-      UNKNOWN: 'Chưa xác nhận được trạng thái. Hãy kiểm tra kết nối.',
-      EXPIRED: 'Yêu cầu đã hết hạn. Bạn cần bắt đầu yêu cầu mới.',
-      CONSUMED: 'Yêu cầu này không còn dùng được. Hãy kiểm tra kết quả.',
-      REVOKED: 'Yêu cầu này không còn dùng được. Hãy xem hướng dẫn tiếp tục.',
-      COMPLETED: 'Bước khôi phục đã hoàn tất.'
+      CHECKING: 'Confirming status. Please keep this page open.',
+      UNKNOWN: 'Status not yet confirmed. Please check your connection.',
+      EXPIRED: 'The request has expired. You need to start a new request.',
+      CONSUMED: 'This request can no longer be used. Please check the result.',
+      REVOKED: 'This request can no longer be used. Please review continuation instructions.',
+      COMPLETED: 'Recovery step has completed.'
     };
     announce(
       state,
@@ -224,49 +224,49 @@ function renderTimeout(model) {
   const remainder = String(rounded % 60).padStart(2, '0');
   timer.textContent = `${minutes}:${remainder}`;
 
-  // Khi quay lại từ tab nền, chỉ chọn mốc đang phù hợp nhất.
+  // When returning from a background tab, pick only the most relevant threshold.
   const band = seconds <= 20 ? 20
     : seconds <= 60 ? 60
     : seconds <= 120 ? 120
     : null;
 
   if (band === null) {
-    announce('ACTIVE', 'Yêu cầu đang có hiệu lực. Bạn có thể tiếp tục xác minh.');
+    announce('ACTIVE', 'Request is active. You can continue verification.');
     return;
   }
 
   if (announcedBands.has(band)) return;
   announcedBands.add(band);
   const action = model.canExtend
-    ? 'Chọn “Tôi cần thêm thời gian” nếu cần.'
-    : 'Nếu yêu cầu hết hạn, hãy làm theo hướng dẫn để tiếp tục.';
+    ? 'Select "I need more time" if needed.'
+    : 'If the request expires, follow the instructions to continue.';
   announce(
     `WARNING-${band}`,
-    `Yêu cầu còn khoảng ${Math.ceil(seconds)} giây. ${action}`,
+    `Request has about ${Math.ceil(seconds)} seconds remaining. ${action}`,
     band === 20
   );
 }
 ```
 
-Lớp gọi hàm cần thực hiện các phần còn lại:
+The caller must implement the remaining parts:
 
-- Lấy trạng thái từ API của đúng yêu cầu khôi phục; bỏ phản hồi cũ đến muộn bằng phiên bản hoặc số thứ tự tương ứng.
-- Tính số giây còn lại từ mốc máy chủ và thời gian trôi qua, thay vì trừ một giây sau mỗi callback.
-- Khi ước tính về 0, xác nhận trạng thái hoặc xử lý kết quả của thao tác đang gửi; chỉ dùng `EXPIRED` sau kết luận của máy chủ.
-- Khi mất kết nối hoặc quá thời gian chờ API, chuyển sang `UNKNOWN` với hành động thử lại phù hợp.
-- Sau khi máy chủ chấp nhận gia hạn, cung cấp cửa sổ thời gian mới và thông báo “Đã thêm thời gian” nếu phù hợp; không đổi phiên bản chỉ vì render lại trang.
-- Gắn sự kiện cho hai nút, hiển thị tiến trình khi đang gửi và ngăn gửi trùng. Không diễn giải `canExtend` phía trình duyệt thành quyền được gia hạn ở máy chủ.
-- Dừng bộ lập lịch, hủy yêu cầu mạng không còn cần thiết và gỡ listener khi rời bước hoặc hoàn tất.
+- Fetch status from the API of the exact recovery request; discard stale late responses using the corresponding version or sequence number.
+- Calculate remaining seconds from the server timestamp and elapsed time, rather than subtracting one second on each callback.
+- When the estimate reaches 0, confirm status or process the result of an in-flight submission; only use `EXPIRED` after the server's conclusion.
+- On connection loss or API timeout, transition to `UNKNOWN` with an appropriate retry action.
+- After the server accepts an extension, supply the new time window and announce "Time added" if appropriate; do not change the version simply due to page re-rendering.
+- Bind event handlers to both buttons, show progress while submitting, and prevent duplicate submissions. Do not interpret browser-side `canExtend` as server-side permission to extend.
+- Stop schedulers, abort unnecessary network requests, and remove listeners when leaving the step or completing.
 
-Ví dụ dùng một bộ thông báo cho **thời hạn hữu hiệu của yêu cầu**. Nếu sản phẩm có đồng hồ riêng cho mã và phiên, mỗi thông báo cần tên đối tượng rõ ràng và một cơ chế điều phối để tránh hai cảnh báo nói chồng lên nhau.
+The example uses one set of notices for the **request's effective lifetime**. If a product has separate timers for the code and the session, each notice needs a clear subject name and a coordination mechanism to prevent two warnings from talking over each other.
 
-## 7. Thời gian máy chủ và các tình huống trình duyệt thực tế
+## 7. Server time and real-world browser scenarios
 
-### 7.1. Không dùng số lần callback làm đồng hồ
+### 7.1. Do not use callback counts as a clock
 
-`setInterval` là lịch yêu cầu chạy mã, không phải bằng chứng rằng đúng một giây đã trôi qua. Trình duyệt có thể làm chậm tab nền, thiết bị có thể ngủ và người dùng có thể đổi giờ hệ thống.
+`setInterval` is a schedule requesting code execution, not proof that exactly one second has passed. Browsers may throttle background tabs, devices may sleep, and users may change the system clock.
 
-Một phản hồi mô tả thời gian có thể có dạng:
+A response describing timing might look like:
 
 ```json
 {
@@ -279,111 +279,111 @@ Một phản hồi mô tả thời gian có thể có dạng:
 }
 ```
 
-Các trường này phục vụ hiển thị. Token, mã xác minh và dữ liệu chứng minh danh tính không cần xuất hiện trong phản hồi thời gian.
+These fields are for display purposes. Tokens, verification codes, and identity-proof data do not need to appear in timing responses.
 
-Trong lúc trang hoạt động, có thể ước tính:
+While the page is active, you can estimate:
 
 ```text
-ngân_sách_ban_đầu = effectiveExpiresAt - serverNow
-thời_gian_còn_lại ≈ ngân_sách_ban_đầu - thời_gian_đã_trôi_qua
+initial_budget = effectiveExpiresAt - serverNow
+remaining_time ≈ initial_budget - elapsed_time
 ```
 
-Cần tính đến độ trễ truyền phản hồi. Nếu bắt đầu đo lúc gửi yêu cầu, trừ cả thời gian khứ hồi là một cách ước tính bảo thủ, nhưng có thể khiến giao diện báo còn ít thời gian hơn thực tế. Nếu bắt đầu đo lúc nhận phản hồi mà không bù độ trễ, giao diện có thể báo còn nhiều thời gian hơn thực tế. Cả hai đều không được trở thành cơ sở chấp nhận hay từ chối token.
+Response transmission latency must be considered. Starting measurement when sending the request and subtracting the full round-trip time is a conservative estimate, though it can make the UI report less time than actually remains. Starting measurement upon receiving the response without compensating for latency can make the UI report more time than actually remains. Neither should ever become the basis for accepting or rejecting a token.
 
-Đồng hồ đơn điệu như `performance.now()` giúp đo thời gian trôi qua khi trang đang chạy, nhưng vẫn cần đối chiếu lại với máy chủ khi thiết bị thức dậy hoặc trang được khôi phục. Không giả định bộ đếm trên mọi hệ điều hành đều xử lý trạng thái ngủ giống nhau.
+Monotonic clocks like `performance.now()` help measure elapsed time while the page is running, though reconciliation with the server is still needed when the device wakes up or the page is restored. Do not assume counters on every operating system handle sleep states identically.
 
-### 7.2. Tab nền, nhiều tab và phản hồi đến muộn
+### 7.2. Background tabs, multiple tabs, and late responses
 
-Khi trang quay lại từ nền, không phát lần lượt tất cả cảnh báo đã bỏ lỡ. Nếu trạng thái hiện tại chỉ còn vài giây, phát một thông báo phù hợp với hiện tại, rồi xác nhận trạng thái nếu cần.
+When a page returns from the background, do not replay all missed warnings one by one. If the current state has only a few seconds left, emit one announcement suited to the present, then confirm status if needed.
 
-Khi người dùng mở nhiều tab, tab A có thể hoàn tất khôi phục trong lúc tab B vẫn hiện đồng hồ. Tab B phải chấp nhận kết luận rằng yêu cầu đã dùng hoặc đã thu hồi khi liên hệ lại máy chủ. Đồng bộ giữa các tab có thể giúp cập nhật giao diện sớm hơn, nhưng không thay thế kiểm tra phía máy chủ và không nên truyền mã bí mật qua kênh đồng bộ giao diện.
+When a user opens multiple tabs, tab A may finish recovery while tab B still shows a timer. Tab B must accept the conclusion that the request was already used or revoked when contacting the server again. Syncing across tabs can update the UI sooner, but does not replace server-side checks and should not pass secret codes over UI sync channels.
 
-Giả sử phản hồi gia hạn mới đã về, sau đó một phản hồi kiểm tra trạng thái cũ mới đến. Nếu giao diện áp dụng theo thứ tự nhận mà không xét phiên bản, hạn mới có thể bị ghi đè bởi hạn cũ. Cần ràng buộc phản hồi với đúng yêu cầu, đúng phiên bản và trạng thái hiện hành. Một phản hồi `ACTIVE` cũ cũng không được mở lại yêu cầu đã hoàn tất.
+Suppose a new extension response returns, and then an older status-check response arrives afterward. If the UI applies responses in arrival order without checking versions, the new expiration could be overwritten by the old one. Bind responses to the right request, version, and current state. A stale `ACTIVE` response must also never reopen a completed request.
 
-### 7.3. Thao tác gửi xảy ra sát hạn
+### 7.3. Submissions occurring right near expiration
 
-Người dùng có thể nhấn “Xác minh” trước khi đồng hồ về 0 nhưng yêu cầu đến máy chủ sau hạn. Chính sách phải xác định mốc quyết định và xử lý nhất quán ở máy chủ; giao diện không tự công nhận thời điểm bấm nút là bằng chứng.
+A user may click "Verify" before the timer hits 0, yet the request reaches the server after expiration. Policy must define the decision point and handle it consistently on the server; the UI does not treat the button click timestamp as proof.
 
-Ngược lại, máy chủ có thể đã xử lý thành công nhưng phản hồi về chậm. Không để callback đếm giờ ghi đè kết quả thành công bằng thông báo hết hạn. Kết quả nghiệp vụ đã được máy chủ xác nhận phải được phản ánh nhất quán trong giao diện.
+Conversely, the server may have succeeded while the response returns slowly. Do not let a timer callback overwrite a success outcome with an expiration notice. Business results confirmed by the server must be reflected consistently in the UI.
 
-## 8. Gia hạn phiên, cấp mã mới và xác minh lại là các hành động khác nhau
+## 8. Extending a session, issuing a new code, and re-verifying are distinct actions
 
-### 8.1. Gia hạn phiên khôi phục
+### 8.1. Extending a recovery session
 
-Nếu chính sách cho phép gia hạn, nút “Tôi cần thêm thời gian” gửi một yêu cầu rõ ràng tới máy chủ. Máy chủ cần xét lại trạng thái, giới hạn tuyệt đối, số lần gia hạn và điều kiện rủi ro. Thời hạn chỉ thay đổi sau khi máy chủ chấp nhận.
+If policy permits extensions, the "I need more time" button sends an explicit request to the server. The server must re-evaluate state, absolute limits, extension count, and risk conditions. The expiration changes only after the server accepts.
 
-Không gia hạn vì một screen reader vừa đọc cảnh báo, vì bộ đếm render lại hoặc vì một request polling chạy nền. Những sự kiện đó không chứng minh người dùng đang tiếp tục xác minh.
+Do not extend because a screen reader just read a warning, because a counter re-rendered, or because a background polling request ran. Those events do not prove the user is continuing verification.
 
-Một yêu cầu gia hạn cũng không có quyền bỏ qua bước chứng minh danh tính. Kẻ tấn công có thể giữ giao diện mở hoặc tự gọi endpoint; quyền tiếp tục luồng phải được kiểm tra ở máy chủ cho từng hành động.
+An extension request also has no authority to skip identity verification steps. An attacker could keep the UI open or call the endpoint directly; permission to continue the flow must be checked on the server for each action.
 
-### 8.2. Cấp mã mới
+### 8.2. Issuing a new code
 
-Yêu cầu mã mới tạo một tình huống khác với kéo dài phiên. Hệ thống phải xác định rõ mã cũ còn hiệu lực hay bị thay thế, đồng thời thông báo chính sách đó khi phù hợp. Không âm thầm đặt lại đồng hồ của mã cũ và khiến người dùng nghĩ mã đó đã được gia hạn.
+Requesting a new code creates a different situation from extending a session. The system must explicitly decide whether the old code remains valid or is replaced, and announce that policy when appropriate. Do not silently reset the old code's timer and lead the user to believe that code was extended.
 
-Nếu chính sách là chỉ mã mới nhất được dùng, có thể thông báo sau khi việc cấp mã được xác nhận:
+If policy dictates that only the newest code is usable, you can announce after code issuance is confirmed:
 
-> Bạn đã yêu cầu mã mới. Khi nhận được, hãy dùng mã mới nhất; mã trước đó không còn sử dụng được.
+> You requested a new code. When you receive it, use the newest code; the previous code can no longer be used.
 
-Chỉ dùng câu này khi đúng hành vi thực tế. Phản hồi “đã tiếp nhận yêu cầu gửi” cũng không đồng nghĩa email hoặc SMS đã được chuyển đến thiết bị người dùng.
+Use this sentence only when it matches actual behavior. A "request accepted for sending" response also does not mean the email or SMS has already been delivered to the user's device.
 
-OWASP khuyến nghị mã hoặc token đặt lại mật khẩu có tính ngẫu nhiên phù hợp, được bảo vệ, chỉ dùng một lần và hết hạn sau khoảng thích hợp; yêu cầu khôi phục cũng cần chống gửi lặp và tránh tiết lộ sự tồn tại của tài khoản. Các nguyên tắc này vẫn áp dụng khi cung cấp hành động tiếp cận như xin mã mới. [OWASP: Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends that password reset codes or tokens have appropriate randomness, be protected, be single-use, and expire after a suitable period; recovery requests also need replay/spam protection and must avoid disclosing account existence. These principles still apply when providing accessible actions like requesting a new code. [OWASP: Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-### 8.3. Xác minh lại hoặc chuyển phương thức
+### 8.3. Re-verifying or switching methods
 
-Khi mất thiết bị MFA hoặc passkey, người dùng có thể cần một đường khôi phục khác đã được thiết kế và đánh giá rủi ro. Thông báo hết hạn nên dẫn đến đường đó khi thích hợp, thay vì lặp vô hạn thao tác với thiết bị đã mất.
+When losing an MFA device or passkey, users may need an alternative recovery path that has been designed and risk-assessed. Expiration notices should guide them to that path when appropriate, instead of infinitely looping actions on a lost device.
 
-Việc cung cấp thêm thời gian không thay cho bằng chứng danh tính. Không biến lựa chọn “Tôi cần thêm thời gian” thành quyền tắt MFA, đổi địa chỉ khôi phục hoặc đăng ký passkey mới ngay lập tức. Nếu cần hỗ trợ thủ công, quy trình đó vẫn phải có yêu cầu chứng minh và kiểm soát hành động rõ ràng.
+Providing extra time does not substitute for identity evidence. Do not turn the "I need more time" option into permission to disable MFA, change the recovery address, or register a new passkey immediately. If manual support is needed, that workflow must still enforce clear proof requirements and action controls.
 
-## 9. Giữ ngữ cảnh vừa đủ và tránh rò rỉ qua thông báo
+## 9. Preserving sufficient context while avoiding leaks through announcements
 
-Người dùng không nên phải đọc lại toàn bộ hướng dẫn chỉ vì mã hết hạn. Có thể giữ lại lựa chọn ngôn ngữ, bước hướng dẫn đang xem hoặc loại phương thức họ đã chọn nếu các dữ liệu đó phù hợp với chính sách của sản phẩm.
+Users should not have to re-read all instructions just because a code expired. You can preserve language selection, the instruction step being viewed, or the method type they selected if that data complies with product policy.
 
-Không dùng yêu cầu tránh mất dữ liệu làm lý do lưu mật khẩu mới, mã OTP, mã dự phòng hoặc token vào `localStorage`, bản nháp phân tích hành vi hay log. Việc giữ ngữ cảnh không có nghĩa giữ hiệu lực của bằng chứng xác minh đã hết hạn. Với trường chứa bí mật, cần chính sách xóa phù hợp khi rời bước, hết hạn hoặc hoàn tất.
+Do not use preventing data loss as a reason to store new passwords, OTPs, backup codes, or tokens in `localStorage`, analytics drafts, or logs. Preserving context does not mean preserving the validity of expired verification evidence. For fields containing secrets, apply an appropriate clearing policy upon leaving the step, expiration, or completion.
 
-Trước khi chứng minh quyền kiểm soát kênh, các biến thể thông báo và API thời gian cũng có thể trở thành kênh dò tài khoản. Ví dụ, trả thời hạn thật cho email có tài khoản nhưng trả lỗi ngay cho email khác sẽ làm lộ khác biệt dù nội dung trên màn hình giống nhau.
+Before channel control is proven, announcement variants and timing APIs can also become account enumeration channels. For instance, returning real expirations for an existing email while returning an immediate error for another exposes a difference even if the visible screen text is identical.
 
-Vì vậy, thông báo cho bước yêu cầu ban đầu nên nhất quán, chẳng hạn:
+Therefore, notices for the initial request step should be consistent, such as:
 
-> Nếu thông tin phù hợp, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký. Bạn có thể yêu cầu lại sau khoảng thời gian được hiển thị.
+> If the information matches, recovery instructions will be sent through your registered channel. You can request again after the displayed wait time.
 
-Chỉ hiển thị trạng thái chi tiết hơn khi ngữ cảnh khôi phục cho phép. Không đưa nguyên địa chỉ email, số điện thoại, mã xác minh hay token vào live region nếu không cần thiết. Nội dung được đọc thành tiếng có thể bị người xung quanh nghe thấy.
+Display more detailed status only when the recovery context permits it. Do not include full email addresses, phone numbers, verification codes, or tokens in live regions unnecessarily. Content spoken aloud can be overheard by people nearby.
 
-Thời gian cũng cần được bản địa hóa rõ ràng: “2 phút” dễ hiểu hơn “120000 ms”. Với một mốc tuyệt đối, hiển thị múi giờ; với một giới hạn không hoạt động, nói rõ điều kiện không thao tác. Tránh viết tắt gây khó đọc cho trình đọc màn hình.
+Durations must also be clearly localized: "2 minutes" is easier to understand than "120000 ms." For an absolute timestamp, show the time zone; for an inactivity limit, state the inactivity condition explicitly. Avoid abbreviations that are hard for screen readers to pronounce.
 
-## 10. Các tình huống cần kiểm chứng khi triển khai
+## 10. Scenarios to verify during implementation
 
-Bảng sau mô tả tình huống kiểm thử cho một sản phẩm triển khai bài học, không phải tuyên bố một giao diện cụ thể đã đạt chuẩn.
+The following table describes test scenarios for a product implementing this lesson, not a claim that any specific UI already meets compliance.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome required |
 |---|---|
-| Chỉ dùng bàn phím | Tìm và kích hoạt được hành động gia hạn hoặc bắt đầu lại; cảnh báo không làm mất vị trí nhập |
-| Dùng trình đọc màn hình khi nhập mã | Nghe được cảnh báo đủ ngữ cảnh; không nghe bộ đếm đọc mỗi giây |
-| Trang đã có thông tin thời hạn lúc tải | Có thể tìm thông tin trong thứ tự đọc thông thường, không phụ thuộc thông báo động |
-| Cảnh báo đến khi đang nghe hướng dẫn | Có thể tiếp tục hoặc đọc lại hướng dẫn; mức khẩn cấp không bị dùng quá thường xuyên |
-| Phóng to hoặc xem trên màn hình nhỏ | Thông báo và nút không che trường nhập hoặc nằm ngoài vùng có thể tiếp cận |
-| Tab bị đưa xuống nền rồi mở lại | Hiển thị trạng thái hiện tại; không phát chuỗi cảnh báo cũ |
-| Người dùng đổi giờ máy | Máy chủ vẫn quyết định hạn; giao diện có cách đối chiếu lại |
-| Mất mạng khi xin thêm thời gian | Không thông báo gia hạn thành công khi chưa có xác nhận; có cách kiểm tra lại |
-| Hai lần nhấn hoặc phản hồi đến đảo thứ tự | Không nhân đôi hành động; phản hồi cũ không ghi đè hạn mới |
-| Mã được gửi sát hạn | Thông báo phản ánh kết quả xử lý thực tế, không suy từ lúc bấm nút |
-| Khôi phục đã hoàn tất ở tab khác | Tab còn lại không cho tái sử dụng yêu cầu và có thông báo tiếp tục phù hợp |
-| Yêu cầu mã mới bị giới hạn | Giải thích thời gian chờ gửi lại mà không nhầm với thời hạn mã |
-| Phiên hết hạn khi đang nhập | Thông báo ổn định, nói rõ bước làm lại và xử lý trường bí mật theo chính sách |
-| Tên tài khoản không tồn tại | Thông báo, hành vi API và thông tin thời gian không vô tình tiết lộ khác biệt |
+| Keyboard only | Can locate and activate extend or restart actions; warnings do not lose input position |
+| Using a screen reader while entering code | Hears contextual warnings; does not hear counter spoken every second |
+| Page already includes expiration info on load | Can find the info in normal reading order without relying on dynamic announcements |
+| Warning arrives while listening to instructions | Can continue or re-read instructions; urgent level is not overused |
+| Zoomed in or viewed on small screen | Notices and buttons do not cover input fields or fall outside accessible area |
+| Tab backgrounded then reopened | Displays current status; does not replay old warning sequence |
+| User changes device clock | Server still decides expiration; UI has a way to reconcile |
+| Network lost while requesting more time | Does not announce extension success without confirmation; provides a way to re-check |
+| Double click or out-of-order responses | Does not duplicate action; stale response does not overwrite new expiration |
+| Code submitted near expiration | Notice reflects actual processing result, not inferred from button click time |
+| Recovery completed in another tab | Remaining tab disallows reusing request and shows appropriate continuation notice |
+| New code request rate-limited | Explains resend cooldown without confusing it with code lifetime |
+| Session expires while typing | Stable notice, states restart steps, and handles secret fields per policy |
+| Nonexistent account identifier | Announcements, API behavior, and timing info do not inadvertently reveal differences |
 
-Kiểm thử tự động có thể kiểm tra trạng thái, phiên bản và số lần cập nhật live region. Cần bổ sung kiểm thử thực tế trên các tổ hợp trình đọc màn hình, trình duyệt và thiết bị được hỗ trợ; kiểm tra DOM riêng lẻ không xác nhận được toàn bộ trải nghiệm đọc.
+Automated tests can verify states, versions, and live region update counts. Real-world testing across supported screen reader, browser, and device combinations must be added; DOM inspection alone cannot verify the entire spoken experience.
 
-Nếu đo hiệu quả, có thể theo dõi số lần hết hạn, số lần bắt đầu lại, tỷ lệ xin thêm thời gian và thời gian hoàn thành theo bước. Không ghi bí mật vào telemetry và không suy đoán người dùng có khuyết tật chỉ từ hành vi dùng giao diện.
+If measuring effectiveness, you can track expiration counts, restart counts, extension request rates, and completion times per step. Do not record secrets in telemetry, and do not infer a user has a disability solely from UI usage behavior.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- **Chỉ đổi màu hoặc dùng biểu tượng đồng hồ:** thiếu thông tin bằng chữ và thiếu thông báo tương đương cho công nghệ hỗ trợ.
-- **Đặt toàn bộ bộ đếm trong vùng đọc khẩn:** liên tục ngắt hướng dẫn và thao tác nhập.
-- **Mở hộp thoại ở mọi mốc:** tăng số bước thao tác, làm người dùng mất vị trí và tiêu tốn thời gian còn lại.
-- **Nói “đã gia hạn” ngay sau khi nhấn nút:** giao diện đưa ra kết luận trước máy chủ, dễ sai khi lỗi mạng hoặc bị từ chối.
-- **Tự cấp mã mới để tránh hết hạn:** có thể gây gửi dồn, thay mã người dùng đang nhập và làm khó kiểm soát lạm dụng.
-- **Cho mọi thao tác nền giữ phiên sống:** khiến giới hạn không hoạt động mất ý nghĩa và kéo dài cửa sổ tấn công.
-- **Dùng hết hạn cục bộ để kết luận thất bại nghiệp vụ:** có thể che khuất một thay đổi đã được máy chủ thực hiện thành công.
-- **Đưa người dùng về đầu luồng mà không giải thích:** làm mất ngữ cảnh và gây lặp lại thao tác với phương thức xác thực đã mất.
+- **Changing color only or using a clock icon:** lacks text information and equivalent announcements for assistive technology.
+- **Putting the entire countdown in an urgent announcement region:** continuously interrupts instructions and typing.
+- **Opening a dialog at every milestone:** increases interaction steps, makes users lose position, and consumes remaining time.
+- **Saying "extended" right after clicking the button:** UI reaches a conclusion before the server, leading to errors on network failure or rejection.
+- **Auto-issuing new codes to avoid expiration:** can cause burst sends, replace the code the user is entering, and complicate abuse control.
+- **Letting any background activity keep sessions alive:** renders inactivity limits meaningless and extends the attack window.
+- **Using local expiration to conclude business failure:** can mask a change that the server already executed successfully.
+- **Sending users back to the start of the flow without explanation:** loses context and causes repeated attempts with a lost authentication method.
 
-Thiết kế thông báo hết hạn cần nối được ba phần: người dùng hiểu điều gì đang xảy ra, giao diện cung cấp hành động có thể tiếp cận và máy chủ thực thi đúng thời hạn cùng điều kiện xác minh. Khi ba phần này thống nhất, người dùng có thêm cơ hội hoàn thành khôi phục mà không làm yếu quyền kiểm soát tài khoản.
+Timeout notification design needs to connect three parts: the user understands what is happening, the UI provides accessible actions, and the server enforces expiration and verification conditions accurately. When these three align, users have a better chance of completing recovery without weakening account controls.

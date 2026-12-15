@@ -1,294 +1,294 @@
 # Enrollment approval
 
-**Enrollment approval** là quy trình xem xét và cho phép một yêu cầu đăng ký danh tính, tài khoản hoặc phương thức xác thực trở thành hợp lệ trong một hệ thống. Trong môi trường doanh nghiệp, một người có thể tự khai thông tin và bắt đầu đăng ký, nhưng hệ thống vẫn cần xác minh danh tính, kiểm tra quyền được tham gia, đánh giá rủi ro và xác nhận rằng credential mới thực sự được gắn với đúng account. Với các phương thức nhạy cảm như passkey, khóa bảo mật, chứng chỉ client hoặc quyền quản trị, việc phê duyệt cần có kiểm soát rõ ràng.
+**Enrollment approval** is the process of reviewing and authorizing a request to register an identity, account, or authentication method so it becomes valid within a system. In enterprise environments, a person may self-submit details and initiate registration, yet the system still needs to verify identity, check eligibility to join, assess risk, and confirm that the new credential actually binds to the right account. For sensitive mechanisms like passkeys, security keys, client certificates, or administrative privileges, approval requires explicit controls.
 
-Bài học thuộc chương **Enrollment** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Người học sẽ phân biệt identity proofing với enrollment và approval; xác định ai có thẩm quyền phê duyệt; thiết kế trạng thái yêu cầu, xác minh và binding credential; bảo vệ luồng thêm password, MFA, passkey, chứng chỉ và identity federation; đồng thời kiểm soát thông báo, audit, thu hồi và xử lý ngoại lệ.
+This lesson belongs to the **Enrollment** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. Learners will distinguish identity proofing from enrollment and approval; determine who holds approval authority; design request states, verification, and credential binding; protect flows for adding passwords, MFA, passkeys, certificates, and identity federation; and govern notifications, auditing, revocation, and exception handling.
 
-Điểm cần nhớ: **approval là quyết định quản trị theo policy, không phải một yếu tố xác thực mới**. Một người quản lý bấm Approve không tự chứng minh người yêu cầu là đúng chủ thể; một phiên đăng nhập hợp lệ cũng không có nghĩa người đó có quyền tự đăng ký mọi credential hoặc nhận mọi vai trò. Hệ thống phải kiểm tra cả danh tính, thẩm quyền, bằng chứng kiểm soát credential và phạm vi được phép.
+Key point to remember: **approval is a policy-based administrative decision, not a new authentication factor**. A manager clicking Approve does not by itself prove the requester is the right subject; a valid login session likewise does not mean the user is authorized to self-enroll any credential or receive any role. The system must verify identity, authority, proof of credential control, and permitted scope.
 
-## 1. Enrollment và approval nằm ở đâu trong vòng đời danh tính?
+## 1. Where do enrollment and approval sit in the identity lifecycle?
 
-Enrollment là quá trình đưa một chủ thể, account hoặc authenticator vào hệ thống và thiết lập mối liên kết đáng tin cậy. Approval là một điểm kiểm soát trong quy trình đó, nơi người hoặc policy có thẩm quyền quyết định yêu cầu có được tiếp tục hay không.
+Enrollment is the process of introducing a subject, account, or authenticator into a system and establishing a trusted binding. Approval is a control point within that process where an authorized person or policy decides whether the request may proceed.
 
-Một quy trình thường có các giai đoạn:
+A process typically includes these stages:
 
-1. **Initiation:** người dùng, quản trị viên hoặc hệ thống nguồn tạo yêu cầu enrollment.
-2. **Identity/account resolution:** xác định account đích và tenant từ nguồn dữ liệu có thẩm quyền.
-3. **Proofing:** thu thập và kiểm tra bằng chứng để xác minh danh tính hoặc quyền kiểm soát account theo mức rủi ro.
-4. **Credential registration:** tạo hoặc đăng ký authenticator, ví dụ passkey, TOTP, security key hay client certificate.
-5. **Approval:** người hoặc policy được ủy quyền xem xét danh tính, phương thức, phạm vi quyền và rủi ro của yêu cầu.
-6. **Binding and activation:** liên kết credential đã được kiểm chứng với đúng account, sau đó mới cho phép sử dụng.
-7. **Notification and audit:** thông báo kết quả, lưu dấu vết và cung cấp khả năng báo cáo nếu thay đổi không được yêu cầu.
-8. **Lifecycle management:** gia hạn, thay thế, thu hồi và rà soát credential trong suốt thời gian sử dụng.
+1. **Initiation:** a user, administrator, or source system creates an enrollment request.
+2. **Identity/account resolution:** identify the target account and tenant from an authoritative data source.
+3. **Proofing:** collect and check evidence to verify identity or account control commensurate with risk.
+4. **Credential registration:** create or enroll an authenticator, such as a passkey, TOTP, security key, or client certificate.
+5. **Approval:** an authorized person or policy reviews identity, method, privilege scope, and request risk.
+6. **Binding and activation:** bind the verified credential to the right account, and only then allow use.
+7. **Notification and audit:** notify the outcome, preserve an audit trail, and provide a way to report unrequested changes.
+8. **Lifecycle management:** renew, replace, revoke, and review credentials throughout their active lifetime.
 
-Không phải mọi hệ thống đều cần phê duyệt thủ công. Một enrollment rủi ro thấp có thể được tự động chấp nhận theo policy sau khi proofing và kiểm tra đạt yêu cầu. Approval thủ công hoặc dual control thường phù hợp hơn với account đặc quyền, thay đổi trust, chứng chỉ có quyền cao, enrollment từ thiết bị không quen thuộc hoặc recovery có thể làm mất các yếu tố hiện tại.
+Not every system requires manual approval. A low-risk enrollment can be auto-approved by policy once proofing and checks pass. Manual approval or dual control is better suited for privileged accounts, trust modifications, high-privilege certificates, enrollments from unfamiliar devices, or recoveries that could displace existing factors.
 
-### 1.1. Ví dụ: nhân viên đăng ký passkey
+### 1.1. Example: employee enrolling a passkey
 
-Một nhân viên mới đã được tạo account từ hệ thống nhân sự. Người đó đăng nhập bằng phương thức bootstrap tạm thời, đăng ký passkey trên thiết bị công ty và yêu cầu kích hoạt quyền truy cập ứng dụng quản trị.
+A new employee has an account provisioned from the HR system. They sign in using a temporary bootstrap method, register a passkey on a corporate device, and request activation of administrative application access.
 
-Hệ thống cần trả lời các câu hỏi riêng biệt:
+The system must answer distinct questions:
 
-- Account có được tạo từ nguồn nhân sự đáng tin và thuộc đúng tenant không?
-- Người đang đăng ký có thực sự kiểm soát account đó không?
-- Passkey có được tạo cho đúng RP ID và có chứng minh quyền sở hữu private key tương ứng không?
-- Thiết bị và loại authenticator có đáp ứng policy cho account quản trị không?
-- Ai có thẩm quyền phê duyệt việc kích hoạt quyền quản trị?
-- Approval có gắn với đúng credential và đúng yêu cầu hay có thể bị dùng lại cho một passkey khác?
+- Was the account created from a trusted HR source and placed in the right tenant?
+- Does the person registering genuinely control that account?
+- Was the passkey created for the right RP ID with proof of possession of the corresponding private key?
+- Do the device and authenticator type satisfy policy for an administrative account?
+- Who holds authority to approve activating administrative access?
+- Is the approval bound to the specific credential and request, or could it be reused for another passkey?
 
-Chỉ khi các điều kiện bắt buộc đều đạt, credential và quyền tương ứng mới được kích hoạt.
+Only when all mandatory conditions pass are the credential and corresponding privileges activated.
 
-## 2. Phân biệt identity proofing, authentication, enrollment và approval
+## 2. Distinguishing identity proofing, authentication, enrollment, and approval
 
-Bốn khái niệm này có liên quan nhưng trả lời những câu hỏi khác nhau.
+These four concepts are related but answer different questions.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Identity proofing** | Người hoặc tổ chức được khai báo có đúng là chủ thể mà hệ thống định danh không? | Đối chiếu hồ sơ nhân sự, kiểm tra giấy tờ hoặc xác minh qua quy trình được phê duyệt. |
-| **Authentication** | Người đang thực hiện thao tác có kiểm soát credential đã đăng ký không? | Đăng nhập bằng passkey, mật khẩu và MFA. |
-| **Enrollment** | Account hoặc authenticator nào được tạo và liên kết với chủ thể nào? | Đăng ký khóa bảo mật và lưu public key vào account. |
-| **Approval** | Chủ thể có thẩm quyền hoặc policy có cho phép yêu cầu này được tiếp tục không? | Quản lý phê duyệt quyền truy cập ứng dụng đặc quyền. |
+| **Identity proofing** | Is the claimed person or organization genuinely the subject the system identifies? | Matching HR records, checking documents, or verifying via an approved workflow. |
+| **Authentication** | Does the person performing the action control a registered credential? | Signing in with a passkey, password, and MFA. |
+| **Enrollment** | Which account or authenticator is created and bound to which subject? | Registering a security key and saving its public key to an account. |
+| **Approval** | Does an authorized subject or policy permit this request to proceed? | Manager approving access to a privileged application. |
 
-Approval không thể thay thế proofing. Nếu người yêu cầu chưa được xác minh danh tính, việc quản lý bấm đồng ý không làm bằng chứng đó trở nên hợp lệ. Ngược lại, proofing thành công không tự cấp quyền truy cập mọi hệ thống; quyền vẫn cần được phê duyệt theo vai trò và phạm vi.
+Approval cannot replace proofing. If the requester's identity has not been verified, a manager clicking approve does not make that evidence valid. Conversely, successful proofing does not automatically grant access to all systems; access still requires approval by role and scope.
 
-### 2.1. Không nhầm assurance level với approval
+### 2.1. Do not confuse assurance levels with approval
 
-Các khung assurance như Identity Assurance Level (IAL), Authenticator Assurance Level (AAL) hoặc Federation Assurance Level (FAL) mô tả những thuộc tính bảo đảm khác nhau của proofing, xác thực và federation. Approval là quyết định workflow của tổ chức. Một yêu cầu được hai quản lý phê duyệt không tự động đạt AAL cao; một passkey có khả năng chống phishing cũng không chứng minh người đăng ký có quyền vào tenant.
+Assurance frameworks such as Identity Assurance Level (IAL), Authenticator Assurance Level (AAL), or Federation Assurance Level (FAL) describe distinct assurance properties of proofing, authentication, and federation. Approval is an organizational workflow decision. A request approved by two managers does not automatically achieve a high AAL; a phishing-resistant passkey likewise does not prove the registrant is permitted into a tenant.
 
-Policy nên nêu rõ điều kiện kỹ thuật và điều kiện quản trị. Ví dụ: account quản trị phải có identity proofing đạt mức tổ chức yêu cầu, đăng ký authenticator chống phishing với user verification, được hai approver độc lập chấp thuận và chỉ nhận role đúng phạm vi.
+Policy should specify both technical and governance conditions. For instance: an administrative account must have identity proofing meeting organizational requirements, enroll a phishing-resistant authenticator with user verification, be approved by two independent approvers, and receive only appropriately scoped roles.
 
-## 3. Những loại enrollment có thể cần approval
+## 3. Types of enrollment that may require approval
 
-Approval không chỉ dành cho việc tạo account. Trong hệ thống xác thực, nhiều thao tác thay đổi trust hoặc quyền truy cập cũng là enrollment hoặc re-enrollment.
+Approval is not only for account creation. In authentication systems, many actions that alter trust or access are also enrollments or re-enrollments.
 
-| Loại yêu cầu | Ví dụ | Vì sao có thể cần approval |
+| Request type | Example | Why approval may be needed |
 | --- | --- | --- |
-| **Account enrollment** | Tạo account cho nhân viên hoặc đối tác. | Xác nhận nguồn danh tính, tenant, sponsor và thời hạn quan hệ. |
-| **Authenticator enrollment** | Thêm passkey, TOTP, security key hoặc smart card. | Credential mới sẽ trở thành cách đăng nhập hợp lệ vào account. |
-| **Authenticator replacement** | Thay thiết bị bị mất hoặc thêm phương thức dự phòng. | Có thể là recovery attack nhằm chiếm account. |
-| **Privileged enrollment** | Đăng ký phương thức cho admin, IAM operator hoặc người phê duyệt. | Sai sót có thể ảnh hưởng nhiều account hoặc toàn hệ thống. |
-| **Certificate enrollment** | Cấp client certificate cho workload hoặc người dùng. | Chứng chỉ có thể xác thực service hoặc cấp quyền theo trust policy. |
-| **Federation enrollment** | Kết nối một IdP hoặc tenant bên ngoài. | Thay đổi issuer, subject mapping và nguồn danh tính được tin cậy. |
-| **Recovery enrollment** | Cấp recovery code hoặc phương thức khôi phục mới. | Recovery có thể trở thành đường vòng bỏ qua MFA hiện tại. |
-| **Role/access enrollment** | Thêm user vào nhóm hoặc role ứng dụng. | Xác thực đúng người không đồng nghĩa người đó được cấp quyền mới. |
+| **Account enrollment** | Creating an employee or partner account. | Confirm identity source, tenant, sponsor, and relationship duration. |
+| **Authenticator enrollment** | Adding a passkey, TOTP, security key, or smart card. | The new credential becomes a valid login method for the account. |
+| **Authenticator replacement** | Replacing a lost device or adding a backup method. | Could be a recovery attack attempting account takeover. |
+| **Privileged enrollment** | Registering a method for an admin, IAM operator, or approver. | Mistakes can impact multiple accounts or the entire system. |
+| **Certificate enrollment** | Issuing a client certificate for a workload or user. | Certificates can authenticate services or grant access per trust policy. |
+| **Federation enrollment** | Connecting an external IdP or tenant. | Alters issuer, subject mapping, and trusted identity sources. |
+| **Recovery enrollment** | Issuing recovery codes or a new recovery method. | Recovery can become a bypass around current MFA. |
+| **Role/access enrollment** | Adding a user to a group or application role. | Authenticating the right person does not imply granting new privileges. |
 
-Hãy xác định approval theo **hậu quả của yêu cầu**, không chỉ theo tên thao tác. Ví dụ thêm một passkey cho account nhân viên thông thường có thể tự phục vụ sau re-authentication; thêm passkey cho break-glass administrator hoặc thay khóa ký production cần kiểm soát mạnh hơn.
+Determine approval based on the **consequences of the request**, not merely the operation name. For example, adding a passkey to a standard employee account may be self-service after re-authentication; adding a passkey to a break-glass administrator or rotating production signing keys requires stronger controls.
 
-## 4. Ai có thể phê duyệt?
+## 4. Who can approve?
 
-Approver phải có thẩm quyền đối với account, tài nguyên hoặc thay đổi được yêu cầu. Vai trò approver có thể đến từ quản lý trực tiếp, owner của ứng dụng, tenant administrator, security team, PKI administrator hoặc policy engine.
+An approver must hold authority over the target account, resource, or requested change. Approver roles may come from direct managers, application owners, tenant administrators, the security team, PKI administrators, or a policy engine.
 
-### 4.1. Tách requester, verifier, approver và executor
+### 4.1. Separating requester, verifier, approver, and executor
 
-Với thao tác rủi ro cao, không nên để một người tự yêu cầu, tự xác minh, tự phê duyệt và tự thực thi.
+For high-risk operations, one person should not simultaneously request, verify, approve, and execute.
 
-| Vai trò | Trách nhiệm | Giới hạn cần có |
+| Role | Responsibility | Necessary boundaries |
 | --- | --- | --- |
-| **Requester** | Tạo yêu cầu, nêu mục đích và account/resource đích. | Không tự phê duyệt yêu cầu của mình khi policy yêu cầu độc lập. |
-| **Verifier** | Kiểm tra danh tính, nguồn dữ liệu và bằng chứng kiểm soát account/credential. | Không bỏ qua proofing chỉ vì requester là đồng nghiệp quen biết. |
-| **Approver** | Quyết định có cho phép theo policy, phạm vi và rủi ro không. | Chỉ phê duyệt trong phạm vi thẩm quyền; không sửa nội dung yêu cầu sau khi duyệt. |
-| **Executor** | Kích hoạt credential hoặc cấp quyền đã được duyệt. | Chỉ thực thi đúng request/version đã phê duyệt. |
-| **Auditor** | Rà soát bằng chứng, approval và kết quả. | Có quyền đọc độc lập; không sửa sự kiện gốc. |
+| **Requester** | Submits request, states purpose and target account/resource. | Cannot self-approve requests when policy requires independence. |
+| **Verifier** | Checks identity, data sources, and proof of account/credential control. | Cannot skip proofing merely because the requester is a familiar colleague. |
+| **Approver** | Decides whether to permit based on policy, scope, and risk. | Approves only within authority scope; cannot alter request contents after approval. |
+| **Executor** | Activates the credential or grants approved privileges. | Executes only the exact approved request/version. |
+| **Auditor** | Reviews evidence, approvals, and outcomes. | Has independent read access; cannot alter original events. |
 
-Trong quy trình đơn giản, verifier và approver có thể là cùng một vai trò nếu policy cho phép. Với quyền cao, cần separation of duties (SoD), phê duyệt hai người hoặc một policy engine độc lập.
+In simpler workflows, verifier and approver may be the same role if policy allows. For high privileges, require separation of duties (SoD), dual approval, or an independent policy engine.
 
-### 4.2. Thẩm quyền phải được kiểm tra phía server
+### 4.2. Authority must be checked server-side
 
-Không tin trường `approved=true`, email approver hoặc tên hiển thị do client gửi. Server cần xác định actor từ phiên đã xác thực, kiểm tra role hiện tại, tenant, resource scope, quan hệ quản lý và policy tại thời điểm phê duyệt.
+Never trust `approved=true`, an approver email, or a display name sent by the client. The server must identify the actor from an authenticated session and check current role, tenant, resource scope, management relationship, and policy at the time of approval.
 
-Nếu approver vừa bị thu hồi role hoặc rời tổ chức, approval mới của họ phải bị từ chối. Một approval hợp lệ phải có actor identity, thời gian, request ID, policy/version và kết quả có thể kiểm toán.
+If an approver just had their role revoked or left the organization, their new approval must be rejected. A valid approval must have an actor identity, timestamp, request ID, policy/version, and auditable outcome.
 
-## 5. Approval phải gắn với nội dung yêu cầu cụ thể
+## 5. Approval must bind to specific request contents
 
-Một lỗi nghiêm trọng là phê duyệt một yêu cầu chung chung, sau đó hệ thống cho phép thay đổi account, credential hoặc quyền mà approver chưa xem.
+A critical flaw is approving a generic request and then allowing the system to modify an account, credential, or privilege that the approver never reviewed.
 
-Approval cần gắn với một **request snapshot** bất biến hoặc fingerprint của các trường quan trọng:
+Approval must bind to an immutable **request snapshot** or fingerprint of critical fields:
 
-- Account/user identity đích và tenant.
-- Loại authenticator hoặc credential được đăng ký.
-- Credential ID hoặc fingerprint public key nếu đã có.
-- RP ID/origin với WebAuthn, hoặc issuer/subject với federation.
-- Role, scope, application hoặc resource được yêu cầu.
-- Mục đích, ticket, sponsor và thời hạn.
-- Rủi ro, bằng chứng proofing và policy version.
-- Thời điểm, approver và hạn hiệu lực của quyết định.
+- Target account/user identity and tenant.
+- Authenticator or credential type being registered.
+- Credential ID or public key fingerprint if already available.
+- RP ID/origin for WebAuthn, or issuer/subject for federation.
+- Requested role, scope, application, or resource.
+- Purpose, ticket, sponsor, and expiration.
+- Risk, proofing evidence, and policy version.
+- Timestamp, approver, and decision validity period.
 
-Nếu bất kỳ trường quan trọng nào thay đổi sau approval, yêu cầu cần quay lại trạng thái pending hoặc yêu cầu phê duyệt lại. Không dùng approval của passkey A để kích hoạt passkey B; không dùng approval cấp quyền tenant A cho tenant B.
+If any critical field changes after approval, the request must return to pending or require re-approval. Never use an approval for passkey A to activate passkey B; never use an approval granting tenant A privileges for tenant B.
 
-### 5.1. Approval token hoặc challenge một lần
+### 5.1. One-time approval tokens or challenges
 
-Một hệ thống có thể tạo approval reference hoặc challenge ngẫu nhiên gắn với request. Executor chỉ được thực hiện khi reference còn hiệu lực, chưa dùng và khớp fingerprint request. Nếu có nhiều node, việc chuyển trạng thái approved sang executed phải nguyên tử.
+A system can generate a random approval reference or challenge bound to the request. The executor may proceed only when the reference is valid, unused, and matches the request fingerprint. Across multiple nodes, transitioning from `approved` to `executed` must be atomic.
 
-Approval reference không phải credential để người dùng đăng nhập. Nó là bằng chứng workflow rằng một quyết định cụ thể đã được ghi nhận.
+An approval reference is not a credential for user login. It is workflow evidence that a specific decision was recorded.
 
-## 6. Luồng enrollment approval mẫu
+## 6. Sample enrollment approval flow
 
-Ví dụ dưới đây mô tả nhân viên đăng ký passkey và yêu cầu quyền truy cập ứng dụng nội bộ.
+The example below illustrates an employee enrolling a passkey and requesting internal application access.
 
 ```mermaid
 flowchart TD
-    A["Nhân viên bắt đầu enrollment"] --> B["Xác định account từ nguồn nhân sự"]
-    B --> C["Xác minh phiên và proofing cần thiết"]
-    C --> D["Tạo challenge WebAuthn và đăng ký passkey"]
-    D --> E["Server xác minh registration response"]
-    E --> F["Lưu credential ở trạng thái pending"]
-    F --> G["Đánh giá risk và policy"]
-    G --> H{"Approval có bắt buộc?"}
-    H -->|"Không"| I["Tự động chấp thuận theo policy"]
-    H -->|"Có"| J["Gửi request snapshot cho approver"]
-    J --> K{"Approver đủ thẩm quyền và chấp thuận?"}
-    K -->|"Không"| L["Từ chối hoặc yêu cầu bổ sung"]
-    K -->|"Có"| M["Ghi approval gắn với fingerprint"]
-    I --> N["Kiểm tra binding và kích hoạt"]
+    A["Employee initiates enrollment"] --> B["Resolve account from HR source"]
+    B --> C["Verify session and required proofing"]
+    C --> D["Create WebAuthn challenge and register passkey"]
+    D --> E["Server verifies registration response"]
+    E --> F["Store credential in pending state"]
+    F --> G["Evaluate risk and policy"]
+    G --> H{"Is approval required?"}
+    H -->|"No"| I["Auto-approve per policy"]
+    H -->|"Yes"| J["Send request snapshot to approver"]
+    J --> K{"Is approver authorized and approves?"}
+    K -->|"No"| L["Reject or request additional evidence"]
+    K -->|"Yes"| M["Record approval bound to fingerprint"]
+    I --> N["Verify binding and activate"]
     M --> N
-    N --> O["Thông báo và ghi audit"]
-    L --> P["Thu hồi/xóa pending credential theo policy"]
+    N --> O["Notify and record audit"]
+    L --> P["Revoke/delete pending credential per policy"]
 ```
 
-Các bước kỹ thuật phải được sắp xếp sao cho credential chưa được sử dụng để đăng nhập trước khi policy yêu cầu approval được thỏa mãn. Tùy kiến trúc, có thể lưu public key dưới trạng thái pending sau khi đã xác minh ceremony, hoặc chỉ tạo credential record active sau approval; điều quan trọng là mọi endpoint xác thực đều từ chối credential pending.
+Technical steps must be ordered so a credential cannot be used to sign in before policy-required approval is satisfied. Depending on architecture, you can store the public key in a `pending` state after ceremony verification, or create the active credential record only after approval; the key requirement is that all authentication endpoints reject pending credentials.
 
-### 6.1. Trạng thái yêu cầu
+### 6.1. Request states
 
-Một state machine có thể gồm:
+A state machine may include:
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp hợp lệ |
+| State | Meaning | Valid transitions |
 | --- | --- | --- |
-| `draft` | Người dùng đang chuẩn bị yêu cầu. | `submitted` hoặc `cancelled`. |
-| `submitted` | Yêu cầu đã gửi và chờ kiểm tra. | `proofing`, `pending_approval` hoặc `rejected`. |
-| `proofing` | Đang xác minh danh tính/bằng chứng. | `pending_approval`, `approved` hoặc `rejected`. |
-| `pending_approval` | Đã đủ bằng chứng cần thiết, đang chờ approver. | `approved`, `rejected` hoặc `expired`. |
-| `approved` | Có quyết định chấp thuận hợp lệ. | `activated` hoặc `expired` nếu chưa thực thi kịp. |
-| `activated` | Credential/quyền đã được kích hoạt. | `revoked` hoặc trạng thái lifecycle khác. |
-| `rejected` | Yêu cầu bị từ chối. | Yêu cầu mới nếu có căn cứ; không sửa request cũ để lách approval. |
-| `expired` | Yêu cầu hoặc approval hết hạn. | Tạo transaction mới với bằng chứng mới. |
-| `cancelled` | Requester hủy trước khi kích hoạt. | Tạo yêu cầu mới nếu cần. |
-| `revoked` | Credential/quyền đã kích hoạt bị thu hồi. | Enrollment lại theo quy trình mới. |
+| `draft` | User is preparing the request. | `submitted` or `cancelled`. |
+| `submitted` | Request submitted and awaiting checks. | `proofing`, `pending_approval`, or `rejected`. |
+| `proofing` | Identity/evidence verification in progress. | `pending_approval`, `approved`, or `rejected`. |
+| `pending_approval` | Required evidence satisfied, awaiting approver. | `approved`, `rejected`, or `expired`. |
+| `approved` | Valid approval decision recorded. | `activated`, or `expired` if not executed in time. |
+| `activated` | Credential/privileges activated. | `revoked` or other lifecycle states. |
+| `rejected` | Request rejected. | New request if warranted; never edit old request to bypass approval. |
+| `expired` | Request or approval expired. | Create a new transaction with fresh evidence. |
+| `cancelled` | Requester cancelled before activation. | Create a new request if needed. |
+| `revoked` | Activated credential/privileges revoked. | Re-enroll via a new workflow. |
 
-Không cho client tự chuyển trạng thái bằng cách gửi một giá trị tùy ý. State transition phải do server thực hiện sau khi kiểm tra điều kiện, actor và trạng thái hiện tại. Các chuyển tiếp cần chống race condition và xử lý idempotent.
+Never let the client transition states directly by sending an arbitrary value. State transitions must be executed by the server after checking preconditions, actor, and current state. Transitions must prevent race conditions and handle idempotency.
 
-## 7. Proofing trước approval
+## 7. Proofing before approval
 
-Approver cần có đủ thông tin để quyết định, nhưng không nên được yêu cầu tự điều tra danh tính bằng những dữ liệu không có nguồn đáng tin. Quy trình proofing phải được định nghĩa trước.
+Approvers need sufficient information to decide, but should not be asked to investigate identity using untrusted data. Proofing workflows must be defined upfront.
 
-### 7.1. Nguồn dữ liệu có thẩm quyền
+### 7.1. Authoritative data sources
 
-Với nhân viên, nguồn có thể là HR directory hoặc hệ thống quản lý nhân sự được tổ chức chỉ định. Với đối tác, có thể là quy trình sponsor, hợp đồng và danh sách liên hệ đã xác minh. Với người dùng cá nhân, có thể là phương thức proofing phù hợp với mức rủi ro và yêu cầu pháp lý.
+For employees, the source may be an HR directory or organization-designated personnel system. For partners, it may be sponsor workflows, contracts, and verified contact lists. For individual consumers, it may be a proofing method aligned with risk and regulatory requirements.
 
-Email xác nhận chỉ chứng minh khả năng truy cập mailbox tại thời điểm đó; nó không mặc nhiên chứng minh danh tính pháp lý hoặc quyền đại diện tổ chức. Số điện thoại, tên hiển thị, ảnh đại diện hoặc lời xác nhận của đồng nghiệp cũng không tự tạo ra bằng chứng proofing mạnh.
+Email confirmation proves only mailbox access at that time; it does not implicitly prove legal identity or organizational authority. Phone numbers, display names, profile photos, or colleague vouches likewise do not constitute strong proofing evidence on their own.
 
-### 7.2. Bằng chứng phải phù hợp mục đích
+### 7.2. Evidence must fit the purpose
 
-- Đăng ký account thông thường có thể dùng nguồn danh tính đã xác minh trước và xác nhận quyền kiểm soát email.
-- Đăng ký authenticator mới cần chứng minh người đang thao tác có quyền trên account hiện tại, thường qua re-authentication hoặc step-up.
-- Đăng ký cho admin hoặc thay đổi recovery cần bằng chứng mạnh hơn và phê duyệt độc lập.
-- Cấp client certificate cho workload cần xác minh owner, service identity, environment và quyền sử dụng khóa.
-- Liên kết IdP cần xác minh issuer, subject mapping, tenant và thẩm quyền admin.
+- Standard account registration may use a pre-verified identity source and email control confirmation.
+- Adding a new authenticator must prove the actor controls the current account, typically via re-authentication or step-up.
+- Admin enrollment or recovery changes require stronger evidence and independent approval.
+- Issuing client certificates for workloads requires verifying owner, service identity, environment, and key usage permissions.
+- Linking an IdP requires verifying issuer, subject mapping, tenant, and admin authority.
 
-Không thu thập bản sao giấy tờ, sinh trắc hoặc dữ liệu nhạy cảm vượt quá nhu cầu. Chỉ lưu kết quả proofing, nguồn, thời điểm và reference cần thiết theo chính sách retention.
+Do not collect document copies, biometrics, or sensitive data beyond necessity. Store only proofing outcomes, sources, timestamps, and necessary references per retention policy.
 
-## 8. Approval cho từng loại authenticator
+## 8. Approval by authenticator type
 
-Approval cần hiểu loại credential đang được thêm và điều kiện kỹ thuật của nó.
+Approval needs to understand the credential type being added and its technical conditions.
 
-### 8.1. Password
+### 8.1. Passwords
 
-Đăng ký hoặc reset mật khẩu thường không cần manager approval cho từng lần nếu người dùng đã được xác thực và quy trình tự phục vụ đáp ứng policy. Tuy nhiên, reset do helpdesk thực hiện, đặt mật khẩu bootstrap, đổi thông tin recovery hoặc reset account đặc quyền có thể cần xác minh bổ sung và approval.
+Password registration or reset typically does not require per-action manager approval if the user is authenticated and self-service satisfies policy. However, helpdesk-assisted resets, bootstrap password setup, recovery info changes, or privileged account resets may require additional verification and approval.
 
-Server cần lưu password verifier bằng password hashing phù hợp, không lưu mật khẩu rõ. Approval không được gửi mật khẩu cho approver hoặc qua email.
+The server must store a password verifier using proper password hashing, never plaintext passwords. Approval must never send passwords to approvers or via email.
 
-### 8.2. TOTP và push authenticator
+### 8.2. TOTP and push authenticators
 
-TOTP enrollment thường tạo secret/seed và yêu cầu người dùng chứng minh đã cấu hình authenticator bằng cách trả một mã hợp lệ. Seed là bí mật; không đưa vào ticket hoặc approval screen.
+TOTP enrollment typically generates a secret/seed and requires the user to prove configuration by returning a valid code. The seed is a secret; never include it in tickets or approval screens.
 
-Nếu cần approval, approver chỉ xem metadata an toàn: account, loại authenticator, thời điểm, trạng thái proofing và risk signals. Họ không cần xem TOTP seed hoặc OTP. Push enrollment cần xác minh binding với thiết bị/app và có quy trình từ chối enrollment lạ.
+If approval is needed, the approver views only safe metadata: account, authenticator type, timestamp, proofing status, and risk signals. They have no need to see the TOTP seed or OTP. Push enrollment must verify device/app binding and provide a way to reject unrecognized enrollments.
 
-### 8.3. Passkey và security key
+### 8.3. Passkeys and security keys
 
-Với WebAuthn, server tạo challenge, RP ID và user context; authenticator tạo credential và trả attestation/credential response. Server phải xác minh challenge, origin, RP ID hash, dữ liệu credential và user verification theo policy trước khi liên kết public key.
+For WebAuthn, the server creates the challenge, RP ID, and user context; the authenticator creates the credential and returns an attestation/credential response. The server must verify challenge, origin, RP ID hash, credential data, and user verification per policy before binding the public key.
 
-Approval có thể cần cho account đặc quyền hoặc thiết bị không đạt policy. Nó phải gắn với đúng credential ID/public key fingerprint và account đích. Không cho approver duyệt một yêu cầu “thêm passkey” chung rồi requester có thể gửi bất kỳ public key nào sau đó.
+Approval may be required for privileged accounts or non-compliant devices. It must bind to the exact credential ID/public key fingerprint and target account. Never let an approver approve a generic "add passkey" request where the requester can subsequently submit any arbitrary public key.
 
-Attestation có thể cung cấp tín hiệu về authenticator model hoặc nguồn gốc theo loại attestation, nhưng không phải bằng chứng tuyệt đối rằng thiết bị an toàn hoặc người đăng ký là chủ tài khoản. Chỉ yêu cầu và lưu attestation khi threat model thực sự cần; cân nhắc quyền riêng tư và tính tương thích.
+Attestation can provide signals about authenticator model or provenance depending on attestation type, but is not absolute proof that the device is safe or the registrant is the account owner. Request and store attestation only when your threat model genuinely requires it; consider privacy and compatibility.
 
-### 8.4. Certificate và workload identity
+### 8.4. Certificates and workload identities
 
-Enrollment chứng chỉ cần ràng buộc yêu cầu với identity của người dùng/workload, Subject/SAN, issuer/CA, key usage, extended key usage, thời hạn, environment và owner. Approver cần xem scope sử dụng và hậu quả nếu private key bị lộ.
+Certificate enrollment must bind the request to the user/workload identity, Subject/SAN, issuer/CA, key usage, extended key usage, lifetime, environment, and owner. Approvers need to review usage scope and the impact if the private key leaks.
 
-Private key nên được tạo và giữ trong nơi bảo vệ phù hợp, ví dụ TPM/HSM hoặc secret/key manager theo kiến trúc. Approval không được biến thành quy trình gửi private key qua email. CA chỉ cấp chứng chỉ sau khi xác minh request, thẩm quyền requester và policy issuance.
+Private keys should be generated and kept in appropriate protected storage, such as a TPM/HSM or secret/key manager per architecture. Approval must never become a process of emailing private keys. The CA issues a certificate only after verifying the request, requester authority, and issuance policy.
 
-### 8.5. Federation và liên kết identity
+### 8.5. Federation and identity linking
 
-Thêm một IdP hoặc liên kết account bên ngoài có thể làm thay đổi nguồn danh tính được tin cậy. Approval cần xem issuer/entity ID, metadata provenance, endpoint, signing keys, tenant, subject mapping và nhóm/role được ánh xạ.
+Adding an IdP or external account link can alter trusted identity sources. Approval must review issuer/entity ID, metadata provenance, endpoints, signing keys, tenant, subject mapping, and mapped groups/roles.
 
-Không tự động hợp nhất account chỉ vì email từ IdP mới trùng với email hiện có. Cần xác minh quyền kiểm soát account đích và phê duyệt thay đổi mapping theo mức rủi ro.
+Never automatically merge accounts merely because an email from a new IdP matches an existing email. Require verifying control over the target account and approving mapping changes commensurate with risk.
 
-## 9. Risk-based approval và step-up
+## 9. Risk-based approval and step-up
 
-Không phải yêu cầu nào cũng cần cùng số người duyệt. Policy có thể đánh giá:
+Not every request requires the same number of approvers. Policy can evaluate:
 
-- Loại account: cá nhân, nhân viên, service account hay administrator.
-- Hành động: thêm authenticator, thay recovery, cấp role, đổi IdP hay cấp chứng chỉ.
-- Mức quyền: đọc dữ liệu, ghi dữ liệu, quản trị tenant, ký token hoặc quản trị CA.
-- Tình trạng phiên: thời điểm đăng nhập gần nhất, phương thức đã dùng, user verification và session age.
-- Thiết bị và bối cảnh: thiết bị đã quản lý, tín hiệu rủi ro, vị trí bất thường, nguồn mạng.
-- Lịch sử: số lần enrollment gần đây, thay đổi liên tiếp, failed proofing hoặc approval bất thường.
-- Mức ảnh hưởng: một user, một tenant hay nhiều tenant.
+- Account type: personal, employee, service account, or administrator.
+- Action: adding an authenticator, changing recovery, granting roles, switching IdPs, or issuing certificates.
+- Privilege level: data read, data write, tenant admin, token signing, or CA admin.
+- Session state: last login time, method used, user verification, and session age.
+- Device and context: managed device, risk signals, anomalous location, network origin.
+- History: recent enrollment count, consecutive changes, failed proofing, or unusual approvals.
+- Blast radius: single user, single tenant, or multiple tenants.
 
-### 9.1. Ví dụ ma trận policy
+### 9.1. Example policy matrix
 
-| Yêu cầu | Kiểm soát tham khảo |
+| Request | Reference controls |
 | --- | --- |
-| Nhân viên thêm passkey thứ hai vào account thường | Re-authentication, WebAuthn verification, notification; tự động approve nếu policy đạt. |
-| Nhân viên mất điện thoại và reset MFA | Recovery proofing, thu hồi phương thức cũ, notification; helpdesk approval theo policy. |
-| Thêm passkey cho tenant administrator | Step-up bằng phương thức hiện có, kiểm tra thiết bị, hai approver độc lập hoặc security review. |
-| Cấp chứng chỉ cho service production | Workload owner approval, PKI policy, ràng buộc SAN/EKU/environment, audit. |
-| Kết nối IdP mới cho tenant | Tenant admin approval, kiểm tra metadata/issuer/keys, security review và thử nghiệm trước khi kích hoạt. |
-| Thêm recovery method sau khi account bị chiếm nghi ngờ | Tạm dừng thay đổi, proofing tăng cường, thu hồi session/credential nghi vấn và phê duyệt độc lập. |
+| Employee adds a second passkey to a regular account | Re-authentication, WebAuthn verification, notification; auto-approve if policy passes. |
+| Employee loses phone and resets MFA | Recovery proofing, revoke old methods, notification; helpdesk approval per policy. |
+| Add passkey for tenant administrator | Step-up with existing method, device check, two independent approvers or security review. |
+| Issue certificate for production service | Workload owner approval, PKI policy, SAN/EKU/environment binding, audit. |
+| Connect new IdP for tenant | Tenant admin approval, metadata/issuer/key checks, security review, and pre-activation testing. |
+| Add recovery method after suspected account compromise | Pause changes, enhanced proofing, revoke suspicious sessions/credentials, and independent approval. |
 
-Bảng này là ví dụ thiết kế, không phải mức bắt buộc cho mọi tổ chức. Tổ chức cần định nghĩa ngưỡng và quyền phê duyệt cụ thể trong policy.
+This table is a design example, not a mandatory baseline for all organizations. Organizations must define specific thresholds and approval authorities in policy.
 
-### 9.2. Step-up không đồng nghĩa approval
+### 9.2. Step-up does not mean approval
 
-Step-up yêu cầu người dùng chứng minh lại bằng phương thức mạnh hơn hoặc xác thực gần thời điểm thao tác. Approval là quyết định của người/policy khác. Một yêu cầu có thể cần cả hai: requester step-up để chứng minh đang kiểm soát account, sau đó approver độc lập xác nhận quyền đăng ký credential đặc quyền.
+Step-up requires the user to re-verify using a stronger method or authenticate close to the operation. Approval is a decision by another person/policy. A request may need both: the requester steps up to prove account control, and then an independent approver confirms authorization to register a privileged credential.
 
-## 10. Chống approval phishing và social engineering
+## 10. Defending against approval phishing and social engineering
 
-Attacker thường khai thác sự vội vàng, áp lực công việc hoặc giao diện approval thiếu ngữ cảnh. Một yêu cầu giả có thể được trình bày như “cần reset MFA gấp”, “đổi điện thoại” hoặc “khóa tài khoản sắp hết hạn”.
+Attackers frequently exploit urgency, operational pressure, or context-poor approval UIs. A bogus request may be framed as "urgent MFA reset needed", "phone replacement", or "account locking soon".
 
-Biện pháp bảo vệ:
+Safeguards:
 
-- Approver phải đăng nhập bằng account riêng và MFA phù hợp với mức quyền.
-- Hiển thị chính xác account đích, tenant, loại credential, scope, thiết bị và lý do.
-- Không phê duyệt chỉ dựa trên email hoặc tin nhắn ngoài hệ thống.
-- Với thao tác rủi ro cao, xác minh requester qua kênh độc lập đã biết, không dùng số điện thoại/email mới do chính request cung cấp.
-- Yêu cầu re-authentication cho approver trước khi duyệt thay đổi đặc quyền.
-- Cảnh báo khi một approver nhận số lượng request bất thường hoặc requester liên tục thúc giục.
-- Không cho phép sửa request sau approval; thay đổi cần request mới.
-- Cho approver quyền từ chối, yêu cầu thêm bằng chứng hoặc chuyển security review.
+- Approvers must sign in with their own dedicated account and privilege-appropriate MFA.
+- Display the exact target account, tenant, credential type, scope, device, and reason.
+- Never approve solely based on out-of-band emails or chat messages.
+- For high-risk actions, verify the requester via a pre-existing independent channel, not a new phone number/email supplied by the request itself.
+- Require re-authentication for the approver before approving privileged changes.
+- Alert when an approver receives an unusual volume of requests or a requester repeatedly pushes for urgency.
+- Disallow modifying a request after approval; changes require a new request.
+- Give approvers the ability to reject, request additional evidence, or escalate to security review.
 
-Approval UI nên trình bày **ý nghĩa và tác động** của hành động, không chỉ các mã kỹ thuật. Ví dụ, hiển thị “Thêm passkey mới vào account quản trị của tenant A” rõ ràng hơn một nút “Approve credential operation”.
+Approval UIs should present the **meaning and impact** of the action, not merely technical IDs. For example, displaying "Add a new passkey to tenant A administrator account" is clearer than a button labeled "Approve credential operation".
 
-## 11. Notification và cơ hội phát hiện enrollment trái phép
+## 11. Notifications and catching unauthorized enrollment
 
-Sau khi authenticator hoặc recovery method được thêm, người dùng cần biết thay đổi nào đã xảy ra và cách báo cáo nếu không phải họ thực hiện.
+After an authenticator or recovery method is added, users need to know what changed and how to report if they did not initiate it.
 
-Notification nên gửi qua kênh đã đăng ký và đủ độc lập với thao tác vừa thay đổi. Nếu thay email khôi phục, không chỉ gửi thông báo tới email mới; cần thông báo tới kênh cũ đã được xác minh hoặc kênh độc lập khác theo policy.
+Notifications should be sent via a registered channel sufficiently independent from the changed attribute. When changing a recovery email, do not notify only the new email; notify the previously verified channel or another independent channel per policy.
 
-Thông báo nên nêu:
+Notifications should state:
 
-- Account và tenant bị thay đổi.
-- Loại authenticator hoặc quyền vừa thêm/xóa.
-- Thời gian và thiết bị/bối cảnh ở mức có thể chia sẻ an toàn.
-- Yêu cầu/ticket reference và trạng thái approval.
-- Cách thu hồi hoặc liên hệ security nếu thao tác không được yêu cầu.
+- Which account and tenant were modified.
+- Which authenticator type or privilege was added/removed.
+- Timestamp and device/context details to the extent safely shareable.
+- Request/ticket reference and approval status.
+- How to revoke or contact security if the operation was not requested.
 
-Không đưa secret, recovery code, private key, TOTP seed hoặc token vào notification. Thông báo không thay thế audit và không được chứa dữ liệu khiến người khác chiếm account khi đọc được email.
+Never include secrets, recovery codes, private keys, TOTP seeds, or tokens in notifications. Notifications do not replace auditing and must not contain data allowing someone reading the email to take over the account.
 
-## 12. Audit trail và bằng chứng approval
+## 12. Audit trail and approval evidence
 
-Enrollment approval cần có audit trail đủ để trả lời ai đã yêu cầu, ai xác minh, ai phê duyệt, credential nào được gắn, policy nào được áp dụng và khi nào kích hoạt.
+Enrollment approval needs an audit trail sufficient to answer who requested, who verified, who approved, which credential was bound, which policy applied, and when activation occurred.
 
-Một audit event minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -308,38 +308,38 @@ Một audit event minh họa:
 }
 ```
 
-Ví dụ không chứa private key, token hoặc bí mật authenticator. Audit event nên được ghi vào nơi có quyền quản trị tách biệt với người thực hiện enrollment. Nếu approver có thể xóa cả request và log, quy trình không có bằng chứng độc lập.
+The example contains no private keys, tokens, or authenticator secrets. Audit events should be written to a store with administrative permissions separated from enrollment operators. If an approver can delete both requests and logs, the process lacks independent evidence.
 
-Các trường quan trọng:
+Important fields:
 
-- Request ID và correlation ID xuyên suốt các service.
-- Actor identity đã xác minh, role và tenant.
-- Target account/identity và credential metadata.
-- Proofing method/result và reference tới bằng chứng đã bảo vệ.
-- Approval decision, approver, timestamp, reason code và policy version.
-- Trạng thái trước/sau và kết quả activation/revocation.
-- Nguồn request, thiết bị/bối cảnh rủi ro ở mức cần thiết.
+- Request ID and correlation ID across services.
+- Verified actor identity, role, and tenant.
+- Target account/identity and credential metadata.
+- Proofing method/result and reference to protected evidence.
+- Approval decision, approver, timestamp, reason code, and policy version.
+- Before/after state and activation/revocation result.
+- Request source and necessary device/risk context.
 
-Không ghi password, OTP, TOTP seed, recovery code, private key, access/refresh token, cookie hoặc toàn bộ dữ liệu giấy tờ vào log.
+Never write passwords, OTPs, TOTP seeds, recovery codes, private keys, access/refresh tokens, cookies, or full ID document data to logs.
 
-## 13. Thu hồi, từ chối và cleanup
+## 13. Revocation, rejection, and cleanup
 
-Approval không phải quyết định vĩnh viễn. Yêu cầu có thể bị từ chối, hết hạn, bị hủy hoặc credential đã kích hoạt có thể bị thu hồi sau khi phát hiện sai sót.
+Approval is not a permanent decision. Requests may be rejected, expire, or be cancelled, and activated credentials may be revoked once errors are discovered.
 
-- **Rejected:** ghi lý do ở mức phù hợp, không tiết lộ chi tiết giúp attacker điều chỉnh tấn công.
-- **Expired:** xóa hoặc vô hiệu hóa challenge/approval reference; không cho tái sử dụng.
-- **Cancelled:** requester hủy; pending credential cần được dọn theo policy.
-- **Revoked:** vô hiệu credential ở RP/IdP/CA và kiểm tra session/token phát sinh.
-- **Superseded:** credential cũ được thay thế; đảm bảo credential mới đã hoạt động trước khi thu hồi nếu quy trình cần tránh lockout.
-- **Abandoned:** request không hoàn tất; xóa pending data sau TTL và lưu audit tối thiểu.
+- **Rejected:** record an appropriate reason without exposing details that help attackers tune attacks.
+- **Expired:** delete or invalidate challenges/approval references; disallow reuse.
+- **Cancelled:** requester cancelled; pending credentials must be cleaned up per policy.
+- **Revoked:** invalidate the credential at the RP/IdP/CA and inspect resulting sessions/tokens.
+- **Superseded:** old credential replaced; ensure the new credential works before revoking if lockout avoidance is needed.
+- **Abandoned:** uncompleted request; delete pending data after TTL and preserve minimal audit.
 
-Khi credential đã bị kích hoạt nhầm, cần xác định session/token đã tạo từ credential đó và thu hồi theo khả năng hệ thống. Xóa một dòng trong giao diện quản lý không bảo đảm mọi bản sao, session hoặc token đã phát hành đều bị vô hiệu hóa.
+When a credential was mistakenly activated, identify sessions/tokens issued from it and revoke them as system capabilities allow. Deleting a row in a management UI does not guarantee all replicas, sessions, or issued tokens are invalidated.
 
-## 14. API và pseudocode thực thi approval
+## 14. API and pseudocode for enforcing approval
 
-Một API enrollment an toàn nên tách thao tác gửi yêu cầu, quyết định phê duyệt và kích hoạt. Client không được tự chọn trạng thái cuối.
+A secure enrollment API should separate request submission, approval decisions, and activation. The client must never select the final state.
 
-Ví dụ các endpoint khái niệm:
+Conceptual endpoint examples:
 
 ```http
 POST /v1/enrollments
@@ -350,9 +350,9 @@ POST /v1/enrollments/{requestId}/activate
 POST /v1/enrollments/{requestId}/cancel
 ```
 
-Các endpoint thực tế phải kiểm tra authorization theo actor, tenant và request state. Không để requester gọi endpoint approve bằng cùng principal nếu policy yêu cầu người duyệt độc lập.
+Actual endpoints must enforce authorization by actor, tenant, and request state. Prevent the requester from calling the approve endpoint under the same principal when policy requires an independent approver.
 
-### 14.1. Pseudocode phía server
+### 14.1. Server-side pseudocode
 
 ```text
 submitEnrollment(request, requester):
@@ -421,96 +421,96 @@ activateEnrollment(requestId, executor):
     audit("enrollment.activated", requestId, executor.id)
 ```
 
-Pseudocode chỉ diễn tả nguyên tắc. Hệ thống thực tế cần transaction database, xử lý idempotency, phân quyền chi tiết, bảo vệ challenge, giới hạn request và quản lý lỗi. Nếu approval đã được ghi nhưng activation thất bại, cần trạng thái retry rõ ràng; không phát hành credential hai lần hoặc bỏ qua kiểm tra fingerprint.
+Pseudocode expresses principles only. Production systems need database transactions, idempotency handling, fine-grained authorization, challenge protection, request throttling, and error handling. If approval is recorded but activation fails, maintain explicit retry state; never issue duplicate credentials or bypass fingerprint checks.
 
-### 14.2. Điều kiện bắt buộc trước activation
+### 14.2. Mandatory conditions before activation
 
-Trước khi kích hoạt, kiểm tra lại:
+Before activating, re-verify:
 
-- Request chưa hết hạn, chưa bị hủy hoặc thu hồi.
-- Snapshot hiện tại giống nội dung đã được duyệt.
-- Credential proof/public key vẫn khớp request đã xác minh.
-- Account và tenant còn hoạt động, requester vẫn có quyền thực hiện.
-- Approver vẫn đủ thẩm quyền theo policy hoặc approval còn hiệu lực theo quy định.
-- Không có sự kiện rủi ro mới buộc phải review lại.
-- Credential chưa được gắn với account khác hoặc đã được kích hoạt ở transaction khác.
+- Request has not expired, been cancelled, or been revoked.
+- Current snapshot matches the approved content.
+- Credential proof/public key still matches the verified request.
+- Account and tenant remain active, and requester still holds permission.
+- Approver remains authorized per policy or approval remains valid per rules.
+- No new risk events require re-review.
+- Credential is not already bound to another account or activated in another transaction.
 
-Việc kiểm tra lại ngăn khoảng thời gian giữa approval và activation bị lợi dụng để thay đổi mục tiêu hoặc nội dung yêu cầu.
+Re-checking prevents the window between approval and activation from being exploited to alter the target or request content.
 
-## 15. Tình huống thực hành: helpdesk yêu cầu reset MFA cho administrator
+## 15. Practice scenario: helpdesk request to reset MFA for an administrator
 
-**Bối cảnh:** Một người gọi helpdesk nói rằng đã mất điện thoại và không thể dùng MFA. Họ yêu cầu agent reset MFA cho account administrator. Agent tìm thấy account theo email và nhận được một ticket ghi “khẩn cấp”. Quy trình cũ cho phép agent tự xác minh bằng vài thông tin hồ sơ, tự phê duyệt và tự reset.
+**Context:** Someone calls the helpdesk claiming they lost their phone and cannot use MFA. They ask an agent to reset MFA for an administrator account. The agent locates the account by email and receives a ticket marked "urgent". The legacy process allows the agent to verify using a few profile details, self-approve, and reset directly.
 
-**Phân tích rủi ro:**
+**Risk analysis:**
 
-1. Email hoặc thông tin hồ sơ có thể bị lộ; chúng không đủ chứng minh người gọi là chủ account.
-2. Account đích có quyền cao, nên hậu quả của recovery sai rất lớn.
-3. Một agent đang nắm cả quyền xác minh, phê duyệt và thực thi.
-4. Không có step-up, kênh độc lập, notification hoặc audit tách biệt.
-5. Kẻ tấn công có thể thêm authenticator của họ, đăng nhập và tiếp tục thay đổi role hoặc recovery.
+1. Email or profile details may be leaked; they do not adequately prove the caller owns the account.
+2. The target account holds high privileges, making the impact of an erroneous recovery severe.
+3. One agent holds verification, approval, and execution rights simultaneously.
+4. There is no step-up, independent channel, notification, or separated audit.
+5. An attacker could add their own authenticator, sign in, and proceed to alter roles or recovery settings.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Tạm dừng recovery tự phục vụ cho account đặc quyền khi tín hiệu rủi ro cao.
-- Xác minh requester bằng quy trình proofing đã định nghĩa, sử dụng nguồn/kênh độc lập đã có từ trước.
-- Yêu cầu một security approver hoặc hai approver độc lập theo policy.
-- Gắn approval với account, credential action và request snapshot; không cho thay target sau khi duyệt.
-- Thu hồi authenticator bị mất, đánh giá session/token hiện tại và yêu cầu enrollment mới có kiểm chứng.
-- Gửi notification qua kênh độc lập, ghi audit tới kho log tách biệt và theo dõi hoạt động sau recovery.
+- Pause self-service recovery for privileged accounts when risk signals are high.
+- Verify the requester through a defined proofing workflow using pre-existing independent sources/channels.
+- Require a security approver or two independent approvers per policy.
+- Bind the approval to the account, credential action, and request snapshot; disallow changing targets after approval.
+- Revoke the lost authenticator, evaluate current sessions/tokens, and require verified new enrollment.
+- Notify via an independent channel, write audits to a separated log store, and monitor post-recovery activity.
 
-**Bài tập:** Nếu người yêu cầu là administrator thật nhưng approver đang vắng mặt, có nên bỏ approval không? Chỉ dùng break-glass theo policy đã định nghĩa: giới hạn quyền, thời hạn ngắn, xác minh mạnh, cảnh báo tức thời, audit độc lập và hậu kiểm. Không tạo ngoại lệ tùy hứng trong lúc xử lý ticket.
+**Exercise:** If the requester is a genuine administrator but the approver is unavailable, should approval be skipped? Only use a pre-defined break-glass workflow: scoped privileges, short duration, strong verification, immediate alerts, independent auditing, and post-incident review. Never invent ad-hoc exceptions while handling a ticket.
 
-## 16. Checklist thiết kế enrollment approval
+## 16. Enrollment approval design checklist
 
-- [ ] Phân biệt identity proofing, authentication, enrollment và approval.
-- [ ] Xác định account, tenant và nguồn danh tính có thẩm quyền trước khi tạo credential.
-- [ ] Định nghĩa loại enrollment nào tự động, loại nào cần một approver hoặc dual control.
-- [ ] Kiểm tra approver có quyền trên đúng tenant, account, resource và hành động.
-- [ ] Tách requester, verifier, approver và executor cho thao tác rủi ro cao.
-- [ ] Yêu cầu step-up cho requester/approver khi phù hợp; không coi approval là yếu tố MFA.
-- [ ] Gắn approval với request snapshot/fingerprint gồm target, credential, scope, tenant và policy version.
-- [ ] Không cho sửa request quan trọng sau approval; thay đổi cần review lại.
-- [ ] Xác minh registration ceremony và proof-of-possession trước activation.
-- [ ] Credential ở trạng thái pending không được dùng để đăng nhập hoặc cấp quyền.
-- [ ] Áp dụng policy riêng cho passkey, TOTP, certificate, recovery và federation.
-- [ ] Không coi email, SMS hoặc lời xác nhận đồng nghiệp là proofing đủ mạnh mặc định.
-- [ ] Notification tới kênh độc lập khi thêm, thay hoặc thu hồi authenticator.
-- [ ] Audit actor, approver, request, credential fingerprint, policy version và kết quả; không log secret.
-- [ ] Dùng state machine, TTL, idempotency và atomic transition để chống replay/race.
-- [ ] Có xử lý reject, cancel, expire, abandoned request, revoke và cleanup.
-- [ ] Kiểm thử approver bị thu hồi quyền, tenant mismatch, snapshot bị thay đổi và approval bị phát lại.
-- [ ] Có quy trình break-glass với giới hạn, cảnh báo và hậu kiểm độc lập.
+- [ ] Distinguish identity proofing, authentication, enrollment, and approval.
+- [ ] Determine account, tenant, and authoritative identity source before creating credentials.
+- [ ] Define which enrollments are automatic and which need one approver or dual control.
+- [ ] Verify the approver has authority over the right tenant, account, resource, and action.
+- [ ] Separate requester, verifier, approver, and executor for high-risk operations.
+- [ ] Require step-up for requester/approver when appropriate; never treat approval as an MFA factor.
+- [ ] Bind approval to a request snapshot/fingerprint covering target, credential, scope, tenant, and policy version.
+- [ ] Disallow modifying critical request details after approval; changes require re-review.
+- [ ] Verify the registration ceremony and proof-of-possession before activation.
+- [ ] Pending credentials must not be usable for login or granting access.
+- [ ] Apply distinct policies for passkeys, TOTP, certificates, recovery, and federation.
+- [ ] Do not treat email, SMS, or colleague vouches as sufficiently strong proofing by default.
+- [ ] Notify via an independent channel when adding, replacing, or revoking authenticators.
+- [ ] Audit actor, approver, request, credential fingerprint, policy version, and outcome; never log secrets.
+- [ ] Use a state machine, TTLs, idempotency, and atomic transitions to prevent replay/races.
+- [ ] Handle rejection, cancellation, expiration, abandoned requests, revocation, and cleanup.
+- [ ] Test revoked approvers, tenant mismatches, altered snapshots, and replayed approvals.
+- [ ] Maintain a break-glass workflow with bounds, alerts, and independent post-review.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Enrollment approval có phải là một yếu tố xác thực không?**  
-Không. Approval là quyết định quản trị hoặc policy cho phép yêu cầu tiếp tục; nó không chứng minh người yêu cầu đang kiểm soát authenticator.
+**1. Is enrollment approval an authentication factor?**  
+No. Approval is an administrative or policy decision allowing a request to proceed; it does not prove the requester controls an authenticator.
 
-**2. Người quản lý phê duyệt có thay thế identity proofing không?**  
-Không. Approver có thể xác nhận nhu cầu công việc hoặc thẩm quyền, nhưng danh tính và quyền kiểm soát account phải được kiểm chứng bằng quy trình proofing phù hợp.
+**2. Does manager approval replace identity proofing?**  
+No. An approver may confirm business need or authority, but identity and account control must be verified through an appropriate proofing workflow.
 
-**3. Vì sao approval cần gắn với fingerprint của credential?**  
-Để bảo đảm approver đã duyệt đúng public key/credential và account đích. Nếu credential thay đổi sau đó, approval cũ không còn áp dụng.
+**3. Why must approval bind to the credential's fingerprint?**  
+To ensure the approver authorized the exact public key/credential and target account. If the credential changes afterward, the old approval no longer applies.
 
-**4. Có nên để credential pending đăng nhập được không?**  
-Không. Credential chưa qua mọi kiểm tra và approval bắt buộc phải bị từ chối ở authentication endpoint cho tới khi activation hoàn tất.
+**4. Should pending credentials be allowed to sign in?**  
+No. Credentials that have not passed all mandatory checks and approvals must be rejected at authentication endpoints until activation completes.
 
-**5. Khi nào cần dual control?**  
-Với thay đổi có tác động lớn như enrollment cho administrator, cấp chứng chỉ production, đổi trust anchor hoặc recovery có thể chiếm account. Một người không nên tự kiểm soát toàn bộ quy trình.
+**5. When is dual control needed?**  
+For high-impact changes such as administrator enrollment, production certificate issuance, trust anchor changes, or recoveries that could take over an account. One person should not control the entire workflow alone.
 
-**6. Email verification có chứng minh danh tính pháp lý không?**  
-Không. Nó thường chỉ chứng minh khả năng truy cập mailbox; cần nguồn proofing khác nếu mục đích yêu cầu assurance cao hơn.
+**6. Does email verification prove legal identity?**  
+No. It typically proves only mailbox access; other proofing sources are needed when the purpose requires higher assurance.
 
-**7. Nếu request thay đổi sau khi được phê duyệt thì sao?**  
-Từ chối activation bằng approval cũ và đưa yêu cầu về review hoặc tạo request mới. Approval chỉ áp dụng cho snapshot đã được duyệt.
+**7. What happens if a request changes after being approved?**  
+Reject activation under the old approval and return the request to review or create a new request. An approval applies only to the approved snapshot.
 
-**8. Tại sao cần notification sau khi thêm passkey?**  
-Để chủ account nhận biết enrollment trái phép và có cơ hội báo cáo, thu hồi credential/session trước khi thiệt hại lan rộng.
+**8. Why are notifications needed after adding a passkey?**  
+So the account owner becomes aware of unauthorized enrollment and can report and revoke the credential/session before damage spreads.
 
-**9. Nếu approval thành công nhưng activation lỗi thì xử lý thế nào?**  
-Giữ trạng thái workflow rõ ràng, retry idempotent và kiểm tra snapshot/approval còn hiệu lực; không tạo credential trùng hoặc bỏ qua kiểm tra.
+**9. If approval succeeds but activation fails, how should it be handled?**  
+Preserve clear workflow state, perform idempotent retries, and re-verify that snapshot/approval remain valid; never create duplicate credentials or skip checks.
 
-**10. Break-glass có thể bỏ qua mọi kiểm soát không?**  
-Không. Nó là quy trình khẩn cấp được định nghĩa trước, có phạm vi, thời hạn, cảnh báo, audit độc lập và hậu kiểm.
+**10. Can break-glass bypass all controls?**  
+No. It is a pre-defined emergency workflow with scope, duration, alerts, independent auditing, and post-incident review.
 
-**Ghi nhớ:** Enrollment approval bảo đảm việc thêm account, authenticator, chứng chỉ hoặc nguồn danh tính được thực hiện đúng thẩm quyền và đúng phạm vi. Hãy proofing trước, xác minh credential, gắn approval với nội dung request bất biến, tách nhiệm vụ theo rủi ro, chỉ kích hoạt sau khi mọi điều kiện đạt và duy trì notification, audit cùng khả năng thu hồi trong toàn bộ vòng đời.
+**Takeaway:** Enrollment approval ensures that adding accounts, authenticators, certificates, or identity sources happens with proper authority and scope. Proof first, verify credentials, bind approvals to immutable request contents, separate duties by risk, activate only after all conditions pass, and maintain notifications, auditing, and revocation throughout the lifecycle.

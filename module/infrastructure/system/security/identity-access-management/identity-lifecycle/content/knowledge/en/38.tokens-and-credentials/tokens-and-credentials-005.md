@@ -1,55 +1,55 @@
-# Credential vault trong quản lý Token, Credential và vòng đời danh tính IAM
+# Credential Vaults in Managing Tokens, Credentials, and IAM Identity Lifecycles
 
-## 1. Credential vault là gì?
+## 1. What Is a Credential Vault?
 
-**Credential vault** là hệ thống hoặc dịch vụ chuyên dụng để **lưu giữ, bảo vệ, kiểm soát việc truy xuất, cấp phát, xoay vòng, thu hồi và kiểm toán thông tin xác thực bí mật**. Những bí mật được quản lý có thể gồm **mật khẩu của service account, API key, OAuth client secret, refresh token, private key, signing key và credential truy cập database hoặc hạ tầng**. Tùy sản phẩm, vault còn có thể **phát hành credential tạm thời** thay vì chỉ lưu một secret cố định.
+A **credential vault** is a specialized system or service designed to **store, protect, control retrieval of, issue, rotate, revoke, and audit secret authentication information**. Managed secrets can include **service account passwords, API keys, OAuth client secrets, refresh tokens, private keys, signing keys, and database or infrastructure access credentials**. Depending on the product, a vault can also **issue temporary credentials** rather than merely storing a static secret.
 
-Ví dụ, dịch vụ **payments-api** phải ghi giao dịch vào database **payments-db**. Một cách thiếu an toàn là lưu username/password database trong Git, container image hoặc cấu hình dùng chung của nhiều đội. Với credential vault, ứng dụng **xác thực danh tính workload**, được kiểm tra chính sách và chỉ nhận credential có phạm vi cho đúng database. Vault ghi audit về sự kiện cấp bí mật; hệ thống quản trị có quy trình **rotation, expiry và revocation**.
+For example, the **payments-api** service must write transactions to the **payments-db** database. An insecure approach is placing database usernames/passwords in Git, container images, or team-shared configs. With a credential vault, the application **authenticates its workload identity**, passes policy evaluation, and receives only a credential scoped to that exact database. The vault logs an audit event for secret issuance; governance maintains **rotation, expiry, and revocation** workflows.
 
-**Credential vault không phải là nơi lưu tất cả quyền truy cập dưới dạng một file mã hóa.** Khả năng lưu secret không tự tạo **least privilege**, không tự chứng minh client có quyền đọc secret, và không tự bảo đảm credential đã bị thu hồi tại hệ thống đích.
+**A credential vault is not a place to store all access permissions inside one encrypted file.** Storing secrets does not automatically create **least privilege**, prove a client is authorized to read a secret, or guarantee a credential has been revoked at the target system.
 
-Bài thuộc chương **Token và credential** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun tìm hiểu vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi thay đổi vai trò; liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm **quyền truy cập tồn dư**. Với vault, cần quản trị **cả người được quyền thao tác vault** lẫn **workload dùng credential**.
+This lesson belongs to the **Tokens and Credentials** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module explores identity lifecycles under **Joiner–Mover–Leaver (JML)**—from verification, account creation, and entitlement provisioning through reviews and revocation on role changes—connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing **residual access**. With a vault, you must govern **both the humans allowed to operate the vault** and **the workloads consuming credentials**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Giải thích credential vault và phân biệt **secret, credential, token, key, certificate và entitlement**.
-2. Mô tả **vault architecture, encryption, identity authentication, policy evaluation, secret delivery và audit**.
-3. Thiết kế quyền đọc/cấp/đổi secret theo **least privilege, RBAC/ABAC/PBAC, tenant và environment**.
-4. Phân biệt **static secrets**, **dynamic credentials**, **leased secrets** và **short-lived tokens**.
-5. Hiểu giới hạn của **rotation, revoke, cache, session và token đã phát**.
-6. Tích hợp vault với **Kubernetes, CI/CD, cloud, PKI, PAM/JIT, IdP/SSO và SCIM**.
-7. Quản lý **owner, service identity và Joiner–Mover–Leaver** mà không làm gián đoạn workload hợp lệ.
-8. Thiết kế **audit, backup, disaster recovery, reconciliation, test và incident runbook**.
+1. Explain credential vaults and distinguish **secrets, credentials, tokens, keys, certificates, and entitlements**.
+2. Describe **vault architecture, encryption, identity authentication, policy evaluation, secret delivery, and auditing**.
+3. Design read/issue/rotate permissions following **least privilege, RBAC/ABAC/PBAC, tenant, and environment**.
+4. Distinguish **static secrets**, **dynamic credentials**, **leased secrets**, and **short-lived tokens**.
+5. Understand the limits of **rotation, revocation, caching, sessions, and already-issued tokens**.
+6. Integrate vaults with **Kubernetes, CI/CD, cloud, PKI, PAM/JIT, IdP/SSO, and SCIM**.
+7. Manage **owners, service identities, and Joiner–Mover–Leaver** without breaking legitimate workloads.
+8. Design **auditing, backups, disaster recovery, reconciliation, tests, and incident runbooks**.
 
-## 2. Phân biệt secret, credential, token, key và quyền truy cập
+## 2. Distinguishing Secrets, Credentials, Tokens, Keys, and Access Rights
 
-| Khái niệm | Ý nghĩa | Ví dụ | Không nên hiểu nhầm |
+| Concept | Meaning | Example | Do Not Misunderstand |
 |---|---|---|---|
-| **Secret** | Dữ liệu bí mật cần bảo vệ | DB password, signing private key | Mọi secret đều là password |
-| **Credential** | Bằng chứng dùng để xác thực hoặc chứng minh quyền kiểm soát | API key, certificate + private key | Có credential là được mọi quyền |
-| **Access token** | Chứng cứ dùng khi gọi resource server | OAuth token cho payments API | Token có thể dùng với mọi audience |
-| **Refresh token** | Credential giúp client xin access token mới khi được phép | Refresh token của integration | Chỉ xóa bản local là đã revoke |
-| **Private key** | Vật liệu mật mã bí mật | Khóa mTLS hoặc private-key JWT | Certificate công khai cũng phải giấu như private key |
-| **Certificate** | Chứng thư liên kết public key với danh tính | X.509 TLS leaf certificate | Certificate tự cấp authorization nghiệp vụ |
-| **Entitlement** | Quyền thực hiện action trên resource | payments.write của tenant A | Đã cấp vault read là đã cấp DB write |
-| **Vault access token** | Credential dùng để gọi vault | Token hoặc workload-auth session | Có thể an toàn để ghi vào log |
-| **Lease** | Thời hạn và metadata quản lý secret/credential được phát | DB credential 30 phút | Hết lease là target luôn vô hiệu ngay |
-| **Identity** | Đối tượng người/workload được nhận diện | person-2046, service:payments-api | Username/email luôn là ID bất biến |
+| **Secret** | Confidential data needing protection | DB password, signing private key | Every secret is a password |
+| **Credential** | Proof used to authenticate or prove control | API key, certificate + private key | Having a credential grants all rights |
+| **Access token** | Proof presented when calling a resource server | OAuth token for payments API | Token works across all audiences |
+| **Refresh token** | Credential allowing a client to obtain new access tokens when allowed | Integration refresh token | Deleting local copy means revoked |
+| **Private key** | Confidential cryptographic key material | mTLS or private-key JWT key | Public certificates must be hidden like private keys |
+| **Certificate** | Document binding a public key to an identity | X.509 TLS leaf certificate | Certificate grants business authorization on its own |
+| **Entitlement** | Permission to perform an action on a resource | `payments.write` in tenant A | Vault read grant equals DB write grant |
+| **Vault access token** | Credential used to call the vault | Token or workload-auth session | Safe to write into logs |
+| **Lease** | Validity window and governance metadata of an issued secret/credential | 30-minute DB credential | Lease expiry always invalidates target immediately |
+| **Identity** | Identified human/workload entity | `person-2046`, `service:payments-api` | Username/email is always an immutable ID |
 
-**Vault có thể bảo vệ một credential nhưng không phải nguồn sự thật duy nhất của authorization.** Ví dụ vault chứa khóa API của một SaaS; chính SaaS mới quyết định khóa đó còn active và được làm gì. Muốn thu hồi thật, phải **revoke tại SaaS và đối soát**.
+**A vault can protect a credential yet is not the sole source of truth for authorization.** For instance, a vault stores a SaaS API key; the SaaS provider itself decides whether that key remains active and what it may do. True revocation requires **revoking at the SaaS and reconciling**.
 
-### Mật khẩu đăng nhập của người dùng có nên đưa vào vault?
+### Should User Login Passwords Be Stored in a Vault?
 
-Thông thường **không lưu mật khẩu người dùng theo dạng có thể giải mã** để phục vụ đăng nhập ứng dụng. Hệ thống authentication nên sử dụng cơ chế lưu **password verifier được băm và bảo vệ phù hợp**, hoặc passwordless/federation. Credential vault phù hợp cho **technical secret cần dùng lại bởi workload** hoặc **privileged credential được quản lý theo chính sách**, không phải lý do để ứng dụng lưu lại mật khẩu thật của mọi nhân viên.
+Normally, **do not store user passwords in decryptable form** for application logins. Authentication systems should store properly **hashed and protected password verifiers**, or use passwordless/federation. A credential vault fits **reusable technical secrets for workloads** or **policy-governed privileged credentials**, not storing plaintext passwords of every employee.
 
-## 3. Vì sao cần credential vault thay vì file cấu hình?
+## 3. Why Use a Credential Vault Instead of Configuration Files?
 
-Một cấu hình thiếu kiểm soát có thể có:
+An uncontrolled config might contain:
 
 ~~~yaml
-# VÍ DỤ PHẢN DIỆN: không áp dụng cho production.
+# ANTI-PATTERN EXAMPLE: never use in production.
 payments:
   db:
     username: shared-admin
@@ -57,41 +57,41 @@ payments:
   thirdPartyApiKey: EXAMPLE-PLAINTEXT-PLACEHOLDER
 ~~~
 
-Nếu các giá trị thật được đưa vào Git hoặc image, chúng có thể lan tới **branch, fork, build cache, CI logs, backup, developer workstation và container registry**. Sau khi xóa khỏi phiên bản mới, lịch sử và bản sao vẫn có thể còn.
+Once real values enter Git or images, they spread across **branches, forks, build caches, CI logs, backups, developer workstations, and container registries**. Even after removal from the newest version, history and copies can remain.
 
-### Vault giải quyết được những vấn đề nào?
+### What Problems Does a Vault Solve?
 
-- **Tập trung quản lý vòng đời** của secret trong phạm vi được định nghĩa.
-- **Mã hóa và giới hạn quyền đọc** theo danh tính người/workload.
-- **Audit:** ai yêu cầu secret nào, vào thời điểm nào và theo policy nào.
-- **Rotation và versioning** cho những secret mà backend hỗ trợ.
-- **Cấp credential theo nhu cầu** thay vì dùng một key toàn tổ chức.
-- **Tách environment/tenant** để giảm bán kính ảnh hưởng khi lộ.
-- **Thu hồi và incident response** có nơi điều phối rõ.
-- **Secret inventory và ownership** phục vụ access review/JML.
+- **Centralizes lifecycle management** of secrets within a defined scope.
+- **Encrypts and restricts read access** by human/workload identity.
+- **Audits:** who requested which secret, when, and under which policy.
+- **Rotation and versioning** for secrets supported by backends.
+- **On-demand credential issuance** instead of sharing one org-wide key.
+- **Separates environments/tenants** to reduce blast radius on leaks.
+- **Coordinated revocation and incident response** with clear accountability.
+- **Secret inventory and ownership** supporting access reviews/JML.
 
-### Điều vault không tự chữa
+### What a Vault Cannot Fix Alone
 
-Một ứng dụng được phép đọc secret **có thể làm lộ secret qua bug hoặc bị xâm nhập**. Vault cũng không thể sửa một role database cấp **DROP ALL TABLES** khi nhu cầu chỉ cần SELECT. Bảo mật cần kết hợp **workload identity, target permissions, network isolation, key protection, monitoring và runtime authorization**.
+An app permitted to read a secret **can still leak it via bugs or compromise**. Nor can a vault fix a database role granted **DROP ALL TABLES** when only SELECT is required. Security requires combining **workload identity, target permissions, network isolation, key protection, monitoring, and runtime authorization**.
 
-## 4. Các mục tiêu bảo mật của credential vault
+## 4. Security Objectives of a Credential Vault
 
-| Thuộc tính | Yêu cầu | Ví dụ thất bại |
+| Property | Requirement | Failure Example |
 |---|---|---|
-| **Confidentiality** | Chỉ principal được phép đọc secret | Developer đọc production key ngoài nhiệm vụ |
-| **Integrity** | Không sửa secret/policy trái phép | Attacker thay payment gateway key |
-| **Availability** | Ứng dụng hợp lệ lấy credential khi cần | Vault outage làm toàn bộ service không kết nối DB |
-| **Authentication** | Xác minh ai đang gọi vault | Chỉ tin header x-workload-name client tự khai |
-| **Authorization** | Kiểm quyền trên secret path/action/version | Được đọc dev nhưng lại đọc prod |
-| **Accountability** | Có audit đủ để điều tra | Shared root token khiến không biết ai lấy secret |
-| **Lifecycle control** | Tạo, rotate, revoke, retire đúng thời điểm | Secret cũ còn dùng sau Leaver |
-| **Least privilege** | Credential được cấp đúng scope và TTL | Một key global admin dùng cho mọi service |
-| **Recoverability** | Có kế hoạch backup/DR có kiểm soát | Không thể phục hồi unseal/recovery keys |
-| **Verifiability** | Đối soát quyền tại đích, không chỉ vault | Đã xóa entry nhưng API key vẫn hoạt động |
+| **Confidentiality** | Only authorized principals read secrets | Developer reads production keys outside duties |
+| **Integrity** | Prevent unauthorized tampering with secrets/policies | Attacker swaps payment gateway key |
+| **Availability** | Legitimate apps fetch credentials when needed | Vault outage prevents all services reaching DB |
+| **Authentication** | Verify who is calling the vault | Trusting self-asserted `x-workload-name` headers |
+| **Authorization** | Enforce rights over secret paths/actions/versions | Permitted in dev yet reads prod |
+| **Accountability** | Sufficient auditing for investigation | Shared root token obscures who retrieved secrets |
+| **Lifecycle control** | Create, rotate, revoke, retire on time | Old secrets stay usable after Leaver |
+| **Least privilege** | Issue credentials with exact scope and TTL | One global admin key used by every service |
+| **Recoverability** | Controlled backup/DR plan | Unable to recover unseal/recovery keys |
+| **Verifiability** | Reconcile rights at targets, not just vault | Entry deleted yet API key still works |
 
-Bảo mật vault cần cân bằng **availability và revocation**. Tăng cache quá lâu giúp vượt outage nhưng có thể kéo dài thời gian lộ credential; giảm TTL cực ngắn mà không có refresh/retry có thể gây ngừng hệ thống.
+Vault security must balance **availability and revocation**. Long caches help survive outages yet extend credential exposure windows; ultra-short TTLs without refresh/retry can trigger outages.
 
-## 5. Kiến trúc tổng quát của credential vault
+## 5. High-Level Architecture of a Credential Vault
 
 ~~~mermaid
 flowchart TD
@@ -112,62 +112,62 @@ flowchart TD
     AUDIT --> IAM
 ~~~
 
-Đây là **mô hình tham khảo**, không phải mô tả bắt buộc của một sản phẩm. Một triển khai có thể có nhiều secret engines, clusters, HSM, KMS, token issuers, proxies hoặc policy evaluation points.
+This is a **reference model**, not a required description of one specific product. Deployments may include multiple secret engines, clusters, HSMs, KMSs, token issuers, proxies, or policy evaluation points.
 
-### Ba ranh giới không được nhầm
+### Three Boundaries Not to Confuse
 
-1. **Ai được gọi vault?** Xác thực bằng human SSO/MFA hoặc workload identity đáng tin.
-2. **Được thao tác secret nào?** Vault policy, path/resource scope, action và điều kiện.
-3. **Credential lấy ra cho phép làm gì?** Quyền ở **database, cloud, SaaS, API hoặc target**.
+1. **Who may call the vault?** Authenticated via human SSO/MFA or trusted workload identity.
+2. **Which secrets may they operate on?** Vault policy, path/resource scope, actions, and conditions.
+3. **What do retrieved credentials permit?** Privileges at **databases, clouds, SaaS, APIs, or targets**.
 
-**Vault Permit read secret không chứng minh target Permit mọi action.** Và **vault Deny mới** không tự vô hiệu secret đã được client lấy trước đó.
+**Vault Permit to read a secret does not prove the target Permits every action.** And a **new vault Deny** does not automatically invalidate secrets the client already retrieved earlier.
 
-## 6. Credential vault khác KMS, HSM, password manager và IdP
+## 6. Credential Vault vs. KMS, HSM, Password Manager, and IdP
 
-| Thành phần | Trọng tâm | Quan hệ với credential vault |
+| Component | Focus | Relationship to Credential Vault |
 |---|---|---|
-| **Credential vault/Secrets manager** | Quản lý secret, policy, delivery, rotation, lease, audit | Trung tâm vòng đời bí mật |
-| **KMS** | Quản lý khóa mã hóa và thao tác cryptographic | Có thể bảo vệ master/wrapping keys của vault |
-| **HSM** | Thiết bị/ranh giới bảo vệ và thực thi thao tác khóa | Có thể giữ khóa nền tảng, không nhất thiết lưu mọi API key |
-| **Password manager** | Quản lý mật khẩu người dùng/nhóm | Thường tập trung credential cần con người truy xuất |
-| **PAM vault** | Bảo vệ credential đặc quyền và phiên quản trị | Có thể là một dạng credential vault với session control |
-| **IdP/SSO** | Xác thực danh tính/federation | Cấp assertion cho vault, không lưu mọi DB password |
-| **STS/Token service** | Cấp token/credential tạm từ trust policy | Có thể tích hợp hoặc thay thế static secret |
-| **PKI/CA** | Cấp, ký và quản lý chứng thư | Vault có thể chứa private key hoặc tích hợp PKI engine |
-| **IAM/IGA** | Quản lý danh tính, entitlement, review và JML | Quyết định ai/workload được quyền với vault |
+| **Credential vault/Secrets manager** | Secret lifecycle, policies, delivery, rotation, leases, auditing | Center of secret lifecycle |
+| **KMS** | Encryption keys and cryptographic operations | Can protect vault master/wrapping keys |
+| **HSM** | Hardware/boundary protecting and executing key ops | Can hold root keys; does not necessarily store every API key |
+| **Password manager** | Managing user/team passwords | Usually focuses on human-retrieved credentials |
+| **PAM vault** | Protecting privileged credentials and admin sessions | Can be a form of credential vault with session controls |
+| **IdP/SSO** | Identity authentication/federation | Issues assertions to vault; does not store all DB passwords |
+| **STS/Token service** | Issues temporary tokens/credentials from trust policies | Can integrate with or replace static secrets |
+| **PKI/CA** | Issues, signs, and manages certificates | Vault may store private keys or integrate a PKI engine |
+| **IAM/IGA** | Identity, entitlements, reviews, and JML | Decides who/which workloads get vault permissions |
 
-### Mã hóa dữ liệu không đồng nghĩa quản lý secret
+### Encrypting Data Does Not Equal Secret Management
 
-Một KMS có thể mã hóa file cấu hình, nhưng nếu ứng dụng giải mã file rồi cấp **cùng một admin password** cho mọi pod, vấn đề **chung credential và thiếu lifecycle** vẫn tồn tại.
+A KMS can encrypt a config file, yet if apps decrypt it and get **the same admin password** across every pod, **shared credentials and lack of lifecycle** persist.
 
-### Secret manager và password manager có thể giao nhau
+### Secret Managers and Password Managers May Overlap
 
-Một tổ chức có thể dùng password vault cho break-glass admin, đồng thời dùng secrets manager cho workload API tokens. Cần xác định **mục đích, audience, quyền thao tác, audit và cơ chế rotation** cho từng loại thay vì giả định một công cụ là nguồn sự thật của tất cả.
+An organization may use a password vault for break-glass admins and a secrets manager for workload API tokens. Define **purpose, audience, operation rights, auditing, and rotation mechanisms** for each rather than assuming one tool is the source of truth for everything.
 
-## 7. Phân loại những secret cần quản lý
+## 7. Classifying Secrets Requiring Management
 
-| Secret/credential | Đối tượng sử dụng | Yêu cầu đặc thù |
+| Secret/Credential | Consumer | Specific Requirements |
 |---|---|---|
-| **Database password** | Service hoặc DBA | Role hẹp, đổi mật khẩu và cập nhật pool |
-| **Cloud access key** | Workload legacy | Ưu tiên migration sang federation/role tạm |
-| **OAuth client secret** | Confidential client | Cấp cho đúng client, rotation và revoke tại AS |
-| **OAuth refresh token** | App/connector có cấp phép | Bảo vệ rotation/reuse detection và token family |
-| **SaaS API key/PAT** | Integration/bot | Scope, owner, expiry/revoke tại vendor |
-| **SSH private key** | Automation/admin | Key custody, authorized_keys/cert expiry |
+| **Database password** | Service or DBA | Narrow role, password rotation, pool refresh |
+| **Cloud access key** | Legacy workload | Prioritize migrating to federation/temporary roles |
+| **OAuth client secret** | Confidential client | Scoped to right client; rotate/revoke at AS |
+| **OAuth refresh token** | Authorized app/connector | Protect rotation/reuse detection and token family |
+| **SaaS API key/PAT** | Integration/bot | Scope, owner, vendor-side expiry/revocation |
+| **SSH private key** | Automation/admin | Key custody, `authorized_keys`/cert expiry |
 | **TLS private key** | Web server/mTLS workload | CA issuance, rotation, certificate chain |
-| **Code-signing private key** | Release pipeline | Ký artifact, key protection/SoD |
-| **Encryption key/wrapping key** | Data encryption service | KMS/HSM separation và key policy |
-| **PAM root/admin password** | Privileged session | Checkout approval, rotation, session audit |
-| **Webhook signing secret** | Service integration | Xác minh request, rotation dual-key window |
+| **Code-signing private key** | Release pipeline | Artifact signing, key protection/SoD |
+| **Encryption key/wrapping key** | Data encryption service | KMS/HSM separation and key policies |
+| **PAM root/admin password** | Privileged session | Checkout approval, rotation, session auditing |
+| **Webhook signing secret** | Service integration | Request verification, dual-key rotation window |
 | **Device bootstrap credential** | Device enrollment | One-time/bound credentials, expiry |
 | **Service account token** | Kubernetes/workload | Audience, projected/short-lived tokens |
-| **Secret-less configuration** | App dùng managed identity | Không nhất thiết cần lưu static password |
+| **Secret-less configuration** | App using managed identity | Avoids storing static passwords |
 
-**Không phải mọi giá trị môi trường đều là secret.** Port, timeout hay endpoint public không cần đặt trong vault chỉ để tăng độ phức tạp. Nhưng phải đánh giá cả **các giá trị có thể được dùng để chứng thực hoặc giải mã dữ liệu**.
+**Not every environment variable is a secret.** Ports, timeouts, or public endpoints do not belong in a vault just to add complexity. Still, assess **any values capable of authenticating or decrypting data**.
 
-## 8. Secret inventory và metadata có thẩm quyền
+## 8. Secret Inventory and Authoritative Metadata
 
-Một hệ thống vận hành cần biết **secret thuộc ai, phục vụ việc gì và ở target nào**, không chỉ có một path chứa bytes.
+Operations need to know **who owns a secret, what it serves, and on which target**, not just a path holding bytes.
 
 ~~~json
 {
@@ -188,78 +188,78 @@ Một hệ thống vận hành cần biết **secret thuộc ai, phục vụ vi�
 }
 ~~~
 
-Đây là **schema metadata minh họa**, không phải chuẩn định dạng của một vault cụ thể. Không đặt raw password hoặc private key trong catalog.
+This is an **illustrative metadata schema**, not a required format for a specific vault. Never put raw passwords or private keys into the catalog.
 
-### Metadata nên có
+### Metadata to Maintain
 
-- **Secret ID** ổn định, path và namespace.
-- **Owner team / sponsor**, quan hệ trách nhiệm và escalation.
-- **Target service** và tài khoản/role mà credential kiểm soát.
-- **Consumer identities** cụ thể; không chỉ một nhóm “all-services”.
-- **Environment, tenant, region và data classification**.
-- **Credential type**, mức đặc quyền và mục đích.
-- **Expiry/rotation, revocation method và dependency**.
-- **Source of truth và source version**.
-- **Audit policy, access review frequency**.
+- Stable **Secret ID**, path, and namespace.
+- **Owner team / sponsor**, accountability relationships, and escalation.
+- **Target service** and account/role controlled by the credential.
+- Specific **consumer identities**; not just an “all-services” group.
+- **Environment, tenant, region, and data classification**.
+- **Credential type**, privilege level, and purpose.
+- **Expiry/rotation, revocation method, and dependencies**.
+- **Source of truth and source version**.
+- **Audit policy and access review frequency**.
 - **Status**: proposed, active, suspended, retiring, retired.
 
-### Owner không có nghĩa được đọc raw secret
+### Ownership Does Not Mean Reading Raw Secrets
 
-Có thể **owner team** được quyền review policy và request rotation mà không có quyền trực tiếp đọc private key production. Điều này giúp phân tách nhiệm vụ và giảm rủi ro.
+An **owner team** can review policies and request rotations without direct read access to production private keys. This enforces separation of duties and lowers risk.
 
-## 9. Xác thực với vault: human, workload và machine
+## 9. Authenticating to the Vault: Human, Workload, and Machine
 
-Trước khi được vault cấp credential, client phải chứng minh danh tính.
+Before a vault issues credentials, clients must prove their identity.
 
-| Chủ thể | Phương thức điển hình | Điều phải kiểm tra |
+| Subject | Typical Method | What Must Be Verified |
 |---|---|---|
-| **Nhân viên quản trị** | IdP/SSO + MFA | Subject, group, auth context, current employment |
+| **Human administrator** | IdP/SSO + MFA | Subject, groups, auth context, current employment |
 | **CI/CD job** | OIDC job assertion/federation | Issuer, repository, environment, ref/workflow, audience |
 | **Kubernetes workload** | ServiceAccount bound token/identity federation | Cluster/issuer, namespace, workload, audience |
-| **Cloud VM/serverless** | Managed/instance identity | Nền tảng phát chứng cứ, workload role binding |
-| **mTLS client** | Certificate/identity attestation | Trust chain, SAN/SPIFFE ID, EKU và validity |
-| **Legacy app** | AppRole/secret-based bootstrap theo sản phẩm | Bảo vệ bootstrap credential, TTL, binding, rotation |
-| **Thiết bị** | Device certificate/attestation | Asset, owner, trust domain và trạng thái |
+| **Cloud VM/serverless** | Managed/instance identity | Platform-issued proof, workload role binding |
+| **mTLS client** | Certificate/identity attestation | Trust chain, SAN/SPIFFE ID, EKU, and validity |
+| **Legacy app** | AppRole/secret-based bootstrap per product | Protect bootstrap credential, TTL, binding, rotation |
+| **Device** | Device certificate/attestation | Asset, owner, trust domain, and state |
 
-### Bootstrap problem
+### The Bootstrap Problem
 
-Một câu hỏi khó là: **ứng dụng lấy credential đầu tiên để truy cập vault từ đâu?** Nếu phải lưu một **vault root token dài hạn trong Git**, hệ thống chỉ di chuyển vấn đề bảo mật.
+A tough question: **where does an application get its very first credential to access the vault?** If a **long-lived vault root token must sit in Git**, the system has merely relocated the security problem.
 
-Cách tốt hơn khi được hỗ trợ là dùng **workload identity do platform chứng thực** để lấy token vault ngắn hạn. Nếu bắt buộc dùng bootstrap secret, nên quản lý kênh cấp phát, one-time/bound usage, TTL, rotation và bảo vệ tốt hơn credential đích.
+A better option when supported is using **platform-verified workload identity** to obtain short-lived vault tokens. If a bootstrap secret is unavoidable, govern its issuance channel, one-time/bound usage, TTL, rotation, and stronger protections than the target credential.
 
-### Đăng nhập không tự cho quyền đọc secret
+### Logging In Does Not Grant Secret Read Rights
 
-Một nhân viên được IdP xác thực đúng không có nghĩa được đọc mọi secret trong vault. Vault còn phải kiểm **authorization trên path/action và trạng thái JML**.
+An employee authenticated cleanly by the IdP cannot automatically read every secret in the vault. The vault must also check **authorization over path/action and JML status**.
 
-## 10. Vault authorization: least privilege theo action và resource
+## 10. Vault Authorization: Least Privilege by Action and Resource
 
-Một vault có thể có những thao tác khác nhau:
+A vault may support distinct operations:
 
-- **Read** secret hoặc credential response.
-- **List** metadata/path nếu được phép.
-- **Create/Update** phiên bản hoặc cấu hình.
-- **Delete/Destroy** version, theo mô hình triển khai.
-- **Generate** dynamic credential.
-- **Renew/Revoke** lease/token nếu được cấp quyền.
-- **Manage policy/auth method**.
-- **Rotate** secret hoặc cấu hình backend role.
+- **Read** secret or credential response.
+- **List** metadata/paths if permitted.
+- **Create/Update** versions or configuration.
+- **Delete/Destroy** versions per deployment model.
+- **Generate** dynamic credentials.
+- **Renew/Revoke** leases/tokens if authorized.
+- **Manage policies/auth methods**.
+- **Rotate** secrets or backend role configs.
 - **Audit/administrative operations**.
 
-**Không nên gom read, write, policy admin và audit-admin vào một quyền chung** chỉ vì người dùng “quản lý service”.
+**Do not bundle read, write, policy admin, and audit-admin into one shared role** simply because a user “manages the service.”
 
-### Ma trận policy minh họa
+### Illustrative Policy Matrix
 
-| Principal | Path/scope | Quyền | Điều kiện |
+| Principal | Path/Scope | Permissions | Conditions |
 |---|---|---|---|
-| **payments-api prod** | payments/prod/db/writer | Generate/Read cần thiết | Workload identity + prod |
-| **reports-job prod** | reports/prod/storage/reader | Read/Generate | Không có quyền payments |
-| **Payments owner** | payments/prod metadata | List/Review/Request rotation | Human SSO + MFA |
-| **Security approver** | Privileged secret policy | Approve exception | Không tự checkout ngoài SoD |
-| **Vault operator** | Platform health/HA | Operate | Không mặc nhiên đọc secret content |
-| **Auditor** | Redacted audit events | Read audit | Không đọc raw credential |
-| **CI staging** | payments/staging/deploy | Read limited | Không được truy cập production |
+| **payments-api prod** | `payments/prod/db/writer` | Generate/Read as needed | Workload identity + prod |
+| **reports-job prod** | `reports/prod/storage/reader` | Read/Generate | No payments access |
+| **Payments owner** | `payments/prod` metadata | List/Review/Request rotation | Human SSO + MFA |
+| **Security approver** | Privileged secret policy | Approve exceptions | No self-checkout bypassing SoD |
+| **Vault operator** | Platform health/HA | Operate | No default secret content read |
+| **Auditor** | Redacted audit events | Read audit | No raw credential read |
+| **CI staging** | `payments/staging/deploy` | Limited read | Cannot access production |
 
-### Policy tham khảo, không phải cú pháp sản phẩm
+### Reference Policy (Not Product Syntax)
 
 ~~~yaml
 policyId: payments-prod-db-read-v2
@@ -281,11 +281,11 @@ denyIf:
   - suspendedOrRetired
 ~~~
 
-**Policy trên là mô hình khái niệm**. Cần ánh xạ sang cú pháp thật và kiểm những điều kiện được engine thực thi; ghi **ownerTeamActive** trong YAML mà không có PIP/PEP kiểm thì không có tác dụng bảo mật.
+**The policy above is a conceptual model.** Map it to real syntax and verify conditions are actually enforced by the engine; writing `ownerTeamActive` in YAML without a PIP/PEP checking it has zero security effect.
 
-## 11. Namespace, path, môi trường và tenant isolation
+## 11. Namespaces, Paths, Environments, and Tenant Isolation
 
-Một path có cấu trúc làm rõ quyền sở hữu và phạm vi:
+Structured paths clarify ownership and scope:
 
 ~~~text
 org-vn/
@@ -298,34 +298,34 @@ org-vn/
       prod/reports/storage-reader
 ~~~
 
-### Quy tắc đặt namespace
+### Naming and Namespace Rules
 
-1. Tách **production, staging, development** theo policy và trust boundaries.
-2. Tách **tenant/customer** nếu rủi ro hoặc nghĩa vụ đòi hỏi.
-3. Tách **service purpose**; không dùng một credential cho nhiều workload khác chức năng.
-4. Gắn **owner** và lifecycle metadata, không chỉ folder.
-5. Tránh path tùy tiện chứa email, credential hoặc PII không cần thiết.
-6. Không dựa vào tên path để xác thực principal; vẫn phải kiểm **vault policy**.
-7. Kiểm **wildcard/prefix access** thật sự có thể dẫn tới path nào.
-8. Kiểm **list permission** vì đôi khi chỉ thấy tên secret đã là thông tin nhạy cảm.
+1. Separate **production, staging, and development** by policy and trust boundaries.
+2. Separate **tenants/customers** if required by risk or obligations.
+3. Separate **service purposes**; never share one credential across unrelated workloads.
+4. Attach **owner** and lifecycle metadata, not just folders.
+5. Avoid arbitrary paths embedding emails, credentials, or unnecessary PII.
+6. Never rely on path naming to authenticate principals; still enforce **vault policies**.
+7. Check which paths **wildcard/prefix access** actually reaches.
+8. Restrict **list permissions**, because sometimes even secret names are sensitive.
 
-### Ví dụ lỗi
+### Failure Example
 
-Một policy cho tất cả workloads dưới **teams/payments/** quyền read bao gồm cả **payments/prod/admin/root-key** có thể vượt nhu cầu. Tên path không tự an toàn; quyền phải theo **resource scope và action cần thiết**.
+A policy granting all workloads under `teams/payments/` read access including `payments/prod/admin/root-key` can exceed business needs. Path names are not security by themselves; permissions must follow **exact resource scope and required actions**.
 
-### Tenant isolation nhiều lớp
+### Multi-Layered Tenant Isolation
 
-Vault path policy không thay thế tenant isolation ở **database, API và cloud**. Một credential thuộc tenant A mà target vẫn chấp nhận cho dữ liệu tenant B là lỗi authorization ở đích, dù secret được lưu đúng path.
+Vault path policies do not replace tenant isolation in **databases, APIs, and clouds**. A tenant A credential accepted by a target for tenant B's data is an authorization bug at the target, even if the secret lived in the right vault path.
 
-## 12. Encryption at rest, encryption in transit và envelope encryption
+## 12. Encryption at Rest, Encryption in Transit, and Envelope Encryption
 
-**Mã hóa khi lưu** bảo vệ dữ liệu trên storage trước các kiểu truy cập không có key thích hợp. **Mã hóa khi truyền** bảo vệ giao tiếp tới vault và target, thường qua TLS/mTLS.
+**Encryption at rest** protects stored data against access lacking proper keys. **Encryption in transit** protects communication with the vault and targets, typically via TLS/mTLS.
 
-### Mô hình envelope encryption
+### Envelope Encryption Model
 
 ~~~mermaid
 flowchart LR
-    S[Plaintext secret trong vùng xử lý bảo vệ] --> ENC[Encrypt with Data Encryption Key]
+    S[Plaintext secret in protected processing zone] --> ENC[Encrypt with Data Encryption Key]
     DEK[DEK] --> ENC
     ENC --> CT[(Encrypted secret blob)]
     DEK --> WRAP[Wrap DEK with KEK]
@@ -335,73 +335,73 @@ flowchart LR
     WDEK --> REC
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **Data Encryption Key (DEK)** mã hóa secret.
-- **Key Encryption Key (KEK)** bảo vệ DEK.
-- **KMS/HSM** có thể quản lý KEK hoặc phép toán cần thiết.
-- Vault thực thi policy/authn/audit trước khi giải mã/cấp dữ liệu.
+- **Data Encryption Key (DEK)** encrypts secrets.
+- **Key Encryption Key (KEK)** protects the DEK.
+- **KMS/HSM** can manage the KEK or required cryptographic operations.
+- The vault enforces policy/authn/audit before decrypting/serving data.
 
-Đây là sơ đồ khái niệm; thực tế mỗi sản phẩm có cách quản lý key, transaction và storage khác nhau.
+This is a conceptual diagram; real products vary in key handling, transactions, and storage engines.
 
-### Những điều encryption không giải quyết
+### What Encryption Does Not Solve
 
-- Principal hợp lệ nhưng bị chiếm quyền đọc secret.
-- Vault policy cho quá nhiều người đọc.
-- Secret đã được gửi ra ứng dụng rồi bị ghi log.
-- Password đã bị copy vào backup ngoài phạm vi.
-- Credential còn active tại target sau khi vault xóa bản lưu.
-- Vault root/admin token bị lộ.
+- An authorized principal gets compromised and reads secrets.
+- Vault policy permits too many readers.
+- Secrets are delivered to an app and then logged.
+- Passwords were copied into out-of-scope backups.
+- Credentials remain active at targets after vault deletion.
+- Vault root/admin tokens are leaked.
 
-**Encryption cần đi kèm authorization, secure delivery, audit và revocation**, không phải là bằng chứng độc lập rằng secret đã an toàn.
+**Encryption must pair with authorization, secure delivery, auditing, and revocation**, not serve as standalone proof that secrets are safe.
 
-## 13. Key custody, unseal và recovery
+## 13. Key Custody, Unseal, and Recovery
 
-Một số hệ thống vault cần **seal/unseal** hoặc cơ chế tương đương để kiểm soát lúc khóa nền tảng có thể dùng giải mã dữ liệu. Tùy sản phẩm, cách triển khai có thể dùng **KMS auto-unseal, HSM, recovery key hoặc nhiều share dưới sự quản trị độc lập**.
+Some vault systems require **seal/unseal** or equivalent mechanisms to control when root keys can decrypt data. Depending on the product, implementations may use **KMS auto-unseal, HSMs, recovery keys, or multi-share threshold governance**.
 
-### Các nguyên tắc
+### Principles
 
-- Không lưu toàn bộ **unseal/recovery material** cùng một nơi không được bảo vệ.
-- Phân tách người có quyền quản trị hạ tầng và người có khả năng khôi phục khóa theo SoD khi cần.
-- Có **thủ tục khôi phục được kiểm thử**, không chỉ backup dữ liệu mã hóa.
-- Giảm số lần người vận hành nhìn thấy key material.
-- Chặn log, screenshot, ticket chứa recovery material.
-- Kiểm quyền sửa **KMS key policy, vault auth method và audit configuration**.
-- Xác định cách xử lý khi mất KMS access, khóa bị disabled hoặc HSM unavailable.
-- Dùng thay đổi có phê duyệt và audit cho thao tác ảnh hưởng trust root.
+- Never store all **unseal/recovery material** together in one unprotected place.
+- Separate infrastructure operators from key-recovery custodians under SoD where needed.
+- Maintain **tested recovery procedures**, not just encrypted data backups.
+- Minimize how often operators view key material.
+- Block logs, screenshots, and tickets containing recovery material.
+- Control permissions to edit **KMS key policies, vault auth methods, and audit configurations**.
+- Define handling when KMS access drops, keys are disabled, or HSMs are unavailable.
+- Require approved, audited changes for operations affecting the trust root.
 
-### Backup được dữ liệu chưa chắc khôi phục được vault
+### Backing Up Data Does Not Guarantee Vault Recovery
 
-Nếu chỉ sao lưu encrypted storage mà mất **khóa giải mã hoặc cấu hình trust/auth**, backup có thể không dùng được. Ngược lại, sao lưu cả ciphertext và recovery keys ở cùng chỗ có thể làm tăng tác động khi bị xâm nhập.
+Backing up encrypted storage without **decryption keys or trust/auth config** can leave backups unusable. Conversely, storing ciphertext alongside recovery keys in the same place amplifies impact on compromise.
 
-**Quy trình backup/DR phải kiểm thử phục hồi end-to-end**, nhưng không được biến môi trường thử nghiệm thành nơi chứa bản sao production secrets không được bảo vệ.
+**Backup/DR procedures must test end-to-end recovery**, without turning test environments into unprotected copies of production secrets.
 
-## 14. Secret engine: lưu static secret và phát dynamic credential
+## 14. Secret Engines: Storing Static Secrets vs. Issuing Dynamic Credentials
 
-Có hai hình thức thường gặp:
+Two common patterns:
 
-| Kiểu | Cách hoạt động | Rủi ro chính |
+| Pattern | How It Works | Key Risks |
 |---|---|---|
-| **Static secret storage** | Vault lưu một secret hiện có và trả lại khi principal được phép | Secret bị copy, rotation phải cập nhật target |
-| **Dynamic credential issuance** | Vault hoặc backend tạo credential mới theo request/role | Phụ thuộc target API, lease/revocation và capacity |
-| **Brokered access** | Vault/PAM đứng giữa điều phối thao tác mà user không thấy mật khẩu | Broker/session control cần bảo vệ |
-| **Cryptographic operation as a service** | Client yêu cầu sign/decrypt mà không được xuất key | Policy trên operation/key phải chặt |
-| **PKI/Certificate issuance** | CA/engine cấp certificate ngắn hạn theo profile | Mis-issuance, trust và revocation behavior |
-| **Token exchange/federation** | Dùng workload assertion để nhận credential đích | Issuer/subject/audience trust quá rộng |
+| **Static secret storage** | Vault stores an existing secret and returns it to authorized principals | Secret copied; rotation must update target |
+| **Dynamic credential issuance** | Vault/backend creates fresh credentials per request/role | Depends on target APIs, lease/revocation, and capacity |
+| **Brokered access** | Vault/PAM mediates operations without exposing passwords to users | Broker/session controls require protection |
+| **Cryptographic operation as a service** | Client requests sign/decrypt without exporting keys | Policies on operations/keys must be tight |
+| **PKI/Certificate issuance** | CA/engine issues short-lived certificates per profile | Mis-issuance, trust, and revocation behavior |
+| **Token exchange/federation** | Uses workload assertions to obtain target credentials | Overly broad issuer/subject/audience trust |
 
-### Ví dụ static credential
+### Static Credential Example
 
-Service dùng một credential database được quản trị trong vault. Vault kiểm quyền đọc và cung cấp phiên bản hiện hành. Khi xoay vòng, hệ thống phải **đổi mật khẩu tại database** và bảo đảm service dùng phiên bản mới.
+A service uses a managed database credential stored in the vault. The vault enforces read access and serves the current version. On rotation, the system must **change the password at the database** and ensure the service picks up the new version.
 
-### Ví dụ dynamic credential
+### Dynamic Credential Example
 
-Khi service cần đọc database, vault có thể dùng quyền backend được ủy quyền để tạo **DB user/credential tạm**, giới hạn role và TTL rồi phát cho service. Khi lease hết, vault cố gắng thu hồi credential tại database theo cơ chế engine hỗ trợ.
+When a service needs database reads, the vault uses authorized backend privileges to create a **temporary DB user/credential**, scoped by role and TTL, and issues it to the service. When the lease expires, the vault attempts to revoke the credential at the database via engine mechanisms.
 
-**Dynamic không tự đồng nghĩa an toàn tuyệt đối**: nếu role tạm có quyền quá rộng, secret bị lộ hoặc revocation backend thất bại, rủi ro vẫn tồn tại.
+**Dynamic does not automatically mean absolute safety**: if the temporary role is overly broad, the secret leaks, or backend revocation fails, risk remains.
 
-## 15. Static credential lifecycle
+## 15. Static Credential Lifecycle
 
-Một static secret thường đi qua:
+A static secret typically passes through:
 
 ~~~mermaid
 flowchart TD
@@ -418,24 +418,24 @@ flowchart TD
     DISABLE --> CLEAN[Remove copies, cache, vault entry as appropriate]
 ~~~
 
-### Những bước quan trọng
+### Key Steps
 
-1. Xác định **target account/role**, không chỉ đặt tên secret trong vault.
-2. Sinh credential theo policy, tránh giá trị dùng chung hoặc dễ đoán.
-3. Ghi vault metadata và owner mà không lưu password trong ticket.
-4. Chỉ principal được phép mới có **read**.
-5. Dùng rotation có phương án **rollback không mở rộng quyền**.
-6. Kiểm những consumer nào vẫn phụ thuộc credential cũ.
-7. Khi retire, **disable/delete credential tại target** trước hoặc cùng kế hoạch cleanup.
-8. Kiểm target Deny với credential cũ trong phạm vi test an toàn.
+1. Identify **target account/role**, not just a secret name in the vault.
+2. Generate credentials per policy, avoiding shared or predictable values.
+3. Record vault metadata and owner without putting passwords in tickets.
+4. Grant **read** only to authorized principals.
+5. Design rotations with **rollback plans that never broaden rights**.
+6. Identify which consumers still depend on old credentials.
+7. On retirement, **disable/delete credentials at the target** prior to or alongside cleanup.
+8. Verify target Denies old credentials via safe tests.
 
-**Xóa một key khỏi vault không thể xóa bản copy trước đó ở pod, CI artifact hoặc backup**. Khi cần cắt quyền, phải thu hồi tại nơi xác thực credential.
+**Deleting a key from the vault cannot erase prior copies in pods, CI artifacts, or backups.** To cut access, revoke where the credential is verified.
 
-## 16. Dynamic credentials và quyền hạn của service
+## 16. Dynamic Credentials and Service Privileges
 
-Một dynamic secret engine có thể phát **username/password database có hạn**, hoặc cloud credentials theo vai trò được duyệt.
+A dynamic secret engine can issue **expiring database usernames/passwords**, or cloud credentials under approved roles.
 
-### Luồng điển hình
+### Typical Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -443,133 +443,133 @@ sequenceDiagram
     participant ID as Workload Identity
     participant V as Credential Vault
     participant DB as Database
-    APP->>ID: Lấy workload assertion đúng audience
-    ID-->>APP: Assertion thời hạn ngắn
-    APP->>V: Authenticate với assertion
+    APP->>ID: Obtain workload assertion for right audience
+    ID-->>APP: Short-lived assertion
+    APP->>V: Authenticate with assertion
     V->>V: Check subject, path, role, lifecycle
-    APP->>V: Request DB credential cho payments role
+    APP->>V: Request DB credential for payments role
     V->>DB: Create restricted temporary database principal
     DB-->>V: Credential / account metadata
     V-->>APP: Credential + lease metadata (protected channel)
-    APP->>DB: Query được phép
-    V->>DB: Revoke/expire credential theo lease policy
+    APP->>DB: Authorized queries
+    V->>DB: Revoke/expire credential per lease policy
     DB-->>V: Revoke outcome
 ~~~
 
-### Ưu điểm
+### Benefits
 
-- Tránh nhiều services cùng chia sẻ một DB password.
-- **Per-workload/per-lease identity** cải thiện khả năng truy vết.
-- Thu hẹp thời gian credential còn hữu dụng.
-- Có thể cấp đúng role cần thiết.
-- Giảm nhu cầu mang permanent secret trong deployment.
+- Avoids multiple services sharing one DB password.
+- **Per-workload/per-lease identity** improves traceability.
+- Narrows the useful lifetime of credentials.
+- Issues the exact needed role.
+- Reduces carrying permanent secrets in deployments.
 
-### Giới hạn
+### Limitations
 
-- **Backend role mapping** phải chính xác: user tạm không nên có DBA role nếu chỉ cần đọc.
-- Số lượng user/connection tại database có giới hạn; cần kế hoạch capacity.
-- Lease expiry không đảm bảo **query đang chạy hoặc connection pool** tự bị ngắt theo mọi sản phẩm.
-- Nếu engine không revoke được do network/permission lỗi, target credential có thể tồn dư.
-- Cần xử lý service restart, renewal và credential refresh mà không tạo outage dây chuyền.
+- **Backend role mapping** must be exact: temporary users must not get DBA roles if read-only suffices.
+- Database user/connection counts have limits; capacity planning is needed.
+- Lease expiry does not guarantee **in-flight queries or connection pools** terminate immediately in every product.
+- If the engine fails to revoke due to network/permission errors, target credentials can linger.
+- Must handle service restarts, renewals, and credential refreshes without cascading outages.
 
-**Dynamic credentials tốt nhất khi đi kèm per-target authorization, reliable revocation và readback**.
+**Dynamic credentials work best alongside per-target authorization, reliable revocation, and readback.**
 
-## 17. Lease, TTL, renewal và revocation
+## 17. Leases, TTLs, Renewal, and Revocation
 
-**Lease** là cơ chế ghi nhận quyền sử dụng một secret/credential do vault cấp, thường kèm **lease ID, expiration, renewable flag và policy**.
+A **lease** tracks authorization to use a vault-issued secret/credential, typically including **lease ID, expiration, renewable flag, and policy**.
 
-### Những mốc khác nhau
+### Distinct Milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| **IssuedAt** | Credential được phát hoặc trả về |
-| **Vault token expiry** | Token cho phép client gọi vault hết hiệu lực |
-| **Secret lease expiry** | Lease của credential do engine quản lý hết |
-| **Target account expiry** | Target không còn chấp nhận credential |
-| **Consumer cache expiry** | Ứng dụng không được dùng bản cache nữa |
-| **Application session expiry** | Phiên ứng dụng/TLS/DB connection hết |
-| **Owner relationship expiry** | Chủ thể người/workload không còn căn cứ |
+| **IssuedAt** | Credential generated or returned |
+| **Vault token expiry** | Token permitting client to call the vault expires |
+| **Secret lease expiry** | Engine-managed credential lease expires |
+| **Target account expiry** | Target stops accepting the credential |
+| **Consumer cache expiry** | App must stop using cached copy |
+| **Application session expiry** | App/TLS/DB connection session ends |
+| **Owner relationship expiry** | Human/workload subject loses basis |
 
-**Các mốc không nhất thiết trùng nhau.** Ví dụ vault lease đã hết lúc 10:00 nhưng target chưa xóa DB user vì connector lỗi; connection pool còn hoạt động. Không được chỉ đọc trạng thái lease và kết luận quyền đã mất.
+**These milestones do not always align.** For instance, the vault lease expires at 10:00 yet the target fails to drop the DB user due to a connector error; connection pools keep running. Never read lease state alone and conclude access is gone.
 
-### Thao tác renewal
+### Renewal Operations
 
-Một service có thể xin gia hạn lease khi còn quyền và backend hỗ trợ. Hệ thống phải kiểm **workload lifecycle, identity version và policy hiện hành** trước khi gia hạn; không biến một lease thành quyền vô hạn nhờ refresh liên tục.
+A service can request lease renewal while eligible and supported by the backend. The system must verify **workload lifecycle, identity version, and current policy** before renewing; never let continuous refreshes turn a lease into infinite access.
 
 ### Revocation
 
-- Revoke **vault login token**: chặn client tiếp tục gọi vault.
-- Revoke **lease**: yêu cầu secret engine xử lý credential đích.
-- Revoke **target account/API key**: nơi xác thực sẽ từ chối credential.
-- Terminate **sessions/connections**: chặn các phiên đã dùng credential.
-- Revoke **entitlement**: giảm permission hoặc role mà credential khai thác được.
+- Revoke **vault login token**: blocks client from calling the vault further.
+- Revoke **lease**: instructs secret engine to clean up target credential.
+- Revoke **target account/API key**: verifier will reject the credential.
+- Terminate **sessions/connections**: cuts existing sessions using the credential.
+- Revoke **entitlement**: reduces permissions/roles exploitable by the credential.
 
-**Đây là những tác vụ khác nhau**, cần xác minh theo năng lực của từng hệ thống.
+**These are distinct actions**, requiring verification according to each system's capabilities.
 
-## 18. Luồng lấy credential an toàn cho workload
+## 18. Secure Credential Retrieval Flow for Workloads
 
-Một workload nên dùng danh tính được nền tảng xác minh để lấy credential tạm.
+A workload should use a platform-verified identity to fetch temporary credentials.
 
 ~~~text
-1. Workload instance được deploy từ nguồn đã phê duyệt.
-2. Platform/issuer cấp workload assertion đúng audience.
-3. Workload trình assertion tới vault qua TLS.
-4. Vault xác minh issuer, signature, subject, audience và validity.
-5. Vault map identity vào policy được duyệt.
-6. Workload chỉ yêu cầu secret/role đúng phạm vi.
-7. Vault kiểm path/action/tenant/environment/lifecycle.
-8. Vault trả credential theo kênh bảo vệ và ghi audit metadata.
-9. Workload dùng credential ở target với RBAC/ABAC riêng.
-10. Khi hết lease/retire/incident, thu hồi credential và kiểm target.
+1. Workload instance is deployed from an approved source.
+2. Platform/issuer issues a workload assertion with exact audience.
+3. Workload presents assertion to vault over TLS.
+4. Vault verifies issuer, signature, subject, audience, and validity.
+5. Vault maps identity to approved policy.
+6. Workload requests only the scoped secret/role.
+7. Vault checks path/action/tenant/environment/lifecycle.
+8. Vault returns credential over protected channel and logs audit metadata.
+9. Workload uses credential at target under separate RBAC/ABAC.
+10. On lease expiry/retirement/incident, revoke credential and verify target.
 ~~~
 
-### Điều không nên làm
+### What Not to Do
 
-- Embed **root token** hoặc wildcard cloud admin key trong image.
-- Dùng cùng vault credential cho mọi pod trong cluster.
-- Chuyển **raw vault token** qua URL query parameter.
-- In response chứa private key vào CI logs.
-- Cache secret trong local file không có ownership/TTL.
-- Trust identity từ header hoặc environment do client tự khai.
-- Cấp vault read vào **prod/** cho pipeline chỉ chạy staging.
+- Embed **root tokens** or wildcard cloud admin keys in images.
+- Share the same vault credential across all pods in a cluster.
+- Pass **raw vault tokens** in URL query parameters.
+- Print responses containing private keys into CI logs.
+- Cache secrets in local files without ownership/TTL.
+- Trust identities from client-supplied headers or environment variables.
+- Grant vault read on **`prod/`** to a pipeline running only staging.
 
-**Authentication của workload và authorization của secret là hai kiểm tra riêng**. Một ServiceAccount hợp lệ chưa chắc được đọc database credential của service khác.
+**Workload authentication and secret authorization are separate checks.** A valid ServiceAccount does not automatically get to read another service's database credentials.
 
-## 19. Secure delivery: secret được đưa vào ứng dụng thế nào?
+## 19. Secure Delivery: How Do Secrets Reach Applications?
 
-Vault phải đưa secret tới consumer, và đó là **ranh giới rủi ro cao**.
+The vault must deliver secrets to consumers, which is a **high-risk boundary**.
 
-| Phương thức | Ưu điểm | Rủi ro/giới hạn |
+| Method | Advantages | Risks / Limitations |
 |---|---|---|
-| **API fetch on demand** | Lấy secret lúc cần, quản lý TTL/version | Token/client SDK và network phải được bảo vệ |
-| **Ephemeral file/volume** | Ứng dụng đọc như file, dễ reload | Quyền file, lifecycle mount, cleanup |
-| **Sidecar/agent** | Chuyển auth/renewal/templating ra agent | Sidecar compromise, shared volume và token trust |
-| **Environment variable** | Đơn giản, hỗ trợ ứng dụng legacy | Có thể lộ qua debug/process inspection/dump |
-| **Kubernetes Secret sync** | Nhiều app dùng sẵn cơ chế Kubernetes | Secret trở thành bản sao có lifecycle/permission riêng |
-| **In-memory integration** | Hạn chế ghi đĩa | Memory dump, XSS/bug trong process vẫn có rủi ro |
-| **Brokered operation** | Không xuất credential khi có thể | Broker phải enforce action/SoD và audit |
+| **API fetch on demand** | Fetches when needed, manages TTL/version | Token/client SDK and network must be protected |
+| **Ephemeral file/volume** | App reads like a file, easy reload | File permissions, mount lifecycle, cleanup |
+| **Sidecar/agent** | Offloads auth/renewal/templating to agent | Sidecar compromise, shared volume, token trust |
+| **Environment variable** | Simple, supports legacy apps | Can leak via debug/process inspection/dumps |
+| **Kubernetes Secret sync** | Many apps already consume K8s Secrets | Secret becomes a copy with separate lifecycle/permissions |
+| **In-memory integration** | Minimizes disk writes | Memory dumps and in-process XSS/bugs still pose risk |
+| **Brokered operation** | Avoids exporting credentials when possible | Broker must enforce actions/SoD and audit |
 
-### Một đường đi thường hợp lý
+### A Generally Sound Path
 
-Workload dùng identity của platform để auth vault → agent/SDK nhận credential có TTL → cung cấp cho process qua **kênh ít lộ nhất mà ứng dụng hỗ trợ** → app làm mới trước khi expiry → target revoke hoặc đổi quyền khi hết căn cứ.
+Workload uses platform identity to authenticate to vault → agent/SDK receives TTL-scoped credential → delivers to process via **the least-exposed channel supported by the app** → app refreshes before expiry → target revokes or updates rights when basis ends.
 
-### Không có “secret hoàn toàn vô hình” sau khi đã trả cho ứng dụng
+### There Is No “Completely Invisible Secret” Once Given to an App
 
-Nếu process có thể đọc secret thì code chạy trong process, debugger đặc quyền hoặc attacker chiếm process có thể sử dụng/đánh cắp secret. Cần **hardening, runtime isolation, permission, egress control, detection và rotation**.
+If a process can read a secret, code running inside that process, a privileged debugger, or an attacker compromising the process can use or steal it. **Hardening, runtime isolation, permissions, egress controls, detection, and rotation** are required.
 
-## 20. Vault và Kubernetes: ServiceAccount, CSI và Kubernetes Secret
+## 20. Vaults and Kubernetes: ServiceAccounts, CSI, and Kubernetes Secrets
 
-Trong Kubernetes, workload có thể dùng **bound ServiceAccount token** hoặc workload identity federation để xác thực với vault.
+In Kubernetes, workloads can use **bound ServiceAccount tokens** or workload identity federation to authenticate to a vault.
 
-### Những cách tích hợp phổ biến
+### Common Integration Patterns
 
-- **Vault agent/sidecar** lấy secret rồi ghi vào shared volume được kiểm soát.
-- **Secrets Store CSI Driver/provider** mount secrets từ external store dưới dạng volume theo khả năng provider.
-- **External Secrets operator** đồng bộ secret vào Kubernetes Secret.
-- **Application SDK** tự gọi vault khi cần.
-- **Workload identity + STS** để giảm nhu cầu static bootstrap token.
+- **Vault agent/sidecar** fetches secrets and writes to a controlled shared volume.
+- **Secrets Store CSI Driver/provider** mounts external secrets as volumes per provider capabilities.
+- **External Secrets operator** syncs secrets into Kubernetes Secrets.
+- **Application SDK** calls the vault directly when needed.
+- **Workload identity + STS** minimizes static bootstrap tokens.
 
-### Sơ đồ
+### Diagram
 
 ~~~mermaid
 flowchart LR
@@ -582,37 +582,37 @@ flowchart LR
     K8S[Kubernetes API / RBAC] --> AGENT
 ~~~
 
-### Đặc biệt cần kiểm
+### Specific Checks Needed
 
-1. Kubernetes **ServiceAccount** nào gắn với pod, thuộc namespace/cluster nào?
-2. Vault có kiểm **issuer, audience và subject** của token không?
-3. Pod nào được phép mount secret volume?
-4. Người có quyền **read Kubernetes Secret** có thể đọc bản sao credential không?
-5. Có kiểm **at-rest encryption của etcd**, Kubernetes RBAC và audit khi dùng Secret không?
-6. Reload/rotation từ external vault sang pod có được thực hiện đúng?
-7. Khi pod bị xóa, **target credential có bị revoke** hay vẫn còn?
-8. Workload staging có thể đọc secret production do policy wildcard không?
-9. Admission policy có ngăn pod tùy ý gắn ServiceAccount privileged không?
-10. Secret trong volume có bị backup/snapshot ngoài ý muốn không?
+1. Which Kubernetes **ServiceAccount** attaches to the pod, and in which namespace/cluster?
+2. Does the vault verify token **issuer, audience, and subject**?
+3. Which pods are permitted to mount secret volumes?
+4. Can users with **Kubernetes Secret read** access inspect secret copies?
+5. Are **etcd encryption at rest**, Kubernetes RBAC, and auditing enforced for Secrets?
+6. Is reload/rotation from external vault to pod implemented properly?
+7. When a pod is deleted, **is the target credential revoked** or does it linger?
+8. Can staging workloads read production secrets via wildcard policies?
+9. Do admission policies prevent pods from arbitrarily attaching privileged ServiceAccounts?
+10. Are secrets in volumes unintentionally backed up or snapshotted?
 
-**Kubernetes Secret không tự tương đương credential vault hoàn chỉnh.** Nó là đối tượng dữ liệu nhạy cảm trong Kubernetes, có thể được mã hóa tại rest và kiểm bằng RBAC, nhưng yêu cầu rotation, ownership, external target revocation và audit bổ sung tùy hệ thống.
+**A Kubernetes Secret is not equivalent to a complete credential vault.** It is a sensitive data object in Kubernetes that can be encrypted at rest and RBAC-controlled, yet still requires external rotation, ownership, target revocation, and additional auditing depending on the system.
 
-## 21. Vault trong CI/CD: tránh secrets trong pipeline logs
+## 21. Vaults in CI/CD: Keeping Secrets Out of Pipeline Logs
 
-Pipeline thường cần token để **pull private dependencies, sign artifact hoặc deploy**. Đây là nơi có rủi ro lộ secret qua logs, build artifacts và runner.
+Pipelines often need tokens to **pull private dependencies, sign artifacts, or deploy**. This is a frequent leak point across logs, build artifacts, and runners.
 
-### Mô hình kiểm soát
+### Control Model
 
-1. CI platform phát assertion cho **job identity** với claims đáng tin.
-2. Vault kiểm **issuer, audience, repository, workflow, ref/environment** theo chính sách.
-3. Job được cấp secret hoặc credential **chỉ cho bước cần dùng**.
-4. TTL không vượt nhu cầu công việc.
-5. Secret không bị in ra logs, set -x, exception stack hoặc upload vào artifact.
-6. Runner được tách biệt giữa **trusted deploy jobs** và **untrusted pull requests**.
-7. Sau job, credential hết hạn/được revoke theo target capability.
-8. Audit liên kết request với pipeline/job/commit và actor có thẩm quyền.
+1. CI platform issues a **job identity** assertion with trusted claims.
+2. Vault verifies **issuer, audience, repository, workflow, ref/environment** per policy.
+3. Job receives secrets or credentials **only for the step needing them**.
+4. TTL never exceeds job duration needs.
+5. Secrets are never printed to logs, `set -x`, exception stacks, or uploaded to artifacts.
+6. Runners isolate **trusted deploy jobs** from **untrusted pull requests**.
+7. After the job, credentials expire/revoke per target capability.
+8. Audits correlate requests to pipeline/job/commit and authorized actors.
 
-### Ví dụ policy khái niệm cho deploy pipeline
+### Conceptual Policy Example for a Deploy Pipeline
 
 ~~~yaml
 policyId: deploy-payments-prod
@@ -630,119 +630,119 @@ conditions:
   changeApprovalRequired: true
 ~~~
 
-Policy chỉ **minh họa**, không phải cú pháp của GitHub Actions, GitLab CI hoặc một sản phẩm vault. Thực tế phải xác minh claim nào **được issuer ký và bảo đảm**; không tin input workflow tự khai.
+This policy is **illustrative**, not syntax for GitHub Actions, GitLab CI, or a specific vault product. In practice, verify which claims are **signed and guaranteed by the issuer**; never trust self-declared workflow inputs.
 
-### Rủi ro đặc biệt của fork/PR
+### Special Risk of Forks/PRs
 
-Một pull request không tin cậy có thể chạy code của attacker. Nếu job đó được phép lấy production credential, vault đã thành nơi cấp quyền cho code không đáng tin. **Phải chặn ở identity claim/trust policy và pipeline permission**, không chỉ ẩn secret khỏi log.
+An untrusted pull request can execute attacker code. If that job is permitted to fetch production credentials, the vault becomes an authorization dispenser for untrusted code. **Block via identity claims/trust policies and pipeline permissions**, not merely hiding secrets in logs.
 
-## 22. OAuth, OIDC và token trong credential vault
+## 22. OAuth, OIDC, and Tokens in a Credential Vault
 
-Một integration có thể dùng:
+An integration may use:
 
-- **OAuth client secret** để xác thực confidential client.
-- **Private-key JWT signing key** thay cho shared client secret khi phù hợp.
-- **Refresh token** để xin access token mới.
-- **Access token** ngắn hạn để gọi API.
-- **OIDC ID token** trong login federation, thường không cần vault lưu như credential dùng chung.
+- **OAuth client secret** to authenticate a confidential client.
+- **Private-key JWT signing key** instead of a shared client secret where appropriate.
+- **Refresh token** to obtain new access tokens.
+- Short-lived **access token** to call APIs.
+- **OIDC ID token** in login federation, generally not stored in vaults as shared credentials.
 
-### Phân biệt token cần lưu với token cần phát theo yêu cầu
+### Distinguishing Stored Tokens vs. On-Demand Issued Tokens
 
-| Loại | Chiến lược phù hợp theo use case |
+| Type | Appropriate Strategy by Use Case |
 |---|---|
-| **OAuth client secret** | Lưu trong vault, rotate/revoke tại authorization server |
-| **Private-key JWT key** | Giữ trong KMS/HSM/vault-backed signing khi có thể |
-| **Refresh token** | Bảo vệ mạnh; rotation, reuse detection, revocation và client binding |
-| **Access token** | TTL ngắn; cache có kiểm soát, không chia sẻ qua logs |
-| **ID token** | RP validate đúng issuer/audience; không dùng như API bearer |
-| **Vault access token** | TTL/scope riêng, không coi là app user token |
+| **OAuth client secret** | Store in vault; rotate/revoke at authorization server |
+| **Private-key JWT key** | Keep in KMS/HSM/vault-backed signing where possible |
+| **Refresh token** | Strong protection; rotation, reuse detection, revocation, and client binding |
+| **Access token** | Short TTL; controlled caching, never shared in logs |
+| **ID token** | RP validates exact issuer/audience; never use as API bearer |
+| **Vault access token** | Separate TTL/scope; never treat as app user token |
 
-### Một ví dụ quan trọng
+### An Important Example
 
-Vault xóa **refresh token của connector CRM**, nhưng authorization server chưa nhận revocation. Nếu attacker đã lấy bản sao trước đó, họ có thể tiếp tục xin access token mới **nếu AS vẫn chấp nhận token**.
+The vault deletes a **CRM connector's refresh token**, yet the authorization server never received a revocation. If an attacker already copied it earlier, they can keep minting new access tokens **if the AS still accepts the token**.
 
-Do đó **xóa bản lưu không phải revoke ở issuer**. Tương tự, thu hồi refresh token không tự làm mọi access token còn hạn mất giá trị ở resource server. Phải xét **token family, rotation, introspection, audience, expiry và resource-side authorization**.
+Thus **deleting a stored copy is not revoking at the issuer**. Similarly, revoking a refresh token does not automatically invalidate unexpired access tokens at resource servers. Evaluate **token families, rotation, introspection, audience, expiry, and resource-side authorization**.
 
-### ID token khác access token
+### ID Tokens Differ from Access Tokens
 
-**OIDC ID token** chủ yếu dùng cho client xác minh authentication event; không nên gửi tới API như bearer credential tùy tiện. OAuth access token dùng cho resource server và vẫn phải kiểm **scope, audience và quyền trên từng resource**.
+**OIDC ID tokens** are primarily for clients to verify an authentication event; never send them to APIs as arbitrary bearer credentials. OAuth access tokens target resource servers and must still verify **scopes, audiences, and per-resource rights**.
 
-## 23. PKI, SSH và private keys trong vault
+## 23. PKI, SSH, and Private Keys in a Vault
 
-Credential vault có thể quản lý hoặc tích hợp với **Certificate Authority/PKI, KMS, HSM hoặc SSH certificate service**.
+A credential vault may manage or integrate with a **Certificate Authority/PKI, KMS, HSM, or SSH certificate service**.
 
-### Các phương án
+### Approaches
 
-| Use case | Cách tiếp cận | Điều phải kiểm |
+| Use Case | Approach | What Must Be Checked |
 |---|---|---|
-| **TLS/mTLS private key** | Local non-exportable key, vault/KMS-backed key hoặc cert issuance | SAN/EKU, identity, key protection |
-| **X.509 certificate** | CA phát certificate theo CSR/attestation | Enrollment authorization và expiry |
-| **SSH automation** | SSH certificate ngắn hạn hoặc key pair được quản trị | Host/user principal, TTL, authorized role |
-| **Code signing** | Private signing key trong HSM/KMS/vault-backed crypto | SoD, artifact provenance, audit |
-| **Encryption key** | KMS/HSM/key engine | Key usage, version, rotation và access policy |
+| **TLS/mTLS private key** | Local non-exportable key, vault/KMS-backed key, or cert issuance | SAN/EKU, identity, key protection |
+| **X.509 certificate** | CA issues certificate per CSR/attestation | Enrollment authorization and expiry |
+| **SSH automation** | Short-lived SSH certificates or governed key pairs | Host/user principals, TTL, authorized roles |
+| **Code signing** | Private signing key in HSM/KMS/vault-backed crypto | SoD, artifact provenance, auditing |
+| **Encryption key** | KMS/HSM/key engine | Key usage, versions, rotation, and access policies |
 
-### Certificate không phải secret theo cùng nghĩa private key
+### Certificates Are Not Secrets in the Same Sense as Private Keys
 
-Một certificate leaf thường chứa **public key và metadata**; private key đi kèm mới là bí mật cần bảo vệ đặc biệt. Không nên lưu private key sản xuất dưới dạng file tải lên tùy tiện nếu có thể sinh/giữ key trong phần cứng hoặc nơi sử dụng.
+A leaf certificate usually holds a **public key and metadata**; its paired private key is the secret needing special protection. Production private keys should not be stored as arbitrarily downloadable files if keys can be generated/held in hardware or where used.
 
-### PKI issuance khác secret fetch
+### PKI Issuance Differs from Secret Fetching
 
-Một workload có thể **gửi CSR** để nhận certificate mà **không cần đưa private key lên vault**. Cơ chế tốt hơn khi phù hợp là giữ private key tại workload/hardware và chỉ trao public key/CSR cho CA. Vault có thể quản lý policy, issuer và certificate lifecycle nhưng không nhất thiết phải nắm key của mọi service.
+A workload can **submit a CSR** to receive a certificate **without uploading its private key to the vault**. A better approach when feasible is keeping the private key on the workload/hardware and exchanging only the public key/CSR with the CA. The vault can govern policies, issuers, and certificate lifecycles without holding every service's keys.
 
-### Thu hồi
+### Revocation
 
-Khi certificate bị revoke, cần kiểm **CRL/OCSP hoặc trust/authorization controls**, cùng TLS connections đã thiết lập. Với SSH certificate, kiểm trusted CA/principals/expiry và phiên đang mở. **Xóa private key khỏi vault không tự ngắt mọi kết nối**.
+When a certificate is revoked, check **CRL/OCSP or trust/authorization controls**, along with already-established TLS connections. For SSH certificates, verify trusted CAs/principals/expiry and open sessions. **Deleting a private key from the vault does not automatically drop open connections.**
 
-## 24. Credential vault và PAM/JIT
+## 24. Credential Vaults and PAM/JIT
 
-**Privileged Access Management (PAM)** thường dùng credential vault để bảo vệ tài khoản đặc quyền và giới hạn phiên truy cập.
+**Privileged Access Management (PAM)** often relies on credential vaults to protect privileged accounts and constrain access sessions.
 
-### Những chế độ điển hình
+### Typical Modes
 
-| Chế độ | Cách hoạt động | Mức phơi nhiễm credential |
+| Mode | How It Works | Credential Exposure Level |
 |---|---|---|
-| **Credential checkout** | Người dùng được duyệt lấy password/key trong thời gian hạn chế | Người dùng có thể nhìn thấy và copy |
-| **Brokered session** | PAM dùng credential ở backend, user vào qua broker | Có thể giảm việc user thấy secret |
-| **Password rotation after use** | Đổi credential sau checkout/session | Giảm khả năng dùng lại |
-| **JIT/PIM activation** | Kích hoạt role có thời hạn theo policy | Có thể tránh standing credential |
-| **Break-glass access** | Đường khẩn cấp được kiểm soát trước | Đòi alert, giới hạn và post-review |
+| **Credential checkout** | Approved user retrieves password/key for a limited period | User can view and copy it |
+| **Brokered session** | PAM applies credential in backend; user connects via broker | Can reduce user visibility of secrets |
+| **Password rotation after use** | Changes credential after checkout/session | Reduces reuse capability |
+| **JIT/PIM activation** | Activates role for a limited window per policy | Can avoid standing credentials |
+| **Break-glass access** | Pre-controlled emergency path | Requires alerts, limits, and post-review |
 
-### Phân tách nhiệm vụ
+### Separation of Duties
 
-- Người **request** quyền không nên tự là người **approve** nếu SoD cấm.
-- Người có quyền **edit vault policy** không mặc nhiên có quyền **read all secrets**.
-- Người quản trị CA/root key không nên tự vượt kiểm soát phê duyệt.
-- Security approver đánh giá risk/guardrail; resource owner xác minh nhu cầu.
-- Auditor có thể xem **metadata/audit** mà không được lấy credential.
+- The person **requesting** access should not be the **approver** if SoD prohibits it.
+- Someone permitted to **edit vault policies** should not automatically be able to **read all secrets**.
+- CA/root key administrators must not bypass approval controls unilaterally.
+- Security approvers assess risk/guardrails; resource owners verify business need.
+- Auditors can inspect **metadata/audits** without extracting credentials.
 
-### Một phiên PAM đã đóng có nghĩa secret an toàn chưa?
+### Does a Closed PAM Session Mean the Secret Is Safe?
 
-Nếu password đã được user nhìn thấy hoặc copy trước đó, **chỉ đóng PAM session** không chứng minh password cũ không còn dùng được. Có thể cần **rotate/revoke target password**, đóng local SSH/RDP/DB sessions và xác minh quyền.
+If the user viewed or copied the password earlier, **closing the PAM session alone** does not prove the old password is unusable. You may need to **rotate/revoke target passwords**, close local SSH/RDP/DB sessions, and verify rights.
 
-## 25. Break-glass: truy cập khẩn cấp khi vault/IdP không hoạt động
+## 25. Break-Glass: Emergency Access When Vault/IdP Is Down
 
-**Break-glass** là cơ chế dự phòng cho tình huống cần phục hồi hạ tầng nhưng đường đăng nhập thông thường bị lỗi.
+**Break-glass** is a fallback mechanism for recovering infrastructure when normal login paths fail.
 
-### Những mục tiêu cần cân bằng
+### Objectives to Balance
 
-- **Có khả năng khôi phục** khi IdP, vault cluster hoặc network gặp sự cố.
-- **Không tạo đường hậu cửa thường trực**.
-- Có **owner, approver hoặc kiểm soát nhiều người** khi phù hợp.
-- Có **thời hạn sử dụng, cảnh báo, audit và post-incident review**.
-- Credential được bảo vệ, có quy trình rotation sau khi dùng.
-- Được kiểm thử định kỳ trong điều kiện giả lập sự cố.
+- **Ability to recover** when IdP, vault cluster, or network fails.
+- **No permanent unmonitored backdoor**.
+- **Owner, approver, or multi-party control** where appropriate.
+- **Usage duration limits, alerts, auditing, and post-incident reviews**.
+- Credentials protected with post-use rotation procedures.
+- Periodically tested under simulated outage conditions.
 
-### Ví dụ
+### Example
 
-Vault production bị gián đoạn và cần khởi động lại thành phần lưu khóa. Nhóm Security đã thiết kế trước cơ chế **recovery credentials được quản trị riêng**. Người được ủy quyền thực hiện theo runbook, có ghi nhận actor và lý do. Khi dịch vụ phục hồi, nhóm **reconcile, rotate các credential đã lộ nếu cần, thu hồi quyền tạm và kiểm tra audit**.
+The production vault suffers an outage and its key-storage component needs a restart. Security pre-designed **separately governed recovery credentials**. Authorized operators execute the runbook, recording actor and justification. Once service recovers, the team **reconciles, rotates any exposed credentials if needed, revokes temporary rights, and audits**.
 
-**Không dùng một root token dán trong wiki công khai làm “break-glass”**. Cũng không để cơ chế khẩn cấp phụ thuộc hoàn toàn vào chính IdP/vault đang hỏng nếu mục tiêu là khôi phục khi các dịch vụ đó ngừng.
+**Never paste a root token into a public wiki as “break-glass.”** Nor should emergency recovery depend entirely on the very IdP/vault that is down if its goal is recovering those services.
 
-## 26. Rotation: không gián đoạn nhưng không giữ secret cũ vô hạn
+## 26. Rotation: Zero Disruption Without Infinite Old Secrets
 
-**Rotation** là thay credential/secret theo lịch, khi owner thay đổi, nghi bị lộ hoặc theo chính sách.
+**Rotation** replaces credentials/secrets on schedule, on owner change, on suspected exposure, or per policy.
 
-### Một quy trình an toàn cho static database password
+### Safe Workflow for Static Database Passwords
 
 ~~~mermaid
 flowchart TD
@@ -758,215 +758,215 @@ flowchart TD
     OBS --> CLEAN[Expire old cache and controlled cleanup]
 ~~~
 
-### Những điểm cần quyết định
+### Decision Points
 
-1. Target có hỗ trợ **hai credential song song** không?
-2. Nếu chỉ có một password, làm sao tránh outage giữa lúc target đổi và app reload?
-3. Có **connection pool hoặc job lâu dài** còn dùng credential cũ không?
-4. Secret mới có **đúng permission** như desired state, không vô tình rộng hơn?
-5. Có kế hoạch rollback nhưng **không phục hồi credential đã bị compromise**?
-6. Owner/Security có cần phê duyệt khi đổi production signing key?
-7. Khi nào phải cắt credential cũ và kiểm nó không còn usable?
-8. Có audit từ rotation event đến verification không?
+1. Does the target support **two concurrent credentials**?
+2. If only one password exists, how to prevent outages between target change and app reload?
+3. Do **connection pools or long-running jobs** still hold the old credential?
+4. Does the new secret have the **exact desired permissions**, not accidentally broader?
+5. Is there a rollback plan that **never restores compromised credentials**?
+6. Do owners/Security need to approve production signing key changes?
+7. When must the old credential be cut and verified unusable?
+8. Is there auditing from rotation event through verification?
 
-### Rotation không đồng nghĩa revoke
+### Rotation Does Not Equal Revocation
 
-Rotation có thể tạo **phiên bản mới** mà credential cũ vẫn đang active. Nếu cutover không có bước **disable/revoke tại target**, tồn tại đồng thời nhiều chìa khóa có thể làm tăng attack surface.
+Rotation can create a **new version** while the old credential remains active. Without a **target disable/revoke step** at cutover, multiple active keys enlarge the attack surface.
 
-### Xoay vòng signing key
+### Signing Key Rotation
 
-Với JWT signing keys hoặc certificate trust, cần **key identifier, distribution window, token TTL và verification behavior**. Không xóa public verification key ngay khi còn token hợp lệ cần xử lý; nhưng cũng không giữ private signing key cũ quá lâu hoặc tiếp tục ký bằng key đã compromise.
+For JWT signing keys or certificate trust, manage **key identifiers, distribution windows, token TTLs, and verification behavior**. Never delete public verification keys immediately while valid tokens remain in flight; yet never keep old private signing keys too long or continue signing with compromised keys.
 
-## 27. Secret versioning, rollback và concurrency
+## 27. Secret Versioning, Rollback, and Concurrency
 
-Một vault lưu static secret có thể giữ nhiều **versions** phục vụ rotation, recovery hoặc kiểm toán.
+A vault storing static secrets may retain multiple **versions** for rotation, recovery, or audit.
 
-### Metadata cần phân biệt
+### Metadata to Distinguish
 
-- **Current version:** bản ứng dụng nên lấy.
-- **Previous version:** bản trước, có thể còn cần trong cutover.
-- **Disabled/deleted version:** vault không cho fetch theo policy.
-- **Destroyed version:** dữ liệu phiên bản bị phá hủy nếu sản phẩm hỗ trợ.
-- **Target state:** credential tương ứng có còn active ở database/SaaS không?
-- **Consumer observed version:** phiên bản ứng dụng đã nhận và đang dùng.
-- **Rotation generation:** mốc chống job cũ ghi đè phiên bản mới.
+- **Current version:** version apps should fetch.
+- **Previous version:** prior version, potentially needed during cutover.
+- **Disabled/deleted version:** vault disallows fetching per policy.
+- **Destroyed version:** version data permanently purged if supported by product.
+- **Target state:** is the corresponding credential still active at the database/SaaS?
+- **Consumer observed version:** version actually loaded and used by the app.
+- **Rotation generation:** fencing marker preventing stale jobs from overwriting new versions.
 
-### Lỗi rollback nguy hiểm
+### Dangerous Rollback Bug
 
-- 09:00 phát hiện key cũ bị lộ, rotation sang version 8.
-- 09:05 target thu hồi version 7.
-- 09:10 một deployment rollback lấy **version 7** từ cache/backups.
-- 09:11 app bị lỗi hoặc, tệ hơn, hệ thống được cấu hình lại để kích hoạt key cũ.
+- 09:00 old key detected leaked, rotated to version 8.
+- 09:05 target revokes version 7.
+- 09:10 a deployment rollback pulls **version 7** from cache/backups.
+- 09:11 the app breaks—or worse, the system is reconfigured to reactivate the old key.
 
-**Rollback application không được tự rollback security state**. Cần ràng buộc version, target revocation và policy trước khi tái triển khai.
+**Application rollbacks must never roll back security state.** Enforce versions, target revocations, and policies before redeploying.
 
-### CAS/optimistic concurrency
+### CAS/Optimistic Concurrency
 
-Khi hai rotation jobs cùng cập nhật secret, nên có cơ chế **compare-and-set/version check** theo khả năng sản phẩm, tránh lost update hoặc đưa phiên bản cũ thành current.
+When two rotation jobs update a secret simultaneously, use **compare-and-set/version checks** per product capabilities to avoid lost updates or promoting stale versions back to current.
 
-## 28. Revocation: xóa secret khỏi vault chưa phải thu hồi credential
+## 28. Revocation: Deleting a Secret from the Vault Is Not Revoking the Credential
 
-Khi thu hồi cần xác định **tại đâu credential được xác thực và quyền được thực thi**.
+When revoking, identify **where the credential is verified and where permissions are enforced**.
 
-| Đối tượng thu hồi | Tác động | Những bước còn phải làm |
+| Revoked Entity | Effect | Remaining Steps Needed |
 |---|---|---|
-| **Vault token** | Không cho principal gọi vault với token đó | Kiểm secret đã lấy, lease đã phát |
-| **Vault ACL/policy** | Ngăn các thao tác vault mới | Credential cũ ở target có thể còn |
-| **Static API key entry** | Vault không trả key nữa | Revoke key tại SaaS/API issuer |
-| **Database user/password** | Target từ chối login mới | Xử lý connection/session còn sống |
-| **Dynamic lease** | Engine yêu cầu revoke target credential | Readback target thực tế, kiểm lỗi |
-| **OAuth refresh token** | AS không cấp access token mới | Xử lý access token còn hạn |
-| **OAuth access token** | RS phải từ chối theo cơ chế | Introspection/denylist/short TTL theo kiến trúc |
-| **TLS/SSH private key** | Không còn phát/đọc key ở vault | Revoke certificate, trust/authorized_keys, session |
-| **Cloud role** | Quyền hiện hành bị gỡ | Credential/session đã assume có thể còn hiệu lực |
-| **Human vault entitlement** | Người không được lấy secret mới | Rotate những secret người đó có thể đã biết |
+| **Vault token** | Blocks principal from calling vault with that token | Check retrieved secrets and issued leases |
+| **Vault ACL/policy** | Blocks new vault operations | Old credentials at targets may persist |
+| **Static API key entry** | Vault stops returning the key | Revoke key at SaaS/API issuer |
+| **Database user/password** | Target rejects new logins | Handle live connections/sessions |
+| **Dynamic lease** | Engine requests target credential revocation | Read back actual target state, check errors |
+| **OAuth refresh token** | AS stops issuing new access tokens | Handle unexpired access tokens |
+| **OAuth access token** | RS must reject per mechanism | Introspection/denylist/short TTL per architecture |
+| **TLS/SSH private key** | Stops issuing/reading key in vault | Revoke certificates, trust/`authorized_keys`, sessions |
+| **Cloud role** | Current permissions removed | Assumed credentials/sessions may stay valid |
+| **Human vault entitlement** | Person can no longer fetch new secrets | Rotate secrets that person might have known |
 
-### Nguyên tắc đánh giá thành công
+### Principle for Judging Success
 
-**Revocation success** phải dựa trên **observed access ở đích**, không chỉ task queue, API acknowledgment hoặc bản ghi vault.
+**Revocation success** must rest on **observed access at the target**, not merely task queues, API acknowledgments, or vault entries.
 
-Ví dụ, nhân viên đã Leaver từng đọc production API key. Dù vault policy bị gỡ ngay, bản sao key vẫn có thể dùng tới khi **SaaS issuer revoke key và resource server từ chối request**. Do vậy, **Leaver có thể kéo theo rotation và target revocation** theo rủi ro.
+For example, a Leaver employee previously read a production API key. Even if vault policy is removed instantly, copied keys stay usable until **the SaaS issuer revokes the key and resource servers reject requests**. Thus, **Leaver can entail rotation and target revocation** based on risk.
 
-## 29. Vault và vòng đời Joiner–Mover–Leaver của người dùng
+## 29. Vaults and Human Joiner–Mover–Leaver Lifecycles
 
 ### Joiner
 
-Khi một nhân viên gia nhập:
+When an employee joins:
 
-1. HRIS/contract source xác định **personId, relationshipId, department và effectiveAt**.
-2. IdP/SSO và MFA được enrollment theo chính sách.
-3. IAM cấp quyền **vault metadata/read/rotate** theo nhiệm vụ, không cấp root access mặc định.
-4. Chỉ cho quyền production secret nếu có **business/security approval** cần thiết.
-5. SoD kiểm xung đột **được xin/duyệt/đọc/chỉnh policy**.
-6. Audit ghi việc cấp entitlement, không gửi secret qua email onboarding.
+1. HRIS/contract source specifies **`personId`, `relationshipId`, department, and `effectiveAt`**.
+2. IdP/SSO and MFA enroll per policy.
+3. IAM grants **vault metadata/read/rotate** duties as needed, never default root access.
+4. Production secret access requires explicit **business/security approvals**.
+5. SoD checks conflicts across **requesting/approving/reading/editing policies**.
+6. Audits record entitlement grants; never email secrets during onboarding.
 
 ### Mover
 
-Khi đổi vai trò/đội:
+When changing roles/teams:
 
-- Thu hồi quyền đối với namespace và secret cũ.
-- Cập nhật ownership của secret nếu nhiệm vụ chuyển giao.
-- Rà soát những secret người cũ có thể đã từng đọc.
-- Nếu cần, **rotate target credentials** để chấm dứt khả năng dùng bản sao.
-- Cấp quyền mới qua access request/approval hợp lệ.
-- Không để role cũ và mới tích lũy thành quyền đọc cả hai miền production không cần thiết.
+- Revoke permissions on old namespaces and secrets.
+- Update secret ownership if duties transfer.
+- Review secrets the person previously could read.
+- If warranted, **rotate target credentials** to end copy usability.
+- Grant new permissions via valid access requests/approvals.
+- Prevent old and new roles from accumulating into dual-domain production read access unnecessarily.
 
 ### Leaver
 
-Khi quan hệ chấm dứt:
+When a relationship terminates:
 
-1. **Disable IdP/SSO**, ngừng quyền đăng nhập mới.
-2. Revoke **vault sessions/tokens, policy grants và credential checkout** thuộc quan hệ cũ.
-3. Xác định các production secrets mà người đó **có thể đã đọc hoặc xuất**.
-4. Rotate/revoke tại **target** theo risk và khả năng, không chỉ xóa vault ACL.
-5. Đóng PAM/JIT sessions, xử lý API key/SSH key đã cấp riêng.
-6. Chuyển ownership và escalation cho hệ thống hợp lệ còn hoạt động.
-7. Reconcile quyền còn tồn dư ở vault, ứng dụng, cloud và local systems.
+1. **Disable IdP/SSO**, stopping new logins.
+2. Revoke **vault sessions/tokens, policy grants, and credential checkouts** tied to the ended relationship.
+3. Identify production secrets the person **could have read or exported**.
+4. Rotate/revoke at **targets** based on risk and capability, not just deleting vault ACLs.
+5. Close PAM/JIT sessions; handle separately issued API/SSH keys.
+6. Transfer ownership and escalation for remaining valid systems.
+7. Reconcile residual rights across vault, apps, cloud, and local systems.
 
-### Rejoiner và nhiều quan hệ
+### Rejoiners and Multiple Relationships
 
-Một người quay lại không tự lấy lại quyền đọc vault của quan hệ cũ, kể cả dùng cùng email. Cần dựa trên **stable personId và relationshipId mới**. Nếu một người có nhiều hợp đồng, permission phải gắn đúng căn cứ và không được lẫn giữa các tenant/quan hệ.
+A returning person does not automatically regain prior vault read permissions, even with the same email. Anchor on **stable `personId` and new `relationshipId`**. If someone holds multiple contracts, bind permissions to the right basis and prevent cross-tenant/relationship bleed.
 
-**Leaver của người quản trị không đồng nghĩa xóa toàn bộ secrets của service production**. Cần cắt quyền người đã rời, trong khi workload hợp lệ được duy trì dưới owner mới và credential được bảo vệ.
+**Admin Leaver does not mean deleting all secrets of production services.** Cut the departing person's access while valid workloads continue under new owners and protected credentials.
 
-## 30. Workload lifecycle: Create–Change–Retire và owner handoff
+## 30. Workload Lifecycle: Create–Change–Retire and Owner Handoff
 
-**Workload identity** như microservice, bot, pipeline hoặc device có vòng đời kỹ thuật riêng:
+**Workload identities** such as microservices, bots, pipelines, or devices have their own technical lifecycles:
 
-| Sự kiện | Tác vụ ở vault | Tác vụ ở target |
+| Event | Vault Tasks | Target Tasks |
 |---|---|---|
-| **Create/Register** | Gắn workload ID, owner, allowed paths | Tạo role hẹp, secret cần thiết |
-| **Activate** | Cho phép auth từ issuer đáng tin và issue credential | Permit đúng action/resource |
-| **Scale/Redeploy** | Token/lease ngắn hạn cho instance mới | Không mở quyền global vì scale |
-| **Change scope** | Review policy, remove old path, versioning | Cập nhật target permissions |
-| **Owner Mover** | Chuyển owner/approval route, review secret exposure | Xác minh workload còn cần quyền |
-| **Owner Leaver** | Thu hồi human access và rotate khi cần | Không xóa bừa service đang chạy |
-| **Suspend/Compromise** | Chặn token/lease issuance | Deny action rủi ro và revoke creds |
-| **Retire** | Disable auth binding, stop renewal, cleanup versions | Drop account/revoke API keys, close sessions |
-| **Recreate with new identity** | Enrollment và approval mới | Không tái sử dụng quyền mặc định của workload cũ |
+| **Create/Register** | Bind workload ID, owner, allowed paths | Create narrow role, required secrets |
+| **Activate** | Allow auth from trusted issuer and issue credentials | Permit exact actions/resources |
+| **Scale/Redeploy** | Short-lived tokens/leases for new instances | Never open global access just for scaling |
+| **Change scope** | Review policy, remove old paths, version | Update target permissions |
+| **Owner Mover** | Transfer owner/approval route, review secret exposure | Confirm workload still needs rights |
+| **Owner Leaver** | Revoke human access and rotate when needed | Do not blindly delete live services |
+| **Suspend/Compromise** | Block token/lease issuance | Deny risky actions and revoke creds |
+| **Retire** | Disable auth binding, stop renewals, clean versions | Drop accounts/revoke API keys, close sessions |
+| **Recreate with new identity** | Fresh enrollment and approvals | Never inherit old workload rights by default |
 
-### Sai lầm thường gặp
+### Common Mistake
 
-Workload đã **RETIRED** nhưng một automation job từ manifest cũ tiếp tục tạo **token vault mới** và tái cấp DB account. Cần kiểm **current source version, generation/fencing và idempotency** trước khi grant/renew.
+A workload is marked **RETIRED**, yet an automation job from an old manifest keeps generating **new vault tokens** and re-provisioning DB accounts. Check **current `sourceVersion`, generation/fencing, and idempotency** before granting/renewing.
 
-### Quyền quản trị human khác quyền runtime workload
+### Human Admin Rights Differ from Workload Runtime Rights
 
-Một kỹ sư có thể là owner của payments-api nhưng không cần đọc raw production DB password. Workload có quyền tạo database credential, còn con người chỉ có quyền **review policy/rotate/diagnose** theo SoD.
+An engineer may own `payments-api` without needing to read raw production DB passwords. The workload has permission to generate DB credentials, while the human only has rights to **review policies/rotate/diagnose** per SoD.
 
-## 31. IdP, SSO, SCIM và access review trong quản trị vault
+## 31. IdP, SSO, SCIM, and Access Reviews in Vault Governance
 
 ### IdP/SSO
 
-IdP xác thực người dùng quản trị vault, có thể truyền group và assurance. Nhưng **IdP session còn active không chứng minh user còn được đọc secret** sau Mover/Leaver. Vault cần cập nhật policy và chấm dứt sessions theo cơ chế được hỗ trợ.
+The IdP authenticates vault admins and may pass groups and assurance. Yet **an active IdP session does not prove the user can still read secrets** after Mover/Leaver. The vault must update policies and terminate sessions via supported mechanisms.
 
-### SCIM provisioning
+### SCIM Provisioning
 
-SCIM đồng bộ **User/Group** với ứng dụng hỗ trợ. Một vault product có thể tích hợp nhóm/entitlement theo cơ chế riêng, nhưng **SCIM không phải giao thức quản lý bí mật hay revoke API keys ở mọi target**. Việc disable SCIM User ở SaaS không tự cắt vault token đã phát cho automation.
+SCIM syncs **Users/Groups** with supporting apps. A vault product may integrate groups/entitlements via custom connectors, yet **SCIM is not a secret-management or universal API-key revocation protocol**. Disabling a SCIM User in a SaaS app does not automatically invalidate vault tokens issued to automation.
 
-### Access request
+### Access Requests
 
-Quyền đọc production secret có thể cần manager approval, resource owner approval và Security approval. Một yêu cầu hợp lệ nên ghi rõ **secret category, mục đích, phạm vi, thời hạn và cách thu hồi**.
+Reading production secrets may require manager, resource owner, and Security approvals. Valid requests should state **secret category, purpose, scope, duration, and revocation method**.
 
-### Access review
+### Access Reviews
 
-Định kỳ xác nhận:
+Periodically confirm:
 
-- Ai còn quyền **read/list/write/rotate** secret?
-- Những workload nào vẫn được cấp token/lease?
-- Secret nào đã lâu không sử dụng hoặc thiếu owner?
-- Có quyền root/wildcard hoặc cross-tenant không?
-- Secret có bản sao ở local/CI/Kubernetes không?
-- Các ngoại lệ access có còn hiệu lực?
-- Credential đã bị retire ở vault nhưng vẫn active ở target không?
+- Who still holds **read/list/write/rotate** rights on secrets?
+- Which workloads still receive tokens/leases?
+- Which secrets are dormant or ownerless?
+- Are there root/wildcard or cross-tenant permissions?
+- Do secrets have local/CI/Kubernetes copies?
+- Are access exceptions still valid?
+- Are credentials retired in the vault yet still active at targets?
 
-**Review decision RETAIN không được tái cấp vault access đã bị Leaver thu hồi**. Phải kiểm version và relationship hiện hành.
+**A review decision of RETAIN must not reinstate vault access revoked by Leaver.** Verify current versions and active relationships.
 
-## 32. SoD, approval và chính sách ngoại lệ
+## 32. SoD, Approvals, and Exception Policies
 
-Credential vault chứa những tài sản có thể mở quyền cao, nên cần phân tách nhiệm vụ phù hợp.
+Credential vaults hold assets capable of unlocking high privileges, requiring proper separation of duties.
 
-### Một số cặp quyền nhạy cảm
+### Sensitive Permission Pairs
 
-| Tổ hợp | Rủi ro | Kiểm soát |
+| Combination | Risk | Control |
 |---|---|---|
-| **editVaultPolicy + approveOwnPolicy** | Tự mở rộng quyền | Independent review/SoD |
-| **manageKMSKey + disableAudit** | Che hành vi tác động khóa | Guardrails và audit bất biến |
-| **checkoutRootCredential + approveOwnCheckout** | Tự truy cập root ngoài kiểm soát | PAM approval độc lập |
-| **modifyTargetAccount + certifyOwnAccess** | Tự tạo và hợp thức hóa grant | Resource owner certification |
-| **editCIWorkflow + readProdDeploySecret** | Code không tin cậy lấy secret | Trust-bound CI identity và SoD |
-| **issueSigningKey + publishArtifact** | Bỏ qua kiểm soát release | Signing approval và provenance |
+| **`editVaultPolicy` + `approveOwnPolicy`** | Self-escalating permissions | Independent review/SoD |
+| **`manageKMSKey` + `disableAudit`** | Covering up key tampering | Guardrails and immutable auditing |
+| **`checkoutRootCredential` + `approveOwnCheckout`** | Uncontrolled root access | Independent PAM approval |
+| **`modifyTargetAccount` + `certifyOwnAccess`** | Creating and legitimizing grants | Resource owner certification |
+| **`editCIWorkflow` + `readProdDeploySecret`** | Untrusted code reading secrets | Trust-bound CI identity and SoD |
+| **`issueSigningKey` + `publishArtifact`** | Bypassing release controls | Signing approval and provenance |
 
-**Một tổ hợp chỉ là SoD conflict khi policy quy định theo scope và trách nhiệm tương ứng**. Không phải mọi cặp hành động gần nhau đều phải cấm tuyệt đối.
+**A combination is an SoD conflict only when policy defines it by scope and accountability.** Not every pair of adjacent actions must be universally banned.
 
-### Exception có kiểm soát
+### Controlled Exceptions
 
-Một exception cần:
+An exception needs:
 
-- **Risk owner/approver** hợp lệ.
-- **Subject, secret scope, target action và thời hạn**.
-- Lý do nghiệp vụ và vì sao không thể dùng giải pháp hẹp hơn.
-- **Compensating controls**: session broker, dual control, enhanced audit, JIT.
-- Cơ chế **automatic expiry/review**.
-- Xác minh không vượt hard security guardrails.
+- Authorized **risk owner/approver**.
+- **Subject, secret scope, target action, and duration**.
+- Business justification and why a narrower option fails.
+- **Compensating controls**: session brokers, dual control, enhanced auditing, JIT.
+- **Automatic expiry/review** mechanisms.
+- Verification it does not breach hard security guardrails.
 
-**PENDING_EXCEPTION không được coi là APPROVED**. Và exception hết hạn không thể bị job cũ tự kéo dài chỉ vì secret vẫn tồn tại.
+**`PENDING_EXCEPTION` must never be treated as `APPROVED`.** Expired exceptions must not be extended by stale jobs simply because the secret still exists.
 
-## 33. Audit: ai đọc secret và việc đó có tác động gì?
+## 33. Auditing: Who Read a Secret and What Effect Did It Have?
 
-Một bản ghi audit vault hữu ích nên mô tả:
+A useful vault audit record should describe:
 
-- **Actor identity**: personId hoặc workloadId và nhóm owner.
-- **Authentication method** và assurance đủ để điều tra, không lưu raw credential.
-- **Action**: read/list/generate/renew/revoke/modifyPolicy.
+- **Actor identity**: `personId` or `workloadId` and owning team.
+- **Authentication method** and assurance sufficient for investigation, without raw credentials.
+- **Action**: `read`/`list`/`generate`/`renew`/`revoke`/`modifyPolicy`.
 - **Secret ID/path**, namespace, tenant, version/role.
-- **Lease metadata** hoặc operation reference khi phù hợp.
-- **Policy version và decision** Permit/Deny.
-- **Timestamp, correlation ID, origin metadata** theo privacy policy.
-- **Target outcome** từ connector nếu có.
-- **JML source event/version** khi revoke do Mover/Leaver.
-- **Exception/approval reference** nếu được áp dụng.
+- **Lease metadata** or operation reference where appropriate.
+- **Policy version and decision** (`Permit`/`Deny`).
+- **Timestamp, correlation ID, origin metadata** per privacy policy.
+- **Target outcome** from connector if available.
+- **JML source event/version** when revoked due to Mover/Leaver.
+- **Exception/approval reference** if applied.
 
-### Event JSON minh họa
+### Illustrative JSON Event
 
 ~~~json
 {
@@ -988,113 +988,113 @@ Một bản ghi audit vault hữu ích nên mô tả:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải event chuẩn của một sản phẩm cụ thể. **leaseReference** không phải lease token có thể dùng làm bí mật. Audit không được chứa **raw password, API key, token, private key, one-time bootstrap material hoặc response body chứa secret**.
+This is an **illustrative schema**, not a standard event of any specific product. **`leaseReference`** is not a usable secret lease token. Audits must never contain **raw passwords, API keys, tokens, private keys, one-time bootstrap material, or secret-bearing response bodies**.
 
-### Audit phải được bảo vệ
+### Audits Must Be Protected
 
-- Giới hạn quyền đọc và chỉnh log.
-- Có tamper-evidence hoặc cơ chế chống sửa khi cần.
-- Tránh cho một vault admin có thể **tắt audit mà không có dấu vết**.
-- Retention theo yêu cầu, hạn chế PII.
-- Đối soát audit với **target activity** để biết credential đã được dùng làm gì.
+- Restrict read and modify access to logs.
+- Enforce tamper-evidence or immutability controls where needed.
+- Prevent a vault admin from **disabling auditing without leaving a trace**.
+- Enforce retention per policy, minimizing PII.
+- Correlate vault audits with **target activity** to see what retrieved credentials actually did.
 
-**Audit “vault đã trả secret” không đồng nghĩa target đã chấp nhận secret**, và cũng không chứng minh chỉ một process dùng bản copy đó sau khi lấy ra.
+**Auditing “vault returned secret” does not mean the target accepted it**, nor prove only one process used that copy afterward.
 
-## 34. Threat model: các đường tấn công thường gặp
+## 34. Threat Model: Common Attack Vectors
 
-| Mối đe dọa | Biểu hiện | Kiểm soát |
+| Threat | Manifestation | Controls |
 |---|---|---|
-| **Root token leakage** | Root token trong CI/log | Không embed, scoped auth, short TTL, incident rotation |
-| **Wildcard ACL** | Một service đọc cả prod secrets | Path/action/tenant least privilege |
-| **Auth method spoofing** | Client tự khai workload ID | Verify issuer/subject/audience/attestation |
-| **Privilege escalation** | Read policy rồi sửa role để lấy secret | SoD, policy admin separation |
-| **Secret exfiltration** | App in key vào log/artifact | Redaction, egress control, secret scanning |
-| **Compromised workload** | Pod hợp lệ lấy secret để attacker dùng | Short-lived creds, runtime isolation, detection |
-| **Static key reuse** | Nhiều apps dùng cùng key | Per-workload/per-target identity |
-| **KMS key misuse** | Attacker sửa wrapping/key policy | KMS/HSM guardrails và audit |
-| **Vault storage theft** | Copy encrypted storage + key access | Encryption/key separation, access control |
-| **Snapshot/backup exposure** | Backup chứa plaintext/unseal key | Encrypted backups, scoped restore |
-| **Secret version rollback** | App dùng lại compromised key | Generation/version checks |
-| **Token replay** | Vault token/JWT được dùng lại | TTL, token binding khi hỗ trợ, detection |
-| **SSRF/metadata abuse** | App lấy workload credential qua metadata | SSRF defense, platform metadata protection |
-| **Cross-tenant read** | Identity tenant A lấy prod secret tenant B | Tenant-aware authorization |
-| **Policy drift** | Role mới có quyền rộng hơn catalog | Reconciliation và policy tests |
-| **Stale lease** | Vault báo expired, DB user vẫn active | Target readback và remediation |
-| **Audit suppression** | Admin tắt audit để che checkout | Independent logging, SoD |
-| **Untrusted CI code** | Fork PR dùng production credentials | Trust claims, environment approval |
-| **Owner Leaver** | Người nghỉ còn bản sao key | Target rotation/revoke theo exposure risk |
-| **Orphan secret** | Không owner, không ai chịu rotation | Inventory, ownership review, controlled retirement |
+| **Root token leakage** | Root token in CI/logs | Never embed; scoped auth, short TTL, incident rotation |
+| **Wildcard ACL** | One service reads all prod secrets | Path/action/tenant least privilege |
+| **Auth method spoofing** | Client self-asserts workload ID | Verify issuer/subject/audience/attestation |
+| **Privilege escalation** | Reads policy then edits role to grab secrets | SoD, policy-admin separation |
+| **Secret exfiltration** | App prints key to logs/artifacts | Redaction, egress controls, secret scanning |
+| **Compromised workload** | Legitimate pod fetches secret for attacker | Short-lived creds, runtime isolation, detection |
+| **Static key reuse** | Multiple apps share one key | Per-workload/per-target identities |
+| **KMS key misuse** | Attacker alters wrapping/key policy | KMS/HSM guardrails and auditing |
+| **Vault storage theft** | Copies encrypted storage + key access | Encryption/key separation, access controls |
+| **Snapshot/backup exposure** | Backup holds plaintext/unseal keys | Encrypted backups, scoped restores |
+| **Secret version rollback** | App reloads compromised key | Generation/version checks |
+| **Token replay** | Vault token/JWT replayed | TTL, token binding where supported, detection |
+| **SSRF/metadata abuse** | App steals workload credential via metadata | SSRF defense, platform metadata protection |
+| **Cross-tenant read** | Tenant A identity reads tenant B prod secret | Tenant-aware authorization |
+| **Policy drift** | New role broader than catalog | Reconciliation and policy tests |
+| **Stale lease** | Vault says expired, DB user stays active | Target readback and remediation |
+| **Audit suppression** | Admin disables audit to hide checkout | Independent logging, SoD |
+| **Untrusted CI code** | Fork PR reads production credentials | Trust claims, environment approvals |
+| **Owner Leaver** | Departed staff keeps key copy | Target rotation/revocation per exposure risk |
+| **Orphan secret** | No owner, nobody handles rotation | Inventory, ownership reviews, controlled retirement |
 
-### Một secret bị lộ tạo hai câu hỏi riêng
+### One Exposed Secret Raises Two Separate Questions
 
-1. **Credential có thể bị dùng để xác thực ở đâu?** Database, cloud, API, CA hay vault?
-2. **Credential cho phép action gì trong phạm vi nào?** Read, write, admin, rotate, grant, export?
+1. **Where can the credential authenticate?** Databases, clouds, APIs, CAs, or the vault?
+2. **Which actions and scope does it unlock?** Read, write, admin, rotate, grant, export?
 
-Phải xử lý **cả credential validity và target permissions**, không chỉ xóa bản sao đã thấy.
+Address **both credential validity and target permissions**, not just deleting the discovered copy.
 
-## 35. Backup, high availability và disaster recovery
+## 35. Backup, High Availability, and Disaster Recovery
 
-Credential vault là hạ tầng nhạy cảm và thường có thể ảnh hưởng hàng loạt services.
+A credential vault is critical infrastructure capable of impacting vast numbers of services.
 
-### Kiến trúc vận hành cần xem xét
+### Operational Architecture Considerations
 
-- **High availability** cho auth, policy, secret engine và storage.
-- Cấu hình multi-zone/region hoặc DR theo RTO/RPO có phê duyệt.
-- Đồng bộ/replication của dữ liệu bí mật với phạm vi và quyền truy cập rõ.
-- Backup encryption và **quản lý khóa khôi phục độc lập**.
-- Khả năng restore **policy/auth methods/metadata** phù hợp với secret data.
-- Vault token/lease consistency sau failover.
-- Quota/rate limit, retry/backoff tránh thác lỗi.
-- Network segmentation và hạn chế privileged administration.
-- Kiểm thử khôi phục trong môi trường bảo vệ, không lộ production secrets.
+- **High availability** for auth, policy, secret engines, and storage.
+- Multi-zone/region or DR configurations aligned with approved RTO/RPO.
+- Replication of secret data with explicit scopes and access rights.
+- Backup encryption and **independent recovery key governance**.
+- Ability to restore **policies/auth methods/metadata** consistently with secret data.
+- Vault token/lease consistency after failover.
+- Quotas/rate limits and retry/backoff to prevent cascading failures.
+- Network segmentation and restricted privileged administration.
+- Tested recovery in protected environments without exposing production secrets.
 
-### Những câu hỏi DR quan trọng
+### Key DR Questions
 
-1. Khi vault unreachable, workload **tiếp tục bằng credential đã cache được bao lâu**?
-2. Nếu cache hết TTL, hệ thống fail-closed hay có break-glass đã được kiểm soát?
-3. Khi restore snapshot cũ, có **khôi phục secret đã bị revoke** hoặc policy đã bị loại bỏ không?
-4. Lease được phát trước failover có còn được quản lý/revoke đúng không?
-5. Nếu KMS/HSM key không còn, backup có khả năng giải mã không?
-6. Môi trường DR có được tin cậy để xử lý production credentials không?
-7. Có test **Deny sau revocation** sau khi khôi phục không?
+1. When the vault is unreachable, **how long can workloads continue using cached credentials**?
+2. If cache TTL expires, does the system fail closed or use controlled break-glass?
+3. When restoring an older snapshot, could **revoked secrets** or removed policies come back?
+4. Are leases issued prior to failover still tracked and revoked cleanly?
+5. If KMS/HSM keys are unavailable, can backups still be decrypted?
+6. Is the DR environment trusted to handle production credentials?
+7. Are **Deny-after-revocation** tests executed post-recovery?
 
-**Restore dữ liệu vault không được coi như rollback authorization state**. Hệ thống cần reconcile với source JML, credential issuer/target và rotation generation hiện hành trước khi cho truy cập.
+**Restoring vault data must never be treated as rolling back authorization state.** Reconcile with current JML sources, credential issuers/targets, and rotation generations before permitting access.
 
-## 36. Failure modes: khi vault hoặc target không khả dụng
+## 36. Failure Modes: When the Vault or Target Is Unavailable
 
-| Sự cố | Tác động | Cách xử lý |
+| Failure | Impact | Handling |
 |---|---|---|
-| **Vault down** | App không lấy secret mới | HA/DR, bounded cache, fail-safe behavior |
-| **IdP down** | Human không đăng nhập vault | Recovery procedure được phê duyệt |
-| **OIDC issuer outage** | Workload không lấy assertion | Retry/backoff, tránh shared root fallback |
-| **Target API down lúc rotate** | Không đổi được credential | Giữ operation pending, readback sau |
-| **Target revoke fails** | Credential trái policy còn usable | Finding, chặn target resource, escalate |
-| **Lease refresh fails** | App có thể mất kết nối | Renewal jitter/backoff, restart-aware handling |
-| **KMS disabled** | Vault không giải mã được dữ liệu | KMS policy, DR tests, security incident protocol |
-| **Bad policy rollout** | Nhiều workloads bị Deny hoặc quá rộng | Versioned policy, canary và audit |
-| **Certificate expires** | mTLS đến vault thất bại | Rotation/monitoring, không tắt TLS validation |
-| **Secret cache stale** | App dùng credential cũ | Version check, refresh và forced invalidation |
-| **Clock skew** | Token/lease bị coi hết hạn sai | Time synchronization và bounded skew |
-| **Rate limit 429** | Retry storm | Backoff, circuit-breaker phù hợp |
-| **Unknown outcome after timeout** | Không rõ credential đã tạo/revoke chưa | Idempotency và target readback |
+| **Vault down** | Apps cannot fetch new secrets | HA/DR, bounded caching, fail-safe behavior |
+| **IdP down** | Humans cannot log into vault | Pre-approved recovery procedure |
+| **OIDC issuer outage** | Workloads cannot fetch assertions | Retry/backoff; avoid shared root fallbacks |
+| **Target API down during rotation** | Cannot change credential | Keep operation pending, read back later |
+| **Target revocation fails** | Out-of-policy credential stays usable | Open finding, block target resource, escalate |
+| **Lease refresh fails** | App may lose connectivity | Renewal jitter/backoff, restart-aware handling |
+| **KMS disabled** | Vault cannot decrypt data | KMS policy, DR tests, security incident protocol |
+| **Bad policy rollout** | Many workloads Denied or overprivileged | Versioned policies, canary, and auditing |
+| **Certificate expires** | mTLS to vault fails | Rotation/monitoring; never disable TLS validation |
+| **Stale secret cache** | App uses old credential | Version checks, refresh, forced invalidation |
+| **Clock skew** | Tokens/leases wrongly rejected as expired | Time synchronization and bounded skew |
+| **Rate limit 429** | Retry storm | Backoff, appropriate circuit breakers |
+| **Unknown outcome after timeout** | Unclear if credential created/revoked | Idempotency and target readback |
 
-### Cách xử lý khi chưa biết thao tác thành công chưa
+### Handling Unknown Operation Outcomes
 
-Nếu vault gửi yêu cầu tạo DB user và mất kết nối trước khi có response, **không retry mù quáng** với tên user mới mỗi lần. Cần operation/correlation ID, kiểm target state, xác định có principal đã được tạo và xử lý kết quả không rõ theo runbook.
+If the vault sends a DB user-creation request and loses connection before receiving a response, **never blindly retry** creating new usernames each attempt. Use operation/correlation IDs, check target state, determine whether a principal was created, and resolve ambiguous outcomes per runbook.
 
-### Chống fallback nguy hiểm
+### Guarding Against Dangerous Fallbacks
 
-Khi vault lỗi, không tự chuyển app sang **database superuser key có trong image**. Một fallback như vậy có thể biến sự cố availability thành vi phạm bảo mật nghiêm trọng.
+When the vault fails, never automatically fail back to a **database superuser key baked into the image**. Such a fallback turns an availability outage into a severe security breach.
 
-## 37. Reconciliation: vault desired state so với target access
+## 37. Reconciliation: Vault Desired State vs. Target Access
 
-Một hệ thống có thể đồng thời có:
+A system may concurrently have:
 
-- **Desired secret state:** secret nào được phép tồn tại theo catalog/JML/policy.
-- **Vault state:** version/token/lease/policy nào đang active.
-- **Consumer state:** pod/job/app đang giữ bản copy/version nào.
-- **Target state:** tài khoản, API key, role và session nào vẫn có hiệu lực.
-- **Runtime observed access:** action nào còn được Permit.
+- **Desired secret state:** which secrets may exist per catalog/JML/policy.
+- **Vault state:** which versions/tokens/leases/policies are active.
+- **Consumer state:** which copies/versions pods/jobs/apps currently hold.
+- **Target state:** which accounts, API keys, roles, and sessions remain valid.
+- **Runtime observed access:** which actions still receive Permit.
 
 ~~~mermaid
 flowchart TD
@@ -1109,250 +1109,250 @@ flowchart TD
     REM --> REC
 ~~~
 
-### Những loại sai lệch
+### Types of Drift Findings
 
-| Finding | Ví dụ | Hành động |
+| Finding | Example | Action |
 |---|---|---|
-| **ORPHAN_SECRET** | Không có owner còn active | Điều tra, chuyển owner hoặc retire |
-| **OVERPRIVILEGED_VAULT_POLICY** | CI staging đọc prod credentials | Thu hẹp policy |
-| **VAULT_TOKEN_AFTER_LEAVER** | Token thuộc người nghỉ còn được chấp nhận | Revoke token và kiểm secret exposure |
-| **EXPIRED_LEASE_ACTIVE_TARGET** | DB user vẫn login sau lease expiry | Revoke ở DB, kiểm root cause |
-| **REVOKED_KEY_STILL_ACCEPTED** | SaaS API key vẫn gọi được | Revoke tại issuer/target |
-| **STALE_CONSUMER_VERSION** | Pod dùng version 4 sau rotation version 5 | Refresh/redeploy và deny old credential |
-| **UNKNOWN_API_KEY** | Key active tại SaaS không nằm trong inventory | Owner mapping/incident |
-| **CROSS_TENANT_SECRET** | Workload tenant A lấy secret tenant B | Chặn policy, review scope |
-| **ROOT_TOKEN_UNTRACKED** | Token đặc quyền thiếu owner/audit | Incident/rotation/root governance |
-| **CI_ARTIFACT_SECRET_COPY** | Raw token nằm trong artifact | Revoke và xóa bản sao, điều tra |
-| **RESTORED_REVOKED_VERSION** | Snapshot cũ chứa secret đã rotate do compromise | Không tái kích hoạt target credential |
-| **PAM_CHECKOUT_NOT_ROTATED** | Password dùng sau checkout còn nguyên | Rotation và session review |
+| **`ORPHAN_SECRET`** | No active owner | Investigate, transfer owner, or retire |
+| **`OVERPRIVILEGED_VAULT_POLICY`** | Staging CI reads prod credentials | Narrow policy |
+| **`VAULT_TOKEN_AFTER_LEAVER`** | Departed user's token still accepted | Revoke token and assess secret exposure |
+| **`EXPIRED_LEASE_ACTIVE_TARGET`** | DB user still logs in past lease expiry | Revoke in DB, find root cause |
+| **`REVOKED_KEY_STILL_ACCEPTED`** | SaaS API key still makes calls | Revoke at issuer/target |
+| **`STALE_CONSUMER_VERSION`** | Pod runs version 4 after rotation to version 5 | Refresh/redeploy and deny old credential |
+| **`UNKNOWN_API_KEY`** | Active key at SaaS missing from inventory | Owner mapping/incident |
+| **`CROSS_TENANT_SECRET`** | Tenant A workload fetches tenant B secret | Block policy, review scope |
+| **`ROOT_TOKEN_UNTRACKED`** | Privileged token lacks owner/audit | Incident/rotation/root governance |
+| **`CI_ARTIFACT_SECRET_COPY`** | Raw token inside build artifact | Revoke, purge copies, investigate |
+| **`RESTORED_REVOKED_VERSION`** | Old snapshot holds compromise-rotated secret | Never reactivate target credential |
+| **`PAM_CHECKOUT_NOT_ROTATED`** | Checked-out password left unchanged afterward | Rotate and review session |
 
-**Không thể khẳng định reconciliation hoàn chỉnh nếu target API không cung cấp inventory/readback.** Phải ghi rõ coverage, độ tươi dữ liệu và compensating controls.
+**Complete reconciliation cannot be claimed if target APIs lack inventory/readback.** Document coverage, data freshness, and compensating controls.
 
-## 38. Chỉ số, cảnh báo và quản trị vận hành
+## 38. Metrics, Alerts, and Operational Governance
 
-| Chỉ số | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | What to Avoid |
 |---|---|---|
-| **Secrets with valid owner** | Tỷ lệ secret có owner còn active | Gán owner hình thức |
-| **Long-lived static credentials** | Số static keys không được thay định kỳ | Tăng TTL để giảm cảnh báo |
-| **Dynamic credential adoption** | Mức sử dụng per-lease credentials | Không kiểm quyền role tạm |
-| **Rotation success and verified cutover** | Secret mới được dùng, secret cũ bị Deny | Chỉ tính vault write success |
-| **Outstanding revocation failures** | Những credential đích chưa cắt | Đóng finding theo tuổi ticket |
-| **Expired lease target mismatches** | Khoảng trống lease và DB/cloud state | Tin metadata vault một mình |
-| **Cross-environment access denies** | Chặn staging → prod | Không kiểm bypass khác |
-| **Overprivileged policies** | Wildcard/root-like ACL | Chỉ đếm role name |
-| **Unauthorized fetch attempts** | Dấu hiệu truy cập trái phép | Có thể do config sai, cần triage |
-| **Owner JML handoff backlog** | Secret thiếu owner sau Mover/Leaver | Xóa service còn hợp lệ |
-| **Secret exposure findings** | Lộ trong Git/log/backup | Không chỉ xóa file; phải revoke |
-| **Time to revoke after Leaver** | Từ effectiveAt đến target Deny | Chỉ đo IdP disable |
-| **Vault auth failure rate** | Workload/IdP trust lỗi | Không tắt auth để giảm lỗi |
-| **Audit coverage** | Trace từ read/lease tới target action | Không log raw secret |
-| **DR restore verification** | Có thể restore an toàn và giữ revocation | Restore bản sao secret cũ không kiểm |
-| **Secrets without expiry/review** | Credential không có lifecycle | Không phải tất cả đều có cùng TTL |
+| **Secrets with valid owner** | Share of secrets with an active owner | Assigning nominal figurehead owners |
+| **Long-lived static credentials** | Static keys not rotated periodically | Extending TTLs just to silence alerts |
+| **Dynamic credential adoption** | Usage level of per-lease credentials | Failing to scope temporary roles |
+| **Rotation success and verified cutover** | New secret used, old secret Denied | Counting vault writes alone as success |
+| **Outstanding revocation failures** | Uncut target credentials | Closing findings purely on ticket age |
+| **Expired lease target mismatches** | Gaps between leases and DB/cloud states | Trusting vault metadata alone |
+| **Cross-environment access denies** | Blocking staging → prod | Missing alternative bypass paths |
+| **Overprivileged policies** | Wildcard/root-like ACLs | Counting role names only |
+| **Unauthorized fetch attempts** | Signals of illicit access | Could be misconfig; triage carefully |
+| **Owner JML handoff backlog** | Secrets left unowned after Mover/Leaver | Deleting valid running services |
+| **Secret exposure findings** | Leaks in Git/logs/backups | Deleting files without revoking |
+| **Time to revoke after Leaver** | From `effectiveAt` to target Deny | Measuring IdP disable alone |
+| **Vault auth failure rate** | Broken workload/IdP trust | Disabling auth to clear errors |
+| **Audit coverage** | Tracing read/lease to target actions | Logging raw secrets |
+| **DR restore verification** | Restoring safely while preserving revocations | Blindly restoring stale secret copies |
+| **Secrets without expiry/review** | Credentials lacking lifecycle governance | Forcing identical TTLs on everything |
 
-### Chỉ số phải phản ánh rủi ro thật
+### Metrics Must Reflect Real Risk
 
-Một dashboard có **100% secrets encrypted** chưa đủ nếu production root token được mọi service đọc. Cần kết hợp **coverage, least privilege, target revocation, audit, owner và negative tests**.
+A dashboard showing **100% secrets encrypted** is meaningless if every service can read the production root token. Combine **coverage, least privilege, target revocation, auditing, ownership, and negative tests**.
 
-## 39. Kiểm thử credential vault và secret lifecycle
+## 39. Testing Credential Vaults and Secret Lifecycles
 
-| Test case | Tình huống | Kết quả mong đợi |
+| Test Case | Scenario | Expected Result |
 |---|---|---|
-| **Human SSO active** | Nhân viên đủ quyền và MFA | Chỉ được action/path được phép |
-| **Human Leaver** | Quan hệ đã kết thúc | Không đăng nhập/đọc secret mới |
-| **Workload OIDC valid** | Đúng issuer, subject, audience | Đi tiếp vault policy, không auto root |
-| **Wrong audience** | Token dành API khác gửi vault | Deny |
-| **Wrong namespace** | reports-job xin payments/prod | Deny |
-| **Staging → production** | CI staging xin prod secret | Deny |
-| **List vs Read** | Principal chỉ được list | Không đọc raw credential |
-| **Policy admin != secret read** | Operator chỉnh health config | Không đọc bí mật nếu policy cấm |
-| **Vault token expired** | Token đã quá TTL | Không cấp thêm secret |
-| **Secret lease expired** | DB user hết hạn | Target thực sự từ chối login |
-| **Rotation** | New credential đã deploy | Old credential không còn usable |
-| **Version rollback** | Consumer rollback dùng key cũ | Không phục hồi credential bị compromise |
-| **Revoke token only** | Raw API key đã bị copy | Target vẫn phải revoke key |
-| **OAuth refresh reuse** | Refresh token đã rotate bị dùng lại | AS xử lý theft/revoke theo policy |
-| **Kubernetes secret access** | Pod khác cố đọc secret volume | Deny theo RBAC/mount isolation |
-| **Untrusted CI PR** | Fork job xin prod secret | Deny bằng trust claims |
-| **Secret in logs** | App hoặc agent cố in token | Detection/redaction và incident handling |
-| **Dynamic credential privilege** | DB role tạm có SELECT, thử DROP | Deny |
-| **Multiple leases** | 2 services nhận DB creds riêng | Không dùng chung admin password |
-| **Target revoke unavailable** | DB API lỗi trong lúc revoke | Finding OPEN và containment |
-| **Vault store outage** | Secret lookup lỗi | Không fail-open cấp quyền root |
-| **KMS unavailable** | Vault không unseal/unwrap | Recover theo DR, không bỏ encryption |
-| **Backup restore** | Snapshot cũ chứa revoked version | Không tự tái cấp target privilege |
-| **Owner Mover** | Quyền dev cũ còn trong vault | Revoke quyền cũ, không giữ wildcard |
-| **Owner Leaver** | Service vẫn hợp lệ | Chuyển owner, rotate exposure, không xóa service bừa |
-| **Workload Retire** | Renewal job cũ xin DB credential | Source version/fencing chặn issuance |
-| **Concurrent rotation** | Hai jobs cập nhật cùng secret | CAS/version tránh lost update |
-| **Secret path injection** | Client cố đổi path sang tenant khác | Server-side resource validation và policy |
-| **PAM checkout** | User được duyệt xem password admin | Audit, TTL, rotate và revoke sau dùng |
-| **Break-glass** | IdP/vault lỗi | Quy trình dự phòng được kiểm thử, post-review |
-| **Runtime negative test** | Credential đã revoke được dùng lại | Target Deny |
-| **Audit** | User/workload đọc secret | Log metadata đúng nhưng không chứa raw value |
+| **Human SSO active** | Employee with valid rights and MFA | Permitted only allowed actions/paths |
+| **Human Leaver** | Relationship ended | Cannot log in or read new secrets |
+| **Workload OIDC valid** | Valid issuer, subject, audience | Evaluated by vault policy; no auto-root |
+| **Wrong audience** | Token for another API sent to vault | Deny |
+| **Wrong namespace** | `reports-job` requests `payments/prod` | Deny |
+| **Staging → production** | Staging CI requests prod secret | Deny |
+| **List vs. Read** | Principal has list only | Cannot read raw credentials |
+| **Policy admin != secret read** | Operator edits health config | Cannot read secrets if policy forbids |
+| **Vault token expired** | Token past TTL | No further secrets issued |
+| **Secret lease expired** | DB user expired | Target genuinely rejects login |
+| **Rotation** | New credential deployed | Old credential no longer usable |
+| **Version rollback** | Consumer rolls back to old key | Compromised credential never restored |
+| **Revoke token only** | Raw API key already copied | Target still requires key revocation |
+| **OAuth refresh reuse** | Rotated refresh token replayed | AS handles theft/revocation per policy |
+| **Kubernetes secret access** | Another pod tries reading secret volume | Denied via RBAC/mount isolation |
+| **Untrusted CI PR** | Fork job requests prod secret | Denied by trust claims |
+| **Secret in logs** | App/agent attempts to print token | Detected/redacted and incident handled |
+| **Dynamic credential privilege** | Temp DB role has SELECT, tries DROP | Deny |
+| **Multiple leases** | Two services get separate DB creds | No shared admin password |
+| **Target revoke unavailable** | DB API fails during revocation | Finding OPEN and containment |
+| **Vault store outage** | Secret lookup fails | Never fail-open to root rights |
+| **KMS unavailable** | Vault cannot unseal/unwrap | Recover via DR; never skip encryption |
+| **Backup restore** | Old snapshot holds revoked version | Does not re-grant target privileges |
+| **Owner Mover** | Old dev rights remain in vault | Revoke old rights; remove wildcards |
+| **Owner Leaver** | Service stays valid | Transfer owner, rotate exposure, keep service |
+| **Workload Retire** | Stale renewal job requests DB cred | `sourceVersion`/fencing blocks issuance |
+| **Concurrent rotation** | Two jobs update same secret | CAS/version prevents lost updates |
+| **Secret path injection** | Client alters path to another tenant | Server-side resource validation and policy |
+| **PAM checkout** | Approved user views admin password | Audited, TTL-bound, rotated/revoked post-use |
+| **Break-glass** | IdP/vault down | Tested fallback flow, post-review |
+| **Runtime negative test** | Revoked credential reused | Target Deny |
+| **Audit** | User/workload reads secret | Metadata logged accurately without raw value |
 
-### Các nhóm test cần có
+### Required Test Categories
 
-1. **Authn tests:** IdP, workload issuer, mTLS và bootstrap.
-2. **Policy tests:** path/action/tenant/environment, wildcard và SoD.
-3. **Secret engine tests:** static/dynamic, lease, renewal, versioning.
-4. **Target integration tests:** database, SaaS, cloud, PKI/PAM.
+1. **Authn tests:** IdP, workload issuers, mTLS, and bootstrap.
+2. **Policy tests:** path/action/tenant/environment, wildcards, and SoD.
+3. **Secret engine tests:** static/dynamic, leases, renewals, versioning.
+4. **Target integration tests:** databases, SaaS, cloud, PKI/PAM.
 5. **JML tests:** Joiner, Mover, Leaver, Rejoiner, workload Retire.
-6. **Concurrency/failure injection:** retry, timeout, parallel rotation, stale event.
+6. **Concurrency/failure injection:** retries, timeouts, parallel rotation, stale events.
 7. **Adversarial tests:** SSRF, issuer spoofing, token replay, secret exfiltration.
-8. **DR tests:** encrypted backup, key custody, secure restore.
-9. **Negative authorization tests:** credential đúng chữ ký nhưng action sai phải Deny.
-10. **Audit/reconciliation tests:** evidence đủ và không rò raw secret.
+8. **DR tests:** encrypted backups, key custody, secure restores.
+9. **Negative authorization tests:** valid credentials executing wrong actions must Deny.
+10. **Audit/reconciliation tests:** complete evidence without leaking raw secrets.
 
-## 40. Runbook: vault lỗi, credential bị lộ và thu hồi không thành công
+## 40. Runbooks: Vault Failures, Credential Leaks, and Failed Revocations
 
-### A. Workload không lấy được secret
+### A. Workload Cannot Retrieve a Secret
 
-1. Xác minh workload còn **ACTIVE**, đúng owner và environment.
-2. Kiểm issuer, audience, subject và expiry của workload assertion an toàn.
-3. Kiểm vault auth method và identity-to-policy mapping.
-4. Kiểm path/action/namespace/tenant có đúng không.
-5. Kiểm vault availability, network, KMS/unseal và rate limits.
-6. Kiểm lease quota/secret engine có lỗi target backend không.
-7. Không chữa bằng cách dán root token vào environment hoặc nới wildcard ACL.
-8. Ghi operation ID, trace và owner để xử lý.
+1. Verify workload is **ACTIVE**, with the right owner and environment.
+2. Safely check issuer, audience, subject, and expiry of the workload assertion.
+3. Check vault auth method and identity-to-policy mapping.
+4. Check path/action/namespace/tenant accuracy.
+5. Check vault availability, network, KMS/unseal, and rate limits.
+6. Check lease quotas or backend secret-engine errors.
+7. Never fix by pasting a root token into env vars or widening wildcard ACLs.
+8. Record operation ID, trace, and owner for resolution.
 
-### B. Vault trả credential nhưng target trả 401/403
+### B. Vault Returns Credential, Yet Target Returns 401/403
 
-1. Tách **credential invalid** khỏi **permission thiếu** ở target.
-2. Kiểm credential version, lease expiry và target account state.
-3. Kiểm database role, SaaS scope, cloud policy hoặc PKI trust.
-4. Kiểm app có dùng cached credential cũ sau rotation không.
-5. Kiểm environment/tenant/resource scope chính xác.
-6. Nếu credential vừa bị revoke theo JML, không tự cấp lại bằng bản cũ.
-7. Điều chỉnh đúng desired permission, rồi verify target.
+1. Separate **invalid credential** from **missing target permission**.
+2. Check credential version, lease expiry, and target account state.
+3. Check database role, SaaS scope, cloud policy, or PKI trust.
+4. Check whether the app cached an old credential after rotation.
+5. Check exact environment/tenant/resource scope.
+6. If revoked by JML, never re-issue using old copies.
+7. Align desired permissions and verify at target.
 
-### C. Một API key/DB password bị lộ
+### C. An API Key/DB Password Leaks
 
-1. Xác định **secret ID, target issuer/account, scope và người/workload có thể đã đọc**.
-2. **Chặn action rủi ro** tại target/PEP ngay khi khả thi.
-3. Revoke/disable credential ở target; nếu cần, cấp credential thay thế có scope đúng.
-4. Kiểm các bản copy trong logs, Git history, CI artifacts, backups và runtime.
-5. Rotate các secrets liên quan khi có khả năng bị ảnh hưởng.
-6. Revoke vault sessions/tokens nếu nguồn lộ liên quan.
-7. Kiểm token/session/connection đã phát và khả năng credential cũ còn sống.
-8. Audit hành vi trong cửa sổ rủi ro và đối soát.
-9. Không đóng incident chỉ vì đã xóa secret khỏi Git/vault.
+1. Identify **secret ID, target issuer/account, scope, and anyone/workload that could read it**.
+2. **Block risky actions** at target/PEP immediately where feasible.
+3. Revoke/disable the credential at the target; issue a properly scoped replacement if needed.
+4. Check copies in logs, Git history, CI artifacts, backups, and runtimes.
+5. Rotate related secrets potentially impacted.
+6. Revoke vault sessions/tokens if the leak vector implicates them.
+7. Check issued tokens/sessions/connections and whether old credentials survive.
+8. Audit behavior within the exposure window and reconcile.
+9. Never close the incident solely because the secret was deleted from Git/vault.
 
-### D. Rotation làm ứng dụng mất kết nối
+### D. Rotation Breaks Application Connectivity
 
-1. Xác định target đã đổi key/password tại thời điểm nào.
-2. Kiểm current secret version, consumer cache và deployment rollout.
-3. Kiểm connection pool, process reload hoặc SDK refresh.
-4. Nếu cần cutover lại, dùng **quy trình an toàn đã duyệt**, không tự mở global admin.
-5. Không quay về credential đã compromise.
-6. Khôi phục service với credential hợp lệ có scope hẹp.
-7. Sau khi ổn định, kiểm old credential Deny và cập nhật rotation runbook.
+1. Determine when the target switched keys/passwords.
+2. Check current secret version, consumer caches, and rollout state.
+3. Check connection pools, process reloads, or SDK refreshes.
+4. If re-cutover is needed, use an **approved safe procedure**—never grant global admin.
+5. Never revert to a compromised credential.
+6. Restore service with a valid, narrowly scoped credential.
+7. Once stable, verify old credential Denies and update the rotation runbook.
 
-### E. Leaver vẫn có thể lấy hoặc dùng credential
+### E. Leaver Can Still Fetch or Use Credentials
 
-1. Xác minh HRIS effectiveAt, relationshipId và nguồn JML mới nhất.
-2. Revoke IdP/SSO session, vault token và policy grants theo quan hệ đã kết thúc.
-3. Inventory secrets người đó từng có khả năng truy xuất.
-4. Xác định **target API keys/passwords/private keys** cần rotate/revoke.
-5. Chặn PAM/JIT sessions, SSH/PAT và local access.
-6. Gỡ credential cache/bản sao theo khả năng; không chỉ đổi metadata vault.
-7. Negative test các action có rủi ro trong phạm vi kiểm soát.
-8. Mở finding có owner/SLA khi chưa cắt được access thật.
+1. Verify HRIS `effectiveAt`, `relationshipId`, and latest JML source.
+2. Revoke IdP/SSO sessions, vault tokens, and policy grants tied to the ended relationship.
+3. Inventory secrets the person could access.
+4. Identify **target API keys/passwords/private keys** needing rotation/revocation.
+5. Block PAM/JIT sessions, SSH/PATs, and local access.
+6. Purge credential caches/copies where possible; never change vault metadata alone.
+7. Run controlled negative tests on risky actions.
+8. Open an owned/SLA finding if real access isn't cut yet.
 
-### F. Vault cần phục hồi từ backup
+### F. Vault Needs Backup Restoration
 
-1. Bảo đảm môi trường restore đúng trust/security boundary.
-2. Xác minh encrypted backup, KMS/HSM/recovery materials và quyền thao tác.
-3. Kiểm policy/auth methods/secret metadata sau restore.
-4. Reconcile source version hiện hành: JML, workload Retire, revoked secrets.
-5. **Không phát lại token/lease hoặc key cũ** vượt chính sách hiện hành.
-6. Kiểm target accounts, active sessions và duplicate dynamic principals.
-7. Chạy positive/negative tests cho các role/tenant quan trọng.
-8. Ghi post-recovery findings và điều chỉnh DR kế hoạch.
+1. Ensure restore environment sits inside the right trust/security boundary.
+2. Verify encrypted backup, KMS/HSM/recovery material, and operator rights.
+3. Verify policies/auth methods/secret metadata post-restore.
+4. Reconcile against current sources: JML, retired workloads, revoked secrets.
+5. **Never re-issue old tokens/leases or keys** violating current policy.
+6. Check target accounts, active sessions, and duplicate dynamic principals.
+7. Run positive/negative tests for critical roles/tenants.
+8. Record post-recovery findings and update DR plans.
 
-## 41. Tình huống xuyên suốt: payments-api, CI/CD và JML
+## 41. End-to-End Walkthrough: `payments-api`, CI/CD, and JML
 
-Giả sử doanh nghiệp có **payments-api**, **reporting-batch** và pipeline **deploy-payments**, triển khai bằng Kubernetes và cloud. IAM quản lý nhân viên theo HRIS, IdP/SSO và SCIM; credential vault bảo vệ secrets và tạo database credentials tạm.
+Suppose an enterprise runs **`payments-api`**, **`reporting-batch`**, and pipeline **`deploy-payments`** on Kubernetes and cloud. IAM manages staff via HRIS, IdP/SSO, and SCIM; the credential vault protects secrets and generates temporary database credentials.
 
-### Giai đoạn 1 — Đăng ký và cấp quyền baseline
+### Phase 1 — Registration and Baseline Permissions
 
-Payments Platform đăng ký **service:payments-api**, owner team, môi trường production, database target và action cần thiết. Security phê duyệt policy **generate database writer credential** chỉ cho workload này. Reporting-batch có role **read-only** khác; pipeline deploy chỉ được role deploy có hạn.
+Payments Platform registers **`service:payments-api`**, owning team, production environment, target database, and needed actions. Security approves a policy to **generate database writer credentials** exclusively for this workload. `reporting-batch` holds a separate **read-only** role; the deploy pipeline gets only a limited deploy role.
 
-### Giai đoạn 2 — Xác thực workload
+### Phase 2 — Workload Authentication
 
-Pod payments-api sử dụng **bound workload identity assertion** dành cho vault. Vault kiểm issuer, subject, audience và workload state; sau đó phát database credential có lease ngắn, chỉ cấp quyền INSERT/UPDATE phù hợp. Ứng dụng không lưu DB root password trong container image.
+`payments-api` pods present a **bound workload identity assertion** scoped to the vault. The vault verifies issuer, subject, audience, and workload state, then issues a short-leased DB credential granting only necessary INSERT/UPDATE rights. The app stores no DB root password in container images.
 
-### Giai đoạn 3 — CI/CD được tách riêng
+### Phase 3 — Isolated CI/CD
 
-Pipeline deploy-payments xác thực bằng OIDC job identity. Chỉ một workflow production đã được phép mới có thể lấy deploy credential; fork PR không được đọc production secret dù chạy trong cùng tổ chức. Audit liên kết cấp credential với job ID, repository và change approval.
+The `deploy-payments` pipeline authenticates with an OIDC job identity. Only an approved production workflow may retrieve deploy credentials; fork PRs cannot read production secrets even within the same org. Audits link credential issuance to job ID, repo, and change approvals.
 
-### Giai đoạn 4 — Nhân viên chuyển đội (Mover)
+### Phase 4 — Employee Team Transfer (Mover)
 
-Kỹ sư Minh chuyển từ Payments sang Analytics. IAM gỡ quyền người Minh đối với production vault paths, CI secrets và approval. Payments-api vẫn hoạt động vì **service identity khác human identity**. Nhóm đánh giá secrets mà Minh từng có thể đọc và rotate khi rủi ro yêu cầu; owner registry được cập nhật.
+Engineer Minh moves from Payments to Analytics. IAM removes Minh's personal access to production vault paths, CI secrets, and approvals. `payments-api` stays running because **service identity differs from human identity**. The team evaluates secrets Minh could read and rotates as risk dictates; the owner registry is updated.
 
-### Giai đoạn 5 — Secret rotation
+### Phase 5 — Secret Rotation
 
-DB credential static của một integration legacy cần thay. Rotation job tạo version mới, cập nhật target và consumers, xác minh kết nối. Sau đó bản cũ bị disable tại database và negative test xác nhận không còn được chấp nhận. Nếu chỉ xóa bản cũ trong vault nhưng target vẫn chấp nhận, finding phải còn OPEN.
+A legacy integration's static DB credential requires replacement. The rotation job creates a new version, updates targets and consumers, and verifies connectivity. The old version is then disabled at the database, and a negative test confirms rejection. If only deleted from the vault while the target still accepts it, the finding remains OPEN.
 
-### Giai đoạn 6 — Sự cố lộ token
+### Phase 6 — Token Exposure Incident
 
-Một CI job ghi nhầm deploy token vào artifact. Security xác định issuer, scope và TTL, thu hồi token/role tại nơi xác thực theo khả năng, xóa artifact/bản sao và điều tra hành vi. **Ẩn dòng log sau đó không đủ**, vì token có thể đã được sao chép.
+A CI job accidentally writes a deploy token into an artifact. Security identifies issuer, scope, and TTL, revokes the token/role at the verifier where possible, deletes the artifact/copies, and investigates activity. **Redacting the log line later is insufficient**, since the token might already have been copied.
 
-### Giai đoạn 7 — Leaver và owner handoff
+### Phase 7 — Leaver and Owner Handoff
 
-Minh sau đó nghỉ việc. IdP chặn login, IAM revoke những vault tokens thuộc relationship của Minh, xử lý PAM và đánh giá secrets từng tiếp cận. Workload vẫn còn phục vụ khách hàng dưới owner team hợp lệ. **Không xóa database credentials của payments-api chỉ vì nhân viên nghỉ**, nhưng cũng không để Minh giữ bản sao key có thể dùng được.
+Minh later leaves the company. The IdP blocks login, IAM revokes vault tokens tied to Minh's relationship, handles PAM, and reviews accessible secrets. The workload still serves customers under a valid owning team. **Never delete `payments-api`'s DB credentials just because an employee left**, nor leave Minh holding usable key copies.
 
-### Giai đoạn 8 — Workload Retire
+### Phase 8 — Workload Retirement
 
-Reporting-batch được thay thế. Registry đánh dấu RETIRED; vault dừng cấp lease mới; IAM/target thu hồi DB users, cloud role và API keys cũ. Một queued job từ deployment cũ bị sourceVersion/fencing chặn. Reconciliation xác minh **credential đã cấp không còn cho phép action trái chính sách**.
+`reporting-batch` is replaced. The registry marks it RETIRED; the vault halts new leases; IAM/targets revoke old DB users, cloud roles, and API keys. A queued job from an old deployment is blocked by `sourceVersion`/fencing. Reconciliation verifies **previously issued credentials no longer permit out-of-policy actions**.
 
-### Kết luận tình huống
+### Scenario Conclusion
 
-**Credential vault giúp tổ chức bảo vệ và điều phối bí mật**, nhưng chỉ an toàn khi gắn với **identity, owner, source-of-truth, least-privilege target permissions, rotation, revocation và quan sát runtime**. Vòng đời **con người** và **workload** cần được quản lý riêng nhưng liên kết chặt trong **Joiner–Mover–Leaver**.
+**A credential vault helps organizations protect and orchestrate secrets**, yet is only secure when anchored in **identity, ownership, sources of truth, least-privilege target permissions, rotation, revocation, and runtime observation**. **Human** and **workload** lifecycles must be governed separately yet tightly coupled inside **Joiner–Mover–Leaver**.
 
-## 42. Checklist triển khai Credential vault an toàn
+## 42. Secure Credential Vault Implementation Checklist
 
-1. **Khái niệm:** đã phân biệt vault, KMS/HSM, password manager và IdP?
-2. **Inventory:** mỗi secret có owner, purpose, workload, target và risk tier?
-3. **Scope:** namespace tách prod/dev/staging, tenant và resource nhạy cảm?
-4. **Identity trust:** human SSO/MFA và workload issuer/subject/audience được kiểm?
-5. **Bootstrap:** workload không cần mang root token dài hạn trong code/image?
-6. **Vault RBAC/ABAC/PBAC:** path/action/version/scope đúng least privilege?
-7. **SoD:** người yêu cầu, approve, policy admin và audit có được phân tách khi cần?
-8. **Secret encryption:** dữ liệu at rest/in transit được bảo vệ theo policy?
-9. **Key custody:** KMS/HSM/recovery/unseal material có owner và kiểm soát?
-10. **Secret inventory:** metadata không chứa raw password/private key?
-11. **Static secrets:** có rotation và target revocation thật, không chỉ version mới?
-12. **Dynamic secrets:** role tạm có scope và TTL hợp lý, lease revoke được đối soát?
-13. **Secret delivery:** API/sidecar/CSI/file/env được chọn theo threat model?
-14. **Kubernetes:** ServiceAccount, volume, Kubernetes Secret/RBAC và etcd được kiểm?
-15. **CI/CD:** OIDC trust policy không cho fork/PR hoặc staging lấy prod credential?
-16. **Token:** OAuth client secret, refresh token và vault token có lifecycle riêng?
-17. **PKI/SSH:** private key, certificate, signing/SSH credentials được bảo vệ và rotate?
-18. **PAM/JIT:** privileged checkout/session có approval, expiry và audit?
-19. **Break-glass:** có recovery path an toàn khi IdP/vault unavailable?
-20. **Cache:** không giữ secret dài hơn cần thiết, có invalidation/cleanup?
-21. **Target permissions:** database/cloud/SaaS role không rộng hơn mục đích?
-22. **Rotation:** có dual credential/cutover khi hỗ trợ và negative test old key?
-23. **Versioning:** không cho rollback kích hoạt lại credential đã compromise?
-24. **Revocation:** revoke vault token khác revoke target API key/DB account?
-25. **Joiner:** quyền human vault được cấp sau proofing/approval phù hợp?
-26. **Mover:** gỡ namespace cũ, rà soát secret exposure và cấp role mới đúng scope?
-27. **Leaver:** human vault access bị cắt, target secrets đã biết được rotate/revoke theo risk?
-28. **Rejoiner:** quyền cũ không tự hồi sinh theo email/relationship lịch sử?
-29. **Workload owner JML:** owner thay đổi mà không xóa bừa service còn hợp lệ?
-30. **Workload Retire:** ngừng issuance, revoke leases, xóa target grants và verify?
-31. **Concurrency:** sourceVersion/fencing/idempotency ngăn stale job regrant?
-32. **Outage:** có HA/DR, fail-safe behavior và tránh fallback root secrets?
-33. **Backup:** encrypted backups và key recovery được kiểm thử độc lập?
-34. **Audit:** truy vết actor/path/decision/lease nhưng không ghi raw secrets?
-35. **Privacy:** logs và metadata được giảm thiểu/giới hạn quyền truy cập?
-36. **Metrics:** đo orphan, overprivileged, long-lived, revoke latency và coverage?
-37. **Testing:** có test cross-tenant, replay, XSS/log leak, role và target denial?
-38. **Reconciliation:** desired, vault, consumer và target access được đối chiếu?
-39. **Incident response:** có runbook secret leak, credential rotation, PAM và DR?
-40. **Closure:** chỉ kết luận hoàn tất khi **quyền thực tế bị thu hồi đúng** trong phạm vi xác minh?
+1. **Concepts:** Have vault, KMS/HSM, password manager, and IdP been distinguished?
+2. **Inventory:** Does every secret have an owner, purpose, workload, target, and risk tier?
+3. **Scope:** Do namespaces isolate prod/dev/staging, tenants, and sensitive resources?
+4. **Identity trust:** Are human SSO/MFA and workload issuer/subject/audience verified?
+5. **Bootstrap:** Do workloads avoid embedding long-lived root tokens in code/images?
+6. **Vault RBAC/ABAC/PBAC:** Are path/action/version/scope least-privilege?
+7. **SoD:** Are requesters, approvers, policy admins, and auditors separated where needed?
+8. **Secret encryption:** Is data at rest/in transit protected per policy?
+9. **Key custody:** Do KMS/HSM/recovery/unseal materials have owners and controls?
+10. **Secret inventory:** Is metadata free of raw passwords/private keys?
+11. **Static secrets:** Are rotation and real target revocation enforced, not just new versions?
+12. **Dynamic secrets:** Do temporary roles have tight scope/TTL, with lease revocations reconciled?
+13. **Secret delivery:** Are API/sidecar/CSI/file/env chosen per threat model?
+14. **Kubernetes:** Are ServiceAccounts, volumes, Kubernetes Secrets/RBAC, and etcd checked?
+15. **CI/CD:** Do OIDC trust policies block fork/PR or staging access to prod credentials?
+16. **Tokens:** Do OAuth client secrets, refresh tokens, and vault tokens have distinct lifecycles?
+17. **PKI/SSH:** Are private keys, certificates, and signing/SSH credentials protected and rotated?
+18. **PAM/JIT:** Do privileged checkouts/sessions enforce approvals, expiry, and auditing?
+19. **Break-glass:** Does a safe recovery path exist when IdP/vault are unavailable?
+20. **Caching:** Are secrets cached no longer than needed, with invalidation/cleanup?
+21. **Target permissions:** Are database/cloud/SaaS roles no broader than required?
+22. **Rotation:** Are dual credentials/cutovers used where supported, with negative tests on old keys?
+23. **Versioning:** Are rollbacks prevented from reactivating compromised credentials?
+24. **Revocation:** Is revoking a vault token distinguished from revoking target API keys/DB accounts?
+25. **Joiner:** Is human vault access granted only after proper proofing/approval?
+26. **Mover:** Are old namespaces removed, secret exposure reviewed, and new roles narrowly scoped?
+27. **Leaver:** Is human vault access cut and known target secrets rotated/revoked by risk?
+28. **Rejoiner:** Are old privileges prevented from reviving based on email/historical relationships?
+29. **Workload owner JML:** Do owner transitions avoid deleting valid live services?
+30. **Workload Retire:** Are issuance stopped, leases revoked, target grants removed, and verified?
+31. **Concurrency:** Do `sourceVersion`/fencing/idempotency block stale-job regrants?
+32. **Outage:** Are HA/DR and fail-safe behaviors present, avoiding root-secret fallbacks?
+33. **Backups:** Are encrypted backups and key recovery tested independently?
+34. **Auditing:** Are actors/paths/decisions/leases traced without logging raw secrets?
+35. **Privacy:** Are logs and metadata minimized/access-restricted?
+36. **Metrics:** Are orphans, overprivilege, long-lived creds, revoke latency, and coverage measured?
+37. **Testing:** Are cross-tenant, replay, XSS/log leak, role, and target denial cases tested?
+38. **Reconciliation:** Are desired, vault, consumer, and target access reconciled?
+39. **Incident response:** Do runbooks cover secret leaks, credential rotation, PAM, and DR?
+40. **Closure:** Is completion declared only when **actual privileges are properly revoked** across verified scope?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Credential vault là nền tảng bảo vệ và quản lý vòng đời bí mật dùng để xác thực, bao gồm passwords của dịch vụ, API keys, tokens và private keys.** Giá trị bảo mật đến từ **xác thực đúng human/workload, kiểm soát path/action theo least privilege, mã hóa, secret delivery an toàn, cấp credential tạm, rotation, audit và revocation có kiểm chứng**. **Vault token không phải access token của API; secret đã bị xóa trong vault không có nghĩa target đã từ chối credential cũ; hết lease không mặc nhiên chứng minh kết nối đã bị đóng.** Trong **IAM Identity Lifecycle**, quyền vault của con người phải theo **Joiner–Mover–Leaver**, còn secret và service account phải theo **Create–Change–Retire của workload**. Chỉ khi kết hợp **IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM/JIT, target authorization và reconciliation**, tổ chức mới hạn chế được **quyền truy cập tồn dư** sau thay đổi danh tính hoặc quyền.
+**A credential vault is the foundation for protecting and managing authentication secrets, including service passwords, API keys, tokens, and private keys.** Security value comes from **authenticating humans/workloads accurately, governing paths/actions under least privilege, encryption, safe secret delivery, issuing temporary credentials, rotation, auditing, and verified revocation**. **A vault token is not an API access token; deleting a secret in the vault does not mean targets reject old credentials; lease expiry does not automatically prove connections closed.** In **IAM Identity Lifecycle**, human vault rights must follow **Joiner–Mover–Leaver**, while secrets and service accounts follow **workload Create–Change–Retire**. Only by combining **IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM/JIT, target authorization, and reconciliation** can an organization curb **residual access** after identity or privilege changes.

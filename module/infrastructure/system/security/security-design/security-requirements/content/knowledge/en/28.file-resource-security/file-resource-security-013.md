@@ -1,98 +1,98 @@
 # Static resource policy
 
-## 1. Mục tiêu của chính sách tài nguyên tĩnh
+## 1. Objective of static resource policy
 
-**Static resource policy** là tập yêu cầu xác định tài nguyên dạng tệp nào được phục vụ, ai được đọc hoặc thay đổi, qua đường nào, với kiểu nội dung và chính sách cache nào, cùng cách phát hành và thu hồi.
+**Static resource policy** is the set of requirements specifying which file-based resources may be served, who may read or modify them, through which paths, with which content types and caching policies, and how they are released and revoked.
 
-Tài nguyên tĩnh có thể gồm JavaScript, CSS, font, ảnh, biểu tượng, tài liệu và các tệp cấu hình công khai của ứng dụng. “Tĩnh” mô tả cách phân phối nội dung; nó không tự quyết định tài nguyên được công khai.
+Static resources can include JavaScript, CSS, fonts, images, icons, documents, and public application configuration files. "Static" describes how content is distributed; it does not determine whether a resource is public.
 
-Ví dụ, một tệp CSS của giao diện có thể dành cho mọi người. Một PDF hợp đồng có nội dung không đổi vẫn phải kiểm tra quyền. Một tệp HTML do người dùng upload có thể chứa nội dung chủ động, dù được lưu như một object thông thường.
+For example, a UI CSS file may be intended for everyone. A static contract PDF still requires authorization checks. A user-uploaded HTML file can contain active content even when stored like an ordinary object.
 
-Trong chương **File và resource security**, chính sách cần bảo vệ ba nhóm mục tiêu:
+In the **File and resource security** chapter, policy must protect three objective groups:
 
-- Không làm lộ tệp riêng tư, secret hoặc hiện vật không được phép phát hành.
-- Không cho nội dung không tin cậy trở thành mã chạy dưới quyền của ứng dụng.
-- Phân phối đúng phiên bản, đúng kiểu nội dung và đúng phạm vi cache, kể cả khi có CDN hoặc lỗi vận hành.
+- Never expose private files, secrets, or unreleased artifacts.
+- Never allow untrusted content to run as code under application privileges.
+- Deliver the exact version, content type, and cache scope, even through CDNs or operational failures.
 
-Sau bài học, người học có thể chuyển các mục tiêu đó thành yêu cầu đo được, gắn với mô hình đe dọa, thiết kế kiến trúc và bằng chứng kiểm thử.
+After this lesson, learners can convert those objectives into measurable requirements tied to threat models, architectural design, and test evidence.
 
-**Các đường dẫn, domain và ngưỡng số trong bài là ví dụ đặc tả, không phải cấu hình dùng chung cho mọi hệ thống.**
+**Paths, domains, and numeric thresholds in this lesson are specification examples, not universal configurations for every system.**
 
-## 2. Tình huống và mô hình đe dọa
+## 2. Scenario and threat model
 
-Giả sử một nền tảng quản lý hồ sơ đa tenant có:
+Suppose a multi-tenant case management platform has:
 
-- Ứng dụng tại app.example.test.
-- Asset giao diện do pipeline phát hành tại static.example.test.
-- Tệp hồ sơ được truy cập qua cổng tài nguyên có xác thực.
-- Vùng upload cách ly chưa được phép phục vụ cho người dùng.
-- CDN phục vụ asset công khai.
+- The application at `app.example.test`.
+- Pipeline-published UI assets at `static.example.test`.
+- Case files accessed through an authenticated resource gate.
+- A quarantined upload zone not permitted to serve users.
+- A CDN serving public assets.
 
-Tenant là ranh giới tổ chức; quyền đọc tệp hồ sơ phụ thuộc vào tenant, người dùng, tài nguyên và trạng thái tệp.
+Tenant is the organizational boundary; read rights on case files depend on tenant, user, resource, and file state.
 
-| Tình huống | Rủi ro cần ngăn |
+| Scenario | Risk to prevent |
 | --- | --- |
-| Đưa toàn thư mục build hoặc workspace vào web root | Lộ cấu hình, source map hoặc hiện vật ngoài ý định |
-| Xem mọi URL có đuôi .css hoặc .png là công khai | Phản hồi riêng tư bị cache hoặc bỏ kiểm tra quyền |
-| Người dùng ghi được vào nơi phân phối JavaScript | Nội dung upload có thể trở thành mã của ứng dụng |
-| Tệp nhạy cảm được đưa vào cache dùng chung | Người khác nhận lại phản hồi của người dùng trước |
-| Chỉ chặn qua CDN nhưng origin mở công khai | Truy cập vòng ngoài chính sách |
-| Đường dẫn được chuẩn hóa khác nhau giữa các tầng | Đọc ngoài thư mục hoặc đi nhầm route |
-| Tệp được trả với MIME không phù hợp | Trình duyệt xử lý khác với ý định |
-| CDN hoặc phụ thuộc bên ngoài thay nội dung asset | Mã không đúng bản được chấp nhận được tải vào ứng dụng |
-| Rollback HTML nhưng xóa asset cũ quá sớm | Trang tham chiếu tài nguyên không còn tồn tại |
-| Thu hồi tệp riêng tư nhưng cache hoặc URL cũ vẫn dùng được | Quyền truy cập thực tế kéo dài hơn cam kết |
+| Placing the entire build folder or workspace into web root | Exposes configs, source maps, or unintended artifacts |
+| Treating every URL ending in `.css` or `.png` as public | Private responses cached or skip authorization |
+| Letting users write where JavaScript is distributed | Uploaded content becomes application code |
+| Sensitive files entering shared caches | Others receive a prior user's response |
+| Blocking only at CDN while origin stays public | Access bypassing policy |
+| Paths normalized differently across layers | Reading outside folders or hitting wrong routes |
+| Files returned with wrong MIME types | Browsers handle content differently than intended |
+| CDN or external dependencies alter asset contents | Unapproved code loaded into the application |
+| Rolling back HTML while deleting old assets too soon | Pages reference missing resources |
+| Revoking private files while stale caches or URLs keep working | Effective access outlives commitment |
 
-### Chuỗi truy vết mẫu
+### Sample traceability chain
 
-| Thành phần | Ví dụ |
+| Element | Example |
 | --- | --- |
-| Rủi ro | PDF riêng tư bị CDN lưu như một static asset công khai |
-| Mục tiêu | Không chia sẻ phản hồi riêng tư giữa người dùng hoặc tenant |
-| Yêu cầu | Tệp riêng tư đi qua cổng kiểm tra quyền; không được shared cache lưu |
-| Thiết kế | Route và storage tách lớp, cache bypass, header phù hợp, origin riêng tư |
-| Bằng chứng | Cùng URL được gọi lần lượt bởi người có quyền, người khác và người vô danh |
+| Risk | Private PDF cached by CDN as a public static asset |
+| Objective | Prevent sharing private responses across users or tenants |
+| Requirement | Private files traverse authorization gate; shared caches must not store them |
+| Design | Layered route and storage separation, cache bypass, proper headers, private origin |
+| Evidence | Same URL invoked sequentially by authorized user, another user, and anonymous |
 
-Một cấu hình “bật static middleware” chưa thể thay thế những quyết định này.
+Enabling "static middleware" in config cannot replace these decisions.
 
-## 3. Phân loại trước khi chọn cách phục vụ
+## 3. Classify before choosing delivery mechanisms
 
-### 3.1. Bảng chính sách theo lớp tài nguyên
+### 3.1. Policy table by resource class
 
-| Lớp | Ví dụ | Quyền đọc | Quyền ghi hoặc phát hành | Cách cache tham chiếu |
+| Class | Examples | Read rights | Write or publish rights | Reference caching |
 | --- | --- | --- | --- | --- |
-| Asset ứng dụng công khai | JS, CSS, font, logo đã duyệt | Có thể vô danh | Pipeline hoặc vai trò phát hành | Cache dài nếu URL gắn phiên bản bất biến |
-| Entry HTML công khai | Khung ứng dụng giống nhau cho mọi người | Có thể vô danh | Pipeline phát hành | Xác minh lại hoặc TTL ngắn theo yêu cầu cập nhật |
-| Tệp cấu hình công khai | Endpoint công khai, feature flag không nhạy cảm | Theo công bố của sản phẩm | Vai trò cấu hình | TTL được xác định rõ |
-| Tệp nghiệp vụ riêng tư | Hồ sơ, tài liệu tenant | Theo quyền hiện tại | Luồng nghiệp vụ có kiểm soát | Trong ví dụ: không lưu HTTP cache |
-| Nội dung người dùng chưa tin cậy | Upload, preview chưa đạt | Chỉ thành phần kiểm tra có quyền | Luồng upload | Không phục vụ công khai |
-| Hiện vật nội bộ | Secret, backup, log, source map chưa được duyệt | Không qua đường public asset | Quy trình nội bộ | Không thuộc danh mục phát hành |
+| Public app assets | Approved JS, CSS, fonts, logos | May be anonymous | Pipeline or release role | Long cache if URL embeds immutable version |
+| Public entry HTML | App shell identical for everyone | May be anonymous | Release pipeline | Revalidate or short TTL per update needs |
+| Public config files | Public endpoints, non-sensitive feature flags | Per product disclosure | Config role | Explicitly defined TTL |
+| Private business files | Cases, tenant documents | Per current permissions | Controlled business flow | In example: no HTTP cache storage |
+| Untrusted user content | Uploads, unapproved previews | Only authorized inspection components | Upload flow | Never served publicly |
+| Internal artifacts | Secrets, backups, logs, unapproved source maps | Not via public asset paths | Internal processes | Outside release catalog |
 
-Không suy ra lớp từ đuôi tệp. Phân loại phải dựa trên route, manifest phát hành hoặc metadata tài nguyên có thẩm quyền.
+Never infer class from file extensions. Classification must rely on authoritative routes, release manifests, or resource metadata.
 
-Một ảnh riêng tư không trở thành công khai vì có MIME image/png. Một tệp JSON công khai cũng không được chứa secret chỉ vì gọi là runtime config.
+A private image does not become public because its MIME is `image/png`. A public JSON file must also not hold secrets merely for being called runtime config.
 
-### 3.2. Công khai nghĩa là có thể bị sao chép
+### 3.2. Public means copyable
 
-Mọi nội dung JavaScript, CSS hoặc cấu hình gửi tới trình duyệt phải được xem là người dùng có thể đọc. Minify, đổi tên biến hoặc che đường dẫn không bảo vệ secret.
+All JavaScript, CSS, or config sent to browsers must be treated as readable by users. Minifying, obfuscating variables, or hiding paths does not protect secrets.
 
-Không đưa mật khẩu, private key, credential dịch vụ hoặc giá trị chỉ server được biết vào bundle, source map hoặc cấu hình public.
+Never embed passwords, private keys, service credentials, or server-only values in bundles, source maps, or public configs.
 
-Một số định danh hoặc khóa được thiết kế để công khai theo sản phẩm vẫn cần phạm vi và hạn chế sử dụng phù hợp. Chính sách phải phân biệt chúng với secret, thay vì dựa vào tên trường có chữ “key”.
+Identifiers or keys intentionally public per product design still require proper scope and usage limits. Policy must distinguish them from secrets rather than relying on whether a field name contains `"key"`.
 
-### 3.3. Source map và hiện vật phụ
+### 3.3. Source maps and auxiliary artifacts
 
-Source map có thể phục vụ debug hợp lệ, nhưng cần quyết định phát hành rõ ràng. Trong ví dụ, source map không nằm trong public artifact; bản dùng cho công cụ quan sát được chuyển qua đường có phân quyền.
+Source maps can serve valid debugging needs, yet require explicit release decisions. In the example, source maps sit outside public artifacts; copies used by observability tools travel over authorized channels.
 
-Cũng cần phân loại file backup, bản sao có hậu tố, cấu hình môi trường, thư mục quản lý mã nguồn, test fixture và báo cáo build. Chặn một tên tệp riêng lẻ không thay thế một danh mục được phép phát hành.
+Also classify backup files, suffixed copies, environment configs, VCS directories, test fixtures, and build reports. Blocking one filename does not replace an allowlisted release manifest.
 
-## 4. Ranh giới lưu trữ, đường dẫn và quyền ghi
+## 4. Storage boundaries, paths, and write rights
 
-### 4.1. Chỉ phục vụ artifact được chọn
+### 4.1. Serve only selected artifacts
 
-Public web root phải được tạo từ artifact phát hành đã được chấp nhận, thay vì trỏ vào toàn workspace hoặc thư mục chứa dữ liệu runtime.
+The public web root must be built from approved release artifacts rather than pointing at the whole workspace or runtime data directories.
 
-Một manifest có thể liệt kê:
+A manifest may enumerate:
 
 ```text
 logical_name
@@ -104,107 +104,107 @@ release_id
 cache_profile
 ```
 
-Chỉ pipeline có quyền ghi vào vùng public asset. Tài khoản ứng dụng, người dùng upload và worker xử lý hồ sơ không được sửa JS hoặc CSS đã phát hành.
+Only the pipeline holds write permissions to public asset storage. Application accounts, upload users, and case-processing workers must never modify published JS or CSS.
 
-Static handler không thực thi script phía server trong vùng này. Một tệp được đặt nhầm vào web root không được kích hoạt PHP, JSP hoặc cơ chế thực thi khác ngoài thiết kế.
+Static handlers must not execute server-side scripts inside this zone. A file accidentally placed in the web root must never trigger PHP, JSP, or unintended execution engines.
 
-### 4.2. Giữ đường dẫn trong phạm vi được phép
+### 4.2. Keep paths within permitted scope
 
-Nếu ánh xạ URL sang filesystem, cần:
+When mapping URLs to filesystems:
 
-- Phân tích và chuẩn hóa theo quy tắc thống nhất giữa proxy và origin.
-- Từ chối biểu diễn mơ hồ hoặc không hợp lệ theo hợp đồng.
-- Xác minh đường dẫn cuối cùng nằm trong thư mục gốc được phép.
-- Có chính sách với symlink và các dạng phân cách đường dẫn của hệ điều hành.
-- Không dựa vào phép so sánh tiền tố chuỗi đơn giản.
+- Parse and normalize under uniform rules across proxies and origins.
+- Reject ambiguous or invalid representations per contract.
+- Verify the final path sits within the permitted root directory.
+- Maintain policies for symlinks and OS path separators.
+- Never rely on simple string prefix comparisons.
 
-Ví dụ, chuỗi bắt đầu bằng /srv/public không chứng minh thuộc thư mục đó nếu đường dẫn thực tế là /srv/public-backup. Kiểm tra phải theo ranh giới thành phần đường dẫn và đối tượng thật sẽ mở.
+For example, starting with `/srv/public` does not prove containment in that folder if the real path is `/srv/public-backup`. Checks must evaluate path-component boundaries and the real object opened.
 
-Với object storage, cần ràng buộc bucket, prefix, object key và vai trò có quyền. Không cho client truyền một đường dẫn tùy ý để tài khoản máy chủ đọc bằng quyền rộng hơn.
+With object storage, bind bucket, prefix, object key, and authorized roles. Never let clients pass arbitrary paths for server accounts to read using broader privileges.
 
-Đường truy cập bất biến theo manifest hoặc ID tài nguyên thường giúp thu hẹp phạm vi, nhưng vẫn cần kiểm tra quyền và cấu hình lưu trữ.
+Immutable access paths via manifests or resource IDs narrow scope, yet still require permission and storage-config checks.
 
-### 4.3. Không để fallback mở rộng quyền
+### 4.3. Prevent fallbacks from widening access
 
-Directory listing phải bị tắt, trừ một chức năng liệt kê đã được thiết kế và phân quyền riêng.
+Directory listing must be disabled unless a specifically designed, authorized listing feature exists.
 
-Ứng dụng SPA có thể trả entry HTML cho route giao diện được phép. Không áp cùng fallback cho API, tệp riêng tư, đường dẫn cấu hình nội bộ hoặc asset không tồn tại.
+SPAs may return entry HTML for permitted UI routes. Never apply that same fallback to APIs, private files, internal config paths, or missing assets.
 
-Một request tới /assets/missing.js phải có phản hồi thiếu tài nguyên đúng hợp đồng, không âm thầm nhận trang đăng nhập HTML với trạng thái thành công.
+A request to `/assets/missing.js` must yield a contract-accurate missing-resource response rather than silently returning an HTML login page with a success status.
 
-Việc route có một hậu tố trông giống static không được làm CDN hoặc proxy xem phản hồi động là công khai. Đây là điểm cần kiểm thử khi phòng tránh rò dữ liệu qua phân loại cache sai.
+A route carrying a static-looking suffix must not trick CDNs or proxies into treating dynamic responses as public. Test this explicitly to prevent data leaks via cache misclassification.
 
-### 4.4. Origin không phải đường vòng
+### 4.4. Origins are not bypass paths
 
-Nếu chính sách yêu cầu đi qua CDN hoặc cổng tài nguyên, đường origin trực tiếp phải có kiểm soát tương ứng.
+If policy mandates traversing a CDN or resource gate, direct origin paths must enforce matching controls.
 
-Có thể dùng danh tính dịch vụ, chính sách mạng và quyền storage phù hợp với kiến trúc. Không chỉ dựa vào một header bí mật mà client có thể tự gửi khi origin vẫn mở cho mọi nguồn.
+Use service identities, network policies, and storage permissions matching architecture. Never rely solely on a secret header clients could spoof if the origin stays open to all sources.
 
-Phải kiểm tra cả hostname phụ, endpoint bucket, alias cũ và các bản triển khai còn tồn tại trong phạm vi quản lý.
+Check secondary hostnames, bucket endpoints, legacy aliases, and lingering deployments within management scope.
 
-## 5. Kiểu nội dung và cách trình duyệt sử dụng
+## 5. Content types and browser handling
 
-### 5.1. MIME phải do server quyết định
+### 5.1. Server determines MIME
 
-Content-Type cần được xác định từ danh mục artifact hoặc kết quả kiểm tra có thẩm quyền. Không dùng MIME do người upload khai báo làm quyết định cuối.
+`Content-Type` must derive from authoritative artifact manifests or inspection verdicts. Never use uploader-declared MIME as the final decision.
 
-Ví dụ chính sách:
+Example policy:
 
-| Tài nguyên | Content-Type ví dụ | Điều cần kiểm chứng |
+| Resource | Example `Content-Type` | What to verify |
 | --- | --- | --- |
-| JavaScript ứng dụng | text/javascript | Không trả HTML lỗi dưới cùng URL thành công |
-| CSS | text/css | Nội dung và route đúng artifact |
-| PNG | image/png | Phù hợp đối tượng đã được kiểm tra |
-| JSON công khai | application/json | Không chứa dữ liệu theo người dùng hoặc secret |
-| Download riêng tư | Theo loại đã được chấp nhận | Quyền, trạng thái và Content-Disposition phù hợp |
+| Application JavaScript | `text/javascript` | Never returns error HTML under same success URL |
+| CSS | `text/css` | Content and route match exact artifact |
+| PNG | `image/png` | Matches inspected object |
+| Public JSON | `application/json` | Contains no per-user data or secrets |
+| Private download | Per accepted type | Appropriate permissions, state, and `Content-Disposition` |
 
-X-Content-Type-Options: nosniff hỗ trợ ngăn diễn giải sai MIME trong những ngữ cảnh được tiêu chuẩn quy định, đặc biệt đối với script và stylesheet. Nó cần đi cùng Content-Type đúng. [Nguồn: WHATWG Fetch — X-Content-Type-Options](https://fetch.spec.whatwg.org/#x-content-type-options-header).
+`X-Content-Type-Options: nosniff` helps prevent MIME sniffing in spec-defined contexts, notably scripts and stylesheets. It must accompany an accurate `Content-Type`. [Source: WHATWG Fetch — X-Content-Type-Options](https://fetch.spec.whatwg.org/#x-content-type-options-header).
 
-Header này không làm một tệp HTML được khai báo text/html trở thành nội dung thụ động. Không dùng nosniff như thay thế cho phân loại hoặc cô lập nội dung chủ động.
+This header does not make an HTML file declared as `text/html` passive content. Never treat `nosniff` as a substitute for classification or active-content isolation.
 
-### 5.2. Nội dung không tin cậy không thuộc origin thực thi ứng dụng
+### 5.2. Untrusted content does not belong on the app execution origin
 
-HTML, SVG hoặc nội dung có thể chủ động cần chính sách theo ngữ cảnh sử dụng. Trong ví dụ, nội dung người dùng không được dùng như script hoặc document tin cậy trên origin ứng dụng.
+HTML, SVG, or potentially active content needs usage-context policies. In the example, user content must never run as trusted scripts or documents on the application origin.
 
-Nếu cần preview, dùng luồng tạo preview hoặc origin được cô lập với quyền và header phù hợp. Content-Disposition: attachment có thể hỗ trợ cách tải xuống, nhưng không thay thế phân quyền hoặc kiểm tra nội dung.
+Where previews are needed, use preview pipelines or isolated origins with appropriate permissions and headers. `Content-Disposition: attachment` helps control downloads without replacing authorization or content checks.
 
-Tách subdomain chưa chắc tách cookie. Nếu cookie phiên được đặt quá rộng cho cả miền cha, nó có thể đi tới một subdomain không nên nhận. Chính sách phải kiểm tra phạm vi cookie và luồng request thực tế.
+Separating subdomains does not guarantee separating cookies. If session cookies span the whole parent domain too broadly, they can travel to a subdomain that must not receive them. Policy must check cookie scope and real request flows.
 
-### 5.3. Header của phản hồi lỗi cũng cần đúng
+### 5.3. Error response headers must also be right
 
-Không chỉ kiểm tra phản hồi 200. Redirect, 304, lỗi quyền, lỗi origin và lỗi từ CDN phải có hành vi phù hợp với lớp tài nguyên.
+Do not check only 200 responses. Redirects, 304s, permission denials, origin errors, and CDN errors must behave consistently with the resource class.
 
-Phản hồi lỗi không được chứa stack trace, đường dẫn nội bộ, secret hoặc nội dung riêng tư rồi bị cache theo chính sách public asset.
+Error responses must never carry stack traces, internal paths, secrets, or private data and then get cached under public asset policies.
 
-Nếu có bản nén sẵn, server phải trả Content-Encoding và Content-Type phù hợp với biểu diễn. Một file .br hoặc .gz phụ trợ không tự được công khai ngoài manifest chỉ vì nằm cùng thư mục.
+Where pre-compressed copies exist, servers must return matching `Content-Encoding` and `Content-Type` for the representation. Auxiliary `.br` or `.gz` files do not become public outside manifests merely by sitting in the same folder.
 
-## 6. Cache là một phần của ranh giới dữ liệu
+## 6. Caching is part of the data boundary
 
-### 6.1. Phân biệt các chỉ thị
+### 6.1. Distinguishing directives
 
-| Chỉ thị | Ý nghĩa cần hiểu đúng |
+| Directive | Meaning to get right |
 | --- | --- |
-| public | Cho phép cache dùng chung theo các điều kiện còn lại |
-| private | Không cho shared cache lưu phản hồi theo phạm vi chỉ thị |
-| no-store | Chỉ thị không lưu phản hồi trong HTTP cache |
-| no-cache | Có thể lưu, nhưng phải xác minh lại trước khi tái sử dụng theo quy tắc |
-| max-age | Khoảng độ mới của phản hồi |
+| `public` | Permits shared caches under remaining conditions |
+| `private` | Prohibits shared caches from storing responses per directive scope |
+| `no-store` | Directs caches not to store responses in HTTP caches |
+| `no-cache` | May store, yet must revalidate before reuse per rules |
+| `max-age` | Freshness lifetime of the response |
 
-Không hiểu no-cache là không lưu. Các quy tắc cache và phản hồi của request có Authorization được mô tả trong RFC 9111; không được suy ra cứ có xác thực là mọi tầng tự cấu hình an toàn. [Nguồn: RFC 9111, mục 3.5 và 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2).
+Never read `no-cache` as "do not store." Cache rules and responses to requests carrying `Authorization` are defined in RFC 9111; never assume authentication makes all layers self-configure safely. [Source: RFC 9111, Sections 3.5 and 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2).
 
-Trong ví dụ, tệp riêng tư dùng Cache-Control: private, no-store và route cache bypass. Việc không lưu tại HTTP cache vẫn không xóa được bản người dùng đã tải hoặc dữ liệu ứng dụng tự ghi vào storage.
+In the example, private files use `Cache-Control: private, no-store` and route cache bypass. Disabling HTTP caching still neither erases user-downloaded copies nor app-persisted storage.
 
-### 6.2. Cache key phải khớp nội dung
+### 6.2. Cache keys must match content variance
 
-Nếu phản hồi thay đổi theo tenant, quyền, ngôn ngữ, encoding hoặc nguồn request, mọi chiều có ý nghĩa phải được xử lý đúng ở cache hoặc đường đó phải không dùng cache chia sẻ.
+If responses vary by tenant, permissions, language, encoding, or request origin, every meaningful dimension must be keyed properly or shared caching disabled for that path.
 
-Không chọn cache key chỉ bằng đuôi tệp. Không dựa vào một query string bất kỳ làm “bằng chứng khác người dùng” khi CDN có thể bỏ query khỏi key.
+Never build cache keys solely from file extensions. Never rely on arbitrary query strings as "proof of distinct user" when CDNs can strip query parameters from keys.
 
-Vary hỗ trợ mô tả một số chiều phản hồi nhưng không thay thế kiểm tra quyền. Không coi Vary: Cookie hoặc việc đưa user ID vào key là đủ nếu CDN vẫn có đường lấy nội dung trước xác thực.
+`Vary` helps describe response dimensions without replacing authorization checks. Never treat `Vary: Cookie` or keying by user ID as sufficient if CDNs can still fetch content before authentication.
 
-### 6.3. Ví dụ phản hồi theo lớp
+### 6.3. Example responses by class
 
-Asset công khai có URL gắn nội dung bất biến:
+Public asset with immutable content-addressed URL:
 
 ```http
 Content-Type: text/javascript
@@ -212,7 +212,7 @@ Cache-Control: public, max-age=31536000
 X-Content-Type-Options: nosniff
 ```
 
-Entry HTML công khai giống nhau cho mọi người trong chính sách yêu cầu xác minh lại:
+Public entry HTML shared across everyone requiring revalidation:
 
 ```http
 Content-Type: text/html; charset=utf-8
@@ -220,7 +220,7 @@ Cache-Control: no-cache
 X-Content-Type-Options: nosniff
 ```
 
-Tệp riêng tư trong hồ sơ:
+Private file inside a case:
 
 ```http
 Content-Type: application/pdf
@@ -229,247 +229,247 @@ Content-Disposition: attachment
 X-Content-Type-Options: nosniff
 ```
 
-Các ví dụ chỉ thể hiện một phần header. Entry HTML chứa dữ liệu cá nhân không được áp chính sách public chỉ vì có cùng tên index.html.
+Examples show only partial headers. Entry HTML carrying personal data must not receive public policies simply for sharing the name `index.html`.
 
-### 6.4. HEAD, Range và conditional request
+### 6.4. HEAD, Range, and conditional requests
 
-Kiểm tra quyền và trạng thái tệp phải xảy ra trước khi trả thông tin riêng tư, kể cả request chỉ xin header, một dải byte hoặc dùng ETag để xác minh bản đã có.
+Authorization and file-state checks must run before returning private details, even for header-only requests, byte ranges, or `ETag` revalidations.
 
-Không trả 304 cho người đã mất quyền chỉ vì ETag khớp. Không dùng HEAD hoặc Range làm đường nhận metadata hay nội dung mà GET đầy đủ sẽ từ chối.
+Never return 304 to a revoked user simply because `ETag` matches. Never let `HEAD` or `Range` expose metadata or data that full `GET` would deny.
 
-Nếu hỗ trợ range, cần ngân sách cho số range, byte và kết nối. Nhiều request nhỏ không được tạo tiêu thụ không giới hạn đối với tài nguyên lớn.
+If ranges are supported, budget range counts, bytes, and connections. Many small requests must not enable unbounded consumption against large resources.
 
-### 6.5. Service worker và cache của ứng dụng
+### 6.5. Service workers and application caches
 
-HTTP cache không phải nơi lưu duy nhất trong trình duyệt. Nếu có service worker hoặc mã ứng dụng tự quản lý cache, chính sách phải quy định loại tài nguyên nào được lưu.
+HTTP caches are not the only browser storage. Where service workers or app code manage caches, policies must define which resource classes may be stored.
 
-Trong ví dụ, cache ứng dụng chỉ lưu asset công khai theo manifest; không lưu tệp hồ sơ, phản hồi có dữ liệu cá nhân hoặc URL mang quyền truy cập.
+In the example, app caches store only manifest-listed public assets; never case files, personal-data responses, or capability URLs.
 
-Service worker phải có chủ sở hữu, phiên bản, phạm vi và cơ chế cập nhật phù hợp. Kiểm thử đăng xuất hoặc thu hồi quyền cần quan sát cả đường cache này, không chỉ header từ origin.
+Service workers require owners, versions, scopes, and update mechanisms. Logout or revocation tests must inspect this cache layer rather than just origin headers.
 
-## 7. CORS, CSP và toàn vẹn asset
+## 7. CORS, CSP, and asset integrity
 
-### 7.1. CORS không phải phân quyền
+### 7.1. CORS is not authorization
 
-CORS điều chỉnh một số khả năng trình duyệt đọc phản hồi giữa origin. Nó không thay thế kiểm tra quyền trên server và không ngăn một client ngoài trình duyệt tải tài nguyên công khai.
+CORS governs certain cross-origin response-reading abilities in browsers. It does not replace server authorization and never stops non-browser clients from downloading public resources.
 
-Đối với JS module, font hoặc tài nguyên cross-origin, cần chính sách phù hợp với cách nạp. Nếu tài nguyên thật sự công khai, việc cho đọc từ nhiều origin có thể là chủ đích hợp lệ; không mặc định mọi wildcard đều là lỗi.
+For JS modules, fonts, or cross-origin assets, define policies matching how they load. For genuinely public assets, multi-origin reads may be intentional; never treat every wildcard as a flaw.
 
-Với phản hồi riêng tư hoặc có credential, phải xác định origin được phép, cách xử lý credential và cache theo nguồn. Không phản chiếu tùy ý Origin do client gửi rồi coi đó là allowlist.
+For private or credentialed responses, specify allowed origins, credential handling, and origin-keyed caching. Never echo arbitrary client-sent `Origin` headers and treat that as an allowlist.
 
-Nếu phản hồi thay đổi theo Origin, cần xử lý Vary và cache key tương ứng hoặc không cache chia sẻ.
+If responses vary by `Origin`, configure `Vary` and cache keys accordingly or disable shared caching.
 
-### 7.2. CSP giới hạn nơi và cách nạp mã
+### 7.2. CSP restricts where and how code loads
 
-Content Security Policy của document ứng dụng cần chỉ ra nguồn script, style, font, image và các nội dung liên quan được cho phép. Chính sách phải phù hợp mô hình thực thi, có thể dùng nonce hoặc hash khi cần.
+The application document's Content Security Policy must list allowed script, style, font, image, and related sources. Policy must match the execution model, using nonces or hashes where needed.
 
-Cho phép một origin trong script-src là một quyết định tin cậy đối với mã có thể được nạp từ đó. Không đưa origin chứa upload không tin cậy vào cùng danh sách chỉ vì nó thuộc tổ chức.
+Permitting an origin in `script-src` is a trust decision for code loaded from there. Never include an origin hosting untrusted uploads on that list merely because it belongs to the organization.
 
-Chế độ Report-Only giúp quan sát vi phạm nhưng không phải chế độ chặn. Nghiệm thu phải kiểm tra chính sách đang được cưỡng chế và hành vi thật của trình duyệt. [Nguồn: OWASP Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
+`Report-Only` mode observes violations without blocking. Acceptance must verify the enforced policy and actual browser behavior. [Source: OWASP Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
 
-CSP là một lớp giảm rủi ro, không sửa được asset đã bị thay độc hại trong nguồn đang được tin cậy nếu mô hình cho phép mã đó thực thi.
+CSP is a defense-in-depth layer; it cannot fix an asset maliciously altered inside a trusted source if the model permits that code to run.
 
 ### 7.3. Subresource Integrity
 
-**Subresource Integrity (SRI)** cho phép trình duyệt kiểm tra tài nguyên được tải với digest kỳ vọng trong những ngữ cảnh được hỗ trợ. Nó hữu ích với script hoặc stylesheet được chấp nhận ở một phiên bản xác định. [Nguồn: W3C Subresource Integrity](https://www.w3.org/TR/2016/REC-SRI-20160623/).
+**Subresource Integrity (SRI)** lets browsers verify fetched assets against expected digests in supported contexts. It helps with scripts or stylesheets pinned at exact versions. [Source: W3C Subresource Integrity](https://www.w3.org/TR/2016/REC-SRI-20160623/).
 
-Digest cần được tạo từ artifact đã duyệt và gắn vào document qua quy trình phát hành đáng tin cậy. Với tài nguyên cross-origin, cấu hình CORS và cách nạp phải đáp ứng điều kiện SRI của trình duyệt.
+Digests must come from approved artifacts and be embedded into documents via trusted release flows. For cross-origin assets, CORS configs and loading attributes must satisfy browser SRI rules.
 
-Không lấy digest từ cùng một nguồn có thể tự đổi cả mã lẫn giá trị kiểm tra tại lúc chạy rồi xem đó là pin độc lập. Nếu document ứng dụng và digest cùng bị thay, SRI không bảo vệ khỏi thay đổi đó.
+Never pull digests from a source that can alter both code and expected hash dynamically at runtime and treat that as independent pinning. If both app document and digest are compromised together, SRI cannot protect against that change.
 
-URL có tên chứa hash cũng không tự làm trình duyệt xác minh byte. Tính bất biến vẫn phải được cưỡng chế ở pipeline và storage; SRI là cơ chế kiểm tra riêng khi được áp dụng.
+Hash-containing URLs also do not make browsers verify bytes. Immutability must still be enforced in pipelines and storage; SRI adds an independent verification check when applied.
 
-## 8. Phát hành, rollback và thu hồi
+## 8. Release, rollback, and revocation
 
-### 8.1. Không ghi đè nội dung tại URL bất biến
+### 8.1. Never overwrite content at immutable URLs
 
-Nếu /assets/app.a1b2c3.js đã đại diện một nội dung, không thay byte ở cùng URL rồi trông chờ mọi cache đồng loạt cập nhật.
+If `/assets/app.a1b2c3.js` represents specific content, never replace bytes at that same URL expecting all caches to refresh in lockstep.
 
-Pipeline phải sinh URL mới khi nội dung thay đổi và bảo vệ quyền ghi vào artifact đã phát hành. Manifest hoặc entry document trỏ tới tập phiên bản tương thích.
+Pipelines must emit new URLs when content changes and protect write rights on published assets. Manifests or entry documents point to compatible version sets.
 
-Thứ tự phát hành cần tránh HTML mới trỏ tới asset chưa tồn tại. Một quy trình có thể đưa asset mới lên trước, xác minh rồi cập nhật entry document theo cơ chế chuyển phiên bản.
+Release ordering must avoid new HTML pointing to nonexistent assets. A flow may upload new assets first, verify them, and then atomically switch entry documents.
 
-### 8.2. Giữ khả năng rollback
+### 8.2. Preserve rollback capability
 
-Rollback entry document cần giữ được asset của phiên bản tương ứng trong khoảng hỗ trợ. Xóa ngay mọi asset cũ sau một lần deploy có thể làm tab đang mở hoặc client đang chuyển phiên bản hỏng.
+Rolling back entry documents requires retaining assets of corresponding versions across the support window. Deleting all old assets immediately post-deploy can break open tabs or mid-transition clients.
 
-Không nhầm rollback phiên bản với việc chấp nhận tiếp tục dùng một phiên bản đã bị xác định nguy hiểm. Kế hoạch phải chỉ ra bản tốt đã biết và cách chặn artifact có vấn đề tại hạ tầng có thể kiểm soát.
+Never confuse version rollback with continuing to run a version known to be dangerous. Plans must identify known-good releases and how problematic artifacts are blocked at controllable infrastructure.
 
-### 8.3. Cache dài hạn có giới hạn thu hồi
+### 8.3. Long-lived caches limit revocation
 
-Asset công khai cache một năm có thể còn trên client dù origin đã xóa. Purge CDN chỉ tác động phần CDN quản lý; không bảo đảm xóa bản đã được lưu trong trình duyệt hoặc tải về.
+Public assets cached for one year may remain on clients even after origin deletion. CDN purges affect CDN-managed layers only; they do not guarantee removing browser-cached or downloaded copies.
 
-Vì vậy, không áp cùng mô hình cache dài hạn cho tài liệu riêng tư cần thu hồi quyền nhanh.
+Therefore, never apply the same long-lived cache model to private documents needing fast permission revocation.
 
-Ví dụ mục tiêu rollback: trong năm phút từ quyết định, các request entry document mới thực sự đi tới hạ tầng phải nhận phiên bản đã được chấp nhận. Mục tiêu này không cam kết đổi ngay mã đang chạy trong tab cũ hoặc xóa cache offline.
+An illustrative rollback target: within five minutes of decision, new entry-document requests reaching infrastructure receive the approved version. This does not promise swapping code inside already-open tabs or clearing offline caches.
 
-Nếu yêu cầu sản phẩm đòi hỏi giới hạn thời gian tồn tại client chặt hơn, cần thiết kế vòng đời client, tương thích API và chính sách cache tương ứng, rồi kiểm thử đúng phạm vi.
+If products demand tighter client lifetimes, design client lifecycles, API compatibility, and caching policies accordingly, and test within exact scope.
 
-### 8.4. Thu hồi tệp riêng tư
+### 8.4. Revoking private files
 
-Trong ví dụ, download riêng tư luôn qua cổng kiểm tra quyền; shared cache bị bypass và không phát URL trực tiếp dài hạn.
+In the example, private downloads always traverse an authorization gate; shared caches are bypassed and no long-lived direct URLs are issued.
 
-Mục tiêu là trong 60 giây từ khi quyết định thu hồi có hiệu lực, mọi request đọc mới phải bị từ chối theo chính sách. Nếu có cache quyền, phải tính độ trễ lan truyền và TTL vào cận này.
+The target is rejecting all new read requests per policy within 60 seconds of revocation taking effect. Where permission caches exist, factor propagation lag and TTL into that budget.
 
-Dữ liệu đã gửi cho client trước thu hồi không thể được lấy lại chỉ bằng một header hoặc đổi trạng thái server. Kết nối đang truyền cần có quy tắc riêng nếu nghiệp vụ yêu cầu ngắt giữa chừng.
+Data already delivered to clients before revocation cannot be clawed back via a header or server state flip. Active transfers need dedicated rules if business requirements mandate mid-stream termination.
 
-## 9. Bộ yêu cầu mẫu có thể nghiệm thu
+## 9. Sample verifiable requirements
 
-### SR-001 — Danh mục tài nguyên và quyền công khai
+### SR-001 — Resource catalog and publication rights
 
-Mọi route phục vụ tệp phải có lớp dữ liệu, chủ sở hữu, nguồn phát hành, quyền đọc, quyền ghi, MIME, cache profile và quy tắc vòng đời.
+Every file-serving route must define data class, owner, release source, read rights, write rights, MIME, cache profile, and lifecycle rules.
 
-Chỉ artifact trong manifest đã chấp nhận được đưa vào public asset root. Mặc định không phát hành secret, log, backup, cấu hình nội bộ hoặc source map chưa được duyệt.
+Only artifacts in an approved manifest enter the public asset root. By default, never publish secrets, logs, backups, internal configs, or unapproved source maps.
 
-Không dùng đuôi URL hoặc vị trí thư mục đơn thuần để quyết định dữ liệu nghiệp vụ là công khai.
+Never determine whether business data is public solely from URL extensions or folder placement.
 
-### SR-002 — Cô lập nơi ghi và nơi phục vụ
+### SR-002 — Isolating write and serving locations
 
-Public asset root chỉ cho pipeline phát hành được ủy quyền ghi. Tài khoản upload, worker nghiệp vụ và người dùng không có quyền sửa artifact ứng dụng.
+Only authorized release pipelines may write to the public asset root. Upload accounts, business workers, and users hold zero permissions to modify app artifacts.
 
-Vùng upload cách ly, kho riêng tư và vùng public có ranh giới quyền rõ. Mã phía server không được thực thi từ static root; directory listing bị tắt.
+Quarantine upload zones, private stores, and public zones maintain clear permission boundaries. Server-side code must never execute from static roots; directory listing is disabled.
 
-Static delivery chỉ cho GET và HEAD trong ví dụ. OPTIONS nếu cần thuộc chính sách giao thức riêng; các thao tác ghi không được đi qua đường public asset.
+Static delivery permits `GET` and `HEAD` only in the example. `OPTIONS` if needed follows separate protocol policy; write operations must never traverse public asset paths.
 
-### SR-003 — Đường dẫn, route và origin
+### SR-003 — Paths, routes, and origins
 
-Mọi đường dẫn được giải quyết trong root, bucket hoặc prefix được cho phép. Chuẩn hóa phải nhất quán và từ chối trường hợp mơ hồ; không thoát phạm vi qua traversal, alias hoặc symlink ngoài chính sách.
+All paths resolve within permitted roots, buckets, or prefixes. Normalization is consistent and rejects ambiguous inputs; no escapes via traversal, aliases, or out-of-policy symlinks.
 
-Không áp SPA fallback lên API, tệp riêng tư, hiện vật nội bộ hoặc asset thiếu. Các đường origin và hostname thay thế phải có kiểm soát tương đương đường được công bố.
+Never apply SPA fallbacks to APIs, private files, internal artifacts, or missing assets. Origins and alternate hostnames enforce controls equivalent to published paths.
 
-Nếu có reverse proxy nội bộ phục vụ file sau kiểm tra quyền, đường nội bộ không được gọi trực tiếp từ client để bỏ qua bước đó.
+Where internal reverse proxies serve files post-authorization, clients must not invoke internal paths directly to skip authorization.
 
-### SR-004 — Quyền đọc riêng tư
+### SR-004 — Private read authorization
 
-Mỗi GET, HEAD, Range hoặc conditional request tới tài nguyên riêng tư phải kiểm tra danh tính, tenant, quyền hiện tại và trạng thái phiên bản trước phản hồi nội dung hoặc metadata cần bảo vệ.
+Every `GET`, `HEAD`, `Range`, or conditional request for private resources must verify identity, tenant, current permissions, and version state prior to returning protected content or metadata.
 
-Tệp chưa đạt điều kiện sử dụng hoặc đã bị thu hồi không được phục vụ bằng cách đổi đuôi URL, gọi origin trực tiếp hoặc dùng ETag cũ.
+Ineligible or revoked files must not be served by altering URL extensions, hitting origins directly, or presenting stale `ETag`s.
 
-Người không có quyền nhận phản hồi theo chính sách lỗi đã công bố, không nhận object key nội bộ, URL có quyền truy cập hay metadata của tenant khác.
+Unauthorized callers receive responses per published error policy without internal object keys, capability URLs, or other tenants' metadata.
 
-### SR-005 — MIME và nội dung chủ động
+### SR-005 — MIME and active content
 
-Content-Type lấy từ metadata có thẩm quyền hoặc manifest. Mọi phản hồi tài nguyên trong phạm vi áp dụng gửi X-Content-Type-Options: nosniff theo hồ sơ header.
+`Content-Type` derives from authoritative metadata or manifests. In-scope resource responses send `X-Content-Type-Options: nosniff` per header profile.
 
-Nội dung người dùng không được phục vụ như mã hoặc document tin cậy trên origin ứng dụng. Chức năng preview nếu có cần ranh giới và chính sách riêng.
+User content must never be served as trusted code or documents on the application origin. Previews if supported require dedicated boundaries and policies.
 
-Tên tệp download và header phải được tạo an toàn, không đưa ký tự điều khiển hoặc giá trị chưa kiểm tra vào response header.
+Download filenames and headers must be built safely without inserting control characters or unvalidated values into response headers.
 
-### SR-006 — Cache theo lớp dữ liệu
+### SR-006 — Caching per data class
 
-Asset công khai có URL bất biến có thể dùng max-age 31.536.000 giây trong ví dụ. Entry HTML công khai phải xác minh lại theo no-cache; entry chứa dữ liệu cá nhân áp chính sách riêng tư.
+Public immutable-URL assets may use `max-age=31536000` seconds in the example. Public entry HTML must revalidate via `no-cache`; entries with personal data apply private policies.
 
-Tệp riêng tư dùng private, no-store, cache bypass tại CDN và không được service worker lưu vào cache ứng dụng trong mô hình ví dụ.
+Private files use `private, no-store`, CDN cache bypass, and must not be stored in service-worker app caches in the example model.
 
-Không cache công khai phản hồi riêng tư chỉ vì request có hậu tố static. Header và cấu hình CDN phải nhất quán cho phản hồi thành công, lỗi, redirect và xác minh lại.
+Never publicly cache private responses simply because a request has a static suffix. Headers and CDN configs must align across successes, errors, redirects, and revalidations.
 
-### SR-007 — Nguồn nạp và toàn vẹn
+### SR-007 — Loading sources and integrity
 
-Danh mục script, stylesheet và font bên ngoài phải có chủ sở hữu và phiên bản được chấp nhận. Không nạp mã từ URL tùy ý theo input người dùng.
+External scripts, stylesheets, and fonts require owners and approved versions. Never load code from arbitrary URLs derived from user input.
 
-Document ứng dụng có CSP phù hợp và được cưỡng chế. Script hoặc stylesheet bên ngoài thuộc danh mục yêu cầu pin phải có SRI cùng cấu hình cross-origin đã kiểm thử.
+Application documents enforce appropriate CSP. External scripts or stylesheets requiring pinning must carry SRI alongside tested cross-origin configs.
 
-Digest, manifest và artifact được tạo qua đường phát hành có quyền phù hợp. Ghi đè byte tại URL bất biến phải bị từ chối hoặc bị quy trình phát hành phát hiện trước công bố.
+Digests, manifests, and artifacts are generated via appropriately privileged release paths. Overwriting bytes at immutable URLs must be rejected or caught pre-publication.
 
-### SR-008 — Phát hành và phục hồi
+### SR-008 — Release and recovery
 
-Trước chuyển entry document, pipeline xác minh mọi asset được tham chiếu tồn tại, đúng digest và đúng header theo manifest.
+Prior to switching entry documents, pipelines verify every referenced asset exists with exact manifest digest and headers.
 
-Có bản phát hành tốt đã biết và quy trình rollback. Trong năm phút từ quyết định rollback, request entry document mới đi tới hạ tầng phải nhận phiên bản đã chấp nhận theo phạm vi đo đã nêu.
+Maintain known-good releases and rollback workflows. Within five minutes of a rollback decision, new entry-document requests hitting infrastructure receive the approved version within defined measurement scope.
 
-Hồ sơ rollback phải ghi giới hạn với client đã cache hoặc tab đang chạy. Không tuyên bố purge CDN là xóa được mọi bản client.
+Rollback profiles must state limits for cached clients or running tabs. Never claim CDN purges clear all client copies.
 
-### SR-009 — Thu hồi và cache quyền
+### SR-009 — Revocation and permission caches
 
-Với tệp riêng tư qua cổng tài nguyên, request đọc mới phải bị chặn trong 60 giây từ quyết định thu hồi có hiệu lực. Cache quyền và mọi điểm thực thi phải nằm trong ngân sách này.
+For private files via the resource gate, new read requests must be blocked within 60 seconds of revocation taking effect. Permission caches and all enforcement points must fit inside this budget.
 
-Nếu bổ sung URL ký, CDN riêng tư hoặc chế độ offline, phải đánh giá lại thời hạn token, cache key, nơi kiểm tra quyền và khả năng thu hồi trước khi giữ cùng cam kết.
+If adding signed URLs, private CDNs, or offline modes, re-evaluate token lifetimes, cache keys, authorization points, and revocability before retaining the same commitment.
 
-Không dùng trạng thái lỗi của nguồn quyền để tự chuyển sang cho phép hoặc phục vụ bản stale chưa được chính sách chấp nhận.
+Never let permission-source failures fail open or serve unapproved stale entries.
 
-### SR-010 — Quan sát và quản lý thay đổi
+### SR-010 — Observability and change governance
 
-Ghi release ID, artifact digest, phiên bản cache profile, người hoặc dịch vụ phát hành, thời điểm và kết quả thay đổi. Truy cập riêng tư có audit theo yêu cầu dữ liệu và nghiệp vụ.
+Log release ID, artifact digest, cache profile version, publishing actor/service, timestamp, and change result. Private accesses are audited per data and business needs.
 
-Không ghi session token, URL mang quyền truy cập hoặc query nhạy cảm vào log public/CDN ngoài chính sách. Metric không dùng đường dẫn tùy ý hoặc file ID làm nhãn không giới hạn.
+Never log session tokens, capability URLs, or sensitive queries into public/CDN logs outside policy. Metrics avoid arbitrary paths or file IDs as unbounded labels.
 
-Thay route, hostname, CDN rule, bucket policy, MIME mapping hoặc service worker phải được xem là thay đổi ranh giới bảo mật và có kiểm tra liên quan.
+Changing routes, hostnames, CDN rules, bucket policies, MIME mappings, or service workers must be treated as security-boundary changes with matching verification.
 
-## 10. Kiến trúc tham chiếu
+## 10. Reference architecture
 
 ```mermaid
 flowchart TD
-    CI[Pipeline có quyền phát hành] --> M[Artifact và manifest đã duyệt]
-    M --> A[Vùng asset công khai, chỉ đọc]
-    A --> CDN[CDN với cache profile công khai]
-    CDN --> B[Trình duyệt ứng dụng]
+    CI[Authorized release pipeline] --> M[Approved artifacts and manifest]
+    M --> A[Public asset zone, read-only]
+    A --> CDN[CDN with public cache profile]
+    CDN --> B[Application browser]
 
-    U[Người dùng upload] --> Q[Vùng cách ly riêng tư]
-    Q --> V[Kiểm tra bắt buộc và phiên bản]
-    V --> P[Kho tệp nghiệp vụ riêng tư]
-    B --> G[Cổng tài nguyên: danh tính, tenant, quyền, trạng thái]
+    U[User upload] --> Q[Private quarantine zone]
+    Q --> V[Mandatory checks and versioning]
+    V --> P[Private business file store]
+    B --> G[Resource gate: identity, tenant, permissions, state]
     G --> P
 
-    M -.-> L[Audit phát hành và giám sát]
+    M -.-> L[Release audit and monitoring]
     CDN -.-> L
     G -.-> L
 ```
 
-Hai đường public và private có thể dùng chung nhà cung cấp nhưng không được ngầm dùng chung quyền, route hoặc cache rule.
+Public and private paths may share a provider without implicitly sharing permissions, routes, or cache rules.
 
-Cổng tài nguyên cần quyết định trước khi kho dữ liệu hoặc reverse proxy phục vụ nội dung. Asset công khai không cần kiểm tra phiên người dùng chỉ để đọc, nhưng quá trình tạo và thay đổi asset vẫn phải được kiểm soát.
+The resource gate must decide before data stores or reverse proxies serve content. Public assets skip user-session checks for reads, yet asset creation and modification remain controlled.
 
-Đầu cuối origin, cache và trình duyệt đều là một phần của phép nghiệm thu; kiểm tra riêng cấu hình trên một server không đủ.
+Origin, cache, and browser endpoints are all part of acceptance; checking config on one server alone is insufficient.
 
-## 11. Ma trận kiểm thử và bằng chứng
+## 11. Test matrix and evidence
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
+| ID | Requirements | Scenario | Outcome to prove |
 | --- | --- | --- | --- |
-| T-01 | SR-001 | So sánh manifest với file thực tế có thể lấy từ public root | Không có hiện vật ngoài danh mục |
-| T-02 | SR-002 | Tài khoản upload hoặc worker thử sửa asset | Bị từ chối; quyền pipeline không bị chia sẻ |
-| T-03 | SR-003 | Đường traversal, encode không hợp lệ, alias và symlink trong môi trường thử | Không thoát root hoặc đi nhầm route |
-| T-04 | SR-003 | Asset thiếu, route API và đường hiện vật nội bộ | Không nhận fallback làm thay đổi lớp dữ liệu |
-| T-05 | SR-003 | Truy cập origin, bucket endpoint và hostname phụ | Không có đường bỏ qua chính sách |
-| T-06 | SR-004 | Cùng file ID được gọi bởi đúng người, người khác, tenant khác và vô danh | Quyền được giữ trên mọi đường và trạng thái |
-| T-07 | SR-004 | HEAD, Range, ETag sau thu hồi hoặc với sai quyền | Không lộ nội dung hoặc metadata cần bảo vệ |
-| T-08 | SR-005 | MIME sai, response lỗi HTML dưới URL script, nội dung chủ động upload | Không thực thi ngoài chính sách; header thực đúng |
-| T-09 | SR-006 | Làm nóng cache bằng người A rồi gọi bằng người B và vô danh | Không dùng lại phản hồi riêng tư |
-| T-10 | SR-006 | URL riêng tư có hậu tố .css hoặc .png; query và encoding khác nhau | Không phân loại public chỉ từ hình thức URL |
-| T-11 | SR-006 | Browser cache, CDN cache và service worker sau đăng xuất | Không có cache ứng dụng phục vụ tệp riêng tư ngoài quyền |
-| T-12 | SR-007 | Asset bên ngoài bị thay byte; origin ngoài danh mục; CSP chỉ report | Phát hiện hoặc chặn đúng lớp, không nhầm report với cưỡng chế |
-| T-13 | SR-008 | Deploy thiếu asset hoặc rollback phiên bản | Không tham chiếu tập chưa tồn tại; đạt mục tiêu cập nhật entry |
-| T-14 | SR-009 | Thu hồi trong lúc cache quyền còn tồn | Chặn request mới trong cận 60 giây đã công bố |
-| T-15 | SR-010 | CDN tạo lỗi, log query hoặc lượng đường dẫn lạ tăng | Không cache nhầm dữ liệu, không lộ credential, log có ngân sách |
+| T-01 | SR-001 | Compare manifest against files fetchable from public root | Zero uncatalogued artifacts |
+| T-02 | SR-002 | Upload account or worker tries modifying assets | Rejected; pipeline privileges unshared |
+| T-03 | SR-003 | Traversal paths, invalid encodings, aliases, and symlinks in test env | Never escapes root or hits wrong routes |
+| T-04 | SR-003 | Missing assets, API routes, and internal artifact paths | Fallbacks never alter data class |
+| T-05 | SR-003 | Probe origin, bucket endpoints, and secondary hostnames | Zero policy-bypass paths |
+| T-06 | SR-004 | Same `file_id` requested by authorized user, another user, another tenant, and anonymous | Permissions enforced across all paths and states |
+| T-07 | SR-004 | `HEAD`, `Range`, `ETag` post-revocation or with wrong permissions | Zero leaks of protected content or metadata |
+| T-08 | SR-005 | Wrong MIME, HTML error response under script URL, uploaded active content | No out-of-policy execution; accurate real headers |
+| T-09 | SR-006 | Warm cache as user A then fetch as user B and anonymous | Private responses never reused |
+| T-10 | SR-006 | Private URL with `.css` or `.png` suffix; varying queries and encodings | Never classified public by URL appearance |
+| T-11 | SR-006 | Browser cache, CDN cache, and service worker post-logout | No app cache serving private files out of privilege |
+| T-12 | SR-007 | External asset bytes swapped; unapproved origin; CSP report-only | Detected or blocked at right layer; never confuse report with enforce |
+| T-13 | SR-008 | Deploy missing asset or roll back version | Never references missing sets; hits entry-update target |
+| T-14 | SR-009 | Revoke while permission cache remains warm | New requests blocked within published 60s bound |
+| T-15 | SR-010 | CDN generates errors, logs queries, or odd-path volume spikes | Never caches wrong data, leaks credentials, or breaks log budgets |
 
-Kiểm thử cache phải quan sát cả phản hồi và việc origin hoặc cổng quyền có được gọi. Một response có header đúng nhưng CDN vẫn phục vụ bản đã lưu trái chính sách là chưa đạt.
+Cache testing must inspect both responses and whether the origin or authorization gate was actually invoked. A response showing right headers while the CDN serves a forbidden cached copy fails acceptance.
 
-Hồ sơ nghiệm thu cần gồm release ID, cấu hình route, quyền storage, cache profile, header từ từng tầng, kết quả theo nhiều danh tính và trạng thái cache. Với kiểm thử trình duyệt, ghi môi trường và phiên bản hỗ trợ; không suy từ một lần tải mới sang mọi đường cache.
+Acceptance records require release IDs, route configs, storage permissions, cache profiles, per-layer headers, and outcomes across identities and cache states. For browser tests, record environments and supported versions rather than extrapolating one fresh load across all cache paths.
 
-Dùng dữ liệu giả hoặc đã được phép và môi trường có kiểm soát để thử rò chéo người dùng. Không cần đưa secret thật vào public root để kiểm tra cơ chế chặn.
+Use synthetic or authorized data in controlled environments to test cross-user leaks. Never place real secrets into the public root just to test blocking.
 
-## 12. Những sai lầm thường gặp và duy trì chính sách
+## 12. Common mistakes and maintaining policy
 
-| Cách làm thiếu | Hệ quả | Điều cần bổ sung |
+| Insufficient practice | Consequence | What to add |
 | --- | --- | --- |
-| “Tệp tĩnh thì public” | Lộ tài liệu riêng tư | Phân loại theo dữ liệu và quyền |
-| Đưa cả workspace vào web root | Lộ hiện vật ngoài ý định | Artifact và manifest được chọn |
-| Chỉ chặn ở giao diện hoặc CDN | Origin có thể vẫn mở | Kiểm soát mọi đường vào |
-| Dựa vào đuôi URL để chọn cache | Phản hồi động riêng tư bị dùng lại | Metadata route và lớp dữ liệu có thẩm quyền |
-| Dùng no-cache để diễn đạt không lưu | Cache vẫn có thể giữ dữ liệu | Hiểu đúng chỉ thị và kiểm thử nhiều tầng |
-| Vary hoặc CORS thay phân quyền | Client khác vẫn có thể truy cập | Cổng kiểm tra quyền tại server |
-| nosniff thay kiểm tra nội dung chủ động | Nội dung vẫn có thể được xử lý theo MIME được khai báo | Loại tệp, origin và ngữ cảnh sử dụng |
-| URL có hash nhưng cho phép ghi đè | Cache giữ các byte khác nhau dưới cùng URL | Bất biến artifact và quyền phát hành |
-| CSP ở Report-Only được báo là đã chặn | Vi phạm chỉ được ghi nhận | Cưỡng chế và kiểm thử trình duyệt |
-| Purge CDN được xem là thu hồi mọi bản | Client có thể còn cache hoặc dữ liệu đã tải | Cam kết theo phạm vi thực có thể kiểm soát |
+| "Static files are public" | Leaks private documents | Classify by data and permissions |
+| Dumping whole workspace into web root | Exposes unintended artifacts | Curated artifacts and manifests |
+| Blocking only at UI or CDN | Origin may stay open | Control every entry path |
+| Picking caching by URL extension | Dynamic private responses reused | Route metadata and authoritative data class |
+| Using `no-cache` to mean do not store | Caches can still retain data | Understand directives and test across tiers |
+| `Vary` or CORS replacing authorization | Other clients can still access | Server-side authorization gate |
+| `nosniff` replacing active-content checks | Content still runs under declared MIME | File types, origins, and usage contexts |
+| Hash URLs yet allowing overwrites | Caches hold differing bytes under same URL | Immutable artifacts and release rights |
+| Reporting `Report-Only` CSP as blocking | Violations are only logged | Enforce and test in browsers |
+| Treating CDN purge as revoking all copies | Clients keep caches or downloaded data | Commit within actually controllable scope |
 
-Ở bước phân tích, lập danh mục tài nguyên và ranh giới dữ liệu: cái gì công khai, cái gì phụ thuộc quyền, cái gì chưa tin cậy và cái gì không được phát hành.
+At analysis, build a resource inventory and data boundaries: what is public, permission-dependent, untrusted, and unreleased.
 
-Ở bước thiết kế, chốt storage, origin, route, quyền ghi, MIME, cache và vòng đời. Xác định các nguồn script hoặc style được tin cậy cùng yêu cầu toàn vẹn và cô lập.
+At design, pin storage, origins, routes, write rights, MIME, caching, and lifecycles. Identify trusted script or style sources with integrity and isolation rules.
 
-Ở bước triển khai, quản lý artifact, manifest và cấu hình hạ tầng có phiên bản. Tách quyền phát hành khỏi quyền runtime; bảo đảm một thay đổi CDN rule không âm thầm mở quyền cho dữ liệu riêng tư.
+At implementation, manage artifacts, manifests, and infrastructure configs with versions. Separate release privileges from runtime privileges; ensure CDN rule edits never silently expose private data.
 
-Ở bước kiểm thử, đối chiếu chính sách trên request thật qua origin, CDN và trình duyệt. Dùng nhiều danh tính, trạng thái cache, phương thức và phiên bản tài nguyên.
+At testing, reconcile policy on real requests through origin, CDN, and browsers using varied identities, cache states, methods, and resource versions.
 
-Ở bước vận hành, theo dõi hiện vật ngoài manifest, thay đổi quyền storage, cache profile, nguồn nạp và lỗi phát hành. Khi có sự cố, rollback hoặc thu hồi theo đúng phạm vi đã cam kết và lưu bằng chứng.
+At operations, watch unmanifested artifacts, storage permission shifts, cache profiles, loading sources, and release errors. On incidents, roll back or revoke strictly within committed scope and preserve evidence.
 
-Một static resource policy có thể nghiệm thu phải nối được **rủi ro → phân loại tài nguyên → quyền đọc và ghi → đường phục vụ → MIME và cache → toàn vẹn phiên bản → phát hành, thu hồi và bằng chứng kiểm thử**. Nhờ đó, phân phối tệp tĩnh trở thành một phần rõ ràng của thiết kế bảo mật.
+A verifiable static resource policy must connect **risk → resource classification → read and write rights → serving path → MIME and caching → version integrity → release, revocation, and test evidence**. Through this chain, static file delivery becomes an explicit part of security design.

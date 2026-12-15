@@ -1,100 +1,100 @@
 # Single Logout
 
-**Single Logout (SLO)** trong SAML là cơ chế phối hợp kết thúc các phiên thuộc cùng một quan hệ đăng nhập liên kết. Khi người dùng đăng xuất tại một ứng dụng hoặc tại Identity Provider (IdP), các bên tham gia trao đổi thông điệp để kết thúc những phiên liên quan, thay vì mỗi ứng dụng tiếp tục giữ một phiên độc lập mà người dùng không biết.
+**Single Logout (SLO)** in SAML is a mechanism for coordinating the termination of sessions belonging to the same federated sign-in relationship. When a user signs out at an application or at the Identity Provider (IdP), participating parties exchange messages to terminate related sessions, rather than each application retaining an independent session unknown to the user.
 
-Ví dụ, Mai đăng nhập qua IdP của công ty rồi mở cổng nhân sự và ứng dụng chấm công. Trên trình duyệt đang có phiên IdP và phiên riêng tại từng ứng dụng. Nếu cổng nhân sự chỉ xóa phiên của chính nó, Mai vẫn có thể sử dụng ứng dụng chấm công. Khi mở lại cổng nhân sự, phiên IdP còn hiệu lực cũng có thể giúp Mai đăng nhập lại mà không nhập mật khẩu.
+For example, Mai signs in through the company IdP and opens both the HR portal and the time-tracking app. In the browser, there is an IdP session and separate sessions at each application. If the HR portal only deletes its own session, Mai can still use the time-tracking app. Reopening the HR portal while the IdP session remains valid may also sign Mai back in without entering a password.
 
-Trong nền tảng IAM, SLO giúp quản lý việc kết thúc phiên giữa các hệ thống. Tuy nhiên, phạm vi của nó là các phiên tham gia luồng liên kết có thể được xác định và xử lý; không mặc nhiên bao gồm mọi thiết bị, mọi ứng dụng hay mọi loại thông tin xác thực của người dùng.
+In an IAM platform, SLO helps manage session termination across systems. However, its scope covers participating sessions in the federation flow that can be identified and processed; it does not automatically include every device, every application, or every type of user credential.
 
-## 1. Xác định người dùng đang đăng xuất khỏi đâu
+## 1. Identifying where the user is signing out from
 
-Trước khi thiết kế nút “Đăng xuất”, cần làm rõ kết quả mà ứng dụng cam kết:
+Before designing a "Sign out" button, clarify the outcome the application commits to:
 
-| Thao tác | Kết quả cần hiểu đúng |
+| Action | Outcome to understand accurately |
 |---|---|
-| Đăng xuất cục bộ tại một SP | Kết thúc phiên của ứng dụng đó theo phạm vi đã chọn |
-| Kết thúc phiên tại IdP | Kết thúc phiên do IdP quản lý; phiên SP đã tạo cần được xử lý riêng hoặc thông qua SLO |
-| SAML Single Logout | Phối hợp kết thúc các phiên liên quan tại những bên tham gia federation |
-| “Đăng xuất mọi thiết bị” | Chức năng quản trị phiên rộng hơn, phải được hệ thống hỗ trợ và xác định phạm vi rõ ràng |
-| Vô hiệu hóa tài khoản | Chặn việc sử dụng tài khoản theo chính sách; không nên giả định mọi phiên đang tồn tại đã bị thu hồi ngay |
+| Local sign-out at an SP | Ends that application's session within the chosen scope |
+| Ending session at IdP | Ends the session managed by the IdP; existing SP sessions must be handled separately or via SLO |
+| SAML Single Logout | Coordinates terminating related sessions across federation participants |
+| "Sign out of all devices" | Broader session management function; must be supported by the system with clearly defined scope |
+| Disabling account | Blocks account usage per policy; should not assume all existing sessions have been immediately revoked |
 
-Trong ví dụ của Mai, sản phẩm có thể cung cấp hai lựa chọn: đăng xuất khỏi cổng nhân sự hoặc đăng xuất khỏi các ứng dụng liên kết trong phiên hiện tại. Nhãn và thông báo phải phản ánh hành vi thực tế của triển khai.
+In Mai's example, the product might offer two options: sign out of the HR portal or sign out of federated applications in the current session. Labels and messages must reflect the actual behavior of the implementation.
 
-Việc xóa cookie trên trình duyệt cũng cần đi cùng vô hiệu hóa trạng thái phiên thích hợp ở máy chủ. Nếu bản ghi phiên vẫn được chấp nhận, chỉ làm biến mất cookie hiện tại chưa đủ để bảo đảm một bản sao của định danh phiên không tiếp tục được sử dụng.
+Deleting cookies in the browser must also accompany invalidating the appropriate session state on the server. If the session record remains accepted, merely making the current cookie disappear is insufficient to ensure a copy of the session identifier cannot continue to be used.
 
-## 2. Những thành phần tham gia giao thức
+## 2. Protocol participants
 
-Trong trường hợp thông thường, IdP đóng vai trò **session authority**, còn các Service Provider (SP) là **session participant**. SLO dùng `LogoutRequest` và `LogoutResponse`; IdP phối hợp gửi yêu cầu đến các bên liên quan. Luồng có thể bắt đầu tại SP hoặc IdP. Endpoint tương ứng được mô tả bằng `SingleLogoutService`, với binding mà hai bên hỗ trợ. Các quy tắc của profile nằm trong [OASIS SAML Profiles, mục 4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+In the typical case, the IdP acts as the **session authority**, while Service Providers (SPs) are **session participants**. SLO uses `LogoutRequest` and `LogoutResponse`; the IdP coordinates sending requests to relevant parties. The flow can be initiated at an SP or at the IdP. Corresponding endpoints are described by `SingleLogoutService`, with a binding supported by both sides. Profile rules are in [OASIS SAML Profiles, Section 4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Các giá trị sau giúp triển khai xác định đúng thông điệp và phiên:
+The following values help implementations identify the right message and session:
 
-- **Issuer:** thực thể phát thông điệp, cần được đối chiếu với đối tác đã tin cậy.
-- **NameID và ngữ cảnh của nó:** định danh chủ thể giữa các bên; giá trị, định dạng và các qualifier liên quan cần được xử lý đúng.
-- **SessionIndex:** liên kết yêu cầu với phiên xác thực SAML tương ứng.
-- **ID và InResponseTo:** giúp liên hệ phản hồi với yêu cầu đang chờ.
-- **IssueInstant, NotOnOrAfter khi có:** cung cấp thông tin thời gian để xử lý theo giao thức và chính sách.
+- **Issuer:** the entity issuing the message, which must be matched against a trusted partner.
+- **NameID and its context:** the subject identifier across parties; value, format, and related qualifiers must be handled properly.
+- **SessionIndex:** links the request to the corresponding SAML authentication session.
+- **ID and InResponseTo:** correlate a response with a pending request.
+- **IssueInstant, NotOnOrAfter when present:** provide timing information for processing per protocol and policy.
 
-SP không nên tìm người cần đăng xuất chỉ bằng email do trình duyệt gửi lên. Khi tạo phiên sau đăng nhập SAML thành công, SP cần giữ đủ thông tin liên kết với đối tác và phiên xác thực đã được xác minh.
+The SP should not look up who to sign out solely by an email sent by the browser. When creating a session after a successful SAML sign-in, the SP needs to retain sufficient information linking to the verified partner and authentication session.
 
-Một mô hình dữ liệu minh họa cho cổng nhân sự có thể là:
+An illustrative data model for the HR portal might be:
 
 ```text
-Đối tác IdP + NameID kèm ngữ cảnh + SessionIndex
-    -> tập định danh phiên cục bộ tương ứng
+IdP partner + NameID with context + SessionIndex
+    -> set of corresponding local session identifiers
 ```
 
-Đây là mô hình thiết kế, không phải định dạng lưu trữ do SAML bắt buộc. Nó thể hiện rằng SessionIndex không phải cookie của ứng dụng, và không nên được xử lý như một định danh toàn cục độc lập với Issuer và chủ thể.
+This is a design model, not a storage format mandated by SAML. It shows that SessionIndex is not the application's cookie, and should not be processed as a global identifier independent of Issuer and subject.
 
-## 3. Luồng bắt đầu tại SP
+## 3. SP-initiated flow
 
-Giả sử Mai chọn đăng xuất liên kết từ cổng nhân sự. Sơ đồ dưới đây minh họa trường hợp cả cổng nhân sự và ứng dụng chấm công đều hỗ trợ SLO:
+Suppose Mai chooses federated sign-out from the HR portal. The diagram below illustrates the case where both the HR portal and the time-tracking app support SLO:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt của Mai
-    participant HR as Cổng nhân sự (SP)
-    participant I as IdP công ty
-    participant T as Chấm công (SP)
-    U->>HR: Chọn đăng xuất liên kết
-    HR->>HR: Kết thúc phiên cục bộ, giữ context giao dịch logout
+    participant U as Mai's browser
+    participant HR as HR Portal (SP)
+    participant I as Corporate IdP
+    participant T as Time-tracking (SP)
+    U->>HR: Choose federated sign-out
+    HR->>HR: End local session, retain logout transaction context
     HR->>I: LogoutRequest R1
-    I->>I: Xác định các phiên và bên tham gia liên quan
+    I->>I: Identify related sessions and participants
     I->>T: LogoutRequest R2
-    T->>T: Xác minh yêu cầu và vô hiệu hóa phiên phù hợp
-    T-->>I: LogoutResponse cho R2
-    I->>I: Kết thúc phiên IdP theo phạm vi yêu cầu
-    I-->>HR: LogoutResponse cho R1
-    HR-->>U: Hiển thị kết quả đã xác minh
+    T->>T: Verify request and invalidate matching sessions
+    T-->>I: LogoutResponse for R2
+    I->>I: End IdP session per requested scope
+    I-->>HR: LogoutResponse for R1
+    HR-->>U: Display verified result
 ```
 
-Mũi tên giữa các hệ thống biểu diễn trao đổi giao thức. Tùy binding, thông điệp có thể đi qua trình duyệt hoặc qua kết nối máy chủ; sơ đồ không quy định mọi mũi tên là lời gọi HTTP trực tiếp.
+Arrows between systems represent protocol exchanges. Depending on the binding, messages may traverse the browser or server-to-server connections; the diagram does not prescribe that every arrow is a direct HTTP call.
 
-R1 và R2 là hai yêu cầu khác nhau. IdP dùng thông tin phiên tương ứng tại ứng dụng chấm công khi phát R2; không chuyển nguyên định danh dành cho cổng nhân sự sang mọi SP. Điều này đặc biệt cần chú ý khi các SP nhận NameID khác nhau cho cùng một người.
+R1 and R2 are two distinct requests. The IdP uses the session information corresponding to the time-tracking app when issuing R2; it does not forward the exact identifier meant for the HR portal to every SP. This requires special attention when SPs receive different NameIDs for the same person.
 
-Việc giữ context giao dịch logout cũng khác với giữ phiên ứng dụng còn hoạt động. Cổng nhân sự có thể vô hiệu hóa phiên sử dụng nghiệp vụ nhưng vẫn lưu ID yêu cầu, đối tác kỳ vọng và thời hạn chờ phản hồi để hoàn tất giao thức.
+Retaining logout transaction context also differs from keeping an active application session. The HR portal can invalidate the business-usage session while still storing the request ID, expected partner, and response timeout to complete the protocol.
 
-Nếu SLO bắt đầu từ giao diện IdP, IdP xác định phạm vi cần kết thúc và khởi tạo trao đổi với các SP liên quan. Khi không có SP gửi yêu cầu ban đầu, không có bước trả phản hồi cuối cùng cho một SP khởi tạo như trong sơ đồ trên.
+If SLO starts from the IdP interface, the IdP determines the scope to terminate and initiates exchanges with relevant SPs. When no SP sent an initial request, there is no final step returning a response to an initiating SP as in the diagram above.
 
-## 4. SessionIndex quyết định phạm vi phiên
+## 4. SessionIndex determines session scope
 
-Một người có thể có nhiều phiên tại cùng ứng dụng, chẳng hạn một phiên trên laptop và một phiên trên điện thoại. Thiết kế cần phân biệt việc kết thúc một phiên xác thực liên kết với việc kết thúc mọi phiên của tài khoản.
+A user may hold multiple sessions at the same application, such as one on a laptop and one on a phone. The design must distinguish ending one federated authentication session from ending all sessions of the account.
 
-Theo profile SLO và phần làm rõ E38, khi SP là bên yêu cầu với vai trò session participant, yêu cầu phải có ít nhất một `SessionIndex`. Session authority có thể bỏ các phần tử này khi yêu cầu kết thúc mọi phiên áp dụng của chủ thể. Xem [OASIS SAML Errata 05, E38](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html).
+Per the SLO profile and clarification E38, when an SP is the requester acting as a session participant, the request must contain at least one `SessionIndex`. The session authority may omit these elements when requesting termination of all applicable sessions of the subject. See [OASIS SAML Errata 05, E38](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html).
 
-Vì vậy, không nên suy luận từ việc `SessionIndex` là phần tử tùy chọn trong schema rằng SP có thể tùy ý bỏ nó trong mọi luồng. Schema mô tả cấu trúc chung; profile bổ sung các yêu cầu cho ngữ cảnh sử dụng.
+Therefore, do not deduce from `SessionIndex` being an optional element in the schema that an SP can arbitrarily omit it in every flow. The schema describes general structure; the profile adds requirements for the usage context.
 
-Đối với ví dụ của Mai, nhóm triển khai phải trả lời được:
+For Mai's example, the implementation team must answer:
 
-1. Phiên nào của cổng nhân sự được liên kết với SessionIndex nhận khi đăng nhập?
-2. Nếu nhiều phiên cục bộ cùng liên kết với context đó, yêu cầu được áp dụng đến những phiên nào?
-3. Một yêu cầu từ IdP không có SessionIndex được xử lý trong phạm vi chủ thể và đối tác nào?
-4. Phiên trên thiết bị khác có thực sự nằm trong phạm vi vừa xác định không?
+1. Which HR portal sessions are linked to the SessionIndex received at sign-in?
+2. If multiple local sessions share that context, which sessions does the request apply to?
+3. Within what subject and partner scope is a request from the IdP without a SessionIndex processed?
+4. Do sessions on other devices actually fall within the identified scope?
 
-Không thay định danh SAML bằng ID tài khoản nội bộ rồi xóa mọi phiên của tài khoản mà bỏ qua các giới hạn trên. Đồng thời, cũng không chỉ xóa phiên gắn với cookie đang có nếu yêu cầu hợp lệ nhắm đến nhiều phiên đã được liên kết.
+Do not replace the SAML identifier with the internal account ID and delete all sessions of the account while ignoring the constraints above. Conversely, do not delete only the session tied to the current cookie if a valid request targets multiple linked sessions.
 
-## 5. Ví dụ đọc LogoutRequest
+## 5. Example of reading a LogoutRequest
 
-XML tự tạo dưới đây minh họa một yêu cầu từ cổng nhân sự gửi đến IdP:
+The self-authored XML below illustrates a request sent from the HR portal to the IdP:
 
 ```xml
 <samlp:LogoutRequest
@@ -115,51 +115,51 @@ XML tự tạo dưới đây minh họa một yêu cầu từ cổng nhân sự 
 </samlp:LogoutRequest>
 ```
 
-Địa chỉ, định danh và mốc thời gian trên chỉ là dữ liệu minh họa. Hệ thống thật phải tạo ID mới cho giao dịch và dùng thời gian hiện tại theo chính sách phù hợp; không tái sử dụng nguyên thông điệp mẫu.
+Addresses, identifiers, and timestamps above are illustrative data only. Real systems must generate new IDs per transaction and use current timestamps per policy; never reuse sample messages verbatim.
 
-Ví dụ chưa thể hiện chữ ký hay cách đóng gói binding. Với HTTP-Redirect, chữ ký của binding liên quan đến các tham số truy vấn theo quy tắc của binding; với HTTP-POST, không thể coi việc Base64 XML là bảo vệ tính toàn vẹn. Triển khai cần thư viện SAML xử lý đúng cơ chế ký và xác minh, không tự ghép chuỗi rồi kiểm tra theo một quy tắc dùng chung cho mọi binding.
+The example does not yet show signatures or binding packaging. For HTTP-Redirect, the binding signature covers query parameters according to binding rules; for HTTP-POST, Base64-encoded XML cannot be treated as integrity protection. Implementation requires a SAML library that properly handles signing and verification mechanisms, rather than manually concatenating strings and checking with one generic rule for all bindings.
 
-Trường `Reason` mô tả lý do, không tự chứng minh người gửi có quyền đăng xuất một phiên. Thông điệp vẫn phải được xác thực và đối chiếu với quan hệ phiên phù hợp.
+The `Reason` attribute describes the reason; it does not prove the sender has authority to log out a session. The message must still be authenticated and matched against the appropriate session relationship.
 
-## 6. Front-channel và back-channel
+## 6. Front-channel and back-channel
 
-Hai cách truyền phổ biến có đặc điểm vận hành khác nhau:
+Two common transport methods have different operational characteristics:
 
-| Cách truyền | Ví dụ | Đặc điểm cần tính đến |
+| Transport | Example | Characteristics to account for |
 |---|---|---|
-| Front-channel | HTTP-Redirect hoặc HTTP-POST qua trình duyệt | Phụ thuộc việc trình duyệt tiếp tục luồng; có thể bị gián đoạn khi đóng tab hoặc lỗi điều hướng |
-| Back-channel | SOAP giữa các máy chủ | Cần kết nối mạng và cơ chế xác thực giữa các bên; bên nhận phải tìm phiên mà không dựa vào cookie trình duyệt hiện tại |
+| Front-channel | HTTP-Redirect or HTTP-POST via browser | Depends on the browser continuing the flow; can be interrupted if tabs close or navigation fails |
+| Back-channel | SOAP server-to-server | Requires network connectivity and mutual authentication; recipient must locate sessions without relying on current browser cookies |
 
-Các lựa chọn binding cho SLO được trình bày trong [OASIS SAML Technical Overview, mục 5.3](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html). Không phải mọi sản phẩm hay mọi kết nối đã hoạt động với SSO đều hỗ trợ cùng một cách SLO.
+Binding options for SLO are presented in [OASIS SAML Technical Overview, Section 5.3](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html). Not every product or every connection already working with SSO supports the same SLO method.
 
-Trong triển khai cổng nhân sự, endpoint nhận đăng nhập và endpoint nhận logout cần được phân biệt. Cấu hình ACS đúng không tự tạo ra cấu hình `SingleLogoutService` đúng. Nhóm tích hợp phải đối chiếu binding, địa chỉ nhận yêu cầu, địa chỉ nhận phản hồi nếu khác nhau và khả năng của từng bên.
+In the HR portal deployment, the sign-in receiving endpoint and logout receiving endpoint must be distinguished. A valid ACS configuration does not automatically produce a valid `SingleLogoutService` configuration. Integration teams must verify bindings, request-receiving address, response-receiving address if different, and each party's capabilities.
 
-Back-channel có thể vô hiệu hóa trạng thái phiên phía máy chủ dù cookie cũ còn trong trình duyệt. Khi trình duyệt gửi cookie đó ở lần truy cập tiếp theo, ứng dụng phải từ chối phiên đã bị vô hiệu hóa. Nếu cụm ứng dụng dùng nhiều node, mọi node phải nhìn thấy kết quả kết thúc phiên qua cơ chế lưu trữ hoặc đồng bộ thích hợp.
+Back-channel can invalidate server-side session state even while an old cookie remains in the browser. When the browser sends that cookie on the next request, the application must reject the invalidated session. If the application cluster runs multiple nodes, every node must observe the session termination via an appropriate storage or synchronization mechanism.
 
-Với front-channel, cần thử trên các trình duyệt và cấu hình cookie được hỗ trợ thực tế. Không giả định tất cả chuỗi chuyển hướng, form POST hoặc cách nhúng nội dung đều có hành vi giống nhau. Tương tự, không hứa rằng back-channel luôn thay thế được một SP chỉ hỗ trợ front-channel.
+With front-channel, test across actually supported browsers and cookie configurations. Do not assume all redirect chains, POST forms, or iframe embeddings behave identically. Similarly, do not promise that back-channel can always replace an SP that only supports front-channel.
 
-## 7. Xác minh thông điệp trước khi tác động đến phiên
+## 7. Verify messages before affecting sessions
 
-SLO thay đổi trạng thái truy cập nên phải được xử lý bằng thư viện giao thức và chính sách tin cậy phù hợp. Với POST hoặc Redirect trong profile này, thông điệp phải được ký; các binding khác phải cung cấp cơ chế xác thực và bảo vệ toàn vẹn tương ứng. Yêu cầu này được nêu trong [OASIS SAML Profiles, mục 4.4.3–4.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+SLO modifies access state, so it must be processed with a protocol library and appropriate trust policy. With POST or Redirect in this profile, messages must be signed; other bindings must provide corresponding authentication and integrity protection. This requirement is stated in [OASIS SAML Profiles, Sections 4.4.3–4.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Đội phát triển cổng nhân sự nên kiểm tra các nhóm điều kiện sau trong cấu hình và cách tích hợp thư viện:
+The HR portal development team should verify the following condition groups in library configuration and integration:
 
-1. **Đúng đối tác:** Issuer thuộc kết nối đã tin cậy; khóa xác minh đến từ cấu hình hoặc metadata đã được chấp nhận, không phải khóa tùy ý trong thông điệp.
-2. **Đúng thông điệp và đích:** parser nhận đúng loại thông điệp; Destination khi có và endpoint xử lý được đối chiếu theo quy tắc giao thức.
-3. **Đúng phạm vi phiên:** NameID, qualifier và SessionIndex được liên kết với phiên xác thực tương ứng của đối tác đó.
-4. **Đúng giao dịch:** LogoutResponse được liên hệ với yêu cầu đang chờ bằng InResponseTo và đối tác kỳ vọng; không lấy phản hồi bất kỳ để đánh dấu giao dịch khác thành công.
-5. **Đúng thời gian:** áp dụng điều kiện thời gian của thông điệp, độ lệch đồng hồ cho phép và giới hạn chờ của triển khai.
-6. **Chống phát lại và xử lý lặp an toàn:** quản lý ID đã xử lý; yêu cầu lặp không được tạo thêm tác động ngoài phạm vi hoặc làm sống lại phiên.
+1. **Right partner:** Issuer belongs to a trusted connection; verification key comes from accepted config or metadata, not an arbitrary key inside the message.
+2. **Right message and destination:** parser receives the expected message type; Destination when present and the processing endpoint are matched per protocol rules.
+3. **Right session scope:** NameID, qualifiers, and SessionIndex are linked to the corresponding authentication session of that partner.
+4. **Right transaction:** LogoutResponse is correlated to a pending request via InResponseTo and expected partner; do not take an arbitrary response to mark another transaction successful.
+5. **Right timing:** apply message time conditions, allowed clock skew, and implementation wait limits.
+6. **Anti-replay and safe idempotency:** manage processed IDs; duplicate requests must not cause out-of-scope effects or resurrect sessions.
 
-RelayState chỉ nên mang trạng thái điều hướng được kiểm soát hoặc một tham chiếu khó đoán đến trạng thái lưu phía máy chủ. Không chuyển hướng đến URL tùy ý do người gửi đưa vào. Giao diện nội bộ để người dùng bắt đầu logout cũng cần cơ chế chống yêu cầu giả mạo phù hợp; không tắt toàn bộ bảo vệ CSRF của ứng dụng chỉ để một endpoint SAML hoạt động.
+RelayState should only carry controlled navigation state or an unpredictable reference to server-side stored state. Do not redirect to arbitrary URLs supplied by the sender. Internal UI endpoints allowing users to initiate logout also need appropriate protection against forged requests; do not disable all application CSRF protection just to make one SAML endpoint work.
 
-Các kiểm soát parser XML như tắt DTD và external entity resolution vẫn cần thiết. Việc đọc được XML và tìm thấy chuỗi “LogoutRequest” không phải là xác minh giao thức.
+XML parser controls such as disabling DTD and external entity resolution remain necessary. Parsing XML and finding the string "LogoutRequest" is not protocol verification.
 
-## 8. Thành công cục bộ và PartialLogout
+## 8. Local success and PartialLogout
 
-SLO đi qua nhiều hệ thống nên có thể chỉ hoàn tất một phần. Trong SAML Core, trạng thái cấp cao `Success` từ session authority phản ánh việc kết thúc phiên tại chính authority; khi không nhận được xác nhận từ mọi bên liên quan, phản hồi có trạng thái cấp hai `PartialLogout`. Vì thế phải đọc cả cấu trúc trạng thái. Xem [OASIS SAML Core, mục 3.7.3.2](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+Because SLO traverses multiple systems, it may only complete partially. In SAML Core, a top-level status `Success` from the session authority reflects ending the session at the authority itself; when confirmation is not received from all involved parties, the response carries a second-level status `PartialLogout`. Therefore, the entire status structure must be read. See [OASIS SAML Core, Section 3.7.3.2](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Phần trạng thái tự tạo sau minh họa trường hợp đó:
+The self-authored status snippet below illustrates that case:
 
 ```xml
 <samlp:Status xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol">
@@ -169,47 +169,47 @@ Phần trạng thái tự tạo sau minh họa trường hợp đó:
 </samlp:Status>
 ```
 
-Đây chỉ là đoạn của LogoutResponse, không phải phản hồi hoàn chỉnh có thể gửi độc lập.
+This is only a fragment of LogoutResponse, not a complete response that can be sent standalone.
 
-Giả sử IdP kết thúc được phiên của Mai và cổng nhân sự đã kết thúc phiên của mình, nhưng ứng dụng chấm công bị mất kết nối. Giao diện có thể thông báo: “Bạn đã đăng xuất khỏi cổng nhân sự. Chưa xác nhận được việc đăng xuất khỏi một số ứng dụng liên kết.” Không nên hiển thị “Đã đăng xuất an toàn khỏi tất cả ứng dụng” khi bằng chứng không cho phép kết luận đó.
+Suppose the IdP ends Mai's session and the HR portal has ended its own session, but the time-tracking app lost connectivity. The UI can display: "You have signed out of the HR portal. Sign-out could not be confirmed for some federated applications." It should not display "Safely signed out of all applications" when evidence does not support that conclusion.
 
-Timeout còn có thể tạo ra kết quả chưa xác định: SP đã xử lý yêu cầu nhưng phản hồi không đến nơi. Nhật ký vận hành cần phân biệt chưa gửi được, đã gửi nhưng chưa nhận xác nhận và đã nhận phản hồi lỗi. Việc thiết kế thử lại phải tuân thủ giao thức và khả năng xử lý lặp, không gửi lại vô hạn hoặc khôi phục phiên để che lỗi.
+Timeouts can also produce indeterminate outcomes: the SP processed the request, yet the response never arrived. Operational logs must distinguish not yet sent, sent without confirmation, and error response received. Retry design must obey protocol and idempotency rules, never retrying infinitely or restoring sessions to mask errors.
 
-## 9. Quản lý trạng thái và các tình huống cạnh tranh
+## 9. State management and race conditions
 
-Ứng dụng thực tế có nhiều tab, nhiều request đồng thời và có thể chạy trên nhiều node. Một thiết kế cho cổng nhân sự cần xét cả trạng thái nghiệp vụ lẫn trạng thái của giao dịch SLO.
+Real applications have multiple tabs, concurrent requests, and may run on multiple nodes. A design for the HR portal must consider both business session state and SLO transaction state.
 
-Ví dụ, sau khi Mai bấm logout, một request đọc bảng lương từ tab cũ vẫn có thể đang bay trên mạng. Vô hiệu hóa phiên phải có hiệu lực trên các request tiếp theo theo cơ chế kiểm tra phiên của ứng dụng; giao diện đổi sang trang “Đã đăng xuất” không tự hủy được mọi tác vụ đã được máy chủ chấp nhận trước đó.
+For example, after Mai clicks logout, a request to read payroll from an old tab may still be in flight on the network. Session invalidation must take effect on subsequent requests per the application's session-checking mechanism; switching the UI to a "Signed out" page cannot cancel tasks already accepted by the server earlier.
 
-Một tình huống khác là thông điệp đăng nhập và thông điệp logout đến lệch thứ tự. SAML Core có quy tắc áp dụng logout cho assertion phù hợp đến sau khi yêu cầu logout vẫn còn hiệu lực. Thư viện và cách lưu trạng thái phải xử lý được trường hợp này. Không đơn giản coi “hiện chưa tìm thấy phiên” là lý do bỏ mọi thông tin của yêu cầu hợp lệ. Xem [OASIS SAML Core, mục 3.7.3.1](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+Another scenario is sign-in and logout messages arriving out of order. SAML Core has rules for applying logout to matching assertions arriving while the logout request remains valid. Libraries and state storage must handle this case. Do not simply treat "no session found currently" as a reason to discard all information from a valid request. See [OASIS SAML Core, Section 3.7.3.1](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Trong thiết kế lưu trữ, có thể cần dấu vết kết thúc phiên có thời hạn phù hợp, tập ID đã xử lý và context yêu cầu đang chờ. Các bản ghi này phải được giới hạn vòng đời và bảo vệ như dữ liệu liên quan đến phiên. Chúng không được biến thành lệnh chặn mọi lần xác thực hợp lệ trong tương lai của Mai chỉ vì cùng một tài khoản.
+In storage design, a time-bounded session-termination marker, a set of processed IDs, and pending request context may be needed. These records must have bounded lifecycles and be protected like session-related data. They must not become a permanent block on all future legitimate authentications by Mai just because it is the same account.
 
-Khi SLO hết thời gian chờ hoặc chỉ hoàn tất một phần, phiên cục bộ đã kết thúc không được tự bật lại. Người dùng muốn vào lại phải đi qua quá trình tạo phiên mới theo chính sách xác thực của hệ thống.
+When SLO times out or completes only partially, a local session that has ended must not be re-enabled automatically. A user wanting back in must go through creating a new session per the system's authentication policy.
 
-## 10. Kiểm chứng hành vi khi tích hợp
+## 10. Verifying behavior during integration
 
-Các tình huống sau là gợi ý kiểm chứng cho ví dụ công ty, không phải bằng chứng rằng một sản phẩm cụ thể đã hỗ trợ tất cả tính năng:
+The following scenarios are verification suggestions for the company example, not proof that a specific product supports all features:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Bắt đầu logout tại cổng nhân sự | Phiên cục bộ bị vô hiệu hóa và giao dịch SLO có context để đối chiếu phản hồi |
-| Bắt đầu logout tại IdP | Các SP liên quan xử lý được yêu cầu từ IdP mà không cần người dùng mở sẵn tab tại mỗi SP |
-| Một SP không phản hồi | Kết quả phản ánh việc chưa hoàn tất; phiên đã kết thúc vẫn giữ trạng thái kết thúc |
-| NameID hoặc SessionIndex không thuộc context của đối tác | Không tác động nhầm phiên của người khác hay môi trường khác |
-| Chữ ký sai hoặc Issuer không tin cậy | Thông điệp không được dùng để thay đổi trạng thái phiên |
-| LogoutResponse có InResponseTo không khớp | Không đánh dấu yêu cầu khác thành công |
-| Gửi lại một thông điệp đã xử lý | Không sinh tác động ngoài phạm vi hoặc làm phiên hoạt động trở lại |
-| Truy cập từ node khác sau logout | Node đó từ chối định danh phiên đã bị vô hiệu hóa |
-| Hai thiết bị có hai phiên riêng | Phạm vi kết thúc phù hợp với yêu cầu và chính sách, không dựa vào phỏng đoán |
-| Assertion phù hợp đến sau yêu cầu logout | Không tái lập phiên trái với quy tắc xử lý logout còn hiệu lực |
+| Logout initiated at HR portal | Local session is invalidated and SLO transaction has context to correlate response |
+| Logout initiated at IdP | Related SPs process requests from IdP without requiring the user to have open tabs at each SP |
+| One SP does not respond | Result reflects incomplete status; already-ended sessions stay ended |
+| NameID or SessionIndex outside partner context | Does not affect someone else's session or another environment by mistake |
+| Invalid signature or untrusted Issuer | Message is not used to change session state |
+| LogoutResponse with mismatched InResponseTo | Does not mark another request successful |
+| Replaying an already-processed message | Produces no out-of-scope effects and does not reactivate sessions |
+| Access from another node after logout | That node rejects the invalidated session identifier |
+| Two devices with two separate sessions | Termination scope matches request and policy, not guesswork |
+| Matching assertion arrives after logout request | Does not re-establish session contrary to active logout rules |
 
-Nhật ký hỗ trợ điều tra nên có mã giao dịch nội bộ, đối tác, thời điểm, kết quả xác minh và trạng thái của từng chặng cần thiết. Không ghi toàn bộ assertion, cookie phiên hoặc định danh cá nhân vào log thông thường. Nếu cần liên hệ các sự kiện, dùng tham chiếu nội bộ hoặc giá trị đã được bảo vệ phù hợp với chính sách dữ liệu.
+Investigation logs should include internal transaction ID, partner, timestamp, verification result, and status of each required leg. Do not write full assertions, session cookies, or personal identifiers into routine logs. If event correlation is needed, use internal references or protected values compliant with data policy.
 
-## 11. Đặt SLO trong vòng đời truy cập
+## 11. Placing SLO in the access lifecycle
 
-Khi Mai chủ động kết thúc công việc, SLO là công cụ phù hợp để phối hợp đóng các phiên liên kết đang được quản lý. Khi xử lý mất thiết bị, nghỉ việc hoặc nghi ngờ tài khoản bị chiếm, đội IAM còn phải xét thu hồi phiên trên các thiết bị khác, vô hiệu hóa tài khoản, thay đổi thông tin xác thực và quyền truy cập theo phạm vi sự cố.
+When Mai actively finishes work, SLO is an appropriate tool to coordinate closing managed federated sessions. When handling lost devices, offboarding, or suspected account compromise, the IAM team must also evaluate revoking sessions on other devices, disabling accounts, rotating credentials, and updating access rights according to incident scope.
 
-Một API token hoặc phiên của ứng dụng không tham gia quan hệ SAML không tự biến mất vì giao dịch SLO thành công. Những loại truy cập đó cần cơ chế thu hồi riêng hoặc thời hạn đã được thiết kế. Tương tự, SLO không xóa tài khoản, gỡ vai trò RBAC hay thu hồi mọi đặc quyền lâu dài của người dùng.
+An API token or session of an application not participating in SAML does not disappear automatically because an SLO transaction succeeded. Those access paths need separate revocation mechanisms or designed expirations. Similarly, SLO does not delete accounts, remove RBAC roles, or revoke all long-term user privileges.
 
-Hợp đồng vận hành giữa IdP và SP cần ghi rõ bên nào hỗ trợ SLO, binding nào được dùng, cách ánh xạ phiên, giới hạn thời gian chờ và cách thông báo kết quả chưa hoàn tất. Khi các điều này được kiểm chứng, nút đăng xuất mới thể hiện một hành vi có thể giải thích và kiểm toán được trong hệ thống IAM.
+The operational contract between IdP and SP should explicitly state which side supports SLO, which bindings are used, how sessions map, timeout limits, and how incomplete outcomes are reported. Once these are verified, the sign-out button reflects behavior that is explainable and auditable within the IAM system.

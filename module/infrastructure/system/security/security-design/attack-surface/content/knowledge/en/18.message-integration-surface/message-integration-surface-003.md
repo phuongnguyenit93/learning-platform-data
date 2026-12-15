@@ -1,78 +1,78 @@
 # Message broker
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của message broker trong kiến trúc tích hợp bất đồng bộ.
-- Xác định broker, cluster, listener, topic, queue, exchange, subscription và connector.
-- Lập bản đồ luồng producer, broker, consumer và các ranh giới tin cậy.
-- Đánh giá authentication, authorization, ACL và tenant isolation cho từng thao tác.
-- Thiết kế TLS, certificate, secret và workload identity cho kết nối broker.
-- Nhận diện rủi ro message injection, schema abuse, replay, duplicate, poison message và resource exhaustion.
-- Bảo vệ persistence, retention, replication, dead-letter queue và admin interface.
-- Giám sát message flow, quyền truy cập, thay đổi cấu hình và hành vi bất thường.
-- Kiểm thử message broker trong phạm vi được phê duyệt bằng tài khoản và dữ liệu fixture.
+- Explain the role of a message broker in asynchronous integration architectures.
+- Identify brokers, clusters, listeners, topics, queues, exchanges, subscriptions, and connectors.
+- Map producer, broker, and consumer flows along with trust boundaries.
+- Evaluate authentication, authorization, ACLs, and tenant isolation for each operation.
+- Design TLS, certificates, secrets, and workload identities for broker connections.
+- Recognize risks of message injection, schema abuse, replay, duplicates, poison messages, and resource exhaustion.
+- Protect persistence, retention, replication, dead-letter queues, and admin interfaces.
+- Monitor message flows, access permissions, configuration changes, and anomalous behavior.
+- Test a message broker within an approved scope using test accounts and fixture data.
 
-## 1. Message broker là gì?
+## 1. What is a message broker?
 
-**Message broker** là thành phần trung gian nhận, lưu trữ hoặc định tuyến message giữa các ứng dụng và dịch vụ. Broker giúp producer gửi dữ liệu mà không cần biết consumer đang chạy ở đâu hoặc xử lý vào thời điểm nào.
+A **message broker** is an intermediary component that receives, stores, or routes messages between applications and services. A broker lets producers send data without needing to know where consumers are running or when they will process it.
 
-Message broker thường hỗ trợ:
-- Giao tiếp bất đồng bộ giữa service.
-- Hàng đợi công việc và phân phối tải.
-- Publish/subscribe theo topic hoặc routing key.
-- Buffer khi consumer chậm hoặc tạm thời ngừng hoạt động.
-- Retry, acknowledgement và dead-letter handling.
-- Event streaming, lưu trữ log sự kiện và replay.
-- Tích hợp hệ thống nội bộ, đối tác và nền tảng cloud.
+Message brokers typically support:
+- Asynchronous communication between services.
+- Work queues and load distribution.
+- Publish/subscribe by topic or routing key.
+- Buffering when consumers are slow or temporarily unavailable.
+- Retries, acknowledgements, and dead-letter handling.
+- Event streaming, event log storage, and replay.
+- Integration across internal systems, partners, and cloud platforms.
 
-Một số hệ thống phổ biến gồm Apache Kafka, RabbitMQ, ActiveMQ, Apache Pulsar, NATS, Redis Streams và dịch vụ messaging managed của cloud provider. Mỗi sản phẩm có mô hình queue, topic, partition, acknowledgement, retention, authorization và clustering riêng.
+Common systems include Apache Kafka, RabbitMQ, ActiveMQ, Apache Pulsar, NATS, Redis Streams, and managed messaging services from cloud providers. Each product has its own queue, topic, partition, acknowledgement, retention, authorization, and clustering model.
 
-Broker không tự làm cho message đáng tin cậy. Message có thể đến từ client bị xâm nhập, producer lỗi, đối tác bên ngoài hoặc connector có quyền rộng. Consumer cần xác minh nguồn, schema, nội dung và quyền nghiệp vụ trước khi thực hiện hành động.
+A broker does not automatically make messages trustworthy. Messages can originate from compromised clients, buggy producers, external partners, or overly privileged connectors. Consumers must verify provenance, schema, content, and business permissions before taking action.
 
-## 2. Vì sao message broker thuộc attack surface?
+## 2. Why is a message broker part of the attack surface?
 
-Broker thường kết nối nhiều hệ thống và có thể chứa dữ liệu nghiệp vụ, lệnh xử lý, thông tin định danh hoặc sự kiện bảo mật. Một quyền publish rộng có thể cho phép attacker đưa message giả vào luồng xử lý. Một quyền consume quá rộng có thể làm lộ dữ liệu của nhiều service hoặc tenant.
+A broker often connects many systems and can hold business data, processing commands, identity information, or security events. Broad publish permission can allow an attacker to inject forged messages into processing pipelines. Overly broad consume permission can expose data across multiple services or tenants.
 
-Các thành phần cần kiểm kê:
-- Broker node, cluster và listener.
-- Producer, consumer và service identity.
-- Topic, queue, exchange, routing key và subscription.
-- Schema registry và message converter.
-- Connector, bridge, stream processor và integration runtime.
-- Admin API, management UI và metrics endpoint.
-- Replication, persistence, backup và storage.
-- Dead-letter queue, retry queue và replay tool.
-- Certificate, secret, token và KMS integration.
-- Network route, firewall, DNS và load balancer.
+Components to inventory:
+- Broker nodes, clusters, and listeners.
+- Producers, consumers, and service identities.
+- Topics, queues, exchanges, routing keys, and subscriptions.
+- Schema registries and message converters.
+- Connectors, bridges, stream processors, and integration runtimes.
+- Admin APIs, management UIs, and metrics endpoints.
+- Replication, persistence, backups, and storage.
+- Dead-letter queues, retry queues, and replay tools.
+- Certificates, secrets, tokens, and KMS integrations.
+- Network routes, firewalls, DNS, and load balancers.
 
-### 2.1. Inventory tối thiểu
+### 2.1. Minimum inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Broker ID | Mã định danh broker hoặc cluster |
-| Product/version | Sản phẩm, phiên bản và runtime |
-| Environment | Production, staging, development hoặc DR |
-| Owner | Nhóm vận hành và nhóm ứng dụng |
-| Listener | Hostname, port và protocol |
-| Network zone | Public, private, management hoặc isolated |
-| Authentication | SASL, certificate, token, identity provider hoặc cơ chế khác |
-| Authorization | ACL, role, policy và resource scope |
-| Topics/queues | Tên, purpose, owner và classification |
-| Producers/consumers | Workload identity và dependency |
-| Data classification | Mức nhạy cảm của message |
-| Retention | Thời gian lưu và chính sách xóa |
-| Persistence/replication | Durability, replica và backup |
-| Integrations | Connector, bridge, schema registry và webhook |
-| Monitoring | Audit, message metrics và alert |
-| Review | Evidence, exception và ngày rà soát |
+| Broker ID | Broker or cluster identifier |
+| Product/version | Product, version, and runtime |
+| Environment | Production, staging, development, or DR |
+| Owner | Operations team and application team |
+| Listener | Hostname, port, and protocol |
+| Network zone | Public, private, management, or isolated |
+| Authentication | SASL, certificate, token, identity provider, or other mechanism |
+| Authorization | ACL, role, policy, and resource scope |
+| Topics/queues | Names, purpose, owner, and classification |
+| Producers/consumers | Workload identities and dependencies |
+| Data classification | Sensitivity level of messages |
+| Retention | Retention duration and deletion policy |
+| Persistence/replication | Durability, replicas, and backups |
+| Integrations | Connectors, bridges, schema registry, and webhooks |
+| Monitoring | Audit logs, message metrics, and alerts |
+| Review | Evidence, exceptions, and review date |
 
-Inventory cần bao phủ broker production, broker dùng cho tích hợp, cluster tạm, môi trường test và các endpoint quản trị.
+The inventory must cover production brokers, integration brokers, temporary clusters, test environments, and administrative endpoints.
 
-## 3. Kiến trúc message flow và ranh giới tin cậy
+## 3. Message flow architecture and trust boundaries
 
-Một luồng messaging cơ bản gồm producer gửi message, broker xác thực và kiểm tra quyền, broker lưu hoặc định tuyến message, consumer nhận và xử lý.
+A basic messaging flow consists of a producer sending a message, the broker authenticating and checking permissions, the broker storing or routing the message, and a consumer receiving and processing it.
 
 ~~~mermaid
 flowchart LR
@@ -89,74 +89,74 @@ flowchart LR
     L --> C
 ~~~
 
-Sơ đồ là mô hình khái niệm. Một số broker tách control plane, data plane, metadata service, schema registry và storage node. Cần xác định chính xác thành phần nào nhận kết nối từ client và thành phần nào có quyền quản trị cluster.
+The diagram is a conceptual model. Some brokers separate the control plane, data plane, metadata service, schema registry, and storage nodes. Identify precisely which components accept client connections and which hold cluster administration privileges.
 
-### 3.1. Ranh giới cần lập bản đồ
+### 3.1. Boundaries to map
 
-- Producer nội bộ và producer bên ngoài.
-- Broker listener và network ingress.
-- Broker node với nhau trong cluster.
-- Consumer group hoặc subscription.
-- Schema registry và message converter.
-- Connector truy cập database, object storage hoặc SaaS.
-- Admin interface và control plane.
-- Persistence volume, replica và backup.
-- Dead-letter queue và công cụ replay.
-- Monitoring agent và audit pipeline.
+- Internal producers and external producers.
+- Broker listeners and network ingress.
+- Inter-broker nodes within a cluster.
+- Consumer groups or subscriptions.
+- Schema registries and message converters.
+- Connectors accessing databases, object storage, or SaaS.
+- Admin interfaces and the control plane.
+- Persistence volumes, replicas, and backups.
+- Dead-letter queues and replay tools.
+- Monitoring agents and audit pipelines.
 
-### 3.2. Câu hỏi lập bản đồ
+### 3.2. Mapping questions
 
-- Ai được publish vào topic hoặc queue?
-- Ai được consume, browse, list hoặc replay message?
-- Producer có thể tự chọn topic hoặc routing key không?
-- Consumer có thể đọc message của tenant khác không?
-- Message có được xác thực nguồn hoặc kiểm tra schema không?
-- Broker có lưu message nhạy cảm lâu hơn yêu cầu không?
-- Ai có thể tạo topic, thay ACL hoặc xóa queue?
-- Connector dùng credential nào và có quyền tới đâu?
-- Retry và dead-letter có thể tạo vòng lặp không?
-- Message được mã hóa ở đâu và log có chứa nội dung không?
+- Who is allowed to publish to a topic or queue?
+- Who is allowed to consume, browse, list, or replay messages?
+- Can a producer arbitrarily choose a topic or routing key?
+- Can a consumer read another tenant's messages?
+- Are messages verified for origin or validated against schemas?
+- Does the broker retain sensitive messages longer than required?
+- Who can create topics, modify ACLs, or delete queues?
+- Which credentials do connectors use and how broad are their permissions?
+- Can retries and dead-lettering create infinite loops?
+- Where are messages encrypted and do logs capture message contents?
 
-## 4. Các mô hình messaging và điểm bảo mật
+## 4. Messaging models and security focus areas
 
 ### 4.1. Queue
 
-Queue lưu message để một hoặc nhiều consumer xử lý. Tùy hệ thống, một message thường được một consumer nhận và acknowledgement xác nhận hoàn tất.
+A queue stores messages for one or more consumers to process. Depending on the system, a message is typically delivered to one consumer and acknowledgement confirms completion.
 
-Rủi ro gồm queue bị truy cập trái phép, consumer nhận message trùng, message bị giữ lại lâu hoặc queue bị làm đầy. Cần giới hạn quyền, độ dài queue, message size, retention và consumer concurrency.
+Risks include unauthorized queue access, consumers receiving duplicate messages, messages being retained too long, or queues filling up. Enforce limits on permissions, queue depth, message size, retention, and consumer concurrency.
 
 ### 4.2. Publish/subscribe
 
-Producer publish message lên topic; nhiều subscriber có thể nhận cùng sự kiện. Topic thường đại diện cho loại sự kiện hoặc miền nghiệp vụ.
+Producers publish messages to a topic; multiple subscribers can receive the same event. Topics typically represent event types or business domains.
 
-Một ACL topic quá rộng có thể cho phép producer giả mạo sự kiện hoặc consumer đọc dữ liệu không thuộc phạm vi. Cần tách quyền publish và subscribe theo service identity.
+An overly broad topic ACL can let producers forge events or consumers read out-of-scope data. Separate publish and subscribe permissions by service identity.
 
 ### 4.3. Event streaming
 
-Hệ thống streaming có thể lưu message theo partition và retention, cho phép consumer đọc lại từ offset. Replay hữu ích cho phục hồi và phân tích nhưng cũng có thể làm một sự kiện nghiệp vụ được xử lý nhiều lần.
+Streaming systems can store messages across partitions with retention, allowing consumers to read back from an offset. Replay is useful for recovery and analytics, but it can also cause a business event to be processed multiple times.
 
-Cần kiểm soát quyền đọc offset, reset consumer position, retention, compacted topic và quyền replay.
+Control permissions for reading offsets, resetting consumer positions, retention, compacted topics, and replay rights.
 
-### 4.4. Exchange và routing key
+### 4.4. Exchanges and routing keys
 
-Một số broker định tuyến message qua exchange, routing key, binding hoặc header. Nếu producer có thể chọn routing key tùy ý, nó có thể gửi message tới queue ngoài dự kiến nếu policy không giới hạn.
+Some brokers route messages through exchanges, routing keys, bindings, or headers. If a producer can choose arbitrary routing keys, it may send messages to unintended queues if policies do not constrain them.
 
-Kiểm tra cả quyền publish vào exchange lẫn khả năng tạo binding, queue hoặc routing pattern.
+Inspect both exchange publish permissions and the ability to create bindings, queues, or routing patterns.
 
-### 4.5. Consumer group và subscription
+### 4.5. Consumer groups and subscriptions
 
-Consumer group giúp chia tải và quản lý tiến độ. Quyền tham gia group, đọc partition, tạo subscription hoặc thay đổi offset cần được giới hạn để tránh consumer giả mạo hoặc đọc lại dữ liệu.
+Consumer groups distribute load and track progress. Permissions to join groups, read partitions, create subscriptions, or alter offsets must be restricted to prevent spoofed consumers or unauthorized data replay.
 
-## 5. Listener, protocol và network exposure
+## 5. Listeners, protocols, and network exposure
 
-Broker có thể mở nhiều listener cho client, cluster, replication, management, metrics hoặc giao thức tương thích.
+A broker can expose multiple listeners for clients, clustering, replication, management, metrics, or compatibility protocols.
 
-Ví dụ port thường gặp, chỉ mang tính tham khảo:
+Examples of common ports, for reference only:
 
-| Hệ thống/giao thức | Port thường gặp |
+| System/protocol | Common port |
 |---|---:|
-| Kafka plaintext hoặc TLS listener | 9092 hoặc cấu hình riêng |
-| Kafka controller/quorum | 9093 hoặc cấu hình riêng |
+| Kafka plaintext or TLS listener | 9092 or custom configured |
+| Kafka controller/quorum | 9093 or custom configured |
 | RabbitMQ AMQP | 5672 |
 | RabbitMQ AMQP over TLS | 5671 |
 | RabbitMQ management UI/API | 15672 |
@@ -169,84 +169,84 @@ Ví dụ port thường gặp, chỉ mang tính tham khảo:
 | Pulsar broker binary protocol | 6650 |
 | Pulsar HTTP service | 8080 |
 
-Port mặc định có thể thay đổi theo phiên bản và triển khai. Không dùng port để kết luận service hoặc mức bảo mật.
+Default ports vary by version and deployment. Never rely on port numbers alone to conclude the service type or security posture.
 
-### 5.1. Bind và interface
+### 5.1. Binding and interfaces
 
-Xác định listener bind trên loopback, private interface, wildcard hay public interface. Bind wildcard có thể khiến listener nhận kết nối qua interface không dự kiến; firewall và network policy phải giới hạn nguồn.
+Determine whether listeners bind to loopback, private interfaces, wildcards, or public interfaces. Wildcard binding can cause listeners to accept traffic on unintended interfaces; firewalls and network policies must restrict sources.
 
-Kiểm tra IPv4 và IPv6 riêng. Không giả định firewall IPv4 tự động bảo vệ endpoint IPv6.
+Inspect IPv4 and IPv6 separately. Never assume an IPv4 firewall rule automatically protects an IPv6 endpoint.
 
 ### 5.2. Network segmentation
 
-Tách client traffic, cluster traffic, management traffic và replication traffic khi kiến trúc hỗ trợ. Chỉ cho phép source workload hoặc subnet đã xác định.
+Separate client traffic, cluster traffic, management traffic, and replication traffic where the architecture supports it. Allow only identified source workloads or subnets.
 
-### 5.3. Không expose management port ra Internet
+### 5.3. Do not expose management ports to the Internet
 
-Management UI/API có thể tạo user, thay ACL, tạo queue hoặc thay cấu hình. Chỉ cho phép truy cập từ management network hoặc privileged access gateway.
+Management UIs/APIs can create users, change ACLs, create queues, or alter configuration. Permit access only from a management network or privileged access gateway.
 
 ### 5.4. Egress control
 
-Broker và connector thường không cần outbound Internet tùy ý. Giới hạn egress tới DNS, identity provider, schema registry, storage và endpoint tích hợp cần thiết.
+Brokers and connectors rarely require unrestricted outbound Internet access. Limit egress to DNS, identity providers, schema registries, storage, and required integration endpoints.
 
-## 6. Authentication cho producer, consumer và administrator
+## 6. Authentication for producers, consumers, and administrators
 
-Authentication xác định principal đang kết nối broker. Các cơ chế có thể gồm:
-- SASL/SCRAM hoặc cơ chế challenge-response.
-- SASL/OAUTHBEARER hoặc token-based authentication.
-- TLS client certificate.
-- Kerberos hoặc integrated identity.
-- Username/password qua secret manager.
-- Cloud IAM hoặc workload identity.
-- Credential do managed messaging service cấp.
+Authentication identifies the principal connecting to the broker. Mechanisms may include:
+- SASL/SCRAM or challenge-response mechanisms.
+- SASL/OAUTHBEARER or token-based authentication.
+- TLS client certificates.
+- Kerberos or integrated identity.
+- Username/password managed via a secret manager.
+- Cloud IAM or workload identity.
+- Credentials issued by a managed messaging service.
 
-### 6.1. Identity riêng cho từng workload
+### 6.1. Dedicated identity per workload
 
-Mỗi producer, consumer, connector và admin tool nên dùng identity riêng. Không chia sẻ một credential toàn cluster giữa nhiều service vì sẽ khó giới hạn quyền và truy vết.
+Every producer, consumer, connector, and admin tool should use its own identity. Do not share a single cluster-wide credential across multiple services because doing so impedes least privilege and attribution.
 
-### 6.2. Credential ngắn hạn
+### 6.2. Short-lived credentials
 
-Ưu tiên token hoặc credential được cấp tự động, có thời hạn và rotation. Nếu dùng password hoặc key tĩnh, cần secret manager, rotation, audit và quy trình thu hồi.
+Prefer automatically issued tokens or credentials with expiration and rotation. If static passwords or keys are used, enforce secret managers, rotation, auditing, and revocation procedures.
 
-### 6.3. Authentication không phải authorization
+### 6.3. Authentication is not authorization
 
-Xác thực thành công chỉ xác định principal. Broker vẫn cần kiểm tra principal có quyền publish, consume, create, describe, alter hoặc delete resource cụ thể hay không.
+Successful authentication only identifies the principal. The broker must still check whether the principal is authorized to publish, consume, create, describe, alter, or delete the specific resource.
 
 ### 6.4. Anonymous access
 
-Tắt anonymous hoặc guest access nếu không có yêu cầu được phê duyệt. Nếu có endpoint public, cần policy giới hạn rất rõ về resource, action, rate và dữ liệu được phép trao đổi.
+Disable anonymous or guest access unless backed by an approved requirement. If a public endpoint exists, enforce very explicit policies covering resources, actions, rates, and permitted data.
 
 ### 6.5. Administrator identity
 
-Tách tài khoản quản trị khỏi identity ứng dụng. Dùng MFA hoặc privileged access workflow, audit và approval cho thao tác thay đổi ACL, listener, replication hoặc retention.
+Separate administrative accounts from application identities. Require MFA or privileged access workflows, auditing, and approvals for modifying ACLs, listeners, replication, or retention.
 
-## 7. Authorization, ACL và resource scope
+## 7. Authorization, ACLs, and resource scope
 
-Authorization quyết định principal có thể thực hiện hành động nào trên resource nào.
+Authorization determines which actions a principal can execute on which resources.
 
-Các hành động thường gặp:
-- Connect: mở kết nối tới broker.
-- Publish/Write: gửi message.
-- Consume/Read: nhận message.
-- Describe/List: xem metadata hoặc liệt kê resource.
-- Create: tạo topic, queue, exchange hoặc subscription.
-- Alter: thay cấu hình, binding, retention hoặc policy.
-- Delete: xóa resource hoặc message theo khả năng broker.
-- Manage/ClusterAdmin: thao tác quản trị rộng.
+Common actions:
+- Connect: open a connection to the broker.
+- Publish/Write: send messages.
+- Consume/Read: receive messages.
+- Describe/List: inspect metadata or list resources.
+- Create: create topics, queues, exchanges, or subscriptions.
+- Alter: change configurations, bindings, retention, or policies.
+- Delete: delete resources or messages as supported by the broker.
+- Manage/ClusterAdmin: broad administrative operations.
 
-### 7.1. Phân quyền theo topic và queue
+### 7.1. Scoping permissions by topic and queue
 
-Cấp producer quyền ghi vào topic cần thiết; consumer quyền đọc topic và group/subscription cần thiết. Không cấp quyền wildcard trên toàn cluster nếu workload chỉ cần một tập resource.
+Grant producers write access only to required topics; grant consumers read access only to required topics and groups/subscriptions. Never grant cluster-wide wildcard permissions if a workload needs only a subset of resources.
 
-### 7.2. Tách publish và consume
+### 7.2. Separating publish and consume
 
-Một service chỉ phát sự kiện không cần quyền đọc mọi topic. Một consumer chỉ xử lý sự kiện cũng không cần quyền tạo hoặc xóa topic.
+A service that only emits events does not need read access to every topic. Likewise, a consumer that only processes events does not need permission to create or delete topics.
 
-### 7.3. Tách quyền quản trị và vận hành
+### 7.3. Separating administrative and operational permissions
 
-Tạo topic, đổi retention, thay ACL và xóa resource có tác động rộng. Tách các quyền này khỏi quyền publish/consume thường ngày.
+Creating topics, changing retention, modifying ACLs, and deleting resources have broad impact. Separate these privileges from day-to-day publish/consume permissions.
 
-### 7.4. Ví dụ policy khái niệm
+### 7.4. Conceptual policy example
 
 ~~~yaml
 principal: billing-event-producer
@@ -265,548 +265,548 @@ owner: billing-platform
 review: approved
 ~~~
 
-Đây là pseudo-policy để minh họa ý tưởng. Không phải syntax triển khai trực tiếp cho Kafka, RabbitMQ, Pulsar hoặc NATS. Cần dùng ACL model chính thức của broker và kiểm tra kết quả policy thực tế.
+This is a pseudo-policy to illustrate the concept. It is not direct implementation syntax for Kafka, RabbitMQ, Pulsar, or NATS. Use the broker's official ACL model and verify effective policy outcomes.
 
-### 7.5. Kiểm tra wildcard và inheritance
+### 7.5. Auditing wildcards and inheritance
 
-Một pattern như billing wildcard có thể bao phủ nhiều topic hơn dự kiến. Rà soát wildcard, inherited role, default permission và quyền do group hoặc organization policy cấp.
+A pattern such as a billing wildcard might match more topics than intended. Audit wildcards, inherited roles, default permissions, and permissions granted via group or organization policies.
 
-## 8. Tenant isolation và phân tách dữ liệu
+## 8. Tenant isolation and data separation
 
-Trong môi trường multi-tenant, broker có thể dùng chung cluster cho nhiều khách hàng hoặc miền nghiệp vụ. Cần bảo đảm tenant không thể publish hoặc consume message của tenant khác.
+In multi-tenant environments, a broker may share a cluster across multiple customers or business domains. Ensure one tenant cannot publish to or consume messages belonging to another tenant.
 
-Các mô hình có thể gồm:
-- Cluster riêng theo tenant hoặc nhóm phân loại dữ liệu.
-- Namespace/virtual host riêng.
-- Topic hoặc queue prefix theo tenant.
-- ACL theo principal và resource.
-- Schema và encryption key tách biệt khi cần.
-- Consumer identity được ràng buộc với tenant context.
+Models may include:
+- Dedicated clusters per tenant or data classification tier.
+- Dedicated namespaces/virtual hosts.
+- Tenant-prefixed topics or queues.
+- Principal- and resource-scoped ACLs.
+- Separate schemas and encryption keys where needed.
+- Consumer identities bound to tenant context.
 
-### 8.1. Không tin tenant ID trong message
+### 8.1. Do not trust the tenant ID inside a message
 
-Tenant ID do producer gửi chỉ là dữ liệu đầu vào. Consumer cần xác minh nó khớp với identity, routing context hoặc quyền đã được xác thực.
+A producer-supplied tenant ID is only input data. Consumers must verify that it matches the authenticated identity, routing context, or verified permissions.
 
-### 8.2. Không chỉ dựa vào tên topic
+### 8.2. Do not rely solely on topic names
 
-Prefix tên topic giúp tổ chức nhưng không tạo ranh giới nếu ACL cho phép đọc hoặc ghi wildcard.
+Topic naming prefixes help organization, but they do not create a security boundary if ACLs allow wildcard reads or writes.
 
-### 8.3. Cross-tenant event
+### 8.3. Cross-tenant events
 
-Một số event được phép phục vụ nhiều tenant hoặc hệ thống tổng hợp. Phải có owner, mục đích, data minimization và policy rõ ràng; không dùng quyền admin để bypass cách ly.
+Some events legitimately serve multiple tenants or aggregation systems. They must have clear ownership, purpose, data minimization, and explicit policies; never use admin privileges to bypass isolation.
 
-## 9. TLS, certificate và bảo vệ đường truyền
+## 9. TLS, certificates, and transport protection
 
-Message có thể chứa dữ liệu cá nhân, giao dịch, token, lệnh xử lý hoặc event nội bộ. Dùng TLS cho client-to-broker và các đường cluster/replication khi threat model yêu cầu.
+Messages may contain personal data, transactions, tokens, processing commands, or internal events. Use TLS for client-to-broker and cluster/replication links when required by the threat model.
 
 ### 9.1. Client-to-broker TLS
 
-Client xác minh certificate chain và hostname của broker. Không chỉ bật encryption mà bỏ qua certificate verification.
+Clients verify the broker's certificate chain and hostname. Never enable encryption while skipping certificate verification.
 
 ### 9.2. Broker-to-broker TLS
 
-Cluster communication và replication cũng cần được bảo vệ. Một node hoặc peer giả mạo có thể ảnh hưởng metadata, partition hoặc message flow.
+Cluster communication and replication must also be protected. A spoofed node or peer can corrupt metadata, partitions, or message flows.
 
 ### 9.3. mTLS
 
-mTLS giúp broker xác minh client certificate và client xác minh broker. Certificate identity cần được ánh xạ tới principal và ACL phù hợp.
+mTLS lets the broker verify client certificates and clients verify the broker. Certificate identities must map to appropriate principals and ACLs.
 
 ### 9.4. Certificate lifecycle
 
-Quản lý issuance, SAN, expiry, renewal, rotation và revocation. Không dùng một private key chung cho toàn bộ workload nếu có thể tách.
+Manage issuance, SANs, expiry, renewal, rotation, and revocation. Avoid sharing a single private key across all workloads when separation is feasible.
 
-### 9.5. TLS termination tại proxy
+### 9.5. TLS termination at proxies
 
-Nếu proxy kết thúc TLS rồi chuyển plaintext tới broker, đoạn proxy-to-broker cần được đánh giá riêng. Có thể dùng re-encryption và xác minh certificate backend.
+If a proxy terminates TLS and forwards plaintext to the broker, the proxy-to-broker segment must be evaluated separately. Consider re-encryption and backend certificate verification.
 
-## 10. Message format, schema và validation
+## 10. Message formats, schemas, and validation
 
-Broker thường vận chuyển message mà không hiểu đầy đủ semantics nghiệp vụ. Consumer là nơi cần kiểm tra schema, type, size và điều kiện nghiệp vụ trước khi thực hiện side effect.
+Brokers generally transport messages without fully understanding business semantics. The consumer is responsible for checking schema, types, sizes, and business conditions before executing side effects.
 
 ### 10.1. Schema registry
 
-Schema registry quản lý version và compatibility của message format. Cần kiểm soát ai được đăng ký schema, thay đổi compatibility mode hoặc xóa version.
+A schema registry manages versions and compatibility of message formats. Control who can register schemas, change compatibility modes, or delete versions.
 
-### 10.2. Validation ở consumer
+### 10.2. Validation at the consumer
 
-Consumer nên kiểm tra:
-- Schema và version được hỗ trợ.
-- Trường bắt buộc và kiểu dữ liệu.
-- Kích thước và độ sâu cấu trúc.
-- Enum và giá trị nằm trong miền hợp lệ.
-- Timestamp, expiry và event type.
-- Tenant context và authorization.
-- Idempotency key hoặc event ID.
-- Nội dung không vượt giới hạn nghiệp vụ.
+Consumers should verify:
+- Supported schema and version.
+- Required fields and data types.
+- Structural size and nesting depth.
+- Enums and values within valid domains.
+- Timestamps, expiry, and event types.
+- Tenant context and authorization.
+- Idempotency key or event ID.
+- Contents within business bounds.
 
-### 10.3. Không tin producer
+### 10.3. Do not trust the producer
 
-Producer có thể lỗi hoặc bị xâm nhập. Không bỏ qua validation chỉ vì message đến từ topic nội bộ hoặc service account hợp lệ.
+Producers can have bugs or be compromised. Never skip validation simply because a message originates from an internal topic or valid service account.
 
 ### 10.4. Schema evolution
 
-Thay đổi schema có thể khiến consumer cũ hiểu sai dữ liệu hoặc bỏ qua field quan trọng. Dùng compatibility policy, versioning và contract test.
+Schema changes can cause older consumers to misinterpret data or ignore critical fields. Use compatibility policies, versioning, and contract tests.
 
-### 10.5. Serialization và deserialization
+### 10.5. Serialization and deserialization
 
-Tránh cơ chế deserialize object tùy ý từ message không tin cậy. Ưu tiên format có schema rõ như JSON, Avro hoặc Protobuf với parser được cập nhật và giới hạn kích thước/depth.
+Avoid mechanisms that deserialize arbitrary objects from untrusted messages. Prefer explicit-schema formats such as JSON, Avro, or Protobuf with updated parsers and size/depth limits.
 
-Không bật polymorphic deserialization hoặc nạp class tùy ý từ dữ liệu message nếu không có thiết kế an toàn được review.
+Never enable polymorphic deserialization or arbitrary class loading from message data without a reviewed safe design.
 
-## 11. Message injection và giả mạo sự kiện
+## 11. Message injection and event spoofing
 
-Message injection xảy ra khi principal không được phép hoặc producer bị chiếm quyền gửi nội dung khiến consumer thực hiện hành động ngoài ý muốn.
+Message injection occurs when an unauthorized principal or compromised producer sends content causing a consumer to perform unintended actions.
 
-Ví dụ:
-- Gửi event giả xác nhận thanh toán.
-- Gửi lệnh tạo hoặc hủy tài khoản.
-- Giả mạo event cập nhật trạng thái đơn hàng.
-- Gửi event mang tenant ID của tổ chức khác.
-- Gửi payload khiến consumer gọi API hoặc truy vấn dữ liệu ngoài phạm vi.
+Examples:
+- Emitting a forged event confirming payment.
+- Sending commands to create or delete accounts.
+- Spoofing events that update order statuses.
+- Sending events carrying another organization's tenant ID.
+- Sending payloads that cause a consumer to call out-of-scope APIs or query unauthorized data.
 
-Biện pháp:
-- Authentication riêng cho producer.
-- ACL publish theo topic/resource.
-- Xác minh event origin và business authorization.
-- Ký message hoặc dùng integrity mechanism khi cần bảo vệ nguồn xuyên qua nhiều broker.
-- Validation schema và nghiệp vụ ở consumer.
-- Idempotency và chống replay.
-- Audit producer identity và event ID.
+Mitigations:
+- Dedicated authentication per producer.
+- Topic/resource-scoped publish ACLs.
+- Verification of event origin and business authorization.
+- Message signing or integrity mechanisms when provenance must hold across multiple brokers.
+- Consumer-side schema and business validation.
+- Idempotency and replay defenses.
+- Auditing producer identity and event ID.
 
-Chữ ký message không thay thế ACL. Nếu producer được phép ký bất kỳ payload nào, consumer vẫn cần kiểm tra quyền nghiệp vụ và nội dung.
+Message signing does not replace ACLs. Even if a producer is authorized to sign arbitrary payloads, the consumer must still verify business permissions and content.
 
-## 12. Replay, duplicate và ordering
+## 12. Replay, duplicates, and ordering
 
 ### 12.1. Replay
 
-Một message có thể được gửi lại do retry, consumer restart, offset reset hoặc thao tác replay thủ công. Attacker cũng có thể cố phát lại event cũ nếu cơ chế xác thực và chống replay yếu.
+A message can be resent via retries, consumer restarts, offset resets, or manual replay operations. Attackers may also attempt to replay old events if authentication and anti-replay controls are weak.
 
-Dùng event ID, timestamp/expiry, sequence hoặc nonce theo nhu cầu. Consumer cần xác định sự kiện đã xử lý hay chưa.
+Use event IDs, timestamps/expiry, sequences, or nonces as needed. Consumers must track whether an event has already been processed.
 
 ### 12.2. Duplicate delivery
 
-Một số hệ thống bảo đảm at-least-once delivery, nghĩa là consumer có thể nhận lại message. Không giả định mỗi message chỉ được xử lý một lần.
+Some systems guarantee at-least-once delivery, meaning consumers can receive the same message repeatedly. Never assume each message is processed only once.
 
-Thiết kế handler idempotent để việc xử lý lặp không tạo thanh toán, chuyển trạng thái hoặc side effect trùng.
+Design idempotent handlers so repeated processing does not create duplicate payments, state transitions, or side effects.
 
 ### 12.3. Exactly-once semantics
 
-Một số broker hỗ trợ exactly-once trong phạm vi và điều kiện nhất định. Thuộc tính này không tự động bảo đảm side effect ở database hoặc dịch vụ bên ngoài chỉ xảy ra một lần. Cần hiểu transaction boundary, producer idempotence, consumer offset và integration.
+Some brokers support exactly-once within specific scopes and conditions. This property does not automatically guarantee single execution of side effects in external databases or services. Understand transaction boundaries, producer idempotence, consumer offsets, and integrations.
 
 ### 12.4. Ordering
 
-Ordering thường chỉ được đảm bảo trong phạm vi partition, queue hoặc key nhất định. Nếu business logic phụ thuộc thứ tự, phải thiết kế partition key, sequence và concurrency phù hợp.
+Ordering is typically guaranteed only within a specific partition, queue, or key. If business logic depends on order, design partition keys, sequences, and concurrency appropriately.
 
-### 12.5. Expiry và stale event
+### 12.5. Expiry and stale events
 
-Message cũ có thể không còn hợp lệ khi được xử lý. Kiểm tra event timestamp, version, trạng thái hiện tại và deadline trước khi thực hiện side effect.
+Old messages may no longer be valid when processed. Check event timestamps, versions, current state, and deadlines prior to performing side effects.
 
-## 13. Poison message, retry và dead-letter queue
+## 13. Poison messages, retries, and dead-letter queues
 
-Poison message là message khiến consumer lỗi lặp lại hoặc không thể xử lý. Nếu retry vô hạn, nó có thể làm nghẽn queue hoặc gây tải lớn.
+A poison message is one that repeatedly causes a consumer to fail or cannot be processed. Infinite retries can clog queues or generate massive load.
 
 ### 13.1. Retry policy
 
-Đặt số lần retry, backoff, jitter và giới hạn thời gian. Phân biệt lỗi tạm thời với lỗi schema hoặc nghiệp vụ không thể tự khắc phục.
+Configure retry counts, backoff, jitter, and total duration caps. Distinguish transient errors from schema or business errors that cannot self-heal.
 
 ### 13.2. Dead-letter queue (DLQ)
 
-DLQ lưu message không thể xử lý sau retry hoặc theo rule. DLQ có thể chứa payload nhạy cảm và message độc hại, vì vậy cần ACL, encryption, retention và owner riêng.
+A DLQ stores messages that fail processing after retries or per policy. DLQs can hold sensitive payloads and malicious messages, so they require dedicated ACLs, encryption, retention, and ownership.
 
-### 13.3. Re-drive và replay
+### 13.3. Re-drive and replay
 
-Công cụ re-drive đưa message từ DLQ trở lại luồng xử lý. Cần approval, kiểm tra schema, loại bỏ message độc hại và xác nhận idempotency trước khi phát lại.
+Re-drive tools move messages from the DLQ back into processing. Require approval, schema validation, removal of malicious messages, and idempotency verification before replaying.
 
-### 13.4. Tránh retry storm
+### 13.4. Avoiding retry storms
 
-Nếu downstream đang lỗi, retry liên tục có thể làm hệ thống sụp đổ rộng hơn. Dùng exponential backoff, circuit breaker, queue limit và monitoring.
+If a downstream system is failing, continuous retries can worsen the outage. Use exponential backoff, circuit breakers, queue limits, and monitoring.
 
-### 13.5. Giới hạn DLQ
+### 13.5. DLQ limits
 
-Đặt retention và capacity phù hợp. Cảnh báo khi DLQ tăng đột biến hoặc có message chứa loại dữ liệu không được phép. Không xóa DLQ trước khi bảo toàn bằng chứng nếu đang điều tra.
+Set appropriate retention and capacity. Alert when DLQs spike or contain prohibited data types. Never purge a DLQ before preserving evidence during an active investigation.
 
-## 14. Resource exhaustion và message abuse
+## 14. Resource exhaustion and message abuse
 
-Broker có thể bị quá tải do:
-- Message size quá lớn.
-- Tốc độ publish cao.
-- Consumer chậm hoặc không acknowledgement.
-- Nhiều connection hoặc subscription.
-- Queue/topic không có retention phù hợp.
-- Partition hoặc routing key mất cân bằng.
-- Retry và DLQ tăng liên tục.
-- Message nén gây tốn CPU/memory khi giải nén.
-- Payload có cấu trúc lồng sâu hoặc gây parser cost cao.
+Brokers can be overloaded by:
+- Oversized messages.
+- High publish rates.
+- Slow consumers or missing acknowledgements.
+- Excessive connections or subscriptions.
+- Queues/topics lacking appropriate retention limits.
+- Imbalanced partitions or routing keys.
+- Continuously growing retries and DLQs.
+- Compressed messages causing high CPU/memory consumption on decompression.
+- Deeply nested payloads or structures incurring high parser costs.
 
-Biện pháp:
-- Giới hạn message size và batch size.
-- Giới hạn connection, producer rate và consumer concurrency.
-- Quản lý quota theo principal/tenant.
-- Đặt retention, queue length và disk watermark.
-- Kiểm soát compression và decompression ratio.
-- Theo dõi consumer lag và broker resource.
-- Có backpressure và admission control.
-- Test capacity bằng môi trường và tải được phê duyệt.
+Mitigations:
+- Cap message size and batch size.
+- Cap connections, producer rates, and consumer concurrency.
+- Manage quotas per principal/tenant.
+- Set retention, queue lengths, and disk watermarks.
+- Control compression and decompression ratios.
+- Monitor consumer lag and broker resources.
+- Implement backpressure and admission control.
+- Conduct capacity testing in approved environments and load profiles.
 
-## 15. Persistence, retention và storage security
+## 15. Persistence, retention, and storage security
 
-Broker có thể lưu message trên disk, log segment, journal hoặc storage managed. Dữ liệu lưu trữ có thể tồn tại sau khi consumer đã xử lý hoặc message đã hết hiệu lực theo nghiệp vụ.
+Brokers can persist messages on disk, in log segments, journals, or managed storage. Stored data can remain after consumers finish processing or after messages expire semantically.
 
-Cần kiểm soát:
+Control:
 - Encryption at rest.
-- Disk permission và volume access.
-- Retention và compaction.
-- Snapshot, backup và restore.
+- Disk permissions and volume access.
+- Retention and compaction.
+- Snapshots, backups, and restores.
 - Segment/journal cleanup.
-- Data deletion và legal hold.
-- Storage capacity và disk watermark.
-- Access tới log file và data directory.
+- Data deletion and legal holds.
+- Storage capacity and disk watermarks.
+- Access to log files and data directories.
 
 ### 15.1. Retention
 
-Đặt retention theo mục đích nghiệp vụ và classification. Không giữ message chứa dữ liệu nhạy cảm vô thời hạn chỉ vì broker có khả năng lưu lâu.
+Set retention based on business purpose and classification. Do not keep messages containing sensitive data indefinitely just because the broker supports long retention.
 
 ### 15.2. Compaction
 
-Log compaction có thể giữ bản ghi mới nhất theo key, nhưng không nên coi compaction là cơ chế xóa an toàn ngay lập tức. Segment cũ, replica và backup có thể vẫn tồn tại.
+Log compaction retains the latest record per key, but compaction should not be treated as immediate secure deletion. Old segments, replicas, and backups may still persist.
 
-### 15.3. Backup và restore
+### 15.3. Backups and restores
 
-Backup cần encryption, access control và tách quyền khỏi workload thường. Kiểm thử restore để bảo đảm message, metadata, ACL và schema có thể được phục hồi đúng.
+Backups require encryption, access control, and permission separation from regular workloads. Test restores to verify messages, metadata, ACLs, and schemas recover accurately.
 
 ### 15.4. Data residency
 
-Replication và backup có thể chuyển message sang region hoặc account khác. Kiểm tra vị trí dữ liệu, hợp đồng và yêu cầu pháp lý.
+Replication and backups can move messages into other regions or accounts. Verify data locations, contractual obligations, and regulatory requirements.
 
-## 16. Replication, clustering và metadata plane
+## 16. Replication, clustering, and metadata plane
 
-Cluster có thể gồm broker node, controller, metadata service, quorum hoặc coordination component.
+Clusters can comprise broker nodes, controllers, metadata services, quorums, or coordination components.
 
-Rủi ro:
-- Listener nội bộ bị expose.
-- Node giả tham gia cluster.
-- Replication traffic không được mã hóa.
-- Controller/admin credential bị lộ.
-- Quorum hoặc metadata bị thay đổi.
-- Replica lag làm mất dữ liệu mới nhất khi failover.
-- Cluster reconfiguration ngoài quy trình.
+Risks:
+- Exposed internal listeners.
+- Rogue nodes joining the cluster.
+- Unencrypted replication traffic.
+- Compromised controller/admin credentials.
+- Altered quorum or metadata.
+- Replica lag losing latest data during failover.
+- Out-of-process cluster reconfiguration.
 
-Biện pháp:
-- Tách client listener và inter-broker/controller listener.
-- Xác thực peer và mã hóa traffic nội bộ.
-- Giới hạn nguồn node theo allowlist.
-- Bảo vệ metadata store và quorum.
-- Audit thao tác thay đổi membership và partition.
-- Kiểm thử failover và recovery.
-- Bảo vệ backup metadata cùng ACL.
+Mitigations:
+- Separate client listeners from inter-broker/controller listeners.
+- Authenticate peers and encrypt internal traffic.
+- Restrict source nodes via allowlists.
+- Protect metadata stores and quorums.
+- Audit membership and partition changes.
+- Test failover and recovery.
+- Protect metadata backups alongside ACLs.
 
-## 17. Connector, bridge và integration runtime
+## 17. Connectors, bridges, and integration runtimes
 
-Connector có thể đọc từ database, object storage, SaaS hoặc API rồi publish vào broker; hoặc consume message rồi ghi tới hệ thống khác.
+Connectors can read from databases, object storage, SaaS, or APIs and publish into a broker; or consume messages and write to external systems.
 
-Connector làm tăng attack surface vì thường có credential tới nhiều hệ thống.
+Connectors expand the attack surface because they typically hold credentials to multiple systems.
 
 ### 17.1. Credential scope
 
-Mỗi connector dùng identity riêng. Chỉ cấp quyền trên topic, table, bucket hoặc API cần thiết. Không dùng credential admin của broker hoặc database cho connector thông thường.
+Each connector uses a dedicated identity. Grant access only to necessary topics, tables, buckets, or APIs. Never give a regular connector broker or database admin credentials.
 
-### 17.2. Plugin và transform
+### 17.2. Plugins and transforms
 
-Plugin, message transform, custom serializer và script có thể chạy code trong tiến trình đặc quyền. Chỉ cài từ nguồn tin cậy, pin version, review dependency và giới hạn quyền filesystem/network.
+Plugins, message transforms, custom serializers, and scripts may execute code inside privileged processes. Install only from trusted sources, pin versions, review dependencies, and restrict filesystem/network permissions.
 
 ### 17.3. Data mapping
 
-Kiểm tra mapping field, masking và classification. Connector không nên vô tình publish secret, password, token hoặc dữ liệu cá nhân không cần thiết.
+Review field mappings, masking, and classification. Connectors must not inadvertently publish secrets, passwords, tokens, or unnecessary personal data.
 
-### 17.4. Retry và dead-letter ở connector
+### 17.4. Connector retries and dead-letters
 
-Connector có thể có retry, offset và DLQ riêng. Theo dõi cả trạng thái connector và broker để tránh message bị mất, nhân đôi hoặc gửi vòng lặp.
+Connectors may maintain their own retries, offsets, and DLQs. Monitor both connector and broker state to prevent lost, duplicated, or looping messages.
 
-### 17.5. Bridge và external integration
+### 17.5. Bridges and external integrations
 
-Bridge tới broker đối tác hoặc cloud service cần xác minh peer, TLS, authentication, ACL và data transfer scope. Không mở trust rộng giữa hai cluster chỉ vì có kết nối mạng.
+Bridges to partner brokers or cloud services require peer verification, TLS, authentication, ACLs, and data transfer scoping. Never open broad trust between two clusters solely because network connectivity exists.
 
-## 18. Admin interface, schema registry và management API
+## 18. Admin interfaces, schema registries, and management APIs
 
-Management plane có thể tạo topic/queue, thay ACL, thay retention, xóa dữ liệu hoặc cấu hình connector.
+The management plane can create topics/queues, alter ACLs, change retention, delete data, or configure connectors.
 
-Các điểm cần bảo vệ:
-- Web management UI.
-- Admin API và CLI endpoint.
-- Schema registry.
-- Controller/quorum interface.
-- Metrics và diagnostic endpoint.
-- Connector management API.
-- Backup/restore interface.
+Points to protect:
+- Web management UIs.
+- Admin APIs and CLI endpoints.
+- Schema registries.
+- Controller/quorum interfaces.
+- Metrics and diagnostic endpoints.
+- Connector management APIs.
+- Backup/restore interfaces.
 
-### 18.1. Tách management network
+### 18.1. Separating management networks
 
-Chỉ cho phép admin từ management subnet, VPN hoặc privileged access gateway. Không chia sẻ admin endpoint với client application.
+Permit admin access only from management subnets, VPNs, or privileged access gateways. Never share admin endpoints with client applications.
 
-### 18.2. MFA và audit
+### 18.2. MFA and auditing
 
-Dùng danh tính cá nhân, MFA và approval cho thay đổi nhạy cảm. Ghi lại ai thay ACL, listener, retention, schema compatibility, connector và cluster membership.
+Use individual identities, MFA, and approvals for sensitive changes. Log who alters ACLs, listeners, retention, schema compatibility, connectors, and cluster membership.
 
 ### 18.3. Schema registry
 
-Giới hạn ai được đăng ký, sửa hoặc xóa schema. Schema độc hại hoặc không tương thích có thể phá vỡ consumer và gây lỗi hàng loạt.
+Restrict who can register, modify, or delete schemas. Malicious or incompatible schemas can break consumers and trigger mass failures.
 
 ### 18.4. Metrics
 
-Metrics có thể tiết lộ topic name, consumer group, tenant, message rate và topology. Giới hạn quyền scrape và bảo vệ dashboard.
+Metrics can reveal topic names, consumer groups, tenants, message rates, and topology. Restrict scraping permissions and protect dashboards.
 
-## 19. Webhook, bridge và message-to-action
+## 19. Webhooks, bridges, and message-to-action
 
-Một số hệ thống chuyển message thành webhook, email, payment request, job hoặc lệnh điều khiển. Đây là ranh giới từ dữ liệu sang hành động.
+Some systems convert messages into webhooks, emails, payment requests, jobs, or control commands. This is the boundary from data to action.
 
-Cần kiểm tra:
-- Message có được xác thực nguồn không?
-- Consumer có kiểm tra authorization theo từng action không?
-- URL hoặc destination có thể bị producer kiểm soát không?
-- Có nguy cơ SSRF khi consumer gọi URL trong payload không?
-- Có allowlist destination và egress control không?
-- Có rate limit và idempotency không?
-- Có audit correlation từ message tới action không?
+Verify:
+- Is message origin authenticated?
+- Does the consumer check authorization per action?
+- Can URLs or destinations be controlled by the producer?
+- Is there an SSRF risk when consumers call URLs inside payloads?
+- Are destination allowlists and egress controls enforced?
+- Are rate limits and idempotency enforced?
+- Is there audit correlation from message to action?
 
-Không cho payload không tin cậy chỉ định URL tùy ý, command, file path hoặc tên service mà consumer sẽ truy cập. Nếu nghiệp vụ cần destination động, validate theo allowlist và policy server-side.
+Never let untrusted payloads specify arbitrary URLs, commands, file paths, or service names that consumers access. If business logic requires dynamic destinations, validate against server-side allowlists and policies.
 
-## 20. Message confidentiality và data minimization
+## 20. Message confidentiality and data minimization
 
-Message có thể được lưu trên broker, replica, DLQ, log, tracing, backup và consumer cache. Cần kiểm tra toàn bộ vòng đời dữ liệu.
+Messages can be stored across brokers, replicas, DLQs, logs, traces, backups, and consumer caches. Inspect the entire data lifecycle.
 
-Biện pháp:
-- Chỉ đưa field cần thiết vào message.
-- Tránh password, access token và private key.
-- Dùng reference tới secret manager thay vì nhúng secret.
-- Mã hóa đường truyền và storage.
-- Mask payload trong log và tracing.
-- Giới hạn consumer theo data classification.
-- Đặt retention và deletion policy.
-- Phân loại DLQ và backup như dữ liệu gốc.
-- Xem xét payload encryption end-to-end khi broker không nên đọc plaintext.
+Mitigations:
+- Include only necessary fields in messages.
+- Avoid passwords, access tokens, and private keys.
+- Use secret manager references rather than embedding secrets.
+- Encrypt data in transit and at rest.
+- Mask payloads in logs and traces.
+- Restrict consumers according to data classification.
+- Enforce retention and deletion policies.
+- Classify DLQs and backups identically to primary data.
+- Consider end-to-end payload encryption when the broker should not read plaintext.
 
-TLS chỉ bảo vệ khi truyền. Encryption at rest bảo vệ storage theo mô hình key; cả hai không thay thế ACL và kiểm soát principal.
+TLS protects only data in transit. Encryption at rest protects storage per the key model; neither replaces ACLs and principal controls.
 
-## 21. Logging, audit và monitoring
+## 21. Logging, auditing, and monitoring
 
-Cần kết hợp broker audit, client telemetry, connector log và consumer processing metrics.
+Combine broker audit logs, client telemetry, connector logs, and consumer processing metrics.
 
-### 21.1. Sự kiện nên thu thập
+### 21.1. Events to collect
 
-- Authentication success/failure.
-- Principal connect/disconnect.
-- Publish, consume và administrative operation theo policy.
-- ACL, user, role và listener change.
-- Topic/queue create, delete và alter.
-- Consumer group/subscription change.
-- Offset reset hoặc replay.
-- DLQ và retry volume.
-- Connector state và credential rotation.
-- Replication, leader election và failover.
-- Storage, disk watermark và retention cleanup.
+- Authentication successes/failures.
+- Principal connects/disconnects.
+- Publish, consume, and administrative operations per policy.
+- ACL, user, role, and listener changes.
+- Topic/queue creations, deletions, and alterations.
+- Consumer group/subscription changes.
+- Offset resets or replays.
+- DLQ and retry volumes.
+- Connector states and credential rotations.
+- Replication, leader elections, and failovers.
+- Storage, disk watermarks, and retention cleanup.
 
-### 21.2. Tín hiệu bất thường
+### 21.2. Anomalous signals
 
-- Producer mới publish vào topic nhạy cảm.
-- Consumer lạ đọc topic hoặc group không thuộc workload.
-- Tăng đột biến message rate hoặc message size.
-- Nhiều authentication failure.
-- ACL wildcard hoặc admin role mới được cấp.
-- Offset reset hoặc replay ngoài lịch.
-- DLQ tăng nhanh.
-- Consumer lag kéo dài hoặc queue backlog tăng.
-- Connector thay đổi destination hoặc credential.
-- Broker listener hoặc management port mở mới.
-- Audit logging bị tắt.
+- New producers publishing to sensitive topics.
+- Unrecognized consumers reading topics or groups outside their workload.
+- Spikes in message rates or sizes.
+- Multiple authentication failures.
+- Newly granted wildcard ACLs or admin roles.
+- Unscheduled offset resets or replays.
+- Rapid DLQ growth.
+- Prolonged consumer lag or rising queue backlogs.
+- Connectors altering destinations or credentials.
+- Newly opened broker listeners or management ports.
+- Disabled audit logging.
 
-### 21.3. Bảo vệ log
+### 21.3. Protecting logs
 
-Không ghi password, token, private key hoặc signed URL đầy đủ. Payload log cần masking theo classification. Hạn chế quyền đọc log vì message metadata cũng có thể nhạy cảm.
+Never record passwords, tokens, private keys, or full signed URLs. Mask payload logs according to classification. Restrict log read access because message metadata can also be sensitive.
 
 ### 21.4. Correlation
 
-Dùng event ID, trace ID, producer identity và consumer identity để nối một message với hành động downstream. Đồng bộ thời gian giữa broker, producer, consumer và hệ thống đích.
+Use event IDs, trace IDs, producer identities, and consumer identities to link a message to downstream actions. Synchronize clocks across brokers, producers, consumers, and target systems.
 
-## 22. Quản lý thay đổi và cấu hình an toàn
+## 22. Change management and secure configuration
 
-Thay đổi broker có thể ảnh hưởng toàn bộ hệ thống tích hợp. Mỗi thay đổi cần owner, lý do, phạm vi và rollback plan.
+Broker changes can affect the entire integration ecosystem. Every change requires an owner, rationale, scope, and rollback plan.
 
-Các thay đổi nhạy cảm:
-- Listener, bind address và port.
-- Authentication mechanism và certificate.
-- ACL, role và tenant mapping.
-- Topic/queue, partition và routing.
-- Retention, compaction và DLQ policy.
-- Replication và cluster membership.
+Sensitive changes:
+- Listeners, bind addresses, and ports.
+- Authentication mechanisms and certificates.
+- ACLs, roles, and tenant mappings.
+- Topics/queues, partitions, and routing.
+- Retention, compaction, and DLQ policies.
+- Replication and cluster membership.
 - Schema compatibility.
-- Connector, plugin và transform.
-- Management endpoint và audit configuration.
+- Connectors, plugins, and transforms.
+- Management endpoints and audit configurations.
 
-Dùng infrastructure as code hoặc configuration management khi phù hợp. Theo dõi drift giữa baseline và cấu hình đang chạy. Exception cần người phê duyệt, thời hạn và bằng chứng.
+Use infrastructure as code or configuration management where appropriate. Track drift between baselines and running configurations. Exceptions require approvers, expiration dates, and evidence.
 
-## 23. Ứng phó sự cố message broker
+## 23. Message broker incident response
 
-Khi nghi ngờ broker bị truy cập trái phép, message bị giả mạo hoặc dữ liệu bị lộ:
+When unauthorized broker access, spoofed messages, or data exposure is suspected:
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi cluster, node, listener, topic/queue, principal, producer/consumer, connector, thời gian và alert liên quan.
+Record the cluster, nodes, listeners, topics/queues, principals, producers/consumers, connectors, timestamps, and related alerts.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve evidence
 
-Thu thập broker audit, authentication log, ACL snapshot, topic metadata, connector configuration, consumer offset, DLQ và network event. Hạn chế thao tác làm mất message hoặc metadata cần điều tra.
+Collect broker audit logs, authentication logs, ACL snapshots, topic metadata, connector configurations, consumer offsets, DLQs, and network events. Avoid operations that destroy messages or metadata needed for investigation.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Thu hồi hoặc disable principal bị xâm phạm.
-- Thu hẹp ACL hoặc network access.
-- Tạm dừng producer/connector có dấu hiệu bị lạm dụng.
-- Cô lập management endpoint nếu cần.
-- Chặn destination outbound không hợp lệ.
-- Bảo toàn message và offset liên quan.
+Per the incident commander:
+- Revoke or disable compromised principals.
+- Narrow ACLs or network access.
+- Pause producers/connectors showing signs of abuse.
+- Isolate management endpoints if needed.
+- Block unauthorized outbound destinations.
+- Preserve relevant messages and offsets.
 
-### Bước 4: Đánh giá tác động
+### Step 4: Impact assessment
 
-Xác định message nào được publish, consume, replay, sửa hoặc xóa. Xác định consumer đã thực hiện side effect nào, dữ liệu nào bị chuyển tiếp và tenant nào bị ảnh hưởng.
+Identify which messages were published, consumed, replayed, altered, or deleted. Determine which side effects consumers executed, what data was forwarded, and which tenants were impacted.
 
-### Bước 5: Khắc phục
+### Step 5: Remediation
 
-- Xoay credential, token và certificate.
-- Sửa ACL, topic/queue policy và tenant mapping.
-- Xác minh schema, producer và consumer.
-- Khôi phục message hoặc offset từ nguồn tin cậy nếu cần.
-- Xóa hoặc cách ly message độc hại theo quy trình.
-- Vá broker, plugin và connector.
-- Cập nhật monitoring và alert.
+- Rotate credentials, tokens, and certificates.
+- Fix ACLs, topic/queue policies, and tenant mappings.
+- Verify schemas, producers, and consumers.
+- Restore messages or offsets from trusted sources if necessary.
+- Delete or quarantine malicious messages per procedure.
+- Patch brokers, plugins, and connectors.
+- Update monitoring and alerts.
 
-### Bước 6: Phục hồi
+### Step 6: Recovery
 
-Chạy lại message đã được xác minh theo kế hoạch idempotency. Kiểm tra consumer lag, DLQ, replication và downstream consistency.
+Reprocess verified messages according to the idempotency plan. Monitor consumer lag, DLQs, replication, and downstream consistency.
 
-### Bước 7: Rút kinh nghiệm
+### Step 7: Lessons learned
 
-Cập nhật inventory, trust map, access review, retention, replay procedure và policy-as-code. Thêm kiểm thử ngăn tái diễn.
+Update inventories, trust maps, access reviews, retention, replay procedures, and policy-as-code. Add tests to prevent recurrence.
 
-## 24. Quy trình kiểm thử message broker có kiểm soát
+## 24. Controlled message broker testing workflow
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi broker/cluster, environment, listener, topic/queue, principal test, producer/consumer fixture và thao tác được phép. Không publish payload phá hoại hoặc flood production.
+Record the broker/cluster, environment, listeners, topics/queues, test principals, producer/consumer fixtures, and permitted operations. Never publish destructive payloads or flood production.
 
-### Bước 2: Thu thập cấu hình
+### Step 2: Gather configuration
 
-Lấy listener, TLS, authentication, ACL, topic/queue metadata, retention, replication, connector và management endpoint. Ưu tiên quyền read-only.
+Collect listeners, TLS, authentication, ACLs, topic/queue metadata, retention, replication, connectors, and management endpoints. Prefer read-only permissions.
 
-### Bước 3: Kiểm tra network exposure
+### Step 3: Check network exposure
 
-Xác minh client listener chỉ nhận nguồn được phép; management, cluster và replication port không bị expose ngoài phạm vi. Kiểm tra IPv4/IPv6 và private route.
+Verify client listeners accept only allowed sources; management, cluster, and replication ports are not exposed beyond scope. Check both IPv4/IPv6 and private routes.
 
-### Bước 4: Kiểm tra authentication
+### Step 4: Check authentication
 
-Dùng principal test riêng để xác nhận client hợp lệ kết nối được và principal không hợp lệ bị từ chối. Không dùng credential thật của người khác.
+Use dedicated test principals to confirm legitimate clients connect and invalid principals are rejected. Never use another user's real credentials.
 
-### Bước 5: Kiểm tra authorization
+### Step 5: Check authorization
 
-Xác nhận producer chỉ publish vào resource được cấp; consumer chỉ consume topic/queue cần thiết; thao tác admin bị từ chối với identity ứng dụng.
+Verify producers publish only to granted resources; consumers consume only required topics/queues; admin actions are denied to application identities.
 
-### Bước 6: Kiểm tra tenant isolation
+### Step 6: Check tenant isolation
 
-Dùng hai tenant fixture xác nhận producer/consumer của tenant A không thể đọc hoặc ghi resource của tenant B.
+Use two tenant fixtures to confirm tenant A's producer/consumer cannot read or write tenant B's resources.
 
-### Bước 7: Kiểm tra TLS
+### Step 7: Check TLS
 
-Xác minh certificate chain, hostname, TLS policy và mTLS nếu có. Kiểm tra cả client-to-broker và broker-to-broker.
+Verify certificate chains, hostnames, TLS policies, and mTLS if used. Check both client-to-broker and broker-to-broker connections.
 
-### Bước 8: Kiểm tra message handling
+### Step 8: Check message handling
 
-Dùng fixture hợp lệ, schema sai và message trùng có kích thước nhỏ. Xác nhận consumer validate, idempotency và DLQ theo policy. Không đưa payload khai thác vào production.
+Use valid fixtures, malformed schemas, and small duplicate messages. Verify consumer validation, idempotency, and DLQ behavior per policy. Never send exploit payloads into production.
 
-### Bước 9: Kiểm tra retention và replay
+### Step 9: Check retention and replay
 
-Xác minh retention, offset và replay permission bằng topic test. Không reset offset hoặc xóa message production để thử.
+Verify retention, offsets, and replay permissions using test topics. Never reset offsets or delete production messages to test.
 
-### Bước 10: Kiểm tra monitoring
+### Step 10: Check monitoring
 
-Tạo event test được phê duyệt để xác nhận audit, metrics, alert và correlation ID. Kiểm tra log không lưu secret hoặc payload nhạy cảm.
+Generate an approved test event to verify audits, metrics, alerts, and correlation IDs. Confirm logs do not store secrets or sensitive payloads.
 
-### Bước 11: Ghi bằng chứng
+### Step 11: Record evidence
 
-Ghi broker, principal test, resource, event ID, thời điểm, kết quả và owner. Che token, password, certificate private key và nội dung nhạy cảm.
+Document the broker, test principal, resource, event ID, timestamp, outcome, and owner. Redact tokens, passwords, certificate private keys, and sensitive content.
 
-## 25. Ví dụ lệnh kiểm tra read-only
+## 25. Read-only inspection command examples
 
-Các lệnh dưới đây minh họa việc xem trạng thái và cấu hình trong môi trường được phê duyệt. Cú pháp phụ thuộc phiên bản và cách triển khai.
+The commands below illustrate checking status and configuration in an approved environment. Exact syntax depends on version and deployment.
 
-Kiểm tra trạng thái RabbitMQ node:
+Check RabbitMQ node status:
 
 ~~~bash
 rabbitmq-diagnostics status
 ~~~
 
-Liệt kê listener RabbitMQ:
+List RabbitMQ listeners:
 
 ~~~bash
 rabbitmq-diagnostics listeners
 ~~~
 
-Liệt kê user RabbitMQ:
+List RabbitMQ users:
 
 ~~~bash
 rabbitmqctl list_users
 ~~~
 
-Liệt kê vhost và permission metadata RabbitMQ:
+List RabbitMQ vhosts and permission metadata:
 
 ~~~bash
 rabbitmqctl list_vhosts
 rabbitmqctl list_permissions
 ~~~
 
-Liệt kê topic metadata Kafka bằng công cụ client được cấu hình read-only:
+List Kafka topic metadata using a client tool configured for read-only access:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server broker.internal.example:9092 --list --command-config client.properties
 ~~~
 
-Liệt kê consumer group Kafka:
+List Kafka consumer groups:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server broker.internal.example:9092 --list --command-config client.properties
 ~~~
 
-Kiểm tra Service trong namespace Kubernetes được phép:
+Inspect Services in an authorized Kubernetes namespace:
 
 ~~~bash
 kubectl get services,endpoints,endpointslices -n messaging
 ~~~
 
-Các lệnh có thể yêu cầu quyền quản trị hoặc tiết lộ tên user, vhost, topic và topology. Dùng principal read-only, che thông tin nhạy cảm và không chạy lệnh thay đổi như delete, purge, reset-offset hoặc policy update trong bước kiểm kê.
+Commands may require administrative privileges or reveal usernames, vhosts, topics, and topology. Use read-only principals, mask sensitive details, and avoid running mutating commands such as delete, purge, reset-offset, or policy updates during inventory steps.
 
-## 26. Ví dụ thực tế: event thanh toán qua Kafka
+## 26. Practical example: payment events via Kafka
 
-Một nền tảng thương mại điện tử dùng Kafka để truyền event từ order service tới payment worker, notification service và analytics.
+An e-commerce platform uses Kafka to transmit events from an order service to a payment worker, notification service, and analytics.
 
-Quy trình đánh giá:
+Assessment workflow:
 
-1. **Lập bản đồ:** xác định producer, broker cluster, topic, consumer group, schema registry và downstream system.
-2. **Identity:** order service có principal riêng chỉ được publish vào topic order event.
-3. **Consumer:** payment worker chỉ đọc topic cần thiết; analytics không được đọc topic chứa dữ liệu thanh toán nhạy cảm nếu không có mục đích.
-4. **Network:** client listener và inter-broker listener được tách; management endpoint chỉ truy cập từ management network.
-5. **TLS:** client và broker xác minh certificate; broker-to-broker traffic được mã hóa.
-6. **Schema:** event có version, event ID, order ID và trường cần thiết; consumer validate trước khi xử lý.
-7. **Replay:** payment worker dùng idempotency key để tránh xử lý thanh toán lặp.
-8. **Retry/DLQ:** lỗi tạm thời được retry có giới hạn; poison message chuyển vào DLQ có ACL và retention riêng.
-9. **Data minimization:** event không chứa card number hoặc secret; dữ liệu nhạy cảm được xử lý qua hệ thống chuyên trách.
-10. **Monitoring:** cảnh báo producer lạ, ACL change, consumer lag, replay và DLQ tăng.
-11. **Incident response:** nếu credential producer bị lộ, thu hồi principal, xác định event đã phát và đối chiếu giao dịch downstream.
-12. **Kiểm thử:** dùng topic và tài khoản fixture để xác nhận producer/consumer không truy cập topic ngoài phạm vi.
+1. **Mapping:** identify producers, broker clusters, topics, consumer groups, schema registry, and downstream systems.
+2. **Identity:** order service has a dedicated principal permitted to publish only to the order-event topic.
+3. **Consumer:** payment worker reads only required topics; analytics is barred from reading topics containing sensitive payment data without a valid purpose.
+4. **Network:** client listeners and inter-broker listeners are separated; management endpoints are accessible only from the management network.
+5. **TLS:** clients and brokers verify certificates; broker-to-broker traffic is encrypted.
+6. **Schema:** events carry versions, event IDs, order IDs, and required fields; consumers validate prior to processing.
+7. **Replay:** payment worker uses an idempotency key to prevent duplicate payment processing.
+8. **Retry/DLQ:** transient failures undergo bounded retries; poison messages move to a DLQ with dedicated ACLs and retention.
+9. **Data minimization:** events omit card numbers and secrets; sensitive data is handled through a specialized system.
+10. **Monitoring:** alerts cover unfamiliar producers, ACL changes, consumer lag, replays, and DLQ spikes.
+11. **Incident response:** if a producer credential is exposed, revoke the principal, identify emitted events, and reconcile downstream transactions.
+12. **Testing:** use fixture topics and accounts to verify producers/consumers cannot access out-of-scope topics.
 
-Kết quả mong muốn là message chỉ được phát và nhận bởi workload có quyền, consumer xác minh dữ liệu trước side effect và luồng sự kiện có thể truy vết.
+The desired outcome is that messages are emitted and received only by authorized workloads, consumers verify data before side effects, and event flows remain traceable.
 
-## 27. Mẫu inventory cho message broker
+## 27. Sample message broker inventory
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 broker_id: PAYMENT-EVENTS-01
@@ -857,97 +857,96 @@ review:
   date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thật cần phản ánh ACL, identity, retention, protocol và cấu hình của broker thực tế.
+Values are illustrative only. Actual inventories must reflect the ACLs, identities, retention, protocols, and configurations of the live broker.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-**Cho rằng broker nội bộ là đáng tin:** workload nội bộ vẫn có thể bị xâm nhập; producer và consumer cần identity riêng.
+**Assuming an internal broker is trustworthy:** internal workloads can still be compromised; producers and consumers require dedicated identities.
 
-**Dùng một credential toàn cluster:** khó giới hạn quyền và điều tra nguồn message.
+**Using a single cluster-wide credential:** hard to limit permissions and investigate message origins.
 
-**Cấp wildcard ACL:** producer hoặc consumer có thể tác động nhiều topic/queue hơn cần thiết.
+**Granting wildcard ACLs:** producers or consumers can affect more topics/queues than needed.
 
-**Chỉ bật TLS mà bỏ xác minh certificate:** client có thể kết nối tới broker giả.
+**Enabling TLS without certificate verification:** clients can connect to spoofed brokers.
 
-**Tin tenant ID trong payload:** consumer cần xác minh tenant context từ nguồn tin cậy.
+**Trusting tenant IDs in payloads:** consumers must verify tenant context from trusted sources.
 
-**Cho consumer thực thi nội dung message tùy ý:** message có thể gây SSRF, command execution hoặc truy cập tài nguyên ngoài phạm vi.
+**Letting consumers execute arbitrary message content:** messages can cause SSRF, command execution, or out-of-scope resource access.
 
-**Deserialize object tùy ý:** parser hoặc class loading không an toàn có thể dẫn tới thực thi code hoặc lỗi tài nguyên.
+**Deserializing arbitrary objects:** unsafe parsers or class loading can lead to code execution or resource faults.
 
-**Không chống replay và duplicate:** consumer có thể thực hiện side effect nhiều lần.
+**Failing to prevent replay and duplicates:** consumers can execute side effects multiple times.
 
-**Retry vô hạn:** poison message có thể làm nghẽn queue và downstream.
+**Retrying infinitely:** poison messages can clog queues and downstream services.
 
-**DLQ không được bảo vệ:** DLQ có thể chứa payload nhạy cảm hoặc độc hại.
+**Leaving DLQs unprotected:** DLQs can store sensitive or malicious payloads.
 
-**Giữ message vô thời hạn:** tăng chi phí và mở rộng thời gian phơi lộ dữ liệu.
+**Retaining messages indefinitely:** increases costs and prolongs data exposure windows.
 
-**Không bảo vệ management interface:** attacker có thể tạo user, thay ACL hoặc xóa topic.
+**Leaving management interfaces exposed:** attackers can create users, alter ACLs, or delete topics.
 
-**Không kiểm soát connector:** connector thường có quyền tới nhiều hệ thống và có thể trở thành đường di chuyển ngang.
+**Neglecting connector controls:** connectors typically hold access to multiple systems and can become lateral movement paths.
 
-**Không giám sát offset reset và replay:** dữ liệu cũ có thể được xử lý lại mà không được phát hiện.
+**Failing to monitor offset resets and replays:** historical data can be reprocessed undetected.
 
-**Log toàn bộ payload:** log và tracing có thể trở thành nơi rò rỉ dữ liệu.
+**Logging entire payloads:** logs and traces become data leakage points.
 
-## 29. Checklist rà soát message broker
+## 29. Message broker review checklist
 
-- [ ] Đã kiểm kê broker, cluster, listener và phiên bản.
-- [ ] Đã lập bản đồ producer, consumer, connector và downstream.
-- [ ] Client, cluster, replication và management listener được tách rõ.
-- [ ] Network exposure giới hạn theo source và purpose.
-- [ ] IPv4, IPv6 và DNS endpoint được rà soát.
-- [ ] Management UI/API chỉ truy cập từ management network.
-- [ ] Mỗi producer, consumer và connector có identity riêng.
-- [ ] Anonymous access bị tắt hoặc có exception được phê duyệt.
-- [ ] Authentication dùng cơ chế mạnh và credential được rotation.
-- [ ] ACL giới hạn action trên topic, queue, exchange, group và resource.
-- [ ] Quyền publish, consume, create, alter và delete được tách.
-- [ ] Tenant isolation được kiểm tra bằng principal fixture.
-- [ ] TLS và certificate verification được yêu cầu theo policy.
-- [ ] Broker-to-broker và replication traffic được bảo vệ.
-- [ ] Schema registry có access control và compatibility policy.
-- [ ] Consumer validate schema, size, type, tenant và business rule.
-- [ ] Deserialization không nạp object/class tùy ý.
-- [ ] Replay, duplicate và idempotency được xử lý.
-- [ ] Retry có giới hạn, backoff và DLQ riêng.
-- [ ] Message size, rate, quota và connection có giới hạn.
-- [ ] Retention, compaction, backup và deletion đáp ứng classification.
-- [ ] Connector/plugin được kiểm soát version, source và credential.
-- [ ] Webhook hoặc message-to-action có allowlist destination và authorization.
-- [ ] Audit ghi authentication, ACL, admin và message operation phù hợp.
-- [ ] Log và tracing không lưu secret hoặc payload nhạy cảm đầy đủ.
-- [ ] Có cảnh báo cho ACL change, producer/consumer lạ, replay và DLQ spike.
-- [ ] Có quy trình ứng phó broker compromise và message injection.
-- [ ] Owner, exception expiry và lịch review được cập nhật.
+- [ ] Brokers, clusters, listeners, and versions are inventoried.
+- [ ] Producers, consumers, connectors, and downstream systems are mapped.
+- [ ] Client, cluster, replication, and management listeners are clearly separated.
+- [ ] Network exposure is restricted by source and purpose.
+- [ ] IPv4, IPv6, and DNS endpoints are reviewed.
+- [ ] Management UIs/APIs are accessible only from the management network.
+- [ ] Every producer, consumer, and connector has a dedicated identity.
+- [ ] Anonymous access is disabled or covered by an approved exception.
+- [ ] Authentication uses strong mechanisms and credentials rotate.
+- [ ] ACLs restrict actions per topic, queue, exchange, group, and resource.
+- [ ] Publish, consume, create, alter, and delete permissions are separated.
+- [ ] Tenant isolation is tested using fixture principals.
+- [ ] TLS and certificate verification are required per policy.
+- [ ] Broker-to-broker and replication traffic are protected.
+- [ ] Schema registry enforces access controls and compatibility policies.
+- [ ] Consumers validate schema, size, type, tenant, and business rules.
+- [ ] Deserialization does not load arbitrary objects/classes.
+- [ ] Replay, duplicates, and idempotency are handled.
+- [ ] Retries are bounded with backoff and dedicated DLQs.
+- [ ] Message sizes, rates, quotas, and connections are capped.
+- [ ] Retention, compaction, backups, and deletion match classification.
+- [ ] Connectors/plugins are controlled by version, source, and credentials.
+- [ ] Webhooks or message-to-action paths enforce destination allowlists and authorization.
+- [ ] Audits log authentication, ACLs, admin actions, and appropriate message operations.
+- [ ] Logs and traces do not store secrets or full sensitive payloads.
+- [ ] Alerts exist for ACL changes, unfamiliar producers/consumers, replays, and DLQ spikes.
+- [ ] Playbooks cover broker compromise and message injection response.
+- [ ] Owners, exception expirations, and review schedules are up to date.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Message broker là điểm tích hợp trung tâm, nối producer, consumer, connector và nhiều miền dữ liệu. Attack surface gồm listener, protocol, identity, ACL, topic/queue, schema registry, message payload, replay, retry, DLQ, persistence, replication và management plane. Một quyền publish hoặc consume quá rộng có thể làm giả sự kiện, lộ dữ liệu hoặc kích hoạt hành động nghiệp vụ ngoài ý muốn.
+A message broker is a central integration hub linking producers, consumers, connectors, and multiple data domains. Its attack surface spans listeners, protocols, identities, ACLs, topics/queues, schema registries, message payloads, replays, retries, DLQs, persistence, replication, and the management plane. Overly broad publish or consume permissions can enable event spoofing, data leakage, or unintended business actions.
 
-Thiết kế an toàn cần xác thực riêng từng workload, giới hạn quyền theo resource và tenant, bảo vệ kết nối bằng TLS, validate message ở consumer và thiết kế idempotency cùng replay control. Broker, connector, DLQ, schema registry và management interface đều cần inventory, audit và owner. Kiểm thử bằng fixture giúp xác nhận producer chỉ publish, consumer chỉ consume đúng phạm vi và message không tin cậy không tạo side effect ngoài policy.
+Secure design requires dedicated per-workload authentication, resource- and tenant-scoped permissions, TLS transport protection, consumer-side message validation, and idempotency alongside replay controls. Brokers, connectors, DLQs, schema registries, and management interfaces all require inventory, auditing, and owners. Fixture-based testing verifies that producers only publish, consumers only consume within scope, and untrusted messages do not trigger out-of-policy side effects.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Message broker:** thành phần trung gian nhận, lưu hoặc định tuyến message.
-- **Producer:** workload gửi message vào broker.
-- **Consumer:** workload nhận và xử lý message.
-- **Topic:** kênh logic để publish/subscribe hoặc lưu event.
-- **Queue:** hàng đợi lưu message chờ consumer xử lý.
-- **Exchange:** thành phần định tuyến message trong một số broker.
-- **Routing key:** giá trị dùng để định tuyến message.
-- **Consumer group:** nhóm consumer phối hợp đọc message hoặc partition.
-- **ACL:** Access Control List, quy tắc giới hạn principal và action trên resource.
-- **Schema registry:** dịch vụ quản lý schema và compatibility của message.
-- **Replay:** đọc và xử lý lại message đã lưu.
-- **Idempotency:** thuộc tính xử lý lặp mà không tạo side effect trùng.
-- **Poison message:** message liên tục gây lỗi khi consumer xử lý.
-- **DLQ:** Dead-letter queue, nơi lưu message không thể xử lý theo policy.
-- **Consumer lag:** độ trễ hoặc lượng message consumer chưa xử lý.
-- **Backpressure:** cơ chế điều tiết producer/consumer khi hệ thống quá tải.
-- **mTLS:** mutual TLS, xác thực hai chiều bằng certificate.
-- **Connector:** thành phần chuyển dữ liệu giữa broker và hệ thống khác.
-- **Control plane:** mặt phẳng quản trị cấu hình và tài nguyên.
-- **Data plane:** mặt phẳng truyền và xử lý message.
-
+- **Message broker:** an intermediary component that receives, stores, or routes messages.
+- **Producer:** a workload that sends messages into a broker.
+- **Consumer:** a workload that receives and processes messages.
+- **Topic:** a logical channel for publish/subscribe or storing events.
+- **Queue:** a queue storing messages awaiting consumer processing.
+- **Exchange:** a message-routing component in certain brokers.
+- **Routing key:** a value used to route messages.
+- **Consumer group:** a group of consumers coordinating to read messages or partitions.
+- **ACL:** Access Control List, rules restricting principals and actions on resources.
+- **Schema registry:** a service managing message schemas and compatibility.
+- **Replay:** reading and reprocessing previously stored messages.
+- **Idempotency:** the property of processing repeatedly without duplicating side effects.
+- **Poison message:** a message that consistently causes errors when processed by a consumer.
+- **DLQ:** Dead-letter queue, storage for messages that cannot be processed per policy.
+- **Consumer lag:** the delay or backlog of messages not yet processed by a consumer.
+- **Backpressure:** a mechanism regulating producers/consumers when the system is overloaded.
+- **mTLS:** mutual TLS, two-way authentication using certificates.
+- **Connector:** a component transferring data between a broker and another system.
+- **Control plane:** the plane administering configuration and resources.
+- **Data plane:** the plane transmitting and processing messages.

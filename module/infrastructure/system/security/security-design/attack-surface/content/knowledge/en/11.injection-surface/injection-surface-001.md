@@ -1,126 +1,126 @@
 # SQL injection surface
 
-SQL injection surface (bề mặt có nguy cơ SQL injection) là tập hợp các đường đi mà dữ liệu có thể bị người dùng hoặc hệ thống bên ngoài kiểm soát, sau đó được đưa vào câu lệnh SQL theo cách làm thay đổi cấu trúc hoặc ý nghĩa của truy vấn. Rủi ro có thể xuất hiện trong ứng dụng web, API, tác vụ nền, công cụ báo cáo, quy trình nhập dữ liệu và dịch vụ tích hợp với cơ sở dữ liệu quan hệ.
+The SQL injection surface is the set of paths through which data controllable by users or external systems is passed into SQL statements in a way that alters the structure or meaning of the query. Risk can appear in web applications, APIs, background jobs, reporting tools, data import pipelines, and services integrated with relational databases.
 
-SQL injection xảy ra khi ứng dụng ghép dữ liệu không đáng tin cậy vào câu lệnh SQL như một phần cú pháp thay vì truyền nó như giá trị dữ liệu. Tùy quyền của tài khoản kết nối và cấu trúc hệ thống, lỗi có thể dẫn đến đọc dữ liệu ngoài phạm vi, sửa hoặc xóa bản ghi, vượt qua kiểm tra đăng nhập, làm lộ thông tin nghiệp vụ hoặc ảnh hưởng tới tính sẵn sàng. Tác động thực tế phụ thuộc vào loại cơ sở dữ liệu, driver, cách truy vấn được thực thi và quyền mà ứng dụng đang có.
+SQL injection occurs when an application concatenates untrusted data into a SQL statement as part of its syntax instead of passing it as a data value. Depending on the permissions of the database connection account and the system architecture, the flaw can lead to out-of-scope data reads, record modification or deletion, authentication bypass, business data exposure, or availability impact. Actual impact depends on the database type, driver, how queries are executed, and the privileges held by the application.
 
-Trong quản trị attack surface, cần nhìn SQL injection như một luồng dữ liệu từ nguồn đầu vào tới điểm thực thi truy vấn. Việc chỉ kiểm tra form đăng nhập hoặc các tham số URL là chưa đủ. Dữ liệu có thể đến từ header, cookie, JSON, GraphQL, tệp nhập, message queue, dữ liệu đã lưu trước đó hoặc hệ thống nội bộ. Mục tiêu là nhận diện mọi đường đi có thể tác động tới cấu trúc truy vấn, áp dụng truy vấn tham số hóa và giới hạn quyền cơ sở dữ liệu.
+In attack surface management, SQL injection should be viewed as a data flow from an input source to a query execution point. Checking only login forms or URL parameters is insufficient. Data can originate from headers, cookies, JSON, GraphQL, imported files, message queues, previously stored data, or internal systems. The goal is to identify every path that can affect query structure, apply parameterized queries, and restrict database privileges.
 
-## 1. SQL injection hình thành như thế nào?
+## 1. How does SQL injection form?
 
-Một ứng dụng thường nhận dữ liệu từ client, kiểm tra và chuyển dữ liệu qua các lớp nghiệp vụ trước khi truy cập cơ sở dữ liệu. Nếu dữ liệu được nối trực tiếp vào chuỗi SQL, giá trị đầu vào có thể trở thành một phần cú pháp của câu lệnh.
+An application typically receives data from a client, validates it, and passes it through business layers before accessing the database. If data is concatenated directly into a SQL string, the input value can become part of the statement's syntax.
 
-Ví dụ minh họa về cách xây dựng truy vấn không an toàn:
+Illustrative example of unsafe query construction:
 
 ~~~python
 sql = "SELECT id, email FROM users WHERE email = '" + email + "'"
 cursor.execute(sql)
 ~~~
 
-Ở đây, biến email được ghép trực tiếp vào câu SQL. Ứng dụng không giữ được ranh giới rõ ràng giữa cú pháp truy vấn và giá trị do caller cung cấp.
+Here, the `email` variable is concatenated directly into the SQL statement. The application fails to maintain a clear boundary between query syntax and caller-supplied values.
 
-Cách an toàn là dùng parameterized query:
-
-~~~python
-sql = "SELECT id, email FROM users WHERE email = ?"
-cursor.execute(sql, (email,))
-~~~
-
-Placeholder và cú pháp tham số cụ thể phụ thuộc driver. Điều quan trọng là driver truyền giá trị riêng với cấu trúc truy vấn, để nội dung của email được xử lý như dữ liệu.
-
-Quy tắc này cần áp dụng cho mọi thao tác SQL: SELECT, INSERT, UPDATE, DELETE, truy vấn tìm kiếm, bộ lọc, báo cáo và truy vấn trong stored procedure. Một truy vấn chỉ an toàn khi toàn bộ phần dữ liệu không đáng tin cậy được xử lý đúng, kể cả những đoạn truy vấn được tạo ở nhiều lớp khác nhau.
-
-## 2. Xác định nguồn dữ liệu trong SQL injection surface
-
-Nguồn (source) là nơi dữ liệu đi vào ứng dụng hoặc hệ thống xử lý. Không phải mọi source đều nằm trên giao diện web.
-
-| Nguồn dữ liệu | Ví dụ | Câu hỏi cần rà soát |
-|---|---|---|
-| Query parameter | Từ khóa tìm kiếm, bộ lọc, sort, page | Có được dùng để tạo điều kiện hoặc cấu trúc SQL không? |
-| Path parameter | ID tài khoản, đơn hàng hoặc tài liệu | Có được chuyển thẳng vào truy vấn? |
-| Request body | JSON, form, XML | Các trường nào ảnh hưởng đến câu truy vấn? |
-| HTTP header | Tenant ID, locale, custom filter | Header có được dùng để chọn schema, tenant hoặc điều kiện SQL không? |
-| Cookie và session | User ID, lựa chọn lọc đã lưu | Giá trị session có được xác minh trước khi dùng? |
-| GraphQL | Arguments, filter object, sort field | Resolver có ghép argument vào truy vấn động không? |
-| Tệp nhập | CSV, spreadsheet, bản export | Dữ liệu từng dòng có được dùng trong truy vấn hoặc import job không? |
-| Message queue | Event, command, payload tích hợp | Consumer có tin dữ liệu từ producer mà không kiểm tra không? |
-| Tác vụ nền | Scheduled job, batch processing | Tham số job có thể do người dùng hoặc hệ thống khác điều khiển không? |
-| Dữ liệu đã lưu | Tên, mô tả, cấu hình hoặc nội dung được lưu trước đó | Dữ liệu có được dùng lại trong một truy vấn khác mà không tham số hóa không? |
-| Tích hợp bên ngoài | CRM, ERP, đối tác, SaaS | Dữ liệu nhận từ hệ thống khác có được xem là không đáng tin cậy không? |
-
-Dữ liệu nội bộ không mặc nhiên an toàn. Một giá trị được lưu trong database có thể ban đầu đến từ người dùng, một đối tác hoặc một import file. Khi tác vụ khác đọc lại và ghép giá trị đó vào câu SQL, lỗi có thể xuất hiện ở thời điểm sử dụng sau này.
-
-## 3. Xác định điểm thực thi truy vấn (sink)
-
-Sink là nơi dữ liệu được đưa vào thao tác có thể thực thi SQL. Việc rà soát cần tìm cả truy vấn trực tiếp lẫn các lớp trừu tượng có thể tạo SQL phía sau.
-
-Các sink thường gặp:
-
-- Lệnh execute hoặc query của database driver.
-- Raw SQL trong ORM hoặc query builder.
-- Stored procedure có dynamic SQL.
-- Bộ lọc và công cụ tìm kiếm tự chuyển biểu thức thành SQL.
-- Báo cáo, export, dashboard và công cụ quản trị.
-- Migration, script bảo trì và tác vụ batch.
-- Hàm tiện ích dùng chung để tạo WHERE, ORDER BY hoặc tên bảng.
-- Truy vấn được tạo từ template hoặc cấu hình.
-- Trình tạo truy vấn đa tenant hoặc truy vấn theo schema.
-
-Cần tìm mối liên hệ giữa source và sink. Một tham số có thể đi qua nhiều hàm trước khi tới database; ngược lại, một sink có thể nhận dữ liệu từ nhiều nguồn. Sơ đồ source-to-sink giúp xác định điểm cần tham số hóa, allowlist hoặc loại bỏ đường truyền dữ liệu.
-
-Không nên chỉ tìm từ khóa execute trong mã nguồn rồi kết luận đã bao phủ. ORM có thể tạo SQL tự động, stored procedure có thể gọi truy vấn động bên trong database, và một thư viện có thể thực thi câu lệnh qua lớp wrapper.
-
-## 4. Các dạng SQL injection cần nhận biết
-
-SQL injection có thể xuất hiện theo nhiều cách. Phân loại giúp chọn phương pháp phát hiện và kiểm soát phù hợp.
-
-| Dạng | Đặc điểm | Rủi ro chính |
-|---|---|---|
-| In-band / error-based | Phản hồi hoặc lỗi ứng dụng làm lộ dấu hiệu truy vấn bị thay đổi | Lộ cấu trúc truy vấn, schema hoặc dữ liệu |
-| Union-based | Kết quả từ nhiều truy vấn có thể bị kết hợp trong một response | Đọc dữ liệu ngoài mục đích của endpoint |
-| Boolean-based blind | Kết quả thay đổi theo điều kiện logic nhưng không trả lỗi SQL trực tiếp | Suy luận dữ liệu qua khác biệt response |
-| Time-based blind | Thời gian xử lý thay đổi theo điều kiện truy vấn | Suy luận thông tin qua timing và gây tải |
-| Second-order | Dữ liệu được lưu trước rồi gây ảnh hưởng khi được dùng trong truy vấn sau | Lỗi khó phát hiện ở request ban đầu |
-| Dynamic SQL injection | Dữ liệu ảnh hưởng tới chuỗi truy vấn được xây dựng lúc runtime | Thay đổi cấu trúc truy vấn hoặc đối tượng được truy cập |
-
-Không phải mọi hệ quản trị cơ sở dữ liệu hoặc driver đều hỗ trợ cùng hành vi. Khả năng kết hợp nhiều câu lệnh, hàm đặc thù và cách báo lỗi phụ thuộc nền tảng cũng như cấu hình. Không nên suy ra mức tác động chỉ từ tên dạng injection; cần đánh giá quyền của tài khoản database và kiến trúc thực tế.
-
-## 5. Các mẫu code và thiết kế dễ tạo lỗ hổng
-
-Những tình huống sau thường làm tăng SQL injection surface:
-
-- Nối chuỗi dữ liệu request trực tiếp vào câu SQL.
-- Dùng template string hoặc string formatting để tạo điều kiện truy vấn.
-- Ghép tên cột, bảng, schema hoặc chiều sắp xếp từ dữ liệu client.
-- Xây dựng điều kiện WHERE từ một biểu thức tùy ý.
-- Dùng raw query trong ORM mà không truyền tham số.
-- Tạo SQL động trong stored procedure.
-- Cho phép client gửi tên trường hoặc toán tử mà server không kiểm tra allowlist.
-- Dùng một hàm escape chung cho nhiều database hoặc nhiều ngữ cảnh.
-- Tin rằng dữ liệu đã qua kiểm tra ở giao diện hoặc gateway thì an toàn.
-- Đưa dữ liệu đã lưu vào câu SQL khác mà không tham số hóa lại.
-
-Một bộ lọc có thể giới hạn đầu vào thành chuỗi ký tự nhất định nhưng vẫn không thay thế parameterization. Validation kiểm tra giá trị có phù hợp với nghiệp vụ hay không; parameterization bảo vệ ranh giới giữa dữ liệu và cú pháp SQL. Hai kiểm soát bổ sung cho nhau.
-
-## 6. Parameterized query và prepared statement
-
-Parameterized query là biện pháp phòng thủ chính cho giá trị dữ liệu. Câu SQL được xác định với placeholder; giá trị được truyền qua API tham số của driver.
-
-Ví dụ với truy vấn đọc:
+The safe approach is to use a parameterized query:
 
 ~~~python
 sql = "SELECT id, email FROM users WHERE email = ?"
 cursor.execute(sql, (email,))
 ~~~
 
-Ví dụ với truy vấn cập nhật:
+The specific placeholder and parameter syntax depend on the driver. What matters is that the driver passes the value separately from the query structure so that the contents of `email` are treated strictly as data.
+
+This rule must be applied to all SQL operations: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, search queries, filters, reports, and queries inside stored procedures. A query is safe only when all untrusted data is handled properly, including query fragments assembled across multiple layers.
+
+## 2. Identifying data sources in the SQL injection surface
+
+A source is where data enters the application or processing system. Not all sources reside on a web UI.
+
+| Data source | Example | Review questions |
+|---|---|---|
+| Query parameter | Search keywords, filters, sort, page | Is it used to construct SQL conditions or structure? |
+| Path parameter | Account, order, or document ID | Is it passed directly into a query? |
+| Request body | JSON, form, XML | Which fields affect the query? |
+| HTTP header | Tenant ID, locale, custom filter | Are headers used to select a schema, tenant, or SQL condition? |
+| Cookie and session | User ID, saved filter selections | Are session values verified before use? |
+| GraphQL | Arguments, filter object, sort field | Does the resolver concatenate arguments into dynamic queries? |
+| Imported files | CSV, spreadsheet, export files | Is row-by-row data used in queries or import jobs? |
+| Message queue | Event, command, integration payload | Does the consumer trust producer data without validation? |
+| Background jobs | Scheduled job, batch processing | Can job parameters be controlled by users or other systems? |
+| Stored data | Previously saved names, descriptions, configs, or content | Is the data reused in another query without parameterization? |
+| External integrations | CRM, ERP, partners, SaaS | Is data received from external systems treated as untrusted? |
+
+Internal data is not inherently safe. A value stored in the database may have originally come from a user, a partner, or an import file. When another job reads and concatenates that value into a SQL statement, a vulnerability can arise at the later time of use.
+
+## 3. Identifying query execution points (sinks)
+
+A sink is where data is passed into an operation that can execute SQL. Reviews must look for both direct queries and abstraction layers that may generate SQL under the hood.
+
+Common sinks:
+
+- Database driver `execute` or `query` calls.
+- Raw SQL in an ORM or query builder.
+- Stored procedures containing dynamic SQL.
+- Filters and search engines that translate expressions into SQL.
+- Reports, exports, dashboards, and administrative tools.
+- Migrations, maintenance scripts, and batch jobs.
+- Shared utility functions for building `WHERE`, `ORDER BY`, or table names.
+- Queries built from templates or configuration.
+- Multi-tenant or per-schema query builders.
+
+You must trace the relationship between sources and sinks. A parameter may pass through multiple functions before reaching the database; conversely, a sink may receive data from multiple sources. A source-to-sink diagram helps identify where parameterization, allowlisting, or removing a data transmission path is needed.
+
+Do not simply search for the keyword `execute` in source code and conclude coverage is complete. An ORM can generate SQL automatically, a stored procedure can invoke dynamic queries inside the database, and a library can execute statements through a wrapper layer.
+
+## 4. Types of SQL injection to recognize
+
+SQL injection can appear in several forms. Classification helps select appropriate detection and control methods.
+
+| Type | Characteristics | Primary risk |
+|---|---|---|
+| In-band / error-based | Application responses or errors expose signs that the query was altered | Exposure of query structure, schema, or data |
+| Union-based | Results from multiple queries can be combined into a single response | Reading data beyond the endpoint's intended purpose |
+| Boolean-based blind | Results change based on logical conditions without returning direct SQL errors | Inferring data through response differences |
+| Time-based blind | Processing time varies based on query conditions | Inferring information via timing and causing load |
+| Second-order | Data is stored first and causes impact when used in a subsequent query | Flaw is difficult to detect on the initial request |
+| Dynamic SQL injection | Data affects a query string constructed at runtime | Altering query structure or accessed objects |
+
+Not all database management systems or drivers support the same behaviors. Stacked queries, DBMS-specific functions, and error-reporting behavior depend on the platform and configuration. Do not infer impact solely from the injection type name; evaluate the database account privileges and actual architecture.
+
+## 5. Code and design patterns prone to vulnerabilities
+
+The following situations commonly increase the SQL injection surface:
+
+- Concatenating request data directly into SQL statements.
+- Using template strings or string formatting to build query conditions.
+- Concatenating column, table, schema names, or sort directions from client data.
+- Building `WHERE` conditions from an arbitrary expression.
+- Using raw queries in an ORM without passing parameters.
+- Constructing dynamic SQL inside stored procedures.
+- Allowing clients to submit field names or operators without server-side allowlist validation.
+- Using a single generic escape function across multiple databases or contexts.
+- Assuming data validated at the UI or gateway is safe.
+- Passing stored data into another SQL statement without re-parameterizing it.
+
+A filter may restrict input to a specific character set, yet it still does not replace parameterization. Validation checks whether a value conforms to business rules; parameterization protects the boundary between data and SQL syntax. The two controls complement each other.
+
+## 6. Parameterized queries and prepared statements
+
+Parameterized queries are the primary defense for data values. The SQL statement is defined with placeholders, and values are passed through the driver's parameter API.
+
+Example with a read query:
+
+~~~python
+sql = "SELECT id, email FROM users WHERE email = ?"
+cursor.execute(sql, (email,))
+~~~
+
+Example with an update query:
 
 ~~~python
 sql = "UPDATE orders SET status = ? WHERE id = ?"
 cursor.execute(sql, (new_status, order_id))
 ~~~
 
-Ví dụ với nhiều điều kiện:
+Example with multiple conditions:
 
 ~~~python
 sql = """
@@ -133,23 +133,23 @@ WHERE tenant_id = ?
 cursor.execute(sql, (tenant_id, status, start_time))
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Dùng placeholder theo đúng driver và database.
-- Truyền giá trị qua tham số riêng, không tự nối vào chuỗi SQL.
-- Không tự thêm dấu nháy quanh placeholder trừ khi API driver yêu cầu một cú pháp khác.
-- Không tạo placeholder bằng cách ghép dữ liệu vào câu truy vấn.
-- Dùng parameterization cả với truy vấn trong stored procedure và truy vấn lồng.
-- Kiểm tra driver thực sự bind tham số, không chỉ thay chuỗi ở phía ứng dụng.
-- Giữ truy vấn và danh sách tham số đồng bộ khi có điều kiện tùy chọn.
+- Use placeholders appropriate for the driver and database.
+- Pass values via separate parameters; never concatenate them into the SQL string.
+- Do not manually add quotes around placeholders unless a driver API requires a different syntax.
+- Do not construct placeholders by concatenating data into the query string.
+- Use parameterization for queries inside stored procedures and nested queries as well.
+- Verify that the driver actually binds parameters rather than performing client-side string substitution.
+- Keep the query and parameter list synchronized when optional conditions exist.
 
-Prepared statement có thể được chuẩn bị trước hoặc được driver thực hiện theo cơ chế riêng. Tên gọi API không quan trọng bằng việc giá trị được truyền tách khỏi cú pháp. Cần hiểu cách thư viện đang dùng xử lý tham số để tránh nhầm lẫn giữa parameter binding và string substitution.
+A prepared statement may be pre-compiled or handled by the driver through its own mechanism. The API name matters less than ensuring values are passed separately from syntax. Understand how the library in use handles parameters to avoid confusing parameter binding with string substitution.
 
-## 7. Tên bảng, tên cột và ORDER BY động
+## 7. Table names, column names, and dynamic ORDER BY
 
-Bind parameter thường chỉ áp dụng cho giá trị, không thể dùng để thay thế tên bảng, tên cột, từ khóa hoặc toán tử SQL. Ví dụ, một placeholder không thể an toàn thay cho tên cột trong ORDER BY nếu driver chỉ xem nó là một giá trị.
+Bind parameters typically apply only to data values and cannot be used to replace table names, column names, SQL keywords, or operators. For example, a placeholder cannot safely substitute for a column name in `ORDER BY` if the driver treats it solely as a value.
 
-Nếu client cần chọn trường sắp xếp, hãy ánh xạ lựa chọn công khai sang một tập định danh cố định do server định nghĩa:
+If a client needs to choose a sort field, map public choices to a fixed set of server-defined identifiers:
 
 ~~~python
 sort_columns = {
@@ -166,249 +166,249 @@ sql = "SELECT id, status FROM orders ORDER BY " + sort_column + " DESC"
 cursor.execute(sql)
 ~~~
 
-Trong ví dụ, sort_column chỉ có thể nhận một trong các tên cột đã được ứng dụng cho phép. Giá trị lọc vẫn phải được truyền bằng parameterized query.
+In this example, `sort_column` can only take one of the column names allowed by the application. Filter values must still be passed using parameterized queries.
 
-Cách làm tương tự áp dụng cho:
+The same approach applies to:
 
-- Tên bảng hoặc schema theo tenant.
-- Hướng sắp xếp ASC/DESC.
-- Tên cột trong báo cáo.
-- Toán tử so sánh.
-- Nhóm trường hoặc biểu thức được chọn.
-- Các mảnh SQL tùy chọn.
+- Per-tenant table or schema names.
+- Sort directions (`ASC`/`DESC`).
+- Column names in reports.
+- Comparison operators.
+- Selected field groups or expressions.
+- Optional SQL clauses.
 
-Không dùng regex đơn giản để cố xác nhận một chuỗi tùy ý là tên SQL hợp lệ. Allowlist định danh theo chức năng là lựa chọn dễ kiểm soát hơn. Nếu ứng dụng cần chọn schema theo tenant, hãy ánh xạ tenant đã xác minh tới schema nội bộ thay vì dùng trực tiếp giá trị do client gửi.
+Do not use simple regexes to try to validate an arbitrary string as a valid SQL name. Functional identifier allowlists are much easier to control. If an application needs to select a schema per tenant, map the verified tenant to an internal schema rather than using a client-supplied value directly.
 
-## 8. ORM và query builder
+## 8. ORMs and query builders
 
-ORM giúp giảm nhu cầu viết SQL thủ công, nhưng không tự động loại bỏ SQL injection. Nhiều ORM cung cấp API truy vấn có cấu trúc và tự bind giá trị; đồng thời vẫn cho phép raw SQL, dynamic expression hoặc template truy vấn.
+ORMs reduce the need to write manual SQL, but they do not automatically eliminate SQL injection. Many ORMs provide structured query APIs that automatically bind values, while still allowing raw SQL, dynamic expressions, or query templates.
 
-Khi dùng ORM:
+When using an ORM:
 
-- Ưu tiên query builder hoặc API filter có tham số.
-- Tránh nối chuỗi vào raw SQL.
-- Kiểm tra cách ORM xử lý tên trường, sort, filter và relation.
-- Dùng allowlist cho trường và toán tử do client lựa chọn.
-- Rà soát extension hoặc plugin tạo truy vấn.
-- Kiểm tra SQL được sinh ra trong test hoặc môi trường phát triển.
-- Theo dõi phiên bản ORM và driver, cập nhật khi có bản vá.
+- Prefer query builders or parameterized filter APIs.
+- Avoid string concatenation in raw SQL.
+- Check how the ORM handles field names, sorting, filtering, and relations.
+- Use allowlists for client-selected fields and operators.
+- Review extensions or plugins that generate queries.
+- Inspect generated SQL in tests or development environments.
+- Track ORM and driver versions and update when patches are released.
 
-Ví dụ, một ORM có thể an toàn khi gọi filter bằng object hoặc biểu thức tham số hóa, nhưng lại không an toàn nếu nhận một đoạn SQL tùy ý trong hàm raw. Không nên coi việc sử dụng ORM là bằng chứng đủ để đóng finding SQL injection.
+For example, an ORM may be safe when calling a filter with an object or parameterized expression, yet unsafe if passed an arbitrary SQL fragment in a `raw` function. Using an ORM should not be treated as sufficient evidence to close a SQL injection finding.
 
-## 9. Stored procedure và dynamic SQL
+## 9. Stored procedures and dynamic SQL
 
-Stored procedure không tự động an toàn. Nếu procedure nhận tham số rồi ghép chúng vào chuỗi dynamic SQL, lỗi vẫn có thể xảy ra trong database.
+Stored procedures are not automatically safe. If a procedure accepts parameters and concatenates them into a dynamic SQL string, vulnerabilities can still occur inside the database.
 
-Cách thiết kế nên ưu tiên:
+Preferred design practices:
 
-- Truy vấn tĩnh trong stored procedure khi có thể.
-- Tham số đầu vào được bind qua cơ chế parameterized execution của database.
-- Allowlist cho tên đối tượng hoặc lựa chọn cấu trúc truy vấn.
-- Phân quyền EXECUTE theo nhu cầu và giới hạn quyền của procedure.
-- Rà soát procedure, function, trigger và job có tạo SQL động.
-- Kiểm tra dữ liệu đã lưu trước khi dùng trong dynamic SQL.
+- Use static queries inside stored procedures whenever possible.
+- Bind input parameters using the database's parameterized execution mechanism.
+- Use allowlists for object names or query structure choices.
+- Grant `EXECUTE` permissions on a need-to-have basis and limit procedure privileges.
+- Review procedures, functions, triggers, and jobs that construct dynamic SQL.
+- Validate stored data before using it in dynamic SQL.
 
-Cần phân biệt parameter truyền vào procedure với cách procedure sử dụng parameter đó. Việc client gọi procedure bằng tham số an toàn không giúp ích nếu procedure bên trong nối chuỗi dữ liệu vào một câu lệnh khác.
+Distinguish between parameters passed to a procedure and how the procedure uses those parameters. A client calling a procedure with safe parameters does not help if the procedure internally concatenates that data into another statement.
 
-## 10. Validation và canonicalization
+## 10. Validation and canonicalization
 
-Validation xác nhận dữ liệu đáp ứng hợp đồng nghiệp vụ. Với tham số dùng trong truy vấn, nên định nghĩa:
+Validation confirms that data satisfies the business contract. For parameters used in queries, define:
 
-- Kiểu dữ liệu và định dạng.
-- Độ dài tối thiểu, tối đa.
-- Phạm vi số hoặc ngày giờ.
-- Tập giá trị enum được hỗ trợ.
-- Số lượng phần tử trong danh sách.
-- Quy tắc xử lý giá trị rỗng, null và thiếu.
-- Quy tắc Unicode, encoding và chuẩn hóa.
-- Quyền của caller đối với tài nguyên được tham chiếu.
+- Data types and formats.
+- Minimum and maximum lengths.
+- Numeric or date/time ranges.
+- Supported enum value sets.
+- Number of elements in lists.
+- Rules for handling empty, null, and missing values.
+- Unicode, encoding, and normalization rules.
+- Caller permissions on the referenced resource.
 
-Ví dụ, page phải là số nguyên dương trong giới hạn; status chỉ nhận các giá trị đã công bố; tenant ID phải lấy từ danh tính hoặc ngữ cảnh đã xác minh; sort field phải ánh xạ qua allowlist.
+For example, `page` must be a positive integer within bounds; `status` accepts only published values; tenant ID must be obtained from verified identity or context; sort fields must map through an allowlist.
 
-Canonicalization cần được thực hiện nhất quán trước khi kiểm tra các quy tắc phụ thuộc cách biểu diễn. Tránh giải mã nhiều lần hoặc để gateway và ứng dụng diễn giải một giá trị khác nhau. Tuy nhiên, không nên chuẩn hóa tùy tiện làm thay đổi dữ liệu hợp lệ; quy tắc phải phù hợp với ý nghĩa nghiệp vụ của trường.
+Canonicalization should be performed consistently before checking representation-dependent rules. Avoid multiple decoding passes or letting the gateway and application interpret a value differently. However, do not arbitrarily normalize valid data in ways that alter its meaning; rules must match the field's business semantics.
 
-Validation không thay thế parameterization. Ngay cả khi đầu vào chỉ chứa chữ và số, việc ghép nó vào SQL vẫn tạo rủi ro nếu dữ liệu có thể thay đổi cấu trúc truy vấn hoặc quy tắc được mở rộng sau này.
+Validation does not replace parameterization. Even if input contains only alphanumeric characters, concatenating it into SQL still poses risk if data can alter query structure or if rules are relaxed later.
 
-## 11. Quyền tối thiểu cho tài khoản database
+## 11. Least privilege for database accounts
 
-Parameterization ngăn dữ liệu đầu vào thay đổi cú pháp truy vấn theo cách không mong muốn. Least privilege giới hạn thiệt hại nếu một lỗi vẫn tồn tại.
+Parameterization prevents input data from altering query syntax unexpectedly. Least privilege limits the damage if a flaw still exists.
 
-Tài khoản ứng dụng nên có quyền tối thiểu cho chức năng đang thực hiện:
+Application accounts should hold only the minimum privileges needed for their function:
 
-- Không dùng tài khoản DBA hoặc database owner cho ứng dụng thông thường.
-- Tách tài khoản đọc, ghi, migration và tác vụ quản trị khi phù hợp.
-- Chỉ cấp quyền trên schema, bảng hoặc view cần thiết.
-- Hạn chế quyền DDL nếu ứng dụng không cần tạo hoặc thay đổi cấu trúc.
-- Không cấp quyền truy cập hệ thống tệp, shell hoặc extension nguy hiểm nếu không có nhu cầu.
-- Tách quyền production khỏi môi trường phát triển và kiểm thử.
-- Quản lý credential qua secret manager, xoay vòng và audit.
-- Rà soát quyền định kỳ và khi thay đổi chức năng.
+- Do not use DBA or database owner accounts for regular application traffic.
+- Separate read, write, migration, and administrative accounts where appropriate.
+- Grant permissions only on required schemas, tables, or views.
+- Restrict DDL privileges if the application does not need to create or alter structures.
+- Do not grant filesystem, shell, or dangerous extension access unless required.
+- Separate production privileges from development and testing environments.
+- Manage credentials via a secret manager, with rotation and auditing.
+- Review permissions periodically and when functionality changes.
 
-Nếu ứng dụng cần đọc dữ liệu, không nên dùng cùng một tài khoản có quyền xóa toàn bộ dữ liệu. Với hệ thống đa tenant, cần kiểm soát tenant ở tầng ứng dụng và database theo kiến trúc phù hợp; không dựa vào một tham số tenant do client gửi.
+If an application only needs to read data, it should not use the same account that has privileges to delete all data. For multi-tenant systems, enforce tenant controls at both the application and database layers according to the architecture; do not rely on a client-sent tenant parameter.
 
-## 12. Phân quyền dữ liệu và multi-tenancy
+## 12. Data authorization and multi-tenancy
 
-SQL injection có thể làm lộ dữ liệu ngoài phạm vi người dùng ngay cả khi truy vấn hợp lệ về mặt cú pháp. Do đó, cần kết hợp chống injection với authorization và kiểm soát tenant.
+SQL injection can expose out-of-scope user data even when a query is syntactically valid. Therefore, injection defenses must be combined with authorization and tenant isolation controls.
 
-Các nguyên tắc:
+Principles:
 
-- Lấy user ID, tenant ID và quyền từ ngữ cảnh danh tính đã xác minh.
-- Không tin tenant ID hoặc role do request tự khai báo.
-- Đưa điều kiện tenant vào mọi truy vấn đọc và ghi cần cách ly dữ liệu.
-- Kiểm tra quyền trên từng đối tượng, không chỉ kiểm tra người dùng đã đăng nhập.
-- Cân nhắc row-level security hoặc cơ chế cách ly ở database khi phù hợp.
-- Kiểm thử các trường hợp truy cập chéo tenant.
-- Đảm bảo cache và báo cáo cũng giữ nguyên ranh giới tenant.
+- Obtain user ID, tenant ID, and permissions from a verified identity context.
+- Do not trust self-asserted tenant IDs or roles from requests.
+- Include tenant conditions in all read and write queries requiring data isolation.
+- Enforce object-level authorization rather than checking only that the user is authenticated.
+- Consider row-level security or database-level isolation mechanisms where appropriate.
+- Test cross-tenant access scenarios.
+- Ensure caches and reports also preserve tenant boundaries.
 
-Row-level security là một lớp bảo vệ bổ sung, không thay thế việc xây dựng truy vấn an toàn và quản lý quyền kết nối. Cần kiểm tra ngữ cảnh session hoặc role được thiết lập đúng trước mỗi giao dịch, nhất là khi connection pool tái sử dụng kết nối giữa nhiều request.
+Row-level security is an additional defense layer and does not replace safe query construction or connection privilege management. Verify that session context or role is set properly before each transaction, especially when connection pools reuse connections across multiple requests.
 
-## 13. Lỗi, logging và giám sát
+## 13. Errors, logging, and monitoring
 
-Lỗi database chi tiết có thể tiết lộ tên bảng, cột, schema, loại database, câu truy vấn hoặc đường dẫn nội bộ. Response cho client nên nhất quán và không chứa chi tiết triển khai.
+Detailed database errors can disclose table names, columns, schemas, database types, queries, or internal paths. Client responses should be consistent and free of implementation details.
 
-Nên áp dụng:
+Recommended practices:
 
-- Trả lỗi nghiệp vụ hoặc mã lỗi chung cho client.
-- Giữ chi tiết kỹ thuật trong log nội bộ có kiểm soát truy cập.
-- Không log toàn bộ câu SQL đã nội suy nếu có thể chứa dữ liệu nhạy cảm.
-- Redact mật khẩu, token, dữ liệu cá nhân và giá trị nhạy cảm.
-- Gắn request ID hoặc trace ID để liên kết sự kiện.
-- Ghi nhận loại thao tác, endpoint, kết quả và database role ở mức cần thiết.
-- Giám sát lỗi cú pháp SQL tăng đột biến, truy vấn bất thường và quyền truy cập ngoài mẫu.
-- Theo dõi truy vấn chậm, khối lượng đọc/ghi bất thường và lỗi từ driver.
+- Return business errors or generic error codes to clients.
+- Keep technical details in access-controlled internal logs.
+- Do not log full interpolated SQL statements if they may contain sensitive data.
+- Redact passwords, tokens, personal data, and sensitive values.
+- Attach a request ID or trace ID to correlate events.
+- Record operation type, endpoint, outcome, and database role at an appropriate level.
+- Monitor spikes in SQL syntax errors, anomalous queries, and out-of-pattern access permissions.
+- Track slow queries, unusual read/write volumes, and driver errors.
 
-Một lỗi SQL đơn lẻ không đủ kết luận có injection; nó có thể do lỗi ứng dụng hoặc dữ liệu. Cần kết hợp mã nguồn, truy vấn, request metadata và log database để xác định nguyên nhân. Không đưa giá trị đầu vào nguy hiểm nguyên bản vào log nếu nó có thể tạo log injection hoặc chứa dữ liệu nhạy cảm.
+A single SQL error is not sufficient to conclude injection; it could stem from an application bug or bad data. Combine source code, query shapes, request metadata, and database logs to determine the root cause. Do not place raw hazardous input values into logs if they could cause log injection or expose sensitive data.
 
-## 14. Kiểm tra và phát hiện SQL injection
+## 14. Testing and detecting SQL injection
 
-Cần kết hợp nhiều phương pháp để tìm source-to-sink path và xác minh biện pháp bảo vệ.
+Multiple methods should be combined to locate source-to-sink paths and verify protective controls.
 
-| Phương pháp | Mục tiêu | Giới hạn |
+| Method | Objective | Limitations |
 |---|---|---|
-| Code review | Tìm nối chuỗi, raw SQL, dynamic SQL và đường dữ liệu | Cần hiểu luồng qua nhiều lớp và thư viện |
-| Static analysis (SAST) | Phát hiện luồng dữ liệu từ source tới sink | Có thể có false positive hoặc bỏ sót truy vấn sinh động |
-| Dependency review | Kiểm tra driver, ORM và thư viện truy vấn | Không phát hiện mọi lỗi trong code nghiệp vụ |
-| Dynamic testing (DAST) | Quan sát endpoint trong môi trường kiểm thử | Chỉ bao phủ route và dữ liệu được kiểm tra |
-| Integration test | Xác minh parameter binding, quyền và lỗi | Cần dữ liệu kiểm thử đại diện |
-| Database audit | Phát hiện truy vấn và quyền truy cập bất thường | Có thể không chỉ ra source trong ứng dụng |
-| Threat modeling | Xác định đường đi dữ liệu và tác động | Phụ thuộc chất lượng mô hình và giả định |
+| Code review | Find string concatenation, raw SQL, dynamic SQL, and data paths | Requires understanding flows across layers and libraries |
+| Static analysis (SAST) | Detect data flows from source to sink | May produce false positives or miss dynamically generated queries |
+| Dependency review | Inspect drivers, ORMs, and query libraries | Does not catch all flaws in business code |
+| Dynamic testing (DAST) | Observe endpoints in test environments | Covers only tested routes and inputs |
+| Integration test | Verify parameter binding, permissions, and error handling | Requires representative test data |
+| Database audit | Detect anomalous queries and access privileges | May not pinpoint the application-layer source |
+| Threat modeling | Identify data paths and impact | Depends on model quality and assumptions |
 
-Kiểm thử chủ động chỉ nên thực hiện trên tài sản và môi trường được phép. Ưu tiên test tự động với dữ liệu giả lập, kiểm tra phản hồi và xác nhận truy vấn được bind đúng. Tránh thử nghiệm có thể đọc, sửa hoặc xóa dữ liệu thật.
+Active testing should only be performed on authorized assets and environments. Prefer automated tests with mock data that check responses and assert proper parameter binding. Avoid tests that could read, modify, or delete real data.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-1. Giá trị chuỗi có ký tự đặc biệt được xử lý như dữ liệu.
-2. Tham số số, ngày giờ, enum và giá trị null được kiểm tra đúng kiểu.
-3. Tham số lặp hoặc danh sách được xử lý theo hợp đồng.
-4. Sort field, column, table và operator chỉ nhận giá trị allowlist.
-5. Raw query và stored procedure bind tham số đúng cách.
-6. Dữ liệu được lưu rồi dùng lại trong truy vấn sau vẫn được parameterize.
-7. Caller không thể truy cập bản ghi của tenant hoặc user khác.
-8. Tài khoản database không có quyền vượt nhu cầu.
-9. Lỗi trả về không làm lộ SQL hoặc schema.
-10. Query timeout và giới hạn tài nguyên ngăn truy vấn tốn kém bất thường.
+1. String values containing special characters are handled strictly as data.
+2. Numeric, date/time, enum, and null parameters are type-checked accurately.
+3. Repeated parameters or lists are processed according to the contract.
+4. Sort fields, columns, tables, and operators accept only allowlisted values.
+5. Raw queries and stored procedures bind parameters properly.
+6. Data stored and later reused in another query remains parameterized.
+7. Callers cannot access records belonging to another tenant or user.
+8. Database accounts do not possess privileges beyond operational needs.
+9. Returned errors do not expose SQL statements or schemas.
+10. Query timeouts and resource limits prevent abnormally expensive queries.
 
-## 15. WAF và các lớp phòng vệ bổ sung
+## 15. WAF and supplementary defense layers
 
-Web Application Firewall có thể phát hiện một số mẫu request đáng ngờ và chặn một phần hoạt động khai thác SQL injection. Tuy nhiên, WAF không thay thế việc sửa truy vấn.
+A Web Application Firewall can detect certain suspicious request patterns and block some SQL injection exploitation attempts. However, a WAF does not replace fixing queries.
 
-WAF có thể bỏ sót payload được mã hóa, cách biểu diễn khác nhau, ngữ cảnh truy vấn đặc thù hoặc luồng dữ liệu không đi qua điểm kiểm soát. Nó cũng có thể chặn nhầm request hợp lệ. Vì vậy:
+A WAF may miss encoded payloads, alternative representations, specialized query contexts, or data flows that bypass the inspection point. It can also falsely block legitimate requests. Therefore:
 
-- Dùng WAF như lớp giảm thiểu bổ sung ở biên.
-- Theo dõi false positive và false negative qua kiểm thử có kiểm soát.
-- Không dùng quy tắc WAF làm bằng chứng rằng code đã an toàn.
-- Đảm bảo API nội bộ, job nền và batch process cũng được kiểm soát.
-- Sửa source-to-sink path bằng parameterization và allowlist.
-- Giữ logging và quy trình xử lý khi rule phát hiện được kích hoạt.
+- Use a WAF as a supplementary edge mitigation layer.
+- Monitor false positives and false negatives through controlled testing.
+- Do not use WAF rules as proof that code is secure.
+- Ensure internal APIs, background jobs, and batch processes are also controlled.
+- Fix source-to-sink paths with parameterization and allowlists.
+- Maintain logging and response workflows when detection rules trigger.
 
-Các lớp phòng vệ cần bổ sung cho nhau: kiểm tra đầu vào, parameterized query, authorization, least privilege, network segmentation, giám sát và quy trình vá lỗi.
+Defense layers should complement one another: input validation, parameterized queries, authorization, least privilege, network segmentation, monitoring, and patching processes.
 
-## 16. Ví dụ rà soát chức năng tìm kiếm đơn hàng
+## 16. Review example: order search functionality
 
-Một API cho phép tìm kiếm đơn hàng bằng các tham số q, status, sort và limit. Ban đầu, nhóm phát triển dùng q và status làm điều kiện truy vấn, nhưng ghép sort trực tiếp vào ORDER BY. API cũng nhận tenantId từ request.
+An API allows searching orders using `q`, `status`, `sort`, and `limit` parameters. Initially, the development team uses `q` and `status` as query conditions, but concatenates `sort` directly into `ORDER BY`. The API also accepts `tenantId` from the request.
 
-Rà soát source-to-sink cho thấy ba nhóm vấn đề:
+A source-to-sink review reveals three groups of issues:
 
-- Giá trị q và status cần được truyền qua placeholder thay vì nối chuỗi.
-- sort là định danh cấu trúc nên phải ánh xạ từ allowlist sang tên cột cố định.
-- tenantId phải lấy từ context đã xác thực hoặc kiểm tra với quyền của caller, không tin giá trị tùy ý từ request.
+- `q` and `status` values must be passed via placeholders instead of string concatenation.
+- `sort` is a structural identifier and must be mapped from an allowlist to fixed column names.
+- `tenantId` must be obtained from the authenticated context or verified against caller permissions, rather than trusting an arbitrary request value.
 
-Sau khi gia cố:
+After hardening:
 
-1. Query sử dụng parameterized statement cho q, status và limit.
-2. sort chỉ nhận các lựa chọn được công bố.
-3. Tenant được lấy từ danh tính đã xác minh và điều kiện tenant được áp dụng trong truy vấn.
-4. Tài khoản database chỉ có quyền cần thiết trên bảng hoặc view liên quan.
-5. Lỗi SQL chi tiết chỉ được lưu trong log nội bộ có kiểm soát.
-6. Test bao gồm dữ liệu có ký tự đặc biệt, sort không hợp lệ, truy cập chéo tenant và giới hạn truy vấn.
-7. Catalog API được cập nhật để ghi nhận các tham số và quy tắc bảo mật.
+1. The query uses a parameterized statement for `q`, `status`, and `limit`.
+2. `sort` accepts only published choices.
+3. The tenant is derived from verified identity and the tenant condition is enforced in the query.
+4. The database account holds only the necessary permissions on the relevant tables or views.
+5. Detailed SQL errors are stored only in controlled internal logs.
+6. Tests cover inputs with special characters, invalid sort values, cross-tenant access, and query limits.
+7. The API catalog is updated to document the parameters and security rules.
 
-Ví dụ cho thấy một endpoint có thể có nhiều rủi ro đầu vào cùng lúc. Parameterization xử lý ranh giới dữ liệu/cú pháp; allowlist xử lý lựa chọn cấu trúc; authorization và least privilege bảo vệ phạm vi dữ liệu.
+This example shows that a single endpoint can exhibit multiple input risks simultaneously. Parameterization handles the data/syntax boundary; allowlisting handles structural choices; authorization and least privilege protect data scope.
 
-## 17. Quản lý thay đổi và duy trì inventory
+## 17. Change management and inventory maintenance
 
-SQL injection surface có thể thay đổi khi thêm endpoint, bộ lọc, báo cáo, import job, stored procedure hoặc dependency mới. Cần cập nhật inventory khi:
+The SQL injection surface can change when adding new endpoints, filters, reports, import jobs, stored procedures, or dependencies. Update the inventory when:
 
-- Thêm hoặc sửa tham số được dùng trong truy vấn.
-- Thay đổi ORM, driver hoặc database engine.
-- Thêm raw SQL, stored procedure hoặc dynamic query.
-- Thêm nguồn dữ liệu mới như webhook, queue hoặc file import.
-- Thay đổi mô hình tenant hoặc quyền database.
-- Mở API hoặc báo cáo cho đối tác.
-- Thay đổi chức năng tìm kiếm, sort, filter hoặc export.
-- Ngừng endpoint hoặc xóa đường truy vấn cũ.
+- Adding or modifying parameters used in queries.
+- Changing an ORM, driver, or database engine.
+- Adding raw SQL, stored procedures, or dynamic queries.
+- Introducing new data sources such as webhooks, queues, or file imports.
+- Changing the tenancy model or database permissions.
+- Exposing APIs or reports to partners.
+- Modifying search, sort, filter, or export functionality.
+- Deprecating endpoints or removing legacy query paths.
 
-Một hồ sơ inventory nên liên kết endpoint, source, sink, query type, database, owner, quyền kết nối, biện pháp parameterization, test coverage và bằng chứng review. Thay đổi có ảnh hưởng tới cấu trúc truy vấn hoặc phạm vi dữ liệu cần được review trước khi triển khai.
+An inventory record should link endpoint, source, sink, query type, database, owner, connection privileges, parameterization controls, test coverage, and review evidence. Changes affecting query structure or data scope require review prior to deployment.
 
-## 18. Chỉ số theo dõi
+## 18. Tracking metrics
 
-Các chỉ số có thể dùng để đánh giá chất lượng quản lý SQL injection surface:
+Metrics that can be used to evaluate SQL injection surface management quality:
 
-- **Tỷ lệ endpoint có truy vấn được kiểm kê:** số endpoint có truy cập database đã được liên kết với owner và nguồn dữ liệu.
-- **Tỷ lệ truy vấn động đã được rà soát:** số raw SQL, stored procedure và dynamic query có bằng chứng review.
-- **Tỷ lệ truy vấn dùng parameterization:** số truy vấn nhận dữ liệu không tin cậy được bind đúng cách.
-- **Số finding SQL injection còn mở:** phân loại theo mức độ rủi ro và môi trường.
-- **Tỷ lệ test source-to-sink:** các luồng đầu vào quan trọng có kiểm thử bảo mật.
-- **Tỷ lệ tài khoản database theo least privilege:** mức độ quyền thực tế phù hợp với nhu cầu.
-- **Thời gian khắc phục:** từ khi xác nhận finding tới khi có bằng chứng sửa lỗi.
-- **Số truy vấn hoặc lỗi bất thường:** theo dõi xu hướng và khả năng phát hiện.
+- **Percentage of query-bearing endpoints inventoried:** number of database-accessing endpoints mapped to owners and data sources.
+- **Percentage of dynamic queries reviewed:** count of raw SQL, stored procedures, and dynamic queries with review evidence.
+- **Percentage of queries using parameterization:** count of queries handling untrusted data that bind parameters properly.
+- **Open SQL injection findings:** categorized by risk severity and environment.
+- **Source-to-sink test coverage:** critical input flows covered by security tests.
+- **Percentage of database accounts following least privilege:** alignment of actual privileges with operational needs.
+- **Remediation time:** from finding confirmation to verified fix evidence.
+- **Anomalous query or error volume:** tracking trends and detection capability.
 
-Không nên dùng tỷ lệ parameterization đơn lẻ để kết luận hệ thống an toàn. Cần kiểm tra cả dynamic identifier, authorization, quyền database, second-order path và mức độ bao phủ test.
+Do not rely on parameterization rate alone to conclude a system is safe. Also verify dynamic identifiers, authorization, database privileges, second-order paths, and test coverage.
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-- **Chỉ lọc ký tự nguy hiểm:** validation hoặc escaping không thay thế parameterized query.
-- **Tin ORM mặc định an toàn:** raw query và dynamic expression vẫn có thể dễ bị injection.
-- **Bind tên cột như giá trị:** parameter placeholder không thay thế được định danh SQL.
-- **Bỏ qua stored procedure:** dynamic SQL bên trong procedure vẫn có rủi ro.
-- **Chỉ kiểm tra dữ liệu từ HTTP:** message queue, file import và dữ liệu đã lưu cũng có thể là source.
-- **Bỏ qua second-order injection:** dữ liệu chỉ gây lỗi khi được dùng lại ở một tác vụ khác.
-- **Dùng tài khoản DBA:** làm tăng đáng kể tác động nếu truy vấn bị khai thác.
-- **Tin tenant ID từ client:** có thể dẫn tới truy cập chéo tenant ngay cả khi không có SQL injection.
-- **Dựa hoàn toàn vào WAF:** không sửa được nguyên nhân trong code và truy vấn.
-- **Trả lỗi SQL chi tiết:** tiết lộ cấu trúc database và hỗ trợ dò tìm.
-- **Không kiểm tra truy vấn sinh bởi thư viện:** bỏ sót sink nằm sau lớp trừu tượng.
+- **Filtering only dangerous characters:** validation or escaping does not replace parameterized queries.
+- **Assuming ORMs are safe by default:** raw queries and dynamic expressions can still be injectable.
+- **Binding column names as values:** parameter placeholders cannot substitute for SQL identifiers.
+- **Overlooking stored procedures:** dynamic SQL inside procedures still carries risk.
+- **Checking only HTTP input:** message queues, file imports, and stored data can also be sources.
+- **Ignoring second-order injection:** data may trigger flaws only when reused in another job.
+- **Using DBA accounts:** drastically amplifies impact if a query is exploited.
+- **Trusting client-supplied tenant IDs:** can lead to cross-tenant access even without SQL injection.
+- **Relying solely on a WAF:** does not fix the root cause in code and queries.
+- **Returning detailed SQL errors:** discloses database structure and aids enumeration.
+- **Failing to inspect library-generated queries:** misses sinks hidden behind abstraction layers.
 
-## 20. Checklist thực hành
+## 20. Practical checklist
 
-Khi thiết kế hoặc rà soát SQL injection surface, hãy kiểm tra:
+When designing or reviewing the SQL injection surface, verify:
 
-- [ ] Đã xác định mọi source dữ liệu có thể ảnh hưởng tới truy vấn chưa?
-- [ ] Đã xác định sink gồm driver, ORM raw query, stored procedure, report và batch job chưa?
-- [ ] Có sơ đồ source-to-sink cho endpoint hoặc luồng dữ liệu quan trọng không?
-- [ ] Giá trị đầu vào có được truyền bằng parameterized query/prepared statement không?
-- [ ] Tên bảng, cột, sort field và operator động có được ánh xạ qua allowlist không?
-- [ ] ORM và query builder có tránh raw SQL không an toàn không?
-- [ ] Stored procedure có dùng parameter binding thay vì ghép chuỗi dynamic SQL không?
-- [ ] Dữ liệu đã lưu hoặc nhận từ hệ thống khác có được xem là không đáng tin cậy khi dùng lại không?
-- [ ] Validation, kiểu dữ liệu, giới hạn và canonicalization có nhất quán không?
-- [ ] User, tenant và object authorization được kiểm tra ở phía server không?
-- [ ] Tài khoản database có quyền tối thiểu và được tách theo chức năng không?
-- [ ] Error response có tránh lộ SQL, schema và thông tin nội bộ không?
-- [ ] Log có redaction cho credential và dữ liệu nhạy cảm không?
-- [ ] Có SAST, code review, integration test và kiểm thử động trong phạm vi được phép không?
-- [ ] WAF chỉ được dùng như lớp bổ sung và có theo dõi hiệu quả không?
-- [ ] Thay đổi endpoint, query, ORM hoặc database có kích hoạt review bảo mật không?
-- [ ] Finding đã có owner, thời hạn xử lý và bằng chứng xác minh sau khắc phục chưa?
+- [ ] Have all data sources that can influence queries been identified?
+- [ ] Have all sinks—including drivers, ORM raw queries, stored procedures, reports, and batch jobs—been identified?
+- [ ] Is there a source-to-sink diagram for critical endpoints or data flows?
+- [ ] Are input values passed via parameterized queries or prepared statements?
+- [ ] Are dynamic table names, column names, sort fields, and operators mapped via allowlists?
+- [ ] Do ORMs and query builders avoid unsafe raw SQL?
+- [ ] Do stored procedures use parameter binding instead of dynamic SQL string concatenation?
+- [ ] Is stored data or data from external systems treated as untrusted when reused?
+- [ ] Are validation, data types, bounds, and canonicalization consistent?
+- [ ] Are user, tenant, and object authorizations enforced server-side?
+- [ ] Do database accounts follow least privilege and separation by function?
+- [ ] Do error responses avoid disclosing SQL, schemas, and internal details?
+- [ ] Do logs redact credentials and sensitive data?
+- [ ] Are SAST, code review, integration tests, and authorized dynamic tests in place?
+- [ ] Is the WAF used strictly as a supplementary layer with effectiveness monitoring?
+- [ ] Do changes to endpoints, queries, ORMs, or databases trigger a security review?
+- [ ] Do findings have owners, remediation deadlines, and post-fix verification evidence?
 
-SQL injection surface không chỉ nằm ở một vài tham số của biểu mẫu web. Nó bao gồm mọi đường dữ liệu có thể tác động tới cấu trúc truy vấn trong ứng dụng, tác vụ nền và lớp tích hợp. Khi tổ chức kiểm kê source-to-sink, dùng parameterized query cho giá trị, allowlist cho định danh động, kiểm soát quyền database và xác minh bằng kiểm thử có phạm vi, nguy cơ SQL injection được giảm từ nguyên nhân và tác động có thể được giới hạn tốt hơn.
+The SQL injection surface does not reside solely in a few web form parameters. It encompasses every data path capable of influencing query structure across applications, background jobs, and integration layers. By maintaining a source-to-sink inventory, using parameterized queries for values, allowlisting dynamic identifiers, controlling database privileges, and verifying with scoped testing, SQL injection risk is reduced at its root cause and potential impact is better contained.

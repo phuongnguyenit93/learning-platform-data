@@ -1,431 +1,431 @@
-# Xếp hạng threat trong Threat Modeling: ưu tiên theo rủi ro và bằng chứng
+# Threat Ranking in Threat Modeling: Prioritizing by Risk and Evidence
 
-## 1. Xếp hạng threat để trả lời câu hỏi gì?
+## 1. What Question Does Threat Ranking Answer?
 
-Khi phân tích một hệ thống, nhóm thiết kế có thể tìm thấy hàng chục hoặc hàng trăm **threat** (kịch bản đe dọa). Không thể xử lý tất cả với cùng mức độ khẩn cấp, nhưng cũng không thể chọn chỉ vì một kịch bản nghe có vẻ nguy hiểm hoặc một công cụ gắn nhãn “Critical”. **Xếp hạng threat (threat prioritization/ranking)** là quá trình so sánh các kịch bản đe dọa **trong một phạm vi và thời điểm xác định**, nhằm quyết định nên phân tích sâu, giảm phơi nhiễm, thiết kế security controls và kiểm chứng điều gì trước.
+When analyzing a system, a design team may uncover dozens or hundreds of **threats** (threat scenarios). Not all can be treated with equal urgency, yet one cannot pick arbitrarily just because a scenario sounds scary or a tool marks it "Critical." **Threat ranking (prioritization)** is the process of comparing threat scenarios **within a defined scope and timeframe** to decide what to analyze deeply, reduce exposure on, design security controls for, and verify first.
 
-Trong chương **Threat modeling** của module **SECURITY_SECURITY_ASSURANCE**, xếp hạng cần phục vụ mục tiêu rộng hơn là **chứng minh bằng bằng chứng hệ thống đáp ứng các mục tiêu bảo mật**. Kết quả xếp hạng phải liên kết được với phân tích rủi ro, yêu cầu bảo mật, security controls, kiểm thử, audit, phát hiện sai lệch và quyết định khắc phục. Thứ hạng phải được cập nhật khi dữ liệu, chức năng, kiến trúc hoặc mức hiệu lực của kiểm soát thay đổi trong phát triển và vận hành.
+In the **Threat modeling** chapter of the **SECURITY_SECURITY_ASSURANCE** module, ranking must serve the broader goal of **proving with evidence that the system meets security objectives**. Ranking outputs must link to risk analysis, security requirements, security controls, testing, audits, findings, and remediation decisions. Rankings must be updated when data, features, architecture, or control effectiveness changes during development and operations.
 
-Ví dụ: một dịch vụ SaaS nhân sự có thể gặp ba tình huống:
+Example: a multi-tenant HR SaaS service may face three situations:
 
-- Người thuộc tenant A sửa mã tài nguyên trong API export và đọc được bảng lương tenant B.
-- Nhân viên có quyền xem lương nhưng không có quyền thay đổi tài khoản nhận tiền có thể bỏ qua bước phê duyệt.
-- Hệ thống backup tự động chạy, nhưng việc khôi phục chưa được diễn tập trước kỳ trả lương.
+- A tenant A user alters a resource ID in the export API and reads tenant B's payroll.
+- An employee permitted to view salaries—but not to alter payout bank accounts—can skip an approval step.
+- Automated backups run, yet restoration has not been drilled ahead of payroll processing.
 
-Cả ba đều có thể ảnh hưởng nghiêm trọng đến tổ chức, nhưng đường gây hại, khả năng xảy ra, bằng chứng đang có và biện pháp xử lý khác nhau. Xếp hạng tốt phải cho thấy **vì sao** một tình huống được xử lý trước, **điều gì chưa biết** và **bằng chứng nào sẽ làm thứ hạng thay đổi**.
+All three can severely affect the organization, yet their harm paths, likelihoods, available evidence, and treatments differ. Good ranking shows **why** one situation is handled first, **what remains unknown**, and **what evidence would change the rank**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Viết một threat scenario cụ thể từ tài sản, data flow, trust boundary và hậu quả đối với mục tiêu bảo mật.
-2. Phân biệt **phân loại threat**, **mức độ nghiêm trọng của điểm yếu**, **đánh giá rủi ro** và **thứ tự triển khai xử lý**.
-3. Áp dụng thang tác động và khả năng xảy ra được định nghĩa minh bạch, có xét kiểm soát hiện tại, độ tin cậy và nghĩa vụ bắt buộc.
-4. Tạo threat ranking có truy vết từ kịch bản đến yêu cầu, control, test, evidence và quyết định.
-5. Đánh giá lại thứ hạng khi một giả định bị bác bỏ, xuất hiện finding, thay đổi môi trường hoặc kiểm soát được xác minh.
+1. Write a concrete threat scenario from assets, data flows, trust boundaries, and consequences to security objectives.
+2. Distinguish **threat categorization**, **weakness severity**, **risk assessment**, and **remediation execution order**.
+3. Apply transparently defined impact and likelihood scales incorporating existing controls, confidence, and mandatory obligations.
+4. Produce threat rankings traceable from scenarios to requirements, controls, tests, evidence, and decisions.
+5. Re-evaluate rankings when an assumption is disproven, a finding emerges, environments change, or controls are verified.
 
-## 2. Nắm đúng đối tượng được xếp hạng
+## 2. Focusing on the Right Object of Ranking
 
-### 2.1. Threat, vulnerability, risk và control khác nhau thế nào?
+### 2.1. How Threat, Vulnerability, Risk, and Control Differ
 
-| Khái niệm | Câu hỏi | Ví dụ trong API SaaS |
+| Concept | Question | Example in a SaaS API |
 | --- | --- | --- |
-| **Threat (kịch bản đe dọa)** | Sự kiện hay hành vi nào có thể gây tổn hại? | Người tenant A truy xuất dữ liệu tenant B qua API export. |
-| **Threat actor/source** | Ai hoặc điều gì gây ra sự kiện? | Người dùng đã đăng nhập, tài khoản dịch vụ bị chiếm quyền, sai sót cấu hình hoặc lỗi vận hành. |
-| **Vulnerability/weakness** | Điều kiện nào cho phép kịch bản xảy ra? | Endpoint không kiểm tra tenant và quyền trên từng đối tượng. |
-| **Asset** | Cái gì cần bảo vệ? | Hồ sơ nhân viên, bảng lương, tính năng xuất dữ liệu và khóa truy cập. |
-| **Security objective** | Thuộc tính nào có thể bị xâm phạm? | Bí mật của hồ sơ, toàn vẹn thông tin thanh toán, sẵn sàng của tác vụ trả lương. |
-| **Risk** | Hậu quả và mức phơi nhiễm của kịch bản trong ngữ cảnh? | Thiệt hại do dữ liệu bị lộ, xét khả năng xảy ra và tác động. |
-| **Security control** | Cơ chế nào ngăn, phát hiện hoặc giới hạn sự kiện? | Kiểm tra quyền đối tượng tại backend, IAM tối thiểu, log giám sát, diễn tập khôi phục. |
-| **Evidence** | Căn cứ nào chứng minh control có hiệu lực? | Test token tenant A đọc bản ghi B bị từ chối, có build và phạm vi kiểm thử. |
+| **Threat (threat scenario)** | Which event or action could cause harm? | Tenant A user retrieves tenant B's data via the export API. |
+| **Threat actor/source** | Who or what causes the event? | Authenticated user, compromised service account, misconfiguration, or operational error. |
+| **Vulnerability/weakness** | What condition allows the scenario to occur? | Endpoint fails to check tenant and object-level permissions. |
+| **Asset** | What needs protection? | Employee records, payroll, export capability, and access keys. |
+| **Security objective** | Which property can be violated? | Confidentiality of records, integrity of payout info, availability of payroll runs. |
+| **Risk** | What are the consequences and exposure of the scenario in context? | Harm from data disclosure, considering likelihood and impact. |
+| **Security control** | Which mechanism prevents, detects, or limits the event? | Backend object authorization, least-privilege IAM, monitoring logs, recovery drills. |
+| **Evidence** | What basis proves the control is effective? | Test with tenant A token reading record B denied, tied to build and test scope. |
 
-**Threat ranking không đồng nhất với vulnerability severity.** Một điểm yếu kỹ thuật có thể tạo nhiều kịch bản rủi ro khác nhau tùy tài sản và dữ liệu. Ngược lại, một kịch bản có thể xuất hiện ngay cả khi chưa có lỗ hổng cụ thể được chứng minh, chẳng hạn nguy cơ mất khả năng khôi phục do phụ thuộc nhà cung cấp.
+**Threat ranking is not identical to vulnerability severity.** One technical weakness can produce many different risk scenarios depending on assets and data. Conversely, a scenario can exist even without a proven specific software flaw—such as loss of recoverability due to provider dependence.
 
-### 2.2. Phân loại threat là bước nhận diện, chưa phải xếp hạng
+### 2.2. Threat Categorization Is Identification, Not Ranking
 
-STRIDE là một kỹ thuật thường dùng để gợi ý nhóm kịch bản:
+STRIDE is a common technique to prompt scenario categories:
 
-| Nhóm STRIDE | Câu hỏi gợi ý | Thuộc tính thường chịu ảnh hưởng |
+| STRIDE Category | Guiding Question | Commonly Affected Properties |
 | --- | --- | --- |
-| **Spoofing** | Ai có thể giả danh người dùng, dịch vụ hay tiến trình? | Danh tính, kiểm soát truy cập. |
-| **Tampering** | Ai có thể sửa dữ liệu hoặc thông điệp trái phép? | Toàn vẹn. |
-| **Repudiation** | Có hành động nào không thể quy trách nhiệm hoặc tái dựng? | Truy vết, trách nhiệm giải trình. |
-| **Information Disclosure** | Ai có thể đọc hoặc suy ra thông tin không được phép? | Bí mật, quyền riêng tư. |
-| **Denial of Service** | Làm sao dịch vụ hoặc tài nguyên thiết yếu bị gián đoạn? | Sẵn sàng. |
-| **Elevation of Privilege** | Chủ thể có thể đạt quyền vượt phạm vi đã cấp không? | Phân quyền; có thể ảnh hưởng bí mật/toàn vẹn/sẵn sàng. |
+| **Spoofing** | Who can impersonate a user, service, or process? | Identity, access control. |
+| **Tampering** | Who can modify data or messages without authorization? | Integrity. |
+| **Repudiation** | Are there actions that cannot be attributed or reconstructed? | Traceability, accountability. |
+| **Information Disclosure** | Who can read or infer unauthorized information? | Confidentiality, privacy. |
+| **Denial of Service** | How can essential services or resources be disrupted? | Availability. |
+| **Elevation of Privilege** | Can a principal obtain privileges beyond granted scope? | Authorization; may impact confidentiality/integrity/availability. |
 
-STRIDE **không cung cấp sẵn thứ hạng**. Hai threat cùng nhóm Information Disclosure có thể rất khác nhau: lộ tên tệp công khai và lộ dữ liệu định danh hàng triệu khách hàng không có cùng tác động. STRIDE giúp không bỏ sót **loại** threat; muốn ưu tiên cần đánh giá **kịch bản, tài sản, khả năng và hậu quả**.
+STRIDE **does not supply rankings**. Two threats both in Information Disclosure can differ greatly: exposing a public filename versus exposing identifying data for millions of customers do not carry the same impact. STRIDE prevents missing **types** of threats; prioritizing requires assessing **scenarios, assets, likelihood, and consequences**.
 
-Các phương pháp như cây tấn công (*attack tree*), lập bản đồ đường tấn công, DREAD hoặc các bộ thang rủi ro nội bộ có thể hỗ trợ thảo luận. DREAD thường dùng các yếu tố damage, reproducibility, exploitability, affected users và discoverability; nếu dùng cần định nghĩa thang, tránh chồng lấn tiêu chí và không coi điểm chủ quan là xác suất chính xác. **CVSS** mô tả mức nghiêm trọng kỹ thuật của lỗ hổng phần mềm theo phạm vi phiên bản tiêu chuẩn được sử dụng; điểm CVSS có thể là **một đầu vào** khi kịch bản gắn với lỗ hổng, nhưng không thay thế đánh giá tác động nghiệp vụ và khả năng xảy ra của toàn bộ threat scenario.
+Methods like *attack trees*, attack path mapping, DREAD, or internal risk scales can aid discussion. DREAD typically evaluates damage, reproducibility, exploitability, affected users, and discoverability; if used, define scales, avoid overlapping criteria, and do not treat subjective points as exact probabilities. **CVSS** describes the technical severity of a software vulnerability within the scope of the standard version used; a CVSS score can be **one input** when a scenario involves a vulnerability, yet does not replace assessing business impact and likelihood for the full threat scenario.
 
-### 2.3. Phân biệt mức threat và thứ tự công việc
+### 2.3. Distinguishing Threat Level from Work Order
 
-| Đầu ra | Ý nghĩa | Điều cần tránh |
+| Output | Meaning | What to Avoid |
 | --- | --- | --- |
-| **Threat ranking** | Mức ưu tiên của kịch bản gây hại trong mô hình và phạm vi hiện tại. | Lấy độ nổi tiếng của một kỹ thuật tấn công làm mức độ. |
-| **Risk evaluation** | Mức rủi ro theo phương pháp đã phê duyệt, xét tác động, khả năng và kiểm soát. | Chấm điểm nhưng không biết tài sản và hậu quả. |
-| **Remediation priority** | Công việc xử lý nào phải làm trước với nguồn lực, phụ thuộc và hạn nghĩa vụ thực tế? | Cho rằng mọi công việc của threat đứng đầu luôn phải được thực hiện đầu tiên. |
-| **Release/acceptance decision** | Có đủ bằng chứng để cho phép hoạt động hoặc chấp nhận phần rủi ro còn lại không? | Để một nhãn “Medium” tự động cho phép bỏ qua yêu cầu bắt buộc. |
+| **Threat ranking** | Priority level of the harm scenario in the current model and scope. | Using the fame of an attack technique as severity. |
+| **Risk evaluation** | Risk level per approved methodology, factoring impact, likelihood, and controls. | Scoring without knowing assets and consequences. |
+| **Remediation priority** | Which work item executes first given resources, dependencies, and real obligations? | Assuming every task for the top threat must execute strictly first. |
+| **Release/acceptance decision** | Is there sufficient evidence to operate or accept remaining risk? | Letting a "Medium" label automatically waive mandatory requirements. |
 
-Threat có điểm cao thường cần chú ý sớm, nhưng một control nền tảng có thể giảm nhiều threat cùng lúc. Một điều kiện pháp lý hoặc hợp đồng có thể yêu cầu khắc phục ngay dù kịch bản được chấm điểm thấp. Tổ chức cần tách **thứ tự rủi ro** khỏi **lịch thực hiện**, giải thích các khác biệt và người phê duyệt.
+High-scoring threats usually need early attention, yet one foundational control may mitigate multiple threats simultaneously. A legal or contractual mandate may require immediate remediation even if a scenario scored low. Organizations must separate **risk ordering** from **execution scheduling**, explaining differences and approvers.
 
-## 3. Bắt đầu từ hệ thống và đường dữ liệu, không từ thang điểm
+## 3. Start from the System and Data Paths, Not from a Score Scale
 
-### 3.1. Xác lập phạm vi và tài sản
+### 3.1. Establish Scope and Assets
 
-Trước khi xếp hạng, cần có:
+Before ranking, gather:
 
-- **Mục tiêu nghiệp vụ:** chức năng quan trọng, số người hoặc tổ chức phụ thuộc, thời điểm nhạy cảm, mức gián đoạn hoặc sai lệch có thể chấp nhận.
-- **Tài sản và phân loại:** dữ liệu khách hàng, thông tin thanh toán, khóa ký, token, tài liệu báo cáo, backup, nhật ký.
-- **Điểm vào:** API, UI, job nền, tích hợp bên ngoài, endpoint xuất/tải tệp, môi trường quản trị.
-- **Data flow và trust boundary:** chỗ dữ liệu di chuyển giữa trình duyệt, API, mạng nội bộ, database, cloud storage và nhà cung cấp.
-- **Danh tính và đặc quyền:** người dùng, tenant, dịch vụ, quản trị viên, đối tác; quyền thực tế đã cấp.
-- **Hiện trạng controls:** thiết kế, cấu hình triển khai, kết quả test và giới hạn bằng chứng.
+- **Business objectives:** critical functions, dependent users or organizations, sensitive timing windows, acceptable disruption or error tolerance.
+- **Assets and classification:** customer data, payment info, signing keys, tokens, report documents, backups, logs.
+- **Entry points:** APIs, UI, background jobs, external integrations, file export/download endpoints, admin environments.
+- **Data flows and trust boundaries:** where data moves across browser, API, internal networks, databases, cloud storage, and providers.
+- **Identities and privileges:** users, tenants, services, admins, partners; actual granted permissions.
+- **Current control state:** design, deployed configuration, test results, and evidence limitations.
 
-Giả sử hệ thống **HR SaaS đa tenant** cho phép nhân sự tìm kiếm và xuất hồ sơ, kế toán cập nhật thông tin thanh toán, hệ thống nền chạy bảng lương, lưu backup và xuất audit event.
+Suppose a **multi-tenant HR SaaS** system allows HR staff to search and export profiles, accountants to update payout details, background jobs to run payroll, and stores backups and audit events.
 
 ```mermaid
 flowchart LR
-    A["Nhân viên / HR của tenant"] -->|"TLS, token"| B["API Gateway"]
-    B --> C["Dịch vụ hồ sơ và phân quyền"]
-    C -->|"Truy vấn theo tenant"| D[("Database hồ sơ")]
-    C -->|"Xuất báo cáo"| E[("Object storage / CSV")]
-    B --> F["Dịch vụ trả lương"]
-    F --> G["Đối tác thanh toán"]
+    A["Tenant Employee / HR"] -->|"TLS, token"| B["API Gateway"]
+    B --> C["Profiles and Authorization Service"]
+    C -->|"Tenant-scoped query"| D[("Profiles Database")]
+    C -->|"Export report"| E[("Object storage / CSV")]
+    B --> F["Payroll Service"]
+    F --> G["Payment Partner"]
     D --> H[("Backup")]
     C --> I["Audit / logging"]
     F --> I
 ```
 
-Sơ đồ trên là **mô hình minh họa**, chưa chứng minh hệ thống thực sự dùng TLS đúng hay đã giới hạn tenant. Những điểm đáng đặt câu hỏi gồm: token có được xác minh, quyền có được kiểm tra trên từng hồ sơ, URL tải CSV có giới hạn, dịch vụ thanh toán kiểm tra luồng phê duyệt ra sao, ai truy cập log và backup, quyền nào vượt trust boundary.
+The diagram is an **illustrative model**, not proof that the system actually uses TLS properly or enforces tenant isolation. Points to question include: are tokens validated, are permissions checked per profile, are CSV download URLs scoped, how does the payroll service check approval flows, who accesses logs and backups, and what privileges cross trust boundaries.
 
-### 3.2. Chuẩn hóa threat scenario
+### 3.2. Standardize Threat Scenarios
 
-Một câu mô tả có thể dùng cấu trúc:
+A descriptive template can use the structure:
 
-> **[Nguồn đe dọa]** có thể **[hành động/sự kiện]** thông qua **[điểm yếu/điều kiện và đường dữ liệu]**, khiến **[tài sản]** mất **[mục tiêu bảo mật]**, gây **[hậu quả kinh doanh]**.
+> **[Threat source]** can **[action/event]** via **[weakness/condition and data path]**, causing **[asset]** to lose **[security objective]**, resulting in **[business consequence]**.
 
-So sánh:
+Compare:
 
-- **Mơ hồ:** “Có thể bị hack database”.
-- **Có thể đánh giá:** “Tài khoản dịch vụ của công cụ xuất CSV bị cấp quyền đọc toàn bộ tenant; nếu bị chiếm quyền, kẻ tấn công có thể lấy hồ sơ nhân sự ngoài phạm vi nghiệp vụ, gây tiết lộ dữ liệu khách hàng trên diện rộng”.
+- **Vague:** "Database could be hacked."
+- **Assessable:** "The CSV export service account is granted read access across all tenants; if compromised, an attacker can retrieve HR profiles out of business scope, causing widespread customer data disclosure."
 
-Kịch bản rõ ràng làm lộ ra các giả định cần kiểm chứng: quyền thực cấp là gì, tài khoản có thể bị chiếm quyền qua đường nào, dữ liệu nào truy xuất được, có chính sách phát hiện hành vi bất thường không.
+A clear scenario exposes assumptions needing verification: what permissions are actually granted, how could the account be compromised, what data is accessible, and is there anomalous behavior detection?
 
-### 3.3. Đọc đường gây hại thay vì chấm mỗi điểm yếu
+### 3.3. Read the Harm Path Instead of Scoring Each Weakness
 
-Đối với threat “lộ hồ sơ qua CSV”, đường gây hại có thể là:
+For the threat "profile exposure via CSV," the harm path may look like:
 
 ```mermaid
 flowchart TD
-    S["Người dùng có tài khoản tenant A"] --> E["Gọi API export với ID thuộc tenant B"]
-    E --> P{"Backend xác minh tenant và quyền đối tượng?"}
-    P -->|"Có; từ chối"| B["Đường truy cập bị chặn"]
-    P -->|"Không"| R["Truy vấn / tạo CSV cho tenant B"]
-    R --> D["Kẻ gọi nhận tệp dữ liệu nhạy cảm"]
-    D --> O["Mất tính bí mật, ảnh hưởng khách hàng và nghĩa vụ"]
+    S["User with tenant A account"] --> E["Calls export API with tenant B ID"]
+    E --> P{"Backend verifies tenant and object permissions?"}
+    P -->|"Yes; denied"| B["Access path blocked"]
+    P -->|"No"| R["Queries / generates CSV for tenant B"]
+    R --> D["Caller receives sensitive data file"]
+    D --> O["Loss of confidentiality, impacting customers and obligations"]
 ```
 
-**Điểm cần xếp hạng là kịch bản qua đường gây hại**, không phải mỗi sự hiện diện của tham số `id`. Khi threat model xác định thêm đường tìm kiếm, tải tệp, báo cáo hoặc cache dùng chung, cần xem chúng có thuộc cùng kịch bản và phải được kiểm thử hay không.
+**What needs ranking is the scenario along the harm path**, not merely the presence of an `id` parameter. When the threat model identifies additional search, file-download, reporting, or shared-cache paths, verify whether they belong to the same scenario and must be tested.
 
-## 4. Chọn tiêu chí xếp hạng dễ giải thích và có thể kiểm chứng
+## 4. Choosing Explainable and Verifiable Ranking Criteria
 
-### 4.1. Tác động (Impact)
+### 4.1. Impact
 
-Tác động là **mức hậu quả nếu kịch bản xảy ra**, không phải độ dễ của việc thực hiện. Nên đánh giá theo các chiều liên quan:
+Impact is the **degree of consequence if the scenario occurs**, not how easy it is to perform. Evaluate along relevant dimensions:
 
-| Chiều tác động | Câu hỏi | Ví dụ |
+| Impact Dimension | Question | Example |
 | --- | --- | --- |
-| **Bí mật/quyền riêng tư** | Lộ dữ liệu nào, bao nhiêu người, có khả năng dẫn đến lộ tiếp hay không? | Bảng lương nhiều khách hàng; token giúp truy cập thêm hệ thống. |
-| **Toàn vẹn** | Có thể sửa gì và phát sinh quyết định sai nào? | Thay tài khoản nhận lương hoặc số tiền thanh toán. |
-| **Sẵn sàng** | Hệ thống ngừng bao lâu, vào thời điểm nào, có đường thay thế không? | Dừng xử lý lương tại thời điểm chốt thanh toán. |
-| **Truy vết/giải trình** | Có thể mất khả năng xác định ai đã làm gì không? | Audit thiếu actor cho thay đổi tài khoản. |
-| **Nghĩa vụ và uy tín** | Có hợp đồng, chính sách, nghĩa vụ pháp lý hoặc thiệt hại khách hàng? | Dữ liệu bị chia sẻ ngoài phạm vi được phép. |
-| **Phạm vi và khả năng đảo ngược** | Một người hay nhiều tenant, phục hồi được không? | Rò rỉ thông tin không thể lấy lại hoàn toàn. |
+| **Confidentiality/privacy** | What data is exposed, how many people, can it cascade into further exposure? | Multi-customer payroll; tokens enabling access to additional systems. |
+| **Integrity** | What can be modified and what wrong decisions follow? | Changing salary payout account or payment amounts. |
+| **Availability** | How long is the system down, at what timing, are there workarounds? | Payroll processing halted at payout cutoff time. |
+| **Traceability/accountability** | Can the ability to tell who did what be lost? | Audits missing actor on bank-account changes. |
+| **Obligations and reputation** | Contracts, policies, legal obligations, or customer harm? | Data shared outside permitted scope. |
+| **Scope and reversibility** | One person or multiple tenants; is it recoverable? | Leaked information cannot be fully retrieved. |
 
-Không cộng cơ học mọi chiều để “tăng điểm” khi chúng cùng bắt nguồn từ một hậu quả. Tổ chức có thể sử dụng **mức tác động cao nhất**, trọng số được phê duyệt hoặc định lượng tổn thất; quan trọng là phương pháp nhất quán và chỉ rõ căn cứ.
+Do not mechanically add all dimensions to "inflate scores" when they stem from the same consequence. Organizations can use the **highest impact dimension**, approved weights, or loss quantification; what matters is consistency and citing the basis.
 
-### 4.2. Khả năng xảy ra (Likelihood)
+### 4.2. Likelihood
 
-Khả năng xảy ra trong một **khoảng thời gian và phạm vi cụ thể** cần xét cả:
+Likelihood within a **defined timeframe and scope** should consider:
 
-- **Đường tiếp cận:** công khai trên Internet, chỉ mạng nội bộ, hay đòi quyền đặc biệt?
-- **Năng lực và động cơ của nguồn đe dọa:** tài khoản thường có thể gây hại không, hay cần chiếm quyền quản trị?
-- **Điều kiện khai thác:** có cần biết ID, can thiệp nhiều bước, chờ một cửa sổ thời gian hay cấu hình hiếm gặp?
-- **Phơi nhiễm và quy mô:** số endpoint, dịch vụ, tenant và thời gian tồn tại điều kiện.
-- **Controls hiện có:** có ngăn hoặc làm hạn chế đường gây hại không; bằng chứng đến từ đâu?
-- **Dữ liệu thực tế:** kết quả kiểm thử, finding, incident, audit và quan sát vận hành có cùng phạm vi?
+- **Access path:** exposed to the public Internet, internal network only, or requiring special privileges?
+- **Threat source capability and motive:** can a regular account cause harm, or must admin privileges be compromised?
+- **Exploitation conditions:** requires knowing IDs, multi-step interference, hitting a timing window, or rare configurations?
+- **Exposure and scale:** number of endpoints, services, tenants, and duration the condition exists.
+- **Existing controls:** do they prevent or constrain the harm path; where does the evidence come from?
+- **Empirical data:** test results, findings, incidents, audits, and operational observations in the same scope?
 
-**Dễ khai thác không đồng nghĩa chắc chắn xảy ra.** Không có sự cố ghi nhận cũng không đồng nghĩa likelihood thấp nếu tổ chức không có khả năng phát hiện tương ứng. Với nguồn đe dọa không chủ ý, thay động cơ tấn công bằng tần suất và điều kiện của sai sót/vận hành.
+**Easy to exploit does not mean certain to occur.** Absence of recorded incidents also does not mean low likelihood if the organization lacks detection capability. For unintentional threat sources, replace attack motive with error/operational frequency and conditions.
 
-### 4.3. Mức độ chắc chắn của đánh giá
+### 4.3. Assessment Confidence Level
 
-Hai nhóm có thể cùng chấm 3/5 nhưng một nhóm có test trực tiếp trên production-like environment, nhóm kia chỉ suy từ tài liệu thiết kế. Nên ghi thêm:
+Two teams might both score 3/5, yet one tested directly on a production-like environment while the other inferred from design docs. Add:
 
-| Mức tin cậy | Ví dụ căn cứ | Cách dùng kết quả |
+| Confidence Level | Example Basis | How to Use Result |
 | --- | --- | --- |
-| **Cao** | Evidence mới, đúng phiên bản/môi trường, có kiểm tra các trường hợp liên quan. | Có thể dùng để ra quyết định trong phạm vi đã chứng minh. |
-| **Trung bình** | Có test hoặc cấu hình nhưng chưa phủ hết endpoint, vai trò hay môi trường. | Nêu giới hạn và action bổ sung. |
-| **Thấp** | Giả định, phỏng vấn hoặc cấu hình chưa đối chiếu với hành vi thực tế. | Không tự hạ ưu tiên; ưu tiên xác minh giả định có thể làm đổi quyết định. |
+| **High** | Fresh evidence, matching version/environment, related cases tested. | Can support decisions within the proven scope. |
+| **Medium** | Some tests or configs exist yet do not cover all endpoints, roles, or environments. | State limitations and follow-up actions. |
+| **Low** | Assumptions, interviews, or configs not reconciled against real behavior. | Do not lower priority automatically; prioritize verifying decision-changing assumptions. |
 
-Nên ghi **độ tin cậy của từng thành phần**, nhất là likelihood và hiệu lực control, thay vì chỉ một nhãn chung cho cả kịch bản.
+Record **confidence per component**—especially likelihood and control effectiveness—rather than one generic label for the whole scenario.
 
-## 5. Mô hình chấm điểm tham khảo
+## 5. Reference Scoring Model
 
-### 5.1. Định nghĩa thang trước khi chấm
+### 5.1. Define Scales Before Scoring
 
-Một nhóm có thể dùng thang **1–5** cho tác động và khả năng xảy ra để so sánh tương đối các kịch bản trong cùng phạm vi:
+A team may use a **1–5** scale for impact and likelihood to relatively compare scenarios in the same scope:
 
-| Mức | Tác động: hậu quả nếu xảy ra | Khả năng xảy ra: trong kỳ đánh giá |
+| Level | Impact: Consequence If It Occurs | Likelihood: Within Assessment Window |
 | ---: | --- | --- |
-| **1** | Không đáng kể; phạm vi rất hẹp, phục hồi dễ. | Rất khó xảy ra trong điều kiện và thời gian đã nêu. |
-| **2** | Nhỏ; ảnh hưởng hạn chế và có thể kiểm soát. | Khó xảy ra, cần nhiều điều kiện thuận lợi cho nguồn đe dọa. |
-| **3** | Đáng kể; ảnh hưởng một quy trình hay nhóm khách hàng quan trọng. | Có thể xảy ra trong điều kiện hợp lý, có đường gây hại thực tế. |
-| **4** | Lớn; tổn thất nghiệp vụ hoặc nhiều khách hàng, nghĩa vụ liên quan. | Dễ xảy ra do bề mặt phơi nhiễm và điều kiện thuận lợi. |
-| **5** | Rất nghiêm trọng; hậu quả diện rộng, khó đảo ngược hoặc vượt ngưỡng chịu đựng. | Rất dễ xảy ra, hoặc có bằng chứng cho thấy tình huống đang thường xuyên xuất hiện. |
+| **1** | Negligible; very narrow scope, easy recovery. | Very unlikely under stated conditions and timeframe. |
+| **2** | Minor; limited and controllable impact. | Unlikely; requires multiple favorable conditions for threat source. |
+| **3** | Significant; affects a key process or customer group. | Plausible under reasonable conditions with a realistic harm path. |
+| **4** | Major; business loss or many customers, obligations affected. | Likely due to exposure surface and favorable conditions. |
+| **5** | Severe/Critical; widespread, hard-to-reverse consequences or beyond tolerance. | Very likely, or evidence shows the situation occurs frequently. |
 
-Các định nghĩa là **ví dụ học tập**, cần tùy chỉnh bằng tiêu chí tổn thất, phạm vi dữ liệu và cửa sổ thời gian của tổ chức. Nếu nhóm đổi định nghĩa thang giữa kỳ, phải ghi rõ phiên bản để tránh so sánh sai.
+Definitions are **learning examples**; customize with organizational loss criteria, data scopes, and time horizons. If definitions change mid-cycle, record the version to prevent invalid comparisons.
 
-### 5.2. Điểm và nhóm ưu tiên
+### 5.2. Scores and Priority Tiers
 
 ```text
-Risk score tham khảo = Impact (1..5) × Likelihood (1..5)
+Reference risk score = Impact (1..5) × Likelihood (1..5)
 
-Ví dụ:
+Example:
   T-01: Impact 5, Likelihood 4 => Score 20
   T-02: Impact 5, Likelihood 3 => Score 15
 ```
 
-| Score tham khảo | Mức minh họa | Hướng ưu tiên |
+| Reference Score | Illustrative Tier | Prioritization Guidance |
 | ---: | --- | --- |
-| **15–25** | Cao | Sớm xử lý hoặc giảm phơi nhiễm, lập kế hoạch kiểm chứng và chuyển cấp theo ngưỡng. |
-| **8–14** | Trung bình | Xử lý có thời hạn, xác minh control và theo dõi. |
-| **1–7** | Thấp | Theo dõi, bảo đảm yêu cầu tối thiểu, đánh giá lại khi có trigger. |
+| **15–25** | High | Remediate or reduce exposure promptly, plan verification, and escalate per thresholds. |
+| **8–14** | Medium | Remediate within timeframe, verify controls, and track. |
+| **1–7** | Low | Monitor, ensure baseline requirements, re-evaluate on triggers. |
 
-Thang điểm **không phải chuẩn phổ quát**. Các điểm 1–5 mang tính thứ bậc; nhân chúng giúp xếp nhóm thảo luận, **không biến thành xác suất thống kê hoặc giá trị thiệt hại tiền tệ**. Score 20 không đồng nghĩa xác suất 20%, và không có cơ sở để khẳng định rủi ro lớn đúng gấp đôi score 10.
+This scale **is not a universal standard**. Scores 1–5 are ordinal; multiplying them helps group discussion tiers, **not turn them into statistical probabilities or monetary damages**. A score of 20 does not mean a 20% probability, nor is there any basis to claim a risk is literally twice as large as a score of 10.
 
-**Quy tắc ưu tiên bắt buộc nên đứng ngoài phép nhân:** sự cố đang diễn ra, bằng chứng lộ dữ liệu hoặc gian lận, nguy cơ tác động tới con người, yêu cầu pháp lý/hợp đồng phải tuân thủ hoặc mức tác động không thể chấp nhận đều có thể kích hoạt xử lý khẩn bất kể score.
+**Mandatory priority rules should stand outside multiplication:** active incidents, evidence of data leakage or fraud, risk of human harm, binding legal/contractual mandates, or unacceptable impact levels can all trigger urgent handling regardless of score.
 
-### 5.3. Inherent, current và target residual
+### 5.3. Inherent, Current, and Target Residual Risk
 
-| Loại mức độ | Cách hiểu | Khi nào dùng |
+| Risk Type | Meaning | When Used |
 | --- | --- | --- |
-| **Inherent risk** | Mức rủi ro của kịch bản khi chưa xét controls theo phạm vi giả định đã công bố. | Cho biết hậu quả/phơi nhiễm gốc, hỗ trợ xem mức bảo vệ cần có. |
-| **Current residual risk** | Mức còn lại với **controls hiện đang triển khai và có bằng chứng hiệu lực tương ứng**; ghi bất định nếu thiếu kiểm chứng. | Căn cứ để so với ngưỡng chấp nhận, ưu tiên hiện tại. |
-| **Target residual risk** | Mức ước lượng sau những controls **đang đề xuất hoặc chưa kiểm chứng**. | Dùng lập kế hoạch, tuyệt đối không thay mức hiện tại khi chưa xác minh. |
+| **Inherent risk** | Scenario risk level assuming controls are absent under declared scope assumptions. | Shows baseline consequence/exposure, informs required protection level. |
+| **Current residual risk** | Remaining level given **currently deployed controls backed by corresponding effectiveness evidence**; note uncertainty if unverified. | Basis to compare against acceptance thresholds and current priorities. |
+| **Target residual risk** | Estimated level after **proposed or unverified** controls. | Used for planning; strictly never substitutes for current risk until verified. |
 
-Ví dụ T-01 có inherent 5×4 = 20. Kỹ sư đề xuất kiểm tra quyền tenant trên tất cả endpoint, kỳ vọng likelihood còn 2 → **target residual 5×2 = 10**. Sau khi merge code nhưng **chưa retest**, nhóm không được xem 10 là bằng chứng rủi ro đã giảm. Khi QA kiểm thử trên các đường liên quan và xác minh bản triển khai, nhóm mới xem xét điều chỉnh current residual theo phạm vi/hiệu lực thực tế.
+For example, T-01 has inherent 5×4 = 20. Engineers propose tenant permission checks across all endpoints, expecting likelihood to drop to 2 → **target residual 5×2 = 10**. After merging code **without retesting**, the team must not treat 10 as proof that risk dropped. Once QA tests related paths and verifies the deployed build, the team can consider adjusting current residual according to actual scope/effectiveness.
 
-### 5.4. Tránh chấm điểm chủ quan thiếu kỷ luật
+### 5.4. Avoiding Undisciplined Subjective Scoring
 
-Một cách giữ tính nhất quán là làm **calibration**: các vai trò nghiệp vụ, security, engineering và vận hành cùng chấm vài kịch bản mẫu, so sánh lý do và thống nhất cách áp dụng thang. Nếu bất đồng 2 và 4 vì chưa rõ API có mở Internet không, hãy kiểm tra cấu hình mạng thay vì lấy trung bình 3. Với kịch bản quan trọng, ghi **khoảng giả định** và kết quả nếu giả định sai, rồi ưu tiên thu thập bằng chứng làm thay đổi quyết định.
+One way to stay consistent is **calibration**: business, security, engineering, and operations jointly score a few sample scenarios, compare reasoning, and align on scale usage. If opinions split 2 vs. 4 because nobody knows whether the API is Internet-facing, inspect network config instead of averaging to 3. For critical scenarios, record the **assumption range** and outcome if assumptions fail, then prioritize gathering evidence that could flip decisions.
 
-## 6. Quy trình xếp hạng threat theo từng bước
+## 6. Step-by-Step Threat Ranking Process
 
 ```mermaid
 flowchart TD
-    A["Chốt hệ thống, tài sản và trust boundaries"] --> B["Liệt kê và chuẩn hóa threat scenarios"]
-    B --> C["Nhận diện controls và bằng chứng hiện có"]
-    C --> D["Ước lượng impact, likelihood, độ tin cậy"]
-    D --> E["Áp ngưỡng bắt buộc và nhóm thứ hạng"]
-    E --> F["So sánh kịch bản hòa điểm và phụ thuộc"]
-    F --> G["Giao owner, yêu cầu, controls và test"]
-    G --> H["Xác minh, ghi finding và đánh giá rủi ro còn lại"]
-    H --> I["Phê duyệt quyết định và giám sát"]
-    I -->|"Phát hiện, thay đổi hoặc evidence mới"| C
+    A["Lock system, assets, and trust boundaries"] --> B["List and standardize threat scenarios"]
+    B --> C["Identify existing controls and evidence"]
+    C --> D["Estimate impact, likelihood, confidence"]
+    D --> E["Apply mandatory thresholds and priority tiers"]
+    E --> F["Break ties and examine dependencies"]
+    F --> G["Assign owners, requirements, controls, and tests"]
+    G --> H["Verify, log findings, and assess residual risk"]
+    H --> I["Approve decisions and monitor"]
+    I -->|"New findings, changes, or evidence"| C
 ```
 
-### Bước 1 — Chốt phạm vi và phương pháp
+### Step 1 — Lock Scope and Methodology
 
-Xác định chức năng, môi trường, phiên bản, danh mục tài sản, người dùng, đối tác, khoảng thời gian đánh giá và mục tiêu bảo mật. Chỉ so sánh thứ hạng trực tiếp giữa các kịch bản dùng **cùng phương pháp và phạm vi đánh giá tương thích**. Ghi mã phiên bản thang điểm và ngưỡng khẩn cấp.
+Define features, environments, versions, asset inventory, users, partners, assessment window, and security objectives. Compare rankings directly only across scenarios using **the same method and compatible assessment scopes**. Record scoring scale version and urgent thresholds.
 
-### Bước 2 — Nhận diện threat không bỏ sót đường dữ liệu
+### Step 2 — Identify Threats Without Missing Data Paths
 
-Đi theo từng data flow và trust boundary; sử dụng STRIDE hoặc câu hỏi tương đương để tìm các nhóm hành vi. Liệt kê cả kịch bản do tấn công chủ ý, lỗi cấu hình, lỗi con người và phụ thuộc nhà cung cấp. Lưu ID, nguồn phát hiện, giả định và đường gây hại. Không gộp “mọi API không an toàn” thành một threat vô nghĩa.
+Follow each data flow and trust boundary; use STRIDE or equivalent prompts to surface behavior categories. List scenarios from intentional attacks, misconfigurations, human errors, and provider dependencies. Store IDs, discovery sources, assumptions, and harm paths. Never collapse "all APIs insecure" into a meaningless threat.
 
-### Bước 3 — Đối chiếu controls với đúng đường gây hại
+### Step 3 — Match Controls Against Exact Harm Paths
 
-Hỏi: control có **ngăn, giảm tác động, phát hiện hay hỗ trợ khôi phục** kịch bản nào? Bằng chứng nào cho thấy control hoạt động?
+Ask: does the control **prevent, reduce impact, detect, or aid recovery** for which scenario? What evidence shows the control works?
 
-- Mã hóa ổ đĩa bảo vệ một số tình huống lấy trộm dữ liệu lưu trữ, nhưng không sửa lỗi phân quyền API.
-- WAF có thể giới hạn một số lưu lượng, nhưng không thay kiểm tra quyền đối tượng tại backend.
-- Có backup không chứng minh sẵn sàng nếu việc khôi phục chưa đạt RTO/RPO.
-- Audit log hỗ trợ phát hiện/điều tra nhưng không đương nhiên chặn việc thay tài khoản nhận tiền.
+- Disk encryption protects some stored-data theft scenarios, yet does not fix API authorization bugs.
+- A WAF may throttle some traffic, yet does not replace backend object-level authorization.
+- Having backups does not prove availability if recovery fails RTO/RPO.
+- Audit logs support detection/investigation, yet do not automatically stop altering payout accounts.
 
-Ghi `control_id`, owner, trạng thái verified/partial/unverified/failed và phạm vi evidence.
+Record `control_id`, owner, status (verified/partial/unverified/failed), and evidence scope.
 
-### Bước 4 — Chấm riêng tác động, khả năng và độ tin cậy
+### Step 4 — Score Impact, Likelihood, and Confidence Separately
 
-Viết **lý do** trước hoặc cùng lúc ghi số. Nêu rõ số tenant, dữ liệu, loại chủ thể, quyền cần có, độ phơi nhiễm, khoảng thời gian và những giả định chưa chắc chắn. Với threat có tác động nhiều chiều, chỉ rõ mức tác động được chọn theo quy tắc nào.
+Write **rationale** before or alongside numbers. State tenant count, data, principal types, required privileges, exposure, timeframe, and uncertain assumptions. For multi-dimensional impacts, state which rule selected the impact level.
 
-### Bước 5 — Áp nghĩa vụ và chốt nhóm ưu tiên
+### Step 5 — Apply Obligations and Lock Priority Tiers
 
-Gắn mức cao/trung bình/thấp hoặc P0–P3 theo **quy tắc nội bộ đã phê duyệt**. Nếu có vi phạm điều kiện bắt buộc, evidence khai thác đang diễn ra hoặc sự cố ảnh hưởng lớn, kích hoạt quy trình phản ứng/chuyển cấp khẩn **trước** việc xếp hạng chi tiết nếu cần.
+Assign High/Medium/Low or P0–P3 per **approved internal rules**. If mandatory conditions are violated, evidence of active exploitation exists, or high-impact incidents occur, trigger emergency response/escalation **before** detailed ranking if needed.
 
-### Bước 6 — Phân giải hòa điểm và chọn backlog giảm rủi ro
+### Step 6 — Break Ties and Select the Risk-Reduction Backlog
 
-Hai threat score 20 vẫn có thể khác thứ tự thực hiện. Xem **hậu quả không đảo ngược, khả năng bị khai thác hiện tại, mức độ chắc chắn, phụ thuộc control, phạm vi lan rộng, thời hạn nghiệp vụ, chi phí trì hoãn** và nghĩa vụ bắt buộc. Ghi lý do sắp thứ tự; không tự đổi số để hợp thức hóa ý kiến.
+Two threats scoring 20 may still differ in execution order. Examine **irreversible consequences, current exploitability, certainty, control dependencies, blast radius, business deadlines, cost of delay**, and mandatory obligations. Document prioritization reasoning; never tweak numbers just to justify an opinion.
 
-### Bước 7 — Liên kết assurance và chốt quyết định
+### Step 7 — Connect to Assurance and Finalize Decisions
 
-Với mỗi threat ưu tiên, xác định **risk owner, action owner, security requirement, control, test/assessment, bằng chứng và thời hạn**. Sau kiểm chứng, đánh giá lại current residual, ghi các finding chưa đạt, phần rủi ro được phê duyệt chấp nhận và trigger tái xếp hạng.
+For each prioritized threat, specify **risk owner, action owner, security requirement, control, test/assessment, evidence, and due date**. Post-verification, re-evaluate current residual risk, record open findings, approved risk acceptances, and re-ranking triggers.
 
-## 7. Ví dụ đầy đủ: bảng xếp hạng cho HR SaaS đa tenant
+## 7. Full Example: Ranking Table for a Multi-Tenant HR SaaS
 
-**Bối cảnh học tập:** hệ thống nhân sự đa tenant có API export, đổi thông tin nhận lương, dữ liệu backup, tài khoản dịch vụ tích hợp và audit log. Đây là **tình huống giả định**, các điểm và thời hạn chỉ minh họa để thực hành, không phải kết quả kiểm định một sản phẩm thật.
+**Learning context:** a multi-tenant HR system has an export API, payroll payout update feature, backup data, integration service accounts, and audit logs. This is a **hypothetical scenario**; scores and deadlines are illustrative for practice, not audit results of a real product.
 
-### 7.1. Danh sách threat đã chuẩn hóa
+### 7.1. Standardized Threat List
 
-| ID | Kịch bản threat và nhóm STRIDE gợi ý | Mục tiêu/hậu quả chính | Điều kiện đáng kiểm tra |
+| ID | Threat Scenario and Prompted STRIDE Categories | Primary Objective/Consequence | Condition Worth Checking |
 | --- | --- | --- | --- |
-| **T-01** | Người tenant A gọi export với ID tenant B và nhận CSV của B (**Information Disclosure**). | Bí mật: lộ dữ liệu nhân viên nhiều tổ chức. | Endpoint kiểm tra quyền đối tượng hay chỉ xác thực token? |
-| **T-02** | Người thiếu quyền bỏ qua phê duyệt để sửa tài khoản nhận lương (**Tampering / Elevation of Privilege**). | Toàn vẹn: lệnh trả lương sai người nhận. | Quy tắc phê duyệt áp ở server hay chỉ ở giao diện? |
-| **T-03** | Token dịch vụ có quyền rộng bị ghi vào log và bị người ngoài phạm vi sử dụng (**Information Disclosure / Spoofing**). | Bí mật: đọc hồ sơ ngoài phạm vi, nguy cơ lộ lan rộng. | Có redaction token, phân quyền log, giới hạn đặc quyền? |
-| **T-04** | Backup kho mới không phục hồi được trong kỳ chốt lương (**Denial of Service / lỗi vận hành**). | Sẵn sàng: gián đoạn xử lý và phục hồi không đạt yêu cầu. | Restore drill trong môi trường tương đương đã đạt chưa? |
-| **T-05** | Audit event thiếu actor/không chống sửa, không thể tái dựng việc sửa lương (**Repudiation / Tampering**). | Truy vết/toàn vẹn: không đủ căn cứ điều tra, khó quy trách nhiệm. | Có log server-side với bảo vệ quyền sửa/xóa? |
-| **T-06** | Cache không phân vùng theo tenant, có thể trả kết quả tenant khác (**Information Disclosure**). | Bí mật: lộ dữ liệu gián tiếp dù endpoint chính có phân quyền. | Cache key có tenant/user, TTL và test phân tách? |
+| **T-01** | Tenant A user calls export with tenant B ID and receives B's CSV (**Information Disclosure**). | Confidentiality: employee data across multiple organizations exposed. | Does endpoint verify object permissions or only token validity? |
+| **T-02** | Unauthorized person bypasses approval to edit payroll payout account (**Tampering / Elevation of Privilege**). | Integrity: payroll payout directed to wrong recipient. | Are approval rules enforced server-side or only in UI? |
+| **T-03** | Over-privileged service token is logged and used by unauthorized actors (**Information Disclosure / Spoofing**). | Confidentiality: reading out-of-scope profiles, wide exposure risk. | Are tokens redacted, logs access-controlled, privileges scoped? |
+| **T-04** | New store backup fails to restore during payroll cutoff (**Denial of Service / operational failure**). | Availability: processing outage and recovery criteria unmet. | Have restore drills in an equivalent environment passed? |
+| **T-05** | Audit events lack actor or tamper protection, unable to reconstruct salary edits (**Repudiation / Tampering**). | Traceability/integrity: insufficient investigation basis, weak accountability. | Are server-side logs protected from edit/delete? |
+| **T-06** | Cache is not tenant-partitioned, potentially returning another tenant's results (**Information Disclosure**). | Confidentiality: indirect data exposure even when main endpoint enforces authz. | Do cache keys include tenant/user, appropriate TTL, and isolation tests? |
 
-Một threat có thể liên quan hơn một nhóm STRIDE. Nhóm được dùng để **gợi ý đường kiểm tra**, không nhằm cộng điểm hay xếp thứ hạng tự động.
+One threat can relate to more than one STRIDE category. Categories serve to **prompt verification paths**, not to add points or auto-rank.
 
-### 7.2. Đánh giá hiện tại (giả định)
+### 7.2. Current Assessment (Hypothetical)
 
-Giả sử nhóm đã xác định controls và evidence như sau:
+Suppose the team identified controls and evidence as follows:
 
-| Threat | Impact | Likelihood | Score | Nhóm | Bằng chứng hiện có / độ tin cậy |
+| Threat | Impact | Likelihood | Score | Tier | Existing Evidence / Confidence |
 | --- | ---: | ---: | ---: | --- | --- |
-| **T-01** | 5 | 4 | **20** | Cao | Test endpoint detail đạt, export chưa có test chéo tenant: **thấp** cho export. |
-| **T-02** | 5 | 3 | **15** | Cao | Có RBAC; chưa thử bỏ qua quy trình phê duyệt ở API: **trung bình/thấp**. |
-| **T-03** | 5 | 3 | **15** | Cao | IAM dịch vụ rộng và mẫu log cần rà soát, chưa có kết luận đầy đủ: **thấp**. |
-| **T-04** | 5 | 3 | **15** | Cao | Backup chạy nhưng restore kho mới chưa thử: **thấp**. |
-| **T-05** | 4 | 2 | **8** | Trung bình | Audit hiện có, chưa kiểm tra quyền sửa/xóa log: **trung bình/thấp**. |
-| **T-06** | 4 | 3 | **12** | Trung bình | Có cache theo user ở một số tuyến, chưa kiểm tra export: **thấp**. |
+| **T-01** | 5 | 4 | **20** | High | Detail endpoint tests pass, export lacks cross-tenant tests: **low** for export. |
+| **T-02** | 5 | 3 | **15** | High | RBAC exists; bypassing approval flow via API untested: **medium/low**. |
+| **T-03** | 5 | 3 | **15** | High | Broad service IAM and log samples need review, inconclusive: **low**. |
+| **T-04** | 5 | 3 | **15** | High | Backups run but new store restore untested: **low**. |
+| **T-05** | 4 | 2 | **8** | Medium | Audits exist, log edit/delete permissions unchecked: **medium/low**. |
+| **T-06** | 4 | 3 | **12** | Medium | Per-user cache on some routes, export unchecked: **low**. |
 
-Điểm thể hiện **current exposure theo giả định đã ghi**, không coi control thiếu bằng chứng là đã giảm đủ. T-01 đứng đầu theo score; T-02, T-03 và T-04 hòa điểm nên cần xét thời điểm và tính cấp bách nghiệp vụ. T-06 tuy điểm 12 vẫn có thể cần test sớm vì liên quan cùng đường lộ dữ liệu với T-01.
+Scores reflect **current exposure under recorded assumptions**, without crediting unverified controls as sufficient reduction. `T-01` leads by score; `T-02`, `T-03`, and `T-04` tie and require examining timing and business urgency. `T-06`, though scoring 12, may still need early testing since it shares the same data-disclosure path as `T-01`.
 
-### 7.3. Thứ tự xử lý kịch bản ví dụ
+### 7.3. Example Scenario Execution Order
 
-| Nhóm thực hiện | Kịch bản | Lý do ưu tiên | Việc giảm rủi ro đầu tiên |
+| Execution Group | Scenario | Rationale for Priority | First Risk-Reduction Action |
 | --- | --- | --- | --- |
-| **Khẩn nếu đang có bằng chứng lộ lọt** | Bất cứ T-01/T-03/T-06 nào có dữ liệu thật bị truy cập trái phép | Đáp ứng điều kiện incident response, không chờ bảng điểm. | Cô lập đường lộ, bảo toàn bằng chứng, xác định ảnh hưởng. |
-| **Ưu tiên 1** | T-01 | Tác động bí mật rất lớn, đường export chưa được kiểm chứng, có thể ảnh hưởng nhiều tenant. | Kiểm tra authorization của export/list/download; test âm xuyên tenant; giới hạn chức năng khi cần. |
-| **Ưu tiên 2** | T-02 | Sai lệch tài khoản nhận lương có hậu quả tài chính khó đảo ngược. | Bắt buộc kiểm tra vai trò và trạng thái phê duyệt tại backend; test luồng bỏ qua bước. |
-| **Ưu tiên 3** | T-04 | Gần kỳ chốt trả lương có thể tăng hậu quả gián đoạn. | Diễn tập restore theo tiêu chí RTO/RPO do nghiệp vụ duyệt, lập phương án khắc phục. |
-| **Ưu tiên 4** | T-03 | Quyền dịch vụ và token/log là nguy cơ lan rộng; độ tin cậy của bằng chứng thấp. | Thu hẹp IAM, lọc log, kiểm tra truy cập log và thử quyền trái phép. |
-| **Theo dõi có kế hoạch và kết hợp kiểm thử** | T-06, T-05 | Cần đảm bảo đường cache và audit hỗ trợ mục tiêu chung. | Test cache phân vùng tenant; kiểm tra event và bảo vệ audit. |
+| **Urgent if active leakage evidence exists** | Any of T-01/T-03/T-06 with unauthorized access to real data | Satisfies incident response criteria without waiting for scorecards. | Isolate exposure path, preserve evidence, determine impact. |
+| **Priority 1** | T-01 | Very high confidentiality impact, unverified export path, multi-tenant scope. | Inspect export/list/download authorization; negative cross-tenant tests; restrict feature if needed. |
+| **Priority 2** | T-02 | Wrong payout accounts carry hard-to-reverse financial consequences. | Enforce backend role and approval-state checks; test step-skipping flows. |
+| **Priority 3** | T-04 | Approaching payroll cutoff amplifies outage impact. | Run restore drill against business-approved RTO/RPO criteria, prepare fallback plan. |
+| **Priority 4** | T-03 | Service privileges and tokens/logs carry blast-radius risk; low evidence confidence. | Narrow IAM, sanitize logs, check log access, and test unauthorized permissions. |
+| **Planned tracking and combined testing** | T-06, T-05 | Must ensure cache and audit paths support overall objectives. | Test tenant-partitioned cache keys; inspect events and audit protection. |
 
-**Thứ tự ví dụ không phải thứ tự bắt buộc.** Nếu ngay trước ngày trả lương, thử restore thất bại hoặc không có đường thay thế, T-04 có thể trở thành ưu tiên đầu tiên. Nếu token dịch vụ thực sự xuất hiện trên kho log có quyền xem rộng, T-03 cần chuyển cấp và xử lý tức thời. Quyết định phải phản ánh **bằng chứng và điều kiện hiện tại**, không đóng băng bởi thứ tự ban đầu.
+**This example order is not mandatory.** If right before payday a restore test fails with no fallback, `T-04` could become top priority. If a service token actually appears in a broadly readable log store, `T-03` needs immediate escalation and handling. Decisions must reflect **current evidence and conditions**, not stay frozen by initial ordering.
 
-### 7.4. Từ thứ hạng đến yêu cầu kiểm thử
+### 7.4. From Ranking to Testing Requirements
 
-| Threat | Yêu cầu có thể kiểm chứng | Security control | Bằng chứng assurance |
+| Threat | Verifiable Requirement | Security Control | Assurance Evidence |
 | --- | --- | --- | --- |
-| T-01 | Mọi API đọc/xuất hồ sơ từ chối tài nguyên khác tenant và trường ngoài quyền. | Authorization theo tenant + đối tượng tại backend, response theo quyền. | Test token tenant A gọi record B trên detail/list/export/download, có response đã che dữ liệu và build. |
-| T-02 | Chỉ người có quyền và trạng thái phê duyệt hợp lệ mới đổi thông tin nhận tiền. | Phân quyền thao tác, state machine phê duyệt, phân tách nhiệm vụ. | Test role trái phép, bỏ qua bước và thao tác lặp; audit outcome và đối soát. |
-| T-03 | Token/bí mật không xuất hiện trong log; tài khoản dịch vụ chỉ đọc đúng tài nguyên được giao. | Redaction, IAM tối thiểu, rotation/revocation khi cần, kiểm soát log. | Test dữ liệu dấu mốc trên log/trace và thử truy cập vượt quyền của tài khoản dịch vụ. |
-| T-04 | Có thể phục hồi dịch vụ/dữ liệu theo tiêu chí RTO/RPO đã được duyệt. | Backup, quản lý khóa, runbook và diễn tập restore. | Restore drill đo thời gian/mất dữ liệu, môi trường, điều kiện, kết quả so với tiêu chí. |
-| T-05 | Mọi thay đổi lương quan trọng có actor, action, resource, outcome, thời điểm; log được bảo vệ. | Audit server-side, quyền ghi/đọc tách biệt và kiểm soát chỉnh sửa. | Kiểm thử event và thao tác sửa/xóa log trái phép, kèm giới hạn phạm vi. |
-| T-06 | Cache không trả dữ liệu của tenant/role khác dù URL, ID hay tham số gần giống. | Cache key phân vùng và kiểm tra quyền trước cấp dữ liệu, TTL phù hợp. | Test nhiều tenant và vai trò có cache hit/miss; kiểm tra response và key logic. |
+| T-01 | Every profile read/export API denies cross-tenant resources and unauthorized fields. | Backend tenant + object authorization, scoped responses. | Tests with tenant A token requesting B across detail/list/export/download, redacted responses and build. |
+| T-02 | Only authorized roles with valid approval state can change payout details. | Action authorization, approval state machine, separation of duties. | Tests for unauthorized roles, skipped steps, and duplicate actions; outcome audits and reconciliation. |
+| T-03 | Tokens/secrets never appear in logs; service accounts read only assigned resources. | Redaction, least-privilege IAM, rotation/revocation as needed, log access control. | Marker-data checks in logs/traces and over-privilege access tests on service accounts. |
+| T-04 | Service/data recover within approved RTO/RPO criteria. | Backups, key management, runbooks, and restore drills. | Restore drill measuring duration/data loss, environment, conditions, results vs. criteria. |
+| T-05 | Critical salary changes log actor, action, resource, outcome, timestamp; logs protected. | Server-side auditing, separated read/write rights, tamper controls. | Audit event tests and unauthorized edit/delete attempts, with scope limits. |
+| T-06 | Cache never serves another tenant's/role's data regardless of similar URLs, IDs, or params. | Partitioned cache keys, pre-serve permission checks, suitable TTL. | Multi-tenant and multi-role tests covering cache hits/misses; response and key logic inspection. |
 
-Mỗi test phải thể hiện **expected result, actual result, phiên bản, môi trường, thời điểm và người xác minh**. Test “pass” trên một endpoint không chứng minh mọi đường dữ liệu đã được bao phủ.
+Each test must document **expected result, actual result, version, environment, timestamp, and verifier**. A "pass" on one endpoint does not prove all data paths are covered.
 
-## 8. Rủi ro hòa điểm: dùng tiêu chí quyết định bổ sung
+## 8. Tied Risks: Using Additional Tie-Breaking Criteria
 
-Giả sử T-02, T-03 và T-04 đều có score 15. Không nên gán thêm số tùy ý để ép một thứ hạng. Thay vào đó, lập **decision record**:
+Suppose `T-02`, `T-03`, and `T-04` all score 15. Do not invent arbitrary numbers to force a rank. Instead, create a **decision record**:
 
-| Tiêu chí phân giải | T-02: sửa tài khoản lương | T-03: lộ token dịch vụ | T-04: restore thất bại |
+| Tie-Breaking Criterion | T-02: alter salary account | T-03: leaked service token | T-04: failed restore |
 | --- | --- | --- | --- |
-| **Hậu quả nổi bật** | Chuyển tiền sai, có thể khó hoàn lại. | Lộ dữ liệu nhiều hệ thống nếu token được dùng sai. | Gián đoạn chi trả lương vào thời điểm trọng yếu. |
-| **Điều kiện có thể làm ưu tiên tăng** | Sắp chạy lệnh thanh toán không thể đảo. | Token đã lộ hoặc xuất hiện truy cập bất thường. | Gần giờ chốt lương; test restore không đạt. |
-| **Bằng chứng còn thiếu** | Ca test bỏ qua phê duyệt tại backend. | Phạm vi quyền thực tế, vị trí log, dấu hiệu sử dụng token. | Kết quả diễn tập phục hồi và mức mất dữ liệu. |
-| **Hành động ngắn hạn** | Chặn thay đổi trái quyền, test giao dịch. | Thu hẹp quyền, xử lý secret/log, giám sát. | Diễn tập restore, chuẩn bị phương án dự phòng. |
+| **Standout consequence** | Wrong disbursement, potentially hard to recover. | Multi-system data exposure if token is misused. | Payroll payout disruption at a critical time. |
+| **Condition increasing urgency** | Irreversible payment batch about to run. | Token already leaked or anomalous access seen. | Close to payroll cutoff; restore test failing. |
+| **Missing evidence** | Backend approval-bypass test cases. | Effective permission scope, log locations, token usage signs. | Recovery drill results and data loss measure. |
+| **Near-term action** | Block unauthorized edits, test transactions. | Narrow permissions, fix secrets/logs, monitor. | Run restore drill, prepare contingency plan. |
 
-Mỗi tiêu chí nên được thảo luận trong ngữ cảnh cụ thể, ghi người phê duyệt và thời hạn. **Hòa điểm có thể giữ đồng hạng**, trong khi backlog chọn xử lý song song các việc không phụ thuộc. Nếu thiếu thông tin có khả năng làm đảo ngược quyết định, ưu tiên **thu thập bằng chứng** có thể là hành động cấp thiết nhất.
+Discuss each criterion in context, recording approver and due date. **Tied items can remain equal-ranked**, while the backlog schedules non-dependent tasks in parallel. If missing information could flip a decision, prioritizing **evidence collection** may be the most urgent action.
 
-## 9. Liên kết ranking với security assurance
+## 9. Connecting Ranking to Security Assurance
 
-Trong chương trình assurance, bảng threat ranking là một **đầu vào quản trị có lịch sử**, không phải kết luận rằng hệ thống đã an toàn. Nó cần tạo được chuỗi:
+In an assurance program, a threat ranking table is a **governed historical input**, not a conclusion that the system is secure. It must form the chain:
 
 **Threat ID → Risk ID → Requirement ID → Control ID → Test/Audit ID → Evidence ID → Finding/Action ID → Residual risk → Decision.**
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```text
-THREAT-T01: người tenant A tải CSV của tenant B
-  RISK-R01: lộ dữ liệu hồ sơ khách hàng giữa tenant
-  REQ-AUTH-01: phân quyền theo tenant và từng tài nguyên
-  CTRL-AUTH-03: backend kiểm tra quyền trên export/download
-  TEST-AUTH-09: token A yêu cầu dữ liệu B => từ chối
-  EVIDENCE-E21: báo cáo CI, build, môi trường, response đã che dữ liệu
-  FINDING-F07: export thiếu kiểm tra tenant
-  ACTION-A14: sửa và chạy lại test trên bản triển khai
-  DECISION-D04: owner đánh giá rủi ro còn lại, quyết định tiếp
+THREAT-T01: tenant A user downloads tenant B's CSV
+  RISK-R01: cross-tenant disclosure of customer profile data
+  REQ-AUTH-01: tenant- and resource-level authorization
+  CTRL-AUTH-03: backend verifies permissions on export/download
+  TEST-AUTH-09: token A requests B's data => denied
+  EVIDENCE-E21: CI report, build, environment, redacted responses
+  FINDING-F07: export lacks tenant check
+  ACTION-A14: remediate and retest on deployed build
+  DECISION-D04: owner evaluates residual risk, decides next steps
 ```
 
-### 9.1. Phân tách trách nhiệm
+### 9.1. Separation of Responsibilities
 
-| Hoạt động | Vai trò chịu trách nhiệm chính | Dấu hiệu hoàn tất |
+| Activity | Primary Accountable Role | Completion Signal |
 | --- | --- | --- |
-| Nhận diện và mô tả kịch bản | Nhóm threat modeling (SEC phối hợp ENG, OPS và nghiệp vụ). | Threat ID, đường dữ liệu, hậu quả, giả định. |
-| Chấm tác động và quyết định ưu tiên trong phạm vi sản phẩm | **Risk owner** có thẩm quyền, tham vấn SEC và kỹ thuật. | Điểm/mức có căn cứ, người phê duyệt, ngày và phạm vi. |
-| Triển khai controls | **Engineering/control owner** hoặc Operations theo phạm vi. | Code/cấu hình, review, phiên bản triển khai. |
-| Kiểm thử và xác minh controls | QA/security testing hoặc assessor có phân công phù hợp. | Test report có kết quả và giới hạn; retest với finding. |
-| Chấp nhận rủi ro còn lại hoặc chuyển cấp | **Risk owner/cấp được ủy quyền** theo ngưỡng. | Quyết định, thời hạn, ngoại lệ và điều kiện theo dõi. |
+| Identify and describe scenarios | Threat modeling team (SEC with ENG, OPS, and business). | Threat ID, data path, consequence, assumptions. |
+| Score impact and prioritize within product scope | Authorized **Risk owner**, consulting SEC and engineering. | Justified score/tier, approver, date, and scope. |
+| Implement controls | **Engineering/control owner** or Operations per scope. | Code/config, review, deployed version. |
+| Test and verify controls | QA/security testing or appropriately assigned assessor. | Test report with results and limits; retest for findings. |
+| Accept residual risk or escalate | **Risk owner/delegated authority** per thresholds. | Decision, timeframe, exceptions, and monitoring conditions. |
 
-Người viết control không tự trở thành người chấp nhận rủi ro; người chạy test không tự có quyền cho phép phát hành. Khi có yêu cầu độc lập, cần bố trí review/kiểm tra đủ độc lập hoặc biện pháp bù đắp.
+Control authors do not automatically become risk acceptors; test runners do not automatically hold release approval authority. Where independence is required, arrange sufficiently independent reviews/checks or compensating controls.
 
-### 9.2. Dùng thứ hạng để chọn độ sâu kiểm chứng
+### 9.2. Using Rankings to Select Verification Depth
 
-- Threat cao hoặc có hậu quả không thể chấp nhận cần **nhiều ca kiểm thử âm, kiểm thử các đường tương đương, review thiết kế và bằng chứng triển khai** hơn.
-- Threat có **độ tin cậy thấp** cần hoạt động xác minh giả định (kiểm tra IAM, cấu hình, diện tích phơi nhiễm, dữ liệu thực tế), dù điểm sơ bộ chưa phải cao nhất.
-- Threat liên quan vận hành cần **diễn tập, quan sát cấu hình và số liệu hoạt động** bên cạnh test ứng dụng.
-- Threat được chấp nhận đúng thẩm quyền vẫn cần **theo dõi, hạn hiệu lực và trigger đánh giá lại**.
+- High threats or unacceptable-consequence threats need **more negative tests, testing of equivalent paths, design reviews, and deployment evidence**.
+- Threats with **low confidence** need assumption-verification activities (inspecting IAM, configs, exposure surface, real data) even if initial scores are not highest.
+- Operational threats need **drills, config observation, and operational metrics** alongside application testing.
+- Appropriately accepted threats still require **monitoring, expiration dates, and reassessment triggers**.
 
-Thứ hạng không cho phép bỏ các yêu cầu tối thiểu bắt buộc ở nhóm thấp. Phạm vi đánh giá phải bao gồm các điều kiện áp dụng và những ràng buộc hợp đồng hoặc pháp lý đã được xác định.
+Ranking does not permit skipping mandatory baseline requirements on low-ranked items. Assessment scope must cover applicable conditions and identified contractual or legal constraints.
 
-## 10. Quản lý thay đổi: khi nào cần xếp hạng lại?
+## 10. Change Management: When Must Threats Be Re-Ranked?
 
-Thứ hạng cũ có thể mất giá trị khi điều kiện gây hại đổi. Cần xếp hạng lại theo **lịch đã phê duyệt** và **ngay khi có sự kiện đáng kể**:
+Old rankings lose validity when harm conditions change. Re-rank on an **approved cadence** and **immediately upon significant events**:
 
-| Sự kiện | Thay đổi khả dĩ đối với threat | Bằng chứng cần cập nhật |
+| Event | Potential Change to Threat | Evidence to Update |
 | --- | --- | --- |
-| Thêm endpoint, data flow, tenant hoặc nhà cung cấp | Có đường gây hại và phạm vi dữ liệu mới. | Sơ đồ kiến trúc, asset inventory, test endpoint mới. |
-| Kiểm thử âm thất bại | Kiểm soát chưa đạt ở một đường cụ thể. | Finding, request/response đã che dữ liệu, build và môi trường. |
-| Control được triển khai và retest đạt | Khả năng xảy ra có thể giảm trong phạm vi đã chứng minh. | Test report, policy/config thực tế, người xác minh. |
-| Phát hiện lộ token hoặc sự cố truy cập trái phép | Có thể tăng khả năng, thay đổi điều kiện khẩn cấp. | Incident timeline, phạm vi ảnh hưởng, phương án cô lập. |
-| Đổi nhà cung cấp backup hoặc IAM | Bằng chứng cũ có thể không còn đại diện. | Diễn tập restore, chính sách quyền và kiểm tra mới. |
-| Gần thời điểm nghiệp vụ đặc biệt | Tác động của gián đoạn/sai lệch có thể tăng. | BIA, lịch nghiệp vụ và quyết định ưu tiên. |
-| Đổi phương pháp chấm điểm | Điểm mới không còn so sánh trực tiếp với điểm cũ. | Phiên bản thang và chú thích cách chuyển đổi. |
+| Adding endpoints, data flows, tenants, or providers | New harm paths and data scopes exist. | Architecture diagrams, asset inventory, new endpoint tests. |
+| Negative test fails | Control fails on a specific path. | Findings, redacted requests/responses, build and environment. |
+| Control deployed and retest passes | Likelihood may drop within proven scope. | Test reports, actual policies/configs, verifier. |
+| Token leak or unauthorized access incident discovered | May increase likelihood, trigger urgent conditions. | Incident timeline, impact scope, isolation measures. |
+| Changing backup or IAM provider | Old evidence may no longer be representative. | Restore drills, permission policies, and new checks. |
+| Approaching special business window | Impact of disruption/error may rise. | BIA, business calendar, and priority decisions. |
+| Changing scoring methodology | New scores no longer directly comparable to old ones. | Scale version and conversion notes. |
 
-### 10.1. Ví dụ current risk giảm sau retest
+### 10.1. Example of Current Risk Dropping After Retest
 
-Đối với T-01, nhóm đề xuất sửa authorization và kiểm thử:
+For `T-01`, the team proposes an authorization fix and tests:
 
-| Mốc | Current residual | Target residual | Bằng chứng / quyết định |
+| Milestone | Current Residual | Target Residual | Evidence / Decision |
 | --- | --- | --- | --- |
-| **Trước sửa** | 5×4 = **20** | 5×2 = 10 | Finding export có thể lộ chéo tenant, control thiếu. |
-| **Merge code, chưa retest** | **20** theo đánh giá hiện tại | **10** | Chưa có bằng chứng hành vi đủ để hạ mức hiện tại. |
-| **Retest đạt ở bản build liên quan** | Có thể đánh giá lại, ví dụ 5×2 = **10**, nếu phạm vi phù hợp | 10 hoặc cập nhật theo kế hoạch | Test export/list/download, check quyền và bằng chứng build; ghi các giới hạn còn lại. |
-| **Thêm API export mới** | **Đánh giá lại**, không mặc định tiếp tục 10 | Cập nhật | Threat model và test bổ sung cho đường mới. |
+| **Before fix** | 5×4 = **20** | 5×2 = 10 | Finding that export can leak cross-tenant, control missing. |
+| **Code merged, not retested** | **20** per current assessment | **10** | Insufficient behavioral evidence to lower current level. |
+| **Retest passed on target build** | Can re-evaluate, e.g., 5×2 = **10**, if scope fits | 10 or update per plan | Export/list/download tests, permission checks, build evidence; note remaining limits. |
+| **New export API added** | **Re-evaluate**, do not assume 10 persists | Updated | Threat model and additional tests for the new path. |
 
-Không coi “đã merge” là “đã bảo vệ hiệu quả”. Ngược lại, test đạt không có nghĩa threat bằng 0. Giá trị mới cần được **risk owner hoặc người đánh giá có thẩm quyền** xem xét và ghi lý do, độ tin cậy cùng phạm vi kiểm chứng.
+Do not equate "merged" with "effectively protected." Conversely, passing tests does not mean threat equals 0. New values must be reviewed by the **risk owner or authorized assessor**, recording rationale, confidence, and verification scope.
 
-### 10.2. Phân biệt biến động thật và biến động do phương pháp
+### 10.2. Distinguishing Real Changes from Methodology Changes
 
-Ghi lý do thay đổi như:
+Record change reasons such as:
 
-- `THREAT_PATH`: xuất hiện hoặc biến mất đường gây hại.
-- `CONTROL_EFFECTIVENESS`: test/audit chứng minh control hiệu quả hoặc thất bại.
-- `BUSINESS_IMPACT`: thay đổi phạm vi dữ liệu, thời điểm nghiệp vụ hoặc hậu quả.
-- `EVIDENCE_CONFIDENCE`: có thông tin mới bác bỏ hoặc củng cố giả định.
-- `SCORING_METHOD`: định nghĩa thang và ngưỡng đổi.
+- `THREAT_PATH`: harm path appeared or disappeared.
+- `CONTROL_EFFECTIVENESS`: tests/audits proved control effective or failed.
+- `BUSINESS_IMPACT`: data scope, business timing, or consequences changed.
+- `EVIDENCE_CONFIDENCE`: new info disproved or reinforced assumptions.
+- `SCORING_METHOD`: scale definitions and thresholds changed.
 
-Nếu phương pháp đổi, cần lưu **phiên bản trước và sau**; không tuyên bố hệ thống an toàn hơn chỉ vì một con số giảm do thang điểm khác.
+If the methodology changes, retain **before and after versions**; never claim the system is safer merely because a number dropped under a different scale.
 
-## 11. Mẫu hồ sơ threat ranking có thể kiểm toán
+## 11. Sample Auditable Threat Ranking Record
 
-Dưới đây là **mẫu YAML minh họa**, không phải schema bắt buộc. Trường dữ liệu được chọn để truy vết từ threat đến security assurance; các mã và điểm là ví dụ.
+Below is an **illustrative YAML template**, not a mandatory schema. Fields are chosen for traceability from threats to security assurance; IDs and scores are examples.
 
 ```yaml
 threat_id: "THREAT-T01"
-title: "Truy cập chéo tenant qua API export"
+title: "Cross-tenant access via export API"
 model_ref: "TM-HR-SaaS-v3"
 scope:
   service: "HR SaaS"
@@ -433,22 +433,22 @@ scope:
   asset_refs: ["ASSET-HR-PROFILES"]
   trust_boundary: "Authenticated user -> backend export -> object storage"
 scenario:
-  actor: "Người dùng đã xác thực của tenant A"
-  action: "Đổi ID tài nguyên để yêu cầu dữ liệu tenant B"
-  weakness: "Kiểm tra quyền đối tượng chưa đầy đủ"
-  consequence: "Tiết lộ hồ sơ nhân sự ngoài quyền"
+  actor: "Authenticated tenant A user"
+  action: "Changes resource ID to request tenant B's data"
+  weakness: "Incomplete object-level authorization checks"
+  consequence: "Unauthorized disclosure of HR profiles"
   security_objectives: ["confidentiality"]
   stride_categories: ["Information Disclosure"]
 ranking:
   method: "ImpactLikelihood-5x5-v1"
   assessed_at: "2026-11-28"
-  assessment_window: "12 tháng"
+  assessment_window: "12 months"
   inherent: {impact: 5, likelihood: 4, score: 20}
   current_residual: {impact: 5, likelihood: 4, score: 20}
   target_residual: {impact: 5, likelihood: 2, score: 10}
   priority: "high"
   confidence: "low"
-  rationale: "Export chưa có test xuyên tenant; test detail không đủ phạm vi"
+  rationale: "Export lacks cross-tenant tests; detail tests lack sufficient scope"
   mandatory_conditions: []
 controls:
   - id: "CTRL-AUTH-03"
@@ -463,92 +463,92 @@ treatment:
   decision: "mitigate"
   risk_owner_role: "Product risk owner"
   action_owner_role: "Engineering lead"
-  actions: ["Sửa quyền export", "Test list/export/download"]
-  acceptance_criteria: "Token A không xem được dữ liệu B ở các đường đã xác định"
+  actions: ["Fix export authorization", "Test list/export/download"]
+  acceptance_criteria: "Token A cannot view B's data across defined paths"
   verifier_role: "Security QA"
 review:
-  next_review: "Theo thời hạn được phê duyệt"
-  triggers: ["Retest", "API export mới", "Finding hoặc sự cố"]
+  next_review: "Per approved schedule"
+  triggers: ["Retest", "New export API", "Finding or incident"]
   decision_ref: "DECISION-D04"
 ```
 
-**Lưu ý khi áp dụng:** `target_residual` chưa phải mức rủi ro hiện tại. `confidence` thấp do bằng chứng chưa đủ cho export; nếu cần bảo vệ production, phải xác minh môi trường triển khai tương ứng. Hồ sơ thực cần có **người chịu trách nhiệm cụ thể**, thời hạn có thể theo dõi, chính sách phân quyền đọc hồ sơ và lịch sử mọi lần đổi điểm/quyết định. Không nhúng token, dữ liệu khách hàng thật hoặc chi tiết khai thác không cần thiết vào tài liệu phân phối rộng.
+**Notes when applying:** `target_residual` is not the current risk level. `confidence` is low due to insufficient evidence for export; to protect production, verify the corresponding deployment environment. Real records need **named accountable individuals**, trackable deadlines, record-read authorization policies, and history of all score/decision changes. Never embed tokens, real customer data, or unnecessary exploit details into broadly distributed documents.
 
-## 12. Chất lượng dữ liệu ranking và những sai lầm dễ mắc
+## 12. Ranking Data Quality and Common Mistakes
 
-| Sai lầm | Hậu quả | Cách thực hiện tốt hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| Chấm threat chỉ từ tên STRIDE (“DoS luôn Critical”). | Bỏ qua tài sản, hoàn cảnh và hậu quả. | Viết kịch bản cụ thể, chấm theo phạm vi. |
-| Dùng CVSS của lỗ hổng làm điểm risk/threat của toàn bộ hệ thống. | Nhầm mức nghiêm trọng kỹ thuật với tác động nghiệp vụ và đường gây hại. | Dùng CVSS như đầu vào, đánh giá riêng threat và risk. |
-| Không phân biệt inherent/current/target. | Thấy bản sửa đề xuất rồi hạ điểm dù chưa kiểm chứng. | Giữ ba trường và bằng chứng cho current. |
-| Chỉ xét ease of exploit mà bỏ tác động. | Lỗi dễ thử nhưng ít hậu quả lấn át nguy cơ mất dữ liệu lớn. | Đánh giá cả impact, likelihood và ngưỡng đặc biệt. |
-| Nhầm “không có incident” là likelihood thấp. | Phụ thuộc vào log/giám sát có thể đang thiếu. | Đánh giá năng lực phát hiện, độ tin cậy và các đường chưa test. |
-| Chấm nhiều điểm quá chính xác mà không giải thích. | Số liệu tạo cảm giác khách quan giả. | Định nghĩa thang, ghi giả định, hiệu chỉnh nhóm đánh giá. |
-| Số threat High giảm vì xóa dòng khỏi phạm vi. | Dashboard đẹp nhưng rủi ro vẫn còn. | Ghi tài sản/phạm vi, history và lý do đóng. |
-| Không xem các dependency. | Sửa một endpoint nhưng bỏ cache hoặc service token. | Liên kết attack paths, controls dùng chung và test tương tự. |
-| Để chỉ số thay cho điều kiện khẩn cấp. | Sự cố thực bị trì hoãn do score “Medium”. | Dùng quy tắc mandatory/incident ngoài scoring. |
-| Không có chủ sở hữu và bằng chứng sau xử lý. | Không ai kết luận rủi ro đã giảm. | Gán risk owner, control owner, verifier và evidence ID. |
-| Không xếp hạng lại sau thay đổi. | Kết quả cũ không còn phản ánh hệ thống. | Gắn trigger với release, audit, incident và kỳ đánh giá. |
-| Chia sẻ hồ sơ threat chứa bí mật production. | Threat model trở thành nguồn lộ dữ liệu. | Ẩn dữ liệu, kiểm soát quyền, dùng evidence ref. |
+| Scoring threats solely from STRIDE names ("DoS is always Critical"). | Ignores assets, context, and consequences. | Write concrete scenarios, score by scope. |
+| Using a vulnerability's CVSS as the entire system's risk/threat score. | Confuses technical severity with business impact and harm paths. | Use CVSS as an input, assess threats and risks separately. |
+| Failing to distinguish inherent/current/target. | Sees a proposed fix and drops the score before verification. | Keep all three fields and require evidence for current. |
+| Evaluating ease of exploit alone while ignoring impact. | Trivial low-impact bugs crowd out major data-loss risks. | Assess impact, likelihood, and special thresholds. |
+| Mistaking "no incidents" for low likelihood. | Depends on logs/monitoring that may be missing. | Assess detection capability, confidence, and untested paths. |
+| Assigning overly precise scores without explanation. | Numbers create false objectivity. | Define scales, document assumptions, calibrate review teams. |
+| High threat count drops because rows were dropped from scope. | Prettier dashboard while risk remains. | Record assets/scope, history, and closure rationale. |
+| Ignoring dependencies. | Fixing one endpoint while overlooking caches or service tokens. | Link attack paths, shared controls, and corresponding tests. |
+| Letting numeric scores override urgent conditions. | Real incidents delayed by a "Medium" score. | Apply mandatory/incident rules outside scoring. |
+| Lacking owners and post-remediation evidence. | Nobody confirms risk dropped. | Assign risk owner, control owner, verifier, and evidence IDs. |
+| Failing to re-rank after changes. | Old results no longer reflect the system. | Tie triggers to releases, audits, incidents, and review cycles. |
+| Sharing threat records containing production secrets. | Threat model becomes a data leak source. | Redact data, control access, use evidence refs. |
 
-## 13. Thực hành nâng cao: điều chỉnh thứ hạng trước kỳ trả lương
+## 13. Advanced Practice: Adjusting Rankings Ahead of Payroll
 
-Giả sử còn ba ngày tới kỳ trả lương:
+Suppose three days remain before payroll:
 
-1. **T-04:** diễn tập restore kho mới thất bại; thời gian khôi phục quan sát vượt mức mà nghiệp vụ chấp nhận. Nguy cơ gián đoạn lúc chốt lương tăng.
-2. **T-01:** sau khi sửa authorization, QA đã test chéo tenant thành công ở staging nhưng production sử dụng policy gateway khác.
-3. **T-03:** một bản log thử nghiệm cho thấy dấu vết giống token; chưa xác định token còn hiệu lực hay ai có quyền đọc.
+1. **T-04:** restore drill for the new store fails; observed recovery time exceeds what the business tolerates. Outage risk at payroll cutoff increases.
+2. **T-01:** after fixing authorization, QA passed cross-tenant tests in staging, yet production uses a different gateway policy.
+3. **T-03:** a test log shows a token-like trace; whether the token is active or who can read it is not yet determined.
 
-**Cách tiếp cận có căn cứ:**
+**Evidence-based approach:**
 
-- **T-04:** đánh giá lại tác động trong đúng cửa sổ nghiệp vụ; nếu restore đang không đáp ứng mức cần thiết, risk owner và vận hành kích hoạt kế hoạch giảm phơi nhiễm/chuyển cấp. Trước khi kết luận đã xử lý cần diễn tập lại với tiêu chí được phê duyệt.
-- **T-01:** không tự hạ current residual của production chỉ dựa trên staging; yêu cầu đối chiếu policy/kiểm thử trên đường triển khai phù hợp. Có thể giới hạn export khi chưa có bằng chứng đủ.
-- **T-03:** xác minh bí mật có thực hay không, phạm vi người xem log, quyền token và dấu hiệu sử dụng sai. Nếu xác nhận đã lộ token có hiệu lực, thực hiện thu hồi/luân chuyển và điều tra theo playbook phù hợp.
+- **T-04:** re-evaluate impact within the exact business window; if recovery currently fails requirements, risk owner and operations trigger exposure reduction/escalation. Re-drill against approved criteria before concluding it is addressed.
+- **T-01:** do not lower production's current residual based solely on staging; require policy reconciliation/testing on the proper deployment path. Consider restricting export until sufficient evidence exists.
+- **T-03:** verify whether it is a real secret, who can view logs, token permissions, and signs of misuse. If an active token is confirmed leaked, execute revocation/rotation and investigate per appropriate playbook.
 
-Những hoạt động đầu tiên có thể là **xác minh một sự thật quan trọng hoặc giảm phơi nhiễm ngay**, trước cả việc chốt điểm mới. Bảng ranking có ích khi giúp người ra quyết định biết điểm nào còn bất định và ai cần chịu trách nhiệm làm rõ.
+The first actions may be **verifying a critical fact or immediately reducing exposure**, even before finalizing new scores. A ranking table is useful when it helps decision-makers see where uncertainty remains and who is accountable for clarifying it.
 
-## 14. Bài tập tự thực hành
+## 14. Self-Practice Exercise
 
-**Bối cảnh:** Một nền tảng đặt lịch khám đa cơ sở có API cho bệnh nhân, nhân viên lễ tân, bác sĩ, đối tác thanh toán và kho log tập trung. Ứng dụng mới thêm chức năng xuất danh sách lịch, thay nhà cung cấp backup và mở API tích hợp đối tác. Ban đầu có sáu threat: truy cập hồ sơ bệnh nhân chéo cơ sở, sửa lịch khám trái phép, giả danh tài khoản dịch vụ, gián đoạn đặt lịch vào giờ cao điểm, log tiết lộ thông tin bệnh nhân và mất khả năng audit ai hủy lịch.
+**Scenario:** A multi-clinic appointment scheduling platform has APIs for patients, receptionists, doctors, payment partners, and a centralized log store. The app recently added schedule list export, changed backup providers, and opened a partner integration API. Initially there are six threats: cross-clinic patient record access, unauthorized appointment modification, service account spoofing, peak-hour scheduling outage, logs exposing patient info, and inability to audit who canceled an appointment.
 
-Hãy:
+Do the following:
 
-1. Vẽ data flow tối thiểu gồm client, gateway, dịch vụ, database, backup, log và đối tác; đánh dấu trust boundaries.
-2. Viết đủ sáu threat scenario theo cấu trúc nguồn → hành động/điều kiện → tài sản → mục tiêu → hậu quả, không chỉ ghi tên STRIDE.
-3. Định nghĩa thang impact/likelihood 1–5, khoảng thời gian, ngưỡng ưu tiên và trường hợp buộc chuyển cấp ngoài điểm số.
-4. Lập bảng threat ranking có score, confidence, owner và **ít nhất một bằng chứng cần thu thập** cho mỗi kịch bản.
-5. Chọn ba threat cần xử lý sớm, giải thích lý do khi hòa điểm và tác động của thời điểm cao điểm bệnh viện.
-6. Với mỗi threat ưu tiên, liên kết `risk_id`, `requirement_id`, `control_id`, test âm/diễn tập, expected evidence và người xác minh.
-7. Giả sử một control đã merge nhưng chưa retest: nêu current và target residual đúng; mô tả điều kiện để thay đổi current.
-8. Giả sử phát hiện mới chứng minh một API trả dữ liệu chéo bệnh viện: giải thích thứ hạng, hành động khẩn, quyền quyết định và cách cập nhật hồ sơ.
+1. Draw a minimal data flow covering client, gateway, services, database, backups, logs, and partners; mark trust boundaries.
+2. Write all six threat scenarios following source → action/condition → asset → objective → consequence, not merely STRIDE names.
+3. Define 1–5 impact/likelihood scales, assessment window, priority thresholds, and non-score mandatory escalation cases.
+4. Build a threat ranking table with scores, confidence, owners, and **at least one piece of evidence to collect** per scenario.
+5. Choose three threats to handle early, explaining tie-breaking rationale and impact of peak hospital hours.
+6. For each prioritized threat, link `risk_id`, `requirement_id`, `control_id`, negative tests/drills, expected evidence, and verifier.
+7. Suppose one control is merged yet untested: state accurate current and target residual values; describe conditions to change current.
+8. Suppose a new finding proves an API returns cross-hospital data: explain ranking, urgent actions, decision authority, and how to update records.
 
-**Tiêu chí đạt:** người khác có thể truy lại vì sao một threat đứng trước threat khác, cơ sở chấm điểm, phần chưa đủ bằng chứng, yêu cầu kiểm chứng, chủ sở hữu và quyết định tiếp theo. Bảng cần cho phép **tái xếp hạng khi có thông tin mới**, không giả định kết quả bất biến.
+**Completion criteria:** others can trace why one threat ranks ahead of another, the scoring basis, where evidence is lacking, verification requirements, owners, and next decisions. The table must allow **re-ranking when new information arrives**, never assuming results are static.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Nếu hai threat đều thuộc Information Disclosure, chúng có phải có cùng ưu tiên?**  
-Không. STRIDE dùng để phân loại cách gây hại; mức ưu tiên tùy tài sản, phạm vi, hậu quả, khả năng và hiệu lực control.
+**1. If two threats both belong to Information Disclosure, must they have the same priority?**  
+No. STRIDE categorizes how harm occurs; priority depends on assets, scope, consequences, likelihood, and control effectiveness.
 
-**2. Điểm CVSS 9.8 của một thư viện có làm mọi threat liên quan tự động “Critical” không?**  
-Không. Điểm severity của lỗ hổng là một đầu vào. Cần xác định thư viện có hiện diện và bị phơi nhiễm trong đường gây hại nào, dữ liệu nào chịu ảnh hưởng, control và hậu quả thực tế.
+**2. Does a library's CVSS 9.8 score automatically make all related threats "Critical"?**  
+No. Vulnerability severity is one input. Determine whether the library is present and exposed in a harm path, which data is impacted, controls, and real consequences.
 
-**3. “Không phát hiện lỗ hổng” có đủ để chấm likelihood bằng 1 không?**  
-Không. Cần xem phạm vi kiểm thử, khả năng giám sát, môi trường và các giả định chưa được xác minh.
+**3. Is "no vulnerabilities found" enough to score likelihood as 1?**  
+No. Consider test scope, monitoring capability, environment, and unverified assumptions.
 
-**4. Khi code đã sửa và merge nhưng chưa test, current residual có phải giảm ngay?**  
-Không tự động. Ghi target residual và trạng thái kiểm chứng đang chờ; điều chỉnh current khi bằng chứng phù hợp xác nhận hiệu lực trong phạm vi liên quan.
+**4. When code is fixed and merged without testing, should current residual drop immediately?**  
+Not automatically. Record target residual and pending verification status; adjust current when appropriate evidence confirms effectiveness in the relevant scope.
 
-**5. Một threat điểm 12 có thể được xử lý trước threat điểm 20 không?**  
-Có, nếu có nghĩa vụ bắt buộc, sự cố đang diễn ra, cửa sổ nghiệp vụ, phụ thuộc xử lý hoặc điều kiện nguy hại khác. Cần ghi rõ lý do và người quyết định.
+**5. Can a threat scoring 12 be handled before a threat scoring 20?**  
+Yes, if there are mandatory obligations, an active incident, a business window, remediation dependencies, or other hazardous conditions. Record rationale and decision-maker.
 
-**6. Vì sao cần lưu phiên bản phương pháp chấm điểm?**  
-Để phân biệt thay đổi thực tế về threat với thay đổi thang đo hoặc phạm vi; nếu không, so sánh hai kỳ có thể sai.
+**6. Why keep a version of the scoring methodology?**  
+To distinguish real changes in threats from changes in scales or scope; otherwise, comparing two periods can mislead.
 
-**7. Thứ hạng threat nào có thể được coi là hoàn tất?**  
-Một kỳ ranking hoàn tất về mặt hồ sơ khi có phạm vi, các kịch bản được chuẩn hóa, căn cứ chấm, controls và evidence, kết luận rủi ro hiện tại, owner, quyết định và trigger tái đánh giá. Kết quả đó không có nghĩa hệ thống đã được kiểm chứng đầy đủ ở mọi đường dữ liệu.
+**7. When can a threat ranking be considered complete?**  
+A ranking cycle is documentation-complete when it has scope, standardized scenarios, scoring rationale, controls and evidence, current risk conclusions, owners, decisions, and reassessment triggers. That does not mean the system has been fully verified across all data paths.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Xếp hạng threat là một quyết định ưu tiên dựa trên kịch bản và bằng chứng.** Nhận diện threat bằng mô hình luồng dữ liệu và các câu hỏi như STRIDE, sau đó đánh giá **tác động, khả năng xảy ra, hiệu lực controls, độ tin cậy, nghĩa vụ bắt buộc và điều kiện nghiệp vụ**. Điểm số giúp sắp thứ tự tương đối nhưng không thay thế quyền quyết định hoặc hoạt động ứng phó khi có sự cố.
+**Threat ranking is a scenario- and evidence-based prioritization decision.** Identify threats using data flow models and prompts like STRIDE, then evaluate **impact, likelihood, control effectiveness, confidence, mandatory obligations, and business conditions**. Numeric scores help order items relatively yet never replace decision authority or incident response.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, thứ hạng chỉ có giá trị khi truy vết được **threat → risk → requirement → control → test/audit → evidence → finding/action → residual risk → decision**. Khi hệ thống đổi hoặc có bằng chứng mới, phải đánh giá lại và lưu lý do. Nhờ vậy nhóm bảo mật có thể giải thích nên xử lý kịch bản nào trước, chứng minh hiệu lực của biện pháp đã làm và duy trì assurance liên tục trong phát triển, phát hành và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, rankings have value only when traceable across **threat → risk → requirement → control → test/audit → evidence → finding/action → residual risk → decision**. When the system changes or new evidence arrives, re-evaluate and record the rationale. This enables security teams to explain what to handle first, prove implemented measures work, and sustain continuous assurance across development, release, and operations.

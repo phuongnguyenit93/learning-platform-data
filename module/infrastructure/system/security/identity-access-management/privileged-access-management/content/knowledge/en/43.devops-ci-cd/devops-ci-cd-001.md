@@ -1,231 +1,231 @@
-# Deploy privilege: kiểm soát đặc quyền triển khai trong DevOps và CI/CD
+# Deploy Privilege: Controlling Deployment Privileges in DevOps and CI/CD
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một pipeline triển khai có thể thay đổi mã đang chạy, cấu hình dịch vụ và cách ứng dụng sử dụng dữ liệu. Vì vậy, quyền deploy vào môi trường nhạy cảm phải được xem là một dạng đặc quyền cần quản lý bằng PAM, kể cả khi pipeline không sử dụng tài khoản quản trị có tên quen thuộc như `root` hay `Administrator`.
+A deployment pipeline can change running code, service configurations, and how an application accesses data. Therefore, the permission to deploy into sensitive environments must be treated as a form of privilege that requires PAM governance, even when the pipeline does not use an administrative account with a familiar name such as `root` or `Administrator`.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện quyền trực tiếp và quyền gián tiếp mà một pipeline deploy nắm giữ.
-- Tách danh tính build, deploy và runtime để giới hạn phạm vi ảnh hưởng.
-- Thiết kế quyền triển khai theo ứng dụng, môi trường, thao tác và thời gian.
-- Kết hợp phê duyệt, danh tính máy, credential ngắn hạn và kiểm tra tại đích.
-- Xác định bằng chứng cần lưu, cách thu hồi và cách xử lý khi một lần deploy gặp sự cố.
+- Identify direct and indirect privileges held by a deployment pipeline.
+- Separate build, deploy, and runtime identities to limit blast radius.
+- Design deployment privileges by application, environment, operation, and time.
+- Combine approvals, machine identities, short-lived credentials, and target-side checks.
+- Determine the evidence to retain, how to revoke access, and how to handle a deployment failure or incident.
 
-Phạm vi bài học là quản lý truy cập đặc quyền cho hoạt động triển khai. Các quy trình kiểm thử phần mềm, đánh giá mã và kiểm tra chuỗi cung ứng được đề cập khi chúng quyết định một yêu cầu deploy có đủ điều kiện nhận quyền hay không.
+The scope of this lesson is privileged access management for deployment activities. Software testing processes, code review, and supply chain checks are referenced insofar as they determine whether a deployment request is eligible to receive privilege.
 
-## 2. Deploy privilege thực sự cho phép làm gì?
+## 2. What Does Deploy Privilege Actually Allow?
 
-**Deploy privilege là khả năng tạo ra hoặc thay đổi một trạng thái chạy trong một phạm vi được xác định.** Phạm vi có thể là một dịch vụ, một nhóm máy, một namespace hoặc một môi trường. Thao tác có thể là đưa phiên bản mới vào chạy, thay đổi cấu hình, điều chỉnh số bản sao hoặc khôi phục phiên bản đã được phê duyệt.
+**Deploy privilege is the ability to create or modify a running state within a defined scope.** That scope may be a service, a group of hosts, a namespace, or an environment. The operation may be launching a new version, changing configuration, adjusting replica counts, or restoring an approved version.
 
-Một câu như “pipeline chỉ có quyền deploy” chưa đủ để đánh giá rủi ro. Cần hỏi tiếp: deploy cái gì, vào đâu, bằng danh tính nào, được thay đổi trường nào và trạng thái mới sẽ thừa hưởng quyền gì?
+A statement like "the pipeline only has deploy permission" is not enough to assess risk. You must ask further: deploy what, to where, under which identity, which fields can be modified, and what privileges will the new state inherit?
 
-Ví dụ, pipeline không có quyền đọc trực tiếp cơ sở dữ liệu nhưng được thay image của dịch vụ thanh toán bằng một image tùy ý. Image mới chạy dưới danh tính runtime có quyền đọc dữ liệu thanh toán. Khi đó, pipeline có thể gián tiếp đưa mã vào một vị trí có khả năng đọc dữ liệu. Việc không cấp quyền đọc database cho chính danh tính deploy chưa loại bỏ đường truy cập gián tiếp này.
+For example, a pipeline may not have direct database read permission, yet it is allowed to replace the image of the payment service with an arbitrary image. The new image runs under a runtime identity that has permission to read payment data. In that case, the pipeline can indirectly introduce code into a position capable of reading data. Withholding direct database read permission from the deploy identity itself does not eliminate this indirect access path.
 
-### 2.1. Phân biệt các loại quyền
+### 2.1. Distinguishing Permission Types
 
-| Loại quyền | Ví dụ khả năng | Rủi ro cần xem xét |
+| Permission Type | Example Capabilities | Risks to Consider |
 |---|---|---|
-| Quyền điều phối pipeline | Sửa workflow, chọn runner, chạy lại job | Thay đổi cách hoặc nơi credential được sử dụng |
-| Quyền build | Lấy source, tạo và đẩy artifact | Tạo artifact giả hoặc thay artifact trên một tham chiếu có thể ghi lại |
-| Quyền deploy | Cập nhật phiên bản của dịch vụ | Đưa mã hoặc cấu hình mới vào môi trường nhạy cảm |
-| Quyền quản trị nền tảng | Sửa role, policy, cấu hình cluster hoặc hệ điều hành | Tự mở rộng quyền và ảnh hưởng nhiều ứng dụng |
-| Quyền runtime | Ứng dụng truy cập dữ liệu và dịch vụ phụ thuộc | Mã được triển khai sử dụng các quyền này sau khi chạy |
-| Quyền quản lý bằng chứng | Sửa hoặc xóa log triển khai | Che giấu ai đã triển khai gì và bằng quyền nào |
+| Pipeline orchestration permission | Edit workflows, select runners, rerun jobs | Changing how or where credentials are used |
+| Build permission | Fetch source, produce and push artifacts | Creating counterfeit artifacts or overwriting artifacts on a mutable reference |
+| Deploy permission | Update the version of a service | Introducing new code or configuration into a sensitive environment |
+| Platform administration permission | Modify roles, policies, cluster configuration, or OS settings | Self-escalating privileges and affecting multiple applications |
+| Runtime permission | Application access to data and dependent services | Deployed code exercises these permissions once running |
+| Evidence management permission | Modify or delete deployment logs | Concealing who deployed what and under which privilege |
 
-Các quyền này có thể nằm trong nhiều hệ thống khác nhau. Một đánh giá PAM phải xem cả chuỗi, thay vì chỉ đọc role gắn vào tài khoản deploy.
+These permissions may reside across multiple distinct systems. A PAM assessment must examine the entire chain rather than merely reading the role attached to the deploy account.
 
-### 2.2. Quyền triển khai thường rộng hơn tên gọi
+### 2.2. Deployment Privileges Are Often Broader Than Their Name Suggests
 
-Những khả năng sau có thể biến một role deploy tưởng là hẹp thành đặc quyền rất lớn:
+The following capabilities can turn a seemingly narrow deploy role into a very broad privilege:
 
-- Chọn tùy ý tài khoản hoặc danh tính mà workload sẽ chạy.
-- Thêm mount chứa secret hoặc đổi cấu hình để gửi dữ liệu ra một đích khác.
-- Chạy lệnh tùy ý trên máy đích dưới danh tính có quyền cao.
-- Cập nhật mọi dịch vụ trong môi trường, dù pipeline chỉ phụ trách một ứng dụng.
-- Sửa chính sách phân quyền hoặc cơ chế xác minh trước triển khai.
-- Tạo một tác vụ nền có tuổi thọ dài hơn lần deploy.
-- Sửa bộ thu log hoặc tắt kiểm tra bảo mật.
+- Arbitrarily choosing the account or identity under which a workload will run.
+- Adding mounts containing secrets or changing configuration to exfiltrate data to another destination.
+- Running arbitrary commands on target hosts under a high-privilege identity.
+- Updating every service in an environment, even though the pipeline is responsible for only one application.
+- Modifying authorization policies or pre-deployment verification mechanisms.
+- Creating a background task that outlives the deployment execution.
+- Modifying log collectors or disabling security checks.
 
-Vì vậy, kiểm soát deploy phải bao gồm cả **các thuộc tính của trạng thái đích được phép tạo ra**, không chỉ tên API hay tên lệnh được gọi.
+Therefore, controlling deploy privilege must cover **the properties of the target state allowed to be created**, not just the API name or command invoked.
 
-## 3. Mô hình quyền: ai, làm gì, ở đâu, trong điều kiện nào?
+## 3. Permission Model: Who, What, Where, and Under What Conditions?
 
-Một yêu cầu deploy nên được mô tả đủ cụ thể để bên cấp quyền và hệ thống đích cùng kiểm tra.
+A deployment request should be described specifically enough for both the granting authority and the target system to verify together.
 
-| Chiều kiểm soát | Ví dụ cho một yêu cầu hợp lệ |
+| Control Dimension | Example for a Valid Request |
 |---|---|
-| Chủ thể | Danh tính job deploy của ứng dụng `payment-api` |
-| Nguồn yêu cầu | Workflow được quản lý, chạy từ nguồn đã được bảo vệ |
-| Tài nguyên | Dịch vụ `payment-api` trong môi trường production |
-| Hành động | Cập nhật artifact sang digest đã phê duyệt |
-| Giới hạn trường | Giữ danh tính runtime và cấu hình đặc quyền hiện có |
-| Điều kiện | Kiểm tra bắt buộc đạt, phê duyệt còn hiệu lực |
-| Thời gian | Chỉ trong cửa sổ thực thi ngắn của lần deploy |
-| Bằng chứng | Gắn với release, job, artifact và quyết định cấp quyền |
+| Subject | Deploy job identity of the `payment-api` application |
+| Request source | Managed workflow running from a protected source |
+| Resource | `payment-api` service in the production environment |
+| Action | Update artifact to an approved digest |
+| Field constraints | Preserve existing runtime identity and privileged execution settings |
+| Conditions | Required checks passed, approval still valid |
+| Time | Only within the short execution window of the deployment |
+| Evidence | Bound to release, job, artifact, and authorization decision |
 
-Mô hình này giúp phân biệt hai câu:
+This model distinguishes between two statements:
 
-> “Tài khoản ci-admin được quyền quản trị production.”
+> "The ci-admin account is allowed to administer production."
 
-và:
+and:
 
-> “Job deploy đã xác thực của payment-api được cập nhật đúng dịch vụ payment-api sang digest được phê duyệt, trong cửa sổ cho phép, với các trường đặc quyền bị khóa.”
+> "The authenticated deploy job of payment-api may update specifically the payment-api service to the approved digest, within the allowed window, with privileged fields locked."
 
-Câu thứ hai vẫn cần được hiện thực hóa ở tầng chính sách và ở đích. Chỉ ghi một mô tả đẹp trong tài liệu không làm quyền thực tế trở nên hẹp hơn.
+The second statement still needs to be enforced at the policy layer and at the target. Writing a neat description in documentation alone does not make the actual privilege narrower.
 
-### 3.1. Quyền hữu hiệu không chỉ là role của pipeline
+### 3.1. Effective Privilege Is Not Just the Pipeline's Role
 
-Khi phân tích quyền hữu hiệu, cần xét đồng thời:
+When analyzing effective privilege, consider all of the following together:
 
-1. Role và policy của danh tính deploy.
-2. Khả năng dùng credential từ runner.
-3. Những trường cấu hình được phép thay đổi.
-4. Các quyền mà workload mới sẽ thừa hưởng.
-5. Những thao tác phụ được controller hoặc dịch vụ triển khai thực hiện thay.
-6. Đường vượt qua quy trình, chẳng hạn dùng trực tiếp một credential quản trị cũ.
+1. Roles and policies of the deploy identity.
+2. Ability to use credentials from the runner.
+3. Configuration fields allowed to be modified.
+4. Privileges that the new workload will inherit.
+5. Secondary operations performed on the pipeline's behalf by a controller or deployment service.
+6. Paths bypassing the process, such as directly using a legacy administrative credential.
 
-Một job có role hạn chế vẫn có thể tạo rủi ro cao nếu nó điều khiển đầu vào cho một dịch vụ trung gian chạy bằng quyền quản trị. Dịch vụ trung gian phải xác thực và giới hạn đầu vào ở phía server; không thể tin rằng pipeline luôn gửi tham số đúng.
+A job with a restricted role can still pose high risk if it controls inputs to an intermediary service running with administrative privileges. The intermediary service must validate and constrain inputs on the server side; it cannot trust that the pipeline will always send valid parameters.
 
-## 4. Tách danh tính build, deploy và runtime
+## 4. Separating Build, Deploy, and Runtime Identities
 
-Tách danh tính giúp một sự cố ở một giai đoạn không tự động mở toàn bộ chuỗi quyền.
+Identity separation ensures that an incident at one stage does not automatically open the entire privilege chain.
 
-### 4.1. Danh tính build
+### 4.1. Build Identity
 
-Danh tính build thường cần đọc source và dependency, thực thi kiểm thử, tạo artifact, rồi đưa artifact vào khu vực lưu trữ được chỉ định. Nó không mặc nhiên cần đăng nhập production hoặc lấy secret của production.
+The build identity typically needs to read source code and dependencies, execute tests, produce artifacts, and push artifacts to a designated storage area. It does not inherently need to log in to production or retrieve production secrets.
 
-Điểm quan trọng là đầu vào build có thể chứa mã chưa được tin cậy hoàn toàn. Một bản thay đổi từ nhánh thử nghiệm có thể sửa script build hoặc cấu hình kiểm thử. Nếu job đó được dùng credential deploy, mã được chạy trong bước kiểm thử có thể tiếp cận đặc quyền trước khi bất kỳ phê duyệt release nào diễn ra.
+The critical point is that build inputs may contain code that is not fully trusted. A change from an experimental branch might modify build scripts or test configurations. If that job can use deploy credentials, code executed during the test step can access privileges before any release approval takes place.
 
-### 4.2. Danh tính deploy
+### 4.2. Deploy Identity
 
-Danh tính deploy nhận artifact đã được xác định, kiểm tra điều kiện và thực hiện một tập thao tác hẹp trên đích. Nó không cần quyền sửa mọi repository, viết lại lịch sử build hoặc quản trị toàn bộ hệ thống lưu artifact.
+The deploy identity receives an identified artifact, checks preconditions, and performs a narrow set of operations on the target. It does not need permission to modify all repositories, rewrite build history, or administer the entire artifact storage system.
 
-Đối với môi trường nhạy cảm, nên có danh tính deploy phân biệt theo ứng dụng và môi trường. Ví dụ, `payment-staging-deployer` và `payment-production-deployer` là hai chủ thể có policy riêng. Việc đặt tên khác chỉ có ý nghĩa khi ràng buộc xác thực và quyền thực tế cũng tách biệt.
+For sensitive environments, deploy identities should be distinct per application and environment. For example, `payment-staging-deployer` and `payment-production-deployer` are two principals with separate policies. Naming them differently is only meaningful when authentication bindings and actual permissions are also separated.
 
-### 4.3. Danh tính runtime
+### 4.3. Runtime Identity
 
-Danh tính runtime được ứng dụng sử dụng sau khi triển khai. Credential runtime không nên được sao chép vào job deploy chỉ để thuận tiện. Khi nền tảng hỗ trợ, ứng dụng tự nhận danh tính hoặc secret cần thiết tại thời điểm chạy thông qua cơ chế được kiểm soát.
+The runtime identity is used by the application after deployment. Runtime credentials should not be copied into the deploy job merely for convenience. When supported by the platform, the application obtains the required identity or secrets at runtime through a controlled mechanism.
 
-Ngược lại, job deploy không nên được tự chọn một danh tính runtime có quyền lớn hơn. Thao tác thay danh tính runtime phải được kiểm soát riêng hoặc thuộc một quy trình thay đổi đặc quyền được đánh giá rõ ràng.
+Conversely, the deploy job should not be allowed to arbitrarily choose a runtime identity with higher privileges. Changing the runtime identity must be controlled separately or belong to an explicitly reviewed privileged change workflow.
 
-### 4.4. Danh tính quản trị chính sách
+### 4.4. Policy Administration Identity
 
-Quyền sửa policy cấp quyền, điều kiện phê duyệt và cấu hình trust phải được tách khỏi quyền deploy thông thường. Nếu cùng một pipeline vừa sửa điều kiện cấp quyền vừa tự xin quyền, điều kiện đó không còn là một ranh giới kiểm soát độc lập.
+Permission to modify grant policies, approval conditions, and trust configurations must be separated from regular deploy permission. If the same pipeline can both modify grant conditions and request privileges for itself, those conditions are no longer an independent control boundary.
 
-Đối với người vận hành, PAM có thể quản lý các phiên truy cập quản trị nền tảng bằng tài khoản định danh cá nhân, quyền tạm thời và ghi nhận phiên. Đối với pipeline, cần giữ được danh tính máy riêng của từng loại tác vụ, không dùng tài khoản cá nhân hoặc một tài khoản quản trị dùng chung làm danh tính mặc định.
+For human operators, PAM can manage platform administrative sessions using named individual accounts, temporary privileges, and session recording. For pipelines, separate machine identities must be maintained for each task type, without using personal accounts or a shared administrative account as the default identity.
 
-## 5. Các ranh giới tin cậy trong một lần deploy
+## 5. Trust Boundaries in a Deployment
 
-Một thiết kế điển hình có các thành phần sau:
+A typical design includes the following components:
 
 ```mermaid
 sequenceDiagram
-    participant R as Kho mã và workflow
-    participant J as Job deploy
-    participant P as Bộ kiểm soát đặc quyền
-    participant T as Hệ thống đích
-    participant A as Kho bằng chứng
+    participant R as Code Repo & Workflow
+    participant J as Deploy Job
+    participant P as Privilege Controller
+    participant T as Target System
+    participant A as Evidence Store
 
-    R->>J: Khởi tạo job với ngữ cảnh đã xác định
-    J->>P: Xác thực máy và yêu cầu quyền theo release
-    P->>P: Kiểm tra nguồn, artifact, phạm vi, phê duyệt
-    P-->>J: Cấp quyền tạm thời hoặc mã yêu cầu được ràng buộc
-    J->>T: Yêu cầu cập nhật đúng tài nguyên
-    T->>T: Kiểm tra danh tính, quyền và trạng thái được phép
-    T-->>J: Kết quả thao tác
-    P->>A: Quyết định cấp hoặc từ chối quyền
-    T->>A: Thay đổi thực tế và kết quả
-    J->>P: Kết thúc hoặc hủy phiên thực thi
+    R->>J: Trigger job with defined context
+    J->>P: Machine auth & request privilege per release
+    P->>P: Verify source, artifact, scope, approval
+    P-->>J: Issue temporary privilege or bound request token
+    J->>T: Request update to exact resource
+    T->>T: Verify identity, permission, and allowed state
+    T-->>J: Operation result
+    P->>A: Grant or deny decision
+    T->>A: Actual change and outcome
+    J->>P: End or terminate execution session
 ```
 
-“Bộ kiểm soát đặc quyền” là vai trò kiến trúc. Tùy hệ thống, vai trò này có thể do dịch vụ cấp credential, cơ chế federation, vault, deployment controller hoặc nhiều thành phần phối hợp đảm nhiệm.
+"Privilege controller" is an architectural role. Depending on the system, this role may be fulfilled by a credential issuance service, a federation mechanism, a vault, a deployment controller, or multiple collaborating components.
 
-Có hai cách thực thi phổ biến:
+There are two common enforcement patterns:
 
-- **Cấp credential tạm cho job:** job gọi trực tiếp đích. Phải giới hạn credential và bảo vệ môi trường chạy job.
-- **Thực hiện thông qua bộ điều phối:** job gửi một yêu cầu có cấu trúc; bộ điều phối dùng danh tính riêng để triển khai. Phải giới hạn hành động và tham số ở bộ điều phối, đồng thời tránh biến nó thành dịch vụ chạy lệnh quản trị tùy ý.
+- **Issuing temporary credentials to the job:** the job calls the target directly. Credentials must be scoped and the job execution environment protected.
+- **Executing through an orchestrator:** the job submits a structured request; the orchestrator uses its own identity to deploy. Actions and parameters must be restricted at the orchestrator, while avoiding turning it into a service that executes arbitrary administrative commands.
 
-Cách thứ hai có thể giảm việc đưa credential đặc quyền ra runner, nhưng không tự động an toàn hơn nếu bộ điều phối chấp nhận mọi script từ pipeline.
+The second approach can reduce exposing privileged credentials to the runner, but it is not automatically safer if the orchestrator accepts arbitrary scripts from the pipeline.
 
-## 6. Từ credential dài hạn đến quyền có thời hạn
+## 6. From Long-Lived Credentials to Time-Bounded Privileges
 
-### 6.1. Vấn đề của credential dài hạn
+### 6.1. The Problem with Long-Lived Credentials
 
-Một password, khóa riêng hoặc token quản trị được lưu cố định trong cấu hình CI/CD có thể tồn tại lâu hơn nhu cầu của một job. Nếu bị sao chép ra ngoài, nó có thể tiếp tục hoạt động sau khi pipeline kết thúc.
+A static password, private key, or administrative token stored in CI/CD configuration can outlive the needs of a single job. If exfiltrated, it can continue operating after the pipeline finishes.
 
-Vault giúp kiểm soát việc lưu, truy xuất và luân chuyển credential. Tuy nhiên, chuyển một credential quản trị dài hạn từ biến môi trường sang vault chưa tự giải quyết quyền quá rộng. Cần xem ai được lấy secret, lấy lúc nào, secret dùng được ở đâu và thời điểm nó thực sự hết hiệu lực.
+A vault helps control credential storage, retrieval, and rotation. However, merely moving a long-lived administrative credential from an environment variable into a vault does not by itself solve overly broad privileges. You must examine who can retrieve the secret, when it can be retrieved, where it can be used, and when it actually ceases to be valid.
 
-### 6.2. Xác thực máy bằng ngữ cảnh đáng tin cậy
+### 6.2. Machine Authentication with Trusted Context
 
-Khi sử dụng danh tính liên kết, job trình bày một bằng chứng do nguồn danh tính được tin cậy phát hành. Bên cấp quyền phải kiểm tra các thông tin như issuer, audience, thời hạn và các thuộc tính xác định nguồn job.
+When using federated identity, the job presents evidence issued by a trusted identity provider. The granting authority must verify details such as issuer, audience, expiration, and attributes identifying the job's origin.
 
-Các giá trị quyết định cấp quyền phải đến từ bằng chứng đã xác minh hoặc tra cứu server-side. Không coi một biến như `ENVIRONMENT=production` do job tự gửi là bằng chứng job được phép deploy production.
+Values governing privilege grants must come from verified evidence or server-side lookups. Do not treat a variable like `ENVIRONMENT=production` self-reported by the job as proof that the job is allowed to deploy to production.
 
-Điều kiện trust cần đủ hẹp để không chỉ nói “đến từ hệ thống CI”. Nó phải phân biệt đúng tổ chức hoặc kho mã, workflow hoặc cấu hình chạy, loại sự kiện và môi trường được phép. Việc hỗ trợ claim cụ thể và cách kiểm chứng phụ thuộc vào nền tảng được dùng.
+Trust conditions must be narrow enough not to merely state "comes from the CI system." They must accurately distinguish the organization or repository, workflow or run configuration, event type, and permitted environment. Support for specific claims and verification mechanisms depends on the platform used.
 
-Token danh tính chứng minh chủ thể không đồng nghĩa với quyền deploy. Bên cấp quyền vẫn phải đưa ra quyết định ủy quyền cho tài nguyên và hành động cụ thể.
+An identity token proving who the subject is does not equate to deploy permission. The granting authority must still make an authorization decision for the specific resource and action.
 
-### 6.3. JIT và giới hạn thao tác
+### 6.3. JIT and Scope-Limited Operations
 
-Trong ngữ cảnh này:
+In this context:
 
-- **Just-in-Time (JIT):** chỉ mở quyền khi có nhu cầu hợp lệ và đóng quyền sau khoảng cần thiết.
-- **Giới hạn thao tác theo nhu cầu:** chỉ cho phép hành động cần cho lần triển khai, với phạm vi tài nguyên và tham số được kiểm soát.
+- **Just-in-Time (JIT):** open privileges only when there is a valid need and close them after the necessary window.
+- **On-demand operation scoping:** allow only the actions required for the deployment, with controlled resource scope and parameters.
 
-Một job chỉ nhận quyền sau khi các điều kiện bắt buộc đã đạt. Không cấp credential production từ đầu job rồi chờ người duyệt ở một bước sau.
+A job only receives privileges after required preconditions are met. Do not provision production credentials at the beginning of a job and then wait for human approval in a later step.
 
-Cửa sổ quyền nên bao phủ thời gian thực thi hợp lý, có giới hạn tối đa và cơ chế kiểm tra lại nếu cần gia hạn. Mọi con số như mười phút hay hai mươi phút đều phải được lựa chọn theo thời gian triển khai thực tế và khả năng thu hồi; chúng không phải một ngưỡng an toàn áp dụng cho mọi hệ thống.
+The privilege window should cover a reasonable execution time, with a maximum cap and a revalidation mechanism if renewal is needed. Any numbers such as ten or twenty minutes must be chosen based on actual deployment duration and revocation capability; they are not universal safety thresholds applicable to every system.
 
-### 6.4. TTL không đồng nghĩa với thu hồi ngay
+### 6.4. TTL Does Not Equal Immediate Revocation
 
-Credential hết hạn có thể ngăn yêu cầu mới, nhưng không bảo đảm kết thúc mọi kết nối đang mở, tác vụ đã được xếp hàng hoặc workload đã tạo. Một lần triển khai đã ghi mã độc vào môi trường cũng không được “hoàn tác” khi token hết hạn.
+An expired credential can prevent new requests, but it does not guarantee termination of all open connections, queued tasks, or created workloads. A deployment that has already written malicious code into the environment is also not "undone" when the token expires.
 
-Cần tách ba việc:
+Three actions must be separated:
 
-1. Ngăn cấp thêm quyền mới cho chủ thể bị nghi ngờ.
-2. Vô hiệu hóa credential hoặc phiên hiện có theo khả năng của nền tảng.
-3. Kiểm tra và xử lý các thay đổi đã thực hiện bằng quyền đó.
+1. Prevent issuing new privileges to the suspected subject.
+2. Invalidate existing credentials or sessions according to platform capabilities.
+3. Inspect and remediate changes already performed using that privilege.
 
-Nếu nền tảng không hỗ trợ thu hồi tức thời, thiết kế phải ghi nhận giới hạn này. Có thể giảm cửa sổ rủi ro bằng thời hạn ngắn, hạn chế đường truy cập, kiểm tra tại bộ điều phối và cơ chế dừng tác vụ ở đích.
+If the platform does not support instant revocation, the design must document this limitation. The risk window can be reduced via short lifetimes, restricted access paths, checks at the orchestrator, and task termination mechanisms at the target.
 
-## 7. Ràng buộc quyền với đúng artifact và đúng lần phê duyệt
+## 7. Binding Privileges to the Exact Artifact and Approval
 
-Phê duyệt một release phải gắn với đối tượng triển khai có thể nhận diện ổn định. Một nhãn như `latest`, tên nhánh hoặc tên phiên bản có thể ghi lại không đủ để chứng minh rằng artifact được chạy là artifact đã được duyệt.
+Approving a release must be bound to a stably identifiable deployment object. A mutable label like `latest`, a branch name, or a rewritable version name is insufficient to prove that the executed artifact is the approved artifact.
 
-### 7.1. Bộ thông tin cần liên kết
+### 7.1. Minimum Information Set to Bind
 
-Một yêu cầu triển khai nên liên kết tối thiểu:
+A deployment request should link at minimum:
 
-- Định danh ứng dụng và môi trường.
-- Source revision liên quan.
-- Định danh build hoặc nguồn gốc artifact.
-- Digest hoặc định danh bất biến tương đương của artifact.
-- Digest của cấu hình triển khai nếu cấu hình quyết định trạng thái đích.
-- Phiên bản workflow hoặc chính sách có liên quan.
-- Người hoặc cơ chế phê duyệt và phạm vi phê duyệt.
-- Job thực thi, danh tính nhận quyền và khoảng hiệu lực.
+- Application and environment identifiers.
+- Associated source revision.
+- Build identifier or artifact provenance.
+- Digest or equivalent immutable identifier of the artifact.
+- Digest of the deployment configuration if configuration determines target state.
+- Relevant workflow or policy version.
+- Approver or approval mechanism and scope of approval.
+- Executing job, privilege-receiving identity, and validity window.
 
-Nếu phê duyệt chỉ gắn với digest image nhưng job được phép thay secret mount, danh tính runtime hoặc đích nhận dữ liệu, trạng thái cuối cùng vẫn có thể khác đáng kể với điều người duyệt hiểu. Phạm vi phê duyệt phải bao phủ các đầu vào có ý nghĩa bảo mật.
+If approval is bound only to an image digest, yet the job is allowed to change secret mounts, runtime identity, or data destinations, the final state may still differ substantially from what the approver understood. Approval scope must cover security-significant inputs.
 
-### 7.2. Kiểm tra lại trước thời điểm sử dụng
+### 7.2. Revalidation at Time of Use
 
-Một release có thể được duyệt lúc 09:00 và thực thi lúc 11:00. Trong khoảng đó, artifact, cấu hình, policy hoặc trạng thái môi trường có thể đã thay đổi.
+A release may be approved at 09:00 and executed at 11:00. In the meantime, the artifact, configuration, policy, or environment state may have changed.
 
-Ngay trước khi cấp hoặc sử dụng quyền, cần xác nhận các điều kiện còn đúng. Nếu thay đổi ảnh hưởng đến phạm vi đã duyệt, yêu cầu phải được đánh giá lại hoặc phê duyệt lại theo chính sách. Không dùng một lần phê duyệt cũ làm vé cho mọi phiên bản tiếp theo.
+Immediately before granting or using privilege, verify that conditions still hold. If changes affect the approved scope, the request must be re-evaluated or re-approved according to policy. Do not use a past approval as a ticket for every subsequent version.
 
-### 7.3. Nguồn gốc và chữ ký không thay thế ủy quyền
+### 7.3. Provenance and Signatures Do Not Replace Authorization
 
-Thông tin nguồn gốc hoặc chữ ký giúp kiểm tra artifact được tạo bởi nguồn nào và có bị thay đổi hay không theo mô hình trust được thiết lập. Nó không tự chứng minh artifact không có lỗi, không chứa mã độc hoặc đã được phép deploy vào production.
+Provenance information or signatures help verify which source built an artifact and whether it has been altered under the established trust model. They do not by themselves prove that the artifact is bug-free, free of malicious code, or authorized to deploy to production.
 
-Một artifact hợp lệ từ build thử nghiệm vẫn có thể không được phép vào production. Cần kết hợp kiểm chứng artifact với policy về nguồn phát hành, ứng dụng, môi trường và điều kiện release.
+A valid artifact from an experimental build may still be disallowed from production. Artifact verification must be combined with policies governing release origin, application, environment, and release conditions.
 
-## 8. Ví dụ policy theo ý định kiểm soát
+## 8. Policy Example Expressing Control Intent
 
-Ví dụ sau mô tả ý định bằng YAML giả lập. Đây không phải cấu hình có thể đưa trực tiếp vào một sản phẩm PAM, CI/CD hay nền tảng đám mây.
+The following example expresses intent in pseudocode YAML. This is not a configuration that can be loaded directly into a PAM, CI/CD, or cloud platform product.
 
 ```yaml
-# PSEUDOCODE — schema minh họa cho việc phân tích chính sách
+# PSEUDOCODE — illustrative schema for policy analysis
 deploymentGrant:
   subject:
     application: payment-api
@@ -238,8 +238,8 @@ deploymentGrant:
 
   permittedChange:
     action: update-artifact
-    artifactDigest: "<digest được gắn với release đã duyệt>"
-    configurationDigest: "<digest cấu hình được phê duyệt>"
+    artifactDigest: "<digest bound to approved release>"
+    configurationDigest: "<approved configuration digest>"
     preserve:
       - runtimeIdentity
       - privilegedExecutionSettings
@@ -254,7 +254,7 @@ deploymentGrant:
 
   lifetime:
     issueAfterApproval: true
-    maximumDuration: "<giới hạn đã xác định theo vận hành>"
+    maximumDuration: "<operationally defined limit>"
     extensionRequiresRevalidation: true
 
   prohibited:
@@ -265,238 +265,238 @@ deploymentGrant:
     - disableAuditCollection
 ```
 
-Khi chuyển ý định này sang hệ thống thật, cần xác định mỗi điều kiện được thực thi ở đâu. Có điều kiện nằm ở trust policy của danh tính, có điều kiện nằm ở deployment controller, có điều kiện cần cơ chế kiểm soát cấu hình tại đích.
+When translating this intent to a real system, determine where each condition is enforced. Some conditions live in the identity trust policy, some in the deployment controller, and some require configuration controls at the target.
 
-Nếu một nền tảng chỉ giới hạn được tên dịch vụ mà không giới hạn trường cấu hình, không được tuyên bố toàn bộ policy đã được hiện thực hóa. Cần bổ sung lớp kiểm soát phù hợp hoặc ghi nhận quyền thực tế còn rộng hơn thiết kế.
+If a platform can only restrict the service name without restricting configuration fields, do not claim the entire policy has been implemented. Add appropriate control layers or document that actual privileges remain broader than designed.
 
-Một tham số `service=payment-api` trong script chỉ là dữ liệu đầu vào. Ranh giới an toàn nằm ở bên tiếp nhận kiểm tra rằng danh tính đó chỉ được tác động lên payment-api, kể cả khi script bị sửa hoặc bị bỏ qua.
+A parameter `service=payment-api` in a script is merely input data. The security boundary lies in the receiving side verifying that this identity is only allowed to affect `payment-api`, even if the script is modified or bypassed.
 
-## 9. Thiết kế một luồng deploy có kiểm soát
+## 9. Designing a Controlled Deployment Flow
 
-### Bước 1 — Chuẩn bị release chưa có quyền production
+### Step 1 — Prepare Release Without Production Privileges
 
-Build và kiểm thử tạo artifact cùng các bằng chứng cần thiết. Job xử lý mã chưa được tin cậy không có đường lấy credential production.
+Build and testing produce the artifact along with required evidence. Jobs processing untrusted code have no path to obtain production credentials.
 
-Artifact và cấu hình được nhận diện ổn định để các bước sau cùng nói về một đối tượng triển khai. Không rebuild tùy ý sau khi đã duyệt rồi coi artifact mới là đối tượng cũ.
+The artifact and configuration are stably identified so downstream steps refer to the same deployment object. Do not arbitrarily rebuild after approval and treat the new artifact as the old object.
 
-### Bước 2 — Đánh giá và phê duyệt yêu cầu
+### Step 2 — Evaluate and Approve the Request
 
-Hệ thống tập hợp ứng dụng, môi trường, artifact, cấu hình và phạm vi thay đổi. Người duyệt có đủ thông tin để nhận biết điều gì sẽ được thay đổi.
+The system gathers the application, environment, artifact, configuration, and scope of change. Approvers have sufficient information to recognize what will be changed.
 
-Với production nhạy cảm, chính sách có thể yêu cầu người khởi tạo không tự phê duyệt. Cần kiểm soát cả quyền thay đổi quy tắc phê duyệt, nhóm người duyệt và cơ chế bỏ qua, không chỉ hiển thị một nút approve trong giao diện.
+For sensitive production environments, policy may require that the initiator cannot self-approve. Controls must also cover permissions to modify approval rules, approver groups, and bypass mechanisms—not merely displaying an approve button in the UI.
 
-### Bước 3 — Xác thực job thực thi
+### Step 3 — Authenticate the Executing Job
 
-Job deploy được khởi tạo trong môi trường chạy được kiểm soát. Bên cấp quyền kiểm tra bằng chứng danh tính máy và ngữ cảnh nguồn theo trust đã thiết lập.
+The deploy job is launched in a controlled execution environment. The granting authority verifies machine identity evidence and source context against established trust.
 
-Nếu job được chạy lại, cần xác định đó là một lần thực thi mới hay một lần tiếp tục hợp lệ. Không mặc định mọi rerun đều được tái dùng quyền của lần trước.
+If the job is rerun, determine whether it is a new execution or a valid continuation. Do not assume by default that every rerun may reuse the previous run's privileges.
 
-### Bước 4 — Cấp đúng quyền cần thiết
+### Step 4 — Grant Exact Required Privilege
 
-Bên cấp quyền kiểm tra lại các điều kiện và phát hành quyền có thời hạn cho phạm vi cụ thể. Quyết định cấp quyền được gắn với một định danh yêu cầu và ghi vào nơi lưu bằng chứng.
+The granting authority re-checks preconditions and issues time-bounded privilege for the specific scope. The authorization decision is bound to a request identifier and recorded in the evidence store.
 
-Nếu không xác minh được danh tính hoặc điều kiện bắt buộc, yêu cầu không nhận quyền. Quy trình khẩn cấp phải là một luồng được thiết kế riêng, thay vì tự động bỏ kiểm tra khi thành phần kiểm soát gặp lỗi.
+If identity or required conditions cannot be verified, the request does not receive privilege. Emergency procedures must be a separately designed flow rather than automatically skipping checks when a control component fails.
 
-### Bước 5 — Thực thi ở đích
+### Step 5 — Execute at the Target
 
-Đích hoặc bộ điều phối kiểm tra danh tính, hành động, tài nguyên và các giới hạn của trạng thái mới. Một yêu cầu nằm ngoài phạm vi bị từ chối ngay cả khi job đã có credential hợp lệ.
+The target or orchestrator verifies identity, action, resource, and constraints on the new state. An out-of-scope request is rejected even if the job holds a valid credential.
 
-Trong thời gian chuyển phiên bản, hệ thống theo dõi kết quả theo release và target. Nếu triển khai nhiều phần, cần biết phần nào đã thay đổi trước khi quyết định tiếp tục, dừng hay phục hồi.
+During version transition, the system tracks results by release and target. If deploying multiple components, you must know which parts have already changed before deciding to continue, halt, or recover.
 
-### Bước 6 — Kết thúc quyền và đối chiếu kết quả
+### Step 6 — Terminate Privilege and Reconcile Outcome
 
-Khi hoàn tất, job kết thúc phiên và trả hoặc đóng lease nếu cơ chế hỗ trợ. Quy trình cũng phải xử lý đường lỗi, timeout, hủy job và mất kết nối, thay vì chỉ dọn credential ở nhánh thành công.
+Upon completion, the job closes its session and returns or closes the lease if supported by the mechanism. The process must also handle failure paths, timeouts, job cancellations, and lost connections, rather than cleaning up credentials only on the success branch.
 
-Hệ thống đối chiếu kết quả yêu cầu với trạng thái thực tế ở đích. “Job kết thúc thành công” và “production đang chạy đúng artifact đã duyệt” là hai bằng chứng liên quan nhưng khác nhau.
+The system reconciles the request outcome against the actual state at the target. "Job exited successfully" and "production is running the exact approved artifact" are two related but distinct pieces of evidence.
 
-## 10. Bảo vệ runner và các đường vượt quy trình
+## 10. Protecting Runners and Bypass Paths
 
-Credential hẹp và ngắn hạn vẫn có thể bị lạm dụng trong lúc còn hiệu lực. Vì vậy, môi trường sử dụng quyền là một phần của phạm vi PAM.
+Narrow, short-lived credentials can still be abused while valid. Therefore, the environment in which privileges are used is part of the PAM scope.
 
-### 10.1. Cách ly job có đặc quyền
+### 10.1. Isolating Privileged Jobs
 
-Runner deploy không nên chia sẻ không kiểm soát cùng môi trường chạy với job thực thi mã tùy ý. Cần xem xét sự tách biệt của filesystem, process, cache, mạng và quyền truy cập dịch vụ metadata hoặc dịch vụ cấp danh tính.
+Deploy runners should not share an uncontrolled execution environment with jobs running arbitrary code. Separation of filesystem, processes, cache, network, and access to metadata or identity issuance services must be examined.
 
-Runner dùng một lần giúp giảm trạng thái lưu lại giữa các job, nhưng không tự bảo đảm cách ly nếu host hoặc lớp điều phối đã bị kiểm soát. Xóa workspace cũng không tương đương với loại bỏ mọi dấu vết trên một máy dùng chung.
+Ephemeral single-use runners reduce persistent state between jobs, but do not guarantee isolation if the host or orchestration layer is already compromised. Deleting the workspace is also not equivalent to removing all traces on a shared machine.
 
-### 10.2. Hạn chế credential xuất hiện trong tiến trình
+### 10.2. Restricting Credential Exposure in Processes
 
-Nếu job cần nhận credential, chỉ đưa nó vào đúng bước cần dùng và không ghi vào artifact, cache hoặc báo cáo debug. Không in toàn bộ biến môi trường để chẩn đoán một job đặc quyền.
+If a job must receive credentials, inject them only into the exact step that needs them and do not write them to artifacts, caches, or debug reports. Do not print all environment variables to diagnose a privileged job.
 
-Che secret trong log là lớp giảm lộ lọt, không phải ranh giới cấp quyền. Nó không ngăn một tiến trình đã có secret sử dụng secret hoặc gửi ra ngoài dưới dạng khác.
+Masking secrets in logs is a leakage-reduction layer, not an authorization boundary. It does not prevent a process that already holds a secret from using it or exfiltrating it in another form.
 
-Không coi script luôn chạy phần cleanup cuối cùng. Runner có thể bị dừng đột ngột. Thời hạn quyền và cơ chế thu hồi phải tồn tại ở bên cấp quyền hoặc ở đích, độc lập với thiện chí của script.
+Do not assume a script will always execute its final cleanup block. Runners can be terminated abruptly. Credential expiration and revocation mechanisms must exist at the granting authority or target, independent of the script's cooperation.
 
-### 10.3. Bảo vệ cấu hình điều phối
+### 10.3. Protecting Orchestration Configuration
 
-Một danh tính chỉ sửa workflow cũng có thể trở nên rất mạnh nếu workflow đó được phép nhận quyền production. Những thay đổi đối với workflow, dependency thực thi, cấu hình runner và trust policy phải được quản lý như thay đổi trên đường truy cập đặc quyền.
+An identity that can only edit workflows can still become very powerful if that workflow is permitted to receive production privileges. Changes to workflows, execution dependencies, runner configurations, and trust policies must be governed as changes on a privileged access path.
 
-Điều kiện “chỉ chạy từ nhánh bảo vệ” cần đi cùng khả năng bảo vệ cấu hình thực sự được job dùng. Nếu job từ nhánh bảo vệ lại tải script mới nhất từ một nguồn có thể bị sửa không kiểm soát, ranh giới tin cậy đã mở sang nguồn đó.
+A condition like "run only from protected branches" must be paired with protection of the actual configuration used by the job. If a job from a protected branch fetches the latest script from an uncontrolled writable source, the trust boundary has extended to that source.
 
-### 10.4. Kiểm kê đường truy cập thay thế
+### 10.4. Inventorying Alternative Access Paths
 
-Một deployment controller được kiểm soát tốt sẽ ít tác dụng nếu còn khóa quản trị cũ cho phép pipeline kết nối thẳng vào host. Cần kiểm kê credential dự phòng, tài khoản dịch vụ cũ, khóa SSH và quyền được gán trực tiếp ngoài policy mới.
+A well-controlled deployment controller provides little protection if legacy administrative keys allow pipelines to connect directly to hosts. Inventory fallback credentials, legacy service accounts, SSH keys, and permissions assigned directly outside the new policy.
 
-Đường quản trị khẩn cấp vẫn có thể cần thiết, nhưng phải có chủ sở hữu, điều kiện kích hoạt, giới hạn thời gian, bằng chứng sử dụng và kiểm tra sau sự kiện.
+An emergency administrative path may still be needed, but it must have an owner, activation conditions, time limits, usage evidence, and post-event review.
 
-## 11. Deploy thường, rollback và break-glass
+## 11. Normal Deploy, Rollback, and Break-Glass
 
-Rollback là một thay đổi trạng thái production. Nó cần quyền được kiểm soát tương tự deploy, dù mục tiêu là khôi phục dịch vụ.
+Rollback is a change to production state. It requires controlled privileges similar to deployment, even though its goal is service restoration.
 
-| Tình huống | Quyền nên được xác định | Điều phải kiểm tra thêm |
+| Scenario | Privilege to Be Defined | Additional Checks Required |
 |---|---|---|
-| Deploy phiên bản mới | Cập nhật đúng ứng dụng sang release được duyệt | Artifact, cấu hình, điều kiện release |
-| Rollback có kế hoạch | Chuyển về một phiên bản được phép | Tính tương thích và trạng thái dữ liệu hiện tại |
-| Retry sau lỗi một phần | Thực hiện lại trong phạm vi yêu cầu được xác minh | Các phần đã thay đổi, tránh lặp tác động ngoài ý muốn |
-| Break-glass | Quyền khẩn cấp có phạm vi và thời hạn riêng | Lý do, người chịu trách nhiệm, bằng chứng, hậu kiểm |
+| Deploy new version | Update specific application to approved release | Artifact, configuration, release conditions |
+| Planned rollback | Revert to a permitted version | Compatibility and current data state |
+| Retry after partial failure | Re-execute within verified request scope | Already-changed parts, avoiding unintended repeated side effects |
+| Break-glass | Emergency privilege with separate scope and lifetime | Justification, accountable owner, evidence, post-incident review |
 
-### 11.1. Rollback không phải lúc nào cũng đảo ngược toàn bộ
+### 11.1. Rollback Does Not Always Reverse Everything
 
-Đưa image về phiên bản trước không tự đảo ngược migration dữ liệu, thay đổi schema, secret đã luân chuyển hoặc tác động đến hệ thống bên ngoài. Trước khi cấp quyền rollback, cần biết thao tác nào có thể khôi phục và thao tác nào cần phương án bù trừ riêng.
+Reverting an image to a previous version does not automatically reverse data migrations, schema changes, rotated secrets, or external system side effects. Before granting rollback privilege, understand which operations can be restored and which require separate compensating actions.
 
-Không dùng rollback làm lý do cấp mọi quyền quản trị cho pipeline. Nếu cần thao tác cơ sở dữ liệu nhạy cảm, nên có quyền và quy trình riêng, với chủ thể và bằng chứng tương ứng.
+Do not use rollback as a rationale to grant full administrative privileges to the pipeline. If sensitive database operations are needed, separate privileges and procedures should exist with corresponding principals and evidence.
 
-### 11.2. Retry phải phân biệt danh tính job và ý định thay đổi
+### 11.2. Retry Must Distinguish Job Identity and Change Intent
 
-Một job retry có thể nhận job ID mới nhưng cùng release. Hệ thống cần liên kết được hai lần thực thi, đồng thời kiểm tra lại điều kiện quyền. Một định danh yêu cầu ổn định và cơ chế chống lặp phù hợp có thể hỗ trợ xử lý thao tác đã thực hiện, nhưng không thay thế kiểm tra trạng thái đích.
+A retry job may receive a new job ID while targeting the same release. The system must correlate the two executions while re-checking authorization conditions. A stable request identifier and appropriate idempotency mechanism can help handle already-executed operations, but do not replace target state verification.
 
-Không tái dùng một credential cũ chỉ vì pipeline cho biết “đây là retry”. Bên cấp quyền phải quyết định lần thực thi mới có được nhận quyền hay không.
+Do not reuse an old credential simply because the pipeline indicates "this is a retry." The granting authority must decide whether the new execution is eligible to receive privilege.
 
-### 11.3. Break-glass vẫn cần truy vết
+### 11.3. Break-Glass Still Requires Traceability
 
-Khi cơ chế thường gặp sự cố, luồng khẩn cấp phải quy định rõ người được phép kích hoạt, cách xác thực, tài nguyên và hành động được mở, giới hạn thời gian và nơi lưu bằng chứng.
+When normal mechanisms fail, the emergency flow must clearly specify who is authorized to activate it, authentication method, resources and actions unlocked, time limits, and where evidence is stored.
 
-Sau sự kiện, cần đóng quyền, xử lý credential đã dùng, xác minh thay đổi thực tế và đánh giá nguyên nhân phải dùng đường khẩn cấp. Một tài khoản dùng chung, tồn tại vĩnh viễn và không truy được người sử dụng không phải là thiết kế break-glass đầy đủ.
+After the event, close privileges, handle used credentials, verify actual changes, and review why the emergency path was needed. A shared account that exists permanently and cannot be attributed to an individual is not an adequate break-glass design.
 
-## 12. Bằng chứng kiểm toán và giám sát đặc quyền deploy
+## 12. Audit Evidence and Monitoring Deploy Privileges
 
-Mục tiêu của bằng chứng là tái dựng được chuỗi: **ai hoặc job nào yêu cầu quyền, căn cứ nào được chấp nhận, quyền nào được cấp và đích thực sự thay đổi ra sao**.
+The goal of evidence is to reconstruct the chain: **who or which job requested privilege, what basis was accepted, what privilege was granted, and how the target actually changed**.
 
-Một bản ghi minh họa có thể chứa:
+An illustrative record may contain:
 
 ```yaml
-# PSEUDOCODE — dữ liệu kiểm toán, không chứa credential
+# PSEUDOCODE — audit data, contains no credentials
 deploymentEvent:
   requestId: DEPLOY-EXAMPLE-042
   releaseId: payment-release-example
   application: payment-api
   environment: production
-  sourceRevision: "<revision đã xác minh>"
-  artifactDigest: "<digest artifact>"
-  configurationDigest: "<digest cấu hình>"
+  sourceRevision: "<verified revision>"
+  artifactDigest: "<artifact digest>"
+  configurationDigest: "<configuration digest>"
   pipelineRunId: "<run>"
   deployJobId: "<job>"
-  initiatorIdentity: "<chủ thể khởi tạo>"
-  executionIdentity: "<danh tính máy thực thi>"
-  approvalDecisionId: "<quyết định phê duyệt>"
-  grantDecisionId: "<quyết định cấp quyền>"
-  privilegeLeaseId: "<định danh lease nếu có>"
-  policyVersion: "<phiên bản chính sách>"
+  initiatorIdentity: "<initiating principal>"
+  executionIdentity: "<executing machine identity>"
+  approvalDecisionId: "<approval decision>"
+  grantDecisionId: "<grant decision>"
+  privilegeLeaseId: "<lease identifier if applicable>"
+  policyVersion: "<policy version>"
   targetResource: payment-api
   action: update-artifact
   outcome: succeeded
-  observedArtifactDigest: "<digest quan sát tại đích>"
+  observedArtifactDigest: "<digest observed at target>"
 ```
 
-Bản ghi thực tế còn cần thời điểm, nguồn phát sinh và chi tiết phù hợp để điều tra. Không lưu token, password, khóa riêng hoặc toàn bộ nội dung secret vào log. Định danh lease hay credential trong log phải là mã tham chiếu an toàn, không phải giá trị có thể dùng để xác thực.
+Actual records also need timestamps, originating sources, and details suitable for investigation. Do not store tokens, passwords, private keys, or full secret contents in logs. A lease or credential identifier in logs must be a safe reference, not a value usable for authentication.
 
-Bằng chứng từ job cần được đối chiếu với log bên cấp quyền và log tại đích. Nếu runner đã bị xâm nhập, chỉ dựa vào một dòng “deploy successful” do runner tự phát sinh sẽ không đủ tin cậy.
+Evidence from the job must be reconciled with granting authority logs and target-side logs. If a runner has been compromised, relying solely on a "deploy successful" line self-generated by the runner is not trustworthy.
 
-Danh tính deploy thông thường không nên có quyền sửa hoặc xóa kho bằng chứng. Việc vận chuyển log, quyền đọc log nhạy cảm và chính sách lưu trữ cũng cần được quản lý phù hợp với yêu cầu của tổ chức.
+Regular deploy identities should not have permission to modify or delete the evidence store. Log transport, read permissions for sensitive logs, and retention policies must also be managed according to organizational requirements.
 
-### 12.1. Các dấu hiệu đáng điều tra
+### 12.1. Indicators Warranting Investigation
 
-- Yêu cầu production xuất phát từ nguồn job không nằm trong trust đã thiết lập.
-- Cùng một lease xuất hiện ở nhiều nguồn thực thi không phù hợp với thiết kế.
-- Job xin quyền cho ứng dụng A nhưng gọi đến tài nguyên của ứng dụng B.
-- Thay đổi danh tính runtime hoặc cấu hình đặc quyền trong một release chỉ được duyệt cập nhật artifact.
-- Deploy thành công ở đích nhưng không tìm thấy quyết định cấp quyền tương ứng.
-- Nhiều yêu cầu gia hạn bất thường hoặc credential vẫn được sử dụng sau khi job đã bị hủy.
-- Artifact quan sát tại đích khác với đối tượng được phê duyệt.
+- Production requests originating from a job source outside established trust.
+- The same lease appearing across multiple execution sources inconsistent with the design.
+- A job requesting privileges for application A but invoking resources of application B.
+- Changing runtime identity or privileged settings in a release approved only for an artifact update.
+- Successful deployment at the target with no corresponding authorization grant decision found.
+- Unusual numbers of renewal requests or credentials still being used after job cancellation.
+- Artifact observed at the target differing from the approved object.
 
-Mỗi tín hiệu cần được đặt trong ngữ cảnh vận hành. Chẳng hạn, một nguồn mạng khác có thể là hành vi của bộ điều phối hợp lệ, nhưng vẫn phải giải thích và liên kết được với danh tính thực thi.
+Each signal must be interpreted in operational context. For instance, a different network source might be valid orchestrator behavior, yet must still be explainable and correlated with the execution identity.
 
-## 13. Tình huống thực hành: pipeline thanh toán
+## 13. Practical Scenario: Payment Pipeline
 
-### 13.1. Thiết kế ban đầu
+### 13.1. Initial Design
 
-Một nhóm dùng tài khoản `ci-production-admin` cho nhiều pipeline. Credential được lưu trong cấu hình CI/CD. Cả job build và job deploy đều có thể truy cập nó. Job deploy nhận tham số tên ứng dụng, môi trường và image tag.
+A team uses the account `ci-production-admin` across multiple pipelines. Credentials are stored in CI/CD configuration. Both build jobs and deploy jobs can access them. The deploy job accepts parameters for application name, environment, and image tag.
 
-Đội vận hành đặt thêm bước approve trước khi chạy script deploy. Tuy nhiên, credential đã tồn tại trong môi trường job từ trước bước approve. Script có thể chọn tài khoản runtime và sửa cấu hình dịch vụ. Tài khoản đó cũng xóa được log deploy.
+The operations team adds an approve step before running the deploy script. However, the credential is already present in the job environment before the approve step. The script can select the runtime account and modify service configuration. That account can also delete deploy logs.
 
-Các điểm yếu chính là:
+The main weaknesses are:
 
-1. Mã chạy trong build có đường tiếp cận credential production.
-2. Một credential dùng chung khiến khó quy trách nhiệm và giới hạn ảnh hưởng.
-3. Phê duyệt không ngăn credential bị sử dụng ngoài script sau khi đã lấy được.
-4. Image tag và tham số tự khai báo không ràng buộc chắc với đối tượng đã duyệt.
-5. Quyền chọn runtime và xóa log cho phép mở rộng tác động và che dấu.
+1. Code running during build has a path to access production credentials.
+2. A shared credential makes attribution and blast-radius containment difficult.
+3. Approval does not prevent credentials from being used outside the script once retrieved.
+4. Mutable image tags and self-declared parameters do not strongly bind to the approved object.
+5. Permission to choose runtime and delete logs allows impact escalation and concealment.
 
-### 13.2. Thiết kế lại theo phạm vi PAM
+### 13.2. Redesign Within PAM Scope
 
-Nhóm tách build khỏi deploy và loại bỏ quyền production khỏi danh tính build. Artifact được nhận diện bằng digest; cấu hình triển khai có định danh gắn với release.
+The team separates build from deploy and removes production privileges from the build identity. Artifacts are identified by digest; deployment configurations carry an identifier bound to the release.
 
-Danh tính deploy production của payment-api chỉ được cấp quyền sau khi xác minh job và các điều kiện release. Quyền chỉ áp dụng cho dịch vụ payment-api. Một lớp kiểm soát ở đích ngăn thay danh tính runtime, secret binding và các thuộc tính đặc quyền ngoài phạm vi đã được cho phép.
+The production deploy identity for `payment-api` is granted privilege only after verifying the job and release conditions. Permissions apply solely to the `payment-api` service. A control layer at the target prevents modifying runtime identity, secret bindings, and privileged attributes outside the allowed scope.
 
-Phê duyệt gắn với artifact, cấu hình, môi trường và yêu cầu cụ thể. Sửa các đầu vào này có thể làm yêu cầu mất hiệu lực và cần được đánh giá lại. Credential hoặc lease có thời hạn; hủy job kích hoạt quy trình đóng quyền theo khả năng nền tảng.
+Approval binds to the specific artifact, configuration, environment, and request. Modifying these inputs can invalidate the request and require re-evaluation. Credentials or leases are time-bounded; canceling the job triggers a privilege closure process within platform capabilities.
 
-Log cấp quyền và thay đổi ở đích đi vào nơi danh tính deploy không được sửa hoặc xóa. Đội vận hành vẫn có đường break-glass riêng cho sự cố, với danh tính cá nhân và hậu kiểm.
+Grant logs and target changes go to a store where the deploy identity cannot modify or delete records. The operations team retains a separate break-glass path for incidents, using individual identities and post-incident review.
 
-### 13.3. Rủi ro còn lại
+### 13.3. Residual Risk
 
-Thiết kế trên không chứng minh mã được phê duyệt luôn an toàn. Nếu một artifact độc hại vượt qua các kiểm tra và được duyệt, nó vẫn có thể chạy dưới quyền runtime của ứng dụng.
+The design above does not guarantee that approved code is always safe. If a malicious artifact passes checks and gets approved, it can still run under the application's runtime privileges.
 
-Do đó, phạm vi PAM phải liên kết với kiểm soát phát hành và quyền runtime. Giới hạn runtime, đánh giá artifact và giám sát sau triển khai cùng góp phần hạn chế tác động. Không đánh đồng việc “đã cấp quyền đúng” với việc “mọi hành vi của phiên bản mới đều an toàn”.
+Therefore, PAM scope must integrate with release controls and runtime permissions. Runtime constraints, artifact evaluation, and post-deployment monitoring together help limit impact. Do not equate "privilege was properly authorized" with "all behavior of the new version is safe."
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập 1 — Pipeline chỉ được sửa deployment
+### Exercise 1 — Pipeline Only Allowed to Edit Deployment
 
-Một role không có quyền đọc secret, nhưng được sửa mọi trường của deployment. Workload được phép mount secret mà ứng dụng đang dùng.
+A role has no permission to read secrets, yet is allowed to edit all fields of a deployment. Workloads are permitted to mount secrets used by the application.
 
-**Câu hỏi:** Có thể kết luận pipeline không tiếp cận được secret không?
+**Question:** Can we conclude that the pipeline cannot access secrets?
 
-**Gợi ý trả lời:** Không. Khả năng thay đổi mã hoặc cấu hình của workload có thể tạo đường truy cập gián tiếp tới secret. Cần xem những trường được sửa, danh tính runtime, cơ chế mount và các kiểm soát trạng thái đích. Chặn API đọc secret trực tiếp chỉ xử lý một đường truy cập.
+**Answer Hint:** No. The ability to modify a workload's code or configuration can create an indirect path to secrets. You must inspect editable fields, runtime identity, mount mechanisms, and target-state controls. Blocking direct secret-read APIs addresses only one access path.
 
-### Bài tập 2 — Token hết hạn sau mười phút
+### Exercise 2 — Token Expires After Ten Minutes
 
-Một job tạo tác vụ nền bằng token tạm thời rồi bị hủy ở phút thứ ba. Token hết hạn ở phút thứ mười.
+A job creates a background task using a temporary token and is canceled at minute three. The token expires at minute ten.
 
-**Câu hỏi:** Tác vụ nền có chắc dừng ở phút thứ mười không?
+**Question:** Is the background task guaranteed to stop at minute ten?
 
-**Gợi ý trả lời:** Không. Thời hạn token chủ yếu chi phối việc sử dụng credential theo cơ chế xác thực của nền tảng; tác vụ đã được tạo có vòng đời riêng. Quy trình hủy phải kiểm tra tác vụ tại đích, quyền hoặc phiên còn tồn tại và các thay đổi đã thực hiện.
+**Answer Hint:** No. Token expiration primarily governs credential usage under the platform's authentication mechanism; an already-created task has its own lifecycle. Cancellation procedures must inspect tasks at the target, remaining privileges or sessions, and changes already made.
 
-### Bài tập 3 — Artifact được duyệt qua tag
+### Exercise 3 — Artifact Approved via Tag
 
-Người vận hành duyệt `payment:v7`. Sau đó cùng tag được cập nhật sang digest khác trước khi deploy. Pipeline vẫn dùng tên tag đó.
+An operator approves `payment:v7`. Afterward, the same tag is updated to point to a different digest before deployment. The pipeline still uses that tag name.
 
-**Câu hỏi:** Điểm ràng buộc nào bị thiếu?
+**Question:** What binding point is missing?
 
-**Gợi ý trả lời:** Phê duyệt chưa gắn với định danh artifact bất biến và chưa được đối chiếu lại tại thời điểm sử dụng. Cần xác định digest đã duyệt, kiểm tra đúng đối tượng thực thi và lưu digest quan sát ở đích. Nếu cấu hình cũng thay đổi thì phải kiểm soát cả cấu hình.
+**Answer Hint:** Approval is not bound to an immutable artifact identifier and is not re-verified at time of use. You must pin the approved digest, verify the exact executed object, and record the digest observed at the target. If configuration also changes, configuration must be controlled as well.
 
-### Bài tập 4 — Broker chạy lệnh thay pipeline
+### Exercise 4 — Broker Executes Commands on Behalf of Pipeline
 
-Pipeline không nhận secret production. Nó gửi một chuỗi lệnh tùy ý đến broker đang có quyền quản trị.
+The pipeline does not receive production secrets. It sends an arbitrary command string to a broker that holds administrative privileges.
 
-**Câu hỏi:** Việc giữ secret trong broker đã đủ để giới hạn deploy privilege chưa?
+**Question:** Is keeping secrets inside the broker sufficient to restrict deploy privilege?
 
-**Gợi ý trả lời:** Chưa. Broker đang cung cấp khả năng sử dụng quyền quản trị thông qua đầu vào không giới hạn. Nó cần xác thực người gọi và kiểm tra hành động, tài nguyên, tham số, trạng thái mong muốn ở phía server. Không đưa secret ra runner là một thuộc tính hữu ích, nhưng không thay thế ủy quyền.
+**Answer Hint:** Not yet. The broker is exposing administrative capabilities through unconstrained input. It must authenticate the caller and validate actions, resources, parameters, and desired state on the server side. Keeping secrets off the runner is a useful property, but it does not replace authorization.
 
-## 15. Checklist thiết kế deploy privilege
+## 15. Deploy Privilege Design Checklist
 
-Trước khi coi một luồng deploy đã được kiểm soát, cần trả lời được các câu hỏi sau:
+Before considering a deployment flow controlled, you should be able to answer the following questions:
 
-- Danh tính nào khởi tạo, phê duyệt, cấp quyền và thực thi lần triển khai?
-- Job build hoặc mã chưa được tin cậy có đường lấy quyền production không?
-- Quyền deploy giới hạn tới đúng ứng dụng, môi trường và hành động nào?
-- Pipeline có thể thay danh tính runtime, gắn secret hoặc bật thực thi đặc quyền không?
-- Phê duyệt gắn với artifact, cấu hình và phạm vi thay đổi cụ thể như thế nào?
-- Điều kiện được kiểm tra tại bên cấp quyền và tại đích ra sao?
-- Quyền được mở lúc nào, hết hiệu lực lúc nào và bị thu hồi bằng cách nào?
-- Khi job bị hủy, quyền hiện có và tác vụ tại đích được xử lý thế nào?
-- Retry, rollback và break-glass có phạm vi quyền và bằng chứng riêng không?
-- Có đường quản trị cũ cho phép bỏ qua toàn bộ quy trình không?
-- Có thể đối chiếu release, job, quyết định quyền và trạng thái thực tế ở đích không?
-- Danh tính deploy có thể sửa chính sách hoặc xóa bằng chứng của chính nó không?
+- Which identities initiate, approve, authorize, and execute the deployment?
+- Do build jobs or untrusted code have any path to obtain production privileges?
+- Which exact application, environment, and actions is deploy privilege limited to?
+- Can the pipeline change runtime identity, attach secrets, or enable privileged execution?
+- How is approval bound to a specific artifact, configuration, and scope of change?
+- How are conditions verified at the granting authority and at the target?
+- When is privilege opened, when does it expire, and how is it revoked?
+- When a job is canceled, how are existing privileges and target tasks handled?
+- Do retry, rollback, and break-glass have separate privilege scopes and evidence?
+- Are there legacy administrative paths that allow bypassing the entire process?
+- Can release, job, authorization decision, and actual target state be reconciled?
+- Can the deploy identity modify policies or delete its own evidence?
 
-Deploy privilege được quản lý tốt khi một yêu cầu triển khai chỉ nhận đúng khả năng cần thiết cho đúng đối tượng, trong thời gian phù hợp, và mọi thay đổi có thể được truy vết. Tên role, nút approve hay nơi lưu secret chỉ là từng phần của cơ chế đó; ranh giới cuối cùng phải nằm ở quyền thực tế được cấp và trạng thái mà hệ thống đích cho phép tạo ra.
+Deploy privilege is well managed when a deployment request receives only the exact capability needed for the exact target, for the appropriate duration, and all changes are traceable. Role names, approve buttons, or secret storage locations are only parts of that mechanism; the ultimate boundary must lie in the actual privileges granted and the states the target system permits to be created.

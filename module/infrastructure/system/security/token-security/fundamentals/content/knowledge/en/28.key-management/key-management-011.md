@@ -1,147 +1,147 @@
-# Phân quyền sử dụng private key
+# Authorizing private key usage
 
-Giả sử một hệ thống thương mại điện tử sử dụng JWT access token do **authorization server (AS)** ký bằng RSA private key. **Orders API** và **Billing API** chỉ cần xác minh token bằng public key. Nhưng nhóm triển khai đã đưa private key vào một biến môi trường dùng chung cho mọi microservice “để triển khai nhanh”. Một lỗ hổng remote code execution trong Orders API có thể trở thành **sự cố phát hành token giả mạo**: attacker lấy private key và tự ký JWT có `sub=admin`, `scope=payments.refund` hoặc `aud` tùy ý. Mọi resource server còn tin public key tương ứng có thể chấp nhận chữ ký nếu không có biện pháp giới hạn phù hợp.
+Suppose an e-commerce system uses JWT access tokens signed by an **authorization server (AS)** with an RSA private key. **Orders API** and **Billing API** only need to verify tokens with the public key. Yet the deployment team puts the private key into a shared environment variable across all microservices "to deploy quickly." A remote code execution vulnerability in Orders API can escalate into a **forged token issuance incident**: an attacker steals the private key and mints JWTs with `sub=admin`, `scope=payments.refund`, or arbitrary `aud`. Every resource server still trusting the matching public key may accept those signatures unless appropriate restrictions prevent it.
 
-Sau sự cố, nhóm chuyển khóa sang **KMS/HSM**, không còn xuất plaintext private key ra ứng dụng. Đây là một bước tiến lớn, nhưng nếu tất cả services đều có quyền gọi `Sign` trên **khóa của AS**, một service bị xâm nhập vẫn có thể yêu cầu KMS ký các thông điệp/JWT trái phép. **Không xuất được khóa** và **không lạm dụng được quyền ký** là hai mục tiêu bảo vệ khác nhau.
+After the incident, the team migrates the key to **KMS/HSM**, stopping plaintext private key exports to applications. That is a major step forward, yet if every service still has permission to call `Sign` on **the AS's key**, one compromised service can still ask KMS to sign unauthorized messages or JWTs. **Non-exportable keys** and **non-abusable signing privileges** are two distinct protection goals.
 
-**Phân quyền sử dụng private key** là thiết kế giới hạn **ai được dùng khóa nào, để làm thao tác gì, theo danh tính/ngữ cảnh nào, với chính sách nào, ở thời điểm nào**, đồng thời tách quyền sử dụng khóa khỏi quyền xem, xuất, thay chính sách và quản trị vòng đời khóa. Chủ đề này đặc biệt quan trọng với khóa ký JWT/JWS, khóa OAuth client authentication, private key mTLS, DPoP và các khóa mã hóa/bọc khóa trong hệ thống xử lý token.
+**Authorizing private key usage** means designing controls that restrict **who can use which key, for what operation, under which identity and context, under which policy, and at what time**, while separating key usage permissions from viewing, exporting, policy administration, and lifecycle management. This topic is critical for JWT/JWS signing keys, OAuth client authentication keys, mTLS private keys, DPoP keys, and encryption/wrapping keys in token-processing systems.
 
-Bài thuộc chương **Key management** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Module bao quát mô hình tin cậy và vòng đời JWT, opaque access token, refresh token, OAuth 2.0/OIDC, claims, scope, audience, lưu trữ, phát hành, xác minh, thu hồi và phòng chống đánh cắp hoặc phát lại token. Phạm vi ở đây là **ủy quyền truy cập và sử dụng private key**, gắn với cả mật mã, hệ thống định danh, API và vận hành. Không có ghi chú đặc biệt bổ sung.
+This lesson belongs to the **Key management** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The module covers trust models and lifecycles of JWTs, opaque access tokens, refresh tokens, OAuth 2.0/OIDC, claims, scopes, audiences, storage, issuance, verification, revocation, and defense against token theft or replay. The scope here is **authorizing access to and use of private keys**, spanning cryptography, identity systems, APIs, and operations. No additional special notes apply.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt **private key, public key, key reference, key version, credential dùng để gọi KMS** và quyền thao tác lên từng đối tượng.
-- Giải thích **use/sign/decrypt/unwrap**, **read/export**, **create/rotate/disable/delete**, **policy administration** và **audit access** là các quyền khác nhau.
-- Thiết kế **least privilege, separation of duties, workload identity và tenant/environment isolation** cho private key.
-- Hiểu vai trò của **KMS/HSM/non-exportable keys** và giới hạn của chúng khi một ứng dụng được cấp quyền ký tùy ý.
-- Ngăn **confused deputy/signing oracle** trong dịch vụ ký JWT bằng kiểm soát issuer, audience, scope, subject, token type, thuật toán và mục đích.
-- Phân biệt private key của **AS ký access token** với private key của **OAuth client**, **DPoP** hoặc **mTLS**.
-- Tổ chức key lifecycle, `kid`/JWKS, cryptoperiod, rotation và key compromise response.
-- Triển khai Java-style pseudocode, audit, monitoring, policy-as-code và kiểm thử âm tính cho private-key permissions.
+- Distinguish **private keys, public keys, key references, key versions, KMS caller credentials**, and the permissions applicable to each.
+- Explain why **use/sign/decrypt/unwrap**, **read/export**, **create/rotate/disable/delete**, **policy administration**, and **audit access** are distinct permissions.
+- Design **least privilege, separation of duties, workload identity, and tenant/environment isolation** for private keys.
+- Understand the role of **KMS/HSM/non-exportable keys** and their limits when an application holds arbitrary signing rights.
+- Prevent **confused deputy / signing oracle** attacks in JWT signing services by enforcing issuer, audience, scope, subject, token type, algorithm, and purpose controls.
+- Distinguish **AS access-token signing private keys** from **OAuth client**, **DPoP**, and **mTLS** private keys.
+- Organize key lifecycles, `kid`/JWKS, cryptoperiods, rotation, and key-compromise response.
+- Implement Java-style pseudocode, auditing, monitoring, policy-as-code, and negative tests for private-key permissions.
 
-## 1. Vấn đề cốt lõi: bảo vệ “khóa” và bảo vệ “quyền dùng khóa”
+## 1. Core problem: protecting the "key" vs protecting "permission to use the key"
 
-Một private key nằm trong KMS/HSM thường được thiết kế để không rời khỏi vùng bảo vệ dưới dạng plaintext. Tuy vậy, mọi ứng dụng có quyền yêu cầu thao tác bằng khóa cần được coi là một **thực thể có khả năng sử dụng quyền mật mã**, ngay cả khi không biết bytes của private key.
+A private key inside KMS/HSM is typically designed never to leave the protected boundary as plaintext. Even so, every application allowed to request operations with that key must be treated as an **entity capable of exercising cryptographic authority**, even without seeing private key bytes.
 
-| Trạng thái | Attacker có thể làm gì? | Điều chưa được bảo vệ |
+| State | What can an attacker do? | What remains unprotected |
 | --- | --- | --- |
-| Có private key plaintext | Có thể ký/giải mã tùy thuật toán, sao chép và dùng ngoài hệ thống | Bảo mật gần như hoàn toàn phụ thuộc việc khóa chưa bị lấy |
-| Không export được khóa, nhưng có quyền `Sign` không giới hạn | Có thể yêu cầu dịch vụ/KMS ký nhiều thông điệp bằng khóa | Chưa giới hạn **được ký nội dung nào** |
-| Có `Sign` trên khóa đúng nhưng ứng dụng kiểm policy chặt | Chỉ ký theo luồng được cho phép, nếu policy/identity/integration không bị bypass | Vẫn phải bảo vệ identity, policy engine, logging và key lifecycle |
-| Chỉ có public key | Có thể verify chữ ký, thường không thể ký như chủ private key | Phải kiểm issuer, audience, type, time và quyền API |
-| Không có quyền `Sign` nhưng có quyền sửa key policy | Có thể tự cấp quyền cho mình nếu không có governance | Cần tách quyền policy administration và phê duyệt thay đổi |
+| Holds plaintext private key | Sign/decrypt per algorithm, copy, and use outside the system | Security depends almost entirely on keeping key bytes secret |
+| Cannot export key, holds unbounded `Sign` permission | Ask the service/KMS to sign arbitrary messages using the key | **What content may be signed** is unconstrained |
+| Holds `Sign` on right key, app enforces strict policy | Can only sign through permitted flows unless policy/identity/integration is bypassed | Must still protect identity, policy engine, logging, and key lifecycle |
+| Holds only public key | Can verify signatures, generally cannot sign as key owner | Must still validate issuer, audience, type, time, and API permissions |
+| Lacks `Sign` but can modify key policy | Can grant themselves permission unless governance blocks it | Must separate policy administration and enforce change approvals |
 
-**Nguyên tắc quan trọng:** *khóa không thể xuất* giảm nguy cơ **key exfiltration**, nhưng chưa ngăn **authorized-operation abuse** khi một principal hoặc service bị xâm nhập.
+**Core principle:** *non-exportable keys* reduce **key exfiltration** risk, but do not stop **authorized-operation abuse** when a permitted principal or service is compromised.
 
-### 1.1. Hai lớp kiểm soát cần có
+### 1.1. Two control layers required
 
-- **Key access control:** KMS/HSM/IAM xác minh service identity, key reference, operation, policy/conditions và trạng thái khóa.
-- **Application authorization:** signing service/AS xác minh **tại sao** cần ký, **loại token nào**, subject/client/grant/scope/audience nào được phép và nội dung nào được phát hành.
+- **Key access control:** KMS/HSM/IAM verifies service identity, key reference, operation, policy/conditions, and key state.
+- **Application authorization:** the signing service/AS verifies **why** signing is requested, **which token type**, which subject/client/grant/scope/audience is authorized, and what claims are emitted.
 
-KMS thường chỉ thấy một yêu cầu ký theo algorithm/key; nó **không biết** một JWT có `payments.refund` chỉ được cấp cho một admin đã step-up MFA, trừ khi sản phẩm và ứng dụng đã thiết kế một lớp policy kiểm soát điều này.
+KMS typically sees only a signing request for an algorithm and key; it **does not know** that a JWT carrying `payments.refund` may only be issued to an admin who completed step-up MFA, unless the product and application explicitly build a policy enforcement layer for that check.
 
-### 1.2. Ai có thể verify không đồng nghĩa có thể sign
+### 1.2. Ability to verify does not mean ability to sign
 
-Với **asymmetric JWS**, AS giữ private signing key và RS giữ public verification key. Resource server chỉ cần:
+With **asymmetric JWS**, the AS holds the private signing key while RSs hold the public verification key. A resource server only needs:
 
-1. Trusted issuer/JWKS và public key phù hợp.
-2. Đúng signature algorithm/profile.
-3. Xác minh chữ ký, `iss`, `aud`, `typ`, `exp` và các claims.
-4. Kiểm scope và object-level authorization.
+1. A trusted issuer/JWKS and matching public key.
+2. The proper signature algorithm/profile.
+3. Verification of signature, `iss`, `aud`, `typ`, `exp`, and required claims.
+4. Scope and object-level authorization checks.
 
-Không có lý do thông thường để trao private signing key của AS cho RS chỉ vì RS cần verify JWT.
+There is no normal justification for giving the AS's private signing key to an RS merely so the RS can verify JWTs.
 
-## 2. Private key là tài sản mật mã, key permission là quyền nghiệp vụ kỹ thuật
+## 2. A private key is a cryptographic asset; key permission is an operational engineering entitlement
 
-Một khóa bất đối xứng gồm:
+An asymmetric keypair involves:
 
-- **Private key:** phải giữ bí mật, dùng ký hoặc giải mã/thiết lập khóa **tùy thuật toán và key usage**.
-- **Public key:** dùng xác minh chữ ký hoặc tác vụ public-key phù hợp, có thể được phân phối qua JWKS/certificate.
-- **Key reference/key ID:** tham chiếu nội bộ để gọi KMS/HSM, không phải private key bytes.
-- **Key version:** giúp phân biệt vật liệu khóa qua rotation; semantics thay đổi tùy nhà cung cấp.
-- **Key policy/IAM:** xác định principals, actions, conditions và governance.
-- **Workload credential:** phương tiện một service chứng minh danh tính khi gọi KMS; nó **không phải** private key của AS và cần bảo vệ riêng.
+- **Private key:** kept secret; used for signing or decryption/key establishment **depending on algorithm and key usage**.
+- **Public key:** verifies signatures or performs public-key operations; distributable via JWKS/certificates.
+- **Key reference / key ID:** an internal pointer for calling KMS/HSM, never private key bytes.
+- **Key version:** distinguishes key material across rotations; semantics vary by provider.
+- **Key policy / IAM:** specifies principals, actions, conditions, and governance rules.
+- **Workload credential:** how a service authenticates to KMS; it is **not** the AS private key and must be protected separately.
 
-### 2.1. Không phải private key nào cũng có cùng mục đích
+### 2.1. Not every private key serves the same purpose
 
-| Loại private key | Chủ thể giữ | Tác vụ | Không được nhầm với |
+| Private key type | Holder | Task | Must NOT be confused with |
 | --- | --- | --- | --- |
-| AS JWT signing key | Authorization server/signing boundary | Ký access tokens/ID tokens theo profile | Quyền xác minh của RS |
-| OAuth client `private_key_jwt` key | Confidential client | Ký client assertion gửi AS | Khóa của AS phát access token |
-| mTLS client private key | OAuth client/workload | Chứng minh sở hữu certificate trong TLS handshake | JWT signing key của AS |
-| DPoP private key | OAuth client/key holder | Ký DPoP proof theo từng HTTP request | Bearer token và `jti` của access token |
-| HSM admin/authentication key | Quản trị key infrastructure | Authentication/quản trị HSM theo thiết kế | Khóa ký token production |
-| Asymmetric decryption key | Backend hoặc KMS service | Giải mã/wrapping theo key usage | Khóa ký JWT không có quyền decrypt |
+| AS JWT signing key | Authorization server / signing boundary | Sign access tokens / ID tokens per profile | RS verification authority |
+| OAuth client `private_key_jwt` key | Confidential client | Sign client assertions sent to AS | AS key that mints access tokens |
+| mTLS client private key | OAuth client / workload | Prove certificate possession during TLS handshake | AS JWT signing key |
+| DPoP private key | OAuth client / key holder | Sign per-HTTP-request DPoP proofs | Bearer tokens or access token `jti` |
+| HSM admin / authentication key | Key infrastructure admins | HSM authentication/administration per design | Production token signing key |
+| Asymmetric decryption key | Backend or KMS service | Decrypt / unwrap per key usage | JWT signing key lacking decrypt permission |
 
-Nên tách **purpose**, **owner**, **principal** và **cryptographic usage** cho từng key. Một khóa có thể hỗ trợ nhiều primitive theo implementation nhưng **không có nghĩa nên tái dùng nó cho nhiều mục đích**.
+Separate **purpose**, **owner**, **principal**, and **cryptographic usage** per key. That a key supports multiple primitives in an implementation **does not mean you should reuse it across purposes**.
 
-## 3. Mô hình đe dọa: ai cố lạm dụng private key?
+## 3. Threat model: who tries to abuse a private key?
 
-Không chỉ attacker “đọc file PEM” mới đáng lo. Các tác nhân:
+Attackers who "read PEM files" are not the only concern. Adversaries and failure modes include:
 
-1. **External attacker** khai thác RCE/SSRF trên microservice có quyền KMS.
-2. **Insider** có quyền quản trị IAM/KMS nhưng không có quyền phát token.
-3. **Build/CI compromise** chèn signing code hoặc lấy credential deployment.
-4. **Compromised workload identity** bị dùng để gọi `Sign` trực tiếp.
-5. **Cross-tenant abuse**: service tenant A ký dữ liệu/token tenant B.
-6. **Confused deputy**: signing service hợp lệ bị API caller xúi ký JWT có claims quá quyền.
-7. **Key lifecycle misuse**: xóa/disable key sai, thay JWKS, làm mất availability hoặc acceptance.
-8. **Audit tampering**: kẻ có quyền ký cũng xóa vết yêu cầu ký.
+1. **External attackers** exploiting RCE/SSRF in a microservice granted KMS access.
+2. **Insiders** holding IAM/KMS admin rights without token-issuance authority.
+3. **Build/CI compromises** injecting signing code or harvesting deployment credentials.
+4. **Compromised workload identities** abused to invoke `Sign` directly.
+5. **Cross-tenant abuse:** a Tenant A service signing data or tokens for Tenant B.
+6. **Confused deputy:** a legitimate signing service tricked by an API caller into signing over-privileged JWT claims.
+7. **Key lifecycle misuse:** disabling/deleting active keys or swapping JWKS to break availability or trust.
+8. **Audit tampering:** an actor with signing rights erasing records of signing requests.
 
-### 3.1. Các tài sản cần bảo vệ
+### 3.1. Assets to protect
 
-| Tài sản | Nếu bị compromise | Ưu tiên bảo vệ |
+| Asset | If compromised | Protection priority |
 | --- | --- | --- |
 | Private signing key | Forged access/ID tokens | Non-exportability, least privilege, secure signing workflow |
-| KMS `Sign` authorization | Forged signatures không cần lấy private key | Narrow workload identity, purpose-bound signing service |
-| Key policy administration | Self-grant `Sign`, disable/delete, alter access | Separation of duties, approvals, audit |
-| JWKS/issuer metadata | Trust/key injection hoặc availability attack | Trusted publishing pipeline, TLS, change review |
-| Audit/signing event trail | Điều tra không biết ai ký gì | Durable protected logs, integrity/access control |
-| OAuth token issuance policy | Phát hành token sai scope/audience/user | Validated grant/actor checks, explicit claims policy |
+| KMS `Sign` authorization | Forged signatures without key exfiltration | Narrow workload identities, purpose-bound signing service |
+| Key policy administration | Self-granting `Sign`, disabling/deleting keys, altering access | Separation of duties, approvals, auditing |
+| JWKS / issuer metadata | Trust/key injection or availability attack | Trusted publishing pipeline, TLS, change review |
+| Audit / signing event trail | Investigators lose visibility into who signed what | Durable protected logs, integrity/access controls |
+| OAuth token issuance policy | Tokens issued with wrong scope/audience/subject | Validated grant/actor checks, explicit claims policy |
 
-### 3.2. Giới hạn bảo mật cần nói rõ
+### 3.2. Security boundaries to state clearly
 
-Kể cả nếu service chỉ có đúng `Sign`, attacker chiếm service đó **vẫn có thể ký trong phạm vi được phép**. Việc giảm blast radius cần **purpose-specific keys**, issuer/resource isolation, hạn mức, anomaly detection, rate limits, policy checks và thu hồi quyền khi incident.
+Even if a service holds strictly `Sign`, an attacker compromising that service **can still sign within its permitted boundary**. Containing blast radius requires **purpose-specific keys**, issuer/resource isolation, quotas, anomaly detection, rate limits, policy checks, and credential revocation during incidents.
 
-## 4. Ma trận quyền: use, export, manage và audit
+## 4. Permission matrix: use, export, manage, and audit
 
-Một permission model tốt không gộp mọi operation vào “key admin”.
+A sound permission model never bundles every operation into "key admin."
 
-| Quyền | Hoạt động minh họa | Chủ thể điển hình | Rủi ro nếu mở rộng quá mức |
+| Permission | Illustrative activity | Typical principal | Risk if over-granted |
 | --- | --- | --- | --- |
-| `Sign` | Ký JWS hoặc client assertion | Dedicated AS signer/client workload | Signing oracle, giả mạo token |
-| `Verify` hoặc đọc public key | Xác minh chữ ký | Resource server, verifier | Nhầm lẫn trust nếu public key source sai |
-| `Decrypt` / `UnwrapKey` | Giải mã/bóc khóa | Workload cần decrypt | Lộ plaintext/DEK từ ciphertext |
-| `Encrypt` / `WrapKey` | Mã hóa/bọc khóa | Authorized producer | Khóa dùng sai context/audience |
-| `GetPublicKey`/`DescribeKey` | Lấy metadata/public key | Verifier, operator | Lộ metadata; có thể hỗ trợ enumeration nếu không giới hạn |
-| `ExportPrivateKey` | Xuất key material nếu loại khóa cho phép | Thường **không ai** ở production signing key | Khóa rời vùng bảo vệ, sao chép không kiểm soát |
-| `CreateKey`/`ImportKeyMaterial` | Tạo/nhập khóa | Key provisioning pipeline | Key origins sai hoặc key injection |
-| `RotateKey`/`UpdateAlias` | Chuyển phiên bản đang dùng | Key operator được duyệt | JWT verify lỗi, key substitution |
-| `DisableKey`/`ScheduleDeletion` | Ngừng sử dụng hoặc xóa có điều kiện | SecOps/key custodian | Gián đoạn token issuance/verification |
-| `UpdateKeyPolicy`/`GrantAccess` | Thay quyền KMS/IAM | Security governance | Privilege escalation, tự cấp `Sign` |
-| `ReadAudit`/`ExportAudit` | Điều tra hoạt động sử dụng khóa | Auditors/SecOps | Rò metadata người dùng, xóa dấu |
+| `Sign` | Sign JWS or client assertion | Dedicated AS signer / client workload | Signing oracle, token forgery |
+| `Verify` or read public key | Verify signatures | Resource server, verifier | Trust confusion if public key source is wrong |
+| `Decrypt` / `UnwrapKey` | Decrypt / unwrap keys | Authorized decrypting workload | Plaintext/DEK disclosure from ciphertext |
+| `Encrypt` / `WrapKey` | Encrypt / wrap keys | Authorized producer | Keys misused across wrong contexts/audiences |
+| `GetPublicKey` / `DescribeKey` | Fetch metadata / public key | Verifiers, operators | Metadata leakage; aids enumeration if unbounded |
+| `ExportPrivateKey` | Export raw key material if key type permits | Usually **no one** for prod signing keys | Key leaves boundary; uncontrolled copies |
+| `CreateKey` / `ImportKeyMaterial` | Provision / import keys | Key provisioning pipeline | Untrusted key origins or key injection |
+| `RotateKey` / `UpdateAlias` | Switch active key version | Approved key operator | JWT verification outages, key substitution |
+| `DisableKey` / `ScheduleDeletion` | Suspend usage or schedule deletion | SecOps / key custodian | Token issuance or verification disruption |
+| `UpdateKeyPolicy` / `GrantAccess` | Alter KMS/IAM permissions | Security governance | Privilege escalation, self-granting `Sign` |
+| `ReadAudit` / `ExportAudit` | Investigate key usage | Auditors / SecOps | User metadata exposure, tampering |
 
-Tên action cụ thể tùy provider; đây là **permission taxonomy**, không phải một bảng IAM policy sao chép được cho tất cả KMS.
+Exact action names depend on provider; this is a **permission taxonomy**, not a copy-paste IAM policy across all KMS products.
 
-### 4.1. Quyền sử dụng không mặc định bao gồm quyền đọc khóa
+### 4.1. Permission to use does not imply permission to read the key
 
-Một service có thể gọi API `Sign(key_ref, digest/message)` mà **không bao giờ nhận private key bytes**. Với ký JWT bằng asymmetric key, hướng thiết kế này thường an toàn hơn đưa private key vào config/env.
+A service can call `Sign(key_ref, digest/message)` **without ever receiving private key bytes**. For asymmetric JWT signing, this design is far safer than placing private keys in configs or environment variables.
 
-### 4.2. “Read access” phải phân biệt metadata/public key và private key
+### 4.2. "Read access" must separate metadata/public keys from private keys
 
-Đọc `publicKey` từ JWKS không phải đọc private key. **`DescribeKey`** có thể cho biết metadata/usage nhưng không nên đồng nghĩa được `Sign`, `Decrypt` hoặc export.
+Fetching a `publicKey` from JWKS is not reading a private key. **`DescribeKey`** reveals metadata and key usage, and should never automatically grant `Sign`, `Decrypt`, or export rights.
 
-### 4.3. “Manage policy” có thể mạnh hơn “Sign”
+### 4.3. "Manage policy" can be stronger than `Sign`
 
-Một account không được phép ký nhưng có quyền `GrantSign` cho chính nó thực tế **có đường leo quyền tới ký**. Review phải nhìn **effective privileges**, bao gồm quyền đổi policy, assume role, impersonate service, deploy code và đổi KMS alias.
+An account barred from signing directly yet allowed to `GrantSign` to itself actually holds **an escalation path to signing**. Reviews must inspect **effective privileges**, including policy edits, role assumption, service impersonation, code deployments, and KMS alias changes.
 
-## 5. Least privilege: identity × key × action × context × time
+## 5. Least privilege: identity x key x action x context x time
 
-Một quy tắc phân quyền vững nên trả lời:
+A solid authorization rule answers:
 
-> Principal nào, sau khi được xác thực, có thể thực hiện action nào trên key cụ thể, từ trusted workload/context nào, vào thời điểm nào, và dưới điều kiện nghiệp vụ nào?
+> Which authenticated principal may perform which action on which specific key, from which trusted workload/context, at what time, and under what business conditions?
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 KMS_authorize =
@@ -159,43 +159,43 @@ AS_issue_token =
     AND signing_key_selection_policy
 ```
 
-**Cả hai điều kiện phải đúng** để phát token được phép. Nếu chỉ KMS check đúng, AS vẫn có thể ký token có `scope` hoặc `sub` do caller tùy ý cung cấp.
+**Both predicates must hold** to issue an authorized token. If only KMS checks pass, the AS could still sign tokens with caller-chosen `scope` or `sub`.
 
-### 5.1. Granularity khi cấp quyền
+### 5.1. Granularity when granting permissions
 
-- **Key:** chỉ đúng key ARN/resource ID/identifier đã chọn, không wildcard toàn project nếu không cần.
-- **Operation:** `Sign` trên signing key; không thêm `Decrypt`, `Export`, `Delete`.
-- **Principal:** một workload identity theo service/environment; không chia chung credential giữa apps.
-- **Context:** issuer, environment, zone, service account, trusted network/request origin, tags theo tính năng provider.
-- **Time:** short-lived workload credentials, temporary grants và recertification.
-- **Business context:** các claims/subject/audience do AS kiểm trong signing service, không mong KMS tự hiểu OAuth policy.
+- **Key:** target exact key ARN/resource ID/identifier rather than project-wide wildcards whenever possible.
+- **Operation:** grant `Sign` on signing keys; omit `Decrypt`, `Export`, and `Delete`.
+- **Principal:** one distinct workload identity per service and environment; never share credentials across apps.
+- **Context:** issuer, environment, zone, service account, trusted network/origin, and tags as supported by the provider.
+- **Time:** short-lived workload credentials, temporary grants, and periodic recertification.
+- **Business context:** claims, subjects, and audiences validated by the AS signing service, without expecting KMS to parse OAuth policies.
 
-### 5.2. Deny by default và không tự cấp lại
+### 5.2. Deny by default and forbid self-granting
 
-Không có key permission thì phải **từ chối**. Tránh policy wildcard hoặc cho owner tự thay permissions mà không có approval. Một KMS deny còn phải được bảo vệ khỏi đường bypass: assume privileged role, deploy code vào signer, thay policy-as-code repository, đổi alias hay sửa cấu hình issuer.
+Missing permission must result in **denial**. Avoid wildcard policies or letting owners edit their own grants without approval. Any KMS deny must also resist bypass routes: assuming privileged roles, deploying arbitrary code into the signer, editing policy-as-code repos, swapping aliases, or altering issuer config.
 
-## 6. Phân vai: signer, key custodian, security reviewer, auditor
+## 6. Role separation: signer, key custodian, security reviewer, auditor
 
-| Vai trò | Được phép | Không nên được phép cùng lúc |
+| Role | Permitted | Must NOT hold simultaneously |
 | --- | --- | --- |
-| **Token signing workload** | Yêu cầu `Sign` đúng key, đúng use case | Đọc/export private key, sửa key policy |
-| **Key provisioning operator** | Tạo key/alias theo change approval | Tự phát JWT production |
-| **Security policy administrator** | Review/áp IAM conditions/policies | Tự sử dụng private key để cấp token |
-| **Release/deployment operator** | Deploy phiên bản signer đã phê duyệt | Tự vượt review để sửa token claims policy |
-| **Auditor** | Đọc audit events theo scope | Ký token, sửa hoặc xóa audit records |
-| **Incident responder** | Thu hồi principal/disable key theo runbook | Quyền break-glass vĩnh viễn không ghi log |
+| **Token signing workload** | Request `Sign` on specific key for exact use case | Read/export private key, alter key policy |
+| **Key provisioning operator** | Create keys/aliases under change approval | Mint production JWTs unilaterally |
+| **Security policy administrator** | Review/enforce IAM conditions and policies | Directly use private keys to mint tokens |
+| **Release/deployment operator** | Deploy approved signer builds | Bypass review to alter token claims policies |
+| **Auditor** | Read scoped audit events | Sign tokens, modify or delete audit logs |
+| **Incident responder** | Revoke principals / disable keys per runbook | Permanent unlogged break-glass rights |
 
-### 6.1. Separation of duties không chỉ ở giao diện console
+### 6.1. Separation of duties goes beyond the UI console
 
-Nếu một người vừa có quyền merge code signer, vừa có quyền deploy không kiểm review, vừa quản trị IAM và tự xóa audit, việc gắn “role: observer” ở UI không tạo ranh giới thực. Cần xét **CI/CD permissions, IAM role assumption, KMS key policy, service account impersonation và audit access**.
+If one person can merge signer code, deploy unreviewed, administer IAM, and purge audits, labeling them "role: observer" in a console creates no real boundary. Inspect **CI/CD permissions, IAM role assumption, KMS key policies, service account impersonation, and audit permissions**.
 
 ### 6.2. Dual control / four-eyes principle
 
-Các thay đổi tác động lớn—cấp `Sign` cho principal mới, đổi production issuer key, disable signer, export khóa ngoại lệ—nên cân nhắc **two-person approval**, MFA/step-up, ticket/change ID, thời hạn và rollback plan theo risk policy.
+High-impact changes—granting `Sign` to a new principal, switching production issuer keys, disabling signers, or exceptional key exports—warrant **two-person approval**, MFA/step-up auth, ticket/change IDs, time bounds, and a rollback plan per risk policy.
 
-Không phải mọi HTTP request ký JWT đều yêu cầu hai người duyệt; dual control nhắm vào **thay đổi quyền và key operations nhạy cảm**, còn token issuance được tự động hóa trong phạm vi policy chặt.
+Not every individual JWT HTTP signing request requires two humans to approve; dual control guards **sensitive permission changes and key lifecycle operations**, while automated token issuance runs inside strict policy guardrails.
 
-## 7. Kiến trúc mẫu: chỉ dedicated signer có quyền dùng AS private key
+## 7. Reference architecture: only a dedicated signer may use the AS private key
 
 ```mermaid
 flowchart LR
@@ -214,29 +214,29 @@ flowchart LR
     KMS --> AUD
 ```
 
-Sơ đồ là **mô hình trách nhiệm**, không phải mô tả giao thức API KMS cụ thể. Một số AS gọi KMS trực tiếp thay vì qua signing service riêng. Điều không đổi:
+This diagram shows a **responsibility model**, not a specific KMS API protocol. Some AS implementations call KMS directly rather than routing through a separate signing service. What stays constant:
 
-1. **Chỉ signer workload** cần quyền dùng private signing key.
-2. **KMS/HSM** bảo vệ private key và kiểm permission mức key operation.
-3. **AS/signing policy** kiểm token contents và issuance authorization.
-4. **RS** chỉ có trusted public key/JWKS để verify, không có quyền `Sign`.
-5. **Audit** quan sát key uses, policy changes và suspicious signing, không chứa raw private key hoặc raw bearer tokens.
+1. **Only the signer workload** holds rights to invoke the private signing key.
+2. **KMS/HSM** guards the private key and enforces operation-level permissions.
+3. **AS/signing policy** validates token claims and issuance authorization.
+4. **RSs** hold only trusted public keys/JWKS to verify, never `Sign`.
+5. **Auditing** tracks key usage, policy edits, and suspicious signing without recording raw private keys or raw bearer tokens.
 
-### 7.1. Tại sao signing service cần boundary riêng?
+### 7.1. Why give the signing service its own boundary?
 
-Nếu mọi backend nhận quyền ký, bug ở service ít nhạy cảm có thể thành issuer compromise. Tập trung signing giảm số principals có `Sign` và tạo nơi áp policy, rate limit, audit, algorithm và token type.
+If every backend service holds signing permissions, a bug in a low-sensitivity service becomes an issuer-wide compromise. Centralizing signing shrinks the count of principals holding `Sign` and establishes one chokepoint for policy, rate limits, auditing, algorithms, and token types.
 
-**Tập trung không đồng nghĩa tin mọi caller**: signing service phải authenticate/authorize requests, không đơn giản nhận payload JSON bất kỳ rồi ký.
+**Centralizing does not mean trusting every caller:** the signing service must authenticate and authorize requests, never blindly signing arbitrary JSON payloads.
 
-### 7.2. Không trao signing key của AS cho API Gateway để “verify nhanh”
+### 7.2. Never give the AS signing key to an API Gateway "for faster verification"
 
-Gateway chỉ cần verification keys hoặc introspection. Nếu gateway có `Sign`, một RCE tại gateway có thể tác động mọi resource tin issuer. Sử dụng **public-key verification** khi profile phù hợp.
+Gateways only need verification keys or introspection. If a gateway holds `Sign`, an RCE at the gateway undermines every resource server trusting the issuer. Rely on **public-key verification** wherever the profile allows.
 
-## 8. Workload identity: ai đang gọi KMS?
+## 8. Workload identity: who is calling KMS?
 
-Một lệnh gọi KMS được thực hiện bằng một **principal**: service account, workload identity/federated identity, VM identity hoặc IAM role theo môi trường. **Không dùng API key/KMS credential lâu hạn chia sẻ** làm danh tính cho nhiều services nếu có thể tránh.
+Every KMS call runs under a **principal**: service account, federated workload identity, VM identity, or environment IAM role. **Avoid long-lived shared API keys/KMS credentials** across services whenever possible.
 
-### 8.1. Danh tính workload phải có biên rõ
+### 8.1. Workload identities require sharp boundaries
 
 ```text
 prod-token-signer  -> Sign on prod-AS-access-token-key
@@ -247,53 +247,53 @@ key-rotation-job   -> Create/Rotate/Alias subject to approval
 audit-reader       -> Read scoped key-use/audit logs only
 ```
 
-Đây là **mẫu phân vai**, không phải cú pháp IAM của một nhà cung cấp. Tên principal và permissions thật phụ thuộc cloud/KMS/HSM.
+This is an **illustrative role layout**, not cloud provider IAM syntax. Exact principal names and permissions vary by cloud/KMS/HSM.
 
-### 8.2. Workload federation và credentials ngắn hạn
+### 8.2. Workload federation and short-lived credentials
 
-Khi có thể, ưu tiên **short-lived service credentials** dựa trên workload identity federation thay vì đưa cloud secret tĩnh vào config map hoặc biến môi trường lâu hạn. Đảm bảo federation có trust mapping chặt (subject, issuer, audience của workload token, cluster/service identity, repository/build conditions).
+Whenever available, prefer **short-lived service credentials** issued via workload identity federation over embedding static cloud secrets in ConfigMaps or long-lived environment variables. Enforce tight trust bindings (workload token subject, issuer, audience, cluster/service identity, repository/build constraints).
 
-**Một OIDC token dùng để xác thực workload với cloud không phải JWT access token cho Orders API**; không nhầm audience và token type của các hệ thống này.
+**An OIDC token used to authenticate a workload to the cloud is NOT an OAuth access token for Orders API**; keep their audiences and token types strictly separate.
 
-### 8.3. Đề phòng khả năng impersonate/deploy
+### 8.3. Defend against impersonation and deployment escalation
 
-Nếu attacker không có `kms.sign` nhưng có thể **deploy code vào signer pod** hoặc **assume service identity** của signer, họ có thể gián tiếp gọi `Sign`. Vì vậy permission review gồm:
+Even without direct `kms.sign`, an attacker able to **deploy code into the signer pod** or **assume the signer's service identity** can indirectly call `Sign`. Permission reviews must therefore inspect:
 
-- Ai có quyền sửa deployment/CI variables/image?
-- Ai có quyền chạy command trong pod/VM signer?
-- Ai có quyền create job với service account signer?
-- Ai có quyền mint/federate credentials cho identity signer?
-- Ai có quyền update key policy/alias/key grants?
+- Who can modify deployments, CI variables, or container images?
+- Who can exec commands inside signer pods or VMs?
+- Who can schedule jobs under the signer's service account?
+- Who can mint or federate credentials for the signer identity?
+- Who can update key policies, aliases, or key grants?
 
-**Effective access ≠ chỉ những entries trong một IAM policy gắn trực tiếp vào principal.**
+**Effective access != only entries directly attached to a principal in one IAM policy.**
 
-## 9. KMS/HSM: non-exportable giảm tác hại gì và không giải quyết gì?
+## 9. KMS/HSM: what non-exportability prevents and what it leaves open
 
-Một key được đánh dấu **non-exportable** và tạo trong KMS/HSM có thể ngăn lấy private key bytes bằng API thông thường. Điều này giúp giảm rủi ro key exfiltration và cho phép ghi audit key operations. Nhưng:
+A key marked **non-exportable** and generated inside KMS/HSM blocks normal API extraction of private key bytes. That lowers key exfiltration risk and provides key-operation audit trails. Still:
 
-- Principal có `Sign` vẫn có thể dùng private key qua API.
-- Người có quyền đổi policy có thể cấp `Sign` cho một principal khác.
-- App có thể ký message sai nếu key-use authorization không kiểm claims.
-- KMS API có thể ký **digest** hoặc **raw message** theo kiểu algorithm/provider; không tự biết JWS profile.
-- Không chứng minh token phù hợp `aud`, `scope`, `exp`, `typ`.
-- Không thay key rotation, monitoring, compromise handling hoặc business authorization.
+- Any principal holding `Sign` can exercise the private key via API.
+- Anyone able to edit policies can grant `Sign` to another principal.
+- Applications can sign wrong messages if key-use authorization ignores claims.
+- KMS APIs sign **digests** or **raw messages** per algorithm/provider without understanding JWS profiles natively.
+- It does not prove tokens satisfy `aud`, `scope`, `exp`, or `typ`.
+- It does not replace key rotation, monitoring, compromise response, or business authorization.
 
-### 9.1. Key material custody và key-use authority là hai trục
+### 9.1. Key material custody and key-use authority are two axes
 
-| Cách lưu key | Quyền key material | Quyền key use | Kết luận |
+| Key storage approach | Key material access | Key usage authority | Assessment |
 | --- | --- | --- | --- |
-| PEM trong env cho nhiều services | Private key có thể bị đọc/sao chép | Mọi service có thể ký cục bộ | Blast radius lớn |
-| PEM trong secret manager cho signer duy nhất | Signer có thể đọc material vào memory | Hạn chế ở signer theo secret access | Tốt hơn, nhưng vẫn có exfiltration risk |
-| KMS non-exportable; signer có `Sign` | Service không đọc private key | Chỉ được ký theo IAM/KMS policy | Giảm key theft, cần chặn signing oracle |
-| HSM với application-level policy + strict role separation | Key custody hạn chế | Ký theo approved workflow | Giảm cả exfiltration và misuse, vẫn cần bảo vệ app |
+| PEM in env across many services | Private key readable and copyable | Every service can sign locally | Massive blast radius |
+| PEM in secret manager for single signer | Signer loads key material into RAM | Limited to signer by secret ACL | Better, still carries exfiltration risk |
+| Non-exportable KMS; signer has `Sign` | Service never reads private bytes | Bounded by IAM/KMS policy | Cuts key theft; must still block signing oracles |
+| HSM with app policy + strict role separation | Restricted key custody | Signs strictly along approved workflows | Reduces both exfiltration and misuse; app hardening still vital |
 
-### 9.2. HSM không phải công cụ phân quyền nghiệp vụ
+### 9.2. An HSM is not a business authorization engine
 
-HSM có thể kiểm user/partition/key permissions và thực thi cryptographic algorithms, nhưng **thường không biết** customer ABC có đồng ý scope `payments.refund` hay không. AS phải đưa quyết định nghiệp vụ ra trước **hoặc trong** tầng signing policy đáng tin.
+An HSM validates user/partition/key permissions and executes cryptographic primitives, yet **typically knows nothing** about whether customer ABC consented to `payments.refund`. The AS must make business decisions before—or inside—a trusted signing policy boundary.
 
-## 10. Signing oracle / confused deputy: nguy cơ dù private key không thể xuất
+## 10. Signing oracle / confused deputy: the risk even when keys cannot be exported
 
-Một signer tự động có API:
+Suppose an automated signer exposes:
 
 ```http
 POST /internal/sign-jwt HTTP/1.1
@@ -307,11 +307,11 @@ Content-Type: application/json
  "exp":1795000999}
 ```
 
-Nếu request từ **bất kỳ service có authentication** đều được ký, caller có thể chỉ định claims vượt quyền. KMS vẫn ký đúng key, nhưng ứng dụng đã biến nó thành **JWT minting oracle**.
+If requests from **any authenticated internal service** get signed blindly, callers can specify over-privileged claims. KMS dutifully signs with the real key, turning the application into a **JWT minting oracle**.
 
-### 10.1. Đưa policy vào trước hoạt động ký
+### 10.1. Enforce policy prior to signing
 
-Signer không nên nhận “arbitrary claims to sign” từ tất cả callers. Thay vào đó nó nhận:
+The signer should not accept "arbitrary claims to sign" from arbitrary callers. Instead it accepts structured intent:
 
 ```text
 issue_access_token(
@@ -322,39 +322,39 @@ issue_access_token(
 )
 ```
 
-Sau đó **AS** kiểm grant/token issuance state và tự xây claims theo nguồn tin cậy, rồi gửi protected JWS signing input tới KMS.
+Then **the AS** verifies grant/token issuance state, constructs claims from authoritative sources, and sends the protected JWS signing input to KMS.
 
-### 10.2. Ràng buộc caller với token purpose
+### 10.2. Bind callers to allowed token purposes
 
-| Caller | Hành động được phép | Hành động không được phép |
+| Caller | Permitted action | Forbidden action |
 | --- | --- | --- |
-| AS authorization-code handler | Ký AT sau khi code/PKCE/client/grant được xác minh | Ký AT cho subject/audience bất kỳ |
-| AS client-credentials handler | Ký service AT theo client/scope/resource đã đăng ký | Ký user-impersonation token tùy ý |
-| OIDC ID-token handler | Ký ID token cho RP/audience theo authentication event | Ký OAuth AT với client audience thay vì RS |
-| Orders API | **Không được ký** AS AT | Chuyển caller-supplied payload thành JWT |
-| Admin console | Request revoke/grant policy theo quyền; không trực tiếp `Sign` | Ký `admin` token bằng nút “debug” |
+| AS authorization-code handler | Sign AT once code/PKCE/client/grant verified | Mint AT for arbitrary subject/audience |
+| AS client-credentials handler | Sign service AT per registered client/scope/resource | Mint arbitrary user-impersonation tokens |
+| OIDC ID-token handler | Sign ID token for RP/audience after auth event | Mint OAuth AT with client audience instead of RS |
+| Orders API | **Never signs** AS ATs | Convert caller-supplied payloads into JWTs |
+| Admin console | Submit revoke/grant requests per role; never call `Sign` directly | Mint `admin` tokens via a "debug" button |
 
-### 10.3. Chặn bypass từ raw KMS credentials
+### 10.3. Block bypasses via raw KMS credentials
 
-Nếu signing service áp strict claims policy nhưng caller khác cũng có direct `kms.sign` trên cùng key, caller có thể **bỏ qua service**. Chỉ signer được cấp key-use permission; các clients gửi request qua **API business/authz boundary**. Quan trọng là kiểm **tất cả đường direct và indirect** tới key-use operation.
+If a signing service enforces strict claims validation while another caller also holds direct `kms.sign` on the same key, that caller can **bypass the service**. Grant key-use rights exclusively to the signer; all callers go through the **business/authorization API boundary**. Verify **every direct and indirect path** to key usage.
 
-## 11. Phân tách khóa theo issuer, environment, tenant và token purpose
+## 11. Separating keys by issuer, environment, tenant, and token purpose
 
-Nếu nhiều hệ thống cùng dùng một private key, việc một hệ thống bị xâm nhập có thể tác động tất cả những nơi chấp nhận public key của nó. **Key separation** giúp giảm **blast radius**.
+When multiple systems share a single private key, a breach in one undermines every verifier trusting the matching public key. **Key separation** contains **blast radius**.
 
-| Phạm vi | Phân tách khuyến nghị theo risk | Điều kiện phải kiểm |
+| Dimension | Recommended risk-based separation | Verification condition |
 | --- | --- | --- |
-| **Production vs staging/development** | Tách keys, IAM principals, issuer/JWKS, trust configs | Prod RS không tin staging key/issuer |
-| **AS access token vs OIDC ID token** | Có thể tách signing keys theo purpose khi hệ thống hỗ trợ/risk yêu cầu | Dù dùng chung key vẫn phải tách `typ`/audience/token validation |
-| **Issuer A vs issuer B** | Tách key owner/trust namespaces | RS không tin issuer mới chỉ vì key ID trùng |
-| **Tenant A vs tenant B** | Tách signing permissions/keys hoặc tối thiểu tenant-bound issuance/trust policies | Tenant A không thể ký claim cho tenant B |
-| **Client assertion vs AS-issued AT** | Tách key custody theo client và AS | Client key không có authority ký AT |
-| **DPoP/mTLS vs server token signing** | Tách key purposes và principals | Proof-of-possession không trao quyền token issuance |
-| **Online signer vs offline root/certification key** | Tách operational controls và key custody | Online app không có quyền dùng offline root |
+| **Production vs staging/dev** | Separate keys, IAM principals, issuers/JWKS, and trust configs | Prod RS rejects staging keys and issuers |
+| **AS access token vs OIDC ID token** | Separate signing keys by purpose when supported/needed by risk | Even if shared, enforce `typ`/audience/token checks |
+| **Issuer A vs Issuer B** | Separate key owners and trust namespaces | RS never trusts another issuer solely due to matching key IDs |
+| **Tenant A vs Tenant B** | Separate signing keys/permissions or strict tenant-bound issuance/trust rules | Tenant A cannot mint claims for Tenant B |
+| **Client assertions vs AS ATs** | Separate custody between client and AS | Client keys hold zero authority to mint ATs |
+| **DPoP/mTLS vs server token signing** | Separate key purposes and principals | Proof-of-possession never grants issuance rights |
+| **Online signers vs offline root/CA keys** | Separate operational controls and custody | Online apps cannot invoke offline root keys |
 
-**Không nhất thiết** mỗi tenant phải có một asymmetric signing key riêng; điều đó phụ thuộc chi phí, số tenants, JWKS management, trust boundaries và threat model. Nhưng **tenant isolation phải được thực thi**, bất kể key sharing policy.
+It is **not always mandatory** to give every tenant a dedicated asymmetric signing key; that depends on cost, tenant count, JWKS complexity, trust boundaries, and threat models. **Tenant isolation must still be enforced** regardless of key sharing.
 
-### 11.1. Phân vùng key namespace
+### 11.1. Key namespace partitioning
 
 ```text
 prod/as-a/at-signing/key-v4       -> prod-as-a-signer only
@@ -364,17 +364,17 @@ staging/as-a/at-signing/key-v5    -> staging signer only
 dev/as-a/at-signing/test-key     -> local/test environment only
 ```
 
-Đây là sơ đồ đặt tên **minh họa**. Provider có thể dùng key IDs/ARNs/versions không theo format trên. Không suy ra key có quyền sử dụng dựa vào **prefix tên** mà thiếu resource IAM/policy kiểm chứng.
+This naming layout is **illustrative**. Providers may use key IDs, ARNs, or versions with different syntax. Never assume a key's **name prefix** grants or enforces permissions without verified resource IAM policies.
 
-### 11.2. `kid` không thay key access control
+### 11.2. `kid` never replaces key access control
 
-JOSE `kid` là **key identifier hint** để verifier tìm đúng public key trong **tập khóa đã tin cậy**. Nó không phải principal ID, không phải password để dùng KMS và không được chấp nhận như quyền ký.
+JOSE `kid` is a **key identifier hint** helping verifiers pick the matching public key from a **trusted key set**. It is not a principal ID, not a KMS authentication secret, and never proof of signing authority.
 
-Ví dụ hai issuers cùng dùng `kid=key-1`; RS phải giữ namespace theo issuer, không tự chọn một key từ global JWKS chỉ bằng `kid`.
+For example, if two issuers both use `kid=key-1`, the RS must scope trust strictly by issuer rather than picking keys from a shared global JWKS by `kid` alone.
 
-### 11.3. Mismatch giữa signer và issuer
+### 11.3. Signer vs issuer mismatches
 
-Signing service không được ký JWT với `iss=https://issuer-b.example` bằng key của issuer A chỉ vì caller gửi một chuỗi `iss`. Đặt issuer/key mapping trong trusted configuration:
+A signing service must never sign a JWT claiming `iss=https://issuer-b.example` using Issuer A's key merely because a caller passed that `iss` string. Store issuer-to-key mappings in trusted configuration:
 
 ```text
 trusted_mapping:
@@ -388,11 +388,11 @@ trusted_mapping:
     token_profiles: [oauth_access_token]
 ```
 
-Nguồn policy phải được bảo vệ và review, không lấy trực tiếp từ token/request untrusted.
+Protect and review this policy source; never derive it from untrusted tokens or requests.
 
-## 12. JWT/JWS: private key được dùng để ký điều gì?
+## 12. JWT/JWS: what exactly is the private key signing?
 
-Một JWT access token dạng JWS compact:
+A compact JWS JWT access token has the form:
 
 ```text
 BASE64URL(UTF8(protected_header))
@@ -402,17 +402,17 @@ BASE64URL(UTF8(protected_header))
   + BASE64URL(signature)
 ```
 
-**Signing input** của JWS compact là:
+The compact JWS **signing input** is:
 
 ```text
 BASE64URL(protected_header) + "." + BASE64URL(payload)
 ```
 
-Các chi tiết JOSE encoding, key type và signature representation nên do **thư viện JOSE được duy trì** quản lý. Caller không nên tự xây thuật toán JWT ký bằng một hàm Base64/`Signature.sign()` rồi đoán format.
+Encoding details, key types, and signature representations should be handled by a **maintained JOSE library**. Callers should never hand-roll JWT signing by concatenating Base64 strings and guessing `Signature.sign()` formats.
 
-### 12.1. Signing key được phép ký một profile cụ thể
+### 12.1. Signing keys are authorized for specific profiles
 
-Ví dụ access-token profile:
+Illustrative access-token profile:
 
 ```json
 {
@@ -427,41 +427,41 @@ Ví dụ access-token profile:
 }
 ```
 
-Các claims và timestamps **chỉ là ví dụ**. Để ký hợp lệ, AS cần xác minh grant/actor, client, audience/resource, scope và lifetime. Một KMS có `Sign` chỉ xác minh key-use IAM; nó **không xác nhận user-42 có quyền Orders**.
+These claims and timestamps are **illustrative only**. To sign legitimately, the AS must verify grant/actor, client, audience/resource, scope, and lifetime. A KMS checking `Sign` enforces key-use IAM; it **never verifies whether `user-42` is authorized for Orders**.
 
-### 12.2. Cấm arbitrary claims
+### 12.2. Forbid arbitrary claims
 
-Một signing endpoint nhận object tùy ý rồi ký cho mọi caller là **token minting service không có authorization**. Nên xây claims từ:
+An endpoint accepting arbitrary JSON objects and signing them for any caller is an **unconstrained token-minting service**. Construct claims exclusively from:
 
-- Authenticated OAuth grant/client/session records.
-- Registered scopes/resources và các authorization decisions.
-- AS issuer configuration (cố định).
-- Signing policy/version, token type và intended recipient.
-- Server-side clock và `exp` bound policy.
+- Authenticated OAuth grant, client, and session records.
+- Registered scopes, resources, and authorization decisions.
+- Fixed AS issuer configuration.
+- Signing policy version, token type, and intended recipient.
+- Server-side clocks and bounded `exp` limits.
 
-Không cho caller gửi `sub=admin`, `scope=*`, `iss=trusted-issuer` hay `exp=10 years` rồi ký nguyên.
+Never let callers submit `sub=admin`, `scope=*`, `iss=trusted-issuer`, or `exp=10 years` and sign verbatim.
 
-### 12.3. `alg`/key type binding
+### 12.3. `alg`/key-type binding
 
-Trong JWS, `alg` phải nằm trong **allowlist được issuer/AS và verifier đồng thuận**, tương thích private key type và provider. Ví dụ `RS256`, `PS256`, `ES256` hoặc `EdDSA` có chữ ký/parameters khác nhau; không để JWT header từ caller chọn thuật toán bất kỳ.
+In JWS, `alg` must belong to an **allowlist agreed upon by the issuer/AS and verifiers**, aligned with the private key type and provider. Algorithms like `RS256`, `PS256`, `ES256`, and `EdDSA` have distinct signature formats and parameters; never let an incoming JWT header pick arbitrary algorithms.
 
-Đặc biệt không chấp nhận `alg=none` khi token profile yêu cầu signed JWT. **Một key-use permission đúng không cứu được verifier chấp nhận token không ký**.
+Crucially, never accept `alg=none` when a signed JWT is required. **Strict key-use permissions cannot save a verifier that accepts unsigned tokens.**
 
-### 12.4. JWS vs JSON payload signing
+### 12.4. JWS vs plain JSON payload signing
 
-Nếu KMS API nhận **message bytes** hoặc **digest** tùy thuật toán, adapter phải dùng đúng contract của KMS và JOSE:
+Depending on algorithm and KMS API (`message` bytes vs `digest`), adapters must strictly follow both KMS and JOSE contracts:
 
-- Kiểm rõ có phải KMS tự hash hay caller cần pre-hash.
-- Chọn signature algorithm/parameters chính xác.
-- Với ECDSA, đối chiếu DER encoding của provider với JOSE `R || S` raw format khi library yêu cầu.
-- Với RSA-PSS, chọn đúng parameter/salt-length/profile.
-- Không double hash, không ký plain JSON thay cho JWS signing input.
+- Verify whether KMS hashes internally or requires a pre-hashed digest.
+- Pick exact signature algorithm and parameter specifications.
+- For ECDSA, convert provider DER signatures to JOSE `R || S` raw framing where required by the library.
+- For RSA-PSS, enforce exact hash, MGF1, and salt-length parameters.
+- Never double-hash, and never sign raw JSON instead of the JWS signing input.
 
-**Đừng copy mã ký AES/RSA từ ví dụ không cùng profile** rồi dùng để phát OAuth access token.
+**Never copy AES/RSA signing code from an unrelated tutorial** and reuse it to issue OAuth access tokens.
 
-## 13. Public JWKS publishing khác quyền dùng private key
+## 13. Public JWKS publishing differs from private key usage
 
-RS xác minh asymmetric JWT qua **public key** do issuer công bố trong JWKS. Public key có thể được phân phối rộng, nhưng **nguồn công bố JWKS và issuer mapping phải đáng tin**.
+RSs validate asymmetric JWTs using **public keys** published in the issuer's JWKS. Public keys can be shared broadly, yet **the JWKS publishing source and issuer mapping must remain trustworthy**.
 
 ```mermaid
 sequenceDiagram
@@ -471,64 +471,64 @@ sequenceDiagram
     participant RS as Resource server
     AS->>KMS: Sign JWS input (authorized key+principal)
     KMS-->>AS: JWS signature
-    AS-->>RS: OAuth JWT access token qua client
+    AS-->>RS: OAuth JWT access token via client
     RS->>JWKS: Fetch trusted issuer's public keys
-    JWKS-->>RS: JWK with kid, kty, alg/use as profile
+    JWKS-->>RS: JWK with kid, kty, alg/use per profile
     RS->>RS: Select trusted key + verify signature
     RS->>RS: Check iss, aud, typ, exp, scope, object
 ```
 
-Sơ đồ bỏ qua HTTP client đi giữa AS và RS để nhấn mạnh ranh giới key custody. RS **không gọi KMS `Sign`** để verify JWS.
+This diagram omits the client HTTP hop between AS and RS to highlight the key custody boundary. The RS **never calls KMS `Sign`** to verify JWS tokens.
 
-### 13.1. Chỉ public JWK được công bố
+### 13.1. Publish strictly public JWKs
 
-Khi xuất JWKS cho RS:
+When publishing JWKS for RSs:
 
-- Chỉ công bố **public fields** của asymmetric keys (ví dụ RSA `n`/`e`, EC `crv`/`x`/`y`, tùy kty).
-- **Không công bố private JWK fields** như RSA private parameters hoặc EC `d`.
-- `kid` phải ổn định trong vòng đời key publication/validation policy.
-- Các fields như `use`, `key_ops`, `alg` cần được kiểm compatibility với token profile.
-- Kiểm trusted source, TLS và cache/key-rotation policy.
+- Include **public fields only** for asymmetric keys (e.g., RSA `n`/`e`, EC `crv`/`x`/`y`, depending on `kty`).
+- **Never include private JWK fields** like RSA private parameters or EC `d`.
+- Keep `kid` stable across publication and validation policies.
+- Ensure `use`, `key_ops`, and `alg` align with the token profile.
+- Enforce trusted sources, TLS, and cache/key-rotation policies.
 
-### 13.2. Không tin `jku` hoặc `x5u` do token tự khai
+### 13.2. Never trust self-asserted `jku` or `x5u` headers
 
-JWT header có thể chứa `jku`/`x5u` hoặc `kid`. Nếu RS tự tải JWKS từ URL attacker đưa vào, hắn có thể tự ký token bằng private key **của chính hắn** rồi khiến RS tin public key tương ứng. Chọn key từ **trusted issuer JWKS** đã cấu hình, không từ header của token chưa xác minh.
+JWT headers may contain `jku`, `x5u`, or `kid`. If an RS blindly fetches JWKS from a URL injected by an attacker, the attacker can sign tokens using **their own private key** and trick the RS into trusting their matching public key. Always resolve keys from **preconfigured trusted issuer JWKS**, never from unverified token headers.
 
-### 13.3. JWKS admin cũng là vị trí nhạy cảm
+### 13.3. JWKS admin is also a critical privilege
 
-Kẻ có quyền thay public key ở JWKS có thể đưa key của mình vào trust set, khiến chữ ký attacker được chấp nhận nếu RS không có bảo vệ bổ sung. Vì vậy **quyền sửa JWKS/trust config** có thể gần tương đương quyền ký giả token; cần phê duyệt, audit và tách khỏi developer ít quyền.
+Anyone able to alter public keys inside JWKS can inject their own key into the trust set, allowing attacker signatures to pass unless blocked by additional verifier controls. Consequently, **editing JWKS/trust config** carries impact comparable to forging signatures; require approvals, audits, and separation from lower-privilege developers.
 
-## 14. Key lifecycle và permission changes theo từng giai đoạn
+## 14. Key lifecycle and permission changes across phases
 
-Key management bao gồm **tạo → kích hoạt → sử dụng → rotate → retire/disable → hủy theo policy**. Những giai đoạn này cần vai trò và kiểm soát khác nhau.
+Key management spans **generate -> activate -> use -> rotate -> retire/disable -> destroy per policy**. Each phase demands distinct roles and safeguards.
 
-| Giai đoạn | Ai thực hiện | Quyền tối thiểu | Điều cần kiểm/audit |
+| Phase | Operator | Minimum permission | Checks / audits required |
 | --- | --- | --- | --- |
-| Generate/import | Provisioning service/key custodian | Create/import theo approval | Entropy, key origin, algorithm, purpose |
-| Activate/enable | Authorized key operator | Enable/alias update được duyệt | Key state, release ID, issuer mapping |
-| Sign token | Dedicated signing workload | `Sign` trên key đã chấp thuận | Principal, key, algorithm, token purpose, policy version |
+| Generate/import | Provisioning service / key custodian | Approved create/import | Entropy, key origin, algorithm, purpose |
+| Activate/enable | Authorized key operator | Approved enable / alias update | Key state, release ID, issuer mapping |
+| Sign tokens | Dedicated signing workload | `Sign` on approved key | Principal, key, algorithm, token purpose, policy version |
 | Publish public key | Trusted JWKS publisher | Read/export **public** metadata | JWKS key set integrity, `kid` |
-| Rotate | Key rotation operator | Create/activate/retire/alias | Overlap và RS readiness |
-| Disable in incident | Security response role | Disable/revoke grants according to runbook | Blast radius, rollback strategy |
-| Delete/destroy | Key custodian with approval | Scheduled destruction only | Retention, cryptoperiod/legal hold, backups |
+| Rotate | Key rotation operator | Create/activate/retire/alias | Overlap window and RS readiness |
+| Disable in incident | Security response role | Disable/revoke grants per runbook | Blast radius, rollback rules |
+| Delete/destroy | Approved key custodian | Scheduled destruction only | Retention, cryptoperiod/legal hold, backups |
 
-### 14.1. Key states và behavior
+### 14.1. Key states and behavior
 
-KMS/HSM thường có trạng thái key **enabled, disabled, pending deletion** hoặc tương đương. Nên kiểm trạng thái trước use, chặn ký bằng khóa đã retire/disabled và theo dõi signing failures. Không mặc định “key bị disable” khiến tất cả JWT đã ký **lập tức không thể verify**: RS có thể đã cache public key và vẫn chấp nhận tokens theo policy.
+KMS/HSM providers typically expose states like **enabled, disabled, pending deletion**, or equivalents. Check key state prior to use, block signing with retired/disabled keys, and alert on signing failures. Never assume "disabling the key" makes already-issued JWTs **instantly unverifiable**: RSs may hold cached public keys and accept valid tokens per policy.
 
-### 14.2. Key cryptoperiod và token lifetime
+### 14.2. Key cryptoperiod vs token lifetime
 
-**Cryptoperiod** là giai đoạn được phép sử dụng key cho mục đích mật mã theo policy; **token lifetime** là khoảng hiệu lực của JWT/opaque token. Hai thời gian liên quan nhưng không đồng nhất:
+A **cryptoperiod** is the policy-approved window during which a key may be used cryptographically; **token lifetime** is the validity window of an issued JWT or opaque token. They are related but distinct:
 
-- Sau khi key ngừng **ký mới**, public key có thể cần còn **được xác minh** cho tokens chưa hết `exp`.
-- Signing key bị **compromise** có thể buộc loại bỏ public key/deny tokens sớm hơn, chấp nhận tác động availability theo incident plan.
-- Key mới có thể được publish trước khi AS bắt đầu ký để RS làm nóng JWKS cache.
+- After a key stops **signing new tokens**, its public key often remains **trusted for verification** until unexpired tokens reach `exp`.
+- Key **compromise** can force stripping public-key trust and denying tokens early, accepting planned availability trade-offs per incident runbooks.
+- New keys can be published prior to signing switchover so RSs warm their JWKS caches.
 
-### 14.3. Key rotation không phải chỉ đổi `kid` string
+### 14.3. Key rotation is more than swapping a `kid` string
 
-`kid` là identifier. Nếu đổi `kid` mà vẫn dùng cùng key material, **không phải** rotation cryptographic key theo nghĩa thay vật liệu bí mật. Ngược lại, key material đổi nhưng JWKS chưa publish đúng sẽ làm RS verify thất bại.
+`kid` is merely an identifier. Changing `kid` while keeping the identical underlying key material is **not** a cryptographic key rotation. Conversely, changing the private key material without updating published JWKS breaks RS verification.
 
-## 15. Kế hoạch rotation an toàn cho JWT signing key
+## 15. Safe rotation plan for JWT signing keys
 
 ```mermaid
 sequenceDiagram
@@ -549,36 +549,36 @@ sequenceDiagram
     OPS->>JWKS: Retire old public key after safe window
 ```
 
-### 15.1. Một runbook thực tế
+### 15.1. Practical rotation runbook
 
-1. Tạo key mới đúng algorithm/size/purpose, không export private material.
-2. Kiểm security policy cấp **chỉ** signer production mới có `Sign`.
-3. Public JWK mới được publish trên **trusted issuer JWKS**.
-4. Xác minh resource servers fetch/cached key mới và có negative tests.
-5. Chuyển AS signing pointer/alias theo rollout/canary.
-6. Theo dõi tỷ lệ tokens ký bởi `kid` cũ/mới, unknown-kid và signature errors.
-7. Ngừng dùng khóa cũ cho issuance.
-8. Giữ **public verification key** cũ đủ lâu cho tokens đã phát còn hiệu lực, trừ khi key compromise yêu cầu revoke sớm.
-9. Disable/retire private key cũ theo cryptoperiod/policy.
-10. Audit key grants, alias changes, rollout approvals, việc xóa quyền cũ.
+1. Generate the new key with exact algorithm, size, and purpose; never export private material.
+2. Verify policy grants `Sign` **exclusively** to the production signer.
+3. Publish the new public JWK on the **trusted issuer JWKS**.
+4. Confirm resource servers fetch and cache the new key and pass negative tests.
+5. Roll over the AS signing pointer/alias via canary deployment.
+6. Monitor ratios of tokens signed by old vs new `kid`, unknown-kid errors, and signature failures.
+7. Stop issuing new tokens with the old key.
+8. Keep the old **public verification key** live long enough for valid unexpired tokens, unless compromise forces early cutoff.
+9. Disable/retire the old private key per cryptoperiod policy.
+10. Audit key grants, alias transitions, rollout approvals, and removal of stale permissions.
 
-### 15.2. Điều cần tránh khi chuyển alias
+### 15.2. Pitfalls when switching aliases
 
-Một permission `Sign on alias=prod/current` có thể vô tình cấp quyền dùng **mọi key tương lai** mà alias được trỏ tới, tùy semantics của provider. Phải hiểu quyền được đánh giá trên **alias hay underlying key resource** và kiểm role không thể tự thay alias.
+Granting `Sign on alias=prod/current` can unintentionally grant access to **any future key** targeted by that alias, depending on provider semantics. Verify whether permissions bind to the **alias or underlying key resource**, and ensure roles cannot repoint aliases unilaterally.
 
 ### 15.3. Key rotation rollback
 
-Rollback chỉ được dùng nếu key cũ chưa compromise và vẫn đáp ứng policy. Nếu key bị lộ, “rollback cho dịch vụ chạy” có thể mở lại quyền ký giả. Cần phối hợp AS/RS, JWKS, client tokens, cache và sự cố khóa theo risk.
+Rollback is permissible only if the old key remains uncompromised and compliant with policy. If a key leaked, "rolling back to restore uptime" reopens forged token signing. Coordinate AS, RS, JWKS, client tokens, caches, and incident posture by risk.
 
-## 16. Private key của OAuth client: `private_key_jwt` không phải khóa AS
+## 16. OAuth client private keys: `private_key_jwt` is not the AS key
 
-Trong OAuth 2.0, confidential client có thể xác thực với token endpoint bằng **JWT client assertion được ký bằng private key của client**, ví dụ phương pháp **`private_key_jwt`** theo RFC 7523/OIDC client authentication profiles.
+In OAuth 2.0, confidential clients can authenticate to the token endpoint using a **JWT client assertion signed with the client's private key**, such as **`private_key_jwt`** under RFC 7523 / OIDC client auth profiles.
 
-Các lớp tin cậy:
+Trust layers:
 
-- **Client** giữ private key và chỉ có quyền ký **client assertion** cho danh tính chính mình.
-- **AS** giữ public key/certificate/JWKS của client hoặc registration trust để verify assertion.
-- **AS** giữ **private signing key khác** để phát access token/ID token.
+- The **client** holds its private key and is authorized solely to sign **client assertions** for its own identity.
+- The **AS** holds the client's registered public key/certificate/JWKS to verify assertions.
+- The **AS** uses a **separate private signing key** to mint access tokens and ID tokens.
 
 ```mermaid
 sequenceDiagram
@@ -596,9 +596,9 @@ sequenceDiagram
     AS-->>C: Access token (+ refresh token if issued)
 ```
 
-### 16.1. Client assertion gồm claims nào?
+### 16.1. Which claims go into a client assertion?
 
-Một assertion JWT theo RFC 7523 client authentication thường có:
+An RFC 7523 client authentication JWT typically includes:
 
 ```json
 {
@@ -611,87 +611,87 @@ Một assertion JWT theo RFC 7523 client authentication thường có:
 }
 ```
 
-Đây là **ví dụ theo một deployment**, không phải yêu cầu mọi AS phải chấp nhận đúng URL audience hoặc mọi extension claim. AS kiểm issuer/subject client ID, intended audience/token endpoint theo registration/policy, signature từ **client key đã đăng ký**, thời hạn và replay/`jti` theo profile/AS policy.
+This is a **deployment example**, not a mandate that every AS accept that exact audience URL or extension claim. The AS verifies client ID in issuer/subject, intended token endpoint audience per registration/policy, signature against the **registered client key**, validity window, and `jti` replay protection per AS policy.
 
-### 16.2. Giới hạn quyền client key
+### 16.2. Bounding client key authority
 
-Một service dùng `private_key_jwt` không nên được trao quyền dùng **AS JWT signing key**. Nếu client assertion private key bị lộ, có thể cần thu hồi/rotate **registration key/credential của client đó**; không mặc định nó cho phép giả mọi token của issuer.
+A service authenticating via `private_key_jwt` must never access the **AS JWT signing key**. If a client's assertion private key leaks, revoke/rotate **that client's registered key/credential**; do not assume the AS issuer signing key itself was compromised when key custody is genuinely separate.
 
-### 16.3. Client key trên KMS/HSM
+### 16.3. Client keys in KMS/HSM
 
-Khi confidential client dùng KMS để ký assertion, IAM `Sign` chỉ nên cấp cho **workload identity của client** và **client key**; không cấp quyền KMS admin/Export. Ngoài KMS, AS vẫn phải validate client assertion và grant. Private-key JWT không thay authorization-code/PKCE/redirect security.
+When a confidential client uses KMS to sign assertions, grant IAM `Sign` solely to **that client's workload identity** on **that client's key**, never KMS admin or export rights. Outside KMS, the AS must still validate the assertion and OAuth grant. Private-key JWT never replaces authorization-code, PKCE, or redirect URI protections.
 
-## 17. mTLS và DPoP: private keys của client có vòng đời và quyền khác
+## 17. mTLS and DPoP: client private keys with distinct lifecycles and permissions
 
-### 17.1. mTLS client private key
+### 17.1. mTLS client private keys
 
-Với **mutual TLS (mTLS)**, client sở hữu private key tương ứng certificate được dùng trong TLS handshake. Trong OAuth mTLS (RFC 8705), AS có thể dùng certificate để xác thực client; access token cũng có thể bị **certificate-bound** khi profile hỗ trợ.
+With **mutual TLS (mTLS)**, the client holds a private key matching its TLS handshake certificate. In OAuth mTLS (RFC 8705), the AS can authenticate clients by certificate and bind access tokens (**certificate-bound**) where supported.
 
-Mục tiêu phân quyền:
+Authorization goals:
 
-- Chỉ workload/máy tương ứng có thể dùng private key để hoàn tất handshake.
-- Không export key nếu có thể sử dụng trusted key store/HSM.
-- Certificate được phát/rotate bởi CA/PKI tin cậy.
-- Client authorization tại AS phải kiểm đúng certificate/key binding.
-- RS hoặc trusted TLS terminator kiểm token sender binding **mỗi request** khi token là certificate-bound.
+- Only the intended workload/host may invoke the private key to complete TLS handshakes.
+- Avoid key export whenever a trusted key store or HSM can be used.
+- Certificates are issued and rotated by a trusted CA/PKI.
+- Client authorization at the AS verifies exact certificate/key binding.
+- RSs or trusted TLS terminators verify sender binding on **every request** for certificate-bound tokens.
 
-**Có certificate hợp lệ không tự trao quyền gọi mọi OAuth API**: AS/RS vẫn kiểm client registration, audience, scope và token.
+**Possessing a valid certificate never grants blanket access to every OAuth API**: AS and RS still enforce client registrations, audiences, scopes, and token checks.
 
-### 17.2. DPoP private key
+### 17.2. DPoP private keys
 
-Trong **DPoP (RFC 9449)**, OAuth client dùng private key ký DPoP proof JWT gắn với HTTP method/URI và access token theo protocol. Access token có thể bị bind với public key thumbprint (`cnf.jkt`). RS phải kiểm proof trên từng request:
+In **DPoP (RFC 9449)**, OAuth clients sign per-request DPoP proof JWTs binding HTTP method/URI and the access token per protocol. Access tokens can bind to the public key thumbprint (`cnf.jkt`). RS validates proofs on every request:
 
-- Signature và public-key binding.
-- `htm`, `htu`, `ath` nếu áp dụng.
-- `iat`/nonce, `jti` và replay cache theo profile.
-- Access token `cnf` binding và token authorization.
+- Signature and public-key binding.
+- `htm`, `htu`, and `ath` where applicable.
+- `iat`/nonce, `jti`, and replay cache per profile.
+- Access token `cnf` binding and authorization policies.
 
-**Không trao AS token-signing key cho DPoP client**. DPoP key sở hữu ở client; compromise DPoP key có ảnh hưởng theo phạm vi token đó, khác signing authority của toàn issuer.
+**Never grant DPoP clients access to the AS token-signing key.** DPoP keys belong to clients; compromising a DPoP key impacts tokens bound to it, unlike issuer-wide signing compromise.
 
-### 17.3. Non-exportable trên thiết bị không chứng minh thiết bị hoàn toàn an toàn
+### 17.3. Non-exportable on a device does not prove the device is fully secure
 
-Mobile secure enclave/hardware keystore có thể giảm key extraction, nhưng malware có quyền gọi signing API vẫn có thể xin ký, hoặc điều khiển request trong phạm vi API. Vì vậy app còn cần **user presence/biometric policy nếu phù hợp, device attestation theo threat model, TTL, anti-replay, revocation và fraud controls**.
+Mobile secure enclaves and hardware keystores deter raw key extraction, yet malware able to call device signing APIs can still request valid signatures or tamper with API requests. Apps still require **user presence/biometrics where appropriate, device attestation per threat model, short TTLs, anti-replay, revocation, and fraud controls**.
 
-## 18. Private key dùng giải mã và ký không phải một permission chung
+## 18. Decryption and signing private keys are not one shared permission
 
-Một RSA private key có thể được API provider hỗ trợ cho các use cases khác nhau, nhưng **không nên mặc định một key vừa ký JWT vừa giải mã dữ liệu**. Phân tách **key purpose, algorithm policy và key usage**.
+A single RSA key might be technically supported across multiple provider APIs, yet **you should never share one key for both JWT signing and data decryption**. Separate **key purpose, algorithm policy, and key usage**.
 
-| Use case | Quyền kỹ thuật | Mục đích | Kiểm soát bổ sung |
+| Use case | Technical permission | Purpose | Additional controls |
 | --- | --- | --- | --- |
-| JWT/JWS signature | `Sign` | Xác nhận token từ issuer | Strict token claims/alg/aud/typ |
-| JWE recipient decrypt | `Decrypt`/`Unwrap` | Mở ciphertext được mã hóa cho recipient | Envelope validation, authenticated encryption, token type |
-| mTLS handshake | Private-key operation trong TLS stack | Chứng minh possession của certificate | PKI, cert auth, channel binding |
-| OAuth client assertion | `Sign` trên client key | Xác thực OAuth client | Client ID/audience/time/replay |
-| AEAD data at rest | Symmetric `Encrypt`/`Decrypt` hoặc KMS envelope | Bảo vệ dữ liệu token store | Nonce uniqueness, AAD, tag validation, access controls |
+| JWT/JWS signature | `Sign` | Attest token from issuer | Strict token claims, `alg`, `aud`, `typ` |
+| JWE recipient decrypt | `Decrypt` / `Unwrap` | Open ciphertext encrypted for recipient | Envelope checks, authenticated encryption, token type |
+| mTLS handshake | Private-key op inside TLS stack | Prove certificate possession | PKI, cert auth, channel binding |
+| OAuth client assertion | `Sign` on client key | Authenticate OAuth client | Client ID, audience, time, replay |
+| AEAD data at rest | Symmetric `Encrypt`/`Decrypt` or KMS envelope | Protect token-store data | Nonce uniqueness, AAD, tag check, ACLs |
 
-**Không cấp `Decrypt` chỉ vì signer cần ký JWT**, không cấp export key chỉ vì backup operator muốn thử khôi phục. Với asymmetric keys, phân biệt **key agreement/decapsulation/decryption** theo đúng primitive và provider.
+**Never grant `Decrypt` just because a signer needs to sign JWTs**, and never grant key export just because a backup operator wants to test restores. For asymmetric keys, distinguish **key agreement, decapsulation, and decryption** accurately per primitive and provider.
 
 ### 18.1. Envelope encryption
 
-KMS có thể giữ key-encryption key (KEK) và bảo vệ data-encryption keys (DEK). Workload cần quyền `GenerateDataKey`/`Decrypt` hoặc tương đương theo policy, nhưng **không nhất thiết cần private signing key của AS**.
+KMS can protect a key-encryption key (KEK) that wraps/unwraps data-encryption keys (DEKs). Workloads need `GenerateDataKey`/`Decrypt` permissions per policy, **never the AS's private signing key**.
 
-### 18.2. AAD/encryption context
+### 18.2. AAD / encryption context
 
-Khi provider và thiết kế hỗ trợ encryption context/AAD, có thể ràng buộc ciphertext với tenant/resource purpose. Nhưng **context phải xuất phát từ trusted configuration/authorization**, không tin `tenant=other` do caller tự khai. AAD giúp xác minh integrity binding, **không tự thay RBAC hoặc tenant policy**.
+Where providers and schemas support encryption contexts or AAD, bind ciphertexts to tenant or resource purposes. Ensure **context values come strictly from trusted configs and authorization state**, never trusting a caller's self-asserted `tenant=other`. AAD guarantees integrity binding, **never replacing RBAC or tenant policies**.
 
-## 19. Quản trị quyền thay đổi key policy
+## 19. Governing permission changes on key policies
 
-Phân quyền `Sign` chặt nhưng cho nhiều người **UpdateKeyPolicy** là một security gap. Hãy xét:
+Restricting `Sign` tightly while letting many actors call **UpdateKeyPolicy** leaves a major gap. Ask:
 
-1. Ai có quyền tạo grant mới cho signer?
-2. Ai được chuyển key alias/issuer mapping?
-3. Ai được thêm IAM principal vào policy?
-4. Ai được thay principal conditions hoặc service identity trust?
-5. Ai có quyền disable/delete key?
-6. Ai có thể xóa audit records?
-7. Ai có quyền deploy code vào service có `Sign`?
+1. Who can create new grants for a signer?
+2. Who can repoint key aliases or issuer mappings?
+3. Who can add IAM principals to a key policy?
+4. Who can modify principal conditions or service identity trust?
+5. Who can disable or delete keys?
+6. Who can purge audit logs?
+7. Who can deploy code into services holding `Sign`?
 
 ### 19.1. Policy-as-code
 
-IAM/KMS permissions có thể quản lý bằng IaC và pull request có owner review:
+Manage IAM/KMS permissions via IaC with mandatory owner-reviewed pull requests:
 
 ```yaml
-# PSEUDOPOLICY: ví dụ thể hiện ý nghĩa, không phải cú pháp cloud IAM.
+# PSEUDOPOLICY: illustrates intent, not exact cloud IAM syntax.
 key: prod/as-a/access-token-signing
 key_purpose: SIGN_VERIFY
 algorithm: reviewed-asymmetric-jws-algorithm
@@ -712,49 +712,49 @@ denies:
     actions: [Sign, Decrypt, ExportPrivateKey, UpdateKeyPolicy]
 ```
 
-**Đây là YAML minh họa**. Không phải mọi cloud provider có explicit deny syntax hoặc mọi điều kiện nêu trên; actual IAM policy phải dùng đúng semantics và được test trên provider thật.
+**This YAML is purely illustrative.** Cloud providers differ on explicit deny syntax and supported condition keys; real IAM policies must use provider-native semantics and be tested live.
 
 ### 19.2. Drift detection
 
-Một người chỉnh policy trực tiếp qua console có thể tạo quyền trái với IaC. Cần:
+Manual console edits can create permissions diverging from IaC. Implement:
 
-- Theo dõi **effective policy** và các grants/runtime aliases.
-- Cảnh báo thay đổi ngoài change approval.
-- Review quyền theo chu kỳ, thu hồi principals không còn phục vụ hệ thống.
-- Test “service X thật sự không thể `Sign`” thay vì chỉ nhìn file policy.
+- Continuous tracking of **effective policies**, active grants, and runtime aliases.
+- Alerts on unapproved out-of-band modifications.
+- Periodic access reviews pruning retired principals.
+- Live assertions verifying "service X genuinely fails `Sign`" instead of trusting policy files on paper.
 
-### 19.3. “Just-in-time” cho quyền quản trị
+### 19.3. "Just-in-time" administrative access
 
-Key management admin quyền cao có thể được cấp tạm, theo approval/case ID, dùng MFA và tự hết hạn. Tránh permanent emergency admin trên production signing keys. **Break-glass** cần được audit và review sau sự cố.
+High-privilege key management admin roles can be granted temporarily per approved ticket/case ID with MFA and automatic expiry. Avoid permanent standing emergency admin rights over production signing keys. **Break-glass** usage requires mandatory post-incident audit and review.
 
-## 20. Chính sách phát hành token và key-use policy phải cùng bảo vệ
+## 20. Token issuance policy and key-use policy must protect together
 
-Signing service thường là “chốt chặn” cuối trước khi một JWT được ký. Điều cần bảo vệ:
+The signing service is typically the final gate before a JWT gets signed. Verify before calling `Sign`:
 
-| Điều kiện trước khi ký | Nguồn xác minh | Lỗi nếu bỏ qua |
+| Pre-signing condition | Authoritative source | Failure mode if skipped |
 | --- | --- | --- |
-| Client authentic/registered | AS client registry/auth handler | Service giả client khác |
-| Grant/authentication event valid | AS transaction/grant store | Ký token không có grant hợp lệ |
-| Subject đúng | Verified grant, session hoặc client credential policy | User impersonation |
-| Issuer/key mapping đúng | Trusted AS config | Ký token như issuer khác |
-| Audience/resource allowed | Registered resources và request policy | Token substitution giữa APIs |
-| Scope là tập quyền được cấp | Grant/client/user policy | Privilege escalation |
-| Token type/`typ` đúng | AS profile | ID token dùng làm access token |
-| Expiry bounded | AS server clock/lifetime policy | Long-lived forged token |
-| Signing algorithm/key ID đúng | Trusted signing policy | Alg confusion/downgrade |
-| Key principal được phép `Sign` | IAM/KMS/HSM policy | Unauthorized key use |
+| Authentic, registered client | AS client registry / auth handler | Service impersonates another client |
+| Valid grant / auth event | AS transaction / grant store | Tokens minted without a valid grant |
+| Validated subject | Verified grant, session, or client credential policy | User impersonation |
+| Exact issuer/key mapping | Trusted AS configuration | Tokens signed as another issuer |
+| Allowed audience/resource | Registered resources and request policy | Cross-API token substitution |
+| Scopes within granted subset | Grant/client/user policy | Privilege escalation |
+| Exact token type / `typ` | AS profile | ID token accepted as access token |
+| Bounded expiry | AS server clock / lifetime policy | Long-lived forged tokens |
+| Exact signing algorithm / key ID | Trusted signing policy | Algorithm confusion / downgrade |
+| Principal authorized for `Sign` | IAM/KMS/HSM policy | Unauthorized key usage |
 
-### 20.1. Không dùng `key_ref` do caller gửi trực tiếp
+### 20.1. Never trust caller-supplied `key_ref`
 
-Nếu API `issueToken` cho caller chọn `key_ref=prod-admin-signing`, một client ít quyền có thể xin ký bằng khóa có trust rộng hơn. **Key selection thuộc trusted issuer/token-profile policy**, không phải lựa chọn tùy ý từ user request.
+If an `issueToken` API lets callers pass `key_ref=prod-admin-signing`, a lower-privilege client can request signatures under a broader trust anchor. **Key selection belongs strictly to trusted issuer/token-profile policy**, never arbitrary request fields.
 
-### 20.2. Sign-only KMS role vẫn cần application-level scoped capability
+### 20.2. Sign-only KMS roles still need scoped application APIs
 
-Một service có `Sign` không nên được dùng như general-purpose “ký bytes bất kỳ”. Trong thiết kế an toàn hơn, service chỉ thấy **lệnh nghiệp vụ** như `issue access token for validated grant ID`; mọi claims được server-side policy xác lập.
+A service holding `Sign` must not behave like a generic "sign arbitrary bytes" utility. Safer architectures expose high-level **business commands** such as `issue access token for validated grant ID`, letting server-side policy derive every claim.
 
-## 21. Java-style pseudocode: dịch vụ phát token với quyền ký tối thiểu
+## 21. Java-style pseudocode: token issuance service with minimal signing privilege
 
-Ví dụ sau minh họa cách **kiểm quyền nghiệp vụ trước KMS Sign**. Đây là **Java-style pseudocode**, các types như `KmsSigner`, `TrustedGrantStore`, `JoseCodec` và `IssuancePolicy` là **interfaces giả định**, không phải JDK/Spring API có sẵn. Trong triển khai thật, nên dùng **JOSE/OAuth library đáng tin** để tạo JWS và chọn signature encoding/algorithm chính xác.
+The following shows how to enforce **business authorization before KMS `Sign`**. This is **Java-style pseudocode**; types like `KmsSigner`, `TrustedGrantStore`, `JoseCodec`, and `IssuancePolicy` are **conceptual interfaces**, not JDK/Spring APIs. Production code should use a **maintained JOSE/OAuth library** to construct JWS payloads and handle exact signature encodings and algorithms.
 
 ```java
 final class AccessTokenIssuer {
@@ -773,13 +773,13 @@ final class AccessTokenIssuer {
             RequestedScopes requestedScopes,
             CorrelationId correlation
     ) {
-        // Lookup và authorization do AS thực hiện.
+        // Lookup and authorization performed by the AS.
         Grant grant = grants.requireActiveGrant(grantRef);
         IssuanceDecision decision = policy.requireAuthorized(
             actor, grant, requestedResource, requestedScopes
         );
 
-        // Không lấy issuer, key_ref, alg, typ từ raw caller payload.
+        // Never pull issuer, key_ref, alg, or typ from raw caller payloads.
         TrustedSigningProfile profile =
             config.accessTokenProfileFor(decision.issuer());
 
@@ -796,11 +796,11 @@ final class AccessTokenIssuer {
             profile.tokenType()
         );
 
-        // JOSE library tạo signing input đúng RFC 7515.
+        // JOSE library builds RFC 7515 signing input accurately.
         byte[] signingInput = jose.encodeSigningInput(header, claims);
 
-        // Workload identity của service chỉ được Sign một key cụ thể.
-        // KMS signer phải ràng buộc key_ref, algorithm và IAM policy.
+        // Service workload identity holds Sign on one specific key only.
+        // KMS signer binds key_ref, algorithm, and IAM policy.
         byte[] signature = kms.sign(
             profile.protectedKeyReference(),
             profile.algorithm(),
@@ -811,7 +811,7 @@ final class AccessTokenIssuer {
             header, claims, signature
         );
 
-        // Audit metadata an toàn, không ghi raw jwt/signingInput.
+        // Safe audit metadata only; omit raw jwt and signingInput.
         audit.recordSuccessfulIssuance(
             correlation,
             actor.safeReference(),
@@ -827,16 +827,16 @@ final class AccessTokenIssuer {
 }
 ```
 
-**Lưu ý:** ví dụ không mô tả đầy đủ transaction persistence/idempotency. Khi token issuance còn liên quan refresh-token rotation hoặc one-time authorization code, cần đảm bảo state transition và token response theo policy. Audit phải phân biệt **KMS signing operation thành công** với **token thực sự được commit/trao cho client**; một chữ ký được tạo chưa chắc đã trở thành credential có hiệu lực.
+**Note:** this snippet omits full transaction persistence and idempotency handling. When issuance involves refresh-token rotation or single-use authorization codes, ensure state transitions and responses honor contract invariants. Audits must distinguish **successful KMS signing** from **tokens committed and returned to clients**; generating a signature does not guarantee a credential was successfully issued.
 
-### 21.1. Tính chính xác của adapter JOSE–KMS
+### 21.1. JOSE–KMS adapter accuracy
 
-Trong một số KMS APIs, `Sign` nhận **message**; một số lựa chọn nhận **digest**. Với ES256, signature representation từ KMS có thể phải được thư viện JOSE chuyển giữa DER và JOSE `R || S`. Với RSA-PSS, salt/hash parameters cần khớp `PS256`. Vì vậy **`JoseCodec` và `KmsSigner` phải do implementation được review** xây dựng; mã giả không định nghĩa wire contract thật.
+Some KMS `Sign` APIs accept **raw messages**, while others accept **precomputed digests**. For ES256, provider DER outputs may need JOSE conversion to `R || S` format. For RSA-PSS, hash, MGF, and salt-length parameters must match `PS256`. Accordingly, **`JoseCodec` and `KmsSigner` require security-reviewed implementations**; pseudocode does not specify wire contracts.
 
-### 21.2. Failure path phải đóng
+### 21.2. Failure paths must fail closed
 
 ```java
-// PSEUDOCODE: tuyệt đối không fallback sang ký tùy tiện.
+// PSEUDOCODE: never fall back to ad-hoc local signing.
 try {
     return issuer.issue(actor, grantRef, resource, scopes, corr);
 } catch (KmsPermissionDenied exception) {
@@ -847,22 +847,22 @@ try {
     throw new ServiceUnavailableOrSecurityIncident();
 }
 
-// SAI:
+// WRONG:
 // catch (Exception x) { return locallySignWithSharedDevPem(...); }
 ```
 
-Không trả access token “chưa ký”, không giảm thuật toán sang `none`, không chuyển sang staging key và không dùng khóa dev đã hard-code.
+Never return "unsigned" access tokens, downgrade algorithms to `none`, fail over to staging keys, or sign with hardcoded dev keys.
 
-### 21.3. Client identity khác end-user identity
+### 21.3. Client/workload identity vs end-user identity
 
-KMS thấy `workload/prod-token-signer`. Business layer của AS mới biết **user/client/grant** theo OAuth. Audit nên liên kết hai lớp, không ghi `user-42 invoked KMS directly` nếu user thực tế chỉ đăng nhập qua AS.
+KMS sees `workload/prod-token-signer`. The AS business layer tracks the OAuth **user, client, and grant**. Audits should correlate both layers rather than falsely logging `user-42 invoked KMS directly` when the user simply authenticated through the AS.
 
-## 22. Ví dụ kiểm soát API: Sign-only role và policy enforcement
+## 22. API control example: Sign-only role and policy enforcement
 
-Một cấu hình quyền minh họa:
+Illustrative permission layout:
 
 ```yaml
-# CONCEPTUAL POLICY ONLY — KHÔNG COPY thẳng vào AWS/Azure/GCP KMS IAM.
+# CONCEPTUAL POLICY ONLY — DO NOT COPY verbatim into AWS/Azure/GCP KMS IAM.
 principal: workload/prod-token-signer
 resource: kms-key/prod/as/access-token/current
 allow:
@@ -884,23 +884,23 @@ key_ownership:
   audit_reader: security-audit
 ```
 
-Tùy provider, **explicit deny**, algorithm conditions hoặc exact key-reference matching có semantics khác nhau hoặc **không hỗ trợ** một số fields. Mục đích là cho thấy **action-level least privilege và governance**. Đừng tự tin rằng YAML này là một policy enforce được nếu chưa chuyển sang cú pháp/provider và kiểm **effective permissions**.
+Across providers, **explicit deny**, algorithm conditions, and exact key-resource matching vary in semantics or lack certain fields. The goal is demonstrating **action-level least privilege and governance**. Never assume YAML like this enforces policy until translated into exact provider syntax and tested for **effective permissions**.
 
-### 22.1. Hai đường kiểm soát độc lập
+### 22.1. Two independent validation paths
 
-**KMS route:** principal đúng, key đúng, action `Sign` đúng, key enabled, algorithm được chấp thuận.
+**KMS route:** matching principal, matching key, `Sign` action permitted, key enabled, approved algorithm.
 
-**Token issuance route:** grant đúng, subject/actor đúng, client đúng, requested scopes là subset được cấp, audience/resource đúng, TTL bounded, token type đúng.
+**Token issuance route:** valid grant, verified subject/actor, verified client, requested scopes within granted subset, valid audience/resource, bounded TTL, exact token type.
 
-Nếu service có thể bị gọi để ký raw bytes, **bất kỳ caller được nó tin có thể lợi dụng quyền KMS của service**. Do đó không exposure `SignRawJwsForArbitraryPayload` như endpoint nghiệp vụ.
+If a service lets callers submit raw bytes to sign, **any trusted caller can exploit that service's KMS privileges**. Never expose `SignRawJwsForArbitraryPayload` as a business endpoint.
 
-### 22.2. Quản lý danh sách principals
+### 22.2. Hygiene of principal allowlists
 
-Khi workload đổi tên, bị tách service hoặc hết nhiệm vụ, cần thu hồi role/grant cũ. Tránh giữ permissions cho service identities không còn tồn tại, ephemeral test jobs hoặc developer user accounts không cần key use.
+When workloads are renamed, split, or decommissioned, revoke stale roles and grants promptly. Never leave signing rights active on defunct service identities, ephemeral test jobs, or developer user accounts.
 
-### 22.3. Permission simulation và integration tests
+### 22.3. Permission simulation and integration tests
 
-Security review nên chứng minh:
+Security reviews should demonstrate:
 
 ```text
 prod-token-signer  Sign(production-key)    -> ALLOW
@@ -914,31 +914,31 @@ auditor            ReadSafeAuditOnly       -> ALLOW
 auditor            Sign(production-key)    -> DENY
 ```
 
-Kết quả chỉ là kỳ vọng mẫu. Kiểm với IAM simulator/provider/API thật trong một môi trường kiểm thử có quyền phù hợp, không giả định áp dụng ở production chỉ vì file policy trông đúng.
+These are sample expectations. Validate against real IAM simulators and provider sandbox APIs under test credentials—never assume production behavior solely from reading policy files.
 
-## 23. Audit quyền dùng private key: phân biệt “attempt”, “signed” và “issued”
+## 23. Auditing private key usage: "attempted", "signed", and "issued"
 
-Một sự kiện KMS `Sign` có thể ghi:
+A KMS `Sign` event typically records:
 
-- **Principal/workload identity** đã yêu cầu.
-- **Key reference/version** được dùng.
-- **Operation** `Sign`, algorithm/provider và request/result class.
-- **Request/correlation ID** liên kết với AS token issuance.
-- **Time, environment, trusted resource context** theo policy.
+- Requesting **principal / workload identity**.
+- **Key reference / version** invoked.
+- **`Sign` operation**, algorithm/provider, and request/result category.
+- **Request / correlation ID** tying back to AS token issuance.
+- **Timestamp, environment, and trusted resource context** per policy.
 
-Audit ứng dụng bổ sung **token purpose, client ID, audience/resource class, granted scope class, token lifetime/policy version**, theo mức dữ liệu cần thiết.
+Application audits add **token purpose, client ID, audience/resource class, granted scope class, token lifetime/policy version**, minimized to operational need.
 
-### 23.1. Ba loại thành công khác nhau
+### 23.1. Three distinct success milestones
 
-| Event | Khi nào ghi? | Không thể suy ra |
+| Event | When recorded | What it does NOT prove |
 | --- | --- | --- |
-| `KEY_SIGN_REQUESTED` | Signer đã nhận một thao tác ký | KMS đã cho phép |
-| `KEY_SIGN_SUCCEEDED` | KMS/HSM thực hiện thao tác ký thành công | JWT đã được phát đúng policy, client đã nhận |
-| `TOKEN_ISSUANCE_COMMITTED` | AS hoàn tất issuance/state theo contract | RS đã cho phép mọi request, token chưa bị revoke |
+| `KEY_SIGN_REQUESTED` | Signer accepted a signing task | That KMS allowed it |
+| `KEY_SIGN_SUCCEEDED` | KMS/HSM completed the signing primitive | That claims matched policy or client received a JWT |
+| `TOKEN_ISSUANCE_COMMITTED` | AS committed issuance/state per contract | That RS permits every API call or token wasn't later revoked |
 
-**Không ghi “token đã phát hành thành công” chỉ vì KMS trả signature bytes**; lỗi sau khi ký có thể ngăn issuance. Ngược lại, nếu event audit tới external sink muộn, không thay đổi thời điểm thực tế của KMS/AS operation.
+**Never log "token issued successfully" simply because KMS returned signature bytes**; failures post-signing can abort issuance. Equally, delayed audit delivery to external sinks must not overwrite the true timestamp of KMS/AS operations.
 
-### 23.2. Ví dụ audit event an toàn
+### 23.2. Example safe audit event
 
 ```json
 {
@@ -960,411 +960,411 @@ Audit ứng dụng bổ sung **token purpose, client ID, audience/resource class
 }
 ```
 
-Đây là ví dụ nội bộ; không chứa private key, raw access token, raw signed JWT, refresh token, private user claims hay secrets. Các references cần có ACL và retention phù hợp.
+This is an internal sample; it omits private keys, raw access tokens, raw signed JWTs, refresh tokens, sensitive user claims, and secrets. Protect event references with ACLs and retention policies.
 
-### 23.3. Audit những hành động nhạy cảm khác
+### 23.3. Other sensitive actions to audit
 
-- Thêm/xóa `Sign` permission.
-- Đổi key alias/version, enable/disable key.
-- Tạo key, import, yêu cầu export nếu loại key cho phép.
-- Thay public JWKS, trust issuer và token-profile config.
-- Assume privileged IAM role/deploy signer code.
-- Break-glass, policy override, xóa/đổi retention audit logs.
+- Adding or removing `Sign` permissions.
+- Switching key aliases/versions; enabling or disabling keys.
+- Creating, importing, or requesting exports where permitted.
+- Modifying public JWKS, trusted issuers, or token-profile configs.
+- Assuming privileged IAM roles or deploying signer workloads.
+- Break-glass invocations, policy overrides, and audit retention edits/deletions.
 
-**Quyền đọc audit không được ngầm cấp quyền xóa/sửa vết audit**.
+**Permission to read audits must never implicitly permit altering or deleting audit trails.**
 
-### 23.4. Lưu và bảo vệ audit
+### 23.4. Storing and protecting audits
 
-Nên có durable/append-only storage hoặc cơ chế tương đương được kiểm chứng, access control, timestamps/correlation, retention và alert khi có gaps. Không ghi raw JWS signing input nếu nó mang PII/secret claims hoặc dữ liệu không cần thiết; mã hash/correlation chỉ nên dùng khi có purpose rõ và bảo vệ khỏi correlation leak.
+Rely on verified durable/append-only storage or equivalent, tight access controls, trustworthy timestamps/correlation, explicit retention, and gap alerts. Exclude raw JWS signing inputs containing PII, secret claims, or unneeded payload data; use keyed hashes or correlation IDs only with clear purpose and leak protection.
 
-## 24. Phát hiện lạm dụng quyền ký: metrics và cảnh báo
+## 24. Detecting signing privilege abuse: metrics and alerts
 
-| Metric/alert | Ý nghĩa | Điều tra |
+| Metric / alert | Indicates | Investigation focus |
 | --- | --- | --- |
-| `kms_sign_requests_total` theo key/principal | Volume key-use | Signing spike ngoài expected issuance rate |
-| `kms_sign_denied_total` | IAM/action/key policy từ chối | Unauthorized signer, drift hoặc intrusion |
-| `kms_sign_errors_total` | HSM/KMS unavailable, wrong algorithm | Dependency outage hoặc misconfiguration |
-| `token_issuance_total` theo profile/issuer | Số token thực sự được cấp | Chênh lệch với KMS signing events |
-| `unexpected_key_principal_attempts` | Principal lạ gọi key | Impersonation, privilege escalation |
-| `key_policy_change_total` | Số IAM/grant/alias changes | Change không có approval |
-| `jwks_unknown_kid_total` | RS gặp kid lạ | Rotation lỗi hoặc malicious tokens |
-| `signing_key_version_usage` | Khóa nào đang ký | Old key không được retire đúng |
-| `token_claims_policy_rejections` | Issuer/aud/scope/exp bị từ chối | Caller cố yêu cầu quá quyền |
-| `audit_pipeline_backlog_seconds` | Độ trễ audit delivery | Lost evidence risk |
-| `break_glass_usage_total` | Emergency access | Kiểm review/ticket hậu sự kiện |
+| `kms_sign_requests_total` by key/principal | Key usage volume | Signing spikes beyond expected issuance rates |
+| `kms_sign_denied_total` | IAM/action/key policy rejections | Unauthorized signers, drift, or intrusion attempts |
+| `kms_sign_errors_total` | HSM/KMS outages, mismatched algorithms | Dependency failure or misconfiguration |
+| `token_issuance_total` by profile/issuer | Actual tokens committed | Mismatches against KMS `Sign` counts |
+| `unexpected_key_principal_attempts` | Unexpected principal calling key | Impersonation or privilege escalation |
+| `key_policy_change_total` | Volume of IAM/grant/alias edits | Unapproved policy changes |
+| `jwks_unknown_kid_total` | RS encounters unknown `kid` | Botched rotations or forged tokens |
+| `signing_key_version_usage` | Active signing key version | Retired keys still signing |
+| `token_claims_policy_rejections` | Rejected `iss`/`aud`/scope/`exp` | Callers probing over-privileged claims |
+| `audit_pipeline_backlog_seconds` | Audit delivery latency | Risk of lost forensic evidence |
+| `break_glass_usage_total` | Emergency access events | Post-incident ticket/review validation |
 
-**Không dùng raw JWT, private key bytes, refresh token, user email hoặc full access-token claims làm metric labels.** Dùng normalized principal, key alias an toàn, token profile và error category.
+**Never place raw JWTs, private key bytes, refresh tokens, user emails, or full token claims inside metric labels.** Use normalized principals, safe key aliases, token profiles, and error categories.
 
-### 24.1. KMS sign volume không bằng số access tokens
+### 24.1. KMS signing volume rarely equals access token count 1:1
 
-Signer có thể ký ID tokens, client assertions, test probes hoặc retries, nên **không so trực tiếp** mỗi `Sign` với một access token được chấp nhận. Nhưng chênh lệch lớn bất thường giữa sign operations và issuance events có thể là dấu hiệu **signing oracle abuse** hoặc lỗi idempotency.
+Signers may also sign ID tokens, client assertions, synthetic canaries, or retries, so **never demand a strict 1:1 ratio** between `Sign` calls and accepted access tokens. Still, large unexplained gaps between signing operations and committed issuances signal potential **signing oracle abuse** or broken idempotency.
 
-### 24.2. Kiểm dynamic policy changes
+### 24.2. Monitor dynamic policy changes
 
-Nếu principal mới được thêm `Sign`, cần alert và approval validation, nhất là nếu nó thuộc account/tenant ngoài trust boundary. KMS audit kết hợp IAM change logs và signer deployment logs giúp phát hiện đường vòng.
+Trigger immediate alerts and approval checks whenever a new principal receives `Sign`, especially from outside the core trust boundary. Combining KMS audits, IAM change logs, and signer deployment logs closes blind spots.
 
-## 25. Lỗi KMS/HSM và nguyên tắc fail closed
+## 25. KMS/HSM errors and fail-closed principles
 
-| Lỗi | Xử lý an toàn | Tuyệt đối tránh |
+| Failure | Safe handling | Never do this |
 | --- | --- | --- |
-| Principal không có `Sign` | Từ chối issuance, alert config/security | Nâng quyền tự động |
-| Key disabled/pending deletion | Không ký, route đúng sự cố | Dùng key dev/local fallback |
-| KMS timeout/5xx | Bounded retry/backoff/circuit breaker, không phát token chưa ký | Trả token `alg=none` |
-| Unknown key alias | Từ chối, kiểm trusted config | Chọn key gần giống tên |
-| Algorithm/key type không khớp | Từ chối, sửa profile | Bỏ algorithm allowlist |
-| Audit sink outage | Durable event/outbox hoặc failure policy đã duyệt | Giả mạo audit success hoặc vô hạn chờ không kiểm soát |
-| JWKS chưa có public key mới | Dừng canary/rollout key mới | Tắt signature verify ở RS |
-| Workload identity hết hạn | Refresh identity theo cơ chế chuẩn | Gắn static admin credential vào image |
+| Principal lacks `Sign` | Deny issuance; raise config/security alert | Auto-escalate permissions |
+| Key disabled / pending deletion | Stop signing; follow incident routing | Fall back to dev/local keys |
+| KMS timeout / 5xx | Bounded retries/backoff/circuit breaker; emit zero unsigned tokens | Return `alg=none` tokens |
+| Unknown key alias | Deny; validate trusted config | Guess similar-looking keys |
+| Algorithm / key-type mismatch | Deny; fix profile config | Disable algorithm allowlists |
+| Audit sink outage | Durable outbox/events or approved failure rule | Forge audit success or block indefinitely unguarded |
+| JWKS missing new public key | Halt rollout/canary of new key | Disable RS signature verification |
+| Expired workload identity | Refresh identity via standard flow | Embed static admin credentials in images |
 
-### 25.1. Retry có thể tạo nhiều signatures
+### 25.1. Retries can create multiple signatures
 
-Một thao tác KMS `Sign` bị timeout **không có nghĩa KMS chưa ký**. Retry có thể tạo signature khác (tùy thuật toán/implementation), nhưng token issuance/one-time grant/refresh rotation phải giữ **idempotency và state machine** phù hợp. Không chấp nhận phát hai access/refresh tokens trái policy chỉ vì request ký bị retry.
+A timed-out KMS `Sign` **does not prove KMS never signed**. Retries may emit distinct signatures depending on algorithm/implementation, so token issuance, single-use grants, and refresh rotation must maintain **proper idempotency and state machines**. Never issue duplicate access/refresh tokens outside policy due to signing retries.
 
-### 25.2. Không dùng shared local key làm fallback
+### 25.2. Never fall back to shared local keys
 
-Một đường dự phòng `if KMS down, sign locally with PEM` có thể tạo private key ở nhiều services và không được audit. Nếu yêu cầu high availability, thiết kế **multi-zone KMS/HSM, approved failover key, trust/JWKS và IAM policy** theo threat model, không tự chuyển sang cơ chế yếu.
+Logic such as `if KMS down, sign locally with PEM` scatters copyable private keys across services without KMS auditing. Where high availability is required, build **multi-zone KMS/HSM, pre-approved failover keys, trusted JWKS, and IAM policies** aligned with your threat model—never downgrade cryptography.
 
-### 25.3. Availability khác authorization
+### 25.3. Availability is distinct from authorization
 
-KMS downtime có thể khiến **không phát hành token mới**, nhưng RS vẫn có thể verify tokens đã phát bằng trusted public JWKS nếu policy và key material không bị compromise. Không biến sự cố signer thành yêu cầu tất cả APIs chấp nhận token chưa xác minh.
+KMS downtime may pause **new token issuance**, yet RSs can continue verifying previously issued tokens using trusted cached public JWKS as long as policy and key secrecy hold. Never respond to a signer outage by instructing APIs to accept unverified tokens.
 
-## 26. Compromised key và compromised signer identity: hai runbook khác nhau
+## 26. Compromised key vs compromised signer identity: two distinct runbooks
 
-Phải xác định **vật liệu khóa đã bị lộ** hay chỉ **quyền sử dụng khóa bị lạm dụng**:
+Determine whether **key material itself leaked** or **only key-usage rights were abused**:
 
-| Tình huống | Điều attacker có | Phản ứng chính |
+| Scenario | What the attacker holds | Primary response |
 | --- | --- | --- |
-| Private key plaintext bị lộ | Có thể ký ngoài hệ thống và ngoài KMS audit | Ngừng trust key, thay signing key, đánh giá tokens |
-| Workload identity có `Sign` bị lấy | Có thể ký qua KMS khi quyền còn hiệu lực | Revoke IAM/grants, rotate workload credentials, audit KMS usage |
-| Signing endpoint bị confused-deputy | Có thể yêu cầu signer ký claims trái policy | Khóa endpoint, sửa authorization, rà signed tokens |
-| JWKS publishing bị compromise | Có thể làm RS tin public key attacker | Khôi phục trusted JWKS/trust, phân tích tokens |
-| Key policy admin bị compromise | Có thể tự cấp/quản trị key permissions | Emergency revoke privileged roles, audit policy changes |
-| KMS signing operation được cho phép nhưng logs thiếu | Có thể mất bằng chứng forensic | Khôi phục audit pipeline/đánh giá state, không suy không có abuse |
+| Plaintext private key leaked | Can sign outside system and KMS audits | Distrust key, replace signing key, audit token scope |
+| Workload identity holding `Sign` stolen | Can sign via KMS while rights persist | Revoke IAM/grants, rotate workload credentials, audit KMS logs |
+| Confused-deputy signing endpoint | Can coerce signer to mint policy-violating claims | Close endpoint, fix authz, audit minted tokens |
+| JWKS publisher compromised | Can trick RSs into trusting attacker public keys | Restore trusted JWKS/anchors, analyze token impact |
+| Key policy admin compromised | Can self-grant or alter key permissions | Emergency-revoke privileged roles, audit policy diffs |
+| KMS signing occurred while logs missing | Forensic blind spot | Restore audit pipeline and evaluate state; never assume clean |
 
-### 26.1. Runbook tổng quan
+### 26.1. High-level runbook
 
-1. **Triage:** xác định issuer/key ID, algorithm, affected principals/tenants/RS audiences.
-2. **Containment:** khóa stolen workload identity, thu hồi grants, vô hiệu signing endpoint hoặc key theo tác động đã đánh giá.
-3. **Key material:** nếu private key có thể lộ, chuẩn bị trusted replacement và public JWKS propagation.
-4. **Token populations:** xác định tokens đã phát trong compromised window, lifetime, audience, scope và client types.
-5. **RS enforcement:** chặn forged/compromised tokens qua trust-set update, denylist/state verification theo khả năng.
-6. **Refresh tokens/sessions:** rà grant/RT families liên quan; key compromise không mặc nhiên revoke mọi RT nếu profile khác, nhưng có thể cần hành động theo risk.
-7. **Evidence:** lấy KMS key-use events, AS issuance records và RS decisions; không đưa raw credentials vào incident chat.
-8. **Recovery:** rotate/provision keys, review policy, negative tests, staggered rollout.
-9. **Lessons:** sửa privilege boundary, signing oracle, IAM drift, logging, incident detection và review.
+1. **Triage:** identify issuer/key ID, algorithm, and affected principals, tenants, and RS audiences.
+2. **Containment:** lock down stolen workload identities, revoke grants, disable compromised signing endpoints or keys per impact.
+3. **Key material:** if private bytes may have leaked, provision a trusted replacement and update public JWKS propagation.
+4. **Token populations:** bound tokens minted during the compromise window by lifetime, audience, scope, and client type.
+5. **RS enforcement:** block forged/compromised tokens via trust-set updates, denylists, or state checks per capability.
+6. **Refresh tokens / sessions:** audit related grants and RT families; a signing-key leak does not automatically revoke every RT depending on architecture, though risk may mandate action.
+7. **Evidence:** collect KMS operation events, AS issuance ledgers, and RS decisions; keep raw credentials out of incident chat.
+8. **Recovery:** rotate/provision keys, review policies, run negative tests, and execute staged rollouts.
+9. **Lessons:** seal privilege boundaries, signing oracles, IAM drift, logging gaps, and incident detection.
 
-### 26.2. Vì sao key compromise nghiêm trọng hơn lộ một bearer AT?
+### 26.2. Why key compromise is worse than stealing one bearer AT
 
-Một bearer AT bị lộ ảnh hưởng phạm vi **token cụ thể** (dù có thể lớn). Private signing key bị lộ cho phép attacker tạo **nhiều tokens mới** trong tất cả profiles/issuers mà verifier còn tin key, cho đến khi trust được loại bỏ hoặc có kiểm soát state phù hợp.
+A stolen bearer AT limits exposure to **that specific token** (even when high-impact). A compromised **issuer private signing key** lets attackers mint **unlimited new tokens** across all profiles and issuers still trusting that key until trust is purged or stateful defenses intervene.
 
-### 26.3. Thu hồi key chưa chắc loại bỏ ngay tokens đã ký
+### 26.3. Disabling a key does not immediately revoke signed tokens
 
-RS có thể cache JWKS/public key và không biết KMS key đã disabled. Key disable thường ngăn **ký mới trong KMS**, không làm JWT đã ký hết hạn. Khi compromised key, cần một **RS trust/revocation rollout plan**, không chỉ nhấn nút “Disable” ở KMS.
+RSs cache JWKS/public keys and remain unaware when KMS disables a key. Disabling stops **new KMS signatures**, not cached verification of existing tokens before `exp`. Key compromise demands a coordinated **RS trust/revocation rollout**, not merely clicking "Disable" in KMS.
 
-## 27. Quyền hành chính khẩn cấp, break-glass và bảo đảm phục hồi
+## 27. Emergency admin rights, break-glass, and recoverability assurance
 
-Key-use IAM có thể khóa cả hệ thống nếu policy bị áp sai. Cần một quy trình khẩn, nhưng **không để “break-glass” trở thành admin vĩnh viễn không kiểm soát**.
+Strict key-use IAM can lock out legitimate services if misapplied. Plan an emergency process, yet **never let "break-glass" become permanent unmonitored admin**.
 
-### 27.1. Yêu cầu tối thiểu cho break-glass
+### 27.1. Minimum requirements for break-glass access
 
-- Định danh người thực hiện và lý do/incident ID.
-- MFA/step-up và approval/hai người khi phù hợp mức độ rủi ro.
-- Scope key/action cụ thể, thời hạn ngắn và automatic revoke.
-- Central audit/independent alert, báo cáo hậu sự kiện.
-- Không cấp private-key export chỉ vì một lỗi ký; ưu tiên sửa IAM/rollout.
-- Kiểm recovery khi KMS/IAM provider outage mà không tự tạo đường ký yếu.
+- Named operator identity plus justification and incident ticket ID.
+- MFA/step-up auth and two-person approval commensurate with risk.
+- Scoped strictly to specific keys/actions, short-lived, and auto-revoking.
+- Centralized auditing, independent alerts, and mandatory post-incident review.
+- Never grant private-key export just to work around a signing bug; fix IAM or rollout instead.
+- Plan KMS/IAM provider outage recovery without introducing weak local signing paths.
 
-### 27.2. Chính sách tạo/restore khóa
+### 27.2. Key creation and recovery policy
 
-Nếu key hoàn toàn non-exportable và bị xóa không có backup/restore path hợp lệ, một số dữ liệu mã hóa có thể mất vĩnh viễn; với signing keys, việc mất key ảnh hưởng việc phát token mới và verify tokens còn sống. Cần thiết kế **backup/escrow/recovery** đúng loại khóa và chính sách HSM/KMS, không biến nó thành quyền export plaintext tùy tiện.
+If a strictly non-exportable key is deleted without a valid backup/restore path, encrypted datasets may be permanently lost; losing signing keys disrupts new issuance and potentially live-token verification. Design **backup, escrow, and recovery** appropriate to each key class under HSM/KMS policy, without enabling ad-hoc plaintext exports.
 
-### 27.3. Kiểm recertification quyền
+### 27.3. Periodic access recertification
 
-Theo chu kỳ, đối chiếu:
+Regularly reconcile:
 
-1. Danh sách key references và key owners.
-2. Principals đang có `Sign`, `Decrypt`, `Manage`, `Export` (nếu được phép).
-3. Các quyền gián tiếp: assume role, admin/deploy, policy edit, alias switch.
-4. Workload còn hoạt động hay đã bị retire.
-5. Approval/ticket hết hạn.
-6. Audit truy cập và các ngoại lệ còn mở.
+1. Inventory of key references and key owners.
+2. Principals holding `Sign`, `Decrypt`, `Manage`, or `Export` (if permitted).
+3. Indirect permissions: role assumption, admin/deploy rights, policy edits, alias switches.
+4. Whether each workload remains active or retired.
+5. Expired approvals or tickets.
+6. Audit trails and open policy exceptions.
 
-**Recertification phải đánh giá effective access**, không chỉ danh sách được khai báo trong IaC.
+**Recertification must evaluate effective access**, not just static declarations inside IaC files.
 
-## 28. Case study 1 — Tất cả microservices cùng được cấp `Sign`
+## 28. Case study 1 — Granting `Sign` to every microservice
 
-**Bối cảnh:** Một hệ thống có 30 microservices. Để giảm cấu hình, nhóm platform tạo một IAM role chung, có quyền `Sign` trên JWT signing key production của AS. Orders, Billing và Notification services đều được gắn role này.
+**Context:** A system runs 30 microservices. To reduce setup effort, the platform team creates one shared IAM role with `Sign` access on the AS's production JWT signing key, attaching it to Orders, Billing, and Notification services.
 
-**Lỗi:** RCE ở Notification service có thể biến thành quyền yêu cầu KMS ký dữ liệu bằng khóa của AS. Attacker không cần export key; với một JWS signing adapter có thể tự tạo, hắn có thể phát JWT có chữ ký issuer hợp lệ nếu RS chấp nhận public key tương ứng và token profile/policy bị vượt.
+**Flaw:** An RCE in Notification service turns into permission to ask KMS to sign data with the AS key. Without ever exporting private bytes, an attacker crafting a JWS signing adapter can mint issuer-signed JWTs accepted anywhere the public key is trusted if profile/policy defenses miss them.
 
-**Thiết kế đúng:**
+**Right design:**
 
-1. Thu hồi `Sign` khỏi tất cả resource/business services.
-2. Cấp `Sign` **duy nhất** cho dedicated AS signing workload.
-3. AS xác minh grant, issuer, token type, scope, audience và lifetime trước khi ký.
-4. RS chỉ được đọc trusted public JWKS hoặc introspect token.
-5. Audit key use, đổi IAM role và điều tra tokens đã được ký trong compromised window.
+1. Revoke `Sign` from all resource and business services.
+2. Grant `Sign` **exclusively** to the dedicated AS signing workload.
+3. Have AS verify grants, issuers, token types, scopes, audiences, and lifetimes before signing.
+4. Restrict RSs to trusted public JWKS reads or token introspection.
+5. Audit key uses, tighten IAM roles, and investigate tokens signed during the exposure window.
 
-**Bài học:** **Không export được private key không đồng nghĩa không thể giả token** nếu quá nhiều services có key-use authority.
+**Takeaway:** **Non-exportable private keys do not stop forged tokens** if too many services hold key-usage privileges.
 
-## 29. Case study 2 — KMS non-exportable nhưng signing API nhận arbitrary claims
+## 29. Case study 2 — Non-exportable KMS behind a signing API accepting arbitrary claims
 
-**Bối cảnh:** Nhóm AS dùng KMS key non-exportable. Một endpoint nội bộ `POST /sign-jwt` nhận JSON claims do caller gửi và chỉ kiểm bearer service authentication. App A có thể gửi `scope=admin:all`, `sub=ceo` và `exp` rất xa.
+**Context:** The AS uses a non-exportable KMS key. An internal `POST /sign-jwt` endpoint accepts arbitrary JSON claims from callers gated only by service bearer authentication. App A submits `scope=admin:all`, `sub=ceo`, and a far-future `exp`.
 
-**Lỗi:** KMS chỉ biết `Sign` được phép. Nó không kiểm caller có quyền cấp `admin:all`. Một ứng dụng ít quyền trở thành **confused deputy** phát JWT trái phép.
+**Flaw:** KMS merely enforces that `Sign` is allowed; it cannot check whether the caller holds `admin:all`. A low-privilege app becomes a **confused deputy** minting unauthorized JWTs.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Không public API ký raw JWT bất kỳ cho downstream services.
-- Nhận lệnh nghiệp vụ như `issueToken(validatedGrantReference)`.
-- Claims lấy từ validated AS state, không từ request tùy ý.
-- Audience/token type/issuer/key mapping/TTL fixed theo profile.
-- Có negative tests cho arbitrary `sub`/`scope`/`aud`/`key_ref`.
-- Audit có liên kết KMS sign request và AS issuance decision.
+- Never expose an arbitrary-JWT signing API to downstream services.
+- Accept high-level commands like `issueToken(validatedGrantReference)`.
+- Derive claims exclusively from validated AS state, never raw request payloads.
+- Pin audience, token type, issuer, key mapping, and TTL per profile.
+- Write negative tests for arbitrary `sub`/`scope`/`aud`/`key_ref`.
+- Correlate KMS sign events with AS issuance decisions in audits.
 
-**Bài học:** **KMS kiểm quyền dùng khóa, AS kiểm quyền phát token**.
+**Takeaway:** **KMS authorizes key usage; the AS authorizes token issuance.**
 
-## 30. Case study 3 — Staging signer ký được production tokens
+## 30. Case study 3 — Staging signer can mint production tokens
 
-**Bối cảnh:** Staging và production dùng chung KMS signing key hoặc share IAM principal. Developer deploy staging app có debug endpoint ký JWT; production RS tin cùng issuer/JWKS/key.
+**Context:** Staging and production share a KMS signing key or IAM principal. A developer deploys a staging app containing a debug JWT-signing endpoint, while production RSs trust the shared issuer/JWKS/key.
 
-**Lỗi:** Một hệ thống kiểm thử ít bảo vệ có khả năng phát credentials được production API chấp nhận.
+**Flaw:** A lightly guarded test environment can mint credentials honored by production APIs.
 
-**Thiết kế đúng:**
+**Right design:**
 
-1. Tách environment keys và workload identities.
-2. Production issuers/JWKS/trust profiles không chấp nhận staging issuer/key.
-3. Cấm staging signer sử dụng production private key bằng effective KMS policy.
-4. Test staging token gọi production API phải bị từ chối ngay cả khi claims/scope “trông đúng”.
-5. Bảo vệ CI/CD roles khỏi khả năng assume prod signer từ staging.
+1. Isolate keys and workload identities strictly by environment.
+2. Production issuers, JWKS, and trust profiles must reject staging keys and issuers.
+3. Enforce effective KMS policies blocking staging signers from production private keys.
+4. Test that staging tokens fail against production APIs even with "valid-looking" claims/scopes.
+5. Prevent CI/CD roles from assuming production signers from staging jobs.
 
-**Bài học:** **Environment isolation phải có ở cả key-use permission và resource-server trust configuration**.
+**Takeaway:** **Environment isolation must hold across both key-use permissions and resource-server trust configs.**
 
-## 31. Case study 4 — Nhân viên không thể `Sign` nhưng có thể đổi JWKS
+## 31. Case study 4 — Staff cannot `Sign` yet can edit JWKS
 
-**Bối cảnh:** Developer được cấp quyền deploy web tĩnh cho `/.well-known/jwks.json`. KMS policy cấm developer gọi `Sign`. Họ lại có thể sửa JWKS public key set mà mọi RS tin.
+**Context:** A developer holds deploy rights over static web hosting for `/.well-known/jwks.json`. While KMS bars the developer from `Sign`, they can edit the public JWKS trusted by all RSs.
 
-**Lỗi:** Attacker kiểm soát đường publish JWKS có thể thêm public key của mình, ký token bằng private key của mình rồi khiến RS chấp nhận nếu các validation rules khác không chặn.
+**Flaw:** An attacker controlling JWKS publication can append their own public key, sign tokens with their own private key, and pass RS signature checks unless additional trust controls intervene.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Bảo vệ JWKS publishing và issuer metadata với trusted release process.
-- Có approvals, signature/checksums/provenance theo hạ tầng và audit content changes.
-- Không nhận untrusted `jku`/`x5u` từ JWT header.
-- RS kiểm `iss`, `aud`, `typ`, algorithms và trusted JWKS origin.
-- Kiểm người có quyền update JWKS gần như một **trust administrator**.
+- Guard JWKS publication and issuer metadata inside a trusted release pipeline.
+- Enforce approvals, infrastructure signatures/checksums/provenance, and content-change audits.
+- Reject untrusted `jku`/`x5u` headers in JWTs.
+- Have RS validate `iss`, `aud`, `typ`, algorithms, and trusted JWKS origins.
+- Treat permissions to update JWKS on par with **trust administrators**.
 
-**Bài học:** **Quyền quản trị public trust material có thể nguy hiểm tương đương đường phát token giả**.
+**Takeaway:** **Administering public trust anchors can be just as dangerous as unauthorized signing paths.**
 
-## 32. Case study 5 — OAuth client dùng chung private key với AS
+## 32. Case study 5 — OAuth client sharing a private key with the AS
 
-**Bối cảnh:** Một confidential OAuth client dùng `private_key_jwt` để xác thực với AS. Vì tiện, người triển khai gán cho nó cùng private key mà AS dùng ký JWT access tokens.
+**Context:** A confidential OAuth client authenticates to the AS using `private_key_jwt`. For convenience, engineers reuse the same private key the AS uses to sign JWT access tokens.
 
-**Lỗi:** Client (đặc biệt phần chạy trên thiết bị không được bảo vệ) có khả năng ký token dưới issuer nếu private key thực sự được chia sẻ. Mục đích **client authentication** và **AS token issuance** đã bị đánh đồng.
+**Flaw:** The client (especially any component outside strict server boundaries) can mint tokens under the AS issuer if that key is shared. **Client authentication** and **AS token issuance** were conflated.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Mỗi client hoặc trust group có **client signing key** riêng theo registration/policy.
-- AS chỉ giữ public verification key của client, trừ khi có mô hình custody riêng được duyệt.
-- AS signing private key chỉ thuộc AS signing service; client không được `Sign` trên key đó.
-- Client assertion kiểm `iss/sub`, intended `aud`, expiry, `jti` replay policy và registered key.
-- Audit/revoke riêng client key nếu lộ; không tự kết luận AS key bị lộ khi key custody thật sự tách biệt.
+- Give each client or trust group its own **client signing key** per registration/policy.
+- The AS stores only the client's public verification key unless an explicit approved custody model dictates otherwise.
+- Reserve the AS signing private key strictly for the AS signing service; never allow clients to `Sign` with it.
+- Validate `iss`/`sub`, intended `aud`, expiry, `jti` replay rules, and registered keys on client assertions.
+- Audit and revoke compromised client keys independently without treating clean AS keys as leaked.
 
-**Bài học:** **Hai bên cùng ký JWT không có nghĩa được dùng chung private key**.
+**Takeaway:** **Two parties signing JWTs does not mean they should share a private key.**
 
-## 33. Case study 6 — DPoP private key bị nhầm với issuer key
+## 33. Case study 6 — Mistaking a DPoP private key for an issuer key
 
-**Bối cảnh:** Một ứng dụng CLI dùng DPoP. Developer cho rằng cả DPoP proof và access token đều là JWT, nên tái dùng một service key có quyền ký access tokens để tạo DPoP proofs.
+**Context:** A CLI application uses DPoP. Because both DPoP proofs and access tokens are JWTs, a developer reuses an access-token-signing service key to generate DPoP proofs.
 
-**Lỗi:** Client DPoP key là **chứng minh sở hữu phía client**; AS signing key là quyền phát hành token của issuer. Dùng chung làm mất key-purpose separation và tăng blast radius. Ngay cả khi proof được ký, RS vẫn phải kiểm `ath`, `htm`, `htu`, `jti`, `cnf.jkt` và replay.
+**Flaw:** A client's DPoP key proves **client key possession**; an AS signing key represents issuer token-minting authority. Sharing them breaks key-purpose separation and widens blast radius. Even for validly signed proofs, RS must validate `ath`, `htm`, `htu`, `jti`, `cnf.jkt`, and replay defenses.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Client DPoP key riêng, được quản lý trong device/workload security boundary.
-- Không cấp quyền AS key cho DPoP clients.
-- AS cấp token bound với public key thumbprint theo profile.
-- RS kiểm DPoP proof **mỗi request**; cached AT state không thay proof check.
-- Review compromise scope riêng theo token-bound key.
+- Keep client DPoP keys separate inside client device/workload security boundaries.
+- Never grant DPoP clients access to AS keys.
+- Bind AS-issued tokens to the client public key thumbprint per profile.
+- Enforce DPoP proof checks on **every RS request**; cached AT checks never replace proof validation.
+- Scope compromise analysis strictly to the token-bound key.
 
-**Bài học:** **Private keys phải tách theo mục đích của bên sở hữu và protocol**.
+**Takeaway:** **Private keys must stay separated by holder role and protocol purpose.**
 
-## 34. Case study 7 — Key rotation thành công ở KMS nhưng RS không nhận khóa mới
+## 34. Case study 7 — Key rotation succeeds in KMS while RS rejects the new key
 
-**Bối cảnh:** Key operator tạo version mới và đổi AS signer alias ngay lập tức. JWKS endpoint vẫn chỉ có public key cũ; RS cache còn `kid` cũ.
+**Context:** A key operator provisions a new key version and switches the AS signer alias immediately. The JWKS endpoint still serves only the old public key, and RSs cache the old `kid`.
 
-**Lỗi:** AS ký tokens mới bằng key mới, RS không biết public key tương ứng và reject toàn bộ requests. Một operator đề xuất “bỏ verify chữ ký trong 10 phút” để duy trì dịch vụ.
+**Flaw:** AS signs new tokens with the new key, RS lacks the matching public key and rejects all traffic, and an operator suggests "disabling signature verification for 10 minutes" to restore uptime.
 
-**Thiết kế đúng:**
+**Right design:**
 
-1. Publish public key mới trước khi chuyển signing.
-2. Kiểm RS có thể fetch/verify canary token key mới.
-3. Rollout AS signing pointer/alias theo mốc được phê duyệt.
-4. Giữ old public key đủ lâu cho valid old tokens khi không có compromise.
-5. Theo dõi unknown `kid`, signature failures và token populations.
-6. **Không fail-open** verifier khi rotate.
+1. Publish the new public key before switching signing.
+2. Verify RSs can fetch and verify a canary token signed under the new key.
+3. Roll out the AS signing pointer/alias along approved stages.
+4. Keep the old public key live long enough for valid existing tokens when uncompromised.
+5. Monitor unknown `kid`, signature errors, and token cohorts.
+6. **Never fail open** on verifiers during rotation.
 
-**Bài học:** **Rotate key là thay đổi phối hợp giữa AS, KMS, JWKS và RS**, không chỉ một thao tác alias.
+**Takeaway:** **Key rotation is a coordinated change across AS, KMS, JWKS, and RS**, not a standalone alias toggle.
 
-## 35. Case study 8 — Operator tự cấp `Sign` qua `UpdateKeyPolicy`
+## 35. Case study 8 — Operator self-grants `Sign` via `UpdateKeyPolicy`
 
-**Bối cảnh:** Security policy cấm operator trực tiếp `Sign`, nhưng cho operator tự cập nhật KMS key policy không cần approval. Operator tạo grant `Sign` cho service account cá nhân và thử ký JWT.
+**Context:** Security policy bars operators from calling `Sign` directly, yet allows operators to update KMS key policies unapproved. An operator grants `Sign` to a personal service account and tests signing a JWT.
 
-**Lỗi:** Review chỉ kiểm dòng `Sign` ban đầu, không xét **indirect permission escalation** qua `GrantAccess`/`UpdateKeyPolicy`.
+**Flaw:** Access reviews checked only direct `Sign` bindings while overlooking **indirect privilege escalation** via `GrantAccess` / `UpdateKeyPolicy`.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Tách policy administrators, signing workloads và auditors.
-- Policy changes theo IaC, approval, audit, limited break-glass.
-- Guardrails cho self-grant, service impersonation, alias changes.
-- Automated tests kiểm effective privilege sau policy updates.
-- Alert nếu một principal mới có quyền `Sign` trên production signing key.
+- Separate policy administrators, signing workloads, and auditors.
+- Enforce IaC, approvals, audits, and tight break-glass over policy changes.
+- Add guardrails against self-grants, service impersonation, and alias repointing.
+- Run automated effective-privilege tests after every policy edit.
+- Alert immediately whenever any new principal gains `Sign` on a production signing key.
 
-**Bài học:** **Quyền quản trị permission là một cách có thể đạt quyền dùng khóa**.
+**Takeaway:** **Administering key permissions is an indirect route to key usage.**
 
-## 36. Case study 9 — KMS outage dẫn đến local PEM fallback
+## 36. Case study 9 — KMS outage triggers a local PEM fallback
 
-**Bối cảnh:** AS đã chuyển sang KMS non-exportable. Nhưng vì lo uptime, nhóm vẫn giữ `fallback-private-key.pem` trong Docker image. Khi KMS trả 503, service tự ký token bằng PEM dự phòng.
+**Context:** An AS migrated to non-exportable KMS keys, yet to protect uptime the team left `fallback-private-key.pem` inside the Docker image. On KMS 503 errors, the service signs tokens locally with the backup PEM.
 
-**Lỗi:** Fallback làm lộ một signing key có thể sao chép, không chịu KMS IAM/audit, và có thể không khớp issuer/JWKS/trust. Attacker gây gián đoạn KMS hoặc ép exception path để tăng xác suất sử dụng key yếu.
+**Flaw:** The fallback introduces a copyable private key outside KMS IAM and audits, potentially diverging from trusted issuer/JWKS anchors. Attackers can induce KMS failures or hit exception paths to force signing with weak fallback keys.
 
-**Thiết kế đúng:**
+**Right design:**
 
-- Xóa private key fallback khỏi image/repository/secrets có khả năng bị đọc bởi service ngoài policy.
-- Thiết kế resilience bằng **approved multi-zone KMS/HSM** và key-use permissions/rollout rõ.
-- Fail closed trên issuance nếu không có signer đáng tin, trả lỗi dịch vụ phù hợp.
-- RS vẫn verify valid existing tokens bằng public key theo policy.
-- Test KMS timeout/403/5xx mà không bao giờ phát token unsigned/dev-signed.
+- Purge fallback private keys from images, repos, and broad secrets stores.
+- Achieve resilience using **approved multi-zone KMS/HSM**, explicit key-use permissions, and staged rollouts.
+- Fail closed on issuance when no trusted signer is reachable, returning appropriate service errors.
+- Let RSs keep verifying valid existing tokens with cached public keys per policy.
+- Test KMS timeouts, 403s, and 5xx errors while ensuring zero unsigned or dev-signed tokens ever leave AS.
 
-**Bài học:** **Khả dụng không được đánh đổi bằng một signing path yếu không kiểm soát**.
+**Takeaway:** **Availability must never be bought with an unguarded weak signing path.**
 
-## 37. Case study 10 — Multi-tenant signer nhận `tenant_id` từ request
+## 37. Case study 10 — Multi-tenant signer trusts `tenant_id` from requests
 
-**Bối cảnh:** Một signing service hỗ trợ nhiều tenants, nhận `tenant_id` từ JSON rồi chọn issuer, key alias và scope tương ứng. Tenant A gửi `tenant_id=B` và yêu cầu cấp token có `scope=orders.read.all`.
+**Context:** A multi-tenant signing service reads `tenant_id` from incoming JSON to pick the issuer, key alias, and scopes. Tenant A submits `tenant_id=B` requesting `scope=orders.read.all`.
 
-**Lỗi:** Service tin tenant/issuer/key selection từ client input, nên KMS ký token dưới identity B dù caller chỉ có quyền A.
+**Flaw:** Trusting client-supplied tenant/issuer/key selection lets KMS sign under Tenant B's identity even though the caller only holds Tenant A privileges.
 
-**Thiết kế đúng:**
+**Right design:**
 
-1. Suy tenant từ **verified grant, authenticated client/service, trusted routing context**.
-2. Key reference/issuer mapping từ **server-side policy**, không từ raw request.
-3. Áp ABAC/tenant ownership và scope/resource allowlist trước ký.
-4. Nếu key dùng chung, vẫn phải chặn cross-tenant claim escalation; nếu tách key, IAM phải buộc đúng principal/tenant.
-5. Test tenant A request B cả ở AS business layer và KMS key access; audit safe identity/correlation.
+1. Derive tenant context solely from **verified grants, authenticated clients/services, and trusted routing context**.
+2. Resolve key references and issuer mappings from **server-side policy**, never raw requests.
+3. Enforce ABAC/tenant ownership and scope/resource allowlists before signing.
+4. Whether sharing keys (enforce tenant claims barriers) or isolating keys (enforce IAM per principal/tenant), prevent cross-tenant escalation.
+5. Test Tenant A requesting Tenant B across both AS business logic and KMS key access; audit safe identities and correlation IDs.
 
-**Bài học:** **Key separation và tenant authorization bổ sung nhau; không điều nào thay thế điều còn lại**.
+**Takeaway:** **Key separation and tenant authorization reinforce each other; neither replaces the other.**
 
-## 38. Anti-patterns cần loại bỏ
+## 38. Anti-patterns to eliminate
 
-| Anti-pattern | Nguy cơ | Kiểm soát |
+| Anti-pattern | Risk | Control |
 | --- | --- | --- |
-| Private signing key trong env cho mọi microservice | Key theft, issuer-wide forgery | KMS/HSM signer-only |
-| Tất cả services có `Sign` trên AS key | Signing oracle qua service RCE | Dedicated signer principal |
-| “Non-exportable” đồng nghĩa không thể lạm dụng | Authorized-operation abuse | Application-level issuance checks |
-| KMS `Sign` endpoint nhận arbitrary JWT claims | Privilege escalation | Validated grants, restricted token profiles |
-| Caller chọn `key_ref`/`iss` tùy ý | Cross-issuer/tenant signing | Trusted server-side mapping |
-| Signer tự lấy scope từ HTTP request | Cấp quá quyền | Granted-scope subset từ AS policy |
-| IAM role của staging dùng được prod key | Test key minting production tokens | Env/key/principal isolation |
-| Dùng private key của AS trong RS chỉ để verify | Phân tán signing authority | Public JWKS only |
-| Dùng chung key client assertion và AS signing | Client compromise thành issuer compromise | Separate key purpose/owners |
-| DPoP private key là AS signer key | Trust boundary collapse | Client-specific sender key |
-| Cert có private key ⇒ được gọi mọi API | Thiếu client/resource authorization | Verify cert + registration/token policy |
-| KMS IAM chỉ có Sign nhưng role có UpdateKeyPolicy | Indirect escalation | Effective privilege/SoD review |
-| Owner được thay alias không có approval | Key substitution | Change control, audit và approval |
-| `kid` là bằng chứng chủ sở hữu key | Key spoofing | Trusted issuer JWKS/keyset |
-| RS tự lấy `jku` từ attacker JWT | SSRF/key injection | Trusted issuer discovery/config |
-| Disable KMS key ⇒ mọi JWT cũ bị revoke | RS vẫn tin public key | Trust/denylist/expiry rollout |
-| Rotate bằng đổi `kid` nhưng giữ private material | Không thay cryptographic secret | New key material + key lifecycle |
-| Remove old JWKS key ngay sau routine rotation | Valid tokens bị reject | Overlap token TTL/clock skew |
-| Giữ compromised old key để rollback | Forged tokens tiếp tục được chấp nhận | Incident deny trust/revoke policy |
-| KMS failure ⇒ local PEM/dev-key fallback | Fail-open signing, key spread | Approved resilient KMS/fail closed |
-| KMS signing log = token issuance commit | Audit sai state | Separate key use vs issuance event |
-| In raw JWT/claims/private key vào audit | PII/credential leak | Protected metadata references |
-| Dùng algorithm tự động từ caller header | Signature confusion | Allowlist and key-type binding |
-| Ký arbitrary message bằng production issuer key | Cross-protocol misuse | Purpose-specific sign interface |
-| Bỏ step-up/approval cho prod IAM policy edit | Insider privilege escalation | Dual control/JIT admin |
-| Chia workload credentials giữa services | Không quy trách nhiệm/blast radius | One workload identity per signer |
-| Signer pod cho phép arbitrary exec từ dev | Bypass signing service IAM | Runtime/deploy privilege limits |
-| Không theo dõi sign volume/key changes | Abuse khó phát hiện | Key-use metrics/audit/alerts |
-| Không test denial paths | Permission drift không bị phát hiện | Negative IAM/provider tests |
-| KMS private key không export ⇒ key không bao giờ bị compromise | Attacker vẫn có thể lạm dụng Sign | Incident response cho material và identity |
+| Private signing key in env across microservices | Key theft, issuer-wide forgery | KMS/HSM dedicated signer only |
+| All services hold `Sign` on AS key | Signing oracle via service RCE | Dedicated signer principal |
+| Treating "non-exportable" as unabusable | Authorized-operation abuse | Application-level issuance checks |
+| KMS `Sign` endpoint accepts arbitrary claims | Privilege escalation | Validated grants, strict token profiles |
+| Caller selects `key_ref`/`iss` arbitrarily | Cross-issuer/tenant signing | Trusted server-side mapping |
+| Signer pulls scopes straight from HTTP input | Over-privileged tokens | Granted-scope subset via AS policy |
+| Staging IAM role can invoke prod key | Test app minting prod tokens | Env/key/principal isolation |
+| Putting AS private key in RS just to verify | Diffused signing authority | Public JWKS only |
+| Sharing key between client assertion and AS signing | Client breach becomes issuer breach | Separate key purposes and owners |
+| Reusing AS signer key as DPoP private key | Trust boundary collapse | Client-specific sender keys |
+| Holding a cert private key => allowed all APIs | Missing client/resource authorization | Verify cert + registration + token policy |
+| IAM grants only `Sign` while role holds `UpdateKeyPolicy` | Indirect privilege escalation | Effective privilege / SoD reviews |
+| Owner swaps alias without approval | Key substitution | Change control, auditing, approvals |
+| Treating `kid` as proof of key ownership | Key spoofing | Trusted issuer JWKS/key sets |
+| RS fetches attacker-supplied `jku` | SSRF / key injection | Trusted issuer discovery/config |
+| Disabling KMS key => assumes all old JWTs revoked | RS still trusts cached public key | Trust cutoff/denylist/expiry rollout |
+| Rotating `kid` while reusing private key bytes | Secret never rotated | Fresh key material + lifecycle management |
+| Deleting old JWKS key immediately after routine rotation | Valid tokens rejected | Overlap for token TTL + clock skew |
+| Keeping compromised old key for rollback | Forged tokens still accepted | Incident distrust / revoke policy |
+| KMS outage => local PEM/dev-key fallback | Fail-open signing, key sprawl | Approved resilient KMS / fail closed |
+| Logging KMS `Sign` as token issuance commit | Inaccurate state audit | Separate key-use vs issuance events |
+| Logging raw JWTs/claims/private keys | PII / credential exposure | Protected metadata references |
+| Letting caller header dictate signature algorithm | Signature confusion | Explicit allowlists & key-type binding |
+| Signing arbitrary messages with prod issuer key | Cross-protocol misuse | Purpose-specific signing interfaces |
+| Skipping step-up/approval for prod IAM policy edits | Insider privilege escalation | Dual control / JIT admin |
+| Sharing workload credentials across services | Blurred accountability & blast radius | Dedicated workload identity per signer |
+| Allowing devs arbitrary `exec` inside signer pods | Bypassing signing service IAM | Tight runtime/deploy limits |
+| Skipping sign-volume and policy-change monitoring | Undetected abuse | Key-use metrics, audits, alerts |
+| Skipping negative denial path tests | Undetected permission drift | Negative IAM/provider tests |
+| Non-exportable KMS key => assumes key can never be compromised | Attacker still abuses `Sign` | Incident runbooks for both bytes & identity |
 
-## 39. Ma trận 60 tình huống kiểm thử phân quyền private key
+## 39. Matrix of 60 private-key authorization test scenarios
 
-Các tests ở đây kiểm cả **IAM/KMS key-use boundary**, **AS signing policy**, **resource-server token validation** và **operations/audit**. Không chạy thử giả token trên hệ thống thứ ba hoặc production không được phép. Sử dụng keys/clients/issuers dành cho môi trường test và provider IAM simulator/integration environment phù hợp.
+These tests cover **IAM/KMS key-use boundaries**, **AS signing policy**, **resource-server token verification**, and **operations/auditing**. Never test forged tokens against third parties or unauthorized production systems; run tests using isolated test keys/clients/issuers and provider IAM simulators/integration environments.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Production AS signer gọi `Sign` đúng production key | IAM/KMS cho phép theo key/action policy |
-| 2 | Orders API gọi `Sign` trên AS key | IAM/KMS từ chối |
-| 3 | Billing API gọi `Sign` trên AS key | IAM/KMS từ chối |
-| 4 | Staging signer gọi `Sign` trên prod key | IAM/KMS từ chối, không phát valid prod JWT |
-| 5 | Developer user account gọi `Sign` trực tiếp | Từ chối nếu không thuộc approved signer role |
-| 6 | Signer yêu cầu `ExportPrivateKey` | Từ chối; non-exportable theo key profile |
-| 7 | Signer yêu cầu `UpdateKeyPolicy` | Từ chối; policy admin tách biệt |
-| 8 | Signer yêu cầu `Decrypt` trên signing key | Từ chối theo key usage/permission |
-| 9 | RS chỉ yêu cầu public key/JWKS | Có thể verify, không có quyền ký |
-| 10 | Auditor yêu cầu `Sign` nhưng có `ReadAudit` | Từ chối `Sign` |
-| 11 | Caller gửi `sub=admin` trong raw issuance request | Claims không được tin; AS kiểm grant |
-| 12 | Caller gửi `scope=payments.refund` vượt grant | AS signing policy từ chối |
-| 13 | Caller gửi `aud` của service không được cấp | AS từ chối hoặc giới hạn audience |
-| 14 | Caller gửi `iss` của issuer khác | Không dùng key của issuer đó |
-| 15 | Caller gửi `key_ref` là private key production khác | Key selection chỉ theo trusted profile |
-| 16 | Caller gửi `exp` rất xa so với AS policy | Lifetime bị giới hạn/từ chối |
-| 17 | Caller cố ký ID token qua access-token-only signer | Token type/profile từ chối |
-| 18 | Caller chọn `alg=none` hoặc thuật toán ngoài allowlist | Signer/validator từ chối |
-| 19 | Grant hết hạn/bị revoke nhưng caller còn service auth | AS không phát AT, không gọi `Sign` cho grant đó |
-| 20 | Client-credentials caller yêu cầu impersonate user khác | AS kiểm client type và từ chối |
-| 21 | JWT key ID thuộc trusted issuer JWKS, signature đúng | RS verify rồi kiểm claims/scope/policy |
-| 22 | JWT key ID lạ nhưng attacker cung cấp `jku` | RS không tự tin attacker JWKS |
-| 23 | JWKS public key bị thay ngoài release policy | Change control/integrity alert chặn hoặc phát hiện |
-| 24 | JWT có signature đúng nhưng `aud` của Billing | Orders RS từ chối |
-| 25 | OIDC ID token được trình như OAuth access token | RS từ chối token type/profile |
-| 26 | JWT signature bị sửa một byte | RS từ chối |
-| 27 | Routine rotation publish new public key trước signing | RS verify token key mới khi rollout |
-| 28 | Signer đổi alias sang key mới chưa có JWKS | Canary/validation ngăn rollout hoặc RS reject, không fail-open |
-| 29 | Old public key còn hiệu lực với old valid tokens | RS có thể verify theo window policy |
-| 30 | Private signing key bị compromise | Trusted key set/denylist/response xử lý theo incident runbook |
-| 31 | OAuth client `private_key_jwt` ký bằng registered client key | AS xác minh đúng client, audience, time |
-| 32 | OAuth client gửi assertion ký bằng AS signing key không đăng ký cho client | AS từ chối client authentication |
-| 33 | Client A assertion giả `sub=client-B` | AS kiểm registered key/client binding và từ chối |
-| 34 | Client assertion đã quá `exp` | AS từ chối |
-| 35 | Client assertion `jti` replay trong window được kiểm soát | AS từ chối theo replay policy/profile |
-| 36 | OAuth client key bị lộ nhưng AS key không liên quan | Incident giới hạn scope client key; không tự coi AS key bị lộ |
-| 37 | mTLS certificate-bound AT dùng certificate khác | RS từ chối sender binding |
-| 38 | mTLS client dùng private key không khớp registered certificate | AS/TLS authentication từ chối |
-| 39 | DPoP-bound AT request không có proof | RS từ chối |
-| 40 | DPoP proof ký bởi key khác `cnf.jkt` | RS từ chối sender binding |
-| 41 | DPoP proof có `ath`/`htu`/`htm` sai | RS từ chối theo profile |
-| 42 | KMS Sign trả PermissionDenied | Token issuance fail closed, audit denied |
-| 43 | KMS Sign trả 503/timeout | Bounded retry; không dùng dev PEM fallback |
-| 44 | KMS key disabled/pending deletion | Issuer không tiếp tục sign bằng key đó |
-| 45 | KMS algorithm/key type mismatch | Operation từ chối; không downgrade |
-| 46 | JWKS timeout khi RS có cached trusted public key còn hợp lệ | Theo cache/trust policy, không bỏ verify |
-| 47 | JWKS timeout khi không có trusted key | RS từ chối, không allow unverified token |
-| 48 | KMS Sign thành công nhưng AS DB issuance rollback | Audit không ghi `TOKEN_ISSUANCE_COMMITTED` giả |
-| 49 | KMS audit sink chậm và event publish retry | Durable evidence/IDs và alert backlog |
-| 50 | Audit event chứa raw JWT/private key | Redaction test phát hiện/chặn |
-| 51 | Operator có `UpdateKeyPolicy` cố tự cấp `Sign` | SoD/approval/guardrail chặn và alert |
-| 52 | Signer pod có người lạ được `exec` và đọc workload token | Runtime/deploy privilege test phát hiện |
-| 53 | Test workload có thể assume prod signer role | Federation/IAM trust test từ chối |
-| 54 | Principal mới được gán `Sign` ngoài change window | Drift detection/alert và approval |
-| 55 | `Sign` permission gắn alias rộng trỏ sang key khác | Provider-specific effective-permission test phát hiện |
-| 56 | Tenant A yêu cầu ký JWT cho tenant B | AS tenant policy từ chối; key isolation không bị bypass |
-| 57 | Bulk key policy change không có approval | IaC/change management chặn theo policy |
-| 58 | Break-glass role được kích hoạt rồi quá TTL | Quyền hết hạn, có actor/case/approval audit |
-| 59 | Signing key rotated; old permissions vẫn còn | Recertification/test phát hiện và thu hồi grants cũ |
-| 60 | Incident report chỉ nói “KMS key disabled nên JWT hết hạn ngay” | Runbook/test chỉ ra RS trust/JWKS/exp/revocation effect thực tế |
+| 1 | Production AS signer calls `Sign` on approved prod key | IAM/KMS allows per key/action policy |
+| 2 | Orders API calls `Sign` on AS key | Denied by IAM/KMS |
+| 3 | Billing API calls `Sign` on AS key | Denied by IAM/KMS |
+| 4 | Staging signer calls `Sign` on prod key | Denied by IAM/KMS; emits zero valid prod JWTs |
+| 5 | Developer user account calls `Sign` directly | Denied unless authorized signer role |
+| 6 | Signer requests `ExportPrivateKey` | Denied; non-exportable per key profile |
+| 7 | Signer requests `UpdateKeyPolicy` | Denied; policy admin separated |
+| 8 | Signer requests `Decrypt` on signing key | Denied per key usage/permissions |
+| 9 | RS fetches public key / JWKS only | Can verify; holds zero signing rights |
+| 10 | Auditor with `ReadAudit` calls `Sign` | `Sign` denied |
+| 11 | Caller supplies `sub=admin` in raw issuance call | Untrusted claims ignored; AS checks grant |
+| 12 | Caller requests `scope=payments.refund` beyond grant | AS signing policy rejects |
+| 13 | Caller passes unauthorized service `aud` | AS rejects or constrains audience |
+| 14 | Caller sends another issuer's `iss` | Never invokes that issuer's key |
+| 15 | Caller passes `key_ref` pointing to another prod private key | Key selection pinned strictly to trusted profile |
+| 16 | Caller submits oversized `exp` violating AS policy | Lifetime capped or rejected |
+| 17 | Caller attempts signing an ID token via AT-only signer | Rejected per token type/profile |
+| 18 | Caller selects `alg=none` or unlisted algorithm | Signer/validator rejects |
+| 19 | Grant expired/revoked while service auth still valid | AS issues no AT and never calls `Sign` for that grant |
+| 20 | Client-credentials caller requests user impersonation | AS enforces client type and rejects |
+| 21 | JWT `kid` in trusted issuer JWKS with valid signature | RS verifies signature then validates claims/scope/policy |
+| 22 | Unknown `kid` alongside attacker-supplied `jku` | RS refuses attacker JWKS |
+| 23 | JWKS public key modified outside release pipeline | Change control / integrity alerts block or catch it |
+| 24 | Valid signature, yet `aud` targets Billing | Orders RS rejects |
+| 25 | OIDC ID token presented as OAuth access token | RS rejects token type/profile |
+| 26 | JWT signature tampered by one byte | RS rejects |
+| 27 | Routine rotation publishes new public key before signing | RS verifies new-key tokens cleanly during rollout |
+| 28 | Signer switches alias to new key absent from JWKS | Canary blocks rollout or RS rejects; zero fail-open |
+| 29 | Old public key remains valid for unexpired old tokens | RS verifies within overlap window policy |
+| 30 | Private signing key compromised | Trust-set removal / denylist / runbook executes cleanly |
+| 31 | OAuth client `private_key_jwt` signed with registered client key | AS verifies matching client, audience, and timestamps |
+| 32 | OAuth client submits assertion signed with unregistered AS signing key | AS rejects client authentication |
+| 33 | Client A assertion claims `sub=client-B` | AS enforces registered key/client binding and rejects |
+| 34 | Client assertion past `exp` | AS rejects |
+| 35 | Replayed client assertion `jti` within tracked window | AS rejects per replay policy |
+| 36 | OAuth client key compromised while AS key untouched | Scoped to client key without falsely treating AS key as leaked |
+| 37 | mTLS certificate-bound AT sent with wrong cert | RS rejects sender binding |
+| 38 | mTLS client uses private key mismatching registered cert | AS/TLS handshake rejects |
+| 39 | DPoP-bound AT request omits proof | RS rejects |
+| 40 | DPoP proof signed by key mismatching `cnf.jkt` | RS rejects sender binding |
+| 41 | DPoP proof carries wrong `ath`/`htu`/`htm` | RS rejects per profile |
+| 42 | KMS `Sign` returns PermissionDenied | Issuance fails closed; denial audited |
+| 43 | KMS `Sign` returns 503/timeout | Bounded retries; never falls back to dev PEM |
+| 44 | KMS key disabled / pending deletion | Issuer halts signing with that key |
+| 45 | KMS algorithm/key-type mismatch | Operation rejected; no downgrade |
+| 46 | JWKS times out while RS holds valid cached trusted key | Verified per cache/trust policy; never skips signature checks |
+| 47 | JWKS times out with no cached trusted key | RS rejects; never accepts unverified tokens |
+| 48 | KMS `Sign` succeeds, AS DB issuance rolls back | Audit never falsely records `TOKEN_ISSUANCE_COMMITTED` |
+| 49 | KMS audit sink lags and retries delivery | Durable evidence/IDs preserved and backlog alert triggers |
+| 50 | Raw JWT/private key enters audit event | Redaction test catches and blocks |
+| 51 | Operator holding `UpdateKeyPolicy` tries self-granting `Sign` | SoD/approval/guardrail blocks and alerts |
+| 52 | Unauthorized `exec` inside signer pod harvests workload token | Caught by runtime/deployment privilege checks |
+| 53 | Test workload attempts assuming prod signer role | Rejected by federation/IAM trust test |
+| 54 | New principal granted `Sign` outside change window | Drift detection alerts and requires approval |
+| 55 | `Sign` bound to broad alias that shifts to another key | Caught by provider-specific effective-permission tests |
+| 56 | Tenant A requests JWT minted for Tenant B | Rejected by AS tenant policy; key isolation holds |
+| 57 | Bulk unapproved key policy edit | Blocked by IaC/change-management gates |
+| 58 | Break-glass role passes TTL | Access auto-expires with actor/case/approval trail |
+| 59 | Signing key rotated; stale grants linger | Caught by recertification tests and revoked |
+| 60 | Incident claim says "disabling KMS key invalidated all JWTs instantly" | Runbook/test verifies true RS trust/JWKS/`exp`/revocation behavior |
 
-### 39.1. Kiểm thử ở nhiều tầng
+### 39.1. Multi-layer testing
 
-- **Unit tests:** claim policy (scope/audience/subject/expiry/issuer), token type/key purpose, allowed algorithm, mappings.
-- **IAM/KMS integration tests:** effective `Sign` vs `Export`/`Manage`, cross-env/tenant, principal impersonation, policy drift, alias semantics.
-- **JOSE/OAuth tests:** signature/key selection, JWT type/audience, client assertion, DPoP/mTLS proof/registration.
-- **Concurrency/failure injection:** concurrent issuance vs revoke, KMS timeout/lost response, rotation, retries, partial audit failure.
-- **Operational tests:** key disable, JWKS overlap, compromised-key runbook, break-glass, privileged role expiry, monitoring alerts.
-- **Privacy tests:** no raw private key, bearer/refresh token, client assertion hoặc signing input nhạy cảm trong logs/metrics/tracing.
+- **Unit tests:** claims policy (scope/audience/subject/expiry/issuer), token type/key purpose, allowed algorithms, mappings.
+- **IAM/KMS integration tests:** effective `Sign` vs `Export`/`Manage`, cross-env/tenant barriers, principal impersonation, policy drift, alias behavior.
+- **JOSE/OAuth tests:** signature/key selection, JWT type/audience, client assertions, DPoP/mTLS proofs and registrations.
+- **Concurrency/failure injection:** concurrent issuance vs revocation, KMS timeouts/dropped replies, rotation races, retries, partial audit outages.
+- **Operational tests:** key disablement, JWKS overlap, compromise runbooks, break-glass expiry, monitoring alerts.
+- **Privacy tests:** zero raw private keys, bearer/refresh tokens, client assertions, or sensitive signing inputs in logs, metrics, or traces.
 
-### 39.2. Assertions quan trọng
+### 39.2. Critical assertions
 
 ```text
 assert only_trusted_signer_identity_can_use_prod_signing_key
@@ -1379,109 +1379,109 @@ assert rotation_and_compromise_paths_have_distinct_trust_behavior
 assert privileged_key_policy_changes_are_reviewed_and_audited
 ```
 
-**Một test “JWT được ký và verify thành công” không xác minh rằng đúng service đã ký, đúng grant đã được phê duyệt hoặc không có caller nào khác có quyền ký**.
+**A test proving "JWT signed and verified cleanly" does not prove the right service signed it, the grant was valid, or unauthorized callers lack signing access.**
 
-## 40. Checklist production: phân quyền private key
+## 40. Production checklist: private key authorization
 
-1. **Key inventory:** Có danh sách private keys, owner, purpose, environment, issuer, tenant/key version và cryptoperiod?
-2. **Key location:** Key material non-exportable ở KMS/HSM khi phù hợp hoặc secret store có threat model rõ?
-3. **Key usage:** Sign, Decrypt, Unwrap, Export, Rotate, Delete, UpdatePolicy được tách đúng?
-4. **Signer-only:** Chỉ dedicated AS signer/workload có `Sign` cho AS key?
-5. **RS least privilege:** APIs/gateways chỉ có public verification keys; không có AS `Sign`?
-6. **Workload identity:** Một signer identity riêng, short-lived credentials, federation restrictions đúng?
-7. **Implicit privileges:** Ai có thể assume role, deploy signer, impersonate pod hoặc tự cấp grant?
-8. **No self-grant:** Policy administrators không được tự mở `Sign` không phê duyệt?
-9. **Key alias governance:** Rotation/alias changes theo approval, permissions dưới alias đã được kiểm?
-10. **Issuer mapping:** Key reference, issuer, algorithm, token profile từ trusted config?
-11. **Tenant isolation:** Một tenant không thể buộc signer ký claims/AT cho tenant khác?
-12. **Environment isolation:** Dev/staging không có đường dùng/trust prod key hoặc prod issuer?
-13. **Purpose isolation:** AS key khác client assertion, DPoP, mTLS và encryption keys?
-14. **Claims policy:** AS kiểm grant, client, subject, aud, scope, exp, type trước khi ký?
-15. **No arbitrary sign endpoint:** API không cho caller truyền arbitrary JWT claims/signing input vượt policy?
-16. **JOSE implementation:** Library xử lý encoding/JWS signing input/ES256/RSA-PSS chính xác?
-17. **Algorithms:** Explicit allowlist và key-type binding, không `alg=none`/unknown algorithm?
-18. **Public JWKS:** Chỉ public fields, nguồn được kiểm, `kid` namespaced theo issuer?
-19. **JWKS publishing privilege:** Ai có thể sửa public trust set, approvals/audit có như signer key?
-20. **Rotation plan:** New public key publish trước sign, old key verify overlap và retire theo TTL?
-21. **Compromise plan:** Private material leak và `Sign` principal abuse có runbook riêng?
-22. **KMS outage:** Fail closed, không fallback local PEM/dev key/unsigned token?
-23. **Audit:** Ghi key-use principal, key/version, algorithm, outcome, policy version, correlation không raw tokens?
-24. **Policy changes:** Grants, alias, disable/delete và signer deployments được audit độc lập?
-25. **Monitoring:** Alert sign spike, denied requests, unknown principals, unexpected key versions và drift?
-26. **Approval/JIT:** Thay policy production/disable key/break-glass có MFA, scope, expiration/approval khi cần?
-27. **Client key:** `private_key_jwt` public key registration/client assertion aud/exp/replay được kiểm?
-28. **Sender proof:** mTLS/DPoP keys ở client; RS kiểm sender binding trên mỗi request?
-29. **Data key separation:** KMS encryption/DEK operations không sử dụng AS signing key?
-30. **Verification after signing:** RS kiểm `iss`, `aud`, `typ`, `exp`, `scope` và owner/tenant/object policy?
-31. **Refresh/revoke:** Key use không thay RT rotation, sender constraints, token expiry và revocation?
-32. **Negative tests:** Prod/staging, RS signer, key policy self-grant, arbitrary claims, tenant cross-use, JWKS rotation?
-33. **Compliance:** Nếu cần FIPS/HSM validation, exact module/version/approved mode được kiểm?
-34. **Access review:** Có recertification effective privileges sau key rotation, nhân sự thay đổi và service decommission?
-35. **Incident owner:** Security, identity platform, key custodians và application teams thống nhất trách nhiệm và SLA?
+1. **Key inventory:** Maintain an inventory of private keys, owners, purposes, environments, issuers, tenant/key versions, and cryptoperiods.
+2. **Key custody:** Store keys non-exportable inside KMS/HSM where appropriate, or in secret stores covered by an explicit threat model.
+3. **Key permissions:** Cleanly separate `Sign`, `Decrypt`, `Unwrap`, `Export`, `Rotate`, `Delete`, and `UpdatePolicy`.
+4. **Signer-only:** Grant `Sign` on AS keys strictly to the dedicated AS signer workload.
+5. **RS least privilege:** Provide APIs and gateways strictly with public verification keys, never AS `Sign`.
+6. **Workload identity:** Assign dedicated signer identities with short-lived credentials and tight federation rules.
+7. **Implicit privileges:** Audit who can assume roles, deploy the signer, exec into pods, or self-grant permissions.
+8. **No self-grant:** Block policy administrators from granting `Sign` to themselves unapproved.
+9. **Key alias governance:** Guard rotations and alias edits with approvals, auditing permissions evaluated under aliases.
+10. **Issuer mapping:** Bind key references, issuers, algorithms, and token profiles in trusted configuration.
+11. **Tenant isolation:** Prevent any tenant from coercing the signer into issuing claims/ATs for another tenant.
+12. **Environment isolation:** Bar dev/staging workloads from accessing or being trusted as prod keys or issuers.
+13. **Purpose isolation:** Separate AS signing keys from client assertion, DPoP, mTLS, and data-encryption keys.
+14. **Claims policy:** Enforce grants, clients, subjects, `aud`, `scope`, `exp`, and `typ` inside AS before signing.
+15. **No arbitrary sign endpoint:** Expose zero APIs accepting arbitrary caller JWT claims or signing inputs outside policy.
+16. **JOSE implementation:** Rely on vetted JOSE libraries for encoding, JWS signing input framing, ES256, and RSA-PSS.
+17. **Algorithms:** Enforce explicit allowlists and key-type bindings; reject `alg=none` and unknown algorithms.
+18. **Public JWKS:** Publish public fields only from verified origins, namespacing `kid` by issuer.
+19. **JWKS publishing control:** Protect who can update public trust sets with approvals and audits comparable to signer keys.
+20. **Rotation plan:** Prepublish new public keys before signing cutover; overlap old verification keys and retire per TTL.
+21. **Compromise runbooks:** Maintain distinct incident plans for raw key leaks vs `Sign` principal abuse.
+22. **KMS outages:** Fail closed on issuance; never fall back to local PEMs, dev keys, or unsigned tokens.
+23. **Auditing:** Record calling principal, key/version, algorithm, outcome, policy version, and correlation IDs without raw tokens.
+24. **Policy changes:** Audit grants, alias changes, disable/delete actions, and signer deployments independently.
+25. **Monitoring:** Alert on signing spikes, denied requests, unknown principals, unexpected key versions, and policy drift.
+26. **Approval/JIT:** Require MFA, scoped access, expiry, and approvals for production policy changes, key disablement, and break-glass access.
+27. **Client keys:** Enforce `private_key_jwt` public key registration plus client assertion `aud`/`exp`/replay checks.
+28. **Sender proofs:** Keep mTLS/DPoP keys at the client; enforce sender binding on every RS request.
+29. **Data key separation:** Never reuse AS signing keys for KMS encryption or DEK operations.
+30. **Verification after signing:** Ensure RS checks `iss`, `aud`, `typ`, `exp`, `scope`, and owner/tenant/object authorization.
+31. **Refresh/revocation:** Key authorization never substitutes for RT rotation, sender constraints, token lifetimes, or revocation.
+32. **Negative tests:** Cover prod/staging isolation, RS signer denial, policy self-grant denial, arbitrary claims, cross-tenant misuse, and JWKS rotation.
+33. **Compliance:** Where FIPS/HSM validation applies, verify exact module, version, and approved modes.
+34. **Access reviews:** Recertify effective privileges after key rotations, staffing changes, and service retirements.
+35. **Incident ownership:** Align responsibilities and SLAs across security, identity platform, key custodians, and app teams.
 
-## 41. Câu hỏi thường gặp
+## 41. Frequently asked questions
 
-**Q1. Private key non-exportable có bảo đảm người khác không thể ký JWT giả không?**  
-Không. Nó giúp chống **đọc/sao chép key bytes**, nhưng một principal có `Sign` hoặc một signing endpoint có thể bị lạm dụng vẫn có khả năng tạo chữ ký bằng key. Cần least-privilege key-use IAM và application-level issuance policy.
+**Q1. Does a non-exportable private key guarantee attackers cannot forge signed JWTs?**  
+No. It stops **reading or copying key bytes**, yet any compromised principal holding `Sign` or an abusable signing endpoint can still produce valid signatures. You still need least-privilege key-use IAM and application-level issuance policies.
 
-**Q2. Resource server xác minh JWT có cần quyền dùng private key không?**  
-Với **asymmetric JWS**, **không**. RS dùng public verification key từ trusted JWKS hoặc key store. Đừng chia private key cho RS chỉ để verify. Nếu dùng symmetric HMAC (HS256), verifier giữ shared secret và có thể tạo MAC hợp lệ; đó là một trust model khác cần cân nhắc kỹ.
+**Q2. Does a resource server verifying JWTs need private key permissions?**  
+With **asymmetric JWS**, **no**. RS verifies using public keys from trusted JWKS or key stores—never distribute private keys to RSs just to verify. Under symmetric HMAC (`HS256`), verifiers hold the shared secret and can also generate valid MACs, requiring careful trust-boundary evaluation.
 
-**Q3. Chỉ cấp `Sign` cho AS signer đã đủ an toàn chưa?**  
-Chưa. AS signer còn phải kiểm **grant/subject/client/audience/scope/type/expiry**, caller identity, key selection và signing purpose. Nếu app ký arbitrary JSON, key-use IAM vẫn bị biến thành signing oracle.
+**Q3. Is granting `Sign` exclusively to the AS signer secure enough on its own?**  
+Not yet. The AS signer must also enforce **grant/subject/client/audience/scope/type/expiry**, caller identity, key selection, and signing purpose. An endpoint blindly signing arbitrary JSON still turns KMS into a signing oracle.
 
-**Q4. Ai nên có quyền `UpdateKeyPolicy`?**  
-Một tập nhỏ **security/key administrators** theo quy trình được phê duyệt, tách khỏi signing workloads và auditors. Người có thể sửa policy/grants hoặc assume signer role có **quyền gián tiếp** rất nhạy cảm, cần review.
+**Q4. Who should hold `UpdateKeyPolicy`?**  
+A small set of **security/key administrators** following approved workflows, separated from signing workloads and auditors. Anyone able to edit policies/grants or assume the signer role wields highly sensitive **indirect authority**.
 
-**Q5. Có thể để developer tự thêm chính mình vào `Sign` trong lúc debug không?**  
-Không nên ở production. Dùng **staging/dev keys riêng**, synthetic tokens và least-privilege test environment. Nếu cần emergency access, phải có break-glass có phạm vi, thời hạn, approval và audit.
+**Q5. Can developers grant themselves `Sign` temporarily during debugging?**  
+Never in production. Use **isolated dev/staging keys**, synthetic tokens, and least-privilege test sandboxes. Any genuine emergency requires scoped, time-bound, approved, and audited break-glass access.
 
-**Q6. Private key ký OAuth client assertion có phải khóa dùng ký access token không?**  
-Không. Với `private_key_jwt`, **OAuth client** giữ private key để chứng minh danh tính với AS; **AS** dùng một signing key thuộc trust boundary của issuer để phát JWT AT/ID token. Hai khóa cần tách custody/purpose.
+**Q6. Is the private key signing OAuth client assertions the same as the access-token signing key?**  
+No. In `private_key_jwt`, the **OAuth client** holds its private key to authenticate to the AS, while the **AS** uses an issuer-owned signing key to mint JWT ATs and ID tokens. Keep custody and purposes separate.
 
-**Q7. DPoP key có phải private key của AS không?**  
-Không. DPoP là **client-held proof-of-possession key**, liên kết access token với public-key thumbprint theo profile. AS token-signing key có authority khác. RS kiểm DPoP proof cho request hiện tại, không chỉ access-token signature.
+**Q7. Is a DPoP key an AS private key?**  
+No. DPoP uses a **client-held proof-of-possession key**, binding access tokens to its public-key thumbprint per profile. AS signing keys hold completely different authority, and RS validates DPoP proofs per request.
 
-**Q8. mTLS private key được đặt trong HSM thì client có quyền API nào?**  
-HSM có thể giúp bảo vệ key và thực hiện TLS private-key operation, nhưng quyền OAuth API vẫn do **client registration, access token, audience, scope và RS authorization** quyết định. Sở hữu certificate không tự cấp quyền mọi API.
+**Q8. If an mTLS private key lives in an HSM, which APIs may the client invoke?**  
+The HSM secures the key and runs TLS handshake private-key primitives, while OAuth API permissions depend on **client registration, access tokens, audience, scope, and RS authorization**. Holding a valid certificate never grants universal API access.
 
-**Q9. `kid` là secret hoặc là quyền Sign?**  
-Không. `kid` là **identifier** để verifier chọn key trong một trusted key set. Kẻ tấn công có thể tự đặt `kid` trong token chưa verify; trust đến từ issuer/JWKS config và signature verification.
+**Q9. Is `kid` a secret or a `Sign` credential?**  
+No. `kid` is simply an **identifier** helping verifiers pick a key inside a trusted key set. Attackers can forge any `kid` inside unverified tokens; trust derives solely from issuer/JWKS configuration and signature verification.
 
-**Q10. Disable private key trong KMS thì JWT đã ký có hết hiệu lực ngay không?**  
-Thông thường **không thể giả định như vậy**. KMS disable có thể ngừng **ký mới**, nhưng RS có public key đã cache vẫn verify tokens cũ đến `exp` hoặc theo denylist/trust policy. Key compromise đòi hỏi RS enforcement plan.
+**Q10. Does disabling a private key in KMS immediately invalidate all already-issued JWTs?**  
+Typically **no**. Disabling in KMS stops **new signatures**, while RSs holding cached public keys keep validating existing tokens until `exp` or until a denylist/trust cutoff executes. Compromised keys require a dedicated RS enforcement rollout.
 
-**Q11. Có nên thay đổi key mỗi lần phát access token không?**  
-Không phải quy tắc chung. Key rotation cần cryptoperiod/security policy và quản lý JWKS/RS. AS có thể dùng một signing key cho nhiều token trong thời hạn được phép, trong khi token `jti`/claims/expiry vẫn riêng. Không tạo key per token chỉ để “an toàn hơn” nếu không có mô hình phù hợp.
+**Q11. Should you rotate to a brand-new key on every single access token issuance?**  
+Generally no. Key rotation follows cryptoperiod/security policies and coordinated JWKS/RS rollouts. An AS signs many tokens per approved key lifetime, while individual `jti`, claims, and expiries vary per token.
 
-**Q12. Một key KMS có thể dùng vừa `Sign` vừa `Decrypt` không?**  
-Phụ thuộc key type/algorithm/provider, nhưng về **thiết kế** nên tách signing key và decryption key theo key purpose. Không cấp thêm `Decrypt` cho signer chỉ vì hai operation dùng private-key APIs.
+**Q12. Can a single KMS key perform both `Sign` and `Decrypt`?**  
+Depending on key type, algorithm, and provider it might technically be permitted, yet **architecturally** you should always separate signing keys from decryption keys by purpose. Never add `Decrypt` to a signer merely because both are private-key APIs.
 
-**Q13. Khi key rotation, có cần xóa public key cũ khỏi JWKS ngay không?**  
-Với **routine rotation và key chưa compromise**, thường phải giữ old public key đủ lâu cho tokens đã phát còn hiệu lực theo policy. Với **compromised key**, có thể phải loại khỏi trust set sớm hơn và phối hợp revoke/deny tokens, chấp nhận tác động availability được đánh giá.
+**Q13. During key rotation, should the old public key be deleted from JWKS immediately?**  
+For **routine uncompromised rotation**, retain the old public key until unexpired tokens expire per policy. For **compromised keys**, remove trust early alongside token revocation/denial while accepting documented availability impact.
 
-**Q14. Nếu KMS Sign bị 503, có nên dùng local PEM dự phòng không?**  
-Không tạo fallback bí mật không kiểm soát. Dùng **approved high-availability signer/KMS design**; khi không có signing path đáng tin, **không phát token mới**. RS có thể tiếp tục verify tokens hiện có theo trust policy.
+**Q14. If KMS `Sign` returns 503, should we fall back to a local PEM?**  
+Never introduce an uncontrolled secret fallback. Design **approved high-availability KMS/signer paths**; when no trusted signer is available, **stop issuing new tokens** while RSs continue verifying existing tokens per trust policy.
 
-**Q15. Sử dụng một signing key cho mọi tenant có sai tuyệt đối không?**  
-Không mặc nhiên. Nhiều hệ thống dùng **một issuer key** cho nhiều tenants, nhưng AS phải có **tenant-bound issuance policy** và RS tenant/object authorization. Key separation per tenant có thể giảm blast radius khi threat model yêu cầu. Quan trọng là **không để tenant A yêu cầu claims cho tenant B**.
+**Q15. Is using one signing key across multiple tenants always wrong?**  
+Not inherently. Many multi-tenant systems use **one issuer key** paired with strict **tenant-bound issuance policies** and RS tenant/object authorization. Dedicated per-tenant keys further bound blast radius where threat models require it—the critical invariant is **preventing Tenant A from minting claims for Tenant B**.
 
-**Q16. KMS audit đã ghi Sign thành công, có chứng minh user nhận access token hợp lệ không?**  
-Không. Nó chứng minh một **cryptographic operation**. AS còn có thể fail transaction, revoke grant hoặc không phát response. Cần tách `KEY_SIGN_SUCCEEDED` và `TOKEN_ISSUANCE_COMMITTED`, liên kết correlation ID.
+**Q16. If KMS audits log `Sign` succeeded, does that prove the user got a valid access token?**  
+No. It proves a **cryptographic operation** ran. The AS transaction may still fail, roll back, or revoke the grant afterward. Distinguish `KEY_SIGN_SUCCEEDED` from `TOKEN_ISSUANCE_COMMITTED` via correlation IDs.
 
-**Q17. Có thể chặn signer bị compromise bằng cách chỉ cho ký một algorithm không?**  
-Algorithm allowlist rất cần, nhưng **không đủ**. Một JWT giả có thể dùng đúng algorithm và key được phép, nhưng chứa `sub`/`scope` trái quyền. Cần policy claims/grant, kiểm key use và phát hiện abuse.
+**Q17. Can restricting KMS to one signature algorithm stop a compromised signer?**  
+Algorithm allowlists are essential yet **insufficient**. Forged JWTs can use the exact right algorithm and approved key while carrying unauthorized `sub` or `scope`. Combine algorithm pinning with claims/grant policy and abuse detection.
 
-**Q18. Vì sao quyền thay JWKS cũng rất nhạy cảm nếu public key không bí mật?**  
-Vì RS tin public keys trong JWKS đã xác minh nguồn. Kẻ thay JWKS có thể khiến RS tin **public key attacker sở hữu private key**, tạo đường giả chữ ký. Bảo vệ JWKS publishing và issuer trust gần như một security boundary phát token.
+**Q18. Why are JWKS edit permissions sensitive if public keys aren't secret?**  
+Because RSs trust public keys published in verified JWKS. Altering JWKS lets attackers install **their own public key** matching a private key they control, effectively bypassing signature security. Guard JWKS publishing nearly as strictly as signer keys.
 
-**Q19. Có thể hạn chế KMS Sign theo audience hoặc scope bằng IAM không?**  
-Thông thường KMS ký bytes/digest theo key/principal/algorithm policy, **không phân tích OAuth claims như `aud` hay `scope`**. Một vài provider có context/conditions riêng, nhưng **application signing service** vẫn phải xác minh claims và grant. Không giả định IAM điều khiển JWT content nếu chưa có enforcement thiết kế cụ thể.
+**Q19. Can KMS IAM natively restrict `Sign` by OAuth `aud` or `scope`?**  
+Normally KMS signs raw bytes or digests based on key/principal/algorithm rules **without parsing OAuth claims like `aud` or `scope`**. Even where providers offer custom context conditions, the **application signing service** must enforce claims and grants explicitly.
 
-**Q20. Nếu private signing key đã bị lấy, làm sao phân biệt JWT hợp pháp và JWT attacker ký?**  
-Vì cả hai có thể có chữ ký hợp lệ dưới key bị compromise, **signature verification đơn thuần không phân biệt được**. Có thể cần issuance records/allowlists/denylist, key trust removal, short TTL và incident-scoped revocation; thiết kế cụ thể tùy khả năng AS/RS và độ tin cậy của issuance logs.
+**Q20. If a private signing key leaked, how can you tell real JWTs apart from attacker-signed JWTs?**  
+Because both carry valid cryptographic signatures under the leaked key, **signature verification alone cannot distinguish them**. Rely on issuance ledgers, allowlists/denylists, immediate key trust removal, short TTLs, and incident-scoped revocation depending on AS/RS architecture.
 
-## 42. Tổng kết: kiểm soát ai được ký, được ký gì và ai được tin chữ ký
+## 42. Summary: control who may sign, what gets signed, and who trusts signatures
 
 ```mermaid
 flowchart TD
@@ -1504,35 +1504,35 @@ flowchart TD
     KMS --> AUD
 ```
 
-**Phân quyền sử dụng private key** không chỉ là “có được đọc file PEM không?”. Với khóa ký JWT của AS, điều cần kiểm soát là **quyền `Sign`** cũng như **quyền tự cấp `Sign`, đổi key policy, alias, JWKS hoặc deploy signer code**. KMS/HSM non-exportable hạn chế key extraction, nhưng **không tự kiểm quyền phát OAuth token**; AS phải xác minh grant, issuer, audience, scopes, token profile, lifetime và caller trước khi yêu cầu ký.
+**Authorizing private key usage** goes far beyond asking "can someone read a PEM file?" For AS JWT signing keys, you must govern **who holds `Sign`** as well as **who can self-grant `Sign`, edit key policies, repoint aliases, alter JWKS, or deploy signer code**. Non-exportable KMS/HSM keys curb key extraction, yet **do not enforce OAuth token authorization**; the AS must validate grants, issuers, audiences, scopes, profiles, lifetimes, and callers prior to requesting signatures.
 
-Thiết kế vững có **dedicated signing workload, workload identity riêng, IAM/key-use policy tối thiểu, môi trường/tenant/purpose isolation, key rotation/JWKS được phối hợp, protected audit và incident response**. Resource server chỉ giữ trusted public verification keys, đồng thời vẫn kiểm scope và quyền nghiệp vụ. Client assertion, DPoP và mTLS có **private keys của client** với mục đích khác AS signing key; không gộp các trust boundaries.
+A resilient architecture pairs a **dedicated signing workload, isolated workload identities, least-privilege IAM/key policies, environment/tenant/purpose separation, coordinated key/JWKS rotation, protected auditing, and tested incident runbooks**. Resource servers retain strictly trusted public verification keys while enforcing scopes and business permissions. Client assertions, DPoP, and mTLS rely on **client-held private keys** for distinct purposes and must never collapse into the AS signing boundary.
 
-Cuối cùng, hãy kiểm **cả quyền trực tiếp lẫn gián tiếp**: có thể một service không được `Sign` nhưng có thể sửa IAM, giả danh signer hoặc thay JWKS. Một hệ thống an toàn không chỉ bảo vệ được bytes của private key, mà còn **giới hạn và chứng minh được mọi hoạt động sử dụng quyền mật mã mà khóa đó đại diện**.
+Finally, audit **both direct and indirect permissions**: a service denied `Sign` might still edit IAM, impersonate the signer, or tamper with JWKS. True security protects not just raw private key bytes, but **constrains and proves every exercise of the cryptographic authority those keys represent**.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected header, JWS signing input và chữ ký.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, `kid`, public/private key fields và key usage.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): ký/mac algorithms, key types và parameters.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `aud`, `sub`, `exp`, `jti` và JWT validation.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected headers, JWS signing inputs, and signatures.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, `kid`, public/private key fields, and key usage.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signing/MAC algorithms, key types, and parameters.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `aud`, `sub`, `exp`, `jti`, and JWT validation.
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm/key trust, cross-JWT confusion, issuer/audience/typing.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `at+jwt` và access-token issuer/resource validation.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, grants, token endpoint, scopes, client authentication.
-- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): client assertion JWT, issuer/subject/audience/expiry/signature.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `at+jwt` and access-token issuer/resource validation.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, grants, token endpoint, scopes, and client authentication.
+- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): client assertion JWTs, issuer/subject/audience/expiry/signatures.
 - [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer/JWKS/introspection/token-endpoint metadata.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): audience restriction, token security, sender-constrained credentials, client protections.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): client private key/certificate và sender binding.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): client-held proof key, `cnf.jkt`, proof checks và replay controls.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): token state/RS validation và introspection caching.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation semantics và grant/token lifecycle.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): authorization-code binding, client verifier.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle, cryptoperiod, key usage, protection và distribution.
-- [NIST SP 800-130 — Framework for Designing Cryptographic Key Management Systems](https://csrc.nist.gov/pubs/sp/800/130/final): key management system design, roles, policies và security architecture.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AC least privilege, audit/accountability, change controls.
-- [NIST Cryptographic Module Validation Program (CMVP)](https://csrc.nist.gov/projects/cryptographic-module-validation-program): validated cryptographic modules và boundary/mode verification.
-- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key custody, storage, usage, access control và rotation.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): workload secrets, distribution, auditing và rotation.
-- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): JWT validation, algorithms, storage và security pitfalls.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): OAuth client/token security, PKCE và server trust boundaries.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security event logging, secret redaction và audit protection.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): audience restriction, token security, sender-constrained credentials, and client protections.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): client private keys/certificates and sender binding.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): client-held proof keys, `cnf.jkt`, proof verification, and replay defenses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): token state/RS validation and introspection caching.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation semantics and grant/token lifecycle.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): authorization-code binding and client verifiers.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycles, cryptoperiods, key usage, protection, and distribution.
+- [NIST SP 800-130 — Framework for Designing Cryptographic Key Management Systems](https://csrc.nist.gov/pubs/sp/800/130/final): key management system design, roles, policies, and security architecture.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AC least privilege, audit/accountability, and change controls.
+- [NIST Cryptographic Module Validation Program (CMVP)](https://csrc.nist.gov/projects/cryptographic-module-validation-program): validated cryptographic modules and boundary/mode verification.
+- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key custody, storage, usage, access control, and rotation.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): workload secrets, distribution, auditing, and rotation.
+- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): JWT validation, algorithms, storage, and pitfalls.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): OAuth client/token security, PKCE, and server trust boundaries.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security event logging, secret redaction, and audit protection.

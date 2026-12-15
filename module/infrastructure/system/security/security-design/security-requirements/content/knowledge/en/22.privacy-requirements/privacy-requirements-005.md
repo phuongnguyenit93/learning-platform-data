@@ -1,257 +1,257 @@
 # Data correction
 
-## 1. Sửa dữ liệu là một yêu cầu về tính chính xác và quyền riêng tư
+## 1. Data Correction Is a Requirement for Accuracy and Privacy
 
-Data correction là việc tiếp nhận, đánh giá và thực hiện điều chỉnh dữ liệu sai hoặc thiếu, đồng thời bảo đảm thay đổi được áp dụng đúng đối tượng, đúng phạm vi và không bị các bản sao cũ ghi đè trở lại.
+Data correction is the process of receiving, evaluating, and executing adjustments to inaccurate or incomplete data while ensuring changes apply to the right subject, within the right scope, and are never overwritten back by stale copies.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không chỉ là “cho người dùng sửa hồ sơ”. Một thay đổi có thể tác động đến thông tin liên hệ, kết quả xử lý nghiệp vụ, dữ liệu đã chia sẻ, chỉ mục tìm kiếm và các quyết định đang dựa vào dữ liệu cũ.
+In security requirements design, the goal goes beyond "letting users edit their profile." A single change can affect contact details, business processing outcomes, shared datasets, search indices, and decisions relying on old values.
 
-Một yêu cầu sửa dữ liệu đầy đủ cần trả lời:
+A complete data correction requirement must answer:
 
-- Ai có thể yêu cầu sửa, ai được quyết định và ai được ghi thay đổi?
-- Thông tin nào thực sự sai, thiếu hoặc chỉ không còn phù hợp ở thời điểm hiện tại?
-- Nguồn nào có thẩm quyền đối với trường dữ liệu đó?
-- Có được ghi đè, hay cần bổ sung một bản đính chính có ngữ cảnh?
-- Những hệ thống nào đang sử dụng giá trị cũ?
-- Khi nào có thể báo hoàn tất và dùng bằng chứng nào để chứng minh?
-- Làm sao ngăn việc chỉnh sửa trở thành đường chiếm tài khoản, sửa dữ liệu người khác hoặc che dấu lịch sử?
+- Who may request a correction, who decides, and who writes the change?
+- What information is genuinely inaccurate, incomplete, or merely no longer current?
+- Which source is authoritative for that data field?
+- Should the value be overwritten, or should a contextual amendment be appended?
+- Which systems currently consume the old value?
+- When can completion be reported, and what evidence proves it?
+- How do we prevent edits from becoming an account takeover vector, modifying someone else's data, or concealing history?
 
-Ví dụ, khách hàng báo địa chỉ liên hệ trong hồ sơ hiện tại sai. Dịch vụ hồ sơ sửa thành công nhưng hệ thống gửi thông báo vẫn dùng bản cache cũ. Kết quả tại cơ sở dữ liệu nguồn đúng, nhưng mục tiêu tránh tiếp tục gửi thông tin đến địa chỉ sai chưa đạt.
+For example, a customer reports an incorrect contact address in their current profile. The profile service updates successfully, yet the notification service continues using a stale cache. The source database is right, yet the goal of stopping deliveries to the wrong address fails.
 
-Bài học này tập trung chuyển nhu cầu điều chỉnh dữ liệu thành yêu cầu bảo mật cụ thể, có mốc đo, phạm vi thực thi và tiêu chí kiểm chứng.
+This lesson focuses on turning data adjustment needs into concrete security requirements with measurable thresholds, enforcement scopes, and verification criteria.
 
-## 2. Xác định điều cần sửa trước khi chọn thao tác cập nhật
+## 2. Identifying What Needs Correction Before Choosing an Update Action
 
-### 2.1. Phân biệt dữ liệu hiện tại, dữ liệu lịch sử và nhận định
+### 2.1. Distinguishing Current Data, Historical Data, and Assessments
 
-| Tình huống | Điều cần xác định | Hướng xử lý có thể phù hợp |
+| Situation | What to Determine | Appropriate Handling Direction |
 | --- | --- | --- |
-| Gõ sai thông tin trong hồ sơ hiện tại | Giá trị đúng và nguồn xác minh | Sửa thuộc tính hiện tại theo quyền và bằng chứng cần thiết |
-| Một thuộc tính thay đổi theo thời gian | Khi nào giá trị mới có hiệu lực | Cập nhật hiện tại, giữ lịch sử có mục đích và hạn lưu phù hợp |
-| Bản ghi lịch sử phản ánh sự kiện đã xảy ra | Sai ở sự kiện hay sai ở cách diễn giải | Đính chính hoặc bổ sung có liên kết, không tạo lịch sử giả |
-| Dữ liệu chưa đủ cho mục đích xử lý | Phần nào cần bổ sung | Thu thập phần tối thiểu cần thiết và ghi nguồn |
-| Chủ thể phản đối một nhận định | Đó là sự kiện, ý kiến hay suy luận | Xem xét căn cứ, ghi nhận tranh chấp và áp dụng quy trình thích hợp |
-| Dữ liệu của hai người bị gắn nhầm | Quan hệ định danh và ảnh hưởng liên quan | Xử lý liên kết sai theo quy trình có kiểm soát, không chỉ đổi tên hiển thị |
+| Typo in current profile | Accurate value and verification source | Update current attribute with required authorization and evidence |
+| Attribute changes over time | When does the new value take effect? | Update current state; retain history purposefully with suitable retention |
+| Historical record of a past event | Is the error in the event or in interpretation? | Annotate or append linked correction; never fabricate history |
+| Insufficient data for processing purpose | Which portion is missing? | Collect minimum necessary addition and record provenance |
+| Subject disputes an assessment | Is it a fact, opinion, or inference? | Review basis, flag dispute, and apply appropriate workflow |
+| Two people's records mistakenly linked | Identity relationships and downstream impact | Resolve bad linkage via controlled workflow, not merely renaming display fields |
 
-Tài liệu của ICO về quyền đính chính phân biệt sai sót dữ kiện với hồ sơ phản ánh một sai sót đã xảy ra và với ý kiến có ngữ cảnh. Điểm thiết kế cần rút ra là xác định bản ghi đang khẳng định điều gì trước khi chọn ghi đè hay bổ sung. Phạm vi nghĩa vụ cụ thể vẫn phụ thuộc quy định áp dụng và đánh giá của nhóm có thẩm quyền. [ICO, Right to rectification](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-rectification).
+ICO guidance on the right to rectification distinguishes factual inaccuracies from records accurately reflecting a mistake that occurred and from contextual opinions. The design takeaway is to establish what a record asserts before choosing between overwrite and addendum. Specific obligation scopes still depend on applicable regulations and assessment by authorized teams. [ICO, Right to rectification](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-rectification).
 
-### 2.2. Không phải mọi cập nhật đều là sửa một sai sót
+### 2.2. Not Every Update Is Correcting an Error
 
-Một người chuyển nhà có thể cần cập nhật địa chỉ hiện tại. Địa chỉ được dùng trong một lần giao hàng đã hoàn tất có thể vẫn là bản ghi đúng về giao dịch lúc đó.
+Someone who moves houses may need to update their current address. The address used for a completed past shipment may remain an accurate record of that transaction at that time.
 
-Ngược lại, nếu địa chỉ trong giao dịch đã bị nhập sai ngay từ đầu, chỉ nói “đây là lịch sử nên không sửa” không giải quyết được sai sót. Có thể cần bản đính chính, đánh dấu giá trị cũ không còn được dùng như dữ kiện đúng và xử lý hậu quả theo nghiệp vụ.
+Conversely, if the transaction address was entered incorrectly from the start, merely saying "this is history so we do not edit it" does not resolve the error. A contextual correction, marking the old value no longer usable as current fact, and handling business consequences may be required.
 
-Yêu cầu phải chỉ ra:
+Requirements must specify:
 
-- Ý nghĩa của trường dữ liệu.
-- Khoảng thời gian mà giá trị mô tả.
-- Cách trình bày giá trị hiện hành và bản đính chính.
-- Quyền truy cập lịch sử.
-- Những xử lý nào được phép tiếp tục dùng giá trị cũ.
+- Meaning of the data field.
+- Time period the value describes.
+- How current values and corrections are presented.
+- Access permissions to historical records.
+- Which processes remain permitted to use old values.
 
-### 2.3. Append-only không phải lý do bỏ qua đính chính
+### 2.3. Append-Only Is No Excuse to Skip Corrections
 
-Một kho sự kiện không cho sửa bản ghi cũ vẫn có thể nhận sự kiện đính chính và xây lại các góc nhìn hiện hành.
+An event store that forbids mutating past records can still accept correction events and rebuild current projections.
 
-Tuy nhiên, chỉ thêm sự kiện mà màn hình, báo cáo và hệ thống quyết định vẫn đọc giá trị sai là chưa đủ. Tiêu chí chấp nhận phải bao phủ kết quả sử dụng dữ liệu.
+However, appending an event while screens, reports, and decision systems continue reading the inaccurate value is insufficient. Acceptance criteria must cover actual data-usage outcomes.
 
-Không cần xóa mọi dấu vết để sửa một lỗi, cũng không cần giữ mọi bản sai mãi mãi. Quyền truy cập và retention của lịch sử là yêu cầu riêng cần phối hợp.
+You need neither erase every trace to fix an error nor keep inaccurate copies forever. History access permissions and retention are separate requirements that must be coordinated.
 
-## 3. Từ mô hình đe dọa đến hành vi cần đặc tả
+## 3. From Threat Model to Behavior Requiring Specification
 
-### 3.1. Tài sản và actor
+### 3.1. Assets and Actors
 
-Các tài sản liên quan gồm:
+Relevant assets include:
 
-- Hồ sơ hiện hành và các quan hệ định danh.
-- Giá trị đề xuất, bằng chứng và tài liệu đính kèm.
-- Trạng thái xác minh, quyết định và lý do.
-- Phiên bản dữ liệu, sự kiện đính chính và trạng thái truyền tới các nơi nhận.
-- Lịch sử có kiểm soát, audit và dữ liệu phục hồi.
-- Thông tin liên hệ dùng để xác thực, khôi phục hoặc nhận thông báo.
+- Current profiles and identity relationships.
+- Proposed values, supporting evidence, and attachments.
+- Verification status, decisions, and rationales.
+- Data versions, correction events, and propagation states across recipients.
+- Controlled history, audits, and recovery data.
+- Contact details used for authentication, recovery, or notifications.
 
-Actor có thể là chủ thể dữ liệu, người đại diện được xác minh theo chính sách, nhân viên xử lý, chủ sở hữu nguồn dữ liệu và các workload cập nhật bản sao.
+Actors may include the data subject, a policy-verified representative, processing staff, source data owners, and workloads updating replicas.
 
-Quyền gửi yêu cầu không đồng nghĩa quyền sửa trực tiếp. Một người có thể hợp lệ khi phản ánh sai sót nhưng vẫn cần quy trình đánh giá trước khi ghi vào nguồn có thẩm quyền.
+Permission to submit a request does not equal permission to edit directly. Someone may legitimately report an inaccuracy while still requiring review before writing to the authoritative source.
 
-### 3.2. Bảng rủi ro minh họa
+### 3.2. Illustrative Risk Table
 
-| Đe dọa hoặc sai sót | Tác động | Kết quả yêu cầu cần hướng tới |
+| Threat or Error | Impact | Target Requirement Outcome |
 | --- | --- | --- |
-| Caller đổi subject_id hoặc tenant_id | Sửa dữ liệu của người khác | Ràng buộc đối tượng và tenant bằng ngữ cảnh có thẩm quyền |
-| Form cho sửa cả verified, role hoặc owner | Tăng quyền hoặc vượt quy trình | Chỉ cho phép tập trường và chuyển trạng thái đã cấp quyền |
-| Dùng địa chỉ liên hệ mới làm bằng chứng sở hữu tài khoản cũ | Chiếm tài khoản | Tách xác minh yêu cầu khỏi xác minh kênh mới |
-| Request dựa trên phiên bản cũ ghi đè thay đổi mới | Mất cập nhật đúng | Kiểm soát đồng thời và phát hiện xung đột |
-| Một lần import sau đính chính đưa giá trị cũ trở lại | Sai sót tái diễn | Quy tắc nguồn và phiên bản ngăn hồi sinh giá trị đã thay thế |
-| Kho chính đã sửa nhưng cache và tìm kiếm chưa sửa | Tiếp tục dùng dữ liệu sai | Phạm vi lan truyền, độ trễ và hành vi khi chưa đồng bộ |
-| Nhân viên lấy danh nghĩa đính chính để sửa audit | Mất bằng chứng | Tách quyền xử lý dữ liệu khỏi quyền quản lý audit |
-| Giá trị cũ và mới bị ghi vào log rộng quyền | Tăng dữ liệu nhạy cảm bị lộ | Audit tối thiểu; lịch sử chi tiết có quyền và hạn lưu riêng |
-| Restore snapshot cũ rồi mở dịch vụ ngay | Dữ liệu sai xuất hiện lại | Đối soát và áp dụng đính chính trước khi sử dụng |
-| Sửa hồ sơ nhưng không xem xét kết quả dẫn xuất | Quyết định vẫn dựa trên đầu vào sai | Xác định những dữ liệu hoặc quyết định phải tái đánh giá |
+| Caller alters `subject_id` or `tenant_id` | Modifies another person's data | Bind object and tenant via authoritative context |
+| Form permits editing `verified`, `role`, or `owner` | Privilege escalation or process bypass | Allow only permitted fields and state transitions |
+| Using new contact address as proof of old account ownership | Account takeover | Separate requester verification from new-channel verification |
+| Request based on stale version overwrites newer change | Lost valid update | Concurrency control and conflict detection |
+| Post-correction import brings old value back | Error recurs | Source precedence and versioning prevent resurrecting superseded values |
+| Primary store updated while cache and search remain stale | Continued use of inaccurate data | Propagation scope, latency bounds, and stale-sync behavior |
+| Staff abuses correction workflow to alter audits | Loss of evidence | Separate data-handling permissions from audit management |
+| Old and new values logged to broad-access logs | Expands sensitive data exposure | Minimal auditing; detailed history has separate permissions and retention |
+| Old snapshot restored and service reopened immediately | Inaccurate data reappears | Reconcile and reapply corrections prior to serving |
+| Profile fixed without reviewing derived outputs | Decisions still rely on wrong inputs | Identify derived data or decisions requiring re-evaluation |
 
-Từ bảng này, một yêu cầu cần có trigger, owner, đối tượng, điểm thực thi và bằng chứng. Cụm “đã hỗ trợ quyền sửa dữ liệu” chưa thể dùng làm tiêu chí kiểm thử.
+From this table, each requirement needs a trigger, owner, object, enforcement point, and evidence. "Supports data correction" cannot serve as a test criterion.
 
-## 4. Xác định phạm vi và nguồn có thẩm quyền
+## 4. Determining Scope and Authoritative Sources
 
-### 4.1. Kiểm kê nơi dữ liệu tồn tại và được sử dụng
+### 4.1. Inventorying Where Data Resides and Is Used
 
-Không chỉ tìm bảng hồ sơ. Cần xác định cả:
+Do not stop at the profile table. Identify:
 
-- Replica, cache và chỉ mục tìm kiếm.
-- Hệ thống liên hệ, gửi thông báo và thực hiện nghiệp vụ.
-- Kho phân tích, tệp xuất, sự kiện và hàng đợi.
-- Dữ liệu dẫn xuất, báo cáo hoặc kết quả suy luận liên quan.
-- Bên nhận dữ liệu ngoài ranh giới kiểm soát trực tiếp.
-- Backup và môi trường phục hồi.
+- Replicas, caches, and search indices.
+- Contact, notification, and business-execution systems.
+- Analytics warehouses, export files, events, and queues.
+- Derived data, reports, or relevant inferred results.
+- Data recipients outside direct control boundaries.
+- Backups and recovery environments.
 
-Inventory nên ghi trường dữ liệu, ý nghĩa, nguồn chuẩn, owner, consumer, cách cập nhật, cách xác nhận và khả năng hạn chế sử dụng giá trị cũ.
+The inventory should document each field, meaning, authoritative source, owner, consumers, update mechanism, confirmation method, and ability to block old values.
 
-Một hệ thống không biết dữ liệu đã đi đâu khó chứng minh việc đính chính có hiệu lực đến đâu.
+A system unaware of where data traveled cannot prove how far a correction took effect.
 
-### 4.2. Quyền quyết định có thể khác nhau theo trường
+### 4.2. Decision Authority Can Vary by Field
 
-Tên hiển thị có thể cho tự sửa theo chính sách. Một trạng thái đã xác minh hoặc quan hệ sở hữu có thể cần kiểm tra bổ sung. Dữ liệu do nguồn khác cung cấp có thể cần làm việc với owner của nguồn đó.
+Display names may allow self-service edits under policy. A verified status or ownership relationship may require additional checks. Data supplied by another system may require coordinating with that source's owner.
 
-Không gọi một hệ thống là nguồn chuẩn cho toàn bộ hồ sơ nếu từng trường thực sự do các bên khác nhau quyết định.
+Do not declare one system the authoritative source for an entire profile when individual fields are actually governed by different parties.
 
-Nếu hai nguồn mâu thuẫn, cần có quy tắc giải quyết hoặc trạng thái chờ đánh giá. Không chọn giá trị đến sau chỉ vì nó có timestamp lớn hơn.
+When two sources conflict, define resolution rules or a pending-review state. Never pick whichever value arrived last merely because it bears a newer timestamp.
 
-### 4.3. Giữ định danh ổn định và xử lý liên kết sai cẩn thận
+### 4.3. Keeping Identifiers Stable and Handling Bad Linkages Carefully
 
-Một thuộc tính có thể thay đổi không nên tự trở thành căn cứ duy nhất để gộp hoặc tách người.
+A mutable attribute should never serve as the sole basis to merge or split people.
 
-Sửa địa chỉ email không có nghĩa chuyển toàn bộ giao dịch sang một tài khoản khác đang dùng email đó. Sửa tên cũng không phải bằng chứng hai hồ sơ thuộc cùng người.
+Changing an email address does not mean moving all transactions to another account using that email. Changing a name is also not proof that two profiles belong to the same individual.
 
-Nếu lỗi thực tế nằm ở quan hệ định danh, cần đánh giá phạm vi liên quan, phân quyền và khả năng ảnh hưởng chéo. Việc sửa một trường hiển thị không giải quyết được một liên kết chủ thể bị sai.
+If the underlying error lies in identity linkage, evaluate impacted scope, authorization, and cross-account exposure. Editing a display field does not cure a faulty subject link.
 
-## 5. Tiếp nhận và xác minh yêu cầu mà không tạo rủi ro mới
+## 5. Intake and Verification Without Introducing New Risks
 
-### 5.1. Thông tin tối thiểu cần tiếp nhận
+### 5.1. Minimum Information to Collect
 
-Một yêu cầu nên xác định được:
+A request should capture:
 
-- Đối tượng hoặc hồ sơ đang được đề cập.
-- Trường dữ liệu bị cho là sai hoặc thiếu.
-- Nội dung điều chỉnh mong muốn và lý do.
-- Bằng chứng cần thiết nếu loại dữ liệu yêu cầu.
-- Phạm vi ảnh hưởng mà người yêu cầu biết.
-- Kênh phản hồi phù hợp và mã theo dõi.
+- Target object or profile in question.
+- Field claimed to be inaccurate or incomplete.
+- Desired adjustment and reason.
+- Necessary supporting evidence if required by data type.
+- Scope of impact known to the requester.
+- Appropriate response channel and tracking ID.
 
-Không bắt người yêu cầu cung cấp lại toàn bộ hồ sơ nhạy cảm nếu chỉ cần sửa một thuộc tính nhỏ. Biểu mẫu và tài liệu đính kèm cũng là một tập dữ liệu cần phân quyền, bảo vệ khi truyền và có thời hạn lưu giữ.
+Do not force requesters to re-enter an entire sensitive profile just to fix one minor attribute. Intake forms and attachments themselves form a dataset requiring authorization, transit protection, and retention limits.
 
-Các trường tự khai như subject_id, tenant_id hay acting_as chỉ là đầu vào. Bên phục vụ vẫn phải xác minh quan hệ với đối tượng được yêu cầu.
+Self-declared fields like `subject_id`, `tenant_id`, or `acting_as` are inputs only. The server must still verify the relationship to the requested object.
 
-### 5.2. Xác minh danh tính phải tương xứng với rủi ro
+### 5.2. Identity Verification Must Match Risk
 
-Cần xác định mức bảo đảm cho từng loại sửa đổi. Một phiên đăng nhập có thể đủ cho thay đổi rủi ro thấp nhưng chưa đủ cho thay đổi ảnh hưởng quyền sở hữu hoặc khôi phục tài khoản.
+Define assurance levels per adjustment type. An active login session may suffice for low-risk edits yet fall short for changes affecting ownership or account recovery.
 
-Nếu yêu cầu chứng minh bổ sung, chỉ thu thập dữ liệu cần thiết cho việc xác minh đó. Không mặc định mọi lần sửa tên hiển thị đều phải tải giấy tờ định danh.
+When requesting extra proof, collect only what is needed for that check. Never mandate government ID uploads for every display-name typo fix.
 
-Ngược lại, không coi việc biết thông tin đang có trong hồ sơ là bằng chứng chắc chắn về quyền sở hữu. Dữ liệu đó có thể đã bị lộ.
+Conversely, knowing information currently sitting in the profile is not conclusive proof of ownership—that data may have leaked.
 
-Nếu người dùng không truy cập được kênh cũ vì chính thông tin đó sai, cần một đường xác minh thay thế có kiểm soát. Không tạo vòng lặp trong đó chỉ có dữ liệu đang bị khiếu nại mới có thể chứng minh yêu cầu hợp lệ.
+If a user cannot access an old channel specifically because that contact detail is wrong, provide a controlled fallback verification path. Avoid catch-22 loops where only the disputed datum can validate the request.
 
-### 5.3. Tách xác minh người yêu cầu khỏi xác minh giá trị mới
+### 5.3. Separating Requester Verification from New-Value Verification
 
-Khi đổi email hoặc số điện thoại, có hai câu hỏi khác nhau:
+When changing an email or phone number, two distinct questions arise:
 
-1. Actor có quyền yêu cầu thay đổi thuộc tính của tài khoản này không?
-2. Actor có kiểm soát kênh mới hoặc giá trị mới có đáp ứng điều kiện xác minh không?
+1. Is the actor authorized to request changes to this account's attributes?
+2. Does the actor control the new channel, or does the new value meet verification criteria?
 
-Xác nhận một mã gửi đến email mới chỉ trả lời một phần câu hỏi thứ hai. Nó không tự chứng minh quyền sửa tài khoản cũ.
+Confirming a code sent to the new email answers only part of question two. It does not prove authority to modify the existing account.
 
-Đường kích hoạt kênh mới, gửi thông báo, khôi phục tài khoản và vô hiệu hóa liên kết cũ cần được thiết kế cùng nhau. Không để một giá trị chưa xác minh lập tức trở thành kênh khôi phục có thẩm quyền.
+Design new-channel activation, notifications, account recovery, and old-link invalidation together. Never let an unverified value immediately become an authoritative recovery channel.
 
-### 5.4. Tách quyền từng bước
+### 5.4. Separating Permissions Across Steps
 
-| Hành động | Kiểm soát cần đặc tả |
+| Action | Control to Specify |
 | --- | --- |
-| Gửi yêu cầu | Danh tính hoặc kênh tiếp nhận; chống lạm dụng; không tiết lộ hồ sơ ngoài quyền |
-| Xem trạng thái | Kiểm tra quan hệ với yêu cầu và tenant |
-| Đọc bằng chứng | Quyền theo vụ việc; không công khai qua URL đoán được |
-| Đánh giá dữ kiện | Owner hoặc vai trò phù hợp với loại trường |
-| Áp dụng thay đổi | Tập trường được phép, điều kiện xác minh và phiên bản |
-| Lan truyền tới consumer | Danh tính workload, phạm vi dữ liệu và kiểm tra phiên bản |
-| Đóng hoặc từ chối yêu cầu | Lý do, quyền quyết định, thông báo và audit |
+| Submit request | Identity or intake channel; anti-abuse; no unauthorized profile disclosure |
+| View status | Check relationship to request and tenant |
+| Read evidence | Case-scoped permissions; never exposed via guessable URLs |
+| Evaluate facts | Owner or role appropriate to field category |
+| Apply change | Allowed field set, verification conditions, and versioning |
+| Propagate to consumers | Workload identity, data scope, and version checks |
+| Close or reject request | Rationale, decision authority, notification, and audit |
 
-Với thay đổi có tác động lớn, có thể cần phân tách người đánh giá và người thực hiện theo chính sách rủi ro. Đây phải là yêu cầu rõ ràng của loại thay đổi đang xét, không phải một phê duyệt thủ công cho mọi cập nhật nhỏ.
+High-impact edits may require separating reviewer and executor per risk policy. Make this an explicit requirement for the specific change class, not manual approval for every minor update.
 
-## 6. Quy trình xử lý và ngữ nghĩa trạng thái
+## 6. Processing Workflow and State Semantics
 
-### 6.1. Một vòng đời yêu cầu minh họa
-
-~~~text
-Đã tiếp nhận
-    -> đang xác minh quyền và đối tượng
-    -> đang đánh giá thông tin
-    -> được chấp thuận hoặc có quyết định khác
-    -> đã áp dụng vào nguồn chuẩn
-    -> đang lan truyền và kiểm chứng
-    -> hoàn tất trong phạm vi đã xác nhận
-~~~
-
-Có thể có trạng thái cần bổ sung thông tin, đang tranh chấp, xử lý một phần, lỗi hoặc từ chối. Phải chỉ rõ ai được chuyển trạng thái và điều kiện chuyển.
-
-Một request được tiếp nhận chưa phải một thay đổi được chấp thuận. Một thay đổi được ghi ở nguồn cũng chưa phải tất cả nơi nhận đã dùng dữ liệu đúng.
-
-### 6.2. Mốc thời gian không được trộn lẫn
-
-Các mốc hữu ích:
-
-- T_received: yêu cầu được hệ thống tiếp nhận và ghi nhận.
-- T_verified: quyền yêu cầu và đối tượng đã được xác minh theo chính sách.
-- T_decided: quyết định đánh giá được ghi nhận.
-- T_applied: thay đổi được ghi bền tại nguồn có thẩm quyền.
-- T_effective_i: điểm sử dụng i đã áp dụng phiên bản đúng hoặc ngừng dùng giá trị cũ theo yêu cầu.
-- T_completed: đủ điều kiện đóng yêu cầu trong phạm vi được công bố.
-
-Một SLA nội bộ về lan truyền có thể đo từ T_applied. Nó không thay thế thời hạn xử lý toàn yêu cầu nếu nguồn yêu cầu khác quy định mốc sớm hơn.
-
-Không reset T_received mỗi lần chuyển nhóm, yêu cầu bổ sung hay retry để che thời gian chờ. Cách tính thời hạn, điều kiện tạm dừng hoặc gia hạn phải được xác định bởi chính sách áp dụng.
-
-### 6.3. Dữ liệu đang bị tranh chấp được dùng thế nào?
-
-Trong thời gian đánh giá, có thể cần đánh dấu trạng thái chưa xác minh, hạn chế một số sử dụng hoặc tạm ngừng xử lý có ảnh hưởng cao.
-
-Cần nêu chính xác trường nào, nghiệp vụ nào và khoảng thời gian nào bị tác động. Một nhãn disputed mà mọi consumer bỏ qua không tạo ra hạn chế thực tế.
-
-Ngược lại, chặn toàn bộ tài khoản vì một lỗi nhỏ ở tên hiển thị có thể không tương xứng. Hành vi phải theo rủi ro và chính sách có thẩm quyền, không chỉ theo một cờ toàn cục.
-
-### 6.4. Từ chối hoặc chưa thể xác minh
-
-Không phải mọi giá trị đề xuất đều được tự động coi là đúng. Có thể cần thêm thông tin, đính chính bằng cách bổ sung ngữ cảnh hoặc từ chối theo quy trình áp dụng.
-
-Kết quả cần có lý do đủ dùng, đường phản hồi hoặc xem xét tiếp theo nếu chính sách yêu cầu, và trạng thái của dữ liệu trong thời gian chờ. Không được dùng thông báo chung để che việc yêu cầu đã bị bỏ quên.
-
-Phản hồi cho người yêu cầu không nên lộ dữ liệu của người khác hoặc chi tiết kiểm soát có thể bị lạm dụng.
-
-## 7. Áp dụng thay đổi an toàn tại nguồn có thẩm quyền
-
-### 7.1. Kiểm soát trường và quy tắc nghiệp vụ
-
-API cần giới hạn tập trường được sửa. Không ánh xạ mọi thuộc tính từ request vào bản ghi nội bộ.
-
-Những trường như tenant, owner, role, verified, nguồn dữ liệu và phiên bản chính sách cần có quy trình riêng nếu được phép thay đổi. Caller không được tự đặt trạng thái “đã xác minh” bằng một trường trong JSON.
-
-Kiểm tra dữ liệu mới phải phù hợp ý nghĩa trường: kiểu dữ liệu, độ dài, định dạng cần thiết, ký tự được hỗ trợ và quan hệ với trường khác.
-
-Chuẩn hóa không được tự làm mất ý nghĩa. Không loại bỏ dấu trong tên, cắt giá trị hoặc đổi mọi ký tự sang chữ thường chỉ để dễ so sánh nếu quy tắc nghiệp vụ chưa cho phép.
-
-### 7.2. Chống mất cập nhật khi có đồng thời
-
-Giả sử hai request cùng đọc phiên bản 12:
+### 6.1. An Illustrative Request Lifecycle
 
 ~~~text
-A: sửa địa chỉ liên hệ, dựa trên phiên bản 12
-B: sửa địa chỉ liên hệ, cũng dựa trên phiên bản 12
-
-A được ghi thành phiên bản 13
-B đến sau không được âm thầm ghi đè phiên bản 13
+Received
+    -> verifying authority and subject
+    -> evaluating information
+    -> approved or alternate decision
+    -> applied at authoritative source
+    -> propagating and verifying
+    -> completed within confirmed scope
 ~~~
 
-Có thể dùng kiểm tra phiên bản, compare-and-set hoặc giao dịch phù hợp. Với API HTTP, If-Match cùng entity tag phù hợp là một cơ chế điều kiện để tránh ghi đè dữ liệu đã thay đổi. Theo RFC 9110, If-Match dùng so sánh mạnh; điều kiện không đạt phải được xử lý theo ngữ nghĩa tiền điều kiện, thường là phản hồi 412 khi không xác định được thao tác đã thành công trước đó. [RFC 9110, mục 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+States may include awaiting more information, disputed, partially processed, failed, or rejected. Specify who may trigger each transition and under what preconditions.
 
-Ví dụ khái niệm:
+An accepted request is not yet an approved change. A change written at the source does not mean every consumer already uses the accurate data.
+
+### 6.2. Time Milestones Must Not Be Mixed
+
+Useful milestones:
+
+- T_received: request received and logged by the system.
+- T_verified: requester authority and subject verified per policy.
+- T_decided: evaluation decision recorded.
+- T_applied: change durably persisted at authoritative source.
+- T_effective_i: usage point i has applied the accurate version or stopped using the old value as required.
+- T_completed: eligible to close request within published scope.
+
+An internal propagation SLA may measure from T_applied. It does not replace the overall request deadline if applicable rules mandate an earlier cutoff.
+
+Never reset T_received upon team transfers, info requests, or retries to mask wait times. Deadline calculation, pauses, and extensions must be governed by applicable policy.
+
+### 6.3. How Should Disputed Data Be Used?
+
+During review, flagging an unverified state, restricting certain uses, or pausing high-impact processing may be necessary.
+
+Specify exact fields, workflows, and durations affected. A `disputed` tag ignored by every consumer creates zero real restriction.
+
+Conversely, locking an entire account over a minor display-name typo may be disproportionate. Behavior must follow risk and authoritative policy, not a single global flag.
+
+### 6.4. Rejection or Unable to Verify
+
+Not every proposed value is automatically accepted as accurate. More information, contextual annotation, or rejection under applicable procedures may be needed.
+
+Outcomes need clear rationale, feedback or appeal paths where policy requires, and the data's status while pending. Never use generic notices to disguise dropped requests.
+
+Responses to requesters must not leak others' data or exploitable security control internals.
+
+## 7. Safely Applying Changes at the Authoritative Source
+
+### 7.1. Field Controls and Business Rules
+
+APIs must restrict editable fields. Never map arbitrary request attributes directly onto internal records.
+
+Fields like `tenant`, `owner`, `role`, `verified`, data source, and policy version require separate workflows if modifiable at all. Callers must never set a "verified" flag via a JSON field.
+
+Validate new values against field semantics: type, length, required format, supported characters, and cross-field constraints.
+
+Normalization must not silently destroy meaning. Do not strip diacritics from names, truncate strings, or force everything lowercase solely for easier comparison unless business rules permit.
+
+### 7.2. Preventing Lost Updates Under Concurrency
+
+Suppose two requests both read version 12:
+
+~~~text
+A: edit contact address, based on version 12
+B: edit contact address, also based on version 12
+
+A commits as version 13
+B arrives later and must not silently overwrite version 13
+~~~
+
+Use version checks, compare-and-set, or suitable transactions. For HTTP APIs, `If-Match` with an appropriate entity tag provides conditional updates to avoid overwriting changed data. Per RFC 9110, `If-Match` uses strong comparison; unmet conditions follow precondition semantics, typically HTTP 412 when prior success cannot be confirmed. [RFC 9110, Section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+
+Conceptual example:
 
 ~~~http
 PATCH /profiles/profile-demo-001
@@ -259,424 +259,424 @@ If-Match: "profile-v12"
 Content-Type: application/json
 
 {
-  "display_name": "Tên hiển thị mẫu B"
+  "display_name": "Sample Display Name B"
 }
 ~~~
 
-Entity tag phải được bên phục vụ tạo và kiểm tra theo thiết kế. Header If-Match: * chỉ kiểm tra sự tồn tại của representation hiện tại; nó không thay thế việc so sánh một phiên bản cụ thể để phát hiện cập nhật cũ.
+Entity tags must be server-generated and validated per design. `If-Match: *` only checks existence of a current representation; it does not substitute for comparing a specific version to catch stale updates.
 
-Kiểm soát đồng thời không thay thế xác thực, phân quyền và xác minh yêu cầu.
+Concurrency control does not replace authentication, authorization, and request verification.
 
-### 7.3. Quyết định và ghi dữ liệu phải nhất quán
+### 7.3. Decisions and Data Writes Must Be Consistent
 
-Một request đã được chấp thuận trên dữ liệu cũ có thể không còn phù hợp sau một thay đổi khác. Trước khi commit, cần xác nhận các điều kiện bắt buộc vẫn đúng theo mô hình nhất quán được chọn.
+A request approved against older data may become invalid after an intervening change. Before committing, verify mandatory preconditions still hold under the chosen consistency model.
 
-Cần liên kết được:
+Link together:
 
-- Yêu cầu và quyết định đã chấp thuận.
-- Đối tượng, tenant và tập trường.
-- Phiên bản trước và sau.
-- Actor hoặc workload thực hiện.
-- Công việc cần lan truyền và audit tương ứng.
+- Request and approved decision.
+- Subject, tenant, and field set.
+- Before and after versions.
+- Executing actor or workload.
+- Propagation jobs and corresponding audits.
 
-Không báo thành công nếu giá trị đã ghi nhưng mất hoàn toàn khả năng xác định sự kiện đính chính cần phát. Kiến trúc phải xử lý cuộc đua giữa ghi dữ liệu và ghi nhận công việc lan truyền, chẳng hạn bằng cơ chế giao dịch phù hợp.
+Never report success if a value was persisted while completely losing track of required correction events. Architecture must resolve races between data writes and propagation recording, e.g., via transactional outboxes.
 
-### 7.4. Retry phải giữ đúng ý nghĩa thao tác
+### 7.4. Retries Must Preserve Operation Meaning
 
-Sau timeout, caller có thể không biết thay đổi đã được ghi hay chưa. Retry cùng thao tác cần có cách tra kết quả hoặc được xử lý idempotent theo hợp đồng.
+After a timeout, a caller may not know whether a change persisted. Retries of the same operation must support status lookup or contracted idempotency.
 
-Một khóa chống lặp không được cho phép caller khác hoặc tenant khác lấy kết quả của yêu cầu không thuộc quyền. Cũng không được tái sử dụng cùng khóa với nội dung khác rồi âm thầm coi là thao tác cũ.
+An idempotency key must never let a different caller or tenant read results belonging to an unauthorized request. Nor may reusing the same key with different content silently masquerade as the old operation.
 
-Không dùng rollback tự động để đưa dữ liệu sai trở lại chỉ vì phản hồi mạng bị mất.
+Never use automatic rollback to restore inaccurate data merely because the network response dropped.
 
-## 8. Lan truyền đính chính và ngăn dữ liệu cũ quay lại
+## 8. Propagating Corrections and Preventing Old Data from Returning
 
-### 8.1. Phạm vi phải dựa trên nơi sử dụng thực tế
+### 8.1. Scope Must Match Actual Usage Locations
 
-Một luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu và quyền đã xác minh"] --> B["Đánh giá và quyết định"]
-    B --> C["Nguồn dữ liệu có thẩm quyền"]
-    C --> D["Công việc hoặc sự kiện đính chính"]
-    D --> E["Cache, replica và tìm kiếm"]
-    D --> F["Hệ thống thực hiện nghiệp vụ"]
-    D --> G["Kho phân tích hoặc bên nhận liên quan"]
-    E --> H["Đối soát phiên bản và hiệu lực"]
+    A["Verified request and authorization"] --> B["Review and decision"]
+    B --> C["Authoritative data source"]
+    C --> D["Correction job or event"]
+    D --> E["Caches, replicas, and search"]
+    D --> F["Business execution systems"]
+    D --> G["Analytics store or relevant recipients"]
+    E --> H["Version and effectiveness reconciliation"]
     F --> H
     G --> H
 ~~~
 
-Mỗi mũi tên cần có danh tính được phép, bảo vệ dữ liệu trên đường truyền, ngữ nghĩa retry và cách phát hiện lỗi.
+Every arrow requires authorized identity, transit protection, retry semantics, and failure detection.
 
-Không coi một thông báo trên event bus là bằng chứng consumer đã cập nhật. Cũng không coi một lần cập nhật consumer là đủ nếu đường đọc của nó vẫn giữ cache cũ.
+Publishing to an event bus does not prove consumers updated. Nor does updating a consumer store suffice if its read path still serves a stale cache.
 
-### 8.2. Định danh, phiên bản và thứ tự sự kiện
+### 8.2. Identifiers, Versioning, and Event Ordering
 
-Sự kiện cần đủ thông tin để bên nhận xác định đúng đối tượng, tenant, loại thay đổi và phiên bản. Không dùng thông tin liên hệ đang thay đổi làm khóa định danh duy nhất.
+Events need enough metadata for recipients to identify the exact object, tenant, change type, and version. Never use the changing contact detail itself as the sole identifier key.
 
-Phải xác định cách xử lý sự kiện lặp, đến chậm, sai thứ tự và thiếu khoảng giữa. Phiên bản phải có ngữ nghĩa trong phạm vi đối tượng hoặc trường dữ liệu, không chỉ là timestamp do caller cung cấp.
+Define handling for duplicate, delayed, out-of-order, and gapped events. Versions must carry semantics scoped to the object or field, not merely caller-supplied timestamps.
 
-Một chi tiết quan trọng: nếu sự kiện chỉ chứa phần thay đổi, nhận phiên bản 14 trước phiên bản 13 không có nghĩa đã nhận mọi thay đổi của phiên bản 13.
+A crucial detail: if events carry deltas only, receiving version 14 before version 13 does not mean version 13's changes arrived.
 
 ~~~text
-v13: sửa tên hiển thị
-v14: sửa địa chỉ liên hệ
+v13: edit display name
+v14: edit contact address
 
-Consumer chỉ nhận patch v14:
-    không được kết luận tên hiển thị cũng đã được cập nhật
+Consumer receives only patch v14:
+    must not conclude display name is also up to date
 ~~~
 
-Thiết kế có thể yêu cầu xử lý đúng thứ tự, tải lại snapshot hiện hành, hoặc quản lý phiên bản theo trường phù hợp. Chỉ bỏ mọi event có số nhỏ hơn số lớn nhất đã thấy có thể làm mất một phần đính chính.
+Designs may require strict ordering, fetching a current snapshot, or per-field versioning. Dropping every event with a number smaller than the highest seen can lose partial corrections.
 
-Nếu sự kiện mang snapshot đầy đủ, phải biết snapshot bao phủ những trường và phiên bản nào. Không để sự kiện cũ ghi đè kết quả mới đã được xác nhận.
+If events carry full snapshots, know which fields and versions the snapshot covers. Never let old events overwrite newer confirmed outcomes.
 
-### 8.3. Sự kiện không cần mang toàn bộ dữ liệu nhạy cảm
+### 8.3. Events Need Not Carry Full Sensitive Data
 
-Có thể phát mã tham chiếu và phiên bản, rồi để consumer có quyền tải phần cần thiết từ nguồn được bảo vệ.
+Emit reference IDs and versions, letting authorized consumers fetch needed attributes from protected sources.
 
-Nếu payload phải có giá trị mới, cần giới hạn trường, bên nhận và retention của hàng đợi. Một sự kiện chứa cả toàn bộ hồ sơ cũ lẫn mới có thể mở rộng phạm vi lộ dữ liệu không cần thiết.
+If payloads must include new values, restrict fields, recipients, and queue retention. An event carrying full old and new profiles can unnecessarily widen data exposure.
 
-Bên nhận phải xác thực nguồn sự kiện hoặc đường lấy dữ liệu. Không cho một workload không có thẩm quyền tự phát sự kiện để sửa hồ sơ ở nơi khác.
+Recipients must verify event provenance or fetch channels. Never let an unauthorized workload emit events that alter records elsewhere.
 
-### 8.4. Nguồn nhập định kỳ có thể làm đính chính mất hiệu lực
+### 8.4. Periodic Imports Can Invalidate Corrections
 
-Một bản import cũ có thể chứa dữ liệu sai đã được sửa tại nguồn hiện hành.
+An old import batch may contain inaccurate data already corrected at the current source.
 
-Cần quy định quan hệ thẩm quyền:
+Establish authoritative precedence rules:
 
-- Đính chính tại đâu phải được phản hồi về nguồn upstream nào?
-- Có cờ hoặc phiên bản đánh dấu dữ liệu cũ đã bị thay thế không?
-- Khi nhận giá trị mâu thuẫn, hệ thống từ chối, đối soát hay chuyển đánh giá?
-- Ai chịu trách nhiệm giải quyết nguồn thường xuyên tái đưa dữ liệu sai vào?
+- Where must local corrections feed back to upstream sources?
+- Is there a flag or version marking old data as superseded?
+- On conflicting values, does the system reject, reconcile, or route to review?
+- Who is accountable for fixing sources that repeatedly re-inject wrong data?
 
-Không áp dụng last-write-wins cho mọi đầu vào nếu “ghi sau” chỉ có nghĩa một tệp cũ vừa được tải lên.
+Never apply last-write-wins blindly if "written later" merely means an old file was uploaded later.
 
-### 8.5. Cache và đường sử dụng có ảnh hưởng cao
+### 8.5. Caches and High-Impact Usage Paths
 
-Sau khi dữ liệu nguồn đã sửa, một tác vụ nhạy cảm có thể vẫn đọc cache cũ. Yêu cầu cần xác định giới hạn độ trễ và hành vi khi không xác minh được phiên bản hiện hành.
+After source correction, a sensitive workflow might still read stale cache. Requirements must specify latency bounds and behavior when current versions cannot be verified.
 
-Các lựa chọn có thể gồm vô hiệu hóa cache, đọc nguồn có thẩm quyền cho hành động cụ thể, hoặc ngừng sử dụng trường đang tranh chấp khi quá hạn đồng bộ.
+Options include cache invalidation, reading the authoritative source for high-impact actions, or halting use of disputed fields past sync deadlines.
 
-Cần phân biệt:
+Distinguish between:
 
-- Consumer đã nhận event.
-- Kho của consumer đã ghi phiên bản mới.
-- Mọi đường đọc liên quan không còn dùng giá trị cũ như dữ liệu hiện hành.
+- Consumer received the event.
+- Consumer store persisted the new version.
+- All relevant read paths stopped serving the old value as current.
 
-Một trong ba mốc không tự chứng minh hai mốc còn lại.
+Achieving one does not prove the other two.
 
-## 9. Đối tượng lịch sử, dữ liệu dẫn xuất và bên nhận khác
+## 9. Historical Objects, Derived Data, and External Recipients
 
-### 9.1. Hồ sơ lịch sử phải có ngữ nghĩa rõ ràng
+### 9.1. Historical Records Require Clear Semantics
 
-Nếu giữ lịch sử, cần hiển thị hoặc xử lý sao cho người dùng được phép hiểu đâu là giá trị trước đây, đâu là lỗi đã được đính chính và đâu là giá trị có hiệu lực.
+If history is kept, display or handle it so authorized readers distinguish prior values, corrected errors, and currently effective values.
 
-Không chỉ thêm một ghi chú ở nơi ít người đọc trong khi trường sai vẫn được dùng để tìm kiếm hoặc ra quyết định.
+Do not tuck a note into an obscure screen while the wrong field continues driving search or decisions.
 
-Quy trình sửa dữ liệu cũng không được dùng để sửa audit thành một lịch sử khác. Nếu audit có lỗi, có thể cần sự kiện bổ sung có liên kết và quyền xử lý riêng.
+Data correction workflows must also never rewrite audits into alternate history. If an audit contains an error, handle it via linked supplemental events and separate permissions.
 
-### 9.2. Dữ liệu dẫn xuất cần được đánh giá theo quan hệ phụ thuộc
+### 9.2. Derived Data Must Be Evaluated by Dependency
 
-Một báo cáo, phân nhóm hoặc kết quả tự động có thể đã được tính từ dữ liệu sai.
+A report, cohort, or automated score may have been computed from inaccurate data.
 
-Yêu cầu cần phân biệt:
+Requirements must distinguish:
 
-- Dữ liệu dẫn xuất có thể tính lại.
-- Quyết định đã phát hành cần được đánh giá lại theo quy trình nghiệp vụ.
-- Nội dung được giữ làm lịch sử có thể cần đính chính ngữ cảnh.
-- Tập dữ liệu hoặc mô hình không thể được xử lý bằng một lệnh cập nhật bản ghi thông thường.
+- Derived data that can be recomputed.
+- Issued decisions requiring business re-evaluation.
+- Historical records needing contextual annotation.
+- Datasets or models not fixable via a routine row update.
 
-Sửa đầu vào không tự chứng minh báo cáo, kết luận hoặc tác động đã hoàn tất trước đó được sửa. Nếu có yêu cầu tái xử lý, phải có owner, phạm vi và bằng chứng riêng.
+Fixing an input does not prove prior reports, conclusions, or completed effects were corrected. When reprocessing is required, define dedicated owners, scope, and evidence.
 
-Không cam kết rằng sửa một bản ghi sẽ tự loại mọi ảnh hưởng của nó khỏi mô hình đã huấn luyện. Cần xác định các sản phẩm dữ liệu thực sự nằm trong phạm vi và phương pháp xử lý khả thi cho chúng.
+Never promise that correcting one record automatically removes all influence from already trained models. Identify which data products are truly in scope and feasible handling methods for them.
 
-### 9.3. Bên nhận bên ngoài cần trạng thái riêng
+### 9.3. External Recipients Need Separate Tracking States
 
-Nếu dữ liệu đã được chuyển tới bên khác, cần inventory bên nhận và quy trình thực hiện nghĩa vụ liên quan theo chính sách áp dụng.
+If data was transferred externally, maintain a recipient inventory and workflow for fulfilling related obligations per applicable policy.
 
-Trạng thái nên phân biệt:
+States should distinguish:
 
-- Đã xác định bên nhận liên quan.
-- Đã gửi thông báo hoặc yêu cầu đính chính.
-- Bên nhận đã tiếp nhận.
-- Bên nhận đã xác nhận áp dụng trong phạm vi cụ thể.
-- Chưa xác minh, lỗi hoặc có ngoại lệ được ghi nhận.
+- Relevant recipients identified.
+- Correction notice or request sent.
+- Recipient acknowledged receipt.
+- Recipient confirmed application within specific scope.
+- Unverified, failed, or documented exception.
 
-Không báo “đã sửa ở mọi nơi” chỉ vì email thông báo đã được gửi. Nếu không kiểm soát trực tiếp hệ thống bên nhận, phải công bố giới hạn bằng chứng và cách chuyển xử lý.
+Never report "fixed everywhere" merely because a notification email went out. Where recipient systems lie outside direct control, disclose evidence limits and escalation paths.
 
-Thông báo cũng phải hạn chế dữ liệu. Chỉ gửi phần cần thiết cho đúng bên có quyền, không phát tán lại toàn bộ hồ sơ sai để mô tả một thay đổi nhỏ.
+Notices must also minimize data. Send only what the authorized party needs—never re-broadcast an entire flawed profile to describe a small change.
 
-## 10. Backup, restore và replay không được hồi sinh sai sót
+## 10. Backups, Restores, and Replays Must Not Resurrect Errors
 
-### 10.1. Không cần nhầm backup với dữ liệu hiện hành
+### 10.1. Do Not Confuse Backups with Current Data
 
-Một bản backup cũ có thể giữ giá trị trước đính chính. Cần quy định thời hạn tồn tại của bản sao, quyền tiếp cận và điều kiện sử dụng khi phục hồi.
+An old backup can hold pre-correction values. Define copy lifetimes, access permissions, and conditions for restoration.
 
-Nếu không thể sửa từng bản ghi trong backup, kiến trúc phải có cách áp dụng trạng thái có thẩm quyền trước khi dữ liệu được đưa lại vào nghiệp vụ. Không để giới hạn kỹ thuật này trở thành lý do cho việc tiếp tục phục vụ dữ liệu sai.
+If individual records inside backups cannot be edited, the architecture must reapply authoritative states before returning data to business flows. Never use technical backup immutability as an excuse to resume serving inaccurate data.
 
-### 10.2. Phục hồi vào vùng hạn chế rồi đối soát
+### 10.2. Restore to Isolated Staging and Reconcile
 
-Một quy trình minh họa:
+An illustrative workflow:
 
-1. Phục hồi bản sao vào vùng chưa mở cho nghiệp vụ.
-2. Xác định mốc dữ liệu, phiên bản và những khoảng sự kiện còn thiếu.
-3. Nạp các đính chính và trạng thái vòng đời phát sinh sau mốc đó.
-4. Áp dụng theo đúng ngữ nghĩa thứ tự và thẩm quyền.
-5. Tái tạo cache, chỉ mục và góc nhìn từ dữ liệu đã đối soát.
-6. Xác minh các trường bị tác động và điều kiện sử dụng.
-7. Chỉ mở lại phạm vi đã đủ bằng chứng.
+1. Restore backup into an isolated zone closed to live traffic.
+2. Identify data cutoff, version, and any missing event gaps.
+3. Load corrections and lifecycle state changes occurring after that cutoff.
+4. Apply them respecting ordering and authority semantics.
+5. Rebuild caches, indices, and projections from reconciled data.
+6. Verify impacted fields and usage preconditions.
+7. Reopen only scope with complete verification evidence.
 
-Nếu không có nguồn đính chính đủ tin cậy, phải giữ trạng thái chưa xác minh và xử lý theo chính sách lỗi. Không mặc định bản snapshot là dữ liệu đúng nhất chỉ vì khôi phục thành công.
+If no reliable correction source exists, keep unverified status and follow failure policy. Never assume a restored snapshot holds the most accurate data simply because restoration succeeded.
 
-### 10.3. Phối hợp với xóa và retention
+### 10.3. Coordinating with Deletion and Retention
 
-Một bản ghi đã bị xóa theo quyết định có hiệu lực không được tái tạo chỉ vì còn một sự kiện đính chính cũ chờ replay.
+A record deleted under an active decision must not be recreated merely because an old correction event awaits replay.
 
-Cần định nghĩa thứ tự và ưu tiên giữa cập nhật, đính chính, hạn chế sử dụng và xóa. Khi thay phiên bản đối tượng hoặc tái sử dụng định danh, event cũ không được tác động nhầm đối tượng mới.
+Define precedence and ordering among updates, corrections, usage restrictions, and deletions. When object versions change or IDs are reused, old events must never mutate new objects by mistake.
 
-Danh mục đính chính hoặc dữ liệu chống hồi sinh phải giữ tối thiểu, được bảo vệ và có retention đủ cho phạm vi phục hồi được cam kết. Không giữ mọi giá trị cũ vĩnh viễn để thuận tiện replay.
+Correction catalogs or anti-resurrection records must stay minimal, protected, and retained only as long as the committed recovery window. Never retain all old values forever for replay convenience.
 
-Sửa một thuộc tính cũng không tự gia hạn retention của toàn hồ sơ. Nếu có quy tắc thay đổi mốc, phải được xác định riêng và có căn cứ.
+Correcting an attribute also does not automatically extend retention for the entire profile. Any rule altering retention clocks must be specified separately with clear justification.
 
-## 11. Audit, quyền truy cập và bằng chứng
+## 11. Auditing, Access Control, and Evidence
 
-### 11.1. Audit quá trình khác với lưu mọi giá trị
+### 11.1. Process Auditing Differs from Storing Every Value
 
-Những thông tin hữu ích có thể gồm:
+Useful metadata can include:
 
-- Mã yêu cầu, mã đối tượng nội bộ và tenant trong phạm vi được phép.
-- Actor, phương thức xác minh và vai trò xử lý.
-- Tập trường đã đánh giá, phiên bản trước và sau.
-- Quyết định, mã lý do và chính sách có hiệu lực.
-- Thời điểm tiếp nhận, quyết định, commit và xác nhận từng nơi.
-- Lỗi, retry, phần chưa xác minh và owner tiếp theo.
+- Request ID, internal object ID, and tenant within permitted scope.
+- Actor, verification method, and processing role.
+- Evaluated field set, before and after versions.
+- Decision, reason code, and effective policy.
+- Receipt, decision, commit, and per-target confirmation timestamps.
+- Failures, retries, unverified parts, and next owner.
 
-Không ghi toàn bộ giá trị cũ, giá trị mới hoặc tài liệu xác minh vào log phổ thông.
+Never log full old values, new values, or verification documents into general logs.
 
-Nếu cần giữ lịch sử chi tiết để giải trình, đó là một kho có mục đích riêng, với quyền truy cập, mã hóa và retention phù hợp. Audit ứng dụng có thể chỉ cần tham chiếu đến kho đó.
+If detailed history is needed for accountability, keep it in a dedicated purpose-scoped store with appropriate access controls, encryption, and retention. Application audits can reference that store.
 
-### 11.2. Băm không tự làm bằng chứng hết nhạy cảm
+### 11.2. Hashing Does Not Automatically Make Evidence Non-Sensitive
 
-Một fingerprint của giá trị thuộc miền dễ đoán có thể vẫn hỗ trợ đối chiếu hoặc dò ứng viên. Không mặc định băm số điện thoại hoặc một mã có cấu trúc sẽ loại mọi rủi ro nhận diện.
+A fingerprint of a value from a predictable domain can still enable matching or brute-force probing. Never assume hashing phone numbers or structured IDs removes identification risk.
 
-Định danh theo dõi và metadata của yêu cầu cũng có thể liên kết với một người. Chúng vẫn cần kiểm soát phạm vi và thời gian lưu.
+Tracking IDs and request metadata can also link to an individual. They still require scope and retention controls.
 
-### 11.3. Xác định thế nào là đủ bằng chứng hoàn tất
+### 11.3. Defining Sufficient Completion Evidence
 
-Bộ bằng chứng nên nối được:
+Evidence chains should connect:
 
 ~~~text
-Yêu cầu hợp lệ
-    -> quyết định có thẩm quyền
-    -> thay đổi tại nguồn và phiên bản
-    -> phạm vi cần lan truyền
-    -> xác nhận tại các nơi sử dụng
-    -> trạng thái và thông báo cuối cùng
+Valid request
+    -> authoritative decision
+    -> source change and version
+    -> required propagation scope
+    -> confirmations across usage points
+    -> final status and notification
 ~~~
 
-Bằng chứng “hàng dữ liệu đã update” chỉ bao phủ một phần chuỗi.
+"Database row updated" proves only one link in that chain.
 
-Nếu một consumer bị gián đoạn, trạng thái phải phản ánh phần còn thiếu. Có thể đạt mục tiêu ngừng dùng giá trị sai bằng cách chặn tạm, nhưng chưa đủ để khẳng định consumer đã phục vụ giá trị đúng.
+If a consumer is disrupted, status must reflect the incomplete portion. Blocking reads can satisfy stopping use of wrong values during certain outages, yet does not prove the consumer serves accurate values.
 
-## 12. Bộ yêu cầu đo được cho một tình huống minh họa
+## 12. Measurable Requirement Set for an Illustrative Scenario
 
-### 12.1. Phạm vi và giả định
+### 12.1. Scope and Assumptions
 
-Giả sử nền tảng cho phép khách hàng yêu cầu sửa tên hiển thị và địa chỉ nhận thư trong hồ sơ hiện hành. Địa chỉ này được một dịch vụ dùng để gửi tài liệu; thông tin trong giao dịch đã hoàn tất được đánh giá riêng theo ý nghĩa lịch sử.
+Suppose a platform allows customers to request corrections to display name and mailing address in their current profile. This address is used by a document-delivery service; addresses on completed transactions are evaluated separately for historical meaning.
 
-Phạm vi trực tiếp gồm dịch vụ hồ sơ, cache, tìm kiếm và dịch vụ gửi tài liệu. Các bên nhận khác được quản lý theo inventory riêng.
+Direct scope covers the profile service, caches, search, and document-delivery service. External recipients are managed via a separate inventory.
 
-Các ngưỡng bên dưới là giả định của bài học:
+Thresholds below are lesson assumptions:
 
-- Thay đổi đã được xác minh và chấp thuận phải được ghi tại nguồn trong tối đa 5 phút từ T_decided.
-- Trong tối đa 60 giây sau T_applied, quyết định gửi tài liệu mới không được tiếp tục dùng địa chỉ cũ như thông tin hiện hành.
-- Trong tối đa 15 phút sau T_applied, các consumer trực tiếp phải áp dụng phiên bản mới theo hợp đồng.
-- Nếu không đáp ứng, yêu cầu vẫn thể hiện lỗi hoặc xử lý một phần; không đổi nhãn hoàn tất để che vi phạm.
+- Verified and approved changes must persist at the source within 5 minutes of T_decided.
+- Within 60 seconds after T_applied, new document-delivery decisions must no longer use the old address as current information.
+- Within 15 minutes after T_applied, direct consumers must apply the new version per contract.
+- On breaches, the request remains flagged failed or partial; never relabel complete to hide violations.
 
-Những ngưỡng này không thay thời hạn xử lý yêu cầu quyền riêng tư do nguồn quy định áp dụng xác định. Cần theo dõi cả thời gian từ T_received và thời gian của từng giai đoạn.
+These thresholds do not replace privacy request deadlines established by applicable rules. Track both elapsed time from T_received and per-stage durations.
 
-### 12.2. Ma trận yêu cầu và tiêu chí chấp nhận
+### 12.2. Requirements and Acceptance Criteria Matrix
 
-| ID | Yêu cầu bảo mật | Tiêu chí chấp nhận |
+| ID | Security Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| DC-01 | Actor chỉ được tác động hồ sơ, tenant và tập trường thuộc quyền hoặc quy trình đại diện đã được xác minh | Đổi subject, tenant hoặc thêm trường đặc quyền không sửa được dữ liệu; không lộ giá trị ngoài quyền |
-| DC-02 | Xác minh quyền yêu cầu, tính hợp lệ và thẩm quyền nguồn trước khi ghi | Giá trị đề xuất chưa được chấp thuận không xuất hiện như dữ liệu đã xác minh |
-| DC-03 | Mỗi yêu cầu có mã theo dõi, trạng thái và các mốc xử lý riêng | Phân biệt được tiếp nhận, quyết định, commit, lan truyền và hoàn tất; retry không reset thời gian nhận |
-| DC-04 | Thay đổi đã chấp thuận trong phạm vi ví dụ được commit bền vững trong tối đa 5 phút từ T_decided | Đối chiếu quyết định, phiên bản và thời điểm nguồn ghi; quá hạn được ghi nhận là vi phạm |
-| DC-05 | Cập nhật đồng thời không ghi đè âm thầm một thay đổi đã được ghi | Request dựa trên phiên bản cũ bị xử lý xung đột hoặc hợp nhất theo quy tắc rõ ràng; không mất trường đã sửa |
-| DC-06 | Sau tối đa 60 giây từ T_applied, quyết định gửi tài liệu mới dùng dữ liệu đúng hoặc bị chặn nếu không xác minh được | Cache nóng, node chậm và tác vụ đã khởi tạo trước đó không tạo quyết định gửi mới bằng giá trị cũ sau giới hạn |
-| DC-07 | Consumer trực tiếp áp dụng phiên bản mới trong tối đa 15 phút từ T_applied | Có bằng chứng tại kho và đường đọc liên quan; consumer chỉ bị chặn vì lỗi vẫn được ghi là chưa hoàn tất cập nhật |
-| DC-08 | Sự kiện lặp, thiếu hoặc sai thứ tự không làm mất trường hoặc hồi sinh giá trị cũ | Kiểm tra patch khác trường, snapshot và replay; phiên bản không đủ phải được đối soát |
-| DC-09 | Import từ nguồn cũ không tự ghi đè kết quả đã đính chính | Nhập lại dữ liệu cũ dẫn tới từ chối, đối soát hoặc quyết định có thẩm quyền, không tự phục hồi giá trị sai |
-| DC-10 | Mỗi thay đổi có audit liên kết quyết định và phiên bản; log phổ thông không chứa toàn bộ dữ liệu cũ, mới hoặc bằng chứng | Truy vết được actor và kết quả mà không tạo bản sao hồ sơ nhạy cảm trong log rộng quyền |
-| DC-11 | Restore và replay phải áp dụng đính chính và trạng thái vòng đời trước khi mở dữ liệu | Snapshot trước thay đổi không làm giá trị sai trở thành hiện hành; event cũ không tái tạo hồ sơ đã xóa |
-| DC-12 | Trạng thái bên nhận và thông báo hoàn tất phải phản ánh đúng bằng chứng | Đã gửi thông báo không được trình bày là bên nhận đã sửa; phần chưa xác minh có owner và đường xử lý |
+| DC-01 | Actors may affect only profiles, tenants, and field sets within their permissions or verified representation | Tampering with subject, tenant, or adding privileged fields edits nothing; no unauthorized value exposure |
+| DC-02 | Verify request authority, validity, and source precedence prior to writing | Unapproved proposed values never appear as verified data |
+| DC-03 | Every request carries a tracking ID, status, and distinct milestone timestamps | Intake, decision, commit, propagation, and completion are distinguishable; retries never reset receipt time |
+| DC-04 | Approved in-scope changes commit durably within 5 minutes of T_decided | Reconcile decision, version, and source write timestamp; breaches record as violations |
+| DC-05 | Concurrent updates never silently overwrite committed changes | Stale-version requests trigger conflict handling or explicit merge rules; no edited fields lost |
+| DC-06 | Within 60 seconds of T_applied, new document-delivery decisions use accurate data or block if unverifiable | Warm caches, slow nodes, and previously queued jobs produce zero new sends using stale values past limit |
+| DC-07 | Direct consumers apply the new version within 15 minutes of T_applied | Verified at consumer stores and read paths; blocked consumers still record incomplete updates |
+| DC-08 | Duplicate, missing, or out-of-order events neither drop fields nor resurrect old values | Test cross-field patches, snapshots, and replays; version gaps trigger reconciliation |
+| DC-09 | Periodic imports from legacy sources never silently overwrite corrected outcomes | Re-importing stale data triggers rejection, reconciliation, or authoritative decision—not automatic reversion |
+| DC-10 | Every change records audits linking decision and version; general logs exclude full old/new values or proof | Trace actor and outcome without duplicating sensitive profile copies in broad-access logs |
+| DC-11 | Restores and replays reapply corrections and lifecycle states prior to opening data | Pre-change snapshots never make wrong values current; old events never recreate deleted profiles |
+| DC-12 | Recipient status and completion notices accurately match evidence | Sending notice is not reported as recipient fixed; unverified parts assign owners and follow-up paths |
 
-DC-06 đo hiệu lực ngăn sử dụng sai. DC-07 đo việc consumer thực sự nhận và phục vụ dữ liệu mới. Chặn đọc có thể giúp đáp ứng DC-06 trong một số lỗi, nhưng không tự đáp ứng DC-07.
+DC-06 measures preventing misuse. DC-07 measures consumers actually receiving and serving new data. Read-blocking can help satisfy DC-06 during some faults without automatically satisfying DC-07.
 
-### 12.3. Mốc đo cho một hành động có ảnh hưởng cao
+### 12.3. Measurement Cutoff for High-Impact Actions
 
 ~~~text
 T_applied:
-    nguồn hồ sơ đã ghi bền giá trị mới và phiên bản tương ứng
+    profile source durably commits new value and version
 
 T_decision:
-    dịch vụ gửi tài liệu quyết định địa chỉ sẽ được sử dụng
+    document-delivery service decides which address to use
 
-Nếu T_decision >= T_applied + 60 giây:
-    dùng phiên bản đáp ứng yêu cầu hiện hành
-    hoặc không thực hiện quyết định gửi khi không thể xác minh
+If T_decision >= T_applied + 60 seconds:
+    use version satisfying current requirement
+    or withhold send decision when unverifiable
 ~~~
 
-Cần xác định nguồn đồng hồ, sai lệch được chấp thuận và độ chính xác của phép đo. Ngưỡng 60 giây phải bao gồm cache, hàng đợi, lịch cập nhật và đường retry liên quan.
+Define clock sources, acceptable skew, and measurement precision. The 60-second bound must cover caches, queues, refresh schedules, and retry paths.
 
-Các tài liệu đã gửi trước điểm áp dụng không tự được thu hồi bởi việc sửa hồ sơ. Nếu cần xử lý tác động đã xảy ra, phải có yêu cầu nghiệp vụ riêng với owner và bằng chứng.
+Documents already dispatched prior to cutoff are not automatically recalled by editing the profile. Handling prior impacts requires a separate business requirement with owner and evidence.
 
-### 12.4. Ví dụ đặc tả có truy vết
+### 12.4. Traceable Specification Example
 
 ~~~yaml
 requirement_id: DC-06
 risk_id: TH-CORRECTION-04
-risk: Tài liệu tiếp tục được gửi đến địa chỉ sai sau khi hồ sơ đã được đính chính
-data_scope: Địa chỉ nhận thư hiện hành của hồ sơ trong phạm vi
-trigger: Giá trị mới được nguồn có thẩm quyền ghi bền
+risk: Documents continue going to the wrong address after profile correction
+data_scope: Current mailing address in in-scope profile
+trigger: New value durably persisted by authoritative source
 start_marker: T_applied
 maximum_effect_delay_seconds: 60
 enforcement_scope:
-  - Mọi node dịch vụ quyết định gửi tài liệu
-  - Cache và bản sao dữ liệu được các node này sử dụng
-  - Tác vụ trong hàng đợi chưa thực hiện quyết định gửi
+  - All document-delivery decision nodes
+  - Caches and data replicas used by those nodes
+  - Queued jobs not yet having made a send decision
 required_behavior:
-  - Dùng dữ liệu đáp ứng phiên bản đính chính có hiệu lực
-  - Không dùng giá trị cũ như thông tin hiện hành sau giới hạn
-failure_behavior: Không quyết định gửi nếu không thể xác minh điều kiện bắt buộc
+  - Use data satisfying the effective correction version
+  - Never use stale values as current information past the limit
+failure_behavior: Withhold send decision if mandatory conditions cannot be verified
 separate_requirements:
-  - Cập nhật và xác nhận từng consumer
-  - Xử lý tài liệu đã gửi
-  - Nghĩa vụ thông báo bên nhận ngoài phạm vi trực tiếp
+  - Per-consumer update and confirmation
+  - Handling already-dispatched documents
+  - Notification obligations for external recipients
 verification:
-  - Làm nóng cache bằng phiên bản cũ trước khi sửa
-  - Kiểm tra quyết định trên từng node sau mốc giới hạn
-  - Gián đoạn cập nhật không dẫn tới bỏ qua kiểm tra
+  - Warm cache with stale version prior to edit
+  - Verify decisions across all nodes past the limit
+  - Update disruption must not bypass verification checks
 evidence:
-  - Phiên bản nguồn và thời điểm commit
-  - Phiên bản được dùng tại điểm quyết định
-  - Kết quả, mã lý do và audit đã giảm dữ liệu nhạy cảm
-owner: Nhóm hồ sơ, nhóm gửi tài liệu và nhóm nền tảng
+  - Source version and commit timestamp
+  - Version used at decision point
+  - Outcome, reason code, and minimized audit record
+owner: Profile team, delivery team, and platform team
 ~~~
 
-Đây là nội dung đặc tả minh họa, không phải cấu hình triển khai. Khi áp dụng cần thay phạm vi khái niệm bằng inventory cụ thể và liên kết với kiến trúc, chính sách, kiểm thử tương ứng.
+This is an illustrative specification, not a deployment config. Replace conceptual scope with concrete inventories and link to corresponding architecture, policies, and tests.
 
-## 13. Thiết kế kiểm chứng theo rủi ro
+## 13. Risk-Based Verification Design
 
-### 13.1. Dữ liệu thử và kết quả trước thay đổi
+### 13.1. Test Data and Baseline Pre-Change Checks
 
-Dùng dữ liệu tổng hợp và tenant thử phù hợp. Tạo hồ sơ với phiên bản và giá trị ban đầu xác định được.
+Use synthetic data and suitable test tenants. Create profiles with known initial versions and values.
 
-Trước khi gửi yêu cầu, cần xác nhận đường đọc và consumer đang dùng giá trị ban đầu. Nếu một API đã không trả dữ liệu ngay từ đầu vì thiếu quyền, việc nó tiếp tục từ chối sau sửa không chứng minh đính chính đã hoạt động.
+Before submitting a request, confirm read paths and consumers actually serve the baseline value. If an API already withheld data due to missing permissions, continuing to deny post-edit proves nothing about correction behavior.
 
-Một ca nền gồm:
+A baseline case covers:
 
-1. Đọc giá trị ban đầu qua nguồn và các consumer trong phạm vi.
-2. Gửi yêu cầu bằng actor có quyền.
-3. Xác minh, quyết định và ghi nhận mốc xử lý.
-4. Kiểm tra giá trị và phiên bản sau commit.
-5. Quan sát consumer và đường sử dụng có ảnh hưởng cao.
-6. Đối chiếu trạng thái cuối với bằng chứng từng nơi.
+1. Read initial value from source and in-scope consumers.
+2. Submit request as authorized actor.
+3. Verify, decide, and log milestone timestamps.
+4. Check value and version post-commit.
+5. Observe consumers and high-impact usage paths.
+6. Reconcile final status against per-location evidence.
 
-### 13.2. Phân quyền và xác minh
+### 13.2. Authorization and Verification
 
-Thử chủ thể hợp lệ, người khác, tenant khác, người đại diện chưa đủ điều kiện và nhân viên không được phân công.
+Test valid subject, another user, another tenant, unqualified representative, and unassigned staff.
 
-Cần thử cả endpoint trạng thái, tải bằng chứng và đường quản trị; không chỉ API sửa hồ sơ.
+Test status endpoints, evidence downloads, and admin paths—not solely the profile edit API.
 
-Thêm các trường ngoài allowlist như verified hoặc role vào request. Kết quả không được làm chúng thay đổi chỉ vì request còn có một trường hợp lệ.
+Inject non-allowlisted fields like `verified` or `role` into requests. Ensure they remain unchanged even if the request contains valid edits too.
 
-Với thuộc tính liên quan đăng nhập hoặc khôi phục, kiểm tra riêng trường hợp actor chỉ kiểm soát kênh mới. Việc xác minh kênh mới không được tự cấp quyền chiếm hồ sơ cũ.
+For login or recovery attributes, specifically test an actor controlling only the new channel. Verifying the new channel must never grant takeover access to the existing profile.
 
-### 13.3. Đồng thời và idempotency
+### 13.3. Concurrency and Idempotency
 
-Thử hai thay đổi cùng trường và khác trường dựa trên cùng phiên bản.
+Test two edits to the same field and to different fields based on the same version.
 
-Cần chứng minh không mất dữ liệu và kết quả hợp nhất, nếu có, tuân theo quy tắc. Không kết luận mọi cập nhật khác trường đều được tự hợp nhất; các trường có thể có quan hệ nghiệp vụ.
+Prove zero data loss and verify any merges obey explicit rules. Never assume cross-field updates always auto-merge safely; fields can share business invariants.
 
-Mô phỏng timeout sau commit rồi retry cùng yêu cầu. Kết quả phải liên kết đúng thao tác ban đầu hoặc xử lý xung đột theo hợp đồng, không tạo hai quyết định mâu thuẫn.
+Simulate post-commit timeouts and retry the identical request. Outcomes must correlate to the original operation or return contracted conflicts, never creating two contradictory decisions.
 
-### 13.4. Lan truyền và sự kiện sai thứ tự
+### 13.4. Propagation and Out-of-Order Events
 
-Bao gồm:
+Include:
 
-- Consumer đã làm nóng cache trước thay đổi.
-- Một event được gửi lặp.
-- Hai patch khác trường đến sai thứ tự.
-- Consumer bỏ lỡ một phiên bản.
-- Snapshot cũ đến sau phiên bản mới.
-- Import định kỳ chứa giá trị trước đính chính.
-- Consumer khởi động lại hoặc xử lý bù sau gián đoạn.
+- Consumer with pre-warmed cache before correction.
+- Duplicate event delivery.
+- Two cross-field patches arriving out of order.
+- Consumer missing an intermediate version.
+- Stale snapshot arriving after a newer version.
+- Periodic import containing pre-correction values.
+- Consumer restart or catch-up after disruption.
 
-Đối chiếu cả dữ liệu lưu và kết quả sử dụng. Một consumer ghi đúng bảng nhưng màn hình hoặc job vẫn đọc cache cũ chưa đáp ứng toàn bộ mục tiêu.
+Inspect both stored data and actual usage outcomes. A consumer updating its DB table while screens or jobs still read stale cache fails the full goal.
 
-### 13.5. Lỗi, khôi phục và replay
+### 13.5. Failures, Recovery, and Replays
 
-Thử lỗi giữa commit nguồn và phát sự kiện, giữa consumer ghi dữ liệu và xác nhận, và trong lúc đối soát.
+Inject faults between source commit and event emission, between consumer write and acknowledgment, and during reconciliation.
 
-Trạng thái phải thể hiện phần chưa hoàn tất. Retry không được đổi mã đối tượng hoặc làm mất quan hệ với quyết định ban đầu.
+Status must reflect incomplete parts. Retries must not change object IDs or sever links to the original decision.
 
-Phục hồi snapshot trước đính chính vào môi trường kiểm chứng. Xác nhận dữ liệu chỉ được mở sau khi áp dụng các trạng thái mới có thẩm quyền.
+Restore a pre-correction snapshot into a verification environment. Confirm data opens only after reapplying authoritative newer states.
 
-Kết hợp với ca đã xóa hồ sơ hoặc đã đổi thế hệ định danh để chứng minh sự kiện đính chính cũ không tác động nhầm.
+Combine with deleted-profile or changed-identity-generation tests to prove old correction events never affect the wrong target.
 
-### 13.6. Dữ liệu lịch sử và hệ quả dẫn xuất
+### 13.6. Historical Data and Derived Effects
 
-Tạo một bản ghi lịch sử có ý nghĩa cụ thể rồi kiểm tra cách hiển thị sau đính chính. Người đọc được phép phải phân biệt được lịch sử, lỗi và giá trị hiện hành.
+Create a historical record with concrete meaning and inspect display post-correction. Authorized readers must distinguish history, error, and current value.
 
-Nếu phạm vi yêu cầu có báo cáo hoặc quyết định dẫn xuất, cần xác nhận tác vụ tái đánh giá thực sự chạy và kết quả được gắn với phiên bản đầu vào đúng.
+If reports or derived decisions are in scope, confirm re-evaluation tasks actually run and tag outputs with accurate input versions.
 
-Không dùng một lần update hồ sơ làm bằng chứng thay cho toàn bộ chuỗi tác động này.
+Never treat a single profile `UPDATE` as proof for the entire downstream chain.
 
-### 13.7. Bằng chứng không được tạo thêm rò rỉ
+### 13.7. Evidence Must Not Introduce New Leaks
 
-Kiểm tra nội dung log, trace, thông báo và báo cáo thử nghiệm để tránh lưu toàn bộ dữ liệu cũ, mới hoặc tài liệu xác minh ngoài phạm vi cần thiết.
+Inspect logs, traces, notifications, and test reports to ensure full old values, new values, or verification files are not leaked outside permitted bounds.
 
-Dùng mã ca thử, phiên bản và kết quả đã lọc dữ liệu để đối soát. Quyền đọc bằng chứng kiểm thử và audit cũng cần phù hợp với độ nhạy cảm.
+Use test case IDs, versions, and sanitized results for reconciliation. Read permissions on test evidence and audits must also match sensitivity.
 
-## 14. Vận hành và tiêu chí báo hoàn tất
+## 14. Operations and Completion Reporting Criteria
 
-Các số liệu nên phản ánh kết quả thay vì chỉ đếm số request:
+Metrics should reflect outcomes rather than raw request counts:
 
-| Số liệu | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Thời gian từ tiếp nhận đến quyết định | Phát hiện yêu cầu bị chờ hoặc chuyển nhóm nhiều lần |
-| Thời gian từ quyết định đến commit | Kiểm tra khả năng thực thi tại nguồn |
-| Độ trễ tại từng consumer | Nhận diện cache, replica hoặc hệ thống chậm |
-| Số quyết định còn dùng giá trị cũ sau ngưỡng | Đo vi phạm hiệu lực tại nơi sử dụng |
-| Số yêu cầu xử lý một phần và tuổi lớn nhất | Tránh trạng thái chờ vô hạn |
-| Số xung đột, retry và sự kiện thiếu phiên bản | Phát hiện vấn đề nhất quán |
-| Số lần import hoặc restore làm sai lệch | Theo dõi nguy cơ hồi sinh dữ liệu cũ |
-| Bên nhận chưa xác nhận và phần chưa kiểm chứng | Thể hiện giới hạn phạm vi hoàn tất |
+| Time from intake to decision | Surfaces stalled requests or repeated handoffs |
+| Time from decision to commit | Verifies source execution responsiveness |
+| Per-consumer lag | Pinpoints slow caches, replicas, or downstream systems |
+| Decisions using stale values past cutoff | Measures effectiveness violations at usage points |
+| Partial requests and max age | Prevents indefinite pending states |
+| Conflicts, retries, and version-gapped events | Detects consistency issues |
+| Mismatches caused by imports or restores | Tracks stale-data resurrection risk |
+| Unconfirmed recipients and unverified scope | Surfaces completion boundaries |
 
-Nếu cam kết là giới hạn tối đa, p95 hoặc số trung bình không đủ chứng minh mọi yêu cầu đều đáp ứng. Cần theo dõi trường hợp vi phạm và phần không quan sát được.
+When committing to a maximum bound, p95 or averages do not prove every request passed. Track breaches and unobservable segments.
 
-Một thông báo hoàn tất nên phù hợp với phạm vi đã xác nhận: trường nào đã được sửa, nơi nào đã áp dụng, nơi nào có cách xử lý khác, và phần nào còn ngoài khả năng xác minh trực tiếp.
+Completion notices must match confirmed scope: which fields changed, where applied, where handled differently, and which parts lie beyond direct verification.
 
-Không nói “đã cập nhật mọi nơi” khi inventory chưa bao phủ mọi bên nhận. Cũng không giữ yêu cầu mãi ở trạng thái không rõ nếu thực tế đã có quyết định từ chối hoặc ngoại lệ cần giải thích theo quy trình.
+Never say "updated everywhere" when the inventory fails to cover all recipients. Nor leave requests stuck in vague pending status when a refusal or exception decision actually occurred and warrants explanation per workflow.
 
-## 15. Những cách viết yêu cầu dễ sai
+## 15. Common Specification Mistakes
 
-| Cách viết chưa đủ | Rủi ro | Cách làm rõ |
+| Inadequate Statement | Risk | Clarification Needed |
 | --- | --- | --- |
-| Người dùng được sửa mọi thông tin của mình | Có trường đặc quyền hoặc tác động bên khác | Xác định tập trường, mức xác minh và quy trình theo rủi ro |
-| Biết email mới thì được đổi email tài khoản | Chiếm tài khoản | Tách quyền sửa tài khoản khỏi chứng minh kiểm soát kênh mới |
-| Đã xác thực nên không cần kiểm tra subject | Sửa dữ liệu người khác | Kiểm tra đối tượng, tenant và quan hệ ủy quyền |
-| PATCH thành công là hoàn tất đính chính | Bản sao và consumer còn sai | Tách commit, lan truyền, hiệu lực và trạng thái cuối |
-| Bỏ event phiên bản cũ là đủ chống ghi đè | Có thể mất patch khác trường | Chốt ngữ nghĩa snapshot, patch, thứ tự và đối soát khoảng thiếu |
-| Cập nhật mới nhất luôn đúng | Import cũ có thể đến muộn | Dùng thẩm quyền nguồn và phiên bản có ý nghĩa |
-| Lịch sử bất biến thì không được đính chính | Dữ liệu sai tiếp tục bị dùng | Bổ sung có liên kết và sửa kết quả sử dụng hiện hành |
-| Lưu cả trước và sau vào log để dễ kiểm tra | Tạo kho dữ liệu nhạy cảm phụ | Audit tối thiểu; lịch sử chi tiết có quyền và retention riêng |
-| Sửa hồ sơ là sửa mọi quyết định đã phát sinh | Bỏ sót hệ quả dẫn xuất | Xác định tác vụ tái đánh giá và owner riêng |
-| Restore thành công thì dữ liệu dùng được | Hồi sinh sai sót cũ | Áp dụng đính chính và trạng thái vòng đời trước khi mở |
-| Gửi thông báo cho đối tác là đối tác đã sửa | Báo vượt bằng chứng | Theo dõi tiếp nhận, áp dụng và phần chưa xác minh |
+| Users can edit all their info | Alters privileged fields or affects others | Specify field sets, verification levels, and risk-based workflows |
+| Knowing the new email authorizes changing account email | Account takeover | Separate account edit authority from proving control of new channel |
+| Authenticated so no subject check needed | Edits someone else's data | Check object, tenant, and delegation relationships |
+| PATCH success equals correction complete | Copies and consumers remain stale | Separate commit, propagation, effectiveness, and final status |
+| Dropping lower-version events prevents overwrites | Can drop cross-field patches | Define snapshot, patch, ordering, and gap-reconciliation semantics |
+| Latest update always wins | Stale imports arrive late | Rely on source precedence and meaningful versioning |
+| Immutable history cannot be corrected | Wrong data keeps being used | Append linked corrections and fix current usage outcomes |
+| Log before and after values for easy checks | Creates shadow sensitive store | Minimal auditing; detailed history has separate permissions and retention |
+| Fixing profile fixes all prior decisions | Misses derived consequences | Specify re-evaluation jobs and accountable owners |
+| Restore succeeded so data is usable | Resurrects old errors | Reapply corrections and lifecycle states before opening |
+| Notified partner means partner fixed it | Claims exceed evidence | Track acknowledgment, application, and unverified scope |
 
-Một yêu cầu sửa dữ liệu có thể kiểm chứng phải nối được quyền yêu cầu, căn cứ xác định giá trị đúng, thay đổi có kiểm soát, phạm vi lan truyền và bằng chứng hiệu lực. Khi những mắt xích này được đặc tả rõ, hệ thống mới có thể chứng minh rằng dữ liệu sai không còn tiếp tục được sử dụng như thông tin hiện hành trong phạm vi đã cam kết.
+A verifiable data correction requirement connects request authority, truth verification, controlled mutation, propagation scope, and effectiveness evidence. When these links are clearly specified, the system can prove inaccurate data stops being used as current information within committed bounds.

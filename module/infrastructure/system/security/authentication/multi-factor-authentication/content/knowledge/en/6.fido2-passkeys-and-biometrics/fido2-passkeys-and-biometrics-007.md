@@ -1,646 +1,645 @@
-# Sinh trắc học, PIN cục bộ, attestation và ranh giới tin cậy
+# Biometrics, Local PIN, Attestation, and Trust Boundaries
 
-> **Chương:** FIDO2, passkey và sinh trắc học  
-> **Phạm vi module:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố, các yếu tố và mức bảo đảm liên quan. Nội dung là **bảo mật nói chung**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hay nhà cung cấp.
+> **Chapter:** FIDO2, Passkeys, and Biometrics  
+> **Module scope:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the nature of multi-factor authentication, its factors, and related assurance levels. Content covers **general security**, independent of any programming language, operating system, or vendor.
 
-## 1. Vấn đề: “đăng nhập bằng vân tay” thực sự chứng minh điều gì?
+## 1. The Problem: What Does "Signing In with a Fingerprint" Actually Prove?
 
-Một người đăng ký passkey để đăng nhập dịch vụ. Khi đăng nhập lần sau, trình duyệt hiển thị hộp thoại, người dùng chạm vân tay và truy cập thành công. Nhóm vận hành báo cáo: “Máy chủ đã xác minh dấu vân tay của người dùng bằng FIDO2”.
+A user registers a passkey to sign in to a service. On the next login, the browser shows a dialog, the user touches the fingerprint sensor, and access succeeds. The operations team reports: "The server verified the user's fingerprint using FIDO2."
 
-Phát biểu đó **không chính xác trong mô hình WebAuthn/passkey thông thường**. Máy chủ (*Relying Party*, RP) không nhận ảnh vân tay, khuôn mặt hoặc mã PIN cục bộ. Thiết bị thực hiện **user verification (UV)**, cho phép dùng khóa riêng đã đăng ký, rồi ký một thử thách mật mã ràng buộc với RP. Máy chủ xác minh **chữ ký và các cờ trong dữ liệu được ký**, chứ không tự so khớp vân tay.
+That statement is **inaccurate in the standard WebAuthn/passkey model**. The server (*Relying Party*, RP) does not receive fingerprint images, facial scans, or local PINs. The device performs **user verification (UV)**, authorizes using the registered private key, and signs a cryptographic challenge bound to the RP. The server verifies **the signature and flags inside the signed data**, rather than matching fingerprints itself.
 
-Trong một trường hợp khác, đội an ninh yêu cầu chỉ cho phép khóa bảo mật phần cứng. Họ nhìn thấy `AAGUID` hoặc thông tin `attestation` rồi kết luận “mọi passkey đăng ký qua đây đều không thể sao chép”. Kết luận ấy cũng chưa đủ: **attestation phải được kiểm chứng theo chính sách**, và cần phân biệt **khả năng sao lưu/đồng bộ khóa**, phần cứng bảo vệ khóa, đăng ký tài khoản và sự kiện xác thực hiện tại.
+In another case, a security team mandates hardware security keys only. They see an `AAGUID` or `attestation` info and conclude "every passkey registered through here cannot be copied." That conclusion is also insufficient: **attestation must be verified per policy**, and one must distinguish **key backup/sync capability**, key-protection hardware, account registration, and the current authentication event.
 
-Bài học trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. **Sinh trắc hoặc PIN cục bộ làm nhiệm vụ gì?** Đó có phải bí mật gửi tới website không?
-2. **Máy chủ chứng minh được gì?** Chữ ký, nguồn gốc (*origin*), RP ID, cờ hiện diện/xác minh người dùng và trạng thái credential.
-3. **Attestation chứng minh được gì?** Thông tin về nguồn gốc/loại authenticator ở giai đoạn đăng ký, với các giới hạn về độ tin cậy và quyền riêng tư.
-4. **Ranh giới tin cậy nằm ở đâu?** Giữa người dùng, cảm biến, hệ điều hành, authenticator, trình duyệt, RP, nhà cung cấp đồng bộ và quy trình khôi phục.
+1. **What do biometrics or local PINs do?** Are they secrets sent to the website?
+2. **What does the server prove?** Signature, *origin*, RP ID, presence/user verification flags, and credential state.
+3. **What does attestation prove?** Evidence about authenticator provenance/type at registration, with trust and privacy limits.
+4. **Where do trust boundaries lie?** Among user, sensor, OS, authenticator, browser, RP, sync provider, and recovery workflow.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **user presence (UP)** với **user verification (UV)**; hiểu tại sao chạm khóa không mặc nhiên là hai yếu tố.
-- Giải thích vai trò của **PIN cục bộ** và **sinh trắc** như yếu tố kích hoạt authenticator, không phải mật khẩu web.
-- Phân biệt **sinh trắc cục bộ** với hệ thống thu thập/so khớp sinh trắc ở máy chủ.
-- Mô tả luồng **WebAuthn registration** và **authentication** cùng bằng chứng được RP xác minh.
-- Phân biệt **attestation tại đăng ký** với **assertion có chữ ký tại đăng nhập**.
-- Hiểu ý nghĩa của `UV`, `UP`, `BE`, `BS`, `AAGUID` và `signCount` mà không suy diễn quá mức.
-- Đánh giá passkey đồng bộ, passkey gắn thiết bị, khóa phần cứng và khả năng đáp ứng AAL2/AAL3 theo chứng cứ.
-- Xây dựng chính sách an toàn và riêng tư cho đăng ký, xác thực, thay thiết bị, khôi phục và người dùng không thể sử dụng sinh trắc.
+- Distinguish **user presence (UP)** from **user verification (UV)**; understand why touching a key is not automatically two factors.
+- Explain the role of **local PIN** and **biometrics** as authenticator activation factors, not web passwords.
+- Distinguish **local biometrics** from server-side biometric collection/matching systems.
+- Describe **WebAuthn registration** and **authentication** flows along with the evidence verified by the RP.
+- Distinguish **attestation at registration** from **signed assertions at login**.
+- Understand the meaning of `UV`, `UP`, `BE`, `BS`, `AAGUID`, and `signCount` without over-inferring.
+- Evaluate synced passkeys, device-bound passkeys, hardware keys, and AAL2/AAL3 eligibility based on evidence.
+- Establish security and privacy policies for registration, authentication, device changes, recovery, and users unable to use biometrics.
 
-## 2. Hệ sinh thái FIDO2/WebAuthn và các bên tham gia
+## 2. The FIDO2/WebAuthn Ecosystem and Participating Parties
 
-**FIDO2** kết hợp chuẩn **WebAuthn** (giao diện/giao thức giữa ứng dụng web và client để dùng khóa công khai) với **CTAP** (giao thức tương tác giữa client và authenticator, ví dụ khóa bảo mật rời). Nền tảng có thể có **platform authenticator** tích hợp trong thiết bị hoặc **roaming authenticator** như khóa bảo mật USB/NFC.
+**FIDO2** combines the **WebAuthn** standard (interface/protocol between web apps and clients for public-key use) with **CTAP** (protocol for client–authenticator interaction, e.g., external security keys). Platforms can have a **platform authenticator** built into the device or a **roaming authenticator** like a USB/NFC security key.
 
-**Passkey** thường chỉ credential khóa công khai FIDO được dùng để xác thực. Một passkey có thể **gắn với một thiết bị** hoặc **được đồng bộ** thông qua một hệ sinh thái quản lý passkey. Cách sinh trắc/PIN được dùng để kích hoạt credential phụ thuộc authenticator và chính sách đã cấu hình.
+**Passkey** usually refers to a FIDO public-key credential used for authentication. A passkey can be **bound to one device** or **synced** via a passkey-management ecosystem. How biometrics/PIN are used to activate the credential depends on the authenticator and configured policy.
 
-| Thành phần | Trách nhiệm | Những gì không nên giả định |
+| Component | Responsibility | What Not to Assume |
 |---|---|---|
-| **Người dùng** | Chủ động yêu cầu đăng ký/đăng nhập, sử dụng thiết bị | Cảm biến nhận diện được ai thì đã có quyền truy cập |
-| **Cảm biến và bộ xử lý sinh trắc** | Thu mẫu, so khớp theo ngưỡng, có thể chống giả mạo | Ảnh/mẫu sinh trắc luôn chính xác hoặc không thể đánh cắp |
-| **Authenticator** | Tạo/giữ credential private key, thực thi UP/UV, ký challenge | Mọi authenticator đều giữ khóa không thể xuất |
-| **Hệ điều hành/thiết bị** | Điều phối prompt, quyền truy cập cảm biến, phần cứng bảo mật | Thiết bị không thể bị malware can thiệp |
-| **Trình duyệt/WebAuthn client** | Kiểm tra origin/RP ID, gọi authenticator và chuyển kết quả | RP có thể tin mọi trường do JavaScript tự tạo |
-| **Relying Party (RP)** | Sinh challenge, xác minh assertion/attestation và áp chính sách | RP đã trực tiếp nhận PIN hoặc dấu vân tay |
-| **Nhà cung cấp đồng bộ passkey** | Đồng bộ/khôi phục credential được phép đồng bộ | Mọi passkey đều đồng bộ hoặc không thể bị chiếm qua recovery |
-| **CSP/IdP nếu có** | Quản lý tài khoản và kết quả xác thực/federation | Kết quả SSO tự phản ánh đúng AAL nếu thiếu hợp đồng |
+| **User** | Initiates registration/sign-in, operates device | That whoever the sensor recognizes automatically holds access authority |
+| **Sensor and biometric processor** | Captures samples, matches within threshold, may run anti-spoofing | That biometric samples/templates are always accurate or impossible to steal |
+| **Authenticator** | Generates/holds credential private key, enforces UP/UV, signs challenges | That every authenticator keeps keys non-exportable |
+| **OS/device** | Orchestrates prompts, sensor access, security hardware | That the device cannot be tampered with by malware |
+| **Browser/WebAuthn client** | Enforces origin/RP ID checks, invokes authenticator, relays results | That RP can trust any field forged by JavaScript |
+| **Relying Party (RP)** | Generates challenges, verifies assertions/attestations, enforces policy | That RP directly received the PIN or fingerprint |
+| **Passkey sync provider** | Syncs/recovers sync-eligible credentials | That all passkeys sync or cannot be compromised via recovery |
+| **CSP/IdP (if any)** | Manages accounts and authentication/federation results | That SSO results automatically reflect accurate AAL without a trust contract |
 
-### 2.1. Các ranh giới tin cậy điển hình
+### 2.1. Typical Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"PIN / vân tay / khuôn mặt"| L["Xác minh cục bộ"]
+    U["User"] -->|"PIN / fingerprint / face"| L["Local verification"]
     L --> A["Authenticator: private key"]
-    A -->|"WebAuthn assertion được ký"| B["Trình duyệt / client"]
+    A -->|"Signed WebAuthn assertion"| B["Browser / client"]
     B -->|"TLS + challenge response"| R["RP / verifier"]
-    R -->|"Xác minh bằng public key"| D["Credential record"]
-    S["Nhà cung cấp đồng bộ (nếu có)"] -.->|"Phân phối credential hợp lệ"| A
+    R -->|"Verify with public key"| D["Credential record"]
+    S["Sync provider (if any)"] -.->|"Distributes valid credential"| A
 ~~~
 
-Hình trên đơn giản hóa một quá trình đăng nhập. **PIN/mẫu sinh trắc đi vào vùng xác minh cục bộ**, trong khi RP nhận **chữ ký và metadata giao thức**. Đồng bộ passkey, nếu được bật, là **một ranh giới tin cậy bổ sung**, khác với quá trình đăng nhập.
+The diagram above simplifies a sign-in process. **PIN/biometric samples enter the local verification boundary**, while the RP receives **signatures and protocol metadata**. Passkey syncing, if enabled, is **an additional trust boundary**, distinct from the sign-in transaction.
 
-Trong triển khai WebAuthn thông thường, sinh trắc được kiểm tra tại authenticator và **không chuyển cho RP**. Tuy nhiên điều đó **không phải cam kết rằng hệ điều hành, ứng dụng khác hay cảm biến không bao giờ truy cập dữ liệu sinh trắc**. Mọi nền tảng phải được đánh giá theo triển khai cụ thể.
+In typical WebAuthn deployments, biometrics are checked at the authenticator and **not transmitted to the RP**. However, that **is not a guarantee that the OS, other apps, or sensors never access biometric data**. Every platform must be evaluated against its specific implementation.
 
-## 3. Sinh trắc học: yếu tố người dùng là ai, không phải khóa ký
+## 3. Biometrics: Who the User Is, Not the Signing Key
 
-Sinh trắc có thể dùng dấu vân tay, đặc điểm khuôn mặt, mống mắt hoặc một số đặc điểm hành vi. Trong cơ chế **local biometric user verification**, mẫu mới được so với mẫu tham chiếu lưu trong vùng do nền tảng/authenticator quản lý; kết quả cho phép sử dụng private key cho **một thao tác xác thực phù hợp**.
+Biometrics may use fingerprints, facial features, iris, or certain behavioral traits. In **local biometric user verification**, a fresh sample is compared against a reference template stored in an area managed by the platform/authenticator; a match authorizes using the private key for **an appropriate authentication operation**.
 
-Phân biệt ba đối tượng:
+Distinguish three artifacts:
 
-1. **Mẫu sinh trắc mới** (*sample*): ảnh/đặc trưng thu trong một lần quét.
-2. **Mẫu tham chiếu/biometric template**: dữ liệu được thiết bị dùng để so khớp; không nhất thiết là ảnh gốc, nhưng vẫn nhạy cảm.
-3. **Credential private key**: khóa mật mã dùng ký challenge WebAuthn; **không phải** vân tay hay khuôn mặt.
+1. **Fresh biometric sample:** image/features captured in one scan.
+2. **Reference/biometric template:** data the device uses for matching; not necessarily the raw photo, yet still sensitive.
+3. **Credential private key:** cryptographic key used to sign WebAuthn challenges; **not** a fingerprint or face.
 
-Ví dụ: người dùng chạm vân tay → hệ thống cục bộ xác nhận khớp → authenticator dùng private key ký thử thách của dịch vụ. Dịch vụ kiểm tra chữ ký. Nó **không giải mã chữ ký để lấy lại dấu vân tay**, vì chữ ký không chứa dấu vân tay.
+Example: user touches fingerprint → local system confirms match → authenticator uses private key to sign the service's challenge. The service verifies the signature. It **does not decrypt the signature to retrieve the fingerprint**, because the signature does not contain the fingerprint.
 
-### 3.1. Sinh trắc có đặc điểm khác mật khẩu
+### 3.1. Biometrics Differ from Passwords
 
-| Đặc điểm | Sinh trắc học | Mật khẩu/PIN |
+| Trait | Biometrics | Password/PIN |
 |---|---|---|
-| Bản chất | Đặc điểm cơ thể/hành vi, so khớp xác suất | Bí mật ký tự, thường so khớp theo quy tắc xác định |
-| Có thể thay khi lộ? | Khó hoặc không thể thay đặc điểm sinh học | Có thể thay |
-| Có nguy cơ bị quan sát? | Ảnh khuôn mặt, dấu vân tay để lại trên vật | Có thể bị nhìn trộm, ghi lại, đoán |
-| Kết quả so khớp | Có xác suất chấp nhận nhầm/từ chối nhầm | Đúng/sai theo bí mật và kiểm soát thử |
-| Vai trò trong FIDO2 | Thường là **activation factor** | PIN cục bộ có thể là activation factor khác |
-| Có được gửi cho RP? | **Không** trong WebAuthn local UV thông thường | **Không** đối với PIN cục bộ authenticator |
+| Nature | Physical/behavioral trait, probabilistic matching | Character secret, generally deterministic matching |
+| Rotatable if leaked? | Hard or impossible to change biological traits | Can be changed |
+| Observable risk? | Facial photos, latent fingerprints left on objects | Can be shoulder-surfed, recorded, guessed |
+| Matching outcome | Has false match / false non-match probabilities | Exact match/mismatch per secret and retry controls |
+| Role in FIDO2 | Often an **activation factor** | Local PIN can be another activation factor |
+| Sent to RP? | **No** in standard WebAuthn local UV | **No** for authenticator local PIN |
 
-**Sinh trắc không phải một bí mật có thể xoay vòng như password.** Rò rỉ template, ảnh hoặc dữ liệu cảm biến có thể ảnh hưởng quyền riêng tư lâu dài. Vì thế mô hình WebAuthn ưu tiên xử lý sinh trắc tại thiết bị là một lợi thế về giảm thu thập dữ liệu tại RP, nhưng việc bảo vệ thiết bị và dữ liệu cục bộ vẫn quan trọng.
+**Biometrics are not secrets that can be rotated like passwords.** Leaking templates, images, or sensor data can have long-term privacy impacts. Thus WebAuthn's preference for on-device biometric processing is advantageous for minimizing RP data collection, yet protecting devices and local data remains critical.
 
-### 3.2. Lỗi nhận diện và chống giả mạo
+### 3.2. Recognition Errors and Anti-Spoofing
 
-Hai chỉ số cơ bản:
+Two fundamental metrics:
 
-- **False Match Rate (FMR):** xác suất hệ thống chấp nhận nhầm một so sánh của người không đúng khi thử như người hợp lệ.
-- **False Non-Match Rate (FNMR):** xác suất từ chối nhầm người hợp lệ trong điều kiện thử tương ứng.
+- **False Match Rate (FMR):** probability the system falsely accepts a comparison from an impostor attempting to match a legitimate user.
+- **False Non-Match Rate (FNMR):** probability of falsely rejecting a legitimate user under corresponding test conditions.
 
-FMR thấp không có nghĩa miễn nhiễm ảnh giả, mặt nạ, dấu vân tay giả hoặc **presentation attack**. Cần đánh giá **Presentation Attack Detection (PAD)** và độ tin cậy của cảm biến. Một kẻ kiểm soát thiết bị cũng có thể tìm cách đưa dữ liệu giả vào đường cảm biến (*injection attack*); đây là rủi ro khác với đưa một ảnh trước camera.
+Low FMR does not mean immunity to fake photos, masks, prosthetic fingerprints, or **presentation attacks**. **Presentation Attack Detection (PAD)** and sensor trustworthiness must be evaluated. An attacker controlling the device may also try injecting fake data into the sensor pipeline (*injection attack*); that risk differs from holding a photo in front of a camera.
 
-Theo **NIST SP 800-63B-4**, trong phạm vi yêu cầu của tiêu chuẩn: hệ thống sinh trắc phải đạt FMR **không quá 1/10.000** theo các nhóm nhân khẩu liên quan, FNMR **nên dưới 5%**, PAD **bắt buộc cho nhận diện khuôn mặt**, **được khuyến nghị cho vân tay/mống mắt**; **so khớp sinh trắc bằng giọng nói không được sử dụng** cho cơ chế mà NIST quy định. Những ngưỡng này không tự chứng minh một thiết bị cụ thể đạt chuẩn: phải có kiểm thử/đánh giá tương ứng.
+Under **NIST SP 800-63B-4**, within the scope of standard requirements: biometric systems must achieve an FMR **no worse than 1 in 10,000** across relevant demographic groups, FNMR **should be below 5%**, PAD is **mandatory for facial recognition** and **recommended for fingerprint/iris**; **voice biometrics matching must not be used** for the NIST-specified mechanisms. These thresholds do not automatically certify any specific device: appropriate testing/evaluation is required.
 
-**Lưu ý:** giọng nói tự động đọc OTP qua cuộc gọi là một chức năng giao tiếp, **không phải** so khớp *voice biometrics*. Không nhầm hai khái niệm khi đọc giới hạn của NIST.
+**Note:** an automated voice reading an OTP over a phone call is a communication channel, **not** *voice biometrics* matching. Do not confuse the two concepts when reading NIST restrictions.
 
-### 3.3. Không ép mọi người phải dùng sinh trắc
+### 3.3. Never Force Everyone to Use Biometrics
 
-Người dùng có thể không thể cung cấp vân tay, khuôn mặt hoặc không muốn xử lý dữ liệu sinh trắc. NIST SP 800-63B-4 yêu cầu có **lựa chọn xác thực không sử dụng sinh trắc**. Với WebAuthn, một PIN cục bộ đủ điều kiện có thể thay thế sinh trắc để kích hoạt authenticator.
+Users may be unable to provide fingerprints or faces, or may decline biometric processing. NIST SP 800-63B-4 requires offering a **non-biometric authentication option**. With WebAuthn, a qualifying local PIN can substitute for biometrics to activate the authenticator.
 
-Thiết kế khả dụng cần tính tới găng tay, thương tích, điều kiện ánh sáng, thay đổi đặc điểm khuôn mặt, thiết bị dùng chung, người khuyết tật và quyền riêng tư. **Không nên hạ cấp sang email/SMS yếu hơn một cách tự động** chỉ vì người dùng không thể dùng sinh trắc; hãy cung cấp phương thức thay thế đạt mức bảo đảm của hành động.
+Usability design must account for gloves, injuries, lighting conditions, facial changes, shared devices, disabilities, and privacy. **Never automatically downgrade to weaker email/SMS** solely because a user cannot use biometrics; provide an alternative meeting the action's assurance level.
 
-## 4. PIN cục bộ: yếu tố kích hoạt khóa, không phải mật khẩu website
+## 4. Local PIN: Key Activation Factor, Not a Website Password
 
-Một **local PIN** của thiết bị hoặc authenticator được dùng để **cho phép sử dụng khóa riêng**. Nó khác với password đăng nhập do RP trực tiếp kiểm tra.
+A device or authenticator **local PIN** is used to **authorize private key usage**. It differs from a login password directly verified by the RP.
 
 ~~~text
-Mật khẩu tài khoản:
-  người dùng -> website/verifier -> kiểm tra bí mật phía dịch vụ
+Account password:
+  user -> website/verifier -> service-side secret check
 
-PIN cục bộ của FIDO authenticator:
-  người dùng -> thiết bị/authenticator -> kiểm tra tại thiết bị
-  authenticator -> ký challenge -> RP xác minh chữ ký + cờ UV
+FIDO authenticator local PIN:
+  user -> device/authenticator -> checked on device
+  authenticator -> signs challenge -> RP verifies signature + UV flag
 ~~~
 
-**PIN cục bộ không được gửi cho RP trong luồng WebAuthn thông thường.** RP cũng không biết PIN là bao nhiêu hay nó có bao nhiêu ký tự; RP nhận bằng chứng mật mã và cờ xác minh người dùng theo giao thức.
+**Local PINs are not sent to the RP in standard WebAuthn flows.** The RP neither knows what the PIN is nor how many characters it has; the RP receives cryptographic evidence and the user verification flag per protocol.
 
-### 4.1. Vì sao một PIN ngắn vẫn có thể phù hợp trong thiết bị bảo vệ?
+### 4.1. Why Can a Short PIN Still Be Suitable in a Protected Device?
 
-Với mật khẩu trực tuyến, kẻ tấn công có thể cố đoán từ xa nếu verifier không kiểm soát tốt. Với **PIN cục bộ**, authenticator có thể giới hạn số lần nhập sai bằng phần cứng/phần mềm an toàn, áp dụng độ trễ, khóa tạm thời hoặc quy trình đặt lại khi vượt ngưỡng.
+With online passwords, attackers can attempt remote guessing if the verifier lacks good controls. With a **local PIN**, the authenticator can limit wrong attempts in secure hardware/software, enforce delays, lock temporarily, or trigger a reset procedure when thresholds are exceeded.
 
-**Điều kiện quan trọng không phải “PIN bốn số luôn đủ”**, mà là:
+**The key condition is not "a four-digit PIN is always enough,"** but rather:
 
-- PIN có được kiểm tra **trong vùng tin cậy phù hợp**?
-- Số lần thử có được giới hạn và chống reset bộ đếm trái phép?
-- Khóa riêng có được bảo vệ nếu attacker đánh cắp thiết bị hoặc có quyền kiểm soát hệ điều hành?
-- Nếu quên PIN, cơ chế reset có giữ an toàn của credential đã đăng ký?
-- Chính sách có yêu cầu PIN/UV tại lần xác thực cần mức bảo đảm cao không?
+- Is the PIN verified **within an appropriate trusted boundary**?
+- Are retry attempts limited and protected against unauthorized counter resets?
+- Is the private key protected if an attacker steals the device or gains OS control?
+- If the PIN is forgotten, does the reset mechanism preserve the safety of registered credentials?
+- Does policy require PIN/UV at the time of high-assurance authentication?
 
-Một PIN ngắn **không giới hạn thử sai** hoặc được truyền lên máy chủ như mật khẩu yếu là thiết kế khác, không được hưởng lợi từ cơ chế local UV.
+A short PIN **without retry limits** or transmitted to a server like a weak password is a different design and does not benefit from local UV mechanisms.
 
-### 4.2. Mở khóa điện thoại không luôn đồng nghĩa vừa xác thực FIDO
+### 4.2. Unlocking a Phone Does Not Always Mean FIDO Just Authenticated
 
-Người dùng có thể mở khóa điện thoại từ nhiều phút trước khi website yêu cầu xác thực. Việc thiết bị đang ở trạng thái “đã mở khóa” **không đủ bằng chứng** để RP tùy ý tuyên bố vừa có UV cho challenge này.
+A user may unlock their phone minutes before a website requests authentication. A device being in an "unlocked" state is **insufficient evidence** for the RP to arbitrarily claim UV just occurred for this challenge.
 
-Authenticator phải tạo **kết quả UV theo giao thức** và RP phải kiểm tra nó. Cơ chế platform có thể quản lý một phiên UV/activation hợp lệ theo quy tắc thiết bị; người dùng không nhất thiết thấy prompt PIN trên **mọi** request. Tuy nhiên phải đáp ứng yêu cầu của mức bảo đảm đã chọn. Trong ngữ cảnh NIST sử dụng sinh trắc làm activation factor, việc trình diện/so khớp phải gắn với thao tác xác thực theo yêu cầu, không được lấy việc mở khóa host từ trước thay thế một cách tùy tiện.
+The authenticator must generate a **protocol-level UV result**, and the RP must verify it. Platform mechanisms may manage a valid UV/activation session under device rules; the user might not see a PIN prompt on **every** request. However, it must meet the chosen assurance level's requirements. In NIST contexts using biometrics as an activation factor, presentation/matching must bind to the required authentication event rather than arbitrarily substituting a prior host unlock.
 
-### 4.3. PIN và sinh trắc là hai **phương án** UV, không nhất thiết là hai yếu tố cộng dồn
+### 4.3. PIN and Biometrics Are Two **Options** for UV, Not Necessarily Additive Factors
 
-Nếu authenticator dùng vân tay hoặc PIN để kích hoạt private key, thì:
+If an authenticator uses a fingerprint or PIN to activate a private key, then:
 
-- **Private key trên thiết bị** biểu đạt yếu tố sở hữu authenticator.
-- **PIN** là yếu tố biết dùng để kích hoạt.
-- **Sinh trắc** là yếu tố vốn có dùng để kích hoạt.
+- **On-device private key** represents the authenticator possession factor.
+- **PIN** is a knowledge factor used for activation.
+- **Biometrics** are an inherence factor used for activation.
 
-Không phải cứ dùng **cả PIN và vân tay** mới là MFA; một authenticator mật mã có UV phù hợp đã có thể là **multi-factor cryptographic authenticator** khi các yêu cầu khác đáp ứng. Ngược lại, hai thao tác trên **cùng nhóm** (như hai mật khẩu) không tạo thêm nhóm yếu tố.
+You do not need **both PIN and fingerprint** to have MFA; a cryptographic authenticator with proper UV can already be a **multi-factor cryptographic authenticator** when other requirements are met. Conversely, two checks in the **same category** (such as two passwords) do not add a second factor category.
 
-## 5. User Presence (UP) và User Verification (UV) khác nhau
+## 5. User Presence (UP) and User Verification (UV) Differ
 
-Đây là hai tín hiệu cốt lõi trong WebAuthn:
+These are two core signals in WebAuthn:
 
-| Tín hiệu | Ý nghĩa | Ví dụ | Điều không chứng minh |
+| Signal | Meaning | Example | What It Does Not Prove |
 |---|---|---|---|
-| **UP — User Presence** | Authenticator nhận dấu hiệu người dùng có tương tác/hiện diện | Chạm khóa bảo mật | Người dùng đã xác minh PIN/sinh trắc |
-| **UV — User Verification** | Authenticator đã thực hiện phép xác minh người dùng cục bộ theo phương thức được hỗ trợ | PIN hoặc biometric match | RP biết chính xác phương thức nào được dùng |
-| **UP + UV** | Hai kết quả có thể cùng hiện trong dữ liệu xác thực | Vân tay trong một thao tác trên platform authenticator | Tự động đạt AAL3 hoặc thiết bị không thể sao chép |
-| **UP = 1, UV = 0** | Có tương tác, chưa có bằng chứng UV | Chạm khóa không có PIN | Multi-factor cryptographic authenticator |
-| **UP = 0** | Thiếu tín hiệu hiện diện | Giao thức không đáp ứng điều kiện UP tương ứng | Có thể được RP tự ý bỏ qua mọi kiểm tra |
+| **UP — User Presence** | Authenticator detected a sign of user interaction/presence | Touching a security key | User verified PIN/biometrics |
+| **UV — User Verification** | Authenticator performed local user verification via a supported method | PIN or biometric match | Which exact modality the RP knows was used |
+| **UP + UV** | Both results may appear together in authentication data | Fingerprint in one action on a platform authenticator | Automatically achieving AAL3 or non-copyable device |
+| **UP = 1, UV = 0** | Interaction occurred, no UV evidence | Touching a key with no PIN | Multi-factor cryptographic authenticator |
+| **UP = 0** | Missing presence signal | Protocol failed to meet corresponding UP condition | That RP can arbitrarily skip all checks |
 
-### 5.1. Cờ UV nằm trong dữ liệu được ký
+### 5.1. The UV Flag Is Inside Signed Data
 
-Trong một WebAuthn assertion, authenticator tạo `authenticatorData` chứa `rpIdHash`, `flags` và thông tin khác, sau đó ký dữ liệu đã quy định cùng hash của `clientDataJSON`. **Cờ UV không phải lời hứa đơn thuần từ JavaScript của website**; nó là một phần của dữ liệu được bảo vệ bởi chữ ký của private key authenticator.
+In a WebAuthn assertion, the authenticator creates `authenticatorData` containing `rpIdHash`, `flags`, and other info, then signs specified data alongside the hash of `clientDataJSON`. **The UV flag is not a mere promise from website JavaScript**; it is part of the data protected by the authenticator's private key signature.
 
-Tuy vậy, RP phải **tự xác minh chữ ký, challenge, origin, RP ID và chính sách UV**. Việc thư viện giao diện hiển thị “Biometrics successful” không thay thế xác minh tại máy chủ.
+Even so, the RP must **verify signature, challenge, origin, RP ID, and UV policy itself**. A UI library displaying "Biometrics successful" does not replace server-side verification.
 
-### 5.2. Yêu cầu UV cần cả phía client và phía RP
+### 5.2. Requiring UV Needs Both Client and RP Sides
 
-Khi thao tác nhạy cảm cần UV, RP có thể đặt `userVerification: "required"` trong yêu cầu WebAuthn. Nhưng **gửi yêu cầu không đủ**. Phía RP phải kiểm tra `UV = 1` trong phản hồi đã xác minh; nếu `UV = 0` thì từ chối đối với chính sách đó.
+When a sensitive operation needs UV, the RP can set `userVerification: "required"` in the WebAuthn request. Yet **sending the request is not enough**. The RP side must verify `UV = 1` in the verified response; if `UV = 0`, reject per that policy.
 
-Các chế độ `preferred` và `discouraged` có vai trò tương tác người dùng, nhưng không được dùng làm căn cứ ngầm rằng authenticator đã xác minh thêm yếu tố. Trong bối cảnh đồng bộ passkey theo NIST, nếu không có UV thì không được tự tính đó là **multi-factor cryptographic authenticator**.
+The `preferred` and `discouraged` modes govern user-interaction behavior, but must not be treated as an implicit basis that the authenticator verified an extra factor. In NIST contexts for synced passkeys, without UV they cannot be counted as a **multi-factor cryptographic authenticator**.
 
-### 5.3. Có thể biết người dùng dùng vân tay hay PIN không?
+### 5.3. Can You Tell Whether the User Used Fingerprint or PIN?
 
-**Cờ UV chỉ nói rằng phép xác minh cục bộ đã hoàn tất**, không mặc định nói **vân tay, khuôn mặt hay PIN**. Có extension cung cấp thêm tín hiệu về phương thức UV trong một số cấu hình, nhưng độ hỗ trợ, quyền riêng tư và tính đáng tin phải được đánh giá riêng.
+**The UV flag only indicates local verification completed**, not specifically **fingerprint, face, or PIN**. Extensions exist that provide additional signals on UV modality in certain configurations, yet support, privacy, and trustworthiness must be evaluated separately.
 
-Với nhiều dịch vụ, RP **không cần biết phương thức cụ thể** để cho phép đăng nhập. Chính sách nên ưu tiên kết quả UV và mức bảo vệ của authenticator, thay vì thu thập loại sinh trắc nếu không có mục đích chính đáng.
+For many services, the RP **does not need to know the exact modality** to permit sign-in. Policy should prioritize UV outcomes and authenticator protection levels rather than collecting biometric types without legitimate justification.
 
-## 6. Hai nghi thức WebAuthn: đăng ký và đăng nhập
+## 6. Two WebAuthn Ceremonies: Registration and Sign-In
 
-**Attestation** và **assertion** xuất hiện ở hai giai đoạn khác nhau. Đặt chúng cạnh nhau giúp tránh sai lầm về bằng chứng.
+**Attestation** and **assertion** appear in two distinct phases. Placing them side by side avoids confusion about evidence.
 
-### 6.1. Đăng ký (registration/credential creation)
+### 6.1. Registration (Credential Creation)
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as RP / dịch vụ
-    participant C as Trình duyệt/client
+    participant U as User
+    participant R as RP / service
+    participant C as Browser/client
     participant A as Authenticator
-    U->>R: Yêu cầu đăng ký passkey
-    R-->>C: Challenge + RP ID + chính sách
-    C->>A: Tạo credential cho RP
-    A->>A: Xác minh UP/UV theo policy; sinh cặp khóa
+    U->>R: Request passkey registration
+    R-->>C: Challenge + RP ID + policy
+    C->>A: Create credential for RP
+    A->>A: Check UP/UV per policy; generate key pair
     A-->>C: Public key + credential ID + attestation object
-    C-->>R: Client data + kết quả đăng ký
-    R->>R: Kiểm tra challenge/origin/RP ID và policy attestation
-    R->>R: Lưu public key, credential ID và metadata cần thiết
+    C-->>R: Client data + registration result
+    R->>R: Verify challenge/origin/RP ID and attestation policy
+    R->>R: Store public key, credential ID, and needed metadata
 ~~~
 
-Trong giai đoạn này:
+In this phase:
 
-1. RP sinh **challenge ngẫu nhiên dùng một lần**, cung cấp RP ID và cấu hình đăng ký.
-2. Browser/client thực thi kiểm tra nguồn gốc yêu cầu WebAuthn.
-3. Authenticator tạo cặp khóa cho RP; private key được quản lý trong authenticator hoặc hệ sinh thái credential được phép.
-4. Authenticator trả **public key**, **credential ID**, **authenticator data**, và **attestation statement** (nếu có).
-5. RP xác minh challenge, origin, RP ID và các điều kiện chính sách; kiểm tra attestation nếu có yêu cầu.
-6. RP gắn credential vào tài khoản **đang được phép đăng ký authenticator**.
+1. RP generates a **single-use random challenge**, providing RP ID and registration configuration.
+2. Browser/client enforces origin checks on the WebAuthn request.
+3. Authenticator creates a key pair for the RP; the private key is managed within the authenticator or permitted credential ecosystem.
+4. Authenticator returns **public key**, **credential ID**, **authenticator data**, and **attestation statement** (if present).
+5. RP verifies challenge, origin, RP ID, and policy conditions; verifies attestation if required.
+6. RP binds the credential to an account **authorized to register an authenticator**.
 
-**Attestation không làm bước liên kết tài khoản trở nên an toàn nếu người đăng ký vốn là kẻ tấn công.** Trước khi thêm passkey mới, RP phải xác thực/ủy quyền việc binding theo rủi ro và bảo vệ chống session hijacking.
+**Attestation does not make account binding safe if the registrant is an attacker.** Before adding a new passkey, the RP must authenticate/authorize the binding according to risk and protect against session hijacking.
 
-### 6.2. Đăng nhập (authentication/assertion)
+### 6.2. Sign-In (Authentication/Assertion)
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as RP / dịch vụ
-    participant C as Trình duyệt/client
+    participant U as User
+    participant R as RP / service
+    participant C as Browser/client
     participant A as Authenticator
-    U->>R: Yêu cầu đăng nhập
-    R-->>C: Challenge mới + RP ID + yêu cầu UV
-    C->>A: Yêu cầu assertion
-    A->>A: Kiểm tra UP/UV; dùng private key
+    U->>R: Request sign-in
+    R-->>C: Fresh challenge + RP ID + UV requirement
+    C->>A: Request assertion
+    A->>A: Check UP/UV; use private key
     A-->>C: authenticatorData + signature + credential ID
     C-->>R: assertion + clientDataJSON
-    R->>R: Kiểm tra public key/challenge/origin/RP ID/cờ UV
-    R-->>U: Phiên hợp lệ nếu chính sách và quyền cho phép
+    R->>R: Verify public key/challenge/origin/RP ID/UV flag
+    R-->>U: Valid session if policy and permissions allow
 ~~~
 
-Trong WebAuthn, dữ liệu được ký ở bước đăng nhập về nguyên tắc gồm:
+In WebAuthn, signed data during sign-in conceptually comprises:
 
 ~~~text
 signedData = authenticatorData || SHA-256(clientDataJSON)
 signature  = Sign(credentialPrivateKey, signedData)
 
-RP kiểm tra:
-  - type / challenge / origin trong clientDataJSON;
-  - rpIdHash tương ứng RP ID hợp lệ;
-  - credential ID thuộc tài khoản hoặc userHandle được phép;
-  - chữ ký bằng public key đã đăng ký;
-  - cờ UP và UV theo policy;
-  - trạng thái/thuộc tính credential và chính sách phiên.
+RP checks:
+  - type / challenge / origin in clientDataJSON;
+  - rpIdHash corresponding to valid RP ID;
+  - credential ID belonging to permitted account or userHandle;
+  - signature using registered public key;
+  - UP and UV flags per policy;
+  - credential state/attributes and session policy.
 ~~~
 
-Đây là **diễn giải giao thức**, không phải đoạn mã sản xuất. Kết quả thành công cho thấy bên có quyền sử dụng credential private key đã ký challenge đúng RP, cùng những cờ xác thực cục bộ được kiểm chứng. RP **không** nhận private key, PIN hoặc dữ liệu sinh trắc.
+This is a **protocol interpretation**, not production source code. A successful outcome shows that a party authorized to use the credential private key signed the challenge for the right RP along with verified local verification flags. The RP **does not** receive the private key, PIN, or biometric data.
 
-### 6.3. Vì sao ràng buộc RP ID/origin chống phishing?
+### 6.3. Why Does RP ID/Origin Binding Resist Phishing?
 
-Credential của WebAuthn được đặt trong phạm vi một RP ID. Browser và authenticator thực thi kiểm tra nguồn gốc, và RP xác minh **origin**, **challenge** và `rpIdHash` khi nhận assertion. Một trang giả ở domain khác không thể lấy một assertion dùng hợp lệ cho RP thật bằng cách hỏi người dùng “nhập mã ký” theo mô hình OTP.
+WebAuthn credentials are scoped to an RP ID. Browsers and authenticators enforce origin checks, and the RP verifies **origin**, **challenge**, and `rpIdHash` upon receiving an assertion. A fake site on another domain cannot obtain an assertion usable on the real RP by asking the user to "enter a signed code" like an OTP model.
 
-Điều này cung cấp **phishing resistance ở lớp giao thức** khi triển khai đúng. Nhưng không chống mọi dạng tấn công: session cookie bị lấy cắp, thiết bị bị kiểm soát, lỗi cấp quyền hoặc quy trình khôi phục yếu vẫn là những rủi ro riêng.
+This provides **protocol-layer phishing resistance** when implemented properly. Yet it does not stop all attack types: stolen session cookies, compromised endpoints, authorization bugs, or weak recovery processes remain separate risks.
 
-## 7. Attestation là gì, và không phải là gì?
+## 7. What Is Attestation, and What Is It Not?
 
-**Attestation** là cơ chế cho phép RP nhận **bằng chứng về nguồn gốc hoặc đặc tính của authenticator tạo credential** trong **lần đăng ký**. Attestation có thể bao gồm thông tin loại thiết bị, chứng chỉ hoặc chứng thực được ký, tùy định dạng và chính sách trình duyệt/authenticator.
+**Attestation** is a mechanism allowing the RP to receive **evidence about the provenance or characteristics of the authenticator creating a credential** during **registration**. Attestation may include device type info, certificates, or signed statements, depending on format and browser/authenticator policy.
 
-Nói ngắn gọn:
+In brief:
 
-- **Attestation tại registration:** *“Credential được tạo bởi loại authenticator nào, có bằng chứng nguồn gốc/đặc tính nào đáng tin?”*
-- **Assertion tại authentication:** *“Credential đã đăng ký có ký challenge mới cho RP này, và các cờ UP/UV của thao tác hiện tại ra sao?”*
+- **Attestation at registration:** *"Which type of authenticator created the credential, and what trustworthy provenance/characteristic evidence exists?"*
+- **Assertion at authentication:** *"Did the registered credential sign a fresh challenge for this RP, and what are the UP/UV flags for the current operation?"*
 
-Hai bằng chứng **không thay thế nhau**.
+The two pieces of evidence **do not replace each other**.
 
-### 7.1. Chuỗi bằng chứng và chính sách tin cậy
+### 7.1. Evidence Chain and Trust Policy
 
 ~~~text
-Kết quả đăng ký
+Registration result
    |
-   +-- Credential public key và credential ID
+   +-- Credential public key and credential ID
    |
-   +-- Authenticator data (bao gồm AAGUID, cờ...)
+   +-- Authenticator data (including AAGUID, flags...)
    |
-   +-- Attestation statement (nếu được cung cấp)
+   +-- Attestation statement (if provided)
            |
-           +-- Chữ ký / chứng chỉ / định dạng attestation
+           +-- Signature / certificate / attestation format
            |
-           +-- Trust anchors / metadata bên được phép công nhận
+           +-- Trust anchors / accepted metadata
            |
-           +-- Kiểm tra chính sách thiết bị của RP
+           +-- RP device policy check
 ~~~
 
-Nếu RP cần bảo đảm thiết bị thuộc dòng đã được phê duyệt, quy trình đúng phải:
+If an RP needs assurance that a device belongs to an approved model line, the proper workflow must:
 
-1. Xác minh đúng **định dạng attestation** và những trường liên quan.
-2. Kiểm tra chữ ký và **chuỗi tin cậy** nếu loại attestation cung cấp chứng chỉ.
-3. Đối chiếu **trust anchor** và metadata từ nguồn được tổ chức chấp nhận (ví dụ FIDO Metadata Service khi phù hợp).
-4. Đánh giá trạng thái chứng nhận, cảnh báo an ninh và thuộc tính thiết bị từ metadata đã xác thực.
-5. Áp chính sách chấp nhận/từ chối có giải trình rủi ro, kèm phương án khôi phục cho thiết bị khác.
-6. Ghi đủ **bằng chứng tối thiểu** phục vụ audit, không giữ chứng chỉ nhận diện cá nhân nếu không cần.
+1. Verify the exact **attestation format** and relevant fields.
+2. Check signatures and the **trust chain** if the attestation type supplies certificates.
+3. Cross-check **trust anchors** and metadata from an organization-accepted source (e.g., FIDO Metadata Service when appropriate).
+4. Evaluate certification status, security advisories, and device attributes from verified metadata.
+5. Apply an accept/reject policy with risk justification, plus recovery options for other devices.
+6. Record **minimal sufficient evidence** for auditing, avoiding retaining personally identifying certificates if unnecessary.
 
-**Không được suy ra tính xác thực của thiết bị chỉ từ một AAGUID tự khai báo**; WebAuthn nêu rõ AAGUID không thể chứng minh nguồn gốc nếu không có attestation phù hợp.
+**Never infer device authenticity solely from a self-declared AAGUID**; WebAuthn states an AAGUID cannot prove provenance without appropriate attestation.
 
-### 7.2. Attestation conveyance preference
+### 7.2. Attestation Conveyance Preference
 
-Khi RP yêu cầu tạo credential, cấu hình `attestation` có thể mang các giá trị điển hình:
+When an RP requests credential creation, the `attestation` setting can take typical values:
 
-| Giá trị | Mục đích khái quát | Hệ quả chính sách |
+| Value | General Intent | Policy Consequence |
 |---|---|---|
-| `none` | Không yêu cầu bằng chứng nguồn gốc authenticator | Tốt cho quyền riêng tư; không dùng để chứng minh model phần cứng cụ thể |
-| `indirect` | Cho phép client trả dạng attestation đã được điều chỉnh/ẩn bớt thông tin | RP phải kiểm tra bằng chứng thực tế nhận được |
-| `direct` | RP muốn nhận attestation do authenticator cung cấp | Trình duyệt/nền tảng có thể hạn chế để bảo vệ riêng tư; không bảo đảm lúc nào cũng có |
-| `enterprise` | Phục vụ trường hợp doanh nghiệp quản lý thiết bị và có chính sách cho phép | Có thể tiết lộ thông tin nhận diện thiết bị; cần kiểm soát tổ chức và quyền riêng tư nghiêm ngặt |
+| `none` | Do not request authenticator provenance evidence | Good for privacy; cannot be used to prove a specific hardware model |
+| `indirect` | Allow client to return anonymized/modified attestation form | RP must verify the actual evidence received |
+| `direct` | RP wants to receive authenticator-provided attestation | Browsers/platforms may restrict for privacy; not guaranteed to arrive |
+| `enterprise` | For enterprise-managed devices with permitting policy | May expose device-identifying info; requires strict org controls and privacy |
 
-**Yêu cầu `direct` không có nghĩa trình duyệt nhất định gửi được chứng chỉ mà RP mong muốn.** Nếu attestation bị lược bỏ hoặc không hợp lệ, RP phải có chính sách rõ: chấp nhận với mức bảo đảm khác, yêu cầu phương thức khác, hoặc từ chối thao tác cần thiết bị đã chứng nhận.
+**Requesting `direct` does not mean the browser will definitely send the certificate the RP wants.** If attestation is stripped or invalid, the RP must have a clear policy: accept at another assurance tier, require an alternative method, or reject operations requiring certified devices.
 
-### 7.3. Attestation không chứng minh những điều sau
+### 7.3. What Attestation Does Not Prove
 
-- Không chứng minh **danh tính pháp lý** của người cầm thiết bị.
-- Không chứng minh người dùng đã **thực hiện UV trong mọi lần đăng nhập tương lai**.
-- Không chứng minh browser/OS hoàn toàn không có malware.
-- Không chứng minh mọi credential cùng model đều đang có private key non-exportable mà không đối chiếu thuộc tính/validation cần thiết.
-- Không đảm bảo tài khoản đã đăng ký đúng người nếu **binding/recovery** yếu.
-- Không tự trao quyền truy cập: **authorization** vẫn phải được đánh giá độc lập.
+- Does not prove the **legal identity** of the person holding the device.
+- Does not prove the user **performed UV on every future login**.
+- Does not prove the browser/OS is completely free of malware.
+- Does not prove every credential of that model currently has a non-exportable private key without checking required attributes/validation.
+- Does not guarantee the account was registered by the right person if **binding/recovery** is weak.
+- Does not automatically grant access: **authorization** must still be evaluated independently.
 
-Attestation tốt là một nguồn bằng chứng cho **chính sách thiết bị/authenticator**, không phải “chứng nhận người dùng hợp lệ” hay một yếu tố xác thực mới.
+Good attestation is an evidence source for **device/authenticator policy**, not a "valid user certificate" or a new authentication factor.
 
-## 8. Các cờ và metadata: biết giới hạn của từng tín hiệu
+## 8. Flags and Metadata: Knowing the Limits of Each Signal
 
-WebAuthn Level 3 định nghĩa cờ trong `authenticatorData`. RP phải xử lý chúng theo đúng giao thức và chính sách.
+WebAuthn Level 3 defines flags in `authenticatorData`. The RP must handle them per protocol and policy.
 
-| Trường/cờ | Ý nghĩa cơ bản | Dùng để đánh giá | Không nên suy ra |
+| Field/Flag | Basic Meaning | Used to Evaluate | Do Not Infer |
 |---|---|---|---|
-| `UP` | User Presence | Có tương tác người dùng | Có PIN/vân tay |
-| `UV` | User Verification | Có xác minh người dùng cục bộ | Loại sinh trắc, AAL3 tự động |
-| `BE` | Backup Eligibility | Credential có khả năng là multi-device/backup eligible | Khóa đã thực sự sao lưu |
-| `BS` | Backup State | Trạng thái credential hiện đang được backup theo authenticator | Ai đã xem private key hoặc mức an toàn toàn bộ hệ thống đồng bộ |
-| `AAGUID` | Định danh **loại authenticator** | Gợi ý model và kiểm tra kèm attestation | Một định danh duy nhất của người dùng hoặc thiết bị |
-| `signCount` | Bộ đếm chữ ký nếu authenticator có dùng | Tín hiệu điều tra về clone/misuse khi thay đổi bất thường | Chứng minh tuyệt đối khóa không bị sao chép |
+| `UP` | User Presence | Whether user interaction occurred | PIN/fingerprint present |
+| `UV` | User Verification | Whether local user verification occurred | Biometric modality, automatic AAL3 |
+| `BE` | Backup Eligibility | Whether credential is multi-device/backup eligible | Whether key has actually been backed up |
+| `BS` | Backup State | Whether credential is currently backed up per authenticator | Who viewed private key or security of the entire sync system |
+| `AAGUID` | **Authenticator model** identifier | Model hint and check alongside attestation | A unique identifier for an individual user or device |
+| `signCount` | Signature counter if used by authenticator | Investigative signal for cloning/misuse on anomalous changes | Absolute proof the key was not copied |
 
-### 8.1. Trạng thái backup có nhiều mức
+### 8.1. Backup States Have Multiple Levels
 
-Bốn tổ hợp `BE/BS` cơ bản:
+Four basic `BE/BS` combinations:
 
-| BE | BS | Diễn giải |
+| BE | BS | Interpretation |
 |---:|---:|---|
-| 0 | 0 | Credential **single-device** theo giao thức |
-| 0 | 1 | Tổ hợp **không hợp lệ** |
-| 1 | 0 | Credential **multi-device**, chưa ở trạng thái backed up |
-| 1 | 1 | Credential multi-device, đang ở trạng thái backed up |
+| 0 | 0 | **Single-device** credential per protocol |
+| 0 | 1 | **Invalid** combination |
+| 1 | 0 | **Multi-device** credential, not yet backed up |
+| 1 | 1 | Multi-device credential, currently backed up |
 
-**BE = 1 không tự chứng minh khóa đã đồng bộ.** **BE = 0 không tự chứng minh khóa được bảo vệ trong secure hardware đúng tiêu chuẩn AAL3**. Nếu RP cần xác minh non-exportability, cần bằng chứng thiết bị/khóa và policy mạnh hơn cờ BE riêng lẻ.
+**BE = 1 does not prove the key has synced.** **BE = 0 does not prove the key is protected in secure hardware meeting AAL3**. If an RP needs to verify non-exportability, it needs device/key evidence and policies stronger than the BE flag alone.
 
-### 8.2. `signCount` không phải công cụ phát hiện clone hoàn hảo
+### 8.2. `signCount` Is Not a Perfect Clone-Detection Tool
 
-Một số authenticator không duy trì bộ đếm theo mỗi credential, có thể trả `signCount = 0`. Với nhiều thiết bị đồng bộ credential, counter có thể không tăng đơn điệu theo một chuỗi sự kiện mà RP dễ theo dõi.
+Some authenticators do not maintain per-credential counters and may return `signCount = 0`. With multiple devices syncing a credential, the counter may not increment monotonically in an event sequence easily tracked by the RP.
 
-Bộ đếm **có thể hỗ trợ nhận diện bất thường** nhưng không chứng minh “chưa từng bị clone” nếu nó không thay đổi, và không nên là bằng chứng duy nhất để từ chối đồng loạt passkey đồng bộ. Cần đối chiếu chính sách, loại credential và mô hình đe dọa.
+Counters **can help spot anomalies**, yet do not prove "never cloned" if unchanged, and should not be the sole evidence to bulk-reject synced passkeys. Compare against policy, credential type, and threat model.
 
-### 8.3. Xử lý dữ liệu thiếu bằng chứng
+### 8.3. Handling Missing Evidence
 
-Nếu RP không nhận được attestation có thể xác minh, không được ngầm gắn nhãn “đã xác nhận phần cứng đạt chuẩn”. Nếu `UV = 0`, không được gắn nhãn “đã xác minh sinh trắc”. Nếu `BE = 1`, không được quảng bá “private key không thể xuất”.
+If an RP receives no verifiable attestation, it must not silently label it "certified compliant hardware." If `UV = 0`, it must not label it "biometrically verified." If `BE = 1`, it must not advertise "non-exportable private key."
 
-**Đánh giá bảo đảm luôn dựa trên bằng chứng thực nhận**, không dựa vào tên thương mại của authenticator hay phần tử giao diện.
+**Assurance assessments always rest on actually received evidence**, not commercial names of authenticators or UI elements.
 
-## 9. Passkey đồng bộ và credential gắn thiết bị
+## 9. Synced Passkeys and Device-Bound Credentials
 
-Hai loại này cùng có thể dùng WebAuthn, nhưng đường lưu giữ khóa và phục hồi khác nhau.
+Both types can use WebAuthn, yet key retention and recovery paths differ.
 
-| Khía cạnh | Device-bound / single-device credential | Syncable / multi-device credential |
+| Aspect | Device-bound / single-device credential | Syncable / multi-device credential |
 |---|---|---|
-| Private key | Thường được giữ trong authenticator cụ thể | Được quản lý để có thể sử dụng trên nhiều thiết bị theo nhà cung cấp |
-| Đổi thiết bị | Thường phải đăng ký authenticator mới hoặc dùng dự phòng | Có thể khôi phục qua hệ sinh thái đồng bộ |
-| Rủi ro nổi bật | Mất thiết bị, thiếu dự phòng, quy trình recovery | Chiếm account đồng bộ, phục hồi sai người, quản lý mã hóa/sync |
-| Tính tiện dụng | Thường thấp hơn với nhiều thiết bị | Cao hơn cho người dùng nhiều thiết bị |
-| Ý nghĩa đối với AAL | Có thể dùng làm nền đánh giá mức cao nếu đáp ứng mọi yêu cầu | Có thể đạt AAL2 nếu đáp ứng điều kiện; **không đạt AAL3** khi khóa có thể đồng bộ/xuất |
-| Bằng chứng cần | Attestation/validation phần cứng, khóa và UV | UV, trạng thái BE/BS, chính sách bảo vệ sync/recovery |
+| Private key | Usually kept within a specific authenticator | Managed to be usable across multiple devices per provider |
+| Changing devices | Usually requires registering a new authenticator or using backup | Can recover through the sync ecosystem |
+| Key risks | Device loss, lack of backup, recovery workflow | Sync account takeover, recovering to wrong person, encryption/sync management |
+| Usability | Generally lower across many devices | Higher for multi-device users |
+| Meaning for AAL | Can serve as a foundation for high assurance if all rules are met | Can meet AAL2 if conditions are met; **fails AAL3** when keys can be synced/exported |
+| Evidence needed | Hardware attestation/validation, keys, and UV | UV, BE/BS state, sync/recovery protection policy |
 
-**NIST SP 800-63B-4** cho phép syncable authenticators tại **AAL2** khi đáp ứng các điều kiện liên quan, nhưng **AAL3 yêu cầu private key không thể xuất và các đặc tính bảo vệ khóa**, nên credential có khả năng đồng bộ không phù hợp với yêu cầu non-exportability đó.
+**NIST SP 800-63B-4** permits syncable authenticators at **AAL2** when meeting applicable conditions, whereas **AAL3 requires non-exportable private keys** and key-protection properties, making syncable credentials unsuitable for that non-exportability requirement.
 
-### 9.1. Cross-device authentication không đồng nghĩa đồng bộ passkey
+### 9.1. Cross-Device Authentication Does Not Equal Passkey Syncing
 
-Người dùng có thể đăng nhập trên máy tính bằng passkey đang nằm trên điện thoại, thông qua luồng xác thực chéo thiết bị do nền tảng hỗ trợ. Trong trường hợp này, **private key có thể vẫn ở điện thoại**; browser máy tính nhận kết quả đã ký thay vì nhận private key.
+A user can sign in on a computer using a passkey residing on a phone via a platform-supported cross-device authentication flow. In this case, **the private key can stay on the phone**; the computer's browser receives the signed result rather than receiving the private key.
 
-Đừng nhầm:
+Do not confuse:
 
-- **Sử dụng một passkey trên thiết bị khác qua giao thức xác thực chéo**: thiết bị giữ khóa có thể vẫn là một nơi.
-- **Đồng bộ credential sang thiết bị khác**: khóa có thể được phân phối/khôi phục theo cơ chế của nhà cung cấp.
+- **Using a passkey on another device via cross-device authentication protocol**: the key-holding device can remain singular.
+- **Syncing credentials to another device**: keys can be distributed/recovered per provider mechanisms.
 
-Đánh giá cần xem chính **credential properties**, không chỉ người dùng nói “tôi quét QR từ điện thoại”.
+Evaluation must inspect actual **credential properties**, not merely a user saying "I scanned a QR from my phone."
 
-### 9.2. Nhà cung cấp đồng bộ là một ranh giới tin cậy khác
+### 9.2. The Sync Provider Is Another Trust Boundary
 
-Các câu hỏi cần đánh giá:
+Questions to assess:
 
-- Khóa được mã hóa như thế nào trong quá trình đồng bộ và lưu trữ?
-- Ai có thể khôi phục credential trên thiết bị mới?
-- Những yếu tố nào cần để khôi phục tài khoản của nhà cung cấp?
-- Người dùng có thể xem/gỡ thiết bị và credential đã đồng bộ không?
-- Nếu tài khoản nhà cung cấp đồng bộ bị chiếm, quy trình thu hồi passkey tại RP hoạt động thế nào?
-- Dữ liệu sự kiện đồng bộ có được ghi và bảo vệ để kiểm toán không?
+- How are keys encrypted during sync and at rest?
+- Who can restore credentials onto a new device?
+- Which factors are needed to recover the provider account?
+- Can users view/remove synced devices and credentials?
+- If the sync provider account is compromised, how does passkey revocation at the RP work?
+- Are sync event logs recorded and protected for auditing?
 
-Không thể kết luận một hệ thống đồng bộ an toàn hay không chỉ bằng việc tính năng có mặt. Cần xem model/triển khai và **recovery của nhà cung cấp**.
+One cannot conclude whether a sync system is secure merely from the feature's existence. You must examine the model/implementation and **provider recovery**.
 
-## 10. Mức bảo đảm AAL: bằng chứng cần và giới hạn
+## 10. AAL Assurance Levels: Needed Evidence and Limits
 
-AAL (**Authenticator Assurance Level**) nói về mức bảo đảm của **quá trình xác thực thực tế**, không phải việc người dùng đã cài bao nhiêu thiết bị.
+AAL (**Authenticator Assurance Level**) describes the assurance of the **actual authentication process**, not how many devices a user owns.
 
-Theo NIST SP 800-63B-4:
+Under NIST SP 800-63B-4:
 
-- **AAL1:** có thể dùng một yếu tố hoặc nhiều yếu tố phù hợp.
-- **AAL2:** yêu cầu hai yếu tố khác nhau; multi-factor cryptographic authenticator có **UV đủ điều kiện** có thể đáp ứng khi đồng thời thỏa điều kiện của tiêu chuẩn. Tại AAL2 phải có **một lựa chọn chống phishing**; lựa chọn đó được khuyến khích sử dụng.
-- **AAL3:** cần authenticator mật mã **chống phishing**, private key **không thể xuất** và các điều kiện bổ sung về bảo vệ phần cứng, authentication intent, replay resistance và yếu tố khác theo quy định.
+- **AAL1:** single-factor or appropriate multi-factor methods may be used.
+- **AAL2:** requires two distinct factors; a multi-factor cryptographic authenticator with **qualifying UV** can suffice when simultaneously meeting standard conditions. At AAL2 there must be **a phishing-resistant option**; its use is encouraged.
+- **AAL3:** requires a **phishing-resistant** cryptographic authenticator, **non-exportable** private keys, and additional conditions on hardware protection, authentication intent, replay resistance, and other specified rules.
 
-### 10.1. Ma trận kết luận theo bằng chứng
+### 10.1. Evidence-Based Conclusion Matrix
 
-| Cấu hình thực tế | Nhận định hợp lý | Cần thêm gì trước khi kết luận đạt mức |
+| Actual Configuration | Reasonable Assessment | What More Is Needed Before Concluding Compliance |
 |---|---|---|
-| Khóa bảo mật chỉ cần chạm; `UP=1, UV=0` | Có tương tác, chưa chứng minh yếu tố kích hoạt thứ hai | Nếu policy cần MFA, thêm yếu tố/UV đủ điều kiện |
-| Passkey có UV bằng PIN cục bộ | Có thể là multi-factor cryptographic authenticator | Xác minh assertion và toàn bộ AAL2 requirements |
-| Passkey có UV bằng sinh trắc cục bộ | Có thể là multi-factor cryptographic authenticator | Đảm bảo bảo vệ sinh trắc, verifier, phiên và chuẩn áp dụng |
-| Passkey có `BE=1` và UV | Có thể là AAL2, không được nhận là non-exportable AAL3 | Đánh giá sync fabric, recovery, policy |
-| Khóa phần cứng được attested, non-exportable và có PIN/UV | **Ứng viên AAL3** | Validation khóa/phần cứng, phishing resistance, intent, chính sách verifier và các yêu cầu đầy đủ |
-| `attestation: none` nhưng login có UV | Có bằng chứng login, không có attestation provenance đáng tin từ bước đăng ký | Không được tuyên bố đã chứng nhận model phần cứng |
-| Màn hình báo “Face ID thành công” nhưng RP không kiểm UV | Không có bằng chứng RP đã áp đúng chính sách UV | Phải xác minh cờ UV trong assertion hợp lệ |
+| Touch-only security key; `UP=1, UV=0` | Interaction present; second activation factor not proved | If policy requires MFA/AAL2, add qualifying factor/UV |
+| Passkey with local PIN UV | Can be a multi-factor cryptographic authenticator | Verify assertion and all AAL2 requirements |
+| Passkey with local biometric UV | Can be a multi-factor cryptographic authenticator | Ensure biometric protection, verifier, session, and applicable standard |
+| Passkey with `BE=1` and UV | May be AAL2; cannot be claimed as non-exportable AAL3 | Evaluate sync fabric, recovery, policy |
+| Attested, non-exportable hardware key with PIN/UV | **AAL3 candidate** | Key/hardware validation, phishing resistance, intent, verifier policy, and full requirements |
+| `attestation: none` yet login has UV | Has login evidence, lacks trusted registration provenance | Must not claim hardware model certification |
+| Screen says "Face ID succeeded" yet RP skips UV check | No evidence RP enforced UV policy | Must verify UV flag inside valid assertion |
 
-**Không thể suy ra AAL3 từ đúng một cờ, đúng một kiểu cảm biến hay một chứng chỉ attestation riêng lẻ.** Khóa phần cứng không có UV vẫn có thể kết hợp với yếu tố khác theo các tổ hợp được NIST cho phép; việc phân loại cần dựa vào toàn bộ sự kiện xác thực.
+**AAL3 cannot be inferred from a single flag, a single sensor type, or a single attestation certificate alone.** A hardware key without UV can still combine with another factor under NIST-permitted combinations; classification must rest on the entire authentication event.
 
-### 10.2. Attestation có bắt buộc với mọi dịch vụ không?
+### 10.2. Is Attestation Mandatory for Every Service?
 
-Không. Với dịch vụ công cộng phục vụ đa dạng thiết bị, yêu cầu attestation chi tiết từ mọi authenticator có thể gây **giảm khả năng tương thích, khó tiếp cận và phát sinh rủi ro quyền riêng tư**. Khi rủi ro cần chứng minh thiết bị được quản lý hoặc phần cứng đạt đặc tính cụ thể, RP có thể xem attestation có kiểm chứng là một phần chính sách.
+No. For public services serving diverse devices, requiring detailed attestation from every authenticator can **reduce compatibility, hinder accessibility, and introduce privacy risks**. When risk requires proving devices are managed or hardware meets specific properties, the RP can treat verifiable attestation as part of policy.
 
-Câu hỏi đúng là **chính sách cần bằng chứng nào** chứ không phải “attestation càng nhiều dữ liệu càng tốt”.
+The right question is **what evidence policy requires**, not "the more attestation data the better."
 
-## 11. Các ranh giới tấn công và yêu cầu bảo vệ
+## 11. Attack Boundaries and Protection Requirements
 
-| Ranh giới | Kẻ tấn công có thể làm gì? | Biện pháp trọng tâm |
+| Boundary | What Can an Attacker Do? | Key Countermeasures |
 |---|---|---|
-| Người dùng ↔ cảm biến | Dùng ảnh/mẫu giả, ép buộc, quan sát PIN | PAD phù hợp, giới hạn thử, hướng dẫn an toàn |
-| Cảm biến ↔ OS/authenticator | Thay thế cảm biến, inject dữ liệu, malware thiết bị | Bảo vệ đường cảm biến, integrity và security hardware |
-| PIN ↔ authenticator | Đoán PIN, reset sai phép, dùng PIN bị nhìn trộm | Rate limiting tại thiết bị, secure activation, quy trình recovery |
-| Authenticator ↔ browser/client | Client bị can thiệp hoặc sai origin | WebAuthn origin/RP ID checks, TLS, cập nhật nền tảng |
-| Browser/client ↔ RP | Replay/mix-up challenge, sai kiểm tra signature | Challenge mới, validate origin, RP ID, chữ ký, UP/UV |
-| Đăng ký credential ↔ tài khoản | Kẻ xâm nhập session gắn khóa riêng của mình | Step-up trước binding, thông báo, audit và hạn chế tài khoản |
-| Attestation ↔ chính sách thiết bị | Tin AAGUID tự khai báo, chuỗi chứng chỉ giả | Kiểm chứng trust path/metadata, xử lý attestation không có |
-| Đồng bộ ↔ thiết bị mới | Chiếm tài khoản sync/recovery | Bảo vệ recovery, thiết bị được tin cậy, quản lý khóa |
-| Phiên sau xác thực ↔ ứng dụng | Đánh cắp cookie, lỗi quyền, session fixation | Bảo vệ session, authorization, kiểm soát rủi ro và step-up |
-| Hỗ trợ/khôi phục ↔ chủ tài khoản | Bypass passkey bằng kênh yếu | Quy trình khôi phục tương xứng, phân quyền và giám sát |
+| User ↔ sensor | Use fake photos/samples, coercion, observe PIN | Appropriate PAD, retry limits, safe guidance |
+| Sensor ↔ OS/authenticator | Replace sensor, inject data, device malware | Sensor pipeline protection, integrity, security hardware |
+| PIN ↔ authenticator | Guess PIN, unauthorized reset, use shoulder-surfed PIN | On-device rate limiting, secure activation, recovery workflow |
+| Authenticator ↔ browser/client | Tampered client or wrong origin | WebAuthn origin/RP ID checks, TLS, platform updates |
+| Browser/client ↔ RP | Replay/mix-up challenge, flawed signature verification | Fresh challenge, validate origin, RP ID, signature, UP/UV |
+| Credential registration ↔ account | Hijack session to bind attacker's own key | Step-up before binding, alerts, audit, and account limits |
+| Attestation ↔ device policy | Trust self-declared AAGUID, forged cert chain | Validate trust path/metadata, handle absent attestation |
+| Sync ↔ new device | Compromise sync/recovery account | Protect recovery, trusted devices, key management |
+| Post-auth session ↔ application | Steal cookies, authz bugs, session fixation | Session protection, authorization, risk controls, step-up |
+| Support/recovery ↔ account owner | Bypass passkey via weak channel | Commensurate recovery process, least privilege, monitoring |
 
-### 11.1. Không nhầm phishing resistance với “không thể bị chiếm tài khoản”
+### 11.1. Do Not Confuse Phishing Resistance with "Account Cannot Be Compromised"
 
-WebAuthn ràng buộc chữ ký với RP/challenge nên bảo vệ tốt trước trang đăng nhập giả lừa nhập OTP. Tuy nhiên:
+WebAuthn binds signatures to RP/challenge, protecting well against fake login sites tricking users into entering OTPs. However:
 
-- Malware hoặc trình duyệt bị kiểm soát có thể lạm dụng phiên đã đăng nhập.
-- Kẻ tấn công có thể thuyết phục bộ phận hỗ trợ **thêm passkey của hắn**.
-- Mất thiết bị hoặc mất tài khoản sync có thể mở đường chiếm credential.
-- Lỗi authorization có thể cho tài khoản hợp lệ xem dữ liệu không được phép.
+- Malware or a hijacked browser can abuse an authenticated session.
+- An attacker may convince support to **add their passkey**.
+- Device loss or sync account loss can open a path to credential takeover.
+- Authorization bugs can let a legitimate account view unauthorized data.
 
-Do đó FIDO2 cần kết hợp **bảo vệ phiên, binding/recovery, kiểm toán và quyền tối thiểu**, chứ không thay thế chúng.
+Hence FIDO2 must combine with **session protection, binding/recovery, auditing, and least privilege**, rather than replacing them.
 
-### 11.2. Không nhầm biometric login với kiểm chứng danh tính ban đầu
+### 11.2. Do Not Confuse Biometric Login with Initial Identity Proofing
 
-Nếu một người tự đăng ký tài khoản dưới tên người khác rồi tạo passkey, từ đó hệ thống có thể xác thực rất mạnh rằng **cùng bên kiểm soát credential đang đăng nhập**, nhưng chưa chứng minh họ là chủ danh tính pháp lý đã khai. **Identity proofing (IAL)** là lĩnh vực riêng với **AAL**.
+If someone registers an account under another person's name and creates a passkey, the system can strongly verify afterward that **the same party controlling the credential is signing in**, yet has not proved they own the declared legal identity. **Identity proofing (IAL)** is a separate domain from **AAL**.
 
-Tương tự, dùng passkey không tự cấp quyền quản trị. RP phải kiểm tra **authorization** sau khi xác thực thành công.
+Similarly, using a passkey does not automatically grant administrative rights. The RP must enforce **authorization** after successful authentication.
 
-## 12. Chính sách thiết kế theo rủi ro và quyền riêng tư
+## 12. Risk- and Privacy-Driven Design Policies
 
-Một mẫu nguyên tắc thiết kế cho ba mức nhạy cảm:
+A sample design principle template across three sensitivity tiers:
 
-| Ngữ cảnh | Chính sách đề xuất | Tại sao |
+| Context | Recommended Policy | Why |
 |---|---|---|
-| Người dùng phổ thông | Cho đăng ký passkey đa dạng; yêu cầu UV khi cần MFA; cung cấp tùy chọn không sinh trắc | Giảm phishing, hỗ trợ accessibility, tránh thu sinh trắc ở RP |
-| Thao tác nhạy cảm | Yêu cầu phiên có UV phù hợp và gần thời điểm thao tác; kiểm soát recovery/binding | Không dựa vào trạng thái “đã có passkey” cũ |
-| Tài khoản đặc quyền với mục tiêu AAL3 | Authenticator non-exportable/hardware-protected đủ chuẩn, phishing-resistant, activation phù hợp; thiết lập attestation/thiết bị theo bằng chứng | Đòi bảo đảm về khóa và thiết bị vượt quá nhãn “passkey” |
+| General consumers | Allow diverse passkeys; require UV when MFA needed; offer non-biometric options | Reduce phishing, support accessibility, avoid RP biometric collection |
+| Sensitive operations | Require session with recent/appropriate UV; control recovery/binding | Do not rely on stale "already has passkey" state |
+| Privileged accounts targeting AAL3 | Compliant non-exportable/hardware-protected authenticator, phishing-resistant, proper activation; evidence-based attestation/device policy | Demands key and device assurances beyond the "passkey" label |
 
-Đây là **ma trận định hướng**, không phải bảng quy định mức AAL pháp lý cho từng ngành. Quyết định cuối cùng phải dựa trên đánh giá rủi ro, người dùng, yêu cầu tuân thủ và khả năng triển khai.
+This is a **guidance matrix**, not a regulatory table mandating legal AAL levels per industry. Final decisions must rest on risk assessment, users, compliance rules, and deployability.
 
-### 12.1. Quy tắc quyền riêng tư
+### 12.1. Privacy Rules
 
-1. **Không thu mẫu sinh trắc tại RP chỉ để làm WebAuthn.** RP chỉ cần xác minh bằng chứng giao thức; sinh trắc ở thiết bị.
-2. Không lưu ảnh, template, bản ghi cảm biến hoặc PIN trong telemetry/ticket hỗ trợ.
-3. Giảm thu thập attestation không cần thiết; **enterprise attestation** có thể tiết lộ định danh thiết bị và cần giới hạn đối tượng được phép sử dụng.
-4. Đánh giá `AAGUID` và metadata là thông tin có thể góp phần fingerprinting; giới hạn retention và phân quyền.
-5. Minh bạch về việc passkey có đồng bộ, dữ liệu nào RP lưu và cách người dùng quản lý/thu hồi.
-6. Đảm bảo có lựa chọn xác thực **không sinh trắc** mà không tự làm suy giảm bảo đảm yêu cầu.
-7. Xem quy trình quản lý trẻ em, thiết bị dùng chung và trường hợp hỗ trợ truy cập thay mặt người khác theo quy định tổ chức.
+1. **Do not collect biometric samples at the RP solely to perform WebAuthn.** The RP only needs protocol evidence verification; biometrics stay on-device.
+2. Do not store images, templates, sensor captures, or PINs in telemetry/support tickets.
+3. Minimize unnecessary attestation collection; **enterprise attestation** can reveal device identifiers and must be restricted to authorized contexts.
+4. Treat `AAGUID` and metadata as potential fingerprinting info; limit retention and access rights.
+5. Be transparent about whether passkeys sync, what data the RP stores, and how users manage/revoke them.
+6. Ensure **non-biometric** authentication options exist without arbitrarily degrading required assurance.
+7. Account for minors, shared devices, and delegated/assisted access per organizational rules.
 
-### 12.2. Thao tác đăng ký phải có quyền
+### 12.2. Registration Must Be Authorized
 
-Việc thêm credential mới là sự kiện bảo mật có tác động lớn. Một quy trình phù hợp cần:
+Adding a new credential is a high-impact security event. An appropriate workflow must:
 
-- Đòi xác thực hiện tại đủ mạnh trước khi thêm passkey hoặc đổi phương thức.
-- Bảo vệ chống CSRF/session takeover ở hành động nhạy cảm.
-- Ghi nhận thiết bị và loại credential ở mức cần thiết; không lưu dữ liệu dư thừa.
-- Thông báo qua kênh đáng tin rằng tài khoản vừa thêm authenticator.
-- Cho xem và thu hồi authenticator đã đăng ký, với kiểm tra quyền thích hợp.
-- Không cho kẻ chiếm phiên dễ dàng thêm một passkey rồi khóa chủ tài khoản thật.
+- Require sufficiently strong current authentication before adding passkeys or changing methods.
+- Protect against CSRF/session takeover on sensitive actions.
+- Record device and credential type minimally; avoid storing excessive data.
+- Alert via trusted channels that the account just added an authenticator.
+- Permit viewing and revoking registered authenticators with proper permission checks.
+- Prevent a session hijacker from easily adding a passkey and locking out the legitimate owner.
 
-## 13. Checklist kiểm thử nghiệm thu
+## 13. Acceptance Testing Checklist
 
-### 13.1. Kiểm thử WebAuthn và bằng chứng xác thực
+### 13.1. Testing WebAuthn and Authentication Evidence
 
-| Mã | Trường hợp thử | Kết quả cần |
+| ID | Test Case | Expected Result |
 |---|---|---|
-| T01 | Đăng ký credential hợp lệ, challenge/origin đúng | Lưu public key/credential ID sau xác minh |
-| T02 | Replay challenge đăng ký hoặc đăng nhập cũ | Từ chối |
-| T03 | Assertion có `rpIdHash` không khớp | Từ chối |
-| T04 | `clientDataJSON.origin` sai miền RP cho phép | Từ chối |
-| T05 | Chữ ký không hợp lệ với public key đăng ký | Từ chối |
-| T06 | Policy yêu cầu UV, assertion `UV=0` | **Từ chối** |
-| T07 | Authenticator có `UP=1, UV=0` | Không tự ghi nhận hai yếu tố chỉ vì có chạm |
-| T08 | UV bằng PIN cục bộ đủ điều kiện | RP chấp nhận theo policy, **không nhận PIN** |
-| T09 | UV bằng sinh trắc cục bộ đủ điều kiện | RP chấp nhận theo policy, **không nhận mẫu sinh trắc** |
-| T10 | Browser/client yêu cầu UV nhưng server không kiểm flag | **Fail** trong kiểm thử chính sách |
-| T11 | Cờ `BE=0, BS=1` | Từ chối tổ hợp trạng thái không hợp lệ |
-| T12 | `BE=1` trong luồng yêu cầu AAL3 non-exportable | Không tự tuyên bố đạt AAL3 |
-| T13 | `signCount=0` từ authenticator hỗ trợ chế độ này | Không kết luận clone chỉ từ counter không tăng |
-| T14 | Authenticator không trả attestation nhưng policy yêu cầu thiết bị có chứng cứ | Từ chối hoặc đưa vào phương thức khác theo policy |
-| T15 | Attestation có chữ ký nhưng trust anchor không được chấp thuận | Không coi là đã chứng nhận thiết bị |
-| T16 | AAGUID không có attestation kiểm chứng | Chỉ xem là gợi ý, không là chứng minh phần cứng |
-| T17 | User đã mất authenticator và recovery kém | Không cho bypass bằng quy trình chưa được phê duyệt |
-| T18 | Đăng nhập thành công nhưng người dùng không có authorization | Vẫn từ chối tài nguyên |
-| T19 | Passkey đồng bộ được khôi phục trên thiết bị mới | Đánh giá chính sách AAL và quản lý sync/recovery |
-| T20 | Thêm passkey mới trong phiên bị đánh cắp hoặc không step-up | Chặn việc binding trái phép |
+| T01 | Register valid credential, matching challenge/origin | Store public key/credential ID after verification |
+| T02 | Replay old registration or authentication challenge | Reject |
+| T03 | Assertion with mismatched `rpIdHash` | Reject |
+| T04 | `clientDataJSON.origin` outside RP's allowed domain | Reject |
+| T05 | Invalid signature against registered public key | Reject |
+| T06 | Policy requires UV, assertion `UV=0` | **Reject** |
+| T07 | Authenticator returns `UP=1, UV=0` | Do not automatically record two factors solely due to touch |
+| T08 | UV via qualifying local PIN | RP accepts per policy, **never receives PIN** |
+| T09 | UV via qualifying local biometrics | RP accepts per policy, **never receives biometric sample** |
+| T10 | Browser/client requests UV yet server skips flag check | **Fail** in policy audit |
+| T11 | Flags `BE=0, BS=1` | Reject invalid state combination |
+| T12 | `BE=1` in flow requiring non-exportable AAL3 | Must not claim AAL3 achieved |
+| T13 | `signCount=0` from authenticator supporting that mode | Do not conclude cloning solely from non-incrementing counter |
+| T14 | Authenticator omits attestation yet policy requires device evidence | Reject or route to another method per policy |
+| T15 | Signed attestation with untrusted trust anchor | Do not treat device as certified |
+| T16 | AAGUID without verified attestation | Treat only as hint, not hardware proof |
+| T17 | User lost authenticator and recovery is weak | Disallow bypass via unapproved workflow |
+| T18 | Sign-in succeeded yet user lacks authorization | Still deny resource access |
+| T19 | Synced passkey restored on a new device | Evaluate AAL policy and sync/recovery governance |
+| T20 | Adding new passkey in stolen or non-stepped-up session | Block unauthorized binding |
 
-**Kiểm thử an toàn:** dùng tài khoản, authenticator và thiết bị lab được phép; không thu ảnh sinh trắc thật, PIN thật hoặc certificate mang định danh cá nhân vào bài thực hành công khai.
+**Safe testing:** use authorized lab accounts, authenticators, and devices; never include real biometric images, real PINs, or personally identifying certificates in public labs.
 
-### 13.2. Bằng chứng kiểm toán cần giữ
+### 13.2. Audit Evidence to Retain
 
-| Nhóm | Bằng chứng tối thiểu |
+| Group | Minimum Evidence |
 |---|---|
 | **WebAuthn protocol** | Challenge/origin/RP ID checks, signature verification, UP/UV decisions |
-| **Registration** | Tài khoản được phép bind credential, kết quả kiểm tra attestation nếu có |
-| **Authenticator** | Credential type, backup eligibility/state, attestation verdict, chính sách chấp nhận |
-| **Biometric/PIN policy** | Bằng chứng thiết bị có local UV phù hợp, giới hạn thử và phương án không sinh trắc |
-| **AAL policy** | Yêu cầu theo hành động, kết quả sự kiện xác thực, thời hạn phiên |
-| **Lifecycle** | Thêm/gỡ authenticator, sync/recovery, thông báo và audit |
-| **Privacy** | Loại metadata được thu, retention, quyền truy cập và đánh giá thu thập attestation |
+| **Registration** | Account authorized to bind credential, attestation verification results if any |
+| **Authenticator** | Credential type, backup eligibility/state, attestation verdict, acceptance policy |
+| **Biometric/PIN policy** | Evidence device has proper local UV, retry limits, and non-biometric options |
+| **AAL policy** | Per-action requirements, authentication event outcomes, session lifetimes |
+| **Lifecycle** | Add/remove authenticators, sync/recovery, alerts, and auditing |
+| **Privacy** | Types of metadata collected, retention, access control, and attestation collection review |
 
-Không cần ghi nguyên assertion chứa mọi metadata hoặc **mẫu sinh trắc** vào log sản xuất để chứng minh hệ thống hoạt động. Ghi quyết định xác minh, thông tin chính sách và trường cần phục vụ kiểm toán theo nguyên tắc tối thiểu.
+Do not log full assertions containing every piece of metadata or **biometric samples** into production logs just to prove the system works. Log verification decisions, policy context, and fields needed for auditing under data minimization principles.
 
-## 14. Tình huống phân tích
+## 14. Analytical Scenarios
 
-### Tình huống A — Chạm USB key nhưng không nhập PIN
+### Scenario A — Touching USB Key Without Entering PIN
 
-Một ứng dụng nói “có khóa bảo mật nên đã có hai yếu tố”. Authenticator trả `UP=1, UV=0`.
+An application claims "we have a security key so we already have two factors." The authenticator returns `UP=1, UV=0`.
 
-**Phân tích:** chạm là bằng chứng hiện diện/intent, không phải một yếu tố biết hoặc sinh trắc. Nếu phiên yêu cầu MFA/AAL2 mà chỉ dùng một authenticator mật mã một yếu tố, phải có yếu tố bổ sung phù hợp hoặc yêu cầu UV. Không khẳng định AAL2 chỉ dựa vào thao tác chạm.
+**Analysis:** touching is evidence of presence/intent, not a knowledge or biometric factor. If the session requires MFA/AAL2 and only uses a single-factor cryptographic authenticator, an appropriate additional factor or UV must be required. Do not claim AAL2 solely from a touch action.
 
-### Tình huống B — Người dùng mở khóa điện thoại bằng khuôn mặt buổi sáng
+### Scenario B — User Unlocked Phone with Face in the Morning
 
-Đến chiều, trình duyệt thực hiện WebAuthn; dịch vụ lưu trạng thái “đã xác minh khuôn mặt” từ việc mở máy trước đó nhưng không kiểm `UV` trên assertion.
+In the afternoon, the browser runs WebAuthn; the service saved "face verified" state from the earlier device unlock without checking `UV` on the assertion.
 
-**Phân tích:** thiết bị mở khóa trong quá khứ không tự chứng minh thao tác WebAuthn hiện tại đã có UV đạt yêu cầu. RP phải xác minh cờ UV được bảo vệ bởi chữ ký và đáp ứng chính sách về tính mới/activation, không dùng trạng thái giao diện của host thay thế.
+**Analysis:** a device unlocked in the past does not prove the current WebAuthn operation had compliant UV. The RP must verify the signature-protected UV flag satisfying freshness/activation policy, rather than substituting host UI state.
 
-### Tình huống C — Yêu cầu attestation direct nhưng nhận none
+### Scenario C — Requesting `direct` Attestation Yet Receiving `none`
 
-Một dịch vụ chỉ chấp nhận credential từ thiết bị doanh nghiệp đã duyệt. Nó yêu cầu `attestation: "direct"`, nhưng nhiều browser trả `none` hoặc chuỗi không đủ chứng thực.
+A service accepts credentials only from approved corporate devices. It requests `attestation: "direct"`, yet many browsers return `none` or an insufficiently verifiable chain.
 
-**Phân tích:** RP không thể kết luận model thiết bị chỉ từ AAGUID tự khai báo. Nếu policy bắt buộc provenance đã xác minh, phải từ chối đăng ký hoặc chuyển sang luồng có authenticator được hỗ trợ. Với dịch vụ người dùng công cộng, có thể xem xét chấp nhận passkey không attestation khi mức rủi ro cho phép, tránh yêu cầu riêng tư không cần thiết.
+**Analysis:** the RP cannot conclude device model solely from a self-declared AAGUID. If policy requires verified provenance, it must reject registration or route to supported authenticators. For public consumer services, consider accepting passkeys without attestation when risk allows, avoiding unnecessary privacy hurdles.
 
-### Tình huống D — Passkey đồng bộ có UV
+### Scenario D — Synced Passkey with UV
 
-Người dùng tạo passkey trên điện thoại, sau đó credential có thể được khôi phục trên máy mới qua tài khoản đồng bộ. Mỗi lần đăng nhập, UV bằng PIN/vân tay hợp lệ.
+A user creates a passkey on their phone, then credentials can be recovered on a new machine via the sync account. Each sign-in uses valid PIN/fingerprint UV.
 
-**Phân tích:** credential có thể hỗ trợ AAL2 nếu đáp ứng NIST và các điều kiện đồng bộ, nhưng **không mặc nhiên đạt AAL3** do private key có thể xuất/đồng bộ. Muốn bảo đảm cao hơn phải chọn loại authenticator thích hợp và đánh giá khóa/phần cứng, không chỉ kiểm `UV=1`.
+**Analysis:** the credential can support AAL2 if meeting NIST and sync conditions, yet **does not automatically achieve AAL3** because private keys are exportable/syncable. Higher assurance requires choosing suitable authenticator types and evaluating keys/hardware, not merely checking `UV=1`.
 
-### Tình huống E — Máy tính dùng chung
+### Scenario E — Shared Computer
 
-Nhiều người có thể mở khóa một thiết bị và cùng sử dụng tài khoản hệ điều hành có passkey được lưu. Dịch vụ chỉ biết assertion hợp lệ cùng UV.
+Multiple people can unlock a device and share an OS account holding passkeys. The service only sees valid assertions with UV.
 
-**Phân tích:** cần quản lý **ai được phép dùng authenticator cục bộ**, enrollment sinh trắc/PIN trên thiết bị, tài khoản OS tách biệt và vòng đời người dùng. UV chỉ xác nhận thiết bị đã thực hiện phép kiểm tra cục bộ; **không thay thế** phân quyền và quản trị danh tính người dùng trong môi trường dùng chung.
+**Analysis:** manage **who can use the local authenticator**, on-device biometric/PIN enrollment, separate OS accounts, and user lifecycles. UV only confirms the device performed its local check; it **does not replace** authorization and user identity governance in shared environments.
 
-## 15. Những hiểu nhầm cần tránh
+## 15. Misconceptions to Avoid
 
-| Nhận định sai | Sửa lại cho đúng |
+| False Claim | Accurate Correction |
 |---|---|
-| “Website lưu dấu vân tay để xác thực WebAuthn.” | Trong local UV thông thường, dấu vân tay không được chuyển tới RP; RP kiểm chữ ký và UV |
-| “Vân tay chính là private key.” | Sinh trắc là activation factor; private key là bí mật mật mã khác |
-| “PIN thiết bị được gửi lên website.” | PIN cục bộ được kiểm tra trong thiết bị/authenticator theo cơ chế phù hợp |
-| “Chạm khóa USB = hai yếu tố.” | UP khác UV; chạm đơn thuần không chứng minh factor thứ hai |
-| “UV=1 có nghĩa đã quét khuôn mặt.” | UV có thể đạt bằng PIN hoặc sinh trắc; flag không nêu modality |
-| “Có attestation là đã biết đúng người dùng.” | Attestation liên quan nguồn gốc/loại authenticator, không phải identity proofing |
-| “AAGUID tự khẳng định thiết bị đạt FIPS/AAL3.” | Cần attestation/metadata/validation tin cậy; AAGUID một mình không đủ |
-| “Request direct thì luôn nhận chứng chỉ thật.” | Trình duyệt/nền tảng có thể ẩn hoặc không cung cấp attestation |
-| “BE=0 là bằng chứng khóa ở secure element.” | BE chỉ biểu đạt backup eligibility, không chứng minh cấu trúc phần cứng |
-| “Passkey nào cũng đồng bộ.” | Có cả device-bound và syncable credentials |
-| “Một lần xác thực mạnh thì phiên không thể bị chiếm.” | Session hijacking và recovery bypass vẫn có thể xảy ra |
-| “Sinh trắc lúc nào cũng tiện và công bằng.” | Có false reject, hạn chế accessibility và nguy cơ về quyền riêng tư |
-| “Passkey chống phishing nên không cần authorization.” | Quyền truy cập, binding, phiên và kiểm toán vẫn độc lập |
+| "Websites store fingerprints to verify WebAuthn." | In standard local UV, fingerprints are not sent to RP; RP checks signatures and UV |
+| "A fingerprint is the private key." | Biometrics are an activation factor; the private key is a separate cryptographic secret |
+| "Device PIN is sent up to the website." | Local PINs are verified inside the device/authenticator per appropriate mechanism |
+| "Touching a USB key = two factors." | UP differs from UV; touch alone does not prove a second factor |
+| "UV=1 means face was scanned." | UV can be met by PIN or biometrics; the flag does not specify modality |
+| "Having attestation means knowing the right user." | Attestation concerns authenticator provenance/type, not identity proofing |
+| "AAGUID proves a device meets FIPS/AAL3." | Requires trusted attestation/metadata/validation; AAGUID alone is insufficient |
+| "Requesting `direct` always returns a real certificate." | Browsers/platforms may anonymize or omit attestation |
+| "BE=0 proves the key sits in a secure element." | BE only expresses backup eligibility, not hardware architecture |
+| "Every passkey syncs." | Both device-bound and syncable credentials exist |
+| "One strong login makes the session unhijackable." | Session hijacking and recovery bypass can still occur |
+| "Biometrics are always convenient and fair." | False rejects, accessibility limits, and privacy risks exist |
+| "Passkeys resist phishing so authorization isn't needed." | Access permissions, binding, sessions, and auditing remain independent |
 
-## 16. Bài tập tự học và tiêu chí hoàn thành
+## 16. Self-Study Exercises and Completion Criteria
 
-**Bối cảnh:** một tổ chức muốn cung cấp passkey cho người dùng thông thường, đồng thời yêu cầu mức bảo đảm cao cho nhân viên quản lý danh tính. Một nhóm muốn bắt buộc sinh trắc và attestation đối với tất cả mọi người; nhóm khác chỉ muốn kiểm tra “đăng nhập bằng passkey thành công”.
+**Context:** an organization wants to offer passkeys for regular users while requiring high assurance for identity-management staff. One group wants to force biometrics and attestation on everyone; another group only wants to check "passkey login succeeded."
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ ranh giới giữa người dùng, cảm biến, authenticator, browser, RP và nhà cung cấp sync.
-2. Chỉ ra **private key, public key, PIN, biometric template, challenge và assertion** được xử lý ở đâu.
-3. Giải thích vì sao RP kiểm chứng `UV` mà không cần biết người dùng dùng vân tay hay PIN.
-4. Đặt policy `userVerification` cho màn hình xem dữ liệu ít nhạy cảm và thao tác quản trị có yêu cầu MFA.
-5. Lập bảng khác biệt giữa UP và UV; lấy ví dụ có UP nhưng không có UV.
-6. Giải thích vì sao mở khóa điện thoại sớm hơn không đủ để tự tuyên bố một sự kiện WebAuthn đã có UV.
-7. Mô tả đăng ký passkey: challenge, origin, RP ID, public key, credential ID và attestation nếu có.
-8. Mô tả đăng nhập: chữ ký, public key, `clientDataJSON`, `rpIdHash`, UP và UV.
-9. Chọn trường hợp nào nên yêu cầu attestation, trường hợp nào nên dùng `none` để bảo vệ riêng tư.
-10. Đưa ra nhận định đúng về `AAGUID`, `BE/BS`, `signCount` và những giới hạn của từng tín hiệu.
-11. Đánh giá passkey đồng bộ có UV cho AAL2 và yêu cầu authenticator phù hợp AAL3 theo NIST.
-12. Thiết kế phương thức không sinh trắc cho người dùng không muốn/không thể dùng sinh trắc.
-13. Kiểm thử tình huống kẻ gian chiếm session rồi thêm passkey của chính mình.
-14. Lập checklist cho thiết bị dùng chung và quy trình mất/đổi thiết bị.
-15. Giải thích vì sao attestation và xác minh sinh trắc không thay thế identity proofing/authorization.
+1. Draw trust boundaries among user, sensor, authenticator, browser, RP, and sync provider.
+2. Identify where **private key, public key, PIN, biometric template, challenge, and assertion** are processed.
+3. Explain why the RP verifies `UV` without needing to know whether the user used a fingerprint or PIN.
+4. Set `userVerification` policy for a low-sensitivity data viewer vs. an admin action requiring MFA.
+5. Build a comparison table between UP and UV; give an example with UP but no UV.
+6. Explain why unlocking a phone earlier is insufficient to claim a WebAuthn event had UV.
+7. Describe passkey registration: challenge, origin, RP ID, public key, credential ID, and attestation if present.
+8. Describe sign-in: signature, public key, `clientDataJSON`, `rpIdHash`, UP, and UV.
+9. Choose when attestation should be required and when `none` should be used to protect privacy.
+10. Provide accurate assessments of `AAGUID`, `BE/BS`, `signCount`, and each signal's limitations.
+11. Evaluate synced passkeys with UV for AAL2 and authenticator requirements suitable for NIST AAL3.
+12. Design a non-biometric method for users unwilling/unable to use biometrics.
+13. Test the scenario where an attacker hijacks a session and adds their own passkey.
+14. Create a checklist for shared devices and lost/changed device workflows.
+15. Explain why attestation and biometric verification do not replace identity proofing/authorization.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Sự khác biệt giữa local biometric verification và lưu biometric template ở server là gì?
-- Trong WebAuthn, RP xác minh được gì từ `UV=1`?
-- PIN authenticator khác mật khẩu đăng nhập như thế nào?
-- UP có đủ để khẳng định authenticator đa yếu tố không?
-- Attestation cung cấp bằng chứng gì, ở bước nào?
-- Vì sao AAGUID không thể tự chứng minh model thiết bị đáng tin?
-- Passkey có `BE=1` có thể đạt AAL3 non-exportable không?
-- Vì sao `signCount=0` không tự chứng minh credential bị clone?
-- Khóa bảo mật phần cứng có UV và attestation hợp lệ đã đủ kết luận AAL3 chưa?
-- Vì sao WebAuthn chống phishing vẫn cần bảo vệ session và account recovery?
+- What is the difference between local biometric verification and storing biometric templates on a server?
+- In WebAuthn, what does the RP verify from `UV=1`?
+- How does an authenticator PIN differ from a login password?
+- Is UP sufficient to claim a multi-factor authenticator?
+- What evidence does attestation provide, and at which step?
+- Why can an AAGUID not prove a trusted device model on its own?
+- Can a passkey with `BE=1` achieve non-exportable AAL3?
+- Why does `signCount=0` not prove a credential was cloned?
+- Is a hardware security key with valid UV and attestation sufficient to conclude AAL3?
+- Why does phishing-resistant WebAuthn still require protecting sessions and account recovery?
 
-**Tiêu chí đạt:** người học mô tả được luồng local UV, phân biệt PIN/sinh trắc với private key, đọc đúng các cờ WebAuthn, hiểu attestation khác assertion, đánh giá đúng device-bound/syncable và mức AAL theo bằng chứng; có thể đề xuất chính sách bảo vệ quyền riêng tư, accessibility và đường khôi phục.
+**Completion criteria:** learners can describe the local UV flow, distinguish PIN/biometrics from private keys, accurately read WebAuthn flags, understand attestation vs. assertion, properly evaluate device-bound/syncable and AAL levels from evidence, and propose policies protecting privacy, accessibility, and recovery paths.
 
-## 17. Tổng kết và nguồn tham khảo
+## 17. Summary and Reference Sources
 
-**Sinh trắc và PIN cục bộ chủ yếu giúp bảo vệ quyền dùng credential private key tại authenticator; attestation giúp RP đánh giá nguồn gốc hoặc đặc tính của authenticator ở thời điểm đăng ký; assertion giúp RP xác minh quyền kiểm soát credential trong lần đăng nhập cụ thể.** Ba chức năng này khác nhau và nằm ở các **ranh giới tin cậy** khác nhau.
+**Biometrics and local PINs primarily protect permission to use the credential private key at the authenticator; attestation helps the RP evaluate authenticator provenance or characteristics at registration time; assertions help the RP verify credential control during a specific login.** These three functions are distinct and sit at different **trust boundaries**.
 
-Không nên hỏi “website có vân tay không?” mà nên hỏi:
+Do not ask "does the website have fingerprints?"—ask instead:
 
-1. **Authenticator có thực hiện UV phù hợp không, và RP có kiểm UV trong assertion hợp lệ không?**
-2. **Có cần chứng minh thiết bị/khóa thuộc loại được phép không, và attestation có đủ tin cậy không?**
-3. **Credential có thể đồng bộ/xuất hay phải gắn phần cứng, theo AAL/rủi ro đã chọn?**
-4. **Quy trình binding, session, recovery và phân quyền có làm suy giảm mức bảo đảm không?**
-5. **Có bảo vệ quyền riêng tư và cung cấp cách xác thực không sinh trắc phù hợp không?**
+1. **Did the authenticator perform appropriate UV, and did the RP verify UV in a valid assertion?**
+2. **Is there a need to prove devices/keys belong to an allowed type, and is attestation sufficiently trustworthy?**
+3. **Can credentials sync/export or must they be hardware-bound, per chosen AAL/risk?**
+4. **Do binding, session, recovery, and authorization processes weaken assurance?**
+5. **Is privacy protected and is a suitable non-biometric authentication option provided?**
 
-**Tài liệu tiêu chuẩn chính thức:**
+**Official standard documentation:**
 
-- [W3C Web Authentication — Level 3](https://www.w3.org/TR/webauthn-3/): luồng registration/authentication, UP, UV, BE/BS, attestation, AAGUID và xác minh tại RP.
-- [W3C WebAuthn — Authenticator Attestation](https://www.w3.org/TR/webauthn-3/#sctn-attestation): định dạng/bằng chứng attestation, chuỗi tin cậy và cân nhắc quyền riêng tư.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu sinh trắc, activation, bảo vệ authenticators và định nghĩa AAL.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL2/AAL3, yêu cầu phishing resistance và private key non-exportable.
-- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): syncable credentials, WebAuthn UP/UV/BE/BS và giới hạn AAL3.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): mô hình passkey, xác minh cục bộ và xác thực chéo thiết bị.
-
+- [W3C Web Authentication — Level 3](https://www.w3.org/TR/webauthn-3/): registration/authentication flows, UP, UV, BE/BS, attestation, AAGUID, and RP-side verification.
+- [W3C WebAuthn — Authenticator Attestation](https://www.w3.org/TR/webauthn-3/#sctn-attestation): attestation formats/evidence, trust chains, and privacy considerations.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): biometric requirements, activation, authenticator protection, and AAL definitions.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL2/AAL3, phishing resistance, and non-exportable private key requirements.
+- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): syncable credentials, WebAuthn UP/UV/BE/BS, and AAL3 limits.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkey model, local verification, and cross-device authentication.

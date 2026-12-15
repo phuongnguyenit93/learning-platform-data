@@ -1,45 +1,45 @@
-# Client secret trong OAuth/OIDC: xác thực ứng dụng và quản lý vòng đời credential trong IAM
+# Client Secrets in OAuth/OIDC: Application Authentication and Credential Lifecycle Management in IAM
 
-**Client secret** là **giá trị bí mật được chia sẻ giữa OAuth 2.0 client và Authorization Server (AS)**, có thể được sử dụng để **xác thực client** trong những tương tác phù hợp, nhất là tại **token endpoint**. Trong một ứng dụng backend, batch job hoặc service-to-service integration, secret giúp AS kiểm tra bên gọi có đang nắm credential được đăng ký cho client đó hay không. Secret **không phải danh tính của một người dùng**, **không phải access token** và **không tự cho phép client truy cập mọi tài nguyên**.
+A **client secret** is a **secret value shared between an OAuth 2.0 client and an Authorization Server (AS)**, which can be used to **authenticate the client** in appropriate interactions, primarily at the **token endpoint**. In a backend application, batch job, or service-to-service integration, the secret helps the AS verify whether the caller holds the credential registered for that client. The secret **is not a user's identity**, **is not an access token**, and **does not automatically grant the client access to all resources**.
 
-Ví dụ, dịch vụ `billing-etl-prod` đăng ký OAuth client `client-billing-prod` với IdP/Authorization Server. Khi job cần gọi `finance-api` theo quyền máy–máy, backend xác thực bằng một phương thức được AS hỗ trợ, có thể là **client ID + client secret**, để xin **access token** được giới hạn audience, scope và thời gian. API đích nhận **access token**, kiểm tra token và áp **RBAC/ABAC**; nó **không cần biết client secret**. Khi một developer chuyển nhóm, secret bị nghi lộ hoặc job retired, tổ chức phải rà soát **owner, bản sao credential, các quyền của OAuth client, các token còn sống và mọi đường cấp quyền liên quan**.
+For example, the `billing-etl-prod` service registers an OAuth client `client-billing-prod` with the IdP/Authorization Server. When the job needs to call `finance-api` with machine-to-machine permissions, the backend authenticates using an AS-supported method—potentially **client ID + client secret**—to request an **access token** constrained by audience, scope, and time. The target API receives the **access token**, validates it, and enforces **RBAC/ABAC**; it **does not need to know the client secret**. When a developer changes teams, a secret is suspected of leaking, or a job is retired, the organization must review **owners, credential copies, OAuth client permissions, active tokens, and all related issuance paths**.
 
-Bài thuộc chương **Token và credential** trong module **Security — Identity and Access Management (IAM) — Identity Lifecycle**. Trọng tâm của module là **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo account, cấp quyền tới rà soát và thu hồi khi quan hệ/vai trò thay đổi, kết nối **IdP, SSO, SCIM, RBAC/ABAC, service account, workload identity và kiểm toán**. Với client secret, JML của **người sở hữu/quản trị ứng dụng** và lifecycle của **machine identity** phải được quản trị liên kết nhưng **không đồng nhất**.
+This lesson belongs to the **Tokens and Credentials** chapter in the **Security — Identity and Access Management (IAM) — Identity Lifecycle** module. The module focuses on **Joiner–Mover–Leaver (JML)**: from verification, account creation, and entitlement provisioning through reviews and revocation when relationships/roles change, connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, workload identities, and auditing**. For client secrets, the JML of **human owners/app administrators** and the lifecycle of **machine identities** must be governed together yet **not conflated**.
 
-> **Điểm cốt lõi:** `client_id` dùng để **nhận diện client**, `client_secret` có thể dùng để **chứng minh bên gọi nắm credential của client**; **access token** thể hiện một authorization grant có điều kiện. Nếu một secret được sao chép, AS có thể khó phân biệt service hợp lệ với người đang giữ bản sao. Vì vậy **bảo mật, giới hạn quyền, rotation, revocation và audit** đều cần thiết.
+> **Core takeaway:** `client_id` **identifies the client**, while `client_secret` can **prove the caller holds the client's credential**; an **access token** represents a conditional authorization grant. If a secret is copied, the AS may struggle to distinguish the legitimate service from anyone holding a copy. Therefore, **confidentiality, least privilege, rotation, revocation, and auditing** are all necessary.
 
-## 1. Các thành phần liên quan đến client secret
+## 1. Components Involved with Client Secrets
 
-Một hệ thống OAuth/OIDC thường có những vai trò sau:
+An OAuth/OIDC system typically includes these roles:
 
-| Thành phần | Vai trò | Có nên thấy client secret? |
+| Component | Role | Should It See the Client Secret? |
 | --- | --- | --- |
-| **OAuth client** | Ứng dụng/service xin token hoặc khởi tạo flow theo cấu hình. | Chỉ thành phần **confidential** được bảo vệ và được phép giữ secret. |
-| **Authorization Server (AS)** | Đăng ký client, xác thực client theo phương thức được hỗ trợ, phát token và thực thi chính sách. | Có quyền quản lý/kiểm tra secret; cách lưu trữ tùy AS. |
-| **Resource Owner / End User** | Người hoặc chủ thể có quyền mà một flow đại diện, nếu flow có end-user context. | Không cần biết client secret của ứng dụng. |
-| **Resource Server (RS)** | API/dịch vụ nhận access token và thực thi authorization. | Thông thường **không nhận client secret**. |
-| **Identity Provider (IdP)** | Hệ thống xác thực người/workload; có thể kiêm AS trong triển khai OIDC. | Có thể quản lý client registration và secrets nếu kiêm AS. |
-| **Service/technical owner** | Chịu trách nhiệm quản trị client, scopes, rotation, môi trường, incident. | Không nhất thiết được phép đọc plaintext secret để làm owner. |
-| **Secrets manager / vault** | Lưu/phân phối secret theo identity và policy. | Có thể chứa credential nhưng không quyết định thay target authorization. |
+| **OAuth client** | Application/service requesting tokens or initiating flows per configuration. | Only the protected **confidential** component authorized to hold the secret. |
+| **Authorization Server (AS)** | Registers clients, authenticates clients per supported methods, issues tokens, enforces policies. | Authorized to manage/verify the secret; storage depends on AS. |
+| **Resource Owner / End User** | Person or entity whose privileges a flow delegates, if an end-user context exists. | Needs no knowledge of the application's client secret. |
+| **Resource Server (RS)** | API/service receiving access tokens and enforcing authorization. | Typically **does not receive the client secret**. |
+| **Identity Provider (IdP)** | System authenticating users/workloads; may also act as AS in OIDC deployments. | May manage client registrations and secrets if acting as AS. |
+| **Service/technical owner** | Accountable for governing client, scopes, rotation, environment, incidents. | Does not necessarily need plaintext secret read access to serve as owner. |
+| **Secrets manager / vault** | Stores/distributes secrets per identity and policy. | May store the credential, yet does not substitute target authorization decisions. |
 
-### 1.1. Một client không phải luôn đại diện cho một người
+### 1.1. A Client Does Not Always Represent a Person
 
-Client có thể là:
-- Backend web application xử lý Authorization Code flow cho người dùng.
-- Machine-to-machine service dùng Client Credentials grant.
-- Batch/ETL job hoặc scheduled automation.
-- CI/CD service integration.
-- Server-side gateway hoặc Backend for Frontend (BFF).
-- Một ứng dụng công khai như SPA/mobile app, **thường không thể giữ client secret đáng tin**.
+A client can be:
+- A backend web application handling the Authorization Code flow for users.
+- A machine-to-machine service using the Client Credentials grant.
+- A batch/ETL job or scheduled automation.
+- A CI/CD service integration.
+- A server-side gateway or Backend for Frontend (BFF).
+- A public application such as an SPA/mobile app, which **generally cannot reliably hold a client secret**.
 
-**Không đồng nhất OAuth client với service account của hệ điều hành**. Một service có thể có OS account, workload identity và một hoặc nhiều OAuth client registrations khác nhau. Ngược lại, một OAuth client dùng chung cho quá nhiều workload tạo khó khăn về owner, credential rotation và attribution.
+**Do not equate an OAuth client with an OS service account.** A service can have an OS account, a workload identity, and one or more distinct OAuth client registrations. Conversely, sharing one OAuth client across too many workloads creates ownership, credential rotation, and attribution challenges.
 
-### 1.2. Hai thuộc tính cần phân biệt
+### 1.2. Two Properties to Distinguish
 
 ~~~text
 OAuth client registration:
-  client_id:     client-billing-prod           # thường là identifier công khai
-  client_secret: <secret-placeholder>         # bí mật, không in/log
+  client_id:     client-billing-prod           # usually a public identifier
+  client_secret: <secret-placeholder>         # secret, never print/log
   allowed_grant: client_credentials
   allowed_scope: finance:summary.write
   intended_api:  finance-api
@@ -47,93 +47,93 @@ OAuth client registration:
   environment:   production
 ~~~
 
-Ví dụ chỉ mang tính khái niệm; cơ chế khai báo scope/audience/owner và tên trường có thể khác tùy AS. **Tên client hay client ID không nên dùng làm credential**; chính sách tài nguyên vẫn phải xét token/role/action.
+This example is conceptual; scope/audience/owner declarations and field names vary by AS. **Client names or client IDs must not be used as credentials**; resource policies must still evaluate tokens/roles/actions.
 
-## 2. Client secret là gì và không phải là gì?
+## 2. What Is a Client Secret and What Is It Not?
 
-| Vật thể | Mục đích chính | Người nhận phù hợp | Rủi ro nếu bị lộ |
+| Artifact | Primary Purpose | Intended Recipient | Risk If Exposed |
 | --- | --- | --- | --- |
-| **Client ID** | Chỉ ra đăng ký client. | AS, client và cấu hình khác. | Thường không phải bí mật; có thể hỗ trợ reconnaissance nhưng không tự xác thực. |
-| **Client secret** | Một phương thức xác thực **confidential client**. | AS qua kênh bảo mật; runtime của client được phép. | Kẻ nắm secret có thể mạo danh client ở các flow/endpoint mà AS cho phép. |
-| **Authorization code** | Mã tạm thời để đổi token trong Authorization Code flow. | Client và AS, gắn redirect URI/PKCE theo policy. | Có thể bị lạm dụng nếu thiếu ràng buộc/kiểm tra liên quan. |
-| **Access token** | Cho resource server biết grant có quyền gọi API trong phạm vi/hạn nhất định. | Client → resource server. | Bên giữ token bearer có thể dùng token trước khi hết hạn/thu hồi. |
-| **Refresh token** | Xin access token mới theo grant và chính sách của AS. | Client → AS. | Có thể duy trì truy cập lâu nếu bị đánh cắp, cần rotation/binding/revocation. |
-| **OIDC ID token** | Đưa thông tin xác thực end user cho relying party. | OIDC client/relying party. | Có rủi ro xác thực/riêng tư; **không dùng làm API access token**. |
-| **Private key** | Chứng minh possession trong phương thức bất đối xứng, ký client assertion hoặc mTLS. | Giữ bí mật tại client, không chuyển plaintext cho AS. | Có thể mạo danh principal cho tới khi key/trust bị revoke. |
-| **Session cookie** | Duy trì phiên ứng dụng sau login. | Browser/application theo thiết kế. | Có thể gây session hijacking, khác với client secret. |
+| **Client ID** | Identifies a client registration. | AS, client, and other configs. | Usually not secret; may aid reconnaissance but does not authenticate alone. |
+| **Client secret** | One authentication method for a **confidential client**. | AS over secure channel; authorized client runtime. | Holder can impersonate the client on flows/endpoints allowed by the AS. |
+| **Authorization code** | Temporary code exchanged for tokens in Authorization Code flow. | Client and AS, bound to redirect URI/PKCE per policy. | Can be abused if associated bindings/checks are missing. |
+| **Access token** | Proves to resource servers a grant has API rights within scope/expiry. | Client → resource server. | Holder of a bearer token can use it before expiry/revocation. |
+| **Refresh token** | Obtains new access tokens per grant and AS policy. | Client → AS. | Can prolong access if stolen; requires rotation/binding/revocation. |
+| **OIDC ID token** | Delivers end-user authentication details to relying party. | OIDC client/relying party. | Auth/privacy risks; **never use as an API access token**. |
+| **Private key** | Proves possession in asymmetric methods, signing client assertions or mTLS. | Kept secret at client, never sent plaintext to AS. | Can impersonate principal until key/trust is revoked. |
+| **Session cookie** | Maintains app session after login. | Browser/application per design. | Can cause session hijacking; distinct from client secret. |
 
-### 2.1. Secret chứng minh “đang nắm bí mật”, không chứng minh “là đúng process”
+### 2.1. A Secret Proves “Holding the Secret,” Not “Running the Right Process”
 
-Vì là **shared secret**, bất kỳ ai có bản sao hợp lệ có thể đưa cùng secret tới AS. Không nên suy “token được phát bằng client secret ⇒ request chắc chắn tới từ Pod hợp lệ”. Những lớp bổ sung như **workload federation, workload attestation, trusted execution path, audience restriction hoặc mTLS** có thể giúp giới hạn trust, tùy thiết kế.
+Because it is a **shared secret**, anyone holding a valid copy can present the same secret to the AS. Do not infer “token issued with client secret ⇒ request definitely came from a legitimate Pod.” Additional layers like **workload federation, workload attestation, trusted execution paths, audience restrictions, or mTLS** can help constrain trust, depending on design.
 
-### 2.2. Lộ client secret không đồng nghĩa mọi user access token đã lộ
+### 2.2. Client Secret Exposure Does Not Equal Every User Access Token Leaked
 
-Mức ảnh hưởng tùy:
-- Client được phép dùng **grant types** nào.
-- Client có quyền **application-only** hay cần user consent/authorization code.
-- Có PKCE, redirect URI validation, client authentication và các ràng buộc khác không.
-- AS đã phát tokens nào, những scopes/roles/audiences nào.
-- Có **refresh tokens**, token exchange hoặc quyền quản trị khác không.
-- Attackers còn nắm authorization code/user credential hay không.
+Impact depends on:
+- Which **grant types** the client is allowed to use.
+- Whether the client has **application-only** privileges or requires user consent/authorization codes.
+- Whether PKCE, redirect URI validation, client authentication, and other constraints exist.
+- Which tokens, scopes/roles/audiences the AS has issued.
+- Whether **refresh tokens**, token exchange, or other admin privileges exist.
+- Whether attackers also hold authorization codes/user credentials.
 
-Lộ secret của app-only client có thể cho phép kẻ tấn công **xin access token mới trong quyền ứng dụng**. Với backend Authorization Code client, secret một mình thường **chưa đủ để có tokens của mọi người dùng**; nhưng vẫn là sự cố nghiêm trọng cần đánh giá.
+Leaking the secret of an app-only client can allow an attacker to **obtain new access tokens with application privileges**. For a backend Authorization Code client, the secret alone is typically **not enough to obtain every user's tokens**, yet it remains a serious incident requiring assessment.
 
-## 3. Confidential client và public client
+## 3. Confidential Clients vs. Public Clients
 
-### 3.1. Confidential client
+### 3.1. Confidential Client
 
-**Confidential client** là client có khả năng duy trì tính bí mật của credential hoặc sử dụng cách xác thực client có mức tin cậy tương ứng theo deployment và AS policy.
+A **confidential client** can maintain the confidentiality of its credentials or use a client authentication method with an equivalent trust level per deployment and AS policy.
 
-Ví dụ điển hình:
-- Backend server do tổ chức kiểm soát.
-- Service chạy trong hạ tầng server/cluster được bảo vệ.
-- BFF giữ tokens và credentials phía server, không gửi vào JavaScript browser.
-- Job chạy trên runner được quản trị, nếu secret được phân phối an toàn.
+Typical examples:
+- Organization-controlled backend servers.
+- Services running in protected server/cluster infrastructure.
+- A BFF keeping tokens and credentials server-side, never sending them to browser JavaScript.
+- Jobs running on managed runners, if secrets are securely distributed.
 
-**Confidential không có nghĩa không thể bị tấn công**: secret vẫn có thể lộ qua repo, log, CI runner, memory dump, backup hoặc insider. Confidentiality là đặc tính thiết kế/threat model, không phải một nhãn tự bảo đảm.
+**Confidential does not mean unhackable**: secrets can still leak via repos, logs, CI runners, memory dumps, backups, or insiders. Confidentiality is a design/threat-model property, not a self-enforcing label.
 
-### 3.2. Public client
+### 3.2. Public Client
 
-**Public client** không thể giữ bí mật một credential dùng chung đáng tin đối với người dùng/attacker có quyền truy cập bản sao ứng dụng.
+A **public client** cannot reliably keep a shared credential secret from users/attackers who have access to copies of the application.
 
-Ví dụ:
-- JavaScript Single-Page Application (SPA) chạy trong browser.
-- Native mobile/desktop app phân phối cho người dùng.
-- CLI đã được cài trên máy người dùng, nếu ứng dụng chứa secret đóng gói chung.
+Examples:
+- JavaScript Single-Page Applications (SPAs) running in browsers.
+- Native mobile/desktop apps distributed to users.
+- CLIs installed on user machines if packaged with an embedded shared secret.
 
-**Không nhúng client secret vào frontend bundle, APK/IPA, desktop executable hoặc repository công khai**, kể cả đã obfuscate hoặc mã hóa với key nằm cùng ứng dụng. Một giá trị được đóng gói cho mọi người dùng có thể bị trích xuất và **không là client authentication secret hiệu quả**.
+**Never embed client secrets in frontend bundles, APKs/IPAs, desktop executables, or public repositories**, even if obfuscated or encrypted with a key bundled in the same app. Any value packaged for all users can be extracted and **is not an effective client authentication secret**.
 
-### 3.3. Bảng quyết định nhanh
+### 3.3. Quick Decision Table
 
-| Kiến trúc | Có nên dùng static client secret? | Cách tiếp cận |
+| Architecture | Use Static Client Secret? | Recommended Approach |
 | --- | --- | --- |
-| Backend web app giữ secrets server-side. | Có thể, nếu AS hỗ trợ và policy cho phép. | Vault, TLS, rotation, scoped grant, cân nhắc cơ chế mạnh hơn. |
-| Service-to-service trong cloud. | Có thể, nhưng không nhất thiết là tốt nhất. | Ưu tiên managed identity/federation/short-lived assertion nếu khả thi. |
-| Browser SPA thuần. | **Không**. | Authorization Code + PKCE, client registration kiểu public. |
-| Mobile/native app phân phối cho người dùng. | **Không** nếu secret được nhúng chung. | Authorization Code + PKCE hoặc flow thích hợp. |
-| BFF có browser frontend. | **Có thể ở backend BFF**, không ở browser. | BFF bảo vệ client auth và tokens phía server, cookie/session controls. |
-| CI/CD runner. | Cần tránh khi có federation phù hợp. | OIDC workload federation hoặc secret vault có isolation/rotation. |
-| Legacy integration chỉ hỗ trợ secret. | Có thể cần dùng tạm theo policy. | Scope hẹp, inventory, owner, rotation và migration plan. |
+| Backend web app keeping secrets server-side. | Possible, if AS supports and policy permits. | Vault, TLS, rotation, scoped grants, consider stronger methods. |
+| Cloud service-to-service. | Possible, not necessarily optimal. | Prefer managed identity/federation/short-lived assertions where feasible. |
+| Pure browser SPA. | **No**. | Authorization Code + PKCE, public client registration. |
+| User-distributed mobile/native app. | **No** if secret is shared/embedded. | Authorization Code + PKCE or suitable flow. |
+| BFF with browser frontend. | **Possible at backend BFF**, never in browser. | BFF protects client auth and tokens server-side, cookie/session controls. |
+| CI/CD runner. | Avoid when suitable federation exists. | OIDC workload federation or isolated/rotated secret vault. |
+| Legacy integration supporting only secrets. | May use temporarily per policy. | Narrow scope, inventory, owner, rotation, and migration plan. |
 
-### 3.4. PKCE không phải một client secret
+### 3.4. PKCE Is Not a Client Secret
 
-**PKCE (Proof Key for Code Exchange)** bảo vệ quá trình đổi authorization code bằng `code_verifier/code_challenge`, đặc biệt quan trọng với public clients. PKCE **không biến browser thành confidential client** và **không tạo ra shared secret lâu dài**.
+**PKCE (Proof Key for Code Exchange)** protects authorization code exchange via `code_verifier`/`code_challenge`, especially vital for public clients. PKCE **does not turn a browser into a confidential client** and **does not create a long-lived shared secret**.
 
-Với server-side confidential client, PKCE cũng là một lớp bảo vệ bổ sung theo thiết kế và chính sách hiện đại. **Đừng chọn giữa PKCE và client authentication như thể hai cơ chế có chức năng hoàn toàn tương đương**.
+For server-side confidential clients, PKCE is also an additional layer of protection in modern designs and policies. **Do not treat PKCE and client authentication as mutually exclusive functions.**
 
-## 4. Client secret xuất hiện ở đâu trong OAuth 2.0?
+## 4. Where Does the Client Secret Appear in OAuth 2.0?
 
-### 4.1. Token endpoint là vị trí thường gặp
+### 4.1. The Token Endpoint Is the Common Location
 
-Trong OAuth, client có thể xác thực với AS tại **token endpoint** khi:
-- Đổi **authorization code** thành tokens.
-- Dùng **client credentials** để xin app-only access token.
-- Dùng **refresh token** để xin access token mới.
-- Các grant/endpoint khác nếu profile và AS có quy định.
+In OAuth, clients can authenticate to the AS at the **token endpoint** when:
+- Exchanging an **authorization code** for tokens.
+- Using **client credentials** to obtain an app-only access token.
+- Using a **refresh token** to obtain a new access token.
+- Other grants/endpoints if defined by profile and AS.
 
-**Không gửi client secret tới Resource Server chỉ để gọi API.** RS thường kiểm **access token**, không xác thực OAuth client bằng client secret gốc.
+**Never send the client secret to a Resource Server just to call an API.** The RS typically validates **access tokens**, rather than authenticating the OAuth client with the raw client secret.
 
-### 4.2. Client Credentials grant
+### 4.2. Client Credentials Grant
 
 ~~~mermaid
 sequenceDiagram
@@ -149,16 +149,16 @@ sequenceDiagram
     RS-->>C: Permit or Deny
 ~~~
 
-Client Credentials grant đại diện cho **quyền của chính ứng dụng/client**, không tự gắn end-user identity. Các token/scopes do AS phát phải đáp ứng policy; client không được tự ghi `role=GlobalAdmin` trong request rồi mặc nhiên nhận quyền đó.
+The Client Credentials grant represents **the application/client's own privileges**, carrying no implicit end-user identity. Tokens/scopes issued by the AS must satisfy policy; clients cannot simply pass `role=GlobalAdmin` in the request and expect to receive it.
 
-### 4.3. Authorization Code flow và OIDC
+### 4.3. Authorization Code Flow and OIDC
 
-Một backend web app có thể:
-1. Redirect user đến authorization endpoint của IdP.
-2. User xác thực (MFA/SSO tùy chính sách).
-3. IdP trả authorization code tới redirect URI đã đăng ký.
-4. Backend đổi code thành tokens tại token endpoint, **có thể xác thực bằng client secret** và ràng buộc PKCE.
-5. Backend xác minh OIDC ID token cho Authentication; dùng access token theo API/grant.
+A backend web app may:
+1. Redirect the user to the IdP's authorization endpoint.
+2. User authenticates (MFA/SSO per policy).
+3. IdP returns an authorization code to the registered redirect URI.
+4. Backend exchanges the code for tokens at the token endpoint, **potentially authenticating with client secret** and PKCE binding.
+5. Backend verifies the OIDC ID token for Authentication; uses the access token per API/grant.
 
 ~~~mermaid
 sequenceDiagram
@@ -180,28 +180,28 @@ sequenceDiagram
     APP-->>B: Server-side app session
 ~~~
 
-**Không đẩy client secret vào redirect URI/browser**. `client_secret` không phải `state`, `nonce` hoặc `code_verifier`; chúng giải quyết các bài toán khác nhau.
+**Never push `client_secret` into redirect URIs or browsers.** `client_secret` is not `state`, `nonce`, or `code_verifier`; they solve different problems.
 
-### 4.4. Access token không trở thành client secret
+### 4.4. Access Tokens Do Not Become Client Secrets
 
-Một bearer token đã được phát được dùng để **truy cập API** tới khi hết hạn/thu hồi theo policy. Client secret là thông tin dùng để **xác thực client khi xin hoặc trao đổi tokens**; lifecycle độc lập. Đổi secret **không tự bảo đảm** mọi access token đã phát bị vô hiệu hóa ngay.
+An issued bearer token is used to **call APIs** until expired/revoked per policy. A client secret is used to **authenticate the client when requesting or exchanging tokens**; their lifecycles are independent. Rotating the secret **does not guarantee** all previously issued access tokens are invalidated immediately.
 
-## 5. Các phương thức xác thực client tại token endpoint
+## 5. Client Authentication Methods at the Token Endpoint
 
-Các phương thức phổ biến tùy OAuth AS/OIDC provider:
+Common methods depending on the OAuth AS/OIDC provider:
 
-| Phương thức | Cơ chế | Điểm cần biết |
+| Method | Mechanism | Key Points |
 | --- | --- | --- |
-| **client_secret_basic** | Gửi client ID và secret bằng HTTP Basic Authentication tại token endpoint. | Thường được hỗ trợ; chỉ qua TLS, bảo vệ Authorization header/log. |
-| **client_secret_post** | Gửi client ID và secret trong form body. | Không gửi qua URL query; body vẫn phải bảo vệ khỏi log/tracing. |
-| **client_secret_jwt** | Tạo signed client assertion bằng HMAC dựa trên shared secret. | Cùng bản chất secret đối xứng, cần kiểm `iss/sub/aud/exp/jti` theo profile. |
-| **private_key_jwt** | Client ký assertion bằng private key; AS kiểm bằng public key đã đăng ký. | Không trao plaintext private key cho AS; quản lý JWK/key rotation. |
-| **tls_client_auth / self_signed_tls_client_auth** | Client authentication bằng certificate/mTLS theo profile hỗ trợ. | Kiểm chứng cert mapping, trust, PoP và lifecycle. |
-| **none** | Không có client authentication theo cấu hình public client. | Phải dùng controls phù hợp: PKCE, redirect URI và các ràng buộc khác. |
+| **`client_secret_basic`** | Sends client ID and secret via HTTP Basic Authentication at the token endpoint. | Widely supported; TLS only; protect `Authorization` header/logs. |
+| **`client_secret_post`** | Sends client ID and secret in the form body. | Never send in URL query; body must still be kept out of logs/traces. |
+| **`client_secret_jwt`** | Creates a signed client assertion using HMAC with the shared secret. | Same symmetric secret nature; must validate `iss`/`sub`/`aud`/`exp`/`jti` per profile. |
+| **`private_key_jwt`** | Client signs assertion with private key; AS verifies with registered public key. | No plaintext private key sent to AS; manage JWKs/key rotation. |
+| **`tls_client_auth` / `self_signed_tls_client_auth`** | Client authentication via certificate/mTLS per supported profile. | Verify cert mapping, trust, PoP, and lifecycle. |
+| **`none`** | No client authentication per public client configuration. | Must enforce appropriate controls: PKCE, redirect URIs, etc. |
 
-Tên phương thức phổ biến của OIDC/OAuth client metadata được nêu để **hiểu khái niệm**, không giả định mọi AS đều hỗ trợ tất cả hoặc có cách cấu hình giống nhau. Phải đọc metadata/contract của **provider đang dùng** và không tự chuyển phương thức khi server không cho phép.
+Standard OIDC/OAuth client metadata method names are listed for **conceptual understanding**; do not assume every AS supports all of them or configures them identically. Read the metadata/contract of **your actual provider** and never switch methods arbitrarily if the server disallows it.
 
-### 5.1. Ví dụ client_secret_basic
+### 5.1. `client_secret_basic` Example
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -213,12 +213,12 @@ Accept: application/json
 grant_type=client_credentials&scope=finance%3Asummary.write
 ~~~
 
-- `Authorization: Basic` mang **client credential trong giá trị mã hóa Base64**, **không phải encryption**. Bắt buộc bảo vệ đường truyền bằng TLS và không ghi giá trị header trong log.
-- Theo cơ chế OAuth Basic, **client ID và secret được form-encode trước khi tạo chuỗi Basic**, đặc biệt quan trọng khi có ký tự đặc biệt. Không tự nối tùy ý rồi giả định mọi secret đều chỉ có ASCII an toàn.
-- `scope` là request bị **giới hạn bởi quyền đăng ký/chính sách**, không phải quyền client tự chọn tùy ý.
-- Dùng endpoint minh họa; đường dẫn thực tế do provider công bố.
+- `Authorization: Basic` carries **the client credential in Base64 encoding**, which is **not encryption**. Transport must be protected with TLS and header values never logged.
+- Per the OAuth Basic scheme, **client ID and secret are form-encoded before creating the Basic string**, especially important when special characters appear. Never concatenate strings ad hoc assuming ASCII-safe characters.
+- `scope` is a request **bounded by registered permissions/policies**, not an arbitrary choice by the client.
+- Endpoint path is illustrative; actual paths are published by the provider.
 
-### 5.2. Ví dụ client_secret_post
+### 5.2. `client_secret_post` Example
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -229,9 +229,9 @@ Accept: application/json
 grant_type=client_credentials&client_id=client-billing-prod&client_secret=<percent-encoded-secret-placeholder>&scope=finance%3Asummary.write
 ~~~
 
-**Không dùng query string** kiểu `GET /token?client_secret=...`. URL thường bị ghi vào web server logs, proxy access logs, monitoring và browser history. Cả header lẫn body vẫn cần **redaction** và hạn chế quyền xem trace.
+**Never use query strings** like `GET /token?client_secret=...`. URLs are routinely written to web server logs, proxy access logs, monitoring, and browser history. Both headers and bodies still require **redaction** and restricted trace access.
 
-### 5.3. Ví dụ response
+### 5.3. Response Example
 
 ~~~json
 {
@@ -242,102 +242,102 @@ grant_type=client_credentials&client_id=client-billing-prod&client_secret=<perce
 }
 ~~~
 
-Đây là **response minh họa**, không bảo đảm mọi AS trả đủ/đúng các field này hoặc dùng cùng định dạng token. Các resource servers cần kiểm **issuer/audience, signature hoặc introspection, expiry và permission/resource-level policy** theo mô hình token thực tế.
+This is an **illustrative response**; not all ASs return these exact fields or identical token formats. Resource servers must validate **issuer/audience, signature or introspection, expiry, and permission/resource-level policies** per the actual token model.
 
-### 5.4. Khi client auth thất bại
+### 5.4. When Client Authentication Fails
 
-Các tình huống cần phân biệt:
-- Sai secret hoặc secret đã bị revoke/expired.
-- Sai `client_id`, tenant/issuer hoặc token endpoint.
-- Dùng `client_secret_post` trong khi client bị cấu hình Basic-only.
-- Client bị disable, grant type không được phép.
-- Scope/resource không hợp lệ.
-- Đồng hồ/issuer/key của phương thức assertion sai.
-- Rate limit, outage hoặc TLS/network error.
+Distinguish these scenarios:
+- Wrong secret or secret revoked/expired.
+- Wrong `client_id`, tenant/issuer, or token endpoint.
+- Using `client_secret_post` while the client is configured for Basic-only.
+- Client disabled, grant type disallowed.
+- Invalid scope/resource.
+- Wrong clock/issuer/key for assertion methods.
+- Rate limit, outage, or TLS/network error.
 
-**Không tự động fallback sang một client secret cũ đã bị thu hồi vì lỗi token endpoint**, và không log plaintext secret để debug.
+**Never automatically fall back to an old revoked client secret on token endpoint errors**, and never log plaintext secrets to debug.
 
-## 6. Chọn secret hay phương thức chứng thực khác
+## 6. Choosing Secrets vs. Other Authentication Methods
 
-Static client secret là một **shared credential**: dễ tích hợp nhưng khó bảo đảm không bị sao chép. Khi hệ thống hỗ trợ, có thể cân nhắc lựa chọn khác:
+A static client secret is a **shared credential**: easy to integrate, yet hard to guarantee it hasn't been copied. Where supported, consider alternatives:
 
-| Cơ chế | Ưu điểm | Rủi ro/giới hạn |
+| Mechanism | Advantages | Risks / Limitations |
 | --- | --- | --- |
-| **Client secret** | Tương thích rộng, dễ triển khai với confidential client. | Secret theft/reuse; phân phối/rotation và bản sao cần quản trị. |
-| **private_key_jwt** | Client không cần gửi private key; có thể bảo vệ key bằng HSM/KMS. | Quản lý key pair, issuer/jti/audience và rotation. |
-| **mTLS client authentication** | Chứng minh possession private key qua TLS, có thể gắn cert với client. | Certificate issuance, trust chain, proxy topology và revocation. |
-| **Workload identity federation** | Giảm static cross-cloud secrets; exchange assertion/tokens ngắn hạn. | Trust policy/issuer/subject/audience phải chặt, bootstrap bị compromise vẫn nguy hiểm. |
-| **Managed identity** | Platform xử lý phần lớn credential distribution/rotation theo capability. | Cloud/platform-specific; grants vẫn phải least privilege. |
-| **Public client + PKCE** | Phù hợp SPA/mobile không thể giữ secret. | Không phải client auth mạnh như confidential client; cần safeguards cho redirect/authorization. |
+| **Client secret** | Broad compatibility, easy confidential client setup. | Secret theft/reuse; distribution/rotation and copies require governance. |
+| **`private_key_jwt`** | Client never transmits private key; keys can live in HSM/KMS. | Managing key pairs, issuer/`jti`/audience, and rotation. |
+| **mTLS client authentication** | Proves private key possession over TLS; binds certs to clients. | Certificate issuance, trust chains, proxy topology, and revocation. |
+| **Workload identity federation** | Reduces static cross-cloud secrets; exchanges short-lived assertions/tokens. | Trust policy/issuer/subject/audience must be tight; bootstrap compromise still dangerous. |
+| **Managed identity** | Platform handles most credential distribution/rotation per capability. | Cloud/platform-specific; grants must still be least privilege. |
+| **Public client + PKCE** | Fits SPAs/mobile apps unable to keep secrets. | Not strong client auth like confidential clients; needs redirect/auth safeguards. |
 
-**Không có phương án nào miễn kiểm RBAC/ABAC, token validation và owner lifecycle.** Một workload token thời hạn ngắn nhưng trust policy cho mọi pipeline trong org vẫn có thể cấp quyền quá rộng.
+**No option exempts RBAC/ABAC, token validation, or owner lifecycle.** A short-lived workload token with a trust policy allowing every pipeline in the org can still over-privilege.
 
-### 6.1. Chỉ dùng client secret khi có thể giữ bí mật
+### 6.1. Only Use Client Secrets When Secrecy Can Be Maintained
 
-Câu hỏi trước khi chọn:
-1. Client chạy ở đâu? Browser, mobile, server, CI runner hay Kubernetes?
-2. Có thể bảo vệ secret khỏi người dùng cuối và khỏi process không được phép không?
-3. Có hỗ trợ managed identity, mTLS, private-key JWT hoặc federation không?
-4. Cần bảo đảm client attestation hay chỉ possession của một shared value?
-5. Có rotation/rollover không gián đoạn?
-6. Có thể hạn chế network, target, scope và environment không?
-7. Có owner thực và cơ chế decommission không?
+Questions before choosing:
+1. Where does the client run? Browser, mobile, server, CI runner, or Kubernetes?
+2. Can the secret be protected from end-users and unauthorized processes?
+3. Are managed identity, mTLS, private-key JWT, or federation supported?
+4. Is client attestation required, or only possession of a shared value?
+5. Is non-disruptive rotation/rollover available?
+6. Can network, target, scope, and environment be constrained?
+7. Is there a real owner and decommission process?
 
-### 6.2. Không gọi mọi giải pháp là “passwordless”
+### 6.2. Do Not Call Every Solution “Passwordless”
 
-Một client dùng `private_key_jwt` có thể không còn static **password-like shared secret**, nhưng vẫn dựa vào **private key** cần bảo vệ. Một managed identity giảm công việc lưu secret tại ứng dụng, nhưng vẫn có trust bootstrap/token issuance và quyền có thể bị lạm dụng nếu runtime bị chiếm.
+A client using `private_key_jwt` may lack a static **password-like shared secret**, yet still relies on a **private key** requiring protection. Managed identities reduce app secret storage work, yet still have trust bootstraps/token issuance and permissions that can be abused if the runtime is compromised.
 
-## 7. Client registration: phát hành secret theo identity và policy
+## 7. Client Registration: Issuing Secrets by Identity and Policy
 
-Một client secret chỉ có ý nghĩa trong **client registration** tương ứng ở AS. Đăng ký có thể gồm:
+A client secret only has meaning within its corresponding **client registration** at the AS. Registrations may contain:
 
-| Nhóm metadata | Ví dụ | Vì sao quan trọng? |
+| Metadata Group | Example | Why It Matters |
 | --- | --- | --- |
-| **Client identity** | `client_id`, tên hiển thị, owner, service catalog reference. | Attribution và quản trị vòng đời. |
-| **Client type/auth method** | confidential và `client_secret_basic`. | Tránh dùng secret sai ngữ cảnh. |
-| **Allowed grant types** | `client_credentials` hoặc `authorization_code`. | Giới hạn cách xin token. |
-| **Redirect URI** | Callback chính xác cho Authorization Code. | Ngăn token/code bị chuyển tới endpoint trái phép. |
-| **Scopes/resources** | Quyền ứng dụng/API và resource audience. | Least privilege theo action/resource. |
-| **Environment/tenant** | Production, staging, tenant-vn. | Tránh secret dev có quyền prod. |
-| **Secret lifecycle** | Issue time, expiry, rotation plan. | Giảm thời gian credential sống vô hạn. |
-| **Approval/risk** | Owner, Security approval với quyền nhạy cảm. | Tránh tự tạo app-only GlobalAdmin. |
-| **Status** | Active, Suspended, Retired. | Revoke client access khi không còn căn cứ. |
+| **Client identity** | `client_id`, display name, owner, service catalog reference. | Attribution and lifecycle governance. |
+| **Client type/auth method** | confidential and `client_secret_basic`. | Prevents using secrets in the wrong context. |
+| **Allowed grant types** | `client_credentials` or `authorization_code`. | Limits how tokens can be requested. |
+| **Redirect URI** | Exact callback for Authorization Code. | Prevents codes/tokens from redirecting to unauthorized endpoints. |
+| **Scopes/resources** | Application/API privileges and resource audience. | Least privilege by action/resource. |
+| **Environment/tenant** | Production, staging, `tenant-vn`. | Prevents dev secrets from holding prod rights. |
+| **Secret lifecycle** | Issue time, expiry, rotation plan. | Prevents indefinite credential lifetimes. |
+| **Approval/risk** | Owner, Security approval for sensitive rights. | Prevents self-granting app-only GlobalAdmin. |
+| **Status** | Active, Suspended, Retired. | Revokes client access when basis ends. |
 
-### 7.1. Service identity và OAuth client không nhất thiết 1–1
+### 7.1. Service Identity and OAuth Clients Are Not Always 1–1
 
-Có thể:
-- Một workload có **một client registration riêng cho từng target API/trust boundary**, hoặc
-- Một client đăng ký được dùng bởi nhiều instances cùng logical service nếu được thiết kế hợp lý.
+Options:
+- A workload may have **separate client registrations per target API/trust boundary**, or
+- One client registration shared across multiple instances of the same logical service when properly designed.
 
-Không dùng **một client secret chung cho development và production** hoặc cho unrelated services chỉ để đỡ tạo registration. Nếu nhiều services chia sẻ một secret, khó phân biệt actor và khó rotate khi một workload bị xâm nhập.
+Never use **one client secret across development and production** or across unrelated services merely to save registration effort. Sharing secrets across services obscures actor attribution and complicates rotation if one workload is compromised.
 
-### 7.2. Không tự cho developer xin scopes tùy ý
+### 7.2. Do Not Let Developers Arbitrarily Self-Assign Scopes
 
-Một developer có quyền tạo OAuth app không nhất thiết được cấp `payments:refund-all`, `directory:write-all` hay quyền quản trị mọi người dùng. **Application permission assignment**, admin consent hoặc role grant phải được **risk-based approval/SoD** theo policy, tách biệt với việc tạo client ID/secret.
+A developer allowed to register an OAuth app must not automatically be able to grant `payments:refund-all`, `directory:write-all`, or admin rights over all users. **Application permission assignment**, admin consent, or role grants must undergo **risk-based approval/SoD** per policy, separate from creating client IDs/secrets.
 
-## 8. Tạo secret: entropy, random và khả năng dự đoán
+## 8. Generating Secrets: Entropy, Randomness, and Predictability
 
-Client secret cần được sinh bằng **cryptographically secure random generator** hoặc qua cơ chế của AS/secret management platform. Đừng chọn:
-- Tên service + năm hiện tại.
-- Chuỗi `secret123` hoặc ID được hash.
-- Một password dùng chung cho nhiều clients.
-- Một giá trị lưu nguyên trong source code và nhân bản qua môi trường.
-- Chuỗi dễ đoán được tự tạo từ timestamp/hostname.
+Client secrets must be generated using a **cryptographically secure random generator** or via the AS/secret management platform's mechanism. Do not pick:
+- Service name + current year.
+- Strings like `secret123` or hashed IDs.
+- A single password reused across multiple clients.
+- A literal stored in source code and cloned across environments.
+- Predictable strings derived from timestamps/hostnames.
 
-### 8.1. Không có độ dài chung cho mọi provider
+### 8.1. No Universal Length Fits All Providers
 
-Mức entropy/định dạng phụ thuộc AS, client authentication method và yêu cầu security. Dùng **provider-generated high-entropy secrets** và cấu hình độ dài/thuộc tính theo policy; không suy một độ dài cố định là đủ cho mọi nền tảng.
+Required entropy/formatting depends on the AS, client authentication method, and security requirements. Use **provider-generated high-entropy secrets** and configure length/attributes per policy; do not assume a fixed character count suffices for all platforms.
 
-### 8.2. Client secret không nhất thiết phải con người ghi nhớ
+### 8.2. Client Secrets Do Not Need to Be Human-Memorable
 
-Một machine client có thể nhận secret từ vault bằng workload identity. Không cần secret ngắn hoặc dễ gõ. Nếu người phải copy secret vào UI, đó là một **distribution/operational risk** cần hạn chế và theo dõi.
+Machine clients can retrieve secrets from a vault via workload identity. Secrets never need to be short or easy to type. Requiring humans to copy secrets into UIs introduces a **distribution/operational risk** to minimize and monitor.
 
-### 8.3. One-time display và secret reference
+### 8.3. One-Time Display and Secret References
 
-Nhiều hệ thống chỉ hiển thị secret plaintext **một lần lúc tạo**. Điều này phù hợp với cách vận hành an toàn nhưng khiến mất secret phải **tạo credential mới/rotate**, không trông chờ “show again” hoặc backup plaintext không quản lý.
+Many systems display plaintext secrets **only once at creation**. This aligns with safe operations, yet means losing a secret requires **creating a replacement/rotating** rather than expecting “show again” or unmanaged plaintext backups.
 
 ~~~text
-Credential metadata (có thể lưu):
+Credential metadata (safe to store):
   credentialId: cred-billing-v3
   clientId: client-billing-prod
   createdAt: 2026-11-20T03:00:00Z
@@ -345,77 +345,77 @@ Credential metadata (có thể lưu):
   vaultRef: secret://finance/billing/oauth-client-v3
   ownerTeam: finance-data-platform
 
-KHÔNG đưa vào inventory/log:
-  client_secret plaintext
-  access_token đầy đủ
+DO NOT put into inventory/logs:
+  plaintext client_secret
+  full access_token
   private key / full session cookie
 ~~~
 
-`secret://...` chỉ là **tham chiếu minh họa**, không phải URI chuẩn cho mọi vault.
+`secret://...` is an **illustrative reference**, not a universal URI across all vaults.
 
-## 9. Lưu trữ và phân phối client secret
+## 9. Storing and Distributing Client Secrets
 
-### 9.1. Nguồn lưu ưu tiên
+### 9.1. Preferred Storage
 
-Tùy hạ tầng, dùng:
-- Secrets manager/vault có IAM, audit, access policies.
-- Secret store tích hợp với orchestrator, có bảo vệ encryption-at-rest và quyền runtime.
+Depending on infrastructure, use:
+- Secrets manager/vault with IAM, audit, and access policies.
+- Orchestrator-integrated secret store with encryption-at-rest and runtime permissions.
 - Platform-managed client credentials.
-- HSM/KMS khi cần tạo/chứng thực bằng khóa thay vì shared secret.
+- HSM/KMS when asymmetric key auth can replace shared secrets.
 
-**Vault không tự bảo đảm secret an toàn** nếu workload có `secrets:read-all`, mọi developer đều export được plaintext hoặc secret được copy vào log.
+**A vault does not guarantee safety** if workloads have `secrets:read-all`, any developer can export plaintext, or secrets get copied into logs.
 
-### 9.2. Không lưu ở những nơi không dành cho secret
+### 9.2. Never Store in Places Not Intended for Secrets
 
-- Repository Git hoặc template IaC chứa plaintext.
-- Frontend JavaScript, mobile/desktop app package.
-- Dockerfile/image layer và build artifact công khai.
-- Ticket, email, chat và tài liệu wiki không có secret controls.
-- Log request/response, APM span và crash dump.
-- URL query string, bookmark hoặc clipboard tự động chia sẻ.
-- CI/CD variable không được bảo vệ, có thể in trong logs/forked pipelines.
-- File backup hoặc snapshot không có encryption/access control phù hợp.
+- Git repositories or IaC templates containing plaintext.
+- Frontend JavaScript, mobile/desktop app packages.
+- Dockerfiles/image layers and public build artifacts.
+- Tickets, emails, chats, and wikis lacking secret controls.
+- Request/response logs, APM spans, and crash dumps.
+- URL query strings, bookmarks, or auto-synced clipboards.
+- Unprotected CI/CD variables printable in logs/forked pipelines.
+- Unencrypted backups or snapshots lacking access control.
 
-### 9.3. Environment variable: tiện nhưng không phải vault
+### 9.3. Environment Variables: Convenient, Not a Vault
 
-Ứng dụng có thể đọc secret qua environment variable sau khi platform phân phối. Tuy nhiên giá trị vẫn có thể lộ qua:
-- Process inspection/debug.
-- Crash dump hoặc diagnostic tooling.
-- Lệnh in environment.
+Apps can read secrets via environment variables injected by the platform. Yet values can still leak through:
+- Process inspection/debugging.
+- Crash dumps or diagnostic tooling.
+- Commands printing the environment.
 - Child process inheritance.
-- CI output hoặc logs khi bật verbose.
-- Cấu hình không được bảo vệ.
+- Verbose CI output or logs.
+- Unprotected configurations.
 
-Dùng env var chỉ là **một phương tiện phân phối tới runtime**; vẫn cần **nguồn vault, access restrictions, rotation, least privilege và redaction**.
+Env vars are merely **a runtime delivery vehicle**; **vault sources, access restrictions, rotation, least privilege, and redaction** are still required.
 
-### 9.4. Kubernetes Secrets không tự giải quyết mọi bài toán
+### 9.4. Kubernetes Secrets Do Not Solve Everything Alone
 
-Kubernetes Secret có thể chứa credential để Pod sử dụng, nhưng:
-- Quyền đọc Secret cần giới hạn bằng Kubernetes RBAC.
-- Cần encryption-at-rest/etcd protection theo cấu hình.
-- Workloads/containers có thể đọc Secret đã mount.
-- CI/CD và operator có thể lộ secret qua YAML/lệnh debug.
-- Đổi Secret không đồng nghĩa mọi process đã tải lại và AS đã rotate.
-- ServiceAccount/Pod permissions có thể mở đường đọc Secret khác.
+Kubernetes Secrets can deliver credentials to Pods, yet:
+- Secret read permissions must be restricted via Kubernetes RBAC.
+- Encryption-at-rest/etcd protection must be configured properly.
+- Workloads/containers can read mounted Secrets.
+- CI/CD and operators can leak secrets via YAML/debug commands.
+- Updating a Secret does not guarantee every process reloaded it or the AS rotated it.
+- ServiceAccount/Pod permissions might expose other Secrets.
 
-Với workload federation/managed identity phù hợp, có thể **tránh phải phân phối static client secret** qua cluster.
+With proper workload federation/managed identity, you can **avoid distributing static client secrets** across clusters altogether.
 
-## 10. CI/CD, Java backend và cấu hình runtime
+## 10. CI/CD, Java Backends, and Runtime Configuration
 
-### 10.1. Pipeline nên nhận identity thay vì secret của nhân viên
+### 10.1. Pipelines Should Use Their Own Identity Instead of Employee Secrets
 
-Không dùng OAuth client secret chứa trong profile của một engineer để deploy production. Khi người đó Mover/Leaver, pipeline có thể bị gián đoạn hoặc vẫn giữ credential đã biết. Thay vào đó:
-- Dùng workload identity/federation cho CI runner khi hỗ trợ.
-- Nếu phải dùng secret, lấy từ vault theo môi trường và job identity.
-- Chỉ cho protected branches/environments/workflows nhận production credentials.
-- Cần independent approval trước deployment nếu SoD policy yêu cầu.
-- Không cho build từ fork/PR không tin cậy đọc secrets.
-- Redact log, disable unneeded command tracing và giới hạn artifact retention.
+Never use an OAuth client secret tied to an engineer's profile for production deployments. When that person undergoes Mover/Leaver, pipelines may break or retain a known credential. Instead:
+- Use workload identity/federation for CI runners where supported.
+- If secrets are needed, fetch from vault scoped by environment and job identity.
+- Allow only protected branches/environments/workflows to receive production credentials.
+- Require independent deployment approval if SoD policy demands it.
+- Block builds from untrusted forks/PRs from reading secrets.
+- Redact logs, disable unnecessary command tracing, and limit artifact retention.
 
-### 10.2. Ví dụ cấu hình Spring Security OAuth client
+### 10.2. Spring Security OAuth Client Configuration Example
 
 ~~~yaml
-# application.yml - sơ đồ cấu hình minh họa, không chứa secret thật
+# application.yml - illustrative configuration layout, contains no real secrets
 spring:
   security:
     oauth2:
@@ -431,13 +431,13 @@ spring:
             token-uri: "https://idp.example.invalid/oauth2/token"
 ~~~
 
-Trong ứng dụng Java/Spring thực, hai giá trị `client-id` và `client-secret` nên được **bind qua runtime configuration/secret store có quyền kiểm soát**, không commit giá trị thật vào YAML. Cấu hình client authentication method (Basic/Post hoặc cơ chế khác) phải phù hợp provider và phiên bản framework. Đoạn trên **không đủ để chạy** nếu thiếu cấu hình HTTP client, resource scopes, connection/TLS và runtime secret injection.
+In real Java/Spring applications, both `client-id` and `client-secret` should be **bound via access-controlled runtime configuration/secret stores**, never committed as real values in YAML. Client authentication method config (Basic/Post or other) must align with provider and framework versions. The snippet above **is not runnable** without HTTP client config, resource scopes, connection/TLS settings, and runtime secret injection.
 
-### 10.3. Mã Java minh họa đọc secret
+### 10.3. Illustrative Java Code Reading a Secret
 
 ~~~java
-// Pseudocode Java: ví dụ về ranh giới trách nhiệm,
-// không dùng để in secret hoặc tự triển khai OAuth protocol.
+// Java pseudocode: illustrates responsibility boundaries,
+// not for printing secrets or rolling custom OAuth protocol code.
 String clientId = runtimeConfig.require("BILLING_OAUTH_CLIENT_ID");
 SecretHandle secret = secretsManager.open("finance/billing/oauth-client");
 
@@ -453,135 +453,135 @@ try {
 }
 ~~~
 
-**`SecretHandle`, `secretsManager` và `oauthClient` là API giả định**, không phải class JDK/Spring có sẵn. Trong thực tế nên dùng **OAuth client library đã được duy trì** để xử lý encoding, token caching, TLS, refresh, retry, log redaction và endpoint authentication. Không tự viết parser hoặc ghép URL chứa secret.
+**`SecretHandle`, `secretsManager`, and `oauthClient` are hypothetical APIs**, not built-in JDK/Spring classes. In practice, use a **maintained OAuth client library** to handle encoding, token caching, TLS, refresh, retries, log redaction, and endpoint authentication. Never write custom parsers or concatenate URLs containing secrets.
 
-### 10.4. Bảo vệ HTTP logging
+### 10.4. Protecting HTTP Logging
 
-Ngay cả với thư viện chuẩn, middleware có thể log request body/header. Khi debug `invalid_client`:
-- Chỉ log `client_id`, credential reference/version, endpoint identifier, error code và correlation ID.
-- Không log `Authorization` header chứa Basic.
-- Không log `client_secret` trong form body.
-- Không log toàn bộ token response.
-- Kiểm tra APM/proxy/tracing middleware có redaction thật sự.
-- Giới hạn quyền truy cập log và retention.
+Even with standard libraries, middleware may log request bodies/headers. When debugging `invalid_client`:
+- Log only `client_id`, credential reference/version, endpoint identifier, error code, and correlation ID.
+- Never log `Authorization` headers containing Basic credentials.
+- Never log `client_secret` in form bodies.
+- Never log full token responses.
+- Verify APM/proxy/tracing middleware actually performs redaction.
+- Restrict log access and retention.
 
-### 10.5. Debug mà không copy secret vào chat
+### 10.5. Debugging Without Pasting Secrets into Chat
 
-Một hướng điều tra an toàn:
-1. Xác nhận client ID và đúng AS/tenant.
-2. Xác nhận credential **version/expiry/status** qua metadata.
-3. Xác nhận phương thức client authentication cấu hình.
-4. Kiểm tra clock/TLS/network/AS status.
-5. Kiểm tra grant type và scope được phép.
-6. Dùng test với secret đã được bảo vệ trong runtime, không đưa plaintext vào ticket.
-7. Nếu nghi lộ, chuyển sang incident response/rotation.
+A safe investigation path:
+1. Confirm `client_id` and correct AS/tenant.
+2. Confirm credential **version/expiry/status** via metadata.
+3. Confirm configured client authentication method.
+4. Check clock/TLS/network/AS status.
+5. Check permitted grant types and scopes.
+6. Test with runtime-protected secrets rather than pasting plaintext into tickets.
+7. If exposure is suspected, transition to incident response/rotation.
 
-## 11. Rotation client secret: thay credential mà không ngừng dịch vụ
+## 11. Client Secret Rotation: Replacing Credentials Without Downtime
 
-**Rotation** là quá trình tạo secret mới, chuyển các workloads sang secret mới và **thu hồi secret cũ**, có kiểm chứng. Thường khó nhất không phải nút “Generate secret” mà là **xác định mọi nơi đang sử dụng**.
+**Rotation** is the process of creating a new secret, migrating workloads to it, and **revoking the old secret** with verification. Often the hardest part is not clicking “Generate secret,” but **identifying every place using it**.
 
-### 11.1. Kế hoạch xoay vòng có kiểm soát
+### 11.1. Controlled Rotation Plan
 
-1. **Inventory** client ID, owner, target AS, các replicas/jobs/environments và credential references.
-2. Kiểm tra AS có hỗ trợ **nhiều active secrets** hoặc grace period không.
-3. Tạo secret mới với entropy và expiry theo policy.
-4. Lưu secret mới trong vault, gán credential/version ID.
-5. Phân phối tới workloads đích qua pipeline đáng tin.
-6. Chuyển từng nhóm instances và xác minh token acquisition thành công.
-7. Kiểm tra API authorization với scope/resource **hợp lệ**.
-8. Theo dõi AS sign-in/token issuance bằng credential version nếu provider có telemetry.
-9. Đảm bảo không workload được phê duyệt nào còn dùng secret cũ.
-10. Thu hồi secret cũ và kiểm tra **old secret không được AS chấp nhận**.
-11. Reconcile grants/tokens còn sống và cập nhật inventory/audit.
+1. **Inventory** client ID, owner, target AS, replicas/jobs/environments, and credential references.
+2. Check if the AS supports **multiple active secrets** or a grace period.
+3. Create the new secret with policy-compliant entropy and expiry.
+4. Store the new secret in vault and assign a credential/version ID.
+5. Distribute to target workloads via trusted pipelines.
+6. Roll out groups of instances and verify token acquisition succeeds.
+7. Verify API authorization with **valid** scopes/resources.
+8. Monitor AS sign-in/token issuance by credential version if the provider offers telemetry.
+9. Ensure no approved workload still relies on the old secret.
+10. Revoke the old secret and verify **the old secret is rejected by the AS**.
+11. Reconcile surviving grants/tokens and update inventory/audits.
 
 ~~~mermaid
 flowchart TD
-    A["Credential V1 đang active"] --> B["Tạo V2 trong AS + vault"]
-    B --> C["Phân phối V2 tới workloads đã xác minh"]
+    A["Credential V1 active"] --> B["Create V2 in AS + vault"]
+    B --> C["Distribute V2 to verified workloads"]
     C --> D["Canary/rollout + token endpoint test"]
-    D --> E{"Tất cả instances hợp lệ dùng V2?"}
-    E -->|Không| F["Remediate dependencies; không xóa V1 bừa"]
+    D --> E{"All valid instances on V2?"}
+    E -->|No| F["Remediate dependencies; do not delete V1 blindly"]
     F --> D
-    E -->|Có| G["Disable/revoke V1"]
+    E -->|Yes| G["Disable/revoke V1"]
     G --> H["Readback: V1 rejected, V2 works"]
     H --> I["Audit, owner acknowledgement, next rotation"]
 ~~~
 
-### 11.2. Khi AS chỉ cho một secret active
+### 11.2. When the AS Allows Only One Active Secret
 
-Nếu provider chỉ hỗ trợ một secret mà không có overlap:
-- Cần **maintenance/cutover plan**, sự chuẩn bị ở mọi consumers và rollback policy.
-- Cân nhắc tạo client registration mới rồi chuyển từng workload nếu quyền/grants cho phép và đáp ứng risk.
-- Không âm thầm dừng production rồi tuyên bố rotation là “zero downtime”.
-- Thực hiện test trong staging hoặc môi trường cô lập tương ứng.
+If the provider supports only a single secret without overlap:
+- Prepare a **maintenance/cutover plan**, readiness across all consumers, and a rollback policy.
+- Consider creating a new client registration and migrating workloads gradually if grants allow and risk is met.
+- Never silently break production and claim rotation was “zero downtime.”
+- Test in staging or an equivalent isolated environment.
 
-### 11.3. Không giữ secret cũ mãi để “rollback”
+### 11.3. Do Not Keep the Old Secret Forever as “Rollback”
 
-Một secret cũ active vô hạn làm tăng attack surface. Rollback phải có **thời hạn, owner và phương án xử lý**. Nếu V1 đã bị nghi lộ, **không khôi phục V1** để sửa lỗi rollout; tạo credential mới và khôi phục trong giới hạn an toàn.
+An indefinitely active old secret expands the attack surface. Rollbacks must have an **expiry, owner, and remediation plan**. If V1 was suspected exposed, **never restore V1** to fix a rollout bug; issue a new credential and recover within safe limits.
 
-### 11.4. Rotation không chỉ là expiry metadata
+### 11.4. Rotation Is Not Just Expiry Metadata
 
-AS có thể lưu `expiresAt` cho secret, nhưng runtime có thể cache secret cũ, hoặc một bản sao khác chưa cập nhật. Cần kiểm tra:
-- Credential cũ thực sự bị AS từ chối.
-- Ứng dụng hợp lệ dùng V2.
-- Không có shadow clients/secrets ngoài inventory.
-- Các tokens cũ còn sống được xử lý theo risk.
-- Quyền target không bị mở rộng ngoài scope khi chuyển registration.
+The AS may store `expiresAt` for a secret, yet a runtime might cache the old secret or another replica remain unupdated. Verify:
+- Old credential is genuinely rejected by the AS.
+- Legitimate apps use V2.
+- No shadow clients/secrets exist outside inventory.
+- Surviving old tokens are addressed per risk.
+- Target permissions were not broadened during registration migration.
 
-## 12. Expiration, revocation, disable client và token validity
+## 12. Expiration, Revocation, Disabling Clients, and Token Validity
 
-Bốn thay đổi khác nhau:
+Four distinct changes:
 
-| Thao tác | Tác động chính | Không được suy ra |
+| Operation | Primary Effect | Do Not Infer |
 | --- | --- | --- |
-| **Secret expires** | AS ngừng chấp nhận secret đã quá hạn theo cấu hình. | Mọi access token đang sống bị chặn ngay. |
-| **Secret revoked/deleted** | Secret cũ không còn được dùng cho client authentication. | Client không còn credential khác hoặc không còn token cũ. |
-| **Client disabled/registration removed** | AS hạn chế/ngừng tương tác của client theo policy. | RS ở mọi nơi ngừng chấp nhận JWT tự chứa tức thì. |
-| **Token/session revoked** | Hủy một grant/token/session theo khả năng. | Mọi resource server offline đều lập tức nhận sự kiện. |
-| **Entitlement grant removed** | Client/principal không còn quyền tại resource/policy. | Token/authorization cache cũ chắc chắn đã hết. |
+| **Secret expires** | AS stops accepting expired secret per config. | All live access tokens are blocked immediately. |
+| **Secret revoked/deleted** | Old secret can no longer be used for client authentication. | Client holds no other credentials or old tokens. |
+| **Client disabled/registration removed** | AS restricts/halts client interactions per policy. | RSs everywhere instantly stop accepting self-contained JWTs. |
+| **Token/session revoked** | Invalidates a grant/token/session per capability. | Every offline resource server receives the event instantly. |
+| **Entitlement grant removed** | Client/principal loses resource/policy permissions. | Old token/authorization caches have definitely expired. |
 
-### 12.1. Một tình huống dư quyền
+### 12.1. Residual Privilege Scenario
 
 ~~~text
-09:00 Client dùng secret V1 xin access token có exp=10:00
-09:10 Security phát hiện V1 bị lộ
-09:12 AS revoke V1
-09:15 Kẻ tấn công thử dùng V1 xin token mới -> invalid_client
-09:20 Access token đã phát lúc 09:00 vẫn được RS chấp nhận,
-      nếu RS chỉ kiểm chữ ký/exp và không re-evaluate quyền.
-10:00 Token mới hết hạn
+09:00 Client uses secret V1 to get access token with exp=10:00
+09:10 Security detects V1 leaked
+09:12 AS revokes V1
+09:15 Attacker tries V1 to get new token -> invalid_client
+09:20 Access token issued at 09:00 is still accepted by RS,
+      if RS checks only signature/exp and does not re-evaluate rights.
+10:00 Token finally expires
 ~~~
 
-**Revoke client secret ngăn một đường xin token mới**, nhưng có thể cần **revoke access/refresh tokens, điều chỉnh target authorization và session control** để dừng quyền đã phát. Khả năng hủy JWT ngay phụ thuộc kiến trúc token, AS/RS và cache.
+**Revoking a client secret closes one path to mint new tokens**, yet may still require **revoking access/refresh tokens, adjusting target authorization, and session controls** to halt issued rights. Immediate JWT invalidation depends on token, AS/RS, and cache architecture.
 
-### 12.2. Token TTL và kiểm soát quyền runtime
+### 12.2. Token TTL and Runtime Access Controls
 
-Giảm access-token lifetime có thể giới hạn cửa sổ tồn dư, nhưng không thay:
-- Introspection hoặc authorization check hiện hành khi thích hợp.
+Reducing access-token lifetime shrinks the residual window, yet does not replace:
+- Introspection or current authorization checks when appropriate.
 - Event-driven role revocation.
 - Session invalidation.
 - Audience/scope enforcement.
 - Resource/tenant-level ABAC.
-- Detection và containment khi client identity bị xâm nhập.
+- Detection and containment when client identity is compromised.
 
-### 12.3. Đừng hiểu `invalid_client` là ứng dụng đã bị xóa
+### 12.3. Do Not Interpret `invalid_client` as Application Deleted
 
-`invalid_client` ở token endpoint có thể do secret sai, auth method sai, client bị disable hoặc vấn đề registration khác. Cần phân biệt **authentication failure** với **authorization denial** như scope/permissions không đủ, và với lỗi mạng/rate limiting.
+`invalid_client` at the token endpoint can result from a wrong secret, wrong auth method, disabled client, or other registration issues. Distinguish **authentication failures** from **authorization denials** like insufficient scopes/permissions, and from network/rate-limiting errors.
 
-## 13. Phát hiện và ứng phó khi client secret bị lộ
+## 13. Detecting and Responding When a Client Secret Leaks
 
-Các nguồn lộ phổ biến:
-- Commit Git, pull request, artifact và dependency cache.
-- CI log/terminal output.
-- Kubernetes Secret/Pod environment bị đọc trái phép.
-- Server log, APM trace, support bundle.
-- Ticket/chat/email hoặc screenshot.
-- Developer laptop bị compromise.
-- Memory/core dump.
-- Docker image layer hoặc infrastructure template.
-- Shared credential được copy giữa đội/environments.
+Common leak sources:
+- Git commits, pull requests, artifacts, and dependency caches.
+- CI logs/terminal output.
+- Unauthorized reads of Kubernetes Secrets/Pod environments.
+- Server logs, APM traces, support bundles.
+- Tickets/chats/emails or screenshots.
+- Compromised developer laptops.
+- Memory/core dumps.
+- Docker image layers or infrastructure templates.
+- Shared credentials copied across teams/environments.
 
-### 13.1. Xử lý theo thứ tự ưu tiên
+### 13.1. Prioritized Response
 
 ~~~mermaid
 flowchart TD
@@ -595,32 +595,32 @@ flowchart TD
     H --> V["Readback, audit, incident closure and root-cause fixes"]
 ~~~
 
-Trong tình huống khẩn, containment có thể được kích hoạt ngay sau khi xác định credential, **không chờ inventory hoàn hảo**. Nếu revoke làm dừng một dịch vụ trọng yếu, người điều phối incident phải cân bằng **ngăn lạm dụng và an toàn vận hành**, theo playbook có owner và quyền quyết định rõ.
+In emergencies, containment may trigger as soon as the credential is identified, **without waiting for a perfect inventory**. If revocation halts a critical service, the incident coordinator must balance **stopping abuse and operational safety**, following a playbook with clear owners and decision authority.
 
-### 13.2. Những câu hỏi điều tra
+### 13.2. Investigation Questions
 
-1. Secret của client nào, môi trường và tenant nào?
-2. Secret thực sự hiện diện ở đâu và từ khi nào?
-3. AS còn chấp nhận secret không, hay đã revoke?
-4. Client có `client_credentials` và quyền app-only nhạy cảm không?
-5. Có token requests bất thường theo IP, vùng, thời gian, agent hoặc source workload không?
-6. Scopes/permissions có bị mở rộng hay client registration bị chỉnh?
-7. Có access/refresh tokens hoặc sessions đã phát trước containment còn hoạt động không?
-8. API target có log hành động ngoài business purpose không?
-9. Secret được copy sang workloads khác hoặc shadow CI pipelines không?
-10. Có compromise của runtime/issuer trust khiến attacker xin credential mới dù đã rotation không?
+1. Which client, environment, and tenant does the secret belong to?
+2. Where was the secret actually present and since when?
+3. Does the AS still accept the secret, or was it revoked?
+4. Does the client have `client_credentials` and sensitive app-only rights?
+5. Are there anomalous token requests by IP, region, time, agent, or source workload?
+6. Were scopes/permissions expanded or client registration modified?
+7. Are access/refresh tokens or sessions issued before containment still active?
+8. Did target APIs log actions outside business purpose?
+9. Was the secret copied into other workloads or shadow CI pipelines?
+10. Is there runtime/issuer trust compromise letting the attacker request new credentials even after rotation?
 
-### 13.3. Rotation không giải quyết attacker đang chiếm workload
+### 13.3. Rotation Does Not Stop an Attacker Controlling the Workload
 
-Nếu kẻ tấn công vẫn kiểm soát runtime/CI runner và có quyền đọc vault, họ có thể lấy **V2** ngay khi được cấp. Cần xử lý **initial access, host/container compromise, vault permissions, deployment/trust policy và secrets distribution**, không chỉ thay một chuỗi.
+If the attacker still controls the runtime/CI runner with vault read access, they can grab **V2** as soon as it is issued. Remediate **initial access, host/container compromise, vault permissions, deployment/trust policies, and secrets distribution**, not just swap one string.
 
-### 13.4. Không “sửa log” để che lộ secret
+### 13.4. Do Not “Edit Logs” to Hide a Secret Leak
 
-Nếu secret đã xuất hiện trong repository hoặc logs, phải coi nó **đã có khả năng bị lộ** theo risk, thực hiện rotation/revocation cần thiết và xử lý artifacts/permissions/retention theo policy. Không xóa audit evidence của sự cố một cách trái quy trình; cần redaction/bảo vệ logs đúng thẩm quyền.
+If a secret appeared in a repository or logs, treat it as **potentially exposed** per risk, perform necessary rotation/revocation, and handle artifacts/permissions/retention per policy. Never delete incident audit evidence improperly; apply authorized redaction/log protection.
 
-## 14. Machine identity, service account và quyền sở hữu client secret
+## 14. Machine Identity, Service Accounts, and Client Secret Ownership
 
-Một OAuth client thường gắn với một **non-human identity** hoặc một backend app:
+An OAuth client typically maps to a **non-human identity** or backend app:
 
 ~~~text
 Service catalog entry:   billing-etl
@@ -634,144 +634,144 @@ Owner team:              finance-data-platform
 Approver:                finance-api/resource owner
 ~~~
 
-Bản đồ này giúp trả lời **ai có quyền đổi secret**, ai vận hành job và ai xác nhận role/scope có căn cứ. Không dựa duy nhất vào display name hoặc email người tạo client.
+This map answers **who can rotate the secret**, who operates the job, and who confirms role/scope justification. Never rely solely on display names or the creator's email.
 
-### 14.1. Người “tạo secret” không mặc nhiên là owner vĩnh viễn
+### 14.1. The Person Who “Created the Secret” Is Not Forever the Owner
 
-Một nhân viên có thể tạo registration trong giai đoạn khởi tạo. Khi họ chuyển công việc, service vẫn hoạt động. Ownership nên gắn **team/service catalog**, với người chịu trách nhiệm thực và quyền quản trị được cập nhật theo JML.
+An employee might create the registration during setup. When they change roles, the service keeps running. Ownership should bind to a **team/service catalog**, with accountable people and administrative permissions updated per JML.
 
-### 14.2. Ai được xem secret?
+### 14.2. Who Gets to View the Secret?
 
-**Owner không mặc nhiên cần quyền đọc plaintext secret.** Có thể cho owner:
-- Được xem metadata/expiry/usage.
-- Yêu cầu rotation theo policy.
-- Phê duyệt thay đổi quyền.
-- Theo dõi vault audit.
-- Triển khai qua pipeline mà không bao giờ thấy giá trị thực.
+**Owners do not inherently need permission to read plaintext secrets.** Owners can be granted ability to:
+- View metadata/expiry/usage.
+- Request rotation per policy.
+- Approve permission changes.
+- Monitor vault audits.
+- Deploy via pipelines without ever seeing the raw value.
 
-Điều này giảm nguy cơ credential bị copy bởi người quản trị, nhất là khi owner Mover/Leaver.
+This reduces the chance an admin copies credentials, especially when the owner undergoes Mover/Leaver.
 
-### 14.3. Tránh dùng human password thay client secret
+### 14.3. Avoid Using Human Passwords as Client Secrets
 
-Không cho automation dùng username/password của developer làm credential thường xuyên để xin token. Điều đó biến human account thành dependency vận hành, phá MFA/SSO/JML và làm mất attribution của workload. Hãy dùng **client/workload identity riêng** và cơ chế client authentication phù hợp.
+Never let automation use a developer's username/password as a routine credential to fetch tokens. That turns a human account into an operational dependency, breaks MFA/SSO/JML, and destroys workload attribution. Use a **dedicated client/workload identity** and suitable client auth method.
 
-## 15. Joiner: người mới và secret của workload
+## 15. Joiner: New Employees and Workload Secrets
 
-Khi một kỹ sư Joiner vào team Finance:
-- HRIS/contractor registry xác nhận identity và effective assignment.
-- IAM/IdP tạo named human account, gán MFA/SSO và quyền hỗ trợ tối thiểu.
-- Engineer có thể được cấp quyền **xem metadata client, deploy hoặc yêu cầu rotation** theo role.
-- Quyền đọc/export secret production cần kiểm soát đặc biệt và không phải mặc định.
-- Không gửi secret qua chat như cách “onboarding nhanh”.
-- Nếu cần vận hành production, dùng PAM/JIT hoặc CI workflow có phê duyệt, tránh human trực tiếp giữ secret.
-- Có audit người nào tạo/đổi credential, thông qua request nào.
+When an engineer Joins the Finance team:
+- HRIS/contractor registry confirms identity and effective assignment.
+- IAM/IdP creates a named human account, assigns MFA/SSO, and minimal supporting permissions.
+- The engineer may receive permissions to **view client metadata, deploy, or request rotations** per role.
+- Reading/exporting production secrets requires special controls and is not granted by default.
+- Never send secrets over chat as “fast onboarding.”
+- If production operations are needed, use PAM/JIT or approved CI workflows rather than humans directly holding secrets.
+- Audit who created/changed credentials and under which request.
 
-### 15.1. Machine Joiner là lifecycle khác
+### 15.1. Machine Joiner Is a Separate Lifecycle
 
-Một service mới phải:
-1. Có **business/service owner** và purpose.
-2. Đăng ký workload/client theo environment, tenant, app API.
-3. Định nghĩa grant type, scopes, role và token method.
-4. Tạo credential phù hợp hoặc federation trust.
-5. Lưu/phân phối secret an toàn nếu dùng.
-6. Test token acquisition và API authorization.
-7. Đăng ký rotation, expiry và access recertification.
-8. Xác minh **negative permissions** ngoài scope bị chặn.
+A new service must:
+1. Have a **business/service owner** and purpose.
+2. Register workload/client by environment, tenant, and target API.
+3. Define grant types, scopes, roles, and token method.
+4. Create appropriate credentials or federation trust.
+5. Store/distribute secrets securely if used.
+6. Test token acquisition and API authorization.
+7. Register rotation, expiry, and access recertification.
+8. Verify **negative permissions** out of scope are blocked.
 
-**Human Joiner không đồng nghĩa tự động được phép đọc client secret** của mọi service trong team.
+**Human Joiner does not automatically permit reading client secrets** of all services in the team.
 
-## 16. Mover: thay đổi owner, service role và quyền quản trị
+## 16. Mover: Changing Owners, Service Roles, and Admin Rights
 
-**Mover** thay đổi vị trí, phòng ban, team hoặc dự án. Khi một engineer phụ trách `billing-etl` chuyển nhóm, cần tách hai luồng:
+**Mover** changes position, department, team, or project. When an engineer managing `billing-etl` switches teams, separate two tracks:
 
-| Luồng | Hành động phù hợp |
+| Track | Appropriate Action |
 | --- | --- |
-| **Human Mover** | Thu hồi quyền cá nhân ở vault, IdP admin, OAuth registration management, CI/CD, cloud IAM nếu hết căn cứ. |
-| **Service continuity** | Giữ OAuth client đang phục vụ job hợp lệ, nhưng xác nhận owner/team mới. |
-| **Credential exposure review** | Đánh giá người cũ có thể đã xem/copy secret không; rotate nếu cần theo risk. |
-| **Entitlement review** | Scopes/role và target còn phù hợp với service không? |
-| **Approval route change** | Thay approver/sponsor nếu người cũ không còn authority. |
-| **Audit/reconciliation** | Kiểm tra quyền người cũ đã mất, client/app access đúng desired state. |
+| **Human Mover** | Revoke personal rights in vault, IdP admin, OAuth registration management, CI/CD, and cloud IAM where basis ended. |
+| **Service continuity** | Keep the OAuth client serving valid jobs, while confirming the new owner/team. |
+| **Credential exposure review** | Assess whether the former owner viewed/copied the secret; rotate if warranted by risk. |
+| **Entitlement review** | Do scopes/roles and targets still fit the service? |
+| **Approval route change** | Replace approver/sponsor if the former one no longer holds authority. |
+| **Audit/reconciliation** | Verify former owner's access is gone and client/app access matches desired state. |
 
-### 16.1. Không chờ cấp quyền mới mới gỡ quyền cũ
+### 16.1. Do Not Wait for New Rights Before Removing Old Rights
 
-Nếu engineer không còn có nhiệm vụ quản trị production secrets, gỡ vault access theo **Mover effectiveAt**, không giữ quyền cũ cho đến khi manager mới approve role khác. Nếu cần bàn giao, tạo exception hẹp/time-bound riêng có authority.
+If an engineer no longer administers production secrets, remove vault access at **Mover `effectiveAt`**, rather than leaving old rights until a new manager approves another role. If handover is needed, create a separate narrow/time-bound authorized exception.
 
-### 16.2. Service chuyển môi trường
+### 16.2. Service Moving Between Environments
 
-Nếu workload chuyển từ staging sang production:
-- Không copy secret staging rồi tăng scope thành production.
-- Đánh giá registration/client identity riêng theo trust boundary.
-- Gắn owner và approval đúng production.
-- Tách credential/vault/issuer/tenant.
-- Thu hồi staging grants không còn cần sau cutover.
-- Kiểm tra token audience, resource scope và negative tests.
+If a workload promotes from staging to production:
+- Never copy the staging secret and widen its scope to production.
+- Assess separate registration/client identity per trust boundary.
+- Attach production owner and approvals.
+- Isolate credentials/vault/issuer/tenant.
+- Revoke unneeded staging grants after cutover.
+- Verify token audience, resource scope, and negative tests.
 
-## 17. Leaver: nhân viên nghỉ không đồng nghĩa service ngừng
+## 17. Leaver: Employee Departure Does Not Mean Service Shutdown
 
-Khi người từng quản lý client secret rời tổ chức:
-1. Disable human IdP/SSO và privileged accounts theo chính sách.
-2. Gỡ quyền người đó ở vault, app registration, CI/CD, deployment, cloud roles và monitoring.
-3. Thu hồi personal access tokens, SSH keys và delegated approvals.
-4. Xác định họ **từng có khả năng biết/export secret nào**.
-5. Rotate/revoke secrets có rủi ro cùng kế hoạch giữ dịch vụ hoạt động.
-6. Bàn giao owner/team, escalation và rotation authority.
-7. Kiểm tra access tokens/sessions/target grants có liên quan.
-8. Đối soát quyền quản trị trực tiếp/gián tiếp và audit sau Leaver.
+When someone who managed a client secret leaves the organization:
+1. Disable human IdP/SSO and privileged accounts per policy.
+2. Remove their rights across vault, app registrations, CI/CD, deployment, cloud roles, and monitoring.
+3. Revoke personal access tokens, SSH keys, and delegated approvals.
+4. Identify which secrets they **could have viewed/exported**.
+5. Rotate/revoke at-risk secrets alongside plans to keep valid services running.
+6. Hand over owner/team, escalation, and rotation authority.
+7. Check associated access tokens/sessions/target grants.
+8. Reconcile direct/indirect admin rights and audit post-Leaver.
 
-### 17.1. Đừng xóa client registration đang dùng chỉ vì creator nghỉ
+### 17.1. Do Not Delete an Active Client Registration Just Because Its Creator Left
 
-Client `billing-etl-prod` vẫn có thể là một machine identity hợp lệ. Xóa registration đột ngột sẽ làm service không xin được token và có thể ngừng xử lý giao dịch. Hành động đúng là **offboard người**, đánh giá exposure và quản lý service owner riêng.
+Client `billing-etl-prod` may remain a valid machine identity. Abruptly deleting the registration stops the service from obtaining tokens and can halt transaction processing. The right action is to **offboard the person**, assess exposure, and govern the service owner separately.
 
-### 17.2. Khi client/service thật sự retired
+### 17.2. When the Client/Service Truly Retires
 
-Nếu `billing-etl` ngừng hoạt động:
-- Disable application/client credential ở AS.
-- Revoke all secrets, client assertions/trust bindings và OAuth grants cần thu hồi.
-- Thu hồi app-only roles, resource permissions và direct grants tại target.
-- Ngừng CI pipelines, scheduled tasks và secret synchronization có thể tái cấp credential.
-- Xử lý tokens/sessions còn sống theo risk và khả năng.
-- Readback desired vs actual và kiểm tra không xin token mới hoặc gọi API trái scope được.
-- Giữ audit evidence theo retention policy.
+If `billing-etl` shuts down:
+- Disable application/client credentials at the AS.
+- Revoke all secrets, client assertions/trust bindings, and OAuth grants needing revocation.
+- Revoke app-only roles, resource permissions, and direct grants at targets.
+- Stop CI pipelines, scheduled tasks, and secret syncs that could re-provision credentials.
+- Handle surviving tokens/sessions per risk and capability.
+- Read back desired vs. actual and verify no new tokens or out-of-scope API calls succeed.
+- Retain audit evidence per retention policy.
 
-### 17.3. Rehire không dùng lại secret cũ
+### 17.3. Rehires Must Not Reuse Old Secrets
 
-Kỹ sư tái tuyển chỉ được cấp role quản trị dựa trên assignment mới và approval hiện tại. Không tự khôi phục quyền vào client secrets đã từng biết, hoặc trạng thái vault role từ lần làm việc trước.
+A rehired engineer only receives administrative roles based on current assignments and approvals. Never automatically restore access to previously known client secrets or vault roles from prior employment.
 
-## 18. IdP, SSO, SCIM và OAuth client credential
+## 18. IdP, SSO, SCIM, and OAuth Client Credentials
 
-### 18.1. IdP/SSO và client authentication
+### 18.1. IdP/SSO and Client Authentication
 
-IdP có thể đồng thời:
-- Xác thực human users qua SSO/OIDC/SAML.
-- Là OAuth/OIDC Authorization Server cho backend apps.
-- Quản lý client registration, client secrets và access/refresh tokens.
-- Phát hành workload assertions hoặc hỗ trợ federation.
-- Cấp role/groups/claims theo policy.
+An IdP may simultaneously:
+- Authenticate human users via SSO/OIDC/SAML.
+- Serve as the OAuth/OIDC Authorization Server for backend apps.
+- Manage client registrations, client secrets, and access/refresh tokens.
+- Issue workload assertions or support federation.
+- Issue roles/groups/claims per policy.
 
-**Client secret không phải SSO password của người dùng.** Trong Client Credentials grant, không nhất thiết có browser, redirect hay human session; còn trong Authorization Code, người dùng xác thực qua IdP nhưng **backend client authentication** là lớp riêng.
+**A client secret is not a user's SSO password.** In Client Credentials grant, there may be no browser, redirect, or human session; in Authorization Code, users authenticate via IdP while **backend client authentication** is a distinct layer.
 
-### 18.2. SCIM không phải chuẩn chung để rotate OAuth client secret
+### 18.2. SCIM Is Not a Universal Standard to Rotate OAuth Client Secrets
 
-**SCIM 2.0** chuẩn hóa những thao tác provisioning phổ biến cho **User/Group**, kèm extension theo provider. Nó **không chuẩn hóa chung quy trình tạo/rotate/revoke client secret của mọi OAuth client**. Việc quản trị OAuth registrations thường qua **Authorization Server admin API/console, dynamic client registration theo capability, secret manager và workflow riêng**.
+**SCIM 2.0** standardizes common provisioning operations for **Users/Groups**, with provider extensions. It **does not standardize creating/rotating/revoking client secrets across all OAuth clients**. Managing OAuth registrations usually occurs through **Authorization Server admin APIs/consoles, dynamic client registration where supported, secret managers, and custom workflows**.
 
-Một User/Group bị SCIM deprovision không tự khiến client secret khác của một service bị revoke. Phải inventory và xử lý **đúng credential source**.
+SCIM-deprovisioning a User/Group does not automatically revoke another service's client secret. Inventory and remediate at the **correct credential source**.
 
-### 18.3. Application assignment khác client secret
+### 18.3. Application Assignment Differs from Client Secret
 
-Một user có thể được assign ứng dụng qua IdP/SSO; một service OAuth client lại có **app-only roles/scopes** độc lập. Gỡ user khỏi app group chưa chắc gỡ quyền application-only của service. Ngược lại, revoke client secret có thể làm service ngừng gọi API nhưng không chặn SSO của user trên app.
+A user may be assigned an application via IdP/SSO; a service OAuth client has independent **app-only roles/scopes**. Removing a user from an app group does not necessarily remove a service's application-only rights. Conversely, revoking a client secret may stop a service from calling an API without blocking user SSO to the app.
 
-## 19. RBAC/ABAC: client secret không thay thế authorization
+## 19. RBAC/ABAC: Client Secrets Do Not Replace Authorization
 
-Một AS xác thực đúng client rồi có thể phát access token theo **allowed grants**. Resource Server vẫn phải đánh giá:
-- Token issuer và audience đúng.
-- Token expiry/signature hoặc introspection hợp lệ.
-- Scopes/app roles do AS cấp có quyền action không.
-- Resource/tenant/object thuộc phạm vi nào.
-- Subject/client có đang active, service còn cần quyền không.
-- Policy ABAC theo environment, classification và context.
-- SoD/transaction constraints khi có.
-- Grant có bị revoke hoặc token/session đã bị vô hiệu hóa không.
+After authenticating the client, an AS may issue an access token per **allowed grants**. The Resource Server must still evaluate:
+- Correct token issuer and audience.
+- Valid token expiry/signature or introspection.
+- Whether AS-issued scopes/app roles permit the action.
+- Which resource/tenant/object is in scope.
+- Whether the subject/client is active and the service still needs access.
+- ABAC policies by environment, classification, and context.
+- SoD/transaction constraints where applicable.
+- Whether grants were revoked or tokens/sessions invalidated.
 
 ~~~text
 permitWriteSummary =
@@ -785,115 +785,115 @@ permitWriteSummary =
     AND currentPolicyAllows("summary:write", resource)
 ~~~
 
-Đây là **pseudocode khái niệm**. Trong thực tế không nên tin client-supplied `tenantId` hoặc `role` chỉ từ header/body; phải lấy context/claims từ nguồn đáng tin và kiểm resource bên server.
+This is **conceptual pseudocode**. In practice, never trust client-supplied `tenantId` or `role` solely from headers/bodies; obtain context/claims from trusted sources and check resources server-side.
 
-### 19.1. Không tự nâng scope bằng request token
+### 19.1. Do Not Self-Elevate Scopes in Token Requests
 
-Nếu đăng ký chỉ cho `report:read`, gửi `scope=finance:admin` không phải bằng chứng quyền admin. AS phải giới hạn token dựa trên **grant/role đã phê duyệt**, không theo ý muốn client.
+If registered only for `report:read`, sending `scope=finance:admin` does not prove admin privileges. The AS must restrict tokens based on **approved grants/roles**, not client wishes.
 
-### 19.2. Least privilege khi cấp application permission
+### 19.2. Least Privilege When Granting Application Permissions
 
-- Tách `finance:summary.read` và `finance:summary.write`.
-- Không cấp `directory:write-all` cho một job chỉ đọc báo cáo.
-- Giới hạn production vs staging và tenant.
-- Tránh secret có quyền mint tokens cho nhiều resources không liên quan.
-- Kiểm tra direct grants/resource policies ngoài OAuth scope.
-- Dùng thời hạn và review cho đặc quyền tạm.
-- Xét khả năng client tự tạo secret mới hoặc tự gán role; đó là đường privilege escalation.
+- Separate `finance:summary.read` and `finance:summary.write`.
+- Never grant `directory:write-all` to a read-only reporting job.
+- Isolate production vs. staging and tenants.
+- Avoid secrets permitted to mint tokens for unrelated resources.
+- Check direct grants/resource policies outside OAuth scopes.
+- Use expirations and reviews for temporary privileges.
+- Assess whether the client can create new secrets or self-assign roles; that is a privilege escalation path.
 
-### 19.3. SoD trong app-only automation
+### 19.3. SoD in App-Only Automation
 
-Một pipeline có client secret cho cả **build, approve release, deploy production và chỉnh IAM policy** có thể tự hoàn thành chuỗi hành động nhạy cảm. Cần phân tách identities/authorities và independent approval theo risk. Một token machine-to-machine không miễn kiểm SoD chỉ vì không có end user.
+A pipeline whose client secret allows **building, approving releases, deploying to production, and editing IAM policies** can complete a sensitive chain unilaterally. Separate identities/authorities and enforce independent approvals per risk. A machine-to-machine token is not exempt from SoD simply because no end user is present.
 
-## 20. Quản trị đặc quyền: PAM, JIT và client secret
+## 20. Privileged Governance: PAM, JIT, and Client Secrets
 
-### 20.1. PAM chủ yếu kiểm soát privileged use, không chỉ secret storage
+### 20.1. PAM Primarily Controls Privileged Use, Not Just Secret Storage
 
-Secrets manager/vault giúp lưu secret; **PAM** có thể thêm checkout, approval, session controls, JIT activation, rotation và audit cho privileged workflows tùy sản phẩm. Nếu client secret có khả năng xin **cloud-admin app-only tokens**, đây là một privileged credential đáng được quản trị nghiêm ngặt.
+Secrets managers/vaults store secrets; **PAM** can add checkouts, approvals, session controls, JIT activation, rotation, and auditing for privileged workflows depending on the product. If a client secret can request **cloud-admin app-only tokens**, it is a privileged credential deserving strict governance.
 
-### 20.2. Đặc quyền tạm phải có hạn thật sự
+### 20.2. Temporary Privileges Must Truly Expire
 
-Một secret dùng dài hạn cho service có thể vẫn được phép giữ trong vault theo policy, nhưng quyền `GlobalAdmin` dành cho một incident nên được cấp **time-bound** bằng JIT/grant/policy riêng, không đổi cả ứng dụng sang standing admin rồi quên hạ quyền.
+A long-lived service secret may remain permitted in a vault per policy, yet a `GlobalAdmin` permission needed for an incident should be granted **time-bound** via separate JIT/grants/policies rather than promoting the whole app to standing admin and forgetting to downgrade it.
 
-Khi incident đóng:
-- Revoke temporary app role/grant.
-- Hạ quyền client nếu đã được mở rộng.
-- Revoke/rotate credential nếu có exposure hoặc policy yêu cầu.
-- Kiểm tra access token/session còn cho privileged action không.
-- Readback target and audit.
+When the incident closes:
+- Revoke temporary app roles/grants.
+- Downgrade client privileges if expanded.
+- Revoke/rotate credentials if exposed or required by policy.
+- Check whether surviving access tokens/sessions still permit privileged actions.
+- Read back targets and audit.
 
-### 20.3. Break-glass không phải phát client secret admin qua chat
+### 20.3. Break-Glass Does Not Mean Sharing Admin Client Secrets in Chat
 
-Khi IdP/SSO/PAM outage, đường recovery cần được **thiết kế và kiểm thử trước**, có credential custody, người thực sự dùng được nhận diện, logging hoặc evidence dự phòng. Không gửi OAuth admin client secret vào nhóm chat để “cả đội tạm dùng”. Nếu recovery workflow dùng non-human identity, vẫn phải có owner, scope, duration, audit và post-use credential controls.
+During an IdP/SSO/PAM outage, recovery paths must be **pre-designed and tested**, with credential custody, identifiable actual users, and fallback logging/evidence. Never drop an OAuth admin client secret into a group chat for “the whole team to use temporarily.” If a recovery workflow uses a non-human identity, it still requires an owner, scope, duration, audit, and post-use credential controls.
 
-## 21. Tách môi trường, tenant và resource audience
+## 21. Separating Environments, Tenants, and Resource Audiences
 
-Một secret production bị lộ trong dev environment sẽ tạo đường tấn công xuyên môi trường nếu registration/trust/scope dùng chung.
+A production secret leaked in a dev environment creates a cross-environment attack path if registrations/trusts/scopes are shared.
 
-| Thuộc tính | Development | Production |
+| Attribute | Development | Production |
 | --- | --- | --- |
 | Client registration | `client-billing-dev` | `client-billing-prod` |
 | Secret/vault path | Dev-scoped. | Protected production secret store. |
-| Token issuer/tenant | Dev issuer/tenant theo thiết kế. | Prod issuer/tenant tin cậy. |
+| Token issuer/tenant | Dev issuer/tenant per design. | Trusted prod issuer/tenant. |
 | API audience | Dev finance API. | Prod finance API. |
-| Scopes | Test/data giả lập. | Chỉ production resources được approve. |
+| Scopes | Synthetic test data. | Only approved production resources. |
 | CI job authority | Dev pipeline/runner. | Protected production environment/workflow. |
-| Approval/rotation | Dev owner. | Production owner, Security khi risk yêu cầu. |
+| Approval/rotation | Dev owner. | Production owner, Security when required by risk. |
 | Audit | Development telemetry. | Protected production audit. |
 
-### 21.1. Một tên có đuôi “prod” chưa tạo security boundary
+### 21.1. Suffixing “prod” Does Not Create a Security Boundary
 
-Nếu dev secret vẫn có thể xin token cho production resource server do misconfigured issuer/trust, tên hiển thị không bảo vệ được. Cần **issuer, audience, registration, permission và resource-side tenant policy** thực sự tách biệt.
+If a dev secret can still request tokens for a production resource server due to misconfigured issuers/trusts, display names offer no protection. Enforce truly separated **issuers, audiences, registrations, permissions, and resource-side tenant policies**.
 
-### 21.2. Multi-tenant applications
+### 21.2. Multi-Tenant Applications
 
-Một backend có thể phục vụ nhiều tenants. Client authentication thành công chưa cho phép nó đọc mọi tenant. Phải xác định:
-- Client được phép xử lý tenant nào.
-- Flow app-only hay delegated on-behalf-of user.
-- Token audience/scopes có đủ không.
-- Resource ownership và object-level policy.
-- Tenant context có được xác minh server-side không.
-- Nếu client đóng vai trò deputy cho user, user authorization có được kiểm tra không.
+A backend may serve multiple tenants. Successful client authentication does not let it read all tenants. Determine:
+- Which tenants the client is permitted to process.
+- App-only vs. delegated on-behalf-of user flow.
+- Whether token audience/scopes suffice.
+- Resource ownership and object-level policies.
+- Whether tenant context is verified server-side.
+- If the client acts as a user's deputy, whether user authorization is verified.
 
-## 22. Rủi ro confused deputy và client secret của backend
+## 22. Confused Deputy Risks and Backend Client Secrets
 
-Một backend có secret app-only mạnh có thể trở thành **confused deputy** nếu nó dùng quyền của mình để thực hiện yêu cầu của user mà không kiểm tra user authorization.
+A backend with a powerful app-only secret can become a **confused deputy** if it uses its own privileges to execute a user's request without checking user authorization.
 
-Ví dụ:
-- Lan chỉ được xem `document-1`.
-- `portal-api` giữ secret xin access token `documents:read-all`.
-- Frontend gửi `documentId=document-999`.
-- Backend dùng app-only token để đọc tài liệu mà **không kiểm quyền của Lan**.
+Example:
+- Lan may only view `document-1`.
+- `portal-api` holds a secret requesting `documents:read-all` access tokens.
+- Frontend sends `documentId=document-999`.
+- Backend uses its app-only token to read the document **without checking Lan's permissions**.
 
-**Client secret đúng và access token hợp lệ không ngăn được lỗi này.**
+**Valid client secrets and valid access tokens do not prevent this bug.**
 
-### 22.1. Phương án kiểm soát
+### 22.1. Control Options
 
-- Resource API kiểm authorization theo **end-user context** khi thao tác có ủy quyền người dùng.
-- Dùng delegated/OBO flow hoặc token exchange khi được hỗ trợ và đúng trust policy.
-- Giới hạn app-only permissions tới nhiệm vụ backend thực sự cần.
-- Kiểm object/tenant permission tại resource, không chỉ gateway.
-- Không tin `userId` hoặc `tenantId` do browser tự khai.
-- Audit **actor workload** và **actor human** khi cả hai liên quan.
+- Resource API checks authorization against **end-user context** when actions are user-delegated.
+- Use delegated/OBO flows or token exchange where supported and compliant with trust policy.
+- Restrict app-only permissions strictly to required backend tasks.
+- Enforce object/tenant permissions at the resource, not only the gateway.
+- Never trust browser-supplied `userId` or `tenantId`.
+- Audit both **workload actor** and **human actor** when both are involved.
 
-### 22.2. App-only không phải luôn sai
+### 22.2. App-Only Is Not Always Wrong
 
-Một batch ETL độc lập thực hiện báo cáo định kỳ có thể chính đáng dùng app-only token, không có người dùng cuối. Điều quan trọng là **đúng authorization model**, chứ không phải yêu cầu mọi request của máy đều mang một user token.
+An independent ETL batch generating scheduled reports can legitimately use an app-only token with no end user. What matters is the **right authorization model**, not forcing every machine request to carry a user token.
 
-## 23. State machine cho credential và OAuth client
+## 23. State Machine for Credentials and OAuth Clients
 
-**Client registration**, **client secret**, **token** và **service lifecycle** có thể có những trạng thái độc lập:
+**Client registration**, **client secret**, **token**, and **service lifecycle** can have independent states:
 
-| Đối tượng | State minh họa | Ý nghĩa |
+| Entity | Illustrative States | Meaning |
 | --- | --- | --- |
-| Client registration | REGISTERED, ACTIVE, DISABLED, RETIRED | Client còn có thể xin token theo policy không. |
-| Client secret | CREATED, ACTIVE, ROTATING, REVOKED, EXPIRED | Credential cụ thể còn được AS chấp nhận không. |
-| Workload/service | DEPLOYED, CHANGED, SUSPENDED, RETIRED | Service có còn căn cứ kinh doanh không. |
-| Access token | ISSUED, VALID, EXPIRED, REVOKED/INVALID | Resource server còn chấp nhận token theo cơ chế không. |
-| Entitlement | REQUESTED, APPROVED, PROVISIONED, REMOVED, VERIFIED | Quyền hiện có tại target có đúng desired state không. |
-| JML human owner | JOINER, MOVER, LEAVER | Ai còn thẩm quyền quản lý registration/secret. |
+| Client registration | `REGISTERED`, `ACTIVE`, `DISABLED`, `RETIRED` | Can the client still request tokens per policy? |
+| Client secret | `CREATED`, `ACTIVE`, `ROTATING`, `REVOKED`, `EXPIRED` | Does the AS still accept this specific credential? |
+| Workload/service | `DEPLOYED`, `CHANGED`, `SUSPENDED`, `RETIRED` | Does the service still have a business basis? |
+| Access token | `ISSUED`, `VALID`, `EXPIRED`, `REVOKED/INVALID` | Do resource servers still accept the token per mechanism? |
+| Entitlement | `REQUESTED`, `APPROVED`, `PROVISIONED`, `REMOVED`, `VERIFIED` | Do current target rights match desired state? |
+| JML human owner | `JOINER`, `MOVER`, `LEAVER` | Who retains authority to manage registrations/secrets? |
 
-Đây là các **state khái niệm**, không phải enum chuẩn OAuth, OIDC, SCIM hoặc một sản phẩm.
+These are **conceptual states**, not standard enums in OAuth, OIDC, SCIM, or any specific product.
 
 ~~~mermaid
 stateDiagram-v2
@@ -909,43 +909,43 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-**Không suy secret ở trạng thái REVOKED ⇒ client và mọi tokens đều VERIFIED_CLOSED**. Phải theo dõi **tất cả** credential versions và hiệu lực access tokens, target grants nếu cần.
+**Do not infer `secret in REVOKED state ⇒ client and all tokens are VERIFIED_CLOSED`.** Track **all** credential versions, live access tokens, and target grants as needed.
 
-## 24. Audit và detection cho client secret
+## 24. Auditing and Detection for Client Secrets
 
-### 24.1. Những event nên có
+### 24.1. Events to Capture
 
-| Event | Metadata nên ghi | Không ghi |
+| Event | Metadata to Log | Do Not Log |
 | --- | --- | --- |
 | Client registered | Client ID, owner, actor, grant types, policy, timestamp. | Plaintext secret. |
-| Secret generated | Credential reference/version, actor, expiry, vault path. | Giá trị secret. |
-| Secret read/checkout | Actor/workload identity, source, purpose, vault audit ID. | Plaintext secret trong log. |
-| Token request | Client ID, grant type, requested/issued scopes, method, result, source signals. | Authorization Basic header, raw body secret, full token. |
-| Failed client auth | Error code, client ID nếu xác định được, correlation ID, risk signal. | Secret thử nghiệm và body raw. |
+| Secret generated | Credential reference/version, actor, expiry, vault path. | Secret value. |
+| Secret read/checkout | Actor/workload identity, source, purpose, vault audit ID. | Plaintext secret in logs. |
+| Token request | Client ID, grant type, requested/issued scopes, method, result, source signals. | `Authorization` Basic header, raw body secret, full token. |
+| Failed client auth | Error code, client ID if identifiable, correlation ID, risk signal. | Attempted secret and raw body. |
 | Credential rotated | Old/new credential refs, approver, execution time, target outcome. | V1/V2 plaintext. |
-| Client disabled | Owner, reason, policy, approvals, resulting status. | Sensitive incident payload không cần. |
+| Client disabled | Owner, reason, policy, approvals, resulting status. | Unnecessary sensitive incident payload. |
 | Grant changed | Role/scope/resource diff, actor, risk approval. | Raw tokens. |
 | Target verification | Desired/actual permission, test/evidence ref, timestamp. | Test credentials. |
 
-### 24.2. Cảnh báo có giá trị
+### 24.2. Valuable Alerts
 
-- Token requests bất thường từ **nguồn ngoài runtime đã đăng ký**.
-- Client credentials dùng trong thời gian app đã retired.
-- Nhiều lần `invalid_client` sau rotation (workload cũ chưa migrate hoặc brute-force).
-- App-only client bất ngờ xin scope mới/quyền admin.
-- Secret bị tạo/đổi bởi nhân sự không còn owner authority.
-- Vault reads từ workstation/developer không thuộc approved runbook.
-- Secret production xuất hiện trong CI logs/repository scanning.
-- Nhiều clients dùng cùng secret nếu provider cho phép điều tra.
-- Credential hết hạn hoặc sắp hết hạn nhưng không có owner/rotation plan.
-- Kẻ tấn công dùng token còn sống sau secret revocation.
-- Client được tái tạo bởi automation cũ sau disable/deprovision.
+- Anomalous token requests from **sources outside registered runtimes**.
+- Client credentials used while the app is retired.
+- Spikes in `invalid_client` after rotation (unmigrated old workloads or brute force).
+- App-only client suddenly requesting new scopes/admin rights.
+- Secrets created/changed by personnel who lost owner authority.
+- Vault reads from developer workstations outside approved runbooks.
+- Production secrets detected in CI logs/repo scans.
+- Multiple clients sharing the same secret if provider telemetry supports checking.
+- Expired or soon-expiring credentials lacking an owner/rotation plan.
+- Attacker using surviving tokens after secret revocation.
+- Clients re-created by stale automation after disable/deprovision.
 
-### 24.3. Không overclaim từ log
+### 24.3. Do Not Overclaim from Logs
 
-Một token request bằng client ID hợp lệ không chứng minh workload gốc thực hiện. Nên đối chiếu **workload identity, network/context, issuer, credential version, trusted runtime telemetry và target actions**. IP alone không phải bằng chứng định danh chắc chắn khi có NAT/proxies/ephemeral infrastructure.
+A token request using a valid client ID does not prove the original workload made it. Correlate **workload identity, network/context, issuer, credential version, trusted runtime telemetry, and target actions**. IP alone is inconclusive given NATs/proxies/ephemeral infrastructure.
 
-## 25. JSON hồ sơ quản trị client secret minh họa
+## 25. Illustrative Client Secret Governance JSON Record
 
 ~~~json
 {
@@ -984,9 +984,9 @@ Một token request bằng client ID hợp lệ không chứng minh workload g�
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải schema chuẩn OIDC Dynamic Client Registration hoặc SCIM. Không lưu plaintext secret ở record; `vaultRef` chỉ là tham chiếu. Một record `VERIFIED_SCOPED` cần evidence target thực tế, không được tự suy từ metadata.
+This is an **illustrative internal schema**, not a standard OIDC Dynamic Client Registration or SCIM schema. Never store plaintext secrets in the record; `vaultRef` is only a reference. A `VERIFIED_SCOPED` status requires actual target evidence, never assumed solely from metadata.
 
-### 25.1. Event khi rotation
+### 25.1. Rotation Event
 
 ~~~json
 {
@@ -1005,9 +1005,9 @@ Một token request bằng client ID hợp lệ không chứng minh workload g�
 }
 ~~~
 
-Timestamp và ID minh họa. Trong hệ thống thật, log rotation nên gắn **correlationId, AS target, token endpoint test scope và evidence reference**, không đưa cả request header/secret value.
+Timestamps and IDs are illustrative. In production systems, rotation logs should include **correlationId, target AS, token endpoint test scope, and evidence reference**, without request headers/secret values.
 
-## 26. Pseudocode: lựa chọn cách xác thực OAuth client
+## 26. Pseudocode: Selecting OAuth Client Authentication
 
 ~~~text
 function chooseClientAuthentication(application):
@@ -1027,9 +1027,9 @@ function chooseClientAuthentication(application):
     return REDESIGN_OR_REJECT_INSECURE_CREDENTIAL_ARCHITECTURE
 ~~~
 
-Đây là **quy tắc quyết định gợi ý**, không khẳng định một phương thức luôn tốt nhất cho mọi threat model. Lựa chọn cụ thể cần xét AS/RS interoperability, standards profile, trust, availability, cost và rotation.
+This is a **suggested decision rule**, not an assertion that one method is always best for every threat model. Specific choices depend on AS/RS interoperability, standards profiles, trust, availability, cost, and rotation.
 
-## 27. Pseudocode: sử dụng secret an toàn trong workload
+## 27. Pseudocode: Using Secrets Safely in a Workload
 
 ~~~text
 function requestAppOnlyToken(workload, targetResource):
@@ -1060,296 +1060,295 @@ function requestAppOnlyToken(workload, targetResource):
     return token
 ~~~
 
-Ở đây các hàm là **pseudocode**, không có sẵn ở Java/JDK. Trong sản phẩm thật, **đừng tự giải mã JWT rồi tin claim client trả về mà bỏ kiểm signature/issuer/audience**; kiểm tra ở resource server mới là ranh giới ủy quyền cuối cùng. Không lưu plaintext credential qua debug logs.
+Functions here are **pseudocode**, not built into Java/JDK. In production, **never decode a JWT and blindly trust client-received claims while skipping signature/issuer/audience checks**; resource-server verification is the final authorization boundary. Never save plaintext credentials via debug logs.
 
-### 27.1. Token caching và secret rotation
+### 27.1. Token Caching and Secret Rotation
 
-Một client có thể cache access token đã phát đến khi `exp`. Khi rotate secret:
-- Những request API vẫn có thể dùng token cũ hợp lệ.
-- Lần xin token mới cần secret V2.
-- Worker cũ có thể tiếp tục dùng cached V1 secret nếu chưa redeploy.
-- Readiness/health check nên phân biệt **API success nhờ cached token** với **token acquisition bằng V2**.
+A client may cache an issued access token until `exp`. During secret rotation:
+- API requests may keep using the valid old token.
+- New token acquisition requires secret V2.
+- Old workers may keep using cached V1 secrets if not redeployed.
+- Readiness/health checks should distinguish **API success via cached token** from **token acquisition using V2**.
 
-**Không kết luận rotation thành công chỉ vì API vẫn trả 200 trong vài phút đầu**, vì token cache có thể che lỗi client authentication.
+**Never conclude rotation succeeded solely because the API returns 200 for the first few minutes**, since cached tokens can mask client authentication failures.
 
-## 28. Tình huống A: chuyển client secret ra khỏi source code
+## 28. Scenario A: Removing Client Secrets from Source Code
 
-**Bối cảnh:** `order-service` dùng OAuth Client Credentials để gọi `inventory-api`. Developer trước đây đặt client ID/secret vào `application-prod.yml` rồi commit.
+**Context:** `order-service` uses OAuth Client Credentials to call `inventory-api`. A developer previously placed client ID/secret into `application-prod.yml` and committed it.
 
-### 28.1. Vấn đề
+### 28.1. Problems
 
-- Secret bị lưu trong Git history và có thể vào build artifacts.
-- Ai có quyền read repo có thể lấy credential.
-- Secret xuất hiện trong staging khi copy config.
-- Khó biết có bao nhiêu runtime đang dùng.
-- Người tạo app có thể đã chuyển team.
-- Rotation dễ làm dịch vụ ngừng nếu client IDs/secrets không tách môi trường.
+- The secret sits in Git history and possibly build artifacts.
+- Anyone with repo read access can obtain the credential.
+- The secret appears in staging when configs are copied.
+- Hard to tell how many runtimes use it.
+- The creator may have switched teams.
+- Rotation risks outage if client IDs/secrets are not environment-isolated.
 
-### 28.2. Cách xử lý
+### 28.2. Remediation
 
-1. Xác định client registration, AS, scopes và owner.
-2. Đánh giá exposure và đưa secret cũ vào quy trình revoke/rotation, không chỉ xóa dòng khỏi HEAD.
-3. Tạo credential mới bằng AS/provider và lưu trong vault.
-4. Cấp quyền lấy secret cho đúng production workload identity.
-5. Runtime injection an toàn và redact logs.
-6. Canary test **xin token mới** với V2, không chỉ test API cached token.
-7. Thu hồi V1 và xác minh AS từ chối V1.
-8. Kiểm tra tokens và API permissions còn tồn dư.
-9. Rà soát Git/build logs/backups, xử lý truy cập theo policy.
-10. Cập nhật service owner, rotation schedule và alert khi secret xuất hiện lại.
+1. Identify client registration, AS, scopes, and owner.
+2. Assess exposure and put the old secret through revoke/rotation—do not just delete the line from HEAD.
+3. Generate a new credential via AS/provider and store in vault.
+4. Grant secret retrieval only to the exact production workload identity.
+5. Inject at runtime safely and redact logs.
+6. Canary test **acquiring a new token** with V2, not just testing cached API tokens.
+7. Revoke V1 and verify the AS rejects V1.
+8. Check surviving tokens and API permissions.
+9. Audit Git/build logs/backups and remediate access per policy.
+10. Update service owner, rotation schedule, and alerts for secret recurrence.
 
-### 28.3. Khi nào cần thay client ID?
+### 28.3. When Must the Client ID Change?
 
-Không phải mọi rotation phải đổi client ID. Nếu AS hỗ trợ rotate secret trên cùng registration và grants vẫn đúng, có thể giữ client ID. Tuy nhiên, khi registration/trust bị compromise nghiêm trọng hoặc quyền được thiết kế sai, cần đánh giá **đăng ký client mới, giảm scopes/roles hoặc thay trust boundary**.
+Not every rotation needs a new client ID. If the AS supports rotating secrets on the same registration and grants are clean, you can keep the client ID. However, if the registration/trust was severely compromised or permissions were poorly designed, evaluate **registering a new client, narrowing scopes/roles, or changing trust boundaries**.
 
-## 29. Tình huống B: owner Leaver nhưng ETL vẫn hoạt động
+## 29. Scenario B: Owner Leaver While ETL Keeps Running
 
-**Bối cảnh:** Lan tạo OAuth client `billing-etl-prod` để job hàng đêm cập nhật summary. Lan nghỉ việc ngày 02/12. Job vẫn cần chạy và secret V2 có hạn còn ba tháng.
+**Context:** Lan created OAuth client `billing-etl-prod` for a nightly summary job. Lan leaves on Dec 02. The job must keep running, and secret V2 has three months left before expiry.
 
-### 29.1. Điều không nên làm
+### 29.1. What Not to Do
 
-- Gửi client secret V2 vào nhóm chat để “bàn giao”.
-- Để Lan vẫn có quyền xem vault vì “người tạo client”.
-- Xóa client registration ngay và làm job production ngừng.
-- Tin rằng disable Lan ở IdP tự động revoke secret của service.
-- Gia hạn secret V2 mãi vì owner mới chưa nhận trách nhiệm.
+- Paste client secret V2 into group chat for “handover.”
+- Leave Lan with vault read access because “she created the client.”
+- Immediately delete the client registration and halt production jobs.
+- Trust that disabling Lan in the IdP automatically revokes the service secret.
+- Keep renewing V2 indefinitely because the new owner hasn't taken over.
 
-### 29.2. Quy trình phù hợp
+### 29.2. Proper Workflow
 
-| Bước | Hành động | Bằng chứng |
+| Step | Action | Evidence |
 | --- | --- | --- |
-| **Human offboarding** | Disable SSO, thu hồi vault/CI/CD/app admin/PAM roles của Lan. | HRIS event, IdP/PAM readback. |
-| **Owner transfer** | Bổ nhiệm Finance Data owner/team mới. | Service catalog và approver route cập nhật. |
-| **Credential exposure** | Xác định Lan có đọc/copy V2 hay không. | Vault/audit records; nếu không chắc, risk assessment. |
-| **Secret rotation** | Rotate nếu có risk hoặc theo policy, chuyển job an toàn. | V3 token acquisition, V2 rejection. |
-| **Entitlement review** | Job vẫn chỉ cần `summary.write` trên tenant-vn. | Approved scopes/target verification. |
-| **Audit** | Lưu decision, owner, AS event và kiểm tra token/session residual. | Correlation IDs/evidence. |
+| **Human offboarding** | Disable SSO; revoke Lan's vault/CI/CD/app admin/PAM roles. | HRIS event, IdP/PAM readback. |
+| **Owner transfer** | Assign new Finance Data owner/team. | Updated service catalog and approver routes. |
+| **Credential exposure** | Determine whether Lan read/copied V2. | Vault/audit records; if uncertain, risk assessment. |
+| **Secret rotation** | Rotate if at risk or per policy; transition job safely. | V3 token acquisition, V2 rejection. |
+| **Entitlement review** | Job still only needs `summary.write` on `tenant-vn`. | Approved scopes/target verification. |
+| **Audit** | Record decision, owner, AS event, and residual token/session checks. | Correlation IDs/evidence. |
 
-### 29.3. Kết quả mong đợi
+### 29.3. Expected Outcome
 
-Lan không còn đường quản trị OAuth client/secret; `billing-etl` vẫn chạy với account/credential hợp lệ, owner mới rõ ràng và không có app-only quyền dư thừa. **Leaver của người** khác với **retirement của machine identity**.
+Lan has no administrative paths to the OAuth client/secret; `billing-etl` keeps running with valid accounts/credentials, a clear new owner, and no excess app-only privileges. **Human Leaver** differs from **machine identity retirement**.
 
-## 30. Tình huống C: secret lộ nhưng access token cũ còn hiệu lực
+## 30. Scenario C: Secret Leaked While Old Access Tokens Remain Valid
 
-**Bối cảnh:** Security phát hiện secret của `report-exporter` trong CI log lúc 09:10. AS đã revoke secret lúc 09:15, nhưng resource server vẫn chấp nhận token được phát trước đó.
+**Context:** Security finds `report-exporter`'s secret in CI logs at 09:10. The AS revokes the secret at 09:15, yet the resource server still accepts tokens issued earlier.
 
-### 30.1. Vì sao?
+### 30.1. Why?
 
-Một số access tokens là self-contained và được RS xác minh signature/expiry mà không tra AS ở mỗi request. Secret revocation làm **token endpoint** từ chối client credential trong tương lai nhưng **không tự sửa thông tin của token đã phát**.
+Some access tokens are self-contained and verified by the RS via signature/expiry without querying the AS on every request. Secret revocation makes the **token endpoint** reject future client credential calls, yet **does not alter already-issued tokens**.
 
-### 30.2. Cần xử lý thế nào?
+### 30.2. What Must Be Done?
 
-- Đánh giá audience/scopes/token TTL và resource impact.
-- Revoke tokens/sessions nếu AS và RS hỗ trợ; hoặc dùng resource-side deny/re-evaluate current grants khi phù hợp.
-- Giảm quyền/disable client registration khi cần containment.
-- Kiểm tra logs token issuance và target actions.
-- Rotate credential nhưng **không mở lại quyền rộng cũ**.
-- Xử lý nguồn lộ CI log và runner trust.
-- Đo **thời điểm actual access cuối cùng còn được phép**, không chỉ giờ revoke secret.
-- Chỉ đóng khi có bằng chứng target chặn hành động trái căn cứ.
+- Assess audience/scopes/token TTL and resource impact.
+- Revoke tokens/sessions if supported by AS and RS; or apply resource-side deny/re-evaluate current grants where appropriate.
+- Narrow privileges/disable client registration when containment requires it.
+- Inspect token issuance logs and target actions.
+- Rotate credentials **without re-opening old broad privileges**.
+- Remediate the CI log leak source and runner trust.
+- Measure **the last timestamp actual access was still permitted**, not just when the secret was revoked.
+- Close only with evidence that targets block unauthorized actions.
 
-## 31. Tình huống D: public SPA cố “giấu” client secret
+## 31. Scenario D: Public SPA Trying to “Hide” a Client Secret
 
-Một SPA đặt `client_secret` vào biến `REACT_APP_SECRET`, sau đó dùng bundler/minifier rồi tin nó đã được che.
+An SPA puts `client_secret` in `REACT_APP_SECRET`, runs a bundler/minifier, and assumes it is hidden.
 
-### 31.1. Lỗi cốt lõi
+### 31.1. Core Flaw
 
-Trình duyệt phải có đủ code/data để chạy ứng dụng, nên người dùng/attacker có thể trích xuất secret từ bundle, runtime hoặc network. Base64 encoding, obfuscation hay mã hóa bằng key cũng nằm trong app **không biến SPA thành confidential client**.
+The browser must receive all code/data needed to run the app, so users/attackers can extract the secret from bundles, runtime memory, or network traffic. Base64 encoding, obfuscation, or encryption with a key bundled in the app **never turns an SPA into a confidential client**.
 
-### 31.2. Sửa kiến trúc
+### 31.2. Architectural Fix
 
-- Dùng client registration **public** với Authorization Code + PKCE và redirect URI controls, hoặc
-- Đưa confidential client authentication sang **backend/BFF** có khả năng bảo vệ credential, giữ token/secret phía server và bảo vệ browser session.
+- Use a **public** client registration with Authorization Code + PKCE and redirect URI controls, or
+- Move confidential client authentication to a **backend/BFF** capable of protecting credentials, keeping tokens/secrets server-side, and securing browser sessions.
 
-Không chuyển secret sang localStorage/sessionStorage rồi gọi đó là “secure vault”. Cần thực hiện frontend/session security, CSRF/XSS mitigation và token handling phù hợp, bên cạnh OAuth flow.
+Never move the secret into `localStorage`/`sessionStorage` and call it a “secure vault.” Implement frontend/session security, CSRF/XSS mitigations, and proper token handling alongside the OAuth flow.
 
-## 32. Ma trận kiểm thử Client secret
+## 32. Client Secret Test Matrix
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| **T1** | Client ID hợp lệ, secret đúng, auth method đúng. | AS xác thực client; chỉ phát token trong grants đã được phép. |
-| **T2** | Client ID đúng, secret sai. | `invalid_client` hoặc lỗi auth tương ứng; không phát token. |
-| **T3** | Secret đã hết hạn/revoke. | Không được dùng để xin token mới. |
-| **T4** | Secret V2 mới, token acquisition thật. | Xin token thành công với V2, không chỉ API cached token. |
-| **T5** | Secret V1 sau rotation. | AS từ chối V1 đúng deadline. |
-| **T6** | SPA/browser bundle chứa secret. | Security review fail; không deploy credential dạng đó. |
-| **T7** | Backend dùng Client Credentials xin app-only token. | Không giả end-user session; đúng audience/scopes. |
-| **T8** | Backend Authorization Code + PKCE. | Client auth và PKCE code binding đều đạt theo policy. |
-| **T9** | Gửi client secret trong URL query. | Chặn/linter/detection; không ghi raw secret. |
-| **T10** | Proxy/APM bật debug HTTP. | Header/body/token response được redaction. |
-| **T11** | CI từ untrusted fork cố đọc prod secret. | Không có permission truy cập. |
-| **T12** | Dev secret dùng xin token production. | Deny do tenant/issuer/trust boundary. |
-| **T13** | Client có scope đọc cố xin admin scope. | Deny/giới hạn theo app grants. |
-| **T14** | App-only client gọi resource tenant khác. | Target RBAC/ABAC từ chối nếu không có grant. |
-| **T15** | Client secret lộ, AS đã revoke, token cũ còn dùng được. | Phát hiện residual access, triển khai containment. |
-| **T16** | Owner Mover và mất vault role. | Không còn đọc/rotate secret trái căn cứ; service vẫn chạy. |
-| **T17** | Owner Leaver, job cần hoạt động. | Human access revoked, owner mới, credential risk review. |
+| **T1** | Valid client ID, right secret, right auth method. | AS authenticates client; issues tokens only within permitted grants. |
+| **T2** | Right client ID, wrong secret. | `invalid_client` or equivalent auth error; no token issued. |
+| **T3** | Secret expired/revoked. | Cannot be used to request new tokens. |
+| **T4** | New secret V2, real token acquisition. | Acquires token with V2, not just cached API token. |
+| **T5** | Secret V1 after rotation. | AS rejects V1 by deadline. |
+| **T6** | SPA/browser bundle contains secret. | Security review fails; do not deploy credential that way. |
+| **T7** | Backend uses Client Credentials for app-only token. | Does not spoof end-user session; right audience/scopes. |
+| **T8** | Backend Authorization Code + PKCE. | Client auth and PKCE code binding both pass per policy. |
+| **T9** | Client secret sent in URL query. | Blocked/flagged by linter/detection; never log raw secret. |
+| **T10** | Proxy/APM has HTTP debugging enabled. | Headers/bodies/token responses are redacted. |
+| **T11** | CI from untrusted fork tries reading prod secret. | No access permission. |
+| **T12** | Dev secret used to request production token. | Denied due to tenant/issuer/trust boundary. |
+| **T13** | Client with read scope tries requesting admin scope. | Denied/constrained per app grants. |
+| **T14** | App-only client calls another tenant's resource. | Target RBAC/ABAC denies without grant. |
+| **T15** | Client secret leaked, AS revoked, old tokens still usable. | Residual access detected, containment executed. |
+| **T16** | Owner Mover loses vault role. | Can no longer read/rotate secret; service continues running. |
+| **T17** | Owner Leaver, job needs to run. | Human access revoked, new owner, credential risk review. |
 | **T18** | Service retired, client still active. | Closure failed; deprovision/reconciliation. |
-| **T19** | OAuth app tự cấp `directory:write-all`. | Approval/SoD/permission governance chặn. |
-| **T20** | Secret rotation thiếu consumer ẩn. | Phát hiện trước/canary hoặc remediation an toàn. |
-| **T21** | Workload bị chiếm và đọc secret V3 sau rotation. | Root-cause runtime/vault trust được xử lý, không chỉ rotate. |
-| **T22** | Redirect URI bị đổi trái phép cho confidential web client. | Change governance/monitoring, registered redirect validation. |
-| **T23** | Client secret gửi tới Resource Server. | Thiết kế lỗi; RS chỉ nhận token/credential đúng giao thức. |
-| **T24** | OAuth client bị disable nhưng JWT cũ chưa hết hạn. | Kiểm tra resource-side revocation/authorization theo SLA. |
-| **T25** | Provider chỉ chấp nhận Basic, client dùng Post. | Auth failure được phân loại; không log secret khi sửa. |
-| **T26** | Một secret chia sẻ giữa production và staging. | Risk review fail, tách registrations/credentials. |
+| **T19** | OAuth app self-grants `directory:write-all`. | Blocked by approval/SoD/permission governance. |
+| **T20** | Secret rotation misses hidden consumer. | Detected in pre-check/canary or remediated safely. |
+| **T21** | Workload compromised and reads secret V3 after rotation. | Root-cause runtime/vault trust remediated, not just rotated. |
+| **T22** | Redirect URI changed without approval for confidential web client. | Change governance/monitoring, registered redirect validation. |
+| **T23** | Client secret sent to Resource Server. | Design flaw; RS accepts only protocol-appropriate tokens/credentials. |
+| **T24** | OAuth client disabled while old JWT unexpired. | Check resource-side revocation/authorization per SLA. |
+| **T25** | Provider accepts Basic only, client sends Post. | Auth failure classified; never log secret while fixing. |
+| **T26** | One secret shared between production and staging. | Risk review fails; separate registrations/credentials. |
 
-### 32.1. Test đúng cả AuthN, AuthZ và lifecycle
+### 32.1. Testing AuthN, AuthZ, and Lifecycle Together
 
-- **Client AuthN:** đúng credential/method/client registration.
-- **Token issuance:** grant, scope, token expiry và audience chính xác.
-- **Target AuthZ:** API cho đúng action/resource/tenant, từ chối ngoài scope.
-- **Rotation:** V2 thật sự xin token, V1 bị AS từ chối.
-- **Revocation:** token/session/grants không còn usable trái policy.
-- **JML:** người quản trị cũ mất quyền, workload có owner hợp lệ.
-- **Audit:** có evidence nhưng **không có secret plaintext**.
+- **Client AuthN:** right credential/method/client registration.
+- **Token issuance:** exact grant, scope, token expiry, and audience.
+- **Target AuthZ:** API permits exact action/resource/tenant, denies out-of-scope.
+- **Rotation:** V2 genuinely acquires tokens; V1 is rejected by AS.
+- **Revocation:** tokens/sessions/grants no longer usable against policy.
+- **JML:** former admin loses rights; workload has valid owner.
+- **Audit:** evidence present **without plaintext secrets**.
 
-Không kiểm thử bằng cách sử dụng secret thật trên máy cá nhân/endpoint không được phép; dùng **môi trường và tài khoản thử nghiệm được ủy quyền**, synthetic credential và automation do owner kiểm soát.
+Never test by using real secrets on personal machines or unauthorized endpoints; use **authorized test environments and accounts**, synthetic credentials, and owner-controlled automation.
 
-## 33. KPI vận hành và rủi ro tồn dư
+## 33. Operational KPIs and Residual Risk
 
-| KPI | Ý nghĩa | Cạm bẫy |
+| KPI | Meaning | Pitfalls |
 | --- | --- | --- |
-| **Client inventory coverage** | OAuth registrations đã được map tới service owner. | Bỏ SaaS apps, shadow clients và tenant khác. |
-| **Owner coverage** | Client có owner/team đang hiệu lực. | Creator đã Leaver không là owner hợp lệ. |
-| **Secret expiry compliance** | Credentials được rotate/trước hạn. | Expiry không đảm bảo token đã phát bị revoke. |
-| **Secret age** | Tuổi của static secrets theo risk class. | Secret trẻ nhưng quyền `admin-all` vẫn nguy hiểm. |
-| **Static secret reduction** | Tỷ lệ clients chuyển sang federation/managed auth. | Trust policy rộng vẫn tạo rủi ro. |
-| **High-privilege app-only clients** | Số clients có roles/scopes nhạy cảm. | Không chỉ nhìn tên app; cần target grants. |
-| **Credential read anomalies** | Secret đọc từ source ngoài runtime hợp lệ. | Owner có thể rotate mà không cần thấy plaintext. |
-| **Rotation success** | V2 hoạt động, V1 bị từ chối, consumers đầy đủ. | API 200 bằng cached token che lỗi rotation. |
-| **Residual token exposure** | Token/session vẫn dùng được sau revocation deadline. | Không đo bằng trạng thái secret-only. |
-| **Provisioned-without-approval** | App-only grants không có authorization hợp lệ. | Đây là lỗi governance quan trọng. |
-| **Owner Leaver remediation** | Time to revoke human control + review secrets. | Không xóa luôn service đang chạy. |
-| **Stale client rate** | Clients không còn service/business purpose mà vẫn active. | Một DR client ít dùng vẫn có thể hợp lệ. |
-| **Credential incident response** | Thời gian contain credential và related access. | Rotation một secret không xử lý compromised runtime. |
-| **Effective-access verification** | Chứng minh target permissions khớp desired state. | Token request success không đủ chứng minh least privilege. |
+| **Client inventory coverage** | OAuth registrations mapped to service owners. | Missing SaaS apps, shadow clients, and other tenants. |
+| **Owner coverage** | Clients with active owning team/person. | Departed creators are not valid owners. |
+| **Secret expiry compliance** | Credentials rotated on/before deadline. | Expiry does not guarantee issued tokens are revoked. |
+| **Secret age** | Age of static secrets by risk class. | A brand-new secret with `admin-all` rights is still dangerous. |
+| **Static secret reduction** | Share of clients migrated to federation/managed auth. | Broad trust policies still create risk. |
+| **High-privilege app-only clients** | Count of clients holding sensitive roles/scopes. | Look beyond app names; check target grants. |
+| **Credential read anomalies** | Secrets read from sources outside valid runtimes. | Owners can rotate without seeing plaintext. |
+| **Rotation success** | V2 works, V1 rejected, all consumers covered. | API 200 via cached tokens hides rotation failures. |
+| **Residual token exposure** | Tokens/sessions still usable past revocation deadline. | Do not measure using secret-only status. |
+| **Provisioned-without-approval** | App-only grants lacking valid authorization. | Major governance failure. |
+| **Owner Leaver remediation** | Time to revoke human control + review secrets. | Do not delete live running services. |
+| **Stale client rate** | Active clients lacking business/service purpose. | Rarely run DR clients may still be valid. |
+| **Credential incident response** | Time to contain credentials and related access. | Rotating one secret does not fix compromised runtimes. |
+| **Effective-access verification** | Proving target permissions match desired state. | Token request success does not prove least privilege. |
 
-Đặt ngưỡng theo **mức nhạy cảm, môi trường, phạm vi quyền, khả năng AS/RS và chính sách tổ chức**, không có một thời hạn client secret phổ quát cho mọi ứng dụng.
+Set thresholds based on **sensitivity, environment, privilege scope, AS/RS capabilities, and organizational policy**, rather than one universal client secret lifetime for every application.
 
-## 34. Anti-patterns cần tránh
+## 34. Anti-Patterns to Avoid
 
-| Anti-pattern | Tại sao nguy hiểm | Hướng sửa |
+| Anti-Pattern | Why Dangerous | Fix |
 | --- | --- | --- |
-| Đặt client secret trong SPA/mobile source. | Không giữ bí mật trước user/attacker. | Public client + PKCE hoặc BFF. |
-| Dùng client ID như credential. | Identifier không chứng minh possession. | Client auth đúng method. |
-| Nhầm client secret với access token. | Gửi secret đến API hoặc public frontend. | AS token endpoint nhận secret, RS nhận token. |
-| Log HTTP Authorization Basic. | Base64 có thể giải mã lại ra secret. | Redaction và protected tracing. |
-| Gửi secret qua URL query. | Rò rỉ access logs/history. | Header/body theo method, TLS. |
-| Commit secret vào Git rồi chỉ xóa khỏi HEAD. | Secret còn trong history/artifacts. | Revoke/rotate và xử lý exposure. |
-| Dùng một secret cho dev/prod và nhiều services. | Blast radius, attribution và rotation kém. | Tách theo trust boundary. |
-| Giữ secret V1 active vô hạn làm rollback. | Đường credential cũ không kiểm soát. | Hạn cutover và revoke V1. |
-| Chỉ kiểm API 200 sau rotation. | Cached access token che client auth lỗi. | Test token endpoint bằng V2 và reject V1. |
-| Disable human owner rồi cho là secret service đã revoked. | Workload client còn active. | Service lifecycle và human JML riêng. |
-| Xóa client đang dùng khi creator Leaver. | Dừng dịch vụ hợp lệ. | Owner transfer, exposure review, rotation. |
-| Tin rotate secret tự vô hiệu hóa mọi JWT. | Residual access. | Token/session/target policy checks. |
-| Cấp GlobalAdmin cho app-only client vì “bot không có người”. | Overprivilege và SoD bypass. | Least privilege, independent approvals. |
-| Cho service tự tạo secret hoặc nâng role không kiểm soát. | Privilege escalation/persistence. | Separate IAM admin authority, audit. |
-| Copy secret vào ticket khi debug `invalid_client`. | Rò rỉ credential qua support systems. | Credential reference/metadata only. |
-| Chỉ kiểm SCIM group khi retire client. | OAuth registration/grant còn tồn tại. | AS client + target entitlement inventory. |
-| Token audience/tenant không được kiểm tại API. | Cross-resource/tenant misuse. | Resource-side validation và ABAC. |
-| Rotation mà workload runtime bị attacker chiếm. | Kẻ tấn công lấy secret mới. | Contain runtime, vault trust, redeploy. |
-| Không có owner cho shadow OAuth clients. | Orphaned credentials. | Discovery, recertification, retirement. |
-| Không cân nhắc federation do “secret đơn giản hơn”. | Long-lived credential tồn dư. | Đánh giá lifecycle/risk của managed auth. |
+| Putting client secrets in SPA/mobile source. | Cannot remain secret from users/attackers. | Public client + PKCE or BFF. |
+| Using client ID as a credential. | Identifiers do not prove possession. | Proper client auth method. |
+| Confusing client secret with access token. | Sending secret to APIs or public frontends. | AS token endpoint takes secret; RS takes token. |
+| Logging HTTP Authorization Basic. | Base64 trivially decodes back to secret. | Redaction and protected tracing. |
+| Sending secrets in URL queries. | Leaks in access logs/history. | Headers/bodies per method over TLS. |
+| Committing secrets to Git and only deleting from HEAD. | Secrets remain in history/artifacts. | Revoke/rotate and remediate exposure. |
+| Sharing one secret across dev/prod and services. | Poor blast radius, attribution, and rotation. | Separate by trust boundary. |
+| Keeping secret V1 active forever for rollback. | Uncontrolled legacy credential path. | Cutover deadline and revoke V1. |
+| Checking only API 200 after rotation. | Cached access tokens hide broken client auth. | Test token endpoint with V2 and reject V1. |
+| Disabling human owner and assuming service secret revoked. | Workload client stays active. | Separate service lifecycle and human JML. |
+| Deleting active client when creator leaves. | Halts legitimate service. | Owner transfer, exposure review, rotation. |
+| Believing secret rotation invalidates all JWTs. | Residual access. | Token/session/target policy checks. |
+| Granting GlobalAdmin to app-only client because “bots aren't people.” | Overprivilege and SoD bypass. | Least privilege, independent approvals. |
+| Letting services self-create secrets or elevate roles unchecked. | Privilege escalation/persistence. | Separate IAM admin authority, audits. |
+| Pasting secrets into tickets to debug `invalid_client`. | Leaks credentials across support systems. | Credential references/metadata only. |
+| Checking only SCIM groups when retiring clients. | OAuth registrations/grants remain. | AS client + target entitlement inventory. |
+| Not checking token audience/tenant at APIs. | Cross-resource/tenant misuse. | Resource-side validation and ABAC. |
+| Rotating while attacker controls workload runtime. | Attacker grabs the new secret. | Contain runtime, vault trust, redeploy. |
+| Leaving shadow OAuth clients unowned. | Orphaned credentials. | Discovery, recertification, retirement. |
+| Avoiding federation because “secrets are simpler.” | Long-lived credential sprawl. | Evaluate lifecycle/risk of managed auth. |
 
-## 35. Checklist triển khai và vận hành
+## 35. Implementation and Operations Checklist
 
-### 35.1. Khi đăng ký OAuth client
+### 35.1. When Registering an OAuth Client
 
-- [ ] Đã xác định client là confidential hay public bằng deployment threat model.
-- [ ] Public SPA/mobile không chứa client secret.
-- [ ] Có client ID, service owner, environment, tenant và business purpose rõ.
-- [ ] Allowed grant types/scopes/audiences được phê duyệt.
-- [ ] Redirect URIs, PKCE và OIDC state/nonce đúng flow khi áp dụng.
-- [ ] Client authentication method khớp AS và không downgrade tùy ý.
-- [ ] Không cấp app-only admin scope nếu không có approval/risk justification.
-- [ ] Có least privilege RBAC/ABAC và SoD theo target.
-- [ ] Có audit client registration, secret creation và owner authority.
+- [ ] Determined whether the client is confidential or public via deployment threat model.
+- [ ] Public SPA/mobile apps contain no client secrets.
+- [ ] Clear client ID, service owner, environment, tenant, and business purpose.
+- [ ] Allowed grant types/scopes/audiences approved.
+- [ ] Redirect URIs, PKCE, and OIDC state/nonce aligned with flow where applicable.
+- [ ] Client authentication method matches AS without arbitrary downgrades.
+- [ ] No app-only admin scopes without approval/risk justification.
+- [ ] Least-privilege RBAC/ABAC and SoD enforced at targets.
+- [ ] Audited client registration, secret creation, and owner authority.
 
-### 35.2. Khi lưu và sử dụng secret
+### 35.2. When Storing and Using Secrets
 
-- [ ] Secret được AS/crypto-secure source tạo với entropy phù hợp.
-- [ ] Không đặt secret thật vào Git, image, frontend, logs, URL hoặc ticket.
-- [ ] Lưu ở vault/secret store với scoped runtime permissions.
-- [ ] Runtime truy xuất secret theo managed identity/credential hợp lệ.
-- [ ] TLS được xác minh khi gọi token endpoint; không bỏ certificate checks.
-- [ ] App dùng OAuth client library đã được duy trì.
-- [ ] Token endpoint auth method Basic/Post/asymmetric đúng contract.
-- [ ] Authorization header, form body và token response được redaction.
-- [ ] Có credential ID/version, expiry, rotation owner và alert.
-- [ ] Resource Server kiểm token, audience/scope/resource/tenant policy.
+- [ ] Secret generated by AS/crypto-secure source with adequate entropy.
+- [ ] No real secrets in Git, images, frontends, logs, URLs, or tickets.
+- [ ] Stored in vault/secret store with scoped runtime permissions.
+- [ ] Runtime fetches secrets via valid managed identity/credentials.
+- [ ] TLS verified when calling token endpoint; never disable cert checks.
+- [ ] App uses maintained OAuth client libraries.
+- [ ] Token endpoint auth method Basic/Post/asymmetric matches contract.
+- [ ] Authorization headers, form bodies, and token responses redacted.
+- [ ] Credential ID/version, expiry, rotation owner, and alerts configured.
+- [ ] Resource Server checks tokens and audience/scope/resource/tenant policies.
 
-### 35.3. Khi rotate, compromise hoặc retire
+### 35.3. When Rotating, Compromised, or Retiring
 
-- [ ] Có inventory mọi workload/instance/job sử dụng client.
-- [ ] Có rotation/cutover plan theo capability nhiều secrets hay không.
-- [ ] Đã test token acquisition bằng V2, không chỉ cached API token.
-- [ ] Secret cũ bị AS từ chối sau cutover và có audit evidence.
-- [ ] Khi lộ, đã đánh giá tokens/sessions và related grants còn sống.
-- [ ] Đã kiểm runtime/vault/CI/Git/log là nguồn rò rỉ.
-- [ ] Human Mover/Leaver không còn quyền đọc/quản trị secret trái căn cứ.
-- [ ] Machine identity có service owner mới nếu nhân sự cũ rời.
-- [ ] Client/service retired: disable registration, revoke secrets/grants/tokens.
-- [ ] Readback target effective access và ngăn tự re-provision.
-- [ ] Chỉ đánh dấu `VERIFIED_CLOSED` khi mọi đường truy cập cần thu hồi đã được kiểm chứng.
+- [ ] Inventory of all workloads/instances/jobs using the client exists.
+- [ ] Rotation/cutover plan fits whether multiple simultaneous secrets are supported.
+- [ ] Tested token acquisition with V2, not just cached API tokens.
+- [ ] Old secret rejected by AS after cutover with audit evidence.
+- [ ] On leak, evaluated surviving tokens/sessions and related grants.
+- [ ] Checked runtime/vault/CI/Git/logs as leak vectors.
+- [ ] Human Mover/Leaver lost unauthorized secret read/admin rights.
+- [ ] Machine identity assigned a new service owner if former staff left.
+- [ ] Client/service retired: registration disabled, secrets/grants/tokens revoked.
+- [ ] Read back target effective access and blocked auto-reprovisioning.
+- [ ] Marked `VERIFIED_CLOSED` only when all revocable access paths are verified.
 
-## 36. Bài tập tự kiểm tra
+## 36. Self-Check Exercises
 
-### 36.1. Bài A — Client ID và secret
+### 36.1. Exercise A — Client ID vs. Secret
 
-Một developer chia sẻ `client_id` trong README nhưng không chia secret. Điều gì thay đổi khi lộ `client_secret`? Vì sao `client_id` thường không được coi là bí mật?
+A developer shares `client_id` in a README without sharing the secret. What changes if `client_secret` leaks? Why is `client_id` generally not treated as secret?
 
-### 36.2. Bài B — SPA và PKCE
+### 36.2. Exercise B — SPA and PKCE
 
-Một SPA nhúng secret vào bundle rồi dùng `Authorization Code + PKCE`. PKCE có biến client thành confidential không? Đề xuất đăng ký public client hoặc BFF, nêu nơi secret được phép lưu.
+An SPA embeds a secret in its bundle and uses `Authorization Code + PKCE`. Does PKCE turn the client into a confidential client? Propose public client registration or BFF, stating where secrets may be stored.
 
-### 36.3. Bài C — Client Credentials và user context
+### 36.3. Exercise C — Client Credentials and User Context
 
-Job `billing-etl` dùng `grant_type=client_credentials`. Token đó đại diện ai? Có thể suy human manager ID từ token app-only không? Thiết kế owner audit riêng.
+Job `billing-etl` uses `grant_type=client_credentials`. Whom does that token represent? Can a human manager ID be inferred from an app-only token? Design separate owner auditing.
 
-### 36.4. Bài D — client_secret_basic vs post
+### 36.4. Exercise D — `client_secret_basic` vs. `post`
 
-Một proxy log toàn bộ HTTP headers, trong khi client dùng Basic. Vì sao Base64 không phải encryption? Sửa log policy thế nào và có thể cần rotate secret nào?
+A proxy logs all HTTP headers while a client uses Basic. Why isn't Base64 encryption? How should the log policy change and which secrets may need rotation?
 
-### 36.5. Bài E — Rotation với token cache
+### 36.5. Exercise E — Rotation with Token Caching
 
-Sau khi tạo V2 và deploy, API vẫn trả 200. V1 bị AS revoke nhưng job chỉ xin token mỗi 60 phút. Làm sao xác minh V2 thực sự hoạt động và V1 không còn dùng được mà không làm gián đoạn dịch vụ?
+After creating V2 and deploying, the API still returns 200. V1 is revoked at the AS, yet the job requests tokens only every 60 minutes. How do you verify V2 truly works and V1 is rejected without causing service downtime?
 
-### 36.6. Bài F — Owner Mover/Leaver
+### 36.6. Exercise F — Owner Mover/Leaver
 
-Lan tạo `billing-etl-prod`, sau đó chuyển team rồi nghỉ. Hãy phân biệt thu hồi quyền con người ở vault/IdP/CI với lifecycle OAuth client còn phục vụ job. Khi nào cần rotate và ai phê duyệt quyền mới?
+Lan created `billing-etl-prod`, later changed teams, and then resigned. Distinguish revoking human rights in vault/IdP/CI from the lifecycle of the OAuth client still serving the job. When is rotation needed and who approves new privileges?
 
-### 36.7. Bài G — Secret leaked in Git
+### 36.7. Exercise G — Secret Leaked in Git
 
-Secret production xuất hiện trong pull request 10 phút rồi bị xóa. Có thể coi an toàn vì file HEAD đã sửa không? Mô tả containment, scan Git history, rotation, token/session review và audit.
+A production secret appeared in a pull request for 10 minutes before being deleted. Can it be considered safe because HEAD was fixed? Describe containment, Git history scanning, rotation, token/session review, and auditing.
 
-### 36.8. Bài H — OAuth ID token và access token
+### 36.8. Exercise H — OAuth ID Token vs. Access Token
 
-Một backend dùng ID token để gọi `finance-api`. Vì sao sai ngữ nghĩa? Phân biệt client secret, ID token, access token và phương thức client authentication.
+A backend uses an ID token to call `finance-api`. Why is this semantically wrong? Distinguish client secret, ID token, access token, and client authentication methods.
 
-### 36.9. Bài I — Dev/prod separation
+### 36.9. Exercise I — Dev/Prod Separation
 
-Một service dev và prod dùng chung client ID/secret. Khi dev runner bị compromise, attacker có thể xin production token. Nêu cách tách issuer/registration, audience, permission và resource policy.
+A service uses the same client ID/secret in dev and prod. When a dev runner is compromised, attackers can request production tokens. Outline how to isolate issuer/registration, audience, permissions, and resource policies.
 
-### 36.10. Bài J — Lộ secret nhưng token cũ vẫn chạy
+### 36.10. Exercise J — Secret Leaked While Old Tokens Keep Running
 
-AS revoke secret lúc 09:00, nhưng access token cũ hết hạn 10:00. API không có introspection. Nêu residual-access window và biện pháp target-side policy/revocation/containment phù hợp.
+The AS revokes a secret at 09:00, yet the old access token expires at 10:00. The API lacks introspection. Explain the residual-access window and appropriate target-side policy/revocation/containment controls.
 
-### 36.11. Bài K — SoD cho pipeline
+### 36.11. Exercise K — SoD for Pipelines
 
-Một OAuth client có quyền đổi code, phê duyệt release và deploy production. Vì sao dùng machine identity không miễn phân tách nhiệm vụ? Thiết kế roles/permissions, owner và independent approval.
+An OAuth client can modify code, approve releases, and deploy to production. Why doesn't using a machine identity exempt separation of duties? Design roles/permissions, owners, and independent approvals.
 
-### 36.12. Bài L — Secret vs private_key_jwt/mTLS
+### 36.12. Exercise L — Secret vs. `private_key_jwt`/mTLS
 
-Nêu ưu/nhược điểm khi chuyển từ client secret sang `private_key_jwt` hoặc mTLS; vì sao vẫn cần bảo vệ private key, key rotation, issuer/audience và app-only authorization?
+List pros/cons of migrating from client secrets to `private_key_jwt` or mTLS; why must you still protect private keys, rotate keys, and enforce issuer/audience and app-only authorization?
 
-### 36.13. Bài M — SCIM có đủ để retire không?
+### 36.13. Exercise M — Is SCIM Enough to Retire?
 
-SCIM deactivates User đại diện cho service account, nhưng OAuth client registration và secret vẫn ACTIVE. Hãy lập danh sách source-of-authority APIs và bằng chứng target cần để VERIFIED_CLOSED.
+SCIM deactivates the User representing a service account, yet the OAuth client registration and secret remain ACTIVE. List the source-of-authority APIs and target evidence needed for `VERIFIED_CLOSED`.
 
-### 36.14. Bài N — Dashboard governance
+### 36.14. Exercise N — Governance Dashboard
 
-Tổ chức có 100% client secrets “chưa hết hạn”, nhưng nhiều shadow OAuth apps không có owner và 20 app-only clients giữ GlobalAdmin. Có thể kết luận governance tốt không? Đề xuất KPI inventory, owner, privilege, rotation và effective-access verification.
+An organization shows 100% “unexpired” client secrets, yet has many unowned shadow OAuth apps and 20 app-only clients holding GlobalAdmin. Can governance be called healthy? Propose KPIs for inventory, owners, privilege, rotation, and effective-access verification.
 
-**Điểm cần ghi nhớ:** **Client secret** là một **credential dùng cho xác thực OAuth confidential client**, không phải identity của người, access token, refresh token hay ID token. Cần xác định **client type, grant và token-endpoint authentication method**, giữ secret **server-side** qua secret store/vault, không nhúng trong public clients, và giới hạn scopes/resources tại **AS và Resource Server**. Trong IAM **Joiner–Mover–Leaver**, người quản trị ứng dụng có thể thay đổi hoặc rời đi nhưng workload có lifecycle và owner riêng; phải **rotate/revoke đúng secret, thu hồi app grants/tokens/sessions khi cần và đọc lại quyền hiệu lực**, có **audit/reconciliation** để tránh **credential bị lộ, client mồ côi và đặc quyền tồn dư**.
-
+**Key takeaway:** A **client secret** is a **credential for authenticating OAuth confidential clients**, not a human identity, access token, refresh token, or ID token. Define **client type, grants, and token-endpoint auth methods**, keep secrets **server-side** in secret stores/vaults, never embed them in public clients, and constrain scopes/resources at both **AS and Resource Servers**. In IAM **Joiner–Mover–Leaver**, app admins may move or depart while the workload keeps its own lifecycle and owner; **rotate/revoke the right secrets, revoke app grants/tokens/sessions where needed, and read back effective privileges** with **audits/reconciliation** to prevent **exposed credentials, orphaned clients, and residual privileges**.

@@ -1,215 +1,215 @@
-# Managed rule và custom rule
+# Managed Rules and Custom Rules
 
-> **Chương:** Web application firewall  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Trọng tâm:** Xây dựng và vận hành chính sách Web Application Firewall (WAF) bằng cách kết hợp các bộ quy tắc được quản lý và quy tắc do tổ chức tự viết; kiểm soát độ phủ, thứ tự ưu tiên, ngoại lệ, tác động tới ứng dụng, logging và các lớp phòng vệ mạng liên quan.
+> **Chapter:** Web application firewall  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Focus:** Building and operating Web Application Firewall (WAF) policies by combining managed rule sets and organization-authored custom rules; controlling coverage, precedence order, exceptions, application impact, logging, and related network defense layers.
 
-## 1. Vì sao cần hai loại rule trong WAF?
+## 1. Why Are Two Types of Rules Needed in a WAF?
 
-**Web Application Firewall (WAF)** quan sát và xử lý lưu lượng HTTP/HTTPS tại vị trí triển khai phù hợp, chẳng hạn CDN, reverse proxy, load balancer hoặc API gateway. Một chính sách WAF thường gồm **managed rule** (quy tắc/bộ quy tắc được nhà cung cấp hay cộng đồng duy trì) và **custom rule** (quy tắc do đội vận hành định nghĩa theo ứng dụng của mình).
+A **Web Application Firewall (WAF)** observes and processes HTTP/HTTPS traffic at an appropriate deployment point, such as a CDN, reverse proxy, load balancer, or API gateway. A WAF policy typically consists of **managed rules** (rules/rule sets maintained by a vendor or community) and **custom rules** (rules defined by the operations team for their own applications).
 
-Managed rules cung cấp nền tảng phát hiện các mẫu tấn công web phổ biến, giúp triển khai nhanh hơn và hưởng lợi từ các bản cập nhật chữ ký hoặc logic phát hiện. Custom rules diễn đạt **những điều chỉ tổ chức biết rõ**: endpoint quản trị nào phải được hạn chế, API nào chỉ chấp nhận JSON, khách hàng nào có giới hạn truy cập riêng hoặc dải mạng nào không được gọi dịch vụ.
+Managed rules provide a detection baseline for common web attack patterns, speeding up deployment and benefiting from signature or detection logic updates. Custom rules express **what only the organization knows**: which admin endpoints must be restricted, which APIs accept only JSON, which customers have dedicated access limits, or which network ranges must not call a service.
 
-Hai loại rule **bổ sung** nhau:
+The two rule types **complement** each other:
 
-- Dùng managed rules để giảm công sức duy trì những mẫu tấn công đã biết và có độ phủ chung.
-- Dùng custom rules để áp dụng chính sách truy cập, API contract, giới hạn hành vi và các tình huống cụ thể.
-- Kiểm thử và theo dõi cả hai, vì chữ ký có thể bỏ sót hành vi nguy hiểm, còn điều kiện tự viết có thể chặn sai khách hàng hợp lệ.
+- Use managed rules to reduce the effort of maintaining known attack patterns and gain broad baseline coverage.
+- Use custom rules to enforce access policies, API contracts, behavioral limits, and application-specific scenarios.
+- Test and monitor both, because signatures can miss malicious behavior while custom conditions can wrongly block legitimate customers.
 
-**Nguyên tắc quan trọng:** Có managed rule không đồng nghĩa hệ thống an toàn. Có custom rule cũng không chứng minh các đường truy cập đã được bảo vệ. Mức bảo vệ phụ thuộc **traffic thật sự đi qua WAF**, khả năng WAF đọc request, cách các rule tương tác và khả năng xác minh hành vi ứng dụng.
+**Key principle:** Having managed rules does not mean a system is secure. Having custom rules does not prove access paths are protected. Actual protection depends on **traffic genuinely traversing the WAF**, the WAF's ability to read requests, how rules interact, and the verification of application behavior.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt managed rule, managed rule group, custom rule và exception/override.
-2. Lựa chọn cách phối hợp rule theo rủi ro, endpoint, phương thức HTTP, nguồn truy cập và trạng thái ứng dụng.
-3. Phân tích ưu tiên, hành động kết thúc, hành động chỉ ghi nhận và hậu quả của allow rule quá rộng.
-4. Tuning false positive mà vẫn bảo vệ được những endpoint nhạy cảm.
-5. Thiết kế quy trình đưa rule vào monitor, kiểm thử, bật chặn, theo dõi và rollback.
-6. Gắn WAF với phân đoạn, firewall L3/L4, VPN, DNS, cloud, IDS/IPS và threat modeling.
+1. Distinguish managed rules, managed rule groups, custom rules, and exceptions/overrides.
+2. Choose rule combinations based on risk, endpoint, HTTP method, traffic source, and application state.
+3. Analyze precedence, terminating actions, log-only actions, and the consequences of overly broad allow rules.
+4. Tune false positives while keeping sensitive endpoints protected.
+5. Design a workflow to put rules into monitor mode, test, enforce blocking, monitor, and roll back.
+6. Integrate the WAF with segmentation, L3/L4 firewalls, VPN, DNS, cloud, IDS/IPS, and threat modeling.
 
-## 2. Thuật ngữ và phạm vi quyết định
+## 2. Terminology and Decision Scope
 
-| Thuật ngữ | Diễn giải | Ví dụ |
+| Term | Explanation | Example |
 |---|---|---|
-| **Managed rule** | Quy tắc phát hiện được một bên cung cấp hoặc duy trì; tổ chức sử dụng theo điều kiện và cơ chế của WAF | Phát hiện một lớp payload có dấu hiệu SQL injection |
-| **Managed rule group / rule set** | Tập quy tắc được nhóm theo chủ đề, phiên bản hoặc chính sách | Nhóm bảo vệ tấn công web phổ biến |
-| **Custom rule** | Điều kiện và hành động do đội vận hành tự thiết kế | Chặn phương thức ngoài GET/POST trên một API cụ thể |
-| **Rule ID** | Định danh để log, đối chiếu tài liệu, tuning và kiểm thử | MY-API-METHOD-001 |
-| **Match condition** | Điều kiện để rule nhận diện request | Host, URI path, method, source IP, header, body, score |
-| **Action** | Cách WAF xử lý request khi match | Allow, Block, Count/Log, Challenge, Rate limit tùy sản phẩm |
-| **Priority / order** | Cách engine quyết định rule hoặc group nào được đánh giá trước | Rule ưu tiên cao xử lý trước một nhóm mặc định |
-| **Override / exclusion** | Tùy chỉnh hành động hoặc trường kiểm tra của managed rule theo khả năng nền tảng | Đưa một rule cụ thể về chế độ Count ở một endpoint |
-| **Scope-down** | Thu hẹp tập request mà một nhóm rule được áp dụng | Chỉ áp một rule group cho host api.example.com |
-| **False positive** | Request hợp lệ bị phát hiện/chặn nhầm | Nội dung bài viết chứa đoạn mã bị coi là khai thác |
-| **False negative** | Request nguy hiểm đi qua mà không bị nhận diện | Kịch bản tấn công không có chữ ký hoặc WAF không parse được |
+| **Managed rule** | Detection rule provided or maintained by a third party; used per the WAF's conditions and mechanics | Detecting a payload class with SQL injection indicators |
+| **Managed rule group / rule set** | Collection of rules grouped by topic, version, or policy | Common web attack protection group |
+| **Custom rule** | Conditions and actions designed by the operations team | Blocking methods other than GET/POST on a specific API |
+| **Rule ID** | Identifier used for logging, documentation cross-referencing, tuning, and testing | `MY-API-METHOD-001` |
+| **Match condition** | Criteria for a rule to identify a request | Host, URI path, method, source IP, header, body, score |
+| **Action** | How the WAF handles a matching request | Allow, Block, Count/Log, Challenge, Rate limit depending on product |
+| **Priority / order** | How the engine decides which rule or group is evaluated first | A high-priority rule runs before a default group |
+| **Override / exclusion** | Adjusting the action or inspected fields of a managed rule per platform capabilities | Switching a specific rule to Count mode on one endpoint |
+| **Scope-down** | Narrowing the set of requests to which a rule group applies | Applying a rule group only to host `api.example.com` |
+| **False positive** | A legitimate request wrongly detected/blocked | An article body containing code snippets treated as an exploit |
+| **False negative** | A malicious request passing through undetected | An attack scenario without a signature or unparseable by the WAF |
 
-Các từ trên mô tả **khái niệm chung**. Mỗi WAF có kiểu group, priority, override, action và cách phân tích request riêng; không thể sao chép nguyên mẫu chính sách của một hãng sang hãng khác mà không xác nhận semantics.
+These terms describe **general concepts**. Every WAF has its own group structures, priorities, overrides, actions, and request-parsing mechanics; you cannot copy a vendor's policy verbatim to another vendor without verifying semantics.
 
-## 3. So sánh managed rule và custom rule
+## 3. Comparing Managed Rules and Custom Rules
 
-| Tiêu chí | Managed rule | Custom rule |
+| Criterion | Managed Rule | Custom Rule |
 |---|---|---|
-| **Ai duy trì logic?** | Nhà cung cấp, cộng đồng hoặc bên thứ ba được lựa chọn | Đội ứng dụng, an ninh mạng hoặc quản trị WAF |
-| **Mục tiêu thường gặp** | Mẫu khai thác, bất thường giao thức, bot hoặc hành vi đã biết | Chính sách riêng của domain, endpoint, tenant, danh tính, hạn mức |
-| **Thời gian triển khai** | Nhanh nếu tương thích ứng dụng | Cần khảo sát, thiết kế, review và thử nghiệm |
-| **Độ bao phủ** | Tương đối rộng với nhóm hành vi được hỗ trợ | Hẹp hay rộng tùy điều kiện tự viết |
-| **Điều chỉnh** | Bật/tắt group, version, scope, override, exclusion nếu hỗ trợ | Tự chỉnh điều kiện, threshold và hành động |
-| **Rủi ro chính** | False positive, bản cập nhật thay đổi hành vi, blind spot ngoài phạm vi chữ ký | Rule sai logic, allow quá rộng, thứ tự sai, quy tắc lỗi thời |
-| **Bảo trì** | Theo dõi thông báo cập nhật, regression test và exception | Gắn với thay đổi API, sản phẩm, quyền truy cập và lưu lượng |
-| **Bằng chứng hiệu quả** | Event theo rule ID, loại tấn công, kết quả test và điều tra | Truy vết policy, test đúng endpoint, log và chủ sở hữu |
+| **Who maintains the logic?** | Selected vendor, community, or third party | Application, network security, or WAF operations team |
+| **Typical targets** | Exploit patterns, protocol anomalies, known bots or behaviors | Domain-, endpoint-, tenant-, identity-, and quota-specific policies |
+| **Deployment speed** | Fast if compatible with the application | Requires scoping, design, review, and testing |
+| **Coverage** | Relatively broad across supported behavior classes | Narrow or broad depending on authored conditions |
+| **Adjustment** | Enable/disable groups, versions, scopes, overrides, exclusions if supported | Directly edit conditions, thresholds, and actions |
+| **Primary risks** | False positives, updates altering behavior, blind spots outside signature scope | Flawed rule logic, overly broad allows, wrong ordering, stale rules |
+| **Maintenance** | Track update notices, regression tests, and exceptions | Tied to changes in APIs, products, access permissions, and traffic |
+| **Effectiveness evidence** | Events by rule ID, attack category, test and investigation results | Policy traceability, endpoint-specific tests, logs, and ownership |
 
-**Không đánh đồng “managed” với “đáng tin tuyệt đối”.** Mỗi rule set có giả định về HTTP parsing, loại traffic được hỗ trợ, giới hạn request body và chiến lược false positive. Hơn nữa, ứng dụng có thể có những rủi ro như **Broken Object Level Authorization (BOLA)** hoặc lạm dụng nghiệp vụ mà một chữ ký web chung không nhận ra.
+**Do not equate “managed” with “infallible.”** Every rule set makes assumptions about HTTP parsing, supported traffic types, request body limits, and false-positive strategies. Furthermore, applications face risks like **Broken Object Level Authorization (BOLA)** or business abuse that generic web signatures will not recognize.
 
-## 4. Managed rule hoạt động như thế nào?
+## 4. How Do Managed Rules Work?
 
-Một managed rule group thường chứa nhiều rule hoặc logic phát hiện được nhà cung cấp duy trì. Tùy engine, việc khớp có thể dựa trên **signature**, **anomaly scoring**, **reputation**, **bot signal**, **giao thức sai định dạng**, hoặc các kết hợp của chúng.
+A managed rule group typically bundles multiple rules or detection logic maintained by the provider. Depending on the engine, matching may rely on **signatures**, **anomaly scoring**, **reputation**, **bot signals**, **malformed protocol detection**, or combinations thereof.
 
-### 4.1. Những nhóm bảo vệ thường gặp
+### 4.1. Common Protection Groups
 
-| Nhóm | Tín hiệu minh họa | Giới hạn |
+| Group | Illustrative Signals | Limitations |
 |---|---|---|
-| **SQL injection (SQLi)** | Chuỗi và cấu trúc đầu vào nghi vấn liên quan câu truy vấn | Không thay prepared statements và quyền DB tối thiểu |
-| **Cross-Site Scripting (XSS)** | Payload có dấu hiệu chèn nội dung thực thi | Không loại bỏ DOM XSS, output encoding sai hoặc mọi biến thể |
-| **Path traversal / local file inclusion** | Request tìm cách truy cập path/file ngoài phạm vi | Phụ thuộc URI normalization và cách origin xử lý đường dẫn |
-| **Command injection / RCE indicators** | Dấu hiệu đầu vào có thể dẫn tới thực thi lệnh | Không thay API an toàn, validation và sandbox |
-| **Protocol/HTTP anomalies** | Header/body bất thường, phương thức không hợp lệ hoặc request framing | Có thể chặn nhầm client cũ hoặc trường hợp hợp lệ hiếm |
-| **Reputation / automation / bot** | IP/ASN, fingerprint, tốc độ hay mẫu hành vi có nguy cơ | Không thể xác định danh tính hoặc ý định chỉ từ một tín hiệu |
-| **Known-vulnerability patterns** | Payload gợi nhắc lỗ hổng hoặc sản phẩm phổ biến | Cần đúng độ phủ, bản vá và kiểm soát lỗ hổng tại origin |
+| **SQL injection (SQLi)** | Suspicious input strings and structures related to query syntax | Does not replace prepared statements and least-privilege DB access |
+| **Cross-Site Scripting (XSS)** | Payloads showing signs of executable content injection | Does not eliminate DOM XSS, bad output encoding, or all variants |
+| **Path traversal / local file inclusion** | Requests attempting to access paths/files outside allowed scope | Depends on URI normalization and origin path resolution |
+| **Command injection / RCE indicators** | Input indicators potentially leading to command execution | Does not replace safe APIs, validation, and sandboxing |
+| **Protocol/HTTP anomalies** | Anomalous headers/bodies, invalid methods, or request framing | May wrongly block legacy clients or rare valid cases |
+| **Reputation / automation / bot** | Risky IP/ASN, fingerprints, rates, or behavioral patterns | Cannot determine identity or intent from a single signal |
+| **Known-vulnerability patterns** | Payloads resembling common product or CVE exploits | Requires proper coverage, patches, and origin vulnerability remediation |
 
-Một số rule group áp dụng **ngưỡng điểm bất thường**: nhiều dấu hiệu cùng cộng vào một score, sau đó engine mới quyết định block. Trong cơ chế khác, mỗi rule có thể chặn ngay. Vì vậy, khi điều tra cần biết **request bị chặn bởi rule cụ thể hay bởi ngưỡng tổng**, cùng phiên bản và cấu hình đang hoạt động.
+Some rule groups apply an **anomaly score threshold**: multiple indicators contribute to a score before the engine decides to block. In other mechanisms, individual rules block immediately. Therefore, during investigations you must determine **whether a request was blocked by a specific rule or by the aggregate threshold**, along with the active version and configuration.
 
-### 4.2. Phiên bản, cập nhật và vòng đời
+### 4.2. Versions, Updates, and Lifecycle
 
-Nhà cung cấp có thể thay đổi managed rules để bổ sung nhận diện, giảm false positive hoặc xử lý lỗ hổng mới. Điều đó giúp bảo vệ nhưng cũng có thể gây thay đổi trong cách ứng dụng hợp lệ được xử lý.
+Providers may update managed rules to add detections, reduce false positives, or address newly disclosed vulnerabilities. This improves protection but can also alter how legitimate application traffic is handled.
 
-Khi có cập nhật, nhóm vận hành cần biết:
+When an update arrives, the operations team needs to know:
 
-- **Phiên bản/group nào đang áp dụng?** Nền tảng tự cập nhật, pin phiên bản hay cho lịch chuyển đổi?
-- **Phạm vi thay đổi là gì?** Thêm rule ID, đổi hành động, sửa parser, tăng giảm độ nhạy hoặc ngừng hỗ trợ phiên bản cũ?
-- **Có tác động gì tới API?** Request upload, JSON lồng nhau, đường dẫn chứa đoạn mã, API dành cho đối tác có thể gặp false positive.
-- **Rollback thực hiện thế nào?** Có thể quay về phiên bản, override hành động hoặc khôi phục policy đã lưu trong thời hạn cần thiết không?
+- **Which version/group is active?** Does the platform auto-update, pin versions, or allow scheduled transitions?
+- **What is the scope of changes?** Added rule IDs, changed actions, parser fixes, increased/decreased sensitivity, or deprecated older versions?
+- **What is the API impact?** Uploads, nested JSON, paths containing code snippets, or partner APIs may hit false positives.
+- **How is rollback performed?** Can you revert to a prior version, override actions, or restore saved policies within the required window?
 
-**Không dựa vào tên rule group như một cam kết bảo vệ mọi endpoint**. Cần bảo đảm group được gắn đúng resource/host, đúng chế độ, có log và được phép thực thi quyết định mong muốn.
+**Do not treat a rule group's name as a guarantee of protecting every endpoint.** Ensure the group is attached to the right resource/host, in the right mode, with logging enabled and enforcement permitted.
 
-## 5. Custom rule giải quyết nhu cầu gì?
+## 5. What Needs Do Custom Rules Solve?
 
-Custom rule phù hợp để diễn đạt yêu cầu cụ thể cho một ứng dụng hoặc phân đoạn dịch vụ. Các kiểu phổ biến:
+Custom rules are suited for expressing requirements tailored to an application or service segment. Common types include:
 
-1. **Theo đường dẫn và phương thức:** ví dụ chỉ cho GET/POST trên một API có contract ổn định.
-2. **Theo host/domain:** tách chính sách admin.example.com khỏi api.example.com.
-3. **Theo IP/CIDR hoặc vùng mạng:** bảo vệ endpoint nội bộ, hạn chế nguồn khách không cần thiết; tránh coi IP allowlist là xác thực.
-4. **Theo thuộc tính HTTP:** Content-Type, header được chuẩn hóa, kích thước request, query parameter hoặc dạng body.
-5. **Theo tốc độ/hạn mức:** bảo vệ /login, /search, /export hoặc API tốn tài nguyên.
-6. **Theo nhãn và kết quả phát hiện:** kết hợp tín hiệu managed rules/bot detection nếu engine cho phép.
-7. **Theo phiên bản hoặc tenant:** bảo vệ endpoint beta, đối tác hoặc dịch vụ có yêu cầu riêng.
+1. **By path and method:** e.g., allowing only GET/POST on an API with a stable contract.
+2. **By host/domain:** separating `admin.example.com` policies from `api.example.com`.
+3. **By IP/CIDR or network zone:** protecting internal endpoints, limiting unnecessary client sources; avoid treating IP allowlists as authentication.
+4. **By HTTP attributes:** `Content-Type`, normalized headers, request size, query parameters, or body format.
+5. **By rate/quota:** protecting `/login`, `/search`, `/export`, or resource-intensive APIs.
+6. **By labels and detection results:** combining managed rule/bot detection signals if supported by the engine.
+7. **By version or tenant:** protecting beta, partner, or specialized service endpoints.
 
-**Cảnh báo về header do client gửi:** không nên cho phép truy cập quản trị chỉ vì request có header như X-Internal-User: true. Nếu header có thể bị client tự tạo, rule có thể bị vượt qua. Dùng danh tính xác minh tại cổng tin cậy (VPN/ZTNA, mTLS, IAM, API gateway) và chỉ tin header từ proxy được xác thực, có quy trình ghi đè/lọc header phù hợp.
+**Warning on client-supplied headers:** never permit administrative access simply because a request contains a header like `X-Internal-User: true`. If a client can forge the header, the rule can be bypassed. Use verified identity at trusted gateways (VPN/ZTNA, mTLS, IAM, API gateway) and trust headers only from authenticated proxies with proper header stripping/overwriting.
 
-### 5.1. Ví dụ một số custom rule
+### 5.1. Examples of Custom Rules
 
-| ID | Scope | Điều kiện chính | Action dự kiến | Điểm cần xác minh |
+| ID | Scope | Primary Condition | Intended Action | Verification Points |
 |---|---|---|---|---|
-| C-001 | api.example.com/v1/orders | Method ngoài tập được API hỗ trợ | Block hoặc để app trả 405 theo contract | OPTIONS/CORS, PATCH hay endpoint mở rộng |
-| C-002 | api.example.com/v1/orders | Content-Type ngoài định dạng hỗ trợ cho request có body | Block có chọn lọc | Content negotiation, charset và API clients |
-| C-003 | app.example.com/admin/* | Client không qua kênh admin được xác thực | Deny hoặc redirect qua cổng admin tùy kiến trúc | Không tin IP/header chưa xác minh; authz ở app vẫn bắt buộc |
-| C-004 | api.example.com/v1/search | Tốc độ request cao từ một client/tenant | Rate limit/challenge | NAT chia sẻ, burst hợp lệ, token/tenant ID xác thực |
-| C-005 | Tên miền cụ thể | Dải IP đã xác minh thuộc nguồn abuse | Block có hạn và review | Thay đổi IP, shared hosting, rủi ro chặn nhầm |
-| C-006 | API upload | Body vượt giới hạn cho endpoint thử nghiệm | Block hoặc trả lỗi phù hợp | Giới hạn kiểm tra body của WAF, streaming, multipart |
+| C-001 | `api.example.com/v1/orders` | Method outside API-supported set | Block or let app return 405 per contract | OPTIONS/CORS, PATCH, or extension endpoints |
+| C-002 | `api.example.com/v1/orders` | `Content-Type` outside supported formats for requests with a body | Selective block | Content negotiation, charset, and API clients |
+| C-003 | `app.example.com/admin/*` | Client not arriving via authenticated admin channel | Deny or redirect via admin gateway per architecture | Never trust unverified IP/headers; app authz still mandatory |
+| C-004 | `api.example.com/v1/search` | High request rate from a client/tenant | Rate limit/challenge | Shared NAT, legitimate bursts, verified token/tenant ID |
+| C-005 | Specific domain | Verified abusive IP range | Time-bound block with review | IP churn, shared hosting, collateral blocking risk |
+| C-006 | Upload API | Body exceeding limit for a test endpoint | Block or return appropriate error | WAF body inspection limit, streaming, multipart |
 
-Không đưa mọi trường hợp vào một rule tổng quát. Khi có thể, dùng **scope hẹp, tên rõ, owner và bằng chứng API contract** để tránh tác động sang endpoint khác.
+Avoid stuffing every case into one generic rule. Whenever possible, use **narrow scope, clear naming, an owner, and API contract evidence** to prevent unintended effects on other endpoints.
 
-## 6. Cách WAF phối hợp managed và custom rule
+## 6. How WAFs Combine Managed and Custom Rules
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~mermaid
 flowchart TD
-    A[HTTPS request đi đến điểm WAF] --> B[TLS termination / HTTP parsing]
-    B --> C[Custom controls cho đường dẫn và nguồn]
-    C --> D{Có kết quả kết thúc theo policy?}
-    D -- Có --> E[Allow / Block / Challenge theo engine]
-    D -- Không --> F[Managed rule groups]
-    F --> G[Signals, signatures hoặc anomaly score]
-    G --> H{Có vượt điều kiện chặn?}
-    H -- Có --> I[Block hoặc challenge]
-    H -- Không --> J[Rule khác / default action]
+    A[HTTPS request arrives at WAF] --> B[TLS termination / HTTP parsing]
+    B --> C[Custom controls for path and source]
+    C --> D{Terminating result per policy?}
+    D -- Yes --> E[Allow / Block / Challenge per engine]
+    D -- No --> F[Managed rule groups]
+    F --> G[Signals, signatures, or anomaly score]
+    G --> H{Exceeds block condition?}
+    H -- Yes --> I[Block or challenge]
+    H -- No --> J[Other rules / default action]
     J --> K[Application / API gateway]
-    E --> L[WAF logging và metrics]
+    E --> L[WAF logging and metrics]
     I --> L
     K --> L
 ~~~
 
-Sơ đồ này chỉ minh họa **các lớp quyết định**, không ấn định thứ tự áp dụng cho mọi nhà cung cấp. Có WAF xét custom rule trước managed group, có sản phẩm cho gắn chính sách theo phase hoặc anomaly score; có rule **ALLOW kết thúc việc đánh giá**, trong khi **COUNT chỉ ghi nhận rồi tiếp tục**. Cần đọc tài liệu của engine và thử chính xác thứ tự chạy.
+This diagram illustrates **decision layers** only and does not dictate evaluation order across all vendors. Some WAFs evaluate custom rules before managed groups, others attach policies by phase or anomaly score; in some, **ALLOW terminates evaluation** while **COUNT only records and continues**. Read your engine's documentation and test the exact execution order.
 
-### 6.1. Thứ tự và hành động kết thúc
+### 6.1. Precedence and Terminating Actions
 
-Giả sử một WAF có cơ chế **first terminating action** (dừng khi gặp hành động kết thúc). Xem ví dụ:
+Suppose a WAF uses a **first terminating action** mechanism (halting upon encountering a terminating action). Consider this example:
 
-| Thứ tự | Rule | Action | Hệ quả |
+| Order | Rule | Action | Consequence |
 |---|---|---|---|
-| 10 | Nếu nguồn nằm trong “trusted office IP” | ALLOW | Có thể **bỏ qua** managed rules phía sau đối với request này |
-| 20 | Managed SQLi/XSS group | BLOCK khi match | Không được chạy cho request đã ALLOW ở trên |
-| 30 | Default action | ALLOW | Chỉ áp dụng khi chưa có hành động kết thúc khác |
+| 10 | If source is in “trusted office IP” | ALLOW | May **skip** downstream managed rules for this request |
+| 20 | Managed SQLi/XSS group | BLOCK on match | Never evaluated for requests already ALLOWED above |
+| 30 | Default action | ALLOW | Applied only if no other terminating action matched |
 
-Để giảm rủi ro, **không dùng ALLOW sớm cho một CIDR rộng chỉ để tránh false positive**, trừ khi đã xác minh đầy đủ tác dụng của ALLOW trong engine. Một cách phù hợp hơn có thể là **loại trừ đúng biến/field hoặc rule ID gây chặn nhầm**, hay thu hẹp scope theo endpoint, giữ các managed rules khác tiếp tục đánh giá.
+To reduce risk, **avoid placing an early ALLOW on a broad CIDR just to silence false positives**, unless you have fully verified how ALLOW behaves in that engine. A better approach is **excluding only the specific variable/field or rule ID causing false blocks**, or narrowing scope by endpoint while keeping other managed rules active.
 
-### 6.2. Override, exclusion và scope-down khác nhau
+### 6.2. Differences Between Override, Exclusion, and Scope-Down
 
-| Cơ chế | Thay đổi | Rủi ro nếu dùng rộng |
+| Mechanism | What Changes | Risk If Overused |
 |---|---|---|
-| **Override action** | Đổi cách xử lý kết quả của một rule hoặc nhóm, ví dụ BLOCK thành COUNT theo sản phẩm | Request vẫn được nhận diện nhưng không còn bị chặn |
-| **Exclusion** | Bỏ một biến/trường nhất định khỏi kiểm tra của rule/group khi hỗ trợ | Tạo điểm mù đối với dữ liệu tại trường bị loại trừ |
-| **Scope-down** | Không áp managed group cho các request ngoài điều kiện định trước | Những endpoint ngoài scope không hưởng bảo vệ của group |
-| **Custom allow rule** | Cho phép một tập request; có thể kết thúc xử lý tùy engine | Có thể vô tình bỏ qua toàn bộ lớp kiểm tra về sau |
-| **Custom block rule** | Từ chối request khớp điều kiện cụ thể | Có thể chặn khách hàng hợp lệ nếu điều kiện/mức độ tin cậy không đúng |
+| **Override action** | Changes how a rule or group result is handled, e.g., BLOCK to COUNT per product | Requests are still detected but no longer blocked |
+| **Exclusion** | Removes a specific variable/field from inspection by a rule/group when supported | Creates a blind spot for data inside the excluded field |
+| **Scope-down** | Skips applying a managed group to requests outside predefined conditions | Out-of-scope endpoints lose the group's protection |
+| **Custom allow rule** | Permits a set of requests; may terminate evaluation depending on engine | Can inadvertently bypass all subsequent inspection layers |
+| **Custom block rule** | Denies requests matching specific conditions | Can block legitimate customers if conditions/confidence are wrong |
 
-Khi lựa chọn, đánh giá: **có bao nhiêu request chịu ảnh hưởng**, **đường tấn công nào không còn bị kiểm tra**, **thông tin nào chứng minh đây là false positive** và **ai chịu trách nhiệm phê duyệt**.
+When choosing, assess: **how many requests are affected**, **which attack paths lose inspection**, **what evidence proves this is a false positive**, and **who holds approval authority**.
 
-## 7. Kiến trúc ví dụ: bảo vệ website và API
+## 7. Example Architecture: Protecting a Website and API
 
-Giả sử công ty vận hành website thương mại điện tử và HTTP API:
+Suppose a company operates an e-commerce website and HTTP API:
 
-- app.example.com: trang web public và trang đăng nhập.
-- api.example.com: API đơn hàng, tìm kiếm và upload file.
-- Origin chạy trong subnet riêng trên cloud; DB nằm trong subnet hạn chế hơn.
-- Nhân viên quản trị qua kênh VPN/ZTNA và hệ thống danh tính; SOC nhận log và cảnh báo.
+- `app.example.com`: public web pages and login page.
+- `api.example.com`: order, search, and file-upload APIs.
+- Origin runs in a private cloud subnet; DB sits in a more restricted subnet.
+- Administrators connect via VPN/ZTNA and the identity system; SOC receives logs and alerts.
 
 ~~~mermaid
 flowchart TB
     U[Internet clients] -->|HTTPS| W[CDN / WAF]
-    W -->|HTTPS được kiểm soát| A[Private application / API origin]
-    A -->|DB port và identity phù hợp| D[(Database)]
-    P[VPN hoặc ZTNA admin] --> J[Admin gateway / bastion]
-    J --> M[Ứng dụng quản trị]
+    W -->|Controlled HTTPS| A[Private application / API origin]
+    A -->|Appropriate DB port and identity| D[(Database)]
+    P[Admin VPN or ZTNA] --> J[Admin gateway / bastion]
+    J --> M[Admin application]
     W -. Rule events .-> S[SOC / SIEM]
-    A -. Application và auth logs .-> S
+    A -. Application and auth logs .-> S
     J -. Admin access logs .-> S
 ~~~
 
-**Phân đoạn và firewall L3/L4** phải bảo đảm origin chỉ nhận traffic từ đường proxy/cổng kết nối cho phép; nếu origin có public IP cho truy cập trực tiếp, chính sách WAF dễ bị bypass. DNS trỏ về WAF chỉ là cơ chế khám phá endpoint, **không phải biện pháp cưỡng chế traffic phải đi qua WAF**.
+**Network segmentation and L3/L4 firewalls** must ensure the origin accepts traffic only from authorized proxy/gateway paths; if the origin exposes a public IP allowing direct access, WAF policies are easily bypassed. DNS pointing to the WAF is merely an endpoint discovery mechanism, **not an enforcement control forcing traffic through the WAF**.
 
-### 7.1. Một bộ policy phối hợp
+### 7.1. A Combined Policy Matrix
 
-| Lớp | Rule minh họa | Mục đích | Chế độ đề xuất lúc đầu |
+| Layer | Illustrative Rule | Purpose | Recommended Initial Mode |
 |---|---|---|---|
-| Network / origin | Chỉ edge proxy tin cậy vào origin HTTPS; deny đường trực tiếp | Buộc luồng public qua điểm kiểm soát | Kiểm thử enforcement riêng |
-| Managed | Web attack baseline: SQLi, XSS, traversal, protocol anomalies | Giảm các mẫu khai thác phổ biến | Theo dõi rồi bật BLOCK có chọn lọc |
-| Managed | Bot/reputation signals nếu có | Bổ sung tín hiệu chống automation | Theo dõi tỷ lệ match và false positive |
-| Custom | /admin/* chỉ tiếp cận qua cổng quản trị được xác thực | Giảm bề mặt quản trị public | Kiểm thử allow/deny và authz |
-| Custom | /v1/orders giới hạn method, Content-Type theo API contract | Kiểm soát hành vi API dự kiến | Count rồi block theo endpoint |
-| Custom | /login và /search có rate limit theo baseline | Hạn chế request flood và abuse | Monitor/tune ngưỡng trước |
-| Custom | Ngoại lệ hẹp cho một trường của endpoint upload | Xử lý false positive cụ thể | Có owner, hạn sử dụng, regression test |
-| Application | Quyền theo user, token, tenant và object | Ngăn BOLA/IDOR và lạm dụng nghiệp vụ | Luôn kiểm tra tại application/API |
-| Detection | Correlate WAF events với app/auth/network logs | Điều tra và đánh giá rủi ro tồn dư | Giám sát liên tục |
+| Network / origin | Only trusted edge proxies reach origin HTTPS; deny direct paths | Force public flows through the inspection point | Test enforcement separately |
+| Managed | Web attack baseline: SQLi, XSS, traversal, protocol anomalies | Mitigate common exploit patterns | Monitor then selectively enable BLOCK |
+| Managed | Bot/reputation signals if available | Add anti-automation signals | Monitor match rates and false positives |
+| Custom | `/admin/*` reachable only via authenticated admin gateway | Reduce public administrative surface | Test allow/deny and authz |
+| Custom | `/v1/orders` restricts method, `Content-Type` per API contract | Enforce expected API behavior | Count then block per endpoint |
+| Custom | `/login` and `/search` rate-limited per baseline | Curb request floods and abuse | Monitor/tune thresholds first |
+| Custom | Narrow exception for one field on the upload endpoint | Address specific false positive | Require owner, expiry, regression test |
+| Application | Permissions per user, token, tenant, and object | Prevent BOLA/IDOR and business abuse | Always enforce in application/API |
+| Detection | Correlate WAF events with app/auth/network logs | Investigate and assess residual risk | Continuous monitoring |
 
-Đây là **ma trận chính sách logic**, không phải cú pháp rule của một hãng. Trình tự và cách ghép action phải được xác định theo WAF cụ thể; số rule, giới hạn request body và chi phí xử lý cũng ảnh hưởng kiến trúc.
+This is a **logical policy matrix**, not vendor-specific rule syntax. Ordering and action chaining must be defined for the specific WAF; rule count limits, request body limits, and processing overhead also shape the architecture.
 
-### 7.2. Hồ sơ policy dạng giả mã
+### 7.2. Policy Profile in Pseudocode
 
 ~~~yaml
-# Pseudocode phục vụ thiết kế; không phải cấu hình trực tiếp của WAF
+# Pseudocode for design purposes; not a direct WAF configuration
 policy_id: WAF-WEB-API-002
 application: "Web and API"
 owners: ["Network Security", "Application Team"]
@@ -246,324 +246,324 @@ validation:
   rollback: "Restore previous versioned policy"
 ~~~
 
-Giả mã nêu **ý định bảo vệ**. Trên hệ thống thật, các khái niệm như “verified admin access path”, nhóm luật, số lượng rule, priority, tên biến và việc override phụ thuộc hoàn toàn vào engine.
+The pseudocode expresses **protection intent**. On a real system, concepts like “verified admin access path,” rule groups, rule quotas, priorities, variable names, and overrides depend entirely on the engine.
 
-## 8. Thiết kế custom rule theo ngữ cảnh API
+## 8. Designing Custom Rules Around API Context
 
-### 8.1. URL và method
+### 8.1. URL and Method
 
-Chỉ cho phép các method được API thực sự hỗ trợ, ví dụ GET và POST cho một endpoint đặt hàng, có thể giúp giảm bề mặt tiếp xúc. Nhưng không được tự chặn **OPTIONS** khi client trình duyệt cần CORS preflight, hay chặn PATCH/DELETE trên những endpoint có chức năng hợp lệ.
+Allowing only the methods an API truly supports, such as GET and POST on an order endpoint, helps reduce exposure. However, never blindly block **OPTIONS** when browser clients need CORS preflight, or block PATCH/DELETE on endpoints where they are valid operations.
 
-Khi WAF và origin chuẩn hóa path khác nhau, một rule đơn giản theo chuỗi URI có thể bỏ sót đường dẫn tương đương hoặc chặn nhầm. Cần hiểu URL decoding, encoded slash, case sensitivity, query string và cách router ứng dụng phân giải path.
+When the WAF and origin normalize paths differently, a simple URI string rule may miss equivalent paths or misblock traffic. Account for URL decoding, encoded slashes, case sensitivity, query strings, and how the application router resolves paths.
 
-### 8.2. Header và body
+### 8.2. Headers and Body
 
-Kiểm tra Content-Type, kích thước body và JSON schema theo từng endpoint. Đối với upload file hoặc form nhiều phần, giới hạn phù hợp thường khác API JSON. Một số WAF chỉ **kiểm tra một phần request body** hoặc có chế độ xử lý đặc biệt khi body vượt giới hạn; không được coi phần body ngoài vùng được kiểm tra là đã được bảo vệ.
+Validate `Content-Type`, body size, and JSON schemas per endpoint. File uploads or multipart forms typically need different limits than JSON APIs. Some WAFs only **inspect a prefix of the request body** or apply special handling when size limits are exceeded; never treat uninspected body portions as protected.
 
-API gateway và ứng dụng vẫn phải validate dữ liệu ở điểm thực thi. Một request vượt qua WAF **không chứng minh** dữ liệu hợp lệ hay người dùng có quyền.
+The API gateway and application must still validate data at the execution boundary. A request passing the WAF **does not prove** the payload is valid or the user is authorized.
 
-### 8.3. Rate limit
+### 8.3. Rate Limits
 
-Chọn khóa tính quota phù hợp: **IP client đã xác minh**, tài khoản, tenant, API key đã kiểm chứng, hoặc tổ hợp tín hiệu. Rate limit theo IP có thể chặn nhầm nhiều nhân viên dùng chung NAT và có thể bị phân tán tải từ nhiều IP để né ngưỡng.
+Choose appropriate quota keys: **verified client IP**, account, tenant, validated API key, or a combination of signals. IP-based rate limits can wrongly block multiple employees sharing NAT and can be bypassed by distributing load across many IPs.
 
-Thiết lập ngưỡng từ **baseline thực tế**, bao gồm burst hợp lệ, retry tự động và traffic cao điểm. Hành động có thể là 429, challenge, tạm chặn hoặc giới hạn ở gateway, tùy nền tảng. Đừng áp dụng một ngưỡng cho mọi endpoint có chi phí xử lý khác nhau.
+Set thresholds from **actual baselines**, accounting for legitimate bursts, automatic retries, and peak traffic. Actions may include 429, challenges, temporary blocks, or gateway throttling depending on the platform. Do not apply a single threshold across endpoints with vastly different processing costs.
 
-### 8.4. Geo/IP filtering và bot signals
+### 8.4. Geo/IP Filtering and Bot Signals
 
-Chính sách dựa vào địa lý/IP reputation chỉ là **tín hiệu rủi ro**, không xác thực người dùng hoặc xác định ý định. VPN, proxy, nhà mạng di động, cloud hosting và NAT có thể làm địa chỉ hiển thị khác vị trí thực. Dùng kết hợp những yếu tố mạnh hơn như identity, phiên, hành vi và xác minh của application khi cần.
+Geo/IP-reputation policies are merely **risk signals**, not user authentication or intent verification. VPNs, proxies, mobile carriers, cloud hosting, and NAT can make the visible IP differ from actual location. Combine stronger factors like identity, session, behavior, and application verification where needed.
 
-## 9. False positive: khi managed rule chặn traffic hợp lệ
+## 9. False Positives: When Managed Rules Block Legitimate Traffic
 
-Tình huống: ứng dụng cho phép người dùng đăng một bài hướng dẫn lập trình. Bài viết chứa các chuỗi ví dụ trông giống payload XSS hoặc SQLi, dẫn đến managed rule báo nguy cơ và WAF trả 403.
+Scenario: an application lets users post programming tutorials. Articles contain sample strings resembling XSS or SQLi payloads, causing managed rules to flag a risk and the WAF to return 403.
 
-**Không nên lập tức tắt mọi managed rule.** Trước hết kiểm tra:
+**Do not immediately disable all managed rules.** First verify:
 
-1. Request có đi qua đúng host, endpoint và WAF policy không?
-2. Rule ID, group, phiên bản, action, match field và thời điểm xảy ra?
-3. Nội dung có thực sự hợp lệ theo API contract, được application xử lý an toàn và thuộc tài khoản có quyền?
-4. Lỗi đến từ WAF, API gateway hay chính ứng dụng? Kiểm tra correlation/request ID.
-5. Có thể thu hẹp exception đến **một trường dữ liệu, endpoint, rule ID và phiên bản** không?
+1. Did the request hit the expected host, endpoint, and WAF policy?
+2. What are the rule ID, group, version, action, match field, and timestamp?
+3. Is the content genuinely valid per the API contract, safely handled by the application, and submitted by an authorized account?
+4. Did the error come from the WAF, API gateway, or the application itself? Check the correlation/request ID.
+5. Can the exception be narrowed to **a specific data field, endpoint, rule ID, and version**?
 
-### 9.1. Thứ tự ưu tiên khi sửa false positive
+### 9.1. Priority Order for Fixing False Positives
 
-| Lựa chọn | Khi nào cân nhắc | Điểm cần cảnh giác |
+| Option | When to Consider | What to Watch Out For |
 |---|---|---|
-| Sửa ứng dụng/contract nếu bất thường do thiết kế sai | Ứng dụng gửi request không nhất quán hoặc cần validation rõ | Không ép ứng dụng đổi hành vi hợp lệ chỉ để khớp signature |
-| Chỉnh rule/threshold theo hướng dẫn nhà cung cấp | WAF có tham số độ nhạy, anomaly threshold phù hợp | Có thể giảm khả năng phát hiện diện rộng |
-| Chuyển một managed rule sang COUNT trong phạm vi hẹp | Cần quan sát khi xác minh false positive | Request trùng mẫu tấn công sẽ không bị rule đó chặn trong phạm vi này |
-| Exclude đúng trường hoặc biến đã kiểm chứng | Một field như nội dung bài viết gây match thường xuyên | Dữ liệu trong trường được bỏ kiểm tra có thể mang payload khác |
-| Scope-down một nhóm rule theo endpoint | Group chỉ phù hợp một số route đã khảo sát | Những route ngoài scope sẽ mất lớp bảo vệ của group |
-| Disable cả managed group / Allow toàn IP | Chỉ có thể là biện pháp khẩn cấp được đánh giá và có kiểm soát | Tạo lỗ hổng lớn, có thể bypass các rule tiếp theo |
+| Fix the app/contract if anomaly stems from poor design | Application sends inconsistent requests or lacks clear validation | Do not force the app to break legitimate behavior just to appease a signature |
+| Tune rule/threshold per vendor guidance | WAF offers sensitivity parameters or suitable anomaly thresholds | May reduce detection coverage broadly |
+| Switch one managed rule to COUNT in a narrow scope | Need observation while confirming false positives | Requests matching attack patterns won't be blocked by that rule in this scope |
+| Exclude only the verified field or variable | A single field like article body triggers frequent matches | Data in the excluded field could carry other payloads |
+| Scope-down a rule group by endpoint | Group fits only certain surveyed routes | Excluded routes lose the group's protection |
+| Disable whole managed group / Allow full IP | Only as an evaluated, controlled emergency measure | Creates a large blind spot, may bypass downstream rules |
 
-Tất cả ngoại lệ nên có **owner**, lý do, chứng cứ request hợp lệ đã được làm sạch dữ liệu nhạy cảm, **thời hạn rà soát**, phiên bản rule liên quan và phép thử hồi quy.
+All exceptions should record an **owner**, justification, sanitized legitimate request evidence, **review expiration**, related rule version, and regression test.
 
-### 9.2. Phân biệt log COUNT và chặn thực tế
+### 9.2. Distinguishing COUNT Logs from Actual Blocks
 
-Chế độ **COUNT/LOG/MONITOR** có thể ghi nhận request trùng chữ ký nhưng vẫn cho phép nó tiếp tục qua rule khác hoặc đến origin, tùy engine. Nếu chỉ nhìn số “matches” mà không biết final action, có thể nhầm rằng hệ thống đã chặn tấn công. Dashboard nên hiển thị **matched rule**, **action tại rule** và **final request disposition** khi nền tảng cung cấp.
+**COUNT/LOG/MONITOR** mode may log signature matches while still letting the request proceed through other rules or to the origin, depending on the engine. Looking only at “match” counts without checking the final action can mislead you into thinking attacks were blocked. Dashboards should show **matched rule**, **rule action**, and **final request disposition** when provided by the platform.
 
-## 10. False negative và những điểm mù ngoài chữ ký
+## 10. False Negatives and Blind Spots Beyond Signatures
 
-Ngay cả managed rule phổ biến vẫn có thể bỏ sót:
+Even popular managed rules can miss threats:
 
-- Yêu cầu nguy hiểm đã bị **biến đổi encoding** hoặc khác cách parser của WAF đọc nội dung.
-- **Request body vượt ngưỡng** mà WAF chỉ đọc một phần, hoặc giao thức API không được parse sâu.
-- Traffic đi **trực tiếp đến origin**, qua route/VPN/peering hoặc hostname chưa gắn policy WAF.
-- Hành vi **BOLA/IDOR**, phân quyền sai, logic thanh toán, lộ dữ liệu qua endpoint hợp lệ.
-- Lỗi **HTTP request desynchronization**, khi proxy/WAF và origin diễn giải framing không đồng nhất.
-- Traffic qua **WebSocket, gRPC, GraphQL, HTTP/2, HTTP/3** ở mức tính năng WAF chưa hỗ trợ đầy đủ.
+- Malicious requests altered via **encoding transformations** or differing from how the WAF parser reads content.
+- **Request bodies exceeding limits** where the WAF inspects only a prefix, or API protocols not deeply parsed.
+- Traffic reaching the **origin directly**, via routes/VPN/peering or hostnames lacking a WAF policy.
+- **BOLA/IDOR**, broken authorization, payment logic flaws, or data leaks via valid endpoints.
+- **HTTP request desynchronization**, when proxy/WAF and origin interpret framing inconsistently.
+- Traffic over **WebSocket, gRPC, GraphQL, HTTP/2, HTTP/3** where WAF feature support is incomplete.
 
-Khi xây threat model cần xác định **phần nào được WAF bảo vệ**, **phần nào do network firewall, identity, API gateway và application chịu trách nhiệm**. Bảo vệ nhiều lớp nhằm giảm tác động nếu một rule không khớp hoặc một điểm kiểm soát bị bypass.
+When threat modeling, define **what the WAF protects** and **what falls to network firewalls, identity, API gateway, and application code**. Defense in depth limits impact when a rule fails to match or an inspection point is bypassed.
 
-## 11. Logging và bằng chứng đánh giá rule
+## 11. Logging and Evidence for Rule Evaluation
 
-Một chính sách WAF cần có khả năng **giải thích tại sao request được cho qua hoặc bị chặn**. Các trường quan sát thường cần:
+A WAF policy must be able to **explain why a request was allowed or blocked**. Commonly needed observability fields:
 
-| Trường log/metric | Ý nghĩa |
+| Log/Metric Field | Meaning |
 |---|---|
-| UTC timestamp, edge/region, policy version | Đối chiếu thời điểm và cấu hình nào đang tác động |
-| Request/correlation ID | Nối WAF → reverse proxy → API → application log |
-| Trusted client IP, proxy chain context | Khoanh vùng nguồn theo ranh giới proxy được xác minh |
-| Host, path, method, HTTP status | Xác định endpoint và hoạt động phát sinh |
-| Managed group ID, rule ID, label/anomaly score | Biết tín hiệu phát hiện và loại rule có liên quan |
-| Custom rule ID và điều kiện match | Truy nguyên chính sách riêng của ứng dụng |
-| Rule action và final action | Phân biệt COUNT với BLOCK/ALLOW cuối cùng |
-| Origin status, latency, response size (nếu có) | Nhận biết lỗi do WAF hay do upstream |
-| Tenant/session đã xác minh, nếu được phép ghi | Ghép dữ liệu với hành vi nghiệp vụ |
+| UTC timestamp, edge/region, policy version | Correlate exact time and which config was active |
+| Request/correlation ID | Link WAF → reverse proxy → API → application logs |
+| Trusted client IP, proxy chain context | Pinpoint source across verified proxy boundaries |
+| Host, path, method, HTTP status | Identify endpoint and resulting activity |
+| Managed group ID, rule ID, label/anomaly score | Identify detection signal and relevant rule category |
+| Custom rule ID and match condition | Trace application-specific policies |
+| Rule action and final action | Distinguish COUNT from final BLOCK/ALLOW |
+| Origin status, latency, response size (if available) | Distinguish WAF errors from upstream issues |
+| Verified tenant/session, if permitted to log | Correlate data with business behavior |
 
-**Dữ liệu nhạy cảm:** request có thể chứa Authorization header, cookie, token, dữ liệu cá nhân hoặc payload nghiệp vụ. Hạn chế log body, che/redact secret và PII, kiểm soát quyền đọc log, retention và truy vết truy cập. Không đưa token còn hiệu lực vào ticket hoặc dashboard hỗ trợ.
+**Sensitive data:** requests may contain Authorization headers, cookies, tokens, personal data, or business payloads. Limit body logging, mask/redact secrets and PII, and enforce log read permissions, retention, and access auditing. Never paste active tokens into support tickets or dashboards.
 
-### 11.1. Các chỉ số vận hành
+### 11.1. Operational Metrics
 
-- **Tỷ lệ allow/block/challenge/count** theo hostname, endpoint và rule ID.
-- **Tỷ lệ false positive** được xác minh, số ngoại lệ còn hiệu lực và số ngoại lệ hết hạn.
-- **403/429/5xx** và độ trễ phản hồi trước/sau mỗi thay đổi rule.
-- Tỷ lệ API/hostname public **thực sự đi qua WAF**, bao gồm kiểm tra trực tiếp origin.
-- Số lượng managed rule cập nhật chưa được kiểm thử hồi quy và số custom rule không có owner.
-- Mức độ đầy đủ của log, correlation ID, thời gian gửi event tới SIEM/SOC.
+- **Allow/block/challenge/count rates** by hostname, endpoint, and rule ID.
+- **Verified false-positive rate**, active exceptions, and expired exceptions.
+- **403/429/5xx** and response latency before/after every rule change.
+- Percentage of public APIs/hostnames **actually traversing the WAF**, including direct-origin checks.
+- Number of managed rule updates pending regression testing and custom rules lacking an owner.
+- Log completeness, correlation ID coverage, and delivery latency to SIEM/SOC.
 
-Không diễn giải số lượng block tăng như bằng chứng chắc chắn WAF hiệu quả hơn: đó cũng có thể là bot traffic tăng, false positive sau bản phát hành hoặc một thay đổi về cách đếm.
+Do not interpret rising block counts as proof of a more effective WAF: it could equally reflect increased bot traffic, post-release false positives, or a change in counting semantics.
 
-## 12. Quy trình phát hành rule an toàn
+## 12. Safe Rule Release Workflow
 
-Một policy có thể làm gián đoạn giao dịch thật. Do vậy quy trình phát hành cần kết hợp đội ứng dụng, Network Security, SOC và chủ dịch vụ.
+A policy can disrupt real transactions. Therefore, the release process should unite application teams, Network Security, SOC, and service owners.
 
 ~~~mermaid
 flowchart TD
-    A[Inventory và API contract] --> B[Threat model / chọn managed groups]
-    B --> C[Thiết kế custom rules và test cases]
-    C --> D[Review priority, scope, exception]
-    D --> E[Triển khai ở COUNT/MONITOR nếu hỗ trợ]
-    E --> F[Phân tích traffic hợp lệ và event match]
-    F --> G[Hiệu chỉnh false positive]
-    G --> H[Bật BLOCK/challenge chọn lọc]
-    H --> I[Kiểm thử allow/deny và origin bypass]
-    I --> J[Theo dõi, rollback khi cần và review thay đổi]
+    A[Inventory and API contract] --> B[Threat model / select managed groups]
+    B --> C[Design custom rules and test cases]
+    C --> D[Review priority, scope, exceptions]
+    D --> E[Deploy in COUNT/MONITOR if supported]
+    E --> F[Analyze legitimate traffic and matched events]
+    F --> G[Tune false positives]
+    G --> H[Enable selective BLOCK/challenge]
+    H --> I[Test allow/deny and origin bypass]
+    I --> J[Monitor, roll back if needed, and review changes]
     J --> B
 ~~~
 
-### Bước 1 — Kiểm kê
+### Step 1 — Inventory
 
-Liệt kê domain, API, phương thức, Content-Type, upload, WebSocket/gRPC nếu có, lưu lượng từ đối tác và các đường quản trị. Xác định TLS termination, forwarded headers và endpoint origin. Nếu còn đường truy cập ngoài WAF, xử lý cùng lúc ở firewall/route/origin authentication.
+List domains, APIs, methods, `Content-Type`s, uploads, WebSocket/gRPC if applicable, partner traffic, and admin paths. Identify TLS termination, forwarded headers, and origin endpoints. If non-WAF access paths exist, address them concurrently via firewalls/routing/origin authentication.
 
-### Bước 2 — Thiết kế và review
+### Step 2 — Design and Review
 
-Chọn managed groups theo ứng dụng, đánh giá những rule đã biết gây false positive và thiết kế custom rules cho nhu cầu riêng. Review **priority, final action, default action, dữ liệu match, rate key và tác động lên ứng dụng**.
+Select managed groups tailored to the app, evaluate rules known to cause false positives, and design custom rules for specific needs. Review **priority, final action, default action, matched data, rate keys, and application impact**.
 
-### Bước 3 — Monitor và thử nghiệm
+### Step 3 — Monitor and Test
 
-Bật COUNT/MONITOR nếu nền tảng có chức năng này. Quan sát traffic hợp lệ có tính mùa vụ, lượng request từ mobile app, đối tác, NAT doanh nghiệp và các endpoint ít dùng. Kiểm tra cả **rule matched nhưng final action không chặn**.
+Enable COUNT/MONITOR if supported by the platform. Observe seasonal legitimate traffic, mobile app requests, partners, corporate NATs, and rarely used endpoints. Inspect **rules that matched even when the final action did not block**.
 
-### Bước 4 — Bật thực thi theo từng nhóm
+### Step 4 — Enable Enforcement Incrementally
 
-Triển khai theo pilot/canary, endpoint hoặc nhóm rule khi nền tảng hỗ trợ. Có **bản policy cũ**, quyền rollback, kênh quản trị an toàn và phương án khi WAF/edge bị lỗi. Không bật block cho mọi managed rule cùng lúc nếu chưa biết tác động.
+Roll out via pilot/canary, endpoint, or rule group where supported. Maintain a **previous policy version**, rollback authority, secure management channels, and outage contingency plans. Do not turn on blocking for all managed rules simultaneously without knowing the impact.
 
-### Bước 5 — Kiểm thử và giám sát sau đổi
+### Step 5 — Post-Change Testing and Monitoring
 
-Kiểm thử luồng được phép và bị cấm, lỗi API, nguồn log, tỷ lệ 403/429/5xx và độ trễ. Khi có sự cố, dùng rule ID, request ID và phiên bản chính sách để khoanh vùng; rollback hoặc sửa đúng rule có vấn đề.
+Test allowed and denied flows, API errors, log pipelines, 403/429/5xx rates, and latency. During incidents, use rule ID, request ID, and policy version to isolate scope; roll back or fix the offending rule.
 
-### Bước 6 — Bảo trì theo thay đổi
+### Step 6 — Maintain Through Changes
 
-Khi API đổi schema, phương thức, path, tốc độ; khi nhà cung cấp cập nhật managed set; hoặc khi có lỗ hổng/sự cố mới, phải đánh giá lại rule và ngoại lệ. Theo dõi **cấu hình thực tế so với policy-as-code**, tránh drift hoặc thay đổi trực tiếp không kiểm soát.
+Whenever API schemas, methods, paths, or rates change; when providers update managed sets; or when new vulnerabilities/incidents arise, re-evaluate rules and exceptions. Track **live configuration against policy-as-code** to prevent drift or unreviewed direct edits.
 
-## 13. Ma trận kiểm thử managed và custom rules
+## 13. Testing Matrix for Managed and Custom Rules
 
-Kiểm thử cần được thực hiện **trên hệ thống được phép**, ưu tiên staging hoặc endpoint thử nghiệm và dữ liệu an toàn. Mục tiêu là kiểm tra cơ chế, không tạo tải tấn công lên hệ thống thật.
+Testing should run **on authorized systems**, preferring staging or test endpoints with safe data. The goal is verifying mechanics without generating attack load against live systems.
 
-| Test | Loại | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| Test | Type | Scenario | Expected Result | Evidence |
 |---|---|---|---|---|
-| T-01 | Managed | Request hợp lệ chứa dữ liệu bình thường | Không bị chặn sai | Application success, WAF final action |
-| T-02 | Managed | Mẫu kiểm thử an toàn do nhà cung cấp/quy trình nội bộ xác nhận khớp một rule | COUNT/BLOCK đúng chế độ | Group ID, rule ID, event và final action |
-| T-03 | Managed | Nội dung hợp lệ có đoạn mã dễ gây false positive | Không bị chặn ngoài dự kiến sau tuning | Match field, exclusion/override hẹp |
-| T-04 | Custom | API dùng method được contract hỗ trợ | Được xử lý thành công | HTTP status, WAF log, origin log |
-| T-05 | Custom | API nhận method không hỗ trợ | Từ chối theo contract tại WAF/app | Rule ID hoặc 405 từ application |
-| T-06 | Custom | Client hợp lệ đạt đỉnh traffic bình thường | Không bị rate-limit hàng loạt | Rate metrics, client/tenant context |
-| T-07 | Custom | Endpoint thử nghiệm vượt hạn mức ở mức an toàn | Rate limit theo cấu hình | Action, quota metric, phản hồi HTTP |
-| T-08 | Kết hợp | Request match custom COUNT và managed BLOCK | Hành động cuối theo semantics đã xác nhận | Thứ tự đánh giá, managed event và final action |
-| T-09 | Kết hợp | Request match custom ALLOW sớm và managed group | Kết quả đã được review, không tạo bypass ngoài dự kiến | Event/trace xác nhận group có hoặc không được xét |
-| T-10 | Ngoại lệ | Request hợp lệ trên field được exclude | Hợp lệ mà vẫn giữ lớp bảo vệ khác | Exclusion scope, các rule còn hoạt động |
-| T-11 | Mạng | Truy cập trực tiếp origin theo bài thử được duyệt | Bị chặn ở network/origin policy | Firewall log, route và origin log |
-| T-12 | Cập nhật | Đổi phiên bản managed group | Luồng nghiệp vụ không thoái lui | Regression suite, rule diff, metrics |
-| T-13 | Vận hành | Rollback về policy trước | Dịch vụ phục hồi, đúng phiên bản | Policy change log, hiệu năng và event |
+| T-01 | Managed | Valid request containing normal data | Not wrongly blocked | Application success, WAF final action |
+| T-02 | Managed | Benign test pattern verified by vendor/internal process to trigger a rule | COUNT/BLOCK per configured mode | Group ID, rule ID, event, and final action |
+| T-03 | Managed | Valid content containing code snippets prone to false positives | Not unexpectedly blocked after tuning | Match field, narrow exclusion/override |
+| T-04 | Custom | API uses method supported by contract | Processed successfully | HTTP status, WAF log, origin log |
+| T-05 | Custom | API receives unsupported method | Rejected per contract at WAF/app | Rule ID or 405 from application |
+| T-06 | Custom | Legitimate client reaches normal peak traffic | Not mass rate-limited | Rate metrics, client/tenant context |
+| T-07 | Custom | Test endpoint safely exceeds quota | Rate-limited per configuration | Action, quota metric, HTTP response |
+| T-08 | Combined | Request matches custom COUNT and managed BLOCK | Final action follows verified semantics | Evaluation order, managed event, and final action |
+| T-09 | Combined | Request matches early custom ALLOW and managed group | Reviewed outcome without unintended bypass | Event/trace confirming whether group ran |
+| T-10 | Exception | Valid request on excluded field | Allowed while preserving other protections | Exclusion scope, remaining active rules |
+| T-11 | Network | Direct origin access under approved test | Blocked by network/origin policy | Firewall log, route, and origin log |
+| T-12 | Update | Managed group version upgrade | Business flows do not regress | Regression suite, rule diff, metrics |
+| T-13 | Operations | Rollback to prior policy | Service recovers, correct version active | Policy change log, performance, and events |
 
-### 13.1. Một số lệnh kiểm thử HTTP cơ bản
+### 13.1. Basic HTTP Testing Commands
 
-Các lệnh chỉ minh họa request thông thường. Chúng không xác minh hiệu quả chống khai thác chuyên sâu và không nên chạy endpoint thay đổi trạng thái trên production khi chưa có dữ liệu/ủy quyền phù hợp.
+These commands illustrate routine requests only. They do not verify deep anti-exploit effectiveness and should not target state-changing production endpoints without proper data/authorization.
 
 ~~~bash
-# Kiểm tra website public qua HTTPS và xem status/header
+# Check public website over HTTPS and inspect status/headers
 curl -sS -i https://app.example.com/
 
-# Kiểm tra CORS preflight cho API theo contract dự kiến
+# Check CORS preflight for an API per expected contract
 curl -sS -i -X OPTIONS 'https://api.example.com/v1/orders' \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: POST'
 
-# Xác minh method không được hỗ trợ theo thiết kế endpoint
+# Verify an unsupported method per endpoint design
 curl -sS -i -X TRACE 'https://api.example.com/v1/orders'
 
-# Đo status và thời gian để so trước/sau thay đổi policy
+# Measure status and timing to compare before/after policy changes
 curl -sS -o /dev/null -w 'http=%{http_code} total=%{time_total}\n' \
   https://app.example.com/
 ~~~
 
-HTTP **403** có thể do WAF, API gateway hoặc ứng dụng trả về; **429** có thể đến từ WAF hoặc một thành phần hạn mức khác. Chỉ nhìn status chưa đủ để quy trách nhiệm cho rule: cần correlation ID, log tại từng hop và final action.
+HTTP **403** may come from the WAF, API gateway, or application; **429** may come from the WAF or another rate limiter. Status alone is insufficient to attribute a rule: you need correlation IDs, per-hop logs, and final actions.
 
-## 14. Quản trị rule và hạ tầng như mã
+## 14. Rule Governance and Infrastructure as Code
 
-Một hệ thống WAF nhiều rule dễ phát sinh **rule trùng lặp, ngoại lệ không hết hạn, thay đổi không được kiểm thử và cấu hình lệch (drift)**. Policy-as-code giúp review và truy vết, nhưng không tự bảo đảm mọi thay đổi được deploy như dự kiến.
+A WAF with many rules easily accumulates **duplicate rules, non-expiring exceptions, untested changes, and configuration drift**. Policy-as-code aids review and traceability, though it does not guarantee every change deploys as intended.
 
-Mỗi rule hoặc ngoại lệ nên ghi:
+Each rule or exception should record:
 
-| Thuộc tính | Vì sao cần |
+| Attribute | Why It Matters |
 |---|---|
-| **Rule ID/tên** | Theo dõi trong log và kết quả kiểm thử |
-| **Loại và nhóm** | Managed group/version hay custom policy |
-| **Owner và change ticket** | Xác định người chịu trách nhiệm và lý do |
-| **Host/endpoint/field/identity scope** | Biết chính xác traffic chịu tác động |
-| **Action và priority** | Tránh vô tình cho phép hoặc chặn ngoài dự kiến |
-| **Bằng chứng thiết kế** | API contract, threat model và rủi ro đang xử lý |
-| **Trạng thái rollout** | Monitor, canary, block, rollback hoặc tạm ngưng |
-| **Validation/metrics** | Bằng chứng lưu lượng hợp lệ và case chặn đạt yêu cầu |
-| **Ngày review/expiration** | Xóa exception tạm và rule không còn dùng |
-| **Rủi ro tồn dư** | Các kịch bản còn có thể vượt qua kiểm soát |
+| **Rule ID/name** | Track in logs and test results |
+| **Type and group** | Managed group/version versus custom policy |
+| **Owner and change ticket** | Identify accountable person and rationale |
+| **Host/endpoint/field/identity scope** | Know exact traffic affected |
+| **Action and priority** | Avoid unintended permits or blocks |
+| **Design evidence** | API contract, threat model, and addressed risk |
+| **Rollout status** | Monitor, canary, block, rollback, or paused |
+| **Validation/metrics** | Evidence of valid traffic and deny cases passing |
+| **Review/expiration date** | Prune temporary exceptions and obsolete rules |
+| **Residual risk** | Scenarios still able to bypass the control |
 
-Quy trình review nên phát hiện: **ALLOW rộng đứng trước managed rules**, custom rule không có owner, ngoại lệ toàn domain để giải quyết một field, managed group đang COUNT vĩnh viễn mà không có quyết định chấp nhận rủi ro, hoặc endpoint mới chưa nằm trong scope.
+Review processes should flag: **broad ALLOWs preceding managed rules**, ownerless custom rules, domain-wide exceptions created to fix one field, managed groups left permanently in COUNT without risk acceptance, or new endpoints outside policy scope.
 
-## 15. Kết hợp WAF với các lớp bảo mật mạng
+## 15. Combining WAF with Network Security Layers
 
-WAF là một lớp của **defense in depth**. Tài sản và đường tấn công khác nhau cần kiểm soát ở nơi có đủ ngữ cảnh:
+A WAF is one layer of **defense in depth**. Different assets and attack paths require controls where sufficient context exists:
 
-| Lớp | Vai trò liên quan managed/custom rules |
+| Layer | Role Relative to Managed/Custom Rules |
 |---|---|
-| **Phân đoạn mạng, VLAN/subnet, cloud VPC/VNet** | Giới hạn truy cập giữa Internet, ứng dụng, DB và quản trị; ngăn đường bypass WAF |
-| **L3/L4 firewall, security group, NACL** | Chỉ cho phép edge/proxy gọi origin đúng cổng; deny đường trực tiếp khi cần |
-| **VPN/ZTNA và xác thực** | Kiểm soát danh tính và thiết bị cho giao diện quản trị; không dùng IP allowlist như thay thế MFA |
-| **API gateway và ứng dụng** | Schema validation, quota, authn/authz theo user/tenant/object, bảo vệ logic nghiệp vụ |
-| **IDS/IPS/NDR** | Quan sát hành vi ngoài HTTP và luồng east–west không đi qua WAF |
-| **DNS security** | Quản lý public hostname, resolver, bản ghi và thay đổi DNS; DNS riêng nó không ép traffic đi qua WAF |
-| **Wi-Fi/NAC/endpoint** | Kiểm soát thiết bị nội bộ và lateral movement, thứ WAF public có thể không thấy |
-| **Anti-DDoS/CDN/ISP** | Chống volumetric flood và nghẽn kết nối trước lớp HTTP khi cần |
-| **SOC/SIEM và incident response** | Liên kết WAF rule event với ứng dụng, danh tính và hạ tầng để xử lý sự cố |
+| **Network segmentation, VLAN/subnet, cloud VPC/VNet** | Restrict traffic between Internet, apps, DBs, and admin zones; prevent WAF bypass paths |
+| **L3/L4 firewall, security group, NACL** | Permit only edge/proxy traffic to origin ports; deny direct paths as needed |
+| **VPN/ZTNA and authentication** | Enforce user and device identity for admin interfaces; never substitute IP allowlists for MFA |
+| **API gateway and application** | Schema validation, quotas, user/tenant/object authn/authz, business logic protection |
+| **IDS/IPS/NDR** | Observe non-HTTP behaviors and east–west flows outside the WAF |
+| **DNS security** | Manage public hostnames, resolvers, records, and DNS changes; DNS alone does not force traffic through WAF |
+| **Wi-Fi/NAC/endpoint** | Control internal devices and lateral movement invisible to public WAFs |
+| **Anti-DDoS/CDN/ISP** | Absorb volumetric floods and connection saturation ahead of HTTP when required |
+| **SOC/SIEM and incident response** | Correlate WAF rule events with application, identity, and infrastructure telemetry |
 
-### Vì sao chỉ WAF không đủ?
+### Why Is a WAF Alone Not Enough?
 
-Khi attacker có được tài khoản hợp lệ, họ có thể gọi API bằng request đúng cú pháp nhưng truy cập **object thuộc người khác** nếu ứng dụng thiếu kiểm tra quyền. Managed signatures chưa chắc phát hiện; custom rule theo path/method cũng không biết quyền nghiệp vụ. Phải kiểm tra **authorization ở ứng dụng**, ghi log theo user/object và đánh giá abuse theo threat model.
+When an attacker holds a valid account, they can invoke an API with syntactically valid requests to access **another user's objects** if the application lacks authorization checks. Managed signatures are unlikely to flag this; path/method custom rules likewise lack business permission awareness. You must enforce **application authorization**, log user/object access, and evaluate abuse in the threat model.
 
-Ngược lại, một WAF cấu hình quá chặt có thể chặn health check, upload, CORS, API client hoặc request hợp lệ từ VPN; hệ thống vẫn “an toàn trên sơ đồ” nhưng mất khả năng phục vụ. Quyết định chặn phải đi cùng kiểm thử vận hành.
+Conversely, an overly strict WAF can block health checks, uploads, CORS, API clients, or valid VPN traffic; the system looks “secure on paper” while losing availability. Blocking decisions must accompany operational testing.
 
-## 16. Ba tình huống xử lý thực tế
+## 16. Three Real-World Handling Scenarios
 
-### Tình huống A — Managed SQLi rule chặn nhầm trường mô tả sản phẩm
+### Scenario A — Managed SQLi Rule Wrongly Blocks Product Description Field
 
-Ứng dụng cho nhập mô tả sản phẩm chứa ví dụ SQL hợp lệ. Sau cập nhật managed rule group, nhiều request POST nhận 403.
+An application allows entering product descriptions containing valid SQL examples. After a managed rule group update, many POST requests receive 403.
 
-**Điều tra:** đối chiếu thời điểm cập nhật, group/rule ID, match field, final action và request ID; xác nhận ứng dụng đang encode/validate an toàn. Sau đó áp dụng **exclusion hoặc override hẹp** đúng trường, route và rule gây lỗi, chạy regression test với các mẫu request hợp lệ và tình huống nguy cơ được cấp phép.
+**Investigation:** correlate update timestamp, group/rule ID, match field, final action, and request ID; verify the application encodes/validates safely. Then apply a **narrow exclusion or override** for the exact field, route, and offending rule, and run regression tests covering valid requests and authorized risk scenarios.
 
-**Tránh:** tắt cả managed group hoặc ALLOW toàn IP văn phòng vì một endpoint lỗi.
+**Avoid:** disabling the entire managed group or ALLOWing all office IPs due to one broken endpoint.
 
-### Tình huống B — Custom ALLOW để phục vụ đối tác làm mất kiểm tra managed rules
+### Scenario B — Custom ALLOW for a Partner Disables Managed Rule Inspection
 
-Đội vận hành thêm một custom ALLOW cho toàn bộ IP của đối tác, đặt trước managed group. Trong engine có terminating action, request từ IP này không tiếp tục được kiểm tra mẫu khai thác web.
+Operations added a custom ALLOW for all partner IPs ahead of managed groups. In an engine with terminating actions, requests from those IPs skip web-exploit pattern checks.
 
-**Điều tra:** xem semantics ưu tiên và final action, loại traffic cần thật sự tin cậy, khả năng đối tác dùng chung NAT và nguy cơ tài khoản/thiết bị đối tác bị xâm nhập. Sửa chính sách thành **exception hẹp theo endpoint/rule** hoặc mô hình tin cậy phù hợp; giữ phần kiểm tra WAF cần thiết và xác minh bằng test T-08/T-09.
+**Investigation:** inspect precedence and final-action semantics, which traffic truly warrants trust, whether the partner shares NAT, and the risk of partner account/device compromise. Replace the policy with a **narrow endpoint/rule exception** or appropriate trust model; preserve required WAF checks and verify via tests T-08/T-09.
 
-**Bài học:** “trusted source” không có nghĩa mọi payload từ nguồn ấy đều an toàn.
+**Lesson:** a “trusted source” does not mean every payload from that source is safe.
 
-### Tình huống C — Custom rate limit khiến người dùng sau NAT bị khóa
+### Scenario C — Custom Rate Limit Locks Out Users Behind NAT
 
-Website đặt giới hạn theo IP trên /login. Sau một đợt đăng nhập đồng loạt, nhiều nhân viên cùng dùng NAT của văn phòng nhận 429, dù mỗi người có tần suất bình thường.
+A website sets an IP-based limit on `/login`. During a morning login surge, multiple employees behind an office NAT receive 429 despite normal individual request rates.
 
-**Điều tra:** xem baseline theo thời gian, trusted client IP, số người chia sẻ NAT, bot signal, số lần gọi do retry và khả năng giới hạn theo danh tính/phiên hợp lệ. Điều chỉnh khóa và ngưỡng, phân biệt giới hạn trước/sau xác thực; quan sát 429 và login success rate sau rollout.
+**Investigation:** check time-series baselines, trusted client IP extraction, number of users sharing NAT, bot signals, retry volume, and options to limit by valid identity/session. Tune keys and thresholds, distinguishing pre-auth and post-auth limits; monitor 429s and login success rates post-rollout.
 
-**Tránh:** whitelist toàn bộ mạng công ty khỏi tất cả các rule chống abuse chỉ để hết 429.
+**Avoid:** whitelisting the entire corporate network from all anti-abuse rules just to eliminate 429s.
 
-## 17. Những ngộ nhận phổ biến
+## 17. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Managed rule đã bật thì mọi endpoint được bảo vệ.” | Còn phụ thuộc scope, mode, đường đi, version, parser và giới hạn WAF. |
-| “Rule do nhà cung cấp quản lý thì không cần test.” | Bản cập nhật có thể thay đổi hành vi và gây false positive/negative. |
-| “Custom rule có priority cao luôn bảo vệ tốt hơn.” | Priority và terminating action có thể tạo bypass nếu dùng ALLOW quá rộng. |
-| “COUNT ghi nhận tấn công nghĩa là đã chặn.” | COUNT/monitor thường chỉ quan sát; phải xem final action. |
-| “Có thể loại trừ toàn bộ endpoint khi một trường dữ liệu bị chặn nhầm.” | Exclusion nên hẹp nhất đủ giải quyết nguyên nhân, tránh mất lớp bảo vệ khác. |
-| “IP allowlist xác thực được danh tính.” | IP có thể dùng chung, thay đổi hoặc chỉ thể hiện proxy/NAT; dùng identity và xác thực phù hợp. |
-| “Bộ rule chống SQLi bảo đảm không lộ dữ liệu.” | Rủi ro còn đến từ authz, cấu hình, logic và đường truy cập ngoài WAF. |
-| “DNS trỏ về WAF là chắc không bypass được.” | Cần network/origin enforcement; direct-origin route vẫn có thể tồn tại. |
-| “Một bộ rule phù hợp mọi API.” | Contract, phương thức, payload, client và giới hạn protocol khác nhau. |
+| “Managed rules are on, so every endpoint is protected.” | Still depends on scope, mode, path, version, parser, and WAF limits. |
+| “Vendor-managed rules don’t need testing.” | Updates can alter behavior and introduce false positives/negatives. |
+| “High-priority custom rules always improve security.” | Precedence and terminating actions can create bypasses if ALLOW is too broad. |
+| “COUNT logging an attack means it was blocked.” | COUNT/monitor usually just observes; always check the final action. |
+| “You can exclude an entire endpoint when one field gets misblocked.” | Keep exclusions as narrow as needed to fix the cause without losing other protections. |
+| “IP allowlists authenticate identity.” | IPs can be shared, dynamic, or represent proxies/NAT; use proper identity and authentication. |
+| “A SQLi rule set guarantees no data leaks.” | Risks also stem from authz, misconfiguration, logic flaws, and non-WAF paths. |
+| “Pointing DNS to the WAF prevents bypass.” | Network/origin enforcement is required; direct-origin paths may still exist. |
+| “One rule set fits every API.” | Contracts, methods, payloads, clients, and protocol limits vary. |
 
-## 18. Checklist trước khi đưa chính sách vào production
+## 18. Pre-Production Policy Checklist
 
-- [ ] Biết rõ endpoint, domain, API contract và traffic nào thực sự đi qua WAF.
-- [ ] Xác nhận TLS termination, nguồn client IP tin cậy và khả năng đọc body của engine.
-- [ ] Gắn đúng managed groups, phiên bản, chế độ và phạm vi cần bảo vệ.
-- [ ] Xác minh custom rule theo hostname, path, method, body/header, identity và threshold.
-- [ ] Kiểm tra thứ tự ưu tiên, action kết thúc và trường hợp ALLOW có thể bỏ qua managed group.
-- [ ] Chỉ tạo override/exclusion theo rule, endpoint và field có bằng chứng false positive.
-- [ ] Đã có owner, hạn review, lý do và trường hợp kiểm thử cho từng exception.
-- [ ] Không áp rate limit theo IP cứng nhắc khi có NAT, proxy hoặc nhiều tenant.
-- [ ] Kiểm thử cả request hợp lệ, request bị cấm, trường hợp COUNT/ALLOW kết hợp và origin bypass.
-- [ ] Có kiểm thử hồi quy khi API, proxy, TLS hoặc managed rule group thay đổi.
-- [ ] Dùng log WAF, proxy, ứng dụng, identity và firewall với correlation ID phù hợp.
-- [ ] Bảo vệ thông tin nhạy cảm trong log, không ghi token/mật khẩu vào ticket.
-- [ ] Giám sát tỷ lệ 403/429/5xx, độ trễ, error rate và false positive sau rollout.
-- [ ] Bảo vệ quyền quản trị policy bằng IAM/MFA, change control và lịch sử thay đổi.
-- [ ] Có bản policy trước, rollback được kiểm chứng và cơ chế vận hành khi edge/WAF gián đoạn.
-- [ ] Kết hợp network segmentation, origin ACL, IDS/IPS, VPN/ZTNA và phân quyền ứng dụng.
+- [ ] Clearly identify which endpoints, domains, API contracts, and traffic actually traverse the WAF.
+- [ ] Confirm TLS termination, trusted client IP extraction, and the engine's body-reading capabilities.
+- [ ] Attach the right managed groups, versions, modes, and protection scopes.
+- [ ] Verify custom rules by hostname, path, method, body/headers, identity, and thresholds.
+- [ ] Check precedence order, terminating actions, and any ALLOW rules that might skip managed groups.
+- [ ] Create overrides/exclusions only for rules, endpoints, and fields with false-positive evidence.
+- [ ] Assign owner, review deadline, justification, and test cases for each exception.
+- [ ] Avoid rigid IP-only rate limits where NAT, proxies, or multi-tenancy exist.
+- [ ] Test valid requests, forbidden requests, combined COUNT/ALLOW cases, and origin bypass.
+- [ ] Include regression tests whenever APIs, proxies, TLS, or managed rule groups change.
+- [ ] Correlate WAF, proxy, application, identity, and firewall logs using suitable correlation IDs.
+- [ ] Protect sensitive log fields; never paste tokens/passwords into tickets.
+- [ ] Monitor 403/429/5xx rates, latency, error rates, and false positives post-rollout.
+- [ ] Protect policy management permissions with IAM/MFA, change control, and audit history.
+- [ ] Keep prior policy versions, tested rollbacks, and contingency plans for edge/WAF outages.
+- [ ] Combine network segmentation, origin ACLs, IDS/IPS, VPN/ZTNA, and application authorization.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Managed rule và custom rule khác nhau ở đâu?**  
-Managed rule do bên cung cấp/cộng đồng duy trì và thường bảo vệ mẫu nguy cơ chung; custom rule do tổ chức thiết kế cho endpoint, API, nguồn truy cập và ràng buộc riêng. Cả hai cần kiểm thử.
+**1. How do managed rules and custom rules differ?**  
+Managed rules are maintained by a vendor/community and typically address common threat patterns; custom rules are designed by the organization for specific endpoints, APIs, traffic sources, and constraints. Both require testing.
 
-**2. Vì sao một custom ALLOW đặt sớm có thể làm yếu bảo vệ?**  
-Ở WAF có hành động ALLOW kết thúc xử lý, request match sẽ không đi tiếp qua managed groups phía sau. Tùy sản phẩm, phải kiểm chứng chính xác semantics.
+**2. Why can an early custom ALLOW weaken protection?**  
+In WAFs where ALLOW is a terminating action, matching requests will not continue through subsequent managed groups. Always verify exact product semantics.
 
-**3. Khi một trường mô tả chứa đoạn mã hợp lệ bị managed rule chặn, nên làm gì?**  
-Xác minh false positive bằng rule ID, match field và app log, rồi ưu tiên exclusion/override **hẹp** có owner, thời hạn và regression test; tránh tắt toàn bộ nhóm luật.
+**3. When a description field containing valid code snippets is blocked by a managed rule, what should you do?**  
+Confirm the false positive via rule ID, match field, and app logs, then prefer a **narrow** exclusion/override with an owner, expiry, and regression test; avoid disabling the whole rule group.
 
-**4. COUNT có tương đương BLOCK không?**  
-Không. COUNT/monitor ghi nhận theo cơ chế nền tảng; request có thể vẫn tiếp tục xử lý. Cần theo dõi final action.
+**4. Is COUNT equivalent to BLOCK?**  
+No. COUNT/monitor logs per platform mechanics; requests may continue processing. Always check the final action.
 
-**5. Vì sao rule chỉ cho phép POST trên API có thể làm lỗi ứng dụng trình duyệt?**  
-Trình duyệt có thể gửi OPTIONS cho CORS preflight; contract còn có thể cần GET/PATCH/DELETE. Phải kiểm tra phương thức thực tế trước khi chặn.
+**5. Why can a rule allowing only POST on an API break a browser application?**  
+Browsers may send OPTIONS for CORS preflight; the contract might also require GET/PATCH/DELETE. Verify actual methods before blocking.
 
-**6. WAF đã dùng managed rules cho SQLi thì còn cần prepared statements không?**  
-Cần. WAF không chặn được mọi biến thể và có thể bị bypass; ứng dụng phải dùng truy vấn tham số hóa và phân quyền DB tối thiểu.
+**6. If a WAF already runs managed SQLi rules, are prepared statements still necessary?**  
+Yes. A WAF cannot block every variant and can be bypassed; applications must use parameterized queries and least-privilege DB permissions.
 
-**7. Dựa vào đâu để biết cập nhật managed rule group đã an toàn?**  
-So phiên bản và thay đổi, chạy test allow/deny, kiểm tra event/403/429/5xx và hiệu năng, có rollback, quan sát người dùng thật và false positive sau rollout.
+**7. How do you verify that a managed rule group update is safe?**  
+Compare versions and diffs, run allow/deny tests, check events/403/429/5xx and performance, prepare a rollback, and monitor real users and false positives post-rollout.
 
-**8. Vì sao cần phân đoạn và firewall origin dù đã có WAF trên CDN?**  
-WAF không thể kiểm soát lưu lượng đi trực tiếp tới origin hay những đường nội bộ khác. Route, security group, ACL và xác thực edge-origin phải buộc đường truy cập phù hợp.
+**8. Why are network segmentation and origin firewalls needed despite a CDN WAF?**  
+The WAF cannot control traffic sent directly to the origin or via internal paths. Routing, security groups, ACLs, and edge-origin authentication must enforce the intended traffic path.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [OWASP Core Rule Set (CRS)](https://coreruleset.org/): ví dụ về bộ managed/open-source rules, phát hiện theo mẫu và anomaly scoring.
-- [OWASP Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): khái niệm và vai trò WAF trong bảo vệ ứng dụng.
-- [OWASP Top 10](https://owasp.org/www-project-top-ten/): bối cảnh các nhóm rủi ro ứng dụng web.
-- [OWASP API Security](https://owasp.org/API-Security/): các nguy cơ API, đặc biệt những lỗi kiểm soát quyền không thể giải quyết chỉ bằng chữ ký WAF.
-- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/): nền tảng kiểm chứng bảo mật ứng dụng và API.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): quản trị policy, rule và phòng vệ mạng.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP, phương thức và response status.
+- [OWASP Core Rule Set (CRS)](https://coreruleset.org/): example of a managed/open-source rule set using pattern detection and anomaly scoring.
+- [OWASP Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): WAF concepts and role in application defense.
+- [OWASP Top 10](https://owasp.org/www-project-top-ten/): context on web application risk categories.
+- [OWASP API Security](https://owasp.org/API-Security/): API threats, especially access control flaws unsolvable by WAF signatures alone.
+- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/): foundation for verifying web application and API security.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): policy governance, rule management, and network defense.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics, methods, and response status codes.
 
-**Ghi nhớ:** Managed rule cung cấp năng lực phát hiện phổ biến; custom rule gắn WAF với kiến trúc và nhu cầu ứng dụng. Một chính sách hiệu quả cần **độ phủ đúng, hành động và thứ tự đúng, ngoại lệ hẹp, bằng chứng kiểm thử và quy trình theo dõi cập nhật**; đồng thời dựa vào xác thực, phân quyền ứng dụng, firewall mạng, phân đoạn và giám sát để quản lý rủi ro còn lại.
+**Key takeaway:** Managed rules provide broad detection capabilities; custom rules align the WAF with application architecture and needs. An effective policy requires **accurate coverage, proper actions and ordering, narrow exceptions, testing evidence, and update tracking**, while relying on authentication, application authorization, network firewalls, segmentation, and monitoring to manage residual risk.

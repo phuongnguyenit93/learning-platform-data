@@ -1,99 +1,99 @@
-# Thiết lập MFA và recovery — Bài thực hành tổng hợp từ enrollment đến khôi phục tài khoản
+# Setting Up MFA and Recovery — End-to-End Practice from Enrollment to Account Recovery
 
-## 1. Bối cảnh và mục tiêu thực hành
+## 1. Practice Context and Objectives
 
-Một ứng dụng quản lý hồ sơ doanh nghiệp đang sử dụng mật khẩu để đăng nhập. Nhóm bảo mật muốn bổ sung xác thực đa yếu tố (MFA) và quy trình khôi phục khi người dùng mất điện thoại hoặc không còn truy cập được authenticator. Bài thực hành này xây dựng một luồng hoàn chỉnh: chuẩn bị chính sách, đăng ký factor, xác minh factor, tạo session, lưu recovery code, xử lý mất thiết bị, thu hồi credential cũ và xác minh quyền truy cập sau khôi phục.
+An enterprise profile management application currently uses passwords for sign-in. The security team wants to add multi-factor authentication (MFA) and a recovery workflow for when users lose their phone or can no longer access their authenticator. This practice builds a complete flow: preparing policies, enrolling factors, verifying factors, creating sessions, storing recovery codes, handling lost devices, revoking old credentials, and verifying access after recovery.
 
-Mục tiêu không chỉ là thêm một màn hình nhập OTP. Hệ thống cần chứng minh người dùng kiểm soát một factor bổ sung, gắn factor với đúng account, ngăn replay, bảo vệ secret, chống lạm dụng recovery và giữ audit trail xuyên suốt vòng đời credential.
+The goal is not merely adding an OTP entry screen. The system must prove the user controls an additional factor, bind the factor to the right account, prevent replay, protect secrets, resist recovery abuse, and maintain an audit trail across the entire credential lifecycle.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài thực hành kết nối credential, password, MFA, passkey, certificate, token, session, account linking và account recovery. Người học sẽ mô hình hóa trust boundary, phòng chống phishing/replay, xử lý login abuse và thiết kế một quy trình có thể vận hành an toàn.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this practice connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, account linking, and account recovery. Learners will model trust boundaries, prevent phishing/replay, handle login abuse, and design an operationally safe workflow.
 
-Sau bài thực hành, người học có thể:
+After this practice, learners can:
 
-- Chọn factor phù hợp với rủi ro và khả năng tiếp cận của người dùng.
-- Thiết kế enrollment có xác minh bằng session/factor hiện có.
-- Đăng ký TOTP hoặc passkey mà không làm lộ secret.
-- Tạo và quản lý recovery code dùng một lần.
-- Xây dựng recovery flow không biến email hoặc helpdesk thành đường bypass.
-- Thu hồi session, token và authenticator cũ sau khi recovery.
-- Ghi audit event và thông báo bảo mật mà không ghi secret.
-- Kiểm thử success path, failure path, replay, concurrency và abuse.
+- Select factors aligned with risk and user accessibility.
+- Design enrollment verified by an existing session/factor.
+- Register TOTP or passkeys without exposing secrets.
+- Generate and manage single-use recovery codes.
+- Build a recovery flow that does not turn email or the helpdesk into a bypass path.
+- Revoke old sessions, tokens, and authenticators after recovery.
+- Record audit events and security notifications without logging secrets.
+- Test success paths, failure paths, replay, concurrency, and abuse.
 
-## 2. Kịch bản và phạm vi
+## 2. Scenario and Scope
 
-Ứng dụng có ba nhóm principal:
+The application has three principal groups:
 
-| Nhóm | Nhu cầu | Mức bảo vệ |
+| Group | Need | Protection Level |
 | --- | --- | --- |
-| Nhân viên | Đăng nhập hàng ngày và truy cập hồ sơ. | MFA cho login; step-up cho thao tác nhạy cảm. |
-| Quản trị viên | Quản lý người dùng, role và cấu hình bảo mật. | Factor chống phishing được ưu tiên; approval cho thao tác rủi ro cao. |
-| Service/workload | Gọi API không có tương tác người dùng. | Workload identity, certificate hoặc client credential; không dùng recovery flow của người dùng. |
+| Employee | Daily sign-in and profile access. | MFA for login; step-up for sensitive operations. |
+| Administrator | Managing users, roles, and security configs. | Phishing-resistant factor preferred; approval for high-risk actions. |
+| Service/workload | Calling APIs without human interaction. | Workload identity, certificates, or client credentials; never use user recovery flows. |
 
-Phạm vi bài này tập trung vào tài khoản nhân viên và quản trị viên. Workload identity được đề cập ở phần phân biệt để tránh áp dụng TOTP/recovery code của người dùng cho service account.
+This lesson focuses on employee and administrator accounts. Workload identity is mentioned for distinction so user TOTP/recovery codes are not misapplied to service accounts.
 
-Giả định hệ thống đã có:
+Assumed existing infrastructure:
 
-- Identity database với principal ID và tenant ID.
-- Password verifier và login session.
-- HTTPS ở mọi endpoint xác thực.
-- Notification service gửi email hoặc push.
-- Audit pipeline có event ID và correlation ID.
-- Secret manager/KMS để bảo vệ khóa mã hóa.
+- Identity database with principal ID and tenant ID.
+- Password verifier and login sessions.
+- HTTPS across all authentication endpoints.
+- Notification service sending email or push.
+- Audit pipeline with event IDs and correlation IDs.
+- Secret manager/KMS to protect encryption keys.
 
-Nếu một thành phần chưa có, bài thực hành cần ghi rõ dependency và cách kiểm soát trước khi triển khai.
+If any component does not yet exist, the practice must document the dependency and required controls prior to deployment.
 
-## 3. Yêu cầu chức năng và bất biến bảo mật
+## 3. Functional Requirements and Security Invariants
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-1. Người dùng có thể đăng ký ít nhất một factor bổ sung.
-2. Người dùng có thể đăng ký factor dự phòng.
-3. Mỗi factor phải được xác minh trước khi chuyển sang active.
-4. Người dùng có thể xem danh sách factor đã đăng ký và thu hồi factor phù hợp.
-5. Hệ thống có thể tạo recovery code một lần.
-6. Người dùng có thể khởi động recovery khi mất factor.
-7. Recovery phải xác minh bằng evidence theo policy và risk.
-8. Sau recovery, người dùng có thể đăng ký factor mới và nhận bộ recovery code mới.
-9. Hệ thống thông báo các thay đổi bảo mật qua kênh đã xác minh.
-10. Support có thể hỗ trợ theo workflow được audit, không được xem secret.
+1. Users can enroll at least one additional factor.
+2. Users can enroll a backup factor.
+3. Every factor must be verified before transitioning to active.
+4. Users can view enrolled factors and revoke appropriate factors.
+5. The system can generate single-use recovery codes.
+6. Users can initiate recovery when losing a factor.
+7. Recovery must verify via evidence per policy and risk.
+8. After recovery, users can enroll new factors and receive a new set of recovery codes.
+9. The system notifies of security changes over verified channels.
+10. Support can assist via an audited workflow without viewing secrets.
 
-### Security invariants
+### Security Invariants
 
-- Không tạo authenticated session khi factor bắt buộc chưa được xác minh.
-- Enrollment factor mới yêu cầu xác minh session/factor hiện có hoặc recovery policy.
-- TOTP secret chỉ được hiển thị trong giai đoạn provisioning có kiểm soát; không ghi log.
-- Challenge và recovery code dùng một lần không được consume hai lần.
-- Recovery không được hạ assurance chỉ vì người dùng mất factor.
-- Email/SMS notification không tự nó chứng minh danh tính.
-- Credential bị revoke không được active lại do retry, cache stale hoặc restore snapshot.
-- Thay đổi MFA/recovery phải tạo audit event.
-- Token, cookie, password, OTP, recovery code và private key không xuất hiện trong log.
+- Never create an authenticated session before required factors are verified.
+- Enrolling a new factor requires verifying an existing session/factor or recovery policy.
+- TOTP secrets are shown only during controlled provisioning; never logged.
+- Single-use challenges and recovery codes cannot be consumed twice.
+- Recovery must not downgrade assurance simply because the user lost a factor.
+- Email/SMS notifications do not by themselves prove identity.
+- Revoked credentials must not reactivate via retries, stale caches, or snapshot restores.
+- MFA/recovery changes must emit audit events.
+- Tokens, cookies, passwords, OTPs, recovery codes, and private keys must not appear in logs.
 
-## 4. Threat model và ranh giới tin cậy
+## 4. Threat Model and Trust Boundaries
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Password verifier và session của principal.
-- TOTP seed, passkey credential và recovery code.
-- Kênh email/phone đã xác minh.
-- Recovery transaction và evidence.
-- Refresh token family, access token và authorization grant.
-- Audit record và notification destination.
+- Password verifiers and principal sessions.
+- TOTP seeds, passkey credentials, and recovery codes.
+- Verified email/phone channels.
+- Recovery transactions and evidence.
+- Refresh token families, access tokens, and authorization grants.
+- Audit records and notification destinations.
 
-Threat actor có thể:
+Threat actors may:
 
-- Phishing password và OTP.
-- Đánh cắp session cookie hoặc refresh token.
-- Gửi push bombing để người dùng approve nhầm.
-- Chiếm email hoặc SIM để thử recovery.
-- Lợi dụng helpdesk/social engineering.
-- Replay TOTP/recovery request hoặc submit đồng thời.
-- Chiếm thiết bị có authenticator.
-- Khai thác account enumeration và recovery rate limit.
+- Phish passwords and OTPs.
+- Steal session cookies or refresh tokens.
+- Send push bombing to trick users into accidental approvals.
+- Compromise email or SIM to attempt recovery.
+- Exploit helpdesk/social engineering.
+- Replay TOTP/recovery requests or submit concurrently.
+- Compromise devices holding authenticators.
+- Exploit account enumeration and recovery rate limits.
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng / Browser / Authenticator"]
+    USER["User / Browser / Authenticator"]
     EDGE["TLS edge / API gateway"]
     ID["Identity and MFA service"]
     DB[("Account + factor registry")]
@@ -116,39 +116,39 @@ flowchart TD
     REC --> AUD
 ~~~
 
-Browser và authenticator là vùng do người dùng kiểm soát nhưng có thể bị mất hoặc compromise. Identity service là authority cho account và factor status. KMS bảo vệ secret at rest. Notification provider là bên thứ ba, không được coi là nguồn xác thực độc lập. Helpdesk có thể phê duyệt một số recovery case nhưng phải chịu separation of duties và audit.
+The browser and authenticator are user-controlled zones that may be lost or compromised. The identity service is the authority for account and factor status. KMS protects secrets at rest. The notification provider is a third party and must not be treated as an independent authentication source. The helpdesk may approve certain recovery cases but is subject to separation of duties and audit.
 
-## 5. Chọn factor và chính sách MFA
+## 5. Selecting Factors and MFA Policy
 
-Factor có thể thuộc ba nhóm:
+Factors belong to three categories:
 
-- **Something you know:** password hoặc PIN.
-- **Something you have:** authenticator, security key, thiết bị có private key.
-- **Something you are:** đặc điểm sinh trắc học được authenticator/thiết bị xử lý.
+- **Something you know:** password or PIN.
+- **Something you have:** authenticator, security key, device holding a private key.
+- **Something you are:** biometric traits processed by the authenticator/device.
 
-Một phương thức chỉ được coi là factor khi có thiết kế và xác minh phù hợp. Hai bước cùng dựa vào một bí mật hoặc một thiết bị bị compromise không nhất thiết tạo ra hai yếu tố độc lập.
+A method counts as a factor only when properly designed and verified. Two steps relying on the same secret or a compromised single device do not necessarily yield two independent factors.
 
-| Phương thức | Điểm mạnh | Giới hạn |
+| Method | Strengths | Limitations |
 | --- | --- | --- |
-| Passkey/WebAuthn | Chống phishing nhờ ràng buộc RP ID/origin; UX tốt. | Cần hỗ trợ nền tảng; cần hiểu syncable và device-bound. |
-| Security key | Phishing-resistant, có thể độc lập với điện thoại. | Người dùng phải giữ thiết bị; cần factor dự phòng. |
-| TOTP authenticator | Hoạt động offline, phổ biến. | Mã có thể bị phishing hoặc relay; secret cần bảo vệ. |
-| Push approval | Dễ dùng khi triển khai đúng. | Có nguy cơ MFA fatigue/push bombing; cần number matching/context. |
-| SMS OTP | Dễ tiếp cận trong một số trường hợp. | SIM swap, SS7/social engineering; không phải lựa chọn chống phishing. |
-| Email OTP | Có thể hữu ích trong một số recovery policy. | Hộp thư có thể bị chiếm; thường không nên coi là factor độc lập mạnh. |
+| Passkey/WebAuthn | Phishing-resistant via RP ID/origin binding; good UX. | Requires platform support; need to understand syncable vs. device-bound. |
+| Security key | Phishing-resistant, can be independent of phone. | User must retain device; needs backup factor. |
+| TOTP authenticator | Works offline, widespread. | Codes can be phished or relayed; secret needs protection. |
+| Push approval | Easy to use when properly implemented. | Risk of MFA fatigue/push bombing; needs number matching/context. |
+| SMS OTP | Accessible in some cases. | SIM swap, SS7/social engineering; not phishing-resistant. |
+| Email OTP | Useful in some recovery policies. | Mailbox can be compromised; generally not a strong independent factor. |
 
-Chính sách tham khảo:
+Reference policy:
 
-- Nhân viên: passkey/security key hoặc TOTP theo mức rủi ro và khả năng hỗ trợ.
-- Admin: ưu tiên phishing-resistant factor; có factor dự phòng được kiểm soát.
-- Hành động nhạy cảm: step-up với factor đủ assurance và authentication freshness phù hợp.
-- Recovery: dùng evidence độc lập, không tự động thay bằng SMS/email yếu hơn.
+- Employees: passkey/security key or TOTP depending on risk and supportability.
+- Admins: prefer phishing-resistant factors; maintain controlled backup factors.
+- Sensitive actions: step-up with sufficient-assurance factor and appropriate authentication freshness.
+- Recovery: use independent evidence; do not automatically substitute weaker SMS/email.
 
-Không bắt buộc mọi tổ chức dùng cùng một factor. Quyết định phải dựa trên tài sản, threat model, assurance target, user population và yêu cầu tuân thủ.
+Not every organization must mandate the same factors. Decisions must reflect assets, threat models, assurance targets, user populations, and compliance obligations.
 
-## 6. Mô hình trạng thái của factor
+## 6. Factor State Model
 
-Factor không nên chuyển trực tiếp từ “được tạo” sang “được tin cậy”. Dùng state machine có trạng thái rõ:
+Factors should not jump directly from “created” to “trusted.” Use an explicit state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -165,61 +165,61 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Pending chưa được dùng để hoàn tất login. Active được phép tham gia xác thực theo policy. Suspended tạm dừng khi cần điều tra hoặc xử lý risk. Revoked, Expired và Cancelled không được dùng để xác thực.
+`Pending` cannot complete login. `Active` may participate in authentication per policy. `Suspended` pauses usage during investigation or risk handling. `Revoked`, `Expired`, and `Cancelled` must never authenticate.
 
-Không tái sử dụng record đã revoked bằng cách đổi status thành active. Nếu người dùng đăng ký lại, tạo credential reference mới và liên kết audit với factor cũ.
+Do not reuse a revoked record by flipping status back to active. If the user re-enrolls, create a new credential reference and link audit records to the old factor.
 
-## 7. Chuẩn bị dữ liệu và schema
+## 7. Data Preparation and Schema
 
-Mỗi factor cần record độc lập:
+Each factor needs an independent record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| factor_id | Định danh nội bộ duy nhất. |
-| principal_id / tenant_id | Chủ sở hữu và phạm vi tenant. |
-| factor_type | TOTP, WebAuthn, security key, push... |
-| status | Pending, active, suspended, revoked, expired. |
-| created_at / verified_at | Thời điểm enrollment và proof thành công. |
-| last_used_at | Hoạt động gần nhất nếu được cập nhật đáng tin. |
-| display_name | Tên thân thiện do người dùng đặt, đã giới hạn và escape. |
-| secret_ciphertext | Chỉ có với loại cần giữ shared secret; mã hóa bằng envelope encryption. |
-| public_key / credential_id | Dữ liệu public/identifier với WebAuthn. |
-| version | Chống update cũ ghi đè trạng thái mới. |
-| revoked_at / reason | Thời điểm và lý do thu hồi. |
+| `factor_id` | Unique internal identifier. |
+| `principal_id` / `tenant_id` | Owner and tenant scope. |
+| `factor_type` | TOTP, WebAuthn, security key, push... |
+| `status` | `pending`, `active`, `suspended`, `revoked`, `expired`. |
+| `created_at` / `verified_at` | Enrollment and successful proof timestamps. |
+| `last_used_at` | Most recent use if reliably updated. |
+| `display_name` | User-chosen friendly label, length-limited and escaped. |
+| `secret_ciphertext` | Present only for types storing shared secrets; envelope encrypted. |
+| `public_key` / `credential_id` | Public key/identifier data for WebAuthn. |
+| `version` | Prevents stale updates from overwriting newer state. |
+| `revoked_at` / `reason` | Timestamp and reason for revocation. |
 
-Recovery code cần record riêng hoặc verifier list có trạng thái consumed. Recovery transaction có ID, principal reference, purpose, expiry, evidence status, decision, actor/approver và kết quả. Không lưu recovery code bản rõ sau khi hiển thị.
+Recovery codes require dedicated records or verifier lists with consumed status. Recovery transactions include ID, principal reference, purpose, expiry, evidence status, decision, actor/approver, and outcome. Never store plaintext recovery codes after initial display.
 
-## 8. Thiết kế enrollment flow
+## 8. Designing the Enrollment Flow
 
-Enrollment bắt đầu từ một session đã xác thực:
+Enrollment begins from an authenticated session:
 
-1. Người dùng mở mục Security/Authentication.
-2. Server kiểm tra session còn hợp lệ và đủ freshness.
-3. Với hành động nhạy cảm, yêu cầu step-up bằng factor hiện có.
-4. Người dùng chọn phương thức muốn thêm.
-5. Server tạo enrollment transaction ngắn hạn, purpose-bound.
-6. Authenticator được cấu hình hoặc tạo credential.
-7. Người dùng thực hiện proof để chứng minh kiểm soát factor.
-8. Server xác minh proof, challenge, account binding và trạng thái transaction.
-9. Factor chuyển sang active trong transaction nguyên tử.
-10. Audit event được ghi và thông báo qua kênh đã xác minh.
+1. User opens the Security/Authentication settings.
+2. Server verifies the session is valid and sufficiently fresh.
+3. For sensitive operations, require step-up using an existing factor.
+4. User chooses the method to add.
+5. Server creates a short-lived, purpose-bound enrollment transaction.
+6. Authenticator is configured or creates a credential.
+7. User submits proof demonstrating control over the factor.
+8. Server verifies proof, challenge, account binding, and transaction state.
+9. Factor transitions to active in an atomic transaction.
+10. Audit event is recorded and notification sent via verified channels.
 
-Enrollment transaction phải gắn với principal, tenant, factor type và expiry. Không cho phép đổi principal hoặc factor type giữa chừng. Nếu người dùng hủy, transaction phải bị consume/cancel và không thể dùng lại.
+Enrollment transactions must bind to principal, tenant, factor type, and expiry. Never permit switching principal or factor type mid-flow. If the user cancels, consume/cancel the transaction so it cannot be reused.
 
-## 9. Thực hành đăng ký TOTP
+## 9. TOTP Enrollment Practice
 
-TOTP dùng shared secret và thời gian để tạo mã dùng một lần. Các bước triển khai:
+TOTP uses a shared secret and time to produce one-time codes. Implementation steps:
 
-1. Server sinh secret ngẫu nhiên cho enrollment transaction.
-2. Server mã hóa secret bằng DEK; DEK được wrap bằng KMS/HSM-managed key.
-3. Server hiển thị QR/otpauth provisioning URI qua trang HTTPS đã xác thực.
-4. Người dùng quét QR bằng authenticator app.
-5. Người dùng nhập mã hiện tại để chứng minh app đã nhận secret.
-6. Server xác minh mã trong time window được policy cho phép.
-7. Nếu hợp lệ, server kích hoạt factor và ghi verified_at.
-8. QR/secret không được ghi log, analytics, screenshot telemetry hoặc support ticket.
+1. Server generates a random secret for the enrollment transaction.
+2. Server encrypts the secret with a DEK; the DEK is wrapped by a KMS/HSM-managed key.
+3. Server displays QR/otpauth provisioning URI over an authenticated HTTPS page.
+4. User scans the QR code with an authenticator app.
+5. User enters the current code to prove the app received the secret.
+6. Server validates the code within the policy-permitted time window.
+7. If valid, server activates the factor and records `verified_at`.
+8. QR/secret must never enter logs, analytics, screenshot telemetry, or support tickets.
 
-### Ví dụ provisioning URI
+### Provisioning URI Example
 
 ~~~text
 otpauth://totp/Example%20Corp:alice@example.test
@@ -230,102 +230,102 @@ otpauth://totp/Example%20Corp:alice@example.test
   &period=30
 ~~~
 
-Đây là ví dụ cấu trúc, không phải secret sử dụng thật. Provisioning URI chứa secret bản rõ; không đưa vào query log, referrer, analytics hoặc bên thứ ba. Trang hiển thị QR nên hạn chế script ngoài và có cache policy phù hợp.
+This is a structural example, not a real secret. Provisioning URIs contain the plaintext secret; never place them in query logs, referrers, analytics, or third parties. Pages displaying QR codes should restrict external scripts and set appropriate cache policies.
 
-### Xác minh TOTP
+### TOTP Verification
 
-- Gắn mã với đúng factor và principal.
-- Chấp nhận time window hẹp để xử lý clock skew.
-- Giới hạn số lần thử và tốc độ gửi lại.
-- Không chấp nhận cùng time-step/code nhiều lần nếu policy yêu cầu replay resistance.
-- Cập nhật last accepted counter/time-step nguyên tử.
-- Không tiết lộ account/factor tồn tại qua response.
+- Bind the code to the exact factor and principal.
+- Accept a narrow time window to handle clock skew.
+- Limit attempts and submission rates.
+- Reject reusing the same time-step/code if policy requires replay resistance.
+- Atomically update the last accepted counter/time-step.
+- Do not disclose account/factor existence via responses.
 
-TOTP có thể bị phishing/relay theo thời gian thực. Khi cần chống phishing mạnh, ưu tiên passkey/security key.
+TOTP is vulnerable to real-time phishing/relay. Where strong phishing resistance is needed, prefer passkeys/security keys.
 
-## 10. Thực hành đăng ký passkey
+## 10. Passkey Enrollment Practice
 
-Passkey/WebAuthn sử dụng cặp khóa. Relying party lưu credential ID và public key; private key được authenticator giữ theo mô hình của nền tảng.
+Passkey/WebAuthn uses a key pair. The relying party stores credential ID and public key; the private key stays within the authenticator under the platform's model.
 
-Quy trình:
+Flow:
 
-1. Server tạo challenge ngẫu nhiên, một lần, có TTL ngắn.
-2. Server tạo creation options với RP ID, user handle, algorithms và authenticator selection phù hợp.
-3. Browser gọi WebAuthn API; authenticator yêu cầu user verification theo policy.
-4. Browser gửi attestation/credential response về server.
-5. Server kiểm tra challenge, origin, RP ID hash, flags và dữ liệu theo policy.
-6. Server lưu credential ID, public key, transports và metadata cần thiết.
-7. Factor active sau khi transaction được xác minh và commit.
+1. Server generates a random, single-use challenge with short TTL.
+2. Server builds creation options with appropriate RP ID, user handle, algorithms, and authenticator selection.
+3. Browser calls the WebAuthn API; authenticator enforces user verification per policy.
+4. Browser sends attestation/credential response to the server.
+5. Server checks challenge, origin, RP ID hash, flags, and fields per policy.
+6. Server stores credential ID, public key, transports, and needed metadata.
+7. Factor activates once the transaction is verified and committed.
 
-Không lưu private key ở server. Không chấp nhận origin/RP ID do client tự chọn. Challenge phải được consume một lần và gắn với đúng account/transaction.
+Never store private keys on the server. Never accept client-chosen origin/RP IDs. Challenges must be consumed once and bound to the exact account/transaction.
 
-### Device-bound và syncable
+### Device-Bound vs. Syncable
 
-Passkey có thể được đồng bộ qua nền tảng hoặc gắn với authenticator cụ thể. Giao diện nên giải thích đúng mô hình nếu thông tin đó có sẵn, và hướng dẫn đăng ký factor dự phòng. Không giả định người dùng có thể export hoặc phục hồi private key device-bound.
+Passkeys may sync across platforms or remain bound to a specific authenticator. UI should accurately explain the model when metadata is available and guide enrolling a backup factor. Do not assume users can export or recover device-bound private keys.
 
-## 11. Đăng ký factor dự phòng
+## 11. Enrolling Backup Factors
 
-Một factor duy nhất có thể khiến người dùng bị khóa tài khoản khi mất thiết bị. Sau enrollment factor chính, hướng dẫn người dùng:
+Relying on a single factor risks account lockout if a device is lost. After primary factor enrollment, guide users to:
 
-- Thêm passkey trên thiết bị khác hoặc security key dự phòng.
-- Thiết lập TOTP nếu policy cho phép.
-- Tạo recovery code và lưu an toàn.
-- Xác minh email/phone recovery theo policy, nhưng không coi chúng là yếu tố mạnh mặc định.
-- Kiểm tra danh sách session và thiết bị.
+- Add a passkey on another device or a backup security key.
+- Configure TOTP if allowed by policy.
+- Generate and safely store recovery codes.
+- Verify recovery email/phone per policy without treating them as strong factors by default.
+- Review active sessions and devices.
 
-Không khuyến khích lưu factor dự phòng trên cùng thiết bị duy nhất nếu mục tiêu là chống mất thiết bị. Factor dự phòng cần độc lập đủ mức với factor chính và được bảo vệ như credential thật.
+Discourage storing backup factors on the exact same single device if the goal is surviving device loss. Backup factors need sufficient independence from the primary factor and protection like real credentials.
 
-## 12. Tạo recovery code
+## 12. Generating Recovery Codes
 
-Recovery code là phương thức dự phòng dùng một lần để bắt đầu hoặc hoàn tất một quy trình recovery theo policy. Nó không phải mã để support hỏi qua điện thoại.
+Recovery codes are single-use backup methods to initiate or complete a recovery process per policy. They are not codes for support staff to ask over the phone.
 
-Thiết kế:
+Design:
 
-- Sinh bằng CSPRNG với entropy phù hợp.
-- Tạo một bộ nhiều mã độc lập.
-- Hiển thị bản rõ một lần sau khi người dùng đã xác thực.
-- Lưu verifier/hash và trạng thái unused/consumed ở server.
-- Hướng dẫn lưu offline hoặc trong password manager.
-- Không gửi recovery code qua email/SMS.
-- Khi tạo bộ mới, revoke/consume bộ cũ theo policy.
-- Khi dùng mã, đánh dấu consumed nguyên tử để chống race condition.
+- Generate via CSPRNG with adequate entropy.
+- Issue a set of multiple independent codes.
+- Display plaintext once after the user authenticates.
+- Store verifiers/hashes and unused/consumed status server-side.
+- Instruct users to store offline or in a password manager.
+- Never send recovery codes over email/SMS.
+- When generating a new set, revoke/consume the old set per policy.
+- When a code is used, mark it consumed atomically to prevent race conditions.
 
-Recovery code đã tiêu thụ không được phục hồi từ backup cũ. Nếu người dùng mất toàn bộ mã, họ phải đi qua recovery flow khác và nhận bộ mới sau khi xác minh.
+Consumed recovery codes must never be restored from old backups. If users lose all codes, they must go through another recovery flow and obtain a fresh set after verification.
 
-## 13. Recovery readiness và onboarding
+## 13. Recovery Readiness and Onboarding
 
-Đừng đợi người dùng mất điện thoại mới hướng dẫn recovery. Sau khi bật MFA, giao diện nên hiển thị trạng thái readiness:
+Do not wait until users lose their phones to teach recovery. Once MFA is enabled, UI should show readiness status:
 
-| Trạng thái | Gợi ý UX |
+| Status | UX Guidance |
 | --- | --- |
-| Chưa có factor | Hướng dẫn đăng ký factor chính. |
-| Có một factor | Khuyến nghị thêm factor dự phòng. |
-| Có factor dự phòng, chưa có recovery code | Hướng dẫn tạo và lưu code. |
-| Recovery code đã dùng gần hết | Nhắc tạo bộ mới sau khi xác thực. |
-| Kênh recovery chưa xác minh | Giải thích cách xác minh qua flow chính thức. |
-| Có credential lạ hoặc thay đổi bất thường | Cảnh báo và hướng dẫn kiểm tra bảo mật. |
+| No factors enrolled | Guide enrolling a primary factor. |
+| One factor enrolled | Recommend adding a backup factor. |
+| Backup factor present, no recovery codes | Guide generating and storing codes. |
+| Recovery codes nearly exhausted | Prompt generating a new set after authentication. |
+| Unverified recovery channel | Explain how to verify via the official flow. |
+| Unknown credentials or unusual changes | Warn and guide a security checkup. |
 
-Không hiển thị secret hoặc recovery code trong trạng thái readiness. Chỉ hiển thị metadata đủ để người dùng hiểu mình đã chuẩn bị tới đâu.
+Never display secrets or recovery codes in readiness status. Show only metadata needed for users to understand their preparedness.
 
-## 14. Thiết kế recovery flow
+## 14. Designing the Recovery Flow
 
-Recovery phải bắt đầu bằng response chống account enumeration:
+Recovery must begin with an anti-enumeration response:
 
-1. Người dùng gửi yêu cầu khôi phục bằng identifier.
-2. Server trả thông điệp chung, không tiết lộ account có tồn tại hay không.
-3. Nếu account hợp lệ, tạo recovery transaction với ID ngẫu nhiên và TTL.
-4. Thu thập evidence theo policy: recovery code, factor dự phòng, passkey khác, proofing hoặc helpdesk.
-5. Đánh giá risk, account sensitivity, lịch sử thay đổi và tín hiệu compromise.
-6. Yêu cầu independent approval nếu thuộc trường hợp đặc quyền/rủi ro cao.
-7. Nếu đủ điều kiện, đưa transaction sang approved/completing.
-8. Revoke factor bị mất/compromise, session và token liên quan theo policy.
-9. Người dùng đăng ký factor mới và tạo recovery code mới.
-10. Gửi thông báo qua kênh đã xác minh trước đó.
-11. Đóng transaction, ghi audit và theo dõi hoạt động sau recovery.
+1. User submits a recovery request with an identifier.
+2. Server returns a generic message without revealing whether the account exists.
+3. If the account is valid, create a recovery transaction with random ID and TTL.
+4. Collect evidence per policy: recovery code, backup factor, another passkey, proofing, or helpdesk.
+5. Evaluate risk, account sensitivity, change history, and compromise signals.
+6. Require independent approval for privileged/high-risk cases.
+7. If eligible, transition transaction to approved/completing.
+8. Revoke lost/compromised factors, related sessions, and tokens per policy.
+9. User enrolls a new factor and generates fresh recovery codes.
+10. Send notification over previously verified channels.
+11. Close transaction, record audit, and monitor post-recovery activity.
 
-Recovery transaction cần state machine và idempotency. Một request retry không được tạo nhiều lần thay credential hoặc dùng lại evidence đã consume.
+Recovery transactions require a state machine and idempotency. Retried requests must not perform multiple credential replacements or reuse consumed evidence.
 
-## 15. Recovery state machine
+## 15. Recovery State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -343,85 +343,85 @@ stateDiagram-v2
     Expired --> [*]
 ~~~
 
-Requested chưa cấp quyền. EvidencePending đang xác minh. Approved chỉ có nghĩa evidence đạt policy, chưa nhất thiết đã thay credential. Completing thực hiện thu hồi/cấp mới. Completed chỉ được ghi khi các bước bắt buộc đã xác minh.
+`Requested` grants no permissions. `EvidencePending` is awaiting verification. `Approved` means only that evidence satisfied policy, not yet that credentials have been replaced. `Completing` executes revocations/new enrollments. `Completed` is recorded only after all mandatory steps are verified.
 
-Không chuyển transaction từ Rejected hoặc Expired về Approved bằng cách sửa record. Tạo transaction mới sau khi người dùng bắt đầu lại và cung cấp evidence mới.
+Never move a transaction from `Rejected` or `Expired` back to `Approved` by editing a record. Create a new transaction after the user restarts and provides fresh evidence.
 
-## 16. Chọn recovery evidence
+## 16. Selecting Recovery Evidence
 
-Không có một phương thức recovery phù hợp mọi tài khoản. Có thể kết hợp:
+No single recovery method fits every account. Methods may be combined:
 
-| Evidence | Giá trị | Giới hạn |
+| Evidence | Value | Limitations |
 | --- | --- | --- |
-| Recovery code chưa dùng | Bằng chứng người dùng giữ mã đã cấp trước đó. | Có thể bị sao chép; phải one-time và entropy cao. |
-| Factor dự phòng | Xác minh bằng authenticator độc lập. | Có thể cùng bị mất hoặc compromise. |
-| Passkey trên thiết bị khác | Phishing-resistant nếu được xác minh đúng. | Phụ thuộc thiết bị/platform và trạng thái credential. |
-| Verified contact | Kênh nhận thông báo hoặc hỗ trợ một số bước. | Email/SMS có thể bị chiếm; không mặc định là proof mạnh. |
-| Identity proofing/helpdesk | Dùng khi mất mọi factor theo quy trình có kiểm soát. | Rủi ro social engineering, insider và dữ liệu cá nhân. |
-| Organizational sponsor | Xác nhận quan hệ công việc hoặc quyền yêu cầu. | Không thay thế proof của người dùng cho mọi loại account. |
+| Unused recovery code | Proves user retains previously issued codes. | Can be copied; must be single-use and high-entropy. |
+| Backup factor | Verifies using an independent authenticator. | Might be lost or compromised together. |
+| Passkey on another device | Phishing-resistant when properly verified. | Depends on device/platform and credential state. |
+| Verified contact | Notification channel or supporting step. | Email/SMS can be hijacked; not strong proof by default. |
+| Identity proofing/helpdesk | Used when all factors are lost under controlled workflow. | Social engineering, insider, and personal-data risks. |
+| Organizational sponsor | Confirms employment relationship or request authority. | Does not replace user proof for all account types. |
 
-Với admin hoặc tài khoản có quyền cao, cần assurance cao hơn, independent approval và kiểm tra chéo. Không để một helpdesk agent có thể vừa xác minh, vừa phê duyệt, vừa hoàn tất recovery cho chính mình.
+For admins or high-privilege accounts, require higher assurance, independent approval, and cross-checks. Never let a single helpdesk agent verify, approve, and complete recovery for themselves.
 
-## 17. Chống lạm dụng recovery và social engineering
+## 17. Preventing Recovery Abuse and Social Engineering
 
-Các kiểm soát:
+Controls:
 
-- Rate limit theo account, nguồn, device và toàn hệ thống.
-- Response công khai đồng nhất để chống enumeration.
-- Recovery transaction có TTL, purpose binding và one-time evidence.
-- Step-up hoặc approval độc lập cho account đặc quyền.
-- Notification tới kênh đã xác minh trước đó.
-- Cooldown/hạn chế một số thay đổi nhạy cảm sau recovery theo risk policy.
-- Helpdesk script không yêu cầu password, OTP, recovery code hoặc private key.
-- Ghi actor, approver, evidence type và decision.
-- Phát hiện nhiều recovery request, đổi contact và enrollment liên tiếp.
+- Rate limit by account, source, device, and system-wide.
+- Uniform public responses to prevent enumeration.
+- Recovery transactions with TTL, purpose binding, and single-use evidence.
+- Step-up or independent approval for privileged accounts.
+- Notifications to previously verified channels.
+- Cooldowns/restrictions on sensitive changes post-recovery per risk policy.
+- Helpdesk scripts never ask for passwords, OTPs, recovery codes, or private keys.
+- Log actor, approver, evidence type, and decision.
+- Detect bursts of recovery requests, contact changes, and back-to-back enrollments.
 
-Không dùng câu hỏi bảo mật dễ đoán hoặc thông tin công khai làm evidence chính. Không coi việc attacker biết tên, ngày sinh hoặc vài thông tin nhân sự là bằng chứng sở hữu account.
+Never use guessable security questions or public personal info as primary evidence. Never treat an attacker knowing a name, birth date, or HR details as proof of account ownership.
 
-## 18. Thu hồi session, token và credential sau recovery
+## 18. Revoking Sessions, Tokens, and Credentials After Recovery
 
-Khi account được recovery do mất hoặc nghi compromise factor, cần đánh giá các đường truy cập cũ:
+When an account recovers due to a lost or suspected compromised factor, assess prior access paths:
 
-- Revoke factor bị mất hoặc nghi bị sao chép.
-- Revoke session hiện tại hoặc tất cả session theo policy.
-- Revoke refresh token family và OAuth grant liên quan nếu cần.
-- Tăng security epoch/version để vô hiệu hóa session/token cũ theo kiến trúc.
-- Kiểm tra passkey, API key, certificate và recovery method mới được thêm.
-- Xác minh revocation propagation tới mọi region/resource server.
-- Không restore session cũ từ snapshot hoặc cache stale.
+- Revoke lost or suspected copied factors.
+- Revoke the current session or all sessions per policy.
+- Revoke related refresh token families and OAuth grants if needed.
+- Increment security epoch/version to invalidate old sessions/tokens per architecture.
+- Inspect newly added passkeys, API keys, certificates, and recovery methods.
+- Verify revocation propagation across all regions/resource servers.
+- Do not restore old sessions from snapshots or stale caches.
 
-Không phải recovery nào cũng cần logout tất cả thiết bị; quyết định dựa trên evidence và impact. Tuy nhiên, nếu factor bị compromise hoặc có dấu hiệu account takeover, revoke rộng hơn thường cần thiết.
+Not every recovery requires logging out all devices; base the decision on evidence and impact. However, if a factor was compromised or account takeover is suspected, broader revocation is usually necessary.
 
-## 19. Notification sau enrollment và recovery
+## 19. Notifications After Enrollment and Recovery
 
-Thông báo bảo mật nên gửi qua kênh đã xác minh trước đó:
+Security notifications should go to previously verified channels:
 
-- Factor mới được thêm hoặc xóa.
-- Recovery được yêu cầu, phê duyệt, từ chối hoặc hoàn tất.
-- Session/token bị thu hồi.
-- Recovery method hoặc contact thay đổi.
-- Bộ recovery code mới được tạo.
+- New factor added or removed.
+- Recovery requested, approved, denied, or completed.
+- Sessions/tokens revoked.
+- Recovery methods or contacts changed.
+- New set of recovery codes created.
 
-Nội dung chỉ nêu sự kiện, thời điểm, ứng dụng và cách báo cáo. Không gửi OTP, recovery code, TOTP seed, private key hoặc bearer recovery token. Link trong email phải dùng domain chính thức; hành động nhạy cảm cần mở ứng dụng và xác minh, không chỉ dựa vào click.
+Messages should state only the event, timestamp, application, and how to report. Never send OTPs, recovery codes, TOTP seeds, private keys, or bearer recovery tokens. Links in emails must use official domains; sensitive actions must open the app and verify rather than trusting a click alone.
 
-Nếu notification provider lỗi, giữ event trong durable queue và retry idempotently. Không coi notification delivery là bằng chứng người dùng đã đọc hoặc chấp thuận.
+If the notification provider fails, keep events in a durable queue and retry idempotently. Never treat notification delivery as proof the user read or approved the change.
 
-## 20. Session freshness và step-up
+## 20. Session Freshness and Step-Up
 
-Enrollment và recovery có thể thay đổi toàn bộ cách account được xác thực. Do đó:
+Enrollment and recovery can alter how an entire account authenticates. Therefore:
 
-- Kiểm tra authentication time và assurance của session hiện tại.
-- Yêu cầu step-up trước khi thêm/xóa factor nếu policy quy định.
-- Ràng buộc step-up với purpose cụ thể, ví dụ add_totp hoặc remove_passkey.
-- Challenge có TTL ngắn và chỉ dùng một lần.
-- Không chấp nhận session cũ chỉ vì cookie vẫn còn.
-- Sau thay đổi bảo mật, đánh giá session khác có cần revoke không.
+- Check authentication time and assurance of the current session.
+- Require step-up before adding/removing factors if policy dictates.
+- Bind step-up to a specific purpose, e.g., `add_totp` or `remove_passkey`.
+- Challenges have short TTLs and are single-use.
+- Do not accept an old session solely because the cookie remains valid.
+- After security changes, evaluate whether other sessions should be revoked.
 
-Session freshness phải dựa trên thời gian do server xác minh, không tin timestamp từ browser. Một session có thể hợp lệ về expiry nhưng không đủ freshness cho thay đổi factor nhạy cảm.
+Session freshness must rely on server-verified timestamps, never browser timestamps. A session may be valid by expiry yet lack sufficient freshness for sensitive factor changes.
 
-## 21. Mã giả: enrollment TOTP và recovery code
+## 21. Pseudocode: TOTP Enrollment and Recovery Codes
 
-Mã giả sau minh họa transaction và state change. Nó không thay thế thư viện TOTP, WebAuthn, KMS hoặc hệ thống identity đã được kiểm thử.
+The pseudocode below illustrates transactions and state changes. It does not replace tested TOTP, WebAuthn, KMS libraries, or identity systems.
 
 ~~~text
 beginTotpEnrollment(principal, session):
@@ -463,16 +463,16 @@ createRecoveryCodes(principal, freshSession):
     return displayOnce(codes)
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Secret TOTP phải được mã hóa trước khi lưu và chỉ decrypt trong verifier được cấp quyền.
-- Không lưu provisioning URI hoặc QR image trong log/cache ngoài kiểm soát.
-- Enrollment transaction và counter update phải nguyên tử.
-- displayOnce không có API lấy lại code bản rõ.
-- Recovery code verifier cần keyed protection phù hợp và trạng thái consumed bền vững.
-- Các endpoint phải chống CSRF/session fixation và có rate limit.
+- TOTP secrets must be encrypted before storage and decrypted only inside authorized verifiers.
+- Never store provisioning URIs or QR images in uncontrolled logs/caches.
+- Enrollment transactions and counter updates must be atomic.
+- `displayOnce` has no API to retrieve plaintext codes again.
+- Recovery code verifiers need appropriate keyed protection and durable consumed state.
+- Endpoints must defend against CSRF/session fixation and enforce rate limits.
 
-## 22. Mã giả: recovery có kiểm soát
+## 22. Pseudocode: Controlled Recovery
 
 ~~~text
 startRecovery(identifier):
@@ -516,192 +516,192 @@ completeRecovery(tx, newFactorProof):
     return success
 ~~~
 
-Recovery evidence chỉ được lưu theo loại và kết quả cần thiết. Không lưu bản rõ recovery code, OTP hoặc tài liệu proofing trong log thông thường. Nếu cần evidence nhạy cảm theo quy trình tổ chức, lưu ở kho riêng với retention và quyền truy cập được kiểm soát.
+Recovery evidence should record only the necessary type and outcome. Never log plaintext recovery codes, OTPs, or proofing documents in standard logs. If organizational policy requires retaining sensitive evidence, store it in an isolated store with strict retention and access controls.
 
-## 23. Tình huống thực tế: nhân viên mất điện thoại
+## 23. Realistic Scenario: Employee Loses Phone
 
-Một nhân viên đã bật password + TOTP trên điện thoại cá nhân. Điện thoại bị mất khi đi công tác. Nhân viên vẫn còn một passkey trên laptop công ty và bộ recovery code đã lưu trong password manager.
+An employee had password + TOTP enabled on their personal phone. The phone was lost during a business trip. The employee still has a passkey on their company laptop and a set of recovery codes saved in a password manager.
 
-### Bước 1 — Tiếp nhận
+### Step 1 — Intake
 
-Người dùng mở trang recovery chính thức và nhập identifier. Hệ thống trả thông điệp chung, tạo transaction nếu account tồn tại và gửi cảnh báo tối thiểu tới kênh đã xác minh.
+The user opens the official recovery page and enters their identifier. The system returns a generic message, creates a transaction if the account exists, and sends a minimal alert to a verified channel.
 
-### Bước 2 — Xác minh
+### Step 2 — Verification
 
-Người dùng xác minh bằng passkey dự phòng hoặc recovery code chưa dùng theo policy. Nếu là tài khoản đặc quyền, có thể cần thêm approval độc lập.
+The user verifies with their backup passkey or an unused recovery code per policy. For privileged accounts, independent approval may also be required.
 
-### Bước 3 — Containment
+### Step 3 — Containment
 
-Hệ thống suspend/revoke TOTP binding trên điện thoại bị mất, xem xét session trên thiết bị đó và revoke token/session theo policy. Không xóa passkey laptop còn tin cậy nếu evidence cho thấy nó không bị ảnh hưởng.
+The system suspends/revokes the TOTP binding on the lost phone, reviews sessions on that device, and revokes tokens/sessions per policy. It keeps the trusted laptop passkey if evidence indicates it was unaffected.
 
-### Bước 4 — Re-enrollment
+### Step 4 — Re-enrollment
 
-Người dùng đăng ký TOTP secret mới trên điện thoại thay thế, xác minh mã, rồi tạo bộ recovery code mới. Bộ recovery code cũ bị consume/revoke theo policy; mã đã dùng không được tái sử dụng.
+The user enrolls a new TOTP secret on a replacement phone, verifies the code, and generates a new set of recovery codes. The old recovery code set is consumed/revoked per policy; used codes cannot be reused.
 
-### Bước 5 — Xác nhận và theo dõi
+### Step 5 — Confirmation and Monitoring
 
-Hệ thống gửi notification qua kênh cũ đã xác minh, hiển thị danh sách factor còn active và ghi audit. Người dùng kiểm tra session/thiết bị, còn hệ thống theo dõi login bất thường sau recovery.
+The system sends notifications to previously verified channels, displays active factors, and logs audits. The user reviews sessions/devices while the system monitors for anomalous post-recovery logins.
 
-### Điều gì xảy ra nếu người dùng không còn passkey hoặc recovery code?
+### What If the User Has No Passkey or Recovery Codes Left?
 
-Transaction chuyển sang identity proofing/helpdesk flow. Nhân viên hỗ trợ không được yêu cầu mật khẩu hoặc OTP. Cần xác minh độc lập, dual control với account nhạy cảm, thời gian xử lý rõ và audit toàn bộ quyết định. Không bỏ MFA chỉ để giải quyết nhanh.
+The transaction moves to an identity proofing/helpdesk flow. Support staff must not ask for passwords or OTPs. Independent verification, dual control for sensitive accounts, defined SLAs, and full decision audits are required. Never skip MFA merely for speed.
 
-## 24. Kiểm thử end-to-end
+## 24. End-to-End Testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Đăng ký TOTP thành công | Secret được tạo, proof hợp lệ, factor chuyển active. |
-| TOTP code sai/hết hạn | Không kích hoạt factor; có rate limit và thông báo phù hợp. |
-| Replay cùng TOTP time-step | Bị từ chối theo replay policy. |
-| Enrollment transaction hết hạn | Không thể dùng lại; factor pending bị dọn theo policy. |
-| Đăng ký passkey | Challenge, origin, RP ID và user verification được kiểm tra. |
-| Enrollment không có session freshness | Bị yêu cầu step-up hoặc từ chối. |
-| Tạo recovery code | Hiển thị một lần; server chỉ giữ verifier và trạng thái. |
-| Dùng recovery code hợp lệ | Code được consume nguyên tử và không dùng lại được. |
-| Hai request dùng cùng recovery code | Chỉ một request thành công. |
-| Recovery identifier không tồn tại | Response công khai không tiết lộ account existence. |
-| Recovery evidence sai | Không cấp quyền; transaction bị giới hạn và audit. |
-| Recovery account admin | Có assurance/approval bổ sung theo policy. |
-| Mất điện thoại | Factor/thiết bị bị mất được revoke; factor khác còn tin cậy được giữ theo policy. |
-| Recovery hoàn tất | Factor mới active, session/token cũ được xử lý và security epoch cập nhật. |
-| Notification provider lỗi | Event được giữ/retry; không làm recovery thành công giả. |
-| KMS unavailable | Không lưu hoặc xác minh TOTP bằng cách bỏ qua bảo vệ secret. |
-| Cache stale sau revoke | Verifier từ chối factor cũ trong propagation SLA. |
-| Restore snapshot cũ | Revocation/consumed state mới hơn snapshot không bị rollback. |
-| Helpdesk self-approval | Bị chặn bởi separation of duties. |
-| Log/trace inspection | Không có password, OTP, seed, recovery code hoặc token. |
-| Cross-tenant factor reference | Bị từ chối do tenant/principal mismatch. |
+| TOTP enrollment succeeds | Secret generated, valid proof, factor becomes active. |
+| Wrong/expired TOTP code | Factor not activated; rate limit and safe message applied. |
+| Replay same TOTP time-step | Rejected per replay policy. |
+| Enrollment transaction expires | Cannot be reused; pending factor cleaned up per policy. |
+| Passkey enrollment | Challenge, origin, RP ID, and user verification checked. |
+| Enrollment without session freshness | Step-up requested or rejected. |
+| Generate recovery codes | Displayed once; server retains only verifiers and status. |
+| Use valid recovery code | Code atomically consumed and cannot be reused. |
+| Two requests use same recovery code | At most one request succeeds. |
+| Non-existent recovery identifier | Public response does not disclose account existence. |
+| Invalid recovery evidence | No permissions granted; transaction limited and audited. |
+| Admin account recovery | Additional assurance/approval enforced per policy. |
+| Lost phone | Lost factor/device revoked; other trusted factors retained per policy. |
+| Recovery completes | New factor active, old sessions/tokens handled, security epoch updated. |
+| Notification provider failure | Event retained/retried; does not falsely succeed recovery. |
+| KMS unavailable | Does not store or verify TOTP by bypassing secret protection. |
+| Stale cache after revocation | Verifier rejects old factor within propagation SLA. |
+| Old snapshot restore | Newer revocation/consumed states are not rolled back. |
+| Helpdesk self-approval | Blocked by separation of duties. |
+| Log/trace inspection | No passwords, OTPs, seeds, recovery codes, or tokens. |
+| Cross-tenant factor reference | Rejected due to tenant/principal mismatch. |
 
-## 25. Kiểm thử abuse và failure mode
+## 25. Testing Abuse and Failure Modes
 
-Ngoài happy path, cần thử:
+Beyond happy paths, test:
 
-- Password spraying trước khi MFA challenge.
-- Push bombing và người dùng approve nhầm.
-- Phishing proxy relay TOTP theo thời gian thực.
-- Replay challenge enrollment hoặc recovery.
-- Submit song song cùng recovery code.
-- Thay principal ID giữa lúc bắt đầu và hoàn tất enrollment.
-- CSRF trên thao tác thêm/xóa factor.
-- Session fixation trước và sau MFA.
-- Account enumeration qua response, timing hoặc notification.
-- Rate limit bypass qua nhiều node/IP.
-- Helpdesk social engineering và approver collusion.
-- Refresh token reuse sau recovery.
-- Credential status rollback từ backup/cache.
+- Password spraying prior to MFA challenge.
+- Push bombing and accidental user approvals.
+- Real-time phishing proxy relaying TOTP.
+- Replaying enrollment or recovery challenges.
+- Parallel submissions of the same recovery code.
+- Swapping principal ID mid-enrollment.
+- CSRF on adding/removing factors.
+- Session fixation before and after MFA.
+- Account enumeration via responses, timing, or notifications.
+- Rate limit bypasses across multiple nodes/IPs.
+- Helpdesk social engineering and approver collusion.
+- Refresh token reuse after recovery.
+- Credential status rollback from backups/caches.
 
-Mỗi test cần nêu precondition, request sequence, expected state và audit evidence. Không dùng account người thật hoặc gửi push/SMS hàng loạt ngoài môi trường thử nghiệm được kiểm soát.
+Every test must specify preconditions, request sequences, expected state, and audit evidence. Never use real accounts or send mass push/SMS outside controlled test environments.
 
-## 26. Vận hành, monitoring và metrics
+## 26. Operations, Monitoring, and Metrics
 
-Theo dõi:
+Monitor:
 
-- MFA enrollment và completion rate.
-- Tỷ lệ factor verification thất bại theo loại.
-- TOTP replay/clock skew signal.
-- Push deny/timeout và số challenge trên mỗi transaction.
-- Recovery request, approval, rejection, expiry và completion.
-- Recovery code consumption và số code còn lại.
-- Factor add/remove/revoke bất thường.
+- MFA enrollment and completion rates.
+- Factor verification failure rates by type.
+- TOTP replay/clock skew signals.
+- Push denies/timeouts and challenges per transaction.
+- Recovery requests, approvals, rejections, expirations, and completions.
+- Recovery code consumption and remaining codes.
+- Unusual factor additions/removals/revocations.
 - Session/token revocation propagation.
-- KMS decrypt/sign error và latency.
-- Helpdesk recovery volume, approver và thời gian xử lý.
+- KMS decrypt/sign errors and latency.
+- Helpdesk recovery volume, approvers, and resolution times.
 
-Không dùng metrics chứa OTP, seed, recovery code hoặc token. Dashboard có thể dùng principal reference/pseudonymized ID và chỉ giải định danh khi có quyền và case hợp lệ.
+Never put OTPs, seeds, recovery codes, or tokens in metrics. Dashboards may use principal references/pseudonymized IDs and resolve identities only with authorization for valid cases.
 
-### Alert đáng chú ý
+### Notable Alerts
 
-- Nhiều factor bị thêm/xóa trong thời gian ngắn.
-- Recovery request rồi đổi email/phone và thêm passkey liên tiếp.
-- Push approve bất thường sau nhiều lần deny.
-- Recovery từ nguồn lạ trên account đặc quyền.
-- TOTP replay hoặc challenge reuse.
-- Session/token được sử dụng sau khi revoke.
-- Helpdesk recovery ngoài quy trình hoặc thiếu approver.
+- Multiple factors added/removed in a short period.
+- Recovery request followed by email/phone change and passkey addition in sequence.
+- Unusual push approval after multiple denials.
+- Recovery from an unfamiliar source on a privileged account.
+- TOTP replay or challenge reuse.
+- Session/token used after revocation.
+- Out-of-process helpdesk recovery or missing approver.
 
-## 27. Checklist triển khai
+## 27. Implementation Checklist
 
-- [ ] Xác định threat model, account sensitivity và assurance target.
-- [ ] Chọn factor chính/dự phòng phù hợp; ưu tiên phishing-resistant khi cần.
-- [ ] Thiết kế factor state machine và recovery state machine.
-- [ ] Enrollment yêu cầu session hợp lệ, freshness và step-up theo policy.
-- [ ] Challenge/transaction có entropy, TTL, purpose binding và one-time use.
-- [ ] TOTP secret được mã hóa bằng envelope encryption; không log provisioning URI.
-- [ ] Passkey kiểm tra challenge, origin, RP ID và user verification.
-- [ ] Recovery code sinh ngẫu nhiên, hiển thị một lần và consume nguyên tử.
-- [ ] Recovery response chống account enumeration.
-- [ ] Recovery evidence phù hợp risk; helpdesk có independent approval khi cần.
-- [ ] Recovery không hạ assurance hoặc bỏ qua account suspension.
-- [ ] Sau recovery, xử lý factor mất, session, refresh token và security epoch.
-- [ ] Notification gửi qua kênh đã xác minh, không chứa secret.
-- [ ] Audit actor, subject, factor reference, decision và outcome.
-- [ ] Rate limit, abuse detection và alert được bật.
-- [ ] Cache/revocation propagation và disaster restore được kiểm thử.
-- [ ] Accessibility và phương thức dự phòng được đánh giá.
-- [ ] Có runbook support, owner, escalation và incident response.
+- [ ] Defined threat model, account sensitivity, and assurance targets.
+- [ ] Selected suitable primary/backup factors; prioritized phishing-resistant where needed.
+- [ ] Designed factor state machine and recovery state machine.
+- [ ] Enrollment requires valid session, freshness, and step-up per policy.
+- [ ] Challenges/transactions have entropy, TTL, purpose binding, and single-use semantics.
+- [ ] TOTP secrets encrypted via envelope encryption; provisioning URIs never logged.
+- [ ] Passkeys verify challenge, origin, RP ID, and user verification.
+- [ ] Recovery codes randomly generated, displayed once, and atomically consumed.
+- [ ] Recovery responses prevent account enumeration.
+- [ ] Recovery evidence matches risk; helpdesk requires independent approval when needed.
+- [ ] Recovery does not downgrade assurance or bypass account suspension.
+- [ ] Post-recovery handles lost factors, sessions, refresh tokens, and security epoch.
+- [ ] Notifications sent to verified channels without secrets.
+- [ ] Audits record actor, subject, factor reference, decision, and outcome.
+- [ ] Rate limits, abuse detection, and alerts enabled.
+- [ ] Cache/revocation propagation and disaster restores tested.
+- [ ] Accessibility and backup methods evaluated.
+- [ ] Support runbooks, owners, escalation, and incident response in place.
 
-## 28. Deliverables của bài thực hành
+## 28. Practice Deliverables
 
-Người học cần nộp hoặc trình bày:
+Learners should submit or present:
 
-1. Sơ đồ trust boundary cho enrollment, login và recovery.
-2. Bảng policy factor theo nhóm user và độ nhạy cảm.
-3. State machine cho factor và recovery transaction.
-4. API contract hoặc pseudocode cho enrollment TOTP/passkey.
-5. Thiết kế lưu secret/verifier và recovery code.
-6. Recovery playbook cho trường hợp mất thiết bị.
-7. Audit event schema và notification mẫu đã redact.
-8. Test matrix gồm happy path, failure, replay, concurrency và abuse.
-9. Metrics/alert và runbook vận hành.
-10. Danh sách trade-off, giả định và rủi ro còn lại.
+1. Trust boundary diagram for enrollment, login, and recovery.
+2. Factor policy table by user group and sensitivity.
+3. State machines for factor and recovery transactions.
+4. API contracts or pseudocode for TOTP/passkey enrollment.
+5. Storage design for secrets/verifiers and recovery codes.
+6. Recovery playbook for lost-device scenarios.
+7. Audit event schema and redacted notification samples.
+8. Test matrix covering happy path, failures, replay, concurrency, and abuse.
+9. Metrics/alerts and operational runbooks.
+10. List of trade-offs, assumptions, and residual risks.
 
-## 29. Tiêu chí đánh giá
+## 29. Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets Bar When |
 | --- | --- |
-| Threat model | Xác định đúng tài sản, actor, trust boundary và abuse case. |
-| Factor selection | Giải thích được assurance và giới hạn từng factor. |
-| Enrollment | Có step-up, challenge binding, proof verification và atomic activation. |
-| Secret handling | TOTP/recovery material không bị log hoặc lưu bản rõ ngoài thiết kế. |
-| Replay resistance | Challenge, OTP/recovery code và transaction được consume đúng. |
-| Recovery | Có evidence phù hợp, anti-enumeration, approval và không bypass MFA. |
-| Session/token | Credential mất/compromise dẫn tới revoke đúng phạm vi và propagation. |
-| Audit/notification | Có attribution và thông báo nhưng không lộ secret. |
-| UX/accessibility | Hướng dẫn rõ, có factor dự phòng và hỗ trợ người dùng. |
-| Testing/operations | Có test matrix, metrics, alert, owner và runbook. |
+| Threat model | Correctly identifies assets, actors, trust boundaries, and abuse cases. |
+| Factor selection | Explains assurance and limits of each factor. |
+| Enrollment | Includes step-up, challenge binding, proof verification, and atomic activation. |
+| Secret handling | TOTP/recovery materials are never logged or stored plaintext outside design. |
+| Replay resistance | Challenges, OTP/recovery codes, and transactions are consumed properly. |
+| Recovery | Has risk-appropriate evidence, anti-enumeration, approvals, and no MFA bypass. |
+| Session/token | Lost/compromised credentials trigger properly scoped revocation and propagation. |
+| Audit/notification | Provides attribution and notifications without exposing secrets. |
+| UX/accessibility | Clear guidance, backup factors, and user support. |
+| Testing/operations | Includes test matrix, metrics, alerts, owners, and runbooks. |
 
-Không đạt nếu chỉ có màn hình nhập OTP nhưng không có enrollment proof, recovery policy, replay handling, revocation hoặc audit evidence.
+Submissions fail if they only provide an OTP input screen without enrollment proofs, recovery policies, replay handling, revocation, or audit evidence.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** Vì sao không thể coi việc nhập password thành công là đủ để thêm một factor mới?
+**Question 1.** Why is successful password entry insufficient to add a new factor?
 
-**Gợi ý:** Session có thể bị chiếm hoặc đã quá cũ. Enrollment factor làm thay đổi khả năng truy cập lâu dài, nên cần session freshness và step-up theo policy.
+**Hint:** The session may be hijacked or stale. Factor enrollment alters long-term account access, so it needs session freshness and step-up per policy.
 
-**Câu 2.** Vì sao TOTP secret phải được bảo vệ như credential?
+**Question 2.** Why must TOTP secrets be protected like credentials?
 
-**Gợi ý:** Ai có seed có thể tạo mã hợp lệ. Secret cần mã hóa, hạn chế decrypt và không xuất hiện trong log/QR cache.
+**Hint:** Anyone with the seed can generate valid codes. Secrets must be encrypted, decrypted minimally, and never appear in logs/QR caches.
 
-**Câu 3.** Recovery code khác OTP như thế nào?
+**Question 3.** How do recovery codes differ from OTPs?
 
-**Gợi ý:** Recovery code là mã dự phòng được cấp trước, có entropy cao và dùng một lần; OTP thường được tạo theo challenge/time hoặc gửi qua kênh.
+**Hint:** Recovery codes are pre-issued, high-entropy, single-use backup codes; OTPs are typically generated per challenge/time or delivered over a channel.
 
-**Câu 4.** Vì sao recovery response cần chống account enumeration?
+**Question 4.** Why must recovery responses prevent account enumeration?
 
-**Gợi ý:** Attacker có thể dùng endpoint để xác nhận account tồn tại, rồi nhắm phishing hoặc social engineering.
+**Hint:** Attackers can probe the endpoint to confirm account existence and then target phishing or social engineering.
 
-**Câu 5.** Khi người dùng mất điện thoại, có nên tự động bỏ MFA không?
+**Question 5.** When a user loses their phone, should MFA be disabled automatically?
 
-**Gợi ý:** Không. Dùng factor dự phòng hoặc recovery evidence theo policy; nếu không đủ bằng chứng thì chuyển quy trình proofing/hỗ trợ.
+**Hint:** No. Use backup factors or recovery evidence per policy; if proof is insufficient, escalate to identity proofing/support workflows.
 
-**Câu 6.** Vì sao recovery cần xử lý session và refresh token?
+**Question 6.** Why must recovery handle existing sessions and refresh tokens?
 
-**Gợi ý:** Attacker có thể đã tạo session trước khi người dùng khôi phục. Đổi factor không tự thu hồi các token/session đó.
+**Hint:** Attackers may have established sessions before the user recovered. Changing factors does not automatically revoke those tokens/sessions.
 
-**Câu 7.** Tại sao helpdesk không nên tự xác minh và tự phê duyệt recovery đặc quyền?
+**Question 7.** Why should helpdesk staff not both verify and approve privileged recovery?
 
-**Gợi ý:** Thiếu separation of duties làm tăng nguy cơ insider abuse và social engineering; cần approval độc lập và audit.
+**Hint:** Lack of separation of duties increases insider abuse and social engineering risk; independent approval and audit are required.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-**Thiết lập MFA và recovery là một quy trình vòng đời credential, không phải hai tính năng tách rời.** Enrollment phải gắn với session đủ freshness, challenge có purpose/TTL/one-time semantics và proof được xác minh trước khi factor active. TOTP seed, passkey metadata và recovery code cần được bảo vệ đúng loại; recovery code chỉ hiển thị một lần và consume nguyên tử. Recovery phải dùng evidence theo risk, chống account enumeration/social engineering, có independent approval khi cần và không hạ assurance chỉ vì người dùng mất thiết bị. Sau recovery, cần xử lý factor cũ, session, refresh token, security epoch, audit và notification. Chỉ coi quy trình hoàn tất khi factor mới hoạt động, credential cũ bị thu hồi đúng phạm vi và mọi verifier đã nhận trạng thái mới.
+**Setting up MFA and recovery is a credential lifecycle process, not two disconnected features.** Enrollment must bind to a sufficiently fresh session, challenges need purpose/TTL/single-use semantics, and proofs must be verified before factors activate. TOTP seeds, passkey metadata, and recovery codes must be protected appropriately; recovery codes are shown once and consumed atomically. Recovery must use risk-based evidence, resist account enumeration/social engineering, enforce independent approval when needed, and never downgrade assurance solely due to device loss. Afterward, handle old factors, sessions, refresh tokens, security epochs, audits, and notifications. Consider the flow complete only when the new factor works, old credentials are properly revoked, and all verifiers reflect the updated state.

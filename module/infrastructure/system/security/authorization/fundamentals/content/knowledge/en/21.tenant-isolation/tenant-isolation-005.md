@@ -1,75 +1,75 @@
-# Tenant data query: truy vấn dữ liệu đúng phạm vi tenant
+# Tenant data query: querying data within the exact tenant scope
 
-Trong một ứng dụng SaaS dùng chung cơ sở dữ liệu, tenant A và tenant B đều có hóa đơn, dự án và người dùng riêng. Lan là kế toán của tenant A, đã đăng nhập thành công và có quyền `invoice.read`. Khi Lan gọi:
+In a SaaS application sharing a database, tenant A and tenant B each have their own invoices, projects, and users. Lan is an accountant for tenant A, is successfully authenticated, and holds the `invoice.read` permission. When Lan calls:
 
 ```http
 GET /tenants/A/invoices/INV-17
 ```
 
-API trả đúng hóa đơn của A. Nhưng nếu Lan thay URL thành `/tenants/B/invoices/INV-18` mà backend chỉ chạy `SELECT * FROM invoices WHERE id = :invoiceId`, Lan có thể nhận hóa đơn của B. Lỗi vẫn tồn tại ngay cả khi ID khó đoán, token hợp lệ hoặc UI chỉ hiển thị tenant A.
+the API returns A's invoice properly. However, if Lan alters the URL to `/tenants/B/invoices/INV-18` and the backend merely executes `SELECT * FROM invoices WHERE id = :invoiceId`, Lan could receive B's invoice. The vulnerability persists even if IDs are hard to guess, tokens are valid, or the UI displays only tenant A.
 
-**Tenant data query** là cách tổ chức truy vấn sao cho **mọi thao tác đọc, ghi, tìm kiếm, thống kê và xử lý dữ liệu chỉ tác động đến phạm vi tenant mà yêu cầu được phép sử dụng**. Tenant isolation là một **bất biến an ninh**: không một bộ lọc, JOIN, cache, job, export hoặc nhánh lỗi nào được vô tình làm dữ liệu của tenant khác lọt vào kết quả hay bị sửa.
+**Tenant data query** is the practice of structuring queries so that **every read, write, search, aggregation, and data processing operation affects only the tenant scope the request is authorized to access**. Tenant isolation is a **security invariant**: no filter, JOIN, cache, job, export, or error branch may accidentally allow another tenant's data into results or be modified.
 
-Bài học thuộc module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, hướng đến việc thực thi authorization theo **subject–action–resource–context**, kết hợp RBAC, ABAC, quyền cấp từng đối tượng và kiểm soát tenant ở server. Trọng tâm ở đây là **thiết kế truy vấn và luồng dữ liệu**; các ví dụ SQL/TypeScript là minh họa để học và cần điều chỉnh khi triển khai thật.
+This lesson belongs to the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, aiming at enforcing authorization via **subject–action–resource–context**, combining RBAC, ABAC, per-object permissions, and server-side tenant controls. The focus here is **query and data flow design**; the SQL/TypeScript examples are for learning and must be adapted for real deployments.
 
-## 1. Vì sao tenant isolation không chỉ là thêm WHERE?
+## 1. Why isn't tenant isolation just adding a WHERE clause?
 
-Một SaaS thường có nhiều tenant dùng chung hạ tầng, nhưng mỗi tenant là một phạm vi bảo mật khác nhau:
+A SaaS typically has multiple tenants sharing infrastructure, yet each tenant is a separate security boundary:
 
 ```mermaid
 flowchart TD
-    U["Lan: user của tenant A"] --> S["API / Policy Enforcement Point"]
-    S --> CTX["Xác minh membership và tenant context"]
-    CTX --> DB["Database dùng chung"]
-    DB --> A["Hóa đơn và dự án tenant A"]
-    DB --> B["Hóa đơn và dự án tenant B"]
-    CTX -. "Giới hạn mọi truy vấn được phép" .-> A
-    CTX -. "Không được đọc/ghi" .-> B
+    U["Lan: user of tenant A"] --> S["API / Policy Enforcement Point"]
+    S --> CTX["Verify membership and tenant context"]
+    CTX --> DB["Shared database"]
+    DB --> A["Tenant A invoices and projects"]
+    DB --> B["Tenant B invoices and projects"]
+    CTX -. "Restricts all allowed queries" .-> A
+    CTX -. "Must not read/write" .-> B
 ```
 
-Một truy vấn bảo vệ đúng cần trả lời nhiều câu hỏi:
+A properly protected query must answer several questions:
 
-1. **Ai** đang gọi? Xác thực principal của user, service hoặc delegated subject.
-2. **Tenant nào** đang được chọn? Nó là dữ liệu đầu vào hay đã được server xác minh?
-3. **Principal có membership hợp lệ** trong tenant đó không? Role và trạng thái hiện tại là gì?
-4. **Action nào** đang thực hiện? `invoice.read` khác `invoice.approve`, `invoice.export` hay `permission.grant`.
-5. **Resource thực sự thuộc tenant nào** theo database, không theo URL?
-6. **Quyền trên đối tượng** có cho action đó không? Cùng tenant chưa có nghĩa được đọc mọi hóa đơn.
-7. **Truy vấn, JOIN, batch, cache và response** có giữ nguyên scope đến cuối luồng không?
+1. **Who** is calling? Authenticate the user, service, or delegated subject principal.
+2. **Which tenant** is selected? Is it raw client input or already verified by the server?
+3. **Does the principal have valid membership** in that tenant? What are the current role and status?
+4. **Which action** is being performed? `invoice.read` differs from `invoice.approve`, `invoice.export`, or `permission.grant`.
+5. **Which tenant does the resource actually belong to** per the database, not per the URL?
+6. **Do object-level permissions** allow that action? Same tenant does not imply reading every invoice.
+7. **Do queries, JOINs, batches, caches, and responses** preserve scope through the end of the flow?
 
-**Được đăng nhập không đồng nghĩa được truy vấn mọi tenant.** Có role `tenant_admin` ở A cũng không tự có quyền trên B. Và sau khi một tenant đã được xác minh, vẫn cần kiểm tra quyền theo dự án, chủ sở hữu, trạng thái và chính sách nghiệp vụ.
+**Being logged in does not mean being able to query every tenant.** Holding `tenant_admin` in A does not grant rights in B either. Even after a tenant is verified, permissions still need checking by project, owner, status, and business policy.
 
-### Các kiểu triển khai dữ liệu nhiều tenant
+### Multi-tenant data deployment models
 
-| Mô hình | Cách lưu | Rủi ro truy vấn điển hình |
+| Model | Storage layout | Typical query risk |
 | --- | --- | --- |
-| **Shared database, shared schema** | Chung bảng `invoices` với cột `tenant_id` | Quên lọc `tenant_id` ở một query hoặc JOIN |
-| **Shared database, schema riêng** | `tenant_a.invoices`, `tenant_b.invoices` | Chọn nhầm schema/search path từ input client |
-| **Database riêng cho tenant** | Connection được route theo tenant | Kết nối nhầm database, dùng cache/analytics chung không lọc |
-| **Hybrid / sharding** | Một số tenant chung, số khác tách | Đồng bộ/index/job vượt ranh giới hoặc chọn sai shard |
-| **Shared external services** | Object storage, search index, queue, cache dùng chung | Query DB an toàn nhưng export, file, search hoặc cache rò dữ liệu |
+| **Shared database, shared schema** | Shared `invoices` table with `tenant_id` column | Forgetting to filter `tenant_id` in a query or JOIN |
+| **Shared database, separate schemas** | `tenant_a.invoices`, `tenant_b.invoices` | Picking the wrong schema/`search_path` from client input |
+| **Dedicated database per tenant** | Connections routed by tenant | Connecting to the wrong database; unfiltered shared caches/analytics |
+| **Hybrid / sharding** | Some tenants shared, others isolated | Sync/index/jobs crossing boundaries or picking wrong shard |
+| **Shared external services** | Shared object storage, search index, queue, cache | DB queries are safe yet exports, files, search, or caches leak data |
 
-Có database riêng **giảm một nhóm rủi ro**, nhưng không tự bảo đảm mọi luồng không vượt tenant. Ngược lại, dùng bảng chung **có thể an toàn** nếu các lớp kiểm soát được thiết kế và kiểm thử đúng.
+Having dedicated databases **reduces one class of risks**, yet does not automatically guarantee all flows stay within tenant boundaries. Conversely, shared tables **can be secure** if control layers are properly designed and tested.
 
-## 2. Tenant context phải đến từ nguồn đáng tin
+## 2. Tenant context must come from a trusted source
 
-Client có thể gửi một tenant ID để **yêu cầu làm việc trong tenant đó**:
+A client can send a tenant ID to **request working in that tenant**:
 
 ```http
 GET /tenants/A/projects/P-10/invoices
 X-Tenant-Id: A
 ```
 
-Nhưng `A` trong URL/header **không phải bằng chứng cấp quyền**. Một người có thể thay thành `B`.
+However, `A` in the URL/header **is not proof of permission**. Someone can change it to `B`.
 
-Quy trình an toàn:
+Safe flow:
 
-1. Server xác thực user/service và lấy `principal.id` từ phiên/token đã xác minh.
-2. Parse tenant ID được chọn như một **tham số yêu cầu**, không tự tin đó là tenant đã được phép.
-3. Truy vấn kho membership có thẩm quyền để xác nhận user đang có membership `active` với tenant đó; kiểm tra role/action cần thiết.
-4. Tạo **trusted tenant context** cho request: principal, tenant đã xác minh, membership, các phạm vi con/role cần thiết.
-5. Mọi truy vấn dữ liệu dùng tenant ID từ **trusted context**, không tự lặp lại `req.body.tenantId` hoặc header chưa xác minh.
-6. Ở mỗi resource, xác minh tenant thực trong database khớp trusted context và policy quyền cụ thể còn thỏa.
+1. Server authenticates the user/service and obtains `principal.id` from a verified session/token.
+2. Parse the selected tenant ID as a **request parameter**, never blindly trusting it as an authorized tenant.
+3. Query the authoritative membership store to confirm the user has an `active` membership in that tenant; verify required roles/actions.
+4. Construct a **trusted tenant context** for the request: principal, verified tenant, membership, and needed sub-scopes/roles.
+5. Every data query reads the tenant ID from the **trusted context**, never repeating `req.body.tenantId` or an unverified header.
+6. On each resource, confirm the real tenant in the database matches the trusted context and specific permission policies still hold.
 
 ```text
 Untrusted request tenantId: "tenant-A"
@@ -80,54 +80,54 @@ authenticated principal: user-lan
           v
 membership(user-lan, tenant-A) active?
           |
-          +-- NO --> Không cấp trusted tenant context
+          +-- NO --> Do not issue trusted tenant context
           |
           +-- YES -> trustedCtx.tenantId = tenant-A
-                     (chưa tự động có mọi action trên mọi resource)
+                     (does not automatically grant every action on every resource)
 ```
 
-### JWT claim có đủ không?
+### Are JWT claims sufficient?
 
-Một token đã được xác minh chữ ký, issuer, audience và thời hạn có thể chứa tenant hoặc membership claims. Tuy nhiên:
+A token with verified signature, issuer, audience, and expiration may carry tenant or membership claims. However:
 
-- Claim có thể phản ánh **thời điểm phát token**, không phải membership hiện tại.
-- User có thể đã rời tenant hoặc bị hạ role trước khi token hết hạn.
-- Một user có thể thuộc nhiều tenant; việc chọn tenant hiện tại cần được xác định rõ.
-- Token của service khác audience hoặc phạm vi không thể tự dùng làm quyền truy cập mọi tenant.
+- Claims may reflect the **time of token issuance**, not current membership.
+- The user may have left the tenant or been downgraded before the token expired.
+- A user may belong to multiple tenants; current tenant selection must be clearly determined.
+- A token for another service audience or scope cannot automatically serve as access across all tenants.
 
-Chọn chiến lược **độ mới, thu hồi và kiểm tra lại** theo mức độ nhạy cảm; không tự coi `tenantId` do client gửi là đáng tin chỉ vì user đã có token.
+Choose a **freshness, revocation, and re-verification** strategy aligned with sensitivity; never treat client-sent `tenantId` as trusted simply because the user holds a token.
 
-### Tenant context không thay thế object authorization
+### Tenant context does not replace object authorization
 
-Ví dụ Lan là kế toán tenant A nhưng chỉ quản lý dự án P-10. Invoice `INV-21` thuộc A/P-20. Truy vấn lọc `tenant_id='A'` là điều kiện cần, nhưng nếu policy chỉ cho kế toán đọc hóa đơn ở dự án được phân công, Lan vẫn phải bị Deny với `INV-21`.
+For example, Lan is an accountant for tenant A but manages only project P-10. Invoice `INV-21` belongs to A/P-20. A query filtering `tenant_id='A'` is a necessary condition, yet if policy allows accountants to read invoices only in assigned projects, Lan must still be Denied for `INV-21`.
 
-Có thể tách thành các lớp:
+This can be separated into layers:
 
 ```text
-Tenant boundary:     invoice.tenantId == trustedTenantId
-Project/object scope: subject được đọc invoice.projectId
-Action permission:    subject có invoice.read
-ABAC:                 trạng thái, phân loại, purpose... thỏa
-Result:               PERMIT chỉ nếu mọi điều kiện bắt buộc đúng
+Tenant boundary:      invoice.tenantId == trustedTenantId
+Project/object scope: subject is allowed to read invoice.projectId
+Action permission:    subject has invoice.read
+ABAC:                 status, classification, purpose... satisfied
+Result:               PERMIT only if all mandatory conditions hold
 ```
 
-## 3. Query cơ bản: luôn ràng buộc tenant trên resource
+## 3. Basic queries: always bind tenant on the resource
 
-### Lỗi query theo ID duy nhất
+### The single-ID query mistake
 
 ```sql
--- KHÔNG AN TOÀN trong bảng đa tenant nếu thiếu kiểm tra tenant.
+-- UNSAFE in a multi-tenant table if tenant check is missing.
 SELECT id, total_minor, status
 FROM invoices
 WHERE id = :invoiceId;
 ```
 
-Ngay cả khi `id` là UUID toàn cục, một actor biết ID thuộc tenant B vẫn có thể đọc B. ID duy nhất giúp xác định bản ghi, **không chứng minh người gọi được phép truy cập bản ghi**.
+Even when `id` is a global UUID, an actor knowing an ID belonging to tenant B can read B. A unique ID identifies a record; it **does not prove the caller is allowed to access that record**.
 
-Truy vấn có ràng buộc:
+Constrained query:
 
 ```sql
--- :trustedTenantId đã được server xác minh từ membership/context.
+-- :trustedTenantId was verified by the server from membership/context.
 SELECT id, tenant_id, project_id, total_minor, status, version
 FROM invoices
 WHERE tenant_id = :trustedTenantId
@@ -135,20 +135,20 @@ WHERE tenant_id = :trustedTenantId
   AND deleted_at IS NULL;
 ```
 
-Nếu không trả row, endpoint có thể trả `404` theo chính sách để không tiết lộ invoice ngoài quyền. **Một row khớp không tự là PERMIT**: tiếp tục kiểm tra quyền `invoice.read`, project/owner, classification và những điều kiện khác.
+If zero rows are returned, the endpoint may return `404` per policy to avoid disclosing unauthorized invoices. **A matching row is not itself a PERMIT**: continue checking `invoice.read`, project/owner, classification, and other conditions.
 
-### Tenant-scoped primary key và ID trùng nhau
+### Tenant-scoped primary keys and duplicate IDs
 
-Một số sản phẩm cho phép `invoice_id` chỉ duy nhất **trong mỗi tenant**:
+Some products allow `invoice_id` to be unique only **within each tenant**:
 
 ```text
-(A, INV-17) -> hóa đơn của A
-(B, INV-17) -> hóa đơn khác của B
+(A, INV-17) -> A's invoice
+(B, INV-17) -> another invoice of B
 ```
 
-Khi đó dùng `id` đơn lẻ còn có thể trả **nhiều bản ghi** hoặc sửa nhầm. Thiết kế khóa dữ liệu thường ưu tiên `(tenant_id, id)` hoặc global ID nhưng vẫn ràng buộc tenant trong policy và query.
+In that case, querying by `id` alone can even return **multiple records** or modify the wrong one. Data key designs usually prefer `(tenant_id, id)`, or global IDs while still enforcing tenant binding in policies and queries.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE invoices (
@@ -163,11 +163,11 @@ CREATE TABLE invoices (
 );
 ```
 
-DDL minh họa PostgreSQL; các loại ID/tiền tệ/trạng thái phụ thuộc ứng dụng. **Khóa ghép không tự kiểm tra membership người gọi**, nhưng giúp giữ invariant quan hệ dữ liệu khi tenant là một phần của khóa.
+This DDL illustrates PostgreSQL; specific ID/currency/status types depend on the application. **Composite keys do not check the caller's membership by themselves**, but help preserve relational data invariants when tenant is part of the key.
 
-## 4. JOIN là nơi dễ đánh rơi ranh giới tenant
+## 4. JOINs are where tenant boundaries are easily dropped
 
-Một hóa đơn thuộc một dự án. Giả định:
+An invoice belongs to a project. Assume:
 
 ```text
 projects(tenant_id, id, name)
@@ -175,19 +175,19 @@ invoices(tenant_id, id, project_id, ...)
 project_memberships(tenant_id, project_id, user_id, role, active)
 ```
 
-Một JOIN không đủ ràng buộc:
+An under-constrained JOIN:
 
 ```sql
--- NGUY HIỂM nếu project ID có thể trùng giữa các tenant.
+-- DANGEROUS if project IDs can overlap across tenants.
 SELECT i.id, p.name
 FROM invoices i
 JOIN projects p ON p.id = i.project_id
 WHERE i.tenant_id = :trustedTenantId;
 ```
 
-Dù invoice thuộc A, `p.id` có thể vô tình khớp project B nếu ID được cấp theo từng tenant. JOIN có thể trộn tên/metadata từ tenant khác.
+Even though the invoice belongs to A, `p.id` could accidentally match B's project if IDs are issued per tenant. The JOIN can mix names/metadata from another tenant.
 
-Một JOIN đúng quan hệ tenant:
+A JOIN preserving tenant relationships:
 
 ```sql
 SELECT i.id, i.total_minor, p.name AS project_name
@@ -200,9 +200,9 @@ WHERE i.tenant_id = :trustedTenantId
   AND i.deleted_at IS NULL;
 ```
 
-**Quy tắc thực hành:** tại mỗi cạnh dữ liệu có tenant scope, hãy bảo đảm quan hệ nối **giữ nguyên tenant**. Điều kiện tenant trên bảng gốc không đủ nếu bảng JOIN hoặc subquery chưa được ràng buộc phù hợp.
+**Rule of practice:** at every tenant-scoped data edge, ensure the join relationship **preserves the tenant**. A tenant condition on the root table is insufficient if a joined table or subquery is not appropriately constrained.
 
-### JOIN với membership vừa giữ tenant vừa giới hạn project
+### JOINing with membership both preserves tenant and restricts project
 
 ```sql
 SELECT i.id, i.total_minor, i.status
@@ -216,26 +216,26 @@ WHERE i.tenant_id = :trustedTenantId
   AND i.id = :invoiceId;
 ```
 
-Truy vấn này xác minh actor là thành viên dự án của invoice. **Nó chưa đủ để cấp `invoice.approve` hoặc `invoice.export`**: phải xét role, action, trạng thái invoice, SoD và các điều kiện khác.
+This query verifies the actor is a project member for the invoice. **It is not enough to grant `invoice.approve` or `invoice.export`**: role, action, invoice status, SoD, and other conditions must be evaluated.
 
-### Foreign key nên bảo vệ quan hệ cross-tenant
+### Foreign keys should guard cross-tenant relationships
 
-Thiết kế quan hệ:
+Relational design:
 
 ```sql
--- Giả sử projects có PRIMARY KEY (tenant_id, id).
+-- Assume projects has PRIMARY KEY (tenant_id, id).
 ALTER TABLE invoices
 ADD CONSTRAINT fk_invoice_project_in_tenant
 FOREIGN KEY (tenant_id, project_id)
 REFERENCES projects (tenant_id, id);
 ```
 
-Ràng buộc này giúp ngăn invoice tenant A tham chiếu project B một cách vô ý. Nếu schema chỉ có foreign key `project_id`, hãy đánh giá nguy cơ **tham chiếu sai tenant** và quy tắc ID. Foreign key bảo vệ toàn vẹn quan hệ, **không thay thế authorization tại request**.
+This constraint prevents a tenant A invoice from referencing a tenant B project by mistake. If the schema only has a `project_id` foreign key, evaluate the risk of **cross-tenant references** and ID rules. Foreign keys protect relational integrity; they **do not replace request-level authorization**.
 
-### Tránh điều kiện OR phá giới hạn
+### Avoid OR conditions that break the boundary
 
 ```sql
--- SAI: nhánh OR có thể làm bỏ qua tenant guard.
+-- WRONG: the OR branch can bypass the tenant guard.
 SELECT *
 FROM invoices
 WHERE tenant_id = :trustedTenantId
@@ -243,7 +243,7 @@ WHERE tenant_id = :trustedTenantId
    OR created_by = :verifiedActorId;
 ```
 
-Theo độ ưu tiên toán tử, row của tenant khác do actor tạo có thể xuất hiện. Nên gom phần quyền dưới một điều kiện tenant chung:
+Due to operator precedence, rows from another tenant created by the actor can appear. Group the authorization predicates under one shared tenant condition:
 
 ```sql
 SELECT id, status
@@ -256,28 +256,28 @@ WHERE tenant_id = :trustedTenantId
   );
 ```
 
-Truy vấn thứ hai chỉ minh họa **vị trí của tenant guard**, chưa chứng minh điều kiện `status OR created_by` phù hợp với nghiệp vụ. Một user tạo bản ghi ở tenant B cũng không được đọc nó sau khi mất membership B.
+The second query illustrates **placement of the tenant guard**; it does not prove `status OR created_by` matches your business rules. A user who created a record in tenant B must also not read it after losing B membership.
 
-## 5. Nested resource: project, invoice, line item
+## 5. Nested resources: project, invoice, line item
 
-URL thường chứa một chuỗi ID:
+URLs often contain a chain of IDs:
 
 ```http
 GET /tenants/A/projects/P-10/invoices/INV-17/lines/L-2
 ```
 
-Backend phải kiểm tra **mọi quan hệ thực**:
+The backend must verify **every real relationship**:
 
 ```text
 line L-2 -> invoice INV-17
 invoice INV-17 -> project P-10
 project P-10 -> tenant A
-actor -> membership và permission trong A/P-10
+actor -> membership and permissions in A/P-10
 ```
 
-Đổi `lineId` trong URL có thể dẫn đến Broken Object Level Authorization (BOLA/IDOR) nếu API chỉ tra ID của line item rồi trả kết quả.
+Changing `lineId` in the URL can cause Broken Object Level Authorization (BOLA/IDOR) if the API looks up only the line item's ID and returns it.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT l.id, l.description, l.amount_minor
@@ -295,22 +295,22 @@ WHERE l.tenant_id = :trustedTenantId
   AND i.deleted_at IS NULL;
 ```
 
-Nếu ID line thuộc invoice khác, truy vấn không trả row. Sau đó vẫn phải kiểm tra quyền `invoice.line.read` trên tài nguyên đích, tenant, project và các điều kiện đối tượng/cấp trường cần thiết.
+If the line ID belongs to a different invoice, the query returns no rows. Afterward, still verify `invoice.line.read` on the target resource, tenant, project, and required object/field conditions.
 
-**Không tin các ID cha do URL khai báo là quan hệ thật**. Database phải xác minh liên kết. Khi tạo line item, tenant và invoice parent cũng phải được suy từ parent đáng tin thay vì cho client tự gán.
+**Never trust parent IDs declared in the URL as real relationships.** The database must verify the links. When creating a line item, tenant and parent invoice must also be derived from the trusted parent rather than letting the client assign them.
 
-## 6. List, pagination, filter và count trong phạm vi tenant
+## 6. Tenant-scoped list, pagination, filter, and count
 
-Một endpoint danh sách:
+A list endpoint:
 
 ```http
 GET /tenants/A/invoices?status=submitted&pageSize=20
 ```
 
-Nếu bảng `invoices` dùng chung, không được chạy query toàn hệ thống rồi lọc ở frontend.
+If the `invoices` table is shared, never run a system-wide query and filter on the frontend.
 
 ```sql
--- Ví dụ: actor đã có quyền invoice.list trên các project đang active.
+-- Example: actor already has invoice.list permission on active projects.
 SELECT i.id, i.project_id, i.status, i.total_minor
 FROM invoices AS i
 JOIN project_memberships AS m
@@ -325,29 +325,29 @@ ORDER BY i.id
 LIMIT :validatedPageSize;
 ```
 
-Nếu pagination dùng cursor, cursor phải được **xác thực hoặc ràng buộc** với phạm vi tenant, filter và thứ tự truy vấn theo hợp đồng. Không nên để cursor từ tenant B được dùng làm chìa khóa xem dữ liệu của A/B.
+If pagination uses a cursor, the cursor must be **verified or bound** to the tenant scope, filters, and sort order per contract. Do not let a cursor from tenant B act as a key to view A/B data.
 
-### Đếm số bản ghi cũng có thể lộ dữ liệu
+### Record counts can also leak data
 
 ```sql
--- KHÔNG ĐỦ nếu actor chỉ được xem một số project của tenant.
+-- INSUFFICIENT if the actor can view only certain projects in the tenant.
 SELECT COUNT(*) FROM invoices
 WHERE tenant_id = :trustedTenantId;
 ```
 
-Query có lọc tenant nhưng có thể tiết lộ **số hóa đơn toàn tenant** cho người chỉ được xem P-10. Cần áp dụng **cùng phạm vi object-level** cho `COUNT(*)`, tổng tiền, biểu đồ, facets, pagination và autocomplete.
+This query filters by tenant, yet can reveal the **tenant-wide invoice count** to someone permitted to view only P-10. Apply **the same object-level scope** to `COUNT(*)`, totals, charts, facets, pagination, and autocomplete.
 
-Cả search index, data warehouse, BI report và cache cũng cần ranh giới tương đương. Một truy vấn đọc chi tiết an toàn không bảo vệ đường báo cáo tổng hợp chạy dưới service account toàn quyền.
+Search indices, data warehouses, BI reports, and caches also need equivalent boundaries. A safe detail-read query does not protect an aggregate report path running under a full-privilege service account.
 
-### Field-level trong danh sách
+### Field-level visibility in lists
 
-`invoice.read` trên record chưa chắc bao gồm trường `bankAccount` hoặc `taxId`. Khi xây danh sách, chỉ chọn/projection field được phép. Cấm sort/filter theo field nhạy cảm hoặc cần quyền riêng nếu chúng có thể làm lộ giá trị gián tiếp.
+`invoice.read` on a record does not necessarily include `bankAccount` or `taxId`. When building lists, project only permitted fields. Forbid sorting/filtering on sensitive fields or require separate permissions if they can indirectly disclose values.
 
-## 7. Ghi dữ liệu: UPDATE, DELETE, INSERT và UPSERT
+## 7. Writing data: UPDATE, DELETE, INSERT, and UPSERT
 
-Tenant isolation phải áp cho **mọi thao tác làm thay đổi dữ liệu**, không chỉ SELECT.
+Tenant isolation must apply to **all data-modifying operations**, not just SELECT.
 
-### UPDATE theo tenant và version
+### UPDATE by tenant and version
 
 ```sql
 UPDATE invoices
@@ -362,30 +362,30 @@ WHERE tenant_id = :trustedTenantId
   AND deleted_at IS NULL;
 ```
 
-Cần kiểm tra **số dòng thay đổi đúng 1**; nếu là 0, phải xử lý not found/conflict/deny theo contract và **không báo đã approve**. Ngoài ra phải kiểm tra quyền `invoice.approve`, SoD, hạn mức và chính sách tại thời điểm commit theo yêu cầu. Một câu UPDATE có WHERE tenant chưa tự chứng minh actor có quyền approve.
+Check that **the affected row count is exactly 1**; if 0, handle not-found/conflict/deny per contract and **never report approved**. Additionally, verify `invoice.approve` permission, SoD, limits, and policy at commit time as required. An UPDATE with a tenant WHERE clause does not by itself prove the actor has approval permission.
 
-### DELETE không được chỉ dựa vào ID
+### DELETE must never rely solely on ID
 
 ```sql
--- KHÔNG AN TOÀN:
+-- UNSAFE:
 DELETE FROM invoices WHERE id = :invoiceId;
 
--- Cần scope tenant và policy delete cho resource cụ thể:
+-- Must scope tenant and delete policy for the specific resource:
 DELETE FROM invoices
 WHERE tenant_id = :trustedTenantId
   AND id = :invoiceId
   AND status = 'draft';
 ```
 
-Trong hệ thống thật có thể dùng soft delete và transaction, xử lý dữ liệu con, retention, audit, cũng như chống xóa hàng loạt trái quyền. `DELETE` và `soft-delete` đều cần authorization.
+Real systems may use soft delete and transactions, handling child records, retention, auditing, and preventing unauthorized bulk deletion. Both `DELETE` and `soft-delete` require authorization.
 
-### INSERT: tenant lấy từ context/parent đáng tin
+### INSERT: tenant comes from trusted context/parent
 
 ```ts
-// SAI: body được quyền quyết định tenant của bản ghi.
+// WRONG: body gets to decide the record's tenant.
 await db.invoices.create({ data: request.body });
 
-// ĐÚNG VỀ NGUYÊN TẮC: xây trường server-owned.
+// RIGHT IN PRINCIPLE: construct server-owned fields.
 const invoiceDraft = {
   tenantId: trustedContext.tenantId,
   projectId: verifiedProject.id,
@@ -395,14 +395,14 @@ const invoiceDraft = {
 };
 ```
 
-Phải kiểm tra quyền `invoice.create` ở project, hạn mức và quy tắc nghiệp vụ trước khi insert. Một request gắn `tenantId=B` trong JSON không được tạo hóa đơn ở B khi principal chỉ có quyền ở A.
+Verify `invoice.create` permission in the project, quotas, and business rules before inserting. A request setting `tenantId=B` in JSON must not create an invoice in B when the principal has permission only in A.
 
-### UPSERT và unique conflict
+### UPSERT and unique conflicts
 
-Giả định ứng dụng có thêm cột `external_ref` và ràng buộc `UNIQUE (tenant_id, external_ref)` trên bảng `invoices`; đây là trường và ràng buộc bổ sung, không có trong DDL cơ bản ở mục 3. Trước khi triển khai, cần kiểm tra các bản ghi hiện hữu và xử lý unique conflict theo chính sách nghiệp vụ.
+Assume the application adds an `external_ref` column and a `UNIQUE (tenant_id, external_ref)` constraint on `invoices`; this is an additional field and constraint not present in the basic DDL in Section 3. Before implementing, check existing records and handle unique conflicts per business policy.
 
 ```sql
--- Chỉ minh họa nếu external_ref duy nhất trong từng tenant.
+-- Illustrative only if external_ref is unique within each tenant.
 INSERT INTO invoices (tenant_id, id, external_ref, total_minor,
                       status, version)
 VALUES (:trustedTenantId, :newInvoiceId, :validatedRef,
@@ -411,17 +411,17 @@ ON CONFLICT (tenant_id, external_ref)
 DO UPDATE SET total_minor = EXCLUDED.total_minor;
 ```
 
-**Cảnh báo:** Có tenant trong conflict key là cần thiết nhưng **không đủ**. Nhánh `DO UPDATE` đang sửa một invoice hiện hữu, vì vậy cần authorization cho `invoice.update`, kiểm tra trạng thái và ownership/version, không được suy rằng có quyền create thì mặc nhiên được update. Với trường hợp phức tạp, hãy chọn luồng riêng có kiểm tra bản ghi xung đột trước khi thực hiện upsert.
+**Warning:** Having tenant in the conflict key is necessary, yet **insufficient**. The `DO UPDATE` branch modifies an existing invoice, so it requires `invoice.update` authorization as well as status and ownership/version checks; never infer update rights from create permission. For complex cases, use a separate flow inspecting conflicting records before performing an upsert.
 
-**Không để global unique key không có tenant** khiến request tenant A làm trùng/chặn hoặc ghi nhầm dữ liệu tenant B, trừ khi đó thực sự là invariant toàn hệ thống có lý do rõ ràng.
+**Never leave a global unique key without tenant** such that tenant A requests collide with, block, or overwrite tenant B data, unless it is genuinely a platform-wide invariant with clear justification.
 
-## 8. TypeScript: tạo trusted tenant context tại server
+## 8. TypeScript: constructing trusted tenant context on the server
 
-Phần này sử dụng **pseudocode TypeScript độc lập framework và ORM**. Mục tiêu là cho thấy ranh giới **input client → membership được xác minh → scoped query → authorization theo action/resource**.
+This section uses **framework- and ORM-independent TypeScript pseudocode**. The goal is to illustrate the boundary **client input → verified membership → scoped query → action/resource authorization**.
 
-Giả định user có thể thuộc nhiều tenant. URL mang tenant được chọn, nhưng server **chỉ cấp trusted context** nếu user có membership `active` trong tenant đó.
+Assume a user may belong to multiple tenants. The URL carries the selected tenant, yet the server **issues trusted context only** if the user has an `active` membership in that tenant.
 
-### 8.1. Kiểu dữ liệu
+### 8.1. Data types
 
 ```ts
 type InvoiceAction =
@@ -475,19 +475,19 @@ function deny(reason: string): Decision {
 }
 ```
 
-`TrustedTenantContext` là một **cam kết rằng các giá trị đã được server xác minh**, không phải kiểu có thể ép tự do từ JSON. Tại ranh giới mạng phải kiểm tra dữ liệu thực và chỉ một hàm tin cậy được phép tạo context.
+`TrustedTenantContext` represents a **guarantee that values were verified by the server**, not a type to cast freely from JSON. Validate real data at the network boundary and let only a trusted function construct this context.
 
-### 8.2. Xác minh tenant đã chọn
+### 8.2. Verifying the selected tenant
 
 ```ts
 async function resolveTenantContext(input: {
   principalId: string;
-  requestedTenantId: string; // Untrusted selector từ URL.
+  requestedTenantId: string; // Untrusted selector from URL.
 }): Promise<TrustedTenantContext | null> {
   const requestedTenantId = parseTenantId(input.requestedTenantId);
   if (!requestedTenantId) return null;
 
-  // Đọc kho membership có thẩm quyền; không tin req.body.role.
+  // Read authoritative membership store; never trust req.body.role.
   const member = await membershipRepository.findActive({
     userId: input.principalId,
     tenantId: requestedTenantId,
@@ -506,9 +506,9 @@ async function resolveTenantContext(input: {
 }
 ```
 
-Nếu database membership lỗi, không dùng `catch { return {tenantId: requestedTenantId} }`. Đó là **fail-open**. Các exception phải được xử lý như lỗi vận hành và không tạo quyền.
+If the membership database fails, never write `catch { return {tenantId: requestedTenantId} }`. That is **fail-open**. Exceptions must be treated as operational errors and never create permissions.
 
-### 8.3. Authorization theo tenant và invoice cụ thể
+### 8.3. Authorization by tenant and specific invoice
 
 ```ts
 function authorizeInvoice(
@@ -528,8 +528,8 @@ function authorizeInvoice(
     return deny("ACTION_NOT_GRANTED");
   }
 
-  // invoice.list không có một invoice ID đơn lẻ;
-  // điều kiện project sẽ được áp trực tiếp trong query list.
+  // invoice.list has no single invoice ID;
+  // project conditions are applied directly in the list query.
   if (action === "invoice.list") {
     return { effect: "ALLOW", reason: "POLICY_MATCHED" };
   }
@@ -550,15 +550,15 @@ function authorizeInvoice(
     }
   }
 
-  // Export có thể yêu cầu purpose/MFA/field-level checks bổ sung
-  // trong policy thực; ở đây không giả định đã được xử lý.
+  // Export may require additional purpose/MFA/field-level checks
+  // in real policy; do not assume they are handled here.
   return { effect: "ALLOW", reason: "POLICY_MATCHED" };
 }
 ```
 
-Đây là policy ngắn để minh họa kiểm tra tenant/project/action. Với export, cần kiểm tra thêm điều kiện của `invoice.export` trước khi thực thi; không dùng kết quả minh họa như một engine production hoàn chỉnh.
+This is a short policy illustrating tenant/project/action checks. For exports, additional conditions for `invoice.export` must be checked before execution; never treat the illustrative output as a complete production engine.
 
-### 8.4. PEP đọc một invoice an toàn
+### 8.4. Safe PEP for reading a single invoice
 
 ```ts
 async function readInvoiceEndpoint(request: Request) {
@@ -572,7 +572,7 @@ async function readInvoiceEndpoint(request: Request) {
     });
     if (!ctx) return forbidden();
 
-    // Query bắt buộc giới hạn tenant từ ctx ĐÃ XÁC MINH.
+    // Query must restrict tenant from the VERIFIED ctx.
     const invoice = await invoiceRepository.findOneScoped({
       tenantId: ctx.tenantId,
       invoiceId: request.params.invoiceId,
@@ -582,7 +582,7 @@ async function readInvoiceEndpoint(request: Request) {
     const decision = authorizeInvoice(ctx, "invoice.read", invoice);
     if (decision.effect !== "ALLOW") return forbidden();
 
-    // DTO chỉ gồm field mà chính sách đọc/field-level cho phép.
+    // DTO includes only fields permitted by read/field-level policy.
     const response = await buildAuthorizedInvoiceView(ctx, invoice);
     await writeMandatoryInvoiceReadAudit({
       actorId: principal.id,
@@ -593,14 +593,14 @@ async function readInvoiceEndpoint(request: Request) {
     return ok(response);
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Lỗi không biến thành PERMIT.
+    return serviceUnavailable(); // Errors never turn into PERMIT.
   }
 }
 ```
 
-Hợp đồng `findOneScoped` phải được **kiểm tra bằng integration test**, không chỉ tin tên hàm. Một triển khai sai như `findById(invoiceId)` rồi bỏ qua tenant có thể làm policy nhận một row ngoài scope trước khi phát response. Dù PDP sau đó có thể Deny, việc tải nhầm dữ liệu còn gây rủi ro log/side effect. Nên ưu tiên scoped query ngay từ lớp truy vấn dữ liệu.
+The `findOneScoped` contract must be **verified by integration tests**, not trusted by function name. A buggy implementation like `findById(invoiceId)` ignoring tenant could feed an out-of-scope row to the policy before sending a response. Even if the PDP later Denies, loading the wrong data still introduces log/side-effect risks. Prefer scoped queries right at the data-access layer.
 
-### 8.5. Query danh sách không nạp rồi lọc trên client
+### 8.5. List query without loading all and filtering on the client
 
 ```ts
 async function listInvoicesEndpoint(request: Request) {
@@ -620,14 +620,14 @@ async function listInvoicesEndpoint(request: Request) {
     const pageSize = parseBoundedPageSize(request.query.pageSize);
     if (pageSize === null) return badRequest();
 
-    // Repository phải lọc tenant VÀ project trước LIMIT/count.
+    // Repository must filter tenant AND project before LIMIT/count.
     const data = await invoiceRepository.listScoped({
       tenantId: ctx.tenantId,
       projectIds: ctx.membership.projectIds,
       limit: pageSize,
     });
 
-    // Chỉ chọn field mà actor được phép đọc/hiển thị.
+    // Select only fields the actor is permitted to read/view.
     return ok(await buildAuthorizedInvoiceList(ctx, data));
   } catch (error) {
     await reportOperationalFailureSafely(error);
@@ -636,30 +636,30 @@ async function listInvoicesEndpoint(request: Request) {
 }
 ```
 
-Đây là **pseudocode**: các helper authentication, membership, repository, DTO và audit cần triển khai. Với list production, còn phải kiểm tra filter/cursor/sort/caching và chính sách riêng cho từng trường. `invoice.list` không tự cho phép xem mọi invoice nếu project scope chỉ là một phần tenant.
+This is **pseudocode**: helpers for authentication, membership, repository, DTOs, and auditing must be implemented. Production lists also require checking filters, cursors, sorts, caching, and field-specific policies. `invoice.list` does not grant viewing all invoices if project scope covers only part of the tenant.
 
-## 9. Cập nhật trong transaction: không dùng Permit cũ vô điều kiện
+## 9. Transactional updates: never rely unconditionally on stale Permits
 
-Một request approve có thể được Permit tại T1, nhưng invoice chuyển trạng thái hoặc membership bị thu hồi trước T2 khi cập nhật.
+An approve request may be Permitted at T1, yet the invoice changes status or membership is revoked before T2 when writing.
 
 ```text
-T1: User có approver role ở tenant A/P-10.
-T2: Admin thu hồi role hoặc invoice chuyển sang approved.
-T3: Handler ghi UPDATE không điều kiện dựa trên quyết định tại T1.
+T1: User has approver role in tenant A/P-10.
+T2: Admin revokes role or invoice moves to approved.
+T3: Handler executes unconditional UPDATE based on T1's decision.
 ```
 
-Đây là rủi ro **time-of-check to time-of-use (TOCTOU)**. Đối với action ghi, cần bảo đảm trạng thái và quyền phù hợp theo mốc nhất quán của ứng dụng:
+This is a **time-of-check to time-of-use (TOCTOU)** risk. For write actions, state and permissions must hold under the application's consistency guarantees:
 
-- Nạp invoice **đúng tenant** trong transaction.
-- Kiểm tra role/project/action của actor bằng dữ liệu quyền nhất quán.
-- Kiểm tra hóa đơn đang `submitted`, actor không tự approve và có hạn mức.
-- Dùng `UPDATE ... WHERE tenant_id = ... AND version = ... AND status = ...`, xác nhận số row thay đổi.
-- Khi row count 0, xử lý conflict/deny, không ghi audit thành công.
-- Nếu quan hệ membership/role có thể đổi đồng thời, dùng khóa/version/check lại phù hợp, không chỉ dựa vào version invoice.
-- Ghi audit/outbox bắt buộc cùng transaction, để rollback không tạo bằng chứng thành công giả.
+- Load the invoice **in the right tenant** inside the transaction.
+- Verify the actor's role/project/action using consistent authorization data.
+- Verify the invoice is `submitted`, the actor is not self-approving, and approval limits hold.
+- Use `UPDATE ... WHERE tenant_id = ... AND version = ... AND status = ...`, verifying affected row count.
+- When row count is 0, handle conflict/deny and do not log a success audit.
+- If membership/role relations can change concurrently, apply locking, versions, or re-checks appropriately rather than relying solely on the invoice version.
+- Write mandatory audit/outbox records in the same transaction so rollbacks never produce false proof of success.
 
 ```ts
-// Pseudocode: transaction thực và cơ chế khóa phụ thuộc DB/ORM.
+// Pseudocode: real transactions and locking depend on DB/ORM.
 async function approveInvoiceEndpoint(request: Request) {
   const principal = await authenticate(request);
   if (!principal) return unauthorized();
@@ -681,8 +681,8 @@ async function approveInvoiceEndpoint(request: Request) {
       const decision = authorizeInvoice(ctx, "invoice.approve", invoice);
       if (decision.effect !== "ALLOW") return forbidden();
 
-      // Ngoài policy ví dụ, production kiểm tra approval limits,
-      // SoD đầy đủ và các nghĩa vụ theo tenant.
+      // Beyond the sample policy, production checks approval limits,
+      // full SoD, and per-tenant obligations.
       const changed = await tx.invoices.approveConditionally({
         tenantId: ctx.tenantId,
         id: invoice.id,
@@ -715,22 +715,22 @@ async function approveInvoiceEndpoint(request: Request) {
 }
 ```
 
-**Giới hạn:** các helper như `resolveTenantContextForUpdate`, `findScopedForUpdate`, `approveConditionally` phải được triển khai sao cho tenant context và membership được xác minh **trong cùng giao dịch** với cập nhật hoặc theo một chiến lược nhất quán được định nghĩa. Tài khoản service của database cũng cần quyền tối thiểu. Không tự tin rằng transaction mặc định của một ORM luôn đủ để xử lý mọi lần revoke đồng thời.
+**Limitation:** helpers like `resolveTenantContextForUpdate`, `findScopedForUpdate`, and `approveConditionally` must be implemented so tenant context and membership are verified **within the same transaction** as the update or under a defined consistency strategy. The database service account also needs least privilege. Never assume an ORM's default transaction suffices for concurrent revocations.
 
-Một hệ thống có thể chọn trả `409 Conflict` cho trường hợp version/state không còn khớp, thay vì `503` như pseudocode đơn giản; kết quả quan trọng là **không commit một thao tác trái quyền**.
+A system may choose to return `409 Conflict` when version/state no longer match instead of `503` as in this simple pseudocode; the vital outcome is **never committing an unauthorized operation**.
 
-## 10. Row-Level Security (RLS) là lớp bổ sung, không thay thế PEP
+## 10. Row-Level Security (RLS) is a supplemental layer, not a PEP replacement
 
-Một số database như PostgreSQL hỗ trợ **Row-Level Security** để áp bộ lọc dữ liệu ở cấp bảng. Với nhiều tenant chung schema, RLS có thể giúp ngăn một truy vấn ứng dụng quên `WHERE tenant_id = ...` trả dữ liệu ngoài tenant.
+Some databases like PostgreSQL support **Row-Level Security** to apply data filters at the table level. With multiple tenants sharing a schema, RLS helps stop an application query that forgot `WHERE tenant_id = ...` from returning out-of-tenant data.
 
-Mô tả SQL minh họa:
+Illustrative SQL description:
 
 ```sql
 ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
 
--- Vai trò DB dùng bởi ứng dụng phải không có BYPASSRLS,
--- không phải superuser, và được thiết kế phù hợp với FORCE RLS.
+-- DB role used by the app must lack BYPASSRLS,
+-- not be superuser, and be designed properly with FORCE RLS.
 CREATE POLICY invoice_tenant_scope ON invoices
   USING (
     tenant_id = NULLIF(
@@ -744,26 +744,26 @@ CREATE POLICY invoice_tenant_scope ON invoices
   );
 ```
 
-`USING` giới hạn các row có thể nhìn thấy/sửa/xóa theo policy; `WITH CHECK` kiểm soát row mới hoặc row sau cập nhật. Nếu `app.tenant_id` thiếu, biểu thức so sánh với `NULL` không Permit row nào theo SQL three-valued logic. Cần kiểm tra kỹ hành vi cho mọi loại lệnh, policy khác và phiên bản DB đang sử dụng.
+`USING` restricts rows visible/modifiable/deletable under the policy; `WITH CHECK` governs new or updated rows. If `app.tenant_id` is absent, comparing with `NULL` Permits zero rows under SQL three-valued logic. Thoroughly test behavior across all command types, other policies, and your specific DB version.
 
-**Điểm cực kỳ quan trọng:** `current_setting('app.tenant_id')` **không phải nguồn xác thực**. Nếu app cho client tự truyền tenant ID vào biến session DB mà không kiểm tra membership, RLS chỉ lặp lại một tenant context **giả mạo**.
+**Extremely important:** `current_setting('app.tenant_id')` **is not an authentication source**. If the app lets clients inject arbitrary tenant IDs into the DB session variable without checking membership, RLS merely enforces a **forged** tenant context.
 
-### Connection pool và biến session
+### Connection pools and session variables
 
-Cách thực thi thường là:
+The typical execution flow is:
 
-1. Xác thực principal.
-2. Xác minh tenant context.
-3. Mở transaction.
-4. Gán tenant vào connection **chỉ cho transaction đó**.
-5. Thực thi query và commit/rollback.
+1. Authenticate principal.
+2. Verify tenant context.
+3. Open transaction.
+4. Bind tenant on the connection **only for that transaction**.
+5. Execute queries and commit/rollback.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 BEGIN;
 
--- Chỉ thực thi sau khi tenant context đã được xác minh.
+-- Execute only after tenant context has been verified.
 SELECT set_config('app.tenant_id', :trustedTenantId, true);
 
 SELECT id, total_minor
@@ -773,31 +773,31 @@ WHERE id = :invoiceId;
 COMMIT;
 ```
 
-Tham số `true` trong `set_config` yêu cầu phạm vi local của transaction. Trong pool, **mọi query phụ thuộc RLS phải chạy trên đúng connection/transaction đã đặt context**; không gán biến trên một connection rồi query bằng connection khác.
+The `true` parameter in `set_config` requests transaction-local scope. In a pool, **every query relying on RLS must run on the exact connection/transaction where context was set**; never set the variable on one connection and query via another.
 
-Tránh:
+Avoid:
 
-- Dùng `SET` cấp session rồi trả connection vào pool mà không reset, khiến request tenant B hưởng context tenant A.
-- Cho app role có `BYPASSRLS`, hoặc chạy bằng superuser, khiến policy bị bỏ qua.
-- Dùng owner của bảng mà không hiểu ngoại lệ RLS; `FORCE ROW LEVEL SECURITY` có tác động tới owner nhưng không vượt được superuser/BYPASSRLS.
-- Tự tin rằng RLS tenant-only tự xử lý RBAC, project membership, field-level authorization hoặc `invoice.approve`.
-- Bật policy trên bảng invoices nhưng quên bảng phụ, materialized view, search index, export job hoặc chức năng chạy quyền cao.
+- Using session-level `SET` and returning the connection to the pool without resetting, causing tenant B requests to inherit tenant A's context.
+- Granting the app role `BYPASSRLS` or running as superuser, bypassing policies.
+- Using the table owner without understanding RLS exceptions; `FORCE ROW LEVEL SECURITY` affects table owners, yet cannot constrain superusers/`BYPASSRLS`.
+- Assuming tenant-only RLS handles RBAC, project membership, field-level authorization, or `invoice.approve`.
+- Enabling policy on `invoices` while forgetting auxiliary tables, materialized views, search indices, export jobs, or privileged functions.
 
-Nếu ứng dụng cần worker quản trị đa tenant, thiết kế **service privilege** được kiểm soát và audit rõ ràng; không vì tiện lợi mà cho mọi API dùng chung một tài khoản database bypass toàn bộ RLS.
+If the application needs multi-tenant admin workers, design controlled and audited **service privileges**; never let all APIs share a database account that bypasses all RLS for convenience.
 
-## 11. ORM và repository phải có hợp đồng scoped query
+## 11. ORMs and repositories must enforce a scoped query contract
 
-ORM giúp thao tác SQL thuận tiện nhưng **không tự thêm tenant guard ở mọi query**.
+ORMs make SQL convenient, yet **do not automatically add tenant guards to every query**.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```ts
-// Không đủ:
+// Insufficient:
 const invoice = await db.invoice.findUnique({
   where: { id: request.params.invoiceId },
 });
 
-// Có tenant guard:
+// With tenant guard:
 const invoice = await db.invoice.findFirst({
   where: {
     id: request.params.invoiceId,
@@ -806,49 +806,49 @@ const invoice = await db.invoice.findFirst({
 });
 ```
 
-Các method chỉ là **mã minh họa kiểu ORM**, cú pháp phụ thuộc schema/index và thư viện. Nếu DB có unique constraint trên `(tenantId, id)`, có thể dùng composite key để làm truy vấn rõ ràng hơn.
+Methods are **ORM-style illustrative code**; exact syntax depends on schema/indexes and library. If the DB has a unique constraint on `(tenantId, id)`, composite keys can make queries cleaner.
 
-### Cạm bẫy ORM cần kiểm tra
+### ORM pitfalls to check
 
-| Kiểu thao tác | Vấn đề | Yêu cầu bảo vệ |
+| Operation type | Issue | Required safeguard |
 | --- | --- | --- |
-| `findUnique({id})` | Bỏ tenant | Tenant predicate hoặc composite key |
-| `include: { project: true }` | Quan hệ/project không ràng tenant | Constraint quan hệ và query kiểm tra scope |
-| `update({id})` | Có thể ghi row ngoài tenant | Conditional update theo tenant/action/state/version |
-| `deleteMany({status})` | Có thể xóa mọi tenant | Tenant + object scope + action policy |
-| `count()` | Lộ thống kê toàn hệ thống | Cùng scope với danh sách |
-| `groupBy()` | Lộ tổng hợp hoặc nhóm ngoài quyền | Tenant, object/field-level và aggregate policy |
-| Raw SQL | Query phụ quên filter | Parameterized, kiểm soát PR/review/test |
-| Batch/N+1 loader | Trộn dữ liệu tenant qua cache | Scope key và per-resource authz |
-| Background migration | Chạy quyền cao ngoài luồng API | Giới hạn tác vụ, audit, kiểm tra target tenants |
+| `findUnique({id})` | Omits tenant | Tenant predicate or composite key |
+| `include: { project: true }` | Relation/project lacks tenant binding | Relational constraints and scope-checking queries |
+| `update({id})` | May write out-of-tenant rows | Conditional update by tenant/action/state/version |
+| `deleteMany({status})` | May delete across all tenants | Tenant + object scope + action policy |
+| `count()` | Leaks system-wide statistics | Same scope as list queries |
+| `groupBy()` | Leaks unauthorized aggregates or groups | Tenant, object/field-level, and aggregate policies |
+| Raw SQL | Ad-hoc query forgets filter | Parameterized, controlled via PR/review/tests |
+| Batch/N+1 loader | Mixes tenant data via cache | Scoped keys and per-resource authz |
+| Background migration | Runs with high privileges outside API flow | Limit tasks, audit, validate target tenants |
 
-Một wrapper kiểu `tenantRepository(ctx)` có thể giúp truyền tenant bắt buộc vào mọi thao tác, nhưng nếu một service vẫn gọi được `db.invoice.findMany()` trực tiếp, wrapper chưa phải ranh giới bắt buộc. Kết hợp review, static checks, database policy và integration tests.
+A `tenantRepository(ctx)` wrapper can enforce passing a mandatory tenant into operations, yet if a service can still call `db.invoice.findMany()` directly, the wrapper is not an enforced boundary. Combine code reviews, static checks, database policies, and integration tests.
 
-## 12. Search, cache, analytics, file và background job
+## 12. Search, caching, analytics, files, and background jobs
 
-Tenant data query không chỉ nằm trong relational database.
+Tenant data queries do not live solely inside relational databases.
 
 ### Search engine / index
 
-Một query tìm kiếm theo từ khóa có thể trả kết quả của nhiều tenant nếu index dùng chung. Query phải có **filter tenant đã xác minh**, rồi tiếp tục lọc quyền theo project/owner/classification trên các document phù hợp.
+A keyword search query can return results from multiple tenants if the index is shared. Queries must apply a **verified tenant filter**, then filter further by project/owner/classification permissions on matching documents.
 
-Các snippet, highlights, facets và số lượt match cũng là dữ liệu có thể tiết lộ thông tin. Nếu chỉ lọc sau khi lấy top 20 từ toàn bộ index, pagination/ranking có thể sai và còn lộ metadata ngoài quyền.
+Snippets, highlights, facets, and match counts can also disclose information. Filtering only after fetching the top 20 from the whole index skews pagination/ranking and leaks unauthorized metadata.
 
 ### Cache
 
-Ví dụ key không an toàn:
+Example unsafe key:
 
 ```text
 invoice:INV-17
 ```
 
-Nếu `INV-17` chỉ unique trong tenant, cache có thể trả hóa đơn A cho B. Ngay cả khi global ID unique, cache DTO quyền cao có thể trả dữ liệu vượt field permission.
+If `INV-17` is unique only per tenant, cache can serve A's invoice to B. Even with globally unique IDs, caching a high-privilege DTO can expose data beyond field permissions.
 
-Thiết kế key/chiến lược cache phải bao gồm **tenant, resource, action và những thuộc tính ảnh hưởng tới tập dữ liệu**. Hoặc chỉ cache dữ liệu gốc trong vùng server tin cậy và **luôn kiểm tra authorization, projection** trước khi phát. Không đưa shared cache tenant-mixed ra đường trả API không được bảo vệ.
+Cache keys and strategies must include **tenant, resource, action, and attributes affecting the dataset**. Alternatively, cache raw data only in a trusted server zone and **always check authorization and field projection** before returning. Never expose tenant-mixed shared caches directly on unguarded API paths.
 
-### Background job và service account
+### Background jobs and service accounts
 
-Job `exportInvoices` có thể chạy vài phút sau khi user gửi yêu cầu:
+An `exportInvoices` job may run minutes after the user's request:
 
 ```json
 {
@@ -860,31 +860,31 @@ Job `exportInvoices` có thể chạy vài phút sau khi user gửi yêu cầu:
 }
 ```
 
-Payload queue là dữ liệu **cần xác minh**, không tự mang quyền. Worker cần:
+Queue payloads are data **requiring verification**, not self-authorizing. Workers must:
 
-- Xác thực nguồn job và ràng buộc vào tenant/actor/ủy quyền phù hợp.
-- Kiểm tra quyền export còn hiệu lực tại mốc được policy yêu cầu.
-- Không dùng service account toàn quyền để bỏ qua ranh giới tenant.
-- Áp tenant guard trên **mọi query**, cả khi chia nhỏ batch.
-- Lọc từng invoice và field, hoàn tất nghĩa vụ audit/watermark trước khi phát file.
-- Bảo vệ URL tải, object storage key, retention và xóa file.
-- Ghi lại actor trực tiếp (service) và delegated subject khi cần truy vết.
+- Authenticate the job source and bind to the right tenant/actor/delegation.
+- Verify export permissions remain valid at the policy-required point.
+- Never use a full-privilege service account to bypass tenant boundaries.
+- Apply tenant guards to **every query**, including batch chunks.
+- Filter each invoice and field, fulfilling audit/watermark obligations before emitting files.
+- Protect download URLs, object storage keys, retention, and file deletion.
+- Record direct actor (service) and delegated subject where traceability is needed.
 
-### Analytics và dữ liệu dẫn xuất
+### Analytics and derived data
 
-Một dashboard có `SUM(total_minor)` theo ngày có thể được tổng hợp bằng pipeline toàn hệ thống. Nếu endpoint quên tenant filter khi đọc bảng aggregate, user A có thể xem doanh thu B dù API invoices gốc đã an toàn.
+A dashboard showing daily `SUM(total_minor)` might be aggregated by a system-wide pipeline. If an endpoint forgets a tenant filter when reading the aggregate table, user A can view B's revenue even though the raw `invoices` API is safe.
 
-Cần giữ **tenant dimension và provenance** xuyên ETL, materialized views, event stream và dashboard, hoặc thiết kế các aggregate cross-tenant có chính sách công bố đặc biệt. Không mặc định dữ liệu đã aggregate là không nhạy cảm.
+Preserve **tenant dimension and provenance** across ETL, materialized views, event streams, and dashboards, or design cross-tenant aggregates with explicit disclosure policies. Never assume aggregated data is inherently non-sensitive.
 
-### Object storage và signed URL
+### Object storage and signed URLs
 
-Key như `reports/INV-17.pdf` không nhất thiết chứa tenant. API cấp URL phải xác minh tenant, resource, action download và trạng thái export; storage path/metadata phải tránh collision. Link tải đã phát có thể tiếp tục hoạt động sau khi quyền bị thu hồi, cần TTL và chiến lược revocation phù hợp với rủi ro.
+A key like `reports/INV-17.pdf` does not inherently contain a tenant. The URL-issuing API must verify tenant, resource, download action, and export status; storage paths/metadata must avoid collisions. Issued download links can stay valid after permissions are revoked; align TTL and revocation strategies with risk.
 
-## 13. Cross-tenant sharing và quyền quản trị đặc biệt
+## 13. Cross-tenant sharing and special administrative privileges
 
-Một số sản phẩm cần chia sẻ tài liệu hoặc phối hợp giữa tenant A và B. Điều đó **không có nghĩa bỏ tenant guard**.
+Some products need document sharing or collaboration between tenants A and B. That **does not mean dropping tenant guards**.
 
-Một ngoại lệ hợp lệ phải được mô hình hóa tường minh:
+A legitimate exception must be modeled explicitly:
 
 ```text
 tenant A owns document D-17
@@ -895,27 +895,27 @@ other actions: DENY
 audit: origin tenant A + recipient tenant B
 ```
 
-PEP phải kiểm tra cả **owner tenant** của resource và **grant cross-tenant cụ thể**, không dùng `OR user.isAdmin` hoặc `OR shared=true` ở cuối query khiến các điều kiện khác bị bỏ qua. Chia sẻ cross-tenant có thể đòi hỏi consent, chính sách dữ liệu, hạn dùng và giới hạn export riêng.
+The PEP must verify both the resource's **owner tenant** and the **specific cross-tenant grant**, never tacking `OR user.isAdmin` or `OR shared=true` onto the end of a query where it bypasses other checks. Cross-tenant sharing may require consent, data policies, expirations, and separate export limits.
 
-### Support admin và break-glass
+### Support admins and break-glass
 
-Một nhân viên vận hành cần xử lý sự cố cho tenant B không nên đăng nhập bằng tài khoản luôn có quyền đọc toàn bộ tenant. Nếu cần truy cập hỗ trợ, dùng **action/role hỗ trợ riêng**, phê duyệt, giới hạn thời gian, xác định tenant đích, ghi lý do và audit. Khi kết thúc support, quyền cần hết hiệu lực theo chính sách.
+An operations staff member troubleshooting an issue for tenant B must not log in with an account permanently allowed to read all tenants. When support access is needed, use **dedicated support actions/roles**, approval, time bounds, explicit target tenant, stated reason, and auditing. Once support ends, permissions must expire per policy.
 
-**Break-glass** cũng phải có điều kiện và kiểm toán; không được biến lỗi membership/PDP thành “cho phép vì đây là admin”.
+**Break-glass** also requires conditions and auditing; never turn membership/PDP errors into "allow because this is an admin."
 
-## 14. Mã lỗi, rò rỉ metadata và audit
+## 14. Error codes, metadata leaks, and auditing
 
-Một API có thể chọn:
+An API may choose:
 
-- `401` nếu chưa xác thực hợp lệ.
-- `403` nếu user không có quyền trong tenant/action.
-- `404` nếu resource không tồn tại hoặc để tránh tiết lộ tài nguyên ngoài quyền.
-- `409` khi trạng thái/version không còn khớp.
-- `503` hoặc lỗi vận hành khác nếu kho membership, policy engine hoặc DB không khả dụng.
+- `401` if not validly authenticated.
+- `403` if the user lacks permission in the tenant/action.
+- `404` if the resource does not exist or to avoid disclosing unauthorized resources.
+- `409` when state/version no longer matches.
+- `503` or another operational error if the membership store, policy engine, or DB is unavailable.
 
-Không nên để sự khác nhau giữa các mã lỗi, thời gian phản hồi hoặc nội dung message trở thành **oracle** xác nhận invoice của tenant B tồn tại. Thông báo client có thể trung tính; audit nội bộ lưu lý do chính xác khi có thể và phù hợp chính sách.
+Avoid letting differences in status codes, response times, or error messages act as an **oracle** confirming tenant B's invoice exists. Client messages can stay neutral; internal audits store exact reasons where possible and permitted by policy.
 
-Một audit event:
+An audit event:
 
 ```json
 {
@@ -932,93 +932,93 @@ Một audit event:
 }
 ```
 
-**Selected tenant** là giá trị yêu cầu, không tự là tenant đã xác minh. Nếu tenant membership không hợp lệ, không ghi nó như `verifiedTenantId`. Tương tự, chỉ ghi resource tenant thật khi đã nạp từ nguồn đáng tin, và hạn chế đối tượng có thể xem chi tiết audit.
+**Selected tenant** is the requested value, not automatically a verified tenant. If tenant membership is invalid, do not log it as `verifiedTenantId`. Similarly, log the real resource tenant only once loaded from a trusted source, and restrict who can view audit details.
 
-Không ghi token, cookie, mật khẩu, nội dung hóa đơn, số tài khoản hoặc raw query chứa dữ liệu bí mật. Audit cũng cần được phân quyền theo tenant/đối tượng và bảo vệ tính toàn vẹn.
+Never log tokens, cookies, passwords, invoice contents, account numbers, or raw queries containing confidential data. Audit logs themselves require tenant/object access control and integrity protection.
 
-### Cần ghi điều gì khi query sai scope?
+### What should be logged on out-of-scope queries?
 
-Nên theo dõi:
+Monitor:
 
-- Actor thử nhiều tenant ID khác membership.
-- Một request với URL tenant A nhưng resource ID thuộc B.
-- JOIN hoặc repository trả row có `tenantId` khác trusted context (sự kiện nghiêm trọng).
-- Search/cache/export/worker trả dữ liệu có nguồn tenant không phù hợp.
-- Truy vấn thiếu tenant predicate được phát hiện bằng test, review hoặc giám sát.
-- Sự kiện bypass RLS, lạm dụng service role hoặc context trong connection pool bị tái sử dụng sai.
+- Actors probing multiple tenant IDs outside their memberships.
+- Requests with tenant A in URL yet resource ID belonging to B.
+- JOINs or repositories returning rows whose `tenantId` differs from trusted context (critical event).
+- Search/cache/export/workers returning data from the wrong tenant source.
+- Queries missing tenant predicates caught in tests, reviews, or monitoring.
+- RLS bypasses, service role abuse, or improper connection pool context reuse.
 
-Cần phân biệt **Deny đúng policy** và **lỗi kỹ thuật làm không thể đánh giá**; cả hai đều không được thực thi action, nhưng ý nghĩa vận hành/audit khác nhau.
+Distinguish **policy-driven Deny** from **technical errors preventing evaluation**; neither executes the action, yet their operational and audit meanings differ.
 
-## 15. Kiểm thử Tenant data query theo ma trận
+## 15. Matrix-based testing for tenant data queries
 
-Một bộ test tốt phải chứa ít nhất **hai tenant**, nhiều project, và các ID cố tình trùng nhau để phát hiện JOIN hay cache thiếu tenant guard.
+A solid test suite must include at least **two tenants**, multiple projects, and intentionally colliding IDs to catch JOINs or caches missing tenant guards.
 
 Fixture:
 
 ```text
 Tenant A:
-  Lan = accountant, membership active, project P-10
-  Mai = approver, membership active, project P-10
+  Lan = accountant, active membership, project P-10
+  Mai = approver, active membership, project P-10
   INV-17 -> P-10, submitted, createdBy Lan
-  INV-21 -> P-20, submitted, createdBy người khác
+  INV-21 -> P-20, submitted, createdBy someone else
 
 Tenant B:
-  Bình = accountant, membership active, project P-10 (ID trùng A)
-  INV-17 -> P-10, draft (ID trùng A nếu key composite)
+  Binh = accountant, active membership, project P-10 (colliding ID with A)
+  INV-17 -> P-10, draft (colliding ID with A if composite key)
   INV-18 -> P-30, submitted
 
 Tenant C:
-  Dũng = former member, membership inactive
+  Dung = former member, inactive membership
   INV-31 -> P-40
 ```
 
-| Ca | Thao tác | Kỳ vọng |
+| Case | Operation | Expected |
 | --- | --- | --- |
-| 1 | Lan đọc INV-17/A qua scoped GET | ALLOW nếu có `invoice.read` đúng scope |
-| 2 | Lan đổi URL sang tenant B / INV-18 | DENY/404; không lộ dữ liệu |
-| 3 | Lan gửi body `tenantId=B` trên API tenant A | Không được dùng B làm trusted tenant |
-| 4 | Lan đọc INV-21/A thuộc P-20 ngoài membership | DENY dù cùng tenant |
-| 5 | Bình đọc INV-17/B khi A cũng có INV-17 | Chỉ nhận invoice của B |
-| 6 | Query JOIN project P-10 khi A/B có cùng ID | Không trộn project của hai tenant |
-| 7 | User mất membership A nhưng JWT cũ còn claim A | Không sử dụng quyền cũ vượt hợp đồng thu hồi |
-| 8 | User chọn tenant không có membership | Không cấp trusted tenant context |
-| 9 | Mở hai tab tương ứng A/B | Mỗi request dùng đúng trusted context, không rò giữa tab |
-| 10 | List invoices A cho Lan | Chỉ trả các project của Lan trong A |
-| 11 | `COUNT(*)` invoices A cho Lan | Chỉ đếm phạm vi được cấp theo policy |
-| 12 | Query dùng `OR created_by` thiếu dấu ngoặc | Test phải phát hiện row ngoài tenant |
-| 13 | Nested invoice line L thuộc invoice khác | Không trả dữ liệu khi chuỗi cha sai |
-| 14 | Update INV-17/A bằng user tenant B | Không sửa row A |
-| 15 | Approver Mai tự approve invoice do mình tạo | DENY theo SoD (test riêng) |
-| 16 | UPDATE status với version cũ | Không commit; conflict phù hợp |
-| 17 | DELETE theo ID của B từ API tenant A | Không xóa hóa đơn B |
-| 18 | INSERT với `tenantId=B` nhưng principal chỉ có A | Chỉ tạo đúng tenant được cho phép hoặc từ chối |
-| 19 | UPSERT conflict key ngoài tenant | Không sửa row tenant khác |
-| 20 | UPSERT conflict cùng tenant nhưng thiếu quyền update | Không tự sửa vì có quyền create |
-| 21 | Database membership timeout | Không mặc định Permit |
-| 22 | PDP trả `NOT_APPLICABLE`/`INDETERMINATE` | Không thực thi |
-| 23 | RLS thiếu `app.tenant_id` | Không trả row theo policy đã định |
-| 24 | Pool tái sử dụng connection sau request A cho B | Không lộ context A sang B |
-| 25 | App DB role có bypass RLS ngoài ý định | Test/cấu hình phải phát hiện và loại bỏ |
-| 26 | Search index chung cho A/B | Chỉ trả kết quả, count, snippet trong quyền |
-| 27 | Cache dùng cùng invoice ID ở A/B | Không lẫn payload hai tenant |
-| 28 | Export job có payload tenant B giả | Worker xác minh lại phạm vi/ủy quyền |
-| 29 | Job khởi tạo ở A nhưng membership bị thu hồi trước chạy | Không thực thi trái chính sách hiện hành |
-| 30 | Signed URL của invoice B được xin qua actor A | Không phát URL |
-| 31 | GraphQL resolver invoice và line item | Tenant/object scope ở mọi cấp |
-| 32 | SQL raw query trong một route admin | Không bỏ tenant guard trừ khi có policy quản trị riêng |
-| 33 | Audit insert thất bại khi approve | Không commit thao tác nếu audit là obligation bắt buộc |
-| 34 | Bulk export gồm invoice A hợp lệ và B ngoài quyền | Không xuất B; contract partial/all-or-nothing rõ |
-| 35 | Khi soft delete invoice, query thiếu `deleted_at` | Không trả dữ liệu đã xóa trái policy |
-| 36 | Resource chuyển dự án/tenant giữa check và commit | Không dùng scope cũ trái yêu cầu nhất quán |
-| 37 | Response error chứa tên invoice B | Không tiết lộ metadata ngoài quyền |
-| 38 | Tenant A và B có cùng project/invoice ID trong fixture | Query vẫn chọn đúng khóa ghép |
-| 39 | Support admin chưa có grant xử lý tenant B | Không bypass tenant isolation |
-| 40 | RLS policy đúng nhưng dashboard data warehouse thiếu tenant filter | Integration test phát hiện rò dữ liệu dẫn xuất |
+| 1 | Lan reads INV-17/A via scoped GET | ALLOW if `invoice.read` holds in scope |
+| 2 | Lan alters URL to tenant B / INV-18 | DENY/404; no data leaked |
+| 3 | Lan sends body `tenantId=B` on tenant A API | B must not be used as trusted tenant |
+| 4 | Lan reads INV-21/A belonging to P-20 outside membership | DENY despite same tenant |
+| 5 | Binh reads INV-17/B when A also has INV-17 | Receives only B's invoice |
+| 6 | Query JOINs project P-10 when A/B share ID | Does not mix projects of the two tenants |
+| 7 | User loses A membership while old JWT still claims A | Cannot use stale rights beyond revocation contract |
+| 8 | User selects tenant without membership | No trusted tenant context granted |
+| 9 | Two tabs open for A and B | Each request uses its own trusted context; no cross-tab bleed |
+| 10 | List invoices A for Lan | Returns only Lan's projects in A |
+| 11 | `COUNT(*)` invoices A for Lan | Counts only scope granted by policy |
+| 12 | Query uses `OR created_by` without parentheses | Test catches out-of-tenant rows |
+| 13 | Nested invoice line L belongs to another invoice | Returns no data when parent chain mismatches |
+| 14 | Tenant B user updates INV-17/A | Does not modify A's row |
+| 15 | Approver Mai self-approves invoice she created | DENY per SoD (separate test) |
+| 16 | UPDATE status with stale version | Does not commit; proper conflict |
+| 17 | DELETE by B's ID from tenant A API | Does not delete B's invoice |
+| 18 | INSERT with `tenantId=B` while principal only has A | Creates only in permitted tenant or rejects |
+| 19 | UPSERT conflict key outside tenant | Does not modify another tenant's row |
+| 20 | UPSERT conflict same tenant yet lacks update permission | Does not auto-update merely due to create permission |
+| 21 | Membership database timeout | Does not default to Permit |
+| 22 | PDP returns `NOT_APPLICABLE`/`INDETERMINATE` | Does not execute |
+| 23 | RLS missing `app.tenant_id` | Returns no rows per defined policy |
+| 24 | Pool reuses connection after A request for B | Does not leak A's context into B |
+| 25 | App DB role unintentionally has bypass RLS | Test/config catches and removes it |
+| 26 | Shared search index for A/B | Returns only authorized results, counts, and snippets |
+| 27 | Cache uses same invoice ID in A/B | Does not mix payloads of the two tenants |
+| 28 | Export job has forged tenant B payload | Worker re-verifies scope/delegation |
+| 29 | Job initiated in A yet membership revoked before run | Does not execute against current policy |
+| 30 | Signed URL for invoice B requested by actor A | Does not issue URL |
+| 31 | GraphQL resolvers for invoice and line items | Tenant/object scope at every level |
+| 32 | Raw SQL query in an admin route | Does not omit tenant guard unless explicit admin policy applies |
+| 33 | Audit insert fails during approve | Does not commit if audit is a mandatory obligation |
+| 34 | Bulk export includes valid A invoice and unauthorized B | Does not export B; clear partial/all-or-nothing contract |
+| 35 | Soft-deleted invoice, query missing `deleted_at` | Does not return deleted data violating policy |
+| 36 | Resource transfers project/tenant between check and commit | Does not use stale scope violating consistency requirements |
+| 37 | Error response contains B's invoice name | Does not disclose unauthorized metadata |
+| 38 | Tenants A and B share project/invoice IDs in fixture | Query still selects right composite key |
+| 39 | Support admin lacking grant handles tenant B | Does not bypass tenant isolation |
+| 40 | RLS policy is right yet data warehouse dashboard lacks tenant filter | Integration test catches derived data leak |
 
-### Pseudocode kiểm thử tích hợp
+### Integration test pseudocode
 
 ```ts
-test("không đọc invoice tenant B bằng token tenant A", async () => {
+test("cannot read tenant B invoice with tenant A token", async () => {
   const response = await api.get("/tenants/B/invoices/INV-18")
     .asUser("lan-tenant-A");
 
@@ -1026,7 +1026,7 @@ test("không đọc invoice tenant B bằng token tenant A", async () => {
   expect(response.body).not.toContain("B-secret");
 });
 
-test("JOIN không trộn project có cùng ID ở hai tenant", async () => {
+test("JOIN does not mix projects with identical IDs across two tenants", async () => {
   const response = await api.get("/tenants/A/invoices/INV-17")
     .asUser("lan-tenant-A");
 
@@ -1035,19 +1035,19 @@ test("JOIN không trộn project có cùng ID ở hai tenant", async () => {
   expect(response.body.projectName).not.toBe("B Project P-10");
 });
 
-test("không sửa invoice B khi UPDATE gửi từ tenant A", async () => {
+test("cannot modify invoice B when UPDATE is sent from tenant A", async () => {
   const before = await invoices.snapshot("B", "INV-17");
   const response = await api.patch("/tenants/A/invoices/INV-17")
     .asUser("lan-tenant-A")
     .withBody({ id: "INV-17", tenantId: "B", status: "approved" });
 
-  // Request có thể bị từ chối vì input/status/action;
-  // điều quan trọng là invoice B không bị thay đổi.
+  // Request may be rejected for input/status/action;
+  // what matters is invoice B remains unmodified.
   expect(await invoices.snapshot("B", "INV-17")).toEqual(before);
   expect(response.body).not.toContain("B-secret");
 });
 
-test("request tenant B không kế thừa RLS context tenant A", async () => {
+test("tenant B request does not inherit tenant A RLS context", async () => {
   await api.get("/tenants/A/invoices/INV-17").asUser("lan-tenant-A");
   const response = await api.get("/tenants/B/invoices/INV-17")
     .asUser("binh-tenant-B");
@@ -1057,11 +1057,11 @@ test("request tenant B không kế thừa RLS context tenant A", async () => {
 });
 ```
 
-Đây là pseudocode; helper/fixture phải điều chỉnh theo framework. Các ca test nên xác minh **response, database, cache, search, outbox, file export và audit**, không chỉ HTTP status. Với một hành động bị Deny, đảm bảo không có tác động phụ được thực hiện trước khi policy kiểm tra.
+This is pseudocode; helpers/fixtures must be adapted to your framework. Test cases should verify **responses, database, caches, search, outbox, export files, and audits**, not only HTTP status. For Denied actions, confirm no side effects ran before policy checks.
 
-## 16. Bài tập tình huống
+## 16. Case study
 
-Một nền tảng quản lý đơn hàng B2B dùng chung bảng:
+A B2B order management platform shares tables:
 
 ```text
 tenants(id)
@@ -1071,56 +1071,56 @@ order_lines(tenant_id, id, order_id, amount_minor)
 project_memberships(tenant_id, project_id, user_id, role, active)
 ```
 
-Quy tắc:
+Rules:
 
-- Member chỉ xem được order thuộc project mình tham gia trong tenant active.
-- `order.update` đòi role editor và order đang `draft`.
-- `order.approve` đòi role approver, order đang `submitted`, không tự duyệt.
-- `order.export` là action riêng, chỉ cho phép tập order/field được cấp và có audit.
-- Không route, GraphQL, job hay cache nào được đưa dữ liệu vượt tenant.
-- Khi thiếu dữ liệu membership/policy, hệ thống không thực thi.
+- Members view only orders belonging to projects they participate in within the active tenant.
+- `order.update` requires the `editor` role and order status `draft`.
+- `order.approve` requires the `approver` role, order status `submitted`, and no self-approval.
+- `order.export` is a separate action permitting only authorized order/field sets and audited.
+- No route, GraphQL, job, or cache may expose data across tenants.
+- When membership/policy data is missing, the system must not execute.
 
-Dữ liệu:
+Data:
 
-| Người/tài nguyên | Phạm vi |
+| Person/resource | Scope |
 | --- | --- |
-| An | Editor tenant A, dự án P-1 |
-| Bình | Approver tenant A, dự án P-1 |
-| Chi | Viewer tenant B, dự án P-1 |
+| An | Editor tenant A, project P-1 |
+| Binh | Approver tenant A, project P-1 |
+| Chi | Viewer tenant B, project P-1 |
 | O-10 | Order tenant A/P-1, draft, owner An |
 | O-20 | Order tenant A/P-2, submitted |
 | O-30 | Order tenant B/P-1, submitted |
-| L-10 | Line của O-10/A |
-| L-30 | Line của O-30/B |
+| L-10 | Line of O-10/A |
+| L-30 | Line of O-30/B |
 
-**Hãy quyết định kết quả:**
+**Determine the outcome:**
 
-| Yêu cầu | Kỳ vọng |
+| Request | Expected |
 | --- | --- |
-| An đọc O-10/A | **ALLOW** nếu mọi điều kiện còn lại đúng |
-| An đọc O-20/A dù không thuộc P-2 | **DENY** |
-| An dùng URL tenant A nhưng line ID L-30/B | **Không trả L-30** |
-| An cập nhật O-10/A khi đang draft | **ALLOW** nếu action update hợp lệ |
-| An dùng update để tự đổi order thành approved | **DENY**, action approve là riêng |
-| Bình approve O-10 khi chỉ đang draft | **DENY**, sai trạng thái |
-| Bình approve một order submitted của mình | **DENY** do SoD |
-| Chi dùng role B đọc O-10 tenant A | **DENY**, cross-tenant |
-| Query JOIN line chỉ theo `order_id`, bỏ `tenant_id` | **Nguy cơ trộn dữ liệu**, phải sửa JOIN |
-| API count order toàn A cho An | Không được đếm project ngoài quyền |
-| Worker xuất O-10/A kèm L-30/B | **Không xuất line tenant B** |
-| Client tự gửi `tenantId=B` để tạo order mới ở B | Không được tạo ngoài phạm vi |
-| Membership service lỗi trong lúc duyệt | **Không approve**, xử lý fail closed |
-| Cache dùng key `order:O-10` chung A/B | Có nguy cơ rò; phải ràng buộc tenant/permission |
+| An reads O-10/A | **ALLOW** if all remaining conditions hold |
+| An reads O-20/A despite not belonging to P-2 | **DENY** |
+| An uses tenant A URL with line ID L-30/B | **Must not return L-30** |
+| An updates O-10/A while draft | **ALLOW** if update action is valid |
+| An uses update to change order to approved herself | **DENY**, approve is a separate action |
+| Binh approves O-10 while still draft | **DENY**, wrong status |
+| Binh approves a submitted order he created | **DENY** due to SoD |
+| Chi uses role B to read tenant A's O-10 | **DENY**, cross-tenant |
+| Query JOINs lines by `order_id` alone, omitting `tenant_id` | **Risk of mixing data**, must fix JOIN |
+| API counts all A orders for An | Must not count projects outside permission |
+| Worker exports O-10/A along with L-30/B | **Must not export tenant B lines** |
+| Client sends `tenantId=B` to create a new order in B | Must not create outside authorized scope |
+| Membership service fails during approval | **Do not approve**, handle fail closed |
+| Cache shares key `order:O-10` across A/B | Risk of leak; must bind tenant/permission |
 
-### Bài luyện tập SQL
+### SQL practice exercise
 
-Viết truy vấn trả **các line của một order cụ thể** với đầu vào:
+Write a query returning **lines of a specific order** given inputs:
 
 ```text
 :trustedTenantId, :verifiedActorId, :orderId
 ```
 
-Điều kiện: order thuộc tenant đó, actor có membership active trong project của order, line thực sự thuộc order, order chưa bị xóa. Một phương án:
+Conditions: order belongs to that tenant, actor has active membership in the order's project, line actually belongs to the order, order is not deleted. One solution:
 
 ```sql
 SELECT l.id, l.amount_minor, l.order_id
@@ -1138,8 +1138,8 @@ WHERE o.tenant_id = :trustedTenantId
   AND o.deleted_at IS NULL;
 ```
 
-Giả sử bảng `orders` có `deleted_at`; nếu schema thực khác, dùng cột/trạng thái soft-delete tương ứng. Đây **mới là bước giới hạn tenant, project và quan hệ line–order**. Nếu role/ACL/ABAC giới hạn action `order.line.read`, tiếp tục bổ sung hoặc thực thi quyết định trước khi trả dữ liệu. Không coi truy vấn SQL là toàn bộ authorization.
+Assume the `orders` table has `deleted_at`; if the actual schema differs, use the corresponding soft-delete column/status. This is **only the step constraining tenant, project, and line–order relationship**. If roles/ACLs/ABAC restrict the `order.line.read` action, add or enforce that decision before returning data. Never treat a SQL query as the entirety of authorization.
 
-## Ghi nhớ
+## Key takeaway
 
-**Tenant data query** phải giữ ranh giới tenant từ lúc xác minh principal/membership, tạo **trusted tenant context**, cho đến lúc truy vấn SQL/ORM, JOIN, list/count, UPDATE/DELETE/UPSERT, tạo job, export, cache và trả response. Điều kiện `tenant_id` phải đến từ server đã xác minh và gắn với **từng bảng, đường quan hệ và tập tài nguyên thực**, không chỉ giá trị tenant do URL/body/header cung cấp. Tenant isolation là **điều kiện cần**, không thay thế RBAC, ABAC và quyền theo đối tượng. Có thể bổ sung composite keys, foreign keys, RLS, scoped repository, transaction/version và audit để giảm lỗi, nhưng mỗi lớp phải được cấu hình và kiểm thử đúng. Khi dữ liệu quyền thiếu hoặc không thể đánh giá, hãy **deny by default / fail closed**; không một lỗi hay truy vấn thiếu scope nào được trở thành Permit.
+**Tenant data queries** must uphold tenant boundaries from principal/membership verification and creation of the **trusted tenant context**, all the way through SQL/ORM queries, JOINs, list/count, UPDATE/DELETE/UPSERT, job creation, exports, caching, and responses. The `tenant_id` condition must come from server-verified context and bind to **every table, relationship edge, and actual resource set**, not merely tenant values supplied by URL/body/header. Tenant isolation is a **necessary condition**; it does not replace RBAC, ABAC, and object-level permissions. Composite keys, foreign keys, RLS, scoped repositories, transactions/versioning, and auditing can be added to reduce bugs, yet each layer must be configured and tested properly. When permission data is missing or cannot be evaluated, **deny by default / fail closed**; no error or unscoped query may ever become a Permit.

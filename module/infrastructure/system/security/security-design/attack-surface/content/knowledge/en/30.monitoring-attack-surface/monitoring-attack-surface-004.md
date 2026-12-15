@@ -1,112 +1,112 @@
 # New endpoint monitoring
 
-## Mục tiêu
+## Objectives
 
-Endpoint mới có thể xuất hiện khi nhóm triển khai service, thêm route API, tạo hostname, bật chức năng quản trị, mở ingress, thay đổi gateway hoặc kết nối một dịch vụ bên thứ ba. Một endpoint chưa được ghi nhận có thể tạo điểm vào ngoài dự kiến, bỏ qua cơ chế xác thực tập trung hoặc làm lộ dữ liệu và chức năng nội bộ. Vì vậy, tổ chức cần theo dõi liên tục các endpoint được tạo, thay đổi, công bố và đưa vào sử dụng.
+New endpoints can appear when teams deploy services, add API routes, create hostnames, enable administrative features, open ingresses, modify gateways, or connect third-party services. An unrecorded endpoint can create an unexpected entry point, bypass centralized authentication, or expose internal data and functionality. Therefore, organizations need to continuously track endpoints that are created, modified, published, and put into use.
 
-New endpoint monitoring là hoạt động thu thập tín hiệu từ thiết kế, mã nguồn, cấu hình triển khai và lưu lượng thực tế; đối chiếu chúng với baseline đã được phê duyệt; sau đó xác minh endpoint mới và đánh giá tác động đến bề mặt tấn công. Mục tiêu là phát hiện sớm endpoint chưa có chủ sở hữu, chưa được review, có exposure ngoài dự kiến hoặc thiếu kiểm soát bảo mật.
+New endpoint monitoring is the activity of collecting signals from design, source code, deployment configurations, and live traffic; comparing them against an approved baseline; and then verifying new endpoints and assessing their impact on the attack surface. The goal is early detection of unowned, unreviewed, unexpectedly exposed, or under-protected endpoints.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định các loại endpoint và nguồn dữ liệu cần theo dõi.
-- Thiết lập baseline endpoint gắn với tài sản, owner, môi trường và thời điểm.
-- Phát hiện endpoint mới từ thay đổi cấu hình, DNS, gateway, cloud và runtime telemetry.
-- Phân loại mức phơi lộ, quyền truy cập, dữ liệu và rủi ro của endpoint.
-- Thiết kế cảnh báo, quy trình xác minh, xử lý và đo lường độ bao phủ.
+- Identify the types of endpoints and data sources to monitor.
+- Establish an endpoint baseline linked to assets, owners, environments, and timestamps.
+- Detect new endpoints from configuration changes, DNS, gateways, cloud, and runtime telemetry.
+- Classify endpoint exposure, access permissions, data, and risk.
+- Design alerts, verification workflows, remediation, and coverage metrics.
 
-## 1. Endpoint là một điểm vào của bề mặt tấn công
+## 1. Endpoints as attack surface entry points
 
-Endpoint là địa chỉ hoặc giao diện mà client, người dùng, service hay hệ thống bên ngoài có thể gọi để truy cập một chức năng hoặc tài nguyên. Tùy kiến trúc, endpoint có thể là hostname, URL, API route, ingress rule, listener của service, webhook, callback, endpoint quản trị, cloud function URL hoặc giao diện điều khiển thiết bị.
+An endpoint is an address or interface that clients, users, services, or external systems can call to access a function or resource. Depending on the architecture, an endpoint may be a hostname, URL, API route, ingress rule, service listener, webhook, callback, administrative endpoint, cloud function URL, or device control interface.
 
-Không phải mọi endpoint mới đều công khai trên Internet. Endpoint nội bộ cũng có thể tạo rủi ro nếu một workload bị xâm nhập có thể gọi nó, nếu quyền truy cập được tin cậy quá mức hoặc nếu endpoint xử lý dữ liệu nhạy cảm. Một endpoint chỉ dành cho quản trị vẫn cần được kiểm kê và bảo vệ vì nó có thể có quyền cao.
+Not every new endpoint is public on the Internet. Internal endpoints can also create risk if a compromised workload can call them, if access permissions are overly trusting, or if the endpoint handles sensitive data. Administrative-only endpoints still require inventorying and protection because they often carry elevated privileges.
 
-Các loại endpoint cần đưa vào phạm vi giám sát:
+Endpoint types to include in monitoring scope:
 
-| Loại | Ví dụ | Ngữ cảnh bảo mật cần ghi nhận |
+| Type | Examples | Security context to record |
 |---|---|---|
-| Web/API public | Hostname, REST route, GraphQL endpoint | Authentication, authorization, dữ liệu, rate limit và exposure Internet |
-| API nội bộ | Service-to-service route, gRPC service | Danh tính workload, network policy, trust boundary và consumer |
-| Quản trị/vận hành | Admin console, health/debug endpoint | Quyền đặc biệt, nguồn truy cập và logging |
-| Webhook/callback | Endpoint nhận sự kiện từ đối tác | Xác minh chữ ký, chống replay và giới hạn nguồn gửi |
-| Cloud-managed | Function URL, API gateway, load balancer listener | Cloud account, policy, public access và role liên quan |
-| Service mesh/cluster | Ingress, route, virtual service | Namespace, service account, mTLS và network segmentation |
-| Endpoint dữ liệu/tệp | Upload, download, export hoặc import API | Phân quyền object, loại dữ liệu và giới hạn tài nguyên |
-| Thiết bị/IoT/OT | Management API, telemetry endpoint | Vùng mạng, khả năng tác động vật lý và quyền điều khiển |
+| Public Web/API | Hostname, REST route, GraphQL endpoint | Authentication, authorization, data, rate limits, and Internet exposure |
+| Internal API | Service-to-service route, gRPC service | Workload identity, network policy, trust boundary, and consumers |
+| Administrative/operational | Admin console, health/debug endpoint | Privileged permissions, access sources, and logging |
+| Webhook/callback | Endpoint receiving partner events | Signature verification, replay protection, and sender restrictions |
+| Cloud-managed | Function URL, API gateway, load balancer listener | Cloud account, policy, public access, and associated roles |
+| Service mesh/cluster | Ingress, route, virtual service | Namespace, service account, mTLS, and network segmentation |
+| Data/file endpoint | Upload, download, export, or import API | Object authorization, data type, and resource limits |
+| Device/IoT/OT | Management API, telemetry endpoint | Network zone, physical impact potential, and control permissions |
 
-Khi ghi nhận endpoint, phân biệt địa chỉ vật lý, route logic và chức năng nghiệp vụ. Nhiều route có thể dùng chung hostname và listener nhưng có quyền, dữ liệu và mức rủi ro khác nhau.
+When recording endpoints, distinguish physical addresses, logical routes, and business functions. Multiple routes may share a hostname and listener while having different permissions, data, and risk levels.
 
-## 2. Xác định phạm vi giám sát
+## 2. Defining monitoring scope
 
-Phạm vi cần bao gồm những hệ thống mà tổ chức sở hữu hoặc có trách nhiệm quản lý: domain và subdomain, repository, cloud account, cluster, gateway, load balancer, service mesh, ứng dụng, API và tích hợp đối tác. Bao gồm production và những môi trường thử nghiệm có thể truy cập từ mạng bên ngoài hoặc dùng dữ liệu thật.
+Scope should include systems owned or managed by the organization: domains and subdomains, repositories, cloud accounts, clusters, gateways, load balancers, service meshes, applications, APIs, and partner integrations. Include production as well as test environments accessible from external networks or using real data.
 
-Bắt đầu từ inventory tài sản và kiến trúc hiện có. Với mỗi hệ thống, xác định:
+Start from the existing asset inventory and architecture. For each system, identify:
 
-- Domain, hostname, IP hoặc định danh endpoint được quản lý.
-- Ứng dụng/service sở hữu endpoint và nhóm phụ trách.
-- Môi trường, cloud account, region, cluster và namespace.
-- Điểm công bố: CDN, WAF, API gateway, ingress, load balancer hay service mesh.
-- Consumer dự kiến: người dùng, ứng dụng, service, đối tác hoặc thiết bị.
-- Loại dữ liệu và chức năng endpoint có thể truy cập.
-- Cơ chế xác thực, phân quyền và kiểm soát mạng.
-- Quy trình phê duyệt endpoint mới và nơi lưu bằng chứng.
+- Managed domains, hostnames, IPs, or endpoint identifiers.
+- The application/service owning the endpoint and the responsible team.
+- Environment, cloud account, region, cluster, and namespace.
+- Publication point: CDN, WAF, API gateway, ingress, load balancer, or service mesh.
+- Intended consumers: users, applications, services, partners, or devices.
+- Data types and functions the endpoint can access.
+- Authentication, authorization, and network controls.
+- Approval process for new endpoints and where evidence is stored.
 
-Đặt ranh giới giám sát rõ ràng. Không chủ động quét hoặc gửi request đến hệ thống của bên thứ ba khi chưa có quyền. Với endpoint đối tác, dùng thông tin inventory, hợp đồng tích hợp, cấu hình và telemetry được phép truy cập; mọi hoạt động xác minh chủ động phải nằm trong phạm vi đã được thống nhất.
+Establish clear monitoring boundaries. Do not actively scan or send requests to third-party systems without authorization. For partner endpoints, use inventory data, integration contracts, configurations, and authorized telemetry; any active verification must stay within agreed scope.
 
-## 3. Thiết lập baseline endpoint
+## 3. Establishing an endpoint baseline
 
-Baseline là trạng thái đã biết và được phê duyệt của endpoint tại một thời điểm. Baseline cần phản ánh cả endpoint được thiết kế và endpoint đang thực sự hoạt động. Nếu chỉ dựa vào tài liệu, endpoint runtime có thể bị bỏ sót; nếu chỉ dựa vào access log, endpoint ít được gọi có thể không xuất hiện.
+A baseline is the known and approved state of endpoints at a point in time. The baseline must reflect both designed endpoints and actually active endpoints. Relying solely on documentation can miss runtime endpoints; relying solely on access logs can miss rarely called endpoints.
 
-Một bản ghi baseline nên có:
+A baseline record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Endpoint ID | Định danh ổn định cho route hoặc giao diện |
-| Hostname/path/method/protocol | Xác định địa chỉ và operation |
-| Service và owner | Gán trách nhiệm xử lý thay đổi |
-| Environment/account/region | Xác định vị trí triển khai |
-| Exposure | Internet, partner, internal, management hoặc isolated |
-| Authentication/authorization | Cơ chế xác thực và quyền cần thiết |
-| Data/function | Loại dữ liệu và hành động endpoint thực hiện |
-| Network path | Gateway, ingress, proxy, listener và upstream |
-| Lifecycle | Planned, active, deprecated, retired hoặc unknown |
-| Approval/evidence | Change ID, commit, review và thời điểm xác minh |
+| Endpoint ID | Stable identifier for the route or interface |
+| Hostname/path/method/protocol | Identifies the address and operation |
+| Service and owner | Assigns accountability for handling changes |
+| Environment/account/region | Identifies deployment location |
+| Exposure | Internet, partner, internal, management, or isolated |
+| Authentication/authorization | Required authentication mechanism and permissions |
+| Data/function | Data types and actions the endpoint performs |
+| Network path | Gateway, ingress, proxy, listener, and upstream |
+| Lifecycle | Planned, active, deprecated, retired, or unknown |
+| Approval/evidence | Change ID, commit, review, and verification timestamp |
 
-Chuẩn hóa hostname, path, method, giao thức và version. Với route có tham số, lưu mẫu đường dẫn thay vì giá trị ID cụ thể. Gắn endpoint với asset ID hoặc service ID để theo dõi khi tên hiển thị thay đổi. Lưu digest hoặc version cấu hình nếu nguồn hỗ trợ để có thể so sánh trạng thái chính xác.
+Normalize hostnames, paths, methods, protocols, and versions. For parameterized routes, store path templates rather than specific ID values. Link endpoints to asset IDs or service IDs to track them when display names change. Store configuration digests or versions if supported by the source for accurate state comparison.
 
-Baseline phải được cập nhật qua quy trình change management sau khi endpoint được phê duyệt và triển khai. Không tự động chấp nhận mọi endpoint vừa xuất hiện làm baseline mới; hành động đó sẽ biến thay đổi trái phép thành trạng thái được tin cậy.
+Baselines must be updated through the change management process after endpoints are approved and deployed. Do not automatically accept every newly appearing endpoint as the new baseline; doing so turns unauthorized changes into trusted states.
 
-## 4. Nguồn tín hiệu để phát hiện endpoint mới
+## 4. Signal sources for detecting new endpoints
 
-Kết hợp dữ liệu trước triển khai, tại control plane và trong runtime:
+Combine pre-deployment, control-plane, and runtime data:
 
-| Nguồn | Tín hiệu có thể phát hiện | Điểm mù cần lưu ý |
+| Source | Detectable signals | Blind spots to note |
 |---|---|---|
-| Source code/route registry | Route, controller, handler và API version mới | Có thể chưa được triển khai hoặc được sinh động lúc runtime |
-| Pull request/commit | Thay đổi route, middleware, annotation và cấu hình | Không chứng minh endpoint đã hoạt động |
-| API gateway/ingress | Host, path, upstream và rule mới | Không thấy endpoint bypass gateway hoặc mạng nội bộ |
-| Load balancer/reverse proxy | Listener, virtual host và backend mới | Có thể thiếu ngữ nghĩa operation |
-| DNS/certificate inventory | Hostname, subdomain và chứng thư mới | Không chứng minh hostname có endpoint hoạt động |
-| Cloud audit/configuration | API gateway, function URL, public endpoint và resource mới | Cần thu thập trên mọi account/region |
-| Kubernetes/service mesh | Ingress, service, route và workload endpoint mới | Cần xử lý workload tạm thời và namespace mới |
-| Access log/telemetry | Route thực tế nhận request, caller và response | Chỉ phản ánh traffic trong khoảng thời gian lưu log |
-| Service discovery | Service mới đăng ký hoặc thay đổi địa chỉ | Có thể chứa service thử nghiệm hoặc instance ngắn hạn |
-| WAF/edge telemetry | Host/path mới đi qua lớp biên | Không bao phủ endpoint nội bộ hoặc luồng ngoài edge |
+| Source code/route registry | New routes, controllers, handlers, and API versions | May not be deployed yet or may be generated dynamically at runtime |
+| Pull request/commit | Changes to routes, middleware, annotations, and configs | Does not prove the endpoint is active |
+| API gateway/ingress | New hosts, paths, upstreams, and rules | Does not see endpoints bypassing the gateway or internal networks |
+| Load balancer/reverse proxy | New listeners, virtual hosts, and backends | May lack operation-level semantics |
+| DNS/certificate inventory | New hostnames, subdomains, and certificates | Does not prove the hostname has an active endpoint |
+| Cloud audit/configuration | New API gateways, function URLs, public endpoints, and resources | Must collect across all accounts/regions |
+| Kubernetes/service mesh | New ingresses, services, routes, and workload endpoints | Must handle ephemeral workloads and new namespaces |
+| Access logs/telemetry | Routes actually receiving requests, callers, and responses | Reflects only traffic within the log retention window |
+| Service discovery | Newly registered services or address changes | May contain experimental services or short-lived instances |
+| WAF/edge telemetry | New hosts/paths passing through the edge layer | Does not cover internal endpoints or non-edge flows |
 
-Mỗi nguồn cần có owner, tần suất thu thập, thời gian lưu, độ tin cậy và trạng thái kết nối. Ghi nhận cả sự kiện tạo, cập nhật, xóa và thay đổi exposure. Một endpoint đã tồn tại có thể trở thành rủi ro mới khi đổi từ internal sang public hoặc khi authorization middleware bị gỡ.
+Each source needs an owner, collection frequency, retention, reliability, and connection status. Record creation, update, deletion, and exposure-change events. An existing endpoint can become a new risk when switching from internal to public or when authorization middleware is removed.
 
-## 5. Phát hiện và đối chiếu thay đổi
+## 5. Detecting and reconciling changes
 
-Quy trình phát hiện nên chuẩn hóa dữ liệu trước khi so sánh:
+The detection pipeline should normalize data before comparison:
 
-1. Thu thập endpoint từ nguồn thiết kế, control plane và runtime.
-2. Chuẩn hóa hostname, path, method, protocol, version và service identity.
-3. Loại bỏ bản ghi trùng nhưng giữ liên kết đến từng nguồn bằng chứng.
-4. Đối chiếu với baseline đã phê duyệt theo môi trường và tài sản.
-5. Phân loại thay đổi: added, removed, modified, exposed, hidden hoặc owner-changed.
-6. Làm giàu sự kiện bằng dữ liệu identity, network, asset, vulnerability và data classification.
-7. Định tuyến cảnh báo đến owner và quy trình review tương ứng.
+1. Collect endpoints from design, control-plane, and runtime sources.
+2. Normalize hostname, path, method, protocol, version, and service identity.
+3. Deduplicate records while retaining links to each evidence source.
+4. Compare against the approved baseline by environment and asset.
+5. Classify changes: added, removed, modified, exposed, hidden, or owner-changed.
+6. Enrich events with identity, network, asset, vulnerability, and data classification data.
+7. Route alerts to the owner and corresponding review process.
 
-Ví dụ diff:
+Example diff:
 
 ```text
 Service: customer-profile
@@ -120,143 +120,143 @@ AUTH     session-required -> no-auth-observed
 OWNER    customer-platform
 ```
 
-Diff cho thấy route export mới đồng thời được công bố ra Internet và telemetry chưa quan sát được cơ chế xác thực. Đây là tín hiệu cần xác minh khẩn cấp. Trước khi kết luận endpoint thực sự không có auth, kiểm tra lớp gateway, middleware, identity propagation và cách log biểu diễn trạng thái xác thực.
+The diff shows a new export route simultaneously published to the Internet with no authentication observed in telemetry. This signal requires urgent verification. Before concluding the endpoint genuinely lacks authentication, inspect the gateway layer, middleware, identity propagation, and how logs represent authentication state.
 
-Sự kiện xóa endpoint cũng cần được theo dõi. Route có thể đã bị gỡ khỏi gateway nhưng vẫn tồn tại ở load balancer, DNS hoặc service nội bộ. Đối chiếu nhiều lớp để xác nhận endpoint đã ngừng hoạt động và không còn đường truy cập thay thế.
+Endpoint deletion events also need tracking. A route may be removed from the gateway while remaining on the load balancer, DNS, or internal service. Reconcile across layers to confirm the endpoint has stopped operating and no alternate access paths remain.
 
-## 6. Đánh giá rủi ro của endpoint mới
+## 6. Assessing the risk of a new endpoint
 
-Không đánh giá chỉ theo việc endpoint có mới hay không. Xem xét các chiều sau:
+Do not assess solely by whether an endpoint is new. Consider the following dimensions:
 
-| Chiều | Câu hỏi |
+| Dimension | Questions |
 |---|---|
-| Exposure | Endpoint có thể truy cập từ Internet, đối tác hoặc mạng không tin cậy không? |
-| Authentication | Caller phải chứng minh danh tính bằng cơ chế nào? |
-| Authorization | Quyền được kiểm tra theo operation, object, tenant và trường dữ liệu không? |
-| Function | Endpoint đọc, ghi, xóa, export, quản trị hay thực thi hành động nào? |
-| Data sensitivity | Endpoint xử lý dữ liệu public, internal, confidential hay restricted? |
-| Network path | Có đi qua WAF, gateway, mTLS, segmentation và policy cần thiết không? |
-| Dependencies | Endpoint gọi service, queue, storage hoặc API bên thứ ba nào? |
-| Abuse controls | Có rate limit, quota, timeout và giới hạn tài nguyên không? |
-| Monitoring | Có log actor, operation, result, request ID và cảnh báo bất thường không? |
-| Ownership | Có owner, change record và phê duyệt rõ ràng không? |
+| Exposure | Is the endpoint accessible from the Internet, partners, or untrusted networks? |
+| Authentication | By what mechanism must callers prove identity? |
+| Authorization | Are permissions checked per operation, object, tenant, and data field? |
+| Function | Does the endpoint read, write, delete, export, administer, or execute actions? |
+| Data sensitivity | Does the endpoint handle public, internal, confidential, or restricted data? |
+| Network path | Does it traverse required WAF, gateway, mTLS, segmentation, and policies? |
+| Dependencies | Which services, queues, storage, or third-party APIs does the endpoint call? |
+| Abuse controls | Are rate limits, quotas, timeouts, and resource limits present? |
+| Monitoring | Are actor, operation, result, request ID, and anomaly alerts logged? |
+| Ownership | Are owner, change record, and approval clearly established? |
 
-Endpoint public mới có thể hợp lệ nếu đã được review, nhưng vẫn cần kiểm tra xác thực, phân quyền, input validation và chống lạm dụng. Endpoint nội bộ mới cũng cần xem xét vì vị trí mạng không thay thế authorization. Endpoint quản trị hoặc export dữ liệu cần mức review cao hơn do tác động tiềm tàng.
+A new public endpoint may be valid if reviewed, yet still requires checks on authentication, authorization, input validation, and abuse controls. New internal endpoints also warrant review because network location does not replace authorization. Administrative or data-export endpoints require higher scrutiny due to potential impact.
 
-Ưu tiên cảnh báo khi endpoint chưa có owner, chưa có change record, exposure tăng, xác thực bị thiếu, truy cập dữ liệu nhạy cảm, mở chức năng quản trị hoặc đi vòng qua gateway đã được phê duyệt. Kết hợp khả năng khai thác và tác động để tránh cảnh báo mọi route mới ở cùng mức nghiêm trọng.
+Prioritize alerts when endpoints lack owners, lack change records, increase exposure, lack authentication, access sensitive data, expose admin functionality, or bypass approved gateways. Combine exploitability and impact to avoid alerting on every new route at the same severity.
 
-## 7. Thiết kế cảnh báo và quy trình xác minh
+## 7. Alert design and verification workflow
 
-Một cảnh báo endpoint mới cần cung cấp đủ ngữ cảnh để owner hành động:
+A new-endpoint alert should provide enough context for the owner to act:
 
-- Endpoint và operation mới hoặc thay đổi.
-- Service, asset ID, environment, account và region.
-- Nguồn phát hiện và thời điểm đầu tiên quan sát.
-- Baseline trước/sau và loại thay đổi.
-- Exposure, auth, authorization, dữ liệu và chức năng liên quan.
-- Change ID, commit hoặc cấu hình triển khai nếu tìm được.
-- Owner, mức ưu tiên, bằng chứng và hướng xác minh an toàn.
+- The new or modified endpoint and operation.
+- Service, asset ID, environment, account, and region.
+- Discovery source and first-observed timestamp.
+- Before/after baseline and change type.
+- Related exposure, auth, authorization, data, and functionality.
+- Change ID, commit, or deployment configuration if found.
+- Owner, priority, evidence, and safe verification guidance.
 
-Quy trình triage:
+Triage workflow:
 
-1. **Xác nhận sự kiện:** kiểm tra bản ghi có phải endpoint mới thực sự hay chỉ là cách biểu diễn khác của route cũ.
-2. **Tìm nguồn thay đổi:** truy vết commit, pipeline, cloud audit, gateway config hoặc thao tác quản trị.
-3. **Kiểm tra phê duyệt:** xác định change record, người review và owner.
-4. **Đánh giá bảo mật:** xác minh exposure, auth, quyền, dữ liệu, network path và logging.
-5. **Quyết định:** chấp nhận và cập nhật baseline; yêu cầu sửa; giới hạn truy cập; hoặc chặn/thu hồi endpoint theo quy trình.
-6. **Xác minh sau xử lý:** kiểm tra endpoint và đường truy cập thực tế, lưu bằng chứng và đóng cảnh báo.
+1. **Confirm the event:** check whether the record is a truly new endpoint or simply a different representation of an existing route.
+2. **Find the change source:** trace commits, pipelines, cloud audits, gateway configs, or administrative actions.
+3. **Check approval:** identify change records, reviewers, and owners.
+4. **Security assessment:** verify exposure, auth, permissions, data, network path, and logging.
+5. **Decision:** accept and update the baseline; require fixes; restrict access; or block/withdraw the endpoint per process.
+6. **Post-action verification:** verify the live endpoint and access paths, retain evidence, and close the alert.
 
-Nếu phát hiện endpoint không được phê duyệt có thể truy cập tài sản nhạy cảm, chuyển sang quy trình ứng phó hoặc containment phù hợp. Không xóa cấu hình ngay khi chưa ghi nhận bằng chứng cần thiết và đánh giá tác động vận hành, trừ khi nguy cơ đang diễn ra yêu cầu hành động khẩn theo thẩm quyền.
+If an unapproved endpoint is found with access to sensitive assets, escalate to the appropriate response or containment workflow. Do not delete configurations immediately before capturing necessary evidence and assessing operational impact, unless an active threat requires emergency action under proper authority.
 
-## 8. Kiểm soát ở pipeline và runtime
+## 8. Controls in pipelines and runtime
 
-Giám sát hiệu quả khi có kiểm tra trước khi phát hành và đối chiếu sau triển khai.
+Monitoring is effective when pre-release checks and post-deployment reconciliation work together.
 
-### Trước triển khai
+### Pre-deployment
 
-- Phân tích route và API spec trong pull request.
-- Yêu cầu owner, mục đích, data classification và exposure cho endpoint mới.
-- Review authentication, authorization, rate limit và network path.
-- So sánh gateway/ingress/IaC diff với policy.
-- Chặn endpoint quản trị hoặc public endpoint chưa có phê duyệt phù hợp.
+- Analyze routes and API specs in pull requests.
+- Require owner, purpose, data classification, and exposure for new endpoints.
+- Review authentication, authorization, rate limits, and network paths.
+- Compare gateway/ingress/IaC diffs against policies.
+- Block administrative or public endpoints lacking proper approval.
 
-### Khi triển khai
+### During deployment
 
-- Thu thập change event từ gateway, cloud control plane, cluster và service registry.
-- Gắn endpoint với build, release và cấu hình cụ thể.
-- So sánh endpoint thực tế với danh sách được duyệt trước khi mở traffic.
-- Kiểm tra route, middleware và policy đã được áp dụng ở đúng môi trường.
+- Collect change events from gateways, cloud control planes, clusters, and service registries.
+- Tie endpoints to specific builds, releases, and configurations.
+- Compare actual endpoints against the approved list before opening traffic.
+- Verify routes, middleware, and policies are applied in the right environment.
 
-### Sau triển khai
+### Post-deployment
 
-- Quan sát access log, WAF, service mesh và network telemetry.
-- Phát hiện endpoint hoạt động nhưng không có trong catalog.
-- Theo dõi thay đổi exposure, auth, owner và consumer.
-- Chạy reconciliation định kỳ để tìm drift và endpoint ít được gọi.
+- Observe access logs, WAF, service mesh, and network telemetry.
+- Detect active endpoints missing from the catalog.
+- Monitor changes to exposure, auth, owners, and consumers.
+- Run periodic reconciliation to find drift and rarely called endpoints.
 
-Pipeline không nên tự tạo baseline từ mọi kết quả build. Chỉ endpoint đã qua review và đáp ứng policy mới được ghi thành trạng thái mong muốn. Runtime monitoring cần tiếp tục vì thay đổi có thể phát sinh ngoài pipeline qua thao tác thủ công hoặc API quản trị cloud.
+Pipelines should not automatically build baselines from every build output. Only endpoints that pass review and satisfy policies should be recorded as the desired state. Runtime monitoring must continue because changes can arise outside pipelines via manual actions or cloud management APIs.
 
-## 9. Quản lý false positive và điểm mù
+## 9. Managing false positives and blind spots
 
-Một số thay đổi có thể tạo tín hiệu giả: route có tham số khác nhau, hostname alias, canary deployment, instance tạm thời hoặc endpoint health check. Chuẩn hóa và tương quan dữ liệu để giảm trùng lặp. Không loại bỏ cảnh báo chỉ dựa trên path hoặc hostname; giữ lại service identity, môi trường, method và exposure.
+Some changes can produce false signals: differently parameterized routes, hostname aliases, canary deployments, ephemeral instances, or health-check endpoints. Normalize and correlate data to reduce duplicates. Do not suppress alerts solely based on path or hostname; preserve service identity, environment, method, and exposure.
 
-Phân biệt endpoint mới với endpoint mới được quan sát. Một route cũ có thể chỉ bắt đầu nhận traffic sau khi client mới phát hành. Tương tự, endpoint không xuất hiện trong log không có nghĩa đã bị gỡ. Lưu thời gian quan sát, độ bao phủ log và nguồn bằng chứng để diễn giải đúng.
+Distinguish a new endpoint from a newly observed endpoint. An old route may simply start receiving traffic after a new client release. Likewise, an endpoint absent from logs does not mean it has been removed. Record observation windows, log coverage, and evidence sources for accurate interpretation.
 
-Đánh giá điểm mù của từng nguồn: log không bao phủ traffic trực tiếp đến backend; gateway không thấy endpoint bypass; DNS không chứng minh route; source code không phản ánh cấu hình runtime; cloud inventory có thể thiếu region hoặc account. Định kỳ kiểm tra completeness của nguồn và cảnh báo khi pipeline thu thập bị gián đoạn.
+Assess each source's blind spots: logs do not cover direct backend traffic; gateways do not see bypassing endpoints; DNS does not prove routes; source code does not reflect runtime configs; cloud inventory may miss regions or accounts. Periodically check source completeness and alert when collection pipelines are disrupted.
 
-## 10. Ví dụ: endpoint export mới được công bố
+## 10. Example: new export endpoint published
 
-Một nhóm phát hành chức năng export hồ sơ khách hàng. Pull request thêm route `GET /v3/customers/{id}/export`; cấu hình gateway ban đầu dự kiến chỉ cho phép truy cập qua mạng đối tác. Sau deploy, hệ thống giám sát phát hiện hostname mới xuất hiện trong DNS công khai và route được gắn vào listener Internet-facing.
+A team releases a customer profile export feature. The pull request adds route `GET /v3/customers/{id}/export`; initial gateway configuration intended access only via the partner network. After deployment, monitoring detects a new hostname appearing in public DNS and the route bound to an Internet-facing listener.
 
-Tương quan với cloud audit cho thấy listener được cập nhật trong cùng cửa sổ triển khai, nhưng change record chỉ phê duyệt exposure partner. Log gateway ghi nhận request từ nguồn Internet và response có dữ liệu hồ sơ. Cảnh báo được chuyển đến owner và đội bảo mật với diff cấu hình, endpoint, thời điểm và request ID.
+Correlation with cloud audits shows the listener was updated during the same deployment window, but the change record only approved partner exposure. Gateway logs record requests from Internet sources with profile data in responses. An alert is routed to the owner and security team with the configuration diff, endpoint, timestamp, and request IDs.
 
-Nhóm xác minh rằng policy mạng bị mở rộng ngoài phạm vi. Họ giới hạn listener về nguồn đối tác đã phê duyệt, xác nhận endpoint kiểm tra quyền theo customer object và tenant, kiểm tra log truy cập trong khoảng thời gian exposure sai, sau đó đối chiếu lại DNS, gateway và load balancer. Baseline được cập nhật theo cấu hình đã phê duyệt; sự kiện và bằng chứng được liên kết với change record.
+The team verifies that the network policy was over-widened. They restrict the listener to approved partner sources, confirm the endpoint enforces customer-object and tenant authorization, inspect access logs during the mis-exposure window, and reconcile DNS, gateway, and load balancer again. The baseline is updated to match the approved configuration, and events and evidence are linked to the change record.
 
-## 11. Chỉ số vận hành
+## 11. Operational metrics
 
-Đo chất lượng monitoring bằng các chỉ số có mẫu số rõ ràng:
+Measure monitoring quality with metrics that have clear denominators:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Endpoint inventory coverage | Tỷ lệ service/host trong phạm vi có inventory endpoint cập nhật |
-| Owner coverage | Tỷ lệ endpoint active có owner xác định |
-| Approval coverage | Tỷ lệ endpoint mới có change record và review phù hợp |
-| Detection latency | Thời gian từ khi endpoint xuất hiện đến khi được phát hiện |
-| Triage latency | Thời gian từ cảnh báo đến khi owner xác nhận và phân loại |
-| Unapproved endpoint count | Số endpoint hoạt động chưa có phê duyệt hợp lệ |
-| Exposure drift | Số endpoint thay đổi từ internal/partner sang public ngoài dự kiến |
-| Source health | Tỷ lệ nguồn dữ liệu thu thập thành công và cập nhật đúng hạn |
-| Remediation time | Thời gian từ xác nhận đến khi endpoint được sửa hoặc thu hồi |
+| Endpoint inventory coverage | Percentage of in-scope services/hosts with up-to-date endpoint inventories |
+| Owner coverage | Percentage of active endpoints with an identified owner |
+| Approval coverage | Percentage of new endpoints with valid change records and reviews |
+| Detection latency | Time from when an endpoint appears to when it is detected |
+| Triage latency | Time from alert to owner confirmation and classification |
+| Unapproved endpoint count | Number of active endpoints lacking valid approval |
+| Exposure drift | Number of endpoints unexpectedly changing from internal/partner to public |
+| Source health | Percentage of data sources collecting successfully and updating on time |
+| Remediation time | Time from confirmation to when the endpoint is fixed or withdrawn |
 
-Không tối ưu bằng cách giảm số cảnh báo bằng mọi giá. Theo dõi cả endpoint bị bỏ sót, cảnh báo đóng nhầm và thời gian tồn tại của endpoint không có owner. Đánh giá mẫu phát hiện theo từng nguồn để hiểu khu vực nào chưa được quan sát.
+Do not optimize by reducing alert volume at all costs. Also track missed endpoints, wrongly closed alerts, and lifespan of unowned endpoints. Evaluate detection patterns by source to understand unobserved areas.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-- **Chỉ theo dõi DNS:** hostname mới không cho biết route, quyền hoặc backend. Kết hợp gateway, source, cloud và runtime telemetry.
-- **Chỉ đọc API spec:** endpoint có thể được thêm trực tiếp trong cấu hình hoặc tồn tại ở runtime. Đối chiếu nhiều nguồn.
-- **Tự động chấp nhận mọi route mới:** làm mất giá trị baseline. Yêu cầu review và phê duyệt trước khi cập nhật trạng thái mong muốn.
-- **Coi endpoint nội bộ là an toàn:** bỏ qua service bị xâm nhập và quyền quá rộng. Đánh giá identity và authorization ở mọi trust boundary.
-- **Không phân biệt route với operation:** nhiều method trên cùng path có quyền và tác động khác nhau. Ghi nhận method và operation riêng.
-- **Không theo dõi exposure change:** endpoint cũ có thể trở thành public mà không có route mới. Phát hiện thay đổi listener, policy và network path.
-- **Không gán owner:** cảnh báo không được xử lý. Liên kết service catalog và quy trình escalation.
-- **Dựa vào log để kết luận endpoint đã biến mất:** endpoint ít dùng hoặc bị bypass có thể không xuất hiện. Đối chiếu cấu hình và active inventory.
-- **Không giám sát sức khỏe nguồn:** mất log hoặc cloud audit tạo điểm mù kéo dài. Cảnh báo khi nguồn dữ liệu ngừng cập nhật.
+- **Monitoring only DNS:** a new hostname does not reveal routes, permissions, or backends. Combine gateway, source, cloud, and runtime telemetry.
+- **Reading only API specs:** endpoints may be added directly in configuration or exist at runtime. Reconcile multiple sources.
+- **Auto-accepting every new route:** destroys baseline value. Require review and approval before updating desired state.
+- **Treating internal endpoints as safe:** ignores compromised services and overly broad permissions. Evaluate identity and authorization at every trust boundary.
+- **Not distinguishing routes from operations:** multiple methods on the same path have different permissions and impacts. Record methods and operations separately.
+- **Not monitoring exposure changes:** an existing endpoint can become public without adding a new route. Detect changes to listeners, policies, and network paths.
+- **Not assigning owners:** alerts go unhandled. Link the service catalog and escalation workflows.
+- **Relying on logs to conclude an endpoint disappeared:** rarely used or bypassed endpoints may not appear. Cross-check configuration and active inventories.
+- **Not monitoring source health:** lost logs or cloud audits create prolonged blind spots. Alert when data sources stop updating.
 
-## 13. Checklist new endpoint monitoring
+## 13. New endpoint monitoring checklist
 
-- [ ] Xác định domain, service, cloud account, cluster, gateway và môi trường thuộc phạm vi.
-- [ ] Kiểm kê endpoint theo hostname, path, method, protocol và version.
-- [ ] Gắn owner, asset, exposure, auth, data classification và consumer.
-- [ ] Thu thập tín hiệu từ source, pull request, gateway, ingress, DNS, cloud audit và runtime.
-- [ ] Tạo baseline đã được phê duyệt và có thời điểm/version rõ ràng.
-- [ ] Phát hiện added, removed, modified, exposed và owner-changed.
-- [ ] Tương quan sự kiện với change record, commit và cấu hình triển khai.
-- [ ] Ưu tiên endpoint không owner, chưa duyệt, public ngoài dự kiến hoặc thiếu auth.
-- [ ] Thiết kế cảnh báo có bằng chứng, owner và hướng xác minh.
-- [ ] Kiểm tra false positive, điểm mù và sức khỏe nguồn dữ liệu.
-- [ ] Xác minh endpoint sau khắc phục và cập nhật baseline.
-- [ ] Theo dõi detection latency, approval coverage, drift và remediation time.
+- [ ] Identify in-scope domains, services, cloud accounts, clusters, gateways, and environments.
+- [ ] Inventory endpoints by hostname, path, method, protocol, and version.
+- [ ] Attach owner, asset, exposure, auth, data classification, and consumers.
+- [ ] Collect signals from source, pull requests, gateways, ingresses, DNS, cloud audits, and runtime.
+- [ ] Establish an approved baseline with clear timestamps/versions.
+- [ ] Detect added, removed, modified, exposed, and owner-changed events.
+- [ ] Correlate events with change records, commits, and deployment configs.
+- [ ] Prioritize endpoints without owners, without approvals, unexpectedly public, or lacking auth.
+- [ ] Design alerts with evidence, owner, and verification guidance.
+- [ ] Check false positives, blind spots, and data source health.
+- [ ] Verify endpoints after remediation and update the baseline.
+- [ ] Track detection latency, approval coverage, drift, and remediation time.
 
-## Kết luận
+## Conclusion
 
-New endpoint monitoring giúp tổ chức phát hiện những điểm vào mới và thay đổi làm mở rộng bề mặt tấn công. Chương trình hiệu quả kết hợp baseline được phê duyệt với tín hiệu từ mã nguồn, control plane và runtime; gắn endpoint với owner, exposure, quyền và dữ liệu; sau đó xác minh và xử lý theo rủi ro. Duy trì sức khỏe nguồn dữ liệu và kiểm tra drift liên tục giúp giảm endpoint bị bỏ quên và phát hiện sớm thay đổi ngoài dự kiến.
+New endpoint monitoring helps organizations detect new entry points and changes that expand the attack surface. An effective program combines an approved baseline with signals from source code, control planes, and runtime; links endpoints to owners, exposure, permissions, and data; and verifies and handles them according to risk. Maintaining data source health and continuous drift checks reduces forgotten endpoints and catches unexpected changes early.

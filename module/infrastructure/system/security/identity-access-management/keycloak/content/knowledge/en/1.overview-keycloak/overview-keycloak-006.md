@@ -1,180 +1,180 @@
-# Trường hợp nên và không nên tự vận hành Keycloak
+# When You Should and Should Not Self-Host Keycloak
 
-## 1. Tách hai quyết định trước khi chọn kiến trúc
+## 1. Separating Two Decisions Before Choosing an Architecture
 
-Một tổ chức có thể cần Keycloak để hợp nhất đăng nhập, kết nối nguồn danh tính và cấp thông tin truy cập cho nhiều ứng dụng. Tuy nhiên, **chọn Keycloak** và **tự chịu trách nhiệm vận hành Keycloak** là hai quyết định riêng.
+An organization may need Keycloak to unify login, connect identity sources, and issue access credentials across many applications. However, **choosing Keycloak** and **taking responsibility for self-hosting Keycloak** are two separate decisions.
 
-Tự vận hành nghĩa là tổ chức chịu trách nhiệm giữ dịch vụ danh tính hoạt động và an toàn: triển khai, cấu hình, quản lý dữ liệu, cập nhật, giám sát, phục hồi và xử lý sự cố. Có thể thuê hạ tầng đám mây hoặc cơ sở dữ liệu được quản lý mà vẫn tự vận hành Keycloak; thuê máy chủ chưa chuyển trách nhiệm IAM cho bên khác.
+Self-hosting means the organization is responsible for keeping the identity service running and secure: deployment, configuration, data management, upgrades, monitoring, recovery, and incident response. You can rent cloud infrastructure or a managed database and still be self-hosting Keycloak; renting servers does not transfer IAM responsibility to another party.
 
-Ngược lại, một nhà cung cấp có thể vận hành nền tảng giúp tổ chức theo một hợp đồng dịch vụ. Tổ chức vẫn phải quản trị client, người dùng, chính sách và cách ứng dụng kiểm tra quyền trong phần trách nhiệm của mình. Cần đọc phạm vi dịch vụ thực tế thay vì suy luận từ nhãn “managed”.
+Conversely, a vendor may operate the platform for the organization under a service contract. The organization must still administer clients, users, policies, and how applications check permissions within its share of responsibility. Always read the actual service scope rather than inferring from the "managed" label.
 
-Bài học dùng các tiêu chí kỹ thuật và tổ chức để quyết định. Các tình huống là ví dụ giả định; không có một ngưỡng số người dùng áp dụng cho mọi hệ thống.
+This lesson uses technical and organizational criteria to make the decision. The scenarios are hypothetical examples; there is no single user-count threshold that applies to every system.
 
-## 2. Tự vận hành bao gồm những việc gì?
+## 2. What Does Self-Hosting Entail?
 
-Đăng nhập thành công trên máy thử nghiệm chỉ chứng minh một đường đi cơ bản. Một hệ thống dùng thật phải xử lý cả tải, thay đổi cấu hình, lỗi hạ tầng và các tình huống khôi phục.
+Logging in successfully on a test machine only proves a happy path works. A real production system must handle load, configuration changes, infrastructure failures, and recovery scenarios.
 
-[Hướng dẫn cấu hình production của Keycloak](https://www.keycloak.org/server/configuration-production) đề cập các thành phần như hostname, TLS, reverse proxy, cơ sở dữ liệu, cấu hình production và health check. Đây là cơ sở để thấy rằng triển khai production gồm nhiều trách nhiệm ngoài việc khởi chạy tiến trình.
+[Keycloak's production configuration guide](https://www.keycloak.org/server/configuration-production) covers components such as hostname, TLS, reverse proxy, database, production settings, and health checks. This demonstrates that production deployment involves many responsibilities beyond starting the process.
 
-| Mảng trách nhiệm | Câu hỏi cần trả lời | Bằng chứng vận hành hữu ích |
+| Responsibility area | Question to answer | Useful operational evidence |
 |---|---|---|
-| Hạ tầng và kết nối | Ai quản lý DNS, TLS, proxy, lưu lượng và cơ sở dữ liệu? | Kiến trúc, cấu hình có kiểm soát và người chịu trách nhiệm |
-| Cấu hình danh tính | Ai kiểm soát redirect URI, quyền client, MFA và tài khoản quản trị? | Quy trình thay đổi và lịch sử phê duyệt |
-| Cập nhật | Khi có bản sửa lỗi cần áp dụng, ai đánh giá và triển khai? | Lịch bảo trì, môi trường thử và kế hoạch khôi phục |
-| Giám sát | Làm sao biết người dùng không đăng nhập được trước khi họ báo lỗi? | Kiểm tra luồng đăng nhập, cảnh báo và lịch trực |
-| Dữ liệu | Mất dữ liệu hoặc cấu hình thì khôi phục từ đâu? | Bản sao lưu được bảo vệ và kết quả diễn tập phục hồi |
-| Hỗ trợ người dùng | Ai xử lý mất yếu tố xác thực, khóa tài khoản hay sai liên kết danh tính? | Quy trình xác minh và hỗ trợ có truy vết |
-| Tích hợp ứng dụng | Ai bảo đảm client và API kiểm tra giao thức đúng? | Danh mục ứng dụng và ca kiểm tra tích hợp |
+| Infrastructure and connectivity | Who manages DNS, TLS, proxy, traffic, and database? | Architecture, controlled configuration, and assigned owner |
+| Identity configuration | Who controls redirect URIs, client permissions, MFA, and admin accounts? | Change workflow and approval history |
+| Updates | When a security fix needs to be applied, who evaluates and deploys it? | Maintenance schedule, staging environment, and rollback plan |
+| Monitoring | How do you know users cannot log in before they report errors? | Login flow checks, alerts, and on-call rotation |
+| Data | If data or configuration is lost, where do you restore from? | Protected backups and recovery drill results |
+| User support | Who handles lost authentication factors, locked accounts, or broken identity links? | Auditable verification and support workflow |
+| Application integration | Who ensures clients and APIs perform protocol checks properly? | Application catalog and integration test cases |
 
-Việc chọn nhiều replica không giải quyết toàn bộ bảng này. [Tổng quan high availability của Keycloak](https://www.keycloak.org/high-availability/introduction) nêu rõ tính sẵn sàng còn phụ thuộc cơ sở dữ liệu, mạng, cân bằng tải, hạ tầng và quy trình failover.
+Choosing multiple replicas does not solve this entire table. [Keycloak's high availability overview](https://www.keycloak.org/high-availability/introduction) makes clear that availability also depends on the database, network, load balancing, infrastructure, and failover procedures.
 
-## 3. Những trường hợp tự vận hành có cơ sở hợp lý
+## 3. Cases Where Self-Hosting Has a Sound Basis
 
-### 3.1. Có ràng buộc kiểm soát hạ tầng và dữ liệu cụ thể
+### 3.1. Specific Infrastructure and Data Control Constraints
 
-Một tổ chức có thể cần triển khai trong mạng nội bộ, giới hạn kết nối ra ngoài hoặc kiểm soát vị trí lưu trữ dữ liệu danh tính. Khi đó, tự vận hành có thể đáp ứng kiến trúc được yêu cầu.
+An organization may need to deploy inside an internal network, restrict outbound connections, or control where identity data is stored. In such cases, self-hosting can satisfy the required architecture.
 
-Cần chuyển yêu cầu tổng quát thành ràng buộc kiểm chứng được:
+Translate broad requirements into verifiable constraints:
 
-- Thành phần nào được phép kết nối Internet?
-- Dữ liệu danh tính, bản sao lưu, nhật ký và khóa được lưu ở đâu?
-- Ai được truy cập dữ liệu và theo quy trình nào?
-- Có cần hoạt động khi mất kết nối với một dịch vụ bên ngoài không?
+- Which components are permitted to connect to the Internet?
+- Where are identity data, backups, logs, and keys stored?
+- Who may access the data and under what procedure?
+- Does it need to operate when connectivity to an external service is lost?
 
-Tự đặt máy chủ trong một mạng riêng chưa đủ để chứng minh đáp ứng các ràng buộc đó. Ví dụ, luồng đăng nhập có thể vẫn phụ thuộc nhà cung cấp danh tính bên ngoài hoặc dịch vụ email ở nơi khác. Kết luận phải dựa trên toàn bộ đường đi của dữ liệu và xác thực.
+Simply placing servers inside a private network is not enough to prove those constraints are met. For instance, the login flow might still depend on an external identity provider or an external email service. Conclusions must be based on the entire path of data and authentication.
 
-### 3.2. Có nhiều hệ thống cùng dùng nền tảng danh tính chung
+### 3.2. Multiple Systems Sharing a Common Identity Platform
 
-Một tổ chức có nhiều ứng dụng có thể muốn quản trị nhất quán realm, client, role, group, chính sách xác thực và phiên. Nếu đã có đội nền tảng chịu trách nhiệm rõ ràng, Keycloak tự vận hành có thể trở thành một dịch vụ nội bộ dùng chung.
+An organization with many applications may want consistent administration of realms, clients, roles, groups, authentication policies, and sessions. If a platform team with clear ownership already exists, self-hosted Keycloak can become a shared internal service.
 
-Lợi ích tăng khi có cách tích hợp được chuẩn hóa: mẫu đăng ký client, quy tắc đặt scope, hướng dẫn kiểm tra token, môi trường thử và quy trình tiếp nhận ứng dụng mới. Nếu mỗi nhóm tích hợp khác nhau mà không có chủ sở hữu, việc tập trung máy chủ vẫn chưa tạo ra vận hành thống nhất.
+The benefit increases with standardized integration practices: client registration templates, scope naming conventions, token verification guidelines, staging environments, and an onboarding workflow for new apps. If each team integrates differently without an owner, centralizing the server still does not yield unified operations.
 
-### 3.3. Cần kiểm soát lịch thay đổi và khả năng tích hợp
+### 3.3. Need to Control Change Schedules and Integration Capabilities
 
-Một số hệ thống cần điều phối thời điểm thay đổi với nhiều ứng dụng hoặc đối tác. Tự vận hành cho phép tổ chức kiểm soát quá trình thử nghiệm và triển khai trong phạm vi mà mình quản lý.
+Some systems require coordinating change timing across many applications or partners. Self-hosting allows the organization to control testing and rollout within its managed scope.
 
-Đổi lại, khả năng chủ động cũng đi kèm nghĩa vụ chủ động cập nhật. Việc trì hoãn vô thời hạn một phiên bản vì sợ ảnh hưởng ứng dụng sẽ tạo nợ vận hành. Mọi tùy biến hoặc thành phần mở rộng cần có chủ sở hữu, kiểm tra tương thích và kế hoạch duy trì.
+In return, control comes with the obligation to update proactively. Indefinitely postponing an upgrade out of fear of breaking applications builds operational debt. Every customization or extension needs an owner, compatibility checks, and a maintenance plan.
 
-### 3.4. Đã có năng lực vận hành dịch vụ quan trọng
+### 3.4. Existing Capability to Operate Critical Services
 
-Đội ngũ có kinh nghiệm với cơ sở dữ liệu, secret, giám sát, xử lý sự cố và tự động hóa có thể tận dụng các nền tảng đang có. Tuy vậy, kinh nghiệm vận hành web thông thường không thay thế kiến thức về vòng đời phiên, khóa ký, giao thức và liên kết danh tính.
+A team experienced with databases, secrets, monitoring, incident response, and automation can leverage existing platforms. Still, general web operations experience does not replace knowledge of session lifecycles, signing keys, protocols, and identity linking.
 
-Một dấu hiệu tích cực là có thể trả lời rõ: người nào nhận cảnh báo lúc ngoài giờ, người thay thế là ai và họ đã thực hành khôi phục môi trường nào. Việc chỉ có một kỹ sư biết toàn bộ cấu hình là một điểm yếu về khả năng duy trì.
+A positive sign is being able to answer clearly: who receives off-hours alerts, who is the backup, and which environments they have practiced recovering. Having only one engineer who knows the entire configuration is a maintainability risk.
 
-## 4. Những trường hợp chưa nên tự vận hành
+## 4. Cases Where You Should Not Self-Host Yet
 
-### 4.1. Không có chủ sở hữu và năng lực phản ứng sự cố
+### 4.1. No Owner and No Incident Response Capability
 
-Một sản phẩm cần hoạt động liên tục nhưng chỉ có một nhóm phát triển nhỏ, không có người trực hoặc quy trình phục hồi, thường chưa có nền tảng phù hợp để tự vận hành IAM quan trọng.
+A product requiring continuous availability that only has a small development team, no on-call rotation, and no recovery procedure usually lacks the foundation to self-host critical IAM.
 
-Ví dụ: ứng dụng bán hàng không thể đăng nhập trong ngày cao điểm, nhưng người duy nhất hiểu hệ thống danh tính đang nghỉ phép. Vấn đề cần giải quyết là khả năng hỗ trợ và phục hồi, không phải thêm một container giống hệt.
+Example: the sales application cannot log users in during a peak business day, yet the only person who understands the identity system is on leave. The problem to solve is support and recovery capability, not adding another identical container.
 
-Trong hoàn cảnh này có thể đánh giá dịch vụ được vận hành bởi bên khác hoặc sử dụng nền tảng danh tính sẵn có của tổ chức. Vẫn cần kiểm tra trách nhiệm thực tế, khả năng tích hợp và giới hạn của phương án đó.
+In this situation, you can evaluate a service operated by another party or use the organization's existing identity platform. You must still verify actual responsibilities, integration capabilities, and limits of that option.
 
-### 4.2. Lý do chính chỉ là “phần mềm miễn phí”
+### 4.2. The Main Reason Is Only "Free Software"
 
-Chi phí giấy phép và chi phí sở hữu là hai đại lượng khác nhau. Một phép tính có thể dùng cho cả tự vận hành lẫn thuê dịch vụ là:
+License cost and total cost of ownership are two different quantities. A formula usable for both self-hosting and managed services is:
 
 ```text
-Chi phí sở hữu theo kỳ
-= hạ tầng + công sức vận hành + cập nhật và thử nghiệm
-+ sao lưu và phục hồi + hỗ trợ người dùng
-+ chi phí chuyển đổi + tổn thất kỳ vọng do sự cố
+Periodic cost of ownership
+= infrastructure + operational effort + updates and testing
++ backups and recovery + user support
++ switching cost + expected incident loss
 ```
 
-Không cần gán một con số chính xác giả tạo cho tổn thất sự cố. Có thể mô tả bằng khoảng và kịch bản: đăng nhập dừng một giờ trong giờ thấp điểm ảnh hưởng khác với một giờ ngay trước hạn nộp hồ sơ của khách hàng.
+There is no need to assign an artificially precise number to incident loss. You can describe it using ranges and scenarios: a one-hour login outage during off-peak hours has a different impact from one hour right before a customer submission deadline.
 
-Số tài khoản lớn cũng không tự động chứng minh tự vận hành rẻ hơn. Cần xét số lượt đăng nhập, mức hoạt động đồng thời, yêu cầu sẵn sàng, nguồn lực có sẵn và điều kiện hợp đồng của phương án thay thế.
+A large number of accounts also does not automatically prove self-hosting is cheaper. You must consider login volume, concurrency levels, availability requirements, available staff, and contract terms of alternatives.
 
-### 4.3. Nhu cầu đơn giản và nguồn danh tính sẵn có đã đáp ứng
+### 4.3. Simple Needs Already Met by an Existing Identity Source
 
-Nếu một ứng dụng nội bộ có thể dùng trực tiếp hệ thống danh tính mà tổ chức đã vận hành tốt, thêm Keycloak ở giữa cần có mục đích rõ ràng. Một tầng broker có thể hữu ích khi cần hợp nhất nhiều nguồn hoặc ổn định giao thức cho nhiều ứng dụng, nhưng cũng tạo thêm cấu hình và thành phần có thể lỗi.
+If an internal application can directly use an identity system the organization already operates well, putting Keycloak in the middle needs a clear purpose. A broker layer can be useful when consolidating multiple sources or stabilizing protocols across many apps, but it also introduces extra configuration and another component that can fail.
 
-Câu hỏi nên là: “Keycloak giải quyết yêu cầu nào đang chưa được đáp ứng?” Nếu chỉ có mong muốn triển khai một công cụ mới, chưa đủ căn cứ để thêm thành phần vào đường đăng nhập.
+The question should be: "What unmet requirement does Keycloak solve?" Simply wanting to deploy a new tool is not enough justification to add a component to the login path.
 
-### 4.4. Cần cam kết cao nhưng chưa đầu tư kiến trúc tương ứng
+### 4.4. High Commitments Without Matching Architectural Investment
 
-Yêu cầu chịu được mất một vùng hạ tầng, phục hồi nhanh hoặc không mất thay đổi quan trọng phải đi cùng thiết kế dữ liệu, kết nối, cân bằng tải và vận hành. Không nên cam kết từ số lượng node đơn thuần.
+Requirements to survive loss of an infrastructure zone, recover rapidly, or avoid losing important changes must be paired with data, networking, load balancing, and operational design. Commitments should not be made based on node count alone.
 
-Theo [hướng dẫn HA của Keycloak](https://www.keycloak.org/high-availability/introduction), có các mô hình single-cluster và multi-cluster với điều kiện triển khai riêng. Mô hình phức tạp hơn cần được đánh giá theo nhu cầu sẵn sàng và khả năng vận hành, thay vì coi đó là lựa chọn mặc định.
+According to [Keycloak's HA guide](https://www.keycloak.org/high-availability/introduction), there are single-cluster and multi-cluster models with distinct deployment conditions. A more complex model should be evaluated against availability needs and operational capability rather than treated as the default choice.
 
-### 4.5. Cần tùy biến sâu nhưng không có người duy trì
+### 4.5. Deep Customizations Needed Without Maintainers
 
-Một yêu cầu đặc thù có thể dẫn tới thêm bộ mở rộng, sửa giao diện đăng nhập hoặc thay đổi quy trình. Càng phụ thuộc tùy biến, tổ chức càng cần theo dõi thay đổi của nền tảng và kiểm tra lại khi nâng cấp.
+A specialized requirement can lead to adding extensions, modifying login themes, or altering workflows. The more you rely on customization, the more the organization must track platform changes and re-verify on upgrades.
 
-Nếu kế hoạch dự án chỉ đủ để “làm cho chạy” mà không có ngân sách duy trì, lựa chọn tự vận hành kèm nhiều tùy biến dễ tạo ra một hệ thống khó nâng cấp. Cần thử trước khả năng đáp ứng bằng cấu hình và giao thức chuẩn, rồi mới đánh giá phần mở rộng thật sự cần thiết.
+If the project plan only budgets enough to "make it work" without maintenance capacity, self-hosting with heavy customization easily produces a hard-to-upgrade system. Try meeting needs with standard configuration and protocols first, then evaluate which extensions are genuinely necessary.
 
-## 5. So sánh các mô hình trách nhiệm
+## 5. Comparing Responsibility Models
 
-| Tiêu chí | Tự vận hành Keycloak | Dịch vụ Keycloak được vận hành giúp | Dịch vụ IAM khác hoặc IdP sẵn có |
+| Criterion | Self-hosted Keycloak | Managed Keycloak service | Other IAM service or existing IdP |
 |---|---|---|---|
-| Trách nhiệm hạ tầng | Chủ yếu do tổ chức đảm nhiệm | Theo hợp đồng, cần xác minh phạm vi | Theo mô hình dịch vụ đang có |
-| Cập nhật nền tảng | Tổ chức lập kế hoạch và thực hiện | Có thể do nhà cung cấp thực hiện | Theo chính sách nhà cung cấp hoặc đội nội bộ |
-| Tùy biến | Có quyền kiểm soát nhưng phải tự duy trì | Phụ thuộc phạm vi được hỗ trợ | Phụ thuộc khả năng và giao diện tích hợp |
-| Khả năng tích hợp | Cần kiểm chứng trên phiên bản đã chọn | Cần kiểm chứng cả giới hạn dịch vụ | Cần kiểm chứng giao thức, claim và vòng đời tài khoản |
-| Chi phí | Hạ tầng, nhân lực và vận hành | Phí dịch vụ cộng phần tổ chức còn sở hữu | Phí hoặc chi phí nội bộ theo phương án |
-| Kế hoạch rời nền tảng | Tổ chức thiết kế và diễn tập | Cần điều khoản xuất dữ liệu và bàn giao | Cần đánh giá dữ liệu, mật khẩu, MFA và phụ thuộc ứng dụng |
+| Infrastructure responsibility | Primarily handled by the organization | Per contract; verify actual scope | Per existing service model |
+| Platform updates | Planned and executed by the organization | May be performed by the provider | Per provider policy or internal team |
+| Customization | Full control, but must self-maintain | Depends on supported scope | Depends on integration capabilities and interfaces |
+| Integration capability | Must be verified on chosen version | Must also verify service limits | Must verify protocols, claims, and account lifecycle |
+| Cost | Infrastructure, staffing, and operations | Service fee plus organization-owned share | Fee or internal cost per option |
+| Exit plan | Designed and rehearsed by the organization | Requires data export and handover terms | Requires assessing data, passwords, MFA, and app dependencies |
 
-Bảng là khung phân tích trách nhiệm, không khẳng định mọi nhà cung cấp có cùng tính năng. Một hợp đồng “managed” có thể chỉ bao gồm vận hành máy chủ, trong khi việc thay đổi realm hoặc khôi phục cấu hình sai vẫn thuộc khách hàng.
+This table is a responsibility analysis framework and does not assert that all providers offer identical features. A "managed" contract might cover only server operations, while realm changes or recovering from misconfiguration remain the customer's job.
 
-Khả năng xuất cấu hình cũng chưa tương đương khả năng chuyển toàn bộ danh tính sang sản phẩm khác. Cần kiểm chứng tính di chuyển của mật khẩu, thông tin liên kết tài khoản, yếu tố xác thực và ngữ nghĩa quyền. Việc ứng dụng dùng OIDC hay SAML giúp chuẩn hóa tích hợp nhưng không tự loại bỏ mọi chi phí chuyển đổi.
+Configuration export capability is also not equivalent to migrating all identities to another product. You must check portability of passwords, account-linking metadata, authentication factors, and permission semantics. Having applications use OIDC or SAML standardizes integration but does not automatically eliminate all switching costs.
 
-## 6. Quy trình quyết định có thể kiểm chứng
+## 6. A Verifiable Decision Process
 
 ```mermaid
 flowchart TD
-    A[Xác định yêu cầu IAM và nguồn danh tính] --> B[Kiểm tra nền tảng sẵn có đáp ứng đến đâu]
-    B --> C[Xác định ràng buộc hạ tầng và dữ liệu]
-    C --> D[So sánh mô hình trách nhiệm và chi phí]
-    D --> E[Thử nghiệm tích hợp và phục hồi]
-    E --> F{Có chủ sở hữu và đáp ứng yêu cầu?}
-    F -->|Có| G[Phê duyệt triển khai với bằng chứng]
-    F -->|Chưa| H[Điều chỉnh phạm vi hoặc mô hình vận hành]
+    A[Identify IAM requirements and identity sources] --> B[Check how far existing platforms meet needs]
+    B --> C[Identify infrastructure and data constraints]
+    C --> D[Compare responsibility models and costs]
+    D --> E[Test integration and recovery]
+    E --> F{Clear owner and requirements met?}
+    F -->|Yes| G[Approve deployment with evidence]
+    F -->|No| H[Adjust scope or operating model]
     H --> D
 ```
 
-Một thử nghiệm hữu ích cần đi xa hơn việc mở được màn hình đăng nhập:
+A useful pilot needs to go further than opening the login screen:
 
-1. Tích hợp ít nhất một ứng dụng và một API đại diện.
-2. Xác minh đăng nhập, đăng xuất, thay đổi quyền và khóa tài khoản theo yêu cầu.
-3. Thử nguồn danh tính hoặc yếu tố xác thực quan trọng đối với hệ thống.
-4. Đo hành vi khi một thành phần lỗi và khi tài nguyên bị giới hạn.
-5. Phục hồi dữ liệu, cấu hình và các secret cần thiết trong môi trường riêng.
-6. Thực hành thay đổi phiên bản theo hướng dẫn tương ứng với phiên bản đã chọn.
-7. Ghi lại phần việc còn thủ công và người chịu trách nhiệm cho từng phần.
+1. Integrate at least one representative application and one API.
+2. Verify login, logout, permission changes, and account locking per requirements.
+3. Test the identity sources or authentication factors critical to the system.
+4. Measure behavior when a component fails and when resources are constrained.
+5. Restore data, configuration, and required secrets in a separate environment.
+6. Practice a version change following the guide for the chosen version.
+7. Document remaining manual tasks and the owner responsible for each part.
 
-Không dùng thử nghiệm để đưa ra một cam kết vượt quá điều đã kiểm chứng. Nếu mới thử lỗi một tiến trình, chưa thể kết luận đã chịu được sự cố toàn vùng hoặc lỗi dữ liệu.
+Do not use a pilot to make commitments beyond what was verified. Having tested only a single process crash does not prove resilience against a full-zone outage or data corruption.
 
-## 7. Ba tình huống lựa chọn
+## 7. Three Selection Scenarios
 
-### Tình huống A: Nền tảng nội bộ có đội vận hành chuyên trách
+### Scenario A: Internal Platform with a Dedicated Operations Team
 
-Tổ chức có nhiều ứng dụng, nguồn người dùng tập trung, hạ tầng riêng và quy trình trực sự cố đã hoạt động. Một nhóm nền tảng nhận trách nhiệm dịch vụ danh tính, có môi trường thử và đã diễn tập phục hồi.
+The organization has many applications, a central user store, private infrastructure, and an active on-call incident process. A platform team takes ownership of the identity service, maintains a staging environment, and has rehearsed recovery.
 
-**Kết luận có điều kiện:** tự vận hành Keycloak là phương án có cơ sở để đánh giá sâu. Bước tiếp theo là kiểm chứng tích hợp, tải, phục hồi và quy trình thay đổi theo yêu cầu thực tế.
+**Conditional conclusion:** self-hosting Keycloak is a well-founded option for deep evaluation. The next step is verifying integration, load, recovery, and change processes against real requirements.
 
-### Tình huống B: Sản phẩm mới với nhóm rất nhỏ
+### Scenario B: New Product with a Very Small Team
 
-Nhóm cần ra mắt nhanh, không có người nhận sự cố ngoài giờ và chưa từng khôi phục cơ sở dữ liệu. Đăng nhập là điều kiện để khách hàng sử dụng sản phẩm.
+The team needs to launch quickly, has no off-hours on-call rotation, and has never restored a database. Login is a prerequisite for customers to use the product.
 
-**Kết luận có điều kiện:** chưa nên đặt dịch vụ danh tính quan trọng vào mô hình tự vận hành hiện tại. Có thể đánh giá nền tảng được vận hành giúp hoặc thu hẹp giai đoạn đầu, đồng thời xác định phần trách nhiệm nhóm vẫn phải đảm nhận.
+**Conditional conclusion:** do not place a critical identity service on a self-hosted model at this stage. Evaluate a managed platform or narrow the initial scope, while clearly identifying the responsibilities the team must still handle.
 
-### Tình huống C: Hệ thống bị giới hạn kết nối bên ngoài
+### Scenario C: System with Restricted Outbound Connectivity
 
-Các ứng dụng phải chạy trong một mạng riêng và cần duy trì đăng nhập khi không thể kết nối ra ngoài. Tổ chức có thể bố trí nhân lực và hạ tầng, nhưng chưa xác minh toàn bộ phụ thuộc của luồng xác thực.
+Applications must run inside a private network and maintain login when outbound connectivity is unavailable. The organization can allocate staff and infrastructure, yet has not verified all dependencies of the authentication flow.
 
-**Kết luận có điều kiện:** tự vận hành có thể phù hợp, song phải kiểm tra cả email, thư mục người dùng, nhà cung cấp danh tính, thời gian hệ thống và các quy trình hỗ trợ. Điều kiện mạng của một thành phần không đại diện cho toàn bộ luồng.
+**Conditional conclusion:** self-hosting can fit, provided email, user directories, identity providers, system time, and support workflows are all verified. Network conditions of one component do not represent the entire flow.
 
-## 8. Hồ sơ quyết định nên giữ lại
+## 8. Decision Records Worth Keeping
 
-Một quyết định có ích cho lần đánh giá sau cần ghi được:
+A decision record useful for future reviews should capture:
 
-- Những yêu cầu IAM cụ thể và phương án đã xem xét.
-- Lý do chọn mô hình vận hành dựa trên ràng buộc thực tế.
-- Chủ sở hữu, người thay thế và trách nhiệm còn thuộc ứng dụng.
-- Mục tiêu sẵn sàng, thời gian phục hồi và mức mất dữ liệu chấp nhận được.
-- Kết quả thử nghiệm, giới hạn chưa kiểm chứng và kế hoạch hoàn thiện.
-- Chi phí dự kiến theo kỳ và thời điểm đánh giá lại.
-- Kế hoạch chuyển đổi nếu giả định ban đầu không còn đúng.
+- Specific IAM requirements and the options considered.
+- Rationale for selecting the operating model based on real constraints.
+- Primary owner, backup owner, and responsibilities remaining with applications.
+- Availability targets, recovery time, and acceptable data loss.
+- Pilot results, unverified limits, and remediation plan.
+- Projected periodic costs and scheduled review date.
+- Transition plan if initial assumptions no longer hold.
 
-Quyết định có thể thay đổi khi số ứng dụng, yêu cầu dữ liệu hoặc năng lực đội ngũ thay đổi. Dấu hiệu lựa chọn tốt là có sự tương xứng giữa yêu cầu, quyền kiểm soát mong muốn và khả năng thực hiện trách nhiệm vận hành.
+The decision can change as the number of applications, data requirements, or team capability evolves. The hallmark of a good choice is alignment between requirements, desired control, and the ability to carry out operational responsibilities.

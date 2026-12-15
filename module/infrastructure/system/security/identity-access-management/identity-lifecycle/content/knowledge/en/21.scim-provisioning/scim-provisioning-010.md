@@ -1,20 +1,20 @@
-# Kiểm thử SCIM provisioning trong quản lý vòng đời danh tính IAM
+# Testing SCIM Provisioning in IAM Identity Lifecycle Management
 
-## 1. Kiểm thử SCIM là gì và tại sao cần thiết?
+## 1. What Is SCIM Testing and Why Is It Necessary?
 
-**Kiểm thử SCIM** là quá trình xác minh một tích hợp **System for Cross-domain Identity Management (SCIM)** có trao đổi và áp dụng đúng các thao tác quản lý tài khoản, thuộc tính và nhóm giữa **provisioning client** với **SCIM service provider** hay không. Kiểm thử không chỉ kiểm tra API có trả HTTP thành công, mà phải chứng minh **danh tính đúng người, quyền đúng phạm vi, trạng thái đúng thời điểm và sai lệch được phát hiện**.
+**SCIM testing** verifies whether a **System for Cross-domain Identity Management (SCIM)** integration accurately exchanges and applies account, attribute, and group management operations between a **provisioning client** and a **SCIM service provider**. Testing must not stop at verifying HTTP success codes; it must prove **the right person's identity, right permission scope, right timing state, and that drift is detected**.
 
-Ví dụ, một nhân viên từ Sales chuyển sang Finance. Bộ IAM/IGA tính quyền cần thêm và cần thu hồi, rồi gửi SCIM PATCH đến ứng dụng SaaS. API trả `200 OK`, nhưng do mapping nhóm sai, người dùng vẫn có nhóm `sales-export`. **Bài kiểm thử chỉ dựa vào HTTP 200 sẽ báo thành công giả**; bài kiểm thử SCIM đủ chiều sâu phải đọc lại tài nguyên, kiểm tra nhóm và đối chiếu với **desired state** của IAM.
+For example, an employee transfers from Sales to Finance. IAM/IGA computes permissions to add and revoke, then sends a SCIM PATCH to the SaaS app. The API returns `200 OK`, yet due to a broken group mapping, the user still holds `sales-export`. **A test relying only on HTTP 200 reports a false pass**; thorough SCIM testing must read back resources, inspect groups, and compare against IAM's **desired state**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, SCIM là một mắt xích của quản lý vòng đời **Joiner–Mover–Leaver (JML)**: chuẩn bị danh tính đã được xác minh, tạo/cập nhật account, quản lý quyền theo RBAC/ABAC, khóa hoặc thu hồi account khi hết quan hệ, kiểm toán và giảm quyền truy cập tồn dư. SCIM thường phối hợp với **IdP, SSO, OAuth/OIDC, hệ thống HRIS, IGA**, ứng dụng đích và cả **service/workload identities**; nhưng SCIM **không phải giao thức xác thực đăng nhập** và không tự quyết định quyền nghiệp vụ.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, SCIM is one link in **Joiner–Mover–Leaver (JML)** lifecycle management: preparing verified identities, creating/updating accounts, managing RBAC/ABAC access, locking or revoking accounts when relationships end, auditing, and reducing residual access. SCIM often works alongside **IdP, SSO, OAuth/OIDC, HRIS, IGA**, target apps, and **service/workload identities**; yet SCIM **is not a login authentication protocol** and does not independently decide business permissions.
 
-**Kết quả học tập:** sau bài này, người đọc có thể lập ma trận kiểm thử SCIM v2, xác định khả năng của service provider, viết test cho User/Group CRUD và PATCH, filter/pagination, đồng bộ JML, xử lý lỗi, retry/idempotency, ETag và an ninh; đồng thời biết **bằng chứng nào đủ để coi provisioning hoặc deprovisioning đã hoàn tất**.
+**Learning outcome:** after this lesson, readers can build a SCIM v2 test matrix, determine service provider capabilities, write tests for User/Group CRUD and PATCH, filtering/pagination, JML sync, error handling, retries/idempotency, ETag, and security—and know **what evidence suffices to consider provisioning or deprovisioning complete**.
 
-> Đối tượng được kiểm thử là **hành vi và trạng thái thực tế** của một tích hợp SCIM đã được cấu hình, không phải giả định rằng mọi service provider đều hỗ trợ toàn bộ tùy chọn của tiêu chuẩn.
+> The subject under test is the **actual behavior and state** of a configured SCIM integration, not an assumption that every service provider supports all optional parts of the standard.
 
-## 2. Ranh giới kiến trúc và hợp đồng SCIM v2
+## 2. Architectural Boundaries and SCIM v2 Contracts
 
-Các đặc tả liên quan gồm **RFC 7643 (SCIM Core Schema)**, **RFC 7644 (SCIM Protocol)** và **RFC 7642 (định nghĩa, yêu cầu và khái niệm)**. SCIM v2 thường triển khai qua HTTPS với tài nguyên **User**, **Group** và những schema mở rộng do service provider hỗ trợ.
+Relevant specifications include **RFC 7643 (SCIM Core Schema)**, **RFC 7644 (SCIM Protocol)**, and **RFC 7642 (Definitions, Overview, Concepts, and Requirements)**. SCIM v2 typically runs over HTTPS with **User**, **Group**, and provider-supported extension schemas.
 
 ```mermaid
 flowchart LR
@@ -25,45 +25,45 @@ flowchart LR
     S --> A["User / Group / application account"]
     A --> O["Observed state / reconciliation"]
     O --> IGA
-    IDP["IdP / SSO / MFA"] -->|OIDC hoặc SAML| APP["Ứng dụng"]
+    IDP["IdP / SSO / MFA"] -->|OIDC or SAML| APP["Application"]
     S --> APP
     APP --> AUTH["Runtime authorization"]
 ```
 
-| Thành phần | Trách nhiệm | Nội dung cần kiểm thử |
+| Component | Responsibility | What Must Be Tested |
 | --- | --- | --- |
-| **Nguồn có thẩm quyền** | HRIS quyết định employment status, hợp đồng quyết định guest, registry quyết định owner workload | Event đúng identity, version, ngày hiệu lực, không đến sai người |
-| **IAM/IGA** | Liên kết danh tính, tính entitlement, áp chính sách và phê duyệt | Desired state, RBAC/ABAC, SoD, không tự mở đặc quyền |
-| **SCIM client** | Dịch quyết định thành lời gọi đến provider | URL, HTTP method, payload, mapping, auth, retry và readback |
-| **SCIM provider** | Quản lý tài nguyên User/Group theo schema và tính năng công bố | ID, attributes, tính duy nhất, cập nhật, lọc, phiên bản, lỗi |
-| **IdP/SSO** | Xác thực và cấp phiên/token đăng nhập | Không đánh đồng SSO thành công với account đã provision |
-| **Ứng dụng/API** | Thực thi quyền ở tài nguyên cụ thể | Kiểm chứng quyền cũ đã hết; xử lý session/token còn tồn tại |
-| **Reconciliation** | So desired state với observed state | Trạng thái cuối, quyền dư, tài khoản mồ côi, ngoại lệ |
+| **Authoritative source** | HRIS decides employment status; contracts decide guests; registry decides workload owners | Events match right identity, version, effective date; never delivered to wrong person |
+| **IAM/IGA** | Links identities, computes entitlements, enforces policies and approvals | Desired state, RBAC/ABAC, SoD, no unauthorized privilege grants |
+| **SCIM client** | Translates decisions into provider API calls | URL, HTTP method, payload, mapping, auth, retries, and readback |
+| **SCIM provider** | Manages User/Group resources per advertised schema and features | IDs, attributes, uniqueness, updates, filtering, versions, errors |
+| **IdP/SSO** | Authenticates and issues login sessions/tokens | Never equate SSO success with provisioned accounts |
+| **Application/API** | Enforces permissions on specific resources | Verify obsolete rights are gone; handle lingering sessions/tokens |
+| **Reconciliation** | Compares desired state against observed state | Final state, residual rights, orphan accounts, exceptions |
 
-**Một SCIM User không nhất thiết tương đương một người lao động duy nhất.** Có thể có nhiều account đích cho một danh tính chuẩn. Trong SCIM, `id` của User là mã tài nguyên do **service provider** cấp; `externalId` là mã tương quan do **client** quản lý trong ngữ cảnh tích hợp và không phải khóa duy nhất toàn cầu được mọi triển khai bảo đảm.
+**One SCIM User does not necessarily equal one single human worker.** A canonical identity can have multiple target accounts. In SCIM, a User's `id` is assigned by the **service provider**; `externalId` is a correlation key managed by the **client** within the integration context and is not guaranteed globally unique across every implementation.
 
-## 3. Các cấp độ kiểm thử cần có
+## 3. Required Testing Layers
 
-Nên kết hợp nhiều lớp kiểm thử, vì một bộ test chỉ gọi SCIM endpoint không thể xác minh toàn bộ lifecycle.
+Combine multiple testing layers, because tests hitting SCIM endpoints alone cannot verify the entire lifecycle.
 
-| Cấp độ | Phạm vi | Ví dụ |
+| Layer | Scope | Examples |
 | --- | --- | --- |
-| **Unit** | Hàm mapping và quyết định cục bộ trong client | Chuyển `employeeNumber` sang `externalId`, tính diff membership |
-| **Contract/conformance** | Hành vi HTTP, SCIM schema và giao thức mà provider công bố hỗ trợ | POST User, PATCH Group, lỗi `scimType`, response `ListResponse` |
-| **Integration** | Connector thật với môi trường kiểm thử của provider | Tạo user, tra `id`, thêm nhóm, đọc lại |
-| **End-to-end JML** | Nguồn HR/IGA → SCIM → account/nhóm → ứng dụng | Joiner cấp quyền; Mover gỡ quyền cũ; Leaver chặn truy cập |
-| **Security/negative** | Xác thực connector, phân quyền, dữ liệu sai, tenant isolation | Token hết hạn, sửa User tenant khác, filter injection |
-| **Reliability** | Timeout, retry, event đến muộn, replication và API rate limit | POST bị timeout sau khi đích đã tạo User |
-| **Performance/operations** | Số lượng lớn, phân trang, giới hạn tài nguyên, backlog | Đồng bộ hàng nghìn account theo quota và latency |
-| **Reconciliation/audit** | Phát hiện sai lệch giữa nguồn quyết định và provider | Quyền trực tiếp ở SaaS còn dù nhóm SCIM đã gỡ |
+| **Unit** | Local mapping and decision functions inside client | Converting `employeeNumber` to `externalId`, computing membership diffs |
+| **Contract/conformance** | HTTP behavior, SCIM schemas, and protocol features advertised by provider | POST User, PATCH Group, `scimType` errors, `ListResponse` responses |
+| **Integration** | Real connector against provider test environment | Create user, read `id`, add group, read back |
+| **End-to-end JML** | HR/IGA source → SCIM → account/group → application | Joiner grants access; Mover removes old access; Leaver blocks access |
+| **Security/negative** | Connector auth, authorization, invalid data, tenant isolation | Expired token, editing User in another tenant, filter injection |
+| **Reliability** | Timeouts, retries, delayed events, replication, API rate limits | POST times out after target already created User |
+| **Performance/operations** | Large volumes, pagination, resource limits, backlogs | Syncing thousands of accounts within quota and latency limits |
+| **Reconciliation/audit** | Detecting drift between deciding source and provider | Direct SaaS grant persists despite SCIM group removal |
 
-**Contract test** kiểm tra sự phù hợp của một SCIM implementation trong phạm vi tính năng đã hỗ trợ; **end-to-end test** kiểm tra kết quả nghiệp vụ và an ninh. Kết quả “đúng chuẩn schema” không tự chứng minh entitlement tại ứng dụng thực tế đã cập nhật.
+**Contract tests** verify conformance of a SCIM implementation within supported features; **end-to-end tests** verify business and security outcomes. Passing “schema conformance” does not prove actual application entitlements updated.
 
-## 4. W1 kiểm thử: đọc khả năng của service provider trước khi viết assertion
+## 4. Test Pre-Work: Read Service Provider Capabilities Before Writing Assertions
 
-Không phải mọi server đều triển khai giống nhau. Trước khi lập bộ test, cần xác định **base URL**, phiên bản, endpoint, yêu cầu xác thực, schema mở rộng và các tính năng mà provider công bố.
+Not all servers implement SCIM identically. Before building a test suite, determine **base URL**, version, endpoints, authentication requirements, extension schemas, and provider-advertised capabilities.
 
-Những endpoint khám phá phổ biến:
+Common discovery endpoints:
 
 ```http
 GET /scim/v2/ServiceProviderConfig HTTP/1.1
@@ -76,7 +76,7 @@ GET /scim/v2/ResourceTypes HTTP/1.1
 Accept: application/scim+json
 ```
 
-Ví dụ **trích đoạn minh họa** của `ServiceProviderConfig` (không phải phản hồi đầy đủ):
+Illustrative **excerpt** of `ServiceProviderConfig` (not a full response):
 
 ```json
 {
@@ -94,69 +94,69 @@ Ví dụ **trích đoạn minh họa** của `ServiceProviderConfig` (không ph�
 }
 ```
 
-Đây chỉ là ví dụ **subset** cho bài học: endpoint thực có thể công bố thêm `documentationUri` và trường khác theo schema. **Không copy cấu hình minh họa làm kết quả thực tế.** Với mỗi provider, ghi lại thông tin đã đọc và xác định điều kiện test:
+This is only a **subset example** for the lesson: real endpoints may also publish `documentationUri` and additional schema fields. **Never copy illustrative configs as actual results.** For each provider, record observed capabilities and set test conditions:
 
-- Nếu `patch.supported=false`, **không gắn nhãn provider sai chuẩn chỉ vì không hỗ trợ PATCH**; kiểm thử đường PUT hoặc cách connector hỗ trợ được công bố.
-- Nếu `filter.supported=false`, không mặc định Search với filter hoạt động; có thể phải dùng mapping account khác.
-- Nếu `sort.supported=false`, không yêu cầu kết quả sắp xếp.
-- Nếu `etag.supported=true`, bổ sung test `If-Match` và xung đột phiên bản.
-- Với `bulk`, chỉ kiểm thử `/Bulk` khi hỗ trợ; giới hạn kích thước/thao tác phải được áp.
-- Đọc `ResourceTypes` và `Schemas` để xác định resource type, `schemaExtensions`, attribute required/optional, `mutability`, `returned`, `uniqueness` và khả năng filtering.
-- Định nghĩa riêng những sai lệch hoặc hạn chế **đã được vendor tài liệu hóa**; ghi nhận đó là giới hạn tích hợp, không âm thầm cho qua lỗi dữ liệu.
+- If `patch.supported=false`, **do not label the provider non-compliant solely for lacking PATCH**; test PUT or the vendor-documented supported path.
+- If `filter.supported=false`, do not assume Search with filter works; another account mapping method may be needed.
+- If `sort.supported=false`, do not assert sorted results.
+- If `etag.supported=true`, add `If-Match` and version-conflict tests.
+- For `bulk`, test `/Bulk` only when supported; enforce size/operation limits.
+- Read `ResourceTypes` and `Schemas` to determine resource types, `schemaExtensions`, required/optional attributes, `mutability`, `returned`, `uniqueness`, and filtering support.
+- Separately document deviations or limits **documented by the vendor**; log them as integration limits rather than silently ignoring data errors.
 
-**Discovery cũng cần xác thực** nếu triển khai yêu cầu; không giả định ba endpoint luôn truy cập công khai.
+**Discovery may also require authentication** depending on deployment; never assume the three endpoints are publicly open.
 
-## 5. Thiết kế dữ liệu thử nghiệm và môi trường an toàn
+## 5. Designing Test Data and Safe Environments
 
-Một bộ kiểm thử SCIM nên dùng **tenant sandbox hoặc vùng staging được ủy quyền**, tài khoản và nhóm có tiền tố riêng, không dựa vào danh tính hoặc dữ liệu nhân viên thật. Bất kỳ thao tác `DELETE`, `active=false` hoặc gỡ group nào cũng phải chạy trên **fixtures kiểm thử có thể sở hữu và dọn dẹp an toàn**.
+A SCIM test suite must use a **sandbox tenant or authorized staging environment**, prefixed test accounts and groups, and never rely on real employee identities or data. Any `DELETE`, `active=false`, or group removal must run strictly on **owned test fixtures that can be safely cleaned up**.
 
-Ví dụ dữ liệu thiết kế:
+Example test data design:
 
-| Thuộc tính | Giá trị giả định | Mục đích |
+| Attribute | Synthetic Value | Purpose |
 | --- | --- | --- |
-| IAM `identityId` | `test-identity-501` | Khóa chuẩn cho đối soát JML |
-| SCIM `externalId` | `it-jml-501` | Correlation do SCIM client kiểm soát |
-| SCIM `userName` | `it.scim.501@example.test` | Username riêng trong sandbox |
-| Provider `id` | Do server trả sau POST | Dùng GET/PATCH/DELETE chính xác |
-| Group cơ bản | `it-employees-basic` | Quyền có thể giữ khi Mover |
-| Group cũ | `it-sales-readers` | Kiểm thử revoke |
-| Group mới | `it-finance-readers` | Kiểm thử grant |
-| Source version | `101`, `102`, `103` | Chặn sự kiện lặp/đến sai thứ tự |
-| Effective time | Thời điểm giả định trong test clock | Kiểm thử trước/sau ngày hiệu lực |
+| IAM `identityId` | `test-identity-501` | Canonical key for JML reconciliation |
+| SCIM `externalId` | `it-jml-501` | Correlation controlled by SCIM client |
+| SCIM `userName` | `it.scim.501@example.test` | Dedicated sandbox username |
+| Provider `id` | Returned by server after POST | Used for exact GET/PATCH/DELETE |
+| Baseline Group | `it-employees-basic` | Access retained during Mover |
+| Old Group | `it-sales-readers` | Tests revocation |
+| New Group | `it-finance-readers` | Tests grant |
+| Source version | `101`, `102`, `103` | Blocks duplicate/out-of-order events |
+| Effective time | Synthetic time in test clock | Tests before/after effective date |
 
-Cần một **test manifest** lưu `requestId`, các provider `id` đã tạo, `externalId`, group IDs và kết quả dọn dẹp. **Không xóa tài nguyên được tìm thấy chỉ bằng tên gần giống fixture**: phải chứng minh tài nguyên thuộc chính test run và đúng tenant.
+Maintain a **test manifest** recording `requestId`, created provider `id`s, `externalId`, group IDs, and cleanup outcomes. **Never delete resources found merely by fuzzy name matching against fixtures**: prove the resource belongs to the exact test run and right tenant.
 
-### Seed data và tính lặp
+### Seed Data and Repeatability
 
-Mỗi lần chạy có thể sinh namespace duy nhất, chẳng hạn `it-scim-20261123-<runId>`, để tránh cạnh tranh giữa worker/CI. Đừng đưa dữ liệu bí mật vào `userName`, `displayName` hay giá trị log. Với test race hoặc event ordering, dùng các sự kiện có version và điều khiển đồng hồ để kết quả có thể tái lập.
+Each run can generate a unique namespace, e.g., `it-scim-20261123-<runId>`, to prevent collisions across workers/CI. Never embed secrets into `userName`, `displayName`, or logs. For race or event-ordering tests, use versioned events and controlled clocks so results are reproducible.
 
-Một bộ thử nghiệm nên phân loại môi trường:
+Test suites should categorize environments:
 
-- **Mock provider:** dùng kiểm tra mapping/validation nhanh, nhưng không đại diện đầy đủ provider thật.
-- **Provider sandbox:** kiểm tra schema, connector, API và hành vi thực tế.
-- **UAT có dữ liệu tổng hợp:** kiểm tra JML và quyền ứng dụng với chính sách gần sản xuất.
-- **Production monitoring:** kiểm tra không phá hoại, đối soát/telemetry theo quyền được cấp; không tùy tiện chạy negative test xóa account thật.
+- **Mock provider:** fast mapping/validation checks, though not fully representative of real providers.
+- **Provider sandbox:** checks schemas, connectors, APIs, and real behavior.
+- **UAT with synthetic data:** tests JML and app permissions against near-production policies.
+- **Production monitoring:** non-destructive checks, reconciliation/telemetry within granted permissions; never run destructive negative tests on live accounts.
 
-## 6. Kiểm tra hợp đồng HTTP, schema và error response
+## 6. Testing HTTP Contracts, Schemas, and Error Responses
 
-SCIM v2 thường dùng `Content-Type: application/scim+json` cho tài nguyên hoặc thông điệp JSON; client gửi `Accept: application/scim+json` khi cần. Cần kiểm tra đúng **HTTP method, path, status, headers, JSON `schemas`, thuộc tính và resource identifiers**.
+SCIM v2 typically uses `Content-Type: application/scim+json` for JSON resources or messages; clients send `Accept: application/scim+json` as needed. Verify exact **HTTP methods, paths, statuses, headers, JSON `schemas`, attributes, and resource identifiers**.
 
-| Lệnh | Kết quả thường kỳ vọng theo giao thức | Kiểm thử cần bổ sung |
+| Command | Typically Expected Protocol Result | Additional Assertions Needed |
 | --- | --- | --- |
-| `POST /Users` | Tạo User, thường `201 Created` và resource/định danh đích | `id`, `Location`/`meta.location` nếu áp dụng, correlation |
-| `GET /Users/{id}` | `200 OK` với User hợp lệ | Đúng target ID, không rò thuộc tính không được đọc |
-| `GET /Users?filter=...` | `200 OK` với `ListResponse` khi filter hỗ trợ | `totalResults`, `Resources`, phân trang |
-| `PUT /Users/{id}` | Thay representation theo điều kiện của schema/provider | Bảo toàn trường readOnly/immutable theo quy tắc, không mất dữ liệu ngoài ý muốn |
-| `PATCH /Users/{id}` | Cập nhật một phần khi `patch.supported=true` | `Operations`, `op`, `path`, `value`, trạng thái cuối |
-| `POST /Groups` | Tạo Group với schema Group | ID Group và membership đúng |
-| `PATCH /Groups/{id}` | Thay membership khi được hỗ trợ | Gán/tháo đúng user, không làm sai group khác |
-| `DELETE /Users/{id}` | Xóa User nếu API và policy cho phép, thường `204 No Content` | Xác minh account không còn truy cập; dữ liệu/retention xử lý riêng |
+| `POST /Users` | Creates User, typically `201 Created` and target resource/ID | `id`, `Location`/`meta.location` if applicable, correlation |
+| `GET /Users/{id}` | `200 OK` with valid User | Exact target ID, no unreadable attributes leaked |
+| `GET /Users?filter=...` | `200 OK` with `ListResponse` when filtering supported | `totalResults`, `Resources`, pagination |
+| `PUT /Users/{id}` | Replaces representation per schema/provider conditions | Preserves readOnly/immutable fields per rules, no unintended data loss |
+| `PATCH /Users/{id}` | Partial update when `patch.supported=true` | `Operations`, `op`, `path`, `value`, final state |
+| `POST /Groups` | Creates Group with Group schema | Accurate Group ID and memberships |
+| `PATCH /Groups/{id}` | Modifies membership when supported | Adds/removes exact user without breaking other groups |
+| `DELETE /Users/{id}` | Deletes User if permitted by API and policy, typically `204 No Content` | Verify account lost access; data/retention handled separately |
 
-**Đừng hardcode “mọi update phải trả HTTP 200”**. Một thao tác thành công có thể có phản hồi resource hoặc không có body theo giao thức và khả năng provider; kiểm tra chi tiết RFC/profile/tài liệu vendor cho từng operation. **Không suy trạng thái cuối chỉ từ status code** nếu có đồng bộ bất đồng bộ hoặc nguồn quyền khác.
+**Never hardcode “every update must return HTTP 200.”** A successful operation may return a resource body or no body per protocol and provider support; consult RFC/profile/vendor docs for each operation. **Never infer final state from status codes alone** if async sync or separate permission sources exist.
 
-### SCIM Error schema
+### SCIM Error Schema
 
-Khi request không hợp lệ, response SCIM có thể chứa schema lỗi:
+On invalid requests, SCIM responses may carry the error schema:
 
 ```json
 {
@@ -167,11 +167,11 @@ Khi request không hợp lệ, response SCIM có thể chứa schema lỗi:
 }
 ```
 
-Kiểm thử phải xác nhận **HTTP status khớp tình huống, dạng lỗi phù hợp và không lộ bí mật nội bộ**. Giá trị `detail` trên đây là ví dụ, không phải câu chữ cố định bắt buộc. Những `scimType` khác có thể gồm `invalidSyntax`, `invalidFilter`, `mutability`, `invalidValue` hoặc `tooMany` theo điều kiện quy định.
+Tests must confirm **HTTP status matches the scenario, error format is valid, and internal secrets are not leaked**. The `detail` text above is illustrative, not fixed required phrasing. Other `scimType` values can include `invalidSyntax`, `invalidFilter`, `mutability`, `invalidValue`, or `tooMany` under defined conditions.
 
-## 7. Test Create User: thêm đúng người, đúng dữ liệu
+## 7. Testing Create User: Adding the Right Person with Accurate Data
 
-**Ca kiểm thử U-01:** tạo một User không có sẵn trong sandbox.
+**Test Case U-01:** create a nonexistent User in sandbox.
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -190,23 +190,23 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-Đây là **request minh họa**; chỉ dùng token dành cho môi trường thử nghiệm, không lưu token thật vào tài liệu. Nếu ghi lại kết quả, phải redaction authorization header và dữ liệu cá nhân.
+This is an **illustrative request**; use only tokens dedicated to test environments and never store live tokens in docs. When logging outcomes, redact authorization headers and PII.
 
-**Những assertion cần có:**
+**Required assertions:**
 
-1. Provider trả kết quả tạo User theo contract đã công bố; payload phản hồi có `schemas` phù hợp.
-2. Provider tạo **`id` thuộc phạm vi service provider**; client lưu mapping `identityId → providerId`.
-3. `externalId` và những attribute do client được phép gán được lưu/biểu diễn theo schema và quy tắc chuẩn hóa đã thống nhất.
-4. GET bằng `id` vừa nhận trả về **đúng một User** trong tenant được phép.
-5. Các thuộc tính do server sở hữu như `meta`, `id` không bị client tự đặt sai hoặc ghi đè.
-6. User có trạng thái mong muốn: `active=true` chỉ khi sự kiện Joiner đã **đến ngày được phép hoạt động** và chính sách cho phép.
-7. Tài khoản xuất hiện trong hệ thống ứng dụng đích sau đồng bộ với giới hạn độ trễ đã thỏa thuận; nếu chỉ kiểm tra SCIM server, ghi rõ **chưa xác minh runtime access**.
+1. Provider returns User creation outcome per published contract; response payload has valid `schemas`.
+2. Provider generates **`id` scoped to the service provider**; client persists `identityId → providerId` mapping.
+3. `externalId` and client-writable attributes are stored/represented per agreed schema and normalization rules.
+4. GET using the returned `id` retrieves **exactly one User** in the authorized tenant.
+5. Server-owned attributes like `meta` and `id` cannot be arbitrarily set or overwritten by the client.
+6. User has expected state: `active=true` only when the Joiner event **reached its active date** and policy permits.
+7. Account appears in the target app after sync within agreed latency bounds; if testing SCIM server alone, explicitly note **runtime access not yet verified**.
 
-**Test âm tính** đi kèm: thiếu `userName` bắt buộc theo schema, `schemas` sai, `userName` trùng, thuộc tính `readOnly` bị ghi không đúng, dữ liệu vượt giới hạn của provider. Không dựa vào hành vi “tự sửa” không được tài liệu hóa.
+**Accompanying negative tests:** missing schema-required `userName`, invalid `schemas`, duplicate `userName`, improper writes to `readOnly` attributes, values exceeding provider limits. Never rely on undocumented “auto-correction” behaviors.
 
-## 8. Test Read, Search, Filter và pagination
+## 8. Testing Read, Search, Filter, and Pagination
 
-SCIM ListResponse có cấu trúc khác một User đơn lẻ. Ví dụ minh họa khi Search trả một kết quả:
+SCIM `ListResponse` differs structurally from a single User. Illustrative example when Search returns one match:
 
 ```json
 {
@@ -226,9 +226,9 @@ SCIM ListResponse có cấu trúc khác một User đơn lẻ. Ví dụ minh h�
 }
 ```
 
-**Test R-01 — GET by id:** dùng chính `id` từ POST, so sánh khóa và dữ liệu đáng tin. Test ID không tồn tại phải cho lỗi phù hợp, không trả nhầm User đầu tiên.
+**Test R-01 — GET by id:** use the exact `id` from POST, comparing keys and reliable fields. Testing a nonexistent ID must return an appropriate error rather than mistakenly returning the first User.
 
-**Test R-02 — Filter:** khi `filter.supported=true`, thử:
+**Test R-02 — Filter:** when `filter.supported=true`, test:
 
 ```text
 userName eq "it.scim.501@example.test"
@@ -237,25 +237,25 @@ userName sw "it.scim."
 emails[type eq "work" and value co "@example.test"]
 ```
 
-Filter cần được **URL-encode đúng** trong HTTP request. Khả năng filter theo từng attribute phụ thuộc schema `filtering` và provider; không mặc định mọi biểu thức đều được hỗ trợ đầy đủ. Nếu provider không hỗ trợ toán tử hoặc attribute, kiểm tra lỗi được tài liệu hóa thay vì lặng lẽ nhận toàn bộ danh sách.
+Filters must be **properly URL-encoded** in HTTP requests. Filter support per attribute depends on schema `filtering` settings and provider; never assume full support for every expression. If the provider rejects an operator or attribute, check for the documented error instead of silently receiving the whole list.
 
-**Test R-03 — Pagination:** khi hỗ trợ truy vấn danh sách, kiểm tra `startIndex`, `count`, `totalResults`, `itemsPerPage`; `startIndex` SCIM sử dụng cách đánh số bắt đầu từ **1**. Tạo nhiều User tổng hợp, thu đủ các trang, loại trừ bỏ sót/trùng theo provider `id`. Nếu dữ liệu thay đổi khi đang phân trang, cần nhận diện tính không ổn định của snapshot, không giả định có transaction nhất quán trên tất cả trang.
+**Test R-03 — Pagination:** when list queries are supported, test `startIndex`, `count`, `totalResults`, and `itemsPerPage`; SCIM `startIndex` uses **1-based** indexing. Create multiple synthetic Users, fetch all pages, and verify zero omissions or duplicates by provider `id`. If data mutates mid-pagination, recognize snapshot instability rather than assuming a consistent transaction across pages.
 
-**Test R-04 — Sorting/attribute selection:** chỉ yêu cầu `sortBy`/`sortOrder` khi `sort.supported=true`; kiểm thử `attributes`/`excludedAttributes` theo schema và cơ chế `returned`. Không kỳ vọng provider trả mật khẩu hay dữ liệu `never` trong response.
+**Test R-04 — Sorting/attribute selection:** request `sortBy`/`sortOrder` only when `sort.supported=true`; test `attributes`/`excludedAttributes` per schema and `returned` settings. Expect passwords or `returned=never` fields never to leak in responses.
 
-## 9. Test Update: PUT và PATCH khác nhau
+## 9. Testing Updates: PUT and PATCH Differ
 
-**PUT** và **PATCH** cùng thay đổi tài nguyên nhưng có ý nghĩa khác nhau. PUT thường thay biểu diễn resource theo quy tắc cập nhật của SCIM; PATCH thực hiện **một tập operation có chủ đích**. Khi viết test, không được xem PUT giống việc chỉ sửa các trường đã liệt kê trong payload mà không quan tâm trường khác.
+**PUT** and **PATCH** both modify resources yet carry different semantics. PUT normally replaces the resource representation per SCIM update rules; PATCH applies **an explicit set of intended operations**. When writing tests, never treat PUT like editing only the fields listed in the payload while ignoring others.
 
-| Điều cần thử | PUT | PATCH |
+| What to Test | PUT | PATCH |
 | --- | --- | --- |
-| Quy tắc cập nhật | Xác định representation thay thế theo schema/provider | `Operations` với `add`, `replace`, `remove` |
-| Attribute không gửi | Cần kiểm tra hành vi theo SCIM mutability và quy tắc của provider | Thông thường không ảnh hưởng attribute ngoài operation |
-| Đối tượng kiểm thử | Tính toàn vẹn resource, field readOnly/immutable, các attribute đa giá trị | Path, subattribute, value filter, atomicity và lỗi |
-| An toàn khi retry | Xem state hiện tại, revision và mapping | Áp thao tác lặp có kiểm soát, tránh grant/revoke sai epoch |
-| Kiểm tra cuối | GET/readback representation | GET/readback các field bị tác động lẫn field không liên quan |
+| Update rules | Verify representation replacement per schema/provider | `Operations` with `add`, `replace`, `remove` |
+| Omitted attributes | Verify behavior per SCIM mutability and provider rules | Typically leaves non-targeted attributes untouched |
+| Test focus | Resource integrity, readOnly/immutable fields, multi-valued attributes | Paths, sub-attributes, value filters, atomicity, and errors |
+| Retry safety | Check current state, revision, and mapping | Apply repeated ops safely; avoid cross-epoch grant/revoke bugs |
+| Final check | GET/readback representation | GET/readback both modified and unrelated fields |
 
-### Ca U-02 — PATCH thay thuộc tính và trạng thái
+### Case U-02 — PATCH Changing Attributes and Status
 
 ```http
 PATCH /scim/v2/Users/sp-user-501 HTTP/1.1
@@ -271,17 +271,17 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-**Assertions:** khi provider hỗ trợ PATCH và path trên, GET lại User phải phản ánh `displayName` mới, `active` đúng; các thuộc tính không nằm trong operation như `externalId` và `userName` phải giữ theo quy tắc schema. Nếu một operation vi phạm mutability, test phải đánh giá toàn bộ request **không bị áp dụng một phần** theo ngữ nghĩa atomicity của SCIM PATCH.
+**Assertions:** when the provider supports PATCH and these paths, GETting the User must reflect the new `displayName` and accurate `active`; attributes outside the operations such as `externalId` and `userName` must persist per schema rules. If one operation violates mutability, tests must verify the entire request **was not partially applied** per SCIM PATCH atomicity semantics.
 
-### Ca U-03 — PUT với payload đầy đủ, không mất thuộc tính
+### Case U-03 — PUT with Complete Payload, Zero Attribute Loss
 
-Để kiểm tra PUT, tạo User có nhiều attribute trước, gửi representation hợp lệ theo schema và xác minh **đúng các field được thay, giữ hoặc xóa theo quy tắc của SCIM và vendor**. Không nên “đoán” yêu cầu rằng server phải giữ mọi field bị bỏ qua; không nên gửi thiếu required field rồi khẳng định lỗi là do backend khi client không đáp ứng contract.
+To test PUT, create a User with multiple attributes first, send a schema-valid representation, and confirm **the right fields are replaced, retained, or cleared per SCIM and vendor rules**. Never “assume” the server preserves every omitted field; never omit required fields and blame the backend when the client broke the contract.
 
-## 10. Test Group và membership: lỗi quyền rất dễ ẩn
+## 10. Testing Groups and Memberships: Where Permission Bugs Hide
 
-Group là nơi nhiều hệ thống ánh xạ entitlement. **Kiểm thử SCIM Group phải xác minh membership thực tế**, không chỉ việc tạo một record nhóm tên đúng.
+Groups are where many systems map entitlements. **SCIM Group testing must verify actual membership**, not just creation of a group record with the right name.
 
-### Ca G-01 — Tạo Group
+### Case G-01 — Create Group
 
 ```http
 POST /scim/v2/Groups HTTP/1.1
@@ -295,9 +295,9 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-`value` là **ID SCIM User tại service provider**, không phải `identityId` của IAM hay email. Nếu provider quy định chỉ tạo Group qua console hoặc không hỗ trợ Group API, bộ test cần phản ánh đúng **contract và giới hạn tích hợp**, không gửi G-01 vô điều kiện.
+`value` is the **SCIM User ID at the service provider**, not IAM `identityId` or email. If the provider allows Group creation only via console or lacks Group APIs, the test suite must reflect **the actual contract and integration limits** rather than firing G-01 unconditionally.
 
-### Ca G-02 — Thêm member bằng PATCH
+### Case G-02 — Add Member via PATCH
 
 ```http
 PATCH /scim/v2/Groups/sp-group-finance HTTP/1.1
@@ -316,9 +316,9 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-**Kết quả kiểm tra:** group có thêm `sp-user-502` đúng một membership theo chính sách, không tạo membership trùng và không gỡ `sp-user-501`. Cách provider biểu diễn `display`, `$ref`, thứ tự member có thể khác; so sánh **tập ID thành viên** thay vì thứ tự JSON.
+**Verification outcome:** the group adds exactly one membership for `sp-user-502` per policy, creates no duplicates, and does not drop `sp-user-501`. Providers may format `display`, `$ref`, and member ordering differently; compare **the set of member IDs** rather than raw JSON ordering.
 
-### Ca G-03 — Gỡ member bằng PATCH
+### Case G-03 — Remove Member via PATCH
 
 ```http
 PATCH /scim/v2/Groups/sp-group-finance HTTP/1.1
@@ -333,23 +333,23 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-**Kết quả kiểm tra:** chỉ `sp-user-501` bị gỡ, các thành viên còn lại vẫn đúng. Đây là SCIM PATCH **valuePath** theo kiểu filter. Nếu provider không hỗ trợ cách biểu diễn cụ thể, xác minh cách update Group được công bố và đánh dấu test theo capability.
+**Verification outcome:** only `sp-user-501` is removed; remaining members stay intact. This uses a filter-style SCIM PATCH **valuePath**. If the provider does not support this specific form, check its documented Group update method and tag tests by capability.
 
-### Các trường hợp cần thêm
+### Additional Cases Needed
 
-- Member không tồn tại hoặc user thuộc tenant khác.
-- Group không tồn tại hoặc không cho thay member.
-- Thêm cùng user hai lần qua hai request; không tạo hai grant hiệu lực.
-- User rời Group A vào Group B; **quyền từ Group A thực sự không còn ở ứng dụng**.
-- User có nhiều đường cấp một quyền: gỡ member ở Group A **không đủ** nếu quyền cũng được cấp trực tiếp hoặc qua Group C.
-- Nhóm lồng nhau và `memberOf`: **không giả định** mọi provider hỗ trợ hoặc suy giống nhau.
-- Đổi displayName không tự đổi quyền nếu ứng dụng map theo Group ID; kiểm tra contract mapping chính xác.
+- Nonexistent member or user belonging to a different tenant.
+- Nonexistent group or group disallowing member edits.
+- Adding the same user twice across two requests; must not produce two effective grants.
+- User leaves Group A and joins Group B; **Group A permissions are genuinely gone in the app**.
+- User has multiple grant paths for one right: removing from Group A **is insufficient** if granted directly or via Group C.
+- Nested groups and `memberOf`: **never assume** all providers support or interpret them identically.
+- Renaming `displayName` does not alter permissions if the app maps by Group ID; check exact mapping contract.
 
-## 11. Test Leaver: active=false, DELETE và deprovisioning
+## 11. Testing Leaver: active=false, DELETE, and Deprovisioning
 
-Đây là nhóm test có tác động bảo mật cao vì liên quan **quyền truy cập tồn dư**. Cần phân biệt **disable account** với **DELETE resource**.
+This test group carries high security impact because it targets **residual access**. Distinguish **account disabling** from **resource DELETE**.
 
-### Ca L-01 — Vô hiệu hóa User theo trạng thái
+### Case L-01 — Status-Based User Deactivation
 
 ```http
 PATCH /scim/v2/Users/sp-user-501 HTTP/1.1
@@ -366,74 +366,74 @@ Authorization: Bearer <TEST_TOKEN>
 
 Assertions:
 
-1. Provider nhận thay đổi nếu hỗ trợ và cho phép ghi `active`.
-2. GET/readback hoặc cơ chế đối soát đáng tin xác nhận User không còn ở trạng thái hoạt động theo contract.
-3. Tài khoản **không thể khởi tạo đăng nhập mới** trong ứng dụng nếu trạng thái `active=false` được tích hợp đúng vào kiểm soát đăng nhập.
-4. Những nhóm/quyền cũ cần thu hồi phải được giải quyết theo lifecycle, không suy từ `active=false`.
-5. **Phiên SSO, access token, refresh token, PAT, API key** đã cấp cần được kiểm tra hoặc thu hồi theo khả năng sản phẩm; SCIM không tự đảm bảo tất cả biến mất.
-6. Quy trình lưu giữ/bàn giao dữ liệu vẫn hoạt động theo chính sách; disable không đồng nghĩa xóa dữ liệu.
+1. Provider accepts the change if `active` is supported and writable.
+2. GET/readback or reliable reconciliation confirms the User is no longer active per contract.
+3. The account **cannot initiate new logins** in the app if `active=false` is properly wired into login checks.
+4. Obsolete groups/permissions must be revoked per lifecycle, not assumed from `active=false`.
+5. Issued **SSO sessions, access tokens, refresh tokens, PATs, and API keys** must be inspected or revoked per product capabilities; SCIM does not auto-clear them all.
+6. Data retention/handover workflows remain intact per policy; disabling does not equate to deleting data.
 
-### Ca L-02 — DELETE resource
+### Case L-02 — DELETE Resource
 
-Chỉ chạy `DELETE /Users/{id}` với user **được tạo riêng cho test** và khi môi trường/đích cho phép xóa. Xác minh response theo contract, truy vấn lại trạng thái, quan sát tác động tài khoản/quyền và đảm bảo không còn user trùng từ nguồn provisioning khác.
+Run `DELETE /Users/{id}` only on **dedicated test users** when the environment/target permits deletion. Verify response per contract, re-query state, observe account/permission impact, and confirm no duplicate users remain from other provisioning sources.
 
-**Không dùng DELETE như một cách thay thế chung cho Leaver.** Nhiều doanh nghiệp cần disable trước và giữ dữ liệu phục vụ retention; xóa quá sớm có thể làm mất tài liệu, audit hoặc đường bàn giao.
+**Never use DELETE as a universal substitute for Leaver.** Many enterprises must disable first and retain data for retention; premature deletion can destroy documents, audits, or handover paths.
 
-### Ca L-03 — Chống tái kích hoạt do sự kiện cũ
+### Case L-03 — Preventing Reactivation from Stale Events
 
-Sau khi xử lý Leaver `version=103`, giả lập nhận lại Joiner/Mover `version=101`. **Đây là test bộ điều phối IAM/connector**, không phải tính năng SCIM server tự hiểu version HRIS. Client phải từ chối áp event cũ hoặc kiểm tra trạng thái nguồn hiện hành, không gọi `active=true` để bật lại account.
+After processing Leaver `version=103`, replay a Joiner/Mover event with `version=101`. **This tests the IAM/connector orchestrator**, not a SCIM server understanding HRIS versions. The client must reject stale events or check current source state—never calling `active=true` to reopen the account.
 
-## 12. Kiểm thử JML từ quyết định đến ứng dụng
+## 12. Testing JML from Decision to Application
 
-Một bài test E2E không dừng ở SCIM API mà đi theo **business event → desired state → provisioning → observed state → quyền thực thi**.
+An E2E test does not stop at the SCIM API; it follows **business event → desired state → provisioning → observed state → enforced permissions**.
 
-| Tình huống | Event và quyết định | SCIM action điển hình | Tiêu chí hoàn tất |
+| Scenario | Event and Decision | Typical SCIM Action | Completion Criteria |
 | --- | --- | --- | --- |
-| **Joiner** | HRIS xác nhận ngày bắt đầu, IGA duyệt vai trò cơ bản | Create User, cập nhật thuộc tính, Add Group | Account đúng người và quyền tối thiểu có hiệu lực đúng ngày |
-| **Pre-hire** | Event đến trước ngày đi làm | Chuẩn bị User ở trạng thái hạn chế hoặc lập lịch | Không thể truy cập trước `effectiveAt` khi policy không cho |
-| **Mover** | Đổi phòng ban hoặc dự án, tính lại RBAC/ABAC | PATCH attributes; Remove Group cũ, Add Group mới | Không giữ quyền cũ; SoD không bị vi phạm trong chuyển đổi |
-| **Leaver** | HRIS/hợp đồng xác nhận kết thúc | PATCH `active=false`, gỡ Group, xử lý account | Đăng nhập/quyền không hợp lệ bị chặn; dữ liệu được xử lý đúng |
-| **Rehire** | Người quay lại với quan hệ mới | Link/Reactivate hoặc tạo mới theo policy | Không phục hồi quyền hoặc credential cũ không được duyệt |
-| **Guest hết hợp đồng** | Contract/sponsor bên tiếp nhận hết hiệu lực | Disable guest, revoke membership | Home IdP còn hoạt động cũng không truy cập được tài nguyên bên tiếp nhận |
-| **Service identity Mover** | Workload đổi owner/môi trường | Cập nhật resource nếu provider có biểu diễn phù hợp; API khác khi cần | Owner, scope, credential và quyền thực tế phản ánh quyết định mới |
+| **Joiner** | HRIS confirms start date, IGA approves baseline roles | Create User, update attributes, Add Group | Right-person account and least-privilege rights active on exact date |
+| **Pre-hire** | Event arrives prior to start date | Stage User in restricted state or schedule | Cannot access prior to `effectiveAt` if policy disallows |
+| **Mover** | Department or project change, recompute RBAC/ABAC | PATCH attributes; Remove old Group, Add new Group | Old permissions gone; zero SoD violations during transition |
+| **Leaver** | HRIS/contract confirms end | PATCH `active=false`, remove Groups, handle account | Invalid logins/permissions blocked; data handled properly |
+| **Rehire** | Person returns under new relationship | Link/Reactivate or create anew per policy | Unapproved legacy rights or credentials never restored |
+| **Expired Guest** | Host contract/sponsor expires | Disable guest, revoke memberships | Active home IdP still cannot access host resources |
+| **Service identity Mover** | Workload changes owner/environment | Update resource if provider models it; other APIs as needed | Owner, scopes, credentials, and actual rights reflect new decision |
 
-**`effectiveAt` của JML không phải attribute bắt buộc trong core SCIM User.** Đây thường là dữ liệu do IAM/orchestrator quản lý; test cần chứng minh bộ điều phối không gửi hoặc kích hoạt hành động trước thời điểm cho phép, thay vì kỳ vọng mọi SCIM provider tự hiểu lịch HR.
+**JML's `effectiveAt` is not a mandatory attribute in core SCIM User.** It is usually managed by IAM/orchestrators; tests must prove the orchestrator does not trigger or enable access before allowed timestamps, rather than expecting SCIM providers to parse HR schedules.
 
-### Kiểm tra phân tách nhiệm vụ (SoD)
+### Testing Segregation of Duties (SoD)
 
-Nếu Mover đưa người từ người lập hóa đơn sang người phê duyệt, test phải bảo đảm không có thời điểm người đó đồng thời giữ các quyền xung đột **ngoài ngoại lệ được chấp thuận**. Tùy policy, bộ điều phối có thể phải gỡ Group A **trước khi** gán Group B. Đây là test **policy/orchestration + SCIM observed state**, không chỉ là test PATCH độc lập.
+If a Mover shifts someone from invoice creator to approver, tests must verify there is no moment where they simultaneously hold conflicting rights **outside an approved exception**. Depending on policy, the orchestrator may have to remove Group A **before** granting Group B. This tests **policy/orchestration + SCIM observed state**, not just standalone PATCHes.
 
-## 13. Correlation, trùng account và idempotency
+## 13. Correlation, Duplicate Accounts, and Idempotency
 
-**Idempotency** là yêu cầu vận hành cực kỳ quan trọng khi mạng không ổn định hoặc nguồn JML gửi lại event. Nếu client gửi POST Create User, provider đã tạo tài khoản nhưng response bị mất, gửi POST mới mù quáng có thể tạo account thứ hai hoặc gây conflict.
+**Idempotency** is an essential operational requirement when networks fluctuate or JML sources replay events. If a client sends POST Create User, the provider creates the account, and the response is lost, blindly sending another POST can create a duplicate account or cause a conflict.
 
-### Test I-01 — POST timeout sau khi server đã tạo
+### Test I-01 — POST Timeout After Server Creation
 
-1. Cho môi trường test mô phỏng kết nối mất sau khi provider hoàn tất POST.
-2. Client đánh dấu trạng thái **unknown**, không lập tức tạo username khác.
-3. Client tìm account theo `provider id` đã biết hoặc khóa tương quan `externalId`/`userName` theo contract đã được xác minh.
-4. Nếu thấy một resource khớp **duy nhất**, client ghi nhận kết quả tạo trước đó; nếu mơ hồ, chuyển review.
-5. Retry phải đảm bảo cuối cùng **chỉ một account** gắn với danh tính chuẩn.
+1. Have the test environment simulate connection drop after the provider completes POST.
+2. Client marks state **unknown**, rather than immediately picking another username.
+3. Client looks up the account by known `provider id` or verified correlation keys `externalId`/`userName` per contract.
+4. If a **unique** matching resource is found, client records the prior creation outcome; if ambiguous, route to review.
+5. Retries must guarantee **only one final account** linked to the canonical identity.
 
-**SCIM không định nghĩa một header idempotency-key chung bắt buộc cho mọi provider.** Nếu provider hỗ trợ cơ chế riêng, kiểm thử đúng tính năng đó; nếu không, idempotency được thực hiện ở client thông qua state ledger, mapping ổn định, kiểm tra uniqueness và readback.
+**SCIM defines no universal mandatory idempotency-key header across all providers.** If a provider offers a proprietary feature, test that feature; otherwise implement client-side idempotency via state ledgers, stable mappings, uniqueness checks, and readback.
 
-### Test I-02 — Event lặp
+### Test I-02 — Duplicate Events
 
-Gửi hai lần một event Mover có cùng `eventId`. Client không được tạo thêm group grant hoặc xóa/khôi phục quyền ngoài kế hoạch. Lưu `eventId`, policy version, account mapping và các operation đã được xác nhận.
+Replay a Mover event with the exact same `eventId` twice. The client must not create extra group grants or unintended removals/restorations. Log `eventId`, policy version, account mapping, and confirmed operations.
 
-### Test I-03 — Rehire và lifecycle generation
+### Test I-03 — Rehire and Lifecycle Generations
 
-Leaver phiên bản `105` làm account bị vô hiệu; sau đó Rehire `generation=2` được phê duyệt. Một retry của Leaver cũ không được disable account trong giai đoạn rehire mới. Bài test phải kiểm tra **nguồn có thẩm quyền, version/generation và trạng thái mới nhất** trước khi thực thi SCIM operation.
+Leaver version `105` disables an account; later, Rehire `generation=2` is approved. A retry of the old Leaver must not disable the account under the new rehire generation. Tests must check **authoritative source, version/generation, and latest state** before executing SCIM operations.
 
-### Khóa đối chiếu không dùng email đơn lẻ
+### Correlation Keys Must Not Rely on Email Alone
 
-Email hoặc tên đăng nhập có thể đổi hay được tái sử dụng. Test correlation nên có các ca đổi tên, đổi email, nhiều tenant, cùng email nhưng hai chủ thể khác nhau và hai account lịch sử liên quan một người. Hệ thống phải dùng `identityId` chuẩn và provider resource ID đã xác minh; không tự nối hai user chỉ vì tên giống nhau.
+Emails or usernames can change or be recycled. Correlation tests should cover name changes, email changes, multi-tenant setups, shared email across two subjects, and two historical accounts tied to one person. Systems must use canonical `identityId` and verified provider resource IDs—never auto-linking two users solely because names look alike.
 
-## 14. Kiểm thử đồng thời, ETag và cập nhật có điều kiện
+## 14. Testing Concurrency, ETag, and Conditional Updates
 
-Nếu service provider công bố `etag.supported=true`, có thể sử dụng **entity tag** của resource và HTTP conditional requests như `If-Match` để hạn chế lost update.
+If a service provider advertises `etag.supported=true`, resource **entity tags** and HTTP conditional requests like `If-Match` help curb lost updates.
 
-Ví dụ luồng test:
+Example test flow:
 
 ```http
 GET /scim/v2/Users/sp-user-501 HTTP/1.1
@@ -455,44 +455,44 @@ Authorization: Bearer <TEST_TOKEN>
 }
 ```
 
-Đoạn này là **minh họa trình tự hai HTTP message**; giá trị ETag do provider cung cấp và không thể tự đoán. Sau GET, nếu một client khác đã sửa tài nguyên, request dùng **ETag cũ** thường phải bị từ chối với `412 Precondition Failed` khi precondition được hỗ trợ đúng.
+This snippet **illustrates a two-HTTP-message sequence**; ETag values come from the provider and cannot be guessed. After GET, if another client modifies the resource, requests carrying the **stale ETag** must normally be rejected with `412 Precondition Failed` when preconditions are properly supported.
 
-Bộ test nên gồm:
+Test suite should cover:
 
-- `If-Match` đúng version → thay đổi được áp dụng, readback đúng.
-- `If-Match` cũ → lỗi phù hợp, không ghi đè bản mới.
-- Hai client đồng thời sửa cùng User hoặc Group → không mất membership/quyền mới.
-- Provider không hỗ trợ ETag → dùng chiến lược retry/readback và serialize ở client thay vì kỳ vọng điều kiện không được công bố.
+- Matching `If-Match` version → update applied, readback accurate.
+- Stale `If-Match` → appropriate error, newer version not overwritten.
+- Two clients concurrently editing the same User or Group → no lost memberships/rights.
+- Provider lacks ETag support → use client-side retry/readback and serialization instead of expecting unadvertised preconditions.
 
-**ETag không thay thế version của HRIS/JML.** ETag thể hiện phiên bản của resource **tại provider**, còn `sourceVersion` thể hiện thứ tự quyết định nghiệp vụ; phải kiểm tra cả hai lớp để chống event đến muộn.
+**ETag does not replace HRIS/JML versions.** ETag tracks resource version **at the provider**, whereas `sourceVersion` tracks business decision order; check both layers to block late events.
 
-## 15. Kiểm thử lỗi dữ liệu, schema và thuộc tính
+## 15. Testing Data, Schema, and Attribute Errors
 
-Negative test cần chứng minh provider và client **từ chối hoặc xử lý an toàn** các payload sai thay vì âm thầm tạo quyền/định danh sai.
+Negative tests must prove providers and clients **reject or safely handle** bad payloads instead of silently creating invalid permissions or identifiers.
 
-| Nhóm test | Dữ liệu đầu vào | Assertion |
+| Test Group | Input Data | Assertion |
 | --- | --- | --- |
-| Thiếu trường required | User thiếu `userName` khi required | Lỗi phù hợp, không có account hợp lệ được tạo |
-| Sai kiểu | `active` gửi chuỗi `"true"` thay vì boolean | Schema/validation lỗi, không tự cho phép |
-| Sai schema URN | `schemas` không nhận diện hoặc thiếu schema bắt buộc | Lỗi phù hợp, không áp thay đổi ngoài contract |
-| Sai mutability | Sửa `id` hoặc attribute `readOnly` | Không được thay đổi định danh do server sở hữu |
-| Sai uniqueness | Hai User cùng `userName` trong phạm vi uniqueness của server | Không tạo hai tài khoản không phân biệt được |
-| Sai path PATCH | Path không có hoặc không được phép | Lỗi SCIM thích hợp; tránh cập nhật một phần |
-| PATCH nhiều bước có một bước lỗi | Step 1 sửa hợp lệ, step 2 vi phạm schema | **Atomicity:** không để step 1 trở thành trạng thái cuối |
-| Giá trị mảng sai | Member thiếu ID hoặc sai kiểu | Không gán nhầm quyền |
-| Định danh không tồn tại | GET/PATCH ID lạ | `404` hoặc lỗi tương ứng theo ngữ cảnh |
-| Giá trị quá dài | `displayName`, `userName` vượt giới hạn | Lỗi có kiểm soát, không crash/ghi nửa dữ liệu |
-| Attribute extension | Trường vendor extension không có trong schema đã đăng ký | Xử lý theo schema/provider, không tùy tiện tin dữ liệu |
+| Missing required field | User missing `userName` when required | Appropriate error; no valid account created |
+| Wrong type | `active` sent as string `"true"` instead of boolean | Schema/validation error; not auto-accepted |
+| Wrong schema URN | Unrecognized `schemas` or missing required schema | Appropriate error; no out-of-contract changes |
+| Wrong mutability | Editing `id` or `readOnly` attribute | Server-owned identifiers unaltered |
+| Wrong uniqueness | Two Users sharing `userName` in server uniqueness scope | Never creates two indistinguishable accounts |
+| Bad PATCH path | Nonexistent or disallowed path | Appropriate SCIM error; no partial update |
+| Multi-step PATCH with one bad step | Step 1 valid edit, step 2 violates schema | **Atomicity:** step 1 must not persist as final state |
+| Bad array value | Member missing ID or wrong type | No accidental permission grant |
+| Nonexistent ID | GET/PATCH unknown ID | `404` or context-appropriate error |
+| Oversized value | `displayName`, `userName` exceeding limits | Controlled error; no crash or truncated write |
+| Extension attribute | Unregistered vendor extension field | Handled per schema/provider; never blindly trusted |
 
-**Khi provider cố ý chuẩn hóa input theo schema**, test phải kiểm tra kết quả đã chuẩn hóa là **an toàn và có thể giải thích**, thay vì mặc định mọi biến đổi đều là lỗi. Không nên dùng assertion mơ hồ như “trả 400 là được” cho mọi ca; nên xác minh cả **resource không bị thay đổi trái phép**.
+**When a provider intentionally normalizes input per schema**, tests should verify the normalized result is **safe and explainable**, rather than treating all transformations as bugs. Avoid vague assertions like “400 is fine” everywhere; also assert **the resource was not modified unlawfully**.
 
-### Đặc tính đa trị
+### Multi-Valued Characteristics
 
-Các attribute như `emails`, `phoneNumbers`, `members` có thể đa giá trị. Bộ test cần kiểm tra `primary`, `type`, thay/xóa một phần tử, điều kiện duy nhất khi schema áp đặt và tính toàn vẹn những phần tử khác. Không so sánh mảng theo thứ tự nếu schema/contract không hứa bảo toàn thứ tự.
+Attributes such as `emails`, `phoneNumbers`, and `members` can be multi-valued. Test suites must check `primary`, `type`, replacing/removing one element, uniqueness constraints when enforced by schema, and integrity of remaining elements. Never compare arrays by order unless the schema/contract guarantees order preservation.
 
-## 16. Kiểm thử filter, escaping, Unicode và chống injection
+## 16. Testing Filters, Escaping, Unicode, and Injection Defense
 
-SCIM filter có cú pháp riêng, khác SQL và LDAP filter. Ví dụ:
+SCIM filters use their own syntax, distinct from SQL and LDAP filters. Examples:
 
 ```text
 userName eq "it.scim.501@example.test"
@@ -502,90 +502,90 @@ active eq true
 not (active eq false)
 ```
 
-Khi nhận username do hệ thống khác cung cấp, **không ghép chuỗi filter từ dữ liệu chưa được escape/encode**. Client phải escape giá trị chuỗi SCIM đúng cú pháp và URL-encode query; không dùng hàm escape **LDAP filter** để tạo **SCIM filter** vì hai ngôn ngữ khác nhau.
+When receiving usernames from another system, **never build filter strings via unescaped/unencoded concatenation**. Clients must escape SCIM string values syntactically and URL-encode queries; never use **LDAP filter** escaping functions for **SCIM filters**, as the languages differ.
 
-Các ca cần kiểm thử:
+Cases to test:
 
-1. Giá trị chứa dấu ngoặc kép, dấu gạch chéo ngược, dấu `&`, `+`, `%`, ký tự Unicode có dấu và khoảng trắng.
-2. Input filter cố tình sai cú pháp → lỗi có kiểm soát, không trả toàn bộ Users nếu filter bị bỏ qua.
-3. Filter truy vấn tài khoản tenant khác → không rò tài nguyên vượt phạm vi token/tenant.
-4. Filter phức tạp/deep hoặc kết quả lớn → giới hạn size/time/rate phù hợp, không gây cạn tài nguyên.
-5. So khớp và phân biệt hoa/thường theo **schema matching rule/caseExact**, không tự giả định giống so sánh Java thông thường.
-6. Dữ liệu Unicode có dạng chuẩn hóa khác nhau → không gộp nhầm danh tính; cách normalize phải được tài liệu hóa.
-7. Khi lọc không hỗ trợ, connector có đường thay thế được duyệt; không tải toàn bộ danh bạ vượt quyền rồi lọc tại client.
+1. Values containing double quotes, backslashes, `&`, `+`, `%`, accented Unicode characters, and spaces.
+2. Intentionally malformed filter input → controlled error; never return all Users by ignoring the filter.
+3. Filter querying accounts in another tenant → zero leakage beyond token/tenant scope.
+4. Complex/deep filters or large results → enforce size/time/rate caps to avoid resource exhaustion.
+5. Matching and case sensitivity per **schema matching rules/`caseExact`**, never assuming standard Java string equality.
+6. Unicode inputs in different normalization forms → never conflate distinct identities; document normalization rules.
+7. When filtering is unsupported, connector uses an approved fallback; never download the entire directory over-privileged and filter client-side.
 
-**Test bảo mật không nên dùng dữ liệu hoặc tài khoản production.** Có thể fuzz filter và payload ở sandbox với giới hạn yêu cầu để tránh gây DoS hoặc làm rò PII.
+**Security tests should not run on production data or accounts.** Fuzz filters and payloads in sandboxes under request caps to prevent DoS or PII leaks.
 
-## 17. Kiểm thử xác thực và phân quyền của SCIM connector
+## 17. Testing SCIM Connector Authentication and Authorization
 
-Một SCIM endpoint thường có đặc quyền lớn: có thể tạo/khóa account và thay nhóm. Vì vậy **bảo vệ credential của provisioning client là một hạng mục an ninh trọng yếu**.
+A SCIM endpoint typically holds high privilege: able to create/lock accounts and alter groups. Thus, **protecting provisioning client credentials is a critical security item**.
 
-### Những ca cần có
+### Cases to Include
 
-| Ca | Mục tiêu | Kết quả kỳ vọng |
+| Case | Objective | Expected Result |
 | --- | --- | --- |
-| Không token | Kiểm tra endpoint có yêu cầu authentication khi chính sách bắt buộc | Từ chối truy cập, không lộ tài nguyên |
-| Token sai/hết hạn | Kiểm tra validation | Không cho read/write ngoài quyền |
-| Token read-only thử PATCH | Kiểm tra authorization | Từ chối thay đổi, state không đổi |
-| Token tenant A sửa User tenant B | Kiểm tra tenant isolation | Từ chối và không lộ thông tin nhạy cảm |
-| Token được cấp cho ứng dụng khác | Kiểm tra audience/scope khi công nghệ hỗ trợ | Không chấp nhận sai ngữ cảnh |
-| Connector chỉ được sửa Group thường thử Group admin | Kiểm tra least privilege | Không cho tự nâng quyền |
-| Mạng không bảo vệ | Kiểm tra chính sách TLS/transport | Không gửi credential trên kết nối không an toàn |
-| Thu hồi credential connector | Kiểm tra phản ứng khi secret/token bị thu hồi | Yêu cầu mới bị từ chối theo contract |
-| Audit thao tác đặc quyền | Có thể truy vết ai thay group/active | Có trace an toàn, không lộ bearer token |
+| Missing token | Check whether endpoint enforces auth per policy | Access denied; no resources exposed |
+| Invalid/expired token | Check validation | Disallows out-of-scope read/write |
+| Read-only token tries PATCH | Check authorization | Mutation denied; state unchanged |
+| Tenant A token edits Tenant B User | Check tenant isolation | Denied without leaking sensitive info |
+| Token issued for another app | Check audience/scope if supported by tech | Rejected as wrong context |
+| Connector scoped to regular Groups tries admin Group | Check least privilege | Self-escalation denied |
+| Unencrypted transport | Check TLS/transport policy | Never send credentials over insecure connections |
+| Revoked connector credential | Check behavior after secret/token revocation | New requests rejected per contract |
+| Auditing privileged ops | Trace who altered group/active | Safe trace without exposing bearer tokens |
 
-**RFC SCIM không buộc mọi service provider phải dùng cùng một cách OAuth.** Cơ chế xác thực/ủy quyền của SCIM API được triển khai theo chính sách và khả năng vendor; test phải xác định token issuance, scope và thời hạn theo contract thực. Nếu dùng OAuth bearer token, phải bảo vệ secret, audience, mTLS khi áp dụng và giới hạn quyền theo môi trường.
+**The SCIM RFCs do not force every service provider to use identical OAuth setups.** SCIM API authentication/authorization follows vendor policy and capabilities; tests must validate token issuance, scopes, and lifetimes per actual contract. If using OAuth bearer tokens, protect secrets, audiences, mTLS where applicable, and environment scoping.
 
-### Chống cross-tenant và cấp quyền ngoài luồng
+### Preventing Cross-Tenant and Out-of-Band Grants
 
-Một token có quyền gọi SCIM **không được mặc nhiên được sửa mọi tenant hoặc mọi nhóm đặc quyền**. Kiểm thử tối thiểu gồm quyền của connector trên User/Group được phân vùng, hành vi query list và quy tắc không để externalId hoặc query filter làm thay đổi phạm vi tenant.
+A token allowed to call SCIM **must not automatically edit every tenant or privileged group**. Minimal tests cover connector rights over partitioned Users/Groups, list query behavior, and rules preventing `externalId` or query filters from crossing tenant boundaries.
 
-Với các nhóm `admins` hoặc quyền đặc biệt, IGA/owner phải có quyết định đã được phê duyệt trước khi client gửi membership. SCIM chỉ là kênh thực thi: **authorization của connector** và **governance của quyền người dùng** là hai lớp khác nhau.
+For `admins` groups or special privileges, IGA/owners must record approved decisions before the client sends memberships. SCIM is solely the execution channel: **connector authorization** and **user permission governance** are two distinct layers.
 
-## 18. Kiểm thử an toàn thông tin, log và bảo vệ PII
+## 18. Testing Information Security, Logging, and PII Protection
 
-SCIM trao đổi thông tin danh tính; nhiều payload chứa dữ liệu cá nhân. Test nên chứng minh:
+SCIM exchanges identity data; many payloads carry personal information. Tests should prove:
 
-- Client không log `Authorization` header, access token, client secret, mật khẩu, private key hoặc raw reset token.
-- Error response không trả stack trace, credential của backend, query nội bộ hoặc dữ liệu người dùng ngoài phạm vi.
-- Bộ log có `requestId`, target ID tham chiếu an toàn, thời gian, operation, kết quả và `sourceEventId`, đủ truy vết mà không sao chép toàn bộ payload.
-- Kênh kết nối dùng **TLS với kiểm tra chứng chỉ và hostname**; không tắt verify để “test cho qua”.
-- Connector không tự gửi trường không cần thiết; dữ liệu được giảm theo **data minimization**, schema và chính sách riêng tư.
-- PII trong fixture được tổng hợp giả, có quy trình hủy và giới hạn retention.
-- Truy vấn `GET /Users`/filter chỉ trả những thuộc tính mà client có quyền đọc.
-- Trường password hoặc dữ liệu có quy tắc `returned=never` không bị lộ trong response khi áp dụng.
-- Token của môi trường test không được vô tình dùng trên production; cấu hình endpoint được allowlist và tách secrets.
+- Clients never log `Authorization` headers, access tokens, client secrets, passwords, private keys, or raw reset tokens.
+- Error responses never expose stack traces, backend credentials, internal queries, or out-of-scope user data.
+- Logs capture `requestId`, safe target ID references, timestamps, operations, outcomes, and `sourceEventId`—traceable without dumping entire payloads.
+- Transport uses **TLS with certificate and hostname verification**; never disable verification just to “pass tests.”
+- Connectors avoid sending unnecessary fields; payloads obey **data minimization**, schemas, and privacy policies.
+- PII in fixtures is synthetic, with defined cleanup and retention limits.
+- `GET /Users`/filter queries return only attributes the client is authorized to read.
+- Password fields or `returned=never` data do not leak in responses where applicable.
+- Test tokens cannot accidentally hit production; endpoints are allowlisted and secrets isolated.
 
-**SCIM không yêu cầu lưu hoặc phát tán password của người dùng tới mọi SaaS.** Khi ứng dụng dùng SSO qua IdP/OIDC/SAML, nên tránh tạo một đường quản lý mật khẩu local mới nếu không cần thiết. Việc đăng nhập, MFA và session phải được test ở lớp IdP/ứng dụng tương ứng.
+**SCIM does not require storing or distributing user passwords to every SaaS app.** When apps use SSO via IdP/OIDC/SAML, avoid creating a parallel local password path unnecessarily. Sign-in, MFA, and sessions must be tested at the IdP/application layers.
 
-## 19. Kiểm thử độ bền: timeout, retry, rate limit và partial success
+## 19. Testing Resilience: Timeouts, Retries, Rate Limits, and Partial Success
 
-Tích hợp provisioning thường là hệ thống phân tán: HRIS event, IAM policy, queue, SCIM client, provider và ứng dụng cùng tham gia. Một response thành công không đồng nghĩa toàn bộ workflow thành công **tức thì**; một timeout cũng không chứng minh yêu cầu chưa được áp dụng.
+Provisioning integrations are distributed systems: HRIS events, IAM policies, queues, SCIM clients, providers, and apps all participate. A success response does not mean the full workflow succeeded **instantly**; nor does a timeout prove the request wasn't applied.
 
-| Sự cố giả lập | Cách client nên phản ứng | Assertion |
+| Simulated Fault | How Client Should React | Assertion |
 | --- | --- | --- |
-| Mất mạng trước khi gửi | Retry theo policy khi nguồn vẫn hợp lệ | Không đổi target ngoài dự kiến |
-| Mất response sau POST đã tạo | Readback/correlation trước retry | Không tạo trùng account |
-| `429 Too Many Requests` | Throttle/backoff, tôn trọng `Retry-After` nếu có | Không flood provider, backlog được theo dõi |
-| `503 Service Unavailable` | Retry có giới hạn và jitter khi phù hợp | Không bỏ event; có alert nếu quá hạn |
-| `401/403` | Điều tra credential/quyền, không retry vô hạn như lỗi mạng | Không tự thay token hay mở quyền |
-| `409 Conflict` khi Create | Kiểm tra uniqueness/correlation | Không tự chọn username khác rồi gán nhầm identity |
-| `412 Precondition Failed` | Refresh ETag/observed state và tính lại kế hoạch | Không ghi đè thay đổi đồng thời |
-| Provider áp PATCH nhưng readback trễ | Poll với timeout/SLA hợp lệ | Không kết luận ngay “chưa áp” hoặc “đã xong” sai |
-| Một đích thành công, đích khác lỗi | Workflow `PARTIAL`, retry đúng đích | Không tuyên bố JML hoàn tất |
-| Mover đến sau Leaver | Kiểm tra source version/current state | Không tái cấp quyền đã bị thu hồi |
+| Network drop before send | Retry per policy if source remains valid | No unintended target changes |
+| Lost response after POST created | Readback/correlation before retry | Zero duplicate accounts |
+| `429 Too Many Requests` | Throttle/backoff; honor `Retry-After` if present | No provider flooding; backlog monitored |
+| `503 Service Unavailable` | Bounded retry with jitter where appropriate | Event not dropped; alerts on SLA breach |
+| `401/403` | Investigate credential/rights; do not retry endlessly like network glitches | Never swap tokens or widen rights arbitrarily |
+| `409 Conflict` on Create | Check uniqueness/correlation | Never pick another username and mis-bind identity |
+| `412 Precondition Failed` | Refresh ETag/observed state and recompute plan | Never overwrite concurrent edits |
+| Provider applies PATCH with delayed readback | Poll within valid timeout/SLA | Never jump to wrong “unapplied” or “done” conclusions |
+| One target succeeds, another fails | Workflow `PARTIAL`, retry failed target | Never declare JML complete |
+| Mover arrives after Leaver | Check source version/current state | Never re-grant revoked access |
 
-### Backoff và giới hạn tài nguyên
+### Backoff and Resource Limits
 
-Retry nên có **giới hạn số lần/thời gian, exponential backoff có jitter, dead-letter hoặc escalation**, và tách các lỗi không nên retry (`400` do schema sai, `403` do thiếu quyền) khỏi lỗi có thể tạm thời. Nếu `Retry-After` có mặt và có ý nghĩa, client phải tôn trọng theo chính sách.
+Retries should enforce **attempt/duration bounds, exponential backoff with jitter, dead-lettering or escalation**, separating non-retryable errors (`400` bad schema, `403` missing rights) from transient ones. When `Retry-After` is present and valid, clients must honor it per policy.
 
-**Không rollback quyền một cách mù quáng.** Nếu quyền cũ bị thu hồi để bảo đảm SoD rồi grant mới lỗi, rollback lập tức có thể phục hồi một đặc quyền không còn được phép. Quy trình khắc phục phải so lại desired state hiện hành.
+**Never blindly roll back permissions.** If an old right was revoked for SoD and the new grant failed, instant rollback can restore a disallowed privilege. Recovery workflows must re-evaluate current desired state.
 
-## 20. Test harness và cơ chế assertion tự động
+## 20. Test Harnesses and Automated Assertions
 
-Một bộ kiểm thử tự động có thể dùng Postman/Newman, framework HTTP test, Java integration tests hoặc công cụ riêng. Dù dùng công cụ nào, **logic quan trọng là stateful test + readback + cleanup**.
+An automated test suite can use Postman/Newman, HTTP test frameworks, Java integration tests, or custom tooling. Regardless of tooling, **the core logic is stateful tests + readback + cleanup**.
 
-### Mẫu bộ chạy test bằng giả mã
+### Pseudocode Test Runner Example
 
 ```text
 runScimConformanceAndJmlTests(sandbox):
@@ -632,165 +632,165 @@ runScimConformanceAndJmlTests(sandbox):
         reportUncleanedResourcesForManualReview()
 ```
 
-Giả mã có các hàm minh họa, **không phải SDK SCIM cụ thể**. Trong triển khai thực, một số provider không cho tạo Group qua API hoặc không cho xóa User; test harness phải đọc capability và hợp đồng trước, dùng **skip có lý do** thay vì silently pass.
+The pseudocode contains illustrative functions, **not a concrete SCIM SDK**. In real deployments, some providers forbid creating Groups via API or deleting Users; the test harness must read capabilities and contracts upfront and apply **reasoned skips** instead of silently passing.
 
-### Assertion helper nên kiểm tra gì?
+### What Assertion Helpers Should Check
 
-- **Schema assertion:** kiểm tra `schemas`, kiểu dữ liệu, resource ID, required/returned/mutability.
-- **Identity assertion:** mapping `identityId ↔ externalId ↔ provider id`, đúng tenant.
-- **State assertion:** User/Group readback theo điều kiện, không so sánh JSON thuần bằng thứ tự field.
-- **Policy assertion:** quyền mới/cũ theo RBAC/ABAC, ngày hiệu lực, SoD, ngoại lệ.
-- **Security assertion:** credential connector, tenant boundary, authorization, không rò secret.
-- **Operational assertion:** retry/partial/audit và giới hạn thời gian đạt desired state.
-- **Cleanup assertion:** các đối tượng được test tạo đã xóa/disable theo chính sách sandbox, không còn paid seat hoặc quyền ngoài ý muốn.
+- **Schema assertions:** verify `schemas`, types, resource IDs, required/returned/mutability.
+- **Identity assertions:** `identityId ↔ externalId ↔ provider id` mapping, exact tenant.
+- **State assertions:** conditional User/Group readback, never comparing raw JSON by field order.
+- **Policy assertions:** new/old RBAC/ABAC rights, effective dates, SoD, exceptions.
+- **Security assertions:** connector credentials, tenant boundaries, authorization, zero leaked secrets.
+- **Operational assertions:** retries/partials/audits and time-to-converge limits.
+- **Cleanup assertions:** test-created objects deleted/disabled per sandbox policy, no paid seats or stray rights left behind.
 
-Một “pass” đáng tin cần lưu **input tổng hợp, request ID, thời điểm, expected state, observed state và kết quả kiểm tra**, chứ không chỉ chữ “HTTP 2xx”.
+A trustworthy “pass” records **synthetic inputs, request ID, timestamps, expected state, observed state, and check outcomes**, rather than just “HTTP 2xx.”
 
-## 21. Ma trận ca kiểm thử SCIM tối thiểu
+## 21. Minimum SCIM Test Case Matrix
 
-Dưới đây là một **bộ ca chuẩn khởi đầu**. Tên ID và kết quả chỉ để tổ chức test; mỗi nhóm phải được điều chỉnh theo capability thực tế của provider.
+Below is a **starter baseline suite**. IDs and outcomes are for test organization; adapt each group to actual provider capabilities.
 
-| ID | Nhóm | Ca kiểm thử | Tiêu chí đạt |
+| ID | Group | Test Case | Pass Criteria |
 | --- | --- | --- | --- |
-| D-01 | Discovery | Đọc `ServiceProviderConfig` | Cấu hình có schema và khả năng được công bố rõ |
-| D-02 | Discovery | Đọc `Schemas`/`ResourceTypes` | Biết chính xác User/Group và extension hỗ trợ |
-| U-01 | User | POST User hợp lệ | Đúng provider ID, mapping, trạng thái |
-| U-02 | User | GET User theo provider ID | Đúng User, không rò field |
-| U-03 | User | POST thiếu required field | Không tạo account không hợp lệ |
-| U-04 | User | POST trùng `userName` | Không có account trùng trái uniqueness |
-| U-05 | User | PATCH thay thuộc tính | Chỉ những trường hợp lệ thay đổi |
-| U-06 | User | PUT representation hợp lệ | Trạng thái cuối đúng schema/contract |
-| U-07 | User | PATCH nhiều operation có một lỗi | Không bị áp dụng một phần |
-| R-01 | Search | Filter đúng User | Trả đúng chủ thể và tenant |
-| R-02 | Search | Filter sai cú pháp | Lỗi phù hợp, không bỏ qua filter |
-| R-03 | Search | Pagination nhiều trang | Không bỏ sót/trùng trong điều kiện test |
-| R-04 | Search | Attribute selection | Đúng quyền đọc, không trả dữ liệu `never` |
-| G-01 | Group | Create Group/membership | Group và members đúng ID đích |
-| G-02 | Group | Add member | Member mới có, member cũ còn |
-| G-03 | Group | Remove member | Chỉ quyền được yêu cầu bị gỡ |
-| G-04 | Group | Member không tồn tại/cross-tenant | Không cấp quyền nhầm |
-| E-01 | Concurrency | `If-Match` đúng | Update hợp lệ khi ETag hỗ trợ |
-| E-02 | Concurrency | `If-Match` cũ | Từ chối lost update |
-| I-01 | Idempotency | Timeout sau POST thành công | Cuối cùng một account, không trùng |
-| I-02 | Idempotency | Event JML lặp | Không tạo grant/revoke sai |
-| I-03 | Ordering | Mover cũ sau Leaver | Không bật lại tài khoản/quyền |
-| S-01 | Security | Token read-only thử PATCH | Từ chối, state không đổi |
-| S-02 | Security | Token tenant A truy cập tenant B | Không rò hoặc sửa dữ liệu tenant khác |
-| S-03 | Security | Token hết hạn/không có token | Không truy cập trái phép |
-| L-01 | Lifecycle | Leaver đặt `active=false` | Account đích bị khóa theo contract |
-| L-02 | Lifecycle | Leaver còn session/token | Phát hiện và xử lý theo policy ngoài SCIM |
-| L-03 | Lifecycle | Mover gỡ quyền cũ | Không còn entitlement dư ở ứng dụng |
-| O-01 | Reliability | `429` và `Retry-After` | Backoff, không flood hoặc mất event |
-| O-02 | Reliability | Một connector thất bại | Báo `PARTIAL` và retry đúng đích |
-| A-01 | Audit | Liên kết HR event đến target state | Có bằng chứng không lộ bí mật |
+| D-01 | Discovery | Read `ServiceProviderConfig` | Config clearly advertises schemas and capabilities |
+| D-02 | Discovery | Read `Schemas`/`ResourceTypes` | Exact User/Group and supported extensions known |
+| U-01 | User | Valid POST User | Right provider ID, mapping, status |
+| U-02 | User | GET User by provider ID | Right User, no leaked fields |
+| U-03 | User | POST missing required field | No invalid account created |
+| U-04 | User | POST duplicate `userName` | No duplicate account violating uniqueness |
+| U-05 | User | PATCH updating attributes | Only valid targeted fields change |
+| U-06 | User | PUT valid representation | Final state matches schema/contract |
+| U-07 | User | Multi-op PATCH with one error | Zero partial updates persisted |
+| R-01 | Search | Filter right User | Returns exact subject and tenant |
+| R-02 | Search | Malformed filter syntax | Appropriate error; filter not ignored |
+| R-03 | Search | Multi-page pagination | Zero omissions/duplicates under test conditions |
+| R-04 | Search | Attribute selection | Honors read rights; never returns `never` data |
+| G-01 | Group | Create Group/membership | Group and members use right target IDs |
+| G-02 | Group | Add member | New member added, existing members kept |
+| G-03 | Group | Remove member | Only requested access removed |
+| G-04 | Group | Missing/cross-tenant member | No mis-granted permissions |
+| E-01 | Concurrency | Matching `If-Match` | Valid update when ETag supported |
+| E-02 | Concurrency | Stale `If-Match` | Lost update rejected |
+| I-01 | Idempotency | Timeout after successful POST | One final account, zero duplicates |
+| I-02 | Idempotency | Duplicate JML event | Zero erroneous grants/revocations |
+| I-03 | Ordering | Old Mover after Leaver | Account/rights not reopened |
+| S-01 | Security | Read-only token tries PATCH | Denied; state unchanged |
+| S-02 | Security | Tenant A token accesses Tenant B | No cross-tenant reads or edits |
+| S-03 | Security | Expired/missing token | Unauthorized access blocked |
+| L-01 | Lifecycle | Leaver sets `active=false` | Target account locked per contract |
+| L-02 | Lifecycle | Leaver retains session/token | Detected and handled per non-SCIM policy |
+| L-03 | Lifecycle | Mover removes old access | Zero residual entitlements in app |
+| O-01 | Reliability | `429` and `Retry-After` | Backoff without flooding or dropping events |
+| O-02 | Reliability | One connector fails | Reports `PARTIAL` and retries failed target |
+| A-01 | Audit | Link HR event to target state | Evidence logged without leaking secrets |
 
-**Đánh dấu `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED` hoặc `BLOCKED_ENVIRONMENT` rõ ràng.** Không chuyển `SKIPPED` thành `PASS` vì provider không có feature; nếu feature đó là **yêu cầu bắt buộc của sản phẩm**, thiếu capability là một khoảng trống thiết kế cần giải quyết.
+**Mark `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED`, or `BLOCKED_ENVIRONMENT` clearly.** Never turn `SKIPPED` into `PASS` simply because a provider lacks a feature; if that feature is a **mandatory product requirement**, missing capability is a design gap requiring resolution.
 
-## 22. Đọc kết quả, chẩn đoán lỗi và đối soát
+## 22. Reading Results, Troubleshooting, and Reconciliation
 
-Khi test thất bại, đừng kết luận ngay “SCIM bị lỗi”. Cần phân biệt các tầng:
+When tests fail, do not immediately blame “SCIM is broken.” Separate the layers:
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| `401` khi POST | Token sai/hết hạn hoặc thiếu xác thực | Xác minh token issuance, issuer/audience nếu áp dụng, thời gian và endpoint |
-| `403` khi sửa Group | Connector không có quyền thay group | Kiểm tra least privilege và policy, không tự cấp admin bừa |
-| `400` kèm SCIM error | Payload sai schema/path/filter | Đối chiếu `schemas`, `scimType`, version và vendor contract |
-| `409` khi tạo User | Username trùng hoặc uniqueness | Correlate lại, không tự tạo ID khác |
-| `412` khi PATCH | Resource version cũ | GET lại ETag, tính diff và thử cập nhật an toàn |
-| `429` khi load test | Rate limit | Giảm concurrency, tôn trọng retry policy |
-| PATCH group success nhưng entitlement không đổi | Mapping group→role khác hoặc đồng bộ chậm | Readback Group, IdP/app, quyền trực tiếp và runtime |
-| `active=false` nhưng vẫn đăng nhập | Provider không gắn active vào login hoặc session cũ | Kiểm tra behavior ứng dụng và đường revoke riêng |
-| Filter không trả User mới tạo | Eventual consistency hoặc matching rule | Chờ theo SLA, GET bằng ID, kiểm tra schema và replica |
-| User bị tạo trùng khi retry | Không có idempotency/correlation bền vững | Thêm ledger, readback, uniqueness và xử lý timeout |
-| Leaver bị bật lại sau sync | Event cũ, nguồn điều khiển sai hoặc mapping loop | Kiểm tra source version, desired state và thứ tự orchestration |
-| Group có member lạ | Grant ngoài luồng hoặc test fixture nhiễm | Xác minh nguồn gán, owner và cleanup |
+| `401` on POST | Wrong/expired token or missing auth | Check token issuance, issuer/audience if applicable, clock skew, and endpoint |
+| `403` editing Group | Connector lacks group edit rights | Check least privilege and policy; never blindly grant admin |
+| `400` with SCIM error | Invalid payload schema/path/filter | Cross-check `schemas`, `scimType`, versions, and vendor contract |
+| `409` creating User | Duplicate username or uniqueness | Re-correlate; never invent a different ID |
+| `412` on PATCH | Stale resource version | GET fresh ETag, recompute diff, retry safely |
+| `429` under load test | Rate limit | Reduce concurrency; honor retry policy |
+| Group PATCH succeeds yet entitlements unchanged | Group→role mapping differs or sync lags | Read back Group, IdP/app, direct grants, and runtime |
+| `active=false` yet still signs in | Provider doesn't bind active to login or old session | Check app behavior and dedicated revocation paths |
+| Filter misses newly created User | Eventual consistency or matching rule | Wait per SLA, GET by ID, check schemas and replicas |
+| User duplicated on retries | Missing durable idempotency/correlation | Add ledger, readback, uniqueness, and timeout handling |
+| Leaver re-enabled after sync | Stale event, wrong control source, or mapping loop | Check source version, desired state, and orchestration order |
+| Unknown member in Group | Out-of-band grant or contaminated test fixture | Verify grant source, owner, and cleanup |
 
-### Đối soát desired vs observed
+### Reconciling Desired vs. Observed
 
-Một kết quả kiểm thử JML có ít nhất ba lớp bằng chứng:
+A JML test result needs at least three evidence layers:
 
-1. **Decision evidence:** nguồn sự kiện, phiên bản, ngày hiệu lực, policy/approval của IGA.
-2. **SCIM execution evidence:** request ID, target ID, operation, response, retry và trạng thái workflow.
-3. **Runtime observed evidence:** account/group thật tại provider, entitlement ứng dụng, khả năng truy cập hiện tại và phiên/token khi liên quan.
+1. **Decision evidence:** event source, version, effective date, IGA policy/approval.
+2. **SCIM execution evidence:** request ID, target ID, operation, response, retries, and workflow state.
+3. **Runtime observed evidence:** actual account/group at provider, app entitlements, current access capability, and sessions/tokens when relevant.
 
-Ví dụ Mover đã gỡ người khỏi `sales-exporters` bằng SCIM nhưng ứng dụng vẫn cho xuất dữ liệu do một grant trực tiếp. **SCIM test của group có thể PASS**, còn **JML E2E test phải FAIL** hoặc `PARTIAL`. Việc tách hai kết luận giúp tìm đúng nơi sai và không che giấu rủi ro quyền tồn dư.
+For instance, Mover removed the person from `sales-exporters` via SCIM, yet the app still lets them export data via a direct grant. **The SCIM group test may PASS**, while **the JML E2E test must FAIL** or `PARTIAL`. Separating both conclusions pinpoints the bug without hiding residual access risk.
 
-### Chỉ số cần theo dõi
+### Metrics to Track
 
-- Tỷ lệ **conformance pass** theo feature/provider.
-- Tỷ lệ **JML E2E verified** theo Joiner, Mover, Leaver.
-- **Provisioning/deprovisioning latency** từ mốc hiệu lực đến observed state đúng.
-- Số **orphaned/duplicate accounts** và group membership ngoài catalog.
-- **Retry/partial backlog**, lỗi xác thực, lỗi schema và rate limit theo connector.
-- Thời gian khắc phục **Leaver still active** hoặc quyền đặc quyền tồn dư.
-- Tỷ lệ User/Group **không liên kết đúng identity owner**.
-- Tỷ lệ test **skipped do thiếu capability** so với yêu cầu tích hợp cần có.
+- **Conformance pass** rate by feature/provider.
+- **JML E2E verified** rate across Joiner, Mover, Leaver.
+- **Provisioning/deprovisioning latency** from effective time to accurate observed state.
+- Count of **orphaned/duplicate accounts** and out-of-catalog group memberships.
+- **Retry/partial backlogs**, auth errors, schema errors, and rate limits per connector.
+- Time to remediate **Leaver still active** or residual privileged access.
+- Rate of Users/Groups **not properly linked to an identity owner**.
+- Rate of tests **skipped for missing capability** relative to required integration specs.
 
-## 23. Tình huống end-to-end: kiểm thử chuyển vai trò và nghỉ việc
+## 23. End-to-End Scenario: Testing Role Transfer and Departure
 
-Giả sử doanh nghiệp triển khai HRIS → IAM/IGA → SCIM client → SaaS báo cáo. Người dùng thử nghiệm `it.scim.501@example.test` được liên kết với `identityId=test-identity-501`.
+Suppose an enterprise runs HRIS → IAM/IGA → SCIM client → reporting SaaS. Test user `it.scim.501@example.test` links to `identityId=test-identity-501`.
 
-**Giai đoạn A — Preflight.** Test đọc `ServiceProviderConfig`, xác nhận provider hỗ trợ User, Group, PATCH và filter theo các khả năng thực. Test chuẩn bị namespace, token sandbox chỉ đủ quyền, group Sales/Finance và manifest theo dõi ID.
+**Phase A — Preflight.** Tests read `ServiceProviderConfig`, confirming actual provider support for Users, Groups, PATCH, and filters. Tests prepare namespace, least-privilege sandbox tokens, Sales/Finance groups, and an ID-tracking manifest.
 
-**Giai đoạn B — Joiner.** Event `version=101` cho biết người dùng bắt đầu làm việc đúng thời điểm đã định. Client POST User, lưu ID thực do server trả; tạo/gán nhóm cơ bản và `sales-readers`. Test kiểm tra User/Group bằng GET, sau đó gọi ứng dụng bằng phiên thử nghiệm được phép: người dùng chỉ có quyền đọc Sales, không có quyền Finance hay admin.
+**Phase B — Joiner.** Event `version=101` signals the user starts at the scheduled timestamp. Client POSTs User, storing the real server-assigned ID; creates/assigns baseline groups and `sales-readers`. Tests check User/Group via GET, then call the app using an authorized test session: the user holds Sales read access only, with zero Finance or admin access.
 
-**Giai đoạn C — Mover.** Event `version=102` đổi sang Finance. IGA tính `toGrant=finance-readers`, `toRevoke=sales-readers`; SoD yêu cầu gỡ quyền cũ trước nếu có xung đột. Client thực thi PATCH, đọc lại Group; test kiểm tra API ứng dụng không còn cho truy cập dữ liệu Sales không hợp lệ. Khi giả lập timeout sau bước grant, bộ điều phối phải dùng readback và không thêm member trùng.
+**Phase C — Mover.** Event `version=102` transfers to Finance. IGA computes `toGrant=finance-readers`, `toRevoke=sales-readers`; SoD requires removing old conflicting rights first if applicable. Client runs PATCH, reads back Groups; tests verify the app API blocks unauthorized Sales data access. Simulating a timeout after the grant step must trigger readback without adding duplicate members.
 
-**Giai đoạn D — Leaver.** Event `version=103` yêu cầu chặn truy cập. Client đặt `active=false`, thực thi những revoke cần thiết, kiểm tra provider đã áp và ứng dụng không cho tạo login mới. Test còn xác minh session/token cũ theo khả năng kiểm soát, không chỉ tin cờ SCIM.
+**Phase D — Leaver.** Event `version=103` requires blocking access. Client sets `active=false`, executes required revocations, verifies the provider applied them, and confirms the app rejects new logins. Tests also check old sessions/tokens within controllable scope rather than trusting the SCIM flag alone.
 
-**Giai đoạn E — Sự kiện cũ và phục hồi.** Sau Leaver, test gửi lại event `version=102`. Connector không được mở lại User hoặc group Finance vì nguồn hiện hành là Leaver. Khi mô phỏng Rehire có phê duyệt với generation mới, hệ thống phải tương quan danh tính và cấp lại **chỉ quyền hiện tại**, không khôi phục mọi grant lịch sử.
+**Phase E — Stale Events and Recovery.** After Leaver, tests replay `version=102`. The connector must not reopen the User or Finance group because the current source is Leaver. When simulating an approved Rehire with a new generation, the system must correlate identity and grant **only current permissions**, never restoring historical grants.
 
-**Giai đoạn F — Kết thúc.** Test đối soát manifest, làm sạch các fixture đã xác minh sở hữu, lưu kết quả đã redaction. Nếu một Group không dọn được hoặc quyền ở ứng dụng vẫn tồn tại, báo cáo `PARTIAL` với owner và hạn xử lý, **không tuyên bố toàn bộ E2E PASS**.
+**Phase F — Closure.** Tests reconcile the manifest, clean up verified-owned fixtures, and save redacted results. If a Group cannot be cleaned or app permissions persist, report `PARTIAL` with owner and deadline—**never declare full E2E PASS**.
 
-Tình huống minh họa rằng **kiểm thử SCIM thành công là cần thiết nhưng chưa đủ cho an toàn IAM**. Đích cuối là trạng thái truy cập ứng dụng phù hợp với nguồn có thẩm quyền và chính sách JML.
+This scenario shows that **passing SCIM tests is necessary yet insufficient for IAM security**. The ultimate goal is application access state matching authoritative sources and JML policy.
 
-## 24. Những lỗi thiết kế test thường gặp
+## 24. Common Test Design Pitfalls
 
-**Lỗi 1 — Chỉ assertion HTTP 2xx.** Không xác nhận resource ID, dữ liệu, group và quyền runtime; dễ che giấu trạng thái sai.
+**Mistake 1 — Asserting only HTTP 2xx.** Fails to verify resource IDs, data, groups, and runtime permissions; easily masks wrong states.
 
-**Lỗi 2 — Giả định mọi SCIM server đều hỗ trợ PATCH/Bulk/filter/sort giống nhau.** Phải đọc capability và định nghĩa bộ test bắt buộc/được phép bỏ qua.
+**Mistake 2 — Assuming all SCIM servers support PATCH/Bulk/filter/sort identically.** Read capabilities and define required vs. skippable test sets.
 
-**Lỗi 3 — So User/Group bằng JSON nguyên văn.** Thứ tự thuộc tính và member không phải luôn có ý nghĩa; cần so schema, khóa ổn định và tập giá trị.
+**Mistake 3 — Comparing Users/Groups by literal JSON text.** Attribute and member order is not always significant; compare schemas, stable keys, and value sets.
 
-**Lỗi 4 — Dùng email làm correlation duy nhất.** Khi đổi email hoặc rehire, có thể gán nhầm quyền người khác.
+**Mistake 4 — Using email as the sole correlation key.** Email changes or rehires can bind the wrong person's permissions.
 
-**Lỗi 5 — Gọi POST lại ngay sau timeout.** Provider có thể đã tạo resource; cần readback trước khi retry để tránh trùng account.
+**Mistake 5 — Immediately re-calling POST after a timeout.** The provider may already have created the resource; read back before retrying to prevent duplicate accounts.
 
-**Lỗi 6 — Gỡ Group rồi tuyên bố đã revoke toàn bộ.** Grant trực tiếp, nhóm lồng nhau hoặc token/phiên ứng dụng vẫn có thể tạo quyền tồn dư.
+**Mistake 6 — Removing a Group and claiming full revocation.** Direct grants, nested groups, or app tokens/sessions can still create residual access.
 
-**Lỗi 7 — Đo `active=false` bằng kiểm tra cột User mà không thử login.** Cờ có thể chưa chặn session hoặc account local; cần E2E access test khi khả thi.
+**Mistake 7 — Measuring `active=false` by inspecting a User column without testing login.** The flag might not block sessions or local accounts; run E2E access checks when feasible.
 
-**Lỗi 8 — Bỏ qua event ordering.** Một Mover cũ có thể tái mở account sau Leaver; client phải quản lý version/generation.
+**Mistake 8 — Ignoring event ordering.** An old Mover can reopen an account after Leaver; clients must track versions/generations.
 
-**Lỗi 9 — Dùng token admin quá rộng trong CI.** Test có nguy cơ sửa production hoặc tenant khác; phải tách sandbox và least privilege.
+**Mistake 9 — Using overly broad admin tokens in CI.** Tests risk altering production or other tenants; isolate sandboxes and least privilege.
 
-**Lỗi 10 — Quên cleanup.** Fixture trở thành orphan user, paid license hoặc group quyền thật; cần manifest và dọn dẹp có kiểm chứng.
+**Mistake 10 — Forgetting cleanup.** Fixtures turn into orphan users, paid licenses, or real permission groups; maintain manifests and verified cleanup.
 
-**Lỗi 11 — Giấu test `SKIPPED` thành `PASS`.** Thiếu capability có thể là rủi ro thiết kế nếu sản phẩm cần tính năng đó.
+**Mistake 11 — Hiding `SKIPPED` tests as `PASS`.** Missing capabilities can represent design risks if the product requires those features.
 
-**Lỗi 12 — Không bảo vệ log.** Payload chứa thông tin cá nhân, token connector hoặc header nhạy cảm có thể bị phát tán qua hệ thống test report.
+**Mistake 12 — Failing to protect logs.** Payloads holding PII, connector tokens, or sensitive headers can leak through test reporting systems.
 
-## 25. Checklist kiểm thử SCIM trước khi triển khai chính thức
+## 25. Pre-Production SCIM Testing Checklist
 
-1. **Phạm vi:** đã xác định User/Group, hệ thống nguồn, provider, tenant, tính năng bắt buộc và giới hạn triển khai chưa?
-2. **Discovery:** đã đọc `ServiceProviderConfig`, `Schemas`, `ResourceTypes` và lưu capability thực tế chưa?
-3. **Hợp đồng:** request/response, `schemas`, status, error, ID/metadata, mutability và uniqueness được kiểm chứng chưa?
-4. **User CRUD:** tạo/đọc/cập nhật/disable/xóa fixture có xác minh provider ID, correlation và state chưa?
-5. **Group:** create/add/remove member, quyền trực tiếp và nhóm lồng nhau (nếu hỗ trợ) đã được kiểm tra chưa?
-6. **Filter/List:** escaping, invalidFilter, pagination, sorting và attribute selection đã test theo capability chưa?
-7. **ETag:** nếu hỗ trợ, có test `If-Match` cũ/đúng để ngăn lost update chưa?
-8. **Atomic PATCH:** một operation lỗi có làm cả request thất bại mà không có trạng thái nửa vời không?
-9. **JML:** Joiner đúng người/đúng thời điểm, Mover không quyền tích lũy, Leaver chặn account và quyền tồn dư chưa?
-10. **Rehire:** có ngăn event cũ đè quyết định lifecycle mới, không tự khôi phục quyền lịch sử chưa?
-11. **Idempotency:** timeout sau POST, duplicate event, retry PATCH và concurrent updates có an toàn không?
-12. **Security:** token scope, TLS, tenant isolation, quyền connector và nhóm đặc quyền được hạn chế chưa?
-13. **Dữ liệu:** fixture tổng hợp, log redaction, retention và không xuất secret/PII đã được xác minh chưa?
-14. **SSO:** phân biệt provisioning với IdP/OIDC/SAML; có kiểm tra session/token riêng khi Leaver không?
-15. **Workload:** danh tính dịch vụ có owner, phạm vi, credential và cơ chế deprovision phù hợp provider thực tế không?
-16. **Reliability:** các lỗi `400/401/403/409/412/429/5xx`, timeout, backoff, retry và partial được xử lý phân loại chưa?
-17. **Reconciliation:** so sánh quyết định IAM, observed SCIM và quyền thực tế ứng dụng có bằng chứng chưa?
-18. **Cleanup:** chỉ xóa fixtures thuộc test run; còn tài khoản/nhóm/license nào chưa dọn và ai chịu trách nhiệm không?
-19. **Báo cáo:** có phân loại `PASS/FAIL/SKIPPED_UNSUPPORTED/BLOCKED_ENVIRONMENT`, lưu rõ phạm vi và khoảng trống chưa?
-20. **Kiểm toán:** có thể truy từ HR/contract event, policy version, SCIM request tới User/Group và runtime access mà không lộ bí mật không?
+1. **Scope:** Have Users/Groups, source systems, providers, tenants, mandatory features, and implementation limits been defined?
+2. **Discovery:** Have `ServiceProviderConfig`, `Schemas`, and `ResourceTypes` been read and real capabilities recorded?
+3. **Contract:** Have requests/responses, `schemas`, statuses, errors, ID/metadata, mutability, and uniqueness been verified?
+4. **User CRUD:** Have fixture create/read/update/disable/delete verified provider IDs, correlation, and states?
+5. **Groups:** Have create/add/remove member, direct permissions, and nested groups (if supported) been tested?
+6. **Filter/List:** Have escaping, invalidFilter, pagination, sorting, and attribute selection been tested per capability?
+7. **ETag:** If supported, have stale/valid `If-Match` tests run to prevent lost updates?
+8. **Atomic PATCH:** Does one failing operation fail the whole request with zero partial state?
+9. **JML:** Does Joiner match person/timing, Mover prevent privilege accumulation, and Leaver block accounts and residual access?
+10. **Rehire:** Are stale events blocked from overriding new lifecycle decisions, and historical grants kept un-restored?
+11. **Idempotency:** Are POST timeouts, duplicate events, PATCH retries, and concurrent updates handled safely?
+12. **Security:** Are token scopes, TLS, tenant isolation, connector permissions, and privileged groups restricted?
+13. **Data:** Are synthetic fixtures, log redaction, retention, and non-exposure of secrets/PII verified?
+14. **SSO:** Is provisioning separated from IdP/OIDC/SAML; are sessions/tokens checked separately on Leaver?
+15. **Workloads:** Do service identities have owners, scopes, credentials, and deprovisioning matched to the real provider?
+16. **Reliability:** Are `400/401/403/409/412/429/5xx`, timeouts, backoff, retries, and partials classified and handled?
+17. **Reconciliation:** Is there evidence comparing IAM decisions, observed SCIM state, and effective app access?
+18. **Cleanup:** Are only test-run fixtures deleted; are uncleaned accounts/groups/licenses tracked with owners?
+19. **Reporting:** Are outcomes categorized as `PASS/FAIL/SKIPPED_UNSUPPORTED/BLOCKED_ENVIRONMENT`, stating scope and gaps clearly?
+20. **Audit:** Can you trace HR/contract events, policy versions, and SCIM requests to User/Group and runtime access without leaking secrets?
 
-**Kiểm thử SCIM đúng cách là kiểm thử cả giao thức lẫn kết quả vòng đời danh tính.** SCIM v2 cung cấp cơ chế tạo, tìm kiếm, cập nhật và xóa User/Group; nhưng tổ chức vẫn phải xác định nguồn sự thật, quyết định quyền theo IGA/RBAC/ABAC, bảo vệ IdP/SSO, xử lý credential và phiên, kiểm toán và đối soát. Khi bộ test bao phủ schema, CRUD/PATCH, correlation, security, retry, JML và observed state, tổ chức có thể tin rằng provisioning không chỉ “gọi API thành công”, mà còn **cấp đúng quyền và thu hồi đúng quyền vào đúng thời điểm**.
+**Proper SCIM testing tests both the protocol and identity lifecycle outcomes.** SCIM v2 provides mechanisms to create, search, update, and delete Users/Groups; yet organizations must still establish sources of truth, govern permissions via IGA/RBAC/ABAC, protect IdP/SSO, handle credentials and sessions, audit, and reconcile. When test suites cover schemas, CRUD/PATCH, correlation, security, retries, JML, and observed state, organizations can trust that provisioning does more than “call APIs cleanly”—it **grants the right permissions and revokes the right permissions at the right time**.

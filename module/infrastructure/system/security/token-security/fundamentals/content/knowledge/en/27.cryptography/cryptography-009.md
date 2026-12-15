@@ -1,121 +1,121 @@
-# Nonce trong giao thức mật mã
+# Nonce in cryptographic protocols
 
-Khi xác thực người dùng, ký một thông điệp, mã hóa dữ liệu hoặc gửi một proof tới API, hệ thống thường cần biết **“đây có phải thông điệp dành cho giao dịch hiện tại, hay chỉ là bản sao của thông điệp cũ?”** Một trong những công cụ để giải quyết bài toán ấy là **nonce**, viết từ *number used once*: giá trị được sử dụng theo quy tắc một lần hoặc theo một miền không lặp được xác định bởi giao thức.
+When authenticating users, signing a message, encrypting data, or sending a proof to an API, a system often needs to answer **"is this message meant for the current transaction, or just a copy of an old message?"** One tool designed to solve that problem is a **nonce**, short for *number used once*: a value used under single-use rules or within a non-repeating domain defined by the protocol.
 
-Nonce xuất hiện trong nhiều bối cảnh nhưng **không có một cách sinh, lưu và kiểm tra duy nhất** cho mọi bối cảnh. Với AES-GCM, IV/nonce **không được lặp với cùng khóa mã hóa**. Với OpenID Connect (OIDC), `nonce` giúp client liên kết **ID token** với một yêu cầu đăng nhập cụ thể. Với DPoP, `jti`, `iat` và đôi khi **nonce do server cấp** giúp resource server/authorization server hạn chế phát lại proof đã ký. Với challenge–response, verifier cấp một giá trị mới để bên giữ khóa chứng minh mình đang tham gia giao dịch.
+Nonces appear in many contexts, yet there is **no single way to generate, store, and validate them** across every context. With AES-GCM, the IV/nonce **must never repeat under the same encryption key**. With OpenID Connect (OIDC), `nonce` lets the client bind an **ID token** to a specific login request. With DPoP, `jti`, `iat`, and sometimes a **server-issued nonce** help the resource server or authorization server limit replay of signed proofs. With challenge–response, the verifier issues a fresh value so the key holder proves live participation in the transaction.
 
-Điểm quan trọng: **nonce không phải mật khẩu, access token, refresh token hay chữ ký**. Một chuỗi ngẫu nhiên đặt ở mọi request sẽ không tự ngăn replay nếu server không kiểm tra giá trị ấy, không ràng buộc nó với nội dung/thời điểm/bên tham gia hoặc chấp nhận dùng lại sai quy tắc.
+Crucial point: **a nonce is not a password, access token, refresh token, or signature**. Sending a random string in every request does not prevent replay on its own if the server fails to verify that value, fails to bind it to the content/time/participants, or permits reuse against protocol rules.
 
-Bài **“Nonce trong giao thức mật mã”** thuộc chương **Cryptography** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Mục tiêu là hiểu mô hình tin cậy và vòng đời token, phân biệt JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, claims, audience, scope, kiểm tra token, thu hồi và phòng chống token theft/replay thông qua các trường hợp sử dụng nonce thực tế.
+This lesson, **"Nonce in cryptographic protocols"**, belongs to the **Cryptography** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its goal is to clarify trust models and token lifecycles, distinguish JWTs from opaque tokens and access tokens from refresh tokens, cover OAuth 2.0/OIDC, claims, audience, scope, token validation, revocation, and preventing token theft/replay through real nonce usage scenarios.
 
-> **Nguyên tắc:** **Yêu cầu đối với nonce đến từ giao thức.** Có nơi chỉ cần **không trùng**, có nơi cần **khó dự đoán**, có nơi cần **freshness và server-side replay state**. Một nonce hợp lệ về định dạng nhưng không được ràng buộc mật mã với request và không được kiểm tra ở đúng nơi **không tạo ra bảo vệ thực sự**.
+> **Principle:** **Requirements for a nonce come from the protocol.** Some places only need **uniqueness**, some need **unpredictability**, and some need **freshness plus server-side replay state**. A syntactically valid nonce that is not cryptographically bound to the request and checked in the right place **provides no real protection**.
 
-## 1. Nonce là gì và không phải là gì?
+## 1. What is a nonce, and what is it not?
 
-Nonce là một giá trị được chọn để bảo đảm **tính mới hoặc tính duy nhất trong một phạm vi đã định**. Tên gọi *number* mang tính lịch sử; trên thực tế nonce có thể là dãy bytes ngẫu nhiên, một bộ đếm, chuỗi Base64url hoặc giá trị được dẫn xuất theo thuật toán.
+A nonce is a value chosen to guarantee **freshness or uniqueness within a defined scope**. The word *number* is historical; in practice a nonce may be a random byte sequence, a counter, a Base64url string, or an algorithmically derived value.
 
-Ví dụ:
+Examples:
 
 ~~~text
-Tình huống A: mã hóa AES-GCM
+Case A: AES-GCM encryption
   key = K
   nonce = IV_001
   ciphertext_1 = Encrypt(K, IV_001, message_1)
-  -> Không mã hóa message_2 dưới K với IV_001 lần nữa.
+  -> Never encrypt message_2 under K with IV_001 again.
 
-Tình huống B: đăng nhập OIDC
+Case B: OIDC login
   browser transaction = TX_42
   nonce = N_42
-  authorization request mang N_42
-  ID token trả về phải có nonce = N_42.
+  authorization request carries N_42
+  returned ID token must contain nonce = N_42.
 
-Tình huống C: DPoP
-  HTTP request #1 có proof jti = J_101
-  HTTP request #2 phải có proof jti mới = J_102
-  RS kiểm chữ ký và replay window; không chấp nhận phát lại J_101.
+Case C: DPoP
+  HTTP request #1 carries proof jti = J_101
+  HTTP request #2 must carry fresh proof jti = J_102
+  RS verifies signature and replay window; rejects replaying J_101.
 ~~~
 
-Trong ba trường hợp:
+Across these three cases:
 
-- AES-GCM yêu cầu **tính duy nhất theo khóa**, không đòi nonce phải bí mật.
-- OIDC `nonce` cần được sinh và lưu trong **đúng authorization transaction**, không chỉ kiểm “đã từng thấy”.
-- DPoP `jti` có tác dụng chống replay **chỉ khi verifier kiểm tra và lưu trạng thái đủ lâu**, theo profile và policy.
+- AES-GCM requires **per-key uniqueness**, not secrecy of the nonce.
+- OIDC `nonce` must be generated and stored inside the **specific authorization transaction**, rather than merely checking "seen before".
+- DPoP `jti` prevents replay **only when the verifier checks it and retains state long enough**, per profile and policy.
 
-### 1.1. Nonce không phải secret mặc định
+### 1.1. Nonces are not secret by default
 
-Nonce AES-GCM thường được gửi **công khai cùng ciphertext**. Server challenge cũng thường được gửi công khai tới client. Tính an toàn đến từ **thuộc tính duy nhất/khó đoán đúng yêu cầu** và **khóa mật mã được giữ bí mật**, chứ không phải giấu mọi nonce.
+An AES-GCM nonce is normally transmitted **publicly alongside the ciphertext**. A server challenge is also usually sent publicly to the client. Security relies on **meeting the required uniqueness/unpredictability property** and keeping the **cryptographic key secret**, not hiding every nonce.
 
-Tuy nhiên, một số giao thức yêu cầu nonce **khó dự đoán trước khi được cấp** để tránh attacker chuẩn bị trước câu trả lời hoặc kiểm soát giao dịch. Do đó không nên suy “nonce công khai được nên dùng `timestamp` dễ đoán cho mọi trường hợp”.
+However, some protocols require a nonce to be **unpredictable before issuance** so an attacker cannot precompute responses or manipulate transactions. Therefore, never assume "a nonce can be public, so a predictable `timestamp` works everywhere".
 
-### 1.2. Nonce không phải token truy cập
+### 1.2. A nonce is not an access token
 
-Một access token Bearer còn hạn thường được dùng cho **nhiều** HTTP requests hợp lệ; nó không phải “number used once”. Một `nonce` trong DPoP proof hoặc `jti` của proof có thể mang semantics khác. Đừng khóa access token sau lần gọi API đầu tiên chỉ vì JWT có claim `jti`.
+An unexpired Bearer access token is normally used across **many** legitimate HTTP requests; it is not a "number used once". A `nonce` in a DPoP proof or proof `jti` carries different semantics. Never revoke or block an access token after the first API call merely because the JWT has a `jti` claim.
 
-### 1.3. Nonce không thay chứng thực và phân quyền
+### 1.3. A nonce does not replace authentication or authorization
 
-Một nonce có tính duy nhất tốt nhưng không có **signature, HMAC hoặc AEAD authentication** có thể bị attacker thay đổi cùng thông điệp. Và một proof mật mã hợp lệ vẫn cần kiểm **issuer, audience, scope, expiry, tenant, resource ownership** trước khi cho phép hành động.
+A perfectly unique nonce without **a signature, HMAC, or AEAD authentication** can be altered alongside the message by an attacker. Likewise, a valid cryptographic proof still requires checking **issuer, audience, scope, expiry, tenant, and resource ownership** before permitting an action.
 
-## 2. Ba tính chất dễ bị nhầm: unique, unpredictable, fresh
+## 2. Easily confused properties: unique, unpredictable, fresh
 
-| Tính chất | Ý nghĩa | Khi nào cần? | Điều **không** suy ra |
+| Property | Meaning | When is it needed? | What it does **not** imply |
 | --- | --- | --- | --- |
-| **Unique (không trùng)** | Không dùng lại giá trị trong miền được quy định | AES-GCM key/nonce, nhiều sequence numbers | Không đảm bảo khó đoán |
-| **Unpredictable (khó dự đoán)** | Attacker không đoán được giá trị tương lai trước khi nó được tiết lộ | Challenge–response, OIDC nonce/state theo threat model | Không tự ngăn replay sau khi giá trị đã lộ |
-| **Fresh (mới ở thời điểm kiểm tra)** | Giá trị được verifier chấp nhận cho giao dịch/cửa sổ hiện tại | Login transaction, DPoP proof, challenge | Không tự bảo vệ nội dung nếu thiếu cryptographic binding |
-| **Single-use (tiêu thụ một lần)** | Verifier không chấp nhận lần thứ hai theo policy | One-time challenge, authorization code | Không áp mặc định cho mọi nonce/IV |
-| **Bound to context** | Giá trị nằm trong thông điệp được MAC/ký và gắn đúng hành động/bên nhận | Proof API, OIDC ID token, challenge–response | Không thay kiểm tra quyền |
+| **Unique** | Never reused within the specified domain | AES-GCM key/nonce, many sequence numbers | Does not guarantee unpredictability |
+| **Unpredictable** | Attacker cannot guess future values before disclosure | Challenge–response, OIDC nonce/state per threat model | Does not stop replay after disclosure |
+| **Fresh (at verification time)** | Accepted by the verifier for the current transaction/window | Login transactions, DPoP proofs, challenges | Does not protect content without cryptographic binding |
+| **Single-use** | Verifier rejects any second presentation per policy | One-time challenges, authorization codes | Does not apply automatically to every nonce/IV |
+| **Bound to context** | Included inside MACed/signed message tied to action/recipient | API proofs, OIDC ID tokens, challenge–response | Does not replace permission checks |
 
-### 2.1. Một counter có thể unique nhưng đoán được
+### 2.1. A counter can be unique yet predictable
 
 ~~~text
-K = AES-GCM key dành cho một sender
+K = AES-GCM key for a single sender
 nonce[0] = 000000000000000000000001
 nonce[1] = 000000000000000000000002
 nonce[2] = 000000000000000000000003
 ~~~
 
-Nếu giao thức cho phép nonce theo counter, việc người ngoài đoán được counter **không nhất thiết phá bảo mật**. Nhưng counter phải **không lặp khi process restart, nhiều nodes cùng dùng key hoặc counter overflow**. Với một challenge đăng nhập cần khó đoán, counter đơn giản **không phải lựa chọn phù hợp**.
+When a protocol permits counter-based nonces, outside predictability **does not necessarily break security**. Still, the counter must **never repeat on process restarts, multi-node key sharing, or counter overflow**. For a login challenge requiring unpredictability, a plain counter is **not suitable**.
 
-### 2.2. Random không có nghĩa chắc chắn unique
+### 2.2. Random does not guarantee absolute uniqueness
 
-Một nonce được sinh ngẫu nhiên vẫn có xác suất trùng. Với \(n\) giá trị ngẫu nhiên độc lập, phân bố đều trong không gian \(2^b\) khả năng, xác suất đụng độ xấp xỉ theo *birthday bound* khi \(n\) đủ nhỏ:
+A randomly generated nonce still has a nonzero collision probability. For \(n\) independent, uniformly distributed random values in a space of \(2^b\) possibilities, collision probability approximates via the *birthday bound* for small \(n\):
 
 \[
-P(\text{có collision}) \approx \frac{n(n-1)}{2^{b+1}}
+P(\text{collision}) \approx \frac{n(n-1)}{2^{b+1}}
 \]
 
-Không sử dụng công thức này để suy ra một con số “an toàn tuyệt đối”. Phải xem giới hạn số lần dùng một khóa, tổng bytes/blocks được xử lý và yêu cầu của thuật toán/protocol. Ví dụ **AES-GCM với IV 96 bit** thường dùng random IV khi giới hạn số bản mã trên mỗi khóa được quản lý; hệ thống tải lớn/nhiều nodes phải có nonce strategy và key rotation phù hợp, không chỉ gọi `SecureRandom` vô hạn rồi bỏ theo dõi.
+Do not use this formula to declare an "absolutely safe" number. Consider encryption limits per key, total bytes/blocks processed, and algorithm/protocol constraints. For instance, **AES-GCM with a 96-bit IV** often uses random IVs when per-key encryption counts are bounded; high-volume or multi-node deployments need an explicit nonce strategy and key rotation instead of calling `SecureRandom` indefinitely without tracking.
 
-### 2.3. Freshness là quan hệ với thời gian và trạng thái
+### 2.3. Freshness is relative to time and state
 
-Nếu user đăng nhập lúc 10:00, ID token có nonce đúng cho **lần đăng nhập 09:00** không thể tự được coi là hợp lệ cho transaction mới. Nếu DPoP proof có `iat` trong cửa sổ cho phép nhưng `jti` đã được sử dụng trong cửa sổ đó, verifier phải xử lý như **replay** theo policy.
+If a user logs in at 10:00, an ID token carrying a valid nonce from a **09:00 login attempt** must not be accepted for the new transaction. If a DPoP proof has an `iat` inside the allowed window yet its `jti` was already used in that window, the verifier must reject it as a **replay** per policy.
 
-**Nonce mới không phải bằng chứng của giao dịch mới** nếu client/server không lưu hoặc so sánh với **ngữ cảnh được tạo trước**.
+**A fresh-looking nonce is not proof of a fresh transaction** unless client/server stored and matched it against **previously established context**.
 
-## 3. Bảng phân biệt nonce với các giá trị mật mã liên quan
+## 3. Distinguishing nonces from related cryptographic values
 
-| Giá trị | Mục đích chính | Yêu cầu điển hình | Không nên nhầm với |
+| Value | Primary purpose | Typical requirements | Do not confuse with |
 | --- | --- | --- | --- |
-| **Nonce/challenge** | Freshness, chống phản hồi cũ | Random khó đoán hoặc unique + TTL/replay state | Access token, password |
-| **IV của AES-GCM** | Mã hóa an toàn dưới một key | Không tái sử dụng cùng key | OTP, secret, HMAC key |
-| **Salt của password hash** | Chống bảng tra chung, phân biệt hashes | Unique/random theo password-hashing scheme; thường public | Nonce chống replay của HTTP |
-| **ECDSA signing nonce `k`** | Ephemeral scalar trong chữ ký | Unique, được bảo vệ, sinh an toàn hoặc deterministic RFC 6979 | Public AES-GCM IV |
-| **OIDC `nonce`** | Ràng buộc ID token với authentication request | Random, gắn session/transaction và so sánh | OAuth `state`, PKCE |
-| **OAuth `state`** | Ràng buộc authorization response với request, chống CSRF/mix-up theo thiết kế | Không đoán được, gắn user session, kiểm equality | OIDC ID token nonce |
-| **PKCE `code_verifier`** | Bằng chứng client đổi code đúng | Random high entropy, giữ bí mật cho token exchange | Nonce công khai |
-| **JWT `jti`** | Định danh token | Unique trong profile, dùng tra cứu/revoke | Automatic one-use |
-| **DPoP proof `jti`** | Nhận diện proof để chống replay | Unique + replay tracking trong cửa sổ | JWT access-token `jti` |
-| **DPoP server nonce** | Server tăng freshness/context cho proof | Do AS/RS cấp và verifier kiểm theo policy | Client-generated proof `jti` |
-| **Authorization code** | Credential giao dịch đổi token | Single-use, short-lived, client/redirect/PKCE binding | Generic random nonce |
-| **Device code** | Credential polling của Device Authorization Grant | High-entropy, TTL, client binding, consume khi exchange | OIDC nonce/IV |
+| **Nonce/challenge** | Freshness, resisting stale responses | Unpredictable random or unique + TTL/replay state | Access token, password |
+| **AES-GCM IV** | Safe encryption under one key | Never reused under the same key | OTP, secret, HMAC key |
+| **Password-hash salt** | Defeating precomputed tables, separating hashes | Unique/random per password-hashing scheme; usually public | HTTP anti-replay nonce |
+| **ECDSA signing nonce `k`** | Ephemeral scalar during signing | Unique, secret, safely generated or deterministic RFC 6979 | Public AES-GCM IV |
+| **OIDC `nonce`** | Binding ID token to authentication request | Random, transaction/session-bound, and compared | OAuth `state`, PKCE |
+| **OAuth `state`** | Binding authorization response to request, mitigating CSRF/mix-up per design | Unpredictable, tied to user session, checked for equality | OIDC ID token nonce |
+| **PKCE `code_verifier`** | Proving the right client exchanges the code | High-entropy random, kept secret until token exchange | Public nonce |
+| **JWT `jti`** | Token identifier | Unique per profile, used for lookup/revocation | Automatic one-use |
+| **DPoP proof `jti`** | Identifying a proof to prevent replay | Unique + replay tracking within window | JWT access-token `jti` |
+| **DPoP server nonce** | Server-enforced proof freshness/context | Issued by AS/RS and verified per policy | Client-generated proof `jti` |
+| **Authorization code** | Transactional credential exchanged for tokens | Single-use, short-lived, client/redirect/PKCE bound | Generic random nonce |
+| **Device code** | Polling credential for Device Authorization Grant | High entropy, TTL, client binding, consumed on exchange | OIDC nonce/IV |
 
-**Cùng tên “nonce” không có nghĩa cùng cách kiểm tra.** Một IV AES-GCM có thể dùng lại **giá trị bytes** sau khi đổi sang một key khác theo điều kiện của thuật toán, nhưng OIDC transaction nonce cũ không được dùng làm nonce cho lần đăng nhập mới chỉ vì issuer đã đổi signing key.
+**Sharing the name "nonce" does not mean sharing validation rules.** An AES-GCM IV byte value can be reused after rotating to a fresh key under the algorithm's rules, whereas an old OIDC transaction nonce must never be reused for a new login simply because the issuer rotated signing keys.
 
-## 4. Threat model: nonce giúp chống kiểu tấn công nào?
+## 4. Threat model: what attacks do nonces help prevent?
 
-### 4.1. Replay attack
+### 4.1. Replay attacks
 
-Attacker ghi lại thông điệp hợp lệ:
+An attacker records a valid message:
 
 ~~~text
 Message M:
@@ -124,25 +124,25 @@ Message M:
   signature=valid
 ~~~
 
-Nếu verifier chấp nhận chính `M` nhiều lần mà không có định danh giao dịch/idempotency/replay state, attacker có thể gửi lại để tạo **nhiều giao dịch**. Một nonce/challenge mới trong **nội dung được ký** và trạng thái *seen/consumed* tại server có thể giúp ngăn thông điệp cũ được chấp nhận.
+If the verifier accepts identical `M` repeatedly without transaction identifiers, idempotency, or replay state, the attacker can resend it to execute **multiple transfers**. Including a fresh nonce/challenge inside the **signed payload** plus server-side *seen/consumed* state helps reject stale messages.
 
-**Quan trọng:** HTTP idempotency keys, transaction IDs và nonce có thể cùng tồn tại nhưng không đồng nhất. Một hệ thống thanh toán nên dùng **business-level idempotency**, authorization/state checks và audit; không tự coi một random string là đủ ngăn chuyển tiền trùng.
+**Important:** HTTP idempotency keys, transaction IDs, and nonces can coexist without being identical. A payment system still needs **business-level idempotency**, authorization/state checks, and auditing—never treat a random string alone as enough to prevent duplicate transfers.
 
-### 4.2. Precomputation/predictable challenge
+### 4.2. Precomputation / predictable challenges
 
-Nếu verifier luôn gửi `nonce=1234` hoặc `nonce=currentMinute`, attacker có thể chuẩn bị trước phản hồi trong một số giao thức và tăng khả năng mạo danh. Với challenge–response, hãy dùng **CSPRNG** và TTL gắn với session/action, bảo đảm nonce chỉ được tiêu thụ theo hợp đồng.
+If a verifier always sends `nonce=1234` or `nonce=currentMinute`, an attacker can precompute responses in certain protocols and gain impersonation opportunities. For challenge–response, use a **CSPRNG** and TTL bound to the session/action, ensuring the nonce is consumed strictly per contract.
 
-### 4.3. Chosen-context/relay
+### 4.3. Chosen-context / relay attacks
 
-Attacker không nhất thiết phải *phát lại một thông điệp cũ*: họ có thể **chuyển tiếp challenge hiện tại** tới nạn nhân và lấy phản hồi hợp lệ rồi dùng nó ở một nơi khác. Chống kiểu này cần **ràng buộc target origin, audience, resource, action, method/URL và session** trong phần được ký/MAC, đồng thời bảo vệ kênh truyền. Một nonce đơn lẻ **không chống real-time relay/MITM**.
+An attacker does not even need to *replay an old message*: they can **forward the current challenge** to a victim, collect a valid response, and submit it elsewhere. Defending against relay requires **binding target origin, audience, resource, action, HTTP method/URL, and session** inside the signed/MACed payload while securing the transport channel. A standalone nonce **does not stop real-time relay/MITM**.
 
 ### 4.4. Cryptographic nonce reuse
 
-Với các thuật toán như AES-GCM, dùng lại cùng key/nonce không chỉ làm freshness yếu mà có thể **làm hỏng confidentiality và authenticity**. Đây là vấn đề ở **bản thân encryption primitive**, khác với việc một Bearer access token được gửi hai lần.
+In algorithms like AES-GCM, reusing a key/nonce pair does more than weaken freshness—it can **break confidentiality and authenticity completely**. That is a failure of the **encryption primitive itself**, unlike sending a Bearer access token twice.
 
-## 5. Kiến trúc tổng quát: nonce phải đi từ nơi tạo tới nơi kiểm tra
+## 5. General architecture: a nonce must travel from creation to verification
 
-Một nonce được thiết kế tốt cần xác định **issuer của nonce**, **đối tượng được bảo vệ**, **bên kiểm tra** và **vòng đời**.
+A sound nonce design defines the **nonce issuer**, **protected target**, **verifier**, and **lifecycle**.
 
 ~~~mermaid
 sequenceDiagram
@@ -150,36 +150,36 @@ sequenceDiagram
     participant V as Verifier / Server
     participant P as Prover / Client
     participant S as State store
-    V->>S: Tạo transaction + nonce + expiry + context
+    V->>S: Create transaction + nonce + expiry + context
     V-->>P: Challenge nonce
-    P->>P: Tạo bằng chứng MAC/signature trên nonce + context
+    P->>P: Produce MAC/signature over nonce + context
     P->>V: Proof + transaction reference
     V->>V: Verify key, signature, context, freshness
     V->>S: Atomic check-and-consume nonce / proof ID
-    S-->>V: Accepted once hoặc already used/expired
-    V-->>P: Cho phép bước tiếp theo hoặc từ chối
+    S-->>V: Accepted once or already used/expired
+    V-->>P: Allow next step or reject
 ~~~
 
-Các bước thay đổi theo giao thức: AES-GCM không có verifier gửi challenge như sơ đồ, mà sender tạo IV và bên decrypt kiểm authentication tag. **Đây là sơ đồ cho challenge–response**, không phải sơ đồ thay thế mọi nonce mode.
+The steps vary by protocol: AES-GCM has no verifier issuing a challenge as shown here—instead the sender generates an IV and the decryptor checks the authentication tag. **This diagram depicts challenge–response**, not a universal template for all nonce modes.
 
-### 5.1. Bốn thông tin cần định nghĩa
+### 5.1. Four specifications to nail down
 
-| Trường | Câu hỏi cần chốt |
+| Dimension | Questions to lock down |
 | --- | --- |
-| **Scope/namespace** | Giá trị cần unique **trong một key**, một issuer, một user session hay toàn hệ thống? |
-| **Creator** | Client tự sinh, server sinh, hay được dẫn xuất deterministic từ sequence/key? |
-| **Verifier** | Ai giữ expected nonce, replay cache, trusted key và expiration policy? |
-| **Lifecycle** | Khi nào được tạo, tiết lộ, dùng, tiêu thụ, hết hạn và dọn dẹp? |
+| **Scope/namespace** | Must the value be unique **per key**, per issuer, per user session, or system-wide? |
+| **Creator** | Generated by client, generated by server, or deterministically derived from sequence/key? |
+| **Verifier** | Who holds expected nonces, replay caches, trusted keys, and expiration policies? |
+| **Lifecycle** | When is it created, revealed, used, consumed, expired, and cleaned up? |
 
-### 5.2. Không có nonce store thì sao?
+### 5.2. What if there is no nonce store?
 
-Một giao thức có thể bảo đảm uniqueness nhờ counter/deterministic state tại bên phát, **không cần distributed “seen nonce” store** cho mỗi thông điệp. Ngược lại, một protocol yêu cầu **reject proof replay** thì verifier phải có cơ chế phát hiện sử dụng lại theo thời gian: stateful set, monotonic sequence window, server-issued transaction state hoặc phương pháp phù hợp.
+A protocol can guarantee uniqueness via sender-side counters or deterministic state, **without requiring a distributed "seen nonce" store** for every message. Conversely, if a protocol requires **rejecting proof replays**, the verifier must track prior use over the relevant window: stateful set, monotonic sequence window, server-issued transaction state, or an equivalent design.
 
-**Đừng thêm Redis cho mọi nonce vì tên gọi “used once”, cũng đừng bỏ replay state trong DPoP chỉ vì proof đã được ký.**
+**Never add Redis to every nonce solely because of the word "used once", and never omit replay state in DPoP merely because the proof is signed.**
 
-## 6. Nonce/IV trong AES-GCM: trường hợp lỗi cực kỳ nghiêm trọng
+## 6. Nonce/IV in AES-GCM: a catastrophic failure mode
 
-**AES-GCM** là chế độ authenticated encryption (AEAD). Khi mã hóa:
+**AES-GCM** is an authenticated encryption (AEAD) mode. On encryption:
 
 ~~~text
 Inputs:
@@ -195,112 +195,112 @@ Outputs:
 (C, TAG) = AES_GCM_Encrypt(K, IV, P, AAD)
 ~~~
 
-Khi giải mã, bên nhận phải có key, IV, AAD tương ứng và **kiểm authentication tag**. IV **không phải secret** và thường được lưu ngay cạnh ciphertext.
+On decryption, the recipient supplies the matching key, IV, and AAD and **verifies the authentication tag**. The IV **is not secret** and is commonly stored next to the ciphertext.
 
-### 6.1. Tính duy nhất của cặp (key, nonce)
+### 6.1. Uniqueness of the `(key, nonce)` pair
 
 ~~~text
-An toàn theo thiết kế nonce:
+Safe under nonce design:
   Encrypt(K1, IV001, plaintext_A)
   Encrypt(K1, IV002, plaintext_B)
 
-Không được làm:
+Forbidden:
   Encrypt(K1, IV001, plaintext_A)
   Encrypt(K1, IV001, plaintext_B)  <-- key/nonce reuse
 ~~~
 
-Reuse AES-GCM nonce với cùng khóa có thể làm lộ quan hệ giữa plaintexts và giúp kẻ tấn công **giả mạo authentication tags** trong những điều kiện nhất định. Đừng coi đó chỉ là “xác suất đoán được nonce tăng một chút”. **Nonce reuse là lỗi crypto design có mức độ nghiêm trọng cao.**
+Reusing an AES-GCM nonce with the same key can expose relationships between plaintexts and let attackers **forge authentication tags** under certain conditions. Never downplay it as "just slightly higher guessability." **Nonce reuse is a high-severity cryptographic design failure.**
 
-### 6.2. Random IV 96-bit và deterministic IV
+### 6.2. Random 96-bit IVs vs. deterministic IVs
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-1. **Random 96-bit IV** sinh bằng CSPRNG: dễ triển khai cho ứng dụng quy mô vừa; phải theo dõi **giới hạn số lần encrypt mỗi key** và rủi ro collision, kể cả khi nhiều nodes cùng dùng key.
-2. **Deterministic 96-bit IV** gồm phần định danh sender/instance cố định và counter được phân vùng đúng: có thể bảo đảm uniqueness theo cấu trúc nhưng phải xử lý restart, failover, overflow và phân quyền cấp dải counter.
+1. **Random 96-bit IV** via CSPRNG: straightforward at moderate scale; must track **per-key encryption quotas** and collision risk, including when multiple nodes share a key.
+2. **Deterministic 96-bit IV** combining a fixed sender/instance identifier and a properly partitioned counter: enforces structural uniqueness, yet must handle restarts, failovers, overflows, and counter-range allocation safely.
 
-**Không dùng `System.currentTimeMillis()` đơn thuần, `Random`, PID hoặc restart counter=0 dưới cùng key.** Định nghĩa rõ domain và quotas; áp hướng dẫn NIST SP 800-38D và profile liên quan, không tự suy rằng bất kỳ IV dài 12 bytes đều an toàn.
+**Never use bare `System.currentTimeMillis()`, `Random`, PIDs, or counters that reset to 0 on restart under the same key.** Define domains and quotas explicitly; follow NIST SP 800-38D and applicable profiles rather than assuming any 12-byte IV is automatically safe.
 
-### 6.3. Multi-instance là tình huống nonce collision dễ bị bỏ qua
+### 6.3. Multi-instance collisions are easy to overlook
 
 ~~~text
-Node A giữ K, counter=001 -> IV001
-Node B giữ K, counter=001 -> IV001
+Node A holds K, counter=001 -> IV001
+Node B holds K, counter=001 -> IV001
 
-Kết quả:
-  cùng (K, IV001) được dùng ở hai nodes.
+Outcome:
+  same (K, IV001) used by two nodes.
 ~~~
 
-Giải pháp có thể là **khóa khác nhau theo node/epoch**, cấp dải counter duy nhất bằng authoritative service hoặc một chiến lược CSPRNG/nonce policy phù hợp với tổng lưu lượng. Nếu counter được lưu bền vững, cần **commit trước khi phát ciphertext** hoặc cơ chế ngăn lặp sau crash/rollback.
+Mitigations include **distinct keys per node/epoch**, authoritative non-overlapping counter-range leasing, or a CSPRNG/nonce policy matched to total volume. If counters are persisted, **commit before releasing ciphertext** or prevent counter reuse after crash/rollback.
 
-### 6.4. AAD, nonce và business metadata
+### 6.4. AAD, nonces, and business metadata
 
-AES-GCM cho phép **AAD** (không mã hóa nhưng được integrity-protected). Ví dụ:
+AES-GCM supports **AAD** (unencrypted yet integrity-protected). For example:
 
 ~~~text
 AAD = protocol_version || issuer_id || tenant_context
 ~~~
 
-Bên decrypt phải cung cấp **đúng AAD**; nếu attacker sửa AAD hoặc ciphertext, tag verification thất bại. Nhưng AAD do hệ thống thiết kế còn phải được **ràng buộc với nguồn tin cậy**. Đừng đặt `tenant_id` từ HTTP header chưa xác minh vào AAD rồi suy ra user có quyền tenant đó.
+The decryptor must pass the **exact AAD**; if an attacker alters the AAD or ciphertext, tag verification fails. Still, AAD values must come from **trusted sources**. Never place an unverified HTTP header `tenant_id` into AAD and infer the user is authorized for that tenant.
 
-### 6.5. Key rotation không thay khắc phục nonce reuse đã xảy ra
+### 6.5. Key rotation does not undo past nonce reuse
 
-Đổi key mới ngăn những encryptions tiếp theo tiếp tục dùng cùng key/nonce pair, nhưng **không khôi phục tính bí mật của ciphertext cũ** đã bị đặt dưới key/nonce trùng. Nếu có evidence nonce reuse trong production, phải coi đó là một **crypto incident**, đánh giá dữ liệu và key exposure, thu hồi/rotate và có kế hoạch re-encryption.
+Rotating to a new key prevents future encryptions from sharing that key/nonce pair, yet **does not restore confidentiality to past ciphertexts** encrypted under the reused pair. If production evidence shows nonce reuse, treat it as a **crypto incident**, assess data and key exposure, revoke/rotate keys, and plan re-encryption.
 
-## 7. Chữ ký ECDSA và ephemeral signing nonce `k`
+## 7. ECDSA signatures and ephemeral signing nonce `k`
 
-Một thuật ngữ *nonce* khác xuất hiện trong **ECDSA signing**: số ngẫu nhiên/ephemeral scalar `k` được dùng **nội bộ khi tạo chữ ký**. Khác với IV AES-GCM có thể được gửi công khai, **giá trị `k` của ECDSA phải được bảo vệ**.
+Another meaning of *nonce* arises in **ECDSA signing**: the random/ephemeral scalar `k` used **internally when generating a signature**. Unlike an AES-GCM IV that may travel in plaintext, **ECDSA `k` must stay protected**.
 
-### 7.1. Vì sao không được dùng lại `k`?
+### 7.1. Why must `k` never be reused?
 
-ECDSA (mô tả giản lược, không dùng làm code tính chữ ký):
+ECDSA (simplified illustration, never use as signing code):
 
 \[
 s = k^{-1}(H(m)+r d)\pmod n
 \]
 
-Trong đó \(\,d\,\) là private signing key, \(\,k\,\) là per-signature secret, \(\,H(m)\,\) là message digest, và \(\,r,s\,\) là các thành phần chữ ký. Nếu `k` bị dùng lại cho hai message khác nhau hoặc bị lộ, attacker có thể trong nhiều tình huống **khôi phục private signing key**.
+Here \(d\) is the private signing key, \(k\) is the per-signature secret, \(H(m)\) is the message digest, and \(r,s\) are signature components. If `k` is reused across two distinct messages or leaked, an attacker can in many cases **recover the private signing key**.
 
-**Đây là lý do không bao giờ tự tạo ECDSA nonce bằng timestamp hoặc `Random`.** Dùng thư viện chữ ký chuẩn được kiểm thử và key management an toàn.
+**That is why you must never construct an ECDSA nonce from timestamps or `Random`.** Always rely on vetted signing libraries and secure key management.
 
-### 7.2. Deterministic ECDSA theo RFC 6979
+### 7.2. Deterministic ECDSA per RFC 6979
 
-RFC 6979 mô tả cách dẫn xuất `k` deterministic từ private key và message hash, giúp tránh nhiều lỗi của entropy source khi ký. **Deterministic không có nghĩa `k` được phép lặp giữa hai messages**; thuật toán được thiết kế để tránh reuse nguy hiểm và tạo giá trị khó suy ra nếu không biết private key.
+RFC 6979 defines deterministic derivation of `k` from the private key and message hash, avoiding weak runtime entropy sources during signing. **Deterministic does not mean `k` repeats across two distinct messages**; the algorithm prevents dangerous reuse while keeping `k` infeasible to derive without the private key.
 
-### 7.3. Nonce trong các thuật toán khác không luôn giống nhau
+### 7.3. Nonces in other signature algorithms differ
 
-RSA-PSS sử dụng **salt** theo signature scheme, không phải AES-GCM IV. EdDSA có cách tạo giá trị ephemeral theo đặc tả của nó; không lấy quy tắc ECDSA `k` để tự sinh “nonce EdDSA” tùy ý.
+RSA-PSS uses a **salt** defined by its signature scheme, not an AES-GCM IV. EdDSA derives ephemeral values per its own specification; never apply ECDSA `k` rules to invent an ad-hoc "EdDSA nonce".
 
-**Quy tắc:** chọn **thư viện crypto**, thuật toán và profile đã được chuẩn hóa; không tự xây signature primitive chỉ vì đã hiểu công thức nonce.
+**Rule:** pick a **vetted crypto library**, standardized algorithm, and profile; never build custom signature primitives merely from knowing the nonce equation.
 
-## 8. Challenge–response: nonce gắn với bằng chứng sở hữu khóa
+## 8. Challenge–response: tying a nonce to proof of key possession
 
-Giả sử server muốn client chứng minh sở hữu **private signing key** mà không gửi key qua mạng.
+Suppose a server asks a client to prove possession of a **private signing key** without sending the key over the network.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant S as Server / verifier
-    participant C as Client giữ private key
-    S->>S: Sinh challenge ngẫu nhiên N + expiry
+    participant C as Client holding private key
+    S->>S: Generate random challenge N + expiry
     S-->>C: N, transaction ID, audience, action
     C->>C: Sign(domain || N || audience || action)
     C->>S: Transaction ID + signature
-    S->>S: Kiểm public key, context, TTL
-    S->>S: Atomic consume challenge
-    S-->>C: Chấp nhận hoặc từ chối
+    S->>S: Verify public key, context, TTL
+    S->>S: Atomically consume challenge
+    S-->>C: Accept or reject
 ~~~
 
-### 8.1. Chữ ký phải bao phủ context
+### 8.1. The signature must cover context
 
-Sai:
+Wrong:
 
 ~~~text
 signature = Sign(privateKey, nonce_only)
 ~~~
 
-Nếu proof có thể dùng ở nhiều endpoints và verifier không ràng buộc purpose, một chữ ký trên challenge có thể bị **relay** hoặc dùng nhầm giao thức.
+If a proof can work across multiple endpoints and the verifier ignores purpose, signing only a bare challenge allows **relay** or cross-protocol misuse.
 
-Tốt hơn về mặt thiết kế:
+Sounder by design:
 
 ~~~text
 signed_payload = canonicalEncode(
@@ -316,28 +316,28 @@ signed_payload = canonicalEncode(
 signature = Sign(privateKey, signed_payload)
 ~~~
 
-**Không tự phát minh protocol signing string cho production**: canonicalization, domain separation, cross-protocol reuse và downgrade attacks rất khó xử lý. Ưu tiên profile đã chuẩn hóa (ví dụ WebAuthn, DPoP, mTLS) khi phù hợp.
+**Do not invent custom signing-string formats for production**: canonicalization, domain separation, cross-protocol reuse, and downgrade attacks are subtle. Prefer standardized profiles (such as WebAuthn, DPoP, or mTLS) where applicable.
 
-### 8.2. One-time consume cần nguyên tử
+### 8.2. One-time consumption must be atomic
 
-Kiểm “nonce tồn tại” rồi xử lý request và xóa sau **không đủ** nếu hai requests đồng thời có thể cùng qua bước kiểm:
+Checking "nonce exists", processing the request, and deleting afterward **is unsafe** if two concurrent requests pass the lookup before deletion:
 
 ~~~text
-Request A: lookup N -> chưa dùng
-Request B: lookup N -> chưa dùng
-Request A: cho phép
-Request B: cho phép    <-- replay race
+Request A: lookup N -> unused
+Request B: lookup N -> unused
+Request A: allow
+Request B: allow    <-- replay race
 ~~~
 
-Server cần **atomic check-and-consume** hoặc transaction state transition có bảo đảm phù hợp. Trong distributed deployments, local `ConcurrentHashMap` trên từng node chỉ bảo vệ **trong một process**, không chống duplicate qua các nodes.
+The server needs an **atomic check-and-consume** operation or transactional state transition. In distributed deployments, a per-node `ConcurrentHashMap` protects **only inside one JVM process**, not across multiple nodes.
 
-### 8.3. Nonce không ngăn relay thời gian thực
+### 8.3. Nonces do not prevent real-time relay
 
-Nếu attacker có thể yêu cầu nạn nhân ký challenge **ngay lúc đó**, rồi chuyển signature đến server, một nonce unique vẫn có thể được dùng hợp lệ cho lần đầu. Cần **user presence/verification, origin binding, audience/action binding** và các lớp phòng chống phishing/relay theo protocol.
+If an attacker can induce a victim to sign a live challenge **in real time** and immediately forward the signature to the server, a unique nonce still validates once. Mitigation requires **user presence/verification, origin binding, audience/action binding**, and anti-phishing/anti-relay protocol protections.
 
-## 9. Nonce trong OAuth 2.0 và OpenID Connect: không gộp các tham số
+## 9. Nonces in OAuth 2.0 and OpenID Connect: never conflate the parameters
 
-Một luồng đăng nhập Authorization Code + PKCE có thể xuất hiện:
+An Authorization Code + PKCE login request may include:
 
 ~~~http
 GET /authorize?response_type=code
@@ -351,33 +351,33 @@ GET /authorize?response_type=code
 Host: auth.example.com
 ~~~
 
-Request trên được **ngắt dòng để giải thích**; URI thực tế cần encode đúng và được gửi thành một URL hợp lệ. Các giá trị mang chức năng khác nhau:
+Line breaks above are **for readability only**; on the wire it must be properly encoded as a valid single URL. Each value has a distinct responsibility:
 
-| Tham số | Ai tạo? | Kiểm ở đâu? | Đảm bảo chính |
+| Parameter | Who creates it? | Where is it verified? | Primary guarantee |
 | --- | --- | --- | --- |
-| **`state`** | OAuth/OIDC client | Client kiểm trong authorization response, gắn browser session | Response correlation/CSRF defense, hỗ trợ chống mix-up khi kết hợp issuer check |
-| **`nonce`** | OIDC client | Client kiểm claim `nonce` trong **ID token đã verify** | ID token gắn với authentication request |
-| **`code_challenge`** | Client dẫn xuất từ verifier | AS so với `code_verifier` khi đổi authorization code | Chống authorization-code interception/substitution theo PKCE |
-| **`code_verifier`** | Client, entropy cao | AS kiểm tại token endpoint | Bằng chứng client đang đổi đúng code |
-| **Authorization code** | AS | AS tiêu thụ khi token exchange | One-time short-lived credential |
+| **`state`** | OAuth/OIDC client | Client checks on authorization response, tied to browser session | Response correlation / CSRF defense; aids mix-up defense when paired with issuer checks |
+| **`nonce`** | OIDC client | Client checks `nonce` claim inside the **verified ID token** | Binds ID token to the specific authentication request |
+| **`code_challenge`** | Client derived from verifier | AS compares against `code_verifier` at code exchange | Defends against authorization-code interception/substitution per PKCE |
+| **`code_verifier`** | Client, high entropy | AS checks at the token endpoint | Proof the legitimate client is exchanging the code |
+| **Authorization code** | AS | AS consumes during token exchange | Single-use short-lived credential |
 
-### 9.1. `state` không thay `nonce`
+### 9.1. `state` does not replace `nonce`
 
-OAuth `state` giúp client nhận diện callback thuộc request mình khởi tạo. OIDC `nonce` được gửi trong authentication request và **xuất hiện lại trong ID token**, để client xác minh ID token thuộc lần đăng nhập đó. Một ứng dụng dùng `state` đúng chưa chắc đã kiểm `nonce` khi có; ngược lại, chỉ kiểm ID token nonce không thay CSRF/session binding cho authorization response.
+OAuth `state` lets the client tie a callback to the request it initiated. OIDC `nonce` travels in the authentication request and **reappears inside the ID token**, letting the client confirm the ID token belongs to that specific login transaction. Validating `state` does not prove `nonce` was verified when present; conversely, validating only ID token `nonce` does not replace CSRF/session binding on the authorization callback.
 
-### 9.2. PKCE không phải generic replay nonce
+### 9.2. PKCE is not a generic replay nonce
 
-`code_verifier` có entropy cao và `code_challenge=S256(code_verifier)`, nhưng PKCE là cơ chế **ràng buộc authorization code với client đã bắt đầu flow**. Đừng đổi tên verifier thành `nonce` rồi coi mọi JWT proof/token đều được chống replay.
+`code_verifier` has high entropy and `code_challenge=S256(code_verifier)`, yet PKCE **binds an authorization code to the client that started the flow**. Never rename the verifier to `nonce` and assume arbitrary JWT proofs or tokens gain replay protection.
 
-### 9.3. JWT access token không nhất thiết có claim `nonce`
+### 9.3. JWT access tokens do not necessarily carry a `nonce` claim
 
-Trong OIDC, `nonce` nói trên liên hệ **ID token**, không phải trường mặc định bắt buộc của OAuth JWT access token. Một API nhận access token nên validate `iss`, `aud`, `exp`, scope và token type theo profile; **không yêu cầu OIDC nonce từ access token tùy tiện**.
+In OIDC, `nonce` belongs to the **ID token**, not as a mandatory default claim on OAuth JWT access tokens. An API receiving access tokens should validate `iss`, `aud`, `exp`, scopes, and token type per profile; **never arbitrarily require an OIDC `nonce` on access tokens**.
 
-## 10. OIDC nonce: ràng buộc ID token với yêu cầu đăng nhập
+## 10. OIDC `nonce`: binding an ID token to a login request
 
-**OpenID Connect Core 1.0** định nghĩa tham số `nonce` trong Authentication Request. Khi client gửi `nonce=N`, OpenID Provider (OP) phải đưa giá trị tương ứng vào claim `nonce` trong ID token theo profile, và **client phải kiểm tra nó khớp giá trị gửi cho đúng transaction**.
+**OpenID Connect Core 1.0** defines the `nonce` parameter in the Authentication Request. When a client sends `nonce=N`, the OpenID Provider (OP) includes that value in the ID token's `nonce` claim per profile, and **the client must verify it matches the value stored for that transaction**.
 
-Một flow đơn giản:
+Simplified flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -385,142 +385,142 @@ sequenceDiagram
     participant B as Browser
     participant C as OIDC Client / BFF
     participant OP as OpenID Provider
-    B->>C: Bắt đầu đăng nhập
-    C->>C: Sinh state S, nonce N, PKCE verifier V
-    C->>C: Lưu S → (N, V, session, issuer, expiry)
-    C-->>B: Redirect đến OP với state=S, nonce=N, challenge(V)
+    B->>C: Start login
+    C->>C: Generate state S, nonce N, PKCE verifier V
+    C->>C: Store S → (N, V, session, issuer, expiry)
+    C-->>B: Redirect to OP with state=S, nonce=N, challenge(V)
     B->>OP: Authorization request
-    OP->>B: Login, consent theo policy
-    OP-->>B: Redirect callback với code + state S
+    OP->>B: Login and consent per policy
+    OP-->>B: Redirect callback with code + state S
     B->>C: Callback
-    C->>C: Kiểm S đúng session/transaction, issuer
-    C->>OP: Đổi code + PKCE verifier V
-    OP-->>C: ID token đã ký, nonce=N (+ access token)
+    C->>C: Verify S matches session/transaction and issuer
+    C->>OP: Exchange code + PKCE verifier V
+    OP-->>C: Signed ID token with nonce=N (+ access token)
     C->>C: Verify ID token signature, iss, aud, exp, nonce=N
-    C-->>B: Tạo local session hợp lệ
+    C-->>B: Establish local session per policy
 ~~~
 
-### 10.1. Vì sao có `nonce` khi đã có `state`?
+### 10.1. Why have `nonce` when `state` already exists?
 
-`state` ràng buộc **authorization response/callback** với transaction của client. `nonce` ràng buộc **ID token cụ thể** với authentication request tương ứng. Cả hai giúp phòng các biến thể replay/injection/mix-up **khi được kiểm đúng nơi và đúng trust boundary**.
+`state` binds the **authorization response/callback** to the client transaction. `nonce` binds a **specific ID token** to its authentication request. Together they mitigate variants of replay, token injection, and mix-up **when checked at the right place and trust boundary**.
 
-Ví dụ attacker tìm cách đưa một ID token cũ của user A vào transaction login mới của user B. Nếu client chỉ verify chữ ký và `exp` nhưng bỏ `nonce`, ID token cũ có thể vẫn cryptographically valid. Khi client gửi `nonce` mới và kiểm giá trị trong ID token, token cũ có `nonce` khác **bị từ chối**.
+Suppose an attacker tries to inject an older ID token for user A into user B's fresh login transaction. If the client checks only signature and `exp` while skipping `nonce`, the old ID token might still verify cryptographically. Sending a fresh `nonce` and matching it against the ID token rejects tokens with a mismatched `nonce`.
 
-**Không tuyên bố `nonce` một mình chặn toàn bộ login CSRF hoặc mix-up.** Client vẫn cần `state`, issuer/authorization response binding, PKCE, redirect URI registration và ID token validation theo OIDC profile.
+**Never claim `nonce` alone stops all login CSRF or mix-up attacks.** Clients still need `state`, issuer/authorization-response binding, PKCE, exact redirect URI registration, and full ID token validation per OIDC profile.
 
-### 10.2. Yêu cầu phụ thuộc response type/flow
+### 10.2. Flow-dependent requirements
 
-Trong **OIDC Authorization Code Flow**, gửi `nonce` có thể là tùy chọn theo yêu cầu của OIDC Core, nhưng nếu client đã gửi thì **phải kiểm giá trị tương ứng trong ID token**. Với **Implicit/Hybrid Flow**, OIDC Core đặt các quy tắc bắt buộc riêng cho `nonce`. Thiết kế ứng dụng mới thường ưu tiên **Authorization Code + PKCE**; không chọn Implicit chỉ để có `nonce`.
+In the **OIDC Authorization Code Flow**, sending `nonce` may be optional per OIDC Core rules, but once sent the client **must verify the matching value in the ID token**. For **Implicit/Hybrid Flows**, OIDC Core imposes stricter mandatory `nonce` rules. New designs should prefer **Authorization Code + PKCE** rather than picking Implicit just to require `nonce`.
 
-### 10.3. Lưu expected nonce ở client/BFF
+### 10.3. Storing expected nonce at the client/BFF
 
-Một transaction record:
+Illustrative transaction record:
 
 ~~~text
 oidc_transaction:
   transaction_id: random reference
-  state_hash: HMAC/hash theo scheme và policy
+  state_hash: HMAC/hash per scheme and policy
   expected_nonce: N
   expected_issuer: https://auth.example.com
   client_id: reports-web
   redirect_uri: https://reports.example.com/callback
   browser_session_binding: session-xyz
-  pkce_verifier: V  [giữ bí mật đến token exchange]
+  pkce_verifier: V  [kept secret until token exchange]
   created_at / expires_at
   consumed_at
 ~~~
 
-Đây là **mô hình tự thiết kế**, không phải schema chuẩn bắt buộc. Mục tiêu: callback không thể lấy expected nonce từ một biến global “latest nonce” của toàn ứng dụng, không thể dùng transaction của browser khác và không lưu `code_verifier` ở URL/log.
+This is a **custom conceptual model**, not a mandated standard schema. The point is ensuring the callback cannot pull expected nonce from an application-wide "latest nonce" global variable, cannot read another browser's transaction, and never puts `code_verifier` in URLs or logs.
 
-### 10.4. So sánh `nonce` trong ID token đúng thứ tự
+### 10.4. Verifying ID token `nonce` in the right order
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Nhận authorization callback từ đúng endpoint/redirect, kiểm `state` và issuer theo flow.
-2. Đổi authorization code bằng đúng PKCE verifier/client authentication nếu có.
-3. Validate ID token **signature/key/issuer/audience/expiry và claims OIDC** bằng trust config của OP.
-4. Lấy expected nonce từ **transaction đã tạo**.
-5. So sánh **chính xác** claim `nonce` trong ID token với expected value; nếu thiếu/sai khi đã gửi nonce, từ chối.
-6. Tiêu thụ/đóng transaction theo policy, không tái dùng để đăng nhập lần khác.
+1. Receive callback at the registered endpoint/redirect; verify `state` and issuer per flow.
+2. Exchange the authorization code with the proper PKCE verifier and client authentication (if confidential).
+3. Validate the ID token's **signature/key/issuer/audience/expiry and OIDC claims** using the OP's trust config.
+4. Load expected nonce from the **previously created transaction**.
+5. Compare the ID token's `nonce` claim **exactly** against the expected value; if missing or mismatched when sent, reject.
+6. Mark the transaction consumed/closed per policy so it cannot establish another login.
 
-**Không coi `nonce` đúng nhưng signature sai là hợp lệ.** Attacker có thể tự tạo JSON chứa nonce đã thấy; chỉ ID token xác minh toàn vẹn và nguồn OP đáng tin mới có ý nghĩa.
+**Never treat a matching `nonce` with an invalid signature as acceptable.** An attacker can construct arbitrary JSON containing any observed `nonce`; only an ID token verified for integrity and trusted OP origin matters.
 
-### 10.5. Hai tab đăng nhập song song
+### 10.5. Two login tabs in parallel
 
 ~~~text
 Tab A: state=S_A, nonce=N_A, verifier=V_A
 Tab B: state=S_B, nonce=N_B, verifier=V_B
 
-Callback của A -> tìm transaction S_A -> mong đợi N_A.
-Callback của B -> tìm transaction S_B -> mong đợi N_B.
+Callback A -> lookup transaction S_A -> expect N_A.
+Callback B -> lookup transaction S_B -> expect N_B.
 ~~~
 
-Nếu client chỉ có một biến `expectedNonce` trong session và bị Tab B ghi đè, Tab A có thể thất bại hoặc bị **ghép sai ngữ cảnh**. Dùng transaction store theo `state` và session binding, TTL, kiểm pending/consumed. Không giải quyết bằng cách bỏ nonce validation để “hết lỗi nhiều tab”.
+If a client stores a single `expectedNonce` field in the session and Tab B overwrites it, Tab A either breaks or gets **cross-wired context**. Use a transaction store keyed by `state` and bound to the browser session with TTL and pending/consumed status—never drop nonce validation to "fix multi-tab errors".
 
-### 10.6. Nonce không được dùng làm bearer session ID
+### 10.6. Nonce must never act as a bearer session ID
 
-OIDC nonce là giá trị chứng minh tương quan request/ID token, **không phải cookie session dùng được để gọi API**. Không gửi `nonce` đến Resource Server như `Authorization: Bearer`; không dùng nó thay `id_token` hoặc access token.
+An OIDC nonce correlates a request with an ID token; it is **not a session cookie usable to call APIs**. Never send `nonce` to a Resource Server as `Authorization: Bearer`, and never substitute it for an `id_token` or access token.
 
-## 11. OAuth `state`, PKCE và authorization code: ba cơ chế khác nonce OIDC
+## 11. OAuth `state`, PKCE, and authorization code: three mechanisms distinct from OIDC nonce
 
-Một client đăng nhập hiện đại có thể dùng đồng thời **`state`**, **PKCE** và OIDC **`nonce`**. Cần hiểu rõ trách nhiệm:
+A modern login client often uses **`state`**, **PKCE**, and OIDC **`nonce`** simultaneously. Keep each role clear:
 
 ~~~text
 STATE:
-  Client tạo S và gắn S với browser transaction.
-  AS gửi S trong authorization response.
-  Client kiểm S trước khi xử lý callback.
+  Client creates S and binds S to the browser transaction.
+  AS returns S in the authorization response.
+  Client verifies S before processing callback.
 
 PKCE:
-  Client tạo secret verifier V.
-  AS nhận challenge = BASE64URL(SHA256(ASCII(V))).
-  Khi đổi code, client gửi V; AS kiểm với challenge.
+  Client creates secret verifier V.
+  AS receives challenge = BASE64URL(SHA256(ASCII(V))).
+  At code exchange, client sends V; AS matches it against challenge.
 
 OIDC NONCE:
-  Client tạo N và gửi ở Authentication Request.
-  OP đặt N trong ID token.
-  Client verify ID token và so N với transaction.
+  Client creates N and sends it in the Authentication Request.
+  OP embeds N in the ID token.
+  Client verifies ID token and compares N against transaction.
 
 AUTHORIZATION CODE:
-  AS tạo code C, TTL ngắn, gắn client/redirect/PKCE.
-  Code được tiêu thụ một lần tại token endpoint.
+  AS creates short-lived code C bound to client/redirect/PKCE.
+  Code is consumed once at the token endpoint.
 ~~~
 
-### 11.1. Không dùng một giá trị cho tất cả tham số
+### 11.1. Never reuse one value across all parameters
 
-Một implementation có thể nghĩ “đã có random nonce N thì gửi N làm state và code verifier để đỡ tạo ba biến”. Đây là **key/secret reuse và context confusion không cần thiết**. Nên sinh riêng cho từng vai trò theo requirements, lưu đúng thời gian và ràng buộc độc lập. `code_verifier` là **bí mật** tới token exchange; `state` và OIDC nonce có thể xuất hiện qua front-channel.
+An implementation might think "we already generated random nonce `N`, so let's send `N` as `state` and `code_verifier` too". That introduces unnecessary **secret reuse and context confusion**. Generate each independently according to its requirements, store for the right duration, and bind separately. `code_verifier` remains **confidential** until token exchange, whereas `state` and OIDC `nonce` traverse the front channel.
 
-### 11.2. `state` nên chống CSRF bằng transaction binding
+### 11.2. `state` defeats CSRF via transaction binding
 
-Một `state` khó đoán không có ý nghĩa nếu client:
+An unpredictable `state` is pointless if the client does:
 
 ~~~text
 if state.length >= 10:
     acceptCallback()
 ~~~
 
-Client phải so `state` response với đúng giá trị request đã tạo/bảo vệ, gắn browser session, issuer khi profile cần, kiểm expiry và ngăn các reuse không hợp lệ. State không phải chỉ là “chuỗi bất kỳ có độ dài 10”.
+The client must compare the callback's `state` against the exact protected value created for that request, bound to browser session and (where required) issuer, enforce TTL, and prevent unintended reuse. `state` is not merely "any string of length 10".
 
-### 11.3. PKCE không thay issuer/audience validation
+### 11.3. PKCE does not replace issuer/audience validation
 
-Một authorization code được đổi thành công bằng đúng verifier chưa chứng minh access token dành cho Orders API hoặc ID token có issuer/audience đúng. Cần validate mỗi loại token theo profile; không dùng PKCE để bỏ các bước đó.
+Successfully exchanging an authorization code with the right verifier does not prove the resulting access token targets Orders API or that the ID token has the right issuer/audience. Validate each token against its own profile—never let PKCE skip those checks.
 
-### 11.4. Một code được dùng một lần không đồng nghĩa access token một lần
+### 11.4. A single-use code does not make access tokens single-use
 
-OAuth authorization code là **single-use credential**, nhưng access token Bearer nhận được từ code đó thường có thể được dùng cho **nhiều API requests** trong lifetime. Đừng áp check-and-consume một lần lên JWT access token chỉ vì code exchange đã dùng nonce/challenge.
+An OAuth authorization code is a **single-use credential**, whereas the Bearer access token returned from exchanging it normally serves **multiple API requests** over its lifetime. Never impose one-time check-and-consume on JWT access tokens merely because the code exchange used PKCE/nonce.
 
-## 12. DPoP: proof `jti`, server nonce và chống replay
+## 12. DPoP: proof `jti`, server nonces, and anti-replay
 
-**DPoP (RFC 9449)** là cơ chế *Demonstrating Proof of Possession* trong OAuth 2.0: client ký một **DPoP proof JWT** bằng private key tương ứng với public key được công bố trong proof. AS/RS kiểm proof và **ràng buộc access token** với key đó khi triển khai sender-constrained token.
+**DPoP (RFC 9449)** (*Demonstrating Proof of Possession*) lets an OAuth 2.0 client sign a **DPoP proof JWT** with the private key matching the public key declared in the proof. The AS/RS verifies the proof and **binds the access token** to that key when using sender-constrained tokens.
 
-DPoP thường xuất hiện ở hai nơi:
+DPoP typically appears in two places:
 
-1. **Authorization Server/token endpoint**: client gửi proof khi xin/nhận access token bound to key.
-2. **Resource Server/API endpoint**: client gửi access token và proof mới ràng buộc method/URI, token hash khi áp dụng.
+1. **Authorization Server / token endpoint**: the client sends a proof when requesting a key-bound access token.
+2. **Resource Server / API endpoint**: the client sends the access token plus a fresh proof bound to HTTP method/URI and token hash where applicable.
 
-### 12.1. Các trường trong DPoP proof
+### 12.1. Fields in a DPoP proof
 
-Protected header minh họa:
+Illustrative protected header:
 
 ~~~json
 {
@@ -535,7 +535,7 @@ Protected header minh họa:
 }
 ~~~
 
-Payload cho một API call minh họa:
+Illustrative payload for an API call:
 
 ~~~json
 {
@@ -548,81 +548,81 @@ Payload cho một API call minh họa:
 }
 ~~~
 
-Chỉ dùng placeholder, không phải proof được ký hợp lệ. **`ath`** gắn proof với access token được trình ở resource request; tại token endpoint khi chưa có access token để hash, semantics proof khác. **`nonce` claim** chỉ xuất hiện khi server/profile yêu cầu hoặc cung cấp nonce tương ứng.
+These are placeholders only, not a validly signed proof. **`ath`** binds the proof to the presented access token on resource requests; at the token endpoint when no access token exists yet to hash, proof semantics differ. The **`nonce` claim** appears only when requested or provided by the server/profile.
 
-### 12.2. Vai trò của từng thành phần
+### 12.2. Role of each component
 
-| Thành phần | Tác dụng | Có ngăn replay một mình? |
+| Component | Purpose | Stops replay on its own? |
 | --- | --- | --- |
-| **DPoP proof signature** | Chứng minh proof được ký bởi private key tương ứng public JWK | Không nếu bản sao proof vẫn trong cửa sổ |
-| **`htm`** | Ràng buộc HTTP method | Không nếu cùng method |
-| **`htu`** | Ràng buộc URI mục tiêu đã chuẩn hóa theo RFC | Không nếu cùng URI |
-| **`iat`** | Giới hạn độ cũ, freshness window | Không nếu proof bị phát lại ngay |
-| **`jti`** | Định danh proof duy nhất | Cần **replay tracking** |
-| **`ath`** | Ràng buộc proof với access token | Không thay kiểm access token và key binding |
-| **`nonce` do AS/RS cấp** | Bổ sung freshness theo chính sách server | Không thay jti/replay checks |
-| **Access token `cnf.jkt`** | Ràng buộc access token với thumbprint của DPoP key | Không thay scope/audience/expiry |
+| **DPoP proof signature** | Proves proof was signed by private key matching public JWK | No, while a copy remains within the acceptance window |
+| **`htm`** | Binds HTTP method | No, for identical methods |
+| **`htu`** | Binds target URI normalized per RFC | No, for identical URIs |
+| **`iat`** | Limits age via freshness window | No, on immediate replay |
+| **`jti`** | Unique proof identifier | Requires **replay tracking** |
+| **`ath`** | Binds proof to the access token | Does not replace access-token or key-binding checks |
+| **AS/RS-issued `nonce`** | Adds server-enforced freshness per policy | Does not replace `jti`/replay checks |
+| **Access token `cnf.jkt`** | Binds access token to the DPoP key thumbprint | Does not replace scope/audience/expiry |
 
-### 12.3. DPoP `jti` phải mới theo proof, không phải access token
+### 12.3. DPoP `jti` must be fresh per proof, not per access token
 
 ~~~text
 Access token AT1:
-  được dùng trong 10 API calls hợp lệ.
+  used across 10 legitimate API calls.
 
-DPoP proof cho call #1:
+DPoP proof for call #1:
   jti = J1
 
-DPoP proof cho call #2:
+DPoP proof for call #2:
   jti = J2
 
-Replay call #1:
-  jti = J1   <-- verifier phát hiện trong replay window
+Replay of call #1:
+  jti = J1   <-- verifier catches duplicate inside replay window
 ~~~
 
-**Không xóa/thu hồi access token AT1 sau call #1** chỉ vì proof J1 là single-use. Access token và DPoP proof có **vòng đời khác nhau**.
+**Never delete/revoke access token AT1 after call #1** simply because proof J1 was single-use. Access tokens and DPoP proofs have **distinct lifecycles**.
 
-### 12.4. DPoP server-provided nonce
+### 12.4. DPoP server-provided nonces
 
-Authorization Server hoặc Resource Server có thể yêu cầu client đưa **nonce do server cấp** vào proof. Server có thể cung cấp nonce trong header `DPoP-Nonce` và yêu cầu proof mới theo RFC 9449, chẳng hạn qua error signal `use_dpop_nonce` được profile quy định.
+An Authorization Server or Resource Server may require clients to include a **server-issued nonce** in proofs. The server delivers the nonce via the `DPoP-Nonce` header and requests a fresh proof per RFC 9449, such as with the profile-defined `use_dpop_nonce` error signal.
 
-Quan trọng:
+Important points:
 
-- **AS nonce và RS nonce là hai trust domains khác nhau**; client nên quản lý theo đúng origin/endpoint authority, không trộn làm một “global nonce”.
-- Server nonce có thể được **cho phép tái sử dụng trong một thời hạn** theo thiết kế; không mặc định mọi DPoP nonce phải được consume một lần. **Proof `jti` vẫn phải unique và được kiểm replay**.
-- Client phải gửi proof mới với `nonce` server yêu cầu, **không phát lại nguyên proof cũ** chỉ thay header HTTP.
-- Server phải xác minh nonce do **chính nó cấp** (hoặc verifier authority được chia sẻ đúng), TTL và binding/context nếu policy yêu cầu.
-- Một nonce có nội dung ký/MAC hay server-side store có thể được dùng để xác minh mà không cần lưu toàn bộ nonce plaintext; nhưng phải chống replay và kiểm lạm dụng đúng model.
+- **AS nonces and RS nonces belong to separate trust domains**; clients should scope them per origin/endpoint authority rather than storing a single "global nonce".
+- A server nonce may be **reused within a bounded validity window** by design; never assume every DPoP server nonce must be consumed once. **Each proof's `jti` must still be unique and replay-checked**.
+- Clients must mint a fresh proof incorporating the server's required `nonce`, **never replay the old proof** while tweaking HTTP headers.
+- Servers must verify that the nonce was **issued by itself** (or a properly shared verifier authority), check TTL, and validate binding/context if required by policy.
+- Signed/MACed server nonces or server-side stores can verify nonces without storing raw plaintext lists; replay resistance and abuse controls still must hold under the security model.
 
-### 12.5. Nonce giúp gì khi clock skew?
+### 12.5. How do nonces help with clock skew?
 
-DPoP proof có `iat` chịu ảnh hưởng đồng hồ client. Nếu đồng hồ sai, server có thể dùng nonce do mình cấp để yêu cầu client tạo proof mới dựa trên thông tin server; tuy nhiên **nonce không cho phép bỏ mọi kiểm tra `iat` hoặc replay theo RFC/profile**. Phải thiết kế validity policy và error recovery cho client, tránh lặp retries vô hạn.
+A DPoP proof carries `iat`, which depends on client clock accuracy. When client clocks drift, servers can issue a server nonce requiring clients to produce a fresh proof anchored to server time/state; however, **server nonces do not authorize disabling all `iat` or replay checks required by the RFC/profile**. Design clear validity windows and client retry limits to prevent infinite retry loops.
 
-### 12.6. DPoP không chống XSS toàn diện
+### 12.6. DPoP does not eliminate XSS risks completely
 
-Nếu attacker có quyền chạy JavaScript trong origin SPA, attacker có thể **yêu cầu ứng dụng/keystore ký proof mới** hoặc thực hiện actions trong user session dù private key không bị export. DPoP giảm token-only replay nhưng không tự chặn XSS, malicious extensions hay token/grant misuse. Vẫn cần XSS hardening, TTL, scope/audience, authorization và revoke.
+If an attacker runs arbitrary JavaScript inside a SPA origin, they can **ask the application/keystore to sign fresh proofs** or perform actions within the user's session even when the private key is non-exportable. DPoP mitigates off-device token-only replay, not XSS, malicious browser extensions, or grant abuse. XSS hardening, short TTLs, minimal scope/audience, authorization, and revocation remain essential.
 
-### 12.7. Quy trình kiểm một DPoP proof tại Resource Server
+### 12.7. Logical steps to verify a DPoP proof at a Resource Server
 
 ~~~text
-1. Chỉ nhận endpoint/method hợp lệ qua HTTPS.
-2. Parse proof theo size/format giới hạn.
-3. Kiểm typ=dpop+jwt, JWS alg/key type theo policy.
-4. Verify chữ ký bằng public JWK trong proof.
-5. Kiểm htm đúng HTTP method, htu đúng target URI theo RFC.
-6. Kiểm iat trong cửa sổ chấp nhận; nonce nếu RS yêu cầu.
-7. Kiểm ath là hash của access token đang trình.
-8. Verify access token issuer, aud, exp, scope, token type.
-9. Đối chiếu access token cnf.jkt với DPoP JWK thumbprint.
-10. Atomic replay check cho jti trong phạm vi proof key/verifier/window.
-11. Kiểm business authorization: tenant, ownership, limits.
-12. Allow action hoặc trả lỗi phù hợp, không log raw token/proof.
+1. Accept only on valid endpoints/methods over HTTPS.
+2. Parse proof within strict size/format limits.
+3. Verify typ=dpop+jwt and allowed JWS alg/key type per policy.
+4. Verify signature with the embedded public JWK.
+5. Verify htm matches HTTP method and htu matches target URI per RFC.
+6. Verify iat falls within acceptance window; check nonce if required by RS.
+7. Verify ath matches SHA-256 hash of the presented access token.
+8. Verify access token issuer, aud, exp, scope, and token type.
+9. Match access token cnf.jkt against the DPoP JWK thumbprint.
+10. Perform atomic replay check on jti scoped to proof key/verifier/window.
+11. Enforce business authorization: tenant, ownership, limits.
+12. Allow action or return appropriate error without logging raw token/proof.
 ~~~
 
-**Đây là checklist logic**, không thay validator đầy đủ của RFC 9449. Thứ tự thực tế có thể tối ưu để tránh DoS, nhưng **không được cho request qua chỉ vì `jti` chưa từng thấy**.
+**This is a logical checklist**, not a replacement for a full RFC 9449 validator. Execution order may be tuned for DoS resistance, yet **never admit a request merely because `jti` has not been seen before**.
 
-## 13. JWT `jti` và nonce: định danh không đồng nghĩa chống replay
+## 13. JWT `jti` and nonces: an identifier is not automatic replay protection
 
-JWT có thể chứa claim `jti` (*JWT ID*) theo RFC 7519:
+A JWT may carry a `jti` (*JWT ID*) claim per RFC 7519:
 
 ~~~json
 {
@@ -634,42 +634,42 @@ JWT có thể chứa claim `jti` (*JWT ID*) theo RFC 7519:
 }
 ~~~
 
-`jti` có thể hỗ trợ audit, denylist hoặc correlation, nhưng **chỉ riêng việc có trường `jti` không buộc token dùng một lần**.
+`jti` supports auditing, denylists, and correlation, yet **merely including `jti` does not make a token single-use**.
 
-### 13.1. So sánh vòng đời
+### 13.1. Comparing lifecycles
 
-| Credential/proof | Được phép dùng lặp? | Kiểm soát |
+| Credential/proof | Reusable across requests? | Controls |
 | --- | --- | --- |
-| **Bearer access token** | Thường **có**, cho nhiều requests trước expiry | `exp`, `aud`, `scope`, revocation, sender binding nếu có |
-| **DPoP proof JWT** | **Không** phát lại cùng proof trong replay window | `jti`, `iat`, method/URI, `ath`, nonce server |
-| **OIDC ID token** | Được xác minh trong login transaction theo profile; không dùng làm API bearer | Signature, `iss`, `aud`, `exp`, expected nonce |
-| **Authorization code** | **Một lần** tại token endpoint | Short TTL, client, redirect, PKCE |
-| **Rotated refresh token** | Old value không được dùng lại sau rotation | AS state/rotation family/reuse detection |
-| **OAuth Device `device_code`** | Poll **nhiều lần khi pending**, tối đa một exchange thành công | Status, TTL, interval, client binding, atomic consume |
+| **Bearer access token** | Usually **yes**, across many calls before expiry | `exp`, `aud`, `scope`, revocation, sender binding if configured |
+| **DPoP proof JWT** | **No** replay of identical proof inside replay window | `jti`, `iat`, method/URI, `ath`, server nonce |
+| **OIDC ID token** | Validated in its login transaction per profile; never an API bearer | Signature, `iss`, `aud`, `exp`, expected nonce |
+| **Authorization code** | **Single-use** at token endpoint | Short TTL, client, redirect, PKCE |
+| **Rotated refresh token** | Prior value forbidden after rotation | AS state / rotation family / reuse detection |
+| **OAuth Device `device_code`** | Polled **repeatedly while PENDING**, exchanged once | Status, TTL, interval, client binding, atomic consume |
 
-**Một quy tắc “mọi credential xuất hiện lần hai đều là replay” sẽ phá các OAuth flows hợp lệ.** Phải kiểm **đúng semantics của đối tượng**.
+**A blanket rule treating "any credential seen twice = replay attack" breaks legitimate OAuth flows.** Always enforce **the exact semantics of each artifact**.
 
-### 13.2. Denylist `jti` là trạng thái revoke, không phải proof nonce
+### 13.2. `jti` denylists track revocation, not proof nonces
 
-Nếu admin revoke JWT access token có `jti=AT7`, RS cần **tra authoritative denylist/version state** để từ chối token trước `exp`. Đây là **bài toán revocation**. Ngược lại, RS dùng replay set của DPoP proof IDs nhằm ngăn **cùng một proof được dùng hai lần**, thường trong một time window hẹp.
+If an administrator revokes JWT access token `jti=AT7`, the RS queries an **authoritative denylist/version state** to reject it before `exp`. That is **revocation**. By contrast, an RS maintains a replay set of DPoP proof IDs to keep **the exact same proof from executing twice**, usually over a narrow time window.
 
-Không dùng chung một table hoặc TTL cho access-token revocation và DPoP-proof replay mà không phân namespace/token type/issuer.
+Never merge access-token revocation tables and DPoP-proof replay caches without separating namespaces, token types, and issuers.
 
-### 13.3. Refresh token rotation dùng state ở Authorization Server
+### 13.3. Refresh token rotation relies on Authorization Server state
 
-Refresh token có thể là opaque hoặc JWT tùy AS. Dù có `jti`/nonce, AS vẫn cần biết **refresh token nào mới nhất/hợp lệ trong rotation chain**. Khi token cũ bị dùng lại, đó có thể là **reuse signal** để xử lý token family. Ký/mã hóa refresh token không tự tạo one-time semantics.
+A refresh token may be opaque or JWT-formatted depending on the AS. Even with `jti` or nonces, the AS must know **which refresh token is currently valid in a rotation chain**. Reuse of a rotated token triggers **token-family reuse detection**. Simply signing or encrypting a refresh token does not create one-time semantics automatically.
 
-### 13.4. Device authorization không được nhầm nonce
+### 13.4. Device authorization must not be treated like a single-use nonce
 
-Trong RFC 8628, `device_code` cần là credential ngẫu nhiên đủ khó đoán; thiết bị có thể **poll cùng code nhiều lần** trong trạng thái PENDING, theo `interval`/`slow_down`. Sau khi approval và successful token exchange, AS chỉ cấp tối đa một lần. Đừng áp replay store của DPoP proof `jti` lên mỗi lần device polling.
+Under RFC 8628, `device_code` must be an unpredictable high-entropy credential; the device legitimately **polls with the same code repeatedly** while `PENDING` per `interval`/`slow_down`. Only upon approval and successful exchange does the AS issue tokens once. Never apply a DPoP `jti` replay store to block device polling attempts.
 
-## 14. Nonce trong TLS: giao thức tự quản lý, không phải ứng dụng tùy chèn
+## 14. Nonces in TLS: managed by the protocol, not injected by the application
 
-TLS sử dụng nhiều giá trị random/sequence/nonce trong handshake và record protection. Chẳng hạn với **TLS 1.3**, các record AEAD có nonce được dẫn xuất theo quy tắc của TLS, kết hợp per-direction IV và sequence number; ứng dụng không tự cấp IV cho từng TLS record.
+TLS uses multiple random, sequence, and nonce values during handshake and record protection. In **TLS 1.3**, AEAD record nonces are derived by combining per-direction IVs with sequence numbers per specification; applications do not supply per-record IVs themselves.
 
 ~~~text
 Application:
-  HTTPS request với Bearer token
+  HTTPS request carrying Bearer token
 
 TLS implementation:
   handshake: key schedule, random shares/values
@@ -677,9 +677,9 @@ TLS implementation:
   AEAD encrypt/authenticate record
 ~~~
 
-### 14.1. Không tự thêm `X-Nonce` là có chống replay
+### 14.1. Adding an arbitrary `X-Nonce` header does not block replay
 
-Nếu client gửi:
+If a client sends:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -688,21 +688,21 @@ Authorization: Bearer <token>
 X-Nonce: random-string
 ~~~
 
-và RS **không kiểm `X-Nonce` có được ký/MAC, đúng scope và chưa dùng**, attacker có thể sao chép nguyên request hoặc thay `X-Nonce`. Header này **không tự ràng buộc Bearer token với sender**.
+and the RS **fails to verify `X-Nonce` is signed/MACed, bound to scope, and unconsumed**, an attacker can copy the request verbatim or swap `X-Nonce`. Such headers **do not bind a Bearer token to its sender**.
 
-### 14.2. TLS 1.3 0-RTT và replay
+### 14.2. TLS 1.3 0-RTT and replay
 
-TLS 1.3 **early data (0-RTT)** có các giới hạn chống replay: early data có thể bị attacker phát lại trong một số điều kiện. Application endpoints có thao tác **không idempotent** (chuyển tiền, tạo đơn hàng, đổi quyền) không nên cho phép 0-RTT bừa bãi. Cần cấu hình server/CDN và business idempotency/replay policy, không suy “TLS có nonces nên mọi HTTP request chắc chắn không replay”.
+TLS 1.3 **early data (0-RTT)** has weaker anti-replay guarantees: early data can be replayed by an attacker under certain conditions. Application endpoints performing **non-idempotent actions** (fund transfers, order creation, privilege changes) should not permit 0-RTT indiscriminately. Configure server/CDN rules and business idempotency/replay policies rather than assuming "TLS has nonces so HTTP requests cannot replay".
 
-### 14.3. TLS không bảo vệ token sau khi endpoint đã đọc
+### 14.3. TLS does not protect a token after termination
 
-Một access token có thể bị lộ từ logs, error tracking, browser memory hoặc service compromise **sau TLS termination**. Nonce nội bộ TLS không chặn kẻ cầm Bearer token trình token qua một TLS session mới. Cần thêm sender constraints/TTL/revocation tùy threat model.
+An access token can leak from logs, error tracking, browser memory, or a compromised backend **after TLS termination**. Internal TLS nonces cannot stop an attacker holding a stolen Bearer token from presenting it over a brand-new TLS connection. Sender constraints, short TTLs, and revocation remain necessary based on your threat model.
 
-## 15. WebAuthn/passkey: challenge mới được ký với đúng origin/RP
+## 15. WebAuthn/passkeys: fresh challenges signed with exact origin/RP binding
 
-**WebAuthn** là ví dụ điển hình của server challenge trong xác thực người dùng. Relying Party (RP) sinh **challenge khó đoán**, gửi tới client; authenticator tạo một assertion có chữ ký ràng buộc challenge và các thông tin như RP ID, origin, authenticator data, flags/sign counter theo protocol. Server kiểm toàn bộ theo WebAuthn profile.
+**WebAuthn** exemplifies server challenges in user authentication. The Relying Party (RP) generates an **unpredictable challenge** and sends it to the client; the authenticator returns a signed assertion binding the challenge alongside RP ID, origin, authenticator data, flags, and sign counter per protocol. The server validates everything against the WebAuthn profile.
 
-### 15.1. Luồng ở mức khái niệm
+### 15.1. Conceptual flow
 
 ~~~mermaid
 sequenceDiagram
@@ -710,43 +710,43 @@ sequenceDiagram
     participant U as User + authenticator
     participant B as Browser
     participant RP as Relying Party / Server
-    RP->>RP: Sinh challenge C + session + TTL
-    RP-->>B: WebAuthn request options chứa C, RP ID
-    B->>U: Yêu cầu user presence/verification
-    U-->>B: Authenticator assertion đã ký
+    RP->>RP: Generate challenge C + session + TTL
+    RP-->>B: WebAuthn request options with C, RP ID
+    B->>U: Request user presence/verification
+    U-->>B: Signed authenticator assertion
     B->>RP: clientDataJSON + authenticatorData + signature
-    RP->>RP: Kiểm challenge, type, origin, rpIdHash,
+    RP->>RP: Verify challenge, type, origin, rpIdHash,
     Note over RP: credential public key, UP/UV, counter/policy
     RP->>RP: Consume challenge/session transaction
-    RP-->>B: Login được thiết lập theo policy
+    RP-->>B: Establish login per policy
 ~~~
 
-### 15.2. Challenge không đủ để thay toàn bộ WebAuthn verification
+### 15.2. Challenge alone cannot replace full WebAuthn verification
 
-Một WebAuthn assertion có **challenge đúng** nhưng `origin` sai hoặc `rpIdHash` sai phải bị từ chối. Tương tự, signature sai, credential public key không khớp hoặc user verification requirement không đạt thì không tạo session. Một challenge ngẫu nhiên không thay **origin/RP binding**.
+A WebAuthn assertion with a **matching challenge** yet wrong `origin` or `rpIdHash` must be rejected. Likewise, a bad signature, mismatched credential public key, or unmet user-verification flag must never create a session. Random challenges never replace **origin/RP binding**.
 
-### 15.3. Không tự tạo “passkey protocol” bằng ký nonce trần
+### 15.3. Never fake a "passkey protocol" by signing a bare nonce
 
-Nếu ứng dụng cần passkeys/WebAuthn, hãy dùng thư viện WebAuthn tuân chuẩn, kiểm challenge TTL/single-use, origin, RP ID, credential metadata và user verification. Đừng chỉ nhận `signature=Sign(challenge)` rồi coi tương đương WebAuthn, vì sẽ bỏ qua các ràng buộc chống phishing quan trọng.
+If your application needs passkeys/WebAuthn, use a compliant WebAuthn library enforcing challenge TTL/single-use, origin, RP ID, credential metadata, and user verification. Never accept `signature=Sign(challenge)` as equivalent to WebAuthn—doing so strips out critical anti-phishing bindings.
 
-## 16. Sinh nonce: chọn entropy và cách biểu diễn theo yêu cầu
+## 16. Generating nonces: choose entropy and encoding to fit requirements
 
-**Đầu tiên xác định protocol và tính chất cần thiết**, sau đó chọn generator. Ví dụ:
+**First define the protocol and required properties**, then select the generator. Examples:
 
-| Nhu cầu | Cách sinh tham khảo | Cách lưu/truyền | Chú ý |
+| Use case | Reference generation | Storage / transport | Notes |
 | --- | --- | --- | --- |
-| OIDC nonce | 16–32+ bytes từ CSPRNG, Base64url | Trong auth request, expected value tại client | Ngẫu nhiên, transaction-bound |
-| OAuth state | 16–32+ bytes CSPRNG | Auth request/callback, session-bound | Chống đoán và CSRF |
-| PKCE code verifier | Theo RFC 7636, entropy cao | Giữ verifier bí mật; gửi challenge trước | Không thay bằng public nonce |
-| WebAuthn challenge | Random bytes CSPRNG theo RP policy | WebAuthn options; expected challenge trên server | TTL, origin/RP binding |
-| AES-GCM IV | 96-bit random CSPRNG hoặc deterministic unique policy | Có thể đặt cạnh ciphertext | **Uniqueness với cùng key**, hạn số lần |
-| DPoP proof `jti` | Unique high-entropy identifier | Trong signed proof JWT | Server anti-replay window |
-| Server DPoP nonce | Server-generated theo RFC/profile | Header + proof claim | AS/RS scope riêng, validity policy |
-| ECDSA ephemeral `k` | Do crypto library sinh/dẫn xuất theo scheme | **Không xuất ra public message** | Không reuse/lộ, RFC 6979 khi phù hợp |
+| OIDC nonce | 16–32+ bytes from CSPRNG, Base64url | Auth request; expected value at client | Random, transaction-bound |
+| OAuth state | 16–32+ bytes from CSPRNG | Auth request/callback, session-bound | Prevents guessing and CSRF |
+| PKCE code verifier | Per RFC 7636, high entropy | Keep verifier secret; send challenge first | Never substitute a public nonce |
+| WebAuthn challenge | CSPRNG random bytes per RP policy | WebAuthn options; expected challenge on server | TTL, origin/RP binding |
+| AES-GCM IV | 96-bit CSPRNG random or deterministic unique policy | Stored alongside ciphertext | **Unique per key**, invocation cap |
+| DPoP proof `jti` | Unique high-entropy identifier | Inside signed proof JWT | Server anti-replay window |
+| Server DPoP nonce | Server-generated per RFC/profile | Header + proof claim | Separate AS/RS scope, validity policy |
+| ECDSA ephemeral `k` | Generated/derived inside crypto library per scheme | **Never exposed publicly** | Never reuse/leak; RFC 6979 where applicable |
 
-Các độ dài là **ví dụ/khuyến nghị thiết kế**, không thay giới hạn hoặc MUST của từng RFC. Một AES-GCM IV 12 bytes và một OIDC nonce 32 bytes **không hoán đổi quy tắc** chỉ vì cả hai là random bytes.
+These sizes are **design examples/recommendations**, not substitutes for protocol caps or normative RFC MUSTs. A 12-byte AES-GCM IV and a 32-byte OIDC nonce **do not share rules** merely because both consist of random bytes.
 
-### 16.1. Những nguồn tạo nonce không nên dùng
+### 16.1. Nonce sources never to use
 
 ~~~text
 new java.util.Random()
@@ -758,19 +758,19 @@ UUID derived from non-CSPRNG source without validation
 hardcoded nonce = "abc123"
 ~~~
 
-**`SecureRandom` Java** phù hợp để tạo nonce/challenge ngẫu nhiên. UUID v4 có thể được sinh bằng CSPRNG trong implementation phù hợp, nhưng nếu protocol yêu cầu entropy/high throughput cụ thể, nên sinh **bytes trực tiếp** và encode; không chọn UUID chỉ vì hình thức giống chuỗi khó đoán.
+Java's **`SecureRandom`** is appropriate for random nonces and challenges. Type-4 UUIDs may come from a CSPRNG in proper implementations, yet when protocols call for explicit bit-lengths or throughput guarantees, prefer **raw CSPRNG bytes** encoded directly rather than picking UUIDs purely because they look random.
 
-### 16.2. Base64url không bổ sung entropy
+### 16.2. Base64url adds no entropy
 
-Nếu nonce gốc có 8 bits entropy rồi Base64url thành 12 ký tự, entropy **vẫn chỉ 8 bits**. Encoding là cách biểu diễn; an toàn đến từ nguồn random bytes và số lượng bits không thể đoán.
+If a source nonce holds only 8 bits of entropy and gets Base64url-encoded into 12 characters, it **still holds only 8 bits of entropy**. Encoding is representation; security stems from the CSPRNG and unpredictable bit count.
 
-### 16.3. Randomness quality cần đi cùng key lifecycle
+### 16.3. Randomness quality must align with key lifecycles
 
-CSPRNG tốt không sửa được **nonce reuse do clone VM snapshot**, deterministic counter reset, hoặc nhiều processes chia một key và cùng sequence range. Với AES-GCM, nonce strategy phải được thiết kế theo key domain và failure modes; với challenge replay, server store/TTL và concurrency cũng quan trọng như random generation.
+Even a strong CSPRNG cannot prevent **nonce reuse caused by cloned VM snapshots**, counter resets, or multiple processes sharing a key and sequence range. In AES-GCM, nonce strategy must align with key domain and failure modes; for challenge replay, server storage, TTL, and concurrency matter as much as random generation.
 
-## 17. Java 17: sinh nonce và challenge bằng `SecureRandom`
+## 17. Java 17: generating nonces and challenges with `SecureRandom`
 
-Một component Java backend có thể dùng `java.security.SecureRandom` để sinh nonce cho **OIDC transaction, OAuth state, WebAuthn challenge hoặc transaction challenge**. Ví dụ:
+A Java backend component can use `java.security.SecureRandom` to generate nonces for **OIDC transactions, OAuth `state`, WebAuthn challenges, or transaction challenges**. Example:
 
 ~~~java
 import java.security.SecureRandom;
@@ -780,7 +780,7 @@ public final class SecureNonceFactory {
     private static final int CHALLENGE_BYTES = 32;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    /** 32 random bytes = 256 random bits trước khi encode. */
+    /** 32 random bytes = 256 random bits before encoding. */
     public String newChallenge() {
         byte[] bytes = new byte[CHALLENGE_BYTES];
         secureRandom.nextBytes(bytes);
@@ -797,16 +797,16 @@ public final class SecureNonceFactory {
 }
 ~~~
 
-**Không trộn hai phương thức chỉ vì chúng dùng cùng `SecureRandom`:**
+**Do not conflate the two methods merely because both use `SecureRandom`:**
 
-- `newChallenge()` trả 32 bytes entropy trước khi Base64url, phù hợp làm ví dụ tạo challenge ngẫu nhiên khó đoán.
-- `newGcmIv()` trả IV 96 bit dùng cho một **AES-GCM encryption operation**. Đó mới chỉ là bước sinh IV; hệ thống phải đảm bảo **không trùng trên mọi encryptions dùng cùng key** và tuân quota/rotation. Không dùng hàm này vô hạn mà bỏ kiểm rủi ro collision.
+- `newChallenge()` yields 32 bytes of entropy before Base64url, suitable as an example of generating unpredictable random challenges.
+- `newGcmIv()` yields a 96-bit IV for a **single AES-GCM encryption operation**. That is only the IV generation step; the system must still enforce **zero reuse across all encryptions under the same key** and respect quotas/rotation. Never invoke it unboundedly without tracking collision limits.
 
-### 17.1. Vì sao không dùng `java.util.Random`?
+### 17.1. Why not `java.util.Random`?
 
-`Random` không được thiết kế làm **cryptographically secure pseudorandom number generator**. Một attacker quan sát output có thể suy/đoán các output khác trong những điều kiện nhất định. Với challenge cần khó đoán hoặc key-related randomness, dùng CSPRNG như `SecureRandom`, không tự seed bằng timestamp.
+`Random` is not designed as a **cryptographically secure pseudorandom number generator**. An attacker observing outputs can predict future/past values under feasible conditions. Whenever unpredictability or key-related randomness is needed, use a CSPRNG like `SecureRandom`, and never seed it manually with a timestamp.
 
-### 17.2. Sinh khác nhau cho từng vai trò
+### 17.2. Generate distinct values per role
 
 ~~~java
 SecureNonceFactory nonceFactory = new SecureNonceFactory();
@@ -815,18 +815,18 @@ String oauthState = nonceFactory.newChallenge();
 String oidcNonce = nonceFactory.newChallenge();
 String webAuthnChallenge = nonceFactory.newChallenge();
 
-// Ba giá trị khác nhau, mỗi giá trị lưu ở đúng giao dịch.
+// Three independent values, each stored inside its specific transaction.
 ~~~
 
-Việc cùng **factory** sinh ngẫu nhiên không có nghĩa nên dùng **cùng một kết quả** cho state, nonce và challenge. Có thể cân nhắc domain separation/transaction binding sâu hơn theo protocol, nhưng không tự chế tiêu chuẩn mới.
+Sharing a **factory** for randomness does not justify reusing **the same output** across `state`, `nonce`, and `challenge`. Protocol-specific domain separation and transaction binding can strengthen isolation further, without inventing non-standard protocols.
 
-### 17.3. Không log nonce/challenge kèm nhiều thông tin liên kết
+### 17.3. Avoid logging nonces/challenges alongside identifying context
 
-Một số nonce không bí mật nhưng có thể liên kết authorization transaction, client/session/user hoặc làm input cho token exchange. Tránh log raw `state`, OIDC nonce, WebAuthn challenge cùng email/authorization code ở nhiều hệ thống quan sát; ưu tiên **non-secret correlation ID** và event categories.
+Even non-secret nonces can correlate authorization transactions, clients/sessions/users, or code-exchange parameters. Avoid logging raw `state`, OIDC nonces, or WebAuthn challenges together with emails or authorization codes across observability pipelines; prefer **non-secret correlation IDs** and categorized event names.
 
-## 18. Java 17: AES-GCM với IV mới cho mỗi lần mã hóa
+## 18. Java 17: AES-GCM with a fresh IV per encryption
 
-Ví dụ dưới đây là **Java 17 JCA**, minh họa nguyên tắc **một random IV mới cho một encryption** bằng AES-GCM và kiểm tag khi decrypt. Nó **không phải JWE implementation**, không chứa key-management hoặc multi-node nonce allocator.
+The **Java 17 JCA** example below illustrates generating **one fresh random IV per encryption** with AES-GCM and checking the authentication tag on decryption. It is **not a JWE implementation** and omits key management or multi-node nonce allocation.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -852,7 +852,7 @@ public final class GcmNonceExample {
             byte[] plaintext,
             byte[] aad) throws Exception {
         byte[] iv = new byte[IV_BYTES];
-        RNG.nextBytes(iv); // fresh IV, mỗi lần encryption.
+        RNG.nextBytes(iv); // fresh IV for every encryption call.
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key,
@@ -876,12 +876,12 @@ public final class GcmNonceExample {
         cipher.init(Cipher.DECRYPT_MODE, key,
             new GCMParameterSpec(TAG_BITS, envelope.iv()));
         cipher.updateAAD(aad);
-        // doFinal kiểm authentication tag; sai thì ném exception.
+        // doFinal verifies the authentication tag; throws on mismatch.
         return cipher.doFinal(envelope.ciphertextAndTag());
     }
 
     public static void main(String[] args) throws Exception {
-        // Demo: production key phải do KMS/secret manager quản lý.
+        // Demo only: production keys must come from KMS/secret manager.
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         SecretKey key = generator.generateKey();
@@ -908,22 +908,22 @@ public final class GcmNonceExample {
 }
 ~~~
 
-### 18.1. Điều mẫu code không bảo đảm
+### 18.1. What this snippet does not guarantee
 
-- **Không có chứng minh collision-free qua hàng tỷ encryptions.** CSPRNG tốt giảm xác suất đụng, không loại bỏ nó; số lần sử dụng dưới mỗi key phải theo security limits.
-- **Không có persistent counter/distributed coordination.** Khi nhiều nodes dùng cùng key hoặc clone VM, cần key/nonce policy toàn hệ thống.
-- **Không thực hiện JWE, OAuth token signing, DPoP hay OIDC nonce validation.** Đây chỉ là JCA AES-GCM.
-- **Không bảo vệ key trong production** vì ví dụ tạo tạm trong process.
-- **Không quản lý dữ liệu untrusted quá lớn**; cần giới hạn input length và memory.
-- **Không thay business authorization**; giải mã được không chứng minh client được quyền dùng dữ liệu.
+- **No proof of collision-freedom across billions of encryptions.** A strong CSPRNG lowers collision probability rather than eliminating it; per-key operation limits still apply.
+- **No persistent counter or distributed coordination.** When multiple nodes share a key or VM snapshots clone state, a system-wide key/nonce policy is required.
+- **No JWE, OAuth token signing, DPoP, or OIDC nonce validation.** This only demonstrates JCA AES-GCM.
+- **No production key protection**, as the demo generates an ephemeral in-memory key.
+- **No bounds on huge untrusted inputs**; enforce payload size and memory caps before decrypting.
+- **No business authorization**; decrypting successfully does not prove the caller owns the underlying data.
 
-### 18.2. Test negative quan trọng
+### 18.2. Essential negative tests
 
-Thử thay **ciphertext**, **tag**, **AAD**, **key**, và các biến thể IV sai → decryption phải từ chối. Đồng thời kiểm thử nonce generator sau **restart, multi-instance, snapshot restore** và theo dõi số lần encrypt/key. **Không cố ý triển khai AES-GCM nonce reuse trên dữ liệu thật để “xem có sao không”.**
+Tamper with **ciphertext**, **tag**, **AAD**, **key**, and malformed **IVs** → decryption must reject every case. Also test nonce generators across **restarts, multi-instance deployments, snapshot restores**, and monitor encryptions per key. **Never intentionally deploy AES-GCM nonce reuse on live data "just to see what happens".**
 
-## 19. Java 17: replay guard atomic cho một process
+## 19. Java 17: atomic in-process replay guard
 
-Để minh họa replay detection cho **proof IDs** (ví dụ DPoP `jti` sau khi đã xác minh chữ ký và claims), có thể dùng `ConcurrentHashMap.compute` để làm **check-and-insert** nguyên tử trong một JVM.
+To illustrate replay tracking for **proof IDs** (such as DPoP `jti` after signature and claim checks), `ConcurrentHashMap.compute` can provide an atomic **check-and-insert** within a single JVM.
 
 ~~~java
 import java.time.Duration;
@@ -936,8 +936,8 @@ public final class LocalProofReplayGuard {
         new ConcurrentHashMap<>();
 
     /**
-     * Trả true khi key chưa tồn tại hoặc entry đã hết cửa sổ.
-     * Key đã được canonicalize từ trusted proof context.
+     * Returns true when key is unseen or the previous window expired.
+     * Caller must pass a canonicalized key from verified proof context.
      */
     public boolean markFirstUse(
             String replayKey,
@@ -953,7 +953,7 @@ public final class LocalProofReplayGuard {
 
         seen.compute(replayKey, (key, expiresAt) -> {
             if (expiresAt != null && expiresAt.isAfter(now)) {
-                return expiresAt; // Proof đã được thấy, từ chối.
+                return expiresAt; // Proof already seen; reject.
             }
             accepted.set(true);
             return now.plus(window);
@@ -962,7 +962,7 @@ public final class LocalProofReplayGuard {
         return accepted.get();
     }
 
-    /** Dọn entry đã hết hạn; production cần giới hạn memory/rate. */
+    /** Evicts expired entries; production requires memory/rate caps. */
     public void evictExpired(Instant now) {
         seen.forEach((key, expiresAt) -> {
             if (!expiresAt.isAfter(now)) {
@@ -973,7 +973,7 @@ public final class LocalProofReplayGuard {
 }
 ~~~
 
-Ví dụ gọi (chỉ sau **DPoP signature + HTTP binding + `iat` + `ath` + key binding validation**):
+Call example (only *after* **DPoP signature + HTTP binding + `iat` + `ath` + key-binding validation**):
 
 ~~~java
 LocalProofReplayGuard replayGuard = new LocalProofReplayGuard();
@@ -992,33 +992,33 @@ if (!fresh) {
 }
 ~~~
 
-**`verifiedDpopKeyThumbprint` và `verifiedProofJti` là các giá trị được tạo ở lớp xác minh JOSE/DPoP**, không phải biến toàn cục hoặc dữ liệu chưa kiểm. Chuỗi replay key minh họa; production nên canonicalize/encode từng field an toàn, ràng buộc verifier/trust domain, tránh delimiter collisions và không log key thô.
+**`verifiedDpopKeyThumbprint` and `verifiedProofJti` must come from verified JOSE/DPoP validation**, never global state or unverified inputs. The replay key format here is illustrative; production code should canonicalize/encode fields cleanly, bind verifier/trust domains, avoid delimiter collisions, and never log raw keys.
 
-### 19.1. Giới hạn quan trọng của mẫu local
+### 19.1. Key limitations of the local pattern
 
-1. **Chỉ atomic trong một process.** Proof J1 gửi đồng thời tới RS node A/B có thể được cả hai chấp nhận nếu mỗi node có map riêng.
-2. **State mất khi restart.** Một proof còn trong time window có thể được chấp nhận lại sau restart.
-3. **Không có persistence hoặc built-in TTL eviction.** Cần periodic cleanup, max entries, rate limit và memory monitoring để chống DoS.
-4. **Window là ví dụ**, không phải 5 phút bắt buộc của RFC 9449; phải phù hợp `iat` acceptance window, nonce policy và clock skew.
-5. **Không thay verify chữ ký.** Nếu mark-first-use một `jti` attacker tự khai trước signature validation, attacker có thể làm ô nhiễm replay cache và gây DoS.
+1. **Atomic only within one JVM process.** Identical proof J1 sent concurrently to RS nodes A and B passes both if each node holds an isolated map.
+2. **State vanishes on restart.** A proof still inside its time window can replay after an application restart.
+3. **No persistence or automatic TTL eviction.** Periodic cleanup, max entry caps, rate limits, and memory monitoring are needed to prevent DoS.
+4. **The 5-minute window is illustrative**, not a fixed RFC 9449 value; match your `iat` acceptance window, nonce policy, and clock skew.
+5. **Does not replace signature verification.** Marking an attacker-supplied `jti` before verifying the signature allows attackers to pollute the replay cache and cause DoS.
 
-### 19.2. Tại sao phải mark nguyên tử?
+### 19.2. Why must marking be atomic?
 
-Sai:
+Wrong:
 
 ~~~java
-// Không atomic: hai threads có thể cùng qua bước containsKey.
+// Non-atomic: two threads can pass containsKey concurrently.
 if (!seen.containsKey(jti)) {
     seen.put(jti, expiration);
     allow();
 }
 ~~~
 
-Đúng về nguyên tắc: **check-and-insert phải là một thao tác nguyên tử** trên miền có cùng enforcement state. Trong Redis có thể dùng `SET key value NX PX ttl` với schema phù hợp; trong DB có thể dùng unique index/transaction. Với nhiều nodes, chọn một nguồn trạng thái hoặc phân vùng proof routing có bảo đảm đủ mạnh.
+Correct in principle: **check-and-insert must be one atomic operation** across the enforcement domain. In Redis, commands like `SET key value NX PX ttl` under a clean schema can provide atomicity; in SQL databases, unique indexes/transactions apply. Across multiple nodes, ensure a shared authoritative store or strict sticky routing with verified guarantees.
 
-## 20. Server-side nonce trong ứng dụng Java: transaction + TTL + consume
+## 20. Server-side nonces in Java apps: transaction + TTL + consume
 
-Với challenge–response hoặc OIDC authentication transaction, server có thể lưu:
+For challenge–response or OIDC authentication transactions, the server can store:
 
 ~~~text
 ChallengeRecord:
@@ -1031,9 +1031,9 @@ ChallengeRecord:
   status: PENDING | CONSUMED | EXPIRED | CANCELLED
 ~~~
 
-Đây là **schema minh họa**, không phải table/claim bắt buộc trong RFC. Mỗi record nên gắn đúng **source of truth** và authorization session; không dựa vào một nonce global giữa tất cả users.
+This is an **illustrative schema**, not a mandatory RFC table or claim set. Each record should map cleanly to its **source of truth** and authorization session—never rely on one global nonce across all users.
 
-### 20.1. Quy trình OIDC callback ở mức pseudocode
+### 20.1. Pseudocode for an OIDC callback flow
 
 ~~~text
 beginOidcLogin(browserSession):
@@ -1055,63 +1055,63 @@ handleCallback(browserSession, response):
   createApplicationSessionForVerifiedPrincipal()
 ~~~
 
-### 20.2. Không đơn giản hóa thành “nonce xuất hiện trong response là pass”
+### 20.2. Never simplify to "nonce appeared in response so pass"
 
-Sai:
+Wrong:
 
 ~~~text
 if response.nonce != null:
     loginSuccess()
 ~~~
 
-Sai tiếp:
+Also wrong:
 
 ~~~text
 if idToken.nonce == request.query.nonce:
     loginSuccess()
 ~~~
 
-Ở ví dụ thứ hai, nếu `request.query.nonce` lấy từ dữ liệu response/client hiện tại thay vì **transaction được tạo trước và bảo vệ**, attacker có thể chọn cả hai phía để chúng bằng nhau. Đúng là so với **expected nonce đã lưu an toàn cho transaction**, sau khi xác minh ID token.
+In the second snippet, if `request.query.nonce` comes from incoming request/response data instead of a **previously created, protected transaction**, an attacker can pick both sides to match. Always compare against the **expected nonce safely stored for that transaction**, after verifying the ID token.
 
-### 20.3. Khi callback bị gửi hai lần
+### 20.3. When callbacks arrive twice
 
-Nếu user refresh callback hoặc attacker replay cùng callback, authorization code thường đã bị consume một lần. Dù vậy server-side transaction phải có trạng thái và không tạo lại application session/grant ngoài mong đợi. **Một callback duplicate không nên hồi sinh transaction đã CONSUMED**.
+If a user refreshes the callback URL or an attacker replays it, the authorization code should already be consumed once. Even so, the server-side transaction must enforce state transitions so it never spawns unexpected extra sessions or grants. **A duplicate callback must never revive a `CONSUMED` transaction.**
 
-### 20.4. Hết hạn và cleanup
+### 20.4. Expiration and cleanup
 
-Khi nonce/transaction hết hạn, phải **không còn được chấp nhận trước cả khi background cleanup xóa dữ liệu**. TTL cleanup chỉ tiết kiệm tài nguyên, không thay điều kiện `now < expires_at` trong đường xác minh.
+Once a nonce or transaction expires, it must **stop being accepted immediately, even before background cleanup runs**. TTL sweep jobs reclaim storage; they never substitute for `now < expires_at` checks during verification.
 
-## 21. Distributed replay defense: nhiều server, nhiều vùng và sự kiện lỗi
+## 21. Distributed replay defense: multiple servers, regions, and failure events
 
-Một cluster Resource Servers sau load balancer là môi trường mà **nonce/replay bugs thường không xuất hiện khi test unit nhưng lộ ra ở production**.
+A cluster of Resource Servers behind a load balancer is exactly where **nonce and replay bugs pass unit tests yet fail in production**.
 
 ~~~mermaid
 flowchart TD
-    C["Client có proof J1"] --> LB["Load balancer"]
+    C["Client with proof J1"] --> LB["Load balancer"]
     LB --> A["RS node A"]
     LB --> B["RS node B"]
     A --> R["Shared atomic replay store"]
     B --> R
-    R --> D{"J1 đã tồn tại?"}
-    D -->|Chưa| F["Insert TTL và chấp nhận một lần"]
-    D -->|Rồi| X["Từ chối replay"]
+    R --> D{"J1 already seen?"}
+    D -->|No| F["Insert with TTL and allow once"]
+    D -->|Yes| X["Reject replay"]
 ~~~
 
-### 21.1. Check-then-insert là race condition
+### 21.1. Check-then-insert is a race condition
 
 ~~~text
 RS A: GET replay:J1 -> absent
 RS B: GET replay:J1 -> absent
 RS A: SET replay:J1
 RS B: SET replay:J1
-Both allow -> replay check thất bại.
+Both allow -> replay defense defeated.
 ~~~
 
-Thay thế bằng một thao tác **atomic insert-if-absent** tại authoritative store. Nếu store replicate bất đồng bộ và có failover, cần test **đường chuyển node/region** để chắc rằng cùng proof không được chấp nhận hai lần trong guarantee đã công bố.
+Replace this with an **atomic insert-if-absent** against an authoritative store. If the store replicates asynchronously and fails over, test **node/region failover paths** to confirm the same proof is not accepted twice under your stated guarantees.
 
-### 21.2. Replay cache key cần namespace và binding
+### 21.2. Replay cache keys need namespaces and binding
 
-Một key có thể biểu diễn:
+A cache key might look like:
 
 ~~~text
 HMAC_SHA256(
@@ -1125,68 +1125,68 @@ HMAC_SHA256(
 )
 ~~~
 
-`K_cache` là key chuyên dụng cho cache/audit, không phải DPoP private key hay JWT issuer signing key. Schema phải phù hợp RFC và security contract; **không tái dùng key** giữa OIDC nonce, DPoP `jti`, WebAuthn challenge và access-token revocation `jti` khi semantics khác nhau.
+`K_cache` is a dedicated cache/audit key, not a DPoP private key or JWT issuer signing key. Schema must match RFC and security contracts; **never share namespaces or keys** across OIDC nonces, DPoP `jti`, WebAuthn challenges, and access-token revocation `jti` when their semantics differ.
 
-### 21.3. TTL và proof validity window
+### 21.3. TTL and proof validity windows
 
-Nếu verifier chấp nhận proofs có `iat` trong cửa sổ \(W\) với clock skew \(\delta\), replay store phải giữ trạng thái **đủ lâu để một proof đã chấp nhận không quay lại và vẫn được chấp nhận trong chính cửa sổ hợp lệ đó**. Không tự dùng TTL 3 giây chỉ vì server xử lý request nhanh nếu proof có thể được accept trong 5 phút.
+If a verifier accepts proofs with `iat` within window \(W\) plus clock skew \(\delta\), the replay store must retain markers **long enough that an already-accepted proof cannot re-enter within that exact acceptance window**. Never pick a 3-second TTL merely because requests finish quickly if proofs remain acceptable for 5 minutes.
 
-Khi dùng DPoP nonce server, tương tác giữa nonce validity, proof timestamp và `jti` replay policy phải được thiết kế và test theo RFC; một server nonce có thể chưa hết hạn nhưng proof `jti` cũ **vẫn bị từ chối**.
+When using DPoP server nonces, design and test the interaction between server-nonce lifetime, proof timestamps, and `jti` replay rules per RFC; a server nonce might still be unexpired while an old proof `jti` **must still be rejected**.
 
-### 21.4. Fail-open khi store lỗi là nguy hiểm
+### 21.4. Failing open on store outages is dangerous
 
 ~~~text
 try:
     wasUsed = replayStore.checkAndInsert(jti)
 catch timeout:
-    wasUsed = false  // SAI: tiếp tục allow khi không biết
+    wasUsed = false  // WRONG: blindly allow when state is unknown
 ~~~
 
-Với endpoint bắt buộc chống replay, nếu authoritative store unavailable, cần **fail closed**, có thể trả dependency error theo API contract. Không coi network timeout là bằng chứng proof chưa từng được dùng.
+On endpoints requiring replay prevention, if the authoritative store is unavailable, **fail closed** and return an appropriate dependency error per API contract. Never treat a network timeout as evidence that a proof was never used.
 
-### 21.5. Snapshot/rollback và network partition
+### 21.5. Snapshots, rollbacks, and network partitions
 
-Một replay store có thể mất recent entries khi replica failover; một client/attacker có thể gửi lại proof mà RS nghĩ “chưa thấy”. Cần đánh giá durability/replication/consistency, snapshot restore, monitoring lag và fallback. Không khẳng định “Redis có TTL” là bảo đảm chống replay qua mọi partition.
+A replay store can lose recent entries during replica failover; a client or attacker could resend a proof that the new RS leader considers "unseen". Assess durability, replication, consistency, snapshot restores, lag metrics, and fallbacks. Never claim "Redis has TTL" guarantees replay protection across arbitrary partitions.
 
-### 21.6. Rate limiting và cache exhaustion
+### 21.6. Rate limiting and cache exhaustion
 
-Nếu server ghi vào replay store **trước khi kiểm signature**, attacker gửi hàng triệu `jti` giả có thể làm đầy memory. Hãy kiểm format/size, signature, key binding và freshness trước; sau đó dùng atomic replay insert có TTL, quotas và resource limits.
+If a server writes into the replay store **before validating signatures**, attackers flooding millions of fake `jti` values can exhaust memory. Validate format/size, cryptographic signature, key binding, and freshness first; then execute atomic replay insertion with TTL, quotas, and resource bounds.
 
-## 22. Vòng đời nonce, privacy và observability
+## 22. Nonce lifecycle, privacy, and observability
 
-Nonce có thể là dữ liệu công khai về mặt mật mã, nhưng **không phải mọi nonce đều nên có mặt trong logs**. Một nonce OIDC có thể liên kết một authorization request với ID token; một WebAuthn challenge gắn với login session; một DPoP proof chứa URI và key thumbprint. Việc thu thập tất cả vào centralized tracing tạo thêm liên kết danh tính không cần thiết.
+Nonces may be cryptographically public, yet **not every nonce belongs in application logs**. An OIDC nonce links an authorization request to an ID token; a WebAuthn challenge ties to a login session; a DPoP proof carries URI and key thumbprints. Dumping all of them into centralized tracing creates avoidable identity correlation trails.
 
-### 22.1. Định nghĩa vòng đời theo từng mục đích
+### 22.1. Define lifecycles per purpose
 
-| Mục đích | Sinh | Kiểm | Kết thúc | Thông tin nên giữ |
+| Purpose | Created | Checked | Ends | Safe data to retain |
 | --- | --- | --- | --- | --- |
-| **AES-GCM IV** | Mỗi encryption, theo key policy | Khi decrypt cùng IV/tag/AAD | Ciphertext hết retention; nonce quota theo key | IV đi cùng ciphertext, key version, không log secret |
-| **OIDC nonce** | Khi tạo auth transaction | Khi verify ID token | Transaction complete/expired/cancelled | Result/category/transaction alias, không cần token raw |
-| **OAuth state** | Khi redirect | Khi nhận callback | Consumed/expired | Correlation ID không phải bearer secret |
-| **WebAuthn challenge** | Khi bắt đầu operation | Khi verify assertion | Consumed/expired | Audit success/failure, credential alias |
-| **DPoP proof `jti`** | Mỗi proof | Khi verify proof tại AS/RS | Hết replay window | Key thumbprint hash/aggregate metrics khi cần |
-| **DPoP server nonce** | Khi server yêu cầu | Khi kiểm nonce claim | Hết validity policy | Version/expiry, không ép unique-one-use nếu profile cho reuse |
-| **ECDSA ephemeral `k`** | Mỗi signature/deterministic derivation | Nội bộ thuật toán | Không lưu dưới dạng log | Không bao giờ xuất raw `k` |
+| **AES-GCM IV** | Per encryption, per key policy | On decryption with IV/tag/AAD | Ciphertext retention ends; key nonce quota | IV next to ciphertext, key version; no secret logs |
+| **OIDC nonce** | At auth transaction start | During ID token verification | Transaction complete/expired/cancelled | Outcome/category/transaction alias; no raw token |
+| **OAuth state** | At redirect | At callback | Consumed/expired | Non-secret correlation ID, not bearer secret |
+| **WebAuthn challenge** | At operation start | On assertion verification | Consumed/expired | Audit success/failure, credential alias |
+| **DPoP proof `jti`** | Per proof | During AS/RS proof verification | Replay window expires | Key thumbprint hash / aggregate metrics if needed |
+| **DPoP server nonce** | When server challenges | When validating nonce claim | Policy window expires | Version/expiry; do not force one-use if reuse allowed |
+| **ECDSA ephemeral `k`** | Per signature / deterministic step | Inside algorithm | Never stored in logs | Never expose raw `k` |
 
-### 22.2. Không “dọn sau” thay kiểm TTL
+### 22.2. Do not substitute "clean up later" for TTL checks
 
-Một transaction đã hết hạn phải bị từ chối ngay cả khi cleanup job chưa xóa record. Với AES-GCM, một nonce đã được dùng dưới cùng key **không được dùng lại** vì record log/TTL đã hết; unique requirement gắn với **toàn bộ lịch sử sử dụng khóa**, không phải chỉ cache time window.
+An expired transaction must be rejected immediately even if background cleanup has not deleted the row yet. For AES-GCM, a previously used nonce under a key **must never be reused** simply because log records or DB rows expired; uniqueness spans the **entire lifetime of that key**, not a cache window.
 
-### 22.3. Không dùng nonce làm bearer token một cách vô tình
+### 22.3. Never accidentally turn a nonce into a bearer token
 
-Một challenge ID được yêu cầu trong response có thể trở thành credential nếu backend cho phép:
+A challenge ID echoed in requests turns into a credential if a backend permits:
 
 ~~~text
 GET /approve?nonce=N -> approve_action()
 ~~~
 
-Nếu chỉ cần biết N là có thể approve, thì N thực chất đang được sử dụng như **capability token** và phải có security controls tương ứng (entropy, TTL, audience, action, one-time, leak prevention). Với thao tác rủi ro cao, không cho `GET` tự thực hiện side effect và không coi một nonce là bằng chứng user đã xác thực/đồng ý.
+If knowing `N` alone authorizes approval, `N` is actually acting as a **capability token** and requires full capability controls (entropy, TTL, audience, action binding, single-use, leak defense). For sensitive operations, never trigger state changes on `GET`, and never equate a nonce with user authentication or explicit consent.
 
-### 22.4. Error message không thành oracle
+### 22.4. Keep error messages from becoming an oracle
 
-Tùy giao thức, báo chi tiết “nonce N này thuộc user A và đã dùng lúc 10:42” cho caller không xác thực có thể tiết lộ trạng thái user/session. Error client-facing nên tối giản: invalid/expired/replay theo mức cần thiết; chi tiết ở **audit backend được bảo vệ**.
+Depending on the protocol, telling an unauthenticated caller "nonce N belongs to user A and was used at 10:42" leaks user/session state. Client-facing errors should stay minimal (invalid/expired/replay as needed), while detailed forensics go to **protected backend audit logs**.
 
-### 22.5. Metrics hữu ích
+### 22.5. Useful metrics
 
 ~~~text
 oidc_nonce_mismatch_count
@@ -1201,374 +1201,374 @@ nonce_allocator_epoch_changes
 nonce_collision_or_counter_rollback_alerts
 ~~~
 
-Không đưa **nonce/JWT/key thumbprint raw** vào metric labels. Theo dõi tỷ lệ lỗi theo **issuer alias, route category, verifier instance, time window** và cảnh báo khi xuất hiện dấu hiệu collision/replay bất thường.
+Never put **raw nonces, JWTs, or key thumbprints** into metric labels. Aggregate counts by **issuer alias, route category, verifier instance, and time window**, and alert on unusual collision or replay spikes.
 
-### 22.6. Những giá trị phải tuyệt đối tránh log
+### 22.6. Values that must never be logged
 
-- Access token, refresh token, ID token, authorization code, PKCE `code_verifier`;
-- JWT client assertion, private signing/decryption keys và ECDSA `k`;
-- Raw DPoP proof nếu logs công khai hoặc retention dài;
-- Full `Authorization`/cookie headers và query URI chứa transaction data;
-- Session store secrets và nonce material khi có khả năng bị dùng như capability.
+- Access tokens, refresh tokens, ID tokens, authorization codes, and PKCE `code_verifier`;
+- JWT client assertions, private signing/decryption keys, and ECDSA `k`;
+- Raw DPoP proofs in shared or long-retention logs;
+- Full `Authorization`/cookie headers and query URIs carrying transaction credentials;
+- Session store secrets and nonce material that could act as capabilities.
 
-Nonce AES-GCM có thể nằm công khai cạnh ciphertext theo thiết kế, nhưng **cũng không có lý do đưa cả ciphertext + key ID + user PII vào mọi log event**.
+An AES-GCM nonce sits publicly next to its ciphertext by design, yet there is **still no reason to dump ciphertext + key ID + user PII together into every log line**.
 
-## 23. Nonce reuse và sự khác biệt về mức độ nghiêm trọng
+## 23. Nonce reuse: differences in severity across contexts
 
-Từ “reuse” có nhiều ngữ nghĩa. Không thể áp cùng một policy cho mọi giao thức:
+"Reuse" means very different things across protocols. One rigid rule cannot fit all cases:
 
-| Tình huống | Hành vi chuẩn hay lỗi? | Mức rủi ro và cách xử lý |
+| Situation | Valid behavior or flaw? | Severity and response |
 | --- | --- | --- |
-| **Cùng AES-GCM key + IV encrypt hai plaintexts** | **Lỗi nghiêm trọng** | Có thể phá confidentiality/integrity; ngừng dùng key, điều tra |
-| **ECDSA dùng lại cùng secret `k` cho hai messages** | **Lỗi nghiêm trọng** | Nguy cơ lộ private key; key compromise response |
-| **OIDC ID token nonce không khớp transaction** | **Lỗi bảo mật** | Từ chối login, xem xét injection/replay |
-| **OIDC login từ tab A bị kiểm với nonce tab B** | Lỗi ứng dụng/context | Sửa transaction store, không bỏ nonce check |
-| **DPoP proof `jti` bị dùng lại trong replay window** | **Replay** theo policy | Từ chối, audit/rate limit |
-| **DPoP server nonce xuất hiện ở nhiều proofs mới** | **Có thể hợp lệ** theo server nonce policy | Mỗi proof vẫn cần `jti` mới và đầy đủ validation |
-| **Access token Bearer được dùng cho nhiều API calls** | **Thường hợp lệ** | Verify signature/expiry/audience/scope; giám sát bất thường |
-| **Rotated refresh token cũ được gửi lại** | **Không hợp lệ** sau rotation | AS reuse detection/token family response |
-| **Device code được poll nhiều lần khi PENDING** | **Hợp lệ** theo RFC 8628 | Respect `interval`, `slow_down`, expiry |
-| **Authorization code được exchange lần hai** | **Không hợp lệ** | AS từ chối code đã dùng |
-| **WebAuthn challenge đã consumed được chấp nhận lại** | **Lỗi replay/state** | Từ chối và xem lại transaction processing |
+| **Same AES-GCM key + IV encrypts two plaintexts** | **Critical flaw** | Breaks confidentiality/integrity; halt key usage, investigate |
+| **ECDSA reuses secret `k` on two messages** | **Critical flaw** | Risk of private-key recovery; trigger key-compromise response |
+| **OIDC ID token nonce mismatches transaction** | **Security failure** | Reject login; investigate injection/replay |
+| **OIDC login in tab A checked against tab B nonce** | Application/context bug | Fix per-`state` transaction store; do not disable nonce check |
+| **DPoP proof `jti` reused within replay window** | **Replay** per policy | Reject, audit, rate-limit |
+| **DPoP server nonce reused across new proofs** | **Potentially valid** per server-nonce policy | Each new proof still needs a fresh `jti` and full checks |
+| **Bearer access token reused across multiple API calls** | **Normally valid** | Verify signature/expiry/audience/scope; monitor anomalies |
+| **Old rotated refresh token resent** | **Invalid** after rotation | AS triggers reuse detection / token-family revocation |
+| **Device code polled repeatedly while PENDING** | **Valid** per RFC 8628 | Enforce `interval`, `slow_down`, expiry |
+| **Authorization code exchanged a second time** | **Invalid** | AS rejects used code |
+| **Consumed WebAuthn challenge accepted again** | **Replay/state flaw** | Reject and fix transaction state machine |
 
-### 23.1. Vì sao không thể dựa vào từ “nonce” để đánh giá?
+### 23.1. Why you cannot judge by the word "nonce" alone
 
-Ở AES-GCM, uniqueness là tính chất **của phép mã hóa theo khóa**. Ở DPoP, chống replay là tính chất **của verifier và proof lifecycle**. Ở OIDC, nonce liên kết **một ID token với một transaction**. Một giá trị có cùng hình thức Base64url nhưng mang nghĩa rất khác nhau.
+In AES-GCM, uniqueness belongs to **per-key encryption**. In DPoP, replay resistance belongs to **the verifier and proof lifecycle**. In OIDC, `nonce` binds **an ID token to an auth transaction**. Identical Base64url formatting hides totally different security semantics.
 
-### 23.2. Trạng thái không tồn tại thì không có bằng chứng “chưa dùng”
+### 23.2. Absent state is not proof of "never used"
 
-Một local replay cache sau restart không có entry J1 **không chứng minh J1 chưa từng được dùng**. Một deterministic nonce allocator reset counter sau restore cũng không chứng minh IV mới. Hệ thống cần xử lý **durability/epoch/key rotation** theo guarantee đã chọn.
+An empty local replay cache after a restart **does not prove proof J1 was never used before**. A deterministic nonce allocator whose counter reset on restore does not guarantee fresh IVs. Systems must plan **durability, epochs, and key rotation** aligned with their guarantees.
 
-### 23.3. Nonce không làm token tự thu hồi
+### 23.3. Nonces do not revoke compromised tokens
 
-Ngay cả khi ID token OIDC nonce đúng hoặc DPoP proof J1 chưa bị replay, access token có thể bị **revoke** hoặc user mất quyền tenant. Resource Server vẫn cần **issuer/audience/scope/time/authorization/revocation checks**, không dùng freshness proof thay trạng thái quyền hiện tại.
+Even with a matching OIDC nonce or an un-replayed DPoP proof J1, the underlying access token can still be **revoked**, or the user can lose tenant access. Resource Servers still enforce **issuer/audience/scope/time/authorization/revocation checks**, never substituting proof freshness for current privilege state.
 
-## 24. Những sai lầm phổ biến
+## 24. Common misconceptions
 
-### 24.1. “Nonce luôn phải bí mật”
+### 24.1. "A nonce must always be secret"
 
-**Sai.** Nonce AES-GCM thường công khai; DPoP server nonce/challenge được gửi cho client. Nhiều giao thức đòi **uniqueness/freshness** chứ không cần confidentiality. Nhưng các giá trị như ECDSA secret `k` có yêu cầu bảo mật riêng.
+**False.** AES-GCM nonces are normally public; DPoP server nonces and challenges are sent to clients. Many protocols require **uniqueness or freshness**, not confidentiality. Meanwhile values like ECDSA secret `k` have strict secrecy rules.
 
-### 24.2. “Nonce chỉ cần random, server không cần lưu gì”
+### 24.2. "Just make nonces random; the server needs no state"
 
-**Sai trong cơ chế đòi chống replay/transaction binding.** Challenge hoặc DPoP proof cần verifier xác thực và quản lý state/window theo model; ngẫu nhiên không tự phát hiện bản sao.
+**False whenever anti-replay or transaction binding is required.** Challenges and DPoP proofs require server verification against stored state/windows; randomness alone cannot spot duplicates.
 
-### 24.3. “Counter nonce dễ đoán nên AES-GCM không an toàn”
+### 24.3. "Counter nonces are predictable, so AES-GCM becomes insecure"
 
-**Không đúng tổng quát.** Counter nonce theo scheme an toàn có thể phù hợp nếu **không trùng dưới cùng key** và tuân yêu cầu chuẩn. Với challenge cần unpredictable, quy tắc khác.
+**Not true in general.** A sound counter scheme can satisfy AES-GCM cleanly so long as **no (key, IV) pair ever repeats** and standard rules hold. Unpredictable challenges follow different rules.
 
-### 24.4. “Mỗi lần gọi `SecureRandom` thì chắc chắn không trùng”
+### 24.4. "Calling `SecureRandom` guarantees zero collisions"
 
-**Sai.** Random có xác suất collision; cần thống kê/quota/rotation và bảo vệ multi-node/VM snapshot theo algorithm requirement.
+**False.** Random output carries non-zero collision probability; respect quotas, rotation limits, and multi-node / VM snapshot safeguards.
 
-### 24.5. “Dùng lại AES-GCM IV chỉ lộ một chút thông tin”
+### 24.5. "Reusing an AES-GCM IV only leaks a tiny bit of metadata"
 
-**Sai nghiêm trọng.** Reuse cặp (key, nonce) có thể dẫn đến cả confidentiality và authentication failures. Phải xử lý như lỗi mật mã.
+**Dangerously false.** Reusing `(key, nonce)` can collapse both confidentiality and authentication integrity. Treat it as a cryptographic incident.
 
-### 24.6. “ECDSA nonce `k` có thể gửi công khai như AES-GCM IV”
+### 24.6. "ECDSA nonce `k` can be sent publicly like an AES-GCM IV"
 
-**Sai.** ECDSA `k` là **secret signing scalar**. Lộ/dùng lại `k` có thể làm lộ private key.
+**False.** ECDSA `k` is a **secret signing scalar**. Exposing or reusing `k` risks leaking the private key.
 
-### 24.7. “OIDC `state` và `nonce` là hai tên cho cùng một thứ”
+### 24.7. "OIDC `state` and `nonce` are two names for the same parameter"
 
-**Sai.** State ràng buộc authorization response/callback; OIDC nonce ràng buộc **ID token** với authentication request. Cần kiểm đúng nơi.
+**False.** `state` binds the authorization response/callback; OIDC `nonce` binds the **ID token** to the authentication request. Validate each in its proper place.
 
-### 24.8. “Đã dùng PKCE thì không cần kiểm `nonce` nếu client đã gửi”
+### 24.8. "With PKCE enabled, checking `nonce` can be skipped even if sent"
 
-**Sai.** PKCE chống code interception/substitution; khi OIDC nonce đã được gửi, client phải kiểm claim nonce trong ID token theo profile.
+**False.** PKCE protects against code interception/substitution; whenever an OIDC `nonce` was sent, the client must verify the ID token's `nonce` claim per profile.
 
-### 24.9. “Access token JWT phải có `nonce` để hợp lệ”
+### 24.9. "Every JWT access token must contain a `nonce` claim"
 
-**Sai.** JWT access token validation chủ yếu dựa token profile, issuer, audience, signature, time, scope và policies. OIDC nonce là cơ chế ID token, không phải field mặc định của access token.
+**False.** JWT access token validation relies on token profile, issuer, audience, signature, time claims, scope, and policy. OIDC `nonce` applies to ID tokens, not standard access tokens.
 
-### 24.10. “Một DPoP server nonce chỉ được phép dùng cho đúng một request”
+### 24.10. "A DPoP server nonce can only work for one request"
 
-**Không mặc định.** Server nonce lifecycle do RFC/profile và policy của AS/RS quyết định; có thể dùng lại trong validity window. **DPoP proof `jti` mới và replay checks** mới là thành phần riêng cần kiểm.
+**Not by default.** Server-nonce reuse rules follow RFC/profile and AS/RS policy; reuse inside a validity window is often allowed. **Fresh proof `jti` values and replay tracking** remain mandatory per proof.
 
-### 24.11. “DPoP `jti` đã mới nên không cần kiểm chữ ký”
+### 24.11. "A fresh DPoP `jti` means signature checks are optional"
 
-**Sai.** Attacker có thể gửi bất kỳ `jti` mới nào. Phải verify proof signature, `htm`, `htu`, `iat`, `ath`, key binding và server nonce khi yêu cầu.
+**False.** Attackers can supply arbitrary fresh `jti` values. Always verify proof signature, `htm`, `htu`, `iat`, `ath`, key binding, and server nonce when required.
 
-### 24.12. “RS có thể kiểm DPoP replay chỉ bằng map trong một node”
+### 24.12. "An RS cluster can track DPoP replay using an in-memory map per node"
 
-**Sai nếu traffic đi qua nhiều nodes** và không có routing/state guarantee. Cần atomic distributed state hoặc kiến trúc được chứng minh tương đương.
+**False when requests hit multiple nodes** without strict routing/state guarantees. Distributed atomic state or an equivalent proven architecture is required.
 
-### 24.13. “Nonce header `X-Nonce` tự chặn request replay”
+### 24.13. "Adding `X-Nonce` automatically stops request replay"
 
-**Sai.** Nếu header không được ký/MAC, không gắn action/session và không được verifier quản lý, attacker có thể sao chép/thay.
+**False.** Unless the header is signed/MACed, bound to action/session, and tracked by a verifier, an attacker can replay or replace it freely.
 
-### 24.14. “TLS 1.3 có nonce nên 0-RTT request không thể replay”
+### 24.14. "TLS 1.3 has nonces so 0-RTT requests cannot replay"
 
-**Sai.** 0-RTT early data có giới hạn chống replay; phải hạn chế/kiểm request non-idempotent theo protocol và business policy.
+**False.** 0-RTT early data lacks full replay immunity; block or enforce idempotency on non-idempotent endpoints per protocol and business rules.
 
-### 24.15. “Challenge đúng là WebAuthn assertion hợp lệ”
+### 24.15. "A matching WebAuthn challenge means the assertion is valid"
 
-**Sai.** Còn phải kiểm signature, credential public key, origin, RP ID, user presence/verification flags và policy.
+**False.** You must also verify signature, credential public key, origin, RP ID, user presence/verification flags, and policy.
 
-### 24.16. “Nonce hết TTL trong database nên ciphertext AES-GCM được dùng lại IV”
+### 24.16. "Once a database nonce record expires, AES-GCM can reuse that IV"
 
-**Sai.** AES-GCM IV uniqueness cần trên **lifetime của encryption key**, không phải TTL của database record.
+**False.** AES-GCM IV uniqueness spans the **entire key lifetime**, never a database record's TTL.
 
-### 24.17. “Mất replay store thì cứ coi proof mới”
+### 24.17. "If the replay store is down, assume proofs are fresh"
 
-**Nguy hiểm.** Nếu chống replay là yêu cầu bảo mật bắt buộc, outage cần **fail closed** hoặc fallback được chứng minh an toàn.
+**Dangerous.** When anti-replay is a mandatory security control, outages must **fail closed** or use a verified safe fallback.
 
-### 24.18. “Nonce giúp nhận biết user có quyền xóa order”
+### 24.18. "A nonce tells us the user is authorized to delete orders"
 
-**Sai.** Nonce có thể góp phần vào freshness/anti-replay, nhưng quyền phải đến từ access token/grant đã verify và resource/business authorization.
+**False.** A nonce supports freshness and anti-replay, whereas permissions must come from verified access tokens/grants and resource/business authorization.
 
-## 25. Tình huống thực tế và cách phân tích
+## 25. Practical scenarios and analysis
 
-**Tình huống A — AES-GCM IV sau mỗi lần restart trở về 0.**
+**Scenario A — AES-GCM IV resets to 0 after each restart.**
 
-Service mã hóa bằng cùng AES key sau restart và bắt đầu IV counter từ 0.
+A service restarts, reloads the same AES key, and starts its IV counter from 0 again.
 
-**Phân tích:** Có thể reuse (key, IV). Cần persistent/unique counter allocation, key-per-epoch hoặc scheme được đánh giá; điều tra ciphertext đã tạo trong khoảng va chạm.
+**Analysis:** High likelihood of `(key, IV)` reuse. Use persistent/unique counter allocation, key-per-epoch rotation, or a vetted scheme, and investigate ciphertexts encrypted during the overlap window.
 
-**Tình huống B — Hai pods dùng cùng key nhưng counter độc lập.**
+**Scenario B — Two pods share a key with independent counters.**
 
-Pod A và B đồng thời mã hóa với nonce `0001` dưới key K.
+Pod A and Pod B concurrently encrypt using nonce `0001` under key K.
 
-**Phân tích:** Unique per process **không đủ**. Cần phân vùng nonce space hoặc tách key theo pod/epoch và quản lý rotation.
+**Analysis:** Per-process uniqueness **is not enough**. Partition nonce ranges, assign separate keys per pod/epoch, and manage rotation.
 
-**Tình huống C — OIDC nonce đúng chữ, sai transaction.**
+**Scenario C — OIDC `nonce` matches bytes but belongs to another transaction.**
 
-User mở hai tab; callback A bị so với nonce B do ứng dụng lưu một biến global.
+A user opens two tabs; callback A validates against nonce B stored in one global session variable.
 
-**Phân tích:** Lỗi correlation; dùng per-`state` pending transaction store gắn browser session, không tắt nonce verification.
+**Analysis:** Correlation bug; maintain per-`state` pending transactions bound to browser sessions instead of disabling nonce verification.
 
-**Tình huống D — ID token cũ được replay vào login mới.**
+**Scenario D — Stale ID token replayed into a new login.**
 
-Attacker có ID token chưa hết `exp`, đưa vào một transaction khác.
+An attacker injects an unexpired ID token from another flow into a fresh login transaction.
 
-**Phân tích:** Khi OIDC client đã gửi nonce mới, so expected nonce của transaction với claim trong ID token đã verify để từ chối; vẫn cần state/issuer/PKCE.
+**Analysis:** When the OIDC client sent a fresh nonce, matching the transaction's expected value against the verified ID token's claim rejects the injection; keep `state`, issuer, and PKCE checks as well.
 
-**Tình huống E — Client gửi `code_verifier` ra URL để “reuse nonce”.**
+**Scenario E — Client exposes `code_verifier` in a URL to "reuse nonce".**
 
-Verifier có entropy cao nhưng bị đưa vào query logs/browser history.
+The verifier has high entropy yet leaks into query logs and browser history.
 
-**Phân tích:** PKCE verifier phải được giữ bí mật đến token exchange, không dùng như public nonce/URL parameter.
+**Analysis:** The PKCE verifier must stay confidential until token exchange, never sent as a public URL parameter or public nonce.
 
-**Tình huống F — DPoP proof được gửi lại qua hai API nodes.**
+**Scenario F — DPoP proof replayed across two API nodes.**
 
-Node A đã chấp nhận proof J1; Node B có replay cache riêng và cũng chấp nhận.
+Node A accepts proof J1; Node B holds an independent local cache and accepts J1 too.
 
-**Phân tích:** Thiếu shared atomic replay state/guarantee. Kiểm time window, key binding và infrastructure failover.
+**Analysis:** Missing shared atomic replay enforcement. Review time windows, key binding, and infrastructure failover.
 
-**Tình huống G — Server yêu cầu DPoP nonce nhưng client chỉ thay header.**
+**Scenario G — Server demands a DPoP nonce, client tweaks only headers.**
 
-Client nhận `DPoP-Nonce=N` và gửi lại proof cũ có `jti=J1` mà không ký proof mới chứa `nonce=N`.
+Client receives `DPoP-Nonce=N` and resends the old proof (`jti=J1`) instead of signing a fresh proof containing `nonce=N`.
 
-**Phân tích:** Proof không gắn nonce mới và có thể bị replay. Client phải tạo/ký proof mới, `jti` mới, đúng `htm/htu`/`ath` và nonce.
+**Analysis:** The proof is neither bound to the fresh nonce nor unique. The client must construct and sign a new proof with fresh `jti`, accurate `htm`/`htu`/`ath`, and `nonce`.
 
-**Tình huống H — DPoP proof mới nhưng access token đã revoke.**
+**Scenario H — Fresh DPoP proof alongside a revoked access token.**
 
-Client còn giữ DPoP private key và tạo proof mới hợp lệ, nhưng grant/access token đã bị AS thu hồi.
+A client retains its DPoP private key and signs a valid proof, yet the AS has already revoked the grant/access token.
 
-**Phân tích:** Sender proof không thay token revocation; RS phải áp state/TTL/revocation policy riêng.
+**Analysis:** Sender-binding proofs do not override revocation; the RS still enforces state/TTL/revocation policy.
 
-**Tình huống I — Nonce chỉ nằm ngoài thông điệp được ký.**
+**Scenario I — Nonce placed outside the signed payload.**
 
-Attacker lấy signature hợp lệ trên nội dung cố định và tự gắn `nonce=random` ở HTTP header.
+An attacker captures a valid signature over static data and injects `nonce=random` in an HTTP header.
 
-**Phân tích:** Nonce không được cryptographically bound với proof; cần đưa nonce/context vào bytes được ký/MAC theo profile.
+**Analysis:** The nonce is not cryptographically bound to the proof; include nonce/context inside signed/MACed bytes per profile.
 
-**Tình huống J — Challenge được ký đúng nhưng chuyển tới một endpoint khác.**
+**Scenario J — Valid challenge signature relayed to another endpoint.**
 
-Signer ký một challenge dùng cho “xem hồ sơ”, attacker relay signature tới endpoint “xóa user”.
+A signer signs a challenge intended for "view profile", and the attacker relays it to "delete user".
 
-**Phân tích:** Chỉ nonce không chống confused-deputy/cross-action relay. Phải ràng buộc audience/action/origin, đúng protocol và quyền business.
+**Analysis:** A bare nonce cannot prevent confused-deputy or cross-action relay. Bind audience, action, origin, protocol, and business permissions.
 
-**Tình huống K — WebAuthn challenge đúng nhưng origin sai.**
+**Scenario K — WebAuthn challenge matches, wrong origin.**
 
-Assertion trả về chứa challenge của RP nhưng clientDataJSON origin thuộc phishing domain.
+The returned assertion holds the RP's challenge, while `clientDataJSON.origin` shows a phishing domain.
 
-**Phân tích:** WebAuthn verification phải kiểm origin/RP ID, credential signature và flags. Challenge match đơn độc không đủ.
+**Analysis:** WebAuthn verification must enforce origin/RP ID, credential signature, and flags. Matching the challenge alone is not enough.
 
-**Tình huống L — TLS 0-RTT replay thao tác tạo đơn hàng.**
+**Scenario L — TLS 0-RTT replay duplicates an order.**
 
-Một non-idempotent API nhận early data và tạo hai orders vì cùng request bị phát lại.
+A non-idempotent API allows early data and creates two orders when the request replays.
 
-**Phân tích:** Hạn chế 0-RTT cho thao tác rủi ro, dùng idempotency/business transaction rules và server/CDN anti-replay theo TLS profile.
+**Analysis:** Restrict 0-RTT on sensitive endpoints and enforce business idempotency alongside TLS/CDN anti-replay settings.
 
-**Tình huống M — Access token có `jti=AT1` dùng 10 lần.**
+**Scenario M — Access token `jti=AT1` used 10 times.**
 
-Monitoring báo “token reuse attack” sau lần thứ hai.
+Monitoring triggers a "token reuse attack" alert on the second API call.
 
-**Phân tích:** Access-token `jti` không mặc định one-time. Phân biệt token theft signals với DPoP proof replay và rotated refresh token reuse.
+**Analysis:** Access-token `jti` is not normally single-use. Distinguish normal Bearer use from stolen-token signals, DPoP proof replays, and rotated refresh-token reuse.
 
-**Tình huống N — Opaque token được introspect active nhưng thiếu audience.**
+**Scenario N — Opaque token introspects as `active=true` without matching audience.**
 
-RS nhận `active=true` nhưng không kiểm token có dành cho API đó.
+The RS checks `active=true` and skips audience enforcement.
 
-**Phân tích:** Nonce không liên quan; vẫn cần issuer/audience/scope và token purpose checks, không suy active nghĩa là toàn quyền.
+**Analysis:** Unrelated to nonces; the RS still must check issuer, audience, scope, and token purpose rather than equating `active` with blanket authorization.
 
-**Tình huống O — Replay guard Redis mất toàn bộ keys sau failover.**
+**Scenario O — Redis replay guard loses recent keys on failover.**
 
-Proof J1 vừa được chấp nhận, entry biến mất ở replica mới, attacker gửi lại trong cửa sổ.
+Proof J1 was accepted, vanished on promotion of a stale replica, and gets replayed inside the validity window.
 
-**Phân tích:** Kiểm durability/replication/consistency và hành vi failover; nếu guarantee chống replay mạnh, cần nguồn state đáng tin hoặc fail closed.
+**Analysis:** Verify durability, replication, consistency, and failover semantics; strong anti-replay guarantees need authoritative durable state or fail-closed handling.
 
-**Tình huống P — ECDSA signing nonce bị dùng lại.**
+**Scenario P — Reused ECDSA signing nonce `k`.**
 
-Một thư viện custom sinh `k` từ timestamp, tạo hai signatures với cùng `k`.
+A custom signing routine derives `k` from timestamps and emits two signatures with the same `k`.
 
-**Phân tích:** Có nguy cơ lộ private signing key; xem như signing-key incident, rotate/distrust keys và thay thư viện crypto, không chỉ thay timestamp.
+**Analysis:** Private signing key may be recoverable; declare a signing-key incident, rotate/distrust affected keys, and adopt a vetted crypto library rather than patching timestamp logic.
 
-## 26. Ma trận kiểm thử an toàn cho nonce và replay
+## 26. Security test matrix for nonces and anti-replay
 
-Một bài kiểm thử đạt cần xác định rõ **protocol, verifier, namespace, time window và expected outcome**. Không chỉ assert “chuỗi có độ dài lớn hơn 20”.
+A meaningful test case defines **protocol, verifier, namespace, time window, and expected outcome**. Never merely assert `nonce.length() > 20`.
 
-| Test case | Kỳ vọng |
+| Test case | Expected behavior |
 | --- | --- |
-| Sinh 1.000 OIDC nonces bằng CSPRNG trong test | Tất cả đúng encoding/length; collision kiểm cảnh báo, không dùng test này làm chứng minh tuyệt đối |
-| OIDC nonce lấy từ `Random` seed bằng timestamp | Security review từ chối generator |
-| OIDC ID token đã verify và nonce khớp transaction | Có thể tiếp tục các kiểm khác theo OIDC |
-| OIDC ID token signature sai nhưng nonce đúng | Từ chối |
-| OIDC ID token sai `iss` hoặc `aud` nhưng nonce đúng | Từ chối |
-| ID token thiếu `nonce` khi auth request có gửi nonce | Từ chối |
-| ID token nonce khác expected nonce | Từ chối |
-| OIDC callback state không khớp browser transaction | Từ chối |
-| Hai tab OIDC dùng state/nonce/verifier khác nhau | Không trộn transaction |
-| OIDC transaction đã CONSUMED được callback lại | Không tạo session mới sai policy |
-| OIDC nonce đã expired | Không chấp nhận ID token cho transaction đã hết hạn |
-| PKCE verifier bị dùng nhầm làm OIDC nonce | Test flow/hợp đồng nhận diện sai |
-| PKCE challenge S256 khác verifier gửi token endpoint | AS từ chối code exchange |
-| Authorization code đổi token lần hai | AS từ chối theo one-time semantics |
-| AES-GCM encrypt/decrypt với IV/key/AAD đúng | Round trip thành công |
-| AES-GCM ciphertext hoặc tag sửa một bit | Decrypt thất bại |
-| AES-GCM AAD bị sửa | Decrypt thất bại |
-| AES-GCM key sai | Decrypt thất bại |
-| AES-GCM IV sai | Decrypt thất bại (xác thực tag không khớp) |
-| Counter IV reset sau process restart cùng key | Test uniqueness policy thất bại |
-| Hai nodes sinh cùng IV dưới cùng key | Test uniqueness policy thất bại |
-| Counter đạt giới hạn hoặc bị overflow | Dừng encrypt/rotate key theo policy, không wrap silently |
-| VM snapshot restore có nguy cơ lặp IV | Không tiếp tục encrypt với cùng key/counter chưa bảo đảm |
-| Random IV đạt quota encryption/key | Rekey/stop theo NIST/issuer policy |
-| ECDSA implementation reuse `k` giữa hai messages | Crypto test/security review thất bại, key compromise response |
-| ECDSA `k` bị export/log | Security test thất bại |
-| Challenge response signature đúng nhưng context sai | Từ chối |
-| Challenge response nonce đã expired/consumed | Từ chối |
-| Hai requests cùng challenge đồng thời | Tối đa một consume thành công khi policy single-use |
-| Server replay cache kiểm `contains` rồi `put` | Concurrency test phát hiện race |
-| DPoP proof có signature sai và `jti` chưa dùng | Từ chối |
-| DPoP proof đúng signature, sai `htm` | Từ chối |
-| DPoP proof đúng signature, sai `htu` | Từ chối |
-| DPoP proof `iat` quá cũ/theo clock policy | Từ chối |
-| DPoP proof `ath` không khớp access token | Từ chối |
-| DPoP access token `cnf.jkt` không khớp proof JWK | Từ chối |
-| DPoP proof `jti` dùng lần hai trong replay window | Từ chối |
-| DPoP proof `jti` được dùng đồng thời ở hai RS nodes | Một request được chấp nhận tối đa theo guarantee |
-| DPoP server yêu cầu nonce, proof thiếu/sai nonce | Từ chối và gửi challenge/error đúng contract |
-| Client nhận server nonce rồi phát lại proof cũ | Từ chối replay hoặc missing nonce |
-| Client tạo proof mới với server nonce hợp lệ | Chấp nhận nếu mọi điều kiện khác đạt |
-| Server nonce được policy cho reuse trong window | Không false positive chỉ vì nonce lặp; proof `jti` vẫn mới |
-| Nonce của AS được gửi tới RS không đúng authority | Từ chối theo nonce domain/binding |
-| DPoP replay store unavailable | Fail closed nếu replay check là bắt buộc |
-| DPoP cache bị rollback/failover | Không mất guarantee đã công bố |
-| Attacker spam proof `jti` chưa verify | Không làm đầy cache vô hạn; validate trước insert |
-| Access token Bearer cùng `jti` dùng nhiều API calls hợp lệ | Không tự coi là replay chỉ vì token lặp |
-| Refresh token cũ reuse sau rotation | AS phát hiện theo refresh family policy |
-| Device code được poll nhiều lần khi PENDING | Cho phép polling theo RFC 8628, không false replay |
-| WebAuthn challenge đúng nhưng origin sai | Từ chối |
-| WebAuthn challenge đúng nhưng RP ID hash sai | Từ chối |
-| WebAuthn challenge đúng nhưng signature/credential key sai | Từ chối |
-| WebAuthn challenge cũ bị replay | Từ chối khi consumed/expired |
-| TLS 0-RTT non-idempotent API replay | Chặn hoặc idempotently handle theo server/application policy |
-| Authorization request chứa state/nonce bị log cùng token | Privacy/security review thất bại |
-| API token sai issuer/audience/scope nhưng proof nonce hợp lệ | Resource Server từ chối |
-| User mất quyền tenant nhưng proof mới hợp lệ | Resource Server từ chối theo business authorization |
+| Generate 1,000 OIDC nonces with CSPRNG in tests | Valid encoding/length and collision monitoring; never treated as absolute mathematical proof |
+| OIDC nonce generated via timestamp-seeded `Random` | Security review rejects generator |
+| Verified OIDC ID token with nonce matching transaction | Proceeds to remaining OIDC validation steps |
+| OIDC ID token invalid signature with matching nonce | Rejected |
+| OIDC ID token wrong `iss` or `aud` with matching nonce | Rejected |
+| ID token missing `nonce` when auth request sent one | Rejected |
+| ID token nonce differs from expected transaction nonce | Rejected |
+| OIDC callback `state` mismatches browser transaction | Rejected |
+| Two parallel OIDC tabs using distinct state/nonce/verifier | Transactions remain isolated |
+| Consumed OIDC transaction replayed via callback | Does not establish a second login session |
+| Expired OIDC nonce | Rejected for expired login transaction |
+| PKCE verifier accidentally used as OIDC nonce | Protocol/contract test flags misuse |
+| Token endpoint receives mismatched PKCE S256 verifier | AS rejects code exchange |
+| Authorization code exchanged a second time | AS rejects under single-use semantics |
+| AES-GCM encrypt/decrypt with matching key/IV/AAD | Round trip succeeds |
+| AES-GCM ciphertext or tag flipped by one bit | Decryption fails |
+| AES-GCM AAD modified | Decryption fails |
+| AES-GCM wrong key | Decryption fails |
+| AES-GCM wrong IV | Decryption fails (authentication tag mismatch) |
+| Counter IV resets after process restart under same key | Uniqueness test catches violation |
+| Two nodes produce identical IV under shared key | Uniqueness test catches violation |
+| Counter reaches cap or approaches overflow | Stops encryption / rotates key per policy without wrapping silently |
+| VM snapshot restore risks IV duplication | Halts reuse under unverified key/counter state |
+| Random IV reaches per-key encryption quota | Rekeys/halts per NIST/issuer policy |
+| ECDSA implementation reuses `k` across two messages | Crypto test fails; triggers key-compromise response |
+| ECDSA `k` exported or logged | Security test fails |
+| Valid challenge-response signature with wrong context | Rejected |
+| Challenge-response nonce expired or already consumed | Rejected |
+| Two concurrent requests submit the same challenge | At most one atomic consumption succeeds |
+| Replay cache checks `contains` then `put` | Concurrency test exposes race condition |
+| DPoP proof invalid signature with unused `jti` | Rejected |
+| DPoP proof valid signature, wrong `htm` | Rejected |
+| DPoP proof valid signature, wrong `htu` | Rejected |
+| DPoP proof `iat` too old per clock policy | Rejected |
+| DPoP proof `ath` mismatches access token | Rejected |
+| Access token `cnf.jkt` mismatches DPoP JWK | Rejected |
+| DPoP proof `jti` reused within replay window | Rejected |
+| DPoP proof `jti` submitted concurrently to two RS nodes | At most one accepted per guarantee |
+| Server requires DPoP nonce; proof omits or mismatches it | Rejected with contract-compliant challenge/error |
+| Client receives server nonce and replays old proof | Rejected as replay or missing nonce |
+| Client mints fresh proof containing valid server nonce | Accepted if all other validations pass |
+| Policy permits reusing server nonce across window | No false positive on server nonce while proof `jti` stays unique |
+| AS-issued nonce sent to unrelated RS authority | Rejected via nonce domain/binding |
+| DPoP replay store unavailable | Fails closed when anti-replay is required |
+| DPoP cache suffers rollback/failover | Preserves stated security guarantees |
+| Attacker floods unverified proof `jti` values | Cache does not fill unboundedly; validate before insert |
+| Bearer access token reused across valid API calls | Allowed rather than misclassified as replay |
+| Old rotated refresh token replayed | AS triggers refresh-family reuse response |
+| Device code polled repeatedly while PENDING | Permitted per RFC 8628 without false replay errors |
+| WebAuthn valid challenge with wrong origin | Rejected |
+| WebAuthn valid challenge with wrong RP ID hash | Rejected |
+| WebAuthn valid challenge with invalid signature/key | Rejected |
+| Replayed old WebAuthn challenge | Rejected once consumed/expired |
+| TLS 0-RTT replay hitting non-idempotent endpoint | Blocked or idempotently handled per policy |
+| Logs record authorization request `state`/`nonce` with tokens | Privacy/security check fails |
+| Valid proof nonce paired with wrong token issuer/audience/scope | Resource Server rejects |
+| User loses tenant privilege while presenting fresh proof | Resource Server denies per business authorization |
 
-### 26.1. Tầng unit tests
+### 26.1. Unit test tier
 
-**CSPRNG/encoding:** giá trị đúng bytes/entropy target, Base64url không padding khi profile yêu cầu, không dùng time-only seed.
+**CSPRNG/encoding:** correct byte lengths/entropy targets, unpadded Base64url when profiled, no time-only seeding.
 
-**AES-GCM:** đúng key/IV/tag/AAD, negative cases, IV allocation strategy theo key, restart và multi-instance.
+**AES-GCM:** valid key/IV/tag/AAD, negative mutations, per-key IV allocation policy across restarts and multiple instances.
 
-**Transaction validation:** state/nonce/PKCE mapping, expiry, duplicate callback và concurrent tabs.
+**Transaction validation:** state/nonce/PKCE binding, expiration, duplicate callbacks, concurrent tabs.
 
-**Replay store:** check-and-insert atomic, TTL chính xác, expired entry cleanup, concurrent calls với cùng key, failure handling.
+**Replay store:** atomic check-and-insert, accurate TTL, expired cleanup, concurrent calls on identical keys, store outage handling.
 
-### 26.2. Tầng integration và end-to-end
+### 26.2. Integration and end-to-end tier
 
-**OIDC:** authorization redirect → callback → code exchange → ID token signature/claims/nonce validation; test injection ID token của flow khác.
+**OIDC:** authorization redirect → callback → code exchange → ID token signature/claims/nonce checks; cross-flow ID token injection test.
 
-**DPoP:** client tạo proof mới mỗi request, đúng `ath`, `htm`, `htu`, `cnf.jkt` và server nonce nếu yêu cầu; thử replay đến nhiều RS instances.
+**DPoP:** client creates fresh proof per request with valid `ath`, `htm`, `htu`, `cnf.jkt`, and required server nonce; replay attempts targeting multiple RS nodes.
 
-**WebAuthn:** RP challenge → authenticator assertion → signature/origin/RP ID/flags/counter policy; duplicate challenge.
+**WebAuthn:** RP challenge → authenticator assertion → signature/origin/RP ID/flags/counter policy; duplicate challenge test.
 
-**TLS/HTTP:** API non-idempotent không dựa vào 0-RTT như anti-replay, các headers do proxy tin cậy thiết lập, không nhận fake nonce như authentication.
+**TLS/HTTP:** non-idempotent APIs reject unsafe 0-RTT reliance; trusted proxy headers; fake nonces never authenticate.
 
-**Business API:** sau khi proof pass vẫn kiểm token audience/scope, tenant/object ownership, grant revocation và business idempotency.
+**Business API:** post-proof checks still enforce token audience/scope, tenant/object ownership, grant revocation, and business idempotency.
 
-### 26.3. Resilience và chaos tests
+### 26.3. Resilience and chaos tests
 
-Thử:
+Test:
 
-- Restart một node RS khi proof còn trong replay window;
-- Redis failover mất recent keys;
-- Clock skew giữa AS/RS và client;
-- Nhiều pods encrypt cùng AES key;
-- Rollback VM snapshot/counter;
-- Flood invalid proofs trước signature validation;
-- Event/token revocation thay đổi trong lúc proof vẫn fresh;
-- Trùng transaction ở hai browser tabs.
+- Restarting an RS node while accepted proofs remain inside the replay window;
+- Redis failover losing recent entries;
+- Clock skew between AS/RS and clients;
+- Multiple pods encrypting under a shared AES key;
+- VM snapshot / counter rollbacks;
+- Flooding invalid proofs prior to signature verification;
+- Revocation occurring while an active proof stays fresh;
+- Concurrent transactions across two browser tabs.
 
-**Không dùng production tokens/private keys trong test fixtures.** Security event nên dùng non-secret correlation IDs, ghi outcome có giới hạn thay vì toàn raw proof/nonce.
+**Never place production tokens or private keys in test fixtures.** Security telemetry should use non-secret correlation IDs and bounded event outcomes rather than raw proofs or nonces.
 
-## 27. Checklist triển khai production
+## 27. Production deployment checklist
 
-1. **Xác định đúng giao thức:** OIDC nonce, AES-GCM IV, DPoP proof `jti`, DPoP server nonce, WebAuthn challenge và ECDSA signing nonce không cùng semantics.
-2. **Xác định thuộc tính cần có:** uniqueness, unpredictability, freshness, one-time consumption và cryptographic context binding.
-3. **Xác định uniqueness domain:** per encryption key, per signer, per user transaction, per verifier/key/thumbprint hoặc per authorization grant.
-4. **Dùng CSPRNG cho challenge:** entropy đủ, encoding không làm tăng entropy, không sinh từ timestamp/`Random`.
-5. **AES-GCM nonce uniqueness:** không tái sử dụng (key, IV), áp quota/key rotation, multi-node counter partition và crash recovery.
-6. **Không tự xây chữ ký:** ECDSA `k` phải do crypto library an toàn tạo/dẫn xuất; không log/export `k`.
-7. **Gắn nonce vào dữ liệu được bảo vệ:** ký/MAC challenge kèm audience, method/URI/action/session theo profile chuẩn.
-8. **Không dùng nonce thay authentication:** kiểm credential, public key, issuer, origin/target và user context.
-9. **OIDC `nonce` đúng chỗ:** nếu gửi, verify claim trong ID token đã validate, so với expected value của transaction.
-10. **OAuth `state` đúng chỗ:** kiểm callback response và browser session, không đánh đồng OIDC nonce.
-11. **PKCE đúng trách nhiệm:** `code_verifier` giữ bí mật tới exchange, `code_challenge` không phải một token dùng để gọi API.
-12. **OIDC multi-tab an toàn:** per-state transaction store, TTL và status để không trộn các lần đăng nhập.
-13. **DPoP proof validation đầy đủ:** signature, `typ`, `htm`, `htu`, `iat`, `jti`, `ath` và access-token key binding.
-14. **DPoP server nonce theo authority:** AS/RS scope riêng, proof mới chứa nonce khi yêu cầu, không mặc định nonce luôn one-time.
-15. **Replay tracking nguyên tử:** check-and-insert trên miền verification, không check-then-set race.
-16. **Phân tán an toàn:** shared state/routing consistency, failover/rollback policy, không coi local map đủ cho cluster.
-17. **TTL đúng cửa sổ:** lưu replay marker đến khi proof không thể được chấp nhận lại; cleanup không thay expiry checks.
-18. **Fail closed khi bắt buộc:** replay store/crypto verifier unavailable không biến thành allow.
-19. **Chống DoS:** verify format/size/signature trước khi ghi state, quotas/cleanup để không bị cache exhaustion.
-20. **WebAuthn profile đầy đủ:** challenge, credential signature, origin, RP ID, user verification và transaction state.
-21. **TLS không thay business anti-replay:** 0-RTT restrictions cho non-idempotent requests, idempotency theo nghiệp vụ.
-22. **Phân biệt JWT access-token `jti`:** access token thường multi-use; DPoP proof IDs/reused refresh tokens có quy tắc khác.
-23. **Không log secrets/proofs:** redact access/refresh/ID tokens, authorization codes, PKCE verifier và raw private keys.
-24. **Không đưa nonce vào token authority:** một proof mới không tự cấp scope, audience, tenant hoặc quyền đối tượng.
-25. **Kiểm token lifecycle:** issuer, audience, scope, expiry, revocation và sender constraint vẫn bắt buộc theo profile.
-26. **Có runbook crypto incident:** GCM nonce collision, ECDSA `k` leak, signing-key compromise và replay-store rollback.
-27. **Test concurrency/chaos:** multi-node, multi-tab, snapshot, clock skew, lost state, duplicate requests và traffic spikes.
-28. **Đo metrics đúng:** collision/replay rate, cache lag, nonce allocation per key, validation errors; không dùng raw nonce làm label.
+1. **Identify the protocol accurately:** OIDC `nonce`, AES-GCM IV, DPoP proof `jti`, DPoP server nonce, WebAuthn challenge, and ECDSA signing nonce have distinct semantics.
+2. **Define required properties:** uniqueness, unpredictability, freshness, single-use consumption, and cryptographic context binding.
+3. **Define the uniqueness domain:** per encryption key, per signer, per user transaction, per verifier/key/thumbprint, or per authorization grant.
+4. **Use a CSPRNG for challenges:** sufficient entropy; encoding never adds entropy; avoid timestamps/`Random`.
+5. **Enforce AES-GCM nonce uniqueness:** never reuse `(key, IV)`; apply quotas/rotation, multi-node counter partitioning, and crash recovery.
+6. **Never roll your own signing:** ECDSA `k` must come from a vetted crypto library; never log or export `k`.
+7. **Bind nonces to protected payloads:** sign/MAC challenges together with audience, method/URI/action/session per standard profiles.
+8. **Never equate a nonce with authentication:** still check credentials, public keys, issuer, origin/target, and user context.
+9. **Validate OIDC `nonce` properly:** when sent, verify the claim inside the validated ID token against the transaction's expected value.
+10. **Validate OAuth `state` properly:** verify callback response and browser session without conflating it with OIDC `nonce`.
+11. **Keep PKCE focused:** guard `code_verifier` until exchange; `code_challenge` is not an API credential.
+12. **Support concurrent OIDC tabs safely:** per-`state` transaction stores with TTL and status avoid mixing logins.
+13. **Validate DPoP proofs completely:** signature, `typ`, `htm`, `htu`, `iat`, `jti`, `ath`, and access-token key binding.
+14. **Scope DPoP server nonces by authority:** isolate AS/RS domains; mint new proofs carrying required nonces without assuming server nonces are always one-time.
+15. **Track replays atomically:** atomic check-and-insert on the verification domain, avoiding check-then-set races.
+16. **Harden distributed deployments:** shared authoritative state or verified routing consistency, plus failover/rollback policies—a local map is not cluster-safe.
+17. **Align TTL to validity windows:** hold replay markers until proofs can no longer pass acceptance; background cleanup never substitutes for expiry checks.
+18. **Fail closed when mandatory:** an unavailable replay store or crypto verifier must never degrade into allow.
+19. **Protect against DoS:** validate format/size/signature before recording replay state; cap caches and cleanup rates.
+20. **Enforce complete WebAuthn profiles:** challenge, credential signature, origin, RP ID, user verification, and transaction state.
+21. **Do not rely on TLS for app anti-replay:** restrict 0-RTT on non-idempotent APIs and enforce business idempotency.
+22. **Distinguish JWT access-token `jti`:** access tokens are normally multi-use; DPoP proof IDs and rotated refresh tokens follow different rules.
+23. **Redact secrets and proofs from logs:** strip access/refresh/ID tokens, authorization codes, PKCE verifiers, and private keys.
+24. **Never derive authorization from a nonce:** a fresh proof grants zero scopes, audiences, tenants, or object privileges.
+25. **Enforce full token lifecycles:** issuer, audience, scope, expiry, revocation, and sender constraints remain mandatory per profile.
+26. **Prepare crypto incident runbooks:** covering GCM nonce collision, ECDSA `k` leaks, signing-key compromise, and replay-store rollback.
+27. **Run concurrency and chaos testing:** multi-node, multi-tab, snapshots, clock skew, state loss, duplicate callbacks, and traffic bursts.
+28. **Monitor safe metrics:** collision/replay rates, cache lag, per-key nonce counts, and validation errors without raw nonces as labels.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
-- [NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): IV uniqueness, authenticated encryption và giới hạn sử dụng GCM.
-- [RFC 5116 — An Interface and Algorithms for Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116): AEAD interfaces và nonce requirements.
-- [RFC 6979 — Deterministic Usage of DSA and ECDSA](https://www.rfc-editor.org/rfc/rfc6979): per-signature ephemeral scalar và deterministic signing.
-- [FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final): digital signatures và key/nonce security.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof `jti`, `iat`, `htm`, `htu`, `ath`, server nonce và key binding.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC Authentication Request `nonce`, ID token verification và response flows.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization request `state`, authorization code, access/refresh token lifecycle.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE `code_verifier`/`code_challenge` và code interception protection.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT `jti`, `iat`, `exp` và token claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, key/algorithm trust và cross-token confusion.
+- [NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): IV uniqueness, authenticated encryption, and GCM usage bounds.
+- [RFC 5116 — An Interface and Algorithms for Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116): AEAD interfaces and nonce requirements.
+- [RFC 6979 — Deterministic Usage of DSA and ECDSA](https://www.rfc-editor.org/rfc/rfc6979): per-signature ephemeral scalars and deterministic signing.
+- [FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final): digital signatures and key/nonce security.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof `jti`, `iat`, `htm`, `htu`, `ath`, server nonces, and key binding.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC Authentication Request `nonce`, ID token verification, and response flows.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization request `state`, authorization codes, and access/refresh token lifecycles.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE `code_verifier`/`code_challenge` and code-interception protection.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT `jti`, `iat`, `exp`, and token claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation, key/algorithm trust, and cross-token confusion.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token issuer/audience/type/claims validation.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth threat model, token theft/replay, client and grant protections.
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): `device_code`, `user_code`, polling và one-time token exchange.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): access-token state checks và caller authentication.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth threat models, token theft/replay, and client/grant protections.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): `device_code`, `user_code`, polling, and single token exchange.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): access-token state checks and caller authentication.
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): refresh/access-token revocation.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): record-layer AEAD nonces và 0-RTT replay security considerations.
-- [Web Authentication Level 3 — W3C Working Draft](https://www.w3.org/TR/webauthn-3/): RP challenge, authenticator assertion, origin/RP ID verification.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication hardening, sessions và related controls.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): cryptographic algorithms, keys, IVs và implementation hygiene.
-- [Java SE 17 — `SecureRandom` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): CSPRNG trong Java.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): record-layer AEAD nonces and 0-RTT replay security considerations.
+- [Web Authentication Level 3 — W3C Working Draft](https://www.w3.org/TR/webauthn-3/): RP challenges, authenticator assertions, and origin/RP ID verification.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication hardening, sessions, and related controls.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): cryptographic algorithms, keys, IVs, and implementation hygiene.
+- [Java SE 17 — `SecureRandom` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): CSPRNG in Java.
 - [Java SE 17 — `GCMParameterSpec` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html): GCM IV/tag parameter handling.
 
-**Ghi nhớ:** Nonce không phải “một chuỗi ngẫu nhiên dùng ở đâu cũng được”. **AES-GCM** đòi IV **không lặp với cùng khóa**; **ECDSA** đòi secret `k` được tạo và bảo vệ đúng scheme; **OIDC nonce** ràng buộc ID token với một authorization transaction; **DPoP proof `jti`** cùng server nonce, timestamp và signature giúp hạn chế replay **khi verifier thực hiện kiểm tra, lưu trạng thái đúng phạm vi và thời hạn**; **WebAuthn challenge** phải đi cùng origin, RP ID và chữ ký. Nonce không thay **PKCE, OAuth state, TLS, JWT issuer/audience/scope validation, revocation hoặc quyền trên tài nguyên**. Muốn chống replay thực sự, phải ràng buộc mật mã với **đúng yêu cầu, đúng bên tham gia, đúng ngữ cảnh và đúng vòng đời**, sau đó kiểm thử cả concurrency, restart và network partition.
+**Takeaway:** A nonce is not "any random string you can plug in anywhere." **AES-GCM** demands IVs that **never repeat under the same key**; **ECDSA** requires ephemeral secret `k` to be generated and protected strictly per scheme; **OIDC `nonce`** binds an ID token to an authorization transaction; **DPoP proof `jti`** paired with server nonces, timestamps, and signatures curtails replay **only when verifiers check them and retain state over the proper scope and window**; and **WebAuthn challenges** must pair with origin, RP ID, and signatures. Nonces never replace **PKCE, OAuth `state`, TLS, JWT issuer/audience/scope validation, revocation, or resource-level permissions**. Effective anti-replay binds cryptography to **the exact request, participant, context, and lifecycle**, verified under concurrency, restarts, and network partitions.

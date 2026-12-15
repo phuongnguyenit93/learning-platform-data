@@ -1,340 +1,340 @@
-# Eradication: Loại bỏ nguyên nhân xâm nhập và xác minh hệ thống đã được làm sạch
+# Eradication: Eliminating Intrusion Causes and Verifying the System Is Clean
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **eradication** trong quy trình ứng phó sự cố, phân biệt với **containment**, **recovery** và **post-incident improvement**.
-- Xác định phạm vi xâm nhập, nguyên nhân gốc, cơ chế duy trì quyền truy cập và các tài sản có thể bị ảnh hưởng trước khi quyết định cách loại bỏ.
-- Lựa chọn giữa **làm sạch có kiểm soát**, **xây dựng lại từ nguồn tin cậy**, **vá lỗi**, **thu hồi quyền** và **luân chuyển thông tin xác thực** theo mức độ tin cậy của tài sản.
-- Phối hợp loại bỏ chỗ bám trụ của đối tượng xâm nhập trên máy chủ, danh tính, hạ tầng cloud, Kubernetes, pipeline CI/CD và hệ thống dữ liệu.
-- Bảo toàn bằng chứng, ghi nhận quyết định và kiểm chứng kết quả eradication trước khi khôi phục dịch vụ.
-- Thiết kế các **control**, **kịch bản kiểm thử**, **tiêu chí hoàn thành**, **bằng chứng assurance** và chỉ số theo dõi nguy cơ tái xâm nhập.
+- Explain **eradication** within incident response, distinguishing it from **containment**, **recovery**, and **post-incident improvement**.
+- Determine intrusion scope, root cause, persistence mechanisms, and potentially affected assets before deciding how to eradicate.
+- Choose appropriately among **controlled cleanup**, **rebuilding from trusted sources**, **patching**, **privilege revocation**, and **credential rotation** based on asset trustworthiness.
+- Coordinate removing adversary footholds across hosts, identities, cloud infrastructure, Kubernetes, CI/CD pipelines, and data systems.
+- Preserve evidence, record decisions, and verify eradication outcomes before restoring services.
+- Design **controls**, **test scenarios**, **completion criteria**, **assurance evidence**, and metrics for tracking re-intrusion risk.
 
-Bài học thuộc chương **Incident response** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Mục tiêu rộng hơn là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện. Ở giai đoạn eradication, trọng tâm là **chứng minh các điều kiện cho phép sự cố tiếp diễn hoặc tái diễn đã được xử lý đến mức rủi ro chấp nhận**, trong khi vẫn giữ khả năng điều tra và duy trì hoạt động nghiệp vụ.
+This lesson belongs to the **Incident response** chapter of the `SECURITY_SECURITY_ASSURANCE` service. The broader objective is building **evidence-based assessment** that systems meet security objectives—from risk analysis, requirements, and security controls to testing, auditing, and finding remediation. During eradication, the focus is **proving that the conditions allowing the incident to continue or recur have been mitigated to an accepted risk level**, while preserving investigative capability and sustaining business operations.
 
-## 2. Eradication là gì?
+## 2. What Is Eradication?
 
-**Eradication** là tập hợp hành động nhằm loại bỏ **thành phần độc hại**, **quyền truy cập trái phép**, **cơ chế tồn tại bền vững (persistence)** và **nguyên nhân kỹ thuật cho phép cuộc xâm nhập** khỏi môi trường bị ảnh hưởng, dựa trên hiểu biết về phạm vi sự cố.
+**Eradication** is the set of actions to remove **malicious components**, **unauthorized access**, **persistence mechanisms**, and **the technical root causes that enabled the intrusion** from the affected environment, grounded in an understanding of incident scope.
 
-Ví dụ, một máy chủ web bị khai thác lỗ hổng tải tệp có thể xuất hiện tệp mã độc và một tài khoản có đặc quyền bị lạm dụng. Xóa tệp đáng ngờ là chưa đủ nếu endpoint dễ bị khai thác vẫn tồn tại, token bị đánh cắp còn hợp lệ hoặc thành phần tự tái tạo tệp chưa bị phát hiện.
+For example, a web server exploited through a file-upload vulnerability may contain malicious files and an abused privileged account. Deleting suspicious files is insufficient if the exploitable endpoint remains, stolen tokens stay valid, or a self-regenerating component goes undetected.
 
-Mục tiêu của eradication không đơn giản là “không còn thấy cảnh báo”. Cần trả lời:
+The goal of eradication is not simply "no more alerts." It must answer:
 
-1. **Tác nhân xâm nhập đã có quyền gì và ở đâu?**
-2. **Những đường vào và đường quay lại nào vẫn tồn tại?**
-3. **Đã loại bỏ hoặc vô hiệu hóa chúng bằng cách nào?**
-4. **Có bằng chứng rằng thay đổi đã có hiệu lực trên mọi tài sản liên quan không?**
-5. **Rủi ro còn lại có được xác định, sở hữu và chấp nhận đúng thẩm quyền không?**
+1. **What privileges did the intruder obtain, and where?**
+2. **Which entry paths and re-entry paths still exist?**
+3. **How were they removed or disabled?**
+4. **Is there evidence that changes took effect across all relevant assets?**
+5. **Are residual risks identified, owned, and accepted under proper authority?**
 
-### 2.1. Phân biệt các giai đoạn gần nhau
+### 2.1. Distinguishing Adjacent Phases
 
-| Giai đoạn | Câu hỏi chính | Ví dụ hành động | Tiêu chí chứng minh |
+| Phase | Primary Question | Example Actions | Proof Criteria |
 |---|---|---|---|
-| **Detection & analysis** | Sự cố là gì, phạm vi và độ tin cậy ra sao? | Phân tích log, endpoint, tài khoản, đường truy cập | Có giả thuyết và bằng chứng đã đối chiếu |
-| **Containment** | Làm sao giới hạn thiệt hại ngay? | Cách ly máy, chặn luồng mạng, vô hiệu một phiên | Tác động/khả năng lan rộng đã bị giới hạn theo mục tiêu |
-| **Eradication** | Làm sao loại bỏ chỗ bám trụ và nguyên nhân? | Rebuild máy, thu hồi credential, sửa lỗ hổng, bỏ persistence | Đường xâm nhập và dấu vết tồn tại liên quan đã được xử lý, có recheck |
-| **Recovery** | Làm sao đưa dịch vụ trở lại vận hành an toàn? | Khôi phục dữ liệu sạch, mở lại traffic theo giai đoạn | Dịch vụ đạt yêu cầu nghiệp vụ và bảo mật với giám sát tăng cường |
-| **Post-incident** | Cần ngăn tái diễn và cải thiện chương trình thế nào? | RCA, cập nhật chính sách, detection, đào tạo | Hành động cải tiến có owner và bằng chứng hoàn thành |
+| **Detection & analysis** | What is the incident, its scope, and confidence? | Analyze logs, endpoints, accounts, access paths | Hypotheses and corroborated evidence exist |
+| **Containment** | How to limit damage immediately? | Isolate host, block network flows, disable a session | Impact/spread bounded per objective |
+| **Eradication** | How to remove footholds and root cause? | Rebuild host, revoke credentials, fix vulnerability, remove persistence | Intrusion paths and related persistence addressed, with rechecks |
+| **Recovery** | How to bring the service back safely? | Restore clean data, reopen traffic in phases | Service meets business and security criteria with heightened monitoring |
+| **Post-incident** | How to prevent recurrence and improve the program? | RCA, update policies, detections, training | Improvement actions have owners and completion evidence |
 
-Các hoạt động có thể chồng lấn: ví dụ vừa giữ cô lập một hệ thống vừa xây dựng môi trường sạch, hoặc khôi phục một dịch vụ ít rủi ro trong khi vẫn điều tra tài sản khác. **Thứ tự là quyết định dựa trên rủi ro và bằng chứng**, không phải một kịch bản cứng áp dụng cho mọi sự cố.
+Activities can overlap: for example, keeping a system isolated while building a clean environment, or restoring a low-risk service while still investigating other assets. **Sequencing is a risk- and evidence-based decision**, not a rigid script applied uniformly to every incident.
 
-### 2.2. Eradication không thể “thu hồi” dữ liệu đã bị lấy đi
+### 2.2. Eradication Cannot "Recall" Already-Exfiltrated Data
 
-Nếu dữ liệu đã bị sao chép khỏi tổ chức, việc xóa mã độc và thu hồi quyền **không khiến bản sao bên ngoài biến mất**. Cần theo dõi riêng phạm vi dữ liệu bị lộ, nghĩa vụ thông báo theo chính sách/quy định áp dụng, giảm thiểu tác hại và đánh giá rủi ro còn lại. Đây là phần quan trọng của kết luận sự cố nhưng không thể dùng “eradication thành công” để suy ra “không có hậu quả rò rỉ”.
+If data was copied outside the organization, deleting malware and revoking privileges **does not make external copies disappear**. Track exposed data scope, notification obligations under applicable policies/regulations, harm mitigation, and residual risk separately. This is critical to incident closure, and "successful eradication" must never be used to imply "no leakage consequences."
 
-## 3. Mô hình tư duy: Tài sản, đường xâm nhập và cơ chế tái xuất hiện
+## 3. Mental Model: Assets, Intrusion Paths, and Re-Emergence Mechanisms
 
-Một cách hữu ích để phân tích eradication là xác định **đồ thị phụ thuộc của cuộc xâm nhập**:
+A useful way to analyze eradication is mapping the **intrusion dependency graph**:
 
 ```mermaid
 flowchart TD
-    A["Điểm vào: lỗi ứng dụng / credential bị lộ"] --> B["Quyền ban đầu"]
-    B --> C["Workload hoặc host bị chiếm quyền"]
-    C --> D["Persistence / tài khoản / token"]
-    C --> E["Di chuyển ngang"]
-    E --> F["Danh tính hoặc tài nguyên mới"]
-    C --> G["Truy cập dữ liệu nhạy cảm"]
-    D --> H["Khả năng quay lại"]
+    A["Entry point: app defect / exposed credential"] --> B["Initial privileges"]
+    B --> C["Compromised workload or host"]
+    C --> D["Persistence / accounts / tokens"]
+    C --> E["Lateral movement"]
+    E --> F["New identities or resources"]
+    C --> G["Sensitive data access"]
+    D --> H["Re-entry capability"]
     F --> H
-    I["Vá lỗi / sửa cấu hình"] --> A
-    J["Thu hồi phiên, credential, quyền"] --> D
-    K["Rebuild từ nguồn tin cậy"] --> C
-    L["Scope hunt + xác minh"] --> E
+    I["Patch / fix configuration"] --> A
+    J["Revoke sessions, credentials, privileges"] --> D
+    K["Rebuild from trusted source"] --> C
+    L["Scope hunt + verification"] --> E
 ```
 
-*Sơ đồ mang tính khái niệm:* mũi tên cuối thể hiện biện pháp xử lý một nhóm mắt xích, không phải quy trình tự động thực thi.
+*Conceptual diagram:* the bottom arrows illustrate countermeasures targeting groups of links, not an automated execution sequence.
 
-Đội ứng phó cần kiểm tra cả:
+Responders must examine all of the following:
 
-- **Initial access:** lỗi ứng dụng, phơi lộ endpoint, credential bị rò rỉ, thiếu xác thực hay thay đổi cấu hình.
-- **Execution/privilege:** mã không được phép, tài khoản quyền cao, dịch vụ hệ thống hoặc quyền container/node.
-- **Persistence:** dịch vụ, tác vụ tự chạy, tài khoản mới, SSH key, API token, IAM policy, automation/controller và tài nguyên đã bị sửa.
-- **Lateral movement:** tài sản/danh tính khác bị chạm tới, kết nối và khả năng dùng một credential ở nhiều môi trường.
-- **Defense impairment:** logging, EDR, endpoint protection, admission, backup hoặc chính sách cloud bị vô hiệu.
-- **Data access:** dữ liệu nhạy cảm được đọc, sửa, xuất hay mã hóa; mức độ tin cậy của dữ liệu backup.
+- **Initial access:** application flaws, exposed endpoints, leaked credentials, missing authentication, or configuration changes.
+- **Execution/privilege:** unauthorized code, high-privilege accounts, system services, or container/node permissions.
+- **Persistence:** services, scheduled tasks, new accounts, SSH keys, API tokens, IAM policies, automation/controllers, and modified resources.
+- **Lateral movement:** other touched assets/identities, connections, and reuse of a single credential across environments.
+- **Defense impairment:** disabled logging, EDR, endpoint protection, admission, backups, or cloud policies.
+- **Data access:** sensitive data read, altered, exported, or encrypted; trustworthiness of backup data.
 
-Một chỉ dấu (IOC) như hash file hoặc IP mạng là thông tin có ích, nhưng **không phải mô hình đầy đủ của xâm nhập**. Khi đối phương đổi tên tệp, cơ sở hạ tầng hoặc tài khoản, chỉ dò IOC cũ có thể bỏ sót cùng hành vi.
+A single indicator (IOC) such as a file hash or IP address is helpful, yet **not a complete model of an intrusion**. When an adversary renames files, infrastructure, or accounts, hunting solely for old IOCs can miss the exact same behavior.
 
-## 4. Điều kiện khởi động và quyền ra quyết định
+## 4. Entry Conditions and Decision Authority
 
-Eradication thường bắt đầu khi đội ứng phó đã **giới hạn tác động cấp bách** và có đủ thông tin để chọn cách xử lý không làm mất bằng chứng then chốt. Trước mỗi thay đổi có tác động lớn cần xác định:
+Eradication typically begins once responders have **contained urgent impact** and gathered enough context to choose remediation steps without losing pivotal evidence. Before any high-impact change, clarify:
 
-1. **Incident commander / owner:** ai điều phối và quyết định phạm vi?
-2. **Asset owner:** ai hiểu phụ thuộc nghiệp vụ và chịu trách nhiệm vận hành?
-3. **Security/forensic lead:** bằng chứng nào cần thu trước khi thay đổi hoặc xóa?
-4. **IAM/cloud/platform owner:** ai có quyền thực thi thu hồi, rebuild hoặc cập nhật policy?
-5. **Legal/privacy/compliance liaison:** có yêu cầu bảo quản, thông báo hoặc giới hạn xử lý dữ liệu nào?
-6. **Business continuity owner:** mức gián đoạn chấp nhận và thứ tự dịch vụ ưu tiên?
-7. **Reviewer/approver:** ai kiểm chứng kết quả và cho phép mở lại hoạt động?
+1. **Incident commander / owner:** who coordinates and decides scope?
+2. **Asset owner:** who understands business dependencies and holds operational responsibility?
+3. **Security/forensic lead:** what evidence must be collected before altering or deleting?
+4. **IAM/cloud/platform owner:** who holds authority to revoke, rebuild, or update policies?
+5. **Legal/privacy/compliance liaison:** are there preservation, notification, or data-handling restrictions?
+6. **Business continuity owner:** what disruption is acceptable, and what is the service priority order?
+7. **Reviewer/approver:** who verifies outcomes and authorizes resuming operations?
 
-Với tài sản hạ tầng chia sẻ, thao tác “làm sạch” có thể ảnh hưởng đến nhiều hệ thống không cùng owner. Quyết định cần mô tả **mục tiêu, tài sản, rủi ro, thời điểm, cách thực hiện, kế hoạch khôi phục và tiêu chí rollback**.
+For shared infrastructure assets, "cleanup" operations can affect systems across multiple owners. Decisions should specify **target, assets, risks, timing, execution method, recovery plan, and rollback criteria**.
 
-### 4.1. Khi nào chưa nên xóa hoặc rebuild ngay?
+### 4.1. When Should You Not Delete or Rebuild Immediately?
 
-Ví dụ:
+Examples:
 
-- Chưa biết liệu có credential hoặc tài sản khác đã bị xâm nhập.
-- Chưa có bản ghi, snapshot hoặc log cần thiết để xác định nguyên nhân và phạm vi.
-- Hệ thống là nguồn chứng cứ duy nhất cho một sự cố nghiêm trọng.
-- Cần bảo toàn dữ liệu vì điều tra pháp lý hoặc yêu cầu nghiệp vụ.
-- Quyền thực hiện thay đổi chưa được xác nhận, hoặc quy trình khôi phục không đáng tin.
-- Hành động khắc phục có thể báo động tác nhân xâm nhập và kích hoạt xóa chứng cứ, nếu đội ứng phó chưa sẵn sàng.
+- It is unknown whether other credentials or assets were compromised.
+- Necessary records, snapshots, or logs for determining cause and scope are not yet captured.
+- The system is the sole evidence source for a severe incident.
+- Data must be preserved for legal investigation or business requirements.
+- Change authority is unconfirmed, or the recovery procedure is unreliable.
+- Remediation actions might alert the intruder and trigger evidence destruction before responders are ready.
 
-Điều đó không có nghĩa luôn phải trì hoãn. Nếu hệ thống đang gây thiệt hại nghiêm trọng, **containment ưu tiên an toàn** có thể cần được thực hiện ngay theo playbook, đồng thời ghi lại những bằng chứng thu được và giới hạn của điều tra.
+This does not mean always delaying. If a system is causing severe ongoing harm, **safety-first containment** may need immediate execution per playbook while recording captured evidence and investigative limitations.
 
-## 5. Bảo toàn bằng chứng trước và trong eradication
+## 5. Preserving Evidence Before and During Eradication
 
-Eradication thường liên quan đến xóa file, hủy tài nguyên, thu hồi token, thay disk hoặc thay đổi log. Các hành động này có thể phá hủy dữ liệu điều tra nếu không được tổ chức.
+Eradication commonly involves deleting files, destroying resources, revoking tokens, replacing disks, or altering logs. These actions can destroy investigative data if unorganized.
 
-### 5.1. Những loại bằng chứng cần cân nhắc
+### 5.1. Evidence Layers to Consider
 
-| Lớp | Ví dụ bằng chứng | Vì sao cần |
+| Layer | Evidence Examples | Why Needed |
 |---|---|---|
-| **Thời gian và điều phối** | Incident ID, timeline, decision log, người phê duyệt | Tái lập quyết định và thứ tự hành động |
-| **Host/endpoint** | Snapshot/disk image, process/service inventory, runtime metadata, EDR telemetry | Xác định hành vi, persistence và phạm vi |
-| **Identity** | IAM role binding, phiên, token metadata, lịch sử cấp/thu hồi, MFA events | Truy đường quyền và khả năng tái sử dụng |
-| **Cloud control plane** | Audit API, security group/route changes, resource inventory, object metadata | Tìm tài nguyên/tuyến thay đổi ngoài quy trình |
-| **Kubernetes** | Pod/Deployment spec, ServiceAccount, RBAC, admission events, audit, node inventory | Xác định quyền trong cluster và workload bị ảnh hưởng |
-| **Network** | DNS, flow/firewall/proxy logs, connection metadata | Khảo sát lateral movement và outbound behavior |
-| **Application/data** | Access logs, transaction history, file/object integrity, DB audit | Xác định dữ liệu bị truy cập, sửa hoặc xuất |
-| **Build/CI/CD** | Pipeline run, commit, artifact digest, signer, deployment record | Kiểm tra chuỗi cung ứng và nguồn triển khai |
-| **Bằng chứng sau sửa** | State snapshot mới, test results, quyền hiệu lực, telemetry | Chứng minh eradication có tác dụng |
+| **Timing & coordination** | Incident ID, timeline, decision log, approvers | Reconstruct decisions and action sequence |
+| **Host/endpoint** | Snapshots/disk images, process/service inventory, runtime metadata, EDR telemetry | Identify behavior, persistence, and scope |
+| **Identity** | IAM role bindings, sessions, token metadata, grant/revoke history, MFA events | Trace privilege paths and reuse potential |
+| **Cloud control plane** | API audits, security group/route changes, resource inventory, object metadata | Find out-of-process resource/route changes |
+| **Kubernetes** | Pod/Deployment specs, ServiceAccounts, RBAC, admission events, audits, node inventory | Identify cluster privileges and affected workloads |
+| **Network** | DNS, flow/firewall/proxy logs, connection metadata | Examine lateral movement and outbound behavior |
+| **Application/data** | Access logs, transaction history, file/object integrity, DB audits | Determine data accessed, altered, or exported |
+| **Build/CI/CD** | Pipeline runs, commits, artifact digests, signers, deployment records | Check supply chain and deployment source |
+| **Post-fix evidence** | New state snapshots, test results, effective permissions, telemetry | Prove eradication took effect |
 
-Đối với máy đang chạy, **bằng chứng volatile** như bộ nhớ hoặc kết nối có thể mất khi tắt máy. Việc thu memory hoặc disk image cần có người có chuyên môn, quyền phù hợp và quy trình bảo quản; không mặc định thu memory ở mọi sự cố vì chi phí, dữ liệu nhạy cảm và nguy cơ ảnh hưởng dịch vụ.
+For live machines, **volatile evidence** such as memory or active connections is lost on shutdown. Memory or disk imaging requires qualified personnel, proper authority, and preservation procedures; do not capture memory for every incident by default given cost, sensitive data, and service-impact risks.
 
-### 5.2. Chain of custody và tính tin cậy
+### 5.2. Chain of Custody and Reliability
 
-Ghi người thu thập, nguồn, thời điểm UTC, phương pháp, công cụ/phiên bản, nơi lưu và lịch sử truy cập. Khi phù hợp, sử dụng hash/checksum và quyền lưu trữ ngăn chỉnh sửa ngoài quy trình. Bản ghi cần nói rõ **đã thay đổi tài nguyên gì trong quá trình thu bằng chứng**, vì một số thao tác thu thập có thể làm thay đổi metadata.
+Record collector, source, UTC timestamp, method, tool/version, storage location, and access history. Where appropriate, apply hashes/checksums and storage permissions preventing unauthorized modification. Records must explicitly state **what resources were altered during evidence collection**, as some collection operations modify metadata.
 
-Một bản snapshot chứa dữ liệu bí mật, token hoặc thông tin cá nhân cần được phân quyền và lưu giữ theo chính sách. Không gửi nội dung nhạy cảm vào ticket hoặc kênh chat không được phê duyệt.
+Snapshots containing secrets, tokens, or personal data require access control and retention per policy. Never send sensitive content into unapproved tickets or chat channels.
 
-### 5.3. Thu thập không bằng chứng không đồng nghĩa không có xâm nhập
+### 5.3. Collecting Without Finding Evidence Does Not Mean No Intrusion
 
-Một máy đã tắt có thể không còn process hay kết nối. Một collector bị vô hiệu có thể không ghi log trong cửa sổ quan trọng. Nếu thiếu dữ liệu, ghi **UNKNOWN/NOT_ASSESSED** cho luận điểm chưa chứng minh và tìm nguồn bổ trợ; không biến sự vắng mặt của sự kiện thành kết luận đã sạch.
+A powered-off machine may show no processes or connections. A disabled collector may emit no logs during a critical window. When data is missing, record **UNKNOWN/NOT_ASSESSED** for unproven claims and seek corroborating sources; never convert missing events into a "verified clean" conclusion.
 
-## 6. Xác định phạm vi và nguyên nhân gốc trước khi xử lý
+## 6. Scoping and Root Cause Analysis Before Remediation
 
-**Scoping** là xác định tất cả tài sản, danh tính, dữ liệu và đường truy cập có thể bị ảnh hưởng. **Root cause analysis** là tìm điều kiện cho phép sự cố xuất hiện và tiếp diễn.
+**Scoping** identifies all potentially affected assets, identities, data, and access paths. **Root cause analysis** identifies the conditions enabling the incident to emerge and persist.
 
-### 6.1. Câu hỏi điều tra tối thiểu
+### 6.1. Minimum Investigative Questions
 
-- Sự kiện đầu tiên có thể xác nhận xảy ra lúc nào? Có khoảng thời gian không quan sát được?
-- Điểm vào là gì? Có hơn một đường vào?
-- Tài sản bị ảnh hưởng là một VM, một Pod, toàn bộ node, hay quyền ở mức cluster/cloud account?
-- Những credential nào có thể đã lộ, và ở nơi khác chúng còn hợp lệ không?
-- Tài khoản/role/policy, dịch vụ hệ thống, tác vụ, cron job, webhook, CI job hoặc image nào đã bị sửa?
-- Có thay đổi security controls như firewall, logging, backup, admission và encryption không?
-- Có bằng chứng lateral movement, truy cập dữ liệu hoặc hành vi sau khi containment?
-- Còn host, namespace, region, tenant hoặc môi trường DR nào thiếu telemetry?
-- Thành phần nào tái tạo tài nguyên? Ví dụ Kubernetes Deployment controller, autoscaling group hay IaC pipeline.
+- When did the earliest confirmable event occur? Are there unobserved gaps?
+- What was the entry point? Was there more than one?
+- Is the affected scope a VM, a Pod, an entire node, or cluster/cloud-account privileges?
+- Which credentials may have been exposed, and where else are they valid?
+- Which accounts/roles/policies, system services, tasks, cron jobs, webhooks, CI jobs, or images were modified?
+- Were security controls—firewalls, logging, backups, admission, encryption—altered?
+- Is there evidence of lateral movement, data access, or activity post-containment?
+- Are any hosts, namespaces, regions, tenants, or DR environments missing telemetry?
+- What regenerates resources? E.g., Kubernetes Deployment controllers, autoscaling groups, or IaC pipelines.
 
-### 6.2. Phân biệt ba mức độ thông tin
+### 6.2. Distinguishing Three Information States
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Confirmed compromised** | Có bằng chứng đáng tin về xâm nhập | Host chạy mã trái phép; IAM binding ngoài phê duyệt |
-| **Potentially affected** | Có đường tiếp cận hoặc dấu vết liên quan, chưa đủ xác nhận | Workload khác dùng chung credential bị lộ |
-| **No evidence observed** | Chưa thấy chỉ dấu trong dữ liệu đã kiểm; không bảo đảm không có | Tài sản được scan nhưng log thiếu một khoảng thời gian |
+| **Confirmed compromised** | Credible evidence of intrusion exists | Host running unauthorized code; unapproved IAM binding |
+| **Potentially affected** | Access path or related trace exists, insufficient to confirm | Other workloads sharing an exposed credential |
+| **No evidence observed** | No indicators seen in inspected data; does not guarantee absence | Asset scanned, yet logs missing for a window |
 
-Đừng dùng “không phát hiện” thay cho “đã được chứng minh sạch”. Cần ghi rõ phạm vi và hạn chế khi sử dụng kết quả để quyết định khôi phục.
+Never substitute "none detected" for "proven clean." Document scope and limitations when using results to decide recovery.
 
-### 6.3. Đối soát nhiều nguồn
+### 6.3. Correlating Multiple Sources
 
-Ví dụ một service account bị lộ từ Pod:
+Example of a service account exposed from a Pod:
 
-1. Đọc Kubernetes PodSpec, ServiceAccount, secret mounts và quyền RBAC liên quan.
-2. Xác định liên kết đến cloud workload identity/IAM.
-3. Truy cloud audit để tìm hoạt động của danh tính này ở các account/region.
-4. Xem network flow và truy cập các dịch vụ dữ liệu liên quan.
-5. Kiểm tra các deployment, job và automation có thể đã sử dụng cùng credential.
-6. Đối soát findings của EDR/SIEM với trạng thái tài nguyên thực.
+1. Read Kubernetes PodSpec, ServiceAccount, secret mounts, and related RBAC permissions.
+2. Identify links to cloud workload identity/IAM.
+3. Query cloud audits for activity by this identity across accounts/regions.
+4. Inspect network flows and accesses to relevant data services.
+5. Check deployments, jobs, and automations that could reuse the same credential.
+6. Correlate EDR/SIEM findings with actual resource state.
 
-Khả năng attacker dùng token ngoài cluster khiến việc “xóa Pod” không đủ để chặn quyền nếu token vẫn còn hợp lệ.
+The possibility of an attacker using tokens outside the cluster means "deleting the Pod" is insufficient if tokens remain valid.
 
-## 7. Lựa chọn chiến lược eradication
+## 7. Selecting an Eradication Strategy
 
-Có hai cách làm thường gặp: **làm sạch có kiểm chứng** hoặc **thay thế bằng hệ thống sạch từ nguồn đã tin cậy**. Có thể kết hợp theo từng thành phần.
+Two common approaches exist: **verified cleanup** or **replacing with a clean system from a trusted source**. They can be combined per component.
 
-| Chiến lược | Phù hợp khi | Lợi ích | Hạn chế/rủi ro |
+| Strategy | Appropriate When | Benefits | Limitations / Risks |
 |---|---|---|---|
-| Gỡ thành phần độc hại | Phạm vi artifact hẹp, được xác minh, hệ thống không mất nền tảng tin cậy | Giảm gián đoạn | Có thể bỏ sót persistence hoặc thay đổi ngầm |
-| Vá lỗi và sửa cấu hình | Đã xác định lỗ hổng/sai cấu hình nguyên nhân | Đóng đường khai thác | Chưa xử lý các foothold, credential đã lộ |
-| Thu hồi quyền, key, token và session | Danh tính có thể đã bị chiếm | Chặn tái sử dụng credential | Phải xét quyền kế thừa, token cache, tác động đến dịch vụ |
-| Reimage/rebuild từ golden image | Host/workload mất độ tin cậy, có nguồn build sạch | Giảm phụ thuộc vào việc biết mọi artifact độc hại | Cần khôi phục dữ liệu/cấu hình và kiểm nguồn artifact |
-| Replace immutable workload | Container/VM được quản lý theo IaC | Tái lập và có phiên bản | Controller, image hoặc pipeline bẩn có thể tạo lại tài nguyên lỗi |
-| Xoay vòng hạ tầng/identity ở phạm vi rộng | Compromise ở cấp cluster/account hoặc khóa gốc | Khôi phục ranh giới tin cậy mạnh hơn | Phức tạp, có thể gây gián đoạn nếu thiếu kế hoạch |
-| Restore từ backup đáng tin | Dữ liệu bị sửa/mã hóa, bản backup có độ tin cậy | Phục hồi dữ liệu | Backup có thể chứa mã độc/cấu hình yếu hoặc không đáp ứng RPO |
+| Remove malicious components | Narrow, verified artifact scope; host trust base intact | Less disruption | May miss persistence or subtle changes |
+| Patch and fix configuration | Root-cause vulnerability/misconfiguration identified | Closes exploit path | Leaves footholds and exposed credentials unaddressed |
+| Revoke privileges, keys, tokens, sessions | Identity may be compromised | Blocks credential reuse | Must check inherited rights, token caches, service impact |
+| Reimage/rebuild from golden image | Host/workload trust lost; clean build source available | Reduces reliance on knowing every malicious artifact | Requires restoring data/config and checking artifact provenance |
+| Replace immutable workload | Containers/VMs managed via IaC | Reproducible and versioned | Compromised controllers, images, or pipelines can recreate bad resources |
+| Broad infrastructure/identity rotation | Cluster/account-level or root key compromise | Restores stronger trust boundaries | Complex; can cause outages if poorly planned |
+| Restore from trusted backup | Data altered/encrypted; trustworthy backup exists | Recovers data | Backups may harbor malware/weak config or miss RPO |
 
-### 7.1. Khi nào ưu tiên rebuild?
+### 7.1. When to Prioritize Rebuilding?
 
-Khi host có khả năng bị kiểm soát ở quyền cao, hoặc không thể xác nhận tính toàn vẹn của hệ điều hành/runtime, **rebuild từ nguồn tin cậy** thường có độ tin cậy cao hơn cố gắng gỡ từng dấu vết. Cần xác minh:
+When a host was likely controlled with high privileges, or OS/runtime integrity cannot be confirmed, **rebuilding from trusted sources** generally yields higher confidence than removing individual traces. Verify:
 
-- Golden image, AMI/base image, package source và artifact digest có nguồn đáng tin.
-- Pipeline build/CI/CD không bị chiếm quyền.
-- Cấu hình IaC/policy mới đã khắc phục đường xâm nhập.
-- Dữ liệu khôi phục được kiểm tra và không đưa lại persistence nguy hiểm.
-- Danh tính/secret gắn với tài sản cũ được thu hồi hoặc thay thế thích hợp.
+- Golden images, AMI/base images, package sources, and artifact digests come from trusted origins.
+- Build/CI/CD pipelines are not compromised.
+- New IaC/policy configurations fix the intrusion path.
+- Restored data is checked and does not reintroduce dangerous persistence.
+- Identities/secrets tied to old assets are appropriately revoked or replaced.
 
-**Rebuild không giải quyết mọi sự cố** nếu nguyên nhân là credential cloud bị lộ hoặc một policy ở control plane vẫn cấp quyền cao.
+**Rebuilding does not solve every incident** if the root cause is an exposed cloud credential or a control-plane policy still granting excessive permissions.
 
-### 7.2. Tránh xóa nhầm trước khi biết nguồn tái tạo
+### 7.2. Avoid Deleting Before Knowing Regeneration Sources
 
-Trong nền tảng có controller, Pod bị xóa có thể được tạo lại từ Deployment vẫn trỏ tới image độc hại. VM bị thay thế có thể được autoscaling group tạo lại với user-data hoặc image cũ. Eradication phải xử lý **nguồn trạng thái mong muốn, quyền điều khiển và đường phát hành**, không chỉ tài nguyên đang chạy.
+On controller-managed platforms, a deleted Pod can be recreated by a Deployment still pointing to a malicious image. A replaced VM can be respawned by an autoscaling group with old user-data or images. Eradication must address **desired-state sources, control privileges, and release paths**, not just running resources.
 
-## 8. Eradication ở lớp danh tính và quyền truy cập
+## 8. Eradication at the Identity and Access Layer
 
-Credential bị đánh cắp thường cho phép tác nhân xâm nhập tiếp tục truy cập ngay cả sau khi máy ban đầu đã được làm sạch.
+Stolen credentials often allow intruders to keep accessing systems even after the initial host is cleaned.
 
-### 8.1. Các thành phần cần rà soát
+### 8.1. Components to Review
 
-- Tài khoản người dùng mới hoặc không còn hợp lệ.
-- Session, refresh token, API key, access key, SSH key và credential dài hạn.
-- Service accounts, workload identities, managed identities và principal ngoài tổ chức.
-- Role bindings, membership, custom IAM policies và quyền kế thừa.
-- Cấu hình MFA, recovery options, OAuth app grants, federation/trust relationships.
-- Break-glass accounts và các cơ chế cấp quyền khẩn cấp.
-- Credential chứa trong repository, build artifact, log, snapshot và secret manager.
+- New or no-longer-valid user accounts.
+- Sessions, refresh tokens, API keys, access keys, SSH keys, and long-lived credentials.
+- Service accounts, workload identities, managed identities, and external principals.
+- Role bindings, memberships, custom IAM policies, and inherited privileges.
+- MFA settings, recovery options, OAuth app grants, federation/trust relationships.
+- Break-glass accounts and emergency provisioning mechanisms.
+- Credentials stored in repositories, build artifacts, logs, snapshots, and secret managers.
 
-Một sự cố **credential exposure** không tự kết thúc khi đổi mật khẩu. Cần xem session/token còn tồn tại, khả năng refresh, các bản sao credential, nơi sử dụng và thời gian revoke có hiệu lực theo từng dịch vụ.
+A **credential exposure** incident does not end automatically upon changing a password. Inspect surviving sessions/tokens, refresh capabilities, credential copies, usage locations, and revocation propagation times per service.
 
-### 8.2. Trình tự thu hồi có kiểm soát
+### 8.2. Controlled Revocation Sequence
 
-1. Xác định principal, quyền hiệu lực, tài nguyên và phiên liên quan.
-2. Giữ các audit record và metadata cần thiết theo quy trình bằng chứng.
-3. Khóa hoặc thu hồi đường truy cập nguy hiểm khi cần containment.
-4. Tạo/cấp lại credential sạch qua kênh an toàn, không qua môi trường đã mất tin cậy.
-5. Cập nhật consumer hợp lệ và kiểm tra ứng dụng hoạt động.
-6. Thu hồi credential cũ và phiên liên quan; xác minh không còn được chấp nhận.
-7. Rà soát quyền kế thừa, trust policy, delegated grants và các quyền mới tạo.
-8. Theo dõi activity audit, thử xác thực có kiểm soát và đối soát trạng thái IAM sau sửa.
+1. Identify affected principals, effective permissions, resources, and sessions.
+2. Preserve necessary audit records and metadata per evidence procedures.
+3. Lock or revoke dangerous access paths when needed for containment.
+4. Generate/issue clean credentials via secure channels, never through untrusted environments.
+5. Update legitimate consumers and verify application operation.
+6. Revoke old credentials and related sessions; verify they are no longer accepted.
+7. Review inherited privileges, trust policies, delegated grants, and newly created permissions.
+8. Monitor activity audits, test controlled authentication, and reconcile IAM state post-fix.
 
-Trình tự cụ thể phụ thuộc mức nguy cấp: với tài khoản quản trị bị lạm dụng đang hoạt động, **thu hồi ngay** có thể ưu tiên hơn duy trì chức năng; với bí mật của hệ thống không bị khai thác rõ, kế hoạch xoay vòng cần tránh khiến hệ thống đồng loạt mất kết nối.
+Exact sequencing depends on urgency: for an actively abused admin account, **immediate revocation** may outweigh preserving functionality; for system secrets not clearly exploited, rotation plans must avoid cascading outages.
 
-### 8.3. Xác minh quyền hiệu lực
+### 8.3. Verifying Effective Permissions
 
-Không chỉ đọc tên role. Một principal có thể nhận quyền từ group, resource policy, policy kế thừa, trust relationship hoặc credential khác. Sau thay đổi, kiểm tra **effective access** cho các hành động nhạy cảm và xác minh token/phiên cũ không còn thực hiện được hành động bị cấm.
+Do not merely read role names. A principal can inherit permissions via groups, resource policies, inherited policies, trust relationships, or alternate credentials. After changes, check **effective access** for sensitive actions and verify old tokens/sessions can no longer execute prohibited actions.
 
-Nếu hệ thống không hỗ trợ thu hồi token ngay, cần ghi thời gian sống còn lại, biện pháp bù trừ và rủi ro tồn dư, thay vì đánh dấu “đã thu hồi toàn bộ” không có bằng chứng.
+If a system cannot revoke tokens immediately, document remaining TTL, compensating controls, and residual risk rather than marking "fully revoked" without evidence.
 
-## 9. Eradication ở máy chủ, endpoint và nền tảng hệ điều hành
+## 9. Eradication on Hosts, Endpoints, and OS Platforms
 
-### 9.1. Những điều cần xử lý
+### 9.1. Items to Address
 
-Trên host bị ảnh hưởng, điều tra có thể cho thấy:
+On an affected host, investigation may uncover:
 
-- Tệp thực thi hoặc service chưa được phê duyệt.
-- Cơ chế tự khởi động, scheduled tasks/cron, agent và cấu hình hệ thống bất thường.
-- Người dùng/nhóm/quyền quản trị mới, SSH authorized keys hoặc credential lạ.
-- Binary/library hoặc cấu hình ứng dụng bị sửa.
-- Firewall, EDR, log pipeline và cơ chế cập nhật bị tắt.
-- Lỗ hổng OS hoặc ứng dụng, dịch vụ public, tài khoản mật khẩu yếu.
-- Kết nối đến tài sản khác và khả năng mở rộng quyền.
+- Unapproved executables or services.
+- Unusual autoruns, scheduled tasks/cron, agents, and system configurations.
+- New users/groups/admin rights, SSH authorized keys, or unfamiliar credentials.
+- Modified binaries/libraries or application configurations.
+- Disabled firewalls, EDR, log pipelines, and update mechanisms.
+- OS or application vulnerabilities, exposed services, weak-password accounts.
+- Connections to other assets and privilege escalation paths.
 
-Eradication phải xử lý **thành phần độc hại**, **nguồn persistence**, **điểm vào**, **credential liên quan** và **kiểm soát bị thay đổi**.
+Eradication must address **malicious components**, **persistence sources**, **entry points**, **related credentials**, and **altered controls**.
 
-### 9.2. Quy trình rebuild host tham chiếu
+### 9.2. Reference Host Rebuild Workflow
 
 ```text
-Asset đã cách ly và đã thu bằng chứng cần thiết
+Asset isolated and required evidence collected
              ↓
-Khóa nguồn deploy/cấp quyền đáng ngờ
+Lock suspicious deployment/provisioning sources
              ↓
-Chọn image chuẩn và artifact đã kiểm chứng
+Select golden image and verified artifacts
              ↓
-Tạo host thay thế trong mạng bị giới hạn
+Create replacement host in restricted network
              ↓
-Áp dụng OS/network/identity hardening + patch
+Apply OS/network/identity hardening + patches
              ↓
-Khôi phục dữ liệu đã kiểm tra tính tin cậy
+Restore data verified for trustworthiness
              ↓
-Kiểm chứng cấu hình, phiên bản, EDR, logging, quyền
+Verify configuration, versions, EDR, logging, permissions
              ↓
-Thử nghiệp vụ và thử các điều kiện từng bị khai thác
+Test business logic and previously exploited conditions
              ↓
-Mở kết nối từng bước theo recovery gate
+Open connectivity incrementally per recovery gate
              ↓
-Thu hồi/xử lý host cũ theo quyết định bảo toàn chứng cứ
+Decommission/handle old host per evidence preservation decision
 ```
 
-Một host mới không mặc nhiên đáng tin nếu bootstrap script hoặc image nguồn đã bị sửa. Cần kiểm tra provenance, quyền quản lý image và pipeline.
+A new host is not automatically trustworthy if bootstrap scripts or source images were altered. Verify provenance, image-management permissions, and pipelines.
 
-### 9.3. Khi bắt buộc làm sạch tại chỗ
+### 9.3. When In-Place Cleanup Is Unavoidable
 
-Có môi trường khó rebuild ngay như thiết bị đặc thù, hệ thống legacy hoặc host có phụ thuộc phần cứng. Nếu chọn làm sạch tại chỗ:
+Some environments are hard to rebuild immediately, such as specialized appliances, legacy systems, or hardware-bound hosts. If choosing in-place cleanup:
 
-- Nêu lý do và người chấp nhận rủi ro của chiến lược.
-- Thiết kế danh sách artifact, persistence và cấu hình cần khắc phục dựa trên forensic findings.
-- Ghi từng hành động và trạng thái trước/sau.
-- Kiểm tra độc lập bằng EDR/host scan, inventory, log và hành vi mạng.
-- Duy trì giám sát tăng cường và kế hoạch thay thế khi có điều kiện.
-- Tránh khẳng định “đã sạch tuyệt đối” khi mức tin cậy của host không thể được khôi phục hoàn toàn.
+- Document rationale and who accepts the strategy's risk.
+- Build a checklist of artifacts, persistence, and configurations to remediate based on forensic findings.
+- Log every action and before/after state.
+- Independently verify via EDR/host scans, inventory, logs, and network behavior.
+- Maintain heightened monitoring and a replacement plan when feasible.
+- Avoid asserting "100% clean" when host trust cannot be fully restored.
 
-## 10. Eradication trong cloud và IAM control plane
+## 10. Eradication in the Cloud and IAM Control Plane
 
-Trong cloud, xâm nhập có thể để lại **quyền quản lý tài nguyên**, **API keys**, **tài nguyên phụ**, **route/firewall rules**, **storage access** hoặc **automation**. Xóa VM nhiễm mã độc là chưa đủ nếu actor vẫn có quyền API.
+In the cloud, an intrusion can leave behind **resource management rights**, **API keys**, **ancillary resources**, **route/firewall rules**, **storage access**, or **automations**. Deleting an infected VM is insufficient if the actor still holds API privileges.
 
-### 10.1. Lập bản đồ bề mặt bị tác động
+### 10.1. Mapping the Affected Surface
 
-| Bề mặt | Điều cần truy vấn | Ví dụ khắc phục |
+| Surface | What to Query | Remediation Examples |
 |---|---|---|
-| **Identity/IAM** | Principal mới, role bindings, trust policy, access keys, session | Thu hồi/bỏ quyền trái phép, rotation và xác minh |
-| **Network** | Public IP, security group, firewall, route, peering, VPN | Khôi phục baseline và kiểm thử reachability |
-| **Compute** | VM image, startup script, scheduled task, autoscaling template | Rebuild và sửa nguồn template |
-| **Storage/Data** | Bucket/object permissions, sharing, snapshot, backup | Thu hẹp quyền, kiểm tính toàn vẹn và mức lộ |
-| **Serverless/PaaS** | Function code, environment, triggers, connectors, roles | Deploy lại artifact sạch, sửa trigger và quyền |
-| **Security logging** | Audit trail, sink, retention, quyền xóa, alerts | Khôi phục thu thập và bảo vệ bằng chứng |
-| **Automation/IaC** | Service principal, pipeline, state files, secrets | Sửa IaC, khóa pipeline bị chiếm, cấp lại credential |
-| **Multi-account/region** | Phạm vi tổ chức, cross-account trust, tài sản ít giám sát | Quét hết phạm vi, xử lý liên kết và vùng mù |
+| **Identity/IAM** | New principals, role bindings, trust policies, access keys, sessions | Revoke/remove unauthorized grants, rotate and verify |
+| **Network** | Public IPs, security groups, firewalls, routes, peering, VPN | Restore baseline and test reachability |
+| **Compute** | VM images, startup scripts, scheduled tasks, autoscaling templates | Rebuild and fix template sources |
+| **Storage/Data** | Bucket/object permissions, sharing, snapshots, backups | Narrow permissions, check integrity and exposure level |
+| **Serverless/PaaS** | Function code, environment, triggers, connectors, roles | Redeploy clean artifacts, fix triggers and privileges |
+| **Security logging** | Audit trails, sinks, retention, delete permissions, alerts | Restore collection and protect evidence |
+| **Automation/IaC** | Service principals, pipelines, state files, secrets | Fix IaC, lock compromised pipelines, reissue credentials |
+| **Multi-account/region** | Organization scope, cross-account trust, lightly monitored assets | Scan full scope, address links and blind spots |
 
-### 10.2. Nguồn bằng chứng
+### 10.2. Evidence Sources
 
-Ưu tiên cloud audit API, asset inventory, IAM effective permissions, snapshots cấu hình, logs từ các dịch vụ và kết quả kiểm thử. Audit event cho biết **hành động đã được yêu cầu hoặc thực hiện theo semantics của provider**; muốn biết trạng thái thực, cần lấy **cấu hình và quyền hiệu lực sau thay đổi**.
+Prioritize cloud audit APIs, asset inventories, IAM effective permissions, configuration snapshots, service logs, and test results. Audit events indicate **an action was requested or executed per provider semantics**; to know actual state, retrieve **post-change configuration and effective permissions**.
 
-Một API audit có kết quả `success` khi gán quyền chưa chắc đồng nghĩa rằng principal có đúng quyền đó tại thời điểm đánh giá; quyền có thể được thu hồi hoặc policy khác thay đổi. Ngược lại, không thấy event không chứng minh thay đổi chưa từng xảy ra nếu audit thiếu phạm vi hoặc bị vô hiệu.
+An API audit showing `success` on a permission grant does not guarantee the principal still holds that exact permission at assessment time; it may have been revoked or overridden by another policy. Conversely, seeing no event does not prove no change occurred if auditing lacked scope or was disabled.
 
-### 10.3. Kiểm tra vùng kiểm soát độc lập
+### 10.3. Verifying Independent Control Planes
 
-Nếu attacker có quyền sửa audit sink hoặc quy tắc bảo mật, cần xác minh log còn đầy đủ, quyền xóa/sửa đã bị hạ và các thay đổi nhạy cảm có thể được phát hiện độc lập. Với cloud managed services, quyền truy cập trực tiếp một số thành phần thuộc provider có thể giới hạn; ghi rõ nguồn bằng chứng do nhà cung cấp cung cấp và phần khách hàng đã tự kiểm.
+If an attacker had permission to alter audit sinks or security rules, verify logs remain intact, delete/modify permissions are reduced, and sensitive changes can be independently detected. For cloud managed services, direct access to certain provider components may be limited; distinguish provider-supplied evidence from customer-verified evidence.
 
-## 11. Eradication trong Kubernetes và container platform
+## 11. Eradication in Kubernetes and Container Platforms
 
-Kubernetes có đặc điểm: **Pod có thể được tái tạo**, service account có thể mang quyền cluster/cloud và controller có khả năng sửa tài nguyên. Vì vậy, một Pod bị xâm nhập không nhất thiết chỉ là vấn đề của Pod.
+Kubernetes traits include: **Pods can be recreated**, service accounts can carry cluster/cloud privileges, and controllers can mutate resources. Hence a compromised Pod is not necessarily solely a Pod issue.
 
-### 11.1. Xác định mức xâm nhập
+### 11.1. Identifying Compromise Level
 
-| Mức nghi ngờ | Tác động cần kiểm tra | Hướng xử lý |
+| Suspected Level | Impact to Inspect | Handling Direction |
 |---|---|---|
-| **Container process** | Mã lạ trong container, quyền process, dữ liệu mount | Điều tra Pod, thay image sạch, sửa vulnerability |
-| **Pod/ServiceAccount** | Token, Kubernetes RBAC và quyền cloud gắn với Pod | Thu hồi credential/quyền, xác minh Pod và API activity |
-| **Node** | HostPath, privileged, runtime socket, kernel/node integrity | Điều tra/rebuild node và các Pod cùng node |
-| **Controller/namespace** | Deployment/DaemonSet/Job/Helm release hoặc admission bị sửa | Sửa nguồn trạng thái mong muốn và chính sách |
-| **Cluster control plane** | ClusterRoleBinding, webhook, API settings, cloud IAM | Đánh giá phạm vi toàn cluster, rotation và kế hoạch khôi phục tin cậy |
-| **Supply chain** | Registry, image, pipeline, signing keys bị lộ | Xây lại artifact/pipeline và kiểm provenance |
+| **Container process** | Foreign code in container, process privileges, mounted data | Investigate Pod, swap clean image, patch vulnerability |
+| **Pod/ServiceAccount** | Tokens, Kubernetes RBAC, and cloud rights attached to Pod | Revoke credentials/privileges, verify Pods and API activity |
+| **Node** | HostPath, privileged mode, runtime sockets, kernel/node integrity | Investigate/rebuild node and co-located Pods |
+| **Controller/namespace** | Modified Deployment/DaemonSet/Job/Helm release or admission | Fix desired-state sources and policies |
+| **Cluster control plane** | ClusterRoleBindings, webhooks, API settings, cloud IAM | Assess cluster-wide scope, rotation, and trust recovery plan |
+| **Supply chain** | Exposed registry, images, pipelines, signing keys | Rebuild artifacts/pipelines and verify provenance |
 
-### 11.2. Các truy vấn read-only hữu ích
+### 11.2. Useful Read-Only Queries
 
-Trong môi trường được cấp phép, có thể kiểm tra một số trạng thái sau:
+In authorized environments, inspect states such as:
 
 ```bash
 kubectl -n payments get deployment payments-api -o yaml
@@ -345,103 +345,103 @@ kubectl get clusterrolebindings
 kubectl -n payments get networkpolicies
 ```
 
-Các lệnh trên chỉ là **bước thu thập**, không tự chứng minh cluster đã sạch. Cần kiểm cả Pod hiện tại, Pod cũ còn tồn tại khi rollout, danh tính thực dùng, image digest, quyền cloud và log theo khoảng thời gian sự cố.
+These commands are solely a **collection step** and do not themselves prove a cluster is clean. Check current Pods, older Pods lingering during rollouts, effective identities, image digests, cloud privileges, and logs across the incident window.
 
-Hạn chế lưu toàn bộ output `-o json`/`-o yaml` vào kho công khai, vì chúng có thể chứa metadata, environment hoặc thông tin nội bộ cần bảo vệ.
+Avoid storing raw `-o json`/`-o yaml` outputs in public repositories, as they may expose metadata, environment variables, or internal details needing protection.
 
-### 11.3. Tránh tái tạo Pod độc hại
+### 11.3. Preventing Recreation of Malicious Pods
 
-Giả sử Pod `payments-api` bị chiếm quyền và đang chạy một image có cấu hình không an toàn. Xóa riêng Pod sẽ khiến Deployment controller có thể tạo Pod mới **từ cùng Pod template**. Eradication cần:
+Suppose Pod `payments-api` is compromised and runs an image with an insecure configuration. Deleting only the Pod allows the Deployment controller to spawn a new Pod **from the same Pod template**. Eradication needs to:
 
-1. Ngăn nguồn deploy không được tin cậy tiếp tục phát hành.
-2. Xác định digest image, registry và provenance; thay bằng artifact sạch.
-3. Vá lỗ hổng ứng dụng hoặc cấu hình đã dẫn tới xâm nhập.
-4. Kiểm và sửa ServiceAccount, Kubernetes RBAC và workload/cloud identity.
-5. Rà admission policies, NetworkPolicy, Secrets và các controller liên quan.
-6. Thay thế các Pod/Node có mức tin cậy không đạt theo kế hoạch.
-7. Xác minh trạng thái runtime của **tất cả Pod trong phạm vi** và kiểm thời hạn rollout.
-8. Giám sát token activity, API audit, network behavior và sự kiện cấu hình mới.
+1. Prevent untrusted deployment sources from continuing releases.
+2. Verify image digests, registries, and provenance; swap to a clean artifact.
+3. Patch the application or configuration flaw that enabled intrusion.
+4. Inspect and fix ServiceAccounts, Kubernetes RBAC, and workload/cloud identities.
+5. Review admission policies, NetworkPolicies, Secrets, and related controllers.
+6. Replace Pods/Nodes failing trust requirements according to plan.
+7. Verify runtime state of **all in-scope Pods** and check rollout completion.
+8. Monitor token activity, API audits, network behavior, and new config events.
 
-Nếu node có dấu hiệu bị chiếm quyền, **deploy lại ứng dụng trên node đó có thể chưa đủ**. Cần chiến lược cách ly, thay node và kiểm tra các workload cùng node.
+If a node shows signs of compromise, **redeploying the application onto that node may be insufficient**. A plan to isolate, replace nodes, and inspect co-scheduled workloads is required.
 
-### 11.4. Xử lý thay đổi IAM/RBAC lâu dài
+### 11.4. Handling Persistent IAM/RBAC Changes
 
-Một ClusterRoleBinding bị thêm trái phép có thể cho phép tạo workload mới. Cần xác minh:
+An unauthorized ClusterRoleBinding can allow spawning new workloads. Verify:
 
-- Actor và danh tính liên quan có còn phiên hợp lệ không.
-- Binding đã bị thu hồi và effective RBAC của principal không vượt baseline.
-- ClusterRole, RoleBinding, admission webhook và ServiceAccount khác có bị sửa không.
-- Audit pipeline có quan sát được các thay đổi trong khoảng nghi bị xâm nhập không.
-- Có custom operator/controller tạo lại Binding hoặc thay đổi security controls không.
+- Whether the actor and related identities retain valid sessions.
+- Binding is revoked and principal's effective RBAC does not exceed baseline.
+- Other ClusterRoles, RoleBindings, admission webhooks, and ServiceAccounts were not altered.
+- The audit pipeline observed changes throughout the suspected compromise window.
+- No custom operator/controller recreates the Binding or alters security controls.
 
-Dù một resource đã được xóa, điều tra vẫn cần giữ bản ghi trước khi xóa và xác nhận không có cơ chế tái tạo.
+Even after a resource is deleted, investigation must retain pre-deletion records and confirm no regeneration mechanism exists.
 
-## 12. Ứng dụng, dữ liệu, secrets và khả năng phục hồi
+## 12. Applications, Data, Secrets, and Recoverability
 
-### 12.1. Sửa nguyên nhân ở ứng dụng
+### 12.1. Fixing Application Root Causes
 
-Với sự cố bắt nguồn từ một lỗ hổng ứng dụng, eradication thường cần:
+For incidents originating from an application vulnerability, eradication typically requires:
 
-- Xác định đường đầu vào và phiên bản thành phần bị ảnh hưởng.
-- Triển khai bản sửa hoặc cấu hình giảm thiểu đã được kiểm thử.
-- Vô hiệu tính năng hoặc endpoint không còn cần thiết khi phù hợp.
-- Kiểm authorization, parsing/input validation, session handling và dependency có liên quan.
-- Xác minh bản runtime mới đã chạy trên toàn bộ instance.
-- Thử lại kịch bản lỗi trong môi trường được kiểm soát theo mục tiêu bảo mật.
+- Identifying input vectors and affected component versions.
+- Deploying tested fixes or mitigating configurations.
+- Disabling unneeded features or endpoints where appropriate.
+- Reviewing authorization, parsing/input validation, session handling, and related dependencies.
+- Verifying the new runtime build runs across every instance.
+- Re-testing the failure scenario in a controlled environment against security objectives.
 
-**Vá lỗi chưa thay thế việc loại bỏ mã, tài khoản, dữ liệu bị sửa hoặc token còn hợp lệ**. Hai việc phải được nối trong kế hoạch.
+**Patching does not replace removing malicious code, accounts, altered data, or still-valid tokens.** Both must be connected in the plan.
 
-### 12.2. Secrets và khóa mã hóa
+### 12.2. Secrets and Encryption Keys
 
-Danh sách secret cần đánh giá thường rộng hơn credential “nhìn thấy” trong log:
+The list of secrets to evaluate is typically broader than credentials "seen" in logs:
 
-- DB password, API tokens, OAuth credentials, SSH keys.
+- DB passwords, API tokens, OAuth credentials, SSH keys.
 - Signing keys, webhook secrets, service-to-service certificates.
-- Cloud access keys và workload identity credentials.
-- KMS key policy và quyền sử dụng khóa.
-- Secrets trong repository, CI variables, container image, backup và log.
+- Cloud access keys and workload identity credentials.
+- KMS key policies and key usage permissions.
+- Secrets inside repositories, CI variables, container images, backups, and logs.
 
-Khi nghi lộ khóa ký hoặc thông tin xác thực, kế hoạch luân chuyển phải xét **phạm vi hiệu lực của chữ ký/token đã phát hành**, các client phụ thuộc và cơ chế thu hồi. Đổi khóa trong secret manager nhưng không cập nhật consumer hoặc không vô hiệu phiên cũ có thể gây gián đoạn hoặc chưa giải quyết rủi ro.
+When signing keys or credentials are suspected exposed, rotation plans must account for **validity scope of already-issued signatures/tokens**, dependent clients, and revocation mechanisms. Rotating a key in a secret manager without updating consumers or invalidating old sessions can cause outages or leave risks unresolved.
 
-### 12.3. Tính toàn vẹn của dữ liệu và backup
+### 12.3. Data and Backup Integrity
 
-Nếu attacker có quyền sửa/xóa/mã hóa dữ liệu, chỉ cần khôi phục dịch vụ chạy lại là chưa đủ. Cần xác minh:
+If an attacker had permission to modify/delete/encrypt data, merely getting the service back online is insufficient. Verify:
 
-- Thời điểm có thể bắt đầu bị sửa và snapshot backup còn đáng tin.
-- Dữ liệu nào thay đổi bất thường; có nguồn đối soát nghiệp vụ độc lập không.
-- Backup có chứa persistence, account lạ, policy sai hoặc script tự khởi động không.
-- Restore rehearsal có kiểm tra tính toàn vẹn và đáp ứng RPO/RTO theo chính sách không.
-- Quyền truy cập và kết nối sau restore đã được thu hẹp theo baseline chưa.
+- Earliest possible modification time and which backup snapshots remain trustworthy.
+- Which data changed anomalously; whether independent business reconciliation sources exist.
+- Whether backups contain persistence, rogue accounts, faulty policies, or autorun scripts.
+- Whether restore rehearsals verify integrity and meet RPO/RTO per policy.
+- Whether post-restore access rights and connectivity are narrowed to baseline.
 
-Một bản backup “trước ngày phát hiện” chưa chắc sạch nếu xâm nhập bắt đầu sớm hơn. Cần xem **thời điểm compromise có thể bắt đầu**, không chỉ thời điểm alert được tạo.
+A backup "from before the detection date" is not guaranteed clean if the intrusion started earlier. Evaluate **when compromise may have begun**, not merely when the alert fired.
 
-## 13. CI/CD, supply chain và nguồn triển khai sạch
+## 13. CI/CD, Supply Chain, and Clean Deployment Sources
 
-Khi incident liên quan đến artifact hoặc pipeline, eradication phải bảo đảm **không tiếp tục phát hành thành phần bị chiếm quyền**.
+When an incident involves artifacts or pipelines, eradication must ensure **compromised components are not continuously re-released**.
 
-### 13.1. Các điểm cần kiểm
+### 13.1. Checkpoints
 
-| Thành phần | Rủi ro | Kiểm chứng sau sửa |
+| Component | Risk | Post-Fix Verification |
 |---|---|---|
-| Source repository | Commit trái phép, workflow bị sửa, secret lộ | Review history, branch protections, secret scanning |
-| CI/CD runner | Runner bị chiếm, credential hoặc cache nhiễm | Runner image/rebuild, quyền runner, secrets rotation |
-| Artifact registry | Tag bị thay, image không rõ nguồn | Digest/provenance, quyền push, ký/verify nếu có |
-| Deployment service account | Quyền thay cluster/cloud quá rộng | Effective IAM/RBAC, scope và audit |
-| IaC state / templates | Policy hoặc network được tạo lại trái baseline | Plan/review, runtime state và drift checks |
-| Signing keys | Artifact có thể được ký bằng khóa lộ | Rotation/trust update, thu hồi theo khả năng nền tảng |
-| GitOps/controller | Tự tái tạo tài nguyên sai | Kiểm source repo và reconciliation status |
+| Source repository | Unauthorized commits, modified workflows, leaked secrets | Review history, branch protections, secret scanning |
+| CI/CD runner | Compromised runner, tainted credentials or caches | Runner image/rebuild, runner permissions, secrets rotation |
+| Artifact registry | Swapped tags, untrusted-origin images | Digests/provenance, push permissions, signing/verification if present |
+| Deployment service account | Overly broad cluster/cloud permissions | Effective IAM/RBAC, scope, and audits |
+| IaC state / templates | Policies or networks recreated violating baseline | Plan/review, runtime state, and drift checks |
+| Signing keys | Artifacts may be signed with exposed key | Rotation/trust updates, revocation per platform capability |
+| GitOps/controller | Automatically recreates faulty resources | Inspect source repo and reconciliation status |
 
-Nếu nghi ngờ signing key đã lộ, việc “artifact có chữ ký hợp lệ” không còn là bằng chứng đủ của nguồn tin cậy. Cần làm rõ **thời gian khóa bị ảnh hưởng**, chủ thể sử dụng khóa và phạm vi các artifact cần rebuild/revalidate.
+If a signing key is suspected exposed, "artifact has a valid signature" ceases to be sufficient proof of a trusted source. Establish **the window the key was affected**, entities using the key, and the scope of artifacts requiring rebuild/revalidation.
 
-### 13.2. Nguồn sạch cần được kiểm chứng độc lập
+### 13.2. Clean Sources Require Independent Verification
 
-Có thể dựa vào artifact hash/digest, provenance, quy trình review và quyền phân phối để tăng tin cậy, nhưng không có một chỉ số duy nhất chứng minh toàn bộ build pipeline sạch. Khi mức xâm nhập vào supply chain cao, cần thiết kế chuỗi phục hồi có **người phê duyệt, tài khoản và môi trường** không phụ thuộc vào chính hệ thống bị nghi đã mất tin cậy.
+Artifact hashes/digests, provenance, review workflows, and distribution permissions increase confidence, yet no single indicator proves an entire build pipeline is clean. When supply-chain compromise severity is high, design a recovery chain with **approvers, accounts, and environments** independent of the suspected untrusted system itself.
 
-## 14. Kế hoạch eradication có thứ tự và điều kiện dừng
+## 14. Sequenced Eradication Plans and Stop Conditions
 
-Một kế hoạch hữu dụng nên theo **dependency graph**: hạ quyền nguồn điều khiển, sửa nguồn tái tạo, thay tài sản và xác minh. Trình tự có thể khác nhau theo sự cố, nhưng cần ghi rõ.
+A practical plan follows the **dependency graph**: demote control sources, fix regeneration sources, replace assets, and verify. Exact ordering varies by incident, yet must be documented.
 
-### 14.1. Mẫu các giai đoạn
+### 14.1. Phase Template
 
 ```mermaid
 flowchart TD
@@ -452,15 +452,15 @@ flowchart TD
     E --> F["Fix vulnerability & desired state"]
     F --> G["Rebuild / remove compromised artifacts"]
     G --> H["Runtime + effective access verification"]
-    H --> I{"Exit criteria đạt?"}
-    I -->|"Chưa"| J["Investigate gaps / additional eradication"]
+    H --> I{"Exit criteria met?"}
+    I -->|"Not yet"| J["Investigate gaps / additional eradication"]
     J --> C
-    I -->|"Có, có bằng chứng"| K["Recovery gate + heightened monitoring"]
+    I -->|"Yes, with evidence"| K["Recovery gate + heightened monitoring"]
 ```
 
-Không phải lúc nào cũng xử lý identity trước host: nếu credential đang bị dùng để gây thiệt hại, containment có thể phải thực hiện ngay; nếu hệ thống đã cô lập nhưng chưa có snapshot cần thiết, bằng chứng có thể được ưu tiên. Hình chỉ mô tả logic ra quyết định có kiểm soát.
+Identity does not always precede host work: if a credential is actively causing harm, containment may come immediately; if systems are isolated yet lack vital snapshots, evidence may take priority. The diagram illustrates controlled decision logic only.
 
-### 14.2. Mẫu eradication action register
+### 14.2. Sample Eradication Action Register
 
 ```yaml
 incident_id: INC-2026-042
@@ -471,74 +471,74 @@ scope:
     - payments-api
     - service-account-payments
 assumptions:
-  - "Initial access bắt đầu từ ứng dụng bị lỗi"
-  - "Token workload có khả năng đã lộ"
+  - "Initial access began via defective application"
+  - "Workload token potentially exposed"
 actions:
   - id: ERA-01
-    goal: "Thu hồi đường truy cập trái phép"
+    goal: "Revoke unauthorized access paths"
     owner: identity-team
     approval_ref: CHG-2026-218
     evidence_before: "evidence://incident-042/iam-before"
-    change: "Thu hồi binding và credential liên quan"
+    change: "Revoke related bindings and credentials"
     evidence_after: "evidence://incident-042/iam-after"
-    verify: "Effective IAM/RBAC và session/credential validity"
+    verify: "Effective IAM/RBAC and session/credential validity"
     status: planned
 
   - id: ERA-02
-    goal: "Khắc phục đường xâm nhập ở ứng dụng"
+    goal: "Remediate application intrusion path"
     owner: application-team
     approval_ref: CHG-2026-219
     evidence_before: "evidence://incident-042/vulnerable-release"
-    change: "Triển khai bản build sạch đã vá lỗi"
+    change: "Deploy clean patched build"
     evidence_after: "evidence://incident-042/release-evidence"
-    verify: "Runtime digest + kiểm thử hồi quy bảo mật"
+    verify: "Runtime digest + security regression testing"
     status: planned
 
   - id: ERA-03
-    goal: "Xác nhận không còn cơ chế quay lại trong phạm vi"
+    goal: "Confirm no re-entry mechanisms remain in scope"
     owner: security-incident-team
     verify: "Scoping hunt, persistence checks, log review"
     status: planned
 recovery_gate:
   owner: incident-commander
   requires:
-    - "Tất cả hành động mức rủi ro cao đã được kiểm chứng"
-    - "Khoảng trống bằng chứng đã được đánh giá"
-    - "Kế hoạch giám sát tăng cường được kích hoạt"
+    - "All high-risk actions verified"
+    - "Evidence gaps evaluated"
+    - "Heightened monitoring plan activated"
 ```
 
-Đây là **mẫu kế hoạch**, không phải dữ liệu của sự cố thật. Trường `status: planned` cho biết các hành động chưa diễn ra; không được diễn giải những `evidence_after` dự kiến là bằng chứng đã tồn tại.
+This is a **plan template**, not real incident data. `status: planned` indicates actions have not occurred yet; expected `evidence_after` paths must never be interpreted as already-existing evidence.
 
-### 14.3. Quy tắc kiểm soát thay đổi
+### 14.3. Change Control Rules
 
-Mỗi hành động nên có:
+Each action should specify:
 
-- Asset/resource ID rõ ràng, môi trường, người thực thi và thời điểm.
-- Phê duyệt phù hợp với severity và thẩm quyền.
-- Bằng chứng trước sửa, nếu việc thu thập không làm tăng thiệt hại không chấp nhận được.
-- Trình tự phụ thuộc, cách kiểm chứng và phương án rollback hoặc rebuild bổ sung.
-- Quyết định xử lý rủi ro tồn dư.
-- Kết quả thực tế và người xác nhận độc lập khi phù hợp.
+- Clear asset/resource ID, environment, executor, and timestamp.
+- Approval aligned with severity and authority.
+- Pre-change evidence, provided collection does not cause unacceptable additional harm.
+- Dependency sequence, verification method, and rollback or supplemental rebuild plan.
+- Residual risk handling decisions.
+- Actual outcome and independent verifier where appropriate.
 
-Không tự động xóa hàng loạt tài nguyên production dựa trên một chỉ dấu kém tin cậy. Với các bước không thể đảo ngược, xác định tác động và quyền trước khi thực hiện.
+Never bulk-delete production resources automatically based on a low-confidence indicator. For irreversible steps, determine impact and authority prior to execution.
 
-## 15. Tự động hóa eradication: Khi nào nên và không nên?
+## 15. Automating Eradication: When Should You and When Should You Not?
 
-Automation có thể tăng tốc xử lý lặp lại, chẳng hạn vô hiệu một access key bị xác định đã lộ hoặc thay workload bằng artifact sạch. Tuy nhiên, automation cũng có thể xóa mất bằng chứng hoặc gây outage rộng nếu xử lý sai đối tượng.
+Automation speeds up repetitive tasks, such as disabling a confirmed-exposed access key or replacing a workload with a clean artifact. However, automation can also destroy evidence or cause widespread outages if targeting the wrong object.
 
-### 15.1. Điều kiện thiết kế
+### 15.1. Design Conditions
 
-- **Trigger tin cậy:** dữ liệu đầu vào có danh tính, freshness và mức chắc chắn thích hợp.
-- **Scope giới hạn:** automation chỉ sửa những tài sản được chỉ định, quyền tối thiểu.
-- **Preconditions:** kiểm trạng thái hiện tại và điều kiện không đổi giữa lúc đánh giá và thực thi.
-- **Idempotency:** chạy lại không tạo tác động ngoài ý muốn.
-- **Auditability:** ghi actor/automation ID, action, target, before/after và kết quả.
-- **Rollback/compensation:** biết cách phục hồi hoặc thay thế khi thao tác thất bại.
-- **Guardrails:** bảo vệ tài khoản break-glass, dữ liệu forensic và môi trường trọng yếu.
-- **Human review:** những thay đổi nhiều hệ thống, rủi ro cao hoặc không thể đảo ngược cần phê duyệt theo quy trình.
-- **Independent validation:** re-query tài sản sau khi thao tác, không chỉ dựa vào API response success.
+- **Trusted triggers:** input data has appropriate identity, freshness, and certainty.
+- **Bounded scope:** automation alters only designated assets with least privilege.
+- **Preconditions:** verify current state and confirm conditions did not change between evaluation and execution.
+- **Idempotency:** reruns do not create unintended side effects.
+- **Auditability:** record actor/automation ID, action, target, before/after, and result.
+- **Rollback/compensation:** know how to recover or replace if an operation fails.
+- **Guardrails:** protect break-glass accounts, forensic data, and critical environments.
+- **Human review:** cross-system, high-risk, or irreversible changes require procedural approval.
+- **Independent validation:** re-query assets post-operation rather than relying solely on API success responses.
 
-### 15.2. Ví dụ logic kiểm soát ở mức giả mã
+### 15.2. Control Logic Example in Pseudocode
 
 ```text
 INPUT: finding, approved_plan, asset_inventory, current_state
@@ -561,59 +561,59 @@ else:
         open_followup_investigation()
 ```
 
-Đây chỉ là mô hình logic giáo dục, không phải công cụ thực thi. Trong sản xuất, điều kiện cạnh tranh, lỗi API từng phần, quy trình dừng khẩn cấp và quản lý credential của automation còn phải được thiết kế và thử nghiệm.
+This is solely an educational logic model, not an execution tool. In production, race conditions, partial API failures, emergency stop procedures, and automation credential management must still be designed and tested.
 
-## 16. Xác minh đã loại bỏ và tiêu chí chuyển sang recovery
+## 16. Verifying Eradication and Criteria to Transition to Recovery
 
-Một hành động sửa xong **chưa đồng nghĩa eradication thành công**. Cần kiểm các giả thuyết trước đó và tìm dấu hiệu hệ thống tiếp tục bị chiếm quyền.
+Completing a fix action **does not equal successful eradication**. Prior hypotheses must be tested and checks run for signs of continued system compromise.
 
-### 16.1. Ma trận xác minh
+### 16.1. Verification Matrix
 
-| Giả thuyết rủi ro | Phép kiểm sau sửa | Kết quả có thể chấp nhận | Giới hạn cần ghi |
+| Risk Hypothesis | Post-Fix Check | Acceptable Outcome | Limitations to Document |
 |---|---|---|---|
-| Endpoint còn lỗ hổng ban đầu | Kiểm phiên bản đã vá và thử lại kịch bản trong phạm vi an toàn | Lỗ hổng không còn tái hiện; control có hiệu lực | Có thể tồn tại lỗ hổng khác chưa biết |
-| Malware/persistence còn trên host | Rebuild provenance + EDR/host inventory + kiểm hệ thống | Artifact/nguồn tái tạo liên quan không còn theo dữ liệu kiểm | Không thể chứng minh tuyệt đối không còn mã lạ |
-| Credential còn hợp lệ | Kiểm trạng thái revoke và thử dùng token cũ có kiểm soát | Token/session cũ không còn quyền bị cấm | Một số hệ thống có TTL/cache cần theo dõi |
-| Quyền IAM/RBAC còn rộng | Effective permission checks, bindings, trust policy | Principal không còn quyền trái baseline | Quyền có thể đến từ nguồn chưa bao phủ |
-| Kubernetes controller tái tạo Pod lỗi | Kiểm template, registry digest, toàn bộ Pod runtime | Chỉ image/Pod config đã duyệt còn chạy | Cần xét workload/namespace khác |
-| Đường lateral movement còn mở | Network policy, route và thử luồng có phép | Luồng không được phép bị chặn | Phép test không bao phủ mọi nguồn/đích |
-| Log/audit từng bị tắt | Kiểm cấu hình, gửi event test, xác minh tại sink | Event mới tới kho đúng thời hạn | Khoảng log đã mất có thể không phục hồi |
-| Dữ liệu bị sửa | Đối soát DB/object/backup với nguồn tin cậy | Dữ liệu khôi phục đạt tiêu chí integrity | Không thể xóa dữ liệu đã bị lấy ra ngoài |
-| Tài sản liên quan chưa được kiểm | Inventory và scoping hunt xuyên môi trường | Các tài sản rủi ro cao được đánh giá hoặc có phương án rủi ro | Tài sản UNKNOWN phải được nêu rõ |
+| Endpoint still holds initial flaw | Verify patched version and re-test scenario safely | Flaw no longer reproduces; control effective | Unknown other flaws may exist |
+| Malware/persistence remains on host | Rebuild provenance + EDR/host inventory + system check | Related artifacts/regeneration sources absent in checked data | Cannot prove absolute absence of unknown code |
+| Credentials remain valid | Check revocation status and test old token under control | Old tokens/sessions lack prohibited privileges | Some systems have TTL/caches requiring monitoring |
+| IAM/RBAC privileges remain broad | Effective permission checks, bindings, trust policies | Principal holds no permissions beyond baseline | Privileges may stem from uncovered sources |
+| Kubernetes controller respawns bad Pod | Check templates, registry digests, all runtime Pods | Only approved image/Pod configs run | Must assess other workloads/namespaces |
+| Lateral movement paths remain open | Network policies, routes, and authorized flow tests | Unauthorized flows blocked | Tests do not cover every source/destination |
+| Logs/audits were disabled | Check config, emit test event, verify at sink | New events reach repository on time | Lost log gaps may be unrecoverable |
+| Data was altered | Reconcile DB/object/backup against trusted source | Restored data meets integrity criteria | Cannot delete already-exfiltrated data |
+| Related assets uninspected | Inventory and cross-environment scoping hunt | High-risk assets assessed or risk-planned | UNKNOWN assets must be explicitly stated |
 
-### 16.2. “Không thấy dấu hiệu” là bằng chứng có giới hạn
+### 16.2. "No Signs Observed" Is Limited Evidence
 
-Một lần quét EDR không thấy IOC sau rebuild là tín hiệu tích cực nhưng chưa đủ để kết luận mọi đường quay lại đã bị đóng. Cần kết hợp **nhiều lớp**:
+A clean post-rebuild EDR scan is a positive sign, yet insufficient to conclude all re-entry paths are closed. Combine **multiple layers**:
 
-1. Bằng chứng đã sửa **nguyên nhân gốc**.
-2. Bằng chứng đã loại bỏ **persistence và credential** liên quan.
-3. Cấu hình/identity/network ở trạng thái hiệu lực **đúng baseline**.
-4. Kiểm thử hành vi trước đây có thể khai thác đã thất bại theo kỳ vọng.
-5. Detection/telemetry còn hoạt động và giám sát các hành vi có thể tái diễn.
-6. Tài sản trong phạm vi đã được bao phủ, vùng mù và rủi ro tồn dư được ghi rõ.
+1. Evidence that the **root cause** was fixed.
+2. Evidence that relevant **persistence and credentials** were removed.
+3. Configuration/identity/network effective states **match baseline**.
+4. Tests of previously exploitable behavior fail as expected.
+5. Detection/telemetry remain active and monitor for recurring behaviors.
+6. In-scope assets are covered, with blind spots and residual risks explicitly documented.
 
-### 16.3. Recovery gate
+### 16.3. Recovery Gate
 
-Trước khi mở lại traffic, restore thông tin nhạy cảm hoặc cho phép hệ thống hoạt động toàn diện, người quyết định cần xem xét:
+Before reopening traffic, restoring sensitive information, or resuming full system operations, decision-makers must review:
 
-- Tài sản bị ảnh hưởng và phụ thuộc quan trọng đã được xác định.
-- Đường vào và persistence chính đã được xử lý hoặc có biện pháp bù trừ được duyệt.
-- Quá trình rebuild/patch và credential rotation đã được kiểm chứng.
-- Cấu hình an toàn, audit và detection đã được phục hồi.
-- Có kết quả test chức năng, hiệu năng cơ bản và bảo mật.
-- Backup/restore hoặc phương án phục hồi được đánh giá đáng tin.
-- Những điểm **UNKNOWN** đã được giảm thiểu hoặc chấp nhận bởi người có thẩm quyền.
-- Có kế hoạch theo dõi tăng cường, thời hạn và điều kiện quay lại containment nếu xuất hiện dấu hiệu tái xâm nhập.
+- Affected assets and critical dependencies are identified.
+- Primary entry paths and persistence are remediated or covered by approved compensating controls.
+- Rebuilds/patches and credential rotations are verified.
+- Secure configurations, auditing, and detections are restored.
+- Functional, basic performance, and security test results are available.
+- Backups/restores or recovery plans are assessed as trustworthy.
+- **UNKNOWN** points are mitigated or accepted by authorized roles.
+- A heightened monitoring plan, timeframe, and conditions to revert to containment if re-intrusion signs appear are in place.
 
-Không cần đợi một tuyên bố “100% sạch tuyệt đối” vốn khó chứng minh. Mục tiêu là **mức tin cậy có căn cứ** và **rủi ro còn lại được quản trị rõ ràng**.
+Wait not for a difficult-to-prove claim of "100% clean." The goal is **substantiated confidence** and **explicitly governed residual risk**.
 
-## 17. Evidence-based eradication trong security assurance
+## 17. Evidence-Based Eradication in Security Assurance
 
-Một kết luận eradication đáng tin cậy cần liên kết:
+A credible eradication conclusion links:
 
 **Incident hypothesis → Scope → Root cause → Control/remediation → Execution record → Observed state → Validation result → Residual risk → Recovery decision.**
 
-### 17.1. Mẫu bản ghi đánh giá
+### 17.1. Sample Assessment Record
 
 ```yaml
 incident_id: INC-2026-042
@@ -623,7 +623,7 @@ asset:
   environment: production
   workload: payments-api
   namespace: payments
-hypothesis: "Workload credential đã lộ và có quyền vượt baseline"
+hypothesis: "Workload credential exposed with permissions exceeding baseline"
 control_id: IAM-WORKLOAD-004
 expected:
   workload_identity: "payments-api-sa"
@@ -632,9 +632,9 @@ observed_before:
   service_account: "shared-deployer"
   privileged_binding_present: true
 actions:
-  - "Thu hồi binding trái baseline"
-  - "Thay credential nghi lộ và cập nhật workload"
-  - "Sửa deployment template"
+  - "Revoke out-of-baseline bindings"
+  - "Replace suspected exposed credential and update workload"
+  - "Fix deployment template"
 observed_after:
   service_account: "payments-api-sa"
   privileged_binding_present: false
@@ -649,166 +649,166 @@ evidence_before: "evidence://incident-042/iam-before"
 evidence_after: "evidence://incident-042/iam-after"
 owner: incident-response-team
 reviewer: platform-security
-residual_risk: "Đang giám sát các nguồn IAM khác ngoài phạm vi"
+residual_risk: "Monitoring other IAM sources outside scope"
 ```
 
-Đây là **bản ghi minh họa**, không phải kết quả thực tế. Trạng thái `VERIFIED_IN_SCOPE` nghĩa là các phép kiểm được liệt kê đã có kết quả đạt **trong phạm vi đã ghi**. Việc điền một trường `checked: true` vào tài liệu không tự tạo bằng chứng: mỗi trường cần tham chiếu đến đầu ra kiểm tra có thể xác minh.
+This is an **illustrative record**, not real results. `VERIFIED_IN_SCOPE` means listed checks passed **within the recorded scope**. Typing `checked: true` into a document does not generate evidence: each field must link to verifiable test outputs.
 
-### 17.2. Tiêu chí chất lượng bằng chứng
+### 17.2. Evidence Quality Criteria
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 |---|---|
-| **Đúng đối tượng** | Có định danh asset, account/cluster/namespace, user và phạm vi sự cố? |
-| **Đúng nguyên nhân** | Hành động sửa có liên kết với attack path và root cause đã xác minh? |
-| **Đủ coverage** | Những credential, node, tài sản và account liên quan đã được kiểm tra? |
-| **Đúng thời điểm** | Evidence before/after được thu khi nào; có overlap trong rollout/rotation? |
-| **Đúng nguồn** | Đã dùng trạng thái hiệu lực từ IAM/cloud/API/runtime hay chỉ xem PR? |
-| **Có thể tái lập** | Có phiên bản công cụ, truy vấn, policy/baseline, test case và điều kiện đo? |
-| **Tin cậy** | Evidence có chain of custody, quyền lưu trữ và integrity controls cần thiết? |
-| **Có reviewer** | Ai phê duyệt kết quả và các ngoại lệ? Có tách trách nhiệm phù hợp? |
-| **Còn giới hạn gì** | Có dữ liệu log mất, vùng chưa quét hoặc hậu quả exfiltration chưa giải quyết? |
+| **Right target** | Are asset, account/cluster/namespace, user, and incident scope identified? |
+| **Right cause** | Do fixes link to verified attack paths and root causes? |
+| **Adequate coverage** | Were related credentials, nodes, assets, and accounts checked? |
+| **Right timing** | When was before/after evidence captured; was there overlap during rollout/rotation? |
+| **Right source** | Were effective states pulled from IAM/cloud/API/runtime, or merely PRs? |
+| **Reproducible** | Are tool versions, queries, policies/baselines, test cases, and conditions recorded? |
+| **Trustworthy** | Does evidence have chain of custody, storage permissions, and needed integrity controls? |
+| **Reviewed** | Who approved results and exceptions? Is separation of duties appropriate? |
+| **Remaining limits** | Are missing logs, unscanned areas, or unresolved exfiltration impacts noted? |
 
-### 17.3. Phân biệt kết luận thực hiện và kết luận hiệu quả
+### 17.3. Distinguishing Execution Conclusions from Effectiveness Conclusions
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `ACTION_COMPLETED` | Một hành động đã được thực thi theo kế hoạch |
-| `VALIDATION_PENDING` | Chưa có phép kiểm sau sửa hoặc kết quả đang chờ hội tụ |
-| `VERIFIED_IN_SCOPE` | Đã đạt tiêu chí kiểm chứng trong phạm vi được định nghĩa |
-| `PARTIALLY_VERIFIED` | Một số phép kiểm đạt nhưng vẫn có lỗ hổng hoặc nguồn không đủ |
-| `UNKNOWN` | Thiếu dữ liệu để đánh giá một giả thuyết/tài sản quan trọng |
-| `EXCEPTION_APPROVED` | Còn rủi ro được chấp nhận có thời hạn và biện pháp bù trừ |
-| `REOPENED` | Có bằng chứng tái diễn hoặc kết quả trước đó bị vô hiệu |
+| `ACTION_COMPLETED` | An action was executed per plan |
+| `VALIDATION_PENDING` | Post-fix checks not yet run or results awaiting convergence |
+| `VERIFIED_IN_SCOPE` | Verification criteria met within defined scope |
+| `PARTIALLY_VERIFIED` | Some checks passed yet gaps or insufficient sources remain |
+| `UNKNOWN` | Data lacking to assess a critical hypothesis/asset |
+| `EXCEPTION_APPROVED` | Residual risk accepted with time limit and compensating controls |
+| `REOPENED` | Evidence of recurrence or prior results invalidated |
 
-Bộ nhãn thực tế do tổ chức quy định, nhưng **đã chạy lệnh xong** không đồng nghĩa **đã chứng minh loại bỏ thành công**.
+Exact labels are defined by the organization, yet **running commands** never equals **proven effective eradication**.
 
-## 18. Case study: API bị xâm nhập và token Kubernetes bị lộ
+## 18. Case Study: Compromised API and Exposed Kubernetes Token
 
-**Bối cảnh giả định:** dịch vụ `orders-api` chạy trong namespace `orders`. Một lỗi xử lý dữ liệu đầu vào cho phép mã không được phép chạy trong container. Pod tự gắn Kubernetes ServiceAccount token; tài khoản này có RoleBinding vượt nhu cầu, đọc được một số Secret nhạy cảm. EDR/runtime monitoring phát hiện hành vi lạ và đội vận hành cô lập workload.
+**Hypothetical context:** service `orders-api` runs in namespace `orders`. An input-handling flaw allows unauthorized code execution inside the container. The Pod auto-mounts a Kubernetes ServiceAccount token; this account has an overly broad RoleBinding capable of reading sensitive Secrets. EDR/runtime monitoring detects anomalous behavior and operations isolates the workload.
 
-### 18.1. Điều tra ban đầu
+### 18.1. Initial Investigation
 
-Bằng chứng cho thấy:
+Evidence shows:
 
-- Một Pod chạy process không thuộc image đã duyệt.
-- ServiceAccount token có thể đã bị truy cập.
-- Kubernetes API audit cho thấy một số request từ danh tính ServiceAccount đó.
-- Deployment đang trỏ tới image có phiên bản ứng dụng chứa lỗi.
-- Chưa có bằng chứng chắc chắn node đã bị chiếm đặc quyền host.
-- Trong một khoảng thời gian, cloud IAM audit pipeline có độ trễ lớn.
+- One Pod running a process absent from the approved image.
+- The ServiceAccount token may have been accessed.
+- Kubernetes API audits show several requests from that ServiceAccount identity.
+- The Deployment points to an image containing the vulnerable application version.
+- No definitive evidence of node host-privilege compromise yet.
+- For a period, the cloud IAM audit pipeline suffered high latency.
 
-Phạm vi ban đầu là **container bị xâm nhập**, **danh tính workload có thể bị lộ** và **những tài nguyên mà danh tính này có thể chạm tới**. Không được chỉ dựa vào Pod bị phát hiện để loại bỏ mọi khả năng lateral movement.
+Initial scope is **compromised container**, **potentially exposed workload identity**, and **resources reachable by that identity**. Do not rely solely on the detected Pod to rule out lateral movement.
 
-### 18.2. Kế hoạch xử lý
+### 18.2. Remediation Plan
 
-| Thứ tự logic | Hành động | Bằng chứng cần có |
+| Logical Order | Action | Required Evidence |
 |---|---|---|
-| 1 | Bảo toàn Pod/runtime và audit evidence theo điều kiện an toàn | Incident timeline, object metadata, logs/snapshot |
-| 2 | Khóa đường bị lạm dụng và kiểm session/credential | IAM/RBAC trạng thái trước/sau, API audit |
-| 3 | Sửa nguyên nhân ứng dụng và rebuild image qua pipeline đáng tin | Commit/review, artifact digest, kết quả test |
-| 4 | Giảm quyền ServiceAccount, tắt token mount nếu API không cần | RoleBinding, Pod template và effective RBAC |
-| 5 | Thay Pod và kiểm tra node liên quan | Pod UID/digest mới, node assessment |
-| 6 | Hunt các API calls và tài nguyên bị truy cập bởi danh tính liên quan | Cloud/K8s audit, inventory, finding theo tài sản |
-| 7 | Phục hồi telemetry thiếu và đối soát khoảng log trễ | Data health, backfill status, UNKNOWN windows |
-| 8 | Kiểm chứng runtime, app behavior và network restrictions | Runtime test, functional test, network checks |
-| 9 | Xác nhận recovery gate và tăng giám sát | Phê duyệt, residual risk, monitoring period |
+| 1 | Preserve Pod/runtime and audit evidence under safe conditions | Incident timeline, object metadata, logs/snapshots |
+| 2 | Block abused paths and inspect sessions/credentials | Before/after IAM/RBAC state, API audits |
+| 3 | Fix application cause and rebuild image via trusted pipeline | Commit/review, artifact digest, test results |
+| 4 | Reduce ServiceAccount rights, disable token mount if API does not need it | RoleBinding, Pod template, and effective RBAC |
+| 5 | Replace Pods and inspect related nodes | New Pod UID/digest, node assessment |
+| 6 | Hunt API calls and resources accessed by related identities | Cloud/K8s audits, inventory, per-asset findings |
+| 7 | Restore missing telemetry and reconcile delayed log windows | Data health, backfill status, UNKNOWN windows |
+| 8 | Verify runtime, app behavior, and network restrictions | Runtime tests, functional tests, network checks |
+| 9 | Confirm recovery gate and heighten monitoring | Approvals, residual risk, monitoring period |
 
-### 18.3. Tình huống sai cách
+### 18.3. Incorrect Approach
 
-Đội ứng cứu chỉ xóa Pod và restart Deployment, sau đó tắt cảnh báo vì không thấy process lạ nữa.
+Responders merely delete the Pod and restart the Deployment, then silence alerts because no foreign processes appear anymore.
 
-Điều này **chưa đạt eradication** vì:
+This **fails eradication** because:
 
-- Deployment vẫn có thể tạo lại Pod với image chứa lỗi.
-- Token bị lộ có thể tiếp tục được dùng ngoài Pod tùy cơ chế và thời gian hiệu lực.
-- RoleBinding vẫn cho quyền không cần thiết.
-- Những Secret đã đọc có thể bị sao chép; cần đánh giá và rotation khi phù hợp.
-- Logging thiếu khoảng quan sát, không thể nói chắc chưa có API activity khác.
-- Không có xác minh lỗ hổng đã được vá hay Pod mới có đúng identity.
+- The Deployment can still respawn Pods with the flawed image.
+- Exposed tokens may still be usable outside the Pod depending on mechanism and lifetime.
+- The RoleBinding still grants unneeded privileges.
+- Read Secrets may have been copied; requiring assessment and rotation where appropriate.
+- Logging has blind-spot windows, making it impossible to be sure no other API activity occurred.
+- There is no verification that the flaw was patched or new Pods carry the right identity.
 
-### 18.4. Kết luận phù hợp sau xử lý
+### 18.4. Appropriate Post-Handling Conclusion
 
-Một kết luận có thể ghi:
+A conclusion might read:
 
-> Đã thay workload bằng image đã vá và được kiểm chứng, sửa ServiceAccount/RBAC theo baseline, xử lý credential nghi lộ và xác minh các Pod đang chạy trong namespace `orders`. Các phép kiểm được nêu đã đạt trong phạm vi cluster và thời gian đánh giá. Một khoảng audit cloud đến trễ đã được đối soát một phần; các hoạt động không thể khôi phục đầy đủ vẫn được ghi nhận là UNKNOWN và tiếp tục giám sát theo kế hoạch.
+> "Replaced the workload with a patched and verified image, aligned ServiceAccount/RBAC to baseline, handled suspected exposed credentials, and verified running Pods in namespace `orders`. Listed checks passed within the cluster and assessment timeframe. A delayed cloud audit window was partially reconciled; unrecoverable activity gaps remain recorded as UNKNOWN and stay under scheduled monitoring."
 
-Đây là **mẫu diễn đạt kết luận có điều kiện**, không phải xác nhận rằng sự cố thực đã xảy ra. Một kết luận tốt ghi cả việc đã làm, bằng chứng kiểm tra và phần chưa thể chứng minh.
+This is a **conditional conclusion phrasing template**, not confirmation that a real incident occurred. A good conclusion states actions taken, verification evidence, and what could not be proven.
 
-## 19. Các chỉ số cho eradication assurance
+## 19. Metrics for Eradication Assurance
 
-Chỉ số không nhằm “thưởng” đội xử lý nhanh bằng cách bỏ qua xác minh. Phải thể hiện **phạm vi**, **rủi ro** và **chất lượng chứng cứ**.
+Metrics are not meant to "reward" fast teams for skipping verification. They must reflect **scope**, **risk**, and **evidence quality**.
 
-| Chỉ số | Cách tính/ý nghĩa | Giới hạn cần nêu |
+| Metric | Calculation / Meaning | Limitations to State |
 |---|---|---|
-| **Time to containment** | Từ khi phát hiện/xác nhận theo định nghĩa đến khi giới hạn tác động | Không đồng nghĩa sự cố đã được loại bỏ |
-| **Time to eradication** | Từ mốc xác định đến khi đạt tiêu chí eradication đã duyệt | Cần nhất quán mốc bắt đầu/kết thúc, độ phức tạp khác nhau |
-| **Verification coverage** | Số tài sản/credential/control thuộc phạm vi đã kiểm sau sửa / tổng số cần kiểm | Thiếu inventory làm mẫu số sai |
-| **Root-cause closure rate** | Số nguyên nhân đã được sửa và recheck / số nguyên nhân đã xác định | Không phản ánh nguyên nhân còn chưa tìm ra |
-| **Credential revocation completion** | Credential/phiên rủi ro đã thu hồi và xác nhận / tổng đã xác định | Token cache, hệ thống ngoài phạm vi |
-| **Repeat compromise / recurrence** | Sự cố tái diễn do cùng nguyên nhân hoặc foothold | Phụ thuộc khả năng phát hiện và khoảng theo dõi |
-| **Evidence completeness** | Bản ghi có trước/sau, thời điểm, owner, method, result và reviewer | Không chứng minh sự kiện chưa được biết đến |
-| **Residual risk aging** | Rủi ro/ngoại lệ còn mở, quá hạn | Đừng gộp ngoại lệ đã duyệt vào PASS |
-| **Time to verified recovery** | Từ eradication gate đến lúc dịch vụ phục hồi và được kiểm chứng | Phải tách khỏi thời gian xử lý xâm nhập |
+| **Time to containment** | From defined detection/confirmation to impact bounded | Does not mean the incident was eradicated |
+| **Time to eradication** | From defined milestone to approved eradication criteria met | Requires consistent start/end milestones; complexity varies |
+| **Verification coverage** | In-scope assets/credentials/controls verified post-fix / total needing verification | Incomplete inventory skews denominator |
+| **Root-cause closure rate** | Causes fixed and rechecked / identified causes | Does not reflect undiscovered causes |
+| **Credential revocation completion** | Risky credentials/sessions revoked and confirmed / total identified | Token caches, out-of-scope systems |
+| **Repeat compromise / recurrence** | Incidents recurring via same cause or foothold | Depends on detection capability and tracking window |
+| **Evidence completeness** | Records with before/after, timestamps, owner, method, result, reviewer | Does not prove unknown events |
+| **Residual risk aging** | Open, overdue risks/exceptions | Do not fold approved exceptions into PASS |
+| **Time to verified recovery** | From eradication gate to service restored and verified | Must separate from intrusion-handling time |
 
-Ví dụ, trong một incident có 12 tài sản có khả năng bị ảnh hưởng, 8 tài sản đã được kiểm tra đầy đủ và 2 có phát hiện cần khắc phục bổ sung. Không thể nói “đã làm sạch 100%” chỉ vì cả hai tài sản đầu tiên đã reimage. Báo cáo đúng cần nêu **8/12 tài sản đã được đánh giá**, **4 tài sản còn chưa kết luận**, tình trạng hai finding và mức rủi ro của từng tài sản.
+For example, in an incident with 12 potentially affected assets, 8 are fully checked and 2 yield findings needing extra remediation. One cannot say "100% cleaned" merely because the first two assets were reimaged. Accurate reporting states **8/12 assets assessed**, **4 assets still inconclusive**, status of the two findings, and risk levels per asset.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Đồng nhất containment với eradication:** chặn IP hoặc cách ly máy có thể giảm thiệt hại nhưng không loại bỏ lỗi/credential.
-2. **Xóa chỉ dấu rồi coi là sạch:** IOC có thể đổi, persistence và đường quay lại còn tồn tại.
-3. **Rebuild từ nguồn chưa được tin cậy:** image, pipeline hoặc template nhiễm tiếp tục tái tạo vấn đề.
-4. **Không kiểm root cause:** xóa tệp độc hại nhưng giữ nguyên endpoint bị khai thác.
-5. **Không rà quyền kế thừa:** thu hồi một RoleBinding nhưng principal vẫn có quyền qua group/policy khác.
-6. **Chỉ đổi mật khẩu:** phiên, token, key hoặc ủy quyền khác vẫn còn giá trị.
-7. **Xóa Pod mà không sửa Deployment:** controller tạo lại cùng cấu hình yếu.
-8. **Không xem xét cloud control plane:** attacker còn quyền tạo tài nguyên mới sau khi VM bị hủy.
-9. **Không bảo toàn bằng chứng:** mất dữ liệu xác định phạm vi và chuỗi tấn công.
-10. **Không kiểm backup:** restore đưa lại cấu hình yếu, persistence hoặc dữ liệu bị sửa.
-11. **Không xem dữ liệu bị lộ:** eradication không xóa bản sao mà attacker đã lấy.
-12. **Bỏ qua công cụ audit bị tắt:** không thấy dấu hiệu tái diễn có thể do thiếu telemetry.
-13. **Tự động xóa diện rộng:** gây outage hoặc phá bằng chứng chỉ vì một alert không chắc chắn.
-14. **Đóng incident ngay sau khi chạy patch:** chưa kiểm trạng thái runtime và hành vi bị chặn.
-15. **Đánh dấu PASS cho UNKNOWN:** các tài sản chưa quét bị loại khỏi báo cáo khiến kết luận sai.
-16. **Không có điều kiện quay lại containment:** mở traffic quá sớm khi xuất hiện dấu hiệu lặp lại.
-17. **Không ghi ngoại lệ và chủ sở hữu:** rủi ro còn lại tiếp tục tồn tại vô thời hạn.
-18. **Chỉ đánh giá một mốc thời gian:** không có giám sát sau mở lại dịch vụ nên bỏ qua tái xâm nhập.
+1. **Equating containment with eradication:** blocking an IP or isolating a host reduces harm without removing defects/credentials.
+2. **Deleting indicators and calling it clean:** IOCs can change while persistence and re-entry paths endure.
+3. **Rebuilding from untrusted sources:** compromised images, pipelines, or templates keep regenerating the issue.
+4. **Skipping root cause checks:** deleting malicious files while leaving the exploited endpoint intact.
+5. **Not reviewing inherited privileges:** revoking one RoleBinding while the principal retains rights via groups/other policies.
+6. **Changing only passwords:** sessions, tokens, keys, or other delegations remain valid.
+7. **Deleting Pods without fixing Deployments:** controllers recreate the same weak configuration.
+8. **Ignoring the cloud control plane:** attackers keep rights to create new resources after VMs are destroyed.
+9. **Not preserving evidence:** losing data needed to determine scope and attack chains.
+10. **Not checking backups:** restores reintroduce weak configs, persistence, or altered data.
+11. **Ignoring exposed data:** eradication does not erase copies the attacker already took.
+12. **Ignoring disabled audit tools:** seeing no recurrence signs may stem from missing telemetry.
+13. **Broad automated deletion:** causing outages or destroying evidence from a low-confidence alert.
+14. **Closing incidents right after patching:** failing to verify runtime state and blocked behavior.
+15. **Marking UNKNOWN as PASS:** omitting unscanned assets distorts conclusions.
+16. **Having no fallback-to-containment condition:** reopening traffic prematurely when signs recur.
+17. **Not recording exceptions and owners:** residual risks persist indefinitely.
+18. **Assessing at a single point in time:** lacking post-reopen monitoring misses re-intrusion.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercise
 
-Một doanh nghiệp vận hành API thương mại điện tử trên cloud và Kubernetes. Đội ứng phó phát hiện:
+An enterprise operates an e-commerce API on cloud and Kubernetes. Responders find:
 
-- **A:** một Pod xử lý đơn hàng chạy process trái phép; Pod được gắn ServiceAccount token.
-- **B:** một ServiceAccount liên quan có quyền đọc Secrets ở nhiều namespace.
-- **C:** tài khoản cloud IAM tạo thêm security group mở cổng quản trị ra Internet ngoài change ticket.
-- **D:** đội phát triển đã vá ứng dụng trong Git nhưng runtime còn các Pod cũ.
-- **E:** EDR của một node không gửi log trong 12 giờ; không rõ node đó có bị chiếm không.
-- **F:** backup được tạo trước ngày phát hiện 10 ngày nhưng thời điểm bắt đầu xâm nhập chưa được xác định.
+- **A:** an order-processing Pod running an unauthorized process; the Pod has a mounted ServiceAccount token.
+- **B:** a related ServiceAccount holding permissions to read Secrets across multiple namespaces.
+- **C:** a cloud IAM account added a security group opening an admin port to the Internet without a change ticket.
+- **D:** developers patched the app in Git, yet old Pods remain in runtime.
+- **E:** EDR on one node stopped sending logs for 12 hours; unclear whether that node was compromised.
+- **F:** a backup was taken 10 days before detection, yet intrusion start time is undetermined.
 
-### 21.1. Nhiệm vụ
+### 21.1. Tasks
 
-1. Phân biệt bước **containment**, **eradication** và **recovery** cho A–F, xác định việc nào có thể thực hiện song song.
-2. Lập danh sách tài sản và danh tính **confirmed**, **potentially affected** và **UNKNOWN**, giải thích nguồn bằng chứng.
-3. Với A–B, đề xuất kế hoạch xử lý Pod, Deployment, ServiceAccount, Kubernetes RBAC, workload identity và Secrets.
-4. Với C, chỉ ra cách truy IAM audit, effective permissions và trạng thái network sau sửa để khẳng định rule không còn mở.
-5. Với D, thiết kế phép kiểm **tất cả Pod thực chạy**, image digest, source CI/CD và kết quả test lỗ hổng đã vá.
-6. Với E, xác định điều kiện cần để gọi node “đã được đánh giá”, và cách xử lý khi EDR mất telemetry.
-7. Với F, xác định bằng chứng cần có để chọn backup phù hợp, test restore và tránh đưa lại persistence.
-8. Tạo ba eradication actions trong action register có owner, preconditions, approval, evidence before, evidence after và verification method.
-9. Viết **recovery gate** với tiêu chí về root cause, credential, runtime, audit, data integrity và residual risk.
-10. Viết kết luận assurance không quá 200 từ, thể hiện rõ điều đạt, điều chưa chứng minh và người chịu trách nhiệm.
+1. Distinguish **containment**, **eradication**, and **recovery** steps for A–F, identifying what can run in parallel.
+2. Build lists of **confirmed**, **potentially affected**, and **UNKNOWN** assets and identities, explaining evidence sources.
+3. For A–B, propose a remediation plan covering Pods, Deployment, ServiceAccount, Kubernetes RBAC, workload identity, and Secrets.
+4. For C, show how to query IAM audits, effective permissions, and post-fix network state to confirm the rule is no longer open.
+5. For D, design checks across **all running Pods**, image digests, CI/CD sources, and test results for the patched flaw.
+6. For E, define criteria required to call the node "assessed," and how to handle missing EDR telemetry.
+7. For F, identify evidence needed to pick an appropriate backup, test restore, and avoid reintroducing persistence.
+8. Create three eradication actions in an action register with owner, preconditions, approval, evidence before, evidence after, and verification method.
+9. Write a **recovery gate** with criteria for root cause, credentials, runtime, audits, data integrity, and residual risk.
+10. Write an assurance conclusion under 200 words clearly stating what was achieved, what remains unproven, and accountable owners.
 
-### 21.2. Gợi ý tự đánh giá
+### 21.2. Self-Assessment Hints
 
-- **A:** xóa Pod chỉ là một phần; cần sửa nguyên nhân ứng dụng và xác minh hình ảnh mới qua Deployment/controller.
-- **B:** thu hồi hoặc giảm quyền hiệu lực, xử lý token/secret có thể lộ, audit các lần sử dụng.
-- **C:** phải sửa cấu hình và quyền của actor có thể tạo lại luật; kiểm cả IPv4/IPv6, route và truy cập hiệu lực.
-- **D:** merge PR không chứng minh runtime đã được thay; còn Pod cũ là rủi ro cho tới khi xử lý/được phê duyệt.
-- **E:** thiếu telemetry là **UNKNOWN**, cần nguồn bổ trợ, đánh giá node và kế hoạch khôi phục quan sát.
-- **F:** tuổi backup không đủ xác định an toàn; cần xác định compromise window và kiểm tra integrity.
-- Để đóng eradication, phải có **bằng chứng đã sửa nguyên nhân và cơ chế tồn tại**, **recheck**, **phạm vi rõ** và **rủi ro còn lại được quản trị**.
+- **A:** deleting the Pod is only partial; fix the application cause and verify the new image via Deployment/controller.
+- **B:** revoke or reduce effective privileges, handle potentially exposed tokens/secrets, audit past usage.
+- **C:** fix configuration and privileges of actors able to recreate rules; check IPv4/IPv6, routes, and effective reachability.
+- **D:** merging a PR does not prove runtime replacement; lingering old Pods remain a risk until handled/approved.
+- **E:** missing telemetry is **UNKNOWN**, requiring corroborating sources, node evaluation, and observability restoration.
+- **F:** backup age alone cannot confirm safety; establish the compromise window and verify integrity.
+- To close eradication, there must be **evidence of root-cause and persistence remediation**, **rechecks**, **clear scope**, and **governed residual risk**.
 
-## 22. Ghi nhớ cốt lõi
+## 22. Core Takeaways
 
-**Eradication** nhằm loại bỏ các điều kiện cho phép xâm nhập tồn tại hoặc tái diễn: mã độc, persistence, quyền trái phép, credential bị lộ, lỗ hổng và cấu hình yếu. Mức độ xử lý phụ thuộc vào **phạm vi thực**, **độ tin cậy của hệ thống**, **nguồn tái tạo** và **nguy cơ ảnh hưởng nghiệp vụ**. Không có một thao tác gỡ bỏ nào thay thế được điều tra root cause, đối soát identity và xác minh ở runtime.
+**Eradication** eliminates conditions permitting intrusion to persist or recur: malware, persistence, unauthorized privileges, exposed credentials, vulnerabilities, and weak configurations. Depth of handling depends on **actual scope**, **system trustworthiness**, **regeneration sources**, and **business impact risk**. No single removal command replaces root-cause investigation, identity reconciliation, and runtime verification.
 
-Trong chương trình `SECURITY_SECURITY_ASSURANCE`, kết luận có giá trị được xây từ **bằng chứng trước/sau, tiêu chí kiểm chứng rõ ràng, quyền phê duyệt, độ bao phủ và quản trị residual risk**. Chỉ nên chuyển sang recovery khi người chịu trách nhiệm có đủ cơ sở rằng các đường tái xâm nhập quan trọng đã bị xử lý, việc theo dõi tiếp tục hoạt động và mọi khoảng trống chưa giải quyết đều được nhận diện minh bạch.
+In the `SECURITY_SECURITY_ASSURANCE` program, credible conclusions rest on **before/after evidence, clear verification criteria, approval authority, coverage, and residual risk governance**. Transition to recovery only when accountable owners have sufficient basis that critical re-intrusion paths are addressed, ongoing monitoring operates, and unresolved gaps are transparently identified.

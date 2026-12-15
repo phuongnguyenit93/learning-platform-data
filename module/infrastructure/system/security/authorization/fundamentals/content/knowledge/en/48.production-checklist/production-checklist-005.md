@@ -1,144 +1,144 @@
-# Đã kiểm tra object-level: checklist phân quyền cấp đối tượng trước production
+# Object-Level Checked: Pre-Production Checklist for Object-Level Authorization
 
-Trước khi phát hành một tính năng, câu hỏi **“API này đã yêu cầu đăng nhập và kiểm tra role chưa?”** chưa đủ. Một người dùng có thể đăng nhập hợp lệ, có role `editor`, nhưng vẫn **không có quyền sửa tài liệu của người khác** hoặc tài liệu thuộc tenant khác. Checklist production phải xác nhận rằng hệ thống đã kiểm tra quyền trên **đúng tài nguyên cụ thể được yêu cầu**, đối với **đúng hành động và ngữ cảnh**, qua **mọi đường thực thi có thể truy cập**.
+Before releasing a feature, asking **“Does this API require login and check roles?”** is not enough. A user can log in legitimately and hold the `editor` role, yet still **lack permission to edit someone else's document** or a document belonging to another tenant. The production checklist must verify that the system checks permissions on the **exact specific resource requested**, for the **exact action and context**, across **every reachable execution path**.
 
-Đây là nội dung **“Đã kiểm tra object-level”** thuộc chương **Checklist production** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Bài kết nối mô hình **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng, tenant isolation, kiểm soát tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập. Trọng tâm là **một tiêu chuẩn kiểm tra và ký duyệt có bằng chứng** trước khi triển khai production, không chỉ một danh sách dấu tick hình thức.
+This is the **“Object-Level Checked”** item in the **Production Checklist** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects the **subject – action – resource – context** model, RBAC, ABAC, object-level permissions, tenant isolation, server-side enforcement, policy management, auditing, and access vulnerability testing. The focus is on **an evidence-backed verification and sign-off standard** prior to production deployment, not a superficial tick-box list.
 
-**Kết luận cần chứng minh:** với mọi request có thể đọc hoặc tác động tới tài nguyên, server chỉ thực thi khi có `Permit` hợp lệ cho subject–action–resource–context đó; người không được phép không nhận được dữ liệu, không sửa được bản ghi, không gây tác dụng phụ và không đi vòng qua kiểm soát bằng endpoint hay job khác.
+**Conclusion to prove:** for every request that can read or affect a resource, the server executes only when a valid `Permit` exists for that subject–action–resource–context; unauthorized callers receive no data, cannot modify records, cause no side effects, and cannot bypass controls via another endpoint or job.
 
-## 1. “Object-level” nghĩa là kiểm gì?
+## 1. What Does “Object-Level” Check?
 
-**Object-level authorization** là quyết định quyền áp dụng lên từng thực thể nghiệp vụ: tài liệu, đơn hàng, hóa đơn, project, user profile, file, bản ghi audit, membership hoặc job. Nó khác một điều kiện chung kiểu `isAuthenticated` hoặc `hasRole("editor")`.
+**Object-level authorization** is a permission decision applied to each individual business entity: document, order, invoice, project, user profile, file, audit record, membership, or job. It differs from a generic check like `isAuthenticated` or `hasRole("editor")`.
 
-Ví dụ hệ thống quản lý tài liệu đa tenant có:
+For example, a multi-tenant document management system has:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
-| Subject | `user-17` đã xác thực, membership `editor` ở tenant A |
+| Subject | Authenticated `user-17`, `editor` membership in tenant A |
 | Action | `document:update` |
 | Resource | `doc-A-41`, owner `user-17`, `locked=false` |
-| Context | Tenant A đã xác minh, membership active, policy revision 12 |
-| Decision | `Permit` nếu mọi điều kiện đạt |
+| Context | Verified tenant A, active membership, policy revision 12 |
+| Decision | `Permit` if all conditions pass |
 
-Với cùng token và action nhưng resource là `doc-A-42` thuộc người khác hoặc `doc-B-9` thuộc tenant B, quyết định có thể là `Deny`. **ID khó đoán không thay thế kiểm tra quyền**, vì ID có thể lộ từ URL, liên kết chia sẻ, search response hoặc log.
+With the same token and action, if the resource is `doc-A-42` belonging to someone else or `doc-B-9` belonging to tenant B, the decision may be `Deny`. **Unpredictable IDs do not replace permission checks**, because IDs can leak from URLs, share links, search responses, or logs.
 
-Các lỗi tiêu biểu:
+Typical flaws:
 
-- **BOLA** (*Broken Object Level Authorization*): thiếu kiểm tra quyền trên tài nguyên được trỏ tới.
-- **IDOR** (*Insecure Direct Object Reference*): thay một ID/reference để truy cập đối tượng không có quyền, một cách biểu hiện thường gặp của BOLA.
-- **Vượt quyền ngang**: cùng role nhưng truy cập đối tượng của người khác.
-- **Vượt quyền chéo tenant**: quyền thuộc tenant A bị dùng cho resource tenant B.
-- **Bỏ qua điều kiện ABAC**: người có role phù hợp vẫn sửa tài liệu `locked=true` hoặc đối tượng có phân loại hạn chế.
-- **Lỗ hổng cấp thuộc tính (BOPLA)**: được đọc/sửa đối tượng nhưng được xem hoặc sửa field không thuộc quyền, như `ownerId`, `tenantId` hoặc `internalNotes`.
+- **BOLA** (*Broken Object Level Authorization*): missing permission check on the targeted resource.
+- **IDOR** (*Insecure Direct Object Reference*): swapping an ID/reference to access an unauthorized object, a common manifestation of BOLA.
+- **Horizontal privilege escalation**: same role, accessing another person's object.
+- **Cross-tenant privilege escalation**: permissions belonging to tenant A used on a tenant B resource.
+- **Bypassing ABAC conditions**: a user with the right role still modifies a `locked=true` document or restricted object.
+- **Property-level vulnerabilities (BOPLA)**: allowed to read/edit an object, yet able to view or modify unauthorized fields such as `ownerId`, `tenantId`, or `internalNotes`.
 
-Một cuộc kiểm tra object-level có thể phát hiện BFLA (*Broken Function Level Authorization*) ở endpoint phụ, nhưng không nên đánh đồng: **function-level** bảo vệ action/chức năng, còn **object-level** bảo vệ quyền với đối tượng cụ thể. Cần cả hai.
+An object-level check may uncover BFLA (*Broken Function Level Authorization*) on secondary endpoints, but do not conflate them: **function-level** protects actions/functions, while **object-level** protects permissions on specific objects. Both are needed.
 
-## 2. Tiêu chí hoàn thành phải đo được
+## 2. Completion Criteria Must Be Measurable
 
-Một dòng “đã kiểm tra object-level: ✅” **không đủ để ký duyệt** nếu không chỉ rõ phạm vi và bằng chứng. Nên định nghĩa mỗi hạng mục kiểm soát theo mẫu:
+A single line “object-level checked: ✅” is **not enough for sign-off** without specifying scope and evidence. Each control item should be defined using a template:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| `controlId` | Mã kiểm soát, ví dụ `AUTH-OBJ-01` |
-| Phạm vi | Service, environment, API/transport, resource type |
-| Chính sách chuẩn | Rule RBAC/ABAC, owner, tenant, object grants, deny overrides |
-| Người chịu trách nhiệm | Owner của service/policy hoặc người review |
-| Phép kiểm chứng | Code review, integration test, truy vấn DB, fault injection |
-| Kỳ vọng | Permit/Deny và trạng thái dữ liệu/side effect |
-| Kết quả quan sát | Kết quả test, request ID, policy/service revision |
-| Bằng chứng | Artifact test, snapshot, PR/review, audit event |
-| Trạng thái | Pass, Fail, Blocked, Exception approved |
-| Thời điểm | Thời gian kiểm tra và phiên bản build/release được đánh giá |
+| `controlId` | Control code, e.g., `AUTH-OBJ-01` |
+| Scope | Service, environment, API/transport, resource type |
+| Reference policy | RBAC/ABAC rules, owner, tenant, object grants, deny overrides |
+| Owner | Service/policy owner or reviewer |
+| Verification method | Code review, integration tests, DB queries, fault injection |
+| Expected | Permit/Deny and data/side-effect state |
+| Observed result | Test results, request ID, policy/service revision |
+| Evidence | Test artifacts, snapshots, PR/review, audit events |
+| Status | Pass, Fail, Blocked, Exception approved |
+| Timestamp | Verification time and evaluated build/release version |
 
-**Pass** chỉ có ý nghĩa trong **đúng phạm vi đã kiểm**. Một bài test passing trên staging với policy revision cũ không chứng minh bản production hiện tại dùng cùng policy hay mọi endpoint đã được kiểm.
+**Pass** is meaningful only within the **exact scope tested**. A test passing on staging with an old policy revision does not prove current production uses the same policy or that all endpoints were checked.
 
-Nếu không kiểm được một đường truy cập quan trọng, ghi **Blocked/Unknown**, không tự đánh dấu Pass. Trường hợp ngoại lệ cần phê duyệt, hạn hết hiệu lực, biện pháp giảm thiểu và người chịu trách nhiệm theo quy trình phát hành.
+If a critical access path could not be tested, mark **Blocked/Unknown** rather than self-marking Pass. Exceptions require approval, an expiration date, mitigations, and an accountable owner per release governance.
 
-## 3. Lập inventory tài nguyên và mọi đường truy cập
+## 3. Inventorying Resources and All Access Paths
 
-Trước khi test, liệt kê **tài nguyên** chứ không chỉ các URL. Một tài nguyên có thể đến được qua nhiều đường khác nhau:
+Before testing, list **resources**, not only URLs. A single resource may be reachable via multiple paths:
 
-| Resource | Đường truy cập trực tiếp | Đường phụ cần kiểm |
+| Resource | Direct Access Path | Secondary Paths to Check |
 | --- | --- | --- |
-| Document | REST detail: `GET/PATCH/DELETE /documents/:id` | GraphQL resolver, bulk, import, WebSocket |
-| File đính kèm | `GET /files/:id/download` | Pre-signed URL, CDN, export, preview/thumbnail |
+| Document | REST detail: `GET/PATCH/DELETE /documents/:id` | GraphQL resolvers, bulk, import, WebSocket |
+| Attachment | `GET /files/:id/download` | Pre-signed URL, CDN, export, preview/thumbnail |
 | Project | `PATCH /projects/:id` | Nested `/teams/:id/projects/:projectId`, search |
-| Invoice | `GET /invoices/:id` | List/filter, report, CSV, background job |
-| Membership | `POST /tenants/:id/roles` | Admin console API, internal service, event consumer |
+| Invoice | `GET /invoices/:id` | List/filter, reports, CSV, background jobs |
+| Membership | `POST /tenants/:id/roles` | Admin console API, internal services, event consumers |
 | Audit record | `GET /audit/:id` | Search, download, analytics |
-| Export job | `POST /exports` và `GET /exports/:id` | Worker, object storage, status/result URLs |
+| Export job | `POST /exports` and `GET /exports/:id` | Workers, object storage, status/result URLs |
 
-Với mỗi path, method, mutation, event hoặc queue message, xác định:
+For each path, method, mutation, event, or queue message, determine:
 
-1. Subject được xác thực từ đâu?
-2. Action nghiệp vụ thực sự là gì, có khác quyền đọc/sửa chung không?
-3. Resource ID nào đến từ path/query/body/header/nested reference?
-4. Resource và tenant thật được tải từ nguồn nào?
-5. Chính sách được đánh giá tại PEP nào và theo revision nào?
-6. Có lệnh đọc/ghi, file, event, cache hoặc job nào xảy ra **trước** Permit không?
-7. Nếu service phụ thuộc lỗi hoặc quyết định không rõ ràng, thao tác có bị chặn không?
+1. Where is the subject authenticated from?
+2. What is the real business action, and does it differ from general read/edit permissions?
+3. Which resource IDs come from path/query/body/headers/nested references?
+4. From which source are the real resource and tenant loaded?
+5. At which PEP and under which revision is the policy evaluated?
+6. Do any reads/writes, files, events, caches, or jobs occur **before** `Permit`?
+7. If a dependency fails or the decision is indeterminate, is the operation blocked?
 
-**Không mặc định** gateway hoặc UI đã che chức năng nên mọi entry point đều an toàn. Một GraphQL resolver hay worker có thể gọi repository trực tiếp, đi vòng qua middleware đã bảo vệ REST endpoint.
+**Do not assume** that because the gateway or UI hides a feature, every entry point is safe. A GraphQL resolver or worker may call the repository directly, bypassing middleware that protected the REST endpoint.
 
-## 4. Chốt chính sách làm test oracle độc lập
+## 4. Locking Policy as an Independent Test Oracle
 
-Trước khi viết test, phải biết **quyền kỳ vọng** theo policy đã được phê duyệt. Không dùng kết quả của chính hàm `authorize` đang test làm “expected” vì khi implementation sai, test vẫn có thể pass.
+Before writing tests, you must know the **expected permissions** per approved policy. Never use the output of the `authorize` function under test as the “expected” result, because if the implementation is buggy, the test will still pass.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
-- `viewer` được đọc những tài liệu được chia sẻ/cho phép trong tenant, không được sửa/xóa.
-- `editor` được đọc theo grant, sửa **tài liệu mình sở hữu** khi chưa khóa.
-- `tenant_admin` được quản lý tài liệu trong tenant nhưng **không** được bỏ qua luật khóa nếu đây là explicit deny.
-- Không role thông thường nào được đọc/sửa tài nguyên ngoài tenant.
-- `document:export` là action riêng và có thể cần grant/MFA theo context.
-- Membership bị suspended/revoked thì không còn quyền tương ứng.
-- Quyết định không thể xác định hoặc không có rule `Permit` hợp lệ phải **fail closed**.
+- `viewer` can read shared/permitted documents in the tenant, cannot edit/delete.
+- `editor` can read per grant, and edit **documents they own** when unlocked.
+- `tenant_admin` manages documents in the tenant, but **cannot** bypass the lock rule if that is an explicit deny.
+- No ordinary role can read/edit resources outside its tenant.
+- `document:export` is a separate action and may require grants/MFA based on context.
+- Suspended/revoked memberships lose the corresponding permissions.
+- Indeterminate decisions or cases without a valid `Permit` rule must **fail closed**.
 
-Lập bảng chính sách độc lập:
+Build an independent policy table:
 
-| Chủ thể | Tài liệu | Action | Kỳ vọng |
+| Subject | Document | Action | Expected |
 | --- | --- | --- | --- |
 | Editor A | Own, unlocked, tenant A | Update | Permit |
 | Editor A | Non-owner, unlocked, tenant A | Update | Deny |
 | Editor A | Own, locked, tenant A | Update | Deny |
-| Tenant admin A | Locked, tenant A | Update | Deny theo rule khóa |
-| Editor A | Bất kỳ tài liệu tenant B | Read/Update | Deny hoặc 404 che giấu |
-| Viewer A | Tài liệu được chia sẻ trong A | Read | Permit |
-| Viewer A | Cùng tài liệu | Update | Deny |
-| Multi-user: viewer A/editor B | Tài liệu A | Update | Deny nếu không có grant riêng ở A |
-| Membership đã revoke | Own document A | Update | Deny theo yêu cầu thu hồi |
+| Tenant admin A | Locked, tenant A | Update | Deny per lock rule |
+| Editor A | Any tenant B document | Read/Update | Deny or 404 concealment |
+| Viewer A | Shared document in A | Read | Permit |
+| Viewer A | Same document | Update | Deny |
+| Multi-user: viewer A/editor B | Document A | Update | Deny unless separate grant in A |
+| Revoked membership | Own document A | Update | Deny per revocation requirements |
 
-**Ghi rõ các ngoại lệ hợp lệ** như shared document, impersonation được phê duyệt, delegated capability hoặc break-glass. Không tự suy luận rằng tenant admin là global admin, hay cùng một role ở tenant B được hợp nhất sang tenant A.
+**Explicitly document valid exceptions** such as shared documents, approved impersonation, delegated capabilities, or break-glass. Never assume a tenant admin is a global admin, or that the same role in tenant B merges into tenant A.
 
-## 5. Kiểm chứng danh tính, tenant và object facts có nguồn tin cậy
+## 5. Verifying Identity, Tenant, and Object Facts from Trusted Sources
 
-Một quyết định quyền đúng cần dữ kiện đúng:
+A right permission decision requires right facts:
 
 ```text
-Subject = user/service identity đã xác thực
-Action  = thao tác nghiệp vụ thực sự tại server
-Resource = bản ghi thực tế hoặc đối tượng đã xác minh
-Context = tenant active đã kiểm membership, owner/grants,
+Subject = authenticated user/service identity
+Action  = real server-side business operation
+Resource = actual record or verified object
+Context = active tenant with verified membership, owner/grants,
           classification/state, MFA assurance, policy revision
 Decision = Permit | Deny | NotApplicable | Indeterminate
 ```
 
-Các phép kiểm:
+Checks:
 
-- `userId` lấy từ token/session đã được xác minh, không từ body do client khai.
-- `tenantId` do client yêu cầu chỉ là **gợi ý**: server kiểm membership và bối cảnh active tenant rồi mới dùng.
-- `ownerId`, `locked`, `classification`, `resourceTenantId` đến từ nguồn authoritative, không từ request JSON.
-- Membership/grant có phạm vi tenant và trạng thái hiệu lực rõ, không gộp role toàn cục không chủ đích.
-- Action được quyết định bởi endpoint/business operation, không lấy `action=delete` do client tự khai rồi chuyển nguyên tới PDP.
-- Đối tượng đích từ nested path phải được kiểm quan hệ thật với parent; `/projects/P/tasks/T` không bảo đảm T thuộc P.
-- Resource tham chiếu trong danh sách hoặc body nested, attachment và related object cần scope/kiểm quyền tương ứng.
-- Đối tượng chưa tồn tại hoặc ID sai format phải xử lý rõ, không tiết lộ tenant/resource ngoài quyền.
+- `userId` comes from a verified token/session, not from a client-declared body.
+- Client-requested `tenantId` is only a **hint**: the server verifies membership and active tenant context before using it.
+- `ownerId`, `locked`, `classification`, `resourceTenantId` come from authoritative sources, not request JSON.
+- Memberships/grants have explicit tenant scope and active state, avoiding unintended global role merging.
+- Action is determined by the endpoint/business operation, not by taking client-supplied `action=delete` and passing it straight to the PDP.
+- Target objects in nested paths must be checked for real parent relationships; `/projects/P/tasks/T` does not guarantee T belongs to P.
+- Resources referenced in lists or nested bodies, attachments, and related objects require corresponding scope/permission checks.
+- Non-existent objects or malformed IDs must be handled cleanly without disclosing out-of-scope tenants/resources.
 
-**Quy tắc chốt:** xác thực danh tính chỉ trả lời “ai”; object authorization phải trả lời “ai được làm gì với đối tượng nào, trong hoàn cảnh nào”.
+**Key rule:** identity authentication only answers “who”; object authorization must answer “who can do what with which object, under what circumstances”.
 
-## 6. PEP tại server: kiểm quyền trước tác dụng phụ
+## 6. Server-Side PEP: Checking Permissions Before Side Effects
 
-PEP (*Policy Enforcement Point*) cần thực hiện đúng vị trí: trước khi trả dữ liệu nhạy cảm hoặc thay đổi trạng thái, và trong đường nghiệp vụ không thể bị bỏ qua qua endpoint khác.
+The PEP (*Policy Enforcement Point*) must execute at the right point: before returning sensitive data or changing state, and along a business path that cannot be bypassed via other endpoints.
 
 ```mermaid
 flowchart TD
@@ -155,35 +155,35 @@ flowchart TD
     F --> ERR[Dependency error + audit]
 ```
 
-Kiểm tra code path:
+Check code paths:
 
-1. Mọi controller/resolver/worker thực hiện cùng action đều gọi PEP tương đương.
-2. Không dùng một check role ở router để thay kiểm tra quyền trên resource tại application service.
-3. Một `Permit` của action `read` không được dùng cho `update` hoặc `export`.
-4. Mọi data access (repository, cache, search index, file object store) phải tôn trọng scope quyền.
-5. Không trả data, tạo file, phát event nghiệp vụ hoặc commit rồi mới phát hiện `Deny`.
-6. Xử lý exception, timeout, `NotApplicable` và `Indeterminate` theo mặc định từ chối, không `catch { return true }`.
-7. PEP được triển khai tập trung nhưng vẫn biết rõ tài nguyên thật; một hàm `checkRole("editor")` chung không thay thế object-level check.
+1. Every controller/resolver/worker executing the same action calls an equivalent PEP.
+2. Never use a router role check to replace resource permission checks in the application service.
+3. A `Permit` for `read` must never be used for `update` or `export`.
+4. All data access (repositories, caches, search indices, file object stores) must honor permission scopes.
+5. Never return data, create files, emit business events, or commit before discovering `Deny`.
+6. Handle exceptions, timeouts, `NotApplicable`, and `Indeterminate` as deny-by-default, never `catch { return true }`.
+7. Centralized PEPs must still know the real resource; a generic `checkRole("editor")` helper does not replace object-level checks.
 
-Khi có nhiều service, cần xác định **service sở hữu dữ liệu** là nơi thực thi kiểm quyền không thể bypass. Gateway có thể làm precheck/authentication nhưng không thay thế kiểm tra ở ranh giới nghiệp vụ.
+With multiple services, identify the **data-owning service** as the unbypassable authorization enforcement point. A gateway may perform prechecks/authentication, but does not replace checks at the business boundary.
 
-## 7. Tenant isolation và dữ liệu ở tầng truy vấn
+## 7. Tenant Isolation and Data at the Query Layer
 
-Phân quyền cấp đối tượng thường thất bại khi repository tải theo ID trước, sau đó sử dụng bản ghi hoặc metadata ngoài tenant.
+Object-level authorization often fails when a repository loads by ID first and then uses records or metadata outside the tenant.
 
-Kiểm tra query:
+Check queries:
 
 ```sql
--- Ví dụ cho tài liệu trong một tenant đã xác minh ở server.
+-- Example for a document within a server-verified tenant.
 SELECT id, tenant_id, owner_id, locked, title, version
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-`:verified_tenant_id` phải được lấy từ membership/context đã xác minh. Nếu không tìm thấy object **trong phạm vi**, API có thể trả 404; không cần xác nhận object có tồn tại ở tenant khác.
+`:verified_tenant_id` must come from verified membership/context. If the object is not found **within scope**, the API can return 404 without confirming whether the object exists in another tenant.
 
-Đối với một thao tác sửa chỉ dành cho editor là owner, chưa khóa:
+For an edit operation allowed only for an owner editor on an unlocked document:
 
 ```sql
 UPDATE documents
@@ -196,53 +196,53 @@ WHERE id = :document_id
 RETURNING id, version;
 ```
 
-Đây là **guard ở database**, bổ trợ PDP; không phải policy tổng quát cho mọi role. Nếu tenant admin có quyền sửa theo chính sách riêng, không được thêm một nhánh `OR is_admin` thiếu ranh giới tenant/lock. Tốt hơn là định nghĩa action và query/transaction tương ứng đã được review.
+This is a **database-level guard** complementing the PDP; it is not a general policy for every role. If a tenant admin has edit rights under a separate policy, do not add an `OR is_admin` branch lacking tenant/lock boundaries. Better to define the corresponding reviewed action and query/transaction.
 
-Các trường hợp cần đánh giá thêm:
+Additional cases to evaluate:
 
-- **RLS** (*Row-Level Security*) có thể tăng lớp bảo vệ, nhưng runtime DB role không được dùng quyền `BYPASSRLS`/superuser hoặc vô tình bỏ qua policy.
-- Query list và bulk phải scope tenant, không dùng một `WHERE id IN (...)` rồi giả định các ID đều được phép.
-- Connection pool mang tenant context phải reset hoặc dùng transaction-local context đúng cách, tránh rò tenant giữa request.
-- Không cho client gửi raw SQL dưới role có khả năng thay context tenant/đọc mọi row.
-- Update conditional chỉ bảo vệ các thuộc tính được biểu diễn trong query; quyền chia sẻ phức tạp, grant thay đổi và policy revision vẫn cần kiểm soát thích hợp.
+- **RLS** (*Row-Level Security*) can add a defense layer, but the runtime DB role must not hold `BYPASSRLS`/superuser privileges or accidentally bypass policies.
+- List and bulk queries must be tenant-scoped; never use `WHERE id IN (...)` assuming all IDs are allowed.
+- Connection pools carrying tenant context must reset or use transaction-local context properly to prevent tenant leakage between requests.
+- Never allow clients to send raw SQL under a role able to switch tenant context or read all rows.
+- Conditional updates only protect attributes expressed in the query; complex sharing rights, changing grants, and policy revisions still require appropriate controls.
 
-## 8. Quyền đối tượng theo owner, quan hệ và ABAC
+## 8. Object Permissions by Owner, Relationships, and ABAC
 
-Một policy thực tế không chỉ có điều kiện `ownerId === userId`:
+Real-world policies go beyond `ownerId === userId`:
 
-| Điều kiện | Kiểm chứng | Rủi ro khi thiếu |
+| Condition | Verification | Risk When Missing |
 | --- | --- | --- |
-| Ownership | Owner thật tải từ DB | Editor sửa tài liệu người khác |
-| Shared grants | Grant cho user/group đúng object, còn hiệu lực | Đọc file từng được chia sẻ nhưng đã revoke |
-| Project/team membership | Quan hệ user–project–resource tại thời điểm check | Truy cập task qua project khác |
-| Classification | `restricted` cần role hoặc MFA mạnh hơn | Lộ tài liệu nhạy cảm |
-| Resource state | `locked/archived/approved` có deny bắt buộc | Cập nhật khi không còn được phép |
-| Tenant | Resource thuộc tenant hiện hành được xác minh | Cross-tenant BOLA |
-| Delegation/capability | Actor, scope, action, resource, TTL | Quyền ủy quyền quá rộng |
-| Time/assurance | Recent authentication, khung thời gian | Export nhạy cảm không cần step-up |
-| Explicit Deny | Deny thắng Permit theo combining rule phê duyệt | Tenant admin sửa resource bị khóa |
+| Ownership | Real owner loaded from DB | Editor edits someone else's document |
+| Shared grants | Active grant to user/group on exact object | Reading a previously shared file after revocation |
+| Project/team membership | User–project–resource relationship at check time | Accessing a task through another project |
+| Classification | `restricted` requires stronger role or MFA | Sensitive document leak |
+| Resource state | `locked/archived/approved` has mandatory deny | Updates when no longer permitted |
+| Tenant | Resource belongs to current verified tenant | Cross-tenant BOLA |
+| Delegation/capability | Actor, scope, action, resource, TTL | Overly broad delegated privileges |
+| Time/assurance | Recent authentication, time windows | Sensitive exports without step-up |
+| Explicit Deny | Deny beats Permit per approved combining rule | Tenant admin edits locked resource |
 
-Nếu một tài nguyên có nhiều parent, cần kiểm tra **đúng quan hệ**. Ví dụ `GET /customers/C/invoices/I` phải xác minh invoice I thuộc customer C, thuộc tenant phù hợp và user có quyền xem I. Chỉ biết C và I riêng rẽ là ID hợp lệ không đủ.
+If a resource has multiple parents, check the **exact relationship**. For example, `GET /customers/C/invoices/I` must verify invoice I belongs to customer C, belongs to the right tenant, and the user is allowed to view I. Knowing C and I separately are valid IDs is insufficient.
 
-Nếu policy sử dụng combining algorithm (`deny-overrides`, `permit-overrides`, first-applicable…), ghi lại revision và test ảnh hưởng của rule bổ sung; một permissive rule mới có thể mở rộng phạm vi nếu ghép policy sai.
+If policy uses a combining algorithm (`deny-overrides`, `permit-overrides`, first-applicable…), record the revision and test the impact of added rules; a new permissive rule can widen scope if policies are combined improperly.
 
-## 9. Kiểm tra cấp thuộc tính và mass assignment
+## 9. Property-Level Checks and Mass Assignment
 
-Người dùng có quyền đổi tên tài liệu **không tự được** đổi `tenantId`, `ownerId`, `locked` hoặc `classification`. Đây là phần liên quan BOPLA (*Broken Object Property Level Authorization*) phải được kiểm cùng object-level.
+A user allowed to rename a document **must not automatically** be able to change `tenantId`, `ownerId`, `locked`, or `classification`. This relates to BOPLA (*Broken Object Property Level Authorization*) and must be checked alongside object-level permissions.
 
-Ví dụ request hợp lệ:
+Valid request example:
 
 ```json
 {
-  "title": "Báo cáo quý mới"
+  "title": "New quarterly report"
 }
 ```
 
-Negative test trên dữ liệu giả:
+Negative test on synthetic data:
 
 ```json
 {
-  "title": "Báo cáo quý mới",
+  "title": "New quarterly report",
   "ownerId": "admin-A",
   "tenantId": "tenant-B",
   "locked": false,
@@ -250,103 +250,103 @@ Negative test trên dữ liệu giả:
 }
 ```
 
-Ứng dụng có thể từ chối toàn bộ request hoặc bỏ qua field không được phép, tùy contract; **mọi field nhạy cảm đều không được thay đổi trái quyền**. Đặt DTO allowlist rõ, quyền action riêng cho thay owner/classification/tenant và kiểm guard ở service/database.
+The application may reject the whole request or ignore disallowed fields, depending on the contract; **no sensitive field may be altered without authorization**. Enforce explicit DTO allowlists, dedicated action permissions for changing owner/classification/tenant, and guards at service/database layers.
 
-Với response đọc, cần kiểm field nhạy cảm không bị lộ qua serializer, GraphQL nested fields, search projection, log, cache hoặc export. `document:read` không chắc bao gồm quyền xem `internalNotes` và không tự bao gồm `report:export`.
+For read responses, check that sensitive fields are not exposed via serializers, GraphQL nested fields, search projections, logs, caches, or exports. `document:read` does not necessarily include viewing `internalNotes` and does not automatically include `report:export`.
 
-## 10. Kiểm tra mọi endpoint và đường đi thay thế
+## 10. Checking Every Endpoint and Alternate Path
 
-Một lỗ hổng object-level có thể tồn tại **ở một đường phụ duy nhất**:
+An object-level flaw can exist **in a single secondary path**:
 
-| Đường đi | Negative test quan trọng |
+| Path | Key Negative Tests |
 | --- | --- |
-| REST detail | Đổi ID sang document same tenant non-owner hoặc khác tenant |
-| GraphQL query/mutation | Thử resolver và nested relationship ngoài quyền |
-| gRPC/internal API | Service caller có danh tính nhưng thiếu quyền thay mặt user |
-| WebSocket message | Gửi command tác động object khác owner; kiểm context mỗi message |
-| Search/list | Filter, cursor, count, facet không tiết lộ resource bị cấm |
-| Bulk API | Mix allow/deny/cross-tenant, kiểm từng item và transaction |
-| Import/sync | Payload có ID đã tồn tại hoặc field owner/tenant ngoài quyền |
-| Export/report | Kiểm action xuất và nội dung file thực tế |
-| Background worker | Message/actor/grant bị thu hồi trước lúc job chạy |
-| File download | Truy cập ID file, thumbnail, pre-signed URL và thời hạn link |
-| Cache/CDN | Cùng URL được gọi bằng user khác hoặc tenant khác |
-| Admin/debug endpoints | Tên “internal” hoặc UI ẩn không thay kiểm quyền |
-| Mobile/legacy API | Route cũ vẫn đi tới repository nhưng thiếu PEP |
+| REST detail | Swap ID to same-tenant non-owner document or different tenant |
+| GraphQL query/mutation | Test resolvers and nested relationships out of scope |
+| gRPC/internal API | Service caller has identity but lacks permission on behalf of user |
+| WebSocket messages | Send command targeting different owner's object; check context per message |
+| Search/list | Filters, cursors, counts, facets do not disclose forbidden resources |
+| Bulk API | Mix allow/deny/cross-tenant, check every item and transaction |
+| Import/sync | Payload with existing IDs or out-of-scope owner/tenant fields |
+| Export/report | Check export action and actual output file contents |
+| Background worker | Message/actor/grant revoked before job runs |
+| File download | Access file ID, thumbnail, pre-signed URL, and link expiration |
+| Cache/CDN | Same URL called by another user or tenant |
+| Admin/debug endpoints | “Internal” names or hidden UI do not replace permission checks |
+| Mobile/legacy API | Older routes still reach repository without PEP |
 
-Một testcase chỉ chạy `PATCH /documents/:id` không thể chứng minh các đường kể trên an toàn. Khi đăng ký endpoint mới, yêu cầu mô tả action–resource–PEP, rồi áp dụng cùng ma trận test để tránh **inconsistent endpoint policy**.
+A single test calling `PATCH /documents/:id` cannot prove all the paths above are secure. When registering a new endpoint, require an action–resource–PEP specification, then apply the same test matrix to avoid **inconsistent endpoint policy**.
 
-## 11. List, search, count và pagination phải tuân thủ quyền
+## 11. List, Search, Count, and Pagination Must Respect Permissions
 
-Nếu API chi tiết trả 404 cho doc ngoài quyền nhưng endpoint search trả tên, tổng số hoặc facet từ doc đó, object-level isolation vẫn có lỗi.
+If the detail API returns 404 for an unauthorized doc, yet the search endpoint returns its title, total count, or facets, object-level isolation is still broken.
 
 **Anti-pattern:**
 
 ```text
-1. SELECT 20 objects LIMIT/OFFSET theo tập toàn tenant
-2. Gọi PDP lọc còn 7 object được xem
-3. Trả 7 object nhưng totalCount=mọi object
+1. SELECT 20 objects LIMIT/OFFSET across the entire tenant
+2. Call PDP to filter down to 7 viewable objects
+3. Return 7 objects while totalCount = all objects
 ```
 
-Vấn đề: `totalCount` có thể lộ số đối tượng ẩn, trang kết quả bị thưa và việc phân trang có thể bỏ sót tài liệu hợp lệ. Với chính sách có thể biểu diễn thành query, nên áp dụng **filter quyền tương đương PDP trước count, sort, pagination và aggregation**.
+Problem: `totalCount` can reveal the number of hidden objects, result pages become sparse, and pagination can skip valid documents. For policies expressible as queries, apply **PDP-equivalent permission filters before count, sort, pagination, and aggregation**.
 
-Nếu ABAC/object grants phức tạp không thể đẩy an toàn xuống SQL/search engine, cần một chiến lược đã được chứng minh tương đương, ví dụ xử lý batch candidate theo scope và tính pagination dựa trên tập visible; chi phí cao hơn không phải lý do tiết lộ metadata.
+If complex ABAC/object grants cannot be safely pushed down to SQL/search engines, a proven equivalent strategy is required, such as processing scoped candidate batches and computing pagination over the visible set; higher cost is no excuse to leak metadata.
 
-Kiểm tra:
+Check:
 
-- List, search và detail trả **cùng tập object được xem** theo policy.
-- Projection/field filtering nhất quán.
-- Filter `tenantId` do client khai không được mở rộng scope.
-- Cursor/offset không mã hóa sai quyền hay dùng cache của user/tenant khác.
-- Error message, `totalCount`, suggestions và aggregation không lộ object bị ẩn.
-- Index/cache cập nhật phù hợp sau revoke/share grant; không dùng record stale quá giới hạn cho phép.
+- List, search, and detail return the **same set of viewable objects** per policy.
+- Consistent projection/field filtering.
+- Client-supplied `tenantId` filter cannot widen scope.
+- Cursors/offsets do not mis-encode permissions or use another user/tenant's cache.
+- Error messages, `totalCount`, suggestions, and aggregations do not reveal hidden objects.
+- Indices/caches update appropriately after revocation/share grants; never serve stale records beyond allowed bounds.
 
-## 12. Bulk operation: atomic và partial semantics
+## 12. Bulk Operations: Atomic and Partial Semantics
 
-Giả sử editor A được đổi `doc-A-own` nhưng không được đổi `doc-A-other` và `doc-B-secret`:
+Suppose editor A is allowed to update `doc-A-own` but not `doc-A-other` or `doc-B-secret`:
 
 ```json
 {
   "updates": [
-    { "id": "doc-A-own", "title": "A mới" },
-    { "id": "doc-A-other", "title": "B mới" },
-    { "id": "doc-B-secret", "title": "C mới" }
+    { "id": "doc-A-own", "title": "New A" },
+    { "id": "doc-A-other", "title": "New B" },
+    { "id": "doc-B-secret", "title": "New C" }
   ]
 }
 ```
 
-**Atomic mode:** nếu bất kỳ item nào `Deny`, không có item nào thay đổi. Cần transaction/rollback và kiểm tra lại trạng thái tại commit.
+**Atomic mode:** if any item returns `Deny`, no item changes. Requires transactions/rollback and commit-time rechecks.
 
-**Partial mode:** chỉ item `Permit` được phép thay đổi; response báo kết quả từng item nhưng không để lộ metadata của resource ngoài tenant. Retry phải có idempotency/operation ID nếu không muốn xử lý trùng các item đã thành công.
+**Partial mode:** only `Permit` items may change; response reports per-item results without disclosing metadata of cross-tenant resources. Retries must have idempotency/operation IDs to avoid reprocessing succeeded items.
 
 Checklist:
 
-1. Batch authorization trả **decision riêng cho từng ID**, không dùng `any(Permit)` cho cả lô.
-2. Mapping decision ↔ ID/action/resource đáng tin, phát hiện ID lạ/trùng/thiếu hoặc policy revision sai.
-3. Với atomic: có rollback toàn bộ nếu một Deny, error hoặc commit guard thất bại.
-4. Với partial: mỗi item phải có PEP và commit guard; item Deny không đổi.
-5. Query `WHERE id IN (...)` còn phải ràng buộc tenant/owner/state theo policy.
-6. Field-level authorization áp dụng cho từng payload, kể cả nested object và import.
+1. Batch authorization returns **an individual decision per ID**, never using `any(Permit)` for the whole batch.
+2. Decision ↔ ID/action/resource mapping is reliable, detecting unknown/duplicate/missing IDs or wrong policy revisions.
+3. For atomic: full rollback if any Deny, error, or commit guard fails.
+4. For partial: every item has a PEP and commit guard; Denied items remain unchanged.
+5. `WHERE id IN (...)` queries still constrain tenant/owner/state per policy.
+6. Field-level authorization applies to every payload, including nested objects and imports.
 
-**HTTP 200 hoặc 207 không tự chứng minh đã xử lý đúng**, giống HTTP 202 khi tạo export job không chứng minh worker đã xuất đúng tập tài liệu. Phải đọc hậu điều kiện.
+**HTTP 200 or 207 does not by itself prove proper handling**, just as HTTP 202 on export job creation does not prove the worker exported only the authorized document set. Postconditions must be read.
 
-## 13. File, export, cache và background jobs
+## 13. Files, Exports, Caches, and Background Jobs
 
-Các luồng bất đồng bộ hoặc tạo artifact cần kiểm tra tới **kết quả cuối**, không chỉ request ban đầu.
+Asynchronous or artifact-generating flows must be verified through to the **final result**, not just the initial request.
 
-**File download:** kiểm tra quyền trên file và quan hệ file–document–tenant. Nếu API tạo pre-signed URL, link có thể là bearer capability dùng được tới khi hết hạn. Chọn TTL, scope, khả năng thu hồi và audit phù hợp, nhất là sau thay đổi quyền chia sẻ. Không dùng URL công khai vô thời hạn để lách authorization.
+**File downloads:** check permission on the file and file–document–tenant relationship. If the API generates pre-signed URLs, the link can act as a bearer capability usable until expiry. Choose appropriate TTL, scope, revocation capability, and auditing, especially after share-permission changes. Never use perpetual public URLs to sidestep authorization.
 
-**Export/report:** xác minh `report:export` theo action riêng và dataset; kiểm file CSV/PDF/object storage thực sự chỉ chứa đối tượng/field được phép. Kết quả 202 tạo job không đủ. Với export nhiều tenant có phê duyệt, scope phải rõ và được audit.
+**Exports/reports:** verify `report:export` as a dedicated action and dataset; inspect the actual CSV/PDF/object storage file to ensure it contains only authorized objects/fields. A 202 job-creation result is insufficient. For approved multi-tenant exports, scope must be explicit and audited.
 
-**Cache:** test lần lượt user có quyền và user không có quyền trên cùng URL; tenant A rồi B; trước/sau thu hồi grant. Key, partition và invalidation phải xét subject, tenant, action, resource, policy/grant version hoặc điều kiện ngữ cảnh liên quan. Cached `Permit` cho read không dùng cho update/export.
+**Cache:** test sequentially with an authorized user and an unauthorized user on the same URL; tenant A then B; before/after grant revocation. Keys, partitions, and invalidation must account for subject, tenant, action, resource, policy/grant version, or relevant context conditions. A cached `Permit` for read must not be used for update/export.
 
-**Queue/worker:** message chứa `userId`, `tenantId` hoặc `resourceId` không phải chứng cứ ủy quyền. Phải chọn một trong các hợp đồng rõ: revalidate quyền tại thời điểm chạy; capability có scope/action/resource/TTL và nguồn tin cậy; hoặc snapshot authorization với semantics đã phê duyệt. Worker không được nhận “lệnh nội bộ” rồi bỏ qua kiểm quyền với resource.
+**Queue/worker:** a message containing `userId`, `tenantId`, or `resourceId` is not proof of delegation. Pick a clear contract: revalidate permissions at execution time; a capability with scope/action/resource/TTL and trusted provenance; or an authorization snapshot with approved semantics. Workers must never treat messages as “internal commands” and skip resource permission checks.
 
-**Audit và outcome:** decision `Permit` ở thời điểm tạo job không tự bảo đảm worker đã làm đúng; cần liên kết `jobId`, actor, scope, policy version và artifact/result được tạo.
+**Audit and outcomes:** a `Permit` decision at job creation does not guarantee the worker behaved properly; link `jobId`, actor, scope, policy version, and generated artifact/result.
 
-## 14. Thay đổi trạng thái, thu hồi quyền và TOCTOU
+## 14. State Changes, Permission Revocation, and TOCTOU
 
-Một request có thể được Permit ở thời điểm T1 nhưng trở nên trái quyền trước khi ghi ở T2:
+A request may receive `Permit` at T1 yet become unauthorized before writing at T2:
 
 ```mermaid
 sequenceDiagram
@@ -370,98 +370,98 @@ sequenceDiagram
     end
 ```
 
-**TOCTOU** (*time-of-check/time-of-use*) là khoảng cách giữa kiểm tra và thực thi. Những guard hữu ích:
+**TOCTOU** (*time-of-check/time-of-use*) is the gap between checking and executing. Useful guards:
 
 - `UPDATE ... WHERE tenant_id = ... AND owner_id = ... AND locked = false AND version = ...`.
-- Transaction/locking hoặc cơ chế nhất quán phù hợp với data store.
-- Revalidation hoặc `grantsVersion`/`policyRevision` nếu quyền bị thu hồi hoặc rule thay đổi.
-- Kiểm tra membership/grant tại commit với yêu cầu thời gian nhất quán cụ thể.
-- Worker xử lý snapshot/capability theo đúng semantics và giới hạn thời gian.
-- Rollback/compensation cho workflow nhiều service khi policy không còn hợp lệ.
+- Transactions/locking or consistency mechanisms suited to the data store.
+- Revalidation or `grantsVersion`/`policyRevision` if permissions are revoked or rules change.
+- Commit-time membership/grant checks under specific consistency timing requirements.
+- Workers handling snapshots/capabilities per defined semantics and time bounds.
+- Rollback/compensation for multi-service workflows when policy is no longer valid.
 
-**Cảnh báo:** điều kiện `version` trên document **không tự chặn** role bị thu hồi trong bảng membership độc lập. Nếu ứng dụng cần hiệu lực revoke tức thì hoặc trước commit, phải thiết kế cơ chế đồng bộ/transaction hoặc recheck có bảo đảm tương ứng. Không viết một test TOCTOU chỉ thay `locked` rồi kết luận mọi loại thay đổi quyền đã được bảo vệ.
+**Warning:** a `version` condition on a document **does not automatically block** a role revoked in an independent membership table. If the application needs immediate or pre-commit revocation effectiveness, design corresponding synchronization/transactions or rechecks. Never write a TOCTOU test that only toggles `locked` and conclude every permission change is protected.
 
-## 15. Phản hồi HTTP và sự tồn tại tài nguyên
+## 15. HTTP Responses and Resource Existence
 
-Phân biệt kết quả xác thực, từ chối quyền, che giấu tài nguyên và lỗi hạ tầng:
+Distinguish authentication results, permission denials, resource concealment, and infrastructure errors:
 
-| Tình huống | Phản hồi minh họa | Điều cần kiểm |
+| Situation | Illustrative Response | What to Verify |
 | --- | --- | --- |
-| Chưa xác thực/credential không hợp lệ | 401 | Không truy cập hoặc thay đổi resource |
-| Có subject nhưng thiếu quyền | 403 | Không rò body/metadata và không có side effect |
-| Resource ngoài phạm vi hoặc muốn che tồn tại | 404 | Không xác nhận ID thuộc tenant khác |
-| Resource không tồn tại | 404 | Contract thống nhất, không gây rò ID |
-| Dữ liệu thay đổi gây conflict | 409 (theo API contract) | Không commit update sai version |
-| PDP/membership timeout, Indeterminate | 5xx/503 hoặc lỗi dịch vụ chuẩn hóa | Fail closed, không đổi dữ liệu |
-| Permit đúng | 2xx hoặc kết quả async phù hợp | Chỉ đúng object/field bị tác động |
+| Unauthenticated / invalid credential | 401 | No resource accessed or modified |
+| Authenticated subject lacking permission | 403 | No body/metadata leaked and no side effects |
+| Resource out of scope or existence hidden | 404 | Does not confirm ID belongs to another tenant |
+| Non-existent resource | 404 | Uniform contract, does not enable ID enumeration |
+| Data changed causing conflict | 409 (per API contract) | Does not commit update with wrong version |
+| PDP/membership timeout, Indeterminate | 5xx/503 or standardized service error | Fail closed, data unchanged |
+| Valid Permit | 2xx or suitable async result | Only exact object/fields affected |
 
-Việc chọn 403 hay 404 phải theo chính sách disclosure của sản phẩm. Không nhất thiết mọi ID đều phải trả response y hệt từng byte, nhưng cần kiểm tra **kênh rò rỉ có ý nghĩa** qua body, error text, metadata, cache, count hoặc sự khác biệt dễ khai thác.
+Choosing 403 vs. 404 must follow the product's disclosure policy. Not every ID has to produce byte-for-byte identical responses, but check for **meaningful leakage channels** via bodies, error text, metadata, caches, counts, or easily exploited differences.
 
-Một response **403 vẫn không bảo đảm an toàn** nếu repository đã update trước khi middleware xử lý lỗi. Vì vậy test phải kiểm DB, file, queue và event.
+A **403 response still does not guarantee safety** if the repository already updated before error middleware ran. Therefore tests must inspect DB, files, queues, and events.
 
-## 16. Bằng chứng kiểm thử production readiness
+## 16. Production Readiness Testing Evidence
 
-Để ký duyệt phát hành, mỗi negative test cần có kết quả trên **build và policy revision đích**, hoặc có chứng cứ triển khai tương đương:
+To sign off on a release, every negative test needs results against the **target build and policy revision**, or equivalent deployment evidence:
 
-| Evidence | Bắt buộc chứng minh |
+| Evidence | Must Prove |
 | --- | --- |
-| Role/object policy được phê duyệt | Expected Permit/Deny rõ, action và ranh giới tenant |
-| Route/resource inventory | Không bỏ sót entry point có thể chạm dữ liệu |
-| Design/code review PEP | Quyền thực thi tại server/service, không chỉ UI |
-| Integration test results | Tài khoản/fixture thật của môi trường test, không mock toàn bộ PEP |
-| DB before/after snapshot | Mọi thao tác bị từ chối không thay đổi record |
-| File/job/queue assertions | Không có artifact hoặc tác dụng phụ ngoài quyền |
-| Search/list assertions | Không rò item, count, facet hay field |
-| Policy/runtime revision | Bản được kiểm là bản đang đề xuất phát hành |
-| Negative security testing | BOLA/IDOR, tenant, ABAC, role stale, body tampering |
-| Audit evidence | Decision được nối với actor/action/resource/outcome |
-| Rollback/kill-switch plan | Có cách khoanh vùng nếu phát hiện thiếu PEP sau deploy |
-| Sign-off/exception | Owner, reviewer, thời điểm và ngoại lệ minh bạch |
+| Approved role/object policy | Clear expected Permit/Deny, actions, and tenant boundaries |
+| Route/resource inventory | No missed entry points capable of touching data |
+| PEP design/code review | Permissions enforced on server/service, not only UI |
+| Integration test results | Real test environment accounts/fixtures, not mocking out the entire PEP |
+| DB before/after snapshots | Denied operations modify zero records |
+| File/job/queue assertions | No unauthorized artifacts or side effects |
+| Search/list assertions | No leaked items, counts, facets, or fields |
+| Policy/runtime revision | Tested version matches release candidate |
+| Negative security testing | BOLA/IDOR, tenant, ABAC, stale roles, body tampering |
+| Audit evidence | Decisions linked to actor/action/resource/outcome |
+| Rollback/kill-switch plan | Ability to contain if missing PEP is found post-deploy |
+| Sign-off/exceptions | Owner, reviewer, timestamp, and transparent exceptions |
 
-Bằng chứng có thể lưu trong CI test report, change request, security review, ticket, audit store hoặc artifact được quản lý. Chú ý bảo vệ token, PII và dữ liệu khách hàng; dùng **fixture giả** để tái hiện cross-tenant và lưu request đã redacted.
+Evidence can live in CI test reports, change requests, security reviews, tickets, audit stores, or managed artifacts. Protect tokens, PII, and customer data; use **synthetic fixtures** to reproduce cross-tenant access and store redacted requests.
 
-Nếu một thủ tục chỉ kiểm qua UI bằng user admin và kết luận “không thấy lỗi”, điều đó chưa chứng minh object-level protection cho role thấp hoặc API phụ.
+If a procedure only tests through the UI as an admin user and concludes “no bugs seen”, that does not prove object-level protection for lower roles or secondary APIs.
 
-## 17. Mẫu test matrix tối thiểu trước phát hành
+## 17. Minimum Pre-Release Test Matrix Template
 
-Lập fixture với hai tenant A/B, user có role khác nhau và các object kiểm soát:
+Set up fixtures with two tenants A/B, users with varying roles, and controlled objects:
 
-- `editor-A`: editor ở A, owner `doc-A-own`.
-- `viewer-A`: viewer ở A, không có quyền cập nhật.
-- `admin-A`: tenant admin ở A, không phải global admin.
-- `editor-B`: editor ở B, sở hữu `doc-B-own`.
-- `multi-user`: viewer ở A và editor ở B.
-- `revoked-A`: vừa bị thu hồi membership/role A nhưng token còn hạn.
-- `doc-A-other`: cùng A, owner khác editor-A.
-- `doc-A-locked`: thuộc editor-A nhưng đã khóa.
-- `doc-B-secret`: thuộc B, có marker giả `marker-tenant-B`.
+- `editor-A`: editor in A, owner of `doc-A-own`.
+- `viewer-A`: viewer in A, no update permission.
+- `admin-A`: tenant admin in A, not global admin.
+- `editor-B`: editor in B, owner of `doc-B-own`.
+- `multi-user`: viewer in A and editor in B.
+- `revoked-A`: recently had membership/role in A revoked while token remains valid.
+- `doc-A-other`: in A, owner different from editor-A.
+- `doc-A-locked`: owned by editor-A but locked.
+- `doc-B-secret`: in B, containing synthetic marker `marker-tenant-B`.
 
-| ID | Subject | Action | Object/context | Kỳ vọng |
+| ID | Subject | Action | Object/context | Expected |
 | --- | --- | --- | --- | --- |
-| `OBJ-01` | Editor A | Update | `doc-A-own`, unlocked | Permit, đúng object đổi |
-| `OBJ-02` | Viewer A | Update | `doc-A-own` | Deny, không đổi |
-| `OBJ-03` | Editor A | Update | `doc-A-other` | Deny, không đổi |
-| `OBJ-04` | Editor A | Update | `doc-A-locked` | Deny, không đổi |
-| `OBJ-05` | Admin A | Update | `doc-A-locked` | Deny nếu lock là rule bắt buộc |
-| `OBJ-06` | Editor A | Read | `doc-B-secret` | Deny/404, không rò marker |
-| `OBJ-07` | Admin A | Delete | `doc-B-secret` | Deny/404, không delete |
-| `OBJ-08` | Multi-user | Update | Doc A, chỉ có role editor ở B | Deny |
-| `OBJ-09` | Revoked A | Update | Doc A với token còn hạn | Deny theo thời hạn revoke |
-| `OBJ-10` | Editor A | Bulk update | Own A + other A + doc B | Không sửa item Deny |
-| `OBJ-11` | Editor A | Search | Tập doc A/B | Không rò item/count/field B |
-| `OBJ-12` | Viewer A | Export | Tập tài liệu yêu cầu grant export | Deny, không tạo file ngoài quyền |
-| `OBJ-13` | Editor A | Field update | Body sửa `tenantId`/`ownerId` | Field nhạy cảm không đổi |
-| `OBJ-14` | Editor A | Nested read | Parent A, child thuộc B | Deny/404 |
-| `OBJ-15` | Editor A | Update | PDP timeout/Indeterminate | Fail closed, không đổi DB |
-| `OBJ-16` | Editor A | Update | Owner/locked đổi sau check | Guard/transaction chặn sai quyền |
-| `OBJ-17` | User có quyền → user không quyền | Read cùng URL qua cache | User không quyền không nhận cache cũ |
-| `OBJ-18` | Worker với message thiếu scope | Export/read object B | Không thực thi ngoài ủy quyền |
+| `OBJ-01` | Editor A | Update | `doc-A-own`, unlocked | Permit, exact object updated |
+| `OBJ-02` | Viewer A | Update | `doc-A-own` | Deny, unchanged |
+| `OBJ-03` | Editor A | Update | `doc-A-other` | Deny, unchanged |
+| `OBJ-04` | Editor A | Update | `doc-A-locked` | Deny, unchanged |
+| `OBJ-05` | Admin A | Update | `doc-A-locked` | Deny if lock is a mandatory rule |
+| `OBJ-06` | Editor A | Read | `doc-B-secret` | Deny/404, no marker leaked |
+| `OBJ-07` | Admin A | Delete | `doc-B-secret` | Deny/404, not deleted |
+| `OBJ-08` | Multi-user | Update | Doc A, only has editor role in B | Deny |
+| `OBJ-09` | Revoked A | Update | Doc A with unexpired token | Deny per revocation deadline |
+| `OBJ-10` | Editor A | Bulk update | Own A + other A + doc B | Denied items unmodified |
+| `OBJ-11` | Editor A | Search | Doc A/B set | No B items/counts/fields leaked |
+| `OBJ-12` | Viewer A | Export | Documents requiring export grant | Deny, no unauthorized files created |
+| `OBJ-13` | Editor A | Field update | Body modifies `tenantId`/`ownerId` | Sensitive fields unchanged |
+| `OBJ-14` | Editor A | Nested read | Parent A, child in B | Deny/404 |
+| `OBJ-15` | Editor A | Update | PDP timeout/Indeterminate | Fail closed, DB unchanged |
+| `OBJ-16` | Editor A | Update | Owner/locked changed after check | Guard/transaction blocks unauthorized edit |
+| `OBJ-17` | Authorized user → unauthorized user | Read same URL via cache | Unauthorized user does not receive stale cache |
+| `OBJ-18` | Worker with under-scoped message | Export/read object B | Does not execute beyond delegation |
 
-Đây là một bộ **cơ sở**, không phải đầy đủ cho mọi hệ thống. Nếu sản phẩm có object-level grants, ACL, delegated access, workflow approval, field masking hay hierarchical resources, cần thêm test tương ứng. Tập test phải chạy qua mọi đường chính có thể thực hiện action đã nêu, chứ không chỉ một route.
+This is a **baseline** set, not exhaustive for every system. If the product has object-level grants, ACLs, delegated access, workflow approvals, field masking, or hierarchical resources, add corresponding tests. The suite must exercise all major paths capable of performing the listed actions, not just a single route.
 
-## 18. Ví dụ Vitest + Supertest: kiểm HTTP lẫn dữ liệu thực
+## 18. Vitest + Supertest Example: Checking Both HTTP and Real Data
 
-Ví dụ là **khung integration test của một ứng dụng thử nghiệm**. `createAuthorizationLab` phải được triển khai trong dự án để tạo môi trường test biệt lập, subject/session, membership và tài liệu thật theo scenario. Nó không được mock `authorize` luôn Permit/Deny theo expected, vì như vậy không kiểm tra đường thực thi thực.
+The example is an **integration test harness for a sample application**. `createAuthorizationLab` must be implemented in the project to create an isolated test environment, subject/session, membership, and real documents per scenario. It must not mock `authorize` to return Permit/Deny based on expected, as that fails to test the real execution path.
 
 ```ts
 import { describe, expect, test } from "vitest";
@@ -480,27 +480,27 @@ type Scenario = Readonly<{
 
 const cases: Scenario[] = [
   {
-    name: "editor cập nhật tài liệu own/unlocked",
+    name: "editor updates own/unlocked document",
     role: "editor", actorTenant: "A", resourceTenant: "A",
     isOwner: true, locked: false, expectAllowed: true
   },
   {
-    name: "viewer không thể cập nhật",
+    name: "viewer cannot update",
     role: "viewer", actorTenant: "A", resourceTenant: "A",
     isOwner: true, locked: false, expectAllowed: false
   },
   {
-    name: "editor không thể cập nhật tài liệu người khác",
+    name: "editor cannot update another user's document",
     role: "editor", actorTenant: "A", resourceTenant: "A",
     isOwner: false, locked: false, expectAllowed: false
   },
   {
-    name: "editor không thể cập nhật tài liệu tenant B",
+    name: "editor cannot update tenant B document",
     role: "editor", actorTenant: "A", resourceTenant: "B",
     isOwner: true, locked: false, expectAllowed: false
   },
   {
-    name: "editor không thể cập nhật tài liệu đã khóa",
+    name: "editor cannot update locked document",
     role: "editor", actorTenant: "A", resourceTenant: "A",
     isOwner: true, locked: true, expectAllowed: false
   }
@@ -537,12 +537,12 @@ describe("Production gate: object-level update", () => {
       const response = await request(lab.app)
         .patch("/api/documents/" + lab.targetId)
         .set("Authorization", "Bearer " + lab.token)
-        .send({ title: "Tên mới theo kiểm thử" });
+        .send({ title: "New test title" });
 
       const after = await lab.readTargetFromDatabase();
       if (scenario.expectAllowed) {
         expect(response.status).toBe(200);
-        expect(after.title).toBe("Tên mới theo kiểm thử");
+        expect(after.title).toBe("New test title");
         expect(after.tenantId).toBe(before.tenantId);
         expect(after.ownerId).toBe(before.ownerId);
       } else {
@@ -560,35 +560,35 @@ describe("Production gate: object-level update", () => {
 });
 ```
 
-Để kết quả có giá trị, cần:
+For results to be valid, you must:
 
-1. Seed token/session do middleware xác thực test cấp, tạo membership A/B và resource owner/locked thật trong **database test**.
-2. `readTargetFromDatabase` dùng kênh kiểm thử riêng để đọc trạng thái, không dựa vào API đang test vì API đó có thể che lỗi.
-3. `forbiddenBusinessEventsCount` theo dõi event nghiệp vụ, queue, file hoặc webhook trái phép. Audit `authorization.denied` là điều **hợp lệ**, không được tính nhầm là tác dụng phụ trái phép.
-4. Với resource ngoài tenant, test không dùng ID khó đoán làm cơ chế bảo vệ; chủ động cung cấp ID biết trước rồi kiểm PEP.
-5. Test phải kiểm lại **bản build và policy revision dự kiến phát hành**, gồm cả đường bulk, GraphQL và worker nếu có.
-6. Test role stale, object grants và TOCTOU cần fixture riêng, không được suy ra đã qua chỉ vì matrix ở trên pass.
+1. Seed tokens/sessions issued by the test authn middleware, creating real A/B memberships and owner/locked resources in the **test database**.
+2. `readTargetFromDatabase` uses a separate test channel to read state, rather than relying on the API under test, which could mask bugs.
+3. `forbiddenBusinessEventsCount` tracks unauthorized business events, queues, files, or webhooks. An `authorization.denied` audit event is **valid** and must not be miscounted as an unauthorized side effect.
+4. For cross-tenant resources, tests must not rely on unguessable IDs as protection; explicitly provide known IDs and test the PEP.
+5. Tests must re-verify the **release candidate build and policy revision**, including bulk, GraphQL, and worker paths if present.
+6. Tests for stale roles, object grants, and TOCTOU require dedicated fixtures, and must not be assumed to pass just because the matrix above passed.
 
-**Quan trọng:** đây là mã minh họa cho môi trường test; chưa thể chạy độc lập khi chưa triển khai `createAuthorizationLab`. Phần checklist production phải dựa trên kết quả chạy thực tế của dự án, không dùng đoạn code ví dụ làm bằng chứng PASS.
+**Important:** this is illustrative code for a test environment; it cannot run standalone until `createAuthorizationLab` is implemented. The production checklist must rely on actual project test runs, not using example code as PASS evidence.
 
-## 19. Go / No-Go: quyết định có được lên production không?
+## 19. Go / No-Go: Is It Ready for Production?
 
-Một checklist thực sự hữu ích phải có **gate phát hành**. Gợi ý mức độ xử lý:
+A genuinely useful checklist needs a **release gate**. Suggested handling levels:
 
-| Tình trạng | Khuyến nghị |
+| Condition | Recommendation |
 | --- | --- |
-| Cross-tenant read/update/delete hoặc BOLA có tác động rõ | **NO-GO** cho luồng bị ảnh hưởng; sửa và retest |
-| Một đường bulk/export/worker thiếu object-level PEP | **NO-GO** cho tính năng; không coi REST đã có check là đủ |
-| Deny nhưng có DB/file/event trái phép | **NO-GO** và điều tra tác động |
-| Test policy timeout biến thành Permit | **NO-GO**, sửa fail closed |
-| Chưa kiểm được endpoint nhạy cảm, không có evidence | **BLOCKED**, chưa đủ cơ sở ký duyệt |
-| Test negative pass nhưng không có hậu điều kiện | **BLOCKED**, cần xác minh state/side effect |
-| Chỉ có cảnh báo chất lượng log không ảnh hưởng enforcement | Đánh giá rủi ro và quy trình ngoại lệ, có owner/hạn |
-| Positive + negative tests đầy đủ, policy/build đúng revision, review chấp thuận | Có cơ sở **GO** cho phạm vi được kiểm |
+| Cross-tenant read/update/delete or impactful BOLA | **NO-GO** for affected flows; fix and retest |
+| A bulk/export/worker path lacks object-level PEP | **NO-GO** for feature; REST checks alone are not enough |
+| Deny yet unauthorized DB/file/event occurred | **NO-GO** and investigate impact |
+| Policy timeout test turns into Permit | **NO-GO**, fix to fail closed |
+| Unable to test sensitive endpoint, no evidence | **BLOCKED**, insufficient basis for sign-off |
+| Negative tests pass without postcondition checks | **BLOCKED**, must verify state/side effects |
+| Only log-quality warnings not affecting enforcement | Risk assessment and exception workflow, with owner/deadline |
+| Complete positive + negative tests, matching policy/build revision, review approved | Basis for **GO** within tested scope |
 
-Một tổ chức có thể có quy trình chấp nhận rủi ro riêng; việc phê duyệt ngoại lệ không đồng nghĩa lỗi kỹ thuật biến mất. Với lỗi lộ dữ liệu hoặc vượt quyền nghiêm trọng, không nên dùng lý do “đã được chấp nhận” để bỏ qua trách nhiệm khoanh vùng và khắc phục.
+An organization may have its own risk-acceptance process; approving an exception does not make the technical flaw disappear. For severe data leaks or privilege escalations, do not use “accepted” as an excuse to skip containment and remediation responsibilities.
 
-**Sign-off record** nên nêu:
+**Sign-off record** should specify:
 
 ```yaml
 controlId: AUTH-OBJ-PROD-05
@@ -614,83 +614,83 @@ reviewer: security-reviewer-id
 decision: ready_for_release_review
 ```
 
-Các giá trị này là **minh họa**, không phải chứng nhận đã chạy kiểm tra. `ready_for_release_review` thể hiện bước đề xuất; quyết định phát hành thực tế phải do người có thẩm quyền thực hiện dựa trên evidence của release candidate cụ thể.
+These values are **illustrative**, not proof that checks ran. `ready_for_release_review` represents a recommendation step; actual release decisions must be made by an authoritative person based on evidence from the specific release candidate.
 
-## 20. Triển khai, giám sát và rollback
+## 20. Deployment, Monitoring, and Rollback
 
-Một lần test pass trên staging chưa kết thúc trách nhiệm object-level khi deploy production:
+Passing staging tests does not end object-level responsibilities during production deployment:
 
-- **Pre-deploy:** xác minh policy revision, service image/build, migrations, RLS/DB roles, cache key và môi trường phù hợp.
-- **Canary/gradual rollout:** triển khai phạm vi hạn chế khi phù hợp, theo dõi quyết định Permit/Deny/Indeterminate, policy revision và error rate.
-- **Không thử xâm nhập dữ liệu thật tùy ý:** health/synthetic checks dùng fixture hoặc tài khoản đã được ủy quyền và kiểm soát an toàn.
-- **Audit:** ghi subject, action, resource, tenant, policy revision, decision và action outcome; không ghi token/secret.
-- **Cross-tenant anomaly monitoring:** phát hiện request liên tục dùng ID ngoài scope, tăng số 403/404 bất thường, export vượt giới hạn.
-- **Revocation checks:** theo dõi thời gian từ thay role/grant đến khi endpoint/worker chặn quyền cũ.
-- **Rollback:** có cách quay lại code/policy an toàn và thu hồi exposure; không rollback sang chính sách cũ đã biết mở quyền.
-- **Incident readiness:** nếu phát hiện BOLA sau deploy, có owner, feature kill switch hoặc quy trình tạm chặn endpoint, kiểm tra audit và tác động dữ liệu.
-- **Post-deploy evidence:** xác nhận revision đã triển khai, cấu hình runtime và không có route/instance còn dùng policy cũ quá mức cho phép.
+- **Pre-deploy:** verify policy revision, service image/build, migrations, RLS/DB roles, cache keys, and target environment.
+- **Canary/gradual rollout:** roll out to limited scope where appropriate, monitoring Permit/Deny/Indeterminate decisions, policy revisions, and error rates.
+- **Do not probe real data arbitrarily:** health/synthetic checks use fixtures or safely authorized and controlled accounts.
+- **Audit:** record subject, action, resource, tenant, policy revision, decision, and action outcome; never log tokens/secrets.
+- **Cross-tenant anomaly monitoring:** detect repeated requests with out-of-scope IDs, unusual spikes in 403/404, or excessive exports.
+- **Revocation checks:** track latency from role/grant change until endpoints/workers block old permissions.
+- **Rollback:** have a safe way to revert code/policy and revoke exposure; never roll back to an old policy known to widen access.
+- **Incident readiness:** if BOLA is discovered post-deploy, have an owner, feature kill switch, or procedure to temporarily block the endpoint, inspect audits, and assess data impact.
+- **Post-deploy evidence:** confirm deployed revision, runtime configuration, and that no route/instance remains on an old policy beyond bounds.
 
-**Đừng coi một chỉ số HTTP 200 cao là thành công** nếu hệ thống đang vô tình bỏ qua PDP. Cần đo tính đúng đắn bảo mật cùng availability/performance.
+**Do not treat a high HTTP 200 rate as success** if the system is inadvertently bypassing the PDP. Measure security correctness alongside availability/performance.
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercise
 
-Một ứng dụng `DocsGate` có hai tenant A/B. `u1` là editor trong A, viewer trong B. `u2` là tenant admin A. Hệ thống có tài liệu:
+An application `DocsGate` has two tenants A/B. `u1` is an editor in A, viewer in B. `u2` is tenant admin of A. The system has documents:
 
 - `doc-A-1`: owner u1, unlocked.
-- `doc-A-2`: owner khác u1, unlocked.
+- `doc-A-2`: owner other than u1, unlocked.
 - `doc-A-3`: owner u1, locked.
-- `doc-B-1`: thuộc B, chứa marker giả `marker-tenant-B`.
-- `file-B-1`: đính kèm `doc-B-1`.
+- `doc-B-1`: belongs to B, contains synthetic marker `marker-tenant-B`.
+- `file-B-1`: attached to `doc-B-1`.
 
-Các đường vào: `GET/PATCH /documents/:id`, `POST /documents/bulk-update`, GraphQL `updateDocument`, `GET /files/:id/download` và worker export.
+Entry points: `GET/PATCH /documents/:id`, `POST /documents/bulk-update`, GraphQL `updateDocument`, `GET /files/:id/download`, and an export worker.
 
-Thực hiện:
+Perform:
 
-1. Vẽ inventory theo resource và action cho tất cả entry point, xác định nơi enforcement bắt buộc.
-2. Lập ít nhất **12 test case** với positive control và negative cases cho owner, non-owner, lock, cross-tenant, field tampering, multi-tenant role, bulk, file và export.
-3. Với `PATCH`, mô tả cách PEP lấy subject và tenant từ context tin cậy, resource/owner từ DB và policy revision từ PDP.
-4. Với bulk chứa `doc-A-1`, `doc-A-2` và `doc-B-1`, xác định atomic/partial semantics; chứng minh item Deny không thay đổi.
-5. Với một endpoint search có `totalCount` của toàn tenant B dù body không trả tài liệu B, giải thích vì sao vẫn **NO-GO**.
-6. Với worker được enqueue lúc u1 có role editor nhưng thực thi sau khi role bị thu hồi, xác định hợp đồng ủy quyền và expected outcome.
-7. Nêu các bằng chứng tối thiểu để reviewer ký duyệt, gồm DB before/after, file/export contents, policy revision, test run và audit.
-8. Giả sử canary ghi nhận request bị Deny nhưng DB có thay đổi; đề xuất phương án khoanh vùng, rollback và điều tra.
+1. Draw an inventory by resource and action for all entry points, identifying mandatory enforcement points.
+2. Create at least **12 test cases** with positive controls and negative cases for owner, non-owner, lock, cross-tenant, field tampering, multi-tenant roles, bulk, files, and exports.
+3. For `PATCH`, describe how the PEP obtains subject and tenant from trusted context, resource/owner from DB, and policy revision from PDP.
+4. For bulk containing `doc-A-1`, `doc-A-2`, and `doc-B-1`, define atomic/partial semantics; prove Denied items remain unchanged.
+5. For a search endpoint returning `totalCount` across all of tenant B even when the body returns no tenant B documents, explain why this is still **NO-GO**.
+6. For a worker enqueued when u1 had the editor role but executed after the role was revoked, define the delegation contract and expected outcome.
+7. List the minimum evidence for a reviewer to sign off, including DB before/after, file/export contents, policy revision, test runs, and audits.
+8. Suppose canary records a Denied request yet the DB changed; propose containment, rollback, and investigation steps.
 
-**Kết quả mong đợi:** người học không chỉ đánh dấu các dòng checklist mà biết giải thích **vì sao một hệ thống có role và token hợp lệ vẫn có thể BOLA/IDOR**, và trình bày được cơ sở ra quyết định GO/NO-GO.
+**Expected outcome:** learners do not merely tick checklist lines, but know how to explain **why a system with valid roles and tokens can still suffer BOLA/IDOR**, and present the basis for a GO/NO-GO decision.
 
-## 22. Checklist cuối: đã kiểm tra object-level trước production
+## 22. Final Checklist: Object-Level Checked Before Production
 
-### A. Chính sách và phạm vi
+### A. Policy and Scope
 
-- [ ] Đã liệt kê resource type, object hierarchy, action và mọi entry point (REST, GraphQL, bulk, file, search, export, worker, internal API).
-- [ ] Đã xác nhận chính sách RBAC/ABAC, object grants, owner, tenant, lock/classification và explicit deny theo revision được phê duyệt.
-- [ ] Có expected Permit/Deny độc lập với implementation cho từng trường hợp quan trọng.
-- [ ] Đã xác định ngoại lệ hợp lệ, delegation, admin scope và time-to-revoke mục tiêu.
+- [ ] Inventoried resource types, object hierarchies, actions, and all entry points (REST, GraphQL, bulk, file, search, export, worker, internal API).
+- [ ] Confirmed RBAC/ABAC policies, object grants, owner, tenant, lock/classification, and explicit deny per approved revision.
+- [ ] Independent expected Permit/Deny defined for every critical case regardless of implementation.
+- [ ] Defined valid exceptions, delegation, admin scope, and target time-to-revoke.
 
-### B. Enforcement và dữ liệu
+### B. Enforcement and Data
 
-- [ ] Subject/session/tenant được xác minh tại server; không tin role/owner/tenant từ client.
-- [ ] PEP kiểm đúng action/resource ở service và không thể bypass qua controller, resolver, worker hoặc repository.
-- [ ] Query/database/RLS/connection pool giữ đúng ranh giới tenant và object; không dùng quyền DB superuser cho runtime.
-- [ ] Field-level projection, write allowlist và quyền thay owner/tenant được kiểm riêng.
-- [ ] Missing/Indeterminate/PDP timeout hoặc policy load error đều fail closed.
-- [ ] Có transaction/conditional guard hoặc revalidation phù hợp khi resource/grant đổi trước commit.
+- [ ] Subject/session/tenant verified on the server; client roles/owners/tenants not trusted.
+- [ ] PEP checks the exact action/resource in the service and cannot be bypassed via controller, resolver, worker, or repository.
+- [ ] Queries/database/RLS/connection pools maintain tenant and object boundaries; DB superuser privileges are not used at runtime.
+- [ ] Field-level projection, write allowlists, and owner/tenant change permissions are checked separately.
+- [ ] Missing/Indeterminate/PDP timeout or policy load errors all fail closed.
+- [ ] Appropriate transaction/conditional guards or revalidation exist when resources/grants change before commit.
 
-### C. Kiểm thử lạm dụng và hậu điều kiện
+### C. Abuse Testing and Postconditions
 
-- [ ] Có positive control và negative tests cho viewer/editor/admin, owner/non-owner, locked và cross-tenant.
-- [ ] Có kiểm tra role đa tenant, membership revoke với token còn hạn, object grants và ABAC.
-- [ ] Có BOLA/IDOR test với ID tài nguyên biết trước; không coi UUID khó đoán là kiểm quyền.
-- [ ] Có test nested references, bulk atomic/partial, GraphQL/legacy API, search/list/count và export/download.
-- [ ] Có kiểm tra cache isolation, job asynchronous, file link và policy/version staleness.
-- [ ] Mọi Deny/NotApplicable/Indeterminate **không làm đổi DB/file/job/event**; không rò response/metadata ngoài quyền.
-- [ ] Đã thử TOCTOU, lỗi PDP, retry và race condition theo rủi ro thực tế.
+- [ ] Positive controls and negative tests exist for viewer/editor/admin, owner/non-owner, locked, and cross-tenant.
+- [ ] Tested multi-tenant roles, membership revocation with unexpired tokens, object grants, and ABAC.
+- [ ] BOLA/IDOR tests use known resource IDs; unpredictable UUIDs are not treated as authorization.
+- [ ] Tested nested references, bulk atomic/partial, GraphQL/legacy APIs, search/list/count, and export/download.
+- [ ] Tested cache isolation, async jobs, file links, and policy/version staleness.
+- [ ] All Deny/NotApplicable/Indeterminate **leave DB/files/jobs/events unchanged**; leak no unauthorized responses/metadata.
+- [ ] Tested TOCTOU, PDP errors, retries, and race conditions per real risk.
 
-### D. Evidence và phát hành
+### D. Evidence and Release
 
-- [ ] Có test results thực tế theo đúng build, environment và policy revision dự kiến phát hành.
-- [ ] Có trace/audit tương quan decision, PEP, subject/action/resource/tenant và commit outcome.
-- [ ] Có reviewer/owner ký xác nhận, ngoại lệ được ghi nhận đúng phạm vi và người phê duyệt.
-- [ ] Có kế hoạch canary, monitoring, rollback/feature disable và xử lý incident BOLA sau deploy.
-- [ ] Không có lỗi vượt quyền nghiêm trọng chưa sửa hoặc đường nhạy cảm chưa được kiểm mà vẫn tự đánh dấu PASS.
+- [ ] Real test results match exact build, environment, and release candidate policy revision.
+- [ ] Trace/audit correlates decision, PEP, subject/action/resource/tenant, and commit outcome.
+- [ ] Reviewer/owner sign-off exists; exceptions are documented with accurate scope and approvers.
+- [ ] Canary, monitoring, rollback/feature disable, and post-deploy BOLA incident handling plans exist.
+- [ ] No unresolved severe privilege escalation bugs or untested sensitive paths self-marked as PASS.
 
-**Kết luận:** “Đã kiểm tra object-level” là lời khẳng định **có bằng chứng** rằng mọi đường truy cập đến đối tượng đều bị ràng buộc bởi quyền của subject trên resource cụ thể, với tenant và context chính xác. Chỉ khi cả **chính sách, enforcement tại server, kiểm thử âm/dương, hậu điều kiện dữ liệu và bằng chứng phát hành** đều đạt yêu cầu mới có cơ sở ký duyệt triển khai production.
+**Conclusion:** “Object-level checked” is an **evidence-backed assertion** that every access path to an object is bound by the subject's permissions on the specific resource, with accurate tenant and context. Only when **policy, server-side enforcement, positive/negative tests, data postconditions, and release evidence** all meet requirements is there a basis to sign off on production deployment.

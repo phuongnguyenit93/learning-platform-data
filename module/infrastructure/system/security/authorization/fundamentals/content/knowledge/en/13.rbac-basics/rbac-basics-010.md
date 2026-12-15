@@ -1,56 +1,56 @@
-# Role explosion — Bùng nổ vai trò trong RBAC
+# Role Explosion in RBAC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích hiện tượng **role explosion** (bùng nổ vai trò), phân biệt nó với việc hệ thống có nhiều người dùng, nhiều permission hoặc nhiều **role assignment** hợp lệ.
-2. Nhận diện những thiết kế RBAC tạo ra tổ hợp vai trò theo phòng ban, cấp bậc, tenant, vùng, trạng thái và tài nguyên cụ thể.
-3. Tái cấu trúc mô hình theo **role → permission**, **user → role trong một phạm vi**, kết hợp ABAC/ReBAC khi quyền phụ thuộc thuộc tính hoặc quan hệ đối tượng.
-4. Giữ nguyên các ranh giới **least privilege, tenant isolation, ownership, separation of duties** và nguyên tắc **deny by default** khi giảm số lượng role.
-5. Viết policy và điểm thực thi tại server, thiết kế kiểm thử hồi quy, audit và kế hoạch chuyển đổi an toàn khỏi hệ thống vai trò phình to.
+1. Explain **role explosion** and distinguish it from having many users, many permissions, or many legitimate **role assignments**.
+2. Identify RBAC designs that spawn role combinations across departments, ranks, tenants, regions, states, and individual resources.
+3. Refactor the model around **role → permission**, **user → role within a scope**, and combine ABAC/ReBAC when access depends on attributes or object relationships.
+4. Preserve **least privilege, tenant isolation, ownership, separation of duties**, and **deny by default** while reducing role counts.
+5. Write server-side policies and enforcement points, plus design regression tests, audits, and a safe migration plan away from bloated roles.
 
-## 1. Ôn lại RBAC: role đại diện cho điều gì?
+## 1. RBAC Review: What Does a Role Represent?
 
-**Role-Based Access Control (RBAC)** là mô hình phân quyền bằng cách gán **permission** cho **role**, sau đó gán role cho chủ thể. Khi chủ thể yêu cầu một action, hệ thống kiểm tra liệu các role hợp lệ của chủ thể có permission cần thiết hay không.
+**Role-Based Access Control (RBAC)** models authorization by assigning **permissions** to **roles**, then assigning roles to subjects. When a subject requests an action, the system checks whether the subject's valid roles carry the required permission.
 
 ~~~mermaid
 flowchart LR
-    U["User / subject"] -->|được gán trong phạm vi| R["Role"]
-    R -->|chứa permission| P["Permission"]
-    P -->|mô tả| A["Action trên resource type"]
+    U["User / subject"] -->|assigned within scope| R["Role"]
+    R -->|contains permission| P["Permission"]
+    P -->|describes| A["Action on resource type"]
     U -->|request| Q["Subject + action + resource + context"]
     Q --> D["Policy decision + enforcement"]
     R --> D
     A --> D
 ~~~
 
-Ví dụ trong ứng dụng quản lý chứng từ:
+Example in a document management application:
 
-| Role | Một số permission | Ý nghĩa |
+| Role | Sample Permissions | Meaning |
 | --- | --- | --- |
-| `viewer` | `document.read` | Được yêu cầu đọc chứng từ trong phạm vi được phép |
-| `editor` | `document.read`, `document.update` | Được yêu cầu đọc/sửa chứng từ theo policy |
-| `approver` | `document.read`, `document.approve` | Được yêu cầu phê duyệt chứng từ theo quy trình |
-| `tenant_admin` | `membership.view`, `membership.manage` | Quản trị thành viên trong đúng tenant |
+| `viewer` | `document.read` | May request reading documents within permitted scope |
+| `editor` | `document.read`, `document.update` | May request reading/editing documents per policy |
+| `approver` | `document.read`, `document.approve` | May request approving documents per workflow |
+| `tenant_admin` | `membership.view`, `membership.manage` | Manages members within the right tenant |
 
-**Permission ở bảng này không tự động cho phép tác động lên mọi đối tượng.** Role `editor` của tenant `T-A` không được dùng để sửa tài liệu của `T-B`; nếu policy yêu cầu editor chỉ sửa tài liệu do mình sở hữu, quyền ở cấp role vẫn chưa đủ.
+**Permissions in this table do not automatically grant access to every object.** An `editor` role in tenant `T-A` must not be used to edit documents in `T-B`; if policy restricts editors to documents they own, role-level permission alone is still insufficient.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Authentication:** xác nhận ai đang gọi API.
-- **Authorization:** quyết định người gọi có được thực hiện action trên resource trong context này không.
-- **Role definition:** tên vai trò và tập permission mà nó đại diện.
-- **Role assignment:** quan hệ gán role cho subject, thường có **tenant hoặc scope** và trạng thái hiệu lực.
-- **Policy enforcement:** chặn hoặc cho thực thi quyết định tại server, không chỉ ẩn nút UI.
+- **Authentication:** confirms who is calling the API.
+- **Authorization:** decides whether the caller may perform the action on the resource in this context.
+- **Role definition:** role name and the set of permissions it represents.
+- **Role assignment:** relation binding a role to a subject, typically with a **tenant or scope** and active status.
+- **Policy enforcement:** blocking or allowing execution server-side, not merely hiding UI buttons.
 
-Khi role và scope được thiết kế hợp lý, cùng một role `editor` có thể được gán cho hàng nghìn người tại các tenant khác nhau mà **không cần tạo hàng nghìn tên role**.
+When roles and scopes are properly designed, the same `editor` role can be assigned to thousands of people across different tenants **without creating thousands of role names**.
 
-## 2. Role explosion là gì?
+## 2. What Is Role Explosion?
 
-**Role explosion** xảy ra khi số lượng vai trò phát triển quá lớn, chủ yếu do dùng các role riêng biệt để biểu diễn mọi tổ hợp thuộc tính, phạm vi, ngoại lệ và quan hệ đối tượng. Kết quả là mô hình khó hiểu, khó cấp/thu hồi quyền, khó kiểm toán và dễ cấp thừa quyền.
+**Role explosion** occurs when the number of roles grows excessively, mainly because separate roles are created to encode every combination of attributes, scopes, exceptions, and object relationships. The resulting model is hard to understand, hard to grant/revoke, hard to audit, and prone to over-provisioning.
 
-Ví dụ một công ty tạo các role:
+Suppose a company creates roles like:
 
 ~~~text
 finance_viewer_north
@@ -62,145 +62,145 @@ finance_editor_north_tenantB
 finance_approver_north_limit10m
 finance_approver_north_limit20m
 finance_approver_north_project123
-... và hàng trăm biến thể khác
+... and hundreds of other variants
 ~~~
 
-Những tên này đã trộn nhiều chiều độc lập:
+These names conflate multiple independent dimensions:
 
-| Chiều | Ví dụ | Thường nên đặt ở đâu? |
+| Dimension | Example | Where Should It Usually Live? |
 | --- | --- | --- |
-| **Chức năng** | viewer, editor, approver | Role/permission |
-| **Tenant** | `T-A`, `T-B` | Phạm vi của assignment và resource |
-| **Khu vực** | North, South | Thuộc tính/điều kiện ABAC khi thích hợp |
-| **Hạn mức** | 10 triệu, 20 triệu | Thuộc tính hạn mức từ nguồn tin cậy |
-| **Project** | `P-123`, `P-456` | Quan hệ project hoặc scope đối tượng |
-| **Trạng thái dữ liệu** | draft, pending, approved | Thuộc tính resource trong policy |
-| **Ngoại lệ tạm thời** | Quyền dùng trong 2 giờ | Grant có thời hạn, phê duyệt và audit |
+| **Function** | viewer, editor, approver | Role/permission |
+| **Tenant** | `T-A`, `T-B` | Assignment and resource scope |
+| **Region** | North, South | ABAC attribute/condition when appropriate |
+| **Monetary limit** | 10M, 20M | Trusted limit attribute |
+| **Project** | `P-123`, `P-456` | Project relationship or object scope |
+| **Data state** | draft, pending, approved | Resource attribute in policy |
+| **Temporary exception** | 2-hour privilege | Time-bound grant, approval, and audit |
 
-### Quy mô tăng theo tích Descartes
+### Cartesian Product Growth
 
-Giả sử hệ thống mã hóa tất cả tổ hợp **4 phòng ban × 3 cấp quyền × 5 vùng × 2 môi trường** thành role riêng:
+Suppose a system encodes every combination of **4 departments × 3 privilege tiers × 5 regions × 2 environments** as a distinct role:
 
 \[
 N_{roles} = 4 \times 3 \times 5 \times 2 = 120
 \]
 
-Nếu lại tạo một role cho từng tenant hoặc từng project, số lượng có thể tiếp tục nhân lên. Con số 120 chỉ minh họa **trường hợp mỗi tổ hợp cần một role riêng**; số role thực tế phụ thuộc tổ hợp nào được sử dụng và cách hệ thống định nghĩa scope.
+Creating a role per tenant or per project multiplies the count further. The number 120 illustrates **the case where every combination needs its own role**; actual counts depend on which combinations are used and how scopes are modeled.
 
-Điều nguy hiểm không chỉ là chi phí lưu 120 bản ghi. Mỗi role còn phải được đặt tên, gán permission, review, kiểm thử, cấp phát, thu hồi, giải thích cho đội hỗ trợ và đồng bộ với hệ thống danh tính. Khi một permission đổi, người quản trị phải xác định nó ảnh hưởng đến bao nhiêu biến thể.
+The danger is not merely storing 120 rows. Every role must be named, mapped to permissions, reviewed, tested, provisioned, revoked, explained to support teams, and synced with identity providers. When one permission changes, administrators must determine how many variants are affected.
 
-**Nhiều role không tự động là lỗi bảo mật.** Một tổ chức lớn có thể có rất nhiều chức năng nghiệp vụ thực sự khác nhau. Role explosion là vấn đề khi nhiều vai trò **trùng nghĩa, chỉ khác thuộc tính/phạm vi hoặc tạo ra ngoại lệ khó kiểm soát**.
+**Having many roles is not automatically a security bug.** A large organization can legitimately have many distinct business functions. Role explosion becomes a problem when roles **duplicate meaning, vary only by attributes/scopes, or accumulate hard-to-govern exceptions**.
 
-## 3. Những nguyên nhân thường dẫn đến role explosion
+## 3. Common Causes of Role Explosion
 
-### 3.1. Nhúng tenant hoặc tên khách hàng vào tên role
+### 3.1. Embedding Tenant or Customer Names in Role Names
 
 ~~~text
-Sai về khả năng mở rộng:
+Poor scalability:
   editor_tenantA
   editor_tenantB
   editor_tenantC
 
-Tốt hơn:
+Better:
   Role definition: editor
   Assignment:
     (Minh, tenant A, editor)
     (Lan, tenant B, editor)
 ~~~
 
-Ở cách thứ hai, permission của `editor` được định nghĩa một lần. Membership/assignment quyết định editor **ở tenant nào**. Với hệ thống cho phép tenant tùy biến role, có thể có role definition **theo tenant** và các quyền khác nhau; tuy nhiên vẫn không cần tạo role theo mọi người dùng hoặc mọi đối tượng.
+In the second approach, `editor`'s permissions are defined once. Membership/assignment determines **which tenant** the user edits in. Systems allowing tenant-customized roles can support **per-tenant role definitions** with distinct rights; even then, you do not create a role for every user or every object.
 
-### 3.2. Biến trạng thái hoặc ngữ cảnh thành tên role
+### 3.2. Turning State or Context into Role Names
 
-Ví dụ `editor_draft`, `editor_approved`, `approver_under_10m`, `approver_over_10m`. Trạng thái tài liệu có thể đổi từ draft sang approved mà role của user không đổi. Hạn mức cũng có thể thay đổi theo chính sách hoặc quyết định ủy quyền.
+Examples include `editor_draft`, `editor_approved`, `approver_under_10m`, and `approver_over_10m`. A document's state can move from draft to approved without the user's role changing. Approval limits can also vary by policy or delegation.
 
-**ABAC (Attribute-Based Access Control)** phù hợp hơn cho điều kiện động:
+**ABAC (Attribute-Based Access Control)** fits dynamic conditions better:
 
 ~~~text
 PERMIT invoice.approve
-  IF subject có role approver trong tenant của invoice
+  IF subject holds role approver in the invoice's tenant
   AND invoice.status == pending
   AND invoice.amount <= subject.approvalLimit
   AND invoice.createdBy != subject.id
 ~~~
 
-Role biểu diễn chức năng duyệt; trạng thái, hạn mức và nguyên tắc không tự duyệt là **điều kiện policy**.
+The role represents the approval function; status, amount limit, and no-self-approval are **policy conditions**.
 
-### 3.3. Một role cho mỗi resource hoặc mỗi lần chia sẻ
+### 3.3. One Role per Resource or per Share
 
-Nếu tạo `project123_editor`, `project124_editor` rồi `document42_editor`, số role tăng theo số đối tượng. Mô hình này khó thu hồi quyền khi resource bị xóa/chuyển tenant.
+Creating `project123_editor`, `project124_editor`, and `document42_editor` scales roles linearly with objects. Revoking privileges when a resource is deleted or changes tenants becomes error-prone.
 
-Thường có thể dùng **ReBAC (Relationship-Based Access Control)** hoặc quyền cấp đối tượng:
+Instead, use **ReBAC (Relationship-Based Access Control)** or object-level permissions:
 
 ~~~text
 role: editor
 relationship: user Minh is project_editor of project P-123
-policy: editor được sửa document nếu document thuộc P-123
-        và quan hệ project_editor còn hiệu lực
+policy: editor may edit document if document belongs to P-123
+        and the project_editor relationship is active
 ~~~
 
-Không phải mọi quyền per-object đều cần ReBAC chuyên dụng. Hệ thống nhỏ có thể dùng ACL/bảng grant theo resource. Mấu chốt là **lưu quan hệ ở dữ liệu cấp đối tượng**, thay vì tạo một role definition toàn hệ thống cho mỗi resource.
+Not every per-object rule needs a dedicated ReBAC engine. Small systems can use ACLs or resource-grant tables. The key is **storing relationships as object-level data**, rather than minting a global role definition for every resource.
 
-### 3.4. Tạo role riêng cho từng ngoại lệ
+### 3.4. Creating Dedicated Roles for Individual Exceptions
 
-Các tên như `editor_except_delete`, `editor_except_export`, `editor_temp_2026` xuất hiện khi đội vận hành sửa mô hình role để đáp ứng yêu cầu riêng lẻ.
+Names like `editor_except_delete`, `editor_except_export`, and `editor_temp_2026` appear when operations teams patch the role model for one-off requests.
 
-Giải pháp có thể là:
+Better solutions include:
 
-- Tách permission theo action rõ ràng: `document.update` không đồng nghĩa `document.delete`.
-- Dùng assignment/grant có **scope, người phê duyệt, thời hạn, lý do và cơ chế thu hồi**.
-- Tạo role mới chỉ khi có **một chức năng ổn định, đủ phổ biến và có owner quản trị**, không vì mỗi yêu cầu cá biệt.
+- Splitting permissions into clear actions: `document.update` does not imply `document.delete`.
+- Using scoped assignments/grants with **scope, approver, expiration, justification, and revocation**.
+- Creating a new role only for **a stable, common function with a governance owner**, not for one-off exceptions.
 
-Không nên cố giải quyết mọi ngoại lệ bằng thuộc tính tùy ý do client cung cấp; dữ liệu ngoại lệ vẫn phải có nguồn có thẩm quyền và được kiểm toán.
+Do not solve every exception with arbitrary client-supplied attributes; exception data still needs authoritative sources and auditability.
 
-### 3.5. Dùng “super role” để né sự phức tạp
+### 3.5. Using a "Super Role" to Sidestep Complexity
 
-Khi role quá nhiều, có người đề nghị gán `superadmin` hoặc `all_access` cho toàn bộ nhân viên hỗ trợ để khỏi tìm quyền tương ứng. Điều này làm đơn giản hóa danh sách nhưng **không giải quyết gốc rễ**: nó mở rộng đặc quyền quá mức và vi phạm *least privilege*.
+When roles multiply, teams sometimes assign `superadmin` or `all_access` to support staff instead of locating the exact privileges needed. That simplifies the list while **ignoring the root cause**: it over-privileges accounts and violates *least privilege*.
 
-Nếu cần quyền khẩn cấp (*break-glass*), hãy định nghĩa một policy riêng có giới hạn tenant/action/thời gian, xác thực bổ sung, phê duyệt và audit.
+When emergency access (*break-glass*) is needed, define a separate policy constrained by tenant/action/time, with step-up authentication, approval, and auditing.
 
-## 4. Nhận diện role explosion bằng dữ liệu
+## 4. Identifying Role Explosion with Data
 
-Không có một ngưỡng toàn ngành, chẳng hạn “trên 50 role là sai”. Cần nhìn vào **ý nghĩa và khả năng quản trị** của role.
+There is no universal industry threshold like "more than 50 roles is wrong." Evaluate **semantic clarity and manageability**.
 
-| Dấu hiệu | Câu hỏi chẩn đoán |
+| Symptom | Diagnostic Question |
 | --- | --- |
-| Role có tên rất dài chứa tenant, vùng, hạn mức, project | Có thuộc tính nào đang bị nhúng vào role thay vì policy/scope không? |
-| Nhiều role có cùng tập permission | Chúng có khác ngữ nghĩa nghiệp vụ, hay chỉ khác tên/scope? |
-| Tạo role mỗi lần onboarding khách hàng | Vì sao role definition phải lặp cho tenant mới? |
-| User có hàng chục role gần giống nhau | User thực sự có nhiều nhiệm vụ hay assignment bị phân mảnh? |
-| Không biết role nào còn được sử dụng | Có owner, usage log và quy trình deprecate không? |
-| Rule cấp quyền phụ thuộc rất nhiều trường hợp ngoại lệ | Mô hình đang thiếu thuộc tính hoặc quan hệ đối tượng nào? |
-| Quyền khó thu hồi khi resource đổi owner hoặc project | Phạm vi role có được liên kết với resource hiện tại không? |
-| Team hỗ trợ dùng role “quản trị tất cả” | Có dấu hiệu role sprawl khiến hệ thống phải cấp quá quyền không? |
+| Very long role names encoding tenant, region, limit, project | Are attributes embedded in roles instead of policies/scopes? |
+| Many roles sharing the exact same permissions | Do they differ in business semantics, or only names/scopes? |
+| Minting roles on every customer onboarding | Why are role definitions duplicated per new tenant? |
+| Users hold dozens of near-identical roles | Do users truly hold many functions, or are assignments fragmented? |
+| Unclear which roles are still used | Are owners, usage telemetry, and deprecation workflows missing? |
+| Grant rules depend on countless special cases | Which attributes or object relationships is the model missing? |
+| Access is hard to revoke when ownership/project changes | Is role scope tied to current resource state? |
+| Support staff rely on an "admin everything" role | Is role sprawl forcing teams into over-privileged workarounds? |
 
-### Chỉ số có thể theo dõi
+### Metrics to Track
 
-1. **Số role definition:** theo sản phẩm/tenant, xu hướng tăng hàng tháng.
-2. **Số role khác tên nhưng cùng permission set:** gợi ý trùng lặp, cần review ngữ nghĩa trước khi gộp.
-3. **Số role được tạo mỗi khi thêm tenant/project:** phát hiện role-per-resource.
-4. **Số role có 0 assignment và không còn policy tham chiếu:** ứng viên deprecate, không xóa mù quáng.
-5. **Số assignment mỗi user và mật độ permission hiệu lực:** giúp nhận diện tích lũy đặc quyền.
-6. **Số ngoại lệ có thời hạn nhưng chưa thu hồi:** phản ánh nợ quản trị.
-7. **Độ khó review:** thời gian phê duyệt yêu cầu cấp quyền, số lần cấp nhầm hoặc phải sửa lại.
+1. **Number of role definitions:** by product/tenant, and monthly growth trend.
+2. **Roles with distinct names yet identical permission sets:** potential duplicates; review semantics before merging.
+3. **Roles created per new tenant/project:** spots role-per-resource anti-patterns.
+4. **Roles with 0 assignments and no policy references:** deprecation candidates, never delete blindly.
+5. **Assignments per user and effective permission density:** reveals privilege accumulation.
+6. **Unrevoked time-bound exceptions:** reflects governance debt.
+7. **Review friction:** approval turnaround time, mis-grants, or frequent corrections.
 
-**Đừng tối ưu chỉ để giảm số lượng role.** Hai role có cùng permission hiện tại vẫn có thể khác trách nhiệm tuân thủ, owner hoặc kế hoạch thay đổi trong tương lai. Hãy dựa vào đặc tả nghiệp vụ và kiểm thử, không chỉ đếm bản ghi.
+**Never optimize purely to minimize role counts.** Two roles with identical current permissions may still differ in compliance duties, owners, or future evolution. Rely on business specs and tests, not row counts alone.
 
-## 5. Phân chia lại trách nhiệm giữa RBAC, ABAC, ReBAC và tenant scope
+## 5. Reallocating Responsibilities Across RBAC, ABAC, ReBAC, and Tenant Scope
 
-Cách tiếp cận thường hiệu quả là giữ **RBAC** cho những chức năng ổn định, dùng **ABAC** cho điều kiện động, và **ReBAC/ACL** cho quan hệ với tài nguyên cụ thể.
+An effective approach keeps **RBAC** for stable functions, uses **ABAC** for dynamic conditions, and uses **ReBAC/ACLs** for relationships to specific resources.
 
-| Câu hỏi | Mô hình phù hợp | Ví dụ |
+| Question | Appropriate Model | Example |
 | --- | --- | --- |
-| Người dùng có quyền yêu cầu loại thao tác nào? | RBAC | `editor` có `document.update` |
-| Người dùng thuộc doanh nghiệp nào? | Tenant-scoped membership/role assignment | Minh là editor ở `T-A` |
-| Trạng thái hiện tại cho phép thao tác chưa? | ABAC | Document phải `draft` |
-| Mức tiền có trong hạn mức? | ABAC với dữ liệu đáng tin | Amount không vượt approval limit |
-| Người dùng sở hữu đối tượng này không? | Object attribute hoặc ReBAC | `document.ownerId == subject.id` |
-| Có được sửa tài liệu trong project này? | ReBAC/ACL hoặc scoped grant | Quan hệ `project_editor` tại `P-7` |
-| Có cấm tự phê duyệt không? | Constraint/policy nghiệp vụ | `expense.createdBy != subject.id` |
+| Which operation types may the user request? | RBAC | `editor` has `document.update` |
+| Which organization does the user belong to? | Tenant-scoped membership/assignment | Minh is editor in `T-A` |
+| Does current state allow the operation? | ABAC | Document must be `draft` |
+| Is the amount within authority? | ABAC with trusted data | Amount does not exceed approval limit |
+| Does the user own this object? | Object attribute or ReBAC | `document.ownerId == subject.id` |
+| May they edit documents in this project? | ReBAC/ACL or scoped grant | `project_editor` relation on `P-7` |
+| Is self-approval forbidden? | Business constraint/policy | `expense.createdBy != subject.id` |
 
-**Mô hình lai không có nghĩa “RBAC hoặc ABAC, thỏa một là được”.** Thường các điều kiện phải cùng đúng:
+**A hybrid model does not mean "RBAC or ABAC—either one suffices."** Typically all conditions must hold simultaneously:
 
 ~~~text
 canUpdateDocument =
@@ -212,30 +212,30 @@ AND resource.status == "draft"
 AND context.stepUpSatisfied IF resource.classification == "restricted"
 ~~~
 
-Tập điều kiện trên là một **explicit allow**. Nếu thiếu membership, owner/grant không xác minh được hoặc PDP lỗi thì không cấp Permit. Điều kiện quyền của user, quan hệ object và tenant phải được kiểm tra ở **server**.
+This condition set is an **explicit allow**. If membership is missing, owner/grant cannot be verified, or the PDP errors, grant no Permit. User rights, object relations, and tenant checks must all run on the **server**.
 
-### Minh họa trước và sau tái thiết kế
+### Before and After Redesign Illustration
 
 ~~~mermaid
 flowchart TD
-    A["Trước: Role theo mọi tổ hợp"] --> A1["finance_editor_T-A_north_project7"]
+    A["Before: Role per combination"] --> A1["finance_editor_T-A_north_project7"]
     A --> A2["finance_editor_T-A_south_project8"]
     A --> A3["finance_editor_T-B_north_project5"]
-    B["Sau: Chính sách ghép các chiều"] --> C["Role: finance_editor"]
+    B["After: Policy combining dimensions"] --> C["Role: finance_editor"]
     B --> D["Assignment: user + tenant"]
     B --> E["Relationship: user + project"]
     B --> F["ABAC: region, state, limits"]
-    C --> G["PDP xét đồng thời tất cả điều kiện"]
+    C --> G["PDP evaluates all conditions together"]
     D --> G
     E --> G
     F --> G
 ~~~
 
-Mô hình sau có thể cần **nhiều dòng assignment hoặc relationship** hơn trước; đó không nhất thiết là vấn đề. Những dòng dữ liệu này biểu diễn quan hệ thực, có vòng đời cụ thể. Điều cần tránh là **sinh thêm role definition vì mỗi biến thể dữ liệu**.
+The redesigned model may require **more assignment or relationship rows** than before; that is not inherently a problem. Those rows represent real relationships with clear lifecycles. What to avoid is **spawning new role definitions for every data variant**.
 
-## 6. Role hierarchy: hữu ích nhưng không phải thuốc chữa mọi trường hợp
+## 6. Role Hierarchy: Useful, Yet No Silver Bullet
 
-**Role hierarchy** cho phép một role kế thừa permission của role khác, ví dụ `editor` có các permission đọc của `viewer`. Nó giảm lặp permission khi quan hệ quyền thực sự là bao hàm ổn định.
+**Role hierarchy** lets one role inherit permissions from another, e.g., `editor` inherits read permissions from `viewer`. It reduces duplication when inclusion reflects a stable domain relationship.
 
 ~~~text
 viewer:
@@ -249,34 +249,34 @@ approver:
   - document.approve
 ~~~
 
-Tuy nhiên, `approver` không nhất thiết kế thừa `editor`, vì **được phê duyệt không có nghĩa được sửa nội dung**, đặc biệt nếu nghiệp vụ cần tách nhiệm vụ.
+However, `approver` does not automatically extend `editor`, because **approving content does not imply modifying content**, especially where separation of duties applies.
 
-Các rủi ro cần kiểm soát:
+Risks to control:
 
-- **Kế thừa ngoài ý muốn:** permission mới thêm vào role cha có thể mở quyền cho mọi role con.
-- **Chu trình kế thừa:** role A → B → A nếu engine không chặn có thể gây lỗi suy diễn.
-- **Hierarchy xuyên tenant:** không được dùng role admin của `T-A` để kế thừa quyền của `T-B`.
-- **Tập role phình rộng:** nhiều lớp kế thừa khiến reviewer khó biết quyền hiệu lực của user.
-- **Separation of duties:** role kế thừa không được phá vỡ ràng buộc “người tạo không tự duyệt”.
+- **Unintended inheritance:** adding a permission to a parent role opens access for every child role.
+- **Inheritance cycles:** role A → B → A can break inference if the engine lacks cycle checks.
+- **Cross-tenant hierarchy:** never let an admin role in `T-A` inherit rights in `T-B`.
+- **Bloated role graphs:** deep hierarchies obscure a user's effective permissions during review.
+- **Separation of duties:** inherited roles must not break "creator cannot self-approve."
 
-Nếu chức năng thay đổi theo trạng thái/region/owner, **hierarchy đơn thuần không đủ**; cần điều kiện ABAC/ReBAC.
+When capabilities vary by state, region, or owner, **hierarchy alone is insufficient**; ABAC/ReBAC conditions are required.
 
-### Separation of duties (SoD)
+### Separation of Duties (SoD)
 
-Hai loại ràng buộc thường gặp:
+Two common constraint types:
 
-- **Static SoD:** một người không được đồng thời giữ những role xung đột trong cùng phạm vi, ví dụ `payroll_preparer` và `payroll_auditor` nếu quy định tách người thực hiện và kiểm tra.
-- **Dynamic SoD:** một người có thể có các role phù hợp nhưng không được tự duyệt giao dịch mình tạo, xét bằng `resource.createdBy != actor.id` tại thời điểm yêu cầu.
+- **Static SoD:** one person cannot simultaneously hold conflicting roles in the same scope, e.g., `payroll_preparer` and `payroll_auditor` when execution and review are separated.
+- **Dynamic SoD:** one person may hold eligible roles yet cannot self-approve a transaction they created, enforced via `resource.createdBy != actor.id` at request time.
 
-Không nên tạo các role như `approver_not_creator_doc123` cho từng tài liệu để xử lý dynamic SoD. Policy kiểm tra điều kiện theo **resource hiện tại** sẽ rõ hơn và dễ audit hơn.
+Never mint per-document roles like `approver_not_creator_doc123` to handle dynamic SoD. Policies checking **current resource** attributes are clearer and easier to audit.
 
-## 7. Mô hình dữ liệu giữ role ổn định và gán đúng tenant
+## 7. Data Model Keeping Roles Stable and Properly Tenant-Scoped
 
-Ví dụ một thiết kế database đơn giản:
+Example of a simple database design:
 
 ~~~sql
--- Định nghĩa role dùng chung. Role có thể được cấu hình theo
--- tenant nếu sản phẩm hỗ trợ custom roles; ví dụ này không làm vậy.
+-- Shared role definitions. Roles may be tenant-scoped if the product
+-- supports custom roles; this example keeps definitions shared.
 CREATE TABLE roles (
     id TEXT PRIMARY KEY,
     description TEXT NOT NULL
@@ -288,7 +288,7 @@ CREATE TABLE role_permissions (
     PRIMARY KEY (role_id, action)
 );
 
--- Membership xác định user có mặt tại tenant và còn active không.
+-- Membership confirms the user belongs to the tenant and is active.
 CREATE TABLE tenant_memberships (
     user_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL,
@@ -296,7 +296,7 @@ CREATE TABLE tenant_memberships (
     PRIMARY KEY (user_id, tenant_id)
 );
 
--- Gán role tại tenant, thay vì tạo role mới theo tên tenant.
+-- Assign roles per tenant rather than minting role names per tenant.
 CREATE TABLE tenant_role_assignments (
     user_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL,
@@ -306,7 +306,7 @@ CREATE TABLE tenant_role_assignments (
       REFERENCES tenant_memberships(user_id, tenant_id)
 );
 
--- Resource giữ ranh giới tenant và quan hệ ownership.
+-- Resources retain tenant boundaries and ownership relations.
 CREATE TABLE documents (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -317,7 +317,7 @@ CREATE TABLE documents (
     version BIGINT NOT NULL DEFAULT 1
 );
 
--- Quan hệ đối tượng lưu riêng; không tạo "project-123-editor" role.
+-- Object relationships stored separately; avoid "project-123-editor" roles.
 CREATE TABLE project_edit_grants (
     user_id TEXT NOT NULL,
     tenant_id TEXT NOT NULL,
@@ -327,9 +327,9 @@ CREATE TABLE project_edit_grants (
 );
 ~~~
 
-Đây là **lược đồ minh họa**, không phải bản thiết kế production hoàn chỉnh. Với dữ liệu quan trọng cần bổ sung khóa ngoại đảm bảo project/owner thuộc cùng tenant, phạm vi tài nguyên được xác minh, chỉ mục, lịch sử thay đổi, cột cấp/thu hồi và chính sách hàng ở DB (nếu sử dụng). Bản ghi `project_edit_grants` phải được cấp và thu hồi qua action có policy riêng, không cho client tự thêm.
+This is an **illustrative schema**, not a complete production design. Critical data requires foreign keys ensuring projects/owners stay within the same tenant, verified resource scopes, indexes, change history, grant/revocation metadata, and DB row-level policies (if used). `project_edit_grants` rows must be created and revoked via dedicated authorized actions, never directly by clients.
 
-### Minh họa dữ liệu thay vì tạo role theo tenant
+### Illustrative Data Instead of Per-Tenant Role Names
 
 ~~~text
 roles:
@@ -353,9 +353,9 @@ tenant_role_assignments:
   Hoa,  T-B, editor
 ~~~
 
-Hệ thống vẫn phải xác định **membership tại tenant của resource**, không dùng mọi role của người dùng gộp chung một tập không có scope.
+The system must still verify **membership in the resource's tenant**, never pooling all roles across tenants into a single unscoped set.
 
-### Truy vấn xác minh RBAC trong đúng tenant
+### Query Verifying RBAC in the Right Tenant
 
 ~~~sql
 SELECT 1
@@ -372,20 +372,20 @@ WHERE m.user_id = :authenticated_user_id
 LIMIT 1;
 ~~~
 
-Query trên chứng minh **điều kiện RBAC trong tenant** theo dữ liệu hiện tại. Nó **chưa** kiểm tra ownership, trạng thái document, classification, dynamic SoD hoặc nghĩa vụ audit; không được dùng kết quả của query làm toàn bộ Permit cho mọi action.
+This query proves only the **tenant-level RBAC condition** against current data. It does **not** verify ownership, document state, classification, dynamic SoD, or audit obligations; never use its result as a complete Permit for every action.
 
-## 8. Từ thiết kế tới policy thực thi tại server
+## 8. From Design to Server-Side Enforcement Policy
 
-Giả sử nhóm đã giảm role definition xuống `viewer`, `editor` và `approver`. Một hệ thống vẫn phải kiểm tra thêm quan hệ tài nguyên và context để tránh biến “ít role hơn” thành “nhiều quyền hơn”.
+Suppose the team consolidated role definitions down to `viewer`, `editor`, and `approver`. The system must still check resource relationships and context so "fewer roles" never turns into "broader access."
 
-Chính sách của ví dụ:
+Example policy:
 
-- `document.read`: viewer/editor/approver active tại tenant được đọc tài liệu `normal`; restricted chỉ owner được đọc.
-- `document.update`: editor active được sửa tài liệu draft **do mình sở hữu** hoặc có grant `project_editor` còn hiệu lực trên project thuộc đúng tenant; restricted cần step-up.
-- `document.approve`: approver active được duyệt tài liệu `pending` trong tenant nhưng không phải người tạo.
-- Mọi action khác hoặc thiếu thuộc tính bắt buộc đều không được cho phép.
+- `document.read`: active viewer/editor/approver in the tenant may read `normal` documents; `restricted` documents only by owner.
+- `document.update`: active editor may edit draft documents **they own** or via an active `project_editor` grant on a project in the right tenant; `restricted` requires step-up auth.
+- `document.approve`: active approver may approve `pending` documents in the tenant if not the creator.
+- Any other action or missing required attribute is denied.
 
-### Hàm quyết định TypeScript minh họa
+### Illustrative TypeScript Decision Function
 
 ~~~ts
 type Role = "viewer" | "editor" | "approver";
@@ -463,8 +463,8 @@ function decide(
   if (action === "document.update") {
     if (resource.status !== "draft") return deny("NOT_DRAFT");
 
-    // validProjectEditGrant chỉ được true nếu server đã xác minh:
-    // grant.active; cùng tenant; đúng project của resource; chưa hết hạn.
+    // validProjectEditGrant may be true only when server-verified:
+    // grant.active; matching tenant; matching resource project; unexpired.
     const related =
       resource.ownerId === subject.id ||
       (resource.projectId !== null && context.validProjectEditGrant);
@@ -487,15 +487,15 @@ function decide(
 }
 ~~~
 
-Đây là **ví dụ về ngữ nghĩa policy**, không phải authorization library sản xuất. Cụm `action as Action` không phải kiểm tra đầu vào runtime; ở phiên bản production, PEP cần ánh xạ và validate action từ route/command chuẩn trước khi gọi hàm. Nếu `roles` nhận dữ liệu không hợp lệ từ ngoài, lớp adapter phải chuẩn hóa và từ chối giá trị lạ trước khi đánh giá.
+This is an **example of policy semantics**, not a production authorization library. The cast `action as Action` is not runtime input validation; in production, the PEP must map and validate actions from canonical routes/commands before calling the decision engine. If `roles` arrives with invalid external values, an adapter layer must normalize and reject unknown entries before evaluation.
 
-**Điểm tối quan trọng:** `context.validProjectEditGrant` không được lấy từ body client. Nó phải được tính từ quan hệ `user/tenant/project`, khớp project thật của document và còn hiệu lực tại thời điểm cần thiết. Nếu PIP không tải được grant, không được giả định grant hợp lệ.
+**Critical point:** `context.validProjectEditGrant` must never come from a client body. It must be computed from trusted `user/tenant/project` relationships matching the document's real project and currently active. If the PIP fails to load grants, never assume a grant is valid.
 
-### Handler bảo vệ tài nguyên tại server
+### Server-Side Resource Protection Handler
 
 ~~~ts
 async function updateDocument(request: Request, documentId: string) {
-  // Các hàm db, auth, response là giao diện minh họa.
+  // db, auth, and response helpers are illustrative interfaces.
   const actor = await requireAuthenticatedSubject(request);
   const document = await db.findDocumentById(documentId);
   if (!document) return notFound();
@@ -511,7 +511,7 @@ async function updateDocument(request: Request, documentId: string) {
       })
     : null;
 
-  // Project grant phải được server kiểm tra đúng owner/project/tenant.
+  // Project grant must be verified server-side for owner/project/tenant.
   const decision = decide(
     { id: actor.id, authenticated: true },
     "document.update",
@@ -525,7 +525,7 @@ async function updateDocument(request: Request, documentId: string) {
   await auditAuthorizationDecision(actor.id, document.id, decision);
   if (decision.effect !== "Permit") return forbidden();
 
-  // Action update không được thay owner, tenant, role hay status.
+  // Update action must never alter owner, tenant, role, or status.
   const changes = validateDocumentContentFields(request);
   const updated = await db.updateDraftWithCurrentPolicyConditions({
     id: document.id,
@@ -539,62 +539,62 @@ async function updateDocument(request: Request, documentId: string) {
 }
 ~~~
 
-**Mã trên rút gọn để minh họa luồng**. Trong production, mọi lỗi truy vấn membership/grant hoặc context phải dẫn tới *fail closed*, không mặc định Permit. Hàm `updateDraftWithCurrentPolicyConditions` cần ràng buộc lại **tenant, trạng thái draft, version, vai trò active và quan hệ owner/project** trong transaction hoặc cơ chế nhất quán tương đương, vì quan hệ có thể đổi sau khi policy đánh giá. Không được để một conditional update chỉ kiểm tra `status` mà bỏ điều kiện quyền cấp đối tượng.
+**The snippet is abbreviated to show flow**. In production, any failure querying membership, grants, or context must *fail closed*, never defaulting to Permit. `updateDraftWithCurrentPolicyConditions` must re-check **tenant, draft status, version, active roles, and owner/project relationship** in a transaction or equivalent consistency boundary, because relationships can change after policy evaluation. Never write a conditional update checking only `status` while dropping object-level permission predicates.
 
-Nếu có Permit nhưng ghi thất bại do thay đổi đồng thời, ghi **authorization=Permit, execution=Conflict**, không báo cập nhật thành công. Nếu action phát sinh email, webhook hoặc outbox event, chỉ phát khi giao dịch được phép commit.
+If Permit is returned yet the write fails due to concurrency, log **authorization=Permit, execution=Conflict** without reporting a successful update. If the action triggers emails, webhooks, or outbox events, emit them only upon transaction commit.
 
-## 9. Role explosion và những lỗi bảo mật có liên quan
+## 9. Role Explosion and Related Security Mistakes
 
-| Thiết kế sai | Hậu quả | Hướng phòng tránh |
+| Flawed Design | Consequence | Mitigation |
 | --- | --- | --- |
-| Mỗi tenant có một tên role editor riêng | Role definition phình to, khó đồng bộ permission | Tenant-scoped assignment |
-| Role editor dùng toàn hệ thống, không kèm tenant | **Cross-tenant access** | Kiểm tra role trong tenant resource |
-| Role project123-editor và project124-editor | Bùng nổ theo số resource | Relationship/ACL theo project |
-| Role approver_10m, approver_20m | Hạn mức động bị mã hóa cứng | ABAC với limit tin cậy |
-| Vai trò `manage_all` dùng thay cho ngoại lệ | Cấp thừa quyền | Least privilege, grant có scope/thời hạn |
-| Gộp role khi không hiểu SoD | Một người tự duyệt giao dịch của mình | Constraint static/dynamic SoD |
-| Chỉ check RBAC | **BOLA/IDOR** khi cùng role, khác owner | Policy object-level và status |
-| Client khai `tenantId/role/ownerId` | Giả mạo thông tin cấp quyền | Resolve từ session/database |
-| Cache quyết định theo `role` đơn lẻ | Dùng Permit sai subject/resource/tenant | Cache key đủ scope, TTL/invalidation |
-| Gỡ role cũ nhưng bỏ sót job/GraphQL/CLI | Đường phụ bypass policy | Enforcement ở server/service và mọi entry point |
-| Migration tự động gộp permission | Tăng đặc quyền ngoài dự kiến | Shadow evaluation, diff, kiểm thử âm |
-| PDP/PIP lỗi được diễn giải thành Allow | Fail-open | Deny by default, audit lỗi |
+| Dedicated editor role name per tenant | Role definitions bloat; permissions drift out of sync | Tenant-scoped assignments |
+| System-wide editor role without tenant check | **Cross-tenant access** | Check roles within resource's tenant |
+| `project123-editor` and `project124-editor` roles | Explosion proportional to object count | Per-project relationships/ACLs |
+| `approver_10m`, `approver_20m` roles | Dynamic limits hardcoded into roles | ABAC with trusted limit attributes |
+| `manage_all` role used in place of exceptions | Over-provisioning | Least privilege, scoped/time-bound grants |
+| Merging roles without understanding SoD | One person self-approves transactions | Static/dynamic SoD constraints |
+| Checking RBAC only | **BOLA/IDOR** across same role, different owners | Object-level and status policies |
+| Client asserts `tenantId/role/ownerId` | Forged authorization attributes | Resolve from session/database |
+| Caching decisions solely by `role` | Reuses Permit across wrong subject/resource/tenant | Include full scope in cache keys, TTL/invalidation |
+| Revoking old roles while missing jobs/GraphQL/CLI | Alternate paths bypass policy | Server/service-layer enforcement across all entry points |
+| Automated migration merges permissions | Unexpected privilege elevation | Shadow evaluation, diffs, negative testing |
+| PDP/PIP errors treated as Allow | Fail-open | Deny by default, audit errors |
 
-**Role explosion là dấu hiệu thiết kế**, không phải một kiểu tấn công riêng. Tuy nhiên, nó làm tăng xác suất **misconfiguration** và khiến review/thu hồi quyền không theo kịp, tạo cơ hội cho escalation hoặc truy cập vượt phạm vi.
+**Role explosion is a design symptom**, not a standalone attack class. Yet it sharply raises the likelihood of **misconfiguration** and causes reviews and revocations to lag behind, creating opportunities for escalation or out-of-scope access.
 
-## 10. Tái cấu trúc role an toàn theo từng giai đoạn
+## 10. Refactoring Roles Safely in Phases
 
-Không nên đổi hàng trăm role trực tiếp sang vài role mới trên production mà không so sánh quyền hiệu lực. Giảm số role có thể vô tình **nới rộng quyền** nếu bỏ mất chiều tenant, project, hạn mức hoặc trạng thái vốn được mã hóa trong tên role cũ.
+Never swap hundreds of roles for a handful of new roles directly in production without comparing effective permissions. Reducing role counts can accidentally **widen privileges** if it drops tenant, project, limit, or state dimensions previously encoded in old role names.
 
-### Giai đoạn 1 — Kiểm kê quyền hiệu lực
+### Phase 1 — Inventory Effective Privileges
 
-Thu thập một bản kiểm kê được phân quyền truy cập gồm:
+Collect an access-controlled inventory covering:
 
-- Role definition, permission của từng role và role hierarchy.
-- Assignment của từng subject/tenant, trạng thái active và hiệu lực thời gian.
-- Những nơi code kiểm tra role name trực tiếp và các đặc quyền nằm trong config.
-- Ngoại lệ per-user, per-project, quyền chia sẻ và các job/consumer liên quan.
-- Dữ liệu audit thực tế cho biết action nào đang được dùng.
+- Role definitions, permissions per role, and role hierarchies.
+- Assignments per subject/tenant, active status, and time bounds.
+- Code paths checking role names directly and privileges stored in configs.
+- Per-user exceptions, per-project exceptions, share grants, and related jobs/consumers.
+- Real audit telemetry showing which actions are actively used.
 
-**Không suy luận quyền dựa trên tên role** như `finance_north` nếu thực tế nó có thêm permission khác. Cần tính **quyền hiệu lực** theo policy hiện hành.
+**Never infer privileges from role names** like `finance_north` when it actually holds extra permissions. Compute **effective privileges** under active policies.
 
-### Giai đoạn 2 — Phân rã theo chiều
+### Phase 2 — Decompose by Dimension
 
-Ví dụ role cũ `finance_editor_T-A_north_P-7` được tách thành:
+For example, legacy role `finance_editor_T-A_north_P-7` decomposes into:
 
 ~~~text
 role definition = finance_editor
-tenant assignment = user trong T-A có finance_editor
-region attribute = north (nếu policy nghiệp vụ yêu cầu)
-project relationship = user có quyền sửa tại P-7
-context = tài liệu draft, khoản tiền trong hạn mức, ...
+tenant assignment = user holds finance_editor in T-A
+region attribute = north (if business policy requires)
+project relationship = user holds edit permission in P-7
+context = draft document, amount within limit, ...
 ~~~
 
-Chỉ tách một chiều nếu nó có dữ liệu tin cậy và **ngữ nghĩa quyền rõ ràng**. Nếu “north” thực ra là một ranh giới pháp lý cần giữ cứng, nó phải tồn tại ở policy hoặc mô hình scope, không được xóa chỉ vì muốn ít role hơn.
+Extract a dimension only when backed by trusted data and **clear authorization semantics**. If "north" is actually a strict legal boundary, keep it in policy or scope modeling rather than deleting it simply to shrink role counts.
 
-### Giai đoạn 3 — Tạo ma trận trước/sau
+### Phase 3 — Build a Before/After Matrix
 
-Với mỗi mẫu request trọng yếu, tính:
+For every critical request sample, compute:
 
 ~~~text
 (subject, action, resource, context)
@@ -603,43 +603,43 @@ Với mỗi mẫu request trọng yếu, tính:
   -> expected business policy
 ~~~
 
-Các chênh lệch cần được phân loại:
+Categorize all discrepancies:
 
-- **Old Deny → New Permit:** rủi ro mở quyền, bắt buộc review.
-- **Old Permit → New Deny:** có thể là sửa lỗi bảo mật hoặc gây gián đoạn nghiệp vụ; phải được quyết định có chủ đích.
-- **Cùng effect nhưng khác scope/obligation:** vẫn cần xem xét vì có thể lộ thêm trường dữ liệu hoặc thay đổi hành vi audit.
+- **Old Deny → New Permit:** privilege-widening risk; mandatory review.
+- **Old Permit → New Deny:** either fixes a security bug or disrupts legitimate workflow; decide deliberately.
+- **Same effect with different scope/obligations:** still inspect because exposed fields or audit behavior may differ.
 
-Không lấy kết quả policy cũ làm “chân lý” nếu nó vốn có lỗ hổng. Hãy đối chiếu với yêu cầu nghiệp vụ được phê duyệt.
+Never treat old policy output as absolute "ground truth" if the legacy model had flaws. Compare against approved business requirements.
 
-### Giai đoạn 4 — Chuyển đổi có kiểm soát
+### Phase 4 — Controlled Cutover
 
-1. Viết policy mới và unit/integration test, nhất là cross-tenant, per-object và SoD.
-2. Chạy **shadow evaluation** trên request mẫu hoặc traffic được phép dùng để so sánh quyết định, nhưng chỉ policy cũ đang được áp dụng thực tế cho tới khi được phê duyệt.
-3. Áp dụng feature flag/rollout theo tenant hoặc nhóm có thể giám sát, theo quy trình an toàn.
-4. Bảo đảm cache, token mang quyền, PDP replica và job đang chờ không sử dụng dữ liệu/policy cũ quá hạn.
-5. Sau khi ổn định, thu hồi assignment cũ, deprecate role không dùng, lưu audit và tài liệu rollback.
+1. Implement new policies and unit/integration tests, especially cross-tenant, per-object, and SoD cases.
+2. Run **shadow evaluation** on sample requests or permitted traffic to compare decisions while only the legacy policy enforces until approved.
+3. Roll out via feature flags per monitored tenant or cohort under safe release controls.
+4. Ensure caches, permission-carrying tokens, PDP replicas, and queued jobs do not retain stale legacy data/policies.
+5. Once stable, revoke legacy assignments, deprecate unused roles, and record audits and rollback procedures.
 
-**Rollback phải khôi phục trạng thái quyền được phê duyệt**, không tự động dùng role toàn quyền để “khôi phục dịch vụ”. Khi chưa xác minh được quyền, PEP vẫn phải fail closed.
+**Rollback must restore an approved authorization state**, never defaulting to an all-access role to "restore service." When privileges cannot be verified, the PEP must still fail closed.
 
-## 11. Quản trị role sau khi giảm bùng nổ
+## 11. Governing Roles After Taming Explosion
 
-Để không quay lại tình trạng cũ, cần một quy trình quản trị:
+Prevent regression with clear governance:
 
-| Hoạt động | Quy tắc khuyến nghị |
+| Activity | Recommended Rule |
 | --- | --- |
-| **Đề xuất role mới** | Phải nêu chức năng ổn định nào chưa được role hiện tại đáp ứng |
-| **Tạo permission** | Dùng action có tên rõ ngữ nghĩa, phạm vi resource cụ thể |
-| **Cấp role** | Kiểm tra người cấp có quyền `role.grant` tại tenant tương ứng |
-| **Phê duyệt quyền nhạy cảm** | Có owner/approver độc lập, tách nhiệm vụ khi cần |
-| **Ngoại lệ** | Có scope, lý do, thời hạn và cơ chế tự thu hồi |
-| **Review định kỳ** | Đối chiếu assignment với nhu cầu công việc, kiểm tra role không dùng |
-| **Thu hồi** | Vô hiệu hóa membership/grant, xử lý cache và job đang chạy |
-| **Phiên bản policy** | Review thay đổi role-permission và impact trên mọi tenant |
-| **Audit** | Lưu actor cấp/thu hồi role, tenant, mục tiêu, lý do và kết quả |
+| **Proposing a new role** | Must state which stable function existing roles cannot serve |
+| **Creating permissions** | Use semantically clear action names and concrete resource scopes |
+| **Granting roles** | Verify grantor holds `role.grant` in the target tenant |
+| **Approving sensitive access** | Require independent owner/approver and SoD where needed |
+| **Exceptions** | Specify scope, justification, expiration, and auto-revocation |
+| **Periodic review** | Reconcile assignments against job needs and spot unused roles |
+| **Revocation** | Disable memberships/grants; handle caches and running jobs |
+| **Policy versioning** | Review role-permission edits and cross-tenant impact |
+| **Auditing** | Record grant/revoke actor, tenant, target, reason, and outcome |
 
-### Audit quyết định và thay đổi role
+### Auditing Decisions and Role Changes
 
-Một bản ghi cấp role có thể là:
+A role grant record might look like:
 
 ~~~json
 {
@@ -654,57 +654,57 @@ Một bản ghi cấp role có thể là:
 }
 ~~~
 
-Các ID/thời điểm chỉ minh họa. Audit cần được bảo vệ khỏi sửa trái phép, không ghi token hoặc thông tin nhạy cảm dư thừa. Với impersonation hoặc service account, lưu **actor thực** và **effective subject** thay vì gán tất cả thay đổi cho tài khoản bị đại diện.
+IDs and timestamps are illustrative. Protect audit logs from unauthorized tampering, and avoid logging tokens or excessive sensitive data. For impersonation or service accounts, record **both the true actor and the effective subject** rather than attributing everything solely to the impersonated account.
 
-Quyền cấp `editor` cũng phải dựa trên policy, không cho người nhận tự thay đổi `roleId` bằng mass assignment hay sửa API `PATCH /users/:id`.
+Granting `editor` must itself be governed by policy; never let recipients alter `roleId` via mass assignment or `PATCH /users/:id`.
 
-## 12. Ma trận kiểm thử: ít role hơn nhưng quyền không rộng hơn
+## 12. Testing Matrix: Fewer Roles Without Broader Access
 
-Giả sử role definition mới gồm `viewer`, `editor` và `approver`, được gán theo tenant:
+Assume new role definitions `viewer`, `editor`, and `approver`, assigned per tenant:
 
-- Minh: editor active tại `T-A`, owner tài liệu `D-1`.
-- Lan: editor active tại `T-A`, owner tài liệu `D-2`.
-- Hoa: editor active tại `T-B`, owner tài liệu `D-3`.
-- Bình: approver active tại `T-A`.
+- Minh: active editor in `T-A`, owner of document `D-1`.
+- Lan: active editor in `T-A`, owner of document `D-2`.
+- Hoa: active editor in `T-B`, owner of document `D-3`.
+- Bình: active approver in `T-A`.
 - `D-1`: tenant `T-A`, owner Minh, creator Minh, draft, normal, project `P-1`.
 - `D-2`: tenant `T-A`, owner Lan, creator Lan, draft, restricted, project `P-2`.
 - `D-3`: tenant `T-B`, owner Hoa, creator Hoa, draft, normal, project `P-3`.
 - `D-4`: tenant `T-A`, owner Minh, creator Lan, pending, normal, project `P-1`.
 
-| Request | Kết quả mong đợi | Lý do |
+| Request | Expected Outcome | Reason |
 | --- | --- | --- |
-| Minh đọc `D-1` | Permit | Editor active cùng tenant, normal |
-| Minh sửa `D-1` | Permit | Editor, owner, draft |
-| Lan sửa `D-1` không có project grant | Deny | Cùng role/tenant nhưng không owner hoặc editor project |
-| Lan sửa `D-1` có project grant `P-1` hợp lệ | Permit | Quan hệ per-project được xác minh; document draft |
-| Hoa sửa `D-1` | Deny | Khác tenant, role của `T-B` không có hiệu lực ở `T-A` |
-| Minh đọc `D-2` | Deny | Restricted, không owner |
-| Lan sửa `D-2` chưa step-up | Deny | Context chưa đạt |
-| Lan sửa `D-2` đã step-up | Permit | Editor, owner, draft, step-up |
-| Minh sửa `D-4` | Deny | Tài liệu pending, không còn draft |
-| Bình phê duyệt `D-4` | Permit | Approver active, pending, không phải creator |
-| Lan được thêm role approver và cố duyệt `D-4` | Deny | Lan là creator, dynamic SoD chặn |
-| Minh dùng ID `D-3` | Deny | Không có membership tại `T-B` |
-| Minh gọi `role.grant` không có permission | Deny | Action không được explicit allow |
-| PDP/PIP không tải được grant | Không thực thi | Không suy ra grant từ role |
+| Minh reads `D-1` | Permit | Active editor in same tenant, normal |
+| Minh edits `D-1` | Permit | Editor, owner, draft |
+| Lan edits `D-1` without project grant | Deny | Same role/tenant yet neither owner nor project editor |
+| Lan edits `D-1` with valid `P-1` grant | Permit | Per-project relation verified; draft doc |
+| Hoa edits `D-1` | Deny | Different tenant; `T-B` role invalid in `T-A` |
+| Minh reads `D-2` | Deny | Restricted, not owner |
+| Lan edits `D-2` without step-up | Deny | Context unmet |
+| Lan edits `D-2` with step-up | Permit | Editor, owner, draft, step-up |
+| Minh edits `D-4` | Deny | Document is pending, no longer draft |
+| Bình approves `D-4` | Permit | Active approver, pending, not creator |
+| Lan gets approver role and tries approving `D-4` | Deny | Lan is creator; dynamic SoD blocks |
+| Minh uses ID `D-3` | Deny | No membership in `T-B` |
+| Minh calls `role.grant` without permission | Deny | Action not explicitly allowed |
+| PDP/PIP fails to load grants | No execution | Never infer grants from role |
 
-**Lưu ý:** mã minh họa ở mục 8 chưa tự diễn tả mọi cách chuyển từ `document.update` sang phê duyệt. Đây là những action khác nhau; mỗi test phải gọi policy đúng action, không sử dụng Permit của một action để thay thế action khác.
+**Note:** the illustrative code in Section 8 does not cover transitions from `document.update` to approval. Those are distinct actions; each test must invoke the policy with the exact action rather than substituting a Permit from another action.
 
-### Những test quan trọng khi migration
+### Critical Migration Tests
 
-- Role của cùng subject tại `T-A` không được “rơi” vào quyết định tại `T-B`.
-- User cùng role và tenant nhưng khác owner không được tự động sửa resource của nhau.
-- Thu hồi project grant làm mất Permit tương ứng, dù role `editor` vẫn còn.
-- Role hierarchy không cấp permission mới ngoài ý muốn, nhất là quyền cấp role/chuyển owner.
-- Thay permission của `editor` không bất ngờ mở quyền trên mọi tenant có editor.
-- Audit của các request Deny/Permit và các lần gán/thu hồi role còn truy vết được.
-- Cache decision/role assignment được invalidation hoặc đảm bảo độ mới theo rủi ro.
-- API list, search, export, signed URL và job nền bảo vệ đúng tập dữ liệu, không chỉ endpoint đọc một document.
-- Lỗi PDP/PIP, thiếu owner/tenant hoặc response policy không đáng tin đều **không cấp quyền**.
+- The same subject's role in `T-A` must never "bleed" into decisions in `T-B`.
+- Users with the same role and tenant yet different owners must not edit each other's resources.
+- Revoking a project grant removes the corresponding Permit even while the `editor` role stays.
+- Role hierarchies must not grant unexpected permissions, especially role-grant or ownership-transfer rights.
+- Editing `editor` permissions must not unexpectedly widen access across every tenant holding `editor`.
+- Audit logs for Deny/Permit decisions and role grants/revocations remain traceable.
+- Decision/role-assignment caches invalidate or enforce freshness aligned with risk.
+- List, search, export, signed URLs, and background jobs protect the right datasets, not only single-document read endpoints.
+- PDP/PIP failures, missing owner/tenant, or untrusted policy responses **never grant access**.
 
-## 13. Bài tập thiết kế lại role explosion
+## 13. Redesign Exercise for Role Explosion
 
-Một SaaS bán hàng có:
+A sales SaaS has:
 
 ~~~text
 sales_reader_T-A
@@ -721,55 +721,55 @@ sales_editor_T-A_project18
 ...
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Người dùng chỉ được thao tác trên tenant đang có membership active.
-2. `sales_editor` được sửa deal thuộc project mình tham gia và còn `draft`.
-3. `sales_approver` được duyệt deal `pending` trong giới hạn tiền được cấp; không tự duyệt deal do mình tạo.
-4. Khu vực `north/south` chỉ giới hạn dữ liệu khi ứng dụng/tenant có chính sách phân vùng vùng.
-5. Người dùng có thể giữ nhiều role ở những tenant khác nhau, nhưng role tại tenant này không mở quyền tenant khác.
+1. Users may act only in tenants where they hold active membership.
+2. `sales_editor` may edit deals in projects they participate in while still `draft`.
+3. `sales_approver` may approve `pending` deals within their assigned monetary limit; no self-approval of deals they created.
+4. `north/south` regions restrict data only when the app/tenant enforces regional partitioning.
+5. Users may hold different roles across tenants, yet roles in one tenant never open access in another.
 
-### Câu hỏi
+### Questions
 
-1. Những chiều nào nên giữ trong role definition, chiều nào nên chuyển thành scope, attribute hoặc relationship?
-2. Nếu có 3 loại chức năng, 10 tenant và 5 khu vực, việc tạo mọi tổ hợp thành role sẽ cần bao nhiêu role definition?
-3. Mô hình dữ liệu nào cho phép user là editor tại `T-A` và viewer tại `T-B` mà không tạo thêm role mới?
-4. Policy `deal.approve` cần điều kiện SoD và hạn mức nào?
-5. Vì sao gộp `sales_editor_T-A` và `sales_editor_T-B` thành `sales_editor` mà không kiểm tra tenant là lỗi nghiêm trọng?
-6. Những ca test nào chứng minh quá trình migration không tạo quyền mới ngoài ý muốn?
+1. Which dimensions belong in role definitions, and which should move to scope, attributes, or relationships?
+2. With 3 functions, 10 tenants, and 5 regions, how many role definitions are created if every combination becomes a role?
+3. Which data model lets a user be editor in `T-A` and viewer in `T-B` without minting new roles?
+4. Which SoD and monetary limit checks does `deal.approve` need?
+5. Why is merging `sales_editor_T-A` and `sales_editor_T-B` into `sales_editor` without tenant checks a severe flaw?
+6. Which tests prove migration introduced no unintended privileges?
 
-### Gợi ý lời giải
+### Solution Hints
 
-1. Giữ role `sales_reader`, `sales_editor`, `sales_approver` theo chức năng; tenant ở assignment; project ở relationship; vùng, trạng thái, hạn mức ở thuộc tính/policy.
-2. Nếu thực sự tạo toàn bộ tổ hợp: `3 × 10 × 5 = 150` role definition. Không phải SaaS nào cũng cần mọi tổ hợp.
-3. Bảng `tenant_role_assignments(user_id, tenant_id, role_id)` liên kết `tenant_memberships`.
-4. Membership active đúng tenant, role approver, deal pending, amount trong limit theo đơn vị tiền phù hợp, `createdBy != actor.id`, không có ràng buộc khác chặn.
-5. Role tên chung chỉ mô tả permission; thiếu tenant guard sẽ gây cross-tenant access.
-6. Test role-permission, owner/project scope, tenant, trạng thái, amount, SoD, thu hồi grant, cache, PDP/PIP failure, bulk/export/job.
+1. Keep functional roles `sales_reader`, `sales_editor`, `sales_approver`; move tenant to assignments; project to relationships; region, state, and limits to attributes/policies.
+2. If all combinations are materialized: `3 × 10 × 5 = 150` role definitions. Not every SaaS uses every combination.
+3. `tenant_role_assignments(user_id, tenant_id, role_id)` linked to `tenant_memberships`.
+4. Active membership in right tenant, approver role, pending deal, amount within limit in matching currency, `createdBy != actor.id`, and no blocking constraints.
+5. A shared role name describes only permissions; omitting tenant guards causes cross-tenant access.
+6. Test role-permissions, owner/project scope, tenant, state, amount, SoD, grant revocation, caches, PDP/PIP failure, and bulk/export/job paths.
 
-### Bài tập thực hành ngắn
+### Short Practical Exercise
 
-Viết một bảng policy gồm các cột `subject role`, `action`, `tenant membership`, `resource relationship`, `context` và `expected decision` cho các trường hợp: editor cùng project; editor khác project; approver tự duyệt; approver vượt hạn mức; user có role chỉ ở tenant khác.
+Write a policy table with columns `subject role`, `action`, `tenant membership`, `resource relationship`, `context`, and `expected decision` for: editor in same project; editor in different project; approver self-approving; approver exceeding limit; and user holding a role only in another tenant.
 
-**Tiêu chí đạt:** mô hình mới có ít role definition hơn, nhưng mỗi Permit vẫn chứng minh được **subject – action – resource – context** phù hợp. Sự đơn giản về cấu trúc **không được đánh đổi bằng quyền rộng hơn**.
+**Success criteria:** the new model has fewer role definitions, yet every Permit proves the exact **subject – action – resource – context**. Structural simplicity **must never be traded for broader privileges**.
 
-## 14. Checklist thiết kế RBAC tránh bùng nổ vai trò
+## 14. Checklist for Designing RBAC Without Role Explosion
 
-- [ ] Role definition đại diện cho chức năng ổn định, không mã hóa mọi tenant/project/trạng thái.
-- [ ] Quyền nghiệp vụ được biểu diễn thành action chuẩn và permission rõ nghĩa.
-- [ ] Gán role có scope đúng tenant; membership có trạng thái và cơ chế thu hồi.
-- [ ] Thuộc tính động được kiểm tra bằng ABAC dựa trên dữ liệu tin cậy.
-- [ ] Quan hệ per-object/per-project được biểu diễn bằng ReBAC/ACL hoặc grant có scope.
-- [ ] Role hierarchy chỉ được dùng khi permission thật sự bao hàm; đã kiểm tra role xung đột và SoD.
-- [ ] Không dùng superadmin để che thiếu sót thiết kế hoặc ngoại lệ không có thời hạn.
-- [ ] PDP/PEP đánh giá đồng thời role, tenant, owner/quan hệ và context; mặc định Deny.
-- [ ] Không tin `roleId`, `tenantId`, `ownerId` hay context nhạy cảm do client tự khai.
-- [ ] API list/search/export/bulk/job/attachment dùng cùng nguyên tắc authorization.
-- [ ] Kiểm tra TOCTOU, quyền bị thu hồi, decision cache và version của policy.
-- [ ] Có owner quản lý role, quy trình đề xuất/grant/revoke, audit và review định kỳ.
-- [ ] Migration có inventory, ma trận chênh lệch, shadow evaluation, rollout và rollback an toàn.
-- [ ] Không xóa role cũ khi chưa xác minh assignment/phụ thuộc; không mở quyền ngoài ý muốn.
+- [ ] Role definitions represent stable functions without hardcoding every tenant, project, or state.
+- [ ] Business rights are modeled as canonical actions and clear permissions.
+- [ ] Role assignments are tenant-scoped; memberships have status and revocation controls.
+- [ ] Dynamic attributes are checked via ABAC using trusted data.
+- [ ] Per-object/per-project relationships use ReBAC/ACLs or scoped grants.
+- [ ] Role hierarchies are used only when permissions truly nest; role conflicts and SoD are verified.
+- [ ] Superadmin is never used to hide design flaws or unbounded exceptions.
+- [ ] PDP/PEP evaluates role, tenant, owner/relationship, and context together; default Deny.
+- [ ] Never trust client-asserted `roleId`, `tenantId`, `ownerId`, or sensitive context.
+- [ ] List/search/export/bulk/job/attachment APIs follow the same authorization rules.
+- [ ] Test TOCTOU, revoked grants, decision caches, and policy versioning.
+- [ ] Maintain role owners, propose/grant/revoke workflows, auditing, and periodic reviews.
+- [ ] Migrations include inventory, discrepancy matrix, shadow evaluation, safe rollout, and safe rollback.
+- [ ] Never delete legacy roles before verifying assignments/dependencies; never widen privileges unintentionally.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Role explosion** là hậu quả của việc dùng role để mã hóa quá nhiều chiều khác nhau — chức năng, tenant, vùng, project, owner, hạn mức và ngoại lệ — khiến RBAC khó mở rộng, khó review và dễ cấp sai quyền. Cách xử lý không phải chỉ **giảm số role bằng mọi giá**, mà là **đặt đúng thông tin vào đúng mô hình**: role cho chức năng, assignment cho tenant/scope, ABAC cho điều kiện động, ReBAC/ACL cho quan hệ tài nguyên, policy cho quy tắc kết hợp. Mọi request vẫn phải được xác thực và được **PEP tại server** thực thi theo **subject – action – resource – context**, với **deny by default**, audit, kiểm thử cross-tenant/ownership và kiểm soát thu hồi quyền. Giảm role thành công là khi hệ thống **dễ hiểu hơn mà không nới rộng phạm vi được phép**.
+**Role explosion** is the consequence of encoding too many dimensions inside roles—function, tenant, region, project, owner, limits, and exceptions—making RBAC hard to scale, hard to review, and prone to mis-grants. The remedy is not merely **cutting role counts at all costs**, but **placing each piece of information in the right model**: roles for functions, assignments for tenant/scope, ABAC for dynamic conditions, ReBAC/ACLs for resource relationships, and policies for combining rules. Every request must still be authenticated and enforced by a **server-side PEP** across **subject – action – resource – context**, with **deny by default**, auditing, cross-tenant/ownership tests, and revocation controls. Role reduction succeeds when the system becomes **simpler to reason about without widening permitted access**.

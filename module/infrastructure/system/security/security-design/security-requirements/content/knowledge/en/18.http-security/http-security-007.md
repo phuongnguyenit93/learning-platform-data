@@ -1,214 +1,214 @@
 # Referrer-Policy
 
-## 1. Vấn đề bảo mật cần giải quyết
+## 1. The security problem to solve
 
-Khi trình duyệt tải một tài nguyên hoặc điều hướng từ trang hiện tại tới trang khác, request có thể chứa header Referer cho biết nguồn của hành động đó.
+When a browser loads a resource or navigates from the current page to another page, the request may include a Referer header indicating the origin of that action.
 
-Nếu nguồn có đường dẫn hoặc query nhạy cảm, thông tin này có thể đi tới một hệ thống không cần biết nó.
+If the source contains sensitive paths or query parameters, this information may reach a system that does not need to know it.
 
-Ví dụ URL trang nguồn:
+Example source page URL:
 
 ```text
 https://portal.example/reports/customer-482?case=internal-review
 ```
 
-Trang này có liên kết tới dịch vụ hỗ trợ, ảnh từ một nhà cung cấp hoặc tài nguyên theo dõi. Nếu request gửi cả đường dẫn và query của trang nguồn, bên nhận có thể biết mã khách hàng hoặc ngữ cảnh xử lý nội bộ.
+This page contains links to a support service, images from a vendor, or tracking resources. If the request sends both the path and query of the source page, the receiver can learn the customer ID or internal processing context.
 
-Referrer-Policy là cơ chế để ứng dụng quy định mức thông tin nguồn được gửi trong những request liên quan. Tên response header viết là Referrer-Policy; tên request header lịch sử là Referer, với cách viết thiếu một chữ r. Cơ chế và tên gọi được mô tả trong [tài liệu header Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy).
+Referrer-Policy is the mechanism for an application to specify how much source information is sent in related requests. The response header name is spelled `Referrer-Policy`; the historical request header name is `Referer`, spelled missing one `r`. The mechanism and naming are described in the [Referrer-Policy header documentation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy).
 
-Đối với thiết kế yêu cầu bảo mật, câu hỏi không chỉ là “đã có header chưa”, mà là:
+For security requirements design, the question is not just "is the header present", but:
 
-> Những đích nào được biết thông tin gì về URL nguồn, trong loại request nào, và quyết định đó có được duy trì qua mọi đường tạo request hay không?
+> Which targets are allowed to know what about the source URL, in which types of requests, and is that decision maintained across all request-generating paths?
 
-### 1.1. Tài sản và hậu quả
+### 1.1. Assets and consequences
 
-Các dữ liệu có thể trở nên nhạy cảm khi nằm trong URL nguồn:
+Data that can become sensitive when placed in source URLs:
 
-- Mã hồ sơ, mã khách hàng hoặc số đơn hàng.
-- Từ khóa tìm kiếm thể hiện thông tin cá nhân.
-- Tên dự án nội bộ trong path.
-- Tenant hoặc tổ chức được nhận diện trong hostname.
-- Token tạm thời hoặc mã khôi phục nếu hệ thống đưa chúng vào query.
-- Thông tin nghiệp vụ không cần chia sẻ với nhà cung cấp tài nguyên.
+- Case IDs, customer IDs, or order numbers.
+- Search keywords revealing personal information.
+- Internal project names in the path.
+- Tenants or organizations identifiable in the hostname.
+- Temporary tokens or recovery codes if the system places them in the query.
+- Business details that do not need to be shared with asset providers.
 
-Hậu quả không nhất thiết là chiếm tài khoản. Chỉ việc metadata nghiệp vụ xuất hiện trong log của bên thứ ba cũng có thể vi phạm yêu cầu tối thiểu hóa dữ liệu.
+Consequences do not necessarily involve account takeover. Simply having business metadata appear in third-party logs can violate data minimization requirements.
 
-### 1.2. Không đưa bí mật vào URL rồi chỉ dựa vào header
+### 1.2. Do not put secrets in URLs and rely solely on the header
 
-Referrer-Policy chỉ xử lý một kênh truyền thông tin nguồn. Nó không xóa URL khỏi lịch sử, log của server nhận request gốc, telemetry hoặc code JavaScript trong trang.
+Referrer-Policy addresses only one channel transmitting source information. It does not remove URLs from history, original receiving server logs, telemetry, or JavaScript running on the page.
 
-Do đó, thiết kế nên giảm dữ liệu nhạy cảm trong URL ngay từ đầu. Nếu một giao thức buộc dùng mã tạm thời trong URL, cần quản lý vòng đời, cách tiêu thụ mã, tài nguyên bên thứ ba và những kênh ghi nhận dữ liệu theo hợp đồng riêng.
+Therefore, design should minimize sensitive data in URLs from the start. If a protocol forces temporary codes in URLs, lifecycle, code consumption, third-party assets, and URL-recording channels must be managed under separate contracts.
 
-## 2. Phân biệt URL nguồn, URL đích và origin
+## 2. Distinguishing source URL, target URL, and origin
 
-### 2.1. URL đích vẫn được gửi tới server đích
+### 2.1. The target URL is still sent to the target server
 
-Xét hành động:
+Consider the action:
 
 ```text
-Trang nguồn:
+Source page:
 https://portal.example/account?view=private
 
-Liên kết đích:
+Target link:
 https://support.example/help?ticket=123
 ```
 
-Ngay cả khi không gửi Referer, server support.example vẫn nhận đường dẫn và query của chính request tới nó.
+Even when no Referer is sent, the `support.example` server still receives the path and query of the request sent to it.
 
-Nếu ứng dụng chủ động đưa dữ liệu nhạy cảm vào URL đích, chẳng hạn:
+If the application actively puts sensitive data into the target URL, such as:
 
 ```text
-https://support.example/help?sourceUrl=<URL-nguồn-đầy-đủ>
+https://support.example/help?sourceUrl=<full-source-URL>
 ```
 
-thì Referrer-Policy không loại bỏ tham số sourceUrl đó.
+then Referrer-Policy does not strip that `sourceUrl` parameter.
 
-Yêu cầu phải phân biệt “không gửi metadata referrer” với “không gửi dữ liệu nhạy cảm theo bất kỳ cách nào”.
+Requirements must distinguish "not sending referrer metadata" from "not sending sensitive data by any means".
 
-### 2.2. Origin không phải toàn bộ URL
+### 2.2. Origin is not the full URL
 
-Với ví dụ:
+Given the example:
 
 ```text
 https://portal.example:8443/reports/42?view=private#details
 ```
 
-origin tương ứng gồm scheme, host và port. Một dạng referrer chỉ-origin có thể được serialize thành:
+the corresponding origin consists of scheme, host, and port. An origin-only referrer form can be serialized as:
 
 ```text
 https://portal.example:8443/
 ```
 
-Thông tin path và query không còn trong biểu diễn chỉ-origin.
+Path and query information are no longer present in the origin-only representation.
 
-Tuy nhiên, origin vẫn có thể tiết lộ dữ liệu. Nếu tenant nằm trong hostname như tenant-a.portal.example, chỉ gửi origin cũng đã chia sẻ dấu hiệu về tenant đó.
+However, the origin can still disclose data. If the tenant sits in the hostname such as `tenant-a.portal.example`, sending just the origin still shares an indicator of that tenant.
 
-### 2.3. Same-origin không đồng nghĩa với cùng tổ chức
+### 2.3. Same-origin does not mean same organization
 
-Những URL sau khác origin với https://portal.example:
+The following URLs differ in origin from `https://portal.example`:
 
-| URL | Yếu tố khác |
+| URL | Differing factor |
 |---|---|
-| https://api.portal.example | Host |
-| https://portal.example:8443 | Port khác cổng HTTPS mặc định |
-| http://portal.example | Scheme |
+| `https://api.portal.example` | Host |
+| `https://portal.example:8443` | Port differs from default HTTPS port |
+| `http://portal.example` | Scheme |
 
-Một subdomain do cùng công ty sở hữu vẫn có thể là cross-origin. Ngược lại, nhiều đường dẫn phục vụ bởi các nhóm khác nhau có thể ở cùng origin.
+A subdomain owned by the same company can still be cross-origin. Conversely, multiple paths served by different teams can share the same origin.
 
-Vì vậy, lựa chọn policy phải dựa vào ranh giới dữ liệu và kiến trúc thật, không chỉ dựa vào tên tổ chức.
+Therefore, policy selection must be based on actual data boundaries and architecture, not merely organizational naming.
 
-### 2.4. “Đầy đủ” trong Referer có giới hạn
+### 2.4. "Full" in Referer has limits
 
-URL dùng làm referrer được loại bỏ fragment và thông tin user/password. “Đầy đủ” trong phần so sánh dưới đây có nghĩa là có thể gồm path và query, không phải mọi thành phần của URL ban đầu. Quy tắc này nằm trong [thuật toán chuẩn hóa referrer của W3C](https://w3c.github.io/webappsec-referrer-policy/#strip-url).
+URLs used as referrers have fragments and user/password info stripped. "Full" in the comparison below means it may include path and query, not every component of the original URL. This rule is in the [W3C referrer stripping algorithm](https://w3c.github.io/webappsec-referrer-policy/#strip-url).
 
-Không nên suy ra rằng fragment là nơi lưu bí mật an toàn. Script trong trang vẫn có thể đọc nó và truyền đi bằng một kênh khác.
+Do not infer that fragments are a safe place to store secrets. Scripts on the page can still read them and transmit them over another channel.
 
-## 3. So sánh các giá trị policy
+## 3. Comparing policy values
 
-Bảng dưới dùng một trang nguồn HTTPS thông thường và ba loại đích. “Đầy đủ” là URL nguồn đã được chuẩn hóa như mô tả ở trên; “Origin” không chứa path/query; “Không” nghĩa không gửi Referer.
+The table below uses a typical HTTPS source page and three target types. "Full" is the stripped source URL as described above; "Origin" omits path/query; "None" means no Referer is sent.
 
-| Policy | Cùng origin | Khác origin qua HTTPS | Đích HTTP công khai |
+| Policy | Same origin | Cross-origin over HTTPS | Public HTTP target |
 |---|---|---|---|
-| no-referrer | Không | Không | Không |
-| same-origin | Đầy đủ | Không | Không |
+| no-referrer | None | None | None |
+| same-origin | Full | None | None |
 | origin | Origin | Origin | Origin |
-| strict-origin | Origin | Origin | Không |
-| origin-when-cross-origin | Đầy đủ | Origin | Origin |
-| strict-origin-when-cross-origin | Đầy đủ | Origin | Không |
-| no-referrer-when-downgrade | Đầy đủ | Đầy đủ | Không |
-| unsafe-url | Đầy đủ | Đầy đủ | Đầy đủ |
+| strict-origin | Origin | Origin | None |
+| origin-when-cross-origin | Full | Origin | Origin |
+| strict-origin-when-cross-origin | Full | Origin | None |
+| no-referrer-when-downgrade | Full | Full | None |
+| unsafe-url | Full | Full | Full |
 
-Ngữ nghĩa các giá trị được định nghĩa trong [Referrer Policy của W3C](https://w3c.github.io/webappsec-referrer-policy/#referrer-policies).
+Value semantics are defined in the [W3C Referrer Policy specification](https://w3c.github.io/webappsec-referrer-policy/#referrer-policies).
 
-Đây là mức thông tin policy cho phép, không phải cam kết mọi request thực tế luôn có header đó. Điều kiện request, trạng thái trình duyệt hoặc thiết lập bảo vệ riêng tư có thể làm thông tin được gửi ít hơn. Những trường hợp đặc biệt như địa chỉ local đáng tin không được mô hình hóa bằng cột HTTP công khai này.
+This is the level of information the policy permits, not a guarantee that every actual request always carries that header. Request conditions, browser state, or privacy settings may cause less information to be sent. Special cases such as trusted local addresses are not modeled by this public HTTP column.
 
-### 3.1. Không xếp mọi policy theo một thang đơn giản
+### 3.1. Do not rank every policy on a single simple scale
 
-Hai yêu cầu có thể khác nhau:
+Two requirements can differ:
 
-- Không chia sẻ path/query cho đích bên ngoài.
-- Không gửi bất kỳ thông tin nguồn nào tới đích không được bảo vệ.
+- Do not share path/query with external targets.
+- Do not send any source information to unprotected targets.
 
-Một policy có thể tốt hơn ở tiêu chí thứ nhất nhưng không tốt hơn ở tiêu chí thứ hai. Vì vậy, không nên chỉ gắn nhãn “mạnh” hoặc “yếu” mà không nói rõ thông tin và đích đang xét.
+One policy may perform better on the first criterion yet worse on the second. Thus, do not merely label policies "strong" or "weak" without specifying the data and targets being evaluated.
 
-Khi xét một ngoại lệ, hãy ghi lại chính xác nó cho phép lộ thêm thành phần nào và tới đâu.
+When reviewing an exception, record precisely which additional components it exposes and to where.
 
-### 3.2. Không phụ thuộc ngầm vào mặc định
+### 3.2. Do not implicitly depend on defaults
 
-Dù các môi trường trình duyệt có policy mặc định, yêu cầu sản phẩm nên công bố giá trị dự kiến một cách tường minh và kiểm chứng trên tập client được hỗ trợ.
+Even though browser environments have default policies, product requirements should explicitly declare the expected value and verify it on the supported client set.
 
-Nếu chỉ ghi “dùng mặc định của browser”, một thay đổi môi trường hoặc một cấu hình khác có thể làm hành vi không khớp cam kết dữ liệu của sản phẩm.
+If you only write "use browser default", an environment change or another configuration can cause behavior to diverge from the product's data commitments.
 
-Cũng không nên coi giá trị sai chính tả là cấu hình bảo mật thành công. Kiểm tra header phải bao gồm đúng tên, đúng giá trị và hiệu lực thực tế.
+Nor should a misspelled value be treated as a successful security configuration. Header checks must verify exact name, exact value, and actual effect.
 
-## 4. Chọn policy từ yêu cầu dữ liệu
+## 4. Selecting policies from data requirements
 
-Các lựa chọn trong phần này là ví dụ thiết kế cho một sản phẩm giả định, không phải policy bắt buộc cho mọi ứng dụng.
+Choices in this section are design examples for a hypothetical product, not mandatory policies for every application.
 
-### 4.1. Trang công khai thông thường
+### 4.1. Typical public pages
 
-Một trang nội dung có thể cần:
+A content page may need:
 
-- Giữ thông tin đường dẫn cho một số phân tích điều hướng nội bộ.
-- Không gửi path/query tới bên ngoài.
-- Không gửi referrer khi điều hướng từ HTTPS tới HTTP công khai.
+- Keep path info for some internal navigation analytics.
+- Do not send path/query externally.
+- Do not send referrers when navigating from HTTPS to public HTTP.
 
-Theo ma trận ở trên, nhóm yêu cầu đó có thể phù hợp với:
+Per the matrix above, this requirement group can fit:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Nhưng nếu hostname đã chứa tenant nhạy cảm, việc chia sẻ origin vẫn cần được đánh giá. Không nên dùng policy này chỉ vì tên có chữ strict.
+Yet if hostnames contain sensitive tenants, sharing the origin still requires evaluation. Do not pick this policy merely because the name contains the word `strict`.
 
-### 4.2. Trang tài khoản và hồ sơ nhạy cảm
+### 4.2. Sensitive account and profile pages
 
-Nếu trang không có nhu cầu gửi thông tin nguồn cho bất kỳ request nào, một lựa chọn thiết kế là:
+If a page has no need to send source info for any request, one design choice is:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Điều này còn ảnh hưởng tới request cùng origin theo ma trận, nên các tính năng đang dựa vào Referer cần được đánh giá trước khi triển khai.
+This also affects same-origin requests per the matrix, so features relying on Referer must be evaluated before rollout.
 
-Yêu cầu không nên chỉ áp dụng cho URL trang chính. Các trang lỗi, trạng thái hết phiên hoặc màn hình trung gian cũng có thể chứa ngữ cảnh nhạy cảm và tạo request ra ngoài.
+Requirements should not apply only to main page URLs. Error pages, session-expired states, or intermediate screens can also contain sensitive context and trigger outbound requests.
 
-### 4.3. Chỉ giữ referrer trong cùng origin
+### 4.3. Keep referrers within the same origin only
 
-Nếu sản phẩm cần thông tin nguồn nội bộ nhưng không có lý do chia sẻ origin với bên ngoài, có thể đánh giá:
+If the product needs internal source info yet has no reason to share origins externally, you can evaluate:
 
 ```http
 Referrer-Policy: same-origin
 ```
 
-Điểm cần lưu ý là “nội bộ” ở đây gắn với origin. Path/query vẫn có thể đến các endpoint khác cùng origin, bao gồm những endpoint có log hoặc telemetry do nhóm khác quản lý.
+Note that "internal" here is tied to origin. Path/query can still reach other endpoints on the same origin, including endpoints with logs or telemetry managed by other teams.
 
-Yêu cầu tối thiểu hóa dữ liệu phải xét cả những nơi đó.
+Data minimization requirements must consider those locations as well.
 
-### 4.4. Origin tối thiểu cho mọi request được phép
+### 4.4. Minimal origin for all permitted requests
 
-Một sản phẩm có thể chỉ cần biết site nguồn, không cần path/query kể cả cùng origin. Khi đó strict-origin là một lựa chọn cần xem xét.
+A product may only need to know the source site, without path/query even on same-origin. In that case `strict-origin` is an option to consider.
 
-Điều quan trọng là mô tả nhu cầu trước rồi đối chiếu bảng ngữ nghĩa. Không chọn policy theo thói quen rồi cố giải thích rằng mọi luồng đều cần hành vi đó.
+What matters is describing the need first and then consulting the semantics table. Do not choose a policy out of habit and then try to argue every flow needs that behavior.
 
-### 4.5. Ngoại lệ cần có chủ sở hữu
+### 4.5. Exceptions must have owners
 
-Nếu tích hợp yêu cầu referrer chi tiết hơn, cần ghi rõ:
+If an integration requires a more detailed referrer, specify:
 
-- Thành phần nào cần thông tin.
-- Đích nhận và những trường dữ liệu có thể xuất hiện.
-- Lý do không dùng cơ chế xác thực hoặc truyền metadata rõ ràng hơn.
-- Phạm vi trang hoặc request được áp dụng.
-- Người phê duyệt về dữ liệu và thời hạn xem xét lại.
-- Tiêu chí kiểm chứng không ảnh hưởng các trang nhạy cảm.
+- Which component needs the information.
+- Receiving target and which data fields may appear.
+- Why a clearer authentication or metadata-passing mechanism is not used.
+- Scope of pages or requests where it applies.
+- Data approver and review date.
+- Verification criteria ensuring sensitive pages are unaffected.
 
-Không thay policy toàn site sang unsafe-url chỉ để sửa một tích hợp không được phân tích đầy đủ.
+Do not change site-wide policy to `unsafe-url` just to fix an insufficiently analyzed integration.
 
-## 5. Cách chuyển policy tới trình duyệt
+## 5. Delivering policies to browsers
 
 ### 5.1. Response header
 
-Một HTML response có thể chứa:
+An HTML response may contain:
 
 ```http
 HTTP/1.1 200 OK
@@ -216,57 +216,57 @@ Content-Type: text/html; charset=utf-8
 Referrer-Policy: no-referrer
 ```
 
-Thiết kế có thể chọn edge, web server hoặc middleware làm nơi quản lý header. Cần xác định một nguồn cấu hình có thẩm quyền để tránh nhiều lớp tự gắn những giá trị khác nhau.
+The design may select edge, web server, or middleware to manage the header. An authoritative configuration source must be defined to prevent multiple layers from independently attaching different values.
 
-Đây là response header. Nó không xóa Referer đã có trong request đi vào server trước đó. Vì vậy, gắn no-referrer ở trang đích không thu hồi được dữ liệu mà trang đích đã nhận.
+This is a response header. It does not erase a Referer already present in the incoming request to the server. Thus, setting `no-referrer` on a landing page does not undo data that landing page already received.
 
-### 5.2. Meta trong HTML
+### 5.2. Meta in HTML
 
-Một cách biểu diễn trong tài liệu:
+A representation inside the document:
 
 ```html
 <head>
   <meta name="referrer" content="no-referrer">
-  <title>Thông tin tài khoản</title>
+  <title>Account information</title>
 </head>
 ```
 
-Đây là meta name=referrer, không phải một http-equiv tùy ý.
+This is `meta name=referrer`, not an arbitrary `http-equiv`.
 
-Nếu chọn cơ chế meta, cần đặt sớm trước những tài nguyên có thể khởi phát request và kiểm tra thời điểm hiệu lực. Thêm meta sau khi request đã bắt đầu không thu hồi được thông tin đã gửi.
+If choosing the meta mechanism, place it early before resources that can initiate requests and verify when it takes effect. Adding meta after requests have started does not retract already-sent information.
 
-Để giảm cấu hình khó hiểu, một dự án có thể quy định header là nguồn chính; meta chỉ xuất hiện ở những trường hợp được thiết kế rõ.
+To reduce confusing configurations, a project may mandate headers as the primary source, with meta appearing only in explicitly designed cases.
 
-### 5.3. Thuộc tính theo phần tử
+### 5.3. Element-level attributes
 
-Một liên kết cụ thể có thể chọn:
+A specific link can select:
 
 ```html
 <a
   href="https://support.example/help"
   referrerpolicy="no-referrer"
 >
-  Mở trang hỗ trợ
+  Open support page
 </a>
 ```
 
-Một tài nguyên hình ảnh cũng có thể có policy theo phần tử:
+An image resource can also carry a per-element policy:
 
 ```html
 <img
   src="https://assets.example/banner.png"
-  alt="Thông tin hỗ trợ"
+  alt="Support information"
   referrerpolicy="no-referrer"
 >
 ```
 
-Các cơ chế HTML này được mô tả trong [HTML Standard về referrer policy attributes](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes).
+These HTML mechanisms are described in the [HTML Standard on referrer policy attributes](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes).
 
-Nếu mục tiêu là toàn trang không gửi thông tin nguồn, gắn thuộc tính trên một liên kết riêng không bao phủ các request còn lại.
+If the goal is for the entire page to send no source info, attaching the attribute on one individual link does not cover the remaining requests.
 
-### 5.4. rel=noreferrer và noopener
+### 5.4. rel=noreferrer and noopener
 
-Với một liên kết mở tab mới, có thể dùng:
+For a link opening a new tab, one can use:
 
 ```html
 <a
@@ -274,25 +274,25 @@ Với một liên kết mở tab mới, có thể dùng:
   target="_blank"
   rel="noopener noreferrer"
 >
-  Mở hỗ trợ trong tab mới
+  Open support in new tab
 </a>
 ```
 
-Trong thiết kế, cần phân biệt yêu cầu không gửi referrer với yêu cầu kiểm soát quan hệ opener của cửa sổ. Không nên thay một yêu cầu bằng tên một thuộc tính mà không xác định mục tiêu.
+In design, distinguish the requirement to omit referrers from the requirement to control the window opener relationship. Do not replace a requirement with an attribute name without defining the objective.
 
-Một wrapper tạo liên kết ngoài có thể thống nhất cả hai theo policy của ứng dụng. Tuy nhiên, wrapper đó vẫn cần kiểm tra URL đích và render nhãn an toàn; Referrer-Policy không giải quyết các trách nhiệm này.
+An external-link wrapper can unify both per application policy. However, that wrapper still needs to validate target URLs and render labels safely; Referrer-Policy does not handle those responsibilities.
 
-## 6. Override và policy có hiệu lực
+## 6. Overrides and effective policy
 
-### 6.1. Header tài liệu không phải sàn bất biến
+### 6.1. Document header is not an immutable floor
 
-Có nhiều điểm cấu hình: response header, meta, thuộc tính HTML, lựa chọn của một request và các xử lý trong chuỗi điều hướng.
+There are multiple configuration points: response headers, meta tags, HTML attributes, per-request options, and handling across navigation chains.
 
-Không nên giả định tất cả cơ chế luôn kết hợp theo quy tắc “giá trị nghiêm ngặt nhất thắng”. Chuẩn không cấm mọi chuyển sang policy ít hạn chế hơn. HTML cũng định nghĩa các tín hiệu theo ngữ cảnh xử lý, thay vì một phép so sánh đơn giản. Xem [phần downgrade policy của W3C](https://w3c.github.io/webappsec-referrer-policy/#downgrade) và [quy tắc xử lý trong HTML](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes).
+Do not assume all mechanisms always combine by a "strictest value wins" rule. The standard does not prohibit every transition to a less restrictive policy. HTML also defines signals by processing context rather than a simple comparison. See [W3C policy downgrade section](https://w3c.github.io/webappsec-referrer-policy/#downgrade) and [processing rules in HTML](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes).
 
-Hệ quả thiết kế: nếu policy trang là yêu cầu bảo mật, phải kiểm kê những override mà code ứng dụng có thể tạo, không chỉ kiểm tra header ở server.
+Design consequence: if page policy is a security requirement, overrides application code can create must be inventoried, not just checking server headers.
 
-### 6.2. Ví dụ fetch có policy riêng
+### 6.2. Example of fetch with its own policy
 
 ```javascript
 async function loadStatus() {
@@ -309,128 +309,128 @@ async function loadStatus() {
 }
 ```
 
-referrerPolicy là lựa chọn dành cho request trong Fetch API; nó khác với tự đặt một header tên Referer. Fetch Standard mô tả lựa chọn này trong [RequestInit và Request class](https://fetch.spec.whatwg.org/#request-class).
+`referrerPolicy` is a request option in the Fetch API; it differs from manually setting a header named `Referer`. The Fetch Standard describes this option in [RequestInit and Request class](https://fetch.spec.whatwg.org/#request-class).
 
-Ví dụ không xác định chính sách cookie, quyền truy cập API hoặc cache. Nếu chức năng cần những ràng buộc đó, phải đặc tả riêng.
+The example does not define cookie policies, API permissions, or caching. If the feature needs those constraints, they must be specified separately.
 
-Một dự án có thể quy định rằng wrapper fetch không cho phép caller tùy ý chọn policy ít hạn chế hơn phân loại dữ liệu của trang. Cần thực thi quy tắc đó trong code và kiểm tra các đường gọi bỏ qua wrapper.
+A project may stipulate that fetch wrappers disallow callers from arbitrarily choosing policies less restrictive than the page's data classification. That rule must be enforced in code and paths bypassing the wrapper must be checked.
 
-### 6.3. Không coi request không gửi cookie là không có referrer
+### 6.3. Do not treat cookie-less requests as referrer-less
 
-credentials và referrerPolicy là những lựa chọn khác nhau của request trong [Fetch Standard](https://fetch.spec.whatwg.org/#request-class).
+`credentials` and `referrerPolicy` are separate request options in the [Fetch Standard](https://fetch.spec.whatwg.org/#request-class).
 
-Một request không gửi credential vẫn có thể tiết lộ thông tin nguồn nếu policy cho phép. Ngược lại, không gửi Referer không làm request mất khả năng mang credential theo chính sách cookie hoặc xác thực khác.
+A request sending no credentials can still disclose source info if policy allows. Conversely, omitting Referer does not stop a request from carrying credentials under cookie or other authentication policies.
 
-Khi yêu cầu là “không chia sẻ dữ liệu với bên thứ ba”, cần kiểm kê các kênh truyền dữ liệu thay vì chỉ thay một option.
+When the requirement is "do not share data with third parties", inventory all data transmission channels rather than changing just one option.
 
-### 6.4. Tập policy cho phép của ứng dụng
+### 6.4. Application's allowed policy set
 
-Ứng dụng không nhất thiết phải mở mọi giá trị chuẩn cho mọi component.
+An application does not need to open every standard value to every component.
 
-Ví dụ một policy nội bộ chỉ cho phép:
-
-```text
-Trang công khai: strict-origin-when-cross-origin
-Trang nhạy cảm: no-referrer
-Ngoại lệ: phải được định danh và quản lý riêng
-```
-
-Tập này là lựa chọn của sản phẩm giả định. Lợi ích là giảm số cấu hình phải hiểu và giảm nguy cơ một component tự chọn unsafe-url để “làm tích hợp hoạt động”.
-
-## 7. Redirect, iframe, CSS và ứng dụng nhiều trang
-
-### 7.1. Theo dõi từng chặng redirect
-
-Xét một luồng:
+Example internal policy permitting only:
 
 ```text
-Trang tài khoản
-    → liên kết chuyển hướng nội bộ
-    → dịch vụ tracking
-    → trang hỗ trợ
+Public pages: strict-origin-when-cross-origin
+Sensitive pages: no-referrer
+Exceptions: must be identified and managed separately
 ```
 
-Nếu một chặng đã nhận thông tin nhạy cảm, policy ở chặng sau không thể xóa dữ liệu đó khỏi log chặng trước.
+This set is a choice of the hypothetical product. Its benefit is reducing the number of configurations to understand and reducing the risk of a component picking `unsafe-url` to "make an integration work".
 
-Trong Fetch, response redirect có thể cập nhật policy trước request tiếp theo. Vì vậy, không được chỉ quan sát request cuối và kết luận toàn chuỗi an toàn. Cơ chế cập nhật được mô tả trong [thuật toán redirect của Referrer Policy](https://w3c.github.io/webappsec-referrer-policy/#set-requests-referrer-policy-on-redirect).
+## 7. Redirects, iframes, CSS, and multi-page apps
 
-Đối với thiết kế yêu cầu, cần ghi lại những chặng được phép và thông tin tối đa mỗi chặng được nhận.
+### 7.1. Track each redirect hop
 
-### 7.2. Iframe có ranh giới tài liệu riêng
+Consider a flow:
 
-Có thể đặt referrerpolicy cho iframe để điều khiển request tải frame theo cơ chế của phần tử.
+```text
+Account page
+    → internal redirect link
+    → tracking service
+    → support page
+```
 
-Tuy nhiên, không nên suy ra rằng mọi request do tài liệu bên trong khởi tạo đều bị điều khiển vĩnh viễn bởi một thuộc tính ở trang cha. Nội dung trong frame có môi trường và policy liên quan riêng.
+If one hop has already received sensitive info, a policy at a later hop cannot erase that data from the earlier hop's logs.
 
-Khi nhúng một trang bên ngoài vào khu vực nhạy cảm, yêu cầu cần xem xét cả thông tin gửi lúc tải frame lẫn dữ liệu được trao đổi qua postMessage, URL hoặc script tích hợp. Chỉ thêm referrerpolicy không chứng minh toàn bộ tích hợp không lấy dữ liệu trang cha.
+In Fetch, a redirect response can update policy before the next request. Thus, do not observe only the final request and conclude the entire chain is safe. The update mechanism is described in the [Referrer Policy redirect algorithm](https://w3c.github.io/webappsec-referrer-policy/#set-requests-referrer-policy-on-redirect).
 
-### 7.3. CSS có thể khởi phát request
+For requirements design, document allowed hops and the maximum info each hop may receive.
 
-Request không chỉ đến từ thẻ a hoặc fetch trong JavaScript. Stylesheet có thể tham chiếu ảnh, font hoặc tài nguyên khác.
+### 7.2. Iframes have separate document boundaries
 
-Stylesheet bên ngoài có thể áp dụng policy từ response của chính nó; CSS inline sử dụng ngữ cảnh của tài liệu chủ. Đây là điểm cần lưu ý trong [tài liệu về tích hợp CSS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy#integration_with_css).
+`referrerpolicy` can be set on an iframe to control the frame-loading request per element rules.
 
-Hệ quả thiết kế là không giới hạn kiểm kê vào các liên kết người dùng bấm. Cần quan sát request phát sinh tự động khi trang tải hoặc giao diện thay đổi.
+However, do not infer that every request initiated by the inner document is permanently governed by an attribute on the parent page. Content inside the frame has its own environment and related policy.
 
-### 7.4. SPA chuyển sang trang nhạy cảm
+When embedding an external page in a sensitive area, requirements must consider both info sent when loading the frame and data exchanged via `postMessage`, URLs, or integration scripts. Adding `referrerpolicy` alone does not prove the overall integration does not read parent page data.
 
-Một SPA có thể tải shell công khai rồi chuyển sang màn hình có URL nhạy cảm mà không nhận HTML response mới.
+### 7.3. CSS can initiate requests
 
-Yêu cầu đặt theo nhóm trang phải tính đến mô hình đó. Không nên giả định một route phía client tự có response header riêng chỉ vì đường dẫn trên thanh địa chỉ đã thay đổi.
+Requests do not come only from `a` tags or JavaScript `fetch`. Stylesheets can reference images, fonts, or other resources.
 
-Có thể chọn một policy shell đáp ứng được các màn hình nhạy cảm, tách tài liệu hoặc thực hiện một cơ chế đã thiết kế rõ. Cần kiểm tra các request phát sinh ngay sau chuyển route, không chỉ lần tải đầu.
+External stylesheets can apply policy from their own responses; inline CSS uses the host document's context. This is highlighted in the [documentation on CSS integration](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy#integration_with_css).
 
-### 7.5. Tài liệu lỗi và callback
+Design consequence: do not limit the inventory to user-clicked links. Requests fired automatically on page load or UI updates must be observed.
 
-Những trang sau có thể được tạo bởi các thành phần khác nhau:
+### 7.4. SPAs navigating to sensitive screens
 
-- Trang 404 hoặc lỗi ứng dụng.
-- Trang bảo trì từ edge.
-- Callback sau đăng nhập.
-- Trang phục hồi tài khoản.
-- Trang kết quả upload hoặc download.
-- HTML từ một dịch vụ con.
+An SPA may load a public shell and then transition to a screen with a sensitive URL without receiving a new HTML response.
 
-Nếu một trang có thể chứa thông tin nhạy cảm hoặc tạo request ra ngoài, nó cần được phân loại trong phạm vi policy. Header chỉ tồn tại ở controller trang chủ không bảo vệ đầy đủ hệ thống.
+Page-group requirements must account for that model. Do not assume a client-side route automatically gets its own response header merely because the address bar path changed.
 
-## 8. Giới hạn và quan hệ với kiểm soát khác
+One can choose a shell policy that satisfies sensitive screens, separate documents, or implement an explicitly designed mechanism. Requests fired immediately after route transitions must be tested, not just initial load.
 
-### 8.1. Không phải cơ chế xác thực hoặc chống CSRF hoàn chỉnh
+### 7.5. Error documents and callbacks
 
-Referer có thể thiếu hoặc bị giảm thông tin vì lý do hợp lệ. Client ngoài trình duyệt cũng không phải bằng chứng đáng tin chỉ vì tự gửi một header nguồn.
+The following pages may be generated by different components:
 
-Vì vậy:
+- 404 or application error pages.
+- Maintenance pages from the edge.
+- Post-login callbacks.
+- Account recovery pages.
+- Upload or download result pages.
+- HTML from a sub-service.
 
-- Không dùng sự hiện diện của Referer làm bằng chứng người dùng đã xác thực.
-- Không cấp quyền đối tượng chỉ vì referrer thuộc domain của ứng dụng.
-- Không thiết kế CSRF protection chỉ dựa trên việc mọi request chắc chắn có full referrer.
-- Nếu hệ thống dùng kiểm tra nguồn request như một lớp bổ sung, phải đặc tả hành vi với dữ liệu thiếu hoặc bị cắt giảm.
+If a page can contain sensitive information or trigger outbound requests, it must be classified within policy scope. A header existing only on the homepage controller does not adequately protect the system.
 
-Việc siết Referrer-Policy có thể làm lộ ra phụ thuộc không phù hợp ở backend. Cách giải quyết cần dựa vào thiết kế xác thực và chống CSRF của chức năng, không mặc định nới lỏng policy toàn site.
+## 8. Limitations and relations with other controls
 
-### 8.2. Không thay CORS hoặc CSP
+### 8.1. Not an authentication or complete CSRF defense
 
-Referrer-Policy tập trung vào thông tin nguồn được gửi kèm request. CORS liên quan đến quyền chia sẻ response cho code theo mô hình trình duyệt; CSP kiểm soát những hành vi và nguồn nội dung theo các directive của nó.
+Referer can be missing or reduced for legitimate reasons. Non-browser clients are also not trustworthy evidence just because they self-send a source header.
 
-Không gửi Referer không có nghĩa request bị chặn. Một pixel theo dõi vẫn có thể được tải, và bên nhận vẫn thấy những dữ liệu khác của request theo cơ chế liên quan.
+Therefore:
 
-Nếu mục tiêu là không tải tài nguyên từ bên thứ ba, cần kiểm soát nguồn và tích hợp, không chỉ metadata referrer.
+- Do not use Referer presence as proof of an authenticated user.
+- Do not grant object permissions just because the referrer belongs to the application's domain.
+- Do not design CSRF protection relying solely on every request definitely carrying a full referrer.
+- If the system uses request origin checks as an additional layer, behavior with missing or truncated data must be specified.
 
-### 8.3. HTTPS không che thông tin với bên nhận
+Tightening Referrer-Policy can expose improper backend dependencies. Remediation must rely on the feature's authentication and CSRF defense design, not by loosening site-wide policy by default.
 
-HTTPS bảo vệ dữ liệu trên chặng truyền tải, nhưng bên nhận request vẫn có thể thấy header được gửi cho nó.
+### 8.2. Does not replace CORS or CSP
 
-Không nên kết luận rằng gửi full referrer cho một đối tác qua HTTPS là không có rủi ro riêng tư. Cần biết đối tác có cần dữ liệu đó hay không, lưu ở đâu và có chính sách xử lý nào.
+Referrer-Policy focuses on source info sent with requests. CORS concerns permission to share responses with code under the browser model; CSP controls content behaviors and sources per its directives.
 
-### 8.4. Không ngăn script trong trang gửi URL chủ động
+Omitting Referer does not mean the request is blocked. A tracking pixel can still load, and the receiver still sees other request data per relevant mechanisms.
 
-Một script có quyền truy cập dữ liệu trang có thể gửi URL hoặc metadata bằng query, body hoặc telemetry. Header no-referrer không ngăn được mọi kênh đó.
+If the goal is not loading third-party assets, sources and integrations must be controlled, not just referrer metadata.
 
-Do đó, trang nhạy cảm cần kiểm soát script và tích hợp bên thứ ba theo threat model. Referrer-Policy là giảm một kênh rò rỉ, không phải một hàng rào chống exfiltration toàn diện.
+### 8.3. HTTPS does not hide info from the receiver
 
-## 9. Ví dụ Java: ánh xạ policy theo loại trang
+HTTPS protects data on the transport hop, yet the request receiver can still see headers sent to it.
 
-Ví dụ Java 17 trở lên sau chỉ minh họa việc chọn giá trị header từ metadata route đáng tin. Nó không phụ thuộc một framework web cụ thể.
+Do not conclude that sending a full referrer to a partner over HTTPS carries no privacy risk. You need to know whether the partner needs that data, where it is stored, and what handling policies apply.
+
+### 8.4. Does not stop in-page scripts from actively sending URLs
+
+A script with access to page data can send URLs or metadata via query, body, or telemetry. The `no-referrer` header does not stop all those channels.
+
+Thus, sensitive pages need script and third-party integration controls per the threat model. Referrer-Policy reduces one leakage channel, rather than acting as a comprehensive anti-exfiltration barrier.
+
+## 9. Java example: mapping policy by page type
+
+The Java 17+ example below illustrates selecting header values from trusted route metadata. It does not depend on a specific web framework.
 
 ```java
 import java.util.Objects;
@@ -474,209 +474,209 @@ public final class PageReferrerPolicies {
 }
 ```
 
-Adapter HTTP có thể áp dụng ý tưởng:
+An HTTP adapter can apply the concept:
 
 ```text
-pageClass = phân loại từ cấu hình route do ứng dụng quản lý
+pageClass = classification from application-managed route config
 policy = PageReferrerPolicies.forPage(pageClass)
 response.setHeader("Referrer-Policy", policy.headerValue())
 ```
 
-Các yêu cầu kèm theo:
+Accompanying requirements:
 
-- pageClass không lấy từ query hoặc header do client tự khai.
-- Giá trị không phải một chuỗi tùy ý được phản chiếu vào response.
-- Route chưa phân loại không tự rơi vào một ngoại lệ chia sẻ nhiều thông tin.
-- Edge không thêm một giá trị khác sau khi ứng dụng đã gắn header.
-- Template, thuộc tính phần tử và fetch không vô tình nới lỏng quyết định.
-- Cách sinh trang lỗi và shell SPA cũng nằm trong phạm vi.
+- `pageClass` does not come from query parameters or client-declared headers.
+- The value is not an arbitrary string reflected into the response.
+- Unclassified routes do not automatically fall into a high-sharing exception.
+- The edge does not add a different value after the application has attached the header.
+- Templates, element attributes, and fetches do not accidentally relax the decision.
+- Error page generation and SPA shells are also in scope.
 
-Code chỉ quản lý lựa chọn policy. Bằng chứng hiệu lực vẫn cần quan sát response thật và request do trình duyệt tạo.
+Code only manages policy selection. Effective evidence still requires observing actual responses and browser-generated requests.
 
-## 10. Đặc tả yêu cầu có thể kiểm chứng
+## 10. Specifying testable requirements
 
-### 10.1. Phát biểu mơ hồ
+### 10.1. Vague statement
 
-> Hệ thống phải có Referrer-Policy để bảo vệ dữ liệu.
+> The system must have Referrer-Policy to protect data.
 
-Phát biểu này không xác định loại thông tin bị cấm, nơi nhận, phạm vi trang hoặc những override được phép.
+This statement fails to specify which data is prohibited, receivers, page scope, or allowed overrides.
 
-### 10.2. Yêu cầu cho trang nhạy cảm
+### 10.2. Requirement for sensitive pages
 
-> Mọi tài liệu thuộc nhóm trang tài khoản, hồ sơ nội bộ và phục hồi truy cập phải phát policy no-referrer trước khi tài nguyên được khởi tạo. Code ứng dụng không được đặt policy khác cho những request phát sinh từ các trang đó, trừ ngoại lệ đã được định danh. Kết quả chấp nhận là các request thử theo phạm vi không mang Referer, kể cả khi nguồn có path và query đánh dấu.
+> All documents belonging to account, internal case, and access recovery page groups must emit the `no-referrer` policy before assets are initiated. Application code must not set a different policy for requests originating from those pages, barring an identified exception. Acceptance criteria are that scoped test requests carry no Referer, even when the source has marker paths and queries.
 
-Cần điền danh sách route hoặc quy tắc phân loại cụ thể theo kiến trúc sản phẩm.
+Specific route lists or classification rules must be filled in per product architecture.
 
-### 10.3. Yêu cầu cho trang thông thường
+### 10.3. Requirement for normal pages
 
-> Các trang công khai đã phân loại sử dụng strict-origin-when-cross-origin. Đối với các đích HTTPS ngoài origin trong bộ kiểm thử, path/query của trang nguồn không được xuất hiện trong Referer. Những trang có hostname nhạy cảm phải được đánh giá riêng trước khi áp dụng policy cho phép gửi origin.
+> Classified public pages use `strict-origin-when-cross-origin`. For cross-origin HTTPS targets in the test suite, the source page's path/query must not appear in Referer. Pages with sensitive hostnames must be evaluated separately before applying a policy that permits sending the origin.
 
-Đây là yêu cầu dữ liệu rõ hơn một phát biểu chỉ kiểm tra sự tồn tại của header.
+This is a clearer data requirement than a statement checking only for header existence.
 
-### 10.4. Yêu cầu về cấu hình và ngoại lệ
+### 10.4. Configuration and exception requirements
 
-> Header có một nguồn cấu hình có thẩm quyền. Mọi meta referrer, thuộc tính referrerpolicy, rel=noreferrer và lựa chọn referrerPolicy trong JavaScript phải tuân theo phân loại trang. Ngoại lệ có chủ sở hữu, lý do, phạm vi đích và tiêu chí kiểm chứng; không có override động do dữ liệu không tin cậy điều khiển.
+> The header has one authoritative configuration source. All referrer meta tags, `referrerpolicy` attributes, `rel=noreferrer`, and JavaScript `referrerPolicy` options must adhere to the page classification. Exceptions have an owner, rationale, target scope, and verification criteria; no dynamic overrides controlled by untrusted data.
 
-### 10.5. Mẫu truy vết
+### 10.5. Traceability template
 
 ```text
 ID: HTTP-REF-01
-Tài sản:
-    ngữ cảnh hồ sơ và định danh nằm trong URL nguồn
-Rủi ro:
-    thông tin đi vào log hoặc telemetry của bên thứ ba
-Phạm vi:
-    các trang được phân loại SENSITIVE
-Quy tắc:
+Asset:
+    case context and identifiers embedded in source URLs
+Risk:
+    information enters third-party logs or telemetry
+Scope:
+    pages classified as SENSITIVE
+Rules:
     no-referrer
-    không override ngoài danh sách đã kiểm soát
-Điểm thực thi:
-    response header + template + wrapper request
-Bằng chứng:
-    response thật và Referer tại endpoint thử được kiểm soát
-Chủ sở hữu:
-    nhóm ứng dụng, edge và chủ sở hữu tích hợp liên quan
+    no overrides outside controlled list
+Enforcement points:
+    response header + templates + request wrappers
+Evidence:
+    actual responses and Referer at controlled test endpoints
+Owners:
+    application team, edge team, and relevant integration owners
 ```
 
-Mẫu này chỉ là cách diễn đạt; quy ước ID và danh sách trang cần phù hợp hệ thống thực tế.
+This template is merely an expression format; ID conventions and page lists must fit the real system.
 
-## 11. Ma trận rủi ro và tiêu chí chấp nhận
+## 11. Risk and acceptance criteria matrix
 
-| Rủi ro | Yêu cầu | Bằng chứng |
+| Risk | Requirement | Evidence |
 |---|---|---|
-| Path/query hồ sơ tới bên ngoài | Không chia sẻ thành phần đó | Endpoint nhận không thấy marker trong Referer |
-| Hostname chứa tenant | Đánh giá cả origin | Chọn policy đáp ứng phân loại hostname |
-| Trang nhạy cảm chỉ được bảo vệ một link | Bao phủ mọi đường khởi tạo request | Kiểm tra điều hướng, tài nguyên và fetch |
-| Component nới policy | Quản lý override | Không có override ngoài phạm vi được phép |
-| Header bị edge thay đổi | Một nguồn cấu hình có thẩm quyền | Response qua đường mạng thật đúng giá trị |
-| Redirect làm lộ dữ liệu ở chặng giữa | Kiểm tra từng hop | Log thử không có dữ liệu vượt mức cho phép |
-| Trang lỗi thiếu policy | Bao phủ tài liệu lỗi có liên quan | Các response đại diện đáp ứng phân loại |
-| Script gửi URL trong body | Kiểm soát telemetry riêng | Payload không chứa dữ liệu ngoài hợp đồng |
-| Backend phụ thuộc full referrer để cấp quyền | Tách authorization khỏi metadata nguồn | Thiếu referrer không tạo bypass |
-| Dữ liệu kiểm thử thành rò rỉ thật | Dùng marker tổng hợp | Không gửi token hoặc hồ sơ thật tới đích thử |
+| Case path/query reaches external parties | Do not share those components | Receiving endpoint sees no marker in Referer |
+| Hostname contains tenant | Evaluate origin as well | Select policy matching hostname classification |
+| Sensitive page protected on only one link | Cover all request-initiation paths | Check navigation, assets, and fetch |
+| Component relaxes policy | Manage overrides | No overrides outside permitted scope |
+| Header altered by edge | One authoritative config source | Responses over actual network path have exact value |
+| Redirect leaks data at intermediate hop | Check each hop | Test logs contain no data beyond permitted level |
+| Error page missing policy | Cover relevant error documents | Representative responses match classification |
+| Script sends URL in body | Control telemetry separately | Payloads contain no out-of-contract data |
+| Backend relies on full referrer for permissions | Separate authorization from source metadata | Missing referrer creates no bypass |
+| Test data becomes a real leak | Use synthetic markers | Never send real tokens or records to test targets |
 
-## 12. Thiết kế kiểm chứng trên trình duyệt
+## 12. Designing browser verification
 
-Các tình huống sau là tiêu chí để dùng khi triển khai, không phải kết quả kiểm thử đã chạy cho một ứng dụng cụ thể.
+The following scenarios are criteria to use during deployment, not test results already run for a specific application.
 
-### 12.1. Dùng nguồn có marker tổng hợp
+### 12.1. Use sources with synthetic markers
 
-Ví dụ:
+Example:
 
 ```text
 https://portal.example/test/referrer-marker?case=ref-check-007
 ```
 
-Marker không chứa thông tin thật nhưng đủ để xác định path/query có bị gửi hay không.
+The marker contains no real information yet suffices to determine whether path/query was sent.
 
-Tạo các đích thử thuộc phạm vi kiểm soát:
+Create controlled test targets:
 
-- Cùng origin.
-- Khác subdomain.
-- Khác origin HTTPS.
-- Đích HTTP công khai trong môi trường thử khi cần đánh giá downgrade.
-- Chuỗi redirect nhiều chặng.
-- Endpoint nhận request từ ảnh, liên kết và fetch.
+- Same origin.
+- Different subdomain.
+- Cross-origin HTTPS.
+- Public HTTP target in a test environment when downgrade evaluation is needed.
+- Multi-hop redirect chain.
+- Endpoints receiving requests from images, links, and fetch.
 
-Nếu trình duyệt chặn request HTTP do một cơ chế khác, phải ghi nhận đúng là request không diễn ra. Không suy ra rằng Referrer-Policy là cơ chế đã loại bỏ header chỉ từ việc không thấy request.
+If the browser blocks an HTTP request due to another mechanism, record accurately that the request did not occur. Do not infer Referrer-Policy stripped the header merely from observing no request.
 
-### 12.2. Kiểm tra cả policy và hành vi
+### 12.2. Verify both policy and behavior
 
-Hai lớp bằng chứng:
+Two layers of evidence:
 
-1. Response HTML hoặc tài nguyên có policy dự kiến sau khi đi qua proxy/CDN.
-2. Request tới đích thử có lượng thông tin nguồn không vượt policy của sản phẩm.
+1. HTML or resource response carries the expected policy after passing through proxy/CDN.
+2. Requests to test targets carry no more source info than product policy permits.
 
-Chỉ thấy header trên trang không chứng minh một request cụ thể không bị override.
+Seeing the header on the page alone does not prove a specific request was not overridden.
 
-Ngược lại, không thấy Referer trong một profile có cấu hình bảo vệ riêng tư mạnh không chứng minh server đã phát đúng header. Cần kết hợp cả hai.
+Conversely, seeing no Referer in a strongly privacy-hardened browser profile does not prove the server emitted the right header. Both must be combined.
 
-### 12.3. Không dùng curl để giả lập toàn bộ browser policy
+### 12.3. Do not use curl to simulate full browser policy
 
-Một HTTP client có thể giúp kiểm tra response header, nhưng không mặc định xử lý HTML, meta, thuộc tính phần tử và chính sách điều hướng giống trình duyệt.
+An HTTP client can help check response headers, yet does not natively process HTML, meta tags, element attributes, and navigation policies like a browser.
 
-Nếu tự thêm một Referer vào request rồi nhận response, kết quả đó không cho biết trình duyệt sẽ tính referrer như thế nào.
+Manually adding a Referer to a request and receiving a response does not tell you how browsers will compute the referrer.
 
-Để kiểm chứng ngữ nghĩa phía browser, cần trình duyệt trong môi trường kiểm soát cùng endpoint quan sát phù hợp. Ghi lại engine, phiên bản và thiết lập liên quan khi đó là bằng chứng cần lưu.
+To verify browser-side semantics, a browser in a controlled environment with suitable observation endpoints is needed. Record engine, version, and relevant settings when that evidence must be archived.
 
-### 12.4. Ma trận kết quả cho policy trang nhạy cảm
+### 12.4. Result matrix for sensitive page policy
 
-Với policy sản phẩm no-referrer:
+For a product policy of `no-referrer`:
 
-| Tình huống | Kết quả chấp nhận |
+| Scenario | Accepted result |
 |---|---|
-| Bấm liên kết cùng origin | Không gửi Referer |
-| Bấm liên kết ngoài origin | Không gửi Referer |
-| Tải ảnh từ đích thử | Không gửi Referer |
-| fetch theo hợp đồng của trang | Không gửi Referer |
-| Component thêm override ngoài policy | Bị phát hiện hoặc ngăn theo cơ chế dự án |
-| Chuyển route trong SPA | Vẫn đáp ứng policy của màn hình nhạy cảm |
-| Trang lỗi có marker trong URL | Không tạo request lộ marker qua referrer |
-| Redirect qua nhiều chặng | Không có chặng nhận dữ liệu vượt mức được phép |
+| Click same-origin link | No Referer sent |
+| Click cross-origin link | No Referer sent |
+| Load image from test target | No Referer sent |
+| Contract-compliant fetch from page | No Referer sent |
+| Component adds out-of-policy override | Detected or prevented per project mechanism |
+| SPA route transition | Still satisfies sensitive screen policy |
+| Error page with marker in URL | Does not trigger requests leaking marker via referrer |
+| Multi-hop redirect | No hop receives data exceeding permitted level |
 
-Với policy khác, cần thay expected result bằng ma trận tương ứng và kiểm tra cả những thành phần URL được phép giữ lại.
+For other policies, replace expected results with the corresponding matrix and verify URL components permitted to be retained as well.
 
-### 12.5. Kiểm tra phụ thuộc nghiệp vụ
+### 12.5. Verify business dependencies
 
-Siết policy có thể ảnh hưởng analytics, hotlink protection hoặc một tích hợp cũ đang dựa vào nguồn trang.
+Tightening policy can affect analytics, hotlink protection, or legacy integrations relying on page origin.
 
-Tiêu chí cần bao phủ:
+Criteria must cover:
 
-- Điều hướng hợp lệ vẫn hoạt động.
-- API không dựa vào referrer để cấp quyền trái thiết kế.
-- Chống CSRF có hành vi rõ khi metadata bị thiếu.
-- Analytics chỉ nhận dữ liệu được cho phép.
-- Liên kết ngoài không cần nới policy cho toàn bộ trang.
-- Các lỗi tích hợp được xử lý bằng hợp đồng phù hợp, không tự fallback sang unsafe-url.
+- Valid navigation keeps working.
+- APIs do not rely on referrer to grant out-of-design permissions.
+- CSRF defenses have defined behavior when metadata is missing.
+- Analytics receives only permitted data.
+- External links do not require loosening policy for the entire page.
+- Integration errors are handled via proper contracts, without auto-falling back to `unsafe-url`.
 
-Đây là kiểm tra tính đúng của cả yêu cầu bảo mật và chức năng, không phải lý do để giữ việc chia sẻ dữ liệu không cần thiết.
+This tests correctness of both security and functional requirements, not an excuse to keep unnecessary data sharing.
 
-## 13. Vận hành và thay đổi cấu hình
+## 13. Operations and configuration changes
 
-### 13.1. Tránh cấu hình khác nhau giữa các lớp
+### 13.1. Avoid differing configurations across layers
 
-Một ứng dụng có thể đặt no-referrer nhưng CDN thêm giá trị khác. Một template cũ có thể thêm meta trái phân loại. Một thư viện frontend có thể tạo fetch với option riêng.
+An application may set `no-referrer` yet the CDN adds another value. An old template may add meta contradicting classification. A frontend library may issue fetches with custom options.
 
-Cần xác định ai sở hữu:
+Define ownership for:
 
-- Policy theo loại trang.
-- Header tại edge và origin.
-- Template hoặc shell ứng dụng.
-- Component tạo liên kết ngoài.
-- Wrapper fetch.
-- Danh sách ngoại lệ tích hợp.
+- Per-page-type policies.
+- Headers at edge and origin.
+- Templates or application shells.
+- External-link components.
+- Fetch wrappers.
+- Integration exception list.
 
-Khi thay đổi một lớp, phải kiểm tra những đường tạo request liên quan thay vì chỉ xem diff cấu hình server.
+When changing one layer, test related request-creating paths rather than only reviewing server config diffs.
 
-### 13.2. Cache và response cũ
+### 13.2. Caching and stale responses
 
-Nếu HTML được cache, việc sửa header ở origin có thể chưa xuất hiện ngay trên đường client thật. Cache ở edge, trình duyệt hoặc service worker đều cần được xem xét theo kiến trúc.
+If HTML is cached, updating headers at origin may not appear immediately on real client paths. Caches at edge, browsers, or service workers must all be considered per architecture.
 
-Kế hoạch triển khai phải xác định thời điểm policy mới có hiệu lực và cách kiểm chứng những response được phục vụ từ cache. Không kết luận rollout xong chỉ từ một request bỏ qua cache.
+Rollout plans must specify when the new policy takes effect and how cached responses are verified. Do not conclude rollout is complete from a single cache-bypassed request.
 
-### 13.3. Log tối thiểu
+### 13.3. Minimal logging
 
-Khi điều tra referrer, tránh thu thập toàn bộ URL thật từ người dùng nếu không cần. Có thể dùng marker tổng hợp, log loại origin hoặc mã tình huống theo chính sách dữ liệu.
+When investigating referrers, avoid collecting full real user URLs unnecessarily. Synthetic markers, origin-type logs, or scenario codes can be used per data policy.
 
-Một dự án phòng rò rỉ referrer không nên tạo thêm một kho URL nhạy cảm trong hệ thống quan sát.
+A project preventing referrer leakage should not create a new store of sensitive URLs in observability systems.
 
-### 13.4. Những thay đổi cần đánh giá lại
+### 13.4. Changes requiring re-evaluation
 
-- Thêm bên thứ ba, pixel hoặc thư viện analytics.
-- Đưa tenant hoặc mã hồ sơ vào hostname/path.
-- Đổi policy của shell SPA.
-- Thêm iframe, stylesheet ngoài hoặc service worker.
-- Thêm redirect phục vụ tracking.
-- Thay wrapper liên kết hoặc fetch.
-- Tạo một nhóm trang mới có dữ liệu nhạy cảm.
-- Đổi logic backend đang dùng Referer.
+- Adding third parties, pixels, or analytics libraries.
+- Putting tenants or case IDs in hostnames/paths.
+- Changing SPA shell policy.
+- Adding iframes, external stylesheets, or service workers.
+- Adding redirects for tracking.
+- Changing link or fetch wrappers.
+- Creating a new page group with sensitive data.
+- Changing backend logic using `Referer`.
 
-Mỗi thay đổi cần xác định lại thông tin nguồn tối đa và đích được phép nhận.
+Each change must re-establish maximum source information and permitted receivers.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Referrer-Policy giúp giảm thông tin URL nguồn được gửi trong những request do ngữ cảnh web khởi tạo. Một policy chỉ-origin vẫn có thể chia sẻ hostname nhạy cảm; một policy không gửi referrer cũng không ngăn script hoặc URL đích truyền dữ liệu bằng kênh khác.
+Referrer-Policy helps reduce source URL info sent in requests initiated by web contexts. An origin-only policy can still share sensitive hostnames; a `no-referrer` policy also does not stop scripts or target URLs from transmitting data over other channels.
 
-Thiết kế tốt bắt đầu từ dữ liệu, ranh giới origin và nhu cầu tích hợp, sau đó chọn policy, giới hạn override và chỉ định nơi thực thi. Không coi header là một sàn bất biến cho mọi request hoặc là cơ chế xác thực.
+Good design starts from data, origin boundaries, and integration needs, then selects policies, restricts overrides, and designates enforcement points. Do not treat the header as an immutable floor for every request or as an authentication mechanism.
 
-Bằng chứng chấp nhận cần kết hợp response thực tế với request quan sát được trên trình duyệt, bao phủ tài nguyên tự động, điều hướng, fetch, redirect và những tài liệu đặc biệt. Mục tiêu là thông tin gửi đi không vượt hợp đồng dữ liệu của sản phẩm.
+Acceptance evidence must combine actual responses with browser-observed requests, covering automatic assets, navigations, fetches, redirects, and special documents. The goal is ensuring outgoing information stays within the product's data contract.

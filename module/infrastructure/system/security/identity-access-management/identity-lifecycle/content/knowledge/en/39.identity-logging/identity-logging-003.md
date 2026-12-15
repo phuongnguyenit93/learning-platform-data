@@ -1,89 +1,89 @@
-# Authorization log trong Identity logging và quản lý vòng đời danh tính IAM
+# Authorization log in Identity Logging and IAM Identity Lifecycle Management
 
-**Authorization log (nhật ký phân quyền)** là bản ghi có cấu trúc về **quyết định cho phép hoặc từ chối một chủ thể thực hiện hành động trên tài nguyên trong một ngữ cảnh cụ thể**, cùng những thông tin cần thiết để giải thích, truy vết và kiểm tra việc thực thi quyết định. Authorization log giúp trả lời: **ai hoặc workload nào yêu cầu làm gì, trên tài nguyên nào, theo chính sách nào, quyết định ra sao, và hành động có thực sự được thực hiện hay không?**
+An **authorization log** is a structured record of **a decision to permit or deny a subject performing an action on a resource within a specific context**, along with the information needed to explain, trace, and verify the enforcement of that decision. An authorization log helps answer: **who or which workload requested to do what, on which resource, under which policy, what the decision was, and whether the action was actually executed?**
 
-Ví dụ, người dùng Lan thuộc nhóm `Finance-Approvers` trước khi chuyển sang Analytics. Sau sự kiện **Mover**, yêu cầu `approveInvoice` phải bị từ chối. Nếu chỉ có log “Lan đăng nhập thành công”, kiểm toán viên không biết ERP có chặn hành động phê duyệt hay không. **Authorization log tại API** có thể cho thấy `DENY`, lý do `ROLE_NOT_GRANTED`, tài nguyên đích, thời điểm và phiên bản policy được dùng. Ngược lại, một `PERMIT` bất thường sau Mover là tín hiệu về quyền tồn dư cần điều tra.
+For example, user Lan belonged to the `Finance-Approvers` group before transferring to Analytics. After a **Mover** event, an `approveInvoice` request must be denied. If there is only a "Lan logged in successfully" log, auditors do not know whether ERP blocked the approval action. An **authorization log at the API** can show `DENY`, reason `ROLE_NOT_GRANTED`, the target resource, timestamp, and the policy version used. Conversely, an unexpected `PERMIT` after a Mover event is a signal of residual access that needs investigation.
 
-Trong module **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**, authorization log liên kết việc xác minh danh tính, cấp quyền, thay đổi vai trò, thu hồi quyền và kiểm toán. Nó cần phối hợp **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, session/token management, access review và reconciliation**. Authorization logging không thay thế enforcement: **log ghi nhận quyết định; Policy Enforcement Point (PEP) phải thực sự chặn hành động trái quyền**.
+In the **Identity and Access Management (IAM)** module following **Joiner–Mover–Leaver (JML)**, the authorization log links identity verification, account creation, entitlement provisioning, role changes, access revocation, and auditing. It must coordinate **IdP, SSO, SCIM, RBAC/ABAC, service accounts, session/token management, access reviews, and reconciliation**. Authorization logging does not replace enforcement: **logs record decisions; the Policy Enforcement Point (PEP) must actually block unauthorized actions**.
 
-## 1. Authorization log khác authentication log thế nào?
+## 1. How does an authorization log differ from an authentication log?
 
-| Loại log | Câu hỏi chính | Ví dụ sự kiện |
+| Log type | Primary question | Example events |
 | --- | --- | --- |
-| **Authentication log** | Chủ thể có chứng minh được danh tính? | `LOGIN_SUCCESS`, `MFA_FAILED` |
-| **Authorization log** | Chủ thể có được thực hiện hành động trên tài nguyên? | `PERMIT invoice.read`, `DENY invoice.approve` |
-| **Provisioning log** | Quyền/account được cấp hoặc thu hồi chưa? | `SCIM_PATCH_GROUP_SUCCESS` |
-| **Access request/approval log** | Ai đã yêu cầu và phê duyệt quyền? | `APPROVAL_GRANTED` |
-| **Session log** | Phiên được tạo, dùng, làm mới hay kết thúc? | `SESSION_REVOKED` |
-| **Business audit log** | Thao tác nghiệp vụ đã xảy ra và tác động gì? | `PAYMENT_APPROVED` |
-| **Reconciliation log** | Quyền mong muốn khác quyền thực tế ra sao? | `EXCESS_ENTITLEMENT_FOUND` |
+| **Authentication log** | Did the subject prove their identity? | `LOGIN_SUCCESS`, `MFA_FAILED` |
+| **Authorization log** | Is the subject allowed to perform the action on the resource? | `PERMIT invoice.read`, `DENY invoice.approve` |
+| **Provisioning log** | Was the entitlement/account granted or revoked? | `SCIM_PATCH_GROUP_SUCCESS` |
+| **Access request/approval log** | Who requested and approved the access? | `APPROVAL_GRANTED` |
+| **Session log** | Was a session created, used, refreshed, or terminated? | `SESSION_REVOKED` |
+| **Business audit log** | Did the business operation occur and what was its impact? | `PAYMENT_APPROVED` |
+| **Reconciliation log** | How do desired rights differ from actual rights? | `EXCESS_ENTITLEMENT_FOUND` |
 
-Một **authentication success** chỉ có nghĩa danh tính đã vượt qua bước xác thực; không suy ra được quyền đối với mọi API. Tương tự, **authorization Permit** chưa nhất thiết chứng minh giao dịch được commit: hệ thống có thể từ chối do validation, dữ liệu thay đổi hoặc lỗi backend.
+An **authentication success** only means the identity passed the authentication step; permissions across APIs cannot be inferred from it. Similarly, an **authorization Permit** does not necessarily prove the transaction committed: the system may reject it due to validation, changed data, or a backend error.
 
-**Authorization log và business audit log phải liên kết qua correlation ID** khi cần chứng minh cả quyết định phân quyền lẫn hậu quả thực tế.
+**Authorization logs and business audit logs must be linked via a correlation ID** when it is necessary to prove both the authorization decision and the actual outcome.
 
-## 2. Authorization log xuất hiện ở đâu?
+## 2. Where do authorization logs appear?
 
-Một kiến trúc có thể ghi log tại:
+An architecture can record logs at:
 
-- **PEP**: API gateway, middleware, service backend hoặc lớp kiểm soát quyền gần tài nguyên.
-- **PDP (Policy Decision Point)**: thành phần đánh giá policy và trả kết quả Permit/Deny/Indeterminate/NotApplicable tùy mô hình.
-- **Resource server**: nơi kiểm tra access token, scope, tenant, ownership và điều kiện nghiệp vụ.
-- **IAM/IGA**: sự kiện cấp/thu hồi quyền liên quan đến authorization.
-- **Cloud IAM**: các quyết định chính sách hoặc API access events do nhà cung cấp hỗ trợ.
-- **Database**: quyền thực thi truy vấn hoặc hành động dữ liệu nhạy cảm.
-- **Application audit layer**: nghiệp vụ hoàn thành, thay đổi state và dấu vết đối tượng.
+- **PEP**: API gateway, middleware, backend service, or access control layer close to the resource.
+- **PDP (Policy Decision Point)**: component that evaluates policy and returns Permit/Deny/Indeterminate/NotApplicable depending on the model.
+- **Resource server**: where access tokens, scopes, tenant, ownership, and business conditions are checked.
+- **IAM/IGA**: entitlement grant/revocation events related to authorization.
+- **Cloud IAM**: policy decisions or API access events supported by the provider.
+- **Database**: query execution privileges or sensitive data actions.
+- **Application audit layer**: business completion, state changes, and object trails.
 
-Một số policy engine chỉ trả quyết định, còn log được phát từ enforcement layer. Nên xác định **nguồn sự thật về hành động có bị chặn hay đã được xử lý** thay vì coi mọi dòng log ở PDP là kết quả thực thi cuối cùng.
+Some policy engines only return a decision, while logs are emitted from the enforcement layer. It is important to identify the **source of truth for whether the action was blocked or processed** rather than treating every line in the PDP log as the final execution result.
 
 ```mermaid
 flowchart TD
-    C[Client: user/workload] --> GW[API / PEP]
-    GW --> PDP[PDP: policy + context]
-    PDP -->|PERMIT / DENY| GW
-    GW -->|PERMIT| R[Resource / business handler]
-    GW -->|DENY| X[Response denied]
-    PDP --> DL[Decision log]
-    GW --> EL[Enforcement log]
-    R --> BL[Business audit log]
-    EL --> SIEM[Log pipeline / SIEM]
+    C["Client: user/workload"] --> GW["API / PEP"]
+    GW --> PDP["PDP: policy + context"]
+    PDP -->|"PERMIT / DENY"| GW
+    GW -->|PERMIT| R["Resource / business handler"]
+    GW -->|DENY| X["Response denied"]
+    PDP --> DL["Decision log"]
+    GW --> EL["Enforcement log"]
+    R --> BL["Business audit log"]
+    EL --> SIEM["Log pipeline / SIEM"]
     DL --> SIEM
     BL --> SIEM
-    J[JML / IAM / SCIM events] --> SIEM
+    J["JML / IAM / SCIM events"] --> SIEM
 ```
 
-**PDP quyết định, PEP thực thi**. Nếu một endpoint bypass PEP hoặc không gọi PDP khi cần, log quyết định có thể thiếu dù hành động vẫn xảy ra.
+**PDP decides, PEP enforces.** If an endpoint bypasses the PEP or fails to call the PDP when required, decision logs may be missing even though the action still occurred.
 
-## 3. Các trường tối thiểu của một bản ghi authorization
+## 3. Minimum fields of an authorization record
 
-Một cấu trúc log dùng ID ổn định, định danh tài nguyên có giới hạn và metadata chính sách rõ ràng:
+A log structure uses stable IDs, bounded resource identifiers, and clear policy metadata:
 
-| Trường | Vai trò | Ví dụ minh họa |
+| Field | Role | Illustrative example |
 | --- | --- | --- |
-| `eventId` | Khóa duy nhất chống nhầm event | `evt-authz-00042` |
-| `eventTime` | Thời điểm quyết định theo UTC | `2026-11-23T03:30:00Z` |
-| `decision` | Kết quả phân quyền | `DENY` |
-| `subjectId` | Identity ổn định | `identity-128` |
-| `accountId` | Account kỹ thuật tại ứng dụng | `erp-user-87` |
+| `eventId` | Unique key to prevent confusing events | `evt-authz-00042` |
+| `eventTime` | Decision timestamp in UTC | `2026-11-23T03:30:00Z` |
+| `decision` | Authorization outcome | `DENY` |
+| `subjectId` | Stable identity | `identity-128` |
+| `accountId` | Technical account at the application | `erp-user-87` |
 | `subjectType` | Human, partner, service, workload | `human` |
-| `clientId` | Ứng dụng gọi/được ủy quyền | `erp-web-client` |
-| `action` | Hành động được yêu cầu | `invoice.approve` |
-| `resourceType` | Loại tài nguyên | `invoice` |
-| `resourceId` | Khóa hoặc tham chiếu tài nguyên có kiểm soát | `inv-1042` |
-| `tenantId` | Ranh giới tenant | `tenant-a` |
-| `policyId`, `policyVersion` | Quy tắc dùng để quyết định | `authz-finance/17` |
-| `reasonCode` | Lý do dạng mã | `ROLE_REVOKED` |
-| `requestId`, `traceId` | Liên kết log giữa dịch vụ | `req-.../trace-...` |
-| `enforcementPoint` | Nơi chặn/cho phép | `erp-api` |
-| `authContext` | Mức xác thực, loại phiên phù hợp | `mfa-satisfied` |
-| `lifecycleContext` | Trạng thái JML liên quan | `mover-effective` |
-| `outcome` | Kết quả thực thi nếu có | `BLOCKED` |
+| `clientId` | Calling or authorized application | `erp-web-client` |
+| `action` | Requested action | `invoice.approve` |
+| `resourceType` | Resource type | `invoice` |
+| `resourceId` | Controlled resource key or reference | `inv-1042` |
+| `tenantId` | Tenant boundary | `tenant-a` |
+| `policyId`, `policyVersion` | Rule used to decide | `authz-finance/17` |
+| `reasonCode` | Coded reason | `ROLE_REVOKED` |
+| `requestId`, `traceId` | Links logs across services | `req-.../trace-...` |
+| `enforcementPoint` | Where the block/allow occurred | `erp-api` |
+| `authContext` | Authentication level, applicable session type | `mfa-satisfied` |
+| `lifecycleContext` | Relevant JML state | `mover-effective` |
+| `outcome` | Enforcement result if available | `BLOCKED` |
 
-Các trường này là **schema minh họa**, không phải chuẩn bắt buộc. `resourceId`, địa chỉ IP và subject ID vẫn có thể là dữ liệu nhạy cảm; phải giới hạn thu thập và truy cập theo chính sách.
+These fields are an **illustrative schema**, not a mandatory standard. `resourceId`, IP addresses, and subject IDs can still be sensitive data; collection and access must be restricted according to policy.
 
-**Không ghi access token, refresh token, ID token, session cookie, API key, private key hay mật khẩu vào authorization log.**
+**Do not log access tokens, refresh tokens, ID tokens, session cookies, API keys, private keys, or passwords in authorization logs.**
 
-## 4. Log mẫu: quyết định và thực thi
+## 4. Sample log: decision and enforcement
 
 ```json
 {
@@ -115,299 +115,299 @@ Các trường này là **schema minh họa**, không phải chuẩn bắt buộ
 }
 ```
 
-Dữ liệu trên **hoàn toàn giả định**; không phải thông tin một người dùng thật. Log mô tả `DENY` tại API và `BLOCKED` ở PEP. Nếu chỉ có `decision=DENY` từ PDP nhưng không biết PEP thực thi thế nào, audit nên đánh dấu **enforcement unverified**, không tự coi request đã bị chặn.
+The data above is **completely synthetic**; it is not information about a real user. The log describes `DENY` at the API and `BLOCKED` at the PEP. If there is only `decision=DENY` from the PDP without knowing how the PEP enforced it, the audit should mark **enforcement unverified** rather than assuming the request was blocked.
 
-## 5. Decision, reason và kết quả nghiệp vụ
+## 5. Decision, reason, and business outcome
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-1. **Decision**: chính sách trả Permit/Deny hoặc trạng thái quyết định khác.
-2. **Enforcement outcome**: PEP thực hiện chặn/cho phép/chuyển tiếp có đúng không.
-3. **Business outcome**: thao tác tài nguyên có hoàn thành, commit hoặc lỗi không.
+1. **Decision**: the policy returns Permit/Deny or another decision status.
+2. **Enforcement outcome**: whether the PEP properly blocked/allowed/forwarded the request.
+3. **Business outcome**: whether the resource operation completed, committed, or failed.
 
-| Tình huống | Decision | Enforcement | Business outcome |
+| Scenario | Decision | Enforcement | Business outcome |
 | --- | --- | --- | --- |
-| User không có role đọc | DENY | BLOCKED | Không đọc dữ liệu |
-| User có role, đọc thành công | PERMIT | FORWARDED | Read thành công |
-| Có role nhưng invoice đã đóng | PERMIT theo IAM, bị business rule từ chối | FORWARDED | Validation failed |
-| PDP không phản hồi | ERROR/INDETERMINATE | Fail closed theo policy | Không xử lý |
-| PDP DENY nhưng endpoint bypass PEP | DENY | Bypass/vi phạm | Có thể đã thay đổi dữ liệu |
+| User lacks read role | DENY | BLOCKED | No data read |
+| User has role, read succeeds | PERMIT | FORWARDED | Read succeeded |
+| Has role but invoice is already closed | PERMIT per IAM, rejected by business rule | FORWARDED | Validation failed |
+| PDP unresponsive | ERROR/INDETERMINATE | Fail closed per policy | Not processed |
+| PDP DENY but endpoint bypasses PEP | DENY | Bypass/violation | Data may have changed |
 
-Không bắt buộc có mọi giá trị nêu trên ở mọi PDP. Chọn taxonomy phù hợp, **phân biệt quyết định chính sách với HTTP status**. HTTP 403 có thể là hậu quả authorization Deny, nhưng 401 thường liên quan thiếu/chưa đủ bằng chứng xác thực; cách trả response phụ thuộc kiến trúc và không nên suy ngược lý do chỉ từ status code.
+Not every value listed above is required in every PDP. Choose an appropriate taxonomy and **distinguish policy decisions from HTTP status codes**. HTTP 403 may be a consequence of authorization Deny, whereas 401 is usually related to missing or insufficient authentication proof; response behavior depends on the architecture and reasons should not be reverse-inferred solely from status codes.
 
-## 6. Mã lý do có cấu trúc và rủi ro rò thông tin
+## 6. Structured reason codes and information disclosure risk
 
-Một danh sách `reasonCode` nhất quán giúp phát hiện xu hướng:
+A consistent `reasonCode` list helps detect trends:
 
-| Mã ví dụ | Ý nghĩa |
+| Example code | Meaning |
 | --- | --- |
-| `SUBJECT_INACTIVE` | Identity bị disabled hoặc không hợp lệ |
-| `ROLE_NOT_GRANTED` | Thiếu role/permission bắt buộc |
-| `ROLE_REVOKED` | Quyền đã bị thu hồi theo sự kiện |
-| `TENANT_SCOPE_MISMATCH` | Subject và resource khác tenant |
-| `RESOURCE_OWNER_MISMATCH` | Quyền sở hữu tài nguyên không phù hợp |
-| `SOD_CONFLICT` | Vi phạm phân tách nhiệm vụ |
-| `STEP_UP_REQUIRED` | Cần mức xác thực mạnh hơn |
-| `POLICY_CONTEXT_MISSING` | Thiếu thuộc tính tin cậy để đánh giá |
-| `TOKEN_INVALID` | Token sai issuer/audience/hạn/chữ ký, theo cách phân loại |
-| `SESSION_REVOKED` | Session/token bị thu hồi |
-| `POLICY_EVALUATION_ERROR` | PDP không thể ra quyết định hợp lệ |
+| `SUBJECT_INACTIVE` | Identity is disabled or invalid |
+| `ROLE_NOT_GRANTED` | Missing required role/permission |
+| `ROLE_REVOKED` | Entitlement was revoked per event |
+| `TENANT_SCOPE_MISMATCH` | Subject and resource belong to different tenants |
+| `RESOURCE_OWNER_MISMATCH` | Resource ownership does not match |
+| `SOD_CONFLICT` | Separation of Duties violation |
+| `STEP_UP_REQUIRED` | Stronger authentication level required |
+| `POLICY_CONTEXT_MISSING` | Missing trusted attributes for evaluation |
+| `TOKEN_INVALID` | Token has invalid issuer/audience/expiry/signature, per classification |
+| `SESSION_REVOKED` | Session/token was revoked |
+| `POLICY_EVALUATION_ERROR` | PDP could not render a valid decision |
 
-**Không gửi toàn bộ nội dung reason code nội bộ tới client** nếu điều đó làm lộ cấu trúc quyền, trạng thái tài khoản hoặc tài nguyên. Response phía người dùng có thể là thông điệp chung, còn log nội bộ chứa mã nguyên nhân chi tiết và được giới hạn truy cập.
+**Do not send full internal reason codes to the client** if doing so exposes permission structures, account states, or resources. User-facing responses can be generic messages, while internal logs contain detailed reason codes with restricted access.
 
-## 7. Identity correlation và vấn đề nhiều account
+## 7. Identity correlation and the multiple-account problem
 
-Một người có thể có account thường, account privileged và account SaaS cục bộ. Một service có thể có nhiều service principal hoặc credential. Khi phân tích, cần phân biệt:
+One person may have a regular account, a privileged account, and a local SaaS account. A service may have multiple service principals or credentials. When analyzing, distinguish:
 
-- **Identity ID**: chủ thể ổn định ở IAM/IGA.
-- **Account ID**: tài khoản ở ứng dụng/IdP/tenant cụ thể.
-- **Client/workload ID**: ứng dụng hoặc tiến trình khởi tạo request.
-- **Credential/token reference**: định danh đã che, nếu cần correlation.
-- **Actor vs beneficiary**: người thao tác và người được quyền/nhận lợi ích.
-- **Delegation/impersonation**: quyền thay mặt ai, căn cứ ủy quyền nào.
+- **Identity ID**: stable subject in IAM/IGA.
+- **Account ID**: account in a specific application/IdP/tenant.
+- **Client/workload ID**: application or process initiating the request.
+- **Credential/token reference**: masked identifier, if correlation is needed.
+- **Actor vs beneficiary**: the one performing the operation and the one granted/receiving the benefit.
+- **Delegation/impersonation**: acting on behalf of whom, and under what authorization basis.
 
-Không nên liên kết log chỉ bằng email, username hoặc `displayName` vì có thể đổi tên, trùng hoặc tái sử dụng. Với hành động `on-behalf-of`, phải có đủ dấu vết để phân biệt **end-user, service caller và delegated authority**; không coi mọi request máy–máy là do service owner trực tiếp thao tác.
+Do not link logs solely by email, username, or `displayName` because they can be renamed, duplicated, or reused. For `on-behalf-of` actions, there must be sufficient trail to distinguish **end-user, service caller, and delegated authority**; do not treat every machine-to-machine request as directly operated by the service owner.
 
-## 8. Authorization log trong Joiner
+## 8. Authorization logs in Joiner
 
-**Joiner** đi từ xác minh danh tính, tạo account, cấp quyền ban đầu đến sử dụng quyền. Cần quan sát:
+**Joiner** progresses from identity proofing, account creation, and initial provisioning to using permissions. Observe:
 
-1. Account chưa đến ngày hiệu lực: request bị từ chối đúng.
-2. Identity chưa hoàn tất proofing hoặc MFA/step-up: hành động nhạy cảm không được phép.
-3. Quyền birthright đã cấp: Permit trong đúng tenant và scope.
-4. Permission chưa được duyệt: Deny trước và sau thử truy cập trực tiếp API.
-5. Policy gắn thuộc tính `department`, `employmentType` hoặc `project` phải dùng nguồn đáng tin.
-6. Một account liên kết nhầm identity phải bị phát hiện trong correlation.
+1. Account before effective date: requests are properly denied.
+2. Identity has not completed proofing or MFA/step-up: sensitive actions are not permitted.
+3. Birthright access granted: Permit within the right tenant and scope.
+4. Unapproved permissions: Deny before and after direct API access attempts.
+5. Policies bound to `department`, `employmentType`, or `project` attributes must use trusted sources.
+6. An account linked to the wrong identity must be detected during correlation.
 
-Để kiểm tra provisioning, không chỉ xem `SCIM_CREATE_SUCCESS`; cần chứng minh **authorization thực tế tại target phù hợp desired state**, ví dụ request đọc dữ liệu được Permit còn request quản trị bị Deny.
+To verify provisioning, do not look only at `SCIM_CREATE_SUCCESS`; it is necessary to prove **actual authorization at the target matches the desired state**, for example, data read requests are Permitted while administrative requests are Denied.
 
-## 9. Authorization log trong Mover
+## 9. Authorization logs in Mover
 
-**Mover** có nguy cơ tích tụ role cũ vì workflow chỉ cấp quyền mới mà quên gỡ quyền trước đó.
+**Mover** carries the risk of accumulating old roles because workflows only grant new permissions while forgetting to remove prior ones.
 
-Ví dụ:
+Example:
 
 ```text
-T0 User Lan có role Finance -> invoice.approve PERMIT
-T1 HR cập nhật Lan sang Analytics
-T2 IAM/SCIM gỡ entitlement Finance
-T3 Lan dùng session/token cũ gọi invoice.approve
-T4 ERP API phải DENY trong SLA đã đặt
+T0 User Lan has Finance role -> invoice.approve PERMIT
+T1 HR updates Lan to Analytics
+T2 IAM/SCIM removes Finance entitlement
+T3 Lan uses old session/token to call invoice.approve
+T4 ERP API must DENY within the defined SLA
 ```
 
-Các bản ghi nên liên kết **Mover event ID, role revoke request, trạng thái connector, quyết định API, policy version và thời điểm Deny đầu tiên**. Nếu tiếp tục có `PERMIT invoice.approve` sau thời điểm quyền cũ phải mất hiệu lực, cần điều tra session claims cũ, role gán trực tiếp, cache hoặc event grant trễ.
+Records should link **Mover event ID, role revoke request, connector status, API decision, policy version, and timestamp of first Deny**. If `PERMIT invoice.approve` continues after the time the old permission should have expired, investigate stale session claims, directly assigned roles, caches, or delayed grant events.
 
-**Không kết luận Mover đã sạch quyền vì log IdP group remove thành công.** Quyền cần được xác minh ở nơi thực thi nghiệp vụ.
+**Do not conclude a Mover has clean permissions just because the IdP group removal log succeeded.** Permissions must be verified where business actions are enforced.
 
-## 10. Authorization log trong Leaver
+## 10. Authorization logs in Leaver
 
-Khi quan hệ **Leaver**, cần chặn login mới, phiên đang tồn tại, token và đường truy cập ở ứng dụng theo chính sách, **không đợi recertification định kỳ**.
+Upon a **Leaver** relationship change, new logins, existing sessions, tokens, and application access paths must be blocked per policy **without waiting for periodic recertification**.
 
-| Đường kiểm tra | Log cần liên kết |
+| Verification path | Logs to correlate |
 | --- | --- |
-| Đăng nhập mới tại IdP | Authentication denied / account disabled |
-| Token refresh | Refresh grant denied hoặc revoked |
-| RP/local session | Session invalidation hoặc local authorization Deny |
-| Access token còn hạn | Resource server Deny theo time-to-deny SLA |
+| New login at IdP | Authentication denied / account disabled |
+| Token refresh | Refresh grant denied or revoked |
+| RP/local session | Session invalidation or local authorization Deny |
+| Non-expired access token | Resource server Deny per time-to-deny SLA |
 | Local application role | Deprovision/reconciliation + API Deny |
-| Account privileged phụ | Account/identity correlation và Deny |
-| Partner API key | Key revoke và API Deny |
-| Device/mobile/offline | Deny khi đồng bộ/kết nối lại |
-| Workload do người nghỉ quản lý | Thu hồi human custody, không tự phá workload |
+| Secondary privileged account | Account/identity correlation and Deny |
+| Partner API key | Key revoke and API Deny |
+| Device/mobile/offline | Deny upon sync/reconnection |
+| Workload managed by leaver | Revoke human custody without breaking the workload |
 
-Một account bị vô hiệu ở IdP vẫn có thể có session RP hoặc token tự chứa còn hiệu lực. **SCIM `active=false` không chứng minh authorization đã bị chặn tại mọi API**. Authorization log phải đóng góp bằng chứng của **negative authorization test tại hệ thống đích**.
+An account disabled at the IdP may still have an active RP session or valid self-contained token. **SCIM `active=false` does not prove authorization is blocked at every API.** Authorization logs must contribute evidence of **negative authorization tests at the target system**.
 
-## 11. RBAC, ABAC, PBAC và SoD trong log
+## 11. RBAC, ABAC, PBAC, and SoD in logs
 
 ### RBAC
 
-Khi chính sách dựa trên role, cần biết **role hiệu lực** và nguồn cấp quyền; chẳng hạn role đến từ direct grant hay nested group. Không nên sao chép toàn bộ danh sách nhóm nhạy cảm vào mọi dòng log; có thể ghi **policy reference, evaluated role và nguồn bằng ID**.
+When policies are role-based, it is necessary to know the **effective role** and grant source; for example, whether the role comes from a direct grant or a nested group. Do not copy the entire sensitive group list into every log line; instead log **policy reference, evaluated role, and source by ID**.
 
 ### ABAC/PBAC
 
-Policy có thể xét thuộc tính user, workload, resource và environment: `tenantId`, `classification`, `projectId`, trạng thái JML, thời điểm hoặc trust level.
+Policies may evaluate user, workload, resource, and environment attributes: `tenantId`, `classification`, `projectId`, JML state, timestamp, or trust level.
 
-Cần log **những yếu tố quyết định cần thiết**, phiên bản chính sách và nguồn thuộc tính, nhưng tránh sao chép dữ liệu cá nhân hoặc nội dung resource không liên quan.
+Log **the decision factors needed**, policy version, and attribute source, while avoiding copying personal data or unrelated resource contents.
 
 ### Separation of Duties
 
-Đối với `approvePayment`, user có role approver vẫn có thể bị từ chối nếu chính họ tạo giao dịch. Log cần liên kết:
+For `approvePayment`, a user with the approver role may still be denied if they created the transaction themselves. Logs should link:
 
-- Subject/identity thực thi.
+- Executing subject/identity.
 - Resource/transaction ID.
 - Policy `no-self-approval`.
-- Decision `DENY` và reason `SOD_CONFLICT`.
-- Correlation tới business audit về người tạo.
-- Enforcement outcome tại API.
+- Decision `DENY` and reason `SOD_CONFLICT`.
+- Correlation to the business audit of the creator.
+- Enforcement outcome at the API.
 
-**Ẩn nút phê duyệt ở UI không thay thế chặn ở backend**; authorization log từ API giúp chứng minh chính sách được thực thi.
+**Hiding the approve button in the UI does not replace blocking at the backend**; authorization logs from the API help prove the policy is enforced.
 
-## 12. Token, session và authorization log
+## 12. Tokens, sessions, and authorization logs
 
-Authorization log không nên chứa giá trị bearer token, nhưng có thể cần tham chiếu để đối chiếu sự kiện:
+Authorization logs should not contain raw bearer token values, but may need references to correlate events:
 
-| Thông tin | Nên lưu? | Giải thích |
+| Information | Store? | Explanation |
 | --- | --- | --- |
-| Token thô / cookie phiên | **Không** | Credential có thể bị replay |
-| `jti` hoặc token reference được bảo vệ | Có điều kiện | Cần đánh giá khả năng correlation và lộ metadata |
-| Issuer/audience | Thường hữu ích | Phân biệt token dùng sai API |
-| Client ID / subject ID | Thường cần | Truy vết actor |
-| Expiry/issued-at metadata | Có điều kiện | Phân tích stale token và thời gian tồn dư |
-| Access token claims đầy đủ | **Không mặc định** | Có thể chứa PII và thông tin nhạy cảm |
-| Revocation/session generation | Có điều kiện | Xác định phiên có phải đã bị thu hồi |
-| API result | Cần ở phạm vi bảo vệ | Chứng minh Permit/Deny thực tế |
+| Raw token / session cookie | **No** | Credentials can be replayed |
+| `jti` or protected token reference | Conditional | Evaluate correlation capability and metadata leakage |
+| Issuer/audience | Usually useful | Distinguishes tokens used on the wrong API |
+| Client ID / subject ID | Usually required | Traces the actor |
+| Expiry/issued-at metadata | Conditional | Analyzes stale tokens and residual lifetime |
+| Full access token claims | **Not by default** | May contain PII and sensitive information |
+| Revocation/session generation | Conditional | Determines whether the session was already revoked |
+| API result | Needed within protected scope | Proves actual Permit/Deny |
 
-**ID token OIDC không phải access token dùng gọi API**. Nếu thấy log API “đã chấp nhận ID token”, phải xem đó là dấu hiệu cấu hình token validation sai, không phải cách làm bình thường.
+**An OIDC ID token is not an access token for calling APIs.** If an API log shows "accepted ID token," treat it as a token validation misconfiguration rather than normal behavior.
 
-## 13. Authorization log cho service và machine identity
+## 13. Authorization logs for service and machine identities
 
-Non-human accounts có thể dùng OAuth client credentials, workload federation, managed identity, certificate hoặc API key. Log cần giải thích **workload nào có quyền**, không gán mọi hành động cho một nhân viên từng tạo account.
+Non-human accounts may use OAuth client credentials, workload federation, managed identities, certificates, or API keys. Logs must explain **which workload holds the permission**, rather than attributing every action to an employee who once created the account.
 
-Các trường hữu ích:
-- `principalId` hoặc service identity ID.
+Useful fields:
+- `principalId` or service identity ID.
 - `workloadId`, `environment`, `tenantId`.
-- `clientId`, issuer hoặc trust reference.
-- `ownerTeamId` theo inventory, không nhất thiết sao chép vào từng event.
-- Resource/action, role/scope và kết quả Permit/Deny.
-- Reference tới credential metadata, không ghi secret.
-- Policy version, trace ID và thời điểm.
+- `clientId`, issuer, or trust reference.
+- `ownerTeamId` per inventory, without necessarily copying it into every event.
+- Resource/action, role/scope, and Permit/Deny result.
+- Reference to credential metadata, without logging secrets.
+- Policy version, trace ID, and timestamp.
 
-Ví dụ một pipeline đã retire nhưng OAuth client vẫn gọi `deploy.production`. Log Permit sau thời điểm retirement là tín hiệu **privilege residue**. Đội IAM phải kiểm tra token đã phát, trust binding, role cloud và nguồn IaC/GitOps có thể tái cấp.
+For example, a pipeline has retired, yet the OAuth client still calls `deploy.production`. A Permit log after the retirement timestamp signals **privilege residue**. The IAM team must check issued tokens, trust bindings, cloud roles, and IaC/GitOps sources that might re-provision them.
 
-Với partner integration, log nên có **partner ID, tenant, hợp đồng hoặc entitlement scope** ở dạng tham chiếu phù hợp để phát hiện truy cập sau khi hợp đồng hết hạn.
+For partner integrations, logs should include **partner ID, tenant, contract, or entitlement scope** in an appropriate reference form to detect access after contract expiration.
 
-## 14. Correlation end-to-end giữa các hệ thống
+## 14. End-to-end correlation across systems
 
-Một hành trình có thể gồm:
+A journey can consist of:
 
 ```mermaid
 flowchart LR
-    H[HRIS: Mover/Leaver] --> I[IAM: revoke decision]
-    I --> C[SCIM / connector]
-    I --> A[IdP / token issuer]
-    C --> R[ERP resource server]
+    H["HRIS: Mover/Leaver"] --> I["IAM: revoke decision"]
+    I --> C["SCIM / connector"]
+    I --> A["IdP / token issuer"]
+    C --> R["ERP resource server"]
     A --> R
-    R --> L[Authorization log]
-    I --> S[SIEM / Audit correlation]
+    R --> L["Authorization log"]
+    I --> S["SIEM / Audit correlation"]
     C --> S
     A --> S
     L --> S
-    S --> D[Time-to-deny, discrepancy, evidence]
+    S --> D["Time-to-deny, discrepancy, evidence"]
 ```
 
-Các ID liên kết nên được thiết kế có mục đích:
+Correlation IDs should be designed purposefully:
 
-- **Lifecycle event ID**: Joiner/Mover/Leaver từ nguồn có thẩm quyền.
-- **Change/request ID**: yêu cầu quyền và quyết định phê duyệt.
-- **Provisioning operation ID**: lệnh thực thi SCIM/connector.
-- **Trace/request ID**: request ứng dụng.
-- **Authorization decision ID**: kết quả PDP/PEP.
-- **Business transaction ID**: hành động trên tài nguyên.
-- **Incident ID**: điều tra bất thường hoặc sự cố.
+- **Lifecycle event ID**: Joiner/Mover/Leaver from an authoritative source.
+- **Change/request ID**: access request and approval decision.
+- **Provisioning operation ID**: SCIM/connector execution command.
+- **Trace/request ID**: application request.
+- **Authorization decision ID**: PDP/PEP result.
+- **Business transaction ID**: action on the resource.
+- **Incident ID**: anomaly or incident investigation.
 
-Không phải tất cả ID đều truyền trực tiếp qua mọi hệ thống. Có thể xây correlation bằng **identity/resource ID + time window + trace metadata**, nhưng phải ghi **mức độ chắc chắn**; không tùy tiện kết luận hai sự kiện cùng người chỉ vì trùng username.
+Not all IDs are propagated directly across every system. Correlation can be built using **identity/resource ID + time window + trace metadata**, but must record the **confidence level**; do not arbitrarily conclude two events belong to the same person just because of a matching username.
 
-## 15. Time-to-deny sau thu hồi
+## 15. Time-to-deny after revocation
 
-**Time-to-deny** đo khoảng thời gian từ quyết định thu hồi có hiệu lực đến khi API thật sự từ chối hành động đã mất quyền.
+**Time-to-deny** measures the interval from when a revocation decision takes effect until the API actually denies the revoked action.
 
 ```text
-T0: Quyết định Leaver/Role Revoke có hiệu lực
-T1: IAM cập nhật desired state
-T2: Connector/IdP hoàn tất thay đổi
-T3: Resource server nhận trạng thái mới
-T4: Request protected bằng phiên/token cũ -> DENY
+T0: Leaver/Role Revoke decision takes effect
+T1: IAM updates desired state
+T2: Connector/IdP completes change
+T3: Resource server receives new state
+T4: Protected request with old session/token -> DENY
 
 time_to_deny = T4 - T0
 ```
 
-Để tính, cần có sự kiện **PERMIT/DENY hoặc negative test tại điểm thực thi**. Nếu hoàn toàn không có request sau T0, **không thể suy ra T4** chỉ từ sự vắng mặt của log. Khi đó phải thực hiện synthetic/controlled negative authorization test hoặc công bố bằng chứng kiểm chứng khác.
+To compute this, there must be a **PERMIT/DENY event or negative test at the enforcement point**. If there are no requests at all after T0, **T4 cannot be inferred** merely from the absence of logs. In that case, a synthetic/controlled negative authorization test must be executed or other verification evidence declared.
 
-Với JWT tự chứa, cache role hoặc introspection, thời gian từ T0 đến Deny có thể phụ thuộc TTL, invalidation và đồng bộ nhiều vùng. Không được báo “thu hồi tức thì” nếu kiến trúc thực tế có cửa sổ rủi ro.
+With self-contained JWTs, role caches, or introspection, the time from T0 to Deny may depend on TTL, invalidation, and multi-region synchronization. Do not report "instant revocation" if the actual architecture has an exposure window.
 
-## 16. Định nghĩa log coverage và sự kiện cần ghi
+## 16. Defining log coverage and events to record
 
-Không nhất thiết log mọi read request ở mức chi tiết tối đa, vì có thể rất lớn và chứa dữ liệu nhạy cảm. Cần thiết kế coverage theo rủi ro:
+It is not necessary to log every read request at maximum detail, as that can be massive and contain sensitive data. Design coverage based on risk:
 
-| Loại hành động | Khuyến nghị thiết kế |
+| Action type | Design recommendation |
 | --- | --- |
-| Cấp, sửa, thu hồi quyền | Log đầy đủ sự kiện quản trị và kết quả |
-| Admin/break-glass | Log có độ chi tiết cao, cảnh báo bất thường |
-| Truy cập dữ liệu nhạy cảm | Log quyết định và metadata cần thiết |
-| Self-approval/SoD | Log Deny và correlation giao dịch |
-| Cross-tenant request | Log Deny, tenant scope được che phù hợp |
-| Token/session bị revoke | Log lần dùng tiếp theo nếu phát hiện |
-| API public rủi ro thấp | Sampling/aggregation theo chính sách, không bỏ rơi yêu cầu audit |
-| Read endpoint lưu lượng cao | Điều chỉnh sampling và retention theo phân loại tài nguyên |
+| Grant, modify, revoke access | Log full administrative events and outcomes |
+| Admin/break-glass | High-detail logging, anomaly alerting |
+| Sensitive data access | Log decisions and necessary metadata |
+| Self-approval/SoD | Log Deny and transaction correlation |
+| Cross-tenant request | Log Deny, appropriately masked tenant scope |
+| Revoked token/session | Log subsequent usage if detected |
+| Low-risk public API | Sampling/aggregation per policy, without dropping audit requirements |
+| High-traffic read endpoint | Tune sampling and retention per resource classification |
 
-**Không lấy sampling làm lý do bỏ hoàn toàn log của hành động đặc quyền hoặc sự kiện bắt buộc kiểm toán.** Một số hạ tầng chỉ ghi failed access, một số ghi cả Permit/Deny: phải biết giới hạn coverage trước khi phân tích.
+**Do not use sampling as an excuse to completely drop logs of privileged actions or audit-mandatory events.** Some infrastructures only log failed access, while others log both Permit and Deny: coverage limits must be known before analyzing.
 
-## 17. Bảo mật và quyền riêng tư của authorization log
+## 17. Security and privacy of authorization logs
 
-Authorization log vừa là bằng chứng bảo mật, vừa có thể tiết lộ:
+Authorization logs serve both as security evidence and can expose:
 
-- Danh tính, tenant và vị trí tài nguyên.
-- Vai trò/nhóm nhạy cảm, cấu trúc hệ thống.
-- Chính sách phân quyền và lý do từ chối.
-- Mối quan hệ giữa người dùng, đối tác và dữ liệu.
-- Thời gian hoạt động, địa chỉ nguồn và dấu hiệu thiết bị.
+- Identities, tenants, and resource locations.
+- Sensitive roles/groups and system structure.
+- Authorization policies and denial reasons.
+- Relationships between users, partners, and data.
+- Activity times, source addresses, and device indicators.
 
-Các nguyên tắc:
+Principles:
 
-1. **Data minimization**: chỉ thu thập trường cần cho audit, phát hiện và điều tra.
-2. **Pseudonymization/reference IDs** khi mục đích cho phép.
-3. **RBAC/ABAC cho người xem log**, nhất là bản ghi privileged và dữ liệu cá nhân.
-4. **Encryption in transit và at rest** theo kiến trúc.
-5. **Integrity protection**: log append-only hoặc bảo vệ chống sửa/xóa trái phép khi phù hợp.
-6. **Tách quyền vận hành và quyền xóa log** theo SoD.
-7. **Retention có chính sách**, không giữ vô hạn và không xóa bằng chứng đang cần điều tra.
-8. **Audit access to logs**: ai tìm, xuất hoặc thay đổi cấu hình log.
-9. **Không ghi secret**, kể cả khi request thất bại.
-10. **Giới hạn phản hồi client** để không lộ lý do nội bộ quá chi tiết.
+1. **Data minimization**: collect only fields needed for audit, detection, and investigation.
+2. **Pseudonymization/reference IDs** when permitted by purpose.
+3. **RBAC/ABAC for log viewers**, especially for privileged records and personal data.
+4. **Encryption in transit and at rest** per architecture.
+5. **Integrity protection**: append-only logs or protection against unauthorized modification/deletion where appropriate.
+6. **Separate operational permissions from log deletion permissions** per SoD.
+7. **Policy-driven retention**: do not retain indefinitely and do not delete evidence needed for active investigations.
+8. **Audit access to logs**: who queries, exports, or modifies log configurations.
+9. **Do not log secrets**, even when requests fail.
+10. **Limit client responses** to avoid exposing overly detailed internal reasons.
 
-Cần thiết kế cơ chế redaction **trước khi dữ liệu đi vào log pipeline** nếu có thể. Việc xóa secret sau khi đã bị chuyển tới nhiều nơi là khó bảo đảm triệt để.
+Design redaction mechanisms **before data enters the log pipeline** whenever possible. Removing secrets after they have been replicated to multiple sinks is difficult to guarantee thoroughly.
 
-## 18. Bảo đảm độ tin cậy của log pipeline
+## 18. Ensuring log pipeline reliability
 
-Một quyết định Deny quan trọng nhưng không xuất hiện trong hệ thống tập trung có thể là lỗi pipeline, không phải policy không chạy.
+A critical Deny decision missing from the centralized system may be a pipeline failure rather than a policy not running.
 
-| Vấn đề | Hệ quả | Kiểm soát |
+| Issue | Consequence | Control |
 | --- | --- | --- |
-| Log bị rơi khi quá tải | Mất bằng chứng | Buffer, retry, monitoring và capacity |
-| Event trùng lặp | Đếm sai số lần Deny | Event ID, deduplication |
-| Event đến sai thứ tự | Hiểu sai chuỗi JML | Event time và ingestion time |
-| Lệch đồng hồ | Sai time-to-deny | Đồng bộ clock, ghi timezone/UTC |
-| Pipeline mất kết nối | Không cảnh báo kịp | Health alerts, backlog monitoring |
-| Log bị chỉnh sửa | Mất tin cậy kiểm toán | Integrity, quyền độc lập, lưu giữ an toàn |
-| Schema thay đổi không tương thích | Parser SIEM bỏ event | Schema version và contract tests |
-| Role logging bị tắt | Chỉ còn authentication logs | Coverage tests và telemetry inventory |
-| Dữ liệu có PII/secret | Lộ thông tin | Redaction và quyền truy cập |
+| Logs dropped under load | Loss of evidence | Buffering, retries, monitoring, and capacity |
+| Duplicate events | Inaccurate Deny counts | Event ID, deduplication |
+| Out-of-order events | Misread JML sequence | Event time and ingestion time |
+| Clock skew | Inaccurate time-to-deny | Clock synchronization, record timezone/UTC |
+| Pipeline disconnected | Delayed alerts | Health alerts, backlog monitoring |
+| Tampered logs | Loss of audit trust | Integrity, independent permissions, secure storage |
+| Incompatible schema change | SIEM parser drops events | Schema versioning and contract tests |
+| Role logging disabled | Only authentication logs remain | Coverage tests and telemetry inventory |
+| Data contains PII/secrets | Information leakage | Redaction and access control |
 
-Ghi cả **event timestamp** và **ingestion timestamp** nếu cần đo độ trễ. Không dùng thời điểm nhận log thay cho thời điểm API thực hiện quyết định khi phân tích chuỗi sự kiện.
+Record both **event timestamp** and **ingestion timestamp** when measuring latency. Do not use log ingestion time in place of the time the API made the decision when analyzing event sequences.
 
-## 19. Cảnh báo và phát hiện bất thường
+## 19. Alerting and anomaly detection
 
-Authorization log giúp tạo các cảnh báo có ngữ cảnh:
+Authorization logs help generate contextual alerts:
 
-- **PERMIT sau Leaver:** tài khoản đã hết quan hệ nhưng vẫn thực thi được hành động nhạy cảm.
-- **PERMIT quyền cũ sau Mover:** role tồn dư tại API hoặc JWT/session cache.
-- **Nhiều DENY do `TENANT_SCOPE_MISMATCH`**: có thể là lỗi client hoặc thử vượt tenant.
-- **DENY do `SOD_CONFLICT`**: nỗ lực tự phê duyệt hoặc workflow sai.
-- **Service principal retired vẫn PERMIT**: quyền máy–máy còn hiệu lực.
-- **Break-glass không gắn incident**: kích hoạt đặc quyền ngoài quy trình.
-- **Gia tăng `POLICY_EVALUATION_ERROR`**: PDP lỗi hoặc thiếu thuộc tính.
-- **PERMIT privilege escalation** sau khi role thay đổi.
-- **Không thấy authorization log** từ ứng dụng quan trọng dù vẫn có traffic.
-- **Token đã revoke tiếp tục được API chấp nhận** vượt cửa sổ quy định.
+- **PERMIT after Leaver**: account whose relationship has ended still executes sensitive actions.
+- **PERMIT of old role after Mover**: residual role at the API or in JWT/session cache.
+- **Burst of DENYs due to `TENANT_SCOPE_MISMATCH`**: could be a client bug or cross-tenant probing.
+- **DENY due to `SOD_CONFLICT`**: self-approval attempt or misconfigured workflow.
+- **Retired service principal still gets PERMIT**: machine-to-machine rights still active.
+- **Break-glass without linked incident**: out-of-process privilege activation.
+- **Spike in `POLICY_EVALUATION_ERROR`**: PDP failure or missing attributes.
+- **PERMIT for privilege escalation** after a role change.
+- **Missing authorization logs** from a critical application despite ongoing traffic.
+- **Revoked token continues to be accepted by API** beyond the defined window.
 
-Một chuỗi Deny nhiều lần **không tự chứng minh hành vi tấn công**: có thể là lỗi tích hợp, cache permission hoặc retry. Cảnh báo cần severity, ngữ cảnh, owner và quy trình triage; hạn chế tạo khối lượng cảnh báo không xử lý được.
+A sequence of multiple Denies **does not by itself prove an attack**: it could be an integration bug, permission cache, or retries. Alerts need severity, context, an owner, and a triage process; avoid generating an unmanageable volume of alerts.
 
-## 20. Truy vấn phân tích minh họa
+## 20. Illustrative analytical queries
 
-Giả sử hệ thống log tập trung cung cấp bảng `authorization_events` và bảng trạng thái JML `lifecycle_events`. Truy vấn giả lập:
+Assume the centralized logging system provides an `authorization_events` table and a JML state table `lifecycle_events`. Illustrative query:
 
 ```sql
--- SQL minh họa; cú pháp/kiểu dữ liệu tùy warehouse.
+-- Illustrative SQL; syntax/data types vary by warehouse.
 SELECT
     a.subject_id,
     a.resource_type,
@@ -422,9 +422,9 @@ WHERE l.event_type = 'LEAVER'
   AND a.event_time >= l.effective_at;
 ```
 
-Truy vấn **chỉ là dấu hiệu điều tra**, chưa chắc là vi phạm: cần phân biệt nhiều Leaver event, tài khoản tái gia nhập, thời điểm hiệu lực và phạm vi quyền của từng action. Trước khi kết luận phải kiểm tra identity correlation, enforcement outcome và kết quả nghiệp vụ.
+This query **is only an investigative signal**, not necessarily a violation: it is necessary to distinguish multiple Leaver events, rehired accounts, effective timestamps, and the permission scope of each action. Before concluding, check identity correlation, enforcement outcome, and business outcome.
 
-Ví dụ khác: tỷ lệ Deny theo reason code.
+Another example: Deny distribution by reason code.
 
 ```sql
 SELECT reason_code, COUNT(*) AS total_denied
@@ -434,32 +434,32 @@ GROUP BY reason_code
 ORDER BY total_denied DESC;
 ```
 
-Số lần Deny tăng có thể do kiểm soát hoạt động tốt hoặc do người dùng bị chặn sai. **Không đánh giá chất lượng security chỉ bằng số Deny**.
+An increase in Deny counts could indicate controls working well or legitimate users being wrongly blocked. **Do not evaluate security quality solely by Deny counts.**
 
-## 21. Bài kiểm thử authorization log
+## 21. Authorization log test cases
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Anonymous gọi API protected | Request bị từ chối và có log phù hợp |
-| User đúng role, đúng tenant | Permit được ghi với resource/action đúng |
-| User sai tenant | Deny, reason scope mismatch |
-| User thiếu role | Deny, không thể bypass PEP |
-| SoD tự duyệt giao dịch | Deny với transaction correlation |
-| Mover gỡ role nhưng token cũ còn hạn | API Deny đúng SLA; log thể hiện được |
-| Leaver với RP session cũ | Không thực hiện hành động; có evidence |
-| Token sai audience | RS từ chối, không lộ token trong log |
-| Service account retired | Không tiếp tục Permit trái policy |
-| PDP outage | Enforcement theo failure policy, log lỗi |
-| Log collector outage | Có health monitoring và xử lý backlog |
-| Event duplicate | Deduplicate theo event ID, không mất sự kiện |
-| Trace qua gateway và service | Correlation ID xuyên lớp |
-| Quyền log viewer | Chỉ người được phép mới xem thông tin nhạy cảm |
-| Thay policy version | Log phản ánh đúng policy áp dụng |
-| API có bypass gateway | Test trực tiếp backend phát hiện lỗ hổng |
+| Anonymous call to protected API | Request is denied and appropriately logged |
+| User with right role, right tenant | Permit recorded with accurate resource/action |
+| User in wrong tenant | Deny, reason scope mismatch |
+| User lacking role | Deny, cannot bypass PEP |
+| SoD self-approval of transaction | Deny with transaction correlation |
+| Mover role removed but old token not expired | API Denies within SLA; logs reflect it |
+| Leaver with old RP session | Action not executed; evidence exists |
+| Token with wrong audience | RS rejects, no token leaked in logs |
+| Retired service account | Does not continue getting Permit against policy |
+| PDP outage | Enforcement per failure policy, error logged |
+| Log collector outage | Health monitoring active and backlog handled |
+| Duplicate event | Deduplicated by event ID without losing events |
+| Trace across gateway and service | Correlation ID across layers |
+| Log viewer permissions | Only authorized users view sensitive details |
+| Policy version change | Logs reflect the exact policy applied |
+| API bypassing gateway | Direct backend test detects vulnerability |
 
-Không nên kiểm thử trên dữ liệu nghiệp vụ thật hoặc token của người dùng thật khi có thể dùng **test identity và tài nguyên thử**. Chứng cứ test phải che session ID và bí mật.
+Do not test on real business data or real user tokens when **test identities and test resources** can be used. Test evidence must mask session IDs and secrets.
 
-## 22. Pseudocode kiểm tra Deny và bản ghi log
+## 22. Pseudocode for testing Deny and log records
 
 ```text
 test "Mover authorization deny is logged":
@@ -485,86 +485,86 @@ test "Mover authorization deny is logged":
     assert logs.do_not_contain_raw_access_token()
 ```
 
-Đây là **giả mã**. Trong triển khai phải phân biệt token với kết quả API; kiểm thử `PERMIT` đầu tiên có thể tạo thay đổi nghiệp vụ nên cần tài nguyên test riêng và dọn dẹp có kiểm soát.
+This is **pseudocode**. In implementation, distinguish the token from the API result; testing the first `PERMIT` may create a business change, so dedicated test resources and controlled cleanup are needed.
 
-**Log hiện diện không đủ chứng minh Deny có hiệu lực** nếu PEP vẫn tiếp tục xử lý. Test phải xác minh hành động bị chặn và log có thể đối chiếu với kết quả thực tế.
+**Log presence alone is insufficient to prove Deny is effective** if the PEP still proceeds with processing. Tests must verify the action is blocked and logs reconcile with the actual result.
 
-## 23. Chỉ số vận hành và kiểm toán
+## 23. Operational and audit metrics
 
-| Chỉ số | Giá trị quản trị |
+| Metric | Governance value |
 | --- | --- |
-| **Authorization log coverage** | Tỷ lệ API/tài nguyên trong scope có log quyết định |
-| **PEP enforcement verification rate** | Tỷ lệ Deny được kiểm chứng thật sự bị chặn |
-| **Permit-after-Leaver incidents** | Số lần quyền còn được dùng sau Leaver |
-| **Mover residual access** | Quyền cũ còn Permit sau thay vai trò |
-| **Time to deny** | Độ trễ từ revoke hiệu lực đến API Deny |
-| **SoD denial trend** | Phát hiện tự phê duyệt trái chính sách |
-| **Cross-tenant deny rate** | Xu hướng request vượt ranh giới tenant |
-| **Policy evaluation error rate** | Mức lỗi policy engine |
-| **Orphan workload Permit** | Machine account vô chủ vẫn hoạt động |
-| **Log pipeline loss/delay** | Sự thiếu hụt và độ trễ của bằng chứng |
-| **Schema validation failures** | Event sai định dạng |
-| **Privileged event coverage** | Độ bao phủ hành động đặc quyền |
-| **Correlation completeness** | Tỷ lệ event liên kết được JML/change/incident |
-| **Audit retention compliance** | Lưu giữ theo chính sách và bảo vệ log |
+| **Authorization log coverage** | Percentage of in-scope APIs/resources with decision logs |
+| **PEP enforcement verification rate** | Percentage of Denies verified as actually blocked |
+| **Permit-after-Leaver incidents** | Count of permissions still usable after Leaver |
+| **Mover residual access** | Old permissions still Permitted after role change |
+| **Time to deny** | Latency from effective revocation to API Deny |
+| **SoD denial trend** | Detection of policy-violating self-approvals |
+| **Cross-tenant deny rate** | Trend of requests crossing tenant boundaries |
+| **Policy evaluation error rate** | Policy engine error rate |
+| **Orphan workload Permit** | Ownerless machine accounts still operating |
+| **Log pipeline loss/delay** | Loss and latency of evidence |
+| **Schema validation failures** | Malformed events |
+| **Privileged event coverage** | Coverage of privileged actions |
+| **Correlation completeness** | Percentage of events linked to JML/change/incident |
+| **Audit retention compliance** | Retention per policy and log protection |
 
-Một dashboard cho thấy **100% SCIM deprovision completed** không có nghĩa **100% API đã Deny**. Authorization log và negative authorization testing giúp kiểm chứng phần thực thi cuối cùng.
+A dashboard showing **100% SCIM deprovision completed** does not mean **100% of APIs are Denying**. Authorization logs and negative authorization testing verify the final enforcement layer.
 
-## 24. Lỗi phổ biến trong triển khai
+## 24. Common implementation mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gộp authentication và authorization log | Không giải thích Permit/Deny trên tài nguyên | Phân loại event riêng |
-| Chỉ ghi HTTP 403, không có action/resource | Khó điều tra lý do | Schema decision/context |
-| Chỉ ghi PDP decision | Không biết PEP đã chặn chưa | Enforcement outcome |
-| Không có policy version | Không tái dựng quyết định cũ | Policy ID/version |
-| Dùng email làm identity correlation | Trộn account sau rename/reuse | Stable subject/account ID |
-| Ghi JWT hoặc cookie vào log | Lộ credential có thể bị replay | Redact/token reference |
-| Log mọi dữ liệu resource | Rò PII, chi phí lớn | Data minimization |
-| Chỉ thu log IdP | Bỏ sót role và phiên SaaS | Instrument tại resource server |
-| Thiếu service/client ID | Không xác định workload hoạt động | NHA inventory correlation |
-| Không kiểm cache/token stale | Quyền Mover/Leaver tồn dư | Time-to-deny testing |
-| Thiếu log pipeline health | Mất event mà không biết | Ingestion monitoring |
-| Không tách event time/ingestion time | Sai thứ tự sự cố | Chuẩn hóa thời gian |
-| Không log SoD resource context | Không chứng minh self-approval bị chặn | Business transaction ID |
-| Dùng số Deny làm KPI duy nhất | Đánh giá sai mức an ninh | Coverage + outcome + remediation |
+| Merging authentication and authorization logs | Cannot explain Permit/Deny on resources | Separate event categories |
+| Logging only HTTP 403 without action/resource | Hard to investigate reasons | Decision/context schema |
+| Logging only PDP decision | Unknown if PEP actually blocked | Enforcement outcome |
+| Missing policy version | Cannot reconstruct historical decisions | Policy ID/version |
+| Using email for identity correlation | Mixes accounts after rename/reuse | Stable subject/account ID |
+| Logging JWTs or cookies | Leaks replayable credentials | Redact/token reference |
+| Logging all resource data | PII leakage, high cost | Data minimization |
+| Collecting only IdP logs | Misses SaaS roles and sessions | Instrument at resource server |
+| Missing service/client ID | Cannot identify active workloads | NHA inventory correlation |
+| Ignoring stale caches/tokens | Residual Mover/Leaver permissions | Time-to-deny testing |
+| Missing log pipeline health | Silent event loss | Ingestion monitoring |
+| Not separating event time / ingestion time | Incorrect incident timeline | Time normalization |
+| Not logging SoD resource context | Cannot prove self-approval was blocked | Business transaction ID |
+| Using Deny count as the sole KPI | Misjudges security posture | Coverage + outcome + remediation |
 
-## 25. Checklist thiết kế Authorization log
+## 25. Authorization log design checklist
 
-- [ ] Xác định rõ các protected API/action/resource cần log.
-- [ ] Phân biệt authentication, authorization, provisioning và business audit.
-- [ ] Ghi subject ID, account ID, client/workload ID theo ngữ cảnh.
-- [ ] Có tenant, action, resource reference và policy version.
-- [ ] Có decision, reason code và enforcement outcome.
-- [ ] Correlate được JML event, approval, session và business action khi cần.
-- [ ] Không log plaintext token, cookie, password, secret hoặc private key.
-- [ ] Giới hạn PII, dữ liệu tài nguyên và thông tin nhạy cảm trong log.
-- [ ] Phân quyền truy cập, bảo vệ integrity, mã hóa và retention.
-- [ ] Có kiểm soát rớt event, duplicate, clock skew và schema version.
-- [ ] Theo dõi log pipeline health và khả năng phát hiện thiếu coverage.
-- [ ] Có log hành động privileged, break-glass, SoD và cross-tenant theo rủi ro.
-- [ ] Test trực tiếp API Deny thay vì chỉ tin vào UI.
-- [ ] Có bài test Mover/Leaver dùng token hoặc session cũ.
-- [ ] Đo time-to-deny và gắn kết quả vào reconciliation.
-- [ ] Có owner và SLA cho các phát hiện Permit bất thường.
-- [ ] Báo cáo phân biệt log decision và kết quả nghiệp vụ thực tế.
+- [ ] Clearly identify protected APIs/actions/resources requiring logging.
+- [ ] Distinguish authentication, authorization, provisioning, and business audit.
+- [ ] Record subject ID, account ID, and client/workload ID by context.
+- [ ] Include tenant, action, resource reference, and policy version.
+- [ ] Include decision, reason code, and enforcement outcome.
+- [ ] Correlate JML events, approvals, sessions, and business actions when needed.
+- [ ] Never log plaintext tokens, cookies, passwords, secrets, or private keys.
+- [ ] Limit PII, resource data, and sensitive information in logs.
+- [ ] Enforce access control, integrity protection, encryption, and retention.
+- [ ] Control for dropped events, duplicates, clock skew, and schema versions.
+- [ ] Monitor log pipeline health and detect coverage gaps.
+- [ ] Log privileged, break-glass, SoD, and cross-tenant actions by risk.
+- [ ] Test API Denies directly instead of trusting the UI alone.
+- [ ] Include Mover/Leaver tests using old tokens or sessions.
+- [ ] Measure time-to-deny and feed results into reconciliation.
+- [ ] Assign owners and SLAs for anomalous Permit findings.
+- [ ] Ensure reports distinguish log decisions from actual business outcomes.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**Tình huống A:** IdP ghi Login Success, nhưng người dùng không có quyền duyệt hóa đơn. Cần xem log nào? **Authorization log tại ERP/API**, không suy quyền từ xác thực thành công.
+**Scenario A:** IdP logs Login Success, yet the user lacks permission to approve invoices. Which log should you check? **The authorization log at the ERP/API**, rather than inferring permissions from successful authentication.
 
-**Tình huống B:** PDP ghi Deny nhưng API vẫn thực hiện thao tác vì endpoint bypass middleware. Hệ thống đã được bảo vệ chưa? **Chưa.** Cần enforcement tại PEP và kiểm thử nghiệp vụ thực tế.
+**Scenario B:** PDP logs Deny, yet the API still performs the action because the endpoint bypasses middleware. Is the system protected? **No.** Enforcement at the PEP and actual business testing are required.
 
-**Tình huống C:** Người dùng Leaver không còn đăng nhập mới nhưng cookie ERP cũ vẫn gọi API. Chỉ dựa vào SCIM status đã đủ chưa? **Không.** Phải kiểm tra session/token và authorization tại resource server.
+**Scenario C:** A Leaver user no longer performs new logins, yet an old ERP cookie still calls the API. Is relying on SCIM status sufficient? **No.** Session/token state and authorization at the resource server must be checked.
 
-**Tình huống D:** Log chứa toàn bộ bearer access token để “dễ debug”. Có nên làm? **Không.** Đây là credential nhạy cảm, cần redaction và reference an toàn.
+**Scenario D:** Logs contain the full bearer access token for "easy debugging." Should you do this? **No.** It is a sensitive credential requiring redaction and safe referencing.
 
-**Tình huống E:** Không tìm thấy sự kiện Permit sau revoke. Có thể kết luận API đã Deny mọi request không? **Không.** Có thể không có request hoặc mất log; cần kiểm tra coverage và negative test.
+**Scenario E:** No Permit events are found after revocation. Can you conclude the API Denied all requests? **No.** There may have been no requests or logs were lost; coverage and negative tests must be checked.
 
-**Tình huống F:** Service account đã retired nhưng log có Permit deploy production. Cần kiểm tra gì? **Principal, role, credential, trust, token cũ và IaC/connector có tái cấp**, đồng thời xác nhận enforcement thực tế.
+**Scenario F:** A retired service account has a Permit log for production deployment. What should be checked? **Principal, role, credential, trust, old tokens, and whether IaC/connectors re-provisioned it**, while confirming actual enforcement.
 
-**Tình huống G:** Nhiều Deny do tenant mismatch xuất hiện. Có phải chắc chắn bị tấn công? **Không.** Cần điều tra lỗi tích hợp, người dùng và bối cảnh trước khi kết luận.
+**Scenario G:** Multiple Denies due to tenant mismatch appear. Is it definitely an attack? **No.** Investigate integration bugs, users, and context before concluding.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Authorization log** là bằng chứng về **quyết định và thực thi phân quyền cho từng hành động trên tài nguyên**, không chỉ là log đăng nhập hay log cấp account. Một thiết kế tốt phải ghi **identity/account/workload ID, action, resource, tenant, policy version, Permit/Deny, reason, enforcement outcome và correlation**, đồng thời bảo vệ **secret, quyền riêng tư, integrity và availability của log pipeline**. Kết hợp **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, SoD, service identity, session/token revocation, audit và reconciliation** để phát hiện **quyền truy cập tồn dư** và chứng minh **API thực sự từ chối khi quyền đã bị thu hồi**.
+An **authorization log** is evidence of **decisions and enforcement of authorization for each action on a resource**, not merely a login log or account provisioning log. A good design must record **identity/account/workload ID, action, resource, tenant, policy version, Permit/Deny, reason, enforcement outcome, and correlation**, while protecting **secrets, privacy, integrity, and availability of the log pipeline**. Combine **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, SoD, service identity, session/token revocation, audit, and reconciliation** to detect **residual access** and prove **APIs actually deny access when permissions have been revoked**.

@@ -1,16 +1,16 @@
-# Kiểm thử luồng Client Credentials
+# Testing the Client Credentials Flow
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-OAuth 2.0 Client Credentials Grant cho phép một **confidential client** lấy access token để gọi API nhân danh chính ứng dụng/dịch vụ đó. Luồng này phù hợp cho giao tiếp service-to-service khi không có người dùng cuối tham gia vào lần cấp token. Client xác thực với Authorization Server, yêu cầu token theo scope và có thể theo resource/audience, sau đó gửi access token tới Resource Server.
+The OAuth 2.0 Client Credentials Grant allows a **confidential client** to obtain an access token to call APIs on behalf of the application/service itself. This flow fits service-to-service communication when no end user participates in token issuance. The client authenticates with the Authorization Server, requests a token for specific scopes and optionally a resource/audience, and sends the access token to the Resource Server.
 
-Kiểm thử tích hợp cần chứng minh toàn bộ chuỗi hoạt động đúng: client được xác thực bằng phương thức đã đăng ký; Authorization Server chỉ cấp scope và resource mà client được phép; token có thời hạn và loại phù hợp; Resource Server xác minh token và thực thi quyền; các yêu cầu sai bị từ chối; bí mật và token không bị lộ qua log.
+Integration testing must prove the entire chain works properly: the client authenticates using its registered method; the Authorization Server grants only scopes and resources permitted to that client; the token has the appropriate lifetime and type; the Resource Server verifies the token and enforces permissions; invalid requests are rejected; and secrets and tokens are not leaked into logs.
 
-Phạm vi bài này là **test client credential flow** trong mô hình token security. Nội dung bao gồm request/response tại token endpoint, xác thực client, kiểm tra access token JWT hoặc opaque, gọi API được bảo vệ, các tình huống âm, cache token và bảo vệ dữ liệu test. Bài không dùng Client Credentials để giả lập đăng nhập người dùng, consent hay quyền của một user cụ thể.
+The scope of this lesson is **testing the client credentials flow** within the token security model. Coverage includes requests/responses at the token endpoint, client authentication, validating JWT or opaque access tokens, calling protected APIs, negative scenarios, token caching, and protecting test data. This lesson does not use Client Credentials to simulate user login, consent, or user-specific permissions.
 
-## 2. Hiểu đúng luồng Client Credentials
+## 2. Understanding the Client Credentials Flow
 
-Theo RFC 6749, Client Credentials Grant dùng `grant_type=client_credentials`. Client phải là confidential client có khả năng bảo vệ thông tin xác thực. Authorization Server xác thực client và kiểm tra quyền được cấp trước khi phát hành access token.
+Per RFC 6749, the Client Credentials Grant uses `grant_type=client_credentials`. The client must be a confidential client capable of protecting its credentials. The Authorization Server authenticates the client and checks granted permissions before issuing an access token.
 
 ```mermaid
 sequenceDiagram
@@ -18,40 +18,40 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Resource Server
     S->>AS: POST /token + client authentication + grant_type
-    AS->>AS: Xác thực client và kiểm tra scope/resource policy
-    alt Client hợp lệ và được cấp quyền
+    AS->>AS: Authenticate client and check scope/resource policy
+    alt Valid client and granted permissions
         AS-->>S: Access token + expires_in + scope
         S->>API: Request + Authorization: Bearer token
-        API->>API: Xác minh token và quyền của client
-        API-->>S: Phản hồi theo quyền được cấp
-    else Client hoặc yêu cầu không hợp lệ
-        AS-->>S: OAuth error, không phát hành token
+        API->>API: Verify token and client permissions
+        API-->>S: Response per granted permissions
+    else Invalid client or request
+        AS-->>S: OAuth error, no token issued
     end
 ```
 
-Khác với Authorization Code Flow, luồng này không có browser redirect, authorization code, PKCE, user login hay consent của người dùng. Subject của token đại diện cho client/service theo profile và cấu hình của Authorization Server. Không nên suy ra có người dùng chỉ vì access token chứa claim `sub`; ý nghĩa của claim phải theo hợp đồng issuer và token profile.
+Unlike the Authorization Code Flow, this flow has no browser redirects, authorization codes, PKCE, user login, or user consent. The token subject represents the client/service according to the Authorization Server's profile and configuration. Do not infer a user exists merely because the access token contains a `sub` claim; claim semantics follow the issuer contract and token profile.
 
-Client Credentials thường không trả refresh token. Client có thể lấy access token mới bằng cách xác thực lại khi token cũ hết hạn. Theo RFC 6749, Authorization Server không nên phát hành refresh token cho grant này. Test cần phát hiện việc hệ thống vô tình cấp refresh token nếu hợp đồng triển khai quy định không cấp.
+Client Credentials usually does not return a refresh token. The client can obtain a new access token by re-authenticating when the old token expires. Per RFC 6749, an Authorization Server should not issue a refresh token for this grant. Tests should catch accidental refresh token issuance if the implementation contract forbids it.
 
-## 3. Chuẩn bị fixture kiểm thử
+## 3. Preparing Test Fixtures
 
-Trước khi gọi token endpoint, xác định rõ các fixture và quyền dự kiến. Không dùng credential production hoặc token thật trong test.
+Before calling the token endpoint, define fixtures and expected permissions clearly. Never use production credentials or real tokens in tests.
 
-| Fixture | Cấu hình minh họa | Mục đích |
+| Fixture | Illustrative Configuration | Purpose |
 | --- | --- | --- |
-| Client hợp lệ | `inventory-worker` | Confidential client được phép gọi token endpoint. |
-| Client credential | Secret test hoặc private key test | Xác thực client theo phương thức đăng ký. |
-| Scope được phép | `inventory.read` | Quyền đọc dữ liệu tồn kho đã được cấp cho client. |
-| Scope không được phép | `inventory.admin` | Kiểm tra server không cấp quyền quản trị ngoài policy. |
-| Resource/API đích | `https://inventory.api.example.test` | Ràng buộc token với đúng API nếu Authorization Server hỗ trợ resource/audience. |
-| Resource Server | Inventory API trong môi trường test | Xác minh token và thực thi scope. |
-| Client khác | `reporting-worker` | Kiểm tra credential và quyền không bị dùng chéo giữa client. |
+| Valid client | `inventory-worker` | Confidential client permitted to call the token endpoint. |
+| Client credential | Test secret or test private key | Authenticates the client using its registered method. |
+| Permitted scope | `inventory.read` | Read permission on inventory data granted to the client. |
+| Disallowed scope | `inventory.admin` | Verifies the server does not grant administrative privileges outside policy. |
+| Target resource/API | `https://inventory.api.example.test` | Binds the token to the exact API if the Authorization Server supports resource/audience. |
+| Resource Server | Inventory API in the test environment | Verifies tokens and enforces scopes. |
+| Another client | `reporting-worker` | Verifies credentials and permissions cannot be used across clients. |
 
-Đảm bảo Authorization Server có cấu hình rõ client ID, loại client, phương thức xác thực, scope được cấp, resource được phép và thời hạn token. Fixture test nên tạo dữ liệu có thể tái lập và dọn dẹp sau mỗi test suite.
+Ensure the Authorization Server explicitly configures client IDs, client types, authentication methods, granted scopes, allowed resources, and token lifetimes. Test fixtures should produce repeatable data and clean up after each test suite.
 
-## 4. Gửi token request hợp lệ
+## 4. Sending a Valid Token Request
 
-Ví dụ dưới đây dùng `client_secret_basic` và dữ liệu giả. Trong môi trường thật, client ID và secret phải được mã hóa theo quy tắc HTTP Basic của OAuth (form-encode từng thành phần trước khi ghép `client_id:client_secret` và Base64), truyền qua TLS và được quản lý trong secret store.
+The example below uses `client_secret_basic` and synthetic data. In real environments, client ID and secret must be encoded per OAuth HTTP Basic rules (form-encode each component before concatenating `client_id:client_secret` and Base64-encoding), transmitted over TLS, and managed in a secret store.
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -62,7 +62,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read
 ```
 
-Nếu Authorization Server hỗ trợ Resource Indicators (RFC 8707), request có thể chỉ rõ resource:
+If the Authorization Server supports Resource Indicators (RFC 8707), the request may specify the resource:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -73,9 +73,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read&resource=https%3A%2F%2Finventory.api.example.test
 ```
 
-`resource` không phải tham số bắt buộc của mọi Authorization Server. Nếu hệ thống dùng `audience` theo một profile hoặc extension riêng, test phải theo hợp đồng được cấu hình. Không gửi đồng thời nhiều biến thể chỉ để mong server tự chọn; kiểm thử đúng tham số và profile mà hệ thống công bố.
+`resource` is not a mandatory parameter on every Authorization Server. If the system uses `audience` via a specific profile or extension, tests must match the configured contract. Do not send multiple variants at once hoping the server picks one; test the exact parameters and profile published by the system.
 
-Phản hồi thành công thường có dạng:
+A successful response typically looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -91,22 +91,22 @@ Pragma: no-cache
 }
 ```
 
-Các giá trị trên chỉ minh họa. Thời hạn, scope thực tế và định dạng token phụ thuộc policy của Authorization Server. Nếu scope được cấp khác scope yêu cầu, response phải thể hiện scope thực tế theo quy tắc OAuth; client không được tự giả định server đã cấp toàn bộ scope xin.
+These values are illustrative only. Actual lifetime, scopes, and token format depend on Authorization Server policy. If the granted scope differs from the requested scope, the response must reflect the actual granted scope per OAuth rules; the client must not assume the server granted every requested scope.
 
-## 5. Kiểm tra response và access token
+## 5. Inspecting the Response and Access Token
 
-Không dừng test ở HTTP 200. Cần kiểm tra nội dung response và token được phát hành:
+Do not stop tests at HTTP 200. Inspect the response body and issued token:
 
-- `access_token` tồn tại và không rỗng.
-- `token_type` phù hợp với cách client gửi token tới API, thường là `Bearer` trong ví dụ này.
-- `expires_in` là số dương và nằm trong giới hạn policy test.
-- Scope thực tế là scope được cấp, không vượt quá scope mà client được phép.
-- Không có `refresh_token` nếu hợp đồng Client Credentials của hệ thống yêu cầu không phát hành refresh token.
-- Token chỉ dành cho resource/audience dự kiến; không thể dùng token của Inventory API để gọi API quản trị hoặc API khác.
+- `access_token` is present and non-empty.
+- `token_type` matches how the client sends the token to the API, typically `Bearer` in this example.
+- `expires_in` is a positive number within the test policy bounds.
+- Effective scope matches granted scopes, not exceeding what the client is permitted.
+- No `refresh_token` is present if the system's Client Credentials contract specifies none is issued.
+- The token is bound only to the intended resource/audience; an Inventory API token cannot be used to call an admin API or another API.
 
-### Nếu access token là JWT
+### If the Access Token Is a JWT
 
-Khi hệ thống phát hành JWT access token, test nên xác minh chữ ký bằng khóa lấy từ JWKS tin cậy, thuật toán theo allowlist, issuer, audience, thời hạn và claims theo token profile. Ví dụ payload minh họa:
+When the system issues JWT access tokens, tests should verify the signature using a key from the trusted JWKS, an allowlisted algorithm, issuer, audience, expiration, and claims per token profile. Illustrative payload example:
 
 ```json
 {
@@ -121,15 +121,15 @@ Khi hệ thống phát hành JWT access token, test nên xác minh chữ ký b�
 }
 ```
 
-Đây là claims ví dụ, không phải mọi claim đều bắt buộc trong mọi JWT. Nếu áp dụng JWT Access Token Profile (RFC 9068), cần kiểm tra đúng các yêu cầu profile tương ứng, bao gồm loại token và claims được profile quy định. Không chỉ Base64-decode JWT rồi tin payload; giải mã không xác minh chữ ký.
+These are sample claims; not every claim is mandatory in every JWT. If applying the JWT Access Token Profile (RFC 9068), verify all corresponding profile requirements, including token type and profile-mandated claims. Never just Base64-decode a JWT and trust the payload; decoding does not verify the signature.
 
-### Nếu access token là opaque
+### If the Access Token Is Opaque
 
-Opaque token không cho Resource Server tự đọc claims. Resource Server có thể dùng introspection endpoint theo RFC 7662 hoặc cơ chế xác minh trạng thái nội bộ đã được tin cậy. Integration test cần xác nhận token active, client identity, scope và audience/resource được trả về phù hợp. Cũng cần kiểm tra hành vi khi token inactive, hết hạn hoặc introspection timeout theo chính sách fail-open/fail-closed của hệ thống.
+An opaque token does not allow the Resource Server to self-read claims. The Resource Server may use an introspection endpoint per RFC 7662 or a trusted internal state verification mechanism. Integration tests must confirm the token is active, client identity, scope, and audience/resource are returned properly. Also test behavior when the token is inactive, expired, or introspection times out per the system's fail-open/fail-closed policy.
 
-## 6. Gọi Resource Server bằng token vừa cấp
+## 6. Calling the Resource Server with the Issued Token
 
-Sau khi nhận access token, client gọi đúng API đích:
+After obtaining the access token, the client calls the target API:
 
 ```http
 GET /v1/inventory/items HTTP/1.1
@@ -138,42 +138,42 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Kết quả thành công phải chứng minh API chấp nhận token đúng issuer, audience, thời hạn và scope. Nếu endpoint yêu cầu `inventory.read`, token có scope này có thể được chấp nhận khi các điều kiện khác đều đúng.
+Success must prove that the API accepts tokens with the right issuer, audience, expiration, and scope. If the endpoint requires `inventory.read`, a token carrying this scope should be accepted when all other conditions hold.
 
-Tiếp theo, dùng cùng token gọi một endpoint yêu cầu `inventory.admin` hoặc một API thuộc audience khác. Resource Server phải từ chối. Đây là phần quan trọng của integration test: nó chứng minh scope và audience được thực thi ở API, thay vì chỉ xuất hiện trong response của token endpoint.
+Next, use the same token to call an endpoint requiring `inventory.admin` or an API with a different audience. The Resource Server must reject it. This is a critical part of integration testing: it proves scopes and audiences are enforced at the API, rather than merely appearing in the token endpoint response.
 
-Nếu token là Bearer, bất kỳ bên nào sở hữu token đều có thể sử dụng token trong thời hạn hiệu lực, do đó test cần bảo vệ token và xác minh TLS. Với hệ thống yêu cầu sender-constrained token, ví dụ mTLS-bound access token theo RFC 8705, phải kiểm tra token chỉ được sử dụng với đúng chứng thư/client key đã ràng buộc.
+If the token is a Bearer token, anyone possessing it can use it within its lifetime, so tests must protect tokens and verify TLS. For systems requiring sender-constrained tokens, such as mTLS-bound access tokens per RFC 8705, tests must confirm the token works only with the bound client certificate/key.
 
-## 7. Ma trận kiểm thử thành công và thất bại
+## 7. Success and Failure Test Matrix
 
-| Trường hợp | Cách thực hiện | Kết quả mong đợi |
+| Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Client hợp lệ, scope hợp lệ | Xác thực client và xin `inventory.read` | Cấp access token đúng policy. |
-| Sai client secret | Dùng secret không đúng với client ID | Token endpoint từ chối, không cấp token. |
-| Thiếu client authentication | Bỏ Authorization header hoặc phương thức xác thực bắt buộc | Từ chối request. |
-| Client ID không tồn tại | Gửi thông tin client không được đăng ký | Từ chối xác thực client. |
-| Client bị vô hiệu hóa | Dùng credential đúng của client disabled | Từ chối cấp token. |
-| Sai phương thức xác thực | Dùng `client_secret_post` khi client chỉ đăng ký `client_secret_basic` | Từ chối; không tự fallback sang phương thức khác. |
-| Thiếu `grant_type` | Gửi request không có grant type | Từ chối request theo OAuth error contract. |
-| Grant type không hỗ trợ | Gửi một grant khác với `client_credentials` | Từ chối; không cấp token. |
-| Scope hợp lệ | Xin scope nằm trong allowlist của client | Chỉ cấp scope được phép. |
-| Scope vượt quyền | Xin `inventory.admin` khi client chỉ được cấp read | Từ chối hoặc xử lý phần scope theo policy OAuth đã công bố; tuyệt đối không cấp quyền vượt policy. |
-| Scope rỗng | Không gửi scope | Chỉ cấp default scope tối thiểu nếu đã cấu hình rõ; nếu không thì từ chối. |
-| Resource không được phép | Xin token cho API quản trị | Từ chối với lỗi phù hợp, ví dụ `invalid_target` nếu dùng RFC 8707. |
-| Token hết hạn | Gọi API bằng token đã hết hạn | Resource Server từ chối. |
-| Sai audience | Dùng token Inventory cho API Billing | Resource Server từ chối. |
-| Thiếu scope API yêu cầu | Dùng token chỉ có `inventory.read` cho thao tác admin | Resource Server từ chối. |
-| Token bị sửa chữ ký | Sửa payload JWT mà không ký lại | Resource Server từ chối. |
-| Token opaque inactive | Introspection trả `active=false` | Resource Server từ chối. |
-| Token bị thu hồi | Thu hồi theo cơ chế của hệ thống rồi gọi lại API | Token không còn được chấp nhận trong SLA thu hồi. |
-| Dùng refresh token | Thử dùng refresh token từ Client Credentials | Không có refresh token được cấp theo policy thông thường; không thể refresh bằng một token không hợp lệ. |
-| Client khác dùng token | Dùng token hoặc credential của service khác | Quyền và audience không bị mở rộng; chỉ hành động được policy cho phép. |
+| Valid client, valid scope | Authenticate client and request `inventory.read` | Access token issued per policy. |
+| Wrong client secret | Use secret not matching client ID | Token endpoint rejects; no token issued. |
+| Missing client authentication | Omit Authorization header or required auth method | Request rejected. |
+| Nonexistent client ID | Send unregistered client credentials | Client authentication rejected. |
+| Disabled client | Use valid credentials of a disabled client | Token issuance rejected. |
+| Wrong authentication method | Use `client_secret_post` when client is registered only for `client_secret_basic` | Rejected; do not fall back silently to another method. |
+| Missing `grant_type` | Send request without grant type | Request rejected per OAuth error contract. |
+| Unsupported grant type | Send a grant other than `client_credentials` | Rejected; no token issued. |
+| Permitted scope | Request scope in client's allowlist | Only permitted scopes granted. |
+| Over-privileged scope | Request `inventory.admin` when client only has read | Rejected or scope-filtered per published OAuth policy; never grant privileges exceeding policy. |
+| Empty scope | Omit scope | Grant minimal default scope only if explicitly configured; otherwise reject. |
+| Disallowed resource | Request token for admin API | Rejected with appropriate error, e.g., `invalid_target` when using RFC 8707. |
+| Expired token | Call API with expired token | Resource Server rejects. |
+| Wrong audience | Use Inventory token against Billing API | Resource Server rejects. |
+| Missing API-required scope | Use token with only `inventory.read` for admin action | Resource Server rejects. |
+| Tampered token signature | Alter JWT payload without re-signing | Resource Server rejects. |
+| Inactive opaque token | Introspection returns `active=false` | Resource Server rejects. |
+| Revoked token | Revoke via system mechanism then call API | Token no longer accepted within revocation SLA. |
+| Refresh token usage | Attempt to use a refresh token from Client Credentials | No refresh token issued per normal policy; cannot refresh with an invalid token. |
+| Another client uses token | Use another service's token or credentials | Privileges and audience are not expanded; only policy-permitted actions allowed. |
 
-Với lỗi xác thực client, OAuth token endpoint thường dùng `invalid_client`; với grant type không hỗ trợ có thể dùng `unsupported_grant_type`; scope không hợp lệ có thể dùng `invalid_scope`; resource đích không được hỗ trợ có thể dùng `invalid_target` khi áp dụng RFC 8707. Assertion nên kiểm tra mã lỗi theo hợp đồng và không phụ thuộc quá mức vào thông báo văn bản.
+For client authentication errors, OAuth token endpoints commonly use `invalid_client`; unsupported grant types typically return `unsupported_grant_type`; invalid scopes typically return `invalid_scope`; unsupported target resources typically return `invalid_target` when RFC 8707 applies. Assertions should check contract error codes without over-relying on human-readable message text.
 
-## 8. Ví dụ cấu trúc integration test
+## 8. Integration Test Structure Example
 
-Đoạn mã dưới đây là mã giả theo phong cách JUnit. Các helper như `tokenClient`, `resourceApi`, `validClient`, `invalidClient` và `assertNoSecretsInLogs` cần được cung cấp bởi test harness của dự án:
+The snippet below is JUnit-style pseudocode. Helpers such as `tokenClient`, `resourceApi`, `validClient`, `invalidClient`, and `assertNoSecretsInLogs` must be provided by the project's test harness:
 
 ```java
 @Test
@@ -206,73 +206,73 @@ void clientCredentialsRejectsInvalidClientSecret() {
 }
 ```
 
-Mã giả thể hiện hai luồng quan trọng: client hợp lệ nhận token tối thiểu và sử dụng token đúng quyền; client không hợp lệ không nhận token. Trong test thật, tránh hard-code giả định HTTP status cho mọi lỗi nếu framework hoặc hợp đồng server quy định khác; theo OAuth, token endpoint thường trả lỗi client authentication bằng HTTP 401 khi phù hợp, nhưng assertion cần khớp triển khai chuẩn và cấu hình thực tế.
+The pseudocode demonstrates two key flows: a valid client receives a least-privilege token and uses it within its permissions; an invalid client receives no token. In real tests, avoid hardcoding HTTP status assumptions for every error if your framework or server contract specifies otherwise; per OAuth, token endpoints often return HTTP 401 for client authentication errors where appropriate, but assertions must match the standard implementation and actual configuration.
 
-Không mock Authorization Server hoặc Resource Server trong bài integration test chính. Có thể dùng test server, container hoặc môi trường ephemeral có cấu hình tương đương để test đi qua xác thực client, cấp token, xác minh token và authorization ở API. Unit test riêng vẫn hữu ích cho parser, validator và scope policy.
+Do not mock the Authorization Server or Resource Server in the primary integration tests. Use a test server, container, or ephemeral environment with equivalent configuration so tests traverse client authentication, token issuance, token validation, and API authorization. Separate unit tests remain useful for parsers, validators, and scope policies.
 
-## 9. Kiểm thử các phương thức xác thực client
+## 9. Testing Client Authentication Methods
 
-OAuth cho phép nhiều phương thức xác thực confidential client. Test phải phù hợp với phương thức đã đăng ký cho từng client:
+OAuth permits multiple confidential client authentication methods. Tests must match the method registered for each client:
 
-| Phương thức | Nội dung cần xác minh |
+| Method | What to Verify |
 | --- | --- |
-| `client_secret_basic` | Client ID/secret được mã hóa đúng trong HTTP Basic; secret sai hoặc thiếu bị từ chối. |
-| `client_secret_post` | Chỉ chấp nhận nếu server và client đã đăng ký phương thức này; không log body chứa secret. |
-| `private_key_jwt` | Assertion được ký bằng khóa đúng, có `iss`, `sub`, `aud`, `exp`, `jti` theo profile; assertion hết hạn hoặc chữ ký sai bị từ chối. |
-| Mutual TLS | Client certificate được xác minh theo trust configuration; chứng thư không hợp lệ hoặc không khớp client bị từ chối. |
+| `client_secret_basic` | Client ID/secret are properly encoded in HTTP Basic; wrong or missing secret is rejected. |
+| `client_secret_post` | Accepted only if both server and client are registered for this method; do not log secret-bearing bodies. |
+| `private_key_jwt` | Assertion is signed with the right key and contains `iss`, `sub`, `aud`, `exp`, `jti` per profile; expired assertion or bad signature is rejected. |
+| Mutual TLS | Client certificate is verified against trust configuration; invalid or mismatched certificate is rejected. |
 
-Không nên cho phép một client thử nhiều phương thức cho tới khi một phương thức thành công nếu điều đó làm yếu cấu hình xác thực. Thay đổi phương thức phải là thay đổi cấu hình có kiểm soát. Với secret, kiểm thử rotation cần xác nhận secret cũ bị vô hiệu đúng thời điểm, secret mới hoạt động và không xuất hiện trong log.
+Do not allow a client to try multiple authentication methods until one succeeds if doing so weakens authentication configuration. Changing methods must be a controlled configuration change. For secrets, rotation tests must confirm the old secret is invalidated on schedule, the new secret works, and secrets never appear in logs.
 
-## 10. Token cache và vòng đời ở phía client
+## 10. Client-Side Token Caching and Lifecycle
 
-Service client thường cache access token để tránh gọi token endpoint trên mỗi API request. Cache key cần gắn với client identity, scope, resource/audience và các thuộc tính ràng buộc token. Không dùng một token chung cho nhiều dịch vụ chỉ vì các dịch vụ chạy cùng ứng dụng.
+Service clients often cache access tokens to avoid calling the token endpoint on every API request. Cache keys must bind client identity, scope, resource/audience, and token-binding attributes. Do not share one token across multiple services merely because they run in the same application.
 
-Các test quan trọng:
+Critical tests:
 
-- Khi token còn hiệu lực và scope/resource giống nhau, client tái sử dụng token theo policy cache.
-- Khi token sắp hết hạn, client lấy token mới trước khi gửi request hoặc xử lý phản hồi hết hạn theo cơ chế an toàn.
-- Khi scope hoặc resource thay đổi, client không tái sử dụng token có quyền/audience không phù hợp.
-- Khi client secret hoặc key được rotate, client dùng credential mới và không tiếp tục cache token quá giới hạn chính sách.
-- Khi token endpoint timeout hoặc trả lỗi tạm thời, client có retry/backoff có giới hạn, không tạo vòng lặp gọi liên tục.
-- Không ghi access token vào cache dùng chung không được bảo vệ; giới hạn thời gian sống và quyền đọc cache.
+- When a token is still valid and scope/resource match, the client reuses the token per cache policy.
+- When a token is close to expiration, the client fetches a new token before sending requests or handles expired responses safely.
+- When scope or resource changes, the client does not reuse a token with mismatched permissions or audience.
+- When the client secret or key rotates, the client uses the new credential and does not keep caching old tokens beyond policy bounds.
+- When the token endpoint times out or returns transient errors, the client uses bounded retries/backoff without creating a continuous call loop.
+- Never write access tokens to unprotected shared caches; bound lifetime and cache read permissions.
 
-Với Client Credentials, client lấy token mới bằng cách thực hiện lại grant sau khi xác thực client. Không dùng refresh token như một cơ chế mặc định cho luồng này.
+With Client Credentials, clients obtain a new token by re-running the grant after client authentication. Do not treat refresh tokens as a default mechanism for this flow.
 
-## 11. Bảo vệ bí mật và dữ liệu test
+## 11. Protecting Secrets and Test Data
 
-Client secret, private key, client assertion, access token và dữ liệu introspection có thể cho phép truy cập API. Test harness phải bảo vệ chúng như dữ liệu nhạy cảm:
+Client secrets, private keys, client assertions, access tokens, and introspection data can grant API access. Test harnesses must protect them as sensitive data:
 
-- Chỉ dùng credential riêng cho môi trường test; không sao chép secret production vào file cấu hình, source code hoặc pipeline log.
-- Lấy secret từ secret manager hoặc biến môi trường được bảo vệ; không commit giá trị thật vào repository.
-- Không log `Authorization` header, request body chứa secret, access token hoặc private key.
-- Tắt hoặc lọc HTTP wire logging ở những client có thể ghi lại credential/token.
-- Dùng TLS cho kết nối token endpoint và Resource Server; không tắt xác minh chứng thư trong test tích hợp ngoài cấu hình test CA có chủ đích.
-- Khi test JWT, dùng khóa test riêng và bảo vệ private key; public key/JWKS có thể được cung cấp cho Resource Server theo cấu hình test.
-- Dọn credential, token, cache và dữ liệu fixture sau test; hạn chế quyền đọc artifact CI.
+- Use credentials dedicated to the test environment; never copy production secrets into config files, source code, or pipeline logs.
+- Load secrets from a secret manager or protected environment variables; never commit real values to the repository.
+- Never log `Authorization` headers, secret-bearing request bodies, access tokens, or private keys.
+- Disable or scrub HTTP wire logging on clients that might capture credentials or tokens.
+- Use TLS for connections to the token endpoint and Resource Server; never disable certificate verification in integration tests outside intentional test CA configurations.
+- When testing JWTs, use dedicated test keys and protect the private key; public keys/JWKS can be supplied to the Resource Server via test configuration.
+- Clean up credentials, tokens, caches, and fixture data after tests; restrict read access to CI artifacts.
 
-Nếu cần correlation, dùng request ID, client ID test và mã lỗi. Không cần in token để debug; có thể ghi fingerprint đã được thiết kế an toàn nếu hệ thống cần tương quan token trong môi trường test.
+If correlation is needed, use request IDs, test client IDs, and error codes. Do not print tokens for debugging; safely designed fingerprints can be logged if token correlation is required in the test environment.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance Criteria
 
-- [ ] Confidential client hợp lệ xác thực thành công bằng đúng phương thức đã đăng ký.
-- [ ] Sai secret, thiếu credential, client bị disable và sai phương thức đều bị từ chối.
-- [ ] Token request dùng `grant_type=client_credentials` và scope/resource theo policy.
-- [ ] Access token có thời hạn, loại token, scope và audience/resource phù hợp.
-- [ ] JWT được xác minh chữ ký, issuer, audience và thời gian; opaque token được kiểm tra trạng thái qua introspection hoặc cơ chế tin cậy.
-- [ ] Resource Server chấp nhận thao tác được phép và từ chối scope/audience không phù hợp.
-- [ ] Không cấp scope cao hơn quyền của client; không tự tạo user context hoặc quyền delegated.
-- [ ] Không phát hành refresh token nếu policy Client Credentials quy định không có refresh token.
-- [ ] Cache token được phân tách theo client, scope và resource; hết hạn/rotation được xử lý đúng.
-- [ ] Token, secret, assertion và private key không xuất hiện trong log hoặc CI artifacts.
-- [ ] Integration test đi qua cả token endpoint và Resource Server thực tế trong môi trường kiểm thử.
+- [ ] Valid confidential clients authenticate successfully using their exact registered method.
+- [ ] Wrong secrets, missing credentials, disabled clients, and wrong auth methods are all rejected.
+- [ ] Token requests use `grant_type=client_credentials` and policy-compliant scopes/resources.
+- [ ] Access tokens have appropriate lifetime, token type, scope, and audience/resource.
+- [ ] JWTs have signatures, issuer, audience, and timestamps verified; opaque tokens have status checked via introspection or a trusted mechanism.
+- [ ] Resource Server permits authorized operations and rejects mismatched scopes/audiences.
+- [ ] No scopes exceeding client permissions are issued; no user context or delegated permissions are fabricated.
+- [ ] No refresh token is issued if Client Credentials policy forbids refresh tokens.
+- [ ] Token caches are keyed by client, scope, and resource; expiration and rotation are handled properly.
+- [ ] Tokens, secrets, assertions, and private keys never appear in logs or CI artifacts.
+- [ ] Integration tests traverse both the real token endpoint and Resource Server in the test environment.
 
-**Điểm cần nhớ:** Client Credentials chứng minh một ứng dụng/dịch vụ đã xác thực để hành động trong phạm vi quyền được cấp cho chính client đó. Một test hoàn chỉnh phải xác minh cả việc cấp token lẫn hành vi của API đích, đồng thời chứng minh rằng client không thể tự xin thêm scope, audience hoặc danh tính người dùng ngoài chính sách.
+**Key Takeaway:** Client Credentials proves an authenticated application/service is acting within the permissions granted to that client itself. A complete test verifies both token issuance and target API behavior, while proving the client cannot request extra scopes, audiences, or user identities outside policy.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**, đặc biệt mục 4.4 về Client Credentials Grant và mục 2.3 về Client Authentication. <https://www.rfc-editor.org/rfc/rfc6749>
-- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: kiểm tra trạng thái opaque access token. <https://www.rfc-editor.org/rfc/rfc7662>
-- IETF, **RFC 8707 — Resource Indicators for OAuth 2.0**: ràng buộc token với resource server đích. <https://www.rfc-editor.org/rfc/rfc8707>
-- IETF, **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens**: xác thực client và token gắn với chứng thư. <https://www.rfc-editor.org/rfc/rfc8705>
-- IETF, **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants**: client assertion JWT. <https://www.rfc-editor.org/rfc/rfc7523>
-- IETF, **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**: profile JWT access token. <https://www.rfc-editor.org/rfc/rfc9068>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**, especially Section 4.4 on Client Credentials Grant and Section 2.3 on Client Authentication. <https://www.rfc-editor.org/rfc/rfc6749>
+- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: checking opaque access token status. <https://www.rfc-editor.org/rfc/rfc7662>
+- IETF, **RFC 8707 — Resource Indicators for OAuth 2.0**: binding tokens to target resource servers. <https://www.rfc-editor.org/rfc/rfc8707>
+- IETF, **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens**: client authentication and certificate-bound tokens. <https://www.rfc-editor.org/rfc/rfc8705>
+- IETF, **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants**: JWT client assertions. <https://www.rfc-editor.org/rfc/rfc7523>
+- IETF, **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**: JWT access token profile. <https://www.rfc-editor.org/rfc/rfc9068>

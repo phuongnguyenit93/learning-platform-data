@@ -1,12 +1,12 @@
-# Subject Alternative Name cho hostname: Xác thực đúng danh tính dịch vụ qua chứng thư số
+# Subject Alternative Name for Hostnames: Verifying Service Identity Through Digital Certificates
 
-## 1. SAN giải quyết bài toán nào?
+## 1. What Problem Does SAN Solve?
 
-Khi ứng dụng kết nối tới `api.lab.example.test` bằng HTTPS, nó không chỉ cần **mã hóa dữ liệu** mà còn phải biết máy chủ bên kia **có đúng là dịch vụ mang tên đó hay không**. Nếu không kiểm tra danh tính, một điểm truy cập Wi-Fi giả, DNS bị can thiệp hoặc proxy ngoài ý muốn có thể dẫn ứng dụng tới một endpoint khác và thiết lập một kênh mã hóa với **chính endpoint giả**.
+When an application connects to `api.lab.example.test` over HTTPS, it needs not only **data encryption** but also certainty that the remote server **is truly the service bearing that name**. Without identity verification, a rogue Wi-Fi access point, manipulated DNS, or unintended proxy could steer the application to a different endpoint and establish an encrypted channel with **that imposter endpoint**.
 
-**Subject Alternative Name (SAN)** là một **extension của chứng thư số X.509** dùng để khai báo những **danh tính mà chứng thư được cấp cho**, ví dụ tên DNS (`dNSName`) hoặc địa chỉ IP (`iPAddress`). Trong mô hình TLS có chứng thư máy chủ, ứng dụng dùng danh tính dịch vụ dự kiến kết nối để so khớp với thông tin thích hợp trong SAN của chứng thư, đồng thời kiểm tra chuỗi tin cậy, hiệu lực và các điều kiện bảo mật khác.
+**Subject Alternative Name (SAN)** is an **X.509 digital certificate extension** used to declare the **identities for which the certificate was issued**, such as DNS names (`dNSName`) or IP addresses (`iPAddress`). In server-authenticated TLS, the application matches the target service identity it intends to reach against the appropriate SAN entries while also validating the trust chain, validity period, and other security conditions.
 
-Ví dụ, một chứng thư có các SAN:
+For example, a certificate with these SANs:
 
 ~~~text
 X509v3 Subject Alternative Name:
@@ -14,41 +14,41 @@ X509v3 Subject Alternative Name:
     DNS:admin.lab.example.test
 ~~~
 
-Ứng dụng muốn kết nối `https://api.lab.example.test/` có thể tìm được DNS-ID phù hợp. Nhưng khi truy cập `https://files.lab.example.test/`, cùng chứng thư đó **không khớp hostname**, dù hai tên có thể trỏ tới một IP, và dù chứng thư còn hạn hoặc do CA được tin cậy cấp.
+An application connecting to `https://api.lab.example.test/` finds a matching DNS-ID. Yet when accessing `https://files.lab.example.test/`, that same certificate **fails hostname matching**, even if both names resolve to the same IP and even if the certificate is unexpired and issued by a trusted CA.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Hiểu SAN là gì, vì sao hostname được kiểm tra trong SAN thay vì chỉ dựa vào Common Name (CN).
-2. Phân biệt `dNSName`, `iPAddress` và những loại SAN khác, cùng phạm vi sử dụng của từng loại.
-3. Giải thích quy tắc khớp DNS hostname, wildcard, alias/CNAME và hostname quốc tế (IDN).
-4. Phân biệt **SAN validation**, **certificate chain validation**, **TLS SNI**, **DNS lookup** và **HTTP Host**.
-5. Thiết kế SAN inventory khi có CDN, reverse proxy, load balancer, API, nhiều virtual hosts và mTLS.
-6. Kiểm tra chứng thư, CSR và hostname bằng OpenSSL/cURL trong phòng lab có phép; xây ma trận test dương/âm.
-7. Lập quy trình cấp, gia hạn, thay đổi SAN và phản ứng khi phát hành sai chứng thư.
+1. Understand what SAN is and why hostnames are checked against SAN rather than relying solely on Common Name (CN).
+2. Distinguish `dNSName`, `iPAddress`, and other SAN types, along with each type's scope.
+3. Explain DNS hostname matching rules, wildcards, aliases/CNAMEs, and internationalized domain names (IDNs).
+4. Separate **SAN validation**, **certificate chain validation**, **TLS SNI**, **DNS lookup**, and **HTTP Host**.
+5. Design a SAN inventory across CDNs, reverse proxies, load balancers, APIs, multiple virtual hosts, and mTLS.
+6. Inspect certificates, CSRs, and hostnames using OpenSSL/cURL in an authorized lab; build positive/negative test matrices.
+7. Establish workflows for issuing, renewing, changing SANs, and responding to misissued certificates.
 
-Chủ đề thuộc chương **PKI và chứng thư cho mạng** trong module **SECURITY_NETWORK_SECURITY**. Nó kết nối trực tiếp với TLS, DNS security, firewall, VPN, Wi-Fi, IDS/IPS và kiến trúc cloud: route hoặc DNS có thể đưa packet tới địa chỉ đích, còn việc **xác minh danh tính hostname được trình bày trong chứng thư** góp phần quyết định ứng dụng có nên tin endpoint đó hay không.
+This topic belongs to the **PKI and Certificates for Networks** chapter in **SECURITY_NETWORK_SECURITY**. It connects directly to TLS, DNS security, firewalls, VPNs, Wi-Fi, IDS/IPS, and cloud architecture: routing or DNS brings packets to a destination address, while **verifying the hostname identity presented in the certificate** determines whether the application should trust that endpoint.
 
-> **An toàn thực hành:** ví dụ dùng các tên trong `example.test` và IP dành cho tài liệu (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). Chúng không mặc nhiên tồn tại hoặc có CA tin cậy. Chỉ kiểm tra endpoint do bạn quản lý/được phép truy cập; không xuất private key hay tắt xác minh chứng thư để làm bài thực hành.
+> **Lab safety:** examples use names under `example.test` and documentation IP blocks (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). They do not automatically exist or carry trusted CAs. Inspect only endpoints you manage/are authorized to access; never export private keys or disable certificate validation to complete exercises.
 
-## 2. SAN nằm ở đâu trong chứng thư X.509?
+## 2. Where Does SAN Reside in an X.509 Certificate?
 
-Chứng thư X.509 là cấu trúc dữ liệu chứa **public key, danh tính/chủ thể, thời hạn, issuer, chữ ký CA và các extension**. SAN thường là một extension quan trọng đối với việc kiểm tra danh tính của máy chủ TLS. Cần tách vai trò của các trường:
+An X.509 certificate is a data structure containing a **public key, subject/identity details, validity dates, issuer, CA signature, and extensions**. SAN is typically a critical extension for TLS server identity checking. Keep component roles distinct:
 
-| Thành phần | Vai trò | Điều không nên suy ra |
+| Component | Role | What Not to Infer |
 |---|---|---|
-| **Subject** | Thông tin về chủ thể được cấp chứng thư | Không tự xác minh hostname chỉ vì Subject có tên dễ đọc |
-| **Common Name (CN)** | Một thuộc tính trong Subject, lịch sử từng được dùng cho tên host | Không thay thế SAN DNS-ID theo hướng dẫn xác minh tên dịch vụ hiện đại |
-| **SAN: dNSName** | Khai báo tên DNS mà chứng thư có thể đại diện | Không tự xác nhận quyền quản trị từng tên nếu CA phát hành sai |
-| **SAN: iPAddress** | Khai báo địa chỉ IP để khớp khi kết nối bằng IP literal | Không tương đương `DNS:192.0.2.20` dạng chuỗi |
-| **Public key / signature algorithm** | Gắn public key với chứng thư và bảo vệ thông tin được CA ký | Không chứng minh server hiện đang giữ private key nếu chưa xác thực trong giao thức |
-| **Issuer / certificate chain** | Dẫn đến trust anchor/CA theo policy client | Không đủ nếu SAN không khớp hostname |
-| **Validity** | Khoảng thời gian chứng thư được cấp hiệu lực | Chứng thư chưa hết hạn không chứng minh hostname đúng |
-| **Key Usage / Extended Key Usage** | Ràng buộc mục đích sử dụng khóa/chứng thư, như `serverAuth` | Không tạo quyền truy cập API cho người dùng |
-| **Basic Constraints / CA flag** | Phân biệt CA và end-entity theo mô hình PKI | Chứng thư máy chủ không nên được dùng làm CA |
+| **Subject** | Information about the certified entity | Does not prove hostname just because Subject contains a readable name |
+| **Common Name (CN)** | A Subject attribute historically used for hostnames | Does not replace SAN DNS-ID under modern service-identity verification |
+| **SAN: dNSName** | Declares DNS names the certificate may represent | Does not prove ownership of each name if the CA misissued |
+| **SAN: iPAddress** | Declares IP addresses matched when connecting by IP literal | Not equivalent to a string like `DNS:192.0.2.20` |
+| **Public key / signature algorithm** | Binds public key to certificate and protects CA-signed fields | Does not prove the server currently holds the private key without protocol proof |
+| **Issuer / certificate chain** | Leads to a client-trusted anchor/CA per policy | Insufficient if SAN fails to match hostname |
+| **Validity** | Time interval the certificate is valid for | An unexpired certificate does not prove the right hostname |
+| **Key Usage / Extended Key Usage** | Constrains key/certificate usage, e.g., `serverAuth` | Grants no API permissions to users |
+| **Basic Constraints / CA flag** | Distinguishes CA from end-entity in PKI | Server certificates should not act as CAs |
 
-### 2.1. Cấu trúc SAN mở rộng
+### 2.1. SAN Extension Structure
 
-Trong RFC 5280, extension có Object Identifier **2.5.29.17**, thường hiển thị là `X509v3 Subject Alternative Name`. Nó chứa nhiều phần tử `GeneralName`, mỗi phần tử có một **loại danh tính** và giá trị tương ứng.
+In RFC 5280, the extension has Object Identifier **2.5.29.17**, commonly shown as `X509v3 Subject Alternative Name`. It contains multiple `GeneralName` entries, each pairing an **identity type** with its value.
 
 ~~~text
 X.509 Certificate
@@ -67,63 +67,63 @@ X.509 Certificate
 └── Signature by issuing CA
 ~~~
 
-**Đây là chứng thư minh họa**, không phải nội dung được xuất từ một máy chủ thật. Việc có `Subject CN` giống một tên SAN có thể giúp quản trị dễ đọc nhưng **không phải lý do để client bỏ qua kiểm tra SAN**.
+**This is an illustrative certificate**, not output captured from a real server. Having a `Subject CN` match a SAN entry can aid human readability, yet **gives a client no reason to skip SAN verification**.
 
-### 2.2. SAN có thể chứa những kiểu danh tính nào?
+### 2.2. What Identity Types Can SAN Contain?
 
-| GeneralName | Dùng trong bối cảnh nào? | Lưu ý |
+| GeneralName | Usage Context | Note |
 |---|---|---|
-| **dNSName** | Xác thực máy chủ bằng tên DNS trong giao thức dịch vụ phù hợp | Dùng DNS-ID để so tên được yêu cầu |
-| **iPAddress** | Truy cập dịch vụ bằng địa chỉ IP literal | Phải kiểm tra loại IP-ID, không so chuỗi IP với dNSName |
-| **uniformResourceIdentifier** | Danh tính dựa trên URI trong profile/chính sách ứng dụng | Không tự thay thế DNS-ID của HTTPS |
-| **rfc822Name** | Địa chỉ email trong những profile chứng thư phù hợp | Không phải trường hostname web |
-| **otherName** | Các danh tính theo OID/profile chuyên biệt, ví dụ một số dạng principal | Phải có logic validation tương ứng |
-| **directoryName** | Tên cấu trúc dạng X.500 trong một số PKI | Không đồng nghĩa hostname DNS |
+| **dNSName** | Authenticating a server by DNS name in compatible service protocols | Used as DNS-ID to match the requested name |
+| **iPAddress** | Accessing a service by IP literal | Checked as IP-ID; never compare IP string against `dNSName` |
+| **uniformResourceIdentifier** | URI-based identity in app profiles/policies | Does not automatically replace HTTPS DNS-ID |
+| **rfc822Name** | Email address in matching certificate profiles | Not a web hostname field |
+| **otherName** | Specialized OID/profile identities, such as certain principals | Requires dedicated validation logic |
+| **directoryName** | X.500 structured name in some PKIs | Not equivalent to a DNS hostname |
 
-Điều cần nhớ là **“có SAN” chưa đủ**: ứng dụng phải so khớp **đúng loại danh tính** với danh tính kỳ vọng trong ngữ cảnh kết nối. Trên một dịch vụ web truy cập bằng tên DNS, SAN chỉ chứa email hoặc URI không tự làm thỏa điều kiện DNS hostname.
+Remember that **merely “having a SAN” is not enough**: the application must match **the right identity type** against the expected identity in the connection context. For a web service accessed by DNS name, a SAN containing only email or URI does not satisfy DNS hostname checks.
 
-## 3. Quy trình xác thực hostname: nhiều kiểm tra, một quyết định
+## 3. Hostname Validation Workflow: Multiple Checks, One Decision
 
-### 3.1. Bốn điều kiện độc lập
+### 3.1. Four Independent Conditions
 
-Trong kết nối HTTPS dùng chứng thư server, client thường phải kiểm tra:
+In a server-authenticated HTTPS connection, the client generally must verify:
 
-1. **Đúng danh tính dịch vụ:** tên mà ứng dụng định kết nối phải khớp một danh tính phù hợp trong SAN.
-2. **Đúng chuỗi tin cậy:** chứng thư được ký bởi CA/trust anchor được client tin theo chính sách, intermediate chain hợp lệ.
-3. **Đúng điều kiện chứng thư:** còn hiệu lực, key usage/EKU phù hợp, thuật toán và chính sách kiểm tra trạng thái/thu hồi theo yêu cầu.
-4. **Đúng bằng chứng khóa trong handshake:** server chứng minh có khả năng sử dụng private key tương ứng và phiên TLS kết thúc xác minh theo giao thức.
+1. **Right service identity:** the name the app intends to reach matches an appropriate SAN entry.
+2. **Right trust chain:** the certificate is signed by a CA/trust anchor trusted by client policy, with a valid intermediate chain.
+3. **Valid certificate conditions:** within validity period, matching key usage/EKU, compliant algorithms, and status/revocation checks per policy.
+4. **Key possession proof in handshake:** the server proves capability to use the corresponding private key and the TLS handshake integrity checks pass.
 
 ~~~mermaid
 flowchart TD
-    U["Ứng dụng yêu cầu api.lab.example.test"] --> C["Nhận chứng thư X.509 qua TLS"]
-    C --> T{"Chain / CA / validity / usage hợp lệ?"}
-    T -- "Không" --> R["TỪ CHỐI kết nối"]
-    T -- "Có" --> N{"SAN phù hợp tên dịch vụ cần truy cập?"}
-    N -- "Không" --> R
-    N -- "Có" --> K{"TLS handshake chứng minh khóa và integrity?"}
-    K -- "Không" --> R
-    K -- "Có" --> A["Tiếp tục TLS; authorization ứng dụng kiểm tra riêng"]
+    U["App requests api.lab.example.test"] --> C["Receives X.509 certificate over TLS"]
+    C --> T{"Chain / CA / validity / usage valid?"}
+    T -- "No" --> R["REJECT connection"]
+    T -- "Yes" --> N{"SAN matches target service name?"}
+    N -- "No" --> R
+    N -- "Yes" --> K{"TLS handshake proves key and integrity?"}
+    K -- "No" --> R
+    K -- "Yes" --> A["Proceed with TLS; app authorization checked separately"]
 ~~~
 
-Sơ đồ mang tính khái niệm; các bước kiểm tra có thể xảy ra ở thứ tự khác nhau trong thư viện TLS. **Tất cả điều kiện áp dụng phải đạt** để phiên được tin cậy. Một certificate có SAN trùng hostname vẫn có thể bị từ chối do CA không đáng tin hoặc hết hạn.
+This diagram is conceptual; checks may run in varying order across TLS libraries. **All applicable checks must pass** for the session to be trusted. A certificate whose SAN matches the hostname must still be rejected if the CA is untrusted or the certificate is expired.
 
-### 3.2. Reference identity phải đến từ đâu?
+### 3.2. Where Must the Reference Identity Come From?
 
-Giả sử code gọi URL `https://api.lab.example.test/v1/orders`. **Reference identity** cho việc so khớp DNS hostname thường lấy từ **tên dịch vụ mà ứng dụng định kết nối**, ở đây là `api.lab.example.test`, không phải:
+Suppose code calls `https://api.lab.example.test/v1/orders`. The **reference identity** for DNS hostname matching comes from **the service name the application intends to contact**—here `api.lab.example.test`—and never from:
 
-- Tên được CA điền sẵn trong chứng thư nhận được.
-- Một tên tự chọn từ `Subject CN`.
-- Tên mà DNS CNAME chuyển hướng tới trong lúc phân giải.
-- Giá trị HTTP Host do proxy không đáng tin thay đổi.
-- Một hostname attacker cung cấp qua redirect mà ứng dụng không có chính sách chấp nhận.
+- A name pre-filled by a CA inside the received certificate.
+- An arbitrary name picked from `Subject CN`.
+- The target name a DNS CNAME resolved to during lookup.
+- An HTTP `Host` header altered by an untrusted proxy.
+- An attacker-supplied hostname from an unapproved redirect.
 
-Quy tắc identity verification chi tiết thuộc profile giao thức và thư viện client; với DNS-ID của dịch vụ TLS, **RFC 9525** là tài liệu nền tảng hiện đại. Có những ứng dụng cần service identity theo **URI-ID hoặc SRV-ID** khi profile của chúng định nghĩa rõ; không chuyển loại SAN tùy ý.
+Exact identity-verification rules belong to protocol profiles and client libraries; for TLS DNS-IDs, **RFC 9525** is the modern baseline standard. Certain applications verify service identity via **URI-ID or SRV-ID** when defined by their profiles; never interchange SAN types arbitrarily.
 
-### 3.3. Common Name không còn là nguồn chính để khớp tên
+### 3.3. Common Name Is No Longer the Primary Source for Name Matching
 
-Trong các hệ thống cũ, `Subject CN=www.example.com` có thể từng được dùng để kiểm tra hostname. Tuy nhiên, chuẩn xác minh danh tính dịch vụ hiện đại **RFC 9525 yêu cầu không dùng CN-ID để thay thế các định danh SAN phù hợp**. Một số phần mềm legacy còn fallback về CN, nhưng không nên dựa vào đó để cấp mới chứng thư.
+Legacy systems sometimes fell back to `Subject CN=www.example.com` for hostname checks. However, modern service-identity validation under **RFC 9525 requires not using CN-ID in place of appropriate SAN identifiers**. Some legacy software still falls back to CN, but never rely on that when issuing new certificates.
 
-Ví dụ:
+Example:
 
 ~~~text
 Requested hostname: payments.lab.example.test
@@ -133,24 +133,24 @@ Certificate:
   SAN: DNS=api.lab.example.test
 
 Expected with modern DNS-ID verification:
-  FAIL: SAN không có payments.lab.example.test
+  FAIL: SAN does not contain payments.lab.example.test
 ~~~
 
-Một chứng thư có CN “đẹp” nhưng **thiếu DNS-ID cần thiết** vẫn không đáp ứng mục tiêu xác thực hostname.
+A certificate with a “pretty” CN that **lacks the required DNS-ID** still fails hostname authentication.
 
-## 4. Quy tắc SAN dNSName: khớp chính xác và wildcard
+## 4. `dNSName` SAN Rules: Exact Match and Wildcards
 
-### 4.1. Khớp hostname thông thường
+### 4.1. Standard Hostname Matching
 
-Nếu URL yêu cầu `https://api.lab.example.test/`, certificate có `DNS:api.lab.example.test` là **một ứng viên khớp danh tính**. Việc tên đó là cùng một IP với `www.lab.example.test` không làm tên `www` tự khớp khi certificate không có SAN tương ứng.
+For `https://api.lab.example.test/`, a certificate containing `DNS:api.lab.example.test` is **an identity-matching candidate**. That it resolves to the same IP as `www.lab.example.test` does not make `www` match if no matching SAN exists.
 
-DNS name matching thông thường **không phân biệt hoa thường** theo quy tắc DNS và profile ứng dụng. Tuy nhiên, không được hiểu điều đó là có thể bỏ qua **chuẩn hóa tên miền, IDN hoặc những điều kiện profile**. Ngoài ra, dấu chấm kết thúc FQDN, chuỗi URL và cách thư viện phân tích tên phải được xử lý đúng; nên dùng thư viện TLS/HTTP được bảo trì thay vì viết hàm so khớp tùy tiện.
+DNS name matching is normally **case-insensitive** per DNS and application profile rules. Still, do not ignore **domain normalization, IDNs, or profile rules**. Trailing FQDN dots, URL strings, and parser edge cases must be handled cleanly; always use maintained TLS/HTTP libraries rather than ad-hoc matchers.
 
-### 4.2. Wildcard SAN đại diện được cho những tên nào?
+### 4.2. What Names Does a Wildcard SAN Represent?
 
-Một `dNSName` có wildcard như `DNS:*.lab.example.test` thường dùng để đại diện cho **một nhãn bên trái** của `lab.example.test`. Theo mô hình matching chặt thông dụng:
+A wildcard `dNSName` such as `DNS:*.lab.example.test` typically matches **a single leftmost label** of `lab.example.test`. Under common strict matching rules:
 
-| SAN trong chứng thư | Hostname được yêu cầu | Kết quả về tên |
+| SAN in Certificate | Requested Hostname | Name Result |
 |---|---|---|
 | `DNS:api.lab.example.test` | `api.lab.example.test` | **MATCH** |
 | `DNS:api.lab.example.test` | `admin.lab.example.test` | **NO MATCH** |
@@ -159,11 +159,11 @@ Một `dNSName` có wildcard như `DNS:*.lab.example.test` thường dùng để
 | `DNS:*.lab.example.test` | `lab.example.test` | **NO MATCH** |
 | `DNS:*.lab.example.test` | `v1.api.lab.example.test` | **NO MATCH** |
 | `DNS:*.lab.example.test` | `api.other.example.test` | **NO MATCH** |
-| `DNS:api.lab.example.test` | `API.LAB.EXAMPLE.TEST` | **MATCH**, theo so khớp DNS thông thường |
+| `DNS:api.lab.example.test` | `API.LAB.EXAMPLE.TEST` | **MATCH**, per normal DNS matching |
 
-**Lưu ý:** wildcard không đại diện cho số nhãn tùy ý. Trong RFC 9525, wildcard được giới hạn ở **toàn bộ nhãn trái nhất**, không dùng kiểu wildcard một phần như `f*.example.com`. Đối với CA công khai còn có các quy tắc phát hành và kiểm soát quyền sở hữu miền; không nên tìm cách dùng wildcard cho public suffix hoặc tên ngoài quyền quản lý.
+**Note:** a wildcard never matches an arbitrary number of labels. Under RFC 9525, wildcards apply to an **entire leftmost label**, prohibiting partial wildcards such as `f*.example.com`. Public CAs also enforce issuance and domain-ownership policies; never seek wildcards for public suffixes or domains outside your authority.
 
-### 4.3. Muốn bao phủ apex và subdomain phải làm sao?
+### 4.3. How to Cover Both Apex and Subdomains?
 
 ~~~text
 Service expects:
@@ -181,152 +181,152 @@ Or explicit SAN list:
   DNS:api.lab.example.test
 ~~~
 
-**`*.lab.example.test` không bao phủ `lab.example.test`**. Khi chỉ có vài tên, liệt kê SAN cụ thể giúp dễ kiểm soát phạm vi. Wildcard thuận tiện cho nhiều subdomain một tầng nhưng làm tăng tác động nếu private key bị lộ, và cần chính sách cấp phát/thu hồi phù hợp.
+**`*.lab.example.test` does not cover `lab.example.test`**. When only a few names exist, explicit SAN listing keeps scope tight. Wildcards are convenient for many single-level subdomains but expand private-key compromise impact and require careful issuance/revocation governance.
 
-### 4.4. URL scheme, path và port không phải DNS-ID
+### 4.4. URL Scheme, Path, and Port Are Not DNS-IDs
 
-Tên `api.lab.example.test` trong SAN không chứa `https://`, `/v1/orders` hay `:8443`. Danh tính DNS hostname cho TLS khác với **HTTP path, cổng TCP hoặc routing rule**. Ví dụ server ở `https://api.lab.example.test:8443/` vẫn kiểm tra DNS hostname `api.lab.example.test` đối với DNS-ID; cổng 8443 là thông tin kết nối, không phải một phần của dNSName.
+The `api.lab.example.test` entry in SAN excludes `https://`, `/v1/orders`, and `:8443`. A TLS DNS hostname identity differs from **HTTP paths, TCP ports, or routing rules**. A server at `https://api.lab.example.test:8443/` still validates DNS-ID against `api.lab.example.test`; port 8443 is transport info, not part of `dNSName`.
 
-## 5. Kết nối bằng IP: cần SAN iPAddress, không phải DNS mang chuỗi IP
+## 5. Connecting by IP: Needs `iPAddress` SAN, Not a DNS Entry Holding an IP String
 
-Khi client định kết nối trực tiếp tới `https://192.0.2.20/`, danh tính tham chiếu là **địa chỉ IP**. Khi profile TLS/ứng dụng hỗ trợ IP literal, certificate cần có SAN loại **`iPAddress`** với giá trị IP đó. RFC 5280 biểu diễn iPAddress bằng **octets**, không chỉ một chuỗi văn bản giống địa chỉ IP.
+When a client connects directly to `https://192.0.2.20/`, the reference identity is an **IP address**. Where the TLS/application profile supports IP literals, the certificate needs an **`iPAddress`** SAN with that IP value. RFC 5280 encodes `iPAddress` as **octets**, not a text string resembling an IP address.
 
 ~~~text
 Case A:
   URL: https://192.0.2.20/
   SAN: IP Address:192.0.2.20
-  => Có thể MATCH IP-ID khi các kiểm tra khác đạt
+  => May MATCH IP-ID if other checks pass
 
 Case B:
   URL: https://192.0.2.20/
   SAN: DNS:192.0.2.20
-  => KHÔNG phải SAN iPAddress đúng loại cho IP literal
+  => NOT a valid iPAddress SAN type for an IP literal
 
 Case C:
   URL: https://api.lab.example.test/
   DNS resolves to: 192.0.2.20
   SAN: DNS:api.lab.example.test
-  => Có thể MATCH DNS-ID, IP là địa chỉ vận chuyển
+  => May MATCH DNS-ID; IP is the transport address
 ~~~
 
-Một chứng thư có cả `DNS:api.lab.example.test` và `IP Address:192.0.2.20` có thể phục vụ hai cách truy cập nếu CA/policy cho phép và client xác minh đúng kiểu danh tính. **Không tự thêm mọi IP nội bộ vào chứng thư công khai**: cần xét chính sách CA, phạm vi công khai thông tin và vòng đời thay đổi IP.
+A certificate containing both `DNS:api.lab.example.test` and `IP Address:192.0.2.20` can serve both access methods if CA/policy permits and clients check the right identity type. **Do not arbitrarily place internal IPs into public certificates**: consider CA policy, metadata exposure, and IP lifecycle churn.
 
-**IPv6** cũng dùng SAN `iPAddress` theo biểu diễn nhị phân đúng. Khi client gọi `https://[2001:db8::20]/`, phải kiểm tra IPv6 address identity tương ứng, không “chuyển” cú pháp dấu ngoặc vuông của URL vào DNS-ID.
+**IPv6** also uses `iPAddress` SANs in proper binary representation. When calling `https://[2001:db8::20]/`, validate the corresponding IPv6 address identity rather than feeding URL bracket syntax into DNS-ID.
 
-## 6. DNS, CNAME, SNI và HTTP Host: bốn khái niệm khác nhau
+## 6. DNS, CNAME, SNI, and HTTP Host: Four Distinct Concepts
 
-### 6.1. Một yêu cầu đi qua các lớp
+### 6.1. A Request Traversing Layers
 
 ~~~mermaid
 flowchart TD
     U["URL: https://shop.lab.example.test/"] --> D["DNS resolution"]
     D --> C["CNAME: shop → edge.cdn.lab.example.test"]
-    C --> I["A/AAAA: địa chỉ Edge"]
-    I --> T["TLS ClientHello có thể mang SNI shop.lab.example.test"]
-    T --> P["Edge chọn chứng thư theo SNI/cấu hình"]
-    P --> V["Client kiểm tra SAN cho shop.lab.example.test"]
-    V --> H["HTTP Host / :authority để route request"]
+    C --> I["A/AAAA: Edge address"]
+    I --> T["TLS ClientHello may carry SNI shop.lab.example.test"]
+    T --> P["Edge selects certificate per SNI/config"]
+    P --> V["Client verifies SAN for shop.lab.example.test"]
+    V --> H["HTTP Host / :authority routes the request"]
 ~~~
 
-**DNS CNAME** là một kiểu alias khi phân giải tên. Nó không chuyển danh tính mà HTTPS client ban đầu định xác thực thành tên đích CNAME. Nếu client gọi `shop.lab.example.test` nhưng DNS trỏ CNAME tới `edge.cdn.lab.example.test`, chứng thư mà edge xuất trình phải **phù hợp `shop.lab.example.test`**, không chỉ phù hợp tên nội bộ của CDN.
+A **DNS CNAME** is a resolution alias. It does not change the identity the HTTPS client originally intended to authenticate into the CNAME target name. If the client calls `shop.lab.example.test` and DNS CNAMEs to `edge.cdn.lab.example.test`, the certificate presented by the edge must **match `shop.lab.example.test`**, not merely the CDN's internal name.
 
-### 6.2. SNI chọn certificate, SAN xác thực identity
+### 6.2. SNI Selects the Certificate; SAN Authenticates Identity
 
-**Server Name Indication (SNI)** là thông tin mà nhiều TLS client gửi trong ClientHello để server biết **tên dịch vụ client muốn kết nối**, từ đó có thể chọn virtual host và chứng thư phù hợp. SNI và SAN thường liên hệ với cùng một hostname nhưng **vai trò khác nhau**:
+**Server Name Indication (SNI)** is sent by many TLS clients in ClientHello so the server knows **which service name the client wants**, enabling virtual-host and certificate selection. SNI and SAN usually relate to the same hostname yet serve **different roles**:
 
-| Thành phần | Nguồn/công dụng chính | Có chứng minh danh tính không? |
+| Component | Source/Primary Function | Proves Identity? |
 |---|---|---|
-| **DNS A/AAAA/CNAME** | Tìm địa chỉ/alias được định tuyến | Không thay thế xác minh chứng thư |
-| **TLS SNI** | Gợi ý tên cho server lựa chọn certificate/context | **Không**, SNI tự thân không xác thực server |
-| **Certificate SAN** | Mang danh tính để client so với reference identity | Có ý nghĩa khi kết hợp chain, key và chính sách xác minh |
-| **HTTP Host / HTTP/2 `:authority`** | Xác định tài nguyên/virtual host ở tầng HTTP | Không tự thay thế TLS identity validation |
-| **TLS ALPN** | Thương lượng giao thức ứng dụng, ví dụ HTTP/1.1 hoặc HTTP/2 | Không xác nhận hostname |
+| **DNS A/AAAA/CNAME** | Locates routable address/alias | Does not replace certificate verification |
+| **TLS SNI** | Hints name to server for cert/context selection | **No**, SNI itself does not authenticate the server |
+| **Certificate SAN** | Supplies identity for client to match against reference identity | Meaningful when paired with chain, key, and validation policy |
+| **HTTP Host / HTTP/2 `:authority`** | Identifies resource/virtual host at HTTP layer | Does not replace TLS identity validation |
+| **TLS ALPN** | Negotiates application protocol, e.g., HTTP/1.1 or HTTP/2 | Does not confirm hostname |
 
-Nếu server chọn sai certificate vì SNI/virtual-host mapping sai, client đúng phải phát hiện **hostname mismatch** hoặc lỗi certificate tương ứng. Không yêu cầu người dùng nhấn “continue anyway” để vòng qua cấu hình sai.
+If a server picks the wrong certificate due to misconfigured SNI/virtual-host mapping, a compliant client must raise **hostname mismatch** or a corresponding cert error. Never instruct users to click “continue anyway” to bypass misconfigurations.
 
-### 6.3. Alias tới CDN, ingress hoặc service mesh
+### 6.3. Aliasing to a CDN, Ingress, or Service Mesh
 
-Với CDN, external hostname (ví dụ `shop.lab.example.test`) và hostname kỹ thuật (`origin-23.internal.example.test`) là **hai danh tính ở hai TLS hops khác nhau**:
+With a CDN, the external hostname (e.g., `shop.lab.example.test`) and technical origin hostname (`origin-23.internal.example.test`) are **two identities on two different TLS hops**:
 
-- Browser → CDN: certificate edge phải hợp với `shop.lab.example.test`.
-- CDN → origin: CDN phải xác thực hostname/service identity được cấu hình cho **origin TLS connection**, không mặc định lấy tên DNS của CDN.
-- Ingress → microservice: nếu có TLS/mTLS riêng, certificate backend phải có SAN phù hợp với **danh tính backend được chính sách tin cậy**.
+- Browser → CDN: edge certificate must match `shop.lab.example.test`.
+- CDN → origin: CDN must verify the hostname/service identity configured for the **origin TLS connection**, not default to the CDN's public DNS name.
+- Ingress → microservice: if separate TLS/mTLS is used, the backend certificate must carry a SAN matching the **policy-trusted backend identity**.
 
-Đúng SAN ở frontend **không chứng minh** các hop backend được mã hóa hoặc xác thực đúng.
+A valid SAN at the frontend **does not prove** backend hops are encrypted or properly authenticated.
 
-## 7. IDN, chữ hoa/thường và xử lý hostname an toàn
+## 7. IDNs, Case Sensitivity, and Safe Hostname Handling
 
-Tên miền có ký tự quốc tế (*Internationalized Domain Names, IDN*) có thể được biểu diễn dưới dạng **Unicode/U-label** ở giao diện người dùng và dạng **ASCII-compatible A-label (Punycode)** khi cần đưa vào ngữ cảnh DNS/TLS. `dNSName` trong X.509 dùng kiểu IA5String, vì vậy hệ thống cần áp dụng xử lý IDNA đúng thay vì nhét trực tiếp ký tự Unicode tùy tiện vào dNSName.
+Internationalized Domain Names (**IDNs**) have a user-facing **Unicode/U-label** form and an **ASCII-compatible A-label (Punycode)** form for DNS/TLS contexts. `dNSName` in X.509 uses `IA5String`, so systems must apply proper IDNA normalization rather than stuffing raw Unicode directly into `dNSName`.
 
-**Hướng vận hành:**
+**Operational guidance:**
 
-1. Xác định **reference identity** từ URL hoặc cấu hình tin cậy của ứng dụng.
-2. Chuẩn hóa tên theo profile IDNA/DNS tương ứng trước khi so khớp.
-3. Dùng API hostname verification chính thức của TLS library; không tự viết hàm lowercase/replace chuỗi đủ loại.
-4. Không coi tên Unicode trông giống nhau là đồng nhất về mặt mật mã: các ký tự khác bộ chữ có thể tạo **homograph** dù hình thức gần giống.
-5. Không tự động tin SAN do một bên trung gian gửi trong HTTP header hoặc phát sinh sau DNS redirect.
+1. Derive the **reference identity** from the trusted URL or application configuration.
+2. Normalize names per the applicable IDNA/DNS profile before comparison.
+3. Call the official hostname-verification API of your TLS library; never write ad-hoc lowercase/string-replace helpers.
+4. Never treat visually similar Unicode names as cryptographically identical: characters from different scripts can create **homographs**.
+5. Never trust a SAN/hostname taken from an intermediary HTTP header or resulting from an unverified DNS redirect.
 
-Ví dụ: `paymеnt.example.test` (có thể chứa ký tự trông giống `e` nhưng thuộc bảng chữ khác) **không mặc nhiên là cùng hostname** với `payment.example.test`. Cần dùng URL chuẩn, danh tính đúng, xác minh cert và các biện pháp chống phishing; dấu ổ khóa TLS **không chứng minh website không lừa đảo**.
+For instance, `paymеnt.example.test` (potentially containing a Cyrillic lookalike `е`) is **not the same hostname** as `payment.example.test`. Rely on canonical URLs, accurate identities, certificate checks, and anti-phishing controls; the TLS padlock icon **does not prove a site is not phishing**.
 
-## 8. Lập danh mục SAN cho dịch vụ nhiều hostname
+## 8. Building a SAN Inventory for Multi-Hostname Services
 
-Trong vận hành mạng, một dịch vụ có thể được truy cập qua nhiều tên: domain công khai, alias dành cho mobile app, FQDN nội bộ, tên ingress hoặc hostname của môi trường thử nghiệm. Điều quan trọng là xác định **client thực sự kết nối bằng tên nào ở từng TLS hop**, rồi xây danh sách SAN tối thiểu.
+In network operations, a service may be reached via multiple names: public domain, mobile-app alias, internal FQDN, ingress name, or staging hostname. Identify **which exact name clients connect to on each TLS hop**, then craft minimal SAN lists.
 
-### 8.1. Ví dụ inventory
+### 8.1. Inventory Example
 
-| Điểm TLS kết thúc | Tên client thực sự sử dụng | Loại SAN thích hợp | Ghi chú |
+| TLS Termination Point | Actual Name Used by Clients | Appropriate SAN Type | Notes |
 |---|---|---|---|
-| Public edge / CDN | `shop.lab.example.test` | `dNSName=shop.lab.example.test` | Client xác minh tên URL public |
-| Public API gateway | `api.lab.example.test` | `dNSName=api.lab.example.test` | Mobile app và browser |
-| Internal ingress | `api.int.lab.example.test` | `dNSName=api.int.lab.example.test` | Chứng thư từ private PKI nếu phù hợp |
-| Backend origin | `origin-1.internal.lab.example.test` | `dNSName=origin-1.internal.lab.example.test` | Proxy xác minh tên origin theo policy |
-| API gọi trực tiếp bằng IP | `192.0.2.20` | `iPAddress=192.0.2.20` | Chỉ khi ứng dụng thật sự dùng IP và CA cho phép |
-| Service mesh | Identity kiểu service/URI theo profile | URI SAN hoặc identity type của service mesh | Không giả định dNSName luôn là identity workload |
+| Public edge / CDN | `shop.lab.example.test` | `dNSName=shop.lab.example.test` | Client verifies public URL name |
+| Public API gateway | `api.lab.example.test` | `dNSName=api.lab.example.test` | Mobile apps and browsers |
+| Internal ingress | `api.int.lab.example.test` | `dNSName=api.int.lab.example.test` | Private PKI cert where appropriate |
+| Backend origin | `origin-1.internal.lab.example.test` | `dNSName=origin-1.internal.lab.example.test` | Proxy verifies origin name per policy |
+| API called directly by IP | `192.0.2.20` | `iPAddress=192.0.2.20` | Only if app truly connects by IP and CA permits |
+| Service mesh | Service/URI identity per profile | URI SAN or mesh identity type | Do not assume `dNSName` is always the workload identity |
 
-Các tên là **giả định**. Không nhất thiết gom tất cả vào một chứng thư: nhiều certificate nhỏ theo trust boundary, chủ sở hữu và chu kỳ gia hạn có thể an toàn và dễ vận hành hơn một certificate đa SAN quá lớn.
+All names are **hypothetical**. Do not bundle everything into a single giant certificate: smaller certificates partitioned by trust boundary, owner, and renewal cycle are often safer and easier to run than a massive multi-SAN certificate.
 
-### 8.2. SAN explicit hay wildcard?
+### 8.2. Explicit SAN vs. Wildcard
 
-**Explicit SAN** (`DNS:api.lab.example.test`, `DNS:admin.lab.example.test`) phù hợp khi danh sách hostname hữu hạn, ranh giới bảo mật khác nhau hoặc cần quản lý chủ sở hữu theo dịch vụ. **Wildcard SAN** (`DNS:*.lab.example.test`) hữu ích cho nhiều subdomain cùng một nhãn và cùng phạm vi tin cậy.
+**Explicit SANs** (`DNS:api.lab.example.test`, `DNS:admin.lab.example.test`) suit finite hostname lists, separate security boundaries, or per-service ownership. **Wildcard SANs** (`DNS:*.lab.example.test`) suit numerous single-label subdomains sharing the same trust boundary.
 
-| Tiêu chí | Explicit SAN | Wildcard SAN |
+| Criterion | Explicit SAN | Wildcard SAN |
 |---|---|---|
-| Phạm vi danh tính | Tên được liệt kê cụ thể | Có thể bao phủ nhiều tên một nhãn |
-| Khi thêm hostname mới | Thường cần cấp/cập nhật chứng thư | Có thể không cần cấp lại nếu wildcard phù hợp |
-| Khi khóa riêng bị lộ | Tác động đến các tên trên chứng thư đó | Có thể ảnh hưởng toàn bộ nhóm hostname khớp wildcard |
-| Phân định ownership | Dễ gắn với từng dịch vụ | Cần kiểm soát rất chặt người được quyền dùng khóa wildcard |
-| Theo dõi certificate inventory | Có thể nhiều certificate cần gia hạn | Ít certificate nhưng phạm vi quyền lớn |
-| Apex (`lab.example.test`) | Bao phủ nếu liệt kê rõ | `*.lab.example.test` **không** bao phủ apex |
+| Identity scope | Explicitly listed names | Covers single-label names in that subtree |
+| Adding a new hostname | Usually requires issuing/updating cert | May not need reissuance if matched by wildcard |
+| Private key compromise | Impacts names on that certificate | Can impact every matching hostname |
+| Ownership boundaries | Easy to tie to individual services | Demands tight control over who uses the wildcard key |
+| Certificate inventory tracking | More certificates to renew | Fewer certificates, broader privilege |
+| Apex (`lab.example.test`) | Covered if explicitly listed | `*.lab.example.test` **does not** cover apex |
 
-**Thiết kế tối thiểu quyền:** không dùng một wildcard và một private key chung cho các team/tenant không cùng trust boundary chỉ vì nó giúp tiết kiệm công sức cấp cert. Chia certificate theo trách nhiệm ứng dụng, CA policy, key isolation và phạm vi phát hành.
+**Least-privilege design:** never share a wildcard certificate and private key across teams/tenants with distinct trust boundaries just to save issuance effort. Split certificates by application responsibility, CA policy, key isolation, and issuance scope.
 
-### 8.3. Một tên được phục vụ trên nhiều IP hoặc nhiều vùng
+### 8.3. One Name Served Across Multiple IPs or Regions
 
-Một hostname có thể resolve tới nhiều địa chỉ A/AAAA, CDN edges, load balancers hoặc các vùng active–active. **SAN gắn với tên dịch vụ**, không gắn với việc DNS hiện tại đang trả IP nào. Mỗi endpoint TLS có thể phục vụ cùng certificate hoặc certificate riêng, miễn certificate mà client thực sự nhận được **được xác minh hợp lệ cho hostname yêu cầu**.
+A single hostname can resolve to multiple A/AAAA records, CDN edges, load balancers, or active–active regions. **SAN binds to the service name**, not whichever IP DNS returns today. Each TLS endpoint can serve the same certificate or distinct certificates, provided whichever certificate a client receives **validates properly for the requested hostname**.
 
-Khi failover, kiểm tra certificate của **tất cả đích dự phòng**, gồm SNI routing, SAN, chain, hiệu lực, khóa và cấu hình upstream verification. TTL DNS thấp không sửa được một chứng thư thiếu SAN ở vùng dự phòng.
+During failover testing, verify certificates across **all standby targets**, including SNI routing, SAN, chain, validity, keys, and upstream verification config. A low DNS TTL cannot fix a missing SAN in a standby region.
 
-## 9. Xin cấp chứng thư: CSR có SAN, CA phát hành mới quyết định
+## 9. Requesting a Certificate: CSR Proposes SAN, Issuing CA Decides
 
-### 9.1. Chuỗi trách nhiệm
+### 9.1. Chain of Responsibility
 
 ~~~mermaid
 flowchart LR
-    O["Service owner: danh sách hostname đã duyệt"] --> P["PKI policy / domain control"]
-    P --> K["Tạo private key an toàn"]
-    K --> Q["CSR đề xuất SAN"]
-    Q --> CA["CA kiểm tra quyền và cấp certificate"]
-    CA --> D["Certificate có SAN do CA phát hành"]
-    D --> E["Triển khai TLS endpoint"]
-    E --> V["Client xác minh SAN, chain, key"]
+    O["Service owner: approved hostname list"] --> P["PKI policy / domain control"]
+    P --> K["Generate private key securely"]
+    K --> Q["CSR proposes SANs"]
+    Q --> CA["CA checks authority and issues certificate"]
+    CA --> D["Certificate carries CA-issued SANs"]
+    D --> E["Deploy to TLS endpoint"]
+    E --> V["Client validates SAN, chain, key"]
     V -. "Audit / renewal" .-> O
 ~~~
 
-**CSR (Certificate Signing Request)** thường chứa public key, Subject và các extension **được yêu cầu**, trong đó có thể có SAN. CA phải áp dụng chính sách cấp chứng thư và xác minh quyền đối với các danh tính. **SAN trong CSR không đồng nghĩa SAN đã xuất hiện trong certificate do CA ký**; CA có thể từ chối, sửa hoặc không chấp nhận yêu cầu tùy policy.
+A **CSR (Certificate Signing Request)** contains the public key, Subject, and **requested** extensions, potentially including SANs. The CA must enforce issuance policies and verify authority over those identities. **A SAN inside a CSR does not mean it appears in the signed certificate**; the CA can reject, alter, or ignore requests per policy.
 
-### 9.2. Ví dụ OpenSSL CSR config trong lab
+### 9.2. Lab OpenSSL CSR Config Example
 
-Đây là **nội dung một file cấu hình minh họa** `san-request.cnf`, dùng khi owner đã có private key hợp lệ được quản lý an toàn:
+Illustrative config file `san-request.cnf`, used when the owner already manages a valid protected private key:
 
 ~~~ini
 [ req ]
@@ -347,109 +347,109 @@ DNS.2 = api-alt.lab.example.test
 IP.1 = 192.0.2.20
 ~~~
 
-Với một private key **đã có và được bảo vệ** ở phòng lab, cú pháp đề xuất CSR:
+With an **existing protected private key** in the lab, generating the CSR proposal:
 
 ~~~bash
-# Chỉ là thao tác khi xây lab/PKI được phép, không chạy trên production tùy tiện.
-# File lab-server.key phải được quản lý và cấp quyền truy cập phù hợp.
+# Lab/authorized PKI action only; do not run arbitrarily in production.
+# lab-server.key must be managed with proper access controls.
 openssl req -new \
   -key lab-server.key \
   -out lab-server.csr \
   -config san-request.cnf
 
-# Chỉ đọc CSR: xác nhận SAN nằm ở yêu cầu, chưa phải certificate đã cấp.
+# Read-only inspection: confirms SAN is in the request, not yet an issued cert.
 openssl req -in lab-server.csr -noout -text
 ~~~
 
-**Không dùng ví dụ này để đưa địa chỉ IP của tổ chức vào certificate công khai**. Chỉ thêm `IP.1` khi dịch vụ thật sự cần xác minh IP literal, CA/profile chấp thuận và có chính sách vòng đời IP rõ ràng. Trong triển khai thực tế, private key nên được sinh/lưu trong key store, TPM/HSM hoặc secret manager tùy mức đảm bảo; không sao chép key ra ticket hoặc repository.
+**Do not use this example to embed corporate internal IP addresses into public certificates.** Include `IP.1` only when literal IP verification is truly needed, CA/profile allows it, and a clear IP lifecycle policy exists. In real deployments, generate/hold private keys in key stores, TPMs/HSMs, or secret managers commensurate with assurance needs; never paste keys into tickets or repos.
 
-### 9.3. Xác minh chứng thư sau khi CA cấp
+### 9.3. Verifying the Certificate After CA Issuance
 
-Quy trình không dừng ở CSR:
+Workflow does not end at the CSR:
 
-1. Kiểm tra CA đã phát hành **đúng tên và đúng loại SAN** (`dNSName` hoặc `iPAddress`).
-2. Kiểm tra Subject, issuer, chain/intermediate, EKU `serverAuth`, Key Usage và hiệu lực.
-3. Đảm bảo certificate **khớp private key đang được TLS server sử dụng**.
-4. Kiểm tra SNI virtual host/default certificate, các phiên bản TLS và cipher chính sách.
-5. Thực hiện **positive và negative hostname validation tests** từ client đại diện.
-6. Lưu inventory: certificate fingerprint/serial, SAN set, owner, CA, ngày hết hạn, endpoint triển khai và lịch gia hạn.
+1. Confirm the CA issued the **right names and right SAN types** (`dNSName` or `iPAddress`).
+2. Check Subject, issuer, chain/intermediate, `serverAuth` EKU, Key Usage, and validity.
+3. Confirm the certificate **matches the private key used by the TLS server**.
+4. Verify SNI virtual host/default certificate behavior, TLS versions, and policy ciphers.
+5. Run **positive and negative hostname validation tests** from representative clients.
+6. Record inventory: certificate fingerprint/serial, SAN set, owner, CA, expiry date, deployment endpoints, and renewal schedule.
 
-Nếu certificate có SAN thiếu hoặc sai, phải **sửa yêu cầu/điều kiện CA và cấp lại đúng**. Không thêm hostname bằng cách sửa trường hiển thị Subject trên máy chủ; SAN là một phần của nội dung certificate được chữ ký CA bảo vệ.
+If the certificate has missing or wrong SANs, **correct the request/CA conditions and reissue**. Never attempt to add hostnames by editing display Subject fields on the server; SAN is covered by the CA's cryptographic signature.
 
-## 10. ACME, DNS challenge và Certificate Transparency
+## 10. ACME, DNS Challenges, and Certificate Transparency
 
-### 10.1. ACME hỗ trợ việc gì?
+### 10.1. What Does ACME Handle?
 
-**ACME** (Automated Certificate Management Environment, RFC 8555) giúp tự động hóa quy trình **yêu cầu, xác minh quyền kiểm soát identifier và cấp/gia hạn chứng thư** với CA hỗ trợ. Những cơ chế validation thường gặp gồm **HTTP-01** hoặc **DNS-01** theo khả năng và chính sách.
+**ACME** (Automated Certificate Management Environment, RFC 8555) automates **requesting, proving identifier control, and issuing/renewing certificates** with supporting CAs. Common validation challenges include **HTTP-01** and **DNS-01**, depending on capabilities and policy.
 
-Quy trình đơn giản:
+Simplified flow:
 
 ~~~mermaid
 sequenceDiagram
     participant O as ACME Client / Service Owner
     participant C as ACME CA
-    participant D as DNS hoặc HTTP validation endpoint
-    O->>C: Yêu cầu certificate cho danh sách identifier
-    C-->>O: Challenge được hỗ trợ
-    O->>D: Chuẩn bị proof of control theo challenge
-    C->>D: Kiểm tra identifier control
-    D-->>C: Bằng chứng được chấp nhận / từ chối
-    C-->>O: Certificate hoặc lỗi policy
-    O->>O: Triển khai, xác minh SAN, lập lịch gia hạn
+    participant D as DNS or HTTP validation endpoint
+    O->>C: Request certificate for identifier list
+    C-->>O: Supported challenges
+    O->>D: Provision proof of control per challenge
+    C->>D: Verify identifier control
+    D-->>C: Proof accepted / rejected
+    C-->>O: Certificate or policy error
+    O->>O: Deploy, verify SAN, schedule renewal
 ~~~
 
-**HTTP-01** phù hợp một số tên được phục vụ qua HTTP theo quy định challenge; **DNS-01** dùng bản ghi DNS chứng minh kiểm soát tên miền và được dùng phổ biến cho wildcard khi CA hỗ trợ. Các quy tắc cấp phát cụ thể phụ thuộc CA, profile và identifier. Không có nghĩa “nếu ghi SAN trong CSR thì CA buộc phải ký”.
+**HTTP-01** fits names served over HTTP per challenge rules; **DNS-01** uses DNS records to prove domain control and is commonly required for wildcards when supported by the CA. Exact issuance rules depend on CA, profile, and identifier. Putting a SAN in a CSR never forces a CA to sign it.
 
-### 10.2. Ai được phép thay DNS để xin certificate?
+### 10.2. Who May Modify DNS to Request Certificates?
 
-Quyền chỉnh bản ghi DNS validation là quyền nhạy cảm vì có thể giúp chứng minh quyền điều khiển một hostname. Khi dùng ACME DNS-01:
+Permission to update DNS validation records is sensitive because it enables proving control of a hostname. When using ACME DNS-01:
 
-- Hạn chế phạm vi **API token DNS** chỉ ở zone/record/chức năng thực sự cần.
-- Không ghi token vào source code, log CI hoặc pipeline artifacts.
-- Dùng vault/secret manager và cơ chế xoay credential.
-- Tách quyền **yêu cầu certificate** với quyền **đưa certificate lên các endpoint nhạy cảm** khi kiến trúc yêu cầu.
-- Audit record validation, danh sách SAN được xin, và các lần gia hạn thất bại.
+- Scope **DNS API tokens** strictly to required zones/records/actions.
+- Never place tokens in source code, CI logs, or pipeline artifacts.
+- Use a vault/secret manager and rotate credentials.
+- Separate permission to **request certificates** from permission to **deploy certificates onto sensitive endpoints** where architecture dictates.
+- Audit validation records, requested SAN lists, and failed renewals.
 
-### 10.3. Certificate Transparency (CT) và tính riêng tư tên miền
+### 10.3. Certificate Transparency (CT) and Domain Privacy
 
-Certificate công khai do CA tin cậy cấp thường phải tuân thủ các yêu cầu **Certificate Transparency**, làm xuất hiện thông tin certificate và danh sách tên SAN trong các log công khai theo profile áp dụng. Do đó, đừng xem hostname trong chứng thư public là **bí mật về topology**.
+Public certificates from publicly trusted CAs generally fall under **Certificate Transparency** rules, exposing certificate metadata and SAN lists in public logs per profile. Consequently, never treat hostnames inside public certificates as **topology secrets**.
 
-Ví dụ, các tên `admin.lab.example.test` hoặc `origin-internal.lab.example.test` khi xuất hiện trên public certificate có thể tiết lộ mô hình đặt tên mà tổ chức không muốn công bố. Cân nhắc **private PKI** cho tên nội bộ khi phù hợp và tránh dựa vào “ẩn hostname” như biện pháp an toàn duy nhất.
+For example, `admin.lab.example.test` or `origin-internal.lab.example.test` on a public certificate reveals naming schemes you might prefer not to publish. Consider **private PKI** for internal names where appropriate, and never rely on “hidden hostnames” as a primary security control.
 
-CT hỗ trợ phát hiện certificate không mong muốn nhưng **không tự ngăn mọi sai sót cấp phát, không thay thế certificate validation trên client hoặc kiểm soát khóa riêng**.
+CT helps spot unintended issuance, yet **does not block all misissuance or replace client-side validation or private key protection**.
 
-### 10.4. Vòng đời và gia hạn
+### 10.4. Lifecycle and Renewal
 
-Certificate hết hạn có thể gây outage ngay cả khi SAN đúng. Ngược lại, certificate còn hạn nhưng **không có hostname mới** cũng gây lỗi cho một phần client. Quy trình gia hạn nên có:
+An expired certificate causes outages even with valid SANs. Conversely, an unexpired certificate **lacking a newly added hostname** fails for affected clients. Renewal workflows should:
 
-1. Phát hiện certificate sắp hết hạn; owner rõ và cảnh báo trước theo nhu cầu.
-2. So danh sách SAN **thực tế đang dùng** với SAN được đề xuất cấp mới.
-3. Cấp/gia hạn và kiểm tra đầy đủ certificate chain, SAN, policy, private key.
-4. Triển khai **theo đợt** tới các TLS endpoints, gồm vùng backup và IPv4/IPv6.
-5. Chạy positive/negative tests theo hostname từ các client ở những trust boundaries khác nhau.
-6. Theo dõi lỗi handshake, cert mismatch, SNI default certificate và chuẩn bị rollback.
+1. Detect upcoming expirations with clear owners and early alerts.
+2. Reconcile **actually used SANs** against proposed renewal SANs.
+3. Issue/renew and inspect full chain, SANs, policy, and private key.
+4. Roll out **in stages** across TLS endpoints, including backup regions and IPv4/IPv6.
+5. Run hostname positive/negative tests from clients across different trust boundaries.
+6. Monitor handshake errors, cert mismatches, SNI default certificates, and retain rollback readiness.
 
-## 11. Thực hành đọc certificate và SAN bằng OpenSSL
+## 11. Hands-On: Reading Certificates and SANs with OpenSSL
 
-Những lệnh sau chỉ chạy trong lab được phép. Giả sử `lab-server.pem` là **chứng thư công khai đã nhận** và `lab-root-ca.pem` là CA mà lab tin cậy. Không cần hoặc không nên đưa private key vào bước kiểm tra SAN.
+Run these commands only in an authorized lab. Assume `lab-server.pem` is an **already-obtained public certificate** and `lab-root-ca.pem` is the lab's trusted CA. Private keys are neither needed nor appropriate for inspecting SANs.
 
-### 11.1. Đọc SAN, Subject và thời hạn từ certificate
+### 11.1. Reading SAN, Subject, and Validity from a Certificate
 
 ~~~bash
-# Đọc thông tin cơ bản của certificate (không cần private key).
+# Read basic certificate metadata (no private key needed).
 openssl x509 -in lab-server.pem \
   -noout -subject -issuer -serial -dates
 
-# Chỉ đọc extension SAN.
+# Read only the SAN extension.
 openssl x509 -in lab-server.pem \
   -noout -ext subjectAltName
 
-# Đọc mục đích sử dụng khi OpenSSL hỗ trợ tên extension này.
+# Read extended key usage if supported by your OpenSSL version.
 openssl x509 -in lab-server.pem \
   -noout -ext extendedKeyUsage
 ~~~
 
-Ví dụ đầu ra minh họa:
+Illustrative example output:
 
 ~~~text
 X509v3 Subject Alternative Name:
@@ -457,14 +457,14 @@ X509v3 Subject Alternative Name:
     IP Address:192.0.2.20
 ~~~
 
-**Đây là dữ liệu giả định.** Việc kiểm tra certificate tĩnh giúp biết certificate có SAN gì, nhưng **không chứng minh server live hiện đang gửi đúng certificate đó**. Muốn biết cấu hình hiệu lực phải thử TLS handshake với đúng hostname/SNI.
+**This data is synthetic.** Inspecting a static certificate reveals its SANs, yet **does not prove a live server actually serves that certificate**. Verify active state via a live TLS handshake with proper hostname/SNI.
 
-### 11.2. Kiểm tra HTTPS server theo DNS hostname
+### 11.2. Testing an HTTPS Server by DNS Hostname
 
 ~~~bash
-# Test TLS server lab tại 192.0.2.20.
-# SNI dùng để chọn virtual host, verify_hostname kiểm tra reference identity.
-# CAfile là lab CA được phê duyệt, không phải chấp nhận CA tùy tiện.
+# Test lab TLS server at 192.0.2.20.
+# SNI selects the virtual host; verify_hostname checks reference identity.
+# CAfile is the approved lab CA, not an arbitrary CA.
 openssl s_client \
   -connect 192.0.2.20:443 \
   -servername api.lab.example.test \
@@ -474,13 +474,13 @@ openssl s_client \
   -brief < /dev/null
 ~~~
 
-**Cần xem:** certificate chain verification, hostname verification, negotiated TLS protocol/cipher và kết quả hoàn tất handshake. Một dòng “CONNECTED” chỉ cho biết kết nối TCP hoặc một giai đoạn bắt tay đã xảy ra; **không phải kết luận authentication PASS**. Đồng thời kiểm tra exit code và thông báo lỗi thực.
+**Inspect:** certificate chain verification, hostname verification, negotiated TLS protocol/cipher, and handshake completion. Seeing “CONNECTED” merely indicates TCP or an early handshake stage succeeded; it **is not an authentication PASS**. Always check exit codes and actual error messages.
 
-### 11.3. So tên yêu cầu bằng chính thao tác client HTTP
+### 11.3. Matching the Requested Name Using an HTTP Client
 
 ~~~bash
-# Chỉ một HTTP HEAD request qua TLS; đổi IP theo server lab của bạn.
-# --resolve ghi đè DNS cho phép thử nhưng giữ URL hostname để kiểm tra SAN.
+# Single HTTP HEAD request over TLS; adjust IP to your lab server.
+# --resolve overrides DNS for testing while preserving URL hostname for SAN verification.
 curl --head --verbose \
   --connect-timeout 3 --max-time 10 \
   --cacert lab-root-ca.pem \
@@ -488,13 +488,13 @@ curl --head --verbose \
   https://api.lab.example.test/health
 ~~~
 
-`--resolve` **không hủy kiểm tra certificate**: client vẫn định kết nối `api.lab.example.test`, dùng hostname đó để xác minh TLS theo chính sách. Nếu certificate của IP được thử chỉ có `DNS:other.lab.example.test`, client phải từ chối với **hostname mismatch** khi verification được bật.
+`--resolve` **does not bypass certificate validation**: the client still connects intending `api.lab.example.test` and validates TLS against that hostname per policy. If the server at that IP presents only `DNS:other.lab.example.test`, the client must fail with **hostname mismatch** when verification is enabled.
 
-### 11.4. Xác minh khi URL dùng IP literal
+### 11.4. Verifying When the URL Uses an IP Literal
 
 ~~~bash
-# Truy cập bằng IP là một trường hợp identity khác.
-# Server lab phải có SAN loại IP Address:192.0.2.20.
+# IP literal access is a distinct identity case.
+# The lab server cert must have SAN IP Address:192.0.2.20.
 openssl s_client \
   -connect 192.0.2.20:443 \
   -verify_ip 192.0.2.20 \
@@ -503,66 +503,66 @@ openssl s_client \
   -brief < /dev/null
 ~~~
 
-`-verify_ip` là phép kiểm tra **IP-ID**, khác `-verify_hostname` cho tên DNS. Khi server dùng virtual host chọn certificate theo tên, test IP literal có thể nhận default certificate không chứa IP SAN và thất bại. Điều này **không tự chứng minh lỗi của CA** mà có thể do policy ứng dụng không hỗ trợ truy cập qua IP.
+`-verify_ip` checks **IP-ID**, distinct from `-verify_hostname` for DNS names. If a server selects certificates using virtual-host SNI, an IP literal connection may hit a default certificate lacking the IP SAN and fail. That **does not automatically imply a CA bug**; the app policy may simply disallow IP access.
 
-### 11.5. Kiểm tra certificate có được cấp với SAN yêu cầu không
+### 11.5. Verifying Whether the Issued Certificate Matches Requested SANs
 
 ~~~bash
-# So CSR (yêu cầu) và certificate (được CA cấp) trong lab.
+# Compare CSR (request) and certificate (issued by CA) in lab.
 openssl req -in lab-server.csr -noout -text
 openssl x509 -in lab-server.pem -noout -ext subjectAltName
 
-# Xác minh certificate theo DNS hostname khi có CA tin cậy.
-# Với chain nhiều cấp có thể cần cung cấp intermediate phù hợp.
+# Verify certificate against DNS hostname with trusted CA.
+# Multi-tier chains may require supplying intermediates.
 openssl verify \
   -CAfile lab-root-ca.pem \
   -verify_hostname api.lab.example.test \
   lab-server.pem
 ~~~
 
-Kết quả `openssl verify` có thể không PASS nếu chưa cung cấp intermediate/chain cần thiết, không đúng CA hoặc certificate có mục đích sử dụng chưa phù hợp. **Không diễn giải mọi lỗi verify thành SAN mismatch**; xem mã/thông điệp và kiểm tra chính xác trường nào sai.
+`openssl verify` may fail if required intermediates/chain are omitted, the CA differs, or the certificate's purpose does not fit. **Do not interpret every verify error as a SAN mismatch**; read the exact error code/message and isolate the failing field.
 
-## 12. Thiết kế phép thử hostname mismatch có positive control
+## 12. Designing Hostname Mismatch Tests with a Positive Control
 
-Một test âm tính đáng tin cậy cần chứng minh cùng môi trường **có thể kết nối được khi chứng thư đúng**, và chỉ thất bại khi **danh tính không đúng**:
+A trustworthy negative test proves the same environment **connects when the certificate is right**, failing solely when the **identity is wrong**:
 
-| Test | Client gọi | SAN trên cert server lab | Kỳ vọng |
+| Test | Client Calls | SAN on Lab Server Cert | Expectation |
 |---|---|---|---|
-| Positive control | `https://api.lab.example.test` | `DNS:api.lab.example.test` | **PASS** nếu chain, key và policy khác hợp lệ |
+| Positive control | `https://api.lab.example.test` | `DNS:api.lab.example.test` | **PASS** if chain, key, and policy are valid |
 | Wrong DNS name | `https://admin.lab.example.test` | `DNS:api.lab.example.test` | **FAIL** hostname mismatch |
-| CN-only attempt | `https://admin.lab.example.test` | `CN=admin.lab.example.test`, SAN chỉ có `DNS:api.lab.example.test` | **FAIL** theo xác minh DNS-ID hiện đại |
-| Wildcard one label | `https://a.lab.example.test` | `DNS:*.lab.example.test` | **PASS** nếu các điều kiện khác hợp lệ |
-| Wildcard apex | `https://lab.example.test` | `DNS:*.lab.example.test` | **FAIL** tên không khớp |
-| Wildcard deeper | `https://v1.a.lab.example.test` | `DNS:*.lab.example.test` | **FAIL** tên không khớp |
-| IP literal | `https://192.0.2.20` | `IP Address:192.0.2.20` | **PASS** nếu IP-ID và chain hợp lệ |
-| IP type confusion | `https://192.0.2.20` | `DNS:192.0.2.20` | **FAIL** về loại identity |
-| Wrong CA | `https://api.lab.example.test` | SAN đúng, CA không được client tin | **FAIL** về chain/trust |
-| Expired certificate | `https://api.lab.example.test` | SAN đúng, chứng thư hết hạn | **FAIL** về validity |
+| CN-only attempt | `https://admin.lab.example.test` | `CN=admin.lab.example.test`, SAN has only `DNS:api.lab.example.test` | **FAIL** per modern DNS-ID verification |
+| Wildcard one label | `https://a.lab.example.test` | `DNS:*.lab.example.test` | **PASS** if other checks valid |
+| Wildcard apex | `https://lab.example.test` | `DNS:*.lab.example.test` | **FAIL** name mismatch |
+| Wildcard deeper | `https://v1.a.lab.example.test` | `DNS:*.lab.example.test` | **FAIL** name mismatch |
+| IP literal | `https://192.0.2.20` | `IP Address:192.0.2.20` | **PASS** if IP-ID and chain valid |
+| IP type confusion | `https://192.0.2.20` | `DNS:192.0.2.20` | **FAIL** on identity type |
+| Wrong CA | `https://api.lab.example.test` | Valid SAN, CA untrusted by client | **FAIL** on chain/trust |
+| Expired certificate | `https://api.lab.example.test` | Valid SAN, expired certificate | **FAIL** on validity |
 
-Các kết quả **PASS/FAIL trong bảng là kỳ vọng lý thuyết**, không phải kết quả thực thi. Một certificate không được cấp đúng hoặc server không chạy thì test âm tính có thể kết thúc bằng TCP timeout thay vì lỗi SAN; khi đó cần ghi **INCONCLUSIVE**, không nhận là PASS.
+The **PASS/FAIL outcomes in the table are theoretical expectations**, not executed test results. If a certificate is misprovisioned or the server is down, a negative test may hit a TCP timeout rather than a SAN error; mark it **INCONCLUSIVE**, not PASS.
 
-### 12.1. Vì sao không dùng cURL `--insecure` để sửa lỗi?
+### 12.1. Why Not Use cURL `--insecure` to Fix Errors?
 
-`curl -k` hoặc `--insecure` bỏ các kiểm tra certificate mà bình thường cURL phải thực hiện. Điều này vô hiệu hóa bằng chứng rằng **client chỉ gửi dữ liệu đến endpoint được xác thực đúng**. Nếu bật trong production, một attacker điều khiển đường đi hoặc một proxy ngoài ý muốn có thể dễ dàng tự xuất trình chứng thư không đáng tin mà ứng dụng vẫn tiếp tục giao tiếp.
+`curl -k` or `--insecure` disables certificate checks that cURL normally enforces. This strips proof that **the client sends data only to an authenticated endpoint**. Enabled in production, an on-path attacker or rogue proxy can easily present an untrusted certificate while the app keeps talking.
 
-Khi đang chẩn đoán, hãy xem hostname, SNI, CA chain, SAN, giờ hệ thống, hiệu lực, proxy và backend trước. Nếu cần kết nối không có CA công khai trong lab, cấu hình **trust anchor lab rõ ràng bằng `--cacert` hoặc trust store đúng**, không bỏ xác thực.
+When diagnosing, inspect hostname, SNI, CA chain, SAN, system clock, validity, proxies, and backends first. To connect without a public CA in a lab, configure the **explicit lab trust anchor via `--cacert` or the right trust store**, never by turning off validation.
 
-## 13. SAN trong mTLS và định danh máy/ứng dụng
+## 13. SAN in mTLS and Machine/Application Identity
 
-Ở **server-authenticated TLS**, client xác minh một danh tính server phù hợp với dịch vụ đã yêu cầu. Trong **mutual TLS (mTLS)**, server còn yêu cầu certificate client và phải kiểm tra danh tính client theo **chính sách ứng dụng/PKI**. Không thể đơn giản áp dụng cùng một quy tắc “hostname URL phải có trong SAN client” cho mọi hệ thống.
+In **server-authenticated TLS**, the client validates a server identity matching the requested service. In **mutual TLS (mTLS)**, the server also requests a client certificate and must check client identity per **application/PKI policy**. You cannot blindly apply “URL hostname must be in client SAN” across all systems.
 
-### 13.1. Client identity khác server hostname
+### 13.1. Client Identity Differs from Server Hostname
 
-| Ngữ cảnh | Danh tính thường được xác thực | Loại SAN có thể dùng |
+| Context | Typical Identity Verified | Possible SAN Type |
 |---|---|---|
-| Browser → HTTPS `api.lab.example.test` | Server cung cấp API cho hostname đã gọi | DNS-ID (`dNSName`) |
-| Client kết nối bằng IP literal | Server tại địa chỉ IP đã gọi | IP-ID (`iPAddress`) |
-| Service A → Service B qua mTLS | Server B theo DNS/service profile; Client A theo workload identity policy | DNS-ID, URI-ID, otherName hoặc kiểu identity được profile cho phép |
-| Máy quản trị → thiết bị mạng dùng mTLS | Thiết bị/server và danh tính client theo PKI vận hành | Tùy certificate profile và authorization |
+| Browser → HTTPS `api.lab.example.test` | Server serving the called hostname | DNS-ID (`dNSName`) |
+| Client connecting by IP literal | Server at called IP | IP-ID (`iPAddress`) |
+| Service A → Service B via mTLS | Server B per DNS/service profile; Client A per workload identity policy | DNS-ID, URI-ID, `otherName`, or profile-permitted identity |
+| Admin machine → network device via mTLS | Device/server and client identity per ops PKI | Depends on certificate profile and authorization |
 
-Một service mesh có thể gán client identity bằng **URI SAN**, ví dụ định dạng kiểu `spiffe://trust-domain/ns/namespace/sa/service-account` khi tuân theo hệ sinh thái SPIFFE và cấu hình đúng. Đó **không phải** một DNS hostname để đem so bằng bộ kiểm tra hostname thông thường.
+A service mesh can assign client identity via a **URI SAN**, such as `spiffe://trust-domain/ns/namespace/sa/service-account` when adhering to SPIFFE and properly configured. That is **not** a DNS hostname to validate with a standard hostname matcher.
 
-Ví dụ chính sách mTLS:
+Example mTLS policy:
 
 ~~~text
 Incoming connection to: payments.internal.lab.example.test
@@ -577,218 +577,218 @@ Authorization:
   Only approved-workload-id may call POST /payments/settle
 ~~~
 
-**mTLS authentication không tự thực hiện authorization.** Một client có chứng thư hợp lệ vẫn phải được gắn với vai trò/quyền cần thiết. Nếu ứng dụng chỉ kiểm tra “certificate chain hợp lệ” mà không kiểm tra đúng danh tính hoặc quyền, bất kỳ client được CA tin trong phạm vi rộng có thể nhận quyền vượt quá thiết kế.
+**mTLS authentication does not perform authorization.** A client holding a valid certificate still needs assigned roles/privileges. If an application checks only “valid certificate chain” without checking exact identity or permissions, any client under a broad CA can gain excessive access.
 
-### 13.2. Private PKI và name constraints
+### 13.2. Private PKI and Name Constraints
 
-Private PKI có thể quản lý các tên nội bộ, certificate ngắn hạn, cấp phát workload identities và vòng đời khóa tự động. Khi có nhiều subordinate CA, **name constraints** theo profile PKI có thể hỗ trợ giới hạn phạm vi danh tính mà một CA được quyền cấp, nhưng cấu hình/phần mềm kiểm chứng phải hỗ trợ đúng chuẩn.
+Private PKIs manage internal names, short-lived certificates, workload identities, and automated key lifecycles. With multiple subordinate CAs, **name constraints** under a PKI profile can help limit which identities a CA may issue, provided verification software properly supports them.
 
-Không nên coi name constraints thay cho **kiểm soát phát hành, phê duyệt SAN, phân quyền sử dụng CA, bảo vệ private key và audit**. Nếu trust store thêm một CA nội bộ quyền quá rộng, nó có thể khiến một số client tin những chứng thư ngoài phạm vi intended.
+Never treat name constraints as a substitute for **issuance controls, SAN approvals, CA access control, private key protection, and auditing**. Adding an overly broad internal CA to trust stores can cause clients to accept certificates outside the intended scope.
 
-## 14. Đa tầng TLS: SAN của từng hop không nhất thiết giống nhau
+## 14. Multi-Layer TLS: SANs Across Hops Need Not Match
 
-### 14.1. Kịch bản nhiều điểm TLS termination
+### 14.1. Multi-Termination Scenario
 
 ~~~mermaid
 flowchart LR
     B["Browser: shop.lab.example.test"] <-->|"TLS #1: DNS-ID shop.lab.example.test"| C["CDN edge"]
     C <-->|"TLS #2: DNS-ID origin-1.internal.lab.example.test"| L["Origin Load Balancer"]
     L <-->|"TLS #3: DNS-ID catalog.service.lab.example.test"| A["API service"]
-    A <-->|"mTLS hoặc TLS với identity riêng"| D["Database"]
+    A <-->|"mTLS or TLS with separate identity"| D["Database"]
 ~~~
 
-Trong sơ đồ:
+In this diagram:
 
-1. Browser **không** kiểm tra SAN của `origin-1.internal.lab.example.test`, vì nó đang xác thực certificate của **CDN endpoint**.
-2. CDN phải xác minh certificate backend theo **tên origin được cấu hình và tin cậy**; DNS lookup backend không tự chọn danh tính xác thực thay client.
-3. LB hoặc proxy kết nối API có thể dùng một service DNS-ID khác phù hợp service discovery.
-4. Mỗi hop có certificate, CA, SNI, reference identity, cipher và log riêng.
+1. The browser **does not** check the SAN of `origin-1.internal.lab.example.test`, as it authenticates the **CDN endpoint** certificate.
+2. The CDN must validate the backend certificate against the **configured trusted origin name**; backend DNS lookup does not pick the verified identity automatically.
+3. The LB or proxy calling the API may use another service DNS-ID aligned with service discovery.
+4. Each hop has its own certificate, CA, SNI, reference identity, cipher, and logs.
 
-Đừng mặc định sử dụng một certificate wildcard duy nhất và một private key cho **browser-facing edge, ingress nội bộ và database**. Những hop này có thể thuộc các team, CA và trust boundaries khác nhau; chia phạm vi khóa và certificate giảm nguy cơ lan truyền sự cố.
+Do not share a single wildcard certificate and private key across **browser-facing edge, internal ingress, and database**. Those hops may span distinct teams, CAs, and trust boundaries; scoping keys and certificates limits blast radius.
 
-### 14.2. Default certificate và SNI routing
+### 14.2. Default Certificates and SNI Routing
 
-Server phục vụ nhiều HTTPS virtual hosts trên cùng IP thường chọn certificate theo **SNI**. Nếu hostname mới chưa được map hoặc SNI chưa tới đúng server block, endpoint có thể trả **default certificate** cho một tên khác. Kết nối TCP và TLS thậm chí có thể đi được một phần nhưng client phải phát hiện SAN mismatch.
+Servers hosting multiple HTTPS virtual hosts on one IP select certificates via **SNI**. If a new hostname is unmapped or SNI misses the right server block, the endpoint may return a **default certificate** for a different name. TCP and part of TLS may proceed, yet the client must catch the SAN mismatch.
 
-Trong triển khai có proxy, hãy so:
+In proxied deployments, check:
 
-- Hostname trong URL client.
-- SNI thực sự được gửi ở **mỗi TLS hop**.
-- Certificate chain mà client từng hop **thực tế nhận được**.
-- Hostname verification được dùng ở upstream.
-- HTTP `Host` / `:authority` được forward để chọn ứng dụng.
-- Các cấu hình IPv4/IPv6, cổng bổ sung và đường backup.
+- Hostname in the client URL.
+- Actual SNI sent on **each TLS hop**.
+- Certificate chain **actually received** by the client at each hop.
+- Upstream hostname verification settings.
+- HTTP `Host` / `:authority` forwarded to select the app.
+- IPv4/IPv6 configs, alternate ports, and backup paths.
 
-**SNI không phải bằng chứng server được xác thực.** Nó giúp server chọn certificate; chỉ **client kiểm tra SAN/chain/handshake** mới kết luận về identity tương ứng.
+**SNI is not proof of server authentication.** It guides server certificate selection; only **client-side SAN/chain/handshake validation** establishes identity.
 
-### 14.3. Certificate thay đổi theo vị trí địa lý hoặc DNS load balancing
+### 14.3. Certificates Varying by Geography or DNS Load Balancing
 
-Nhiều vùng có thể phục vụ cùng hostname bằng các certificate khác nhau. Điều kiện an toàn là **mọi certificate có thể xuất hiện tại endpoint đều đáp ứng chính sách cho hostname**, không phải mọi vùng bắt buộc có serial/fingerprint giống nhau. Theo dõi tính đồng nhất của **danh tính và trust** thay vì chỉ so certificate bytes.
+Multiple regions may serve the same hostname with different certificates. The security invariant is that **every certificate an endpoint can present satisfies the hostname policy**, not that every region shares identical serials/fingerprints. Monitor consistency of **identity and trust** rather than comparing certificate bytes alone.
 
-## 15. Những rủi ro bảo mật liên quan đến SAN
+## 15. Security Risks Related to SANs
 
-### 15.1. Hostname confusion
+### 15.1. Hostname Confusion
 
-Một ứng dụng có thể dùng sai reference identity, ví dụ lấy hostname từ **URL redirect không đáng tin hoặc `Host` header do bên ngoài kiểm soát** để quyết định danh tính TLS upstream. Hậu quả có thể là chọn sai endpoint hoặc chấp nhận một chứng thư vốn hợp lệ **cho một tên khác**, nhưng không phải dịch vụ được ứng dụng dự kiến gọi.
+An application may derive the wrong reference identity, such as reading a hostname from an **untrusted redirect URL or externally controlled `Host` header** to decide upstream TLS identity. This can connect to the wrong endpoint or accept a certificate valid **for another name** rather than the intended service.
 
-Phòng vệ: cấu hình **đích và danh tính kỳ vọng** từ policy tin cậy, validate URL và origin, giới hạn redirect, tránh tự động gắn trust chỉ vì một chứng thư được CA công khai cấp.
+Defense: configure **target destinations and expected identities** from trusted policy, validate URLs and origins, restrict redirects, and never grant trust solely because a certificate comes from a public CA.
 
-### 15.2. Wildcard scope và private key compromise
+### 15.2. Wildcard Scope and Private Key Compromise
 
-Một private key tương ứng certificate `*.lab.example.test` có thể được dùng để chứng minh danh tính cho **nhiều hostname khớp wildcard** trong phạm vi tin cậy. Nếu key bị lộ, attacker có thể cố giả mạo nhiều dịch vụ cùng nhóm tên. Biện pháp:
+A private key for `*.lab.example.test` can prove identity for **many matching hostnames** within the trust scope. If leaked, an attacker can attempt to impersonate multiple services in that domain group. Mitigations:
 
-- Dùng **explicit SAN hoặc wildcard theo domain/trust boundary**.
-- Không phân phát cùng private key tới quá nhiều máy/nhóm vận hành.
-- Dùng key management, HSM/secret manager và rotation khi phù hợp.
-- Có quy trình thu hồi/cấp lại nếu nghi bị lộ key.
-- Giám sát phát hành chứng thư bất thường và endpoint mới.
+- Use **explicit SANs or wildcards scoped to domain/trust boundary**.
+- Avoid spreading one private key across too many hosts or ops teams.
+- Use key management, HSMs/secret managers, and rotation where appropriate.
+- Maintain revocation/reissuance procedures for suspected key compromise.
+- Monitor anomalous certificate issuance and new endpoints.
 
-### 15.3. CA misissuance và trust store
+### 15.3. CA Misissuance and Trust Stores
 
-Một certificate có SAN phù hợp nhưng **được cấp sai quyền** là rủi ro nghiêm trọng nếu client cũng tin CA tương ứng. Kiểm tra SAN giải quyết phần **“tên có khớp”**, còn quy trình cấp phát và trust store giải quyết phần **“ai được quyền cam kết danh tính đó”**.
+A certificate with a matching SAN that was **issued without proper authority** poses severe risk if clients trust that CA. SAN checking answers **“does the name match?”**, whereas issuance governance and trust stores answer **“who is authorized to vouch for that identity?”**
 
-Cần quản lý CA tin cậy, kiểm soát DNS/ACME/API token, audit certificate issuance và theo dõi CT khi áp dụng. Không thêm CA root tùy tiện vào mọi laptop chỉ để “chữa lỗi” cho một service cụ thể.
+Manage trusted CAs, secure DNS/ACME/API tokens, audit issuance, and watch CT where relevant. Never install root CAs arbitrarily on all laptops just to “fix” a single service error.
 
-### 15.4. SAN enumeration, thông tin công khai và quyền riêng tư
+### 15.4. SAN Enumeration, Public Exposure, and Privacy
 
-Nhiều SAN trong một certificate công khai có thể tiết lộ danh sách host liên quan. **Không coi tên host nội bộ là bí mật dài hạn**, nhưng cũng không đưa danh sách MGMT, môi trường test hoặc tên hệ thống nhạy cảm vào chứng thư public nếu không cần. Phân tách public/private PKI và áp dụng naming policy hợp lý.
+Many SANs on a public certificate expose related hostnames. **Never treat internal hostnames as long-term secrets**, yet avoid listing management interfaces, test environments, or sensitive system names in public certificates unnecessarily. Separate public and private PKI and follow sensible naming policies.
 
-### 15.5. Chứng thư đúng SAN nhưng hết hạn hoặc sai EKU
+### 15.5. Valid SAN Yet Expired or Wrong EKU
 
-SAN matching chỉ là một phần:
+SAN matching is only one check:
 
-- Chứng thư hết hạn: client phải từ chối theo policy.
-- Missing/intermediate CA sai: chain không xây được đến trust anchor.
-- EKU/key usage không phù hợp `serverAuth`: certificate không hợp ngữ cảnh TLS server.
-- Server có certificate đúng tên nhưng **private key không khớp**: handshake không thể chứng minh quyền sở hữu khóa.
-- Thu hồi certificate hoặc trust bị rút: client cần xử lý theo cơ chế kiểm tra trạng thái và chính sách thực tế.
+- Expired certificate: client must reject per policy.
+- Missing/wrong intermediate CA: chain cannot reach a trust anchor.
+- EKU/key usage unsuitable for `serverAuth`: certificate invalid for TLS server context.
+- Server has the right name cert yet **mismatched private key**: handshake fails key-possession proof.
+- Revoked certificate or distrusted CA: client handles according to status mechanism and actual policy.
 
-Do đó, một “lỗi HTTPS” cần phân loại chính xác trước khi kết luận là **thiếu SAN**.
+Hence an “HTTPS error” must be diagnosed precisely before blaming a **missing SAN**.
 
-## 16. Chẩn đoán các lỗi SAN và hostname thường gặp
+## 16. Diagnosing Common SAN and Hostname Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xác minh |
+| Symptom | Possible Cause | Diagnostic Direction |
 |---|---|---|
-| `hostname mismatch` | SAN thiếu tên URL | Đọc SAN trên certificate live; so hostname mà client yêu cầu |
-| CN đúng nhưng client vẫn reject | SAN không có DNS-ID phù hợp; client không fallback CN | Xem certificate extension SAN và verifier policy |
-| Cert có `*.example.test` nhưng apex lỗi | Wildcard không khớp `example.test` | Thêm explicit apex SAN hoặc certificate riêng |
-| Cert wildcard không khớp `a.b.example.test` | Wildcard chỉ khớp một nhãn | Thiết kế SAN cho đúng mức subdomain |
-| CNAME trỏ CDN nhưng TLS lỗi | CDN certificate thiếu tên public alias | Xác minh SAN của edge với hostname URL ban đầu |
-| Chỉ một vùng/địa chỉ lỗi | Certificate deploy thiếu ở node backup/IPv6 | Kiểm tra mọi endpoint, SNI và chain trên từng node |
-| `s_client` hiện cert khác với cURL | SNI, default vhost, IP/backend khác | So `-servername`, URL, `--resolve`, phiên bản và proxy |
-| Dùng URL IP nhưng cert có DNS tên IP | Sai loại `dNSName` vs `iPAddress` | Xem extension và test `-verify_ip` |
-| `unable to get local issuer certificate` | Thiếu CA/intermediate hoặc trust store khác | Kiểm tra chain, issuer, CA bundle |
-| `certificate has expired` | Hết hạn, rotation lỗi, đồng hồ sai | Xem notAfter, thời gian hệ thống, deploy history |
-| Cert chain đúng nhưng serverAuth lỗi | EKU/key usage không đúng ngữ cảnh | Kiểm tra EKU, certificate profile và validator |
-| mTLS handshake được nhưng API 403 | Client identity đã xác thực nhưng không được cấp quyền | So SAN identity, RBAC/authorization, logs |
-| Reverse proxy gọi backend HTTPS vẫn gặp MITM risk | Upstream certificate verification bị tắt hoặc sai hostname | Kiểm tra upstream CA và `verify name` config |
-| Certificate đã gia hạn nhưng một số client vẫn lỗi | Endpoint còn dùng cert cũ, load balancer chưa reload, cache/connection | So serial, fingerprint và chain theo từng đường |
-| SAN chứa IDN hiển thị khác ý định | IDNA/A-label normalization hoặc tên confusable | So reference identity chuẩn hóa và dNSName thực |
-| Certificate đúng nhưng HTTP 404/401 | TLS thành công, ứng dụng/Host/authorization lỗi | Tách TLS logs khỏi HTTP response |
+| `hostname mismatch` | SAN lacks URL name | Read SAN on live cert; compare hostname requested by client |
+| CN matches yet client rejects | SAN lacks matching DNS-ID; client does not fall back to CN | Inspect certificate SAN extension and verifier policy |
+| Cert has `*.example.test` yet apex fails | Wildcard does not match `example.test` | Add explicit apex SAN or separate certificate |
+| Wildcard cert fails `a.b.example.test` | Wildcard matches only one label | Design SAN for the exact subdomain depth |
+| CNAME points to CDN yet TLS fails | CDN certificate lacks the public alias name | Verify edge SAN against the initial URL hostname |
+| Only one region/address fails | Certificate missing on backup/IPv6 node | Check every endpoint, SNI, and chain per node |
+| `s_client` shows different cert than cURL | SNI, default vhost, different IP/backend | Compare `-servername`, URL, `--resolve`, versions, and proxy |
+| Using IP URL yet cert has DNS IP string | Type mismatch (`dNSName` vs `iPAddress`) | Inspect extension and test with `-verify_ip` |
+| `unable to get local issuer certificate` | Missing CA/intermediate or different trust store | Check chain, issuer, CA bundle |
+| `certificate has expired` | Expired, failed rotation, clock drift | Check `notAfter`, system time, deploy history |
+| Chain valid yet `serverAuth` fails | EKU/key usage mismatch | Inspect EKU, certificate profile, and validator |
+| mTLS handshake works yet API 403 | Client identity authenticated but unauthorized | Check SAN identity, RBAC/authorization, logs |
+| Reverse proxy calling HTTPS backend faces MITM risk | Upstream certificate verification disabled or wrong hostname | Inspect upstream CA and `verify name` config |
+| Certificate renewed yet some clients fail | Endpoint still serves old cert, LB not reloaded, cached/reused connection | Compare serial, fingerprint, and chain per path |
+| SAN shows unexpected IDN form | IDNA/A-label normalization or confusable characters | Compare normalized reference identity and actual `dNSName` |
+| Certificate valid yet HTTP 404/401 | TLS succeeded; app/Host/authorization failed | Separate TLS logs from HTTP responses |
 
-### 16.1. Trình tự phân tích một lỗi hostname
+### 16.1. Order of Analysis for a Hostname Error
 
-1. **Ghi hostname chính xác** từ URL/config của client, port, thời gian UTC và route.
-2. **Kiểm tra DNS** A/AAAA/CNAME và địa chỉ client thực sự kết nối.
-3. **Kiểm tra SNI**, certificate được server live trả, tránh nhầm default vhost.
-4. Đọc **SAN dNSName/iPAddress** và so đúng loại với reference identity.
-5. Nếu tên khớp, xem **chain, CA, validity, EKU, revocation policy và handshake**.
-6. Với proxy/CDN, lặp lại phép thử ở **từng TLS hop**, không chỉ ở public edge.
-7. Nếu TLS PASS nhưng giao dịch lỗi, tiếp tục điều tra **Host routing, firewall, DNS, authentication/authorization và backend**.
+1. **Record the exact hostname** from client URL/config, port, UTC timestamp, and route.
+2. **Check DNS** A/AAAA/CNAME and the IP address the client actually connects to.
+3. **Check SNI** and the certificate returned by the live server, ruling out a default vhost.
+4. Read **SAN `dNSName`/`iPAddress`** and match the exact type against the reference identity.
+5. If names match, inspect **chain, CA, validity, EKU, revocation policy, and handshake**.
+6. With proxies/CDNs, repeat the check on **each TLS hop**, not just the public edge.
+7. If TLS PASSES yet transactions fail, investigate **Host routing, firewalls, DNS, authentication/authorization, and backend**.
 
-### 16.2. Sai lầm khi dùng hostname trong file hosts
+### 16.2. Pitfall When Using Hostnames in the `hosts` File
 
-Khi debug, kỹ sư có thể tạm ánh xạ `api.lab.example.test` → `192.0.2.20` trong file hosts hoặc dùng `curl --resolve`. Việc này chỉ ảnh hưởng **chọn địa chỉ đích**, không đổi danh tính của URL mà TLS client cần xác minh. Đây là tính chất hữu ích để thử certificate của vùng dự phòng **trước khi cập nhật DNS**.
+During debugging, an engineer may temporarily map `api.lab.example.test` → `192.0.2.20` in the `hosts` file or use `curl --resolve`. This alters only **destination address selection**, leaving unchanged the URL identity the TLS client validates. That is helpful for testing a standby region's certificate **before updating DNS**.
 
-Ngược lại, đổi URL thành `https://192.0.2.20` không còn kiểm tra DNS-ID `api.lab.example.test`: lúc đó là test **IP literal** với yêu cầu danh tính khác. Không nên so hai phép thử như thể chúng hoàn toàn tương đương.
+Conversely, changing the URL to `https://192.0.2.20` no longer tests the DNS-ID `api.lab.example.test`: it tests an **IP literal** with different identity requirements. Do not treat the two tests as equivalent.
 
-## 17. Quy trình triển khai thay đổi SAN có kiểm soát
+## 17. Controlled Process for Rolling Out SAN Changes
 
-### Bước 1 — Thu danh sách hostname và TLS endpoints
+### Step 1 — Gather Hostnames and TLS Endpoints
 
-Tổng hợp URL người dùng gọi, các host alias, internal service DNS, SNI và TLS termination points; phân nhóm theo environment (prod/staging), team sở hữu, CA và trust boundary. Kiểm tra IPv4/IPv6, CDN, các vùng backup và dịch vụ mesh.
+Inventory user-called URLs, host aliases, internal service DNS names, SNIs, and TLS termination points; group by environment (prod/staging), owning team, CA, and trust boundary. Account for IPv4/IPv6, CDNs, backup regions, and mesh services.
 
-### Bước 2 — Xác định loại identity
+### Step 2 — Classify Identity Types
 
-Phân loại **DNS hostname (`dNSName`)**, **IP literal (`iPAddress`)** và identity kiểu URI/service dành cho profile ứng dụng cụ thể. Không đưa chuỗi IP vào dNSName hay dùng hostname verification cho URI-ID không phù hợp.
+Separate **DNS hostnames (`dNSName`)**, **IP literals (`iPAddress`)**, and URI/service identities for specific app profiles. Never put IP strings in `dNSName` or apply hostname verification to mismatched URI-IDs.
 
-### Bước 3 — Giới hạn SAN tối thiểu
+### Step 3 — Minimize SAN Scope
 
-Chọn explicit SAN, wildcard hoặc certificate riêng theo **quyền hạn, mức nhạy cảm và tần suất thay đổi**. Xem lại ai được phép cấp certificate cho từng hostname, tránh trộn tên public với quản trị nội bộ không cần thiết.
+Choose explicit SANs, wildcards, or separate certificates according to **privilege, sensitivity, and churn frequency**. Review who is authorized to issue certs for each hostname, avoiding mixing public names with sensitive internal admin names needlessly.
 
-### Bước 4 — Xin cấp và kiểm tra
+### Step 4 — Request and Verify
 
-Tạo CSR/ACME request theo quy trình được phê duyệt, xác minh quyền điều khiển domain, nhận certificate, so SAN/chain/EKU/validity với request. Bảo vệ private key xuyên suốt.
+Create the CSR/ACME request via approved workflows, prove domain control, receive the certificate, and verify SAN/chain/EKU/validity against the request. Protect the private key throughout.
 
-### Bước 5 — Triển khai thử / canary
+### Step 5 — Pilot / Canary Deployment
 
-Đưa certificate tới endpoint pilot, xác minh bằng `openssl s_client` với đúng SNI và hostname. Thử cả **positive control và negative control**; xem application health, proxy logs và client TLS errors.
+Deploy the certificate to a pilot endpoint and verify with `openssl s_client` using exact SNI and hostname. Run both **positive controls and negative controls**; inspect app health, proxy logs, and client TLS errors.
 
-### Bước 6 — Rollout production có theo dõi
+### Step 6 — Monitored Production Rollout
 
-Triển khai từng nhóm, kiểm tra **edge, origin, các node/region, IPv4/IPv6**, không quên reload/restart theo cơ chế an toàn của server. Đo handshake failures, certificate mismatch, client success và certificate serial/fingerprint đang phục vụ.
+Deploy in waves, verifying **edge, origin, nodes/regions, and IPv4/IPv6**, performing safe server reloads/restarts. Measure handshake failures, certificate mismatches, client success rates, and served serials/fingerprints.
 
-### Bước 7 — Thu hồi và cập nhật inventory
+### Step 7 — Retire and Update Inventory
 
-Khi mọi endpoint đã chuyển thành công, thu hồi/loại bỏ certificate/key cũ theo policy, cập nhật owner và lịch gia hạn. Nếu có suspected key compromise, chuyển sang incident response và quy trình reissue/revoke thích hợp.
+Once all endpoints have migrated cleanly, revoke/remove old certificates/keys per policy, and update owners and renewal schedules. If key compromise is suspected, switch to incident response and appropriate reissuance/revocation.
 
 ~~~mermaid
 flowchart TD
-    A["Danh sách hostname / reference identity"] --> B["Phân nhóm trust boundary và cert owner"]
-    B --> C["Chọn SAN + CA profile"]
+    A["Hostname list / reference identities"] --> B["Group trust boundaries and cert owners"]
+    B --> C["Choose SAN + CA profile"]
     C --> D["CSR / ACME authorization"]
-    D --> E["CA phát hành certificate"]
-    E --> F["Đọc SAN, chain, EKU, validity"]
-    F --> G{"Đúng yêu cầu?"}
-    G -- "Không" --> C
-    G -- "Có" --> H["Canary trên TLS endpoints"]
-    H --> I["Test đúng/sai hostname, SNI, IP và app"]
-    I --> J{"Đạt policy và SLO?"}
-    J -- "Không" --> K["Rollback / sửa cert hoặc mapping"]
-    J -- "Có" --> L["Rollout / audit / renewal monitoring"]
+    D --> E["CA issues certificate"]
+    E --> F["Inspect SAN, chain, EKU, validity"]
+    F --> G{"Meets requirements?"}
+    G -- "No" --> C
+    G -- "Yes" --> H["Canary on TLS endpoints"]
+    H --> I["Test valid/invalid hostname, SNI, IP, and app"]
+    I --> J{"Passes policy and SLO?"}
+    J -- "No" --> K["Rollback / fix cert or mapping"]
+    J -- "Yes" --> L["Rollout / audit / renewal monitoring"]
 ~~~
 
-## 18. Case study: DNS failover thành công nhưng HTTPS không hoạt động
+## 18. Case Study: DNS Failover Succeeds Yet HTTPS Fails
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical Context
 
-Một tổ chức triển khai:
+An organization operates:
 
-- Dịch vụ public: `billing.lab.example.test`.
-- Primary region A: `192.0.2.20`, đã có certificate chứa `DNS:billing.lab.example.test`.
-- Standby region B: `198.51.100.20`, đang chạy reverse proxy với certificate **chỉ chứa `DNS:standby.lab.example.test`**.
-- DNS health-based failover cập nhật A record khi region A unhealthy.
-- Ứng dụng browser và API client **bật certificate validation đầy đủ**.
+- Public service: `billing.lab.example.test`.
+- Primary region A: `192.0.2.20`, holding a certificate with `DNS:billing.lab.example.test`.
+- Standby region B: `198.51.100.20`, running a reverse proxy with a certificate **containing only `DNS:standby.lab.example.test`**.
+- DNS health-based failover updates the A record when region A becomes unhealthy.
+- Browsers and API clients enforce **full certificate validation**.
 
-Khi vùng A mất kết nối, DNS authoritative và nhiều resolver chuyển sang B. Network monitoring thấy TCP/443 trên B vẫn mở, nhưng người dùng gặp **TLS hostname mismatch** khi truy cập `https://billing.lab.example.test`.
+When region A goes offline, authoritative DNS and resolvers shift to B. Network monitoring confirms TCP/443 on B is open, yet users receive **TLS hostname mismatch** when visiting `https://billing.lab.example.test`.
 
 ~~~mermaid
 flowchart LR
-    C["Client gọi billing.lab.example.test"] --> R["DNS / failover policy"]
-    R -- "Primary khỏe" --> A["Region A: cert SAN billing.lab.example.test"]
-    R -- "Primary lỗi" --> B["Region B: cert SAN standby.lab.example.test"]
-    B -. "Tên client cần không có trong SAN" .-> X["TLS hostname verification FAIL"]
+    C["Client calls billing.lab.example.test"] --> R["DNS / failover policy"]
+    R -- "Primary healthy" --> A["Region A: cert SAN billing.lab.example.test"]
+    R -- "Primary failed" --> B["Region B: cert SAN standby.lab.example.test"]
+    B -. "Client target name absent from SAN" .-> X["TLS hostname verification FAIL"]
 ~~~
 
-### 18.2. Điều tra theo các lớp
+### 18.2. Layered Investigation
 
-| Quan sát | Ý nghĩa | Hành động |
+| Observation | Meaning | Action |
 |---|---|---|
-| DNS trả B đúng | DNS failover đã thay đổi đích | Không kết luận end-to-end đã phục hồi |
-| TCP/443 tại B mở | Cổng dịch vụ tiếp nhận TCP | Chưa chứng minh TLS identity đúng |
-| SNI từ client là `billing.lab.example.test` | Client muốn dịch vụ public | Kiểm tra virtual host/cert mapping của B |
-| SAN của certificate B chỉ có `standby.lab.example.test` | Không khớp public hostname | Xin cấp/triển khai certificate có SAN đúng |
-| Client từ chối HTTPS | Authentication đang ngăn tin endpoint sai | Không “sửa” bằng cách tắt xác minh cert |
+| DNS returns B properly | DNS failover changed destination | Do not conclude end-to-end recovery |
+| TCP/443 open on B | Service port accepts TCP | Does not prove TLS identity is right |
+| Client SNI is `billing.lab.example.test` | Client wants the public service | Check B's virtual host/cert mapping |
+| B certificate SAN lists only `standby.lab.example.test` | Misses public hostname | Issue/deploy cert with the right SAN |
+| Clients reject HTTPS | Authentication prevents trusting wrong endpoint | Never “fix” by disabling cert validation |
 
-### 18.3. Phương án khắc phục
+### 18.3. Remediation Plan
 
-1. **Trước failover:** kiểm tra các vùng dự phòng bằng `curl --resolve billing.lab.example.test:443:198.51.100.20` để **giữ nguyên hostname** mà ép kết nối tới IP standby.
-2. Xin cấp hoặc triển khai certificate đúng SAN cho public hostname lên region B; kiểm tra chain, SNI, expiry, Key Usage/EKU và quyền key.
-3. Đồng bộ cấu hình TLS và health check. Health endpoint chỉ trả HTTP 200 dưới một tên khác **không chứng minh** public hostname TLS sẽ hoạt động.
-4. Chạy thử từ nhiều client/trust stores; xác nhận các browser và API clients thực hiện được request có xác minh certificate.
-5. Gắn **hostname TLS verification** vào tiêu chí readiness của vùng dự phòng, cùng kiểm tra database, firewall, routing và dịch vụ phụ thuộc.
+1. **Before failover:** test standby regions via `curl --resolve billing.lab.example.test:443:198.51.100.20` to **keep the hostname intact** while forcing connections to the standby IP.
+2. Issue or deploy a certificate carrying the public hostname SAN to region B; verify chain, SNI, expiry, Key Usage/EKU, and key access.
+3. Synchronize TLS configuration and health checks. A health endpoint returning HTTP 200 under an internal name **does not prove** public hostname TLS works.
+4. Test across diverse clients/trust stores; verify browsers and API clients complete verified requests.
+5. Make **TLS hostname verification** a standby readiness gate alongside database, firewall, routing, and dependency checks.
 
-### 18.4. Kết quả kỳ vọng của diễn tập (giả định)
+### 18.4. Expected Exercise Outcome (Hypothetical)
 
 ~~~text
 Test: FAILOVER-SAN-LAB-01
@@ -810,40 +810,40 @@ After planned fix:
 Status: illustrative scenario; actual test not executed
 ~~~
 
-**Bài học:** **route/DNS failover và TLS hostname verification là hai lớp độc lập nhưng cùng quyết định tính sẵn sàng**. Không làm suy yếu TLS authentication để che một lỗi vận hành SAN.
+**Lesson:** **routing/DNS failover and TLS hostname verification are independent layers that jointly determine availability**. Never weaken TLS authentication to mask a SAN operational mistake.
 
-## 19. Ma trận kiểm thử SAN, hostname và chuỗi tin cậy
+## 19. SAN, Hostname, and Trust Chain Testing Matrix
 
-| Test ID | Mục tiêu | Cách xác minh | Điều kiện PASS |
+| Test ID | Objective | Verification Method | PASS Criterion |
 |---|---|---|---|
-| **SAN-01** | Certificate công khai có DNS SAN theo inventory | Đọc SAN trên cert live và so whitelist được duyệt | Tất cả tên bắt buộc xuất hiện đúng loại, không có SAN ngoài quyền |
-| **SAN-02** | DNS hostname chính xác được chấp nhận | OpenSSL/cURL với URL đúng, SNI và CA phù hợp | Chain, hostname, handshake và request đều hợp lệ |
-| **SAN-03** | DNS hostname sai bị từ chối | Một endpoint lab có cert hợp lệ cho tên khác | Lỗi hostname verification rõ ràng; positive control thành công |
-| **SAN-04** | CN không được dùng để bypass SAN | Cert test CN trùng nhưng SAN DNS-ID không trùng | Client từ chối theo policy hiện đại |
-| **SAN-05** | Wildcard khớp đúng một cấp | Test `a.lab.example.test` với `*.lab.example.test` | Khớp khi các điều kiện khác hợp lệ |
-| **SAN-06** | Wildcard không khớp apex hoặc hai cấp | Test `lab.example.test`, `v1.a.lab.example.test` | Không nhận wildcard ngoài phạm vi |
-| **SAN-07** | IP literal dùng đúng loại | OpenSSL `-verify_ip` với IP SAN | IP-ID trùng, không lẫn dNSName có chuỗi IP |
-| **SAN-08** | DNS alias/CNAME không làm đổi reference identity | Dùng `curl --resolve` giữ hostname gốc tới edge | Edge có cert đúng tên URL client yêu cầu |
-| **SNI-01** | Đúng virtual host ở mọi TLS endpoint | Truy vấn với SNI của từng dịch vụ; so serial/SAN | Không nhận default cert sai tên |
-| **CHAIN-01** | Certificate chain tin cậy | Xác minh trust anchor, intermediate, signature, validity | Không có lỗi chain, expiry hoặc trust |
-| **EKU-01** | Certificate đúng mục đích TLS server | Kiểm tra EKU, Key Usage và server policy | Không dùng cert sai mục đích |
-| **MTLS-01** | Client certificate identity được kiểm đúng | Test client hợp lệ và client sai identity trong lab | Chỉ client có đúng danh tính/quyền được chấp nhận |
-| **REGION-01** | Backup region có SAN giống yêu cầu dịch vụ | Ép kết nối tới IP vùng dự phòng với URL không đổi | DNS hostname xác minh được trên tất cả vùng |
-| **IPV6-01** | IPv4/IPv6 trả certificate đúng | Test qua cả A và AAAA khi kiến trúc dual-stack | Không có stack trả certificate sai hoặc hết hạn |
-| **ACME-01** | SAN được CA cấp đúng yêu cầu | So CSR/ACME identifiers với certificate phát hành | Tên và loại identifier đúng policy, không cấp vượt phạm vi |
-| **ROT-01** | Gia hạn không đổi sai SAN | So cert trước/sau, canary và client telemetry | Không mất hostname được sử dụng hoặc xuất hiện cert cũ bất ngờ |
-| **LOG-01** | Không rò rỉ khóa trong bằng chứng | Review logs/test artifacts | Không có private key, access token hay session secrets |
-| **FAIL-01** | DNS failover không làm TLS mismatch | Mô phỏng failover trên lab có phép | Endpoint thay thế trình cert phù hợp tên public và app hoạt động |
+| **SAN-01** | Public certificate has inventoried DNS SANs | Read SAN on live cert and compare approved allowlist | All required names appear with right type; no unauthorized SANs |
+| **SAN-02** | Exact DNS hostname accepted | OpenSSL/cURL with matching URL, SNI, and CA | Chain, hostname, handshake, and request all pass |
+| **SAN-03** | Wrong DNS hostname rejected | Lab endpoint with valid cert for another name | Clear hostname verification error; positive control succeeds |
+| **SAN-04** | CN cannot bypass SAN | Test cert with matching CN yet mismatched SAN DNS-ID | Client rejects per modern policy |
+| **SAN-05** | Wildcard matches single label | Test `a.lab.example.test` against `*.lab.example.test` | Matches when other checks valid |
+| **SAN-06** | Wildcard rejects apex or two labels | Test `lab.example.test`, `v1.a.lab.example.test` | Rejects out-of-scope wildcard match |
+| **SAN-07** | IP literal uses proper type | OpenSSL `-verify_ip` with IP SAN | IP-ID matches; not confused with string in `dNSName` |
+| **SAN-08** | DNS alias/CNAME preserves reference identity | Use `curl --resolve` keeping original hostname to edge | Edge presents cert matching client-requested URL name |
+| **SNI-01** | Correct virtual host on every TLS endpoint | Query with each service's SNI; compare serial/SAN | Never receives wrong default cert |
+| **CHAIN-01** | Trusted certificate chain | Verify trust anchor, intermediate, signature, validity | No chain, expiry, or trust errors |
+| **EKU-01** | Certificate fits TLS server purpose | Inspect EKU, Key Usage, and server policy | No mispurposed certificate used |
+| **MTLS-01** | Client certificate identity checked properly | Test valid client and wrong-identity client in lab | Only clients with exact identity/role accepted |
+| **REGION-01** | Backup region has required service SAN | Force connection to standby IP keeping URL unchanged | DNS hostname verifies across all regions |
+| **IPV6-01** | IPv4/IPv6 serve matching certificates | Test over both A and AAAA when dual-stack | Neither stack serves wrong or expired cert |
+| **ACME-01** | CA issues exact requested SAN | Compare CSR/ACME identifiers with issued cert | Names and identifier types match policy without scope creep |
+| **ROT-01** | Renewal preserves required SANs | Compare pre/post cert, canary, and client telemetry | No active hostname dropped or stale cert left behind |
+| **LOG-01** | No key leakage in evidence | Review logs/test artifacts | No private keys, access tokens, or session secrets |
+| **FAIL-01** | DNS failover causes no TLS mismatch | Simulate failover in authorized lab | Standby endpoint serves public-name cert and app works |
 
-### 19.1. Quy tắc kết luận
+### 19.1. Verdict Rules
 
-- **PASS:** có đủ bằng chứng đúng với tiêu chí, ví dụ server lab trả cert hợp lệ cho SAN cần thiết, client xác minh thành công, còn trường hợp đổi hostname bị từ chối với lỗi verification.
-- **FAIL:** bằng chứng trái mục tiêu, ví dụ origin backup thiếu SAN public, client chấp nhận hostname không nằm trong SAN, hoặc cert từ CA không tin cậy vẫn được cho qua.
-- **INCONCLUSIVE:** chưa thể kết luận, ví dụ server không mở cổng, CA test chưa được cấu hình, DNS lỗi, route khác dẫn tới endpoint không mong muốn hoặc log không có kết quả hostname verification.
+- **PASS:** sufficient evidence meets criteria—e.g., lab server serves a valid cert for the required SAN, client verifies cleanly, and wrong-hostname test fails with a verification error.
+- **FAIL:** evidence contradicts the goal—e.g., backup origin lacks public SAN, client accepts a hostname absent from SAN, or an untrusted CA cert passes.
+- **INCONCLUSIVE:** unable to conclude—e.g., server port closed, test CA unconfigured, DNS failed, route hits unintended endpoint, or logs lack hostname verification results.
 
-Không xem kết quả **“handshake failed”** là đủ chứng minh kiểm soát SAN hoạt động. Một sự cố network/firewall bất kỳ cũng có thể làm handshake lỗi. Phải tách **kết quả mạng, kết quả chain, kết quả identity và kết quả ứng dụng**.
+Never count **“handshake failed”** alone as proof SAN controls work. Any network/firewall failure can break a handshake. Separate **network results, chain results, identity results, and application results**.
 
-### 19.2. Mẫu ghi bằng chứng
+### 19.2. Sample Evidence Record
 
 ~~~yaml
 exercise_id: TLS-SAN-LAB-001
@@ -869,136 +869,133 @@ evidence:
 result: pending-execution
 ~~~
 
-Tất cả giá trị trong mẫu **chỉ là bài tập**, chưa xác nhận đã chạy trên server thật. Khi lưu bằng chứng, không thêm private key hay dữ liệu mật.
+All values in this template are **exercises only** and do not reflect an executed run on a real server. When archiving evidence, omit private keys and confidential data.
 
-## 20. Những ngộ nhận cần tránh
+## 20. Misconceptions to Avoid
 
-| Ngộ nhận | Điều chính xác cần nhớ |
+| Misconception | Accurate Truth to Remember |
 |---|---|
-| “CN đúng là đủ, không cần SAN.” | Client hiện đại cần DNS-ID SAN phù hợp; RFC 9525 không dùng CN-ID thay thế. |
-| “Có SAN nghĩa là chứng thư đáng tin.” | Còn phải xác minh CA/chain, hiệu lực, mục đích, thuật toán, handshake và quyền. |
-| “CNAME trỏ tới CDN nên cert chỉ cần tên CDN.” | Browser xác thực **hostname URL ban đầu**, không phải tên CNAME đích. |
-| “SNI là cơ chế xác thực danh tính.” | SNI là tín hiệu lựa chọn virtual host/certificate; client vẫn phải verify SAN. |
-| “Wildcard bao phủ cả apex và mọi cấp con.” | Wildcard thông dụng chỉ khớp một nhãn trái nhất; apex phải liệt kê riêng. |
-| “`DNS:192.0.2.20` giống `IP Address:192.0.2.20`.” | Đây là hai loại GeneralName khác nhau, không thay thế trong IP-ID validation. |
-| “Đổi IP không cần kiểm tra cert.” | Mỗi endpoint/region phải phục vụ certificate phù hợp hostname. |
-| “Có HTTPS phía CDN thì origin luôn an toàn.” | Backend là một TLS hop khác, cần identity validation riêng khi chính sách yêu cầu. |
-| “`curl --resolve` bỏ qua xác minh certificate.” | Nó chỉ chỉ định địa chỉ kết nối; hostname trong URL vẫn được verify nếu không tắt kiểm tra. |
-| “`-k` là cách khắc phục hostname mismatch.” | `-k` bỏ kiểm tra, làm mất bảo vệ danh tính; phải sửa SAN/SNI/chain. |
-| “CSR ghi SAN nào thì certificate chắc chắn có SAN đó.” | CA quyết định nội dung được cấp sau kiểm tra quyền và policy. |
-| “Một wildcard key nên dùng chung mọi service cho tiện.” | Làm tăng blast radius và phức tạp phân quyền/trust boundary. |
-| “Có CA công khai thì mọi tên trên certificate đều bí mật.” | Nhiều cert công khai có thông tin SAN xuất hiện trong CT logs. |
-| “mTLS cert client có DNS SAN thì tự được gọi mọi API.” | Identity xác thực chưa đồng nghĩa quyền truy cập; cần authorization. |
-| “TLS báo OK chứng minh DNS routing, WAF và ứng dụng đúng.” | TLS chỉ là một lớp; vẫn phải kiểm tra luồng nghiệp vụ và access policies. |
+| “A matching CN is enough; SAN is optional.” | Modern clients need matching DNS-ID SANs; RFC 9525 disallows CN-ID fallback. |
+| “Having a SAN means the certificate is trusted.” | Must still verify CA/chain, validity, purpose, algorithms, handshake, and permissions. |
+| “CNAME points to CDN so cert only needs CDN's name.” | Browsers validate the **initial URL hostname**, not the CNAME target. |
+| “SNI is an identity authentication mechanism.” | SNI is a virtual-host/certificate selection hint; clients must still verify SAN. |
+| “Wildcards cover the apex and all sub-levels.” | Standard wildcards match one leftmost label; apex must be listed explicitly. |
+| “`DNS:192.0.2.20` equals `IP Address:192.0.2.20`.” | These are two distinct `GeneralName` types and not interchangeable in IP-ID validation. |
+| “Changing IPs doesn't require checking certs.” | Every endpoint/region must serve a certificate matching the hostname. |
+| “HTTPS at the CDN means the origin is secure.” | The backend is a separate TLS hop requiring its own identity validation per policy. |
+| “`curl --resolve` bypasses certificate verification.” | It only overrides the target IP; URL hostname is still verified unless validation is disabled. |
+| “`-k` fixes hostname mismatches.” | `-k` disables checks and drops identity protection; fix SAN/SNI/chain instead. |
+| “Whatever SAN is in the CSR will appear in the cert.” | The CA determines issued content after verifying authorization and policy. |
+| “One wildcard key should be shared across all services for ease.” | Expands blast radius and complicates access control/trust boundaries. |
+| “With a public CA, certificate names stay secret.” | Many public certs expose SAN lists in CT logs. |
+| “An mTLS client cert with a DNS SAN can call any API.” | Authenticated identity does not grant access; authorization is required. |
+| “TLS OK proves DNS routing, WAF, and app are right.” | TLS is one layer; business logic and access policies still need testing. |
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercises
 
-### Bài 1 — Hostname và SAN
+### Exercise 1 — Hostname and SAN
 
-Client gọi `https://api.lab.example.test` trong khi certificate có `DNS:www.lab.example.test` và `Subject CN=api.lab.example.test`. Điều gì xảy ra theo cách xác minh DNS-ID hiện đại?
+A client calls `https://api.lab.example.test` while the certificate carries `DNS:www.lab.example.test` and `Subject CN=api.lab.example.test`. What happens under modern DNS-ID verification?
 
-*Đáp án gợi ý:* hostname mismatch vì SAN thiếu `api.lab.example.test`; không fallback về CN.
+*Suggested answer:* hostname mismatch because SAN lacks `api.lab.example.test`; no fallback to CN.
 
-### Bài 2 — Wildcard
+### Exercise 2 — Wildcards
 
-Một certificate chỉ có `DNS:*.shop.lab.example.test`. Hãy phân loại khả năng khớp: `web.shop.lab.example.test`, `shop.lab.example.test` và `v2.web.shop.lab.example.test`.
+A certificate carries only `DNS:*.shop.lab.example.test`. Classify matching outcomes for: `web.shop.lab.example.test`, `shop.lab.example.test`, and `v2.web.shop.lab.example.test`.
 
-*Đáp án gợi ý:* chỉ tên đầu tiên khớp theo quy tắc wildcard một nhãn.
+*Suggested answer:* only the first name matches under single-label wildcard rules.
 
-### Bài 3 — CNAME
+### Exercise 3 — CNAME
 
-`shop.lab.example.test` là CNAME của `edge.cdn.lab.example.test`. Edge có certificate chỉ chứa SAN cho `edge.cdn.lab.example.test`. Browser truy cập URL gốc có thể xác thực thành công không?
+`shop.lab.example.test` is a CNAME to `edge.cdn.lab.example.test`. The edge presents a certificate containing only a SAN for `edge.cdn.lab.example.test`. Can a browser visiting the original URL validate successfully?
 
-*Đáp án gợi ý:* không, nếu certificate thiếu `shop.lab.example.test`, mặc dù DNS alias phân giải đúng.
+*Suggested answer:* no, because the certificate lacks `shop.lab.example.test`, even though DNS alias resolution worked.
 
-### Bài 4 — SNI
+### Exercise 4 — SNI
 
-Hai website A và B dùng chung IP:443. Khi client nhận certificate B lúc truy cập A, cần kiểm tra những gì?
+Two websites A and B share one IP:443. When a client receives certificate B while visiting A, what must be checked?
 
-*Gợi ý:* URL host, SNI, virtual-host mapping, default certificate, CA chain và SAN của certificate thực tế. Không bỏ verification.
+*Hint:* URL host, SNI, virtual-host mapping, default certificate, CA chain, and SAN of the actual certificate. Never disable verification.
 
-### Bài 5 — IP literal
+### Exercise 5 — IP Literal
 
-Client kết nối `https://192.0.2.20/`; certificate có `DNS:api.lab.example.test` nhưng không có IP SAN. Cách nào vừa giúp kiểm thử đúng endpoint vừa giữ bảo mật hostname khi ứng dụng thực sự dùng tên DNS?
+A client connects to `https://192.0.2.20/`; the certificate has `DNS:api.lab.example.test` but no IP SAN. How can you test the exact endpoint while keeping hostname security intact when the app truly uses the DNS name?
 
-*Gợi ý:* dùng URL `https://api.lab.example.test/` và `curl --resolve api.lab.example.test:443:192.0.2.20`, giữ nguyên reference identity; không đổi URL thành IP.
+*Hint:* use URL `https://api.lab.example.test/` with `curl --resolve api.lab.example.test:443:192.0.2.20` to keep reference identity unchanged; do not change the URL to an IP.
 
-### Bài 6 — Chứng thư còn hạn
+### Exercise 6 — Unexpired Certificate
 
-Certificate có SAN đúng nhưng do CA không có trong trust store của client cấp. Client nên xử lý thế nào?
+A certificate has the right SAN yet was issued by a CA missing from the client's trust store. How should the client behave?
 
-*Đáp án gợi ý:* từ chối theo policy. Với private PKI, triển khai đúng CA tin cậy qua kênh quản lý chính thức, không chấp nhận mọi CA.
+*Suggested answer:* reject per policy. For private PKI, deploy the trusted CA via official managed channels rather than trusting arbitrary CAs.
 
-### Bài 7 — mTLS
+### Exercise 7 — mTLS
 
-Certificate của Service A chứa một URI identity hợp lệ. Có nên lấy tên URL API làm DNS-ID để xác thực certificate client A không?
+Service A's certificate carries a valid URI identity. Should the server use the API URL name as a DNS-ID to verify client A's certificate?
 
-*Đáp án gợi ý:* không tự động. Server phải xác minh **đúng loại client identity** được profile mTLS quy định và kiểm tra quyền ứng dụng riêng.
+*Suggested answer:* not automatically. The server must verify **the exact client identity type** defined by the mTLS profile and enforce application authorization separately.
 
-### Bài 8 — CT và quyền riêng tư
+### Exercise 8 — CT and Privacy
 
-Một nhóm muốn cấp public certificate với SAN chứa `db-admin.prod.lab.example.test`. Những rủi ro và lựa chọn nào cần cân nhắc?
+A team wants a public certificate with SAN `db-admin.prod.lab.example.test`. What risks and alternatives should be considered?
 
-*Gợi ý:* SAN có thể lộ trong CT; xem nhu cầu public CA, private PKI, tên public/internal và bảo vệ truy cập thực, không coi hostname là bí mật.
+*Hint:* SANs may appear in CT; consider public CA necessity, private PKI, public vs. internal naming, and real access controls rather than treating hostnames as secrets.
 
-### Bài 9 — Failover
+### Exercise 9 — Failover
 
-DNS đã trả IP backup và TCP/443 mở, nhưng browser báo hostname mismatch. Hai lớp nào đang cho kết quả trái nhau?
+DNS returns the backup IP and TCP/443 opens, yet browsers report hostname mismatch. Which two layers produce conflicting results?
 
-*Gợi ý:* DNS/routing reachability đã đổi đích, còn TLS certificate identity của endpoint backup thiếu hostname public. Kiểm tra SAN/SNI/CA của backup.
+*Hint:* DNS/routing reachability switched destinations, while the backup endpoint's TLS certificate identity lacks the public hostname. Inspect backup SAN/SNI/CA.
 
-### Bài 10 — CSR
+### Exercise 10 — CSR
 
-CSR có `DNS:api.lab.example.test`, nhưng certificate đã ký không có trường này. Có nên sửa trực tiếp certificate trên disk bằng cách thêm SAN không?
+The CSR contained `DNS:api.lab.example.test`, yet the signed certificate omitted it. Should you edit the certificate file on disk directly to add the SAN?
 
-*Đáp án gợi ý:* không. SAN nằm trong phần được CA ký, nên cần CA cấp lại certificate đúng sau kiểm tra yêu cầu và quyền.
+*Suggested answer:* no. SAN is covered by the CA's signature, so the CA must reissue a corrected certificate after checking request and authorization.
 
-### Bài 11 — Khi một test âm tính chưa đủ
+### Exercise 11 — When One Negative Test Is Not Enough
 
-Một request tới server có certificate sai tên bị timeout. Có thể kết luận client đã từ chối do hostname mismatch không?
+A request to a server with a wrong-name certificate times out. Can you conclude the client rejected it for hostname mismatch?
 
-*Đáp án gợi ý:* chưa. Có thể do network/service lỗi. Cần positive control, TLS logs và thông báo verification cụ thể; nếu thiếu, ghi INCONCLUSIVE.
+*Suggested answer:* not yet. A network/service fault may be responsible. You need a positive control, TLS logs, and explicit verification errors; otherwise mark INCONCLUSIVE.
 
-### Bài 12 — Nhiều cert ở nhiều vùng
+### Exercise 12 — Different Certificates Across Regions
 
-Hai vùng dùng certificate khác serial number, nhưng cả hai đều được CA phù hợp cấp, đều có SAN `api.lab.example.test` và còn hạn. Có nhất thiết phải thay để dùng cùng một certificate không?
+Two regions use certificates with different serial numbers, yet both are issued by the right CA, carry `DNS:api.lab.example.test`, and are unexpired. Must they be replaced to use the identical certificate?
 
-*Gợi ý:* không bắt buộc. Điều quan trọng là mỗi vùng đáp ứng identity verification, trust và lifecycle policy; tách key có thể có lợi cho phạm vi rủi ro.
+*Hint:* not required. What matters is that each region meets identity verification, trust, and lifecycle policies; separate keys can even improve risk containment.
 
-## 22. Checklist thiết kế, cấp phát và vận hành SAN
+## 22. SAN Design, Issuance, and Operations Checklist
 
-- [ ] Xác định **reference hostname** từ URL/config tin cậy của từng client và từng TLS hop.
-- [ ] Có inventory **DNS aliases, A/AAAA, CDN, ingress, origin, multi-region** và người sở hữu.
-- [ ] SAN `dNSName` được cấp cho **đúng FQDN**; không lấy `Subject CN` thay thế.
-- [ ] Truy cập bằng IP literal chỉ được cho phép khi certificate có **`iPAddress`** đúng và policy chấp thuận.
-- [ ] Kiểm tra wildcard khớp **đúng một nhãn**, có explicit apex SAN khi cần và giới hạn quyền dùng wildcard key.
-- [ ] Xác minh **CA chain, hostname, validity, EKU/key usage, TLS handshake** theo profile.
-- [ ] Kiểm tra **SNI và certificate thực tế** trên mọi virtual host và default server.
-- [ ] Với CNAME/CDN, TLS client vẫn xác minh **tên URL dự kiến**, không tự đổi sang tên đích CNAME.
-- [ ] Với backend TLS/mTLS, từng hop có **danh tính, trust store và quyền truy cập** riêng.
-- [ ] Không dùng `--insecure`, bỏ CA verification, sửa match rules tùy tiện hoặc hạ cấp TLS để chữa lỗi SAN.
-- [ ] CSR/ACME request được **CA xác thực quyền**, SAN được so lại sau khi chứng thư thực tế được cấp.
-- [ ] Private key và quyền cập nhật DNS/ACME được quản lý theo **least privilege**, có audit và rotation.
-- [ ] Certificate công khai không vô tình tiết lộ SAN nội bộ nhạy cảm khi có cách phân tách PKI thích hợp.
-- [ ] Có **positive/negative tests** cho hostname đúng/sai, wildcard, IP literal, CA, expiry, SNI và vùng dự phòng.
-- [ ] Có cảnh báo **certificate expiry**, coverage của từng hostname, kế hoạch canary/rollback và hậu kiểm sau gia hạn.
-- [ ] Không xem kết nối TLS thành công là bằng chứng đã đạt authorization, segmentation hay ứng dụng an toàn.
+- [ ] Determine **reference hostnames** from each client's trusted URL/config and each TLS hop.
+- [ ] Maintain an inventory of **DNS aliases, A/AAAA, CDNs, ingress, origins, multi-region**, and owners.
+- [ ] Issue `dNSName` SANs for **exact FQDNs**; never substitute `Subject CN`.
+- [ ] Allow IP-literal access only when certificates carry valid **`iPAddress`** SANs and policy approves.
+- [ ] Verify wildcards match **strictly one label**, add explicit apex SANs where needed, and restrict access to wildcard keys.
+- [ ] Validate **CA chain, hostname, validity, EKU/key usage, and TLS handshake** per profile.
+- [ ] Inspect **SNI and actual served certificates** across all virtual hosts and default servers.
+- [ ] With CNAMEs/CDNs, verify TLS clients check the **intended URL name**, not the CNAME target.
+- [ ] For backend TLS/mTLS, ensure each hop has its own **identity, trust store, and access controls**.
+- [ ] Never use `--insecure`, skip CA verification, loosen match rules arbitrarily, or downgrade TLS to work around SAN errors.
+- [ ] Ensure CSR/ACME requests undergo **CA authorization checks**, and re-verify SANs on issued certificates.
+- [ ] Manage private keys and DNS/ACME update credentials under **least privilege**, auditing, and rotation.
+- [ ] Avoid exposing sensitive internal SANs in public certificates where PKI separation is suitable.
+- [ ] Run **positive/negative tests** for matching/mismatched hostnames, wildcards, IP literals, CAs, expiry, SNI, and backup regions.
+- [ ] Maintain **certificate expiry** alerts, per-hostname coverage, canary/rollback plans, and post-renewal checks.
+- [ ] Never treat a successful TLS connection as proof of authorization, segmentation, or application security.
 
-**Ghi nhớ:** SAN không chỉ là một danh sách tên để certificate “trông đẹp hơn”. SAN đóng vai trò **ràng buộc chứng thư với danh tính dịch vụ mà client mong đợi**, cùng certificate chain và quá trình TLS handshake giúp chống giả mạo endpoint. Muốn bảo vệ đường truyền toàn diện, phải kiểm soát **cách xác định hostname, quyền cấp chứng thư, quản lý khóa, cấu hình SNI/TLS của từng hop và bằng chứng kiểm thử từ client thật**.
+**Takeaway:** SAN is not just a decorative list of names. SAN **binds a certificate to the service identity expected by the client**, working alongside the certificate chain and TLS handshake to defeat endpoint spoofing. Comprehensive transport security requires controlling **how hostnames are determined, certificate issuance privileges, key management, per-hop SNI/TLS configuration, and real client verification evidence**.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): cấu trúc chứng thư và extension Subject Alternative Name.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): xác minh danh tính dịch vụ, DNS-ID, wildcard và loại bỏ CN-ID fallback.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake và certificate-based authentication trong TLS 1.3.
-- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://www.rfc-editor.org/rfc/rfc8555): quy trình tự động xin cấp và gia hạn certificate.
-- [RFC 5890 — Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework](https://www.rfc-editor.org/rfc/rfc5890): A-label, U-label và IDN.
-- [RFC 5891 — Internationalized Domain Names in Applications (IDNA): Protocol](https://www.rfc-editor.org/rfc/rfc5891): xử lý tên miền quốc tế.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): certificate structure and Subject Alternative Name extension.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): service identity verification, DNS-ID, wildcards, and deprecating CN-ID fallback.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake and certificate-based authentication in TLS 1.3.
+- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://www.rfc-editor.org/rfc/rfc8555): automated certificate request and renewal workflow.
+- [RFC 5890 — Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework](https://www.rfc-editor.org/rfc/rfc5890): A-labels, U-labels, and IDNs.
+- [RFC 5891 — Internationalized Domain Names in Applications (IDNA): Protocol](https://www.rfc-editor.org/rfc/rfc5891): internationalized domain handling.
 - [RFC 6066 — Transport Layer Security Extensions](https://www.rfc-editor.org/rfc/rfc6066): Server Name Indication (SNI).
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): vận hành TLS và sử dụng chứng thư an toàn.
-- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): xây policy TLS.
-- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): cấu hình và kiểm tra TLS trong ứng dụng.
-- [CA/Browser Forum — TLS Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/): chính sách phát hành certificate công khai cho TLS.
-
-
-
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): secure TLS operation and certificate usage.
+- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): building TLS policies.
+- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): configuring and testing TLS in applications.
+- [CA/Browser Forum — TLS Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/): public TLS certificate issuance policies.

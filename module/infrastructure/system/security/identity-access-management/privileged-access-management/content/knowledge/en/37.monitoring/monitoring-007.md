@@ -1,69 +1,69 @@
-# Phát hiện bất thường khi checkout credential trong PAM
+# Detecting credential checkout anomalies in PAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong Privileged Access Management (PAM), **credential checkout** là việc một chủ thể được cấp quyền lấy hoặc sử dụng một thông tin xác thực do hệ thống quản lý. Chủ thể có thể là quản trị viên, tài khoản dịch vụ, pipeline triển khai hoặc một workload. Credential có thể là mật khẩu, khóa SSH, token hay một bí mật dùng để truy cập tài nguyên đặc quyền.
+In Privileged Access Management (PAM), **credential checkout** is when an actor is granted permission to retrieve or use a system-managed credential. The actor can be an administrator, service account, deployment pipeline, or workload. The credential can be a password, SSH key, token, or secret used to access privileged resources.
 
-Một lần checkout được PAM chấp nhận vẫn có thể đáng ngờ: người yêu cầu dùng tài khoản bị chiếm đoạt, chọn sai tài nguyên, truy xuất hàng loạt bí mật, dùng phê duyệt hết hiệu lực hoặc lấy credential rồi sử dụng ngoài đường truy cập được giám sát. Vì vậy, monitoring phải kiểm tra cả quyết định cấp quyền, hành vi truy xuất và những gì xảy ra sau đó.
+A checkout approved by PAM can still be suspicious: the requester may use a compromised account, pick the wrong resource, retrieve secrets in bulk, use an expired approval, or check out a credential and use it outside monitored access paths. Therefore, monitoring must inspect the grant decision, retrieval behavior, and what happens afterward.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt bất thường hành vi với vi phạm chính sách đã có bằng chứng.
-- Xác định các sự kiện cần thu thập mà không đưa giá trị credential vào log.
-- Thiết kế quy tắc dựa trên danh tính, tài nguyên, phê duyệt, tần suất và vòng đời checkout.
-- Điều tra cảnh báo bằng cách nối sự kiện PAM với IAM, máy đích, hệ thống phiên và quy trình thay đổi.
-- Chọn biện pháp xử lý tương xứng, có xét rủi ro gián đoạn của tài khoản quản trị và tài khoản dịch vụ.
+- Distinguish behavioral anomalies from evidence-backed policy violations.
+- Identify events to collect without putting credential values into logs.
+- Design rules based on identity, resource, approval, frequency, and checkout lifecycle.
+- Investigate alerts by connecting PAM events with IAM, target hosts, session systems, and change processes.
+- Choose proportionate responses while accounting for disruption risks on admin and service accounts.
 
-Các tên trường, sơ đồ sự kiện, ngưỡng và quy tắc trong bài là mô hình minh họa độc lập sản phẩm. Khi triển khai, phải ánh xạ sang dữ liệu và khả năng thực tế của hệ thống PAM, vault, SIEM và tài nguyên đích.
+Field names, event schemas, thresholds, and rules in this lesson are vendor-neutral illustrative models. When implementing, map them to the actual data and capabilities of your PAM, vault, SIEM, and target resources.
 
-## 2. Hiểu đúng một lần checkout
+## 2. Understanding a checkout accurately
 
-### 2.1. Tách yêu cầu, cấp quyền và sử dụng
+### 2.1. Separate request, grant, and usage
 
-Không gộp mọi hoạt động thành một sự kiện mang tên `checkout`. Cần phân biệt ít nhất các mốc sau:
+Do not collapse every activity into a single event named `checkout`. Distinguish at least these milestones:
 
-| Mốc | Điều có thể kết luận | Điều chưa thể kết luận |
+| Milestone | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| Yêu cầu truy cập được gửi | Có chủ thể yêu cầu một credential hoặc quyền sử dụng | Credential đã được cấp |
-| Yêu cầu được phê duyệt | Một phê duyệt tồn tại với phạm vi và thời hạn cụ thể | Checkout sau đó nằm đúng phạm vi phê duyệt |
-| Checkout được cấp | PAM đã tạo quyền sử dụng hoặc cho phép truy xuất theo cơ chế của nó | Giá trị bí mật đã được hiển thị, hay đăng nhập đích đã thành công |
-| Bí mật được hiển thị hoặc trả về | Một bên nhận đã có khả năng tiếp cận giá trị bí mật, nếu cơ chế có xuất bí mật | Bên nhận đã dùng bí mật |
-| Credential được dùng trên đích | Có dấu vết xác thực hoặc phiên tương ứng trên đích | Mọi hành động trong phiên đều hợp lệ |
-| Check-in hoặc hết thời hạn checkout | Một trạng thái quản lý trong PAM đã kết thúc | Mọi bản sao của bí mật hoặc mọi phiên đang mở đã mất hiệu lực |
-| Rotation và xác minh thành công | Credential mới đã được áp dụng và kiểm tra theo cơ chế tương ứng | Mọi token hay phiên phát sinh trước đó đều bị thu hồi |
+| Access request submitted | An actor requested a credential or usage right | Credential was granted |
+| Request approved | An approval exists with specific scope and duration | Subsequent checkout matches approval scope |
+| Checkout granted | PAM created usage permission or allowed retrieval per its mechanism | Secret value was displayed, or target login succeeded |
+| Secret revealed or returned | A recipient gained access to the secret value, if the mechanism exports secrets | Recipient used the secret |
+| Credential used on target | Authentication or session trace exists on the target | All actions inside the session are valid |
+| Check-in or checkout expiration | A managed state inside PAM ended | All copies of the secret or all open sessions lost validity |
+| Rotation and verification succeeded | New credential was applied and checked per corresponding mechanism | All prior tokens or sessions were revoked |
 
-Ở cơ chế broker hoặc credential injection, người dùng có thể mở phiên mà không nhìn thấy mật khẩu. Khi đó, sự kiện truy xuất nội bộ bởi connector không nên bị gán cho hành vi tải mật khẩu thủ công của người dùng. Ngược lại, khi bí mật tĩnh đã được xuất ra, việc đóng cửa sổ checkout không xóa được bản sao mà bên nhận đã giữ.
+In brokered or credential-injection mechanisms, users can open sessions without seeing the password. In that case, internal retrieval events by a connector should not be attributed as manual password downloads by the user. Conversely, once a static secret has been revealed, closing the checkout window does not delete copies the recipient already retained.
 
-### 2.2. Bất thường, vi phạm chính sách và sự cố
+### 2.2. Anomaly, policy violation, and incident
 
-**Bất thường** là độ lệch so với hành vi được kỳ vọng trong một ngữ cảnh. Ví dụ, quản trị viên lần đầu checkout lúc nửa đêm từ thiết bị mới. Điều này có thể là một ca trực hợp lệ.
+An **anomaly** is a deviation from expected behavior in a given context. For example, an admin checks out at midnight for the first time from a new device. This could be a legitimate on-call shift.
 
-**Vi phạm chính sách** có thể được xác nhận khi có đủ bằng chứng đối chiếu với chính sách có hiệu lực tại thời điểm hành động. Ví dụ, checkout credential quản trị cơ sở dữ liệu production trong khi phê duyệt chỉ cho phép tài khoản chỉ đọc của môi trường kiểm thử.
+A **policy violation** can be confirmed when sufficient evidence is checked against the policy active at action time. For example, checking out a production database admin credential when the approval permits only a read-only account in the test environment.
 
-**Sự cố an ninh** là kết luận cần điều tra thêm theo quy trình tổ chức. Một vi phạm có thể bắt nguồn từ cấu hình sai, lỗi tích hợp, thao tác nhầm hoặc tài khoản bị chiếm đoạt. Không tự động diễn giải mọi cảnh báo thành hành vi đánh cắp credential.
+A **security incident** is a conclusion requiring further investigation per organizational process. A violation may stem from misconfiguration, integration bugs, human error, or account compromise. Never automatically interpret every alert as credential theft.
 
-Ba lớp này cần trường kết quả riêng trong hồ sơ điều tra. Nếu dùng nhãn `compromised` ngay khi phát hiện một nguồn truy cập mới, đội vận hành sẽ khó phân biệt nghi vấn với sự kiện đã được xác minh.
+These three layers need separate outcome fields in investigation records. Labeling something `compromised` the moment a new access source appears makes it harder for operations to distinguish suspicion from verified events.
 
-## 3. Dữ liệu giám sát và khóa liên kết
+## 3. Monitoring data and linkage keys
 
-### 3.1. Các nguồn dữ liệu cần nối
+### 3.1. Data sources to connect
 
-Chỉ đếm log của vault thường không đủ. Mô hình điều tra nên kết nối các nguồn sau trong phạm vi quyền được cấp:
+Counting vault logs alone is rarely sufficient. An investigation model should connect these sources within authorized scopes:
 
-| Nguồn | Dữ liệu hữu ích | Câu hỏi được hỗ trợ |
+| Source | Useful data | Questions supported |
 | --- | --- | --- |
-| PAM hoặc vault | Yêu cầu, quyết định, checkout, reveal, check-in, rotation | Ai được cấp credential nào và khi nào? |
-| IAM và xác thực | Đăng nhập, phương thức xác thực, phiên danh tính, thay đổi quyền | Chủ thể đã được xác thực ra sao? Quyền vừa thay đổi không? |
-| Hệ thống phê duyệt hoặc quản lý thay đổi | Phạm vi tài nguyên, người phê duyệt, cửa sổ thao tác, trạng thái phiếu | Hành động có đúng việc và đúng thời hạn được duyệt không? |
-| Broker hoặc session manager | Phiên đặc quyền, connector, đích, thời điểm mở và đóng | Checkout có đi qua đường truy cập được quản lý không? |
-| Máy đích và ứng dụng | Kết quả xác thực, tài khoản đích, hành động nhạy cảm | Credential có được dùng và đã tác động gì? |
-| Giám sát pipeline log | Độ trễ, mất nguồn, lỗi parser, watermark | Có đủ dữ liệu để kết luận một sự kiện không xuất hiện không? |
+| PAM or vault | Requests, decisions, checkouts, reveals, check-ins, rotations | Who was granted which credential and when? |
+| IAM and authentication | Logins, auth methods, identity sessions, privilege changes | How did the actor authenticate? Did privileges just change? |
+| Approval or change management | Resource scope, approver, operation window, ticket state | Does the action match approved work and duration? |
+| Broker or session manager | Privileged sessions, connectors, targets, open and close times | Did checkout traverse a managed access path? |
+| Target hosts and applications | Auth outcomes, target accounts, sensitive actions | Was the credential used and what did it impact? |
+| Log pipeline monitoring | Latency, dropped sources, parser errors, watermarks | Is data sufficient to conclude an event did not happen? |
 
-Dùng nguồn có thẩm quyền cho từng thuộc tính. Tên phiếu do người dùng nhập không chứng minh phiếu đã được duyệt; địa chỉ IP nhìn thấy tại vault có thể là proxy; người gọi API có thể là connector thay mặt người khác.
+Use authoritative sources for each attribute. A ticket name typed by a user does not prove the ticket was approved; an IP address seen at the vault may be a proxy; an API caller may be a connector acting on someone's behalf.
 
-### 3.2. Mô hình sự kiện tối thiểu
+### 3.2. Minimal event model
 
-Ví dụ dưới đây chỉ ghi định danh và ngữ cảnh kiểm soát, không ghi giá trị bí mật:
+The example below records only identifiers and control context, never secret values:
 
 ```json
 {
@@ -95,129 +95,129 @@ Ví dụ dưới đây chỉ ghi định danh và ngữ cảnh kiểm soát, kh�
 }
 ```
 
-Ý nghĩa của một số trường cần được thống nhất trước khi xây rule:
+Key field semantics must be agreed upon before building rules:
 
-- `actor_id` là chủ thể hưởng hoặc thực hiện quyền, còn `requester_id` là bên gửi yêu cầu kỹ thuật. Một connector không được làm mất danh tính người đứng sau.
-- `credential_id` là định danh ổn định của đối tượng bí mật; `credential_version_id` phân biệt các phiên bản nếu sản phẩm có cung cấp. Không dùng chính mật khẩu làm khóa nối.
-- `checkout_id` liên kết vòng đời checkout. Khi ID chỉ duy nhất trong từng hệ thống, khóa đầy đủ phải gồm cả tenant và PAM instance.
-- `request_id`, `approval_id` và `managed_session_id` liên kết các thực thể khác nhau, không được thay thế lẫn nhau.
-- `event_time` dùng để tái dựng thứ tự nghiệp vụ; `ingest_time` giúp đánh giá độ trễ và giải thích sự kiện đến sai thứ tự.
-- `policy_version` hỗ trợ đối chiếu chính sách tại thời điểm cấp quyền. Dùng cấu hình hiện tại để phán xét sự kiện cũ có thể tạo kết luận sai.
+- `actor_id` is the actor receiving or exercising the privilege, whereas `requester_id` is the technical caller submitting the request. A connector must never erase the identity of the person behind it.
+- `credential_id` is the stable identifier of the secret object; `credential_version_id` distinguishes versions if provided by the product. Never use the password itself as a join key.
+- `checkout_id` links the checkout lifecycle. When IDs are unique only per system, the full key must include tenant and PAM instance.
+- `request_id`, `approval_id`, and `managed_session_id` link different entities and must not be substituted for one another.
+- `event_time` reconstructs business order; `ingest_time` evaluates latency and explains out-of-order events.
+- `policy_version` supports checking the policy active at grant time. Judging old events using current configuration can produce wrong conclusions.
 
-Giá trị `null` của `managed_session_id` chỉ có nghĩa trường này chưa có giá trị trong sự kiện đó. Nó có thể do access mode không dùng broker, thiếu tích hợp hoặc log phiên đến muộn. Không tự kết luận người dùng đã né giám sát.
+A `null` value for `managed_session_id` only means the field had no value in that event. It could be due to an unbrokered access mode, missing integration, or delayed session logs. Do not automatically conclude the user bypassed monitoring.
 
-### 3.3. Không thu thập bí mật vào pipeline phát hiện
+### 3.3. Do not collect secrets into the detection pipeline
 
-Loại khỏi log mật khẩu, private key, token truy cập, cookie phiên, authorization header và nội dung phản hồi chứa bí mật. Payload lỗi, bản ghi debug hoặc URL có query string cũng có thể làm lộ credential.
+Exclude passwords, private keys, access tokens, session cookies, authorization headers, and response payloads containing secrets from logs. Error payloads, debug records, or URLs with query strings can also leak credentials.
 
-Không băm mật khẩu rồi dùng hash như một cách thay thế mặc định. Với bí mật yếu hoặc có không gian giá trị nhỏ, hash vẫn có thể hỗ trợ dò đoán. Định danh credential do vault cấp và định danh phiên bản phù hợp hơn cho mục đích liên kết.
+Do not hash passwords and use hashes as a default substitute. For weak secrets or small value spaces, hashes can still assist guessing. Vault-issued credential IDs and version IDs are better suited for correlation.
 
-Log an ninh cũng cần kiểm soát đọc, lưu giữ và truy vết truy cập. Đội điều tra thường cần biết tài khoản nào đã được cấp quyền, nhưng không vì thế cần được đọc toàn bộ bí mật của tài khoản đó.
+Security logs also need read controls, retention rules, and access auditing. Investigators usually need to know which account was granted privileges, yet do not need to read that account's secrets for that reason.
 
-## 4. Xây baseline theo ngữ cảnh
+## 4. Building context-aware baselines
 
-Baseline trả lời câu hỏi: đối với chủ thể này, loại tài nguyên này và loại công việc này, hành vi nào thường được kỳ vọng? Một baseline chung cho toàn bộ người dùng và workload rất dễ che khuất bất thường.
+Baselines answer: for this actor, this resource type, and this work type, what behavior is normally expected? One shared baseline for all users and workloads easily obscures anomalies.
 
-### 4.1. Các chiều cần phân nhóm
+### 4.1. Grouping dimensions needed
 
-| Chiều phân nhóm | Ví dụ | Lý do cần phân biệt |
+| Grouping dimension | Examples | Reason to distinguish |
 | --- | --- | --- |
-| Loại chủ thể | Người dùng, workload, tài khoản khẩn cấp | Tần suất và cách xác thực khác nhau |
-| Vai trò và nhiệm vụ | DBA, quản trị hệ điều hành, triển khai ứng dụng | Phạm vi credential hợp lệ khác nhau |
-| Môi trường và mức đặc quyền | Lab, staging, production; tài khoản root hoặc read-only | Cùng hành vi nhưng tác động khác nhau |
-| Kênh truy cập | Broker, reveal thủ công, API của workload | Ý nghĩa của một lần đọc bí mật khác nhau |
-| Thời gian | Lịch trực, cửa sổ thay đổi, múi giờ công việc | Ngoài giờ hành chính chưa chắc ngoài nhiệm vụ |
-| Chu kỳ nghiệp vụ | Triển khai, sao lưu, khôi phục, diễn tập | Một đợt burst có thể được lên kế hoạch |
+| Actor type | Human, workload, emergency account | Frequencies and auth methods differ |
+| Role and duties | DBA, OS admin, application deployment | Valid credential scopes differ |
+| Environment and privilege tier | Lab, staging, production; root vs. read-only | Identical behavior has different impact |
+| Access channel | Broker, manual reveal, workload API | Meaning of one secret read differs |
+| Time | On-call schedule, change window, work time zone | Off-hours is not necessarily off-duty |
+| Business cycle | Deploy, backup, recovery, drills | A burst may be planned |
 
-Với một workload triển khai, vài trăm lần gọi lấy cùng một bí mật có thể xuất phát từ retry hoặc thiếu cache phù hợp. Với một quản trị viên, lần đầu truy xuất nhiều credential production thuộc các nhóm tài sản khác nhau đáng được xem xét riêng. Vì vậy phải đo cả tổng số sự kiện và số credential khác nhau.
+For a deployment workload, a few hundred calls fetching the same secret might result from retries or missing caches. For an admin, first-time retrieval of many production credentials across distinct asset groups warrants dedicated inspection. Therefore, measure both total event count and distinct credential count.
 
-### 4.2. Baseline có lịch sử và baseline cho chủ thể mới
+### 4.2. Historical baselines vs. baselines for new actors
 
-Với chủ thể có đủ lịch sử sạch, có thể theo dõi phân bố số credential khác nhau trong một cửa sổ, thời lượng giữ checkout và nhóm tài nguyên thường truy cập. Loại bỏ sự kiện trùng trước khi tính.
+For actors with sufficient clean history, track distributions of distinct credentials per window, checkout hold duration, and commonly accessed resource groups. Deduplicate events before computing.
 
-Với chủ thể mới hoặc vai trò vừa thay đổi, dữ liệu cá nhân chưa đủ tin cậy. Có thể tham chiếu nhóm đồng cấp cùng nhiệm vụ, kết hợp chính sách phạm vi và xác minh tăng cường cho hành động nhạy cảm. Ghi rõ `insufficient_history` thay vì biến sự thiếu dữ liệu thành điểm hành vi bất thường tuyệt đối.
+For new actors or recently changed roles, personal data is not yet reliable. Reference peers sharing the same duties, combined with scope policies and step-up verification for sensitive actions. Record `insufficient_history` instead of turning missing data into an absolute behavioral anomaly score.
 
-Không tự học mọi sự kiện gần nhất thành bình thường. Một hành vi lạm dụng kéo dài có thể làm lệch baseline. Các sự kiện đang điều tra, vi phạm đã xác nhận và cửa sổ dữ liệu chất lượng thấp cần được xử lý theo quy trình quản trị mô hình hoặc rule.
+Do not automatically learn all recent events as normal. Prolonged abuse can skew baselines. Events under investigation, confirmed violations, and low-quality data windows must be handled via model or rule governance processes.
 
-### 4.3. Ngưỡng chỉ là giả thuyết vận hành
+### 4.3. Thresholds are operational hypotheses only
 
-Ví dụ, ngưỡng minh họa `>= 6 credential khác nhau trong 10 phút` chỉ có ý nghĩa đối với một nhóm chủ thể, môi trường và kênh truy cập xác định. Không áp dụng nguyên giá trị này cho mọi workload.
+For example, an illustrative threshold of `>= 6 distinct credentials in 10 minutes` is meaningful only for a defined actor group, environment, and access channel. Do not apply that exact value blindly to every workload.
 
-Trước khi bật thông báo chính thức, chạy rule ở chế độ quan sát, kiểm tra các đợt triển khai và bảo trì hợp lệ, rồi điều chỉnh theo tác động và khả năng xử lý của đội vận hành. Một rule phát hiện rất nhiều sự kiện nhưng không ai có thể điều tra kịp có thể làm tăng thời gian bỏ sót sự cố thực.
+Before turning on formal notifications, run the rule in observe mode, inspect legitimate deployments and maintenance, and tune based on impact and operational handling capacity. A rule firing too many alerts for anyone to investigate can increase time-to-detect on real incidents.
 
-## 5. Những nhóm bất thường cần phát hiện
+## 5. Anomaly categories to detect
 
-### 5.1. Checkout không khớp quyền hoặc phê duyệt
+### 5.1. Checkout mismatching privileges or approvals
 
-Đối chiếu credential, tài nguyên đích, môi trường, mức đặc quyền, danh tính hưởng quyền, phương thức truy cập và thời hạn với quyền được cấp. Một phiếu được duyệt cho `db-staging-ro` không cho phép checkout `db-prod-admin`.
+Compare credential, target resource, environment, privilege tier, beneficiary identity, access method, and duration against granted privileges. A ticket approved for `db-staging-ro` does not authorize checking out `db-prod-admin`.
 
-Kiểm tra phê duyệt có hiệu lực tại thời điểm checkout theo hợp đồng của chính sách. Nếu chính sách yêu cầu quyền sử dụng tiếp tục nằm trong cửa sổ được duyệt, cần kiểm tra cả khoảng sử dụng; nếu chỉ quy định thời điểm bắt đầu thì không tự thêm điều kiện khác.
+Verify the approval was active at checkout time per policy contract. If policy requires usage to remain within the approved window, check the usage interval too; if it governs only start time, do not invent extra rules.
 
-Các tín hiệu có giá trị gồm:
+Valuable signals include:
 
-- Checkout được cấp khi quyết định độc lập cho thấy chủ thể không có entitlement tương ứng.
-- Dùng lại phê duyệt cho tài nguyên, người hưởng quyền hoặc access mode ngoài phạm vi.
-- Checkout bắt đầu sau khi phê duyệt bị thu hồi hoặc hết hiệu lực.
-- Tự phê duyệt trong khi chính sách đang áp dụng yêu cầu tách biệt người yêu cầu và người duyệt.
+- Checkout granted while independent records show the actor lacks the corresponding entitlement.
+- Reusing an approval for an out-of-scope resource, beneficiary, or access mode.
+- Checkout starting after the approval was revoked or expired.
+- Self-approval while applicable policy requires separation between requester and approver.
 
-Nếu không truy xuất được bản phê duyệt, kết quả đúng là chưa xác minh được phê duyệt. Chỉ kết luận không có phê duyệt khi nguồn dữ liệu đủ đầy và chính sách yêu cầu loại phê duyệt đó.
+If the approval record cannot be retrieved, the accurate result is unverified approval. Conclude absence of approval only when data sources are complete and policy requires that approval type.
 
-### 5.2. Truy xuất tăng đột biến hoặc quét nhiều credential
+### 5.2. Retrieval spikes or scanning multiple credentials
 
-Theo dõi ít nhất ba đại lượng khác nhau:
+Track at least three distinct quantities:
 
-1. Tổng số lần checkout hoặc reveal, để thấy retry và tải truy cập.
-2. Số credential khác nhau, để phát hiện mở rộng phạm vi truy xuất.
-3. Số nhóm tài nguyên hoặc mức đặc quyền khác nhau, để thấy việc vượt ra khỏi nhiệm vụ thông thường.
+1. Total checkouts or reveals, to spot retries and access load.
+2. Distinct credentials, to detect retrieval scope expansion.
+3. Distinct resource groups or privilege tiers, to spot stepping outside normal duties.
 
-Có thể gom theo chủ thể hưởng quyền, phiên danh tính và cửa sổ thời gian, thay vì chỉ theo IP. Một IP NAT có thể đại diện cho nhiều người; một người có thể dùng nhiều kết nối.
+Group by beneficiary, identity session, and time window rather than IP alone. One NAT IP can represent many people; one person can use multiple connections.
 
-Chuỗi yêu cầu bị từ chối rồi được cấp credential đặc quyền cao là tín hiệu điều tra hữu ích. Tuy nhiên, từ chối lặp lại cũng có thể do ứng dụng dùng sai đường dẫn hoặc lỗi quyền sau một thay đổi. Cần giữ cả kết quả và lý do từ chối để phân biệt.
+A streak of denied requests followed by a high-privilege credential grant is a useful investigative signal. However, repeated denials can also come from an app using the wrong path or permission errors after a change. Keep both outcome and denial reason to tell them apart.
 
-### 5.3. Nguồn truy cập hoặc ngữ cảnh mới
+### 5.3. New access sources or contexts
 
-Checkout từ thiết bị chưa được quản lý, vùng mạng mới hoặc phiên danh tính có bất thường có thể làm tăng mức ưu tiên. Không đánh đồng IP mới với thiết bị mới; không suy vị trí vật lý chính xác từ địa chỉ IP của proxy hay VPN.
+Checkouts from unmanaged devices, new network zones, or anomalous identity sessions can raise priority. Do not equate a new IP with a new device; do not infer exact physical location from a proxy or VPN IP.
 
-Đối với workload, các thuộc tính như workload identity, môi trường chạy, job triển khai, namespace và đường gọi được kỳ vọng thường hữu ích hơn khái niệm giờ làm việc. Một job sao lưu chạy hằng đêm không phải bất thường chỉ vì diễn ra ngoài giờ hành chính.
+For workloads, attributes like workload identity, runtime environment, deployment job, namespace, and expected call paths are usually more useful than business hours. A nightly backup job is not anomalous merely for running off-hours.
 
-Khi dữ liệu trạng thái thiết bị thiếu hoặc lỗi thời, giữ trạng thái `unknown`. Biến `unknown` thành `untrusted` có thể gây cảnh báo sai hàng loạt khi nguồn quản lý thiết bị gặp lỗi.
+When device-posture data is missing or stale, retain `unknown`. Turning `unknown` into `untrusted` can cause mass false alerts when device-management sources fail.
 
-### 5.4. Reveal bất thường và sử dụng ngoài đường được quản lý
+### 5.4. Unusual reveals and out-of-band usage
 
-Nếu chính sách chỉ cho phép broker hoặc injection, một sự kiện reveal thủ công được cấp có thể là vi phạm đáng ưu tiên. Phải đối chiếu cấu hình ngoại lệ tại thời điểm đó, đặc biệt với quy trình break-glass.
+If policy permits only brokered sessions or injection, a granted manual reveal event can be a high-priority violation. Check active exception configuration at that timestamp, especially for break-glass procedures.
 
-Nếu credential đã được reveal rồi tài khoản đích được dùng từ đường mạng hoặc thiết bị ngoài phạm vi cho phép, ghép các bằng chứng lại. Với tài khoản dùng chung, trùng thời gian và tên tài khoản chưa đủ để quy trách nhiệm cho một cá nhân. Mức tin cậy tăng khi có thêm liên kết phiên, nguồn kết nối và dấu vết hoạt động.
+If a credential was revealed and then the target account is used from a network path or device outside allowed scope, correlate the evidence. For shared accounts, matching time and account name alone is insufficient to attribute responsibility to one individual. Confidence rises with session links, connection origins, and activity traces.
 
-Không có bản ghi phiên quản lý chưa chứng minh đã truy cập trực tiếp. Cần biết access mode có bắt buộc tạo phiên hay không, nguồn log phiên có hoạt động không và đã qua thời gian chờ dữ liệu đến muộn chưa.
+Lacking a managed session record does not prove direct access occurred. You need to know whether the access mode requires session creation, whether session log sources are healthy, and whether the late-data wait threshold has passed.
 
-### 5.5. Vòng đời checkout kéo dài hoặc credential chưa được vô hiệu hóa
+### 5.5. Prolonged checkout lifecycles or un-invalidated credentials
 
-Phát hiện checkout quá hạn theo chính sách, check-in thiếu, nhiều checkout đồng thời ngoài giới hạn, rotation lỗi hoặc xác minh credential mới thất bại sau một lần sử dụng cần rotation.
+Detect overdue checkouts per policy, missing check-ins, concurrent checkouts beyond limits, failed rotations, or failed new-credential verifications after usage requiring rotation.
 
-Cần tách hai vấn đề:
+Separate two issues:
 
-- Trạng thái checkout trong PAM chưa kết thúc đúng kỳ vọng.
-- Credential cũ có còn được chấp nhận trên tài nguyên đích hay không.
+- The checkout state inside PAM has not ended as expected.
+- Whether the old credential is still accepted on the target resource.
 
-Một bản ghi `checkout_expired` chỉ giải quyết vấn đề đầu theo ngữ nghĩa sản phẩm. Với mật khẩu tĩnh đã được lộ, muốn giảm khả năng dùng lại thường cần thay credential trên đích và xác minh kết quả. Với credential động, cần kiểm tra khả năng hết hạn hoặc thu hồi thực sự tại hệ thống đích. Các phiên đã mở có thể cần xử lý riêng.
+A `checkout_expired` record addresses only the first issue in product semantics. For static passwords already revealed, reducing reuse risk typically requires rotating the credential on the target and verifying the result. For dynamic credentials, check actual expiration or revocation on the target system. Already-open sessions may need separate handling.
 
-Không tự động coi `rotation_requested` hay `rotation_started` là đã an toàn. Sự kiện hoàn tất, kết quả xác minh và tác động tới các consumer mới là dữ liệu quyết định.
+Never automatically treat `rotation_requested` or `rotation_started` as safe. Completion events, verification results, and impact on consumers are the decisive data.
 
-### 5.6. Tài khoản break-glass và tài khoản dịch vụ
+### 5.6. Break-glass and service accounts
 
-Break-glass cần được nhận diện rõ trong pipeline. Quy trình khẩn cấp có thể hợp lệ dù không theo luồng phê duyệt thường, nhưng vẫn cần thông báo, lý do, giới hạn phạm vi, theo dõi sử dụng và hậu kiểm theo chính sách tổ chức.
+Break-glass must be clearly identified in the pipeline. Emergency workflows can be legitimate without following standard approvals, yet still require notifications, rationale, scope limits, usage tracking, and post-use review per organizational policy.
 
-Tài khoản dịch vụ cần quy tắc phù hợp với consumer. Một lần tải credential của dịch vụ từ giao diện người dùng có thể đáng chú ý dù tổng số lần checkout thấp. Ngược lại, burst API đúng workload trong một đợt scale-out không nên bị coi như một người tải hàng loạt mật khẩu.
+Service accounts need consumer-aware rules. Downloading a service credential from a human UI can be notable even if total checkouts are low. Conversely, an API burst from the right workload during scale-out should not be treated like a human dumping passwords.
 
-Việc chặn hoặc thay credential dùng chung có thể làm gián đoạn nhiều dịch vụ. Kế hoạch xử lý phải xác định owner, consumer, cơ chế cập nhật và phương án khôi phục trước các hành động có tác động lớn.
+Blocking or rotating shared credentials can disrupt multiple services. Remediation plans must identify owners, consumers, update mechanisms, and recovery paths before high-impact actions.
 
-## 6. Từ tín hiệu thành cảnh báo có thể điều tra
+## 6. From signals to investigable alerts
 
-### 6.1. Tách mức độ nghiêm trọng khỏi độ tin cậy
+### 6.1. Separate severity from confidence
 
-Mức độ nghiêm trọng phản ánh tác động tiềm tàng; độ tin cậy phản ánh chất lượng bằng chứng. Một checkout vào tài khoản Tier 0 có tác động cao dù thiếu log để quy kết. Một vi phạm phê duyệt đã đối chiếu đầy đủ có độ tin cậy cao dù tài nguyên chỉ là lab.
+Severity reflects potential impact; confidence reflects evidence quality. A checkout on a Tier-0 account carries high impact even if logs are missing for attribution. A fully reconciled approval violation carries high confidence even if the resource is only lab.
 
-Cấu trúc cảnh báo nên giữ hai chiều này cùng với lý do cụ thể:
+Alert structures should keep both dimensions alongside specific reasons:
 
 ```yaml
 alert_type: credential_checkout_anomaly
@@ -243,25 +243,25 @@ telemetry:
 investigation_status: open
 ```
 
-Ví dụ này chưa kết luận danh tính đã bị chiếm đoạt. Nó nêu rõ điều gì được phát hiện, bằng chứng ở đâu và nguồn nào còn chậm.
+This example does not conclude identity compromise. It clearly states what was detected, where the evidence resides, and which source is still delayed.
 
-### 6.2. Phối hợp các tín hiệu độc lập
+### 6.2. Combining independent signals
 
-Có thể dùng điểm rủi ro để sắp thứ tự điều tra, nhưng không nên để một tổng điểm che mất vi phạm chính sách chắc chắn. Một thiết kế minh họa:
+Risk scores can order investigation queues, yet a total score must never hide a confirmed policy violation. An illustrative design:
 
-| Nhóm | Cách xử lý minh họa |
+| Group | Illustrative handling |
 | --- | --- |
-| Vi phạm chính sách đã được đối chiếu | Áp dụng mức ưu tiên tối thiểu tương ứng tác động tài nguyên |
-| Ngữ cảnh danh tính hoặc nguồn mới | Tính một đóng góp cho nhóm ngữ cảnh, tránh cộng lặp IP mới và vùng mạng mới cho cùng nguyên nhân |
-| Burst hoặc mở rộng phạm vi tài nguyên | Tính một đóng góp hành vi dựa trên baseline phù hợp |
-| Vòng đời và rotation | Tăng ưu tiên khi khả năng tái sử dụng credential còn tồn tại hoặc chưa xác minh |
-| Chất lượng dữ liệu | Ghi riêng để điều chỉnh độ tin cậy; không cộng như bằng chứng tấn công |
+| Reconciled policy violation | Apply minimum priority proportional to resource impact |
+| New identity or origin context | Count one contribution for the context group; avoid double-counting new IP and new network zone for the same cause |
+| Burst or resource scope expansion | Count one behavioral contribution against appropriate baseline |
+| Lifecycle and rotation | Raise priority when credential reuse remains possible or unverified |
+| Data quality | Track separately to adjust confidence; never add as attack evidence |
 
-Nếu dùng điểm số, giới hạn đóng góp trong từng nhóm và lưu phiên bản công thức. Các ngưỡng phân mức phải được hiệu chỉnh từ dữ liệu vận hành. Không diễn giải điểm `80/100` thành xác suất 80% bị xâm nhập nếu chưa có mô hình được hiệu chuẩn cho ý nghĩa đó.
+If using scores, cap contributions within each group and version the formula. Tier thresholds must be calibrated from operational data. Never interpret an `80/100` score as an 80% probability of compromise without a model calibrated for that meaning.
 
-### 6.3. Logic phát hiện burst minh họa
+### 6.3. Illustrative burst detection logic
 
-Đây là giả mã cho xử lý sự kiện, không phải cú pháp của một SIEM hoặc API PAM cụ thể:
+This is event-processing pseudocode, not syntax for a specific SIEM or PAM API:
 
 ```text
 when event.type == credential_checkout_granted:
@@ -281,177 +281,177 @@ when event.type == credential_checkout_granted:
         mark threshold as illustrative until locally calibrated
 ```
 
-Việc đếm phải xác định rõ cửa sổ có bao gồm đầu và cuối hay không, cách xử lý sự kiện đến muộn và cách gộp một chuỗi cảnh báo. Nếu chỉ dùng bucket cố định 10 phút, một burst nằm vắt qua ranh giới bucket có thể bị tách đôi. Cửa sổ trượt giúp giảm trường hợp này, nhưng cần kiểm soát chi phí và trạng thái.
+Counting must explicitly specify whether window boundaries are inclusive, how late events are handled, and how alert chains are grouped. Using fixed 10-minute buckets alone can split a burst straddling a bucket boundary in half. Sliding windows reduce this issue while requiring state and cost control.
 
-Một pipeline có thể nhận lại cùng sự kiện sau retry. Chỉ đếm sau khi khử trùng; nếu nguồn không có `event_id`, phải thiết kế khóa thay thế và đánh giá nguy cơ gộp nhầm hai sự kiện thực sự khác nhau.
+Pipelines may re-receive the same event after retries. Count only after deduplication; if sources lack `event_id`, design an alternate key and assess the risk of over-merging truly distinct events.
 
-### 6.4. Phát hiện thiếu sự kiện theo điều kiện
+### 6.4. Conditional missing-event detection
 
-Đối với một checkout đã được cấp, có thể đặt các kỳ vọng về check-in, phiên hoặc rotation theo access mode và chính sách. Kỳ vọng cần có thời hạn và điều kiện dữ liệu:
+For an issued checkout, set expectations for check-in, session, or rotation based on access mode and policy. Expectations need deadlines and data conditions:
 
 ```mermaid
 flowchart TD
-    A[Checkout được cấp] --> B[Xác định access mode và chính sách]
-    B --> C[Lập kỳ vọng về phiên, check-in hoặc rotation]
-    C --> D[Đợi hết thời hạn nghiệp vụ và độ trễ cho phép]
-    D --> E{Nguồn log liên quan đủ tin cậy?}
-    E -->|Không| F[Ghi nhận thiếu telemetry, chưa kết luận né giám sát]
-    E -->|Có| G{Sự kiện kỳ vọng đã có?}
-    G -->|Có| H[Cập nhật vòng đời checkout]
-    G -->|Chưa có| I[Mở cảnh báo theo kỳ vọng bị vi phạm]
+    A[Checkout granted] --> B[Determine access mode and policy]
+    B --> C[Set expectations for session, check-in, or rotation]
+    C --> D[Wait business deadline plus allowed lag]
+    D --> E{Relevant log sources reliable?}
+    E -->|No| F[Record missing telemetry; do not conclude monitoring bypass]
+    E -->|Yes| G{Expected event present?}
+    G -->|Yes| H[Update checkout lifecycle]
+    G -->|No| I[Open alert for violated expectation]
 ```
 
-Ví dụ, chỉ phát hiện `missing_managed_session` khi chính sách bắt buộc broker, checkout đã đạt mốc cần mở phiên, nguồn log phiên còn hoạt động và đã qua độ trễ cho phép. Một checkout được cấp rồi người dùng hủy thao tác có thể không bao giờ tạo phiên; chính sách phải xác định trường hợp đó có thực sự là vi phạm hay chỉ cần kết thúc quyền đã cấp.
+For example, detect `missing_managed_session` only when policy mandates a broker, the checkout reached the session-open milestone, session log sources are healthy, and allowed lag has elapsed. A checkout granted where the user cancels the task might never open a session; policy must define whether that counts as a violation or simply needs grant termination.
 
-## 7. Quy trình điều tra và ứng phó
+## 7. Investigation and response workflow
 
-### 7.1. Xác nhận đối tượng và chất lượng dữ liệu
+### 7.1. Confirm subjects and data quality
 
-Bắt đầu từ `checkout_id`, tenant và PAM instance. Kiểm tra sự kiện có bị lặp, parser có đúng, múi giờ đã được chuẩn hóa và thời gian nguồn có đáng tin không. Phân biệt sự kiện hiện tại với log cũ vừa được chuyển lại sau gián đoạn.
+Start with `checkout_id`, tenant, and PAM instance. Verify whether events duplicated, parsers worked correctly, time zones normalized, and source timestamps are trustworthy. Distinguish live events from old logs replayed after an outage.
 
-Kiểm tra actor là người hay workload, requester có phải connector không, credential thuộc tài nguyên nào và mức đặc quyền thực tế ra sao. Với tài khoản dùng chung, giữ danh tính người yêu cầu và tài khoản đích ở hai trường khác nhau.
+Check whether the actor is human or workload, whether requester is a connector, which resource the credential belongs to, and actual privilege tier. For shared accounts, keep requester identity and target account in separate fields.
 
-### 7.2. Xác minh quyền và công việc được duyệt
+### 7.2. Verify privileges and approved work
 
-Đối chiếu phiên bản chính sách, entitlement và phê duyệt tại thời điểm checkout. Kiểm tra tài nguyên, thời hạn, người hưởng quyền, access mode và điều kiện tách biệt nhiệm vụ nếu có.
+Cross-check policy version, entitlements, and approvals at checkout time. Check resource, duration, beneficiary, access mode, and separation-of-duties conditions if applicable.
 
-Đọc trạng thái thực của phiếu thay đổi, thay vì chỉ nhìn thấy một ticket ID trong lý do truy cập. Liên hệ người dùng hoặc owner qua kênh đã biết để xác minh công việc khi cần; phản hồi trong chính phiên bị nghi ngờ không phải bằng chứng độc lập đủ mạnh.
+Read the actual state of the change ticket rather than seeing only a ticket ID in an access reason. Contact the user or owner via known channels to verify work when needed; replies inside the suspect session itself are not strong independent evidence.
 
-### 7.3. Tái dựng việc sử dụng
+### 7.3. Reconstruct usage
 
-Lập dòng thời gian từ yêu cầu, cấp quyền, reveal hoặc injection đến đăng nhập đích, thao tác nhạy cảm, check-in và rotation. Giữ riêng sự kiện quan sát được với suy luận.
+Build a timeline from request, entitlement grant, reveal or injection to target login, sensitive operations, check-in, and rotation. Keep observed events separate from inferences.
 
-Nếu thấy đăng nhập bằng cùng tài khoản đích trong khoảng thời gian checkout, ghi mức độ liên kết và giới hạn quy trách nhiệm. Khi một tài khoản dùng chung có nhiều checkout đồng thời, cần bổ sung bằng chứng trước khi gắn toàn bộ hành động cho một người.
+If logins using the same target account appear during the checkout interval, document linkage confidence and attribution limits. When a shared account has multiple concurrent checkouts, gather additional evidence before attributing all actions to one person.
 
-Nếu không thấy sử dụng, kiểm tra độ bao phủ và độ trễ log. Một credential bị truy xuất ngoài quyền vẫn có thể cần xử lý ngay dù chưa quan sát thấy lần sử dụng nào.
+If no usage appears, check log coverage and latency. An out-of-scope credential retrieval may still require immediate handling even if no usage is observed yet.
 
-### 7.4. Chọn hành động theo bằng chứng và tác động
+### 7.4. Choose actions by evidence and impact
 
-| Tình trạng quan sát được | Hành động có thể cân nhắc theo thẩm quyền | Điểm phải xác minh |
+| Observed condition | Actions to consider per authority | Points to verify |
 | --- | --- | --- |
-| Thiết bị hoặc thời gian mới, công việc vẫn đúng quyền | Xác minh danh tính, yêu cầu xác thực tăng cường, theo dõi | Có phải ca trực hoặc thay đổi hợp lệ không? |
-| Checkout sai phạm vi phê duyệt | Ngăn checkout mới trong phạm vi liên quan, thu hồi quyền còn hiệu lực | Quyền thu hồi tác động tới ai và dịch vụ nào? |
-| Bí mật đã được xuất và nghi bị lộ | Rotation hoặc thu hồi credential tại đích theo runbook | Credential cũ đã bị vô hiệu hóa và consumer đã được cập nhật chưa? |
-| Phiên đặc quyền đang có hành vi nguy hiểm | Cô lập hoặc kết thúc đúng phiên nếu được phép | Có ảnh hưởng tới tác vụ đang chạy và bằng chứng điều tra không? |
-| Rotation của tài khoản dịch vụ thất bại | Phối hợp owner, sửa trạng thái credential và consumer | Tránh tạo lệch credential làm ngừng dịch vụ |
-| Nguồn log mất hoặc chậm | Khôi phục telemetry và bổ sung giám sát tạm thời | Chưa được coi dữ liệu thiếu là hành vi tấn công |
+| New device or time, work still within privilege | Verify identity, require step-up auth, monitor | Is this a valid shift or approved change? |
+| Checkout outside approval scope | Block new checkouts in related scope, revoke active privileges | Whom and which services does revocation affect? |
+| Secret revealed and suspected exposed | Rotate or revoke credential on target per runbook | Was old credential invalidated and were consumers updated? |
+| Privileged session exhibiting dangerous behavior | Isolate or terminate specific session if authorized | Does it affect running tasks or investigative evidence? |
+| Service account rotation failed | Coordinate with owner, fix credential and consumer state | Avoid credential mismatch causing service outage |
+| Log source lost or delayed | Restore telemetry and add temporary monitoring | Must not treat missing data as attack behavior |
 
-Xác thực tăng cường cho lần truy cập sau không thu hồi bí mật đã xuất trước đó. Tương tự, rotation có thể không kết thúc một phiên đã được xác thực. Runbook phải liệt kê riêng việc chặn cấp mới, thu hồi quyền, vô hiệu hóa credential cũ và xử lý phiên.
+Step-up authentication for future access does not revoke previously exported secrets. Similarly, rotation may not terminate an already authenticated session. Runbooks must list blocking new grants, revoking privileges, invalidating old credentials, and handling sessions separately.
 
-Với tài khoản production quan trọng, xác định consumer và đường khôi phục trước thao tác thay đổi có nguy cơ gián đoạn, trừ khi quy trình khẩn cấp đã cho phép biện pháp tức thời tương ứng. Không chạy thử credential nghi lộ bằng cách đăng nhập thủ công ngoài quy trình kiểm soát.
+For critical production accounts, identify consumers and recovery paths before potentially disruptive changes, unless emergency procedures authorize immediate action. Never test a suspected exposed credential via manual login outside controlled procedures.
 
-### 7.5. Lưu bằng chứng và đóng cảnh báo
+### 7.5. Preserve evidence and close alerts
 
-Hồ sơ nên chứa ID sự kiện nguồn, thời gian và nguồn đồng hồ, bản chụp chính sách hoặc phê duyệt liên quan, các liên kết phiên, hành động ứng phó, người thực hiện, kết quả xác minh và các khoảng trống dữ liệu.
+Records should contain source event IDs, timestamps and clock sources, snapshots of relevant policies or approvals, session links, response actions, handlers, verification outcomes, and data gaps.
 
-Không đưa giá trị bí mật vào hồ sơ sự cố. Nếu phát hiện log đã chứa bí mật, xử lý phần dữ liệu bị lộ và credential liên quan theo quy trình riêng, không tiếp tục sao chép payload đó vào nhiều công cụ.
+Never put secret values into incident records. If logs are discovered to contain secrets, handle exposed data and affected credentials via dedicated procedures without copying that payload into more tools.
 
-Kết quả đóng có thể là hành vi hợp lệ, lỗi cấu hình hoặc tích hợp, vi phạm chính sách, sự cố đã xác nhận hoặc chưa đủ bằng chứng. Ghi lý do và thay đổi rule có liên quan; không thêm allowlist chỉ vì muốn giảm số lượng cảnh báo.
+Closure outcomes can be valid behavior, configuration or integration bug, policy violation, confirmed incident, or insufficient evidence. Record rationale and related rule updates; never add allowlists just to reduce alert counts.
 
-## 8. Tình huống minh họa
+## 8. Illustrative scenario
 
-Một quản trị viên được duyệt truy cập tài khoản chỉ đọc `db-staging-ro` từ 01:00 đến 01:30 UTC. Lúc 02:11 UTC, hệ thống lại cấp checkout cho `db-prod-admin`, access mode `reveal`, tham chiếu cùng phê duyệt. Trong 10 phút gần đó, người này đã checkout sáu credential production khác nhau. Thiết bị truy cập chưa từng xuất hiện trong lịch sử sạch của người dùng.
+An admin was approved to access read-only account `db-staging-ro` from 01:00 to 01:30 UTC. At 02:11 UTC, the system instead grants a checkout for `db-prod-admin`, access mode `reveal`, referencing the same approval. Within roughly 10 minutes, this person checked out six distinct production credentials. The access device had never appeared in the user's clean history.
 
-| Thời điểm UTC | Sự kiện | Diễn giải điều tra |
+| UTC timestamp | Event | Investigative interpretation |
 | --- | --- | --- |
-| 01:00–01:30 | Cửa sổ phê duyệt cho tài khoản staging chỉ đọc | Phạm vi được duyệt không bao gồm admin production |
-| 02:03–02:11 | Sáu credential production khác nhau được cấp checkout | Đạt ngưỡng burst minh họa của nhóm người dùng |
-| 02:11 | `db-prod-admin` được cấp và reveal theo phê duyệt cũ | Có bằng chứng sai phạm vi và bắt đầu sau thời hạn |
-| 02:12 | Máy đích ghi nhận đăng nhập bằng tài khoản admin từ nguồn ngoài đường quản lý | Cần nối thêm nguồn và phiên để xác định bên sử dụng |
-| 02:18 | Rotation của credential thất bại | Chưa thể xác nhận credential cũ đã mất hiệu lực |
+| 01:00–01:30 | Approval window for staging read-only account | Approved scope excludes production admin |
+| 02:03–02:11 | Six distinct production credentials checked out | Meets illustrative burst threshold for human group |
+| 02:11 | `db-prod-admin` granted and revealed under old approval | Evidence of scope mismatch and starting after expiration |
+| 02:12 | Target host logs admin login from outside managed path | Need to join more sources and sessions to identify operator |
+| 02:18 | Credential rotation failed | Cannot yet confirm old credential lost validity |
 
-Ưu tiên điều tra cao vì checkout đã vượt phạm vi và thời hạn phê duyệt trên tài nguyên đặc quyền cao. Burst và thiết bị mới bổ sung bối cảnh. Chưa thể kết luận tài khoản người dùng bị chiếm đoạt chỉ từ các tín hiệu này.
+Investigation priority is high because the checkout exceeded approval scope and expiration on a high-privilege resource. The burst and new device add context. These signals alone cannot yet conclude user account compromise.
 
-Nhóm xử lý kiểm tra bằng chứng phê duyệt, xác minh chủ thể qua kênh độc lập, giới hạn checkout mới theo thẩm quyền và đánh giá phiên đang hoạt động. Vì bí mật đã được reveal, họ phối hợp owner để thay credential trên đích, xác minh credential cũ không còn được chấp nhận bằng cơ chế kiểm tra được phê duyệt và xử lý riêng phiên hiện hữu.
+The response team verifies approval evidence, confirms the actor via an independent channel, restricts new checkouts per authority, and evaluates active sessions. Because the secret was revealed, they coordinate with the owner to rotate the credential on the target, verify the old credential is no longer accepted via an approved check mechanism, and handle existing sessions separately.
 
-Nếu phát hiện một cấu hình connector cho phép bỏ qua phạm vi approval, cần sửa nguyên nhân sau khi kiểm soát tình huống. Việc sửa rule cảnh báo không khắc phục đường cấp quyền sai.
+If a connector configuration bug allowed bypassing approval scope, fix the root cause after containing the situation. Fixing alert rules alone does not fix the broken entitlement path.
 
-## 9. Thực hành bằng sự kiện tổng hợp
+## 9. Practice with synthetic events
 
-Bài thực hành dùng dữ liệu giả; không gọi vault thật và không đưa credential thật vào log. Giả sử chính sách phòng lab quy định người dùng chỉ reveal trong phạm vi được duyệt. Ngưỡng thử nghiệm là sáu credential production khác nhau trong cửa sổ trượt 10 phút cho cùng người dùng.
+The exercise uses synthetic data; do not call real vaults or put real credentials into logs. Assume lab policy mandates users reveal only within approved scope. The experimental threshold is six distinct production credentials within a 10-minute sliding window for the same user.
 
-### 9.1. Tập tình huống và kết quả mong đợi
+### 9.1. Scenario set and expected outcomes
 
-| Mã | Sự kiện đầu vào | Kết quả mong đợi |
+| ID | Input events | Expected outcome |
 | --- | --- | --- |
-| T1 | Người dùng A reveal một credential staging đúng phạm vi và thời hạn | Không mở cảnh báo burst hoặc sai phê duyệt |
-| T2 | Người dùng A reveal sáu credential production khác nhau trong tám phút | Một cảnh báo burst theo chính sách gộp episode |
-| T3 | Sự kiện thứ ba của T2 được nhận lại với cùng event ID | Số credential và bằng chứng không tăng do bản sao |
-| T4 | Cùng người dùng có ba credential trước và ba credential sau ranh giới bucket, toàn bộ trong tám phút | Cửa sổ trượt vẫn phát hiện đủ sáu credential |
-| T5 | Workload B đọc cùng một credential nhiều lần trong đợt triển khai hợp lệ | Không áp rule burst dành riêng cho người dùng; có thể mở điều tra tải hoặc retry riêng |
-| T6 | Checkout tham chiếu phê duyệt staging nhưng credential thực thuộc production | Mở cảnh báo sai phạm vi sau khi đối chiếu được nguồn phê duyệt |
-| T7 | Không có log phiên trong khi nguồn session manager đang mất kết nối | Ghi thiếu telemetry, chưa kết luận né phiên |
-| T8 | Log phiên đến muộn nhưng vẫn trong thời gian chờ dữ liệu đã cấu hình | Cập nhật liên kết, tránh mở cảnh báo thiếu phiên quá sớm |
-| T9 | Checkout hết hạn, rotation mới bắt đầu và chưa có kết quả | Vòng đời credential chưa được xác nhận an toàn |
-| T10 | Có kết quả rotation thành công và xác minh đích, nhưng phiên cũ vẫn còn mở | Tách trạng thái credential với trạng thái phiên |
-| T11 | Break-glass đúng quy trình khẩn cấp, đủ lý do và owner | Thông báo và hậu kiểm theo chính sách break-glass, không gán sai quy tắc approval thường |
-| T12 | Một actor ID giống nhau ở hai tenant khác nhau | Không gộp hành vi hoặc bằng chứng giữa hai tenant |
+| T1 | User A reveals one staging credential within scope and duration | Do not open burst or bad-approval alert |
+| T2 | User A reveals six distinct production credentials in eight minutes | One burst alert per episode-merging policy |
+| T3 | Third event of T2 re-received with same event ID | Credential count and evidence do not grow from duplicate |
+| T4 | Same user has three credentials before and three after bucket boundary, all within eight minutes | Sliding window still catches all six credentials |
+| T5 | Workload B reads the same credential repeatedly during a valid deployment | Do not apply human-only burst rule; may open separate load or retry check |
+| T6 | Checkout references staging approval yet actual credential is production | Open scope-mismatch alert after reconciling approval source |
+| T7 | No session log while session manager source is disconnected | Record missing telemetry; do not conclude session bypass |
+| T8 | Session log arrives late yet within configured data-wait interval | Update linkage; avoid opening premature missing-session alert |
+| T9 | Checkout expired, rotation just started without result yet | Credential lifecycle not yet confirmed safe |
+| T10 | Successful rotation and target verification exist, yet old session remains open | Separate credential state from session state |
+| T11 | Break-glass following emergency process, complete rationale and owner | Notify and post-review per break-glass policy; do not misapply regular approval rule |
+| T12 | Same actor ID across two distinct tenants | Do not merge behavior or evidence across tenants |
 
-### 9.2. Các bước thực hiện
+### 9.2. Execution steps
 
-1. Tạo hoặc mô phỏng sự kiện chỉ gồm định danh, thời gian, loại sự kiện và ngữ cảnh kiểm soát.
-2. Chuẩn hóa event time, định danh tenant, actor, credential và access mode; kiểm tra trường bắt buộc.
-3. Khử trùng sự kiện rồi dựng cửa sổ trượt cho nhóm người dùng đã xác định.
-4. Đối chiếu snapshot phê duyệt và chính sách cho T6; tách trường hợp không lấy được dữ liệu đối chiếu.
-5. Mô phỏng sự kiện đến muộn và nguồn log mất kết nối để xác nhận logic thiếu sự kiện.
-6. Kiểm tra mỗi cảnh báo có lý do, bằng chứng nguồn và giới hạn kết luận.
-7. Ghi quyết định xử lý cho T9 và T10, nêu rõ hành động nào liên quan credential và hành động nào liên quan phiên.
+1. Generate or simulate events containing only identifiers, timestamps, event types, and control context.
+2. Normalize event times, tenant IDs, actors, credentials, and access modes; check required fields.
+3. Deduplicate events then construct sliding windows for the defined human group.
+4. Cross-check approval snapshots and policies for T6; isolate cases where lookup data is unreachable.
+5. Simulate late-arriving events and disconnected log sources to verify missing-event logic.
+6. Verify each alert has reasons, source evidence, and conclusion limits.
+7. Record handling decisions for T9 and T10, specifying which actions address credentials and which address sessions.
 
-Điều kiện đạt là các tình huống được phân biệt đúng và có thể giải thích từ bằng chứng. Không chỉ kiểm tra tổng số cảnh báo; T2 tạo nhiều cảnh báo trùng hoặc T7 bị gắn nhãn tấn công đều là kết quả không đạt yêu cầu thiết kế.
+Passing criteria are that scenarios are accurately distinguished and explainable from evidence. Do not check only total alert count; T2 generating multiple duplicate alerts or T7 being labeled an attack both fail design requirements.
 
-## 10. Vận hành rule lâu dài
+## 10. Long-term rule operations
 
-### 10.1. Đo độ bao phủ cùng hiệu quả phát hiện
+### 10.1. Measuring coverage alongside detection effectiveness
 
-Các chỉ số cần có mẫu số và định nghĩa rõ:
+Metrics require clear denominators and definitions:
 
-- Tỷ lệ credential đặc quyền trong phạm vi có log checkout sử dụng được trên tổng credential đặc quyền thuộc phạm vi quản lý.
-- Tỷ lệ sự kiện checkout cần approval được nối thành công với bản phê duyệt có thẩm quyền.
-- Tỷ lệ cảnh báo đã điều tra được xác nhận là vi phạm hoặc sự cố trên tổng cảnh báo đã có kết luận; ghi riêng số cảnh báo còn mở.
-- Thời gian từ event time đến tạo cảnh báo, thời gian từ cảnh báo đến hành động và thời gian xác minh hoàn tất biện pháp xử lý.
-- Tỷ lệ lỗi hoặc thiếu sự kiện vòng đời, cùng độ trễ log theo từng nguồn.
-- Số episode bị mở lại vì sự kiện đến muộn, lỗi parser hoặc rotation chưa được xác minh.
+- Proportion of in-scope privileged credentials with usable checkout logs over total managed privileged credentials in scope.
+- Proportion of approval-requiring checkouts successfully linked to authoritative approval records.
+- Proportion of investigated alerts confirmed as violations or incidents over total concluded alerts; track open alerts separately.
+- Time from event time to alert creation, time from alert to action, and time to verify completion of remediation.
+- Rate of errors or missing lifecycle events, plus log lag per source.
+- Count of episodes reopened due to late events, parser bugs, or unverified rotations.
 
-Không thể suy ra số sự cố bị bỏ sót chỉ từ các cảnh báo đang có. Muốn đánh giá khả năng phát hiện, cần các tình huống kiểm thử có kết quả biết trước, diễn tập được phê duyệt và đối chiếu các sự cố thực đã được xác nhận.
+Missed-incident counts cannot be inferred solely from existing alerts. Evaluating detection capability requires known-outcome test scenarios, approved drills, and cross-checking confirmed real incidents.
 
-### 10.2. Quản lý ngoại lệ và thay đổi
+### 10.2. Managing exceptions and changes
 
-Ngoại lệ nên giới hạn theo chủ thể, credential hoặc nhóm tài nguyên, mục đích, kênh truy cập và thời hạn. Gắn owner và ngày rà soát. Một ngoại lệ cho workload triển khai không mặc nhiên áp dụng cho cùng tài khoản khi truy cập qua giao diện quản trị.
+Exceptions should be scoped by actor, credential or resource group, purpose, access channel, and expiration. Attach an owner and review date. An exception for a deployment workload does not implicitly apply to the same account when accessed via an admin UI.
 
-Khi thêm connector, thay cấu trúc log, đổi cách phê duyệt hoặc chuyển từ reveal sang injection, kiểm tra lại ý nghĩa sự kiện trước khi giữ nguyên rule. Theo dõi phiên bản parser và rule để có thể giải thích vì sao cùng hành vi được xử lý khác nhau ở hai thời điểm.
+When adding connectors, changing log structures, changing approval methods, or migrating from reveal to injection, re-verify event semantics before keeping rules unchanged. Track parser and rule versions so you can explain why identical behavior was treated differently at two points in time.
 
-Nếu một đợt cảnh báo tăng đồng loạt, kiểm tra sức khỏe nguồn log và thay đổi tích hợp cùng với khả năng có sự cố. Không tắt cả nhóm kiểm soát bằng một allowlist rộng khi chưa biết nguyên nhân.
+If a surge of alerts fires together, check log-source health and integration changes alongside possible incidents. Never turn off an entire control group with a broad allowlist before knowing the root cause.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge self-check
 
-**1. Checkout được PAM cấp có đồng nghĩa người dùng đã đăng nhập máy đích không?**
+**1. Does a PAM-granted checkout mean the user logged into the target host?**
 
-Không. Cần sự kiện reveal hoặc injection và bằng chứng xác thực hoặc phiên ở đích theo cơ chế sử dụng. Sự kiện grant chỉ chứng minh quyền hoặc khả năng truy xuất đã được cấp ở mốc tương ứng.
+No. Reveal or injection events and target auth or session evidence are needed per usage mechanism. A grant event only proves access permission or retrieval right was issued at that milestone.
 
-**2. Vì sao đếm credential khác nhau thường hữu ích hơn chỉ đếm tổng request?**
+**2. Why is counting distinct credentials usually more useful than counting total requests?**
 
-Tổng request dễ tăng do retry hoặc một workload đọc lặp cùng bí mật. Số credential khác nhau giúp thấy phạm vi truy xuất mở rộng, nhưng vẫn phải xét nhiệm vụ và nhóm chủ thể.
+Total requests easily rise from retries or a workload repeatedly reading the same secret. Distinct credential counts reveal expanding retrieval scope, while still requiring consideration of duties and actor groups.
 
-**3. Không có session ID có đủ để kết luận người dùng né giám sát không?**
+**3. Is lacking a session ID enough to conclude the user bypassed monitoring?**
 
-Không. Phải biết access mode có yêu cầu phiên hay không, nguồn log có đủ không và dữ liệu có đến muộn không. Thiếu liên kết là một khoảng trống cần điều tra.
+No. You must know whether the access mode requires a session, whether log sources are complete, and whether data is delayed. Missing linkage is a gap needing investigation.
 
-**4. Check-in hoặc hết hạn checkout đã giải quyết nguy cơ của mật khẩu tĩnh được reveal chưa?**
+**4. Does check-in or checkout expiration resolve the risk of a revealed static password?**
 
-Chưa chắc. Trạng thái PAM kết thúc không xóa bản sao bí mật. Cần kiểm tra cơ chế thay hoặc thu hồi credential trên đích và xử lý phiên hiện hữu theo chính sách.
+Not necessarily. Ending PAM state does not erase secret copies. Check credential rotation or revocation mechanisms on the target and handle existing sessions per policy.
 
-**5. Nếu credential chỉ đọc của staging được duyệt nhưng admin production được cấp, cần đợi baseline bất thường mới cảnh báo không?**
+**5. If a staging read-only credential was approved yet production admin was issued, must you wait for a behavioral anomaly before alerting?**
 
-Không. Khi đối chiếu đầy đủ cho thấy sai phạm vi theo chính sách, đó là bằng chứng độc lập cần được xử lý. Baseline chỉ bổ sung bối cảnh và ưu tiên.
+No. When full cross-checks show a policy scope mismatch, that is independent evidence requiring action. Baselines only add context and priority.
 
-**6. Khi nào có thể đóng cảnh báo rotation thất bại?**
+**6. When can a failed-rotation alert be closed?**
 
-Khi nguyên nhân và tác động đã được xử lý, kết quả thay hoặc thu hồi credential được xác minh theo cơ chế phù hợp, consumer liên quan được kiểm tra và trạng thái phiên còn tồn tại đã được đánh giá. Một sự kiện bắt đầu rotation chưa đủ.
+When root cause and impact have been addressed, credential rotation or revocation outcome is verified via the appropriate mechanism, relevant consumers are checked, and remaining session states are evaluated. A rotation-started event is insufficient.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-Giám sát credential checkout hiệu quả cần giữ được chuỗi danh tính, quyền được duyệt, credential, tài nguyên đích và vòng đời sử dụng. Checkout hợp lệ về mặt kỹ thuật vẫn cần được kiểm tra theo mục đích, phạm vi và ngữ cảnh.
+Effective credential checkout monitoring requires preserving the chain of identity, approved privileges, credential, target resource, and usage lifecycle. Technically valid checkouts still need inspection for purpose, scope, and context.
 
-Baseline hỗ trợ nhận ra hành vi khác thường; chính sách và bằng chứng có thẩm quyền giúp xác định vi phạm. Chất lượng telemetry quyết định giới hạn kết luận, đặc biệt khi rule dựa trên việc thiếu một sự kiện.
+Baselines help surface unusual behavior; policies and authoritative evidence confirm violations. Telemetry quality defines conclusion boundaries, especially when rules rely on the absence of an event.
 
-Biện pháp xử lý cần hướng tới trạng thái thực của credential và phiên trên đích. Với tài khoản dịch vụ hoặc credential dùng chung, phối hợp owner và consumer là một phần của việc kiểm soát rủi ro, không chỉ là thao tác thay một mật khẩu.
+Remediation must target actual credential and session state on targets. For service accounts or shared credentials, coordinating owners and consumers is part of risk control, not merely changing one password.

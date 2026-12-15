@@ -1,96 +1,96 @@
-# Command audit trên Linux trong hệ thống PAM
+# Command audit on Linux in PAM systems
 
-Command audit là việc ghi nhận, liên kết và bảo vệ bằng chứng về các lệnh được thực thi trên Linux, đặc biệt trong những phiên sử dụng quyền quản trị. Mục tiêu là trả lời được: **ai khởi tạo hành động, đang dùng quyền của tài khoản nào, thực thi chương trình gì, trên máy nào, trong phiên nào và có bằng chứng nào về kết quả**.
+Command audit is the recording, correlation, and protection of evidence regarding commands executed on Linux, especially during sessions using administrative privileges. The goal is to answer: **who initiated the action, under which account's privileges, which program executed, on which host, in which session, and what evidence exists of the outcome**.
 
-Một dòng log “user đã đăng nhập” chưa trả lời được người đó làm gì sau khi nhận quyền. Ngược lại, một bản ghi “root chạy chương trình” cũng chưa đủ để quy trách nhiệm cho người đã mở phiên. Thiết kế command audit cần nối hai đầu này, rồi liên kết chúng với yêu cầu truy cập và phê duyệt của hệ thống quản lý truy cập đặc quyền.
+A log line stating "user logged in" does not tell what that user did after receiving privileges. Conversely, a record stating "root ran program" is insufficient to hold accountable the person who opened the session. Command audit design must connect these two ends, then link them to access requests and approvals in the privileged access management system.
 
-Trong bài này, PAM của module là **Privileged Access Management**. Linux-PAM là bộ cơ chế xác thực, kiểm tra tài khoản và quản lý phiên của Linux. Hai khái niệm có liên quan nhưng không đồng nhất: module Linux-PAM có thể giúp giữ dấu danh tính phiên; nó không tự biến toàn bộ hoạt động của shell thành một nhật ký lệnh đầy đủ.
+In this lesson, PAM in the module name stands for **Privileged Access Management**. Linux-PAM is Linux's framework for authentication, account checks, and session management. The two concepts are related but not identical: Linux-PAM modules can help preserve session identity markers; they do not turn all shell activity into a complete command log by themselves.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lịch sử shell, nhật ký quyết định của `sudo`, sự kiện Linux Audit và bản ghi đầu vào/đầu ra của phiên.
-- Giải thích sự khác nhau giữa `auid`, `uid`, `euid` và danh tính người dùng ở hệ thống PAM.
-- Thiết kế một phạm vi thu thập lệnh có chủ đích, thay vì cho rằng ghi mọi `execve` tương đương ghi mọi hành động.
-- Thiết lập và kiểm tra rule audit minh họa trong máy lab.
-- Ghép các record thành sự kiện, đối chiếu với phiên đặc quyền và nhận diện khoảng trống bằng chứng.
-- Xây dựng tiêu chí vận hành cho chuyển log, bảo vệ bí mật và xử lý khi đường thu thập gặp lỗi.
+- Distinguish shell history, `sudo` decision logs, Linux Audit events, and session input/output recordings.
+- Explain the differences among `auid`, `uid`, `euid`, and user identities in PAM systems.
+- Design an intentional command-collection scope rather than assuming logging every `execve` equates to logging every action.
+- Configure and verify illustrative audit rules in a lab host.
+- Assemble records into events, reconcile against privileged sessions, and identify evidence gaps.
+- Establish operational criteria for log forwarding, secret protection, and handling collection path failures.
 
-Bài tập cấu hình dưới đây dành cho máy Linux lab đã được cho phép quản trị. Các ví dụ không phải cấu hình áp dụng nguyên xi cho mọi bản phân phối hay mọi máy production.
+The configuration exercises below are for authorized Linux lab hosts. Examples are not drop-in configurations for every distribution or production host.
 
-## 2. Tách ba câu hỏi: được phép làm gì, đã chạy gì, kết quả là gì?
+## 2. Separating three questions: permitted, executed, and outcome
 
-Một yêu cầu hợp lệ có thể là: “Kỹ sư An được xem trạng thái dịch vụ thanh toán trong 15 phút, theo ticket CHG-2048”. Ba lớp bằng chứng cần được phân biệt:
+A valid request might be: "Engineer An is permitted to check payment service status for 15 minutes per ticket CHG-2048." Three layers of evidence must be separated:
 
-| Câu hỏi | Nguồn bằng chứng phù hợp | Điều chưa thể suy ra chỉ từ nguồn đó |
-| --- | --- | --- |
-| An có được phép thao tác không? | Phê duyệt PAM, quyền JIT, chính sách `sudo` | Chưa chứng minh lệnh đã được chạy |
-| Tiến trình đặc quyền đã khởi chạy chương trình nào? | Sự kiện thực thi từ Linux Audit, log lệnh của công cụ nâng quyền | Chưa chứng minh tác động nghiệp vụ đã hoàn tất |
-| Lệnh có kết quả gì? | Mã kết thúc tiến trình, output, log dịch vụ, kiểm tra trạng thái sau thay đổi | Output có thể thiếu hoặc không phản ánh toàn bộ tác động |
+| Question | Appropriate evidence source | What cannot be inferred from that source alone |
+|---|---|---|
+| Was An permitted to act? | PAM approval, JIT grant, `sudo` policy | Does not prove the command was actually run |
+| Which program did the privileged process launch? | Execution events from Linux Audit, elevation tool command logs | Does not prove business impact completed |
+| What was the command outcome? | Process exit code, output, service logs, post-change state checks | Output may be incomplete or miss full side effects |
 
-Command audit chủ yếu làm rõ hành vi thực thi. Nó hỗ trợ điều tra, kiểm toán và phát hiện bất thường; bản thân việc ghi log không thay thế least privilege hoặc cơ chế chặn lệnh.
+Command audit primarily clarifies execution behavior. It supports investigation, auditing, and anomaly detection; logging itself does not replace least privilege or command-blocking controls.
 
-Ví dụ, việc ghi nhận một chương trình quản trị tài khoản được khởi chạy không tự chứng minh tài khoản mới đã được tạo thành công. Muốn xác nhận kết quả phải đối chiếu thêm mã kết thúc, dữ liệu tài khoản và log có liên quan.
+For example, recording that an account-management program launched does not by itself prove a new account was created successfully. Confirming results requires checking exit codes, account data, and related logs.
 
-Ngược lại, một lệnh bị `sudo` từ chối là bằng chứng quan trọng về một yêu cầu trái chính sách, dù không có tiến trình đích chạy với quyền root. Nếu chỉ thu lệnh đã thực thi ở `euid=0`, hệ thống sẽ bỏ qua phần quyết định từ chối này.
+Conversely, a command denied by `sudo` is important evidence of an out-of-policy request, even though no target process ran as root. Collecting only executions at `euid=0` misses these denial decisions.
 
-## 3. Kiến trúc bằng chứng theo nhiều lớp
+## 3. Multi-layered evidence architecture
 
-Một thiết kế thực tế thường có chuỗi sau:
+A practical design typically follows this chain:
 
 ```text
-Danh tính cá nhân + MFA
+Personal identity + MFA
         |
-Yêu cầu PAM / phê duyệt / quyền có thời hạn
+PAM request / approval / time-bound grant
         |
-SSH hoặc cổng truy cập quản trị
+SSH or management access gateway
         |
-sudo / công cụ ủy quyền
+sudo / authorization tool
         |
-Tiến trình Linux và các sự kiện audit
+Linux processes and audit events
         |
-Bộ thu log ngoài máy đích + kho bằng chứng
+Off-host log collector + evidence store
 ```
 
-Không có một khóa duy nhất luôn xuất hiện ở tất cả các lớp. PAM có thể có mã phiên riêng; Linux Audit có audit session ID; `sudo` có thể có mã I/O log. Vì vậy phải thiết kế ánh xạ giữa các nguồn, thay vì đặt cùng tên trường `session_id` rồi mặc định chúng trùng nhau.
+No single key always appears across all layers. PAM may have its own session ID; Linux Audit has an audit session ID; `sudo` may have an I/O log ID. Therefore, design explicit mappings across sources rather than naming fields `session_id` everywhere and assuming they match.
 
-| Lớp thu thập | Giá trị chính | Giới hạn cần nhớ |
-| --- | --- | --- |
-| Lịch sử shell | Hỗ trợ người vận hành xem lại lệnh đã nhập | Có thể bị sửa, thiếu phiên hoặc chưa ghi xuống đĩa |
-| Event log của `sudo` | Người yêu cầu, tài khoản đích, lệnh được phép hoặc bị từ chối | Lệnh con của một root shell cần cơ chế bổ sung |
-| Linux Audit | Góc nhìn ở lớp kernel về syscall và thông tin tiến trình | Không ghi mọi thao tác bên trong một tiến trình |
-| I/O recording | Ngữ cảnh hiển thị và luồng dữ liệu của phiên được ghi | Không đồng nghĩa với nhật ký chương trình đã thực thi |
-| Log ứng dụng, dịch vụ | Tác động ở hệ thống đích và nghiệp vụ | Cần ánh xạ người thao tác hoặc yêu cầu gốc |
-| Kho log độc lập | Lưu giữ, truy vấn và hạn chế khả năng sửa bằng chứng | Cần theo dõi tính đầy đủ của luồng gửi nhận |
+| Collection layer | Primary value | Limitations to remember |
+|---|---|---|
+| Shell history | Helps operators review typed commands | Can be edited, miss sessions, or remain unflushed to disk |
+| `sudo` event logs | Requester, target account, allowed or denied commands | Child commands inside a root shell need extra mechanisms |
+| Linux Audit | Kernel-layer view of syscalls and process details | Does not log every action inside an existing process |
+| I/O recording | Visual context and recorded session streams | Not equivalent to a structured log of executed programs |
+| Application and service logs | Impact on target system and business logic | Needs mapping back to human operator or source request |
+| Independent log store | Retention, querying, and tamper resistance | Forwarding pipeline completeness must be monitored |
 
-Lịch sử shell vẫn hữu ích khi hỗ trợ vận hành, nhưng không nên là bằng chứng duy nhất của một phiên đặc quyền. Một chính sách chỉ bật `HISTTIMEFORMAT` hoặc lưu `.bash_history` chưa tạo ra command audit đáng tin cậy.
+Shell history remains helpful operationally, but should never be the sole evidence of a privileged session. Simply enabling `HISTTIMEFORMAT` or saving `.bash_history` does not constitute trustworthy command auditing.
 
-## 4. Giữ được danh tính gốc khi chuyển sang root
+## 4. Preserving original identity when switching to root
 
-### 4.1. Các trường định danh
+### 4.1. Identity fields
 
-Giả sử An đăng nhập bằng tài khoản cá nhân UID 1001, sau đó chạy một lệnh qua `sudo` với tài khoản đích root.
+Suppose An logs in with personal account UID 1001, then runs a command via `sudo` targeting root.
 
-| Trường | Ý nghĩa khi đọc bằng chứng |
-| --- | --- |
-| `auid` hoặc login UID | Danh tính đăng nhập gốc được gắn vào chuỗi tiến trình audit |
-| `uid` | Real UID của tiến trình tại thời điểm sự kiện |
-| `euid` | Effective UID đang dùng để kiểm tra nhiều quyền truy cập |
-| `ses` | Mã phiên của Linux Audit, nếu được thiết lập |
-| `pid`, `ppid` | Tiến trình và tiến trình cha trên máy đích |
-| Tài khoản đích trong log `sudo` | Tài khoản mà người dùng yêu cầu chuyển quyền sang |
-| Actor ID của PAM | Định danh ở hệ thống quản lý truy cập, cần ánh xạ sang tài khoản Linux |
+| Field | Meaning when reading evidence |
+|---|---|
+| `auid` or login UID | Original login identity attached to the audit process chain |
+| `uid` | Real UID of the process at event time |
+| `euid` | Effective UID used for many permission checks |
+| `ses` | Linux Audit session ID, if set |
+| `pid`, `ppid` | Process and parent process on the target host |
+| Target account in `sudo` logs | Account the user requested to switch to |
+| PAM Actor ID | Identifier in the access management system, mapped to Linux account |
 
-Trong phiên được cấu hình đúng, lệnh chạy bằng root có thể có `auid=1001` và `euid=0`. Đây là thông tin có giá trị: tài khoản đang có quyền là root, còn nguồn gốc đăng nhập vẫn là UID 1001.
+In a properly configured session, a command run as root can show `auid=1001` and `euid=0`. This is valuable: the active privilege is root, while the login origin remains UID 1001.
 
-Tuy nhiên, không thể chỉ nhìn số 1001 rồi kết luận đó luôn là An. UID có thể được tái sử dụng sau khi xóa tài khoản; tài khoản cục bộ cùng tên cũng có thể khác nhau giữa các host. Cần lưu host identity và ánh xạ danh tính theo thời điểm xảy ra sự kiện.
+However, seeing 1001 alone does not guarantee it is always An. UIDs can be reused after account deletion; local accounts with the same name can differ across hosts. Store host identity and point-in-time identity mappings alongside events.
 
-### 4.2. Vai trò của pam_loginuid
+### 4.2. Role of pam_loginuid
 
-Module `pam_loginuid` thiết lập thuộc tính login UID ở ứng dụng đầu vào của phiên. Tài liệu Linux-PAM chỉ ra rằng module này phù hợp với điểm vào như `sshd` hoặc `login`; đặt nó ở `sudo` hoặc `su` có thể làm mất ý nghĩa danh tính gốc do ghi lại tài khoản vừa chuyển sang. Tham khảo [tài liệu pam_loginuid của Linux-PAM](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_loginuid/pam_loginuid.8.xml).
+The `pam_loginuid` module sets the login UID attribute at the session entry application. Linux-PAM documentation notes this module fits entry points like `sshd` or `login`; placing it in `sudo` or `su` can erase original identity meaning by overwriting it with the newly assumed account. See [Linux-PAM's pam_loginuid documentation](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_loginuid/pam_loginuid.8.xml).
 
-Có thể quan sát phiên hiện tại bằng:
+You can observe the current session via:
 
 ```bash
 id
@@ -98,45 +98,45 @@ cat /proc/self/loginuid
 cat /proc/self/sessionid
 ```
 
-Đây là thao tác đọc. Nó không cấu hình PAM stack và không chứng minh tất cả đường đăng nhập khác đã đúng.
+These are read-only checks. They do not configure PAM stacks and do not prove all other login paths are correct.
 
-Nếu login UID là `4294967295`, một số công cụ hiển thị là `unset` hoặc `-1`, phiên chưa có login UID hợp lệ. Không được tùy tiện gán trường này về một người để làm đẹp báo cáo. Cần xác định đường tạo phiên và sửa cấu hình ở đúng điểm vào.
+If login UID is `4294967295`—displayed by some tools as `unset` or `-1`—the session lacks a valid login UID. Never arbitrarily assign a person to this field to clean up reports. Identify the session entry path and fix configuration at that entry point.
 
-Một tài khoản được nhiều người dùng chung vẫn không tạo được quy trách nhiệm cá nhân chỉ nhờ có `auid`. Nếu cổng PAM ánh xạ nhiều người sang cùng tài khoản đích, kho bằng chứng phải giữ ánh xạ actor–phiên–host ở phía cổng và bảo vệ nó tương xứng.
+An account shared by many people still lacks individual accountability even with `auid`. If a PAM gateway maps multiple humans onto one shared target account, the evidence store must preserve the actor–session–host mapping at the gateway and protect it accordingly.
 
-## 5. Chọn phạm vi trước khi viết rule
+## 5. Scoping before writing rules
 
-Cụm từ “audit lệnh đặc quyền” có thể chỉ nhiều phạm vi khác nhau:
+The phrase "audit privileged commands" can refer to several distinct scopes:
 
-1. Các lần người dùng yêu cầu chạy lệnh qua `sudo`, bao gồm yêu cầu bị từ chối.
-2. Các chương trình được thực thi với effective UID root trong phiên của người dùng.
-3. Mọi chương trình được thực thi trong một phiên đăng nhập, kể cả trước hoặc sau khi đổi quyền.
-4. Chương trình chạy dưới tài khoản ứng dụng, có Linux capabilities hoặc trong container.
-5. Thao tác ở dịch vụ từ xa do một lệnh trên máy Linux khởi tạo.
+1. User requests to run commands via `sudo`, including denied requests.
+2. Programs executed with effective UID root inside user sessions.
+3. All programs executed in a login session, before or after privilege change.
+4. Programs running under application accounts, with Linux capabilities, or inside containers.
+5. Remote service operations initiated by a command on the Linux host.
 
-Không nên dùng một rule duy nhất rồi tuyên bố đã bao phủ cả năm phạm vi.
+Never write a single rule and claim it covers all five scopes.
 
-Ví dụ rule lọc `euid=0` phù hợp với một phần hoạt động root. Nó không bao phủ đầy đủ lệnh dưới tài khoản `postgres`, tài khoản ứng dụng không phải root hoặc tiến trình có capability nhạy cảm với `euid` khác 0.
+For instance, a rule filtering `euid=0` covers part of root activity. It does not fully cover commands under `postgres`, non-root application accounts, or processes holding sensitive capabilities with non-zero `euid`.
 
-Tương tự, điều kiện `auid>=1000` là giả định về dải tài khoản người dùng ở máy lab. Một doanh nghiệp dùng danh tính tập trung có thể có dải UID khác. Một tài khoản hệ thống cũng có thể nằm trong dải UID cao nếu chính sách cấp phát không nhất quán.
+Similarly, `auid>=1000` is an assumption about lab user UID ranges. Enterprises using centralized identities may have different UID ranges. System accounts can also land in high UID ranges if allocation policies are inconsistent.
 
-Phạm vi thu thập cần được ghi thành một quyết định rõ ràng, chẳng hạn:
+Collection scope should be documented as an explicit decision, such as:
 
-> Thu các lần thực thi chương trình với euid root phát sinh từ phiên đăng nhập có auid thuộc dải người dùng đã xác minh; bổ sung log sudo cho quyết định cho phép/từ chối và một thiết kế riêng cho workload tự động.
+> Collect program executions with euid root originating from login sessions whose auid falls within verified user ranges; supplement with sudo logs for allow/deny decisions and a separate design for automated workloads.
 
-Quyết định này giúp người đọc đánh giá khoảng trống mà không phải đoán từ câu “đã bật audit”.
+This statement lets readers evaluate gaps without guessing from "audit is enabled."
 
-## 6. Chuẩn bị máy lab
+## 6. Preparing the lab host
 
-Ví dụ tiếp theo giả định:
+Following examples assume:
 
-- Máy lab 64-bit dùng Linux Audit và có các tiện ích `auditctl`, `ausearch`, `augenrules`.
-- Người học dùng tài khoản cá nhân với UID từ 1000 trở lên.
-- Có quyền quản trị phù hợp để xem và cấu hình audit trên máy lab.
-- Rule hiện hành chưa bị khóa immutable, hoặc có quy trình thay đổi và reboot được chuẩn bị.
-- Đường dẫn chương trình trong ví dụ đã được đối chiếu với máy lab.
+- A 64-bit lab host with Linux Audit and utilities `auditctl`, `ausearch`, and `augenrules`.
+- Learners use personal accounts with UID 1000 or above.
+- Appropriate administrative privileges to view and configure audit on the lab host.
+- Current rules are not locked immutable, or a maintenance change and reboot workflow is prepared.
+- Program paths in examples are verified against the lab host.
 
-Thu thập thông tin đầu vào:
+Gather baseline inputs:
 
 ```bash
 uname -m
@@ -149,67 +149,67 @@ sudo auditctl -s
 sudo auditctl -l
 ```
 
-Có thể xem gợi ý dải tài khoản cục bộ trong `/etc/login.defs`, nhưng không dùng riêng `UID_MIN` làm bằng chứng cho toàn bộ chính sách danh tính tập trung.
+`/etc/login.defs` offers local UID range hints, though `UID_MIN` alone is not proof of enterprise-wide centralized identity policy.
 
-Kết quả `auditctl -s` và `auditctl -l` cần được lưu vào hồ sơ lab trước khi thay đổi. Đặc biệt kiểm tra trạng thái enabled, daemon PID, mức mất record và các rule loại trừ. Trạng thái có rule trong file trên đĩa không chứng minh rule đã hoạt động trong kernel.
+Save `auditctl -s` and `auditctl -l` outputs into lab records before changing anything. Inspect enabled state, daemon PID, lost record counts, and exclusion rules. Having rules in on-disk files does not prove rules are active in the kernel.
 
-Nếu có cấu hình khóa `-e 2`, không cố tắt hoặc bỏ qua để nạp thử. Bài lab phải đi qua quy trình bảo trì phù hợp; thay đổi file trên đĩa chưa đồng nghĩa thay đổi có hiệu lực ngay.
+If immutable mode (`-e 2`) is active, do not try to disable or bypass it just to test loading. Lab exercises must follow proper maintenance workflows; editing on-disk files does not equate to immediate runtime effect.
 
-## 7. Rule minh họa cho các chương trình root của phiên người dùng
+## 7. Illustrative rule for root programs in user sessions
 
-### 7.1. Cấu hình hẹp có chủ đích
+### 7.1. Intentionally narrow configuration
 
-Trong môi trường dùng `augenrules`, tạo hoặc chỉnh file lab được quản lý riêng, ví dụ `/etc/audit/rules.d/50-pam-command.rules`, với dòng sau:
+In environments using `augenrules`, create or edit a separately managed lab file, e.g., `/etc/audit/rules.d/50-pam-command.rules`, containing:
 
 ```text
 -a always,exit -F arch=b64 -S execve,execveat -F auid>=1000 -F auid!=unset -F euid=0 -k pam_root_exec
 ```
 
-Đây là nội dung file rule, không phải một dòng lệnh shell. Không thêm `sudo` hoặc tiền tố `auditctl` vào file.
+This is rule file content, not a shell command line. Do not add `sudo` or an `auditctl` prefix inside the file.
 
-Các thành phần có ý nghĩa:
+Meaning of components:
 
-| Thành phần | Vai trò |
-| --- | --- |
-| `always,exit` | Đánh giá việc tạo record ở bộ lọc syscall exit |
-| `arch=b64` | Chọn bảng syscall cho ABI 64-bit trước khi phân giải tên syscall |
-| `execve,execveat` | Nhắm vào các đường thực thi chương trình được nêu |
-| `auid>=1000` | Giới hạn theo dải login UID giả định của lab |
-| `auid!=unset` | Loại giá trị chưa thiết lập khỏi phép so sánh số |
-| `euid=0` | Chọn sự kiện thỏa điều kiện effective UID root |
-| `-k pam_root_exec` | Gắn nhãn để truy vấn và vận hành |
+| Component | Role |
+|---|---|
+| `always,exit` | Evaluates record creation at the syscall exit filter |
+| `arch=b64` | Selects the 64-bit ABI syscall table before resolving syscall names |
+| `execve,execveat` | Targets the specified program execution paths |
+| `auid>=1000` | Limits to the lab's assumed login UID range |
+| `auid!=unset` | Excludes unset values from numeric comparison |
+| `euid=0` | Selects events matching effective UID root |
+| `-k pam_root_exec` | Tags events for querying and operations |
 
-Không có `success=1` trong ví dụ, nên rule không chủ động loại sự kiện syscall thất bại nếu các điều kiện khác vẫn khớp. Đừng mặc định một lần thực thi thất bại có đủ các record đối số giống lần thành công; phải kiểm tra dữ liệu thực nhận.
+Because `success=1` is omitted here, the rule does not proactively drop failed syscall events if other conditions match. Do not assume failed executions carry identical argument records as successful ones; inspect actual collected data.
 
-Tài liệu [audit.rules của Linux Audit](https://github.com/linux-audit/audit-userspace/blob/master/docs/audit.rules.7) mô tả cú pháp rule, việc tách ABI và ý nghĩa của login UID chưa thiết lập. Cú pháp và syscall phải được kiểm tra với phiên bản đang cài.
+Linux Audit's [audit.rules documentation](https://github.com/linux-audit/audit-userspace/blob/master/docs/audit.rules.7) details rule syntax, ABI separation, and unset login UIDs. Verify syntax and syscalls against the installed version.
 
-Nếu kernel hoặc audit userspace không nhận `execveat`, thao tác nạp có thể báo lỗi. Ghi nhận khoảng trống đó, xác định phiên bản được hỗ trợ và triển khai thay đổi tương ứng; không giữ một dòng lỗi rồi đánh dấu phạm vi đã hoàn tất.
+If the kernel or audit userspace rejects `execveat`, loading may fail. Record that gap, identify supported versions, and deploy compatible changes; never leave an erroring line and mark coverage complete.
 
-### 7.2. ABI 32-bit trên máy hỗ trợ bi-arch
+### 7.2. 32-bit ABI on bi-arch hosts
 
-Nếu host cho phép thực thi chương trình 32-bit và đó là phạm vi cần thu, bổ sung rule tương ứng sau khi kiểm tra khả năng hỗ trợ:
+If the host permits running 32-bit programs and that is in scope, add the matching rule after confirming support:
 
 ```text
 -a always,exit -F arch=b32 -S execve,execveat -F auid>=1000 -F auid!=unset -F euid=0 -k pam_root_exec
 ```
 
-Không tự động thêm `b32` cho mọi kiến trúc. Một máy không hỗ trợ ABI này có thể không nạp được rule hoặc không có trường hợp kiểm thử tương ứng.
+Do not blindly add `b32` on every architecture. Hosts lacking that ABI may fail to load the rule or have no corresponding test cases.
 
-### 7.3. Phương án thu rộng hơn cho phiên người dùng
+### 7.3. Broader option for user sessions
 
-Nếu yêu cầu là theo dõi chương trình trong toàn bộ phiên người dùng, có thể chọn phương án không lọc `euid=0`:
+If requirements call for tracking programs across entire user sessions, you can choose an option without filtering `euid=0`:
 
 ```text
 -a always,exit -F arch=b64 -S execve,execveat -F auid>=1000 -F auid!=unset -k pam_login_exec
 ```
 
-Đây là **phương án phạm vi khác**, không phải dòng phải thêm mặc định bên cạnh phương án hẹp. Những rule chồng lấn có thể làm việc giải thích key và đánh giá hiệu lực khó hơn; cần thiết kế thứ tự và thử nghiệm dữ liệu thực.
+This is an **alternative scope option**, not a line to add by default alongside the narrow one. Overlapping rules can complicate key interpretation and effective evaluation; design ordering and test with real data.
 
-Phương án rộng thu được nhiều ngữ cảnh hơn nhưng làm tăng khối lượng dữ liệu và khả năng thu đối số chứa thông tin nhạy cảm. Nó vẫn không ghi được mọi thao tác bên trong một tiến trình đã tồn tại.
+The broader option captures more context but increases event volume and risk of capturing arguments with sensitive data. It still cannot log actions occurring internally within an existing process.
 
-## 8. Nạp và xác minh cấu hình
+## 8. Loading and verifying configuration
 
-Với máy lab đã xác nhận dùng `augenrules`:
+On a lab host confirmed to use `augenrules`:
 
 ```bash
 sudo augenrules --check
@@ -218,52 +218,52 @@ sudo auditctl -l
 sudo auditctl -s
 ```
 
-`augenrules` tổng hợp các file `.rules` trong thư mục rule và có tùy chọn nạp vào kernel. `--check` kiểm tra nhu cầu cập nhật file tổng hợp, không phải một trình chứng minh toàn bộ cú pháp, coverage hay hiệu lực runtime. Chi tiết tại [tài liệu augenrules](https://github.com/linux-audit/audit-userspace/blob/master/docs/augenrules.8).
+`augenrules` compiles `.rules` files in the rules directory and optionally loads them into the kernel. `--check` checks whether the compiled file needs updating, not full syntax, coverage, or runtime effect. Details are in [the augenrules manual](https://github.com/linux-audit/audit-userspace/blob/master/docs/augenrules.8).
 
-Khi nghiệm thu thay đổi, cần phân biệt:
+When accepting a change, distinguish:
 
-- File nguồn có đúng nội dung không?
-- Quá trình nạp có báo lỗi không?
-- Rule mong muốn có xuất hiện trong danh sách runtime không?
-- Một sự kiện thử mới có thực sự đi tới kho bằng chứng không?
+- Does the source file contain the exact intended lines?
+- Did loading report any errors?
+- Does the desired rule appear in the runtime rule list?
+- Does a new test event actually arrive in the evidence store?
 
-Nếu một rule bị từ chối trong khi rule khác đã được nạp, không báo cả đợt là thành công. Ghi rõ phần đã áp dụng và phần chưa áp dụng trước khi khắc phục.
+If one rule is rejected while others load, never report the entire batch as successful. Document what applied and what failed before remediating.
 
-Không dùng `auditctl -D` như bước chuẩn bị thông thường vì nó có thể xóa các rule audit khác. Không vô hiệu audit để làm cho lab “chạy được”. Việc khóa immutable cũng cần là một thay đổi có kế hoạch sau khi cấu hình đã được kiểm tra, không nên ghép vào bài thử đầu tiên.
+Never use `auditctl -D` as routine prep because it wipes other audit rules. Never disable audit to make a lab "work." Immutable locking should also be a planned change after rules are verified, not bundled into the first test.
 
-Rollback của lab là gỡ đúng phần cấu hình do bài lab thêm rồi nạp lại theo cơ chế của host. Nếu runtime đã khóa, việc khôi phục cần lịch reboot phù hợp. Không thay toàn bộ bộ rule bằng một bản mẫu ngắn.
+Lab rollback means removing strictly the configuration added by the lab and reloading per host mechanism. If runtime is locked, restoration needs an appropriate reboot schedule. Never overwrite the entire ruleset with a short sample.
 
-## 9. Bổ sung log sudo và I/O recording
+## 9. Supplementing with sudo logs and I/O recording
 
-Linux Audit cho biết điều gì xảy ra ở tiến trình; log `sudo` bổ sung ý định yêu cầu nâng quyền và quyết định chính sách.
+Linux Audit shows process-level activity; `sudo` logs add elevation intent and policy decisions.
 
-Một ví dụ thiết lập ghi output cho nhóm lab đã tồn tại là:
+An example enabling output logging for an existing lab group:
 
 ```sudoers
 Defaults:%pamops use_pty
 Defaults:%pamops log_output
 ```
 
-Những dòng này không cấp quyền chạy lệnh cho nhóm. Quyền chạy phải được định nghĩa riêng theo least privilege. Chỉ thêm cấu hình bằng công cụ và quy trình quản lý `sudoers` của host; dùng `visudo` kiểm tra trước khi nghiệm thu.
+These lines grant no command execution rights to the group. Execution rights must be defined separately per least privilege. Only add configuration via the host's `sudoers` management tooling and workflow; validate with `visudo` before acceptance.
 
-Không bật `log_input` một cách mặc định chỉ để tăng lượng dữ liệu. Luồng đầu vào có thể chứa mật khẩu, khóa, nội dung tệp hoặc dữ liệu khách hàng. Output cũng có thể chứa bí mật, nên việc chỉ ghi output không loại bỏ yêu cầu phân quyền và bảo vệ bản ghi.
+Do not enable `log_input` by default simply to collect more data. Input streams can capture passwords, keys, file contents, or customer data. Output can also contain secrets, so output-only recording does not eliminate access control and protection requirements on recordings.
 
-Một số phiên bản `sudo` hỗ trợ `log_subcmds` để ghi thêm chương trình con thông qua cơ chế intercept. Tính năng này có điều kiện tương thích và không bảo đảm ghi shell builtin. Cần thử đúng phiên bản và ứng dụng, không bật chỉ vì tên tùy chọn có vẻ phù hợp.
+Some `sudo` versions support `log_subcmds` to record child commands via intercept mechanisms. This feature has compatibility requirements and does not guarantee recording shell builtins. Test on the exact version and applications; never enable it based on option name alone.
 
-Tài liệu [sudoers của dự án sudo](https://github.com/sudo-project/sudo/blob/main/docs/sudoers.man.in) phân biệt event logging, I/O logging và ghi lệnh con. Người vận hành phải đối chiếu manual của phiên bản đã cài.
+The [sudo project's sudoers manual](https://github.com/sudo-project/sudo/blob/main/docs/sudoers.man.in) distinguishes event logging, I/O logging, and subcommand logging. Operators must consult the manual for their installed version.
 
-Hai câu hỏi phải được kiểm thử riêng:
+Two questions must be tested independently:
 
-1. Có event cho yêu cầu `sudo` ban đầu không?
-2. Nếu lệnh mở shell hoặc chương trình tương tác, hoạt động bên trong được quan sát bằng nguồn nào?
+1. Is there an event for the initial `sudo` request?
+2. If the command opens a shell or interactive program, which source observes inner activity?
 
-Việc đã có bản ghi khởi chạy `sudo -i` không có nghĩa tất cả lệnh bên trong đã xuất hiện trong event log của `sudo`. Linux Audit và I/O recording có thể bổ sung nhau nhưng không thay thế hoàn toàn nhau.
+Having a record launching `sudo -i` does not mean every inner command appears in `sudo`'s event log. Linux Audit and I/O recording complement each other but neither completely replaces the other.
 
-## 10. Bài thử thực thi và cách diễn giải kết quả
+## 10. Execution tests and interpreting results
 
-### 10.1. Tạo một sự kiện dễ nhận diện
+### 10.1. Generating an identifiable event
 
-Đăng nhập mới bằng tài khoản cá nhân, kiểm tra login UID và ghi lại thời điểm bắt đầu lab:
+Start a fresh login with a personal account, inspect login UID, and record the lab start time:
 
 ```bash
 date -u
@@ -272,36 +272,36 @@ cat /proc/self/loginuid
 cat /proc/self/sessionid
 ```
 
-Sau đó dùng một lệnh đọc thông tin đã được chính sách lab cho phép:
+Then run an informational command already permitted by lab policy:
 
 ```bash
 sudo /usr/bin/id
 ```
 
-Điều kiện kỳ vọng với phương án `pam_root_exec`:
+Expected conditions under the `pam_root_exec` option:
 
-- Yêu cầu `sudo` được ghi với tài khoản khởi tạo và tài khoản đích.
-- Có sự kiện thực thi chương trình `id` thỏa rule.
-- Login UID của sự kiện khớp phiên cá nhân; effective UID của chương trình đích là root.
-- Có thể tìm được sự kiện từ phía bộ thu log ngoài host sau thời gian gửi dự kiến.
+- The `sudo` request is logged with initiating account and target account.
+- An execution event for `id` matches the rule.
+- Event login UID matches the personal session; target program effective UID is root.
+- The event is searchable at the off-host log collector after expected forwarding latency.
 
-Đường dẫn `/usr/bin/id` phải đúng trên host. Không mở rộng quyền `sudo` chỉ để ép một câu lệnh mẫu chạy thành công.
+The `/usr/bin/id` path must be accurate on the host. Never expand `sudo` rights just to force a sample command to run.
 
-### 10.2. Tách khởi chạy thành công khỏi kết thúc thành công
+### 10.2. Separating launch success from completion success
 
-Nếu lab đã cho phép, chạy:
+If permitted by the lab, run:
 
 ```bash
 sudo /usr/bin/false
 ```
 
-Chương trình này có thể được khởi chạy thành công nhưng kết thúc với mã khác 0. Vì vậy `success=yes` của sự kiện syscall thực thi không được dịch thành “lệnh đã hoàn thành thành công”.
+This program launches successfully yet exits non-zero. Therefore `success=yes` on the execution syscall event must not be translated as "the command completed successfully."
 
-Để biết kết thúc của lệnh cần nguồn riêng, chẳng hạn exit status do công cụ quản lý phiên ghi nhận hoặc log kết quả tác vụ. Không dùng trường `exit` trong record syscall thực thi như mã kết thúc cuối cùng của toàn bộ chương trình.
+Determining command completion requires a separate source, such as exit status recorded by session tooling or task outcome logs. Do not treat the `exit` field of an execution syscall record as the final exit code of the whole program.
 
-### 10.3. Kiểm tra shell builtin
+### 10.3. Testing shell builtins
 
-Trong một shell lab đang có quyền phù hợp theo chính sách hiện hành:
+Inside a lab shell holding appropriate permissions under current policy:
 
 ```bash
 type cd
@@ -311,19 +311,19 @@ printf '%s' 'PAM-LAB-BUILTIN'
 /usr/bin/printf '%s' 'PAM-LAB-EXTERNAL'
 ```
 
-`cd` và `printf` có thể do shell xử lý trực tiếp; cần xem kết quả `type` để biết trường hợp thực tế. Bản external `/usr/bin/printf` là ví dụ để so sánh với chương trình được thực thi riêng.
+`cd` and `printf` may be handled directly by the shell; check `type` output to see actual behavior. The external `/usr/bin/printf` serves as a comparison for separately executed programs.
 
-Không kỳ vọng một record `execve` cho mỗi builtin. I/O recording có thể bổ sung ngữ cảnh phiên, nhưng việc nhìn thấy chuỗi ký tự cũng chưa chứng minh shell đã thực hiện thành công hành động đó.
+Do not expect an `execve` record for every builtin. I/O recording may supply session context, though seeing strings on screen does not prove the shell successfully performed the underlying action.
 
-### 10.4. Kiểm tra yêu cầu bị từ chối
+### 10.4. Testing denied requests
 
-Dùng một trường hợp kiểm thử đã định trước trong lab để xác nhận chính sách từ chối đúng. Bằng chứng kỳ vọng nằm ở quyết định của `sudo` hoặc hệ thống PAM.
+Use a predefined lab test case to confirm policy denies properly. Expected evidence lies in `sudo` or PAM decision logs.
 
-Nếu chương trình đích không được chạy, không yêu cầu rule audit chương trình root phải tạo record như khi lệnh được cho phép. Đây là hai loại sự kiện khác nhau và phải có tiêu chí nghiệm thu riêng.
+If the target program never launched, do not demand that the root execution audit rule emit an event as if it had run. These are two distinct event types requiring separate acceptance criteria.
 
-## 11. Đọc một sự kiện nhiều record
+## 11. Reading a multi-record event
 
-Ví dụ dưới đây là dữ liệu giả lập rút gọn để giải thích trường, không phải log thu từ máy đang chạy và không phải mẫu đầy đủ để nhập vào parser:
+The example below is abbreviated synthetic data to explain fields, not live host logs and not a complete parser test fixture:
 
 ```text
 type=SYSCALL msg=audit(1795741200.250:4201): arch=c000003e syscall=59 success=yes exit=0 ppid=2210 pid=2211 auid=1001 uid=0 euid=0 tty=pts0 ses=42 comm="id" exe="/usr/bin/id" key="pam_root_exec"
@@ -331,27 +331,27 @@ type=EXECVE msg=audit(1795741200.250:4201): argc=1 a0="/usr/bin/id"
 type=CWD msg=audit(1795741200.250:4201): cwd="/home/an"
 ```
 
-Các record cùng `msg=audit(...:4201)` thuộc một sự kiện trên host này. `ausearch` có khả năng trình bày các record của một sự kiện cùng nhau; không nên chỉ lấy từng dòng khớp tên chương trình rồi bỏ phần còn lại. Xem [tài liệu ausearch](https://github.com/linux-audit/audit-userspace/blob/master/docs/ausearch.8).
+Records sharing `msg=audit(...:4201)` belong to one event on this host. `ausearch` can present an event's records together; never grep only lines matching a program name and discard the rest. See [the ausearch manual](https://github.com/linux-audit/audit-userspace/blob/master/docs/ausearch.8).
 
-Diễn giải ví dụ:
+Interpreting the example:
 
-- `auid=1001` là login UID để đối chiếu danh tính gốc.
-- `euid=0` cho biết effective UID trong sự kiện là root.
-- `exe` cho biết đường dẫn chương trình được ghi nhận; `a0` là đối số do bên gọi cung cấp, không phải định danh đáng tin tuyệt đối của executable.
-- `cwd` bổ sung thư mục làm việc, hữu ích khi đối số dùng đường dẫn tương đối.
-- `pid`, `ppid` hỗ trợ dựng quan hệ tiến trình trong khoảng thời gian tương ứng.
-- `key` giúp tìm nhóm rule, không phải kết luận về mức độ độc hại.
-- `success=yes` ở đây nói về syscall được audit, không chứng minh nghiệp vụ hoàn tất.
+- `auid=1001` is the login UID for tracing original identity.
+- `euid=0` shows effective UID in this event is root.
+- `exe` shows the recorded program path; `a0` is caller-supplied argv[0], not an unconditionally trustworthy executable identifier.
+- `cwd` adds working directory, useful when arguments use relative paths.
+- `pid`, `ppid` aid reconstructing process relationships within that timeframe.
+- `key` helps filter rule groups, not judge maliciousness.
+- `success=yes` here refers to the audited syscall, not business completion.
 
-Sự kiện thực tế có thể có thêm `PATH`, `PROCTITLE` hoặc các record khác. Không buộc mọi syscall thực thi phải có đúng bộ record minh họa này.
+Real events may include `PATH`, `PROCTITLE`, or other records. Never assume every execution syscall produces exactly this illustrative record set.
 
-Argument có thể được mã hóa hoặc chia thành nhiều phần. Chuỗi lệnh dài, khoảng trắng, dấu nháy và ký tự đặc biệt là các trường hợp phải kiểm thử parser. Không tách toàn bộ record theo dấu cách rồi giả định mỗi token là một field hoàn chỉnh.
+Arguments can be hex-encoded or split into multiple parts. Long command lines, spaces, quotes, and special characters must all be tested against parsers. Never split records on spaces assuming each token is a complete field.
 
-Đối với kho đa host, chỉ số serial 4201 không phải định danh toàn cục. Cần gắn host identity, ngữ cảnh lần khởi động khi có và thời điểm sự kiện. PID và audit session ID cũng không nên được coi là duy nhất vĩnh viễn.
+In multi-host stores, serial number 4201 is not globally unique. Bind host identity, boot context when available, and event timestamp. PIDs and audit session IDs must likewise never be treated as permanently unique.
 
-## 12. Truy vấn phục vụ xác minh và điều tra
+## 12. Querying for verification and investigation
 
-Các lệnh sau chỉ đọc dữ liệu audit trong phạm vi tài khoản được cấp quyền:
+The following commands only read audit data within an authorized account's scope:
 
 ```bash
 sudo ausearch -k pam_root_exec -ts recent -i
@@ -360,203 +360,203 @@ sudo ausearch -m EXECVE -ts recent -i
 sudo ausearch -a 4201 -ts today -i
 ```
 
-`-ul` lọc theo login UID; không nhầm với một bộ lọc chỉ theo UID hiện tại. Khi xác minh actor, ưu tiên UID số và ánh xạ danh tính đúng thời điểm; tên được diễn giải trên máy phân tích có thể không phản ánh nguyên vẹn directory tại thời điểm sự kiện.
+`-ul` filters by login UID; do not confuse it with a filter on current UID only. When verifying actors, favor numeric UIDs and point-in-time identity mappings; usernames resolved on an analysis host may not accurately reflect directory state at event time.
 
-Một số lưu ý khi dùng kết quả:
+Notes when interpreting results:
 
-- Cửa sổ `recent` hoặc `today` tiện cho lab, nhưng điều tra cần cửa sổ thời gian rõ ràng cùng múi giờ.
-- Tìm theo `EXECVE` là cách kiểm tra record thực thi; không thay thế truy vấn log quyết định từ chối của `sudo`.
-- Tìm theo serial phải gắn đúng host và khoảng thời gian, tránh gom các sự kiện trùng số ở phạm vi khác.
-- Dữ liệu đã xoay vòng, lưu trữ hoặc chuyển về hệ thống trung tâm có thể không còn trong phạm vi truy vấn cục bộ mặc định.
-- Không có kết quả chỉ chứng minh truy vấn hiện tại không trả về dữ liệu; chưa chứng minh không có hoạt động.
+- `recent` or `today` windows are convenient in labs, but investigations need explicit time windows with timezones.
+- Searching `EXECVE` checks execution records; it does not replace querying `sudo` denial decision logs.
+- Searching by serial must bind host and timeframe to avoid conflating matching numbers from elsewhere.
+- Rotated, archived, or centrally shipped data may no longer exist in default local query ranges.
+- Empty results prove only that the current query returned nothing, not that no activity occurred.
 
-Ở kho tập trung, một truy vấn điều tra nên thể hiện rõ bộ điều kiện:
+In a central repository, an investigative query should clearly specify filter conditions:
 
 ```text
-host_id = máy đích đã xác minh
-event_time = khoảng thời gian sự cố
-login_uid = UID gốc của phiên cần điều tra
-event_kind = thực thi chương trình hoặc quyết định sudo
-pam_session_id = qua bảng liên kết phiên, nếu có
+host_id = verified target host
+event_time = incident timeframe
+login_uid = source UID of session under investigation
+event_kind = program execution or sudo decision
+pam_session_id = via session correlation table, if available
 ```
 
-Đây là mô tả logic truy vấn, không phải cú pháp của một sản phẩm SIEM cụ thể.
+This describes logical query intent, not syntax for a specific SIEM product.
 
-## 13. Liên kết với ticket và phiên PAM
+## 13. Correlating with tickets and PAM sessions
 
-Một bản ghi thực thi thường không tự mang theo ticket phê duyệt. Không nên yêu cầu người vận hành nhập ticket vào một biến môi trường rồi coi đó là bằng chứng tin cậy duy nhất; người có quyền điều khiển phiên có thể sửa dữ liệu tự khai.
+An execution record rarely carries an approval ticket automatically. Never require operators to type a ticket into an environment variable and treat that as sole trustworthy evidence; anyone controlling the session can alter self-reported data.
 
-Thiết kế ánh xạ có thể gồm:
+A correlation design can include:
 
-| Nhóm dữ liệu | Ví dụ trường cần lưu |
-| --- | --- |
-| Phê duyệt | Request ID, ticket, người phê duyệt, phạm vi, thời hạn |
-| Danh tính | Actor ID ổn định, tài khoản đăng nhập đích, UID theo thời điểm |
-| Phiên | Mã phiên PAM, audit `ses`, nguồn kết nối, thời điểm mở/đóng |
-| Máy | Host ID, tên máy tại thời điểm sự kiện, ngữ cảnh boot khi có |
-| Thực thi | Event ID, PID/PPID, executable, đối số, UID/EUID, key |
-| Tiếp nhận | Thời điểm collector nhận, nguồn gửi, trạng thái xử lý |
-| Bằng chứng bổ sung | Mã I/O recording, kết quả lệnh, log dịch vụ |
+| Data group | Example fields to retain |
+|---|---|
+| Approval | Request ID, ticket, approver, scope, duration |
+| Identity | Stable Actor ID, target login account, point-in-time UID |
+| Session | PAM session ID, audit `ses`, connection source, open/close timestamps |
+| Host | Host ID, hostname at event time, boot context if available |
+| Execution | Event ID, PID/PPID, executable, arguments, UID/EUID, key |
+| Ingestion | Collector receipt time, sender source, processing status |
+| Auxiliary evidence | I/O recording ID, command outcome, service logs |
 
-Ví dụ quá trình đối chiếu một lệnh ngoài phạm vi phê duyệt:
+Example workflow reconciling an out-of-scope command:
 
-1. Lấy event thực thi trên host và xác định login UID, phiên và thời điểm.
-2. Tìm phiên đăng nhập tương ứng từ SSH hoặc hệ thống quản lý phiên.
-3. Ánh xạ phiên đích sang actor ở cổng PAM.
-4. Tìm request còn hiệu lực, tài khoản và tài nguyên được phê duyệt.
-5. Đối chiếu quyền được cấp với hành động thực tế và log kết quả.
-6. Đánh dấu mức độ chắc chắn của kết luận và các nguồn đang thiếu.
+1. Pull execution event on host and identify login UID, session, and timestamp.
+2. Locate matching login session from SSH or session management system.
+3. Map target session back to actor at the PAM gateway.
+4. Locate active request, approved account, and approved resources.
+5. Compare granted rights against actual actions and outcome logs.
+6. Flag confidence level of conclusions and missing sources.
 
-Nếu có hai phiên đồng thời dùng cùng tài khoản đích và thiếu định danh phiên đủ mạnh, phải ghi nhận sự mơ hồ. Đừng chọn người gần thời điểm nhất rồi trình bày như một liên kết đã được chứng minh.
+If two concurrent sessions share the same target account without strong session identifiers, document the ambiguity. Never pick the closest timestamp and present it as a proven link.
 
-JIT hết hạn cũng chưa bảo đảm một tiến trình hoặc credential đã được cấp trước đó tự biến mất. Audit cần quan sát những phiên và hành động còn tiếp diễn sau khi cửa sổ quyền đóng, đồng thời cơ chế thu hồi quyền phải được kiểm tra riêng.
+JIT expiration also does not guarantee previously spawned processes or credentials disappear. Auditing must watch for sessions and actions continuing past the access window, while revocation mechanisms must be tested separately.
 
-## 14. Những vùng mù quan trọng
+## 14. Important blind spots
 
-### Shell, script và tiến trình tồn tại lâu
+### Shells, scripts, and long-lived processes
 
-Một interpreter có thể xử lý nhiều hành động trong cùng tiến trình. Audit việc khởi chạy `bash` hoặc `python` không đồng nghĩa ghi được từng câu lệnh bên trong script.
+An interpreter can execute many actions within a single process. Auditing the launch of `bash` or `python` does not log individual statements inside a script.
 
-Pipeline có thể khởi tạo nhiều chương trình; redirection thường do shell thực hiện. Một chuỗi người dùng nhập không nhất thiết tương ứng một record thực thi, và một record thực thi cũng không nhất thiết chứa nguyên văn chuỗi đã gõ.
+Pipelines spawn multiple programs; redirections are typically handled by the shell. One typed user string does not correspond 1:1 to one execution record, nor does an execution record necessarily contain the exact typed string.
 
-Đường dẫn script hoặc đối số chưa chứng minh chính xác nội dung script ở thời điểm chạy. Với tác vụ nhạy cảm cần thêm provenance của phiên bản triển khai hoặc bằng chứng file được quản lý.
+Script paths or arguments do not prove exact script contents at runtime. Sensitive tasks require deployment version provenance or managed file integrity evidence.
 
-### Tác vụ từ xa
+### Remote operations
 
-Một CLI quản trị cơ sở dữ liệu có thể thực hiện nhiều thao tác SQL sau khi đã khởi chạy. Lệnh gọi API cũng có thể gây thay đổi ở hệ thống khác.
+A database admin CLI can execute numerous SQL operations after launching. API CLI calls can mutate external systems.
 
-Host audit cho thấy chương trình phía client, nhưng kết luận về thay đổi phía server cần log ứng dụng, audit cơ sở dữ liệu hoặc nhật ký API tương ứng.
+Host auditing shows the client program, whereas server-side change conclusions require application logs, database audits, or corresponding API logs.
 
-### Tài khoản dịch vụ và tự động hóa
+### Service accounts and automation
 
-Cron, systemd hoặc công cụ triển khai có thể tạo tiến trình với login UID không thuộc dải người dùng, hoặc chưa thiết lập. Rule loại `auid=unset` cố ý không bao phủ toàn bộ nhóm này.
+Cron, systemd, or deployment tools may launch processes with login UIDs outside human ranges or unset. Rules like `auid=unset` exclusion intentionally omit much of this group.
 
-Một workload được người dùng khởi động thông qua service manager cũng có thể không giữ nguyên chuỗi tiến trình và login UID của phiên tương tác. Cần đối chiếu job ID, deployment ID, tài khoản workload và log điều khiển dịch vụ.
+A workload started by a human via a service manager may also drop the interactive session's process chain and login UID. Reconcile job IDs, deployment IDs, workload accounts, and service control logs.
 
-Đừng giả một service account thành người dùng cá nhân để thỏa điều kiện rule. Hãy định nghĩa identity và coverage riêng cho workload.
+Never disguise a service account as a human user just to satisfy rule filters. Define distinct identities and coverage for workloads.
 
-### Container và quyền ngoài UID root
+### Containers and non-root privileges
 
-Container dùng kernel của host và có thể có ánh xạ UID qua namespace. Một UID nhìn thấy trong container không phải lúc nào cũng tương đương UID ở host.
+Containers share the host kernel and may remap UIDs across namespaces. A UID seen inside a container does not always equal the same UID on the host.
 
-Việc cài `auditd` trong container không tự tạo miền audit kernel độc lập như một máy ảo. Cần thiết kế thu ở host và liên kết metadata container, pod hoặc workload theo thời điểm.
+Installing `auditd` inside a container does not create an isolated kernel audit domain like a VM. Collect at the host and bind point-in-time container, pod, or workload metadata.
 
-Linux capabilities và tài khoản ứng dụng đặc quyền cũng cần đánh giá riêng. Bộ lọc root là một lát cắt, không phải định nghĩa đầy đủ của mọi quyền nhạy cảm.
+Linux capabilities and privileged application accounts also need separate evaluation. Filtering on root is one slice, not a complete definition of all sensitive privileges.
 
-## 15. Bảo vệ log và dữ liệu nhạy cảm
+## 15. Protecting logs and sensitive data
 
-Command audit dễ thu phải bí mật khi chương trình nhận credential trực tiếp qua đối số. Những dữ liệu đó có thể đi vào `EXECVE`, log của công cụ nâng quyền và bản ghi phiên.
+Command audits easily capture secrets when programs accept credentials directly in arguments. Those values can land in `EXECVE`, elevation tool logs, and session recordings.
 
-Một thiết kế tốt giảm nguồn rò rỉ trước khi thêm bộ lọc:
+Good design reduces leakage sources before adding filters:
 
-- Dùng cơ chế nhận bí mật phù hợp của ứng dụng và vault, thay vì đặt token hoặc mật khẩu trực tiếp trên command line.
-- Dùng credential ngắn hạn và giới hạn quyền để giảm hậu quả nếu dữ liệu bị lộ.
-- Xem cả output, stdin, environment và file tạm trong đánh giá luồng bí mật; chuyển khỏi argv không có nghĩa tự động an toàn ở mọi nơi.
-- Phân quyền riêng cho người đọc bằng chứng, người vận hành hệ thống PAM và người quản trị máy đích.
-- Ghi lại việc tìm kiếm, mở, xuất hoặc xóa bằng chứng ở hệ thống lưu giữ.
+- Use appropriate application and vault secret-injection mechanisms rather than putting tokens or passwords on command lines.
+- Use short-lived, least-privilege credentials to reduce blast radius if leaked.
+- Review output, stdin, environment, and temp files when evaluating secret flows; moving out of argv does not make everything automatically safe.
+- Separate permissions among evidence viewers, PAM operators, and target-host administrators.
+- Audit searches, views, exports, and deletions in the evidence repository.
 
-Che dữ liệu ở giao diện không xóa bản gốc trong kho lưu trữ. Nếu giữ raw evidence và bản hiển thị đã che, cần quy định rõ ai được truy cập mỗi loại.
+Masking data in the UI does not erase originals in storage. If keeping both raw evidence and masked views, specify explicitly who can access each.
 
-Khi xuất bằng chứng cho điều tra, có thể lưu bản raw được kiểm soát, metadata nguồn, thời gian lấy và hash của gói xuất. Hash giúp phát hiện thay đổi sau khi lấy mẫu; nó không tự chứng minh log ban đầu đầy đủ hoặc chưa bị sửa trước khi xuất.
+When exporting evidence for investigations, store controlled raw copies, source metadata, export time, and package hashes. Hashes detect tampering after export; they do not prove original logs were complete or untampered prior to export.
 
-Lưu giữ nên dựa trên nhu cầu điều tra, nghĩa vụ áp dụng và loại dữ liệu thực thu. Không chọn một số ngày chung rồi coi đó là đủ cho mọi hệ thống.
+Retention should reflect investigative needs, applicable obligations, and actual collected data types. Never pick an arbitrary universal day count as sufficient for all systems.
 
-## 16. Vận hành khi log tăng mạnh hoặc đường gửi lỗi
+## 16. Operating during log spikes or forwarding failures
 
-Một thiết kế chỉ kiểm tra “dịch vụ audit đang chạy” có thể bỏ sót mất dữ liệu trên đường gửi. Cần quan sát ít nhất ba vị trí:
+Checks verifying only "audit service is running" miss data loss along the pipeline. Observe at least three points:
 
-1. Kernel có tạo và chuyển được record cho userspace không?
-2. Host có ghi và chuyển tiếp được không?
-3. Collector có tiếp nhận, ghép sự kiện và lưu truy vấn được không?
+1. Is the kernel generating and passing records to userspace?
+2. Is the host writing and forwarding them?
+3. Is the collector ingesting, correlating events, and storing them for queries?
 
-Theo [tài liệu auditctl](https://github.com/linux-audit/audit-userspace/blob/master/docs/auditctl.8), đầu ra trạng thái có thông tin backlog và lost; chế độ khóa `-e 2` cũng có tác động đến khả năng thay đổi cấu hình. Các chỉ số phải được theo dõi theo thời gian, thay vì chụp một lần rồi coi là bảo đảm lâu dài.
+Per [the auditctl documentation](https://github.com/linux-audit/audit-userspace/blob/master/docs/auditctl.8), status output shows backlog and lost counts; immutable mode `-e 2` also affects configuration mutability. Monitor metrics over time rather than taking one snapshot as permanent assurance.
 
-Ở host, kiểm tra dung lượng, độ trễ ghi, xoay vòng và cấu hình phản ứng khi thiếu đĩa. Các tùy chọn thuộc `auditd.conf` cần được chọn theo mức chịu lỗi của dịch vụ; tham khảo [tài liệu auditd.conf](https://github.com/linux-audit/audit-userspace/blob/master/docs/auditd.conf.5).
+On hosts, inspect disk space, write latency, rotation, and out-of-space reactions. `auditd.conf` settings must fit the service's fault tolerance; see [the auditd.conf documentation](https://github.com/linux-audit/audit-userspace/blob/master/docs/auditd.conf.5).
 
-Ở đường gửi, cần có:
+On the transport path, ensure:
 
-- Kết nối được xác thực và mã hóa theo cơ chế của bộ chuyển tiếp.
-- Bộ đệm đủ cho khoảng gián đoạn dự kiến và cảnh báo khi sắp đầy.
-- Xác nhận tiếp nhận phù hợp, cơ chế gửi lại và xử lý trùng.
-- Giám sát độ trễ từ event time đến ingest time.
-- Một sự kiện thử định kỳ để xác nhận khả năng tìm kiếm đầu cuối.
+- Authenticated and encrypted connections per forwarder capability.
+- Buffers sized for expected outages with near-full alerts.
+- Proper acknowledgments, retries, and deduplication.
+- Monitoring latency from event time to ingest time.
+- Periodic canary events confirming end-to-end searchability.
 
-Không đặt chính sách “mất log thì dừng mọi thứ” hoặc “cứ tiếp tục dù mất bao lâu” mà chưa đánh giá tác động. Với từng cấp tài nguyên, cần quyết định có cho mở phiên mới, tiếp tục phiên cũ hay kích hoạt đường khẩn cấp khi bằng chứng không còn được thu đầy đủ.
+Never blindly enforce "halt everything on log loss" or "keep running regardless of loss" without impact assessment. For each asset tier, decide whether new sessions are allowed, existing sessions continue, or emergency paths activate when full evidence capture fails.
 
-Đối với break-glass, vẫn phải ghi nhận người dùng, lý do, thời điểm, phạm vi và phần bằng chứng bị thiếu; sau đó đối soát và thu hồi hoặc luân chuyển credential theo quy trình. Tính khẩn cấp không làm khoảng trống audit trở thành không đáng quan tâm.
+For break-glass, still record user, reason, timestamp, scope, and missing evidence windows; then reconcile and revoke or rotate credentials per workflow. Urgency does not make audit gaps negligible.
 
-## 17. Ma trận nghiệm thu và xử lý lỗi
+## 17. Acceptance matrix and troubleshooting
 
-### 17.1. Các tình huống nên có trong lab
+### 17.1. Scenarios to include in a lab
 
-| Tình huống | Bằng chứng kỳ vọng | Sai lầm cần phát hiện |
-| --- | --- | --- |
-| Người dùng chạy lệnh root được phép | Event sudo và event thực thi liên kết được với actor | Chỉ nhìn thấy root, mất danh tính gốc |
-| Yêu cầu sudo bị từ chối | Log quyết định từ chối | Đòi có event chương trình root dù không chạy |
-| Chương trình khởi chạy rồi trả mã lỗi | Có bằng chứng thực thi, kết quả được phân biệt | Đổi `success=yes` thành thành công nghiệp vụ |
-| Shell builtin | Coverage được mô tả đúng, có nguồn bổ sung nếu cần | Kỳ vọng một exec event cho mọi câu lệnh |
-| Chạy bằng tài khoản ứng dụng không root | Được thu bởi phạm vi đã thiết kế hoặc ghi rõ ngoài phạm vi | Tuyên bố rule root bao phủ tất cả |
-| Workload có auid unset | Có thiết kế workload riêng hoặc ngoại lệ có chủ sở hữu | Loại khỏi rule rồi quên hoàn toàn |
-| Mất kết nối collector | Có cảnh báo, buffer và chính sách phiên xác định | Local có log nên cho rằng kho trung tâm đầy đủ |
-| Argument dài hoặc có ký tự đặc biệt | Parser giữ đúng dữ liệu và ghép đủ record | Cắt chuỗi, tách field sai, mất đối số |
-| Hai host có cùng serial hoặc UID | Không gộp nhầm actor hay sự kiện | Dùng serial hoặc UID làm khóa toàn cục |
+| Scenario | Expected evidence | Mistake to detect |
+|---|---|---|
+| User runs permitted root command | `sudo` event and execution event link to actor | Seeing only root, losing origin identity |
+| Denied `sudo` request | Denial decision log | Expecting a root execution event even though nothing ran |
+| Program launches then exits non-zero | Execution evidence, outcome distinguished | Misreading `success=yes` as business success |
+| Shell builtin | Coverage accurately documented, supplemental sources if needed | Expecting an exec event for every shell statement |
+| Runs under non-root application account | Captured by designed scope or documented out of scope | Claiming root rules cover everything |
+| Workload with `auid` unset | Dedicated workload design or owned exception | Excluding from rules and forgetting entirely |
+| Collector disconnect | Alert, buffering, and defined session policy | Assuming local logs mean central store is complete |
+| Long arguments or special characters | Parser preserves data and assembles records | Truncation, bad field splitting, dropped arguments |
+| Two hosts share serial or UID | Actors and events never conflated | Using serial or UID as global key |
 
-Không cần thử bằng hành vi phá hoại. Các tình huống bị từ chối, mất collector hoặc thiếu đĩa nên được mô phỏng có kiểm soát trên lab theo kế hoạch khôi phục.
+Do not test with destructive actions. Denials, collector loss, or disk exhaustion should be simulated safely in labs with recovery plans.
 
-### 17.2. Không tìm thấy sự kiện thực thi
+### 17.2. Execution event not found
 
-Kiểm tra lần lượt:
+Check in sequence:
 
-1. Thời gian truy vấn, múi giờ và nguồn dữ liệu có đúng không?
-2. Lệnh thử có thực thi chương trình ngoài hay là builtin?
-3. Lệnh có đi qua đường nâng quyền và đạt điều kiện `euid` của rule không?
-4. Login UID có đúng dải và đã được thiết lập không?
-5. ABI và syscall thực tế có được bao phủ không?
-6. Rule runtime có tồn tại; có rule loại trừ hoặc thiết lập ngăn thu trước đó không?
-7. Kernel, audit daemon, bộ chuyển tiếp và collector có báo mất record không?
+1. Are query window, timezone, and data source right?
+2. Did the test command execute an external program or a builtin?
+3. Did it go through elevation and meet the rule's `euid` filter?
+4. Is login UID set and within range?
+5. Are the actual ABI and syscall covered?
+6. Is the rule loaded at runtime; did an earlier exclusion rule or setting block capture?
+7. Did kernel, audit daemon, forwarder, or collector report dropped records?
 
-Không giải quyết bằng cách nới toàn bộ điều kiện hoặc xóa các rule khác trước khi biết nguyên nhân.
+Never solve missing events by loosening all filters or deleting other rules before finding the root cause.
 
-### 17.3. Có event nhưng không quy được về người
+### 17.3. Event exists but cannot be attributed to a person
 
-Đối chiếu tài khoản dùng chung, PAM stack ở điểm vào, metadata của cổng truy cập, login UID và sự đồng bộ thời gian.
+Reconcile shared accounts, entry-point PAM stacks, access gateway metadata, login UID, and clock synchronization.
 
-Nếu log lịch sử không đủ, kết quả điều tra phải ghi nhận mức độ không chắc chắn. Sửa cấu hình hiện tại không phục hồi được một ánh xạ danh tính đã mất trong quá khứ.
+If historical logs are insufficient, investigation findings must state the uncertainty level. Fixing current configuration cannot recover lost historical identity mappings.
 
-### 17.4. Dữ liệu quá nhiều
+### 17.4. Excessive data volume
 
-Đo nguồn sinh nhiều sự kiện trước khi thay đổi phạm vi. Có thể cần tách tương tác người dùng và workload, điều chỉnh rule chồng lấn hoặc xử lý truy vấn hiệu quả hơn.
+Measure high-volume generators before changing scope. You may need to separate interactive users from workloads, tune overlapping rules, or optimize queries.
 
-Không bỏ một nhóm sự kiện chỉ vì nó có khối lượng lớn nếu đó chính là phần rủi ro đã cam kết thu. Mọi thu hẹp coverage cần ghi rõ tác động và người chịu trách nhiệm.
+Never drop an entire event class solely because it is noisy if that class represents committed risk coverage. All coverage reductions require documented impact and accountable owners.
 
-## 18. Tình huống thực hành tổng hợp
+## 18. Comprehensive practical scenario
 
-Đội vận hành cấp cho An quyền JIT vào `app-linux-01` để kiểm tra dịch vụ trong khoảng bảo trì. SOC phát hiện một chương trình ngoài danh sách tác vụ dự kiến được chạy với quyền root.
+Operations granted An JIT access to `app-linux-01` to inspect services during a maintenance window. SOC detects a program outside the planned task list executed as root.
 
-Bằng chứng hiện có gồm:
+Available evidence:
 
-- Request PAM ghi actor của An, host, ticket và cửa sổ quyền.
-- Log phiên có thời điểm mở kết nối và mã phiên riêng.
-- Linux Audit ghi executable, login UID 1001, effective UID root và audit session ID.
-- Log sudo ghi tài khoản yêu cầu và tài khoản đích.
-- Collector nhận được raw event cùng các record bổ sung.
-- Log dịch vụ ghi một thay đổi trạng thái sau đó.
+- PAM request recording An's actor ID, host, ticket, and access window.
+- Session logs with connection start time and gateway session ID.
+- Linux Audit recording executable, login UID 1001, effective UID root, and audit session ID.
+- `sudo` log recording requesting account and target account.
+- Collector received raw event and accompanying records.
+- Service log recording a subsequent state change.
 
-Cách phân tích phù hợp là xác minh từng liên kết, đối chiếu lệnh với phạm vi phê duyệt, rồi kiểm tra tác động thực tế. Việc lệnh chạy trong cửa sổ JIT không tự làm nó hợp lệ; JIT giới hạn thời gian quyền, còn phạm vi công việc vẫn phải được kiểm soát.
+Proper analysis verifies each link, compares the command against approved scope, and checks actual impact. Running within the JIT window does not validate the command; JIT bounds duration, while task scope must still be governed.
 
-Nếu một record cho thấy chương trình đã khởi chạy nhưng chưa có nguồn xác nhận kết quả, báo cáo nên nói “đã ghi nhận thực thi chương trình với quyền root”. Chỉ kết luận “đã thay đổi cấu hình thành công” khi có bằng chứng hỗ trợ cho thay đổi đó.
+If a record shows the program launched without outcome-confirming sources, report "program execution as root observed." Conclude "configuration successfully changed" only when supporting evidence confirms the change.
 
-Một hồ sơ bàn giao lab đạt yêu cầu nên có phạm vi đã chọn, cấu hình nguồn, rule runtime, sự kiện thử raw, bản diễn giải, ánh xạ actor và phiên, kết quả tại collector, cùng những giới hạn còn lại. Hồ sơ này cho phép người khác tái kiểm tra bằng chứng thay vì chỉ tin vào ảnh chụp “audit enabled”.
+An acceptable lab handover file includes chosen scope, source configs, runtime rules, raw test events, interpretations, actor/session mappings, collector results, and remaining limitations. This enables independent verification rather than trusting a screenshot saying "audit enabled."
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao `auid=1001` và `euid=0` có giá trị hơn một dòng chỉ ghi “root chạy lệnh”?
-2. Vì sao đặt `pam_loginuid` ở sai điểm chuyển quyền có thể làm hỏng truy vết?
-3. Điều gì nằm ngoài phạm vi của rule có `euid=0` và `auid>=1000`?
-4. Một chương trình trả mã 1 có thể vẫn có sự kiện thực thi `success=yes` không?
-5. Vì sao một root shell không làm xuất hiện `execve` cho mọi builtin bên trong?
-6. Phải bổ sung dữ liệu nào để liên kết event Linux với ticket PAM đáng tin cậy?
-7. Nếu host vẫn có audit log nhưng collector không nhận trong 20 phút, bằng chứng nào đang thiếu?
-8. Vì sao hash của gói log xuất ra không chứng minh toàn bộ lịch sử trên host là đầy đủ?
+1. Why are `auid=1001` and `euid=0` more valuable than a line merely stating "root ran command"?
+2. Why can placing `pam_loginuid` at the wrong privilege-switching point break traceability?
+3. What falls outside the scope of a rule filtering `euid=0` and `auid>=1000`?
+4. Can a program returning exit code 1 still produce an execution event with `success=yes`?
+5. Why does a root shell not generate `execve` events for internal shell builtins?
+6. What additional data is needed to reliably link Linux events to PAM tickets?
+7. If a host still holds local audit logs while the collector receives nothing for 20 minutes, what evidence is missing?
+8. Why does hashing an exported log bundle fail to prove total host history is complete?
 
-Khi trả lời, cần chỉ ra nguồn bằng chứng và giới hạn của từng kết luận. Năng lực quan trọng của command audit là biết chính xác điều gì đã được quan sát, điều gì mới chỉ được suy ra và điều gì vẫn chưa có dữ liệu để xác nhận.
+When answering, cite evidence sources and conclusion boundaries. The core skill in command auditing is knowing precisely what was observed, what is merely inferred, and what still lacks confirming data.

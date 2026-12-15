@@ -1,12 +1,12 @@
-# Composite role — Vai trò tổng hợp trong RBAC
+# Composite Role — Composite Roles in RBAC
 
-> **Chương:** RBAC nền tảng  
+> **Chapter:** RBAC Fundamentals  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Thiết kế **composite role** để tái sử dụng nhiều vai trò/quyền mà vẫn bảo đảm quyền tối thiểu, tách biệt nhiệm vụ, phạm vi tenant và đối tượng, kiểm soát chính sách ở server.
+> **Focus:** Designing **composite roles** to reuse multiple roles/permissions while preserving least privilege, separation of duties, tenant and object scope, and server-side policy control.
 
-Một ứng dụng quản lý dự án có vai trò `document_editor` (đọc và sửa tài liệu dự án) và `report_viewer` (xem báo cáo dự án). Người phụ trách dự án thường cần **cả hai nhóm quyền**. Nếu tạo bản sao thủ công toàn bộ permission cho mỗi vai trò mới, chính sách dễ trùng lặp và lệch nhau khi thêm hoặc thu hồi quyền.
+A project management application has a `document_editor` role (read and edit project documents) and a `report_viewer` role (view project reports). A project lead usually needs **both permission groups**. Manually duplicating every permission into each new role causes policies to overlap and drift when permissions are added or revoked.
 
-Một cách tổ chức là định nghĩa:
+One way to organize this is to define:
 
 ~~~text
 project_lead (composite role)
@@ -14,23 +14,23 @@ project_lead (composite role)
   └── report_viewer
 ~~~
 
-Người dùng có `project_lead` được hưởng **các quyền thành phần được khai báo**, trong **phạm vi hợp lệ của assignment**, nhưng **không tự động được** `report.export`, `document.delete` hoặc quyền ở tenant khác. Đây là lợi ích chính và cũng là rủi ro lớn nhất của composite role: một thay đổi ở vai trò con có thể làm **mở rộng quyền hiệu lực** của nhiều người dùng mà không cần sửa từng assignment.
+Users with `project_lead` receive **the declared component permissions** within the **valid scope of their assignment**, yet **do not automatically receive** `report.export`, `document.delete`, or permissions in another tenant. This is both the main benefit and the biggest risk of composite roles: a change to a child role can **expand the effective permissions** of many users without editing individual assignments.
 
-Trong RBAC (*Role-Based Access Control*), thuật ngữ **composite role** thường chỉ **vai trò được cấu thành từ các vai trò khác** hoặc một **role bundle** nhằm tái sử dụng chính sách. Cách đặt tên, quy tắc kế thừa và semantics cụ thể **phụ thuộc vào sản phẩm hoặc policy engine**; không nên mặc định mọi hệ thống RBAC đều có một định nghĩa composite role giống nhau.
+In RBAC (*Role-Based Access Control*), the term **composite role** typically refers to **a role composed of other roles** or a **role bundle** for policy reuse. Naming, inheritance rules, and exact semantics **depend on the product or policy engine**; never assume every RBAC system shares the exact same definition of a composite role.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt role đơn, composite role, role hierarchy và một user có nhiều role assignments.
-- Tính **effective permissions** từ các role được ghép mà không bỏ qua tenant, project, object hoặc context.
-- Hiểu rủi ro **permission amplification**, wildcard, chu trình kế thừa, privilege escalation và **separation of duties (SoD)**.
-- Viết policy minh họa bằng TypeScript/SQL, từ role resolution đến quyết định `ALLOW`/`DENY` ở server.
-- Thiết kế quy trình tạo, sửa, cấp, thu hồi và kiểm thử composite role an toàn.
+- Distinguish a simple role, composite role, role hierarchy, and a user holding multiple role assignments.
+- Compute **effective permissions** from composed roles without dropping tenant, project, object, or context checks.
+- Understand risks of **permission amplification**, wildcards, inheritance cycles, privilege escalation, and **separation of duties (SoD)**.
+- Write illustrative policies in TypeScript/SQL from role resolution to server-side `ALLOW`/`DENY` decisions.
+- Design safe workflows to create, modify, assign, revoke, and test composite roles.
 
-## 1. Composite role là gì?
+## 1. What Is a Composite Role?
 
-Composite role là **vai trò tổng hợp** với quyền hiệu lực được suy từ một hoặc nhiều vai trò thành phần. Thay vì gán từng permission độc lập, người quản trị gán một role ở mức nghiệp vụ.
+A composite role is a **composed role** whose effective permissions derive from one or more component roles. Instead of assigning individual permissions separately, an administrator assigns a single business-level role.
 
-Ví dụ:
+Example:
 
 ~~~text
 document_viewer   -> document.read
@@ -41,44 +41,44 @@ report_exporter   -> report.read, report.export
 project_lead      -> document_editor + report_viewer
 ~~~
 
-Trong ví dụ này:
+In this example:
 
 ~~~text
 effectivePermissions(project_lead) =
   { document.read, document.update, report.read }
 ~~~
 
-**Không có `report.export`** vì `project_lead` không bao gồm `report_exporter`, và cũng không có chính sách cho phép export theo cách khác.
+**`report.export` is absent** because `project_lead` does not include `report_exporter`, and no other policy grants export.
 
-Composite role thường được biểu diễn bằng **quan hệ role → role**. Hệ thống có thể cho phép role tổng hợp có cả **permission trực tiếp** lẫn **vai trò thành phần**. Mục đích là tái sử dụng, làm rõ trách nhiệm và giảm lặp trong cấu hình RBAC.
+Composite roles are typically represented via a **role → role relationship**. A system may let a composite role carry both **direct permissions** and **included roles**. The goal is reuse, clearer responsibilities, and less duplication in RBAC configuration.
 
-**Composite role không phải là một cơ chế tự cấp mọi quyền.** Một user phải có assignment hợp lệ; một role phải có quan hệ thành phần được định nghĩa rõ; quyền tổng hợp vẫn cần qua kiểm tra đối tượng và ngữ cảnh ở PDP.
+**A composite role is not a mechanism that auto-grants every permission.** A user must have a valid assignment; a role must have clearly defined component relations; and aggregated permissions must still pass object and context checks at the PDP.
 
-### Những khái niệm dễ nhầm
+### Easily Confused Concepts
 
-| Khái niệm | Ví dụ | Khác biệt chính |
+| Concept | Example | Key Difference |
 |---|---|---|
-| **Role đơn** | `report_viewer` | Tập permission trực tiếp |
-| **Composite role** | `project_lead` bao gồm `document_editor` và `report_viewer` | Một role dùng lại nhiều role khác |
-| **Nhiều role assignments** | User được gán riêng `document_editor` và `report_viewer` | User có nhiều assignment; không nhất thiết tồn tại role tổng hợp |
-| **Role hierarchy** | `senior_editor` kế thừa `editor` | Quan hệ cấp bậc có thể mang ngữ nghĩa “role cao bao gồm quyền role thấp” |
-| **Permission** | `document.update` | Khả năng yêu cầu một action cụ thể |
-| **Policy condition** | `ownerId=user.id` và `locked=false` | Điều kiện cần để permission thực sự dẫn tới ALLOW |
+| **Simple role** | `report_viewer` | Direct permission set |
+| **Composite role** | `project_lead` includes `document_editor` and `report_viewer` | One role reuses multiple other roles |
+| **Multiple role assignments** | User is separately assigned `document_editor` and `report_viewer` | User holds multiple assignments; no composite role necessarily exists |
+| **Role hierarchy** | `senior_editor` inherits `editor` | Hierarchical relation that may carry "higher role includes lower role's permissions" semantics |
+| **Permission** | `document.update` | Capability to request a specific action |
+| **Policy condition** | `ownerId=user.id` and `locked=false` | Condition required for a permission to actually yield ALLOW |
 
-Một composite role có thể được xây bằng cơ chế role hierarchy của engine, nhưng **role hierarchy là một mô hình quan hệ tổng quát hơn**, không nhất thiết là “gói nhiều vai trò” theo ngữ nghĩa sản phẩm. Khi review chính sách, phải xác định **hệ thống thực tế tính quyền bằng cách nào**, thay vì chỉ dựa vào tên role.
+A composite role can be built using an engine's role hierarchy mechanism, yet **role hierarchy is a more general relational model**, not necessarily a product's "role bundle" semantics. When reviewing policies, determine **how the system actually computes permissions** rather than relying solely on role names.
 
-## 2. Biểu diễn composite role trong mô hình RBAC
+## 2. Representing Composite Roles in the RBAC Model
 
-Một RBAC cơ bản có thể có:
+A basic RBAC model may include:
 
-- `U`: tập subject (user/service).
-- `R`: tập role.
-- `P`: tập permission (thường gắn resource type + action).
-- `UA`: quan hệ gán user–role trong một phạm vi.
-- `PA`: quan hệ gán role–permission.
-- `RC`: quan hệ composite role bao gồm role thành phần.
+- `U`: set of subjects (users/services).
+- `R`: set of roles.
+- `P`: set of permissions (typically binding resource type + action).
+- `UA`: user–role assignment relation within a scope.
+- `PA`: role–permission assignment relation.
+- `RC`: composite-role inclusion relation linking to component roles.
 
-Với mô hình **hợp quyền (union)** thường gặp, tập quyền tiềm năng là:
+Under the common **permission union** model, potential permissions are:
 
 ~~~text
 permissions(role) =
@@ -87,42 +87,42 @@ permissions(role) =
 
 effectivePermissions(user, scope) =
   UNION permissions(role)
-  với mỗi assignment còn hiệu lực, đúng user và đúng scope
+  for each active assignment matching user and scope
 ~~~
 
-Sau đó, **quyết định cấp quyền thực tế** mới được tính bằng việc kiểm tra action và điều kiện:
+Afterward, the **actual authorization decision** is evaluated by checking the action and conditions:
 
 ~~~text
 ALLOW(subject, action, resource, context)
-  nếu:
-    user/session hợp lệ
-    AND membership còn hiệu lực
-    AND resource thuộc tenant/phạm vi cho phép
-    AND action có trong effectivePermissions hợp lệ
-    AND các điều kiện object/ABAC/SoD bắt buộc đều thỏa
-    AND không có quy tắc chặn có hiệu lực
-  ngược lại: DENY
+  if:
+    valid user/session
+    AND active membership
+    AND resource belongs to permitted tenant/scope
+    AND action is in valid effectivePermissions
+    AND all mandatory object/ABAC/SoD conditions hold
+    AND no blocking rule applies
+  otherwise: DENY
 ~~~
 
-**Điểm đặc biệt:** Tổng hợp permission là một bước **tính quyền tiềm năng**, chưa phải quyết định cuối cùng `ALLOW`. Ví dụ, `document.update` có trong composite role nhưng owner không khớp hoặc tài liệu bị khóa thì vẫn phải `DENY`.
+**Key point:** Aggregating permissions is a step for **computing potential permissions**, not the final `ALLOW` decision. For instance, `document.update` is inside the composite role, yet if the owner does not match or the document is locked, the result must still be `DENY`.
 
-### Union có phải semantics bắt buộc?
+### Is Union Mandatory Semantics?
 
-Không. Một số hệ thống có các rule “phải đồng thời có role A và role B”, các điều kiện ưu tiên DENY, hoặc policy engine biểu diễn quyền bằng quan hệ phức tạp. Những trường hợp này là **điều kiện policy bổ sung**, không nhất thiết là composite role theo phép union đơn giản.
+No. Some systems require "must simultaneously hold role A and role B," enforce deny-overrides conditions, or express privileges via complex relational policy engines. Those are **additional policy conditions**, not necessarily simple-union composite roles.
 
-Hãy viết rõ:
+Explicitly document:
 
-- Role thành phần **đóng góp permission nào**?
-- Quan hệ bao gồm role có được đệ quy không?
-- Các giới hạn của mỗi role có được giữ nguyên không?
-- Quy tắc DENY hoặc SoD được kết hợp theo thuật toán nào?
-- Scope của composite có “lan” xuống các role con không và được định nghĩa chính xác thế nào?
+- Which permissions do component roles **contribute**?
+- Is role inclusion recursive?
+- Are restrictions on each role preserved?
+- Which combining algorithm merges DENY or SoD rules?
+- Does a composite's scope "propagate" down to child roles, and how is it defined?
 
-Nếu engine chỉ cộng **tên permission** nhưng bỏ các điều kiện cũ gắn với role con, composite có thể làm lộ quyền ngoài ý muốn. Đây là lý do permission và policy constraint cần được mô hình hóa rõ.
+If an engine adds **permission names** while dropping old constraints attached to child roles, a composite can leak unintended privileges. This is why permissions and policy constraints must be modeled explicitly.
 
-## 3. Ví dụ xuyên suốt: composite role trong SaaS đa tenant
+## 3. Running Example: Composite Roles in Multi-Tenant SaaS
 
-Nền tảng quản lý dự án hỗ trợ các action:
+A project management platform supports these actions:
 
 ~~~text
 document.read
@@ -134,20 +134,20 @@ invoice.submit
 invoice.approve
 ~~~
 
-Các role:
+Roles:
 
-| Role | Permission trực tiếp | Vai trò |
+| Role | Direct Permissions | Function |
 |---|---|---|
-| `document_viewer` | `document.read` | Xem tài liệu |
-| `document_editor` | `document.read`, `document.update` | Chỉnh sửa nội dung theo điều kiện |
-| `report_viewer` | `report.read` | Xem báo cáo |
-| `report_exporter` | `report.read`, `report.export` | Xuất dữ liệu báo cáo |
-| `invoice_creator` | `invoice.submit` | Gửi hóa đơn để phê duyệt |
-| `invoice_approver` | `invoice.approve` | Phê duyệt hóa đơn được phân công |
-| `project_lead` | Không có permission trực tiếp | Gồm `document_editor` + `report_viewer` |
-| `finance_operator` | Không có permission trực tiếp | Gồm `report_exporter` + `invoice_creator` |
+| `document_viewer` | `document.read` | View documents |
+| `document_editor` | `document.read`, `document.update` | Edit content under policy conditions |
+| `report_viewer` | `report.read` | View reports |
+| `report_exporter` | `report.read`, `report.export` | Export report data |
+| `invoice_creator` | `invoice.submit` | Submit invoices for approval |
+| `invoice_approver` | `invoice.approve` | Approve assigned invoices |
+| `project_lead` | No direct permissions | Includes `document_editor` + `report_viewer` |
+| `finance_operator` | No direct permissions | Includes `report_exporter` + `invoice_creator` |
 
-Giả sử:
+Suppose:
 
 ~~~text
 Tenant t1 / Project p1:
@@ -169,83 +169,83 @@ Resources:
   rep11: tenant=t2, project=p1, classification=internal
 ~~~
 
-Các kết quả minh họa:
+Illustrative outcomes:
 
-| Yêu cầu | Quyền tiềm năng | Decision cuối | Lý do |
+| Request | Potential Permission | Final Decision | Reason |
 |---|---|---|---|
-| `u17` đọc `doc42` | Có `document.read` trong `project_lead` | `ALLOW` | Cùng tenant/project, role còn hiệu lực |
-| `u17` sửa `doc42` | Có `document.update` | `ALLOW` | Owner và draft chưa khóa |
-| `u17` sửa `doc43` | Có `document.update` | `DENY` | Không phải owner |
-| `u17` đọc `rep10` | Có `report.read` | `ALLOW` | Thuộc project p1 của t1 |
-| `u17` export `rep10` | Không có `report.export` | `DENY` | Composite không gồm exporter |
-| `u17` sửa `doc44` | Assignment `document_viewer` ở p2 | `DENY` | Không có update trong p2 |
-| `u17` đọc `rep11` | Có `report_viewer` tại t2/p1 | `ALLOW` | Scope đúng t2/p1 |
-| `u17` sửa tài liệu t2/p1 | Không có `document.update` ở t2 | `DENY` | Không dùng quyền t1 để thao tác t2 |
-| `u17` xóa `doc42` | Không có `document.delete` | `DENY` | Update không bao gồm delete |
+| `u17` reads `doc42` | Has `document.read` in `project_lead` | `ALLOW` | Same tenant/project, active role |
+| `u17` edits `doc42` | Has `document.update` | `ALLOW` | Owner and unlocked draft |
+| `u17` edits `doc43` | Has `document.update` | `DENY` | Not the owner |
+| `u17` reads `rep10` | Has `report.read` | `ALLOW` | Belongs to project p1 of t1 |
+| `u17` exports `rep10` | Lacks `report.export` | `DENY` | Composite does not include exporter |
+| `u17` edits `doc44` | `document_viewer` assignment in p2 | `DENY` | No update permission in p2 |
+| `u17` reads `rep11` | Has `report_viewer` in t2/p1 | `ALLOW` | Exact scope t2/p1 |
+| `u17` edits document in t2/p1 | No `document.update` in t2 | `DENY` | Cannot use t1 permissions in t2 |
+| `u17` deletes `doc42` | Lacks `document.delete` | `DENY` | Update does not imply delete |
 
-Bảng cho thấy **tên role giống nhau không bảo đảm quyền ở mọi nơi**, và **permission hiện diện cũng chưa đủ** nếu object/context không thỏa.
+The table shows that **identical role names do not guarantee permissions everywhere**, and **having a permission is still insufficient** if object/context checks fail.
 
-## 4. Composite role khác role hierarchy và nhiều assignment ra sao?
+## 4. How Composite Roles Differ from Role Hierarchies and Multiple Assignments
 
-Xét ba cách cho `u17` được đọc báo cáo và sửa tài liệu:
+Consider three ways to let `u17` read reports and edit documents:
 
 ~~~text
-A. Gán riêng nhiều role:
+A. Assign multiple roles separately:
    u17 -> document_editor@t1/p1
    u17 -> report_viewer@t1/p1
 
-B. Dùng composite:
+B. Use a composite:
    u17 -> project_lead@t1/p1
    project_lead -> document_editor + report_viewer
 
-C. Dùng role hierarchy:
+C. Use a role hierarchy:
    senior_editor -> editor
-   senior_editor có các permission cao hơn editor
+   senior_editor has higher permissions than editor
 ~~~
 
-Ở thời điểm hiện tại, A và B có thể tạo **cùng tập permission**, nhưng **khác quản trị**:
+At the current moment, A and B can produce **the same permission set**, yet differ **administratively**:
 
-| Khía cạnh | Hai assignment riêng | Composite role |
+| Aspect | Two Separate Assignments | Composite Role |
 |---|---|---|
-| Cấp quyền cho user | Gán từng role | Gán một role tổng hợp |
-| Thu hồi | Thu hồi từng assignment | Thu hồi composite có thể loại các quyền từ composite |
-| Thay đổi tập quyền | Sửa role thành phần có thể ảnh hưởng người dùng được gán role đó | Sửa role thành phần cũng **lan sang các composite** tham chiếu |
-| Giải thích quyền | Phải liệt kê assignment của user | Phải mở rộng được chuỗi role thành phần |
-| Rủi ro | Nhiều assignment khó rà soát | Quyền kế thừa gián tiếp dễ bị bỏ sót |
+| Granting access to a user | Assign each role individually | Assign one composite role |
+| Revocation | Revoke each assignment | Revoking the composite can remove permissions coming from the composite |
+| Modifying permission sets | Editing a component role affects users assigned that role | Editing a component role also **propagates to referencing composites** |
+| Explaining access | Must list the user's assignments | Must expand the chain of component roles |
+| Risk | Many assignments are hard to audit | Indirectly inherited privileges are easy to overlook |
 
-Role hierarchy thường có quan hệ **senior/junior role**, và từng triển khai có thể dùng cơ chế đó để xây composite. Tuy nhiên, một role mang tên `project_lead` không mặc nhiên “cao cấp hơn” mọi role con về nghĩa tổ chức; nó chỉ chứa **các quyền được định nghĩa**.
+Role hierarchies typically reflect **senior/junior role** relations, and an implementation may use that mechanism to build composites. Still, a role named `project_lead` is not automatically organizationally "superior" to every child role; it simply contains **the defined permissions**.
 
-### Thu hồi một composite role không phải lúc nào cũng thu hồi một quyền
+### Revoking a Composite Role Does Not Always Revoke a Permission
 
-Nếu `u17` vừa có:
+If `u17` holds both:
 
 ~~~text
 project_lead@t1/p1
 report_viewer@t1/p1
 ~~~
 
-và quản trị viên thu hồi `project_lead`, `u17` **vẫn còn** `report.read` qua assignment `report_viewer` độc lập. Hệ thống không thể kết luận một permission đã bị thu hồi chỉ vì một nguồn grant biến mất; phải xem **tất cả nguồn quyền hiệu lực còn lại**.
+and an administrator revokes `project_lead`, `u17` **still retains** `report.read` through the standalone `report_viewer` assignment. The system cannot conclude a permission was revoked merely because one grant source disappeared; it must inspect **all remaining effective permission sources**.
 
-## 5. Scope của composite: tenant, project và resource
+## 5. Composite Scope: Tenant, Project, and Resource
 
-Một composite role phải đi kèm **phạm vi assignment** rõ ràng. Ví dụ:
+A composite role must carry an explicit **assignment scope**. Example:
 
 ~~~text
 grant(user=u17, role=project_lead, tenant=t1, project=p1)
 ~~~
 
-Nếu role bao gồm `document_editor` và `report_viewer`, các quyền kế thừa phải được sử dụng **trong scope t1/p1**, không lan sang mọi dự án trong t1, càng không lan sang tenant t2.
+If the role includes `document_editor` and `report_viewer`, inherited permissions must be exercised **within scope t1/p1**, not across every project in t1, and certainly not across tenant t2.
 
-### Phạm vi theo cấp
+### Scopes by Level
 
-| Scope | Ý nghĩa | Không suy ra |
+| Scope | Meaning | Does Not Imply |
 |---|---|---|
-| `tenant=t1, project=p1` | Quyền trên resource thuộc p1 của t1 | Project p2, tenant t2 |
-| `tenant=t1, project=null` | Quyền toàn tenant t1 **nếu policy cho phép scope tenant** | Tất cả tenant |
-| `resource=doc42` | Grant cấp đối tượng cho tài liệu doc42 | Mọi tài liệu cùng project |
-| `organization-wide` | Chỉ dùng khi sản phẩm thiết kế scope toàn tổ chức rõ ràng | Tự động bypass kiểm tra tenant |
+| `tenant=t1, project=p1` | Access to resources in p1 of t1 | Project p2, tenant t2 |
+| `tenant=t1, project=null` | Access across tenant t1 **if policy allows tenant scope** | All tenants |
+| `resource=doc42` | Object-level grant for doc42 | All documents in the same project |
+| `organization-wide` | Use only when the product explicitly designs org-wide scope | Automatic bypass of tenant checks |
 
-Điều kiện cơ bản:
+Basic matching condition:
 
 ~~~text
 assignment.subjectId = subject.id
@@ -257,25 +257,25 @@ AND (
 )
 ~~~
 
-Ở đây `projectId=null` có nghĩa **tenant-wide** *theo hợp đồng của hệ thống minh họa*. Không mặc định null là toàn tenant trong mọi hệ thống; null có thể có nghĩa chưa cấu hình, và nếu như vậy phải từ chối thay vì tự mở rộng quyền.
+Here `projectId=null` means **tenant-wide** *by contract of the illustrative system*. Never assume null means tenant-wide in every system; null might mean unconfigured, in which case you must deny rather than silently broaden permissions.
 
-### Dữ liệu từ client không phải phạm vi quyền
+### Client-Supplied Data Is Not an Authorization Scope
 
-Client có thể gửi `tenantId=t1` và `projectId=p1`, nhưng server phải đối chiếu:
+A client may send `tenantId=t1` and `projectId=p1`, yet the server must verify:
 
-- Tenant thực tế của resource từ database.
-- Project thực tế của resource từ database.
-- Scope assignment đang hoạt động của subject.
-- Role đã được cấp trong đúng tenant/project.
-- Các điều kiện ABAC và quan hệ owner/group.
+- Actual tenant of the resource from the database.
+- Actual project of the resource from the database.
+- Active assignment scope of the subject.
+- Role granted in the right tenant/project.
+- ABAC conditions and owner/group relationships.
 
-Nếu chỉ dùng các ID trong route làm bằng chứng về scope, API rất dễ mắc BOLA/IDOR khi người gọi thay ID đối tượng.
+Using route IDs alone as proof of scope leaves APIs vulnerable to BOLA/IDOR when a caller swaps object IDs.
 
-## 6. Composite role và nguyên tắc quyền tối thiểu
+## 6. Composite Roles and the Least Privilege Principle
 
-Composite làm việc cấp quyền thuận tiện, nhưng **không phải cứ gom nhiều role là tốt**.
+Composites make provisioning convenient, but **bundling more roles is not automatically better**.
 
-Ví dụ:
+Example:
 
 ~~~text
 project_lead:
@@ -283,9 +283,9 @@ project_lead:
   report_viewer
 ~~~
 
-Có thể phù hợp vì người phụ trách dự án cần sửa tài liệu và xem báo cáo.
+This can fit well because a project lead needs to edit documents and view reports.
 
-Nhưng:
+However:
 
 ~~~text
 project_lead:
@@ -295,22 +295,22 @@ project_lead:
   tenant_admin
 ~~~
 
-có thể vượt nhu cầu thực tế, đặc biệt khi các role con mang quyền nhạy cảm như export hàng loạt, phê duyệt chi tiền hay quản lý user.
+likely exceeds actual need, especially when child roles carry sensitive permissions like bulk export, approving payouts, or managing users.
 
-**Least privilege (quyền tối thiểu)** yêu cầu:
+**Least privilege** requires:
 
-1. Composite chỉ bao gồm **những role cần cho công việc xác định**.
-2. Mỗi role con chỉ chứa **những action cần thiết**.
-3. Scope của assignment đủ hẹp theo tenant, project và khi cần theo resource.
-4. Điều kiện owner/status/locked/approval/MFA vẫn được áp dụng sau khi hợp quyền.
-5. Quyền mới không tự được mở cho role tổng hợp ngoài chủ đích.
-6. Các quyền nhạy cảm có thể dùng grant có thời hạn và phê duyệt riêng thay vì kế thừa từ composite thường dùng.
+1. A composite includes **only the roles needed for a defined job**.
+2. Each child role contains **only the necessary actions**.
+3. Assignment scope is tightly constrained to tenant, project, and resource when needed.
+4. Owner/status/locked/approval/MFA conditions still apply after permission union.
+5. New permissions are not unintentionally opened to composite roles.
+6. Sensitive permissions can use time-bound grants with separate approval instead of inheriting from common composites.
 
-Một composite role nên được review bằng **tập quyền hiệu lực sau mở rộng đệ quy**, không chỉ danh sách tên role thành phần.
+A composite role should be reviewed by its **recursively expanded effective permissions**, not merely the list of component role names.
 
-### Không dùng một permission quá rộng
+### Avoid Overly Broad Permissions
 
-Nếu role con có `document.manage`, composite có thể vô tình cho thêm `document.delete`, `document.sharePublic` hoặc `document.export` khi sản phẩm mở rộng. Nên đặt tên action nghiệp vụ rõ:
+If a child role has `document.manage`, the composite may accidentally gain `document.delete`, `document.sharePublic`, or `document.export` as the product evolves. Name business actions explicitly:
 
 ~~~text
 document.read
@@ -321,11 +321,11 @@ report.read
 report.export
 ~~~
 
-Và phân quyền từng action riêng. Quyền `document.update` không tự cấp quyền delete hoặc share.
+And authorize each action separately. `document.update` does not automatically grant delete or share.
 
-## 7. Quan hệ bao gồm role phải là một đồ thị có kiểm soát
+## 7. Role Inclusion Must Form a Controlled Graph
 
-Composite role có thể lồng nhau:
+Composite roles can be nested:
 
 ~~~mermaid
 flowchart TD
@@ -339,40 +339,40 @@ flowchart TD
     C --> I[report.export]
 ~~~
 
-Đồ thị role cần tránh **chu trình**:
+The role graph must prevent **cycles**:
 
 ~~~text
 role_A -> role_B
 role_B -> role_C
-role_C -> role_A   (chu trình không hợp lệ)
+role_C -> role_A   (invalid cycle)
 ~~~
 
-Nếu bộ giải quyền đệ quy không phát hiện chu trình, nó có thể lặp vô hạn hoặc làm sai logic hợp quyền.
+If a recursive resolver fails to detect cycles, it can loop infinitely or corrupt permission union logic.
 
-Các quy tắc bảo vệ:
+Protective rules:
 
-- **DAG:** đồ thị role → role nên là đồ thị có hướng không chu trình (directed acyclic graph).
-- **Visited set:** tránh xử lý lặp khi một role xuất hiện qua nhiều đường khác nhau.
-- **Cycle detection:** phát hiện role đang nằm trên ngăn xếp DFS.
-- **Depth/size limit:** đặt giới hạn để tránh đồ thị bị cấu hình quá lớn hoặc gây từ chối dịch vụ.
-- **Unknown role:** nếu hệ thống gặp role không được registry nhận diện, không được cấp quyền dựa trên giả định.
-- **Versioned graph:** cập nhật quan hệ thành phần có thể thay đổi quyền của rất nhiều subject; cần review, audit và rollback.
-- **Scope inheritance:** quan hệ role con không được tự nới rộng scope assignment của role cha.
+- **DAG:** the role → role graph should be a directed acyclic graph.
+- **Visited set:** avoid redundant processing when a role is reachable via multiple paths.
+- **Cycle detection:** detect roles currently on the DFS recursion stack.
+- **Depth/size limit:** set bounds to prevent overly large graphs or denial of service.
+- **Unknown role:** if the system encounters a role unrecognized by the registry, do not grant permissions based on assumptions.
+- **Versioned graph:** updating component relations can alter privileges for many subjects; require review, auditing, and rollback.
+- **Scope inheritance:** child role relations must never widen the parent role's assignment scope.
 
-Trong hệ thống lớn, có thể tính trước **transitive closure** để tăng tốc. Nhưng closure phải được cập nhật/phiên bản hóa đúng lúc role graph thay đổi, nếu không cache quyền có thể lỗi thời.
+In large systems, **transitive closure** can be precomputed for speed. However, the closure must be updated/versioned promptly whenever the role graph changes, otherwise cached permissions go stale.
 
-## 8. Xung đột role và Separation of Duties (SoD)
+## 8. Role Conflicts and Separation of Duties (SoD)
 
-Hợp quyền theo union có thể làm một chủ thể có **hai quyền không được kết hợp trong cùng quy trình**.
+Permission union can give a subject **two permissions that must not be combined in the same workflow**.
 
-Ví dụ tài chính:
+Financial example:
 
 ~~~text
 invoice_creator  -> invoice.submit
 invoice_approver -> invoice.approve
 ~~~
 
-Nếu tạo composite:
+If a composite is created:
 
 ~~~text
 invoice_operator ->
@@ -380,41 +380,41 @@ invoice_operator ->
   invoice_approver
 ~~~
 
-người dùng có thể vừa tạo vừa phê duyệt hóa đơn của mình. Đây là rủi ro **xung đột nhiệm vụ**, ngay cả khi mỗi role con riêng lẻ có vẻ hợp lý.
+a user can both submit and approve their own invoice. That creates a **separation of duties conflict**, even if each child role individually seems reasonable.
 
-Có hai cách bảo vệ bổ trợ:
+Two complementary safeguards exist:
 
-| Loại | Điều kiện | Ví dụ |
+| Type | Condition | Example |
 |---|---|---|
-| **Static Separation of Duties (SSD)** | Cấm gán đồng thời một số role hoặc tạo composite chứa tổ hợp xung đột | Không cho `invoice_creator` và `invoice_approver` cùng hiệu lực nếu chính sách tổ chức yêu cầu |
-| **Dynamic Separation of Duties (DSD)** | Có thể có các quyền nhưng cấm dùng kết hợp trong một tác vụ/đối tượng cụ thể | Người tạo hóa đơn không được phê duyệt **hóa đơn do chính mình tạo** |
+| **Static Separation of Duties (SSD)** | Prohibits assigning conflicting roles together or creating a composite with conflicting combinations | Prevent `invoice_creator` and `invoice_approver` from being active together if org policy requires |
+| **Dynamic Separation of Duties (DSD)** | Allows holding permissions while prohibiting combined use in a specific task/object | Invoice creator cannot approve **an invoice they created themselves** |
 
-### Ví dụ áp dụng DSD
+### Example Applying DSD
 
 ~~~text
-ALLOW invoice.approve nếu:
-  actor thuộc tenant của invoice
-  AND có action invoice.approve hợp lệ
+ALLOW invoice.approve if:
+  actor belongs to the invoice's tenant
+  AND has valid invoice.approve action
   AND invoice.assignedApproverId = actor.id
   AND invoice.creatorId != actor.id
   AND invoice.status = submitted
 ~~~
 
-Điều kiện `creatorId != actor.id` ngăn tự duyệt ngay cả khi người đó sở hữu cả hai permission. Nếu tổ chức cần SSD chặt, không chỉ dựa vào điều kiện DSD; cần chặn **lúc tạo composite, thêm role con hoặc cấp assignment**.
+The `creatorId != actor.id` check prevents self-approval even if that person holds both permissions. If the organization needs strict SSD, do not rely solely on DSD checks; block **when creating composites, adding child roles, or granting assignments**.
 
-Một lỗi thường gặp là chỉ kiểm tra SoD khi gán hai role trực tiếp cho user, nhưng bỏ qua **role lồng nhau**. Kiểm soát phải xét toàn bộ các role/permission được suy ra sau mở rộng composite.
+A common mistake is checking SoD only when two roles are assigned directly to a user, while missing **nested roles**. Checks must inspect all roles and permissions derived after composite expansion.
 
-## 9. Quy tắc DENY và ABAC không được bị union ghi đè
+## 9. DENY and ABAC Rules Must Not Be Overridden by Union
 
-Giả sử `project_lead` có quyền tiềm năng `document.update`. Tài liệu bị khóa có `locked=true`. Nếu một đoạn code đơn giản chỉ hỏi:
+Suppose `project_lead` has potential permission `document.update`. A locked document has `locked=true`. If naive code asks only:
 
 ~~~ts
 const allowed = effectivePermissions.has("document.update");
 ~~~
 
-rồi cập nhật, thì mọi điều kiện nghiệp vụ có thể bị bỏ qua.
+and proceeds to update, all business constraints are bypassed.
 
-Chính sách an toàn phải kết hợp:
+A safe policy must combine:
 
 ~~~text
 hasPermission(user, document.update, scope)
@@ -426,15 +426,15 @@ AND account.active
 AND membership.active
 ~~~
 
-Khi có policy từ chối rõ ràng (ví dụ ràng buộc không cho sửa tài liệu đã khóa), bộ kết hợp chính sách phải giữ điều kiện đó. Không được lấy kết quả `ALLOW` từ một role khác làm lý do bỏ qua một **hard constraint**.
+When an explicit deny policy exists (e.g., prohibiting edits to locked documents), the policy combiner must preserve that constraint. Never let an `ALLOW` from another role override a **hard constraint**.
 
-Một số policy engine có `deny-overrides`, `permit-overrides` hoặc `first-applicable`. Composite role không thay thế việc thiết kế thuật toán kết hợp đúng; đặc biệt nguy hiểm nếu `permit-overrides` cho phép quyền từ role con thắng mọi quy tắc từ chối bắt buộc.
+Some policy engines provide `deny-overrides`, `permit-overrides`, or `first-applicable`. Composite roles do not replace choosing the right combining algorithm; `permit-overrides` is especially dangerous if a child role's permission overrides mandatory deny rules.
 
-**Ghi nhớ:** Phép union áp dụng cho **quyền tiềm năng** theo mô hình ví dụ, chứ không phải “OR toàn bộ kết quả cuối” bất kể quy tắc DENY/ABAC.
+**Remember:** Union applies to **potential permissions** in the illustrative model, not an "OR of all final decisions" regardless of DENY/ABAC rules.
 
-## 10. TypeScript: khai báo composite role và giải quyền đệ quy
+## 10. TypeScript: Declaring Composite Roles and Recursive Resolution
 
-Ví dụ dưới đây dùng **registry role do server quản lý**, không nhận danh sách thành phần role từ client. Để dễ học, registry nằm trong code; production có thể lấy từ kho chính sách đã được phê duyệt, kèm validation và version.
+The example below uses a **server-managed role registry** without accepting component lists from the client. For readability, the registry sits in code; production systems may load it from an approved policy store with validation and versioning.
 
 ~~~ts
 type Permission =
@@ -509,7 +509,7 @@ function expandCompositeRoles(
   const permissions = new Set<Permission>();
 
   function visit(role: RoleKey): string | null {
-    // Dữ liệu runtime có thể không tuân theo kiểu TypeScript.
+    // Runtime data may not conform to TypeScript types.
     if (!Object.prototype.hasOwnProperty.call(ROLE_DEFINITIONS, role)) {
       return "UNKNOWN_ROLE";
     }
@@ -545,21 +545,21 @@ function expandCompositeRoles(
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `project_lead` sẽ mở rộng thành `document_editor` và `report_viewer`; quyền suy ra là `document.read`, `document.update`, `report.read`.
-- Các role con có thể dùng lại ở nhiều composite; `visited` tránh tính trùng.
-- `visiting` phát hiện một role xuất hiện lại trên **đường đệ quy đang đi**, tức chu trình.
-- Unknown role hoặc đồ thị quá lớn trả lỗi; caller phải **DENY**, không lấy tập permission đã tính dở để cấp quyền.
-- Không có wildcard hay default permission. Action mới không tự được phép cho composite.
+- `project_lead` expands to `document_editor` and `report_viewer`; derived permissions are `document.read`, `document.update`, `report.read`.
+- Child roles can be reused across multiple composites; `visited` prevents duplicate traversal.
+- `visiting` detects a role reappearing on the **active recursion path**, indicating a cycle.
+- An unknown role or oversized graph returns an error; the caller must **DENY** rather than granting partial permissions computed so far.
+- No wildcards or default permissions exist. New actions are not automatically permitted to composites.
 
-### Một lưu ý kỹ thuật
+### Technical Note
 
-Hàm trên là **mẫu code học tập**. Khi triển khai thực tế cần kiểm tra schema của toàn bộ định nghĩa role tại ranh giới dữ liệu, giới hạn độ sâu trước khi xử lý, xác thực permission hợp lệ, xử lý cấu hình bị sửa giữa lúc tính, và quản lý version. Với registry ở database, **không đọc graph từ các hàng tùy ý do client tạo** để cấp quyền.
+The function above is an **educational code sample**. Production implementations must schema-validate all role definitions at data boundaries, enforce depth bounds before processing, validate permissions, handle concurrent configuration changes, and manage versions. With a database registry, **never read graph edges from arbitrary client-created rows** to grant privileges.
 
-## 11. Tính quyền theo assignment và đánh giá object/context
+## 11. Resolving Permissions by Assignment and Evaluating Object/Context
 
-Việc mở rộng role chỉ nên sử dụng **những assignment thuộc đúng subject và scope**.
+Role expansion should use **only assignments belonging to the exact subject and scope**.
 
 ~~~ts
 type Subject = { id: string; suspended: boolean };
@@ -567,7 +567,7 @@ type Subject = { id: string; suspended: boolean };
 type RoleAssignment = {
   userId: string;
   tenantId: string;
-  projectId: string | null; // null = tenant-wide trong ví dụ này
+  projectId: string | null; // null = tenant-wide in this example
   role: RoleKey;
   active: boolean;
   expiresAtMs: number | null;
@@ -623,7 +623,7 @@ function decideAccess(
     return deny("RESOURCE_TENANT_MISMATCH");
   }
 
-  // Repository chỉ nên cung cấp assignments từ nguồn server tin cậy.
+  // Repository should supply assignments only from trusted server sources.
   const applicable = assignments.filter(a =>
     a.userId === subject.id &&
     a.tenantId === resource.tenantId &&
@@ -639,7 +639,7 @@ function decideAccess(
     return deny("PERMISSION_NOT_GRANTED");
   }
 
-  // Quyền có trong composite vẫn cần policy cấp đối tượng/ABAC.
+  // Permissions inside a composite still require object/ABAC policy.
   if (resource.kind === "document") {
     if (action === "document.read") return allow("DOCUMENT_READ");
     if (action === "document.update") {
@@ -678,18 +678,18 @@ function decideAccess(
 }
 ~~~
 
-**Phạm vi và kiểm soát trong ví dụ:**
+**Scope and controls in the example:**
 
-1. `subject` do authentication xác định.
-2. `assignments` chỉ do repository/membership service tin cậy cung cấp, **không lấy từ body**.
-3. `requestedTenantId` từ route chỉ là yêu cầu; `resource.tenantId` phải được resolve ở server và đối chiếu.
-4. Assignment có thời hạn, phạm vi tenant/project, user và trạng thái hiệu lực.
-5. Permission được tính từ các role hợp lệ, sau đó PDP vẫn xét owner/status/lock/classification/SoD.
-6. Chỉ những action phù hợp với loại resource mới có thể ALLOW; không dùng quyền invoice cho document.
+1. `subject` is established by authentication.
+2. `assignments` are provided only by a trusted repository/membership service, **never from the request body**.
+3. `requestedTenantId` from the route is only a request; `resource.tenantId` must be resolved server-side and matched.
+4. Assignments carry expiration, tenant/project scope, user, and active status.
+5. Permissions are computed from valid roles, then the PDP still evaluates owner/status/lock/classification/SoD.
+6. Only actions matching the resource kind can yield ALLOW; invoice privileges do not apply to documents.
 
-Trong dự án thực tế, nếu thiết kế còn có **membership tenant bắt buộc** bên cạnh role assignments, cần kiểm tra membership từ nguồn tin cậy ở bước riêng hoặc cùng policy. Đoạn mã trên dùng assignment đang hoạt động như bằng chứng role trong scope; **không** tự suy ra rằng mọi ứng dụng đều có thể bỏ kiểm tra membership riêng.
+In a real project, if the design also requires a **mandatory tenant membership** alongside role assignments, verify membership from a trusted source in a dedicated step or within the same policy. The snippet above uses active assignments as scope evidence; **do not** infer that every application can skip separate membership verification.
 
-### Thử composite trên hai tài nguyên
+### Testing the Composite Across Two Resources
 
 ~~~ts
 const subject = { id: "u17", suspended: false };
@@ -739,11 +739,11 @@ expect(decideAccess(
 ).effect).toBe("DENY");
 ~~~
 
-**Điểm cần hiểu:** Cùng một composite role có thể cho phép hành động trên một tài nguyên nhưng từ chối ở tài nguyên khác chỉ vì khác project, owner, trạng thái hoặc loại dữ liệu.
+**Takeaway:** The exact same composite role can allow an action on one resource yet deny it on another simply due to a different project, owner, state, or data classification.
 
-## 12. Lưu trữ composite role và xử lý truy vấn SQL
+## 12. Storing Composite Roles and Handling SQL Queries
 
-Một lược đồ RBAC minh họa:
+An illustrative RBAC schema:
 
 ~~~text
 roles(role_key, role_version, ...)
@@ -753,17 +753,17 @@ user_role_assignments(user_id, tenant_id, project_id, role_key, active, expires_
 tenant_memberships(user_id, tenant_id, active)
 ~~~
 
-- `role_permissions` mô tả các action trực tiếp của role.
-- `role_includes` mô tả cạnh composite → role thành phần.
-- `user_role_assignments` gắn role với subject và **tenant/project scope**.
-- `tenant_memberships` là nguồn trạng thái thành viên của tenant, nếu mô hình sản phẩm yêu cầu tách membership với role assignment.
+- `role_permissions` describes direct actions of each role.
+- `role_includes` describes composite → component role edges.
+- `user_role_assignments` binds roles to subjects with **tenant/project scope**.
+- `tenant_memberships` is the source of tenant membership state when the product model separates membership from role assignments.
 
-### Cách query kiểm tra role trong scope
+### Querying Roles Within Scope
 
 ~~~sql
--- $1: userId từ phiên xác thực
--- $2: tenantId đã parse
--- $3: projectId thực của resource từ DB
+-- $1: userId from authenticated session
+-- $2: parsed tenantId
+-- $3: resource's actual projectId from DB
 SELECT a.role_key
 FROM user_role_assignments AS a
 JOIN tenant_memberships AS m
@@ -777,21 +777,21 @@ WHERE a.user_id = $1
   AND (a.expires_at IS NULL OR a.expires_at > CURRENT_TIMESTAMP);
 ~~~
 
-**Lưu ý:** Query này chưa mở rộng role và chưa cấp ALLOW cho một action. Nó chỉ lấy assignment hợp lệ làm đầu vào PIP/PDP.
+**Note:** This query does not yet expand roles and does not grant ALLOW for an action. It only fetches valid assignments as input for the PIP/PDP.
 
-### Closure table để mở rộng composite
+### Closure Table for Composite Expansion
 
-Có thể tính trước:
+You can precompute:
 
 ~~~text
 role_closure(ancestor_role_key, descendant_role_key)
 ~~~
 
-Bảng closure cần chứa cả đường **self** (mỗi role là descendant của chính nó), các role con trực tiếp và con gián tiếp.
+The closure table must include **self** paths (every role is a descendant of itself), direct child roles, and indirect child roles.
 
 ~~~sql
 -- $1 = userId, $2 = tenantId, $3 = projectId,
--- $4 = action cần xét, ví dụ 'document.update'
+-- $4 = target action, e.g. 'document.update'
 SELECT EXISTS (
   SELECT 1
   FROM user_role_assignments AS a
@@ -812,21 +812,21 @@ SELECT EXISTS (
 ) AS has_permission;
 ~~~
 
-Kết quả `has_permission=true` là **quyền tiềm năng**. Nó chưa kiểm tra owner, locked, status, classification hay SoD của resource. PEP/PDP phải tiếp tục áp các điều kiện đó.
+`has_permission=true` represents **potential permission**. It does not verify the resource's owner, locked flag, status, classification, or SoD. The PEP/PDP must still enforce those conditions.
 
-**Với role graph thay đổi:** closure cần được cập nhật **nguyên tử hoặc theo phiên bản nhất quán** với định nghĩa role, tránh quyền cũ hoặc quyền mới nửa chừng. Cần giới hạn quyền ghi vào `role_includes` và `role_permissions` để ngăn tự thêm cạnh cấp quyền cao.
+**When the role graph changes:** the closure must be updated **atomically or version-consistently** with role definitions to avoid half-old, half-new privileges. Restrict write permissions on `role_includes` and `role_permissions` to prevent unauthorized edge additions granting higher access.
 
-## 13. Bảo vệ việc cập nhật dữ liệu sau quyết định
+## 13. Protecting Data Writes After the Decision
 
-Một điểm dễ sai: PDP trả `ALLOW` khi tài liệu còn `draft`, nhưng trước khi DB ghi, quy trình duyệt đã khóa tài liệu. Đó là tình huống **TOCTOU (time of check to time of use)**.
+A common pitfall: the PDP returns `ALLOW` while the document is `draft`, yet before the DB writes, an approval workflow locks the document. That is a **TOCTOU (time of check to time of use)** scenario.
 
-Đối với action `document.update` của ví dụ, repository có thể bảo vệ thêm bằng SQL có điều kiện:
+For the example's `document.update` action, the repository can add protection via conditional SQL:
 
 ~~~sql
--- $1: nội dung mới đã validate
+-- $1: validated new content
 -- $2: documentId
 -- $3: tenantId
--- $4: actorId từ phiên xác thực
+-- $4: actorId from authenticated session
 UPDATE documents AS d
 SET content = $1
 WHERE d.id = $2
@@ -855,37 +855,37 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Câu SQL sử dụng tham số và bảo vệ lại điều kiện owner/tenant/project/status/role khi ghi. Cần bảo đảm **subject còn hoạt động** nếu đây là điều kiện bắt buộc (ví dụ bổ sung JOIN với bảng accounts/user status). Khi các giao dịch thay đổi membership/role đồng thời, cần chọn isolation, locking hoặc cơ chế đồng bộ phù hợp để đáp ứng yêu cầu thu hồi tức thời; một truy vấn có điều kiện không tự giải quyết mọi vấn đề về giao dịch đồng thời.
+This SQL uses parameters and re-checks owner/tenant/project/status/role conditions at write time. Also ensure **the subject remains active** if required (for example, by joining an accounts/user status table). When concurrent transactions alter memberships or roles, choose isolation levels, locking, or synchronization mechanisms suited to immediate revocation requirements; a single conditional query does not solve all concurrency challenges on its own.
 
-**Không được** dựa vào việc client có `project_lead` trong token rồi dùng một lệnh `UPDATE ... WHERE id = ?` không kiểm tra scope và trạng thái.
+**Never** rely on the client having `project_lead` in a token and run an unguarded `UPDATE ... WHERE id = ?` without checking scope and state.
 
-## 14. Quản lý composite role: cấp, sửa, thu hồi và thay đổi chính sách
+## 14. Managing Composite Roles: Granting, Modifying, Revoking, and Policy Changes
 
-Một composite role tồn tại trong **vòng đời quản trị**, không chỉ trong mã kiểm tra quyền.
+A composite role lives within a **governance lifecycle**, not only inside authorization code.
 
-### 14.1. Tạo composite
+### 14.1. Creating a Composite
 
-Trước khi tạo `project_lead`:
+Before creating `project_lead`:
 
-1. Xác định nhu cầu nghiệp vụ và người sở hữu role.
-2. Liệt kê role thành phần và **effective permissions sau mở rộng đệ quy**.
-3. Xác minh không chứa quyền nhạy cảm bất ngờ, không có chu trình.
-4. Kiểm tra **SoD** và quyền tối thiểu.
-5. Xác định scope tenant/project/resource khi gán.
-6. Review, phê duyệt, version hóa và kiểm thử.
-7. Chỉ sau đó mới cho phép cấp role.
+1. Identify the business need and role owner.
+2. List component roles and **recursively expanded effective permissions**.
+3. Verify no unexpected sensitive permissions and no cycles exist.
+4. Check **SoD** and least privilege.
+5. Define tenant/project/resource scopes for assignments.
+6. Review, approve, version, and test.
+7. Only then allow assigning the role.
 
-### 14.2. Thêm role con vào composite
+### 14.2. Adding a Child Role to a Composite
 
-Giả sử:
+Suppose:
 
 ~~~text
 project_lead = document_editor + report_viewer
 ~~~
 
-Sau đó muốn thêm `report_exporter`. Sự thay đổi này **không chỉ sửa một role**, mà còn cấp `report.export` cho mọi user có `project_lead` ở những scope tương ứng.
+Later, someone wants to add `report_exporter`. This change **does not edit only one role**; it also grants `report.export` to every user holding `project_lead` in their respective scopes.
 
-Nên tạo **diff quyền trước/sau**:
+Generate a **before/after permission diff**:
 
 ~~~text
 Before:
@@ -898,46 +898,46 @@ Newly granted:
   report.export
 ~~~
 
-Đó là một thay đổi bảo mật, cần review như cấp grant mới. Nếu cần quyền export chỉ cho một nhóm nhỏ, nên dùng role/export grant riêng có hạn thay vì thêm vào composite phổ biến.
+That is a security change requiring review like a new grant. If export access is needed only by a small group, use a dedicated time-bound role/export grant rather than adding it to a widely used composite.
 
-### 14.3. Thu hồi composite
+### 14.3. Revoking a Composite
 
-Khi gỡ assignment `project_lead`, tính lại effective permissions từ mọi assignment còn hiệu lực. Đừng khẳng định một permission đã mất nếu user còn có `report_viewer` hoặc composite khác cũng cấp permission ấy.
+When removing a `project_lead` assignment, recompute effective permissions across all remaining active assignments. Do not assume a permission is gone if the user still holds `report_viewer` or another composite granting that permission.
 
-Nếu role graph thay đổi, cache permissions/decision phải được invalidation theo version, subject/scope và các thuộc tính liên quan. Một ALLOW cache cũ không được kéo dài quyền ngoài chính sách thu hồi đã xác định.
+If the role graph changes, permission/decision caches must be invalidated by version, subject/scope, and relevant attributes. A stale cached `ALLOW` must never extend access beyond the defined revocation policy.
 
-### 14.4. Hạn chế privilege escalation khi chỉnh role graph
+### 14.4. Preventing Privilege Escalation When Editing the Role Graph
 
-Quyền `role.assign` và `role.definition.update` thường **nhạy cảm hơn** quyền truy cập dữ liệu thông thường:
+Permissions like `role.assign` and `role.definition.update` are usually **more sensitive** than routine data access:
 
-- Một người có thể tự thêm `report_exporter` vào `project_lead` mình đang sở hữu.
-- Một người có thể tạo composite mới bao gồm `tenant_admin` rồi tự gán.
-- Một người có thể thêm role con xuyên tenant hoặc scope rộng hơn.
+- Someone could add `report_exporter` into `project_lead`, which they already hold.
+- Someone could create a new composite containing `tenant_admin` and assign it to themselves.
+- Someone could add a child role across tenants or with a broader scope.
 
-**Quản trị role cũng cần authorization**: ai được tạo/sửa role, thêm cạnh, cấp assignment, duyệt thay đổi, thu hồi quyền; có cần phê duyệt thứ hai hoặc kiểm tra SoD không? Chỉ cho phép chỉnh role graph thông qua PAP/API quản trị đã được bảo vệ, không thông qua body tự do từ client.
+**Role administration also requires authorization**: who may create/edit roles, add edges, grant assignments, approve changes, and revoke privileges; are second-person approval or SoD checks required? Allow editing the role graph only through protected PAP/admin APIs, never from arbitrary client payloads.
 
-## 15. Những lỗ hổng thường gặp với composite role
+## 15. Common Vulnerabilities with Composite Roles
 
-| Lỗi | Biểu hiện | Cách phòng tránh |
+| Flaw | Symptom | Prevention |
 |---|---|---|
-| **Privilege amplification** | Thêm permission vào role con làm mọi composite có thêm quyền | Diff quyền hiệu lực và review trước deploy |
-| **Tenant scope leakage** | Role `project_lead@t1` được áp cho tài nguyên t2 | Assignment có tenant scope, kiểm tra resource tenant |
-| **Project scope leakage** | Assignment p1 được dùng cập nhật tài liệu p2 | Ràng buộc project thực của resource |
-| **Composite cycle** | A gồm B, B gồm A | Phát hiện chu trình lúc cấu hình và lúc resolve |
-| **Unvalidated role input** | Client gửi tên composite bất kỳ rồi PDP tin | Registry/assignment từ server; validation runtime |
-| **SoD bypass** | Composite chứa cả creator và approver | Kiểm tra SoD trên closure và trên từng transaction |
-| **Wildcard drift** | Role con có `document.*`, action mới tự mở | Ưu tiên quyền tường minh và review wildcard |
-| **Deny bypass** | Permission union được coi là ALLOW bất kể locked | Áp hard constraints và combining policy đúng |
-| **Unsafe admin inheritance** | Tenant admin tự động đọc dữ liệu private hoặc toàn tenant khác | Tách admin role khỏi data role, giới hạn scope |
-| **Stale effective-permission cache** | Role đã bị thu hồi nhưng cache vẫn ALLOW | Version, TTL/invalidation, tái kiểm tra action nhạy cảm |
-| **Mass assignment** | Client gửi `role=admin` hoặc `ownerId` | Không nhận dữ kiện phân quyền từ request body |
-| **Broken Object Level Authorization** | Biết ID tài liệu khác là sửa được | Kiểm tra owner/resource/tenant ở server |
-| **Hidden transitive grants** | User được cấp quyền qua role lồng nhau mà không ai biết | Audit và công cụ giải thích grant path |
-| **Race condition** | Quyền/resource đổi sau lúc PDP xét | Điều kiện ghi, transaction và thu hồi quyền phù hợp |
+| **Privilege amplification** | Adding a permission to a child role gives every composite that privilege | Effective-permission diff and review before deploy |
+| **Tenant scope leakage** | `project_lead@t1` applied to resources in t2 | Tenant-scoped assignments, verify resource tenant |
+| **Project scope leakage** | Assignment for p1 used to edit documents in p2 | Enforce resource's actual project |
+| **Composite cycle** | A includes B, B includes A | Detect cycles at config time and resolution time |
+| **Unvalidated role input** | Client sends an arbitrary composite name and PDP trusts it | Server-sourced registry/assignments; runtime validation |
+| **SoD bypass** | Composite contains both creator and approver | Check SoD over closure and per transaction |
+| **Wildcard drift** | Child role holds `document.*`, new actions auto-open | Prefer explicit permissions and review wildcards |
+| **Deny bypass** | Permission union treated as ALLOW regardless of locked state | Enforce hard constraints and right combining policy |
+| **Unsafe admin inheritance** | Tenant admin automatically reads private data or other tenants | Separate admin roles from data roles, constrain scope |
+| **Stale effective-permission cache** | Role revoked yet cache still returns ALLOW | Versioning, TTL/invalidation, re-check sensitive actions |
+| **Mass assignment** | Client sends `role=admin` or `ownerId` | Never accept authorization facts from request bodies |
+| **Broken Object Level Authorization** | Knowing another document ID allows editing it | Check owner/resource/tenant on the server |
+| **Hidden transitive grants** | User receives privileges via nested roles unnoticed | Auditing and grant-path explainability tools |
+| **Race condition** | Privileges/resource change after PDP evaluation | Conditional writes, transactions, and timely revocation |
 
-### “Giải thích tại sao được quyền” quan trọng hơn tên composite
+### "Explaining Why Access Was Granted" Matters More Than the Composite Name
 
-Khi audit `u17` có `report.read`, nên có thể truy xuất đường cấp quyền:
+When auditing why `u17` has `report.read`, you should be able to trace the grant path:
 
 ~~~text
 u17
@@ -945,16 +945,16 @@ u17
   -> included role report_viewer
   -> permission report.read
   -> resource rep10 tenant=t1 project=p1
-  -> PDP ALLOW vì resource/scope hợp lệ
+  -> PDP ALLOW because resource/scope are valid
 ~~~
 
-Một quyết định trên `rep11@t2/p1` có thể đến từ **assignment khác**. Việc giải thích theo **grant path** giúp xác định chính xác nguồn nào cần thu hồi.
+A decision on `rep11@t2/p1` may come from a **different assignment**. Explaining via **grant paths** pinpoints the exact source to revoke.
 
-## 16. Audit và kiểm thử composite role
+## 16. Auditing and Testing Composite Roles
 
-Log quyết định phải phân biệt **permission được suy ra từ đâu** và **hành động thực thi có thành công hay không**.
+Decision logs must distinguish **where a permission was derived from** and **whether execution succeeded**.
 
-Ví dụ audit rút gọn:
+Abbreviated audit example:
 
 ~~~json
 {
@@ -975,33 +975,33 @@ Ví dụ audit rút gọn:
 }
 ~~~
 
-Log chỉ nên ghi **dữ liệu cần thiết**; không ghi token, mật khẩu, nội dung tài liệu hoặc toàn bộ permission graph không cần thiết. Quyền đọc audit log cũng phải được quản lý theo tenant và vai trò. Nếu cần lưu grant path, giới hạn độ dài và nhạy cảm của dữ liệu.
+Logs should record **only necessary data**; omit tokens, passwords, document content, or the entire permission graph unnecessarily. Read access to audit logs must also be governed by tenant and role. If storing grant paths, bound their length and sensitivity.
 
-### Kiểm thử quyền theo ma trận
+### Matrix-Based Permission Testing
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| `project_lead` giải thành editor + viewer | Có `document.read`, `document.update`, `report.read` |
-| `project_lead` yêu cầu `report.export` | `DENY`, không có permission |
-| `project_lead@t1/p1` sửa tài liệu owner khác tại p1 | `DENY` theo object constraint |
-| `project_lead@t1/p1` sửa tài liệu p2 | `DENY` theo project scope |
-| `project_lead@t1/p1` đọc báo cáo t2/p1 | `DENY` nếu không có assignment t2 phù hợp |
-| `project_lead` sửa tài liệu đang khóa | `DENY` theo ABAC |
-| Thêm role con chứa export | Phát hiện quyền mới, review và test |
-| Cấu hình chu trình A → B → A | Bị từ chối trước khi cấp quyền |
-| Role con không tồn tại | Không `ALLOW`, báo lỗi cấu hình an toàn |
-| Grant `project_lead` bị thu hồi | Tính lại quyền từ mọi assignment còn lại |
-| User có assignment `report_viewer` độc lập | Vẫn có `report.read` sau khi thu hồi `project_lead` |
-| Composite chứa creator và approver | Bị chặn ở SSD hoặc DSD tương ứng |
-| Client tự gửi `role=project_lead` | Không làm tăng quyền |
-| Membership hết hạn / account bị đình chỉ | Không `ALLOW` |
-| Cache cũ sau thay role graph | Không kéo dài quyền quá thời hạn chính sách |
-| Action mới `document.publish` | `DENY` cho composite nếu chưa được cấp rõ |
-| REST/GraphQL/batch/export/worker | Mọi entry point thực thi đúng quyền trên từng resource |
+| `project_lead` resolves to editor + viewer | Yields `document.read`, `document.update`, `report.read` |
+| `project_lead` requests `report.export` | `DENY`, permission absent |
+| `project_lead@t1/p1` edits another owner's doc in p1 | `DENY` by object constraint |
+| `project_lead@t1/p1` edits doc in p2 | `DENY` by project scope |
+| `project_lead@t1/p1` reads report in t2/p1 | `DENY` without matching t2 assignment |
+| `project_lead` edits locked doc | `DENY` by ABAC |
+| Add child role containing export | New permission detected, reviewed, and tested |
+| Configure cycle A → B → A | Rejected before privileges take effect |
+| Non-existent child role | No `ALLOW`, safe config error raised |
+| `project_lead` grant revoked | Recompute permissions from remaining assignments |
+| User holds independent `report_viewer` assignment | Retains `report.read` after `project_lead` is revoked |
+| Composite includes creator and approver | Blocked at SSD or DSD accordingly |
+| Client sends `role=project_lead` | Does not elevate privileges |
+| Expired membership / suspended account | No `ALLOW` |
+| Stale cache after role graph edit | Does not extend privileges past policy window |
+| New action `document.publish` | `DENY` for composite unless explicitly granted |
+| REST/GraphQL/batch/export/worker | Every entry point enforces rights per resource |
 
-**Unit test** cho hàm mở rộng role cần test role đơn, composite lồng nhau, role trùng đường, role lạ, chu trình và giới hạn kích thước. **Integration test** cần kiểm tra PEP/PDP thật, truy vấn theo tenant/project và thao tác ở database, kể cả lỗi cache và trạng thái thay đổi sau khi đánh giá.
+**Unit tests** for role expansion should cover simple roles, nested composites, diamond paths, unknown roles, cycles, and size limits. **Integration tests** must exercise the real PEP/PDP, tenant/project queries, and database operations, including cache staleness and post-evaluation state changes.
 
-### Test minh họa
+### Illustrative Test
 
 ~~~ts
 const expanded = expandCompositeRoles(["project_lead"]);
@@ -1016,68 +1016,68 @@ if (expanded.ok) {
 }
 ~~~
 
-Bài test này chứng minh **tập quyền tiềm năng**. Nó **không** chứng minh một user cụ thể được phép sửa `doc42`; để kết luận phải kiểm tra tenant, project, owner, trạng thái và các hard constraints tại server.
+This test verifies the **potential permission set**. It does **not** prove a specific user may edit `doc42`; to conclude that, the server must verify tenant, project, owner, state, and hard constraints.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercise
 
-Dùng hệ thống ở mục 3. Giả sử `project_lead` gồm `document_editor` và `report_viewer`; `document_editor` có `document.read` và `document.update`; `report_viewer` có `report.read`. Quy tắc sửa tài liệu yêu cầu **owner, draft, chưa khóa**, trong đúng tenant và project.
+Use the system from Section 3. Suppose `project_lead` comprises `document_editor` and `report_viewer`; `document_editor` has `document.read` and `document.update`; `report_viewer` has `report.read`. Document editing requires **owner, draft, unlocked**, in the right tenant and project.
 
-1. `u17` được gán `project_lead@t1/p1`. Người đó có những quyền tiềm năng nào?
-2. `u17` có được `report.export` trên `rep10@t1/p1` không?
-3. `u17` có thể sửa `doc43@t1/p1` của `u18` không?
-4. `u17` có thể sửa `doc44@t1/p2` nếu chỉ có `document_viewer` tại p2 không?
-5. `u17` có thể dùng `project_lead@t1/p1` để sửa một tài liệu trong t2/p1 không?
-6. Quản trị viên thêm `report_exporter` vào `project_lead`. Quyền hiệu lực thay đổi thế nào và ai cần review?
-7. `u17` có `project_lead` và một assignment `report_viewer` độc lập. Thu hồi `project_lead` có chắc mất quyền xem báo cáo không?
-8. `invoice_creator` và `invoice_approver` được ghép trong một composite. Có những biện pháp SoD nào?
-9. Role graph chứa A → B → C → A. Bộ resolver phải làm gì?
-10. Client gửi `role=tenant_admin` trong request body. Có được dùng giá trị này để cấp quyền không?
-11. PDP có `document.update` từ composite nhưng tài liệu đã khóa. Decision nên là gì?
-12. Vì sao có `report.read` trên một báo cáo không suy ra có quyền tải toàn bộ báo cáo của tenant?
+1. `u17` is assigned `project_lead@t1/p1`. What potential permissions does that user hold?
+2. May `u17` perform `report.export` on `rep10@t1/p1`?
+3. Can `u17` edit `u18`'s `doc43@t1/p1`?
+4. Can `u17` edit `doc44@t1/p2` if they only hold `document_viewer` in p2?
+5. Can `u17` use `project_lead@t1/p1` to edit a document in t2/p1?
+6. An admin adds `report_exporter` to `project_lead`. How do effective permissions change and who needs to review?
+7. `u17` holds `project_lead` and an independent `report_viewer` assignment. Does revoking `project_lead` guarantee losing report read access?
+8. `invoice_creator` and `invoice_approver` are combined into one composite. What SoD measures apply?
+9. The role graph contains A → B → C → A. What must the resolver do?
+10. The client sends `role=tenant_admin` in the request body. Can this value grant privileges?
+11. The PDP sees `document.update` from a composite, yet the document is locked. What should the decision be?
+12. Why does having `report.read` on one report not imply permission to download all tenant reports?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. `document.read`, `document.update` và `report.read` trong **scope t1/p1**.
-2. **Không.** Composite không chứa permission export.
-3. **Không.** Có permission update tiềm năng nhưng không thỏa owner.
-4. **Không.** Assignment ở p2 chỉ cho phép đọc.
-5. **Không.** Tenant khác; scope t1/p1 không áp dụng cho t2/p1.
-6. Xuất hiện `report.export` cho người có composite; cần **diff quyền hiệu lực, review bảo mật/nghiệp vụ, cập nhật test và phê duyệt** trước rollout.
-7. **Không chắc.** Assignment độc lập vẫn có thể cấp `report.read`.
-8. **SSD** có thể cấm role kết hợp, **DSD** có thể cấm người tạo tự phê duyệt hóa đơn; nên kiểm cả đường role lồng nhau.
-9. Phát hiện chu trình và **từ chối cấu hình/đánh giá an toàn**, không lặp vô hạn và không cấp quyền từ kết quả tính dở.
-10. **Không.** Role assignments từ DB/hệ thống quản trị đáng tin cậy, không tự khai.
-11. **DENY.** Hard constraint `locked=false` không được union của role ghi đè.
-12. `report.read` và `report.export` là action khác nhau, còn có phạm vi tenant/project, tài nguyên và dữ liệu nhạy cảm phải kiểm riêng.
+1. `document.read`, `document.update`, and `report.read` within **scope t1/p1**.
+2. **No.** The composite lacks the export permission.
+3. **No.** Holds potential update permission, yet fails the owner check.
+4. **No.** The assignment in p2 only allows reading.
+5. **No.** Different tenant; scope t1/p1 does not apply to t2/p1.
+6. `report.export` appears for composite holders; requires **effective-permission diff, security/business review, updated tests, and approval** before rollout.
+7. **Not necessarily.** The independent assignment can still grant `report.read`.
+8. **SSD** can forbid combining the roles, and **DSD** can prevent creators from self-approving invoices; nested role paths must be checked too.
+9. Detect the cycle and **fail configuration/evaluation safely**, without infinite loops or granting partial results.
+10. **No.** Role assignments come from trusted DB/governance stores, never self-assertion.
+11. **DENY.** The hard constraint `locked=false` cannot be overridden by role union.
+12. `report.read` and `report.export` are distinct actions, and tenant/project scope, resources, and sensitive data must be checked separately.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Composite role là phép union mọi quyết định cuối của role con?** Không. Phép union quyền tiềm năng là một mô hình phổ biến; quyết định cuối còn phụ thuộc scope, chính sách DENY/ABAC và các điều kiện của resource.
+**Is a composite role a union of all final decisions of its child roles?** No. Unioning potential permissions is one common model; the final decision still depends on scope, DENY/ABAC policies, and resource conditions.
 
-**Tại sao cần kiểm chu trình role graph?** Để tránh đệ quy vô hạn và cấu hình sai khiến quyền không thể xác định đáng tin cậy.
+**Why must the role graph be checked for cycles?** To prevent infinite recursion and invalid configurations where privileges cannot be reliably determined.
 
-**Role cấp ở tenant A có tự dùng được ở tenant B?** Không. Phải có assignment hợp lệ ở đúng scope.
+**Can a role granted in tenant A be used automatically in tenant B?** No. There must be a valid assignment in the exact target scope.
 
-**Thu hồi composite đã đủ để chắc chắn thu hồi một permission?** Không. Permission có thể còn đến từ role hoặc composite khác.
+**Is revoking a composite sufficient to ensure a permission is revoked?** No. The permission might still come from another role or composite.
 
-**Chỉnh role con có phải thay đổi bảo mật?** Có. Những composite phụ thuộc có thể nhận hoặc mất quyền hiệu lực ngay khi role graph thay đổi.
+**Is editing a child role a security change?** Yes. Dependent composites can immediately gain or lose effective privileges when the role graph changes.
 
-## 18. Checklist xây dựng composite role an toàn
+## 18. Checklist for Building Safe Composite Roles
 
-- [ ] Mỗi composite có mục đích nghiệp vụ và owner quản trị rõ ràng.
-- [ ] Các role thành phần được liệt kê và **effective permissions** được mở rộng để review.
-- [ ] Tên action cụ thể; tránh wildcard và quyền `manage` quá rộng.
-- [ ] Đồ thị role không có chu trình, role lạ hay tầng lồng nhau vượt giới hạn.
-- [ ] Role assignment ràng buộc đúng subject, tenant, project/resource và thời hạn.
-- [ ] Role/assignment được quản trị tại server, không dùng dữ liệu tự khai của client.
-- [ ] Các điều kiện ABAC, owner, trạng thái, lock và quan hệ ACL/ReBAC được xét sau bước hợp quyền.
-- [ ] Role graph và assignments được kiểm tra **SoD**, kể cả quyền suy ra gián tiếp.
-- [ ] Thêm role con hoặc permission có **diff quyền trước/sau**, review và test hồi quy.
-- [ ] Quyền tạo/sửa/gán composite được bảo vệ trước privilege escalation và self-grant.
-- [ ] PEP/PDP thực thi trên server cho đúng action, resource, tenant và context; deny by default.
-- [ ] Cache quyền và closure có version/invalidation, xử lý đúng thu hồi quyền.
-- [ ] Với thao tác ghi, data layer bảo vệ lại điều kiện quan trọng gần lúc thực thi.
-- [ ] Audit có thể giải thích đường cấp quyền và phân biệt decision với enforcement outcome.
-- [ ] Đã kiểm thử cả role đơn, role tổng hợp, hai tenant, hai project, SoD, chu trình, wildcard, action mới và endpoint bypass.
+- [ ] Every composite has a clear business purpose and governance owner.
+- [ ] Component roles are listed and **effective permissions** are expanded for review.
+- [ ] Action names are specific; wildcards and overly broad `manage` permissions are avoided.
+- [ ] The role graph has no cycles, unknown roles, or excessive nesting depth.
+- [ ] Role assignments bind strictly to subject, tenant, project/resource, and expiration.
+- [ ] Roles/assignments are governed server-side without client self-assertion.
+- [ ] ABAC conditions, owner, state, lock, and ACL/ReBAC relationships are evaluated after permission union.
+- [ ] The role graph and assignments are checked for **SoD**, including indirectly derived rights.
+- [ ] Adding child roles or permissions produces a **before/after permission diff**, review, and regression tests.
+- [ ] Creating/editing/assigning composites is protected against privilege escalation and self-grant.
+- [ ] Server-side PEP/PDP enforces the exact action, resource, tenant, and context; deny by default.
+- [ ] Permission and closure caches support versioning/invalidation and handle revocations properly.
+- [ ] For writes, the data layer re-verifies critical conditions close to execution time.
+- [ ] Auditing explains the grant path and distinguishes decision from enforcement outcome.
+- [ ] Tests cover simple roles, composite roles, two tenants, two projects, SoD, cycles, wildcards, new actions, and endpoint bypasses.
 
-**Điểm ghi nhớ:** **Composite role giúp tái sử dụng những vai trò/quyền đã được định nghĩa, nhưng không được tự mở rộng phạm vi hay bỏ qua điều kiện bảo mật.** Một hệ thống RBAC an toàn tính quyền hiệu lực từ role graph **có kiểm soát**, giữ đúng tenant/project, áp dụng quyền tối thiểu và separation of duties, rồi để PDP quyết định trên **đúng subject – action – resource – context** và PEP thực thi tại server.
+**Key Takeaway:** **Composite roles help reuse defined roles/permissions, yet must never expand scope or skip security conditions.** A secure RBAC system computes effective permissions from a **controlled role graph**, respects tenant/project boundaries, enforces least privilege and separation of duties, lets the PDP decide over the **exact subject – action – resource – context**, and enforces via a server-side PEP.

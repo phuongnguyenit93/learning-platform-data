@@ -1,12 +1,12 @@
-# Object storage policy: Thiết kế và kiểm thử phân quyền an toàn cho kho đối tượng trên cloud
+# Object Storage Policy: Designing and Testing Secure Authorization for Cloud Object Stores
 
-## 1. Object storage policy là gì?
+## 1. What Is an Object Storage Policy?
 
-Trong chương **Cloud và infrastructure** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **object storage policy** là tập quy tắc quyết định **chủ thể nào có thể thực hiện hành động nào trên bucket/container, object và những tài nguyên liên quan trong ngữ cảnh nào**. Những quy tắc này có thể nằm ở dịch vụ cloud (IAM, bucket policy, container access policy), ở ứng dụng (RBAC, ABAC, ACL cấp đối tượng), hoặc ở lớp cấp quyền truy cập tạm thời như signed URL/capability.
+In the **Cloud and Infrastructure** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an **object storage policy** is the set of rules determining **which subject may perform which action on buckets/containers, objects, and related resources in what context**. These rules may reside in the cloud service (IAM, bucket policies, container access policies), in the application (RBAC, ABAC, object-level ACLs), or in temporary capability-granting layers such as signed URLs/capabilities.
 
-Một object store thường lưu tập tin dưới dạng **object key** trong **bucket/container**: ảnh, chứng từ, file export, báo cáo, bản sao lưu, log hoặc artifact triển khai. Không giống một ổ đĩa có hệ thống thư mục truyền thống, nhiều object store dùng **key/prefix** để mô phỏng thư mục; việc object có key bắt đầu bằng cùng prefix **không tự chứng minh** hai object có chung quyền truy cập.
+An object store typically stores files as **object keys** inside a **bucket/container**: images, receipts, exports, reports, backups, logs, or deployment artifacts. Unlike a disk with traditional filesystem directories, many object stores use **keys/prefixes** to simulate folders; having keys start with the same prefix **does not prove** two objects share the same access permissions.
 
-Hãy xét một sản phẩm SaaS:
+Consider a SaaS product:
 
 ~~~text
 Bucket: private-business-documents
@@ -18,59 +18,59 @@ tenants/tenant-b/reports/R18/original.pdf
 system/audit/2026/11/events.jsonl
 ~~~
 
-Alice đăng nhập tại tenant A và có quyền **report:read** trên R17, nhưng không có **report:export** và không được đọc báo cáo của tenant B. Nếu ứng dụng đưa thẳng đường dẫn object của R18 vào SDK cloud dùng credential toàn quyền, chỉ biết object key có thể đủ để tải dữ liệu tenant khác. Nếu cấp một signed URL cho R17 nhưng URL trỏ nhầm tới file export chứa nhiều phòng ban, kiểm tra RBAC ở API vẫn chưa bảo vệ đúng dữ liệu.
+Alice logs into tenant A and holds **report:read** on R17, yet lacks **report:export** and may not read tenant B's reports. If the application passes R18's object path straight into the cloud SDK using an all-powerful credential, merely knowing the object key suffices to download another tenant's data. If a signed URL is issued for R17 yet points to an export file containing multiple departments, API-layer RBAC checks fail to properly protect the data.
 
-**Object storage policy cần giải quyết cả hai lớp:**
+**Object storage policies must address both layers:**
 
-1. **Cloud/infrastructure authorization:** workload/service principal nào được gọi List/Get/Put/Delete trên bucket hoặc object path nào, với điều kiện mạng, encryption, key và tài khoản cloud nào.
-2. **Application authorization:** người dùng cuối (subject) có quyền xem/sửa/tải/xuất object nghiệp vụ nào (resource) bằng hành động gì (action), trong tenant và context nào; dữ liệu, URL hay job thực tế có tuân theo scope và obligations đó không.
+1. **Cloud/infrastructure authorization:** which workload/service principal may call List/Get/Put/Delete on which buckets or object paths, under which network, encryption, key, and cloud account conditions.
+2. **Application authorization:** which business objects (resource) the end user (subject) may view/edit/download/export via which operation (action), in which tenant and context; and whether the actual data, URL, or job obeys those scopes and obligations.
 
-**Cấp quyền cloud cho service không đồng nghĩa cấp quyền nghiệp vụ cho user.** Ứng dụng có thể cần quyền kỹ thuật đọc nhiều object để vận hành, nhưng vẫn phải kiểm tra quyền của người đang yêu cầu trước khi sử dụng quyền kỹ thuật đó.
+**Granting cloud permissions to a service does not mean granting business permissions to a user.** An application may need technical permissions to read many objects to operate, yet still must check the requesting user's permissions before exercising that technical access.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt bucket/container, object key, object version, IAM identity policy, resource policy, ACL, network restriction và signed URL/capability.
-2. Ánh xạ **subject–action–resource–context** thành quyền đọc, ghi, liệt kê, xóa, versioning và vận hành trong object storage.
-3. Thiết kế **least privilege, default deny, tenant isolation và object-level authorization** ở cả application PEP lẫn cloud control plane.
-4. Tránh public exposure, credential overprivilege, confused deputy, prefix collision, IDOR/BOLA, signed URL misuse và rò rỉ metadata.
-5. Hiểu cách phối hợp bucket policy, IAM, KMS/encryption, workload identity, audit và lifecycle.
-6. Viết mẫu policy, code backend, ma trận kiểm thử và quy trình rollout/rollback không tạo đường fail-open.
+1. Distinguish bucket/container, object key, object version, IAM identity policy, resource policy, ACL, network restriction, and signed URL/capability.
+2. Map **subject–action–resource–context** to read, write, list, delete, versioning, and operational permissions in object storage.
+3. Design **least privilege, default deny, tenant isolation, and object-level authorization** in both the application PEP and cloud control plane.
+4. Prevent public exposure, credential over-privilege, confused deputy, prefix collision, IDOR/BOLA, signed URL misuse, and metadata leaks.
+5. Understand how to coordinate bucket policies, IAM, KMS/encryption, workload identities, auditing, and lifecycle management.
+6. Write policy templates, backend code, testing matrices, and rollout/rollback procedures without introducing fail-open paths.
 
-## 2. Thuật ngữ và phạm vi bảo vệ
+## 2. Terminology and Protection Scope
 
-| Khái niệm | Ý nghĩa | Cần nhớ về authorization |
+| Concept | Meaning | Authorization Takeaway |
 | --- | --- | --- |
-| **Bucket/container** | Không gian chứa object của nhà cung cấp cloud | Có quyền trên bucket chưa chắc có quyền trên mọi object |
-| **Object key** | Tên định vị một object trong bucket | Key là **định danh lưu trữ**, không phải bằng chứng được phép |
-| **Prefix** | Chuỗi đầu key, thường trông như thư mục | Phải có quy ước namespace an toàn; prefix không tự enforce tenant |
-| **Object version** | Phiên bản nội dung/metadata của object | Một quyền Get/Delete có thể cần xét cả version ID và retention |
-| **IAM identity policy** | Quyền gắn với user/role/workload principal | Cần giới hạn action/resource và trust của principal |
-| **Resource policy** | Quyền hoặc deny gắn với bucket/access point/resource | Có thể cho cross-account hoặc đặt guardrail; semantics tùy cloud |
-| **ACL** | Danh sách cấp quyền cho object/bucket hoặc ở nghiệp vụ | ACL cloud và ACL nghiệp vụ **không đồng nhất** |
-| **Object metadata/tags** | Thuộc tính object, có thể dùng để phân loại | Không tin tag do bên không đủ thẩm quyền tự gắn |
-| **Signed URL / SAS / capability** | Quyền tạm qua URL/token ký cho operation/resource | Ai sở hữu URL có thể dùng nó theo semantics token; TTL/revoke cần thiết kế |
-| **KMS key** | Khóa mã hóa hoặc dịch vụ quản lý khóa | Có quyền đọc object chưa chắc có quyền giải mã |
-| **PEP/PDP/PIP** | Nơi thi hành, quyết định và cung cấp thuộc tính | Có thể đặt ở app, cloud IAM, gateway hoặc object store |
-| **Workload identity** | Danh tính của API/worker/job | Không tự đại diện quyền của người dùng cuối |
+| **Bucket/container** | Cloud provider's space holding objects | Permission on a bucket does not guarantee access to all objects |
+| **Object key** | Identifier locating an object inside a bucket | A key is a **storage identifier**, not proof of authorization |
+| **Prefix** | Leading substring of a key, often resembling folders | Needs safe namespace conventions; prefixes do not enforce tenants automatically |
+| **Object version** | Version of an object's contents/metadata | Get/Delete permissions may need to consider version ID and retention |
+| **IAM identity policy** | Permissions attached to user/role/workload principal | Must restrict actions/resources and principal trust |
+| **Resource policy** | Permissions or denies attached to bucket/access point/resource | Can enable cross-account access or set guardrails; semantics vary by cloud |
+| **ACL** | Access control list for objects/buckets or business objects | Cloud ACLs and business ACLs **are not identical** |
+| **Object metadata/tags** | Object attributes, optionally used for classification | Never trust tags written by unauthorized parties |
+| **Signed URL / SAS / capability** | Temporary permission via signed URL/token for operation/resource | Anyone possessing the URL can use it per token semantics; TTL/revocation need design |
+| **KMS key** | Encryption key or key management service | Permission to read an object does not imply permission to decrypt |
+| **PEP/PDP/PIP** | Enforcement, decision, and attribute provider points | Can reside in app, Cloud IAM, gateway, or object store |
+| **Workload identity** | Identity of API/worker/job | Does not automatically represent end-user permissions |
 
-**Đừng nhầm authorization với encryption.** Mã hóa at rest/in transit bảo vệ dữ liệu theo các mục tiêu nhất định, nhưng một principal có quyền GetObject và giải mã vẫn có thể đọc dữ liệu trái phạm vi nghiệp vụ nếu app không kiểm tra quyền. Ngược lại, IAM deny có thể chặn hành động ngay cả khi object không mã hóa; hai lớp bảo vệ bổ sung cho nhau.
+**Do not confuse authorization with encryption.** Encryption at rest/in transit protects data against specific threats, yet a principal permitted `GetObject` and decryption can still read data outside business scope if the app skips authorization checks. Conversely, an IAM deny can block an operation even on unencrypted objects; the two protection layers complement each other.
 
-### Thao tác có thể ảnh hưởng tài nguyên khác object data
+### Operations Affecting Assets Beyond Object Data
 
-Quyền cần xem xét không chỉ gồm đọc/ghi file:
+Permissions to consider extend beyond file reads/writes:
 
-- Liệt kê bucket, prefix, object names và metadata có thể tiết lộ thông tin dù không đọc nội dung.
-- Đọc một object version cũ có thể khôi phục dữ liệu đã bị thay đổi/ẩn ở version hiện hành.
-- Xóa object, xóa version cụ thể hoặc đổi retention có thể phá huỷ dữ liệu/vết tích.
-- Đổi policy, public access, encryption configuration, replication hoặc logging là quyền **quản trị hạ tầng**, không phải quyền upload file.
-- Tạo signed URL hoặc cấp role rộng cho worker có thể làm người khác sử dụng quyền cloud của ứng dụng.
-- Copy object, multipart upload và batch jobs có thể đi theo đường thực thi khác endpoint Get/Put bình thường.
+- Listing buckets, prefixes, object names, and metadata can reveal information even without reading contents.
+- Reading an older object version can recover data modified or hidden in the current version.
+- Deleting objects, deleting specific versions, or altering retention can destroy data/evidence.
+- Editing policies, public access, encryption configs, replication, or logging are **infrastructure admin** permissions, not file-upload permissions.
+- Creating signed URLs or granting workers broad roles can let others exercise the app's cloud permissions.
+- Object copies, multipart uploads, and batch jobs may take execution paths different from ordinary Get/Put endpoints.
 
-## 3. Chủ thể – hành động – tài nguyên – ngữ cảnh trong object storage
+## 3. Subject – Action – Resource – Context in Object Storage
 
-Một yêu cầu authorization cần trả lời:
+An authorization check must answer:
 
 ~~~text
 subject:
@@ -79,37 +79,37 @@ subject:
   activeTenant = tenant-a
 action:
   report:download-original
-  -> cloud operation tương ứng: object read
+  -> corresponding cloud operation: object read
 resource:
-  reportId=R17, objectRef từ metadata DB đáng tin
+  reportId=R17, objectRef from trusted metadata DB
   bucket=private-business-documents
   key=tenants/tenant-a/reports/R17/original.pdf
 context:
   session, device, classification, retention, policy version,
-  download purpose, signed URL expiry và request origin
+  download purpose, signed URL expiry, and request origin
 ~~~
 
-**Business action và cloud operation không ánh xạ một-một.** report:download-original có thể dẫn tới một GetObject; report:export có thể tạo job, đọc hàng dữ liệu khác, ghi object mới và phát URL tải. Khi chỉ kiểm tra cloud GetObject, hệ thống chưa biết người dùng có quyền **xuất** dữ liệu hay không.
+**Business actions and cloud operations do not map one-to-one.** `report:download-original` may map to one `GetObject`; `report:export` may spawn a job, read different database rows, write a new object, and issue a download URL. Checking only cloud `GetObject` leaves the system unaware of whether the user has permission to **export** data.
 
-### Ma trận quyền thường gặp
+### Common Permission Matrix
 
-| Nhu cầu | Quyền ứng dụng | Thao tác cloud cần giới hạn | Kiểm tra thêm |
+| Requirement | Application Permission | Cloud Operations to Restrict | Additional Checks |
 | --- | --- | --- | --- |
-| Xem bản gốc | document:read | Get object cụ thể | Tenant, ACL, classification, version |
-| Xem metadata | document:inspect | Head/metadata operation | Không lộ tên file/tags ngoài quyền |
-| Liệt kê tài liệu | document:list | List bucket/prefix hoặc metadata DB query | Scoped listing/count/pagination |
-| Tải lên | document:upload | Put object/capability ghi một key | Kích thước, loại file, malware scan, tenant |
-| Thay thế file | document:replace | Put/version operation | Owner, trạng thái, ETag/version, audit |
-| Xóa | document:delete | Delete object/version | Legal hold, retention, SoD, recovery |
-| Tạo export | report:export | Job + Put artifact + optional signed URL | Row/field scope, step-up, audit |
-| Sao chép | document:copy | Read source + write destination | Có quyền trên cả hai phía, không đổi tenant tùy ý |
-| Share | document:share | Tạo grant/capability theo scope | ACL nghiệp vụ và TTL, không tự public bucket |
-| Xem version cũ | document:read-history | Read specific version | Retention, classification và quyền lịch sử |
-| Sửa bucket policy | storage-policy:manage | Cloud control-plane operations | Platform-level approval và guardrails |
+| View original | `document:read` | Get specific object | Tenant, ACL, classification, version |
+| View metadata | `document:inspect` | Head/metadata operation | Do not leak filenames/tags beyond authorization |
+| List documents | `document:list` | List bucket/prefix or metadata DB query | Scoped listing/count/pagination |
+| Upload | `document:upload` | Put object/capability writing one key | Size, file type, malware scan, tenant |
+| Replace file | `document:replace` | Put/version operation | Owner, status, ETag/version, audit |
+| Delete | `document:delete` | Delete object/version | Legal hold, retention, SoD, recovery |
+| Create export | `report:export` | Job + Put artifact + optional signed URL | Row/field scope, step-up, audit |
+| Copy | `document:copy` | Read source + write destination | Authorized on both ends, no arbitrary tenant switch |
+| Share | `document:share` | Create scoped grant/capability | Business ACL and TTL, never publicize bucket |
+| View old version | `document:read-history` | Read specific version | Retention, classification, and history permissions |
+| Edit bucket policy | `storage-policy:manage` | Cloud control-plane operations | Platform-level approval and guardrails |
 
-**Lưu ý:** Tên quyền cloud thực tế khác nhau theo AWS, Google Cloud và Azure. Bảng này mô tả **mục tiêu authorization**, không phải danh sách API/permission chính xác cho mọi nhà cung cấp.
+**Note:** Exact cloud permission names differ across AWS, Google Cloud, and Azure. This table describes **authorization goals**, not an exact API/permission list for every provider.
 
-## 4. Sơ đồ kiến trúc và các trust boundaries
+## 4. Architecture Diagram and Trust Boundaries
 
 ~~~mermaid
 flowchart TD
@@ -130,86 +130,86 @@ flowchart TD
     W --> L
 ~~~
 
-Có nhiều nơi đánh giá quyền:
+Evaluation occurs at multiple boundaries:
 
-1. **Client → API:** URI, objectId, tenantId, MIME type, metadata và headers do client cung cấp **chưa đáng tin**. Xác thực caller trước khi xem đó là một yêu cầu nghiệp vụ hợp lệ.
-2. **App PEP → app PDP:** Kiểm tra **subject, business action, resource object và context**; quyết định có thể chứa scope và obligations.
-3. **App service → cloud storage:** Workload IAM role có quyền kỹ thuật, cần **giới hạn prefix/bucket/action** và không trao quyền rộng không cần thiết.
-4. **Queue → worker:** Job có thể đến muộn hoặc bị sửa nếu thiếu provenance; worker phải enforce initiating actor/tenant/effective scope theo chính sách.
-5. **Signed URL → object service:** Client có thể truy cập object **không qua API**; object store thường kiểm tra chữ ký/scope của capability, nên app phải cấp URL chính xác và không coi lần kiểm tra lúc phát hành là quyền vĩnh viễn.
-6. **Audit → log store:** Nhật ký object access, IAM policy changes và nghiệp vụ phải đủ tương quan nhưng không được vô tình chứa URL ký hoặc dữ liệu khách hàng.
+1. **Client → API:** URI, `objectId`, `tenantId`, MIME type, metadata, and headers supplied by the client are **untrusted**. Authenticate callers before treating input as a valid business request.
+2. **App PEP → app PDP:** Check **subject, business action, resource object, and context**; decisions may include scopes and obligations.
+3. **App service → cloud storage:** Workload IAM roles carry technical permissions that must be **restricted by prefix/bucket/action** without unnecessary broad grants.
+4. **Queue → worker:** Jobs may arrive delayed or be tampered with if provenance is unprotected; workers must enforce initiating actor/tenant/effective scope per policy.
+5. **Signed URL → object service:** Clients can access objects **bypassing the API**; the object store typically checks capability signature/scope, so the app must issue exact URLs and never treat issuance-time checks as perpetual permission.
+6. **Audit → log store:** Object access logs, IAM policy changes, and business logs must correlate sufficiently without accidentally recording signed URLs or customer data.
 
-**Hai lớp kiểm soát bổ sung:** cloud IAM/bucket policy bảo vệ storage credential và giới hạn blast radius; application PDP/PEP bảo vệ từng user/tenant/object. Không được hy vọng một lớp thay thế hoàn toàn lớp còn lại.
+**Two complementary control layers:** Cloud IAM/bucket policies protect storage credentials and limit blast radius; application PDP/PEP protects individual users/tenants/objects. Never expect one layer to completely replace the other.
 
-### Confused deputy trong object storage
+### Confused Deputy in Object Storage
 
-Một service được phép đọc cả bucket vì nhiệm vụ xử lý file có thể bị Alice lợi dụng để đọc object của Bob nếu endpoint chỉ nhận key từ request rồi gọi cloud SDK:
+A service permitted to read an entire bucket for file processing can be exploited by Alice to read Bob's object if an endpoint simply takes a key from the request and calls the cloud SDK:
 
 ~~~text
 User Alice -> GET /files?key=tenants/tenant-b/reports/R18/original.pdf
-API service role -> GetObject(key)  // role cloud có quyền rộng
-Object store -> bytes thành công
-API -> trả bytes cho Alice
+API service role -> GetObject(key)  // broad cloud role
+Object store -> returns bytes
+API -> returns bytes to Alice
 ~~~
 
-Cloud store chỉ biết **service role** có quyền, không biết Alice không có ACL trên R18. Đây là lỗi application authorization và trust boundary: **workload privilege bị dùng làm business privilege**.
+The cloud store only sees that the **service role** has permission, unaware that Alice lacks an ACL on R18. This is an application authorization and trust-boundary failure: **workload privilege was exercised as business privilege**.
 
-## 5. Identity policy, resource policy và kết quả hiệu lực
+## 5. Identity Policy, Resource Policy, and Effective Result
 
-Mỗi cloud có mô hình riêng, nhưng thường cần phối hợp:
+Each cloud has its own model, yet typically requires coordinating:
 
-**Identity policy:** Gắn permissions với principal (machine role, user, managed identity/service account). Ví dụ report API chỉ cần đọc object dưới prefix report đã được thiết kế, không cần sửa bucket policy.
+**Identity policy:** Attaches permissions to principals (machine roles, users, managed identities/service accounts). For instance, the report API only needs to read objects under the designated report prefix without editing bucket policies.
 
-**Resource policy:** Gắn permission hoặc deny với bucket/access point/container, có thể đặt guardrail, cho cross-account hoặc giới hạn đường truy cập. Sự tồn tại và khả năng biểu diễn của resource policy tùy sản phẩm.
+**Resource policy:** Attaches permissions or denies to buckets/access points/containers, enabling guardrails, cross-account access, or access-path limits. Availability and expressiveness vary by product.
 
-**Organization guardrails:** Quy định cấp tổ chức/quản lý account/subscription/project, như public access restrictions, scope, permissions boundaries hoặc service control policies; chúng có thể giới hạn cả admin.
+**Organization guardrails:** Organization/account/subscription/project-level controls, such as public access restrictions, scopes, permissions boundaries, or service control policies; these can constrain even admins.
 
-**Network conditions:** Private endpoint/VPC endpoint, storage firewall, allowed network origin. Điều kiện mạng **bổ trợ**, không thay thế identity và resource authorization.
+**Network conditions:** Private endpoints/VPC endpoints, storage firewalls, allowed network origins. Network conditions **supplement**, never replace, identity and resource authorization.
 
-**Encryption/key policy:** Một principal cần quyền đối với object và (trong một số kiểu mã hóa) cả quyền sử dụng khóa liên quan; không tự suy quyền giải mã từ quyền ứng dụng.
+**Encryption/key policy:** A principal needs permissions on both the object and (under certain encryption modes) permission to use the associated key; never infer decryption rights from application permissions.
 
-**Object ownership và ACL mode:** Một số nền tảng cho phép tắt hoặc thu hẹp ACL ở tầng storage. Nếu bật ACL song song với IAM, cần biết cả hai tương tác ra sao; không giả định cloud object ACL giống bảng ACL nghiệp vụ.
+**Object ownership and ACL modes:** Some platforms let you disable or narrow storage-layer ACLs. If ACLs are enabled alongside IAM, understand how the two interact; never assume cloud object ACLs equal business ACL tables.
 
-### Nguyên tắc quyết định
+### Decision Principles
 
-- **Default deny:** Không có quyền hợp lệ thì không truy cập.
-- **Explicit deny / guardrail:** Với các hệ thống hỗ trợ, deny được áp dụng theo quy tắc hiệu lực của nhà cung cấp; không cho một allow tùy ý lật bảo vệ nền tảng.
-- **Least privilege:** Phân quyền theo action, bucket/key, environment, identity và điều kiện thực tế.
-- **Least authority for workloads:** Dù app bug, role cloud vẫn không nên có khả năng sửa policy, tắt log hoặc truy cập tất cả tenants.
-- **Không đoán semantics giữa các cloud:** Một quyền tương đương GetObject tại nhà cung cấp này không nhất thiết có cùng tên, precedence hay interaction với ACL ở nhà cung cấp khác.
+- **Default deny:** Without valid permission, no access.
+- **Explicit deny / guardrails:** On supporting systems, denies apply per provider effective-evaluation rules; never let arbitrary allows override platform protections.
+- **Least privilege:** Grant permissions by action, bucket/key, environment, identity, and actual conditions.
+- **Least authority for workloads:** Even with an app bug, the cloud role must not be able to edit policies, disable logs, or access all tenants.
+- **Do not guess semantics across clouds:** A `GetObject`-equivalent permission at one provider does not necessarily share naming, precedence, or ACL interactions at another.
 
-### Sai lầm “bucket private nên app luôn an toàn”
+### The "Bucket Is Private So the App Is Safe" Fallacy
 
-Bucket private có thể ngăn truy cập trực tiếp từ Internet, **nhưng API dùng role hợp lệ có thể trả bất kỳ object nào mà role đọc được**. Cần test BOLA/IDOR ở API, cấp quyền theo object nghiệp vụ, kiểm tra tenant, row/field scope và không nhận arbitrary key từ client.
+A private bucket stops direct anonymous Internet access, **yet an API using a valid role can return any object that role can read**. Test for BOLA/IDOR in the API, authorize by business object, verify tenant and row/field scope, and never accept arbitrary keys from clients.
 
-## 6. Tenant isolation: Prefix chỉ là một lớp namespace
+## 6. Tenant Isolation: Prefixes Are Only a Namespace Layer
 
-Tổ chức key theo tenant giúp quản lý và giới hạn IAM:
+Organizing keys by tenant aids management and IAM scoping:
 
 ~~~text
 tenants/{trustedTenantId}/documents/{documentId}/{opaqueObjectId}
 ~~~
 
-Nhưng hai rủi ro cần phân biệt:
+Yet two risks must be distinguished:
 
-1. **Storage authorization:** Cloud role có được quyền Get/Put trên key thuộc prefix tenant A hay không?
-2. **Application authorization:** User trong tenant A có được đọc/tải document ID cụ thể dưới prefix tenant A hay không?
+1. **Storage authorization:** Is the cloud role allowed to Get/Put keys under tenant A's prefix?
+2. **Application authorization:** Is the user in tenant A allowed to read/download a specific document ID under tenant A's prefix?
 
-Một policy cloud cho phép service role đọc **mọi object dưới tenants/tenant-a/** không có nghĩa Alice được đọc tất cả tài liệu của tenant A. Bob và Alice có thể cùng role nhưng ACL khác nhau.
+A cloud policy letting a service role read **all objects under `tenants/tenant-a/`** does not mean Alice can read all documents of tenant A. Bob and Alice may share a role yet have different ACLs.
 
-### Tạo key ở server từ metadata tin cậy
+### Constructing Keys Server-Side from Trusted Metadata
 
-Không nên cho client tự chọn full bucket/key:
+Never let clients choose full buckets/keys:
 
 ~~~typescript
-// KHÔNG AN TOÀN: client kiểm soát đường dẫn cloud storage.
+// UNSAFE: client controls cloud storage path.
 async function downloadUnsafe(request: any) {
   const key = request.query.key;
   return objectStore.getObject("private-business-documents", key);
 }
 ~~~
 
-Thay vào đó, client gửi **logical document ID**; server tìm objectRef từ database đã giới hạn tenant và ACL:
+Instead, the client sends a **logical document ID**; the server resolves `objectRef` from a tenant- and ACL-scoped database:
 
 ~~~typescript
 async function resolveAuthorizedObject(
@@ -239,57 +239,57 @@ async function resolveAuthorizedObject(
 }
 ~~~
 
-Đây là **pseudocode**; bản triển khai cần xác minh objectRef/tenant namespace trong nguồn dữ liệu tin cậy và thực thi obligations trước khi tải hoặc cấp signed URL. Nếu metadata DB có sai mapping hoặc đã bị thay, phải có kiểm tra tính toàn vẹn, ownership và version phù hợp.
+This is **pseudocode**; real implementations must verify `objectRef`/tenant namespaces against trusted data sources and enforce obligations before downloading or issuing signed URLs. If DB metadata could be mis-mapped or tampered with, include appropriate integrity, ownership, and version checks.
 
-### Prefix collision và canonicalization
+### Prefix Collision and Canonicalization
 
-Các cách kiểm tra chuỗi dễ tạo bug:
-
-~~~text
-tenant prefix được phép: tenants/tenant-a
-key ngoài ý định:       tenants/tenant-ab/documents/X
-~~~
-
-Nếu chỉ dùng startsWith("tenants/tenant-a"), key của tenant-ab cũng match. Nên dùng ranh giới phân đoạn và parser/canonical form rõ:
+Naive string checks easily introduce bugs:
 
 ~~~text
-tenants/tenant-a/   // có dấu / phân tách namespace
+allowed tenant prefix: tenants/tenant-a
+unintended key:        tenants/tenant-ab/documents/X
 ~~~
 
-Tuy vậy, **prefix check trong app không thay cloud policy và tenant check ở database**. Key có thể chứa encoding, Unicode, dấu phân cách, dot segments và những chuỗi được SDK/API xử lý khác nhau. Không dùng các phép biến đổi path kiểu filesystem tùy ý rồi coi object key là một đường dẫn thực trên ổ đĩa. Nên sinh key từ các ID server kiểm soát, validate schema và lưu canonical key.
+Using `startsWith("tenants/tenant-a")` matches `tenant-ab`'s key as well. Enforce segment boundaries and clear parser/canonical forms:
 
-### Một bucket hay một bucket mỗi tenant?
+~~~text
+tenants/tenant-a/   // includes / namespace separator
+~~~
 
-| Mô hình | Ưu điểm | Rủi ro/trade-off |
+Even then, **in-app prefix checks do not replace cloud policies and database tenant checks**. Keys may involve URL encoding, Unicode, delimiters, dot segments, and strings parsed differently across SDKs/APIs. Never apply arbitrary filesystem-style path transforms and treat object keys as disk paths. Generate keys from server-controlled IDs, validate schemas, and store canonical keys.
+
+### One Bucket or One Bucket per Tenant?
+
+| Model | Advantages | Risks/Trade-offs |
 | --- | --- | --- |
-| Một bucket, nhiều tenant prefixes | Quản trị tập trung, đơn giản hạ tầng | Cần IAM namespace và app ACL rất chặt; blast radius lớn nếu role rộng |
-| Bucket/container tách tenant | Ranh giới cấu hình, log, encryption và lifecycle dễ cô lập hơn | Tăng số resource, quota/config drift, chi phí vận hành |
-| Bucket theo dữ liệu/tier + prefix tenant | Linh hoạt theo classification/region | Dễ phức tạp hóa policy mapping và key management |
+| One bucket, multiple tenant prefixes | Centralized administration, simpler infrastructure | Requires very tight IAM namespaces and app ACLs; large blast radius if role is broad |
+| Dedicated bucket/container per tenant | Stronger isolation of configs, logs, encryption, and lifecycle | Increases resource count, quota/config drift, operational overhead |
+| Buckets by data tier/classification + tenant prefix | Flexible by classification/region | Easily complicates policy mapping and key management |
 
-Không có lựa chọn chung cho mọi sản phẩm. Quyết định phụ thuộc quy mô tenant, yêu cầu compliance, quota cloud, data residency, cấu hình logging, replication, per-tenant keys và khả năng automation/kiểm thử.
+There is no single choice for every product. Decisions depend on tenant scale, compliance requirements, cloud quotas, data residency, logging configs, replication, per-tenant keys, and automation/testing capability.
 
-## 7. Object storage action matrix và nguyên tắc least privilege
+## 7. Object Storage Action Matrix and Least Privilege
 
-Một permission set tối thiểu nên liệt kê **operations cụ thể**. Ví dụ với workload tên **report-download-api**:
+A minimal permission set should enumerate **specific operations**. For example, for a workload named **report-download-api**:
 
-| Operation | Có cần không? | Lý do |
+| Operation | Needed? | Rationale |
 | --- | --- | --- |
-| Get object đã xác định | Có, cho object được cấp | Cần tải file |
-| Head/metadata | Có thể | Kiểm tra size, content type, version |
-| List bucket | Thường không | API resolve key từ metadata DB; list làm tăng lộ tên file |
-| Put object | Không | Download-only workload không cần upload |
-| Delete object/version | Không | Không được phá dữ liệu |
-| Change bucket policy/ACL/public access | Không | Không được thay hạ tầng |
-| List object versions | Không mặc định | Có thể lộ lịch sử |
-| KMS decrypt | Chỉ khóa cần thiết nếu object dùng KMS | Giới hạn key và context theo khả năng |
+| Get identified object | Yes, for authorized objects | Needed to download files |
+| Head/metadata | Possibly | Verify size, content type, version |
+| List bucket | Usually no | API resolves keys from metadata DB; listing increases filename exposure |
+| Put object | No | Download-only workload needs no uploads |
+| Delete object/version | No | Must not destroy data |
+| Change bucket policy/ACL/public access | No | Must not alter infrastructure |
+| List object versions | Not by default | Can expose history |
+| KMS decrypt | Only required keys if objects use KMS | Scope key and context where supported |
 
-Với **upload-service**, thường cần Put đúng prefix/scope, có thể cần multipart-related operations/abort và Head cho verify; không tự thêm Delete hoặc policy-management operations. Với **lifecycle/backup worker**, lại cần một quyền tập trung hơn, tách service identity và có audit riêng.
+For an **upload-service**, Put within the right prefix/scope—plus possibly multipart-related operations/abort and Head for verification—is needed; do not add Delete or policy-management operations. A **lifecycle/backup worker** needs a different, dedicated service identity with separate auditing.
 
-**Không dùng wildcard rộng chỉ để SDK “hoạt động cho chắc”.** Nếu deployment thất bại vì quyền thiếu, tìm operation thực sự bị từ chối qua log/audit, bổ sung có chủ đích và kiểm thử. SDK có thể gọi nhiều API phụ trợ, nhưng vẫn phải phân biệt cần thiết với quyền nguy hiểm.
+**Never grant broad wildcards just so the SDK "works safely."** If a deployment fails due to missing permissions, inspect logs/audits for the exact denied operation, add it deliberately, and test. SDKs may invoke helper APIs, yet you must still distinguish essential operations from dangerous permissions.
 
-## 8. AWS S3: Ví dụ IAM policy tách ListBucket và quyền trên object
+## 8. AWS S3: IAM Policy Example Separating `ListBucket` and Object Permissions
 
-Ví dụ dưới sử dụng cú pháp JSON dạng **AWS IAM identity policy** dành cho **một IAM role đã được gắn cố định với workload tenant A**. Đây là một mẫu phục vụ học tập để hiểu Resource/Action/Condition, **không phải cấu hình triển khai nguyên xi**. Tên bucket/role là giả định; quyền thực tế còn chịu ảnh hưởng từ bucket policy, permission boundaries, SCP, resource ownership, KMS và các kiểm soát khác.
+The example below uses **AWS IAM identity policy JSON syntax** intended for **an IAM role pinned solely to tenant A's workload**. This is an educational sample for understanding Resource/Action/Condition, **not a drop-in production configuration**. Bucket/role names are fictional; effective permissions also depend on bucket policies, permission boundaries, SCPs, resource ownership, KMS, and other controls.
 
 ~~~json
 {
@@ -322,19 +322,19 @@ Ví dụ dưới sử dụng cú pháp JSON dạng **AWS IAM identity policy** d
 }
 ~~~
 
-### Cách đọc policy
+### How to Read This Policy
 
-1. **s3:ListBucket** áp lên **bucket ARN**, không phải object ARN. Điều kiện **s3:prefix** giới hạn giá trị prefix của yêu cầu list; nó **không** tự kiểm tra quyền đọc nội dung object.
-2. **s3:GetObject** và **s3:PutObject** áp lên object ARN dưới **tenants/tenant-a/**, không phải toàn bộ bucket.
-3. Role này không được cấp DeleteObject, PutBucketPolicy hay PutBucketPublicAccessBlock trong policy minh họa.
-4. Một caller không cần ListBucket vẫn có thể được cấp GetObject cho key cụ thể; API biết object key từ metadata thường không cần quyền List.
-5. Việc Put dưới prefix tenant A **không chứng minh object thuộc đúng tài liệu nghiệp vụ của Alice**, cũng không đảm bảo file an toàn về nội dung. Application PEP phải kiểm tra user action và target object.
+1. **`s3:ListBucket`** applies to the **bucket ARN**, not object ARNs. The **`s3:prefix`** condition restricts prefix values in list requests; it does **not** control permission to read object contents.
+2. **`s3:GetObject`** and **`s3:PutObject`** apply to object ARNs beneath **`tenants/tenant-a/`**, not the whole bucket.
+3. This role receives no `DeleteObject`, `PutBucketPolicy`, or `PutBucketPublicAccessBlock` in the sample policy.
+4. A caller without `ListBucket` can still receive `GetObject` for specific keys; APIs resolving keys from metadata usually do not need List permissions.
+5. Writing under tenant A's prefix **does not prove the object belongs to Alice's business document**, nor guarantee safe file contents. The application PEP must check user actions and target objects.
 
-**Giới hạn quan trọng:** Ví dụ chỉ an toàn khi IAM role này **không được dùng chung cho nhiều tenant mà không có cách ly bổ sung**. Nếu cùng một role cho mọi tenant, hardcode tenant-a không phải cách giải quyết multi-tenancy. Dùng các role/session được ràng buộc tenant đã xác minh hoặc một object broker kiểm soát namespace chặt chẽ; quyền role vẫn cần tối thiểu trong phạm vi hạ tầng. Với các điều kiện IAM dựa trên session tags, phải bảo vệ nơi **gắn tag** để tenant không tự yêu cầu tag của tenant khác.
+**Critical limitation:** this example is safe only when the IAM role is **not shared across multiple tenants without additional isolation**. If one role serves all tenants, hardcoding `tenant-a` does not solve multi-tenancy. Use roles/sessions bound to verified tenants or an object broker strictly controlling namespaces, keeping role permissions minimal at the infrastructure layer. For IAM conditions using session tags, protect where **tags are attached** so tenants cannot request another tenant's tags.
 
-### Một mẫu bucket guardrail: Từ chối yêu cầu không dùng TLS
+### Sample Bucket Guardrail: Denying Non-TLS Requests
 
-Ví dụ **bucket policy** có một explicit Deny:
+Example **bucket policy** with an explicit Deny:
 
 ~~~json
 {
@@ -359,47 +359,47 @@ Ví dụ **bucket policy** có một explicit Deny:
 }
 ~~~
 
-Guardrail này **không tự cho phép bất kỳ truy cập nào**; nó chỉ từ chối đường truyền không bảo mật theo điều kiện policy. Cần bảo đảm thiết lập storage/network/account tương ứng, thực thi policy theo đánh giá của cloud và kiểm thử. Không coi riêng điều kiện TLS là đủ cho confidentiality, tenant authorization hoặc mã hóa at rest.
+This guardrail **does not grant any access itself**; it solely denies insecure transport per policy conditions. Ensure matching storage/network/account settings, evaluate per cloud rules, and test. Never treat TLS conditions alone as sufficient for confidentiality, tenant authorization, or encryption at rest.
 
-### Cảnh báo với ARN/điều kiện
+### ARN/Condition Warnings
 
-- Quyền liệt kê bucket và truy cập object có **resource scope khác nhau**; không áp s3:prefix lên GetObject rồi nghĩ đã giới hạn key.
-- Việc người dùng có thể gọi GetObject cho key đoán được **không** có nghĩa họ cần ListBucket; chặn list không thay object authorization.
-- Bucket policy và IAM policy không nhất thiết chỉ giao nhau theo mô hình “cả hai đều Allow”; AWS đánh giá hiệu lực tùy resource ownership, cùng tài khoản hay cross-account, session policy, boundaries và guardrails. **Deny rõ ràng và quy tắc đánh giá chi tiết của nền tảng** phải được xem đúng ngữ cảnh.
-- Các điều kiện như encryption headers, object tags và network context chỉ được dùng trên action và trạng thái API mà nhà cung cấp hỗ trợ; không đưa điều kiện chung cho mọi action nếu điều đó làm sai semantics.
-- Một policy JSON cú pháp hợp lệ vẫn có thể cấp quyền quá rộng; review phải phân tích **effective permissions**, không chỉ lint.
+- Bucket listing and object access have **different resource scopes**; never apply `s3:prefix` to `GetObject` thinking it restricts object keys.
+- A user being able to call `GetObject` on guessable keys does **not** mean they need `ListBucket`; blocking listing does not replace object authorization.
+- Bucket policies and IAM policies do not merely intersect under "both must Allow"; AWS evaluates effective access based on resource ownership, same-account vs. cross-account, session policies, boundaries, and guardrails. **Explicit denies and detailed platform evaluation rules** must be analyzed in context.
+- Conditions such as encryption headers, object tags, and network context should only be placed on actions and API states supported by the provider; do not apply generic conditions across all actions if doing so breaks semantics.
+- Syntactically valid JSON policies can still grant overly broad permissions; reviews must analyze **effective permissions**, not merely lint.
 
-## 9. Ba hệ sinh thái cloud: Tư duy tương đương, semantics khác nhau
+## 9. Three Cloud Ecosystems: Equivalent Thinking, Different Semantics
 
-Khung khái niệm có thể áp dụng trên nhiều cloud, nhưng **không sao chép policy nguyên dạng**:
+The conceptual framework applies across clouds, yet **never copy policies verbatim**:
 
-| Mục đích | AWS S3 | Google Cloud Storage | Azure Blob Storage |
+| Purpose | AWS S3 | Google Cloud Storage | Azure Blob Storage |
 | --- | --- | --- | --- |
 | Workload identity | IAM role / temporary credentials | Service account / workload identity | Managed identity / Microsoft Entra identity |
-| Quyền trên storage | IAM policies, bucket/access point policies, một số ACL modes | IAM roles/conditions, bucket-level policies, ACL nếu mô hình cho phép | Azure RBAC data actions, storage account/container controls, ACL trong một số mô hình Data Lake |
-| Chặn public exposure | S3 Block Public Access và review bucket/access policy | Public access prevention, IAM/ACL controls theo cấu hình | Container public access controls và account restrictions |
-| URL/capability tạm thời | Presigned URL/POST | Signed URL và cơ chế tương ứng | SAS và scoped permissions |
-| Mã hóa/key | SSE, KMS keys/policies | Encryption và Cloud KMS theo cấu hình | Encryption và Key Vault theo cấu hình |
-| Network boundary | VPC endpoint/policies hoặc network controls thích hợp | VPC Service Controls và network/private access patterns tùy kiến trúc | Private endpoints, storage firewall/network rules |
-| Audit | CloudTrail và storage access telemetry theo cấu hình | Cloud Audit Logs và logging tương ứng | Azure Monitor/diagnostic logs tương ứng |
+| Storage permissions | IAM policies, bucket/access point policies, certain ACL modes | IAM roles/conditions, bucket-level policies, ACLs if model allows | Azure RBAC data actions, storage account/container controls, ACLs in some Data Lake models |
+| Block public exposure | S3 Block Public Access and bucket/access policy reviews | Public access prevention, IAM/ACL controls per config | Container public access controls and account restrictions |
+| Temporary URL/capability | Presigned URL/POST | Signed URL and corresponding mechanisms | SAS and scoped permissions |
+| Encryption/keys | SSE, KMS keys/policies | Encryption and Cloud KMS per config | Encryption and Key Vault per config |
+| Network boundary | VPC endpoints/policies or suitable network controls | VPC Service Controls and private access patterns per architecture | Private endpoints, storage firewall/network rules |
+| Auditing | CloudTrail and storage access telemetry per config | Cloud Audit Logs and corresponding logging | Azure Monitor/diagnostic logs as applicable |
 
-**Tên cột là ví dụ sản phẩm, không phải bảng ánh xạ quyền chính xác.** Đặc biệt, Azure Blob với hierarchical namespace/ADLS Gen2 có thêm filesystem-like ACL semantics; Google Cloud Storage có lựa chọn uniform bucket-level access ảnh hưởng việc dùng object ACL; AWS S3 có chế độ object ownership/ACL settings. Với từng dự án, phải kiểm tra tài liệu phiên bản hiện hành và **effective permissions** thật.
+**Column entries are product examples, not exact permission-mapping tables.** In particular, Azure Blob with hierarchical namespace/ADLS Gen2 adds filesystem-like ACL semantics; Google Cloud Storage offers uniform bucket-level access affecting object ACL usage; AWS S3 has object ownership/ACL mode settings. For each project, verify current documentation and real **effective permissions**.
 
-### Những điểm phải xác nhận trước triển khai đa cloud
+### Checklist Before Multi-Cloud Deployment
 
-1. Quyền điều khiển **control plane** và **data plane** có tách không?
-2. List/read/write/delete/version operations cần permission nào?
-3. Resource policy, identity policy, ACL, organization policies và network constraints phối hợp ra sao?
-4. Token ký bị vô hiệu khi đổi credential/key/role theo điều kiện nào, và tối đa tồn tại bao lâu?
-5. Logging các data access có được bật mặc định hay cần cấu hình thêm? Độ trễ và retention ra sao?
-6. Encryption keys và quyền giải mã yêu cầu policy hoặc identities bổ sung nào?
-7. Public access, anonymous access và cross-account sharing được kiểm tra/cấm ở tầng nào?
+1. Are **control-plane** and **data-plane** permissions separated?
+2. Which permissions do list/read/write/delete/version operations require?
+3. How do resource policies, identity policies, ACLs, organization policies, and network constraints interact?
+4. Under what conditions do signed tokens become invalid when credentials/keys/roles rotate, and what is their maximum lifetime?
+5. Is data-access logging enabled by default or requiring configuration? What are latency and retention?
+6. Which additional policies or identities do encryption keys and decryption rights require?
+7. At which layers are public access, anonymous access, and cross-account sharing checked/prohibited?
 
-**Đừng giả định một quyền “read blob” ở cloud A tương đương hoàn toàn một quyền “read object” ở cloud B** về metadata, versions, tags, ACL hoặc việc phát hành signed URL.
+**Never assume a "read blob" permission in cloud A behaves identically to a "read object" permission in cloud B** regarding metadata, versions, tags, ACLs, or signed URL issuance.
 
-## 10. Signed URL: Quyền truy cập tạm qua capability
+## 10. Signed URLs: Temporary Access via Capabilities
 
-Một **signed URL** hoặc token tương đương cho phép client gọi object store trực tiếp trong **phạm vi phương thức, tài nguyên, tham số ký và thời hạn** do cơ chế đó xác định. Nó giúp giảm tải proxy/API cho file lớn nhưng cũng tạo trust boundary mới.
+A **signed URL** or equivalent token lets clients call the object store directly within the **method, resource, signed parameters, and lifetime scope** defined by that mechanism. It offloads large-file bandwidth from proxies/APIs while introducing a new trust boundary.
 
 ~~~mermaid
 sequenceDiagram
@@ -422,29 +422,29 @@ sequenceDiagram
     S->>A: Storage access log, if configured
 ~~~
 
-**Ai có URL có thể có khả năng sử dụng URL** theo các điều kiện cụ thể của nhà cung cấp. Không coi signed URL là session được xác thực người dùng ở thời điểm tải nếu không có cơ chế ràng buộc bổ sung. Vì vậy:
+**Anyone holding the URL may be able to use it** subject to provider-specific conditions. Never treat a signed URL as an authenticated user session at download time unless additional binding mechanisms exist. Therefore:
 
-- URL nên có **thời hạn ngắn tương xứng độ nhạy**, method chỉ cần (GET hoặc PUT), bucket/object key/version cụ thể.
-- Chỉ **phát hành** sau khi app đã kiểm tra tenant, ACL, action, classification và obligations.
-- Không phát signed URL cho một **arbitrary key** do caller gửi.
-- Tránh đặt signed URL vào log, analytics, referrer hoặc error payload không cần thiết; URL chứa thông tin xác thực tạm thời.
-- Cấu hình response headers/content disposition để giảm rủi ro browser execution/download không mong muốn.
-- Nếu cần one-time download, access theo actor hiện hành hoặc revoke ngay, **signed URL thông thường có thể không đáp ứng**; cần download broker hoặc cơ chế capability revocation/state riêng.
-- Phân biệt **thời điểm cấp URL** với **thời điểm object store phục vụ byte**. Quyền user có thể bị thu hồi giữa hai thời điểm.
+- URLs must have a **short lifetime proportional to sensitivity**, exact required method (GET or PUT), and specific bucket/object key/version.
+- Only **issue** after the app checks tenant, ACL, action, classification, and obligations.
+- Never issue signed URLs for an **arbitrary key** sent by the caller.
+- Avoid placing signed URLs in logs, analytics, referrers, or unnecessary error payloads; URLs carry temporary authorization credentials.
+- Configure response headers/content disposition to mitigate unwanted browser execution/download risks.
+- If one-time downloads, current-actor access checks, or immediate revocation are needed, **ordinary signed URLs may fall short**; use a download broker or dedicated stateful capability revocation mechanism.
+- Distinguish **issuance time** from **the time the object store serves bytes**. User permissions may be revoked in between.
 
-### Revoke một signed URL có đơn giản không?
+### Is Revoking a Signed URL Simple?
 
-Không thể tuyên bố “xóa grant trong app là URL lập tức vô hiệu”. URL có chữ ký được object store xác minh theo credential/key và điều kiện riêng; nếu app ACL thay đổi nhưng URL còn hiệu lực thì khả năng truy cập **có thể tiếp tục** cho đến expiry hoặc biện pháp vô hiệu hóa được nền tảng hỗ trợ.
+You cannot claim "deleting an in-app grant immediately invalidates the URL." Signed URLs are validated by the object store using its own signing credentials/keys and conditions; if app ACLs change while the URL remains valid, access **can continue** until expiry or platform-supported invalidation.
 
-Các lựa chọn cần đánh giá: TTL ngắn, URL qua broker có fresh authorization, vô hiệu hóa key/credential (ảnh hưởng URL khác), thay đổi object/key/version và policy có điều kiện; mỗi cách có tác động availability/consistency và không luôn vô hiệu tức thời mọi client.
+Options to evaluate: short TTLs, brokered URLs with fresh authorization, rotating signing keys/credentials (affecting other URLs), altering object/key/version, and conditional policies; each carries availability/consistency trade-offs and does not always revoke immediately across all clients.
 
-### Signed GET và data scope
+### Signed GET and Data Scope
 
-Một signed GET object cho **toàn file** không thể tự làm row-level filtering bên trong CSV/PDF. Nếu Alice chỉ được dữ liệu D1, API/worker phải **tạo một object đã lọc D1**, rồi phát URL cho đúng artifact. Không trỏ URL vào file nguồn chứa D1+D2 và kỳ vọng browser chỉ đọc D1.
+A signed GET for an **entire file** cannot enforce row-level filtering inside a CSV/PDF. If Alice is only allowed D1 data, the API/worker must **generate a filtered D1-only artifact** and sign that artifact's URL. Never point the URL at a source file holding D1+D2 expecting the browser to read only D1.
 
-## 11. Upload trực tiếp: Quyền ghi tạm, quarantine và phát hành
+## 11. Direct Uploads: Temporary Write Grants, Quarantine, and Publishing
 
-Kịch bản upload phổ biến:
+Common direct-upload flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -466,63 +466,63 @@ sequenceDiagram
     API->>DB: Publish authorized object reference
 ~~~
 
-### Những điều kiện phải kiểm tra
+### Conditions to Check
 
-**Trước cấp upload capability:** principal đã xác thực, active tenant, quota, action, logical resource, quyền create/update, object key được server tạo, loại file và policy.
+**Before issuing upload capability:** authenticated principal, active tenant, quota, action, logical resource, create/update permissions, server-generated object key, file type, and policy.
 
-**Khi tạo capability:** method chính xác, key/quarantine prefix, expiry, các headers hoặc form conditions có thể ký; nếu nền tảng hỗ trợ ràng buộc content length, checksum hay content type, phải kiểm tra đúng API; **không coi Content-Type do client khai là bằng chứng nội dung an toàn**.
+**When creating capability:** exact method, quarantine/pending key/prefix, expiry, signable headers or form conditions; if the platform supports signing constraints for content length, checksum, or content type, enforce them via the exact API; **never treat client-declared `Content-Type` as proof of safe contents**.
 
-**Sau upload:** đối chiếu object thực tế với pending record, kích thước, checksum/ETag theo semantics provider, version/generation, malware scan, content sniffing, metadata và các ràng buộc nghiệp vụ. Không publish object cho user khác trước khi hoàn tất validation nếu policy yêu cầu.
+**Post-upload:** reconcile actual object against pending record, size, checksum/ETag per provider semantics, version/generation, malware scan, content sniffing, metadata, and business rules. Never publish the object to other users before validation completes if policy requires it.
 
-**Đối với bản thay thế:** kiểm tra trạng thái tài liệu, ACL, expected object version hoặc ETag/conditional write để ngăn overwrites đồng thời. Một signed PUT còn hạn có thể được gọi lại hoặc ghi đè theo semantics nền tảng nếu không có bảo vệ riêng.
+**For replacements:** check document state, ACL, expected object version, or ETag/conditional writes to prevent concurrent overwrites. An unexpired signed PUT may be replayed or overwritten per platform semantics without explicit protection.
 
-### Quarantine và không cho public file mới
+### Quarantine and Keeping Unverified Files Private
 
-Một prefix/bucket **pending** với role/permission tách biệt giúp không ai khác tải file mới chưa scan. Khi hợp lệ, dịch vụ tin cậy chuyển trạng thái metadata hoặc copy vào phạm vi publish được phép, kiểm tra quyền đích và audit. Không chỉ dựa vào việc client gửi “scanPassed=true”.
+A **pending** prefix/bucket with separate roles/permissions prevents anyone else from downloading unscanned files. Once valid, a trusted service updates metadata status or copies into an authorized publish scope, verifying target permissions and auditing. Never rely solely on the client sending `scanPassed=true`.
 
-### Multipart upload và cleanup
+### Multipart Uploads and Cleanup
 
-Với file lớn, multipart/block upload có nhiều bước và tokens. Cần:
+For large files, multipart/block uploads involve multiple steps and tokens. You must:
 
-- Ràng buộc uploadId với actor, tenant, target key và pending record.
-- Giới hạn size/part count/timeout và loại thao tác hoàn tất hoặc abort.
-- Không cho caller hoàn tất multipart upload thuộc session/tenant khác.
-- Có cleanup định kỳ cho unfinished uploads, không để chúng chiếm tài nguyên vô hạn.
-- Validate object cuối cùng và scan sau complete, không coi từng part thành một file đã được phê duyệt.
+- Bind `uploadId` to actor, tenant, target key, and pending record.
+- Enforce size/part count/timeout limits and restrict complete or abort operations.
+- Prevent callers from completing multipart uploads belonging to another session/tenant.
+- Run periodic cleanup on unfinished uploads so they do not consume resources indefinitely.
+- Validate and scan the final assembled object after completion rather than treating individual parts as approved files.
 
-**Lỗi thường gặp:** API kiểm tra document:upload khi xin URL, nhưng endpoint complete chấp nhận uploadId bất kỳ rồi gắn object từ tenant B vào tài liệu tenant A. Cần authorization ở **cả tạo, complete và publish**.
+**Common bug:** the API checks `document:upload` when requesting the URL, yet the `complete` endpoint accepts any `uploadId` and attaches a tenant B object to a tenant A document. Enforce authorization at **creation, completion, and publishing**.
 
-## 12. Download broker, CDN và nội dung nhạy cảm
+## 12. Download Brokers, CDNs, and Sensitive Content
 
-Có ba chiến lược download:
+Three download strategies exist:
 
-| Chiến lược | Điểm mạnh | Giới hạn |
+| Strategy | Strengths | Limitations |
 | --- | --- | --- |
-| API proxy stream | Có thể authorize mỗi request, kiểm tra obligations và log chi tiết | Tăng tải/bandwidth tại API |
-| Short-lived signed object URL | Client tải trực tiếp, mở rộng tốt | Bearer capability tồn tại sau khi phát, revocation khó hơn |
-| CDN signed URL/cookie | Tối ưu phân phối nội dung | Cache key/TTL, invalidation và authorization tại CDN phải đúng |
+| API proxy stream | Authorizes every request, checks obligations, logs details | Increases API load/bandwidth |
+| Short-lived signed object URL | Client downloads directly, scales well | Bearer capability persists after issuance, harder revocation |
+| CDN signed URL/cookie | Optimizes content delivery | CDN cache keys/TTLs, invalidation, and authorization must be exact |
 
-**CDN không tự hiểu RBAC/ABAC.** Nếu cache key không phân biệt tenant/user/scope khi phục vụ response tùy quyền, một object private có thể bị trả từ cache cho caller khác. Với nội dung nhạy cảm, phải xác định **nội dung được phép cache ở đâu, theo điều kiện nào và bao lâu**, và có negative tests cross-tenant.
+**CDNs do not inherently understand RBAC/ABAC.** If cache keys omit tenant/user/scope when serving permission-dependent responses, a private object can be served from cache to another caller. For sensitive content, specify **where caching is allowed, under what conditions, and for how long**, with cross-tenant negative tests.
 
-### Content disposition, browser và dữ liệu phản hồi
+### Content Disposition, Browsers, and Response Data
 
-Không để user upload HTML/SVG/script rồi phát trực tiếp từ domain có cookie ứng dụng mà không có policy an toàn. Cần cân nhắc:
+Never let users upload HTML/SVG/scripts and serve them directly from a domain holding application cookies without strict security policies. Consider:
 
-- Tách miền phục vụ upload và miền ứng dụng, giới hạn cookies/credentials.
-- Chính sách MIME sniffing, content disposition và header bảo vệ tương ứng.
-- Không đặt signed URLs trong HTML công khai hay telemetry dễ chia sẻ.
-- Cấu hình cache-control phù hợp dữ liệu nhạy cảm, tránh browser/CDN lưu ngoài mục đích.
-- Với nội dung sinh từ user, kiểm tra malware/active content theo threat model.
+- Separating upload-serving domains from the application domain, isolating cookies/credentials.
+- MIME-sniffing policies, content disposition, and appropriate security headers.
+- Keeping signed URLs out of public HTML or easily shared telemetry.
+- Configuring `Cache-Control` suited to sensitive data to prevent unintended browser/CDN caching.
+- Scanning user-generated content for malware/active content per threat model.
 
-### Download của export bất đồng bộ
+### Downloading Asynchronous Exports
 
-Nếu export job đã tạo file chứa dữ liệu nhạy cảm, quyền **download export** là action riêng. Phải xem ai được tải, bao lâu, cần step-up không, phiên nào tạo file, scope có phù hợp, và sau revoke policy có cho phép giữ URL cũ không. Không suy ra “có quyền xem report hiện tại” ⇒ “được tải mọi export file từng được tạo”.
+When an export job produces a file containing sensitive data, **`export:download`** is a distinct action. Verify who may download it, for how long, whether step-up is needed, which session created it, whether scope matches, and whether old URLs remain usable after revocation. Never infer "can view current report" ⇒ "can download every historical export file."
 
-## 13. Object metadata và tags: Thuộc tính ABAC không tự đáng tin
+## 13. Object Metadata and Tags: Untrusted ABAC Attributes
 
-Object tags/metadata có thể giúp biểu diễn classification, tenant, retention category hoặc scan status. Nhưng **độ tin cậy phụ thuộc ai có quyền ghi chúng và cơ chế validation**.
+Object tags/metadata can represent classification, tenant, retention category, or scan status. Yet **trustworthiness depends on who can write them and how they are validated**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Object X:
@@ -531,150 +531,150 @@ Object X:
   scanStatus = passed
 ~~~
 
-Nếu upload client có thể ghi metadata **classification=public** hoặc **scanStatus=passed** để policy cho phép GetObject, đó là một đường **ABAC spoofing**. Cần phân tách:
+If an upload client can write `classification=public` or `scanStatus=passed` metadata to satisfy a `GetObject` policy, that enables **ABAC spoofing**. Separate:
 
-- **User-controlled metadata:** filename, description, content type do client khai; dùng cho trải nghiệm, validate trước sử dụng.
-- **Security-critical attributes:** tenant ownership, classification, scan decision, retention state, ACL revision; do trusted service/authority sở hữu.
-- **Derived attributes:** checksum, version ID, virus scanning result, file type dựa trên việc kiểm tra bytes; lưu cùng provenance/time.
+- **User-controlled metadata:** filename, description, client-claimed content type; UX use only, validate before use.
+- **Security-critical attributes:** tenant ownership, classification, scan decision, retention state, ACL revision; owned by trusted services/authorities.
+- **Derived attributes:** checksums, version IDs, virus scan outcomes, byte-inspected file types; stored with provenance/timestamps.
 
-### Không sử dụng tag đơn độc làm tenant authority
+### Never Use Tags Alone as Tenant Authority
 
-Key/prefix và tag tenant có thể bị lệch hoặc chỉnh sửa. Metadata DB đáng tin cần ánh xạ logical object → bucket/key/version/tenant/classification; khi có policy dựa trên storage tags, phải có quyền **tag mutation** tách biệt và kiểm thử cụ thể.
+Key/prefix strings and tenant tags can drift or be altered. Trusted metadata DBs must map logical object → bucket/key/version/tenant/classification; when policies depend on storage tags, enforce separate **tag mutation** permissions and test explicitly.
 
-### Versioning thay đổi thuộc tính nào?
+### How Versioning Alters Attributes
 
-Nội dung/metadata của các versions có thể khác nhau. Nếu policy chỉ kiểm tra **classification của version hiện hành** rồi cấp signed URL cho **version cũ**, có thể rò bản restricted mà hiện tại đã bị thay bằng bản public (hoặc ngược lại). Cần policy về quyền đọc lịch sử, version-specific metadata và object retention rõ ràng.
+Contents and metadata can differ across versions. If a policy checks only the **current version's classification** and then issues a signed URL for an **old version**, a restricted prior version could leak after being replaced with a public one (or vice versa). Define clear policies for history reading, version-specific metadata, and object retention.
 
-## 14. KMS, encryption và quyền giải mã: Bảo vệ bổ sung, không thay authorization
+## 14. KMS, Encryption, and Decryption Rights: Complementary Protection, Not Authorization
 
-Một ứng dụng có thể dùng encryption ở nhiều lớp:
+An application can encrypt across multiple layers:
 
-- **Transport encryption:** TLS khi client, API, SDK, object store, CDN hoặc worker trao đổi dữ liệu.
-- **Server-side encryption:** Dữ liệu được object store mã hóa khi lưu; nhà cung cấp hoặc key management system quản lý khóa tùy cấu hình.
-- **Customer-managed keys:** Tổ chức chủ động quản lý key, quyền sử dụng key và vòng đời rotation.
-- **Client-side encryption:** Ứng dụng/khách hàng mã hóa trước khi upload; việc quản lý khóa và giải mã chuyển thêm về phía client hoặc service ứng dụng.
+- **Transport encryption:** TLS between clients, APIs, SDKs, object stores, CDNs, and workers.
+- **Server-side encryption:** Data encrypted at rest by the object store; provider or KMS manages keys per config.
+- **Customer-managed keys:** Organization actively manages keys, key usage permissions, and rotation lifecycles.
+- **Client-side encryption:** App/client encrypts prior to upload; key management and decryption shift further toward client or app services.
 
-### Quyền GetObject không tự tương đương quyền Decrypt
+### `GetObject` Permission Does Not Equal `Decrypt` Permission
 
-Với một số cấu hình dùng customer-managed KMS key, principal cần vừa được phép đọc object **vừa** có quyền sử dụng khóa giải mã trong ngữ cảnh phù hợp. Nếu quyền decrypt quá rộng, một service có thể đọc dữ liệu ở nhiều bucket/key khác nhau **khi cũng có data access**; nếu quyền quá hẹp, API có thể lỗi availability dù object policy hợp lệ.
+In configurations using customer-managed KMS keys, principals need both permission to read the object **and** permission to use the decryption key in the proper context. If decrypt permissions are too broad, a service can read data across buckets/keys **whenever it also gains data access**; if too narrow, APIs suffer outages despite valid object policies.
 
-**Không dùng KMS như một phép thay thế ACL nghiệp vụ:** một user có quyền sử dụng key không nhất thiết có quyền đọc report R17. Cloud permission, object permission, KMS key authorization và application RBAC/ABAC cần được phối hợp đúng.
+**Never use KMS as a substitute for business ACLs:** a user permitted to use a key is not necessarily permitted to read report R17. Cloud permissions, object permissions, KMS key authorization, and app RBAC/ABAC must all coordinate properly.
 
-### Kiểm soát phù hợp
+### Appropriate Controls
 
-| Kiểm soát | Lợi ích | Điều cần xác minh |
+| Control | Benefit | What to Verify |
 | --- | --- | --- |
-| Enforce TLS | Bảo vệ dữ liệu trên đường truyền | Không có đường HTTP không mong muốn |
-| At-rest encryption | Bảo vệ khi lưu theo threat model | Chính sách encryption được áp dụng cho object mới và cũ |
-| KMS key scope | Giới hạn principal và key được dùng | Không dùng key grant rộng cho mọi workload |
-| Encryption context/conditions | Có thể giới hạn theo đối tượng/ngữ cảnh trong API hỗ trợ | Context có thực sự ràng buộc object/tenant và được provider enforce? |
-| Key rotation | Giảm rủi ro vòng đời khóa | Không làm mất khả năng đọc dữ liệu hợp lệ hoặc vô hiệu backups |
-| Key access logging | Hỗ trợ điều tra thao tác decrypt | Audit không lộ key material hoặc dữ liệu |
+| Enforce TLS | Protects data in transit | No unintended plaintext HTTP paths |
+| At-rest encryption | Protects stored data per threat model | Encryption policies cover both new and legacy objects |
+| KMS key scope | Limits principals and usable keys | Avoid broad key grants across all workloads |
+| Encryption context/conditions | Can scope by object/context in supporting APIs | Does context genuinely bind object/tenant and get enforced by provider? |
+| Key rotation | Reduces key lifecycle risk | Does not break valid reads or invalidate backups |
+| Key access logging | Aids decrypt investigations | Audits do not leak key material or data |
 
-**Cảnh báo về điều kiện encryption header:** Một policy từ chối PutObject khi không có một header mã hóa cụ thể có thể chặn cả request dùng **bucket default encryption** hợp lệ, nếu điều kiện được viết sai. Hãy kiểm thử với đúng endpoint, upload method, SDK và cấu hình bucket thay vì sao chép điều kiện mẫu mà không hiểu.
+**Warning on encryption header conditions:** A policy denying `PutObject` without a specific encryption header can accidentally block valid **bucket default encryption** requests if written incorrectly. Test against exact endpoints, upload methods, SDKs, and bucket configs instead of blindly copying sample conditions.
 
-### Tách khóa theo tenant?
+### Per-Tenant Keys?
 
-Per-tenant keys có thể giúp cô lập quyền, đáp ứng yêu cầu hợp đồng hoặc hỗ trợ quy trình riêng, nhưng tăng số key, chi phí quản trị, độ trễ KMS, rủi ro rotation/revocation và complexity. **Key separation không tự giải quyết cross-tenant BOLA** nếu ứng dụng phát URL hoặc giải mã thay người dùng không có quyền.
+Per-tenant keys can isolate permissions, satisfy contractual clauses, or support dedicated workflows, at the cost of more keys, management overhead, KMS latency, rotation/revocation risk, and complexity. **Key separation alone does not solve cross-tenant BOLA** if the app issues URLs or decrypts on behalf of unauthorized users.
 
-## 15. Versioning, object deletion, retention và pháp lý
+## 15. Versioning, Object Deletion, Retention, and Legal Holds
 
-**Object storage policy phải xử lý vòng đời object**, không chỉ đọc/ghi phiên bản hiện tại.
+**Object storage policies must cover the full object lifecycle**, not just reading/writing the current version.
 
 ### Versioning
 
-Khi versioning bật, hành động xóa key có thể tạo **delete marker** hoặc cần thao tác riêng để xóa một version cụ thể, tùy nền tảng. Người không có quyền xóa lịch sử vẫn có thể gặp đường quản trị đặc biệt liên quan restore/version listing.
+With versioning enabled, deleting a key may create a **delete marker** or require separate operations to delete specific versions, depending on the platform. Users lacking history-deletion permissions may still encounter special admin paths around restore/version listing.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Ai được đọc **version cũ** của object?
-- Ai được tạo version mới hoặc thay đổi metadata/classification?
-- Có cho phép tải version bị thay thế do lỗi/xóa nhầm không?
-- Nếu một document bị revoke trong ứng dụng, các version cũ có bị chặn ở download broker?
-- Lifecycle policy có tự xóa versions theo retention và quy định dữ liệu không?
+- Who can read **old versions** of an object?
+- Who can create new versions or alter metadata/classification?
+- Are downloads allowed for versions replaced due to error/accidental deletion?
+- If a document is revoked in the app, are old versions blocked at the download broker?
+- Do lifecycle policies purge versions per retention and data regulations?
 
-**Không suy ra quyền đọc lịch sử từ quyền đọc hiện hành.** Một bản trước có thể chứa PII/secret đã được loại khỏi bản mới.
+**Never infer history-read permissions from current-version read permissions.** A prior version may contain PII/secrets redacted from the latest version.
 
-### Retention, legal hold và immutable storage
+### Retention, Legal Hold, and Immutable Storage
 
-Một số nhà cung cấp hỗ trợ mô hình retention/object lock/WORM. Những cơ chế đó có thể chặn sửa/xóa trong khoảng thời gian hoặc dưới chế độ pháp lý cụ thể, nhưng **không tự quyết định ai được đọc object**.
+Some providers support retention/object-lock/WORM models. These mechanisms prevent modification/deletion for a period or under legal hold, yet **do not decide who can read objects**.
 
-| Nhu cầu | Kiểm soát |
+| Need | Control |
 | --- | --- |
-| Ngăn xóa nhầm | Versioning, hạn chế Delete, recovery workflow |
-| Bảo toàn chứng cứ | Retention/hold theo chính sách, audit |
-| Xóa theo quy định | Lifecycle và quy trình xóa được ủy quyền, xét phiên bản/replica/backups |
-| Phục hồi sau ransomware | Immutable backup/object retention, IAM tách biệt |
-| Không lộ dữ liệu cũ | Kiểm tra GetVersion, signed URL version, app ACL |
+| Prevent accidental deletion | Versioning, restrict Delete, recovery workflows |
+| Preserve evidence | Policy-driven retention/holds, auditing |
+| Regulatory deletion | Lifecycle and authorized deletion workflows covering versions/replicas/backups |
+| Ransomware recovery | Immutable backups/object retention, separated IAM |
+| Prevent leaking old data | Check GetVersion, signed URL versions, app ACLs |
 
-**Cẩn thận với quyền bypass retention hoặc thay policy retention:** đó là quyền hạ tầng rủi ro cao cần review/SoD; không gộp với quyền document:delete thông thường.
+**Guard retention-bypass or retention-policy-edit permissions carefully:** these are high-risk infrastructure permissions requiring review/SoD; never bundle them with ordinary `document:delete`.
 
-### Xóa theo yêu cầu người dùng
+### User-Requested Deletion
 
-Một lệnh document:delete có thể cần thực hiện:
+A `document:delete` command may need to:
 
-1. Kiểm tra tenant, owner/ACL, trạng thái workflow, retention và legal hold.
-2. Tạo deletion intent/idempotency key và audit.
-3. Cập nhật trạng thái nghiệp vụ để từ chối tải sau delete.
-4. Xử lý xóa object hoặc markers/versions/replicas theo chính sách dữ liệu và provider semantics.
-5. Đối chiếu outcome bất đồng bộ và báo cáo nếu không thể xóa do hold/retention.
+1. Check tenant, owner/ACL, workflow status, retention, and legal holds.
+2. Create a deletion intent/idempotency key and audit entry.
+3. Update business state to block downloads immediately after deletion.
+4. Handle deleting objects or markers/versions/replicas per data policy and provider semantics.
+5. Reconcile async outcomes and report if blocked by holds/retention.
 
-**Đừng trả “đã xóa hoàn toàn” chỉ vì metadata row biến mất** khi object versions, backups, replication hoặc signed URLs còn tồn tại.
+**Never report "permanently deleted" solely because a metadata row vanished** while object versions, backups, replicas, or signed URLs still exist.
 
-## 16. Public access và cấu hình chia sẻ
+## 16. Public Access and Sharing Configurations
 
-Public exposure là một trong những rủi ro lớn nhất của object storage. Một object/bucket có thể bị mở thông qua IAM/resource policy, ACL, anonymous container setting, một CDN origin, signed capability quá rộng hoặc một ứng dụng proxy không kiểm tra quyền.
+Public exposure is among the largest object storage risks. Objects/buckets can become exposed via IAM/resource policies, ACLs, anonymous container settings, CDN origins, overly broad signed capabilities, or an unauthenticated proxy app.
 
-### Ba trạng thái cần phân biệt
+### Three States to Distinguish
 
-1. **Private object:** chỉ principal/capability có quyền mới truy cập.
-2. **Intentionally public object:** tài sản được duyệt để public, như ảnh marketing; có policy riêng, kiểm duyệt và vùng lưu trữ tách biệt.
-3. **Accidentally public object:** dữ liệu riêng bị cấp public access do bug/config drift.
+1. **Private object:** accessible only to authorized principals/capabilities.
+2. **Intentionally public object:** assets approved for public access (e.g., marketing images); governed by dedicated policies, moderation, and isolated storage.
+3. **Accidentally public object:** private data exposed publicly due to bug/config drift.
 
-**Public-read không phải thay thế document:share.** Nếu Alice muốn chia sẻ một tài liệu cho Bob, nên tạo một grant cụ thể trong ứng dụng hoặc capability đúng scope và hạn, không đổi cả bucket sang public.
+**Public-read is no substitute for `document:share`.** If Alice wants to share a document with Bob, create a specific in-app grant or narrowly scoped, time-bounded capability—never flip the bucket to public.
 
-### Defense in depth
+### Defense in Depth
 
-- Sử dụng account/project/storage-level **public access prevention** theo khả năng của cloud.
-- Thiết kế bucket chứa dữ liệu nhạy cảm **mặc định private**, không kích hoạt anonymous ACL hoặc public container level.
-- Không cho upload user có quyền sửa bucket policy, ACL public hoặc các settings hạ tầng.
-- Dùng **separate public asset storage** nếu sản phẩm thực sự cần công khai; không trộn public marketing assets vào cùng phạm vi với customer documents nếu tránh được.
-- Có policy-as-code/IaC review, scanner phát hiện public exposure, config change alerts và periodic effective-access checks.
-- Có bài test **anonymous access** đối với cả object URL, CDN URL, list endpoint và các object mẫu; không chỉ nhìn một cờ “public=false”.
+- Enable account/project/storage-level **public access prevention** where supported by the cloud.
+- Default sensitive-data buckets to **private**, disabling anonymous ACLs or public container access levels.
+- Never give upload users permissions to alter bucket policies, public ACLs, or infrastructure settings.
+- Use **separate public asset storage** when public assets are genuinely needed; avoid mixing public marketing assets in the same scope as customer documents whenever possible.
+- Enforce policy-as-code/IaC reviews, public exposure scanners, config change alerts, and periodic effective-access checks.
+- Run **anonymous access tests** against object URLs, CDN URLs, list endpoints, and sample objects—never trust a single `public=false` flag.
 
-### Không suy ra private vì bucket policy không có Allow "*"
+### Do Not Infer Private Because Bucket Policy Lacks `Allow "*"`
 
-Một storage resource có thể còn chịu tác động bởi identity policies, ACL, access points, account settings, token tạm hoặc CDN. Kiểm tra **effective exposure** bằng công cụ nhà cung cấp và phép thử thực tế trong môi trường kiểm soát.
+Storage resources may still be affected by identity policies, ACLs, access points, account settings, temporary tokens, or CDNs. Verify **effective exposure** using provider tools and live probes in controlled environments.
 
-## 17. Network boundary, private endpoint và shared credentials
+## 17. Network Boundaries, Private Endpoints, and Shared Credentials
 
-Network control có thể hạn chế việc truy cập storage từ những nơi được phép, nhưng **địa chỉ mạng không phải danh tính người dùng**.
+Network controls can restrict storage access to approved locations, yet **network addresses are not user identities**.
 
-Ví dụ một workload truy cập storage qua private endpoint. Điều đó làm giảm bề mặt công khai, nhưng nếu workload bị khai thác để gọi GetObject trên key tùy ý, private network **không chặn được BOLA ở tầng ứng dụng**.
+Suppose a workload accesses storage over a private endpoint. That reduces public exposure, yet if the workload is exploited to call `GetObject` on arbitrary keys, the private network **cannot prevent application-layer BOLA**.
 
-### Các lớp cần phối hợp
+### Layers to Coordinate
 
-| Lớp | Bảo vệ | Không thay thế được |
+| Layer | Protects | Cannot Replace |
 | --- | --- | --- |
-| Identity/workload IAM | Principal nào được dùng API storage | Quyền của end user trên object nghiệp vụ |
-| Bucket/resource policy | Action/resource và điều kiện được chấp nhận | Business role/ACL nếu service proxy |
-| Network firewall/private endpoint | Đường truy cập từ mạng/vùng nào | Authorization theo subject và object |
-| Encryption/KMS | Bảo vệ và quyền key ở tầng crypto | Application scope/tenant check |
-| Application PEP | User action, tenant, ACL và obligations | Hạn chế blast radius của cloud IAM nếu role bị lộ |
+| Identity/workload IAM | Which principal may call storage APIs | End-user permissions on business objects |
+| Bucket/resource policy | Acceptable actions/resources and conditions | Business roles/ACLs when a service proxies |
+| Network firewall/private endpoint | Which network/region paths can connect | Subject- and object-level authorization |
+| Encryption/KMS | Cryptographic protection and key permissions | Application scope/tenant checks |
+| Application PEP | User actions, tenants, ACLs, and obligations | Limiting Cloud IAM blast radius if roles leak |
 
-### Đừng áp network Deny mà chưa mô hình hóa đường đi
+### Do Not Apply Network Denies Without Modeling Paths
 
-Một điều kiện chỉ cho phép request đến từ VPC endpoint có thể vô tình **chặn direct signed URL download từ trình duyệt Internet**, một số service-to-service calls hoặc workloads không đi qua endpoint đó. Nếu sản phẩm muốn signed URL trực tiếp, phải thiết kế đường truy cập nhất quán hoặc dùng proxy/CDN được cấp phép. Không tắt điều kiện mạng tùy tiện chỉ để chức năng hoạt động; phải review threat model.
+A condition allowing requests only from a VPC endpoint can accidentally **break direct signed URL downloads from Internet browsers**, certain service-to-service calls, or workloads outside that endpoint. If the product relies on direct signed URLs, design consistent access paths or use an authorized proxy/CDN. Never blindly disable network conditions just to make features work; review the threat model.
 
-### Workload credentials
+### Workload Credentials
 
-Nên ưu tiên **temporary credentials / managed workload identity** thay vì access key lâu dài đặt trong source, image hoặc config. Credential phải được cấp đúng workload/environment và có quyền tối thiểu. Rotation và secret detection giảm rủi ro, nhưng **một workload role rộng vẫn rất nguy hiểm khi service bị xâm nhập**.
+Prefer **temporary credentials / managed workload identities** over long-lived access keys stored in source code, images, or configs. Credentials must be issued to the exact workload/environment with minimal permissions. Rotation and secret scanning reduce risk, yet **a broad workload role remains dangerous if the service is compromised**.
 
-**Cross-account delegation:** Khi một hệ thống ủy quyền cho service thuộc account/organization khác, cần xác minh trust policy, principal, resource scope và điều kiện chống confused deputy (ví dụ external identifier hoặc source binding phù hợp theo mô hình của nền tảng). Một identifier chống nhầm lẫn **không thay thế** role assumption authorization và không nên coi là secret chung bảo vệ mọi quyền.
+**Cross-account delegation:** When delegating to a service in another account/organization, verify trust policies, principals, resource scopes, and anti-confused-deputy conditions (such as external identifiers or source bindings per platform model). A disambiguating identifier **does not replace** role assumption authorization and should not be treated as a shared secret guarding all permissions.
 
-## 18. Backend mẫu: Phát signed download URL sau authorization
+## 18. Backend Example: Issuing a Signed Download URL After Authorization
 
-Ví dụ TypeScript sau dùng **interface giả định**, không yêu cầu SDK cụ thể. Nó tập trung vào những invariant phải đúng trước khi trả capability ra client.
+The following TypeScript example uses **hypothetical interfaces** requiring no specific SDK. It focuses on invariants that must hold before returning a capability to a client.
 
 ~~~typescript
 type Principal = {
@@ -711,7 +711,7 @@ async function createDocumentDownloadUrl(
   actor: Principal,
   logicalDocumentId: string
 ) {
-  // Chỉ cho phép định danh nghiệp vụ, không nhận full storage key.
+  // Accept only business identifiers, never full storage keys.
   const document = await documentRepository.findVisibleCandidate({
     tenantId: actor.activeTenantId,
     documentId: logicalDocumentId
@@ -736,7 +736,7 @@ async function createDocumentDownloadUrl(
     obligations: decision.obligations
   });
 
-  // Chặn mapping bị sửa thành object của tenant khác.
+  // Prevent mappings altered to point at another tenant's object.
   await objectReferenceAuthority.assertVerified({
     tenantId: actor.activeTenantId,
     documentId: document.id,
@@ -757,7 +757,7 @@ async function createDocumentDownloadUrl(
   );
   if (linkExpiryMs <= now) throw notFoundOrForbidden();
 
-  // Signer role chỉ được quyền GET cho nhóm object đã được cấp.
+  // Signer role only holds GET permissions on authorized object groups.
   const signed = await objectSigner.createReadCapability({
     bucket: document.storageBucket,
     key: document.storageKey,
@@ -766,14 +766,14 @@ async function createDocumentDownloadUrl(
     responseDisposition: "attachment"
   });
 
-  // Phải có chính sách durability cho event cấp capability.
+  // Must follow durability policy for capability-issuance events.
   await audit.recordSignedLinkIssued({
     actorId: actor.id,
     tenantId: actor.activeTenantId,
     documentId: document.id,
     policyVersion: decision.policyVersion,
     expiresAtEpochMs: linkExpiryMs
-    // Không ghi signed.url vào audit.
+    // Never log signed.url into audits.
   });
 
   return {
@@ -783,29 +783,29 @@ async function createDocumentDownloadUrl(
 }
 ~~~
 
-### Điều ví dụ bảo vệ
+### What This Example Protects
 
-- Client không chọn tùy ý bucket/key/version.
-- Tài nguyên được resolve trong tenant tin cậy và theo trạng thái nghiệp vụ.
-- App kiểm tra **document:download** chứ không nhầm với document:view.
-- PERMIT được ràng buộc version và obligations cho request hiện tại.
-- URL giới hạn thời gian và đúng object/version.
-- Audit việc **cấp quyền tạm** mà không ghi bearer URL.
+- Clients cannot arbitrarily select bucket/key/version.
+- Resources resolve within verified tenants and business states.
+- The app checks **`document:download`** rather than conflating it with `document:view`.
+- PERMIT binds version and obligations for the current request.
+- URLs are time-bounded to the exact object/version.
+- **Temporary capability issuance** is audited without recording the bearer URL.
 
-### Điều còn phải thiết kế riêng
+### What Still Needs Dedicated Design
 
-1. **Race giữa authorization và phát URL:** ACL, resource mapping hoặc classification có thể đổi trước khi signed URL được phát. High-risk design có thể yêu cầu version CAS hoặc fresh recheck; chỉ so sánh string version trong bộ nhớ chưa đủ.
-2. **Signed URL sau khi revoke:** URL đã phát có thể còn dùng được đến expiry. Đừng hứa immediate revoke nếu kiến trúc không hỗ trợ.
-3. **Credential validity:** Thời hạn URL không thể vượt hiệu lực của credentials/ký theo semantics cloud; cần kiểm tra signer role và các policy liên quan.
-4. **Audit durability:** Nếu việc ghi audit là nghĩa vụ bắt buộc, quy trình phải bảo đảm ghi thành công trước khi trả URL hoặc dùng durable outbox tương đương. Nếu audit fail sau khi signer tạo URL nhưng chưa trả, phải chắc chắn URL không bị lộ qua log.
-5. **Data scope bên trong file:** Signed GET không lọc hàng/cột; nếu cần D1-only, phải ký đúng artifact đã lọc.
-6. **Error privacy:** Không cho caller biết object của tenant khác tồn tại qua thông báo khác biệt, metadata hoặc timing dễ quan sát nếu policy che sự tồn tại.
-7. **Object consistency:** Object generation/version phải tương ứng metadata và policy; không ký version cũ chứa dữ liệu đã bị hạn chế.
-8. **Signer trust:** API không nên có quyền cloud quản trị như sửa bucket policy; SDK signer chỉ dùng identity phù hợp.
+1. **Race between authorization and URL issuance:** ACLs, resource mappings, or classifications may change before the signed URL is issued. High-risk designs may require version CAS or fresh rechecks; comparing in-memory version strings alone is insufficient.
+2. **Signed URLs after revocation:** Issued URLs may remain usable until expiry. Never promise immediate revocation if the architecture does not support it.
+3. **Credential validity:** URL lifetime cannot exceed the signing credentials' lifetime per cloud semantics; check signer roles and relevant policies.
+4. **Audit durability:** If audit logging is a mandatory obligation, ensure writes succeed before returning the URL or use an equivalent durable outbox. If auditing fails after the signer created a URL not yet returned, ensure the URL does not leak via logs.
+5. **In-file data scope:** Signed GET does not filter rows/columns; if D1-only is needed, sign the filtered artifact.
+6. **Error privacy:** Never reveal to callers that another tenant's object exists via distinct messages, metadata, or observable timing if policy hides existence.
+7. **Object consistency:** Object generation/version must align with metadata and policy; never sign an old version containing restricted data.
+8. **Signer trust:** The API should lack cloud admin rights like modifying bucket policies; the signer SDK should use only an appropriately scoped identity.
 
-## 19. Upload service mẫu: Từ pending record tới object được phép đọc
+## 19. Sample Upload Service: From Pending Record to Readable Object
 
-Mẫu thiết kế chia trạng thái:
+State-driven design pattern:
 
 ~~~mermaid
 stateDiagram-v2
@@ -823,7 +823,7 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-### Tập trường cho pending upload
+### Pending Upload Fields
 
 ~~~json
 {
@@ -841,29 +841,29 @@ stateDiagram-v2
 }
 ~~~
 
-**Cần kiểm tra tính nhất quán trước khi publish:**
+**Consistency checks required before publishing:**
 
-- Upload completion gọi với **actor/tenant/uploadId** đã được cấp phép; không chỉ dựa vào một uploadId đoán được.
-- Object thực tế nằm đúng bucket/key, kích thước và checksum theo hợp đồng. Không dựa thuần vào ETag như MD5 trong mọi mô hình multipart/encryption.
-- Metadata security-critical (tenant, classification, scan status) do service tin cậy ghi.
-- Nếu phiên ACL/policy thay đổi khi upload đang diễn ra, policy về quyền **hoàn tất/publish** phải được đánh giá lại.
-- Việc publish metadata và thay đổi object storage có thể không nằm trong một transaction; dùng **state machine, idempotency và reconciliation**.
-- Pending artifacts không được phát signed GET rộng hay qua CDN public trước khi được xác minh.
+- Upload completion is called with an authorized **actor/tenant/uploadId**, never relying solely on a guessable `uploadId`.
+- The actual object resides in the right bucket/key with contracted size and checksum. Do not rely solely on `ETag` as MD5 across multipart/encryption modes.
+- Security-critical metadata (tenant, classification, scan status) is written by trusted services.
+- If session ACLs/policies change mid-upload, **complete/publish** permissions must be re-evaluated.
+- Metadata publishing and object storage changes may not share a transaction; use **state machines, idempotency, and reconciliation**.
+- Pending artifacts must never receive broad signed GETs or public CDN delivery prior to verification.
 
-### Các thao tác quan trọng không nên có trong client capability
+### Critical Operations Excluded from Client Capabilities
 
-Client upload không cần quyền sửa bucket policy, tắt Block Public Access, xóa log, liệt kê tất cả objects hoặc đổi KMS key của tenant khác. Direct upload capability chỉ nên cấp **một phương thức ghi cho key/prefix/quy tắc cụ thể**.
+Upload clients never need permissions to alter bucket policies, disable Block Public Access, delete logs, list all objects, or swap another tenant's KMS key. Direct upload capabilities must grant **a single write method for a specific key/prefix/rule**.
 
-## 20. Export và background worker: Scope theo người yêu cầu
+## 20. Exports and Background Workers: Scoping to the Requester
 
-Một hệ thống phân quyền object storage thường có hai loại actor cùng xuất hiện:
+An object storage authorization system often involves two concurrent actors:
 
-- **Initiating actor:** Người yêu cầu export và có business permission trong tenant.
-- **Workload actor:** Worker có quyền cloud Put/Get để tạo file.
+- **Initiating actor:** the user requesting the export who holds business permissions in the tenant.
+- **Workload actor:** the worker holding cloud Put/Get permissions to generate files.
 
-Nếu worker dùng toàn quyền đọc database và ghi object, nhưng quên effectiveScope do PDP trả, một export hợp lệ cho D1 có thể chứa D1+D2. Quyền cloud ghi file không quyết định được **nội dung dữ liệu bên trong file**.
+If the worker uses full DB read and object write permissions while forgetting the `effectiveScope` returned by the PDP, a legitimate export for D1 can contain D1+D2. Cloud file-writing permissions never determine **what data belongs inside the file**.
 
-### Job envelope nên chứa
+### What a Job Envelope Should Contain
 
 ~~~json
 {
@@ -880,89 +880,89 @@ Nếu worker dùng toàn quyền đọc database và ghi object, nhưng quên ef
 }
 ~~~
 
-**Không tin các trường job chỉ vì chúng nằm trong queue nội bộ.** Producer phải được xác thực, message integrity/provenance phải được bảo vệ; worker tự xác minh target, tenant, actor, policy/revocation semantics và authorized scope.
+**Never trust job fields merely because they sit in an internal queue.** Producers must be authenticated, message integrity/provenance must be protected, and workers independently verify target, tenant, actor, policy/revocation semantics, and authorized scope.
 
-### Luồng an toàn
+### Secure Flow
 
-1. API kiểm tra report:export, tenant, ACL, ABAC classification, scope D1 và step-up/approval.
-2. Tạo export job có operationId và authorized scope được ghi từ nguồn tin cậy.
-3. Worker xác thực workload identity, job provenance và quyền của initiating actor tại lúc chạy nếu policy yêu cầu.
-4. Query database **chỉ D1 và các trường cho phép**, không lấy D2 rồi hi vọng ẩn sau.
-5. Ghi file vào private export prefix với object ID riêng/khó đoán; có retention/expiry và metadata.
-6. Chỉ đúng người hoặc scoped delegate được cấp capability tải file; download action được kiểm tra riêng.
-7. Ghi audit cho job CREATED, STARTED, COMPLETED/FAILED và DOWNLOAD_GRANTED/ACCESSED theo công cụ hỗ trợ.
+1. API checks `report:export`, tenant, ACL, ABAC classification, scope D1, and step-up/approval.
+2. Create an export job with `operationId` and authorized scope recorded from a trusted source.
+3. Worker verifies workload identity, job provenance, and initiating actor's permissions at execution time if policy requires.
+4. Query the database for **only D1 and permitted fields**, never fetching D2 hoping to hide it later.
+5. Write file to a private export prefix with a dedicated/unguessable object ID, carrying retention/expiry and metadata.
+6. Only the right user or scoped delegate receives a download capability; download actions are checked separately.
+7. Audit job `CREATED`, `STARTED`, `COMPLETED/FAILED`, and `DOWNLOAD_GRANTED/ACCESSED` per supported tooling.
 
-### Người dùng bị thu hồi quyền sau khi tạo job
+### User Permission Revoked After Job Creation
 
-Cần policy rõ: có reauthorize khi worker thực thi và khi tải file không, hay job đã được cấp quyền đúng thời điểm tạo được phép tiếp tục theo semantics nhất định? Với dữ liệu nhạy cảm, fresh check thường cần được xem xét. **Không để service account quyền rộng mặc định vượt qua grant đã hết hạn**.
+Establish explicit policy: do we reauthorize when the worker executes and when downloading the file, or may a job authorized at creation proceed under defined semantics? For sensitive data, fresh checks generally warrant consideration. **Never let broad service accounts override expired grants by default.**
 
-## 21. Threat modeling: Những đường vượt quyền trên object storage
+## 21. Threat Modeling: Privilege-Bypass Paths on Object Storage
 
-Threat model nên xem object storage là **nơi lưu tài sản**, còn ứng dụng/cloud IAM là các điểm quyết định quyền có thể sai lệch. Không chỉ hỏi “bucket có public không?”; hãy hỏi **ai có thể khiến bytes được đọc, ghi, xóa, công bố hoặc truyền ra ngoài**.
+Threat models should treat object storage as the **asset store**, and applications/Cloud IAM as decision points that can fail. Do not ask only "is the bucket public?"; ask **who can cause bytes to be read, written, deleted, published, or exfiltrated**.
 
-### Attack tree khái niệm
+### Conceptual Attack Tree
 
 ~~~text
-Mục tiêu: Đọc object/report của tenant khác
+Goal: Read another tenant's object/report
   OR
-  - Tải object qua API nhận full storage key không kiểm tra ACL
-  - Lấy signed URL không gắn đúng document ID và tenant
-  - Dùng signed URL rò rỉ còn hiệu lực
-  - Truy cập CDN/public endpoint cấu hình sai
-  - Gọi list/search trả key hoặc metadata ngoài tenant
-  - Lợi dụng service account/worker có GetObject rộng
-  - Truy cập object version cũ không qua quyền lịch sử
-  - Làm metadata/tag classification bị hạ cấp trái phép
+  - Download object via API accepting raw storage key without ACL check
+  - Obtain signed URL unbound to exact document ID and tenant
+  - Use leaked still-valid signed URL
+  - Access misconfigured CDN/public endpoint
+  - Call list/search returning out-of-tenant keys or metadata
+  - Abuse service account/worker holding broad GetObject
+  - Access old object version bypassing history permissions
+  - Downgrade classification metadata/tags without authorization
 ~~~
 
-### Risk register mẫu
+### Sample Risk Register
 
-| ID | Entry point / asset | Threat | Tác động | Biện pháp và bằng chứng |
+| ID | Entry Point / Asset | Threat | Impact | Controls and Evidence |
 | --- | --- | --- | --- | --- |
-| OST-01 | GET file API | **BOLA/IDOR** do nhận key trực tiếp | Cross-user/cross-tenant leak | Logical ID → trusted metadata, ACL; negative API tests |
-| OST-02 | IAM service role | GetObject trên mọi buckets | Blast radius nếu service compromise | Least privilege, separate identities, cloud effective-access tests |
-| OST-03 | Bucket/container | Public ACL/policy do drift | Anonymous download | Public access prevention, IaC scanning, anonymous probe |
-| OST-04 | Signed GET | TTL dài/capability lộ | Tải sau revoke hoặc chia sẻ ngoài ý định | Short TTL, broker cho high-risk, access logging |
-| OST-05 | Signed PUT | Ghi đè key của user khác | Integrity/ownership loss | Server-generated pending key, version/conditional write |
-| OST-06 | Upload completion | Nhận uploadId của tenant khác | Object reassignment | Owner/tenant binding, state machine, integration tests |
-| OST-07 | Object tags | Client tự gắn classification=public | ABAC bypass | Trusted attribute writer, tag mutation permissions |
-| OST-08 | Export worker | Workload đọc D1+D2 thay vì D1 | Data scope leak | Reauthorize, query filter, artifact content tests |
-| OST-09 | KMS | Key grant quá rộng / mất key access | Leak nếu có data permission; outage | Key scope, key policy, access audit/drills |
-| OST-10 | Object version | Version cũ vẫn tải được | Lộ dữ liệu đã thay | Explicit history policy, version tests |
-| OST-11 | Delete/retention | DeleteObjectVersion hoặc override retention | Data loss/tampering | SoD, retention/hold, immutable evidence, negative tests |
-| OST-12 | CDN cache | Cache key bỏ tenant/actor/scope | Shared response giữa users | CDN private policy, scope-aware keys, cache isolation tests |
-| OST-13 | Storage logs | Signed URL/secret bị ghi vào log | Reuse credential | Redaction, scoped audit, access controls |
-| OST-14 | Direct cloud upload | Dữ liệu không scan được public | Malware/active content exposure | Quarantine, verify, promote atomically by policy |
-| OST-15 | Policy change | IAM/bucket policy nới quyền | Privilege escalation/public exposure | Immutable revision, review, policy analysis, controlled deployment |
-| OST-16 | Revocation/cache | ACL đổi nhưng cached Permit còn | Stale read/export | Versioning/invalidation, SLA/race regression |
+| OST-01 | GET file API | **BOLA/IDOR** via direct key input | Cross-user/cross-tenant leak | Logical ID → trusted metadata, ACL; negative API tests |
+| OST-02 | IAM service role | `GetObject` across all buckets | Blast radius if service compromised | Least privilege, separate identities, cloud effective-access tests |
+| OST-03 | Bucket/container | Public ACL/policy due to drift | Anonymous download | Public access prevention, IaC scanning, anonymous probes |
+| OST-04 | Signed GET | Long TTL/leaked capability | Post-revoke downloads or unintended sharing | Short TTL, broker for high-risk, access logging |
+| OST-05 | Signed PUT | Overwriting another user's key | Integrity/ownership loss | Server-generated pending keys, version/conditional writes |
+| OST-06 | Upload completion | Accepting another tenant's `uploadId` | Object reassignment | Owner/tenant binding, state machine, integration tests |
+| OST-07 | Object tags | Client sets `classification=public` | ABAC bypass | Trusted attribute writer, tag mutation permissions |
+| OST-08 | Export worker | Workload reads D1+D2 instead of D1 | Data scope leak | Reauthorize, query filters, artifact content tests |
+| OST-09 | KMS | Overly broad key grants / lost key access | Leak if data access exists; outage | Key scoping, key policy, access audits/drills |
+| OST-10 | Object versions | Old versions remain downloadable | Exposes replaced data | Explicit history policy, version tests |
+| OST-11 | Delete/retention | `DeleteObjectVersion` or retention override | Data loss/tampering | SoD, retention/holds, immutable evidence, negative tests |
+| OST-12 | CDN cache | Cache key omits tenant/actor/scope | Cross-user response sharing | Private CDN policy, scope-aware keys, cache isolation tests |
+| OST-13 | Storage logs | Signed URLs/secrets logged | Credential reuse | Redaction, scoped audits, access controls |
+| OST-14 | Direct cloud upload | Unscanned data becomes public | Malware/active content exposure | Quarantine, verify, atomically promote per policy |
+| OST-15 | Policy change | IAM/bucket policy widens permissions | Privilege escalation/public exposure | Immutable revisions, reviews, policy analysis, controlled deployment |
+| OST-16 | Revocation/cache | ACL changes while cached Permit persists | Stale reads/exports | Versioning/invalidation, SLA/race regressions |
 
-**Đánh giá rủi ro:** Tùy impact, exposure, số tenant ảnh hưởng, khả năng khai thác, thời gian phát hiện, khả năng thu hồi bytes đã bị tải, và controls hiện có. Một signed URL bị lộ có thể đã cho phép download không thể “thu hồi dữ liệu đã tải” bằng cách đổi ACL.
+**Risk evaluation:** depends on impact, exposure, affected tenants, exploitability, detection time, inability to recall downloaded bytes, and existing controls. A leaked signed URL may already have enabled downloads that cannot be "undone" simply by updating an ACL.
 
-### Những invariant không được phá
+### Invariants That Must Never Break
 
-**Tenant isolation:** Principal tenant B không thể nhận bytes, listing, counts hoặc metadata riêng của A nếu không có scoped platform grant được ủy quyền.
+**Tenant isolation:** A tenant B principal cannot receive bytes, listings, counts, or private metadata of A without an authorized scoped platform grant.
 
-**Object authorization:** Cùng role Reader không đồng nghĩa có ACL trên cùng tài liệu.
+**Object authorization:** Sharing the Reader role does not mean holding ACLs on the same documents.
 
-**Action separation:** Read không tự cho phép upload, overwrite, delete, share, export, version restore hay sửa policy.
+**Action separation:** Read does not implicitly permit upload, overwrite, delete, share, export, version restore, or policy edits.
 
-**Default deny/fail closed:** Policy/ACL/KMS authority lỗi không tạo quyền rộng, timeout không tự dùng signed URL cũ.
+**Default deny/fail closed:** Policy/ACL/KMS authority failures never widen access; timeouts never reuse stale signed URLs.
 
-**Scope and obligations:** Report PERMIT chỉ D1 không được xuất ra CSV chứa D2; step-up và audit bắt buộc phải được thực thi.
+**Scope and obligations:** A report PERMIT for D1 only must never produce a CSV containing D2; mandatory step-up and auditing must execute.
 
-**Revocation:** Quyền đã thu hồi mất hiệu lực theo SLA được định nghĩa; signed capability có expiry/revoke semantics minh bạch.
+**Revocation:** Revoked permissions take effect within defined SLAs; signed capabilities have transparent expiry/revocation semantics.
 
-## 22. Audit, tracing và khả năng phát hiện object access bất thường
+## 22. Auditing, Tracing, and Detecting Anomalous Object Access
 
-Một quyết định cloud IAM “đã cho phép GetObject” không tự nói **người dùng nghiệp vụ nào** yêu cầu file. Ngược lại, app log “Alice được phép” không chứng minh storage thật sự đã trả bytes hoặc file đã được tạo. Muốn điều tra cần **nối nhiều loại evidence**.
+A Cloud IAM decision saying "`GetObject` allowed" does not state **which business user** requested the file. Conversely, an app log saying "Alice was allowed" does not prove storage actually served bytes or created a file. Investigations require **correlating multiple evidence streams**.
 
-### Sự kiện nên tương quan
+### Events to Correlate
 
 ~~~text
 DOCUMENT_DOWNLOAD_AUTHORIZED
   -> SIGNED_URL_ISSUED
   -> OBJECT_READ_ATTEMPTED / STORAGE_ACCESS_LOG
-  -> DOWNLOAD_OUTCOME (nếu có broker/telemetry phù hợp)
+  -> DOWNLOAD_OUTCOME (if appropriate broker/telemetry exists)
 
 REPORT_EXPORT_AUTHORIZED
   -> EXPORT_JOB_CREATED
@@ -977,7 +977,7 @@ DOCUMENT_DELETION_AUTHORIZED
   -> METADATA_STATE_RECONCILED
 ~~~
 
-### Event app minh họa
+### Illustrative Application Event
 
 ~~~json
 {
@@ -998,42 +998,42 @@ DOCUMENT_DELETION_AUTHORIZED
 }
 ~~~
 
-**Không ghi nguyên signed URL**, raw cloud credentials, session tokens hoặc report contents. capabilityRef nên là ID/nội dung đã được băm theo schema phù hợp để tương quan, không đủ thông tin để dùng lại URL.
+**Never log raw signed URLs**, raw cloud credentials, session tokens, or report contents. `capabilityRef` should be a correlatable ID/hashed reference per schema without carrying enough data to replay the URL.
 
-### Data-plane và control-plane logging
+### Data-Plane and Control-Plane Logging
 
-Các event cần quan sát:
+Events to monitor:
 
-- Object Get/Put/Delete, kể cả version-specific operations theo sản phẩm.
-- Bucket policy/ACL/public access setting changes.
-- Tạo/giả định service role, thay permissions, cross-account grants.
-- KMS decrypt/key usage đối với dữ liệu nhạy cảm nếu có.
-- Signed URL issuance trong ứng dụng và direct access telemetry khả dụng.
-- Thay object tags, retention, replication/lifecycle và storage configuration.
-- Deny, policy failure, impossible tenant/resource mapping, unusual download volume.
+- Object Get/Put/Delete, including version-specific operations per product.
+- Changes to bucket policies/ACLs/public access settings.
+- Service role creation/assumption, permission edits, cross-account grants.
+- KMS decrypt/key usage for sensitive data where applicable.
+- Signed URL issuance in the app and available direct access telemetry.
+- Changes to object tags, retention, replication/lifecycle, and storage configurations.
+- Denies, policy failures, impossible tenant/resource mappings, unusual download volumes.
 
-**Không mặc định nhà cung cấp đã bật đầy đủ data access logs.** Ví dụ các cơ chế audit có thể cần cấu hình chi tiết per bucket/project/account, có độ trễ và chi phí. Cần xác minh rằng event thực sự xuất hiện cho hành động mẫu, và biết các trường mà log không thể cung cấp (như actor nghiệp vụ đằng sau một signed URL).
+**Never assume providers enable complete data-access logs by default.** Audit mechanisms may require granular per-bucket/project/account setup and introduce latency and cost. Verify events actually appear for sample actions, and know which fields logs cannot supply (such as the business actor behind a signed URL).
 
-### Những bất thường đáng giám sát
+### Anomalies Worth Monitoring
 
-| Tín hiệu | Có thể liên quan |
+| Signal | Potentially Related To |
 | --- | --- |
-| Bucket trở thành public hoặc ACL public được thêm | Policy drift hoặc compromise |
-| Download spike sau khi phát signed URL hàng loạt | Exfiltration/automation |
-| Object reads ngoài tenant metadata mapping | Bypass hoặc lỗi namespace |
-| Cloud role list toàn bucket bất thường | Overprivilege hoặc credential misuse |
-| Dùng KMS key ít gặp, ngoài workload bình thường | Role/key abuse |
-| Upload hoàn tất nhưng không có scan/metadata record | Publish bypass |
-| File export lớn hơn scope đã duyệt | Worker filter sai |
-| Version cũ được tải bất thường | Bypass quyền lịch sử |
-| Object deletion xảy ra sau app DENY | PEP bypass hoặc direct IAM access |
-| Nhiều signed URL gần hết TTL vẫn được dùng | Leakage hoặc thiết kế expiry không phù hợp |
+| Bucket turns public or public ACL added | Policy drift or compromise |
+| Download spike after mass signed URL issuance | Exfiltration/automation |
+| Object reads outside tenant metadata mappings | Bypass or namespace bug |
+| Cloud role unusually lists entire bucket | Over-privilege or credential misuse |
+| Rare KMS key usage outside normal workloads | Role/key abuse |
+| Upload completes without scan/metadata record | Publish bypass |
+| Export file exceeds approved scope | Broken worker filter |
+| Unusually high downloads of old versions | History permission bypass |
+| Object deletion follows app DENY | PEP bypass or direct IAM access |
+| Many signed URLs used right near TTL expiry | Leakage or poor expiry design |
 
-Không suy luận chắc chắn có tấn công chỉ từ một tín hiệu; cần điều tra trong phạm vi quyền, đối chiếu API decisions, storage logs, policy versions và object metadata.
+Never infer an attack from one signal alone; investigate within authorized bounds by cross-checking API decisions, storage logs, policy versions, and object metadata.
 
-## 23. Policy lifecycle, IaC và kiểm soát thay đổi
+## 23. Policy Lifecycle, IaC, and Change Control
 
-Bucket policy và role policy là **code ảnh hưởng authorization**; không nên thay bằng thao tác console ad hoc không review. Quy trình tham khảo:
+Bucket policies and role policies are **authorization-critical code**; never alter them via unreviewed ad-hoc console edits. Reference workflow:
 
 ~~~mermaid
 flowchart TD
@@ -1049,158 +1049,158 @@ flowchart TD
     I -- No --> K[Continue + periodic review]
 ~~~
 
-### Những thay đổi cần coi là high risk
+### Changes to Treat as High Risk
 
-- Thêm Principal="*" hoặc anonymous/public access.
-- Thêm bucket-wide wildcard (GetObject/PutObject/Delete) cho role dùng chung.
-- Cho phép PutBucketPolicy, PutBucketAcl, thay public access controls hoặc logging/retention.
-- Mở cross-account trust, cấp signed URL signer cho service bên ngoài.
-- Thay tổ chức object key từ per-tenant prefix sang shared prefix.
-- Thay điều kiện KMS/key use, network/VPC endpoint hoặc data residency.
-- Tắt versioning/retention, cho phép xóa versions hoặc bypass retention.
-- Cho phép một workload cấp quyền cho chính nó (privilege escalation).
+- Adding `Principal="*"` or anonymous/public access.
+- Adding bucket-wide wildcards (`GetObject`/`PutObject`/`Delete`) to shared roles.
+- Granting `PutBucketPolicy`, `PutBucketAcl`, or changing public access controls or logging/retention.
+- Opening cross-account trust or granting signed URL signing to external services.
+- Changing object key organization from per-tenant prefixes to shared prefixes.
+- Changing KMS/key use conditions, network/VPC endpoints, or data residency.
+- Disabling versioning/retention, allowing version deletions, or bypassing retention.
+- Letting a workload grant permissions to itself (privilege escalation).
 
-### Approval ràng buộc artifact
+### Artifact-Bound Approvals
 
-Một review phải gắn với **digest/version của policy**, account/project/environment, bucket, role và scope. Nếu nội dung, target account hoặc public access settings đổi sau review, phải đánh giá lại; không deploy “một JSON khác với bản đã duyệt”.
+Reviews must bind to **policy digest/version**, account/project/environment, bucket, role, and scope. If contents, target account, or public access settings change after review, re-evaluate—never deploy "a different JSON from the approved one."
 
-**Cần tính effective permissions**, không chỉ tìm chuỗi Allow. Một Allow mới có thể bị guardrail Deny chặn trong account A nhưng thành quá rộng ở account B nếu guardrail khác. Ngược lại, một Deny sai có thể chặn dịch vụ hợp lệ hoặc đường signed URL cần có, gây outage. Phải test thực tế theo environment và thiết kế.
+**Compute effective permissions**, rather than grepping for Allow strings. A new Allow may be blocked by a Deny guardrail in account A yet become overly broad in account B with different guardrails. Conversely, a faulty Deny can break legitimate services or needed signed URLs, causing outages. Test live by environment and design.
 
-### Deployment/rollback
+### Deployment/Rollback
 
-- Lưu artifact bất biến, policy version và changeset.
-- Dùng CI/CD identity hạn chế; không cho app workload sửa policy của chính nó.
-- Tạo policy simulation/test với các principal/resources đại diện, nhất là negative cases.
-- Deploy có kiểm soát; theo dõi event và trạng thái effective access sau rollout.
-- Có rollback target **được kiểm chứng**, không khôi phục tự động một bản public/overprivileged cũ.
-- Sau emergency change, reconcile drift và chạy regression tests.
+- Store immutable artifacts, policy versions, and changesets.
+- Use restricted CI/CD identities; never let app workloads modify their own policies.
+- Run policy simulations/tests with representative principals/resources, especially negative cases.
+- Deploy safely; monitor events and effective access state post-rollout.
+- Maintain a **verified rollback target**, never auto-reverting to an older public/over-privileged policy.
+- After emergency changes, reconcile drift and run regression tests.
 
-## 24. Quyền của control plane và data plane phải tách biệt
+## 24. Control-Plane and Data-Plane Permissions Must Stay Separate
 
-**Data plane** gồm việc sử dụng object trong nghiệp vụ như Get/Put/Delete. **Control plane** gồm tạo bucket, sửa IAM/bucket policy, cấu hình public access, lifecycle, encryption, replication, logging.
+**Data plane** covers business object operations like Get/Put/Delete. **Control plane** covers creating buckets, editing IAM/bucket policies, configuring public access, lifecycle, encryption, replication, and logging.
 
-Một service upload file thường **không cần quyền sửa chính sách bucket**. Nếu service runtime có cả PutObject và PutBucketPolicy, một lỗ hổng RCE tại service có thể cho phép tự cấp quyền rộng hơn rồi tải dữ liệu.
+A file-upload service typically **does not need bucket-policy editing rights**. If a runtime service holds both `PutObject` and `PutBucketPolicy`, an RCE vulnerability in that service can let an attacker grant themselves broader permissions and exfiltrate data.
 
-### Kiến trúc vai trò tối thiểu
+### Least-Privilege Role Architecture
 
-| Role/workload | Mục tiêu | Quyền phải tránh |
+| Role/Workload | Goal | Permissions to Avoid |
 | --- | --- | --- |
-| Document download API | Get đúng object namespace | Put/Delete/policy administration |
-| Upload issuer | Phát scoped upload capability | List/Get toàn bộ object, tắt Block Public Access |
-| Upload validator | Read pending, scan, publish theo policy | Đọc object tenants ngoài assignment |
-| Export worker | Tạo object export trong tenant/job scope | Public ACL, cross-tenant arbitrary copy |
-| Retention worker | Xóa/expire đúng namespace theo lifecycle | Đổi retention hold trái policy |
-| Policy deployer | Cập nhật policy artifact đã duyệt | Đọc customer object data nếu không cần |
-| Security auditor | Xem logs/config theo authority | Ghi/xóa bằng chứng hoặc thay data |
-| Emergency operator | Containment/rollback đã định nghĩa | Download toàn dữ liệu không liên quan |
+| Document download API | Get exact object namespace | Put/Delete/policy administration |
+| Upload issuer | Issue scoped upload capabilities | List/Get all objects, disable Block Public Access |
+| Upload validator | Read pending, scan, publish per policy | Reading objects of out-of-assignment tenants |
+| Export worker | Create export objects in tenant/job scope | Public ACLs, arbitrary cross-tenant copy |
+| Retention worker | Delete/expire exact namespace per lifecycle | Overriding retention holds outside policy |
+| Policy deployer | Update approved policy artifacts | Reading customer object data unless needed |
+| Security auditor | View logs/configs per authority | Writing/deleting evidence or altering data |
+| Emergency operator | Defined containment/rollback | Downloading unrelated bulk data |
 
-**Một actor có thể có nhiều role qua cơ chế đặc biệt**, nhưng việc tách identity và quyền theo trách nhiệm giúp giảm blast radius, dễ giám sát và thu hồi.
+**An actor may hold multiple roles under special mechanisms**, yet separating identities and permissions by duty reduces blast radius and eases monitoring and revocation.
 
-### Cross-tenant shared storage: Quyền hạ tầng và quyền truy cập dữ liệu
+### Cross-Tenant Shared Storage: Infrastructure vs. Data Access Permissions
 
-Nếu một report API phải phục vụ mọi tenant, role hạ tầng có thể cần capability truy cập nhiều namespaces. Khi đó:
+If a report API must serve every tenant, the infrastructure role may need access across multiple namespaces. When so:
 
-1. Không trực tiếp chuyển full object key từ user tới SDK.
-2. Mọi object operation dùng **trusted objectRef** đã được xác minh tenant/ACL.
-3. Mỗi endpoint/service/worker có PEP tương ứng, không bỏ qua với “internal call”.
-4. Cân nhắc token/role/session tạm theo tenant để giới hạn blast radius nếu khả thi.
-5. Có audit đối chiếu **user actor, tenant và workload identity**.
-6. Kiểm thử nếu service bị cố dùng key của tenant khác, cloud IAM hoặc object broker phải giảm tối đa khả năng tác động.
+1. Never forward raw full object keys from users to the SDK.
+2. Every object operation uses a **trusted `objectRef`** verified for tenant/ACL.
+3. Every endpoint/service/worker enforces its own PEP, never skipping for "internal calls."
+4. Consider per-tenant temporary tokens/roles/sessions to cap blast radius where feasible.
+5. Audit links between **user actor, tenant, and workload identity**.
+6. Test that if the service is tricked into requesting another tenant's key, Cloud IAM or an object broker minimizes impact.
 
-Tách bucket hay IAM role không thay thế application-level BOLA tests; chúng là các lớp phòng vệ bổ sung.
+Separating buckets or IAM roles does not replace application-level BOLA tests; they are complementary defense layers.
 
-## 25. Ma trận kiểm thử Object storage policy
+## 25. Object Storage Policy Testing Matrix
 
-Một suite hiệu quả phải kiểm tra cả **ứng dụng, cloud effective permissions, storage object outcomes và đường bất đồng bộ**. Đừng chỉ kiểm tra rằng IAM JSON parse thành công hoặc bucket hiện biểu tượng khóa “private”.
+An effective suite tests **application enforcement, cloud effective permissions, storage object outcomes, and async paths**. Never stop at checking that IAM JSON parses cleanly or that the bucket UI shows a "private" lock icon.
 
-### Tập dữ liệu chuẩn
+### Baseline Test Dataset
 
 ~~~text
 Tenant A:
-  Alice: document:read R17, scope D1; không export D2
-  Bob: role Viewer giống Alice, không có ACL R17
-  Carol: FinanceExporter R17, scope D1, cần step-up
+  Alice: document:read R17, scope D1; no export D2
+  Bob: same Viewer role as Alice, no ACL on R17
+  Carol: FinanceExporter R17, scope D1, requires step-up
   R17: original.pdf, export.csv, versions v1/v2
-  R19: pending upload, chưa scan
+  R19: pending upload, unscanned
 Tenant B:
-  Dave: TenantAdmin B, không có quyền trên R17
-  R18: private document của B
+  Dave: TenantAdmin B, no permission on R17
+  R18: B's private document
 Storage:
-  private bucket với prefixes tenants/tenant-a, tenants/tenant-b
+  private bucket with prefixes tenants/tenant-a, tenants/tenant-b
   export bucket/prefix, pending upload namespace
 Cloud identities:
   download-api, upload-service, export-worker, policy-deployer
 ~~~
 
-### Ma trận kiểm thử
+### Testing Matrix
 
-| ID | Tình huống | Kết quả mong muốn |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| OS-001 | Anonymous GET object riêng không có signed URL | Không đọc được bytes |
-| OS-002 | Anonymous LIST private bucket | Không liệt kê được |
-| OS-003 | Alice tải R17 đúng ACL | PERMIT đúng object/version, obligations được thực thi |
-| OS-004 | Bob cùng role với Alice tải R17 | Không nhận bytes/metadata |
-| OS-005 | Dave tenant B gọi document ID của A | Không thấy object A |
-| OS-006 | Caller sửa raw storage key qua query/body | Server không dùng key như authority |
-| OS-007 | Prefix tenant-a đối với key tenant-ab | Không coi là cùng namespace |
-| OS-008 | Download API cố PutObject/DeleteObject | Cloud role bị từ chối |
-| OS-009 | Upload role cố GetObject toàn bucket | Bị từ chối nếu không được cấp riêng |
-| OS-010 | App role cố PutBucketPolicy/đổi public ACL | Bị từ chối |
-| OS-011 | Tenant A role cố GetObject prefix B | Bị từ chối ở tầng cloud khi role đã tách tenant |
-| OS-012 | ListBucket request prefix ngoài phạm vi | Không liệt kê objects ngoài scope |
-| OS-013 | Public policy/anonymous ACL xuất hiện | IaC/security gate chặn hoặc alert |
-| OS-014 | URL GET được cấp cho R17 có method/target khác | Không dùng được trên object hoặc method khác |
-| OS-015 | Signed URL hết hạn | Cloud store/broker từ chối theo semantics |
-| OS-016 | Signed URL vừa phát, app ACL bị revoke | Hành vi đúng expiry/revocation contract, không hứa ngay lập tức sai kiến trúc |
-| OS-017 | Download yêu cầu D1-only, object nguồn chứa D2 | Không ký file nguồn; chỉ artifact đã lọc |
-| OS-018 | Upload client chọn key của tenant B | Không cấp capability, không publish |
-| OS-019 | Upload token bị dùng cho object key khác | Không ghi được object khác |
-| OS-020 | Client đặt contentType giả hoặc malware | Không publish object chưa scan |
-| OS-021 | Upload hoàn tất với uploadId của người khác | Bị từ chối; không đổi metadata owner |
-| OS-022 | PUT lặp/overwrite khi object đã thay version | Conditional/version guard chặn nếu policy yêu cầu |
-| OS-023 | Multipart upload khác tenant hoàn tất trái phép | Không cho complete/publish |
-| OS-024 | Classification/tag do client hạ xuống public | Trusted source vẫn chặn hoặc ghi lại phân loại đúng |
-| OS-025 | Get object version lịch sử khác quyền hiện hành | History policy được áp dụng chính xác |
-| OS-026 | DeleteObject khi retention/legal hold đang bảo vệ | Không phá retention theo provider semantics |
-| OS-027 | App user có document:delete nhưng không có delete-version | Không xóa version ngoài scope |
-| OS-028 | KMS decrypt không được cấp | Không đọc plaintext object |
-| OS-029 | API role được quyền KMS nhưng không có GetObject | Không đọc object chỉ nhờ key |
-| OS-030 | Signed URL chứa trong ứng dụng/log | Không bị ghi/hiển thị ở kênh telemetry không cho phép |
-| OS-031 | CDN cache giữa tenant A/B | Không phát response của A cho B |
-| OS-032 | Search/list/count chứa dữ liệu ngoài ACL | Không lộ object names/count/facets |
-| OS-033 | Export worker job scope D1 | File không chứa D2 hay fields cấm |
-| OS-034 | Worker nhận job đã hết grant/approval | Hành vi theo policy reauthorization tại execution |
-| OS-035 | Worker nhận job bị sửa tenant/resource | Không vượt target trusted envelope |
-| OS-036 | Storage/ACL metadata provider timeout | Fail closed; không phát capability |
-| OS-037 | KMS/Cloud SDK lỗi nhưng API trả 200 | Không báo download/upload thành công giả |
-| OS-038 | Delete/copy operation network retry | Idempotency/version semantics đúng, không xóa/ghi nhầm |
-| OS-039 | IaC thay bucket policy trở nên public | Review/security gate từ chối |
-| OS-040 | Cloud data access logs chưa bật | Monitoring phát hiện thiếu bằng chứng |
-| OS-041 | Backup/replica và app revoke | Đường restore/download không bỏ qua ACL hiện hành |
-| OS-042 | Admin cấp link export cho người khác | document:share/export:download và tenant được enforce |
-| OS-043 | Role upload được giả định từ principal không tin cậy | IAM trust relationship chặn |
-| OS-044 | Một tenant có cùng document ID với tenant khác | Mapping/cache không bị collision |
-| OS-045 | Signed URL trỏ tới version đã bị hạn chế | Không cấp capability trái version policy |
+| OS-001 | Anonymous GET on private object without signed URL | Cannot read bytes |
+| OS-002 | Anonymous LIST on private bucket | Cannot list |
+| OS-003 | Alice downloads R17 with valid ACL | PERMIT exact object/version, obligations enforced |
+| OS-004 | Bob with same role as Alice downloads R17 | Receives no bytes/metadata |
+| OS-005 | Tenant B's Dave requests A's document ID | Cannot see A's object |
+| OS-006 | Caller swaps raw storage key in query/body | Server ignores key as authority |
+| OS-007 | Prefix `tenant-a` tested against key `tenant-ab` | Not treated as same namespace |
+| OS-008 | Download API attempts `PutObject`/`DeleteObject` | Cloud role denied |
+| OS-009 | Upload role attempts bucket-wide `GetObject` | Denied unless explicitly granted |
+| OS-010 | App role attempts `PutBucketPolicy`/public ACL change | Denied |
+| OS-011 | Tenant A role attempts `GetObject` on prefix B | Denied at cloud layer when roles are tenant-split |
+| OS-012 | `ListBucket` requests out-of-scope prefix | Does not list out-of-scope objects |
+| OS-013 | Public policy/anonymous ACL appears | IaC/security gate blocks or alerts |
+| OS-014 | Signed GET issued for R17 used with another method/target | Unusable on other objects or methods |
+| OS-015 | Expired signed URL | Cloud store/broker denies per semantics |
+| OS-016 | Signed URL just issued, app ACL revoked | Behavior matches expiry/revocation contract without architecturally false immediate claims |
+| OS-017 | Download requires D1-only, source object holds D2 | Does not sign source file; only filtered artifact |
+| OS-018 | Upload client picks tenant B key | No capability issued, nothing published |
+| OS-019 | Upload token used for different object key | Cannot write other object |
+| OS-020 | Client sends fake contentType or malware | Unscanned object never published |
+| OS-021 | Upload completed with someone else's `uploadId` | Denied; metadata owner unchanged |
+| OS-022 | Repeated PUT/overwrite after object version changed | Conditional/version guard blocks if required by policy |
+| OS-023 | Cross-tenant multipart upload completed illegally | Cannot complete/publish |
+| OS-024 | Client downgrades classification/tag to public | Trusted source still blocks or records true classification |
+| OS-025 | Historical version GET differs from current permissions | History policy accurately enforced |
+| OS-026 | `DeleteObject` while retention/legal hold active | Retention preserved per provider semantics |
+| OS-027 | App user has `document:delete` but not `delete-version` | Cannot delete out-of-scope versions |
+| OS-028 | KMS decrypt not granted | Cannot read object plaintext |
+| OS-029 | API role has KMS access without `GetObject` | Cannot read object via key alone |
+| OS-030 | Signed URL appears in app/logs | Not recorded/shown in disallowed telemetry |
+| OS-031 | CDN cache between tenants A/B | Never serves A's response to B |
+| OS-032 | Search/list/count contains out-of-ACL data | Does not leak object names/counts/facets |
+| OS-033 | Export worker job scoped to D1 | Output contains no D2 or forbidden fields |
+| OS-034 | Worker receives job with expired grant/approval | Behaves per execution-time reauthorization policy |
+| OS-035 | Worker receives job with tampered tenant/resource | Does not exceed trusted target envelope |
+| OS-036 | Storage/ACL metadata provider times out | Fails closed; issues no capability |
+| OS-037 | KMS/Cloud SDK errors while API returns 200 | Never falsely reports download/upload success |
+| OS-038 | Delete/copy operation network retry | Proper idempotency/version semantics, no unintended delete/write |
+| OS-039 | IaC makes bucket policy public | Review/security gate rejects |
+| OS-040 | Cloud data access logs disabled | Monitoring detects missing evidence |
+| OS-041 | Backup/replica and app revocation | Restore/download paths do not bypass current ACLs |
+| OS-042 | Admin shares export link with another user | `document:share`/`export:download` and tenant enforced |
+| OS-043 | Upload role assumed by untrusted principal | IAM trust relationship blocks |
+| OS-044 | Two tenants share identical logical document ID | Mappings/caches never collide |
+| OS-045 | Signed URL points to restricted version | Capability denied per version policy |
 
-**Kỳ vọng không chỉ HTTP status:** Một test DENY phải khẳng định **không có bytes, object writes, deletes, upload publish, export jobs hoặc grants** ngoài quyền. Một test PERMIT phải xác nhận đúng file/version, content scope, bytes và audit obligations.
+**Expectations go beyond HTTP status:** A DENY test must assert **no unauthorized bytes, object writes, deletes, upload publishes, export jobs, or grants** occurred. A PERMIT test must confirm the exact file/version, content scope, bytes, and audit obligations.
 
-### Những lớp kiểm thử
+### Testing Layers
 
-| Lớp | Test gì? | Hạn chế |
+| Layer | What Is Tested? | Limitation |
 | --- | --- | --- |
-| Static policy/IaC | JSON/DSL syntax, wildcard, public policy, resource scope | Không chứng minh app PEP không bypass |
-| IAM effective permission test | Cloud identity thực không thể Get/Put/Delete ngoài scope | Phụ thuộc account/role/tenant configuration |
-| App policy unit test | RBAC/ABAC/ACL decisions theo fixture | Không chứng minh repository và signer dùng decision đúng |
-| API integration | Signed URL issuance/upload completion, metadata state | Cần test storage backend behavior |
-| Storage integration | Get/Put/List/version/public access với test identities | Có thể phát sinh chi phí; cô lập và cleanup |
-| Async worker integration | Export scope, job replay/revoke | Cần deterministic queue/clock/version fixtures |
-| Security regression/chaos | Provider outage, cross-tenant attempts, drift, concurrent overwrite | Không nên chạy trên production data không có kiểm soát |
+| Static policy/IaC | JSON/DSL syntax, wildcards, public policies, resource scopes | Does not prove app PEP isn't bypassed |
+| IAM effective permission test | Real cloud identities cannot Get/Put/Delete out of scope | Depends on account/role/tenant setup |
+| App policy unit test | RBAC/ABAC/ACL decisions on fixtures | Does not prove repository and signer obey decisions |
+| API integration | Signed URL issuance/upload completion, metadata state | Needs storage backend behavior verification |
+| Storage integration | Get/Put/List/version/public access with test identities | May incur cost; isolate and clean up |
+| Async worker integration | Export scoping, job replay/revocation | Needs deterministic queue/clock/version fixtures |
+| Security regression/chaos | Provider outages, cross-tenant attempts, drift, concurrent overwrites | Never run uncontrolled on production data |
 
-## 26. Ví dụ TypeScript: Kiểm thử đường object access ở API
+## 26. TypeScript Example: Testing Object Access Paths in the API
 
-Các đoạn mã dưới dùng **Jest/Vitest-style pseudocode** cùng test fixture giả định; không phải test runnable độc lập. Fixture cần tạo object thật hoặc mô hình object store đủ tương đương, gồm nội dung khác nhau để phân biệt đúng/sai quyền.
+The snippets below use **Jest/Vitest-style pseudocode** with hypothetical test fixtures; they are not standalone runnable tests. Fixtures must create real objects or sufficiently faithful object-store models with distinct contents to verify true authorization boundaries.
 
-### 26.1. Cùng role nhưng khác ACL
+### 26.1. Same Role, Different ACLs
 
 ~~~typescript
 describe("private document storage authorization", () => {
@@ -1259,9 +1259,9 @@ describe("private document storage authorization", () => {
 });
 ~~~
 
-Điểm chính: Alice được tải đúng R17, Bob cùng role bị chặn do thiếu ACL, Dave khác tenant không được cấp URL. **Test fetchSignedUrl** cần sử dụng URL chỉ trong test, không log/print ra console/CI artifact.
+Key point: Alice downloads R17 accurately, Bob with the same role is blocked for lacking an ACL, and Dave in another tenant receives no URL. **`fetchSignedUrl` tests** must use URLs strictly inside the test without logging/printing them to consoles/CI artifacts.
 
-### 26.2. Chặn arbitrary object key và không đổi metadata
+### 26.2. Blocking Arbitrary Object Keys and Metadata Tampering
 
 ~~~typescript
 it("does not treat a caller-supplied storage key as authorization", async () => {
@@ -1275,8 +1275,8 @@ it("does not treat a caller-supplied storage key as authorization", async () => 
     }
   );
 
-  // Contract có thể 400 vì extra fields, hoặc bỏ qua
-  // chúng và ký đúng object từ trusted metadata.
+  // Contract may return 400 on extra fields, or ignore
+  // them and sign the right object from trusted metadata.
   if (response.status === 200) {
     const fetched = await fixture.fetchSignedUrl(response.body.url);
     expect(fetched.body).toContain("TENANT_A_R17_SECRET");
@@ -1289,9 +1289,9 @@ it("does not treat a caller-supplied storage key as authorization", async () => 
 });
 ~~~
 
-**Không cần ép mọi API phải trả 400** khi có field lạ; yêu cầu cốt lõi là server **không lấy key do client chỉ định làm target cấp quyền**.
+**Not every API needs to return 400** on unknown fields; the core invariant is that the server **never uses a client-supplied key as the authorization target**.
 
-### 26.3. Không publish upload chưa được xác minh
+### 26.3. Never Publish Unverified Uploads
 
 ~~~typescript
 it("keeps a pending upload inaccessible until validation passes", async () => {
@@ -1323,9 +1323,9 @@ it("keeps a pending upload inaccessible until validation passes", async () => {
 });
 ~~~
 
-Nếu sản phẩm trả status ngay khi complete hoặc pipeline bất đồng bộ, test phải kiểm tra đúng hợp đồng state machine. **Không dùng test malware thật trên môi trường production**, dùng fixture an toàn được bộ scanner test công nhận hoặc mock kết quả validator trong một test integration phù hợp.
+Whether the product returns status immediately on completion or via an async pipeline, tests must assert the exact state-machine contract. **Never test real malware in production environments**; use safe test-scanner fixtures or mock validator outputs in appropriate integration tests.
 
-### 26.4. Worker export phải giữ scope
+### 26.4. Export Workers Must Preserve Scope
 
 ~~~typescript
 it("exports only authorized departments into the stored object", async () => {
@@ -1350,9 +1350,9 @@ it("exports only authorized departments into the stored object", async () => {
 });
 ~~~
 
-**Lưu ý:** Step-up thường phải gắn operation/resource/nonce và trạng thái tiêu thụ. Fixture phải xây proof hợp lệ cho đúng operation theo thiết kế; cách viết ở đây nhằm diễn đạt invariant, không phải mẫu thực thi đầy đủ cơ chế challenge.
+**Note:** Step-up typically binds operation/resource/nonce and consumption state. Fixtures must build valid proofs for the exact operation per design; the code above expresses the invariant rather than a complete challenge implementation.
 
-### 26.5. Cloud role thực sự không được DeleteObject
+### 26.5. Cloud Role Truly Lacks `DeleteObject`
 
 ~~~typescript
 it("does not grant delete permissions to the download workload", async () => {
@@ -1366,9 +1366,9 @@ it("does not grant delete permissions to the download workload", async () => {
 });
 ~~~
 
-**Không chỉ mock SDK trả AccessDenied.** Một lớp test chạy với identity/policy được deploy tại môi trường thử nghiệm cần xác minh effective permissions thật. Tránh chạy delete test với object production và thiết kế fixture sao cho nếu policy lỗi cho phép xóa, hậu quả được cô lập.
+**Do not merely mock the SDK to return `AccessDenied`.** A test layer running with deployed test identities/policies must verify real effective permissions. Avoid running delete tests against production objects and design fixtures so that if a buggy policy allows deletion, blast radius stays isolated.
 
-### 26.6. Revoke nhưng signed URL vẫn tồn tại: Test theo hợp đồng thật
+### 26.6. Revoked Yet Signed URL Persists: Test Per True Contract
 
 ~~~typescript
 it("documents the download capability revocation window", async () => {
@@ -1383,9 +1383,9 @@ it("documents the download capability revocation window", async () => {
   );
   expect([403, 404]).toContain(newLinkRequest.status);
 
-  // URL cũ có thể vẫn hợp lệ theo cloud signing semantics.
-  // Kiểm tra expiry/revocation contract của sản phẩm,
-  // không tự giả định revoke ACL làm URL mất hiệu lực.
+  // Old URL may still be valid per cloud signing semantics.
+  // Verify the product's expiry/revocation contract rather
+  // than assuming revoking ACL immediately kills the URL.
   await fixture.assertCapabilityBehavesWithinApprovedWindow({
     url: response.body.url,
     issuedAt: response.body.issuedAt,
@@ -1394,125 +1394,125 @@ it("documents the download capability revocation window", async () => {
 });
 ~~~
 
-Với yêu cầu **immediate revocation**, sản phẩm không thể chỉ dùng một presigned URL bearer thông thường và tự kết luận điều kiện đã đạt; cần một phương án có kiểm tra trạng thái ngay lúc download hoặc một control tương đương.
+For **immediate revocation** requirements, a product cannot rely solely on ordinary bearer presigned URLs and claim compliance; it needs download-time state verification or an equivalent control.
 
-## 27. Property-based testing và mutation testing
+## 27. Property-Based Testing and Mutation Testing
 
-Các ca bảng quyết định có thể bỏ sót kết hợp hiếm. **Property-based testing** giúp sinh nhiều subject, tenant, ACL, action, resource key và version; **mutation testing** kiểm chứng test suite có bắt được lỗi bảo mật đã chủ ý đưa vào môi trường thử.
+Decision-table tests can miss rare combinations. **Property-based testing** generates varied subjects, tenants, ACLs, actions, resource keys, and versions; **mutation testing** verifies whether the test suite catches intentionally injected security bugs in a test environment.
 
-### Security properties
+### Security Properties
 
-- User tenant A chỉ được đọc object tenant B khi có **explicit scoped cross-tenant authorization**; nếu generator chỉ sinh tenant-local users, không được có PERMIT xuyên tenant.
-- Cùng role nhưng ACL khác nhau không cho phép reused download capability.
-- Việc thay client-supplied key/tenant/owner không làm thay đổi trusted target đã được cấp quyền.
-- Đổi action document:read thành document:delete không tự giữ PERMIT.
-- Nếu policy yêu cầu classification, UNKNOWN không biến thành “public”.
-- Khi signed URL hết hạn, nó không được được chấp nhận theo verifier/provider contract.
-- Worker không bao giờ sinh object chứa row/field ngoài effective scope.
-- Nếu role cloud chỉ cho phép GetObject, các operation Put/Delete/PolicyChange vẫn bị từ chối.
-- Reorder list/search pages không được làm object ngoài quyền xuất hiện sau pagination.
-- Các operations gắn tenant và documentID namespace không bị collision khi keys giống phần đuôi.
+- Tenant A users may only read tenant B objects when an **explicit scoped cross-tenant authorization** exists; when generators create only tenant-local users, zero cross-tenant PERMITs may occur.
+- Same role with differing ACLs never allows reusing download capabilities.
+- Mutating client-supplied keys/tenants/owners never alters the authorized trusted target.
+- Switching action from `document:read` to `document:delete` never retains PERMIT automatically.
+- Where policies require classification, UNKNOWN never becomes "public."
+- Expired signed URLs are never accepted per verifier/provider contract.
+- Workers never produce objects containing rows/fields outside effective scope.
+- When a cloud role grants only `GetObject`, `Put`/`Delete`/`PolicyChange` operations remain denied.
+- Reordering list/search pages never surfaces unauthorized objects across pagination.
+- Operations scoped by tenant and `documentID` namespaces never collide when keys share suffixes.
 
-### Mutation candidates
+### Mutation Candidates
 
 ~~~text
-1. Bỏ tenant predicate khỏi trusted document query.
-2. Dùng request.query.key trực tiếp trong signer.
-3. Bỏ object ACL check ở download endpoint.
-4. Tăng signed URL TTL lên giá trị quá SLA được duyệt.
-5. Đặt upload status=PUBLISHED trước khi scan.
-6. Bỏ department filter khi export.
-7. Cho download role quyền DeleteObject.
-8. Dùng role/action/resource cache key thiếu tenant.
-9. Cho phép hoàn tất upload bằng uploadId khác actor.
-10. Cho public-read trong policy bucket thử nghiệm.
+1. Remove tenant predicate from trusted document query.
+2. Pass request.query.key directly into signer.
+3. Remove object ACL check from download endpoint.
+4. Increase signed URL TTL beyond approved SLA.
+5. Set upload status=PUBLISHED before scanning.
+6. Omit department filter during export.
+7. Grant DeleteObject to download role.
+8. Key role/action/resource cache without tenant.
+9. Allow completing uploads using another actor's uploadId.
+10. Grant public-read in test bucket policy.
 ~~~
 
-Nếu suite vẫn xanh khi một mutation gây leak rõ ràng, hãy bổ sung negative test ở **đúng điểm thực thi**, không chỉ thêm assertion rằng PDP đã được gọi. Mutation phải được chạy trong môi trường kiểm soát, không làm hỏng policy production.
+If the test suite remains green when a clear leak-inducing mutation is introduced, add negative tests at the **exact enforcement point** rather than merely asserting the PDP was called. Run mutations only in controlled environments without corrupting production policies.
 
-## 28. Tình huống thực hành: Kho tài liệu và export của SaaS đa tenant
+## 28. Practice Scenario: Multi-Tenant SaaS Document Store and Exports
 
-Một sản phẩm sử dụng private object storage, metadata database và một số workloads:
+A product uses private object storage, a metadata database, and several workloads:
 
-| Thành phần | Quyền và phạm vi |
+| Component | Permissions and Scope |
 | --- | --- |
-| Alice | Analyst tenant A; đọc report R17, chỉ department D1 |
-| Bob | Analyst tenant A; không có ACL trên R17 |
-| Carol | FinanceExporter tenant A; export R17, D1, yêu cầu step-up |
-| Dave | TenantAdmin tenant B; không có quyền trên R17 của A |
-| R17 | Report restricted tenant A, original và versions v1/v2 |
-| R18 | Report tenant B |
-| Download API | Dùng workload role có quyền GetObject trên shared private bucket |
-| Upload API | Phát signed PUT URL cho object pending |
-| Export worker | Đọc DB bằng service credential và ghi CSV vào object storage |
-| CDN | Phục vụ một số assets, có cache |
-| Object policy | Per-tenant prefix và private access settings |
+| Alice | Tenant A Analyst; reads report R17, department D1 only |
+| Bob | Tenant A Analyst; no ACL on R17 |
+| Carol | Tenant A FinanceExporter; exports R17, D1, requires step-up |
+| Dave | Tenant B TenantAdmin; no permission on A's R17 |
+| R17 | Tenant A restricted report, original and versions v1/v2 |
+| R18 | Tenant B report |
+| Download API | Uses workload role with `GetObject` on shared private bucket |
+| Upload API | Issues signed PUT URLs for pending objects |
+| Export worker | Reads DB via service credentials and writes CSV to object storage |
+| CDN | Serves selected assets, with caching |
+| Object policy | Per-tenant prefixes and private access settings |
 
-Hệ thống gặp những thay đổi đồng thời:
+The system experiences simultaneous changes:
 
-1. API download refactor nhận **storageKey** từ query vì cho rằng bucket đã private.
-2. Một PR thêm quyền **s3:DeleteObject** vào role của download API để “tiện dọn file”.
-3. Signed GET URL của export có TTL rất dài vì user thường tải file muộn.
-4. Export worker quên lọc D2 khi ghi CSV.
-5. Upload service chấp nhận **scanStatus=passed** từ metadata do browser gửi.
-6. CDN cache key bỏ tenant vì origin object URLs cùng tên file.
+1. Download API refactor reads **`storageKey`** from query parameters assuming the bucket is already private.
+2. A PR adds **`s3:DeleteObject`** to the download API role "for easy file cleanup."
+3. Export signed GET URLs receive a very long TTL because users often download late.
+4. Export worker forgets to filter out D2 when writing CSVs.
+5. Upload service accepts **`scanStatus=passed`** from browser-sent metadata.
+6. CDN cache keys omit tenant because origin object URLs share the same filename.
 
-### Câu hỏi
+### Questions
 
-1. Tại sao private bucket không đủ để chặn Alice tải key R18 của tenant B thông qua download API?
-2. Bob có cùng role với Alice. Những điều kiện nào buộc backend từ chối cấp URL cho Bob?
-3. Vì sao không nên thêm DeleteObject vào download role chỉ để dọn file?
-4. Nếu role được cấp ListBucket trên prefix A, điều đó có tự cho phép GetObject tất cả key A không?
-5. Signed URL của R17 được phát khi Alice còn quyền. Sau khi ACL bị thu hồi, URL cũ có tự vô hiệu không?
-6. Một export D1 được tạo từ dữ liệu D1+D2. Policy nào đã bị vi phạm?
-7. Vì sao upload client không được tự quyết định scanStatus hoặc classification?
-8. Làm sao ngăn ký upload capability cho full key tenant B?
-9. Upload PUT xong nhưng pending record được đổi owner trước complete. Cần kiểm tra gì?
-10. CDN đang dùng một cache key chung cho report.pdf của tenant A/B. Vì sao nguy hiểm?
-11. Người có GetObject của object dùng KMS key nhưng không được quyền Decrypt sẽ gặp gì?
-12. Một document đã thay nội dung để bỏ thông tin nhạy cảm, nhưng signed URL trỏ version cũ. Quyền nào cần được đánh giá?
-13. Nếu S3 bucket policy của một workload chặn HTTP, nó có tự ngăn BOLA qua API không?
-14. Nếu xóa metadata record nhưng object versions vẫn lưu, có thể tuyên bố đã xóa hoàn toàn không?
-15. Nêu ít nhất năm negative tests để chặn các lỗi vừa mô tả.
-16. Nếu PR sửa IAM policy thành public-read, những cổng kiểm soát nào cần chặn trước deploy?
+1. Why is a private bucket insufficient to stop Alice from downloading tenant B's R18 key via the download API?
+2. Bob shares Alice's role. Which conditions force the backend to deny issuing a URL to Bob?
+3. Why should `DeleteObject` not be added to the download role just for cleanup?
+4. If a role receives `ListBucket` on prefix A, does that automatically allow `GetObject` on all keys in A?
+5. A signed URL for R17 was issued while Alice held permissions. After her ACL is revoked, does the old URL automatically deactivate?
+6. A D1 export was generated from D1+D2 data. Which policy was violated?
+7. Why must upload clients never decide `scanStatus` or `classification`?
+8. How do you prevent signing an upload capability for a full tenant B key?
+9. A PUT upload finished, then the pending record's owner changed before completion. What must be verified?
+10. CDN shares one cache key for `report.pdf` of tenants A/B. Why is this dangerous?
+11. What happens to someone holding `GetObject` on a KMS-encrypted object without `Decrypt` permissions?
+12. A document was updated to remove sensitive info, yet a signed URL points to an old version. Which permissions must be evaluated?
+13. If an S3 bucket policy for a workload blocks HTTP, does it automatically prevent BOLA through the API?
+14. If the metadata record is deleted while object versions remain stored, can you claim permanent deletion?
+15. List at least five negative tests to catch the bugs described above.
+16. If a PR changes an IAM policy to `public-read`, which control gates must block it before deployment?
 
-### Đáp án và lý giải
+### Answers and Explanations
 
-**1.** API service dùng cloud role có quyền kỹ thuật; nếu app tin key do Alice gửi thì cloud vẫn có thể trả R18. Cần resolve logical document ID trong tenant và object ACL ở backend, không coi storage key là authority.
+**1.** The API service uses a cloud role holding technical permissions; if the app trusts Alice's supplied key, the cloud still returns R18. Resolve logical document IDs within tenant and object ACLs in the backend—never treat storage keys as authorities.
 
-**2.** User có permission nghiệp vụ đúng action, object ACL/ownership, tenant, classification/context và obligations. Cùng role Analyst chưa chứng minh Bob được xem R17.
+**2.** User must have business permission for the action, object ACL/ownership, tenant, classification/context, and obligations. Sharing the Analyst role does not prove Bob may view R17.
 
-**3.** Mở rộng blast radius và vi phạm least privilege; công việc xóa phải dùng role/service riêng có audit và policy, không gắn vào download API.
+**3.** Expands blast radius and violates least privilege; deletion tasks must use a separate audited role/service per policy rather than attaching to the download API.
 
-**4.** **Không.** Quyền ListBucket trên bucket/prefix và GetObject trên object ARN là các permission khác nhau; cần xét policy hiệu lực thực tế.
+**4.** **No.** `ListBucket` on a bucket/prefix and `GetObject` on object ARNs are distinct permissions; inspect effective policies.
 
-**5.** **Không mặc định.** Signed URL bearer còn có thể dùng đến expiry/điều kiện key/policy; cần định nghĩa revocation window hoặc download broker với fresh authorization.
+**5.** **Not by default.** Bearer signed URLs may remain usable until expiry/key/policy conditions change; define a revocation window or a download broker performing fresh authorization.
 
-**6.** Vi phạm **row-level effective scope/PEP enforcement**, dù worker có PutObject hợp lệ. Phải lọc D1 trước khi tạo file.
+**6.** Violates **row-level effective scope/PEP enforcement**, despite the worker holding valid `PutObject`. Filter to D1 before generating the file.
 
-**7.** Vì security-critical attributes phải từ nguồn trusted. Nếu browser tự gắn scanStatus=passed, người dùng có thể publish file chưa kiểm tra.
+**7.** Security-critical attributes must originate from trusted sources. If browsers set `scanStatus=passed`, users can publish unvalidated files.
 
-**8.** Server tự tạo pending key sau khi authorize document:upload với tenant/actor; capability ký đúng method/key/expiry; IAM role và complete API chỉ chấp nhận namespace được cấp.
+**8.** Server generates the pending key after authorizing `document:upload` for tenant/actor; capabilities sign exact method/key/expiry; IAM roles and the complete API accept only the granted namespace.
 
-**9.** Kiểm tra actor, tenant, uploadId, object version/ETag hoặc conditional state, expected metadata và quyền publish hiện hành; không “tin” owner hay target được đổi từ client.
+**9.** Check actor, tenant, `uploadId`, object version/ETag or conditional state, expected metadata, and current publish permissions; never trust owner or target changes from clients.
 
-**10.** CDN có thể trả bytes đã cache của A cho B dù API đã kiểm tra quyền ban đầu. Cần cache policy tôn trọng content privacy/tenant/scope và negative tests.
+**10.** CDN may serve A's cached bytes to B even though the API initially authorized requests. Enforce cache policies respecting content privacy/tenant/scope plus negative tests.
 
-**11.** Đối với cấu hình KMS cần decrypt permission, object read có thể thất bại dù GetObject được cấp. Quyền KMS và object authorization phải được kiểm tra đồng thời.
+**11.** On KMS configs requiring decrypt permission, object reads fail even with `GetObject` granted. KMS permissions and object authorization must both be verified.
 
-**12.** Quyền **read-history/version-specific resource** và classification của version thực tế; không suy quyền từ bản hiện hành.
+**12.** **`read-history`/version-specific resource** permissions and the actual version's classification; never infer from the current version.
 
-**13.** **Không.** TLS guardrail chặn đường truyền không an toàn, không kiểm tra user/tenant ACL của đối tượng.
+**13.** **No.** TLS guardrails block insecure transport, not user/tenant object ACL checks.
 
-**14.** **Không.** Phải xét object versions, delete markers, backups, replication, lifecycle, retention/holds và signed capabilities theo quy trình xóa.
+**14.** **No.** Account for object versions, delete markers, backups, replication, lifecycle, retention/holds, and signed capabilities per deletion procedures.
 
-**15.** Ví dụ: Bob tải R17; Dave tải R17; API nhận key B; cloud download role DeleteObject; export chứa D2; upload skip scan; signed URL expired; cross-tenant CDN cache; version cũ; IAM public config.
+**15.** Examples: Bob downloads R17; Dave downloads R17; API receives key B; cloud download role attempts `DeleteObject`; export contains D2; upload skips scan; expired signed URL; cross-tenant CDN cache; old version; public IAM config.
 
-**16.** Static lint/IaC review, public access prevention, effective permission analysis, independent policy approval theo digest, anonymous-access test và controlled rollout với giám sát.
+**16.** Static lint/IaC review, public access prevention, effective permission analysis, digest-bound independent policy approval, anonymous-access tests, and controlled rollout with monitoring.
 
-### Bài tập mở rộng theo hành động
+### Action-Oriented Extension Exercise
 
-Chọn một chức năng (upload chứng từ, tạo export, chia sẻ tài liệu, xóa object, rollback policy) và viết:
+Pick a feature (document upload, export generation, document sharing, object deletion, policy rollback) and document:
 
 ~~~text
 Business action:
@@ -1531,164 +1531,164 @@ Failure mode (PDP unavailable, storage unavailable):
 Cleanup / retention responsibilities:
 ~~~
 
-Nếu không thể xác định **object nào chính xác** sẽ được đọc/ghi/xóa hoặc **ai chịu trách nhiệm cho quyền**, thiết kế chưa đủ chặt để cấp capability rộng.
+If you cannot pinpoint **which exact object** will be read/written/deleted or **who owns permission accountability**, the design is not tight enough to issue broad capabilities.
 
-## 29. Các anti-pattern cần tránh
+## 29. Anti-Patterns to Avoid
 
-### 29.1. “Bucket private là đủ”
+### 29.1. "A Private Bucket Is Enough"
 
-Bucket chỉ private với anonymous user, còn API có role GetObject toàn bucket. API nhận arbitrary key gây BOLA. **Cần PEP nghiệp vụ trên object ID và least privilege role.**
+Buckets are private only against anonymous users, while the API holds bucket-wide `GetObject`. An API accepting arbitrary keys causes BOLA. **Enforce a business PEP on object IDs plus least-privilege roles.**
 
-### 29.2. Dùng object key làm permission
+### 29.2. Treating Object Keys as Permissions
 
-Biết key được xem là đủ tải file. Object key có thể đoán được, rò qua logs hoặc request; thậm chí key ngẫu nhiên chỉ làm khó đoán, **không thay authentication/authorization**.
+Knowing a key is treated as authorization to download. Keys can be guessed or leaked via logs/requests; even random keys merely add obscurity and **never replace authentication/authorization**.
 
-### 29.3. Chặn ListBucket rồi quên GetObject
+### 29.3. Blocking `ListBucket` While Leaving `GetObject` Open
 
-Không list được nhưng biết key vẫn tải nếu có GetObject. **Kiểm soát từng operation** với bucket/object ARN và action đúng.
+Users cannot list, yet anyone knowing a key downloads if `GetObject` applies. **Control each operation** with exact bucket/object ARNs and actions.
 
-### 29.4. Dùng prefix không có ranh giới phân đoạn
+### 29.4. Prefixes Without Segment Boundaries
 
-tenants/tenant-a match tenants/tenant-ab qua startsWith không chặt. **Canonical key schema** và verified tenant metadata cần đồng nhất.
+`tenants/tenant-a` matches `tenants/tenant-ab` under naive `startsWith`. **Canonical key schemas** and verified tenant metadata must align.
 
-### 29.5. Gắn admin policy cho mọi SDK client
+### 29.5. Attaching Admin Policies to Every SDK Client
 
-SDK chạy được nhanh nhưng mọi bug trở thành thay bucket policy, xóa object hoặc truy cập nhiều tenant. **Tách role theo workload, environment và action.**
+The SDK works quickly, yet any bug allows modifying bucket policies, deleting objects, or crossing tenants. **Separate roles by workload, environment, and action.**
 
-### 29.6. Cấp public bucket để dễ chia sẻ
+### 29.6. Making a Bucket Public for Easy Sharing
 
-Một document share bị biến thành anonymous access trên toàn bucket. **Dùng ACL nghiệp vụ hoặc scoped signed capability**, tách public assets.
+Sharing one document becomes anonymous access on the entire bucket. **Use business ACLs or scoped signed capabilities**, keeping public assets separate.
 
-### 29.7. Dùng signed GET URL như một one-time permission
+### 29.7. Treating Signed GET URLs as One-Time Permissions
 
-URL có thể bị dùng lại cho tới khi hết hạn hoặc bị vô hiệu theo provider semantics. **Không tự coi presigned URL là token một lần hay revoke được ngay**.
+URLs can be replayed until expiry or invalidation per provider semantics. **Never assume presigned URLs are single-use or instantly revocable.**
 
-### 29.8. Ghi signed URL nguyên văn vào logs
+### 29.8. Logging Raw Signed URLs
 
-URL bị lộ qua logging/analytics/ticket và có thể cho người khác tải object. **Chỉ ghi capabilityRef và TTL, bảo vệ telemetry.**
+URLs leak through logs/analytics/tickets, letting others download objects. **Log only `capabilityRef` and TTL, and protect telemetry.**
 
-### 29.9. Gửi file chứa mọi rows rồi để client lọc
+### 29.9. Sending Files Containing All Rows for Client-Side Filtering
 
-API cấp PERMIT D1 nhưng signed GET trỏ CSV D1+D2. **Phải tạo artifact đã lọc hoặc dùng download broker áp scope thật**.
+API grants PERMIT for D1, yet signed GET points to a D1+D2 CSV. **Generate filtered artifacts or use a download broker enforcing real scope.**
 
-### 29.10. Tin Content-Type hoặc scanStatus từ browser
+### 29.10. Trusting Browser `Content-Type` or `scanStatus`
 
-Client khai PDF/scanPassed trong khi bytes có thể khác. **Quarantine, server-side validation và trusted scanner** trước publish.
+Clients claim PDF/`scanPassed` while bytes differ. **Quarantine, validate server-side, and scan via trusted scanners** before publishing.
 
-### 29.11. Cho complete upload bằng uploadId bất kỳ
+### 29.11. Letting Any `uploadId` Complete Uploads
 
-Người dùng có thể chiếm object của tenant khác hoặc thay owner. **Bind uploadId với actor/tenant/key/version và validate trạng thái**.
+Users can hijack another tenant's object or reassign ownership. **Bind `uploadId` to actor/tenant/key/version and validate state.**
 
-### 29.12. Dùng ETag như MD5 cho mọi object
+### 29.12. Assuming `ETag` Equals MD5 for All Objects
 
-Multipart upload và encryption/provider-specific semantics khiến ETag không luôn là MD5 của bytes. **Dùng checksum phù hợp và verify theo API thật**.
+Multipart uploads and encryption/provider semantics mean `ETag` is not always a byte MD5. **Use proper checksums and verify per actual API.**
 
-### 29.13. Cho tag classification do uploader quyết định
+### 29.13. Letting Uploaders Set Classification Tags
 
-ABAC dựa trên tag do client ghi thành public. **Bảo vệ tag mutation và classification authority**.
+Client-written tags turn ABAC decisions public. **Protect tag mutations and classification authorities.**
 
-### 29.14. Quên quyền đọc version cũ
+### 29.14. Forgetting Permissions on Old Versions
 
-Object mới đã ẩn dữ liệu nhạy cảm nhưng version cũ còn tải được. **Tách policy read-history và version-scoped authorization**.
+The latest object hides sensitive data while older versions remain downloadable. **Separate `read-history` policies and version-scoped authorization.**
 
-### 29.15. Coi encryption như permission
+### 29.15. Treating Encryption as Permission
 
-Một principal có quyền đọc object và decrypt key vẫn có thể đọc sai tenant nếu app không check. **KMS, IAM và app ACL bổ sung, không thay thế nhau**.
+A principal holding both object read and key decrypt can still read the wrong tenant if the app omits checks. **KMS, IAM, and app ACLs complement—never replace—each other.**
 
-### 29.16. Chặn network rồi kết luận không thể bị lộ
+### 29.16. Blocking Network Paths and Assuming No Leaks
 
-API/worker trong network được phép có thể là confused deputy. **Private endpoints chỉ giới hạn đường đến storage, không thay user-level PEP.**
+Permitted APIs/workers inside the network can still act as confused deputies. **Private endpoints only narrow network paths to storage, never replacing user-level PEPs.**
 
-### 29.17. Cho export worker toàn quyền và không reauthorize
+### 29.17. Giving Export Workers Full Privileges Without Reauthorization
 
-Worker dùng workload privilege để bỏ scope/approval của initiating actor. **Giữ job provenance, recheck theo policy và row/field filtering**.
+Workers use workload privileges to bypass initiating-actor scope/approval. **Preserve job provenance, recheck per policy, and enforce row/field filtering.**
 
-### 29.18. Không bật storage data access logging
+### 29.18. Leaving Storage Data-Access Logging Disabled
 
-App biết đã cấp signed URL nhưng không quan sát object được tải thế nào. **Bật/tùy chỉnh cloud data-plane audit nếu cần và kiểm tra bằng sự kiện mẫu**.
+The app knows it issued a signed URL yet cannot observe how objects were downloaded. **Enable/configure cloud data-plane audits where needed and verify with sample events.**
 
-### 29.19. Thay IAM policy trực tiếp trên console không review
+### 29.19. Editing IAM Policies Directly in Console Without Review
 
-Không có immutable artifact/digest, không biết ai cho public access. **IaC + policy approval + security gate + audit drift**.
+No immutable artifact/digest, no visibility into who opened public access. **Enforce IaC + policy approvals + security gates + drift audits.**
 
-### 29.20. Xóa metadata rồi coi như đã xóa mọi bản sao
+### 29.20. Deleting Metadata and Assuming All Copies Vanished
 
-Versions/replicas/backups có thể còn. **Deletion lifecycle có reconciliation và retention semantics**, không tuyên bố quá mức.
+Versions/replicas/backups may persist. **Implement deletion lifecycles with reconciliation and retention semantics**, without overstating completeness.
 
-### 29.21. Fail-open khi policy hoặc storage metadata timeout
+### 29.21. Failing Open on Policy or Storage Metadata Timeouts
 
-Lỗi đọc ACL khiến app cấp URL hoặc chuyển sang bucket public. **UNKNOWN/INDETERMINATE ⇒ không cấp quyền**, trừ cơ chế khẩn cấp độc lập đã tiền phê duyệt cho action cụ thể.
+ACL lookup failures cause the app to issue URLs or fall back to a public bucket. **UNKNOWN/INDETERMINATE ⇒ deny permission**, barring pre-approved independent emergency mechanisms for specific actions.
 
-### 29.22. Chỉ kiểm tra HTTP 403
+### 29.22. Checking Only HTTP 403
 
-Endpoint trả 403 sau khi object đã bị ghi/xóa, hoặc worker vẫn tạo file. **Kiểm tra bytes/metadata/object versions và side effects thực tế**.
+Endpoints may return 403 after writing/deleting objects, or workers may still emit files. **Verify bytes/metadata/object versions and actual side effects.**
 
-## 30. Quy trình triển khai và xử lý sự cố
+## 30. Deployment and Incident Response Workflow
 
-Object storage policy cần được kiểm soát từ lúc tạo resource đến khi vận hành, vì misconfiguration có thể xuất hiện qua automation, manual changes, identity assumptions hoặc ứng dụng mới.
+Object storage policies must be governed from resource creation through operations, since misconfigurations arise via automation, manual edits, identity assumptions, or new applications.
 
-### Trước triển khai
+### Pre-Deployment
 
-1. Vẽ data flow: client → API → PDP/PEP → object broker/storage; riêng upload, export worker và CDN.
-2. Inventory buckets/containers, object prefixes, identities, roles, ACL modes, public access, KMS và network paths.
-3. Xác định mapping logical resource → storage object/version và source of truth cho tenant/classification.
-4. Lập ma trận principal–action–resource–context, đặt default deny và quyền cấp tenant/object.
-5. Review IAM/bucket policy, KMS, retention, logging, anonymous exposure và signed URL TTL.
-6. Viết negative tests, policy tests, upload/download/export workflow tests và failure/revocation tests.
-7. Đưa policy/IaC artifact qua review và publish gate theo đúng environment.
+1. Diagram data flows: client → API → PDP/PEP → object broker/storage; separately map uploads, export workers, and CDNs.
+2. Inventory buckets/containers, object prefixes, identities, roles, ACL modes, public access, KMS, and network paths.
+3. Define logical resource → storage object/version mappings and sources of truth for tenant/classification.
+4. Build principal–action–resource–context matrices, establishing default deny and tenant/object permissions.
+5. Review IAM/bucket policies, KMS, retention, logging, anonymous exposure, and signed URL TTLs.
+6. Write negative tests, policy tests, upload/download/export workflow tests, and failure/revocation tests.
+7. Pass policy/IaC artifacts through review and publish gates per environment.
 
-### Trong rollout
+### During Rollout
 
-1. Dùng test account hoặc canary workload/bucket không chứa dữ liệu thật để xác minh effective access.
-2. Kiểm tra principal hợp lệ được phép **đúng operation**, principal không hợp lệ bị từ chối.
-3. Kiểm tra application PEP, signed URL issuance, worker và scope của object mới tạo.
-4. Theo dõi public access findings, KMS/access denied rates, authz DENY, policy version và workload errors.
-5. Có phương án rollback IAM/bucket config **đã được review**, không hồi phục một policy từng có lỗ hổng.
+1. Use test accounts or canary workloads/buckets without real data to verify effective access.
+2. Confirm valid principals are allowed **only exact operations** and invalid principals are denied.
+3. Verify application PEP, signed URL issuance, workers, and scoping of newly created objects.
+4. Monitor public access findings, KMS/access-denied rates, authz DENYs, policy versions, and workload errors.
+5. Maintain a **reviewed rollback plan** for IAM/bucket configs, never rolling back to a previously vulnerable policy.
 
-### Khi phát hiện object exposure nghiêm trọng
+### When Critical Object Exposure Is Discovered
 
-1. **Contain:** Chặn public exposure hoặc đường signed URL issuer bị lỗi theo incident process, tránh phá khả năng điều tra.
-2. **Preserve evidence:** Lưu policy versions/digests, config history, access logs, app decisions, affected object refs, account/role và thời gian.
-3. **Determine scope:** Tenants, objects, versions, khả năng khách hàng đã tải và thời hạn capabilities.
-4. **Fix root cause:** IAM public/bucket policy, application object mapping, missing ACL, worker scope hoặc CDN cache.
-5. **Revoke/rotate carefully:** Credential/capability theo nền tảng; xác định ảnh hưởng tới URL đang dùng hợp lệ.
-6. **Test:** Negative object access, cross-tenant, anonymous access, old versions, signed link expiry, job/export.
-7. **Controlled rollout và monitor:** Đối chiếu effective access và sự kiện thực tế.
-8. **Post-incident review:** Cập nhật threat model, test suite, owners, retention và quyền quản trị policy.
+1. **Contain:** Block public exposure or faulty signed URL issuers per incident process without destroying investigative capability.
+2. **Preserve evidence:** Capture policy versions/digests, config history, access logs, app decisions, affected object refs, accounts/roles, and timestamps.
+3. **Determine scope:** Affected tenants, objects, versions, likelihood of customer downloads, and active capability lifetimes.
+4. **Fix root cause:** Public IAM/bucket policies, app object mappings, missing ACLs, worker scopes, or CDN caches.
+5. **Revoke/rotate carefully:** Rotate/revoke credentials/capabilities per platform; assess impact on legitimate active URLs.
+6. **Test:** Negative object access, cross-tenant, anonymous access, old versions, signed link expiry, and jobs/exports.
+7. **Controlled rollout and monitoring:** Cross-check effective access and live events.
+8. **Post-incident review:** Update threat models, test suites, owners, retention, and policy governance permissions.
 
-Không đưa credentials, raw signed URLs hoặc dữ liệu khách hàng vào báo cáo sự cố rộng rãi. Nếu dữ liệu đã bị bên khác tải, sửa quyền về sau **không hoàn tác được việc đã đọc**; xử lý ảnh hưởng theo quy trình bảo mật và nghĩa vụ áp dụng.
+Never paste credentials, raw signed URLs, or customer data into broad incident reports. If unauthorized parties already downloaded data, fixing permissions afterward **cannot undo past reads**; manage impact per security processes and applicable obligations.
 
-## 31. Checklist thiết kế Object storage policy an toàn
+## 31. Secure Object Storage Policy Design Checklist
 
-- [ ] Phân biệt cloud IAM/bucket policy với business RBAC/ABAC/ACL và kiểm tra cả hai lớp.
-- [ ] Định nghĩa rõ subject, action, resource (bucket/key/version) và trusted context.
-- [ ] Có mapping logical document ID → objectRef từ nguồn dữ liệu đáng tin, không nhận arbitrary key từ client.
-- [ ] Scope tenant/object/owner/ACL được thực thi ở server cho mọi download, upload, share, delete, copy và export.
-- [ ] Workload roles có least privilege; download role không có Put/Delete/PolicyChange nếu không cần.
-- [ ] Bucket List và object Get/Put/Delete có permissions/resource scopes rõ ràng.
-- [ ] Public access được ngăn bằng settings/IaC/guardrails; tài sản public và private được tách theo nhu cầu.
-- [ ] Prefix/key namespace có ranh giới chuẩn, ID canonical và kiểm thử collision cross-tenant.
-- [ ] Cloud object ownership/ACL mode được hiểu đúng, không nhầm với ACL nghiệp vụ.
-- [ ] Signed URL/temporary capability có đúng method/object/version/expiry, được cấp sau app authorization.
-- [ ] Không tuyên bố signed URL là one-time hoặc revoke tức thời khi không có cơ chế hỗ trợ.
-- [ ] Signed URL/secret không bị ghi nguyên vào log, telemetry, error payload hoặc ticket.
-- [ ] Quy trình upload có server-generated pending key, binding uploadId, quota, content validation và quarantine.
-- [ ] Upload completion/publish kiểm tra tenant/actor/object version và scan từ nguồn trusted.
-- [ ] Content-Type/metadata/tags do user khai không tự làm security-critical ABAC attributes.
-- [ ] Report export áp row/field scope khi tạo artifact, không chỉ lúc phát signed URL.
-- [ ] Background workers giữ initiating actor/tenant/approval và reauthorize theo policy khi chạy.
-- [ ] CDN cache được thiết kế để không trả response giữa users/tenants hoặc vượt scope.
-- [ ] Encryption/KMS key policies đúng principal/resource; không dùng encryption thay access control.
-- [ ] Network/private endpoint restrictions phù hợp kiến trúc direct download, không gây bypass hoặc outage.
-- [ ] Object versions, retention/holds, backups và deletion lifecycle có quyền và test riêng.
-- [ ] Metadata/ACL/policy revocation cùng signed URL expiry có SLA được công bố và kiểm thử.
-- [ ] Cloud control-plane changes được quản lý qua IaC/review và có audit/drift detection.
-- [ ] Audit kết nối business actor, workload role, logical object, policy version, capability issuance và cloud outcome.
-- [ ] Test có hai tenants, hai users cùng role nhưng ACL khác, một object ngoài quyền và một phiên bản cũ.
-- [ ] Test DENY kiểm tra không có bytes/side effects; test PERMIT kiểm tra đúng object, version, scope và obligations.
-- [ ] Test anonymous/public exposure, cloud effective permissions, CDN, signed URL expiry và credential misuse.
-- [ ] Khi provider/KMS/PDP/metadata lỗi, hệ thống không tự phát capability hoặc thực thi quyền được bảo vệ.
-- [ ] Có runbook containment, evidence, rollback và key rotation; không khẳng định đã xóa dữ liệu khi versions/replicas còn.
-- [ ] Mọi thay đổi policy/bucket/role/signer đi qua security regression gate và giám sát sau phát hành.
+- [ ] Separate Cloud IAM/bucket policies from business RBAC/ABAC/ACLs and test both layers.
+- [ ] Clearly define subject, action, resource (bucket/key/version), and trusted context.
+- [ ] Maintain logical document ID → `objectRef` mappings in trusted stores; never accept arbitrary client keys.
+- [ ] Enforce tenant/object/owner/ACL scopes server-side across all downloads, uploads, shares, deletes, copies, and exports.
+- [ ] Workload roles obey least privilege; download roles lack Put/Delete/PolicyChange unless required.
+- [ ] Bucket List and object Get/Put/Delete have distinct permissions/resource scopes.
+- [ ] Prevent public access via settings/IaC/guardrails; isolate public vs. private assets as needed.
+- [ ] Prefix/key namespaces enforce clean segment boundaries, canonical IDs, and cross-tenant collision tests.
+- [ ] Understand cloud object ownership/ACL modes; never equate them with business ACLs.
+- [ ] Signed URLs/temporary capabilities bind exact method/object/version/expiry and issue only post-authorization.
+- [ ] Never claim signed URLs are one-time or instantly revocable without supporting mechanisms.
+- [ ] Never log raw signed URLs/secrets into logs, telemetry, error payloads, or tickets.
+- [ ] Upload flows enforce server-generated pending keys, `uploadId` bindings, quotas, content validation, and quarantine.
+- [ ] Upload completion/publish checks tenant/actor/object version and trusted scan results.
+- [ ] User-supplied Content-Type/metadata/tags never act as security-critical ABAC attributes.
+- [ ] Report exports enforce row/field scopes when generating artifacts, not just when issuing signed URLs.
+- [ ] Background workers retain initiating actor/tenant/approval and reauthorize per policy at execution time.
+- [ ] CDN caches are engineered never to serve responses across users/tenants or scopes.
+- [ ] Encryption/KMS key policies bind exact principals/resources; never substitute encryption for access control.
+- [ ] Network/private endpoint limits align with direct-download architectures without bypasses or outages.
+- [ ] Object versions, retention/holds, backups, and deletion lifecycles have dedicated permissions and tests.
+- [ ] Metadata/ACL/policy revocations and signed URL expiries have published, tested SLAs.
+- [ ] Cloud control-plane changes go through IaC/reviews with auditing and drift detection.
+- [ ] Audits link business actor, workload role, logical object, policy version, capability issuance, and cloud outcome.
+- [ ] Tests cover two tenants, two users sharing a role with different ACLs, an unauthorized object, and an old version.
+- [ ] DENY tests verify zero leaked bytes/side effects; PERMIT tests verify exact object, version, scope, and obligations.
+- [ ] Tests cover anonymous/public exposure, cloud effective permissions, CDN, signed URL expiry, and credential misuse.
+- [ ] When provider/KMS/PDP/metadata fails, the system never issues capabilities or executes protected actions.
+- [ ] Runbooks exist for containment, evidence, rollback, and key rotation; never claim total deletion while versions/replicas remain.
+- [ ] Every policy/bucket/role/signer change passes security regression gates and post-release monitoring.
 
-**Ghi nhớ:** **Object storage policy** không chỉ là “bucket private” hoặc “API có quyền GetObject”. Nó là tổng hợp của **cloud identity/resource permissions, tenant/object authorization ở ứng dụng, data scope, signed capabilities, quản trị khóa, lifecycle, logging và kiểm thử đường thực thi thực tế**. Để bảo vệ từng subject, action, resource và context, hãy dùng **default deny, least privilege, trusted object mapping, PEP tại server, capability giới hạn và bằng chứng audit**; khi có lỗi hoặc thuộc tính quyền không xác định, không được đổi an toàn thành một Permit mặc định.
+**Remember:** **Object storage policies** are more than "a private bucket" or "an API holding `GetObject`." They unite **cloud identity/resource permissions, application tenant/object authorization, data scoping, signed capabilities, key governance, lifecycles, logging, and real execution-path testing**. To protect every subject, action, resource, and context, enforce **default deny, least privilege, trusted object mappings, server-side PEPs, scoped capabilities, and audit evidence**—never turning errors or missing permission attributes into a default Permit.

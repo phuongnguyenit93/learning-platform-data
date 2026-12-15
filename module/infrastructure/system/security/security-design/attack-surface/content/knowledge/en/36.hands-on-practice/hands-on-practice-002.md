@@ -1,193 +1,193 @@
-# Tạo attack surface register
+# Creating an Attack Surface Register
 
-> Chương: Thực hành tổng hợp  
-> Đề bài: Tạo attack surface register
+> Chapter: Hands-on Practice  
+> Assignment: Creating an Attack Surface Register
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành, người học có thể:
+After this hands-on practice, learners can:
 
-- Giải thích vai trò của attack surface register trong quản lý tài sản và rủi ro bảo mật.
-- Xác định phạm vi, chủ sở hữu, mục đích và vòng đời của từng bản ghi tài sản.
-- Thiết kế cấu trúc dữ liệu có định danh ổn định, nguồn bằng chứng và thời điểm xác minh.
-- Chuẩn hóa hostname, IP, endpoint, cloud resource, workload, identity và phụ thuộc bên thứ ba.
-- Mô hình hóa quan hệ giữa tài sản, điểm vào, luồng dữ liệu và ranh giới tin cậy.
-- Phân biệt asset register với vulnerability register, CMDB và danh sách phát hiện từ scanner.
-- Đánh giá exposure, criticality, confidence và mức ưu tiên rà soát.
-- Thiết lập quy trình tạo, cập nhật, xác minh, retire và kiểm soát chất lượng bản ghi.
-- Tạo một register mẫu có thể dùng để bàn giao cho nhóm security, platform và service owner.
+- Explain the role of an attack surface register in asset and security risk management.
+- Define scope, ownership, purpose, and lifecycle for each asset record.
+- Design a data structure with stable identifiers, evidence sources, and verification timestamps.
+- Normalize hostnames, IPs, endpoints, cloud resources, workloads, identities, and third-party dependencies.
+- Model relationships among assets, entry points, data flows, and trust boundaries.
+- Distinguish an asset register from a vulnerability register, CMDB, and scanner findings list.
+- Assess exposure, criticality, confidence, and review priority.
+- Establish workflows for creating, updating, verifying, retiring, and quality-controlling records.
+- Produce a sample register suitable for handover to security, platform, and service owner teams.
 
-## 1. Bối cảnh và yêu cầu
+## 1. Context and Requirements
 
-Một tổ chức đang vận hành nền tảng OrderHub gồm website, API, dịch vụ xử lý đơn hàng, cơ sở dữ liệu, cụm Kubernetes, tài nguyên cloud, hệ thống định danh và nhiều tích hợp với nhà cung cấp. Thông tin tài sản hiện nằm rải rác trong CMDB, DNS, cloud console, repository, API gateway, pipeline và bảng theo dõi của từng nhóm.
+An organization operates the OrderHub platform comprising a website, APIs, order processing services, databases, Kubernetes clusters, cloud resources, identity systems, and multiple vendor integrations. Asset information is currently scattered across the CMDB, DNS, cloud consoles, repositories, API gateways, pipelines, and team-specific spreadsheets.
 
-Khi nhóm bảo mật cần đánh giá bề mặt tấn công, họ gặp các vấn đề:
+When the security team needs to assess the attack surface, they encounter several problems:
 
-- Một hostname có nhiều bản ghi ở các nguồn khác nhau.
-- Một IP được thay đổi nhưng tài liệu cũ vẫn giữ địa chỉ trước đó.
-- Không biết ai chịu trách nhiệm cho một endpoint.
-- Tài sản production và staging bị gộp chung.
-- Scanner phát hiện endpoint nhưng không có bối cảnh về owner hoặc mục đích.
-- Một số dịch vụ bên thứ ba được nhắc đến như tài sản nội bộ.
-- Không xác định được tài sản nào đã retire và tài sản nào chỉ tạm thời không phản hồi.
-- Không thể truy vết vì sao một tài sản được đánh dấu public hoặc critical.
+- A single hostname has multiple records across different sources.
+- An IP address changes while legacy documentation retains the previous address.
+- Ownership of an endpoint is unknown.
+- Production and staging assets are mixed together.
+- Scanners discover endpoints lacking context on owner or purpose.
+- Several third-party services are listed as internal assets.
+- It is unclear which assets are retired versus temporarily unresponsive.
+- It is impossible to trace why an asset was marked public or critical.
 
-Nhóm quyết định xây dựng attack surface register để thống nhất cách nhận diện và quản lý tài sản. Register phải giúp trả lời:
+The team decides to build an attack surface register to standardize how assets are identified and managed. The register must help answer:
 
-1. Tài sản nào tồn tại trong hệ thống?
-2. Tài sản thuộc môi trường và phạm vi nào?
-3. Ai chịu trách nhiệm và ai có quyền quyết định?
-4. Tài sản có thể tiếp cận từ đâu?
-5. Tài sản kết nối hoặc phụ thuộc vào thành phần nào?
-6. Dữ liệu nào đi qua tài sản và có độ nhạy cảm ra sao?
-7. Bằng chứng nào xác nhận thông tin?
-8. Khi nào bản ghi được xác minh gần nhất?
-9. Thay đổi nào cần review lại bề mặt tấn công?
-10. Tài sản đang active, planned, unknown hay retired?
+1. Which assets exist in the system?
+2. Which environment and scope does each asset belong to?
+3. Who is responsible and who holds decision-making authority?
+4. From where can the asset be reached?
+5. Which components does the asset connect to or depend on?
+6. What data flows through the asset and how sensitive is it?
+7. What evidence confirms the information?
+8. When was the record last verified?
+9. Which changes require re-reviewing the attack surface?
+10. Is the asset active, planned, unknown, or retired?
 
-## 2. Attack surface register là gì?
+## 2. What Is an Attack Surface Register?
 
-Attack surface register là danh mục có cấu trúc ghi nhận tài sản, điểm vào, quan hệ và thuộc tính bảo mật cần thiết để hiểu bề mặt tấn công của một hệ thống.
+An attack surface register is a structured catalog recording assets, entry points, relationships, and security attributes needed to understand a system's attack surface.
 
-Một bản ghi tài sản thường mô tả:
+An asset record typically describes:
 
-- Định danh ổn định và tên dễ đọc.
-- Loại tài sản và môi trường.
-- Owner kỹ thuật, owner nghiệp vụ và nhóm vận hành.
-- Phạm vi quản lý hoặc ủy quyền.
-- Exposure và các điểm vào.
-- Quan hệ với ứng dụng, API, hạ tầng, dữ liệu và nhà cung cấp.
-- Mức criticality và phân loại dữ liệu.
-- Nguồn, bằng chứng, confidence và thời điểm xác minh.
-- Trạng thái vòng đời và lịch sử thay đổi.
-- Liên kết tới finding, ticket, change hoặc risk record.
+- Stable identifier and human-readable name.
+- Asset type and environment.
+- Technical owner, business owner, and operational team.
+- Management or authorization scope.
+- Exposure and entry points.
+- Relationships with applications, APIs, infrastructure, data, and vendors.
+- Criticality level and data classification.
+- Sources, evidence, confidence, and verification timestamps.
+- Lifecycle status and change history.
+- Links to findings, tickets, changes, or risk records.
 
-Register là một mô hình quản lý có kiểm soát. Nó không chỉ là file CSV chứa tên máy chủ. Nếu thiếu định danh, owner, nguồn và vòng đời, danh sách nhanh chóng trở nên cũ và không thể dùng để ra quyết định.
+A register is a controlled management model—not merely a CSV file of hostnames. Without identifiers, owners, sources, and lifecycles, a list rapidly goes stale and cannot support decision-making.
 
-### 2.1. Register giải quyết vấn đề nào?
+### 2.1. What Problems Does the Register Solve?
 
-| Vấn đề | Khả năng của register |
+| Problem | Register Capability |
 |---|---|
-| Tài sản phân tán ở nhiều hệ thống | Tập hợp bản ghi và liên kết tới nguồn gốc |
-| Không rõ owner | Yêu cầu owner và người xác nhận |
-| Hostname hoặc IP trùng | Chuẩn hóa và gộp theo định danh |
-| Không biết exposure | Ghi điểm tiếp cận và phạm vi mạng |
-| Thiếu quan hệ phụ thuộc | Mô hình hóa edge giữa các tài sản |
-| Inventory cũ | Có last_verified, freshness và review date |
-| Không rõ trạng thái | Dùng vòng đời thống nhất |
-| Finding thiếu bối cảnh | Liên kết finding với asset ID |
-| Khó điều tra thay đổi | Giữ history và change reference |
+| Assets scattered across multiple systems | Aggregates records and links back to authoritative sources |
+| Unclear ownership | Requires owners and confirmers |
+| Duplicate hostnames or IPs | Normalizes and deduplicates by identifier |
+| Unknown exposure | Records access points and network reachability |
+| Missing dependency relationships | Models edges between assets |
+| Stale inventory | Tracks `last_verified`, freshness, and review dates |
+| Unclear status | Uses a unified lifecycle model |
+| Findings lacking context | Links findings to asset IDs |
+| Difficult change investigations | Preserves history and change references |
 
-### 2.2. Phân biệt với các hệ thống liên quan
+### 2.2. Distinguishing from Related Systems
 
-| Hệ thống | Câu hỏi chính | Quan hệ với attack surface register |
+| System | Primary Question | Relationship to Attack Surface Register |
 |---|---|---|
-| CMDB | Tổ chức có cấu hình và quản lý những thành phần nào? | Nguồn dữ liệu quan trọng; có thể đồng bộ một số field |
-| Asset inventory | Tổ chức sở hữu hoặc sử dụng tài sản nào? | Có thể là tập dữ liệu nền |
-| Vulnerability register | Tài sản có lỗ hổng nào và ai xử lý? | Liên kết finding theo asset ID |
-| Attack surface register | Tài sản được tiếp cận ra sao và quan hệ nào tạo bề mặt tấn công? | Tập trung exposure, entry point, trust boundary và relationship |
-| Software inventory/SBOM | Artifact gồm những thành phần phần mềm nào? | Liên kết image, package, dependency và build artifact |
-| Risk register | Rủi ro nào cần chấp nhận hoặc xử lý? | Liên kết risk với tài sản và finding |
+| CMDB | Which components does the organization configure and manage? | Key data source; certain fields can be synchronized |
+| Asset inventory | Which assets does the organization own or use? | Can serve as a foundational dataset |
+| Vulnerability register | Which vulnerabilities exist on assets and who remediates them? | Links findings by asset ID |
+| Attack surface register | How are assets reachable and which relationships form the attack surface? | Focuses on exposure, entry points, trust boundaries, and relationships |
+| Software inventory/SBOM | Which software components compose an artifact? | Links images, packages, dependencies, and build artifacts |
+| Risk register | Which risks require acceptance or treatment? | Links risks to assets and findings |
 
-Không cần thay thế mọi hệ thống bằng một register duy nhất. Chọn nguồn authoritative cho từng field và lưu reference để tránh tạo nhiều bản sao không đồng bộ.
+There is no need to replace every system with a single register. Designate an authoritative source for each field and store references to avoid creating unsynchronized copies.
 
-## 3. Xác định phạm vi của register
+## 3. Defining the Register Scope
 
-Trước khi thiết kế schema, xác định hệ thống, tổ chức, môi trường và loại tài sản cần quản lý.
+Before designing the schema, define the systems, organization units, environments, and asset types to manage.
 
-Một phạm vi có thể gồm:
+A scope may include:
 
-- Ứng dụng web và mobile backend.
-- API REST, GraphQL, gRPC và WebSocket.
-- Domain, subdomain, hostname, IP và network segment.
-- VM, container, Kubernetes cluster và serverless function.
-- Database, object storage, cache và message broker.
-- Cloud account, subscription, project và managed service.
-- Identity provider, user, role, service account và workload identity.
-- Build pipeline, artifact registry và dependency.
-- SaaS, vendor endpoint, webhook và partner integration.
-- Thiết bị, gateway hoặc hệ thống tại văn phòng nếu thuộc mục tiêu.
+- Web applications and mobile backends.
+- REST, GraphQL, gRPC, and WebSocket APIs.
+- Domains, subdomains, hostnames, IPs, and network segments.
+- VMs, containers, Kubernetes clusters, and serverless functions.
+- Databases, object storage, caches, and message brokers.
+- Cloud accounts, subscriptions, projects, and managed services.
+- Identity providers, users, roles, service accounts, and workload identities.
+- Build pipelines, artifact registries, and dependencies.
+- SaaS, vendor endpoints, webhooks, and partner integrations.
+- Office devices, gateways, or systems if within target scope.
 
-### 3.1. Định nghĩa ranh giới
+### 3.1. Defining Boundaries
 
-Ghi rõ:
+Specify clearly:
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision Required |
 |---|---|
-| Register áp dụng cho đơn vị nào? | Business unit, product, service hoặc toàn tổ chức |
-| Bao gồm môi trường nào? | Development, test, staging, production |
-| Có bao gồm tài sản bên thứ ba không? | Ghi nhận dependency và owner nội bộ; xác định giới hạn quản lý |
-| Có ghi tài sản tạm thời không? | Có, nếu tài sản có exposure hoặc ảnh hưởng đáng kể |
-| Có lưu dữ liệu khách hàng không? | Chỉ lưu metadata tối thiểu, không sao chép dữ liệu thực |
-| Ai có quyền sửa bản ghi? | Asset owner, platform team hoặc register steward |
-| Ai xác nhận thông tin? | Owner và reviewer được chỉ định |
-| Chu kỳ review? | Theo criticality và mức độ thay đổi |
+| Which unit does the register apply to? | Business unit, product, service, or entire organization |
+| Which environments are included? | Development, test, staging, production |
+| Are third-party assets included? | Record dependencies and internal owners; define management boundaries |
+| Are ephemeral assets recorded? | Yes, if the asset has significant exposure or impact |
+| Is customer data stored? | Store minimal metadata only; never copy real data |
+| Who can edit records? | Asset owner, platform team, or register steward |
+| Who confirms information? | Designated owner and reviewer |
+| Review cadence? | Based on criticality and rate of change |
 
-Register cần nêu rõ mục đích sử dụng. Một register cho đánh giá external attack surface có thể ưu tiên domain, IP, certificate và public service. Register phục vụ kiến trúc nội bộ cần thêm service dependency, identity, data flow và trust boundary.
+The register must state its intended purpose. A register built for external attack surface assessment may prioritize domains, IPs, certificates, and public services. A register supporting internal architecture needs service dependencies, identities, data flows, and trust boundaries.
 
-### 3.2. Phạm vi không đồng nghĩa với quyền kiểm thử
+### 3.2. Scope Does Not Imply Testing Authorization
 
-Ghi nhận một tài sản trong register không tự cấp quyền kiểm thử. Field scope cần phản ánh trạng thái quản lý hoặc ủy quyền hiện hành. Các hoạt động chủ động vẫn phải tuân thủ văn bản phê duyệt riêng.
+Recording an asset in the register does not automatically grant permission to test it. The scope field should reflect current management or authorization status. Active testing activities must still comply with separate formal approvals.
 
-Tách các khái niệm:
+Separate the concepts:
 
-- Ownership: ai sở hữu hoặc chịu trách nhiệm về tài sản.
-- Administration: ai có quyền quản trị.
-- Assessment authorization: ai cho phép kiểm tra bảo mật.
-- Vendor responsibility: phần nào do nhà cung cấp quản lý.
-- Data responsibility: ai quyết định mục đích và cách xử lý dữ liệu.
+- Ownership: who owns or is accountable for the asset.
+- Administration: who holds administrative privileges.
+- Assessment authorization: who authorizes security testing.
+- Vendor responsibility: which portions are managed by a vendor.
+- Data responsibility: who determines the purpose and processing of data.
 
-## 4. Thiết kế mô hình dữ liệu
+## 4. Designing the Data Model
 
-Schema phải đủ để quản lý tài sản nhưng không quá phức tạp đến mức owner không thể cập nhật. Bắt đầu từ các nhóm field có mục đích rõ ràng.
+The schema must be rich enough to manage assets without becoming so complex that owners cannot maintain it. Start with field groups that serve clear purposes.
 
-### 4.1. Nhóm định danh
+### 4.1. Identity Group
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| asset_id | ID ổn định của bản ghi | AST-ORD-00042 |
-| canonical_name | Tên chuẩn dễ đọc | OrderHub Public API |
-| aliases | Tên hoặc hostname khác | api.orderhub.example.com |
-| asset_type | Loại tài sản | api |
-| parent_asset_id | Tài sản cha nếu có | AST-ORD-00010 |
-| external_id | ID từ hệ thống nguồn | Cloud resource ID |
-| record_version | Phiên bản bản ghi | 4 |
+| `asset_id` | Stable record ID | AST-ORD-00042 |
+| `canonical_name` | Human-readable canonical name | OrderHub Public API |
+| `aliases` | Alternative names or hostnames | api.orderhub.example.com |
+| `asset_type` | Asset type | api |
+| `parent_asset_id` | Parent asset, if any | AST-ORD-00010 |
+| `external_id` | ID from source system | Cloud resource ID |
+| `record_version` | Record version | 4 |
 
-asset_id không nên phụ thuộc vào IP hoặc hostname có thể thay đổi. Khi địa chỉ IP thay đổi, bản ghi vẫn giữ ID nếu đó là cùng một tài sản logic. Nếu một tài sản được thay thế bằng một resource mới có vòng đời và định danh độc lập, tạo asset_id mới và liên kết quan hệ replacement.
+`asset_id` should not depend on mutable IPs or hostnames. When an IP address changes, the record retains its ID if it represents the same logical asset. If an asset is replaced by a new resource with an independent lifecycle and identity, create a new `asset_id` and link a `replaces` relationship.
 
-### 4.2. Nhóm phân loại và môi trường
+### 4.2. Classification and Environment Group
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| asset_type | Application, API, domain, host, database, storage, identity, cloud_resource, workload, pipeline, vendor_service |
-| environment | Development, test, staging, production, shared hoặc unknown |
-| lifecycle_status | Planned, active, degraded, suspended, retired hoặc unknown |
-| business_service | Dịch vụ nghiệp vụ mà tài sản hỗ trợ |
-| criticality | Mức độ quan trọng đối với tổ chức |
-| data_classification | Public, internal, confidential, restricted hoặc unknown |
-| region | Khu vực địa lý hoặc cloud region |
-| tenant_scope | Tenant hoặc phạm vi khách hàng có liên quan |
+| `asset_type` | Application, API, domain, host, database, storage, identity, cloud_resource, workload, pipeline, vendor_service |
+| `environment` | Development, test, staging, production, shared, or unknown |
+| `lifecycle_status` | Planned, active, degraded, suspended, retired, or unknown |
+| `business_service` | Business service supported by the asset |
+| `criticality` | Importance level to the organization |
+| `data_classification` | Public, internal, confidential, restricted, or unknown |
+| `region` | Geographic region or cloud region |
+| `tenant_scope` | Relevant tenant or customer scope |
 
-Không gộp environment và lifecycle status. Một tài sản có thể là production nhưng đang suspended; một tài sản staging vẫn có thể active.
+Do not conflate environment and lifecycle status. An asset can be in production yet suspended; a staging asset can still be active.
 
-### 4.3. Nhóm owner và trách nhiệm
+### 4.3. Owner and Accountability Group
 
-| Field | Nội dung |
+| Field | Content |
 |---|---|
-| business_owner | Người hoặc nhóm chịu trách nhiệm nghiệp vụ |
-| technical_owner | Nhóm chịu trách nhiệm kỹ thuật |
-| operational_contact | Đầu mối vận hành |
-| security_contact | Đầu mối bảo mật |
-| vendor | Nhà cung cấp nếu có |
-| support_team | Nhóm hỗ trợ |
-| owner_verified_at | Thời điểm owner xác nhận |
-| escalation_reference | Kênh hoặc ticket escalation |
+| `business_owner` | Person or group accountable for business outcomes |
+| `technical_owner` | Team accountable for technical ownership |
+| `operational_contact` | Operational point of contact |
+| `security_contact` | Security point of contact |
+| `vendor` | Vendor name, if applicable |
+| `support_team` | Support team |
+| `owner_verified_at` | Timestamp when the owner confirmed |
+| `escalation_reference` | Escalation channel or ticket |
 
-Ưu tiên group hoặc team ID ổn định thay cho tên cá nhân. Nếu cần tên cá nhân để liên hệ, quản lý trong hệ thống identity hoặc directory phù hợp và chỉ lưu reference. Khi nhân sự thay đổi, owner group vẫn có thể duy trì.
+Prefer stable group or team IDs over individual names. If individual contact names are needed, manage them in the appropriate identity system or directory and store only references. When personnel change, group ownership persists.
 
-### 4.4. Nhóm định danh kỹ thuật
+### 4.4. Technical Identifier Group
 
-Tùy asset_type, ghi các field phù hợp:
+Depending on `asset_type`, record appropriate fields:
 
 - Domain: registrar, zone, hostname, record type.
 - Network: IP, CIDR, ASN, subnet, VPC/VNet.
@@ -196,62 +196,62 @@ Tùy asset_type, ghi các field phù hợp:
 - Workload: cluster, namespace, workload name, image digest.
 - Database: engine, instance ID, network endpoint, data owner.
 - Identity: issuer, client ID, principal ID, role reference.
-- Artifact: repository, package coordinate, digest và source revision.
+- Artifact: repository, package coordinates, digest, and source revision.
 
-Không tạo một cột duy nhất chứa mọi định danh không có cấu trúc. Dùng field theo loại tài sản hoặc bảng identifier liên kết.
+Do not create a single unstructured column containing all identifiers. Use asset-type-specific fields or a linked identifier table.
 
-### 4.5. Nhóm exposure và điểm vào
+### 4.5. Exposure and Entry Point Group
 
-| Field | Ví dụ |
+| Field | Example |
 |---|---|
-| exposure_zone | Internet, partner, corporate, internal, isolated |
-| ingress_points | HTTPS listener, API gateway route, VPN |
-| egress_dependencies | Payment provider, identity provider |
-| authentication_mode | Public, session, OAuth, mTLS, service identity |
-| network_reachability | Public, private, restricted, unknown |
-| public_address | IP hoặc hostname công khai đã xác minh |
-| exposed_ports | Danh sách port được xác nhận |
-| entrypoint_verified_at | Thời điểm xác minh điểm vào |
+| `exposure_zone` | Internet, partner, corporate, internal, isolated |
+| `ingress_points` | HTTPS listener, API gateway route, VPN |
+| `egress_dependencies` | Payment provider, identity provider |
+| `authentication_mode` | Public, session, OAuth, mTLS, service identity |
+| `network_reachability` | Public, private, restricted, unknown |
+| `public_address` | Verified public IP or hostname |
+| `exposed_ports` | Confirmed list of ports |
+| `entrypoint_verified_at` | Entry point verification timestamp |
 
-Exposure cần có bằng chứng và thời điểm. Không dùng field boolean public duy nhất nếu cần phân biệt Internet, partner network, VPN, corporate network và internal segment.
+Exposure requires evidence and timestamps. Do not rely on a single boolean `public` field when distinguishing Internet, partner networks, VPN, corporate networks, and internal segments.
 
-### 4.6. Nhóm quan hệ
+### 4.6. Relationship Group
 
-Một tài sản có thể:
+An asset may:
 
-- Được triển khai trên host hoặc cluster.
-- Được expose qua load balancer hoặc API gateway.
-- Đọc hoặc ghi database.
-- Gọi service khác.
-- Dùng identity hoặc secret reference.
-- Phụ thuộc vào vendor.
-- Nhận dữ liệu từ webhook hoặc message queue.
-- Được build từ repository và pipeline.
-- Được bảo vệ bởi WAF, firewall hoặc policy.
+- Be deployed on a host or cluster.
+- Be exposed via a load balancer or API gateway.
+- Read from or write to a database.
+- Call another service.
+- Use an identity or secret reference.
+- Depend on a vendor.
+- Receive data from a webhook or message queue.
+- Be built from a repository and pipeline.
+- Be protected by a WAF, firewall, or policy.
 
-Mỗi quan hệ nên có loại, hướng, nguồn bằng chứng, thời điểm xác minh và owner xác nhận.
+Each relationship should capture type, direction, evidence source, verification timestamp, and owner confirmation.
 
-### 4.7. Nhóm bằng chứng và nguồn
+### 4.7. Evidence and Source Group
 
-Mỗi bản ghi nên có:
+Each record should include:
 
-- source_system: CMDB, DNS, cloud API, Kubernetes, repository, scanner hoặc owner attestation.
-- source_record_id: định danh trong hệ thống nguồn.
-- evidence_id: ID bằng chứng.
-- observed_at: thời điểm dữ liệu được thu thập.
-- verified_at: thời điểm người hoặc quy trình xác minh.
-- confidence: mức tin cậy.
-- verification_method: phương pháp xác nhận.
-- reviewer: người hoặc quy trình review.
-- limitations: giới hạn của bằng chứng.
+- `source_system`: CMDB, DNS, cloud API, Kubernetes, repository, scanner, or owner attestation.
+- `source_record_id`: identifier in the source system.
+- `evidence_id`: evidence ID.
+- `observed_at`: timestamp when data was collected.
+- `verified_at`: timestamp when verified by a person or process.
+- `confidence`: confidence level.
+- `verification_method`: confirmation method.
+- `reviewer`: reviewer person or process.
+- `limitations`: limitations of the evidence.
 
-Phân biệt observed_at và verified_at. Dữ liệu có thể được quan sát hôm nay nhưng chỉ là bản ghi lịch sử chưa được owner xác nhận.
+Distinguish `observed_at` from `verified_at`. Data may be observed today yet remain an unconfirmed historical record until verified by the owner.
 
-## 5. Quy tắc đặt asset ID
+## 5. Asset ID Naming Rules
 
-ID phải ổn định, duy nhất và không chứa thông tin nhạy cảm.
+IDs must be stable, unique, and free of sensitive information.
 
-Một format đơn giản:
+A simple format:
 
 ~~~text
 AST-<SERVICE>-<SEQUENCE>
@@ -260,92 +260,92 @@ AST-ORD-00002
 AST-SHR-00001
 ~~~
 
-Trong đó:
+Where:
 
-- AST là prefix cho asset.
-- SERVICE là mã ngắn của service hoặc domain nghiệp vụ.
-- SEQUENCE là số tăng đơn điệu được cấp từ nguồn authoritative.
+- `AST` is the asset prefix.
+- `SERVICE` is a short code for the service or business domain.
+- `SEQUENCE` is a monotonically increasing number issued by an authoritative source.
 
-Không tái sử dụng asset ID đã retire. Nếu bản ghi được tạo nhầm, giữ audit history và đánh dấu invalidated theo quy trình. Không xóa lịch sử chỉ để làm sạch số thứ tự.
+Do not reuse retired asset IDs. If a record is created by mistake, preserve audit history and mark it invalidated per procedure. Never delete history just to clean up sequence numbers.
 
-### 5.1. Khi nào giữ ID và khi nào tạo ID mới?
+### 5.1. When to Keep an ID vs. Issue a New ID
 
-| Thay đổi | Xử lý |
+| Change | Handling |
 |---|---|
-| Hostname vẫn cùng ứng dụng, IP thay đổi | Giữ asset ID; cập nhật identifier và history |
-| Certificate được gia hạn | Giữ ID cho endpoint; thêm certificate record hoặc evidence mới |
-| VM được rebuild nhưng giữ cùng logical service | Có thể giữ ID service; resource instance có ID riêng |
-| Database instance được thay thế bằng instance mới | Tạo ID resource mới, liên kết replaces |
-| API route mới trên cùng API service | Tạo entry point record riêng; liên kết API service |
-| Tách một service thành hai service độc lập | Tạo ID mới cho hai service và lưu quan hệ split_from |
-| Tài sản được retire | Giữ ID và lifecycle status retired |
+| Same application hostname, IP changes | Keep asset ID; update identifier and history |
+| Certificate renewed | Keep endpoint ID; add new certificate record or evidence |
+| VM rebuilt preserving the same logical service | Service ID can remain; resource instance has its own ID |
+| Database instance replaced by a new instance | Create new resource ID, link `replaces` |
+| New API route on the same API service | Create separate entry point record; link to API service |
+| Splitting one service into two independent services | Create new IDs for the two services and record `split_from` |
+| Asset retired | Keep ID with `retired` lifecycle status |
 
-## 6. Chuẩn hóa dữ liệu
+## 6. Data Normalization
 
-Dữ liệu đến từ nhiều nguồn có thể khác nhau về chữ hoa, format, timezone, tên môi trường và cách đặt tên. Chuẩn hóa trước khi gộp.
+Data from multiple sources may differ in casing, formatting, timezones, environment names, and naming conventions. Normalize before merging.
 
-### 6.1. Hostname và domain
+### 6.1. Hostnames and Domains
 
-- Chuyển hostname sang chữ thường.
-- Bỏ dấu chấm cuối DNS khi chuẩn hóa.
-- Giữ nguyên FQDN gốc trong evidence.
-- Phân biệt root domain, subdomain và hostname alias.
-- Không gộp CNAME source với target thành một tài sản.
-- Không coi wildcard là danh sách hostname đang hoạt động.
+- Convert hostnames to lowercase.
+- Strip trailing DNS dots during normalization.
+- Preserve the original FQDN in evidence.
+- Distinguish root domains, subdomains, and hostname aliases.
+- Do not merge a CNAME source with its target into a single asset.
+- Do not treat wildcards as a list of active hostnames.
 
-### 6.2. IP và network
+### 6.2. IPs and Networks
 
-- Chuẩn hóa IPv4/IPv6 theo định dạng chuẩn.
-- Ghi CIDR khi tài sản đại diện cho subnet.
-- Lưu observed_at vì IP có thể được cấp lại.
-- Ghi private/public và network zone theo bằng chứng.
-- Không dùng IP làm khóa chính cho service logic.
-- Ghi rõ IP là static, dynamic hay shared nếu nguồn xác nhận.
+- Normalize IPv4/IPv6 to standard format.
+- Record CIDR when an asset represents a subnet.
+- Store `observed_at` because IPs can be reassigned.
+- Record private/public status and network zone based on evidence.
+- Do not use IP as the primary key for a logical service.
+- Specify whether an IP is static, dynamic, or shared if confirmed by the source.
 
-### 6.3. Endpoint
+### 6.3. Endpoints
 
-Định danh endpoint nên gồm:
+Endpoint identifiers should include:
 
 - Scheme.
 - Host.
 - Port.
-- HTTP method hoặc protocol operation.
+- HTTP method or protocol operation.
 - Route template.
 - Environment.
 - Authentication boundary.
 
-Ví dụ, GET /orders/{orderId} và POST /orders/{orderId}/cancel là hai entry point khác nhau dù cùng hostname. Không lưu URL chứa token hoặc dữ liệu cá nhân.
+For example, `GET /orders/{orderId}` and `POST /orders/{orderId}/cancel` are two distinct entry points even on the same hostname. Do not store URLs containing tokens or personal data.
 
-### 6.4. Tên môi trường và loại tài sản
+### 6.4. Environment Names and Asset Types
 
-Dùng controlled vocabulary để tránh các biến thể như prod, production, live, prd cùng xuất hiện. Tạo danh sách giá trị được phép và quy tắc ánh xạ.
+Use a controlled vocabulary to prevent variants like `prod`, `production`, `live`, and `prd` from coexisting. Define an allowed values list and mapping rules.
 
-Nếu dữ liệu nguồn không khớp, giữ raw value trong ingestion log và gán normalized value là unknown hoặc needs_review cho đến khi có quyết định.
+If source data does not match, retain the raw value in the ingestion log and assign a normalized value of `unknown` or `needs_review` until resolved.
 
-## 7. Mô hình quan hệ và attack path
+## 7. Relationship Model and Attack Paths
 
-Danh sách tài sản phẳng không thể hiện được đường kết nối. Dùng relationship record để biểu diễn quan hệ giữa node.
+A flat asset list cannot represent connectivity paths. Use relationship records to represent edges between nodes.
 
-### 7.1. Các loại quan hệ phổ biến
+### 7.1. Common Relationship Types
 
-| Relationship | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 |---|---|---|
-| hosted_on | Được triển khai trên | API chạy trên Kubernetes |
-| exposed_by | Được công khai qua | API được expose qua ingress |
-| resolves_to | DNS phân giải tới | Hostname trỏ đến load balancer |
-| calls | Gọi dịch vụ | Order service gọi payment service |
-| reads_from | Đọc dữ liệu từ | API đọc database |
-| writes_to | Ghi dữ liệu vào | Worker ghi order table |
-| authenticates_with | Xác thực qua | Admin portal dùng identity provider |
-| trusts | Tin cậy identity hoặc principal | Workload tin cậy role |
-| depends_on | Phụ thuộc | App phụ thuộc SaaS |
-| built_from | Được build từ | Image được tạo từ pipeline |
-| protected_by | Được bảo vệ bởi | Endpoint được bảo vệ bởi WAF |
-| replaces | Thay thế tài sản | VM mới thay VM cũ |
+| `hosted_on` | Deployed on | API runs on Kubernetes |
+| `exposed_by` | Exposed via | API is exposed via ingress |
+| `resolves_to` | DNS resolves to | Hostname points to load balancer |
+| `calls` | Calls service | Order service calls payment service |
+| `reads_from` | Reads data from | API reads database |
+| `writes_to` | Writes data to | Worker writes order table |
+| `authenticates_with` | Authenticates via | Admin portal uses identity provider |
+| `trusts` | Trusts identity or principal | Workload trusts role |
+| `depends_on` | Depends on | App depends on SaaS |
+| `built_from` | Built from | Image created from pipeline |
+| `protected_by` | Protected by | Endpoint protected by WAF |
+| `replaces` | Replaces asset | New VM replaces old VM |
 
-### 7.2. Relationship record
+### 7.2. Relationship Record
 
-Mẫu:
+Sample:
 
 ~~~yaml
 relationship_id: REL-ORD-00018
@@ -363,15 +363,15 @@ owner_verified: true
 status: active
 ~~~
 
-Trong ví dụ, API service được expose qua một ingress/load balancer. Hệ thống có thể lưu edge theo chiều source-to-target đã quy định. Duy trì một quy ước hướng thống nhất để tránh hai nhóm diễn giải ngược nhau.
+In the example, the API service is exposed via an ingress/load balancer. The system stores the edge in the defined source-to-target direction. Maintain a consistent directional convention so two teams do not interpret edges in reverse.
 
-### 7.3. Biểu diễn sơ đồ
+### 7.3. Diagram Representation
 
-Ví dụ luồng đơn giản:
+Simple flow example:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng Internet] --> W[WAF]
+    U[Internet Users] --> W[WAF]
     W --> L[Load Balancer]
     L --> A[OrderHub API]
     A --> I[Identity Provider]
@@ -382,59 +382,59 @@ flowchart LR
     R --> D
 ~~~
 
-Sơ đồ giúp nhận diện điểm vào và dependency. Register vẫn phải lưu node và edge có ID để có thể lọc, truy vấn và đối soát tự động. Sơ đồ không thay thế metadata và bằng chứng.
+Diagrams help identify entry points and dependencies. The register must still store nodes and edges with IDs for automated filtering, querying, and reconciliation. Diagrams do not replace metadata and evidence.
 
-## 8. Phân loại exposure và trust boundary
+## 8. Exposure Classification and Trust Boundaries
 
-Dùng danh mục nhất quán để xác định cách tài sản có thể được tiếp cận.
+Use a consistent taxonomy to define how an asset can be reached.
 
-| Zone | Diễn giải | Ví dụ |
+| Zone | Interpretation | Example |
 |---|---|---|
-| Internet | Có thể tiếp cận từ Internet theo cấu hình hiện tại | Public web/API |
-| Partner | Chỉ dành cho mạng hoặc tích hợp đối tác | Partner API |
-| Corporate | Mạng nội bộ doanh nghiệp | Admin console nội bộ |
-| Internal | Service-to-service trong môi trường riêng | Internal worker |
-| Restricted | Có kiểm soát mạng hoặc identity bổ sung | Database subnet |
-| Isolated | Môi trường cô lập theo thiết kế | Security lab |
-| Unknown | Chưa có đủ bằng chứng | Asset candidate |
+| Internet | Reachable from the Internet under current config | Public web/API |
+| Partner | Restricted to partner networks or integrations | Partner API |
+| Corporate | Internal enterprise network | Internal admin console |
+| Internal | Service-to-service within private environment | Internal worker |
+| Restricted | Additional network or identity controls enforced | Database subnet |
+| Isolated | Isolated environment by design | Security lab |
+| Unknown | Insufficient evidence | Asset candidate |
 
-Một tài sản có thể có nhiều interface thuộc nhiều zone. Khi đó, lưu từng entry point hoặc interface riêng và liên kết về asset chính.
+An asset may have multiple interfaces across multiple zones. In such cases, record each entry point or interface separately and link back to the primary asset.
 
-### 8.1. Trust boundary
+### 8.1. Trust Boundaries
 
-Ghi ranh giới tin cậy tại nơi thay đổi:
+Mark trust boundaries where any of the following change:
 
-- Danh tính hoặc issuer.
-- Quyền truy cập.
-- Chủ sở hữu dữ liệu.
-- Mạng hoặc tenant.
-- Tổ chức hoặc nhà cung cấp.
-- Mức phân loại dữ liệu.
-- Môi trường hoặc tài khoản cloud.
+- Identity or issuer.
+- Access permissions.
+- Data owner.
+- Network or tenant.
+- Organization or vendor.
+- Data classification level.
+- Environment or cloud account.
 
-Mỗi crossing nên có source, destination, protocol, authentication, data class và policy reference. Điều này giúp xác định đường đi của dữ liệu và quyền giữa các tài sản.
+Each boundary crossing should specify source, destination, protocol, authentication, data class, and policy reference. This helps trace data and privilege paths across assets.
 
-## 9. Criticality, exposure và confidence
+## 9. Criticality, Exposure, and Confidence
 
-Không nên gộp mọi đánh giá thành một điểm số duy nhất. Criticality, exposure, confidence và vulnerability severity trả lời những câu hỏi khác nhau.
+Do not collapse all assessments into a single score. Criticality, exposure, confidence, and vulnerability severity answer different questions.
 
 ### 9.1. Criticality
 
-Ví dụ thang phân loại:
+Example classification scale:
 
-| Mức | Tiêu chí |
+| Level | Criteria |
 |---|---|
-| Critical | Ngừng hoạt động gây ảnh hưởng nghiêm trọng tới chức năng trọng yếu hoặc dữ liệu nhạy cảm quy mô lớn |
-| High | Ảnh hưởng đáng kể tới hoạt động, khách hàng hoặc quy trình quan trọng |
-| Medium | Có ảnh hưởng giới hạn và phương án thay thế |
-| Low | Tác động nhỏ, phạm vi hẹp |
-| Unknown | Chưa có owner hoặc chưa đánh giá |
+| Critical | Outage causes severe impact to core business functions or large-scale sensitive data |
+| High | Significant impact on operations, customers, or key workflows |
+| Medium | Limited impact with available workarounds |
+| Low | Minor impact, narrow scope |
+| Unknown | No owner or not yet assessed |
 
-Criticality cần owner nghiệp vụ xác nhận. Không suy ra chỉ từ kích thước máy chủ hoặc số lượng endpoint.
+Criticality must be confirmed by the business owner. Do not infer it solely from server size or endpoint count.
 
 ### 9.2. Exposure
 
-Ghi nhận bối cảnh tiếp cận:
+Record the access context:
 
 - Internet-facing.
 - Partner-facing.
@@ -444,36 +444,36 @@ Ghi nhận bối cảnh tiếp cận:
 - Isolated.
 - Unknown.
 
-Một public endpoint không nhất thiết có rủi ro cao nhất; cần xét authentication, dữ liệu, chức năng và dependency. Tuy nhiên, public exposure làm tăng khả năng tiếp cận và thường yêu cầu freshness cùng review chặt hơn.
+A public endpoint does not necessarily carry the highest risk; authentication, data, functionality, and dependencies must be evaluated. However, public exposure increases reachability and usually demands stricter freshness and review cadences.
 
 ### 9.3. Confidence
 
-| Mức | Điều kiện |
+| Level | Condition |
 |---|---|
-| Confirmed | Nguồn authoritative và bằng chứng hiện hành xác nhận |
-| High | Nhiều nguồn độc lập phù hợp, owner đã xác nhận một phần |
-| Medium | Có nguồn đáng tin nhưng còn thiếu xác minh |
-| Low | Chỉ có dữ liệu lịch sử hoặc suy luận |
-| Unknown | Chưa thể đánh giá |
+| Confirmed | Confirmed by authoritative source and current evidence |
+| High | Multiple consistent independent sources; partially confirmed by owner |
+| Medium | Reliable source present, but verification incomplete |
+| Low | Historical data or inference only |
+| Unknown | Cannot yet be assessed |
 
-Không tăng confidence chỉ vì có nhiều bản sao của cùng một nguồn. Ba bảng được đồng bộ từ cùng một CMDB không phải ba nguồn độc lập.
+Do not increase confidence simply because multiple copies of the same source exist. Three tables synced from the same CMDB do not constitute three independent sources.
 
-### 9.4. Risk priority
+### 9.4. Risk Priority
 
-Register có thể cung cấp dữ liệu đầu vào để ưu tiên review, nhưng không thay thế quy trình đánh giá rủi ro. Có thể xây dựng quy tắc ưu tiên:
+The register provides inputs to prioritize reviews, but does not replace risk assessment processes. Prioritization rules can include:
 
-- Exposure cao và criticality cao: review thường xuyên.
-- Owner unknown hoặc confidence thấp: tạo tác vụ xác minh.
-- Public endpoint mới xuất hiện: yêu cầu owner xác nhận.
-- Asset có dữ liệu restricted: review access và data flow.
-- Dependency vendor thay đổi: đánh giá lại trust relationship.
-- Asset retired nhưng còn DNS hoặc route: kiểm tra quá trình decommission.
+- High exposure and high criticality: frequent review.
+- Unknown owner or low confidence: create verification task.
+- Newly appearing public endpoint: require owner confirmation.
+- Asset handling restricted data: review access and data flows.
+- Vendor dependency changed: re-evaluate trust relationship.
+- Retired asset still retaining DNS or routes: inspect decommissioning process.
 
-Nếu dùng điểm số, công bố công thức, thang đo, trọng số, người phê duyệt và cách xử lý missing data. Không tạo điểm số chính xác giả tạo khi dữ liệu còn thiếu.
+If scoring is used, publish the formula, scale, weights, approver, and missing-data handling. Do not fabricate precision when data is missing.
 
-## 10. Mẫu asset record hoàn chỉnh
+## 10. Complete Asset Record Template
 
-Ví dụ YAML cho một API staging:
+YAML example for a staging API:
 
 ~~~yaml
 asset_id: AST-ORD-00042
@@ -527,17 +527,17 @@ record_status: active
 record_version: 1
 ~~~
 
-Mẫu này minh họa cách nhóm field. Trong hệ thống thật, có thể tách owner, identifier, exposure, relationship và evidence thành bảng riêng. Không lưu credential, token, private key hoặc dữ liệu khách hàng trong asset record.
+This sample illustrates how fields are grouped. In real systems, owners, identifiers, exposure, relationships, and evidence can be normalized into separate tables. Never store credentials, tokens, private keys, or customer data in an asset record.
 
-## 11. Tạo register từ nhiều nguồn
+## 11. Building the Register from Multiple Sources
 
-Bắt đầu bằng ingestion có kiểm soát. Không nhập thẳng dữ liệu thô vào register production mà không kiểm tra schema, nguồn và quyền truy cập.
+Begin with controlled ingestion. Do not import raw data directly into the production register without validating schema, source, and access permissions.
 
-### 11.1. Xác định nguồn authoritative
+### 11.1. Designating Authoritative Sources
 
-| Nhóm dữ liệu | Nguồn ưu tiên | Field có thể lấy |
+| Data Group | Preferred Source | Fields Provided |
 |---|---|---|
-| Domain và DNS | DNS management, registrar | Hostname, record, TTL, zone owner |
+| Domain and DNS | DNS management, registrar | Hostname, records, TTL, zone owner |
 | Cloud | Cloud asset inventory/API | Resource ID, account, region, tags |
 | Kubernetes | Cluster API, CMDB | Cluster, namespace, workload, service |
 | API | API gateway, OpenAPI registry | Host, route, method, auth mode |
@@ -547,166 +547,166 @@ Bắt đầu bằng ingestion có kiểm soát. Không nhập thẳng dữ liệ
 | Vendor | Vendor catalog, contract inventory | Provider, service, internal owner |
 | Exposure | Firewall, load balancer, WAF | Listener, network zone, public IP |
 
-Nguồn authoritative có thể khác nhau theo field. Ví dụ, CMDB là nguồn cho business owner nhưng cloud API là nguồn cho resource ID và region.
+Authoritative sources may vary by field. For instance, CMDB is authoritative for business owner, while the cloud API is authoritative for resource ID and region.
 
-### 11.2. Ingestion workflow
+### 11.2. Ingestion Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Thu thập từ nguồn] --> B[Kiểm tra quyền và nguồn]
-    B --> C[Chuẩn hóa field]
-    C --> D[Đối chiếu asset ID]
-    D --> E{Đã có bản ghi?}
-    E -->|Có| F[So sánh và tạo change]
-    E -->|Chưa| G[Tạo candidate record]
-    F --> H[Kiểm tra conflict]
+    A[Collect from source] --> B[Verify permissions and source]
+    B --> C[Normalize fields]
+    C --> D[Match asset ID]
+    D --> E{Record exists?}
+    E -->|Yes| F[Compare and generate change]
+    E -->|No| G[Create candidate record]
+    F --> H[Check for conflicts]
     G --> H
-    H --> I[Owner xác minh]
-    I --> J[Publish bản ghi]
-    J --> K[Theo dõi freshness]
+    H --> I[Owner verification]
+    I --> J[Publish record]
+    J --> K[Track freshness]
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác định nguồn và quyền truy cập.
-2. Ghi timestamp, source record ID và ingestion job.
-3. Kiểm tra dữ liệu bắt buộc.
-4. Chuẩn hóa hostname, IP, environment và asset type.
-5. Ghép với asset ID hiện có bằng khóa đáng tin cậy.
-6. Tạo candidate khi chưa đủ căn cứ gộp.
-7. So sánh field và ghi change proposal.
-8. Đưa conflict cho owner hoặc steward review.
-9. Cập nhật bản ghi đã được xác minh.
-10. Lưu lịch sử và thời điểm đồng bộ.
+1. Identify source and access permissions.
+2. Record timestamp, source record ID, and ingestion job.
+3. Validate required fields.
+4. Normalize hostname, IP, environment, and asset type.
+5. Match against existing asset IDs using reliable keys.
+6. Create a candidate record when merging evidence is insufficient.
+7. Compare fields and record a change proposal.
+8. Route conflicts to the owner or steward for review.
+9. Update verified records.
+10. Save history and sync timestamps.
 
-### 11.3. Tránh tự động gộp sai
+### 11.3. Avoiding Incorrect Auto-Merging
 
-Không gộp chỉ vì hai bản ghi cùng:
+Do not merge records solely because they share:
 
-- IP tại một thời điểm.
-- Tên service gần giống nhau.
-- Hostname có cùng hậu tố.
-- Tag owner giống nhau.
-- Image name giống nhau.
+- An IP at a single point in time.
+- Similar service names.
+- Hostnames with the same suffix.
+- Identical owner tags.
+- Identical image names.
 
-Dùng định danh authoritative, parent-child relationship và bằng chứng owner. Khi chưa đủ chắc chắn, giữ candidate riêng và đánh dấu duplicate review.
+Use authoritative identifiers, parent-child relationships, and owner evidence. When uncertain, keep candidates separate and flag for duplicate review.
 
-## 12. Quản lý trạng thái vòng đời
+## 12. Managing Lifecycle Status
 
-Một asset record cần trạng thái rõ ràng.
+An asset record requires clear status values.
 
-| Status | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Planned | Đã được phê duyệt nhưng chưa triển khai | Theo dõi ngày dự kiến |
-| Active | Đang được sử dụng | Review theo chu kỳ |
-| Degraded | Có lỗi hoặc hoạt động không đầy đủ | Ghi tình trạng và owner |
-| Suspended | Tạm dừng có chủ đích | Giữ bản ghi, xác minh exposure |
-| Retiring | Đang trong quy trình ngừng sử dụng | Theo dõi dependency và deadline |
-| Retired | Đã xác nhận ngừng sử dụng | Kiểm tra DNS, access và dependency còn sót |
-| Unknown | Chưa đủ thông tin | Tạo nhiệm vụ xác minh |
+| Planned | Approved but not yet deployed | Track expected date |
+| Active | Currently in use | Review per cadence |
+| Degraded | Experiencing errors or partial operation | Record condition and owner |
+| Suspended | Intentionally paused | Retain record, verify exposure |
+| Retiring | Undergoing decommissioning | Track dependencies and deadline |
+| Retired | Confirmed decommissioned | Check leftover DNS, access, and dependencies |
+| Unknown | Insufficient information | Create verification task |
 
-Không dùng status retired chỉ vì scanner không thấy host. Cần xác nhận từ owner, cloud inventory, DNS, deployment và dependency.
+Do not set status to `retired` simply because a scanner failed to see a host. Confirm with owner, cloud inventory, DNS, deployments, and dependencies.
 
-### 12.1. Quy trình retire
+### 12.1. Retirement Workflow
 
-Khi tài sản ngừng sử dụng:
+When an asset is retired:
 
-1. Owner xác nhận quyết định retire và thời điểm.
-2. Kiểm tra consumer, DNS, route, certificate và dependency.
-3. Lập kế hoạch decommission.
-4. Gỡ public exposure và access theo change được duyệt.
-5. Thu hồi identity, credential và integration không còn cần.
-6. Xác minh tài sản không còn được workload sử dụng.
-7. Cập nhật lifecycle status và evidence.
-8. Giữ bản ghi lịch sử theo retention policy.
+1. Owner confirms retirement decision and timing.
+2. Inspect consumers, DNS, routes, certificates, and dependencies.
+3. Plan decommissioning.
+4. Remove public exposure and access per approved change.
+5. Revoke unnecessary identities, credentials, and integrations.
+6. Verify the asset is no longer used by workloads.
+7. Update lifecycle status and evidence.
+8. Retain historical record per retention policy.
 
-Register phải giữ được quan hệ tới tài sản thay thế nếu có.
+The register must preserve links to replacement assets, if any.
 
-## 13. Freshness và chu kỳ review
+## 13. Freshness and Review Cadence
 
-Một bản ghi chính xác lúc tạo có thể nhanh chóng lỗi thời. Định nghĩa freshness theo loại tài sản và mức criticality.
+A record accurate at creation can quickly become outdated. Define freshness requirements by asset type and criticality.
 
-Ví dụ policy nội bộ:
+Example internal policy:
 
-| Nhóm tài sản | Chu kỳ xác minh đề xuất |
+| Asset Group | Recommended Verification Cadence |
 |---|---|
-| Public critical service | 30 ngày hoặc khi có change |
-| Public endpoint thông thường | 60–90 ngày |
-| Cloud resource production | 30–60 ngày |
-| Internal service | 90 ngày |
-| Identity và privileged role | 30–90 ngày |
-| Vendor dependency | Theo thay đổi hợp đồng hoặc kiến trúc |
-| Candidate chưa xác minh | Theo SLA xác minh ngắn đã định nghĩa |
+| Public critical service | 30 days or upon change |
+| Standard public endpoint | 60–90 days |
+| Production cloud resource | 30–60 days |
+| Internal service | 90 days |
+| Identity and privileged role | 30–90 days |
+| Vendor dependency | Upon contract or architecture change |
+| Unverified candidate | Per defined short verification SLA |
 
-Đây là ví dụ để thiết kế policy, không phải thời hạn bắt buộc cho mọi tổ chức. Owner và security governance cần phê duyệt theo bối cảnh.
+These are illustrative policy design examples, not mandatory timelines for every organization. Owners and security governance must approve cadences based on context.
 
-### 13.1. Freshness state
+### 13.1. Freshness States
 
-- Fresh: đã xác minh trong thời hạn.
-- Due: gần tới hạn review.
-- Stale: đã quá hạn.
-- Unknown: chưa có timestamp.
-- Change pending: nguồn phát hiện thay đổi nhưng chưa được xác nhận.
+- Fresh: verified within deadline.
+- Due: approaching review deadline.
+- Stale: past review deadline.
+- Unknown: missing timestamp.
+- Change pending: source detected change awaiting confirmation.
 
-Không tự động xóa tài sản stale. Tạo task cho owner, giữ bản ghi và hiển thị trạng thái cần review.
+Do not automatically delete stale assets. Create a task for the owner, retain the record, and display its needs-review status.
 
-## 14. Quản lý thay đổi và audit history
+## 14. Change Management and Audit History
 
-Mỗi thay đổi quan trọng nên ghi:
+Every significant change should record:
 
-- asset_id và record_version.
-- Field trước và sau.
-- Nguồn thay đổi.
-- Người hoặc job tạo thay đổi.
+- `asset_id` and `record_version`.
+- Field values before and after.
+- Source of change.
+- User or job initiating the change.
 - Timestamp.
-- Change ticket hoặc deployment reference.
-- Reviewer và quyết định.
-- Evidence liên quan.
+- Change ticket or deployment reference.
+- Reviewer and decision.
+- Related evidence.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Field | Giá trị cũ | Giá trị mới | Nguồn |
+| Timestamp | Field | Old Value | New Value | Source |
 |---|---|---|---|---|
 | 10:00 | public_address | 192.0.2.20 | 192.0.2.21 | Cloud inventory |
 | 10:05 | owner | team-web | team-platform | Owner attestation |
 | 10:10 | exposure | internal | internet | Load balancer config |
 
-Không ghi đè mất giá trị cũ nếu thay đổi có ý nghĩa đối với điều tra hoặc lịch sử. Dùng audit log hoặc version history để tái dựng trạng thái tại một thời điểm.
+Do not overwrite and lose old values when changes are meaningful for investigations or history. Use audit logs or version history to reconstruct state at any point in time.
 
-## 15. Quyền truy cập và bảo vệ register
+## 15. Access Control and Protecting the Register
 
-Register có thể chứa sơ đồ nội bộ, public endpoint, resource ID, trust relationship và thông tin owner. Nếu bị lộ, dữ liệu này có thể hỗ trợ kẻ tấn công lập bản đồ hệ thống.
+The register may contain internal diagrams, public endpoints, resource IDs, trust relationships, and owner details. If exposed, this data could help an attacker map the system.
 
-Thiết kế quyền:
+Access design:
 
-| Vai trò | Quyền |
+| Role | Permissions |
 |---|---|
-| Register steward | Quản lý schema, taxonomy và quality rules |
-| Asset owner | Xem và đề xuất cập nhật tài sản thuộc trách nhiệm |
-| Security reviewer | Xem và review exposure, relationship và evidence |
-| Platform operator | Đồng bộ dữ liệu kỹ thuật theo quyền |
-| Auditor | Đọc bản ghi và lịch sử theo phạm vi |
-| General user | Chỉ xem thông tin đã được phân loại cho phép |
+| Register steward | Manage schema, taxonomy, and quality rules |
+| Asset owner | View and propose updates for owned assets |
+| Security reviewer | View and review exposure, relationships, and evidence |
+| Platform operator | Sync technical data per permissions |
+| Auditor | Read records and history within scope |
+| General user | View only information classified as permitted |
 
-Biện pháp bảo vệ:
+Protective measures:
 
-- SSO và MFA.
-- RBAC theo service, environment hoặc business unit.
-- Audit log cho read/write/export khi phù hợp.
-- Encryption at rest và in transit.
+- SSO and MFA.
+- RBAC by service, environment, or business unit.
+- Audit logging for read/write/export where appropriate.
+- Encryption at rest and in transit.
 - Secret-free record policy.
-- Backup và phục hồi.
-- Retention và deletion policy.
-- Kiểm soát export và chia sẻ.
-- Phân loại dữ liệu của chính register.
+- Backup and recovery.
+- Retention and deletion policy.
+- Export and sharing controls.
+- Data classification of the register itself.
 
-Không đưa nội dung secret vào register. Lưu reference tới secret manager hoặc credential inventory có kiểm soát.
+Do not place secret contents in the register. Store references to a secret manager or controlled credential inventory.
 
-## 16. Liên kết register với vulnerability management
+## 16. Linking the Register with Vulnerability Management
 
-Finding nên tham chiếu asset ID để tránh nhập lại thông tin tài sản. Một finding có thể ảnh hưởng nhiều asset; một asset có thể có nhiều finding.
+Findings should reference asset IDs to avoid re-entering asset details. A finding may affect multiple assets; an asset may have multiple findings.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 finding_id: FIND-ORD-00912
@@ -723,77 +723,77 @@ evidence_ids:
 remediation_ticket: SEC-3812
 ~~~
 
-Finding ghi vấn đề và cách xử lý. Asset record ghi danh tính, owner, exposure và quan hệ. Khi asset thay đổi hoặc retire, vulnerability management có thể dùng relationship và lifecycle để xác định finding còn áp dụng hay cần revalidate.
+Findings record issues and remediation. Asset records capture identity, owner, exposure, and relationships. When an asset changes or retires, vulnerability management can use relationships and lifecycle status to determine whether a finding still applies or requires revalidation.
 
-## 17. Kiểm soát chất lượng dữ liệu
+## 17. Data Quality Controls
 
-Đặt quality rule để phát hiện bản ghi thiếu hoặc mâu thuẫn.
+Define quality rules to detect incomplete or conflicting records.
 
-### 17.1. Required fields
+### 17.1. Required Fields
 
-Tùy asset_type, có thể yêu cầu:
+Depending on `asset_type`, require:
 
-- asset_id.
-- canonical_name.
-- asset_type.
-- environment hoặc lý do unknown.
-- lifecycle_status.
-- technical_owner hoặc trạng thái owner_unknown có ticket.
-- source và observed_at.
-- confidence.
-- last_verified hoặc trạng thái chưa xác minh.
-- scope decision nếu dùng trong assessment.
+- `asset_id`.
+- `canonical_name`.
+- `asset_type`.
+- `environment` or reason for unknown.
+- `lifecycle_status`.
+- `technical_owner` or `owner_unknown` status with ticket.
+- `source` and `observed_at`.
+- `confidence`.
+- `last_verified` or unverified status.
+- Scope decision if used in assessments.
 
-Không ép tất cả loại tài sản có cùng field kỹ thuật. Một domain không cần cluster namespace; một workload không nhất thiết có registrar.
+Do not force all asset types to share identical technical fields. A domain does not need a cluster namespace; a workload does not necessarily have a registrar.
 
-### 17.2. Quality checks
+### 17.2. Quality Checks
 
-| Kiểm tra | Điều kiện cần phát hiện |
+| Check | Condition to Detect |
 |---|---|
-| Uniqueness | asset_id trùng |
-| Duplicate candidate | Hai bản ghi có identifier trùng chưa được giải quyết |
-| Owner completeness | Asset active nhưng thiếu owner |
-| Freshness | Quá hạn review |
-| Source completeness | Không có source hoặc evidence |
-| Environment consistency | Hostname production nhưng tag staging |
-| Relationship integrity | Edge trỏ tới asset ID không tồn tại |
-| Lifecycle consistency | Retired nhưng vẫn có public endpoint active |
-| Scope consistency | Vendor asset bị gán owned không có bằng chứng |
-| Secret hygiene | Field có dấu hiệu chứa token hoặc key |
+| Uniqueness | Duplicate `asset_id` |
+| Duplicate candidate | Two records sharing an unresolved identifier |
+| Owner completeness | Active asset missing an owner |
+| Freshness | Past review deadline |
+| Source completeness | Missing source or evidence |
+| Environment consistency | Production hostname carrying a staging tag |
+| Relationship integrity | Edge pointing to a non-existent asset ID |
+| Lifecycle consistency | Retired asset still having an active public endpoint |
+| Scope consistency | Vendor asset marked `owned` without evidence |
+| Secret hygiene | Field showing signs of containing tokens or keys |
 
-### 17.3. Data quality score
+### 17.3. Data Quality Score
 
-Có thể đo các tỷ lệ riêng:
+Track separate ratios:
 
-- Tỷ lệ asset active có owner.
-- Tỷ lệ asset có source authoritative.
-- Tỷ lệ public asset có last_verified còn hạn.
-- Tỷ lệ relationship có evidence.
-- Tỷ lệ candidate đã được xử lý.
-- Tỷ lệ retired asset đã xác minh decommission.
+- Percentage of active assets with owners.
+- Percentage of assets with authoritative sources.
+- Percentage of public assets with current `last_verified`.
+- Percentage of relationships with evidence.
+- Percentage of resolved candidates.
+- Percentage of retired assets with verified decommissioning.
 
-Không nên chỉ công bố một điểm chất lượng tổng hợp. Cần hiển thị metric theo nhóm và giải thích mẫu số.
+Avoid publishing only a single aggregate quality score. Display metrics by category and explain denominators.
 
-## 18. Ví dụ tình huống OrderHub
+## 18. OrderHub Scenario Example
 
-### 18.1. Nguồn dữ liệu
+### 18.1. Data Sources
 
-Nhóm nhận được các dữ kiện:
+The team receives the following facts:
 
-| Nguồn | Phát hiện |
+| Source | Findings |
 |---|---|
-| CMDB | OrderHub Web và OrderHub API có owner |
-| DNS management | orderhub.example.com và api.orderhub.example.com |
-| Cloud inventory | Load balancer, database và Kubernetes cluster |
-| API gateway | Route GET /orders/{orderId}, POST /orders |
-| Kubernetes | order-api và order-worker trong namespace orders |
-| IAM inventory | Workload identity cho order-worker |
-| Vendor catalog | Payment provider và email provider |
-| Deployment pipeline | Image digest và commit được triển khai |
+| CMDB | OrderHub Web and OrderHub API have owners |
+| DNS management | `orderhub.example.com` and `api.orderhub.example.com` |
+| Cloud inventory | Load balancer, database, and Kubernetes cluster |
+| API gateway | Routes `GET /orders/{orderId}`, `POST /orders` |
+| Kubernetes | `order-api` and `order-worker` in namespace `orders` |
+| IAM inventory | Workload identity for `order-worker` |
+| Vendor catalog | Payment provider and email provider |
+| Deployment pipeline | Deployed image digest and commit |
 
-### 18.2. Bản ghi tài sản rút gọn
+### 18.2. Abbreviated Asset Records
 
-| Asset ID | Tên | Loại | Environment | Exposure | Owner | Criticality |
+| Asset ID | Name | Type | Environment | Exposure | Owner | Criticality |
 |---|---|---|---|---|---|---|
 | AST-ORD-00001 | OrderHub Web | Application | Production | Internet | team-web | High |
 | AST-ORD-00002 | OrderHub API | API | Production | Internet | team-order-platform | Critical |
@@ -804,9 +804,9 @@ Nhóm nhận được các dữ kiện:
 | AST-ORD-00007 | Payment Provider | Vendor service | Shared | Partner | vendor-management | High |
 | AST-ORD-00008 | Email Provider | Vendor service | Shared | Partner | team-messaging | Medium |
 
-Bảng này là ví dụ rút gọn. Trong register thật, mỗi asset cần source, evidence, timestamps, lifecycle và relationship records.
+This table is an abbreviated example. In a real register, every asset requires sources, evidence, timestamps, lifecycle, and relationship records.
 
-### 18.3. Quan hệ chính
+### 18.3. Key Relationships
 
 | Source | Relationship | Target |
 |---|---|---|
@@ -819,184 +819,183 @@ Bảng này là ví dụ rút gọn. Trong register thật, mỗi asset cần so
 | AST-ORD-00005 | authenticates_with | AST-ORD-00006 |
 | AST-ORD-00001 | calls | AST-ORD-00002 |
 
-Nhóm có thể nhìn thấy đường từ Internet tới Web, API, ingress, database và vendor dependency. Relationship giúp tìm tài sản chịu ảnh hưởng khi một endpoint hoặc identity thay đổi.
+The team can trace paths from the Internet to Web, API, ingress, database, and vendor dependencies. Relationships help identify impacted assets when an endpoint or identity changes.
 
-### 18.4. Phát hiện mâu thuẫn
+### 18.4. Detecting Conflicts
 
-Giả sử cloud inventory cho thấy load balancer có public IP mới, nhưng CMDB vẫn ghi IP cũ. Quy trình:
+Suppose cloud inventory shows a load balancer has a new public IP, while the CMDB still lists the old IP. Process:
 
-1. Giữ raw source values.
-2. So sánh timestamp và source authority.
-3. Xác định load balancer resource ID.
-4. Kiểm tra DNS record và deployment change.
-5. Yêu cầu platform owner xác nhận.
-6. Cập nhật identifier với effective time.
-7. Lưu old value trong history.
-8. Review exposure và certificate dependency.
-9. Đóng conflict khi evidence đầy đủ.
+1. Preserve raw source values.
+2. Compare timestamps and source authority.
+3. Identify the load balancer resource ID.
+4. Check DNS records and deployment changes.
+5. Request platform owner confirmation.
+6. Update the identifier with an effective timestamp.
+7. Retain the old value in history.
+8. Review exposure and certificate dependencies.
+9. Close the conflict once evidence is complete.
 
-Không xóa IP cũ ngay khi thấy giá trị mới. Nó có thể vẫn được dùng trong DNS cache, allowlist hoặc log lịch sử.
+Do not delete the old IP immediately upon seeing a new value. It may still appear in DNS caches, allowlists, or historical logs.
 
-## 19. Quy trình vận hành register
+## 19. Register Operations Workflow
 
-Một quy trình vận hành có thể gồm:
+An operational workflow may include:
 
-1. Register steward quản lý schema và taxonomy.
-2. Nguồn dữ liệu đồng bộ theo lịch hoặc theo event.
-3. Ingestion tạo candidate và change proposal.
-4. Validation kiểm tra required field, duplicate và relationship.
-5. Owner xác minh bản ghi.
-6. Security review các tài sản public, critical hoặc có trust boundary mới.
-7. Bản ghi được publish.
-8. Freshness job tạo task cho bản ghi sắp hoặc đã quá hạn.
-9. Decommission workflow xác nhận retire.
-10. Audit định kỳ kiểm tra chất lượng và quyền truy cập.
+1. Register steward manages schema and taxonomy.
+2. Data sources sync on schedule or via events.
+3. Ingestion creates candidates and change proposals.
+4. Validation checks required fields, duplicates, and relationships.
+5. Owners verify records.
+6. Security reviews public, critical, or new trust-boundary assets.
+7. Records are published.
+8. Freshness jobs generate tasks for due or overdue records.
+9. Decommissioning workflows confirm retirement.
+10. Periodic audits inspect data quality and access controls.
 
-### 19.1. RACI minh họa
+### 19.1. Illustrative RACI
 
-| Hoạt động | Register steward | Asset owner | Platform | Security |
+| Activity | Register Steward | Asset Owner | Platform | Security |
 |---|---|---|---|---|
-| Định nghĩa schema | A/R | C | C | C |
-| Tạo candidate | A | C | R | C |
-| Xác nhận owner và mục đích | C | A/R | C | I |
-| Xác minh exposure | C | C | R | A |
-| Review trust boundary | C | R | C | A |
-| Cập nhật lifecycle | C | A/R | R | C |
-| Audit chất lượng | A/R | C | C | C |
+| Define schema | A/R | C | C | C |
+| Create candidates | A | C | R | C |
+| Confirm owner and purpose | C | A/R | C | I |
+| Verify exposure | C | C | R | A |
+| Review trust boundaries | C | R | C | A |
+| Update lifecycle | C | A/R | R | C |
+| Quality audit | A/R | C | C | C |
 
-RACI cần điều chỉnh theo cơ cấu tổ chức. Mỗi field phải có người hoặc hệ thống chịu trách nhiệm.
+Adjust RACI to organizational structure. Every field must have an accountable person or system.
 
-## 20. Lỗi thường gặp khi xây dựng register
+## 20. Common Mistakes When Building a Register
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng hostname làm asset ID | ID thay đổi khi domain đổi | Dùng ID ổn định riêng |
-| Gộp nhiều môi trường | Không phân biệt exposure và owner | Tách theo environment |
-| Không lưu source | Không thể xác minh dữ liệu | Bắt buộc source và timestamp |
-| Chỉ lưu IP | Không biết logical service | Ghi loại tài sản và identifier |
-| Gộp CNAME source và target | Mất quan hệ vendor | Tạo asset và edge riêng |
-| Owner là tên cá nhân duy nhất | Bản ghi mất owner khi nhân sự đổi | Dùng team ID và contact reference |
-| Không lưu history | Không biết thay đổi khi nào | Version và audit log |
-| Tự động xóa asset stale | Mất dấu tài sản shadow hoặc tạm ngừng | Tạo task review |
-| Ghi secret vào record | Register thành kho credential | Chỉ lưu reference |
-| Chấm risk bằng một số duy nhất | Che khuất bối cảnh | Tách criticality, exposure, confidence |
-| Relationship không có hướng | Diễn giải graph không nhất quán | Quy định source/target |
-| Không có quy trình retire | Endpoint cũ vẫn tồn tại | Decommission workflow |
-| Không có steward | Taxonomy và chất lượng phân rã | Chỉ định vai trò quản trị |
+| Using hostname as asset ID | ID changes when domain changes | Use a separate stable ID |
+| Merging environments | Fails to distinguish exposure and owners | Separate by environment |
+| Omitting sources | Cannot verify data | Require source and timestamp |
+| Storing only IPs | Loses logical service context | Record asset type and identifiers |
+| Merging CNAME source and target | Loses vendor relationship | Create separate assets and edges |
+| Using a single individual's name as owner | Record becomes orphaned on turnover | Use team ID and contact reference |
+| Not keeping history | Cannot tell when changes occurred | Versioning and audit logs |
+| Auto-deleting stale assets | Loses track of shadow or paused assets | Create review tasks |
+| Putting secrets into records | Register becomes a credential store | Store references only |
+| Scoring risk with one number | Hides context | Separate criticality, exposure, confidence |
+| Undirected relationships | Inconsistent graph interpretation | Enforce source/target conventions |
+| Lacking retirement workflows | Legacy endpoints persist | Decommission workflows |
+| Lacking a steward | Taxonomy and quality degrade | Assign governance role |
 
-## 21. Checklist thiết kế và triển khai
+## 21. Design and Implementation Checklist
 
 ### Schema
 
-- [ ] Có asset ID ổn định và duy nhất.
-- [ ] Có canonical name, asset type và environment.
-- [ ] Có lifecycle status và criticality.
-- [ ] Có business owner và technical owner.
-- [ ] Có identifiers theo loại tài sản.
-- [ ] Có exposure zone và entry point.
-- [ ] Có relationship model.
-- [ ] Có source, evidence, confidence và timestamps.
-- [ ] Có version history và review date.
-- [ ] Không lưu secret value hoặc dữ liệu người dùng không cần thiết.
+- [ ] Stable and unique asset IDs defined.
+- [ ] Canonical name, asset type, and environment included.
+- [ ] Lifecycle status and criticality included.
+- [ ] Business owner and technical owner included.
+- [ ] Identifiers modeled per asset type.
+- [ ] Exposure zone and entry points included.
+- [ ] Relationship model defined.
+- [ ] Sources, evidence, confidence, and timestamps included.
+- [ ] Version history and review date included.
+- [ ] No secret values or unnecessary user data stored.
 
-### Ingestion và vận hành
+### Ingestion and Operations
 
-- [ ] Đã xác định nguồn authoritative cho từng field.
-- [ ] Có chuẩn hóa hostname, IP và environment.
-- [ ] Có quy tắc gộp và duplicate review.
-- [ ] Có quy trình owner attestation.
-- [ ] Có quy trình conflict resolution.
-- [ ] Có freshness policy.
-- [ ] Có lifecycle và retire workflow.
-- [ ] Có RBAC và audit log.
-- [ ] Có quality rules và dashboard.
-- [ ] Có quy trình export và retention.
+- [ ] Authoritative sources designated per field.
+- [ ] Normalization rules for hostnames, IPs, and environments in place.
+- [ ] Merge rules and duplicate review process established.
+- [ ] Owner attestation workflow in place.
+- [ ] Conflict resolution workflow in place.
+- [ ] Freshness policy established.
+- [ ] Lifecycle and retirement workflow established.
+- [ ] RBAC and audit logging enabled.
+- [ ] Quality rules and dashboard in place.
+- [ ] Export and retention controls established.
 
-### Bàn giao
+### Handover
 
-- [ ] Register bao phủ đúng phạm vi đã thống nhất.
-- [ ] Tài sản public và critical có owner.
-- [ ] Relationship quan trọng có evidence.
-- [ ] Candidate và unknown được gắn trạng thái rõ.
-- [ ] Finding liên kết tới asset ID.
-- [ ] Change và retire có history.
-- [ ] Owner biết trách nhiệm cập nhật.
+- [ ] Register covers the agreed scope.
+- [ ] Public and critical assets have owners.
+- [ ] Key relationships have evidence.
+- [ ] Candidate and unknown assets clearly flagged.
+- [ ] Findings linked to asset IDs.
+- [ ] Changes and retirements maintain history.
+- [ ] Owners understand update responsibilities.
 
-## 22. Bài tập thực hành
+## 22. Hands-on Exercises
 
-### Bài tập 1: Thiết kế schema
+### Exercise 1: Designing the Schema
 
-Tạo schema cho tối thiểu năm loại tài sản: application, API, cloud resource, identity và vendor service. Với mỗi loại, xác định required fields, optional fields và nguồn authoritative.
+Create a schema covering at least five asset types: application, API, cloud resource, identity, and vendor service. For each type, specify required fields, optional fields, and authoritative sources.
 
-**Sản phẩm cần nộp:** Bảng schema và danh sách controlled vocabulary cho asset_type, environment, lifecycle_status, exposure_zone và confidence.
+**Deliverable:** A schema table and controlled vocabulary lists for `asset_type`, `environment`, `lifecycle_status`, `exposure_zone`, and `confidence`.
 
-### Bài tập 2: Cấp asset ID
+### Exercise 2: Assigning Asset IDs
 
-Từ tình huống OrderHub, tạo asset ID cho tám tài sản. Giải thích trường hợp nào giữ ID khi IP thay đổi và trường hợp nào phải tạo ID mới.
+From the OrderHub scenario, generate asset IDs for eight assets. Explain when to retain an ID upon IP change and when a new ID is required.
 
-**Sản phẩm cần nộp:** Asset inventory có canonical name, asset ID, type, owner và environment.
+**Deliverable:** An asset inventory containing canonical name, asset ID, type, owner, and environment.
 
-### Bài tập 3: Tạo relationship map
+### Exercise 3: Building a Relationship Map
 
-Mô hình hóa quan hệ Web → API → Ingress → Database, cùng Worker → Queue → Database và API → Payment Provider. Ghi chiều quan hệ và evidence reference.
+Model the relationships Web → API → Ingress → Database, along with Worker → Queue → Database and API → Payment Provider. Specify relationship directions and evidence references.
 
-**Sản phẩm cần nộp:** Bảng relationship có source asset ID, type, target asset ID, confidence và observed_at.
+**Deliverable:** A relationship table with source asset ID, type, target asset ID, confidence, and `observed_at`.
 
-### Bài tập 4: Xử lý dữ liệu mâu thuẫn
+### Exercise 4: Resolving Conflicting Data
 
-CMDB ghi public IP cũ, cloud inventory ghi public IP mới. Viết quy trình giải quyết conflict, xác định nguồn authoritative và cách giữ lịch sử.
+CMDB lists an old public IP; cloud inventory lists a new public IP. Write a conflict resolution workflow identifying the authoritative source and how history is preserved.
 
-**Sản phẩm cần nộp:** Một change proposal có source, timestamp, owner reviewer, quyết định và evidence.
+**Deliverable:** A change proposal including source, timestamp, owner reviewer, decision, and evidence.
 
-### Bài tập 5: Thiết lập freshness
+### Exercise 5: Defining Freshness
 
-Đề xuất chu kỳ review cho public critical API, database restricted, internal worker, identity và vendor integration. Giải thích vì sao chu kỳ khác nhau.
+Propose review cadences for a public critical API, restricted database, internal worker, identity, and vendor integration. Explain why cadences differ.
 
-**Sản phẩm cần nộp:** Freshness policy, trạng thái stale và workflow nhắc owner.
+**Deliverable:** A freshness policy, stale states, and owner reminder workflow.
 
-### Bài tập 6: Đánh giá chất lượng
+### Exercise 6: Quality Assessment
 
-Tạo năm quality rules để phát hiện asset thiếu owner, duplicate identifier, relationship hỏng, public asset quá hạn và retired asset vẫn có endpoint active.
+Create five quality rules to detect assets missing owners, duplicate identifiers, broken relationships, overdue public assets, and retired assets with active endpoints.
 
-**Sản phẩm cần nộp:** Ma trận rule, điều kiện kích hoạt, owner xử lý và kết quả mong đợi.
+**Deliverable:** A rule matrix, trigger conditions, remediation owners, and expected outcomes.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học hoàn thành khi tạo được register có asset ID ổn định, schema theo loại tài sản, owner, environment, exposure, relationship, evidence, confidence, lifecycle và freshness; có quy trình ingestion, review, conflict resolution và retire; đồng thời giải thích được cách register hỗ trợ attack path analysis và vulnerability management.
+Learners complete the practice when they produce a register featuring stable asset IDs, asset-type schemas, owners, environments, exposure, relationships, evidence, confidence, lifecycle, and freshness; workflows for ingestion, review, conflict resolution, and retirement; and can explain how the register supports attack path analysis and vulnerability management.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao asset ID không nên phụ thuộc vào IP hoặc hostname?
-2. CMDB và attack surface register có mục đích khác nhau như thế nào?
-3. Khi nào nên tạo asset record riêng cho endpoint?
-4. Tại sao relationship cần source, target và hướng rõ ràng?
-5. Làm thế nào xử lý một asset có nhiều exposure zone?
-6. Vì sao ba bản sao từ cùng một nguồn không được xem là ba bằng chứng độc lập?
-7. Tại sao stale asset không nên tự động bị xóa?
-8. Khi nào một tài sản thay thế cần asset ID mới?
-9. Register cần liên kết với vulnerability register ra sao?
-10. Những trường nào cần có để kiểm tra freshness và provenance?
+1. Why should an asset ID not depend on an IP address or hostname?
+2. How do the purposes of a CMDB and an attack surface register differ?
+3. When should a separate asset record be created for an endpoint?
+4. Why do relationships require explicit source, target, and direction?
+5. How do you handle an asset spanning multiple exposure zones?
+6. Why do three copies from the same source not count as three independent pieces of evidence?
+7. Why should stale assets not be automatically deleted?
+8. When does a replacement asset require a new asset ID?
+9. How should the register link to a vulnerability register?
+10. Which fields are needed to verify freshness and provenance?
 
-## Thuật ngữ
+## Glossary
 
-- **Attack surface register:** Danh mục có cấu trúc về tài sản, điểm vào, exposure, quan hệ và bằng chứng.
-- **Asset ID:** Định danh ổn định và duy nhất của tài sản.
-- **Canonical name:** Tên chuẩn được chọn làm tên chính của bản ghi.
-- **Identifier:** Định danh kỹ thuật như hostname, IP, resource ID hoặc endpoint.
-- **Relationship:** Quan hệ có hướng hoặc loại xác định giữa hai tài sản.
-- **Entry point:** Điểm mà người dùng, hệ thống hoặc actor có thể tương tác với tài sản.
-- **Exposure zone:** Vùng mạng hoặc nhóm chủ thể có thể tiếp cận tài sản.
-- **Trust boundary:** Ranh giới nơi thay đổi về danh tính, quyền, mạng, tổ chức hoặc mức tin cậy.
-- **Criticality:** Mức quan trọng của tài sản đối với hoạt động hoặc dữ liệu.
-- **Confidence:** Mức độ tin cậy dựa trên nguồn và bằng chứng.
-- **Authoritative source:** Nguồn được chỉ định làm căn cứ chính cho một field.
-- **Ingestion:** Quá trình thu thập và đưa dữ liệu từ nguồn vào register.
-- **Freshness:** Mức độ mới và còn hiệu lực của dữ liệu.
-- **Owner attestation:** Xác nhận của chủ sở hữu về thông tin tài sản.
-- **Lifecycle status:** Trạng thái của tài sản trong vòng đời.
-- **Decommission:** Quy trình ngừng sử dụng và loại bỏ tài sản an toàn.
-- **Data quality rule:** Quy tắc phát hiện bản ghi thiếu, sai hoặc mâu thuẫn.
-- **Audit history:** Lịch sử thay đổi có thể truy vết.
+- **Attack surface register:** Structured catalog of assets, entry points, exposure, relationships, and evidence.
+- **Asset ID:** Stable, unique identifier of an asset.
+- **Canonical name:** Standardized name chosen as the primary record name.
+- **Identifier:** Technical identifier such as hostname, IP, resource ID, or endpoint.
+- **Relationship:** Directed or typed association between two assets.
+- **Entry point:** Point where a user, system, or actor can interact with an asset.
+- **Exposure zone:** Network zone or principal group able to reach an asset.
+- **Trust boundary:** Boundary where identity, privilege, network, organization, or trust level changes.
+- **Criticality:** Importance of an asset to operations or data.
+- **Confidence:** Certainty level based on sources and evidence.
+- **Authoritative source:** Source designated as the primary reference for a field.
+- **Ingestion:** Process of collecting and loading data from sources into the register.
+- **Freshness:** Currency and validity of data.
+- **Owner attestation:** Owner confirmation of asset information.
+- **Lifecycle status:** State of an asset within its lifecycle.
+- **Decommission:** Process of safely retiring and removing an asset.
+- **Data quality rule:** Rule detecting missing, incorrect, or conflicting records.
+- **Audit history:** Traceable change history.
 
-Một attack surface register hữu ích khi mỗi tài sản có định danh ổn định, owner chịu trách nhiệm, exposure và relationship có bằng chứng, cùng trạng thái vòng đời được cập nhật. Duy trì nguồn authoritative, freshness và lịch sử thay đổi giúp tổ chức nhìn thấy bề mặt tấn công theo thời gian và ưu tiên review đúng nơi.
-
+An attack surface register is effective when every asset has a stable identifier, an accountable owner, evidence-backed exposure and relationships, and an up-to-date lifecycle status. Maintaining authoritative sources, freshness, and change history enables organizations to observe their attack surface over time and prioritize reviews where they matter most.

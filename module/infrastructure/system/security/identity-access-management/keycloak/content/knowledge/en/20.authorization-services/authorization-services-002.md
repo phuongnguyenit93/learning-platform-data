@@ -1,101 +1,101 @@
-# Resource server, resource, scope, permission và policy
+# Resource Server, Resource, Scope, Permission, and Policy
 
-## 1. Từ người đã đăng nhập đến thao tác được phép
+## 1. From Authenticated User to Permitted Operation
 
-Keycloak có thể xác thực người dùng, phát hành token và đưa role vào token. Tuy nhiên, một API thường cần trả lời câu hỏi cụ thể hơn: **người dùng này có được thực hiện thao tác này trên đối tượng này trong ngữ cảnh hiện tại không?**
+Keycloak can authenticate users, issue tokens, and put roles into tokens. However, an API often needs to answer a more specific question: **is this user allowed to perform this operation on this object in the current context?**
 
-Ví dụ, hệ thống hóa đơn có hai người cùng mang role `invoice-reader`. Một người thuộc bộ phận tài chính của tenant A, người còn lại thuộc tenant B. Việc có cùng role chưa đủ để kết luận cả hai được đọc hóa đơn của tenant A.
+For example, an invoicing system has two people who both hold the `invoice-reader` role. One belongs to the finance department of tenant A, and the other belongs to tenant B. Having the same role is not enough to conclude that both are allowed to read tenant A's invoices.
 
-Authorization Services cung cấp mô hình biểu diễn tài nguyên, hành động và quy tắc ra quyết định. Năm khái niệm nền tảng gồm:
+Authorization Services provide a model for representing resources, actions, and decision rules. The five foundational concepts are:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Resource server | API hoặc dịch vụ nào sở hữu miền tài nguyên được bảo vệ? | `invoice-api` |
-| Resource | Đối tượng hoặc đơn vị bảo vệ là gì? | Hóa đơn `INV-1042` |
-| Scope | Người gọi muốn làm gì với tài nguyên? | `read`, `approve`, `export` |
-| Policy | Điều kiện nào được dùng để quyết định? | Có role duyệt hóa đơn và thuộc nhóm kế toán |
-| Permission | Policy nào chi phối việc truy cập resource hoặc scope cụ thể? | Quyền `approve` trên `INV-1042` gắn với các policy xét duyệt |
+| Resource server | Which API or service owns the protected resource domain? | `invoice-api` |
+| Resource | What is the protected object or unit? | Invoice `INV-1042` |
+| Scope | What does the caller want to do with the resource? | `read`, `approve`, `export` |
+| Policy | What conditions are used to decide? | Has the invoice-approver role and belongs to the accounting group |
+| Permission | Which policies govern access to a specific resource or scope? | The `approve` permission on `INV-1042` linked to review policies |
 
-Các thành phần này không thay thế nhau. Resource mô tả đối tượng; scope mô tả hành động; policy mô tả điều kiện; permission nối điều kiện với đối tượng hoặc hành động cần bảo vệ.
+These components do not replace one another. Resource describes the object; scope describes the action; policy describes the conditions; permission connects the conditions to the object or action to be protected.
 
-## 2. Mô hình tổng thể và nơi thực thi
+## 2. Overall Model and Enforcement Location
 
-Xét một hệ thống có trình duyệt, API hóa đơn và Keycloak:
+Consider a system with a browser, an invoice API, and Keycloak:
 
 ```mermaid
 flowchart LR
-    U[Người dùng qua ứng dụng] -->|Yêu cầu đọc hóa đơn| API[Invoice API: điểm thực thi]
-    API -->|Xác định resource và scope| CHECK[Kiểm tra quyền]
-    CHECK -->|Yêu cầu quyết định hoặc quyền| KC[Keycloak Authorization Services]
+    U[User via application] -->|Request to read invoice| API[Invoice API: enforcement point]
+    API -->|Determine resource and scope| CHECK[Permission check]
+    CHECK -->|Request decision or permissions| KC[Keycloak Authorization Services]
     KC --> RS[Resource server invoice-api]
     RS --> R[Resource INV-1042]
     R --> S[Scope read]
-    S --> PERM[Permission đọc hóa đơn]
-    PERM --> POL[Policy được liên kết]
-    KC -->|Kết quả hoặc token quyền| CHECK
-    CHECK -->|Cho phép hoặc từ chối| API
+    S --> PERM[Invoice read permission]
+    PERM --> POL[Linked policies]
+    KC -->|Result or permission token| CHECK
+    CHECK -->|Allow or deny| API
 ```
 
-Sơ đồ thể hiện trách nhiệm logic. Không phải mọi triển khai đều gọi Keycloak cho từng HTTP request. API có thể kiểm tra quyền trong token đã được cấp, dùng kết quả quyết định trực tuyến hoặc áp dụng cơ chế cache phù hợp.
+The diagram shows logical responsibilities. Not every deployment calls Keycloak on every HTTP request. The API can check permissions inside an already-issued token, use an online decision result, or apply appropriate caching mechanisms.
 
-Cần phân biệt hai vai trò:
+Two roles must be distinguished:
 
-- **Điểm quyết định chính sách:** đánh giá các policy và tạo ra kết quả phân quyền; Keycloak đảm nhận vai trò này trong mô hình Authorization Services.
-- **Điểm thực thi:** chặn hoặc cho yêu cầu đi tiếp tại API, gateway hoặc thành phần bảo vệ tài nguyên.
+- **Policy decision point:** evaluates policies and produces an authorization result; Keycloak assumes this role in the Authorization Services model.
+- **Policy enforcement point:** blocks or allows the request to proceed at the API, gateway, or component protecting the resource.
 
-Chỉ bật Authorization Services và tạo policy chưa làm API tự được bảo vệ. API phải xác thực token và thực thi kết quả. Nếu endpoint bỏ qua kiểm tra quyền, cấu hình policy trong Keycloak không tự ngăn endpoint trả dữ liệu.
+Merely enabling Authorization Services and creating policies does not automatically protect an API. The API must validate the token and enforce the result. If an endpoint skips permission checks, policy configuration in Keycloak will not prevent the endpoint from returning data.
 
-Một ứng dụng frontend cũng không phải ranh giới thực thi đáng tin cậy: người dùng có thể gọi API trực tiếp dù nút thao tác đã bị ẩn trên giao diện.
+A frontend application is not a trustworthy enforcement boundary either: users can call the API directly even if the action button is hidden in the UI.
 
-## 3. Resource server: miền quản lý tài nguyên
+## 3. Resource Server: The Resource Management Domain
 
-Trong Keycloak Authorization Services, resource server thường được cấu hình thông qua một client đại diện cho API được bảo vệ. Client này được bật khả năng Authorization theo điều kiện của phiên bản và cấu hình triển khai.
+In Keycloak Authorization Services, a resource server is typically configured through a client representing the protected API. This client has Authorization capabilities enabled depending on the version and deployment configuration.
 
-Ví dụ:
+Example:
 
 ```text
 Realm: company
-Client đại diện API: invoice-api
-Miền dữ liệu: hóa đơn
-Scopes nghiệp vụ: read, approve, export
+Client representing the API: invoice-api
+Data domain: invoices
+Business scopes: read, approve, export
 ```
 
-Client đăng nhập của trình duyệt và client đại diện resource server có thể là hai client khác nhau:
+The browser login client and the client representing the resource server can be two separate clients:
 
 ```text
-invoice-web  -> ứng dụng giao diện thực hiện đăng nhập
-invoice-api  -> API sở hữu tài nguyên và nhận yêu cầu truy cập
+invoice-web  -> UI application handling login
+invoice-api  -> API owning resources and receiving access requests
 ```
 
-Điều này giúp tách cấu hình đăng nhập, redirect URI và đặc tính bảo mật của giao diện khỏi miền phân quyền của API. Không cung cấp secret của resource server cho ứng dụng chạy trong trình duyệt.
+This keeps login configuration, redirect URIs, and UI security characteristics separate from the API's authorization domain. Do not expose the resource server's secret to an application running in the browser.
 
-Resource server xác định ranh giới chứa các resource, scope, permission và policy liên quan. Hai API có cùng scope tên `read` không tự chia sẻ quyền. Quyền đọc trong miền `invoice-api` không tự cấp quyền đọc trong miền `payroll-api`.
+A resource server defines the boundary containing related resources, scopes, permissions, and policies. Two APIs sharing a scope named `read` do not automatically share permissions. Read permission in the `invoice-api` domain does not automatically grant read permission in the `payroll-api` domain.
 
-Khi một token hoặc yêu cầu phân quyền nêu đích nhận, cần xác định đúng resource server. Tên scope đúng nhưng đích nhận sai vẫn không phải căn cứ để cho truy cập.
+When a token or authorization request specifies a target audience, the exact resource server must be verified. The right scope name with the wrong target audience is still no basis for granting access.
 
-### Chủ thể gọi và resource server là hai vấn đề riêng
+### The Calling Subject and the Resource Server Are Separate Concerns
 
-API có thể sở hữu thông tin xác thực riêng để quản lý cấu hình hoặc thực hiện lời gọi máy với máy. Thông tin xác thực đó không chứng minh người dùng hiện tại được truy cập mọi tài nguyên.
+An API may hold its own credentials to manage configuration or make machine-to-machine calls. Those credentials do not prove that the current user is allowed to access every resource.
 
-Nếu một yêu cầu mang ngữ cảnh người dùng, luồng đánh giá phải giữ đúng danh tính người dùng hoặc cơ chế ủy quyền được thiết kế. Không thay token người dùng bằng token service account có đặc quyền rồi coi kết quả là quyền của người dùng.
+If a request carries user context, the evaluation flow must preserve the user's identity or a properly designed delegation mechanism. Do not replace the user's token with a privileged service account token and treat the result as the user's permissions.
 
-## 4. Resource: đối tượng cần bảo vệ
+## 4. Resource: The Object to Protect
 
-Resource là biểu diễn của một đối tượng hoặc đơn vị mà hệ thống muốn kiểm soát truy cập. Nó có thể tương ứng với một hóa đơn, tài liệu, dự án hoặc một tập tài nguyên có quy tắc chung.
+A resource is the representation of an object or unit to which the system wants to control access. It may correspond to an invoice, document, project, or a set of resources sharing common rules.
 
-Một resource có thể chứa những thông tin như:
+A resource may contain attributes such as:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| ID | Định danh nội bộ của resource trong hệ thống phân quyền |
-| Name | Tên để quản lý và nhận diện |
-| Type | Loại tài nguyên, ví dụ `urn:example:invoice` |
-| URI | Địa chỉ hoặc đường dẫn liên quan đến tài nguyên |
-| Scopes | Những hành động được mô hình hóa cho tài nguyên |
-| Owner | Chủ sở hữu resource theo mô hình được sử dụng |
-| Attributes | Metadata bổ sung như mã tenant hoặc phòng ban |
+| ID | Internal identifier of the resource in the authorization system |
+| Name | Name for management and identification |
+| Type | Resource type, e.g., `urn:example:invoice` |
+| URI | Address or path associated with the resource |
+| Scopes | Actions modeled for the resource |
+| Owner | Resource owner per the model in use |
+| Attributes | Additional metadata such as tenant ID or department |
 
-Ví dụ minh họa về mặt thiết kế:
+Illustrative design example:
 
 ```json
 {
@@ -110,101 +110,101 @@ Ví dụ minh họa về mặt thiết kế:
 }
 ```
 
-Đây là mô hình dữ liệu để giải thích, không phải hợp đồng request dùng chung cho mọi endpoint quản trị. Khi cấu hình qua API, phải dùng schema đúng của endpoint và phiên bản đang triển khai.
+This is a data model for explanation, not a universal request contract for every admin endpoint. When configuring via API, you must use the exact schema for the endpoint and deployed version.
 
-### Phân biệt ID nghiệp vụ và ID phân quyền
+### Distinguishing Business ID and Authorization ID
 
-`INV-1042` là ID nghiệp vụ của hóa đơn. Resource ID do Keycloak cấp có thể là một giá trị khác. Ứng dụng phải có ánh xạ rõ ràng, nhất quán giữa hai ID này.
+`INV-1042` is the business ID of the invoice. The resource ID issued by Keycloak may be a different value. The application must maintain a clear, consistent mapping between these two IDs.
 
-Không sử dụng `rsname` hay một tên hiển thị có thể đổi làm khóa bảo mật nếu hợp đồng thực thi yêu cầu ID ổn định. Không cho caller tự khai resource ID rồi bỏ qua việc đối chiếu nó với hóa đơn thực sự được đọc.
+Do not use `rsname` or a mutable display name as a security key if the enforcement contract requires a stable ID. Do not let the caller self-declare a resource ID and skip matching it against the actual invoice being read.
 
-Ví dụ, nếu URL yêu cầu `INV-1042` nhưng token chỉ cấp quyền cho resource của `INV-2000`, API phải từ chối. Việc cả hai resource đều có scope `read` không làm chúng tương đương.
+For example, if the URL requests `INV-1042` but the token only grants permission for `INV-2000`'s resource, the API must deny it. Both resources having the `read` scope does not make them equivalent.
 
-### Metadata chưa phải quy tắc phân quyền
+### Metadata Is Not Yet an Authorization Rule
 
-Thêm attribute `tenant_id=tenant-a` vào resource không tự tạo điều kiện “chỉ người dùng tenant A được đọc”. Điều kiện này phải được policy hoặc logic thực thi hỗ trợ và kiểm tra đúng.
+Adding the attribute `tenant_id=tenant-a` to a resource does not automatically create the condition "only tenant A users may read". That condition must be supported and properly checked by a policy or enforcement logic.
 
-Tương tự, owner không tự động có mọi quyền chỉ vì tên owner xuất hiện trong resource. Quyền của owner phụ thuộc cấu hình và cơ chế quản lý quyền đang dùng, bao gồm các khả năng liên quan UMA nếu được bật.
+Similarly, an owner does not automatically have all permissions just because the owner's name appears on the resource. The owner's permissions depend on the configuration and permission management mechanism in use, including UMA-related capabilities if enabled.
 
-URI cũng không tự bảo vệ endpoint. Việc ánh xạ request tới resource phụ thuộc điểm thực thi và quy tắc matcher của công cụ tích hợp. Không giả định mọi công cụ đều hiểu wildcard hoặc mẫu URI giống nhau.
+URIs do not automatically protect endpoints either. Mapping requests to resources depends on the enforcement point and the matcher rules of the integration tool. Do not assume all tools interpret wildcards or URI patterns the same way.
 
-## 5. Scope: hành động trong miền tài nguyên
+## 5. Scope: Actions Within the Resource Domain
 
-Authorization scope biểu diễn một hành động hoặc khả năng có thể được yêu cầu trên resource, chẳng hạn:
+An authorization scope represents an action or capability that can be requested on a resource, such as:
 
 ```text
-read      -> xem thông tin hóa đơn
-approve   -> phê duyệt hóa đơn
-export    -> xuất dữ liệu hóa đơn
+read      -> view invoice details
+approve   -> approve invoice
+export    -> export invoice data
 ```
 
-Scope nên diễn đạt hành vi nghiệp vụ đủ rõ để lập quy tắc và kiểm thử. Không cần dùng đúng tên HTTP method làm scope.
+Scopes should express business behavior clearly enough to write rules and tests. You do not have to use exact HTTP method names as scopes.
 
-| Endpoint | Resource | Scope hợp lý |
+| Endpoint | Resource | Reasonable scope |
 | --- | --- | --- |
-| `GET /invoices/INV-1042` | Hóa đơn `INV-1042` | `read` |
-| `POST /invoices/INV-1042/approval` | Hóa đơn `INV-1042` | `approve` |
-| `GET /invoices/INV-1042/export` | Hóa đơn `INV-1042` | `export` |
+| `GET /invoices/INV-1042` | Invoice `INV-1042` | `read` |
+| `POST /invoices/INV-1042/approval` | Invoice `INV-1042` | `approve` |
+| `GET /invoices/INV-1042/export` | Invoice `INV-1042` | `export` |
 
-Hai request cùng dùng `GET` vẫn có thể cần scope khác nhau. Xuất một tệp chứa dữ liệu nhạy cảm có thể có rủi ro khác với xem một màn hình tóm tắt.
+Two requests both using `GET` can still require different scopes. Exporting a file containing sensitive data can carry a different risk than viewing a summary screen.
 
-Ngược lại, nhiều endpoint có thể cùng thực hiện một hành động nghiệp vụ và dùng chung scope. Việc đặt scope cần bám vào ranh giới quyền, không chỉ bám vào cách API chia route.
+Conversely, multiple endpoints may perform the same business action and share a scope. Defining scopes should follow permission boundaries, not merely how API routes are split.
 
-### Authorization scope khác OAuth/OIDC scope
+### Authorization Scope Differs from OAuth/OIDC Scope
 
-Trong cùng hệ sinh thái có nhiều khái niệm mang tên scope:
+In the same ecosystem, several concepts share the word "scope":
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| OIDC scope | `openid`, `profile`, `email` | Liên quan giao thức đăng nhập và thông tin được yêu cầu |
-| Client scope trong Keycloak | Một nhóm mapper và cấu hình scope dùng lại | Tổ chức cấu hình token và role scope mapping của client |
-| Authorization scope | `read`, `approve` của `invoice-api` | Mô tả hành động trên tài nguyên trong Authorization Services |
+| OIDC scope | `openid`, `profile`, `email` | Related to the login protocol and requested claims |
+| Client scope in Keycloak | A reusable group of mappers and scope configs | Organizes client token configuration and role scope mappings |
+| Authorization scope | `read`, `approve` of `invoice-api` | Describes actions on resources in Authorization Services |
 
-Không suy rằng có chuỗi `read` trong claim `scope` của một access token bất kỳ là đủ để đọc mọi hóa đơn. Điểm thực thi phải kiểm tra quyền theo đúng hợp đồng, bao gồm resource, hành động và đích nhận.
+Do not infer that having the string `read` in the `scope` claim of any access token is sufficient to read every invoice. The enforcement point must check permissions according to the exact contract, including resource, action, and audience.
 
-Tương tự, việc khai báo scope `approve` trên resource chỉ nói rằng hành động đó được mô hình hóa. Nó chưa cấp quyền phê duyệt cho người dùng nào.
+Similarly, declaring the `approve` scope on a resource only states that the action is modeled. It does not yet grant approval permission to any user.
 
-## 6. Policy: điều kiện ra quyết định
+## 6. Policy: Decision Conditions
 
-Policy biểu diễn quy tắc đánh giá một hoặc nhiều điều kiện. Những điều kiện có thể dựa trên role, group, người dùng, client, thời gian hoặc các khả năng được phiên bản và cấu hình hỗ trợ.
+A policy represents a rule that evaluates one or more conditions. Those conditions can be based on roles, groups, users, clients, time, or other capabilities supported by the version and configuration.
 
-Ví dụ:
+Examples:
 
-| Policy | Điều kiện khái niệm |
+| Policy | Conceptual condition |
 | --- | --- |
-| `is-invoice-reviewer` | Chủ thể có role xét duyệt hóa đơn |
-| `belongs-to-finance` | Chủ thể thuộc nhóm tài chính được xác định |
-| `within-approval-window` | Thời điểm nằm trong khoảng được cho phép |
-| `approval-eligibility` | Tổng hợp các policy xét duyệt theo chiến lược đã chọn |
+| `is-invoice-reviewer` | Subject has the invoice reviewer role |
+| `belongs-to-finance` | Subject belongs to the designated finance group |
+| `within-approval-window` | Timestamp falls within the allowed range |
+| `approval-eligibility` | Aggregates the review policies using the chosen strategy |
 
-Policy có thể được dùng lại cho nhiều permission. Ví dụ `is-invoice-reviewer` có thể tham gia permission phê duyệt ở nhiều loại tài nguyên.
+A policy can be reused across multiple permissions. For example, `is-invoice-reviewer` can participate in approval permissions across multiple resource types.
 
-Một role là dữ kiện để policy đánh giá, không nhất thiết là toàn bộ quyết định. Role `invoice-reviewer` có thể là điều kiện cần nhưng vẫn chưa đủ nếu yêu cầu còn có giới hạn tenant, group hoặc trạng thái hóa đơn.
+A role is a fact for a policy to evaluate, not necessarily the entire decision. The `invoice-reviewer` role may be a necessary condition but still insufficient if the requirement also includes tenant, group, or invoice status restrictions.
 
-Không phải mọi điều kiện nghiệp vụ đều có một policy tích hợp sẵn. Quy tắc như “người duyệt không được là người tạo hóa đơn” hoặc “chỉ duyệt khi tổng tiền chưa vượt hạn mức hiện tại” có thể cần dữ liệu và logic ở ứng dụng, hoặc một cơ chế mở rộng phù hợp. Không giả định khai báo attribute sẽ tự tạo được những phép so sánh này.
+Not every business condition has a built-in policy. Rules like "the approver must not be the invoice creator" or "approve only when the total amount does not exceed the current limit" may require application data and logic, or an appropriate extension mechanism. Do not assume declaring attributes automatically enables these comparisons.
 
-### Một policy có thể được tái sử dụng, nhưng phải giữ nguyên ý nghĩa
+### A Policy Can Be Reused, but Must Retain Its Meaning
 
-Nếu policy `is-invoice-reviewer` đang được nhiều permission dùng, thay đổi điều kiện của policy sẽ ảnh hưởng tất cả các permission đó.
+If the `is-invoice-reviewer` policy is used by multiple permissions, changing that policy's condition will affect all of those permissions.
 
-Do đó, tên policy nên phản ánh điều kiện ổn định. Không đổi một policy kiểm tra role thành policy “mọi nhân viên đều được phép” chỉ để sửa nhanh một ca bị từ chối ở một endpoint.
+Therefore, policy names should reflect stable conditions. Do not change a role-checking policy into "every employee is allowed" just to quickly fix a denied case on one endpoint.
 
-## 7. Permission: nối tài nguyên với điều kiện
+## 7. Permission: Connecting Resources with Conditions
 
-Permission xác định resource hoặc scope nào được bảo vệ bởi những policy nào. Đây là chỗ trả lời câu hỏi: **đối với đối tượng hoặc hành động cụ thể này, phải áp dụng bộ điều kiện nào?**
+A permission specifies which resources or scopes are protected by which policies. This is where the question is answered: **for this specific object or action, which set of conditions must be applied?**
 
-Hai nhóm thường gặp:
+Two common groups:
 
-| Nhóm permission | Trọng tâm | Khi sử dụng |
+| Permission type | Focus | When to use |
 | --- | --- | --- |
-| Resource-based permission | Một hoặc nhiều resource, hoặc tài nguyên thuộc một type theo cấu hình | Khi cần gắn điều kiện với miền tài nguyên |
-| Scope-based permission | Một hoặc nhiều scope, với ràng buộc resource phù hợp | Khi cần phân biệt quyền theo hành động như `read` và `approve` |
+| Resource-based permission | One or more resources, or resources of a type per configuration | When conditions need to be attached at the resource domain level |
+| Scope-based permission | One or more scopes, with appropriate resource constraints | When permissions must be distinguished by actions like `read` and `approve` |
 
-Resource-based permission không nên được hiểu là mặc nhiên chỉ cấp một hành động hẹp. Cần kiểm tra ảnh hưởng của nó tới các scope và yêu cầu quyền trong cấu hình thực tế. Nếu yêu cầu cần phân biệt rõ từng hành động, scope-based permission thường thể hiện hợp đồng đó trực tiếp hơn.
+Resource-based permissions should not be assumed to grant only a narrow action by default. You need to verify their effect on scopes and permission requests in the actual configuration. If the requirement needs each action clearly distinguished, scope-based permissions usually express that contract more directly.
 
-Với scope-based permission, không chỉ chọn đúng scope mà còn phải xác định đúng phạm vi resource. Một permission áp dụng cho scope trên nhiều tài nguyên có thể rộng hơn dự định.
+With scope-based permissions, you must not only select the right scope but also define the right resource scope. A permission applying to a scope across many resources may be broader than intended.
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 Permission: invoice-1042-read
@@ -218,78 +218,78 @@ Permission: invoice-1042-approve
   Policy: approval-eligibility
 ```
 
-Trong ví dụ này, người được đọc chưa chắc được phê duyệt. Hai permission có thể dựa trên hai điều kiện khác nhau dù áp dụng cùng resource.
+In this example, someone allowed to read is not necessarily allowed to approve. The two permissions can rely on different conditions even when applied to the same resource.
 
-### Resource type giúp dùng lại cấu hình
+### Resource Type Helps Reuse Configuration
 
-Nếu nhiều hóa đơn cùng loại dùng quy tắc chung, có thể thiết kế permission theo resource type ở nơi tính năng hỗ trợ thay vì tạo thủ công một cấu hình giống nhau cho từng hóa đơn.
+If many invoices of the same kind share common rules, you can design permissions by resource type where supported instead of manually creating an identical configuration for every invoice.
 
-Tuy nhiên, type chỉ phân loại tài nguyên. Gán type `urn:example:invoice` không tự làm các hóa đơn có cùng owner, tenant hoặc quyền truy cập. Nếu áp dụng permission theo type, phải kiểm tra nó không mở quyền trên toàn bộ hóa đơn khi yêu cầu chỉ cho phép một tập con.
+However, a type only classifies resources. Assigning type `urn:example:invoice` does not automatically give invoices the same owner, tenant, or access permissions. If applying permissions by type, you must ensure it does not open permissions across all invoices when the requirement only permits a subset.
 
-## 8. Tổng hợp policy: OR, AND và số đông có ý nghĩa khác nhau
+## 8. Aggregating Policies: OR, AND, and Majority Have Different Meanings
 
-Khi nhiều policy tham gia một quyết định, chiến lược tổng hợp ảnh hưởng trực tiếp tới kết quả. Các tên thường gặp gồm:
+When multiple policies participate in a decision, the aggregation strategy directly affects the outcome. Common names include:
 
-| Chiến lược | Ý nghĩa tổng quát |
+| Strategy | General meaning |
 | --- | --- |
-| `Affirmative` | Chỉ cần ít nhất một kết quả cho phép theo tầng tổng hợp đó |
-| `Unanimous` | Các policy tham gia ở tầng đó đều phải cho phép |
-| `Consensus` | Số kết quả cho phép phải lớn hơn số kết quả từ chối; hòa không tạo kết quả cho phép |
+| `Affirmative` | Only at least one positive result is needed at that aggregation layer |
+| `Unanimous` | All participating policies at that layer must permit |
+| `Consensus` | Positive results must outnumber negative results; a tie does not produce a permit |
 
-Giả sử nghiệp vụ yêu cầu có role xét duyệt **và** thuộc nhóm tài chính:
+Suppose the business requires having the reviewer role **and** belonging to the finance group:
 
-| Có role xét duyệt | Thuộc nhóm tài chính | Kết quả cần có |
+| Has reviewer role | Belongs to finance group | Required outcome |
 | --- | --- | --- |
-| Không | Không | Từ chối |
-| Có | Không | Từ chối |
-| Không | Có | Từ chối |
-| Có | Có | Cho phép, nếu các điều kiện khác cũng thỏa mãn |
+| No | No | Deny |
+| Yes | No | Deny |
+| No | Yes | Deny |
+| Yes | Yes | Permit, if other conditions are also satisfied |
 
-Nếu tổng hợp hai điều kiện này bằng `Affirmative`, một người chỉ có role nhưng không thuộc nhóm vẫn có thể được cho phép tại tầng đó. Đây là lỗi mô hình hóa dù từng policy riêng lẻ đều trả kết quả đúng.
+If these two conditions are combined using `Affirmative`, someone with only the role but not in the group can still be permitted at that layer. That is a modeling error even though each individual policy returned the right result.
 
-Có thể dùng một aggregate policy để kết hợp các policy thành một điều kiện tổng hợp. Khi có nhiều tầng tổng hợp, cần xem cả chiến lược bên trong aggregate lẫn chiến lược ở permission và các tầng đánh giá liên quan. Một tầng dùng AND không bảo đảm toàn bộ quyết định cuối cùng cũng là AND.
+An aggregate policy can be used to combine policies into a single composite condition. When multiple aggregation layers exist, you must inspect both the strategy inside the aggregate and the strategy on the permission and related evaluation layers. One layer using AND does not guarantee the entire final decision is AND.
 
-Keycloak còn có khái niệm logic dương hoặc logic phủ định trong policy. Đảo logic một policy không đồng nghĩa tạo ra cơ chế “deny luôn thắng” trên toàn hệ thống. Không suy luận kết quả từ tên policy như `deny-export`; hãy kiểm tra bảng chân trị và đường tổng hợp thực tế.
+Keycloak also has the concept of positive or negative logic in policies. Inverting a policy's logic is not equivalent to creating a system-wide "deny always wins" mechanism. Do not deduce results from a policy name like `deny-export`; inspect the truth table and actual aggregation path.
 
-## 9. Chạy xuyên suốt ví dụ phê duyệt hóa đơn
+## 9. Walking Through the Invoice Approval Example
 
-Yêu cầu nghiệp vụ:
+Business requirement:
 
-> Người có role `invoice-reviewer` và thuộc nhóm tài chính được yêu cầu phê duyệt hóa đơn. Hệ thống vẫn phải ngăn truy cập chéo tenant và không cho phê duyệt hóa đơn đã đóng.
+> Users with the `invoice-reviewer` role who belong to the finance group may request invoice approval. The system must still prevent cross-tenant access and disallow approving closed invoices.
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-| Thành phần | Cấu hình hoặc trách nhiệm |
+| Component | Configuration or responsibility |
 | --- | --- |
 | Resource server | Client `invoice-api` |
-| Resource | Biểu diễn của hóa đơn `INV-1042` |
+| Resource | Representation of invoice `INV-1042` |
 | Scope | `approve` |
-| Policy thứ nhất | Kiểm tra role `invoice-reviewer` |
-| Policy thứ hai | Kiểm tra nhóm tài chính |
-| Aggregate policy | Kết hợp hai điều kiện theo yêu cầu tất cả đều thỏa mãn |
-| Permission | Gắn `approve` trên resource đích với aggregate policy |
-| API | Xác định đúng hóa đơn, kiểm tra tenant, trạng thái hiện tại và thực thi kết quả quyền |
+| First policy | Check `invoice-reviewer` role |
+| Second policy | Check finance group |
+| Aggregate policy | Combine the two conditions requiring all to be satisfied |
+| Permission | Bind `approve` on the target resource to the aggregate policy |
+| API | Identify the exact invoice, verify tenant, current status, and enforce the permission result |
 
-Đối với giới hạn tenant và trạng thái, phải xác định nơi nào thật sự kiểm tra. Nếu các điều kiện đó chưa được biểu diễn và đánh giá đúng trong Keycloak, API phải kiểm tra chúng bằng dữ liệu đáng tin cậy của hệ thống nghiệp vụ.
+For tenant and status restrictions, you must determine where they are actually checked. If those conditions are not yet properly expressed and evaluated in Keycloak, the API must check them using authoritative data from the business system.
 
-Không đưa `tenant_id` từ request vào làm căn cứ duy nhất. API phải đối chiếu chủ thể và hóa đơn với quan hệ tenant đã được xác lập đáng tin cậy.
+Do not treat `tenant_id` from the request as the sole basis. The API must cross-check the subject and the invoice against established, trusted tenant relationships.
 
-Một luồng xử lý hợp lý:
+A sound processing flow:
 
-1. API xác thực token và nhận diện chủ thể.
-2. API tra hóa đơn theo ID trong ngữ cảnh tenant được phép.
-3. API ánh xạ hóa đơn sang resource và xác định scope `approve`.
-4. API lấy hoặc kiểm tra quyết định quyền cho đúng chủ thể, resource server, resource và scope.
-5. API kiểm tra trạng thái nghiệp vụ hiện tại và các giới hạn còn lại.
-6. Chỉ khi mọi kiểm tra bắt buộc đều đạt, API ghi nhận phê duyệt và audit.
+1. The API validates the token and identifies the subject.
+2. The API looks up the invoice by ID within the permitted tenant context.
+3. The API maps the invoice to its resource and identifies the `approve` scope.
+4. The API obtains or verifies the permission decision for the exact subject, resource server, resource, and scope.
+5. The API checks the current business status and remaining constraints.
+6. Only when all mandatory checks pass does the API record the approval and audit log.
 
-Kiểm tra nghiệp vụ và cập nhật cần bảo đảm nhất quán, tránh trường hợp hóa đơn đổi trạng thái sau kiểm tra nhưng trước khi ghi. Một token quyền đã cấp không đóng băng trạng thái nghiệp vụ của hóa đơn.
+Business checks and updates must ensure consistency, avoiding cases where the invoice changes status after the check but before the write. An already-issued permission token does not freeze the business state of the invoice.
 
-## 10. Quyền được mang tới API như thế nào?
+## 10. How Are Permissions Carried to the API?
 
-Trong các luồng phù hợp của Authorization Services, Keycloak có thể cấp token chứa quyền, thường được gọi là RPT, viết đầy đủ là Requesting Party Token. Token thể hiện các quyền đã được cấp, không chỉ danh tính người gọi.
+In appropriate Authorization Services flows, Keycloak can issue a token containing granted permissions, commonly called an RPT (Requesting Party Token). The token represents the granted permissions, not just the caller's identity.
 
-Trích đoạn minh họa:
+Illustrative snippet:
 
 ```json
 {
@@ -306,87 +306,87 @@ Trích đoạn minh họa:
 }
 ```
 
-Định dạng claim cụ thể chịu ảnh hưởng của luồng và cấu hình. API phải dùng hợp đồng đã thống nhất, không tự suy luận quyền từ ví dụ JSON.
+The exact claim format depends on the flow and configuration. The API must use the agreed contract rather than inferring permissions from a JSON example.
 
-Với trích đoạn trên, quyền `read` không cấp `approve`. Nó cũng không cấp `read` cho hóa đơn khác.
+With the snippet above, the `read` permission does not grant `approve`. Nor does it grant `read` for another invoice.
 
-Kiểm tra ở API bao gồm:
+Checks in the API include:
 
-- Token có chữ ký, issuer và thời hạn hợp lệ.
-- Token được dùng đúng đích nhận theo hợp đồng của API.
-- Permission tương ứng đúng resource đang được truy cập.
-- Scope cần thiết có trong quyền đã được cấp.
-- Các giới hạn nghiệp vụ ngoài token vẫn được thực thi.
+- The token has a valid signature, issuer, and lifetime.
+- The token is used for the exact target audience per the API contract.
+- The permission corresponds to the exact resource being accessed.
+- The required scope is present in the granted permissions.
+- Business constraints outside the token are still enforced.
 
-Giải mã JWT chỉ để nhìn payload không phải xác minh token. Có token với role hợp lệ cũng không tự đồng nghĩa đã có permission cần thiết cho một resource.
+Decoding a JWT just to look at its payload is not token verification. Having a token with a valid role does not automatically mean the required permission for a resource has been granted.
 
-Một cách tích hợp khác là lấy quyết định trực tuyến từ dịch vụ phân quyền thay vì chỉ đọc token quyền. Cách chọn luồng phụ thuộc yêu cầu độ trễ, mức độ cập nhật của chính sách và khả năng của điểm thực thi. Dù chọn cách nào, lỗi kết nối hoặc phản hồi không hợp lệ không được tự biến thành cho phép đối với tài nguyên cần bảo vệ.
+Another integration option is fetching decisions online from the authorization service rather than only reading a permission token. Choosing the flow depends on latency requirements, policy freshness needs, and the enforcement point's capabilities. Regardless of the choice, connection errors or invalid responses must never turn into a permit for a protected resource.
 
-## 11. Tránh nhầm quyền cấu hình với quyền nghiệp vụ
+## 11. Avoid Confusing Configuration Permissions with Business Permissions
 
-Quyền quản lý resource, scope, policy hoặc permission là quyền điều hành hệ thống phân quyền. Nó khác với quyền `read` hay `approve` trên hóa đơn.
+Permissions to manage resources, scopes, policies, or permissions are administrative rights over the authorization system. They are different from `read` or `approve` permissions on an invoice.
 
-Một chủ thể được phép sửa policy có thể thay đổi điều kiện cấp quyền cho người khác. Vì vậy, phải tách việc quản trị cấu hình khỏi caller nghiệp vụ thông thường.
+A subject allowed to edit policies can alter grant conditions for others. Therefore, configuration administration must be separated from regular business callers.
 
-Tương tự, Protection API và các khả năng UMA liên quan tới quản lý tài nguyên, permission ticket hoặc chia sẻ quyền có mô hình xác thực và vòng đời riêng. Không cung cấp token quản trị hoặc thông tin xác thực của resource server cho frontend chỉ để frontend “tự xin quyền”.
+Similarly, the Protection API and UMA capabilities related to resource management, permission tickets, or permission sharing have their own authentication models and lifecycles. Do not hand administrative tokens or resource server credentials to the frontend just so the frontend can "request permissions itself".
 
-Nếu ứng dụng cho người dùng chia sẻ tài nguyên của mình, cần thiết kế rõ owner, phạm vi chia sẻ và quyền của người nhận. Không mặc định việc dùng Authorization Services đồng nghĩa ứng dụng đã có một luồng chia sẻ tài nguyên hoàn chỉnh.
+If the application lets users share their own resources, the owner, sharing scope, and recipient permissions must be explicitly designed. Do not assume that using Authorization Services means the application automatically has a complete resource-sharing workflow.
 
-## 12. Chọn độ chi tiết của resource
+## 12. Choosing Resource Granularity
 
-Có hai cách thiết kế phổ biến, mỗi cách có đánh đổi:
+There are two common design approaches, each with trade-offs:
 
-| Cách mô hình hóa | Ưu điểm | Điều phải xử lý |
+| Modeling approach | Advantages | Things to handle |
 | --- | --- | --- |
-| Một resource cho từng đối tượng nghiệp vụ | Phân quyền theo đối tượng rõ ràng, thuận lợi khi mỗi đối tượng có quyền khác nhau | Đồng bộ tạo, đổi, xóa resource; số lượng resource và permission có thể lớn |
-| Resource đại diện một loại hoặc miền đối tượng | Ít đối tượng phân quyền hơn, dễ áp dụng quy tắc chung | Phải có cách tin cậy để kiểm tra tenant, owner hoặc đối tượng cụ thể khi thực thi |
+| One resource per business object | Clear per-object authorization, convenient when each object has distinct permissions | Synchronizing creation, updates, deletion; number of resources and permissions can grow large |
+| Resource representing an object type or domain | Fewer authorization objects, easier to apply common rules | Must have a reliable way to check tenant, owner, or specific object at enforcement time |
 
-Không có lựa chọn đúng cho mọi hệ thống. Nếu mỗi hóa đơn có cơ chế chia sẻ riêng, mô hình theo từng hóa đơn có thể phù hợp. Nếu quyền phụ thuộc chủ yếu vào tenant và trạng thái nghiệp vụ thay đổi nhanh, cần cân nhắc phần quyết định nào nằm ở ứng dụng.
+No single choice is right for every system. If each invoice has its own sharing mechanism, a per-invoice model may fit. If permissions depend primarily on tenant and rapidly changing business state, consider which parts of the decision belong in the application.
 
-Khi mỗi đối tượng có một resource, thiết kế vòng đời đồng bộ:
+When each object has a resource, design the synchronization lifecycle:
 
-- Tạo đối tượng và đăng ký resource theo quy trình có xử lý thất bại.
-- Lưu ánh xạ ID đáng tin cậy.
-- Cập nhật metadata khi owner hoặc tenant thay đổi.
-- Thu hồi hoặc xóa resource khi đối tượng kết thúc vòng đời theo chính sách.
-- Ngăn cấp lại nhầm quyền do tái sử dụng ID hoặc ánh xạ cũ.
+- Create the object and register the resource with failure handling.
+- Store a reliable ID mapping.
+- Update metadata when owner or tenant changes.
+- Revoke or delete the resource when the object reaches end-of-life per policy.
+- Prevent accidental permission re-grants due to ID reuse or stale mappings.
 
-Không xem dữ liệu phân quyền là một bản sao có thể tùy ý chậm trễ nếu độ trễ đó mở quyền cho người không còn được phép.
+Do not treat authorization data as an arbitrarily stale replica if that staleness opens access to someone no longer permitted.
 
-## 13. Kiểm chứng mô hình bằng ma trận truy cập
+## 13. Verifying the Model with an Access Matrix
 
-Một cấu hình được lưu thành công chưa chứng minh mô hình đúng. Cần kiểm thử từng chiều của bộ ba **chủ thể – resource – scope**, cùng ngữ cảnh có liên quan.
+A configuration saving successfully does not prove the model is correct. Every dimension of the **subject – resource – scope** triple, along with relevant context, must be tested.
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Expected outcome |
 | --- | --- |
-| Người có quyền đọc, yêu cầu `read` đúng hóa đơn | Cho phép |
-| Cùng người đó yêu cầu `approve` khi chưa đủ điều kiện | Từ chối |
-| Người có role xét duyệt nhưng thiếu group bắt buộc | Từ chối |
-| Người có group nhưng thiếu role bắt buộc | Từ chối |
-| Người có đầy đủ điều kiện, đúng tenant, hóa đơn còn được duyệt | Cho phép |
-| Người có cùng role nhưng thuộc tenant khác | Từ chối |
-| Token cấp quyền cho hóa đơn khác | Từ chối |
-| Hóa đơn đã đóng dù token còn hạn | Từ chối theo quy tắc nghiệp vụ |
-| Thiếu token hoặc token sai issuer, sai đích nhận | Từ chối |
-| Không có permission áp dụng | Từ chối theo chế độ bảo vệ đã chọn |
-| Dịch vụ phân quyền không sẵn sàng và không có quyết định hợp lệ dùng được | Không tự động cấp quyền |
+| User with read permission requests `read` on the right invoice | Permit |
+| Same user requests `approve` when conditions are not met | Deny |
+| User with reviewer role but missing mandatory group | Deny |
+| User with group but missing mandatory role | Deny |
+| User meets all conditions, right tenant, invoice still approvable | Permit |
+| User with same role but belonging to another tenant | Deny |
+| Token granting permission for a different invoice | Deny |
+| Invoice closed even though token is still valid | Deny per business rules |
+| Missing token or token with wrong issuer or audience | Deny |
+| No applicable permission | Deny per chosen enforcement mode |
+| Authorization service unavailable and no valid reusable decision | Do not grant permission automatically |
 
-Có thể dùng công cụ đánh giá policy trong Keycloak để xem kết quả từng điều kiện. Tuy nhiên, kiểm tra này chưa chứng minh API đã ánh xạ đúng URL, kiểm tra đúng token hoặc chặn truy cập chéo tenant. Cần thêm kiểm thử qua đường request thật của API.
+Keycloak's policy evaluation tool can be used to inspect the outcome of each condition. However, that check does not prove the API mapped the URL correctly, verified the token properly, or blocked cross-tenant access. Additional tests through real API request paths are required.
 
-Nếu sử dụng cache hoặc token quyền có thời hạn, cần thử cả tình huống policy thay đổi sau khi quyền đã được cấp. Hệ thống phải hiểu khoảng trễ trước khi thay đổi có hiệu lực tại điểm thực thi và chọn thời hạn phù hợp với rủi ro.
+If caching or finite-lifetime permission tokens are used, also test scenarios where a policy changes after permission was granted. The system must understand the lag before changes take effect at the enforcement point and choose lifetimes matching the risk.
 
-## 14. Những lỗi mô hình hóa thường gặp
+## 14. Common Modeling Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo scope nhưng chưa tạo permission | Có tên hành động nhưng chưa có đường cấp quyền phù hợp | Gắn resource/scope với policy qua permission |
-| Có policy nhưng không được permission nào sử dụng | Policy không tác động vào yêu cầu dự kiến | Kiểm tra các liên kết từ permission tới policy |
-| Dùng `Affirmative` cho các điều kiện bắt buộc đồng thời | Một điều kiện đạt có thể đủ để cho phép | Viết bảng chân trị và chọn chiến lược đúng ở từng tầng |
-| Chỉ kiểm tra scope `read`, bỏ qua resource ID | Quyền một đối tượng có thể bị dùng cho đối tượng khác | Đối chiếu đầy đủ resource và hành động |
-| Tin attribute tenant tự tạo cách ly | Truy cập chéo tenant | Xác định policy hoặc kiểm tra ứng dụng thực sự thực thi giới hạn |
-| Khai báo URI rồi bỏ kiểm tra ở API | API vẫn trả dữ liệu trực tiếp | Cài điểm thực thi trên mọi đường truy cập cần bảo vệ |
-| Dùng token service account để đại diện tùy ý cho người dùng | Quyết định dựa trên sai chủ thể | Giữ đúng danh tính và luồng ủy quyền |
-| Chỉ kiểm tra trường hợp được phép | Không phát hiện quyền quá rộng | Kiểm thử phủ định với tenant, resource và scope khác |
-| Giữ cấu hình mặc định quá rộng khi đưa vào sử dụng | Yêu cầu ngoài hợp đồng vẫn có thể được cho phép | Rà soát resource, permission và policy thực tế được tạo ban đầu |
+| Creating scopes without creating permissions | Action name exists without a proper grant path | Link resource/scope to policies via permissions |
+| Having policies unused by any permission | Policy has no effect on intended requests | Verify links from permissions to policies |
+| Using `Affirmative` for simultaneously mandatory conditions | One satisfied condition may suffice to permit | Write the truth table and choose the right strategy per layer |
+| Checking only the `read` scope, ignoring resource ID | Permission for one object can be used for another | Verify both exact resource and action |
+| Trusting a tenant attribute automatically isolates data | Cross-tenant access | Ensure a policy or application check actually enforces the boundary |
+| Declaring URIs and skipping API checks | API still returns data directly | Install enforcement points on all protected access paths |
+| Using a service account token to arbitrarily represent users | Decision evaluated against the wrong subject | Preserve the right identity and delegation flow |
+| Testing only permitted cases | Overly broad permissions go undetected | Run negative tests with different tenants, resources, and scopes |
+| Keeping overly broad default configs in production | Out-of-contract requests may still be permitted | Review initial resources, permissions, and policies actually created |
 
-Resource server xác định miền bảo vệ; resource xác định đối tượng; scope xác định hành động; policy xác định điều kiện; permission nối chúng thành một quy tắc có thể đánh giá. Mô hình chỉ hoàn chỉnh khi điểm thực thi kiểm tra đúng kết quả và mọi đường truy cập tới dữ liệu đều tuân theo ranh giới đó.
+The resource server defines the protection domain; the resource defines the object; the scope defines the action; the policy defines the condition; the permission connects them into an evaluable rule. The model is complete only when the enforcement point checks the result accurately and all data access paths obey that boundary.

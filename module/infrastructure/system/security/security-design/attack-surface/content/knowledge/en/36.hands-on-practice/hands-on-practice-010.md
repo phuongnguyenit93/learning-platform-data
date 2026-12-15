@@ -1,53 +1,53 @@
-# Đóng một endpoint không cần thiết
+# Decommissioning an Unnecessary Endpoint
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Endpoint không còn phục vụ nhu cầu nghiệp vụ vẫn có thể tạo điểm vào cho người dùng, service hoặc hệ thống bên ngoài. Một route cũ có thể còn được công bố qua API gateway, ingress, load balancer, reverse proxy hoặc cấu hình cloud; một endpoint nội bộ có thể vẫn được gọi bởi job theo lịch hoặc tích hợp ít hoạt động. Nếu đóng vội mà chưa xác định consumer, thay đổi có thể gây gián đoạn. Nếu chỉ xóa route ở một lớp, đường truy cập có thể vẫn tồn tại ở lớp khác.
+Endpoints no longer serving business needs can still expose entry points to users, services, or external systems. A legacy route may remain published via an API gateway, ingress, load balancer, reverse proxy, or cloud configuration; an internal endpoint may still be called by scheduled jobs or low-frequency integrations. Removing it hastily without identifying consumers risks service disruption. Removing a route at only one layer may leave access paths intact at other layers.
 
-Bài thực hành này hướng dẫn xử lý một endpoint được xác định là không còn cần thiết: xác minh phạm vi và owner, tìm consumer, đánh giá tác động, lập kế hoạch thay đổi, đóng endpoint theo từng lớp, kiểm tra các đường truy cập và cập nhật inventory. Mục tiêu là giảm bề mặt tấn công mà vẫn duy trì dịch vụ hợp lệ và có thể khôi phục khi phát hiện phụ thuộc bị bỏ sót.
+This practice guides handling an endpoint identified as no longer needed: verifying scope and owners, locating consumers, assessing impact, planning the change, decommissioning the endpoint layer by layer, verifying unreachability across access paths, and updating inventory. The goal is to shrink the attack surface while preserving legitimate services and ensuring rollback capability if overlooked dependencies surface.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định endpoint ứng viên cần đóng dựa trên inventory và bằng chứng sử dụng.
-- Truy vết consumer, phụ thuộc, quyền và dữ liệu liên quan.
-- Phân biệt endpoint không cần thiết với endpoint ít được gọi hoặc chỉ dùng theo chu kỳ.
-- Thiết kế kế hoạch đóng có phê duyệt, kiểm soát tác động và phương án rollback.
-- Thực hiện thay đổi ở đúng lớp triển khai và xác minh endpoint không còn truy cập được.
-- Cập nhật baseline, tài liệu, cảnh báo và bằng chứng sau khi hoàn tất.
+- Identify candidate endpoints for decommissioning using inventory and usage evidence.
+- Trace consumers, dependencies, privileges, and associated data.
+- Distinguish unnecessary endpoints from rarely invoked or periodic endpoints.
+- Design a decommissioning plan with approvals, impact controls, and rollback procedures.
+- Apply changes at the appropriate deployment layers and verify the endpoint is unreachable.
+- Update baselines, documentation, alerts, and evidence upon completion.
 
-## 1. Phạm vi và nguyên tắc thực hành
+## 1. Practice Scope and Principles
 
-Thực hiện bài tập trên môi trường lab hoặc hệ thống mà nhóm có quyền quản lý. Chọn một endpoint cụ thể đã được owner xác nhận là không còn mục đích sử dụng. Không tự ý đóng endpoint production, endpoint của đối tác hoặc endpoint thuộc hệ thống khác khi chưa có phê duyệt và kế hoạch thay đổi.
+Perform this exercise in a lab environment or systems the team is authorized to manage. Choose a specific endpoint confirmed by its owner to have no remaining business purpose. Never decommission production endpoints, partner endpoints, or endpoints owned by other systems without formal approval and a change plan.
 
-Một endpoint có thể được biểu diễn ở nhiều lớp:
+An endpoint can span multiple layers:
 
-| Lớp | Ví dụ | Việc cần xác minh |
+| Layer | Examples | What to Verify |
 |---|---|---|
-| Ứng dụng | Route trong controller, handler hoặc router | Route còn được đăng ký và có consumer không? |
-| API gateway | Host/path/method và upstream mapping | Có route, policy hoặc version cũ không? |
-| Ingress/reverse proxy | Virtual host, path rule và backend | Có đường công bố khác tới cùng service không? |
-| Load balancer | Listener, target group và health check | Listener có phục vụ endpoint này hay dùng chung nhiều route? |
-| Cloud/network | Function URL, firewall, security group và route | Có đường truy cập trực tiếp bypass gateway không? |
-| DNS/certificate | Hostname và record liên quan | Hostname có còn cần cho dịch vụ khác không? |
-| Consumer | Web/mobile client, batch job, partner hoặc service | Có caller hợp lệ còn hoạt động không? |
+| Application | Route in controller, handler, or router | Is the route still registered and used by consumers? |
+| API gateway | Host/path/method and upstream mapping | Are legacy routes, policies, or versions present? |
+| Ingress/reverse proxy | Virtual host, path rule, and backend | Are alternative exposure paths pointing to the same service? |
+| Load balancer | Listeners, target groups, and health checks | Does the listener serve only this endpoint or share multiple routes? |
+| Cloud/network | Function URLs, firewalls, security groups, and routes | Is there direct access bypassing the gateway? |
+| DNS/certificate | Hostnames and related records | Is the hostname still needed by other services? |
+| Consumers | Web/mobile clients, batch jobs, partners, or services | Are legitimate callers still active? |
 
-Đóng endpoint không nhất thiết đồng nghĩa xóa toàn bộ service hoặc hostname. Phải xác định chính xác đối tượng cần loại bỏ và các tài nguyên dùng chung trước khi thay đổi.
+Decommissioning an endpoint does not necessarily mean deleting the entire service or hostname. Identify the exact target to remove and any shared resources prior to making changes.
 
-## 2. Chọn endpoint ứng viên
+## 2. Selecting Candidate Endpoints
 
-Tạo danh sách endpoint có dấu hiệu không còn cần thiết. Nguồn phát hiện có thể gồm:
+Compile a list of endpoints showing signs of obsolescence. Discovery sources may include:
 
-- Inventory/API catalog ghi trạng thái deprecated hoặc không có owner.
-- Access log và telemetry không ghi nhận request trong khoảng thời gian quan sát.
-- Source code hoặc cấu hình chứa route cũ không còn tài liệu nghiệp vụ.
-- Gateway/ingress còn route trỏ đến service đã ngừng vận hành.
-- DNS hoặc listener còn tồn tại sau khi migration hoàn tất.
-- Owner xác nhận chức năng đã được thay thế hoặc tích hợp đã chấm dứt.
-- Kết quả review attack surface cho thấy endpoint mở rộng quyền truy cập không cần thiết.
+- Inventory/API catalog marking `deprecated` or unowned status.
+- Access logs and telemetry showing zero requests across an observation window.
+- Source code or configs containing legacy routes lacking business documentation.
+- Gateways/ingresses holding routes pointing to decommissioned services.
+- DNS records or listeners lingering after a migration completed.
+- Owner confirmation that functionality was superseded or an integration ended.
+- Attack surface review findings indicating the endpoint grants unnecessary access.
 
-Không dùng riêng việc “không thấy traffic” để kết luận endpoint vô dụng. Endpoint có thể chỉ được gọi vào cuối kỳ, trong quy trình khẩn cấp, khi đối soát hoặc bởi consumer theo mùa. Xác định thời gian quan sát đủ bao phủ chu kỳ nghiệp vụ và kiểm tra log có đầy đủ trước khi đưa ra quyết định.
+Never rely solely on "no traffic observed" to conclude an endpoint is unused. Endpoints may run only at period close, during emergencies, for reconciliation, or for seasonal consumers. Define an observation window covering business cycles and verify log completeness before deciding.
 
-Ví dụ endpoint ứng viên trong lab:
+Example candidate endpoint in a lab:
 
 ```text
 Service: customer-profile
@@ -60,90 +60,90 @@ Documented replacement: GET /v2/customers/{id}/export
 Candidate reason: old route appears superseded
 ```
 
-Thông tin này chỉ tạo giả thuyết. Trước khi đóng, cần xác nhận route cũ không còn consumer, không được dùng bởi quy trình dự phòng và không còn phụ thuộc ở các môi trường khác.
+This forms only a hypothesis. Prior to decommissioning, confirm the legacy route has no remaining consumers, is unused by fallback workflows, and holds no dependencies in other environments.
 
-## 3. Xác minh danh tính endpoint và owner
+## 3. Verifying Endpoint Identity and Owners
 
-Chuẩn hóa định danh endpoint để tránh nhầm với route tương tự. Ghi hostname, path pattern, method, protocol, API version, environment, gateway, upstream và service ID. Với route có tham số, dùng mẫu đường dẫn thay vì một ID cụ thể.
+Normalize endpoint identifiers to avoid confusing similar routes. Record hostname, path pattern, method, protocol, API version, environment, gateway, upstream, and service ID. For parameterized routes, use route templates rather than concrete IDs.
 
-Xác nhận owner ở cả hai phía:
+Confirm ownership on both sides:
 
-- **Provider owner:** nhóm chịu trách nhiệm ứng dụng hoặc service cung cấp endpoint.
-- **Consumer owner:** nhóm sở hữu client, job, integration hoặc service đang gọi endpoint.
+- **Provider owner:** team responsible for the application or service exposing the endpoint.
+- **Consumer owner:** team owning the client, job, integration, or service calling the endpoint.
 
-Nếu endpoint có nhiều owner hoặc thuộc nền tảng dùng chung, chỉ định người điều phối thay đổi và người phê duyệt cuối cùng. Kiểm tra change record, API catalog, repository, cấu hình IaC và cloud resource để xác nhận đối tượng chính xác. Không dùng tên route đơn lẻ làm căn cứ xóa vì nhiều service có thể dùng cùng path.
+If an endpoint has multiple owners or sits on a shared platform, designate a change coordinator and final approver. Inspect change records, API catalogs, repositories, IaC configs, and cloud resources to confirm the exact target. Never rely solely on a route path to delete because multiple services may share paths.
 
-## 4. Tìm consumer và phụ thuộc
+## 4. Locating Consumers and Dependencies
 
-Truy vết ai đang gọi endpoint và endpoint phụ thuộc vào thành phần nào. Kết hợp các nguồn:
+Trace who calls the endpoint and which components the endpoint depends on. Combine sources:
 
-| Nguồn | Cách tìm phụ thuộc |
+| Source | How to Find Dependencies |
 |---|---|
-| Access log/API gateway | Caller identity, client ID, source, method, path và thời điểm |
-| Service mesh/network flow | Workload gọi, workload nhận và quan hệ kết nối |
-| Application telemetry | Trace, span, request ID và tên operation |
-| Repository/source code | URL, SDK, route reference, feature flag và integration config |
-| CI/CD và scheduler | Job định kỳ, pipeline, smoke test và automation |
-| API consumer catalog | Consumer được đăng ký và owner liên hệ |
-| Partner/integration record | Webhook, callback, hợp đồng và lịch chuyển đổi |
-| Support/operations runbook | Endpoint dùng trong hỗ trợ, khẩn cấp hoặc phục hồi |
+| Access logs/API gateway | Caller identity, client ID, source, method, path, and timestamps |
+| Service mesh/network flows | Calling workloads, receiving workloads, and connection edges |
+| Application telemetry | Traces, spans, request IDs, and operation names |
+| Repositories/source code | URLs, SDKs, route references, feature flags, and integration configs |
+| CI/CD and schedulers | Scheduled jobs, pipelines, smoke tests, and automation |
+| API consumer catalog | Registered consumers and owner contacts |
+| Partner/integration records | Webhooks, callbacks, contracts, and migration schedules |
+| Support/operations runbooks | Endpoints used in support, emergencies, or recovery |
 
-Lập danh sách consumer đã xác nhận, consumer có khả năng tồn tại và consumer chưa rõ. Ghi bằng chứng, khoảng thời gian quan sát và độ tin cậy. Nếu log không có caller identity hoặc chỉ lưu một phần traffic, đánh dấu đây là điểm mù và bổ sung xác minh với owner.
+Compile lists of confirmed consumers, probable consumers, and unknown consumers. Record evidence, observation windows, and confidence. If logs omit caller identity or sample traffic, mark this as a blind spot and supplement with owner confirmation.
 
-Kiểm tra cả phụ thuộc gián tiếp: một endpoint có thể được gọi bởi gateway, gateway gọi service khác, hoặc job nội bộ dùng endpoint để tạo dữ liệu cho quy trình tiếp theo. Kiểm tra retry, callback, webhook, cache, queue và cơ chế fallback. Đừng chỉ tìm các request đồng bộ.
+Also inspect indirect dependencies: an endpoint may be invoked by a gateway calling another service, or an internal job may call it to feed downstream workflows. Check retries, callbacks, webhooks, caches, queues, and fallback paths—not just synchronous requests.
 
-## 5. Đánh giá rủi ro và tác động khi đóng
+## 5. Assessing Risk and Impact of Decommissioning
 
-Trước khi thay đổi, trả lời các câu hỏi:
+Before making changes, answer:
 
-- Endpoint có public, partner, internal hay management exposure?
-- Endpoint có truy cập dữ liệu nhạy cảm hoặc chức năng đặc quyền không?
-- Có consumer hợp lệ, batch job hoặc quy trình khẩn cấp nào còn sử dụng không?
-- Việc đóng có ảnh hưởng đến SLA, hợp đồng, đối soát, phục hồi hoặc hỗ trợ không?
-- Có endpoint thay thế đã được triển khai và xác minh chưa?
-- Endpoint có dùng chung hostname, listener, policy hoặc upstream với chức năng khác không?
-- Có thể đóng theo từng giai đoạn và theo dõi lỗi không?
-- Cần lưu bằng chứng nào trước khi thay đổi?
+- Does the endpoint have public, partner, internal, or management exposure?
+- Does it access sensitive data or privileged functionality?
+- Do any legitimate consumers, batch jobs, or emergency workflows still call it?
+- Could removal impact SLAs, contracts, reconciliation, recovery, or support?
+- Has a replacement endpoint been deployed and verified?
+- Does the endpoint share hostnames, listeners, policies, or upstreams with other functions?
+- Can removal be staged and monitored for errors?
+- Which evidence must be preserved prior to changing anything?
 
-Đánh giá hai nhóm rủi ro cùng lúc: rủi ro khi giữ endpoint (điểm vào dư thừa, thiếu owner, policy cũ, nguy cơ bị khai thác) và rủi ro khi đóng (gián đoạn consumer, mất chức năng fallback, ảnh hưởng tích hợp). Ưu tiên đóng khi lợi ích giảm bề mặt tấn công đã rõ và phụ thuộc đã được giải quyết.
+Weigh both risk dimensions together: risk of keeping the endpoint (redundant entry point, missing owner, stale policy, exploitation risk) and risk of removing it (consumer disruption, lost fallback, broken integrations). Prioritize removal once surface reduction benefits are clear and dependencies are resolved.
 
-## 6. Lập kế hoạch đóng endpoint
+## 6. Planning Endpoint Decommissioning
 
-Kế hoạch thay đổi cần có:
+The change plan should cover:
 
-| Nội dung | Yêu cầu |
+| Item | Requirement |
 |---|---|
-| Đối tượng | Hostname, path, method, version, environment và resource ID chính xác |
-| Lý do | Bằng chứng endpoint không còn cần và rủi ro nếu giữ lại |
-| Owner/approval | Provider owner, consumer owner và người phê duyệt |
-| Phụ thuộc | Consumer đã xác nhận, chưa rõ và phương án chuyển đổi |
-| Phạm vi thay đổi | Ứng dụng, gateway, ingress, load balancer, cloud hoặc DNS |
-| Thời điểm | Cửa sổ thay đổi, chu kỳ nghiệp vụ và thời gian theo dõi |
-| Kiểm tra trước/sau | Request hợp lệ, request bị chặn, log và health check |
-| Rollback | Điều kiện kích hoạt và cách khôi phục cấu hình |
-| Truyền thông | Nhóm bị ảnh hưởng, thông báo và đầu mối hỗ trợ |
-| Bằng chứng | Baseline, cấu hình trước/sau, change ID và kết quả xác minh |
+| Target | Exact hostname, path, method, version, environment, and resource ID |
+| Rationale | Evidence endpoint is unneeded and risks if retained |
+| Owner/approvals | Provider owner, consumer owner, and approver |
+| Dependencies | Confirmed consumers, unknowns, and migration plan |
+| Change scope | Application, gateway, ingress, load balancer, cloud, or DNS |
+| Timing | Change window, business cycle alignment, and monitoring period |
+| Pre/post checks | Legitimate requests, blocked requests, logs, and health checks |
+| Rollback | Trigger conditions and configuration restoration steps |
+| Communications | Affected teams, notices, and support contacts |
+| Evidence | Baseline, before/after configs, change ID, and verification results |
 
-Nếu còn consumer hợp lệ, thông báo deprecation và chuyển consumer sang endpoint thay thế trước khi đóng. Với tích hợp đối tác, xác nhận thời điểm chuyển đổi và đầu mối liên hệ. Đối với endpoint public có rủi ro cao, có thể cần rút ngắn thời gian tồn tại nhưng vẫn phải tuân theo thẩm quyền và quy trình ứng phó đã được phê duyệt.
+If valid consumers remain, announce deprecation and migrate consumers to the replacement endpoint prior to removal. For partner integrations, confirm cutover times and contacts. High-risk public endpoints may warrant accelerated timelines while adhering to authorized incident/change governance.
 
-## 7. Thực hiện đóng theo từng lớp
+## 7. Executing Layer-by-Layer Decommissioning
 
-Thực hiện trong cửa sổ đã duyệt và theo đúng thứ tự phụ thuộc. Một trình tự tham khảo:
+Execute inside the approved window following dependency order. Reference sequence:
 
-1. **Đóng băng thay đổi liên quan:** tránh deploy đồng thời làm khó xác định nguyên nhân.
-2. **Thông báo và chuyển consumer:** xác nhận client, job và tích hợp đã ngừng gọi route cũ hoặc dùng route thay thế.
-3. **Gỡ route ở ứng dụng:** xóa đăng ký handler hoặc áp dụng cấu hình trả trạng thái phù hợp theo kế hoạch.
-4. **Gỡ mapping ở gateway/ingress:** xóa route và policy riêng của endpoint sau khi xác nhận không dùng chung.
-5. **Gỡ listener hoặc resource riêng:** chỉ thực hiện nếu listener/resource chỉ phục vụ endpoint đã đóng.
-6. **Xử lý DNS/certificate:** chỉ gỡ record hoặc chứng thư khi xác nhận không phục vụ host hay service khác.
-7. **Cập nhật policy mạng:** thu hồi rule hoặc đường truy cập chỉ dành cho endpoint này.
-8. **Cập nhật inventory:** chuyển lifecycle sang retired/removed, lưu change ID và bằng chứng.
+1. **Freeze related changes:** avoid concurrent deployments that obscure root cause.
+2. **Notify and migrate consumers:** confirm clients, jobs, and integrations have stopped calling the old route or moved to the replacement.
+3. **Remove route in application:** unregister the handler or return the planned rejection status.
+4. **Remove gateway/ingress mapping:** delete the endpoint's route and dedicated policies after verifying nothing else shares them.
+5. **Remove dedicated listeners or resources:** only if the listener/resource exclusively served the removed endpoint.
+6. **Handle DNS/certificates:** remove records or certs only after confirming no other host or service depends on them.
+7. **Update network policies:** revoke rules or paths dedicated solely to this endpoint.
+8. **Update inventory:** transition lifecycle to `retired`/`removed`, storing change ID and evidence.
 
-Không xóa một listener, hostname hoặc service dùng chung nếu chỉ một route không còn cần. Có thể chỉ cần gỡ route cụ thể và giữ hạ tầng phục vụ các endpoint khác. Thực hiện thay đổi qua pipeline/IaC hoặc cơ chế quản lý cấu hình chính thức để tránh drift và có thể rollback.
+Never delete a shared listener, hostname, or service when only one route is unneeded. Removing the specific route while retaining shared infrastructure for other endpoints suffices. Apply changes through pipelines/IaC or formal configuration management to avoid drift and support rollback.
 
-## 8. Ví dụ thao tác cấu hình trong lab
+## 8. Lab Configuration Example
 
-Giả sử một API gateway có route cũ:
+Suppose an API gateway defines a legacy route:
 
 ```yaml
 routes:
@@ -156,131 +156,131 @@ routes:
     owner: customer-platform
 ```
 
-Sau khi owner xác nhận route đã được thay thế, change review có thể loại bỏ đúng entry này khỏi cấu hình được quản lý. Đây là ví dụ minh họa; cấu trúc thật phụ thuộc gateway và repository của tổ chức.
+After the owner confirms the route has been superseded, change review removes this exact entry from managed configuration. This is an illustrative example; real structures depend on the organization's gateway and repository.
 
-Trước khi áp dụng:
+Before applying:
 
-- Xác nhận route ID và host/path/method trùng với đối tượng được duyệt.
-- Kiểm tra upstream còn phục vụ endpoint khác không.
-- Kiểm tra policy `employee-session` có được route khác dùng chung không.
-- Chạy validation cấu hình và review diff.
-- Chuẩn bị phiên bản cấu hình trước thay đổi để rollback.
+- Confirm the route ID and host/path/method match the approved target.
+- Verify whether the upstream serves other endpoints.
+- Verify whether the `employee-session` policy is shared by other routes.
+- Run configuration validation and review the diff.
+- Prepare the pre-change configuration version for rollback.
 
-Sau khi deploy cấu hình mới, đọc trạng thái gateway thực tế và kiểm tra các route còn lại vẫn hoạt động. Không coi việc xóa một dòng cấu hình là bằng chứng endpoint đã biến mất khỏi mọi đường truy cập.
+After deploying the new configuration, inspect live gateway state and verify remaining routes continue working. Never treat deleting a config line as proof the endpoint vanished from every access path.
 
-## 9. Xác minh endpoint đã được đóng
+## 9. Verifying Endpoint Decommissioning
 
-Kiểm tra từ nhiều lớp và nhiều nguồn quan sát:
+Verify across multiple layers and observational sources:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Outcome |
 |---|---|
-| Route trong application/router | Không còn đăng ký route cũ trong environment mục tiêu |
-| API gateway/ingress | Không còn mapping cũ hoặc mapping trả hành vi từ chối đã định |
-| Load balancer/proxy | Không còn rule riêng trỏ tới endpoint đã đóng |
-| Cloud/network policy | Rule chỉ phục vụ endpoint đã được thu hồi; đường khác không bị ảnh hưởng |
-| DNS/hostname | Chỉ gỡ record nếu không còn service nào phụ thuộc |
-| Request từ nguồn hợp lệ cũ | Bị từ chối hoặc không còn route theo thiết kế |
-| Request tới endpoint thay thế | Hoạt động và được xác thực/phân quyền đúng |
-| Access log/telemetry | Không còn request hợp lệ tới route cũ sau giai đoạn chuyển đổi |
-| Các endpoint dùng chung | Vẫn hoạt động bình thường |
+| Route in application/router | Old route no longer registered in target environment |
+| API gateway/ingress | Old mapping gone or returns defined denial behavior |
+| Load balancer/proxy | No dedicated rule pointing to closed endpoint |
+| Cloud/network policy | Endpoint-only rules revoked; other paths unaffected |
+| DNS/hostname | Record removed only if no service depends on it |
+| Requests from formerly valid sources | Denied or unrouted per design |
+| Requests to replacement endpoint | Succeed with proper authentication/authorization |
+| Access logs/telemetry | Zero legitimate requests hitting old route post-cutover |
+| Shared endpoints | Continue functioning normally |
 
-Thực hiện request kiểm tra không gây side effect từ môi trường được phép. Kiểm tra response code và body, nhưng không dựa riêng vào 404 vì gateway có thể trả 404 chung trong khi backend vẫn truy cập trực tiếp. Nếu có backend bypass, xác minh từ các vùng mạng phù hợp theo kế hoạch.
+Execute non-destructive verification requests from authorized environments. Inspect response codes and bodies, without relying solely on `404` since a gateway may return a generic `404` while the backend remains directly reachable. If direct backend bypasses exist, verify from appropriate network zones per plan.
 
-Theo dõi log sau thay đổi trong khoảng thời gian bao phủ chu kỳ nghiệp vụ đã xác định. Nếu xuất hiện request tới route cũ, truy tìm caller và đánh giá đó là retry, consumer chưa chuyển đổi hay truy cập bất thường. Không tự động mở lại endpoint chỉ vì có request; xác minh owner và mục đích trước.
+Monitor post-change logs across an observation window covering identified business cycles. If traffic hits the legacy route, trace the caller to determine whether it is a retry, unmigrated consumer, or anomalous access. Never automatically re-open an endpoint upon seeing traffic; verify owner and purpose first.
 
-## 10. Rollback và xử lý phụ thuộc bị bỏ sót
+## 10. Rollback and Handling Overlooked Dependencies
 
-Rollback cần có điều kiện rõ ràng, ví dụ consumer quan trọng bị lỗi, chức năng thay thế không đáp ứng yêu cầu hoặc thay đổi ảnh hưởng endpoint dùng chung. Khi kích hoạt:
+Rollback requires explicit triggers, such as critical consumer failure, replacement inadequacy, or unintended disruption to shared endpoints. Upon activation:
 
-- Ghi nhận tín hiệu lỗi, thời điểm và tác động.
-- Khôi phục phiên bản cấu hình đã lưu hoặc triển khai phương án thay thế đã phê duyệt.
-- Chỉ mở lại route trong phạm vi và thời gian cần thiết.
-- Bảo đảm authentication, authorization, logging và giới hạn nguồn vẫn được áp dụng.
-- Thông báo owner và người điều phối thay đổi.
-- Điều tra phụ thuộc bị bỏ sót và lập kế hoạch đóng lại.
+- Record failure signals, timestamp, and impact.
+- Restore saved config version or deploy the approved fallback.
+- Re-open the route only within the required scope and timeframe.
+- Ensure authentication, authorization, logging, and source restrictions remain enforced.
+- Notify owners and change coordinators.
+- Investigate the missed dependency and reschedule decommissioning.
 
-Nếu endpoint được mở lại tạm thời, đặt expiry, owner, source restriction và cảnh báo theo dõi. Ghi rõ lý do rollback và điều kiện thử lại. Không để trạng thái tạm thời trở thành cấu hình vĩnh viễn mà không qua review.
+If an endpoint is temporarily re-opened, set an expiration date, owner, source restriction, and monitoring alert. Document the rollback reason and retry conditions. Never let temporary restorations become permanent unreviewed configs.
 
-## 11. Ví dụ thực hành hoàn chỉnh
+## 11. Complete Practical Example
 
-Nhóm nền tảng phát hiện endpoint `GET /v1/customer/export-preview` không có request trong 120 ngày. API catalog đánh dấu deprecated và tài liệu sản phẩm chỉ còn endpoint `/v2/customers/{id}/export`. Nhóm chưa kết luận ngay rằng route cũ không còn cần; họ kiểm tra log theo chu kỳ nghiệp vụ, trace, scheduler, source repository và danh sách consumer.
+The platform team spots `GET /v1/customer/export-preview` with zero requests for 120 days. The API catalog lists it as `deprecated`, and product docs reference only `/v2/customers/{id}/export`. Rather than immediately assuming it is unused, the team inspects logs across business cycles, traces, schedulers, source repositories, and consumer lists.
 
-Owner xác nhận ứng dụng web đã chuyển sang v2, job đối soát không dùng route preview, và không có partner integration nào phụ thuộc. Nhóm kiểm tra route cũ chỉ được công bố qua gateway, không có listener hoặc backend riêng. Họ lập change record, thông báo nhóm hỗ trợ, chuẩn bị rollback và chạy kiểm tra cấu hình trong staging.
+The owner confirms the web app migrated to v2, reconciliation jobs do not use the preview route, and no partner integration depends on it. The team verifies the old route is exposed solely via the gateway with no dedicated listener or separate backend. They file a change record, notify support, prepare rollback, and validate config changes in staging.
 
-Sau khi gỡ route khỏi gateway và ứng dụng, nhóm kiểm tra request tới path cũ từ mạng nội bộ được phép và xác nhận không còn route. Endpoint v2 vẫn hoạt động với kiểm tra quyền theo customer object. Trong giai đoạn theo dõi, không xuất hiện consumer hợp lệ gọi route cũ; một request thử nghiệm từ scanner được phân loại và xử lý riêng. Inventory được cập nhật thành retired, change record đính kèm diff, kết quả kiểm tra và thời điểm xác minh.
+After removing the route from the gateway and application, the team sends verification requests to the old path from an authorized internal network and confirms it is unrouted. The v2 endpoint continues functioning with customer object-level authorization. During the monitoring window, no legitimate consumers hit the old route; a lone scanner probe is triaged separately. Inventory updates to `retired`, with the change record attaching diffs, test outputs, and verification timestamps.
 
-Nếu phát hiện một batch job cũ vẫn gọi endpoint, nhóm sẽ dừng bước đóng tiếp theo, phối hợp owner chuyển job sang v2 hoặc loại bỏ job đã lỗi thời, rồi thực hiện lại kế hoạch sau khi xác minh. Điều này tránh làm gián đoạn quy trình nghiệp vụ do phụ thuộc ít được sử dụng.
+Had a legacy batch job still been calling the endpoint, the team would pause further removal, coordinate with the owner to migrate the job to v2 or retire the obsolete job, and resume decommissioning after verification. This avoids disrupting business workflows due to low-frequency dependencies.
 
-## 12. Bằng chứng cần lưu
+## 12. Evidence to Preserve
 
-Lưu hồ sơ đủ để chứng minh endpoint được chọn đúng, thay đổi được phê duyệt và đường truy cập đã được loại bỏ:
+Preserve sufficient records to prove proper endpoint selection, change approval, and path removal:
 
-- Inventory trước thay đổi với endpoint ID, host, path, method, owner và exposure.
-- Bằng chứng sử dụng/không sử dụng cùng khoảng thời gian và giới hạn log.
-- Danh sách consumer đã xác nhận và ý kiến owner.
-- Đánh giá tác động, change approval và kế hoạch rollback.
-- Diff source/IaC/gateway/ingress và release ID.
-- Kết quả kiểm tra cấu hình trước/sau.
-- Request test, response, log và nguồn kiểm tra.
-- Theo dõi sau thay đổi và các request còn sót.
-- Inventory cập nhật lifecycle, ngày đóng và người xác minh.
+- Pre-change inventory with endpoint ID, host, path, method, owner, and exposure.
+- Usage/non-usage evidence along with observation timeframe and log limitations.
+- Confirmed consumer list and owner sign-offs.
+- Impact assessment, change approval, and rollback plan.
+- Source/IaC/gateway/ingress diffs and release IDs.
+- Pre/post configuration check results.
+- Verification requests, responses, logs, and test sources.
+- Post-change monitoring and residual traffic analysis.
+- Updated inventory showing lifecycle, closure date, and verifier.
 
-Không đưa token, cookie, dữ liệu khách hàng hoặc nội dung nhạy cảm vào báo cáo nếu không cần. Che thông tin định danh và lưu bằng chứng gốc trong kho được kiểm soát theo chính sách retention của tổ chức.
+Keep tokens, cookies, customer data, and sensitive payloads out of reports unless required. Redact PII and store raw evidence in controlled repositories per retention policies.
 
-## 13. Chỉ số và tiêu chí hoàn tất
+## 13. Metrics and Completion Criteria
 
-Một endpoint chỉ được coi là đóng hoàn tất khi có bằng chứng về cả thay đổi cấu hình và kết quả runtime. Các chỉ số có thể dùng:
+An endpoint is deemed fully closed only with evidence of both configuration change and runtime verification. Useful metrics:
 
-| Chỉ số | Cách đánh giá |
+| Metric | Evaluation Method |
 |---|---|
-| Endpoint retirement completion | Tỷ lệ endpoint được phê duyệt đóng và xác minh ở mọi lớp liên quan |
-| Consumer confirmation coverage | Tỷ lệ consumer đã được xác nhận chuyển đổi hoặc ngừng sử dụng |
-| Residual request count | Số request còn tới endpoint sau thời điểm đóng |
-| Verification coverage | Tỷ lệ kiểm tra route, gateway, network và endpoint dùng chung đã hoàn tất |
-| Rollback rate | Tỷ lệ thay đổi phải khôi phục do phụ thuộc hoặc tác động bị bỏ sót |
-| Time to retire | Thời gian từ xác nhận không cần thiết đến khi endpoint được đóng và xác minh |
-| Attack surface reduction | Số endpoint/exposure/route không cần thiết được loại bỏ có bằng chứng |
+| Endpoint retirement completion | Percentage of approved endpoints closed and verified across all relevant layers |
+| Consumer confirmation coverage | Percentage of consumers confirmed migrated or retired |
+| Residual request count | Number of requests hitting the endpoint post-closure |
+| Verification coverage | Percentage of route, gateway, network, and shared-endpoint checks completed |
+| Rollback rate | Percentage of changes rolled back due to missed dependencies or impacts |
+| Time to retire | Duration from obsolescence confirmation to verified closure |
+| Attack surface reduction | Count of unnecessary endpoints/exposures/routes removed with evidence |
 
-Tiêu chí hoàn tất tối thiểu:
+Minimal completion criteria:
 
-- Owner và lý do đóng đã được xác nhận.
-- Consumer đã được chuyển đổi hoặc xác nhận không còn cần.
-- Thay đổi được phê duyệt và triển khai đúng phạm vi.
-- Endpoint không còn được phục vụ qua các đường truy cập liên quan.
-- Endpoint thay thế và chức năng dùng chung vẫn hoạt động.
-- Không có lỗi nghiệp vụ chưa xử lý trong giai đoạn theo dõi.
-- Inventory, tài liệu và bằng chứng đã được cập nhật.
+- Owner and decommissioning rationale confirmed.
+- Consumers migrated or confirmed no longer reliant.
+- Change approved and deployed within exact scope.
+- Endpoint no longer served across relevant access paths.
+- Replacement endpoints and shared functions remain operational.
+- Zero unresolved business errors during the monitoring window.
+- Inventory, documentation, and evidence updated.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-- **Đóng chỉ vì không có traffic gần đây:** bỏ sót batch, tác vụ theo mùa hoặc quy trình khẩn cấp. Kiểm tra chu kỳ nghiệp vụ và owner.
-- **Chỉ xóa route trong source:** gateway, ingress hoặc backend bypass vẫn có thể phục vụ endpoint. Xác minh toàn bộ đường công bố.
-- **Xóa listener dùng chung:** gây gián đoạn các route khác. Xác định quan hệ phụ thuộc trước khi thay đổi.
-- **Không kiểm tra consumer:** client cũ hoặc đối tác tiếp tục gọi route. Dùng log, catalog, repository và xác nhận owner.
-- **Không chuẩn bị rollback:** làm tăng thời gian gián đoạn khi phụ thuộc bị bỏ sót. Lưu cấu hình trước và điều kiện khôi phục.
-- **Dựa vào một response 404:** có thể chỉ là hành vi của gateway. Kiểm tra backend và các đường truy cập khác.
-- **Không theo dõi sau đóng:** bỏ lỡ request retry hoặc consumer chưa chuyển đổi. Theo dõi residual traffic theo chu kỳ phù hợp.
-- **Không cập nhật inventory:** endpoint đã đóng vẫn xuất hiện như active hoặc bị tạo lại. Cập nhật lifecycle và gắn change ID.
-- **Không xử lý tài nguyên phụ:** DNS, firewall rule, token hoặc secret riêng có thể còn tồn tại. Rà soát và thu hồi đúng phạm vi.
-- **Không lưu bằng chứng:** khó chứng minh thay đổi và xác minh hiệu quả. Lưu diff, approval, test và kết quả runtime.
+- **Closing solely due to zero recent traffic:** misses batch jobs, seasonal tasks, or emergency workflows. Check business cycles and owners.
+- **Deleting routes only in source code:** gateways, ingresses, or backend bypasses may still serve the endpoint. Verify all exposure paths.
+- **Deleting shared listeners:** disrupts sibling routes. Map dependencies before changing shared infra.
+- **Skipping consumer checks:** old clients or partners keep calling the route. Use logs, catalogs, repositories, and owner confirmation.
+- **Omitting rollback plans:** prolongs outages if missed dependencies surface. Save prior configs and recovery criteria.
+- **Relying on a single 404 response:** may reflect only gateway behavior. Check backends and alternative access paths.
+- **Neglecting post-closure monitoring:** misses retries or unmigrated consumers. Monitor residual traffic over an appropriate cycle.
+- **Failing to update inventory:** closed endpoints still appear active or get recreated. Update lifecycle and link change IDs.
+- **Ignoring auxiliary resources:** dedicated DNS, firewall rules, tokens, or secrets may linger. Audit and revoke within scope.
+- **Failing to store evidence:** hinders proving changes and verifying effectiveness. Save diffs, approvals, tests, and runtime outcomes.
 
-## 15. Checklist đóng endpoint không cần thiết
+## 15. Endpoint Decommissioning Checklist
 
-- [ ] Chọn đúng endpoint, method, host, path, version và environment.
-- [ ] Xác nhận provider owner và consumer owner.
-- [ ] Thu thập log đủ bao phủ chu kỳ nghiệp vụ; ghi rõ điểm mù.
-- [ ] Truy vết client, service, job, partner, retry, callback và fallback.
-- [ ] Xác nhận endpoint thay thế và kiểm tra chức năng của nó.
-- [ ] Đánh giá exposure, dữ liệu, quyền và tác động khi đóng.
-- [ ] Kiểm tra tài nguyên dùng chung như hostname, listener, gateway và upstream.
-- [ ] Có change approval, thời điểm, thông báo và rollback plan.
-- [ ] Gỡ route/config ở đúng lớp qua quy trình quản lý thay đổi.
-- [ ] Kiểm tra request tới endpoint cũ và endpoint thay thế từ nguồn phù hợp.
-- [ ] Xác minh các endpoint và chức năng dùng chung vẫn hoạt động.
-- [ ] Theo dõi residual traffic và lỗi trong giai đoạn sau thay đổi.
-- [ ] Thu hồi rule/tài nguyên phụ không còn cần thiết.
-- [ ] Cập nhật inventory, lifecycle, owner, change ID và bằng chứng.
+- [ ] Select exact endpoint, method, host, path, version, and environment.
+- [ ] Confirm provider owner and consumer owners.
+- [ ] Collect logs spanning business cycles; note blind spots.
+- [ ] Trace clients, services, jobs, partners, retries, callbacks, and fallbacks.
+- [ ] Confirm replacement endpoint and verify its functionality.
+- [ ] Assess exposure, data, privileges, and impact of removal.
+- [ ] Inspect shared resources such as hostnames, listeners, gateways, and upstreams.
+- [ ] Secure change approval, timing, notices, and rollback plan.
+- [ ] Remove routes/configs at proper layers via change management.
+- [ ] Test requests to both legacy and replacement endpoints from appropriate sources.
+- [ ] Verify shared endpoints and functions remain operational.
+- [ ] Monitor residual traffic and errors during the post-change window.
+- [ ] Revoke unnecessary auxiliary rules and resources.
+- [ ] Update inventory, lifecycle, owners, change ID, and evidence.
 
-## Kết luận
+## Conclusion
 
-Đóng endpoint không cần thiết là một thay đổi có kiểm soát trong vòng đời bề mặt tấn công. Cần xác minh đúng endpoint, hiểu consumer và phụ thuộc, đánh giá tác động, được phê duyệt, triển khai ở mọi lớp liên quan và kiểm tra trạng thái runtime sau thay đổi. Khi có rollback rõ ràng, theo dõi residual traffic và cập nhật inventory cùng bằng chứng, tổ chức có thể loại bỏ điểm vào dư thừa mà vẫn bảo vệ tính liên tục của dịch vụ hợp lệ.
+Decommissioning an unnecessary endpoint is a controlled lifecycle change in attack surface management. It requires verifying the exact endpoint, understanding consumers and dependencies, assessing impact, securing approval, deploying across all relevant layers, and verifying runtime state post-change. With a clear rollback plan, residual traffic monitoring, and updated inventory and evidence, organizations can eliminate redundant entry points while safeguarding continuity for legitimate services.

@@ -1,142 +1,142 @@
-# Just-in-time access
+# Just-in-Time Access
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Khái niệm PAM**, *just-in-time access* là cách quản lý thời điểm đặc quyền có hiệu lực. Thay vì để tài khoản quản trị, tài khoản dịch vụ hoặc workload luôn có quyền cao, hệ thống chỉ mở quyền khi có nhu cầu hợp lệ, trong phạm vi và khoảng thời gian đã xác định.
+In the **PAM Concepts** chapter, *just-in-time access* is a way to manage when privileges are active. Instead of leaving administrative accounts, service accounts, or workloads permanently holding high permissions, the system opens access only when a valid need arises, within a defined scope and timeframe.
 
-Đối với PAM, mục tiêu không chỉ là cấp quyền nhanh. Mục tiêu là liên kết được **nhu cầu → điều kiện → cấp quyền → sử dụng → thu hồi → bằng chứng**. Cơ chế này cần phối hợp với least privilege, giới hạn thao tác quản trị, bảo vệ credential, giám sát phiên và quy trình ứng phó sự cố.
+For PAM, the goal is not merely granting permissions quickly. The goal is connecting **need → conditions → grant → usage → revocation → evidence**. This mechanism must work alongside least privilege, administrative operation limits, credential protection, session monitoring, and incident response processes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền thường trực, quyền đủ điều kiện kích hoạt và quyền đang hiệu lực.
-- Mô tả vòng đời một yêu cầu JIT và xác định thời điểm quyền thực sự kết thúc.
-- Chọn cách giới hạn thời gian phù hợp với tài khoản con người và danh tính dịch vụ.
-- Nhận diện lỗi thu hồi, đường truy cập bỏ qua JIT và bằng chứng cần giữ để kiểm toán.
+- Distinguish standing access, eligible access, and active access.
+- Describe the lifecycle of a JIT request and identify when permissions truly end.
+- Select time-bounding approaches suited to human accounts and service identities.
+- Identify revocation failures, access paths bypassing JIT, and evidence to retain for audits.
 
-## 2. Just-in-time access là gì?
+## 2. What Is Just-in-Time Access?
 
-**Just-in-time access (JIT access)** là mô hình trong đó khả năng truy cập được cấp hoặc kích hoạt khi đáp ứng nhu cầu và chính sách, có giới hạn thời gian, rồi được kết thúc theo cơ chế đã thiết kế.
+**Just-in-time access (JIT access)** is a model in which access capability is granted or activated when business need and policy conditions are met, with a time limit, and then terminated via a designed mechanism.
 
-Trong phạm vi PAM, khả năng được kích hoạt thường là quyền thực hiện thao tác nhạy cảm trên một tài nguyên cụ thể. Ví dụ: một kỹ sư được kích hoạt quyền khởi động lại dịch vụ A ở môi trường sản xuất trong 20 phút để xử lý một sự cố.
+Within PAM scope, the activated capability is typically permission to perform sensitive operations on a specific resource. For example: an engineer is activated to restart service A in production for 20 minutes to handle an incident.
 
-Định nghĩa này có ba thành phần quan trọng:
+This definition has three critical components:
 
-1. **Có điều kiện:** danh tính, nhiệm vụ, tài nguyên và các yêu cầu liên quan phải được kiểm tra.
-2. **Có giới hạn:** hành động, đích truy cập và thời gian được xác định rõ.
-3. **Có kết thúc:** quyền và các phương tiện truy cập liên quan được xử lý khi hết hạn, bị hủy hoặc không còn đáp ứng chính sách.
+1. **Conditional:** identity, task, resource, and related requirements must be checked.
+2. **Bounded:** actions, target access, and duration are explicitly defined.
+3. **Terminating:** permissions and related access mechanisms are handled upon expiration, cancellation, or policy mismatch.
 
-Thời hạn 20 phút trong ví dụ chỉ là một lựa chọn minh họa. Thời hạn thực tế phải phù hợp với nhiệm vụ, mức độ tác động, khả năng thu hồi và cơ chế của hệ thống đích.
+The 20-minute limit in the example is an illustrative choice. Actual duration must fit the task, impact level, revocation capabilities, and target system mechanisms.
 
-### 2.1. Ba trạng thái quyền cần phân biệt
+### 2.1. Three Permission States to Distinguish
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| Quyền thường trực — standing access | Quyền tồn tại mà không cần một lần kích hoạt riêng cho nhiệm vụ hiện tại | Tài khoản luôn nằm trong vai trò quản trị sản xuất |
-| Quyền đủ điều kiện — eligible access | Danh tính có thể yêu cầu hoặc kích hoạt quyền khi thỏa chính sách | Kỹ sư trực ca được phép xin vai trò vận hành |
-| Quyền đang hiệu lực — active access | Quyền đã được kích hoạt và có thể dùng trong ngữ cảnh được phép | Vai trò vận hành còn hiệu lực đến 09:25 trên dịch vụ A |
+| Standing access | Permissions existing without needing a separate activation for the current task | Account permanently holds a production admin role |
+| Eligible access | Identity can request or activate permissions when policy conditions are met | On-call engineer is eligible to request the operations role |
+| Active access | Permissions are activated and usable within the allowed context | Operations role active until 09:25 on service A |
 
-Tư cách đủ điều kiện cũng là một quyền nhạy cảm cần quản lý. Nếu một tài khoản bị chiếm đoạt có thể kích hoạt vai trò mạnh mà không có ràng buộc phù hợp, việc bỏ quyền thường trực chưa giải quyết hết vấn đề.
+Eligibility itself is a sensitive permission requiring management. If a compromised account can activate a powerful role without proper constraints, removing standing privileges has not solved the whole problem.
 
-Ngoài ra, một danh tính có thể nhận cùng quyền qua nhiều đường. Gỡ một vai trò JIT không làm mất quyền tương đương đang có từ nhóm khác, chính sách khác hoặc một tài khoản khác mà người đó vẫn kiểm soát.
+Additionally, an identity may receive the same permission via multiple paths. Removing one JIT role does not remove equivalent rights obtained from another group, another policy, or another account that person still controls.
 
-### 2.2. JIT không chỉ áp dụng cho con người
+### 2.2. JIT Does Not Apply Only to Humans
 
-Với con người, nhu cầu có thể là xử lý sự cố hoặc thực hiện một thay đổi được duyệt. Với workload, nhu cầu có thể là một lần triển khai, một tác vụ bảo trì hoặc một công việc xử lý dữ liệu.
+For humans, the need may be incident handling or executing an approved change. For workloads, the need may be a deployment, a maintenance job, or a data processing task.
 
-Cả hai đều cần danh tính rõ ràng, phạm vi hẹp, giới hạn thời gian và bằng chứng. Cách xác nhận nhu cầu có thể khác nhau: một yêu cầu của kỹ sư có thể cần phê duyệt theo chính sách; một lần chạy tự động có thể được cho phép dựa trên danh tính workload và điều kiện của quy trình đã được phê duyệt trước.
+Both require clear identity, narrow scope, time limits, and evidence. Ways of validating need may differ: an engineer's request may require policy-based approval; an automated run may be authorized based on workload identity and pre-approved pipeline conditions.
 
-## 3. JIT giải quyết vấn đề gì?
+## 3. What Problem Does JIT Solve?
 
-Quyền thường trực tạo ra một khoảng thời gian mà tài khoản có thể sử dụng đặc quyền kể cả khi không có nhiệm vụ cần đến nó. Khi credential bị lộ, tài khoản bị chiếm đoạt hoặc người dùng thao tác nhầm, quyền đó có thể sẵn sàng để sử dụng.
+Standing privileges create periods during which an account can use privileges even without a task needing them. When credentials leak, an account is compromised, or a user makes an error, those privileges are sitting ready to be used.
 
-JIT giảm khoảng thời gian đặc quyền hoạt động không cần thiết và tạo điểm kiểm tra trước khi cấp quyền. Nó cũng giúp gắn một lần sử dụng đặc quyền với lý do, người chịu trách nhiệm và phạm vi được duyệt.
+JIT reduces unnecessary active privilege windows and creates a checkpoint before granting access. It also helps tie a privileged use to a reason, an accountable person, and an approved scope.
 
-Tuy nhiên, JIT không tự bảo đảm rằng hành động được thực hiện là đúng. Trong cửa sổ được cấp, một tài khoản vẫn có thể gây tác động nếu phạm vi quyền quá rộng hoặc thiếu kiểm soát hành động. Vì vậy, cần kết hợp giới hạn thời gian với giới hạn khả năng thực hiện.
+However, JIT does not automatically guarantee actions taken are correct. Within the granted window, an account can still cause damage if permission scope is too broad or operation controls are missing. Thus, time limits must combine with execution capability limits.
 
-| Câu hỏi kiểm soát | Biện pháp liên quan |
+| Control Question | Related Measure |
 | --- | --- |
-| Có thực sự cần quyền này không? | Kiểm kê quyền, xác nhận nhu cầu và chủ sở hữu |
-| Chỉ cần làm những gì? | Least privilege và just-enough administration |
-| Khi nào được dùng và trong bao lâu? | JIT và điều kiện kích hoạt |
-| Truy cập bằng phương tiện nào? | Danh tính, vault, credential hoặc broker phù hợp |
-| Đã thực hiện gì? | Giám sát phiên, log API và bằng chứng tại đích |
-| Quyền đã chấm dứt chưa? | Thu hồi, kiểm tra trạng thái và xử lý phiên còn tồn tại |
+| Is this permission truly needed? | Privilege inventory, validating need and owner |
+| What is strictly needed? | Least privilege and just-enough administration |
+| When is it usable and for how long? | JIT and activation conditions |
+| Through what means is access performed? | Appropriate identity, vault, credential, or broker |
+| What was performed? | Session monitoring, API logs, and target evidence |
+| Has access terminated? | Revocation, status checks, and handling remaining sessions |
 
-Một tài khoản có toàn quyền trong vài phút vẫn có thể gây ảnh hưởng lớn. JIT giảm thời gian phơi lộ; mức giảm rủi ro còn phụ thuộc vào quyền được cấp và các lớp kiểm soát khác.
+An account with full permissions for a few minutes can still cause major impact. JIT reduces exposure time; overall risk reduction also depends on granted permissions and other control layers.
 
-## 4. Các cách hiện thực JIT ở mức khái niệm
+## 4. Conceptual Ways to Implement JIT
 
-Không có một cơ chế kỹ thuật duy nhất đại diện cho mọi triển khai JIT. Tùy nền tảng, hệ thống có thể kích hoạt vai trò, cấp credential tạm thời, tạo tài khoản ngắn hạn hoặc kiểm soát một đường truy cập.
+There is no single technical mechanism representing every JIT deployment. Depending on the platform, systems may activate roles, issue temporary credentials, create short-lived accounts, or control an access path.
 
-| Cách thực hiện | Điều được thay đổi tạm thời | Điều cần kiểm tra khi kết thúc |
+| Implementation Approach | What Is Temporarily Changed | What to Verify Upon Termination |
 | --- | --- | --- |
-| Kích hoạt vai trò hoặc nhóm | Tài khoản nhận tập quyền trong khoảng thời gian cho phép | Quyền hiệu lực, độ trễ đồng bộ, token và phiên đã tạo |
-| Cấp credential ngắn hạn | Danh tính nhận phương tiện xác thực có thời hạn | Hệ thống đích có kiểm tra thời hạn và còn phiên tồn tại hay không |
-| Tạo tài khoản tạm thời | Một tài khoản được tạo cho nhiệm vụ hoặc lần chạy | Vô hiệu hóa hoặc xóa đúng tài khoản, xử lý phiên và tài nguyên liên quan |
-| Cho phép truy cập qua broker | Một đường kết nối hoặc phiên được mở theo chính sách | Kết thúc phiên, ngăn kết nối lại và kiểm soát đường truy cập khác |
-| Mở kết nối mạng có thời hạn | Một nguồn được tiếp cận đích trong khoảng thời gian giới hạn | Đóng đường mạng và kiểm tra cách xử lý kết nối đã được thiết lập |
+| Role or group activation | Account receives a permission set for the allowed window | Effective permissions, sync delays, issued tokens and sessions |
+| Issuing short-lived credentials | Identity receives time-bound authentication material | Whether target checks expiration and whether sessions survive |
+| Creating temporary accounts | An account is created for the task or run | Disabling or deleting the right account, handling related sessions and resources |
+| Allowing access via broker | A connection path or session opens per policy | Ending session, blocking reconnection, and controlling alternate paths |
+| Opening time-bound network access | A source can reach a target for a limited window | Closing network path and checking handling of already-established connections |
 
-Các cơ chế này bảo vệ những lớp khác nhau. Mở đường mạng có thời hạn không tự làm quyền trong cơ sở dữ liệu trở nên tối thiểu. Credential ngắn hạn cũng chưa đủ mô tả toàn bộ JIT nếu nó được cấp liên tục cho một danh tính có quyền quá rộng mà không kiểm tra điều kiện nhiệm vụ.
+These mechanisms protect different layers. Opening a time-bound network path does not automatically make database permissions minimal. Short-lived credentials also fail to represent full JIT if continuously issued to an identity with overly broad rights without checking task conditions.
 
-Một thiết kế có thể kết hợp nhiều lớp, nhưng phải chỉ rõ lớp nào quyết định thời điểm cấp, lớp nào thực thi giới hạn và lớp nào chứng minh việc kết thúc.
+A design may combine multiple layers, but must specify which layer decides grant timing, which enforces bounds, and which proves termination.
 
-## 5. Vòng đời một yêu cầu JIT
+## 5. Lifecycle of a JIT Request
 
-### 5.1. Xác định trước phạm vi và tư cách yêu cầu
+### 5.1. Predefine Scope and Request Eligibility
 
-Trước khi nhận yêu cầu, cần có danh mục chức năng và tài nguyên được phép. Mỗi phạm vi nên có chủ sở hữu, tiêu chí đủ điều kiện, giới hạn thời gian và cơ chế thu hồi.
+Before accepting requests, maintain a catalog of permitted functions and resources. Each scope should have an owner, eligibility criteria, duration limits, and revocation mechanisms.
 
-Ví dụ, “vận hành dịch vụ A ở sản xuất” cần được cụ thể hóa thành những thao tác được phép. Nếu chỉ dùng nhãn “quản trị”, người yêu cầu và người duyệt có thể hiểu khác nhau về quyền thực tế.
+For example, "operate service A in production" must be concretized into permitted operations. Using only an "admin" label can cause requesters and approvers to interpret actual permissions differently.
 
-Tư cách đủ điều kiện cần được rà soát khi nhân sự đổi nhiệm vụ, dịch vụ đổi chủ hoặc workload ngừng sử dụng. Không nên để danh sách có thể kích hoạt quyền tăng mãi theo thời gian.
+Eligibility must be reviewed when personnel change duties, services change owners, or workloads retire. Avoid letting eligible activation lists grow forever over time.
 
-### 5.2. Gửi yêu cầu gắn với một nhiệm vụ
+### 5.2. Submit a Request Tied to a Task
 
-Một yêu cầu hữu ích thường có:
+A useful request typically includes:
 
-- Danh tính người hoặc workload khởi tạo.
-- Chức năng cần thực hiện, tài nguyên và môi trường đích.
-- Lý do nghiệp vụ hoặc mã sự cố, thay đổi hay lần chạy.
-- Khoảng thời gian cần quyền và thời điểm dự kiến sử dụng.
-- Danh tính sẽ thực thi nếu khác với người gửi yêu cầu.
+- Initiating human or workload identity.
+- Function to perform, target resource, and environment.
+- Business justification or incident, change, or run ID.
+- Needed permission duration and expected usage window.
+- Executing identity if different from the requester.
 
-Trường lý do không nên chỉ là một ô văn bản tùy ý không được đối chiếu. Với tác vụ có quy trình quản lý thay đổi, mã tham chiếu cần dẫn đến một công việc phù hợp với tài nguyên và phạm vi xin quyền.
+The justification field should not be an arbitrary unverified text box. For tasks following change management, the reference ID should point to work matching the requested resource and scope.
 
-### 5.3. Kiểm tra điều kiện và phê duyệt
+### 5.3. Check Conditions and Approvals
 
-Hệ thống đối chiếu yêu cầu với chính sách. Tùy trường hợp, điều kiện có thể bao gồm xác thực bổ sung, trạng thái trực ca, điều kiện thiết bị, quyền sở hữu tài nguyên hoặc phê duyệt của người có thẩm quyền.
+The system evaluates the request against policy. Depending on context, conditions may include step-up authentication, on-call status, device posture, resource ownership, or approval from an authorized person.
 
-Phê duyệt thủ công không phải yêu cầu bắt buộc cho mọi lần kích hoạt JIT. Những tác vụ đã được chuẩn hóa có thể được cho phép tự động nếu danh tính và điều kiện được kiểm tra rõ ràng. Các thao tác có tác động lớn có thể cần người phê duyệt độc lập theo chính sách của tổ chức.
+Manual approval is not mandatory for every JIT activation. Standardized tasks may be auto-approved if identity and conditions are clearly verified. High-impact operations may require an independent approver per organizational policy.
 
-Một quyết định phê duyệt cần gắn với **chính nội dung đã được xem xét**: hành động, tài nguyên, môi trường và giới hạn thời gian. Nếu yêu cầu thay đổi đáng kể sau khi duyệt, hệ thống phải đánh giá lại theo chính sách, tránh dùng phê duyệt cũ cho phạm vi mới.
+An approval decision must bind to **the exact content reviewed**: actions, resources, environment, and duration limits. If the request changes substantially after approval, the system must re-evaluate per policy rather than reusing old approval for a new scope.
 
-### 5.4. Kích hoạt và xác nhận quyền tại đích
+### 5.4. Activate and Confirm Permissions at the Target
 
-Phê duyệt chưa có nghĩa quyền đã hoạt động. Bộ thực thi có thể cần gọi hệ thống danh tính, cấu hình vai trò, cấp credential hoặc mở một phiên qua broker.
+Approval does not mean permissions are active yet. The executor may need to call an identity system, configure roles, issue credentials, or open a brokered session.
 
-Chỉ nên thông báo quyền đã sẵn sàng khi có bằng chứng phù hợp rằng việc cấp quyền thành công. Một thông báo “đã gửi lệnh cấp quyền” không tương đương với xác nhận “quyền đã hiệu lực”. Nếu nền tảng có độ trễ truyền chính sách, trạng thái cần phản ánh điều đó.
+Notify readiness only when suitable evidence confirms granting succeeded. A "grant command sent" notice does not equal confirming "permissions are active". If the platform has policy propagation delays, status must reflect that.
 
-Tại thời điểm kích hoạt, cần kiểm tra lại các điều kiện có thể đã thay đổi: yêu cầu còn hợp lệ không, đã bị hủy chưa, thời hạn còn đủ không và phạm vi có còn đúng không.
+At activation time, re-check conditions that could have changed: is the request still valid, has it been cancelled, is duration still sufficient, and is the scope still accurate?
 
-### 5.5. Sử dụng trong giới hạn được phép
+### 5.5. Use Within Permitted Bounds
 
-Khi quyền đang hiệu lực, hệ thống cần liên kết được hoạt động với lần kích hoạt tương ứng. Người dùng không nên phải biết hoặc tự giữ credential dùng chung nếu cơ chế truy cập có thể thực thi mà không tiết lộ credential đó.
+While permissions are active, the system must correlate activity with the corresponding activation. Users should not need to know or hold shared credentials if access mechanisms can execute without exposing those credentials.
 
-Nếu dùng một danh tính dịch vụ để thực hiện thay người dùng, phải ghi cả người khởi tạo và danh tính thực thi. Nếu chỉ ghi tài khoản dịch vụ ở đích, chuỗi quy trách nhiệm có thể bị đứt.
+If a service identity executes on behalf of a user, record both the initiator and the executing identity. Recording only the service account at the target can break the accountability chain.
 
-### 5.6. Kết thúc, thu hồi và đóng yêu cầu
+### 5.6. Terminate, Revoke, and Close the Request
 
-Quyền có thể kết thúc do hết hạn, người dùng hoàn thành sớm, người có thẩm quyền hủy hoặc sự kiện an ninh yêu cầu thu hồi ngay.
+Permissions can end via expiration, early user completion, authorized cancellation, or security events requiring immediate revocation.
 
-Thu hồi cần xử lý những lớp liên quan: vai trò, credential được cấp, token, phiên, kết nối hoặc đường truy cập. Không phải nền tảng nào cũng có khả năng chấm dứt tất cả ngay lập tức. Thiết kế phải mô tả được giới hạn và cơ chế giảm khoảng thời gian còn truy cập được.
+Revocation must address related layers: roles, issued credentials, tokens, sessions, connections, or access paths. Not every platform can terminate everything instantaneously. Designs must describe limits and mechanisms reducing remaining access duration.
 
-Chỉ đóng yêu cầu khi đã xác nhận kết quả thu hồi theo cơ chế được cam kết. Nếu thu hồi lỗi, cần trạng thái riêng, cảnh báo và người chịu trách nhiệm xử lý; không thể coi lỗi đó là đã kết thúc thành công.
+Close the request only after confirming revocation outcomes per committed mechanisms. If revocation fails, apply a dedicated error state, alert, and assign an accountable handler; never treat a failure as successful closure.
 
-## 6. Mô hình trạng thái và thời gian
+## 6. State and Time Models
 
-### 6.1. Tách trạng thái nghiệp vụ khỏi trạng thái kỹ thuật
+### 6.1. Separate Business States from Technical States
 
-Mô hình dưới đây là ví dụ để suy nghĩ về thiết kế, không phải bộ trạng thái bắt buộc của mọi sản phẩm:
+The model below is an example for thinking about design, not a mandatory state machine for every product:
 
 ```text
 REQUESTED -> APPROVED -> ACTIVATING -> ACTIVE
@@ -148,222 +148,222 @@ REQUESTED -> APPROVED -> ACTIVATING -> ACTIVE
                                   REVOKE_FAILED
 ```
 
-Các trạng thái cuối như `REJECTED` hoặc `CANCELLED` chỉ an toàn khi không còn cấp quyền đang dang dở hoặc quyền đã được tạo. Nếu hủy xảy ra đồng thời với quá trình cấp quyền, hệ thống cần kiểm tra và dọn phần đã cấp.
+Terminal states like `REJECTED` or `CANCELLED` are safe only when no in-flight grant or partially created permission remains. If cancellation races with granting, the system must verify and clean up granted artifacts.
 
-Khi đến thời hạn, quyền **hết hiệu lực theo chính sách**. Hệ thống có thể chuyển sang thu hồi và chờ xác nhận kỹ thuật. Một dòng trạng thái “expired” trên cổng không đủ chứng minh rằng hệ thống đích đã từ chối mọi truy cập.
+Upon reaching the deadline, permissions **expire by policy**. The system can transition to revoking and await technical confirmation. An "expired" status line on a portal does not prove the target system rejected all access.
 
-### 6.2. Chọn cách tính thời hạn rõ ràng
+### 6.2. Choose Explicit Time Calculations
 
-Cần quy định thời gian bắt đầu tính từ đâu: lúc gửi yêu cầu, lúc được duyệt hay lúc quyền thực sự được kích hoạt. Những cách tính này tạo ra trải nghiệm và thời gian quyền hiệu lực khác nhau.
+Specify where time starts counting: at request submission, at approval, or when permissions actually activate. These options yield different user experiences and active durations.
 
-Một phương án minh họa là:
+An illustrative approach:
 
 ```text
-thời_điểm_kết_thúc = giá_trị_sớm_nhất_của(
-    thời_điểm_kích_hoạt + thời_lượng_được_duyệt,
-    hạn_kết_thúc_tuyệt_đối_được_duyệt,
-    giới_hạn_kết_thúc_theo_chính_sách
+end_time = earliest_of(
+    activation_time + approved_duration,
+    approved_absolute_deadline,
+    policy_maximum_cutoff
 )
 ```
 
-Ngoài thời điểm kết thúc, có thể cần một hạn chót để bắt đầu kích hoạt. Một yêu cầu được duyệt từ lâu không nên mặc nhiên dùng được vào bất kỳ thời điểm tương lai nào.
+Besides end time, a deadline to begin activation may be needed. A request approved long ago should not remain usable at any arbitrary future time.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Time | Event | Meaning |
 | --- | --- | --- |
-| 09:00 | Gửi yêu cầu cho 20 phút | Chưa có quyền |
-| 09:02 | Duyệt; không được dùng sau 09:30 | Được phép kích hoạt trong giới hạn đã duyệt |
-| 09:05 | Xác nhận quyền hiệu lực | Bắt đầu khoảng sử dụng 20 phút |
-| 09:25 | Đến thời điểm kết thúc | Không được tiếp tục sử dụng; cơ chế hết hạn và thu hồi phải được thực thi |
-| Sau khi kiểm tra thu hồi | Đóng yêu cầu | Có bằng chứng về kết quả kết thúc quyền |
+| 09:00 | Request submitted for 20 minutes | No permissions yet |
+| 09:02 | Approved; unusable after 09:30 | Permitted to activate within approved limit |
+| 09:05 | Confirmed permissions active | 20-minute usage window begins |
+| 09:25 | Reached end time | Further use disallowed; expiration and revocation mechanisms must execute |
+| After revocation check | Request closed | Evidence exists of permission termination outcome |
 
-Gia hạn cũng là một quyết định truy cập. Nó cần được kiểm tra theo chính sách, lưu lý do và đặt giới hạn mới; không nên tự động nối dài vô hạn chỉ vì một phiên còn đang mở.
+Extensions are also access decisions. They must be checked against policy, store justification, and set a new bound; do not auto-extend indefinitely simply because a session stays open.
 
-### 6.3. Dùng thời gian đáng tin cậy
+### 6.3. Use Trustworthy Time
 
-Quyết định hết hạn nên dựa trên thời gian được hệ thống thực thi tin cậy, không dựa vào đồng hồ mà người yêu cầu có thể tùy ý sửa. Khi có nhiều thành phần, cần tính đến chênh lệch đồng hồ và độ trễ truyền trạng thái.
+Expiration decisions should rely on time enforced by trusted systems, not clocks an applicant can arbitrarily alter. Across multiple components, account for clock skew and state propagation latency.
 
-Nếu cơ chế đích không đáp ứng được yêu cầu thu hồi đúng thời điểm, phải điều chỉnh thiết kế hoặc mô tả rõ độ trễ cho phép. Không nên hứa thu hồi tức thì khi nền tảng chỉ hỗ trợ hết hạn sau một khoảng trễ.
+If target mechanisms cannot meet exact-second revocation requirements, adjust the design or explicitly state tolerable latency. Do not promise instant revocation when the platform supports expiration only after a delay.
 
-## 7. Vì sao thu hồi là phần khó?
+## 7. Why Is Revocation the Hard Part?
 
-### 7.1. Vai trò bị gỡ nhưng phiên vẫn hoạt động
+### 7.1. Role Removed While Sessions Keep Running
 
-Một hệ thống có thể đánh giá quyền ở thời điểm đăng nhập hoặc cấp token; hệ thống khác có thể đánh giá lại ở mỗi yêu cầu. Vì vậy, gỡ vai trò có thể ảnh hưởng đến lần truy cập mới nhưng chưa ảnh hưởng ngay đến phiên hiện có.
+One system may evaluate permissions at login or token issuance; another may re-evaluate on every request. Hence, removing a role can affect new access attempts without immediately impacting an existing session.
 
-Các câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-- Token hoặc credential hiện có hết hạn lúc nào?
-- Hệ thống đích có kiểm tra lại quyền trong phiên không?
-- Có cơ chế thu hồi hoặc chấm dứt phiên không?
-- Phiên có thể tự lấy token mới hay mở kết nối khác không?
-- Việc kết thúc tại broker có chặn được mọi đường truy cập được phép không?
+- When do existing tokens or credentials expire?
+- Does the target system re-check permissions mid-session?
+- Is there a mechanism to revoke or terminate sessions?
+- Can the session acquire new tokens or open other connections?
+- Does termination at a broker block all permitted access paths?
 
-Không thể suy ra câu trả lời chỉ từ việc cổng PAM hiển thị một thời hạn. Cần dựa vào cơ chế xác thực, phân quyền và phiên của hệ thống đích.
+You cannot deduce answers solely from a PAM portal displaying a countdown. Rely on the target system's authentication, authorization, and session mechanisms.
 
-### 7.2. Đổi credential không đồng nghĩa xóa quyền
+### 7.2. Rotating Credentials Does Not Equal Removing Permissions
 
-Luân chuyển mật khẩu hoặc bí mật giúp xử lý phương tiện xác thực cũ. Nó không tự xóa quyền đã gán cho tài khoản và cũng không bảo đảm phiên hiện có bị chấm dứt.
+Rotating passwords or secrets handles old authentication material. It does not remove roles assigned to an account, nor does it guarantee existing sessions terminate.
 
-Ngược lại, gỡ quyền không tự làm credential đã lộ trở nên vô hại cho mọi tài nguyên khác. Khi một credential được dùng chung ở nhiều nơi, việc ứng phó phức tạp hơn và có thể ảnh hưởng đến dịch vụ ngoài nhiệm vụ JIT ban đầu.
+Conversely, removing permissions does not make an exposed credential harmless for other resources. When a credential is shared across places, incident response gets complex and can impact services outside the original JIT task.
 
-Vì vậy, cần phân biệt quản lý quyền, quản lý credential và quản lý phiên; phối hợp chúng theo cùng vòng đời yêu cầu.
+Therefore, distinguish permission management, credential management, and session management; coordinate them along the same request lifecycle.
 
-### 7.3. Nhiều yêu cầu cùng tồn tại
+### 7.3. Concurrent Overlapping Requests
 
-Nếu nhiều lần kích hoạt cùng dùng một tài khoản và một vai trò, việc kết thúc một yêu cầu có thể vô tình gỡ quyền cần cho yêu cầu khác. Ngược lại, giữ vai trò cho yêu cầu còn hiệu lực có thể khiến người đã hết hạn vẫn dùng được quyền nếu họ chia sẻ cùng danh tính hoặc phiên.
+If multiple activations share one account and one role, ending one request may accidentally strip permissions needed by another request. Conversely, keeping the role for an active request may let an expired user continue using privileges if they share the same identity or session.
 
-Thiết kế cần theo dõi rõ quyền được tạo bởi lần kích hoạt nào và ai còn được dùng nó. Các lựa chọn có thể gồm danh tính tách biệt, phiên được ràng buộc riêng hoặc cơ chế đích hỗ trợ giới hạn theo lần cấp. Một bộ đếm số yêu cầu chưa đủ giải quyết quy trách nhiệm nếu mọi người vẫn biết cùng credential.
+Design must clearly track which activation created which grant and who remains authorized to use it. Options include separate identities, individually bound sessions, or target mechanisms supporting per-grant scoping. A reference counter alone does not solve accountability if everyone still shares the same credential.
 
-### 7.4. Lỗi mạng và thao tác dở dang
+### 7.4. Network Errors and Incomplete Operations
 
-Lệnh cấp quyền có thể đã thành công ở đích nhưng phản hồi bị mất. Nếu hệ thống thử lại mà không đối chiếu trạng thái, nó có thể tạo bản cấp quyền trùng hoặc không biết cần thu hồi gì.
+A grant command may have succeeded at the target while the response was lost. If the system retries without reconciling state, it can create duplicate grants or lose track of what to revoke.
 
-Một thiết kế đáng tin cậy cần mã tương quan cho từng lần cấp, thao tác có thể thử lại an toàn và bước đối chiếu trạng thái thực tế. Khi cấp quyền thành công một phần, phải ghi rõ phần đã tạo và xử lý thu hồi tương ứng.
+A reliable design needs correlation IDs per grant, idempotent retryable operations, and actual state reconciliation. When granting partially succeeds, record what was created and handle revocation accordingly.
 
-Nếu hệ thống thu hồi đang lỗi, cần tiếp tục theo dõi và thử lại theo chính sách, đồng thời có cơ chế cảnh báo và xử lý. Tự gia hạn quyền để che lỗi sẽ làm mất ý nghĩa của thời hạn ban đầu.
+If the revocation system is failing, keep tracking and retrying per policy alongside alerting and handling mechanisms. Silently extending permissions to hide errors defeats the purpose of the original time limit.
 
-## 8. Ví dụ: JIT cho xử lý sự cố dịch vụ
+## 8. Example: JIT for Service Incident Resolution
 
-### 8.1. Nhu cầu
+### 8.1. Need
 
-Kỹ sư trực ca cần khởi động lại dịch vụ A ở sản xuất. Công việc không cần đọc bí mật của dịch vụ B, đổi nhóm quản trị hay sửa chính sách vault.
+An on-call engineer needs to restart service A in production. The work does not require reading service B's secrets, modifying admin groups, or editing vault policies.
 
-Một yêu cầu minh họa:
+An illustrative request:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Người khởi tạo | Kỹ sư trực ca, dùng tài khoản cá nhân |
-| Chức năng | Khởi động lại dịch vụ A |
-| Đích | Dịch vụ A, môi trường sản xuất |
-| Lý do | Mã sự cố đang xử lý |
-| Thời lượng | 20 phút, theo chính sách của tình huống |
-| Đường thực thi | Cổng vận hành gọi tác vụ giới hạn sẵn |
-| Điều kiện kết thúc | Hoàn thành sớm, hết hạn hoặc bị hủy |
+| Initiator | On-call engineer, using personal account |
+| Function | Restart service A |
+| Target | Service A, production environment |
+| Reason | Active incident ID |
+| Duration | 20 minutes, per scenario policy |
+| Execution path | Operations portal invoking pre-constrained job |
+| Termination condition | Early completion, expiration, or cancellation |
 
-### 8.2. Thực thi quyền có giới hạn
+### 8.2. Executing Scoped Permissions
 
-Cổng vận hành kiểm tra danh tính, điều kiện trực ca và nội dung phê duyệt. Danh tính tác vụ chỉ có khả năng thực hiện thao tác đã xác định trên dịch vụ A. Tham số phải bị ràng buộc để yêu cầu không trở thành một cách chạy lệnh tùy ý.
+The operations portal checks identity, on-call eligibility, and approval contents. The job identity only has capability to perform the defined operation on service A. Parameters must be constrained so the request cannot turn into arbitrary command execution.
 
-Mã giả dưới đây mô tả logic, không phải cấu hình của một sản phẩm:
+The pseudocode below describes logic, not configuration for a product:
 
 ```text
-khi_kích_hoạt(yêu_cầu):
-    kiểm_tra danh_tính, phạm_vi, phê_duyệt_và_thời_hạn
-    từ_chối nếu yêu_cầu_đã_hủy hoặc không_còn_hợp_lệ
-    cấp quyền cho đúng hành_động và tài_nguyên
-    xác_nhận kết_quả_cấp_quyền
-    ghi mã_lần_cấp và thời_điểm_kết_thúc
+on_activate(request):
+    verify identity, scope, approval_and_duration
+    reject if request_cancelled or no_longer_valid
+    grant permissions for exact action and resource
+    confirm grant_result
+    record grant_id and end_time
 
-khi_thực_hiện(lần_cấp, thao_tác):
-    kiểm_tra lần_cấp còn_hợp_lệ
-    kiểm_tra thao_tác khớp phạm_vi_được_duyệt
-    thực_thi bằng danh_tính_được_chỉ_định
-    ghi người_khởi_tạo, đích và kết_quả
+on_execute(grant, operation):
+    verify grant is_still_valid
+    verify operation matches_approved_scope
+    execute using designated_identity
+    log initiator, target, and outcome
 
-khi_kết_thúc(lần_cấp):
-    ngừng_chấp_nhận thao_tác_mới theo lần_cấp
-    thu_hồi quyền_và_phương_tiện_truy_cập liên_quan
-    đối_chiếu trạng_thái_tại_đích
-    đóng nếu xác_nhận_thành_công
-    nếu_lỗi: ghi trạng_thái_lỗi, cảnh_báo và tiếp_tục_xử_lý
+on_terminate(grant):
+    stop_accepting new_operations under grant
+    revoke related permissions_and_access_mechanisms
+    reconcile state_at_target
+    close if confirmed_success
+    if_error: record error_state, alert, and continue_handling
 ```
 
-Logic ở cổng chỉ kiểm soát những thao tác đi qua cổng. Nếu kỹ sư vẫn có đường đăng nhập trực tiếp bằng một tài khoản thường trực với cùng quyền, cần xử lý đường đó trong thiết kế PAM.
+Portal logic controls only operations passing through the portal. If the engineer still has a direct login path via a standing account with the same permissions, address that path in the PAM design.
 
-### 8.3. Kết thúc và điều tra
+### 8.3. Termination and Investigation
 
-Sau khi hoàn thành, kỹ sư có thể kết thúc quyền sớm. Hệ thống lưu kết quả thao tác, thời điểm kết thúc và bằng chứng thu hồi. Nếu thao tác vẫn xảy ra sau thời hạn, dữ liệu cần giúp phân biệt nguyên nhân: phiên cũ chưa đóng, token còn được chấp nhận, sai cấu hình thời gian hoặc một đường truy cập khác.
+After finishing, the engineer can end access early. The system saves operation outcomes, end timestamp, and revocation evidence. If an action still occurs after expiration, data must help distinguish causes: unclosed old session, still-accepted token, time misconfiguration, or another access path.
 
-Nhờ vậy, điều tra không chỉ dừng ở câu hỏi “ai đã đăng nhập?”, mà có thể xác định lần cấp quyền nào cho phép hành động nào và vì sao nó còn hiệu lực.
+Thus, investigation does not stop at "who logged in?", but pinpoints which grant authorized which action and why it remained valid.
 
-## 9. JIT cho tài khoản dịch vụ và workload
+## 9. JIT for Service Accounts and Workloads
 
-Với một pipeline triển khai, việc có người phê duyệt mỗi lần lấy credential có thể không phù hợp với cách vận hành. Thay vào đó, hệ thống có thể xác minh danh tính workload và điều kiện của lần chạy đã được cho phép.
+For a deployment pipeline, requiring human approval for every credential retrieval may not fit operations. Instead, the system can verify workload identity and conditions of a pre-authorized run.
 
-Ví dụ, một lần chạy được phép triển khai ứng dụng A vào một môi trường xác định. Danh tính của lần chạy nhận credential tạm thời chỉ đủ cho hành động đó. Thời hạn phải phù hợp với công việc và việc gia hạn phải chịu cùng chính sách giới hạn.
+For example, a run is allowed to deploy app A to a defined environment. The run's identity receives temporary credentials sufficient only for that action. Duration must suit the job, and extensions must face the same boundary policies.
 
-Những điểm cần xác định gồm:
+Items to specify include:
 
-- Chủ sở hữu chịu trách nhiệm về danh tính và nhu cầu quyền của workload.
-- Bằng chứng cho thấy lần chạy đến từ nguồn và quy trình được cho phép.
-- Mối ràng buộc giữa credential, lần chạy, tài nguyên và môi trường.
-- Cách ngăn một tác vụ dùng quyền của tác vụ hoặc môi trường khác.
-- Điều gì xảy ra với credential, token và phiên khi tác vụ bị hủy hoặc kết thúc.
-- Ai được thay đổi cấu hình pipeline hoặc chính sách cấp quyền cho workload.
+- Owner accountable for the workload's identity and permission needs.
+- Evidence showing the run originates from an authorized source and process.
+- Binding between credentials, run, resource, and environment.
+- How one job is prevented from using permissions of another job or environment.
+- What happens to credentials, tokens, and sessions if a job is cancelled or finishes.
+- Who can modify pipeline configurations or workload credential issuance policies.
 
-Credential ngắn hạn làm giảm thời gian hữu dụng của một giá trị bị lộ, nhưng nếu bất kỳ workload nào cũng có thể yêu cầu lại credential quyền cao thì vấn đề phân quyền vẫn còn. Cơ chế cấp mới và gia hạn phải kiểm tra danh tính cùng phạm vi một cách có ý nghĩa.
+Short-lived credentials reduce how long an exposed value stays useful, yet if any workload can keep requesting high-privilege credentials again, the authorization issue remains. Issuance and renewal must meaningfully check identity and scope.
 
-## 10. Bằng chứng cho kiểm toán và ứng phó sự cố
+## 10. Evidence for Auditing and Incident Response
 
-Một chuỗi bằng chứng JIT cần nối được yêu cầu với quyền thực tế và hành động tại đích.
+A JIT evidence chain must connect the request with actual permissions and target actions.
 
-| Nhóm bằng chứng | Thông tin cần giữ |
+| Evidence Group | Information to Retain |
 | --- | --- |
-| Nhu cầu | Mã yêu cầu, lý do, tham chiếu sự cố hoặc thay đổi |
-| Danh tính | Người hoặc workload khởi tạo; danh tính thực thi |
-| Quyết định | Chính sách áp dụng, điều kiện đã kiểm tra, người duyệt nếu có |
-| Phạm vi | Chức năng, tài nguyên, môi trường, thời lượng và hạn kết thúc |
-| Cấp quyền | Mã lần cấp, thời điểm yêu cầu và xác nhận, kết quả tại đích |
-| Sử dụng | Hành động, đích thực tế, kết quả, dữ liệu phiên hoặc API phù hợp |
-| Kết thúc | Lý do kết thúc, thu hồi đã thực hiện, thời điểm xác nhận và lỗi còn tồn tại |
+| Need | Request ID, reason, incident or change reference |
+| Identity | Initiating human or workload; executing identity |
+| Decision | Applied policy, checked conditions, approver if any |
+| Scope | Function, resource, environment, duration, and end deadline |
+| Granting | Grant ID, request and confirmation timestamps, target outcome |
+| Usage | Action, actual target, outcome, appropriate session or API data |
+| Termination | Termination reason, performed revocations, confirmation timestamp, and remaining errors |
 
-Dấu thời gian và mã liên kết cần nhất quán để đối chiếu giữa cổng PAM, hệ thống danh tính, vault và hệ thống đích. Lưu bằng chứng phê duyệt mà thiếu bằng chứng sử dụng hoặc thu hồi sẽ làm chuỗi này không đầy đủ.
+Timestamps and correlation IDs must be consistent to cross-reference across the PAM portal, identity system, vault, and target systems. Storing approval evidence without usage or revocation evidence leaves the chain incomplete.
 
-Không ghi credential, token hay nội dung bí mật vào log. Có thể ghi định danh bí mật hoặc credential được cấp, danh tính nhận và kết quả xử lý mà không sao chép giá trị xác thực.
+Do not write credentials, tokens, or secret contents into logs. Record secret identifiers or issued credential IDs, receiving identity, and processing results without copying authentication values.
 
-Log cũng cần được bảo vệ theo quyền truy cập và chính sách lưu giữ phù hợp. Nếu người dùng đặc quyền có thể sửa hoặc xóa toàn bộ bằng chứng về chính hoạt động của họ, khả năng kiểm toán sẽ suy giảm.
+Logs must also be protected via appropriate access controls and retention policies. If privileged users can modify or delete all evidence of their own activity, auditability degrades.
 
-## 11. Lỗi thiết kế thường gặp và cách nhận biết
+## 11. Common Design Flaws and How to Spot Them
 
-| Lỗi | Dấu hiệu | Hướng xử lý |
+| Flaw | Symptom | Remediation |
 | --- | --- | --- |
-| JIT chỉ là một bộ đếm trên giao diện | Đến hạn nhưng hệ thống đích vẫn cho truy cập ngoài điều kiện cam kết | Xác định cơ chế thực thi thời hạn, phiên và xác nhận thu hồi |
-| Cấp quyền quá rộng | Nhiệm vụ nhỏ nhưng nhận toàn quyền quản trị | Giới hạn chức năng, tài nguyên và tham số |
-| Phê duyệt không ràng buộc nội dung | Đổi đích hoặc vai trò sau khi duyệt mà không đánh giá lại | Gắn quyết định với phạm vi cụ thể và quản lý thay đổi yêu cầu |
-| Tư cách đủ điều kiện tồn tại không được rà soát | Người đã đổi nhiệm vụ vẫn kích hoạt được quyền | Rà soát chủ sở hữu và vòng đời quyền yêu cầu |
-| Gia hạn vô hạn | Quyền “tạm thời” thực tế hoạt động liên tục | Đặt giới hạn, kiểm tra lại nhu cầu và theo dõi chuỗi gia hạn |
-| Có đường truy cập bỏ qua JIT | Tài khoản hoặc credential khác vẫn mang cùng quyền thường trực | Kiểm kê các nguồn quyền và đường truy cập tương đương |
-| Hủy tác vụ nhưng quên quyền | Pipeline đã dừng, credential hoặc vai trò vẫn dùng được | Gắn kết thúc tác vụ với thu hồi và cơ chế xử lý lỗi |
-| Thu hồi lỗi nhưng vẫn đóng yêu cầu | Báo cáo hoàn thành chỉ dựa vào trạng thái cổng | Giữ trạng thái lỗi, đối chiếu đích và theo dõi đến khi xử lý xong |
-| Dùng chung danh tính mà không ràng buộc phiên | Không biết ai còn dùng quyền sau khi một yêu cầu kết thúc | Tách danh tính hoặc phiên và giữ liên kết theo lần cấp |
+| JIT is just a timer in the UI | Deadline passes yet targets still allow access beyond stated terms | Define enforcement mechanisms for duration, sessions, and revocation confirmation |
+| Overly broad grants | Small task receives full administrative rights | Constrain functions, resources, and parameters |
+| Approval not bound to content | Target or role changes post-approval without re-evaluation | Bind decisions to specific scope and manage request changes |
+| Unreviewed eligibility | People who changed duties can still activate permissions | Review owners and request-eligibility lifecycles |
+| Unlimited extensions | "Temporary" permissions actually run continuously | Set limits, re-verify need, and monitor extension chains |
+| Access paths bypassing JIT | Other accounts or credentials still hold equivalent standing rights | Inventory privilege sources and equivalent access paths |
+| Cancelling job but forgetting rights | Pipeline stopped, yet credentials or roles stay usable | Tie job termination to revocation and error handling |
+| Closing request despite revocation error | Reporting completion based solely on portal status | Keep error state, reconcile targets, and track until resolved |
+| Shared identity without session binding | Unclear who still uses access after one request ends | Separate identities or sessions and keep per-grant links |
 
-Khi dịch vụ phê duyệt hoặc cấp quyền không hoạt động, cách xử lý yêu cầu mới phải được quy định rõ. Tránh tự chuyển một lỗi vận hành thành quyền thường trực. Nếu cần truy cập khẩn cấp, hãy có cơ chế riêng với điều kiện sử dụng, trách nhiệm và bằng chứng; sau sự kiện phải xử lý việc kết thúc quyền và credential liên quan.
+When approval or granting services are down, handling for new requests must be pre-defined. Avoid turning an operational outage into standing privileges. If emergency access is needed, maintain a dedicated mechanism with usage conditions, accountability, and evidence; handle privilege and credential cleanup afterward.
 
-## 12. Đánh giá một triển khai JIT
+## 12. Evaluating a JIT Implementation
 
-Những câu hỏi sau giúp kiểm tra thiết kế ở mức khái niệm:
+These questions help check design at a conceptual level:
 
-1. Quyền nào còn thường trực và vì sao phải giữ lại?
-2. Ai đủ điều kiện yêu cầu; ai có thể thay đổi tư cách đó?
-3. Một lần kích hoạt có ràng buộc rõ hành động, tài nguyên, môi trường và thời hạn không?
-4. Phê duyệt và điều kiện được kiểm tra vào những thời điểm nào?
-5. Hệ thống xác nhận quyền hiệu lực và kết thúc bằng cách nào?
-6. Token, phiên, kết nối và đường truy cập khác được xử lý ra sao?
-7. Nếu cấp hoặc thu hồi lỗi một phần, ai theo dõi và xử lý?
-8. Bằng chứng có nối được nhu cầu, quyết định, thực thi và kết thúc không?
+1. Which permissions remain standing, and why must they stay?
+2. Who is eligible to request; who can modify that eligibility?
+3. Does one activation strictly bind action, resource, environment, and duration?
+4. At which points are approvals and conditions checked?
+5. How does the system confirm permissions are active and terminated?
+6. How are tokens, sessions, connections, and alternate access paths handled?
+7. If granting or revoking partially fails, who tracks and resolves it?
+8. Does evidence link need, decision, execution, and termination?
 
-Một số số liệu có thể hỗ trợ vận hành là thời gian chờ kích hoạt, tỷ lệ cấp quyền thành công, thời gian quyền hiệu lực, số lần gia hạn, số quyền thu hồi lỗi và độ trễ xác nhận thu hồi. Cần đọc các số liệu cùng nhau: kích hoạt nhanh nhưng nhiều quyền rộng hoặc thu hồi không đáng tin cậy chưa thể hiện một cơ chế JIT tốt.
+Operational metrics that can assist include activation wait time, grant success rate, active permission duration, extension counts, revocation failure counts, and revocation confirmation latency. Read metrics together: fast activation with many broad grants or unreliable revocation does not demonstrate sound JIT.
 
-Giảm thời gian quyền hoạt động cũng không tự chuyển thành một tỷ lệ giảm rủi ro cố định. Rủi ro còn phụ thuộc vào danh tính, phạm vi, tài nguyên và khả năng thực thi kiểm soát.
+Reducing active permission time also does not translate directly into a fixed percentage of risk reduction. Risk still depends on identities, scope, resources, and control enforcement capability.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một nhóm tuyên bố đã dùng JIT vì vai trò quản trị tự bị gỡ sau 30 phút. Tuy nhiên, phiên được tạo trong khoảng đó có thể tiếp tục hoạt động; một tài khoản dịch vụ dùng chung vẫn có quyền tương đương; việc gia hạn được tự động chấp nhận khi người dùng chưa đóng cửa sổ làm việc.
+A team claims they use JIT because admin roles automatically detach after 30 minutes. However, sessions created within that window can keep running; a shared service account still holds equivalent rights; and extensions are auto-accepted as long as the user has not closed their work window.
 
-Hãy phân tích:
+Analyze:
 
-- Đâu là quyền thường trực, đâu là quyền đủ điều kiện và đâu là quyền đang hiệu lực?
-- Hệ thống đã giới hạn thời gian ở lớp nào, còn bỏ sót lớp nào?
-- Vì sao việc gỡ vai trò chưa đủ chứng minh truy cập đã kết thúc?
-- Cần thay đổi điều kiện gia hạn như thế nào?
-- Những bằng chứng nào cần bổ sung để xác nhận thu hồi?
+- Which permissions are standing, which are eligible, and which are active?
+- At which layer did the system limit time, and which layers were missed?
+- Why does removing the role fail to prove access has ended?
+- How should extension conditions change?
+- What evidence must be added to confirm revocation?
 
-**Định hướng trả lời:** phải kiểm tra cơ chế quyền của phiên hiện có và cách chặn truy cập sau thời hạn; xử lý đường truy cập tương đương qua tài khoản dịch vụ; thay việc gia hạn dựa trên cửa sổ đang mở bằng đánh giá nhu cầu và giới hạn rõ ràng. Kết quả thu hồi cần dựa trên cơ chế thực thi và trạng thái tại đích, có liên kết với từng lần cấp quyền.
+**Answer Guidance:** examine permission mechanisms of active sessions and how post-deadline access is blocked; address equivalent access paths via the service account; replace open-window extensions with need re-evaluation and explicit limits. Revocation results must rely on enforcement mechanisms and target state, linked to each grant.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-JIT access đưa đặc quyền vào một vòng đời có điều kiện và thời hạn. Nó có giá trị khi quyền được cấp đúng lúc, đúng phạm vi, được sử dụng có thể truy vết và được kết thúc bằng một cơ chế có bằng chứng.
+JIT access places privileges into a conditional, time-bound lifecycle. It adds value when permissions are granted on time, within the right scope, used traceably, and terminated via an evidence-backed mechanism.
 
-Để áp dụng trong PAM, hãy quản lý đồng thời quyền yêu cầu, quyền thực thi, credential, phiên và đường truy cập. Giới hạn thời gian cần đi cùng least privilege, JEA, giám sát và xử lý thu hồi; một thời hạn hiển thị riêng lẻ chưa đủ đại diện cho toàn bộ cơ chế.
+To apply in PAM, manage request permissions, execution permissions, credentials, sessions, and access paths simultaneously. Time bounds must accompany least privilege, JEA, monitoring, and revocation handling; a standalone displayed timer does not represent the entire mechanism.

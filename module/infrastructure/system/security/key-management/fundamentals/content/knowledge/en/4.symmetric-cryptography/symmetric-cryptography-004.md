@@ -1,40 +1,40 @@
 # AES-CTR (Advanced Encryption Standard — Counter mode)
 
-Trong chương **Mật mã đối xứng** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **AES-CTR** là cách sử dụng mã khối AES ở **chế độ bộ đếm (Counter mode, CTR)** để tạo dòng byte giả ngẫu nhiên (*keystream*) rồi XOR với dữ liệu. AES là thuật toán mã khối đối xứng; CTR là **chế độ vận hành** của AES, không phải một thuật toán khóa mới. Với cùng khóa và cùng giá trị bộ đếm khởi đầu, hai phía tạo ra cùng keystream để mã hóa và giải mã.
+In the **Symmetric Cryptography** chapter of module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **AES-CTR** is the use of the AES block cipher in **Counter mode (CTR)** to produce a pseudorandom byte stream (*keystream*) and XOR it with data. AES is a symmetric block cipher; CTR is a **mode of operation** of AES, not a new key algorithm. With the same key and initial counter value, both parties generate the same keystream to encrypt and decrypt.
 
-AES-CTR cho phép xử lý song song và truy cập ngẫu nhiên vào dữ liệu đã mã hóa, nhưng có hai điều kiện bảo mật quan trọng: **không tái sử dụng cùng chuỗi counter block dưới cùng khóa** và **không coi CTR là cơ chế xác thực dữ liệu**. Nếu dùng CTR không kèm MAC, kẻ tấn công có thể chỉnh sửa bản mã để gây thay đổi có kiểm soát lên bản rõ. Bài này giải thích nguyên lý, IV/nonce, giới hạn bộ đếm, triển khai Java, quan hệ với KMS/HSM, envelope encryption, vòng đời khóa và kiểm toán.
+AES-CTR supports parallel processing and random access into encrypted data, but has two critical security conditions: **never reuse the same counter block sequence under the same key** and **never treat CTR as a data authentication mechanism**. Using CTR without a MAC allows an attacker to modify ciphertext to induce controlled changes in plaintext. This lesson explains the principles, IV/nonce, counter limits, Java implementation, relationship with KMS/HSM, envelope encryption, key lifecycle, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích AES-CTR biến AES từ mã khối 128 bit thành cơ chế mã hóa hoạt động theo dòng byte bằng phép XOR.
-- Phân biệt **AES key**, **initial counter block/IV**, **nonce**, **counter**, **keystream**, **ciphertext** và **authentication tag**.
-- Phân tích hậu quả khi dùng lại IV/counter, khi tràn bộ đếm hoặc khi bản mã bị sửa.
-- Sử dụng `AES/CTR/NoPadding` trong Java JCA đúng mục đích; kết hợp **Encrypt-then-MAC** hoặc chọn cơ chế AEAD như AES-GCM để bảo vệ toàn vẹn.
-- Gắn thiết kế AES-CTR với DEK/KEK, envelope encryption, quản lý vòng đời khóa bằng KMS/HSM, phân quyền và audit.
+- Explain how AES-CTR turns AES from a 128-bit block cipher into a byte-stream encryption mechanism via XOR.
+- Distinguish **AES key**, **initial counter block/IV**, **nonce**, **counter**, **keystream**, **ciphertext**, and **authentication tag**.
+- Analyze the consequences of reusing an IV/counter, overflowing a counter, or modifying ciphertext.
+- Use `AES/CTR/NoPadding` in Java JCA properly; combine **Encrypt-then-MAC** or choose an AEAD such as AES-GCM for integrity protection.
+- Connect AES-CTR design with DEK/KEK, envelope encryption, KMS/HSM key lifecycle management, access control, and auditing.
 
-## 2. AES và CTR khác nhau thế nào?
+## 2. How do AES and CTR differ?
 
-**AES (Advanced Encryption Standard)** là mật mã khối với **kích thước khối cố định 128 bit = 16 byte** và khóa dài **128, 192 hoặc 256 bit**. Bản thân AES thực hiện một phép biến đổi trên đúng một khối 16 byte. Để mã hóa thông điệp dài tùy ý, hệ thống dùng một **mode of operation** như CTR hoặc GCM.
+**AES (Advanced Encryption Standard)** is a block cipher with a **fixed 128-bit = 16-byte block size** and key lengths of **128, 192, or 256 bits**. AES itself performs a transformation on exactly one 16-byte block. To encrypt messages of arbitrary length, systems use a **mode of operation** such as CTR or GCM.
 
-Ở CTR, ứng dụng **không trực tiếp đưa từng khối plaintext vào AES**. Thay vào đó, nó mã hóa liên tiếp các giá trị counter block bằng AES, nhận keystream rồi XOR với plaintext.
+In CTR, the application **does not pass plaintext blocks directly into AES**. Instead, it sequentially encrypts counter block values with AES, obtains the keystream, and XORs it with plaintext.
 
-| Thuật ngữ | Vai trò trong AES-CTR | Có cần bí mật không? |
+| Term | Role in AES-CTR | Needs to be secret? |
 | --- | --- | --- |
-| **Key `K`** | Khóa AES, ví dụ AES-256 dài 32 byte. | **Có.** Cần sinh an toàn, lưu giữ/kiểm soát quyền chặt chẽ. |
-| **IV / initial counter block** | Giá trị đầu của dãy counter block dùng để sinh keystream. | Thường **không cần bí mật**, nhưng phải tránh tái sử dụng dãy counter block với cùng khóa. |
-| **Nonce** | Phần “chỉ dùng một lần” trong một quy ước xây counter block, nếu giao thức chia nonce + counter. | Không nhất thiết bí mật, nhưng phải tuân thủ tính duy nhất theo khóa. |
-| **Counter** | Phần tăng qua mỗi khối dữ liệu để tạo đầu vào AES khác nhau. | Không bí mật; cần thống nhất cách tăng, thứ tự byte và giới hạn. |
-| **Keystream** | `AES_K(counterBlock_i)`, 16 byte mỗi khối. | Không được để lộ vì có thể suy ra plaintext tương ứng từ ciphertext. |
-| **Ciphertext** | `plaintext XOR keystream`. | Có thể lưu/transmit nhưng cần xác thực để chống sửa đổi. |
-| **Authentication tag** | Tag từ HMAC hoặc AEAD bên ngoài CTR. | Không phải thành phần của CTR thuần; dùng để phát hiện sửa đổi. |
+| **Key `K`** | AES key, e.g., 32-byte AES-256. | **Yes.** Must be generated securely, stored, and strictly access-controlled. |
+| **IV / initial counter block** | Initial value of the counter block sequence used to generate keystream. | Usually **does not need to be secret**, but repeating counter block sequences with the same key must be avoided. |
+| **Nonce** | The "used once" portion in a counter-block layout convention, if the protocol splits nonce + counter. | Not necessarily secret, but must maintain per-key uniqueness. |
+| **Counter** | Portion incremented per data block to produce distinct AES inputs. | Not secret; increment rules, byte ordering, and limits must agree. |
+| **Keystream** | `AES_K(counterBlock_i)`, 16 bytes per block. | Must not be exposed, as corresponding plaintext can be deduced from ciphertext. |
+| **Ciphertext** | `plaintext XOR keystream`. | Can be stored/transmitted, but requires authentication to prevent tampering. |
+| **Authentication tag** | Tag from HMAC or external AEAD outside CTR. | Not part of raw CTR; used to detect tampering. |
 
-Một IV của AES-CTR thường có độ dài **16 byte**, vì nó được hiểu là giá trị counter block ban đầu 128 bit. **Định dạng nonce/counter không đồng nhất giữa mọi giao thức và provider**: có giao thức chia 96 bit nonce + 32 bit counter; có giao thức xử lý toàn bộ 128 bit như một số nguyên. Hai bên phải thỏa thuận cùng cách biểu diễn và tăng bộ đếm, nếu không sẽ không giải mã được.
+An AES-CTR IV is typically **16 bytes** long because it represents the initial 128-bit counter block. **Nonce/counter formatting is not uniform across all protocols and providers**: some protocols split into 96-bit nonce + 32-bit counter; others treat all 128 bits as one integer. Both sides must agree on representation and counter increment rules, or decryption will fail.
 
-## 3. Nguyên lý hoạt động AES-CTR
+## 3. How AES-CTR works
 
-Giả sử thông điệp được chia thành các đoạn 16 byte `P_0, P_1, ...` (đoạn cuối có thể ngắn hơn). Với một khóa `K` và dãy counter block không lặp `T_0, T_1, ...`:
+Suppose a message is divided into 16-byte chunks `P_0, P_1, ...` (the final chunk may be shorter). With a key `K` and a non-repeating sequence of counter blocks `T_0, T_1, ...`:
 
 \[
 S_i = \operatorname{AES}_K(T_i)
@@ -44,153 +44,153 @@ S_i = \operatorname{AES}_K(T_i)
 C_i = P_i \oplus S_i
 \]
 
-Trong đó `S_i` là keystream, `C_i` là ciphertext, và `⊕` là XOR. Giải mã dùng lại cùng keystream:
+Here `S_i` is the keystream, `C_i` is ciphertext, and `⊕` is XOR. Decryption reuses the same keystream:
 
 \[
 P_i = C_i \oplus \operatorname{AES}_K(T_i)
 \]
 
-Vì `(P_i \oplus S_i) \oplus S_i = P_i`, bên giải mã **không cần gọi hàm giải mã khối AES**; cả hai chiều đều sử dụng phép AES mã hóa counter block, rồi XOR.
+Because `(P_i \oplus S_i) \oplus S_i = P_i`, the decrypting side **does not call the AES block decryption function**; both directions use the AES encryption operation on the counter block, then XOR.
 
 ```mermaid
 flowchart LR
-    subgraph Encrypt["Mã hóa"]
-      IV1["IV / Counter i"] --> AES1["AES Encrypt với K"]
+    subgraph Encrypt["Encryption"]
+      IV1["IV / Counter i"] --> AES1["AES Encrypt with K"]
       AES1 --> S1["Keystream block"]
       P["Plaintext block"] --> XOR1["XOR"]
       S1 --> XOR1
       XOR1 --> C["Ciphertext block"]
     end
-    subgraph Decrypt["Giải mã"]
-      IV2["Cùng IV / Counter i"] --> AES2["AES Encrypt với K"]
-      AES2 --> S2["Cùng keystream"]
+    subgraph Decrypt["Decryption"]
+      IV2["Same IV / Counter i"] --> AES2["AES Encrypt with K"]
+      AES2 --> S2["Same keystream"]
       C2["Ciphertext block"] --> XOR2["XOR"]
       S2 --> XOR2
       XOR2 --> P2["Plaintext block"]
     end
 ```
 
-### 3.1. Một ví dụ XOR ở mức byte
+### 3.1. A byte-level XOR example
 
-Ví dụ tưởng tượng một byte của plaintext là `0x41` (ký tự `A`), byte keystream tương ứng là `0x55`:
+Imagine a plaintext byte is `0x41` (character `A`), and the corresponding keystream byte is `0x55`:
 
 ```text
-Mã hóa:  0x41 XOR 0x55 = 0x14
-Giải mã: 0x14 XOR 0x55 = 0x41
+Encrypt:  0x41 XOR 0x55 = 0x14
+Decrypt:  0x14 XOR 0x55 = 0x41
 ```
 
-Đây chỉ là ví dụ của phép XOR. Byte `0x55` không phải một test vector AES-CTR thực. Trong hệ thống thật, keystream phải được tạo bằng AES với khóa và counter block phù hợp.
+This is purely an illustration of XOR. Byte `0x55` is not an actual AES-CTR test vector. In a real system, the keystream must be generated by AES using the proper key and counter block.
 
-### 3.2. Tại sao CTR không cần padding?
+### 3.2. Why does CTR not need padding?
 
-CTR sinh keystream theo từng khối 16 byte, nhưng có thể lấy **chỉ số byte cần thiết** ở khối cuối. Nếu plaintext có 37 byte, ciphertext cũng có 37 byte; không phải thêm PKCS#5/PKCS#7 padding cho đủ bội số 16.
+CTR generates keystream in 16-byte blocks, but can take **only as many bytes as needed** for the final block. If plaintext is 37 bytes, ciphertext is also 37 bytes; no PKCS#5/PKCS#7 padding is added to reach a multiple of 16.
 
-Ví dụ:
+Example:
 
 ```text
-Plaintext       : 16 byte | 16 byte | 5 byte
-Counter blocks  : T0      | T1      | T2
-Keystream dùng  : 16 byte | 16 byte | 5 byte đầu của AES_K(T2)
-Ciphertext      : 16 byte | 16 byte | 5 byte
+Plaintext       : 16 bytes | 16 bytes | 5 bytes
+Counter blocks  : T0       | T1       | T2
+Keystream used  : 16 bytes | 16 bytes | first 5 bytes of AES_K(T2)
+Ciphertext      : 16 bytes | 16 bytes | 5 bytes
 ```
 
-Với Java JCA, tên transformation thường là `AES/CTR/NoPadding`. Việc không có padding **không đồng nghĩa** đã có kiểm tra tính toàn vẹn; CTR thuần không phát sinh authentication tag.
+In Java JCA, the transformation name is typically `AES/CTR/NoPadding`. Having no padding **does not imply** integrity verification; raw CTR produces no authentication tag.
 
-### 3.3. Tính song song và truy cập ngẫu nhiên
+### 3.3. Parallelism and random access
 
-Các `S_i = AES_K(T_i)` có thể tính **độc lập**. Vì vậy CTR có ưu điểm:
+Each `S_i = AES_K(T_i)` can be computed **independently**. Therefore CTR offers:
 
-- **Song song:** nhiều worker có thể xử lý các khối, miễn vùng counter block được cấp phát không trùng nhau.
-- **Truy cập ngẫu nhiên:** khi biết byte offset, có thể tính khối counter tương ứng bằng `floor(offset/16)` và bỏ qua `offset mod 16` byte đầu của keystream.
-- **Không có lan truyền lỗi theo kiểu CBC:** lỗi một bit của ciphertext CTR thuần làm đổi đúng bit tương ứng của plaintext sau XOR (và đây cũng là một nguy cơ bảo mật).
+- **Parallelism:** multiple workers can process blocks as long as allocated counter-block ranges do not overlap.
+- **Random access:** given a byte offset, the corresponding counter block is `floor(offset/16)`, skipping the first `offset mod 16` bytes of its keystream.
+- **No CBC-style error propagation:** flipping one bit in raw CTR ciphertext flips the exact corresponding bit in plaintext after XOR (which is also a security risk).
 
-Nếu xây dịch vụ đọc một đoạn tệp đã mã hóa, cần quản lý offset, thứ tự tăng counter và xác thực dữ liệu. Một HMAC duy nhất cho **toàn tệp** thường đòi hỏi xác minh toàn bộ ciphertext trước khi tin phần được đọc; để đọc từng đoạn độc lập có xác thực, nên thiết kế mã hóa theo chunk với IV/tag hoặc AEAD riêng cho mỗi chunk.
+If building a service to read a slice of an encrypted file, manage offsets, counter increment order, and data authentication. A single HMAC over **the entire file** usually requires verifying the whole ciphertext before trusting any slice; to read chunks independently with authentication, design chunked encryption with per-chunk IV/tag or per-chunk AEAD.
 
-## 4. IV, nonce và counter: ranh giới sống còn
+## 4. IV, nonce, and counter: critical boundaries
 
-Trong CTR, **giá trị AES đầu vào ở mọi khối phải khác nhau khi dùng cùng khóa**. Tái sử dụng cùng counter block dưới cùng `K` đồng nghĩa tái sử dụng một đoạn keystream, làm mất bảo mật.
+In CTR, **the AES input value for every block must be distinct under the same key**. Reusing the same counter block under the same `K` means reusing a keystream segment, breaking confidentiality.
 
-Một cách thiết kế minh họa:
+An illustrative design layout:
 
 ```text
-CounterBlock(128 bit) = Nonce(96 bit) || BlockCounter(32 bit)
-                         [12 byte]    || [4 byte]
+CounterBlock(128 bits) = Nonce(96 bits) || BlockCounter(32 bits)
+                          [12 bytes]    || [4 bytes]
 
 Message A: nonce_A || 00000001, nonce_A || 00000002, ...
 Message B: nonce_B || 00000001, nonce_B || 00000002, ...
-Điều kiện: nonce_A != nonce_B nếu cùng key K
+Condition: nonce_A != nonce_B if using same key K
 ```
 
-Đây là **một quy ước**, không phải định dạng CTR bắt buộc. Một số thư viện, bao gồm các provider JCA, có thể tăng toàn bộ counter block 128 bit theo quy tắc riêng. Nếu chương trình cần liên thông với giao thức nonce 96 + counter 32, phải kiểm tra chính xác hành vi provider hoặc dùng implementation đáp ứng hợp đồng giao thức.
+This is **one convention**, not a universal CTR format requirement. Some libraries, including JCA providers, may increment the entire 128-bit counter block per their own rules. If a program must interoperate with a 96-bit nonce + 32-bit counter protocol, verify exact provider behavior or use an implementation matching the protocol contract.
 
-### 4.1. Giới hạn bộ đếm
+### 4.1. Counter limits
 
-Với counter 32 bit chạy từ `1` đến `2^32 - 1`, tối đa có `2^32 - 1` khối khác nhau trước khi hết vùng counter theo quy ước này. Mỗi khối AES dài 16 byte, nên giới hạn lý thuyết xấp xỉ **64 GiB trừ 16 byte** cho một nonce; hệ thống thực tế thường đặt ngưỡng thấp hơn để chừa biên an toàn.
+With a 32-bit counter running from `1` to `2^32 - 1`, there are at most `2^32 - 1` distinct blocks before exhausting the counter space under this convention. Each AES block is 16 bytes, so the theoretical limit is roughly **64 GiB minus 16 bytes** per nonce; practical systems normally set lower thresholds to leave a safety margin.
 
-Không được để counter **quay vòng về giá trị đã dùng**, kể cả khi API vẫn có thể tiếp tục trả ciphertext. Giới hạn thực tế tùy cách định dạng counter và quy tắc của thư viện; không được áp dụng mù quáng giới hạn 32 bit cho hệ thống tăng toàn bộ 128 bit.
+Never let a counter **wrap around to previously used values**, even if an API continues returning ciphertext. Actual limits depend on counter formatting and library behavior; do not blindly apply a 32-bit limit to systems incrementing all 128 bits.
 
-### 4.2. Chiến lược cấp phát IV an toàn
+### 4.2. Safe IV allocation strategies
 
-| Chiến lược | Ưu điểm | Việc phải đảm bảo |
+| Strategy | Pros | Requirements to guarantee |
 | --- | --- | --- |
-| **DEK riêng cho từng bản ghi/thông điệp**, IV mới | Cô lập phạm vi và giảm nguy cơ IV trùng trong cùng khóa khi chỉ mã hóa một lần với mỗi DEK. | DEK phải được sinh an toàn; mỗi DEK thực sự chỉ dùng cho phạm vi đã định; lưu đủ metadata để giải mã. |
-| **Nonce/counter được cấp phát tuần tự dưới cùng key** | Có thể chứng minh tính duy nhất nếu điều phối đúng. | Bộ đếm phải bền vững, cấp phát nguyên tử trên nhiều node, chống tái sử dụng sau restart/rollback/restore. |
-| **Nonce ngẫu nhiên bằng CSPRNG** | Đơn giản với workload giới hạn. | Không được nhầm xác suất trùng thấp với cam kết tuyệt đối; đánh giá xác suất va chạm, tổng số thông điệp và phạm vi khóa. |
-| **Không gian nonce chia theo node** | Hữu ích khi nhiều dịch vụ mã hóa song song. | Quy ước phân vùng, định danh node và counter riêng không được trùng khi scale hoặc khôi phục từ snapshot. |
+| **Dedicated DEK per record/message**, fresh IV | Isolates scope and reduces IV collision risk within a key when encrypted only once per DEK. | DEK must be generated securely; each DEK is truly used only for its intended scope; persist sufficient metadata for decryption. |
+| **Sequentially allocated nonce/counter under same key** | Provably unique if coordinated properly. | Counter must be durable, atomically allocated across nodes, and protected against reuse after restart/rollback/restore. |
+| **Random nonce via CSPRNG** | Simple for bounded workloads. | Never confuse low collision probability with absolute guarantee; evaluate collision odds, total message counts, and key scope. |
+| **Node-partitioned nonce space** | Useful when multiple services encrypt concurrently. | Partitioning rules, node IDs, and private counters must never collide during scaling or snapshot restores. |
 
-**IV không cần giấu**: thường có thể lưu ngay cạnh ciphertext. Nhưng **không bao giờ dùng IV cố định như 16 byte zero cho nhiều thông điệp cùng một AES key**, không copy IV từ bản ghi trước, và không dựa vào timestamp đơn thuần. Với IV ngẫu nhiên, dùng `SecureRandom` trong Java, không dùng `Random`.
+**IVs do not need to be hidden**: they can usually be stored alongside ciphertext. However, **never use a fixed IV such as 16 zero bytes across multiple messages under one AES key**, never copy an IV from a previous record, and never rely on timestamps alone. For random IVs in Java, use `SecureRandom`, not `Random`.
 
-### 4.3. Tại sao tái sử dụng keystream làm lộ dữ liệu?
+### 4.3. Why does keystream reuse expose data?
 
-Giả sử hai plaintext `P_1` và `P_2` được mã hóa bằng **cùng khóa và cùng dãy counter block**, tạo cùng keystream `S`:
+Suppose two plaintexts `P_1` and `P_2` are encrypted with **the same key and the same counter block sequence**, yielding the same keystream `S`:
 
 \[
 C_1 = P_1 \oplus S, \qquad C_2 = P_2 \oplus S
 \]
 
-Khi đó:
+Then:
 
 \[
 C_1 \oplus C_2 = P_1 \oplus P_2
 \]
 
-Keystream bị triệt tiêu. Kẻ tấn công có thể khai thác cấu trúc plaintext, nội dung dự đoán được hoặc một plaintext đã biết để suy ra nhiều thông tin của plaintext còn lại. **HMAC không khắc phục rủi ro bảo mật đã xảy ra do trùng nonce/counter**.
+The keystream cancels out. An attacker can exploit plaintext structure, predictable content, or one known plaintext to deduce substantial information about the other plaintext. **HMAC does not repair confidentiality exposure that already occurred due to nonce/counter collision.**
 
-Lưu ý thêm: nguy cơ còn xảy ra nếu hai thông điệp khởi đầu từ IV khác nhau nhưng **dãy counter block bị giao nhau** (ví dụ một counter chạy đủ xa để đụng vùng đã cấp cho thông điệp khác).
+Note further: the risk also arises if two messages start at different IVs whose **counter block sequences overlap** (for example, one counter advances far enough to collide with the range allocated to another message).
 
-## 5. AES-CTR thuần không xác thực ciphertext
+## 5. Raw AES-CTR does not authenticate ciphertext
 
-CTR có tính **malleable**: thay đổi bit trong ciphertext sẽ thay đổi đúng bit tương ứng trong plaintext sau giải mã, ngay cả khi kẻ tấn công **không biết khóa AES**. Nếu kẻ tấn công thay một byte ciphertext từ `C` thành `C XOR Δ` thì plaintext nhận được sẽ là `P XOR Δ`.
+CTR is **malleable**: flipping bits in ciphertext flips the exact corresponding bits in decrypted plaintext, even when an attacker **does not know the AES key**. If an attacker modifies a ciphertext byte from `C` to `C XOR Δ`, the resulting plaintext becomes `P XOR Δ`.
 
-Vì vậy, **không nên dùng AES-CTR đơn độc cho dữ liệu mà kẻ tấn công có thể tác động đến bản mã hoặc metadata**. Các cách bảo vệ:
+Therefore, **do not use raw AES-CTR alone for data where an attacker can tamper with ciphertext or metadata**. Protection options:
 
-1. **Ưu tiên AEAD**, chẳng hạn AES-GCM hoặc ChaCha20-Poly1305 nếu phù hợp nền tảng và yêu cầu. AEAD bảo vệ bí mật và tính toàn vẹn bằng một giao thức có tag xác thực.
-2. Khi có lý do tương thích cần dùng CTR, kết hợp **Encrypt-then-MAC (EtM)**: mã hóa CTR bằng một khóa, tính HMAC trên **IV + ciphertext + AAD + version/cấu trúc cần xác thực** bằng khóa MAC độc lập. **Kiểm tra tag trước khi giải mã** và từ chối nếu không hợp lệ.
-3. Xây dựng serialization không mơ hồ: nếu ghép nhiều trường vào MAC input, cần prefix độ dài hoặc định dạng chuẩn, tránh trường hợp hai bộ metadata khác nhau cho cùng một chuỗi byte.
-4. Thêm các kiểm tra **chống replay/rollback** nếu kẻ tấn công có thể gửi lại một bản tin cũ hợp lệ: MAC/AEAD không tự cấm phát lại một thông điệp hợp lệ trước đây.
+1. **Prefer AEAD**, such as AES-GCM or ChaCha20-Poly1305 where supported by platform and requirements. AEAD protects confidentiality and integrity via an authenticated tag protocol.
+2. When compatibility forces CTR usage, pair with **Encrypt-then-MAC (EtM)**: encrypt with CTR using one key, then compute HMAC over **IV + ciphertext + AAD + version/structure to authenticate** using an independent MAC key. **Verify the tag before decrypting** and reject if invalid.
+3. Build unambiguous serialization: when feeding multiple fields into MAC input, use length prefixes or canonical formats so two different sets of metadata cannot yield the same byte string.
+4. Add **anti-replay/rollback checks** if an attacker can resubmit an old valid message: MAC/AEAD does not by itself forbid replaying a previously valid message.
 
 ```mermaid
 flowchart LR
-    P["Plaintext"] --> CTR["AES-CTR với K_enc, IV"]
-    IV["IV mới, duy nhất theo K_enc"] --> CTR
+    P["Plaintext"] --> CTR["AES-CTR with K_enc, IV"]
+    IV["Fresh IV, unique per K_enc"] --> CTR
     CTR --> C["Ciphertext"]
-    C --> MAC["HMAC với K_mac"]
+    C --> MAC["HMAC with K_mac"]
     IV --> MAC
     A["AAD: tenant, recordId, format version"] --> MAC
     MAC --> TAG["Authentication tag"]
-    C --> STORAGE["Lưu/truyền envelope"]
+    C --> STORAGE["Store/transmit envelope"]
     TAG --> STORAGE
     IV --> STORAGE
     A --> STORAGE
 ```
 
-**Không dùng cùng byte khóa cho cả AES-CTR và HMAC**. Sinh hai khóa độc lập hoặc dùng KDF như HKDF với nhãn tách mục đích `enc`/`mac` từ một DEK gốc có entropy đủ mạnh. Khi dùng KMS, có thể tạo DEK gốc rồi dẫn xuất hai khóa con theo một định dạng được định nghĩa và kiểm thử.
+**Never use the same key bytes for both AES-CTR and HMAC.** Generate two independent keys or use a KDF such as HKDF with domain-separation labels like `enc`/`mac` from a sufficiently high-entropy root DEK. With KMS, a root DEK can be generated and two child keys derived using a defined, tested format.
 
-**Thứ tự giải mã an toàn với EtM:** đọc metadata → kiểm tra quyền và phạm vi → tính HMAC trên đúng các byte quy định → so sánh tag theo cơ chế chống timing leak → chỉ khi tag hợp lệ mới AES-CTR decrypt. Không dùng plaintext trước khi xác thực thành công.
+**Safe decryption order for EtM:** read metadata → check permissions and scope → compute HMAC over the exact specified bytes → compare tags using a timing-leak-resistant check → only when the tag is valid, perform AES-CTR decryption. Never use plaintext before verification succeeds.
 
-## 6. Ví dụ Java 17: AES-CTR kết hợp HMAC-SHA256
+## 6. Java 17 example: AES-CTR combined with HMAC-SHA256
 
-Đoạn mã sau minh họa **một lần mã hóa bằng khóa mới tạo** và giải mã sau khi xác thực tag. Để dễ quan sát, mỗi lần chạy tự sinh một khóa AES-256 và khóa HMAC-SHA256 **độc lập**, thay vì lấy khóa từ KMS. Việc chỉ mã hóa **một thông điệp với một AES key trong ví dụ** tránh tái dùng dãy counter trong cùng khóa; nếu dùng một AES key để mã hóa nhiều thông điệp, hệ thống phải quản lý tính duy nhất của IV/counter một cách có kiểm soát.
+The following code illustrates **one encryption using newly generated keys** and decryption after tag verification. For clarity, each run generates **independent** AES-256 and HMAC-SHA256 keys instead of fetching from KMS. Encrypting **only one message per AES key in this example** avoids counter-sequence reuse under the same key; if a single AES key encrypts multiple messages, the system must enforce controlled IV/counter uniqueness.
 
 ```java
 import javax.crypto.Cipher;
@@ -212,10 +212,10 @@ public class AesCtrEtmDemo {
             throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(macKey);
-        mac.update((byte) 1); // Định dạng phiên bản 1
+        mac.update((byte) 1); // Format version 1
         mac.update(ByteBuffer.allocate(4).putInt(aad.length).array());
         mac.update(aad);
-        mac.update(iv); // IV luôn 16 byte ở định dạng này
+        mac.update(iv); // IV is always 16 bytes in this format
         mac.update(ByteBuffer.allocate(4).putInt(ct.length).array());
         mac.update(ct);
         return mac.doFinal();
@@ -271,7 +271,7 @@ public class AesCtrEtmDemo {
         byte[] recovered = decrypt(envelope, aad, encKey, macKey);
         System.out.println(new String(recovered, StandardCharsets.UTF_8));
 
-        // Cố ý sửa ciphertext: HMAC phải từ chối trước bước CTR decrypt.
+        // Intentionally modify ciphertext: HMAC must reject before CTR decrypt.
         byte[] tampered = envelope.ciphertext().clone();
         tampered[0] ^= 0x01;
         try {
@@ -285,121 +285,121 @@ public class AesCtrEtmDemo {
 }
 ```
 
-Chương trình sử dụng `AES/CTR/NoPadding` cùng `HmacSHA256` và bảo vệ cả IV, AAD lẫn ciphertext trong tag. Khi thay đổi một bit ciphertext, xác thực HMAC thất bại **trước khi trả plaintext**.
+The program uses `AES/CTR/NoPadding` with `HmacSHA256` and protects IV, AAD, and ciphertext in the tag. Flipping one bit in ciphertext causes HMAC verification to fail **before returning plaintext**.
 
-Đây là **ví dụ học tập**, chưa phải lớp thư viện hoàn chỉnh. Với ứng dụng thực, cần thiết kế serialization và giới hạn kích thước dữ liệu (bao gồm chống tràn khi xử lý độ dài), bảo vệ byte arrays khỏi chỉnh sửa ngoài ý muốn, xóa bí mật trong bộ nhớ ở mức khả thi, tổ chức quản lý IV duy nhất theo khóa, tránh log plaintext/secret, và có chiến lược lưu/khôi phục khóa. Bản ghi `Envelope` ở ví dụ giữ tham chiếu đến mảng byte có thể sửa; code production nên sao chép và bảo vệ dữ liệu cần bất biến. Ví dụ cũng không xử lý streaming, phân tán hay backup.
+This is an **educational example**, not a complete library layer. Real applications need proper serialization and data size limits (including overflow checks when handling lengths), defensive copying of byte arrays against unintended mutation, clearing secrets in memory where practical, per-key unique IV management, avoiding logging plaintext/secrets, and a key storage/recovery strategy. The `Envelope` record in the example holds references to mutable byte arrays; production code should copy and guard data needing immutability. The example also does not address streaming, distribution, or backups.
 
-Nếu cần mã hóa nhiều bản ghi, **không giữ nguyên một AES key rồi gọi hàm `encrypt` bất tận với IV ngẫu nhiên mà không đánh giá rủi ro va chạm và giới hạn lưu lượng**. Có thể chọn DEK mới cho mỗi bản ghi và bọc DEK bằng KMS, hoặc một cơ chế cấp phát IV/counter được chứng minh không lặp.
+When encrypting multiple records, **do not keep one AES key and call `encrypt` indefinitely with random IVs without assessing collision risk and volume limits**. Either allocate a fresh DEK per record wrapped by KMS, or use a provably non-repeating IV/counter allocator.
 
-## 7. AES-CTR trong kiến trúc KMS/HSM và envelope encryption
+## 7. AES-CTR in KMS/HSM and envelope encryption architectures
 
-Một hệ thống có thể lưu dữ liệu mã hóa CTR bằng **Data Encryption Key (DEK)**, còn **Key Encryption Key (KEK)** dùng để bọc DEK trong **envelope encryption**. KMS/HSM đảm nhiệm quản lý KEK, phân quyền thao tác tạo DEK/mở bọc, xoay vòng, kiểm toán; ứng dụng thực hiện AES-CTR và HMAC trong vùng thực thi được bảo vệ, hoặc dùng API mã hóa của nhà cung cấp nếu phù hợp.
+A system can store CTR-encrypted data using a **Data Encryption Key (DEK)**, while a **Key Encryption Key (KEK)** wraps the DEK in **envelope encryption**. KMS/HSM handles KEK management, authorization for DEK creation/unwrapping, rotation, and auditing; the application executes AES-CTR and HMAC within a protected runtime, or uses provider cryptographic APIs if suitable.
 
-Quy trình minh họa khi mỗi bản ghi có DEK gốc riêng:
+Illustrative flow when each record has its own root DEK:
 
 ```mermaid
 sequenceDiagram
-    participant S as Dịch vụ ứng dụng
+    participant S as Application Service
     participant KMS as KMS/HSM
-    participant DB as Kho lưu trữ
+    participant DB as Storage
     S->>KMS: GenerateDataKey(KEK, encryptionContext)
-    KMS-->>S: rootDEK rõ + wrappedRootDEK + key metadata
-    S->>S: HKDF(rootDEK) -> K_enc, K_mac độc lập theo mục đích
-    S->>S: AES-CTR encrypt với IV mới
+    KMS-->>S: Plaintext rootDEK + wrappedRootDEK + key metadata
+    S->>S: HKDF(rootDEK) -> independent K_enc, K_mac by purpose
+    S->>S: AES-CTR encrypt with fresh IV
     S->>S: HMAC(AAD, IV, ciphertext)
     S->>DB: ciphertext, IV, tag, wrappedRootDEK, schema
-    Note over S: Giảm thời gian lưu rootDEK và khóa con trong bộ nhớ
-    S->>DB: Đọc envelope và kiểm tra quyền ứng dụng
+    Note over S: Minimize lifetime of rootDEK and child keys in memory
+    S->>DB: Read envelope and verify application permissions
     DB-->>S: Metadata + wrappedRootDEK + ciphertext
     S->>KMS: Decrypt/Unwrap(wrappedRootDEK, context)
-    KMS-->>S: rootDEK nếu policy cho phép
-    S->>S: Dẫn xuất lại K_enc/K_mac; kiểm tra HMAC
-    S->>S: Chỉ khi HMAC hợp lệ mới AES-CTR decrypt
+    KMS-->>S: rootDEK if policy allows
+    S->>S: Re-derive K_enc/K_mac; verify HMAC
+    S->>S: Perform AES-CTR decrypt only if HMAC is valid
 ```
 
-Metadata nên có **định dạng/phiên bản giao thức, key ID hoặc tham chiếu KEK khi cần, wrapped DEK, IV, thuật toán, tag và thông tin AAD**. Một số KMS đặt thông tin khóa trong wrapped DEK; cách chọn khóa khi unwrap phải tuân theo API của nhà cung cấp. HKDF cần `salt`/`info` và encoding nhất quán; nếu salt thay đổi theo bản ghi thì phải lưu nó để dẫn xuất lại các khóa con.
+Metadata should include **protocol format/version, key ID or KEK reference when needed, wrapped DEK, IV, algorithm, tag, and AAD info**. Some KMSs embed key info inside the wrapped DEK; key selection on unwrap must follow the provider's API. HKDF requires consistent `salt`/`info` and encoding; if salt varies per record, persist it to re-derive child keys.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- **Phân tách khóa:** KEK có nhiệm vụ bọc DEK; `K_enc` chỉ mã hóa CTR, `K_mac` chỉ HMAC. Không dùng một khóa cho tất cả mục đích.
-- **Phân quyền:** workload được phép ghi có thể gọi API cấp DEK; workload đọc cần quyền unwrap/decrypt; quyền thay policy và hủy KEK thuộc vai trò riêng.
-- **AAD và phạm vi:** đưa `tenantId`, `recordId`, loại dữ liệu và version vào dữ liệu xác thực bằng một định dạng không mơ hồ. Ngoài HMAC, KMS có thể kiểm soát `encryptionContext` khi tạo/mở bọc DEK.
-- **Audit:** ghi ai gọi KMS, key ID/version nào, thao tác gì, lúc nào và kết quả; không log plaintext, DEK rõ, khóa con, tag/IV nếu không cần thiết.
-- **Availability:** nếu KMS không sẵn sàng, unwrap có thể thất bại; chính sách cache phải giới hạn thời gian và phạm vi, không mở rộng quyền hoặc lưu DEK vô thời hạn.
+- **Key separation:** KEK wraps DEKs; `K_enc` only does CTR encryption, `K_mac` only does HMAC. Never use one key for all purposes.
+- **Authorization:** writing workloads can call DEK-issuance APIs; reading workloads need unwrap/decrypt permissions; policy updates and KEK destruction belong to separate roles.
+- **AAD and scope:** include `tenantId`, `recordId`, data type, and version in authenticated data via an unambiguous format. Beyond HMAC, KMS can enforce `encryptionContext` during DEK generation/unwrapping.
+- **Auditing:** record who called KMS, which key ID/version, which operation, when, and outcome; never log plaintext, plaintext DEKs, child keys, or tags/IVs unnecessarily.
+- **Availability:** if KMS is unavailable, unwrapping may fail; caching policies must restrict duration and scope without broadening permissions or storing DEKs indefinitely.
 
-### 7.1. Xoay KEK và xoay DEK không giống nhau
+### 7.1. Rotating KEKs and rotating DEKs are not the same
 
-| Tình huống | Cách xử lý thường gặp | Ảnh hưởng tới CTR ciphertext |
+| Scenario | Common handling | Impact on CTR ciphertext |
 | --- | --- | --- |
-| **Xoay KEK theo lịch** | KMS bọc lại cùng root DEK dưới phiên bản KEK mới (*rewrap*) nếu chính sách cho phép. | Không cần đổi ciphertext nếu root DEK và khóa con không đổi; phải cập nhật metadata/wrapped DEK đúng định dạng. |
-| **Đổi root DEK vì đã lộ hoặc hết vòng đời** | Tạo DEK mới, dẫn xuất khóa con mới và mã hóa + tạo HMAC tag mới (*re-encrypt*). | Phải xử lý lại ciphertext; chỉ rewrap không vô hiệu hóa DEK đã lộ. |
-| **Nghi ngờ IV/counter bị lặp** | Khoanh vùng các bản mã cùng khóa, đánh giá lộ dữ liệu; mã hóa lại với khóa mới và IV mới. | HMAC vẫn hợp lệ không chứng minh plaintext còn bí mật. |
-| **Hủy KEK cũ** | Kiểm tra dữ liệu trực tuyến, bản backup và wrapped DEK vẫn cần KEK đó. | Xóa quá sớm có thể khiến dữ liệu không thể giải mã. |
+| **Scheduled KEK rotation** | KMS rewraps the same root DEK under the new KEK version (*rewrap*) if policy allows. | No need to re-encrypt ciphertext if root DEK and child keys stay unchanged; update metadata/wrapped DEK properly. |
+| **Replacing root DEK due to compromise or end of lifecycle** | Generate new DEK, derive new child keys, and re-encrypt + generate new HMAC tag (*re-encrypt*). | Must reprocess ciphertext; rewrapping alone does not invalidate a leaked DEK. |
+| **Suspected IV/counter collision** | Isolate ciphertexts under the same key, assess exposure; re-encrypt with a new key and fresh IVs. | A valid HMAC does not prove plaintext remained confidential. |
+| **Destroying old KEK** | Check live data, backups, and wrapped DEKs still depending on that KEK. | Deleting too early can render data undecryptable. |
 
-Nếu policy yêu cầu bảo vệ/kiểm tra cả metadata KEK khi rewrap, cần lưu ý **cập nhật authentication tag** tương ứng hoặc dùng cơ chế bảo vệ metadata riêng; thiết kế không nên vô tình gắn một tham chiếu KEK sẽ thay đổi vào AAD bất biến của ciphertext rồi kỳ vọng rewrap hoàn toàn trong suốt.
+If policy requires protecting/checking KEK metadata during rewrap, remember to **update the corresponding authentication tag** or use a separate metadata protection mechanism; designs should not accidentally bind a mutable KEK reference into immutable ciphertext AAD and expect rewrapping to be completely transparent.
 
-## 8. So sánh AES-CTR với một số chế độ khác
+## 8. Comparing AES-CTR with other modes
 
-| Tiêu chí | AES-CTR | AES-GCM | AES-CBC |
+| Criterion | AES-CTR | AES-GCM | AES-CBC |
 | --- | --- | --- | --- |
-| Mã hóa kiểu | Keystream XOR plaintext | Keystream kiểu CTR kết hợp xác thực GCM | Chuỗi các khối phụ thuộc nhau |
-| Độ dài ciphertext | Bằng plaintext, không cần padding | Thông thường bằng plaintext, cộng tag và nonce metadata | Thường cần padding nếu plaintext không đủ khối |
-| Tính toàn vẹn | **Không có sẵn** | **Có tag AEAD** nếu sử dụng và kiểm tra đúng | **Không có sẵn**; cần cơ chế MAC an toàn |
-| Nonce/IV | Cần tránh trùng counter block dưới cùng khóa | Nonce phải duy nhất theo khóa; trùng nonce gây hậu quả nghiêm trọng | IV ngẫu nhiên/không dự đoán theo quy ước CBC an toàn |
-| Xử lý song song / random access | Tốt; xác thực theo chunk cần thiết kế thêm | Có thể xử lý hiệu quả; xác thực chunk phải theo giao thức phù hợp | Mã hóa có phụ thuộc chuỗi, random access hạn chế |
-| Khi nên dùng | Tương thích giao thức CTR, có EtM được thiết kế đúng | **Lựa chọn mặc định thường hợp lý** cho mã hóa dữ liệu ứng dụng có xác thực | Hệ thống tương thích cũ hoặc giao thức yêu cầu CBC với MAC đúng cách |
+| Encryption style | Keystream XOR plaintext | CTR-style keystream combined with GCM authentication | Chained dependent blocks |
+| Ciphertext length | Equal to plaintext, no padding needed | Usually equal to plaintext, plus tag and nonce metadata | Usually requires padding if plaintext is not block-aligned |
+| Integrity | **Not built in** | **Has AEAD tag** when used and verified properly | **Not built in**; requires safe MAC mechanism |
+| Nonce/IV | Must avoid repeating counter blocks under same key | Nonce must be unique per key; reuse has severe consequences | Random/unpredictable IV per safe CBC rules |
+| Parallelism / random access | Good; chunk authentication requires extra design | Efficiently parallelizable; chunk authentication must follow proper protocol | Encryption is chained sequentially, limited random access |
+| When to use | CTR protocol compatibility, with properly designed EtM | **Usually the sensible default** for authenticated application data encryption | Legacy compatibility or protocols specifically requiring CBC with proper MAC |
 
-Bảng chỉ nêu tính chất cấp cao. Lựa chọn thực tế còn phải căn cứ vào cách quản lý khóa, IV/nonce, độ dài bản mã, khả năng của thư viện và nguy cơ thao túng dữ liệu. Nếu API đang hỗ trợ AES-GCM tốt và không có ràng buộc đặc biệt, thường không cần tự xây dựng CTR + HMAC.
+This table states only high-level properties. Real choices must weigh key management, IV/nonce handling, ciphertext length, library capabilities, and tampering risk. If APIs already support AES-GCM well and no special constraint applies, building custom CTR + HMAC is usually unnecessary.
 
-## 9. Tình huống thiết kế: mã hóa đoạn dữ liệu trong kho đối tượng
+## 9. Design scenario: encrypting data slices in object storage
 
-Một dịch vụ quản lý tài liệu lưu các tệp lớn trên object storage. Nhóm thiết kế chọn CTR vì muốn đọc một đoạn dữ liệu không phải giải mã toàn bộ tệp. Các yêu cầu an toàn cần tính:
+A document management service stores large files on object storage. The team selects CTR to read file slices without decrypting the entire file. Security requirements to address:
 
-1. **Chia tệp thành chunk độc lập:** mỗi chunk có `chunkIndex`, IV/counter riêng không trùng theo khóa, ciphertext và tag xác thực riêng, hoặc sử dụng DEK riêng mỗi chunk.
-2. **Ràng buộc AAD:** tối thiểu chứa tenant, file ID, chunk index, version và kích thước hoặc định dạng đã thỏa thuận. Điều này hạn chế tráo đổi chunk giữa tệp/tenant.
-3. **Xác thực trước khi sử dụng:** phải xác minh tag của chunk được đọc, thay vì giải mã CTR rồi trả ngay dữ liệu chưa xác thực cho người dùng.
-4. **Chống rollback:** HMAC hợp lệ không tự ngăn kẻ tấn công thay cả chunk bằng một phiên bản cũ từng hợp lệ. Cần metadata manifest có phiên bản, kiểm soát nhất quán và cơ chế chống phát lại/rollback của hệ thống.
-5. **Quản lý khóa và khôi phục:** lưu wrapped DEK, key reference, phiên bản định dạng và thông tin cần để giải mã khi KEK xoay. Kiểm tra bản backup và quy trình phục hồi.
-6. **Phân quyền và giám sát:** chỉ workload có quyền theo tenant/file mới được phép unwrap; audit thao tác truy cập/giải mã bất thường.
+1. **Split file into independent chunks:** each chunk has its own `chunkIndex`, per-key non-repeating IV/counter, ciphertext, and authentication tag, or uses a distinct DEK per chunk.
+2. **AAD binding:** at minimum include tenant, file ID, chunk index, version, and agreed size or format. This prevents chunk swapping across files/tenants.
+3. **Authenticate before use:** verify the read chunk's tag rather than CTR-decrypting and immediately returning unauthenticated data to the user.
+4. **Anti-rollback:** a valid HMAC alone does not prevent an attacker from replacing an entire chunk with a previously valid older version. Require a versioned metadata manifest, consistency controls, and system anti-replay/rollback checks.
+5. **Key management and recovery:** store wrapped DEK, key reference, format version, and info needed to decrypt after KEK rotation. Test backups and recovery workflows.
+6. **Authorization and monitoring:** only workloads authorized for the tenant/file may unwrap; audit anomalous access/decryption calls.
 
-Nếu không có yêu cầu kỹ thuật buộc sử dụng CTR, một **thiết kế AEAD theo chunk** thường dễ đánh giá bảo mật hơn việc xây riêng nhiều lớp CTR + HMAC. Dù chọn phương án nào, phải thiết kế chống trùng nonce trong toàn bộ thời gian sống của khóa, kể cả khi nhiều node xử lý đồng thời.
+Unless technical constraints mandate CTR, a **chunked AEAD design** is generally easier to evaluate for security than layering custom CTR + HMAC. Either way, ensure no nonce collisions across the entire key lifetime, including under concurrent multi-node processing.
 
-## 10. Sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Tác động | Cách phòng tránh |
+| Mistake | Impact | Prevention |
 | --- | --- | --- |
-| Dùng **cùng khóa AES và cùng IV** cho hai bản ghi. | Keystream tái sử dụng; XOR hai ciphertext làm lộ quan hệ giữa plaintext. | DEK riêng mỗi thông điệp hoặc cấp phát IV/counter duy nhất theo khóa, kiểm soát va chạm. |
-| Dùng IV cố định toàn zero cho các lần mã hóa cùng khóa. | Keystream lặp ngay từ khối đầu. | Không tái sử dụng counter block; không dùng `Random` hoặc timestamp làm nguồn duy nhất. |
-| Cho counter chạy vượt miền được cấp phát, quay vòng hoặc chồng lên vùng khác. | Keystream lặp ngay trong một thông điệp hoặc giữa các thông điệp. | Đặt giới hạn số khối và kiểm tra trước khi xử lý; phân vùng dãy counter giữa các worker. |
-| Dùng AES-CTR thuần để lưu dữ liệu có thể bị chỉnh sửa. | Bit-flipping khiến plaintext bị thay đổi mà không có báo lỗi. | AES-GCM hoặc CTR + EtM với HMAC key riêng; xác minh tag trước decrypt. |
-| Dùng **một khóa byte** cho cả AES-CTR và HMAC. | Không có domain separation, khó đánh giá thiết kế khóa. | Sinh khóa độc lập hoặc dẫn xuất bằng HKDF với nhãn khác nhau. |
-| MAC chỉ ciphertext, bỏ qua IV/AAD/metadata. | Kẻ tấn công có thể thay phần không được xác thực, làm thay đổi ý nghĩa bản rõ. | MAC chính xác mọi trường an ninh liên quan, với định dạng không mơ hồ. |
-| Bỏ qua tag hoặc trả plaintext trước khi xác thực. | Dữ liệu bị sửa có thể đi vào xử lý nghiệp vụ. | Fail closed; verify MAC/tag trước khi dùng plaintext. |
-| Chỉ xoay KEK khi DEK đã lộ. | Kẻ có DEK vẫn giải mã được ciphertext tương ứng. | Tạo DEK mới, re-encrypt và đánh giá phạm vi lộ dữ liệu. |
-| Không lưu IV/metadata phiên bản với ciphertext. | Không giải mã được sau cập nhật hệ thống hoặc chuyển provider. | Ghi envelope có version, IV, keyRef, wrapped DEK, thuật toán, tag và định dạng AAD. |
-| Nghĩ HMAC đã chống được phát lại bản tin cũ. | Bản tin cũ có MAC hợp lệ vẫn được chấp nhận lại. | Gắn version, sequence/timestamp/nonces nghiệp vụ, quy tắc chống replay. |
+| Using **the same AES key and IV** for two records. | Keystream reuse; XORing two ciphertexts reveals relationship between plaintexts. | Per-message DEK or per-key unique IV/counter allocation with collision controls. |
+| Using an all-zero fixed IV across encryptions with the same key. | Keystream repeats from the first block. | Never reuse counter blocks; never rely solely on `Random` or timestamps. |
+| Letting counter exceed its allocated range, wrap around, or overlap another range. | Keystream repeats within a message or across messages. | Enforce block limits and validate before processing; partition counter ranges among workers. |
+| Using raw AES-CTR to store data exposed to tampering. | Bit-flipping alters plaintext silently without errors. | AES-GCM or CTR + EtM with a separate HMAC key; verify tag before decryption. |
+| Using **one key byte array** for both AES-CTR and HMAC. | No domain separation, hard to reason about key security. | Generate independent keys or derive via HKDF with distinct labels. |
+| Computing MAC over ciphertext only, omitting IV/AAD/metadata. | Attacker can alter unauthenticated fields to change plaintext meaning. | MAC all security-relevant fields using an unambiguous format. |
+| Skipping tag checks or returning plaintext before verification. | Tampered data enters business processing. | Fail closed; verify MAC/tag before using plaintext. |
+| Rotating only KEK after DEK exposure. | Anyone holding the DEK can still decrypt matching ciphertexts. | Generate a new DEK, re-encrypt, and assess exposure scope. |
+| Omitting IV/version metadata from ciphertext. | Unable to decrypt after system upgrades or provider changes. | Write an envelope with version, IV, keyRef, wrapped DEK, algorithm, tag, and AAD format. |
+| Assuming HMAC prevents replaying old messages. | Old messages with valid MACs are still accepted again. | Attach versions, sequence/timestamps/business nonces, and replay checks. |
 
-## 11. Checklist trước khi sử dụng AES-CTR
+## 11. Checklist before using AES-CTR
 
-1. **Lý do chọn CTR:** có yêu cầu đặc biệt về liên thông, random access hoặc nền tảng? Có thể dùng AEAD như AES-GCM an toàn và đơn giản hơn không?
-2. **Khóa:** AES key được sinh bằng CSPRNG/KMS, được quản lý đúng mục đích và đủ độ dài theo chính sách chưa?
-3. **Counter block:** định dạng 128 bit, nonce/counter, thứ tự byte và quy tắc tăng có được đặc tả cùng với giới hạn độ dài không?
-4. **Tính duy nhất:** có cách đảm bảo không lặp counter block theo cùng khóa trên mọi instance, restart và bản backup không?
-5. **Xác thực:** IV, ciphertext, AAD, metadata nhạy cảm có được bảo vệ bởi AEAD hoặc Encrypt-then-MAC với khóa MAC riêng không?
-6. **Xử lý lỗi:** hệ thống có từ chối bản mã sửa đổi và không trả plaintext trước khi xác thực thành công không?
-7. **Envelope:** có lưu đủ key reference, wrapped DEK, IV, tag, format version và dữ liệu cần dẫn xuất khóa để đọc lịch sử không?
-8. **IAM/KMS:** workload có quyền tối thiểu, tách nhiệm vụ xoay/xóa với thao tác giải mã và có audit không?
-9. **Rotation:** hiểu rõ khi nào rewrap KEK đủ, khi nào phải tạo DEK mới rồi re-encrypt không?
-10. **Khôi phục/hủy:** đã thử đọc dữ liệu từ backup và xác định được mọi bản sao khóa trước khi hủy chưa?
+1. **Rationale for CTR:** is there a specific requirement for interoperability, random access, or platform? Would AEAD like AES-GCM be safer and simpler?
+2. **Keys:** is the AES key generated by CSPRNG/KMS, managed for its dedicated purpose, and of policy-approved length?
+3. **Counter block:** are the 128-bit format, nonce/counter layout, byte order, increment rule, and length limits specified?
+4. **Uniqueness:** is non-repeating counter-block behavior guaranteed per key across all instances, restarts, and backups?
+5. **Authentication:** are IV, ciphertext, AAD, and sensitive metadata protected by AEAD or Encrypt-then-MAC with a separate MAC key?
+6. **Error handling:** does the system reject modified ciphertext and avoid returning plaintext before verification succeeds?
+7. **Envelope:** are key reference, wrapped DEK, IV, tag, format version, and key-derivation info stored to read historical data?
+8. **IAM/KMS:** do workloads have least privilege, separation of rotation/deletion duties from decryption, and auditing?
+9. **Rotation:** is it clear when KEK rewrap suffices versus when generating a new DEK and re-encrypting is required?
+10. **Recovery/destruction:** has reading backup data been tested and all key copies inventoried before destruction?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao AES-CTR dùng phép **AES encryption** ở cả chiều mã hóa lẫn giải mã? Vai trò của XOR là gì?
-2. Plaintext dài 37 byte cần bao nhiêu counter block? Ciphertext dài bao nhiêu byte nếu chỉ dùng CTR thuần?
-3. Điều gì xảy ra nếu hai bản mã sử dụng cùng khóa và IV? Vì sao có thể tính `C1 XOR C2 = P1 XOR P2`?
-4. Vì sao kẻ tấn công có thể sửa plaintext giải mã khi CTR không kèm xác thực? Encrypt-then-MAC phải kiểm tra theo thứ tự nào?
-5. Trong thiết kế envelope encryption, trường hợp nào chỉ cần rewrap root DEK và trường hợp nào phải re-encrypt dữ liệu?
-6. Một file có thể đọc theo chunk bằng CTR thì có thể bỏ qua xác thực cả file hoặc từng chunk không? Vì sao?
-7. Một hệ thống sử dụng counter 32 bit trong cấu trúc IV 96+32 cần kiểm soát điều gì khi xử lý dữ liệu lớn hoặc sau khi worker khởi động lại?
+1. Why does AES-CTR use the **AES encryption** primitive in both encryption and decryption directions? What is the role of XOR?
+2. How many counter blocks does a 37-byte plaintext require? How many bytes long is the ciphertext if using raw CTR?
+3. What happens if two ciphertexts use the same key and IV? Why can `C1 XOR C2 = P1 XOR P2` be computed?
+4. Why can an attacker alter decrypted plaintext when CTR lacks authentication? In what order must Encrypt-then-MAC verify?
+5. In an envelope encryption design, when is only rewrapping the root DEK sufficient and when must data be re-encrypted?
+6. If a file can be read in chunks using CTR, can whole-file or per-chunk authentication be skipped? Why or why not?
+7. What must a system using a 32-bit counter in a 96+32 IV layout control when handling large data or after a worker restarts?
 
-**Ghi nhớ:** AES-CTR là chế độ mã hóa đối xứng nhanh, song song tốt và không cần padding, nhưng bảo mật của nó phụ thuộc quyết định vào **không trùng counter block dưới cùng khóa**. CTR tự thân **không bảo vệ tính toàn vẹn**. Khi thiết kế hệ thống bảo vệ dữ liệu lâu dài, hãy ưu tiên AEAD hoặc kết hợp CTR với cơ chế xác thực an toàn, đồng thời quản lý DEK/KEK, phân quyền, kiểm toán, rotation và khả năng khôi phục xuyên suốt vòng đời khóa.
+**Key takeaway:** AES-CTR is a fast, highly parallelizable symmetric encryption mode that requires no padding, but its security depends critically on **non-repeating counter blocks under the same key**. CTR by itself **does not protect integrity**. When designing long-term data protection systems, prefer AEAD or pair CTR with a safe authentication scheme while managing DEKs/KEKs, access control, auditing, rotation, and recoverability across the full key lifecycle.

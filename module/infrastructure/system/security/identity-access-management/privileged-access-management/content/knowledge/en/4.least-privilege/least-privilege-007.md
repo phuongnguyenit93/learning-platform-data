@@ -1,249 +1,249 @@
-# Permission theo action
+# Action-Based Permissions
 
-## 1. Permission theo action là gì?
+## 1. What Are Action-Based Permissions?
 
-**Permission theo action** là cách mô tả và kiểm tra quyền dựa trên hành động cụ thể mà một danh tính muốn thực hiện. Thay vì chỉ hỏi người dùng có phải “quản trị viên” hay không, hệ thống xác định người dùng có được thực hiện một thao tác trên một tài nguyên, trong những điều kiện nhất định hay không.
+**Action-based permission** is the approach of describing and checking authorization based on the specific action an identity wants to perform. Rather than merely asking whether a user is an "administrator," the system determines whether the user is allowed to perform an operation on a resource under specific conditions.
 
-Ví dụ, một kỹ sư được phép xem trạng thái và khởi động lại dịch vụ thanh toán trên máy chủ được giao. Quyền đó không mặc nhiên bao gồm sửa cấu hình dịch vụ, đọc credential, tạo người dùng hoặc khởi động lại mọi dịch vụ khác.
+For example, an engineer is allowed to view status and restart the payment service on an assigned server. That permission does not implicitly include editing service config, reading credentials, creating users, or restarting all other services.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), action là một đơn vị quan trọng để áp dụng least privilege. Nó giúp chuyển nhu cầu quản trị thành những khả năng có thể cấp, thực thi, quan sát và thu hồi.
+In Privileged Access Management (PAM), action is a critical unit for applying least privilege. It helps translate administrative needs into capabilities that can be granted, enforced, observed, and revoked.
 
-Bài học trong chương Least privilege giúp người học:
+This lesson in the Least privilege chapter helps learners:
 
-- Phân biệt action với vai trò, endpoint, câu lệnh và phương thức HTTP.
-- Thiết kế permission theo danh tính, action, tài nguyên và điều kiện.
-- Quản lý tham số, quyền phụ thuộc và các đường tác động gián tiếp.
-- Kết hợp action với JIT, JEA, vault và giám sát phiên.
-- Kiểm chứng ranh giới quyền và quản lý thay đổi danh mục action.
+- Distinguish actions from roles, endpoints, commands, and HTTP methods.
+- Design permissions by identity, action, resource, and condition.
+- Manage parameters, dependent permissions, and indirect impact paths.
+- Combine actions with JIT, JEA, vault, and session monitoring.
+- Verify permission boundaries and manage action catalog changes.
 
-Các tên action trong bài là quy ước minh họa, không phải tên quyền có thể áp dụng trực tiếp cho mọi hệ điều hành, cloud hoặc sản phẩm PAM.
+Action names in this lesson are illustrative conventions, not permission names directly applicable to every OS, cloud, or PAM product.
 
-## 2. Một permission cần nhiều hơn tên action
+## 2. A Permission Needs More Than an Action Name
 
-Một action mô tả **việc gì được thực hiện**. Một permission hoàn chỉnh cần xác định thêm **ai**, **trên tài nguyên nào** và **trong điều kiện nào**.
+An action describes **what is performed**. A complete permission must also specify **who**, **on which resource**, and **under what conditions**.
 
-Có thể dùng mô hình khái niệm sau:
+Use the following conceptual model:
 
 ```text
-Quyết định truy cập =
-    đánh giá chính sách(
-        danh tính,
+Access decision =
+    evaluate_policy(
+        identity,
         action,
-        tài nguyên,
-        tham số liên quan,
-        ngữ cảnh
+        resource,
+        relevant_parameters,
+        context
     )
 ```
 
-Mô hình này không quy định thuật toán kết hợp chính sách của một sản phẩm. Khi triển khai, phải hiểu cách hệ thống đích xử lý quyền gán trực tiếp, quyền kế thừa, điều kiện và các giới hạn khác.
+This model does not dictate a specific product's policy-combining algorithm. On implementation, understand how the target system processes direct permissions, inherited permissions, conditions, and other constraints.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| Danh tính | Ai thực hiện hoặc yêu cầu tác vụ? | Tài khoản quản trị cá nhân của kỹ sư trực |
-| Action | Hành động nào được yêu cầu? | `service.restart` |
-| Tài nguyên | Đối tượng nào bị tác động? | Dịch vụ `payment-api` trên `prod-app-03` |
-| Tham số | Hành động được phép biến thiên đến đâu? | Chỉ đúng dịch vụ, không cho chọn chương trình tùy ý |
-| Ngữ cảnh | Điều kiện nào phải được đáp ứng? | Ticket còn hiệu lực, thời hạn kích hoạt, thiết bị phù hợp |
-| Bằng chứng | Cần ghi nhận điều gì? | Người yêu cầu, quyết định, đích, kết quả và thu hồi |
+| Identity | Who executes or requests the task? | Personal admin account of on-call engineer |
+| Action | Which action is requested? | `service.restart` |
+| Resource | Which object is impacted? | `payment-api` service on `prod-app-03` |
+| Parameters | How far can the action vary? | Only that exact service; no arbitrary program selection |
+| Context | Which conditions must be met? | Active ticket, activation window, compliant device |
+| Evidence | What must be recorded? | Requester, decision, target, result, and revocation |
 
-Hai permission cùng có action `service.restart` vẫn khác nhau nếu một quyền chỉ áp dụng cho một dịch vụ còn quyền kia áp dụng cho mọi máy production.
+Two permissions sharing action `service.restart` still differ if one applies only to a single service while the other applies to all production machines.
 
-Tên action có vẻ hẹp cũng chưa đủ. Nếu một action nhận tham số cho phép chọn script bất kỳ, nó có thể tạo khả năng rộng hơn nhiều so với tên gọi.
+A narrow-sounding action name is also insufficient. If an action takes a parameter allowing selection of any script, it can create capability far broader than its name suggests.
 
-## 3. Phân biệt action với các khái niệm dễ nhầm
+## 3. Distinguishing Actions from Easily Confused Concepts
 
-### 3.1. Action và vai trò
+### 3.1. Action and Role
 
-Vai trò thường gom nhiều permission phục vụ một nhóm nhiệm vụ. Action mô tả một khả năng cụ thể bên trong tập quyền đó.
+Roles typically group multiple permissions serving a set of tasks. An action describes one specific capability inside that permission set.
 
-Ví dụ, vai trò `PaymentOperator` có thể chứa:
+For example, role `PaymentOperator` might contain:
 
 - `service.readStatus`.
 - `service.readOperationalLogs`.
 - `service.restart`.
 
-Tuy nhiên, tên vai trò không chứng minh nó chỉ chứa ba action này, cũng không xác định tài nguyên được áp dụng. Cần xem nội dung và phạm vi của vai trò.
+However, the role name does not prove it contains only these three actions, nor does it identify the target resources. Inspect the role's actual contents and scope.
 
-Tổ chức có thể dùng RBAC để gán permission theo vai trò và dùng điều kiện để giới hạn thêm. Permission theo action không bắt buộc phải loại bỏ mô hình vai trò.
+Organizations can use RBAC to assign permissions by role and use conditions to further restrict them. Action-based permissions do not require discarding role models.
 
-### 3.2. Action và endpoint API
+### 3.2. Action and API Endpoint
 
-Một endpoint có thể phục vụ một hoặc nhiều thao tác. Ngược lại, nhiều endpoint hoặc phiên bản API có thể thực hiện cùng một hành vi nghiệp vụ.
+One endpoint can serve one or multiple operations. Conversely, multiple endpoints or API versions can execute the same business behavior.
 
-Cần có ánh xạ rõ từ yêu cầu thực tế sang action được kiểm tra. Nếu API cũ và API mới đều sửa cấu hình, cả hai phải tuân theo giới hạn tương ứng. Chỉ bảo vệ một đường giao diện sẽ để lại đường truy cập khác.
+Maintain clear mapping from real requests to checked actions. If legacy and new APIs both modify configuration, both must obey corresponding limits. Protecting only one UI path leaves another access path open.
 
-Phương thức HTTP không đủ để quyết định quyền. Một yêu cầu có thể mang tên “xem” nhưng gọi thành phần làm thay đổi trạng thái; một thao tác dùng cùng phương thức có thể có mức tác động rất khác nhau.
+HTTP methods are insufficient for authorization decisions. A request named "view" could call a component that mutates state; operations using the same HTTP method can have vastly different impact levels.
 
-### 3.3. Action và câu lệnh quản trị
+### 3.3. Action and Administrative Command
 
-Một câu lệnh có thể cho phép nhiều hành vi tùy tham số, cấu hình, đường dẫn và thành phần được gọi. Việc cho phép một tên chương trình không bảo đảm đã giới hạn được action nghiệp vụ.
+One command can enable many behaviors depending on arguments, configs, paths, and invoked components. Permitting a program name does not guarantee the business action is bounded.
 
-Ví dụ, tác vụ “khởi động lại dịch vụ đã chỉ định” khác với việc cho phép chạy một công cụ quản trị hệ thống với mọi tham số. Nếu người gọi còn sửa được script hoặc cấu hình mà tác vụ sử dụng, phạm vi quyền có thể rộng hơn dự kiến.
+For instance, "restart the designated service" differs from permitting execution of a system admin tool with arbitrary arguments. If the caller can also edit scripts or configs used by the task, permission scope can exceed expectations.
 
-### 3.4. Action và xác thực
+### 3.4. Action and Authentication
 
-Xác thực trả lời người gọi là ai hoặc đang kiểm soát phương tiện xác thực nào. Phân quyền theo action quyết định người đó được làm gì trong yêu cầu cụ thể.
+Authentication answers who the caller is or which auth factor they control. Action-based authorization decides what that person can do in a specific request.
 
-MFA, ticket và phê duyệt có thể là điều kiện cấp quyền. Chúng không tự giới hạn tập action sau khi một phiên toàn quyền đã được mở.
+MFA, tickets, and approvals can serve as grant conditions. They do not themselves constrain actions once a full-privilege session has been opened.
 
-### 3.5. Action và kết quả nghiệp vụ
+### 3.5. Action and Business Outcome
 
-Một nhiệm vụ như “khôi phục dịch vụ” có thể cần nhiều action. Cần phân rã thành các bước và nhận diện bước nào bắt buộc, bước nào chỉ là tiện ích của công cụ.
+A task like "recover service" may require several actions. Break it down into steps and identify which steps are mandatory versus mere tool conveniences.
 
-Nếu một công cụ tự tải metadata trước khi thực hiện thay đổi, hãy xác định dữ liệu tối thiểu mà nó cần đọc. Không mặc nhiên cấp quyền đọc toàn bộ môi trường để làm cho một công cụ hoạt động.
+If a tool automatically loads metadata before applying a change, determine the minimum data it needs to read. Do not grant read access to the entire environment just to make a tool work.
 
-## 4. Thiết kế danh mục action
+## 4. Designing an Action Catalog
 
-### 4.1. Đặt tên theo đối tượng và hành vi
+### 4.1. Naming by Object and Behavior
 
-Một quy ước như `đối_tượng.hành_động` giúp người duyệt hiểu ý nghĩa, ví dụ `service.restart` hoặc `identity.grantRole`. Quan trọng hơn quy ước tên là mô tả hành vi thực tế.
+A convention like `object.action` helps approvers understand intent, such as `service.restart` or `identity.grantRole`. More important than naming conventions is describing actual behavior.
 
-Một action cần có:
+An action needs:
 
-- Mục đích và tác động được phép.
-- Loại tài nguyên và cách xác định phạm vi.
-- Tham số được nhận và giới hạn của chúng.
-- Quyền hoặc thao tác phụ thuộc.
-- Dữ liệu có thể được trả về.
-- Bằng chứng có thể thu thập.
-- Chủ sở hữu chịu trách nhiệm khi hành vi thay đổi.
+- Purpose and allowed impact.
+- Resource type and how scope is determined.
+- Accepted parameters and their bounds.
+- Dependent permissions or operations.
+- Data that may be returned.
+- Collectibles for evidence.
+- An owner accountable when behavior changes.
 
-### 4.2. Danh mục minh họa cho vận hành dịch vụ
+### 4.2. Illustrative Catalog for Service Operations
 
-| Action | Hành vi dự kiến | Giới hạn cần chú ý |
+| Action | Intended behavior | Limits to watch |
 | --- | --- | --- |
-| `service.readStatus` | Xem trạng thái vận hành | Không trả về secret hoặc cấu hình nhạy cảm ngoài nhu cầu |
-| `service.readOperationalLogs` | Đọc phần log phục vụ nhiệm vụ | Giới hạn dịch vụ, nội dung và khoảng thời gian |
-| `service.restart` | Khởi động lại đúng dịch vụ | Không cho chọn dịch vụ hoặc chương trình ngoài phạm vi |
-| `service.updateApprovedConfig` | Thay cấu hình đã xác định | Giới hạn trường, giá trị và trạng thái trước thay đổi |
-| `service.deployVersion` | Triển khai phiên bản phù hợp quy trình | Kiểm soát nguồn, phiên bản và quyền của workload |
-| `identity.grantRole` | Thay quyền của danh tính | Phân tách với thao tác vận hành thông thường |
-| `secret.read` | Lấy hoặc xem một bí mật | Có thể mở đường tới quyền của danh tính khác |
-| `audit.changeRetention` | Thay chính sách lưu bằng chứng | Không gom vào vai trò thao tác trên ứng dụng |
+| `service.readStatus` | View operational status | Do not return secrets or out-of-need sensitive config |
+| `service.readOperationalLogs` | Read task-relevant logs | Restrict service, content, and time window |
+| `service.restart` | Restart exact service | Do not allow picking out-of-scope services or programs |
+| `service.updateApprovedConfig` | Change defined config | Constrain fields, values, and pre-change state |
+| `service.deployVersion` | Deploy version per process | Control source, version, and workload permissions |
+| `identity.grantRole` | Modify identity permissions | Separate from routine operational tasks |
+| `secret.read` | Fetch or view a secret | May open paths to another identity's privileges |
+| `audit.changeRetention` | Modify evidence retention policy | Do not bundle into application operations roles |
 
-Các action trong bảng không có cùng mức rủi ro. Việc đọc secret có thể tạo đặc quyền rất cao; triển khai mã có thể dẫn tới sử dụng quyền của ứng dụng; thay chính sách audit có thể làm giảm khả năng điều tra.
+Actions in the table do not carry equal risk. Reading secrets can yield very high privilege; deploying code can lead to using application privileges; altering audit policies can impair investigation capabilities.
 
-### 4.3. Chọn độ chi tiết có thể vận hành
+### 4.3. Choosing Operable Granularity
 
-Action quá rộng như `system.manage` khó giải thích phạm vi. Danh mục quá vụn, tách những khác biệt không ảnh hưởng chính sách, có thể làm tăng gánh nặng quản lý mà không tăng khả năng kiểm soát.
+Overly broad actions like `system.manage` make scope hard to explain. An overly fragmented catalog, splitting distinctions irrelevant to policy, increases management overhead without increasing control.
 
-Một action nên đủ rõ để chủ tài nguyên hiểu tác động, người duyệt đánh giá nhu cầu và điểm thực thi phân biệt được với hành vi khác. Có thể dùng tham số được kiểm soát thay vì tạo tên action mới cho từng máy.
+An action should be clear enough for resource owners to grasp impact, approvers to judge need, and enforcement points to distinguish from other behaviors. Controlled parameters can be used instead of creating new action names for every host.
 
-Không nên tạo một action mang tên hẹp nếu cơ chế đích vẫn chỉ cấp shell toàn quyền. Khi chưa thực thi được giới hạn, phải mô tả rõ khoảng trống và phần quyền rộng còn lại.
+Do not invent narrow-named actions if the target mechanism still grants a full-privilege shell. When enforcement is not yet achieved, document the gap and remaining broad permissions clearly.
 
-## 5. Gắn action với đúng tài nguyên
+## 5. Binding Actions to Exact Resources
 
-### 5.1. Xác định tài nguyên từ dữ liệu đáng tin cậy
+### 5.1. Identifying Resources from Trustworthy Data
 
-Yêu cầu có thể chứa tên máy, mã dịch vụ hoặc mã tài nguyên. Hệ thống cần đối chiếu chúng với tài nguyên thực tế trước khi phân quyền và thực hiện.
+Requests may carry hostnames, service codes, or resource IDs. The system must match them against real resources before authorizing and executing.
 
-Không chỉ dựa vào một trường do người gọi tự khai như “môi trường thử nghiệm”. Tài nguyên thực tế có thể thuộc production hoặc ánh xạ sang một đối tượng khác.
+Do not rely solely on a caller-declared field like "test environment." The actual resource might reside in production or resolve to another object.
 
-Nếu tên có thể được đổi hoặc tái sử dụng, cần cân nhắc định danh ổn định và cách xử lý vòng đời tài nguyên. Một phê duyệt cho dịch vụ cũ không nên tự trở thành phê duyệt cho mọi đối tượng mới dùng lại tên đó.
+If names can be renamed or reused, consider stable identifiers and resource lifecycle handling. Approval for an old service must not become approval for any new object reusing that name.
 
-### 5.2. Phạm vi theo nhãn và thuộc tính
+### 5.2. Scoping by Labels and Attributes
 
-Một chính sách có thể cho phép action trên tài nguyên có nhãn ứng dụng hoặc môi trường phù hợp. Khi đó, quyền sửa nhãn là một phần của mô hình bảo mật.
+A policy can permit actions on resources carrying matching application or environment labels. Then, permission to edit labels is part of the security model.
 
-Nếu người dùng tự sửa được thuộc tính quyết định phạm vi, họ có thể đưa tài nguyên khác vào tập được phép. Cần xác định ai quản lý thuộc tính và cách thay đổi được kiểm tra.
+If users can edit scope-determining attributes themselves, they can bring other resources into the allowed set. Identify who manages attributes and how changes are checked.
 
-### 5.3. Tài nguyên cha và quyền kế thừa
+### 5.3. Parent Resources and Inherited Permissions
 
-Một permission hẹp ở cấp tài nguyên có thể cùng tồn tại với quyền rộng ở cấp dự án, nhóm hoặc tổ chức. Quyền hiệu lực phải được tính từ các nguồn liên quan theo cơ chế của nền tảng.
+A narrow resource-level permission can coexist with broad permissions at project, group, or organization levels. Effective permissions must be computed from relevant sources per platform mechanics.
 
-Không suy ra rằng thêm một vai trò hẹp sẽ tự giảm quyền rộng đã có. Việc thu hẹp thường cần xử lý quyền cũ và đường chuyển sang danh tính khác.
+Do not infer that adding a narrow role removes pre-existing broad permissions. Narrowing usually requires handling legacy grants and paths to assume other identities.
 
-### 5.4. Action trên tài nguyên chưa tồn tại
+### 5.4. Actions on Non-Existent Resources
 
-Với thao tác tạo mới, hệ thống cần kiểm soát nơi được tạo, loại đối tượng, cấu hình và các quyền mà đối tượng mới có thể nhận. Chỉ kiểm tra “được tạo tài nguyên” là chưa đủ nếu người gọi được gắn một danh tính rất mạnh hoặc cấu hình quan hệ tin cậy tùy ý.
+For creation operations, control where objects are created, object types, configs, and permissions new objects may receive. Checking only "may create resource" is insufficient if the caller can attach a very strong identity or set arbitrary trust relationships.
 
-Cần xem cả quyền quản lý đối tượng sau khi tạo và khả năng đối tượng đó ảnh hưởng tài nguyên khác.
+Consider post-creation management rights and whether that object can affect other resources.
 
-## 6. Kiểm soát tham số, phụ thuộc và hiệu ứng gián tiếp
+## 6. Controlling Parameters, Dependencies, and Indirect Effects
 
-### 6.1. Tham số là một phần của ranh giới quyền
+### 6.1. Parameters Are Part of the Permission Boundary
 
-Các tham số nhạy cảm có thể gồm tên dịch vụ, đường dẫn, tài nguyên đích, danh tính thực thi, trường cấu hình và phạm vi dữ liệu. Hệ thống cần kiểm tra chúng theo cấu trúc và tập giá trị được phép.
+Sensitive parameters can include service names, paths, target resources, execution identities, config fields, and data ranges. Validate them by structure and permitted value sets.
 
-Ví dụ, action `service.restart` không nên cho người gọi tùy chọn một script để thực thi dưới quyền quản trị. Một tác vụ đổi cấu hình không nên cho thay cả cấu hình xác thực nếu nhiệm vụ chỉ cho đổi giới hạn xử lý.
+For example, `service.restart` should not let callers pick an arbitrary script to run with admin rights. A config-change task should not allow altering authentication config if the task only permits changing concurrency limits.
 
-### 6.2. Quyền phụ thuộc cần được giải thích riêng
+### 6.2. Dependent Permissions Must Be Justified Separately
 
-Một thao tác có thể cần đọc metadata, khóa đối tượng hoặc kiểm tra phiên bản trước khi thay đổi. Các quyền phụ thuộc phải được giới hạn theo nhu cầu và ghi nhận trong thiết kế.
+An operation may need to read metadata, lock objects, or check versions prior to change. Dependent permissions must be bounded to need and documented in design.
 
-Khi thiếu quyền, nên xác định bước thất bại và nguyên nhân. Việc cấp `*` để vượt lỗi có thể mở thêm cả những khả năng không liên quan, bao gồm quản trị danh tính và bằng chứng.
+When permissions are lacking, identify the failing step and root cause. Granting `*` to bypass errors can open unrelated capabilities, including identity and evidence administration.
 
-### 6.3. Thay đổi cấu hình và mã có thể dẫn tới thực thi đặc quyền
+### 6.3. Config and Code Changes Can Lead to Privileged Execution
 
-Quyền sửa script, pipeline hoặc mã ứng dụng có thể cho phép tác động bằng danh tính của thành phần sẽ chạy mã đó. Vì vậy, action “cập nhật cấu hình” hoặc “triển khai” cần được đánh giá theo mức ảnh hưởng thực tế.
+Permissions to edit scripts, pipelines, or app code can enable acting under the identity of the component executing that code. Thus, "update config" or "deploy" actions must be assessed by actual impact.
 
-Tương tự, quyền đọc credential có thể dẫn tới action của tài khoản sở hữu credential. Permission theo action phải xem các đường này, thay vì chỉ giới hạn API mà người dùng gọi trực tiếp.
+Similarly, secret-reading permissions can lead to actions of the credential-owning account. Action-based permissions must account for these paths, not just the API a user calls directly.
 
-### 6.4. Gọi tác vụ qua một dịch vụ trung gian
+### 6.4. Invoking Tasks via an Intermediary Service
 
-Một dịch vụ có thể chạy với danh tính mạnh hơn người yêu cầu. Trước khi dùng quyền của mình để xử lý, dịch vụ cần kiểm tra người yêu cầu được phép gọi action trên tài nguyên đó.
+A service may run under a stronger identity than the requester. Before using its privileges to process, the service must verify the requester is allowed to invoke that action on that resource.
 
-Hệ thống cũng phải ràng buộc yêu cầu đã được duyệt với đúng tài nguyên và tham số khi thực hiện. Nếu kiểm tra một tài nguyên nhưng sau đó thực thi trên đích do người gọi thay đổi, ranh giới quyền có thể bị phá vỡ.
+The system must also bind the approved request to the exact resource and parameters at execution. Checking one resource while executing on a caller-altered target breaks the permission boundary.
 
-Bằng chứng nên giữ cả danh tính người yêu cầu và danh tính thực thi. Chỉ ghi tên tài khoản dịch vụ sẽ làm mất thông tin ai đã khởi tạo tác vụ đặc quyền.
+Evidence should retain both requester identity and execution identity. Logging only the service account name loses visibility into who initiated the privileged task.
 
-## 7. Thực thi permission tại nơi có thể chặn hành động
+## 7. Enforcing Permissions Where Actions Can Be Blocked
 
-### 7.1. Kiểm tra trước khi tạo tác động
+### 7.1. Check Before Creating Impact
 
-Điểm xử lý yêu cầu cần xác định danh tính, action, tài nguyên và điều kiện trước khi thực hiện hành vi được bảo vệ. Việc ghi nhận một yêu cầu đã bị từ chối không có giá trị ngăn chặn nếu thay đổi đã được thực hiện trước đó.
+Request handlers must verify identity, action, resource, and conditions prior to executing protected behavior. Logging a denied request holds no preventive value if the change already happened beforehand.
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Nhận yêu cầu và xác minh danh tính.
-Xác định action chuẩn từ thao tác được hỗ trợ.
-Đối chiếu tài nguyên và kiểm tra tham số.
-Đánh giá quyền hiệu lực cùng điều kiện.
-Nếu không được cho phép: từ chối và ghi lý do phù hợp.
-Nếu được cho phép: thực hiện đúng thao tác đã kiểm tra.
-Ghi kết quả, danh tính yêu cầu và danh tính thực thi.
+Receive request and verify identity.
+Resolve canonical action from supported operations.
+Match resource and validate parameters.
+Evaluate effective permissions and conditions.
+If not permitted: deny and log appropriate reason.
+If permitted: execute exact checked operation.
+Record outcome, requester identity, and execution identity.
 ```
 
-Đây là mô tả hành vi, không phải mã triển khai. Trong hệ thống thực tế, việc kiểm tra và thao tác cần được thiết kế để tránh thay đổi đối tượng hoặc điều kiện giữa hai bước theo cách vượt quyền.
+This describes behavior, not implementation code. In real systems, checks and operations must avoid object or condition changes between steps in ways that bypass authorization.
 
-### 7.2. Mặc định từ chối và action không được nhận diện
+### 7.2. Default Deny and Unrecognized Actions
 
-Một đường xử lý chưa có ánh xạ action rõ ràng không nên được mặc nhiên cho phép chỉ vì người dùng đã đăng nhập. Action mới, endpoint mới và phiên bản API mới cần đi qua quy trình thiết kế quyền.
+A processing path lacking an explicit action mapping should not be allowed by default merely because the user logged in. New actions, new endpoints, and new API versions must go through permission design.
 
-Mặc định từ chối phải được cấu hình và kiểm chứng trong cơ chế thực thi. Việc không liệt kê một action trong tài liệu không bảo đảm nền tảng sẽ chặn nó, nhất là khi danh tính còn quyền từ nguồn khác.
+Default deny must be configured and verified at enforcement mechanisms. Omitting an action from documentation does not guarantee the platform blocks it, especially when an identity holds permissions from other sources.
 
-### 7.3. Nhiều giao diện phải dùng cùng ranh giới
+### 7.3. Multiple Interfaces Must Share Boundaries
 
-Console, CLI, SDK và tác vụ tự động có thể dẫn tới cùng hành vi. Các đường đó cần tuân theo phân quyền phù hợp, kể cả khi giao diện người dùng đã ẩn thao tác.
+Console, CLI, SDK, and automated tasks can trigger identical behavior. Those paths must obey consistent authorization, even if the UI hides the action.
 
-Với máy chủ, proxy hoặc agent PAM có thể kiểm soát một phần luồng quản trị. Hệ điều hành hoặc ứng dụng vẫn cần thực thi giới hạn tại đích. Nếu người dùng có credential cho đường kết nối trực tiếp, phải kiểm soát cả đường đó.
+For servers, PAM proxies or agents can control part of the admin flow. The OS or application still needs target-side enforcement. If users hold credentials for direct connection paths, control those paths too.
 
-### 7.4. Bằng chứng không thay cho kiểm soát ngăn chặn
+### 7.4. Evidence Does Not Replace Preventive Controls
 
-Log và bản ghi phiên giúp hiểu ai làm gì. Chúng không tự giới hạn action nếu tài khoản phía sau có toàn quyền và không có lớp thực thi bổ sung.
+Logs and session recordings show who did what. They do not constrain actions if the underlying account holds full privileges without an additional enforcement layer.
 
-Một action được ghi rõ trong ticket cũng không tự hạn chế shell quản trị. Cần chứng minh nơi nào ngăn hành động ngoài ticket hoặc ghi rõ phần quyền rộng còn tồn tại.
+Writing an action clearly in a ticket does not constrain an admin shell either. Prove where out-of-ticket actions are blocked or clearly document remaining broad permissions.
 
-## 8. Ví dụ xuyên suốt: vận hành dịch vụ thanh toán
+## 8. End-to-End Example: Operating the Payment Service
 
-### 8.1. Nhiệm vụ
+### 8.1. Task
 
-Kỹ sư Lan xử lý sự cố của `payment-api` trên `prod-app-03`, gắn với ticket `INC-6284`. Lan cần xem trạng thái, đọc phần log phục vụ chẩn đoán và khởi động lại đúng dịch vụ nếu cần.
+Engineer Lan handles an incident on `payment-api` on `prod-app-03`, linked to ticket `INC-6284`. Lan needs to view status, read diagnostic logs, and restart that exact service if needed.
 
-Nhóm vận hành trước đây có quyền quản trị toàn máy. Thiết kế mới phân rã nhiệm vụ thành ba action với phạm vi rõ ràng.
+Operations previously held host-wide admin permissions. The new design decomposes the task into three clearly scoped actions.
 
-| Action | Tài nguyên và dữ liệu | Điều kiện minh họa |
+| Action | Resource and data | Illustrative conditions |
 | --- | --- | --- |
-| `service.readStatus` | Trạng thái của `payment-api` trên `prod-app-03` | Danh tính đúng nhóm nhiệm vụ |
-| `service.readOperationalLogs` | Phần log được phép của cùng dịch vụ | Giới hạn nội dung và khoảng thời gian |
-| `service.restart` | Đúng dịch vụ trên đúng máy | Kích hoạt theo ticket trong thời hạn cho phép |
+| `service.readStatus` | Status of `payment-api` on `prod-app-03` | Identity in task-assigned group |
+| `service.readOperationalLogs` | Allowed logs of the same service | Content and time-range limits |
+| `service.restart` | Exact service on exact host | Activated per ticket within allowed window |
 
-Lan không được nhận thêm quyền quản lý danh tính, đọc mọi secret hoặc đổi chính sách lưu bằng chứng chỉ vì tham gia xử lý sự cố.
+Lan receives no extra rights to manage identities, read all secrets, or alter evidence retention policies merely by participating in incident response.
 
-### 8.2. Mô hình permission
+### 8.2. Permission Model
 
-Đoạn JSON sau mô tả ý định chính sách. Đây là **mô hình minh họa**, không phải cấu hình tương thích trực tiếp với một sản phẩm PAM hoặc hệ điều hành. Tên trường và action phải được ánh xạ sang cơ chế thực thi thực tế.
+The JSON below expresses policy intent. This is an **illustrative model**, not configuration directly compatible with a PAM product or OS. Field and action names must be mapped to actual enforcement mechanisms.
 
 ```json
 {
@@ -279,200 +279,200 @@ Lan không được nhận thêm quyền quản lý danh tính, đọc mọi sec
 }
 ```
 
-Các thời lượng 20 và 30 phút chỉ là giả định của ví dụ. Thời lượng kích hoạt và phạm vi đọc log cần được chọn theo nhiệm vụ và chính sách của tổ chức.
+The 20- and 30-minute durations are example assumptions. Activation duration and log-read scope must be chosen per task and organizational policy.
 
-Danh sách action trong mô hình không tự xóa quyền Lan có qua nhóm khác. Trước khi coi thiết kế đã giới hạn đủ, cần xử lý quyền quản trị toàn máy cũ và các đường truy cập thay thế.
+The action list in the model does not erase permissions Lan holds via other groups. Before considering the design sufficiently bounded, address legacy host-wide admin rights and alternative access paths.
 
-### 8.3. Cách thực hiện action cần được giới hạn
+### 8.3. How Action Execution Must Be Constrained
 
-Nếu action khởi động lại được triển khai bằng một tác vụ đặc quyền, hệ thống cần:
+If the restart action is implemented via a privileged task, the system must:
 
-- Cố định hoặc kiểm tra chặt tài nguyên đích.
-- Không nhận chương trình, đường dẫn hoặc lệnh tùy ý từ người gọi.
-- Bảo vệ mã và cấu hình của tác vụ khỏi bị người gọi thay đổi ngoài thẩm quyền.
-- Dùng danh tính thực thi với quyền phù hợp cơ chế.
-- Ghi được người khởi tạo, tài khoản thực thi và kết quả.
+- Fix or strictly validate the target resource.
+- Reject arbitrary programs, paths, or commands from callers.
+- Protect task code and configuration from unauthorized caller edits.
+- Use an execution identity with permissions appropriate to the mechanism.
+- Record initiator, execution account, and outcome.
 
-Nếu công nghệ hiện tại chỉ mở được shell quản trị toàn máy, ba tên action trong JSON chưa tạo ra ranh giới hành động. Có thể cần một endpoint quản trị giới hạn hoặc một cơ chế khác tại đích.
+If current technology can only open a full-host admin shell, three action names in JSON do not establish an action boundary. A constrained admin endpoint or another target-side mechanism may be needed.
 
-### 8.4. Kết thúc và thay đổi nhiệm vụ
+### 8.4. Termination and Task Changes
 
-Khi ticket kết thúc hoặc quyền hết hạn, hệ thống chặn khả năng cấp mới và xử lý phiên hoặc token theo thiết kế. Cần xác nhận kết quả tại điểm thực thi.
+When the ticket closes or permissions expire, the system blocks new grants and handles sessions or tokens per design. Confirm outcomes at the enforcement point.
 
-Nếu Lan phát hiện cần sửa cấu hình, action đó phải được xem xét theo yêu cầu tương ứng. Không âm thầm mở rộng `service.restart` thành quyền sửa mọi cấu hình vì cùng nằm trong một sự cố.
+If Lan finds config changes are needed, that action must be reviewed under the corresponding request. Do not silently expand `service.restart` into permission to edit any config merely because it falls under the same incident.
 
-## 9. JIT, JEA, vault và phiên đặc quyền
+## 9. JIT, JEA, Vault, and Privileged Sessions
 
-### 9.1. JIT giới hạn thời gian action khả dụng
+### 9.1. JIT Limits When Actions Are Available
 
-Just-in-Time access cho phép kích hoạt tập permission khi có nhiệm vụ. Cần xác định thời điểm bắt đầu, hết hạn, gia hạn và điều kiện kết thúc sớm.
+Just-in-Time access activates a permission set when a task exists. Define start time, expiration, renewal, and early-termination conditions.
 
-Giảm thời gian không làm action rộng trở thành action hẹp. Một quyền `system.manage` trong mười phút vẫn có thể gây tác động lớn.
+Reducing time does not turn a broad action into a narrow one. A `system.manage` permission for ten minutes can still cause major impact.
 
-### 9.2. JEA giới hạn khả năng quản trị
+### 9.2. JEA Limits Administrative Capabilities
 
-Just Enough Administration hướng tới việc chỉ cho thực hiện những tác vụ quản trị đủ dùng. Trong thiết kế theo action, JEA cần có ánh xạ từ tác vụ sang hành vi mà hệ thống đích thực thi được.
+Just Enough Administration aims to permit only administrative tasks needed for the job. In action-based design, JEA requires mapping from tasks to behaviors the target system can enforce.
 
-Việc giới hạn cần bao gồm tham số và phụ thuộc, không chỉ danh sách tên lệnh. Một tác vụ gọi script bất biến với đầu vào được kiểm soát có tính chất khác một tác vụ cho người gọi thay script.
+Restrictions must cover parameters and dependencies, not just command name lists. A task invoking an immutable script with validated inputs behaves differently from a task letting callers swap scripts.
 
-### 9.3. Vault bảo vệ credential được dùng để thực hiện
+### 9.3. Vault Protects Credentials Used for Execution
 
-Vault quản lý bí mật và quyền sử dụng chúng. Môi giới truy cập có thể giảm việc người dùng nhìn thấy credential, tùy cách triển khai.
+Vaults manage secrets and usage permissions. Access brokering can reduce users viewing credentials, depending on implementation.
 
-Tuy nhiên, credential của tài khoản toàn quyền vẫn có sức mạnh toàn quyền khi được sử dụng. Nếu người dùng được lấy credential và đăng nhập trực tiếp, ranh giới action tại cổng PAM có thể bị bỏ qua.
+However, a full-privilege account's credential still holds full privilege when used. If users can retrieve credentials and log in directly, action boundaries at the PAM gateway can be bypassed.
 
-Cần giới hạn ai được đọc secret, phân biệt quyền sử dụng qua luồng với quyền xem giá trị, và xử lý credential đã lộ theo chính sách.
+Restrict who can read secrets, separate workflow usage rights from viewing raw values, and handle exposed credentials per policy.
 
-### 9.4. Thu hồi phải tính đến các trạng thái đã phát hành
+### 9.4. Revocation Must Account for Issued State
 
-Gỡ permission ở nguồn không luôn vô hiệu hóa ngay token, phiên hoặc tiến trình đã tồn tại. Tùy nền tảng, cần kết thúc phiên, thu hồi token, đổi credential hoặc áp dụng giới hạn tại điểm thực thi.
+Removing permissions at the source does not always invalidate existing tokens, sessions, or running processes immediately. Depending on platform, terminate sessions, revoke tokens, rotate credentials, or enforce limits at execution points.
 
-Nếu một loại token chỉ mất hiệu lực khi hết hạn, phải biết khoảng thời gian còn lại. Trạng thái “đã thu hồi” phải diễn đạt đúng phần đã hoàn tất và phần chưa thể xác nhận.
+If a token type only invalidates at expiration, know the remaining lifetime. A "revoked" status must accurately reflect what completed and what cannot yet be confirmed.
 
-## 10. Workload, tác vụ bất đồng bộ và yêu cầu theo lô
+## 10. Workloads, Async Tasks, and Batch Requests
 
-### 10.1. Danh tính workload
+### 10.1. Workload Identities
 
-Pipeline và dịch vụ cần action theo nhiệm vụ riêng. Một pipeline triển khai ứng dụng không mặc nhiên cần quyền đọc mọi secret hoặc quản lý toàn bộ danh tính.
+Pipelines and services need task-specific actions. An app deployment pipeline does not implicitly need to read all secrets or manage all identities.
 
-Quyền sửa pipeline, nguồn triển khai và cấu hình runtime cần được xét cùng action được cấp. Người không có quyền triển khai trực tiếp vẫn có thể điều khiển tác vụ nếu được thay nguồn mà pipeline sẽ chạy.
+Permissions to edit pipelines, deployment sources, and runtime configs must be assessed alongside granted actions. Someone without direct deploy rights can still control the job if allowed to change the source the pipeline runs.
 
-Với workload, cơ chế danh tính và credential phải phù hợp tự động hóa. Không nên yêu cầu người dùng nhập MFA cho từng lần máy gọi API; điều kiện phát hành quyền phải xác minh được đúng workload và phạm vi hoạt động.
+For workloads, identity and credential mechanisms must fit automation. Do not require human MFA prompts per machine API call; issuance conditions must verify the exact workload and operational scope.
 
-### 10.2. Tác vụ xếp hàng
+### 10.2. Queued Tasks
 
-Một yêu cầu được chấp thuận khi đưa vào hàng đợi có thể được thực hiện sau khi quyền hết hạn hoặc tài nguyên đổi trạng thái. Thiết kế cần xác định có đánh giá lại tại lúc thực hiện không và điều kiện nào còn phải hợp lệ.
+A request approved upon entering a queue may execute after permissions expire or resource state changes. Design must decide whether to re-evaluate at execution time and which conditions must remain valid.
 
-Hệ thống phải giữ được người khởi tạo, action, tài nguyên, tham số đã được duyệt và danh tính thực thi. Không nên để worker tự mở rộng phạm vi chỉ vì nó chạy bằng tài khoản mạnh hơn.
+The system must retain initiator, approved action, resource, parameters, and execution identity. Workers must not self-expand scope simply because they run under a stronger account.
 
-Tác vụ dài hạn cần chính sách cho việc hủy, tiếp tục hoặc chuyển giao khi quyền kết thúc. Hủy đột ngột có thể gây trạng thái dở dang; tiếp tục không kiểm soát cũng có thể tạo rủi ro. Quyết định cần gắn với loại tác vụ và được mô tả trước.
+Long-running tasks need policies for canceling, continuing, or handing off when permissions end. Abrupt termination can leave inconsistent state; unchecked continuation creates risk. Decisions should match task types and be specified upfront.
 
-### 10.3. Yêu cầu tác động nhiều tài nguyên
+### 10.3. Multi-Resource Batch Requests
 
-Một action theo lô cần kiểm tra quyền đối với từng tài nguyên liên quan. Quyền trên một phần danh sách không tự tạo quyền trên toàn bộ danh sách.
+A batch action must check permissions against each involved resource. Permission on part of a list does not grant permission on the entire list.
 
-Cần quy định rõ hệ thống từ chối cả yêu cầu hay chỉ xử lý các phần được phép. Kết quả, bằng chứng và cách xử lý lỗi phải phù hợp, tránh tạo thay đổi từng phần ngoài dự kiến hoặc tiết lộ thông tin tài nguyên ngoài thẩm quyền.
+Specify clearly whether the system rejects the whole request or processes only permitted items. Outcomes, evidence, and error handling must prevent unintended partial changes or leaking unauthorized resource info.
 
-### 10.4. Thực hiện lại và tác dụng lặp
+### 10.4. Retries and Repeated Side Effects
 
-Một yêu cầu có thể được gửi lại do mất kết nối hoặc cơ chế thử lại. Quyền cho phép gọi action không tự bảo đảm việc lặp lại an toàn.
+A request may be resent due to dropped connections or retry logic. Permission to invoke an action does not guarantee safe repetition.
 
-Với tác vụ nhạy cảm, cần xem xét cách nhận diện lần thực hiện, trạng thái công việc và điều kiện trước thay đổi. Cơ chế phân quyền và cơ chế kiểm soát tác dụng lặp giải quyết những vấn đề liên quan nhưng khác nhau.
+For sensitive tasks, consider execution identification, work state, and pre-change conditions. Authorization and idempotency controls solve related yet distinct problems.
 
-## 11. Quản lý wildcard và thay đổi danh mục action
+## 11. Managing Wildcards and Action Catalog Changes
 
-### 11.1. Wildcard mở rộng phạm vi theo thời gian
+### 11.1. Wildcards Expand Scope Over Time
 
-Một mẫu như `service.*` có thể bao gồm các action hiện tại và có thể bao gồm action được thêm sau này, tùy cách nền tảng xử lý mẫu.
+A pattern like `service.*` can include current actions and may include actions added later, depending on how the platform evaluates patterns.
 
-Nếu sau này danh mục có thêm `service.changeIdentity`, một permission cũ dùng wildcard có thể nhận thêm khả năng mà người duyệt ban đầu chưa đánh giá. Cần xác định chính xác hành vi của nền tảng và quản lý thay đổi tương ứng.
+If `service.changeIdentity` is later added to the catalog, an older wildcard permission might gain a capability the original approver never assessed. Determine exact platform behavior and manage changes accordingly.
 
-Dùng danh sách action rõ ràng giúp người duyệt nhìn thấy phạm vi, nhưng vẫn cần rà soát khi ý nghĩa của một action thay đổi.
+Explicit action lists let approvers see scope, yet still require re-review when an action's meaning changes.
 
-### 11.2. Thay đổi ngữ nghĩa cũng là thay đổi quyền
+### 11.2. Semantic Changes Are Permission Changes
 
-Giữ nguyên tên action nhưng bổ sung khả năng như đọc dữ liệu nhạy cảm, gọi tác vụ mới hoặc thay nhiều tài nguyên hơn có thể làm mở rộng đặc quyền.
+Keeping an action name unchanged while adding capabilities like reading sensitive data, invoking new tasks, or modifying more resources can expand privileges.
 
-Chủ sở hữu cần đánh giá tác động của thay đổi tới người đang có quyền, bằng chứng và các kiểm soát phụ thuộc. Có thể cần action hoặc phiên bản chính sách mới thay vì âm thầm mở rộng hành vi.
+Owners must assess impact on current holders, evidence, and dependent controls. A new action or policy version may be needed rather than quietly expanding behavior.
 
-### 11.3. Quản lý quyền phụ thuộc và action ngừng dùng
+### 11.3. Managing Dependent Permissions and Deprecated Actions
 
-Khi một công cụ hoặc API thay đổi, các quyền phụ thuộc có thể thay đổi theo. Cần cập nhật ánh xạ nhiệm vụ, kiểm chứng luồng hợp lệ và loại bỏ permission không còn cần.
+When a tool or API changes, dependent permissions may shift as well. Update task mappings, verify legitimate flows, and remove unneeded permissions.
 
-Một endpoint cũ còn hoạt động nhưng không nằm trong bản đồ quyền hiện tại là khoảng trống cần xử lý. Danh mục action phải phản ánh các đường thực thi đang tồn tại.
+A legacy endpoint still active yet absent from the current permission map is a gap to address. The action catalog must reflect existing execution paths.
 
-## 12. Kiểm chứng permission theo action
+## 12. Verifying Action-Based Permissions
 
-Phần này mô tả tiêu chí kiểm chứng cho hệ thống thực tế, không yêu cầu chạy lệnh từ bài học.
+This section describes verification criteria for real systems, without requiring commands to be run from the lesson.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to confirm |
 | --- | --- |
-| Đúng danh tính, action, tài nguyên và điều kiện | Tác vụ hợp lệ thực hiện được và có bằng chứng |
-| Đúng action nhưng khác tài nguyên | Bị chặn tại điểm thực thi phù hợp |
-| Đúng tài nguyên nhưng action ngoài tập được cấp | Bị chặn, không tạo tác động trái phép |
-| Thay tham số sang dịch vụ hoặc đường dẫn khác | Không vượt được giới hạn đã duyệt |
-| Gọi cùng hành vi qua CLI, API hoặc giao diện khác | Cùng tuân theo ranh giới permission |
-| Có quyền rộng từ nhóm hoặc vai trò khác | Quyền hiệu lực được nhận diện và xử lý |
-| Action không được nhận diện | Không được cho phép mặc nhiên |
-| Yêu cầu theo lô có tài nguyên ngoài phạm vi | Hành vi từ chối hoặc xử lý từng phần đúng thiết kế |
-| Quyền hết hạn trước lúc tác vụ xếp hàng chạy | Được xử lý theo chính sách vòng đời đã xác định |
-| Gỡ quyền khi phiên hoặc token còn sống | Hiệu lực thu hồi và giới hạn còn lại được ghi nhận |
-| Người gọi sửa được thành phần thực thi | Đường tác động được ngăn hoặc ghi rõ là khoảng trống |
-| Thêm action mới vào danh mục | Không mở rộng quyền ngoài dự kiến của chính sách |
+| Right identity, action, resource, and conditions | Legitimate task succeeds with evidence |
+| Right action but different resource | Blocked at appropriate enforcement point |
+| Right resource but action outside granted set | Blocked without unauthorized side effects |
+| Changing parameters to another service or path | Cannot escape approved limits |
+| Invoking same behavior via CLI, API, or other UI | Obeys identical permission boundaries |
+| Broad permission exists from another group or role | Effective permissions identified and handled |
+| Unrecognized action | Not permitted by default |
+| Batch request containing out-of-scope resource | Whole-deny or partial behavior matches design |
+| Permission expires before queued task runs | Handled per defined lifecycle policy |
+| Removing permission while session or token lives | Revocation effect and remaining window recorded |
+| Caller can edit execution component | Impact path blocked or documented as gap |
+| New action added to catalog | Does not expand permissions unexpectedly |
 
-Chỉ thấy tác vụ hợp lệ thành công chưa chứng minh ranh giới quyền hoạt động. Chỉ thấy nhiều yêu cầu bị chặn cũng chưa chứng minh hệ thống đáp ứng được công việc. Cần xác nhận cả hai phía.
+Seeing legitimate tasks succeed alone does not prove permission boundaries work. Seeing many requests blocked alone does not prove the system supports work. Confirm both sides.
 
-Khi điểm thực thi không phản hồi, phải phân biệt đã gửi yêu cầu với đã xác nhận kết quả. Đặc biệt với thu hồi hoặc thay đổi nhạy cảm, việc báo thành công giả sẽ làm sai trạng thái quản lý.
+When an enforcement point fails to respond, distinguish sending a request from confirming a result. Especially for revocation or sensitive changes, false success reporting corrupts management state.
 
-## 13. Bằng chứng và quản trị vòng đời permission
+## 13. Evidence and Permission Lifecycle Governance
 
-### 13.1. Hồ sơ permission
+### 13.1. Permission Records
 
-Một permission nên có chủ sở hữu, mục đích, danh tính hoặc nhóm được nhận, action, phạm vi tài nguyên, điều kiện, thời hạn và cách rà soát. Với ngoại lệ, ghi rõ lý do và người chịu trách nhiệm.
+A permission should have an owner, purpose, assigned identities or groups, actions, resource scope, conditions, duration, and review schedule. For exceptions, record clear rationale and accountable owner.
 
-Khi người dùng đổi nhiệm vụ, khi workload được thay thế hoặc khi tài nguyên bị loại bỏ, cần rà soát permission liên quan. Quyền có thể tích lũy qua các nhóm và vai trò dù từng lần cấp ban đầu đều hợp lệ.
+When users change tasks, workloads are replaced, or resources are retired, review related permissions. Permissions can accumulate across groups and roles even when each initial grant was valid.
 
-Không dùng việc “chưa thấy action được gọi” làm bằng chứng duy nhất để thu hồi. Nhiệm vụ khôi phục hoặc tác vụ định kỳ hiếm gặp cần được đối chiếu với chủ sở hữu.
+Do not use "action not seen called" as sole proof for revocation. Recovery tasks or rare periodic jobs must be checked with owners.
 
-### 13.2. Bằng chứng theo từng quyết định
+### 13.2. Per-Decision Evidence
 
-Chuỗi cần nối được là:
+The chain to connect is:
 
-**danh tính nguồn → yêu cầu → action và tài nguyên → quyết định → danh tính thực thi → kết quả → kết thúc quyền**.
+**source identity → request → action and resource → decision → execution identity → outcome → permission termination**.
 
-Dữ liệu hữu ích gồm mã yêu cầu, mã phiên hoặc tác vụ, phiên bản chính sách, thời điểm và lý do từ chối phù hợp. Không ghi secret hoặc dữ liệu nhạy cảm không cần thiết vào log chỉ để lưu toàn bộ tham số.
+Useful data includes request ID, session or task ID, policy version, timestamp, and appropriate denial reason. Do not log secrets or unnecessary sensitive data merely to capture full parameters.
 
-Quyền sửa chính sách, đọc secret và quản trị bằng chứng cần được phân định. Một người tự mở rộng action rồi xóa log có thể làm mất nhiều lớp kiểm soát.
+Permissions to edit policies, read secrets, and administer evidence must be separated. One person self-expanding actions and deleting logs defeats multiple control layers.
 
-### 13.3. Chỉ số theo dõi
+### 13.3. Tracking Metrics
 
-| Chỉ số | Câu hỏi hỗ trợ trả lời |
+| Metric | Question supported |
 | --- | --- |
-| Permission dùng wildcard hoặc phạm vi tài nguyên quá rộng | Đâu là nơi dễ mở rộng quyền ngoài dự kiến? |
-| Action chưa có chủ sở hữu hoặc mô tả tác động | Danh mục còn thiếu trách nhiệm ở đâu? |
-| Endpoint hoặc tác vụ chưa ánh xạ được action | Có đường thực thi chưa được quản lý không? |
-| Quyền thường trực cho action nhạy cảm | Cần xem xét JIT hoặc thu hẹp ở đâu? |
-| Tác vụ hợp lệ bị chặn và số lần mở rộng quyền | Thiết kế có thiếu quyền phụ thuộc hoặc sai phạm vi không? |
-| Phiên và token còn hiệu lực sau thu hồi | Giới hạn kết thúc quyền còn ở đâu? |
-| Sự kiện không nối được người yêu cầu với người thực thi | Bằng chứng quy trách nhiệm còn khoảng trống nào? |
+| Permissions using wildcards or overly broad resource scopes | Where can scope expand unexpectedly? |
+| Actions lacking owners or impact descriptions | Where does catalog accountability lack? |
+| Endpoints or tasks unmapped to actions | Are there unmanaged execution paths? |
+| Permanent permissions for sensitive actions | Where should JIT or narrowing be reviewed? |
+| Blocked legitimate tasks and permission expansions | Is design missing dependencies or mis-scoped? |
+| Sessions and tokens active after revocation | Where do termination limits remain? |
+| Events unable to link requester to executor | What gaps exist in accountability evidence? |
 
-Số lượng action ít không tự chứng minh least privilege: một action rất rộng có thể nguy hiểm hơn một tập action hẹp. Chỉ số cần phản ánh phạm vi và khả năng tác động thực tế.
+Having few actions does not prove least privilege: one very broad action can be riskier than a set of narrow actions. Metrics must reflect actual scope and impact potential.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Issue | Better approach |
 | --- | --- | --- |
-| Kiểm tra người dùng có phải admin không | Không phân biệt nhiệm vụ, tài nguyên và mức tác động | Kiểm tra permission cho yêu cầu cụ thể |
-| Chỉ kiểm tra tên action | Tham số hoặc tài nguyên có thể mở rộng phạm vi | Ràng buộc action, tài nguyên và đầu vào |
-| Cấp wildcard để sửa lỗi thiếu quyền | Có thể mở thêm hành động không liên quan | Xác định quyền phụ thuộc tối thiểu |
-| Cho phép tên câu lệnh với mọi tham số | Có thể tạo hành vi vượt action nghiệp vụ | Công cụ hoặc endpoint có đầu vào được kiểm soát |
-| Bảo vệ giao diện nhưng để API khác bỏ qua | Cùng hành vi vẫn thực hiện được qua đường thay thế | Thực thi phân quyền trên mọi đường xử lý |
-| Ghi ticket là đủ để cấp shell toàn quyền | Mục đích được ghi nhưng quyền thực tế vẫn rộng | Giới hạn tác vụ hoặc mô tả ngoại lệ có kiểm soát |
-| Thu hồi vai trò rồi bỏ qua phiên đã phát hành | Action có thể vẫn được thực hiện trong phiên cũ | Xử lý và xác nhận vòng đời tại đích |
-| Đổi hành vi action mà không rà soát người có quyền | Permission cũ có thể mạnh hơn quyết định ban đầu | Quản lý thay đổi danh mục và chính sách |
-| Chỉ ghi danh tính dịch vụ trung gian | Không biết ai khởi tạo thao tác | Liên kết danh tính yêu cầu và thực thi |
+| Checking only whether user is admin | Ignores task, resource, and impact distinctions | Check permission for specific request |
+| Checking only action name | Parameters or resources can expand scope | Constrain action, resource, and inputs |
+| Granting wildcards to fix permission errors | Can open unrelated actions | Identify minimal dependent permissions |
+| Permitting command names with any arguments | Can create behaviors exceeding business action | Tools or endpoints with validated inputs |
+| Protecting UI while letting other APIs bypass | Same behavior works via alternative paths | Enforce authorization on every processing path |
+| Writing a ticket justifies a full shell | Purpose is documented while actual access stays broad | Constrain tasks or document controlled exception |
+| Revoking roles while ignoring issued sessions | Actions can still execute in old sessions | Handle and verify lifecycle at targets |
+| Changing action behavior without reviewing holders | Old permissions become stronger than initial decision | Manage catalog and policy changes |
+| Logging only intermediary service identity | Loses who initiated the operation | Correlate requesting and executing identities |
 
-## 15. Thực hành thiết kế một tập permission
+## 15. Practice: Designing a Permission Set
 
-Chọn nhiệm vụ “xử lý sự cố của một ứng dụng production” và phân rã thành xem trạng thái, đọc log, khởi động lại dịch vụ và thay một cấu hình được duyệt.
+Pick the task "incident response for a production application" and decompose it into viewing status, reading logs, restarting the service, and changing an approved config.
 
-Với từng action, hãy ghi:
+For each action, document:
 
-1. Hành vi và tác động thực tế.
-2. Tài nguyên và dữ liệu được phép tiếp cận.
-3. Tham số được nhận và giới hạn.
-4. Quyền phụ thuộc và đường tác động gián tiếp.
-5. Điều kiện cấp, thời hạn và cách gia hạn.
-6. Điểm thực thi và đường truy cập thay thế.
-7. Cách kết thúc quyền, phiên hoặc tác vụ.
-8. Bằng chứng cho phép và từ chối.
+1. Actual behavior and impact.
+2. Permitted resources and data.
+3. Accepted parameters and limits.
+4. Dependent permissions and indirect impact paths.
+5. Grant conditions, duration, and renewal method.
+6. Enforcement points and alternative access paths.
+7. Method to terminate permissions, sessions, or tasks.
+8. Allow and deny evidence.
 
-Sau đó kiểm tra ba trường hợp: người dùng chuyển sang tài nguyên khác, một action mới được thêm vào danh mục, và quyền hết hạn khi tác vụ còn đang chờ.
+Then test three scenarios: the user switches to another resource, a new action is added to the catalog, and permissions expire while a task is still queued.
 
-Nếu chưa biết nơi nào thực thi giới hạn hoặc token nào còn hiệu lực, ghi rõ đó là phần chưa được kiểm chứng. Một danh sách tên action chỉ trở thành kiểm soát khi được kết nối với hành vi thực tế.
+If enforcement points or remaining token lifetimes are unknown, explicitly note them as unverified. A list of action names becomes a control only when connected to actual behavior.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Permission theo action chuyển đặc quyền từ nhãn quản trị chung thành khả năng thực hiện việc cụ thể. Ranh giới đầy đủ gồm danh tính, action, tài nguyên, tham số và điều kiện.
+Action-based permissions convert privileges from a generic admin label into capabilities to perform specific work. A complete boundary covers identity, action, resource, parameters, and conditions.
 
-Trong PAM, JIT giới hạn thời gian, JEA thu hẹp tác vụ, vault quản lý credential và bằng chứng hỗ trợ quy trách nhiệm. Hiệu quả phụ thuộc vào quyền thực tế tại đích, các đường tác động gián tiếp, việc quản lý thay đổi action và khả năng kết thúc truy cập.
+In PAM, JIT limits time, JEA narrows tasks, vaults manage credentials, and evidence supports accountability. Effectiveness depends on actual permissions at targets, indirect impact paths, managing action changes, and the ability to terminate access.

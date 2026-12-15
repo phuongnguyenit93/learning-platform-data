@@ -1,101 +1,101 @@
-# Danh tính người gửi email khôi phục tài khoản
+# Recovery email sender identity
 
-Trong chương **Email Delivery**, **Recovery email sender identity** là tập hợp những dấu hiệu và ràng buộc giúp xác định email khôi phục được gửi dưới danh tính nào, bởi hạ tầng nào và trong phạm vi ủy quyền nào. Đây là một phần của **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, phục vụ người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the **Email Delivery** chapter, **Recovery email sender identity** is the set of signals and constraints that establish under which identity, through which infrastructure, and within what authorization scope recovery emails are sent. This is part of **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, serving users who have lost a password, MFA, passkey, or authenticator device.
 
-Người nhận cần nhận biết được dịch vụ đang liên hệ với mình. Hệ thống nhận thư cần kiểm tra được việc sử dụng miền gửi. Ứng dụng khôi phục cần kiểm soát địa chỉ gửi, nơi nhận phản hồi và miền của liên kết. Ba nhu cầu này liên quan với nhau nhưng không đồng nhất: một tên hiển thị quen thuộc chưa chứng minh thư thật, còn một thư vượt qua xác thực miền chưa chứng minh người nhận có quyền đổi credential.
+Recipients need to recognize the service contacting them. Receiving mail systems need to verify sending domain usage. The recovery application needs to control the sending address, where replies go, and the link domain. These three needs are related but not identical: a familiar display name does not prove a message is authentic, and a message passing domain authentication does not prove the recipient is authorized to change credentials.
 
-Bài học xây dựng một hồ sơ người gửi có kiểm soát, giải thích vai trò của các lớp xác thực email và chỉ ra cách giữ danh tính nhất quán từ cấu hình gửi đến đường khôi phục phía server.
+This lesson builds a controlled sender profile, explains the role of email authentication layers, and shows how to keep identity consistent from delivery configuration to the server-side recovery path.
 
-## 1. Vì sao danh tính người gửi là ranh giới bảo mật?
+## 1. Why is sender identity a security boundary?
 
-Lan đang chờ email khôi phục của dịch vụ Học Mây. Cùng lúc đó, cô nhận một thư có tên hiển thị “Học Mây - Bảo mật”, logo giống sản phẩm và nút “Khôi phục ngay”. Nếu chỉ nhìn tên hiển thị, Lan có thể nhầm một email từ miền của kẻ tấn công với email thật.
+Lan is waiting for a recovery email from the Hoc May service. At the same time, she receives a message with the display name "Hoc May - Security", a product-like logo, and a "Recover now" button. Looking only at the display name, Lan could mistake an email from an attacker's domain for a real email.
 
-Một lỗi khác nằm ở ứng dụng: API cho phép người gọi truyền `fromAddress` hoặc `replyTo`. Kẻ tấn công có thể dùng hạ tầng gửi hợp lệ của sản phẩm để tạo một thư có địa chỉ trả lời thuộc mình. Người nhận bấm Reply và gửi thông tin nhạy cảm cho một nơi không được dịch vụ kiểm soát.
+Another bug lies in the application: an API lets the caller pass `fromAddress` or `replyTo`. An attacker can use the product's legitimate sending infrastructure to generate a message with their own reply address. The recipient clicks Reply and sends sensitive information to a destination not controlled by the service.
 
-Danh tính người gửi vì vậy phải được quản lý như cấu hình bảo mật. Nó không nên là dữ liệu tùy ý đi từ request khôi phục vào thư.
+Sender identity must therefore be managed as security configuration. It should not be arbitrary data flowing from a recovery request into an email.
 
-Cần giữ ba câu hỏi riêng biệt:
+Three questions must be kept separate:
 
-| Câu hỏi | Thành phần phải trả lời |
+| Question | Component that must answer |
 |---|---|
-| Thư này sử dụng danh tính miền gửi có được xác thực phù hợp không? | Hạ tầng email và các cơ chế xác thực miền |
-| Người nhận có đang đi tới đúng dịch vụ khôi phục không? | Miền URL, nội dung thư và ứng dụng đích |
-| Người trình token có đủ bằng chứng cho hành động đang xin thực hiện không? | Chính sách và trạng thái khôi phục phía server |
+| Does this email use a properly authenticated sending domain identity? | Email infrastructure and domain authentication mechanisms |
+| Is the recipient going to the right recovery service? | URL domain, message content, and target application |
+| Does the token presenter have sufficient proof for the requested action? | Server-side recovery policy and state |
 
-Câu trả lời thuận lợi ở một hàng không tự quyết định hai hàng còn lại. Một hệ thống gửi thư bị lạm dụng vẫn có thể phát ra email có xác thực miền đúng; endpoint khôi phục vẫn phải kiểm tra token, thời hạn, sử dụng một lần, rủi ro và phạm vi hành động.
+A favorable answer in one row does not automatically decide the other two. An abused mail-sending system can still emit emails with valid domain authentication; the recovery endpoint must still verify token, expiration, single-use, risk, and action scope.
 
-## 2. Các lớp định danh trong một email
+## 2. Identification layers in an email
 
-Từ “người gửi” có thể chỉ nhiều thành phần khác nhau:
+The word "sender" can refer to several different components:
 
-| Thành phần | Vai trò | Điểm cần kiểm soát |
+| Component | Role | Control point |
 |---|---|---|
-| Tên hiển thị | Nhãn dễ đọc trong giao diện thư | Chọn từ hồ sơ sản phẩm, không dùng để chứng minh tính xác thực |
-| Địa chỉ `From` | Danh tính tác giả thể hiện trong nội dung header | Dùng địa chỉ và miền đã được phê duyệt |
-| SMTP `MAIL FROM` | Địa chỉ ở lớp phong bì SMTP, phục vụ xử lý thư trả lại | Cấu hình qua hạ tầng gửi và kiểm tra đường bounce |
-| `Return-Path` | Dấu vết địa chỉ trả lại do hệ thống chuyển phát ghi ở phía nhận | Không giả định sửa một header trong template là cấu hình được phong bì SMTP |
-| Miền ký DKIM `d=` | Miền nhận trách nhiệm bằng chữ ký cho thư | Kiểm soát miền ký và quyền sử dụng khóa |
-| `Reply-To` | Địa chỉ ứng dụng thư thường chọn khi trả lời | Cố định theo chính sách hỗ trợ; không nhận từ client vô danh |
-| Miền trong URL | Nơi trình duyệt đến khi mở liên kết | Phải thuộc đường khôi phục được kiểm soát; không được xác thực thay bởi `From` |
+| Display name | Human-readable label in the mail UI | Chosen from product profile, not used to prove authenticity |
+| `From` address | Author identity shown in header content | Use approved address and domain |
+| SMTP `MAIL FROM` | Address at the SMTP envelope layer, used for bounce handling | Configured via sending infrastructure and bounce path verified |
+| `Return-Path` | Bounce address trace recorded by the delivery system on the receiving side | Do not assume editing a header in a template configures the SMTP envelope |
+| DKIM signing domain `d=` | Domain taking responsibility via signature for the message | Control signing domain and key usage permissions |
+| `Reply-To` | Address mail clients typically select when replying | Fixed per support policy; never accepted from an anonymous client |
+| Domain in URL | Where the browser goes when opening the link | Must belong to a controlled recovery path; not verified by `From` |
 
-Một hồ sơ minh họa cho sản phẩm:
+An illustrative profile for a product:
 
 ```text
-Tên hiển thị:     Hoc May - Bao mat
+Display name:    Hoc May - Security
 From:            security@example.com
-MAIL FROM:       b+<tham-chieu-mo>@bounce.example.com
-Miền ký DKIM:    example.com
+MAIL FROM:       b+<opaque-ref>@bounce.example.com
+DKIM domain:     example.com
 Reply-To:        help@example.com
-Miền khôi phục:  accounts.example.com
+Recovery domain: accounts.example.com
 ```
 
-Các địa chỉ và miền `example.com`, `example.net` trong bài chỉ dùng làm ví dụ, không phải cấu hình sản xuất. Phần tham chiếu trong địa chỉ bounce không được chứa token khôi phục, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
+The `example.com` and `example.net` addresses and domains in this lesson are for illustration only, not production configuration. The reference portion in the bounce address must not contain recovery tokens, passwords, or unnecessary personal data.
 
-Hồ sơ không buộc mọi thành phần phải là cùng một chuỗi địa chỉ. Mỗi thành phần có vai trò riêng; điều cần thiết là quan hệ giữa chúng được thiết kế, phê duyệt và kiểm chứng.
+A profile does not require every component to be the same address string. Each component has its own role; what matters is that the relationship between them is designed, approved, and verified.
 
-## 3. Chọn một danh tính ổn định, dễ nhận biết
+## 3. Choosing a stable, recognizable identity
 
-Đối với email khôi phục, nên chọn một địa chỉ chức năng ổn định, chẳng hạn `security@example.com`, cùng tên hiển thị nhất quán với sản phẩm. Không dùng tài khoản cá nhân của nhân viên làm danh tính mặc định của quy trình bảo mật.
+For recovery emails, choose a stable functional address, such as `security@example.com`, along with a display name consistent with the product. Do not use individual employee accounts as the default identity for security workflows.
 
-Địa chỉ gửi và nội dung thư nên khớp với các hướng dẫn được công bố trong ứng dụng hoặc trung tâm trợ giúp. Việc đổi liên tục tên miền và địa chỉ gửi khiến người dùng khó phân biệt thay đổi hợp lệ với email giả.
+The sending address and message content should match instructions published in the application or help center. Constantly changing domain names and sending addresses makes it hard for users to distinguish legitimate changes from spoofed emails.
 
-Có thể tách luồng email bảo mật khỏi luồng quảng cáo bằng hồ sơ gửi, quyền API, miền con hoặc luồng vận hành riêng. Sự tách biệt này cần được xem là một biện pháp giới hạn quyền và giảm ảnh hưởng chéo; chỉ tạo thêm một miền con không bảo đảm danh tiếng gửi thư được tách hoàn toàn.
+Security email flows can be separated from marketing flows via dedicated sender profiles, API permissions, subdomains, or operational pipelines. This separation should be treated as a privilege-limiting and blast-radius reduction measure; simply creating another subdomain does not guarantee sending reputation is completely isolated.
 
-Một địa chỉ không nhận phản hồi có thể phù hợp với một số sản phẩm, nhưng thư phải chỉ rõ đường hỗ trợ chính thức. Nếu dùng địa chỉ nhận phản hồi, hộp thư đó cần được vận hành và bảo vệ như một kênh có thể nhận dữ liệu nhạy cảm. Không tạo kỳ vọng người dùng trả lời email rồi để thư phản hồi rơi vào một hộp thư không ai quản lý.
+A no-reply address may suit some products, but the message must clearly indicate the official support path. If a reply-accepting address is used, that mailbox must be operated and protected as a channel that may receive sensitive data. Do not create the expectation that users can reply to an email and then let replies fall into an unmonitored mailbox.
 
-Đặc biệt, nội dung không được hướng người dùng gửi mật khẩu, OTP, recovery code hoặc toàn bộ liên kết token cho nhân viên. Một địa chỉ hỗ trợ hợp lệ không biến việc thu thập các bí mật này qua thư thành một bước xác minh an toàn.
+In particular, content must never instruct users to send passwords, OTPs, recovery codes, or full token links to staff. A valid support address does not turn collecting these secrets over email into a safe verification step.
 
-## 4. SPF, DKIM và DMARC bảo vệ những gì?
+## 4. What do SPF, DKIM, and DMARC protect?
 
-### 4.1. SPF: quyền gửi ở lớp SMTP
+### 4.1. SPF: sending authorization at the SMTP layer
 
-SPF cho phép miền công bố những máy chủ được phép gửi dưới danh tính `MAIL FROM` hoặc `HELO`. Nó không tự xác thực tên hiển thị hoặc địa chỉ `From` mà người dùng nhìn thấy. Vì vậy, một kết quả SPF đạt với miền của nhà cung cấp chưa đủ chứng minh danh tính tác giả của sản phẩm. Xem [RFC 7208 về SPF](https://www.rfc-editor.org/rfc/rfc7208.html).
+SPF lets a domain publish which servers are authorized to send under the `MAIL FROM` or `HELO` identity. It does not itself authenticate the display name or `From` address the user sees. Therefore, an SPF pass for the provider's domain is not enough to prove the product's author identity. See [RFC 7208 on SPF](https://www.rfc-editor.org/rfc/rfc7208.html).
 
-Trong triển khai, nhóm vận hành cần xác nhận danh tính SMTP thực tế do nhà cung cấp sử dụng. Không chỉ nhìn một ô “SPF configured” trên dashboard rồi kết luận tất cả hồ sơ gửi đều đã đúng.
+In deployment, operations teams need to confirm the actual SMTP identity used by the provider. Do not just look at an "SPF configured" checkbox on a dashboard and conclude every sender profile is right.
 
-### 4.2. DKIM: chữ ký gắn với miền ký
+### 4.2. DKIM: signature bound to the signing domain
 
-DKIM dùng chữ ký và khóa công khai của miền ký để kiểm tra các phần thư được ký. Thẻ `d=` xác định miền ký, `s=` là selector dùng khi tra khóa. DKIM không mã hóa nội dung email và không tự chứng minh người nhận là chủ tài khoản. Xem [RFC 6376 về DKIM](https://www.rfc-editor.org/rfc/rfc6376.html).
+DKIM uses a signature and the signing domain's public key to verify signed message parts. The `d=` tag identifies the signing domain, and `s=` is the selector used when looking up the key. DKIM does not encrypt email content and does not itself prove the recipient is the account owner. See [RFC 6376 on DKIM](https://www.rfc-editor.org/rfc/rfc6376.html).
 
-Ứng dụng cần biết dịch vụ đang ký bằng miền nào, thay vì chỉ kiểm tra có một dòng `DKIM-Signature`. Nhà cung cấp có thể ký bằng miền của họ nếu hồ sơ miền riêng chưa được cấu hình đúng.
+The application needs to know which domain the service is signing with, rather than merely checking that a `DKIM-Signature` line exists. Providers may sign with their own domain if a custom domain profile has not been properly configured.
 
-### 4.3. DMARC: kết quả xác thực phải gắn với miền tác giả
+### 4.3. DMARC: authentication results must align with the author domain
 
-DMARC gắn miền trong `From` với danh tính SPF hoặc DKIM đã đạt. Để đạt DMARC, cần ít nhất một nhánh đạt và alignment phù hợp. Strict alignment yêu cầu miền giống nhau; relaxed alignment dựa trên cùng Organizational Domain theo cơ chế của chuẩn. Chủ miền công bố chính sách, nhưng bên nhận quyết định xử lý thư. Xem [RFC 9989 về DMARC](https://www.rfc-editor.org/rfc/rfc9989.html).
+DMARC ties the domain in `From` to a passing SPF or DKIM identity. Passing DMARC requires at least one passing branch and proper alignment. Strict alignment requires an exact domain match; relaxed alignment relies on sharing the same Organizational Domain per the standard's mechanism. Domain owners publish policy, but the receiver decides how to handle the message. See [RFC 9989 on DMARC](https://www.rfc-editor.org/rfc/rfc9989.html).
 
-Không dùng phép so sánh hai nhãn cuối của tên miền để tự suy ra Organizational Domain. Bài học này dùng bộ kiểm tra email phù hợp tại hạ tầng nhận để quan sát kết quả, không tự viết một bộ triển khai DMARC trong dịch vụ khôi phục.
+Do not compare the last two labels of a domain name to infer Organizational Domain yourself. This lesson uses appropriate email inspection on the receiving infrastructure to observe results rather than re-implementing DMARC inside the recovery service.
 
-Những cơ chế trên không xác nhận một trang web trong nội dung thư là nơi khôi phục hợp lệ. Một miền giả có thể tự cấu hình xác thực cho thư của chính nó. Thiết kế vẫn cần quản lý miền thương hiệu và URL đích riêng.
+The mechanisms above do not verify that a website inside the message body is a legitimate recovery destination. A spoofed domain can configure valid authentication for its own mail. The design still needs separate management of brand domains and target URLs.
 
-## 5. Đưa danh tính người gửi vào một hồ sơ được phê duyệt
+## 5. Putting sender identity into an approved profile
 
-Một hồ sơ cấu hình minh họa:
+An illustrative configuration profile:
 
 ```yaml
 senderProfileId: recovery-primary
 profileVersion: 3
 tenantScope: public-product
-fromDisplayName: Hoc May - Bao mat
+fromDisplayName: Hoc May - Security
 fromAddress: security@example.com
 replyToAddress: help@example.com
 envelopeFromDomain: bounce.example.com
@@ -108,46 +108,46 @@ allowedTemplateIds:
 status: APPROVED
 ```
 
-Đây là schema minh họa cho tư duy thiết kế, không phải tên field bắt buộc của một nhà cung cấp hay cấu trúc tệp phải bổ sung vào dự án. Không đặt khóa API, khóa DKIM riêng hoặc token khôi phục trong hồ sơ được xuất cho client.
+This is an illustrative schema for design thinking, not required field names for a specific provider or a file structure to add to a project. Do not put API keys, DKIM private keys, or recovery tokens in profiles exported to clients.
 
-Phê duyệt hồ sơ cần xác nhận ít nhất:
+Profile approval must confirm at least:
 
-1. Tổ chức có quyền quản lý danh tính và miền được sử dụng.
-2. Nhà cung cấp đã được cấu hình đúng cho hồ sơ đó.
-3. Địa chỉ trả lời dẫn đến kênh hỗ trợ đã được quản lý.
-4. Template được phép dùng với đúng mục đích khôi phục.
-5. URL đích là origin được kiểm soát và có TLS phù hợp.
-6. Quyền gửi được giới hạn cho dịch vụ và môi trường cần thiết.
+1. The organization has authority to manage the identity and domain being used.
+2. The provider has been properly configured for that profile.
+3. The reply address leads to a managed support channel.
+4. Templates are permitted for the exact recovery purpose.
+5. The target URL is a controlled origin with appropriate TLS.
+6. Sending permissions are scoped to the required service and environment.
 
-Một hồ sơ “đã xác minh” ở nhà cung cấp chỉ là một phần của phê duyệt. Nó không tự cho phép mọi tenant hoặc mọi chức năng trong hệ thống sử dụng danh tính đó.
+A "verified" profile at a provider is only part of approval. It does not automatically allow every tenant or every feature in the system to use that identity.
 
-Nên phiên bản hóa hồ sơ để audit biết thư đã dùng cấu hình nào. Không cần sao chép bí mật vào audit để đạt mục tiêu này; dùng ID và phiên bản cùng quyền tra cứu phù hợp.
+Profiles should be versioned so audit records know which configuration a message used. There is no need to copy secrets into audit logs to achieve this; use IDs and versions with appropriate lookup permissions.
 
-## 6. Luồng gửi phải chọn hồ sơ từ ngữ cảnh tin cậy
+## 6. Sending flows must select the profile from a trusted context
 
-Client khởi tạo chỉ nên cung cấp những thông tin nghiệp vụ cần thiết, chẳng hạn định danh tài khoản và mục đích được API hỗ trợ. Server xác định tenant, tài khoản đích, kênh đã đăng ký, template và hồ sơ người gửi theo chính sách.
+The initiating client should only supply necessary business inputs, such as an account identifier and an API-supported purpose. The server determines the tenant, target account, registered channel, template, and sender profile according to policy.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as API khôi phục
-    participant P as Chính sách và hồ sơ gửi
-    participant Q as Hàng đợi
-    participant W as Worker gửi thư
-    participant M as Nhà cung cấp email
-    U->>A: Xin khôi phục theo hợp đồng API
-    A->>P: Chọn hồ sơ từ tenant và mục đích tin cậy
-    P-->>A: ID hồ sơ đã phê duyệt và phiên bản
-    A->>Q: Ghi ý định gửi gắn với request và challenge
-    W->>Q: Nhận công việc
-    W->>P: Kiểm tra hồ sơ còn được phép sử dụng
-    W->>W: Kiểm tra kênh, trạng thái challenge và thời hạn
-    W->>M: Gửi bằng danh tính đã kiểm soát
+    participant U as User
+    participant A as Recovery API
+    participant P as Policy and Sender Profiles
+    participant Q as Queue
+    participant W as Mail Worker
+    participant M as Email Provider
+    U->>A: Request recovery per API contract
+    A->>P: Select profile from trusted tenant and purpose
+    P-->>A: Approved profile ID and version
+    A->>Q: Record send intent bound to request and challenge
+    W->>Q: Pick up job
+    W->>P: Verify profile is still permitted for use
+    W->>W: Check channel, challenge state, and expiration
+    W->>M: Send using controlled identity
 ```
 
-Không đưa nguyên các field như `From`, `Reply-To`, `Bcc`, `senderDomain` hoặc `recoveryBaseUrl` từ request công khai vào lệnh gửi. Khi một API quản trị cho phép sửa cấu hình, nó phải có quyền và kiểm tra riêng; đây không phải quyền của người đang xin khôi phục vô danh.
+Do not pass fields such as `From`, `Reply-To`, `Bcc`, `senderDomain`, or `recoveryBaseUrl` directly from a public request into the send command. When an admin API allows editing configuration, it must have separate authorization and checks; this is not a privilege of an anonymous recovery requester.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 context = resolveTrustedRecoveryContext(request)
@@ -167,134 +167,134 @@ message = renderWithTypedMailLibrary(profile, template, challenge)
 submitWithScopedProviderCredential(message)
 ```
 
-Đây là mô hình bất biến, không phải mã đầy đủ. Tác vụ gửi vẫn cần cơ chế chống lặp, xử lý lỗi và kiểm tra trạng thái tương ứng. Một provider báo đã tiếp nhận thư không phải bằng chứng rằng người dùng đã đọc hoặc đã hoàn thành xác minh.
+This is an invariant model, not complete code. The send job still needs deduplication, error handling, and corresponding state checks. A provider reporting message acceptance is not proof that the user read the message or completed verification.
 
-Nếu không tìm được hồ sơ phù hợp, dừng hoặc trì hoãn theo chính sách. Không âm thầm fallback sang địa chỉ cá nhân, miền thử nghiệm hoặc danh tính mặc định chưa được phê duyệt để “gửi cho được”.
+If no suitable profile is found, halt or defer according to policy. Do not silently fall back to a personal address, test domain, or unapproved default identity just to "get the mail out".
 
-## 7. Template phải hỗ trợ nhận biết và không tạo thói quen nguy hiểm
+## 7. Templates must aid recognition and avoid dangerous habits
 
-Ví dụ nội dung cho một yêu cầu đặt lại mật khẩu:
+Example content for a password reset request:
 
 ```text
-From: Hoc May - Bao mat <security@example.com>
+From: Hoc May - Security <security@example.com>
 Reply-To: help@example.com
-Subject: Huong dan khoi phuc tai khoan Hoc May
+Subject: Hoc May account recovery instructions
 
-Bạn nhận được thư này vì có yêu cầu khôi phục tài khoản Học Mây.
-Nếu chính bạn yêu cầu, hãy tiếp tục tại trang khôi phục chính thức.
-Liên kết có thời hạn và chỉ dùng cho bước khôi phục được chỉ định.
+You received this email because an account recovery request was made for Hoc May.
+If you made this request, continue at the official recovery page.
+The link is time-limited and valid only for the specified recovery step.
 
-Nếu bạn không yêu cầu, đừng chia sẻ liên kết hoặc mã cho bất kỳ ai.
-Bạn có thể tự mở ứng dụng hoặc trang trợ giúp chính thức để kiểm tra.
-Chúng tôi không yêu cầu bạn gửi mật khẩu, OTP hoặc recovery code
-qua thư trả lời.
+If you did not make this request, do not share the link or code with anyone.
+You can open the official app or help page directly to check.
+We will never ask you to send your password, OTP, or recovery code
+in a reply email.
 ```
 
-Đoạn trên là phần nội dung minh họa, không phải toàn bộ thư chuẩn MIME và không chứa token thật. Phiên bản HTML và văn bản thuần nên truyền đạt cùng mục đích, cùng đích điều hướng và cùng hướng dẫn bảo mật.
+The snippet above is illustrative content, not a complete MIME-compliant message, and contains no real token. The HTML and plain text versions should convey the same purpose, navigation destination, and security guidance.
 
-Không ghi “mật khẩu đã thay đổi” nếu đây mới là thư khởi tạo. Không ghi “MFA đã bị gỡ” khi server chưa thực hiện hành động đó. Sai khác giữa nội dung và trạng thái có thể khiến người dùng hoảng loạn, tìm hỗ trợ qua kênh giả hoặc hiểu sai điều gì đã được cho phép.
+Do not write "password has been changed" if this is only an initiation email. Do not write "MFA has been removed" when the server has not performed that action yet. Mismatches between content and state can cause users to panic, seek support through fake channels, or misunderstand what has been authorized.
 
-Logo, màu sắc và ngữ pháp giúp nhận biết sản phẩm nhưng có thể bị sao chép. Tránh dạy người dùng rằng chỉ cần thấy logo hay tên hiển thị là có thể tin thư. Hướng dẫn nên đưa ra một cách tiếp cận độc lập, chẳng hạn tự mở ứng dụng hoặc trang chính thức đã biết.
+Logos, colors, and grammar help recognize a product, but they can be copied. Avoid teaching users that merely seeing a logo or display name means an email can be trusted. Guidance should provide an independent access path, such as opening the known official app or page directly.
 
-Không đưa thông tin bảo mật không cần thiết vào subject hoặc preview, vì chúng có thể hiển thị trên màn hình khóa. Không đặt token trong tên hiển thị, subject, địa chỉ Reply-To hoặc trường phân loại dùng cho công cụ phân tích.
+Do not place unnecessary security information in the subject or preview, as they can appear on lock screens. Do not put tokens in display names, subjects, Reply-To addresses, or classification fields used by analytics tools.
 
-## 8. Miền người gửi và miền liên kết là hai cấu hình cần bảo vệ
+## 8. Sender domain and link domain are two configurations to protect
 
-Giả sử email có `From: security@example.com`, nhưng nút khôi phục dẫn tới một URL do người khởi tạo truyền vào. Việc danh tính gửi đúng không cứu được người nhận khỏi liên kết độc hại đó.
+Suppose an email has `From: security@example.com`, but the recovery button leads to a URL passed in by the initiator. A valid sender identity cannot save the recipient from that malicious link.
 
-Server nên dựng URL từ origin đã phê duyệt. Không lấy trực tiếp `Host`, `X-Forwarded-Host` hoặc một tham số URL tùy ý để dựng liên kết. Đây cũng là hướng dẫn trong [OWASP Forgot Password Cheat Sheet, phần URL Tokens](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens).
+The server should construct the URL from an approved origin. Do not take `Host`, `X-Forwarded-Host`, or an arbitrary URL parameter directly to build the link. This is also the guidance in the [OWASP Forgot Password Cheat Sheet, URL Tokens section](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens).
 
-Trong thiết kế minh họa, chỉ origin sau được phép cho một hồ sơ:
+In the illustrative design, only the following origin is allowed for a profile:
 
 ```text
 https://accounts.example.com
 ```
 
-Cần phân tích URL bằng thư viện phù hợp và kiểm tra scheme, host, port cùng các ràng buộc cần thiết. Không dùng phép kiểm tra chuỗi đơn giản như “URL chứa example.com”. Các chuỗi sau minh họa vì sao kiểm tra như vậy không đủ:
+URLs must be parsed with an appropriate library to check scheme, host, port, and required constraints. Do not use simple string checks like "URL contains example.com". The following strings show why such checks are insufficient:
 
 ```text
 https://accounts.example.com.attacker.example.net/recovery
 https://accounts.example.com@attacker.example.net/recovery
 ```
 
-Ở cả hai trường hợp, host thực tế không phải `accounts.example.com`. Không dùng token thật trong các ví dụ, log hoặc báo cáo lỗi.
+In both cases, the actual host is not `accounts.example.com`. Do not use real tokens in examples, logs, or error reports.
 
-Nếu nhà cung cấp có tính năng viết lại URL để theo dõi lượt bấm, cần đánh giá riêng với thư khôi phục. Token có thể đi qua một miền và một hệ thống lưu dữ liệu khác. Có thể tắt tracking cho luồng nhạy cảm hoặc chỉ sử dụng một đường đã được đánh giá; không giả định cấu hình dùng cho quảng cáo cũng phù hợp với email có bearer token.
+If a provider offers URL rewriting for click tracking, evaluate it separately for recovery emails. The token could pass through another domain and another data-storage system. Tracking can be disabled for sensitive flows, or only a reviewed path used; do not assume marketing settings are also safe for emails carrying bearer tokens.
 
-Một tên miền bắt đầu giống thương hiệu, một chứng chỉ HTTPS hợp lệ hoặc một chữ ký email hợp lệ không chứng minh miền đích thuộc sản phẩm. Mỗi ranh giới cần kiểm tra đúng đối tượng của nó.
+A domain starting with something resembling the brand, a valid HTTPS certificate, or a valid email signature does not prove the target domain belongs to the product. Each boundary must inspect its own subject.
 
-## 9. Bảo vệ quyền quản lý DNS, nhà cung cấp và hộp thư hỗ trợ
+## 9. Protecting DNS management, providers, and support mailboxes
 
-Danh tính người gửi có thể bị sử dụng trái phép nếu tài khoản quản lý DNS, khóa ký, quyền API gửi hoặc tài khoản quản trị nhà cung cấp bị chiếm. Phòng vệ phải bao gồm các điểm này, thay vì chỉ bảo vệ endpoint tạo token.
+Sender identity can be misused if DNS management accounts, signing keys, sending API permissions, or provider admin accounts are compromised. Defense must cover these points rather than only protecting token-issuing endpoints.
 
-Các biện pháp thiết kế nên gồm:
+Design measures should include:
 
-- Cấp quyền API gửi tối thiểu theo dịch vụ và môi trường; hạn chế quyền sửa danh tính khi chỉ cần gửi thư.
-- Quản lý bí mật trong kho phù hợp, không nhúng khóa vào template, frontend hoặc log.
-- Bảo vệ tài khoản quản trị và DNS bằng kiểm soát truy cập, xác thực mạnh và audit thay đổi.
-- Quản lý vòng đời khóa ký, selector, hồ sơ gửi và tài khoản nhà cung cấp theo quy trình có người chịu trách nhiệm.
-- Cô lập quyền sửa template để một thành phần ít tin cậy không thể biến thư bảo mật thành thư lừa đảo.
+- Grant least-privilege sending API permissions per service and environment; restrict identity-modification permissions where only sending is needed.
+- Manage secrets in an appropriate store, without embedding keys in templates, frontends, or logs.
+- Protect admin and DNS accounts with access control, strong authentication, and change auditing.
+- Manage the lifecycle of signing keys, selectors, sender profiles, and provider accounts under a clear ownership process.
+- Isolate template-editing permissions so a less-trusted component cannot turn security emails into phishing emails.
 
-Trong hệ thống nhiều tenant, mỗi hồ sơ phải gắn với phạm vi tenant được phép. Xác minh quyền dùng miền của tenant A không cho phép tenant B chọn địa chỉ đó. Tenant chưa có danh tính riêng được phê duyệt có thể dùng hồ sơ nền tảng theo chính sách, nhưng tên hiển thị không được tạo hiểu lầm về ai chịu trách nhiệm.
+In multi-tenant systems, each profile must be bound to its permitted tenant scope. Verifying domain ownership for tenant A does not allow tenant B to choose that address. A tenant without its own approved identity may use a platform profile per policy, provided the display name does not mislead users about who is responsible.
 
-Môi trường thử nghiệm cần có biện pháp ngăn gửi ngoài ý muốn: danh sách người nhận kiểm soát, nhà cung cấp sandbox hoặc đường chặn tương đương. Không để một bản build thử dùng cấu hình production rồi gửi liên kết đến môi trường không đúng cho người dùng thật.
+Test environments need safeguards to prevent accidental sends: controlled recipient allowlists, sandbox providers, or equivalent blocks. Do not let a test build use production configuration and send links pointing to the wrong environment to real users.
 
-Hộp thư Reply-To cần được bảo vệ và phân quyền theo vai trò. Nếu nhân viên nhận một thư có liên kết khôi phục, không tự mở hoặc trình token thay cho người dùng; xử lý theo quy trình dữ liệu nhạy cảm của tổ chức.
+The Reply-To mailbox must be protected with role-based access control. If staff receive an email containing a recovery link, they must not open or submit the token on the user's behalf; handle it under the organization's sensitive data procedures.
 
-## 10. Kiểm chứng trên email thực tế và xử lý thay đổi
+## 10. Verifying on real emails and handling changes
 
-Kiểm tra cấu hình là cần thiết nhưng chưa phản ánh chắc chắn thư được phát ra. Gửi thử có kiểm soát và quan sát email ở phía nhận để xác nhận tên hiển thị, địa chỉ From, đường trả lại, miền ký và đích URL thực tế.
+Configuration checks are necessary, but do not reliably reflect what is actually emitted. Perform controlled test sends and inspect the email on the receiving side to confirm the display name, From address, bounce path, signing domain, and actual URL destination.
 
-Kết quả xác thực nên được lấy từ hệ thống nhận đáng tin cậy. Một dòng `Authentication-Results` nằm trong một đoạn header do người gửi tùy ý cung cấp không tự là bằng chứng. Khi phân tích, cần xác định phần kết quả do ranh giới nhận tin cậy ghi lại.
+Authentication results should come from a trusted receiving system. An `Authentication-Results` line inside a header block supplied arbitrarily by a sender is not proof on its own. When analyzing, identify the results recorded by a trusted receiving boundary.
 
-Nếu thư dùng From của sản phẩm nhưng chỉ có xác thực cho miền của nhà cung cấp, phải xem lại hồ sơ ký và cấu hình gửi. Không sửa phần tên hiển thị để che việc miền ký hoặc danh tính SMTP không như dự kiến.
+If a message uses the product's From address but only passes authentication for the provider's domain, review the signing profile and sending configuration. Do not tweak the display name to mask an unexpected signing domain or SMTP identity.
 
-Nên triển khai thay đổi danh tính theo các bước có thể kiểm chứng:
+Identity changes should be rolled out in verifiable steps:
 
-1. Kiểm kê hồ sơ và luồng nào đang dùng danh tính cũ.
-2. Chuẩn bị cấu hình, quyền gửi và khóa cần thiết cho danh tính mới.
-3. Kiểm chứng thư thực tế từ các đường gửi liên quan.
-4. Đồng bộ nội dung trong ứng dụng và hướng dẫn hỗ trợ.
-5. Chuyển lưu lượng có kiểm soát, quan sát lỗi và thư bị phân loại bất thường.
-6. Thu hồi quyền không còn cần sau giai đoạn chuyển đổi theo kế hoạch.
+1. Inventory which profiles and flows use the old identity.
+2. Prepare the configuration, sending permissions, and keys needed for the new identity.
+3. Verify actual messages across the relevant sending paths.
+4. Synchronize in-app copy and support documentation.
+5. Shift traffic in a controlled manner, watching for errors and abnormal mail classification.
+6. Revoke permissions no longer needed after the planned transition period.
 
-Việc chọn chính sách chống giả mạo mạnh hơn cũng cần xét các luồng hợp lệ và dữ liệu vận hành. Không đổi chính sách DNS chung một cách mù quáng khi chưa biết hệ thống hỗ trợ, hóa đơn hoặc dịch vụ khác còn sử dụng miền đó.
+Choosing stricter anti-spoofing policies must also account for legitimate flows and operational data. Do not blindly change shared DNS policies without knowing whether support, billing, or other services still use that domain.
 
-Thay nhà cung cấp hoặc xoay khóa ký email không tự thu hồi token khôi phục đã phát hành. Nếu xảy ra sự cố lộ bí mật khôi phục, cần xử lý vòng đời challenge, quyền khôi phục và session bằng cơ chế riêng. Nếu sự cố chỉ ảnh hưởng danh tính gửi, cũng không tự khóa hàng loạt tài khoản người dùng mà không có căn cứ tương ứng.
+Changing providers or rotating email signing keys does not automatically revoke already-issued recovery tokens. If a recovery secret exposure occurs, handle challenge lifecycles, recovery privileges, and sessions with dedicated mechanisms. If an incident affects only sender identity, do not mass-lock user accounts without corresponding grounds either.
 
-## 11. Tình huống: thư thật dẫn người dùng sang kênh giả
+## 11. Scenario: a real email leads the user to a fake channel
 
-Một ứng dụng cho client truyền `supportEmail` và `baseUrl` trong request khôi phục. Server dùng một tài khoản nhà cung cấp hợp lệ để gửi thư với `From: security@example.com`, nhưng gán Reply-To và liên kết từ hai field này.
+An application allows clients to pass `supportEmail` and `baseUrl` in a recovery request. The server uses a valid provider account to send a message with `From: security@example.com`, but populates Reply-To and the link from those two fields.
 
-Kẻ tấn công yêu cầu khôi phục cho Lan, chọn Reply-To thuộc mình và một trang giả làm URL đích. Email có thể trông đúng thương hiệu và được gửi qua hạ tầng thật. Sai sót nằm ở việc ứng dụng đã cho dữ liệu không tin cậy quyết định những phần còn lại của danh tính và hành trình.
+An attacker requests recovery for Lan, choosing their own Reply-To and a spoofed site as the target URL. The email may look on-brand and be delivered through real infrastructure. The flaw is that the application allowed untrusted data to dictate the rest of the identity and journey.
 
-Cách xử lý phù hợp là loại hai quyền cấu hình đó khỏi API công khai. Server chọn một hồ sơ đã phê duyệt theo tenant, mục đích và môi trường; hồ sơ đó quyết định From, Reply-To và recovery origin. Người nhận thư phải là kênh đủ điều kiện của tài khoản theo chính sách, không phải một địa chỉ mới tùy ý trong request.
+The proper fix is to remove both configuration privileges from the public API. The server selects an approved profile by tenant, purpose, and environment; that profile determines From, Reply-To, and the recovery origin. The recipient must be an eligible channel of the account per policy, not an arbitrary new address in the request.
 
-Sự kiện audit ghi hồ sơ và template đã dùng để điều tra. Các field từ client bị bỏ qua hoặc bị từ chối theo hợp đồng. Dữ liệu đưa vào header được xây dựng bằng thư viện email có kiểu, không nối chuỗi thô; ký tự CR/LF không được phép tạo thêm header.
+Audit events record the profile and template used for investigation. Client-supplied fields are ignored or rejected per contract. Data placed into headers is constructed with a typed email library, without raw string concatenation; CR/LF characters are not allowed to inject extra headers.
 
-Khi Lan trình token, server vẫn xác minh đúng request, tài khoản và mục đích, kiểm tra hết hạn, thu hồi và sử dụng một lần. Thành công của bước gửi email không cho phép bỏ những điều kiện đó hoặc tự tạo một session đăng nhập toàn quyền.
+When Lan submits the token, the server still verifies the matching request, account, and purpose, checking expiration, revocation, and single-use. The success of sending the email does not allow skipping those conditions or automatically creating a full-privilege login session.
 
-## 12. Các hành vi cần kiểm chứng khi triển khai
+## 12. Behaviors to verify during implementation
 
-Bảng này mô tả hành vi mong đợi, không phải kết quả kiểm thử đã chạy cùng bài học.
+This table describes expected behavior, not test results executed alongside this lesson.
 
-| Tình huống | Hành vi cần đạt |
+| Scenario | Required behavior |
 |---|---|
-| Client cung cấp From hoặc Reply-To tùy ý | Không thay đổi danh tính của hồ sơ đã phê duyệt |
-| Client chèn CR/LF vào trường có thể đi vào header | Không tạo thêm header, người nhận hoặc nội dung không được phép |
-| Tên hiển thị đúng nhưng địa chỉ thuộc miền khác | Không coi tên hiển thị là bằng chứng xác thực |
-| Nhà cung cấp đổi danh tính ký mặc định | Phát hiện thư thực tế không khớp hồ sơ và xử lý cấu hình |
-| Có SPF đạt nhưng cho một miền không gắn với From như yêu cầu | Không kết luận danh tính sản phẩm đã được xác thực chỉ từ SPF |
-| Tenant B chọn hồ sơ của tenant A | Từ chối theo phạm vi hồ sơ |
-| Hồ sơ gửi chưa được phê duyệt hoặc đã thu hồi | Không âm thầm gửi bằng danh tính thay thế ngoài chính sách |
-| Template quảng cáo bật tracking được dùng cho thư chứa token | Chặn hoặc đánh giá cấu hình theo chính sách thư khôi phục |
-| URL chứa tên thương hiệu nhưng host thực tế khác | Không vượt qua kiểm tra origin |
-| Request sửa Host hoặc header chuyển tiếp | Không đổi origin khôi phục đã phê duyệt |
-| Reply-To là hộp thư không được quản lý | Không coi hồ sơ đã sẵn sàng cho hỗ trợ người dùng |
-| Môi trường thử nghiệm nhận danh sách người dùng thật | Không gửi ngoài phạm vi người nhận được phép |
-| Provider báo tiếp nhận thư | Chưa coi là xác minh quyền sở hữu hoặc hoàn tất khôi phục |
-| Đổi khóa ký email | Không giả định token khôi phục cũ đã bị thu hồi |
-| Log ghi nhận một lần gửi | Chỉ lưu tham chiếu và phiên bản phù hợp; không lộ token, khóa API hoặc URL bí mật |
-| Người dùng mất MFA nhận được email đúng danh tính | Vẫn áp dụng chính sách bằng chứng cho hành động khôi phục MFA |
+| Client supplies arbitrary From or Reply-To | Does not alter the identity of the approved profile |
+| Client injects CR/LF into a field that can enter headers | Does not create extra headers, recipients, or unauthorized content |
+| Correct display name but address belongs to another domain | Do not treat display name as proof of authentication |
+| Provider changes default signing identity | Detect that actual message mismatches profile and fix configuration |
+| SPF passes but for a domain not aligned with From as required | Do not conclude product identity is authenticated from SPF alone |
+| Tenant B selects tenant A's profile | Reject according to profile scope |
+| Sender profile unapproved or revoked | Do not silently send with an out-of-policy fallback identity |
+| Marketing template with tracking enabled used for token email | Block or evaluate configuration under recovery email policy |
+| URL contains brand name but actual host differs | Fails origin check |
+| Request modifies Host or forwarding headers | Does not alter the approved recovery origin |
+| Reply-To is an unmanaged mailbox | Do not consider the profile ready for user support |
+| Test environment receives real user list | Do not send outside the permitted recipient scope |
+| Provider reports message acceptance | Do not yet treat as proof of ownership or recovery completion |
+| Email signing key rotated | Do not assume old recovery tokens are revoked |
+| Log records a send event | Store only appropriate references and versions; do not leak tokens, API keys, or secret URLs |
+| User who lost MFA receives email with correct identity | Still apply proof policy for MFA recovery actions |
 
-Một hồ sơ người gửi tốt giúp người dùng nhận biết dịch vụ và giúp hạ tầng email kiểm tra việc sử dụng miền. Giá trị bảo mật của nó phụ thuộc vào quyền cấu hình, đường gửi thực tế, Reply-To, URL đích và chính sách khôi phục cùng được kiểm soát. Mọi quyền thay credential hoặc thay session vẫn phải được quyết định từ bằng chứng và trạng thái phía server.
+A good sender profile helps users recognize the service and helps email infrastructure verify domain usage. Its security value depends on keeping configuration privileges, actual sending paths, Reply-To, target URLs, and recovery policy controlled together. All permissions to change credentials or replace sessions must still be decided from server-side proof and state.

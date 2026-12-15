@@ -1,126 +1,126 @@
-# Không phát token khi authentication chưa hoàn tất
+# Do Not Issue Tokens Before Authentication Completes
 
-Trong một hệ thống đăng nhập có nhiều bước, **nhập đúng mật khẩu không nhất thiết đồng nghĩa đã hoàn tất authentication**. Nếu chính sách còn yêu cầu mã OTP, xác nhận WebAuthn/passkey, kiểm tra trạng thái tài khoản, đánh giá rủi ro hoặc bước xác thực tăng cường (*step-up authentication*), authorization server **không được phát hành credential cho phép truy cập tài nguyên được bảo vệ** trước khi những điều kiện bắt buộc ấy thành công.
+In a multi-step login system, **entering the correct password does not necessarily mean authentication is complete**. If policy also requires an OTP code, WebAuthn/passkey verification, account status checks, risk evaluation, or step-up authentication, the authorization server **must not issue credentials granting access to protected resources** before those mandatory conditions succeed.
 
-Ví dụ: người dùng đã qua kiểm tra mật khẩu nhưng đang chờ MFA. Nếu máy chủ trả về một JWT access token có `scope=payments:transfer` ngay sau bước mật khẩu, việc bắt buộc MFA sau đó gần như mất tác dụng: client hoặc kẻ tấn công chỉ cần bỏ qua màn hình MFA và gọi API trực tiếp. Chỉ một nhánh xử lý phát token quá sớm cũng có thể phá hỏng toàn bộ cơ chế xác thực nhiều lớp.
+Example: a user passes the password check and is awaiting MFA. If the server returns a JWT access token with `scope=payments:transfer` immediately after the password step, enforcing MFA afterward becomes largely ineffective: a client or attacker can simply skip the MFA screen and call the API directly. Even a single early token-issuance branch can undermine an entire multi-factor authentication architecture.
 
-**Nguyên tắc cốt lõi:** *authentication chưa đạt mức bảo đảm cần thiết thì chưa phát hành access token, ID token hoặc refresh token cho grant đang chờ hoàn tất*. Có thể tồn tại **mã thử thách/challenge hoặc phiên tiền xác thực** để điều phối các bước đăng nhập, nhưng những giá trị đó phải có **mục đích, audience, thời hạn, trạng thái và quyền hạn khác hoàn toàn** với token dùng để gọi API.
+**Core principle:** *if authentication has not reached the required assurance level, do not issue access tokens, ID tokens, or refresh tokens for the pending grant*. A **challenge or pre-authentication session** may exist to coordinate login steps, but those artifacts must have an **entirely different purpose, audience, lifetime, state, and privileges** from API-calling tokens.
 
-Bài thuộc chương **Token issuance** trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Người học kết nối bài với mô hình tin cậy, vòng đời token, JWT và opaque token, access/refresh token, OAuth 2.0/OIDC, claims, scope, audience, lưu trữ, thu hồi và các nguy cơ token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token issuance** chapter in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Learners connect it to the trust model, token lifecycle, JWT and opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, claims, scope, audience, storage, revocation, and token theft or replay threats.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying, you will be able to:
 
-1. Phân biệt **xác thực đã hoàn tất**, **một yếu tố xác thực đã thành công**, **quyền đã được cấp** và **token đã được phát hành**.
-2. Thiết kế **trạng thái giao dịch xác thực** có các nhánh chờ, thất bại, hết hạn và hoàn tất, không có đường tắt phát token sớm.
-3. Hiểu vai trò riêng của mật khẩu, MFA, WebAuthn, điều kiện tài khoản, chính sách rủi ro và cơ chế step-up.
-4. Phân biệt **pre-authentication challenge** với OAuth access token, refresh token và OIDC ID token.
-5. Áp dụng quy tắc phát hành đúng thời điểm trong Authorization Code + PKCE, Device Authorization Grant, Client Credentials và Refresh Token Grant.
-6. Trình bày cách ràng buộc `client_id`, redirect URI, PKCE, transaction ID, state/nonce, scope và audience với kết quả xác thực/ủy quyền.
-7. Xử lý race condition, request lặp, callback tới muộn và lỗi khi ký token hoặc lưu phiên để tránh cấp token không hợp lệ.
-8. Viết kiểm thử nhằm chứng minh **không thể nhận token sử dụng được trước khi mọi điều kiện bắt buộc đạt**.
+1. Distinguish **completed authentication**, **a single succeeded authentication factor**, **granted permissions**, and **issued tokens**.
+2. Design an **authentication transaction state machine** with pending, failed, expired, and completed states, with no shortcuts to early token issuance.
+3. Understand the distinct roles of passwords, MFA, WebAuthn, account conditions, risk policies, and step-up mechanisms.
+4. Distinguish **pre-authentication challenges** from OAuth access tokens, refresh tokens, and OIDC ID tokens.
+5. Apply proper issuance timing rules across Authorization Code + PKCE, Device Authorization Grant, Client Credentials, and Refresh Token Grant.
+6. Explain how to bind `client_id`, redirect URI, PKCE, transaction ID, state/nonce, scope, and audience to authentication/authorization results.
+7. Handle race conditions, duplicate requests, late callbacks, and token-signing or session-persistence failures to avoid issuing invalid tokens.
+8. Write tests proving **no usable token can be obtained before every mandatory condition succeeds**.
 
-## 2. “Authentication hoàn tất” nghĩa là gì?
+## 2. What Does "Authentication Complete" Mean?
 
-**Authentication** (*xác thực*) là quá trình hệ thống thu thập và kiểm tra các bằng chứng để xác lập chủ thể theo chính sách. Một quá trình có thể gồm một hoặc nhiều yếu tố, nhiều lần chuyển hướng hoặc dùng phiên SSO hợp lệ đã có.
+**Authentication** is the process by which the system collects and verifies evidence to establish a principal per policy. A process may involve one or more factors, multiple redirects, or an existing valid SSO session.
 
-**Authorization** (*phân quyền/ủy quyền*) là quá trình đánh giá chủ thể hoặc client được phép làm gì, trên tài nguyên nào. **Token issuance** (*phát hành token*) là bước đóng gói kết quả và các quyền đã được cấp theo đúng giao thức thành credential để bên nhận tin cậy kiểm chứng.
+**Authorization** is the process of evaluating what a principal or client is allowed to do on which resources. **Token issuance** is the step of packaging the verified result and granted permissions per protocol into a credential for trusted verifiers to validate.
 
-Trong một luồng có người dùng, việc phát hành access token thường cần ít nhất:
+In a user-facing flow, issuing an access token typically requires at least:
 
-- Xác thực đạt **mức bảo đảm** mà chính sách yêu cầu cho phiên/luồng này.
-- Các điều kiện bắt buộc về **trạng thái tài khoản, khóa truy cập, rủi ro hoặc thiết bị** đã được xét.
-- Yêu cầu ủy quyền đã được giải quyết: client, resource, consent nếu áp dụng, scope/audience được **authorization server phê duyệt**.
-- Grant đã được tạo và kiểm tra đúng quy tắc giao thức; chẳng hạn authorization code phải hợp lệ, ràng buộc đúng client/redirect URI/PKCE và chỉ dùng một lần.
-- Thời hạn, khóa ký, thông tin phiên và các ràng buộc phát hành còn hợp lệ tại thời điểm cấp token.
+- Authentication meeting the **assurance level** required by policy for this session/flow.
+- Mandatory checks on **account status, access locks, risk, or device** evaluated.
+- Authorization requirements resolved: client, resource, consent if applicable, and scope/audience **approved by the authorization server**.
+- Grant created and verified per protocol rules; for instance, an authorization code must be valid, bound to the right client/redirect URI/PKCE, and single-use.
+- Lifetime, signing keys, session info, and issuance constraints remaining valid at issuance time.
 
-Một người dùng nhập mật khẩu đúng nhưng chưa xác minh OTP **chưa hoàn tất quy trình yêu cầu MFA**. Tuy nhiên, nếu người dùng đã có **phiên SSO xác thực đầy đủ, còn hiệu lực và đáp ứng chính sách**, hệ thống có thể hoàn tất quy trình cho yêu cầu mới mà **không cần hỏi lại mật khẩu**. Điều quan trọng là trạng thái xác thực **đáng tin và đủ mức**, không phải số lần xuất hiện màn hình nhập mật khẩu.
+A user entering the right password without verifying an OTP **has not completed an MFA-required flow**. However, if the user already holds a **fully authenticated, unexpired SSO session meeting policy**, the system may complete the new request **without re-prompting for the password**. What matters is a **trusted and sufficient authentication state**, not how many times a password box appears.
 
-### 2.1. Không nhầm “một bước thành công” với “toàn bộ luồng thành công”
+### 2.1. Do Not Confuse "One Step Succeeded" With "Entire Flow Succeeded"
 
-| Sự kiện | Thực chất chứng minh | Có đủ điều kiện phát access token cho luồng yêu cầu MFA không? |
+| Event | What It Actually Proves | Sufficient to Issue an Access Token in an MFA-Required Flow? |
 | --- | --- | --- |
-| Tài khoản tồn tại | Có định danh được tra cứu | **Không** |
-| Mật khẩu đúng | Một bằng chứng xác thực đã được kiểm tra | **Không**, khi MFA vẫn bắt buộc |
-| OTP đã được gửi | Challenge được khởi tạo | **Không** |
-| OTP đã được nhập nhưng chưa kiểm chứng | Có dữ liệu do client cung cấp | **Không** |
-| WebAuthn challenge được tạo | Một bước xác thực đang chờ | **Không** |
-| WebAuthn assertion đã được server xác minh đầy đủ | Bằng chứng tương ứng đã qua kiểm tra | Chỉ **có thể**, nếu còn các yêu cầu khác |
-| MFA hợp lệ nhưng tài khoản đã bị khóa | Đã qua yếu tố xác thực, nhưng bị policy chặn | **Không** |
-| Mọi yếu tố bắt buộc, trạng thái tài khoản, chính sách và grant đều đạt | Có căn cứ xác thực/ủy quyền để cấp token | **Có thể phát**, sau khi qua cổng phát hành cuối |
+| Account exists | An identifier was found | **No** |
+| Password correct | One authentication factor was verified | **No**, while MFA remains mandatory |
+| OTP sent | Challenge was initiated | **No** |
+| OTP entered but not yet verified | Client supplied input | **No** |
+| WebAuthn challenge generated | An authentication step is pending | **No** |
+| WebAuthn assertion fully verified by server | Corresponding factor passed verification | Only **possibly**, if other requirements remain |
+| Valid MFA yet account is locked | Passed authentication factors, blocked by policy | **No** |
+| All mandatory factors, account status, policy, and grant pass | Verified basis for authentication/authorization to issue tokens | **May issue**, after passing the final issuance gate |
 
-Mọi trạng thái `PENDING` đều **không phải** `AUTHENTICATED` cho mục đích truy cập tài nguyên được bảo vệ, trừ khi hệ thống chủ động định nghĩa **một phạm vi quyền cực hẹp cho bước tiền xác thực**, tách biệt hoàn toàn với quyền của phiên đăng nhập hoàn tất.
+Every `PENDING` state is **not** `AUTHENTICATED` for accessing protected resources, unless the system intentionally defines **an extremely narrow pre-authentication scope** completely isolated from a completed login session's permissions.
 
-### 2.2. “Không phát token” cần hiểu đúng phạm vi
+### 2.2. Properly Scoping "Do Not Issue Tokens"
 
-Trong thực tế, một luồng nhiều bước có thể cấp một giá trị giống token để người dùng tiếp tục phiên đăng nhập, ví dụ `challenge_id`, `device_code` hoặc một cookie phiên tiền xác thực. Quy tắc ở đây **không cấm mọi chuỗi bí mật tạm thời**; quy tắc cấm **biến trạng thái chưa hoàn tất thành credential có quyền truy cập API hoặc quyền refresh grant**.
+In practice, a multi-step flow may issue a token-like value so the user can continue the login session, such as a `challenge_id`, `device_code`, or pre-auth session cookie. The rule here **does not prohibit all temporary secret strings**; it prohibits **turning an incomplete state into a credential granting API access or refresh privileges**.
 
-Giá trị tiền xác thực chỉ nên:
+Pre-authentication artifacts should only:
 
-- Được dùng tại **endpoint hoàn tất challenge** hoặc lấy trạng thái giao dịch, không được chấp nhận ở resource server.
-- Ràng buộc với **giao dịch, client và luồng xác thực** cụ thể; có TTL ngắn, giới hạn số lần thử và cơ chế kết thúc.
-- Không mang scope nghiệp vụ hay được diễn giải là bearer access token.
-- Không chứng minh đã hoàn tất MFA chỉ vì client có thể xuất trình giá trị đó.
-- Không được dùng làm ID token, refresh token hoặc token có thể gọi API chỉ bằng thay tên header.
+- Be accepted at **challenge-completion endpoints** or transaction status endpoints, never accepted at resource servers.
+- Be bound to a specific **transaction, client, and authentication flow**; have short TTL, attempt limits, and termination mechanisms.
+- Carry no business scopes and never be interpreted as bearer access tokens.
+- Never prove MFA completion simply because a client can present that artifact.
+- Never be used as ID tokens, refresh tokens, or API tokens simply by swapping header names.
 
-## 3. Ranh giới tin cậy giữa client, AS và API
+## 3. Trust Boundaries Between Client, AS, and API
 
-Trong OAuth 2.0/OIDC:
+In OAuth 2.0/OIDC:
 
-- **Client** khởi tạo yêu cầu đăng nhập/ủy quyền và sử dụng kết quả. Client có thể hiển thị tiến độ UI nhưng **không tự quyết định** MFA đã đạt hay user đã được cấp scope.
-- **Authorization server (AS) / Identity Provider (IdP)** kiểm tra bằng chứng và chính sách, quản lý trạng thái giao dịch xác thực, xét quyền rồi phát hành token.
-- **Resource server (RS)** nhận access token đã được phát hành, kiểm tra tính hợp lệ và thực thi policy trên tài nguyên.
-- **Resource owner** thường là người dùng, có thể cần xác thực và đồng ý cấp quyền theo mô hình giao thức.
+- **Client** initiates login/authorization requests and consumes results. The client may render UI progress, yet **never self-decides** whether MFA passed or scopes were granted.
+- **Authorization server (AS) / Identity Provider (IdP)** validates evidence and policy, manages authentication transaction state, evaluates permissions, and issues tokens.
+- **Resource server (RS)** receives issued access tokens, validates them, and enforces resource policies.
+- **Resource owner** is usually the user, who may need to authenticate and grant consent per protocol.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Client / Giao diện
+    actor U as User
+    participant C as Client / UI
     participant AS as Authorization Server
-    participant DB as Kho danh tính và policy
+    participant DB as Identity & Policy Store
     participant API as Resource Server
-    U->>C: Bắt đầu đăng nhập
-    C->>AS: Yêu cầu xác thực theo luồng
-    AS->>DB: Đọc policy yếu tố, trạng thái tài khoản
-    AS-->>C: Challenge phiên xác thực (chưa phải access token)
-    U->>C: Cung cấp mật khẩu
-    C->>AS: Bằng chứng bước 1 qua TLS
-    AS->>AS: Xác minh mật khẩu thành công
-    AS-->>C: MFA_REQUIRED; không cấp access/ID/refresh token
-    U->>C: Hoàn tất yếu tố MFA
-    C->>AS: Gửi bằng chứng MFA cho đúng giao dịch
-    AS->>AS: Xác minh MFA, trạng thái tài khoản, policy và grant
-    AS-->>C: Chỉ sau khi hoàn tất: token/authorization code hợp lệ theo luồng
-    C->>API: Access token dành cho API
-    API->>API: Xác minh iss, aud, exp, type, scope và policy
-    API-->>C: Dữ liệu hoặc từ chối
+    U->>C: Initiate login
+    C->>AS: Authentication request per flow
+    AS->>DB: Read factor policy, account status
+    AS-->>C: Auth session challenge (not an access token)
+    U->>C: Supply password
+    C->>AS: Step 1 evidence over TLS
+    AS->>AS: Verify password succeeds
+    AS-->>C: MFA_REQUIRED; no access/ID/refresh token issued
+    U->>C: Complete MFA factor
+    C->>AS: Submit MFA evidence for matching transaction
+    AS->>AS: Verify MFA, account status, policy, and grant
+    AS-->>C: Only after completion: valid token/authorization code per flow
+    C->>API: Access token meant for API
+    API->>API: Verify iss, aud, exp, type, scope, and policy
+    API-->>C: Data or deny
 ```
 
-Sơ đồ mô tả **ranh giới bảo đảm**, không bắt buộc AS phải trả token trực tiếp ngay sau MFA. Với **Authorization Code Flow**, AS trả **authorization code** sau khi hoàn tất điều kiện tương ứng; client đổi code tại token endpoint để nhận token, kèm các kiểm tra code và PKCE.
+The diagram depicts **assurance boundaries**, without requiring the AS to return tokens directly after MFA. In **Authorization Code Flow**, the AS returns an **authorization code** after meeting the conditions; the client exchanges the code at the token endpoint to obtain tokens alongside code and PKCE checks.
 
-Điều tuyệt đối không được làm: client gửi `"mfaCompleted": true` hoặc `"authenticated": true` và AS/RS chấp nhận trường do client tự khai là bằng chứng đã hoàn tất authentication.
+What must never happen: the client sends `"mfaCompleted": true` or `"authenticated": true` and the AS/RS accepts a client-declared field as proof of completed authentication.
 
-## 4. Thiết kế trạng thái giao dịch xác thực
+## 4. Designing Authentication Transaction State
 
-Một mô hình trạng thái giúp chứng minh rằng không có đường đi từ “đang chờ MFA” sang “đã phát token” mà thiếu bước xác minh.
+A state machine helps prove there is no path from "awaiting MFA" to "token issued" that skips verification.
 
 ```mermaid
 stateDiagram-v2
     [*] --> INITIATED
-    INITIATED --> PRIMARY_PENDING: Bắt đầu kiểm tra bằng chứng
-    PRIMARY_PENDING --> PRIMARY_VERIFIED: Bằng chứng thứ nhất hợp lệ
-    PRIMARY_VERIFIED --> MFA_PENDING: Policy yêu cầu thêm yếu tố
-    PRIMARY_VERIFIED --> FINAL_CHECKS: Không cần MFA theo policy
-    MFA_PENDING --> MFA_VERIFIED: Server xác minh MFA thành công
+    INITIATED --> PRIMARY_PENDING: Begin factor verification
+    PRIMARY_PENDING --> PRIMARY_VERIFIED: Primary factor valid
+    PRIMARY_VERIFIED --> MFA_PENDING: Policy requires additional factor
+    PRIMARY_VERIFIED --> FINAL_CHECKS: No MFA required per policy
+    MFA_PENDING --> MFA_VERIFIED: Server verifies MFA succeeds
     MFA_VERIFIED --> FINAL_CHECKS
-    FINAL_CHECKS --> COMPLETED: Đạt mọi điều kiện xác thực/ủy quyền bắt buộc
-    COMPLETED --> TOKEN_ISSUED: Cổng phát hành kiểm tra và cấp token
-    INITIATED --> FAILED: Lỗi không thể tiếp tục
-    PRIMARY_PENDING --> FAILED: Sai hoặc vượt giới hạn
-    MFA_PENDING --> FAILED: Sai hoặc vượt giới hạn
-    FINAL_CHECKS --> FAILED: Policy từ chối
-    INITIATED --> EXPIRED: Hết hạn giao dịch
+    FINAL_CHECKS --> COMPLETED: All mandatory auth/authz conditions met
+    COMPLETED --> TOKEN_ISSUED: Issuance gate checks and issues token
+    INITIATED --> FAILED: Unrecoverable error
+    PRIMARY_PENDING --> FAILED: Wrong or exceeded limit
+    MFA_PENDING --> FAILED: Wrong or exceeded limit
+    FINAL_CHECKS --> FAILED: Policy denied
+    INITIATED --> EXPIRED: Transaction expired
     PRIMARY_PENDING --> EXPIRED
     MFA_PENDING --> EXPIRED
     FINAL_CHECKS --> EXPIRED
@@ -129,28 +129,28 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Các tên trạng thái trên **chỉ là một mô hình minh họa**, không phải tập tên bắt buộc theo OAuth. Điều quan trọng là **các chuyển trạng thái được kiểm soát ở server** và cổng phát hành chỉ nhận trạng thái đã đạt đủ yêu cầu.
+These state names are **just an illustrative model**, not an OAuth-mandated naming set. What matters is that **state transitions are server-controlled** and the issuance gate accepts only fully satisfied states.
 
-### 4.1. Những dữ liệu trạng thái cần theo dõi
+### 4.1. State Attributes to Track
 
-| Thuộc tính server-side | Mục đích |
+| Server-Side Attribute | Purpose |
 | --- | --- |
-| `transaction_id` ngẫu nhiên | Nhận diện chính xác một lần đăng nhập/ủy quyền; không cho client tự chọn ID có thể đoán |
-| `client_id`, redirect URI, request/grant binding | Tránh chuyển kết quả xác thực sang client hoặc luồng khác |
-| `subject_id` đã xác minh | Tránh cấp token cho nhầm người dùng |
-| `required_factors` và `verified_factors` | Phân biệt yếu tố **bắt buộc** với yếu tố đã **được server xác minh** |
-| `required_acr` hoặc auth assurance policy | Mức xác thực/step-up cần đạt theo giao dịch |
-| `status`, `version`, `expires_at` | Điều khiển chuyển trạng thái, chống replay/callback tới muộn |
-| `attempt_count` và giới hạn tốc độ | Giảm thử OTP/mật khẩu hàng loạt |
-| `approved_scopes`, resource/audience, consent | Chỉ phát quyền đã được AS phê duyệt |
-| `account_policy_version`/thông tin khóa phiên khi cần | Đánh giá thay đổi tài khoản/policy trước khi cấp |
-| `issuance_state` hoặc marker one-time | Chống cùng một giao dịch cấp token ngoài chủ đích nhiều lần |
+| Random `transaction_id` | Precisely identifies one login/authorization attempt; never let clients pick guessable IDs |
+| `client_id`, redirect URI, request/grant binding | Prevents transferring authentication results to another client or flow |
+| Verified `subject_id` | Prevents issuing tokens for the wrong user |
+| `required_factors` and `verified_factors` | Distinguishes **required** factors from factors **verified by the server** |
+| `required_acr` or auth assurance policy | Required authentication/step-up level for the transaction |
+| `status`, `version`, `expires_at` | Controls transitions, mitigates replay/late callbacks |
+| `attempt_count` and rate limits | Mitigates brute-force OTP/password attempts |
+| `approved_scopes`, resource/audience, consent | Issues only AS-approved privileges |
+| `account_policy_version`/session lock info when needed | Evaluates account/policy changes prior to issuance |
+| `issuance_state` or one-time marker | Prevents a single transaction from inadvertently issuing tokens multiple times |
 
-Không đưa mật khẩu nguyên văn, OTP, private key, refresh token hoặc chi tiết credential không cần thiết vào trạng thái giao dịch. Dữ liệu challenge nhạy cảm phải được bảo vệ và xóa/hết hạn theo chính sách.
+Do not store plaintext passwords, OTPs, private keys, refresh tokens, or unnecessary credential details in transaction state. Sensitive challenge data must be protected and purged/expired per policy.
 
-### 4.2. Invariant — điều kiện phải luôn đúng
+### 4.2. Invariant — Condition That Must Always Hold
 
-Có thể viết điều kiện phát hành như sau:
+The issuance condition can be expressed as:
 
 ```text
 canIssueUserGrantToken(tx, now) =
@@ -167,61 +167,61 @@ canIssueUserGrantToken(tx, now) =
     AND tx.state == COMPLETED
 ```
 
-Nếu **bất kỳ điều kiện bắt buộc nào chưa được xác định** vì timeout, lỗi kho policy, lỗi MFA provider hoặc dữ liệu thiếu, hệ thống không được suy luận `true` để phát hành token. Đây là nguyên tắc **fail closed**.
+If **any mandatory condition is undetermined** due to timeouts, policy store errors, MFA provider outages, or missing data, the system must not assume `true` and issue tokens. This is the **fail-closed** principle.
 
-**Lưu ý:** mức xác thực `acr` không nên so sánh bằng thứ tự chuỗi tùy ý. Mức assurance phải được đánh giá theo **policy đã cấu hình**, vì định danh `acr` là giá trị ngữ nghĩa trong một hệ thống nhận diện, không tự có toán tử `>=` theo từ điển.
+**Note:** `acr` assurance levels must not be compared using arbitrary string ordering. Assurance levels must be evaluated against **configured policy**, because `acr` identifiers carry system-specific semantics rather than a natural lexicographical `>=` order.
 
-## 5. Các yếu tố xác thực: lúc nào thực sự “hoàn tất”?
+## 5. Authentication Factors: When Are They Truly "Complete"?
 
-### 5.1. Mật khẩu
+### 5.1. Passwords
 
-Đối với username/password, chỉ đánh dấu yếu tố mật khẩu đã xác minh **sau khi** máy chủ so khớp mật khẩu bằng password hasher phù hợp (như Argon2id hoặc cơ chế phù hợp chính sách), kiểm tra giới hạn thử, trạng thái tài khoản và chính sách đăng nhập. Không lưu mật khẩu nguyên văn và không chuyển nó vào claims token.
+For username/password, mark the password factor verified **only after** the server matches the password using an appropriate password hasher (such as Argon2id or policy-compliant equivalent), checks attempt limits, account status, and login policies. Never store plaintext passwords or place them in token claims.
 
-**Lỗi phổ biến:** vừa tìm thấy username đã tạo session hoàn chỉnh, sau đó mới kiểm tra mật khẩu. Trường hợp mật khẩu sai, một phiên/token đã bị phát ra ngoài và không thể dựa vào phản hồi lỗi để “thu hồi” nguy cơ ấy.
+**Common bug:** creating a full session immediately upon locating the username, and only then checking the password. When the password fails, a session/token has already been emitted, and an error response cannot undo that exposure.
 
-### 5.2. OTP/TOTP hoặc push MFA
+### 5.2. OTP/TOTP or Push MFA
 
-Khi phải dùng MFA:
+When MFA is required:
 
-1. Server xác định yêu cầu MFA từ policy đã được đánh giá.
-2. Tạo challenge gắn với transaction, chủ thể, client và thời hạn.
-3. Kiểm chứng OTP/TOTP/push approval **ở server**, gồm hết hạn, giới hạn thử và cơ chế chống replay hoặc dùng lại theo chính sách.
-4. Chỉ sau xác minh thành công mới đánh dấu yếu tố MFA đã đạt.
-5. Tiếp tục kiểm tra các điều kiện bắt buộc trước khi phát token.
+1. Server determines the MFA requirement from evaluated policy.
+2. Creates a challenge bound to the transaction, subject, client, and expiration.
+3. Validates OTP/TOTP/push approval **on the server**, including expiration, attempt limits, and replay/reuse prevention per policy.
+4. Only after verification succeeds marks the MFA factor satisfied.
+5. Continues verifying remaining mandatory conditions before issuing tokens.
 
-**Gửi OTP ≠ xác minh OTP.** **Client hiển thị màn hình “MFA thành công” ≠ server đã có bằng chứng.** Với push, cần bảo vệ trước tấn công thúc ép xác nhận (*MFA fatigue*), nhầm thiết bị và callback không ràng buộc đúng giao dịch.
+**Sending an OTP ≠ verifying an OTP.** **Client displaying "MFA succeeded" ≠ server holding proof.** For push notifications, defend against *MFA fatigue* attacks, wrong-device approvals, and callbacks unbound to the exact transaction.
 
-### 5.3. WebAuthn/passkey
+### 5.3. WebAuthn/Passkey
 
-Với WebAuthn, **tạo challenge không phải hoàn tất xác thực**. Server chỉ coi assertion thành công khi xác minh đầy đủ theo WebAuthn và policy, bao gồm challenge đã phát, origin, RP ID/rpIdHash, chữ ký, credential đã đăng ký và cờ user presence/user verification khi bắt buộc. Hệ thống phải xử lý replay challenge và các tín hiệu rủi ro theo chính sách.
+With WebAuthn, **generating a challenge does not complete authentication**. The server treats an assertion as successful only after full WebAuthn and policy verification, including issued challenge, origin, RP ID/rpIdHash, signature, registered credential, and user presence/user verification flags when mandatory. The system must handle challenge replay and risk signals per policy.
 
-Một client không được tự gửi `{"passkey_verified": true}` rồi khiến AS cấp access token.
+A client must never submit `{"passkey_verified": true}` and cause the AS to issue an access token.
 
-### 5.4. Xác thực tăng cường (step-up)
+### 5.4. Step-Up Authentication
 
-Một phiên đã đăng nhập bằng một yếu tố có thể đủ để xem hồ sơ cơ bản, nhưng **không đủ để chuyển tiền**. Policy có thể yêu cầu một lần xác thực tăng cường hoặc một mức `acr` cụ thể cho thao tác rủi ro cao.
+A session logged in with one factor may suffice to view a basic profile, yet **not suffice to transfer funds**. Policy may require step-up authentication or a specific `acr` level for high-risk actions.
 
-Quy tắc phát hành phụ thuộc **mức yêu cầu của grant/tài nguyên**. Không cấp token có scope nhạy cảm nếu phiên chưa đạt assurance cần thiết. Nếu một access token quyền thấp được thiết kế cho phiên đã xác thực một phần ở mức phù hợp, đó phải là **một grant và policy được định nghĩa tường minh**, không phải lỗ hổng chuyển một trạng thái `MFA_PENDING` thành token dùng cho mọi API.
+Issuance rules depend on **what the grant/resource requires**. Never issue a token with sensitive scopes if the session has not achieved the needed assurance. If a low-privilege access token is designed for a partially authenticated session at an appropriate level, it must be an **explicitly defined grant and policy**, never a bug converting an `MFA_PENDING` state into an all-API token.
 
-## 6. Phân biệt token thật với vật mang trạng thái tiền xác thực
+## 6. Distinguishing Real Tokens From Pre-Authentication State Carriers
 
-Một số giá trị trông giống token xuất hiện **trước** khi xác thực hoàn tất:
+Some token-like values appear **before** authentication completes:
 
-| Giá trị | Được phát khi nào? | Được dùng ở đâu? | Có được gọi API nghiệp vụ không? |
+| Value | When Issued? | Where Used? | Can It Call Business APIs? |
 | --- | --- | --- | --- |
-| `challenge_id`/login transaction ID | Bắt đầu bước xác thực hoặc MFA | Endpoint kiểm tra challenge | **Không** |
-| Cookie/phiên pre-auth | Trong quá trình xác thực nhiều bước | Giao diện/endpoint xác thực giới hạn | **Không** |
-| `device_code`/`user_code` của OAuth Device Flow | Khi khởi tạo device authorization | Token endpoint để poll hoặc màn hình xác nhận theo đặc tả | **Không** |
-| Authorization code | Sau khi các điều kiện ủy quyền/xác thực của luồng được đáp ứng | Token endpoint, một lần, ràng buộc client và PKCE | **Không** trực tiếp |
-| **Access token** | Sau khi grant đủ điều kiện được cấp | Resource server đúng audience | **Có thể**, theo scope và policy |
-| **Refresh token** | Theo grant/chính sách cấp phát | Token endpoint của AS | **Không**, không gửi đến API nghiệp vụ |
-| **ID token OIDC** | Khi có kết quả xác thực theo OIDC flow | OIDC client | **Không** thay access token |
+| `challenge_id`/login transaction ID | Starting an authentication or MFA step | Challenge verification endpoints | **No** |
+| Pre-auth cookie/session | During multi-step authentication | Restricted authentication UI/endpoints | **No** |
+| `device_code`/`user_code` in OAuth Device Flow | Initiating device authorization | Token endpoint for polling or confirmation screen per spec | **No** |
+| Authorization code | After flow's authz/authn conditions are satisfied | Token endpoint, single-use, bound to client and PKCE | **No**, not directly |
+| **Access token** | After an eligible grant is issued | Resource server with matching audience | **Yes**, per scope and policy |
+| **Refresh token** | Per grant/issuance policy | AS token endpoint | **No**, never sent to business APIs |
+| **OIDC ID token** | Upon authentication outcome in OIDC flow | OIDC client | **No**, not an access token |
 
-**Nguyên tắc thiết kế:** tách **kiểu dữ liệu, key, issuer/audience, scope, endpoint và bộ kiểm tra** của pre-auth artifact khỏi access/ID/refresh token. Một pre-auth challenge bị lộ không được có khả năng “nâng cấp” thành access token nếu chưa có thêm bằng chứng cần thiết.
+**Design principle:** isolate **data type, keys, issuer/audience, scopes, endpoints, and validators** of pre-auth artifacts from access/ID/refresh tokens. A leaked pre-auth challenge must never be "upgradable" into an access token without the remaining required evidence.
 
-### 6.1. Ví dụ API phản hồi khi MFA chưa xong
+### 6.1. Example API Response While MFA Is Pending
 
-**Phản hồi hợp lý ở endpoint đăng nhập tự quản lý** (ví dụ hợp đồng riêng, không phải response định nghĩa bởi OAuth token endpoint):
+**Reasonable response at a self-managed login endpoint** (e.g., custom contract, not a response defined by the OAuth token endpoint):
 
 ```http
 HTTP/1.1 202 Accepted
@@ -235,160 +235,160 @@ Cache-Control: no-store
 }
 ```
 
-**Không nên** trả về:
+**Should not** return:
 
 ```json
 {
   "status": "MFA_REQUIRED",
-  "access_token": "JWT_CO_QUYEN_TRUY_CAP",
-  "refresh_token": "REFRESH_TOKEN_HOP_LE"
+  "access_token": "PRIVILEGED_JWT_TOKEN",
+  "refresh_token": "VALID_REFRESH_TOKEN"
 }
 ```
 
-Ví dụ sai thứ hai đã tạo một grant có thể được sử dụng trước khi hoàn tất chính sách xác thực. Ngay cả nếu UI ẩn hai trường đó, chúng vẫn có thể bị đọc qua network/browser, log hoặc client độc hại.
+The second flawed example already created a usable grant before finishing authentication policy. Even if the UI hides those two fields, they remain readable over the network/browser, in logs, or by a malicious client.
 
-Với OAuth 2.0/OIDC chuẩn, **không tự tùy tiện áp dụng response `MFA_REQUIRED` này cho token endpoint**; phải dùng luồng, redirect và mã lỗi tương ứng giao thức.
+In standard OAuth 2.0/OIDC, **do not arbitrarily apply this `MFA_REQUIRED` response to the token endpoint**; use the protocol's corresponding flows, redirects, and error codes.
 
-### 6.2. Cookie phiên cũng có thể gây “phát hành quyền sớm”
+### 6.2. Session Cookies Can Also Cause "Early Privilege Issuance"
 
-Nếu sau bước mật khẩu server gắn cookie phiên mà middleware coi là `isAuthenticated=true`, resource server có thể bỏ qua MFA dù chưa có JWT. Vì vậy:
+If after the password step the server sets a session cookie that middleware treats as `isAuthenticated=true`, the resource server may skip MFA even without a JWT. Therefore:
 
-- Phân biệt pre-auth session với fully authenticated session.
-- Endpoint có quyền cao phải kiểm tra assurance thực tế từ trạng thái **server xác lập**.
-- Sau khi đăng nhập hoàn tất, xoay session identifier/cookie phù hợp để giảm session fixation.
-- Không dùng cùng một cookie hoặc session flag làm bằng chứng cho hai trạng thái khác nhau mà không có kiểm tra rõ ràng.
+- Separate pre-auth sessions from fully authenticated sessions.
+- High-privilege endpoints must verify actual assurance from **server-established state**.
+- Upon completing login, rotate the session identifier/cookie appropriately to mitigate session fixation.
+- Never use the same cookie or session flag as proof for two distinct states without explicit checks.
 
-Quy tắc **không phát credential có quyền sớm** áp dụng cho cả **session cookie** lẫn access token.
+The rule **never issue privileged credentials prematurely** applies to both **session cookies** and access tokens.
 
-## 7. OAuth 2.0 Authorization Code + PKCE: từng cổng phải hoàn tất
+## 7. OAuth 2.0 Authorization Code + PKCE: Every Gate Must Complete
 
-Trong luồng Authorization Code + PKCE:
+In the Authorization Code + PKCE flow:
 
-1. Client gửi authorization request với `client_id`, `redirect_uri`, scope/resource, `state` và PKCE `code_challenge` theo chính sách.
-2. AS xác định người dùng đã có phiên SSO đủ mức hay cần đăng nhập/MFA/step-up.
-3. AS giải quyết consent và các điều kiện grant bắt buộc; **không phát authorization code cho một giao dịch chưa đạt những điều kiện ấy**.
-4. Khi hoàn tất, AS trả authorization code đến redirect URI được chấp nhận.
-5. Client đổi code ở token endpoint và trình `code_verifier` tương ứng; AS kiểm tra code còn hạn, chưa dùng, gắn đúng client và redirect URI, PKCE cùng các điều kiện bắt buộc.
-6. Chỉ khi code exchange hợp lệ, AS mới phát access token và các token bổ sung theo grant.
+1. Client sends authorization request with `client_id`, `redirect_uri`, scope/resource, `state`, and PKCE `code_challenge` per policy.
+2. AS checks whether the user has a sufficient SSO session or needs login/MFA/step-up.
+3. AS resolves consent and mandatory grant conditions; **never issue an authorization code for a transaction that has not satisfied those conditions**.
+4. Upon completion, AS returns the authorization code to an accepted redirect URI.
+5. Client exchanges the code at the token endpoint presenting the matching `code_verifier`; AS verifies the code is unexpired, unused, bound to the right client and redirect URI, PKCE, and mandatory conditions.
+6. Only when code exchange succeeds does the AS issue the access token and supplementary tokens per grant.
 
 ```mermaid
 sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
-    participant U as Người dùng
+    participant U as User
     C->>AS: /authorize + state + code_challenge + scope
-    AS->>U: Yêu cầu đăng nhập / MFA nếu cần
-    U->>AS: Mật khẩu đúng
-    AS->>AS: Trạng thái MFA_PENDING
-    Note over AS,C: Chưa có authorization code thành công hoặc access token
-    U->>AS: MFA thành công
-    AS->>AS: Kiểm tra policy, consent và hoàn tất grant
-    AS-->>C: Redirect với authorization code
+    AS->>U: Require login / MFA if needed
+    U->>AS: Correct password
+    AS->>AS: State MFA_PENDING
+    Note over AS,C: No successful authorization code or access token yet
+    U->>AS: MFA succeeds
+    AS->>AS: Check policy, consent, and complete grant
+    AS-->>C: Redirect with authorization code
     C->>AS: /token + code + code_verifier
-    AS->>AS: Verify code, client, redirect URI, PKCE, chưa dùng
-    AS-->>C: Access token, ID/refresh token nếu được cấp
+    AS->>AS: Verify code, client, redirect URI, PKCE, unused
+    AS-->>C: Access token, ID/refresh token if issued
 ```
 
-**PKCE không tự thay việc xác thực người dùng.** Nó bảo vệ authorization code exchange khỏi một số hình thức chặn/cướp code. `state` giúp client ràng buộc authorization response với yêu cầu ban đầu và chống CSRF trong cấu hình tương ứng. Với OIDC, `nonce` khi được sử dụng cần được client kiểm tra theo đặc tả. Những biện pháp này **bổ sung** cho việc AS xác thực người dùng và kiểm tra grant.
+**PKCE does not replace user authentication.** It protects authorization code exchange against certain forms of code interception/theft. `state` helps the client bind the authorization response to the initial request and prevent CSRF in appropriate setups. In OIDC, `nonce` when used must be verified by the client per spec. These measures **complement** the AS authenticating the user and checking the grant.
 
-### 7.1. Authorization code không phải access token
+### 7.1. Authorization Code Is Not an Access Token
 
-Mặc dù authorization code thường chỉ được cấp **sau** khi người dùng đáp ứng yêu cầu xác thực/ủy quyền, client không thể dùng code đó trực tiếp để gọi API. Code phải được đổi đúng cách và **chỉ một lần** tại token endpoint. Không nhận code ở header `Authorization: Bearer` của API nghiệp vụ.
+Although an authorization code is normally issued only **after** the user satisfies authn/authz requirements, the client cannot use that code directly to call APIs. The code must be properly exchanged **only once** at the token endpoint. Never accept codes in a business API's `Authorization: Bearer` header.
 
-Nếu một callback MFA đến **sau khi** giao dịch đã hết hạn hoặc bị hủy, AS phải từ chối chuyển trạng thái, không cho nó khôi phục một authorization code/grant đã chết.
+If an MFA callback arrives **after** the transaction expired or was canceled, the AS must reject the transition rather than resurrecting a dead authorization code/grant.
 
-### 7.2. Không đồng nhất “authentication xong” với “OAuth grant xong”
+### 7.2. Do Not Equate "Authentication Done" With "OAuth Grant Done"
 
-Người dùng có thể đã hoàn tất MFA nhưng **chưa đồng ý cấp scope** cho client, hoặc client không có quyền xin resource đang yêu cầu. Khi đó AS vẫn **không được phát hành access token với các scope chưa được phê duyệt**.
+A user may finish MFA yet **decline granting scopes** to the client, or the client may lack permission to request the target resource. In that case, the AS still **must not issue an access token with unapproved scopes**.
 
-Với grant có consent, thứ tự các UI có thể thay đổi theo sản phẩm, nhưng **mọi điều kiện cần thiết phải thành công trước khi grant được phát hành**.
+For flows involving consent, UI ordering may vary by product, yet **every required condition must succeed before the grant is issued**.
 
-## 8. Device Authorization Grant: chờ người dùng phê duyệt
+## 8. Device Authorization Grant: Waiting for User Approval
 
-OAuth 2.0 Device Authorization Grant (RFC 8628) dành cho thiết bị có khả năng nhập liệu hạn chế. Thiết bị khởi tạo luồng và nhận `device_code`, `user_code` và hướng dẫn xác nhận. **Những mã này không phải access token**.
+OAuth 2.0 Device Authorization Grant (RFC 8628) serves input-constrained devices. The device initiates the flow and receives `device_code`, `user_code`, and verification instructions. **These codes are not access tokens.**
 
 ```mermaid
 sequenceDiagram
-    participant D as Thiết bị
+    participant D as Device
     participant AS as Authorization Server
-    actor U as Người dùng trên thiết bị khác
+    actor U as User on another device
     D->>AS: Device authorization request
     AS-->>D: device_code, user_code, verification_uri
-    D->>AS: Poll /token với device_code
-    AS-->>D: authorization_pending (chưa có token)
-    U->>AS: Nhập user_code và đăng nhập
-    AS->>U: MFA / consent nếu policy yêu cầu
+    D->>AS: Poll /token with device_code
+    AS-->>D: authorization_pending (no token yet)
+    U->>AS: Enter user_code and log in
+    AS->>U: MFA / consent if required by policy
     D->>AS: Poll /token
-    AS-->>D: authorization_pending hoặc slow_down
-    U->>AS: Hoàn tất mọi bước cần thiết
-    D->>AS: Poll /token đúng khoảng chờ
-    AS-->>D: Access token khi grant được cấp
+    AS-->>D: authorization_pending or slow_down
+    U->>AS: Complete all required steps
+    D->>AS: Poll /token at proper interval
+    AS-->>D: Access token once grant is issued
 ```
 
-Trước khi người dùng hoàn tất xác thực/phê duyệt, token endpoint trả lỗi chuẩn như `authorization_pending`, hoặc `slow_down` khi cần tăng khoảng đợi; có thể trả `access_denied` hoặc `expired_token` theo trạng thái. Nó **không** trả một access token “tạm” rồi yêu cầu thiết bị tự chặn cho tới khi user xác nhận.
+Before the user completes authentication/approval, the token endpoint returns standard errors like `authorization_pending`, or `slow_down` when polling intervals must increase; it can return `access_denied` or `expired_token` depending on state. It **does not** return a "temporary" access token asking the device to self-block until the user confirms.
 
-Các kiểm soát quan trọng:
+Key controls:
 
-- Ràng buộc `device_code` với yêu cầu cụ thể, client và thời hạn.
-- Kiểm tra người dùng thực sự xác nhận đúng thiết bị/giao dịch, phòng lừa nhập mã.
-- Giới hạn tần suất poll và số lần thử.
-- Không phát token sau khi mã đã hết hạn, bị từ chối hoặc đã được tiêu thụ.
+- Bind `device_code` to the specific request, client, and expiration.
+- Verify the user actually confirms the right device/transaction to prevent code-entry phishing.
+- Rate-limit polling frequency and attempt counts.
+- Never issue tokens after the code expired, was denied, or was consumed.
 
-## 9. Các grant không yêu cầu đăng nhập tương tác ở mỗi lần cấp token
+## 9. Grants That Do Not Require Interactive Login on Every Issuance
 
-Quy tắc “không phát token khi authentication chưa hoàn tất” **không có nghĩa** mọi token OAuth đều phải đợi người dùng nhập mật khẩu/MFA trong request hiện tại. Yêu cầu xác thực phụ thuộc **loại grant**.
+The rule "do not issue tokens before authentication completes" **does not mean** every OAuth token must wait for a user to type a password/MFA in the current request. Authentication requirements depend on the **grant type**.
 
 ### 9.1. Client Credentials
 
-Với **Client Credentials**, client là chủ thể xin quyền cho chính ứng dụng. Không có người dùng tương tác bắt buộc trong grant này. AS cần:
+With **Client Credentials**, the client itself is the subject requesting privileges for the application. No interactive user is required in this grant. The AS must:
 
-- Xác thực client bằng cơ chế đã đăng ký nếu grant/client type đòi hỏi.
-- Kiểm tra client được phép dùng `client_credentials`.
-- Chỉ cấp audience/scope đã được phê duyệt cho client.
-- Không phát token nếu thông tin xác thực client sai, client bị khóa hoặc policy từ chối.
+- Authenticate the client via registered mechanisms if required by grant/client type.
+- Verify the client is allowed to use `client_credentials`.
+- Issue only audiences/scopes approved for the client.
+- Refuse to issue tokens if client credentials fail, the client is disabled, or policy denies.
 
-Đây vẫn là **không phát token khi xác thực bắt buộc chưa thành công**: đối tượng được xác thực ở đây là **client**, không phải một người dùng phải nhập OTP.
+This still obeys **no token before required authentication succeeds**: here the authenticated party is the **client**, not a user entering an OTP.
 
-**Không** mượn token Client Credentials để tự nhận đang hành động thay mặt `user-42` nếu không có một mô hình delegation hợp lệ.
+**Do not** borrow a Client Credentials token to claim to be acting on behalf of `user-42` without a valid delegation model.
 
 ### 9.2. Refresh Token Grant
 
-Trong **Refresh Token Grant**, người dùng không nhất thiết phải nhập lại mật khẩu mỗi lần làm mới access token. AS đánh giá:
+In the **Refresh Token Grant**, the user does not necessarily re-enter a password every time an access token refreshes. The AS evaluates:
 
-- Refresh token có hợp lệ, còn hiệu lực và được cấp cho client/grant này không?
-- Client có được xác thực/ràng buộc theo yêu cầu không?
-- Refresh token có bị thu hồi, dùng lại trái quy tắc rotation hoặc bị ràng buộc sai người gửi không?
-- Scope yêu cầu (nếu có) có nằm trong phạm vi đã được cấp và được policy hiện tại cho phép không?
-- Có chính sách rủi ro yêu cầu đăng nhập lại, MFA hoặc step-up trước khi cấp mới không?
+- Is the refresh token valid, unexpired, and issued to this client/grant?
+- Is the client authenticated/bound as required?
+- Was the refresh token revoked, reused in violation of rotation rules, or mismatched on sender binding?
+- Does the requested scope (if any) stay within granted limits and current policy?
+- Does a risk policy require re-authentication, MFA, or step-up before re-issuing?
 
-Nếu tất cả điều kiện áp dụng đạt, AS có thể phát hành access token mới dựa trên grant/refresh token hợp lệ, **không cần chạy lại quy trình đăng nhập ban đầu**. Nếu chính sách hiện tại đòi reauthentication/step-up, AS phải **từ chối hoặc yêu cầu tương tác theo cơ chế hợp lệ**, không cấp token quyền cao chỉ vì refresh token còn tồn tại.
+If all applicable conditions pass, the AS can issue a new access token based on the valid grant/refresh token **without re-running initial login**. If current policy demands re-authentication/step-up, the AS must **deny or prompt for interaction via a valid mechanism**, never issuing high-privilege tokens merely because a refresh token exists.
 
-Refresh token rotation giúp giảm khả năng sử dụng lại refresh token bị đánh cắp, nhưng **không tự làm các access token đã cấp hết hiệu lực**. Việc thu hồi quyền và trạng thái phiên cần có chiến lược riêng.
+Refresh token rotation reduces reuse of stolen refresh tokens, yet **does not automatically invalidate already-issued access tokens**. Permission revocation and session state require dedicated strategies.
 
-### 9.3. Phiên SSO đã đạt mức yêu cầu
+### 9.3. SSO Session Already Satisfies Required Assurance
 
-Một người dùng truy cập ứng dụng mới khi đang có phiên IdP hợp lệ, còn hạn và đạt yêu cầu `max_age`/`acr` của client có thể được xác thực bằng phiên hiện hữu mà không phải nhập lại mật khẩu. Đây không phải cấp token “khi authentication chưa xong”; là **tái sử dụng kết quả xác thực đã hoàn tất trong phạm vi chính sách**.
+A user accessing a new app while holding a valid, unexpired IdP session meeting the client's `max_age`/`acr` requirements can authenticate via the existing session without re-entering a password. This is not issuing tokens "before authentication finishes"; it is **reusing a completed authentication outcome within policy bounds**.
 
-Ngược lại, phiên SSO đã cũ hoặc mức assurance thấp hơn yêu cầu mới thì phải tái xác thực/step-up trước khi cấp credential tương ứng.
+Conversely, if the SSO session is stale or has lower assurance than required, re-authentication/step-up is mandatory before issuing corresponding credentials.
 
-## 10. OIDC ID token và claims phản ánh mức xác thực
+## 10. OIDC ID Tokens and Claims Reflecting Authentication Level
 
-ID token của OpenID Connect được cấp cho **OIDC client** để trình bày kết quả xác thực. Các claims có thể liên quan:
+An OpenID Connect ID token is issued to the **OIDC client** to communicate authentication results. Relevant claims may include:
 
-| Claim | Mục đích | Điều không được làm |
+| Claim | Purpose | What Must Not Be Done |
 | --- | --- | --- |
-| `iss` | Issuer của ID token | Tin ID token từ issuer bất kỳ |
-| `sub` | Định danh chủ thể | Suy ra người dùng đã hoàn tất MFA chỉ từ `sub` |
-| `aud` | OIDC client được nhận ID token | Dùng ID token thay access token tại API |
-| `iat`/`exp` | Thời gian phát hành/hết hạn | Chấp nhận token đã quá hạn |
-| `auth_time` | Thời điểm xác thực người dùng theo OIDC | Gán thời gian hiện tại giả tạo khi chưa xác thực |
-| `amr` | Tập phương thức đã dùng để xác thực | Tự khai `mfa` khi chỉ kiểm tra password |
-| `acr` | Authentication Context Class Reference | Gán mức assurance cao khi điều kiện chưa được đáp ứng |
-| `nonce` (khi áp dụng) | Ràng buộc phản hồi OIDC với yêu cầu | Bỏ kiểm tra nonce theo yêu cầu của flow |
+| `iss` | Issuer of the ID token | Trust an ID token from an arbitrary issuer |
+| `sub` | Subject identifier | Infer the user finished MFA from `sub` alone |
+| `aud` | OIDC client receiving the ID token | Use the ID token instead of an access token at APIs |
+| `iat`/`exp` | Issuance/expiration timestamps | Accept an expired token |
+| `auth_time` | Time of user authentication per OIDC | Fabricate current time when unauthenticated |
+| `amr` | Set of methods used to authenticate | Claim `mfa` when only password was checked |
+| `acr` | Authentication Context Class Reference | Assign high assurance level when conditions weren't met |
+| `nonce` (when applicable) | Binds OIDC response to request | Skip nonce validation when required by flow |
 
-**`amr` không phải một boolean `mfa_completed` phổ quát**, và `acr` cần được diễn giải theo profile/policy của issuer. Khi ID token khai báo phương thức/mức bảo đảm xác thực, thông tin đó phải phản ánh **bằng chứng thật đã được IdP kiểm chứng**.
+**`amr` is not a universal `mfa_completed` boolean**, and `acr` must be interpreted per issuer profile/policy. When an ID token declares authentication methods/assurance levels, that information must reflect **genuine evidence verified by the IdP**.
 
-Một payload **minh họa sau khi xác thực đầy đủ**:
+An **illustrative payload after full authentication**:
 
 ```json
 {
@@ -403,51 +403,51 @@ Một payload **minh họa sau khi xác thực đầy đủ**:
 }
 ```
 
-Giá trị `acr` ở đây là **chuỗi giả định do hệ thống định nghĩa**, không phải mức bảo đảm chung cho mọi nhà cung cấp. AS/IdP **không được** phát hành ID token có `amr=["pwd","otp"]` khi mới xác minh mật khẩu và vẫn chờ OTP.
+The `acr` value here is a **system-defined mock string**, not a universal assurance level across providers. The AS/IdP **must never** issue an ID token with `amr=["pwd","otp"]` after checking only the password while awaiting OTP.
 
-Một access token có thể mang ngữ cảnh xác thực theo profile để RS dùng cho step-up; RS phải **xác minh issuer, token type, audience, scope và policy** trước khi tin bất kỳ claim nào, không chỉ kiểm tra sự tồn tại của `acr`.
+An access token may carry authentication context per profile for the RS to use in step-up; the RS must **verify issuer, token type, audience, scope, and policy** before trusting any claim, never merely checking whether `acr` exists.
 
-## 11. Cổng phát hành token: kiểm tra cuối trước khi ký
+## 11. Token Issuance Gate: Final Checks Before Signing
 
-Thiết kế tốt tách các bước:
+Good design separates steps:
 
-1. **Thu nhận và xác minh bằng chứng**: password, OTP, passkey, xác thực client; lưu kết quả ở server.
-2. **Xác định trạng thái hoàn tất**: tất cả yếu tố và mức assurance bắt buộc đã đạt.
-3. **Kiểm tra chính sách cuối**: tài khoản chưa bị khóa, grant/consent hợp lệ, client đúng, session chưa hết hạn, nguồn policy truy cập được.
-4. **Quyết định scope và audience**: chỉ cấp quyền AS phê duyệt, không tự tin dữ liệu client cung cấp.
-5. **Ràng buộc một lần giao dịch phát hành**: chống hai request song song cùng đi qua một điểm chuyển trạng thái không an toàn.
-6. **Tạo access token/refresh token/ID token theo profile** với issuer, subject, audience, lifetime, claims phù hợp.
-7. **Lưu trạng thái phiên/refresh token cần thiết** và bảo đảm xử lý commit an toàn trước khi gửi token tới client.
-8. **Phát phản hồi thành công qua TLS**; không log token, không đẩy token qua channel ngoài giao dịch chưa hoàn tất.
+1. **Collect and verify evidence**: password, OTP, passkey, client authentication; store outcomes server-side.
+2. **Determine completion status**: all mandatory factors and assurance levels achieved.
+3. **Final policy checks**: account not locked, valid grant/consent, right client, unexpired session, policy source reachable.
+4. **Decide scope and audience**: issue only AS-approved privileges; never blindly trust client-supplied data.
+5. **Single-use issuance binding**: prevent two concurrent requests from traversing an unsafe state transition.
+6. **Generate access/refresh/ID tokens per profile** with appropriate issuer, subject, audience, lifetime, and claims.
+7. **Persist required session/refresh token state** and ensure safe commit before delivering tokens to the client.
+8. **Return success response over TLS**; never log tokens, never push tokens over channels outside completed transactions.
 
 ```mermaid
 flowchart TD
-    A[Token issuance request] --> B{Giao dịch/grant hợp lệ và đúng client?}
-    B -->|Không| DENY[Từ chối, không có token]
-    B -->|Có| C{Mọi yếu tố bắt buộc được server xác minh?}
-    C -->|Không| DENY
-    C -->|Có| D{Mức assurance và policy hiện tại đạt?}
-    D -->|Không| DENY
-    D -->|Có| E{Consent/grant, audience, scope hợp lệ?}
-    E -->|Không| DENY
-    E -->|Có| F{Chưa hết hạn, chưa dùng, chưa hủy?}
-    F -->|Không| DENY
-    F -->|Có| G[Chuyển trạng thái an toàn và tạo token]
-    G --> H{Commit các thay đổi thành công?}
-    H -->|Không| DENY
-    H -->|Có| I[Trả token đúng client qua TLS]
+    A[Token issuance request] --> B{Valid transaction/grant and right client?}
+    B -->|No| DENY[Deny, no token]
+    B -->|Yes| C{All mandatory factors server-verified?}
+    C -->|No| DENY
+    C -->|Yes| D{Assurance level and current policy satisfied?}
+    D -->|No| DENY
+    D -->|Yes| E{Consent/grant, audience, scope valid?}
+    E -->|No| DENY
+    E -->|Yes| F{Unexpired, unused, uncanceled?}
+    F -->|No| DENY
+    F -->|Yes| G[Transition state safely and mint token]
+    G --> H{Changes committed successfully?}
+    H -->|No| DENY
+    H -->|Yes| I[Return token to right client over TLS]
 ```
 
-**Token không phải bằng chứng cho chính việc kiểm tra đã thành công**: phải xác minh những điều kiện trước khi gọi hàm ký. Một khi token sử dụng được đã rời authorization server, không thể giả định các API sẽ nhìn thấy trạng thái xác thực đang chờ.
+**A token is not proof that those checks succeeded**: conditions must be verified prior to invoking signing. Once a usable token leaves the authorization server, APIs cannot be expected to see pending authentication state.
 
-## 12. Mã Java minh họa: chỉ phát token sau trạng thái hoàn tất
+## 12. Illustrative Java Code: Issuing Tokens Only After Completed State
 
-Ví dụ dưới đây mô tả một service có giao dịch xác thực **được lưu ở server**. Các class như `AuthTransaction`, `AuthTransactionRepository`, `AccountPolicy` và `TokenIssuer` là abstraction minh họa; cần hiện thực và kiểm thử phù hợp với kiến trúc.
+The example below depicts a service with authentication transactions **stored server-side**. Classes such as `AuthTransaction`, `AuthTransactionRepository`, `AccountPolicy`, and `TokenIssuer` are illustrative abstractions; implement and test appropriately for your architecture.
 
-### 12.1. Cách làm sai: phát access token sau mật khẩu dù MFA vẫn đang chờ
+### 12.1. Wrong Approach: Issuing Access Token After Password While MFA Remains Pending
 
 ```java
-// SAI: một yếu tố đã qua không có nghĩa toàn bộ authentication đã hoàn tất.
+// WRONG: passing one factor does not mean entire authentication is complete.
 TokenResponse login(LoginRequest request) {
     Account account = verifyPassword(request.username(), request.password());
 
@@ -455,16 +455,16 @@ TokenResponse login(LoginRequest request) {
         account.publicId(), "payments-api", Set.of("payments:transfer"));
 
     otpService.sendChallenge(account);
-    return new TokenResponse(accessToken); // Đã phát token quá sớm!
+    return new TokenResponse(accessToken); // Issued token too early!
 }
 ```
 
-Ngay cả khi frontend chỉ điều hướng sang màn hình OTP, một client tùy chỉnh vẫn có thể lấy `accessToken` và gọi `payments-api`. Không thể sửa bằng cách “ẩn trường access token trong giao diện”.
+Even if the frontend immediately navigates to an OTP screen, a custom client can extract `accessToken` and call `payments-api`. This cannot be fixed by "hiding the access token field in the UI."
 
-### 12.2. Cách đúng: trạng thái tiền xác thực và cổng phát hành tách biệt
+### 12.2. Right Approach: Separate Pre-Auth State and Issuance Gate
 
 ```java
-// Sau khi mật khẩu được xác minh, chỉ tạo giao dịch cần hoàn tất MFA.
+// After password verification, create only a transaction awaiting MFA completion.
 public PreAuthResponse startLogin(LoginRequest request) {
     Account account = accountService.verifyPassword(request);
     AuthTransaction tx = authTransactions.start(
@@ -474,15 +474,15 @@ public PreAuthResponse startLogin(LoginRequest request) {
         Duration.ofMinutes(3)
     );
 
-    tx.markVerified(AuthFactor.PASSWORD); // Server mới được đánh dấu.
+    tx.markVerified(AuthFactor.PASSWORD); // Only the server may mark this.
     authTransactions.save(tx);
     otpService.startChallenge(tx.id(), account.publicId());
 
     return new PreAuthResponse("MFA_REQUIRED", tx.publicReference());
-    // Không access_token, refresh_token, id_token.
+    // No access_token, refresh_token, or id_token.
 }
 
-// Endpoint hoàn tất MFA: xác minh bằng chứng của đúng giao dịch.
+// MFA completion endpoint: verifies evidence for the matching transaction.
 public TokenResponse verifyMfaAndFinish(
     String preAuthReference, String submittedOtp, String clientId
 ) {
@@ -492,9 +492,9 @@ public TokenResponse verifyMfaAndFinish(
 }
 ```
 
-`startLogin` chỉ minh họa, cần bổ sung giới hạn thử mật khẩu, xử lý tên tài khoản không tồn tại, chống enumeration, transaction binding và lưu dữ liệu theo cơ chế thực tế. Không gửi OTP về client, và không log giá trị `submittedOtp`.
+`startLogin` is illustrative only; production code needs password attempt limits, nonexistent account handling, anti-enumeration, transaction binding, and proper persistence. Never send OTPs back to the client or log `submittedOtp`.
 
-### 12.3. Cổng phát hành với lock/transaction
+### 12.3. Issuance Gate With Lock/Transaction
 
 ```java
 @Service
@@ -506,13 +506,13 @@ public class AuthCompletionService {
     private final TokenIssuer tokenIssuer;
     private final RefreshTokenStore refreshTokens;
 
-    // Constructor injection được lược bỏ trong ví dụ.
+    // Constructor injection omitted in example.
 
     @Transactional
     public TokenResponse complete(
         String reference, String submittedOtp, String boundClientId
     ) {
-        // Lấy trạng thái dưới row lock hoặc cơ chế đồng bộ tương đương.
+        // Fetch state under row lock or equivalent synchronization mechanism.
         AuthTransaction tx = txRepository.findByReferenceForUpdate(reference)
             .orElseThrow(InvalidAuthenticationTransactionException::new);
 
@@ -523,7 +523,7 @@ public class AuthCompletionService {
             throw new InvalidAuthenticationTransactionException();
         }
 
-        // Chính server phải kiểm chứng OTP và đánh dấu yếu tố đã đạt.
+        // The server itself must validate the OTP and mark factor completion.
         if (!otpVerifier.verifyAndConsume(tx.id(), submittedOtp)) {
             tx.registerFailedAttempt();
             throw new InvalidMfaException();
@@ -539,7 +539,7 @@ public class AuthCompletionService {
             throw new AuthenticationNotCompleteException();
         }
 
-        // Đạt tất cả điều kiện, giữ lock và đánh dấu giao dịch đã sử dụng.
+        // All conditions met; hold lock and mark transaction consumed.
         tx.markCompletedAndConsumed();
         txRepository.save(tx);
 
@@ -555,53 +555,53 @@ public class AuthCompletionService {
 }
 ```
 
-**Đây là mẫu định hướng, không phải mã production hoàn chỉnh.** Những điểm quan trọng cần hiện thực đúng:
+**This is a directional pattern, not complete production code.** Critical implementation details:
 
-- `findByReferenceForUpdate` sử dụng lock trong database hoặc optimistic compare-and-set để không cho **hai request đồng thời** cùng tiêu thụ một giao dịch.
-- `verifyAndConsume` phải bảo đảm OTP/challenge không bị tái sử dụng theo yêu cầu; cần thiết kế cách lưu lỗi và tăng attempt count kể cả khi giao dịch rollback (ví dụ transaction riêng hoặc cập nhật bền vững ở tầng verifier), tránh brute force không bị đếm.
-- Nếu phương thức trả lỗi giữa các bước, transaction cần rollback những thay đổi có liên quan; **controller không được gửi token trước khi commit thành công**. Không đẩy response/token qua websocket, queue hoặc log trong lúc transaction chưa commit.
-- Refresh token thật phải là bí mật có entropy cao, chỉ phát khi policy cho phép; kho lưu nên giữ **giá trị dẫn xuất không thể sử dụng để đăng nhập trực tiếp** (ví dụ hash phù hợp) thay vì ghi nguyên token vào log.
-- Phần account/grant policy phải kiểm tra đầy đủ trạng thái thực tế, client binding, assurance, consent, audience và grant. Không tự cấp `tx.approvedScopes` từ dữ liệu client chưa được AS xét.
-- Ký token trong transaction giữ lock có thể làm tăng thời gian khóa; hệ thống tải lớn có thể dùng **một issuance reservation có commit và trạng thái một lần** rồi ký/hoàn tất theo giao thức rõ ràng. Không được đánh đổi bằng việc phát token trước khi quyết định hoàn tất được commit.
+- `findByReferenceForUpdate` uses database row locking or optimistic compare-and-set to prevent **two concurrent requests** from consuming the same transaction.
+- `verifyAndConsume` must guarantee OTP/challenges cannot be reused per policy; design failure logging and attempt increments so they persist even if the transaction rolls back (e.g., separate transaction or durable verifier update), preventing uncounted brute-force attempts.
+- If the method throws mid-way, the transaction must roll back related changes; **the controller must never emit a token before commit succeeds**. Never push responses/tokens via websockets, queues, or logs prior to transaction commit.
+- Real refresh tokens must be high-entropy secrets issued only when policy permits; storage should retain **a derived value unusable for direct login** (e.g., appropriate hash) and never log raw tokens.
+- Account/grant policy must thoroughly verify live state, client binding, assurance, consent, audience, and grant. Never populate `tx.approvedScopes` from client data unvetted by the AS.
+- Signing tokens inside a locked transaction can prolong lock hold times; high-load systems may use **a committed one-time issuance reservation** and then sign/complete per explicit protocol. Never trade this off by issuing tokens before completion is committed.
 
-Trong thiết kế thật, việc lựa chọn **idempotency, lưu token response an toàn, transaction outbox hoặc token issuance reservation** cần được quyết định rõ để xử lý trường hợp server commit xong nhưng client không nhận được response. Điều không được xảy ra là **retry từ `MFA_PENDING` tự bỏ qua kiểm tra**.
+In real designs, choose **idempotency, secure token response storage, transactional outbox, or token issuance reservations** explicitly to handle cases where the server commits yet the client misses the response. What must never happen is **retrying from `MFA_PENDING` bypassing checks**.
 
-## 13. Race condition và callback tới muộn
+## 13. Race Conditions and Late Callbacks
 
-### 13.1. Hai request xác minh MFA song song
+### 13.1. Two Parallel MFA Verification Requests
 
-Giả sử client gửi cùng OTP/challenge response hai lần:
+Suppose a client submits the same OTP/challenge response twice:
 
 ```text
-Request A: đọc tx.status = MFA_PENDING
-Request B: đọc tx.status = MFA_PENDING
-Request A: verify OTP thành công
-Request B: verify OTP thành công (nếu không chống replay)
-Request A: phát token
-Request B: phát token lần nữa
+Request A: reads tx.status = MFA_PENDING
+Request B: reads tx.status = MFA_PENDING
+Request A: OTP verify succeeds
+Request B: OTP verify succeeds (if no anti-replay)
+Request A: issues token
+Request B: issues token again
 ```
 
-Nếu yêu cầu chỉ được **tiêu thụ một lần**, cả A và B không thể cùng được phát hành grant. Dùng row lock, compare-and-set theo version và cơ chế consume challenge atomically. Với trường hợp retry mạng, chọn chính sách trả lỗi rõ ràng hoặc xử lý idempotency bằng **response được bảo vệ**, không dựa vào việc phát grant mới vô hạn.
+If a request must be **consumed only once**, A and B cannot both issue grants. Use row locks, versioned compare-and-set, and atomic challenge consumption. For network retries, choose explicit failure policies or idempotency via **protected responses**, never endlessly minting new grants.
 
-### 13.2. Callback đến sau khi giao dịch hết hạn
+### 13.2. Callback Arriving After Transaction Expiration
 
-Ví dụ OTP push được phê duyệt sau khi giao dịch đã bị hủy hoặc người dùng đã bắt đầu đăng nhập mới. Callback phải chứa ràng buộc giao dịch/challenge được máy chủ xác minh; **không** dùng một sự kiện “MFA thành công cho user-42” để hoàn tất mọi giao dịch đang chờ của user-42.
+For example, a push MFA approval arrives after the transaction was canceled or the user started a new login. Callbacks must carry server-verified transaction/challenge bindings; **never** use a generic "MFA succeeded for user-42" event to complete every pending transaction for user-42.
 
-Một sự kiện MFA chỉ có hiệu lực cho **giao dịch, client, challenge và cửa sổ thời gian phù hợp**. Callback đến sau phải bị bỏ qua hoặc đánh dấu thất bại, không phát token.
+An MFA event is valid solely for the **matching transaction, client, challenge, and time window**. Late callbacks must be ignored or marked failed without issuing tokens.
 
-### 13.3. Tài khoản bị khóa ở giữa các bước
+### 13.3. Account Locked Between Steps
 
-Giả sử mật khẩu đúng lúc 09:00, MFA đúng lúc 09:02, nhưng tài khoản bị disable lúc 09:01. Nếu máy chủ chỉ kiểm tra trạng thái tài khoản ở bước đầu, token có thể phát ra sau khi tài khoản đã bị khóa. Với yêu cầu cao, **kiểm tra lại trạng thái/policy ở cổng phát hành**; nếu dữ liệu thay đổi hoặc nguồn chính sách lỗi thì không phát token.
+Suppose password passed at 09:00, MFA passed at 09:02, yet the account was disabled at 09:01. If the server checks account status only in step 1, a token can be issued after the account was locked. For high assurance, **re-verify status/policy at the issuance gate**; if data changed or the policy source fails, do not issue tokens.
 
-Tuy nhiên, hệ thống phải xác định ranh giới nhất quán và cách áp dụng các thay đổi đồng thời. Sử dụng version, lock hoặc kiểm tra cuối cùng đủ mạnh để tránh *time-of-check/time-of-use* theo mô hình dữ liệu thực.
+Still, define consistency boundaries and how concurrent updates apply. Use versioning, locks, or sufficiently strong final checks to avoid *time-of-check/time-of-use* gaps per your data model.
 
-### 13.4. Không tái sử dụng session pre-auth đã hoàn tất
+### 13.4. Do Not Reuse Completed Pre-Auth Sessions
 
-Sau phát hành thành công, chuyển transaction sang `TOKEN_ISSUED`/`CONSUMED`; không cho client gọi lại endpoint MFA để nhận grant mới từ cùng một challenge. Session đăng nhập hoàn chỉnh và session tiền xác thực nên có định danh/vòng đời được quản lý riêng, giảm nguy cơ **session fixation** và trộn phiên giữa các tab.
+After successful issuance, transition the transaction to `TOKEN_ISSUED`/`CONSUMED`; prevent clients from re-calling the MFA endpoint to obtain new grants from the same challenge. Fully authenticated sessions and pre-auth sessions should have separately managed identifiers/lifecycles, mitigating **session fixation** and cross-tab session confusion.
 
-## 14. Kiểm tra claims và quyền sau khi phát token
+## 14. Checking Claims and Permissions After Token Issuance
 
-Một authorization server đã xác thực xong nhưng phát hành token sai claims vẫn là lỗi bảo mật. Ví dụ access token JWT sau khi hoàn tất có thể mang:
+An authorization server finishing authentication yet issuing tokens with wrong claims is still a security flaw. A post-completion JWT access token might carry:
 
 ```json
 {
@@ -615,66 +615,66 @@ Một authorization server đã xác thực xong nhưng phát hành token sai cl
 }
 ```
 
-Đây là **payload giả định**, không phải token có chữ ký. Những claims cần được AS cấp đúng hồ sơ:
+This is a **hypothetical payload**, not a signed token. Claims the AS must issue per profile:
 
-| Claim | Kiểm soát lúc phát hành | Kiểm soát tại resource server |
+| Claim | Control at Issuance | Control at Resource Server |
 | --- | --- | --- |
-| `iss` | Đúng issuer có thẩm quyền | Chỉ tin issuer đã cấu hình |
-| `sub` | Chủ thể đã được xác minh/ủy quyền | Không suy ra user khác từ request |
-| `aud` | Resource server được phép nhận | Token phải dành cho **API hiện tại** |
-| `exp` / `nbf` / `iat` | Thời hạn phù hợp, đồng hồ và grant | Kiểm tra khoảng thời gian hợp lệ |
-| `scope` | Chỉ quyền đã được AS phê duyệt | Phải đủ scope cho action |
-| `amr` / `acr` nếu profile quy định | Phản ánh mức xác thực thực sự | Đánh giá theo policy, không tự tin chuỗi `mfa` |
-| `jti` | Định danh token nếu cần | Chỉ hỗ trợ chống replay/thu hồi khi có cơ chế tương ứng |
+| `iss` | Right authoritative issuer | Trust only configured issuers |
+| `sub` | Verified/authorized principal | Do not infer another user from request |
+| `aud` | Permitted target resource server | Token must target the **current API** |
+| `exp` / `nbf` / `iat` | Appropriate lifetime, clock, and grant | Check valid time window |
+| `scope` | Only AS-approved privileges | Must have sufficient scope for action |
+| `amr` / `acr` if defined by profile | Reflects true authentication level | Evaluate per policy; never blindly trust string `mfa` |
+| `jti` | Token identifier if needed | Supports anti-replay/revocation only with backing mechanism |
 
-**Với JWT access token dạng JWS**, payload thường đọc được bằng Base64URL; chữ ký bảo vệ tính toàn vẹn, không tự bảo mật nội dung. Không chèn mật khẩu, OTP, mã khôi phục, client secret hoặc refresh token vào JWT.
+**For JWS JWT access tokens**, payloads are typically Base64URL-decodable; signatures ensure integrity, not payload confidentiality. Never insert passwords, OTPs, recovery codes, client secrets, or refresh tokens into JWTs.
 
-**Với opaque access token**, resource server có thể introspection qua kênh tin cậy, kiểm tra `active` và metadata scope/audience tương ứng. Opaque token cũng không được “active” nếu AS đã cấp khi authentication bắt buộc vẫn chờ.
+**For opaque access tokens**, the resource server can introspect over a trusted channel, checking `active` and matching scope/audience metadata. Opaque tokens must likewise never become `active` while mandatory authentication remains pending.
 
-Resource server **không nên lấy nhiệm vụ hoàn tất MFA bằng cách tự tin `mfa=true` trong request**. Nó xác minh token đã phát theo profile và, nếu tác vụ yêu cầu assurance cao, áp dụng policy step-up được thiết kế rõ.
+Resource servers **must not assume MFA completion by trusting `mfa=true` in a request**. They verify issued tokens per profile and, if operations require high assurance, enforce explicitly designed step-up policies.
 
-## 15. Thu hồi, replay và hậu quả khi phát token quá sớm
+## 15. Revocation, Replay, and Consequences of Early Issuance
 
-Tại sao việc phát token sớm nguy hiểm hơn một bug giao diện?
+Why is premature token issuance worse than a UI bug?
 
-1. **Access token có thể đã được sao chép** trước khi MFA thất bại.
-2. Nếu token là **JWT self-contained**, API chỉ xác minh chữ ký và `exp` có thể tiếp tục chấp nhận nó đến khi hết hạn nếu không có cơ chế thu hồi sớm.
-3. **Refresh token** được phát sớm có thể giúp tạo thêm access token sau này, kéo dài sự cố.
-4. **ID token** phát sớm có thể khiến OIDC client tin rằng user đã hoàn tất đăng nhập ở mức assurance không có thật.
-5. Client độc hại có thể **bỏ qua UI**, gửi token trực tiếp đến API đúng audience và phạm vi.
+1. **The access token may already be copied** before MFA fails.
+2. If the token is a **self-contained JWT**, APIs checking only signature and `exp` may keep accepting it until expiration without early revocation.
+3. Premature **refresh tokens** can mint more access tokens later, prolonging the incident.
+4. Premature **ID tokens** can mislead OIDC clients into thinking login finished at an unverified assurance level.
+5. Malicious clients can **bypass the UI**, sending the token directly to APIs matching its audience and scope.
 
-Các biện pháp bảo vệ bổ sung:
+Additional protective measures:
 
-- Access token thời hạn phù hợp, audience hẹp, scope tối thiểu.
-- Thu hồi phiên/refresh token khi xác thực bị từ chối, tài khoản bị khóa hoặc phát hiện sự cố.
-- Với JWT cần dừng hiệu lực sớm: denylist theo `jti`, kiểm tra trạng thái phiên/permission hoặc cơ chế tương đương theo mức rủi ro.
-- TLS, không đưa token vào URL hoặc log, bảo vệ kho lưu trên client/server.
-- Sender-constrained access token bằng mTLS/DPoP khi phù hợp để giảm replay bằng cách chỉ sao chép chuỗi token.
-- Kiểm soát replay đối với **challenge**: dùng một lần, TTL, transaction binding, giới hạn thử.
+- Appropriate access token lifetimes, narrow audiences, least-privilege scopes.
+- Revoke sessions/refresh tokens when authentication fails, accounts lock, or incidents occur.
+- For JWTs needing early termination: `jti` denylists, session/permission state checks, or equivalent risk-based controls.
+- TLS, keeping tokens out of URLs or logs, protecting client/server stores.
+- Sender-constrained access tokens via mTLS/DPoP when appropriate to mitigate replay from raw token copying.
+- Anti-replay controls on **challenges**: single-use, TTL, transaction binding, attempt limits.
 
-**Không giải quyết bug phát token sớm chỉ bằng cách rút `exp` từ 15 phút xuống 5 phút.** Token vẫn có thể được sử dụng trong 5 phút khi lẽ ra chưa hề tồn tại. Cần sửa **cổng phát hành** và đánh giá vô hiệu hóa những token đã bị cấp sai.
+**Never "fix" an early-issuance bug merely by shrinking `exp` from 15 minutes to 5 minutes.** The token remains usable for 5 minutes when it should never have existed at all. Fix the **issuance gate** and evaluate invalidating wrongly issued tokens.
 
-## 16. Phản hồi lỗi và cách quan sát an toàn
+## 16. Error Responses and Safe Observability
 
-Ở **endpoint đăng nhập tùy chỉnh**, trạng thái chờ có thể được phản ánh bằng một response không chứa token, như `MFA_REQUIRED` hoặc `AUTHENTICATION_PENDING`. Ở các **endpoint OAuth chuẩn**, phải tuân thủ mã lỗi và response của giao thức tương ứng, không tự tiện trả access token tạm.
+At **custom login endpoints**, pending state can be conveyed by a tokenless response like `MFA_REQUIRED` or `AUTHENTICATION_PENDING`. At **standard OAuth endpoints**, comply with protocol error codes and responses rather than arbitrarily returning temporary access tokens.
 
-| Tình huống | Phản hồi/hành vi mong muốn |
+| Scenario | Desired Response/Behavior |
 | --- | --- |
-| Mật khẩu sai | Không cấp token; lỗi đăng nhập không làm lộ tài khoản tồn tại |
-| Mật khẩu đúng, MFA đang chờ | Chỉ trả trạng thái/challenge tiền xác thực được bảo vệ |
-| MFA sai hoặc hết hạn | Không token; giới hạn thử, hủy challenge khi cần |
-| MFA provider timeout | Không token; fail closed, có thể cho thử lại an toàn |
-| Device flow chưa được user phê duyệt | OAuth error `authorization_pending`, không access token |
-| Device flow bị poll quá nhanh | OAuth error `slow_down` theo quy tắc |
-| Authorization code sai/đã dùng/hết hạn | Token endpoint trả `invalid_grant`; không phát token |
-| Client authentication thất bại | Không token; lỗi OAuth tương ứng |
-| User đã xác thực nhưng consent/grant bị từ chối | Không cấp access token cho scope chưa được phép |
-| Refresh token sai/bị thu hồi/dùng lại trái policy | Không access token mới; xử lý sự cố theo thiết kế |
-| Chữ ký JWT tạo không thành công hoặc không lưu được session | Không trả token “thành công”; rollback/đánh dấu lỗi an toàn |
+| Wrong password | No token; login error does not disclose account existence |
+| Password right, MFA pending | Return protected pre-auth status/challenge only |
+| Wrong or expired MFA | No token; rate-limit attempts, cancel challenge when needed |
+| MFA provider timeout | No token; fail closed, optionally allow safe retry |
+| Device flow awaiting user approval | OAuth error `authorization_pending`, no access token |
+| Device flow polled too quickly | OAuth error `slow_down` per rules |
+| Wrong/used/expired authorization code | Token endpoint returns `invalid_grant`; no token |
+| Client authentication fails | No token; matching OAuth error |
+| User authenticated yet consent/grant denied | Do not issue access token for unapproved scopes |
+| Wrong/revoked/reused refresh token | No new access token; handle incident per design |
+| JWT signing fails or session fails to persist | Do not return "success" token; roll back/fail safely |
 
-### 16.1. Audit cần phân biệt bước và kết quả cuối
+### 16.1. Audits Must Distinguish Steps From Final Outcomes
 
-Một nhật ký bảo mật hữu ích có thể ghi:
+A useful security log might record:
 
 ```text
 requestId=... authTransaction=... clientId=storefront
@@ -685,45 +685,45 @@ event=TOKEN_ISSUANCE_GATE           result=DENIED
 reason=AUTHENTICATION_INCOMPLETE
 ```
 
-Đây là **metadata**, không phải giá trị credential. Không ghi mật khẩu, OTP, token nguyên văn, code verifier, mã khôi phục hoặc private key. Có thể log mã giao dịch đã được che/định danh thích hợp và phải kiểm soát quyền đọc log.
+This is **metadata**, not credential values. Never log passwords, OTPs, raw tokens, code verifiers, recovery codes, or private keys. Masked/safe transaction references may be logged, with strict log read access controls.
 
-Theo dõi các tín hiệu như:
+Monitor signals such as:
 
-- Tồn tại sự kiện `TOKEN_ISSUED` khi transaction vẫn ở `MFA_PENDING`.
-- Số lần thử MFA bất thường hoặc nhiều thiết bị cùng giải quyết một challenge.
-- Một transaction phát nhiều grant không theo chính sách.
-- Client liên tục poll token endpoint khi user chưa phê duyệt.
-- Có token với `amr`/`acr` không khớp bằng chứng thực tế.
-- Token bị dùng tại API ngay sau một sự kiện đăng nhập chưa hoàn tất.
+- Any `TOKEN_ISSUED` event occurring while the transaction remains `MFA_PENDING`.
+- Unusual MFA failure rates or multiple devices attempting to resolve one challenge.
+- Single transactions producing multiple grants against policy.
+- Clients relentlessly polling the token endpoint prior to user approval.
+- Tokens carrying `amr`/`acr` inconsistent with verified evidence.
+- Tokens used at APIs immediately following an incomplete login event.
 
-## 17. Ma trận kiểm thử: chứng minh không phát token sớm
+## 17. Test Matrix: Proving No Early Token Issuance
 
-### 17.1. Kiểm thử chức năng và trạng thái
+### 17.1. Functional and State Tests
 
-| Tình huống | Trạng thái thực tế | Kết quả bắt buộc |
+| Scenario | Actual State | Mandatory Outcome |
 | --- | --- | --- |
-| Chưa nhập mật khẩu | `PRIMARY_PENDING` | Không access/refresh/ID token |
-| Mật khẩu sai | `FAILED` | Không token |
-| Mật khẩu đúng nhưng policy yêu cầu MFA | `MFA_PENDING` | Chỉ có challenge/pre-auth reference |
-| OTP đã gửi nhưng chưa nhập | `MFA_PENDING` | Không token |
-| OTP sai | `MFA_PENDING` hoặc `FAILED` | Không token; đếm lần thử |
-| OTP đúng nhưng account bị khóa | Final checks thất bại | Không token |
-| OTP đúng nhưng grant/consent bị từ chối | Authentication đạt, authorization không đạt | Không cấp token cho grant bị từ chối |
-| OTP đúng và mọi điều kiện đạt | `COMPLETED` | Có thể phát token theo profile đúng |
-| Callback MFA đến sau expiry | `EXPIRED` | Không hồi sinh phiên, không token |
-| Callback đúng transaction khác | Binding mismatch | Không token cho transaction hiện tại |
-| Hai request MFA đồng thời | Cùng challenge | Không có hai lượt consume/phát grant trái chính sách |
-| AS mất kết nối policy store | `INDETERMINATE` | Không token |
-| Signing/DB commit lỗi | Issuance thất bại | Không có response token thành công |
-| WebAuthn challenge mới được tạo | Challenge pending | Không token |
-| WebAuthn assertion sai origin/challenge/signature | Failed | Không token |
-| SSO đã đủ assurance và còn hiệu lực | Authentication hoàn tất từ phiên tin cậy | Có thể cấp token nếu grant hợp lệ |
-| Client Credentials thiếu xác thực client bắt buộc | Client chưa đạt | Không token |
-| Refresh token hợp lệ, không yêu cầu reauth | Grant refresh đạt | Có thể cấp access token mới |
-| Refresh token bị thu hồi hoặc reuse | Grant không hợp lệ | Không token mới |
-| Device flow `authorization_pending` | User chưa phê duyệt | Không access token |
+| Password not yet entered | `PRIMARY_PENDING` | No access/refresh/ID token |
+| Wrong password | `FAILED` | No token |
+| Right password, MFA required by policy | `MFA_PENDING` | Pre-auth challenge/reference only |
+| OTP sent, not entered | `MFA_PENDING` | No token |
+| Wrong OTP | `MFA_PENDING` or `FAILED` | No token; attempt counter incremented |
+| Right OTP, locked account | Final checks fail | No token |
+| Right OTP, grant/consent denied | Authn passed, authz failed | No token issued for denied grant |
+| Right OTP and all checks pass | `COMPLETED` | May issue profile-compliant tokens |
+| MFA callback arrives past expiry | `EXPIRED` | No session revival, no token |
+| Callback belongs to another transaction | Binding mismatch | No token for current transaction |
+| Two concurrent MFA requests | Same challenge | Never double-consume or double-issue grants against policy |
+| AS loses connection to policy store | `INDETERMINATE` | No token |
+| Signing/DB commit error | Issuance failed | No successful token response |
+| Freshly created WebAuthn challenge | Challenge pending | No token |
+| WebAuthn assertion wrong origin/challenge/signature | Failed | No token |
+| Valid, unexpired SSO with sufficient assurance | Authn satisfied by trusted session | May issue tokens if grant is valid |
+| Client Credentials missing mandatory client auth | Client unmet | No token |
+| Valid refresh token, no reauth required | Refresh grant met | May issue new access token |
+| Revoked or reused refresh token | Grant invalid | No new token |
+| Device flow `authorization_pending` | User hasn't approved | No access token |
 
-### 17.2. Test ở service Java (mã minh họa)
+### 17.2. Java Service Tests (Illustrative Code)
 
 ```java
 @Test
@@ -751,7 +751,7 @@ void clientCannotDeclareMfaCompleted() {
 
     ClientCompletionRequest forged = new ClientCompletionRequest(
         tx.publicReference(),
-        true // Client tự khai báo "mfaCompleted"
+        true // Client self-declares "mfaCompleted"
     );
 
     assertThrows(
@@ -762,74 +762,74 @@ void clientCannotDeclareMfaCompleted() {
 }
 ```
 
-Các class và method trên là **giả lập cho test thiết kế**; không phải code tự chạy nếu chưa có fixture/mocks. Test cần khẳng định **token issuer không được gọi**, không chỉ kiểm tra HTTP status. Với thử nghiệm tích hợp, kiểm tra thật rằng response không có `access_token`, `refresh_token`, `id_token` hoặc session cookie đủ quyền trước khi hoàn tất.
+These classes and methods are **mocked design illustrations**; they will not compile/run without real fixtures/mocks. Tests must assert **token issuers were never invoked**, not just HTTP status codes. In integration tests, verify responses actually lack `access_token`, `refresh_token`, `id_token`, or privileged session cookies prior to completion.
 
-### 17.3. Test concurrency và transaction rollback
+### 17.3. Concurrency and Transaction Rollback Tests
 
-Nên có các kịch bản:
+Include scenarios for:
 
-1. **Hai lời gọi verify MFA cùng lúc**: một request có thể hoàn tất theo policy; request còn lại không được sử dụng challenge đã tiêu thụ để mint thêm grant.
-2. **MFA success callback và transaction expire cùng lúc**: chỉ một kết quả cuối được commit; không phát token từ trạng thái đã hết hạn.
-3. **Khóa tài khoản giữa hai bước**: final policy chặn phát token.
-4. **Commit database thất bại sau khi tạo JWT trong bộ nhớ**: response không được gửi token; xử lý rollback an toàn.
-5. **Mất kết nối ngay sau commit**: retry phải tuân thủ chính sách one-time/idempotency, không phát vô hạn token từ cùng challenge.
-6. **Nhiều tab của cùng user với hai transaction**: một MFA proof không được gán nhầm sang giao dịch khác.
-7. **Quy trình nâng mức `acr`**: token scope nhạy cảm không được phát nếu evidence thực tế chưa đạt assurance.
-8. **Refresh trong lúc phiên bị thu hồi**: không cấp access token mới trái policy.
+1. **Two simultaneous MFA verify calls**: one request may complete per policy; the other must not reuse the consumed challenge to mint an extra grant.
+2. **MFA success callback racing with transaction expiration**: at most one final outcome commits; never issue tokens from expired state.
+3. **Account locked mid-flow**: final policy blocks token issuance.
+4. **Database commit fails after in-memory JWT creation**: response must not emit tokens; roll back safely.
+5. **Connection lost immediately after commit**: retries must respect one-time/idempotency policy, never endlessly issuing tokens from one challenge.
+6. **Multiple user tabs with two transactions**: an MFA proof must not cross-complete another transaction.
+7. **`acr` step-up flow**: sensitive-scope tokens must not issue unless actual evidence meets assurance.
+8. **Refresh during session revocation**: no new access tokens issued against policy.
 
-### 17.4. Test token thật sau khi phát hành
+### 17.4. Testing Real Tokens After Issuance
 
-Sau khi authentication và grant đã hoàn tất, cần kiểm tra các token thật:
+Once authentication and grants complete, verify real tokens:
 
-- JWT access token có **chữ ký hợp lệ**, `iss`, `aud`, `exp`, `scope` đúng theo yêu cầu.
-- JWT access token không tự động có các claim `amr`/`acr` giả mà AS chưa xác minh.
-- OIDC ID token chỉ được cấp đúng client, có audience và các claims OIDC hợp lệ.
-- Opaque access token có trạng thái introspection phù hợp; không `active=true` khi chưa đủ điều kiện phát hành.
-- Resource server từ chối token sai audience, thiếu scope hoặc quyền trên tài nguyên.
-- Access token bị thu hồi theo chính sách được chặn trong độ trễ đã thiết kế.
+- JWT access token has a **valid signature**, accurate `iss`, `aud`, `exp`, and `scope` per requirements.
+- JWT access token does not acquire fake `amr`/`acr` claims unverified by the AS.
+- OIDC ID token is issued only to the right client with valid OIDC audience and claims.
+- Opaque access token has accurate introspection state; never `active=true` before issuance conditions pass.
+- Resource server rejects wrong-audience tokens, missing scopes, or unauthorized resources.
+- Revoked access tokens are blocked within the designed latency SLA.
 
-## 18. Tình huống sự cố: access token bị phát sau mật khẩu, trước MFA
+## 18. Incident Scenario: Access Token Issued After Password, Before MFA
 
-Một ứng dụng tài chính triển khai MFA bắt buộc. Sau khi người dùng nhập mật khẩu đúng, API đăng nhập trả một access token JWT với scope `payments:transfer` và trạng thái `MFA_REQUIRED`. Frontend che token và chỉ hiển thị màn hình OTP. Một pentester chặn response bằng công cụ kiểm thử, lấy token và gọi endpoint chuyển tiền mà không nhập OTP.
+A financial application enforces mandatory MFA. After the user enters the right password, the login API returns a JWT access token with `scope=payments:transfer` alongside status `MFA_REQUIRED`. The frontend hides the token and renders only the OTP screen. A pentester intercepts the response with a testing proxy, grabs the token, and calls the money-transfer endpoint without ever entering an OTP.
 
-**Nguyên nhân gốc:** điều kiện phát token bị gắn vào sự kiện **password verified**, thay vì **authentication + authorization grant completed**. Không phải lỗi giao diện; phần API đã nhận một credential hoàn toàn hợp lệ.
+**Root cause:** token issuance was tied to the **password verified** event rather than **authentication + authorization grant completed**. This is not a UI bug; the API accepted a completely valid credential.
 
-Kế hoạch xử lý:
+Remediation plan:
 
-1. **Chặn cấp tiếp**: chuyển lệnh phát access/refresh/ID token ra sau cổng kiểm tra hoàn tất; sửa mọi nhánh web/mobile/SSO/refresh liên quan.
-2. **Khoanh vùng**: xác định thời điểm, client, chủ thể, phạm vi token và những token/session có thể đã phát sai; không sao chép nguyên token vào ticket.
-3. **Vô hiệu hóa**: thu hồi refresh token/phiên liên quan; nếu access token tự chứa còn hạn, áp dụng denylist/phiên bản session hoặc biện pháp tương ứng, không chỉ chờ `exp`.
-4. **Rà soát truy cập**: xem API nhạy cảm có được gọi trong khoảng MFA pending không; phối hợp xử lý giao dịch bất thường theo quy trình sự cố.
-5. **Kiểm soát rủi ro**: cân nhắc reset credential, tăng xác thực hoặc khóa phiên/tài khoản theo bằng chứng, không áp dụng tùy tiện.
-6. **Hồi quy**: bổ sung test trước/sau từng bước, concurrency, callback tới muộn, pre-auth cookie và token endpoint.
-7. **Giám sát**: cảnh báo nếu bất kỳ sự kiện phát hành grant nào không có bằng chứng final policy hợp lệ.
+1. **Block further issuance**: move access/refresh/ID token generation behind the completion verification gate; fix all web/mobile/SSO/refresh branches.
+2. **Scope impact**: identify timeframe, clients, subjects, token scopes, and potentially wrongly issued tokens/sessions; never paste raw tokens into tickets.
+3. **Invalidate**: revoke affected refresh tokens/sessions; for unexpired self-contained access tokens, apply denylists/session versions or equivalent measures rather than waiting for `exp`.
+4. **Audit access**: inspect whether sensitive APIs were called during `MFA_PENDING` windows; coordinate anomalous transaction handling via incident response.
+5. **Risk controls**: consider credential resets, stronger auth, or locking sessions/accounts based on evidence rather than blanket actions.
+6. **Regression tests**: add pre/post-step tests, concurrency, late callbacks, pre-auth cookies, and token endpoint tests.
+7. **Monitoring**: alert if any grant issuance occurs without valid final policy evidence.
 
-**TTL ngắn không sửa được gốc lỗi.** Một access token có hạn 30 giây vẫn đủ để thực hiện một yêu cầu quan trọng nếu nó được phát khi MFA còn chờ.
+**Short TTLs do not fix the root cause.** A 30-second access token is still long enough to execute a critical request if issued while MFA remains pending.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài A — Chỉ ra thời điểm được phát token
+### Exercise A — Identify When Tokens May Be Issued
 
-Cho các trạng thái:
+Given states:
 
 ```text
-T0: Bắt đầu đăng nhập
-T1: Username được tìm thấy
+T0: Login initiated
+T1: Username found
 T2: Password verified
 T3: MFA challenge created
-T4: User nhập OTP
-T5: Server xác minh OTP thành công
-T6: Account policy, grant, audience và scope được phê duyệt
-T7: Token response được phát hành
+T4: User submits OTP
+T5: Server verifies OTP succeeds
+T6: Account policy, grant, audience, and scope approved
+T7: Token response issued
 ```
 
-Hãy xác định tại thời điểm nào hệ thống có thể cấp access token cho một grant **yêu cầu MFA**, và giải thích vì sao các thời điểm trước đó không đủ. Nếu T6 báo tài khoản đã bị disable, kết quả phải là gì?
+Identify at which point the system may issue an access token for an **MFA-required grant**, and explain why earlier points are insufficient. If T6 reports the account was disabled, what must happen?
 
-**Định hướng:** trước T5 không có đủ yếu tố; trước T6 chưa qua final policy và grant; nếu T6 không đạt thì không có T7.
+**Guidance:** before T5 factors are incomplete; before T6 final policy and grant checks haven't passed; if T6 fails, T7 must not occur.
 
-### Bài B — Tìm lỗi trong API
+### Exercise B — Spot API Flaws
 
-Một endpoint đăng nhập trả:
+A login endpoint returns:
 
 ```json
 {
@@ -839,96 +839,96 @@ Một endpoint đăng nhập trả:
 }
 ```
 
-Đề xuất response thay thế, cách cất trạng thái trên server, kiểm soát challenge TTL/attempts/binding và rule API bảo đảm pre-auth reference không được dùng như access token.
+Propose a replacement response, server-side state storage, challenge TTL/attempts/binding controls, and API rules ensuring pre-auth references cannot act as access tokens.
 
-**Tiêu chí đạt:** không trả access/refresh/ID token trước hoàn tất; pre-auth reference giới hạn đúng purpose/endpoint; không tin flag từ client.
+**Success criteria:** no access/refresh/ID tokens returned before completion; pre-auth reference bound strictly to purpose/endpoint; never trust client flags.
 
-### Bài C — Authorization Code và PKCE
+### Exercise C — Authorization Code and PKCE
 
-Trong một OIDC Authorization Code Flow, người dùng nhập đúng password nhưng chưa hoàn tất passkey step-up. Một developer đề nghị cấp authorization code luôn, rồi để ứng dụng tự yêu cầu passkey trước khi gọi API.
+In an OIDC Authorization Code Flow, a user enters the right password yet hasn't completed passkey step-up. A developer proposes issuing the authorization code immediately and letting the app prompt for passkey before calling APIs.
 
-Hãy giải thích vì sao AS không nên cấp grant vượt yêu cầu authentication/authorization chưa được đáp ứng. Mô tả lại các bước để code được cấp sau khi policy đạt và token endpoint vẫn kiểm tra code, PKCE, client binding, redirect URI và dùng một lần.
+Explain why the AS must not issue grants bypassing unmet authentication/authorization requirements. Describe the proper flow so the code issues only after policy passes and the token endpoint still verifies code, PKCE, client binding, redirect URI, and single-use.
 
-**Tiêu chí đạt:** không đưa trách nhiệm chứng minh authentication hoàn tất sang frontend; không gọi authorization code là access token.
+**Success criteria:** do not offload proof of completed authentication to the frontend; never equate authorization codes with access tokens.
 
-### Bài D — Thử hai request song song
+### Exercise D — Two Parallel Requests
 
-Hai request MFA dùng cùng challenge và cùng transaction tới AS gần như đồng thời. Hãy thiết kế lock hoặc compare-and-set và test để bảo đảm:
+Two MFA requests sharing the same challenge and transaction hit the AS near-simultaneously. Design locking or compare-and-set and tests guaranteeing:
 
-- Một giao dịch không chuyển trạng thái `TOKEN_ISSUED` từ hai request riêng nếu không có idempotency policy.
-- Challenge không dùng lại trái chính sách.
-- Lỗi commit, timeout hoặc callback tới muộn không tạo token.
+- One transaction never transitions to `TOKEN_ISSUED` from two separate requests without an explicit idempotency policy.
+- Challenges cannot be reused against policy.
+- Commit failures, timeouts, or late callbacks produce no tokens.
 
-**Tiêu chí đạt:** điều kiện phát hành được đánh giá trong một đường đi đồng bộ hóa đáng tin, không dựa vào biến trạng thái ở frontend.
+**Success criteria:** issuance conditions evaluated along a reliable synchronized path, never relying on frontend state variables.
 
-### Bài E — Phân biệt grant
+### Exercise E — Distinguish Grants
 
-Xác định liệu có cần đăng nhập tương tác cho từng trường hợp:
+Determine whether interactive login is required for each case:
 
-1. User đăng nhập mới, MFA bắt buộc và chưa hoàn tất.
-2. Client Credentials của service với client authentication hợp lệ.
-3. Refresh Token Grant còn hiệu lực, chính sách không yêu cầu reauthentication.
-4. Phiên SSO đã hết hạn theo `max_age` và resource cần assurance cao.
-5. Device Authorization Grant vẫn ở `authorization_pending`.
+1. New user login, mandatory MFA incomplete.
+2. Service Client Credentials with valid client authentication.
+3. Valid Refresh Token Grant, policy does not require re-authentication.
+4. SSO session expired per `max_age` and resource needs high assurance.
+5. Device Authorization Grant still at `authorization_pending`.
 
-**Định hướng:** trường hợp 1 và 5 không được phát user access token; trường hợp 2 và 3 có thể cấp token theo grant và policy mà không yêu cầu user nhập mật khẩu; trường hợp 4 phải đáp ứng yêu cầu xác thực lại/step-up.
+**Guidance:** cases 1 and 5 must not issue user access tokens; cases 2 and 3 can issue tokens per grant and policy without user password entry; case 4 must satisfy re-authentication/step-up requirements.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-- [ ] Xác định rõ **thời điểm authentication hoàn tất theo policy của grant**, bao gồm các yếu tố bắt buộc và assurance.
-- [ ] Không phát access token, ID token hoặc refresh token cho grant đang `MFA_PENDING`, `FAILED`, `EXPIRED` hoặc chưa được phê duyệt.
-- [ ] Không coi username tồn tại, password đúng, OTP đã gửi hoặc callback từ client là “authentication hoàn tất”.
-- [ ] Mọi kết quả xác minh yếu tố được tạo và lưu bởi **thành phần server đáng tin**, ràng buộc đúng transaction/client.
-- [ ] Có pre-auth challenge/session riêng, TTL ngắn, giới hạn thử, ràng buộc purpose/audience; resource server **không chấp nhận** pre-auth reference.
-- [ ] Đối với OAuth Authorization Code, code được cấp đúng thời điểm; token endpoint kiểm tra code, client, redirect URI, PKCE và chống dùng lại.
-- [ ] Với Device Flow, `authorization_pending`/`slow_down` không bao giờ kèm access token đang sử dụng được.
-- [ ] Với Client Credentials và Refresh Token Grant, xác định đúng đối tượng/credential cần xác thực theo grant; không ép mọi request phải có user MFA.
-- [ ] Trước phát token, kiểm tra account status, risk policy, grant/consent, approved scope và audience.
-- [ ] Cổng phát hành chống race condition, challenge reuse, callback tới muộn, hết hạn và commit lỗi.
-- [ ] Claims `acr`/`amr`/`auth_time` nếu phát hành phải phản ánh bằng chứng xác thực đúng profile.
-- [ ] Không đặt mật khẩu, OTP, recovery code, private key hoặc refresh token vào access/ID token.
-- [ ] Resource server vẫn xác minh issuer, chữ ký hoặc introspection, audience, thời hạn, token type, scope và quyền tài nguyên.
-- [ ] Có cơ chế thu hồi token/phiên đã cấp sai, bảo vệ bearer token khỏi lộ qua URL, log, storage và TLS.
-- [ ] Test âm tính chứng minh **token issuer không được gọi** ở mọi trạng thái chưa hoàn tất.
-- [ ] Giám sát và audit phân biệt `AUTHENTICATION_PENDING`, `AUTHENTICATION_COMPLETE`, `GRANT_APPROVED` và `TOKEN_ISSUED`.
+- [ ] Clearly define **when authentication completes per grant policy**, including mandatory factors and assurance.
+- [ ] Never issue access tokens, ID tokens, or refresh tokens for grants in `MFA_PENDING`, `FAILED`, `EXPIRED`, or unapproved state.
+- [ ] Never treat username existence, correct password, sent OTP, or client callbacks as "authentication complete."
+- [ ] Every factor verification outcome is generated and persisted by a **trusted server component**, bound to the exact transaction/client.
+- [ ] Maintain isolated pre-auth challenges/sessions with short TTL, attempt limits, and purpose/audience binding; resource servers **must reject** pre-auth references.
+- [ ] For OAuth Authorization Code, issue codes only at the right point; token endpoint verifies code, client, redirect URI, PKCE, and single-use.
+- [ ] For Device Flow, `authorization_pending`/`slow_down` never carry usable access tokens.
+- [ ] For Client Credentials and Refresh Token Grants, identify the exact entity/credential requiring verification per grant; do not force user MFA onto every request.
+- [ ] Before issuing tokens, check account status, risk policy, grant/consent, approved scope, and audience.
+- [ ] Protect the issuance gate against race conditions, challenge reuse, late callbacks, expirations, and commit failures.
+- [ ] Claims `acr`/`amr`/`auth_time`, if issued, accurately reflect verified authentication evidence per profile.
+- [ ] Never place passwords, OTPs, recovery codes, private keys, or refresh tokens inside access/ID tokens.
+- [ ] Resource servers still verify issuer, signature or introspection, audience, lifetime, token type, scope, and resource permissions.
+- [ ] Maintain revocation mechanisms for wrongly issued tokens/sessions, and protect bearer tokens from exposure via URLs, logs, storage, and over TLS.
+- [ ] Negative tests prove **token issuers are never called** in any incomplete state.
+- [ ] Monitoring and auditing distinguish `AUTHENTICATION_PENDING`, `AUTHENTICATION_COMPLETE`, `GRANT_APPROVED`, and `TOKEN_ISSUED`.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. Đăng nhập đúng mật khẩu có đủ để phát JWT access token khi tài khoản bắt buộc MFA không?** Không. Chỉ đủ khi toàn bộ bằng chứng/chính sách bắt buộc, gồm MFA, đã được máy chủ xác minh.
+**1. Is logging in with the right password enough to issue a JWT access token when the account mandates MFA?** No. Only when all mandatory evidence/policy, including MFA, has been server-verified.
 
-**2. Có thể phát một mã challenge trước khi MFA hoàn tất không?** Có thể, nếu đó là **artifact tiền xác thực giới hạn mục đích**, không phải access/ID/refresh token hay credential truy cập API.
+**2. Can a challenge code be issued before MFA completes?** Yes, if it is a **purpose-limited pre-authentication artifact**, not an access/ID/refresh token or API-access credential.
 
-**3. Client gửi `mfaCompleted=true` thì server có được tin không?** Không. Chỉ thành phần xác thực đáng tin mới được xác lập trạng thái đã kiểm chứng.
+**3. If a client sends `mfaCompleted=true`, should the server trust it?** No. Only trusted authentication components may establish verified state.
 
-**4. Nếu đã qua MFA nhưng client chưa được cấp scope mong muốn, AS có được cấp token cho scope đó không?** Không. Xác thực hoàn tất chưa đồng nghĩa quyền đã được cấp.
+**4. If MFA passed yet the client lacks approval for the desired scope, may the AS issue a token for that scope?** No. Completed authentication does not imply granted authorization.
 
-**5. Trong Authorization Code + PKCE, PKCE có thay MFA không?** Không. PKCE ràng buộc code exchange; MFA/assurance là quyết định xác thực độc lập.
+**5. In Authorization Code + PKCE, does PKCE replace MFA?** No. PKCE binds the code exchange; MFA/assurance is an independent authentication decision.
 
-**6. Device Flow đang `authorization_pending` thì thiết bị nhận gì?** Nhận lỗi/trạng thái chờ theo OAuth; **không nhận access token** cho tới khi grant được phê duyệt.
+**6. While Device Flow is `authorization_pending`, what does the device receive?** OAuth pending error/status; **no access token** until the grant is approved.
 
-**7. Client Credentials có cần người dùng nhập OTP không?** Không mặc định. Grant này dựa trên xác thực/ủy quyền của client; nó không phải một luồng đăng nhập người dùng.
+**7. Does Client Credentials require the user to enter an OTP?** Not by default. This grant relies on client authentication/authorization, not a user login flow.
 
-**8. Refresh token hợp lệ có thể dùng để lấy access token mà không yêu cầu nhập lại mật khẩu không?** Có thể theo chính sách, vì đó là grant refresh; AS vẫn phải kiểm tra refresh token, client và trạng thái thu hồi/rủi ro.
+**8. Can a valid refresh token obtain access tokens without requiring password re-entry?** Yes per policy, as that is the refresh grant; the AS must still check the refresh token, client, and revocation/risk status.
 
-**9. Hai request MFA đồng thời có thể cùng phát token không?** Không được tạo các grant trái với chính sách one-time/idempotency. Cần lock/CAS và ràng buộc challenge/transaction.
+**9. Can two concurrent MFA requests both issue tokens?** They must not produce grants violating one-time/idempotency policies. Use locks/CAS and challenge/transaction bindings.
 
-**10. ID token có `amr=["pwd","otp"]` khi OTP chưa được xác minh là đúng không?** Không. Claim phải phản ánh các phương thức đã được xác thực thực sự.
+**10. Is an ID token with `amr=["pwd","otp"]` valid when OTP hasn't been verified?** No. Claims must reflect genuinely verified authentication methods.
 
-**11. Vì sao API vẫn kiểm tra audience và scope nếu AS đã phát token sau MFA đầy đủ?** Vì authentication xác định chủ thể/mức bảo đảm; audience và scope xác định token được cấp cho API và quyền nào; policy tài nguyên còn quyết định quyền trên bản ghi cụ thể.
+**11. Why do APIs still check audience and scope if the AS issued the token after full MFA?** Because authentication establishes subject/assurance; audience and scope specify which API and privileges the token carries; resource policies still govern record-level access.
 
-**12. Nếu token đã phát sớm nhưng TTL chỉ vài giây, có cần sửa lỗi không?** Có. Token vẫn có thể bị dùng trong khoảng tồn tại; phải sửa cổng phát hành và đánh giá thu hồi/điều tra.
+**12. If a token was issued early with a TTL of only a few seconds, does the bug still need fixing?** Yes. The token can still be abused during its lifetime; fix the issuance gate and evaluate revocation/investigation.
 
-## 22. Tài liệu tiêu chuẩn liên quan
+## 22. Related Standard Documents
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization code, client credentials, refresh token, token endpoint và trạng thái grant.
-- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** ràng buộc authorization code exchange.
-- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** `device_code`, `authorization_pending`, `slow_down` và cơ chế chờ phê duyệt.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách sử dụng bearer access token ở resource server.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** yêu cầu thu hồi token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái và metadata của token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims và loại access token JWT theo profile.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** hướng dẫn bảo mật grant và token.
-- **OpenID Connect Core 1.0:** xác thực người dùng, ID token, `auth_time`, `amr`, `acr`, `nonce`.
-- **Web Authentication (WebAuthn) specification:** thử thách, assertion và xác minh xác thực bằng khóa công khai.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization codes, client credentials, refresh tokens, token endpoint, and grant states.
+- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** binding authorization code exchanges.
+- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** `device_code`, `authorization_pending`, `slow_down`, and polling wait mechanics.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** using bearer access tokens at resource servers.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** requesting token revocation.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** token state and metadata.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims and JWT access token typing per profile.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** grant and token security guidance.
+- **OpenID Connect Core 1.0:** user authentication, ID tokens, `auth_time`, `amr`, `acr`, `nonce`.
+- **Web Authentication (WebAuthn) specification:** challenges, assertions, and public-key authentication verification.
 
-**Kết luận:** một bước xác thực thành công **không được đồng nghĩa** với một grant đã đủ điều kiện. Chỉ khi **mọi yếu tố và chính sách bắt buộc đã được server xác minh**, **quyền/audience đã được AS phê duyệt**, và **giao dịch phát hành đã chuyển trạng thái an toàn**, hệ thống mới được phát credential truy cập thực sự. Các trạng thái đang chờ, thất bại, hết hạn hoặc không thể xác minh phải **kết thúc mà không có access/ID/refresh token sử dụng được**.
+**Conclusion:** a single succeeded authentication step **must never be equated** with an eligible grant. Only when **every mandatory factor and policy has been verified by the server**, **privileges/audience have been approved by the AS**, and **the issuance transaction has transitioned safely** may the system issue real access credentials. Pending, failed, expired, or unverifiable states must **terminate without emitting any usable access/ID/refresh token**.

@@ -1,285 +1,285 @@
-# Identity store backup — Sao lưu kho danh tính và quyền truy cập
+# Identity store backup — Backing up identity stores and access permissions
 
-## 1. Sao lưu identity store phải khôi phục được điều gì?
+## 1. What must an identity store backup restore?
 
-Một kho danh tính chứa nhiều hơn tên đăng nhập. Nó có thể lưu định danh, trạng thái tài khoản, nhóm, quan hệ thành viên, liên kết với nguồn ngoài và dữ liệu phục vụ xác thực. Trong một kiến trúc khác, những dữ liệu này lại nằm ở nhiều dịch vụ riêng.
+An identity store contains more than login names. It may store identifiers, account statuses, groups, membership relationships, links to external sources, and data used for authentication. In another architecture, this data sits across multiple separate services.
 
-**Identity store backup** là việc tạo và quản lý bản sao có khả năng hỗ trợ khôi phục dữ liệu của kho danh tính theo một phạm vi, thời điểm và mục tiêu đã xác định.
+**Identity store backup** is creating and managing copies capable of supporting recovery of identity store data according to a defined scope, point in time, and objective.
 
-Mục tiêu không chỉ là làm dịch vụ khởi động lại. Sau khôi phục, hệ thống cần nhận diện đúng chủ thể và tiếp tục thực thi quyền phù hợp. Một bản phục hồi có đủ số lượng user nhưng làm người đã nghỉ việc hoạt động trở lại vẫn chưa đáp ứng mục tiêu an toàn của IAM.
+The goal is not merely getting the service to start up again. After recovery, the system must identify the right principals and continue enforcing appropriate permissions. A restore that has the right user count yet reactivates departed employees has not met IAM security goals.
 
-Ví dụ, doanh nghiệp sao lưu directory vào lúc 08:00. Đến 09:00, tài khoản của một nhân viên bị vô hiệu hóa và thông tin xác thực bị lộ được thu hồi. Nếu sự cố lúc 10:00 buộc khôi phục bản 08:00, dữ liệu được phục hồi có thể mang trạng thái trước khi thu hồi. Quy trình phải xử lý khoảng thay đổi này trước khi mở lại các đường truy cập liên quan.
+For example, an enterprise backs up the directory at 08:00. At 09:00, an employee's account is disabled and exposed credentials are revoked. If an incident at 10:00 forces restoring the 08:00 copy, restored data may carry pre-revocation state. Procedures must address that change gap before reopening related access paths.
 
-Có ba câu hỏi cần trả lời riêng:
+Three separate questions need answers:
 
-1. Bản sao có còn nguyên vẹn và đọc được không?
-2. Nó có khôi phục được cấu trúc và quan hệ dữ liệu cần thiết không?
-3. Trạng thái sau khôi phục có được phép dùng để xác thực và phân quyền ở thời điểm hiện tại không?
+1. Is the backup intact and readable?
+2. Does it restore the required data structures and relationships?
+3. Is the post-recovery state permitted to be used for authentication and authorization at the current time?
 
-Trong bài này, các quy trình và cấu trúc dữ liệu là ví dụ thiết kế. Chúng không phải lệnh sao lưu hoặc khôi phục để chạy trực tiếp trên một hệ thống sản xuất.
+In this lesson, procedures and data structures are design examples. They are not backup or restore commands to run directly on a production system.
 
-## 2. Backup khác replication, snapshot và export
+## 2. Backup differs from replication, snapshots, and exports
 
-| Cơ chế | Mục đích điển hình | Giới hạn cần hiểu |
+| Mechanism | Typical purpose | Limits to understand |
 | --- | --- | --- |
-| Backup | Có bản sao phục vụ khôi phục theo thời điểm và phạm vi | Cần bảo vệ, kiểm tra và quy trình restore |
-| Replication | Duy trì bản sao hoạt động để tăng khả dụng hoặc phân phối tải | Có thể lan truyền thay đổi sai và thao tác xóa |
-| Snapshot | Ghi lại trạng thái ở một lớp lưu trữ hoặc nền tảng | Chỉ phù hợp khi bảo đảm tính nhất quán và khả năng restore của sản phẩm |
-| Export dữ liệu | Xuất các đối tượng hoặc field được công cụ hỗ trợ | Có thể thiếu cấu hình, bí mật, metadata hoặc quyền |
-| Archive | Giữ dữ liệu phục vụ lịch sử hoặc mục đích lưu trữ | Không mặc nhiên đáp ứng yêu cầu vận hành sau khôi phục |
-| Disaster recovery | Phục hồi dịch vụ và các phụ thuộc sau sự cố | Bao gồm backup nhưng rộng hơn thao tác chép lại dữ liệu |
+| Backup | Provides copies for point-in-time and scoped recovery | Requires protection, testing, and restore procedures |
+| Replication | Maintains live copies for availability or load distribution | Can propagate wrong changes and deletions |
+| Snapshot | Captures state at a storage or platform layer | Only suitable when consistency and product restore support are guaranteed |
+| Data export | Exports tool-supported objects or fields | May omit config, secrets, metadata, or permissions |
+| Archive | Retains data for history or archival purposes | Does not inherently satisfy post-recovery operational requirements |
+| Disaster recovery | Restores services and dependencies after major incidents | Encompasses backups yet is broader than copying data back |
 
-### 2.1. Replica không thay thế toàn bộ backup
+### 2.1. Replicas do not replace all backups
 
-Nếu một quản trị viên xóa nhầm nhóm đặc quyền, cơ chế replication có thể chuyển thao tác xóa tới các bản sao. Replica vẫn khỏe nhưng không còn giữ trạng thái trước lỗi.
+If an administrator accidentally deletes a privileged group, replication can carry that deletion to all copies. Replicas stay healthy yet no longer hold the pre-error state.
 
-Tương tự, một thay đổi độc hại có thể được đồng bộ hợp lệ về mặt giao thức. Muốn trở lại một thời điểm trước thay đổi, cần cơ chế lưu lịch sử hoặc bản sao phù hợp, không chỉ thêm replica.
+Similarly, a malicious change can sync validly at the protocol level. Returning to a point prior to the change requires history or suitable copies, not merely adding replicas.
 
-### 2.2. Snapshot phải được hỗ trợ cho cách khôi phục dự kiến
+### 2.2. Snapshots must be supported for the intended recovery method
 
-Một snapshot ổ đĩa không tự hiểu tất cả giao dịch của directory, kho khóa và ứng dụng. Nó có thể nhất quán ở lớp tệp nhưng chưa nhất quán ở mức nghiệp vụ.
+A disk snapshot does not automatically understand all transactions of the directory, key store, and applications. It can be file-consistent while lacking business-level consistency.
 
-Với hệ thống có replication, việc đưa một ảnh cũ trở lại cụm còn chịu quy tắc của sản phẩm. Không coi mọi thao tác quay lui máy ảo là một cách khôi phục directory được hỗ trợ.
+For replicated systems, bringing an old image back into a cluster is also subject to product rules. Do not treat every VM rollback as a supported directory recovery method.
 
-### 2.3. Export user không phải backup toàn bộ hệ thống IAM
+### 2.3. User exports are not backups of the entire IAM system
 
-Một tệp chỉ có username, email và nhóm có thể hữu ích cho đối chiếu. Nhưng nó chưa chắc chứa:
+A file containing only usernames, emails, and groups can be useful for comparison. Yet it may not contain:
 
-- Định danh gốc mà ứng dụng khác đang tham chiếu.
-- Trạng thái khóa và thông tin xác thực.
-- Cấu hình schema, policy và connector.
-- Cách bảo vệ dữ liệu mã hóa.
-- Các metadata cần để khôi phục đúng theo sản phẩm.
+- Root identifiers referenced by other applications.
+- Lock statuses and authentication data.
+- Schema, policy, and connector configurations.
+- Protection details for encrypted data.
+- Metadata needed for accurate product-level restoration.
 
-Cần đánh giá khả năng khôi phục của đúng công cụ, thay vì đặt tên một tệp export là backup rồi mặc định phạm vi đã đầy đủ.
+The exact tool's recoverability must be evaluated rather than labeling an export file a backup and assuming scope is complete.
 
-## 3. Xác định phạm vi sao lưu
+## 3. Defining backup scope
 
-Phạm vi phụ thuộc kiến trúc. Trước khi chọn công cụ, cần lập danh mục dữ liệu, nơi sở hữu và cách khôi phục.
+Scope depends on architecture. Before choosing tools, inventory the data, ownership, and recovery methods.
 
-| Nhóm thành phần | Ví dụ | Điều cần xác định |
+| Component group | Examples | What must be defined |
 | --- | --- | --- |
-| Đối tượng danh tính | User, service account, nhóm | Giữ định danh và phạm vi nguồn nào? |
-| Trạng thái vòng đời | Chờ kích hoạt, hoạt động, đình chỉ | Khôi phục thế nào để không mở lại tài khoản đã bị khóa? |
-| Quan hệ | Membership, liên kết tài khoản, quan hệ tenant | Có khôi phục cùng đối tượng được tham chiếu không? |
-| Dữ liệu xác thực ở server | Password hash, dữ liệu đăng ký yếu tố | Có nằm trong store này, có được công cụ đưa vào bản sao không? |
-| Policy và cấu hình | Schema, ACL, mapping nhóm, connector | Nằm cùng DB hay ở kho cấu hình riêng? |
-| Bí mật và khóa | Khóa bảo vệ dữ liệu, bí mật connector | Khôi phục theo cơ chế quản lý khóa nào? |
-| Phụ thuộc nền tảng | Runtime, chứng thư, mạng, DNS | Có sẵn để dịch vụ phục hồi hoạt động không? |
-| Dấu vết an ninh | Sự kiện thu hồi, lịch sử thay đổi | Có nguồn đủ tin cậy để đối soát sau rollback không? |
+| Identity objects | Users, service accounts, groups | Which identifiers and source scopes are preserved? |
+| Lifecycle state | Pending, active, suspended | How to restore without reopening locked accounts? |
+| Relationships | Memberships, account links, tenant relationships | Are they restored alongside referenced objects? |
+| Server-side auth data | Password hashes, factor enrollment data | Does it live in this store and is it included by the tool? |
+| Policies and config | Schema, ACLs, group mappings, connectors | In the same DB or a separate config store? |
+| Secrets and keys | Data protection keys, connector secrets | Restored under which key management mechanism? |
+| Platform dependencies | Runtime, certificates, network, DNS | Available for recovered service to function? |
+| Security trail | Revocation events, change history | Is there a trustworthy source to reconcile after rollback? |
 
-Không phải mọi thành phần đều được sao lưu bằng một tác vụ. Một số cần cơ chế riêng của HSM, KMS hoặc dịch vụ quản lý. Điều quan trọng là kế hoạch phục hồi chỉ ra được đường khôi phục cho các phụ thuộc thực sự cần.
+Not every component is backed up by one job. Some require dedicated HSM, KMS, or managed service mechanisms. What matters is that the recovery plan maps out recovery paths for all genuinely needed dependencies.
 
-### 3.1. Dữ liệu chuẩn và bản sao có thể tái tạo
+### 3.1. Authoritative data vs. reconstructible copies
 
-Một identity store cục bộ có thể chỉ là bản sao của directory bên ngoài. Trong trường hợp đó, có thể tái tạo một phần hồ sơ từ nguồn, nhưng cần biết phần nào không có tại nguồn:
+A local identity store might merely be a copy of an external directory. In that case, parts of profiles can be rebuilt from the source, yet one must know what does not exist at the source:
 
-- Quyền cấp trực tiếp trong ứng dụng.
-- Liên kết tới dữ liệu nghiệp vụ.
-- Quyết định đình chỉ cục bộ.
-- Sở hữu tài nguyên và thông tin cấu hình.
-- Những quan hệ được tạo sau khi đồng bộ.
+- Permissions granted directly inside the application.
+- Links to business data.
+- Local suspension decisions.
+- Resource ownership and configuration info.
+- Relationships created after synchronization.
 
-“Tái đồng bộ user” không tự tái tạo đúng mọi ID và quan hệ mà ứng dụng đang dùng.
+"Re-syncing users" does not automatically recreate every ID and relationship the application uses.
 
-### 3.2. Định danh cần được giữ theo hợp đồng
+### 3.2. Identifiers must be preserved per contract
 
-Nếu khôi phục tạo user mới với ID khác rồi gắn dữ liệu cũ bằng email, ứng dụng có thể nhầm chủ thể hoặc mất quyền. Cần giữ hoặc di chuyển định danh theo quy trình được kiểm chứng.
+If recovery creates new users with different IDs and ties old data via email, applications can misidentify principals or lose permissions. Identifiers must be preserved or migrated through verified workflows.
 
-Đặc biệt, user mới có tên giống user đã xóa không được tự kế thừa quyền của người cũ chỉ vì phép đối chiếu chuỗi trùng nhau.
+In particular, a new user with the same name as a deleted user must not automatically inherit the old person's permissions merely from matching string comparisons.
 
-### 3.3. Không cần giữ mọi trạng thái chạy tạm thời như dữ liệu lâu dài
+### 3.3. Ephemeral runtime state does not need keeping like long-term data
 
-Phiên, cache và token có cách quản lý riêng. Khôi phục nguyên trạng mọi phiên cũ có thể không phù hợp sau sự cố.
+Sessions, caches, and tokens have their own management. Restoring all old sessions verbatim may be inappropriate after an incident.
 
-Kế hoạch cần xác định dữ liệu nào phải bảo toàn và trạng thái nào nên được tái tạo hoặc yêu cầu đăng nhập lại theo policy. Không quyết định chỉ dựa trên việc một bảng có tồn tại trong database.
+Plans must decide which data must be preserved and which state should be regenerated or require re-authentication per policy. Do not decide solely based on whether a table exists in the database.
 
-## 4. RPO và RTO trong bối cảnh IAM
+## 4. RPO and RTO in the IAM context
 
-Hai mục tiêu thường dùng là:
+Two commonly used objectives are:
 
-- **Recovery Point Objective, RPO:** khoảng mất dữ liệu theo thời gian mà tổ chức đặt mục tiêu chấp nhận khi phục hồi.
-- **Recovery Time Objective, RTO:** khoảng thời gian mục tiêu để khôi phục khả năng hoạt động đã xác định sau gián đoạn.
+- **Recovery Point Objective, RPO:** the time-based data loss window an organization targets to tolerate during recovery.
+- **Recovery Time Objective, RTO:** the target duration to restore defined operational capability after a disruption.
 
-Việc đặt mục tiêu cần gắn với tác động nghiệp vụ, thứ tự phụ thuộc và kế hoạch diễn tập. NIST SP 800-34 hướng dẫn xây dựng kế hoạch dự phòng hệ thống dựa trên phân tích tác động và yêu cầu phục hồi. [NIST SP 800-34 Rev. 1](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final)
+Setting objectives must tie to business impact, dependency ordering, and drill plans. NIST SP 800-34 guides building system contingency plans based on impact analysis and recovery requirements. [NIST SP 800-34 Rev. 1](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final)
 
-### 4.1. Tần suất chạy không tự chứng minh RPO đạt yêu cầu
+### 4.1. Run frequency does not prove RPO is met
 
-Giả sử lịch backup là mỗi 15 phút nhưng lần thành công gần nhất đã cách sự cố hai giờ vì kho lưu trữ lỗi. Lịch cấu hình 15 phút không làm bản phục hồi thực tế mới hơn.
+Suppose the backup schedule is every 15 minutes, yet the last successful run was two hours before the incident because the storage repository failed. A 15-minute schedule does not make the actual recoverable copy fresher.
 
-Cần theo dõi **thời điểm dữ liệu có thể khôi phục**, không chỉ thời điểm tác vụ bắt đầu hoặc trạng thái scheduler.
+Monitor **the timestamp of data actually recoverable**, not just job start times or scheduler statuses.
 
-Nếu dùng chuỗi bản sao hoặc nhật ký thay đổi, điểm phục hồi thực tế còn phụ thuộc việc chuỗi đó đủ và dùng được.
+If using backup chains or change logs, the actual recovery point also depends on that chain being complete and usable.
 
-### 4.2. Thời gian restore DB chưa phải toàn bộ RTO
+### 4.2. DB restore time is not the entire RTO
 
-Một DB được restore trong 20 phút nhưng phải chờ thêm quyền giải mã, cấu hình IdP và kiểm tra thu hồi mới có thể phục vụ an toàn. Không nên chỉ báo 20 phút như thời gian khôi phục toàn dịch vụ IAM.
+A DB restored in 20 minutes that must wait for decryption permissions, IdP configuration, and revocation checks cannot serve safely yet. Do not report 20 minutes as recovery time for the entire IAM service.
 
-Có thể tách các mốc:
+Milestones can be separated:
 
 ```text
-Phát hiện và quyết định phục hồi
-  -> chuẩn bị môi trường và quyền phục hồi
-  -> lấy và giải mã bản sao
-  -> restore dữ liệu, cấu hình và phụ thuộc
-  -> đối soát trạng thái quyền
-  -> kiểm tra các đường truy cập
-  -> mở lại dịch vụ theo phạm vi
+Detection and recovery decision
+  -> prepare environment and recovery permissions
+  -> retrieve and decrypt backup
+  -> restore data, config, and dependencies
+  -> reconcile permission states
+  -> verify access paths
+  -> reopen service within scope
 ```
 
-Mốc kết thúc phải được quy định. “Directory nhận kết nối” và “người dùng hợp lệ dùng được ứng dụng với quyền đúng” có thể là hai mức phục hồi khác nhau.
+Completion milestones must be specified. "Directory accepts connections" and "valid users can use the application with accurate permissions" can be two different recovery levels.
 
-### 4.3. Mất thay đổi cấp quyền và mất thay đổi thu hồi có tác động khác nhau
+### 4.3. Losing grant changes vs. losing revocation changes have different impacts
 
-Mất một quyền vừa cấp có thể làm người dùng tạm không làm việc được. Mất một sự kiện thu hồi có thể làm quyền đã bị gỡ hoạt động trở lại.
+Losing a newly granted permission can temporarily prevent someone from working. Losing a revocation event can reactivate a removed permission.
 
-Do đó, RPO của dữ liệu nền không tự giải quyết mọi yêu cầu an ninh. Có thể cần nguồn thay đổi hoặc kiểm soát bổ sung để giữ hiệu lực những quyết định đình chỉ và thu hồi quan trọng sau điểm backup.
+Thus, baseline data RPO does not solve every security requirement by itself. Additional change sources or controls may be needed to preserve the effect of critical suspensions and revocations occurring after the backup point.
 
-Không thể tái tạo chính xác các thay đổi đã mất nếu không có nguồn bằng chứng đáng tin khác. Kế hoạch phải thừa nhận giới hạn này và quy định cách hạn chế truy cập trong khi xác minh.
+Lost changes cannot be reconstructed accurately without another trustworthy evidence source. Plans must acknowledge this limit and define how to restrict access while verifying.
 
-## 5. Chọn loại bản sao theo hệ thống thực tế
+## 5. Choosing backup types per real system
 
 ### 5.1. Logical backup
 
-Bản sao logic xuất các đối tượng hoặc cấu trúc dữ liệu theo định dạng mà công cụ hỗ trợ. Nó có thể thuận tiện cho kiểm tra và di chuyển, nhưng cần xác định những thành phần nào không được bao gồm.
+Logical backups export objects or data structures in a tool-supported format. They can be convenient for inspection and migration, yet one must check which components are excluded.
 
-Một logical export có thể bỏ qua dữ liệu mà tài khoản xuất không được đọc. Nó cũng có thể không chứa cấu hình máy chủ hoặc vật liệu khóa cần cho dữ liệu mã hóa.
+A logical export may skip data the exporting account cannot read. It may also lack server configurations or key material needed for encrypted data.
 
 ### 5.2. Physical backup
 
-Bản sao vật lý lưu dữ liệu ở mức tệp hoặc cấu trúc lưu trữ. Khả năng khôi phục thường phụ thuộc engine, phiên bản, định dạng và phương pháp chụp nhất quán.
+Physical backups save data at file or storage structure levels. Recoverability often depends on engine, version, format, and consistent capture methods.
 
-Không sao chép ngẫu nhiên các tệp của một database đang ghi rồi mặc định đó là bản sao hợp lệ. Cần phương pháp được hệ thống hỗ trợ và những nhật ký hoặc metadata đi kèm nếu được yêu cầu.
+Do not randomly copy files of a live database being written to and assume it is a valid backup. System-supported methods and accompanying logs or metadata are needed where required.
 
-### 5.3. Full, incremental và differential
+### 5.3. Full, incremental, and differential
 
-Một full backup là nền tảng cho phạm vi dữ liệu mà nó bao phủ. Các cơ chế incremental hoặc differential lưu phần thay đổi theo cách sản phẩm định nghĩa.
+A full backup is the foundation for the data scope it covers. Incremental or differential mechanisms save changes as defined by the product.
 
-Lợi ích về thời gian và dung lượng đi kèm trách nhiệm bảo toàn chuỗi phục hồi. Nếu một mắt xích cần thiết bị mất, các tệp mới hơn chưa chắc đủ để restore.
+Time and space benefits come with the responsibility to preserve the recovery chain. If a needed link is lost, newer files may be insufficient to restore.
 
-Không gọi mọi bản sao “chỉ có thay đổi” bằng cùng một tên rồi giả định quy trình khôi phục giống nhau.
+Do not call every "changes-only" copy by the same name and assume identical recovery procedures.
 
 ### 5.4. Point-in-time recovery
 
-Một hệ thống có thể hỗ trợ phục hồi tới điểm thời gian dựa trên bản nền và nhật ký. Khả năng này cần đúng chuỗi dữ liệu và quy trình của engine.
+A system may support point-in-time recovery using base backups and logs. This capability requires the exact data chain and engine workflow.
 
-Tài liệu PostgreSQL phân biệt SQL dump, sao lưu mức hệ thống tệp và continuous archiving; đây là các phương pháp có giả định khác nhau. Chúng là ví dụ của một engine, không phải quy trình dùng chung cho mọi identity store. [PostgreSQL 18 — Backup and Restore](https://www.postgresql.org/docs/18/backup.html)
+PostgreSQL documentation distinguishes SQL dumps, file-system level backups, and continuous archiving; these are methods with different assumptions. They are examples of one engine, not a universal workflow for every identity store. [PostgreSQL 18 — Backup and Restore](https://www.postgresql.org/docs/18/backup.html)
 
-Điểm thời gian cần chọn không nhất thiết là điểm mới nhất. Nếu sự cố bắt đầu từ một thay đổi độc hại, bản mới có thể đã chứa thay đổi đó. Nhưng phục hồi bản cũ hơn lại cần xử lý các thay đổi hợp lệ và thu hồi xảy ra sau nó.
+The target point in time to select is not necessarily the latest point. If the incident began with a malicious change, the latest copy may already contain it. Yet restoring an older copy requires handling valid changes and revocations that occurred after it.
 
-## 6. Tính nhất quán phải xét cả quan hệ nghiệp vụ
+## 6. Consistency must consider business relationships too
 
-Một kho có thể đang thay đổi khi backup chạy. Cần biết phương pháp sao lưu bảo đảm điều gì: tính nhất quán của engine, của từng entry hay của một quy trình gồm nhiều thao tác.
+A store may be changing while backup runs. One must know what the backup method guarantees: engine consistency, per-entry consistency, or consistency of a multi-operation workflow.
 
-Ví dụ, provisioning thực hiện:
+For instance, provisioning performs:
 
 ```text
-Tạo user
-  -> thêm membership
-  -> tạo liên kết tenant
-  -> ghi trạng thái đã hoàn tất
+Create user
+  -> add membership
+  -> create tenant link
+  -> write completed status
 ```
 
-Nếu bản sao ghi nhận giữa các bước mà không có cơ chế nhất quán phù hợp, restore có thể tạo user thiếu quan hệ hoặc một trạng thái hoàn tất không khớp dữ liệu.
+If the backup captures mid-workflow without an appropriate consistency mechanism, restore can yield a user missing relationships or a completed status mismatching data.
 
-OpenLDAP lưu ý rằng một bản xuất khi server hoạt động có thể nhất quán với directory nhưng chưa nhất quán với một ứng dụng đang thực hiện nhiều thao tác LDAP. Phương pháp backup cần được chọn theo backend và mô hình cập nhật thực tế. [OpenLDAP 2.6 — Maintenance](https://www.openldap.org/doc/admin26/maintenance.html)
+OpenLDAP notes that an export taken while the server is running can be directory-consistent yet inconsistent with an application performing multiple LDAP operations. Backup methods must match backend and actual update models. [OpenLDAP 2.6 — Maintenance](https://www.openldap.org/doc/admin26/maintenance.html)
 
-### 6.1. Nhiều store không tạo một giao dịch chỉ nhờ cùng lịch
+### 6.1. Multiple stores do not form one transaction just by sharing a schedule
 
-Một hệ thống có thể lưu user ở directory, vai trò ở DB ứng dụng và cấu hình connector ở kho riêng. Ba job chạy cùng giờ không tự tạo một snapshot chung.
+A system may store users in a directory, roles in an app DB, and connector configs in a separate store. Three jobs running at the same hour do not automatically create a joint snapshot.
 
-Cần xác định cách phối hợp hoặc đối soát:
+Determine how to coordinate or reconcile:
 
-- Những đối tượng nào tham chiếu lẫn nhau.
-- Phiên bản dữ liệu hoặc cấu hình nào tương thích.
-- Trạng thái đang xử lý có được tiếp tục hay phải kiểm tra lại.
-- Khi nào phải giữ hệ thống chưa phục vụ để hoàn tất đối soát.
+- Which objects reference each other.
+- Which data or config versions are compatible.
+- Whether in-progress states can resume or must be re-checked.
+- When the system must be held back from serving to finish reconciliation.
 
-Không nhất thiết mọi thành phần có timestamp giống hệt nhau. Điều cần bảo vệ là các quan hệ và bất biến mà quyết định truy cập dựa vào.
+Components do not necessarily have identical timestamps. What must be protected are the relationships and invariants that access decisions rely on.
 
-### 6.2. Số lượng user không đủ chứng minh nhất quán
+### 6.2. User count alone does not prove consistency
 
-Hai bản dữ liệu có cùng số lượng user vẫn có thể khác membership, khóa liên kết hoặc trạng thái đình chỉ.
+Two datasets with the same user count can still differ in memberships, link keys, or suspension statuses.
 
-Kiểm tra cần có đối tượng và quan hệ đại diện, nhất là những trường hợp nhạy cảm: tài khoản đặc quyền, tài khoản đã bị khóa, nguồn ngoài và nhiều tenant.
+Checks must include representative objects and relationships, especially sensitive cases: privileged accounts, locked accounts, external sources, and multi-tenancy.
 
-## 7. Bí mật, khóa và yếu tố xác thực
+## 7. Secrets, keys, and authentication factors
 
-Bản sao identity store có thể chứa dữ liệu cho phép tấn công tài khoản hoặc tái tạo quyền. Cần bảo vệ nó theo mức nhạy cảm của dữ liệu thực tế.
+Identity store backups can contain data enabling account attacks or permission reconstruction. Protect them according to actual data sensitivity.
 
-| Dữ liệu hoặc thành phần | Điều cần lưu ý khi phục hồi |
+| Data or component | Considerations during recovery |
 | --- | --- |
-| Password hash và metadata thuật toán | Có thể là mục tiêu tấn công ngoại tuyến; phải giữ đúng định dạng và cấu hình cần thiết |
-| Bí mật TOTP hoặc dữ liệu khôi phục | Nếu có tại server, cần cơ chế bảo vệ và đánh giá hiệu lực sau sự cố |
-| Bản ghi đăng ký khóa công khai | Cần giữ liên kết tới đúng user và credential theo hệ thống |
-| Khóa riêng trong authenticator của người dùng | Backup server không tự tái tạo vật liệu này |
-| Khóa mã hóa dữ liệu | Cần có quyền và cơ chế khôi phục khóa tương ứng |
-| Khóa ký hoặc bí mật connector | Có thể nằm ngoài store; phải có kế hoạch quản lý riêng |
-| Khóa không xuất được trong HSM | Dùng cơ chế phục hồi được nền tảng hỗ trợ hoặc kế hoạch thay thế phù hợp |
+| Password hashes and algorithm metadata | Can be targets for offline attacks; must keep exact format and needed config |
+| TOTP secrets or recovery data | If present on server, need protection and post-incident validity review |
+| Public-key enrollment records | Must preserve links to exact users and credentials per system |
+| Private keys inside user authenticators | Server backups do not recreate this material |
+| Data encryption keys | Require corresponding key access permissions and recovery mechanisms |
+| Signing keys or connector secrets | May sit outside the store; must have separate management plans |
+| Non-exportable keys in HSM | Use platform-supported recovery mechanisms or suitable replacement plans |
 
-Không cố xuất khóa riêng từ phần cứng bằng một phương pháp tùy tiện để làm “backup đầy đủ”. Một số hệ thống được thiết kế để vật liệu khóa không xuất ra; phương án phục hồi phải tôn trọng đặc tính đó.
+Do not attempt to arbitrarily extract private keys from hardware to make a "complete backup." Some systems are designed so key material never leaves; recovery plans must respect that property.
 
-### 7.1. Dữ liệu mã hóa cần đúng phiên bản khóa
+### 7.1. Encrypted data needs the right key version
 
-Có tệp backup nhưng mất khóa giải mã có thể làm bản sao không sử dụng được. Việc luân chuyển khóa cũng cần tính đến những bản sao còn được giữ.
+Having backup files while losing decryption keys can render backups unusable. Key rotation must also account for retained backups.
 
-Kế hoạch phải xác định tham chiếu khóa, quyền giải mã và thời gian cần giữ các phiên bản khóa cũ theo chính sách. Không tự xóa khóa cũ chỉ vì hệ thống đang chạy đã dùng khóa mới.
+Plans must identify key references, decryption permissions, and how long old key versions must be retained per policy. Do not delete old keys simply because the running system moved to a new key.
 
-### 7.2. Không tạo vòng phụ thuộc không thể khởi động
+### 7.2. Do not create an unbootstrappable dependency cycle
 
-Một ví dụ về vòng phụ thuộc:
+An example of a dependency cycle:
 
 ```text
-Muốn restore IAM phải lấy backup.
-Muốn lấy backup phải đăng nhập IAM đang hỏng.
-Muốn giải mã backup cũng cần quyền chỉ có qua IAM đó.
+Restoring IAM requires fetching backups.
+Fetching backups requires logging into the broken IAM.
+Decrypting backups also requires permissions available only via that IAM.
 ```
 
-Cần một đường phục hồi được quản lý để người có thẩm quyền truy cập kho và khóa khi dịch vụ chính không hoạt động. Đường này phải được bảo vệ, kiểm tra và ghi nhận; không trở thành cách bỏ qua IAM cho sử dụng thường ngày.
+A managed recovery path is needed for authorized personnel to access stores and keys when the primary service is down. This path must be protected, tested, and audited; never let it become a way to bypass IAM for daily use.
 
-### 7.3. Khôi phục được không có nghĩa phải tin lại bí mật cũ
+### 7.3. Recoverability does not mean old secrets should be trusted again
 
-Nếu sự cố là hỏng thiết bị, việc giữ thông tin xác thực theo cơ chế được hỗ trợ có thể phù hợp. Nếu sự cố liên quan lộ bí mật hoặc chiếm quyền, cần đánh giá vật liệu nào phải thu hồi, thay hoặc đăng ký lại.
+If the outage was hardware failure, keeping credentials per supported mechanisms may be appropriate. If the incident involved secret exposure or compromise, evaluate which material must be revoked, rotated, or re-enrolled.
 
-Không sao lưu plaintext password làm phương án khôi phục người dùng. Cũng không dùng một mật khẩu mặc định chung cho mọi tài khoản sau restore.
+Do not back up plaintext passwords as a user recovery plan. Also do not use a shared default password for all accounts after restore.
 
-Với dữ liệu đăng ký yếu tố, phải phân biệt khôi phục bản ghi tại server với khôi phục quyền kiểm soát yếu tố của người dùng. Mất dữ liệu ở một phía có thể đòi quy trình khôi phục hoặc đăng ký lại phù hợp.
+For factor enrollment data, distinguish restoring server-side records from restoring user control of the factor. Losing data on one side may require appropriate recovery or re-enrollment flows.
 
-## 8. Bảo vệ kho backup
+## 8. Protecting the backup repository
 
-Một bản sao chỉ hữu ích nếu còn sẵn và không bị thay đổi trái phép khi cần dùng. Kho backup cũng cần kiểm soát truy cập và giám sát riêng.
+A backup is useful only if available and unaltered when needed. Backup repositories also require separate access controls and monitoring.
 
-Những quyền cần phân biệt gồm tạo bản sao, đọc nội dung, giải mã, khôi phục, thay retention và xóa. Không mặc định một tài khoản vận hành job được phép phá hủy mọi bản sao lịch sử.
+Permissions to distinguish include creating backups, reading contents, decrypting, restoring, changing retention, and deleting. Do not assume a job-running operational account should be allowed to destroy all historical backups.
 
-Các hướng dẫn của NCSC nhấn mạnh khả năng cách ly, chống hành động phá hủy, giữ phiên bản có thể phục hồi và bảo vệ khóa mã hóa. [NCSC — Ransomware-resistant backups](https://www.ncsc.gov.uk/collection/ransomware-resistant-backups/principles-for-ransomware-resistant-on-premises-backups)
+NCSC guidance emphasizes isolation, protection against destructive actions, retaining recoverable versions, and protecting encryption keys. [NCSC — Ransomware-resistant backups](https://www.ncsc.gov.uk/collection/ransomware-resistant-backups/principles-for-ransomware-resistant-on-premises-backups)
 
-### 8.1. Phân tách miền ảnh hưởng
+### 8.1. Separating blast radius
 
-Một sự cố ở hệ thống đang chạy không nên mặc nhiên phá được toàn bộ bản sao và quyền phục hồi.
+An incident on the running system should not inherently be able to destroy all backups and recovery permissions.
 
-Tùy thiết kế, có thể có bản sao tách mạng, kho độc lập hoặc cơ chế bất biến. Cần kiểm chứng quyền thực tế và điều kiện của dịch vụ, không chỉ đặt tên một bucket là immutable.
+Depending on design, there can be network-isolated copies, independent repositories, or immutability mechanisms. Actual permissions and service conditions must be verified, not just naming a bucket immutable.
 
-Bản sao ngoài máy chủ giúp xử lý hỏng máy, nhưng nếu cùng một tài khoản có thể xóa cả nguồn lẫn mọi bản sao, mục tiêu chống phá hủy vẫn chưa được giải quyết đầy đủ.
+Off-host copies help with hardware failure, yet if the same account can delete both source and all backups, anti-destruction goals remain unmet.
 
-### 8.2. Mã hóa và tính bất biến giải quyết các vấn đề khác nhau
+### 8.2. Encryption and immutability solve different problems
 
-Mã hóa giảm khả năng đọc dữ liệu khi không có quyền giải mã. Nó không tự ngăn xóa tệp, hủy khóa hoặc ghi đè dữ liệu.
+Encryption reduces readability without decryption permissions. It does not prevent file deletion, key destruction, or overwriting data.
 
-Tính bất biến có thể hạn chế thay đổi trong một phạm vi và thời hạn, nhưng không chứng minh dữ liệu gốc đúng hoặc có thể restore. Cần giữ cả khả năng truy cập khóa và kiểm tra phục hồi.
+Immutability can restrict modifications within a scope and retention window, yet does not prove original data is valid or restorable. Both key access and restore testing must be maintained.
 
-### 8.3. Retention phải gắn với phạm vi sự cố
+### 8.3. Retention must match incident scope
 
-Nếu chỉ giữ một bản mới nhất và bản đó đã chứa lỗi, có thể không còn điểm phục hồi phù hợp. Nhưng giữ mọi bản vô thời hạn lại làm tăng dữ liệu nhạy cảm cần quản lý.
+Keeping only the latest copy when that copy already contains errors can leave no suitable recovery point. Yet keeping every copy indefinitely expands sensitive data requiring management.
 
-Cần xác định lịch giữ, dung lượng, quyền xóa và điều kiện kết thúc. Một bản mới chưa được xác minh không nên khiến bản còn dùng được duy nhất bị loại bỏ ngoài policy.
+Define retention schedules, capacity, deletion permissions, and termination conditions. An unverified new copy should not force the only usable copy to be purged outside policy.
 
-Không nêu một con số bản sao hoặc thời hạn như bảo đảm chung cho mọi hệ thống. Mục tiêu, khả năng phục hồi và mức ảnh hưởng phải quyết định thiết kế.
+Do not quote a fixed backup count or retention period as a universal guarantee for all systems. Objectives, recoverability, and impact scope must drive design.
 
-## 9. Catalog và bằng chứng về bản sao
+## 9. Catalogs and backup evidence
 
-Một tệp lớn trong kho lưu trữ chưa đủ để người vận hành biết nên dùng nó ở đâu và bằng cách nào.
+A large file in storage is insufficient for operators to know where and how to use it.
 
-Catalog hoặc manifest có thể ghi:
+A catalog or manifest can record:
 
 ```yaml
 backupId: identity-store-example-001
@@ -294,360 +294,360 @@ formatVersion: example-format-v1
 schemaVersion: example-schema-v3
 artifacts:
   - name: directory-data
-    digest: "<digest-duoc-tao-tu-artifact-thuc>"
+    digest: "<digest-generated-from-actual-artifact>"
   - name: server-configuration
-    digest: "<digest-duoc-tao-tu-artifact-thuc>"
+    digest: "<digest-generated-from-actual-artifact>"
 keyReference: approved-key-version-7
 captureStatus: COMPLETE
 integrityCheck: PASS
 restoreTest: NOT_RUN
 ```
 
-Đây là cấu trúc minh họa; các digest là chỗ giữ giá trị, không phải checksum thật. Phần mềm thực tế phải tạo và xác minh metadata từ các artifact thật.
+This is an illustrative structure; digests are placeholders, not real checksums. Real software must generate and verify metadata from actual artifacts.
 
-Thời điểm phục hồi dữ liệu không nhất thiết là lúc job kết thúc. Với nhiều thành phần, cần biết phương pháp nào tạo ra điểm nhất quán và phần nào phải đối soát riêng.
+The data recovery point is not necessarily when the job finishes. With multiple components, know which method produces a consistent point and which parts must reconcile separately.
 
-### 9.1. Checksum không chứng minh toàn bộ độ tin cậy
+### 9.1. Checksums do not prove total trustworthiness
 
-Checksum hữu ích để phát hiện nội dung không khớp giá trị mong đợi. Nếu một bên tấn công thay được cả dữ liệu và checksum trong cùng vùng không được bảo vệ, phép so sánh vẫn có thể khớp.
+Checksums help detect content mismatching expected values. If an attacker can alter both data and checksum in the same unprotected area, comparisons can still match.
 
-Cần bảo vệ nguồn metadata, quyền sửa và cơ chế xác thực phù hợp với hệ thống. Một kiểm tra toàn vẹn thành công cũng chưa chứng minh bản sao được tạo trước sự cố hoặc không chứa policy độc hại.
+Metadata sources, modification permissions, and authentication mechanisms appropriate to the system must be protected. A passing integrity check also does not prove the copy predates an incident or contains no malicious policies.
 
-### 9.2. Backup thành công và restore test là hai trạng thái riêng
+### 9.2. Backup success and restore test are two separate statuses
 
-Manifest trong ví dụ cho thấy capture và kiểm tra toàn vẹn đã xong nhưng restore chưa chạy. Không được đổi NOT_RUN thành PASS chỉ vì job tạo tệp trả exit code thành công.
+The manifest in the example shows capture and integrity checks passed while restore has not run. Never flip `NOT_RUN` to `PASS` simply because the file-creation job exited successfully.
 
-Một kết quả diễn tập cần ghi bản sao đã dùng, môi trường, kiểm tra đã thực hiện và giới hạn chưa kiểm chứng.
+A drill record should note which copy was used, environment, checks performed, and untested limits.
 
-## 10. Quy trình tạo backup có thể kiểm soát
+## 10. Controllable backup creation workflow
 
-Một luồng tổng quát:
+A general flow:
 
 ```mermaid
 flowchart TD
-    A["Xác định nguồn, scope và phương pháp"] --> B["Kiểm tra phụ thuộc và điểm nhất quán"]
-    B --> C["Tạo bản sao bằng cơ chế được hỗ trợ"]
-    C --> D["Lưu artifact và metadata được bảo vệ"]
-    D --> E["Kiểm tra tính đầy đủ và toàn vẹn"]
-    E --> F["Ghi nhận điểm có thể phục hồi"]
-    F --> G["Đưa vào lịch kiểm tra restore và retention"]
+    A["Define source, scope, and method"] --> B["Check dependencies and consistency point"]
+    B --> C["Create backup via supported mechanism"]
+    C --> D["Store protected artifacts and metadata"]
+    D --> E["Verify completeness and integrity"]
+    E --> F["Record recoverable point"]
+    F --> G["Schedule restore testing and retention"]
 ```
 
-Những kiểm tra cần có theo thiết kế:
+Checks needed by design:
 
-- Đúng nguồn và scope, không đọc nhầm tenant hoặc môi trường.
-- Đủ artifact bắt buộc, chuỗi phụ thuộc và thông tin phiên bản.
-- Tác vụ có quyền vừa đủ và không lộ bí mật vào log.
-- Lỗi giữa chừng được ghi nhận như bản sao chưa hoàn tất.
-- Việc tải lên kho lưu trữ đã được xác nhận.
-- Cảnh báo hoạt động khi không còn bản sao đủ mới hoặc dung lượng sắp hết.
+- Right source and scope, not reading the wrong tenant or environment.
+- Complete required artifacts, dependency chains, and version info.
+- Job has minimum required permissions and leaks no secrets into logs.
+- Mid-run failures recorded as incomplete copies.
+- Upload to storage repository confirmed.
+- Alerts active when no sufficiently fresh backup exists or capacity nears limits.
 
-Nếu backup chỉ có một phần dữ liệu, phải ghi rõ phạm vi đó. Không đặt trạng thái toàn hệ thống thành thành công khi một thành phần bắt buộc bị bỏ sót.
+If a backup covers only part of the data, state that scope explicitly. Never mark overall system status successful when a mandatory component was skipped.
 
-Việc kiểm tra tác vụ không nên tự làm thay đổi trạng thái user hoặc membership đang chạy. Những thao tác phối hợp cần thiết để bảo đảm nhất quán phải thuộc phương pháp đã được thiết kế cho hệ thống.
+Running backup jobs should not alter active user or membership state on their own. Coordination actions needed for consistency must belong to methods designed for the system.
 
-## 11. Khôi phục trong môi trường cách ly
+## 11. Recovering in an isolated environment
 
-Kiểm tra restore nên bắt đầu từ môi trường được cô lập khỏi các đường có thể tác động tới sản xuất.
+Restore testing should start in an environment isolated from paths that could affect production.
 
-Một bản directory cũ có thể chứa connector, lịch provisioning hoặc cấu hình gửi thông báo thật. Nếu môi trường thử tự kết nối ngược tới hệ thống đích, nó có thể ghi đè trạng thái mới hoặc tạo tác động ngoài ý định.
+An old directory copy may contain connectors, provisioning schedules, or live notification configs. If a test environment connects back out to target systems, it can overwrite newer states or cause unintended side effects.
 
-### 11.1. Chuẩn bị trước khi restore
+### 11.1. Preparing before restore
 
-Xác định:
+Determine:
 
-1. Phạm vi sự cố và mục tiêu cần khôi phục.
-2. Điểm phục hồi được chọn và lý do nó phù hợp.
-3. Người có thẩm quyền vận hành và quyền truy cập kho, khóa.
-4. Runtime, phiên bản và tài nguyên tương thích.
-5. Những đường mạng, replication và connector cần giữ chưa hoạt động.
-6. Các nguồn đối soát trạng thái quyền hiện hành.
+1. Incident scope and recovery objectives.
+2. Chosen recovery point and why it is appropriate.
+3. Authorized operators and repository/key access permissions.
+4. Compatible runtime, versions, and resources.
+5. Network paths, replication, and connectors to keep inactive.
+6. Reconciliation sources for current permission state.
 
-Nếu nghi ngờ xâm nhập, việc chọn bản sao phải phối hợp với điều tra sự cố. Một bản có checksum đúng có thể vẫn chứa thay đổi của bên tấn công.
+If intrusion is suspected, copy selection must coordinate with incident investigation. A copy with a valid checksum may still contain attacker changes.
 
-### 11.2. Phục hồi theo thứ tự phụ thuộc
+### 11.2. Restoring in dependency order
 
-Một thứ tự minh họa:
+An illustrative order:
 
 ```text
-Môi trường và phần mềm phù hợp
-  -> cơ chế truy cập khóa
-  -> dữ liệu và cấu hình store
-  -> kiểm tra định danh, schema, quan hệ
-  -> đối soát thu hồi và policy hiện hành
-  -> kiểm tra xác thực, phân quyền và tích hợp
-  -> kết nối lại các thành phần theo kế hoạch
+Compatible environment and software
+  -> key access mechanisms
+  -> store data and configuration
+  -> check identifiers, schemas, relationships
+  -> reconcile revocations and current policies
+  -> verify authentication, authorization, and integrations
+  -> reconnect components per plan
 ```
 
-Thứ tự cụ thể phụ thuộc sản phẩm. Không khôi phục một tệp riêng lẻ rồi coi mọi thành phần liên quan đều đã đồng bộ.
+Exact ordering depends on products. Do not restore a single file alone and assume all related components are synchronized.
 
-### 11.3. Kiểm tra trước khi mở phục vụ
+### 11.3. Checks before opening service
 
-Cần có bằng chứng cho ít nhất những điều kiện thuộc phạm vi đã định:
+Evidence is needed for at least the conditions within defined scope:
 
-- Dịch vụ đọc được dữ liệu bằng quyền phù hợp.
-- Các khóa định danh và quan hệ quan trọng được giữ đúng.
-- Tài khoản đại diện có trạng thái và quyền mong đợi.
-- Cơ chế xác thực bắt buộc hoạt động theo policy.
-- Tài khoản đã bị đình chỉ hoặc quyền đã thu hồi không hoạt động trở lại.
-- Đường connector và replication có thể kết nối lại theo cách được hỗ trợ.
-- Nhật ký và giám sát hoạt động.
+- Services read data with appropriate permissions.
+- Identifier keys and critical relationships are preserved accurately.
+- Representative accounts hold expected statuses and permissions.
+- Required authentication mechanisms operate per policy.
+- Suspended accounts or revoked permissions do not reactivate.
+- Connector and replication paths reconnect in supported ways.
+- Logging and monitoring operate.
 
-Không thử bằng cách mở toàn bộ môi trường cho người dùng rồi chờ xem có lỗi hay không. Có thể mở theo giai đoạn và phạm vi sau khi đáp ứng các điều kiện đã xác định.
+Do not test by opening the entire environment to users and waiting to see if errors happen. Service can open in phases and scoped stages once defined conditions pass.
 
-### 11.4. Kiểm soát dữ liệu thử nghiệm
+### 11.4. Controlling test data
 
-Bản sao sản xuất trong môi trường diễn tập vẫn chứa dữ liệu nhạy cảm. Cần quyền truy cập, lưu trữ và thời hạn dọn phù hợp.
+Production copies in drill environments still contain sensitive data. Appropriate access permissions, storage, and cleanup deadlines are required.
 
-Nếu dùng dữ liệu đã biến đổi, cần hiểu những kiểm tra nào còn có ý nghĩa. Một bản đã loại toàn bộ dữ liệu xác thực có thể phục vụ kiểm tra cấu trúc nhưng không chứng minh khả năng khôi phục đường đăng nhập thật.
+If using transformed data, understand which checks remain meaningful. A copy stripped of all authentication data can serve structural checks yet cannot prove real login path recoverability.
 
-## 12. Ngăn rollback làm sống lại quyền cũ
+## 12. Preventing rollbacks from resurrecting old permissions
 
-Khôi phục dữ liệu về một thời điểm trước đây có thể đảo ngược các thay đổi về quyền. Đây là một trong những khác biệt quan trọng giữa phục hồi identity store và chỉ phục hồi dữ liệu hiển thị.
+Restoring data to an earlier point in time can reverse permission changes. This is one of the key differences between recovering an identity store and recovering display data alone.
 
-Các trạng thái có thể bị quay lui gồm:
+States that can roll back include:
 
-| Thay đổi sau điểm backup | Rủi ro nếu chỉ restore bản cũ |
+| Change after backup point | Risk if restoring old copy alone |
 | --- | --- |
-| Tài khoản đã bị đình chỉ | Tài khoản có thể trở lại trạng thái hoạt động |
-| Người dùng đã rời nhóm đặc quyền | Membership cũ xuất hiện trở lại |
-| Mật khẩu hoặc bí mật đã bị thay vì lộ | Thông tin cũ có thể được công nhận lại nếu store và cơ chế có liên quan |
-| Phương thức xác thực đã bị thu hồi | Bản ghi cũ có thể được phục hồi |
-| Mapping nhóm đã được thu hẹp | Policy cũ lại cấp quyền rộng hơn |
-| Liên kết tài khoản đã bị hủy | Quan hệ cũ có thể được nối lại |
-| Mã khôi phục dùng một lần đã được sử dụng | Trạng thái cũ có thể khiến mã bị xem như chưa dùng |
+| Account was suspended | Account can revert to active |
+| User left a privileged group | Old membership reappears |
+| Password or secret changed due to exposure | Old credential can be recognized again if related store/mechanisms apply |
+| Authentication method was revoked | Old enrollment record can be restored |
+| Group mapping was narrowed | Old policy grants broader permissions again |
+| Account link was unlinked | Old association can be reconnected |
+| Single-use recovery code was used | Old state can make code look unused |
 
-Mức ảnh hưởng cụ thể phụ thuộc dữ liệu nào thật sự được restore và cơ chế của hệ thống. Không nên giả định mọi loại bí mật hoặc phiên đều nằm trong cùng một store.
+Exact impact depends on which data is actually restored and system mechanisms. Do not assume all secret types or sessions sit in the same store.
 
-### 12.1. Đối soát với nguồn hiện hành
+### 12.1. Reconciling against current authoritative sources
 
-Có thể cần kết hợp bản sao với:
+It may be necessary to combine the copy with:
 
-- Nguồn tổ chức còn được tin cậy.
-- Trạng thái đình chỉ hoặc thu hồi được giữ ngoài miền sự cố.
-- Quyết định quản trị đã được xác nhận.
-- Lịch sử thay đổi có đủ tính toàn vẹn và ý nghĩa để hỗ trợ tái dựng.
-- Những kiểm tra bổ sung cho nhóm tài khoản nhạy cảm.
+- Still-trusted organizational sources.
+- Suspension or revocation state kept outside the incident domain.
+- Confirmed administrative decisions.
+- Change history with sufficient integrity and semantics to support reconstruction.
+- Additional checks for sensitive account groups.
 
-Không phải mọi audit log đều là nhật ký có thể phát lại an toàn. Một sự kiện ghi “đã gửi yêu cầu gỡ quyền” chưa chứng minh quyền từng được gỡ thành công; cách đối soát cần hiểu ngữ nghĩa và kết quả thực tế.
+Not every audit log is a safely replayable journal. An event saying "sent permission removal request" does not prove the permission was successfully removed; reconciliation must understand actual semantics and outcomes.
 
-Nếu không có bằng chứng đủ mới cho các quyết định quan trọng, có thể cần giữ phạm vi truy cập tương ứng chưa được mở và xác minh lại. Không khẳng định hệ thống đã trở về trạng thái quyền hiện hành chỉ dựa vào bản sao lịch sử.
+Without sufficiently fresh evidence for critical decisions, corresponding access scopes may need to remain closed while re-verifying. Never assert the system returned to current permission state solely from a historical copy.
 
-### 12.2. Không bật đồng bộ hai chiều một cách tùy tiện
+### 12.2. Do not enable bidirectional synchronization arbitrarily
 
-Một store vừa phục hồi có thể chứa trạng thái cũ nhưng vẫn mang quyền ghi sang nguồn khác. Nếu connector chạy ngay, nó có thể đẩy trạng thái cũ ra ngoài.
+A freshly restored store may hold old state while still holding write permissions to other sources. If connectors run immediately, they can push stale state outward.
 
-Cần xác định chiều dữ liệu, ownership và điểm khởi động lại. Với replication, phải theo quy trình sản phẩm để tránh đưa trạng thái không phù hợp vào cụm.
+Data direction, ownership, and restart checkpoints must be determined. For replication, follow product workflows to avoid injecting inappropriate state into the cluster.
 
-### 12.3. Phiên, token và khóa cần được đánh giá theo sự cố
+### 12.3. Sessions, tokens, and keys must be evaluated per incident
 
-Kế hoạch phải trả lời phiên nào được tiếp tục, token nào phải ngừng công nhận và khóa nào còn đáng tin.
+Plans must answer which sessions may continue, which tokens must stop being recognized, and which keys remain trustworthy.
 
-Không tự coi restore database là một cơ chế thu hồi token toàn cục. Ngược lại, cũng không tái sử dụng khóa đã bị nghi lộ chỉ để giữ mọi token cũ hoạt động.
+Do not treat a database restore as a global token revocation mechanism. Conversely, do not reuse suspected compromised keys merely to keep old tokens working.
 
-Nếu cần luân chuyển hoặc đăng ký lại, phải thực hiện qua cơ chế được hệ thống hỗ trợ và theo phạm vi sự cố. Việc khôi phục khả dụng không nên vô tình khôi phục cả đường truy cập đã bị coi là không an toàn.
+If rotation or re-enrollment is needed, perform it through system-supported mechanisms scoped to the incident. Restoring availability should not inadvertently restore access paths already deemed unsafe.
 
-## 13. Phương pháp phải theo đúng sản phẩm
+## 13. Methods must match the actual product
 
-Các nguyên tắc chung không thay thế hướng dẫn kỹ thuật của nền tảng đang vận hành.
+General principles do not replace technical documentation of the running platform.
 
-| Loại hệ thống | Cần kiểm tra |
+| System type | What to verify |
 | --- | --- |
-| Directory tự quản | Backend, cấu hình, schema, ACL, metadata và cách tái tham gia replication |
-| Store dựa trên database | Cơ chế backup của engine và dữ liệu ứng dụng nằm ngoài DB |
-| Domain service như AD DS | Quy trình system state và kế hoạch phục hồi domain hoặc forest thích hợp |
-| Identity service được quản lý | Phạm vi nhà cung cấp hỗ trợ, khả năng khách hàng export/restore và phần phải tự bảo vệ |
-| Store là bản sao từ nguồn ngoài | Phần có thể tái tạo và phần cục bộ không có ở nguồn |
+| Self-managed directory | Backend, config, schema, ACLs, metadata, and how to rejoin replication |
+| Database-backed store | Engine backup mechanisms and application data outside DB |
+| Domain services like AD DS | System state procedures and appropriate domain or forest recovery plans |
+| Managed identity service | Provider-supported scope, customer export/restore capabilities, and parts customer must protect |
+| Store copied from external source | Reconstructible parts vs. local parts absent from source |
 
-Microsoft cung cấp quy trình backup System State cho domain controller và hướng dẫn phục hồi forest riêng. Điều này minh họa vì sao không thể dùng một tệp danh sách user như vật thay thế cho mọi yêu cầu phục hồi AD DS. [Microsoft — Back up System State](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-backing-up-system-state), [Active Directory Forest Recovery Guide](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-guide)
+Microsoft provides System State backup procedures for domain controllers and separate forest recovery guides. This illustrates why a user-list file cannot substitute for all AD DS recovery requirements. [Microsoft — Back up System State](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-backing-up-system-state), [Active Directory Forest Recovery Guide](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-guide)
 
-Với một dịch vụ được quản lý, cần đọc hợp đồng và khả năng khôi phục thực sự của dịch vụ. “Nhà cung cấp có dự phòng” chưa trả lời khách hàng có phục hồi được một nhóm bị xóa nhầm, về thời điểm nào và trong bao lâu.
+For a managed service, read the service's actual contract and recovery capabilities. "The provider has redundancy" does not answer whether customers can restore an accidentally deleted group, to which timestamp, and in how long.
 
-Không suy ra mọi bản backup tương thích với mọi phiên bản mới hơn. Nâng cấp, đổi engine hoặc đổi schema có thể thay đổi quy trình restore; cần kiểm tra lại sau những thay đổi liên quan.
+Do not infer every backup is compatible with every newer version. Upgrades, engine changes, or schema changes can alter restore workflows; re-test after related changes.
 
-## 14. Ví dụ kế hoạch phục hồi cho cổng dự án
+## 14. Example recovery plan for the project portal
 
-Cổng dự án có directory nội bộ, DB ánh xạ vai trò, kho cấu hình connector và dịch vụ quản lý khóa.
+The project portal has an internal directory, a role-mapping DB, a connector config store, and a key management service.
 
-Thiết kế phục hồi của ví dụ xác định:
+The example's recovery design specifies:
 
-- Directory là nguồn cho user nội bộ và membership được quản lý tại đó.
-- DB ứng dụng giữ liên kết principal, quyền cấp trực tiếp và quan hệ dự án.
-- Cấu hình connector và mapping có phiên bản.
-- Dữ liệu mã hóa có tham chiếu tới phiên bản khóa cần thiết.
-- Các quyết định đình chỉ khẩn cấp có nguồn đối soát được bảo vệ ngoài bản store phải phục hồi.
-- Restore được thử trong môi trường không tự ghi ra các hệ thống sản xuất.
+- Directory is the source for internal users and memberships managed there.
+- Application DB holds principal links, direct grants, and project relationships.
+- Connector configs and mappings are versioned.
+- Encrypted data references required key versions.
+- Emergency suspension decisions have a reconciliation source protected outside the store being restored.
+- Restores are tested in an environment that does not automatically write out to production systems.
 
-### 14.1. Sự cố giả định
+### 14.1. Hypothetical incident
 
 ```text
-08:00: tạo điểm backup đã được xác nhận.
-08:20: Lan bị đình chỉ truy cập vì một sự cố.
-08:30: nhóm triển khai được thu hẹp quyền.
-09:00: store hỏng, cần dùng điểm 08:00.
+08:00: verified backup point created.
+08:20: Lan suspended due to an incident.
+08:30: deployment group permissions narrowed.
+09:00: store corrupted, must use 08:00 point.
 ```
 
-Nếu chỉ khôi phục directory và mở cổng, Lan có thể hoạt động lại và mapping cũ có thể cấp quyền triển khai rộng hơn.
+If restoring only the directory and opening the portal, Lan can become active again and the old mapping can grant broader deployment permissions.
 
-Kế hoạch cần đối soát quyết định đình chỉ, mapping được chấp thuận hiện tại và những quan hệ quan trọng ở DB ứng dụng trước khi mở các thao tác liên quan.
+The plan must reconcile suspension decisions, currently approved mappings, and critical relationships in the app DB before opening related operations.
 
-### 14.2. Các mốc kiểm chứng
+### 14.2. Verification milestones
 
-Một bản ghi diễn tập có thể thể hiện:
+A drill record may show:
 
-| Mốc | Bằng chứng trong ví dụ |
+| Milestone | Evidence in example |
 | --- | --- |
-| Lấy được artifact | Đúng backupId, scope và manifest |
-| Giải mã được | Đúng quyền và phiên bản khóa |
-| Store khởi động | Dữ liệu và schema đọc được |
-| Quan hệ được kiểm tra | Principal, nhóm và dự án đại diện khớp |
-| Thu hồi được bảo toàn | Lan vẫn bị từ chối theo quyết định hiện hành |
-| Policy được kiểm tra | Nhóm triển khai không nhận lại quyền đã gỡ |
-| Đường tích hợp được kiểm tra | Không có ghi ngược từ trạng thái cũ ngoài kế hoạch |
-| Sẵn sàng phục vụ | Các kiểm tra bắt buộc đã đạt và được ghi nhận |
+| Artifact retrieved | Exact backupId, scope, and manifest |
+| Decrypted | Right permissions and key version |
+| Store started | Data and schema readable |
+| Relationships verified | Representative principals, groups, and projects match |
+| Revocations preserved | Lan remains denied per current decision |
+| Policies verified | Deployment group does not regain removed permissions |
+| Integration paths verified | No unplanned write-back from stale state |
+| Ready to serve | Required checks passed and recorded |
 
-Các mốc là tiêu chí thiết kế, không phải kết quả diễn tập thật của một hệ thống đã triển khai.
+Milestones are design criteria, not live drill results from a deployed system.
 
-### 14.3. Đo thời gian theo mục tiêu đầy đủ
+### 14.3. Measuring time against full objectives
 
-Giả sử trong một lần diễn tập, restore dữ liệu mất 25 phút nhưng giải quyết quyền truy cập khóa và đối soát cần thêm 35 phút. Báo cáo không nên kết luận toàn dịch vụ đã phục hồi trong 25 phút.
+Suppose during a drill, restoring data takes 25 minutes yet resolving key access and reconciling takes another 35 minutes. Reports must not conclude the entire service recovered in 25 minutes.
 
-Cần phân tích bước chiếm thời gian, phụ thuộc còn thiếu và khả năng đáp ứng RTO mà tổ chức đã đặt. Tối ưu chỉ tốc độ chép dữ liệu có thể không giải quyết điểm nghẽn thật.
+Analyze time-consuming steps, missing dependencies, and ability to meet the organization's set RTO. Optimizing data copy speed alone may miss the real bottleneck.
 
-## 15. Kiểm thử restore bằng cả trường hợp cho phép và từ chối
+## 15. Testing restores with both allow and deny cases
 
-Một lần đăng nhập thành công chứng minh một đường có thể hoạt động. Nó chưa chứng minh quyền đã thu hồi hoặc ranh giới tenant vẫn được bảo vệ.
+A successful login proves one path works. It does not prove revoked permissions or tenant boundaries remain protected.
 
-| Phép kiểm tra | Điều cần chứng minh |
+| Check | What must be proved |
 | --- | --- |
-| User hợp lệ đăng nhập theo cơ chế bắt buộc | Đường xác thực có thể dùng sau phục hồi |
-| User đã đình chỉ thử truy cập | Trạng thái thu hồi không bị đảo ngược |
-| User ra khỏi nhóm đặc quyền | Membership hoặc policy cũ không cấp lại quyền |
-| User cùng tên ở hai tenant | Khóa và scope không bị trộn |
-| User đổi tên nhưng giữ định danh | Liên kết tới tài nguyên được bảo toàn |
-| Quyền được cấp trực tiếp | Dữ liệu quyền ngoài directory không bị bỏ sót |
-| Credential đã thu hồi | Cơ chế tương ứng không công nhận lại ngoài policy |
-| Chuỗi backup thiếu một phần bắt buộc | Hệ thống phát hiện không đủ điều kiện restore |
-| Có dữ liệu nhưng thiếu khóa | Quy trình nhận diện phụ thuộc và xử lý đúng |
-| Runtime hoặc schema không tương thích | Không mở phục vụ với dữ liệu chưa xác minh |
-| Bản sao có checksum sai | Không được chấp nhận theo kiểm tra toàn vẹn |
-| Môi trường thử có connector thật | Đường tác động ra sản xuất bị ngăn theo kế hoạch |
-| Replication kết nối lại | Thực hiện đúng quy trình hỗ trợ và không ghi đè sai |
-| Người vận hành chỉ có quyền tạo backup | Không tự có quyền đọc bí mật hoặc xóa mọi lịch sử |
+| Valid user signs in via required mechanism | Authentication path usable post-recovery |
+| Suspended user attempts access | Revocation state was not reversed |
+| User removed from privileged group | Old membership or policy does not re-grant permissions |
+| Same-named users across two tenants | Keys and scope not mixed |
+| Renamed user keeping identifier | Links to resources preserved |
+| Directly granted permissions | Permission data outside directory not dropped |
+| Revoked credentials | Corresponding mechanism does not recognize them outside policy |
+| Backup chain missing a mandatory part | System detects insufficient restore eligibility |
+| Data present yet key missing | Workflow identifies dependency and handles properly |
+| Incompatible runtime or schema | Does not open service with unverified data |
+| Copy with bad checksum | Rejected by integrity check |
+| Test environment with real connectors | Outbound paths to production blocked per plan |
+| Replication reconnecting | Follows supported procedure without overwriting wrongly |
+| Operator with backup-create permission only | Does not inherently gain secret read or history delete permissions |
 
-Kiểm tra nên dùng tài khoản và dữ liệu thử được quản lý. Không thu thập mật khẩu thật của người dùng để chứng minh restore.
+Tests should use managed test accounts and data. Never collect real user passwords to prove a restore.
 
-Một kết quả bị từ chối do lỗi mạng không chứng minh policy đình chỉ đúng. Cần biết lớp nào tạo ra kết quả và giữ bằng chứng thích hợp.
+A failure due to a network error does not prove suspension policy works. Know which layer produced the result and keep appropriate evidence.
 
-### 15.1. Phân tầng mức kiểm tra
+### 15.1. Tiering verification levels
 
-Có thể phân biệt:
+One can distinguish:
 
-1. Kiểm tra artifact tồn tại và đầy đủ theo manifest.
-2. Kiểm tra toàn vẹn và khả năng giải mã.
-3. Restore kỹ thuật vào môi trường phù hợp.
-4. Kiểm tra đối tượng, quan hệ và schema.
-5. Kiểm tra xác thực, phân quyền và thu hồi.
-6. Kiểm tra phụ thuộc, tích hợp và thời gian phục hồi.
+1. Check artifact presence and completeness per manifest.
+2. Check integrity and decryption capability.
+3. Technical restore into suitable environment.
+4. Check objects, relationships, and schema.
+5. Check authentication, authorization, and revocation.
+6. Check dependencies, integrations, and recovery time.
 
-Không gộp tất cả thành một nhãn PASS khi mới thực hiện tầng đầu. Nếu môi trường diễn tập chỉ kiểm chứng được một phần, báo cáo cần nêu rõ phần đó.
+Do not collapse all into a single PASS label when only the first tier ran. If a drill environment can verify only part, reports must state that part explicitly.
 
-## 16. Vận hành và quản trị vòng đời backup
+## 16. Backup operations and lifecycle governance
 
-### 16.1. Quyền quản trị backup là đặc quyền
+### 16.1. Backup administration permissions are privileges
 
-Người đọc được bản sao có thể tiếp cận dữ liệu danh tính nhạy cảm. Người sửa được bản sao hoặc catalog có thể tác động tới trạng thái được phục hồi. Người xóa được khóa có thể làm mất khả năng giải mã.
+Someone who can read backups can access sensitive identity data. Someone who can alter backups or catalogs can influence restored state. Someone who can delete keys can destroy decryption capability.
 
-Do đó, cần kiểm soát quyền đọc, tạo, phục hồi, xóa và thay retention theo nhiệm vụ; ghi nhận những thao tác có ảnh hưởng.
+Hence, read, create, restore, delete, and retention-change permissions must be controlled by duty; impactful actions must be audited.
 
-Một tài khoản quản trị directory không nhất thiết phải đồng thời có mọi quyền phá hủy lịch sử backup. Cách phân tách cụ thể phụ thuộc tổ chức và công cụ, nhưng phải xét cả khả năng bị chiếm quyền.
+A directory admin account does not simultaneously need every permission to destroy backup history. Concrete separation depends on organization and tools, yet must account for compromise scenarios.
 
-### 16.2. Quan sát khả năng phục hồi, không chỉ số job thành công
+### 16.2. Observe recoverability, not just job success counts
 
-Những tín hiệu có ý nghĩa gồm:
+Meaningful signals include:
 
-| Tín hiệu | Điều có thể phát hiện |
+| Signal | What it can detect |
 | --- | --- |
-| Tuổi của điểm phục hồi dùng được gần nhất | RPO thực tế có thể đang vượt mục tiêu |
-| Lỗi artifact hoặc mắt xích của chuỗi | Có bản sao nhưng không đủ để restore |
-| Thời điểm restore test thành công gần nhất | Khả năng phục hồi chưa được kiểm chứng sau thay đổi |
-| Tình trạng quyền truy cập khóa | Dữ liệu mã hóa có thể không dùng được |
-| Thay đổi retention hoặc yêu cầu xóa lớn | Lịch sử phục hồi đang bị thu hẹp |
-| Thời gian các bước diễn tập | RTO có điểm nghẽn ở đâu |
-| Số quyết định quyền chưa đối soát | Chưa đủ căn cứ mở phạm vi truy cập |
+| Age of latest usable recovery point | Actual RPO may be exceeding target |
+| Broken artifact or chain link | Copies exist yet are insufficient to restore |
+| Time of last successful restore test | Recoverability unverified after changes |
+| Key access permission health | Encrypted data might become unusable |
+| Retention changes or large deletions | Recovery history shrinking |
+| Duration of drill steps | Where RTO bottlenecks sit |
+| Count of unreconciled permission decisions | Insufficient basis to open access scope |
 
-Một job trả thành công nhưng backup đã sai scope không đạt mục tiêu. Một bản restore kỹ thuật thành công nhưng chưa kiểm tra thu hồi cũng chưa đủ để tuyên bố IAM đã phục hồi an toàn.
+A job returning success that backed up the wrong scope fails the objective. A technically successful restore lacking revocation checks is also insufficient to declare IAM safely recovered.
 
-### 16.3. Cập nhật kế hoạch khi hệ thống thay đổi
+### 16.3. Update plans when the system changes
 
-Cần xem lại phạm vi và kiểm tra sau những thay đổi như:
+Review scope and tests after changes such as:
 
-- Thêm identity store hoặc loại yếu tố xác thực.
-- Đổi engine, schema hoặc phiên bản sản phẩm.
-- Đổi hệ thống quản lý khóa.
-- Thêm tenant hoặc nguồn directory.
-- Thay cách phát hành token, quản lý phiên hoặc mapping.
-- Chuyển quyền sở hữu dữ liệu giữa các dịch vụ.
+- Adding an identity store or authentication factor type.
+- Changing engines, schemas, or product versions.
+- Changing key management systems.
+- Adding tenants or directory sources.
+- Changing token issuance, session management, or mapping approaches.
+- Shifting data ownership across services.
 
-Kế hoạch cũ có thể vẫn tạo được tệp nhưng bỏ sót thành phần mới quan trọng.
+Old plans may still produce files while missing critical new components.
 
-### 16.4. Dọn bản sao và dữ liệu diễn tập theo chính sách
+### 16.4. Cleaning up backups and drill data per policy
 
-Retention phải có cách thực thi và kiểm tra. Những bản sao hết hạn, bản thử và bản giải mã tạm thời cần được xử lý trong đúng phạm vi được phép.
+Retention must be enforced and audited. Expired copies, test copies, and temporary decrypted copies must be handled within permitted scope.
 
-Không xóa dữ liệu còn là điểm phục hồi bắt buộc chỉ để dọn dung lượng. Cũng không giữ bản giải mã ở máy cá nhân sau diễn tập vì cho rằng đó chỉ là dữ liệu thử.
+Do not delete data still serving as a mandatory recovery point just to free disk space. Also do not keep decrypted copies on personal machines after drills assuming it is just test data.
 
-Cần ghi nhận việc dọn theo yêu cầu của hệ thống, đồng thời bảo toàn những bằng chứng cần để biết các kiểm tra nào đã được thực hiện.
+Cleanup must be recorded per system requirements while preserving evidence needed to show which tests were executed.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common misconceptions
 
-| Hiểu nhầm | Vấn đề |
+| Misconception | Issue |
 | --- | --- |
-| Có nhiều replica thì không cần backup | Thay đổi sai có thể lan tới các bản đang chạy |
-| Export đủ username là khôi phục được IAM | Thiếu định danh, quan hệ, cấu hình hoặc dữ liệu xác thực |
-| Checksum khớp nghĩa là dữ liệu an toàn | Chưa chứng minh nguồn, thời điểm và policy bên trong đúng |
-| Mã hóa là đủ bảo vệ backup | Vẫn có thể bị xóa, mất khóa hoặc dùng sai quyền |
-| Có bản mới nhất là luôn nên dùng | Bản đó có thể đã chứa thay đổi gây sự cố |
-| Restore DB xong là đạt RTO | Còn phụ thuộc, đối soát và kiểm tra dịch vụ |
-| Khôi phục bản cũ không ảnh hưởng bảo mật | Có thể làm sống lại tài khoản, membership và credential cũ |
-| Một lần thử thành công có giá trị mãi | Phiên bản, khóa và kiến trúc thay đổi có thể làm kế hoạch lỗi thời |
+| Having multiple replicas means no backup needed | Bad changes can propagate to live copies |
+| Exporting enough usernames restores IAM | Misses identifiers, relationships, configs, or auth data |
+| Matching checksum means data is safe | Does not prove source, timing, and internal policies are right |
+| Encryption alone suffices to protect backups | Can still be deleted, lose keys, or be misused |
+| Latest copy is always the one to use | That copy might already contain the incident-causing change |
+| Finishing DB restore meets RTO | Dependencies, reconciliation, and service checks remain |
+| Restoring an old copy has no security impact | Can resurrect old accounts, memberships, and credentials |
+| One successful test remains valid forever | Version, key, and architecture changes can make plans obsolete |
 
-## 18. Bài tập phân tích
+## 18. Analysis exercises
 
-### Tình huống 1: Có backup nhưng không lấy được khóa
+### Scenario 1: Have backup, yet cannot retrieve key
 
-Store đã được sao lưu mã hóa. Sau sự cố, quyền giải mã chỉ có qua IdP đang cần chính store đó để hoạt động.
+The store was backed up encrypted. After an outage, decryption permissions are available only through the IdP that needs that exact store to function.
 
-**Phân tích:** Kế hoạch có vòng phụ thuộc phục hồi. Cần một đường truy cập kho và khóa được quản lý cho tình huống dịch vụ chính không hoạt động, rồi diễn tập đường này trước khi có sự cố.
+**Analysis:** the plan has a recovery dependency cycle. A managed access path to repositories and keys is needed when the primary service is down, and must be rehearsed before an incident.
 
-### Tình huống 2: Restore đúng dữ liệu nhưng sai quyền hiện hành
+### Scenario 2: Restored right data, yet wrong current permissions
 
-Bản backup được tạo trước khi một nhân viên bị đình chỉ. Restore thành công và tài khoản trở lại ACTIVE.
+The backup was created before an employee was suspended. Restore succeeds and the account becomes ACTIVE again.
 
-**Phân tích:** Thành công kỹ thuật chưa bảo toàn quyết định thu hồi mới hơn. Cần nguồn đối soát đáng tin hoặc giữ phạm vi truy cập chưa mở trong khi xác minh; không dùng snapshot lịch sử như bằng chứng người đó vẫn có tư cách hiện tại.
+**Analysis:** technical success did not preserve the newer revocation decision. Trustworthy reconciliation sources are needed, or access scope kept closed while verifying; do not use historical snapshots as proof the person holds current eligibility.
 
-### Tình huống 3: Số user khớp nhưng ứng dụng không nhận đúng người
+### Scenario 3: User count matches, yet applications misidentify people
 
-Sau import, user có ID mới và ứng dụng tự ghép với dữ liệu cũ bằng email.
+After import, users have new IDs and the application auto-matches with old data via email.
 
-**Phân tích:** Số lượng đối tượng không chứng minh danh tính và quan hệ được giữ đúng. Cần phương pháp giữ hoặc di chuyển định danh có kiểm chứng, đặc biệt với quyền và tài nguyên nhạy cảm.
+**Analysis:** object counts do not prove identities and relationships were preserved properly. Verified methods to retain or migrate identifiers are needed, especially for sensitive permissions and resources.
 
-### Tình huống 4: Backup tốt nhưng chuỗi phục hồi bị thiếu
+### Scenario 4: Good backups, yet broken recovery chain
 
-Hệ thống có một bản nền và nhiều phần thay đổi. Một phần trung gian đã bị xóa, nhưng giao diện vẫn đếm các tệp mới hơn như backup thành công.
+The system has one base backup and multiple delta parts. One intermediate part was deleted, yet the UI still counts newer files as successful backups.
 
-**Phân tích:** Khả năng phục hồi phụ thuộc chuỗi theo cơ chế sản phẩm. Cần kiểm tra điểm thực sự khôi phục được, không chỉ đếm tệp hoặc trạng thái tạo từng phần.
+**Analysis:** recoverability depends on the chain per product mechanisms. Actually recoverable points must be verified, rather than counting files or per-part creation status.
 
-### Tình huống 5: Diễn tập tác động tới sản xuất
+### Scenario 5: Drill impacts production
 
-Directory thử nghiệm được restore từ bản cũ và tự bật connector ghi ngược. Nó gửi membership cũ vào ứng dụng thật.
+A test directory is restored from an old copy and auto-starts write-back connectors. It pushes stale memberships into live applications.
 
-**Phân tích:** Môi trường thử chưa được cách ly theo các đường tác động. Kế hoạch phải quản lý mạng, connector và tác vụ tự động trước khi chạy bản phục hồi.
+**Analysis:** the test environment was not isolated across impact paths. Plans must govern networks, connectors, and automated jobs before running restored instances.
 
-## 19. Những điều người học cần làm được
+## 19. What learners should be able to do
 
-Người học cần xác định được phạm vi một identity store backup, phân biệt backup với replication và hiểu các phụ thuộc về cấu hình, định danh, khóa và dữ liệu xác thực.
+Learners should define the scope of an identity store backup, distinguish backups from replication, and understand dependencies across configurations, identifiers, keys, and authentication data.
 
-Khi đánh giá phục hồi, cần tách tính toàn vẹn artifact, khả năng restore kỹ thuật và tính đúng đắn của quyền sau restore. RPO và RTO phải được kiểm chứng trên đường phục hồi thực tế, không chỉ dựa vào lịch tác vụ.
+When evaluating recovery, separate artifact integrity, technical restore capability, and post-restore permission correctness. RPO and RTO must be verified on real recovery paths, not merely from job schedules.
 
-Một kế hoạch backup cho IAM đạt giá trị khi nó đưa dịch vụ trở lại với đúng chủ thể, đúng quan hệ và những quyết định quyền còn được chấp nhận, đồng thời không khôi phục vô tình các đường truy cập đã bị thu hồi.
+An IAM backup plan succeeds when it brings the service back with the right principals, right relationships, and still-accepted permission decisions, without inadvertently restoring revoked access paths.

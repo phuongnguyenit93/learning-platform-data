@@ -1,218 +1,218 @@
 # OWASP Authentication Cheat Sheet
 
-## 1. Vai trò trong thiết kế và bảo đảm IAM
+## 1. Role in IAM Design and Assurance
 
-[OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) là tài liệu hướng dẫn thực hành để xây dựng chức năng xác thực an toàn. Các chủ đề của tài liệu đi từ mật khẩu, chống tấn công đăng nhập đến xác thực lại, giám sát và giao thức liên kết danh tính.
+The [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) is a practical guide for building secure authentication features. Its topics span passwords, defending against login attacks, re-authentication, monitoring, and federated identity protocols.
 
-Trong chương Standards và assurance, giá trị quan trọng của tài liệu là giúp chuyển một tuyên bố như “đăng nhập an toàn” thành các quyết định và bằng chứng có thể xem xét. Chỉ ghi tên tài liệu vào hồ sơ thiết kế chưa chứng minh một hệ thống đã đáp ứng các khuyến nghị liên quan.
+Within the Standards and Assurance chapter, its key value lies in translating a claim like "secure login" into reviewable decisions and evidence. Merely citing the document name in a design doc does not prove a system meets its recommendations.
 
-Bài học dùng cheat sheet làm điểm xuất phát để phân tích một cổng quản trị nhân sự giả định, gọi là **Atlas**. Các tình huống, mã kiểm soát và cấu hình Atlas dưới đây là ví dụ học tập, không phải danh sách yêu cầu nguyên văn hoặc chứng nhận của OWASP.
+This lesson uses the cheat sheet as a starting point to analyze a hypothetical HR admin portal called **Atlas**. The scenarios, control IDs, and Atlas configurations below are learning examples, not verbatim OWASP requirement lists or certifications.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Chọn nội dung hướng dẫn phù hợp với từng luồng xác thực.
-- Xác định nơi thực thi và người chịu trách nhiệm cho kiểm soát.
-- Thiết kế kiểm thử có đối chứng và lưu bằng chứng đủ để đánh giá.
-- Nhận ra đường vòng qua khôi phục tài khoản, phiên hoặc đăng nhập liên kết.
+- Select relevant guidance for each authentication flow.
+- Identify enforcement points and control owners.
+- Design controlled tests and preserve evidence sufficient for evaluation.
+- Spot bypass paths via account recovery, sessions, or federated sign-in.
 
-## 2. Bắt đầu từ các đường vào tài khoản
+## 2. Starting from Account Entry Paths
 
-Atlas phục vụ nhân viên của nhiều doanh nghiệp. Một doanh nghiệp dùng tài khoản cục bộ; doanh nghiệp khác đăng nhập qua IdP bằng OIDC. Quản trị viên có thể cấp quyền, thay đổi email và đăng ký phương thức MFA mới.
+Atlas serves employees across multiple enterprises. One enterprise uses local accounts; another signs in via an IdP using OIDC. Administrators can grant permissions, change emails, and enroll new MFA methods.
 
-Nhóm phát triển cần kiểm kê cả những luồng ít xuất hiện trên màn hình đăng nhập:
+The engineering team must inventory even flows that rarely appear on the main login screen:
 
-| Luồng của Atlas | Câu hỏi cần trả lời | Bằng chứng cần có trong ví dụ |
+| Atlas Flow | Questions to Answer | Evidence Needed in the Example |
 |---|---|---|
-| Đăng nhập bằng mật khẩu | Ai đang kiểm tra bí mật và giới hạn thử sai? | Kiểm thử endpoint thực tế và cấu hình có hiệu lực |
-| Hoàn thành MFA | Phiên chờ MFA có thể gọi API nghiệp vụ không? | Request trực tiếp tới API trước và sau MFA |
-| Quên mật khẩu | Token khôi phục có thể dùng lại hoặc dùng cho tài khoản khác không? | Kết quả kiểm thử vòng đời token |
-| Thay yếu tố MFA | Một người chỉ giữ cookie phiên có thể thay yếu tố không? | Ca kiểm thử thay yếu tố thiếu xác thực lại |
-| Đăng nhập OIDC | Ứng dụng đã xác minh kết quả của IdP như thế nào? | Kiểm thử token và giao dịch đăng nhập sai ràng buộc |
-| Logout và kết thúc phiên | Phiên cũ còn được chấp nhận tại node khác không? | Ca sử dụng lại phiên theo chính sách kết thúc phiên |
-| Khôi phục qua hỗ trợ | Nhân viên hỗ trợ dựa vào bằng chứng nào để khôi phục? | Quy trình, phân quyền và hồ sơ một ca diễn tập |
+| Password sign-in | Who verifies the secret and enforces rate limits? | Actual endpoint tests and active configuration |
+| Completing MFA | Can a pre-MFA pending session call business APIs? | Direct API requests before and after MFA |
+| Forgot password | Can a recovery token be reused or used on another account? | Token lifecycle test results |
+| Changing MFA factors | Can someone holding only a session cookie swap factors? | Factor-change test case lacking re-authentication |
+| OIDC sign-in | How does the app verify the IdP's outcome? | Token and mismatched-transaction-binding tests |
+| Logout and session termination | Are old sessions still accepted on another node? | Session-reuse test case per termination policy |
+| Support-assisted recovery | What evidence do support staff rely on to recover an account? | Procedure, access control, and a drill record |
 
-Điểm khởi đầu này tránh một thiếu sót thường gặp: làm rất kỹ form đăng nhập nhưng để một API cũ hoặc quy trình hỗ trợ trở thành đường vào dễ hơn.
+This starting point prevents a common blind spot: hardening the login form thoroughly while leaving a legacy API or support procedure as an easier entry path.
 
-Với SSO, trách nhiệm phải chia rõ. IdP có thể sở hữu xác thực ban đầu và chính sách MFA; Atlas vẫn sở hữu việc chấp nhận kết quả liên kết, phiên ứng dụng và quyền truy cập dữ liệu. Với tài khoản cục bộ, Atlas còn chịu trách nhiệm lưu và xác minh mật khẩu.
+With SSO, responsibilities must be clearly divided. The IdP may own primary authentication and MFA policy; Atlas still owns accepting federation outcomes, application sessions, and data permissions. For local accounts, Atlas is also responsible for storing and verifying passwords.
 
-Tài khoản người dùng, tài khoản quản trị và danh tính workload cũng cần được phân biệt. Không mặc định chính sách dành cho người nhập mật khẩu có thể áp dụng nguyên xi cho tiến trình tự động hoặc tài khoản dịch vụ.
+User accounts, admin accounts, and workload identities must also be distinguished. Do not assume policies designed for human password entry apply verbatim to automated processes or service accounts.
 
-## 3. Mật khẩu: chính sách có thể sử dụng được
+## 3. Passwords: Usable Policies
 
-### 3.1. Hiểu đúng các ngưỡng độ dài
+### 3.1. Understanding Length Thresholds Properly
 
-Hướng dẫn mật khẩu hiện hành được OWASP liên kết tới NIST SP 800-63B-4. Theo NIST, mật khẩu dùng làm yếu tố duy nhất có tối thiểu 15 ký tự; mật khẩu chỉ dùng trong quy trình MFA có thể ngắn hơn nhưng tối thiểu 8. Giới hạn tối đa nên cho phép ít nhất 64 ký tự. Đây không phải quy tắc “cứ bật một tùy chọn MFA là mọi mật khẩu đều được hạ xuống 8”. [NIST SP 800-63B-4, mục 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+Current password guidance is linked by OWASP to NIST SP 800-63B-4. According to NIST, passwords used as a single factor must be at least 15 characters; passwords used only within an MFA process may be shorter, with a minimum of 8. Maximum length should allow at least 64 characters. This is not a rule saying "just enable one MFA option and all passwords drop to 8." [NIST SP 800-63B-4, Section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
-Với Atlas, giả sử nhóm chọn tối thiểu 15 ký tự cho mọi tài khoản cục bộ để chính sách nhất quán. Đây là quyết định của ví dụ. Nếu một nhóm muốn áp dụng ngưỡng khác nhau, họ phải kiểm tra cả đường đăng nhập dự phòng và tình huống MFA bị gỡ hoặc chưa đăng ký.
+For Atlas, suppose the team selects a 15-character minimum for all local accounts for policy consistency. That is an example decision. If a team wants different thresholds, they must check fallback login paths and situations where MFA is removed or not yet enrolled.
 
-### 3.2. Không biến quy tắc hình thức thành thước đo duy nhất
+### 3.2. Do Not Turn Formatting Rules into the Sole Metric
 
-NIST không yêu cầu trộn bắt buộc chữ hoa, chữ thường, số và ký hiệu; thay vào đó cần kiểm tra mật khẩu phổ biến hoặc đã bị lộ, cho phép trình quản lý mật khẩu và không ép đổi định kỳ tùy ý. Có bằng chứng lộ bí mật thì phải xử lý thay đổi tương ứng. Nếu chấp nhận Unicode, cần xử lý nhất quán và đếm độ dài theo code point. [NIST SP 800-63B-4, mục 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+NIST does not require mandatory mixing of uppercase, lowercase, digits, and symbols; instead, check against common or breached passwords, allow password managers, and avoid arbitrary periodic password rotation. When compromise evidence exists, trigger appropriate changes. If Unicode is accepted, process it consistently and count length by code points. [NIST SP 800-63B-4, Section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
-Những ca kiểm thử Atlas nên tự thiết kế:
+Test cases Atlas should design:
 
-1. Gửi một passphrase dài hợp lệ qua cả UI lẫn API; kết quả không bị khác nhau do giới hạn form.
-2. Tạo hai chuỗi giống phần đầu nhưng khác phần cuối vượt vị trí giới hạn cũ; xác nhận hệ thống không âm thầm bỏ phần cuối.
-3. Kiểm tra dán mật khẩu từ trình quản lý mật khẩu và chức năng tự điền.
-4. Kiểm tra dữ liệu Unicode qua đăng ký, đổi mật khẩu và đăng nhập để phát hiện khác biệt xử lý giữa các luồng.
-5. Dùng một giá trị thử nghiệm có trong blocklist nội bộ; xác nhận người dùng được hướng dẫn chọn giá trị khác mà bí mật không xuất hiện trong log.
+1. Submit a valid long passphrase through both UI and API; results do not diverge due to form limits.
+2. Create two strings identical at the start but differing after an old truncation position; confirm the system does not silently drop the tail.
+3. Test pasting passwords from a password manager and autofill functionality.
+4. Test Unicode inputs across registration, password change, and sign-in to detect handling differences between flows.
+5. Test a value present in the internal blocklist; confirm the user is guided to pick another value without the secret appearing in logs.
 
-Nếu có bước chuẩn hóa đầu vào, hãy định nghĩa rõ và kiểm thử nhất quán. Không để một luồng tự cắt khoảng trắng trong khi luồng khác dùng nguyên chuỗi mà không có chủ đích.
+If input normalization exists, define it explicitly and test consistently. Do not let one flow trim whitespace while another uses the raw string unintentionally.
 
-### 3.3. Lưu trữ và xác minh
+### 3.3. Storage and Verification
 
-Mật khẩu cần được bảo vệ bằng hàm băm chuyên dụng có salt, không lưu rõ hoặc chỉ dùng một lượt SHA-256. OWASP Password Storage Cheat Sheet ưu tiên Argon2id; lựa chọn thuật toán và tham số cần xét khả năng triển khai, hiệu năng và ràng buộc của môi trường. Dùng hàm xác minh của thư viện thay vì tự băm rồi so sánh chuỗi. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+Passwords must be protected using a dedicated salted password-hashing function, never stored in plaintext or hashed with a single pass of SHA-256. OWASP Password Storage Cheat Sheet prefers Argon2id; choosing algorithms and parameters requires weighing deployment feasibility, performance, and environment constraints. Use library verification functions rather than hashing and comparing strings manually. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Trong hồ sơ Atlas, bằng chứng nên mô tả thuật toán, tham số đang có hiệu lực và cách nâng cấp bản ghi cũ. Một ảnh chụp cấu hình mặc định của framework không đủ nếu kho dữ liệu thực tế vẫn chứa bản ghi theo cách lưu cũ.
+In Atlas's documentation, evidence should describe the algorithm, active parameters, and how legacy records are upgraded. A screenshot of default framework configuration is insufficient if the actual database still stores legacy records.
 
-Đối với hệ thống legacy dùng bcrypt, phải chú ý giới hạn đầu vào theo byte của triển khai và tránh cắt bí mật âm thầm. Không tự chế bước tiền xử lý để vượt giới hạn mà thiếu thiết kế được xem xét. [OWASP Password Storage Cheat Sheet — giới hạn đầu vào bcrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt).
+For legacy systems using bcrypt, watch out for implementation byte-length input limits and avoid silent secret truncation. Do not invent ad-hoc preprocessing steps to bypass limits without reviewed design. [OWASP Password Storage Cheat Sheet — Input Limits of bcrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt).
 
-## 4. Phản hồi đăng nhập và khả năng dò tài khoản
+## 4. Login Responses and Account Enumeration
 
-Authentication Cheat Sheet khuyến nghị phản hồi lỗi tổng quát để hạn chế lộ việc tài khoản có tồn tại, bị khóa hay sai mật khẩu. Không chỉ nội dung hiển thị, khác biệt về HTTP response và thời gian xử lý cũng có thể tiết lộ thông tin. [OWASP Authentication Cheat Sheet — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
+The Authentication Cheat Sheet recommends generic error responses to limit disclosing whether an account exists, is locked, or had a wrong password. Beyond visible text, differences in HTTP responses and processing times can also leak information. [OWASP Authentication Cheat Sheet — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
 
-Với Atlas, phản hồi bên ngoài có thể là:
+For Atlas, an external response might be:
 
 ```json
 {
   "code": "SIGN_IN_FAILED",
-  "message": "Không thể đăng nhập bằng thông tin đã cung cấp.",
+  "message": "Unable to sign in with the provided credentials.",
   "requestId": "req-example-73"
 }
 ```
 
-Đây là schema minh họa do ứng dụng thiết kế. Nội bộ vẫn cần phân biệt lý do để vận hành, nhưng không đưa toàn bộ lý do vào API công khai.
+This is an illustrative application-designed schema. Internally, operations still need to distinguish failure reasons, without exposing all of them in the public API.
 
-Để kiểm chứng, tạo ba nhóm request thất bại: tài khoản không tồn tại, tài khoản tồn tại nhưng sai mật khẩu và tài khoản đang bị vô hiệu hóa. Đối chiếu body, status, redirect, header, cookie và phân bố thời gian trong điều kiện thử tương đương.
+To verify, construct three sets of failed requests: nonexistent account, existing account with wrong password, and disabled account. Compare bodies, status codes, redirects, headers, cookies, and timing distributions under equivalent test conditions.
 
-Không dùng tiêu chí “mọi request phải mất đúng 200 mili giây”. Hạ tầng có nhiễu; điều cần điều tra là khác biệt có hệ thống có thể khai thác. Mặt khác, việc gọi một hàm băm giả ở nhánh không tìm thấy tài khoản không tự chứng minh toàn bộ endpoint đã hết rò rỉ thời gian.
+Do not use a rule like "every request must take exactly 200 milliseconds." Infrastructure has noise; what needs investigation is systematic exploitable differences. Conversely, calling a dummy hash on the account-not-found branch does not prove the entire endpoint is free of timing leaks.
 
-Thông báo lỗi cụ thể vẫn có chỗ dùng sau khi đã xác minh người dùng và trong kênh hỗ trợ được kiểm soát. Nhóm thiết kế cần ghi rõ ai được xem thông tin nào thay vì áp dụng một câu thông báo duy nhất cho mọi ngữ cảnh.
+Specific error messages still have a place after user verification and within controlled support channels. The design team should specify who sees what information instead of applying one message to every context.
 
-## 5. Chống thử sai và tấn công tự động
+## 5. Defending Against Brute Force and Automated Attacks
 
-Một hệ thống phải đối diện nhiều kiểu thử đăng nhập: thử nhiều mật khẩu cho một tài khoản, thử một mật khẩu trên nhiều tài khoản hoặc sử dụng các cặp thông tin đã bị lộ ở nơi khác. Chính sách chỉ chặn một IP dễ bỏ sót tấn công phân tán và có thể ảnh hưởng nhiều người dùng cùng NAT.
+Systems face multiple login attack styles: trying many passwords on one account, trying one password across many accounts, or using credential pairs leaked elsewhere. Policies that only block a single IP easily miss distributed attacks and can affect many users behind shared NAT.
 
-OWASP Credential Stuffing Prevention Cheat Sheet nhấn mạnh MFA, phòng thủ nhiều lớp và đo hiệu quả của từng lớp. Tín hiệu như thiết bị, IP và hành vi có thể hỗ trợ quyết định, nhưng không nên xem một dấu hiệu đơn lẻ là bằng chứng chắc chắn về danh tính. [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
+The OWASP Credential Stuffing Prevention Cheat Sheet emphasizes MFA, defense in depth, and measuring each layer's effectiveness. Signals like device, IP, and behavior can inform decisions, yet a single signal should not be treated as definitive proof of identity. [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
 
-Với Atlas, một thiết kế minh họa có thể kết hợp:
+For Atlas, an illustrative design might combine:
 
-- Hạn chế thử sai theo tài khoản trong phạm vi tenant được hệ thống xác định đáng tin cậy.
-- Giới hạn lưu lượng theo nguồn và quan sát trên nhiều tài khoản.
-- Tăng mức thử thách khi có tín hiệu rủi ro.
-- Kiểm tra hiện tượng tấn công khiến hàng loạt người dùng bị khóa.
-- Bảo vệ đồng thời endpoint mật khẩu, MFA và yêu cầu khôi phục.
+- Per-account attempt throttling scoped to a system-trusted tenant boundary.
+- Source-based rate limiting and cross-account observation.
+- Increasing challenge friction when risk signals appear.
+- Monitoring for attacks causing mass user lockouts.
+- Simultaneously protecting password, MFA, and recovery endpoints.
 
-Các ngưỡng phải được hiệu chỉnh bằng tải thực tế và nguy cơ chấp nhận được. Những thông số như số lần sai, cửa sổ quan sát, thời gian trì hoãn và điều kiện gỡ khóa phải có chủ sở hữu và phiên bản cấu hình.
+Thresholds must be tuned using real traffic and acceptable risk. Parameters such as failure counts, observation windows, delays, and unlock conditions must have owners and versioned configurations.
 
-Ca kiểm thử quan trọng của Atlas là giữ nguyên một tài khoản nhưng thay nguồn request, rồi giữ nguyên nguồn nhưng đổi nhiều tài khoản. Chạy qua hai node để xem bộ đếm có nhất quán. Dùng tài khoản đối chứng để đo ảnh hưởng tới người dùng hợp lệ.
+A key test case for Atlas is holding one account constant while rotating request sources, then holding the source constant while rotating multiple accounts. Run across two nodes to verify counter consistency. Use control accounts to measure impact on legitimate users.
 
-CAPTCHA có thể làm tăng chi phí tự động hóa, nhưng không nên được dùng làm bằng chứng duy nhất rằng credential stuffing đã được giải quyết. Cũng cần kiểm tra khả năng tiếp cận và lộ trình hỗ trợ khi người dùng không thể hoàn thành thử thách.
+CAPTCHA can raise automation costs, yet should not be treated as sole evidence that credential stuffing is solved. Also verify accessibility and support fallbacks when users cannot complete challenges.
 
-## 6. MFA phải được bảo vệ trong toàn bộ vòng đời
+## 6. MFA Must Be Protected Across Its Full Lifecycle
 
-### 6.1. Trạng thái chờ MFA không phải phiên đầy đủ
+### 6.1. Pending-MFA State Is Not a Full Session
 
-Giả sử Atlas yêu cầu mật khẩu rồi đến yếu tố thứ hai. Sau khi mật khẩu đúng, server chỉ cấp một ngữ cảnh tạm đủ để hoàn thành thử thách; ngữ cảnh đó không được mang quyền nghiệp vụ của phiên đăng nhập hoàn chỉnh.
+Suppose Atlas requires a password followed by a second factor. Once the password is correct, the server only issues a temporary context sufficient to complete the challenge; that context must not carry business permissions of a full authenticated session.
 
 ```mermaid
 flowchart LR
-    A["Chưa xác thực"] --> B["Mật khẩu đúng"]
-    B --> C["Chờ hoàn thành MFA"]
-    C --> D["Phiên xác thực đầy đủ"]
-    D --> E["Xác thực lại khi hành động yêu cầu"]
+    A["Unauthenticated"] --> B["Valid password"]
+    B --> C["Pending MFA completion"]
+    C --> D["Full authenticated session"]
+    D --> E["Re-authenticate when action requires"]
 ```
 
-Đây là mô hình của ví dụ, không áp đặt mật khẩu là bước bắt buộc với passkey hoặc mọi kiến trúc SSO.
+This is an example model; it does not mandate passwords before passkeys or in every SSO architecture.
 
-Kiểm thử bằng cách dừng ở bước chờ MFA rồi gọi thẳng API cấp quyền, tải hồ sơ hoặc tạo phiên khác. Nếu API chỉ kiểm tra “đã tìm thấy user ID” thì UI có yêu cầu MFA cũng không ngăn được đường vòng này.
+Test by stopping at the pending-MFA step and calling privilege-granting, profile-loading, or session-creating APIs directly. If an API only checks "user ID found," requiring MFA in the UI will not stop this bypass.
 
-### 6.2. Đăng ký, thay thế và khôi phục yếu tố
+### 6.2. Enrollment, Replacement, and Recovery of Factors
 
-OWASP phân tích việc mất, khôi phục và thay yếu tố như các đường có thể dẫn tới chiếm tài khoản. Khi thay yếu tố, nên yêu cầu xác thực lại bằng yếu tố đã đăng ký, không chỉ dựa vào phiên đang mở, và thông báo qua kênh phù hợp. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP analyzes factor loss, recovery, and replacement as potential account-takeover vectors. When replacing a factor, require re-authentication using an already-enrolled factor—not merely an active session—and send notifications via an appropriate channel. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Với Atlas, cần có các ca sau:
+For Atlas, include these cases:
 
-- Cookie phiên bị sao chép không đủ để thay phương thức xác thực.
-- Thử thách đăng ký yếu tố của tài khoản A không thể hoàn tất cho B.
-- Một recovery code đã dùng không thể khôi phục lần nữa.
-- Yếu tố đã gỡ không tiếp tục hoàn thành thử thách còn treo trái với chính sách.
-- Đường hỗ trợ không vô hiệu hóa MFA chỉ dựa trên thông tin hồ sơ dễ biết.
+- A copied session cookie is insufficient to replace authentication methods.
+- An enrollment challenge for account A cannot be completed for B.
+- A used recovery code cannot be used again.
+- A removed factor cannot complete a pending challenge against policy.
+- Support channels do not disable MFA solely based on easily known profile details.
 
-MFA cũng có nhiều mức chống chịu. Password cộng một câu hỏi kiến thức không nên được coi là hai yếu tố độc lập. OTP nhập tay vẫn có thể bị chuyển tiếp qua phishing; passkey/FIDO2 có cơ chế chống phishing khác với OTP. Cần chọn phương thức phù hợp với rủi ro và kiểm tra cả đường fallback. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+MFA methods also vary in resilience. Password plus a knowledge question should not count as two independent factors. Manually entered OTPs can still be relayed via phishing; passkeys/FIDO2 offer phishing resistance distinct from OTPs. Select methods fitting the risk and inspect fallback paths as well. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Không suy ra mức assurance chính thức chỉ từ một cờ `mfa=true`. Đánh giá phải dựa vào phương thức đã thực hiện và toàn bộ luồng có thể dẫn đến cùng tài khoản.
+Do not infer a formal assurance level solely from an `mfa=true` flag. Evaluation must consider the method executed and every path leading to the same account.
 
-## 7. Khôi phục tài khoản là một đường xác thực
+## 7. Account Recovery Is an Authentication Path
 
-Trong luồng quên mật khẩu, OWASP khuyến nghị phản hồi nhất quán, token ngẫu nhiên đủ mạnh, lưu an toàn, có hạn dùng và dùng một lần. Chỉ một yêu cầu khôi phục chưa được xác minh không được tự làm thay đổi tài khoản. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+For forgot-password flows, OWASP recommends consistent responses, sufficiently strong random tokens, secure storage, expiration limits, and single-use consumption. An unverified recovery request alone must never alter the account. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Ví dụ: Atlas gửi một liên kết khôi phục tới email đã đăng ký. Token phải được ràng buộc với tài khoản và mục đích khôi phục cụ thể, không phải là một bằng chứng dùng cho mọi hành động nhạy cảm.
+Example: Atlas sends a recovery link to the registered email. The token must be bound to the specific account and recovery purpose, not serve as universal proof for any sensitive action.
 
-Ma trận kiểm thử được thiết kế cho ví dụ:
+Test matrix designed for the example:
 
-| Ca | Dữ liệu thử | Kết quả cần quan sát |
+| Case | Test Input | Outcome to Observe |
 |---|---|---|
-| Khôi phục bình thường | Token hợp lệ của A | A đặt mật khẩu mới theo quy trình |
-| Dùng sai tài khoản | Token A, yêu cầu nhắm B | B không bị đổi mật khẩu |
-| Phát lại | Token đã dùng thành công | Không đổi mật khẩu thêm lần nữa |
-| Hết hạn | Token ngoài khoảng chấp nhận | Yêu cầu bị từ chối |
-| Đồng thời | Hai lần sử dụng cùng token | Không có hai lần tiêu thụ thành công |
-| Spam yêu cầu | Gửi nhiều yêu cầu cho A | Có kiểm soát lạm dụng, không làm A mất quyền truy cập chỉ vì yêu cầu chưa xác minh |
-| Sai đường liên kết | Đầu vào cố thay host liên kết | Liên kết không bị gửi tới miền do người yêu cầu tùy chọn |
+| Normal recovery | Valid token for A | A sets a new password per workflow |
+| Wrong account | Token A, request targeting B | B's password is not changed |
+| Replay | Already-consumed token | Password is not changed a second time |
+| Expired | Token past valid window | Request is rejected |
+| Concurrency | Two simultaneous uses of the same token | No two successful consumptions |
+| Request spam | Flood requests for A | Abuse controls apply without locking A out solely from unverified requests |
+| Link host tampering | Input attempting to alter link host | Link is not sent pointing to a requester-chosen domain |
 
-Kiểm tra cả việc gửi thông báo sau thay đổi và chính sách xử lý phiên đang tồn tại. Không tự đăng nhập người dùng chỉ vì họ đã đặt mật khẩu mới nếu thiết kế yêu cầu quay lại luồng đăng nhập thông thường. [OWASP Forgot Password Cheat Sheet — User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+Also check post-change notifications and active-session handling policies. Do not automatically log users in just because they set a new password if the design requires returning to the standard sign-in flow. [OWASP Forgot Password Cheat Sheet — User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-Đối với tài khoản SSO, phải xác định Atlas có thực sự sở hữu mật khẩu hay không. Nếu mật khẩu thuộc IdP, nút khôi phục của Atlas không được vô tình tạo một mật khẩu cục bộ trở thành đường vào bỏ qua chính sách của doanh nghiệp.
+For SSO accounts, determine whether Atlas actually owns a password. If the IdP owns passwords, Atlas's recovery button must not inadvertently create a local password that becomes a backdoor bypassing enterprise policy.
 
-## 8. Phiên, xác thực lại và hành động nhạy cảm
+## 8. Sessions, Re-Authentication, and Sensitive Actions
 
-### 8.1. Giữ liên tục ranh giới xác thực
+### 8.1. Maintaining Continuous Authentication Boundaries
 
-Đăng nhập thành công chuyển việc chứng minh danh tính ban đầu thành một phiên dùng cho các request sau. Vì thế, thiết kế cookie và vòng đời phiên là một phần của bảo vệ xác thực, không chỉ là chi tiết giao diện.
+Successful sign-in converts initial identity proof into a session used for subsequent requests. Therefore, cookie design and session lifecycles are part of authentication security, not mere UI details.
 
-Với phiên cookie, cần cấu hình `Secure`, `HttpOnly` và chính sách `SameSite` phù hợp luồng ứng dụng; tái tạo định danh phiên khi chuyển trạng thái đặc quyền, đồng thời quản lý hết hạn và kết thúc phiên phía server. `SameSite` không thay thế toàn bộ thiết kế chống CSRF. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+For cookie sessions, configure `Secure`, `HttpOnly`, and a `SameSite` policy fitting the application flow; regenerate session IDs upon privilege state changes, and enforce server-side expiration and termination. `SameSite` does not replace full CSRF protections. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Với Atlas có đăng nhập liên kết, cần thử callback SSO thực tế trước khi chọn cookie policy. Một cấu hình chặt trên giấy nhưng làm luồng callback không hoạt động có thể khiến nhóm vận hành mở một ngoại lệ thiếu kiểm soát.
+For Atlas with federated sign-in, test actual SSO callbacks before locking in cookie policies. A policy strict on paper that breaks callback flows can tempt operations into opening an uncontrolled exception.
 
-Các ca nên bao gồm sử dụng lại định danh phiên trước đăng nhập, sau logout, sau nâng quyền và trên node khác. Nếu session store hoặc cache có độ trễ, kỳ vọng phải được mô tả bằng hợp đồng hiệu lực rõ ràng.
+Test cases should include reusing session IDs before login, after logout, after privilege elevation, and across different nodes. If a session store or cache has propagation lag, expectations must be stated in a clear validity contract.
 
-### 8.2. Xác thực lại không đồng nghĩa cấp thêm quyền
+### 8.2. Re-Authentication Does Not Grant Extra Permissions
 
-Trong Atlas, thay email khôi phục, thay MFA và cấp đặc quyền là ba hành động cần đánh giá độ mới và phương thức xác thực. Có thể yêu cầu người dùng chứng minh lại bằng authenticator đã gắn với tài khoản thay vì chỉ tin cookie phiên cũ.
+In Atlas, changing recovery email, changing MFA, and granting privileges are three actions requiring checks on authentication recency and method. Users can be required to re-verify with a bound authenticator rather than trusting an old session cookie.
 
-Nhưng chứng minh lại danh tính không tự cấp quyền quản trị. Server vẫn phải kiểm tra người đó có quyền thực hiện hành động trên tài nguyên và tenant mục tiêu hay không.
+Yet re-proving identity does not automatically grant administrative permissions. The server must still verify the user is authorized to perform the action on the target resource and tenant.
 
-Một ca kiểm thử hữu ích là dùng tài khoản nhân viên đã xác thực rất mới để gọi API chỉ dành cho quản trị viên. Nếu request được chấp nhận chỉ vì “MFA vừa thành công”, hệ thống đã nhầm assurance với authorization.
+A useful test case is using an ordinary employee account that just authenticated very recently to call an admin-only API. If the request succeeds just because "MFA just succeeded," the system has confused assurance with authorization.
 
-## 9. SSO không loại bỏ trách nhiệm xác minh
+## 9. SSO Does Not Eliminate Verification Responsibilities
 
-OIDC là lớp danh tính trên OAuth 2.0. Ứng dụng sử dụng kết quả xác thực phải kiểm tra ID Token theo giao thức, gồm các ràng buộc issuer, audience, chữ ký, thời hạn và nonce khi áp dụng. Cặp `iss` và `sub` cung cấp ngữ cảnh định danh; email không phải khóa định danh ổn định để tự động ghép mọi tài khoản. [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+OIDC is an identity layer atop OAuth 2.0. Applications consuming authentication results must validate the ID Token per the protocol, including issuer, audience, signature, expiration, and nonce constraints where applicable. The `iss` and `sub` pair provides identity context; email is not a stable identifier key for automatically merging accounts. [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Trong Atlas, nhóm cần xác định từng tenant được phép tin IdP nào và ánh xạ danh tính ngoài vào tài khoản nội bộ ra sao. Không lấy issuer hoặc tenant do client tùy chọn làm căn cứ duy nhất để cấp quyền.
+In Atlas, the team must specify which IdPs each tenant is allowed to trust and how external identities map to internal accounts. Never use an arbitrary client-supplied issuer or tenant as the sole basis for granting access.
 
-Các tình huống đánh giá:
+Evaluation scenarios:
 
-1. ID Token của client khác được gửi tới Atlas.
-2. Token từ một IdP không nằm trong cấu hình tin cậy của tenant.
-3. Hai IdP cấp cùng giá trị `sub` nhưng thuộc hai danh tính khác nhau.
-4. Một email giống tài khoản hiện có được dùng để yêu cầu liên kết.
-5. Danh tính đã gỡ liên kết được dùng lại để đăng nhập.
+1. An ID Token from another client is sent to Atlas.
+2. A token from an IdP not in the tenant's trust configuration.
+3. Two IdPs issue the same `sub` value belonging to two different identities.
+4. An email matching an existing account is used to request linking.
+5. An unlinked identity is reused to sign in.
 
-Ứng dụng nên có quy trình liên kết danh tính có chủ đích: xác minh tài khoản hiện tại và danh tính sắp thêm, gắn giao dịch với đúng phiên, rồi lưu quan hệ. Chi tiết bảo vệ callback phải theo thư viện và giao thức được sử dụng, không tự ghép luồng từ các đoạn mã rời rạc.
+Applications should have deliberate identity-linking workflows: verify the current account and the identity being added, bind the transaction to the right session, then store the link. Callback protection details must follow the libraries and protocols used rather than stitching together fragmented code snippets.
 
-Nếu dùng SAML hoặc chứng chỉ client, cần bộ kiểm chứng riêng cho cơ chế ấy. Việc một phương thức đạt kiểm thử không chứng minh phương thức dự phòng cũng đạt.
+If SAML or client certificates are used, dedicated verification suites are needed for those mechanisms. One method passing tests does not prove a fallback method passes as well.
 
-## 10. Từ khuyến nghị đến hồ sơ assurance
+## 10. From Recommendations to Assurance Documentation
 
-### 10.1. Mỗi kết luận cần nguồn, phạm vi và bằng chứng
+### 10.1. Every Conclusion Needs a Source, Scope, and Evidence
 
-Một bản ghi kiểm soát của Atlas có thể được tổ chức như sau:
+An Atlas control record can be structured as follows:
 
 ```yaml
 control:
   id: ATLAS-AUTH-07
-  objective: Ngăn chiếm tài khoản bằng cách thay yếu tố MFA từ phiên bị đánh cắp
+  objective: Prevent account takeover via MFA factor replacement from a stolen session
   source:
     document: OWASP Multifactor Authentication Cheat Sheet
     section: Changing MFA Factors
@@ -230,17 +230,17 @@ control:
   conclusion: pending-review
 ```
 
-Các mã và tên test là ví dụ. Trường `pending-review` nhắc rằng có triển khai hoặc có tên test chưa phải đã được đánh giá. Khi kết luận, cần liên kết tới kết quả chạy thật và phiên bản đang được xem xét.
+IDs and test names are illustrative. The `pending-review` field is a reminder that having an implementation or test names does not mean it has been evaluated. When concluding, link to actual test runs and the version under review.
 
-Đối với kiểm soát do IdP thực hiện, bằng chứng có thể là policy export, cấu hình tenant và ca đăng nhập thực tế. Ứng dụng vẫn cần bằng chứng rằng nó không có đường cục bộ bỏ qua chính sách đó.
+For controls enforced by the IdP, evidence may include policy exports, tenant settings, and live sign-in tests. The application still needs evidence that it has no local paths bypassing that policy.
 
-Nếu có ngoại lệ, ghi rõ rủi ro, phạm vi, người chấp nhận, biện pháp thay thế và thời điểm xem lại. Một dòng “legacy nên bỏ qua” không giúp người đánh giá hiểu hệ quả.
+If exceptions exist, document the risk, scope, approver, compensating controls, and review date. A note saying "legacy so skip" does not help reviewers understand the consequences.
 
-### 10.2. Log phục vụ phát hiện và điều tra
+### 10.2. Logs for Detection and Investigation
 
-OWASP Logging Cheat Sheet hướng dẫn lựa chọn sự kiện theo mục đích an ninh và vận hành, bảo vệ dữ liệu ghi nhận, và tránh biến log thành nơi lộ bí mật. Với xác thực, cần liên hệ được sự kiện, chủ thể, kết quả và ngữ cảnh phù hợp. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+The OWASP Logging Cheat Sheet guides selecting events for security and operational goals, protecting logged data, and avoiding turning logs into secret leaks. For authentication, correlate events, subjects, outcomes, and appropriate context. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Ví dụ sự kiện Atlas:
+Example Atlas event:
 
 ```json
 {
@@ -253,22 +253,22 @@ Ví dụ sự kiện Atlas:
 }
 ```
 
-Mã lý do nội bộ giúp điều tra nhưng không bắt buộc phải xuất hiện trong response công khai. Không ghi mật khẩu, OTP, recovery code, session cookie hoặc token đầy đủ. Quyền đọc và thời hạn giữ log cũng cần phù hợp với mục đích sử dụng và mức nhạy cảm.
+Internal reason codes aid investigation without needing to appear in public responses. Never log passwords, OTPs, recovery codes, session cookies, or full tokens. Read permissions and log retention must also match purpose and sensitivity.
 
-Hãy kiểm tra cảnh báo bằng diễn tập có kiểm soát. Có bản ghi trong hệ thống log chưa đủ để chứng minh đội vận hành nhận biết, xử lý và khôi phục được khi xảy ra sự cố.
+Verify alerts through controlled drills. Having records in a logging system is insufficient to prove operations can detect, respond, and recover during an incident.
 
-## 11. Bài thực hành tổng hợp
+## 11. Capstone Exercise
 
-Với Atlas, hãy chọn hai đường xác thực chính và một đường khôi phục để thực hiện bài tập:
+For Atlas, pick two primary authentication paths and one recovery path to complete this exercise:
 
-1. Vẽ các trạng thái từ chưa xác thực tới phiên đầy đủ và liệt kê API được phép ở từng trạng thái.
-2. Chọn kiểm soát phù hợp từ Authentication Cheat Sheet và các tài liệu chuyên đề mà nó liên kết.
-3. Ghi rõ phần IdP chịu trách nhiệm và phần ứng dụng phải thực thi.
-4. Với mỗi kiểm soát, viết một ca bị từ chối và một ca hợp lệ được chấp nhận.
-5. Thêm ca đường vòng: API cũ, callback khác, node khác hoặc hỗ trợ khôi phục.
-6. Thu thập kết quả theo cùng phiên bản cấu hình, che bí mật và mô tả giới hạn kiểm chứng.
-7. Ghi nhận lỗi hoặc ngoại lệ còn lại với người chịu trách nhiệm xử lý.
+1. Diagram the states from unauthenticated to full session and list APIs permitted in each state.
+2. Select applicable controls from the Authentication Cheat Sheet and linked specialized cheat sheets.
+3. Explicitly list what the IdP is responsible for and what the application must enforce.
+4. For each control, write one denied test case and one valid accepted case.
+5. Add bypass cases: legacy APIs, alternate callbacks, other nodes, or support recovery.
+6. Collect results under the same configuration version, redact secrets, and state verification boundaries.
+7. Record remaining bugs or exceptions with assigned owners.
 
-Ví dụ kết luận có thể kiểm chứng: “Trong bản triển khai được thử, endpoint thay MFA từ chối phiên thiếu xác thực lại; luồng hợp lệ vẫn thành công và có thông báo. Chưa kiểm chứng quy trình thay MFA qua hỗ trợ”. Kết luận này hữu ích hơn một nhãn “đã tuân thủ OWASP” không nêu phạm vi.
+Example verifiable conclusion: "In the tested deployment, the MFA change endpoint rejects sessions lacking re-authentication; the valid flow succeeds and sends a notification. MFA changes via support were not verified." This conclusion is far more useful than an unscoped "OWASP compliant" label.
 
-Khi áp dụng lại bài học, đọc phiên bản trực tuyến của nguồn và ghi thời điểm đối chiếu. Các ngưỡng, phương thức và ràng buộc cần được quản lý như quyết định thiết kế có phiên bản, để thay đổi trong thư viện hoặc chính sách không làm bằng chứng cũ bị hiểu thành bảo đảm cho hệ thống mới.
+When applying this lesson later, consult online source versions and record the verification date. Thresholds, methods, and constraints should be managed as versioned design decisions so library or policy changes do not turn old evidence into false assurance for a new system.

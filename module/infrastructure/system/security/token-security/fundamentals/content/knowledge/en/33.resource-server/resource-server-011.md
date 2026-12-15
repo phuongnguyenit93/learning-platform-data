@@ -1,14 +1,14 @@
-# Stateless resource server
+# Stateless Resource Server
 
-## 1. Stateless resource server là gì?
+## 1. What Is a Stateless Resource Server?
 
-**Resource Server (RS)** trong OAuth 2.0 là ứng dụng hoặc API bảo vệ dữ liệu, chỉ cho phép truy cập khi request đáp ứng điều kiện xác thực và phân quyền. **Stateless resource server** là cách thiết kế RS mà **thông tin xác thực của một request không phụ thuộc vào phiên đăng nhập được lưu tại RS từ các request trước**. Mỗi request tới tài nguyên bảo vệ phải cung cấp credential phù hợp, thường là **access token**, và được RS đánh giá độc lập.
+In OAuth 2.0, a **Resource Server (RS)** is an application or API that protects data and allows access only when a request satisfies authentication and authorization rules. A **stateless resource server** is an RS design in which **authenticating a request does not depend on a login session stored at the RS from prior requests**. Each request to a protected resource must present appropriate credentials—typically an **access token**—and is evaluated independently by the RS.
 
-Trong module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, cách thiết kế này gắn trực tiếp với mô hình tin cậy và vòng đời token: Authorization Server (AS) phát hành token; OAuth client trình token; Resource Server kiểm tra tính hợp lệ, `issuer`, `audience`, thời gian, `scope` và quyền trên đối tượng dữ liệu; các thành phần khác xử lý làm mới, hết hạn và thu hồi token.
+Within the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, this design connects directly to the trust model and token lifecycle: the Authorization Server (AS) issues tokens; the OAuth client presents tokens; the Resource Server validates token validity, `issuer`, `audience`, timestamps, `scope`, and data-object permissions; and other components handle refresh, expiration, and revocation.
 
-**Stateless không có nghĩa là toàn hệ thống không lưu bất kỳ trạng thái nào.** Cơ sở dữ liệu nghiệp vụ, bộ nhớ đệm khóa công khai, nhật ký giám sát, rate limiter, danh sách thu hồi và cơ chế chống phát lại vẫn có thể lưu trạng thái. Điều *stateless* ở đây là RS không cần giữ **phiên xác thực riêng theo người dùng giữa hai request** để xác định ai đang gọi API.
+**Stateless does not mean the entire system holds no state anywhere.** Business databases, public-key caches, audit logs, rate limiters, revocation lists, and replay-protection mechanisms can all maintain state. What is *stateless* here is that the RS does not need to hold a **per-user authentication session across requests** to know who is calling the API.
 
-Hình dung hai lần gọi:
+Consider two requests:
 
 ```http
 GET /api/orders/123 HTTP/1.1
@@ -22,18 +22,18 @@ Host: api.example.test
 Authorization: Bearer <ACCESS_TOKEN>
 ```
 
-Mỗi lần gọi đều có header `Authorization`, dù client đang sử dụng cùng một access token còn hiệu lực. RS xác minh và tạo ngữ cảnh bảo mật **cho request đó**; lần gọi sau có thể đến một instance RS khác mà không cần chuyển một `HttpSession` từ instance trước. `<ACCESS_TOKEN>` chỉ là placeholder, không phải token thật.
+Each request includes the `Authorization` header, even when the client reuses the same still-valid access token. The RS validates the token and builds a security context **for that request**; the subsequent request can land on a different RS instance without migrating an `HttpSession` from the previous instance. `<ACCESS_TOKEN>` is a placeholder only, not a real token.
 
-> **Điểm mấu chốt:** Không tạo session tại RS khác với việc bỏ qua xác thực. Với API stateless, *mỗi request cần được xác thực và phân quyền đúng*. Việc dùng lại một access token hợp lệ trên nhiều request là bình thường; điều đó không chứng minh token chưa bị đánh cắp.
+> **Key takeaway:** Not creating sessions at the RS is not the same as skipping authentication. In a stateless API, *every request must be properly authenticated and authorized*. Reusing a valid access token across multiple requests is normal; doing so does not prove the token has not been stolen.
 
-## 2. Mô hình tin cậy: các thành phần giữ trách nhiệm gì?
+## 2. Trust Model: Component Responsibilities
 
-| Thành phần | Trách nhiệm chính | Trạng thái thường có |
+| Component | Primary responsibility | Typical state held |
 | --- | --- | --- |
-| **Authorization Server (AS)** | Xác thực người dùng/client; cấp access token, refresh token, quản lý phiên/ủy quyền và thu hồi khi có hỗ trợ | Phiên đăng nhập, grant, refresh token, khóa ký, trạng thái thu hồi |
-| **Client** | Sở hữu authorization grant, nhận access token và gửi tới API; lưu token phù hợp môi trường | Cookie phiên client, access token, có thể cả refresh token |
-| **Resource Server stateless** | Nhận request, kiểm tra access token, xác định principal và quyền rồi xử lý nghiệp vụ | Không cần session xác thực theo từng người dùng; có thể có JWKS cache, introspection cache, audit và dữ liệu nghiệp vụ |
-| **API gateway/reverse proxy** | Chuyển request, bảo vệ kết nối, có thể lọc traffic hoặc làm một phần xác thực theo kiến trúc | Cấu hình routing, rate limit, cache; phải đồng nhất cách xử lý `Authorization` |
+| **Authorization Server (AS)** | Authenticates users/clients; issues access and refresh tokens, manages sessions/grants, and supports revocation where implemented | Login sessions, grants, refresh tokens, signing keys, revocation state |
+| **Client** | Holds the authorization grant, obtains access tokens, and sends them to the API; stores tokens appropriately for its environment | Client session cookies, access tokens, potentially refresh tokens |
+| **Stateless Resource Server** | Receives requests, verifies access tokens, resolves principal and permissions, and executes business logic | No per-user auth session needed; may hold JWKS cache, introspection cache, audit logs, and business data |
+| **API gateway / reverse proxy** | Routes requests, terminates/protects connections, optionally filters traffic or performs part of auth per architecture | Routing config, rate limits, caches; must handle `Authorization` consistently |
 
 ```mermaid
 sequenceDiagram
@@ -41,67 +41,67 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS1 as Resource Server A
     participant RS2 as Resource Server B
-    C->>AS: OAuth 2.0/OIDC flow hợp lệ
+    C->>AS: Valid OAuth 2.0/OIDC flow
     AS-->>C: Access token
     C->>RS1: GET /orders/123 + Bearer access token
-    Note over RS1: Độc lập kiểm token, audience, scope và quyền dữ liệu
-    RS1-->>C: 200 hoặc lỗi phù hợp
-    C->>RS2: GET /orders/124 + cùng access token
-    Note over RS2: Kiểm token và quyền lần nữa, không cần phiên RS1
-    RS2-->>C: 200 hoặc lỗi phù hợp
+    Note over RS1: Independently verify token, audience, scope, and data permissions
+    RS1-->>C: 200 or appropriate error
+    C->>RS2: GET /orders/124 + same access token
+    Note over RS2: Verify token and permissions again; no RS1 session needed
+    RS2-->>C: 200 or appropriate error
 ```
 
-Kết nối giữa các bên phải được bảo vệ bằng TLS. Trường `Authorization: Bearer …` là cách phổ biến để client trình **access token** (RFC 6750). **Refresh token** được dùng ở token endpoint để xin token mới; **ID token** của OpenID Connect dùng để client xử lý kết quả xác thực và không được dùng thay access token để gọi Resource Server.
+Connections between parties must be protected with TLS. The `Authorization: Bearer …` header is the standard way for clients to present an **access token** (RFC 6750). **Refresh tokens** are used at the token endpoint to obtain new tokens; OpenID Connect **ID tokens** convey authentication results to the client and must not be substituted for access tokens when calling a Resource Server.
 
-## 3. Stateless đối chiếu với session-based resource server
+## 3. Stateless vs. Session-Based Resource Server
 
-| Tiêu chí | RS dùng session tại server | Stateless RS theo request |
+| Criterion | Server-side session RS | Request-level stateless RS |
 | --- | --- | --- |
-| Credential ở request | Có thể là cookie chứa session ID | Thường là `Authorization: Bearer <access_token>` |
-| Nơi lưu identity giữa các request | Session store của RS | Không cần lưu identity của client giữa các request |
-| Mỗi request xác thực bằng gì? | Tra session ID để lấy ngữ cảnh | Xác minh access token hoặc tra cứu trạng thái token qua AS |
-| Khả năng mở rộng | Cần shared session store, sticky session hoặc cơ chế tương đương | Instance có thể tự xử lý request, miễn có cấu hình/nguồn tin cậy tương đương |
-| Thu hồi | Xóa session thường có hiệu lực ngay với store nhất quán | Tùy JWT/opaque, TTL, introspection, denylist hoặc cơ chế thu hồi |
-| Rủi ro khi credential bị lấy | Session ID có thể bị lạm dụng | Bearer token có thể bị replay trong thời hạn còn hiệu lực |
-| CSRF | Cần phòng vệ đặc biệt với cookie tự gửi | API chỉ dùng bearer header thường ít chịu CSRF cổ điển hơn; nếu còn cookie tự đính kèm vẫn phải xét CSRF |
+| Credential on request | May be a cookie containing a session ID | Usually `Authorization: Bearer <access_token>` |
+| Where identity is stored between requests | The RS's session store | No need to store client identity across requests |
+| How each request authenticates | Look up session ID to retrieve context | Verify the access token or query token state via the AS |
+| Scalability | Needs a shared session store, sticky sessions, or equivalent | Any instance can handle the request independently, given matching trusted config |
+| Revocation | Deleting the session usually takes effect immediately with a consistent store | Depends on JWT/opaque, TTL, introspection, denylists, or revocation mechanisms |
+| Risk if credential is stolen | Session ID can be abused | Bearer token can be replayed while still valid |
+| CSRF | Needs special defense for auto-sent cookies | Header-only bearer APIs face less classic CSRF risk; if auto-sent cookies remain, CSRF still applies |
 
-**Không đồng nhất "JWT" với "stateless".** JWT được ký giúp RS có thể xác minh tại chỗ mà không hỏi AS cho mỗi request, nhưng RS vẫn có thể xây session và trở thành stateful. Ngược lại, RS có thể **không giữ session xác thực** dù dùng **opaque token** và gọi introspection cho mỗi request. Khi đó RS stateless đối với user session, nhưng toàn bộ quyết định xác thực vẫn phụ thuộc vào trạng thái bên AS.
+**Do not equate "JWT" with "stateless."** Signed JWTs let an RS verify locally without querying the AS on each request, yet an RS could still create a server session and become stateful. Conversely, an RS can **keep no authentication session** even while using **opaque tokens** and calling introspection on every request. In that case, the RS is stateless with respect to user sessions, even though token-validity state lives at the AS.
 
-Một thiết kế thường thấy là **hybrid**: JWT xác minh offline, nhưng RS kiểm tra thêm quyền dữ liệu ở database, version của phiên hoặc danh sách token bị thu hồi. Lớp trạng thái bổ sung này có chi phí, song không tự biến thiết kế thành một ứng dụng dùng server-side `HttpSession` cho mọi người dùng.
+A common pattern is **hybrid**: offline JWT verification combined with RS checks against a database for data permissions, session versions, or a revocation list. That extra state layer adds cost, yet does not turn the design into an application using server-side `HttpSession` for every user.
 
-## 4. Chu trình xử lý request độc lập
+## 4. Independent Request Processing Cycle
 
-Đối với tài nguyên cần xác thực, RS nên xử lý mỗi request theo cùng quy trình:
+For protected resources, the RS should process every request through the same pipeline:
 
 ```mermaid
 flowchart TD
-    A[Client gửi HTTPS request] --> B[Đọc Authorization header]
-    B --> C{Access token có mặt và đúng scheme?}
-    C -->|Không| D[401 + WWW-Authenticate hoặc lỗi cấu trúc phù hợp]
-    C -->|Có| E{JWT verify hay opaque introspection hợp lệ?}
-    E -->|Không| F[401 invalid_token]
-    E -->|Có| G{Issuer, audience, thời hạn, token type hợp lệ?}
-    G -->|Không| F
-    G -->|Có| H{Scope và quyền đối tượng cho phép?}
-    H -->|Không| I[403 insufficient_scope / forbidden]
-    H -->|Có| J[Tạo SecurityContext chỉ trong request]
-    J --> K[Xử lý nghiệp vụ và trả response]
+    A[Client sends HTTPS request] --> B[Read Authorization header]
+    B --> C{Access token present and valid scheme?}
+    C -->|No| D[401 + WWW-Authenticate or appropriate syntax error]
+    C -->|Yes| E{JWT verification or opaque introspection valid?}
+    E -->|No| F[401 invalid_token]
+    E -->|Yes| G{Issuer, audience, timestamps, and token type valid?}
+    G -->|No| F
+    G -->|Yes| H{Scope and object permissions allow?}
+    H -->|No| I[403 insufficient_scope / forbidden]
+    H -->|Yes| J[Create request-scoped SecurityContext only]
+    J --> K[Execute business logic and return response]
 ```
 
-Điều kiện cụ thể:
+Specific conditions:
 
-1. **Đọc token an toàn:** Kiểm tra trường `Authorization`, scheme và cấu trúc hợp lệ. Không dùng `replace("Bearer", "")` mù quáng, không tự đổi hoa/thường token, không chấp nhận header trùng/mơ hồ.
-2. **Xác thực token:** Với JWT, kiểm chữ ký bằng khóa và thuật toán tin cậy; với opaque token, kiểm qua cơ chế AS hỗ trợ như RFC 7662. Không coi việc Base64URL decode JWT là bước xác minh.
-3. **Kiểm tra claims/ràng buộc:** `iss`, `aud`, `exp`, `nbf`, định dạng token dành cho API, mức sai lệch đồng hồ cho phép và những điều kiện theo hợp đồng với AS.
-4. **Đánh giá scope/quyền:** Ví dụ `scope=orders:read` cho phép đọc đơn hàng, nhưng RS vẫn phải kiểm tra đơn cụ thể có thuộc người dùng hoặc tổ chức được phép truy cập hay không.
-5. **Tạo ngữ cảnh request:** Principal/authorities đã xác thực được dùng trong xử lý controller/service, rồi không lưu thành phiên đăng nhập của RS.
-6. **Gửi kết quả:** Không phản hồi token thô, không đưa token vào log hoặc URL. Dữ liệu nhạy cảm nên có chính sách HTTP cache phù hợp, ví dụ `Cache-Control: no-store` khi cần.
+1. **Read the token safely:** Validate the `Authorization` field, scheme, and syntax. Never blindly call `replace("Bearer", "")`, alter token casing, or accept duplicate/ambiguous headers.
+2. **Verify the token:** For JWTs, check the signature with trusted keys and allowed algorithms; for opaque tokens, check via an AS-supported mechanism such as RFC 7662. Never treat Base64URL-decoding a JWT as verification.
+3. **Validate claims/constraints:** `iss`, `aud`, `exp`, `nbf`, API-appropriate token format, bounded clock skew, and contract-specific rules with the AS.
+4. **Evaluate scopes/permissions:** For instance, `scope=orders:read` permits reading orders, yet the RS must still verify whether the specific order belongs to an allowed user or organization.
+5. **Create request context:** The verified principal and authorities are used during controller/service execution and are not persisted as an RS login session.
+6. **Return the response:** Never echo raw tokens or place tokens in logs or URLs. Sensitive responses should carry appropriate HTTP caching headers, such as `Cache-Control: no-store` where needed.
 
-Trạng thái hiện tại của request cần **không tin cậy mặc định**. Nếu chỉ đọc `sub`, `role` hay `tenant_id` từ payload JWT chưa được xác minh, attacker có thể tự tạo chuỗi giả để mạo danh. Nếu API nhận `X-User-Id` từ internet rồi coi đó là danh tính, thiết kế stateless cũng không an toàn.
+Incoming request state must be **untrusted by default**. Reading `sub`, `role`, or `tenant_id` from an unverified JWT payload lets attackers forge values to impersonate others. Likewise, trusting an internet-supplied `X-User-Id` header breaks stateless security.
 
-## 5. JWT stateless: ưu điểm và ràng buộc
+## 5. Stateless JWTs: Strengths and Constraints
 
-Một **JWT access token** thường gồm ba đoạn Base64URL tách bởi dấu chấm. RS dùng khóa xác minh, thường được AS công bố qua **JWKS**. Ví dụ payload *minh họa*, không phải JWT hoàn chỉnh:
+A **JWT access token** typically consists of three Base64URL segments separated by dots. The RS uses verification keys, usually published by the AS via **JWKS**. **Illustrative** payload only (not a complete JWT):
 
 ```json
 {
@@ -116,37 +116,37 @@ Một **JWT access token** thường gồm ba đoạn Base64URL tách bởi dấ
 }
 ```
 
-RS không cần truy vấn bảng session để xác thực JWT này, nhưng phải bảo đảm:
+The RS does not query a session table to authenticate this JWT, but must guarantee:
 
-- **Nguồn tin cậy:** Cấu hình trước issuer và JWKS endpoint. Không tùy tiện lấy khóa từ URL/`jku` do token không tin cậy cung cấp.
-- **Chữ ký/thuật toán:** Chỉ cho phép thuật toán phù hợp chính sách; không tự chấp nhận `alg=none` hoặc nhầm khóa bất đối xứng thành khóa HMAC.
-- **`iss` và `aud`:** Token phải do đúng AS cấp, dành cho đúng Resource Server. Access token dành cho API khác phải bị từ chối dù chữ ký hợp lệ.
-- **Thời gian:** Kiểm `exp`, `nbf` (nếu có), đồng hồ của các instance và `iat` theo chính sách. Cho phép clock skew nhỏ, có chủ đích; không bỏ qua hạn dùng.
-- **Loại token:** Không chấp nhận ID token hoặc refresh token như access token. Có thể cần xác minh `typ` hoặc các claims khác theo profile access token mà AS phát hành.
-- **Scope và quyền nghiệp vụ:** Chỉ sử dụng claims đã xác minh, kiểm quyền tại từng endpoint và quyền theo từng đối tượng dữ liệu (object-level authorization).
-- **Độ mới của khóa:** Cache JWKS có TTL phù hợp và cập nhật khi AS luân chuyển khóa. Mất kết nối AS khi cache hết hạn phải được xử lý *fail closed* theo chính sách, không tự chấp nhận token không xác minh được.
+- **Trust anchor:** Preconfigure the issuer and JWKS endpoint. Never fetch keys dynamically from a URL/`jku` provided by an untrusted token.
+- **Signature/algorithm:** Allow only policy-approved algorithms; never accept `alg=none` or confuse asymmetric public keys with HMAC secrets.
+- **`iss` and `aud`:** The token must be issued by the right AS for this exact Resource Server. Access tokens intended for another API must be rejected even with a valid signature.
+- **Timing:** Check `exp`, `nbf` (if present), instance clock synchronization, and `iat` per policy. Allow only small, intentional clock skew; never ignore expiration.
+- **Token type:** Never accept ID tokens or refresh tokens as access tokens. Check `typ` or other claims per the AS's access token profile.
+- **Scopes and business permissions:** Consume only verified claims, enforcing both endpoint permissions and per-object data permissions (object-level authorization).
+- **Key freshness:** Cache JWKS with an appropriate TTL and refresh on AS key rotation. Outages when the cache expires must *fail closed* per policy rather than accepting unverified tokens.
 
-Lợi ích của JWT offline verification là giảm số lần gọi AS, thường giảm độ trễ và hỗ trợ mở rộng nhiều instance RS. Đổi lại, **việc thu hồi JWT trước `exp` cần một cơ chế bổ sung** nếu RS chỉ xác minh chữ ký và thời hạn.
+Offline JWT verification reduces AS round trips, lowers latency, and eases horizontal scaling across RS instances. In return, **revoking a JWT before `exp` requires an extra mechanism** if the RS checks only signatures and timestamps.
 
-### 5.1. Vì sao JWT không tự giải quyết logout/revocation?
+### 5.1. Why Doesn't JWT Automatically Handle Logout/Revocation?
 
-Ví dụ, người dùng đăng xuất lúc 10:00 nhưng access token đã cấp có `exp` tới 10:05. Nếu RS chỉ kiểm chữ ký/claims, token đã phát hành vẫn có thể được chấp nhận tới lúc hết hạn. Xóa cookie phiên bên client không tự thu hồi token bản sao kẻ tấn công đang nắm.
+For example, a user logs out at 10:00, yet an already-issued access token has `exp` at 10:05. If the RS checks only signatures and claims, that token continues to be accepted until it expires. Deleting a client-side session cookie does not revoke a copy of the token held by an attacker.
 
-Các cách xử lý tùy nhu cầu:
+Options depending on requirements:
 
-| Biện pháp | Lợi ích | Đánh đổi |
+| Measure | Benefit | Trade-off |
 | --- | --- | --- |
-| **Access token ngắn hạn** | Giảm cửa sổ bị dùng lại và giảm tác hại khi lộ token | Client phải làm mới thường xuyên; không thu hồi tức thì |
-| **Denylist `jti` hoặc token hash** | Chặn token đã được đánh dấu thu hồi | Cần trạng thái dùng chung, TTL và kiểm tra mỗi request; chỉ hiệu quả khi mọi RS cùng kiểm |
-| **Version phiên/người dùng** | Thu hồi cả nhóm token nếu mỗi request so version với dữ liệu mới | Cần truy cập state/cache; phải thiết kế ảnh hưởng tải và nhất quán |
-| **Introspection/gateway kiểm tra trạng thái** | Có thể phát hiện inactive theo AS | Thêm kết nối, độ trễ và phụ thuộc sẵn sàng của AS |
-| **Sender-constrained access token** | Giảm rủi ro dùng bản sao token nếu attacker không có khóa/chứng chỉ | Cần DPoP/mTLS và quản lý bằng chứng sở hữu khóa |
+| **Short-lived access tokens** | Shrinks the reuse window and limits exposure | Client must refresh frequently; not instantaneous revocation |
+| **`jti` or token-hash denylist** | Blocks tokens explicitly marked as revoked | Requires shared state, TTLs, and per-request lookups; works only if every RS checks it |
+| **Session/user version** | Revokes a whole set of tokens if requests compare versions against fresh data | Requires state/cache access; must manage load and consistency |
+| **Introspection / gateway status check** | Can detect inactive tokens per AS state | Adds network hops, latency, and AS availability dependency |
+| **Sender-constrained access tokens** | Mitigates stolen-token reuse when attackers lack the key/certificate | Requires DPoP/mTLS and proof-of-possession management |
 
-Không nên tùy tiện dùng `jti` để **cấm lần dùng thứ hai của cùng access token**: một token hợp lệ thường được dùng nhiều lần. Denylist hoạt động bằng cách kiểm tra token đã bị **thu hồi** hay chưa, khác với dấu hiệu proof bị **phát lại** theo từng request.
+Never arbitrarily use `jti` to **block the second use of the same access token**: a valid access token is normally used across many requests. Denylists check whether a token has been **revoked**, which is different from detecting per-request proof **replay**.
 
-## 6. Opaque token: RS vẫn có thể stateless
+## 6. Opaque Tokens: The RS Can Still Be Stateless
 
-Opaque access token là chuỗi mà RS không trực tiếp đọc claims như JWT. Một RS không giữ phiên có thể kiểm tra opaque token bằng **Token Introspection** (RFC 7662):
+An opaque access token is a string from which the RS cannot directly read claims as it would from a JWT. A sessionless RS can verify opaque tokens using **Token Introspection** (RFC 7662):
 
 ```mermaid
 sequenceDiagram
@@ -154,32 +154,32 @@ sequenceDiagram
     participant RS as Stateless Resource Server
     participant AS as Authorization Server
     C->>RS: Authorization: Bearer opaque-token
-    RS->>AS: Introspection (TLS + xác thực RS)
-    AS-->>RS: active, scope, aud, iss và metadata nếu được trả
-    Note over RS: Kiểm tra active, audience và scope
-    RS-->>C: 200 nếu hợp lệ hoặc 401/403
+    RS->>AS: Introspection (TLS + RS authentication)
+    AS-->>RS: active, scope, aud, iss and returned metadata
+    Note over RS: Validate active, audience, and scope
+    RS-->>C: 200 if valid or 401/403
 ```
 
-Ở đây RS **không lưu login session cho client**, nhưng AS giữ trạng thái token; RS phải xác thực với introspection endpoint và kiểm tra phản hồi. Nếu `active: false`, từ chối truy cập. Nếu `active: true`, RS vẫn cần xác minh audience, phạm vi quyền và ràng buộc cần thiết theo hợp đồng với AS.
+Here, the RS **stores no login session for the client**, while the AS tracks token state; the RS authenticates to the introspection endpoint and validates the response. If `active: false`, deny access. If `active: true`, the RS must still verify audience, scopes, and required constraints per its contract with the AS.
 
-**Cache introspection** có thể giảm độ trễ nhưng làm chậm phát hiện token đã bị thu hồi. Hãy đặt TTL theo rủi ro và thời hạn còn lại của token; không cache `active: true` vô hạn. Nếu AS tạm không truy cập được và không có trạng thái đã xác minh còn được phép dùng theo chính sách, RS nên từ chối an toàn và trả lỗi hạ tầng phù hợp, không giả định token hợp lệ.
+**Caching introspection** reduces latency but delays detection of revoked tokens. Set TTLs according to risk and remaining token lifetime; never cache `active: true` indefinitely. If the AS is temporarily unreachable and no policy-permitted verified state is available, the RS should fail closed with an appropriate infrastructure error rather than assuming the token is valid.
 
-| Đặc điểm | JWT RS kiểm cục bộ | Opaque RS introspect |
+| Characteristic | Local-verified JWT RS | Introspecting opaque RS |
 | --- | --- | --- |
-| Có thể không giữ HttpSession tại RS? | Có | Có |
-| RS thường cần kết nối AS cho mỗi request? | Không nếu có khóa hợp lệ trong cache | Có, trừ khi cache kết quả theo chính sách |
-| Thu hồi nhanh trước khi hết hạn | Cần state/check bổ sung | Thuận tiện hơn nếu AS phản ánh trạng thái và cache ngắn |
-| Nguy cơ nếu bearer token bị sao chép | Có | Có |
-| Kiểm soát `aud`/`scope` và object-level authorization | Luôn phải làm | Luôn phải làm |
+| Avoids `HttpSession` at RS? | Yes | Yes |
+| RS usually calls AS per request? | No, when valid keys are cached | Yes, unless caching is configured by policy |
+| Fast revocation before expiry | Needs extra state/checks | Easier when AS tracks state and cache is short |
+| Risk if bearer token is copied | Yes | Yes |
+| `aud`/`scope` and object-level authorization | Always required | Always required |
 
-## 7. Cấu hình Spring Security Resource Server stateless
+## 7. Configuring a Stateless Spring Security Resource Server
 
-Với Java/Spring Boot, nên dùng **Spring Security OAuth2 Resource Server** để framework xử lý `Authorization`, JWT decoder/opaque introspector và ánh xạ principal. Ví dụ sau minh họa một API dùng **JWT access token trong Bearer header**, không dùng cookie/session cho đăng nhập.
+In Java/Spring Boot, use **Spring Security OAuth2 Resource Server** so the framework handles `Authorization`, the JWT decoder or opaque introspector, and principal mapping. The example below illustrates an API using **JWT access tokens in the Bearer header**, without login cookies or sessions.
 
-### 7.1. Cấu hình nguồn phát hành
+### 7.1. Configuring the Trusted Issuer
 
 ```yaml
-# application.yml — ví dụ cho JWT access token
+# application.yml — example for JWT access tokens
 spring:
   security:
     oauth2:
@@ -188,9 +188,9 @@ spring:
           issuer-uri: https://auth.example.test
 ```
 
-`issuer-uri` cho phép framework xác định metadata/JWKS tin cậy theo cơ chế được hỗ trợ và kiểm tra issuer. **Cấu hình này chưa tự bảo đảm mọi phiên bản Spring Security đều kiểm `aud` là `orders-api`**; phải kiểm tra cấu hình đang chạy và bổ sung `audience` validator hoặc thuộc tính phù hợp với phiên bản framework.
+`issuer-uri` enables the framework to locate trusted metadata/JWKS via supported discovery and validate the issuer. **This setting alone does not guarantee every Spring Security version checks that `aud` equals `orders-api`**; verify your runtime configuration and add an `audience` validator or matching framework property.
 
-### 7.2. SecurityFilterChain chỉ nhận Bearer token
+### 7.2. SecurityFilterChain Accepting Bearer Tokens Only
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -209,7 +209,7 @@ class ResourceServerSecurityConfig {
         http
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .csrf(AbstractHttpConfigurer::disable) // Chỉ cho API Bearer-only không dùng cookie auth
+            .csrf(AbstractHttpConfigurer::disable) // Only for Bearer-only APIs without cookie auth
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/orders/**")
@@ -224,19 +224,19 @@ class ResourceServerSecurityConfig {
 }
 ```
 
-Ý nghĩa:
+What this means:
 
-1. `SessionCreationPolicy.STATELESS` yêu cầu Spring Security **không tạo hoặc sử dụng `HttpSession` để lấy `SecurityContext`**. Framework vẫn tạo `Authentication` cho request hiện tại.
-2. `oauth2ResourceServer().jwt()` bật cơ chế xác thực JWT bearer token. Controller có thể lấy principal đã được xác minh bằng `@AuthenticationPrincipal Jwt jwt`.
-3. `hasAuthority("SCOPE_orders:read")` yêu cầu quyền đọc đơn; authority mapping mặc định từ `scope`/`scp` phải được rà soát theo dạng token AS phát hành.
-4. `anyRequest().denyAll()` từ chối các đường dẫn chưa được khai báo. Hệ thống thật phải thêm các API và quyền tương ứng.
-5. **Vô hiệu hóa CSRF trong ví dụ chỉ đúng với API thuần Bearer header, không dựa vào credential được browser tự đính kèm.** Nếu cùng ứng dụng có cookie authentication, form login hoặc session, phải đánh giá CSRF và tách filter chain thích hợp; không sao chép `csrf().disable()` cho mọi website.
+1. `SessionCreationPolicy.STATELESS` instructs Spring Security **not to create or use an `HttpSession` to obtain `SecurityContext`**. The framework still creates an `Authentication` for the current request.
+2. `oauth2ResourceServer().jwt()` enables JWT bearer token authentication. Controllers can inject the verified principal with `@AuthenticationPrincipal Jwt jwt`.
+3. `hasAuthority("SCOPE_orders:read")` requires read permission; review default authority mapping from `scope`/`scp` against the AS token format.
+4. `anyRequest().denyAll()` denies undeclared routes. Production apps must declare their real APIs and permissions.
+5. **Disabling CSRF here is valid ONLY for pure Bearer-header APIs that do not rely on browser auto-attached credentials.** If the same app uses cookie auth, form login, or sessions, evaluate CSRF and isolate filter chains rather than copying `csrf().disable()` across websites.
 
-Nếu ứng dụng/nghiệp vụ khác tự tạo `HttpSession`, cấu hình này không có nghĩa toàn bộ ứng dụng không còn bất kỳ session nào. Ngoài ra, **stateless authentication không thay thế authorization**: một người có `orders:read` vẫn có thể bị chặn khi truy cập đơn hàng của người khác.
+If other application code manually creates an `HttpSession`, this setting does not eliminate all sessions globally. Moreover, **stateless authentication does not replace authorization**: a caller with `orders:read` must still be blocked from accessing someone else's order.
 
-### 7.3. Bổ sung audience validator (ví dụ rõ ràng)
+### 7.3. Adding an Explicit Audience Validator
 
-Để tránh việc RS chấp nhận JWT đúng issuer nhưng dành cho API khác, có thể cấu hình `JwtDecoder` với validator `aud`. Ví dụ này minh họa cách làm khi đã xác định **JWKS URI chính xác từ Authorization Server**:
+To stop the RS from accepting JWTs from the right issuer intended for another API, configure `JwtDecoder` with an `aud` validator. This snippet assumes the **exact JWKS URI from the Authorization Server** has been configured:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -252,7 +252,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 @Bean
 JwtDecoder jwtDecoder() {
     String issuer = "https://auth.example.test";
-    // Endpoint chỉ là ví dụ; dùng JWKS URI thực tế do AS công bố.
+    // Example endpoint only; use the actual JWKS URI published by your AS.
     NimbusJwtDecoder decoder = NimbusJwtDecoder
         .withJwkSetUri("https://auth.example.test/oauth2/jwks")
         .build();
@@ -269,66 +269,66 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-`JwtValidators.createDefaultWithIssuer` bổ sung các kiểm tra chuẩn (bao gồm issuer và thời gian theo khả năng của phiên bản Spring Security); validator bổ sung yêu cầu `aud` chứa `orders-api`. Triển khai thật còn phải giới hạn thuật toán, chọn đúng loại access token và metadata theo hồ sơ AS đang dùng. **Không** gỡ các validator mặc định chỉ để thêm audience.
+`JwtValidators.createDefaultWithIssuer` adds standard checks (including issuer and timing according to the Spring Security version); the additional validator requires `aud` to contain `orders-api`. Real deployments must also restrict algorithms, enforce the right access token type, and validate AS-profile metadata. **Never** drop default validators just to add an audience check.
 
-### 7.4. Opaque token và sự khác biệt trong cấu hình
+### 7.4. Opaque Tokens and Configuration Differences
 
-Nếu AS phát opaque token, RS có thể dùng `oauth2ResourceServer(oauth2 -> oauth2.opaqueToken(Customizer.withDefaults()))` cùng cấu hình `introspection-uri` và thông tin xác thực với AS qua TLS. Lúc này `SessionCreationPolicy.STATELESS` vẫn có ý nghĩa: **không lưu session người dùng tại RS**. Credential kết nối AS phải đặt trong secret manager hoặc cấu hình an toàn, không hard-code trong repository.
+If the AS issues opaque tokens, the RS can use `oauth2ResourceServer(oauth2 -> oauth2.opaqueToken(Customizer.withDefaults()))` along with `introspection-uri` and AS authentication credentials over TLS. `SessionCreationPolicy.STATELESS` still applies: **no user session is stored at the RS**. Store AS introspection credentials in a secret manager or secure configuration—never hard-coded in repositories.
 
-## 8. Sai lầm thường gặp khi xây stateless Resource Server
+## 8. Common Mistakes When Building a Stateless Resource Server
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Chỉ decode JWT rồi đọc `sub` | Kẻ tấn công có thể giả danh bằng payload chưa verify | Xác minh chữ ký, issuer, audience, thời gian và token type trước khi tin claims |
-| Nghĩ JWT có chữ ký thì API nào cũng nhận được | Token dành cho API khác vẫn được dùng trái phép | Luôn kiểm `aud` cho RS cụ thể |
-| Chỉ có `.authenticated()` mà không kiểm scope/quyền dữ liệu | Người dùng hợp lệ xem/sửa tài nguyên ngoài quyền | Kiểm `scope`, role và object-level authorization |
-| Bật `STATELESS` rồi cho rằng logout lập tức vô hiệu JWT | Token bị lộ vẫn có thể hoạt động đến `exp` | Access token TTL ngắn, revocation/denylist hoặc introspection nếu cần |
-| Lưu `SecurityContext` hoặc danh tính vào biến static/thread dùng chung | Lẫn principal giữa request/tenant, nguy cơ rò dữ liệu | Dựa vào request-bound `SecurityContext` do framework quản lý |
-| Tắt CSRF cho ứng dụng có cookie phiên | Browser tự gửi cookie trong request giả mạo | Xem cách gửi credential và bảo vệ CSRF theo từng filter chain |
-| Cho phép `X-User-Id` hoặc `X-Role` từ client như token hợp lệ | Mạo danh qua header giả | Chỉ tin identity header từ proxy tin cậy sau cơ chế bảo vệ kênh và xóa header bên ngoài |
-| Tự đọc token từ query string | Credential có thể xuất hiện trong log/history/proxy | Dùng `Authorization` trên HTTPS theo RFC 6750 |
-| Cache introspection `active: true` vô thời hạn | Token thu hồi vẫn có thể truy cập | TTL ngắn, phù hợp với mức rủi ro và hạn dùng token |
-| Coi nhiều request dùng cùng JWT là replay trái phép | Chặn nhầm hoạt động hợp lệ | Phân biệt bearer access token tái sử dụng hợp pháp với DPoP proof/refresh token dùng lại bất hợp pháp |
+| Decoding a JWT without verifying it and reading `sub` | Attackers impersonate anyone via forged payloads | Verify signature, issuer, audience, timestamps, and token type before trusting claims |
+| Assuming any signed JWT works for any API | Tokens meant for other APIs are accepted unlawfully | Always validate `aud` for the specific RS |
+| Using `.authenticated()` alone without checking scopes or data permissions | Authenticated users view/modify unauthorized resources | Check `scope`, roles, and object-level authorization |
+| Enabling `STATELESS` and assuming logout immediately invalidates JWTs | Leaked tokens remain usable until `exp` | Short access-token TTLs, revocation/denylists, or introspection where needed |
+| Storing `SecurityContext` or identity in static/shared thread variables | Principals leak across requests/tenants | Rely on framework-managed request-scoped `SecurityContext` |
+| Disabling CSRF on apps that use session cookies | Browsers auto-attach cookies in forged cross-site requests | Inspect credential transport and enforce CSRF per filter chain |
+| Accepting client-supplied `X-User-Id` or `X-Role` headers as valid auth | Identity spoofing via forged headers | Trust identity headers only from a trusted proxy over a protected channel that strips external headers |
+| Reading tokens from query strings | Credentials leak into logs, history, and proxies | Use `Authorization` over HTTPS per RFC 6750 |
+| Caching introspection `active: true` indefinitely | Revoked tokens keep granting access | Use short TTLs aligned with risk and token expiration |
+| Treating multiple requests with the same JWT as illegal replay | Breaks normal legitimate traffic | Distinguish legitimate reuse of bearer access tokens from illicit reuse of DPoP proofs or refresh tokens |
 
-## 9. Stateless có chống được token theft và replay không?
+## 9. Does Stateless Prevent Token Theft and Replay?
 
-**Không.** Stateless chỉ mô tả cách RS xử lý danh tính giữa các request. **Bearer access token** vẫn có thể bị sao chép từ Web Storage, log, request trace, thiết bị nhiễm mã độc hoặc đường truyền bảo vệ kém và gửi lại từ nơi khác trước khi token hết hạn.
+**No.** Statelessness only describes how the RS manages identity across requests. A **Bearer access token** can still be copied from Web Storage, logs, request traces, malware-infected devices, or poorly protected channels and replayed from elsewhere until it expires.
 
-Phòng thủ theo vòng đời token:
+Defense across the token lifecycle:
 
-- **Phát hành:** AS cấp access token có `aud` đúng API, `scope` tối thiểu, thời hạn ngắn; refresh token có cơ chế rotation/reuse detection hoặc sender constraint phù hợp.
-- **Lưu trữ/truyền:** Dùng HTTPS/TLS; không đặt access/refresh token trong URL, log, lỗi hoặc analytics. Với ứng dụng web, cân nhắc BFF giữ token phía server và cookie phiên `HttpOnly; Secure; SameSite`, đồng thời chống CSRF và XSS.
-- **Xác minh:** RS kiểm chữ ký hoặc introspection, issuer, audience, thời gian, token type, scopes và quyền theo đối tượng. Mọi request đều phải được xử lý độc lập.
-- **Ngăn phát lại khi cần:** DPoP (RFC 9449) hoặc mTLS-bound access token (RFC 8705) ràng buộc token với khóa/chứng chỉ. RS phải xác minh proof hoặc chứng chỉ; **DPoP proof `jti` cần kiểm tra chống dùng lại** trong cửa sổ phù hợp. Cơ chế này có thể cần bộ nhớ trạng thái phân tán.
-- **Thu hồi/phản ứng:** Theo dõi sự cố, vô hiệu hóa phiên và refresh token, thu hồi access token khi hệ thống hỗ trợ. Đảm bảo các instance RS nhất quán về chính sách revocation; các hệ thống cache phải có TTL phù hợp.
+- **Issuance:** AS issues access tokens with exact `aud`, minimal `scope`, and short lifetimes; refresh tokens use rotation/reuse detection or sender constraints.
+- **Storage/transport:** Enforce HTTPS/TLS; keep access and refresh tokens out of URLs, logs, errors, and analytics. For web apps, consider a BFF holding tokens server-side with `HttpOnly; Secure; SameSite` session cookies alongside CSRF and XSS protections.
+- **Verification:** RS validates signatures or introspection, issuer, audience, timestamps, token type, scopes, and object-level permissions independently on every request.
+- **Replay prevention where needed:** DPoP (RFC 9449) or mTLS-bound access tokens (RFC 8705) bind tokens to keys or certificates. The RS must verify the proof or certificate; **DPoP proof `jti` values require replay checks** within an appropriate window, which may need distributed shared state.
+- **Revocation/response:** Monitor incidents, invalidate sessions and refresh tokens, and revoke access tokens where supported. Ensure RS instances enforce consistent revocation policies and bounded cache TTLs.
 
-DPoP hoặc mTLS không biến mã độc đang chạy trên client hợp lệ thành vô hại: nếu kẻ tấn công sử dụng được chức năng ký hay phiên hiện tại, API vẫn cần phân quyền và giám sát. Còn `jti` trên JWT thông thường **không tự tạo cơ chế chống replay**.
+DPoP or mTLS does not render malware running inside a legitimate client harmless: if an attacker can invoke signing or hijack the live session, the API still needs authorization and monitoring. Likewise, `jti` on a plain JWT **does not provide replay protection by itself**.
 
-## 10. Mở rộng nhiều instance mà vẫn giữ tính an toàn
+## 10. Scaling Across Instances Safely
 
-Stateless RS giúp load balancer phân phối các request giữa nhiều instance mà không buộc client dính vào một instance nhất định. Để không biến ưu thế đó thành lỗi bảo mật, các instance cần đồng nhất:
+A stateless RS lets load balancers distribute requests across instances without pinning clients to one node. To avoid turning that scalability into a security gap, all instances must stay consistent on:
 
-1. **Issuer/JWKS/algorithm:** Cùng trust configuration, biết cách cập nhật khóa khi AS luân chuyển; đồng hồ được đồng bộ.
-2. **Audience và quyền:** Cùng quy tắc `aud`, `scope`, tenant và object-level authorization.
-3. **Revocation/DPoP replay cache nếu áp dụng:** Dùng state chia sẻ hoặc cơ chế tương đương, tránh trường hợp token bị thu hồi ở A nhưng vẫn được B chấp nhận.
-4. **Gateway và proxy:** Không để một lớp nhận token A còn lớp khác nhận token B khi `Authorization` bị trùng hoặc chuẩn hóa khác nhau; không tin header identity từ internet.
-5. **Giám sát và dữ liệu:** Ghi request ID/trace ID có kiểm soát, không lưu bearer token thô; hạn chế cache HTTP cho response có dữ liệu riêng tư.
-6. **Lỗi ngoại vi:** Nếu JWKS hoặc introspection tạm không sẵn sàng, chính sách phải xác định rõ khi nào có thể dùng cache hợp lệ, thời điểm từ chối và cách phân biệt lỗi hạ tầng với token sai. Không chuyển sang `allow` khi không thể xác minh.
+1. **Issuer/JWKS/algorithms:** Shared trust configuration, timely key updates during AS rotation, and synchronized clocks.
+2. **Audience and permissions:** Identical `aud`, `scope`, tenant, and object-level authorization rules.
+3. **Shared revocation/DPoP replay caches (if used):** Use shared state or equivalent so a token revoked on node A is not still accepted on node B.
+4. **Gateways and proxies:** Never let one tier read token A while another reads token B when `Authorization` is duplicated or normalized differently; never trust internet-supplied identity headers.
+5. **Observability and data handling:** Log controlled request/trace IDs without raw bearer tokens; restrict HTTP caching on responses containing private data.
+6. **External dependency outages:** When JWKS or introspection is temporarily unreachable, policy must define when valid cached data may be used, when to reject, and how to separate infra errors from bad tokens. Never fall back to `allow` when verification fails.
 
-Các kiểm soát như rate limit, audit log và dữ liệu nghiệp vụ có trạng thái riêng; chúng **không làm mất ý nghĩa stateless ở tầng xác thực request**.
+Stateful controls like rate limits, audit logs, and business databases maintain their own state; they **do not invalidate statelessness at the request-authentication layer**.
 
-## 11. Mã phản hồi HTTP và hành vi client
+## 11. HTTP Status Codes and Client Behavior
 
-| Kết quả | HTTP phù hợp | Ý nghĩa |
+| Outcome | Appropriate HTTP status | Meaning |
 | --- | --- | --- |
-| Thiếu access token tại endpoint bắt buộc xác thực | `401 Unauthorized` + `WWW-Authenticate: Bearer` | Client chưa trình credential |
-| Access token hết hạn, chữ ký sai, issuer/audience không hợp lệ, inactive | `401 Unauthorized` với Bearer `invalid_token` khi thích hợp | Credential không được chấp nhận |
-| Bearer request malformed hoặc trùng credential mơ hồ | Có thể `400 Bad Request`, Bearer `invalid_request` theo RFC 6750 | Lỗi request cần được sửa |
-| Access token hợp lệ nhưng thiếu scope | `403 Forbidden`, có thể dùng `insufficient_scope` | Đã xác thực nhưng không đủ quyền |
-| Token hợp lệ nhưng đối tượng không thuộc quyền truy cập | `403 Forbidden` hoặc che giấu sự tồn tại đối tượng theo thiết kế | Phân quyền ở tầng dữ liệu vẫn áp dụng |
-| Introspection timeout hoặc lỗi dịch vụ AS | Lỗi hạ tầng phù hợp, thường nhóm `5xx` | Không đánh đồng mọi timeout với `invalid_token` |
+| Missing access token on an authenticated endpoint | `401 Unauthorized` + `WWW-Authenticate: Bearer` | Client did not present credentials |
+| Expired, bad signature, invalid issuer/audience, or inactive access token | `401 Unauthorized` with Bearer `invalid_token` when appropriate | Credentials rejected |
+| Malformed Bearer request or ambiguous duplicate credentials | Possibly `400 Bad Request`, Bearer `invalid_request` per RFC 6750 | Malformed request to be fixed |
+| Valid access token lacking required scope | `403 Forbidden`, optionally `insufficient_scope` | Authenticated, insufficient permissions |
+| Valid token, but caller lacks permission on target object | `403 Forbidden` or hiding object existence per design | Data-layer authorization still applies |
+| Introspection timeout or AS service failure | Appropriate infra error, typically `5xx` | Do not equate all timeouts with `invalid_token` |
 
-Ví dụ phản hồi cho token hết hạn:
+Example response for an expired token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -339,49 +339,49 @@ Content-Type: application/json
 {"error":"unauthorized"}
 ```
 
-Client có thể làm mới access token qua Authorization Server nếu luồng của nó cho phép, rồi gửi **request mới kèm token mới**. Resource Server không nên nhận refresh token qua `Authorization` và tự tiến hành refresh như một cách bỏ qua ranh giới trách nhiệm.
+The client may refresh its access token via the Authorization Server if its flow permits, then send a **new request with the new token**. Resource Servers must never accept a refresh token in `Authorization` and silently perform a refresh on the client's behalf, as that violates role boundaries.
 
-Với browser client gọi API cross-origin, request có `Authorization` thường dẫn đến **CORS preflight**; preflight cần được xử lý theo cấu hình CORS nhưng **request chính vẫn phải kiểm access token**. CORS và CSP có tác dụng ở trình duyệt, không thay thế bảo mật token tại RS.
+For browser clients making cross-origin API calls, requests carrying `Authorization` trigger **CORS preflight**; handle preflight per CORS configuration while **still enforcing access-token verification on the main request**. CORS and CSP operate in the browser and do not replace token security at the RS.
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-Check Scenarios
 
-**Tình huống A — Hai request đến hai instance khác nhau:** Client gửi cùng JWT cho RS-A rồi RS-B. Cả hai cùng issuer, audience, public key và policy. **Kết luận:** Hoạt động hợp lệ đối với stateless RS; không cần sticky session, nhưng mỗi request đều phải được xác minh.
+**Scenario A — Two requests hit two different instances:** A client sends the same JWT to RS-A and then RS-B. Both share the same issuer, audience, public keys, and policy. **Conclusion:** Valid behavior for a stateless RS; no sticky sessions needed, though each request is still verified independently.
 
-**Tình huống B — JWT đã ký nhưng `aud` là `payments-api`:** Resource Server `orders-api` xác minh chữ ký thành công. **Kết luận:** Phải từ chối vì token không dành cho API này.
+**Scenario B — Signed JWT with `aud` set to `payments-api`:** `orders-api` verifies the signature successfully. **Conclusion:** Must reject because the token is not intended for this API.
 
-**Tình huống C — Người dùng logout, JWT còn hiệu lực:** Không có revocation check hoặc short TTL. **Kết luận:** RS offline vẫn có thể chấp nhận JWT cho tới `exp`; stateless không đảm bảo thu hồi tức thời.
+**Scenario C — User logs out while JWT is still unexpired:** No revocation check or short TTL is in place. **Conclusion:** An offline RS may still accept the JWT until `exp`; statelessness does not guarantee immediate revocation.
 
-**Tình huống D — RS dùng opaque token và introspection:** RS không dùng `HttpSession`, mỗi request gọi AS hỏi `active`. **Kết luận:** RS vẫn stateless ở tầng session xác thực; nguồn trạng thái token nằm ở AS.
+**Scenario D — RS uses opaque tokens and introspection:** The RS uses no `HttpSession` and queries the AS for `active` on each request. **Conclusion:** The RS remains stateless with respect to authentication sessions; token state lives at the AS.
 
-**Tình huống E — Hai instance kiểm DPoP `jti` độc lập trong RAM:** Cùng proof được gửi đến hai instance, mỗi nơi tưởng chưa thấy. **Kết luận:** Thiếu cơ chế chống replay dùng chung; cần lưu trạng thái nguyên tử trong cửa sổ chấp nhận hoặc giải pháp tương đương.
+**Scenario E — Two instances track DPoP `jti` independently in local RAM:** The same proof is sent to both instances and each thinks it is new. **Conclusion:** Shared anti-replay state is missing; atomic shared storage within the acceptance window or an equivalent mechanism is needed.
 
-**Tình huống F — JWT có `scope=orders:read`, nhưng đơn hàng thuộc tenant khác:** **Kết luận:** Chữ ký và scope chưa đủ; phải kiểm object/tenant authorization.
+**Scenario F — JWT has `scope=orders:read`, but the order belongs to another tenant:** **Conclusion:** Signature and scope are insufficient; object/tenant authorization must be enforced.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] API nhận access token trong `Authorization` qua HTTPS và không dựa vào session login lưu tại RS.
-- [ ] Framework xác thực token và tạo `SecurityContext` theo request; không tin claims chưa verify.
-- [ ] JWT/opaque được xử lý đúng mô hình tin cậy; `iss`, `aud`, thời gian, token type và thuật toán được kiểm tra.
-- [ ] Scope và quyền đối tượng/tenant được thực thi tại API/service.
-- [ ] Không nhận ID token hay refresh token thay access token.
-- [ ] Không coi JWT là cơ chế thu hồi tức thời; có TTL và chiến lược revocation phù hợp.
-- [ ] Nếu API có cookie tự gửi, đã đánh giá CSRF ngay cả khi cấu hình `STATELESS`.
-- [ ] Nếu dùng DPoP/mTLS, xác minh chứng cứ sở hữu khóa và chống replay proof phù hợp.
-- [ ] Nhiều instance có cấu hình issuer, JWKS, scope, đồng hồ và revocation nhất quán.
-- [ ] Log, cache, proxy, APM không làm lộ credential; mã lỗi 401/403 và `WWW-Authenticate` đúng ngữ cảnh.
+- [ ] API receives access tokens in `Authorization` over HTTPS and does not rely on RS-stored login sessions.
+- [ ] Framework authenticates the token and builds a per-request `SecurityContext`; unverified claims are never trusted.
+- [ ] JWT/opaque tokens follow the trust model; `iss`, `aud`, timestamps, token type, and algorithms are validated.
+- [ ] Scopes and object/tenant permissions are enforced in the API/service.
+- [ ] ID tokens and refresh tokens are never accepted in place of access tokens.
+- [ ] JWTs are not treated as providing instant revocation; TTLs and revocation strategies match requirements.
+- [ ] If any auto-sent cookies exist, CSRF is evaluated even when `STATELESS` is configured.
+- [ ] If using DPoP/mTLS, key-possession proof and proof replay protection are verified.
+- [ ] All instances share consistent issuer, JWKS, scope, clock, and revocation configurations.
+- [ ] Logs, caches, proxies, and APM never leak credentials; 401/403 codes and `WWW-Authenticate` match context.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Stateless resource server** không dựa vào session xác thực được lưu giữa các request. Nó tiếp nhận access token và quyết định tin cậy, quyền truy cập **mỗi lần** client gọi API. JWT cho phép kiểm tra tại chỗ để giảm phụ thuộc AS; opaque token có thể được introspect mà RS vẫn không giữ phiên người dùng. Cả hai cần xác minh đúng và kiểm quyền theo endpoint lẫn dữ liệu.
+A **stateless resource server** does not rely on an authentication session persisted across requests. It accepts an access token and evaluates trust and access rights **every time** a client calls the API. JWTs enable local verification to reduce AS dependency; opaque tokens can be introspected while the RS still keeps no user sessions. Both require rigorous validation and authorization at both endpoint and data levels.
 
-Trong bảo mật token, stateless là quyết định kiến trúc giúp scale, nhưng không tự phòng chống token bị đánh cắp hoặc phát lại. Bảo vệ đầy đủ cần kết hợp **TLS, kiểm issuer/audience/scope/thời hạn, giới hạn quyền, quản lý vòng đời access/refresh token, thu hồi và sender-constrained token** khi thích hợp.
+In token security, statelessness is an architectural choice that aids scalability, not a defense against token theft or replay. Full protection requires combining **TLS, issuer/audience/scope/expiration checks, least-privilege permissions, access/refresh token lifecycle management, revocation, and sender-constrained tokens** where appropriate.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò AS, client, Resource Server và vòng đời access/refresh token.
-- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách client trình bearer access token và challenge.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): cách RS kiểm trạng thái token qua AS.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ JWT access token và kiểm tra tại RS.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): giảm rủi ro token theft, replay và bảo mật refresh token.
-- [Spring Security — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): JWT, opaque token, filter và tích hợp Java.
-- [RFC 9449 — DPoP](https://www.rfc-editor.org/rfc/rfc9449) và [RFC 8705 — mTLS-bound access tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc access token với bên gửi.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS, client, and Resource Server roles, and access/refresh token lifecycles.
+- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): presenting bearer access tokens and challenge responses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking token status at the AS from an RS.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and RS verification.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): mitigating token theft, replay, and securing refresh tokens.
+- [Spring Security — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): JWT, opaque tokens, filters, and Java integration.
+- [RFC 9449 — DPoP](https://www.rfc-editor.org/rfc/rfc9449) and [RFC 8705 — mTLS-bound access tokens](https://www.rfc-editor.org/rfc/rfc8705): binding access tokens to senders.

@@ -1,172 +1,172 @@
-# Periodic recertification
+# Periodic Recertification
 
-## 1. Quyền đã được duyệt có thể không còn phù hợp
+## 1. Previously approved permissions can become inappropriate
 
-Một nhân viên được cấp quyền quản trị dự án khi dự án bắt đầu. Sáu tháng sau, dự án đã chuyển sang nhóm khác nhưng quyền vẫn còn. Việc phê duyệt ban đầu có thể hoàn toàn đúng; vấn đề là căn cứ để giữ quyền đã thay đổi mà hệ thống chưa xử lý.
+An employee is granted project admin access when a project begins. Six months later, the project moves to another team, yet the permission remains. The initial approval may have been completely valid; the problem is that the basis for keeping the permission changed without the system handling it.
 
-**Periodic recertification** trong identity governance là quá trình tái xác nhận theo chu kỳ rằng những tài khoản, quyền hoặc quan hệ cấp quyền đang tồn tại vẫn có lý do hợp lệ và phù hợp với chính sách hiện hành. Quá trình này thường được tổ chức thành các đợt rà soát quyền, còn gọi là chiến dịch rà soát hoặc *access review campaign*.
+**Periodic recertification** in identity governance is the cyclical re-confirmation that existing accounts, permissions, or access assignments still have a valid justification and comply with current policy. This process is usually organized as review cycles, also called access reviews or *access review campaigns*.
 
-Tái xác nhận quyền không phải xác minh lại giấy tờ nhận dạng, gia hạn chứng thư số hay làm mới token. Câu hỏi chính là: **chủ thể này có còn cần quyền này, với phạm vi và điều kiện hiện tại hay không?**
+Permission recertification is not re-verifying identity documents, renewing digital certificates, or refreshing tokens. The central question is: **does this subject still need this permission, under its current scope and conditions?**
 
-Kết quả có thể là giữ quyền, thu hồi quyền, điều chỉnh phạm vi hoặc chuyển sang một ngoại lệ được quản lý. Một đợt tái xác nhận có ý nghĩa phải theo dõi các quyết định đến việc thực thi; chỉ thu đủ chữ ký hoặc câu trả lời chưa chứng minh quyền đã được xử lý đúng.
+Outcomes may be retaining access, revoking access, adjusting scope, or transitioning to a managed exception. A meaningful recertification cycle must track decisions through to execution; collecting enough signatures or responses alone does not prove permissions were properly remediated.
 
-## 2. Vai trò trong vòng đời IAM
+## 2. Role in the IAM lifecycle
 
-Provisioning cấp tài khoản và quyền theo quyết định được cho phép. Deprovisioning thực hiện việc thu hồi khi điều kiện truy cập chấm dứt. Periodic recertification bổ sung một cơ chế phát hiện những quyền không còn phù hợp nhưng chưa được các luồng vòng đời khác xử lý.
+Provisioning grants accounts and permissions per authorized decisions. Deprovisioning executes revocation when access conditions end. Periodic recertification adds a mechanism to catch permissions that became inappropriate yet went unhandled by other lifecycle flows.
 
-Ví dụ, đợt rà soát có thể phát hiện quyền được cấp trực tiếp ngoài IAM, tài khoản dịch vụ không còn chủ sở hữu, membership của dự án đã kết thúc hoặc quyền đặc biệt được quên gắn ngày hết hạn.
+For example, a review cycle can uncover permissions granted directly outside IAM, service accounts lacking owners, memberships from ended projects, or special privileges missing expiration dates.
 
-| Hoạt động | Điều gì kích hoạt? | Câu hỏi hoặc kết quả chính |
+| Activity | What triggers it? | Key question or outcome |
 |---|---|---|
-| Phê duyệt cấp quyền ban đầu | Một nhu cầu truy cập mới | Có nên cấp quyền theo nhu cầu và chính sách hiện tại không? |
-| Điều chỉnh theo sự kiện vòng đời | Chuyển nhóm, nghỉ việc, hết hợp đồng hoặc thay đổi tương tự | Quyền nào cần thay đổi ngay theo sự kiện? |
-| Tái xác nhận định kỳ | Chu kỳ và phạm vi đã được tổ chức xác định | Những quyền còn tồn tại có tiếp tục được giữ không? |
-| Đối soát kỹ thuật | So sánh trạng thái mong muốn với trạng thái đích | Quyết định đã được thực thi đúng chưa; có quyền nào nằm ngoài quy trình không? |
-| Kiểm tra hành vi truy cập | Yêu cầu tới tài nguyên | Chủ thể có được phép thực hiện hành động này vào lúc này không? |
+| Initial access approval | A new access need | Should permissions be granted per current need and policy? |
+| Lifecycle event adjustments | Team transfer, termination, contract end, or similar change | Which permissions must change immediately upon the event? |
+| Periodic recertification | Cadence and scope defined by the organization | Should remaining existing permissions continue to be kept? |
+| Technical reconciliation | Comparing desired state with target state | Were decisions executed correctly; are any permissions out-of-band? |
+| Runtime access checks | Request to a resource | Is the subject allowed to perform this action right now? |
 
-Các hoạt động này bổ trợ nhau. Không nên chờ tới kỳ rà soát tiếp theo mới xử lý một nhân viên đã nghỉ việc hoặc một quyền đã hết hạn. Ngược lại, luồng thu hồi theo sự kiện tốt cũng không loại bỏ nhu cầu tìm quyền cũ, tài khoản bị bỏ sót và những sai lệch chưa có sự kiện tương ứng.
+These activities complement one another. One should not wait until the next review cycle to handle a terminated employee or expired permission. Conversely, strong event-driven revocation does not eliminate the need to find stale access, missed accounts, and drift lacking corresponding events.
 
-## 3. Xác định đối tượng và phạm vi rà soát
+## 3. Defining review objects and scope
 
-### 3.1. Không chỉ rà soát danh sách tài khoản
+### 3.1. Do not review only account lists
 
-Một tài khoản còn cần thiết không có nghĩa mọi quyền của tài khoản đều cần thiết. Một người dùng có thể phải tiếp tục sử dụng ứng dụng nhưng không còn cần quyền xuất toàn bộ dữ liệu.
+An account still being needed does not mean every permission on that account is needed. A user may need to keep using an application while no longer needing permission to export all data.
 
-Đối tượng rà soát có thể là:
+Review targets can include:
 
-- Tài khoản tại một ứng dụng hoặc một tenant.
-- Membership của nhóm hoặc vai trò.
-- Một entitlement, tức đơn vị quyền được quản lý tại đích.
-- Quyền trên tài nguyên cụ thể, như quyền quản trị một dự án.
-- Quyền đủ điều kiện để được kích hoạt khi cần, dù hiện không hoạt động.
-- Danh tính dịch vụ hoặc workload, cùng chủ sở hữu và các quyền liên quan.
+- Accounts in an application or tenant.
+- Group or role memberships.
+- An entitlement—a managed permission unit at the target.
+- Permissions on specific resources, such as admin rights on one project.
+- Permissions eligible for on-demand activation, even if currently inactive.
+- Service or workload identities, along with owners and related permissions.
 
-Phạm vi phải cho biết đang xem xét quyền được cấp, quyền có thể kích hoạt hay khả năng truy cập hiệu lực. Nếu công cụ chỉ thu thập được membership cấp trực tiếp, không nên báo rằng đã rà soát mọi quyền hiệu lực của người dùng.
+Scope must state whether it examines granted permissions, activatable permissions, or effective access capabilities. If a tool only collects direct memberships, it should not report that all effective user permissions were reviewed.
 
-### 3.2. Mô tả một mục rà soát đủ chính xác
+### 3.2. Describing a review item accurately
 
-Một mục rà soát nên xác định được ít nhất chủ thể, tài khoản đích, quyền, tài nguyên hoặc phạm vi và nguồn cấp quyền liên quan. Tenant phải được thể hiện khi có khả năng trùng định danh giữa các tenant.
+A review item should identify at least the subject, target account, permission, resource or scope, and relevant grant source. Tenant must be shown whenever identifier collisions across tenants are possible.
 
-Ví dụ:
+Example:
 
 ```text
-Chủ thể: nhân viên subject-1042
-Tài khoản: tenant-A / reporting-app / account-803
-Quyền: report.export
-Phạm vi: project-example
-Nguồn cấp: membership của nhóm reporting-project-example
-Thời điểm quan sát: T0
+Subject: employee subject-1042
+Account: tenant-A / reporting-app / account-803
+Permission: report.export
+Scope: project-example
+Grant source: membership in group reporting-project-example
+Observation timestamp: T0
 ```
 
-Tên người dùng hoặc email hiển thị không nên là khóa duy nhất để thực hiện quyết định. Các giá trị này có thể đổi hoặc được cấp lại cho một người khác. Cần ánh xạ ổn định tới chủ thể và tài khoản đúng phạm vi.
+Usernames or display emails should not be the sole keys for executing decisions. Those values can change or be reassigned to someone else. Stable mappings to the right subject and scoped account are required.
 
-### 3.3. Quyền kế thừa cần được giải thích
+### 3.3. Inherited permissions need explanation
 
-Một quyền có thể đến từ nhiều nhóm, vai trò hoặc cấp trực tiếp. Nếu người rà soát chọn bỏ một membership nhưng quyền vẫn tồn tại qua đường khác, mục tiêu thu hồi quyền hiệu lực có thể chưa đạt.
+A permission can come from multiple groups, roles, or direct grants. If a reviewer chooses to drop one membership while the permission persists via another path, the goal of revoking effective access may remain unmet.
 
-Do đó, giao diện và tác vụ khắc phục phải nói rõ quyết định áp dụng cho đường cấp nào. Nếu muốn bỏ khả năng truy cập hoàn toàn, cần đánh giá các đường cấp liên quan. Nếu chỉ muốn bỏ một nguồn cấp, không được tự ý xóa những quyền khác ngoài quyết định.
+Therefore, interfaces and remediation tasks must specify which grant path a decision targets. To eliminate access entirely, evaluate all relevant grant paths. To remove only one grant source, do not arbitrarily strip other permissions outside the decision.
 
-## 4. Chọn chu kỳ dựa trên rủi ro và khả năng vận hành
+## 4. Choosing cadence based on risk and operational capacity
 
-Không có một chu kỳ phù hợp cho mọi quyền. Tổ chức cần xác định tần suất theo mức nhạy cảm của tài nguyên, tác động của quyền, tốc độ thay đổi nhiệm vụ, khả năng thu hồi theo sự kiện và các yêu cầu đã được xác định cho phạm vi đó.
+No single cadence fits every permission. Organizations must set frequency based on resource sensitivity, permission impact, duty turnover speed, event-driven revocation capability, and requirements defined for that scope.
 
-Một nhóm quyền quản trị môi trường quan trọng có thể được rà soát thường xuyên hơn quyền đọc tài liệu nội bộ thông thường. Các khoảng thời gian như hàng tháng, hàng quý hoặc hàng năm chỉ là lựa chọn minh họa; không nên coi một khoảng thời gian cụ thể là quy định chung cho mọi tổ chức.
+Critical environment admin rights may be reviewed more frequently than ordinary internal document read access. Intervals like monthly, quarterly, or annually are illustrative options; no single timeframe should be treated as a universal rule for all organizations.
 
-Cần thiết kế cả ba mốc:
+Three milestones must be designed:
 
-1. Chu kỳ bắt đầu đợt rà soát tiếp theo.
-2. Hạn để người được giao đưa ra quyết định.
-3. Hạn để thực thi và xác minh quyết định cần thay đổi quyền.
+1. Cycle cadence to launch the next review.
+2. Deadline for assignees to submit decisions.
+3. Deadline to execute and verify decisions requiring permission changes.
 
-Một chương trình bắt đầu đúng lịch nhưng để tác vụ thu hồi tồn tại nhiều tuần vẫn có khoảng trống kiểm soát. Tương tự, mở chiến dịch quá thường xuyên nhưng mỗi người phải duyệt hàng nghìn mục thiếu ngữ cảnh có thể làm tăng việc giữ quyền một cách máy móc.
+A program launching on schedule while leaving revocation tasks open for weeks still leaves a control gap. Conversely, running campaigns too frequently where each person faces thousands of contextless items increases rubber-stamp retention.
 
-Chu kỳ định kỳ cũng không thay thế ngày hết hạn của quyền tạm thời. Quyền đã được duyệt tới một thời điểm xác định cần được xử lý khi hết hạn; không tự gia hạn chỉ vì kỳ rà soát chưa tới.
+Periodic cycles also do not replace expiration dates on temporary access. Permissions approved until a specific timestamp must be handled upon expiration; never auto-extend merely because the review cycle has not arrived yet.
 
-## 5. Cung cấp dữ liệu đủ để ra quyết định
+## 5. Providing sufficient data to decide
 
-Người rà soát cần hiểu ý nghĩa của quyền và hoàn cảnh hiện tại của chủ thể. Một tên nhóm kỹ thuật như `APP-RPT-EXT-02` không đủ để quyết định quyền đó có nên được giữ hay không.
+Reviewers need to understand permission meaning and the subject's current circumstances. A technical group name like `APP-RPT-EXT-02` is insufficient to decide whether that permission should be kept.
 
-| Nhóm thông tin | Ví dụ | Giá trị đối với quyết định |
+| Information group | Example | Value to decision-making |
 |---|---|---|
-| Danh tính và vòng đời | Trạng thái hoạt động, nhóm công việc, quản lý hiện tại | Xác định chủ thể và quan hệ công việc còn hợp lệ |
-| Ý nghĩa của quyền | Hành động được phép, loại dữ liệu, phạm vi tài nguyên | Hiểu khả năng và tác động thực tế |
-| Căn cứ cấp | Lý do nghiệp vụ, yêu cầu ban đầu, người duyệt, thời hạn | Đối chiếu căn cứ cũ với nhu cầu hiện tại |
-| Nguồn cấp và quan hệ | Nhóm, vai trò, cấp trực tiếp, kế thừa | Biết tác động của việc giữ hoặc thu hồi |
-| Tín hiệu sử dụng | Lần sử dụng quan sát được, nguồn nhật ký, khoảng thời gian bao phủ | Bổ sung bằng chứng về nhu cầu và hoạt động |
-| Rủi ro và ngoại lệ | Quyền đặc quyền, xung đột nhiệm vụ, ngoại lệ sắp hết hạn | Nhận biết trường hợp cần xem xét kỹ hơn |
-| Chất lượng dữ liệu | Thời điểm đồng bộ, thiếu nhật ký, ánh xạ chưa chắc chắn | Tránh quyết định dựa trên dữ liệu bị hiểu nhầm |
+| Identity and lifecycle | Active status, work team, current manager | Confirm subject and working relationship remain valid |
+| Permission meaning | Allowed actions, data types, resource scope | Understand actual capabilities and impact |
+| Grant basis | Business reason, original request, approver, duration | Compare old justification against current need |
+| Grant source and links | Groups, roles, direct grants, inheritance | Understand impact of keeping or revoking |
+| Usage signals | Observed uses, log sources, covered time window | Supplement evidence of need and activity |
+| Risk and exceptions | Privileges, SoD conflicts, expiring exceptions | Recognize items needing closer scrutiny |
+| Data quality | Sync timestamp, missing logs, uncertain mappings | Avoid decisions based on misunderstood data |
 
-Không thấy sử dụng không đồng nghĩa chắc chắn không cần quyền. Quyền có thể phục vụ công việc theo mùa, quy trình cuối kỳ hoặc tình huống khẩn cấp. Ngược lại, có sử dụng cũng không chứng minh việc sử dụng là phù hợp.
+No observed usage does not definitely mean access is unneeded. Permissions may serve seasonal work, period-end processes, or emergencies. Conversely, observed usage does not prove the usage was appropriate.
 
-Nếu không có dữ liệu sử dụng, phải thể hiện là chưa có bằng chứng quan sát thay vì gán thành “không dùng”. Khuyến nghị tự động hoặc điểm rủi ro có thể giúp ưu tiên, nhưng cần biết chúng dựa trên dữ liệu nào và có giới hạn gì.
+If usage data is missing, indicate "no observation evidence available" rather than labeling it "unused." Automated keep recommendations or risk scores can help prioritize, provided their underlying data and limits are clear.
 
-## 6. Chọn đúng người rà soát
+## 6. Selecting the right reviewers
 
-Quản lý trực tiếp thường hiểu nhiệm vụ của nhân viên. Chủ sở hữu ứng dụng hoặc dữ liệu hiểu ý nghĩa và độ nhạy cảm của quyền. Chủ sở hữu dịch vụ hiểu vì sao một workload cần quyền. Không phải một vai trò luôn đủ thông tin để quyết định mọi mục.
+Direct managers typically understand employees' tasks. Application or data owners understand permission meaning and sensitivity. Service owners understand why a workload needs access. A single role does not always hold enough information to decide every item.
 
-Có thể phân công một người hoặc nhiều cấp rà soát theo mức rủi ro và trách nhiệm đã quy định. Nếu có nhiều cấp, cần định nghĩa cách kết hợp kết quả và xử lý bất đồng; không mặc định một lượt giữ quyền luôn thắng một lượt thu hồi.
+Reviews may assign one or multiple tiers based on risk and defined accountability. With multiple tiers, define how outcomes combine and how disagreements resolve; do not default to "retain always overrides revoke."
 
-Những yêu cầu quan trọng gồm:
+Key requirements include:
 
-- Người rà soát có thẩm quyền với đúng tài nguyên và phạm vi.
-- Việc tự xác nhận quyền của bản thân được kiểm soát theo chính sách phân tách nhiệm vụ.
-- Người nghỉ việc, chuyển vai trò hoặc không còn thẩm quyền được thay thế đúng cách.
-- Ủy quyền có phạm vi, thời hạn và lịch sử; không biến thành chuyển việc cho một tài khoản bất kỳ.
-- Mục không có người chịu trách nhiệm được chuyển tuyến xử lý, không mặc định giữ quyền.
+- Reviewers hold authority over the right resources and scope.
+- Self-certification of one's own permissions is controlled per separation of duties policy.
+- Departed, transferred, or de-authorized reviewers are properly replaced.
+- Delegation has scope, duration, and history; never becomes dumping tasks onto arbitrary accounts.
+- Items lacking accountable owners are escalated for handling, not defaulted to retain.
 
-Chủ tài khoản có thể cung cấp lý do hoặc xác nhận thông tin. Tuy nhiên, lời tự xác nhận của người hưởng quyền không thay thế quyết định độc lập nếu chính sách yêu cầu một bên khác phê duyệt.
+Account holders may supply justification or confirm details. However, self-attestation by beneficiaries does not replace independent decisions if policy requires another party to approve.
 
-## 7. Quy trình từ khởi tạo tới đóng chiến dịch
+## 7. Workflow from launch to campaign closure
 
 ```mermaid
 flowchart TD
-    A[Chọn phạm vi, lịch và chính sách xử lý] --> B[Thu thập quyền và ghi mốc dữ liệu]
-    B --> C[Kiểm tra dữ liệu và phân công người rà soát]
-    C --> D[Đánh giá từng mục]
-    D --> E{Đã đủ căn cứ quyết định?}
-    E -->|Chưa| F[Bổ sung thông tin hoặc chuyển tuyến]
+    A[Select scope, schedule, and handling policy] --> B[Collect permissions and record data cutoff]
+    B --> C[Validate data and assign reviewers]
+    C --> D[Evaluate each item]
+    D --> E{Sufficient basis to decide?}
+    E -->|Not yet| F[Supplement info or escalate]
     F --> D
-    E -->|Đã đủ| G[Ghi quyết định và điều kiện]
-    G --> H[Thực thi thay đổi nếu cần]
-    H --> I[Đối soát kết quả và xử lý lỗi]
-    I --> J[Chốt bằng chứng và phần còn tồn đọng]
+    E -->|Yes| G[Record decision and conditions]
+    G --> H[Execute changes if needed]
+    H --> I[Reconcile outcomes and handle errors]
+    I --> J[Finalize evidence and remaining open items]
 ```
 
-### 7.1. Chuẩn bị và chốt mốc dữ liệu
+### 7.1. Preparing and locking the data cutoff
 
-Xác định hệ thống đích, loại quyền, đối tượng được bao phủ, các trường hợp loại trừ và thời điểm thu thập dữ liệu. Một snapshot tại mốc `T0` giúp biết chính xác người rà soát đã nhìn thấy gì.
+Define target systems, permission types, covered populations, exclusions, and data collection timestamps. A snapshot at cutoff `T0` establishes exactly what reviewers saw.
 
-Snapshot không làm quyền ngừng thay đổi trong hệ thống thật. Trong lúc chiến dịch diễn ra, người dùng có thể chuyển nhóm hoặc quyền có thể được thu hồi, cấp lại theo một yêu cầu mới. Vì vậy, cần lưu định danh và phiên bản hoặc dấu vết thay đổi đủ để phân biệt mục cũ với trạng thái hiện tại.
+Snapshots do not freeze permissions in live systems. While a campaign runs, users may switch groups or permissions may be revoked and re-granted under new requests. Store identifiers, versions, or change markers sufficient to distinguish old items from current state.
 
-Thiếu connector, thiếu quyền đọc dữ liệu hoặc ánh xạ lỗi là vấn đề về độ bao phủ. Phải xử lý hoặc công bố phần chưa được rà soát, thay vì lặng lẽ bỏ các mục đó khỏi báo cáo rồi coi toàn bộ phạm vi đã hoàn tất.
+Missing connectors, missing read privileges, or faulty mappings are coverage issues. Remediate or disclose unreviewed portions rather than quietly omitting them from reports and claiming full scope completion.
 
-### 7.2. Ghi quyết định có lý do
+### 7.2. Recording justified decisions
 
-Các nhãn dưới đây minh họa một mô hình quyết định, không phải bộ trạng thái bắt buộc của mọi sản phẩm:
+The labels below illustrate a decision model, not a mandatory state set across all products:
 
-| Quyết định | Ý nghĩa | Hành động tiếp theo |
+| Decision | Meaning | Next action |
 |---|---|---|
-| Giữ quyền | Nhu cầu và điều kiện hiện tại vẫn phù hợp | Lưu căn cứ, điều kiện và mốc xem xét lại theo chính sách |
-| Thu hồi | Không còn căn cứ để tiếp tục quyền được xem xét | Tạo tác vụ thu hồi đúng phạm vi và xác minh kết quả |
-| Điều chỉnh | Chỉ một phần phạm vi hoặc thời hạn còn cần thiết | Xác định thay đổi cụ thể rồi thực thi theo quy trình được cho phép |
-| Cần thêm thông tin | Chưa đủ căn cứ quyết định | Chuyển người xử lý hoặc yêu cầu bổ sung; chưa coi là tái xác nhận xong |
-| Đề nghị ngoại lệ | Nhu cầu không phù hợp quy tắc thông thường nhưng cần xem xét riêng | Chuyển quy trình ngoại lệ; chưa tự trở thành quyền được chấp nhận |
+| Retain access | Current need and conditions remain appropriate | Save basis, conditions, and next review point per policy |
+| Revoke | Basis to continue reviewed permission no longer exists | Create properly scoped revocation task and verify result |
+| Modify | Only part of scope or duration remains needed | Define specific change then execute per authorized workflow |
+| Need more info | Insufficient basis to decide | Route to handler or request info; do not mark recertified |
+| Request exception | Need diverges from standard rules yet warrants separate review | Route to exception workflow; do not auto-approve |
 
-Giữ quyền trong chiến dịch không tự tạo ra một quyền mới hoặc cho phép kéo dài quyền đã hết hạn. Nếu muốn mở rộng quyền hoặc gia hạn ngoài chính sách hiện tại, phải đi qua quy trình có thẩm quyền tương ứng.
+Retaining access in a campaign does not create a new permission or extend an already-expired one. Expanding permissions or extending beyond current policy requires going through the appropriate authorized workflow.
 
-### 7.3. Xử lý không phản hồi
+### 7.3. Handling non-response
 
-Chính sách chiến dịch phải xác định nhắc việc, chuyển tuyến, thời hạn và cách xử lý khi vẫn không có quyết định. Im lặng không phải bằng chứng rằng quyền còn cần thiết.
+Campaign policy must define reminders, escalations, deadlines, and handling when no decision arrives. Silence is not evidence that access remains needed.
 
-Tùy loại quyền và mức rủi ro, chính sách có thể yêu cầu thu hồi, tạm đình chỉ hoặc chuyển tới một bên có thẩm quyền để xử lý. Nếu cho phép tiếp tục trong một thời hạn giới hạn, đó phải là quyết định rõ ràng có người chịu trách nhiệm và điều kiện kèm theo. Không nên tự áp dụng một quy tắc thu hồi hàng loạt ngoài phạm vi chính sách, đặc biệt với các danh tính phục vụ vận hành quan trọng.
+Depending on permission type and risk level, policy may require revocation, temporary suspension, or escalation to an authorized party for resolution. If temporary continuation is allowed, it must be an explicit decision with an accountable owner and conditions. Do not blindly apply bulk auto-revocation outside policy scope, especially for identities running critical operations.
 
-Đối tượng đang chờ xử lý quá hạn phải tiếp tục được theo dõi. Không chuyển mục đó thành “đã duyệt” chỉ để đạt tỷ lệ hoàn thành.
+Overdue pending items must stay tracked. Do not flip them to "approved" merely to hit completion targets.
 
-## 8. Quyết định và thực thi là hai trạng thái khác nhau
+## 8. Decision and execution are two separate states
 
-Một người rà soát có thể quyết định thu hồi hôm nay, nhưng connector chỉ thực thi thành công vào ngày sau. Trong khoảng thời gian đó, quyền có thể vẫn còn hiệu lực.
+A reviewer may decide to revoke today while the connector only succeeds tomorrow. During that window, the permission may remain active.
 
-Nên tách tối thiểu trạng thái quyết định khỏi trạng thái khắc phục. Ví dụ minh họa:
+Separate at least decision state from remediation state. Illustrative example:
 
 ```yaml
 campaignId: review-example
@@ -178,72 +178,72 @@ scope: project-example
 grantReference: grant-219
 decision:
   outcome: REVOKE
-  reason: Nhiệm vụ xuất báo cáo đã kết thúc
+  reason: Report export duties ended
   reviewerId: reviewer-17
 remediation:
   state: PENDING
   targetConfirmed: false
 ```
 
-Bản ghi này chưa thể hiện thu hồi đã hoàn tất. Trong triển khai thực tế, cần bổ sung các mốc thời gian, định danh tenant, phiên bản liên quan và bằng chứng kết quả phù hợp. Đây là ví dụ diễn giải, không phải schema chuẩn của giao thức.
+This record does not yet indicate completed revocation. Real implementations must add timestamps, tenant IDs, relevant versions, and outcome evidence. This is an explanatory example, not a protocol schema.
 
-Trước khi áp dụng một quyết định trên snapshot cũ, cần đối chiếu trạng thái hiện tại. Nếu quyền cũ đã bị bỏ rồi một quyền mới được cấp theo căn cứ khác, không được mù quáng dùng quyết định cũ để thu hồi quyền mới. Cũng không được tự giữ quyền mới chỉ vì quyền cũ từng được tái xác nhận.
+Before applying a decision from an old snapshot, check current state. If the old permission was removed and a new one granted under another justification, never blindly apply the old decision to revoke the new permission. Nor auto-keep the new permission just because the old one was recertified.
 
-Khi thực thi lỗi, cần phân biệt lỗi tạm thời, ánh xạ sai, thiếu quyền của connector và thay đổi tại đích. Tác vụ cần retry hoặc chuyển xử lý có chủ sở hữu, thời hạn và bằng chứng. Việc tạo ticket hoặc nhận mã phản hồi thành công ban đầu chưa luôn chứng minh thay đổi đã có hiệu lực.
+When execution fails, distinguish transient errors, bad mappings, missing connector permissions, and target-side changes. Tasks need retries or escalation with owners, deadlines, and evidence. Creating a ticket or receiving an initial success response code does not always prove the change took effect.
 
-Đối soát phải kiểm tra đúng mục tiêu: bỏ một nguồn cấp hay chấm dứt hoàn toàn khả năng truy cập. Nếu mục tiêu là chặn khả năng truy cập, cần xem xét các đường cấp khác và ảnh hưởng của phiên, token hoặc bộ nhớ đệm theo thiết kế của hệ thống. Không đồng nhất việc xóa membership với việc mọi yêu cầu cũ lập tức bị từ chối.
+Reconciliation must verify the intended target: removing one grant source vs. terminating access capability completely. If the goal is blocking access capability, check other grant paths plus session, token, or cache effects per system design. Never equate deleting membership with immediately rejecting all prior requests.
 
-## 9. Ví dụ một đợt tái xác nhận quyền
+## 9. Example of a recertification cycle
 
-Một ứng dụng báo cáo chốt 120 mục quyền trong phạm vi chiến dịch. Người rà soát có mô tả quyền, lý do cấp, nguồn cấp và nhiệm vụ hiện tại của từng chủ thể.
+A reporting application locks 120 permission items within campaign scope. Reviewers receive permission descriptions, grant justifications, grant sources, and each subject's current duties.
 
-Sau vòng đánh giá đầu tiên:
+After the first evaluation pass:
 
-- 100 mục được quyết định giữ lại với căn cứ phù hợp.
-- 12 mục được quyết định thu hồi.
-- 8 mục thiếu thông tin và cần chủ sở hữu ứng dụng làm rõ.
+- 100 items are retained with proper justification.
+- 12 items are decided for revocation.
+- 8 items lack info and require clarification from the application owner.
 
-Ở thời điểm này, không thể báo rằng cả 120 mục đã được tái xác nhận. Có 8 mục chưa có quyết định cuối cùng. Đồng thời, 12 mục đã quyết định thu hồi cần được theo dõi riêng tới kết quả thực thi.
+At this point, one cannot report all 120 items are recertified. Eight items lack final decisions. Meanwhile, the 12 items marked for revocation require separate tracking through to execution results.
 
-Giả sử hệ thống xác minh được 10 lượt thu hồi thành công, còn 2 lượt lỗi connector. Báo cáo cần thể hiện 2 mục khắc phục đang mở, dù người rà soát đã hoàn tất quyết định đối với chúng.
+Suppose the system verifies 10 successful revocations while 2 fail due to connector errors. Reports must surface 2 open remediation items, even though reviewers completed their decisions on them.
 
-Một trong 8 mục thiếu thông tin thuộc tài khoản dịch vụ không còn người sở hữu rõ ràng. Nhóm vận hành cần xác định ứng dụng phụ thuộc, người chịu trách nhiệm và nhu cầu trước khi đưa ra quyết định theo chính sách. Không thể coi tài khoản này là hợp lệ chỉ vì “có vẻ vẫn chạy”, cũng không nên tùy ý xóa khi chưa xác định tác động và thẩm quyền xử lý.
+One of the 8 items lacking info belongs to a service account without a clear owner. Operations must identify dependent applications, accountable owners, and needs before deciding per policy. One cannot treat this account as valid just because "it seems to be running," nor arbitrarily delete it without assessing impact and authority.
 
-Nếu một nhân viên trong nhóm 100 mục đã được giữ quyền nghỉ việc giữa chiến dịch, sự kiện nghỉ việc phải được xử lý theo vòng đời truy cập. Quyết định giữ quyền trước đó không phải lý do trì hoãn thu hồi tới kỳ tiếp theo.
+If an employee among the 100 retained items resigns mid-campaign, the termination event must be handled per access lifecycle policy. Prior retain decisions are no reason to delay revocation until the next cycle.
 
-Chiến dịch chỉ được đóng theo điều kiện đã quy định. Nếu quy trình cho phép chuyển một phần khắc phục sang hồ sơ theo dõi riêng, phải ghi rõ các mục, người sở hữu và rủi ro còn lại; không gắn nhãn đã khắc phục cho những việc chưa hoàn tất.
+Campaigns may close only under defined rules. If workflows allow moving remaining remediation into separate tracking records, explicitly list those items, owners, and residual risks; do not label incomplete work as remediated.
 
-## 10. Chống việc duyệt giữ quyền một cách máy móc
+## 10. Combating mechanical rubber-stamp retention
 
-Khi người rà soát nhận quá nhiều mục không có mô tả, họ dễ chọn giữ tất cả chỉ để kết thúc công việc. Đây là vấn đề về thiết kế kiểm soát, không chỉ là thái độ của người duyệt.
+When reviewers receive too many items lacking descriptions, they tend to keep everything just to finish the queue. This is a control design problem, not merely reviewer attitude.
 
-Có thể cải thiện bằng cách chia phạm vi theo ứng dụng hoặc trách nhiệm, trình bày quyền bằng ngôn ngữ nghiệp vụ, ưu tiên quyền có tác động cao và hiển thị rõ thay đổi so với kỳ trước. Các thao tác hàng loạt cần giữ được khả năng hiểu phạm vi và truy vết quyết định cho từng mục.
+Improvements include scoping by application or responsibility, presenting permissions in business terms, prioritizing high-impact rights, and highlighting deltas since the prior cycle. Bulk actions must preserve scope comprehension and per-item decision traceability.
 
-Tự động đề xuất giữ quyền cần căn cứ và giới hạn. Nếu dùng tự động ra quyết định cho một số quyền theo chính sách, phải ghi nhận đó là quyết định của cơ chế nào, phiên bản chính sách và dữ liệu nào, thay vì thể hiện như một người đã trực tiếp rà soát.
+Automated keep recommendations require basis and limits. If automated policy decisions apply to certain permissions, record which mechanism, policy version, and data decided—rather than presenting it as direct human review.
 
-Một dấu hiệu cần xem xét là tỷ lệ giữ quyền gần như tuyệt đối đi kèm thời gian đánh giá rất ngắn và dữ liệu thiếu ngữ cảnh. Tuy nhiên, chỉ số này không tự chứng minh có sai phạm; cần kiểm tra thực tế phạm vi và chất lượng quyết định.
+A signal warranting inspection is near-100% retention paired with very short review times and context-poor data. However, that metric alone does not prove wrongdoing; inspect actual scope and decision quality.
 
-## 11. Bằng chứng và đo lường hiệu quả
+## 11. Evidence and measuring effectiveness
 
-Bằng chứng của một chiến dịch nên cho phép tái hiện phạm vi đã chọn, dữ liệu mà người rà soát nhìn thấy, người có thẩm quyền quyết định, lý do, thay đổi sau quyết định và kết quả thực thi.
+Campaign evidence must enable reconstructing chosen scope, data seen by reviewers, authorized decision-makers, justifications, post-decision edits, and execution outcomes.
 
-Cần bảo vệ lịch sử quyết định và bằng chứng khỏi sửa đổi không được phép, kiểm soát quyền truy cập dữ liệu nhạy cảm và lưu giữ theo chính sách đã xác định. Không cần sao chép mật khẩu, token hoặc bí mật credential vào hồ sơ rà soát.
+Protect decision history and evidence from unauthorized changes, restrict access to sensitive data, and retain per defined policy. Do not copy passwords, tokens, or credential secrets into review records.
 
-Những chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Điều cần định nghĩa rõ |
+| Metric | What needs clear definition |
 |---|---|
-| Độ bao phủ | Tổng thể nào cần rà soát; hệ thống, tài khoản hoặc loại quyền nào chưa thu thập được |
-| Tỷ lệ quyết định hoàn tất | Những mục nào có quyết định cuối cùng; không gộp mục cần thêm thông tin thành đã duyệt |
-| Tỷ lệ thay đổi đã xác minh | Những quyết định nào cần thay đổi và bao nhiêu đã có bằng chứng thực thi |
-| Độ trễ thu hồi | Tính từ mốc quyết định hoặc hiệu lực nào tới mốc xác nhận nào |
-| Mục quá hạn và ngoại lệ | Tuổi tồn đọng, mức rủi ro, người sở hữu và hạn xử lý |
-| Chất lượng ánh xạ và người sở hữu | Bao nhiêu tài khoản hoặc quyền chưa có định danh, mô tả hay bên chịu trách nhiệm phù hợp |
+| Coverage | What population needed review; which systems, accounts, or permission types failed collection |
+| Completed decision rate | Which items have final decisions; do not bundle need-more-info items into approved |
+| Verified change rate | Which decisions required changes and how many have execution evidence |
+| Revocation latency | Measured from which decision or effective mark to which confirmation mark |
+| Overdue items and exceptions | Backlog age, risk level, owner, and remediation deadline |
+| Mapping and owner quality | How many accounts or permissions lack identifiers, descriptions, or proper owners |
 
-Không nên đặt mục tiêu buộc phải thu hồi một tỷ lệ cố định trong mỗi kỳ. Mục tiêu là quyền phù hợp với nhu cầu, không phải tạo số lượt thu hồi cho đẹp báo cáo. Một tỷ lệ hoàn thành cao cũng không có nhiều ý nghĩa nếu phần quyền khó quan sát đã bị bỏ khỏi mẫu số mà không công bố.
+Do not mandate a fixed percentage of revocations per cycle. The goal is permissions fitting business need, not generating revocations to look good on reports. A high completion rate also means little if hard-to-observe permissions were quietly dropped from the denominator.
 
-## 12. Những điều cần ghi nhớ
+## 12. Key takeaways
 
-Periodic recertification kiểm tra lại căn cứ để duy trì quyền theo chu kỳ. Một lần phê duyệt trong quá khứ không bảo đảm quyền tiếp tục phù hợp khi nhiệm vụ, chủ sở hữu, tài nguyên hoặc chính sách thay đổi.
+Periodic recertification re-validates the justification for retaining permissions on a recurring schedule. A past approval does not guarantee permissions stay appropriate when duties, owners, resources, or policies change.
 
-Quá trình có hiệu quả cần phạm vi rõ ràng, dữ liệu đủ mới, người rà soát có thẩm quyền và khả năng theo dõi quyết định tới thực thi. Giữ quyền, quyết định thu hồi và xác nhận đã thu hồi là những kết quả khác nhau. Tái xác nhận định kỳ phải phối hợp với thu hồi theo sự kiện và đối soát kỹ thuật để kiểm soát cả quyền cũ lẫn những thay đổi diễn ra giữa hai kỳ.
+Effective execution requires clear scope, sufficiently fresh data, authorized reviewers, and tracking decisions through to execution. Retaining access, deciding to revoke, and confirming revocation are distinct outcomes. Periodic recertification must work alongside event-driven revocation and technical reconciliation to govern both legacy access and changes occurring between cycles.

@@ -1,141 +1,141 @@
-# CSV input: kiểm kê và bảo vệ luồng nhập dữ liệu CSV
+# CSV input: inventorying and securing CSV data ingestion flows
 
-**CSV (Comma-Separated Values)** là định dạng văn bản dùng để biểu diễn dữ liệu dạng bảng. Mỗi bản ghi thường tương ứng một hàng, các trường được phân tách bằng dấu phân cách như dấu phẩy, và hàng đầu tiên có thể chứa tên cột. CSV được dùng rộng rãi để nhập/xuất dữ liệu giữa ứng dụng, cơ sở dữ liệu, hệ thống nhân sự, nền tảng tài chính, công cụ phân tích và bảng tính.
+**CSV (Comma-Separated Values)** is a text format used to represent tabular data. Each record typically corresponds to a row, fields are separated by a delimiter such as a comma, and the first row may contain column headers. CSV is widely used to import/export data across applications, databases, HR systems, financial platforms, analytics tools, and spreadsheets.
 
-Trong quản lý bề mặt tấn công, **CSV input** là mọi điểm mà hệ thống nhận, phân tích, lưu trữ hoặc chuyển tiếp dữ liệu CSV. Điểm vào có thể là chức năng tải tệp trên website, API upload, thư mục trao đổi tệp, tác vụ batch, pipeline ETL, connector SaaS hoặc công cụ quản trị. Một tệp CSV nhìn đơn giản nhưng có thể chứa dữ liệu không hợp lệ, trường quá lớn, cấu trúc mơ hồ, nội dung được diễn giải thành công thức trong bảng tính hoặc bản ghi được dùng để thay đổi hàng loạt dữ liệu nghiệp vụ.
+In attack surface management, **CSV input** is any point where a system receives, parses, stores, or forwards CSV data. Entry points can be website file upload features, upload APIs, file-exchange directories, batch jobs, ETL pipelines, SaaS connectors, or admin tools. A seemingly simple CSV file can contain invalid data, oversized fields, ambiguous structures, content interpreted as formulas in spreadsheets, or records used to bulk-modify business data.
 
-Kiểm kê CSV input giúp xác định ai có thể gửi tệp, dữ liệu được đưa vào hệ thống nào, parser nào xử lý, quy tắc kiểm tra nào áp dụng, quyền nào được dùng khi ghi dữ liệu và cách phát hiện lỗi. Phạm vi cũng cần bao gồm CSV export vì dữ liệu được xuất ra có thể bị ứng dụng bảng tính diễn giải thành công thức khi người nhận mở tệp.
+Inventorying CSV input helps identify who can submit files, which systems receive the data, which parsers process it, which validation rules apply, which privileges are used when writing data, and how errors are detected. The scope should also include CSV exports because exported data can be interpreted as formulas by spreadsheet applications when recipients open the file.
 
-## 1. Vì sao CSV là một phần của bề mặt tấn công?
+## 1. Why is CSV part of the attack surface?
 
-CSV thường được xem là định dạng trao đổi dữ liệu đơn giản, nhưng hệ thống nhận tệp phải xử lý nhiều lớp tin cậy: nội dung văn bản, encoding, dấu phân cách, dấu ngoặc kép, tên cột, kiểu dữ liệu, quyền truy cập và hành động nghiệp vụ. Cùng một tệp có thể được diễn giải khác nhau bởi parser, database loader và ứng dụng bảng tính.
+CSV is often viewed as a simple data exchange format, yet a receiving system must handle multiple trust layers: text content, encoding, delimiters, quotes, column names, data types, access permissions, and business actions. The same file may be interpreted differently by parsers, database loaders, and spreadsheet applications.
 
-Một luồng CSV có thể tạo ra các rủi ro sau:
+A CSV flow can introduce the following risks:
 
-- **Parser confusion:** các thành phần hiểu khác nhau về delimiter, quote, newline, encoding hoặc giá trị rỗng.
-- **Data validation bypass:** trường sai kiểu, giá trị ngoài phạm vi hoặc bản ghi thiếu trường được chấp nhận do kiểm tra không đầy đủ.
-- **CSV/formula injection:** dữ liệu được mở trong spreadsheet có thể bị diễn giải như công thức thay vì văn bản.
-- **Bulk data abuse:** một tệp lớn hoặc nhiều bản ghi có thể tạo tải cao, thay đổi dữ liệu hàng loạt hoặc vượt quota.
-- **Authorization failure:** người tải tệp có thể nhập dữ liệu vào tenant, tài khoản hoặc bản ghi mà họ không được phép thay đổi.
-- **Sensitive data exposure:** tệp tải lên, tệp xuất hoặc thông báo lỗi có thể làm lộ dữ liệu cá nhân, tài chính và bí mật nghiệp vụ.
-- **Workflow abuse:** tệp có thể kích hoạt thanh toán, cấp quyền, tạo người dùng hoặc cập nhật trạng thái mà không có bước xác nhận phù hợp.
+- **Parser confusion:** components interpret delimiters, quotes, newlines, encodings, or empty values differently.
+- **Data validation bypass:** wrong-typed fields, out-of-range values, or records missing fields are accepted due to incomplete checks.
+- **CSV/formula injection:** data opened in a spreadsheet may be interpreted as a formula rather than plain text.
+- **Bulk data abuse:** a large file or high record count can generate heavy load, modify data in bulk, or exceed quotas.
+- **Authorization failure:** the uploader may import data into tenants, accounts, or records they are not authorized to change.
+- **Sensitive data exposure:** uploaded files, exported files, or error messages may leak personal, financial, or business-confidential data.
+- **Workflow abuse:** files may trigger payments, grant permissions, create users, or update statuses without proper confirmation steps.
 
-CSV không tự thực thi mã trên server chỉ vì nó chứa chuỗi giống công thức. Rủi ro formula injection thường xuất hiện khi dữ liệu được mở hoặc xử lý bởi spreadsheet hay phần mềm có khả năng diễn giải công thức. Cần phân biệt nguy cơ tại parser phía server với nguy cơ tại hệ thống tiêu thụ tệp.
+CSV does not inherently execute code on the server simply because it contains formula-like strings. Formula injection risk typically arises when data is opened or processed by spreadsheets or software capable of evaluating formulas. Distinguish risks at the server-side parser from risks at downstream file-consuming systems.
 
-## 2. Xác định các luồng CSV cần kiểm kê
+## 2. Identifying CSV flows to inventory
 
-Trước tiên, lập danh sách nơi dữ liệu CSV đi vào và đi ra. Không chỉ tìm chức năng có nhãn “Import CSV”; tác vụ nền và tích hợp hệ thống cũng có thể nhận tệp.
+First, list everywhere CSV data enters and exits. Do not look only for features labeled "Import CSV"; background jobs and system integrations can also ingest files.
 
-| Luồng | Ví dụ | Điểm cần kiểm tra |
+| Flow | Example | Points to inspect |
 |---|---|---|
-| Web upload | Người dùng tải danh sách khách hàng hoặc sản phẩm | Xác thực, phân quyền, CSRF, giới hạn tệp và xác nhận trước khi ghi |
-| API upload | Client gửi CSV qua multipart/form-data hoặc request body | Token, scope, kích thước request, quota và tenant |
-| Batch import | Tác vụ định kỳ đọc tệp từ thư mục hoặc object storage | Quyền đọc, nguồn gửi, tính toàn vẹn và xử lý tệp lặp |
-| SFTP hoặc file exchange | Đối tác chuyển dữ liệu qua vùng trao đổi | Danh tính đối tác, khóa, thư mục, mã hóa và thời hạn lưu |
-| ETL/data pipeline | Tệp được nạp vào warehouse hoặc data lake | Schema, lineage, phân loại dữ liệu và quyền ghi |
-| Admin bulk operation | Quản trị viên nhập người dùng, quyền hoặc cấu hình | Phê duyệt, giới hạn số bản ghi và audit từng thay đổi |
-| CSV export | Người dùng tải báo cáo hoặc danh sách | Phân quyền, lọc dữ liệu, formula injection và cache |
-| Downstream handoff | CSV được chuyển sang spreadsheet hoặc SaaS | Cách ứng dụng đích diễn giải dữ liệu và trách nhiệm xử lý |
+| Web upload | Users uploading customer or product lists | Authentication, authorization, CSRF, file limits, and confirmation before write |
+| API upload | Clients sending CSV via `multipart/form-data` or request body | Token, scope, request size, quota, and tenant |
+| Batch import | Scheduled jobs reading files from directories or object storage | Read permissions, sender source, integrity, and duplicate-file handling |
+| SFTP or file exchange | Partners transferring data via an exchange zone | Partner identity, keys, directories, encryption, and retention |
+| ETL/data pipeline | Files loaded into warehouses or data lakes | Schema, lineage, data classification, and write permissions |
+| Admin bulk operation | Admins importing users, permissions, or configurations | Approval, record count limits, and per-change auditing |
+| CSV export | Users downloading reports or lists | Authorization, data filtering, formula injection, and caching |
+| Downstream handoff | CSV forwarded to spreadsheets or SaaS | How target apps interpret data and processing responsibilities |
 
-Với mỗi luồng, xác định nguồn gửi, endpoint hoặc vị trí nhận, loại dữ liệu, hệ thống xử lý, hệ thống đích, owner và môi trường. Nếu một luồng có nhiều parser hoặc nhiều bước chuyển đổi, ghi lại từng ranh giới để có thể so sánh cách diễn giải dữ liệu.
+For each flow, identify the sender, endpoint or receiving location, data type, processing system, destination system, owner, and environment. If a flow involves multiple parsers or conversion steps, document each boundary so data interpretations can be compared.
 
-## 3. Định dạng CSV và các điểm mơ hồ khi phân tích
+## 3. CSV format and parsing ambiguities
 
-CSV không phải lúc nào cũng tuân theo một dialect duy nhất. RFC 4180 mô tả một định dạng phổ biến với dấu phẩy, dấu ngoặc kép và dòng kết thúc CRLF, nhưng nhiều ứng dụng dùng dấu chấm phẩy, tab hoặc quy tắc riêng theo locale. Vì vậy, hệ thống phải công bố và thực thi một dialect rõ ràng thay vì đoán tùy ý.
+CSV does not always follow a single dialect. RFC 4180 describes a common format using commas, double quotes, and CRLF line endings, yet many applications use semicolons, tabs, or locale-specific rules. Therefore, systems must publish and enforce an explicit dialect rather than guessing arbitrarily.
 
-### 3.1. Dấu phân cách và dấu ngoặc kép
+### 3.1. Delimiters and double quotes
 
-Trong CSV kiểu phổ biến:
+In common CSV formats:
 
-- Dấu phẩy phân tách các trường.
-- Dấu ngoặc kép bao quanh trường có dấu phẩy, dấu xuống dòng hoặc ký tự đặc biệt.
-- Dấu ngoặc kép bên trong trường được biểu diễn bằng hai dấu ngoặc kép liên tiếp.
-- Bản ghi có thể chứa newline bên trong một trường được đặt trong ngoặc kép.
+- Commas separate fields.
+- Double quotes enclose fields containing commas, newlines, or special characters.
+- A double quote inside a quoted field is represented by two consecutive double quotes.
+- A record may contain newlines inside a quoted field.
 
-Ví dụ:
+Example:
 
 ```csv
 customer_id,customer_name,note
-1001,"Nguyen An","Gọi lại vào thứ Hai, buổi sáng"
-1002,"Tran Binh","Khách yêu cầu ""không gọi sau 18:00"""
-1003,"Le Chi","Ghi chú dòng một
-ghi chú dòng hai"
+1001,"Nguyen An","Call back on Monday, morning"
+1002,"Tran Binh","Customer requested ""do not call after 18:00"""
+1003,"Le Chi","Note line one
+note line two"
 ```
 
-Một dòng vật lý trong tệp không nhất thiết là một bản ghi CSV vì trường được quote có thể chứa newline. Không nên dùng `split(',')`, tách theo dòng bằng tay hoặc regex đơn giản để phân tích CSV. Dùng thư viện parser phù hợp và cấu hình dialect rõ ràng.
+A physical line in a file is not necessarily a single CSV record because quoted fields can span newlines. Do not use `split(',')`, manual line splitting, or naive regexes to parse CSV. Use a proper parser library with an explicitly configured dialect.
 
-### 3.2. Không dựa vào heuristic để quyết định dialect
+### 3.2. Do not rely on heuristics to determine dialect
 
-Một số thư viện có chức năng đoán delimiter hoặc quote dựa trên vài dòng đầu. Cách đoán này hữu ích cho công cụ tương tác, nhưng không nên là cơ chế bảo mật quyết định schema. Nếu hệ thống chấp nhận nhiều định dạng, cần khai báo rõ lựa chọn hoặc dùng cấu hình theo từng nguồn đã được phê duyệt. Không để người gửi thay đổi dialect một cách âm thầm để làm lệch cách diễn giải giữa các bước.
+Some libraries offer delimiter or quote sniffing based on the first few lines. Heuristic guessing is handy for interactive tools, but should not be a security mechanism deciding schemas. If a system supports multiple formats, require explicit selection or use approved per-source configurations. Never allow senders to silently switch dialects to skew interpretation across processing steps.
 
-### 3.3. Header và tên cột
+### 3.3. Headers and column names
 
-Header có thể bị trùng, thiếu, sai chính tả hoặc khác nhau về chữ hoa/thường và khoảng trắng. Ví dụ hai cột cùng được chuẩn hóa thành `email` có thể khiến parser ghi đè giá trị hoặc ứng dụng chọn nhầm cột.
+Headers can be duplicated, missing, misspelled, or differ in casing and whitespace. For instance, two columns normalizing to `email` could cause a parser to overwrite values or the application to select the wrong column.
 
-Hãy kiểm tra:
+Verify:
 
-- Header có tồn tại và không rỗng.
-- Tên cột nằm trong schema được cho phép.
-- Không có tên cột trùng sau khi chuẩn hóa theo quy tắc đã công bố.
-- Cột bắt buộc có mặt và cột ngoài schema được xử lý rõ ràng.
-- Số trường của từng bản ghi khớp với số cột theo hợp đồng.
-- Không dùng vị trí cột đơn thuần nếu nguồn có thể thay đổi thứ tự; ưu tiên mapping theo tên đã xác minh.
+- Headers exist and are non-empty.
+- Column names belong to the allowed schema.
+- No duplicate column names exist after normalization per published rules.
+- Required columns are present and out-of-schema columns are handled explicitly.
+- Field count per record matches the contracted column count.
+- Avoid relying solely on column position if sources can reorder columns; prefer mapping by verified names.
 
-Không âm thầm bỏ cột lạ hoặc tự gán cột thiếu thành một giá trị đặc quyền. Tùy mục đích, hệ thống có thể từ chối toàn bộ tệp hoặc đưa bản ghi lỗi vào vùng cách ly để owner xem xét.
+Do not silently drop unfamiliar columns or default missing columns to privileged values. Depending on purpose, the system can reject the whole file or quarantine erroneous records for owner review.
 
-## 4. Encoding, Unicode và giá trị rỗng
+## 4. Encoding, Unicode, and empty values
 
-CSV thường được trao đổi dưới dạng UTF-8, nhưng tệp có thể dùng UTF-8 BOM, Windows-1252, UTF-16 hoặc encoding phụ thuộc locale. Nếu parser giải mã sai, tên người, mã định danh hoặc nội dung có thể bị biến dạng; dữ liệu biến dạng đôi khi làm sai quy tắc kiểm tra hoặc ghép tài khoản.
+CSV is typically exchanged as UTF-8, though files may use UTF-8 BOM, Windows-1252, UTF-16, or locale-dependent encodings. If a parser decodes incorrectly, names, identifiers, or content can become corrupted; corrupted data can sometimes skew validation rules or account matching.
 
-Inventory cần ghi nhận:
+The inventory must record:
 
-- Encoding được chấp nhận và cách phát hiện BOM.
-- Quy tắc xử lý byte không hợp lệ: từ chối hay thay thế có kiểm soát.
-- Chuẩn hóa Unicode áp dụng cho trường nào và vì mục đích gì.
-- Quy tắc trim khoảng trắng, tab và ký tự điều khiển.
-- Cách phân biệt chuỗi rỗng, trường bị thiếu và giá trị null.
-- Quy ước ngày giờ, timezone, dấu thập phân và dấu phân cách hàng nghìn.
+- Accepted encodings and BOM detection behavior.
+- Rules for handling invalid byte sequences: reject or controlled replacement.
+- Which fields undergo Unicode normalization and why.
+- Rules for trimming spaces, tabs, and control characters.
+- How empty strings, missing fields, and `null` values are distinguished.
+- Conventions for dates/times, time zones, decimal separators, and thousands separators.
 
-Không chuẩn hóa mọi trường theo cùng một cách. Mã định danh, số tài khoản hoặc mã bưu chính có thể cần giữ số 0 ở đầu và phải được xử lý như chuỗi. Số tiền cần dùng kiểu số chính xác theo quy tắc nghiệp vụ, không dựa vào định dạng hiển thị của spreadsheet. Ngày tháng như `03/04/2026` có thể mang ý nghĩa khác nhau theo locale; hợp đồng nên yêu cầu định dạng rõ ràng, ví dụ ISO 8601 cho ngày.
+Do not normalize every field the same way. Identifiers, account numbers, or postal codes may need leading zeros preserved and must be handled as strings. Monetary amounts require exact numeric types per business rules rather than relying on spreadsheet display formatting. A date like `03/04/2026` can mean different dates across locales; contracts should require unambiguous formats such as ISO 8601.
 
-Việc loại bỏ ký tự điều khiển hoặc chuẩn hóa Unicode cần được thực hiện theo từng trường. Không được âm thầm sửa dữ liệu định danh theo cách có thể làm hai người hoặc hai bản ghi khác nhau bị gộp thành một.
+Stripping control characters or normalizing Unicode must be decided per field. Never silently alter identifier data in ways that could merge two distinct people or records into one.
 
-## 5. Kiểm tra schema và dữ liệu phía server
+## 5. Server-side schema and data validation
 
-CSV chỉ cung cấp cấu trúc bảng; nó không bảo đảm dữ liệu đúng kiểu hoặc hợp lệ về nghiệp vụ. Mọi dữ liệu nhận từ client phải được xem là không đáng tin cậy và kiểm tra ở server trước khi ghi hoặc kích hoạt hành động.
+CSV provides only tabular structure; it does not guarantee data is properly typed or business-valid. All client-received data must be treated as untrusted and validated on the server before persisting or triggering actions.
 
-### 5.1. Kiểm tra cấu trúc
+### 5.1. Structural checks
 
-- Giới hạn số cột, số hàng, kích thước trường và kích thước toàn tệp.
-- Kiểm tra header, tên cột, trường bắt buộc và thứ tự nếu hợp đồng yêu cầu.
-- Từ chối bản ghi thừa hoặc thiếu trường theo chính sách rõ ràng.
-- Xử lý quote không đóng, escape sai và newline bất thường bằng parser chuẩn.
-- Xác định có cho phép dòng trống hay không.
-- Kiểm tra encoding trước khi đưa dữ liệu vào bước nghiệp vụ.
+- Limit column count, row count, field size, and total file size.
+- Validate headers, column names, required fields, and column order if required by contract.
+- Reject records with extra or missing fields per explicit policy.
+- Handle unclosed quotes, invalid escaping, and abnormal newlines using a standard parser.
+- Specify whether blank lines are allowed.
+- Validate encoding before passing data into business logic.
 
-### 5.2. Kiểm tra kiểu và miền giá trị
+### 5.2. Type and domain checks
 
-Mỗi cột cần có kiểu dữ liệu, độ dài, miền giá trị và quy tắc chuyển đổi. Ví dụ, `quantity` phải là số nguyên trong giới hạn; `email` cần được xác thực theo mục đích sử dụng; `status` phải thuộc tập giá trị được phép; ngày phải có định dạng và timezone rõ ràng.
+Each column needs a data type, length, value range, and conversion rule. For example, `quantity` must be an integer within limits; `email` must be validated for its intended purpose; `status` must belong to the allowed value set; dates must have explicit format and time zone.
 
-Không chỉ kiểm tra cú pháp. Một `account_id` có thể đúng định dạng nhưng không thuộc tenant của người tải tệp. Một `role` có thể là giá trị hợp lệ trong hệ thống nhưng người gửi không có quyền gán role đó. Validation cần kết hợp schema, quy tắc nghiệp vụ và authorization.
+Do not check syntax alone. An `account_id` may be well-formed yet not belong to the uploader's tenant. A `role` may be a valid system value yet the sender lacks authority to assign that role. Validation must combine schema, business rules, and authorization.
 
-### 5.3. Kiểm tra quan hệ và quyền trên từng bản ghi
+### 5.3. Per-record relationship and permission checks
 
-Với thao tác bulk, cần xác minh quyền trên từng đối tượng hoặc phạm vi được phép. Không dùng quyền của người tải tệp để mặc nhiên cho phép thay đổi mọi ID trong CSV. Kiểm tra tenant, owner, trạng thái bản ghi, quyền tạo/sửa/xóa và các ràng buộc liên quan.
+For bulk operations, verify permissions on each target object or permitted scope. Do not let the uploader's privileges implicitly authorize modifying every ID in a CSV. Verify tenant, owner, record status, create/update/delete rights, and related constraints.
 
-Nếu tệp chứa danh sách thành viên nhóm hoặc role, cần áp dụng quy tắc cấp quyền như khi thao tác qua giao diện quản trị. Không cho phép một tệp CSV trở thành đường vòng bỏ qua approval hoặc separation of duties.
+If a file contains group memberships or roles, enforce the same authorization rules as administrative UI operations. Never allow a CSV file to become a bypass around approvals or separation of duties.
 
-### 5.4. Xử lý bản ghi lỗi
+### 5.4. Handling erroneous records
 
-Xác định rõ import là nguyên tử hay cho phép một phần. Với thao tác nhạy cảm, nên kiểm tra toàn bộ và tạo bản xem trước trước khi commit. Nếu cho phép nhập một phần, báo chính xác số bản ghi thành công/thất bại và cung cấp mã lỗi theo hàng mà không phản hồi dữ liệu nhạy cảm.
+Explicitly define whether an import is atomic or allows partial success. For sensitive operations, validate everything and generate a preview before committing. If partial imports are permitted, accurately report success/failure counts and provide row-level error codes without echoing sensitive data.
 
-Không âm thầm bỏ qua hàng lỗi hoặc tự sửa giá trị theo cách làm thay đổi ý nghĩa. Lưu bản gốc hoặc bằng chứng cần thiết trong vùng được bảo vệ theo chính sách lưu giữ; không để tệp lỗi nằm vô thời hạn trong thư mục tạm.
+Never silently skip erroneous rows or auto-fix values in ways that alter meaning. Retain original files or necessary evidence in a protected area per retention policy; do not leave erroneous files indefinitely in temporary directories.
 
 ## 6. CSV formula injection
 
-**CSV formula injection** xảy ra khi dữ liệu trong một trường CSV được mở bằng spreadsheet và phần mềm diễn giải trường đó như công thức. Một giá trị bắt đầu bằng ký tự như `=` có thể bị xử lý như biểu thức thay vì văn bản. Tùy ứng dụng và phiên bản, các tiền tố `+`, `-`, `@` hoặc ký tự trắng/điều khiển đứng trước chúng cũng có thể cần được xem xét.
+**CSV formula injection** occurs when data in a CSV field is opened in a spreadsheet application and the software evaluates that field as a formula. A value starting with a character such as `=` may be processed as an expression rather than text. Depending on the application and version, prefixes like `+`, `-`, `@`, or leading whitespace/control characters preceding them may also need consideration.
 
-Ví dụ dữ liệu:
+Data example:
 
 ```csv
 customer_name,comment
@@ -144,166 +144,166 @@ Binh,=1+1
 Chi,"@SUM(A1:A2)"
 ```
 
-Khi mở tệp trong spreadsheet có hỗ trợ công thức, giá trị có thể được diễn giải thay vì hiển thị như chuỗi thông thường. Rủi ro đặc biệt đáng chú ý khi ứng dụng xuất dữ liệu do người dùng tạo, chẳng hạn tên, ghi chú, bình luận hoặc trường nhập tự do, rồi nhân viên mở bằng Excel hoặc phần mềm tương tự.
+When opened in a formula-supporting spreadsheet, values may be evaluated rather than displayed as ordinary strings. Risk is particularly notable when applications export user-generated data—such as names, notes, comments, or free-text fields—that staff subsequently open in Excel or similar software.
 
-### 6.1. Phân biệt CSV injection với lỗi parser
+### 6.1. Distinguishing CSV injection from parser bugs
 
-Quote đúng theo CSV giúp bảo vệ cấu trúc trường: dấu phẩy, dấu quote và newline không làm lệch cột/hàng. Nhưng quote CSV không bảo đảm spreadsheet coi giá trị là văn bản. Ví dụ `"=1+1"` vẫn có thể được spreadsheet diễn giải thành công thức sau khi parse CSV.
+Proper CSV quoting protects field structure: commas, quotes, and newlines do not shift columns or rows. However, CSV quoting does not guarantee a spreadsheet treats the value as text. For example, `"=1+1"` can still be interpreted as a formula by a spreadsheet after CSV parsing.
 
-Vì vậy, cần hai lớp kiểm soát độc lập:
+Thus, two independent control layers are needed:
 
-1. Dùng CSV writer/parser chuẩn để bảo đảm cấu trúc trường.
-2. Khi xuất cho người dùng mở bằng spreadsheet, áp dụng chính sách trung hòa công thức phù hợp với phần mềm đích hoặc xuất định dạng có kiểu ô rõ ràng như XLSX với cell được đặt kiểu text.
+1. Use standard CSV writers/parsers to preserve field structure.
+2. When exporting for users to open in spreadsheets, apply a formula neutralization policy suited to target software, or export formats with explicit cell typing such as XLSX with cells typed as text.
 
-### 6.2. Bảo vệ tại điểm xuất dữ liệu
+### 6.2. Protection at the export boundary
 
-Lưu dữ liệu gốc đúng nghĩa trong hệ thống. Khi tạo tệp CSV hướng đến spreadsheet, kiểm tra các trường dạng văn bản có thể bắt đầu bằng ký tự kích hoạt công thức, kể cả sau khoảng trắng hoặc ký tự điều khiển. Một biện pháp thường dùng là thêm dấu nháy đơn ở đầu giá trị nguy hiểm, nhưng cách xử lý phụ thuộc spreadsheet và có thể thay đổi dữ liệu khi người dùng nhập lại.
+Store original data verbatim in the system. When generating CSV intended for spreadsheets, inspect text fields that may start with formula-triggering characters, including after whitespace or control characters. A common mitigation prepends a single quote to dangerous values, though behavior depends on the spreadsheet and can alter data if users re-import the file.
 
-Không có một cách escape duy nhất được bảo đảm cho mọi spreadsheet và mọi workflow. Cần kiểm thử trên ứng dụng/phiên bản mà tổ chức hỗ trợ, ghi rõ định dạng xuất dành cho spreadsheet và tránh tái sử dụng tệp đã trung hòa làm dữ liệu máy đọc nếu điều đó làm sai nội dung gốc.
+No single escaping method is guaranteed across every spreadsheet and workflow. Test against organization-supported applications/versions, explicitly label spreadsheet-targeted exports, and avoid reusing neutralized files as machine-readable input if doing so corrupts original content.
 
-Nếu người dùng cần dữ liệu có kiểu rõ ràng, cân nhắc xuất XLSX và đặt các trường không tin cậy thành text cell. Với CSV dành cho hệ thống máy đọc, giữ hợp đồng dữ liệu riêng và không giả định người nhận sẽ mở bằng spreadsheet an toàn.
+If users need strictly typed data, consider exporting XLSX and setting untrusted fields explicitly as text cells. For machine-readable CSV consumed by systems, keep a separate data contract and do not assume recipients will open it safely in a spreadsheet.
 
-### 6.3. Bảo vệ tại điểm nhập
+### 6.3. Protection at the ingestion boundary
 
-CSV parser phía server nên coi mọi trường là dữ liệu, không đánh giá công thức hoặc thực thi nội dung. Nếu hệ thống nhập CSV rồi xuất lại cho spreadsheet, nguy cơ formula injection cần được xử lý tại bước export. Nếu hệ thống chuyển tiếp CSV sang một công cụ có khả năng thực thi công thức, cần xác minh hành vi của công cụ đích và trung hòa theo đúng ngữ cảnh.
+Server-side CSV parsers should treat every field as data without evaluating formulas or executing content. If a system imports CSV and later re-exports it for spreadsheets, formula injection risk must be addressed at the export step. If a system forwards CSV to a tool capable of evaluating formulas, verify the target tool's behavior and neutralize appropriately for that context.
 
-Không xóa mọi ký tự `=`, `+`, `-` hoặc `@` một cách máy móc ở dữ liệu gốc: chúng có thể là nội dung hợp lệ, số âm hoặc mã nghiệp vụ. Tách dữ liệu gốc khỏi biểu diễn an toàn cho spreadsheet và ghi nhận chính sách chuyển đổi.
+Do not mechanically strip all `=`, `+`, `-`, or `@` characters from original data: they may be legitimate content, negative numbers, or business codes. Separate original data from spreadsheet-safe representations and document conversion policies.
 
-## 7. Bảo vệ quy trình tải tệp và xử lý CSV
+## 7. Securing the file upload and CSV processing pipeline
 
-Tệp CSV có thể được tải qua trình duyệt, API hoặc kênh batch. Tên tệp, phần mở rộng và MIME type do client cung cấp không đủ để chứng minh nội dung an toàn. Hãy kiểm tra cấu trúc thực tế bằng parser và chính sách của ứng dụng.
+CSV files can be uploaded via browsers, APIs, or batch channels. Client-supplied file names, extensions, and MIME types are insufficient to prove content safety. Verify actual structure using parsers and application policies.
 
-Các biện pháp cần xem xét:
+Controls to consider:
 
-- Xác thực người gửi và kiểm tra quyền import cho đúng tenant, chức năng và loại dữ liệu.
-- Bảo vệ upload từ trình duyệt trước CSRF theo mô hình session/cookie của ứng dụng.
-- Dùng tên tệp nội bộ ngẫu nhiên; không ghép trực tiếp tên người gửi vào đường dẫn lưu.
-- Lưu tệp trong vùng tạm riêng, ngoài web root và không cho thực thi.
-- Giới hạn kích thước tệp, số hàng, số cột, độ dài trường và thời gian xử lý.
-- Dùng parser đã được duy trì, cấu hình dialect rõ ràng và xử lý lỗi có kiểm soát.
-- Dùng streaming hoặc xử lý theo lô để tránh nạp toàn bộ tệp lớn vào bộ nhớ.
-- Không chạy nội dung CSV qua shell, template engine hoặc bộ thực thi công thức.
-- Cách ly tệp lỗi, bảo vệ quyền truy cập và xóa theo thời hạn.
-- Ghi audit người tải, thời điểm, loại import, kết quả và mã tham chiếu.
+- Authenticate senders and verify import permissions for the right tenant, feature, and data type.
+- Protect browser uploads against CSRF according to the application's session/cookie model.
+- Use randomized internal file names; never concatenate sender-supplied names into storage paths.
+- Store files in a dedicated temporary area outside the web root with execution disabled.
+- Limit file size, row count, column count, field length, and processing duration.
+- Use maintained parsers with explicit dialect settings and controlled error handling.
+- Use streaming or chunked processing to avoid loading huge files entirely into memory.
+- Never pass CSV content through shells, template engines, or formula evaluators.
+- Quarantine failed files, protect access permissions, and delete per retention schedules.
+- Audit uploader, timestamp, import type, outcome, and reference ID.
 
-Nếu chấp nhận tệp nén hoặc gói chứa CSV, cần áp dụng thêm giới hạn giải nén, số lượng tệp và tổng kích thước sau giải nén. CSV thuần là văn bản, nhưng một pipeline có thể nhận nhiều định dạng khác nhau; phải xác định rõ loại nào được phép.
+If compressed files or archives containing CSVs are accepted, apply additional limits on decompression, file counts, and total decompressed size. Pure CSV is text, yet a pipeline may receive multiple formats; explicitly define which types are permitted.
 
-### 7.1. Giới hạn tài nguyên
+### 7.1. Resource limits
 
-Một tệp không lớn về byte vẫn có thể chứa hàng triệu trường ngắn hoặc một trường rất dài. Parser có thể tiêu tốn CPU, bộ nhớ và thời gian nếu không có giới hạn. Cần đặt ngưỡng cho:
+A file small in bytes can still contain millions of short fields or a single massive field. Parsers can exhaust CPU, memory, and time without limits. Set thresholds for:
 
-- Tổng byte của tệp.
-- Số bản ghi và số cột.
-- Kích thước tối đa của mỗi trường.
-- Số lỗi validation được thu thập trước khi dừng.
-- Thời gian xử lý và số tác vụ import đồng thời.
-- Kích thước phản hồi preview và file lỗi được tạo.
+- Total file bytes.
+- Record and column counts.
+- Maximum size of each field.
+- Number of validation errors collected before aborting.
+- Processing duration and concurrent import jobs.
+- Size of preview responses and generated error files.
 
-Giới hạn phải được thực thi ở cả gateway và ứng dụng. Không chỉ dựa vào giới hạn upload của web server nếu tác vụ batch hoặc API có đường vào khác.
+Limits must be enforced at both the gateway and the application. Do not rely solely on web server upload limits if batch jobs or APIs provide alternate entry paths.
 
-### 7.2. Vùng staging và commit
+### 7.2. Staging and commit
 
-Với import có ảnh hưởng đến dữ liệu nghiệp vụ, nên tách các bước nhận tệp, parse, validation, preview và commit. Tệp có thể được nạp vào vùng staging trước; người có thẩm quyền xem số hàng, lỗi, phạm vi thay đổi và xác nhận trước khi ghi vào hệ thống chính.
+For imports affecting business data, separate file ingestion, parsing, validation, preview, and commit steps. Files can be loaded into a staging area first; authorized users review row counts, errors, and scope of changes, then confirm before writing to production tables.
 
-Với dữ liệu nhạy cảm hoặc thay đổi hàng loạt, cân nhắc giao dịch nguyên tử, batch có thể tiếp tục an toàn hoặc cơ chế rollback. Dùng idempotency key hoặc mã import để tránh cùng một tệp bị xử lý lặp ngoài ý muốn.
+For sensitive data or bulk changes, consider atomic transactions, safely resumable batches, or rollback mechanisms. Use idempotency keys or import IDs to prevent the same file from being unintentionally reprocessed.
 
-## 8. Quyền truy cập, tenant và bảo vệ dữ liệu
+## 8. Access permissions, tenants, and data protection
 
-CSV thường tập hợp nhiều bản ghi trong một tệp nên một lỗi phân quyền có thể ảnh hưởng hàng loạt. Kiểm kê cần ghi nhận quyền ở cấp tệp, cấp import job và từng bản ghi.
+Because CSV often bundles many records in one file, a single authorization flaw can cause widespread impact. Inventory permissions at the file level, import job level, and per-record level.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Ai được tải CSV lên và ai được xem trước kết quả?
-- Người tải có được tạo, sửa, xóa hay chỉ cập nhật một số trường?
-- Mỗi ID trong tệp có được kiểm tra thuộc tenant hoặc phạm vi người gửi không?
-- Có trường nào chỉ quản trị viên mới được thay đổi không?
-- Ai có thể tải tệp lỗi, tệp gốc hoặc kết quả import?
-- Tệp có chứa dữ liệu cá nhân, tài chính, xác thực hoặc dữ liệu đặc biệt không?
-- Tệp tạm, bản sao lưu và log được lưu ở đâu, ai truy cập và bao lâu?
+- Who is allowed to upload CSVs and who may preview results?
+- Is the uploader allowed to create, update, delete, or only modify specific fields?
+- Is every ID in the file verified as belonging to the sender's tenant or scope?
+- Are there fields only administrators may modify?
+- Who can download error files, original files, or import results?
+- Do files contain personal, financial, authentication, or special-category data?
+- Where are temporary files, backups, and logs stored, who has access, and for how long?
 
-Chỉ thu thập các cột cần thiết. Không yêu cầu người dùng đưa mật khẩu, token hoặc secret vào CSV để cấu hình tài khoản. Nếu dữ liệu nhạy cảm cần được trao đổi, dùng kênh và cơ chế bảo vệ được tổ chức phê duyệt; tránh gửi tệp qua email hoặc thư mục chia sẻ công khai.
+Collect only necessary columns. Do not require users to place passwords, tokens, or secrets inside CSVs for account provisioning. When sensitive data must be exchanged, use organization-approved channels and protections; avoid sending files over email or public shared folders.
 
-Với export, áp dụng authorization giống như xem dữ liệu trong ứng dụng. Bộ lọc tenant, quyền theo đối tượng và giới hạn trường phải được thực hiện phía server. Không dựa vào việc người dùng sửa query parameter hoặc tên tệp để giới hạn dữ liệu. Tệp xuất nên được bảo vệ khi lưu, tải xuống và chia sẻ; URL tải tạm thời cần hết hạn và không thể đoán.
+For exports, enforce the same authorization as in-app data viewing. Tenant filters, object-level permissions, and field restrictions must run server-side. Never rely on client-modified query parameters or file names to scope data. Exported files should be protected at rest, in transit, and when shared; temporary download URLs must expire and be unguessable.
 
-## 9. Tích hợp downstream và các ranh giới diễn giải
+## 9. Downstream integrations and interpretation boundaries
 
-CSV có thể đi qua nhiều thành phần sau khi được nhập: parser, database, ETL, data warehouse, spreadsheet, BI tool, CRM hoặc hệ thống kế toán. Mỗi thành phần có thể áp dụng kiểu dữ liệu, quy tắc null, công thức và encoding khác nhau.
+After ingestion, CSV may pass through multiple components: parsers, databases, ETLs, data warehouses, spreadsheets, BI tools, CRMs, or accounting systems. Each component may apply different data types, null rules, formula evaluation, and encodings.
 
-Hãy lập bản đồ:
+Map out:
 
-- Nguồn tạo CSV và phiên bản schema.
-- Parser và dialect được dùng ở từng bước.
-- Quy tắc chuyển kiểu, chuẩn hóa và mapping cột.
-- Hệ thống lưu trữ trung gian và quyền truy cập.
-- Hệ thống nhận cuối cùng và cách nó diễn giải trường.
-- Điểm xuất CSV và chính sách formula neutralization.
-- Owner của từng bước và cách xử lý lỗi.
+- CSV producer and schema version.
+- Parsers and dialects used at each step.
+- Type-conversion, normalization, and column-mapping rules.
+- Intermediate storage systems and access permissions.
+- Final receiving systems and how they interpret fields.
+- CSV export points and formula neutralization policies.
+- Owners of each step and error-handling procedures.
 
-Không dùng cùng một tệp đã được trung hòa cho spreadsheet làm đầu vào máy đọc nếu dấu nháy đơn hoặc thay đổi khác làm sai dữ liệu nghiệp vụ. Có thể cần hai luồng xuất riêng: machine-readable CSV theo hợp đồng dữ liệu và spreadsheet-safe export dành cho người dùng.
+Do not feed files neutralized for spreadsheets back into machine-readable pipelines if prepended single quotes or other alterations corrupt business data. Two distinct export streams may be needed: machine-readable CSV adhering to the data contract and spreadsheet-safe exports for human users.
 
-## 10. Theo dõi, logging và xử lý sự cố
+## 10. Monitoring, logging, and incident handling
 
-Log import nên hỗ trợ truy vết nhưng không sao chép toàn bộ nội dung tệp. Những thông tin hữu ích gồm:
+Import logs should support traceability without copying entire file contents. Useful details include:
 
-- Người hoặc service account khởi tạo import.
-- Tenant, nguồn gửi, loại dữ liệu và mã import job.
-- Tên schema/phiên bản, dialect và encoding đã áp dụng.
-- Kích thước tệp, số hàng/cột và số bản ghi hợp lệ/lỗi.
-- Thời gian parse, validation và commit.
-- Mã lỗi theo hàng hoặc cột ở dạng không chứa dữ liệu nhạy cảm.
-- Hệ thống đích, số bản ghi được tạo/cập nhật/từ chối.
-- Trạng thái preview, approval, rollback và kết quả cuối.
+- User or service account initiating the import.
+- Tenant, sender source, data type, and import job ID.
+- Schema name/version, dialect, and encoding applied.
+- File size, row/column counts, and valid/invalid record counts.
+- Parse, validation, and commit durations.
+- Row- or column-level error codes without sensitive data.
+- Target system and counts of created/updated/rejected records.
+- Preview, approval, rollback status, and final outcome.
 
-Không ghi toàn bộ row, số định danh, thông tin thanh toán, token hoặc dữ liệu cá nhân vào log thông thường. Nếu cần lưu bản gốc để điều tra, lưu trong vùng được phân quyền và mã hóa, có mục đích cùng thời hạn xóa rõ ràng.
+Do not log full rows, identification numbers, payment info, tokens, or personal data in routine logs. If original files must be retained for investigation, store them in encrypted, access-restricted storage with an explicit purpose and deletion schedule.
 
-Các cảnh báo có thể gồm:
+Alerts may include:
 
-- Import vượt xa số hàng hoặc kích thước thường thấy.
-- Nhiều bản ghi bị từ chối hoặc một cột đột ngột đổi kiểu.
-- Người dùng cố import trường/role ngoài quyền.
-- Số lượng tài khoản, quyền hoặc giao dịch thay đổi bất thường.
-- Cùng một tệp hoặc mã import được gửi lặp.
-- Parser gặp nhiều lỗi quote, encoding hoặc header.
-- Tệp được tải từ nguồn chưa xác minh hoặc ngoài lịch đồng bộ.
-- Export có nhiều trường dữ liệu nhạy cảm hoặc được tải hàng loạt bất thường.
+- Imports far exceeding typical row counts or sizes.
+- High record rejection rates or a column suddenly changing type.
+- Users attempting to import out-of-scope fields/roles.
+- Unusual spikes in modified accounts, permissions, or transactions.
+- Duplicate submissions of the same file or import ID.
+- Parsers encountering high rates of quote, encoding, or header errors.
+- Files uploaded from unverified sources or outside sync schedules.
+- Exports containing many sensitive fields or unusual bulk download patterns.
 
-Khi xảy ra sự cố, có thể cần dừng job, cách ly tệp, thu hồi quyền connector, đánh giá các bản ghi đã commit và xác định downstream nào đã nhận dữ liệu. Quy trình rollback phải được thiết kế trước cho các import có tác động lớn.
+During an incident, it may be necessary to halt jobs, quarantine files, revoke connector privileges, assess committed records, and identify which downstream systems received data. Rollback procedures should be designed beforehand for high-impact imports.
 
-## 11. Ví dụ quy trình xử lý CSV an toàn
+## 11. Example secure CSV processing workflow
 
-Một luồng import danh sách khách hàng có thể gồm:
+A customer list import flow might include:
 
-1. Người dùng được xác thực và được cấp quyền import vào đúng tenant.
-2. API nhận tệp với giới hạn byte và lưu vào vùng tạm không công khai bằng tên nội bộ.
-3. Parser đọc UTF-8 theo dialect đã công bố, kiểm tra header và giới hạn trường/hàng.
-4. Dữ liệu được chuyển vào staging; mỗi trường được kiểm tra kiểu, độ dài và miền giá trị.
-5. Server kiểm tra quyền trên từng customer ID và trường được phép thay đổi.
-6. Hệ thống tạo preview gồm số hàng hợp lệ, lỗi và tóm tắt thay đổi đã được làm sạch.
-7. Người có quyền xác nhận import nếu thay đổi vượt ngưỡng hoặc chạm dữ liệu nhạy cảm.
-8. Hệ thống commit theo giao dịch hoặc batch có kiểm soát, dùng mã import để chống xử lý lặp.
-9. Audit ghi kết quả và mã tham chiếu; tệp tạm được xóa theo chính sách.
-10. Nếu cần xuất lại dữ liệu cho spreadsheet, áp dụng chính sách riêng để trung hòa công thức.
+1. The user is authenticated and authorized to import into the target tenant.
+2. The API receives the file within byte limits and stores it in a private temporary area under an internal name.
+3. The parser reads UTF-8 using the published dialect, verifying headers and field/row limits.
+4. Data moves to staging; each field is checked for type, length, and domain.
+5. The server checks permissions on each customer ID and allowed modifiable fields.
+6. The system generates a preview with valid row counts, errors, and a sanitized summary of changes.
+7. An authorized person confirms the import if changes exceed thresholds or touch sensitive data.
+8. The system commits via a transaction or controlled batch, using an import ID to prevent duplicate processing.
+9. Audit records the outcome and reference ID; temporary files are deleted per policy.
+10. If data is later re-exported for spreadsheets, apply a dedicated formula neutralization policy.
 
 ```mermaid
 flowchart TD
-    A[Upload CSV] --> B[Authentication và authorization]
-    B --> C[Quarantine và giới hạn file]
-    C --> D[Decode và parse theo dialect]
-    D --> E[Validate header, row, field và schema]
-    E --> F[Kiểm tra quyền theo tenant và bản ghi]
-    F --> G[Staging và preview]
-    G --> H{Cần phê duyệt?}
-    H -->|Có| I[Owner xác nhận]
-    H -->|Không| J[Commit có kiểm soát]
+    A[Upload CSV] --> B[Authentication and authorization]
+    B --> C[Quarantine and file limits]
+    C --> D[Decode and parse per dialect]
+    D --> E[Validate headers, rows, fields, and schema]
+    E --> F[Check tenant and per-record permissions]
+    F --> G[Staging and preview]
+    G --> H{Approval required?}
+    H -->|Yes| I[Owner confirmation]
+    H -->|No| J[Controlled commit]
     I --> J
-    J --> K[Audit, reconciliation và cleanup]
-    E -->|Lỗi| L[Quarantine lỗi và báo mã tham chiếu]
-    F -->|Không đủ quyền| L
+    J --> K[Audit, reconciliation, and cleanup]
+    E -->|Error| L[Quarantine errors and return reference ID]
+    F -->|Insufficient permissions| L
 ```
 
-## 12. Ví dụ triển khai parser và export có kiểm soát
+## 12. Example controlled parser and export implementation
 
-Ví dụ Python dưới đây minh họa việc dùng thư viện `csv` chuẩn thay vì tự tách chuỗi. Đây là khung tham khảo; giới hạn, schema và chính sách phải được điều chỉnh theo ứng dụng.
+The Python example below illustrates using the standard `csv` library instead of manual string splitting. This is a reference skeleton; limits, schemas, and policies must be adapted to the application.
 
 ```python
 import csv
@@ -350,9 +350,9 @@ def validate_csv(path):
             }
 ```
 
-Trong ứng dụng thực tế, cần xử lý riêng trường thiếu, header có khoảng trắng, schema version và lỗi decode; đồng thời không để thông báo lỗi chứa toàn bộ giá trị đầu vào. `csv.field_size_limit` là giới hạn ở mức tiến trình của thư viện, vì vậy cần cấu hình phù hợp với mô hình worker và kiểm soát tổng byte ở lớp upload.
+In production applications, separately handle missing fields, headers with whitespace, schema versions, and decode errors; ensure error messages never reflect full input values. `csv.field_size_limit` is a process-wide library limit, so configure it appropriately for the worker model and enforce total byte limits at the upload layer.
 
-Khi tạo CSV dành cho người dùng mở bằng spreadsheet, CSV writer sẽ xử lý delimiter, quote và newline; chính sách trung hòa công thức là bước riêng. Ví dụ minh họa dưới đây chỉ phù hợp khi đã kiểm thử với spreadsheet mục tiêu:
+When generating CSV for users to open in spreadsheets, the CSV writer handles delimiters, quotes, and newlines; formula neutralization policy is a separate step. The illustrative example below is appropriate only after testing with target spreadsheets:
 
 ```python
 import csv
@@ -375,78 +375,78 @@ with open("customer-export.csv", "w", encoding="utf-8", newline="") as output:
     ])
 ```
 
-Ví dụ này không phải bộ lọc phổ quát cho mọi ứng dụng bảng tính. Cần thử các tiền tố, ký tự trắng và cách import của spreadsheet được hỗ trợ. Với số âm hợp lệ, hãy giữ kiểu số và xử lý theo schema thay vì áp dụng hàm dành cho văn bản một cách mù quáng. Nếu cần bảo đảm kiểu text, cân nhắc định dạng XLSX và đặt cell type tường minh.
+This example is not a universal filter for all spreadsheet applications. Test prefixes, whitespace characters, and import behaviors across supported spreadsheets. For legitimate negative numbers, preserve numeric typing and handle per schema rather than blindly applying text-oriented functions. If guaranteed text typing is required, consider XLSX format and set explicit cell types.
 
-## 13. Kiểm thử CSV input có phạm vi
+## 13. Scoped CSV input testing
 
-Trước khi kiểm thử, xác định endpoint hoặc kênh batch, tenant, loại dữ liệu, giới hạn kích thước, môi trường, người phê duyệt và hành động có thể được kích hoạt. Dùng dữ liệu giả lập và tài khoản thử nghiệm; tránh import vào dữ liệu khách hàng thật nếu chưa có phê duyệt.
+Before testing, define the endpoint or batch channel, tenant, data type, size limits, environment, approver, and triggerable actions. Use synthetic data and test accounts; avoid importing into real customer data without approval.
 
-Các nhóm kiểm tra phù hợp gồm:
+Appropriate test categories include:
 
-1. **Cấu trúc:** delimiter, quote, escaped quote, newline trong trường, dòng thiếu/thừa cột và header trùng.
-2. **Encoding:** UTF-8, BOM, byte không hợp lệ, Unicode và ký tự điều khiển.
-3. **Schema:** trường bắt buộc, trường lạ, kiểu dữ liệu, độ dài và miền giá trị.
-4. **Quyền:** tenant khác, ID không thuộc người tải, role vượt quyền và thao tác bulk.
-5. **Giới hạn:** tệp lớn, nhiều hàng, trường rất dài và số import đồng thời.
-6. **Tính toàn vẹn:** bản ghi trùng, tệp gửi lặp, sự kiện lặp và rollback.
-7. **Formula injection:** trường bắt đầu bằng ký tự có thể kích hoạt công thức, kể cả sau khoảng trắng/điều khiển; kiểm tra tệp export bằng spreadsheet mục tiêu.
-8. **Quyền riêng tư:** dữ liệu nhạy cảm trong preview, lỗi, log, tệp tạm và export.
-9. **Downstream:** so sánh cách parser, database, ETL và spreadsheet diễn giải cùng dữ liệu.
-10. **Audit:** xác minh người thực hiện, mã import, số hàng và kết quả có thể truy vết.
+1. **Structure:** delimiters, quotes, escaped quotes, embedded newlines in fields, rows with missing/extra columns, and duplicate headers.
+2. **Encoding:** UTF-8, BOM, invalid bytes, Unicode, and control characters.
+3. **Schema:** required fields, unknown fields, data types, lengths, and value domains.
+4. **Permissions:** cross-tenant access, IDs not owned by uploader, over-privileged roles, and bulk actions.
+5. **Limits:** large files, high row counts, very long fields, and concurrent imports.
+6. **Integrity:** duplicate records, duplicate file submissions, duplicate events, and rollbacks.
+7. **Formula injection:** fields starting with formula-triggering characters, including after whitespace/control characters; test exported files in target spreadsheets.
+8. **Privacy:** sensitive data in previews, errors, logs, temporary files, and exports.
+9. **Downstream:** compare how parsers, databases, ETLs, and spreadsheets interpret the same data.
+10. **Audit:** verify actor, import ID, row counts, and outcomes are traceable.
 
-Không dùng tệp cực lớn để gây cạn kiệt tài nguyên trên production hoặc đưa công thức có tác động bên ngoài vào spreadsheet của người dùng thật. Với kiểm tra giới hạn, dùng môi trường thử nghiệm và ngưỡng được phê duyệt. Ghi lại kết quả cùng parser/version, dialect và cấu hình để có thể tái lập.
+Do not use huge files to exhaust production resources or introduce externally impactful formulas into real users' spreadsheets. For limit testing, use test environments and approved thresholds. Record results along with parser/version, dialect, and configuration for reproducibility.
 
-## 14. Ưu tiên phát hiện và duy trì vòng đời
+## 14. Prioritizing findings and maintaining the lifecycle
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Parser tự tách bằng dấu phẩy hoặc newline | Bản ghi có thể lệch cột, bỏ qua dữ liệu hoặc bị diễn giải khác | Dùng parser CSV chuẩn với dialect xác định |
-| Không kiểm tra header trùng hoặc cột lạ | Mapping sai hoặc dữ liệu bị ghi đè | Kiểm tra schema và từ chối cấu trúc không hợp lệ |
-| Không giới hạn hàng/trường/kích thước | Tiêu thụ CPU, RAM hoặc hàng đợi quá mức | Đặt giới hạn ở gateway và worker; xử lý streaming |
-| Import không kiểm tra quyền từng bản ghi | Sửa dữ liệu ngoài tenant hoặc phạm vi người dùng | Authorization phía server theo đối tượng và tenant |
-| Bulk import thay đổi quyền không cần phê duyệt | Tăng quyền hàng loạt | Tách quyền, preview, approval và audit |
-| CSV export đưa dữ liệu người dùng vào spreadsheet không trung hòa | Formula injection khi mở tệp | Tách export cho spreadsheet và kiểm thử chính sách neutralization |
-| Dùng quote CSV như biện pháp chống formula injection | Spreadsheet vẫn có thể diễn giải trường là công thức | Xử lý formula riêng ở điểm xuất |
-| Tệp tạm hoặc log giữ dữ liệu nhạy cảm | Tạo thêm nơi rò rỉ dữ liệu | Mã hóa, phân quyền, redact và xóa theo thời hạn |
-| Không kiểm soát encoding hoặc null | Ghép sai danh tính hoặc chuyển đổi dữ liệu không đúng | Công bố encoding, null semantics và quy tắc chuẩn hóa |
-| Retry import không idempotent | Tạo bản ghi hoặc giao dịch trùng | Dùng import ID/idempotency và reconciliation |
-| Downstream diễn giải khác parser đầu vào | Dữ liệu thay đổi ý nghĩa giữa các bước | Kiểm thử end-to-end và ghi dialect/schema cho từng ranh giới |
+| Custom parser splitting on commas or newlines | Records may shift columns, drop data, or be misinterpreted | Use standard CSV parser with defined dialect |
+| Missing duplicate-header or extra-column checks | Wrong mapping or overwritten data | Validate schema and reject invalid structures |
+| Missing row/field/size limits | Excessive CPU, RAM, or queue consumption | Enforce limits at gateway and worker; use streaming |
+| Import skips per-record authorization | Modifying data outside tenant or user scope | Server-side object- and tenant-level authorization |
+| Bulk import alters permissions without approval | Mass privilege escalation | Separate privileges, preview, approval, and audit |
+| CSV export feeds user data unneutralized to spreadsheets | Formula injection when opening files | Separate spreadsheet export and test neutralization policy |
+| Relying on CSV quoting to prevent formula injection | Spreadsheets can still evaluate quoted fields as formulas | Neutralize formulas explicitly at the export point |
+| Temporary files or logs retain sensitive data | Creates additional data leak points | Encrypt, restrict permissions, redact, and delete per schedule |
+| Uncontrolled encoding or null handling | Identity mismatch or improper data conversion | Publish encoding, null semantics, and normalization rules |
+| Non-idempotent import retries | Duplicate records or transactions created | Use import IDs/idempotency and reconciliation |
+| Downstream interprets differently from ingress parser | Data changes meaning between steps | End-to-end testing and document dialect/schema per boundary |
 
-CSV input cần được quản lý theo vòng đời: đăng ký luồng, phê duyệt schema, triển khai parser, theo dõi vận hành, rà soát quyền và ngừng endpoint hoặc connector khi không còn cần. Thay đổi schema, delimiter, encoding, cột nhạy cảm, quyền bulk hoặc hệ thống downstream cần được xem xét như thay đổi bảo mật.
+CSV input must be managed across its lifecycle: flow registration, schema approval, parser deployment, operational monitoring, permission reviews, and decommissioning endpoints or connectors when no longer needed. Changes to schemas, delimiters, encodings, sensitive columns, bulk privileges, or downstream systems should be reviewed as security-relevant changes.
 
-Các chỉ số có thể theo dõi gồm:
+Metrics to track include:
 
-- Tỷ lệ luồng CSV có owner, schema và dialect được xác nhận.
-- Tỷ lệ import có kiểm tra quyền theo tenant và từng bản ghi.
-- Số tệp hoặc bản ghi bị từ chối theo nhóm lỗi.
-- Số lần vượt giới hạn kích thước, hàng hoặc trường.
-- Thời gian từ khi upload đến khi validation và commit hoàn tất.
-- Số import bulk có preview/approval theo chính sách.
-- Tỷ lệ CSV export dành cho spreadsheet đã được kiểm thử formula neutralization.
-- Số phát hiện về dữ liệu nhạy cảm trong log hoặc tệp tạm.
+- Percentage of CSV flows with confirmed owner, schema, and dialect.
+- Percentage of imports enforcing tenant- and record-level authorization.
+- Count of rejected files or records by error category.
+- Count of size, row, or field limit breaches.
+- Duration from upload to validation and commit completion.
+- Count of bulk imports with preview/approval per policy.
+- Percentage of spreadsheet-targeted CSV exports tested for formula neutralization.
+- Count of findings involving sensitive data in logs or temporary files.
 
-Chỉ số cần có phạm vi và mẫu số rõ ràng. Ví dụ, tỷ lệ luồng CSV có schema chỉ có ý nghĩa khi danh sách web upload, API, batch job và connector đã được kiểm kê đầy đủ.
+Metrics require clear scope and denominators. For instance, the percentage of CSV flows with schemas is meaningful only once web uploads, APIs, batch jobs, and connectors are completely inventoried.
 
-## 15. Checklist kiểm kê CSV input
+## 15. CSV input inventory checklist
 
-- [ ] Đã xác định tất cả web upload, API, batch, SFTP, ETL, admin import và CSV export.
-- [ ] Mỗi luồng có owner, nguồn gửi, đích xử lý, tenant và mục đích rõ ràng.
-- [ ] Dialect, delimiter, quote, newline và encoding được công bố.
-- [ ] Parser CSV chuẩn được dùng; không tự tách bằng dấu phẩy hoặc dòng.
-- [ ] Header, cột trùng, cột lạ, số trường và schema được kiểm tra.
-- [ ] Có giới hạn byte, số hàng, số cột, độ dài trường và thời gian xử lý.
-- [ ] Dữ liệu được kiểm tra kiểu, miền giá trị và quy tắc nghiệp vụ phía server.
-- [ ] Quyền được xác minh theo tenant, đối tượng, trường và thao tác bulk.
-- [ ] Import nhạy cảm có staging, preview, approval và rollback phù hợp.
-- [ ] Xử lý tệp lặp có idempotency hoặc cơ chế chống thao tác trùng.
-- [ ] CSV formula injection được xử lý riêng ở điểm export cho spreadsheet.
-- [ ] Quote CSV không bị nhầm là biện pháp chống công thức.
-- [ ] Tệp tạm, preview, lỗi và log được bảo vệ, redact và xóa theo thời hạn.
-- [ ] CSV export áp dụng authorization, data minimization và cache policy.
-- [ ] Downstream được kiểm tra về parser, schema, encoding và cách diễn giải công thức.
-- [ ] Kiểm thử có phạm vi, dữ liệu giả lập và giới hạn tải rõ ràng.
-- [ ] Thay đổi schema, parser, quyền và connector được rà soát định kỳ.
+- [ ] All web uploads, APIs, batch jobs, SFTP, ETLs, admin imports, and CSV exports are identified.
+- [ ] Every flow has a clear owner, sender source, processing target, tenant, and purpose.
+- [ ] Dialect, delimiter, quote, newline, and encoding are published.
+- [ ] Standard CSV parsers are used; no manual splitting on commas or lines.
+- [ ] Headers, duplicate columns, unknown columns, field counts, and schemas are validated.
+- [ ] Limits exist for bytes, row counts, column counts, field lengths, and processing time.
+- [ ] Data is checked server-side for types, value domains, and business rules.
+- [ ] Permissions are verified per tenant, object, field, and bulk operation.
+- [ ] Sensitive imports have appropriate staging, preview, approval, and rollback.
+- [ ] Duplicate file handling has idempotency or deduplication mechanisms.
+- [ ] CSV formula injection is handled separately at spreadsheet export points.
+- [ ] CSV quoting is not mistaken for formula protection.
+- [ ] Temporary files, previews, errors, and logs are protected, redacted, and purged on schedule.
+- [ ] CSV exports enforce authorization, data minimization, and cache policies.
+- [ ] Downstream systems are verified for parser, schema, encoding, and formula interpretation.
+- [ ] Testing is scoped, uses synthetic data, and defines clear load limits.
+- [ ] Changes to schemas, parsers, permissions, and connectors are reviewed periodically.
 
-## Kết luận
+## Conclusion
 
-CSV input là bề mặt tiếp nhận dữ liệu có thể tác động đến nhiều hệ thống và bản ghi cùng lúc. Kiểm kê cần bao phủ upload, API, batch, ETL và cả export; xác định dialect, encoding, schema, parser, quyền và hệ thống downstream. Dùng parser chuẩn, giới hạn tài nguyên, kiểm tra dữ liệu và quyền ở phía server, tách staging khỏi commit và ghi audit giúp giảm lỗi diễn giải cùng thao tác bulk trái phép. Với CSV được mở bằng spreadsheet, cần xử lý formula injection riêng tại điểm xuất và kiểm thử trên ứng dụng mục tiêu vì quote CSV không ngăn công thức được diễn giải. Khi mỗi luồng có owner, bằng chứng và vòng đời rõ ràng, tổ chức có thể duy trì việc trao đổi dữ liệu an toàn và kiểm soát được tác động của tệp không đáng tin cậy.
+CSV input is a data ingestion surface capable of impacting multiple systems and records simultaneously. Inventories must cover uploads, APIs, batches, ETLs, and exports; specifying dialects, encodings, schemas, parsers, permissions, and downstream systems. Using standard parsers, enforcing resource limits, validating data and permissions server-side, separating staging from commit, and recording audits reduce misinterpretation bugs and unauthorized bulk actions. For CSVs opened in spreadsheets, formula injection must be addressed specifically at export and tested on target applications because CSV quoting does not stop formula evaluation. When each flow has a clear owner, evidence, and lifecycle, organizations can maintain safe data exchange and contain the impact of untrusted files.

@@ -1,102 +1,102 @@
-# Quản lý cấu hình khôi phục tài khoản
+# Account Recovery Configuration Management
 
-Trong chương **Deployment Operations**, “Recovery configuration management” là cách quản lý những quyết định vận hành chi phối luồng khôi phục tài khoản: ai được bắt đầu, bằng chứng nào được chấp nhận, token sống bao lâu, khi nào phải chờ, ai được thay đổi policy và các node áp dụng thay đổi đó thế nào.
+In the **Deployment Operations** chapter, “Recovery configuration management” is how you manage the operational decisions that govern the account recovery flow: who is allowed to initiate it, what evidence is accepted, how long tokens live, when waiting is required, who may modify policies, and how nodes apply those changes.
 
-Đối với hệ thống `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, một thay đổi cấu hình có thể thay đổi đường đi đến quyền kiểm soát tài khoản. Tăng số lần thử mã, cho phép một kênh mới hoặc bỏ bước thu hồi session có thể tạo ra mức bảo vệ khác dù mã nguồn không đổi. Vì vậy, cấu hình recovery phải được quản lý như một phần của ranh giới xác thực.
+For the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` system, a configuration change can alter the path to account control. Increasing the number of code attempts, enabling a new channel, or skipping a session revocation step can produce a different level of protection even when the source code does not change. Therefore, recovery configuration must be managed as part of the authentication boundary.
 
-Bài học này tập trung vào quản lý cấu hình cho tình huống người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là triển khai và điều chỉnh policy có kiểm soát, giữ được khả năng vận hành nhưng không biến sự cố cấu hình thành đường tắt chiếm đoạt tài khoản.
+This lesson focuses on configuration management for scenarios where users lose their password, MFA, passkey, or authentication device. The goal is to deploy and adjust policies in a controlled manner, preserving operational capability without turning a configuration incident into a shortcut for account takeover.
 
-## 1. Cấu hình recovery quyết định điều gì?
+## 1. What does recovery configuration determine?
 
-Một luồng đơn giản có thể được biểu diễn như sau:
+A simple flow can be represented as follows:
 
 ```text
-Tiếp nhận yêu cầu
-    → đánh giá rủi ro
-    → chọn phương thức khôi phục được phép
-    → phát challenge
-    → xác minh bằng chứng
-    → chờ hoặc phê duyệt nếu policy yêu cầu
-    → thay thông tin xác thực
-    → vô hiệu hóa quyền truy cập cũ theo policy
-    → thông báo và ghi nhận sự kiện
+Receive request
+    → assess risk
+    → select allowed recovery method
+    → issue challenge
+    → verify evidence
+    → wait or approve if required by policy
+    → replace credentials
+    → invalidate old access according to policy
+    → notify and record event
 ```
 
-Cấu hình có thể tác động đến mọi mũi tên. Ví dụ, hai môi trường chạy cùng một bản ứng dụng nhưng một môi trường chỉ kiểm tra email, môi trường kia yêu cầu thêm bằng chứng độc lập trước khi gỡ MFA. Hai môi trường đó không còn cung cấp cùng mức bảo đảm khôi phục.
+Configuration can affect every arrow. For example, two environments may run the same application build, yet one environment checks only email while the other requires additional independent evidence before removing MFA. Those two environments no longer provide the same recovery assurance level.
 
-Để nhận diện mức độ ảnh hưởng, phân loại cấu hình theo chức năng:
+To identify the blast radius, classify configuration by function:
 
-| Nhóm | Ví dụ | Rủi ro nếu quản lý sai |
+| Group | Examples | Risk if mismanaged |
 |---|---|---|
-| Điều kiện đủ | Loại tài khoản được recovery, phương thức được phép | Mở phương thức yếu cho tài khoản đặc quyền |
-| Vòng đời challenge | TTL, số lần thử, thời gian gửi lại | Mở rộng cửa sổ đánh cắp hoặc đoán mã |
-| Đánh giá rủi ro | Điều kiện chuyển sang review, cooldown | Bỏ qua kiểm tra khi có dấu hiệu tấn công |
-| Thay đổi credential | Có được reset mật khẩu, gỡ MFA hay đăng ký passkey mới | Một bằng chứng yếu cấp quyền thay nhiều yếu tố |
-| Hậu khôi phục | Thu hồi session, refresh token, yêu cầu đăng nhập lại | Kẻ đang giữ session cũ tiếp tục truy cập |
-| Hạ tầng | Provider gửi tin, timeout, retry, endpoint | Gửi trùng, mất thông báo, truy cập đích không tin cậy |
-| Secret và khóa | Tham chiếu khóa MAC, thông tin xác thực provider | Lộ khả năng tạo hoặc kiểm tra bằng chứng |
-| Vận hành | Tạm dừng phát challenge, đóng kênh, chuyển review | Nút khẩn cấp vô tình trở thành chế độ bỏ xác minh |
+| Eligibility | Account types allowed to recover, permitted methods | Opening weak methods for privileged accounts |
+| Challenge lifecycle | TTL, attempt budget, resend cooldown | Widening the theft or code-guessing window |
+| Risk evaluation | Conditions for routing to review, cooldown | Bypassing checks when attack indicators are present |
+| Credential changes | Whether password reset, MFA removal, or new passkey registration is allowed | A weak piece of evidence grants permission to alter multiple factors |
+| Post-recovery | Session revocation, refresh tokens, re-authentication requirement | Attacker holding an old session retains access |
+| Infrastructure | Delivery provider, timeout, retry, endpoint | Duplicate sends, lost notifications, accessing untrusted destinations |
+| Secrets and keys | MAC key reference, provider credentials | Exposing the ability to forge or verify evidence |
+| Operations | Pausing challenge issuance, closing a channel, routing to review | Emergency switch accidentally becomes a verification-bypass mode |
 
-Các giá trị như số lần thử và TTL là tham số của policy; chúng không tự quyết định mức an toàn. Cùng TTL mười phút nhưng token dài ngẫu nhiên và mã số ngắn có mô hình tấn công khác nhau. Cần xét độ mạnh bằng chứng, giới hạn tổng số yêu cầu, điều kiện hoàn tất và tác động sau recovery.
+Values such as attempt counts and TTL are policy parameters; they do not by themselves determine the security level. With the same ten-minute TTL, a long random token and a short numeric code have different attack models. You must evaluate evidence strength, total request limits, completion conditions, and post-recovery effects.
 
-## 2. Tách bốn loại dữ liệu thường bị trộn lẫn
+## 2. Separating four types of data that are often mixed
 
-### 2.1. Policy có thể kiểm toán
+### 2.1. Auditable policy
 
-Policy mô tả hành vi được phép: kênh recovery, thời hạn, yêu cầu review, ràng buộc session. Nên có schema, phiên bản, người phê duyệt và dấu vết thay đổi.
+Policy describes permitted behavior: recovery channels, lifetimes, review requirements, and session constraints. It should have a schema, version, approver, and change audit trail.
 
-### 2.2. Secret và khóa mật mã
+### 2.2. Secrets and cryptographic keys
 
-Khóa dùng để bảo vệ token, mật khẩu provider và thông tin xác thực dịch vụ không phải policy công khai. Policy có thể chứa **tham chiếu** đến secret, còn giá trị secret được lấy qua cơ chế phân quyền riêng.
+Keys used to protect tokens, provider passwords, and service credentials are not public policy. A policy may contain a **reference** to a secret, while the secret value itself is retrieved through a separate access-controlled mechanism.
 
-Ví dụ, `activeKeyRef: recovery/token-mac/current` là một định danh tham chiếu. Nó không phải khóa thật và không nên bị hiểu là cú pháp tự động của một framework cụ thể.
+For example, `activeKeyRef: recovery/token-mac/current` is a reference identifier. It is not an actual key and should not be interpreted as automatic syntax for a specific framework.
 
-### 2.3. Trạng thái của từng lần recovery
+### 2.3. Per-recovery-attempt state
 
-`challengeId`, `issuedAt`, `expiresAt`, số lần đã thử, trạng thái sử dụng, bằng chứng đã xác minh và yêu cầu thu hồi session là dữ liệu nghiệp vụ. Chúng phải được lưu trong hệ thống trạng thái phù hợp, không được nhét vào file cấu hình hoặc thay bằng feature flag.
+`challengeId`, `issuedAt`, `expiresAt`, attempts used, consumption state, verified evidence, and session revocation requests are business state data. They must be stored in an appropriate state store, not stuffed into configuration files or replaced by feature flags.
 
-### 2.4. Kết quả đánh giá rủi ro
+### 2.4. Risk evaluation results
 
-Điểm rủi ro của một yêu cầu là kết quả xử lý dữ liệu tại thời điểm ra quyết định. Ngưỡng và quy tắc diễn giải thuộc policy, nhưng điểm của từng người dùng không phải cấu hình tĩnh. Ghi lại những yếu tố cần thiết để giải thích quyết định, đồng thời hạn chế dữ liệu nhận dạng và dữ liệu thiết bị.
+A request's risk score is the result of processing data at decision time. Thresholds and interpretation rules belong to policy, whereas an individual user's score is not static configuration. Record the factors needed to explain the decision while minimizing identifying and device data.
 
-Sự phân tách này giúp trả lời chính xác: “Ai đã đổi policy?” khác “Ai đã dùng challenge?” và khác “Ai đã truy cập khóa?”.
+This separation lets you accurately distinguish: “Who changed the policy?” from “Who used the challenge?” and from “Who accessed the key?”.
 
-## 3. Chọn nguồn cấu hình chuẩn và thứ tự ưu tiên rõ ràng
+## 3. Choosing canonical configuration sources and clear precedence
 
-Một ứng dụng thường nhận cấu hình từ mặc định trong code, file đóng gói, biến môi trường, hệ thống cấu hình tập trung và override theo tenant. Nếu không quy định thứ tự, cùng một khóa có thể mang ý nghĩa khác nhau ở các node.
+An application typically receives configuration from code defaults, packaged files, environment variables, a centralized configuration system, and per-tenant overrides. Without a defined order, the same key can carry different meanings across nodes.
 
-Một mô hình có thể áp dụng là:
+One applicable model is:
 
 ```text
-Giới hạn an toàn do hệ thống quy định
-    + policy của môi trường đã được phê duyệt
-    + override theo tenant được phép
-    + trạng thái ứng phó khẩn cấp
-    → biên dịch thành effective policy bất biến
+System-enforced safety bounds
+    + approved environment policy
+    + permitted per-tenant overrides
+    + emergency response state
+    → compiled into an immutable effective policy
 ```
 
-Dấu `+` ở đây là phép kết hợp có kiểm tra, không phải ghi đè tự do. Cần quy định cụ thể cho từng khóa:
+The `+` sign here represents a validated composition operation, not an unrestricted overwrite. Each key must have explicit combination rules:
 
-- Kênh được phép có thể là giao của tập kênh nền và tập kênh tenant yêu cầu.
-- Số lần thử của tenant không được vượt trần hệ thống.
-- Yêu cầu phê duyệt bổ sung có thể được thêm, nhưng không được bỏ nếu policy nền bắt buộc.
-- Cấu hình khẩn cấp có thể dừng phát challenge hoặc chuyển review; nó không được tự tạo kết quả xác minh thành công.
+- Allowed channels may be the intersection of the base channel set and the tenant-requested channel set.
+- A tenant's attempt count must not exceed the system ceiling.
+- Additional approval requirements may be added, but cannot be removed if required by the base policy.
+- Emergency configuration may halt challenge issuance or route to review; it must never synthesize a successful verification result.
 
-Không có một toán tử “chọn giá trị nghiêm hơn” áp dụng đúng cho mọi khóa. TTL ngắn hơn có thể tăng nguy cơ người dùng không hoàn tất; cooldown dài hơn có thể tăng nguy cơ gây từ chối dịch vụ; giảm loại bằng chứng được chấp nhận có thể loại bỏ đường recovery hợp lệ. Các khóa liên quan phải được đánh giá như một policy hoàn chỉnh.
+There is no single “pick the stricter value” operator that works correctly for every key. A shorter TTL can increase the risk of users failing to complete recovery; a longer cooldown can increase denial-of-service risk; reducing accepted evidence types can eliminate legitimate recovery paths. Related keys must be evaluated as a complete policy.
 
-### 3.1. Không để biến môi trường vô tình thắng policy đã ký duyệt
+### 3.1. Do not let environment variables accidentally override signed/approved policy
 
-Nếu hệ thống cho phép biến môi trường ghi đè mọi khóa, một biến còn sót từ lần debug có thể vô hiệu hóa thay đổi chính thức. Với khóa nhạy cảm, chọn một nguồn chuẩn và giới hạn rõ nguồn nào được cung cấp khóa đó. Khi hai nguồn cùng khai báo trái phép, từ chối cấu hình hoặc báo lỗi theo contract; đừng âm thầm chọn nguồn thắng.
+If the system allows environment variables to override every key, a leftover variable from a debugging session can neutralize an official change. For sensitive keys, choose a single canonical source and strictly restrict which sources may supply that key. When two sources illegally declare the same key, reject the configuration or raise an error per the contract; do not silently pick a winner.
 
-### 3.2. Tách biệt môi trường bằng quyền truy cập
+### 3.2. Isolating environments through access control
 
-Tên file `production.yml` không đủ để bảo vệ production. Quyền đọc secret, namespace cấu hình, tài khoản dịch vụ và địa chỉ provider cần tương ứng đúng môi trường. Môi trường thử nghiệm không được đọc khóa production hoặc gửi thông báo recovery thật cho người dùng ngoài phạm vi cho phép.
+A filename like `production.yml` is not enough to protect production. Secret read permissions, configuration namespaces, service accounts, and provider addresses must match the corresponding environment. Test environments must not read production keys or send real recovery notifications to out-of-scope users.
 
-Môi trường thử nghiệm có thể dùng đồng hồ điều khiển được hoặc provider giả lập. Những cơ chế đó cần bị ràng buộc bởi cấu hình triển khai và quyền riêng, không chỉ bởi một tham số từ HTTP request.
+Test environments may use controllable clocks or mock providers. Those mechanisms must be gated by deployment configuration and separate permissions, not merely by an HTTP request parameter.
 
-## 4. Thiết kế schema và giá trị mặc định có chủ đích
+## 4. Designing schemas and intentional defaults
 
-Ví dụ dưới đây minh họa một **schema riêng của ứng dụng**, không phải file có thể đưa nguyên vào bất kỳ framework nào. Các con số chỉ phục vụ diễn giải, phải được đánh giá theo mô hình rủi ro và nhu cầu vận hành thực tế.
+The example below illustrates an **application-specific schema**, not a file that can be dropped directly into any framework. The numbers are for illustration only and must be evaluated against your actual threat model and operational needs.
 
 ```yaml
 recovery:
@@ -160,77 +160,77 @@ recovery:
     providerMaxAttempts: 2
 ```
 
-Ý nghĩa cần được định nghĩa rõ:
+Meanings must be clearly defined:
 
-- `schemaVersion` là phiên bản cấu trúc dữ liệu mà ứng dụng hiểu.
-- `revision` là số lần phát hành policy, tăng khi có bản phát hành mới, kể cả bản khôi phục các giá trị cũ.
-- `securityEpoch` là mốc do control plane tin cậy quản lý để loại bỏ policy hoặc bằng chứng thuộc thế hệ không còn được chấp nhận.
-- `enabled` kiểm soát khả năng dùng chức năng theo contract; không đồng nghĩa mọi nhánh được phép bỏ kiểm tra.
-- `requireFreshAuthorization` yêu cầu kiểm tra quyền hoàn tất ở thời điểm commit, với định nghĩa cụ thể về bằng chứng, thời hạn và hành động được cấp quyền.
-- `sessionRevocationRequired` mô tả một điều kiện bảo mật của hậu khôi phục, không phải lệnh “cố gắng gửi event rồi coi như đã thu hồi”.
+- `schemaVersion` is the data structure version understood by the application.
+- `revision` is the policy release number, incremented whenever a new release is published, including releases that restore previous values.
+- `securityEpoch` is a watermark managed by a trusted control plane to retire policies or evidence from generations that are no longer accepted.
+- `enabled` controls feature availability per contract; it does not mean any branch is allowed to skip checks.
+- `requireFreshAuthorization` requires verifying completion authorization at commit time, with concrete definitions for evidence, lifetime, and authorized action.
+- `sessionRevocationRequired` describes a post-recovery security condition, not a command to “best-effort emit an event and consider it revoked”.
 
-`allowExistingChallengeVerification: true` chỉ cho phép đi vào bước kiểm tra challenge cũ. Nó không được ghi đè điều kiện hết hạn, sử dụng một lần, epoch bị thu hồi hoặc yêu cầu bằng chứng hiện hành.
+`allowExistingChallengeVerification: true` only permits entering the verification step for an existing challenge. It must not override expiration, single-use rules, revoked epochs, or current evidence requirements.
 
-### 4.1. Không dùng một profile cho mọi loại artifact
+### 4.1. Do not use one profile for every artifact type
 
-Link email ngắn hạn, mã gửi qua thiết bị, recovery code dự phòng và yêu cầu support đang chờ review có vòng đời khác nhau. Tránh dùng một khóa `tokenTtl` chung cho tất cả.
+Short-lived email links, device-delivered codes, backup recovery codes, and support requests pending review have different lifecycles. Avoid using a single shared `tokenTtl` key for all of them.
 
-Recovery code dự phòng có thể tồn tại lâu và được thiết kế khác challenge gửi theo yêu cầu. Dù thời hạn khác nhau, mỗi loại vẫn cần contract về entropy, lưu trữ, sử dụng một lần, thu hồi và cấp lại. Việc thay profile phải chỉ rõ artifact nào chịu tác động.
+Backup recovery codes may be long-lived and are designed differently from on-demand challenges. Even with different lifetimes, each type still needs a contract covering entropy, storage, single-use semantics, revocation, and reissuance. Changing a profile must explicitly state which artifacts are affected.
 
-### 4.2. Giá trị thiếu và giá trị rỗng không giống nhau
+### 4.2. Missing values and empty values are not the same
 
-Một danh sách kênh rỗng có thể nghĩa là đóng chức năng; danh sách bị thiếu có thể là lỗi schema. Không nên mặc định cả hai thành “cho phép mọi kênh”. Tương tự, TTL thiếu không được biến thành không hết hạn, số lần thử bằng không không được hiểu ngầm thành vô hạn.
+An empty channel list may mean disabling the feature; a missing list may be a schema error. Neither should default to “allow all channels”. Similarly, a missing TTL must not become “never expires”, and zero attempts must not implicitly mean unlimited attempts.
 
-Với khóa bảo mật bắt buộc, thiếu giá trị phải dẫn đến lỗi cấu hình hoặc trạng thái đóng đúng phạm vi. Với khóa thuần trình bày như tên template thông báo, có thể có mặc định an toàn đã được kiểm soát.
+For mandatory security keys, a missing value must result in a configuration error or a properly scoped closed state. For purely presentational keys such as notification template names, controlled safe defaults may be appropriate.
 
-### 4.3. Quy định đơn vị và biên
+### 4.3. Defining units and bounds
 
-Dùng biểu diễn thời gian không mơ hồ và parser nhất quán. Khi chọn chuỗi duration như `PT10M`, phải xác định ứng dụng có chấp nhận số lẻ hay giá trị âm không. Khi dùng số nguyên, tên khóa nên thể hiện đơn vị và kiểm tra tràn số khi chuyển đổi.
+Use unambiguous time representations and a consistent parser. When choosing duration strings such as `PT10M`, define whether the application accepts fractional or negative values. When using integers, key names should reflect the unit and check for overflow during conversion.
 
-Giới hạn kỹ thuật và giới hạn policy nên tách rõ: parser có thể đọc một duration rất lớn nhưng policy không nhất thiết cho phép TTL đó. Biên phải có tài liệu và thuộc cùng vòng xét duyệt với policy.
+Technical limits and policy bounds should be kept distinct: a parser may be able to read a very large duration, but policy does not necessarily permit that TTL. Bounds must be documented and go through the same review cycle as policy.
 
-## 5. Validation phải kiểm tra cả quan hệ giữa các khóa
+## 5. Validation must also check relationships between keys
 
-Một file parse thành công vẫn có thể không sử dụng được. Nên có ít nhất bốn lớp kiểm tra:
+A file that parses cleanly can still be unusable. There should be at least four layers of validation:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Layer | Question to answer | Example failure |
 |---|---|---|
-| Cấu trúc | Ứng dụng có hiểu đúng schema không? | Sai tên khóa, khóa trùng, sai kiểu dữ liệu |
-| Giá trị | Giá trị có nằm trong biên cho phép không? | TTL âm, retry không giới hạn |
-| Quan hệ | Các trường có tạo thành policy hợp lệ không? | Bắt review nhưng không có đường chuyển review khả dụng |
-| Khả năng thực thi | Hệ thống có quyền và tài nguyên để thực hiện không? | Không truy cập được khóa cần thiết, backend thu hồi session không đáp ứng |
+| Structural | Does the application understand the schema accurately? | Misspelled key name, duplicate keys, wrong data type |
+| Value | Are values within permitted bounds? | Negative TTL, unbounded retries |
+| Relational | Do the fields compose into a valid policy? | Requiring review with no available review routing path |
+| Executability | Does the system have the permissions and resources to execute it? | Cannot access required key, session revocation backend unreachable |
 
-Với các khóa lạ hoặc bị viết sai, nên từ chối thay vì bỏ qua âm thầm. Nếu cần hỗ trợ nhiều phiên bản, danh sách khóa được hỗ trợ và cách hạ cấp phải được xác định rõ; ứng dụng cũ không được tự coi yêu cầu bảo mật mới là tùy chọn.
+Unknown or misspelled keys should be rejected rather than silently ignored. If multiple versions must be supported, supported keys and downgrade behavior must be explicitly defined; older applications must not treat new security requirements as optional.
 
-Một số bất biến đáng kiểm tra:
+Invariants worth checking include:
 
-1. Kênh được bật phải thuộc tập kênh hệ thống hỗ trợ và có cơ chế chứng minh quyền sở hữu tương ứng.
-2. TTL, giới hạn thử và cooldown của từng profile phải nằm trong biên đã phê duyệt.
-3. Hành động gỡ MFA hoặc đăng ký credential mới phải có điều kiện cấp quyền riêng, không suy ra chỉ từ quyền yêu cầu reset mật khẩu.
-4. Đường dẫn recovery phải thuộc origin đã cấu hình; không xây URL từ `Host` hoặc URL callback tùy ý của request.
-5. Nếu policy yêu cầu vô hiệu hóa session, phải có cơ chế thực thi và trạng thái lỗi được định nghĩa trước khi hoàn tất.
-6. Retry gửi tin không được tự tạo challenge mới ở mỗi lần thử của provider.
-7. Tham chiếu khóa đang dùng và tập khóa chấp nhận phải nhất quán với vòng đời artifact còn hiệu lực.
-8. Tenant override không được tạo ra tổ hợp nằm ngoài quyền được cấp cho tenant.
+1. Enabled channels must belong to the set of system-supported channels and have corresponding proof-of-possession mechanisms.
+2. TTL, attempt limits, and cooldowns for each profile must fall within approved bounds.
+3. Actions such as removing MFA or registering a new credential must have separate authorization conditions, not inferred solely from password-reset eligibility.
+4. Recovery URLs must belong to configured origins; never construct URLs from the request `Host` header or an arbitrary callback URL.
+5. If policy requires session invalidation, an enforcement mechanism and failure state must be defined before completion.
+6. Delivery retries must not generate a new challenge on each provider attempt.
+7. The active key reference and accepted verification key set must be consistent with the lifecycles of still-valid artifacts.
+8. Tenant overrides must not produce combinations outside the permissions granted to the tenant.
 
-Các kiểm tra phụ thuộc mạng nên có timeout và phân loại lỗi. “Không truy cập được provider trong ba giây” khác “policy yêu cầu provider chưa được cấu hình”. Một lỗi tạm thời không nên bị diễn giải thành việc được phép bỏ qua xác minh.
+Network-dependent checks should have timeouts and error classification. “Provider unreachable for three seconds” differs from “policy requires a provider that has not been configured”. A transient failure must never be interpreted as permission to bypass verification.
 
-## 6. Tạo snapshot bất biến cho từng thao tác
+## 6. Creating immutable snapshots per operation
 
-Không nên để một request đọc từng khóa trực tiếp từ một map đang bị cập nhật. Nếu `ttl` đến từ revision 184 nhưng `allowedChannels` và yêu cầu review đến từ revision 185, hệ thống đang thực thi một policy chưa từng được phê duyệt.
+A request must not read individual keys directly from a map being mutated concurrently. If `ttl` comes from revision 184 while `allowedChannels` and review requirements come from revision 185, the system is enforcing a policy that was never approved.
 
-Mô hình phù hợp là:
+The appropriate model is:
 
 ```text
-Đọc candidate
+Read candidate
     → parse
-    → validate toàn bộ
-    → resolve override được phép
-    → tạo EffectiveRecoveryPolicy bất biến
-    → thay con trỏ active bằng một thao tác atomic
+    → validate completely
+    → resolve permitted overrides
+    → construct immutable EffectiveRecoveryPolicy
+    → swap active pointer via an atomic operation
 ```
 
-Đoạn Java sau minh họa việc giữ snapshot cho một **profile challenge email**, không triển khai toàn bộ luồng recovery hay cơ chế phân phối cấu hình:
+The following Java snippet illustrates holding a snapshot for an **email challenge profile**; it does not implement the entire recovery flow or configuration distribution mechanism:
 
 ```java
 import java.time.Duration;
@@ -253,7 +253,7 @@ public final class RecoveryPolicyRegistry {
             if (revision < 1 || securityEpoch < 1) {
                 throw new IllegalArgumentException("Invalid policy identity");
             }
-            // Các biên này chỉ minh họa contract của profile trong ví dụ.
+            // These bounds only illustrate the profile contract in this example.
             if (ttl.compareTo(Duration.ofMinutes(1)) < 0
                     || ttl.compareTo(Duration.ofMinutes(20)) > 0) {
                 throw new IllegalArgumentException("TTL outside profile bounds");
@@ -293,200 +293,200 @@ public final class RecoveryPolicyRegistry {
 }
 ```
 
-Khi bắt đầu một thao tác phát challenge:
+When starting a challenge-issuance operation:
 
 ```java
 var policy = registry.snapshot();
 if (!policy.issueNewChallenges()) {
     throw new RecoveryTemporarilyUnavailableException();
 }
-// Dùng cùng policy cho toàn bộ quyết định phát challenge này.
-// expiresAt được tính từ thời điểm phát do server xác định.
-// Lưu revision, epoch và các ràng buộc cần thiết cùng challenge.
+// Use the same policy for the entire challenge-issuance decision.
+// expiresAt is computed from the server-determined issuance time.
+// Persist revision, epoch, and necessary constraints alongside the challenge.
 ```
 
-`RecoveryTemporarilyUnavailableException` là tên lỗi nghiệp vụ minh họa. Registry trên chỉ bảo đảm không trộn trường trong một tiến trình và ngăn activation lùi theo trạng thái đang giữ. Nó chưa xác minh chữ ký, nguồn phát hành, tenant, đồng bộ liên node hay mốc epoch bền vững sau restart. Những trách nhiệm đó cần nằm trong tầng phân phối và lưu trữ tin cậy.
+`RecoveryTemporarilyUnavailableException` is an illustrative business error name. The registry above only prevents field tearing within a single process and blocks regressive activation relative to in-memory state. It does not yet verify signatures, publisher authority, tenant scoping, cross-node synchronization, or durable epoch watermarks across restarts. Those responsibilities belong in the trusted distribution and persistence layers.
 
-Một snapshot ở lúc phát không thay thế kiểm tra lại khi hoàn tất. Giữa hai thời điểm đó, bằng chứng hoặc phương thức có thể đã bị thu hồi do sự cố bảo mật.
+A snapshot at issuance time does not replace re-checking at completion time. Between those two points, the evidence or method may have been revoked due to a security incident.
 
-## 7. Xử lý challenge đang tồn tại khi policy thay đổi
+## 7. Handling existing challenges when policy changes
 
-Đây là phần dễ gây lỗi nhất khi hot reload. Challenge là một cam kết có giới hạn tại thời điểm phát, không phải quyền bất biến được vượt mọi policy về sau.
+This is the most error-prone part of hot reload. A challenge is a bounded commitment made at issuance time, not an immutable entitlement that overrides all future policies.
 
-Nên lưu cùng challenge những thông tin đủ để tái hiện và kiểm soát quyết định:
+Store enough information alongside the challenge to reproduce and govern the decision:
 
 ```text
 challengeId
-subjectId hoặc tham chiếu chủ thể nội bộ
+subjectId or internal principal reference
 tenantId
-purpose / action được cấp quyền
+purpose / authorized action
 profileId
 issuedAt / expiresAt
 policyRevisionAtIssue
 securityEpochAtIssue
 attemptBudgetAtIssue
 evidenceState / requiredReviewState
-keyId nếu artifact phụ thuộc khóa
-consumedAt / revokedAt / trạng thái xử lý
+keyId if the artifact depends on a key
+consumedAt / revokedAt / processing state
 ```
 
-Không đưa token thô, mã OTP, recovery code hoặc secret vào log chỉ để có khả năng truy vết policy.
+Do not put raw tokens, OTP codes, recovery codes, or secrets into logs solely for policy traceability.
 
-### 7.1. Không tự kéo dài thời hạn của artifact cũ
+### 7.1. Do not automatically extend the lifetime of old artifacts
 
-Giả sử link phát lúc 10:00 với `expiresAt = 10:10`. Đến 10:04, policy mới cho phép TTL hai mươi phút. Link cũ vẫn hết hạn lúc 10:10. Tính lại thời hạn bằng TTL hiện hành sẽ làm thay đổi cam kết đã lưu và kéo dài cơ hội sử dụng artifact bị đánh cắp.
+Suppose a link is issued at 10:00 with `expiresAt = 10:10`. At 10:04, a new policy permits a twenty-minute TTL. The old link must still expire at 10:10. Recomputing expiration from the current TTL alters the persisted commitment and widens the window to exploit a stolen artifact.
 
-Nếu policy mới rút ngắn TTL, hệ thống cần một quy tắc migration rõ: giữ thời hạn cũ nếu vẫn nằm trong mức rủi ro được phê duyệt, rút ngắn theo điều kiện được định nghĩa, hoặc thu hồi nhóm challenge. Không âm thầm dùng cách khác nhau ở các node.
+If a new policy shortens the TTL, the system needs an explicit migration rule: keep the old expiration if it remains within approved risk bounds, shorten it under defined rules, or revoke the challenge group. Do not let nodes silently behave differently.
 
-### 7.2. Không khôi phục ngân sách thử khi đổi revision
+### 7.2. Do not restore attempt budgets on revision change
 
-Nếu challenge đã thử sai bốn lần trên ngân sách năm lần, đổi revision không được reset bộ đếm. Việc giảm ngân sách có thể khiến challenge không còn được thử tiếp; việc tăng ngân sách không tự cấp thêm lượt cho challenge cũ trừ khi có chính sách migration được phê duyệt rõ ràng.
+If a challenge has already had four failed attempts out of a budget of five, changing the revision must not reset the counter. Lowering the budget may prevent further attempts on that challenge; raising the budget must not grant extra attempts to an old challenge unless an explicitly approved migration policy says so.
 
-Giới hạn theo challenge phải đi cùng giới hạn tổng theo tài khoản hoặc phạm vi phù hợp. Nếu tạo challenge mới liên tục lại cấp một ngân sách đầy đủ, giới hạn theo challenge đơn lẻ không kiểm soát được tổng số lần đoán.
+Per-challenge limits must be paired with aggregate per-account or appropriately scoped limits. If continually creating new challenges grants a fresh full budget each time, a single-challenge limit cannot control total guessing attempts.
 
-### 7.3. Quyền hoàn tất phải thỏa cả ràng buộc đã lưu và điều kiện hiện hành
+### 7.3. Completion authorization must satisfy both stored constraints and current conditions
 
-Tại bước hoàn tất, cần kiểm tra trạng thái challenge, điều kiện đã gắn với challenge, quyền hiện hành đối với hành động cụ thể và các quyết định thu hồi. Không được chỉ hỏi “revision lúc phát có từng hợp lệ không?”.
+At completion, verify the challenge state, the constraints bound to the challenge, current authorization for the specific action, and any revocation decisions. Never ask only “was the revision valid at issuance time?”.
 
-Ví dụ, email link đã được phát cho reset mật khẩu không mặc nhiên cấp quyền gỡ MFA hoặc tạo passkey mới. Tương tự, policy mới yêu cầu review đối với một dấu hiệu rủi ro không được bị bỏ qua bằng cách yêu cầu backend dùng snapshot cũ.
+For example, an email link issued for password reset does not automatically grant permission to remove MFA or register a new passkey. Similarly, a new policy requiring review for a risk signal must not be bypassed by asking the backend to use an old snapshot.
 
-### 7.4. Dùng security epoch có phạm vi được định nghĩa
+### 7.4. Use security epochs with a defined scope
 
-Một sự cố có thể yêu cầu vô hiệu hóa tất cả challenge thuộc một thế hệ khóa hoặc kênh bị ảnh hưởng. Hệ thống có thể dùng epoch theo module, tenant, phương thức hoặc một phạm vi khác, nhưng phải ghi rõ cách so sánh và nơi lưu mốc tin cậy.
+An incident may require invalidating all challenges belonging to an affected key generation or channel. The system may scope epochs by module, tenant, method, or another boundary, but must document how comparisons work and where the trusted watermark is stored.
 
-Không chỉ lưu `securityEpoch: 12` bên trong chính file cấu hình rồi coi như đã chống rollback. Nếu kẻ tấn công hoặc công cụ triển khai có thể khôi phục cả file lẫn mốc so sánh, node vẫn có thể chấp nhận policy cũ. Mốc tối thiểu phải được bảo vệ và lấy từ nguồn tin cậy phù hợp; sau restart cũng phải áp dụng được.
+Do not merely store `securityEpoch: 12` inside the configuration file itself and consider rollback protection solved. If an attacker or deployment tool can restore both the file and the comparison baseline, nodes can still accept the old policy. The minimum watermark must be protected and fetched from a trusted source, and it must remain enforced across restarts.
 
-Thu hồi theo epoch cũng cần xem xét các tác vụ đang chạy. Phải kiểm tra điều kiện ở sát ranh giới commit hoặc ranh giới cấp quyền có bảo đảm nhất quán, để request đã bắt đầu trước sự cố không hoàn tất theo quyền vừa bị thu hồi.
+Epoch-based revocation must also account for in-flight operations. Conditions must be checked right at the commit boundary or an authorization boundary with consistency guarantees, so requests started before an incident cannot complete under newly revoked authority.
 
-## 8. Phân phối cấu hình trên nhiều node và nhiều vùng
+## 8. Distributing configuration across multiple nodes and regions
 
-Thay đổi một bản ghi cấu hình không có nghĩa mọi node đã áp dụng. Có thể tồn tại node mất kết nối, cache cũ, bản ứng dụng không hiểu schema mới hoặc worker nền chưa reload.
+Updating a configuration record does not mean every node has applied it. There may be disconnected nodes, stale caches, application versions that do not understand the new schema, or background workers that have not reloaded.
 
-Một vòng phát hành có kiểm soát có thể gồm:
+A controlled rollout cycle may consist of:
 
-1. Tạo candidate với revision mới và checksum nội dung đã chuẩn hóa.
-2. Validate schema, semantics, phạm vi và quyền người phát hành.
-3. Gửi candidate tới các node hoặc nhóm node đích để chuẩn bị.
-4. Thu nhận trạng thái đã tải, đã validate và khả năng thực thi của từng nhóm.
-5. Kích hoạt theo kế hoạch rollout đã được phê duyệt.
-6. Xác minh revision thực tế tại ingress, API, consumer và các vùng liên quan.
-7. Gỡ lưu lượng hoặc hạn chế thao tác ở node không còn đáp ứng mức policy tối thiểu.
+1. Creating a candidate with a new revision and a checksum over normalized content.
+2. Validating schema, semantics, scope, and publisher authority.
+3. Delivering the candidate to target nodes or node groups for staging.
+4. Collecting loaded, validated, and executability statuses from each group.
+5. Activating according to the approved rollout plan.
+6. Verifying the actual active revision at ingress, APIs, consumers, and relevant regions.
+7. Draining traffic or restricting operations on nodes that no longer meet the minimum policy level.
 
-Phải phân biệt `downloaded`, `validated` và `active`. Một metric chỉ báo “đã nhận event” không chứng minh node đang áp dụng policy mới.
+Distinguish `downloaded`, `validated`, and `active`. A metric reporting only “event received” does not prove a node is enforcing the new policy.
 
-### 8.1. Canary chỉ phù hợp khi biết cách xử lý policy chênh lệch
+### 8.1. Canarying is only appropriate when policy skew is handled
 
-Canary một thay đổi giao diện thường ít ảnh hưởng đến tính nhất quán bảo mật. Canary policy xác thực đòi hỏi thiết kế kỹ hơn. Challenge có thể được phát tại node A nhưng xác minh tại node B; request có thể đi qua vùng khác sau failover.
+Canarying a UI change rarely affects security consistency. Canarying an authentication policy requires stricter design. A challenge may be issued on node A and verified on node B; a request may traverse another region after failover.
 
-Nếu không có contract xử lý chênh revision, người tấn công có thể thử tìm node còn policy yếu hơn. Sticky session có thể giảm một số lỗi trải nghiệm nhưng không chứng minh ranh giới bảo mật, đặc biệt khi retry, failover hoặc API trực tiếp thay đổi đường đi.
+Without a contract for handling revision skew, an attacker can probe for nodes still running a weaker policy. Sticky sessions can reduce some UX errors but do not establish a security boundary, especially when retries, failovers, or direct API calls change routing.
 
-Cần quyết định trước:
+Decide in advance:
 
-- Phiên bản ứng dụng nào hiểu và thực thi được candidate?
-- Challenge thuộc revision mới có được xử lý ở node cũ không?
-- Node cũ phải từ chối thao tác nào khi không hiểu yêu cầu mới?
-- Ở đâu kiểm tra mốc policy hoặc epoch tối thiểu cho bước hoàn tất?
-- Làm sao ngừng node cũ tham gia sau thời điểm cắt chuyển?
+- Which application versions can understand and enforce the candidate?
+- May challenges from the new revision be processed by old nodes?
+- Which operations must an old node reject when it does not understand a new requirement?
+- Where is the minimum policy or epoch watermark checked for completion?
+- How will old nodes be stopped from participating after the cutover deadline?
 
-### 8.2. Thay đổi khẩn cấp không được phụ thuộc vào eventual convergence đơn thuần
+### 8.2. Emergency changes must not rely solely on eventual convergence
 
-Đối với thay đổi như thu hồi kênh bị xâm phạm, không thể chỉ chờ “cuối cùng mọi cache sẽ mới”. Cần chọn bảo đảm phù hợp với kiến trúc: kiểm tra trạng thái thu hồi qua backend có tính nhất quán cần thiết, xác minh lease cấu hình còn hạn, hoặc đưa node chậm cập nhật ra khỏi đường cấp quyền.
+For changes such as revoking a compromised channel, you cannot simply wait for “all caches to eventually refresh”. Choose guarantees suited to the architecture: checking revocation state against a backend with required consistency, verifying a valid configuration lease, or removing slow-to-update nodes from the authorization path.
 
-Nếu dùng lease, định nghĩa ai cấp, thời hạn tối đa, xử lý lệch đồng hồ và thao tác bị chặn khi hết hạn. Lease chỉ giới hạn cửa sổ stale trong mô hình đã giả định; nó không làm hệ thống tự nhiên có hiệu lực thu hồi tức thời.
+If leases are used, define who issues them, maximum duration, clock-skew handling, and which operations are blocked upon expiration. A lease only bounds the staleness window under the assumed model; it does not magically give the system instant revocation.
 
-### 8.3. Áp dụng cả ở tác vụ nền
+### 8.3. Apply configuration changes to background tasks as well
 
-Consumer gửi thông báo, job hoàn tất review và dịch vụ thu hồi session cũng dùng cấu hình. Một API đã chặn kênh nhưng consumer vẫn gửi link theo event cũ có thể gây nhầm lẫn hoặc tái tạo artifact không được phép.
+Notification consumers, review completion jobs, and session revocation services also rely on configuration. An API that has blocked a channel while a consumer still sends links from old events can cause confusion or regenerate disallowed artifacts.
 
-Event nên có định danh và ngữ cảnh đủ để consumer kiểm tra quyền thực thi, xử lý idempotent và không tự cấp quyền mới. Retry việc gửi một thông báo không được biến thành phát một challenge mới ngoài policy hiện hành.
+Events should carry identifiers and context sufficient for consumers to verify execution eligibility, process idempotently, and avoid minting new authority. Retrying notification delivery must never turn into issuing a new challenge outside current policy.
 
-## 9. Quản lý secret, khóa và URL liên quan recovery
+## 9. Managing recovery-related secrets, keys, and URLs
 
-### 9.1. Quyền đọc secret theo nhu cầu thực tế
+### 9.1. Secret read permissions on a need-to-know basis
 
-Dịch vụ gửi email không nhất thiết cần quyền đọc khóa tạo token; dịch vụ xác minh token không nhất thiết cần quyền quản trị provider. Tách quyền giúp một credential vận hành bị lộ không tự mở toàn bộ luồng recovery.
+An email-sending service does not necessarily need read access to token-signing/MAC keys; a token-verification service does not necessarily need provider administration privileges. Separating permissions prevents a single compromised operational credential from opening the entire recovery flow.
 
-Thông tin nhạy cảm không nên xuất hiện trong repository, artifact cấu hình được lưu rộng rãi, log khởi động hay endpoint chẩn đoán. Khi hiển thị effective configuration cho người vận hành, dùng danh sách trường được phép hiển thị và che các giá trị nhạy cảm. Tắt log toàn bộ object cấu hình thường chưa đủ nếu thư viện khác vẫn log dữ liệu đã bind.
+Sensitive information must not appear in repositories, widely readable configuration artifacts, startup logs, or diagnostic endpoints. When displaying effective configuration to operators, use an allowlist of displayable fields and mask sensitive values. Disabling full-object config logging is often insufficient if another library still logs bound properties.
 
-### 9.2. Đổi khóa theo vòng đời artifact
+### 9.2. Rotating keys along the artifact lifecycle
 
-Với thiết kế có dùng MAC hoặc chữ ký, có thể cần một khóa phát mới và tập khóa được chấp nhận để kiểm tra artifact còn hiệu lực. `keyId` chỉ chọn khóa trong tập tin cậy do server quản lý; không cho client chỉ định đường dẫn secret hoặc URL tải khóa tùy ý.
+In designs that use MACs or signatures, you may need an active issuance key and an accepted verification key set for still-valid artifacts. `keyId` must only select a key from a server-managed trusted set; never let clients specify an arbitrary secret path or key-loading URL.
 
-Quy trình đổi khóa bình thường có thể là:
+A normal key rotation procedure might be:
 
 ```text
-Chuẩn bị khóa mới
-    → đảm bảo verifier biết khóa mới
-    → chuyển issuer sang khóa mới
-    → giữ khóa cũ cho artifact hợp lệ còn tồn tại
-    → gỡ khóa cũ sau khi hết nhu cầu xác minh
+Prepare new key
+    → ensure verifiers know the new key
+    → switch issuer to the new key
+    → retain old key for still-valid artifacts
+    → remove old key once verification need ends
 ```
 
-Khi khóa bị xâm phạm, lịch giữ khóa cũ có thể không còn phù hợp. Cần thu hồi và yêu cầu người dùng bắt đầu lại theo phương thức an toàn. Không kéo dài chấp nhận khóa bị lộ chỉ để tránh báo lỗi recovery.
+When a key is compromised, retaining the old key on a normal schedule may no longer be acceptable. You must revoke it and require users to restart via a safe method. Do not prolong acceptance of an exposed key just to avoid recovery error reports.
 
-Không phải mọi recovery token đều cần chữ ký. Token opaque ngẫu nhiên với trạng thái server có mô hình khác. Cấu hình phải phản ánh thiết kế đang dùng, không thêm một cơ chế mật mã hình thức rồi bỏ qua trạng thái sử dụng một lần.
+Not every recovery token requires a signature. Random opaque tokens backed by server-side state follow a different model. Configuration must reflect the actual design in use rather than adding formal cryptography while neglecting single-use state tracking.
 
-### 9.3. Khóa URL và địa chỉ gửi theo môi trường tin cậy
+### 9.3. Locking URLs and delivery targets to trusted environments
 
-URL trong email recovery phải được xây từ origin tin cậy của môi trường hoặc tenant đã xác minh. Không lấy tùy ý từ header request hoặc tham số `returnUrl`. Kiểm tra host phải dựa vào URI được parse và quy tắc so sánh rõ ràng; kiểm tra chuỗi chứa `example.com` có thể chấp nhận một đích hoàn toàn khác.
+URLs in recovery emails must be built from a trusted environment or verified tenant origin. Never pull them arbitrarily from request headers or a `returnUrl` parameter. Host validation must rely on a parsed URI and explicit comparison rules; substring checks like containing `example.com` can accept an entirely different destination.
 
-Nếu hỗ trợ domain riêng theo tenant, xác minh quyền sở hữu, ánh xạ tenant và quy trình thay đổi domain. Cần ràng buộc scheme, host, port và đường dẫn theo thiết kế, tránh user-info trong URI, fragment không mong muốn và cơ chế redirect mở.
+If tenant custom domains are supported, verify domain ownership, tenant mapping, and domain-change workflows. Constrain scheme, host, port, and path by design, avoiding user-info in URIs, unintended fragments, and open-redirect behavior.
 
-Các endpoint provider cũng phải do cấu hình tin cậy quản lý. Không biến trường cấu hình cho tenant thành khả năng yêu cầu backend kết nối đến địa chỉ nội bộ bất kỳ.
+Provider endpoints must also be managed by trusted configuration. Do not turn a tenant configuration field into an ability to make the backend connect to arbitrary internal addresses.
 
-## 10. Rollback cấu hình và xử lý sự cố phụ thuộc
+## 10. Configuration rollback and handling dependency failures
 
-### 10.1. Phân biệt quay lại hành vi cũ với quay lùi danh tính policy
+### 10.1. Distinguishing reverting behavior from regressing policy identity
 
-Một cấu hình mới có thể làm tăng lỗi xác minh. Người vận hành muốn trở lại các tham số đã hoạt động trước đó. Nên phát hành **revision mới** chứa những giá trị cũ vẫn được phép, thay vì làm giảm revision hoặc epoch.
+A new configuration may increase verification errors, prompting operators to return to previously working parameters. Publish a **new revision** containing the still-permitted old values rather than decrementing the revision or epoch.
 
-Ví dụ:
+For example:
 
 ```text
-revision 184, epoch 12: cấu hình đang hoạt động
-revision 185, epoch 12: thay provider timeout, phát hiện lỗi
-revision 186, epoch 12: khôi phục timeout trước đó
+revision 184, epoch 12: working configuration
+revision 185, epoch 12: changed provider timeout, error observed
+revision 186, epoch 12: restored previous timeout
 ```
 
-Nếu epoch đã tăng lên 13 do một sự cố bảo mật, revision tiếp theo không được quay về epoch 12. Bản rollback cần giữ điều kiện thu hồi mới và chỉ khôi phục những phần còn an toàn, chẳng hạn cấu hình provider.
+If the epoch was raised to 13 due to a security incident, the next revision must not revert to epoch 12. The rollback must preserve the new revocation conditions and restore only the safe parts, such as provider settings.
 
-### 10.2. Last-known-good phải còn được phép sử dụng
+### 10.2. Last-known-good must still be permissible
 
-Giữ snapshot hợp lệ gần nhất có ích khi candidate mới sai cú pháp hoặc hệ thống cấu hình tạm thời mất kết nối. Tuy nhiên, snapshot đã hợp lệ hôm qua có thể không còn được phép sau lệnh thu hồi hôm nay.
+Keeping the most recent valid snapshot helps when a new candidate has syntax errors or the configuration service is temporarily unreachable. However, a snapshot that was valid yesterday may no longer be allowed after today's revocation command.
 
-Chỉ dùng last-known-good trong contract rõ ràng về nguồn tin cậy, mốc epoch tối thiểu, tuổi snapshot hoặc lease và phạm vi thao tác. Nếu không thể chứng minh điều kiện tối thiểu còn hiệu lực, hạn chế các hành động cấp quyền nhạy cảm theo thiết kế; không tự mặc định mở recovery để “giữ availability”.
+Use last-known-good only under an explicit contract covering trust source, minimum epoch watermark, snapshot age or lease, and permitted operation scope. If minimum conditions cannot be proven valid, restrict sensitive authorization actions by design; do not default recovery open to “preserve availability”.
 
-### 10.3. Lỗi phụ thuộc cần hành vi theo từng giai đoạn
+### 10.3. Dependency failures require stage-specific behavior
 
-| Tình huống | Hành vi có thể thiết kế | Điều kiện phải giữ |
+| Scenario | Designable behavior | Condition to preserve |
 |---|---|---|
-| Candidate không hợp lệ | Không kích hoạt candidate; giữ snapshot đang được phép | Báo lỗi revision và nguyên nhân, không trộn trường |
-| Control plane mất kết nối | Dùng snapshot còn đủ điều kiện hoặc hạn chế thao tác | Tuân thủ tuổi cấu hình, lease và mốc thu hồi |
-| Provider gửi tin lỗi | Retry có giới hạn hoặc chuyển kênh đã được cho phép | Không tự bỏ xác minh hay phát challenge vô hạn |
-| Backend giới hạn thử lỗi | Chặn hoặc hoãn thao tác cần kiểm soát đó | Không coi lỗi backend là còn vô hạn lượt thử |
-| Backend thu hồi session lỗi | Giữ trạng thái đang hoàn tất hoặc chặn cấp quyền theo thiết kế | Không báo đã thu hồi khi mới gửi yêu cầu |
-| Bộ xác minh không hiểu schema | Không tham gia thực thi policy đó | Không bỏ qua điều kiện chưa hiểu |
+| Invalid candidate | Do not activate candidate; keep currently permitted snapshot | Report revision and reason, do not tear/mix fields |
+| Control plane disconnected | Use still-eligible snapshot or restrict operations | Respect configuration age, lease, and revocation watermark |
+| Delivery provider error | Bounded retry or failover to an already-allowed channel | Never drop verification or issue unbounded challenges |
+| Attempt-limit backend error | Block or defer the operation requiring that check | Never treat backend failure as unlimited attempts |
+| Session revocation backend error | Hold completion state or block grant per design | Never report revoked when only a request was sent |
+| Verifier does not understand schema | Do not participate in enforcing that policy | Never ignore an unrecognized condition |
 
-Thông báo ngoài hệ thống cần hữu ích mà không tiết lộ tài khoản tồn tại, trạng thái factor hoặc nội dung policy nhạy cảm. Chi tiết kỹ thuật đi vào kênh vận hành có quyền truy cập phù hợp.
+External user-facing messages should be helpful without disclosing account existence, factor status, or sensitive policy internals. Technical details belong in appropriately access-controlled operational channels.
 
-## 11. Kiểm soát thay đổi và quyền quản trị
+## 11. Change control and administrative privileges
 
-Một thay đổi policy nên có bản diff dễ đọc và mô tả tác động đến từng hành động recovery. “Đổi cấu hình email” là mô tả quá chung nếu nó đồng thời đổi host link và loại bỏ bước review.
+A policy change should have a readable diff and describe its impact on each recovery action. “Update email config” is overly vague if it simultaneously changes the link host and removes a review step.
 
-Luồng thay đổi có thể gồm đề xuất, kiểm tra tự động, người có thẩm quyền phê duyệt, phát hành và xác minh sau triển khai. Mức phê duyệt nên tương xứng với khả năng thay đổi quyền xác thực; thay template chữ khác với mở kênh gỡ MFA.
+A change workflow may include proposal, automated checks, authorized approval, publication, and post-deployment verification. Approval rigor should match the ability to alter authentication authority; changing copy in a template differs from opening an MFA-removal channel.
 
-Tách vai trò khi cần thiết:
+Separate duties where appropriate:
 
-- Người đề xuất được tạo candidate nhưng không tự phát hành policy nhạy cảm.
-- Người phê duyệt xem diff, phạm vi và bằng chứng kiểm tra.
-- Danh tính triển khai chỉ được kích hoạt artifact đã được phê duyệt.
-- Người ứng phó sự cố có quyền hạn chế hoặc thu hồi theo phạm vi được cấp.
+- Proposers can create candidates but cannot unilaterally publish sensitive policies.
+- Approvers inspect the diff, scope, and validation evidence.
+- Deployment identities may only activate approved artifacts.
+- Incident responders hold authority to restrict or revoke within their granted scope.
 
-Quyền break-glass cần có phạm vi, thời hạn và ghi nhận việc sử dụng. Nếu một công cụ ứng phó có thể đặt `skipVerification=true`, nó đang cấp một quyền thay thế xác thực rất lớn; không thể coi đó là một feature flag vận hành thông thường.
+Break-glass privileges need scope, time limits, and usage logging. If a response tool can set `skipVerification=true`, it is granting massive authentication-bypass power; it cannot be treated as an ordinary operational feature flag.
 
-### 11.1. Audit đủ để giải thích, không thu thập bí mật
+### 11.1. Audit enough to explain, without collecting secrets
 
-Sự kiện activation có thể chứa:
+An activation event may contain:
 
 ```json
 {
@@ -503,112 +503,112 @@ Sự kiện activation có thể chứa:
 }
 ```
 
-Digest chỉ phục vụ định danh và phát hiện khác biệt theo mô hình tin cậy đã chọn; nó không tự chứng minh ai được phép phát hành. Không tính một checksum công khai trên tập dữ liệu chứa secret yếu rồi coi như đã che secret. Chọn artifact policy không chứa secret và ghi tham chiếu phù hợp.
+The digest serves only for identification and discrepancy detection under the chosen trust model; it does not by itself prove who was authorized to publish. Do not compute a public checksum over data containing weak secrets and treat it as secret masking. Keep policy artifacts free of secrets and record references instead.
 
-Log nghiệp vụ có thể liên kết lần recovery với revision và outcome code. Không log token, OTP, URL đầy đủ có token, nội dung bằng chứng danh tính hoặc địa chỉ liên hệ nguyên dạng chỉ để phục vụ debug.
+Business logs can correlate a recovery attempt with a revision and outcome code. Do not log tokens, OTPs, full URLs containing tokens, identity-evidence payloads, or raw contact addresses solely for debugging.
 
-## 12. Quan sát cấu hình đang thực sự được áp dụng
+## 12. Observing what configuration is actually enforced
 
-Cần quan sát cả trạng thái phân phối và tác động nghiệp vụ.
+Observe both distribution state and business impact.
 
-Ở tầng cấu hình, theo dõi số lần activation thành công hoặc thất bại, node chưa đạt revision tối thiểu, snapshot quá tuổi, lease hết hạn và lỗi truy cập secret. Ở tầng recovery, theo dõi tỷ lệ phát challenge, xác minh thành công, hết hạn, bị giới hạn, chuyển review và lỗi hoàn tất.
+At the configuration layer, track successful or failed activations, nodes below the minimum revision, stale snapshots, expired leases, and secret access errors. At the recovery layer, track challenge issuance rates, verification successes, expirations, rate-limiting events, review escalations, and completion failures.
 
-Tránh gắn số lượng lớn tenant ID, user ID hoặc mọi revision vào label metric không có giới hạn. Có thể dùng metric tổng hợp theo nhóm hữu hạn, kết hợp log hoặc trace được kiểm soát để tra cứu revision cụ thể và tenant cụ thể.
+Avoid attaching unbounded numbers of tenant IDs, user IDs, or every revision to metric labels. Use aggregated metrics across bounded dimensions, combined with access-controlled logs or traces to look up specific revisions and tenants.
 
-Một trang vận hành nên trả lời được:
+An operational dashboard should answer:
 
-1. Policy nào đang được kỳ vọng ở môi trường và phạm vi này?
-2. Những node nào đã kích hoạt, node nào chưa, và vì sao?
-3. Có node nào đang xử lý với snapshot không còn được phép không?
-4. Tỷ lệ lỗi tăng bắt đầu từ revision hoặc đợt rollout nào?
-5. Đang có bao nhiêu recovery ở trạng thái cần xử lý sau thay đổi?
+1. Which policy is expected for this environment and scope?
+2. Which nodes have activated it, which have not, and why?
+3. Are any nodes processing requests with a snapshot that is no longer allowed?
+4. Which revision or rollout batch coincided with an increase in errors?
+5. How many recoveries are currently in a state requiring post-change handling?
 
-Không cần công khai toàn bộ effective configuration để đạt khả năng quan sát này. Cung cấp một projection gồm định danh policy, trạng thái và giá trị được phép xem thường an toàn hơn xuất object cấu hình đầy đủ.
+Exposing the entire effective configuration is unnecessary for this observability. Providing a projection containing policy identity, status, and viewable values is generally safer than dumping the full configuration object.
 
-## 13. Kiểm tra thay đổi trước khi triển khai
+## 13. Testing changes before deployment
 
-Kiểm tra cấu hình nên tập trung vào hành vi có thể làm thay đổi quyền, không chỉ việc file đúng YAML.
+Configuration testing should focus on behavior that can alter authority, not just whether a file is valid YAML.
 
-### 13.1. Kiểm tra tĩnh và compatibility
+### 13.1. Static and compatibility checks
 
-- Sai khóa, khóa trùng, trường bắt buộc thiếu, duration sai và giá trị ngoài biên phải có kết quả xác định.
-- Phiên bản ứng dụng cũ phải xử lý schema mới theo contract, không âm thầm bỏ qua điều kiện bảo mật.
-- Mọi tenant override phải nằm trong phạm vi được cấp và tạo ra effective policy hợp lệ.
-- Policy artifact không chứa secret thật hoặc địa chỉ production xuất hiện sai môi trường.
+- Unknown keys, duplicate keys, missing required fields, malformed durations, and out-of-bounds values must yield deterministic errors.
+- Older application versions must handle newer schemas per contract without silently dropping security conditions.
+- Every tenant override must stay within granted bounds and yield a valid effective policy.
+- Policy artifacts must not contain real secrets or production addresses appearing in the wrong environment.
 
-### 13.2. Kiểm tra chuyển tiếp trạng thái
+### 13.2. State transition tests
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Phát link rồi tăng TTL | Link cũ không tự sống lâu hơn |
-| Đã thử sai gần hết ngân sách rồi đổi revision | Không được cấp lại lượt thử ngoài quy tắc migration |
-| Tắt phát mới nhưng giữ xác minh cũ | Không phát challenge mới; challenge cũ vẫn qua đầy đủ điều kiện |
-| Thu hồi một epoch trong lúc đang review | Không hoàn tất theo bằng chứng thuộc epoch bị thu hồi |
-| Reset mật khẩu rồi yêu cầu gỡ MFA | Không tái sử dụng quyền reset cho hành động khác |
-| Một node chậm cập nhật | Không tạo đường hoàn tất yếu hơn qua node đó |
-| Retry hoặc nhận event trùng | Không phát sinh thêm quyền hay tiêu thụ challenge hai lần |
-| Thu hồi session gặp lỗi | Trạng thái phản ánh đúng việc chưa bảo đảm hậu điều kiện |
-| Restart sau sự cố | Mốc chống rollback và quyết định thu hồi vẫn có hiệu lực |
+| Issue link then increase TTL | Old link does not automatically live longer |
+| Nearly exhaust attempt budget then change revision | Extra attempts are not granted outside migration rules |
+| Disable new issuance while keeping old verification | No new challenges issued; old challenges still pass all checks |
+| Revoke an epoch while under review | Cannot complete using evidence from the revoked epoch |
+| Reset password then request MFA removal | Reset authorization is not reused for another action |
+| One node lags behind on updates | No weaker completion path is created via that node |
+| Retries or duplicate events | No extra privilege minted and no double-consumption of challenge |
+| Session revocation fails | State accurately reflects that the postcondition is not yet guaranteed |
+| Restart after incident | Anti-rollback watermark and revocation decisions remain in effect |
 
-### 13.3. Kiểm tra cạnh tranh tại điểm hoàn tất
+### 13.3. Concurrency tests at the completion point
 
-Hai request cùng xác minh không được cùng tiêu thụ một challenge. Trạng thái sử dụng một lần, ngân sách thử và điều kiện commit cần được bảo đảm bởi cơ chế lưu trữ hoặc transaction phù hợp. Snapshot cấu hình bất biến không giải quyết thay phần cạnh tranh trạng thái này.
+Two concurrent verification requests must not both consume the same challenge. Single-use semantics, attempt budgets, and commit conditions must be enforced by appropriate storage or transaction mechanisms. Immutable configuration snapshots do not solve this state-concurrency problem.
 
-Cũng cần kiểm tra cuộc đua giữa thu hồi policy và commit recovery. Thiết kế phải xác định rõ điểm cấp quyền có tính quyết định và cách kiểm tra phiên bản hoặc epoch tại điểm đó. Một lần kiểm tra rất sớm ở ingress không đủ nếu giao dịch hoàn tất diễn ra sau lệnh thu hồi.
+You must also test the race between policy revocation and recovery commit. The design must clearly define the decisive authorization point and how version or epoch is checked there. An early check at ingress alone is insufficient if the completion transaction occurs after a revocation command.
 
-## 14. Ví dụ vận hành: điều chỉnh provider trong lúc có yêu cầu đang chờ
+## 14. Operational example: adjusting a provider while requests are pending
 
-Giả sử revision 184 đang dùng provider gửi email hiện tại. Đội vận hành muốn đổi timeout và chuyển endpoint provider, trong khi nhiều người dùng đã nhận link recovery.
+Suppose revision 184 uses the current email delivery provider. Operations wants to adjust the timeout and switch provider endpoints while many users have already received recovery links.
 
-Một cách triển khai có kiểm soát:
+A controlled rollout approach:
 
-**Bước 1 — Xác định phạm vi.** Chỉ thay thông số kết nối và định tuyến của provider; giữ nguyên bằng chứng được chấp nhận, quyền reset mật khẩu, điều kiện MFA, thời hạn đã lưu và hậu điều kiện session. Nếu endpoint mới yêu cầu thay cách tạo link, phạm vi cần được đánh giá thêm thay vì coi như đổi hạ tầng thuần túy.
+**Step 1 — Define scope.** Change only provider connection and routing parameters; keep accepted evidence, password-reset permissions, MFA conditions, stored lifetimes, and session postconditions unchanged. If the new endpoint requires changing how links are constructed, expand the scope review rather than treating it as pure infrastructure change.
 
-**Bước 2 — Tạo candidate 185.** Kiểm tra host provider, quyền secret, timeout và ngân sách retry. Bảo đảm retry không tạo challenge mới và request gửi có định danh idempotency theo khả năng của tích hợp.
+**Step 2 — Create candidate 185.** Verify the provider host, secret permissions, timeout, and retry budget. Ensure retries do not create new challenges and that delivery requests carry an idempotency identifier as supported by the integration.
 
-**Bước 3 — Kiểm tra đường gửi và đường xác minh độc lập.** Link đã phát vẫn được xác minh theo trạng thái server và các ràng buộc hiện hành. Chuyển provider gửi không được làm mất khả năng kiểm tra artifact hợp lệ hoặc vô tình nhận artifact không hợp lệ.
+**Step 3 — Test delivery and verification paths independently.** Already-issued links are still verified against server-side state and current constraints. Switching the delivery provider must not break verification of valid artifacts or accidentally accept invalid ones.
 
-**Bước 4 — Rollout và xác nhận.** Quan sát revision tại API và consumer, tỷ lệ gửi thành công, độ trễ và lỗi. Xác minh node chậm cập nhật không tiếp tục sử dụng endpoint đã bị cấm nếu việc chuyển đổi có tính bảo mật khẩn cấp.
+**Step 4 — Roll out and verify.** Monitor revisions across APIs and consumers, delivery success rates, latency, and errors. Verify that lagging nodes do not continue using a banned endpoint if the switch is an emergency security measure.
 
-**Bước 5 — Khôi phục khi lỗi.** Nếu candidate gây lỗi kết nối, phát hành revision 186 phục hồi giá trị provider còn hợp lệ. Giữ nguyên mọi epoch hoặc quyết định thu hồi đã có. Nếu provider cũ đã bị xâm phạm, không quay lại chỉ vì provider mới đang lỗi; dùng phương án hạn chế hoặc kênh khác đã được phê duyệt.
+**Step 5 — Recover on failure.** If the candidate causes connection errors, publish revision 186 restoring the still-valid provider values. Preserve all existing epochs or revocation decisions. If the old provider was compromised, do not switch back merely because the new provider is failing; use restriction or another approved channel.
 
-Ví dụ này cho thấy rollback là quyết định về những giá trị được phép trở lại, không phải chép nguyên file cũ bất kể ngữ cảnh.
+This example shows that rollback is a decision about which values are permitted to return, not blindly copying an old file regardless of context.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-### “Cấu hình chỉ là dữ liệu nên ai deploy cũng đổi được”
+### “Config is just data, so anyone deploying can change it”
 
-Nếu dữ liệu quyết định bằng chứng nào được chấp nhận, quyền chỉnh nó có thể tương đương quyền đổi cơ chế xác thực. Cần quyền hạn và audit tương xứng.
+If data dictates what evidence is accepted, permission to edit it can be equivalent to permission to alter the authentication mechanism. Appropriate authorization and auditing are required.
 
-### “Không đọc được cấu hình thì dùng mặc định dễ nhất”
+### “If config cannot be read, fall back to the easiest default”
 
-Mặc định mở tất cả kênh hoặc bỏ kiểm tra giúp request chạy tiếp nhưng phá ranh giới recovery. Cần một trạng thái lỗi có chủ đích theo từng thao tác, cùng snapshot còn được phép nếu kiến trúc hỗ trợ.
+Defaulting to opening all channels or skipping checks keeps requests flowing but breaks the recovery boundary. Define intentional per-operation failure states alongside permitted snapshots if the architecture supports them.
 
-### “Đã bật feature flag là đủ đồng bộ”
+### “Turning on a feature flag is enough synchronization”
 
-Feature flag không tự bảo đảm mọi node cùng nhìn thấy, trạng thái challenge được migration đúng hay việc hoàn tất có tính nguyên tử. Cần contract và bằng chứng phân phối thực tế.
+A feature flag does not guarantee every node sees it simultaneously, that challenge state is properly migrated, or that completion is atomic. Explicit contracts and real distribution evidence are required.
 
-### “Giữ policy lúc phát là luôn đủ”
+### “Keeping the policy at issuance time is always enough”
 
-Snapshot lúc phát giúp truy vết và giữ ràng buộc, nhưng không được vượt quyết định thu hồi hiện hành. Quyền hoàn tất cần được kiểm tra lại tại ranh giới thích hợp.
+An issuance-time snapshot aids traceability and preserves constraints, but must not override active revocation decisions. Completion eligibility must be re-checked at the appropriate boundary.
 
-### “Rollback là giảm version về bản trước”
+### “Rollback means decrementing the version to the previous build”
 
-Giảm version làm mất dấu tiến trình phát hành và có thể tái chấp nhận policy đã bị thu hồi. Hãy dùng revision mới, giữ các mốc bảo mật không được lùi.
+Decrementing versions obscures release progression and can re-accept revoked policies. Use a new revision while keeping security watermarks non-regressive.
 
-### “Đóng kênh yếu thì recovery tự an toàn”
+### “Closing a weak channel automatically makes recovery safe”
 
-Nếu hệ thống tự chuyển sang một fallback chưa được đánh giá hoặc support bỏ xác minh để giảm hàng chờ, mức bảo vệ vẫn có thể giảm. Fallback cần policy riêng về bằng chứng, quyền và audit.
+If the system falls back to an unevaluated path or support skips verification to clear queues, protection can still drop. Fallbacks need their own policies covering evidence, permissions, and audit.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Khi cùng một khóa xuất hiện ở biến môi trường và control plane, nguồn nào được phép quyết định? Hệ thống có phát hiện xung đột không?
-2. Nếu TTL tăng sau khi phát link, `expiresAt` của link cũ thay đổi thế nào và vì sao?
-3. Sau khi đổi revision, điều gì ngăn ngân sách thử của challenge hoặc tài khoản bị reset?
-4. Một node bị mất kết nối trong lúc thu hồi kênh recovery sẽ được phép làm những thao tác nào?
-5. Điều gì bảo vệ mốc epoch khi tiến trình restart hoặc khi công cụ triển khai khôi phục file cũ?
-6. Có thể khôi phục cấu hình provider trước đó mà vẫn giữ nguyên quyết định thu hồi mới không?
-7. Khi việc vô hiệu hóa session chưa hoàn tất, người dùng và hệ thống thấy trạng thái nào?
-8. Có trường hợp nào log hoặc trang chẩn đoán đang lộ token, secret hay bằng chứng danh tính không?
+1. When the same key appears in an environment variable and the control plane, which source is authoritative? Does the system detect conflicts?
+2. If TTL increases after a link is issued, how does `expiresAt` on the old link change and why?
+3. After changing a revision, what prevents challenge or account attempt budgets from resetting?
+4. Which operations is a node allowed to perform if it loses connectivity while a recovery channel is being revoked?
+5. What protects the epoch watermark across process restarts or when deployment tools restore old files?
+6. Can previous provider settings be restored while preserving new revocation decisions?
+7. When session invalidation has not yet completed, what state do the user and the system observe?
+8. Is there any case where logs or diagnostic pages leak tokens, secrets, or identity evidence?
 
-Một hệ thống quản lý cấu hình recovery tốt phải giải thích được policy nào đã cấp quyền cho một hành động, chứng minh policy đó còn được phép tại lúc hoàn tất và thay đổi hành vi vận hành mà không làm mất các ràng buộc xác thực đã được đặt ra.
+A sound recovery configuration management system must be able to explain which policy authorized an action, prove that policy remained permitted at completion time, and adjust operational behavior without eroding established authentication constraints.

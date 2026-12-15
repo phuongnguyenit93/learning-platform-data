@@ -1,197 +1,197 @@
-# Network security là gì và bảo vệ tài sản nào?
+# What Is Network Security and Which Assets Does It Protect?
 
-Trong một hệ thống số, dữ liệu hiếm khi nằm yên tại một máy tính. Trình duyệt gửi yêu cầu đến máy chủ, ứng dụng truy vấn cơ sở dữ liệu, dịch vụ gọi API của nhau, nhân viên quản trị truy cập hệ thống từ xa và thiết bị liên tục hỏi DNS để tìm địa chỉ đích. Mỗi kết nối tạo ra một đường mà dữ liệu, danh tính và quyền truy cập có thể bị đánh cắp, thay đổi hoặc làm gián đoạn.
+In a digital system, data rarely sits idle on a single computer. Browsers send requests to servers, applications query databases, services call each other's APIs, administrators access systems remotely, and devices continuously query DNS to look up destination addresses. Every connection creates a path along which data, identities, and access privileges can be stolen, altered, or disrupted.
 
-**Network security (an ninh mạng ở cấp độ kết nối và hạ tầng mạng)** là tập hợp kiến trúc, chính sách, quy trình và biện pháp kỹ thuật nhằm kiểm soát ai hoặc thiết bị nào được kết nối, được trao đổi thông tin gì, qua đường nào, trong điều kiện nào; đồng thời phát hiện, ngăn chặn và ứng phó với hoạt động bất thường trên mạng. Phạm vi này trải dài từ mạng nội bộ, mạng không dây, kết nối từ xa đến trung tâm dữ liệu và hạ tầng đám mây.
+**Network security (security at the connection and network infrastructure level)** is the set of architectures, policies, processes, and technical controls designed to govern who or which device may connect, what information may be exchanged, over which path, and under what conditions; while simultaneously detecting, preventing, and responding to anomalous activity on the network. This scope spans internal networks, wireless networks, remote access connections, data centers, and cloud infrastructure.
 
-Bài học thuộc chương **Nhập môn** của lĩnh vực **SECURITY_NETWORK_SECURITY**. Đây là nền tảng để học cách thiết kế nhiều lớp phòng vệ: phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS và Wi-Fi, giám sát lưu lượng, mô hình hóa mối đe dọa và bảo vệ mạng cloud.
+This lesson belongs to the **Introduction** chapter of the **SECURITY_NETWORK_SECURITY** domain. It provides the foundation for learning how to design multi-layered defenses: network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS and Wi-Fi protection, traffic monitoring, threat modeling, and cloud network security.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mục tiêu của network security và vì sao một firewall đơn lẻ không đủ bảo vệ hệ thống.
-2. Nhận diện **tài sản cần bảo vệ**: dữ liệu, dịch vụ, danh tính, thiết bị, hạ tầng, hệ thống quản trị, tính liên tục và bằng chứng giám sát.
-3. Phân biệt tài sản, mối đe dọa, điểm yếu, rủi ro và biện pháp kiểm soát; chỉ ra ranh giới tin cậy trên một sơ đồ mạng.
-4. Gắn các lớp phòng vệ phổ biến với loại rủi ro mà chúng giảm thiểu, và hiểu giới hạn của mỗi lớp.
-5. Thực hiện bước đầu kiểm kê luồng kết nối, đọc dấu hiệu trong lưu lượng và đặt câu hỏi đúng khi thiết kế kiến trúc mạng an toàn.
+1. Explain the goals of network security and why a single firewall is not enough to protect a system.
+2. Identify **assets that need protection**: data, services, identities, devices, infrastructure, management systems, continuity, and monitoring evidence.
+3. Distinguish between assets, threats, vulnerabilities, risks, and controls; and identify trust boundaries on a network diagram.
+4. Map common defense layers to the types of risk they mitigate, and understand the limitations of each layer.
+5. Take the first steps in inventorying connection flows, reading indicators in network traffic, and asking the right questions when designing a secure network architecture.
 
-## 1. Một hệ thống hoạt động thì mạng đã trở thành bề mặt tấn công
+## 1. Once a System Is Running, the Network Becomes an Attack Surface
 
-Hãy hình dung một nền tảng học trực tuyến:
+Imagine an online learning platform:
 
-- Học viên truy cập website bằng Wi-Fi công cộng hoặc mạng di động.
-- Trình duyệt cần DNS để tìm địa chỉ dịch vụ, rồi thiết lập kết nối HTTPS đến API.
-- API xử lý đăng nhập, đọc bài học, ghi tiến độ vào cơ sở dữ liệu và gọi dịch vụ lưu trữ.
-- Nhân viên vận hành cần quản trị máy chủ, hệ thống triển khai và cơ sở dữ liệu qua một đường truy cập riêng.
-- Nhật ký và số liệu theo dõi được chuyển đến hệ thống giám sát để phát hiện sự cố.
+- Learners access the website over public Wi-Fi or cellular networks.
+- The browser needs DNS to look up the service address, then establishes an HTTPS connection to the API.
+- The API handles login, reads lessons, writes progress to the database, and calls storage services.
+- Operations staff need to administer servers, deployment systems, and databases over a separate access path.
+- Logs and telemetry metrics are forwarded to a monitoring system to detect incidents.
 
-Nếu một thiết bị lạ truy cập trực tiếp được cổng quản trị cơ sở dữ liệu, bí mật nghiệp vụ có nguy cơ bị lộ. Nếu DNS dẫn người dùng đến địa chỉ giả, họ có thể bị lừa đăng nhập. Nếu kẻ tấn công làm nghẽn đường kết nối hoặc chiếm tài khoản quản trị cloud, dịch vụ có thể ngừng hoạt động dù mã nguồn ứng dụng không thay đổi.
+If an unknown device can directly reach the database administration port, business secrets are at risk of exposure. If DNS directs users to a spoofed address, they may be tricked into logging in. If an attacker saturates the network link or compromises a cloud administrator account, the service can go down even though the application source code has not changed.
 
-Từ ví dụ trên, **network security không chỉ bảo vệ dây mạng và router**. Nó bảo vệ việc sử dụng các tài sản số thông qua mọi kết nối, bao gồm cả những kết nối *bên trong* hạ tầng vốn thường bị xem là an toàn.
+From the example above, **network security does not only protect network cables and routers**. It protects the use of digital assets across every connection, including connections *inside* infrastructure that are often assumed to be safe.
 
-## 2. Network security cố gắng bảo đảm điều gì?
+## 2. What Does Network Security Try to Guarantee?
 
-Ba mục tiêu cơ bản thường được mô tả bằng mô hình **CIA**:
+The three foundational goals are commonly described using the **CIA** model:
 
-| Mục tiêu | Câu hỏi phải trả lời | Ví dụ trong hệ thống học trực tuyến |
+| Goal | Question to Answer | Example in an Online Learning System |
 |---|---|---|
-| **Confidentiality – Tính bí mật** | Người không được phép có đọc được thông tin không? | Không để người nghe lén Wi-Fi đọc mật khẩu, token phiên hay dữ liệu cá nhân trong luồng truyền. |
-| **Integrity – Tính toàn vẹn** | Dữ liệu và thông điệp có bị sửa trái phép không? | Ngăn việc thay đổi nội dung phản hồi API hoặc chuyển hướng bản cập nhật đến nguồn giả mạo. |
-| **Availability – Tính sẵn sàng** | Dịch vụ có còn truy cập được khi cần không? | Giảm gián đoạn do lưu lượng quá tải, cấu hình định tuyến sai, lỗi firewall hay tấn công từ chối dịch vụ. |
+| **Confidentiality** | Can unauthorized parties read the information? | Prevent Wi-Fi eavesdroppers from reading passwords, session tokens, or personal data in transit. |
+| **Integrity** | Can data and messages be modified without authorization? | Prevent tampering with API response contents or redirecting updates to a malicious source. |
+| **Availability** | Does the service remain accessible when needed? | Reduce disruptions caused by traffic overload, routing misconfigurations, firewall failures, or denial-of-service attacks. |
 
-CIA là điểm khởi đầu, nhưng việc bảo vệ kết nối còn đòi hỏi:
+CIA is the starting point, but protecting connections also requires:
 
-- **Xác thực (authentication):** kiểm tra thực thể đang kết nối là ai/cái gì, như người dùng, máy chủ hoặc workload. Chứng chỉ máy chủ, xác thực đa yếu tố (MFA) và danh tính workload giải quyết những vấn đề khác nhau.
-- **Phân quyền (authorization):** sau khi đã xác thực, thực thể có được phép gọi dịch vụ, vào mạng quản trị hay truy cập dữ liệu cụ thể không?
-- **Khả năng truy vết (accountability):** có lưu được bằng chứng về kết nối, hành động và thay đổi cấu hình để điều tra hoặc kiểm toán không?
-- **Tính riêng tư và tính liên tục:** hạn chế lộ thông tin về người dùng, địa chỉ, mô hình sử dụng; có phương án phục hồi khi một thành phần mạng hỏng.
+- **Authentication:** verifying who/what the connecting entity is, such as a user, host, or workload. Server certificates, multi-factor authentication (MFA), and workload identities solve different problems.
+- **Authorization:** once authenticated, is the entity allowed to call the service, enter the management network, or access specific data?
+- **Accountability:** can evidence of connections, actions, and configuration changes be recorded for investigation or auditing?
+- **Privacy and continuity:** limiting leakage of information about users, addresses, and usage patterns; having recovery plans when a network component fails.
 
-**Ví dụ:** HTTPS dùng TLS để bảo vệ nội dung trao đổi trên đường truyền và hỗ trợ xác thực máy chủ. HTTPS tự nó **không** quyết định học viên có quyền sửa điểm hay không; đó còn là trách nhiệm xác thực, phân quyền và logic phía ứng dụng. Ngược lại, kiểm tra quyền ứng dụng đúng cũng không bù được cho việc mở cổng quản trị cơ sở dữ liệu ra Internet.
+**Example:** HTTPS uses TLS to protect exchanged content in transit and supports server authentication. HTTPS by itself does **not** decide whether a learner has permission to modify grades; that remains the responsibility of authentication, authorization, and application-side logic. Conversely, proper application-level permission checks cannot compensate for exposing a database administration port to the Internet.
 
-### Phân biệt phạm vi
+### Distinguishing Scopes
 
-**Network security** tập trung vào kết nối, luồng truyền, đường đi, phân vùng tin cậy và thiết bị/dịch vụ điều khiển mạng. **Application security** tập trung vào logic và đầu vào của ứng dụng; **endpoint security** bảo vệ thiết bị đầu cuối; **data security** tập trung vào dữ liệu và vòng đời dữ liệu. Các lĩnh vực này chồng lấn và phải phối hợp. Một sự cố thực tế có thể bắt đầu từ thiết bị bị nhiễm mã độc, lan qua kết nối nội bộ rồi dẫn đến rò rỉ dữ liệu ứng dụng.
+**Network security** focuses on connections, traffic flows, routing paths, trust zones, and network control devices/services. **Application security** focuses on application logic and inputs; **endpoint security** protects end-user and host devices; **data security** focuses on data and the data lifecycle. These domains overlap and must work together. A real-world incident might start on a malware-infected endpoint, spread laterally over internal connections, and end in application data leakage.
 
-## 3. Network security bảo vệ những tài sản nào?
+## 3. Which Assets Does Network Security Protect?
 
-Trong bảo mật, **tài sản (asset)** là bất cứ thứ gì có giá trị mà tổ chức cần giữ bí mật, giữ nguyên vẹn hoặc duy trì khả năng sử dụng. Tài sản có thể hữu hình (thiết bị), vô hình (dữ liệu, uy tín) hoặc là năng lực vận hành (khả năng cấp dịch vụ). Không nên chỉ lập danh sách các địa chỉ IP: IP là một thông tin để định vị tài sản, không phải toàn bộ giá trị cần bảo vệ.
+In security, an **asset** is anything of value that an organization needs to keep confidential, intact, or available for use. Assets may be tangible (hardware devices), intangible (data, reputation), or operational capabilities (the ability to deliver a service). You should not merely list IP addresses: an IP address is a locator for an asset, not the entire value that needs protection.
 
-| Nhóm tài sản | Những gì cần kiểm kê | Điều gì có thể xảy ra nếu kết nối bị xâm phạm? | Bảo vệ mạng thường liên quan |
+| Asset Group | What to Inventory | What Can Happen If Connections Are Compromised? | Commonly Related Network Protections |
 |---|---|---|---|
-| **Dữ liệu và bí mật** | Thông tin cá nhân, hồ sơ học tập, dữ liệu thanh toán, token, khóa API, khóa mã hóa, bản sao lưu | Bị đọc lén, chuyển ra ngoài, sửa đổi hoặc mất khả năng truy cập | TLS, phân vùng dữ liệu, kiểm soát đường ra, giám sát luồng truyền |
-| **Dịch vụ và API** | Website, backend, cổng đăng nhập, API nội bộ, hàng đợi, dịch vụ lưu trữ | Bị ngắt dịch vụ, gọi trái phép, vượt qua tầng kiểm soát | Firewall, reverse proxy, kiểm soát L7, giới hạn lưu lượng, mạng riêng |
-| **Danh tính và phiên truy cập** | Tài khoản nhân viên, tài khoản dịch vụ, thông tin đăng nhập, chứng chỉ, phiên VPN, quyền IAM | Bị giả mạo người dùng hoặc workload; chiếm quyền quản trị | MFA, xác thực thiết bị, mTLS khi phù hợp, quản trị đặc quyền |
-| **Thiết bị đầu cuối** | Laptop, điện thoại, máy trạm quản trị, thiết bị IoT, máy chủ | Thiết bị bị chiếm quyền trở thành điểm xuất phát cho di chuyển ngang | Phân đoạn, kiểm soát thiết bị truy cập, kiểm soát cổng mạng |
-| **Thiết bị và cấu hình mạng** | Router, switch, firewall, access point, load balancer, route, ACL | Đường truyền bị chuyển hướng, chính sách bị nới lỏng, mạng bị chia cắt | Mạng quản trị riêng, tài khoản quản trị mạnh, sao lưu cấu hình |
-| **Hạ tầng định danh và tìm đường** | DNS resolver, zone DNS, DHCP, PKI, chứng chỉ, đồng bộ thời gian | Người dùng bị dẫn sai đích, cấp địa chỉ sai, xác thực hoặc ghi log lỗi | Bảo vệ DNS, quản lý chứng chỉ, phân quyền thay đổi cấu hình |
-| **Mạng không dây và truy cập từ xa** | SSID, bộ phát Wi-Fi, thiết bị kết nối, VPN/ZTNA gateway | Người lạ vào mạng nội bộ, nghe lén, lạm dụng kết nối từ xa | WPA3 phù hợp, mạng khách riêng, MFA, kiểm soát quyền sau kết nối |
-| **Tài nguyên và control plane cloud** | VPC/VNet, subnet, security group, định tuyến, private endpoint, IAM, API quản trị | Một thay đổi quyền/cấu hình có thể mở rộng bề mặt tấn công trên nhiều dịch vụ | Phân tách mạng, chính sách tối thiểu, nhật ký quản trị, kiểm tra cấu hình |
-| **Hệ thống giám sát và phục hồi** | Firewall log, DNS log, NetFlow, cảnh báo, log tập trung, backup | Không phát hiện xâm nhập, không biết phạm vi sự cố hoặc không thể phục hồi | Thu thập log bảo vệ khỏi sửa/xóa, giám sát, đường phục hồi dự phòng |
-| **Con người và hoạt động kinh doanh** | Học viên, nhân viên, đối tác, quy trình đăng nhập, tiến trình cung cấp khóa học | Mất lòng tin, ảnh hưởng quyền riêng tư, gián đoạn việc học và vận hành | Bảo vệ thông tin, tiếp cận theo rủi ro, ứng phó và khôi phục |
+| **Data and secrets** | Personal information, learning records, payment data, tokens, API keys, encryption keys, backups | Eavesdropped on, exfiltrated, modified, or rendered inaccessible | TLS, data zoning, egress control, traffic flow monitoring |
+| **Services and APIs** | Websites, backends, login portals, internal APIs, queues, storage services | Service disruption, unauthorized invocation, bypassing control layers | Firewalls, reverse proxies, L7 inspection, rate limiting, private networking |
+| **Identities and access sessions** | Employee accounts, service accounts, credentials, certificates, VPN sessions, IAM permissions | Impersonation of users or workloads; administrative takeover | MFA, device authentication, mTLS where appropriate, privileged access management |
+| **Endpoints** | Laptops, phones, admin workstations, IoT devices, servers | A compromised device becomes a launchpad for lateral movement | Segmentation, device access control, network port control |
+| **Network devices and configurations** | Routers, switches, firewalls, access points, load balancers, routes, ACLs | Traffic redirected, policies weakened, network partitioned | Dedicated management network, strong admin accounts, configuration backups |
+| **Naming and routing infrastructure** | DNS resolvers, DNS zones, DHCP, PKI, certificates, time synchronization | Users routed to wrong destinations, wrong IP assignments, authentication or logging failures | DNS protection, certificate management, configuration change authorization |
+| **Wireless and remote access** | SSIDs, Wi-Fi access points, connected devices, VPN/ZTNA gateways | Unauthorized parties entering internal networks, eavesdropping, remote access abuse | Appropriate WPA3, isolated guest network, MFA, post-connection access controls |
+| **Cloud resources and control plane** | VPCs/VNets, subnets, security groups, routing, private endpoints, IAM, management APIs | A single permission/configuration change can widen the attack surface across many services | Network isolation, least-privilege policies, admin audit logs, configuration checks |
+| **Monitoring and recovery systems** | Firewall logs, DNS logs, NetFlow, alerts, centralized logs, backups | Failure to detect intrusions, inability to scope incidents, or inability to recover | Tamper-resistant log collection, monitoring, redundant recovery paths |
+| **People and business operations** | Learners, staff, partners, login workflows, course delivery pipelines | Loss of trust, privacy impact, disruption of learning and operations | Information protection, risk-based approach, incident response and recovery |
 
-Từ bảng trên có ba quan sát quan trọng.
+Three important observations emerge from the table above.
 
-**Thứ nhất: tài sản cần bảo vệ không chỉ nằm trong mạng nội bộ.** Điện thoại học viên, nhân viên làm việc từ xa, nhà cung cấp dịch vụ và môi trường cloud đều tham gia vào luồng tin cậy.
+**First: assets needing protection do not reside solely inside the internal network.** Learner phones, remote employees, service providers, and cloud environments all participate in the trust flow.
 
-**Thứ hai: cùng một tài sản có nhiều cách bị ảnh hưởng.** Cơ sở dữ liệu có thể bị lộ thông tin (**bí mật**), bị chỉnh sửa kết quả học tập (**toàn vẹn**) hoặc bị cô lập vì lỗi định tuyến (**sẵn sàng**). Mỗi mục tiêu dẫn đến biện pháp khác nhau.
+**Second: the same asset can be affected in multiple ways.** A database can suffer data exposure (**confidentiality**), tampered learning results (**integrity**), or isolation due to a routing error (**availability**). Each objective calls for different controls.
 
-**Thứ ba: chính hệ thống bảo vệ cũng là tài sản.** Một người có thể thay quy tắc firewall, tắt bộ cảm biến IDS hay xóa log thì khả năng bảo vệ và điều tra đều suy giảm. Kênh quản trị, tài khoản đặc quyền, cấu hình và bằng chứng giám sát phải được bảo vệ.
+**Third: the protection systems themselves are assets.** If someone can alter firewall rules, disable an IDS sensor, or delete logs, both protection and investigation capabilities degrade. Management channels, privileged accounts, configurations, and monitoring evidence must be protected.
 
-### Tài sản, luồng dữ liệu và trạng thái của dữ liệu
+### Assets, Data Flows, and Data States
 
-Dữ liệu có ba trạng thái thường được xét:
+Data is commonly examined in three states:
 
-- **Đang truyền (in transit):** thông điệp HTTP, truy vấn DNS, lưu lượng giữa API và database; đây là trọng tâm trực tiếp của network security.
-- **Đang lưu trữ (at rest):** bản ghi database, tệp và backup; mạng giúp hạn chế ai kết nối được đến nơi lưu trữ, còn quyền dữ liệu và mã hóa lưu trữ cần cơ chế bổ sung.
-- **Đang được xử lý (in use):** dữ liệu trong bộ nhớ và tiến trình; cần bảo vệ ứng dụng, hệ điều hành và môi trường thực thi, không thể trông chờ vào firewall.
+- **In transit:** HTTP messages, DNS queries, traffic between APIs and databases; this is the direct focus of network security.
+- **At rest:** database records, files, and backups; the network helps restrict who can reach storage, while data permissions and storage encryption require additional mechanisms.
+- **In use:** data in memory and active processes; requires protecting the application, operating system, and execution environment—you cannot rely on a firewall for this.
 
-Ngoài *nội dung* gói tin, **metadata** như địa chỉ nguồn/đích, thời gian, tên miền hoặc tần suất kết nối cũng có giá trị. Ngay cả khi nội dung được mã hóa, một phần metadata có thể vẫn quan sát được tùy giao thức và cấu hình.
+Beyond packet *payloads*, **metadata** such as source/destination addresses, timestamps, domain names, or connection frequency also carries value. Even when payloads are encrypted, portions of metadata may remain observable depending on the protocol and configuration.
 
-## 4. Hiểu ranh giới tin cậy trước khi chọn công cụ
+## 4. Understanding Trust Boundaries Before Choosing Tools
 
-Một **trust boundary (ranh giới tin cậy)** là nơi một kết nối đi từ vùng có chính sách hoặc mức tin cậy này sang vùng khác. Ví dụ: Internet → cổng dịch vụ công khai; frontend → backend; ứng dụng → database; laptop nhân viên → mạng quản trị; workload → API quản trị cloud.
+A **trust boundary** is where a connection crosses from a zone with one policy or trust level into another. Examples include: Internet → public service gateway; frontend → backend; application → database; employee laptop → management network; workload → cloud management API.
 
-Mô hình tham khảo cho nền tảng học trực tuyến:
+Reference model for an online learning platform:
 
 ~~~mermaid
 flowchart LR
-    U["Người học trên Internet"] -->|"HTTPS"| EDGE["Cổng biên: CDN / reverse proxy / firewall"]
-    EDGE -->|"Chỉ cổng dịch vụ"| APP["Mạng ứng dụng: API"]
-    APP -->|"Chỉ cổng cơ sở dữ liệu"| DB[("Mạng dữ liệu: database")]
-    ADMIN["Nhân viên vận hành"] -->|"MFA + kết nối bảo vệ"| GATE["Cổng truy cập quản trị"]
-    GATE -->|"Quyền theo vai trò"| MGMT["Mạng quản trị"]
-    MGMT -->|"Kênh quản trị giới hạn"| APP
-    EDGE -.->|"Log"| LOG["Hệ thống giám sát tập trung"]
-    APP -.->|"Log"| LOG
-    GATE -.->|"Log"| LOG
+    U["Learners on the Internet"] -->|"HTTPS"| EDGE["Edge gateway: CDN / reverse proxy / firewall"]
+    EDGE -->|"Service ports only"| APP["Application network: API"]
+    APP -->|"Database ports only"| DB[("Data network: database")]
+    ADMIN["Operations staff"] -->|"MFA + protected connection"| GATE["Admin access gateway"]
+    GATE -->|"Role-based permissions"| MGMT["Management network"]
+    MGMT -->|"Restricted admin channel"| APP
+    EDGE -.->|"Logs"| LOG["Centralized monitoring system"]
+    APP -.->|"Logs"| LOG
+    GATE -.->|"Logs"| LOG
 ~~~
 
-Sơ đồ thể hiện **những luồng được phép dự kiến**, không có nghĩa kết nối tự động an toàn. Chính sách thực tế cần quy định rõ nguồn, đích, cổng/giao thức, danh tính khi áp dụng được, điều kiện truy cập và nơi ghi log.
+The diagram shows **intended permitted flows**; it does not imply that connections are automatically secure. Actual policies must clearly specify source, destination, port/protocol, identity where applicable, access conditions, and where logs are recorded.
 
-| Luồng | Kỳ vọng chính sách | Điều cần tránh |
+| Flow | Policy Expectation | What to Avoid |
 |---|---|---|
-| Internet → cổng biên | Chỉ công khai dịch vụ thực sự cần thiết, thường HTTPS 443 | Đưa cổng quản trị hoặc database ra Internet |
-| Cổng biên → API | Chỉ tới các đích và cổng ứng dụng đã đăng ký | Cho phép tùy ý đến toàn bộ mạng riêng |
-| API → database | Chỉ workload ứng dụng cần thiết tới đúng dịch vụ database, ví dụ TCP 5432 nếu dùng PostgreSQL | Cho mọi subnet truy cập database |
-| Nhân viên → môi trường quản trị | MFA, danh tính phù hợp, phiên truy cập được giám sát, tối thiểu đặc quyền | Coi “đã vào VPN” là có toàn quyền |
-| Workload → DNS / dịch vụ ngoài | Qua resolver/đích đã được chấp thuận, ghi nhận khi cần | Cho mọi máy tự do chuyển dữ liệu đến bất kỳ đích nào |
-| Các vùng → hệ thống ghi log | Chuyển log qua kênh được bảo vệ, chống sửa/xóa trái phép | Cho máy nguồn tự sửa hoặc xóa bằng chứng tập trung |
+| Internet → edge gateway | Expose only genuinely required services, typically HTTPS 443 | Exposing admin or database ports to the Internet |
+| Edge gateway → API | Only to registered application destinations and ports | Allowing arbitrary access to the entire private network |
+| API → database | Only required application workloads to the exact database service, e.g., TCP 5432 if using PostgreSQL | Allowing every subnet to access the database |
+| Staff → management environment | MFA, proper identity, monitored sessions, least privilege | Treating "already on VPN" as having full privileges |
+| Workloads → DNS / external services | Via approved resolvers/destinations, logged as needed | Allowing every host to freely send data to any destination |
+| Zones → logging system | Forward logs over a protected channel, resistant to unauthorized modification/deletion | Allowing source hosts to alter or delete centralized evidence |
 
-Trong thực tế, phản hồi của các kết nối được phép có thể được xử lý theo trạng thái kết nối (*stateful*); không nhất thiết mở hai chiều một cách vô điều kiện. Cần kiểm tra riêng luồng IPv4 và IPv6 nếu hạ tầng hỗ trợ cả hai.
+In practice, return traffic for permitted connections can be handled according to connection state (*stateful*); it is not necessary to open traffic bidirectionally without conditions. IPv4 and IPv6 flows should be verified separately if the infrastructure supports both.
 
-### “Nội bộ” không đồng nghĩa “đáng tin”
+### "Internal" Does Not Mean "Trusted"
 
-Một laptop nhân viên có thể bị nhiễm mã độc; một container bị khai thác có thể tìm cách truy cập dịch vụ bên cạnh; một tài khoản cloud có thể bị lộ. Vì vậy, an toàn không dừng ở việc đặt mọi thứ sau một firewall biên. **Zero Trust** là nguyên tắc không tự động cấp quyền chỉ vì một thực thể đang ở bên trong mạng; truy cập cần được xác minh và giới hạn dựa trên danh tính, bối cảnh, chính sách, đồng thời được theo dõi liên tục.
+An employee laptop can be infected with malware; an exploited container can attempt to reach adjacent services; a cloud account can be leaked. Therefore, security does not stop at placing everything behind a perimeter firewall. **Zero Trust** is the principle of not automatically granting access merely because an entity is inside the network; access must be verified and constrained based on identity, context, and policy, while being continuously monitored.
 
-## 5. Những loại rủi ro network security xử lý
+## 5. Types of Risk Addressed by Network Security
 
-Cần phân biệt năm khái niệm dễ nhầm:
+Five easily confused concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Tài sản** | Thứ có giá trị cần bảo vệ | Cơ sở dữ liệu tiến độ học tập |
-| **Mối đe dọa (threat)** | Tác nhân hoặc sự kiện có thể gây hại | Kẻ tấn công bên ngoài, tài khoản bị chiếm, lỗi cấu hình |
-| **Điểm yếu (vulnerability/weakness)** | Điều kiện làm hành vi gây hại có thể thành công | Database mở cho mọi IP; tài khoản quản trị không có MFA |
-| **Rủi ro (risk)** | Khả năng và hậu quả khi mối đe dọa tác động đến tài sản qua điểm yếu | Rò rỉ dữ liệu học viên hoặc gián đoạn toàn bộ khóa học |
-| **Biện pháp kiểm soát (control)** | Cách giảm xác suất hoặc hậu quả của rủi ro | Chặn cổng không cần thiết, phân đoạn, giám sát, backup |
+| **Asset** | Something of value needing protection | Learning progress database |
+| **Threat** | An actor or event capable of causing harm | External attacker, compromised account, misconfiguration |
+| **Vulnerability / weakness** | A condition that enables a harmful action to succeed | Database open to all IPs; admin account without MFA |
+| **Risk** | Likelihood and impact when a threat acts on an asset through a vulnerability | Leakage of learner data or outage of all courses |
+| **Control** | A measure to reduce the probability or consequence of a risk | Blocking unnecessary ports, segmentation, monitoring, backups |
 
-Những cách tấn công hoặc sự cố cần xét ở mức nhập môn:
+Attack types or incidents to consider at an introductory level:
 
-- **Nghe lén hoặc can thiệp đường truyền:** dữ liệu truyền không mã hóa hoặc không xác thực đích có thể bị đọc, sửa hoặc chuyển hướng.
-- **Truy cập trái phép:** cổng quản trị bị công khai, quy tắc firewall quá rộng, danh tính hoặc chứng chỉ bị lộ.
-- **Di chuyển ngang (lateral movement):** sau khi chiếm một thiết bị/workload, kẻ tấn công thử kết nối tiếp đến các máy nội bộ.
-- **Lạm dụng DNS hoặc hạ tầng tìm đường:** sửa bản ghi DNS, đầu độc kết quả phân giải trong một số điều kiện, thay đổi tuyến hoặc cấu hình mạng.
-- **Tấn công và lỗi ảnh hưởng sẵn sàng:** DDoS, quá tải đường truyền, lỗi cấu hình định tuyến, sự cố đường truyền hoặc thành phần đơn lẻ.
-- **Rò rỉ qua đường ra (egress):** máy chủ bị xâm nhập gửi dữ liệu đến nơi không được phép, đôi khi ẩn trong lưu lượng trông có vẻ bình thường.
-- **Truy cập Wi-Fi hoặc từ xa không an toàn:** dùng thông tin xác thực yếu, điểm truy cập giả, thiết bị không được quản lý hoặc cấp quyền mạng quá rộng.
-- **Sai cấu hình cloud:** security group quá mở, thiếu phân chia subnet, lộ endpoint riêng, quyền API quản trị quá lớn.
+- **Eavesdropping or path tampering:** unencrypted traffic or unauthenticated destinations can be read, altered, or redirected.
+- **Unauthorized access:** exposed admin ports, overly broad firewall rules, leaked identities or certificates.
+- **Lateral movement:** after compromising one device/workload, an attacker probes and connects onward to internal hosts.
+- **Abuse of DNS or routing infrastructure:** modifying DNS records, poisoning resolution results under certain conditions, altering routes or network configurations.
+- **Availability-impacting attacks and faults:** DDoS, link saturation, routing misconfigurations, link failures, or single points of failure.
+- **Egress leakage:** a compromised server sends data to unauthorized destinations, sometimes hidden inside seemingly normal traffic.
+- **Insecure Wi-Fi or remote access:** weak credentials, rogue access points, unmanaged devices, or overly broad network permissions.
+- **Cloud misconfigurations:** overly permissive security groups, lack of subnet separation, exposed private endpoints, excessive management API permissions.
 
-Không có biện pháp đơn lẻ loại bỏ tất cả các nguy cơ. Rủi ro cũng phụ thuộc vào **giá trị tài sản, mức phơi bày, khả năng khai thác và tác động**; tổ chức phải ưu tiên theo ngữ cảnh thực tế.
+No single control eliminates all threats. Risk also depends on **asset value, exposure, exploitability, and impact**; organizations must prioritize based on real-world context.
 
-## 6. Các lớp phòng vệ làm việc cùng nhau như thế nào?
+## 6. How Do Defense Layers Work Together?
 
-**Defense in depth (phòng vệ nhiều lớp)** nghĩa là đặt nhiều kiểm soát bổ trợ nhau trên đường tấn công có thể xảy ra. Nếu một lớp thất bại, các lớp khác vẫn có cơ hội hạn chế phạm vi và phát hiện sự cố.
+**Defense in depth** means placing multiple complementary controls along potential attack paths. If one layer fails, other layers still have a chance to limit the blast radius and detect the incident.
 
-| Lớp / công cụ | Vai trò chính | Giới hạn cần hiểu |
+| Layer / Tool | Primary Role | Limitations to Understand |
 |---|---|---|
-| **Phân đoạn mạng (segmentation)** | Chia mạng thành các vùng và kiểm soát kết nối giữa chúng, hạn chế di chuyển ngang | Phân đoạn vô nghĩa nếu mọi vùng đều được phép nói chuyện với nhau |
-| **Firewall, ACL, security group** | Quyết định luồng nào được đi qua dựa trên địa chỉ, cổng, giao thức, trạng thái hoặc tiêu chí của công cụ | Luồng “được phép” vẫn có thể mang nội dung độc hại; luật quá rộng tạo lỗ hổng |
-| **VPN / kênh mã hóa** | Bảo vệ đường truyền qua mạng không tin cậy, thường phục vụ kết nối từ xa hoặc giữa mạng | VPN không xác minh từng hành động của người dùng và không tự bảo đảm thiết bị sạch |
-| **TLS, chứng chỉ, mTLS** | Mã hóa dữ liệu truyền, kiểm tra danh tính đầu cuối; mTLS cho phép hai phía xác thực bằng chứng chỉ | Không thay thế phân quyền ứng dụng, quản lý khóa/chứng chỉ hoặc bảo vệ dữ liệu tại nơi xử lý |
-| **IDS / IPS** | IDS phát hiện và cảnh báo dấu hiệu đáng ngờ; IPS có thể chặn trực tiếp theo chính sách | Có cảnh báo nhầm/bỏ sót; lưu lượng mã hóa có thể hạn chế khả năng kiểm tra nội dung |
-| **Bảo vệ DNS** | Kiểm soát resolver, nhật ký tên miền, chính sách phân giải, xác thực dữ liệu DNS khi phù hợp | DNSSEC xác thực nguồn gốc/tính toàn vẹn dữ liệu DNS có ký, **không** mã hóa truy vấn; DoH/DoT mã hóa đường truyền đến resolver, **không** thay DNSSEC |
-| **Bảo vệ Wi-Fi** | Dùng chuẩn bảo mật phù hợp, xác thực người/thiết bị, tách mạng khách và thiết bị IoT | Mạng Wi-Fi được mã hóa vẫn cần kiểm soát truy cập tới ứng dụng và phân đoạn bên trong |
-| **Cloud network controls** | Giới hạn lưu lượng bằng VPC/VNet, subnet, route, security group, private endpoint và chính sách cloud | Nhà cung cấp bảo vệ hạ tầng của họ; khách hàng vẫn chịu trách nhiệm cấu hình và quyền của phần mình quản lý |
-| **Giám sát lưu lượng và log** | Nhìn thấy ai kết nối tới đâu, lúc nào, với đặc điểm gì; phát hiện lệch chuẩn và hỗ trợ điều tra | Log thiếu ngữ cảnh hoặc không được bảo vệ có thể dẫn tới kết luận sai |
-| **Chống DDoS, dự phòng và khôi phục** | Giảm thiệt hại vì quá tải hoặc lỗi mạng; phục hồi khả năng cấp dịch vụ | Không xử lý thay cho bảo mật danh tính hay quyền truy cập dữ liệu |
+| **Network segmentation** | Divides the network into zones and controls connections between them, limiting lateral movement | Segmentation is meaningless if all zones are allowed to talk freely to one another |
+| **Firewalls, ACLs, security groups** | Decide which flows pass based on addresses, ports, protocols, state, or tool-specific criteria | "Allowed" flows can still carry malicious payloads; overly broad rules create gaps |
+| **VPN / encrypted tunnels** | Protect traffic across untrusted networks, commonly for remote access or site-to-site links | A VPN does not verify individual user actions and does not guarantee the endpoint is clean |
+| **TLS, certificates, mTLS** | Encrypt data in transit and verify endpoint identity; mTLS lets both sides authenticate via certificates | Does not replace application authorization, key/certificate management, or protection of data in use |
+| **IDS / IPS** | IDS detects and alerts on suspicious indicators; IPS can block traffic inline per policy | Subject to false positives/false negatives; encrypted traffic can limit payload inspection |
+| **DNS protection** | Controls resolvers, domain logging, resolution policies, and DNS data validation where appropriate | DNSSEC validates origin/integrity of signed DNS data, **not** query encryption; DoH/DoT encrypts transport to the resolver, **not** replacing DNSSEC |
+| **Wi-Fi protection** | Uses appropriate security standards, authenticates users/devices, separates guest and IoT networks | An encrypted Wi-Fi network still requires application access controls and internal segmentation |
+| **Cloud network controls** | Restrict traffic using VPC/VNet, subnets, routes, security groups, private endpoints, and cloud policies | Providers protect their underlying infrastructure; customers remain responsible for configurations and permissions they manage |
+| **Traffic and log monitoring** | Shows who connected where, when, and with what characteristics; detects anomalies and aids investigations | Logs lacking context or tamper protection can lead to wrong conclusions |
+| **Anti-DDoS, redundancy, and recovery** | Reduce impact from overload or network failure; restore service delivery capability | Does not substitute for identity security or data access controls |
 
-### Các lớp tại vị trí nào?
+### Where Does Each Layer Sit?
 
-Ở **biên Internet**, tổ chức thường công khai tối thiểu các dịch vụ cần truy cập, dùng lọc lưu lượng, reverse proxy và biện pháp chống DDoS phù hợp. Ở **mạng nội bộ**, phân đoạn ứng dụng, dữ liệu và quản trị, cùng quy tắc chỉ cho phép các luồng cần thiết, giúp giảm đường di chuyển ngang. Ở **đường kết nối**, TLS, VPN hoặc cơ chế xác thực workload bảo vệ thông điệp và danh tính. Ở **lớp quan sát**, cảm biến IDS/IPS, log firewall, DNS, flow log và cảnh báo cung cấp dấu hiệu điều tra. Ở **cloud**, các vùng mạng logic, danh tính quản trị và khả năng ghi nhật ký cần được cấu hình nhất quán.
+At the **Internet edge**, organizations typically expose only the minimum required services and apply traffic filtering, reverse proxies, and appropriate DDoS mitigation. Inside the **internal network**, separating applications, data, and management zones, alongside rules allowing only necessary flows, reduces lateral movement paths. On **communication links**, TLS, VPNs, or workload authentication mechanisms protect messages and identities. In the **observability layer**, IDS/IPS sensors, firewall logs, DNS logs, flow logs, and alerts provide investigative indicators. In the **cloud**, logical network zones, administrative identities, and logging must be configured consistently.
 
-Một số nguyên tắc xuyên suốt:
+Several overarching principles apply:
 
-1. **Mặc định từ chối (default deny)** đối với kết nối không có nhu cầu nghiệp vụ được phê duyệt.
-2. **Quyền tối thiểu (least privilege)** cho cả người, máy, workload, đường quản trị và luồng mạng.
-3. **Giảm bề mặt tấn công:** không công khai dịch vụ quản trị, bỏ cổng/dịch vụ không dùng, kiểm soát đường ra.
-4. **Xác minh tại ranh giới tin cậy:** mạng, thiết bị hoặc IP “quen” không thay thế danh tính và phân quyền.
-5. **Có khả năng quan sát và phục hồi:** đo lường, cảnh báo, lưu bằng chứng, thử phương án khắc phục và phục hồi.
+1. **Default deny** for connections without an approved business need.
+2. **Least privilege** for users, hosts, workloads, admin paths, and network flows.
+3. **Attack surface reduction:** do not expose management services, disable unused ports/services, and control egress.
+4. **Verification at trust boundaries:** a "familiar" network, device, or IP does not replace identity and authorization.
+5. **Observability and resilience:** measure, alert, preserve evidence, and test remediation and recovery plans.
 
-## 7. Minh họa phân tích một luồng kết nối
+## 7. Walkthrough: Analyzing a Connection Flow
 
-Giả sử trình duyệt học viên yêu cầu trang bài học qua HTTPS. Luồng có thể đi theo chuỗi:
+Suppose a learner's browser requests a lesson page over HTTPS. The flow may follow this sequence:
 
-1. **Phân giải tên miền:** trình duyệt/hệ điều hành cần địa chỉ IP của tên dịch vụ qua resolver. Cần bảo vệ quyền sửa bản ghi DNS và chính sách resolver; kết quả DNS hợp lệ không đồng nghĩa website sẽ tự động đáng tin.
-2. **Thiết lập đường truyền:** thiết bị định tuyến gói tin đến địa chỉ đích. Firewall và các bộ lọc quyết định luồng TCP/UDP có được qua hay không.
-3. **Bắt tay TLS:** client xác minh chứng chỉ và danh tính máy chủ theo tên miền, sau đó thiết lập phiên mã hóa nếu đàm phán thành công. Cần cấu hình TLS phù hợp và quản lý vòng đời chứng chỉ.
-4. **Yêu cầu ứng dụng:** gateway/API tiếp nhận yêu cầu, xác thực phiên và kiểm tra quyền lấy bài học. Network security giảm khả năng truy cập sai đường, nhưng ứng dụng vẫn phải kiểm tra quyền đối với từng tài nguyên.
-5. **Truy vấn dữ liệu:** API kết nối đến database qua luồng nội bộ đã cho phép. Database không cần nhận kết nối trực tiếp từ trình duyệt.
-6. **Theo dõi:** log gateway, ứng dụng, firewall, DNS và môi trường cloud cho phép ghép lại chuỗi sự kiện khi có nghi vấn.
+1. **Domain name resolution:** the browser/OS needs the service's IP address via a resolver. Permissions to modify DNS records and resolver policies must be protected; a valid DNS answer does not automatically mean the website is trustworthy.
+2. **Path establishment:** network devices route packets toward the destination address. Firewalls and filters decide whether the TCP/UDP flow is allowed through.
+3. **TLS handshake:** the client verifies the server certificate and identity against the domain name, then establishes an encrypted session if negotiation succeeds. Proper TLS configuration and certificate lifecycle management are required.
+4. **Application request:** the gateway/API receives the request, authenticates the session, and checks authorization to retrieve the lesson. Network security reduces unauthorized paths, but the application must still enforce permissions on each resource.
+5. **Data query:** the API connects to the database over an authorized internal flow. The database does not need to accept direct connections from browsers.
+6. **Monitoring:** gateway, application, firewall, DNS, and cloud logs allow reconstructing the chain of events when something looks suspicious.
 
-Người vận hành mạng thường quan sát một **5-tuple**: IP nguồn, cổng nguồn, IP đích, cổng đích và giao thức (TCP/UDP). Có thể kết hợp thời gian, khối lượng byte, trạng thái phiên, DNS và danh tính workload. **Port 443** gợi ý dịch vụ HTTPS thường gặp, nhưng chỉ nhìn cổng không đủ khẳng định lưu lượng an toàn hay nội dung thực tế là gì.
+Network operators commonly observe a **5-tuple**: source IP, source port, destination IP, destination port, and protocol (TCP/UDP). This can be combined with timestamps, byte volume, session state, DNS, and workload identity. **Port 443** suggests common HTTPS service, but looking at the port alone is insufficient to confirm whether traffic is safe or what its actual content is.
 
-Ví dụ nhật ký giả định (địa chỉ dùng cho minh họa):
+Illustrative hypothetical log lines (addresses used for demonstration):
 
 ~~~text
 2026-11-28T09:10:01Z action=ALLOW proto=TCP src=10.20.10.8:52314 dst=10.20.20.12:5432 rule=app-to-db
@@ -199,125 +199,125 @@ Ví dụ nhật ký giả định (địa chỉ dùng cho minh họa):
 2026-11-28T09:10:09Z action=DENY  proto=TCP src=10.20.30.15:49801 dst=10.20.20.12:5432 rule=deny-other-zone-to-db
 ~~~
 
-Dòng thứ nhất phù hợp với chính sách giả định: máy ứng dụng kết nối database. Dòng thứ hai là một nỗ lực kết nối từ nguồn ngoài vùng riêng bị từ chối. Dòng thứ ba cho thấy một nguồn thuộc vùng khác cố tới database; cần xác minh đó là lỗi cấu hình, kiểm thử hay dấu hiệu bất thường. **Một lần bị chặn không đủ kết luận đã có xâm nhập**; điều tra cần đối chiếu tài sản, quyền, thời gian, các log liên quan và hành vi trước/sau.
+The first line matches the assumed policy: an application host connecting to the database. The second line is a connection attempt from outside the private zone being denied. The third line shows a source from another zone attempting to reach the database; one must verify whether this is a misconfiguration, a test, or anomalous behavior. **A single blocked attempt is not enough to conclude an intrusion occurred**; investigation requires cross-checking assets, permissions, timing, related logs, and prior/subsequent behavior.
 
-### Quan sát cơ bản trong môi trường được phép quản trị
+### Basic Observation in an Authorized Environment
 
-Ví dụ các lệnh xem thông tin trên Linux, chỉ chạy trên máy hoặc mạng bạn có quyền kiểm tra:
+Example Linux inspection commands, to be run only on hosts or networks you are authorized to inspect:
 
 ~~~bash
-# Kiểm tra địa chỉ giao diện và bảng định tuyến
+# Check interface addresses and routing table
 ip -br address
 ip route
 
-# Liệt kê cổng TCP đang lắng nghe và tiến trình nếu được phép xem
+# List listening TCP ports and processes if permitted to view
 ss -lntp
 
-# Quan sát tối đa 20 gói thuộc một luồng TCP 443 trên giao diện phù hợp
+# Observe up to 20 packets belonging to a TCP 443 flow on an appropriate interface
 sudo tcpdump -i eth0 -nn -c 20 'tcp port 443'
 ~~~
 
-Tên giao diện như **eth0** chỉ là ví dụ; máy thật có thể dùng tên khác. Bản chụp gói tin và log có thể chứa thông tin nhạy cảm, vì vậy cần giới hạn quyền truy cập, phạm vi thu thập và thời gian lưu trữ. Để hiểu một sự kiện, hãy hỏi: **nguồn là tài sản nào, đích là dịch vụ gì, lý do kinh doanh của luồng này là gì, được quy tắc nào cho phép và điều gì bất thường so với hành vi chuẩn?**
+Interface names like **eth0** are only examples; real machines may use different names. Packet captures and logs can contain sensitive information, so access permissions, collection scope, and retention periods must be restricted. To understand an event, ask: **which asset is the source, which service is the destination, what is the business justification for this flow, which rule allows it, and what deviates from baseline behavior?**
 
-## 8. Mô hình hóa mối đe dọa bắt đầu từ tài sản
+## 8. Threat Modeling Starts with Assets
 
-**Threat modeling (mô hình hóa mối đe dọa)** giúp chuyển câu hỏi chung “mạng có an toàn không?” thành những tình huống kiểm tra được. Một cách tiếp cận đơn giản cho người mới:
+**Threat modeling** turns the vague question "is the network secure?" into testable scenarios. A straightforward approach for beginners:
 
-1. **Xác định phạm vi:** hệ thống, chủ sở hữu, môi trường (on-premises/cloud), người dùng và kết nối ngoài phạm vi.
-2. **Kiểm kê tài sản:** dữ liệu quan trọng, dịch vụ thiết yếu, danh tính có đặc quyền, DNS, thiết bị mạng, kênh quản trị và bằng chứng log.
-3. **Vẽ luồng và ranh giới tin cậy:** mô tả nguồn → đích → mục đích → giao thức/cổng → cơ chế xác thực → vùng mạng.
-4. **Đặt tình huống gây hại:** nếu một nguồn bị chiếm, nếu DNS bị sửa, nếu đường kết nối đứt, nếu rule firewall bị mở rộng thì tài sản nào bị ảnh hưởng?
-5. **Ưu tiên:** xét mức phơi bày, khả năng xảy ra và tác động lên bí mật/toàn vẹn/sẵn sàng; xem các biện pháp đã có.
-6. **Chọn kiểm soát và người chịu trách nhiệm:** tránh chỉ ghi tên công cụ; mô tả luồng nào bị chặn, sự kiện nào được phát hiện và ai xử lý.
-7. **Kiểm tra lại:** thử các luồng được phép và phải bị từ chối, giám sát thay đổi cấu hình, rà soát khi kiến trúc hoặc nghiệp vụ đổi.
+1. **Define scope:** system, owners, environment (on-premises/cloud), users, and out-of-scope connections.
+2. **Inventory assets:** sensitive data, critical services, privileged identities, DNS, network devices, admin channels, and log evidence.
+3. **Draw flows and trust boundaries:** describe source → destination → purpose → protocol/port → authentication mechanism → network zone.
+4. **Formulate abuse scenarios:** if a source is compromised, if DNS is altered, if a link drops, or if a firewall rule is widened, which assets are affected?
+5. **Prioritize:** evaluate exposure, likelihood, and impact on confidentiality/integrity/availability; review existing controls.
+6. **Select controls and owners:** avoid merely listing tool names; describe which flows are blocked, which events are detected, and who responds.
+7. **Verify:** test permitted and denied flows, monitor configuration changes, and review whenever architecture or business logic changes.
 
-Ví dụ cho nền tảng học trực tuyến:
+Example for an online learning platform:
 
-| Tài sản ưu tiên | Tình huống cần mô hình hóa | Kiểm soát đề xuất | Cách kiểm tra |
+| Priority Asset | Scenario to Model | Proposed Controls | How to Verify |
 |---|---|---|---|
-| Database hồ sơ học viên | Container frontend bị chiếm rồi tìm đường vào database | Tách vùng; chỉ cho workload API cần thiết kết nối database; quyền DB tối thiểu | Kiểm tra ma trận luồng, xác minh kết nối sai vùng bị từ chối |
-| Tài khoản quản trị | Thông tin đăng nhập bị lộ, kẻ lạ kết nối từ xa | MFA, cổng truy cập quản trị riêng, quyền theo vai trò, log phiên | Rà soát lịch sử đăng nhập, kiểm thử quyền truy cập theo vai trò |
-| Tên miền và dịch vụ đăng nhập | Bản ghi DNS bị sửa hoặc truy cập nhầm đích | Bảo vệ tài khoản quản lý DNS, giám sát thay đổi, TLS/chứng chỉ hợp lệ | Kiểm tra phân quyền DNS và cảnh báo thay đổi bất thường |
-| API phục vụ học viên | Lưu lượng tăng đột biến làm nghẽn dịch vụ | Giới hạn tốc độ ở tầng phù hợp, chống DDoS, dự phòng, cảnh báo | Diễn tập tải có kiểm soát, đo mức phục vụ và khả năng phục hồi |
-| Bằng chứng sự cố | Workload bị xâm nhập tìm cách xóa log | Chuyển log đến nơi lưu tập trung, hạn chế quyền sửa/xóa | Kiểm thử quyền truy cập log và quy trình tra cứu sự kiện |
+| Learner records database | Compromised frontend container probes for a path to the database | Isolate zones; allow only required API workloads to connect to the database; least-privilege DB permissions | Review flow matrix, verify connections from wrong zones are denied |
+| Administrator accounts | Credentials leaked, unknown actor connects remotely | MFA, dedicated admin access gateway, role-based permissions, session logging | Review login history, test role-based access controls |
+| Domain name and login service | DNS record altered or traffic directed to wrong destination | Protect DNS management accounts, monitor changes, valid TLS/certificates | Audit DNS permissions and alerts for unexpected changes |
+| Learner-facing API | Sudden traffic spike saturates the service | Rate limiting at appropriate layers, DDoS protection, redundancy, alerting | Controlled load testing, measure service levels and recovery |
+| Incident evidence | Compromised workload attempts to delete logs | Ship logs to centralized storage, restrict modify/delete permissions | Test log access permissions and event lookup procedures |
 
-Ví dụ trên chỉ minh họa **cách phân tích**. Khi triển khai thật cần xác nhận công nghệ, đường truyền, chủ sở hữu, mức rủi ro chấp nhận được và biện pháp bảo vệ hiện hữu.
+The example above only illustrates **how to analyze**. Actual implementation requires confirming technologies, paths, owners, acceptable risk levels, and existing controls.
 
-## 9. Một số quyết định kiến trúc thường gặp
+## 9. Common Architectural Decisions
 
-### Có firewall rồi, có cần phân đoạn không?
+### If We Already Have a Firewall, Do We Still Need Segmentation?
 
-**Có**, nếu tài sản có các mức nhạy cảm hoặc nhu cầu kết nối khác nhau. Firewall ở biên kiểm soát phần lớn lưu lượng vào/ra; phân đoạn và chính sách giữa các vùng còn kiểm soát luồng *east–west* (giữa máy/dịch vụ bên trong). Nếu một máy bị chiếm quyền, giới hạn kết nối tới database và hệ thống quản trị có thể giảm thiểu thiệt hại. Phân đoạn cần được kiểm chứng bằng hành vi thực tế, không chỉ bằng sơ đồ subnet.
+**Yes**, if assets have different sensitivity levels or connectivity needs. A perimeter firewall controls most inbound/outbound traffic; segmentation and inter-zone policies also control *east–west* flows (between internal hosts/services). If one host is compromised, restricting connections to databases and management systems reduces damage. Segmentation must be verified through actual network behavior, not just subnet diagrams.
 
-### Có VPN rồi, có cần MFA và phân quyền tiếp không?
+### If We Already Have a VPN, Do We Still Need MFA and Further Authorization?
 
-**Có.** VPN có thể thiết lập kênh truyền bảo vệ đến mạng hoặc cổng truy cập. Nó không bảo đảm mọi hành động sau kết nối đều được phép. Cần xác thực mạnh, cấp quyền theo người/thiết bị/vai trò, hạn chế phạm vi và theo dõi các hoạt động đặc quyền. Một số tổ chức dùng truy cập theo ứng dụng (chẳng hạn giải pháp Zero Trust Network Access) thay cho quyền vào cả mạng; lựa chọn phụ thuộc nhu cầu và khả năng quản lý.
+**Yes.** A VPN can establish a protected tunnel to a network or access gateway. It does not guarantee that every action after connection is authorized. Strong authentication, user/device/role-based permissions, scope restrictions, and monitoring of privileged actions are still needed. Some organizations use per-application access (such as Zero Trust Network Access solutions) instead of granting access to an entire network; the choice depends on needs and operational manageability.
 
-### TLS có khiến IDS/IPS và phân tích lưu lượng vô dụng không?
+### Does TLS Make IDS/IPS and Traffic Analysis Useless?
 
-**Không.** Mã hóa làm giảm khả năng nhìn thấy *nội dung* gói tin tại các điểm trung gian, nhưng nhiều tín hiệu như địa chỉ, thời gian, số lượng kết nối, khối lượng truyền, trạng thái và nhật ký từ endpoint/gateway vẫn hữu ích. Kiểm tra sâu nội dung lưu lượng mã hóa có thể đòi hỏi vị trí quan sát thích hợp và quyền truy cập hợp lệ, phải cân nhắc rủi ro bảo mật và quyền riêng tư.
+**No.** Encryption reduces visibility into packet *payloads* at intermediate points, yet many signals—such as addresses, timing, connection counts, transfer volume, connection state, and endpoint/gateway logs—remain useful. Deep inspection of encrypted payloads may require appropriate observation points and lawful/authorized access, carefully weighing security and privacy risks.
 
-### Dùng dịch vụ cloud thì nhà cung cấp đã bảo vệ hết mạng chưa?
+### When Using Cloud Services, Has the Provider Already Secured the Entire Network?
 
-**Chưa.** Trách nhiệm được chia sẻ tùy mô hình dịch vụ. Nhà cung cấp quản lý hạ tầng bên dưới theo cam kết, còn khách hàng thường vẫn phải cấu hình mạng ảo, quyền IAM, endpoint, bảo mật workload, kết nối với dịch vụ khác và giám sát. Đặc biệt phải xét **control plane** (API và quyền điều khiển tài nguyên cloud), vì thay đổi sai ở đây có thể ảnh hưởng hàng loạt hệ thống.
+**No.** Responsibility is shared depending on the service model. The provider manages the underlying infrastructure per its commitments, while customers typically must still configure virtual networks, IAM permissions, endpoints, workload security, external integrations, and monitoring. In particular, consider the **control plane** (APIs and permissions controlling cloud resources), because a misconfiguration there can affect numerous systems at once.
 
-### DNS chỉ dùng để “đổi tên thành IP”?
+### Is DNS Only for "Translating Names to IPs"?
 
-**DNS còn là một điểm phụ thuộc về bảo mật và sẵn sàng.** Nếu kiểm soát tên miền, bản ghi hay resolver bị mất, người dùng có thể bị đưa sai đích hoặc dịch vụ mất khả năng truy cập. Cần quản lý quyền sửa bản ghi, theo dõi thay đổi, thiết kế resolver tin cậy và áp dụng cơ chế bảo vệ phù hợp. Không nên nhầm tính xác thực DNSSEC với tính riêng tư của DoH/DoT.
+**DNS is also a critical dependency for security and availability.** If control over domains, records, or resolvers is lost, users can be directed to the wrong destination or services can become unreachable. Organizations must manage permissions to edit records, monitor changes, design trustworthy resolvers, and apply appropriate protections. Do not confuse DNSSEC authenticity with the transport privacy of DoH/DoT.
 
-## 10. Checklist đầu tiên khi nhận một hệ thống cần bảo vệ
+## 10. Initial Checklist When Taking Over a System to Protect
 
-Trước khi cấu hình sản phẩm cụ thể, hãy ghi thành tài liệu trả lời được các câu hỏi:
+Before configuring specific products, document answers to these questions:
 
-- **Tài sản:** hệ thống chứa dữ liệu nhạy cảm ở đâu? Dịch vụ nào phải luôn sẵn sàng? Ai sở hữu và chịu trách nhiệm?
-- **Luồng:** nguồn nào thật sự cần kết nối tới đích nào, bằng giao thức/cổng nào, với mục đích gì?
-- **Điểm công khai:** những dịch vụ, IP, tên miền và cổng nào truy cập được từ Internet? Có hệ thống quản trị nào bị lộ không?
-- **Ranh giới:** có phân tách người dùng, ứng dụng, database, mạng khách, quản trị và môi trường phát triển/production không?
-- **Danh tính:** ai được cấp quyền từ xa, xác thực thế nào, quyền có hết hạn và có thể thu hồi không?
-- **Kiểm soát:** những kết nối không khai báo có bị chặn? Truy cập ra ngoài có được theo dõi hoặc giới hạn khi cần?
-- **Quan sát:** có log cho truy cập được phép/bị từ chối, truy vấn DNS, thay đổi mạng và quản trị cloud? Có thể ghép sự kiện theo thời gian không?
-- **Phục hồi:** nếu cổng kết nối, DNS, firewall hoặc đường mạng lỗi, dịch vụ phản ứng thế nào? Có thử quy trình khôi phục chưa?
+- **Assets:** where does the system store sensitive data? Which services must remain continuously available? Who owns and is accountable for them?
+- **Flows:** which sources genuinely need to connect to which destinations, using which protocols/ports, and for what purpose?
+- **Public exposure:** which services, IPs, domain names, and ports are reachable from the Internet? Are any management systems exposed?
+- **Boundaries:** are users, applications, databases, guest networks, management, and development/production environments separated?
+- **Identities:** who is granted remote access, how are they authenticated, and do permissions expire and get revoked?
+- **Controls:** are undeclared connections blocked? Is outbound access monitored or restricted where needed?
+- **Observability:** are there logs for allowed/denied access, DNS queries, network changes, and cloud administration? Can events be correlated over time?
+- **Recovery:** if an access gateway, DNS, firewall, or network link fails, how does the service respond? Have recovery procedures been tested?
 
-Một **bảng kiểm kê luồng kết nối** là đầu ra thực tế có giá trị ngay từ đầu:
+A **connection flow inventory table** is a valuable practical deliverable from the outset:
 
-| Nguồn / chủ sở hữu | Đích / tài sản | Mục đích | Giao thức / cổng | Ranh giới | Chính sách dự kiến |
+| Source / Owner | Destination / Asset | Purpose | Protocol / Port | Boundary | Intended Policy |
 |---|---|---|---|---|---|
-| Người học | HTTPS gateway | Xem bài học, đăng nhập | HTTPS / TCP 443 | Internet → biên công khai | Cho phép, giới hạn và giám sát |
-| Backend API | Database | Đọc/ghi tiến độ học | PostgreSQL / TCP 5432 (ví dụ) | Mạng ứng dụng → mạng dữ liệu | Chỉ workload API được phép |
-| Quản trị viên | Cổng quản trị | Vận hành hệ thống | Giao thức quản trị theo thiết kế | Thiết bị quản trị → vùng quản trị | MFA, quyền tối thiểu, lưu log |
-| Workload | Resolver DNS | Phân giải tên miền | DNS theo cấu hình | Vùng workload → dịch vụ hạ tầng | Chỉ resolver được duyệt |
+| Learners | HTTPS gateway | View lessons, sign in | HTTPS / TCP 443 | Internet → public edge | Allow, rate-limit, and monitor |
+| Backend API | Database | Read/write learning progress | PostgreSQL / TCP 5432 (example) | Application network → data network | Only authorized API workloads |
+| Administrators | Admin gateway | System operations | Admin protocol per design | Admin devices → management zone | MFA, least privilege, log sessions |
+| Workloads | DNS resolver | Name resolution | DNS per configuration | Workload zone → infrastructure service | Approved resolvers only |
 
-Ma trận này cần chuyển thành chính sách cho **cả chiều vào, chiều ra và lưu lượng nội bộ**, rồi kiểm thử rằng các luồng cần thiết hoạt động và các luồng không được phép bị từ chối. Mỗi lần thêm dịch vụ hay thay đổi kiến trúc, cập nhật lại ma trận.
+This matrix must be translated into policies for **inbound, outbound, and internal traffic**, then tested to confirm required flows work and unauthorized flows are denied. Update the matrix whenever a service is added or the architecture changes.
 
-## 11. Những hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Ở trong LAN/VPC là an toàn.” | Máy nội bộ và workload cũng có thể bị xâm nhập; cần kiểm tra danh tính và giới hạn kết nối. |
-| “Đóng hết cổng là đủ.” | Phải vừa cho phép luồng nghiệp vụ, vừa bảo vệ danh tính, nội dung truyền, cấu hình và khả năng phục hồi. |
-| “HTTPS giải quyết mọi vấn đề bảo mật.” | HTTPS bảo vệ kênh truyền; không tự xử lý lỗi phân quyền, máy đầu cuối bị chiếm hay lộ dữ liệu trong database. |
-| “Firewall chặn mọi cuộc tấn công.” | Lưu lượng được phép cũng có thể nguy hiểm, chính sách có thể bị sai hoặc bị thay đổi. |
-| “IDS không báo gì nghĩa là không có xâm nhập.” | IDS phụ thuộc phạm vi quan sát, tín hiệu và quy tắc phát hiện; luôn có khả năng bỏ sót. |
-| “Mọi gói bị từ chối đều là một cuộc tấn công.” | Nguồn có thể là cấu hình sai, lỗi dịch vụ, phép thử được phép hoặc hoạt động độc hại; cần điều tra theo ngữ cảnh. |
-| “Bật VPN là được quyền vào toàn bộ mạng.” | VPN là phương tiện kết nối; quyền vào từng dịch vụ cần được cấp và kiểm tra riêng. |
-| “Cloud tự động bảo mật mọi tài nguyên.” | Kiểm soát mạng ảo, danh tính, dữ liệu, tài nguyên công khai và giám sát còn phụ thuộc cách khách hàng cấu hình. |
+| "Being inside the LAN/VPC means it is safe." | Internal hosts and workloads can also be compromised; identity verification and connection restrictions are still required. |
+| "Closing all ports is enough." | You must allow legitimate business flows while protecting identities, payloads, configurations, and recovery capability. |
+| "HTTPS solves every security problem." | HTTPS protects the transport channel; it does not fix authorization flaws, compromised endpoints, or exposed database records. |
+| "Firewalls block all attacks." | Allowed traffic can still be malicious, and policies can be misconfigured or tampered with. |
+| "No IDS alerts means no intrusion." | IDS depends on sensor placement, signals, and detection rules; blind spots and false negatives are always possible. |
+| "Every denied packet is an attack." | The source may be a misconfiguration, service bug, authorized test, or malicious activity; investigate in context. |
+| "Turning on VPN grants access to the whole network." | A VPN is a transport mechanism; access to each service should be separately granted and verified. |
+| "Cloud automatically secures all resources." | Virtual network controls, identities, data, public exposure, and monitoring still depend on how the customer configures them. |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Exercises
 
-**Tình huống A:** Một cổng học trực tuyến đã dùng HTTPS nhưng cơ sở dữ liệu cho phép mọi địa chỉ Internet truy cập. Ba câu hỏi đầu tiên cần hỏi là gì?
+**Scenario A:** An online learning portal already uses HTTPS, yet its database allows connections from all Internet IP addresses. What are the first three questions to ask?
 
-Gợi ý: (1) Vì sao database cần công khai; có thể đặt sau mạng riêng không? (2) Những workload nào thực sự cần kết nối và cổng nào phải mở? (3) Có cơ chế xác thực, phân quyền, log và quy tắc chặn kết nối sai vùng không? HTTPS ở phía trình duyệt không giải quyết trực tiếp vấn đề cổng database.
+Hint: (1) Why is the database public—can it be moved into a private network? (2) Which workloads genuinely need to connect, and which port must be open? (3) Are authentication, authorization, logging, and rules blocking cross-zone connections in place? HTTPS at the browser layer does not directly solve an exposed database port.
 
-**Tình huống B:** Một máy chủ ứng dụng bất ngờ kết nối liên tục đến nhiều máy ở mạng quản trị. Điều gì nên được xác minh trước khi kết luận bị tấn công?
+**Scenario B:** An application server suddenly makes repeated connections to multiple hosts in the management network. What should be verified before concluding it is an attack?
 
-Gợi ý: xác định máy nguồn, danh tính workload, công việc hợp lệ, chính sách luồng, thời điểm bắt đầu hành vi, những thay đổi triển khai gần đây và các log đi kèm. Nếu không có nhu cầu nghiệp vụ, cần điều tra và giới hạn kết nối theo quy trình ứng phó.
+Hint: identify the source host, workload identity, legitimate jobs, flow policy, when the behavior started, recent deployment changes, and accompanying logs. If there is no business justification, investigate and restrict connections following incident response procedures.
 
-**Tình huống C:** Hãy phân loại từng đối tượng là tài sản, điểm yếu, mối đe dọa hay biện pháp kiểm soát: (a) khóa API, (b) rule cho phép toàn bộ Internet vào SSH, (c) tài khoản bị chiếm quyền, (d) MFA, (e) log DNS.
+**Scenario C:** Classify each item as an asset, vulnerability, threat, or control: (a) API key, (b) rule allowing the entire Internet to access SSH, (c) compromised account, (d) MFA, (e) DNS logs.
 
-Đáp án tham khảo: (a) tài sản/bí mật; (b) điểm yếu cấu hình; (c) mối đe dọa hoặc sự kiện gây hại tùy ngữ cảnh; (d) biện pháp kiểm soát; (e) tài sản quan sát và nguồn bằng chứng phục vụ phát hiện.
+Reference answer: (a) asset/secret; (b) configuration vulnerability; (c) threat or harmful event depending on context; (d) control; (e) observability asset and evidence source for detection.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Network security bảo vệ giá trị kinh doanh thông qua việc bảo vệ kết nối.** Tài sản quan trọng gồm dữ liệu, dịch vụ, danh tính, thiết bị, hệ thống mạng, DNS, kênh quản trị, hạ tầng cloud, log và khả năng vận hành liên tục. Cách bắt đầu có hệ thống là **kiểm kê tài sản → vẽ luồng và ranh giới tin cậy → mô hình hóa rủi ro → áp dụng kiểm soát nhiều lớp → giám sát và kiểm tra lại**.
+**Network security protects business value by protecting connections.** Critical assets include data, services, identities, devices, network systems, DNS, management channels, cloud infrastructure, logs, and operational continuity. A systematic starting approach is **asset inventory → map flows and trust boundaries → model risks → apply layered controls → monitor and re-test**.
 
-Khi đi sâu vào những bài tiếp theo, hãy luôn đặt một câu hỏi xuyên suốt: **“Luồng kết nối này phục vụ tài sản nào, ai được phép thực hiện, điều gì xảy ra nếu nó bị lạm dụng, và làm sao biết chính sách bảo vệ đang thực sự có hiệu lực?”**
+As you dive deeper into subsequent lessons, always ask one overarching question: **"Which asset does this connection flow serve, who is authorized to use it, what happens if it is abused, and how do we verify the protective policy is actually enforced?"**

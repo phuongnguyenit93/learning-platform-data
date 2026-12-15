@@ -1,317 +1,317 @@
-# Failure message wording — Cách viết thông báo thất bại trong khôi phục tài khoản
+# Failure message wording — Writing failure messages in account recovery
 
-## 1. Một thông báo lỗi cũng là một phần của luồng bảo mật
+## 1. An error message is also part of the security flow
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng thường không biết họ còn cách nào để lấy lại tài khoản. Một thông báo thất bại có thể giúp họ chọn bước tiếp theo, hoặc khiến họ thử lặp lại, gửi bí mật cho hỗ trợ và tìm đến những đường dẫn không đáng tin.
+When losing a password, MFA, passkey, or authentication device, users often do not know what options remain to regain access to their account. A failure message can help them choose the next step, or drive them to repeat attempts, send secrets to support, and turn to untrusted links.
 
-Thông báo cũng có thể cung cấp thông tin cho người không có quyền:
+Messages can also disclose information to unauthorized parties:
 
-- Một email có đăng ký tài khoản hay không.
-- Tài khoản đang dùng phương thức MFA nào.
-- Kênh khôi phục đã thay đổi hay đang bị giữ.
-- Hệ thống đã phát hiện tín hiệu rủi ro nào.
-- Một token có tồn tại, còn hạn hay đã được dùng.
+- Whether an email is registered to an account.
+- Which MFA method an account uses.
+- Whether a recovery channel was changed or is on hold.
+- Which risk signals the system detected.
+- Whether a token exists, is expired, or has been used.
 
-**Failure message wording** là cách diễn đạt tình huống không thể tiếp tục hoặc chưa thể xác nhận kết quả, sao cho người dùng hiểu điều cần làm trong phạm vi thông tin họ được phép biết.
+**Failure message wording** is how you express a situation where the flow cannot continue or an outcome cannot yet be confirmed, so that the user understands what to do within the scope of information they are permitted to know.
 
-Ba mục tiêu cần giữ cùng nhau:
+Three goals must be kept together:
 
-1. Phản ánh đúng điều hệ thống đã xác nhận.
-2. Không tiết lộ dữ liệu ngoài phạm vi của người nhận.
-3. Đưa ra bước tiếp theo thực sự có thể thực hiện.
+1. Accurately reflect what the system has confirmed.
+2. Do not disclose data beyond the recipient's scope.
+3. Provide a genuinely actionable next step.
 
-Một câu chung chung như “Có lỗi xảy ra” thường thiếu hướng dẫn. Một câu quá chi tiết như “Email này có tài khoản nhưng đang bị giữ vì vừa thay MFA” lại có thể trở thành công cụ dò thông tin.
+A vague phrase like “An error occurred” often lacks guidance. An overly detailed phrase like “This email has an account but is on hold because MFA was recently changed” can become an information-gathering tool.
 
-## 2. Xác định người nhận được phép biết gì trước khi viết câu
+## 2. Determine what the recipient is permitted to know before writing
 
-Không nên chọn nội dung chỉ theo mã lỗi kỹ thuật. Cùng một nguyên nhân có thể cần cách diễn đạt khác nhau ở những giai đoạn khác nhau.
+Content should not be chosen solely by technical error code. The same root cause may require different wording at different stages.
 
-| Bối cảnh | Điều hệ thống có thể biết | Giới hạn thông báo |
+| Context | What the system can know | Messaging boundary |
 | --- | --- | --- |
-| Người chưa được xác minh nhập email để bắt đầu | Request có đúng định dạng không; hệ thống có tiếp nhận được không | Không xác nhận sự tồn tại hoặc cấu hình tài khoản |
-| Người đang ở một thử thách được cấp có phạm vi | Giao dịch và thao tác hiện tại có điều kiện nào đã được xác minh | Chỉ nói chi tiết phù hợp với phạm vi đó |
-| Chủ tài khoản đã xác thực đủ cho một thao tác | Người nhận có quyền biết trạng thái liên quan đến thao tác | Có thể cụ thể hơn nhưng vẫn không lộ bí mật hoặc luật rủi ro |
-| Nhân viên hỗ trợ hoặc vận hành | Có quyền nội bộ theo nhiệm vụ | Xem reason code và dữ liệu tối thiểu cần thiết, không mặc định xem mọi nội dung |
+| Unverified user enters email to start | Whether the request is well-formed; whether the system can accept it | Do not confirm account existence or configuration |
+| User is in a scoped, issued challenge | Which conditions of the current transaction and operation are verified | State only details appropriate to that scope |
+| Account owner authenticated sufficiently for an operation | Recipient is permitted to know status related to the operation | Can be more specific while still avoiding secrets or risk rules |
+| Support or operations staff | Has internal permissions per role | View reason codes and minimal necessary data, not all content by default |
 
-### 2.1. Có một token không có nghĩa được biết toàn bộ tài khoản
+### 2.1. Having a token does not mean knowing the entire account
 
-Một token khôi phục có thể cho phép mở một bước cụ thể. Nó không tự cho quyền xem mọi email dự phòng, danh sách passkey hoặc lịch sử MFA.
+A recovery token may allow opening a specific step. It does not automatically grant permission to view all backup emails, passkey lists, or MFA history.
 
-Thông báo tại bước đó phải dựa vào quyền mà máy chủ đã xác định. Không dùng tham số `verified=true` do client gửi để quyết định hiển thị chi tiết.
+Messages at that step must rely on server-determined permissions. Do not use a client-sent `verified=true` parameter to decide whether to display details.
 
-### 2.2. Không cần che những lỗi không liên quan đến dữ liệu tài khoản
+### 2.2. Do not hide errors unrelated to account data
 
-Một trường bắt buộc đang để trống có thể được mô tả trực tiếp:
+A blank required field can be described directly:
 
-> Nhập địa chỉ email để tiếp tục.
+> Enter an email address to continue.
 
-Một địa chỉ sai định dạng có thể nhận:
+A malformed address can receive:
 
-> Kiểm tra định dạng địa chỉ email.
+> Check the email address format.
 
-Những câu này mô tả dữ liệu người dùng vừa nhập và không cần tra cứu xem tài khoản có tồn tại hay không. Gom cả lỗi nhập liệu vào “Không thể thực hiện” có thể làm giao diện khó sử dụng mà không bảo vệ thêm thông tin cần thiết.
+These statements describe the data the user just entered and do not require looking up whether an account exists. Collapsing all input errors into “Unable to proceed” can make the UI hard to use without protecting any necessary additional information.
 
-Điều cần phân biệt là lỗi của biểu mẫu với kết quả tra cứu tài khoản hoặc quyết định an ninh.
+What needs to be distinguished is a form error from an account lookup result or security decision.
 
-## 3. Cấu trúc một thông báo có ích
+## 3. Structure of a helpful message
 
-Một mẫu tư duy đơn giản là:
+A simple mental model is:
 
 ```text
-Điều đang xảy ra
-+ Giới hạn hoặc hệ quả đã biết, nếu người nhận được phép biết
-+ Bước tiếp theo có thể thực hiện
+What is happening
++ Known constraint or consequence, if the recipient is permitted to know
++ Actionable next step
 ```
 
-Ví dụ trong một giao dịch có phạm vi phù hợp:
+Example within an appropriately scoped transaction:
 
-> Không thể dùng liên kết này để tiếp tục. Hãy bắt đầu một yêu cầu khôi phục mới.
+> This link cannot be used to continue. Start a new recovery request.
 
-Câu đầu cho biết trạng thái. Câu sau cho biết hành động. Không cần liệt kê liên kết sai, hết hạn, bị thu hồi hay đã dùng nếu những chi tiết đó không cần cho quyết định của người dùng.
+The first sentence states the status. The second states the action. There is no need to list whether the link was invalid, expired, revoked, or already used if those details are unnecessary for the user's decision.
 
-### 3.1. Dùng động từ phản ánh đúng thao tác
+### 3.1. Use verbs that reflect the exact operation
 
-Những thao tác này không giống nhau:
+These operations are not the same:
 
-- Gửi yêu cầu khôi phục.
-- Gửi một hướng dẫn đến kênh khôi phục.
-- Xác minh một mã.
-- Đặt lại mật khẩu.
-- Thay phương thức MFA.
-- Hoàn tất khôi phục.
+- Submitting a recovery request.
+- Sending instructions to a recovery channel.
+- Verifying a code.
+- Resetting a password.
+- Changing an MFA method.
+- Completing recovery.
 
-Nếu chỉ gửi yêu cầu thất bại, không nên viết “Không thể đăng nhập” hoặc “Không thể đổi mật khẩu” như thể hệ thống đã đi đến những bước đó.
+If only submitting the request failed, do not write “Unable to sign in” or “Unable to change password” as if the system had reached those steps.
 
-Tương tự, “Mã không được chấp nhận” không có nghĩa toàn bộ tài khoản bị khóa. Thông báo nên nói về lần thử hoặc bước hiện tại khi đó là phạm vi thực tế.
+Similarly, “Code not accepted” does not mean the entire account is locked. The message should refer to the current attempt or step when that is the actual scope.
 
-### 3.2. Bước tiếp theo phải được phép và có sẵn
+### 3.2. The next step must be permitted and available
 
-Những gợi ý như “Dùng một phương thức khác” hoặc “Liên hệ hỗ trợ” chỉ có ích khi hệ thống thực sự có đường đi tương ứng.
+Suggestions like “Use another method” or “Contact support” are only useful if the system actually has the corresponding path.
 
-Không đưa ra một đường tắt trái chính sách, chẳng hạn yêu cầu người dùng gửi OTP qua chat hoặc gửi khóa bí mật để nhân viên kiểm tra.
+Do not offer a shortcut that violates policy, such as asking the user to send an OTP via chat or send a secret key for staff to verify.
 
-Nếu không còn bằng chứng phù hợp, hệ thống có thể cần giữ hoặc từ chối yêu cầu. Thông báo vẫn nên diễn đạt rõ trạng thái và đường xử lý có thật, thay vì hứa chắc rằng hỗ trợ sẽ mở được tài khoản.
+If no suitable evidence remains, the system may need to hold or reject the request. The message should still clearly express the status and real handling path, rather than guaranteeing that support will unlock the account.
 
-## 4. Viết thông báo ở bước khởi tạo mà không làm lộ tài khoản
+## 4. Writing messages at the initiation step without leaking accounts
 
-### 4.1. Tránh câu trả lời phân biệt tài khoản có và không tồn tại
+### 4.1. Avoid answers that distinguish existing from non-existing accounts
 
-Ví dụ dễ làm lộ thông tin:
+An example prone to leaking information:
 
-> Không tìm thấy tài khoản với email này.
+> No account found with this email.
 
-Nếu một email có tài khoản lại nhận “Đã gửi hướng dẫn”, hai câu trả lời cho phép người bên ngoài phân biệt danh sách email đã đăng ký.
+If an email with an account receives “Instructions sent”, the two answers allow an outsider to distinguish the list of registered emails.
 
-Một cách diễn đạt có điều kiện có thể là:
+A conditional phrasing could be:
 
-> Nếu thông tin bạn cung cấp phù hợp với một tài khoản đủ điều kiện khôi phục, hệ thống sẽ xử lý việc gửi hướng dẫn qua kênh đã đăng ký. Hãy kiểm tra cả thư rác.
+> If the information you provided matches an account eligible for recovery, the system will process sending instructions via the registered channel. Please also check your spam folder.
 
-Câu này không xác nhận tài khoản tồn tại. Cũng cần tránh hiển thị địa chỉ khôi phục được lấy từ hồ sơ trước khi người nhận có quyền biết; một địa chỉ đã che một phần vẫn có thể tiết lộ thông tin mới.
+This sentence does not confirm account existence. Also avoid displaying a recovery address pulled from the profile before the recipient is authorized to know it; a partially masked address can still reveal new information.
 
-### 4.2. Không khẳng định đã gửi hoặc đã nhận khi chưa có cơ sở
+### 4.2. Do not claim sent or received without grounds
 
-Các trạng thái sau khác nhau:
+The following states are distinct:
 
-1. Máy chủ nhận request.
-2. Hệ thống tiếp nhận công việc gửi thông báo.
-3. Dịch vụ gửi chấp nhận xử lý.
-4. Thư hoặc tin nhắn được chuyển đến nơi nhận.
-5. Người dùng thực sự nhìn thấy nội dung.
+1. The server receives the request.
+2. The system accepts the notification sending job.
+3. The sending service accepts it for processing.
+4. The email or message is delivered to the destination.
+5. The user actually sees the content.
 
-Không dùng “Bạn đã nhận được email” chỉ vì công việc đã được đưa vào hàng đợi.
+Do not use “You have received an email” just because the job was placed in a queue.
 
-Nếu máy chủ chưa thể tiếp nhận yêu cầu do một sự cố chung, có thể dùng:
+If the server cannot yet accept the request due to a general outage, you can use:
 
-> Hiện chưa thể xử lý yêu cầu khôi phục. Vui lòng thử lại sau.
+> Unable to process your recovery request right now. Please try again later.
 
-Nếu yêu cầu đã được tiếp nhận theo đúng ngữ nghĩa của hệ thống, có thể xác nhận điều đó; không nên suy ra thêm rằng việc khôi phục đã thành công.
+If the request has been accepted per the system's exact semantics, that can be confirmed; do not imply further that recovery has succeeded.
 
-### 4.3. Đồng nhất câu chữ chưa đủ để ngăn dò tìm
+### 4.3. Identical wording alone is not enough to prevent enumeration
 
-Hai response có cùng thông báo nhưng khác status code, trường dữ liệu, header hoặc dạng chuyển trang vẫn có thể làm lộ kết quả tra cứu.
+Two responses with the same message but different status codes, data fields, headers, or redirect behaviors can still leak lookup results.
 
-Ví dụ, tránh một trường `accountFound: false` đi kèm câu chữ trung lập. Tương tự, một thời gian chờ chi tiết chỉ xuất hiện cho tài khoản tồn tại có thể trở thành tín hiệu.
+For example, avoid an `accountFound: false` field alongside neutral wording. Similarly, a detailed wait time appearing only for existing accounts can become a signal.
 
-Độ trễ cũng cần được xem xét ở cấp thiết kế. Chỉ sửa câu văn không giải quyết được mọi khác biệt thời gian hoặc hành vi gửi thông báo.
+Latency must also be considered at the design level. Editing wording alone will not resolve all timing or notification-sending differences.
 
-Điểm cốt lõi là thông điệp hiển thị và hợp đồng phản hồi phải cùng tôn trọng ranh giới thông tin. Không coi một câu trung lập là bằng chứng rằng toàn bộ endpoint đã an toàn.
+The key point is that the displayed message and the response contract must both respect the information boundary. Do not treat neutral wording as proof that the entire endpoint is secure.
 
-## 5. Bảng thông báo cho các nhóm thất bại
+## 5. Message table for failure categories
 
-Các mẫu dưới đây cần được đặt trong đúng bối cảnh. Chúng không phải câu trả lời dùng chung cho mọi endpoint.
+The examples below must be placed in the right context. They are not universal replies for every endpoint.
 
-| Tình huống | Mẫu thông báo | Bước tiếp theo hoặc điều kiện |
+| Situation | Sample message | Next step or condition |
 | --- | --- | --- |
-| Thiếu dữ liệu bắt buộc | “Nhập địa chỉ email để tiếp tục.” | Đưa người dùng đến trường cần sửa |
-| Dữ liệu sai định dạng | “Kiểm tra định dạng địa chỉ email.” | Cho sửa dữ liệu mà không tiết lộ kết quả tra cứu |
-| Liên kết không thể tiếp tục | “Không thể dùng liên kết này để tiếp tục. Hãy bắt đầu yêu cầu khôi phục mới.” | Chỉ đề xuất tạo mới khi luồng thực sự hỗ trợ |
-| Mã không được chấp nhận | “Không thể xác minh bằng mã này. Kiểm tra mã hoặc chọn cách khôi phục khác.” | Chỉ hiện lựa chọn thay thế đủ điều kiện và được phép công bố |
-| Gửi lại quá sớm trong giao dịch đã xác định | “Chưa thể gửi lại lúc này. Hãy chờ đến thời điểm hiển thị.” | Thời điểm phải đến từ chính sách máy chủ và được phép hiển thị |
-| Không đủ căn cứ để tiếp tục | “Chưa thể hoàn tất khôi phục với cách xác minh này.” | Kèm đường xử lý tiếp theo có thật nếu còn |
-| Sự cố tạm thời trước khi thực hiện thay đổi | “Hiện chưa thể xử lý bước này. Vui lòng thử lại sau.” | Không ngụ ý thông tin xác thực đã được đổi |
-| Chưa xác định được kết quả sau gián đoạn | “Chưa thể xác nhận kết quả lúc này.” | Hướng tới cơ chế kiểm tra trạng thái có kiểm soát, nếu có |
+| Missing required data | “Enter an email address to continue.” | Direct the user to the field to fix |
+| Malformed data | “Check the email address format.” | Allow editing data without disclosing lookup results |
+| Link cannot continue | “This link cannot be used to continue. Start a new recovery request.” | Suggest creating a new one only when the flow actually supports it |
+| Code not accepted | “Unable to verify with this code. Check the code or choose another recovery method.” | Show only eligible alternatives permitted for disclosure |
+| Resent too soon in an identified transaction | “Cannot resend right now. Please wait until the displayed time.” | The time must come from server policy and be permitted to display |
+| Insufficient grounds to continue | “Unable to complete recovery with this verification method.” | Include a real next handling path if one remains |
+| Temporary error before making changes | “Unable to process this step right now. Please try again later.” | Do not imply credentials were changed |
+| Outcome undetermined after interruption | “Unable to confirm the result right now.” | Point to a controlled status-check mechanism, if available |
 
-### 5.1. “Sai”, “hết hạn” và “đã dùng” có nên tách riêng?
+### 5.1. Should “wrong”, “expired”, and “used” be separated?
 
-Có thể tách khi người nhận có quyền biết trạng thái và sự phân biệt giúp họ chọn bước khác nhau. Ví dụ, một giao dịch đã được xác định có thể cho biết cần xin mã mới thay vì nhập lại mã cũ.
+They can be separated when the recipient is authorized to know the state and the distinction helps them choose a different step. For example, an identified transaction can indicate that a new code must be requested instead of re-entering the old one.
 
-Ở bề mặt công khai, thông báo gộp có thể phù hợp hơn để tránh xác nhận tính tồn tại hoặc vòng đời của token.
+On a public surface, a combined message may be more appropriate to avoid confirming token existence or lifecycle.
 
-Quyết định không nên chỉ dựa vào việc backend có ba mã lỗi. Cần xét người nhận, phạm vi giao dịch và lợi ích thực tế của việc công bố chi tiết.
+The decision should not rely solely on the backend having three error codes. Consider the recipient, transaction scope, and practical benefit of disclosing details.
 
-### 5.2. Không làm lộ phương thức chưa được phép biết
+### 5.2. Do not expose methods not yet permitted to be known
 
-Câu “Hãy dùng passkey còn lại trên máy tính của bạn” có thể tiết lộ cấu hình tài khoản nếu hệ thống chưa xác minh người đang xem.
+The sentence “Use the remaining passkey on your computer” can disclose account configuration if the system has not verified the viewer.
 
-Một lựa chọn thay thế chỉ nên được đưa ra khi có căn cứ để hiển thị. Có thể dùng nhãn chung như “Xem cách khôi phục khác” để dẫn đến một bước kiểm soát quyền phù hợp, thay vì công khai ngay danh sách phương thức.
+An alternative option should only be offered when there are grounds to display it. A generic label like “View other recovery options” can be used to lead to an appropriately access-controlled step, instead of immediately exposing the list of methods.
 
-## 6. Thông báo về giới hạn thử và thời gian chờ
+## 6. Messages about attempt limits and wait times
 
-### 6.1. Nói về khả năng thao tác hiện tại, tránh đe dọa
+### 6.1. Speak to current operability, avoid threats
 
-Cách diễn đạt dễ gây hiểu nhầm:
+Misleading phrasing:
 
-> Bạn đã làm tài khoản bị khóa.
+> You have caused your account to be locked.
 
-Nếu hệ thống chỉ giữ một giao dịch hoặc tạm dừng gửi mã, câu này mô tả sai hậu quả và có thể khiến người dùng hoảng sợ.
+If the system is only holding a transaction or pausing code delivery, this sentence misstates the consequence and can panic the user.
 
-Một câu có phạm vi rõ hơn:
+A better-scoped phrasing:
 
-> Chưa thể thử lại trong yêu cầu này. Bạn có thể tiếp tục sau thời điểm hiển thị.
+> Cannot retry in this request yet. You can continue after the displayed time.
 
-Chỉ hiển thị thời điểm khi người nhận được phép biết và máy chủ thực sự xác định được mốc đó. Nếu hệ thống không có mốc đáng tin, không tự bịa “thử lại sau 15 phút”.
+Display a timestamp only when the recipient is permitted to know it and the server actually determines that milestone. If the system has no reliable timestamp, do not invent “try again in 15 minutes”.
 
-### 6.2. Không biến nội dung thông báo thành mô tả bộ chống lạm dụng
+### 6.2. Do not turn message content into a description of anti-abuse logic
 
-Những chi tiết như số lần còn lại trên một tài khoản chưa được xác minh, loại tín hiệu vừa kích hoạt hoặc điểm rủi ro có thể giúp người ngoài thăm dò.
+Details such as remaining attempts on an unverified account, which signal just triggered, or risk score can help outsiders probe.
 
-Bên trong hệ thống có thể cần những dữ liệu này để giải thích và vận hành. Người dùng thường chỉ cần biết thao tác có thể thực hiện khi nào và lựa chọn hợp lệ nào còn lại.
+Internally, the system may need this data for explainability and operations. Users typically only need to know when the action can be performed and which valid options remain.
 
-### 6.3. Bắt đầu lại không tự khôi phục mọi ngân sách thử
+### 6.3. Starting over does not automatically restore all attempt budgets
 
-Nếu thông báo hướng dẫn tạo một yêu cầu mới, backend vẫn phải áp dụng chính sách chống lạm dụng phù hợp. Câu hướng dẫn không được biến thành lời hứa rằng tạo giao dịch mới sẽ bỏ qua mọi thời gian chờ hoặc giới hạn của tài khoản.
+If a message instructs creating a new request, the backend must still enforce appropriate anti-abuse policies. Guidance text must not turn into a promise that creating a new transaction bypasses all wait times or account limits.
 
-Tương tự, đếm ngược trên trình duyệt chỉ là cách hiển thị. Quyết định có cho thử lại hay không phải do máy chủ thực thi.
+Likewise, a browser countdown is only a display mechanism. The decision of whether to allow a retry must be enforced by the server.
 
-## 7. Phân biệt thất bại đã xác nhận với kết quả chưa rõ
+## 7. Distinguishing confirmed failure from undetermined outcome
 
-Một timeout trên trình duyệt không tự chứng minh thao tác đã thất bại ở máy chủ.
+A browser timeout does not by itself prove the operation failed on the server.
 
-Ví dụ:
+For example:
 
 ```text
-1. Máy chủ thay mật khẩu và tiêu thụ token thành công.
-2. Phản hồi bị gián đoạn trên đường về trình duyệt.
-3. Trình duyệt chỉ thấy hết thời gian chờ.
+1. The server changes the password and consumes the token successfully.
+2. The response is interrupted on its way back to the browser.
+3. The browser only sees a timeout.
 ```
 
-Nếu giao diện viết “Mật khẩu chưa được thay đổi”, hệ thống đang khẳng định điều chưa biết. Nếu người dùng gửi lại rồi nhận “Token không hợp lệ”, họ có thể hiểu nhầm rằng lần đầu không thành công.
+If the UI writes “Password was not changed”, the system is asserting something unknown. If the user resubmits and then gets “Invalid token”, they may mistakenly think the first attempt did not succeed.
 
-### 7.1. Thông báo phải phản ánh mức chắc chắn của kết quả
+### 7.1. Messages must reflect the certainty of the outcome
 
-Có thể phân biệt ba nhóm:
+Three categories can be distinguished:
 
-| Trạng thái đã biết | Nội dung có thể nói | Hành động phù hợp |
+| Known state | What can be stated | Appropriate action |
 | --- | --- | --- |
-| Chưa thực hiện thay đổi và đã xác nhận thất bại | Chưa thể thực hiện bước đang yêu cầu | Cho thử lại theo điều kiện của luồng |
-| Thay đổi đã hoàn tất và người nhận có quyền xem | Xác nhận đúng thao tác đã hoàn tất | Chuyển đến bước tiếp theo được phép |
-| Không thể xác nhận kết quả từ trạng thái hiện có | Chưa thể xác nhận kết quả | Kiểm tra trạng thái hoặc dùng đường xử lý an toàn đã thiết kế |
+| No change made and failure confirmed | Unable to perform the requested step | Allow retry per flow conditions |
+| Change completed and recipient permitted to view | Confirm the exact operation completed | Move to the permitted next step |
+| Unable to confirm outcome from current state | Unable to confirm the result | Check status or use a designed safe handling path |
 
-Nếu sản phẩm có trang trạng thái giao dịch được kiểm soát quyền, một thông báo có thể là:
+If the product has an access-controlled transaction status page, a message might be:
 
-> Chưa thể xác nhận kết quả lúc này. Hãy kiểm tra trạng thái yêu cầu trước khi thử lại.
+> Unable to confirm the result right now. Check your request status before retrying.
 
-Không tạo một endpoint tra cứu công khai bằng email chỉ để hỗ trợ câu này. Quyền xem trạng thái vẫn phải gắn với giao dịch và người được phép.
+Do not create a public lookup endpoint by email just to support this sentence. Permission to view status must still be bound to the transaction and authorized party.
 
-Nếu sản phẩm chưa có cơ chế kiểm tra trạng thái, nội dung phải dựa vào đường xử lý thực tế. Không hiển thị một nút không hoạt động hoặc hướng dẫn người dùng lặp lại vô hạn.
+If the product does not yet have a status-check mechanism, wording must rely on the real handling path. Do not display a non-working button or instruct users to repeat indefinitely.
 
-### 7.2. Khả năng xử lý gửi lại phải đi cùng câu chữ
+### 7.2. Resubmission handling must accompany the wording
 
-Một giao diện hướng dẫn “Thử lại” cần biết việc gửi lại có an toàn và có làm lặp thay đổi nhạy cảm hay không.
+A UI that instructs “Retry” needs to know whether resending is safe and whether it will duplicate sensitive changes.
 
-Ở phía máy chủ, việc nhận biết cùng một thao tác và trả lại trạng thái phù hợp có thể giúp tránh tạo lại credential, tiêu thụ nhiều quyền hoặc phát sinh nhiều yêu cầu hỗ trợ. Câu thông báo không thể thay thế cơ chế nhất quán này.
+On the server side, recognizing the same operation and returning the appropriate status can help avoid regenerating credentials, consuming multiple privileges, or generating duplicate support requests. Message text cannot replace this consistency mechanism.
 
-Nếu thao tác đã hoàn tất, một lỗi gửi lại không nên khiến giao diện bỏ qua trạng thái hoàn tất đã được xác nhận và tiếp tục khẳng định thất bại.
+If the operation already completed, a retry error should not cause the UI to ignore the confirmed completion state and keep asserting failure.
 
-## 8. Diễn đạt quyết định giữ hoặc từ chối khôi phục
+## 8. Expressing recovery holds or rejections
 
-### 8.1. Không kết tội người dùng bằng một tín hiệu rủi ro
+### 8.1. Do not accuse the user based on a risk signal
 
-Câu như:
+A sentence like:
 
-> Bạn bị phát hiện gian lận vì dùng thiết bị lạ.
+> You were flagged for fraud because you used an unfamiliar device.
 
-vừa có thể mô tả sai, vừa tiết lộ điều kiện của bộ đánh giá. Chủ tài khoản thật sau khi mất thiết bị rất có thể đang dùng một thiết bị mới.
+can both misdescribe the situation and disclose the evaluator's rules. A legitimate account owner after losing a device is very likely using a new device.
 
-Một cách nói theo trạng thái:
+A state-based phrasing:
 
-> Chưa thể hoàn tất khôi phục bằng cách xác minh này.
+> Unable to complete recovery with this verification method.
 
-Nếu có bước tiếp theo phù hợp, thêm hành động đó. Nếu không có, cần mô tả giới hạn thực tế mà không hứa rằng chỉ cần gửi thêm thông tin là chắc chắn được chấp nhận.
+If an appropriate next step exists, add that action. If none exists, describe the real limitation without promising that simply submitting more information guarantees acceptance.
 
-### 8.2. Phân biệt chờ xem xét với bị từ chối
+### 8.2. Distinguish pending review from rejected
 
-“Yêu cầu đang được xem xét” chỉ nên xuất hiện khi thật sự có một quy trình tiếp nhận và xử lý yêu cầu.
+“Request is under review” should appear only when there truly is an intake and processing workflow.
 
-Không dùng câu này để che một quyết định đã kết thúc hoặc một sự cố chưa có công việc nào được tạo. Người dùng có thể chờ mãi vì tin rằng hồ sơ vẫn đang được xử lý.
+Do not use this phrase to hide a concluded decision or an incident where no job was created. Users could wait indefinitely believing their case is still being processed.
 
-Tương tự, không hứa “Chúng tôi sẽ phản hồi trong một giờ” nếu hệ thống không có cam kết tương ứng và cách thông báo khi không đáp ứng được.
+Similarly, do not promise “We will respond within one hour” if the system lacks a corresponding SLA and a way to notify when it cannot be met.
 
-Khi có mốc thời gian đáng tin, có thể hiển thị theo giờ địa phương phù hợp và giải thích mốc đó là lúc có thể thử lại hay dự kiến có cập nhật. Hai mốc này không có cùng ý nghĩa.
+When a reliable timestamp exists, it can be displayed in an appropriate local time and explain whether that timestamp is when to retry or when an update is expected. Those two milestones do not have the same meaning.
 
-### 8.3. Giải thích vừa đủ cho người có quyền
+### 8.3. Explain just enough for authorized users
 
-Sau khi xác minh phù hợp, một số lý do tổng quát có thể giúp người dùng hiểu vì sao cần thêm bước, chẳng hạn phương thức đang chọn không còn đủ điều kiện cho thao tác này.
+After appropriate verification, some general reasons can help users understand why an extra step is needed—for example, that the selected method is no longer eligible for this operation.
 
-Nhưng không cần công khai điểm rủi ro, ngưỡng, danh sách tín hiệu hoặc cách tránh điều kiện chặn. Phân biệt giải thích trạng thái của luồng với mô tả chi tiết cách hệ thống phát hiện lạm dụng.
+However, do not expose risk scores, thresholds, lists of signals, or ways to bypass blocking conditions. Distinguish explaining flow state from detailing how the system detects abuse.
 
-## 9. Ví dụ xuyên suốt: người dùng mất điện thoại và gặp nhiều lỗi
+## 9. End-to-end example: a user loses a phone and encounters multiple errors
 
-Giả sử Lan mất điện thoại có ứng dụng MFA. Sản phẩm có luồng khôi phục với một liên kết gửi qua kênh đủ điều kiện và, ở một số trường hợp, một phương thức bổ sung đã đăng ký từ trước.
+Suppose Lan loses the phone with her MFA app. The product has a recovery flow with a link sent via an eligible channel and, in some cases, a pre-registered backup method.
 
-### Bước 1: Nhập sai định dạng email
+### Step 1: Entering a malformed email
 
-Thông báo:
+Message:
 
-> Kiểm tra định dạng địa chỉ email.
+> Check the email address format.
 
-Giao diện đặt nội dung cạnh trường liên quan, cho phép sửa dữ liệu và không tra cứu tài khoản để quyết định lỗi định dạng.
+The UI places the content next to the relevant field, allows editing data, and does not look up the account to decide format errors.
 
-### Bước 2: Gửi yêu cầu với địa chỉ có định dạng phù hợp
+### Step 2: Submitting a request with a validly formatted address
 
-Bề mặt công khai dùng thông điệp có điều kiện. Nó không xác nhận tài khoản của địa chỉ đó có tồn tại và không tự hiển thị một số điện thoại được lấy từ hồ sơ.
+The public surface uses a conditional message. It does not confirm whether an account exists for that address and does not automatically display a phone number pulled from the profile.
 
-Nếu hệ thống không tiếp nhận được request vì sự cố chung, thông báo nói chưa thể xử lý yêu cầu thay vì khẳng định đã gửi hướng dẫn.
+If the system cannot accept the request due to a general outage, the message says it cannot process the request right now instead of claiming instructions were sent.
 
-### Bước 3: Mở liên kết không thể sử dụng
+### Step 3: Opening an unusable link
 
-Thông báo:
+Message:
 
-> Không thể dùng liên kết này để tiếp tục. Hãy bắt đầu một yêu cầu khôi phục mới.
+> This link cannot be used to continue. Start a new recovery request.
 
-Câu này không phân biệt công khai mọi nguyên nhân của token. Việc tạo yêu cầu mới vẫn chịu giới hạn chống lạm dụng của hệ thống.
+This sentence does not publicly distinguish every token cause. Creating a new request remains subject to the system's anti-abuse limits.
 
-### Bước 4: Không hoàn thành được cách xác minh bổ sung
+### Step 4: Failing to complete additional verification
 
-Thông báo trong phạm vi giao dịch:
+Message within transaction scope:
 
-> Không thể xác minh bằng cách này. Bạn có thể xem lựa chọn khôi phục khác.
+> Unable to verify with this method. You can view other recovery options.
 
-Chỉ dùng câu thứ hai nếu sản phẩm có lựa chọn phù hợp và được phép hiển thị. Không tự gợi ý gửi OTP, khóa bí mật hay recovery code cho nhân viên hỗ trợ.
+Use the second sentence only if the product has an appropriate option permitted for display. Do not suggest sending OTPs, secret keys, or recovery codes to support staff.
 
-### Bước 5: Gián đoạn sau khi gửi thay đổi cuối cùng
+### Step 5: Interruption after submitting the final change
 
-Giao diện chưa có kết quả chắc chắn nên không viết “Khôi phục đã thất bại” như một kết luận cuối cùng. Nếu có cơ chế trạng thái được kiểm soát quyền, nó hướng Lan đến đó.
+The UI does not yet have a certain result, so it does not write “Recovery failed” as a final conclusion. If an access-controlled status mechanism exists, it directs Lan there.
 
-Sau khi máy chủ xác nhận thay đổi đã hoàn tất, giao diện hiển thị kết quả tương ứng và bước đăng nhập hoặc xác thực tiếp theo theo đúng thiết kế. Nó không tự cấp thêm quyền chỉ để làm thông báo trở nên thuận tiện.
+Once the server confirms the change is complete, the UI displays the corresponding result and the next sign-in or authentication step per design. It does not grant extra permissions just to make the message convenient.
 
-Ví dụ cho thấy “an toàn” không đồng nghĩa mọi bước phải dùng cùng một câu. Mỗi thông báo phản ánh dữ liệu được phép công bố và mức chắc chắn của giai đoạn hiện tại.
+The example shows that “safe” does not mean every step must use the exact same sentence. Each message reflects the data permitted for disclosure and the certainty level of the current stage.
 
-## 10. Tách nguyên nhân nội bộ khỏi nội dung công khai
+## 10. Separating internal reasons from public content
 
-### 10.1. Một nguyên nhân có thể ánh xạ sang nhiều thông báo theo ngữ cảnh
+### 10.1. One reason can map to multiple messages by context
 
-Ví dụ mô tả nội bộ:
+Example internal description:
 
 ```text
 internalReason: RECOVERY_CONTACT_RECENTLY_CHANGED
@@ -322,13 +322,13 @@ allowedActions:
   - VIEW_ELIGIBLE_ALTERNATIVES
 ```
 
-Nguyên nhân nội bộ giúp bộ quyết định và người có quyền hiểu tình huống. Nội dung công khai chỉ nói điều người dùng cần để tiếp tục.
+The internal reason helps the decision engine and authorized personnel understand the situation. Public content states only what the user needs to continue.
 
-Tên khóa trong ví dụ là dữ liệu thiết kế nội bộ; không nên biến chính tên reason code thành câu hiển thị.
+Key names in the example are internal design data; the reason code name itself should not be turned into displayed text.
 
-### 10.2. Máy chủ quyết định phạm vi, client diễn đạt đúng hợp đồng
+### 10.2. Server decides scope, client renders per contract
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 buildRecoveryFailure(result, serverVerifiedContext):
@@ -351,98 +351,98 @@ buildRecoveryFailure(result, serverVerifiedContext):
     }
 ```
 
-Các tham số hiển thị cần có danh sách được phép. Không đưa nguyên exception, dữ liệu hồ sơ hoặc reason object vào response rồi trông chờ giao diện chỉ dùng một phần.
+Display parameters need an allowlist. Do not put the raw exception, profile data, or reason object into the response and expect the UI to use only part of it.
 
-Một mã tham chiếu hỗ trợ có thể giúp truy vết mà không công khai nguyên nhân. Mã đó không nên là token có quyền khôi phục và không tự cho phép tra cứu hồ sơ qua một trang công khai.
+A support reference code can help with tracing without exposing the reason. That code should not be a token with recovery privileges and must not allow looking up profiles via a public page.
 
-### 10.3. Giao diện không tự suy ra nguyên nhân khi thiếu dữ liệu
+### 10.3. The UI must not infer causes when data is missing
 
-Không nên ánh xạ mọi lỗi mạng sang “Mã đã hết hạn”. Một lỗi mạng chỉ cho biết giao diện chưa nhận được kết quả tương ứng.
+Do not map every network error to “Code expired”. A network error only indicates that the UI did not receive the corresponding result.
 
-Tương tự, không hiển thị “Tài khoản bị khóa” chỉ vì nhận một mã HTTP được dùng chung cho nhiều tình huống. Hợp đồng cần phân biệt những lớp kết quả công khai mà giao diện được phép diễn đạt.
+Similarly, do not display “Account locked” just because an HTTP code shared across multiple situations was received. The contract needs to distinguish the public outcome classes the UI is permitted to express.
 
-Nhật ký nội bộ có thể giữ reason code, trạng thái và mã giao dịch theo quyền truy cập phù hợp. Không ghi token, OTP, recovery code hoặc thông tin xác thực nguyên văn để giải thích một thông báo thất bại.
+Internal logs can retain reason codes, states, and transaction IDs under appropriate access controls. Do not log tokens, OTPs, recovery codes, or literal authentication credentials to explain a failure message.
 
-## 11. Viết cho người đang căng thẳng và dùng nhiều loại thiết bị
+## 11. Writing for stressed users across many device types
 
-### 11.1. Giữ giọng điệu bình tĩnh và không quy lỗi
+### 11.1. Keep a calm and non-blaming tone
 
-Những câu như “Bạn nhập sai quá nhiều lần” hoặc “Bạn đã làm hệ thống nghi ngờ” thường nhấn vào sự trách móc hơn là hành động cần thiết.
+Phrases like “You entered wrong too many times” or “You triggered suspicion” emphasize blame rather than the needed action.
 
-Có thể tập trung vào trạng thái:
+You can focus on the state:
 
-> Chưa thể xác minh mã này. Kiểm tra lại mã trước khi tiếp tục.
+> Unable to verify this code yet. Check the code before continuing.
 
-Hoặc, khi cần chờ:
+Or, when waiting is required:
 
-> Chưa thể thử lại lúc này. Hãy chờ đến thời điểm hiển thị.
+> Cannot retry right now. Please wait until the displayed time.
 
-Không cần xin lỗi nhiều lần hoặc dùng lời trấn an không có cơ sở như “Tài khoản của bạn chắc chắn an toàn” khi hệ thống chưa xác định được điều đó.
+There is no need to apologize repeatedly or offer unsubstantiated reassurance like “Your account is definitely safe” when the system has not established that.
 
-### 11.2. Hỗ trợ việc đọc và thao tác
+### 11.2. Support reading and interaction
 
-Một thông báo cần có thể hiểu bằng văn bản, không chỉ bằng màu đỏ hoặc một biểu tượng.
+A message must be understandable through text, not solely through red color or an icon.
 
-Một số yêu cầu thiết kế có ích:
+Some helpful design requirements:
 
-- Liên kết lỗi với đúng trường nhập khi đó là lỗi của trường.
-- Cho người dùng bàn phím và công nghệ hỗ trợ nhận biết thông báo mới ở thời điểm phù hợp.
-- Giữ thông báo đủ lâu để đọc và thực hiện hành động.
-- Dùng nhãn nút cụ thể như “Bắt đầu yêu cầu mới” thay vì chỉ “OK”.
-- Tránh đọc lại đồng hồ đếm ngược mỗi giây theo cách gây gián đoạn.
-- Không tự xóa mọi dữ liệu đã nhập khi chỉ một trường cần sửa.
+- Associate the error with the exact input field when it is a field error.
+- Allow keyboard and assistive technology users to perceive new messages at the right time.
+- Keep messages visible long enough to read and act upon.
+- Use specific button labels like “Start new request” instead of just “OK”.
+- Avoid re-announcing a countdown timer every second in a disruptive way.
+- Do not automatically clear all entered data when only one field needs correction.
 
-Bí mật xác thực vẫn phải tuân theo cách xử lý riêng của luồng. Việc giữ dữ liệu nhập không có nghĩa lưu OTP, token hoặc mật khẩu vào log, analytics hay ghi chú hỗ trợ.
+Authentication secrets must still follow the flow's specific handling rules. Retaining input does not mean saving OTPs, tokens, or passwords in logs, analytics, or support notes.
 
-### 11.3. Bản dịch phải giữ nguyên ý nghĩa bảo mật
+### 11.3. Translations must preserve security meaning
 
-Bản dịch có thể vô tình chuyển câu có điều kiện thành khẳng định chắc chắn:
+A translation can inadvertently turn a conditional statement into a definite assertion:
 
-- Câu gốc: “Nếu yêu cầu đủ điều kiện, hướng dẫn sẽ được xử lý gửi.”
-- Bản dịch sai ý: “Tài khoản tồn tại và email đã được gửi.”
+- Original sentence: “If the request is eligible, instructions will be processed for delivery.”
+- Mistranslated meaning: “The account exists and the email has been sent.”
 
-Cần giữ ổn định các ý nghĩa: điều kiện, phạm vi, mức chắc chắn, trạng thái chờ và hành động được phép.
+Keep meanings stable: conditionality, scope, certainty level, pending state, and permitted actions.
 
-Thời điểm chờ nên được hiển thị theo định dạng dễ hiểu và múi giờ phù hợp. Thông báo “thử lại lúc 08:00” thiếu ngữ cảnh có thể khiến người dùng hiểu sai ngày hoặc giờ.
+Wait times should be displayed in an easy-to-understand format and appropriate timezone. A message saying “try again at 08:00” without context can cause users to misunderstand the date or hour.
 
-Các thuật ngữ “đăng nhập”, “đặt lại mật khẩu”, “thay MFA” và “khôi phục tài khoản” cũng cần dùng nhất quán; chúng không phải các cách gọi thay thế cho cùng một thao tác.
+Terms like “sign in”, “reset password”, “change MFA”, and “account recovery” also need consistent usage; they are not interchangeable names for the same operation.
 
-## 12. Giữ thông điệp nhất quán giữa các kênh
+## 12. Keeping messaging consistent across channels
 
-Một giao diện có câu trung lập nhưng email, SMS hoặc hội thoại hỗ trợ lại công khai thông tin khác vẫn có thể làm mất ranh giới riêng tư.
+A UI with neutral wording while email, SMS, or support conversations disclose other information can still break the privacy boundary.
 
-Cần xác định người nhận và mục đích của từng kênh:
+Identify the audience and purpose of each channel:
 
-- Phản hồi công khai cho người đang gửi yêu cầu.
-- Hướng dẫn được gửi tới một kênh đã được chọn theo chính sách.
-- Cảnh báo an ninh cho người có quyền nhận.
-- Thông tin xử lý dành cho nhân viên được giao hồ sơ.
+- Public response for the person submitting the request.
+- Instructions sent to a channel chosen per policy.
+- Security alerts for authorized recipients.
+- Handling details for staff assigned the case.
 
-Những nội dung này không nhất thiết giống nhau, vì quyền biết có thể khác nhau. Nhưng chúng phải cùng phản ánh trạng thái thật.
+These contents do not have to be identical, because permitted knowledge may differ. However, they must all reflect the same true state.
 
-Ví dụ, nếu giao dịch chỉ đang chờ xác minh, một kênh không nên nói “đã hoàn tất khôi phục”. Nếu chưa có quy trình xem xét nào được tạo, nhân viên hỗ trợ cũng không nên nói “hồ sơ đang được xử lý” chỉ vì giao diện dùng câu đó.
+For example, if a transaction is only awaiting verification, a channel should not say “recovery completed”. If no review workflow has been created, support staff should also not say “your case is being processed” just because the UI uses that phrase.
 
-Đường dẫn hành động trong thông báo cần đi vào luồng chính thức của sản phẩm. Không hướng dẫn người dùng cung cấp bí mật qua một kênh khác để vượt qua lỗi của giao diện.
+Action paths in messages need to go into the product's official flow. Do not instruct users to provide secrets via another channel to bypass a UI error.
 
-Khi thông báo vẫn khiến người dùng liên tục thử lại hoặc liên hệ sai nơi, có thể xem các chỉ số tổng hợp về bước dừng, lần gửi lặp và nhu cầu hỗ trợ để cải thiện cách diễn đạt. Việc theo dõi không cần thu toàn bộ mã người dùng nhập hoặc nội dung nhạy cảm của giao dịch.
+When messages still cause users to retry repeatedly or contact the wrong place, aggregate metrics on drop-off steps, repeat attempts, and support demand can be reviewed to improve wording. Tracking does not need to collect full codes users enter or sensitive transaction contents.
 
-## 13. Những lỗi diễn đạt thường gặp
+## 13. Common wording mistakes
 
-| Lỗi | Hệ quả | Hướng diễn đạt hoặc thiết kế |
+| Mistake | Consequence | Wording or design direction |
 | --- | --- | --- |
-| “Không có tài khoản với email này” ở bước công khai | Làm lộ sự tồn tại tài khoản | Dùng phản hồi có điều kiện phù hợp với trạng thái tiếp nhận |
-| “Email đã được giao tới hộp thư” khi mới xếp hàng | Khẳng định vượt dữ liệu đã biết | Chỉ xác nhận trạng thái thực tế |
-| “Tài khoản bị khóa” khi chỉ giao dịch bị giữ | Gây hiểu nhầm và hoảng sợ | Nêu đúng phạm vi thao tác đang bị giới hạn |
-| Hiển thị exception hoặc reason code | Lộ thông tin nội bộ và khó hiểu | Ánh xạ sang lớp kết quả công khai |
-| “Thử lại sau 15 phút” không dựa vào máy chủ | Tạo hướng dẫn không đáng tin | Dùng mốc thật được phép hiển thị hoặc hướng dẫn không bịa thời gian |
-| “Bạn gian lận vì thiết bị lạ” | Kết tội sai và lộ tín hiệu rủi ro | Diễn đạt trạng thái của cách xác minh |
-| Mọi timeout đều nói thao tác thất bại | Sai khi thay đổi đã hoàn tất | Phân biệt kết quả chưa rõ với thất bại đã xác nhận |
-| “Liên hệ hỗ trợ để mở khóa ngay” khi không có khả năng đó | Tạo kỳ vọng và đường xử lý không thật | Chỉ mô tả hỗ trợ có sẵn cùng giới hạn thực tế |
-| Câu trung lập nhưng payload có trạng thái tài khoản | Ranh giới bảo mật vẫn bị phá | Đồng bộ nội dung với hợp đồng phản hồi |
-| Chỉ hiện màu hoặc toast biến mất nhanh | Người dùng khó nhận biết và sửa lỗi | Có văn bản, ngữ cảnh và hành động rõ ràng |
+| “No account with this email” at the public step | Reveals account existence | Use a conditional response matching intake status |
+| “Email delivered to inbox” when only queued | Claims beyond known data | Confirm only actual status |
+| “Account locked” when only a transaction is held | Causes misunderstanding and panic | State the exact scope of the restricted operation |
+| Displaying exceptions or reason codes | Leaks internal info and confuses users | Map to public outcome classes |
+| “Try again in 15 minutes” not backed by the server | Creates unreliable guidance | Use a real permitted timestamp or guide without inventing time |
+| “Fraud detected due to unfamiliar device” | False accusation and leaks risk signals | State the status of the verification method |
+| Every timeout says the operation failed | Wrong when the change actually completed | Distinguish undetermined outcome from confirmed failure |
+| “Contact support to unlock immediately” when no such capability exists | Creates false expectations and paths | Describe only available support along with real limits |
+| Neutral wording while payload contains account state | Security boundary is still broken | Align content with the response contract |
+| Showing only color or a fast-disappearing toast | Hard for users to notice and fix errors | Provide clear text, context, and action |
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Một thông báo thất bại tốt cho biết điều hệ thống thực sự biết, ở mức người nhận được phép biết, rồi hướng họ đến bước hợp lệ tiếp theo. Nó không cần công khai nguyên nhân bảo mật chi tiết để trở nên hữu ích.
+A good failure message states what the system actually knows, at the level the recipient is permitted to know, and directs them to the next valid step. It does not need to disclose detailed security reasons to be helpful.
 
-Hãy phân biệt lỗi nhập liệu, quyết định không cho tiếp tục, giới hạn tạm thời, sự cố hệ thống và kết quả chưa xác định. Câu chữ cần đi cùng phạm vi giao dịch, hợp đồng API và trạng thái máy chủ; nếu những phần này không thống nhất, một câu văn dễ hiểu vẫn có thể làm lộ thông tin hoặc dẫn người dùng đi sai đường.
+Distinguish input errors, decisions not to proceed, temporary limits, system outages, and undetermined outcomes. Wording must align with transaction scope, API contracts, and server state; if these parts are inconsistent, even easy-to-understand text can leak information or lead users down the wrong path.

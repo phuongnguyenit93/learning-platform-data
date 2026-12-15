@@ -1,146 +1,146 @@
-# Privilege escalation: phát hiện leo thang đặc quyền trong hệ thống PAM
+# Privilege escalation: detecting privilege escalation in PAM systems
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Privilege escalation là việc một chủ thể đạt được khả năng truy cập hoặc thực hiện hành động vượt khỏi ranh giới quyền trước đó của mình. Trong giám sát PAM, câu hỏi cần trả lời là: **ai đã đạt quyền gì, bằng con đường nào, trên tài nguyên nào và có được phép tại thời điểm đó hay không?**
+Privilege escalation is when a principal gains the ability to access resources or perform actions beyond its previous permission boundaries. In PAM monitoring, the questions to answer are: **who gained what privileges, via what path, on which resource, and whether it was authorized at that time?**
 
-Một kỹ sư dùng quyền vận hành ứng dụng để trở thành quản trị viên máy chủ là ví dụ leo thang theo chiều dọc. Một tài khoản lấy được quyền của tài khoản ngang cấp để tiếp cận một tập tài nguyên khác thường được gọi là dịch chuyển theo chiều ngang. Hai tình huống có thể xuất hiện trong cùng một chuỗi tấn công, nhưng bài này tập trung vào việc phát hiện **quyền hiệu lực tăng lên hoặc ranh giới đặc quyền bị vượt qua**.
+An engineer using application operator permissions to become a server administrator is an example of vertical escalation. An account acquiring a peer account's privileges to reach a different set of resources is often called lateral movement. Both situations can occur in the same attack chain, but this lesson focuses on detecting **increased effective privileges or crossed privilege boundaries**.
 
-Không phải mọi lần dùng quyền quản trị đều là tấn công. PAM có thể chủ động cấp quyền tạm thời bằng JIT, giới hạn thao tác bằng JEA và ghi lại phiên làm việc. Ngược lại, việc một phiên đã đi qua PAM không bảo đảm tất cả hành động trong phiên đều hợp lệ.
+Not every use of administrative privilege is an attack. PAM can proactively grant temporary privileges via JIT, restrict actions via JEA, and record sessions. Conversely, a session traversing PAM does not guarantee every action inside that session is legitimate.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt yêu cầu nâng quyền, quyền được cấp, quyền thực sự có hiệu lực và việc sử dụng quyền đó.
-- Nối dữ liệu PAM với dữ liệu danh tính, tiến trình, hệ điều hành và mặt phẳng quản trị.
-- Viết giả thuyết phát hiện có bằng chứng, có điều kiện dữ liệu và có cách xử lý ngoại lệ.
-- Phân loại cảnh báo theo mức xác thực và mức ảnh hưởng.
-- Thiết kế phản ứng có kiểm soát, đồng thời giữ được bằng chứng phục vụ điều tra.
+- Distinguish an elevation request, a granted privilege, an actually effective privilege, and the use of that privilege.
+- Correlate PAM data with identity, process, operating system, and control-plane telemetry.
+- Write evidence-backed detection hypotheses with data conditions and exception handling.
+- Classify alerts by verification confidence and potential impact.
+- Design controlled responses while preserving investigative evidence.
 
-Bài học sử dụng log và quy tắc giả lập để diễn giải cơ chế. Các tên field, định dạng và ngưỡng thời gian minh họa không phải cấu hình dùng trực tiếp cho một sản phẩm PAM, EDR hay SIEM cụ thể.
+This lesson uses synthetic logs and rules to explain mechanisms. Illustrative field names, formats, and time thresholds are not drop-in configurations for any specific PAM, EDR, or SIEM product.
 
-## 2. Nhận diện đúng sự thay đổi đặc quyền
+## 2. Accurately identifying privilege changes
 
-### 2.1. Bốn trạng thái cần tách biệt
+### 2.1. Four states to keep separate
 
-Một yêu cầu cấp quyền có thể bị từ chối. Một yêu cầu được phê duyệt có thể chưa được áp dụng. Một thay đổi đã ghi vào thư mục danh tính có thể chưa có mặt trong token hoặc phiên hiện tại. Một chủ thể đã có quyền có thể chưa sử dụng quyền đó.
+A privilege request can be denied. An approved request may not yet be applied. A change written to an identity directory may not yet exist in a current token or session. A principal holding a privilege may not have used it yet.
 
-| Trạng thái | Bằng chứng điển hình | Điều có thể kết luận |
-| --- | --- | --- |
-| Yêu cầu hoặc thử nâng quyền | Yêu cầu JIT, xác thực thất bại, thao tác bị từ chối | Có ý định hoặc có lần thử; chưa chứng minh thành công |
-| Cấp hoặc thay đổi quyền | Thêm thành viên nhóm, sửa policy, tạo binding | Cấu hình quyền đã thay đổi; cần xác minh phạm vi và hiệu lực |
-| Nhận ngữ cảnh đặc quyền | Phiên mới có token đặc quyền, tiến trình có effective UID khác, nhận vai trò mới | Chủ thể đã có ngữ cảnh đặc quyền tại điểm quan sát |
-| Dùng khả năng đặc quyền | Thay đổi cấu hình nhạy cảm, thực hiện hành động quản trị được ghi nhận | Quyền đã được sử dụng cho một hành động cụ thể |
+| State | Typical evidence | What can be concluded |
+|---|---|---|
+| Request or escalation attempt | JIT request, failed authentication, denied operation | Intent or attempt exists; success is not proven |
+| Grant or permission change | Group membership addition, policy edit, binding creation | Permission configuration changed; verify scope and effective enforcement |
+| Privileged context acquired | New session with privileged token, process with different effective UID, new role assumed | Principal holds a privileged context at the observation point |
+| Privileged capability used | Sensitive configuration change, recorded administrative action | Privilege was exercised for a specific action |
 
-Không nâng mức kết luận từ “thử” lên “thành công” chỉ vì nhiều lần thử xảy ra liên tiếp. Khi dữ liệu chỉ có sự kiện sửa nhóm, nên báo “thay đổi quyền quản trị được quan sát” thay vì khẳng định đã có tiến trình quản trị chạy.
+Do not upgrade a conclusion from "attempt" to "success" solely because multiple attempts occurred back-to-back. When telemetry only shows a group-modification event, report "observed administrative privilege change" rather than claiming an administrative process ran.
 
-### 2.2. Quyền danh nghĩa và quyền hiệu lực
+### 2.2. Nominal privilege versus effective privilege
 
-Quyền danh nghĩa là những gì cấu hình đang thể hiện: thành viên nhóm, role assignment, ACL, policy hoặc binding. Quyền hiệu lực còn phụ thuộc vào những yếu tố như:
+Nominal privilege is what configuration expresses: group membership, role assignments, ACLs, policies, or bindings. Effective privilege also depends on factors such as:
 
-- Token, vé xác thực, phiên đăng nhập hoặc credential đang được dùng.
-- Phạm vi tài nguyên, điều kiện của policy và các ràng buộc từ chối.
-- Nhóm lồng nhau, vai trò kế thừa hoặc cơ chế ủy quyền.
-- Thời gian hiệu lực và độ trễ đồng bộ.
-- Ranh giới máy chủ, tenant, namespace, container hoặc miền quản trị.
+- The token, authentication ticket, logon session, or credential in use.
+- Resource scope, policy conditions, and explicit deny constraints.
+- Nested groups, inherited roles, or delegation mechanisms.
+- Validity windows and synchronization latency.
+- Host, tenant, namespace, container, or administrative domain boundaries.
 
-Vì vậy, một role mang tên “read-only” chưa đủ để kết luận an toàn nếu nó cho phép sửa một đối tượng có thể cấp quyền tiếp. Ngược lại, tài khoản mang tên “admin” không tự chứng minh rằng phiên đang xét có toàn quyền.
+Thus, a role named "read-only" is not safe by name alone if it allows modifying an object that can grant further privileges. Conversely, an account named "admin" does not prove the session in question holds full rights.
 
-Để phát hiện, cần mô hình hóa các khả năng có ảnh hưởng thực tế: thay đổi quyền truy cập, cấp credential, sửa dịch vụ chạy đặc quyền, truy cập bí mật hoặc thực hiện hành động quản trị trên tài nguyên quan trọng.
+For detection, model capabilities with real impact: modifying access permissions, issuing credentials, altering privileged services, accessing secrets, or performing administrative actions on critical resources.
 
-### 2.3. Nâng quyền hợp lệ và leo thang trái phép
+### 2.3. Legitimate elevation versus unauthorized escalation
 
-Một lần nâng quyền hợp lệ phải khớp nhiều chiều, không chỉ khớp tên người dùng:
+A valid elevation must align across multiple dimensions, not just username:
 
-- Đúng người hoặc workload được cấp quyền.
-- Đúng tài khoản, vai trò và tài nguyên đích.
-- Đúng thời gian hiệu lực.
-- Đúng loại thao tác và ràng buộc JEA nếu có.
-- Đúng nguồn truy cập và đường đi được chính sách yêu cầu.
-- Có căn cứ phê duyệt hoặc căn cứ chính sách tương ứng.
+- Right human or workload granted the privilege.
+- Right account, role, and target resource.
+- Right validity timeframe.
+- Right operation type and JEA constraints if applicable.
+- Right access source and policy-mandated path.
+- Corresponding approval basis or policy basis.
 
-Ví dụ, quyền JIT cho phép khởi động lại một dịch vụ trên máy chủ ứng dụng trong 20 phút không bao hàm quyền thêm tài khoản vào nhóm quản trị miền. Mã ticket có thật không làm mọi hành động cùng phiên trở thành hợp lệ.
+For example, a 20-minute JIT grant to restart a service on an application server does not imply permission to add an account to a domain admin group. Having a real ticket ID does not make every action in that same session legitimate.
 
-## 3. Những con đường cần quan sát
+## 3. Paths to observe
 
-### 3.1. Từ phiên người dùng đến tiến trình đặc quyền trên máy chủ
+### 3.1. From user session to privileged process on a host
 
-Trên Linux, việc chuyển từ UID người dùng sang effective UID đặc quyền có thể là kết quả hợp lệ của sudo, chương trình set-user-ID hoặc một dịch vụ trung gian. Linux capabilities cũng có thể cấp các khả năng nhạy cảm mà không cần effective UID bằng 0.
+On Linux, transitioning from a user UID to a privileged effective UID can be the legitimate result of `sudo`, a set-user-ID binary, or an intermediary service. Linux capabilities can also grant sensitive abilities without an effective UID of 0.
 
-Trên Windows, cần quan sát token, mức integrity, tài khoản hiệu lực và chuỗi tiến trình. UAC elevation của một tài khoản quản trị là thay đổi ngữ cảnh cần kiểm tra; nó không đồng nghĩa với việc tiến trình trở thành SYSTEM. Khác biệt giữa tài khoản gốc của người vận hành và tài khoản dùng cho tiến trình phải được giữ lại trong dữ liệu.
+On Windows, observe tokens, integrity levels, effective accounts, and process trees. UAC elevation of an administrative account is a context change to inspect; it does not mean the process becomes `SYSTEM`. The distinction between the operator's original account and the account running the process must be preserved in telemetry.
 
-Những tín hiệu đáng điều tra gồm:
+Signals worth investigating include:
 
-- Tiến trình đặc quyền xuất phát từ chuỗi tiến trình không phù hợp với vai trò máy.
-- Tài khoản dịch vụ xuất hiện trong phiên tương tác không được dự kiến.
-- Công cụ nâng quyền hợp lệ được gọi ngoài phạm vi JEA hoặc ngoài cửa sổ JIT.
-- Một tiến trình bắt đầu truy cập tài nguyên quản trị trong khi dữ liệu cấp quyền không giải thích được sự thay đổi.
+- A privileged process originating from a process chain inconsistent with the host's role.
+- A service account appearing in an unexpected interactive session.
+- A legitimate elevation tool invoked outside JEA scope or outside a JIT window.
+- A process beginning to access administrative resources while grant telemetry cannot explain the change.
 
-Một executable có tên quen thuộc không đủ để cho phép hành vi. Cần kiểm tra nguồn thực thi, danh tính, tiến trình cha, loại phiên, tài nguyên và hành động.
+A familiar executable name is not sufficient to allow behavior. Check execution origin, identity, parent process, session type, resource, and action.
 
-### 3.2. Từ quyền sửa cấu hình đến quyền điều khiển
+### 3.2. From configuration-edit permission to control
 
-Một chủ thể có thể không được phép đăng nhập bằng tài khoản quản trị nhưng lại có quyền sửa đối tượng mà một dịch vụ đặc quyền sẽ sử dụng. Ví dụ: cấu hình dịch vụ, định nghĩa tác vụ, tệp cấu hình nhạy cảm hoặc cơ chế triển khai tự động.
+A principal may lack permission to log in with an administrative account yet hold permission to modify an object consumed by a privileged service—for example, service configurations, task definitions, sensitive config files, or automated deployment mechanisms.
 
-Giả thuyết phòng thủ ở đây là: **chủ thể ít quyền sửa một đầu vào có ảnh hưởng đến thực thi đặc quyền, sau đó xuất hiện thực thi hoặc hành động đặc quyền liên quan**.
+The defensive hypothesis here is: **a low-privilege principal modifies an input affecting privileged execution, followed by related privileged execution or actions**.
 
-Cần phân biệt:
+Distinguish:
 
-1. Có khả năng sửa đối tượng.
-2. Đối tượng thực sự bị sửa.
-3. Thành phần đặc quyền thực sự dùng bản sửa.
-4. Hành động nhạy cảm tiếp theo đã xảy ra.
+1. Having the ability to modify the object.
+2. The object actually being modified.
+3. The privileged component actually consuming the modified version.
+4. Subsequent sensitive actions occurring.
 
-Phát hiện chỉ ở bước 2 có giá trị cảnh báo thay đổi nguy hiểm, nhưng chưa đủ để khẳng định bước 3 và bước 4.
+Detecting only step 2 is valuable as a dangerous-change alert, but insufficient to assert steps 3 and 4.
 
-### 3.3. Từ thay đổi danh tính đến quyền quản trị
+### 3.3. From identity changes to administrative privileges
 
-Các sự kiện cần quan sát gồm thêm thành viên vào nhóm đặc quyền, sửa ACL cho đối tượng danh tính, thay đổi quyền ủy quyền hoặc sửa policy có khả năng cấp quyền.
+Events to watch include adding members to privileged groups, editing ACLs on identity objects, changing delegation rights, or modifying policies capable of granting access.
 
-Với nhóm lồng nhau, một lần thêm thành viên vào nhóm ít nổi bật có thể tạo quyền quản trị gián tiếp. Cần xét đồ thị quyền tại thời điểm thay đổi, thay vì chỉ kiểm tra danh sách tên nhóm cố định.
+With nested groups, adding a member to a low-profile group can create indirect administrative rights. Evaluate the permission graph at the time of change rather than only checking a fixed list of group names.
 
-Quyền mới có thể chỉ xuất hiện sau một lần xác thực hoặc nhận token tiếp theo. Khi điều tra, cần ghi nhận cả thời điểm thay đổi cấu hình và thời điểm ngữ cảnh quyền mới được quan sát.
+New privileges may only materialize upon the next authentication or token issuance. During investigation, record both the configuration change timestamp and the timestamp when the new privilege context was observed.
 
-### 3.4. Từ workload đến mặt phẳng quản trị
+### 3.4. From workloads to the control plane
 
-Trong môi trường đám mây hoặc Kubernetes, cần chú ý những quyền cho phép tạo quyền khác:
+In cloud or Kubernetes environments, pay attention to permissions that allow creating other permissions:
 
-- Tạo hoặc sửa vai trò và policy.
-- Gán vai trò cho một principal khác.
-- Tạo binding tới vai trò đặc quyền.
-- Sử dụng cơ chế impersonation được cấu hình.
-- Truy cập credential hoặc bí mật có phạm vi lớn hơn quyền hiện tại.
-- Sửa workload có khả năng chạy với danh tính hoặc ngữ cảnh đặc quyền hơn.
+- Creating or modifying roles and policies.
+- Assigning roles to another principal.
+- Creating bindings to privileged roles.
+- Using configured impersonation mechanisms.
+- Accessing credentials or secrets broader than current permissions.
+- Modifying workloads capable of running under a more privileged identity or context.
 
-Trong Kubernetes, cần xem cả RoleBinding, ClusterRoleBinding, đối tượng role được tham chiếu và phạm vi namespace hoặc cluster. Các quyền đặc biệt như bind, escalate và impersonate phải được đánh giá theo ngữ nghĩa RBAC thực tế của hệ thống.
+In Kubernetes, inspect `RoleBinding`, `ClusterRoleBinding`, referenced role objects, and namespace or cluster scope. Special permissions like `bind`, `escalate`, and `impersonate` must be evaluated under the system's actual RBAC semantics.
 
-Không mặc định rằng root trong container tương đương root trên máy chủ. Muốn kết luận vượt ranh giới host phải có bằng chứng về tài nguyên host, namespace, mount, capability hoặc hành động trên host có liên quan.
+Do not assume root inside a container equals root on the host. Concluding host-boundary escape requires evidence involving host resources, namespaces, mounts, capabilities, or related host actions.
 
-### 3.5. Credential bị sử dụng sai và leo thang đặc quyền
+### 3.5. Misused credentials and privilege escalation
 
-Việc sử dụng credential quản trị bị lấy cắp có thể tạo ra một phiên đặc quyền mà không xuất hiện sự kiện sửa quyền trên máy đích. Trong trường hợp đó, phát hiện chỉ dựa vào “nhóm quản trị vừa thay đổi” sẽ bỏ sót.
+Using stolen administrative credentials can produce a privileged session with no permission-change event on the target host. In that case, detection based solely on "admin group just changed" will miss it.
 
-Cần nối thêm dữ liệu như lấy bí mật từ vault, phiên truy cập quản trị, xác thực vào đích và hành động tiếp theo. Việc không tìm thấy sự kiện checkout vault chỉ có ý nghĩa khi luồng checkout được yêu cầu và nguồn dữ liệu đó đang đầy đủ.
+Correlate additional data such as vault secret checkouts, admin session opens, target authentications, and follow-on actions. The absence of a vault checkout event is meaningful only when checkout is required and that data source is healthy.
 
-Một cảnh báo có thể đồng thời mang nhãn sử dụng credential trái phép, dịch chuyển ngang và sử dụng đặc quyền. Nhãn mô tả không thay thế chuỗi bằng chứng.
+One alert may simultaneously carry labels for unauthorized credential use, lateral movement, and privilege usage. Descriptive labels do not replace the evidence chain.
 
-## 4. Thiết kế dữ liệu để nối được người, phiên và quyền
+## 4. Designing data to link people, sessions, and privileges
 
-### 4.1. Các nguồn dữ liệu chủ yếu
+### 4.1. Primary data sources
 
-| Nguồn | Dữ liệu cần lấy | Giá trị đối với phát hiện |
-| --- | --- | --- |
-| PAM | Request, approval, grant, revoke, phiên, tài khoản đích, kết quả thao tác | Đối chiếu quyền được phép với hành vi thực tế |
-| IdP hoặc thư mục danh tính | Xác thực, thay đổi nhóm, role, ACL, đối tượng đích | Nhận diện ai thay đổi quyền và ai hưởng quyền |
-| Hệ điều hành hoặc EDR | Tiến trình, tài khoản hiệu lực, token hoặc UID, chuỗi tiến trình | Chứng minh ngữ cảnh thực thi |
-| Control plane | Thay đổi policy, role assignment, binding, impersonation | Nhìn thấy con đường cấp quyền qua API |
-| Vault | Truy xuất, cấp, thay đổi, thu hồi credential | Nối việc nhận bí mật với sử dụng đặc quyền |
-| CMDB và quản lý thay đổi | Chủ sở hữu, mức quan trọng, lịch bảo trì, mục đích thay đổi | Đánh giá phạm vi ảnh hưởng và ngoại lệ |
+| Source | Data to collect | Value for detection |
+|---|---|---|
+| PAM | Requests, approvals, grants, revocations, sessions, target accounts, operation outcomes | Compares authorized permissions against actual behavior |
+| IdP or identity directory | Authentications, group changes, roles, ACLs, target objects | Identifies who changed privileges and who received them |
+| OS or EDR | Processes, effective accounts, tokens or UIDs, process trees | Proves execution context |
+| Control plane | Policy changes, role assignments, bindings, impersonation | Reveals privilege-granting paths via API |
+| Vault | Secret retrievals, issuances, changes, revocations | Connects credential retrieval to privileged usage |
+| CMDB and change management | Owners, criticality, maintenance schedules, change purpose | Evaluates blast radius and exceptions |
 
-PAM session recording rất hữu ích nhưng không bao phủ mặc nhiên mọi đường truy cập. Cần biết rõ tài nguyên nào còn cho phép truy cập trực tiếp, API nào không đi qua proxy và workload nào không dùng cơ chế PAM tương tác.
+PAM session recording is very useful, but does not cover every access path by default. Know clearly which resources still allow direct access, which APIs bypass proxies, and which workloads do not use interactive PAM workflows.
 
-### 4.2. Mô hình sự kiện chuẩn hóa
+### 4.2. Normalized event model
 
-Một schema tối thiểu có thể gồm:
+A minimal schema may include:
 
 ```yaml
 event_id: evt-005
@@ -168,147 +168,147 @@ privilege_after: local_admin
 raw_event_reference: evidence/host-audit/evt-005
 ```
 
-Các field có thể không xuất hiện trong mọi nguồn. Không tự điền grant_id hoặc actor_id theo suy đoán chỉ để làm cho phép join thành công. Khi liên kết bằng suy luận, lưu rõ phương pháp, độ tin cậy và những ứng viên có thể bị nhầm.
+Fields may not appear in every source. Do not populate `grant_id` or `actor_id` by guessing just to make a join succeed. When linking via inference, record the method, confidence, and potentially confusable candidates.
 
-Ba danh tính cần tách riêng:
+Keep three identities distinct:
 
-- **Actor:** người hoặc workload thực hiện thao tác.
-- **Effective principal:** danh tính mà hành động thực sự chạy dưới quyền.
-- **Beneficiary:** chủ thể nhận được quyền từ thay đổi.
+- **Actor:** the human or workload performing the operation.
+- **Effective principal:** the identity under whose authority the action actually runs.
+- **Beneficiary:** the subject receiving privileges from the change.
 
-Nếu một quản trị viên thêm tài khoản B vào nhóm đặc quyền, actor là quản trị viên và beneficiary là B. Nếu kỹ sư điều khiển phiên dùng tài khoản quản trị được vault cấp, người vận hành và tài khoản đích là hai thực thể khác nhau.
+If an administrator adds account B to a privileged group, the actor is the administrator and the beneficiary is B. If an engineer drives a session using a vault-issued administrative account, the operator and the target account are two separate entities.
 
-### 4.3. Khóa tương quan và chất lượng thời gian
+### 4.3. Correlation keys and timing quality
 
-Tên tài khoản, PID hoặc địa chỉ IP đơn lẻ thường không phải khóa đủ mạnh. PID có thể tái sử dụng; IP có thể dùng chung hoặc thay đổi; cùng tên đăng nhập có thể tồn tại ở nhiều miền.
+Account names, PIDs, or IP addresses alone are rarely strong enough keys. PIDs are reused; IPs can be shared or change; identical usernames can exist across domains.
 
-Ưu tiên các định danh ổn định như object ID, SID, ID principal của nhà cung cấp, ID phiên PAM và định danh tiến trình do EDR tạo. Các định danh cục bộ phải đi kèm host, phạm vi nguồn và vòng đời phù hợp, chẳng hạn boot ID.
+Prefer stable identifiers such as object IDs, SIDs, provider principal IDs, PAM session IDs, and EDR-generated process entity IDs. Local identifiers must be scoped with host, source scope, and lifecycle bounds such as boot ID.
 
-Dùng event_time để phân tích chuỗi hành vi và ingest_time để đánh giá độ trễ nhận log. Thiết kế cửa sổ tương quan phải tính tới:
+Use `event_time` to analyze behavior sequences and `ingest_time` to evaluate log latency. Correlation window design must account for:
 
-- Sai lệch đồng hồ đã đo được.
-- Độ trễ truyền và xử lý từng nguồn.
-- Sự kiện đến không đúng thứ tự.
-- Sự kiện trùng lặp hoặc được gửi lại.
-- Thời điểm áp dụng quyền khác thời điểm phê duyệt.
+- Measured clock skew.
+- Transmission and processing delay per source.
+- Out-of-order event arrivals.
+- Duplicate or re-sent events.
+- Differences between approval time and privilege-application time.
 
-Không làm rộng cửa sổ tùy ý để bù dữ liệu kém. Cửa sổ quá lớn dễ nối một yêu cầu hợp lệ với một hành động không liên quan.
+Do not widen windows arbitrarily to compensate for poor data. Overly large windows easily link a valid request to an unrelated action.
 
-## 5. Diễn giải tín hiệu theo môi trường
+## 5. Interpreting signals by environment
 
 ### 5.1. Linux
 
-Đối với sudo, cần giữ tài khoản gọi, tài khoản đích, command hoặc loại hành động, host, phiên và kết quả. Log chấp nhận một lần gọi sudo chưa luôn đủ để chứng minh toàn bộ hành động bên trong đã hoàn tất thành công.
+For `sudo`, preserve calling account, target account, command or action type, host, session, and outcome. Logs showing a `sudo` invocation was accepted are not always sufficient to prove every inner action completed successfully.
 
-Đối với dữ liệu audit hoặc EDR, các giá trị như real UID, effective UID và login UID có vai trò khác nhau. Login UID, khi được thiết lập và bảo toàn đúng, giúp nối hành động về phiên đăng nhập ban đầu; nó không phải bằng chứng tuyệt đối về con người thực sự điều khiển phiên.
+In audit or EDR data, values like real UID, effective UID, and login UID serve different roles. Login UID, when properly set and preserved, helps trace actions back to the initial login session; it is not absolute proof of the human actually controlling the session.
 
-Các trường hợp cần tách khỏi nhau:
+Keep these cases separate:
 
-- Dịch vụ root khởi động theo cấu hình thông thường.
-- Người vận hành nâng quyền theo một grant còn hiệu lực.
-- Người dùng chạy công cụ hợp lệ nhưng với hành động ngoài phạm vi.
-- Tiến trình có capability nhạy cảm dù effective UID không bằng 0.
-- Tiến trình chuyển sang đặc quyền mà nguồn quan sát hiện có không giải thích được.
+- A `root` service starting under normal configuration.
+- An operator elevating privileges under an active grant.
+- A user running an authorized tool but executing an out-of-scope action.
+- A process holding sensitive capabilities even when effective UID is non-zero.
+- A process transitioning to privilege unexplained by available telemetry.
 
-Đừng dùng quy tắc “mọi tiến trình root đều đáng ngờ”. Hãy phát hiện sự thay đổi hoặc con đường bất thường so với chức năng tài nguyên, đồng thời đối chiếu phạm vi cấp quyền.
+Avoid a rule like "every root process is suspicious." Detect changes or paths anomalous relative to the resource's function while checking authorization scope.
 
 ### 5.2. Windows
 
-Một số sự kiện Windows Security thường được dùng làm thành phần tương quan:
+Several Windows Security events are commonly used as correlation components:
 
-| Sự kiện | Cách sử dụng | Giới hạn diễn giải |
-| --- | --- | --- |
-| 4624 | Nhận diện đăng nhập thành công, tài khoản và ngữ cảnh phiên | Không tự chứng minh có hành động quản trị |
-| 4648 | Nhận diện lần thử dùng credential được chỉ định rõ | Không tự chứng minh xác thực ở đích thành công |
-| 4672 | Nhận diện đặc quyền đặc biệt được gán cho một lần đăng nhập | Thường có ở tài khoản hệ thống hoặc quản trị hợp lệ; không tự chứng minh tấn công |
-| 4688 | Nhận diện tiến trình mới và dữ liệu tiến trình được audit cung cấp | Khả năng có command line, token và thông tin liên quan phụ thuộc cấu hình, phiên bản và nguồn thu thập |
-| 4728, 4732, 4756 | Theo dõi thêm thành viên vào nhóm bảo mật global, local hoặc universal tương ứng | Phải xét nhóm đích, phạm vi quản trị và quyền hiệu lực thực tế |
+| Event | Usage | Interpretation limits |
+|---|---|---|
+| 4624 | Identifies successful logon, account, and session context | Does not prove administrative actions occurred |
+| 4648 | Identifies an attempt using explicitly specified credentials | Does not prove authentication succeeded at the target |
+| 4672 | Identifies special privileges assigned to a logon | Routine for valid system or admin accounts; does not prove an attack |
+| 4688 | Identifies new processes and process details provided by auditing | Availability of command line, token, and related fields depends on config, OS version, and collector |
+| 4728, 4732, 4756 | Tracks member additions to global, local, or universal security groups respectively | Must evaluate target group, admin scope, and actual effective permissions |
 
-Chỉ kỳ vọng các sự kiện khi audit policy, nguồn ghi và pipeline thu thập tương ứng đã được cấu hình. “Không có 4688” có thể là khoảng trống quan sát, không phải bằng chứng rằng không có tiến trình.
+Expect these events only when the corresponding audit policy, log source, and collection pipeline are configured. "No 4688" may be a visibility gap rather than proof no process ran.
 
-Khi nối Logon ID, cần giữ phạm vi host và vòng đời phù hợp. Không join một Logon ID giữa nhiều máy như một ID toàn cục. Khi có telemetry tiến trình chất lượng hơn, ưu tiên định danh tiến trình bền vững của nguồn đó.
+When joining Logon ID, preserve host scope and appropriate lifecycle bounds. Do not join a Logon ID across multiple machines as a global ID. When richer process telemetry exists, prefer that source's durable process identifier.
 
-Command line có thể chứa dữ liệu nhạy cảm. Quy trình thu thập và điều tra cần giới hạn người đọc, tránh sao chép bí mật vào ticket và ưu tiên tham chiếu đến bằng chứng gốc được kiểm soát.
+Command lines can contain sensitive data. Collection and investigation workflows should restrict readers, avoid copying secrets into tickets, and prefer linking to controlled raw evidence.
 
-### 5.3. Cloud và Kubernetes
+### 5.3. Cloud and Kubernetes
 
-Với control plane, log thay đổi quyền cần cho biết actor, beneficiary, policy hoặc role bị thay đổi, scope, outcome và request ID. Khi có chuỗi assume-role hoặc impersonation, cần giữ cả principal gọi và principal được sử dụng.
+For control planes, permission-change logs must indicate actor, beneficiary, modified policy or role, scope, outcome, and request ID. For assume-role or impersonation chains, preserve both the calling principal and the assumed principal.
 
-Một thay đổi role assignment chưa chứng minh mọi API đích đã chấp nhận quyền mới. Cần tìm lần nhận credential, token hoặc hành động nhạy cảm tiếp theo nếu mục tiêu cảnh báo là “đã sử dụng quyền”.
+A role-assignment change does not prove every target API has accepted the new privileges. Look for subsequent credential acquisition, token usage, or sensitive actions if the alert objective is "privilege used."
 
-Các hệ thống phân quyền có điều kiện, quyền từ chối hoặc cơ chế kế thừa khác nhau. Đánh giá hiệu lực phải theo môi trường đang vận hành. Không đồng nhất một role tên “Owner” hoặc “Administrator” giữa các nền tảng.
+Authorization systems differ in conditions, deny rules, and inheritance mechanisms. Evaluate effective access according to the running environment. Do not equate a role named "Owner" or "Administrator" across different platforms.
 
-## 6. Xây dựng giả thuyết phát hiện
+## 6. Formulating detection hypotheses
 
-Một giả thuyết tốt nêu rõ hành vi, điều kiện dữ liệu, phạm vi và cách xác minh. Có thể bắt đầu với bốn nhóm sau.
+A strong hypothesis specifies behavior, data prerequisites, scope, and verification methods. You can start with the following four groups.
 
-### 6.1. Ngữ cảnh đặc quyền không có grant phù hợp
+### 6.1. Privileged context without a matching grant
 
-**Giả thuyết:** một phiên trên tài nguyên thuộc phạm vi PAM nhận hoặc sử dụng đặc quyền mà không có grant hợp lệ cho cùng chủ thể, đích, hành động và thời gian.
+**Hypothesis:** a session on a PAM-scoped resource acquires or uses privileges without a valid grant for the same subject, target, action, and timeframe.
 
-Điều kiện triển khai:
+Deployment prerequisites:
 
-- Biết tài nguyên nào bắt buộc dùng PAM.
-- Biết nguồn grant và revoke đang hoạt động.
-- Có khóa nối phiên hoặc danh tính đủ tin cậy.
-- Có bằng chứng về quyền hiệu lực hoặc hành động đặc quyền.
+- Knowing which resources require PAM.
+- Knowing grant and revocation sources are active.
+- Having sufficiently reliable session or identity join keys.
+- Having evidence of effective privileges or privileged actions.
 
-Kết quả đối chiếu grant nên có ít nhất ba trạng thái:
+Grant comparison results should include at least three states:
 
 ```text
 MATCHED:
-  Có grant phù hợp và có đủ dữ liệu để kiểm tra các ràng buộc.
+  A matching grant exists and data is sufficient to verify constraints.
 
 UNMATCHED:
-  Đã tìm trên dữ liệu đầy đủ trong phạm vi xét nhưng không có grant phù hợp.
+  Searched across complete data within scope and no matching grant exists.
 
 UNKNOWN:
-  Thiếu nguồn, dữ liệu đến muộn, không nối được identity hoặc thiếu policy.
+  Missing source, late-arriving data, unresolvable identity, or missing policy.
 ```
 
-UNKNOWN cần được điều tra hoặc đưa vào cảnh báo chất lượng dữ liệu. Không tự động coi UNKNOWN là hợp lệ, cũng không mô tả nó như bằng chứng chắc chắn rằng người dùng đã vượt PAM.
+`UNKNOWN` must be investigated or routed to a data-quality alert. Do not automatically treat `UNKNOWN` as valid, nor describe it as definitive proof that a user bypassed PAM.
 
-### 6.2. Thay đổi quyền rồi sử dụng đặc quyền
+### 6.2. Privilege change followed by privileged usage
 
-**Giả thuyết:** một chủ thể được thêm vào nhóm hoặc vai trò đặc quyền, sau đó xuất hiện ngữ cảnh hoặc hành động đặc quyền trên tài nguyên liên quan.
+**Hypothesis:** a subject is added to a privileged group or role, followed by privileged context or action on related resources.
 
-Phép tương quan phải nối đúng beneficiary của thay đổi quyền với effective principal hoặc danh tính được dùng tiếp theo. Không chỉ nối actor của sự kiện sửa nhóm với người đăng nhập.
+Correlation must link the **beneficiary** of the permission change to the subsequent effective principal or identity used—not merely link the actor who edited the group to the person logging in.
 
-Cần kiểm tra thêm:
+Also verify:
 
-- Actor có được phép cấp quyền này không?
-- Thay đổi có nằm trong ticket hoặc quy trình được phê duyệt không?
-- Quyền có phạm vi rộng hơn yêu cầu không?
-- Có thu hồi đúng hạn không?
-- Hành động tiếp theo có phù hợp mục tiêu cấp quyền không?
+- Was the actor authorized to grant this privilege?
+- Was the change part of an approved ticket or workflow?
+- Is the privilege broader in scope than requested?
+- Was it revoked on time?
+- Did subsequent actions match the grant purpose?
 
-Một lần cấp quyền hợp lệ vẫn có thể tạo ra cảnh báo khi quyền vượt phạm vi hoặc không được thu hồi.
+Even a legitimate grant can raise an alert if the privilege exceeds scope or is not revoked.
 
-### 6.3. Sửa đối tượng nhạy cảm rồi có thực thi đặc quyền
+### 6.3. Sensitive object modification followed by privileged execution
 
-**Giả thuyết:** tài khoản ít quyền sửa một đối tượng có ảnh hưởng đến thực thi, sau đó thành phần đặc quyền sử dụng đối tượng đó.
+**Hypothesis:** a low-privilege account modifies an object affecting execution, and a privileged component subsequently consumes that object.
 
-Chuỗi bằng chứng nên có định danh đối tượng ổn định, phiên bản hoặc hash khi phù hợp, actor sửa, thời điểm áp dụng và tiến trình hoặc hành động chịu ảnh hưởng.
+The evidence chain should include a stable object identifier, version or hash where appropriate, modifying actor, application timestamp, and affected process or action.
 
-Chỉ dựa vào “hai sự kiện gần nhau” dễ tạo liên kết sai. Một đợt triển khai hợp lệ có thể sửa hàng trăm đối tượng trước khi dịch vụ khởi động lại. Phải nối được chính đối tượng hoặc bản cấu hình được tiêu thụ.
+Relying solely on "two events close in time" easily produces false links. A valid deployment can update hundreds of objects before restarting services. You must link the exact modified object or config version consumed.
 
-### 6.4. Sử dụng quyền sau khi hết hạn hoặc thu hồi
+### 6.4. Privilege usage after expiration or revocation
 
-**Giả thuyết:** hành động đặc quyền tiếp tục sau khi grant hết hạn hoặc đã có sự kiện revoke.
+**Hypothesis:** privileged actions continue after a grant expires or a revoke event occurs.
 
-Cần phân biệt:
+Distinguish:
 
-- Grant đã hết hạn trên hệ thống quản lý.
-- Nhóm hoặc policy đã được gỡ.
-- Credential hoặc token đã được vô hiệu hóa.
-- Phiên đang chạy đã bị đóng hoặc giảm quyền.
-- Hệ thống đích thực sự từ chối các hành động mới.
+- Grant expired in the management system.
+- Group or policy removed.
+- Credential or token invalidated.
+- Running session closed or de-scoped.
+- Target system actually rejecting new actions.
 
-Tùy nền tảng, xóa membership hoặc đổi mật khẩu không lập tức làm mọi token và phiên đã cấp mất hiệu lực. Cảnh báo nên chỉ ra khoảng cách giữa ý định thu hồi và hiệu lực quan sát được, không hứa rằng một thao tác duy nhất xử lý hết mọi ngữ cảnh.
+Depending on the platform, removing membership or changing a password does not immediately invalidate all issued tokens and sessions. Alerts should highlight the gap between revocation intent and observed enforcement rather than promising a single operation clears every context.
 
-## 7. Logic tương quan minh họa
+## 7. Illustrative correlation logic
 
-Đoạn sau là pseudocode, không phải cú pháp của một SIEM cụ thể:
+The snippet below is pseudocode, not syntax for a specific SIEM:
 
 ```text
 for each successful privileged_event:
@@ -354,31 +354,31 @@ for each successful privileged_event:
         )
 ```
 
-Trong triển khai thực tế, việc đối chiếu phải hỗ trợ các policy không phụ thuộc session ID, như một số luồng workload hoặc JIT không qua proxy. Không bỏ qua ràng buộc cần thiết chỉ vì một trường khóa không có trong nguồn.
+In real implementations, matching must support policies that do not rely on a session ID, such as certain workload or non-proxied JIT flows. Do not drop necessary constraints simply because one key field is absent in a source.
 
-Đối với dữ liệu đến muộn, có thể phát cảnh báo sơ bộ rồi cập nhật khi đủ bằng chứng. Phải giữ lịch sử đánh giá để người điều tra biết vì sao cảnh báo đổi phân loại.
+For late-arriving data, you can emit a preliminary alert and update it once sufficient evidence arrives. Preserve evaluation history so investigators know why an alert's classification changed.
 
-### Gói bằng chứng của một cảnh báo
+### Evidence package of an alert
 
-Một cảnh báo hữu ích nên chứa:
+A useful alert should contain:
 
-- Hành vi đã quan sát và mức kết luận: thử, thay đổi quyền, nhận quyền hay sử dụng quyền.
-- Actor, effective principal, beneficiary và tài nguyên đích.
-- Mốc thời gian sự kiện và độ trễ dữ liệu liên quan.
-- Grant hoặc policy đã đối chiếu cùng lý do khớp hay không khớp.
-- Định danh phiên, tiến trình, đối tượng quyền và sự kiện nguồn.
-- Khoảng trống dữ liệu, độ tin cậy của liên kết và ảnh hưởng dự kiến.
-- Liên kết đến bằng chứng gốc có kiểm soát truy cập.
+- Observed behavior and maximum conclusion level: attempt, permission change, privilege acquisition, or privilege usage.
+- Actor, effective principal, beneficiary, and target resource.
+- Event timestamps and relevant data latency.
+- Evaluated grant or policy with reasons for match or mismatch.
+- Session, process, permission-object, and source-event identifiers.
+- Data gaps, link confidence, and expected impact.
+- Links to access-controlled raw evidence.
 
-Không đưa credential, token hoặc toàn bộ bản ghi phiên nhạy cảm vào phần mô tả cảnh báo.
+Do not embed credentials, tokens, or full sensitive session recordings in the alert description.
 
-## 8. Bài thực hành với log giả lập
+## 8. Hands-on exercise with synthetic logs
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Máy chủ app-01 thuộc phạm vi bắt buộc quản trị qua PAM. Người vận hành ops-17 được cấp quyền khởi động lại dịch vụ billing-api từ 02:00 đến trước 02:20 UTC. Grant không cho phép sửa danh tính hoặc thêm tài khoản quản trị.
+Host `app-01` requires administration via PAM. Operator `ops-17` receives a grant to restart the `billing-api` service from 02:00 until before 02:20 UTC. The grant does not permit modifying identities or adding administrative accounts.
 
-Các nguồn PAM, audit host và thư mục danh tính đều được xác nhận đầy đủ cho khoảng thời gian bài thực hành. Thời gian được chuẩn hóa và độ trễ log đã nằm trong cửa sổ chờ của phép tương quan.
+PAM, host audit, and identity directory sources are confirmed complete for the exercise timeframe. Timestamps are normalized and log latency falls within the correlator's wait window.
 
 ```yaml
 events:
@@ -422,119 +422,119 @@ events:
     host_session_id: app-01:boot-42:login-990
 ```
 
-Ở đây, privileged_group_member_added là sự kiện chuẩn hóa do bài thực hành quy ước. Tên này không giả định mọi hệ điều hành dùng cùng cơ chế nhóm hoặc cùng event ID.
+Here, `privileged_group_member_added` is a normalized event defined by the exercise. This name does not assume every operating system uses the same group mechanism or event IDs.
 
-### 8.2. Cách phân tích
+### 8.2. How to analyze
 
-**Sự kiện e2:** hành động khớp chủ thể, máy đích, thời gian và loại thao tác của jit-208. Với giả định dữ liệu và ràng buộc trong bài đầy đủ, đây là sử dụng đặc quyền được phê duyệt.
+**Event e2:** action matches subject, target host, time, and operation type of `jit-208`. Assuming data and constraints in the exercise are complete, this is approved privileged usage.
 
-**Sự kiện e3:** đã có bằng chứng thêm thành viên vào nhóm quản trị. Grant jit-208 không cho phép thay đổi này. Cần phát hiện hành động ngoài phạm vi, dù e3 dùng cùng phiên PAM với e2.
+**Event e3:** evidence exists of adding a member to an administrative group. Grant `jit-208` does not authorize this change. Detect the out-of-scope action even though `e3` shares the same PAM session as `e2`.
 
-**Sự kiện e4:** beneficiary của e3 là temp-ops, trùng danh tính nhận ngữ cảnh quản trị trong e4. Chuỗi e3 → e4 tăng độ tin cậy rằng thay đổi quyền đã có hiệu lực. Cần xác nhận quan hệ giữa nhóm local-admin và quyền local_admin bằng dữ liệu quyền của môi trường, thay vì chỉ dựa vào tên.
+**Event e4:** the beneficiary of `e3` is `temp-ops`, matching the identity receiving administrative context in `e4`. The `e3 → e4` sequence raises confidence that the permission change took effect. Verify the relationship between `local-admin` group and `local_admin` privilege using the environment's authorization data rather than relying solely on the name.
 
-Chưa có bằng chứng temp-ops đã đọc bí mật, sửa dịch vụ hoặc phá hoại máy chủ. Báo cáo đúng là đã quan sát cấp quyền ngoài phạm vi và ngữ cảnh quản trị tiếp theo, không phải đã chứng minh mọi hậu quả có thể xảy ra.
+There is not yet evidence that `temp-ops` read secrets, modified services, or compromised the server. An accurate report states that out-of-scope privilege assignment and subsequent administrative context were observed—not that every possible consequence occurred.
 
-### 8.3. Các biến thể để kiểm tra
+### 8.3. Variants to test
 
-| Biến thể | Kết quả mong đợi |
-| --- | --- |
-| e3 bị từ chối, không có thay đổi quyền thành công | Cảnh báo lần thử nếu policy yêu cầu; không kết luận đã cấp quyền |
-| e3 do hệ thống cấp quyền hợp lệ thực hiện, có grant riêng đúng phạm vi | Đối chiếu grant riêng; không gán nhầm jit-208 |
-| Chỉ có e3, thiếu e4 | Báo thay đổi quyền ngoài phạm vi; chưa khẳng định đã sử dụng ngữ cảnh mới |
-| Có e4 nhưng nguồn PAM bị mất log trong khoảng xét | Đánh dấu thiếu bằng chứng cấp quyền; điều tra authorization_unknown |
-| Có e4 ở máy khác không chịu tác động của nhóm trong e3 | Không nối trực tiếp; xác minh đồ thị quyền và phạm vi tài nguyên |
-| e4 đến SIEM trước e3 do độ trễ | Tương quan theo thời gian sự kiện và cập nhật sau khi đủ dữ liệu |
-| e2 xảy ra sau 02:20 UTC | Kiểm tra hết hạn, hiệu lực thu hồi và policy cho phiên đang mở |
-| temp-ops có quyền quản trị từ trước, e3 chỉ thay đổi một đường cấp quyền khác | Không khẳng định đây là lần đầu đạt quyền; vẫn xét thay đổi ngoài phạm vi |
+| Variant | Expected result |
+|---|---|
+| `e3` denied, no successful privilege change | Alert on attempt if required by policy; do not conclude privilege was granted |
+| `e3` executed by a valid provisioning system with its own properly scoped grant | Match against the separate grant; do not misattribute to `jit-208` |
+| Only `e3` present, `e4` missing | Report out-of-scope privilege change; do not claim the new context was used |
+| `e4` present while PAM source lost logs in the window | Flag missing authorization evidence; investigate `authorization_unknown` |
+| `e4` occurs on another host unaffected by the group in `e3` | Do not link directly; verify permission graph and resource scope |
+| `e4` reaches SIEM before `e3` due to latency | Correlate by event time and update once full data arrives |
+| `e2` occurs after 02:20 UTC | Check expiration, revocation enforcement, and active-session policy |
+| `temp-ops` already had admin privileges, `e3` only adds another grant path | Do not claim first-time privilege acquisition; still evaluate out-of-scope change |
 
-Bài thực hành chỉ cần dữ liệu giả lập. Không cần thử leo thang trên máy thật để kiểm tra tính đúng của phép tương quan.
+The exercise only needs synthetic data. There is no need to attempt escalation on real machines to test correlation correctness.
 
-## 9. Triage và phản ứng
+## 9. Triage and response
 
-### 9.1. Xác minh cảnh báo
+### 9.1. Verifying the alert
 
-Người phân tích nên lần lượt xác định:
+Analysts should determine in sequence:
 
-1. Sự kiện nguồn có chứng minh thành công hay chỉ ghi nhận yêu cầu?
-2. Danh tính gốc, danh tính hiệu lực và người nhận quyền đã được phân biệt chưa?
-3. Phạm vi quyền trước và sau thay đổi là gì?
-4. Grant hoặc policy nào giải thích hành động, và có khớp đầy đủ ràng buộc không?
-5. Có bằng chứng quyền đã được sử dụng không?
-6. Những phiên, credential, máy chủ và tài nguyên nào còn có thể bị ảnh hưởng?
+1. Does the source event prove success or only record a request?
+2. Are the original identity, effective identity, and beneficiary distinguished?
+3. What were the privilege scopes before and after the change?
+4. Which grant or policy explains the action, and does it satisfy all constraints?
+5. Is there evidence the privilege was used?
+6. Which sessions, credentials, hosts, and resources could still be affected?
 
-Lưu cả bằng chứng ủng hộ lẫn bằng chứng phản bác giả thuyết. Nếu dữ liệu chưa đủ, diễn đạt rõ điều chưa biết và nguồn cần thu thập.
+Preserve both supporting and refuting evidence for the hypothesis. When data is insufficient, clearly state what is unknown and what sources must be collected.
 
-### 9.2. Ưu tiên theo ảnh hưởng và độ tin cậy
+### 9.2. Prioritizing by impact and confidence
 
-Mức ảnh hưởng và độ tin cậy là hai trục khác nhau. Một thay đổi quyền trên hệ thống cấp danh tính trung tâm có thể có ảnh hưởng rất lớn nhưng liên kết actor còn mơ hồ. Một hành động ngoài phạm vi trên máy thử nghiệm có thể rất chắc chắn nhưng phạm vi tác động nhỏ hơn.
+Impact and confidence are two distinct axes. A privilege change on a central identity provider may have massive impact while actor linkage remains ambiguous. An out-of-scope action on a test machine may be high-confidence while having smaller blast radius.
 
-Những yếu tố làm tăng ưu tiên gồm quyền quản trị hạ tầng danh tính, khả năng cấp credential tiếp, tài nguyên chứa bí mật, số lượng đích chịu ảnh hưởng và việc còn phiên đặc quyền hoạt động.
+Factors increasing priority include identity-infrastructure admin rights, ability to issue further credentials, secret-holding resources, number of affected targets, and active privileged sessions remaining open.
 
-Không chọn một ngưỡng điểm tùy ý rồi coi nó là bằng chứng. Nếu dùng điểm rủi ro, cần hiệu chỉnh bằng dữ liệu vận hành và giữ lại lý do đóng góp của từng yếu tố.
+Do not pick an arbitrary score threshold and treat it as proof. If risk scoring is used, calibrate it with operational data and preserve each factor's contributing rationale.
 
-### 9.3. Hành động ứng phó
+### 9.3. Response actions
 
-Phản ứng có thể gồm thu hồi grant, ngắt phiên PAM, vô hiệu hóa token hoặc credential theo khả năng nền tảng, cô lập máy, gỡ quyền cấp sai và chặn đường truy cập liên quan.
+Responses can include revoking grants, terminating PAM sessions, invalidating tokens or credentials per platform capability, isolating hosts, removing improperly granted privileges, and blocking related access paths.
 
-Chọn hành động theo mức bằng chứng, phạm vi ảnh hưởng và runbook đã được phê duyệt. Việc dừng tài khoản dịch vụ hoặc ngắt một phiên khẩn cấp có thể gây gián đoạn, nên cần biết chủ sở hữu và phương án duy trì dịch vụ.
+Select actions based on evidence strength, impact scope, and approved runbooks. Disabling a service account or killing a critical session can cause disruption, so identify owners and service continuity plans.
 
-Trước hoặc song song với containment, bảo toàn các bằng chứng dễ mất: định danh phiên, metadata tiến trình, policy trước/sau, lịch sử grant/revoke và vị trí log gốc. Không trì hoãn containment cần thiết chỉ để hoàn thành một danh sách thu thập không phù hợp tình huống.
+Before or alongside containment, preserve volatile evidence: session identifiers, process metadata, before/after policies, grant/revoke history, and raw log locations. Do not delay necessary containment just to finish an ill-fitting collection checklist.
 
-Sau khi thu hồi, phải xác minh hiệu lực tại đích. “API revoke trả về thành công” và “không còn khả năng thực hiện hành động quản trị” là hai điều khác nhau.
+After revocation, verify effectiveness at the target. "Revoke API returned success" and "no longer able to perform administrative actions" are two different things.
 
-## 10. Giảm nhiễu và theo dõi điểm mù
+## 10. Noise reduction and blind-spot tracking
 
-### 10.1. Ngoại lệ có phạm vi
+### 10.1. Scoped exceptions
 
-Triển khai tự động, bảo trì, vận hành backup và tài khoản khẩn cấp có thể tạo hành vi đặc quyền hợp lệ. Ngoại lệ nên ràng buộc vào chủ thể, đích, loại hành động, thời gian và chủ sở hữu, kèm ngày hết hạn.
+Automated deployments, maintenance, backup operations, and emergency accounts can generate legitimate privileged behavior. Exceptions should bind to subject, target, action type, timeframe, and owner, with an expiration date.
 
-Không miễn toàn bộ cảnh báo chỉ vì tài khoản nằm trong nhóm quản trị hoặc có tên chứa chuỗi “service”. Không miễn cả phiên khi chỉ một hành động đã được giải thích.
+Do not suppress all alerts just because an account is in an admin group or its name contains "service." Do not exempt an entire session when only one action was explained.
 
-Break-glass là luồng ngoại lệ được giám sát, không phải vùng miễn phát hiện. Cần đối chiếu căn cứ kích hoạt, phạm vi sử dụng, giám sát tăng cường và việc hoàn trả quyền sau sự cố.
+Break-glass is a monitored exception flow, not a detection-free zone. Cross-check activation rationale, usage scope, heightened monitoring, and post-incident privilege reclamation.
 
-### 10.2. Điểm mù cần ghi nhận
+### 10.2. Blind spots to document
 
-- Đường truy cập quản trị trực tiếp không đi qua PAM.
-- Workload hoặc API không có session recording.
-- Thiếu process telemetry hoặc audit policy.
-- Mất log thay đổi quyền trong thư mục danh tính.
-- Credential đã cấp được dùng ngoài phiên được quan sát.
-- Quyền gián tiếp qua nhóm lồng nhau hoặc đối tượng có thể sửa.
-- Dữ liệu grant không phản ánh việc token vẫn còn hiệu lực.
-- Audit pipeline bị gián đoạn hoặc bị can thiệp.
+- Direct administrative access paths bypassing PAM.
+- Workloads or APIs without session recording.
+- Missing process telemetry or audit policies.
+- Lost permission-change logs in identity directories.
+- Issued credentials used outside observed sessions.
+- Indirect permissions via nested groups or modifiable objects.
+- Grant telemetry not reflecting still-valid tokens.
+- Interrupted or tampered audit pipelines.
 
-Nên có cảnh báo sức khỏe nguồn dữ liệu riêng. Nếu coverage thay đổi, độ tin cậy của các phát hiện phụ thuộc nguồn đó cũng phải được cập nhật.
+Maintain dedicated data-source health alerts. If coverage changes, update the confidence of detections relying on those sources.
 
-### 10.3. Chỉ số vận hành
+### 10.3. Operational metrics
 
-Theo dõi tỷ lệ tài nguyên đặc quyền có telemetry phù hợp, tỷ lệ sự kiện nối được actor với effective principal, độ trễ phát hiện và thời gian từ revoke đến xác minh mất quyền.
+Track the percentage of privileged resources with adequate telemetry, percentage of events linking actor to effective principal, detection latency, and time from revocation to verified loss of privilege.
 
-Có thể đo thêm số cảnh báo có đủ bằng chứng, tỷ lệ UNKNOWN do thiếu dữ liệu và số ngoại lệ quá hạn. Một hệ thống ít cảnh báo chưa chắc tốt nếu nguồn dữ liệu đang mất hoặc phạm vi quan sát quá hẹp.
+You can also measure alerts with complete evidence, `UNKNOWN` rate due to missing data, and overdue exceptions. A quiet alerting system is not necessarily healthy if data sources are dropping or visibility scope is too narrow.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
-| --- | --- | --- |
-| Coi một sự kiện đặc quyền đơn lẻ là bằng chứng tấn công | Nhiễu lớn, kết luận quá mức | Ghép ngữ cảnh, grant và bằng chứng hành động |
-| Join bằng tên tài khoản hoặc IP đơn lẻ | Gán nhầm chủ thể và phiên | Dùng định danh ổn định cùng phạm vi nguồn |
-| Chỉ kiểm tra quyền root hoặc SYSTEM | Bỏ sót capability, role và quyền cấp quyền | Mô hình hóa khả năng nhạy cảm theo tài nguyên |
-| Coi ticket tồn tại là đủ hợp lệ | Bỏ qua hành động vượt mục đích | Kiểm tra chủ thể, đích, thời gian và thao tác |
-| Coi thiếu grant trong SIEM là chắc chắn không có grant | Sai kết luận khi dữ liệu đến muộn | Đánh giá coverage và dùng trạng thái UNKNOWN |
-| Coi gỡ nhóm hoặc đổi mật khẩu là thu hồi toàn bộ | Bỏ sót token và phiên còn sống | Xác minh hiệu lực tại từng lớp liên quan |
-| Chỉ phát hiện thay đổi quyền | Bỏ sót credential quản trị bị sử dụng sai | Quan sát cả nhận ngữ cảnh và hành động đặc quyền |
-| Đóng cảnh báo khi rollback cấu hình xong | Bỏ qua quyền đã phát sinh ở nơi khác | Kiểm tra phiên, credential và thay đổi tiếp theo |
+| Mistake | Consequence | Adjustment |
+|---|---|---|
+| Treating a single privileged event as proof of attack | High noise, overstated conclusions | Combine context, grants, and action evidence |
+| Joining on account name or IP alone | Misattributing subjects and sessions | Use stable identifiers with source scope |
+| Checking only `root` or `SYSTEM` privileges | Misses capabilities, roles, and privilege-granting rights | Model sensitive capabilities by resource |
+| Treating ticket existence as sufficient validity | Misses out-of-purpose actions | Verify subject, target, time, and operation |
+| Treating missing grant in SIEM as certainty no grant exists | Wrong conclusions when logs arrive late | Evaluate coverage and use `UNKNOWN` state |
+| Treating group removal or password change as full revocation | Leaves live tokens and sessions untouched | Verify enforcement at each relevant layer |
+| Detecting only permission changes | Misses misused admin credentials | Monitor both context acquisition and privileged actions |
+| Closing alerts once config is rolled back | Misses privileges created elsewhere | Check sessions, credentials, and follow-on changes |
 
-## 12. Tiêu chí tự kiểm tra
+## 12. Self-check criteria
 
-Một thiết kế phát hiện privilege escalation có thể đưa vào thử nghiệm khi trả lời rõ các câu hỏi sau:
+A privilege escalation detection design is ready for testing when it clearly answers:
 
-- Hành vi nào được phát hiện và mức kết luận tối đa của bằng chứng hiện có?
-- Quyền trước, quyền sau và ranh giới tài nguyên được xác định thế nào?
-- Actor, effective principal và beneficiary được nối bằng khóa nào?
-- Cấp quyền hợp lệ được kiểm tra theo những ràng buộc nào?
-- Thiếu dữ liệu, log đến muộn và định danh mơ hồ được xử lý ra sao?
-- Có kiểm thử cả hành vi hợp lệ, hành vi ngoài phạm vi, lần thử thất bại và trường hợp UNKNOWN không?
-- Cảnh báo có đủ tham chiếu bằng chứng để người khác kiểm tra lại không?
-- Thu hồi có được xác minh tại đích và có kiểm tra phiên hoặc token còn hiệu lực không?
+- What behavior is detected and what is the maximum conclusion supported by current evidence?
+- How are before-privileges, after-privileges, and resource boundaries determined?
+- What keys link actor, effective principal, and beneficiary?
+- Which constraints validate a legitimate elevation?
+- How are missing data, late logs, and ambiguous identities handled?
+- Are valid behavior, out-of-scope behavior, failed attempts, and `UNKNOWN` cases all tested?
+- Do alerts carry enough evidence references for another analyst to audit?
+- Is revocation verified at the target and are remaining sessions or tokens checked?
 
-Phát hiện hiệu quả dựa vào mối liên hệ giữa **quyền được phép, quyền có hiệu lực và hành động đã xảy ra**. Khi ba lớp này được quan sát riêng và nối đúng, PAM vừa cung cấp căn cứ cấp quyền, vừa cung cấp bằng chứng để nhận ra hành vi vượt khỏi căn cứ đó.
+Effective detection relies on the relationship among **authorized privilege, effective privilege, and executed action**. When these three layers are observed separately and joined accurately, PAM provides both the authorization baseline and the evidence to spot behavior stepping outside that baseline.

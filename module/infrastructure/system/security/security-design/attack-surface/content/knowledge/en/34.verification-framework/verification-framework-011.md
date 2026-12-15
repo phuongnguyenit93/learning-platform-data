@@ -1,253 +1,253 @@
 # NIST attack surface definition
 
-## Bối cảnh
+## Context
 
-Attack surface (bề mặt tấn công) là khái niệm dùng để xác định nơi một đối thủ có thể tương tác với hệ thống và tạo ra tác động không mong muốn. Nếu tổ chức chỉ kiểm kê máy chủ Internet-facing, họ có thể bỏ qua API nội bộ, danh tính dịch vụ, đường đi ngang, quy trình triển khai, nhà cung cấp hoặc con người có quyền truy cập. Những điểm này vẫn có thể mở đường tới tài sản quan trọng.
+Attack surface is a concept used to identify where an adversary can interact with a system and cause unintended impact. If an organization inventories only Internet-facing servers, it may overlook internal APIs, service identities, lateral movement paths, deployment pipelines, suppliers, or humans holding access privileges. These points can still open pathways to critical assets.
 
-NIST CSRC Glossary tổng hợp định nghĩa attack surface từ nhiều ấn phẩm. Một cách diễn đạt cốt lõi là: “the set of points on the boundary of a system ... where an attacker can try to enter, cause an effect on, or extract data”. NIST SP 800-53 Rev. 5 và NIST SP 800-160 Vol. 2 Rev. 1 đặt định nghĩa này trong bối cảnh hệ thống, thành phần hệ thống và môi trường. Vì vậy, khi áp dụng, cần xác định rõ hệ thống đang được xem xét và ranh giới của nó.
+The NIST CSRC Glossary compiles attack surface definitions across multiple publications. A core phrasing is: "the set of points on the boundary of a system ... where an attacker can try to enter, cause an effect on, or extract data". NIST SP 800-53 Rev. 5 and NIST SP 800-160 Vol. 2 Rev. 1 frame this definition within the context of systems, system elements, and environments. Therefore, when applying it, clearly define the system under consideration and its boundary.
 
-NIST SP 800-160 Vol. 2 Rev. 1 mở rộng cách nhìn trong nguyên tắc thiết kế “Reduce Attack Surfaces”: xem xét bề mặt tấn công của tổ chức, bao gồm cả môi trường phát triển, vận hành, bảo trì, chuỗi cung ứng, con người và quy trình. Tài liệu cũng phân biệt việc giảm phạm vi điểm có thể bị tấn công, giảm mức độ phơi lộ và giảm thời gian phơi lộ. Đây là nền tảng để xây dựng một quy trình kiểm kê, đánh giá và giảm bề mặt tấn công liên tục.
+NIST SP 800-160 Vol. 2 Rev. 1 broadens this perspective under the design principle "Reduce Attack Surfaces": examining the organization's attack surface, including development, operations, maintenance environments, supply chains, people, and processes. The publication also distinguishes reducing the extent of attackable points, reducing exposure levels, and reducing duration of exposure. This provides the foundation for a continuous attack surface inventory, assessment, and reduction process.
 
-## Kết quả cần đạt
+## Target outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Trình bày định nghĩa attack surface theo NIST và giải thích ý nghĩa của “boundary” và “points”.
-- Xác định phạm vi hệ thống, thành phần và môi trường cần đưa vào đánh giá.
-- Phân biệt bề mặt tấn công, vector tấn công và đường tấn công.
-- Nhận diện điểm phơi lộ bên ngoài, bên trong, trong quy trình phát triển và chuỗi cung ứng.
-- Áp dụng các chiến lược giảm phạm vi, mức phơi lộ và thời gian phơi lộ.
-- Tổ chức attack surface review theo vòng đời và lưu bằng chứng có thể kiểm tra.
+- State the NIST definition of attack surface and explain the meaning of "boundary" and "points".
+- Define the scope of systems, elements, and environments included in an assessment.
+- Distinguish attack surface, attack vector, and attack path.
+- Identify external, internal, development-pipeline, and supply-chain exposure points.
+- Apply strategies to reduce extent, exposure, and duration of exposure.
+- Organize lifecycle attack surface reviews and preserve auditable evidence.
 
-## 1. Định nghĩa NIST và cách hiểu
+## 1. The NIST definition and how to interpret it
 
-Theo NIST, attack surface là tập hợp các điểm trên ranh giới của một hệ thống, thành phần hệ thống hoặc môi trường, nơi kẻ tấn công có thể tìm cách xâm nhập, gây tác động hoặc lấy dữ liệu. Có ba ý quan trọng trong định nghĩa này:
+According to NIST, an attack surface is the set of points on the boundary of a system, system element, or environment where an attacker can try to enter, cause an effect, or extract data. There are three key ideas in this definition:
 
-**Điểm (points):** các vị trí mà một chủ thể có thể tương tác với hệ thống. Chúng có thể là cổng mạng, API, giao diện quản trị, luồng dữ liệu, đầu vào tệp, endpoint xác thực, tài khoản dịch vụ, thiết bị vật lý, công cụ triển khai hoặc quy trình hỗ trợ.
+**Points:** locations where an actor can interact with the system. They may be network ports, APIs, administrative interfaces, data flows, file inputs, authentication endpoints, service accounts, physical devices, deployment tools, or support processes.
 
-**Ranh giới (boundary):** ranh giới không chỉ là firewall hoặc mạng Internet. Nó có thể là ranh giới logic giữa hai dịch vụ, ranh giới tin cậy giữa người dùng và ứng dụng, ranh giới giữa cloud tenant và nhà cung cấp, hoặc ranh giới giữa môi trường phát triển và sản xuất. Ranh giới có thể được xác định bằng kiến trúc, quyền truy cập, luồng dữ liệu, trách nhiệm vận hành và quan hệ tin cậy.
+**Boundary:** a boundary is not merely a firewall or the Internet perimeter. It can be a logical boundary between two services, a trust boundary between users and applications, a boundary between a cloud tenant and provider, or a boundary between development and production environments. Boundaries can be defined by architecture, access privileges, data flows, operational responsibilities, and trust relationships.
 
-**Khả năng gây tác động:** đối thủ có thể tìm cách đi vào hệ thống, làm thay đổi hành vi hoặc trạng thái của nó, hoặc trích xuất dữ liệu. Vì vậy, một điểm tương tác vẫn thuộc bề mặt tấn công ngay cả khi chưa có lỗ hổng đã biết. Lỗ hổng là một điểm yếu có thể bị khai thác; bề mặt tấn công mô tả các điểm và điều kiện mà qua đó đối thủ có thể tìm cách tạo ra tác động.
+**Capability to cause impact:** an adversary may try to enter the system, alter its behavior or state, or extract data. Thus, an interaction point belongs to the attack surface even when no vulnerability is yet known. A vulnerability is an exploitable weakness; the attack surface describes the points and conditions through which an adversary can attempt to create impact.
 
-Định nghĩa này không đồng nghĩa mọi điểm đều có cùng mức rủi ro. Một endpoint công khai có MFA, giới hạn quyền và giám sát tốt khác với một endpoint quản trị không xác thực. Mục tiêu của kiểm kê là nhìn thấy các điểm và điều kiện trước; bước đánh giá rủi ro sẽ xác định điểm nào cần ưu tiên giảm thiểu.
+This definition does not mean every point carries the same risk. A public endpoint with MFA, least-privilege controls, and strong monitoring differs from an unauthenticated administrative endpoint. The goal of inventorying is to see the points and conditions first; risk assessment then determines which points require priority reduction.
 
-## 2. Phạm vi của “system”, “system element” và “environment”
+## 2. Scope of "system", "system element", and "environment"
 
-Trước khi lập danh sách, cần xác định hệ thống đang được đánh giá. Một ứng dụng có thể là hệ thống quan tâm ở cấp sản phẩm, nhưng ở cấp doanh nghiệp nó chỉ là một thành phần trong nền tảng gồm danh tính, mạng, lưu trữ, CI/CD và dịch vụ của nhà cung cấp.
+Before listing items, define the system under assessment. An application may be the system of interest at the product level, yet at the enterprise level it is merely one element within a platform spanning identity, networking, storage, CI/CD, and vendor services.
 
-| Phạm vi | Ví dụ | Câu hỏi cần đặt ra |
+| Scope | Example | Questions to ask |
 |---|---|---|
-| Hệ thống (system) | Nền tảng quản lý khách hàng | Người dùng, dịch vụ và hệ thống nào tương tác với nền tảng? |
-| Thành phần (system element) | API gateway, database, workload, thiết bị mạng | Thành phần có giao diện, quyền hoặc dữ liệu nào? |
-| Môi trường (environment) | Cloud account, mạng doanh nghiệp, pipeline triển khai | Điều kiện môi trường nào có thể làm thay đổi mức phơi lộ? |
-| Tổ chức | Nhân sự, đối tác, quy trình vận hành, chuỗi cung ứng | Đối thủ có thể tác động qua người, quy trình hoặc nhà cung cấp nào? |
+| System | Customer management platform | Which users, services, and systems interact with the platform? |
+| System element | API gateway, database, workload, network appliance | Which interfaces, privileges, or data does the element hold? |
+| Environment | Cloud account, enterprise network, deployment pipeline | Which environmental conditions can alter exposure levels? |
+| Organization | Personnel, partners, operational processes, supply chain | Through which people, processes, or suppliers can an adversary act? |
 
-NIST SP 800-160 Vol. 2 Rev. 1 nhấn mạnh rằng bề mặt tấn công có thể bao gồm cả các phơi lộ nội bộ mà đối thủ tiếp cận được sau khi di chuyển ngang. Phân tích cũng có thể bao gồm môi trường phát triển, vận hành và bảo trì; các dịch vụ phụ thuộc; người dùng; và chuỗi cung ứng. Do đó, chỉ quét địa chỉ IP công khai sẽ không tạo ra bức tranh đầy đủ.
+NIST SP 800-160 Vol. 2 Rev. 1 emphasizes that an attack surface can include internal exposures reachable by an adversary after lateral movement. Analysis may also include development, operations, and maintenance environments; dependent services; users; and supply chains. Consequently, scanning only public IP addresses will not produce a complete picture.
 
-Phạm vi cần được ghi rõ trong tài liệu: hệ thống nào được đưa vào, ranh giới tin cậy ở đâu, môi trường nào được xét, phụ thuộc nào nằm ngoài quyền kiểm soát trực tiếp và giả định nào đang được sử dụng. Nếu không thể đánh giá một phụ thuộc, ghi nhận khoảng trống và chủ sở hữu cần xác minh.
+Scope must be documented clearly: which systems are included, where trust boundaries lie, which environments are examined, which dependencies fall outside direct control, and which assumptions apply. If a dependency cannot be evaluated, record the gap and the owner needing to verify it.
 
-## 3. Các nhóm điểm trên bề mặt tấn công
+## 3. Categories of points on the attack surface
 
-Có thể tổ chức kiểm kê theo các nhóm sau. Một điểm có thể thuộc nhiều nhóm cùng lúc.
+An inventory can be organized into the following categories. A single point may belong to multiple categories simultaneously.
 
-| Nhóm | Điểm tương tác thường gặp | Ví dụ cần xem xét |
+| Category | Common interaction points | Examples to review |
 |---|---|---|
-| Mạng và hạ tầng | IP, cổng, giao thức, VPN, firewall, load balancer | Cổng quản trị công khai, dịch vụ cũ, rule ingress rộng |
-| Ứng dụng và API | URL, endpoint, webhook, upload, parser, giao diện quản trị | API thiếu xác thực, endpoint debug, upload không giới hạn |
-| Danh tính và quyền | Tài khoản, token, khóa API, federation, tài khoản máy | Tài khoản không dùng, quyền quá rộng, thông tin xác thực dài hạn |
-| Dữ liệu và luồng dữ liệu | Kho dữ liệu, export, message queue, backup, chia sẻ tệp | Bucket công khai, bản sao dữ liệu, luồng xuất dữ liệu không được kiểm soát |
-| Cloud và cấu hình | Tenant, project, resource, metadata service, control plane | Security group mở rộng, role gắn sai, secret lộ trong cấu hình |
-| Thiết bị và vật lý | Cổng thiết bị, console, removable media, phòng máy | Cổng debug, thiết bị không được quản lý, truy cập vật lý không kiểm soát |
-| Phát triển và bảo trì | Repository, CI/CD, artifact registry, runner, công cụ quản trị | Pipeline có quyền production, dependency không xác minh, runner dùng chung |
-| Con người và quy trình | Help desk, quy trình khôi phục, phê duyệt, tài khoản đối tác | Giả mạo hỗ trợ, phê duyệt thay đổi yếu, quyền nhà thầu không thu hồi |
-| Chuỗi cung ứng | SaaS, thư viện, nhà cung cấp, dịch vụ quản lý, cập nhật | Thành phần bên thứ ba bị xâm phạm, tài khoản nhà cung cấp quá quyền |
+| Network and infrastructure | IPs, ports, protocols, VPNs, firewalls, load balancers | Public admin ports, legacy services, broad ingress rules |
+| Applications and APIs | URLs, endpoints, webhooks, uploads, parsers, admin interfaces | Unauthenticated APIs, debug endpoints, unbounded uploads |
+| Identity and access | Accounts, tokens, API keys, federation, machine identities | Unused accounts, over-privileged roles, long-lived credentials |
+| Data and data flows | Data stores, exports, message queues, backups, file shares | Public buckets, data copies, uncontrolled export flows |
+| Cloud and configuration | Tenants, projects, resources, metadata services, control planes | Wide security groups, misattached roles, secrets exposed in configs |
+| Devices and physical | Device ports, consoles, removable media, server rooms | Debug ports, unmanaged devices, uncontrolled physical access |
+| Development and maintenance | Repositories, CI/CD, artifact registries, runners, admin tools | Pipelines with production privileges, unverified dependencies, shared runners |
+| People and processes | Help desk, recovery procedures, approvals, partner accounts | Support impersonation, weak change approvals, unrevoked contractor access |
+| Supply chain | SaaS, libraries, vendors, managed services, updates | Compromised third-party components, over-privileged vendor accounts |
 
-Danh sách này là khung phân loại để kiểm kê. Không phải mọi nhóm đều có cùng mức liên quan với mọi hệ thống; hãy điều chỉnh theo kiến trúc, chức năng kinh doanh và mô hình đe dọa.
+This list is a classification framework for inventorying. Not every category holds the same relevance for every system; tailor it to architecture, business functions, and threat models.
 
-## 4. Phân biệt attack surface, attack vector và attack path
+## 4. Distinguishing attack surface, attack vector, and attack path
 
-Ba thuật ngữ có liên quan nhưng mô tả ba khía cạnh khác nhau:
+Three terms are related but describe three distinct aspects:
 
-- **Attack surface:** tập hợp các điểm và điều kiện mà đối thủ có thể tương tác với hệ thống.
-- **Attack vector:** phương thức hoặc kỹ thuật được dùng để khai thác một điểm, chẳng hạn phishing, credential stuffing, khai thác API hoặc lạm dụng quyền dịch vụ.
-- **Attack path:** chuỗi bước nối các điểm yếu, danh tính và tài nguyên để đạt mục tiêu, chẳng hạn từ tài khoản người dùng bị chiếm tới quyền cloud rồi tới kho dữ liệu.
+- **Attack surface:** the set of points and conditions through which an adversary can interact with the system.
+- **Attack vector:** the method or technique used to exploit a point, such as phishing, credential stuffing, API exploitation, or service privilege abuse.
+- **Attack path:** the sequence of steps chaining weaknesses, identities, and resources to reach a goal, such as from a compromised user account to cloud privileges and then to a data store.
 
-Ví dụ, cổng quản trị cloud, API cấp token và pipeline triển khai đều là các điểm trên bề mặt tấn công. Phishing tài khoản quản trị là một vector. Đường đi từ tài khoản bị phishing, qua quyền IAM quá rộng, tới việc tạo khóa truy cập mới là một attack path.
+For example, a cloud admin console, a token-issuing API, and a deployment pipeline are all points on the attack surface. Phishing an admin account is a vector. The progression from a phished account, through overly broad IAM permissions, to creating a new access key is an attack path.
 
-Phân biệt các khái niệm giúp tránh một lỗi phổ biến: đếm số lượng lỗ hổng rồi coi đó là kích thước bề mặt tấn công. Một hệ thống có ít lỗ hổng đã biết vẫn có thể có nhiều điểm phơi lộ và quan hệ tin cậy chưa được kiểm soát. Ngược lại, một điểm tương tác có nhiều lớp bảo vệ có thể có rủi ro thấp hơn một điểm khác.
+Distinguishing these concepts avoids a common error: counting vulnerabilities and treating that count as the attack surface size. A system with few known vulnerabilities may still have numerous exposure points and uncontrolled trust relationships. Conversely, an interaction point with layered defenses may pose lower risk than another.
 
-## 5. Xác định boundary và điểm tương tác
+## 5. Identifying boundaries and interaction points
 
-Một attack surface review nên bắt đầu bằng sơ đồ hệ thống và luồng dữ liệu. Ghi nhận các thành phần, người dùng, dịch vụ phụ thuộc, nhà cung cấp, ranh giới mạng, ranh giới danh tính và nơi dữ liệu đi qua. Sau đó xác định các điểm có thể tương tác ở từng ranh giới.
+An attack surface review should begin with system and data flow diagrams. Document components, users, dependent services, vendors, network boundaries, identity boundaries, and where data travels. Then identify points where interaction is possible across each boundary.
 
-Với mỗi điểm, lưu tối thiểu:
+For each point, record at minimum:
 
-1. Định danh ổn định của tài sản hoặc thành phần.
-2. Loại điểm: giao diện, API, cổng, tài khoản, luồng dữ liệu, quy trình hoặc phụ thuộc.
-3. Vị trí và ranh giới tin cậy mà điểm đó nối qua.
-4. Ai có thể truy cập: Internet, người dùng nội bộ, đối tác, workload hoặc quản trị viên.
-5. Cơ chế xác thực, ủy quyền, kiểm tra đầu vào và giám sát.
-6. Dữ liệu hoặc chức năng có thể bị tác động.
-7. Chủ sở hữu, trạng thái vòng đời và nguồn bằng chứng.
-8. Các điểm khác có thể được dùng để đi tiếp tới tài sản quan trọng.
+1. Stable identifier of the asset or component.
+2. Point type: interface, API, port, account, data flow, process, or dependency.
+3. Location and the trust boundary that the point crosses.
+4. Who can access it: Internet, internal users, partners, workloads, or administrators.
+5. Authentication, authorization, input validation, and monitoring mechanisms.
+6. Data or functions that can be impacted.
+7. Owner, lifecycle state, and evidence source.
+8. Other points reachable onward toward critical assets.
 
-Không giả định một giao diện chỉ có một người dùng hoặc một mục đích. Ví dụ, API nội bộ có thể được gọi bởi nhiều workload, pipeline và nhà cung cấp. Mỗi danh tính gọi và từng scope quyền có thể tạo ra đường truy cập khác nhau.
+Do not assume an interface has only one user or one purpose. For instance, an internal API may be called by multiple workloads, pipelines, and vendors. Each calling identity and permission scope can create a distinct access path.
 
-## 6. Cách NIST tiếp cận việc giảm bề mặt tấn công
+## 6. How NIST approaches reducing the attack surface
 
-NIST SP 800-160 Vol. 2 Rev. 1 mô tả nguyên tắc thiết kế chiến lược “Reduce Attack Surfaces”. Tài liệu giải thích rằng bề mặt lớn khó bảo vệ và cần nhiều công sức để giám sát, phân tích và phản hồi. Thu hẹp bề mặt giúp tập trung nguồn lực phòng thủ vào ít vị trí, tài nguyên và môi trường hơn.
+NIST SP 800-160 Vol. 2 Rev. 1 describes the strategic design principle "Reduce Attack Surfaces". It explains that a large surface is harder to protect and demands greater effort to monitor, analyze, and respond to. Narrowing the surface helps concentrate defensive resources on fewer locations, resources, and environments.
 
-NIST mô tả ba hướng giảm chính:
+NIST describes three main reduction directions:
 
-### Giảm phạm vi (extent)
+### Reducing extent
 
-Loại bỏ những điểm không cần thiết hoặc giảm số chức năng có thể bị lạm dụng. Ví dụ:
+Remove unnecessary points or reduce functions that can be abused. Examples:
 
-- Gỡ API, endpoint, cổng, giao thức và chức năng không còn được sử dụng.
-- Tắt dịch vụ mặc định, debug interface và tài khoản không cần thiết.
-- Giảm lượng mã thực thi và thành phần phụ thuộc.
-- Loại bỏ quyền, tài khoản, khóa và secret đã hết vòng đời.
-- Áp dụng least functionality và least privilege.
+- Remove unused APIs, endpoints, ports, protocols, and functions.
+- Disable default services, debug interfaces, and unneeded accounts.
+- Reduce executable code volume and dependent components.
+- Remove privileges, accounts, keys, and secrets past their lifecycle.
+- Apply least functionality and least privilege.
 
-### Giảm mức phơi lộ (exposure)
+### Reducing exposure
 
-Giữ điểm cần thiết nhưng giới hạn ai hoặc thành phần nào có thể tiếp cận. Ví dụ:
+Retain necessary points while restricting who or what can reach them. Examples:
 
-- Đặt dịch vụ quản trị sau VPN, bastion hoặc access gateway có kiểm soát.
-- Phân đoạn mạng và cô lập thành phần theo mức tin cậy.
-- Giới hạn API theo danh tính, audience, scope và nguồn gọi.
-- Tách chức năng không thiết yếu khỏi thành phần trọng yếu.
-- Dùng nhiều lớp bảo vệ tại các ranh giới quan trọng.
+- Place administrative services behind controlled VPNs, bastions, or access gateways.
+- Segment networks and isolate components by trust level.
+- Restrict APIs by identity, audience, scope, and calling source.
+- Separate non-essential functions from critical components.
+- Apply defense in depth at critical boundaries.
 
-### Giảm thời gian phơi lộ (duration)
+### Reducing duration of exposure
 
-Giảm khoảng thời gian một điểm hoặc tài nguyên có thể bị nhắm tới. Ví dụ:
+Shrink the time window during which a point or resource can be targeted. Examples:
 
-- Cấp quyền just-in-time và tự động thu hồi sau phiên làm việc.
-- Dùng credential, token và chứng thư có thời hạn ngắn phù hợp.
-- Chỉ bật giao diện bảo trì trong cửa sổ đã phê duyệt.
-- Dùng workload tạm thời và loại bỏ sau khi hoàn tất.
-- Tắt hoặc cô lập nhanh thành phần có dấu hiệu bị xâm phạm.
+- Grant just-in-time privileges and automatically revoke them after sessions.
+- Use appropriately short-lived credentials, tokens, and certificates.
+- Enable maintenance interfaces only during approved windows.
+- Use ephemeral workloads and destroy them upon completion.
+- Rapidly disable or isolate components showing signs of compromise.
 
-Ngoài giảm phạm vi, phơi lộ và thời gian, NIST cũng mô tả việc thay đổi hoặc làm gián đoạn bề mặt tấn công. Ví dụ, tái cấu hình thành phần, di chuyển điểm truy cập hoặc cô lập tạm thời có thể làm thay đổi đường tiếp cận của đối thủ. Các biện pháp này cần được thiết kế để không gây gián đoạn ngoài ý muốn cho người dùng và quy trình kinh doanh.
+Beyond reducing extent, exposure, and duration, NIST also describes shifting or disrupting the attack surface. For example, reconfiguring components, relocating access points, or temporarily isolating resources can alter an adversary's access paths. These measures must be designed to avoid unintended disruption to users and business processes.
 
-## 7. Liên hệ với NIST SP 800-53 Rev. 5
+## 7. Relationship to NIST SP 800-53 Rev. 5
 
-NIST SP 800-53 Rev. 5 có các kiểm soát liên quan trực tiếp tới attack surface:
+NIST SP 800-53 Rev. 5 includes controls directly tied to attack surfaces:
 
-| Kiểm soát | Nội dung liên quan | Cách áp dụng trong review |
+| Control | Relevant content | Application in reviews |
 |---|---|---|
-| SA-11(6) – Attack Surface Reviews | Yêu cầu nhà phát triển thực hiện đánh giá bề mặt tấn công | Rà soát thay đổi thiết kế và triển khai để tìm điểm tương tác mới và vector phát sinh |
-| SA-15(5) – Attack Surface Reduction | Yêu cầu giảm bề mặt tấn công theo ngưỡng do tổ chức xác định | Đặt mục tiêu đo lường cho điểm vào, mã thực thi, API và chức năng không cần thiết |
-| AC-6 – Least Privilege | Giới hạn quyền theo nhu cầu | Giảm số danh tính và quyền có thể tác động tới tài sản |
-| CM-7 – Least Functionality | Cấu hình hệ thống chỉ cung cấp chức năng cần thiết | Tắt dịch vụ, giao thức và tính năng không sử dụng |
-| SC-7 – Boundary Protection | Kiểm soát giao tiếp tại các giao diện và ranh giới | Phân đoạn, giới hạn luồng và bảo vệ điểm giao tiếp |
+| SA-11(6) – Attack Surface Reviews | Requires developers to perform attack surface reviews | Review design and deployment changes for new interaction points and emerging vectors |
+| SA-15(5) – Attack Surface Reduction | Requires reducing the attack surface to organization-defined thresholds | Set measurable targets for entry points, executable code, APIs, and unneeded functions |
+| AC-6 – Least Privilege | Limits privileges to operational needs | Reduce identities and permissions able to impact assets |
+| CM-7 – Least Functionality | Configures systems to provide only essential capabilities | Disable unused services, protocols, and features |
+| SC-7 – Boundary Protection | Controls communications at interfaces and boundaries | Segment, restrict flows, and protect communication points |
 
-SA-11(6) gắn attack surface review với thay đổi thiết kế và triển khai; SA-15(5) yêu cầu mục tiêu giảm bề mặt được tổ chức xác định. Đây là các điểm tham chiếu để xây dựng quy trình, không phải danh sách đầy đủ cho mọi kiến trúc. Tổ chức cần chọn và điều chỉnh kiểm soát theo hệ thống, nghĩa vụ và mô hình rủi ro của mình.
+SA-11(6) ties attack surface reviews to design and deployment changes; SA-15(5) requires organization-defined reduction targets. These are reference anchors for building processes, not a complete list for every architecture. Organizations must select and tailor controls to their systems, obligations, and risk models.
 
-## 8. Quy trình attack surface review
+## 8. Attack surface review workflow
 
-Một quy trình có thể vận hành theo các bước sau:
+A workflow can operate through these steps:
 
-1. **Xác định hệ thống quan tâm:** mô tả mục đích, chủ sở hữu, người dùng và ranh giới.
-2. **Thu thập kiến trúc:** lập sơ đồ thành phần, luồng dữ liệu, phụ thuộc và trust boundary.
-3. **Kiểm kê điểm tương tác:** thu thập giao diện, danh tính, dịch vụ, quy trình, thiết bị và bên thứ ba.
-4. **Xác minh khả năng tiếp cận:** xác định ai hoặc thành phần nào có thể chạm tới từng điểm và từ đâu.
-5. **Phân tích tác động:** liên kết điểm với dữ liệu, chức năng, quyền và tài sản quan trọng.
-6. **Phân tích đường tấn công:** tìm chuỗi bước có thể đưa đối thủ tới mục tiêu có giá trị.
-7. **Chọn biện pháp:** giảm phạm vi, phơi lộ hoặc thời gian; gán owner và thời hạn.
-8. **Kiểm thử sau thay đổi:** xác minh điểm đã bị loại bỏ, giới hạn hoặc bảo vệ đúng cách.
-9. **Cập nhật baseline:** lưu trạng thái mới và đưa thay đổi tiếp theo vào quy trình review.
+1. **Define system of interest:** describe purpose, owners, users, and boundaries.
+2. **Collect architecture:** diagram components, data flows, dependencies, and trust boundaries.
+3. **Inventory interaction points:** collect interfaces, identities, services, processes, devices, and third parties.
+4. **Verify reachability:** determine who or what can reach each point and from where.
+5. **Analyze impact:** link points to data, functions, privileges, and critical assets.
+6. **Analyze attack paths:** find step sequences that can lead an adversary to high-value targets.
+7. **Select controls:** reduce extent, exposure, or duration; assign owners and deadlines.
+8. **Verify post-change:** test to confirm points are removed, restricted, or properly protected.
+9. **Update baseline:** save the new state and feed future changes into the review workflow.
 
 ```mermaid
 flowchart TD
-    A[Chọn hệ thống và xác định boundary] --> B[Thu thập kiến trúc và luồng dữ liệu]
-    B --> C[Kiểm kê điểm tương tác]
-    C --> D[Xác minh khả năng tiếp cận và quyền]
-    D --> E[Phân tích tác động và attack path]
-    E --> F[Chọn biện pháp giảm extent, exposure hoặc duration]
-    F --> G[Triển khai thay đổi có kiểm soát]
-    G --> H[Kiểm thử và xác minh]
-    H --> I[Cập nhật baseline và review định kỳ]
+    A[Select system and define boundaries] --> B[Collect architecture and data flows]
+    B --> C[Inventory interaction points]
+    C --> D[Verify reachability and permissions]
+    D --> E[Analyze impact and attack paths]
+    E --> F[Select controls to reduce extent, exposure, or duration]
+    F --> G[Implement controlled changes]
+    G --> H[Test and verify]
+    H --> I[Update baseline and periodic review]
 ```
 
-Review không chỉ thực hiện một lần trước khi go-live. Mỗi thay đổi có thể thêm API, quyền, dịch vụ, dependency hoặc quan hệ tin cậy mới. Cần kích hoạt review khi thêm thành phần Internet-facing, thay đổi federation, mở cổng, tạo tài khoản dịch vụ, thêm nhà cung cấp, thay đổi pipeline hoặc di chuyển dữ liệu.
+Reviews are not a one-time pre-go-live event. Every change can introduce new APIs, privileges, services, dependencies, or trust relationships. Trigger reviews when adding Internet-facing components, altering federation, opening ports, creating service accounts, onboarding vendors, modifying pipelines, or migrating data.
 
-## 9. Ví dụ: một API nội bộ tạo ra đường tấn công
+## 9. Example: an internal API creating an attack path
 
-Một ứng dụng quản lý đơn hàng có API nội bộ chỉ được gọi từ mạng doanh nghiệp. Đội thiết kế ban đầu cho rằng API không thuộc bề mặt Internet-facing. Tuy nhiên, một workload trong cloud có thể gọi API qua kết nối peering; workload này dùng role có quyền rộng và có thể bị khai thác từ một endpoint công khai khác.
+An order management application has an internal API callable only from the corporate network. The design team initially assumed the API lay outside the Internet-facing surface. However, a cloud workload can reach the API across a peering connection; that workload uses an overly broad role and can be exploited via another public endpoint.
 
-Khi xác định boundary ở cấp ứng dụng, API là điểm tương tác giữa hai thành phần. Khi mở rộng phạm vi sang môi trường cloud, kết nối peering, danh tính workload và endpoint công khai trở thành các điểm liên quan trong cùng đường tấn công. Đối thủ có thể khai thác endpoint, chiếm workload, dùng role quá rộng rồi gọi API nội bộ.
+When defining the boundary at the application level, the API is an interaction point between two components. When expanding scope to the cloud environment, the peering link, workload identity, and public endpoint become linked points along the same attack path. An adversary could exploit the endpoint, compromise the workload, leverage the overly broad role, and then call the internal API.
 
-Các biện pháp giảm bề mặt có thể gồm giới hạn quyền workload, ràng buộc API theo danh tính và audience, phân đoạn mạng, loại bỏ quyền không cần thiết và tăng giám sát luồng gọi. Sau thay đổi, kiểm tra từ các nguồn gọi hợp lệ và không hợp lệ để xác nhận API chỉ chấp nhận đúng danh tính và scope được phép.
+Surface reduction measures may include restricting workload privileges, binding the API by identity and audience, segmenting networks, removing unnecessary permissions, and increasing call-flow monitoring. Post-change, verify from both authorized and unauthorized callers to confirm the API accepts only intended identities and scopes.
 
-Ví dụ này cho thấy một điểm có thể không công khai nhưng vẫn có thể tiếp cận qua đường đi ngang. Bề mặt tấn công phải được xem xét trong bối cảnh hệ thống và các phụ thuộc thực tế.
+This example shows a point need not be public to be reachable via lateral movement. The attack surface must be examined within real system contexts and dependencies.
 
-## 10. Đo lường và bằng chứng
+## 10. Measurement and evidence
 
-Không có một con số duy nhất đại diện đầy đủ cho attack surface. Có thể theo dõi nhiều chỉ số cùng lúc:
+No single number fully represents an attack surface. Track multiple metrics concurrently:
 
-- Số điểm Internet-facing và số điểm quản trị công khai.
-- Số API, cổng, giao thức và chức năng không có owner hoặc mục đích rõ ràng.
-- Số tài khoản đặc quyền, tài khoản máy và credential dài hạn.
-- Số luồng dữ liệu hoặc kết nối vượt ranh giới tin cậy chưa được phê duyệt.
-- Số thành phần và dependency không còn được hỗ trợ hoặc không còn sử dụng.
-- Số điểm mới phát sinh sau mỗi đợt triển khai và tỷ lệ được review trước go-live.
-- Thời gian từ khi phát hiện điểm không cần thiết đến khi loại bỏ hoặc giới hạn.
-- Số đường tấn công tới tài sản trọng yếu trước và sau biện pháp giảm thiểu.
+- Count of Internet-facing points and publicly exposed administrative points.
+- Count of APIs, ports, protocols, and functions lacking clear owners or purposes.
+- Count of privileged accounts, machine accounts, and long-lived credentials.
+- Count of data flows or connections crossing trust boundaries without approval.
+- Count of unsupported or unused components and dependencies.
+- Count of new points introduced per deployment and percentage reviewed prior to go-live.
+- Time from detecting an unneeded point to removing or restricting it.
+- Count of attack paths to critical assets before and after reduction measures.
 
-Chỉ số phải có định nghĩa, nguồn dữ liệu, phạm vi, thời điểm đo và người chịu trách nhiệm. Đếm số cổng hoặc endpoint có thể giúp theo dõi xu hướng nhưng không tự phản ánh mức rủi ro. Một thay đổi có thể làm giảm số lượng điểm nhưng lại tăng quyền hoặc kết nối tại điểm còn lại.
+Metrics must carry definitions, data sources, scope, measurement timestamps, and owners. Counting ports or endpoints tracks trends but does not inherently reflect risk. A change might decrease point counts while increasing privileges or connectivity on remaining points.
 
-Bằng chứng review nên gồm sơ đồ kiến trúc, inventory, danh sách điểm tương tác, luồng dữ liệu, ranh giới tin cậy, giả định, đường tấn công, quyết định xử lý, ticket thay đổi và kết quả kiểm thử sau thay đổi. Giữ phiên bản để có thể so sánh giữa các lần review.
+Review evidence should include architecture diagrams, inventories, interaction point lists, data flows, trust boundaries, assumptions, attack paths, remediation decisions, change tickets, and post-change test results. Maintain versions to compare across reviews.
 
-## 11. Sai lầm thường gặp
+## 11. Common mistakes
 
-**Đồng nhất attack surface với tài sản Internet-facing.** Phơi lộ nội bộ, đường đi ngang, môi trường phát triển và chuỗi cung ứng cũng có thể nằm trong phạm vi.
+**Equating attack surface with Internet-facing assets.** Internal exposures, lateral movement paths, development environments, and supply chains may also belong in scope.
 
-**Chỉ đếm lỗ hổng.** Điểm tương tác có thể tồn tại trước khi có lỗ hổng được biết đến. Cần kiểm kê giao diện, quyền, luồng dữ liệu và quan hệ tin cậy.
+**Counting only vulnerabilities.** Interaction points exist prior to known vulnerabilities. Inventory interfaces, permissions, data flows, and trust relationships.
 
-**Không xác định system boundary.** Nếu phạm vi không rõ, nhóm review có thể bỏ qua dịch vụ phụ thuộc hoặc đưa vào các thành phần không liên quan mà không có tiêu chí.
+**Failing to define system boundaries.** Without clear scope, review teams may omit dependent services or include unrelated components without criteria.
 
-**Chỉ loại bỏ điểm mà không kiểm tra tác động.** Xóa API hoặc cổng có thể làm gián đoạn client hợp lệ. Xác định owner và phụ thuộc trước khi thay đổi.
+**Removing points without checking impact.** Deleting an API or port can disrupt legitimate clients. Verify owners and dependencies before changing anything.
 
-**Coi biện pháp giảm exposure là loại bỏ lỗ hổng.** Phân đoạn hoặc firewall có thể giảm khả năng tiếp cận, nhưng điểm yếu vẫn tồn tại. Ghi nhận cả trạng thái lỗ hổng và biện pháp bù đắp.
+**Treating exposure reduction as vulnerability elimination.** Segmentation or firewalls reduce reachability, yet the underlying weakness remains. Record both vulnerability state and compensating controls.
 
-**Không cập nhật sau thay đổi.** Kiến trúc, quyền và nhà cung cấp thay đổi liên tục. Baseline cũ nhanh chóng mất giá trị nếu không được duy trì.
+**Failing to update after changes.** Architectures, permissions, and vendors evolve continuously. Stale baselines rapidly lose value if unmaintained.
 
-## 12. Checklist review
+## 12. Review checklist
 
-- [ ] Mục đích hệ thống, system boundary và environment đã được mô tả.
-- [ ] Thành phần, người dùng, dịch vụ phụ thuộc và nhà cung cấp đã được kiểm kê.
-- [ ] Các điểm tương tác mạng, ứng dụng, API, danh tính, dữ liệu, vật lý và quy trình đã được xem xét.
-- [ ] Ranh giới tin cậy và luồng dữ liệu đã được lập sơ đồ.
-- [ ] Phơi lộ nội bộ, lateral movement, development, operations và maintenance đã được xem xét.
-- [ ] Chủ sở hữu và mục đích của từng điểm quan trọng đã được xác định.
-- [ ] Đường tấn công tới tài sản trọng yếu đã được phân tích.
-- [ ] Biện pháp giảm extent, exposure hoặc duration có owner và tiêu chí xác minh.
-- [ ] Thay đổi đã được kiểm thử để xác nhận điểm bị loại bỏ hoặc giới hạn đúng cách.
-- [ ] Baseline, bằng chứng và trigger cho lần review tiếp theo đã được cập nhật.
+- [ ] System purpose, system boundary, and environments are described.
+- [ ] Components, users, dependent services, and vendors are inventoried.
+- [ ] Network, application, API, identity, data, physical, and process interaction points are examined.
+- [ ] Trust boundaries and data flows are diagrammed.
+- [ ] Internal exposures, lateral movement, development, operations, and maintenance are reviewed.
+- [ ] Owners and purposes of key points are identified.
+- [ ] Attack paths to critical assets are analyzed.
+- [ ] Extent, exposure, or duration reduction measures have owners and verification criteria.
+- [ ] Changes are tested to confirm points are properly removed or restricted.
+- [ ] Baselines, evidence, and triggers for the next review are updated.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nền tảng thương mại điện tử gồm website công khai, API mobile, dịch vụ xử lý đơn hàng, database, cổng quản trị cloud, pipeline CI/CD và nhà cung cấp email. Nhân viên hỗ trợ có thể yêu cầu reset tài khoản khách hàng qua help desk. Một workload xử lý đơn hàng dùng role cloud có quyền đọc nhiều bucket.
+An e-commerce platform includes a public website, mobile API, order processing service, database, cloud management portal, CI/CD pipeline, and email provider. Support staff can request customer account resets via a help desk. An order processing workload uses a cloud role with read permissions across multiple buckets.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. Xác định system boundary nếu review website và API như một hệ thống; sau đó mở rộng sang môi trường cloud và quy trình hỗ trợ.
-2. Liệt kê điểm tương tác theo các nhóm mạng, ứng dụng/API, danh tính, dữ liệu, phát triển, con người và nhà cung cấp.
-3. Vẽ ít nhất hai attack path có thể dẫn tới dữ liệu khách hàng hoặc quyền quản trị.
-4. Chọn biện pháp giảm phạm vi, phơi lộ và thời gian phơi lộ; giải thích tác động vận hành.
-5. Xác định kiểm thử và bằng chứng cần thu thập để xác minh hiệu quả.
-6. Đề xuất trigger khiến attack surface review phải chạy lại sau thay đổi.
+1. Define the system boundary if reviewing the website and API as one system; then expand to the cloud environment and support processes.
+2. List interaction points across network, application/API, identity, data, development, people, and vendor categories.
+3. Draw at least two attack paths that could reach customer data or administrative privileges.
+4. Select measures to reduce extent, exposure, and duration of exposure; explain operational impact.
+5. Identify tests and evidence to collect to verify effectiveness.
+6. Propose triggers requiring the attack surface review to re-run after changes.
 
-Kết quả cần nêu rõ giả định và phụ thuộc ngoài phạm vi. Nếu một điểm chưa xác định được owner hoặc quyền truy cập, ghi thành khoảng trống cần xác minh thay vì bỏ qua.
+Output must explicitly state assumptions and out-of-scope dependencies. If a point lacks an identified owner or access permissions, log it as a verification gap rather than skipping it.
 
-## Tài liệu tham khảo
+## References
 
-1. [NIST CSRC Glossary – attack surface](https://csrc.nist.gov/glossary/term/attack_surface). Glossary tổng hợp các định nghĩa từ nhiều ấn phẩm; cần đọc định nghĩa trong ngữ cảnh tài liệu nguồn.
-2. [NIST SP 800-160 Vol. 2 Rev. 1 – Developing Cyber-Resilient Systems](https://doi.org/10.6028/NIST.SP.800-160v2r1), đặc biệt nguyên tắc D.5.1.3 “Reduce Attack Surfaces” và Table D-8 về các chiến lược giảm bề mặt.
-3. [NIST SP 800-53 Rev. 5 – Security and Privacy Controls for Information Systems and Organizations](https://doi.org/10.6028/NIST.SP.800-53r5), đặc biệt SA-11(6) “Attack Surface Reviews” và SA-15(5) “Attack Surface Reduction”.
+1. [NIST CSRC Glossary – attack surface](https://csrc.nist.gov/glossary/term/attack_surface). The glossary compiles definitions across publications; read definitions in the context of their source documents.
+2. [NIST SP 800-160 Vol. 2 Rev. 1 – Developing Cyber-Resilient Systems](https://doi.org/10.6028/NIST.SP.800-160v2r1), specifically principle D.5.1.3 "Reduce Attack Surfaces" and Table D-8 on surface reduction strategies.
+3. [NIST SP 800-53 Rev. 5 – Security and Privacy Controls for Information Systems and Organizations](https://doi.org/10.6028/NIST.SP.800-53r5), specifically SA-11(6) "Attack Surface Reviews" and SA-15(5) "Attack Surface Reduction".
 
-## Kết luận
+## Conclusion
 
-Theo NIST, bề mặt tấn công là tập hợp các điểm trên ranh giới hệ thống, thành phần hoặc môi trường mà đối thủ có thể tìm cách xâm nhập, gây tác động hoặc lấy dữ liệu. Cần xác định boundary rõ ràng, kiểm kê cả điểm bên ngoài lẫn bên trong, xem xét con người, quy trình và chuỗi cung ứng, rồi giảm phạm vi, mức phơi lộ và thời gian phơi lộ. Attack surface review phải đi cùng thay đổi kiến trúc và vòng đời vận hành để baseline luôn phản ánh hệ thống thực tế.
+According to NIST, the attack surface is the set of points on the boundary of a system, element, or environment where an adversary can try to enter, cause an effect, or extract data. Clear boundaries must be defined, both external and internal points must be inventoried, people, processes, and supply chains must be considered, and extent, exposure, and duration of exposure must be reduced. Attack surface reviews must accompany architectural changes and operational lifecycles so baselines always reflect the actual system.

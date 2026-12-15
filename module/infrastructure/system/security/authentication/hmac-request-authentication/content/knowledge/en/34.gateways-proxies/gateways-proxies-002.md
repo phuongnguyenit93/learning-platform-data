@@ -1,18 +1,18 @@
-# HMAC tại service khi request đi qua gateway và proxy
+# HMAC at the Service When Requests Pass Through Gateways and Proxies
 
-## 1. Vì sao đặt bước xác minh HMAC ở service?
+## 1. Why Place the HMAC Verification Step at the Service?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client ký HTTP request bằng **HMAC với shared secret** và một **canonical request** đã được thỏa thuận. Thông điệp được ký có thể bao gồm phương thức HTTP, URI, một tập header và/hoặc digest của body. Server phải xác minh chữ ký, kiểm tra timestamp/nonce để chống replay, xử lý key rotation và quyết định phân quyền **sau khi** xác thực danh tính.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, a client signs an HTTP request using **HMAC with a shared secret** and an agreed **canonical request**. The signed message may include the HTTP method, URI, a set of headers, and/or the body digest. The server must verify the signature, check the timestamp/nonce to prevent replay attacks, handle key rotation, and make authorization decisions **after** authenticating the identity.
 
-Chương **Gateway và proxy** xem xét một vấn đề rất thực tế: request đi qua một hoặc nhiều lớp trung gian trước khi đến ứng dụng Java. Bài **HMAC tại service** giải thích cách service tự kiểm tra chữ ký HMAC ở điểm cuối của đường truyền HTTP, trong khi gateway vẫn làm những việc như định tuyến, TLS termination, rate limiting, quan sát lưu lượng và cân bằng tải.
+The **Gateways and Proxies** chapter examines a very practical problem: requests pass through one or more intermediary layers before reaching the Java application. The **HMAC at the service** lesson explains how a service verifies the HMAC signature itself at the endpoint of the HTTP path, while the gateway still handles tasks such as routing, TLS termination, rate limiting, traffic observability, and load balancing.
 
-Ví dụ một đối tác gọi:
+For example, a partner calls:
 
 ~~~http
 POST /public/v1/payments?source=partner HTTP/1.1
 Host: api.example.test
 Content-Type: application/json
-X-Key-Id: merchant-a-key-7
+X-Key-Id: merchant-a-k7
 X-Timestamp: 2026-11-28T03:20:00Z
 X-Nonce: 377eb9ab-a711-4ec2-b4a4-19b9dfd2f6a1
 X-Signature: <base64-hmac-sha256>
@@ -20,79 +20,79 @@ X-Signature: <base64-hmac-sha256>
 {"amount":125000,"currency":"VND"}
 ~~~
 
-Gateway chuyển request vào service, có thể với URI nội bộ là `/payments`. Nếu service dùng URI nội bộ để tạo canonical request trong khi client đã ký `/public/v1/payments`, việc kiểm tra chữ ký sẽ thất bại dù client có secret đúng. Nguy hiểm hơn, nếu service tin bừa một header như `X-Original-URI` do người gọi tự gửi, kẻ tấn công có thể làm lệch dữ liệu được xác minh với tài nguyên thực tế bị gọi.
+The gateway forwards the request to the service, possibly with an internal URI such as `/payments`. If the service uses the internal URI to construct the canonical request while the client signed `/public/v1/payments`, signature verification will fail even if the client holds the correct secret. More dangerously, if the service blindly trusts a header like `X-Original-URI` supplied by the caller, an attacker can decouple the verified data from the actual resource being invoked.
 
-**Mục tiêu học tập** là thiết kế hợp đồng ký và ranh giới tin cậy để service kiểm tra chính xác **request mà client đã ký**, ràng buộc nó với hành động thực tế mà service sẽ thực hiện, không tin dữ liệu từ proxy thiếu xác thực và không cho request không hợp lệ chạy nghiệp vụ.
+**The learning objective** is to design the signing contract and trust boundaries so that the service verifies the exact **request signed by the client**, binds it to the actual action the service will execute, does not trust data from unauthenticated proxies, and prevents invalid requests from executing business logic.
 
-## 2. Vị trí xác minh trong kiến trúc
+## 2. Verification Placement in the Architecture
 
 ~~~mermaid
 flowchart LR
-    C[Client / đối tác] -->|HTTPS + HMAC| G[Gateway]
-    G -->|Kênh nội bộ bảo vệ| P[Reverse proxy / service mesh]
-    P -->|Request đã định tuyến| S[Payment service]
+    C[Client / Partner] -->|HTTPS + HMAC| G[Gateway]
+    G -->|Protected internal channel| P[Reverse proxy / service mesh]
+    P -->|Routed request| S[Payment service]
     S --> V{HMAC + timestamp + nonce}
-    V -- Không hợp lệ --> X[401 / 503; dừng xử lý]
-    V -- Hợp lệ --> A{Có quyền?}
-    A -- Không --> F[403]
-    A -- Có --> B[Controller + nghiệp vụ]
+    V -- Invalid --> X[401 / 503; stop processing]
+    V -- Valid --> A{Authorized?}
+    A -- No --> F[403]
+    A -- Yes --> B[Controller + business logic]
 ~~~
 
-**Xác minh HMAC tại service** nghĩa là chính service quyết định request có chứng thực hợp lệ hay không. Gateway có thể chặn kết nối nguy hiểm hoặc giới hạn request, nhưng service phải có đầy đủ dữ liệu đáng tin cậy để xác minh phần được ký. Cần phân biệt ba hướng thiết kế:
+**HMAC verification at the service** means the service itself decides whether a request has valid authentication proof. The gateway may block dangerous connections or rate-limit requests, but the service must have complete, trustworthy data to verify the signed components. Three architectural approaches must be distinguished:
 
-| Hướng | Nơi xác minh chữ ký | Đặc điểm |
+| Approach | Where signature is verified | Characteristics |
 |---|---|---|
-| HMAC tại service | Service đích | Secret và quyết định xác thực ở service; gateway phải giữ hoặc chuyển giao an toàn dữ liệu được ký |
-| HMAC tại gateway | Gateway | Gateway xác thực một lần, sau đó chuyển **assertion danh tính được bảo vệ** tới service; service phải tin cậy được assertion và vẫn kiểm tra phân quyền |
-| Xác minh ở cả hai tầng | Gateway và service | Có thể tăng kiểm soát ở nhiều biên, nhưng phải thống nhất canonical contract và quản lý secret/trust; thêm độ trễ và độ phức tạp |
+| HMAC at the service | Destination service | Secrets and authentication decisions reside at the service; the gateway must preserve or securely transfer the signed data |
+| HMAC at the gateway | Gateway | The gateway authenticates once, then forwards a **protected identity assertion** to the service; the service must trust the assertion and still check authorization |
+| Verification at both layers | Gateway and service | Can increase control across multiple boundaries, but requires aligning canonical contracts and secret/trust management; adds latency and complexity |
 
-Không có lựa chọn phù hợp cho mọi hệ thống. Bài này chỉ đi sâu vào **hướng thứ nhất**. Đặt HMAC tại service thường hữu ích khi service quản lý riêng khóa của đối tác, cần chính nó kiểm tra chữ ký trước khi thực hiện nghiệp vụ hoặc gateway chỉ chịu trách nhiệm định tuyến mà không được phép truy cập secret.
+No single option fits every system. This lesson focuses in depth on the **first approach**. Placing HMAC at the service is often useful when the service manages partner keys independently, needs to verify signatures itself before executing business logic, or when the gateway is responsible only for routing and is not permitted to access secrets.
 
-Tuy nhiên, vị trí xác minh là một **quyết định kiến trúc**, không tự tạo bảo đảm end-to-end. Nếu gateway sửa byte body trước khi giao cho service, service có thể thiếu thông tin để kiểm tra chữ ký gốc. Nếu proxy gửi metadata không được xác thực, service có thể bị đánh lừa về URI client đã gọi.
+However, verification placement is an **architectural decision** that does not automatically create end-to-end guarantees. If the gateway modifies body bytes before delivering them to the service, the service may lack the data needed to verify the original signature. If a proxy sends unauthenticated metadata, the service may be misled about the URI the client called.
 
-## 3. Phân chia trách nhiệm giữa gateway và service
+## 3. Division of Responsibilities Between Gateway and Service
 
-| Trách nhiệm | Gateway / proxy | Service |
+| Responsibility | Gateway / proxy | Service |
 |---|---|---|
-| TLS ngoài Internet, giới hạn kết nối, chống lưu lượng bất thường | Thường xử lý tại biên | Chỉ nhận traffic từ đường đi được bảo vệ |
-| Route public sang route nội bộ | Thực hiện và ghi nhận mapping | Biết route nội bộ nào ứng với tài nguyên client được phép ký |
-| Chuyển tiếp method, path/query, headers, body | Không làm sai hợp đồng ký; bảo vệ metadata chuyển tiếp | Đọc đúng representation đã được ký |
-| Shared secret / key rotation | Không cần giữ secret trong mô hình service verify | Lookup key theo key ID, hiệu lực, phạm vi client/tenant |
-| HMAC signature | Có thể precheck hình thức; không có quyền tự chứng thực nếu không được giao | Tính HMAC kỳ vọng và so sánh |
-| Timestamp, nonce và replay | Có thể hỗ trợ rate limit | Xác minh thời gian, claim nonce nguyên tử trước nghiệp vụ |
-| Authentication | Không được tự gán client ID dựa trên header do khách gửi | Tạo principal từ key đã xác thực |
-| Authorization | Chặn thô theo policy ở biên nếu cần | Kiểm tra authority, tenant và quyền với resource |
-| Audit và response | Gắn request ID tin cậy, quan sát lỗi ở biên | Ghi nhận kết quả xác thực/phân quyền và gửi status phù hợp |
+| Internet-facing TLS, connection limits, anomalous traffic protection | Usually handled at the edge | Accepts traffic only from protected paths |
+| Mapping public routes to internal routes | Performs and records the mapping | Knows which internal route corresponds to the resource the client is permitted to sign |
+| Forwarding method, path/query, headers, body | Must not break the signing contract; protects forwarded metadata | Reads the exact signed representation |
+| Shared secret / key rotation | Does not need to hold secrets in the service-verify model | Looks up keys by key ID, validity, and client/tenant scope |
+| HMAC signature | May perform syntactic prechecks; has no authority to self-authenticate unless delegated | Computes the expected HMAC and compares |
+| Timestamp, nonce, and replay | May assist with rate limiting | Verifies time and atomically claims the nonce before business logic |
+| Authentication | Must not assign a client ID based on caller-supplied headers | Builds the principal from the verified key |
+| Authorization | Coarse-grained edge blocking if needed | Checks authorities, tenant, and resource permissions |
+| Audit and response | Attaches trusted request ID, observes edge errors | Records authentication/authorization outcomes and sends appropriate status |
 
-Một client gửi `X-Key-Id: merchant-a-key-7` mới chỉ **khai báo key muốn dùng**. Chỉ sau khi service kiểm tra HMAC bằng key tương ứng, identity mới có giá trị chứng thực. `X-Forwarded-For`, IP ở gateway hay header `X-Client-Id` không thể thay thế bước này.
+A client sending `X-Key-Id: merchant-a-key-7` is only **declaring which key it intends to use**. Only after the service verifies the HMAC using the corresponding key does the identity carry authentication proof. `X-Forwarded-For`, the gateway IP, or an `X-Client-Id` header cannot replace this step.
 
-## 4. Ký “request bên ngoài” hay “request bên trong”?
+## 4. Sign the "External Request" or the "Internal Request"?
 
-Đây là quyết định quan trọng nhất khi HMAC nằm ở service đích.
+This is the most critical decision when HMAC resides at the destination service.
 
-### 4.1. Hai URI có thể khác nhau
+### 4.1. Two URIs Can Differ
 
-Ví dụ:
+For example:
 
 ~~~text
-Client thấy:  POST https://api.example.test/public/v1/payments?source=partner
-Gateway:     rewrite /public/v1/payments  ->  /payments
-Service thấy: POST http://payment-service:8080/payments?source=partner
+Client sees:  POST https://api.example.test/public/v1/payments?source=partner
+Gateway:      rewrite /public/v1/payments  ->  /payments
+Service sees: POST http://payment-service:8080/payments?source=partner
 ~~~
 
-Nếu hợp đồng ký bao gồm public raw path `/public/v1/payments` thì service không được tự thay bằng `/payments` rồi tính HMAC; hai bên sẽ dùng canonical string khác nhau.
+If the signing contract includes the public raw path `/public/v1/payments`, the service must not substitute `/payments` when computing HMAC; both sides would use different canonical strings.
 
-Có ba mô hình khả thi:
+Three viable models exist:
 
-1. **Giữ nguyên representation được ký.** Gateway chuyển path/query và body dưới dạng mà service có thể quan sát tương đương với client; service canonicalize trên chính representation đó.
-2. **Chuyển metadata gốc có xác thực.** Gateway rewrite để route nhưng truyền public target trong metadata nội bộ được bảo vệ. Service chỉ sử dụng metadata sau khi nhận diện gateway đáng tin cậy và đối chiếu public target với route nội bộ đã cho phép.
-3. **Ký logical resource độc lập với route vật lý.** Hợp đồng ký một định danh logic ổn định, chẳng hạn resource ID hay canonical endpoint ID; service và gateway đều phải ánh xạ định danh này tới duy nhất một thao tác. Không cho client tự chọn một logical route rồi tác động lên endpoint khác.
+1. **Preserve the signed representation.** The gateway forwards the path/query and body in a form the service can observe identically to the client; the service canonicalizes over that exact representation.
+2. **Transfer authenticated original metadata.** The gateway rewrites for routing but passes the public target in protected internal metadata. The service uses the metadata only after identifying the trusted gateway and verifying the public target against allowed internal routes.
+3. **Sign a logical resource independent of physical routes.** The contract signs a stable logical identifier, such as a resource ID or canonical endpoint ID; both the service and gateway must map this identifier to a single operation. Do not allow the client to pick one logical route and affect a different endpoint.
 
-**Không tự lấy `X-Original-URI` hoặc `X-Forwarded-Prefix` làm sự thật.** Các header này có thể do client Internet gửi hoặc do nhiều hop nối/chồng giá trị. Nếu cần chuyển public target, phải làm rõ ai được quyền phát hành metadata, ai được quyền thay đổi nó và service xác minh metadata thế nào.
+**Do not blindly treat `X-Original-URI` or `X-Forwarded-Prefix` as truth.** These headers can be sent by an Internet client or concatenated/overlaid across multiple hops. If the public target must be transferred, specify who is authorized to issue the metadata, who may modify it, and how the service verifies it.
 
-### 4.2. Mẫu chuyển giao metadata đáng tin cậy
+### 4.2. Pattern for Transferring Trusted Metadata
 
-Ví dụ môi trường cho phép gateway đưa tới service các header nội bộ:
+Suppose an environment allows the gateway to pass internal headers to the service:
 
 ~~~text
 X-Internal-Original-Method: POST
@@ -100,34 +100,34 @@ X-Internal-Original-Target: /public/v1/payments?source=partner
 X-Internal-Route-Id: payments.create.v1
 ~~~
 
-**Các header trên là quy ước minh họa của một hệ thống**, không phải chuẩn chung. Chỉ được tin khi thỏa **đồng thời** các điều kiện:
+**These headers are an illustrative convention of a single system**, not a universal standard. They may be trusted only when **all** of the following conditions hold simultaneously:
 
-- Ingress **xóa hoặc ghi đè** mọi header cùng tên đến từ client không tin cậy; không giữ giá trị cũ hoặc nối nhiều bản.
-- Service chỉ cho phép kết nối từ gateway/proxy đã xác thực, ví dụ mTLS với workload identity và network policy; không có đường gọi trực tiếp từ Internet hoặc từ workload không được ủy quyền.
-- Từng hop trung gian được tin cậy hoặc metadata được bảo vệ bằng cơ chế xác minh tính toàn vẹn/nguồn phát riêng. Một hop không đáng tin cậy có thể sửa header sau ingress.
-- Service kiểm tra **mapping hợp lệ** từ public method/target/route ID sang endpoint nội bộ đang xử lý. Metadata nói `payments.create.v1` không được phép thực thi `payments.refund.v1`.
-- Service vẫn kiểm tra **chữ ký HMAC gốc từ client** trên đúng canonical request được thỏa thuận. Việc gateway gửi metadata không làm nó trở thành bằng chứng danh tính của đối tác.
+- The ingress **strips or overwrites** any headers with the same names arriving from untrusted clients; it does not keep old values or append multiple entries.
+- The service accepts connections only from authenticated gateways/proxies, such as via mTLS with workload identity and network policy; there is no direct call path from the Internet or from unauthorized workloads.
+- Every intermediate hop is trusted, or the metadata is protected by a dedicated integrity/provenance verification mechanism. An untrusted hop could alter headers after ingress.
+- The service checks a **valid mapping** from the public method/target/route ID to the internal endpoint being executed. Metadata claiming `payments.create.v1` must not be allowed to execute `payments.refund.v1`.
+- The service still verifies the **original client HMAC signature** over the agreed canonical request. Having the gateway send metadata does not make that metadata proof of the partner's identity.
 
-Nếu không thể bảo đảm chuỗi điều kiện trên, ưu tiên thiết kế không cần tin forwarded header, hoặc dùng một assertion được gateway ký riêng để service xác minh. **Chữ ký của gateway và HMAC của client là hai lớp với hai danh tính/trust khác nhau.**
+If this chain of conditions cannot be guaranteed, prefer a design that does not rely on trusting forwarded headers, or use an assertion signed separately by the gateway for the service to verify. **The gateway's signature and the client's HMAC are two layers with two distinct identities and trust models.**
 
-### 4.3. Mapping phải ràng buộc với thao tác nghiệp vụ
+### 4.3. Mapping Must Bind to the Business Operation
 
-Giả sử client ký public route `POST /public/v1/payments`. Gateway vô tình map sang `POST /internal/refunds`. Nếu service chỉ kiểm tra chữ ký public route mà không đối chiếu route mapping, một chữ ký hợp lệ có thể bị áp vào thao tác khác.
+Suppose a client signs the public route `POST /public/v1/payments`. The gateway accidentally maps it to `POST /internal/refunds`. If the service verifies only the public route signature without cross-checking the route mapping, a valid signature could be applied to a different operation.
 
-Service nên kiểm tra một invariant:
+The service should enforce an invariant:
 
 ~~~text
 signedMethod + signedPublicTarget
-        phải ánh xạ tới
+        must map to
 actualInternalMethod + actualRouteId
-        theo cấu hình server đã kiểm soát.
+        according to server-controlled configuration.
 ~~~
 
-Ví dụ một route ID cố định được gắn khi routing, sau đó service so sánh với endpoint handler và hợp đồng URI đã được khai báo. Không dựng identity/resource từ header không đáng tin rồi mặc nhiên coi là quyền của client.
+For example, a fixed route ID is attached during routing, and the service then compares it against the endpoint handler and the declared URI contract. Do not construct identity or resources from untrusted headers and assume they represent the client's authority.
 
-## 5. Hợp đồng canonical request ổn định xuyên proxy
+## 5. A Proxy-Stable Canonical Request Contract
 
-Để minh họa, giả sử HMAC-V1 ký các thành phần sau:
+For illustration, suppose HMAC-V1 signs the following components:
 
 ~~~text
 HMAC-V1
@@ -140,7 +140,7 @@ HMAC-V1
 <LOWERCASE_HEX_SHA256_OF_RAW_BODY_BYTES>
 ~~~
 
-Với request đầu bài, canonical string ví dụ:
+For the opening request, an example canonical string is:
 
 ~~~text
 HMAC-V1
@@ -150,10 +150,10 @@ source=partner
 merchant-a-key-7
 2026-11-28T03:20:00Z
 377eb9ab-a711-4ec2-b4a4-19b9dfd2f6a1
-<sha256-hex-64-ky-tu-cua-byte-body>
+<64-char-hex-sha256-of-body-bytes>
 ~~~
 
-Sau đó tính:
+Then compute:
 
 ~~~text
 expected = HMAC-SHA256(secret(keyId), UTF8(canonical))
@@ -161,44 +161,44 @@ received = strictBase64Decode(X-Signature)
 valid = constantTimeCompare(expected, received)
 ~~~
 
-Đây chỉ là **hợp đồng minh họa**. Hợp đồng thực tế phải chỉ rõ thuật toán, encoding, version, cách chuẩn hóa từng trường, bytes nào được ký và thứ tự dòng. Để chống nhập nhằng do xuống dòng hoặc ký tự điều khiển, cần giới hạn hợp lệ của header/URI và độ dài từng trường, hoặc dùng định dạng canonical có length-prefix rõ ràng.
+This is only an **illustrative contract**. A real contract must specify the algorithm, encoding, version, normalization rules for each field, which bytes are signed, and line ordering. To prevent ambiguity caused by newlines or control characters, restrict valid header/URI characters and per-field lengths, or use a canonical format with explicit length prefixes.
 
-### 5.1. Path, query và host
+### 5.1. Path, Query, and Host
 
-Đối với request qua proxy, các trường này dễ thay đổi:
+For requests traversing proxies, these fields easily change:
 
-| Thành phần | Rủi ro | Quy tắc nên thống nhất |
+| Component | Risk | Rule to agree upon |
 |---|---|---|
-| Method | `X-HTTP-Method-Override` hoặc routing thay method | Method được ký phải ràng buộc với method nghiệp vụ thực sự |
-| Path | Rewrite prefix, decode `%2F`, dot-segment, slash kép, trailing slash | Ký một biểu diễn URI xác định; route mapping phải nhất quán |
-| Query | Thứ tự key, key lặp, `+` so với `%20`, percent-encoding | Chọn raw query hoặc canonical query có định nghĩa đầy đủ |
-| Host/scheme | TLS termination đổi `https` thành `http`; internal host khác public host | Nếu ký host/scheme, dùng public authority đã bảo vệ hoặc định danh endpoint logic |
-| Header | Case tên header, OWS, giá trị trùng/được gộp, header do proxy thêm | Chỉ ký tập header xác định, có quy tắc canonicalization và xử lý duplicate |
-| HTTP version | HTTP/2 pseudo-headers khác HTTP/1.1 | Ký semantics đã thỏa thuận, không phụ thuộc cú pháp wire của từng phiên bản |
+| Method | `X-HTTP-Method-Override` or routing changes the method | The signed method must be bound to the actual business method |
+| Path | Prefix rewrites, `%2F` decoding, dot-segments, double slashes, trailing slashes | Sign a deterministic URI representation; route mapping must be consistent |
+| Query | Key order, duplicate keys, `+` vs `%20`, percent-encoding | Choose raw query or a fully specified canonical query |
+| Host/scheme | TLS termination changes `https` to `http`; internal host differs from public host | If signing host/scheme, use a protected public authority or a logical endpoint identifier |
+| Header | Header name casing, OWS, duplicate/merged values, proxy-added headers | Sign only a defined set of headers with explicit canonicalization and duplicate-handling rules |
+| HTTP version | HTTP/2 pseudo-headers differ from HTTP/1.1 | Sign agreed semantics, independent of per-version wire syntax |
 
-Một thay đổi **không làm khác nghĩa nghiệp vụ** vẫn có thể làm HMAC sai nếu byte canonical không giống nhau. Ví dụ `a=1&b=2` khác `b=2&a=1` khi hợp đồng ký nguyên raw query; vì thế cần test vector giữa client, gateway và service.
+A change that **does not alter business semantics** can still break HMAC if the canonical bytes differ. For example, `a=1&b=2` differs from `b=2&a=1` when the contract signs the raw query verbatim; therefore, shared test vectors across client, gateway, and service are essential.
 
-Nếu chọn canonical query có sort, phải quy định xử lý tham số trùng như `role=user&role=admin`; nếu không, service có thể kiểm tra một giá trị nhưng handler dùng giá trị khác, tạo tình huống **HTTP parameter pollution**.
+If choosing a sorted canonical query, specify how duplicate parameters such as `role=user&role=admin` are handled; otherwise, the service might verify one value while the handler consumes another, creating **HTTP parameter pollution**.
 
-### 5.2. Header và dữ liệu không nên dùng để chứng minh danh tính
+### 5.2. Headers and Data Not Suitable for Proving Identity
 
-Không đưa tất cả header HTTP vào chuỗi ký một cách mù quáng: `Connection`, `Transfer-Encoding` và các hop-by-hop headers có thể bị proxy bỏ; `Via`, `X-Request-Id` hoặc `X-Forwarded-*` có thể được thêm ở các hop. Chọn tập header có ý nghĩa nghiệp vụ và ổn định theo hợp đồng, ví dụ `Content-Type` nếu nó quyết định cách giải thích payload.
+Do not blindly include every HTTP header in the signing string: `Connection`, `Transfer-Encoding`, and hop-by-hop headers may be stripped by proxies; `Via`, `X-Request-Id`, or `X-Forwarded-*` may be added at various hops. Choose a semantically meaningful, contractually stable set of headers, such as `Content-Type` if it determines how the payload is interpreted.
 
-Nếu header có nhiều giá trị, hợp đồng phải quy định có cho phép không, cách nối và cách xử lý khoảng trắng. Với các header nhạy cảm cho xác thực như `X-Signature`, `X-Key-Id`, `X-Timestamp` và `X-Nonce`, nên **từ chối bản trùng/không đúng cú pháp**, thay vì để gateway lấy giá trị đầu và service lấy giá trị cuối.
+If a header can have multiple values, the contract must specify whether they are allowed, how they are joined, and how whitespace is treated. For authentication-critical headers such as `X-Signature`, `X-Key-Id`, `X-Timestamp`, and `X-Nonce`, **reject duplicates or malformed syntax**, rather than letting the gateway pick the first value and the service pick the last.
 
-Không đưa `X-Forwarded-For` vào identity của đối tác: IP có thể dùng làm tín hiệu hạn chế/rate limit sau khi đã xác định proxy tin cậy, nhưng bằng chứng sở hữu shared secret chỉ đến từ chữ ký HMAC được xác minh.
+Do not include `X-Forwarded-For` in partner identity: IP addresses may be used as a rate-limiting/throttling signal after identifying a trusted proxy, but proof of possessing the shared secret comes solely from the verified HMAC signature.
 
-### 5.3. Body bytes, compression và buffering
+### 5.3. Body Bytes, Compression, and Buffering
 
-Nếu hợp đồng ký SHA-256 của **raw body bytes**, cần bảo toàn chính các byte ấy từ điểm ký đến điểm xác minh:
+If the contract signs the SHA-256 of **raw body bytes**, those exact bytes must be preserved from the signing point to the verification point:
 
-- Gateway/WAF không tự parse JSON rồi serialize lại, đổi thứ tự field, khoảng trắng, newline hoặc charset trước khi service xác minh.
-- Nếu có gzip, phải quy định chữ ký áp dụng lên **compressed bytes** hay **decompressed bytes**; không tự chọn theo trạng thái của service.
-- HTTP chunked framing và các header truyền tải có thể thay đổi qua hop; cần ký **entity body bytes đã định nghĩa trong hợp đồng**, không ký framing thô phụ thuộc phiên bản kết nối.
-- Service phải đọc payload với giới hạn dung lượng, bảo đảm handler còn đọc được body sau khi verify (Servlet wrapper replay body, WebFlux `DataBuffer`/request decorator phù hợp).
-- Đối với upload lớn hoặc streaming, cần giao thức ký dạng streaming hoặc phương án digest có bảo đảm toàn vẹn được thiết kế riêng, thay vì buffer vô hạn hay bỏ kiểm tra chữ ký.
+- The gateway/WAF must not parse JSON and re-serialize it, changing field order, whitespace, newlines, or charset before the service verifies.
+- If gzip is used, specify whether the signature applies to **compressed bytes** or **decompressed bytes**; do not choose implicitly based on service state.
+- HTTP chunked framing and transport headers can change across hops; sign the **entity body bytes defined in the contract**, not raw framing tied to a connection version.
+- The service must read the payload within a size limit and ensure the handler can still read the body after verification (a Servlet wrapper that replays the body, or an appropriate WebFlux `DataBuffer`/request decorator).
+- For large uploads or streaming, use a purpose-built streaming signing protocol or integrity digest design, rather than unbounded buffering or skipping signature checks.
 
-Ví dụ hai chuỗi JSON sau có thể tạo cùng đối tượng dữ liệu nhưng **có byte khác nhau**:
+For example, these two JSON strings produce the same data object but **have different bytes**:
 
 ~~~json
 {"amount":125000,"currency":"VND"}
@@ -208,50 +208,50 @@ Ví dụ hai chuỗi JSON sau có thể tạo cùng đối tượng dữ liệu 
 { "currency": "VND", "amount": 125000 }
 ~~~
 
-Nếu chữ ký bảo vệ raw body, hai payload có SHA-256 khác nhau. Parser/serializer ở proxy không được thay dữ liệu một cách âm thầm.
+If the signature protects the raw body, the two payloads have different SHA-256 digests. Parsers/serializers in proxies must not silently alter the data.
 
-## 6. Luồng xác minh HMAC tại service
+## 6. HMAC Verification Flow at the Service
 
-### 6.1. Từ nhận request đến cấp authentication
+### 6.1. From Receiving the Request to Issuing Authentication
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request từ gateway] --> B{Nguồn proxy và metadata có đáng tin?}
-    B -- Không --> X[Chặn tại biên nội bộ]
-    B -- Có --> C[Giới hạn kích thước + đọc input]
-    C --> D{Tái dựng public target được ký và mapping hợp lệ?}
-    D -- Không --> R[Từ chối]
-    D -- Có --> E[Parse keyId timestamp nonce signature]
-    E --> F[Tra key active theo client/tenant]
-    F --> G{Timestamp trong cửa sổ?}
-    G -- Không --> U[401]
-    G -- Có --> H[HMAC canonical + so sánh constant-time]
-    H -- Sai --> U
-    H -- Đúng --> I{Claim nonce nguyên tử thành công?}
-    I -- Đã có --> U
-    I -- Kho nonce lỗi --> S[503 fail closed]
-    I -- Mới --> J[Authenticated principal]
-    J --> K{Đủ authority và resource ownership?}
-    K -- Không --> L[403]
-    K -- Có --> M[Controller và side effect]
+    A[Receive request from gateway] --> B{Are proxy source and metadata trusted?}
+    B -- No --> X[Block at internal boundary]
+    B -- Yes --> C[Enforce size limit + read input]
+    C --> D{Reconstruct signed public target and valid mapping?}
+    D -- No --> R[Reject]
+    D -- Yes --> E[Parse keyId, timestamp, nonce, signature]
+    E --> F[Look up active key by client/tenant]
+    F --> G{Timestamp within window?}
+    G -- No --> U[401]
+    G -- Yes --> H[Canonical HMAC + constant-time compare]
+    H -- Mismatch --> U
+    H -- Match --> I{Atomic nonce claim succeeded?}
+    I -- Already seen --> U
+    I -- Nonce store error --> S[503 fail closed]
+    I -- New --> J[Authenticated principal]
+    J --> K{Sufficient authorities and resource ownership?}
+    K -- No --> L[403]
+    K -- Yes --> M[Controller and side effects]
 ~~~
 
-Một quy trình hợp lý theo thứ tự:
+A sound sequential flow:
 
-1. Service nhận request qua đường mạng được bảo vệ; nếu có metadata external target, kiểm tra nguồn gateway, việc sanitize và route mapping đã cấu hình.
-2. Kiểm tra method, header bắt buộc, encoding, version, giới hạn body và cú pháp URI. Không tin giá trị được gửi chỉ vì nó nằm trong header.
-3. Lấy key ID và tra secret/phạm vi hiệu lực từ kho khóa phía server. Key ID chỉ là **lookup hint**, không phải authentication.
-4. Parse timestamp và kiểm tra độ lệch thời gian theo UTC clock của server. Ví dụ sử dụng cửa sổ ±5 phút nếu hợp đồng cho phép; không mặc định thời lượng này là chuẩn HMAC.
-5. Canonicalize theo version, dùng byte body đã thỏa thuận, tính HMAC kỳ vọng. Decode chữ ký nghiêm ngặt và so sánh byte bằng phép so sánh có thời gian xử lý ít phụ thuộc dữ liệu, chẳng hạn `MessageDigest.isEqual`.
-6. Chỉ sau khi chữ ký đúng, **claim nonce nguyên tử** theo phạm vi client/key và TTL. Nonce trùng là replay; Redis/DB không khả dụng thì không cho request đi qua.
-7. Tạo `Authentication` với principal, tenant và authority lấy từ dữ liệu có thể tin cậy bên server. Không lấy roles tự khai báo trong request để tự cấp quyền.
-8. Authorization kiểm tra quyền endpoint, tenant và resource trước khi thực hiện nghiệp vụ. Service được phép phân biệt **401 chưa xác thực** và **403 xác thực rồi nhưng thiếu quyền**.
+1. The service receives the request over a protected network path; if external target metadata is present, verify the gateway source, sanitization, and configured route mapping.
+2. Validate the method, required headers, encoding, version, body size limits, and URI syntax. Do not trust a value merely because it appears in a header.
+3. Extract the key ID and look up the secret and validity scope from the server-side key store. The key ID is only a **lookup hint**, not authentication.
+4. Parse the timestamp and check clock skew against the server's UTC clock. For example, use a ±5-minute window if permitted by the contract; do not assume this duration is an HMAC standard.
+5. Canonicalize according to the version, use the agreed body bytes, and compute the expected HMAC. Strictly decode the signature and compare bytes using a comparison with minimal data-dependent timing, such as `MessageDigest.isEqual`.
+6. Only after the signature matches, **atomically claim the nonce** scoped by client/key with a TTL. A duplicate nonce is a replay; if Redis/DB is unavailable, do not let the request pass.
+7. Build the `Authentication` with principal, tenant, and authorities from trusted server-side data. Do not take self-declared roles from the request to grant privileges.
+8. Authorization checks endpoint, tenant, and resource permissions before executing business logic. The service should distinguish **401 unauthenticated** from **403 authenticated but lacking permission**.
 
-Nếu ký timestamp/nonce nhưng **không kiểm tra** chúng, chữ ký có thể được phát lại trong thời gian dài. Nếu kiểm tra rồi mới ghi nonce bằng hai thao tác tách rời, hai request đồng thời có thể đều vượt qua.
+If timestamp/nonce are signed but **not checked**, a signature can be replayed for a long time. If the nonce is checked and then recorded in two separate operations, two concurrent requests can both get through.
 
-### 6.2. Kiểm tra atomic nonce trong môi trường nhiều replica
+### 6.2. Atomic Nonce Checking Across Multiple Replicas
 
-Tại service có nhiều instance phía sau load balancer:
+When a service runs multiple instances behind a load balancer:
 
 ~~~text
 Gateway  -->  payment-service-1  --\
@@ -259,33 +259,33 @@ Gateway  -->  payment-service-1  --\
 Gateway  -->  payment-service-2  --/
 ~~~
 
-**Không dùng một `HashSet`/cache chỉ trong RAM của từng instance** để chống replay giữa các replica. Một nonce đi qua instance A sau đó được gửi lại đến B vẫn có thể vượt qua.
+**Do not use an in-memory `HashSet` or per-instance cache** to prevent replays across replicas. A nonce processed by instance A and later replayed to instance B would still succeed.
 
-Ví dụ Redis thực hiện:
+Example Redis operation:
 
 ~~~text
 SET hmac:nonce:<client-id>:<key-id>:<hash(nonce)> 1 NX PX <ttl-ms>
 ~~~
 
-Ý nghĩa: chỉ lưu key nếu chưa tồn tại, kèm thời hạn sống **trong một thao tác atomic**. Nếu kết quả cho biết key đã có, trả lỗi authentication. Key nonce nên được tạo từ scope server đã xác thực và một bản băm nonce đã kiểm soát định dạng/độ dài, không ghép trực tiếp dữ liệu tùy ý.
+Meaning: store the key only if it does not already exist, along with its time-to-live **in a single atomic operation**. If the result indicates the key already existed, return an authentication failure. The nonce key should be built from server-verified scope and a format/length-validated hash of the nonce, rather than concatenating arbitrary input directly.
 
-TTL phải bao phủ toàn bộ **cửa sổ chấp nhận replay còn lại**, tính từ thời điểm claim. Ví dụ chấp nhận timestamp trong khoảng `now ± W`: một request có timestamp lệch tới tương lai `W` vẫn có thể hợp lệ tới `now + 2W`. Nếu dùng TTL cứng `W` tính từ lúc claim, có trường hợp key nonce hết hạn trước khi timestamp hết hiệu lực. Có thể đặt expiry tới `signedTimestamp + W + safetyMargin` (nếu được đánh giá đúng theo hợp đồng), hoặc dùng TTL đủ lớn cho mọi request chấp nhận.
+The TTL must cover the entire **remaining replay acceptance window**, measured from the claim time. For example, if timestamps are accepted within `now ± W`: a request with a future-skewed timestamp near `now + W` can remain valid until `now + 2W`. Using a fixed TTL of `W` from the claim time risks letting the nonce record expire before the timestamp expires. You can set the expiry to `signedTimestamp + W + safetyMargin` (if evaluated strictly under the contract), or use a TTL large enough for any accepted request.
 
-Redis không sẵn sàng là lỗi **không thể bảo đảm chống replay**, thường trả 503. Đừng tự động cho qua để “giữ uptime”. Đối với request ghi như tạo thanh toán, **nonce HMAC khác idempotency key**: nonce ngăn tái dùng thông điệp đã ký; idempotency key bảo vệ ngữ nghĩa retry và tránh tạo giao dịch trùng lặp.
+Redis unavailability means **replay protection cannot be guaranteed**, typically returning 503. Do not automatically allow requests through to "preserve uptime." For write requests such as creating a payment, **an HMAC nonce differs from an idempotency key**: the nonce prevents reuse of a signed message; the idempotency key protects retry semantics and avoids creating duplicate transactions.
 
-### 6.3. Key rotation trong backend
+### 6.3. Key Rotation in the Backend
 
-Key ID cần liên kết với client/tenant, secret, thuật toán, trạng thái, thời gian hiệu lực và quyền được gán. Để rotate an toàn:
+Each key ID should be associated with a client/tenant, secret, algorithm, status, validity window, and assigned permissions. To rotate safely:
 
-- Client chuyển sang key ID mới; service tiếp tục nhận key cũ **chỉ trong thời gian overlap đã phê duyệt**.
-- Từng instance và cache key phải cập nhật chính sách hiệu lực/revoke nhất quán; tránh instance chấp nhận key đã bị thu hồi vì cache quá cũ.
-- Không thử tất cả secret rồi chọn key nào khớp; điều đó làm yếu tính minh bạch và phạm vi key, đồng thời tăng chi phí xác minh.
-- Không để gateway tự quyết định tenant/authority dựa vào key ID trước khi service kiểm tra chữ ký; service phải đối chiếu với kho khóa đáng tin cậy.
-- Khi nghi ngờ key bị lộ, revoke và dừng nhận ngay theo chính sách; xoay key không loại bỏ replay nếu nonce/timestamp không được kiểm tra.
+- The client switches to the new key ID; the service continues accepting the old key **only during the approved overlap window**.
+- Every instance and key cache must update validity and revocation policies consistently; avoid instances accepting revoked keys due to stale caches.
+- Do not try all secrets and pick whichever matches; that weakens key transparency and scoping while increasing verification cost.
+- Do not let the gateway decide tenant/authority from the key ID before the service verifies the signature; the service must resolve it against the trusted key store.
+- When key compromise is suspected, revoke and stop accepting it immediately per policy; rotating keys does not prevent replays if nonce/timestamp are not checked.
 
-## 7. Ví dụ Java: tính và kiểm tra chữ ký theo public request
+## 7. Java Example: Computing and Verifying Signatures Using the Public Request
 
-Ví dụ Java 17+ sau tập trung vào **hàm tạo chữ ký kỳ vọng** và so sánh trên các giá trị đã được trích xuất, xác minh nguồn và chuẩn hóa bởi adapter HTTP. Đây là một thành phần dùng trong service; nó **không** tự giải quyết xác thực gateway, lấy raw body, authorization, lưu nonce hay quản lý secret.
+The following Java 17+ example focuses on the **expected signature computation** and comparison over values already extracted, source-verified, and normalized by the HTTP adapter. This is a component used inside the service; it **does not** by itself handle gateway authentication, raw body capture, authorization, nonce storage, or secret management.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -308,9 +308,9 @@ public final class HmacV1 {
             String nonce,
             byte[] bodyBytes) {
 
-        // Gọi sau khi adapter đã xác thực nguồn public target và
-        // từ chối ký tự điều khiển/giá trị header lặp/giá trị sai định dạng.
-        // signedPublicRawQuery = "" nếu không có query.
+        // Call after the adapter has authenticated the public target source and
+        // rejected control characters, duplicate header values, and malformed values.
+        // signedPublicRawQuery = "" if there is no query.
         String bodyDigest = sha256Hex(bodyBytes);
         return String.join("\n",
                 "HMAC-V1",
@@ -326,11 +326,11 @@ public final class HmacV1 {
     public static boolean validSignature(
             byte[] secret, String canonical, String signatureBase64) {
         try {
-            // Base64.getDecoder() từ chối những ký tự không hợp lệ.
-            // Adapter cần giới hạn độ dài header trước khi decode.
+            // Base64.getDecoder() rejects invalid characters.
+            // The adapter must bound header length before decoding.
             byte[] provided = Base64.getDecoder().decode(signatureBase64);
             if (provided.length != 32) {
-                return false; // HMAC-SHA256 luôn cho 32 byte.
+                return false; // HMAC-SHA256 always produces 32 bytes.
             }
 
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -341,7 +341,7 @@ public final class HmacV1 {
         } catch (IllegalArgumentException badBase64) {
             return false;
         } catch (GeneralSecurityException cryptoFailure) {
-            // Lỗi thuật toán/crypto provider cần xử lý như lỗi hệ thống.
+            // Algorithm/crypto provider failures must be handled as system errors.
             throw new IllegalStateException("Cannot evaluate HMAC", cryptoFailure);
         }
     }
@@ -357,11 +357,11 @@ public final class HmacV1 {
 }
 ~~~
 
-Trong Java, `Mac` là đối tượng mutable; ví dụ tạo instance riêng mỗi lần tính, không chia sẻ một `Mac` giữa nhiều request/thread. `MessageDigest.isEqual` hỗ trợ so sánh hai mảng byte an toàn hơn so với `String.equals` trên chữ ký do client gửi. Chỉ decode/đánh giá signature **sau khi giới hạn header**, tránh lãng phí CPU/bộ nhớ trước kiểm tra đầu vào.
+In Java, `Mac` is a mutable object; the example creates a fresh instance per computation rather than sharing a single `Mac` across requests or threads. `MessageDigest.isEqual` compares two byte arrays more safely than `String.equals` on a client-supplied signature. Decode and evaluate the signature **only after bounding header size**, avoiding wasted CPU and memory before input validation.
 
-### 7.1. Adapter ở service: lấy đúng dữ liệu và dừng đúng chỗ
+### 7.1. Service Adapter: Reading the Right Data and Stopping at the Right Place
 
-Pseudocode phía dưới mô tả phần điều phối trong một Servlet filter hoặc reactive security filter. Các thao tác I/O phải theo mô hình tương ứng của framework; đặc biệt **không dùng `block()` trên event-loop WebFlux**.
+The pseudocode below illustrates orchestration inside a Servlet filter or reactive security filter. I/O operations must match the framework's model; in particular, **never call `block()` on the WebFlux event loop**.
 
 ~~~text
 authenticate(exchange):
@@ -392,16 +392,16 @@ authenticate(exchange):
     principal = authenticatedPrincipal(
         key.clientId, key.tenant, key.serverGrantedAuthorities)
     continueSecurityChainWith(principal)
-    // Authorization quyết định được gọi handler hay không.
+    // Authorization decides whether the handler may be invoked.
 ~~~
 
-**Không đặt `nonceStore.atomicClaim` trước kiểm tra chữ ký.** Kẻ tấn công có thể dùng request giả để chiếm nonce của request hợp lệ hoặc làm đầy kho nonce. Exception do kho key/nonce lỗi cần được phân loại riêng thành lỗi hạ tầng và xử lý fail closed.
+**Do not place `nonceStore.atomicClaim` before signature verification.** An attacker could use forged requests to consume valid nonces of legitimate requests or flood the nonce store. Exceptions from key/nonce store failures must be classified separately as infrastructure errors and handled fail-closed.
 
-Với Servlet, nếu filter đã tiêu thụ `ServletInputStream` để hash, phải có request wrapper hỗ trợ phát lại body cho controller; `ContentCachingRequestWrapper` chỉ cache byte đã đọc và **không tự bảo đảm** một controller đọc lại stream vừa bị filter tiêu thụ. Với WebFlux, thao tác với `Flux<DataBuffer>` phải giới hạn kích thước, release buffer theo hợp đồng và dùng `ServerHttpRequestDecorator` phù hợp nếu đã thu body.
+In Servlet stacks, if a filter consumes `ServletInputStream` to hash it, a request wrapper must support replaying the body to the controller; `ContentCachingRequestWrapper` caches only bytes already read and **does not automatically guarantee** that a controller can re-read a stream consumed by a filter. In WebFlux, working with `Flux<DataBuffer>` requires bounding size, releasing buffers per contract, and using an appropriate `ServerHttpRequestDecorator` once the body has been collected.
 
-### 7.2. Hợp đồng gateway ↔ service là một cấu hình riêng
+### 7.2. The Gateway ↔ Service Contract Is Dedicated Configuration
 
-Ví dụ tài liệu hợp đồng triển khai (pseudoconfiguration, **không phải file cấu hình Nginx/Envoy chạy trực tiếp**):
+Example deployment contract documentation (pseudoconfiguration, **not a directly runnable Nginx/Envoy configuration file**):
 
 ~~~yaml
 externalRoute: "POST /public/v1/payments"
@@ -425,24 +425,24 @@ serviceRules:
   requireAtomicNonceClaim: true
 ~~~
 
-Mẫu này làm rõ bên nào tạo/có quyền tin metadata; không thay thế một cấu hình cụ thể của proxy hoặc chính sách triển khai mạng.
+This example clarifies which side creates and is authorized to trust metadata; it does not replace a concrete proxy configuration or network deployment policy.
 
-## 8. Phản hồi lỗi và phân quyền
+## 8. Error Responses and Authorization
 
-| Điều kiện | Cách xử lý tại service | Status thường gặp |
+| Condition | Handling at the service | Typical status |
 |---|---|---|
-| Thiếu HMAC trên route bắt buộc | Dừng trước nghiệp vụ | **401 Unauthorized** |
-| Key ID không tồn tại, signature sai, timestamp hết hạn, nonce trùng | Dừng, không lộ nguyên nhân chi tiết cho client | **401 Unauthorized** |
-| HMAC hợp lệ nhưng client/tenant không có quyền resource hoặc action | Authorization từ chối | **403 Forbidden** |
-| Không thể lấy key/claim nonce vì hạ tầng lỗi | Fail closed, đánh dấu lỗi hệ thống | **503 Service Unavailable** (ví dụ) |
-| Body vượt hạn mức | Từ chối trước khi buffer toàn bộ | **413 Content Too Large** |
-| Header malformed theo hợp đồng | 400 hoặc 401 tùy policy được tài liệu hóa | **400 Bad Request** hoặc **401** |
-| Rate limit tại gateway | Gateway quyết định | **429 Too Many Requests** |
-| Gọi service trực tiếp, giả metadata gateway | Chặn ở network/proxy trust boundary; nếu đã tới service thì không xác thực | Tùy cấu hình biên, không cho tới nghiệp vụ |
+| Missing HMAC on a required route | Stop before business logic | **401 Unauthorized** |
+| Unknown key ID, wrong signature, expired timestamp, duplicate nonce | Stop without leaking detailed cause to the client | **401 Unauthorized** |
+| Valid HMAC but client/tenant lacks resource or action permission | Rejected by authorization | **403 Forbidden** |
+| Cannot retrieve key or claim nonce due to infrastructure failure | Fail closed, mark system error | **503 Service Unavailable** (example) |
+| Body exceeds limit | Reject before buffering the full payload | **413 Content Too Large** |
+| Malformed header per contract | 400 or 401 depending on documented policy | **400 Bad Request** or **401** |
+| Rate limited at gateway | Decided by gateway | **429 Too Many Requests** |
+| Direct call to service with forged gateway metadata | Blocked at network/proxy trust boundary; if it reaches the service, fail authentication | Depends on boundary config; must not reach business logic |
 
-Theo HTTP, phản hồi **401** cần có `WWW-Authenticate` với challenge phù hợp. Nếu hệ thống tự định nghĩa scheme HMAC, có thể thỏa thuận `WWW-Authenticate: HMAC realm="signed-api"`; đây là **convention riêng**, không có nghĩa mọi thư viện HTTP hỗ trợ một giao thức HMAC tiêu chuẩn giống nhau.
+Per HTTP, a **401** response should include `WWW-Authenticate` with an appropriate challenge. If the system defines its own HMAC scheme, it may agree on `WWW-Authenticate: HMAC realm="signed-api"`; this is a **custom convention**, not an implication that all HTTP libraries support an identical standard HMAC protocol.
 
-Body lỗi nên nhất quán, ví dụ:
+The error body should be consistent, for example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -453,73 +453,73 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ~~~
 
-Không trả shared secret, canonical string nội bộ, chữ ký kỳ vọng, key ID có tồn tại hay không hoặc nonce đã được dùng lúc nào. Hệ thống vẫn có thể ghi mã nguyên nhân an toàn vào log nội bộ để vận hành phân biệt lỗi tích hợp, replay và lỗi gateway.
+Do not return the shared secret, internal canonical string, expected signature, whether the key ID exists, or when a nonce was previously used. The system can still record safe reason codes in internal logs so operations can distinguish integration errors, replays, and gateway issues.
 
-## 9. Kiểm thử xuyên gateway: đừng chỉ test service trực tiếp
+## 9. Testing Through the Gateway: Do Not Test Only the Service Directly
 
-Một test unit chạy thẳng vào service có thể cho kết quả xanh nhưng request production vẫn sai chữ ký khi gateway rewrite. Cần kiểm thử **cùng một vector HMAC** qua các tuyến thực tế:
+A unit test running directly against the service can pass while production requests still fail signature verification when the gateway rewrites them. You must test **the exact same HMAC vector** across real paths:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 |---|---|
-| Client ký public URI, gateway rewrite đúng mapping | Service dùng public target đã xác thực; chữ ký hợp lệ |
-| Gateway đổi prefix/path không được quy định | Service từ chối hoặc không xác minh được; không tự fallback bỏ ký |
-| Client tự gửi `X-Internal-Original-Target` giả | Ingress xóa/ghi đè; service không tin giá trị giả |
-| Gọi trực tiếp internal service và tự khai trusted metadata | Bị network/mTLS policy chặn; không tới handler |
-| Raw query đảo thứ tự, key trùng hoặc encoding thay đổi | Kết quả theo đúng canonical contract; không parse tùy hứng |
-| Proxy chuyển HTTP/2 ↔ HTTP/1.1, thay Host nội bộ | Vẫn đúng nếu contract ký public semantics được bảo toàn |
-| Một proxy thay đổi body JSON nhưng không đổi signature | Chữ ký sai; không thực hiện nghiệp vụ |
-| Proxy decompress gzip trước service | Đúng theo hợp đồng nếu được thiết kế; nếu byte không khớp thì từ chối |
-| Signature có Base64 sai hoặc trùng header ký | Bị từ chối, không dò nhiều giá trị để tìm cái hợp lệ |
-| Thiếu header HMAC trên signed route | 401, service không chạy nghiệp vụ |
-| Replay cùng nonce tới **hai replica đồng thời** | Tối đa một request claim nonce thành công |
-| Timestamp nằm ở biên ±W, đồng hồ gateway/service lệch | Kết quả theo chính sách skew thống nhất, có test clock cố định |
-| Key cũ còn trong overlap, key bị revoke | Chỉ key được cho phép mới xác thực được |
-| Nonce store không hoạt động | 503, request không được bỏ qua replay check |
-| Chữ ký đúng nhưng thiếu quyền/khác tenant | 403, không có side effect |
-| Client retry POST vì kết nối bị ngắt | Chữ ký mới/nonce mới và idempotency key xử lý ngữ nghĩa retry |
-| Request body quá lớn | 413 trước khi chiếm quá nhiều memory |
+| Client signs public URI; gateway rewrites with valid mapping | Service uses authenticated public target; signature is valid |
+| Gateway changes prefix/path outside the contract | Service rejects or fails verification; does not silently fall back to unsigned checks |
+| Client injects a forged `X-Internal-Original-Target` | Ingress strips/overwrites it; service does not trust forged value |
+| Direct call to internal service with self-declared trusted metadata | Blocked by network/mTLS policy; does not reach handler |
+| Raw query reordered, duplicate keys, or encoding changed | Outcome follows the canonical contract; no arbitrary parsing |
+| Proxy translates HTTP/2 ↔ HTTP/1.1 and changes internal Host | Remains valid if the contract signing public semantics is preserved |
+| Proxy alters JSON body without updating signature | Signature fails; business logic does not execute |
+| Proxy decompresses gzip before the service | Valid if designed into the contract; otherwise rejected on byte mismatch |
+| Signature has invalid Base64 or duplicate signed headers | Rejected; does not probe multiple values to find a valid one |
+| Missing HMAC header on a signed route | 401; service does not run business logic |
+| Replay same nonce to **two replicas concurrently** | At most one request claims the nonce |
+| Timestamp at ±W boundary, gateway/service clock skew | Outcome follows unified skew policy, tested with a fixed clock |
+| Old key within overlap vs revoked key | Only permitted keys authenticate |
+| Nonce store unavailable | 503; request must not bypass replay check |
+| Valid signature but missing permission/different tenant | 403; zero side effects |
+| Client retries POST due to dropped connection | New signature/new nonce and idempotency key preserve retry semantics |
+| Request body too large | 413 before consuming excessive memory |
 
-Ví dụ test cấu trúc bằng lời:
+Example structured test walkthrough:
 
-1. Dùng cùng secret thử nghiệm tạo HMAC cho `POST /public/v1/payments?source=partner`, hash trên các byte JSON đã định.
-2. Gửi **qua gateway thật hoặc test proxy tương đương**, không gọi trực tiếp `/payments`.
-3. Xác minh service nhận đúng public target qua kênh tin cậy, ánh xạ sang route `payments.create.v1` và xác thực thành công.
-4. Đổi một byte body, method hoặc query mà giữ nguyên signature; phải bị từ chối và mock payment handler không được gọi.
-5. Gửi đồng thời cùng một signed request đến hai replica; hệ thống nonce store phải chỉ cho tối đa một lần đi qua lớp authentication.
+1. Use the shared test secret to compute HMAC for `POST /public/v1/payments?source=partner`, hashing the defined JSON bytes.
+2. Send **through a real gateway or equivalent test proxy**, rather than calling `/payments` directly.
+3. Verify that the service receives the correct public target over the trusted channel, maps it to route `payments.create.v1`, and authenticates successfully.
+4. Change one byte of the body, method, or query while keeping the signature unchanged; it must be rejected and the mock payment handler must not be invoked.
+5. Send the same signed request concurrently to two replicas; the nonce store must allow at most one through the authentication layer.
 
-Kiểm thử cần xem **cả status lẫn side effect** (bản ghi thanh toán, lệnh phát event hoặc lời gọi service phụ thuộc). Chỉ kiểm tra 401 mà không kiểm tra nghiệp vụ có chạy hay không có thể bỏ sót lỗi filter vẫn tiếp tục chain sau khi ghi lỗi.
+Tests must inspect **both status and side effects** (payment records, emitted events, or downstream service calls). Asserting only 401 without verifying whether business logic executed can miss a bug where the filter continues the chain after writing an error.
 
-## 10. Vận hành, hiệu năng và lỗi thiết kế thường gặp
+## 10. Operations, Performance, and Common Design Mistakes
 
-**Đặt giới hạn trước khi hash:** gateway có thể giới hạn request size và rate, nhưng service vẫn phải có hạn mức riêng, vì lớp biên có thể bị cấu hình sai hoặc traffic nội bộ đi đường khác. Với body ký toàn phần, chi phí CPU/memory tăng theo kích thước payload.
+**Enforce limits before hashing:** the gateway can enforce request size and rate limits, but the service must still enforce its own limits because the edge layer can be misconfigured or internal traffic can arrive via another path. For full-body signing, CPU and memory costs scale with payload size.
 
-**Không đưa secret tới nơi không cần:** nếu HMAC xác minh tại service, kho secret có thể chỉ được service truy cập. Gateway không cần secret để route hay xác minh mTLS kết nối nội bộ. Phân quyền secret theo service/tenant, có audit, rotation và revoke.
+**Keep secrets out of places that do not need them:** if HMAC is verified at the service, the secret store can be restricted to the service alone. The gateway does not need the secret to route or establish mTLS internal connections. Scope secret access by service/tenant with auditing, rotation, and revocation.
 
-**Quan sát nhưng tránh lộ credential:** log request/correlation ID, route ID, key ID đã làm mờ, nhóm lỗi xác thực, thời gian xử lý và trạng thái hạ tầng nonce. Không log raw shared secret, signature đầy đủ, canonical string có dữ liệu nhạy cảm hoặc body thanh toán.
+**Observe without leaking credentials:** log request/correlation IDs, route IDs, masked key IDs, authentication failure categories, processing latency, and nonce infrastructure health. Never log raw shared secrets, full signatures, canonical strings containing sensitive data, or payment bodies.
 
-**Giữ đồng hồ đồng bộ:** timestamp và replay window phụ thuộc vào clock của service; đồng bộ NTP/clock health, theo dõi lệch thời gian và chủ động cảnh báo. Không lấy thời gian từ header của gateway do bên ngoài giả mạo để thay clock xác minh.
+**Keep clocks synchronized:** timestamps and replay windows depend on the service clock; maintain NTP/clock health synchronization, monitor clock drift, and alert proactively. Do not take time from an externally spoofable gateway header as the verification clock.
 
-**Không lẫn 401 với 403:** HMAC sai là chưa xác thực; quyền `payments:write` thiếu là đã xác thực nhưng không được phép. Phải cấu hình Spring Security filter chain để hai trường hợp không bị nuốt chung thành lỗi 500 hoặc cùng một response không rõ ngữ nghĩa.
+**Do not confuse 401 with 403:** an invalid HMAC means unauthenticated; missing the `payments:write` authority means authenticated but unauthorized. Configure the Spring Security filter chain so neither case is swallowed into a 500 error or collapsed into a semantically ambiguous response.
 
-**Không cho service trust mọi gateway-looking header:** private IP một mình không đủ xác định danh tính máy gửi. Ưu tiên workload identity/mTLS và network policy; sanitizer phải bao phủ cả request có header trùng/case khác, và mọi hop được quyền ghi metadata.
+**Do not let the service trust any gateway-looking header:** a private IP alone does not establish sender identity. Prefer workload identity/mTLS and network policies; sanitizers must cover duplicate headers, different casing, and every hop authorized to write metadata.
 
-**Không bỏ qua kiểm tra khi gateway lỗi:** nếu original signed target không thể xác định an toàn, dừng xác thực hoặc trả lỗi hạ tầng phù hợp. Đừng fallback sang internal URI chỉ để request có cơ hội chạy.
+**Do not skip checks when the gateway errors:** if the original signed target cannot be safely determined, fail authentication or return an appropriate infrastructure error. Never fall back to the internal URI just to give the request a chance to run.
 
-**Không coi HMAC là phân quyền hay idempotency:** signature chứng minh người gọi có secret tương ứng với key đã chấp nhận, nhưng service vẫn phải kiểm tra quyền trên resource và điều kiện trạng thái nghiệp vụ. Nonce ngăn replay trong cửa sổ xác thực; idempotency kiểm soát hiệu ứng khi client retry một thao tác ghi.
+**Do not treat HMAC as authorization or idempotency:** a signature proves the caller holds the secret corresponding to an accepted key, but the service must still verify resource permissions and business state preconditions. Nonces prevent replay within the authentication window; idempotency controls side effects when a client retries a write operation.
 
-## 11. Checklist áp dụng
+## 11. Implementation Checklist
 
-- [ ] Chọn rõ nơi xác minh: chính service đích kiểm tra HMAC bằng key lấy từ server.
-- [ ] Canonical contract ghi rõ method, public path/query hoặc logical route, tập signed headers, body bytes, version, encoding và thuật toán.
-- [ ] Gateway rewrite không làm mất dữ liệu được ký; mọi forwarded metadata được sanitize, bảo vệ qua các hop và kiểm tra nguồn.
-- [ ] Service ràng buộc public target đã ký với internal route/handler thực sự, không cho chữ ký của thao tác này được dùng cho thao tác khác.
-- [ ] Body được giữ đúng byte theo hợp đồng; có giới hạn kích thước và cơ chế cho controller đọc lại.
-- [ ] Header HMAC được kiểm tra cú pháp, uniqueness và độ dài; key ID chỉ làm lookup hint.
-- [ ] Timestamp dùng clock đáng tin cậy và giới hạn skew; chữ ký so sánh theo byte bằng hàm phù hợp.
-- [ ] Nonce dùng shared atomic store giữa các replica; TTL bao phủ trọn replay window; store lỗi thì fail closed.
-- [ ] Key ID/rotation/revoke và tenant/authority được quản lý phía server.
-- [ ] Mọi nhánh từ chối dừng nghiệp vụ; 401, 403, 413, 503 được sử dụng đúng ngữ nghĩa.
-- [ ] Test cùng một signed request xuyên proxy/gateway, bao gồm rewrite, body transform, query edge cases, concurrent replay và route mapping.
-- [ ] Có audit/metric và cảnh báo cho lỗi chữ ký, replay, clock skew, kho key/nonce; không ghi credential nhạy cảm vào log.
+- [ ] Clearly choose verification placement: the destination service verifies HMAC using keys fetched server-side.
+- [ ] Canonical contract specifies method, public path/query or logical route, signed headers set, body bytes, version, encoding, and algorithm.
+- [ ] Gateway rewrites do not lose signed data; all forwarded metadata is sanitized, protected across hops, and source-verified.
+- [ ] Service binds the signed public target to the actual internal route/handler, preventing a signature for one operation from being used on another.
+- [ ] Body bytes are preserved per contract, with size limits and a mechanism for controllers to re-read them.
+- [ ] HMAC headers are validated for syntax, uniqueness, and length; key ID serves only as a lookup hint.
+- [ ] Timestamps use a trusted clock with bounded skew; signatures are compared byte-wise with an appropriate function.
+- [ ] Nonces use a shared atomic store across replicas; TTL covers the entire replay window; store failures fail closed.
+- [ ] Key IDs, rotation, revocation, and tenant/authorities are managed server-side.
+- [ ] Every rejection path halts business execution; 401, 403, 413, and 503 are used with accurate semantics.
+- [ ] Tests send the same signed request through the proxy/gateway, covering rewrites, body transforms, query edge cases, concurrent replays, and route mapping.
+- [ ] Auditing, metrics, and alerts cover signature errors, replays, clock skew, and key/nonce store failures without logging sensitive credentials.
 
-**Điểm cốt lõi:** đặt xác minh HMAC ở service chỉ an toàn khi service nhìn thấy **đúng nội dung có thể xác minh mà client đã ký** và biết chắc nội dung đó tương ứng với hành động mà handler sẽ thực thi. Gateway được phép định tuyến và bảo vệ mạng, nhưng mọi phép chuyển đổi path/header/body phải nằm trong hợp đồng canonical và ranh giới tin cậy. Sau khi chữ ký, timestamp và nonce được chấp nhận, service vẫn phải kiểm tra phân quyền trước bất kỳ side effect nào.
+**Key takeaway:** placing HMAC verification at the service is safe only when the service sees the **exact verifiable content signed by the client** and is certain that content corresponds to the action the handler will execute. The gateway may route and protect the network, but every path/header/body transformation must stay within the canonical contract and trust boundaries. Even after signature, timestamp, and nonce succeed, the service must still enforce authorization before any side effects occur.

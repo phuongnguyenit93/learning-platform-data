@@ -1,87 +1,87 @@
-# WAF log và request ID
+# WAF Logs and Request IDs
 
-> **Chương:** Web application firewall  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Bối cảnh:** Kết hợp log của Web Application Firewall (WAF) với request ID, reverse proxy, ứng dụng, danh tính, firewall, VPN, IDS/IPS, DNS và hệ thống giám sát để truy vết sự cố, phát hiện xâm nhập và xây dựng kiến trúc mạng an toàn.
+> **Chapter:** Web application firewall  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Context:** Combining Web Application Firewall (WAF) logs with request IDs, reverse proxies, applications, identity systems, firewalls, VPNs, IDS/IPS, DNS, and monitoring platforms to trace incidents, detect intrusions, and build secure network architectures.
 
-## 1. WAF log và request ID giải quyết vấn đề gì?
+## 1. What Problems Do WAF Logs and Request IDs Solve?
 
-**WAF log** là bản ghi về một yêu cầu HTTP/HTTPS được WAF quan sát hoặc xử lý, gồm ngữ cảnh request, chính sách khớp, hành động và các thuộc tính hữu ích cho vận hành. **Request ID** là mã định danh dùng để phân biệt hoặc truy vết một request trong một hệ thống hay qua nhiều thành phần, tùy cơ chế tạo và lan truyền ID.
+A **WAF log** is a record of an HTTP/HTTPS request observed or processed by the WAF, capturing request context, matched policies, actions taken, and operationally useful attributes. A **Request ID** is an identifier used to distinguish or trace a single request within one system or across multiple components, depending on ID generation and propagation mechanics.
 
-Ví dụ người dùng nhận lỗi **403 Forbidden** khi gọi API, trong khi dashboard WAF hiển thị nhiều sự kiện Block. Chỉ dựa trên mã 403 và số lần Block, ta chưa biết đó có phải request của người dùng hay không; 403 cũng có thể do API gateway hoặc chính ứng dụng trả về. Nếu mỗi thành phần lưu request ID hoặc correlation ID nhất quán, đội vận hành có thể đối chiếu:
+For instance, a user receives **403 Forbidden** calling an API while the WAF dashboard shows numerous Block events. Looking solely at status 403 and total block counts does not tell you whether the user's specific request hit a WAF block; 403 could equally come from the API gateway or the application itself. When every component records a consistent request ID or correlation ID, operations can answer:
 
-1. **Request nào?** Thời gian, host, path, method, nguồn kết nối và mã định danh.
-2. **Bị xử lý ở đâu?** WAF đã chặn, reverse proxy gặp lỗi hay ứng dụng từ chối?
-3. **Vì sao?** Rule ID nào khớp, hành động cuối cùng là gì và bằng chứng ở các log liên quan?
+1. **Which request?** Timestamp, host, path, method, connection source, and identifier.
+2. **Where was it handled?** Did the WAF block it, did the reverse proxy fail, or did the application deny it?
+3. **Why?** Which rule ID matched, what was the final action, and what evidence sits in related logs?
 
-**Giới hạn quan trọng:** Không có một chuẩn duy nhất buộc mọi WAF, CDN, proxy và framework phải dùng cùng một tên trường hoặc cùng một request ID. Có nhiều định danh với mục đích khác nhau. Thiết kế tốt phải nêu rõ **ai tạo ID, ID tồn tại trong phạm vi nào, được truyền qua ranh giới nào và ánh xạ bằng trường nào**.
+**Key limitation:** No universal standard forces every WAF, CDN, proxy, and framework to share identical field names or request ID formats. Multiple identifiers exist for different scopes. Good design specifies **who mints the ID, where it remains valid, which boundaries it crosses, and which fields map them**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện các trường quan trọng của WAF access/security event và giải thích cách đọc.
-- Phân biệt **WAF event ID, request ID, correlation ID, trace ID, span ID, rule ID** và session/user ID.
-- Thiết kế cách tạo và truyền ID an toàn qua CDN, WAF, load balancer, API gateway và ứng dụng.
-- Phân tích **Allow/Block/Count/Challenge/Rate limit** cùng mã HTTP và log từ origin.
-- Xác minh độ phủ logging, tránh ghi bí mật hoặc dữ liệu cá nhân vào SIEM.
-- Thực hiện quy trình điều tra false positive, API abuse, origin bypass và lỗi tương quan log.
+- Identify critical WAF access/security event fields and explain how to interpret them.
+- Distinguish **WAF event ID, request ID, correlation ID, trace ID, span ID, rule ID**, and session/user IDs.
+- Design secure ID generation and propagation across CDN, WAF, load balancer, API gateway, and application.
+- Analyze **Allow/Block/Count/Challenge/Rate limit** outcomes alongside HTTP status codes and origin logs.
+- Verify logging coverage while keeping secrets and personal data out of SIEM.
+- Execute investigation workflows for false positives, API abuse, origin bypasses, and log-correlation failures.
 
-## 2. Một sự kiện WAF thường chứa những gì?
+## 2. What Does a WAF Event Typically Contain?
 
-Các sản phẩm WAF có schema khác nhau. Bảng dưới mô tả **các trường thường hữu ích**, không phải trường bắt buộc ở mọi nhà cung cấp.
+WAF products vary in schema. The table below outlines **commonly useful fields**, not mandatory fields across every vendor.
 
-| Nhóm | Trường thường gặp | Dùng để trả lời |
+| Category | Common Fields | What It Helps Answer |
 |---|---|---|
-| **Thời gian** | timestamp, event_time, timezone, ingest_time | Request xảy ra lúc nào, log đến SIEM lúc nào? |
-| **Định danh** | request_id, event_id, trace_id, transaction_id | Ghép sự kiện nào với lần truy cập nào? |
-| **Đường truy cập** | hostname, URI path, HTTP method, scheme, protocol version | Endpoint và giao thức nào bị tác động? |
-| **Nguồn** | socket/peer IP, trusted client IP, proxy chain, geo/ASN nếu có | Client được xác định từ đâu và độ tin cậy ra sao? |
-| **Tài nguyên** | WAF policy/web ACL ID, listener, route, edge region, origin pool | Chính sách nào và điểm thực thi nào xử lý? |
-| **Kết quả WAF** | matched rule ID, managed group/version, rule action, final action, score, labels | Điều kiện nào khớp và quyết định sau cùng là gì? |
-| **Kết quả HTTP** | edge response status, origin response status, upstream latency | 403/429/5xx do thành phần nào trả về? |
-| **Ngữ cảnh** | content type, request size, header hoặc field đã được xử lý an toàn | Hành vi request có phù hợp API contract không? |
-| **Vận hành** | logging pipeline, sampling flag, policy version, collection status | Log có đủ độ phủ, đúng phiên bản không? |
+| **Time** | `timestamp`, `event_time`, `timezone`, `ingest_time` | When did the request happen, and when did SIEM ingest the log? |
+| **Identifiers** | `request_id`, `event_id`, `trace_id`, `transaction_id` | Which log records belong to which access? |
+| **Access path** | `hostname`, `URI path`, `HTTP method`, `scheme`, `protocol version` | Which endpoint and protocol were involved? |
+| **Source** | `socket/peer IP`, `trusted client IP`, `proxy chain`, `geo/ASN` if present | Where did the client connect from and how trustworthy is the source? |
+| **Resource** | `WAF policy/web ACL ID`, `listener`, `route`, `edge region`, `origin pool` | Which policy and enforcement point handled it? |
+| **WAF outcome** | `matched rule ID`, `managed group/version`, `rule action`, `final action`, `score`, `labels` | Which condition matched and what was the final decision? |
+| **HTTP outcome** | `edge response status`, `origin response status`, `upstream latency` | Which component returned 403/429/5xx? |
+| **Context** | `content type`, `request size`, sanitized `headers` or `fields` | Did the request conform to the API contract? |
+| **Operations** | `logging pipeline`, `sampling flag`, `policy version`, `collection status` | Is logging complete and under the right policy version? |
 
-Một WAF có thể ghi **một bản ghi tổng cho request**, nhiều bản ghi cho từng rule khớp, hoặc event dành riêng cho challenge/bot. Vì thế **một dòng log chưa chắc tương đương một request**, và số dòng match không nên tự xem là số request đã bị chặn.
+A WAF might emit **one summary record per request**, separate records per matched rule, or dedicated challenge/bot events. Thus, **one log line does not automatically equal one request**, and total rule-match rows should never be mistaken for blocked request counts.
 
-### 2.1. Request log và security event
+### 2.1. Request Logs vs. Security Events
 
-**Access/request log** tập trung vào những lần truy cập và kết quả trả về. **Security event** tập trung vào tín hiệu bảo mật: matched rule, hành động, điểm bất thường, nhóm luật hoặc nhãn rủi ro. Một hệ thống có thể dùng cùng một bản ghi chứa cả hai, hoặc ghi chúng vào hai nguồn riêng.
+**Access/request logs** focus on requests served and response outcomes. **Security events** focus on detection signals: matched rules, actions, anomaly scores, rule groups, or risk labels. A platform may combine both into one record or emit two separate streams.
 
-Không nên thiết kế báo cáo “số request bị chặn” bằng cách đếm tất cả dòng của **security event**, bởi một request có thể tạo nhiều rule match và nhiều event. Nếu nền tảng có bản ghi **final disposition** theo từng request, hãy dùng nó để tính tần suất chặn thực sự.
+Never report “blocked requests” by counting all rows in **security events**, since one request can trigger multiple rule matches and emit multiple events. When the platform provides a **final disposition** per request, use that to compute true block counts.
 
-## 3. Phân biệt các loại ID để tránh ghép nhầm
+## 3. Distinguishing Identifier Types to Avoid Mis-Correlation
 
-| Định danh | Đại diện cho | Ai thường tạo? | Có nên dùng thay thế ID khác? |
+| Identifier | Represents | Who Usually Generates It? | Should It Substitute for Another ID? |
 |---|---|---|---|
-| **WAF event ID** | Một bản ghi/sự kiện WAF; đôi khi là ID giao dịch của engine | WAF hoặc hệ thống log | **Không** mặc định đồng nhất với request ID ứng dụng |
-| **WAF request ID** | Request theo phạm vi và định nghĩa của WAF | Edge/WAF | Có thể dùng tra log WAF, nhưng chưa chắc được origin nhận |
-| **Application request ID** | Request đi vào một instance hay ingress của ứng dụng | Proxy/API gateway/app | Không bảo đảm giống WAF ID nếu không thiết kế truyền ID |
-| **Correlation ID** | Khóa dùng để ghép các bản ghi thuộc cùng giao dịch/luồng logic | Điểm vào được tin cậy hoặc hệ thống điều phối | Có thể liên kết nhiều request hoặc nhiều span, tùy quy ước |
-| **Trace ID** | Một trace phân tán, thường gồm nhiều span | Hệ thống tracing/điểm khởi tạo trace | Không nhất thiết là một HTTP request duy nhất |
-| **Span ID** | Một đơn vị công việc trong trace | Thành phần tracing | Một trace có thể có nhiều span ID |
-| **Rule ID** | Một quy tắc phát hiện hoặc kiểm soát | Người vận hành/nhà cung cấp WAF | **Không** định danh request; nhiều request có thể khớp cùng rule |
-| **Session/user/tenant ID** | Phiên, danh tính hoặc chủ thể nghiệp vụ | Hệ thống xác thực/ứng dụng | Không thay request ID và phải bảo vệ dữ liệu nhạy cảm |
+| **WAF event ID** | A single WAF log record/event; sometimes an engine transaction ID | WAF or logging system | **Do not** assume it matches the application request ID |
+| **WAF request ID** | Request within the WAF's scope and definition | Edge/WAF | Useful for WAF lookups, not guaranteed to reach origin |
+| **Application request ID** | Request entering an app instance or ingress | Proxy/API gateway/app | Not guaranteed to match WAF ID without explicit propagation |
+| **Correlation ID** | Key linking records belonging to the same logical flow/transaction | Trusted ingress or orchestrator | May span multiple requests or spans by convention |
+| **Trace ID** | A distributed trace, typically spanning multiple spans | Tracing system/trace initiator | Not necessarily limited to one HTTP request |
+| **Span ID** | A single unit of work inside a trace | Tracing component | One trace can hold many span IDs |
+| **Rule ID** | A detection or control rule | WAF operator/vendor | **Does not** identify a request; many requests trigger the same rule |
+| **Session/user/tenant ID** | Session, identity, or business subject | Auth system/application | Never replaces request ID; requires sensitive-data protection |
 
-Ví dụ, request với correlation ID **req-7f91a2c4** có thể tạo WAF event **evt-001** và **evt-002** nếu engine ghi từng match. Ứng dụng có thể tạo request ID nội bộ **app-8842** và trace ID riêng. Muốn ghép chính xác, phải **lưu ánh xạ** hoặc truyền một khóa chung qua các thành phần.
+For instance, a request carrying correlation ID **`req-7f91a2c4`** may emit WAF events **`evt-001`** and **`evt-002`** if the engine logs each match separately. The application might mint internal request ID **`app-8842`** and its own trace ID. Accurate correlation requires **recording mappings** or propagating one shared key across components.
 
-### 3.1. Một request có thể tạo nhiều ID
+### 3.1. One Request Can Produce Many IDs
 
-Số lượng request và ID không luôn có quan hệ 1–1:
+Requests and IDs do not always map 1-to-1:
 
-- **CDN cache hit:** WAF/edge có thể xử lý request nhưng origin **không nhận request đó**.
-- **WAF Block:** Không có upstream application log cho request bị chặn tại edge.
-- **Client retry:** Một hành động của người dùng có thể tạo **nhiều HTTP request**; mỗi lần thử có request ID riêng.
-- **Redirect:** Trình duyệt có thể gửi request tiếp theo tới URL mới, sinh các bản ghi độc lập.
-- **Gateway fan-out:** Một request vào có thể tạo nhiều request gọi microservice, chung trace nhưng span/request ID khác nhau.
-- **Queue/async:** Một request ban đầu kích hoạt job chạy sau, thời gian và ID riêng; cần liên kết qua trace context, message metadata hoặc business operation ID được thiết kế phù hợp.
+- **CDN cache hit:** WAF/edge handles the request while the origin **never receives it**.
+- **WAF Block:** no upstream application log exists for edge-blocked requests.
+- **Client retry:** one user action can generate **multiple HTTP requests**, each getting its own request ID.
+- **Redirect:** browsers issue a follow-up request to the new URL, creating separate logs.
+- **Gateway fan-out:** one inbound request fans out across microservices, sharing a trace ID with distinct span/request IDs.
+- **Queue/async:** an initial request enqueues a background job running later with its own timing and ID; link via trace context, message metadata, or a business operation ID.
 
-**Không ép mọi thành phần phải sử dụng cùng một chuỗi ID cho mọi cấp độ.** Có thể giữ WAF request ID, app request ID và trace ID riêng, miễn ghi được khóa liên kết rõ ràng.
+**Do not force every component to use the exact same ID string at every level.** Keeping WAF request ID, app request ID, and trace ID distinct works fine as long as a clear linking key is preserved.
 
-## 4. Hành trình request trong hệ thống nhiều lớp
+## 4. Request Journey in a Layered System
 
-Giả sử API chạy trong cloud, người dùng truy cập qua CDN/WAF, reverse proxy, API gateway rồi ứng dụng. Mô hình:
+Suppose an API runs in the cloud behind a CDN/WAF, reverse proxy, API gateway, and application. Model:
 
 ~~~mermaid
 sequenceDiagram
@@ -93,50 +93,50 @@ sequenceDiagram
     participant A as Application
     participant S as SIEM / Trace backend
     C->>W: HTTPS GET /v1/orders
-    W->>W: Tạo WAF event ID và correlation ID
-    W->>P: Forward request và trusted correlation ID
-    P->>G: Forward correlation ID; có local request ID
-    G->>A: Forward context; tạo span mới nếu tracing
+    W->>W: Generate WAF event ID and correlation ID
+    W->>P: Forward request and trusted correlation ID
+    P->>G: Forward correlation ID; add local request ID
+    G->>A: Forward context; start new span if tracing
     A-->>G: HTTP response
     G-->>P: Response
     P-->>W: Origin response
-    W-->>C: HTTP response + request ID công khai nếu phù hợp
+    W-->>C: HTTP response + public request ID if appropriate
     W-->>S: WAF event
     P-->>S: Proxy access log
     G-->>S: Gateway log / trace
     A-->>S: Application log / trace
 ~~~
 
-Trong mô hình này, **WAF event ID** phục vụ tra cứu sự kiện ở edge, còn **correlation ID** được truyền xuống các thành phần được tin cậy. Mỗi tầng có thể ghi thêm **local request ID**. Nếu WAF chặn request trước khi chuyển tiếp, chuỗi dừng ở WAF; việc không thấy log ở origin lúc đó có thể **hoàn toàn đúng theo thiết kế**.
+Here, the **WAF event ID** looks up edge events while the **correlation ID** propagates through trusted components. Each tier may log its own **local request ID**. If the WAF blocks before forwarding, the chain stops at the WAF; seeing zero origin logs in that case is **completely expected by design**.
 
-### 4.1. Bảng tương quan minh họa
+### 4.1. Illustrative Correlation Table
 
-| Thành phần | ID cục bộ | Correlation ID | Kết quả |
+| Component | Local ID | Correlation ID | Outcome |
 |---|---|---|---|
-| WAF | waf-ev-8841 | req-7f91a2c4 | ALLOW |
-| Reverse proxy | proxy-req-220 | req-7f91a2c4 | 200 từ upstream |
-| API gateway | gw-req-991 | req-7f91a2c4 | Route /v1/orders |
-| Application | app-req-445 | req-7f91a2c4 | Đã trả response |
+| WAF | `waf-ev-8841` | `req-7f91a2c4` | ALLOW |
+| Reverse proxy | `proxy-req-220` | `req-7f91a2c4` | 200 from upstream |
+| API gateway | `gw-req-991` | `req-7f91a2c4` | Route `/v1/orders` |
+| Application | `app-req-445` | `req-7f91a2c4` | Returned response |
 
-Đây là **tập dữ liệu minh họa**, không phải output của một hãng. Muốn điều tra, dùng correlation ID để xem chuỗi liên quan, sau đó đối chiếu local ID khi cần tra log chuyên biệt của từng thiết bị.
+This is **illustrative data**, not vendor output. During investigations, filter by correlation ID to trace the cross-tier chain, then pivot to local IDs for device-specific detail logs.
 
-## 5. Tạo và truyền request ID an toàn
+## 5. Generating and Propagating Request IDs Safely
 
-Request ID tốt nên **không chứa thông tin cá nhân, đủ khó đoán, ít nguy cơ trùng**, dễ truy vấn và được giữ nhất quán trong phạm vi đã công bố. UUID ngẫu nhiên hoặc một định danh ngẫu nhiên có entropy phù hợp là những cách thường dùng. Một ID chứa timestamp thuần hoặc số đếm tăng dần có thể dễ dự đoán và gây lộ nhịp hoạt động; mức chấp nhận tùy mục tiêu, nhưng **không dùng request ID làm bí mật hay token xác thực**.
+A sound request ID should **contain no personal data, be hard to guess, have low collision risk**, be easy to query, and remain consistent within its documented scope. Random UUIDs or high-entropy random identifiers are common choices. Pure timestamps or incrementing counters are predictable and can leak activity rates; acceptability depends on context, though **never treat a request ID as a secret or authentication token**.
 
-### 5.1. Chọn điểm có thẩm quyền tạo ID
+### 5.1. Selecting the Authoritative Generation Point
 
-Một lựa chọn đơn giản:
+A straightforward pattern:
 
-1. **Điểm ingress tin cậy** (CDN/WAF hoặc API gateway) sinh correlation ID cho request khi chưa có một ID đã được xác minh theo hợp đồng tin cậy.
-2. Proxy truyền ID qua một header nội bộ có tên thống nhất, ví dụ **X-Request-ID**; đây là quy ước phổ biến, **không phải header bắt buộc theo chuẩn HTTP**.
-3. Ứng dụng ghi ID trong mọi bản ghi liên quan request, cùng timestamp, route và service name.
-4. Response có thể trả về một request ID **không nhạy cảm** để người dùng cung cấp cho support.
-5. Tại ranh giới với nhà cung cấp, đối tác hoặc dịch vụ không tin cậy, quy định rõ giữ, thay mới hay liên kết ID và bảo vệ header.
+1. **Trusted ingress** (CDN/WAF or API gateway) generates a correlation ID whenever no contract-verified ID is present.
+2. Proxies forward the ID via an agreed internal header such as **`X-Request-ID`**; this is a common convention, **not a mandatory HTTP standard header**.
+3. The application includes the ID in every request log alongside timestamp, route, and service name.
+4. Responses may return a **non-sensitive** request ID for users to cite to support.
+5. At boundaries with external providers, partners, or untrusted services, specify whether IDs are preserved, regenerated, or linked, and sanitize headers.
 
-**Không tin X-Request-ID do client Internet tự cung cấp** để làm ID có thẩm quyền trong log nội bộ. Client có thể gửi cùng ID cho nhiều request, tạo chuỗi dài, chèn ký tự điều khiển hoặc cố giả dấu vết của phiên khác. Phải validate chiều dài/ký tự và **ghi đè bằng ID của ingress tin cậy**, hoặc lưu ID client trong trường riêng có nhãn **untrusted** nếu cần đối soát.
+**Never trust an Internet client-supplied `X-Request-ID`** as the authoritative ID in internal logs. Clients can reuse one ID across requests, send giant strings, inject control characters, or spoof another session's trail. Validate length/characters and **overwrite with a trusted-ingress ID**, or store the client value in a separate **`untrusted`** field if needed for reconciliation.
 
-### 5.2. Ví dụ HTTP
+### 5.2. HTTP Example
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -148,31 +148,31 @@ Content-Type: application/json
 X-Request-ID: req-7f91a2c4
 ~~~
 
-Khối trên minh họa request/response cho mục đích học tập; response thực tế còn có header và body khác. ID ở response **không chứng minh request an toàn**, chỉ giúp hỗ trợ truy vết. Nếu môi trường đã có cơ chế tracing hoặc request ID chuẩn riêng của nền tảng, nên dùng và tài liệu hóa cơ chế đó thay vì tạo thêm ID trùng chức năng.
+This block illustrates request/response structure for learning; real responses carry additional headers and bodies. Returning an ID in the response **does not prove the request was safe**—it simply aids support tracing. If your environment already uses a standard tracing or request-ID mechanism, adopt and document it instead of inventing redundant IDs.
 
-### 5.3. Tin cậy ở từng hop
+### 5.3. Trust at Each Hop
 
-| Vị trí | Rủi ro | Quyết định thiết kế |
+| Hop | Risk | Design Decision |
 |---|---|---|
-| Client → WAF | Client tự gửi X-Request-ID hoặc trace header giả | Tạo/chuẩn hóa ID phía trusted ingress, giới hạn chiều dài và ký tự |
-| CDN → WAF riêng | Có nhiều lớp proxy và nhiều tên header | Xác nhận nguồn proxy, cơ chế forward và điều kiện tin cậy |
-| WAF → Proxy → App | Header bị ghi đè hoặc không truyền ở một hop | Định nghĩa contract và có test end-to-end |
-| API gateway → Microservices | Fan-out, retry, span mới | Duy trì trace/correlation context, giữ local ID khác nhau |
-| WAF/Proxy → SIEM | Log không đầy đủ hoặc thay đổi schema | Chuẩn hóa trường, thêm source và policy version |
+| Client → WAF | Client sends spoofed `X-Request-ID` or trace headers | Generate/normalize ID at trusted ingress; cap length and charset |
+| CDN → dedicated WAF | Multiple proxy tiers and header names | Confirm proxy source, forwarding rules, and trust conditions |
+| WAF → Proxy → App | Header overwritten or dropped at a hop | Define contract and run end-to-end tests |
+| API gateway → Microservices | Fan-out, retries, new spans | Propagate trace/correlation context; keep local IDs distinct |
+| WAF/Proxy → SIEM | Incomplete logs or schema drift | Normalize fields; include source and policy version |
 
-Hãy **tách trusted client IP khỏi request ID**. Khi đi qua proxy, địa chỉ client có thể được mang trong **Forwarded** hoặc **X-Forwarded-For**, nhưng chỉ được tin chuỗi do proxy đã xác minh tạo/chuẩn hóa. IP sai khiến rate limit, phân tích tấn công và điều tra nhắm sai đối tượng.
+**Keep trusted client IP separate from request ID.** Across proxies, client IP travels via **`Forwarded`** or **`X-Forwarded-For`**, trustworthy only when constructed/normalized by verified proxies. Wrong IPs break IP rate limits, attack attribution, and VPN/cloud incident investigations.
 
-## 6. W3C Trace Context và mối quan hệ với request ID
+## 6. W3C Trace Context and Its Relationship to Request IDs
 
-Trong hệ thống microservice, **W3C Trace Context** định nghĩa cách truyền thông tin trace qua HTTP. Một header thường gặp là **traceparent**, gồm phiên bản, trace ID, parent/span ID và trace flags. Ví dụ minh họa theo định dạng của chuẩn:
+In microservice architectures, **W3C Trace Context** standardizes trace propagation over HTTP. A common header is **`traceparent`**, holding version, trace ID, parent/span ID, and trace flags. Illustrative example matching the spec format:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Trong phiên bản 00, trace ID có 16 byte thể hiện bằng 32 ký tự hex và parent ID có 8 byte thể hiện bằng 16 ký tự hex; các giá trị toàn 0 không hợp lệ. Trường trace flags có thể mang tín hiệu như **sampled**, nhưng **không phải quyết định bảo mật** hay bảo đảm mọi span được lưu.
+In version `00`, the trace ID is 16 bytes (32 hex characters) and parent ID is 8 bytes (16 hex characters); all-zero values are invalid. Trace flags carry hints like **sampled**, which **are not security decisions** and do not guarantee every span is retained.
 
-**Trace ID có thể liên kết nhiều HTTP request và hoạt động nội bộ**, nên không nhất thiết thay request ID ở gateway/WAF. Có thể lưu cả:
+**A Trace ID can span multiple HTTP requests and internal calls**, so it does not replace gateway/WAF request IDs. Log both:
 
 ~~~json
 {
@@ -183,13 +183,13 @@ Trong phiên bản 00, trace ID có 16 byte thể hiện bằng 32 ký tự hex 
 }
 ~~~
 
-Header traceparent từ client ngoài Internet cũng là **dữ liệu đầu vào không tin cậy**. Thành phần ingress phải parse/validate và áp dụng chính sách về việc tiếp tục trace hay tạo trace mới; không dùng trace ID để cấp quyền, xác định danh tính hoặc tin client IP. WAF có thể không truyền trace context hoặc không ghi trace ID: nếu vậy cần tầng proxy/gateway tạo liên kết sau WAF và lưu ánh xạ theo yêu cầu vận hành.
+A `traceparent` header arriving from Internet clients is also **untrusted input**. Ingress components must parse/validate it and enforce policy on whether to continue the trace or start a fresh one; never use trace IDs for authorization, identity, or client IP trust. If the WAF neither propagates trace context nor logs trace IDs, link them at the proxy/gateway tier post-WAF and store the mapping per operational needs.
 
-## 7. Ví dụ log có thể truy vết từ WAF tới ứng dụng
+## 7. Example Logs Traceable from WAF to Application
 
-Giả sử request hợp lệ đến API và được trả HTTP 200. Mỗi tầng ghi JSON đã chuẩn hóa. Những trường bên dưới là **schema minh họa**, tên field và action không đại diện cho một nhà cung cấp cụ thể.
+Suppose a valid API request returns HTTP 200 and each tier emits normalized JSON. Fields below are an **illustrative schema**; field names and action labels do not represent a specific vendor.
 
-### 7.1. Log WAF khi cho qua request
+### 7.1. WAF Log When Allowing a Request
 
 ~~~json
 {
@@ -210,9 +210,9 @@ Giả sử request hợp lệ đến API và được trả HTTP 200. Mỗi tầ
 }
 ~~~
 
-Địa chỉ **198.51.100.25** và các tên miền **example.com** là dữ liệu dành cho ví dụ. Một số WAF không biết origin status, hoặc không ghi allow event đầy đủ; phải xem schema và logging configuration thực tế.
+Address **`198.51.100.25`** and **`example.com`** domains are documentation examples. Some WAFs lack origin status visibility or omit full allow logs; verify actual schemas and logging settings.
 
-### 7.2. Log reverse proxy và ứng dụng cho cùng request
+### 7.2. Reverse Proxy and Application Logs for the Same Request
 
 ~~~json
 {
@@ -239,9 +239,9 @@ Giả sử request hợp lệ đến API và được trả HTTP 200. Mỗi tầ
 }
 ~~~
 
-Điểm nối là **correlation_id**, không phải local request ID. Nếu proxy hoặc ứng dụng không nhận được correlation ID, hãy kiểm tra forwarding middleware và trust boundary trước khi suy đoán SIEM bị lỗi.
+The join key is **`correlation_id`**, not local request IDs. If the proxy or app lacks the correlation ID, inspect forwarding middleware and trust boundaries before blaming SIEM.
 
-### 7.3. Request bị WAF chặn
+### 7.3. Request Blocked by the WAF
 
 ~~~json
 {
@@ -261,143 +261,143 @@ Giả sử request hợp lệ đến API và được trả HTTP 200. Mỗi tầ
 }
 ~~~
 
-**Không có log ứng dụng tương ứng có thể là kết quả mong đợi**, vì request đã bị chặn tại WAF. Kiểm tra cuối cùng vẫn cần xác minh địa chỉ origin và đường đi; không nên kết luận chắc chắn chỉ từ việc thiếu một bản ghi ở ứng dụng.
+**Absence of a matching application log can be expected**, because the WAF stopped the request. Still verify origin addresses and paths before concluding no bypass occurred—never rely solely on a missing app log.
 
-## 8. Phân biệt matched rule, rule action và final action
+## 8. Distinguishing Matched Rules, Rule Actions, and Final Actions
 
-Trong nhiều WAF, **một request có thể khớp nhiều điều kiện**, nhưng chỉ có một kết quả cuối ở điểm thực thi. Thuật ngữ chính xác khác nhau theo engine; cần đọc cách WAF xử lý **priority, terminating action, score và override**.
+In many WAFs, **one request can match multiple conditions**, yet only one final outcome occurs at the enforcement point. Exact terms vary by engine; learn how your WAF handles **priority, terminating actions, scoring, and overrides**.
 
-| Rule action / chế độ | Ý nghĩa thường gặp | Kết luận không nên tự suy |
+| Rule Action / Mode | Common Meaning | Conclusions Not to Jump To |
 |---|---|---|
-| **ALLOW** | Cho request qua tại một bước/chính sách | Không chứng minh origin sẽ trả 2xx hoặc request an toàn |
-| **BLOCK** | WAF từ chối request ở điểm thực thi | Không chứng minh đây chắc chắn là tấn công; có thể false positive |
-| **COUNT / LOG / MONITOR** | Ghi nhận match và thường cho pipeline xử lý tiếp | **Không** đồng nghĩa request bị chặn |
-| **CHALLENGE / CAPTCHA** | Yêu cầu client hoàn thành bước kiểm tra theo engine | Không đồng nghĩa client đã thành công hay thất bại; cần xem kết quả challenge |
-| **RATE LIMIT** | Giới hạn request theo ngưỡng và khóa đếm | Không tự chứng minh nguồn là bot; client dùng NAT có thể bị ảnh hưởng |
-| **EXCEPTION / OVERRIDE** | Điều chỉnh phạm vi hoặc hành động của một rule | Có thể tạo điểm mù nếu quá rộng hoặc kết thúc kiểm tra sớm |
+| **ALLOW** | Passes request at a step/policy | Does not prove origin returns 2xx or request is safe |
+| **BLOCK** | WAF rejects request at enforcement point | Does not prove real attack; could be a false positive |
+| **COUNT / LOG / MONITOR** | Records match and normally continues evaluation | **Does not** mean the request was blocked |
+| **CHALLENGE / CAPTCHA** | Requires client to pass engine verification | Does not show whether client passed or failed; check challenge outcome |
+| **RATE LIMIT** | Throttles requests per threshold and key | Does not prove client is a bot; shared-NAT users may collide |
+| **EXCEPTION / OVERRIDE** | Modifies scope or action of a rule | Can create blind spots if overly broad or terminating early |
 
-### 8.1. Cần phân biệt ba lớp kết quả
+### 8.1. Separate Three Result Layers
 
-1. **Rule matched:** tín hiệu/rule nào đã nhận diện request.
-2. **WAF final disposition:** request được đi tiếp, bị block, challenge hay xử lý khác tại WAF.
-3. **HTTP status cuối cùng:** client nhận 200, 401, 403, 429, 502, 504... tùy toàn bộ chuỗi.
+1. **Rule matched:** which rule/signal identified the request.
+2. **WAF final disposition:** whether the WAF allowed, blocked, challenged, or otherwise handled the request.
+3. **Final HTTP status:** whether the client saw 200, 401, 403, 429, 502, 504... across the entire chain.
 
-**HTTP 403 không chắc do WAF trả.** Nó có thể là phản hồi từ ứng dụng khi thiếu quyền, từ API gateway khi token không hợp lệ hoặc từ proxy khi policy từ chối. Tương tự, HTTP 429 có thể do WAF, gateway hoặc backend áp quota.
+**HTTP 403 does not guarantee the WAF sent it.** It may originate from the app due to missing permissions, from the API gateway on an invalid token, or from a proxy policy. Likewise, HTTP 429 can come from WAF, gateway, or backend quotas.
 
-Nếu log chỉ có **matched_rule_ids** nhưng thiếu **final_action**, không nên lập bảng thống kê “blocked” bằng cách đếm mọi match. Hãy dùng nguồn dữ liệu có quyết định cuối hoặc ghi rõ đây là **số lượt match**.
+If logs contain **`matched_rule_ids`** without **`final_action`**, never build “blocked requests” charts by counting every match. Query the source holding final dispositions or clearly label the chart as **match counts**.
 
-## 9. WAF log với managed rule và custom rule
+## 9. WAF Logs for Managed Rules vs. Custom Rules
 
-Chính sách WAF thường có **managed rule group** do nhà cung cấp/cộng đồng duy trì và **custom rule** theo API hoặc tổ chức. Log phải giúp phân biệt chúng:
+WAF policies typically combine **managed rule groups** maintained by vendors/communities with **custom rules** tailored to APIs or the organization. Logs should distinguish them:
 
-| Thuộc tính | Managed rule | Custom rule |
+| Attribute | Managed Rule | Custom Rule |
 |---|---|---|
-| **Rule ID / group ID** | Cho biết rule và nhóm được cung cấp | Tên/ID do đội vận hành định nghĩa |
-| **Version** | Quan trọng khi nhà cung cấp cập nhật chữ ký hoặc engine | Quan trọng khi triển khai thay đổi chính sách |
-| **Matched field** | URI, header, query, body hoặc score theo hỗ trợ | Đối tượng và điều kiện tự xác định |
-| **Action override** | Có thể chuyển một rule sang COUNT hoặc dùng exclusion | Có thể allow, block, rate limit hoặc challenge tùy engine |
-| **Người chịu trách nhiệm** | Chủ dịch vụ WAF và người quản lý rollout của group | Chủ custom rule và ứng dụng bị ảnh hưởng |
+| **Rule ID / group ID** | Identifies provider-supplied rule and group | Operator-defined name/ID |
+| **Version** | Crucial when providers update signatures or engines | Crucial when deploying policy edits |
+| **Matched field** | URI, header, query, body, or score per support | Custom-defined targets and conditions |
+| **Action override** | Can switch a rule to COUNT or apply exclusions | Can allow, block, rate limit, or challenge per engine |
+| **Owner** | WAF service owner and group rollout lead | Custom rule owner and affected application |
 
-Một false positive sau cập nhật managed group nên được truy theo **phiên bản, rule ID, endpoint, matched field, final action và thời điểm bắt đầu**. Cần lưu lịch sử thay đổi rule và exception để so với biến động 403/429 và lỗi ứng dụng.
+False positives after a managed group update should be traced via **version, rule ID, endpoint, matched field, final action, and onset timestamp**. Keep rule and exception change history to correlate against 403/429 spikes and app errors.
 
-**Cẩn trọng với custom ALLOW ở ưu tiên cao:** trong engine mà ALLOW kết thúc đánh giá, request match có thể không được kiểm tra bởi managed rules ở phía sau. Log chỉ thể hiện ALLOW cuối cùng mà thiếu event managed rule không tự chứng minh request không có dấu hiệu nguy hiểm.
+**Beware high-priority custom ALLOWs:** in engines where ALLOW terminates evaluation, matching requests skip downstream managed rules. Logs showing only a final ALLOW without managed-rule events do not prove the request lacked malicious indicators.
 
-## 10. Logging và giới hạn của nguồn dữ liệu
+## 10. Logging and Data-Source Limitations
 
-### 10.1. Những trường hợp có thể không thấy log như kỳ vọng
+### 10.1. Why Expected Logs Might Be Missing
 
-- Request bị lọc **trước điểm WAF** bởi CDN/DDoS/edge policy khác.
-- Request đi thẳng tới **origin**, qua IP/hostname/route khác hoặc IPv6, bỏ qua WAF.
-- Request bị WAF chặn, nên **không có log app**.
-- Request trả từ **cache CDN**, nên origin không có log.
-- WAF cấu hình chỉ xuất event **Block/Challenge**, không xuất mọi Allow.
-- Sampling, giới hạn ingest, mất kết nối đến log destination, retry export hoặc pipeline lỗi khiến log đến chậm hay thiếu.
-- Một số giao thức **HTTP/2, HTTP/3, WebSocket, gRPC** hoặc body quá lớn không được parse/log đầy đủ theo sản phẩm.
-- Trường ID bị đổi tên, bị bỏ khi qua gateway hoặc không tương thích với log schema trong SIEM.
+- Request dropped **ahead of the WAF** by another CDN/DDoS/edge policy.
+- Request went **straight to the origin** via another IP/hostname/route or IPv6, bypassing the WAF.
+- Request blocked by the WAF, so **zero app logs** exist.
+- Request served from **CDN cache**, so origin has no log.
+- WAF configured to emit **Block/Challenge** events only, omitting Allows.
+- Sampling, ingest caps, collector disconnects, export retries, or pipeline bugs delaying or dropping logs.
+- Protocols like **HTTP/2, HTTP/3, WebSocket, gRPC**, or oversized bodies not fully parsed/logged by the product.
+- ID fields renamed, stripped across gateways, or mismatched with SIEM schemas.
 
-Điều tra cần **đối chiếu số đếm request ở từng hop** trong cùng khoảng thời gian, thay vì suy từ “không có log” rằng “không có traffic”.
+Investigations should **compare request counts across every hop** in the same window rather than assuming “no logs” means “no traffic.”
 
-### 10.2. Đồng bộ thời gian và thời điểm log đến
+### 10.2. Clock Sync and Log Arrival Times
 
-Hãy phân biệt **event_time** (lúc request xảy ra) và **ingest_time** (lúc hệ thống nhận log). Export log thường bất đồng bộ; một bản ghi có thể đến sau các bản ghi xảy ra muộn hơn. Nên chuẩn hóa timestamp ở UTC, đồng bộ đồng hồ thiết bị và lưu thông tin nguồn/múi giờ khi cần.
+Distinguish **`event_time`** (when the request happened) from **`ingest_time`** (when the collector/SIEM received the log). Log export is typically asynchronous; older records can arrive after newer ones. Normalize timestamps to UTC, synchronize device clocks, and keep source/timezone metadata where needed.
 
-Khi truy vấn sự cố, cho phép **khoảng đệm thời gian** phù hợp với độ trễ và sai số đồng hồ đã đo. Nếu hệ thống có nhiều region, không chỉ dựa vào thứ tự xuất hiện của dòng log để suy ra thứ tự request.
+When querying incidents, include **time buffers** matching measured delivery lag and clock skew. In multi-region systems, never infer request ordering purely from log arrival order.
 
-### 10.3. Fan-out, retry và bản ghi trùng
+### 10.3. Fan-Out, Retries, and Duplicate Records
 
-Proxy có thể retry tới backend khác, hoặc một request tạo nhiều event theo rule. Vì thế ghép log cần **source, local ID, correlation ID, timestamp và quan hệ hop**, tránh đếm mỗi dòng là một yêu cầu mới. Nếu SIEM ingest lại cùng event sau retry, nên có cơ chế **deduplicate theo event ID và nguồn** khi cơ chế xuất log bảo đảm định danh phù hợp.
+Proxies may retry across backends, or a single request can emit multiple per-rule events. Joining logs requires **source, local ID, correlation ID, timestamp, and hop relationship** rather than treating every row as a unique user request. If SIEM re-ingests records on export retries, **deduplicate by event ID and source** where exporters guarantee stable identifiers.
 
-## 11. Bảo vệ dữ liệu và tính toàn vẹn của WAF log
+## 11. Protecting WAF Log Data and Integrity
 
-WAF có thể nhìn thấy header, query string và body chứa dữ liệu nhạy cảm nếu đứng tại điểm TLS termination. Log bảo mật vì vậy cũng là **tài sản cần bảo vệ**.
+Because a TLS-terminating WAF sees headers, query strings, and bodies with sensitive content, security logs are **sensitive assets needing protection**.
 
-### 11.1. Không nên ghi những gì?
+### 11.1. What Should Never Be Logged?
 
-- **Mật khẩu, access token, refresh token, API key, session cookie, Authorization header** còn hiệu lực.
-- Dữ liệu cá nhân không cần thiết cho điều tra: thông tin liên hệ, số giấy tờ, thông tin thanh toán, nội dung sức khỏe hoặc dữ liệu người dùng nhạy cảm khác.
-- Toàn bộ request body, file upload hoặc query parameter chứa secret nếu không có mục đích và quyền xử lý rõ ràng.
-- Dữ liệu vô hạn do client kiểm soát, có thể khiến log phình to hoặc tạo nhiễu và rủi ro **log injection**.
+- Active **passwords, access tokens, refresh tokens, API keys, session cookies, and `Authorization` headers**.
+- Personal data unnecessary for triage: contact details, government IDs, payment cards, health records, or sensitive user content.
+- Full request bodies, uploaded files, or secret-bearing query parameters without explicit justification and governance.
+- Unbounded client-controlled strings that bloat storage, create noise, or introduce **log injection** risks.
 
-**Ghi đủ bằng chứng, không ghi tất cả dữ liệu.** Có thể lưu method, route đã chuẩn hóa, policy/rule ID, action, kích thước, hash hoặc metadata phù hợp và một phần field đã redacted. Nếu phải lưu mẫu payload phục vụ điều tra, cần áp dụng quy trình và quyền truy cập giới hạn, tránh đưa raw payload nhạy cảm vào dashboard rộng rãi.
+**Log sufficient evidence, not all raw data.** Retain method, normalized route, policy/rule ID, action, sizes, hashes or metadata, and redacted field snippets. When raw payload samples are strictly required for investigation, store them under tight access controls and never expose them in broad dashboards.
 
-### 11.2. Kiểm soát tại pipeline
+### 11.2. Pipeline Controls
 
-1. **Chuẩn hóa cấu trúc:** dùng JSON/structured events với schema ổn định, escape ký tự điều khiển để tránh log forging và parser confusion.
-2. **Mask/redact trước khi xuất:** che token, cookie và dữ liệu cá nhân; không chỉ dựa vào việc ẩn trường ở giao diện SIEM.
-3. **Giới hạn trường do client kiểm soát:** chiều dài, encoding, số lượng header và dữ liệu request không đáng tin.
-4. **Phân quyền truy cập:** tách nhóm vận hành, SOC, ứng dụng; dùng RBAC, MFA và audit truy cập.
-5. **Bảo vệ truyền tải và lưu trữ:** mã hóa phù hợp, quản lý khóa, chính sách retention và xóa dữ liệu.
-6. **Chống sửa/xóa trái phép:** lưu log tập trung, quản lý quyền ghi và cơ chế bất biến hoặc lưu dấu kiểm toán khi thích hợp.
-7. **Giám sát chính pipeline:** tỷ lệ drop, lag, schema parsing errors và tình trạng collector.
+1. **Structured formatting:** emit JSON/structured events with stable schemas, escaping control characters to prevent log forging and parser confusion.
+2. **Mask/redact before export:** scrub tokens, cookies, and PII upstream; never rely merely on hiding columns in the SIEM UI.
+3. **Bound client-controlled fields:** limit length, encoding, header count, and untrusted inputs.
+4. **Access control:** separate ops, SOC, and app permissions using RBAC, MFA, and access audits.
+5. **Protect transit and storage:** encrypt properly, manage keys, and enforce retention and deletion policies.
+6. **Tamper protection:** centralize log storage, restrict write permissions, and use immutability or audit trails where fitting.
+7. **Monitor the pipeline itself:** track drop rates, ingest lag, schema parse errors, and collector health.
 
-Request ID **không phải một credential** nhưng vẫn có thể được coi là metadata nhạy cảm trong một số hệ thống: nó cho phép người có quyền tìm một chuỗi hoạt động cụ thể. Không đưa trace ID, request ID vào đường truy cập dữ liệu mà thiếu kiểm tra quyền.
+A request ID is **not a credential**, yet can still be sensitive metadata in some systems by letting readers trace an activity thread. Never expose trace/request IDs on unauthenticated data-lookup endpoints.
 
-## 12. Thiết kế schema log thống nhất cho SOC
+## 12. Designing a Unified Log Schema for SOC
 
-Ở kiến trúc có nhiều lớp WAF, firewall, VPN, DNS, IDS/IPS và hạ tầng cloud, cách đặt tên field thống nhất giúp giảm thời gian điều tra.
+In architectures spanning WAFs, firewalls, VPNs, DNS, IDS/IPS, and cloud platforms, consistent field naming speeds up triage.
 
-### 12.1. Trường cơ bản nên chuẩn hóa
+### 12.1. Core Fields Worth Normalizing
 
-| Field quy ước | Ví dụ | Ghi chú |
+| Convention Field | Example | Notes |
 |---|---|---|
-| event_time | 2026-11-28T05:41:00Z | Thời gian sự kiện UTC |
-| ingest_time | 2026-11-28T05:41:03Z | Thời gian SIEM nhận |
-| source | edge-waf | Tên hệ thống phát event |
-| service | orders-api | Tài sản/dịch vụ có owner |
-| correlation_id | req-0c6f91ab | Dùng ghép qua các hop khi có |
-| local_request_id | proxy-req-220 | ID do nguồn log tự tạo |
-| waf_event_id | waf-ev-8850 | Định danh event trong WAF |
-| http.host / http.route | api.example.com / /v1/orders | Ưu tiên route/template khi có để giảm PII và cardinality |
-| http.method | POST | Method request |
-| network.peer_ip | 198.51.100.25 | IP kết nối quan sát được; phân biệt với trusted client IP |
-| waf.rule_id | managed-example-42 | ID nhóm luật và version nếu cần |
-| waf.final_action | BLOCK | Hành động sau cùng ở WAF |
-| http.status_code | 403 | Mã HTTP tại đúng điểm ghi log |
-| policy_version | waf-policy-v12 | Bằng chứng config có hiệu lực |
+| `event_time` | `2026-11-28T05:41:00Z` | UTC event timestamp |
+| `ingest_time` | `2026-11-28T05:41:03Z` | SIEM ingestion timestamp |
+| `source` | `edge-waf` | Emitting system name |
+| `service` | `orders-api` | Owned asset/service |
+| `correlation_id` | `req-0c6f91ab` | Cross-hop join key when present |
+| `local_request_id` | `proxy-req-220` | Source-generated local ID |
+| `waf_event_id` | `waf-ev-8850` | WAF event identifier |
+| `http.host` / `http.route` | `api.example.com` / `/v1/orders` | Prefer route templates to reduce PII and cardinality |
+| `http.method` | `POST` | Request method |
+| `network.peer_ip` | `198.51.100.25` | Observed peer IP; separate from trusted client IP |
+| `waf.rule_id` | `managed-example-42` | Rule/group ID and version if needed |
+| `waf.final_action` | `BLOCK` | Final WAF disposition |
+| `http.status_code` | `403` | HTTP code at that logging hop |
+| `policy_version` | `waf-policy-v12` | Evidence of active config |
 
-Đây là **schema khuyến nghị minh họa**, không phải tên field của một hệ thống tiêu chuẩn bắt buộc. Có thể ánh xạ vào OpenTelemetry, Elastic Common Schema hoặc chuẩn log nội bộ nếu được áp dụng; giữ nguyên nghĩa của **rule action** và **final action**, tránh gộp mất thông tin.
+This is an **illustrative recommended schema**, not a mandatory vendor standard. Map to OpenTelemetry, Elastic Common Schema, or internal schemas where adopted, preserving the distinction between **rule action** and **final action** rather than collapsing them.
 
-### 12.2. Tách IP quan sát được và IP client đã xác minh
+### 12.2. Separating Observed Peer IP from Verified Client IP
 
-Khi WAF đứng sau CDN, IP socket có thể là proxy. Header **X-Forwarded-For** do client gửi không đáng tin nếu chưa được proxy tin cậy chuẩn hóa. Log nên cho thấy **observed peer IP**, **trusted client IP** theo chính sách, cùng **độ tin cậy nguồn** khi có. Điều này ảnh hưởng trực tiếp tới rule rate limit theo IP, bot detection và điều tra sự cố VPN/cloud.
+Behind a CDN, the socket IP may belong to a proxy. Client-supplied **`X-Forwarded-For`** values are untrusted unless normalized by a trusted proxy. Logs should record **observed peer IP**, **trusted client IP** per policy, and **source trust confidence** where available—directly impacting IP rate limits, bot scoring, and VPN/cloud investigations.
 
-## 13. Truy vấn để truy vết một request
+## 13. Querying to Trace a Request
 
-Sau khi có request ID, trình tự hữu ích là:
+Given a request ID, follow a structured sequence:
 
-1. Xác định **ID do tầng nào cấp** và tên trường trong từng nguồn log.
-2. Tìm event ở **tầng ghi nhận gần client nhất** trong khoảng thời gian có đệm hợp lý.
-3. Kiểm tra **final action, matched rules, policy version, host/path và edge status**.
-4. Nếu WAF cho qua request, tìm log reverse proxy/gateway bằng correlation ID; xác minh mapping nếu chỉ có local ID.
-5. Tìm application trace, authn/authz và upstream call; nối với rule, session và user ID **chỉ khi danh tính được xác thực**.
-6. So với firewall flow log, DNS, VPN, IDS/IPS nếu tình huống liên quan tới đường đi, nguồn kết nối hoặc hành vi bất thường.
+1. Identify **which layer issued the ID** and its field name in each log source.
+2. Query the **layer closest to the client** within a buffered time window.
+3. Inspect **final action, matched rules, policy version, host/path, and edge status**.
+4. If the WAF passed the request, query reverse proxy/gateway logs by correlation ID; verify mappings if only local IDs exist.
+5. Inspect application traces, authn/authz, and upstream calls; join with session and user IDs **only when identity is verified**.
+6. Cross-reference firewall flow logs, DNS, VPN, and IDS/IPS when path, network source, or anomalous behavior is involved.
 
-### 13.1. Truy vấn mẫu dạng SQL minh họa
+### 13.1. Illustrative SQL Queries
 
-Đây là **SQL tham khảo theo schema giả định**; các hệ SIEM thực tế dùng cú pháp, tên bảng và hàm khác nhau:
+Below is **reference SQL on a hypothetical schema**; real SIEMs differ in syntax, tables, and functions:
 
 ~~~sql
--- Tìm đúng correlation ID trong cửa sổ thời gian
+-- Find exact correlation ID within a time window
 SELECT event_time, source, correlation_id, waf_event_id,
        waf_final_action, http_status_code, policy_version
 FROM normalized_security_events
@@ -407,10 +407,10 @@ WHERE correlation_id = 'req-0c6f91ab'
 ORDER BY event_time;
 ~~~
 
-Nếu muốn tìm 403 từ WAF theo policy thay đổi, phải tách **số event** khỏi **số request**:
+To count 403s from the WAF across policy versions, separate **event rows** from **distinct requests**:
 
 ~~~sql
--- Đếm số request ID khác nhau có final BLOCK tại WAF
+-- Count distinct request IDs with final BLOCK at WAF
 SELECT policy_version, waf_rule_id,
        COUNT(DISTINCT correlation_id) AS blocked_requests
 FROM normalized_security_events
@@ -421,76 +421,76 @@ WHERE source = 'edge-waf'
 GROUP BY policy_version, waf_rule_id;
 ~~~
 
-Trong hệ thống thật, cần định nghĩa cách xử lý event có **thiếu ID**, ID trùng giữa nhiều hop, request khớp nhiều rule và WAF có nhiều event một request. Đếm **DISTINCT correlation_id** chỉ hợp lệ nếu ID đúng là duy nhất trong phạm vi thời gian/nguồn đang truy vấn. Nếu chưa bảo đảm điều đó, dùng khóa định danh request theo nguồn và schema riêng của engine.
+In real environments, handle events with **missing IDs**, ID collisions across hops, multi-rule matches, and multi-event requests. `COUNT(DISTINCT correlation_id)` is valid only if IDs are genuinely unique within the queried window/source; otherwise use the engine's authoritative per-request identifier.
 
-## 14. Quy trình điều tra sự cố: từ request ID tới nguyên nhân
+## 14. Incident Investigation Workflow: From Request ID to Root Cause
 
-### Tình huống A — Người dùng nhận 403 ngay sau khi bật managed rule
+### Scenario A — User Receives 403 Right After Enabling Managed Rules
 
-**Dữ kiện:** nhóm ứng dụng vừa phát hành API nhận mô tả sản phẩm; người dùng báo request ID **req-0c6f91ab** và mã 403.
+**Facts:** the app team just shipped an API accepting product descriptions; a user reports request ID **`req-0c6f91ab`** and status 403.
 
-**Thao tác:**
+**Steps:**
 
-1. Tìm request trong WAF log, xác định 403 xuất phát từ **final_action = BLOCK** hay từ origin.
-2. Nếu WAF BLOCK: đối chiếu **managed group ID, rule ID, policy version, matched field**, thời gian phát hành và tỷ lệ 403 tăng.
-3. Đánh giá dữ liệu hợp lệ theo API contract và xác nhận đây là **false positive**, không dựa vào cảm nhận của người dùng.
-4. Áp dụng **override/exclusion hẹp** đúng rule, field, endpoint, có owner và hạn review; tránh ALLOW quá rộng bỏ qua các rule khác.
-5. Kiểm thử lại với request hợp lệ và mẫu kiểm thử an toàn do đội ứng dụng/phòng vệ xác nhận, kiểm tra log cuối cùng và theo dõi sau rollout.
+1. Search WAF logs for the request; verify whether 403 came from **`final_action = BLOCK`** or the origin.
+2. If WAF BLOCK: correlate **managed group ID, rule ID, policy version, matched field**, deployment timestamp, and 403 spike.
+3. Validate input against the API contract and confirm a **false positive** with evidence rather than user assumption.
+4. Apply a **narrow override/exclusion** for the exact rule, field, and endpoint with owner and review deadline; avoid broad ALLOWs skipping other rules.
+5. Re-test with valid requests and benign test patterns verified by app/defense teams, check final logs, and monitor post-rollout.
 
-**Kết luận cần bằng chứng:** Rule cụ thể đã chặn request hợp lệ; exception đã giải quyết nhưng giữ các lớp kiểm tra khác. Một dòng “WAF trả 403” là chưa đủ để kết luận nguyên nhân.
+**Evidence-backed conclusion:** Specific rule blocked a valid request; scoped exception resolved it while preserving remaining inspection layers. Simply writing “WAF returned 403” is insufficient.
 
-### Tình huống B — 403 do ứng dụng, WAF cho qua
+### Scenario B — 403 From Application While WAF Allowed
 
-**Dữ kiện:** WAF ghi **ALLOW**, origin status 403; ứng dụng ghi “permission denied”.
+**Facts:** WAF logged **ALLOW**, origin status 403; application logged “permission denied.”
 
-**Cách hiểu:** WAF không phải thành phần ra quyết định chặn cuối. Cần kiểm tra token, tài khoản, resource/tenant và chính sách **authorization** ở API. Không vô hiệu hóa WAF rules để khắc phục lỗi quyền.
+**Interpretation:** The WAF did not block the request. Inspect tokens, accounts, resource/tenant ownership, and API **authorization** policies. Never disable WAF rules to fix an authorization error.
 
-### Tình huống C — Origin ghi traffic lạ, WAF không có event
+### Scenario C — Origin Logs Unusual Traffic With No WAF Events
 
-**Dữ kiện:** server origin có request bất thường nhưng không có event WAF trong cùng khoảng thời gian.
+**Facts:** origin server logs anomalous requests while WAF logs show zero events in that window.
 
-**Giả thuyết cần kiểm tra:** IP/hostname origin công khai, route riêng qua VPN/peering, IPv6, health check, internal API hoặc pipeline WAF log đang lỗi. Kiểm tra DNS phụ, route table, security group/ACL, điểm TLS termination và đối chiếu thời gian. **Thiếu WAF log không tự chứng minh bypass**; phải có bằng chứng đường đi và logging coverage.
+**Hypotheses to test:** public origin IP/hostname, private VPN/peering route, IPv6, health checks, internal APIs, or broken WAF log pipeline. Audit secondary DNS, route tables, security groups/ACLs, TLS termination points, and time ranges. **Missing WAF logs do not prove bypass by themselves**; prove routing and logging coverage.
 
-### Tình huống D — Rate limit chặn nhiều nhân viên sau NAT
+### Scenario D — Rate Limit Blocks Multiple Employees Behind NAT
 
-**Dữ kiện:** Nhiều người dùng từ một văn phòng cùng nhận 429 và chia sẻ IP public.
+**Facts:** users from one office receive 429s sharing one public IP.
 
-**Điều tra:** xem rate key, trusted client IP, số danh tính thực, request pattern theo route và lưu lượng hợp lệ cao điểm. Nếu nhiều người cùng bị gộp vì NAT, đánh giá quota theo tenant/user/API key đã xác thực hoặc ngưỡng phù hợp. Tránh whitelist toàn bộ IP công ty khỏi mọi lớp phòng vệ.
+**Investigation:** inspect rate key, trusted client IP extraction, count of distinct identities, per-route patterns, and peak legitimate demand. If NAT merges users, consider verified tenant/user/API-key quotas or adjusted thresholds. Avoid whitelisting the entire corporate IP across all defenses.
 
-### Tình huống E — Một request ID xuất hiện ở nhiều dịch vụ, thời gian không theo thứ tự
+### Scenario E — One Request ID Appears Out of Order Across Services
 
-**Dữ kiện:** API gateway, ứng dụng và worker đều ghi correlation ID giống nhau; worker xuất hiện trong SIEM trước log WAF.
+**Facts:** API gateway, app, and worker share a correlation ID; worker logs appear in SIEM before WAF logs.
 
-**Giải thích có thể:** request fan-out, queue bất đồng bộ, đồng hồ sai hoặc thời gian ingest lệch. Phân biệt **event_time**, **ingest_time**, **trace/span ID**, và quan hệ cha-con. Không suy rằng ID chung bắt buộc là một HTTP request đơn lẻ hoặc mọi sự kiện xảy ra theo thứ tự hiển thị.
+**Possible explanations:** request fan-out, async queues, clock skew, or ingest lag. Separate **`event_time`**, **`ingest_time`**, **`trace/span ID`**, and parent–child relationships. Never assume a shared ID implies a single HTTP request or that events occurred in display order.
 
-## 15. Giám sát WAF log ở cấp hệ thống
+## 15. System-Wide Monitoring of WAF Logs
 
-Để WAF logs trở thành bằng chứng giám sát có ích, cần đo **độ bao phủ và độ tin cậy của pipeline**, song song với các chỉ số phát hiện.
+To make WAF logs dependable evidence, measure **pipeline coverage and reliability** alongside detection metrics.
 
-| Nhóm chỉ số | Ví dụ | Ý nghĩa vận hành |
+| Metric Group | Example | Operational Value |
 |---|---|---|
-| **Coverage** | Số hostname/route public có WAF policy và event log | Biết dịch vụ nào thực sự có khả năng quan sát |
-| **Security actions** | Tỷ lệ final ALLOW/BLOCK/CHALLENGE/RATE LIMIT | Theo dõi tác động chính sách |
-| **Rule quality** | False positive theo rule/endpoint, exception hết hạn | Đo nhu cầu tuning và rủi ro rule lỗi thời |
-| **Request correlation** | Tỷ lệ request có ID xuyên WAF → proxy → app | Đo khả năng truy vết end-to-end |
-| **Log delivery** | Tỷ lệ event đến collector, ingest lag, export errors | Phát hiện sự cố pipeline |
-| **Incident telemetry** | Sự kiện 403/429/5xx theo policy version, host và origin | Phân biệt lỗi ứng dụng với thay đổi WAF |
-| **Bypass indicators** | Origin có request không qua ingress được cấp phép | Phát hiện sai route/policy hoặc đường truy cập ngoài WAF |
+| **Coverage** | Count of public hostnames/routes with active WAF policy and logs | Reveals which services actually have visibility |
+| **Security actions** | Ratio of final ALLOW/BLOCK/CHALLENGE/RATE LIMIT | Tracks policy impact |
+| **Rule quality** | False positives by rule/endpoint, expired exceptions | Measures tuning load and stale-rule risk |
+| **Request correlation** | Percentage of requests carrying IDs across WAF → proxy → app | Measures end-to-end traceability |
+| **Log delivery** | Collector delivery rate, ingest lag, export errors | Detects pipeline outages |
+| **Incident telemetry** | 403/429/5xx grouped by policy version, host, and origin | Separates app bugs from WAF changes |
+| **Bypass indicators** | Origin requests arriving outside approved ingress paths | Detects misrouting or non-WAF access paths |
 
-**Không dùng request ID làm nhãn (label/tag) cho mọi metric thời gian thực**: mỗi ID thường khác nhau, làm nổ **cardinality** và tăng chi phí/độ trễ hệ thống metrics. Giữ request ID trong log và trace; dùng các nhãn tổng hợp ổn định như service, endpoint template, action và rule group cho dashboard.
+**Never use request ID as a metric label/tag for real-time time-series metrics**: each unique ID causes **cardinality explosion**, driving up monitoring costs and latency. Keep request IDs in logs and traces; use low-cardinality labels like service, route template, action, and rule group on metric dashboards.
 
-### 15.1. Các cảnh báo đáng thiết kế
+### 15.1. Worthwhile Alerts to Design
 
-- Tỷ lệ **BLOCK/403 tăng bất thường** ngay sau khi đổi policy hoặc managed rule version.
-- Một rule tạo nhiều match/Block trên endpoint nghiệp vụ quan trọng, kéo theo 4xx tăng hoặc tỷ lệ thành công giảm.
-- **Origin có request trực tiếp** từ nguồn không thuộc đường proxy tin cậy.
-- Mất log WAF, ingest lag tăng, schema parsing errors hoặc collector hết dung lượng.
-- Nhiều request rate limited nhưng xuất phát từ ít IP NAT chứa nhiều người dùng hợp lệ.
-- Rule action bất ngờ đổi từ BLOCK sang COUNT hoặc custom ALLOW quá rộng được đưa vào production.
+- Sudden spike in **BLOCK/403** rates right after changing policies or managed rule versions.
+- Single rule generating bursts of matches/blocks on critical business routes alongside rising 4xx or falling conversions.
+- **Direct origin requests** from sources outside trusted proxy paths.
+- Dropped WAF logs, rising ingest lag, schema parse errors, or full collectors.
+- Concentrated rate-limit hits coming from a few NAT IPs serving many valid users.
+- Unexpected rule flip from BLOCK to COUNT or overly broad custom ALLOW deployed to production.
 
-Thiết lập ngưỡng từ **baseline và mục tiêu vận hành thực tế**; không kết luận mọi đợt tăng Block là tấn công. Một bản cập nhật managed rule, thay đổi routing hoặc đợt kiểm thử có phép cũng có thể tạo biến động.
+Set thresholds from **baselines and real operational goals**; never treat every block spike as an attack. Managed rule updates, routing edits, or authorized testing also produce shifts.
 
-## 16. Kiến trúc tham chiếu cho log pipeline
+## 16. Reference Architecture for a Log Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -508,135 +508,135 @@ flowchart LR
     T --> O
 ~~~
 
-Ở đây, **SIEM** phục vụ tìm kiếm và phát hiện an ninh, còn **tracing backend** thể hiện quan hệ giữa các span khi ứng dụng có phát trace. Hai hệ thống có thể tách biệt hoặc tích hợp. Điều kiện tiên quyết để ghép là cùng định nghĩa correlation ID, thời gian, tên service và mapping giữa WAF event với trace nội bộ.
+Here, **SIEM** handles security search and detections while the **tracing backend** visualizes span relationships when applications emit traces. Both systems can be separate or unified. Joining them requires consistent correlation IDs, timestamps, service names, and mappings between WAF events and internal traces.
 
-### 16.1. Trách nhiệm tối thiểu của các nhóm
+### 16.1. Minimum Responsibilities Across Teams
 
-| Nhóm | Trách nhiệm |
+| Team | Responsibility |
 |---|---|
-| **Network Security / WAF team** | Chính sách WAF, managed/custom rule ID, final action, log export và điểm đặt WAF |
-| **Ứng dụng / API team** | Sinh hoặc nhận correlation ID theo contract, propagation, application log và authz |
-| **Platform / Cloud** | Reverse proxy, TLS termination, trusted headers, log pipeline, route và origin access |
-| **SOC / Detection** | Tương quan sự kiện, dashboard, alert, điều tra và review false positive |
-| **IAM / Data governance** | Quyền truy cập log, dữ liệu nhạy cảm, retention và audit |
+| **Network Security / WAF team** | WAF policies, managed/custom rule IDs, final actions, log exports, and WAF placement |
+| **Application / API team** | Generating or accepting correlation IDs per contract, propagation, app logs, and authz |
+| **Platform / Cloud** | Reverse proxies, TLS termination, trusted headers, log pipelines, routing, and origin access |
+| **SOC / Detection** | Cross-layer correlation, dashboards, alerts, investigations, and false-positive reviews |
+| **IAM / Data governance** | Log access permissions, sensitive-data controls, retention, and auditing |
 
-Không một nhóm riêng lẻ có thể xác nhận đầy đủ sự cố nếu request đi qua nhiều ranh giới mà mỗi bên chỉ thấy log của chính mình.
+No single team can fully verify cross-boundary incidents when each sees only its own siloed logs.
 
-## 17. Ma trận kiểm thử logging và correlation ID
+## 17. Logging and Correlation ID Test Matrix
 
-Các phép thử nên chạy **trên môi trường hoặc endpoint được phép**, dùng dữ liệu tổng hợp và tải thấp, đồng thời đối chiếu cả **WAF final action và log của hop tiếp theo**.
+Run tests **on authorized environments or endpoints** using synthetic data at low load, cross-checking both **WAF final action and next-hop logs**.
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| T-01 | Request HTTP hợp lệ qua WAF tới ứng dụng | WAF/proxy/app có mapping rõ ràng giữa ID; request trả đúng |
-| T-02 | WAF BLOCK theo rule thử nghiệm hợp lệ trên staging | Có WAF event với final BLOCK; không kỳ vọng log origin cho request bị chặn |
-| T-03 | Managed rule COUNT trên request thử | Log match rõ ràng, nhưng final action vẫn được xác định riêng |
-| T-04 | Ứng dụng trả 403 do thiếu quyền | WAF có thể ALLOW, app có log authz và correlation ID tương ứng |
-| T-05 | Client tự gửi X-Request-ID trùng hoặc giá trị không hợp lệ | Trusted ingress thay/validate ID; log không nhận header giả làm khóa có thẩm quyền |
-| T-06 | Request đi qua CDN → proxy → gateway | ID giữ đúng contract, không bị xóa/đè ngoài dự kiến |
-| T-07 | CDN cache hit | Có dấu vết edge phù hợp; không bắt buộc có log origin |
-| T-08 | Client retry hoặc redirect | Mỗi HTTP request có nhận diện thích hợp; truy vết được quan hệ nghiệp vụ |
-| T-09 | Request từ nhiều user chung NAT | Không gộp danh tính chỉ vì IP; correlation ID giúp tách request |
-| T-10 | HTTP/2, HTTP/3, WebSocket hoặc gRPC nếu hệ thống có | Biết chính xác phần WAF inspect/log và những trường bị giới hạn |
-| T-11 | Log export tạm mất hoặc đến chậm | Đo được lag/loss; pipeline phục hồi theo thiết kế và không giả dữ liệu thiếu |
-| T-12 | Đổi policy/version managed group | Event mới có policy version đúng; dashboard không nhầm match với block |
-| T-13 | Request tới origin qua đường không được cấp phép | L3/L4 policy chặn; có bằng chứng từ firewall/origin, không chỉ dựa vào WAF |
-| T-14 | Request chứa trường nhạy cảm trong dữ liệu thử | Log được redacted; không lộ token/cookie/body ngoài quy định |
+| T-01 | Valid HTTP request via WAF to app | WAF/proxy/app show clear ID mapping; request succeeds |
+| T-02 | WAF BLOCK triggered by valid staging test rule | WAF logs final BLOCK; no origin log expected for blocked request |
+| T-03 | Managed rule COUNT on test request | Match logged clearly, while final action is tracked separately |
+| T-04 | App returns 403 due to missing permissions | WAF may log ALLOW; app logs authz denial with matching correlation ID |
+| T-05 | Client sends duplicate or malformed `X-Request-ID` | Trusted ingress replaces/validates ID; logs reject spoofed authoritative key |
+| T-06 | Request traverses CDN → proxy → gateway | ID follows contract without unintended stripping/overwriting |
+| T-07 | CDN cache hit | Appropriate edge trace logged; origin log not required |
+| T-08 | Client retry or redirect | Each HTTP request gets proper ID; business flow remains traceable |
+| T-09 | Multiple users sharing NAT | Identities not conflated by IP alone; correlation ID separates requests |
+| T-10 | HTTP/2, HTTP/3, WebSocket, or gRPC if used | Exact WAF inspection/logging scope and gaps are known |
+| T-11 | Temporary log export drop or delay | Lag/loss measurable; pipeline recovers cleanly without fabricating data |
+| T-12 | Managed group policy/version upgrade | New events show right policy version; dashboards do not confuse matches with blocks |
+| T-13 | Request hits origin via unauthorized path | Blocked by L3/L4 policy; firewall/origin logs prove block beyond WAF |
+| T-14 | Test request contains sensitive fields | Logs redacted; zero unexpected exposure of tokens/cookies/bodies |
 
-### 17.1. Lệnh thử request ID cơ bản
+### 17.1. Basic Request ID Verification Commands
 
-Chỉ dùng các lệnh kiểm tra HTTP thông thường sau đây trên website/API được phép. Thay host bằng môi trường thực tế khi vận hành; domain **example.com** là domain minh họa.
+Run these routine HTTP checks solely against authorized websites/APIs. Substitute your live environment host; **`example.com`** is illustrative.
 
 ~~~bash
-# Xem HTTP status và header response, gồm request ID nếu endpoint có trả
+# Inspect HTTP status and response headers, including request ID if returned
 curl -sS -i https://api.example.com/health
 
-# Gửi một giá trị do client chọn để xác minh ingress có thay/validate
-# Không được tin giá trị client này là ID nội bộ có thẩm quyền.
+# Send a client-chosen value to confirm whether ingress overwrites/validates it
+# Never trust this client value as an authoritative internal ID.
 curl -sS -i https://api.example.com/health \
   -H 'X-Request-ID: client-provided-test-id'
 
-# Xem độ trễ và mã phản hồi, tránh đưa secret vào command/log
+# Check latency and status code without putting secrets in commands/logs
 curl -sS -o /dev/null -w 'status=%{http_code} total=%{time_total}\n' \
   https://api.example.com/health
 ~~~
 
-Nếu response trả X-Request-ID, hãy tìm giá trị ấy trong **log thực tế**. Nếu không, tra ID do CDN/WAF ghi hoặc header trace được thiết kế, đối chiếu timestamp, host, route và đường kết nối. Không yêu cầu client gửi token, cookie hoặc nội dung nhạy cảm chỉ để điều tra lỗi.
+If the response returns `X-Request-ID`, search for that exact value in **live logs**. Otherwise, look up the CDN/WAF-generated ID or designated trace header using timestamp, host, route, and connection path. Never ask users to send tokens, cookies, or sensitive payloads just to debug an error.
 
-## 18. Lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Lỗi / ngộ nhận | Hậu quả | Cách cải thiện |
+| Mistake / Misconception | Consequence | How to Improve |
 |---|---|---|
-| “Mọi event ID là request ID.” | Ghép sai hoặc đếm quá số request | Ghi schema và phạm vi từng ID; phân biệt event/rule/request |
-| “Client đưa X-Request-ID thì cứ dùng nguyên.” | Spoofing, trùng ID, log injection hoặc sai chuỗi điều tra | Tin ID từ ingress được xác minh; validate và thay giá trị không tin cậy |
-| “WAF BLOCK thì chắc có origin log.” | Mất thời gian tìm event không tồn tại | Xác định điểm chặn; dùng WAF event làm nguồn chính |
-| “WAF không có log nghĩa là không có request.” | Bỏ sót bypass, cache hoặc lỗi logging | Kiểm tra coverage, sampling, route và pipeline |
-| “Mọi 403 đều do WAF.” | Tuning sai rule, gây suy giảm bảo vệ | So WAF final action với app/gateway response |
-| “COUNT là một request đã bị chặn.” | Báo cáo sai hiệu quả | Đếm final disposition, không chỉ matched rule |
-| “Có cùng correlation ID nghĩa là cùng một HTTP request.” | Đếm sai fan-out/retry | Ghi local ID, trace/span và quan hệ hop |
-| “IP trong X-Forwarded-For luôn là client thật.” | Rate limit/điều tra sai nguồn | Tin chuỗi proxy đã xác minh, phân biệt peer IP |
-| “Log càng nhiều body càng dễ điều tra.” | Lộ token/PII, tăng chi phí và bề mặt rủi ro | Thu thập tối thiểu, redact, RBAC, retention |
-| “ID ngẫu nhiên đủ thay xác thực.” | Rò dữ liệu nếu dùng ID làm quyền truy cập | Kiểm tra identity/authorization độc lập |
-| “Metric request_id giúp trace nhanh nhất.” | Cardinality quá cao, nặng hệ metrics | Đặt ID trong log/trace, metric dùng nhãn ổn định |
-| “Log vào SIEM theo đúng thứ tự xảy ra.” | Đưa ra kết luận thời gian sai | Phân biệt event_time/ingest_time, đồng bộ giờ |
+| “Every event ID is a request ID.” | Bad joins or inflated request counts | Document each ID's schema and scope; separate event/rule/request |
+| “Trust client-supplied `X-Request-ID` verbatim.” | Spoofing, collisions, log injection, broken trails | Trust IDs from verified ingress; validate and overwrite untrusted values |
+| “WAF BLOCK still leaves an origin log.” | Wasted time hunting non-existent events | Identify blocking point; treat WAF event as primary source |
+| “No WAF logs means no requests happened.” | Misses bypasses, caching, or log-pipeline drops | Audit coverage, sampling, routing, and pipelines |
+| “Every 403 came from the WAF.” | Misguided rule tuning weakening security | Compare WAF final action with app/gateway responses |
+| “COUNT means a blocked request.” | Inflated security effectiveness reports | Count final disposition, not just matched rules |
+| “Same correlation ID means one HTTP request.” | Miscounts fan-out/retries | Log local IDs, trace/span IDs, and hop relationships |
+| “IP in `X-Forwarded-For` is always real.” | Wrong rate limits and misattributed incidents | Trust verified proxy chains; keep peer IP separate |
+| “Logging full bodies makes triage easier.” | Token/PII leaks, higher cost and exposure | Minimize collection, redact, enforce RBAC and retention |
+| “Random IDs replace authentication.” | Data leaks if IDs serve as access tokens | Enforce independent identity/authorization checks |
+| “A `request_id` metric label speeds tracing.” | Cardinality explosion overloading metrics | Keep IDs in logs/traces; use low-cardinality labels in metrics |
+| “Logs arrive in SIEM in exact event order.” | Wrong timeline conclusions | Separate `event_time`/`ingest_time`, synchronize clocks |
 
-## 19. Checklist thiết kế và vận hành WAF log
+## 19. WAF Logging Design and Operations Checklist
 
-- [ ] Xác định **điểm nào tạo ID** và ID nào là nguồn chính cho WAF, proxy, gateway và ứng dụng.
-- [ ] Có schema ghi rõ **event ID, request ID, correlation ID, trace/span ID và rule ID**.
-- [ ] Không tin ID hoặc địa chỉ IP do client không tin cậy tự khai; chuẩn hóa tại ingress.
-- [ ] Kiểm thử propagation, override, retry, cache, fan-out và đường async khi áp dụng.
-- [ ] Ghi được host, method, route/path, timestamp UTC, policy/rule ID và phiên bản có hiệu lực.
-- [ ] Phân biệt **rule match/action** với **WAF final action** và HTTP response status.
-- [ ] Biết WAF chỉ log Block hay cả Allow, có sampling và giới hạn body/protocol hay không.
-- [ ] Đối chiếu origin traffic để phát hiện đường bypass WAF, IPv6 hoặc endpoint chưa gắn policy.
-- [ ] Có khả năng liên kết WAF event với reverse proxy, app, authn/authz và flow log.
-- [ ] Có request/correlation ID không nhạy cảm để support tra cứu khi cần.
-- [ ] Bảo vệ log khỏi token/cookie/password/PII; có redaction, RBAC, retention và audit.
-- [ ] Giám sát ingest lag, lỗi parser, log loss và vùng không có logging coverage.
-- [ ] Dashboard tách final Block, Count, Challenge, Allow và số lần match.
-- [ ] Metric không dùng request ID làm nhãn cardinality cao.
-- [ ] Có regression test sau đổi WAF rules, TLS termination, proxy, API route và log schema.
-- [ ] Các ngoại lệ policy và logging có owner, lý do, hạn review và bằng chứng vận hành.
-- [ ] Xem WAF log cùng các lớp phòng vệ mạng, phân đoạn, VPN, IDS/IPS, DNS và cloud.
+- [ ] Defined **where IDs are minted** and which ID is authoritative for WAF, proxy, gateway, and app.
+- [ ] Schema clearly separates **event ID, request ID, correlation ID, trace/span ID, and rule ID**.
+- [ ] Never trusts untrusted client-supplied IDs or IPs; normalizes at ingress.
+- [ ] Tested propagation, overwriting, retries, caching, fan-out, and async flows where applicable.
+- [ ] Captures host, method, route/path, UTC timestamp, active policy/rule ID, and version.
+- [ ] Separates **rule match/action** from **WAF final action** and HTTP response status.
+- [ ] Knows whether WAF logs Blocks only or Allows too, plus sampling and body/protocol limits.
+- [ ] Cross-checks origin traffic to spot WAF bypasses, IPv6 paths, or unattached endpoints.
+- [ ] Links WAF events with reverse proxy, app, authn/authz, and flow logs.
+- [ ] Exposes a non-sensitive request/correlation ID for support lookups where appropriate.
+- [ ] Protects logs from tokens/cookies/passwords/PII via redaction, RBAC, retention, and audits.
+- [ ] Monitors ingest lag, parser errors, log drops, and logging coverage gaps.
+- [ ] Dashboards separate final Block, Count, Challenge, Allow, and match counts.
+- [ ] Metrics avoid high-cardinality request ID labels.
+- [ ] Runs regression tests after changes to WAF rules, TLS termination, proxies, API routes, and log schemas.
+- [ ] Policy and logging exceptions have owners, rationale, review dates, and operational evidence.
+- [ ] Reviews WAF logs alongside network firewalls, segmentation, VPNs, IDS/IPS, DNS, and cloud layers.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. WAF event ID có luôn là request ID của ứng dụng không?**  
-Không. Event ID có thể chỉ định danh một bản ghi WAF; app thường có local request ID riêng. Cần correlation ID hoặc ánh xạ giữa các ID.
+**1. Is a WAF event ID always the application's request ID?**  
+No. An event ID may identify only a single WAF log entry; apps usually generate separate local request IDs. Use a correlation ID or explicit mapping across IDs.
 
-**2. Vì sao một request bị WAF Block lại không có log ở origin?**  
-Vì request đã dừng tại WAF. Đây có thể là hành vi đúng; cần xác nhận final action và điểm đặt WAF.
+**2. Why does a WAF-blocked request leave no log at the origin?**  
+Because execution stopped at the WAF. This can be intended behavior; confirm the final action and WAF placement.
 
-**3. Nếu WAF ghi COUNT cho rule SQLi, có thể báo rằng WAF đã chặn request đó không?**  
-Không. COUNT thường ghi nhận match rồi tiếp tục pipeline; phải xem **final action**.
+**3. If the WAF logs COUNT for an SQLi rule, can you report that the WAF blocked the request?**  
+No. COUNT normally records the match and continues pipeline processing; check **`final action`**.
 
-**4. X-Request-ID từ client Internet có nên được xem là dữ liệu tin cậy?**  
-Không. Cần validate và tạo/thay ID ở trusted ingress, hoặc lưu giá trị client ở trường riêng không tin cậy.
+**4. Should `X-Request-ID` from an Internet client be treated as trustworthy?**  
+No. Validate and mint/overwrite IDs at trusted ingress, or store the client value in a separate untrusted field.
 
-**5. Trace ID khác request ID như thế nào?**  
-Trace ID liên kết nhiều span trong một trace phân tán và có thể bao gồm nhiều request/service call; request ID định danh request theo phạm vi đã định. Có thể lưu cả hai.
+**5. How does a Trace ID differ from a Request ID?**  
+A Trace ID spans multiple spans in a distributed trace across multiple requests/calls; a Request ID identifies a single request within its defined scope. Both can be stored together.
 
-**6. Vì sao thấy HTTP 403 chưa đủ để kết luận một managed rule gây false positive?**  
-403 có thể đến từ WAF, gateway hoặc app. Phải tìm rule ID, matched field, policy version, final action và log ứng dụng liên quan.
+**6. Why is seeing HTTP 403 insufficient to conclude a managed rule caused a false positive?**  
+403 can originate from the WAF, gateway, or app. Check rule ID, matched field, policy version, final action, and corresponding application logs.
 
-**7. Nếu origin có request nhưng WAF không có log, nên kiểm tra gì?**  
-Kiểm tra đường bypass, DNS/route/IPv6, những lớp lọc trước WAF, cache và tình trạng export/sampling/log pipeline. Thiếu log chưa tự chứng minh bypass.
+**7. If the origin sees requests while the WAF has no logs, what should you check?**  
+Check bypass paths, DNS/routes/IPv6, upstream pre-WAF filters, caching, and export/sampling/log pipeline health. Missing logs alone do not prove bypass.
 
-**8. Vì sao không dùng request ID làm nhãn metric cho mọi request?**  
-Vì mỗi request tạo giá trị mới, dẫn đến cardinality cực cao và tăng chi phí/lỗi hiệu năng. ID phù hợp cho log/trace; metric nên tổng hợp theo các nhãn ổn định.
+**8. Why avoid putting request IDs as metric labels on every request?**  
+Every request creates a distinct value, triggering extreme cardinality growth and performance/cost degradation. Keep IDs in logs/traces and aggregate metrics by stable labels.
 
-**9. Log có request body chứa token thì nên xử lý thế nào?**  
-Ngăn việc xuất token, mask/redact trước khi lưu, hạn chế truy cập, áp retention và xử lý dữ liệu đã lộ theo quy trình. Không đưa raw token vào báo cáo điều tra.
+**9. How should you handle logs if a request body contained a token?**  
+Prevent token emission, mask/redact prior to storage, restrict access, enforce retention, and handle exposed credentials per incident policy. Never paste raw tokens into investigation reports.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): ghi log phục vụ an ninh, trường dữ liệu, chống log injection và bảo vệ dữ liệu nhạy cảm.
-- [OWASP Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): vai trò của WAF và các giới hạn cần lưu ý.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng traceparent, tracestate và truyền trace context giữa các dịch vụ.
-- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): tracing, logs, correlation và observability cho hệ thống phân tán.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): quản lý và phân tích log bảo mật.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): phương thức, response status và ngữ nghĩa HTTP.
-- [OWASP API Security](https://owasp.org/API-Security/): bối cảnh kiểm soát truy cập và lạm dụng API mà WAF log cần kết hợp với log ứng dụng.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security logging, field design, anti-log-injection, and protecting sensitive data.
+- [OWASP Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): WAF role and key limitations.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate`, and cross-service trace context propagation.
+- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): distributed tracing, logs, correlation, and observability.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): security log management and analysis.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, response statuses, and semantics.
+- [OWASP API Security](https://owasp.org/API-Security/): API access control and abuse risks requiring correlation between WAF and app logs.
 
-**Ghi nhớ:** WAF log cho biết **WAF đã nhìn thấy gì và quyết định gì**; request ID và correlation ID giúp ghép bằng chứng qua nhiều hop. Điều tra đáng tin cần phân biệt **rule match với final action**, **event ID với request ID**, **log bị thiếu với request không tồn tại**, đồng thời kiểm soát ranh giới tin cậy, dữ liệu nhạy cảm và độ phủ của pipeline giám sát.
+**Key takeaway:** WAF logs show **what the WAF saw and decided**; request IDs and correlation IDs tie that evidence across hops. Reliable investigations separate **rule matches from final actions**, **event IDs from request IDs**, and **missing logs from absent traffic**, while guarding trust boundaries, sensitive data, and monitoring coverage.
